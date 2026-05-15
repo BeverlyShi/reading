@@ -1,0 +1,25 @@
+import { Plus, BookPlus } from "lucide-react";
+
+interface ImportCardProps {
+  onClick: () => void;
+  isEmpty?: boolean;
+}
+
+export function ImportCard({ onClick, isEmpty = false }: ImportCardProps) {
+  return (
+    <div className="flex flex-col gap-2 cursor-pointer" onClick={onClick}>
+      <div className="aspect-[2/3] rounded-lg border-2 border-dashed border-border hover:border-primary/40 hover:bg-muted/50 transition-colors flex flex-col items-center justify-center gap-2 text-muted-foreground">
+        {isEmpty ? (
+          <>
+            <BookPlus className="h-8 w-8 opacity-50" />
+            <span className="text-xs text-center px-2 leading-snug opacity-70">
+              点击导入你的第一本书
+            </span>
+          </>
+        ) : (
+          <Plus className="h-7 w-7" />
+        )}
+      </div>
+    </div>
+  );
+}
