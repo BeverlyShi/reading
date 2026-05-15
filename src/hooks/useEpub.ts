@@ -3,6 +3,7 @@ import ePub from 'epubjs';
 import type { ParseSource } from '@/services/parsers/base';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 import type { ReaderTheme } from '@/types/book';
+import type { SelectionParams } from '@/types/translation';
 
 export type { ReaderTheme } from '@/types/book';
 
@@ -28,6 +29,8 @@ export interface UseEpubResult {
   setFontFamily: (family: string) => void;
   setFontSize: (size: number) => void;
   setTheme: (theme: ReaderTheme) => void;
+  addHighlight: (cfiRange: string, id: string) => void;
+  removeHighlight: (cfiRange: string) => void;
 }
 
 const WHEEL_THRESHOLD = 80;  // accumulated px before flipping
@@ -55,6 +58,9 @@ export function useEpub(
   initialCfi?: string,
   onIframeMouseMove?: (relY: number) => void,
   initialFontFamily?: string,
+  onSelected?: (params: SelectionParams) => void,
+  onCenterClick?: () => void,
+  onBlankClick?: () => void,
 ): UseEpubResult {
   const containerRef   = useRef<HTMLDivElement>(null);
   const renditionRef   = useRef<any>(null);
@@ -62,6 +68,12 @@ export function useEpub(
   const initialCfiRef  = useRef(initialCfi);
   const onMouseMoveRef = useRef(onIframeMouseMove);
   onMouseMoveRef.current = onIframeMouseMove;
+  const onSelectedRef = useRef(onSelected);
+  onSelectedRef.current = onSelected;
+  const onCenterClickRef = useRef(onCenterClick);
+  onCenterClickRef.current = onCenterClick;
+  const onBlankClickRef = useRef(onBlankClick);
+  onBlankClickRef.current = onBlankClick;
 
   // Keep refs in sync so callbacks always see current values without re-creating
   const fontFamilyRef = useRef(initialFontFamily ?? READER_SETTINGS_DEFAULTS.fontFamily);
@@ -115,15 +127,56 @@ export function useEpub(
 
         applyStyles(rendition, themeRef.current, fontSizeRef.current, fontFamilyRef.current);
 
-        // ── Left/right click zones: 30% prev / 30% next ─────────────────
+        // ── Text selection → translation bubble ─────────────────────────
+        rendition.on('selected', (cfiRange: string, contents: any) => {
+          try {
+            const sel = contents.window?.getSelection?.();
+            const selectedText = sel?.toString()?.trim() ?? '';
+            if (!selectedText || !onSelectedRef.current) return;
+
+            const range = sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+            const selRect = range?.getBoundingClientRect();
+
+            // Context: parent element text
+            const node = range?.commonAncestorContainer;
+            const parentEl = node?.nodeType === 3
+              ? (node as Text).parentElement
+              : node as HTMLElement;
+            const contextSentence = parentEl?.textContent?.trim() ?? '';
+
+            // Convert iframe-relative coords → container-relative coords
+            const iframe = el.querySelector('iframe') as HTMLIFrameElement | null;
+            const iframeRect = iframe?.getBoundingClientRect();
+            const containerRect = el.getBoundingClientRect();
+
+            if (!selRect || !iframeRect || !containerRect) return;
+
+            const x = (iframeRect.left - containerRect.left) + selRect.left + selRect.width / 2;
+            const y = (iframeRect.top  - containerRect.top)  + selRect.top;
+
+            onSelectedRef.current({ cfiRange, selectedText, contextSentence, x, y });
+          } catch { /* cross-origin or missing selection */ }
+        });
+
+        // ── Left/right click zones: 30% prev / 30% next / center toggle ──
         rendition.on('click', (e: MouseEvent) => {
+          // If the click is the tail of a drag-to-select, don't navigate
+          const sel = (e.target as Element)?.ownerDocument?.getSelection?.();
+          if (sel && sel.toString().trim().length > 0) return;
+
+          // Any blank-area click: notify caller first (e.g. to close translation bubble).
+          // epubjs never emits a "selection cleared" event, so this is the only reliable
+          // signal that the user tapped somewhere without text selected.
+          onBlankClickRef.current?.();
+
           const iframe = el.querySelector('iframe') as HTMLIFrameElement | null;
           const w = iframe?.contentDocument?.documentElement?.clientWidth
             ?? iframe?.clientWidth
             ?? el.clientWidth;
           const relX = e.clientX / w;
-          if (relX < 0.3)      renditionRef.current?.prev();
-          else if (relX > 0.7) renditionRef.current?.next();
+          if (relX < 0.3)                        renditionRef.current?.prev();
+          else if (relX > 0.7)                   renditionRef.current?.next();
+          else                                   onCenterClickRef.current?.();
         });
 
         // ── Relay mousemove + inject wheel handler from iframe ───────────
@@ -131,6 +184,38 @@ export function useEpub(
           try {
             const doc: Document = view?.window?.document;
             if (!doc) return;
+
+            // ── Fix: structural wrapper links cause "any click → TOC navigation" ──
+            //
+            // Root cause chain:
+            //   replaceLinks() (called during hooks.content, before this event) sets
+            //   link.onclick = () => { emit('linkClicked', href); return false; }
+            //   on EVERY <a href> in the chapter DOM.
+            //   Some epub files wrap the entire chapter content in a single
+            //   <a href="toc.xhtml">, so any click (text or blank space) triggers
+            //   navigation. The fix: nullify onclick on links that contain block-level
+            //   descendants — those are structural wrappers, not inline content links.
+            //   Invisible links (no text at all) are also silenced.
+            //
+            // Note: e.preventDefault() in a capture listener does NOT help because
+            //   epubjs navigation is pure JS (not browser default behavior).
+            const allLinks = doc.querySelectorAll('a[href]');
+            allLinks.forEach((el) => {
+              const link = el as HTMLAnchorElement;
+              const isStructuralWrapper = !!link.querySelector(
+                'p, h1, h2, h3, h4, h5, h6, div, section, article, blockquote, figure, ul, ol'
+              );
+              const isInvisibleLink = !link.textContent?.trim();
+
+              if (isStructuralWrapper || isInvisibleLink) {
+                if (import.meta.env.DEV) {
+                  console.warn('[epub] disabled structural/invisible link →', link.getAttribute('href'),
+                    '| text:', link.textContent?.trim().slice(0, 60) || '(empty)',
+                    '| wrapper:', isStructuralWrapper);
+                }
+                link.onclick = null;
+              }
+            });
 
             // Floating nav trigger
             doc.addEventListener('mousemove', (e: MouseEvent) => {
@@ -253,11 +338,27 @@ export function useEpub(
     reflowAfterStyle();
   }, [reflowAfterStyle]);
 
+  const addHighlight = useCallback((cfiRange: string, id: string) => {
+    try {
+      renditionRef.current?.annotations.highlight(
+        cfiRange, { id }, undefined, 'hl',
+        { fill: '#fef08a', 'fill-opacity': '0.5' },
+      );
+    } catch { /* invalid CFI */ }
+  }, []);
+
+  const removeHighlight = useCallback((cfiRange: string) => {
+    try {
+      renditionRef.current?.annotations.remove(cfiRange, 'highlight');
+    } catch { /* invalid CFI */ }
+  }, []);
+
   return {
     containerRef, ready, error, location,
     fontFamily, fontSize, theme,
     prev, next, display,
     setFontFamily, setFontSize, setTheme,
+    addHighlight, removeHighlight,
   };
 }
 
