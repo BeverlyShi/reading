@@ -216,6 +216,10 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     [book?.id]
   );
 
+  // ── Immersive mode ───────────────────────────────────────────────────────
+  const [immersive, setImmersive] = useState(false);
+  const toggleImmersive = useCallback(() => setImmersive(v => !v), []);
+
   // ── Floating nav ─────────────────────────────────────────────────────────
   const [navVisible, setNavVisible] = useState(false);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -291,7 +295,16 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     prev, next, display,
     setFontFamily, setFontSize, setTheme,
     addHighlight,
-  } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected);
+  } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, closeBubble);
+
+  // Close translation bubble on every page navigation.
+  // Root cause: epubjs never emits a "selection cleared" event, and none of the
+  // navigation paths (arrows, wheel, click zones) call closeBubble themselves.
+  // location.cfi changes on every relocated event, making it the single reliable
+  // signal that the reader has moved to a different position.
+  useEffect(() => {
+    closeBubble();
+  }, [location?.cfi, closeBubble]);
 
   // Load saved highlights when book is ready
   useEffect(() => {
@@ -378,10 +391,11 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   const handleKey = useCallback((e: KeyboardEvent) => {
-    // Escape always closes TOC first, then exits reader
+    // Escape: exit immersive → close TOC → exit reader
     if (e.key === 'Escape') {
-      if (tocOpen) setTocOpen(false);
-      else onClose();
+      if (immersive) { setImmersive(false); return; }
+      if (tocOpen) { setTocOpen(false); return; }
+      onClose();
       return;
     }
 
@@ -398,7 +412,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'A') return;
       if (e.shiftKey) prev(); else next();
     }
-  }, [prev, next, onClose, tocOpen]);
+  }, [prev, next, onClose, tocOpen, immersive]);
 
   useEffect(() => {
     window.addEventListener('keyup', handleKey);
@@ -432,7 +446,11 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       {/* ── Title bar ──────────────────────────────────────────────────── */}
       <div
         data-tauri-drag-region
-        className="h-11 flex items-center relative shrink-0 border-b border-border/40 px-3 gap-2"
+        className={cn(
+          'h-11 flex items-center relative shrink-0 border-b border-border/40 px-3 gap-2',
+          'transition-all duration-300 ease-in-out overflow-hidden',
+          immersive && 'h-0 opacity-0 pointer-events-none'
+        )}
       >
         <div className="flex gap-1.5 items-center shrink-0">
           <div className="w-3 h-3 rounded-full bg-[#ff5f57]" />
@@ -582,7 +600,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         ref={readerAreaRef}
       >
         {/* Top progress bar */}
-        {location && (
+        {location && !immersive && (
           <div
             className="absolute top-0 left-0 h-[2px] bg-primary/50 z-10 transition-all duration-500"
             style={{ width: `${location.percentage}%` }}
@@ -627,6 +645,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         <TranslationBubble
           bubble={bubble}
           containerWidth={readerAreaRef.current?.offsetWidth ?? 800}
+          containerHeight={readerAreaRef.current?.offsetHeight ?? 600}
           onSave={handleSaveTranslation}
           onClose={closeBubble}
           onRetry={handleRetryTranslation}
