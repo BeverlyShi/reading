@@ -16,13 +16,14 @@ import { ImportCard } from "@/components/ImportCard";
 import { useBookStore } from "@/stores/bookStore";
 import { pickEpubFiles } from "@/services/fileService";
 import type { SortOption } from "@/types/book";
-import { Loader2, Plus, SearchX, Settings } from "lucide-react";
+import { BookMarked, Loader2, Plus, SearchX, Settings } from "lucide-react";
 
 interface BookshelfPageProps {
   onOpenBook: (id: string) => void;
+  onOpenVocabulary: () => void;
 }
 
-export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
+export function BookshelfPage({ onOpenBook, onOpenVocabulary }: BookshelfPageProps) {
   const { books, loading, loadBooks, importBooks, removeBook } = useBookStore();
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<SortOption>("recent");
@@ -100,7 +101,15 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
           <div className="w-3 h-3 rounded-full bg-[#28c840]" />
         </div>
         <span className="text-sm font-medium text-foreground/80">我的书架</span>
-        <div className="absolute right-3">
+        <div className="absolute right-3 flex items-center gap-1">
+          <Tooltip>
+            <TooltipTrigger render={
+              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onOpenVocabulary} />
+            }>
+              <BookMarked className="h-[15px] w-[15px]" />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">词库</TooltipContent>
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger render={<Button variant="ghost" size="icon" className="h-7 w-7" />}>
               <Settings className="h-[15px] w-[15px]" />

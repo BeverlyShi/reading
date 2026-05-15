@@ -3,6 +3,7 @@ import ePub from 'epubjs';
 import type { ParseSource } from '@/services/parsers/base';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 import type { ReaderTheme } from '@/types/book';
+import type { SelectionParams } from '@/types/translation';
 
 export type { ReaderTheme } from '@/types/book';
 
@@ -28,6 +29,8 @@ export interface UseEpubResult {
   setFontFamily: (family: string) => void;
   setFontSize: (size: number) => void;
   setTheme: (theme: ReaderTheme) => void;
+  addHighlight: (cfiRange: string, id: string) => void;
+  removeHighlight: (cfiRange: string) => void;
 }
 
 const WHEEL_THRESHOLD = 80;  // accumulated px before flipping
@@ -55,6 +58,7 @@ export function useEpub(
   initialCfi?: string,
   onIframeMouseMove?: (relY: number) => void,
   initialFontFamily?: string,
+  onSelected?: (params: SelectionParams) => void,
 ): UseEpubResult {
   const containerRef   = useRef<HTMLDivElement>(null);
   const renditionRef   = useRef<any>(null);
@@ -62,6 +66,8 @@ export function useEpub(
   const initialCfiRef  = useRef(initialCfi);
   const onMouseMoveRef = useRef(onIframeMouseMove);
   onMouseMoveRef.current = onIframeMouseMove;
+  const onSelectedRef = useRef(onSelected);
+  onSelectedRef.current = onSelected;
 
   // Keep refs in sync so callbacks always see current values without re-creating
   const fontFamilyRef = useRef(initialFontFamily ?? READER_SETTINGS_DEFAULTS.fontFamily);
@@ -114,6 +120,37 @@ export function useEpub(
         renditionRef.current = rendition;
 
         applyStyles(rendition, themeRef.current, fontSizeRef.current, fontFamilyRef.current);
+
+        // ── Text selection → translation bubble ─────────────────────────
+        rendition.on('selected', (cfiRange: string, contents: any) => {
+          try {
+            const sel = contents.window?.getSelection?.();
+            const selectedText = sel?.toString()?.trim() ?? '';
+            if (!selectedText || !onSelectedRef.current) return;
+
+            const range = sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+            const selRect = range?.getBoundingClientRect();
+
+            // Context: parent element text
+            const node = range?.commonAncestorContainer;
+            const parentEl = node?.nodeType === 3
+              ? (node as Text).parentElement
+              : node as HTMLElement;
+            const contextSentence = parentEl?.textContent?.trim() ?? '';
+
+            // Convert iframe-relative coords → container-relative coords
+            const iframe = el.querySelector('iframe') as HTMLIFrameElement | null;
+            const iframeRect = iframe?.getBoundingClientRect();
+            const containerRect = el.getBoundingClientRect();
+
+            if (!selRect || !iframeRect || !containerRect) return;
+
+            const x = (iframeRect.left - containerRect.left) + selRect.left + selRect.width / 2;
+            const y = (iframeRect.top  - containerRect.top)  + selRect.top;
+
+            onSelectedRef.current({ cfiRange, selectedText, contextSentence, x, y });
+          } catch { /* cross-origin or missing selection */ }
+        });
 
         // ── Left/right click zones: 30% prev / 30% next ─────────────────
         rendition.on('click', (e: MouseEvent) => {
@@ -253,11 +290,27 @@ export function useEpub(
     reflowAfterStyle();
   }, [reflowAfterStyle]);
 
+  const addHighlight = useCallback((cfiRange: string, id: string) => {
+    try {
+      renditionRef.current?.annotations.highlight(
+        cfiRange, { id }, undefined, 'hl',
+        { fill: '#fef08a', 'fill-opacity': '0.5' },
+      );
+    } catch { /* invalid CFI */ }
+  }, []);
+
+  const removeHighlight = useCallback((cfiRange: string) => {
+    try {
+      renditionRef.current?.annotations.remove(cfiRange, 'highlight');
+    } catch { /* invalid CFI */ }
+  }, []);
+
   return {
     containerRef, ready, error, location,
     fontFamily, fontSize, theme,
     prev, next, display,
     setFontFamily, setFontSize, setTheme,
+    addHighlight, removeHighlight,
   };
 }
 

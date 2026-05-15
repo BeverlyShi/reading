@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, List, X, Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
@@ -9,8 +10,12 @@ import { useEpub, THEME_COLORS } from '@/hooks/useEpub';
 import type { ReaderTheme } from '@/hooks/useEpub';
 import { useBookStore, getBookSource } from '@/stores/bookStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { useTranslationStore } from '@/stores/translationStore';
+import { translate } from '@/services/translationService';
+import { TranslationBubble } from '@/components/TranslationBubble';
 import { READER_FONTS, READER_FONT_SIZES } from '@/types/book';
 import type { TocItem } from '@/types/book';
+import type { SelectionParams } from '@/types/translation';
 
 // ── TOC helpers ────────────────────────────────────────────────────────────
 
@@ -229,13 +234,76 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     if (relY > 0.72) showNav(); else scheduleHide();
   }, [showNav, scheduleHide]);
 
+  // ── Translation ───────────────────────────────────────────────────────────
+  const {
+    bubble, setBubble, closeBubble,
+    save: saveTranslation, loadBookTranslations, bookTranslations,
+    apiKey, loadApiKey, setApiKey,
+  } = useTranslationStore();
+
+  const [apiKeyDraft, setApiKeyDraft] = useState('');
+  useEffect(() => { loadApiKey(); }, [loadApiKey]);
+  useEffect(() => { setApiKeyDraft(apiKey); }, [apiKey]);
+
+  const handleSelected = useCallback(async (params: SelectionParams) => {
+    const { cfiRange, selectedText, contextSentence, x, y } = params;
+    setBubble({ visible: true, x, y, selectedText, cfiRange, contextSentence, result: null, loading: true, error: null, savedId: null });
+
+    try {
+      const result = await translate(selectedText, contextSentence, apiKey);
+      setBubble({ result, loading: false });
+    } catch (err) {
+      setBubble({ loading: false, error: String(err).replace('Error: ', '').slice(0, 80) });
+    }
+  }, [apiKey, setBubble]);
+
+  const handleSaveTranslation = useCallback(async () => {
+    if (!bubble.result || !book) return;
+    const isWord = bubble.selectedText.trim().split(/\s+/).length <= 4;
+    const t = await saveTranslation({
+      bookId: book.id,
+      sourceText: bubble.selectedText,
+      targetText: bubble.result.translation,
+      contextSentence: bubble.contextSentence,
+      cfiPosition: bubble.cfiRange,
+      highlightType: isWord ? 'word' : 'sentence',
+      isFlashcard: isWord,
+    });
+    setBubble({ savedId: t.id });
+    addHighlight(bubble.cfiRange, t.id);
+  }, [bubble, book, saveTranslation, setBubble]);
+
+  const handleRetryTranslation = useCallback(() => {
+    if (!bubble.selectedText) return;
+    handleSelected({
+      cfiRange: bubble.cfiRange,
+      selectedText: bubble.selectedText,
+      contextSentence: bubble.contextSentence,
+      x: bubble.x,
+      y: bubble.y,
+    });
+  }, [bubble, handleSelected]);
+
   // ── epubjs ────────────────────────────────────────────────────────────────
   const {
     containerRef, ready, error, location,
     fontFamily, fontSize, theme,
     prev, next, display,
     setFontFamily, setFontSize, setTheme,
-  } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily);
+    addHighlight,
+  } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected);
+
+  // Load saved highlights when book is ready
+  useEffect(() => {
+    if (!ready || !book) return;
+    loadBookTranslations(book.id);
+  }, [ready, book?.id, loadBookTranslations]);
+
+  useEffect(() => {
+    bookTranslations.forEach(t => {
+      if (t.cfiPosition) addHighlight(t.cfiPosition, t.id);
+    });
+  }, [bookTranslations, addHighlight]);
 
   // Load settings once; apply to rendition when both settings and book are ready
   useEffect(() => { loadSettings(); }, [loadSettings]);
@@ -285,6 +353,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   }, [coverPhase]);
 
   // ── Other UI state ────────────────────────────────────────────────────────
+  const readerAreaRef = useRef<HTMLDivElement>(null);
   const [tocOpen, setTocOpen] = useState(false);
 
   const activeHref   = location && book ? findActiveHref(book.toc ?? [], location.href) : null;
@@ -472,6 +541,28 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                   </div>
                 </div>
 
+                <div className="h-px bg-border/40" />
+
+                {/* DeepSeek API Key */}
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">翻译 · DeepSeek Key</p>
+                  <div className="flex gap-1.5">
+                    <Input
+                      type="password"
+                      placeholder="sk-..."
+                      value={apiKeyDraft}
+                      onChange={e => setApiKeyDraft(e.target.value)}
+                      className="h-7 text-xs flex-1"
+                    />
+                    <button
+                      onClick={() => setApiKey(apiKeyDraft)}
+                      className="h-7 px-2 rounded-md bg-primary text-primary-foreground text-xs shrink-0"
+                    >
+                      保存
+                    </button>
+                  </div>
+                </div>
+
               </div>
             </PopoverContent>
           </Popover>
@@ -488,6 +579,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           if (relY > 0.72) showNav(); else scheduleHide();
         }}
         onMouseLeave={scheduleHide}
+        ref={readerAreaRef}
       >
         {/* Top progress bar */}
         {location && (
@@ -530,6 +622,15 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             onClose={() => setTocOpen(false)}
           />
         )}
+
+        {/* Translation bubble */}
+        <TranslationBubble
+          bubble={bubble}
+          containerWidth={readerAreaRef.current?.offsetWidth ?? 800}
+          onSave={handleSaveTranslation}
+          onClose={closeBubble}
+          onRetry={handleRetryTranslation}
+        />
 
         {/* Floating nav bar */}
         <div
