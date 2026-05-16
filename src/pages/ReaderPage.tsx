@@ -250,8 +250,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   useEffect(() => { setApiKeyDraft(apiKey); }, [apiKey]);
 
   const handleSelected = useCallback(async (params: SelectionParams) => {
-    const { cfiRange, selectedText, contextSentence, x, y } = params;
-    setBubble({ visible: true, x, y, selectedText, cfiRange, contextSentence, result: null, loading: true, error: null, savedId: null });
+    const { cfiRange, selectedText, contextSentence, x, y, yBottom } = params;
+    setBubble({ visible: true, x, y, yBottom, selectedText, cfiRange, contextSentence, result: null, loading: true, error: null, savedId: null });
 
     try {
       const result = await translate(selectedText, contextSentence, apiKey);
@@ -285,6 +285,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       contextSentence: bubble.contextSentence,
       x: bubble.x,
       y: bubble.y,
+      yBottom: bubble.yBottom,
     });
   }, [bubble, handleSelected]);
 
