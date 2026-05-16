@@ -151,10 +151,11 @@ export function useEpub(
 
             if (!selRect || !iframeRect || !containerRect) return;
 
-            const x = (iframeRect.left - containerRect.left) + selRect.left + selRect.width / 2;
-            const y = (iframeRect.top  - containerRect.top)  + selRect.top;
+            const x       = (iframeRect.left - containerRect.left) + selRect.left + selRect.width / 2;
+            const y       = (iframeRect.top  - containerRect.top)  + selRect.top;
+            const yBottom = (iframeRect.top  - containerRect.top)  + selRect.bottom;
 
-            onSelectedRef.current({ cfiRange, selectedText, contextSentence, x, y });
+            onSelectedRef.current({ cfiRange, selectedText, contextSentence, x, y, yBottom });
           } catch { /* cross-origin or missing selection */ }
         });
 

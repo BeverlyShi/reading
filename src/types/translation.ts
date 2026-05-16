@@ -23,12 +23,14 @@ export interface SelectionParams {
   contextSentence: string;
   x: number;
   y: number;
+  yBottom: number;
 }
 
 export interface BubbleState {
   visible: boolean;
   x: number;
   y: number;
+  yBottom: number;
   selectedText: string;
   cfiRange: string;
   contextSentence: string;
