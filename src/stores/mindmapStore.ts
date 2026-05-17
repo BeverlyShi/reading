@@ -54,6 +54,8 @@ interface MindmapStore {
     },
   ) => Promise<void>;
 
+  processPendingBatches: (book: Book) => Promise<void>;
+
   triggerReorganize: (
     book: Book,
     allText: string,
@@ -126,6 +128,92 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
       }
     } catch (err) {
       set({ syncStatus: 'error', syncErrorMsg: String(err) });
+    }
+  },
+
+  // ── Process pending batches (Phase 2 hollow-promise fix) ─────────────────
+
+  processPendingBatches: async (book) => {
+    const { isAiRunning, bookId } = get();
+    if (isAiRunning || bookId !== book.id) return;
+
+    const apiKey = await getApiKey();
+    if (!apiKey) {
+      set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
+      return;
+    }
+
+    const pending = await svc.getPendingBatches(book.id);
+    const retryable = pending.filter(b => b.retryCount < MAX_RETRY);
+    if (retryable.length === 0) return;
+
+    set({ isAiRunning: true, syncStatus: 'running', syncErrorMsg: null });
+
+    const findTitle = (items: TocItem[], href: string): string => {
+      for (const item of items) {
+        if (item.href === href) return item.label;
+        const sub = findTitle(item.subitems, href);
+        if (sub) return sub;
+      }
+      return href;
+    };
+
+    try {
+      for (const batch of retryable) {
+        if (get().bookId !== book.id) break;
+
+        await svc.updateBatchStatus(batch.id, 'processing');
+
+        const chapterTitle = findTitle(book.toc ?? [], batch.chapterHref);
+
+        try {
+          const currentNodes = get().nodes;
+          const prompt = buildIncrementalPrompt(
+            book, chapterTitle, batch.chapterHref,
+            currentNodes, batch.textContent, 0,
+          );
+          const raw = await callDeepSeek(prompt, apiKey);
+          const result = parseIncrementalResponse(raw);
+
+          if (get().bookId !== book.id) break;
+
+          const newNodes = mapIncrementalToNodes(
+            result, book.id, batch.chapterHref, currentNodes, batch.cfiStart,
+          );
+          const currentMeta = get().meta;
+          const generatedChapters = currentMeta?.generatedChapters.includes(batch.chapterHref)
+            ? currentMeta.generatedChapters
+            : [...(currentMeta?.generatedChapters ?? []), batch.chapterHref];
+
+          await svc.writeBatchWithNodes(batch.id, newNodes, {
+            bookId: book.id,
+            lastGeneratedAt: Date.now(),
+            generatedChapters,
+          });
+
+          const [freshNodes, freshMeta] = await Promise.all([
+            svc.getNodes(book.id),
+            svc.getMeta(book.id),
+          ]);
+          set({ nodes: freshNodes, meta: freshMeta });
+
+          if (result.update_root) set({ pendingRootSuggestion: result.update_root });
+        } catch (chErr) {
+          await svc.updateBatchStatus(batch.id, 'failed', String(chErr)).catch(() => {});
+        }
+      }
+
+      const remaining = await svc.getPendingBatches(book.id);
+      const exhausted = remaining.filter(b => b.retryCount >= MAX_RETRY);
+      if (exhausted.length > 0) {
+        set({ syncStatus: 'error', syncErrorMsg: `${exhausted.length} 个批次已超过最大重试次数` });
+      } else {
+        set({ syncStatus: 'idle', lastAiAt: Date.now() });
+      }
+    } catch (err) {
+      set({ syncStatus: 'error', syncErrorMsg: String(err) });
+    } finally {
+      set({ isAiRunning: false });
     }
   },
 

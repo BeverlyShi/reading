@@ -31,6 +31,7 @@ export interface UseEpubResult {
   setTheme: (theme: ReaderTheme) => void;
   addHighlight: (cfiRange: string, id: string) => void;
   removeHighlight: (cfiRange: string) => void;
+  getBook: () => any;
 }
 
 const WHEEL_THRESHOLD = 80;  // accumulated px before flipping
@@ -304,6 +305,7 @@ export function useEpub(
   const prev    = useCallback(() => renditionRef.current?.prev(),           []);
   const next    = useCallback(() => renditionRef.current?.next(),           []);
   const display = useCallback((t: string) => renditionRef.current?.display(t), []);
+  const getBook = useCallback(() => bookRef.current, []);
 
   const reflowAfterStyle = useCallback(() => {
     const rendition = renditionRef.current;
@@ -360,6 +362,7 @@ export function useEpub(
     prev, next, display,
     setFontFamily, setFontSize, setTheme,
     addHighlight, removeHighlight,
+    getBook,
   };
 }
 
