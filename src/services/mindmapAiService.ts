@@ -1,6 +1,6 @@
 import type { Book } from '@/types/book';
 import type {
-  MindmapNode, AiFirstGenResult, AiIncrementalResult,
+  MindmapNode, NodeType, AiFirstGenResult, AiIncrementalResult, AiArgument,
 } from '@/types/mindmap';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
@@ -186,6 +186,137 @@ export function parseIncrementalResponse(raw: string): AiIncrementalResult {
       action: a.action != null ? String(a.action) : undefined,
     })),
   };
+}
+
+// ── AI result mappers ──────────────────────────────────────────────────────
+
+export interface FirstGenMapResult {
+  rootNode: MindmapNode;
+  allNodes: MindmapNode[];
+}
+
+function makeAiNode(
+  id: string,
+  bookId: string,
+  parentId: string | null,
+  label: string,
+  detail: string | null,
+  sourceQuote: string | null,
+  cfiHint: string | null,
+  nodeType: NodeType,
+  chapterRef: string,
+  sortOrder: number,
+  now: number,
+): MindmapNode {
+  return {
+    id, bookId, parentId, label, detail, sourceQuote, cfiHint,
+    nodeType, nodeSource: 'ai', chapterRef,
+    isLocked: false, isDeleted: false,
+    sortOrder, positionX: null, positionY: null,
+    createdAt: now, updatedAt: now,
+  };
+}
+
+function appendArgChildren(
+  arg: AiArgument,
+  argId: string,
+  bookId: string,
+  chapterRef: string,
+  cfiHint: string | null,
+  now: number,
+  out: MindmapNode[],
+): void {
+  arg.evidence.forEach((ev, i) => {
+    out.push(makeAiNode(
+      crypto.randomUUID(), bookId, argId,
+      ev.label, ev.detail || null, ev.source_quote, cfiHint,
+      'evidence', chapterRef, i, now,
+    ));
+  });
+  if (arg.action) {
+    out.push(makeAiNode(
+      crypto.randomUUID(), bookId, argId,
+      arg.action, null, null, cfiHint,
+      'action', chapterRef, arg.evidence.length, now,
+    ));
+  }
+}
+
+export function mapFirstGenToNodes(
+  result: AiFirstGenResult,
+  bookId: string,
+  chapterHref: string,
+  cfiHint: string | null = null,
+): FirstGenMapResult {
+  const now = Date.now();
+  const rootId = crypto.randomUUID();
+
+  const rootNode = makeAiNode(
+    rootId, bookId, null,
+    result.core_claim_suggestion, null, null, cfiHint,
+    'core_claim', chapterHref, 0, now,
+  );
+
+  const allNodes: MindmapNode[] = [rootNode];
+  result.arguments.forEach((arg, i) => {
+    const argId = crypto.randomUUID();
+    allNodes.push(makeAiNode(
+      argId, bookId, rootId,
+      arg.label, arg.detail || null, null, cfiHint,
+      'argument', chapterHref, i, now,
+    ));
+    appendArgChildren(arg, argId, bookId, chapterHref, cfiHint, now, allNodes);
+  });
+
+  return { rootNode, allNodes };
+}
+
+export function mapIncrementalToNodes(
+  result: AiIncrementalResult,
+  bookId: string,
+  chapterHref: string,
+  existingNodes: MindmapNode[],
+  cfiHint: string | null = null,
+): MindmapNode[] {
+  const now = Date.now();
+  const newNodes: MindmapNode[] = [];
+
+  const maxSortByParent = new Map<string, number>();
+  for (const n of existingNodes) {
+    if (n.parentId !== null) {
+      const cur = maxSortByParent.get(n.parentId) ?? -1;
+      if (n.sortOrder > cur) maxSortByParent.set(n.parentId, n.sortOrder);
+    }
+  }
+
+  for (const ev of result.append_evidence) {
+    if (!existingNodes.some(n => n.id === ev.parent_node_id)) continue;
+    const sort = (maxSortByParent.get(ev.parent_node_id) ?? -1) + 1;
+    maxSortByParent.set(ev.parent_node_id, sort);
+    newNodes.push(makeAiNode(
+      crypto.randomUUID(), bookId, ev.parent_node_id,
+      ev.label, ev.detail || null, ev.source_quote, cfiHint,
+      'evidence', chapterHref, sort, now,
+    ));
+  }
+
+  const root = existingNodes.find(n => n.nodeType === 'core_claim');
+  if (root) {
+    let baseSort = (maxSortByParent.get(root.id) ?? -1) + 1;
+    result.new_arguments.forEach((arg) => {
+      const argId = crypto.randomUUID();
+      newNodes.push(makeAiNode(
+        argId, bookId, root.id,
+        arg.label, arg.detail || null, null, cfiHint,
+        'argument', chapterHref, baseSort, now,
+      ));
+      maxSortByParent.set(root.id, baseSort);
+      baseSort++;
+      appendArgChildren(arg, argId, bookId, chapterHref, cfiHint, now, newNodes);
+    });
+  }
+
+  return newNodes;
 }
 
 // ── AI call ────────────────────────────────────────────────────────────────
