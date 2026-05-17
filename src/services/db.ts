@@ -100,12 +100,22 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
       );
     `,
   },
+  {
+    version: 3,
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_mmn_book_deleted_sort
+        ON mind_map_nodes(book_id, is_deleted, sort_order);
+      CREATE INDEX IF NOT EXISTS idx_mmpb_book_status_created
+        ON mind_map_pending_batches(book_id, status, created_at);
+    `,
+  },
 ];
 
 export async function getDb(): Promise<Database> {
   if (instance) return instance;
 
   instance = await Database.load('sqlite:reading-sby.db');
+  await instance.execute('PRAGMA foreign_keys = ON');
   await migrate(instance);
   return instance;
 }

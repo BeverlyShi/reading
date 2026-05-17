@@ -3,17 +3,13 @@ import type { EpubLocation } from './useEpub';
 import type { Book, TocItem } from '@/types/book';
 import { useMindmapStore } from '@/stores/mindmapStore';
 import { createPendingBatch } from '@/services/mindmapService';
+import { normalizeHref } from '@/utils/hrefUtils';
+
+export { normalizeHref } from '@/utils/hrefUtils';
 
 const MIN_TEXT_LEN = 100;
 
 // ── Utilities ──────────────────────────────────────────────────────────────
-
-export function normalizeHref(href: string): string {
-  if (!href) return '';
-  // Strip fragment and query, keep only the filename portion
-  const parts = href.split('#')[0].split('?')[0].split('/');
-  return parts[parts.length - 1] ?? '';
-}
 
 // Extract full chapter text via epubjs spine API.
 // Exported so ReaderPage can pass it as startFirstGeneration's extractText callback.
@@ -54,20 +50,22 @@ export function useMindmapCollector(
   const store = useMindmapStore();
 
   // Stable refs so callbacks always see current values without re-creating
-  const bookRef    = useRef(book);
-  bookRef.current  = book;
-  const getBookRef    = useRef(getBook);
-  getBookRef.current  = getBook;
-  const storeRef    = useRef(store);
-  storeRef.current  = store;
+  const bookRef   = useRef(book);
+  bookRef.current = book;
+  const getBookRef   = useRef(getBook);
+  getBookRef.current = getBook;
+  const storeRef   = useRef(store);
+  storeRef.current = store;
 
-  // href of the chapter the user is currently reading
-  const prevHrefRef = useRef<string | null>(null);
+  // #3: track full previous location so we have CFI data at the moment of chapter switch
+  const prevLocationRef = useRef<EpubLocation | null>(null);
+  // CFI recorded when we FIRST entered the current chapter (start boundary for the batch)
+  const chapterStartCfiRef = useRef<string | null>(null);
 
-  // Chapters already sent to AI (in this session or previous sessions)
+  // Chapters already sent to AI (this session or previous sessions)
   const triggeredChapters = useRef(new Set<string>());
 
-  // Sync from store meta when it loads so we skip already-generated chapters
+  // Sync from store meta so we skip already-generated chapters on app restart
   useEffect(() => {
     if (!store.meta) return;
     store.meta.generatedChapters.forEach(href => {
@@ -75,9 +73,14 @@ export function useMindmapCollector(
     });
   }, [store.meta]);
 
-  // Core dispatcher: extract text for href and call triggerIncrementalUpdate.
+  // Core dispatcher: extract text and call triggerIncrementalUpdate.
+  // #2: only mark chapter triggered if the batch was confirmed written to DB (returns true).
   // Stable identity (empty deps) — reads mutable state via refs.
-  const flush = useCallback(async (href: string) => {
+  const flush = useCallback(async (
+    href: string,
+    cfiStart: string | null,
+    cfiEnd: string | null,
+  ) => {
     const currentBook = bookRef.current;
     const epubBook    = getBookRef.current();
     if (!currentBook || !epubBook) return;
@@ -88,56 +91,68 @@ export function useMindmapCollector(
     const text = await extractChapterText(epubBook, href);
     if (text.length < MIN_TEXT_LEN) return;
 
-    // Mark before the async AI call to prevent duplicate sends
-    triggeredChapters.current.add(norm);
-
     const chapterTitle = findChapterTitle(currentBook.toc ?? [], href) || href;
 
-    await storeRef.current.triggerIncrementalUpdate(currentBook, {
+    // #2: mark only after confirmed DB write (batchQueued = true)
+    const queued = await storeRef.current.triggerIncrementalUpdate(currentBook, {
       text,
       chapterHref: href,
       chapterTitle,
-      cfiStart: '',
-      cfiEnd: '',
+      cfiStart,
+      cfiEnd,
     });
+
+    if (queued) triggeredChapters.current.add(norm);
   }, []);
 
-  // Chapter switch detection: flush the chapter we just left, then update ref
+  // Chapter switch + CFI tracking.
+  // Depends on full `location` object so prevLocationRef captures the last CFI
+  // of the departing chapter at the moment the next chapter loads.
   useEffect(() => {
-    if (!location?.href) return;
-    const currentHref = location.href;
-    const prevHref    = prevHrefRef.current;
+    if (!location) return;
 
-    if (prevHref !== null && normalizeHref(prevHref) !== normalizeHref(currentHref)) {
-      // Order is critical: flush old chapter BEFORE updating prevHrefRef
-      flush(prevHref).catch(() => {});
+    const prev = prevLocationRef.current;
+
+    if (prev === null) {
+      // First location: record chapter entry CFI
+      chapterStartCfiRef.current = location.cfi;
+    } else if (normalizeHref(prev.href) !== normalizeHref(location.href)) {
+      // Chapter switched: flush the chapter we just left using its start/end CFIs.
+      // #3: prev.cfi is the last page of the old chapter; chapterStartCfiRef is its entry.
+      flush(prev.href, chapterStartCfiRef.current, prev.cfi).catch(() => {});
+      // Record entry CFI of the new chapter
+      chapterStartCfiRef.current = location.cfi;
     }
+    // Always update to keep prevLocationRef holding the latest location
+    prevLocationRef.current = location;
+  }, [location, flush]);
 
-    prevHrefRef.current = currentHref;
-  }, [location?.href, flush]);
-
-  // Unmount cleanup: write a pending batch for the current chapter if it
-  // hasn't been sent yet, so processPendingBatches can pick it up on restart.
-  // Cannot await async calls in cleanup — fire-and-forget into the DB only.
+  // Unmount cleanup: write pending batch (no AI call) for the current chapter
+  // if it hasn't been sent yet, so processPendingBatches picks it up on restart.
+  // Cannot await in cleanup — fire-and-forget into the DB only.
   useEffect(() => {
     return () => {
-      const href = prevHrefRef.current;
-      if (!href) return;
-      if (triggeredChapters.current.has(normalizeHref(href))) return;
+      const prev = prevLocationRef.current;
+      if (!prev?.href) return;
+      if (triggeredChapters.current.has(normalizeHref(prev.href))) return;
 
       const currentBook = bookRef.current;
       const epubBook    = getBookRef.current();
       if (!currentBook || !epubBook) return;
 
-      extractChapterText(epubBook, href).then(text => {
+      // #3: include real CFI boundaries in the pending batch
+      const startCfi = chapterStartCfiRef.current;
+      const endCfi   = prev.cfi;
+
+      extractChapterText(epubBook, prev.href).then(text => {
         if (text.length >= MIN_TEXT_LEN && bookRef.current) {
           createPendingBatch({
             id: crypto.randomUUID(),
             bookId: bookRef.current.id,
-            chapterHref: href,
+            chapterHref: prev.href,
             textContent: text,
-            cfiStart: null,
-            cfiEnd: null,
+            cfiStart: startCfi,
+            cfiEnd: endCfi,
           }).catch(() => {});
         }
       }).catch(() => {});
@@ -145,9 +160,11 @@ export function useMindmapCollector(
   }, []); // intentionally empty: runs only on unmount, reads via refs
 
   const manualSync = useCallback(() => {
-    const href = prevHrefRef.current ?? location?.href;
-    if (href) flush(href).catch(() => {});
-  }, [flush, location?.href]);
+    const prev = prevLocationRef.current;
+    if (!prev?.href) return;
+    // For manual sync: flush the current chapter (start = entry CFI, end = current CFI)
+    flush(prev.href, chapterStartCfiRef.current, prev.cfi).catch(() => {});
+  }, [flush]);
 
   return { manualSync };
 }
