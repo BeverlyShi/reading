@@ -70,6 +70,8 @@ interface MindmapStore {
 
   acceptRootSuggestion: () => Promise<void>;
   dismissRootSuggestion: () => void;
+
+  setUpdateIntervalPages: (pages: number) => Promise<void>;
 }
 
 // ── Constants ──────────────────────────────────────────────────────────────
@@ -578,4 +580,16 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
   },
 
   dismissRootSuggestion: () => set({ pendingRootSuggestion: null }),
+
+  // ── Update interval pages ──────────────────────────────────────────────────
+
+  setUpdateIntervalPages: async (pages) => {
+    const { bookId, meta } = get();
+    if (!bookId) return;
+    const newMeta: MindmapMeta = meta
+      ? { ...meta, updateIntervalPages: pages }
+      : { bookId, bookType: null, rootLocked: false, lastGeneratedAt: null, generatedChapters: [], updateIntervalPages: pages };
+    await svc.upsertMeta(newMeta);
+    set({ meta: newMeta });
+  },
 }));
