@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from './env';
 import { getDb } from './db';
 import type { Translation, TranslationResult } from '@/types/translation';
@@ -50,9 +51,21 @@ export async function translate(
   return JSON.parse(content) as TranslationResult;
 }
 
-// ── API key helpers ────────────────────────────────────────────────────────
+// ── API key helpers (stored in OS Keychain via Tauri command) ─────────────
 
 export async function getApiKey(): Promise<string> {
+  if (!isTauri()) return '';
+  return invoke<string>('get_api_key', { provider: 'deepseek' });
+}
+
+export async function saveApiKey(key: string): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('set_api_key', { provider: 'deepseek', key });
+}
+
+// ── Legacy SQLite key helpers (used only during one-time migration) ────────
+
+export async function getLegacyApiKey(): Promise<string> {
   if (!isTauri()) return '';
   const db = await getDb();
   const rows = await db.select<Array<{ value: string }>>(
@@ -61,13 +74,10 @@ export async function getApiKey(): Promise<string> {
   return rows[0]?.value ?? '';
 }
 
-export async function saveApiKey(key: string): Promise<void> {
+export async function clearLegacyApiKey(): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
-  await db.execute(
-    "INSERT INTO settings (key, value) VALUES ('deepseek_api_key', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    [key]
-  );
+  await db.execute("DELETE FROM settings WHERE key = 'deepseek_api_key'");
 }
 
 // ── DB CRUD ────────────────────────────────────────────────────────────────

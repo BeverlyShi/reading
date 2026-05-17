@@ -121,7 +121,7 @@ export function useEpub(
           width: el.offsetWidth,
           height: el.offsetHeight,
           flow: 'paginated',
-          allowScriptedContent: true,
+          allowScriptedContent: false,
         });
         renditionRef.current = rendition;
 
