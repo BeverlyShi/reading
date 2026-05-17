@@ -172,18 +172,34 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
 
         try {
           const currentNodes = get().nodes;
-          const prompt = buildIncrementalPrompt(
-            book, chapterTitle, batch.chapterHref,
-            currentNodes, batch.textContent, 0,
-          );
-          const raw = await callDeepSeek(prompt, apiKey);
-          const result = parseIncrementalResponse(raw);
+          let newNodes: MindmapNode[];
+          let rootSuggestion: string | null = null;
 
-          if (get().bookId !== book.id) break;
+          if (currentNodes.length === 0) {
+            // No root yet — use first-gen flow to bootstrap
+            const prompt = buildFirstGenPrompt(book, chapterTitle, batch.textContent);
+            const raw = await callDeepSeek(prompt, apiKey);
+            const result = parseFirstGenResponse(raw);
+            if (get().bookId !== book.id) break;
+            const { allNodes, rootNode } = mapFirstGenToNodes(
+              result, book.id, batch.chapterHref, batch.cfiStart,
+            );
+            newNodes = allNodes;
+            rootSuggestion = rootNode.label;
+          } else {
+            const prompt = buildIncrementalPrompt(
+              book, chapterTitle, batch.chapterHref,
+              currentNodes, batch.textContent, 0,
+            );
+            const raw = await callDeepSeek(prompt, apiKey);
+            const result = parseIncrementalResponse(raw);
+            if (get().bookId !== book.id) break;
+            newNodes = mapIncrementalToNodes(
+              result, book.id, batch.chapterHref, currentNodes, batch.cfiStart,
+            );
+            rootSuggestion = result.update_root;
+          }
 
-          const newNodes = mapIncrementalToNodes(
-            result, book.id, batch.chapterHref, currentNodes, batch.cfiStart,
-          );
           const currentMeta = get().meta;
           // #6: normalize href for generatedChapters dedup
           const generatedChapters = currentMeta?.generatedChapters.some(
@@ -204,7 +220,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
           ]);
           set({ nodes: freshNodes, meta: freshMeta });
 
-          if (result.update_root) set({ pendingRootSuggestion: result.update_root });
+          if (rootSuggestion) set({ pendingRootSuggestion: rootSuggestion });
         } catch (chErr) {
           await svc.updateBatchStatus(batch.id, 'failed', String(chErr)).catch(() => {});
         }
@@ -355,21 +371,45 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
       await svc.updateBatchStatus(batchId, 'processing');
 
       const currentNodes = get().nodes;
-      const prompt = buildIncrementalPrompt(
-        book, batch.chapterTitle, batch.chapterHref,
-        currentNodes, batch.text, batch.pageCount ?? 0,
-      );
-      const raw = await callDeepSeek(prompt, apiKey);
-      const result = parseIncrementalResponse(raw);
+      let newNodes: MindmapNode[];
+      let rootSuggestion: string | null = null;
 
-      if (get().bookId !== book.id) {
-        await svc.updateBatchStatus(batchId, 'failed', '书籍已切换');
-        return batchQueued;
+      if (currentNodes.length === 0) {
+        // No root node yet — bootstrap with first-gen flow so mapFirstGenToNodes
+        // creates the core_claim root that incremental updates can attach to.
+        const prompt = buildFirstGenPrompt(book, batch.chapterTitle, batch.text);
+        const raw = await callDeepSeek(prompt, apiKey);
+        const result = parseFirstGenResponse(raw);
+
+        if (get().bookId !== book.id) {
+          await svc.updateBatchStatus(batchId, 'failed', '书籍已切换');
+          return batchQueued;
+        }
+
+        const { allNodes, rootNode } = mapFirstGenToNodes(
+          result, book.id, batch.chapterHref, batch.cfiStart,
+        );
+        newNodes = allNodes;
+        rootSuggestion = rootNode.label;
+      } else {
+        const prompt = buildIncrementalPrompt(
+          book, batch.chapterTitle, batch.chapterHref,
+          currentNodes, batch.text, batch.pageCount ?? 0,
+        );
+        const raw = await callDeepSeek(prompt, apiKey);
+        const result = parseIncrementalResponse(raw);
+
+        if (get().bookId !== book.id) {
+          await svc.updateBatchStatus(batchId, 'failed', '书籍已切换');
+          return batchQueued;
+        }
+
+        newNodes = mapIncrementalToNodes(
+          result, book.id, batch.chapterHref, currentNodes, batch.cfiStart,
+        );
+        rootSuggestion = result.update_root;
       }
 
-      const newNodes = mapIncrementalToNodes(
-        result, book.id, batch.chapterHref, currentNodes, batch.cfiStart,
-      );
       const currentMeta = get().meta;
       // #6: normalize href comparison so TOC/spine/location hrefs all match
       const generatedChapters = currentMeta?.generatedChapters.some(
@@ -390,7 +430,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
       ]);
       set({ nodes: freshNodes, meta: freshMeta });
 
-      if (result.update_root) set({ pendingRootSuggestion: result.update_root });
+      if (rootSuggestion) set({ pendingRootSuggestion: rootSuggestion });
 
       set({ syncStatus: 'idle', lastAiAt: Date.now() });
       return batchQueued;

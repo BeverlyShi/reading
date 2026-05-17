@@ -64,6 +64,7 @@ export function MindmapRenderer({ onJumpToSource }: MindmapRendererProps) {
 
   const nodes        = useMindmapStore(s => s.nodes);
   const syncStatus   = useMindmapStore(s => s.syncStatus);
+  const syncErrorMsg = useMindmapStore(s => s.syncErrorMsg);
   const isAiRunning  = useMindmapStore(s => s.isAiRunning);
   const userEditNode = useMindmapStore(s => s.userEditNode);
 
@@ -187,6 +188,13 @@ export function MindmapRenderer({ onJumpToSource }: MindmapRendererProps) {
             <>
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
               <p className="text-sm text-muted-foreground">正在生成脑图…</p>
+            </>
+          ) : syncStatus === 'error' ? (
+            <>
+              <p className="text-sm text-destructive text-center px-6 leading-relaxed">
+                {syncErrorMsg ?? '同步失败'}
+              </p>
+              <p className="text-xs text-muted-foreground">点击右上角同步按钮重试</p>
             </>
           ) : (
             <p className="text-sm text-muted-foreground text-center px-6 leading-relaxed">
