@@ -7,6 +7,7 @@ import {
   mapFirstGenToNodes, mapIncrementalToNodes,
 } from '@/services/mindmapAiService';
 import { getApiKey } from '@/services/translationService';
+import { normalizeHref } from '@/utils/hrefUtils';
 import type { Book, TocItem } from '@/types/book';
 import type { MindmapNode, MindmapMeta, NodeType } from '@/types/mindmap';
 
@@ -48,11 +49,13 @@ interface MindmapStore {
       text: string;
       chapterHref: string;
       chapterTitle: string;
-      cfiStart: string;
-      cfiEnd: string;
+      cfiStart: string | null;
+      cfiEnd: string | null;
       pageCount?: number;
     },
-  ) => Promise<void>;
+  ) => Promise<boolean>;
+
+  processPendingBatches: (book: Book) => Promise<void>;
 
   triggerReorganize: (
     book: Book,
@@ -129,6 +132,108 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
     }
   },
 
+  // ── Process pending batches (Phase 2 hollow-promise fix) ─────────────────
+
+  processPendingBatches: async (book) => {
+    const { isAiRunning, bookId } = get();
+    if (isAiRunning || bookId !== book.id) return;
+
+    // #4: getApiKey in its own try so invoke failures set syncErrorMsg
+    let apiKey: string;
+    try {
+      apiKey = await getApiKey();
+    } catch (err) {
+      set({ syncStatus: 'error', syncErrorMsg: `获取 API Key 失败：${String(err)}` });
+      return;
+    }
+    if (!apiKey) {
+      set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
+      return;
+    }
+
+    const pending = await svc.getPendingBatches(book.id);
+    const retryable = pending.filter(b => b.retryCount < MAX_RETRY);
+    if (retryable.length === 0) return;
+
+    set({ isAiRunning: true, syncStatus: 'running', syncErrorMsg: null });
+
+    // #14: use normalizeHref for title lookup
+    const findTitle = (items: TocItem[], href: string): string => {
+      for (const item of items) {
+        if (normalizeHref(item.href) === normalizeHref(href)) return item.label;
+        const sub = findTitle(item.subitems, href);
+        if (sub) return sub;
+      }
+      return href;
+    };
+
+    try {
+      for (const batch of retryable) {
+        if (get().bookId !== book.id) break;
+
+        await svc.updateBatchStatus(batch.id, 'processing');
+
+        const chapterTitle = findTitle(book.toc ?? [], batch.chapterHref);
+
+        try {
+          const currentNodes = get().nodes;
+          const prompt = buildIncrementalPrompt(
+            book, chapterTitle, batch.chapterHref,
+            currentNodes, batch.textContent, 0,
+          );
+          const raw = await callDeepSeek(prompt, apiKey);
+          const result = parseIncrementalResponse(raw);
+
+          if (get().bookId !== book.id) break;
+
+          const newNodes = mapIncrementalToNodes(
+            result, book.id, batch.chapterHref, currentNodes, batch.cfiStart,
+          );
+          const currentMeta = get().meta;
+          // #6: normalize href for generatedChapters dedup
+          const generatedChapters = currentMeta?.generatedChapters.some(
+            h => normalizeHref(h) === normalizeHref(batch.chapterHref),
+          )
+            ? currentMeta.generatedChapters
+            : [...(currentMeta?.generatedChapters ?? []), batch.chapterHref];
+
+          await svc.writeBatchWithNodes(batch.id, newNodes, {
+            bookId: book.id,
+            lastGeneratedAt: Date.now(),
+            generatedChapters,
+          });
+
+          const [freshNodes, freshMeta] = await Promise.all([
+            svc.getNodes(book.id),
+            svc.getMeta(book.id),
+          ]);
+          set({ nodes: freshNodes, meta: freshMeta });
+
+          if (result.update_root) set({ pendingRootSuggestion: result.update_root });
+        } catch (chErr) {
+          await svc.updateBatchStatus(batch.id, 'failed', String(chErr)).catch(() => {});
+        }
+      }
+
+      // #5: report any batches that are still failing (not just exhausted ones)
+      const remaining = await svc.getPendingBatches(book.id);
+      const exhausted  = remaining.filter(b => b.retryCount >= MAX_RETRY);
+      const stillFailing = remaining.filter(b => b.retryCount < MAX_RETRY);
+      if (exhausted.length > 0 || stillFailing.length > 0) {
+        const parts: string[] = [];
+        if (exhausted.length > 0) parts.push(`${exhausted.length} 个批次已超过最大重试次数`);
+        if (stillFailing.length > 0) parts.push(`${stillFailing.length} 个批次待重试，请点击同步`);
+        set({ syncStatus: 'error', syncErrorMsg: parts.join('；') });
+      } else {
+        set({ syncStatus: 'idle', lastAiAt: Date.now() });
+      }
+    } catch (err) {
+      set({ syncStatus: 'error', syncErrorMsg: String(err) });
+    } finally {
+      set({ isAiRunning: false });
+    }
+  },
+
   // ── First generation ──────────────────────────────────────────────────────
 
   startFirstGeneration: async (book, chapters, extractText) => {
@@ -144,8 +249,9 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
     set({ isAiRunning: true, syncStatus: 'running', syncErrorMsg: null });
 
     const meta = get().meta;
-    const alreadyDone = new Set(meta?.generatedChapters ?? []);
-    const todo = chapters.filter(ch => !alreadyDone.has(ch.href));
+    // #6: normalize so TOC hrefs and spine hrefs both match stored generatedChapters
+    const normalizedDone = new Set((meta?.generatedChapters ?? []).map(normalizeHref));
+    const todo = chapters.filter(ch => !normalizedDone.has(normalizeHref(ch.href)));
     const total = todo.length;
 
     try {
@@ -229,17 +335,26 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
 
   triggerIncrementalUpdate: async (book, batch) => {
     const { isAiRunning, lastAiAt, bookId } = get();
-    if (isAiRunning || bookId !== book.id) return;
-    if (Date.now() - lastAiAt < AI_COOLDOWN_MS) return;
+    if (isAiRunning || bookId !== book.id) return false;
+    if (Date.now() - lastAiAt < AI_COOLDOWN_MS) return false;
 
-    const apiKey = await getApiKey();
+    // #4: getApiKey in its own try so invoke failures surface as syncErrorMsg
+    let apiKey: string;
+    try {
+      apiKey = await getApiKey();
+    } catch (err) {
+      set({ syncStatus: 'error', syncErrorMsg: `获取 API Key 失败：${String(err)}` });
+      return false;
+    }
     if (!apiKey) {
       set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
-      return;
+      return false;
     }
 
     set({ isAiRunning: true, syncStatus: 'running', syncErrorMsg: null });
 
+    // #2: track whether batch was persisted — only signal true after DB write
+    let batchQueued = false;
     const batchId = crypto.randomUUID();
     try {
       await svc.createPendingBatch({
@@ -247,6 +362,8 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
         chapterHref: batch.chapterHref, textContent: batch.text,
         cfiStart: batch.cfiStart, cfiEnd: batch.cfiEnd,
       });
+      batchQueued = true; // batch is now safely in DB; collector can mark chapter triggered
+
       await svc.updateBatchStatus(batchId, 'processing');
 
       const currentNodes = get().nodes;
@@ -259,14 +376,17 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
 
       if (get().bookId !== book.id) {
         await svc.updateBatchStatus(batchId, 'failed', '书籍已切换');
-        return;
+        return batchQueued;
       }
 
       const newNodes = mapIncrementalToNodes(
         result, book.id, batch.chapterHref, currentNodes, batch.cfiStart,
       );
       const currentMeta = get().meta;
-      const generatedChapters = currentMeta?.generatedChapters.includes(batch.chapterHref)
+      // #6: normalize href comparison so TOC/spine/location hrefs all match
+      const generatedChapters = currentMeta?.generatedChapters.some(
+        h => normalizeHref(h) === normalizeHref(batch.chapterHref),
+      )
         ? currentMeta.generatedChapters
         : [...(currentMeta?.generatedChapters ?? []), batch.chapterHref];
 
@@ -282,14 +402,14 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
       ]);
       set({ nodes: freshNodes, meta: freshMeta });
 
-      if (result.update_root) {
-        set({ pendingRootSuggestion: result.update_root });
-      }
+      if (result.update_root) set({ pendingRootSuggestion: result.update_root });
 
       set({ syncStatus: 'idle', lastAiAt: Date.now() });
+      return batchQueued;
     } catch (err) {
       await svc.updateBatchStatus(batchId, 'failed', String(err)).catch(() => {});
       set({ syncStatus: 'error', syncErrorMsg: String(err) });
+      return batchQueued;
     } finally {
       set({ isAiRunning: false });
     }
