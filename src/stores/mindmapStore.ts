@@ -6,7 +6,7 @@ import {
   parseFirstGenResponse, parseIncrementalResponse,
   mapFirstGenToNodes, mapIncrementalToNodes,
 } from '@/services/mindmapAiService';
-import { getApiKey } from '@/services/translationService';
+import { useTranslationStore } from './translationStore';
 import { normalizeHref } from '@/utils/hrefUtils';
 import type { Book, TocItem } from '@/types/book';
 import type { MindmapNode, MindmapMeta, NodeType } from '@/types/mindmap';
@@ -140,14 +140,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
     const { isAiRunning, bookId } = get();
     if (isAiRunning || bookId !== book.id) return;
 
-    // #4: getApiKey in its own try so invoke failures set syncErrorMsg
-    let apiKey: string;
-    try {
-      apiKey = await getApiKey();
-    } catch (err) {
-      set({ syncStatus: 'error', syncErrorMsg: `获取 API Key 失败：${String(err)}` });
-      return;
-    }
+    const apiKey = useTranslationStore.getState().apiKey;
     if (!apiKey) {
       set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
       return;
@@ -242,7 +235,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
     const { isAiRunning, bookId } = get();
     if (isAiRunning || bookId !== book.id) return;
 
-    const apiKey = await getApiKey();
+    const apiKey = useTranslationStore.getState().apiKey;
     if (!apiKey) {
       set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
       return;
@@ -340,14 +333,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
     if (isAiRunning || bookId !== book.id) return false;
     if (Date.now() - lastAiAt < AI_COOLDOWN_MS) return false;
 
-    // #4: getApiKey in its own try so invoke failures surface as syncErrorMsg
-    let apiKey: string;
-    try {
-      apiKey = await getApiKey();
-    } catch (err) {
-      set({ syncStatus: 'error', syncErrorMsg: `获取 API Key 失败：${String(err)}` });
-      return false;
-    }
+    const apiKey = useTranslationStore.getState().apiKey;
     if (!apiKey) {
       set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
       return false;
@@ -423,7 +409,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
     const { isAiRunning, bookId } = get();
     if (isAiRunning || bookId !== book.id) return;
 
-    const apiKey = await getApiKey();
+    const apiKey = useTranslationStore.getState().apiKey;
     if (!apiKey) {
       set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
       return;

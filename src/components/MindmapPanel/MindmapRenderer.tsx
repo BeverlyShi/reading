@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import MindElixir from 'mind-elixir';
 import 'mind-elixir/style.css';
 import type { MindElixirInstance, MindElixirData, NodeObj } from 'mind-elixir';
+import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMindmapStore } from '@/stores/mindmapStore';
 import { NodeContextMenu } from './NodeContextMenu';
@@ -62,7 +63,12 @@ export function MindmapRenderer({ onJumpToSource }: MindmapRendererProps) {
   const prevNodesRef = useRef<MindmapNode[]>([]);
 
   const nodes        = useMindmapStore(s => s.nodes);
+  const syncStatus   = useMindmapStore(s => s.syncStatus);
+  const isAiRunning  = useMindmapStore(s => s.isAiRunning);
   const userEditNode = useMindmapStore(s => s.userEditNode);
+
+  const isEmpty = nodes.length === 0;
+  const isRunning = isAiRunning || syncStatus === 'running';
 
   // ── Context menu state ─────────────────────────────────────────────────
   const [ctxMenu, setCtxMenu] = useState<{ node: MindmapNode; x: number; y: number } | null>(null);
@@ -78,6 +84,9 @@ export function MindmapRenderer({ onJumpToSource }: MindmapRendererProps) {
       contextMenu: false,
       toolBar: false,
       keypress: false,
+      // Force light theme so mind-elixir doesn't inherit OS dark mode while the
+      // app itself is always light (Tailwind dark mode is class-based, not OS-based).
+      theme: MindElixir.THEME,
       before: {
         // Route structural operations through our store; prevent built-in shortcuts
         addChild: () => false,
@@ -91,7 +100,9 @@ export function MindmapRenderer({ onJumpToSource }: MindmapRendererProps) {
     if (initialData) {
       mind.init(initialData);
     } else {
-      mind.init({ nodeData: { id: 'root', topic: '加载中…' } });
+      // Init with a minimal hidden root so the instance is ready for later data.
+      // The empty-state overlay covers this until real nodes arrive.
+      mind.init({ nodeData: { id: 'root-placeholder', topic: '' } });
     }
 
     // ── finishEdit: user edited a node label inline ────────────────────
@@ -166,8 +177,25 @@ export function MindmapRenderer({ onJumpToSource }: MindmapRendererProps) {
   }, [nodes]);
 
   return (
-    <div className="relative flex-1 min-h-0 overflow-hidden">
+    <div className="relative flex-1 min-h-0 overflow-hidden bg-background">
       <div ref={containerRef} className="w-full h-full" />
+
+      {/* Empty / loading overlay — covers the mind-elixir canvas when there's no data */}
+      {isEmpty && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background">
+          {isRunning ? (
+            <>
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+              <p className="text-sm text-muted-foreground">正在生成脑图…</p>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground text-center px-6 leading-relaxed">
+              继续阅读，翻到下一章后<br />脑图将自动生成
+            </p>
+          )}
+        </div>
+      )}
+
       {ctxMenu && (
         <NodeContextMenu
           node={ctxMenu.node}
