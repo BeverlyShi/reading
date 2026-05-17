@@ -1,0 +1,461 @@
+import { create } from 'zustand';
+import * as svc from '@/services/mindmapService';
+import {
+  buildFirstGenPrompt, buildIncrementalPrompt, buildReorganizePrompt,
+  callDeepSeek,
+  parseFirstGenResponse, parseIncrementalResponse,
+  mapFirstGenToNodes, mapIncrementalToNodes,
+} from '@/services/mindmapAiService';
+import { getApiKey } from '@/services/translationService';
+import type { Book, TocItem } from '@/types/book';
+import type { MindmapNode, MindmapMeta, NodeType } from '@/types/mindmap';
+
+// ── Undo slot ──────────────────────────────────────────────────────────────
+
+type UndoSlot =
+  | { type: 'edit'; snapshot: MindmapNode }
+  | { type: 'add'; id: string }
+  | { type: 'delete-subtree'; snapshots: MindmapNode[] }
+  | { type: 'lock'; id: string; wasLocked: boolean };
+
+// ── Store interface ────────────────────────────────────────────────────────
+
+interface MindmapStore {
+  bookId: string | null;
+  nodes: MindmapNode[];
+  meta: MindmapMeta | null;
+  panelOpen: boolean;
+  isAiRunning: boolean;
+  lastAiAt: number;
+  generationProgress: string | null;
+  syncStatus: 'idle' | 'running' | 'error';
+  syncErrorMsg: string | null;
+  pendingRootSuggestion: string | null;
+  undoSlot: UndoSlot | null;
+
+  loadMindmap: (bookId: string) => Promise<void>;
+  togglePanel: () => void;
+
+  startFirstGeneration: (
+    book: Book,
+    chapters: TocItem[],
+    extractText: (chapterHref: string) => Promise<string>,
+  ) => Promise<void>;
+
+  triggerIncrementalUpdate: (
+    book: Book,
+    batch: {
+      text: string;
+      chapterHref: string;
+      chapterTitle: string;
+      cfiStart: string;
+      cfiEnd: string;
+      pageCount?: number;
+    },
+  ) => Promise<void>;
+
+  triggerReorganize: (
+    book: Book,
+    allText: string,
+  ) => Promise<void>;
+
+  userEditNode: (id: string, label: string) => Promise<void>;
+  userAddNode: (parentId: string, label: string, type: NodeType) => Promise<MindmapNode>;
+  userDeleteNode: (id: string) => Promise<void>;
+  toggleNodeLock: (id: string) => Promise<void>;
+  undoLastOperation: () => Promise<void>;
+
+  acceptRootSuggestion: () => Promise<void>;
+  dismissRootSuggestion: () => void;
+}
+
+// ── Constants ──────────────────────────────────────────────────────────────
+
+const MAX_RETRY = 3;
+const AI_COOLDOWN_MS = 15_000;
+
+// ── Store ──────────────────────────────────────────────────────────────────
+
+export const useMindmapStore = create<MindmapStore>((set, get) => ({
+  bookId: null,
+  nodes: [],
+  meta: null,
+  panelOpen: false,
+  isAiRunning: false,
+  lastAiAt: 0,
+  generationProgress: null,
+  syncStatus: 'idle',
+  syncErrorMsg: null,
+  pendingRootSuggestion: null,
+  undoSlot: null,
+
+  // ── Panel ────────────────────────────────────────────────────────────────
+
+  togglePanel: () => set(s => ({ panelOpen: !s.panelOpen })),
+
+  // ── Load ─────────────────────────────────────────────────────────────────
+
+  loadMindmap: async (bookId) => {
+    set({
+      bookId,
+      nodes: [], meta: null,
+      isAiRunning: false,
+      syncStatus: 'idle', syncErrorMsg: null,
+      pendingRootSuggestion: null, undoSlot: null,
+      generationProgress: null,
+    });
+
+    try {
+      const [nodes, meta] = await Promise.all([svc.getNodes(bookId), svc.getMeta(bookId)]);
+      set({ nodes, meta });
+
+      const pending = await svc.getPendingBatches(bookId);
+      const retryable = pending.filter(b => b.retryCount < MAX_RETRY);
+      const exhausted  = pending.filter(b => b.retryCount >= MAX_RETRY);
+
+      if (exhausted.length > 0) {
+        set({
+          syncStatus: 'error',
+          syncErrorMsg: `${exhausted.length} 个批次已超过最大重试次数，请手动同步`,
+        });
+      } else if (retryable.length > 0) {
+        set({
+          syncStatus: 'error',
+          syncErrorMsg: `有 ${retryable.length} 个批次待重试，打开脑图面板后点击同步`,
+        });
+      }
+    } catch (err) {
+      set({ syncStatus: 'error', syncErrorMsg: String(err) });
+    }
+  },
+
+  // ── First generation ──────────────────────────────────────────────────────
+
+  startFirstGeneration: async (book, chapters, extractText) => {
+    const { isAiRunning, bookId } = get();
+    if (isAiRunning || bookId !== book.id) return;
+
+    const apiKey = await getApiKey();
+    if (!apiKey) {
+      set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
+      return;
+    }
+
+    set({ isAiRunning: true, syncStatus: 'running', syncErrorMsg: null });
+
+    const meta = get().meta;
+    const alreadyDone = new Set(meta?.generatedChapters ?? []);
+    const todo = chapters.filter(ch => !alreadyDone.has(ch.href));
+    const total = todo.length;
+
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        const ch = todo[i];
+        if (get().bookId !== book.id) break;
+
+        set({ generationProgress: `正在分析第 ${i + 1} / ${total} 章…` });
+
+        const text = await extractText(ch.href);
+        if (!text.trim()) continue;
+
+        const batchId = crypto.randomUUID();
+        await svc.createPendingBatch({
+          id: batchId, bookId: book.id,
+          chapterHref: ch.href, textContent: text,
+          cfiStart: null, cfiEnd: null,
+        });
+        await svc.updateBatchStatus(batchId, 'processing');
+
+        try {
+          const currentNodes = get().nodes;
+          let newNodes: MindmapNode[];
+          let rootSuggestion: string | null = null;
+
+          const isFirstChapter = currentNodes.length === 0;
+
+          if (isFirstChapter) {
+            const prompt = buildFirstGenPrompt(book, ch.label, text);
+            const raw = await callDeepSeek(prompt, apiKey);
+            const result = parseFirstGenResponse(raw);
+            const { allNodes, rootNode } = mapFirstGenToNodes(result, book.id, ch.href);
+            newNodes = allNodes;
+            rootSuggestion = rootNode.label;
+          } else {
+            const prompt = buildIncrementalPrompt(
+              book, ch.label, ch.href, currentNodes, text, i + 1,
+            );
+            const raw = await callDeepSeek(prompt, apiKey);
+            const result = parseIncrementalResponse(raw);
+            newNodes = mapIncrementalToNodes(result, book.id, ch.href, currentNodes);
+            rootSuggestion = result.update_root;
+          }
+
+          if (get().bookId !== book.id) break;
+
+          const currentMeta = get().meta;
+          const generatedChapters = [...(currentMeta?.generatedChapters ?? []), ch.href];
+
+          await svc.writeBatchWithNodes(batchId, newNodes, {
+            bookId: book.id,
+            lastGeneratedAt: Date.now(),
+            generatedChapters,
+          });
+
+          const [freshNodes, freshMeta] = await Promise.all([
+            svc.getNodes(book.id),
+            svc.getMeta(book.id),
+          ]);
+          set({ nodes: freshNodes, meta: freshMeta });
+
+          if (rootSuggestion && isFirstChapter) {
+            set({ pendingRootSuggestion: rootSuggestion });
+          } else if (rootSuggestion && !isFirstChapter) {
+            set({ pendingRootSuggestion: rootSuggestion });
+          }
+        } catch (chErr) {
+          await svc.updateBatchStatus(batchId, 'failed', String(chErr));
+        }
+      }
+
+      set({ syncStatus: 'idle', lastAiAt: Date.now(), generationProgress: null });
+    } catch (err) {
+      set({ syncStatus: 'error', syncErrorMsg: String(err), generationProgress: null });
+    } finally {
+      set({ isAiRunning: false });
+    }
+  },
+
+  // ── Incremental update ────────────────────────────────────────────────────
+
+  triggerIncrementalUpdate: async (book, batch) => {
+    const { isAiRunning, lastAiAt, bookId } = get();
+    if (isAiRunning || bookId !== book.id) return;
+    if (Date.now() - lastAiAt < AI_COOLDOWN_MS) return;
+
+    const apiKey = await getApiKey();
+    if (!apiKey) {
+      set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
+      return;
+    }
+
+    set({ isAiRunning: true, syncStatus: 'running', syncErrorMsg: null });
+
+    const batchId = crypto.randomUUID();
+    try {
+      await svc.createPendingBatch({
+        id: batchId, bookId: book.id,
+        chapterHref: batch.chapterHref, textContent: batch.text,
+        cfiStart: batch.cfiStart, cfiEnd: batch.cfiEnd,
+      });
+      await svc.updateBatchStatus(batchId, 'processing');
+
+      const currentNodes = get().nodes;
+      const prompt = buildIncrementalPrompt(
+        book, batch.chapterTitle, batch.chapterHref,
+        currentNodes, batch.text, batch.pageCount ?? 0,
+      );
+      const raw = await callDeepSeek(prompt, apiKey);
+      const result = parseIncrementalResponse(raw);
+
+      if (get().bookId !== book.id) {
+        await svc.updateBatchStatus(batchId, 'failed', '书籍已切换');
+        return;
+      }
+
+      const newNodes = mapIncrementalToNodes(
+        result, book.id, batch.chapterHref, currentNodes, batch.cfiStart,
+      );
+      const currentMeta = get().meta;
+      const generatedChapters = currentMeta?.generatedChapters.includes(batch.chapterHref)
+        ? currentMeta.generatedChapters
+        : [...(currentMeta?.generatedChapters ?? []), batch.chapterHref];
+
+      await svc.writeBatchWithNodes(batchId, newNodes, {
+        bookId: book.id,
+        lastGeneratedAt: Date.now(),
+        generatedChapters,
+      });
+
+      const [freshNodes, freshMeta] = await Promise.all([
+        svc.getNodes(book.id),
+        svc.getMeta(book.id),
+      ]);
+      set({ nodes: freshNodes, meta: freshMeta });
+
+      if (result.update_root) {
+        set({ pendingRootSuggestion: result.update_root });
+      }
+
+      set({ syncStatus: 'idle', lastAiAt: Date.now() });
+    } catch (err) {
+      await svc.updateBatchStatus(batchId, 'failed', String(err)).catch(() => {});
+      set({ syncStatus: 'error', syncErrorMsg: String(err) });
+    } finally {
+      set({ isAiRunning: false });
+    }
+  },
+
+  // ── Reorganize ────────────────────────────────────────────────────────────
+
+  triggerReorganize: async (book, allText) => {
+    const { isAiRunning, bookId } = get();
+    if (isAiRunning || bookId !== book.id) return;
+
+    const apiKey = await getApiKey();
+    if (!apiKey) {
+      set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
+      return;
+    }
+
+    set({ isAiRunning: true, syncStatus: 'running', syncErrorMsg: null });
+
+    try {
+      const currentNodes = get().nodes;
+      const prompt = buildReorganizePrompt(book, allText, currentNodes);
+      const raw = await callDeepSeek(prompt, apiKey, 3000);
+      const result = parseFirstGenResponse(raw);
+
+      if (get().bookId !== book.id) return;
+
+      const { allNodes, rootNode } = mapFirstGenToNodes(result, book.id, '');
+      await svc.rewriteAllNodes(book.id, allNodes, {
+        bookId: book.id,
+        lastGeneratedAt: Date.now(),
+        bookType: result.book_type,
+      });
+
+      const [freshNodes, freshMeta] = await Promise.all([
+        svc.getNodes(book.id),
+        svc.getMeta(book.id),
+      ]);
+      set({
+        nodes: freshNodes, meta: freshMeta,
+        pendingRootSuggestion: rootNode.label,
+        syncStatus: 'idle', lastAiAt: Date.now(),
+      });
+    } catch (err) {
+      set({ syncStatus: 'error', syncErrorMsg: String(err) });
+    } finally {
+      set({ isAiRunning: false });
+    }
+  },
+
+  // ── Node editing ──────────────────────────────────────────────────────────
+
+  userEditNode: async (id, label) => {
+    const node = get().nodes.find(n => n.id === id);
+    if (!node) return;
+    set({ undoSlot: { type: 'edit', snapshot: { ...node } } });
+    const updated: MindmapNode = { ...node, label, nodeSource: 'user', updatedAt: Date.now() };
+    await svc.upsertNode(updated);
+    set(s => ({ nodes: s.nodes.map(n => n.id === id ? updated : n) }));
+  },
+
+  userAddNode: async (parentId, label, type) => {
+    const { bookId, nodes } = get();
+    if (!bookId) throw new Error('No book loaded');
+
+    const siblings = nodes.filter(n => n.parentId === parentId);
+    const maxSort = siblings.reduce((m, n) => Math.max(m, n.sortOrder), -1);
+    const now = Date.now();
+    const newNode: MindmapNode = {
+      id: crypto.randomUUID(), bookId, parentId,
+      label, detail: null, sourceQuote: null, cfiHint: null,
+      nodeType: type, nodeSource: 'user',
+      chapterRef: nodes.find(n => n.id === parentId)?.chapterRef ?? null,
+      isLocked: false, isDeleted: false,
+      sortOrder: maxSort + 1, positionX: null, positionY: null,
+      createdAt: now, updatedAt: now,
+    };
+
+    await svc.upsertNode(newNode);
+    set(s => ({
+      nodes: [...s.nodes, newNode],
+      undoSlot: { type: 'add', id: newNode.id },
+    }));
+    return newNode;
+  },
+
+  userDeleteNode: async (id) => {
+    const allNodes = get().nodes;
+
+    // DFS to collect the node and all descendants
+    const snapshots: MindmapNode[] = [];
+    const queue = [id];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      const node = allNodes.find(n => n.id === cur);
+      if (!node) continue;
+      snapshots.push({ ...node });
+      allNodes.filter(n => n.parentId === cur).forEach(child => queue.push(child.id));
+    }
+
+    set({ undoSlot: { type: 'delete-subtree', snapshots } });
+
+    for (const n of snapshots) {
+      await svc.softDeleteNode(n.id);
+    }
+    const deletedIds = new Set(snapshots.map(n => n.id));
+    set(s => ({ nodes: s.nodes.filter(n => !deletedIds.has(n.id)) }));
+  },
+
+  toggleNodeLock: async (id) => {
+    const node = get().nodes.find(n => n.id === id);
+    if (!node) return;
+    set({ undoSlot: { type: 'lock', id, wasLocked: node.isLocked } });
+    await svc.lockNode(id, !node.isLocked);
+    set(s => ({
+      nodes: s.nodes.map(n => n.id === id ? { ...n, isLocked: !n.isLocked } : n),
+    }));
+  },
+
+  undoLastOperation: async () => {
+    const { undoSlot } = get();
+    if (!undoSlot) return;
+
+    set({ undoSlot: null });
+
+    if (undoSlot.type === 'edit') {
+      await svc.upsertNode(undoSlot.snapshot);
+      set(s => ({
+        nodes: s.nodes.map(n => n.id === undoSlot.snapshot.id ? undoSlot.snapshot : n),
+      }));
+    } else if (undoSlot.type === 'add') {
+      await svc.softDeleteNode(undoSlot.id);
+      set(s => ({ nodes: s.nodes.filter(n => n.id !== undoSlot.id) }));
+    } else if (undoSlot.type === 'delete-subtree') {
+      for (const snap of undoSlot.snapshots) {
+        await svc.upsertNode({ ...snap, isDeleted: false });
+      }
+      set(s => {
+        const restoredIds = new Set(undoSlot.snapshots.map(n => n.id));
+        const without = s.nodes.filter(n => !restoredIds.has(n.id));
+        return { nodes: [...without, ...undoSlot.snapshots.map(n => ({ ...n, isDeleted: false }))] };
+      });
+    } else if (undoSlot.type === 'lock') {
+      await svc.lockNode(undoSlot.id, undoSlot.wasLocked);
+      set(s => ({
+        nodes: s.nodes.map(n => n.id === undoSlot.id ? { ...n, isLocked: undoSlot.wasLocked } : n),
+      }));
+    }
+  },
+
+  // ── Root suggestion ───────────────────────────────────────────────────────
+
+  acceptRootSuggestion: async () => {
+    const { pendingRootSuggestion, nodes, bookId } = get();
+    if (!pendingRootSuggestion || !bookId) return;
+
+    const root = nodes.find(n => n.nodeType === 'core_claim');
+    if (!root) { set({ pendingRootSuggestion: null }); return; }
+
+    const updated = { ...root, label: pendingRootSuggestion, updatedAt: Date.now() };
+    await svc.upsertNode(updated);
+    set(s => ({
+      nodes: s.nodes.map(n => n.id === root.id ? updated : n),
+      pendingRootSuggestion: null,
+    }));
+  },
+
+  dismissRootSuggestion: () => set({ pendingRootSuggestion: null }),
+}));
