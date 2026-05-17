@@ -49,6 +49,57 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
       );
     `,
   },
+  {
+    version: 2,
+    sql: `
+      CREATE TABLE IF NOT EXISTS mind_map_nodes (
+        id           TEXT    PRIMARY KEY,
+        book_id      TEXT    NOT NULL,
+        parent_id    TEXT,
+        label        TEXT    NOT NULL,
+        detail       TEXT,
+        source_quote TEXT,
+        cfi_hint     TEXT,
+        node_type    TEXT    NOT NULL,
+        node_source  TEXT    NOT NULL DEFAULT 'ai',
+        chapter_ref  TEXT,
+        is_locked    INTEGER NOT NULL DEFAULT 0,
+        is_deleted   INTEGER NOT NULL DEFAULT 0,
+        sort_order   INTEGER NOT NULL DEFAULT 0,
+        position_x   REAL,
+        position_y   REAL,
+        created_at   INTEGER NOT NULL,
+        updated_at   INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS mind_map_meta (
+        book_id               TEXT    PRIMARY KEY,
+        book_type             TEXT,
+        root_locked           INTEGER NOT NULL DEFAULT 0,
+        last_generated_at     INTEGER,
+        generated_chapters    TEXT,
+        update_interval_pages INTEGER NOT NULL DEFAULT 5,
+        created_at            INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS mind_map_pending_batches (
+        id           TEXT    PRIMARY KEY,
+        book_id      TEXT    NOT NULL,
+        chapter_href TEXT    NOT NULL,
+        text_content TEXT    NOT NULL,
+        cfi_start    TEXT,
+        cfi_end      TEXT,
+        status       TEXT    NOT NULL DEFAULT 'pending',
+        retry_count  INTEGER NOT NULL DEFAULT 0,
+        error_msg    TEXT,
+        created_at   INTEGER NOT NULL,
+        updated_at   INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+    `,
+  },
 ];
 
 export async function getDb(): Promise<Database> {
