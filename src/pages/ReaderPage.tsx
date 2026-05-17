@@ -306,11 +306,13 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   // ── Mind map ──────────────────────────────────────────────────────────────
   // Use individual selectors so ReaderPage only re-renders when these specific
   // values change, not on every node/meta mutation from AI processing.
-  const panelOpen           = useMindmapStore(s => s.panelOpen);
-  const loadMindmap         = useMindmapStore(s => s.loadMindmap);
-  const togglePanel         = useMindmapStore(s => s.togglePanel);
+  const panelOpen             = useMindmapStore(s => s.panelOpen);
+  const loadMindmap           = useMindmapStore(s => s.loadMindmap);
+  const togglePanel           = useMindmapStore(s => s.togglePanel);
   const processPendingBatches = useMindmapStore(s => s.processPendingBatches);
-  const syncStatus          = useMindmapStore(s => s.syncStatus);
+  const syncStatus            = useMindmapStore(s => s.syncStatus);
+  const mindmapMeta           = useMindmapStore(s => s.meta);
+  const setUpdateIntervalPages = useMindmapStore(s => s.setUpdateIntervalPages);
 
   const { manualSync } = useMindmapCollector(location, getBook, book ?? null);
 
@@ -702,6 +704,33 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                     </button>
                   </div>
                 </div>
+
+                {mindmapMeta && (
+                  <>
+                    <div className="h-px bg-border/40" />
+
+                    {/* Mind map update interval */}
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">脑图更新频率</p>
+                        <span className="text-[10px] text-muted-foreground">每 {mindmapMeta.updateIntervalPages} 页</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={20}
+                        step={1}
+                        value={mindmapMeta.updateIntervalPages}
+                        onChange={e => setUpdateIntervalPages(Number(e.target.value))}
+                        className="w-full h-1.5 accent-primary cursor-pointer"
+                      />
+                      <div className="flex justify-between mt-1">
+                        <span className="text-[9px] text-muted-foreground/60">1</span>
+                        <span className="text-[9px] text-muted-foreground/60">20</span>
+                      </div>
+                    </div>
+                  </>
+                )}
 
               </div>
             </PopoverContent>
