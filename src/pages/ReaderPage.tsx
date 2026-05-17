@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, List, X, Settings2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, List, X, Settings2, Network } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -11,11 +12,15 @@ import type { ReaderTheme } from '@/hooks/useEpub';
 import { useBookStore, getBookSource } from '@/stores/bookStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useTranslationStore } from '@/stores/translationStore';
+import { useMindmapStore } from '@/stores/mindmapStore';
+import { useMindmapCollector } from '@/hooks/useMindmapCollector';
+import { MindmapPanel } from '@/components/MindmapPanel';
 import { translate } from '@/services/translationService';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { READER_FONTS, READER_FONT_SIZES } from '@/types/book';
 import type { TocItem } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
+import type { MindmapNode } from '@/types/mindmap';
 
 // ── TOC helpers ────────────────────────────────────────────────────────────
 
@@ -295,8 +300,114 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     fontFamily, fontSize, theme,
     prev, next, display,
     setFontFamily, setFontSize, setTheme,
-    addHighlight,
+    addHighlight, removeHighlight, getBook,
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, closeBubble);
+
+  // ── Mind map ──────────────────────────────────────────────────────────────
+  // Use individual selectors so ReaderPage only re-renders when these specific
+  // values change, not on every node/meta mutation from AI processing.
+  const panelOpen           = useMindmapStore(s => s.panelOpen);
+  const loadMindmap         = useMindmapStore(s => s.loadMindmap);
+  const togglePanel         = useMindmapStore(s => s.togglePanel);
+  const processPendingBatches = useMindmapStore(s => s.processPendingBatches);
+  const syncStatus          = useMindmapStore(s => s.syncStatus);
+
+  const { manualSync } = useMindmapCollector(location, getBook, book ?? null);
+
+  // Load mind map data when the book is ready
+  useEffect(() => {
+    if (!ready || !book) return;
+    loadMindmap(book.id);
+  }, [ready, book?.id, loadMindmap]);
+
+  // Auto-retry pending batches once per book when syncStatus settles to 'error'.
+  // retryAttemptedRef guards against re-triggering on the same book.
+  const retryAttemptedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || !book || syncStatus !== 'error') return;
+    if (retryAttemptedRef.current === book.id) return;
+    retryAttemptedRef.current = book.id;
+    processPendingBatches(book);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, book?.id, syncStatus, processPendingBatches]);
+
+  // ── Jump to source ────────────────────────────────────────────────────────
+  const jumpToSource = useCallback((node: MindmapNode) => {
+    if (node.cfiHint) {
+      display(node.cfiHint);
+      // After render: briefly highlight the CFI position
+      const cleanup = () => {
+        addHighlight(node.cfiHint!, 'jump-tmp');
+        setTimeout(() => removeHighlight(node.cfiHint!), 2000);
+      };
+      // Small delay to let display() initiate the render
+      setTimeout(cleanup, 300);
+      return;
+    }
+
+    if (node.chapterRef) {
+      display(node.chapterRef);
+
+      if (!node.sourceQuote) {
+        toast('已跳转到章节开头（无原文标注）');
+        return;
+      }
+
+      const quote = node.sourceQuote;
+
+      // Wait for epubjs to render the new page, then search for the quote
+      const timeout = setTimeout(() => {
+        toast('无法精确定位，已跳转到章节开头');
+      }, 3000);
+
+      const tryHighlight = () => {
+        clearTimeout(timeout);
+        try {
+          const iframes = document.querySelectorAll('iframe');
+          let found = false;
+          for (const frame of iframes) {
+            const doc = frame.contentDocument;
+            if (!doc) continue;
+            const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+            const matches: Range[] = [];
+            let textNode: Node | null;
+            while ((textNode = walker.nextNode())) {
+              const idx = (textNode.textContent ?? '').indexOf(quote.slice(0, 30));
+              if (idx !== -1) {
+                const r = doc.createRange();
+                r.setStart(textNode, idx);
+                r.setEnd(textNode, Math.min(idx + quote.length, (textNode.textContent ?? '').length));
+                matches.push(r);
+              }
+            }
+            if (matches.length > 0) {
+              found = true;
+              const target = matches[matches.length - 1];
+              target.startContainer.parentElement?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              if (matches.length > 1) {
+                toast(`找到 ${matches.length} 处，已定位到最近一处`);
+              }
+              break;
+            }
+          }
+          if (!found) toast('无法精确定位，已跳转到章节开头');
+        } catch {
+          toast('无法精确定位，已跳转到章节开头');
+        }
+      };
+
+      // epubjs emits 'rendered' after the new section is shown; we poll as fallback
+      setTimeout(tryHighlight, 600);
+      return;
+    }
+
+    toast('该节点无原文信息');
+  }, [display, addHighlight, removeHighlight]);
+
+  // ── Reflow epubjs after panel transition ─────────────────────────────────
+  const handlePanelTransitionEnd = useCallback(() => {
+    if (location?.cfi) display(location.cfi);
+  }, [location?.cfi, display]);
 
   // Close translation bubble on every page navigation.
   // Root cause: epubjs never emits a "selection cleared" event, and none of the
@@ -472,6 +583,16 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           <List className="h-[15px] w-[15px]" />
         </Button>
 
+        <Button
+          variant="ghost"
+          size="icon"
+          className={cn('h-7 w-7 shrink-0', panelOpen && 'text-primary')}
+          onClick={togglePanel}
+          title="脑图"
+        >
+          <Network className="h-[15px] w-[15px]" />
+        </Button>
+
         <div className="absolute inset-x-0 flex items-center justify-center pointer-events-none">
           <span className="text-sm font-medium text-foreground/80 truncate max-w-[45%]">
             {book.title}
@@ -588,9 +709,12 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         </div>
       </div>
 
+      {/* ── Content area (reader + mindmap panel side by side) ─────────── */}
+      <div className="relative flex flex-1 min-h-0 overflow-hidden">
+
       {/* ── Reader area ────────────────────────────────────────────────── */}
       <div
-        className="flex-1 relative overflow-hidden transition-colors duration-300"
+        className="flex-1 relative overflow-hidden transition-colors duration-300 min-w-0"
         style={{ backgroundColor: themeBg }}
         onMouseMove={e => {
           const rect = e.currentTarget.getBoundingClientRect();
@@ -685,6 +809,19 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             </Button>
           </div>
         </div>
+      </div>
+
+      {/* ── Mind map panel — always mounted so CSS transition plays on both open and close */}
+      {book && (
+        <MindmapPanel
+          book={book}
+          manualSync={manualSync}
+          onJumpToSource={jumpToSource}
+          onTransitionEnd={handlePanelTransitionEnd}
+          containerWidth={readerAreaRef.current?.offsetWidth ?? 800}
+        />
+      )}
+
       </div>
     </div>
   );
