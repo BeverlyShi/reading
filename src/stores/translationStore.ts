@@ -69,7 +69,15 @@ export const useTranslationStore = create<TranslationStore>((set) => ({
   closeBubble: () => set({ bubble: { ...BUBBLE_INIT } }),
 
   loadApiKey: async () => {
-    const apiKey = await svc.getApiKey();
+    let apiKey = await svc.getApiKey();
+    if (!apiKey) {
+      const legacy = await svc.getLegacyApiKey();
+      if (legacy) {
+        await svc.saveApiKey(legacy);
+        await svc.clearLegacyApiKey();
+        apiKey = legacy;
+      }
+    }
     set({ apiKey });
   },
   setApiKey: async (key) => {
