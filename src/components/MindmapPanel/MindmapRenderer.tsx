@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import MindElixir from 'mind-elixir';
 import 'mind-elixir/style.css';
 import type { MindElixirInstance, MindElixirData, NodeObj } from 'mind-elixir';
+import { Loader2, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
 import { useMindmapStore } from '@/stores/mindmapStore';
+import { createMindmapTrace, mindmapDebug, mindmapWarn } from '@/utils/mindmapDebug';
 import { NodeContextMenu } from './NodeContextMenu';
 import type { MindmapNode } from '@/types/mindmap';
 
@@ -16,19 +19,35 @@ function isBusOperation(v: unknown): v is BusOperation {
 
 interface MindmapRendererProps {
   onJumpToSource: (node: MindmapNode) => void;
+  /** Force a flush of the current chapter — surfaced as the empty-state CTA. */
+  manualSync: () => void;
 }
 
 // ── Data conversion ────────────────────────────────────────────────────────
 
 function flatToMindElixirData(nodes: MindmapNode[]): MindElixirData | null {
-  if (nodes.length === 0) return null;
+  const traceId = createMindmapTrace('renderer-data');
+  if (nodes.length === 0) {
+    mindmapWarn(traceId, 'flatToMindElixirData:emptyNodes');
+    return null;
+  }
 
   const root = nodes.find(n => n.nodeType === 'core_claim' && !n.parentId);
   if (!root) {
     const fallback = nodes[0];
     if (!fallback) return null;
+    mindmapWarn(traceId, 'flatToMindElixirData:missingRootUsingFallback', {
+      fallbackId: fallback.id,
+      fallbackLabel: fallback.label,
+      nodeCount: nodes.length,
+    });
     return buildTree(nodes, fallback.id);
   }
+  mindmapDebug(traceId, 'flatToMindElixirData:rootFound', {
+    rootId: root.id,
+    rootLabel: root.label,
+    nodeCount: nodes.length,
+  });
   return buildTree(nodes, root.id);
 }
 
@@ -53,7 +72,7 @@ function buildTree(nodes: MindmapNode[], rootId: string): MindElixirData {
 
 // ── Component ──────────────────────────────────────────────────────────────
 
-export function MindmapRenderer({ onJumpToSource }: MindmapRendererProps) {
+export function MindmapRenderer({ onJumpToSource, manualSync }: MindmapRendererProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mindRef      = useRef<MindElixirInstance | null>(null);
 
@@ -62,7 +81,13 @@ export function MindmapRenderer({ onJumpToSource }: MindmapRendererProps) {
   const prevNodesRef = useRef<MindmapNode[]>([]);
 
   const nodes        = useMindmapStore(s => s.nodes);
+  const syncStatus   = useMindmapStore(s => s.syncStatus);
+  const syncErrorMsg = useMindmapStore(s => s.syncErrorMsg);
+  const isAiRunning  = useMindmapStore(s => s.isAiRunning);
   const userEditNode = useMindmapStore(s => s.userEditNode);
+
+  const isEmpty = nodes.length === 0;
+  const isRunning = isAiRunning || syncStatus === 'running';
 
   // ── Context menu state ─────────────────────────────────────────────────
   const [ctxMenu, setCtxMenu] = useState<{ node: MindmapNode; x: number; y: number } | null>(null);
@@ -78,6 +103,9 @@ export function MindmapRenderer({ onJumpToSource }: MindmapRendererProps) {
       contextMenu: false,
       toolBar: false,
       keypress: false,
+      // Force light theme so mind-elixir doesn't inherit OS dark mode while the
+      // app itself is always light (Tailwind dark mode is class-based, not OS-based).
+      theme: MindElixir.THEME,
       before: {
         // Route structural operations through our store; prevent built-in shortcuts
         addChild: () => false,
@@ -89,9 +117,16 @@ export function MindmapRenderer({ onJumpToSource }: MindmapRendererProps) {
 
     const initialData = flatToMindElixirData(nodes);
     if (initialData) {
+      mindmapDebug(createMindmapTrace('renderer'), 'mindElixir:initWithData', {
+        rootId: initialData.nodeData.id,
+        rootTopic: initialData.nodeData.topic,
+      });
       mind.init(initialData);
     } else {
-      mind.init({ nodeData: { id: 'root', topic: '加载中…' } });
+      // Init with a minimal hidden root so the instance is ready for later data.
+      // The empty-state overlay covers this until real nodes arrive.
+      mindmapDebug(createMindmapTrace('renderer'), 'mindElixir:initPlaceholder');
+      mind.init({ nodeData: { id: 'root-placeholder', topic: '' } });
     }
 
     // ── finishEdit: user edited a node label inline ────────────────────
@@ -162,12 +197,57 @@ export function MindmapRenderer({ onJumpToSource }: MindmapRendererProps) {
     if (!hasAdded && !hasRemoved && !hasEdited) return;
 
     const data = flatToMindElixirData(nodes);
-    if (data) mind.refresh(data);
+    if (data) {
+      mindmapDebug(createMindmapTrace('renderer'), 'mindElixir:refresh', {
+        nodeCount: nodes.length,
+        hasAdded,
+        hasRemoved,
+        hasEdited,
+        rootId: data.nodeData.id,
+        rootTopic: data.nodeData.topic,
+      });
+      mind.refresh(data);
+    }
   }, [nodes]);
 
   return (
-    <div className="relative flex-1 min-h-0 overflow-hidden">
+    <div className="relative flex-1 min-h-0 overflow-hidden bg-background">
       <div ref={containerRef} className="w-full h-full" />
+
+      {/* Empty / loading overlay — covers the mind-elixir canvas when there's no data */}
+      {isEmpty && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background">
+          {isRunning ? (
+            <>
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+              <p className="text-sm text-muted-foreground">正在生成脑图…</p>
+            </>
+          ) : syncStatus === 'error' ? (
+            <>
+              <p className="text-sm text-destructive text-center px-6 leading-relaxed">
+                {syncErrorMsg ?? '同步失败'}
+              </p>
+              <p className="text-xs text-muted-foreground">点击右上角同步按钮重试</p>
+            </>
+          ) : (
+            <div className="flex flex-col items-center gap-4 px-6 text-center">
+              <p className="text-sm text-muted-foreground leading-relaxed">
+                继续阅读，翻够若干页或翻到下一章<br />脑图将自动生成
+              </p>
+              <Button
+                variant="default"
+                size="sm"
+                onClick={manualSync}
+                className="gap-1.5"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                立即生成本章
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
       {ctxMenu && (
         <NodeContextMenu
           node={ctxMenu.node}

@@ -35,7 +35,7 @@ export function MindmapToolbar({ book, manualSync, onClose }: MindmapToolbarProp
   const syncLabel =
     running ? '同步中…' :
     syncStatus === 'error' ? '重试' :
-    '同步';
+    '立即生成本章';
 
   return (
     <div className="flex flex-col shrink-0 border-b border-border/40">
@@ -83,7 +83,7 @@ export function MindmapToolbar({ book, manualSync, onClose }: MindmapToolbarProp
       </div>
 
       {/* Error banner */}
-      {syncStatus === 'error' && syncErrorMsg && (
+      {syncErrorMsg && (
         <div className="px-3 pb-2">
           <p className="text-[11px] text-destructive leading-snug">{syncErrorMsg}</p>
         </div>
