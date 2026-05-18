@@ -6,6 +6,7 @@ import { Loader2, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useMindmapStore } from '@/stores/mindmapStore';
+import { createMindmapTrace, mindmapDebug, mindmapWarn } from '@/utils/mindmapDebug';
 import { NodeContextMenu } from './NodeContextMenu';
 import type { MindmapNode } from '@/types/mindmap';
 
@@ -25,14 +26,28 @@ interface MindmapRendererProps {
 // ── Data conversion ────────────────────────────────────────────────────────
 
 function flatToMindElixirData(nodes: MindmapNode[]): MindElixirData | null {
-  if (nodes.length === 0) return null;
+  const traceId = createMindmapTrace('renderer-data');
+  if (nodes.length === 0) {
+    mindmapWarn(traceId, 'flatToMindElixirData:emptyNodes');
+    return null;
+  }
 
   const root = nodes.find(n => n.nodeType === 'core_claim' && !n.parentId);
   if (!root) {
     const fallback = nodes[0];
     if (!fallback) return null;
+    mindmapWarn(traceId, 'flatToMindElixirData:missingRootUsingFallback', {
+      fallbackId: fallback.id,
+      fallbackLabel: fallback.label,
+      nodeCount: nodes.length,
+    });
     return buildTree(nodes, fallback.id);
   }
+  mindmapDebug(traceId, 'flatToMindElixirData:rootFound', {
+    rootId: root.id,
+    rootLabel: root.label,
+    nodeCount: nodes.length,
+  });
   return buildTree(nodes, root.id);
 }
 
@@ -102,10 +117,15 @@ export function MindmapRenderer({ onJumpToSource, manualSync }: MindmapRendererP
 
     const initialData = flatToMindElixirData(nodes);
     if (initialData) {
+      mindmapDebug(createMindmapTrace('renderer'), 'mindElixir:initWithData', {
+        rootId: initialData.nodeData.id,
+        rootTopic: initialData.nodeData.topic,
+      });
       mind.init(initialData);
     } else {
       // Init with a minimal hidden root so the instance is ready for later data.
       // The empty-state overlay covers this until real nodes arrive.
+      mindmapDebug(createMindmapTrace('renderer'), 'mindElixir:initPlaceholder');
       mind.init({ nodeData: { id: 'root-placeholder', topic: '' } });
     }
 
@@ -177,7 +197,17 @@ export function MindmapRenderer({ onJumpToSource, manualSync }: MindmapRendererP
     if (!hasAdded && !hasRemoved && !hasEdited) return;
 
     const data = flatToMindElixirData(nodes);
-    if (data) mind.refresh(data);
+    if (data) {
+      mindmapDebug(createMindmapTrace('renderer'), 'mindElixir:refresh', {
+        nodeCount: nodes.length,
+        hasAdded,
+        hasRemoved,
+        hasEdited,
+        rootId: data.nodeData.id,
+        rootTopic: data.nodeData.topic,
+      });
+      mind.refresh(data);
+    }
   }, [nodes]);
 
   return (

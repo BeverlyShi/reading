@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from './env';
 import { getDb } from './db';
+import { appFetch } from './httpClient';
 import type { Translation, TranslationResult } from '@/types/translation';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
@@ -21,7 +22,7 @@ export async function translate(
     : `Sentence: "${selectedText}"\n` +
       `JSON format: {"translation":"中文翻译","partOfSpeech":"","explanation":""}`;
 
-  const res = await fetch(DEEPSEEK_API_URL, {
+  const res = await appFetch(DEEPSEEK_API_URL, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,

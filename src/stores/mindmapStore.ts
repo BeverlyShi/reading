@@ -8,6 +8,12 @@ import {
 } from '@/services/mindmapAiService';
 import { useTranslationStore } from './translationStore';
 import { normalizeHref } from '@/utils/hrefUtils';
+import {
+  createMindmapTrace,
+  mindmapDebug,
+  mindmapError,
+  mindmapWarn,
+} from '@/utils/mindmapDebug';
 import type { Book, TocItem } from '@/types/book';
 import type { MindmapNode, MindmapMeta, NodeType } from '@/types/mindmap';
 
@@ -101,6 +107,8 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
   // ── Load ─────────────────────────────────────────────────────────────────
 
   loadMindmap: async (bookId) => {
+    const traceId = createMindmapTrace('load');
+    mindmapDebug(traceId, 'loadMindmap:start', { bookId });
     set({
       bookId,
       nodes: [], meta: null,
@@ -112,11 +120,20 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
 
     try {
       const [nodes, meta] = await Promise.all([svc.getNodes(bookId), svc.getMeta(bookId)]);
+      mindmapDebug(traceId, 'loadMindmap:dbLoaded', {
+        nodeCount: nodes.length,
+        meta,
+      });
       set({ nodes, meta });
 
       const pending = await svc.getPendingBatches(bookId);
       const retryable = pending.filter(b => b.retryCount < MAX_RETRY);
       const exhausted  = pending.filter(b => b.retryCount >= MAX_RETRY);
+      mindmapDebug(traceId, 'loadMindmap:pendingBatches', {
+        pendingCount: pending.length,
+        retryableCount: retryable.length,
+        exhaustedCount: exhausted.length,
+      });
 
       if (exhausted.length > 0) {
         set({
@@ -130,6 +147,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
         });
       }
     } catch (err) {
+      mindmapError(traceId, 'loadMindmap:error', err, { bookId });
       set({ syncStatus: 'error', syncErrorMsg: String(err) });
     }
   },
@@ -137,17 +155,31 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
   // ── Process pending batches (Phase 2 hollow-promise fix) ─────────────────
 
   processPendingBatches: async (book) => {
+    const traceId = createMindmapTrace('pending');
     const { isAiRunning, bookId } = get();
-    if (isAiRunning || bookId !== book.id) return;
+    mindmapDebug(traceId, 'processPendingBatches:start', {
+      bookId: book.id,
+      storeBookId: bookId,
+      isAiRunning,
+    });
+    if (isAiRunning || bookId !== book.id) {
+      mindmapWarn(traceId, 'processPendingBatches:skipped', { isAiRunning, bookId });
+      return;
+    }
 
     const apiKey = useTranslationStore.getState().apiKey;
     if (!apiKey) {
+      mindmapWarn(traceId, 'processPendingBatches:missingApiKey');
       set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
       return;
     }
 
     const pending = await svc.getPendingBatches(book.id);
     const retryable = pending.filter(b => b.retryCount < MAX_RETRY);
+    mindmapDebug(traceId, 'processPendingBatches:loaded', {
+      pendingCount: pending.length,
+      retryableCount: retryable.length,
+    });
     if (retryable.length === 0) return;
 
     set({ isAiRunning: true, syncStatus: 'running' });
@@ -174,28 +206,30 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
           const currentNodes = get().nodes;
           let newNodes: MindmapNode[];
           let rootSuggestion: string | null = null;
+          let generatedBookType: MindmapMeta['bookType'] | undefined;
 
           if (currentNodes.length === 0) {
             // No root yet — use first-gen flow to bootstrap
-            const prompt = buildFirstGenPrompt(book, chapterTitle, batch.textContent);
-            const raw = await callDeepSeek(prompt, apiKey);
+            const prompt = buildFirstGenPrompt(book, chapterTitle, batch.textContent, traceId);
+            const raw = await callDeepSeek(prompt, apiKey, 2000, traceId);
             const result = parseFirstGenResponse(raw);
             if (get().bookId !== book.id) break;
             const { allNodes, rootNode } = mapFirstGenToNodes(
-              result, book.id, batch.chapterHref, batch.cfiStart,
+              result, book.id, batch.chapterHref, batch.cfiStart, traceId,
             );
             newNodes = allNodes;
             rootSuggestion = rootNode.label;
+            generatedBookType = result.book_type;
           } else {
             const prompt = buildIncrementalPrompt(
               book, chapterTitle, batch.chapterHref,
-              currentNodes, batch.textContent, 0,
+              currentNodes, batch.textContent, 0, traceId,
             );
-            const raw = await callDeepSeek(prompt, apiKey);
+            const raw = await callDeepSeek(prompt, apiKey, 2000, traceId);
             const result = parseIncrementalResponse(raw);
             if (get().bookId !== book.id) break;
             newNodes = mapIncrementalToNodes(
-              result, book.id, batch.chapterHref, currentNodes, batch.cfiStart,
+              result, book.id, batch.chapterHref, currentNodes, batch.cfiStart, traceId,
             );
             rootSuggestion = result.update_root;
           }
@@ -210,6 +244,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
 
           await svc.writeBatchWithNodes(batch.id, newNodes, {
             bookId: book.id,
+            bookType: generatedBookType,
             lastGeneratedAt: Date.now(),
             generatedChapters,
           });
@@ -218,12 +253,22 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
             svc.getNodes(book.id),
             svc.getMeta(book.id),
           ]);
+          mindmapDebug(traceId, 'processPendingBatches:dbReloaded', {
+            batchId: batch.id,
+            writtenNodes: newNodes.length,
+            freshNodeCount: freshNodes.length,
+            freshMeta,
+          });
           set({ nodes: freshNodes, meta: freshMeta });
 
           if (rootSuggestion && currentNodes.length > 0) {
             set({ pendingRootSuggestion: rootSuggestion });
           }
         } catch (chErr) {
+          mindmapError(traceId, 'processPendingBatches:batchFailed', chErr, {
+            batchId: batch.id,
+            chapterHref: batch.chapterHref,
+          });
           await svc.updateBatchStatus(batch.id, 'failed', String(chErr)).catch(() => {});
         }
       }
@@ -241,6 +286,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
         set({ syncStatus: 'idle', syncErrorMsg: null, lastAiAt: Date.now() });
       }
     } catch (err) {
+      mindmapError(traceId, 'processPendingBatches:error', err, { bookId: book.id });
       set({ syncStatus: 'error', syncErrorMsg: String(err) });
     } finally {
       set({ isAiRunning: false });
@@ -250,11 +296,22 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
   // ── First generation ──────────────────────────────────────────────────────
 
   startFirstGeneration: async (book, chapters, extractText) => {
+    const traceId = createMindmapTrace('first-gen');
     const { isAiRunning, bookId } = get();
-    if (isAiRunning || bookId !== book.id) return;
+    mindmapDebug(traceId, 'startFirstGeneration:start', {
+      bookId: book.id,
+      storeBookId: bookId,
+      isAiRunning,
+      chapters: chapters.length,
+    });
+    if (isAiRunning || bookId !== book.id) {
+      mindmapWarn(traceId, 'startFirstGeneration:skipped', { isAiRunning, bookId });
+      return;
+    }
 
     const apiKey = useTranslationStore.getState().apiKey;
     if (!apiKey) {
+      mindmapWarn(traceId, 'startFirstGeneration:missingApiKey');
       set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
       return;
     }
@@ -275,7 +332,17 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
         set({ generationProgress: `正在分析第 ${i + 1} / ${total} 章…` });
 
         const text = await extractText(ch.href);
-        if (!text.trim()) continue;
+        mindmapDebug(traceId, 'startFirstGeneration:chapterText', {
+          index: i + 1,
+          total,
+          href: ch.href,
+          title: ch.label,
+          textLength: text.length,
+        });
+        if (!text.trim()) {
+          mindmapWarn(traceId, 'startFirstGeneration:emptyChapterText', { href: ch.href });
+          continue;
+        }
 
         const batchId = crypto.randomUUID();
         await svc.createPendingBatch({
@@ -289,23 +356,25 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
           const currentNodes = get().nodes;
           let newNodes: MindmapNode[];
           let rootSuggestion: string | null = null;
+          let generatedBookType: MindmapMeta['bookType'] | undefined;
 
           const isFirstChapter = currentNodes.length === 0;
 
           if (isFirstChapter) {
-            const prompt = buildFirstGenPrompt(book, ch.label, text);
-            const raw = await callDeepSeek(prompt, apiKey);
+            const prompt = buildFirstGenPrompt(book, ch.label, text, traceId);
+            const raw = await callDeepSeek(prompt, apiKey, 2000, traceId);
             const result = parseFirstGenResponse(raw);
-            const { allNodes, rootNode } = mapFirstGenToNodes(result, book.id, ch.href);
+            const { allNodes, rootNode } = mapFirstGenToNodes(result, book.id, ch.href, null, traceId);
             newNodes = allNodes;
             rootSuggestion = rootNode.label;
+            generatedBookType = result.book_type;
           } else {
             const prompt = buildIncrementalPrompt(
-              book, ch.label, ch.href, currentNodes, text, i + 1,
+              book, ch.label, ch.href, currentNodes, text, i + 1, traceId,
             );
-            const raw = await callDeepSeek(prompt, apiKey);
+            const raw = await callDeepSeek(prompt, apiKey, 2000, traceId);
             const result = parseIncrementalResponse(raw);
-            newNodes = mapIncrementalToNodes(result, book.id, ch.href, currentNodes);
+            newNodes = mapIncrementalToNodes(result, book.id, ch.href, currentNodes, null, traceId);
             rootSuggestion = result.update_root;
           }
 
@@ -316,6 +385,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
 
           await svc.writeBatchWithNodes(batchId, newNodes, {
             bookId: book.id,
+            bookType: generatedBookType,
             lastGeneratedAt: Date.now(),
             generatedChapters,
           });
@@ -324,18 +394,29 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
             svc.getNodes(book.id),
             svc.getMeta(book.id),
           ]);
+          mindmapDebug(traceId, 'startFirstGeneration:dbReloaded', {
+            batchId,
+            writtenNodes: newNodes.length,
+            freshNodeCount: freshNodes.length,
+            freshMeta,
+          });
           set({ nodes: freshNodes, meta: freshMeta });
 
           if (rootSuggestion && !isFirstChapter) {
             set({ pendingRootSuggestion: rootSuggestion });
           }
         } catch (chErr) {
+          mindmapError(traceId, 'startFirstGeneration:chapterFailed', chErr, {
+            href: ch.href,
+            batchId,
+          });
           await svc.updateBatchStatus(batchId, 'failed', String(chErr));
         }
       }
 
       set({ syncStatus: 'idle', syncErrorMsg: null, lastAiAt: Date.now(), generationProgress: null });
     } catch (err) {
+      mindmapError(traceId, 'startFirstGeneration:error', err, { bookId: book.id });
       set({ syncStatus: 'error', syncErrorMsg: String(err), generationProgress: null });
     } finally {
       set({ isAiRunning: false });
@@ -345,12 +426,34 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
   // ── Incremental update ────────────────────────────────────────────────────
 
   triggerIncrementalUpdate: async (book, batch) => {
+    const traceId = createMindmapTrace('incremental');
     const { isAiRunning, lastAiAt, bookId } = get();
-    if (isAiRunning || bookId !== book.id) return false;
-    if (Date.now() - lastAiAt < AI_COOLDOWN_MS) return false;
+    mindmapDebug(traceId, 'triggerIncrementalUpdate:start', {
+      bookId: book.id,
+      storeBookId: bookId,
+      isAiRunning,
+      sinceLastAiMs: Date.now() - lastAiAt,
+      chapterHref: batch.chapterHref,
+      chapterTitle: batch.chapterTitle,
+      textLength: batch.text.length,
+      cfiStart: batch.cfiStart,
+      cfiEnd: batch.cfiEnd,
+    });
+    if (isAiRunning || bookId !== book.id) {
+      mindmapWarn(traceId, 'triggerIncrementalUpdate:skippedBusyOrBookMismatch', { isAiRunning, bookId });
+      return false;
+    }
+    if (Date.now() - lastAiAt < AI_COOLDOWN_MS) {
+      mindmapWarn(traceId, 'triggerIncrementalUpdate:skippedCooldown', {
+        sinceLastAiMs: Date.now() - lastAiAt,
+        cooldownMs: AI_COOLDOWN_MS,
+      });
+      return false;
+    }
 
     const apiKey = useTranslationStore.getState().apiKey;
     if (!apiKey) {
+      mindmapWarn(traceId, 'triggerIncrementalUpdate:missingApiKey');
       set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
       return false;
     }
@@ -372,12 +475,13 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
       const currentNodes = get().nodes;
       let newNodes: MindmapNode[];
       let rootSuggestion: string | null = null;
+      let generatedBookType: MindmapMeta['bookType'] | undefined;
 
       if (currentNodes.length === 0) {
         // No root node yet — bootstrap with first-gen flow so mapFirstGenToNodes
         // creates the core_claim root that incremental updates can attach to.
-        const prompt = buildFirstGenPrompt(book, batch.chapterTitle, batch.text);
-        const raw = await callDeepSeek(prompt, apiKey);
+        const prompt = buildFirstGenPrompt(book, batch.chapterTitle, batch.text, traceId);
+        const raw = await callDeepSeek(prompt, apiKey, 2000, traceId);
         const result = parseFirstGenResponse(raw);
 
         if (get().bookId !== book.id) {
@@ -386,16 +490,17 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
         }
 
         const { allNodes, rootNode } = mapFirstGenToNodes(
-          result, book.id, batch.chapterHref, batch.cfiStart,
+          result, book.id, batch.chapterHref, batch.cfiStart, traceId,
         );
         newNodes = allNodes;
         rootSuggestion = rootNode.label;
+        generatedBookType = result.book_type;
       } else {
         const prompt = buildIncrementalPrompt(
           book, batch.chapterTitle, batch.chapterHref,
-          currentNodes, batch.text, batch.pageCount ?? 0,
+          currentNodes, batch.text, batch.pageCount ?? 0, traceId,
         );
-        const raw = await callDeepSeek(prompt, apiKey);
+        const raw = await callDeepSeek(prompt, apiKey, 2000, traceId);
         const result = parseIncrementalResponse(raw);
 
         if (get().bookId !== book.id) {
@@ -404,7 +509,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
         }
 
         newNodes = mapIncrementalToNodes(
-          result, book.id, batch.chapterHref, currentNodes, batch.cfiStart,
+          result, book.id, batch.chapterHref, currentNodes, batch.cfiStart, traceId,
         );
         rootSuggestion = result.update_root;
       }
@@ -419,6 +524,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
 
       await svc.writeBatchWithNodes(batchId, newNodes, {
         bookId: book.id,
+        bookType: generatedBookType,
         lastGeneratedAt: Date.now(),
         generatedChapters,
       });
@@ -427,6 +533,12 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
         svc.getNodes(book.id),
         svc.getMeta(book.id),
       ]);
+      mindmapDebug(traceId, 'triggerIncrementalUpdate:dbReloaded', {
+        batchId,
+        writtenNodes: newNodes.length,
+        freshNodeCount: freshNodes.length,
+        freshMeta,
+      });
       set({ nodes: freshNodes, meta: freshMeta });
 
       // Only surface a root-update suggestion when revising an existing tree.
@@ -441,6 +553,10 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
       set({ syncStatus: 'idle', syncErrorMsg: null, lastAiAt: Date.now() });
       return true;
     } catch (err) {
+      mindmapError(traceId, 'triggerIncrementalUpdate:error', err, {
+        batchId,
+        chapterHref: batch.chapterHref,
+      });
       await svc.updateBatchStatus(batchId, 'failed', String(err)).catch(() => {});
       set({ syncStatus: 'error', syncErrorMsg: String(err) });
       return false;
@@ -452,11 +568,19 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
   // ── Reorganize ────────────────────────────────────────────────────────────
 
   triggerReorganize: async (book, allText) => {
+    const traceId = createMindmapTrace('reorganize');
     const { isAiRunning, bookId } = get();
+    mindmapDebug(traceId, 'triggerReorganize:start', {
+      bookId: book.id,
+      storeBookId: bookId,
+      isAiRunning,
+      allTextLength: allText.length,
+    });
     if (isAiRunning || bookId !== book.id) return;
 
     const apiKey = useTranslationStore.getState().apiKey;
     if (!apiKey) {
+      mindmapWarn(traceId, 'triggerReorganize:missingApiKey');
       set({ syncStatus: 'error', syncErrorMsg: '请先在设置中配置 API Key' });
       return;
     }
@@ -465,13 +589,13 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
 
     try {
       const currentNodes = get().nodes;
-      const prompt = buildReorganizePrompt(book, allText, currentNodes);
-      const raw = await callDeepSeek(prompt, apiKey, 3000);
+      const prompt = buildReorganizePrompt(book, allText, currentNodes, traceId);
+      const raw = await callDeepSeek(prompt, apiKey, 3000, traceId);
       const result = parseFirstGenResponse(raw);
 
       if (get().bookId !== book.id) return;
 
-      const { allNodes, rootNode } = mapFirstGenToNodes(result, book.id, '');
+      const { allNodes, rootNode } = mapFirstGenToNodes(result, book.id, '', null, traceId);
       await svc.rewriteAllNodes(book.id, allNodes, {
         bookId: book.id,
         lastGeneratedAt: Date.now(),
@@ -488,6 +612,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
         syncStatus: 'idle', syncErrorMsg: null, lastAiAt: Date.now(),
       });
     } catch (err) {
+      mindmapError(traceId, 'triggerReorganize:error', err, { bookId: book.id });
       set({ syncStatus: 'error', syncErrorMsg: String(err) });
     } finally {
       set({ isAiRunning: false });

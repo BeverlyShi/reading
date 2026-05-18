@@ -1,11 +1,16 @@
+import { invoke } from '@tauri-apps/api/core';
 import { getDb } from './db';
 import { isTauri } from './env';
+import {
+  createMindmapTrace,
+  mindmapDebug,
+  mindmapError,
+  mindmapWarn,
+} from '@/utils/mindmapDebug';
 import type {
   MindmapNode, MindmapMeta, PendingBatch,
   BatchStatus, NodeType, NodeSource, BookType,
 } from '@/types/mindmap';
-
-type DB = Awaited<ReturnType<typeof getDb>>;
 
 // ── Row types ──────────────────────────────────────────────────────────────
 
@@ -105,7 +110,11 @@ function toBatch(row: BatchRow): PendingBatch {
 // ── Meta ───────────────────────────────────────────────────────────────────
 
 export async function getMeta(bookId: string): Promise<MindmapMeta | null> {
-  if (!isTauri()) return null;
+  const traceId = createMindmapTrace('db-meta');
+  if (!isTauri()) {
+    mindmapWarn(traceId, 'getMeta:nonTauriNoop', { bookId });
+    return null;
+  }
   const db = await getDb();
   const rows = await db.select<MetaRow[]>(
     'SELECT * FROM mind_map_meta WHERE book_id = ? LIMIT 1',
@@ -142,13 +151,19 @@ export async function upsertMeta(meta: MindmapMeta): Promise<void> {
 // ── Nodes ──────────────────────────────────────────────────────────────────
 
 export async function getNodes(bookId: string): Promise<MindmapNode[]> {
-  if (!isTauri()) return [];
+  const traceId = createMindmapTrace('db-nodes');
+  if (!isTauri()) {
+    mindmapWarn(traceId, 'getNodes:nonTauriNoop', { bookId });
+    return [];
+  }
   const db = await getDb();
   const rows = await db.select<NodeRow[]>(
     'SELECT * FROM mind_map_nodes WHERE book_id = ? AND is_deleted = 0 ORDER BY sort_order ASC',
     [bookId],
   );
-  return rows.map(toNode);
+  const nodes = rows.map(toNode);
+  mindmapDebug(traceId, 'getNodes:loaded', { bookId, count: nodes.length });
+  return nodes;
 }
 
 export async function upsertNode(node: MindmapNode): Promise<void> {
@@ -234,9 +249,26 @@ export async function getPendingBatches(bookId: string): Promise<PendingBatch[]>
 export async function createPendingBatch(
   batch: Omit<PendingBatch, 'status' | 'retryCount' | 'errorMsg'>,
 ): Promise<void> {
-  if (!isTauri()) return;
+  const traceId = createMindmapTrace('db-batch');
+  if (!isTauri()) {
+    mindmapWarn(traceId, 'createPendingBatch:nonTauriNoop', {
+      id: batch.id,
+      bookId: batch.bookId,
+      chapterHref: batch.chapterHref,
+      textLength: batch.textContent.length,
+    });
+    return;
+  }
   const db = await getDb();
   const now = Date.now();
+  mindmapDebug(traceId, 'createPendingBatch:start', {
+    id: batch.id,
+    bookId: batch.bookId,
+    chapterHref: batch.chapterHref,
+    textLength: batch.textContent.length,
+    cfiStart: batch.cfiStart,
+    cfiEnd: batch.cfiEnd,
+  });
   await db.execute(
     `INSERT INTO mind_map_pending_batches
        (id, book_id, chapter_href, text_content, cfi_start, cfi_end,
@@ -252,8 +284,13 @@ export async function updateBatchStatus(
   status: BatchStatus,
   errorMsg?: string,
 ): Promise<void> {
-  if (!isTauri()) return;
+  const traceId = createMindmapTrace('db-batch');
+  if (!isTauri()) {
+    mindmapWarn(traceId, 'updateBatchStatus:nonTauriNoop', { id, status, errorMsg });
+    return;
+  }
   const db = await getDb();
+  mindmapDebug(traceId, 'updateBatchStatus:start', { id, status, errorMsg });
   await db.execute(
     `UPDATE mind_map_pending_batches
      SET status = ?, error_msg = ?, retry_count = retry_count + ?, updated_at = ?
@@ -269,45 +306,38 @@ export async function writeBatchWithNodes(
   nodes: MindmapNode[],
   metaPatch: Partial<MindmapMeta> & { bookId: string },
 ): Promise<void> {
-  if (!isTauri()) return;
-  const db = await getDb();
-  const now = Date.now();
-
-  await db.execute('BEGIN');
+  const traceId = createMindmapTrace('db-write');
+  if (!isTauri()) {
+    mindmapWarn(traceId, 'writeBatchWithNodes:nonTauriNoop', {
+      batchId,
+      nodeCount: nodes.length,
+      metaPatch,
+    });
+    return;
+  }
+  mindmapDebug(traceId, 'writeBatchWithNodes:begin', {
+    batchId,
+    nodeCount: nodes.length,
+    rootCount: nodes.filter(n => n.nodeType === 'core_claim' && !n.parentId).length,
+    metaPatch,
+  });
   try {
-    for (const node of nodes) {
-      await db.execute(
-        `INSERT INTO mind_map_nodes
-           (id, book_id, parent_id, label, detail, source_quote, cfi_hint,
-            node_type, node_source, chapter_ref, is_locked, is_deleted,
-            sort_order, position_x, position_y, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           label        = excluded.label,
-           detail       = excluded.detail,
-           source_quote = excluded.source_quote,
-           cfi_hint     = excluded.cfi_hint,
-           sort_order   = excluded.sort_order,
-           updated_at   = excluded.updated_at
-         WHERE mind_map_nodes.is_locked = 0`,
-        [
-          node.id, node.bookId, node.parentId, node.label, node.detail,
-          node.sourceQuote, node.cfiHint, node.nodeType, node.nodeSource,
-          node.chapterRef, node.sortOrder, node.positionX, node.positionY,
-          node.createdAt, now,
-        ],
-      );
-    }
-
-    await db.execute(
-      `UPDATE mind_map_pending_batches SET status = 'done', updated_at = ? WHERE id = ?`,
-      [now, batchId],
-    );
-
-    await patchMetaInTx(db, metaPatch, now);
-    await db.execute('COMMIT');
+    await invoke('write_mindmap_batch_with_nodes', {
+      batchId,
+      nodes,
+      meta: metaPatch,
+    });
+    mindmapDebug(traceId, 'writeBatchWithNodes:commit', {
+      batchId,
+      nodeCount: nodes.length,
+      metaPatch,
+    });
   } catch (e) {
-    await db.execute('ROLLBACK');
+    mindmapError(traceId, 'writeBatchWithNodes:error', e, {
+      batchId,
+      nodeCount: nodes.length,
+      metaPatch,
+    });
     throw e;
   }
 }
@@ -317,76 +347,37 @@ export async function rewriteAllNodes(
   newNodes: MindmapNode[],
   metaPatch: Partial<MindmapMeta> & { bookId: string },
 ): Promise<void> {
-  if (!isTauri()) return;
-  const db = await getDb();
-  const now = Date.now();
-
-  await db.execute('BEGIN');
+  const traceId = createMindmapTrace('db-rewrite');
+  if (!isTauri()) {
+    mindmapWarn(traceId, 'rewriteAllNodes:nonTauriNoop', {
+      bookId,
+      nodeCount: newNodes.length,
+      metaPatch,
+    });
+    return;
+  }
+  mindmapDebug(traceId, 'rewriteAllNodes:begin', {
+    bookId,
+    nodeCount: newNodes.length,
+    metaPatch,
+  });
   try {
-    // Preserve locked AI nodes — user explicitly locked them
-    await db.execute(
-      `UPDATE mind_map_nodes SET is_deleted = 1, updated_at = ?
-       WHERE book_id = ? AND node_source = 'ai' AND is_deleted = 0 AND is_locked = 0`,
-      [now, bookId],
-    );
-
-    for (const node of newNodes) {
-      await db.execute(
-        `INSERT INTO mind_map_nodes
-           (id, book_id, parent_id, label, detail, source_quote, cfi_hint,
-            node_type, node_source, chapter_ref, is_locked, is_deleted,
-            sort_order, position_x, position_y, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           is_deleted   = 0,
-           label        = excluded.label,
-           detail       = excluded.detail,
-           source_quote = excluded.source_quote,
-           cfi_hint     = excluded.cfi_hint,
-           sort_order   = excluded.sort_order,
-           updated_at   = excluded.updated_at`,
-        [
-          node.id, node.bookId, node.parentId, node.label, node.detail,
-          node.sourceQuote, node.cfiHint, node.nodeType, node.nodeSource,
-          node.chapterRef, node.sortOrder, node.positionX, node.positionY,
-          node.createdAt, now,
-        ],
-      );
-    }
-
-    await patchMetaInTx(db, metaPatch, now);
-    await db.execute('COMMIT');
+    await invoke('rewrite_mindmap_nodes', {
+      bookId,
+      nodes: newNodes,
+      meta: metaPatch,
+    });
+    mindmapDebug(traceId, 'rewriteAllNodes:commit', {
+      bookId,
+      nodeCount: newNodes.length,
+      metaPatch,
+    });
   } catch (e) {
-    await db.execute('ROLLBACK');
+    mindmapError(traceId, 'rewriteAllNodes:error', e, {
+      bookId,
+      nodeCount: newNodes.length,
+      metaPatch,
+    });
     throw e;
   }
-}
-
-// ── Private ────────────────────────────────────────────────────────────────
-
-async function patchMetaInTx(
-  db: DB,
-  meta: Partial<MindmapMeta> & { bookId: string },
-  now: number,
-): Promise<void> {
-  await db.execute(
-    `INSERT INTO mind_map_meta
-       (book_id, book_type, root_locked, last_generated_at, generated_chapters, update_interval_pages, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(book_id) DO UPDATE SET
-       book_type             = COALESCE(excluded.book_type,             mind_map_meta.book_type),
-       root_locked           = COALESCE(excluded.root_locked,           mind_map_meta.root_locked),
-       last_generated_at     = COALESCE(excluded.last_generated_at,     mind_map_meta.last_generated_at),
-       generated_chapters    = COALESCE(excluded.generated_chapters,    mind_map_meta.generated_chapters),
-       update_interval_pages = COALESCE(excluded.update_interval_pages, mind_map_meta.update_interval_pages)`,
-    [
-      meta.bookId,
-      meta.bookType ?? null,
-      meta.rootLocked != null ? (meta.rootLocked ? 1 : 0) : null,
-      meta.lastGeneratedAt ?? null,
-      meta.generatedChapters ? JSON.stringify(meta.generatedChapters) : null,
-      meta.updateIntervalPages ?? null,
-      now,
-    ],
-  );
 }

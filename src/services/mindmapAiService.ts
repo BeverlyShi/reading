@@ -2,6 +2,13 @@ import type { Book } from '@/types/book';
 import type {
   MindmapNode, NodeType, AiFirstGenResult, AiIncrementalResult, AiArgument,
 } from '@/types/mindmap';
+import {
+  createMindmapTrace,
+  mindmapDebug,
+  mindmapError,
+  summarizeText,
+} from '@/utils/mindmapDebug';
+import { appFetch } from './httpClient';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 
@@ -53,8 +60,9 @@ export function buildFirstGenPrompt(
   book: Book,
   chapterTitle: string,
   text: string,
+  traceId?: string,
 ): { system: string; user: string } {
-  return {
+  const prompt = {
     system:
       '你是一位专业的读书分析师，擅长提炼书籍的核心论点和知识结构。' +
       '请严格返回 JSON，不要包含任何 markdown 代码块或其他格式。',
@@ -82,6 +90,15 @@ export function buildFirstGenPrompt(
       '}\n\n' +
       'arguments 数组 3-5 个元素，每个 argument 的 evidence 1-3 个元素。',
   };
+  mindmapDebug(traceId, 'buildFirstGenPrompt', {
+    bookId: book.id,
+    title: book.title,
+    chapterTitle,
+    sourceText: summarizeText(text),
+    promptLength: prompt.user.length,
+    promptPreview: summarizeText(prompt.user),
+  });
+  return prompt;
 }
 
 export function buildIncrementalPrompt(
@@ -91,6 +108,7 @@ export function buildIncrementalPrompt(
   existingNodes: MindmapNode[],
   text: string,
   pageCount: number,
+  traceId?: string,
 ): { system: string; user: string } {
   const trimmed = trimNodeList(existingNodes, chapterHref);
   const nodesJson = JSON.stringify(
@@ -98,7 +116,7 @@ export function buildIncrementalPrompt(
     null,
     2,
   );
-  return {
+  const prompt = {
     system:
       '你是一位专业的读书分析师，负责维护一本书的知识脑图。' +
       '请严格返回 JSON，不要包含任何 markdown 代码块或其他格式。',
@@ -128,19 +146,32 @@ export function buildIncrementalPrompt(
       '}\n\n' +
       '只添加新内容中出现的新论点/证据，不要重复已有节点。两个数组都可以为空。',
   };
+  mindmapDebug(traceId, 'buildIncrementalPrompt', {
+    bookId: book.id,
+    chapterTitle,
+    chapterHref,
+    pageCount,
+    existingNodes: existingNodes.length,
+    trimmedNodes: trimmed.length,
+    sourceText: summarizeText(text),
+    promptLength: prompt.user.length,
+    promptPreview: summarizeText(prompt.user),
+  });
+  return prompt;
 }
 
 export function buildReorganizePrompt(
   book: Book,
   allText: string,
   existingNodes: MindmapNode[],
+  traceId?: string,
 ): { system: string; user: string } {
   const userNodes = existingNodes.filter(n => n.nodeSource === 'user');
   const userNodesJson =
     userNodes.length > 0
       ? JSON.stringify(userNodes.map(n => ({ id: n.id, label: n.label, type: n.nodeType })), null, 2)
       : '（无用户自定义节点）';
-  return {
+  const prompt = {
     system:
       '你是一位专业的读书分析师，负责从全书视角重新整理知识脑图。' +
       '请严格返回 JSON，不要包含任何 markdown 代码块或其他格式。',
@@ -156,6 +187,15 @@ export function buildReorganizePrompt(
       '}\n\n' +
       'arguments 5-8 个，全面覆盖全书主要论点。',
   };
+  mindmapDebug(traceId, 'buildReorganizePrompt', {
+    bookId: book.id,
+    existingNodes: existingNodes.length,
+    userNodes: userNodes.length,
+    allText: summarizeText(allText),
+    promptLength: prompt.user.length,
+    promptPreview: summarizeText(prompt.user),
+  });
+  return prompt;
 }
 
 // ── Response parsers ────────────────────────────────────────────────────────
@@ -166,19 +206,29 @@ function extractJson(raw: string): string {
 }
 
 export function parseFirstGenResponse(raw: string): AiFirstGenResult {
+  const traceId = createMindmapTrace('parse-first');
+  mindmapDebug(traceId, 'parseFirstGenResponse:raw', summarizeText(raw, 1200));
   const parsed = JSON.parse(extractJson(raw));
   if (!parsed.book_type || !parsed.core_claim_suggestion || !Array.isArray(parsed.arguments)) {
     throw new Error('Invalid first-gen response: missing required fields');
   }
+  mindmapDebug(traceId, 'parseFirstGenResponse:parsed', {
+    bookType: parsed.book_type,
+    coreClaim: parsed.core_claim_suggestion,
+    argumentCount: parsed.arguments.length,
+    evidenceCounts: parsed.arguments.map((a: AiArgument) => a.evidence?.length ?? 0),
+  });
   return parsed as AiFirstGenResult;
 }
 
 export function parseIncrementalResponse(raw: string): AiIncrementalResult {
+  const traceId = createMindmapTrace('parse-incremental');
+  mindmapDebug(traceId, 'parseIncrementalResponse:raw', summarizeText(raw, 1200));
   const parsed = JSON.parse(extractJson(raw));
   if (!Array.isArray(parsed.append_evidence) || !Array.isArray(parsed.new_arguments)) {
     throw new Error('Invalid incremental response: missing required arrays');
   }
-  return {
+  const result = {
     update_root: parsed.update_root ?? null,
     append_evidence: parsed.append_evidence,
     new_arguments: parsed.new_arguments.map((a: Record<string, unknown>) => ({
@@ -186,6 +236,12 @@ export function parseIncrementalResponse(raw: string): AiIncrementalResult {
       action: a.action != null ? String(a.action) : undefined,
     })),
   };
+  mindmapDebug(traceId, 'parseIncrementalResponse:parsed', {
+    hasRootUpdate: result.update_root != null,
+    appendEvidenceCount: result.append_evidence.length,
+    newArgumentCount: result.new_arguments.length,
+  });
+  return result;
 }
 
 // ── AI result mappers ──────────────────────────────────────────────────────
@@ -247,6 +303,7 @@ export function mapFirstGenToNodes(
   bookId: string,
   chapterHref: string,
   cfiHint: string | null = null,
+  traceId?: string,
 ): FirstGenMapResult {
   const now = Date.now();
   const rootId = crypto.randomUUID();
@@ -268,6 +325,20 @@ export function mapFirstGenToNodes(
     appendArgChildren(arg, argId, bookId, chapterHref, cfiHint, now, allNodes);
   });
 
+  mindmapDebug(traceId, 'mapFirstGenToNodes', {
+    bookId,
+    chapterHref,
+    root: { id: rootNode.id, label: rootNode.label },
+    nodeCount: allNodes.length,
+    nodes: allNodes.map(n => ({
+      id: n.id,
+      parentId: n.parentId,
+      label: n.label,
+      type: n.nodeType,
+      sortOrder: n.sortOrder,
+    })),
+  });
+
   return { rootNode, allNodes };
 }
 
@@ -277,6 +348,7 @@ export function mapIncrementalToNodes(
   chapterHref: string,
   existingNodes: MindmapNode[],
   cfiHint: string | null = null,
+  traceId?: string,
 ): MindmapNode[] {
   const now = Date.now();
   const newNodes: MindmapNode[] = [];
@@ -316,6 +388,22 @@ export function mapIncrementalToNodes(
     });
   }
 
+  mindmapDebug(traceId, 'mapIncrementalToNodes', {
+    bookId,
+    chapterHref,
+    existingNodes: existingNodes.length,
+    newNodes: newNodes.length,
+    skippedAppendEvidence: result.append_evidence.length -
+      newNodes.filter(n => n.nodeType === 'evidence').length,
+    nodes: newNodes.map(n => ({
+      id: n.id,
+      parentId: n.parentId,
+      label: n.label,
+      type: n.nodeType,
+      sortOrder: n.sortOrder,
+    })),
+  });
+
   return newNodes;
 }
 
@@ -325,13 +413,19 @@ export async function callDeepSeek(
   prompt: { system: string; user: string },
   apiKey: string,
   maxTokens = 2000,
+  traceId = createMindmapTrace('deepseek'),
 ): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60_000);
   const t0 = Date.now();
-  console.log('[mindmap] callDeepSeek start');
+  mindmapDebug(traceId, 'callDeepSeek:start', {
+    model: 'deepseek-chat',
+    maxTokens,
+    systemLength: prompt.system.length,
+    userLength: prompt.user.length,
+  });
   try {
-    const res = await fetch(DEEPSEEK_API_URL, {
+    const res = await appFetch(DEEPSEEK_API_URL, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -357,14 +451,17 @@ export async function callDeepSeek(
     const data = await res.json();
     const content = data.choices?.[0]?.message?.content;
     if (!content) throw new Error('Empty response from DeepSeek');
-    console.log(`[mindmap] callDeepSeek success in ${Date.now() - t0}ms`);
+    mindmapDebug(traceId, 'callDeepSeek:success', {
+      durationMs: Date.now() - t0,
+      responseText: summarizeText(content, 1200),
+    });
     return content;
   } catch (e) {
     if (controller.signal.aborted) {
-      console.log(`[mindmap] callDeepSeek timeout after ${Date.now() - t0}ms`);
+      mindmapError(traceId, 'callDeepSeek:timeout', e, { durationMs: Date.now() - t0 });
       throw new Error('DeepSeek 请求超时 (60s)');
     }
-    console.log(`[mindmap] callDeepSeek error in ${Date.now() - t0}ms`, e);
+    mindmapError(traceId, 'callDeepSeek:error', e, { durationMs: Date.now() - t0 });
     throw e;
   } finally {
     clearTimeout(timer);

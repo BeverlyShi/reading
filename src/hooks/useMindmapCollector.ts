@@ -4,6 +4,13 @@ import type { Book, TocItem } from '@/types/book';
 import { useMindmapStore } from '@/stores/mindmapStore';
 import { createPendingBatch } from '@/services/mindmapService';
 import { normalizeHref } from '@/utils/hrefUtils';
+import {
+  createMindmapTrace,
+  mindmapDebug,
+  mindmapError,
+  mindmapWarn,
+  summarizeText,
+} from '@/utils/mindmapDebug';
 
 export { normalizeHref } from '@/utils/hrefUtils';
 
@@ -25,6 +32,8 @@ const MIN_TEXT_LEN = 100;
 //   We fall back through `getElementsByTagName('body')[0]` and then
 //   `documentElement` so any of those paths yields the chapter text.
 export async function extractChapterText(book: any, href: string): Promise<string> {
+  const traceId = createMindmapTrace('extract');
+  mindmapDebug(traceId, 'extractChapterText:start', { href, hasBook: !!book });
   if (!book || !href) return '';
   try {
     let item = book.spine.get(href);
@@ -35,7 +44,7 @@ export async function extractChapterText(book: any, href: string): Promise<strin
       ) ?? null;
     }
     if (!item) {
-      console.warn('[mindmap] extractChapterText: spine item not found for href', href);
+      mindmapWarn(traceId, 'extractChapterText:spineItemNotFound', { href });
       return '';
     }
 
@@ -62,11 +71,15 @@ export async function extractChapterText(book: any, href: string): Promise<strin
     item.unload();
 
     if (!text) {
-      console.warn('[mindmap] extractChapterText: empty textContent for href', href);
+      mindmapWarn(traceId, 'extractChapterText:emptyText', { href });
     }
+    mindmapDebug(traceId, 'extractChapterText:success', {
+      href,
+      text: summarizeText(text),
+    });
     return text;
   } catch (err) {
-    console.warn('[mindmap] extractChapterText: threw for href', href, err);
+    mindmapError(traceId, 'extractChapterText:error', err, { href });
     return '';
   }
 }
@@ -135,24 +148,40 @@ export function useMindmapCollector(
     cfiEnd: string | null,
     opts?: { force?: boolean },
   ) => {
+    const traceId = createMindmapTrace('flush');
     const force = opts?.force ?? false;
     const currentBook = bookRef.current;
     const epubBook    = getBookRef.current();
-    if (!currentBook || !epubBook) return;
+    mindmapDebug(traceId, 'flush:start', {
+      href,
+      cfiStart,
+      cfiEnd,
+      force,
+      hasCurrentBook: !!currentBook,
+      hasEpubBook: !!epubBook,
+    });
+    if (!currentBook || !epubBook) {
+      mindmapWarn(traceId, 'flush:missingBookContext');
+      return;
+    }
 
     const norm = normalizeHref(href);
     if (!norm) {
-      console.warn('[mindmap] flush: empty normalized href, skipping', href);
+      mindmapWarn(traceId, 'flush:emptyNormalizedHref', { href });
       return;
     }
     if (!force && triggeredChapters.current.has(norm)) {
-      console.warn('[mindmap] flush: chapter already triggered, skipping', norm);
+      mindmapWarn(traceId, 'flush:chapterAlreadyTriggered', { norm });
       return;
     }
 
     const text = await extractChapterText(epubBook, href);
     if (text.length < MIN_TEXT_LEN) {
-      console.warn('[mindmap] flush: text below MIN_TEXT_LEN, skipping', norm, 'len=', text.length);
+      mindmapWarn(traceId, 'flush:textBelowMinimum', {
+        norm,
+        length: text.length,
+        minLength: MIN_TEXT_LEN,
+      });
       return;
     }
 
@@ -167,6 +196,12 @@ export function useMindmapCollector(
       cfiEnd,
     });
 
+    mindmapDebug(traceId, 'flush:triggerResult', {
+      queued,
+      norm,
+      chapterTitle,
+      textLength: text.length,
+    });
     if (queued) triggeredChapters.current.add(norm);
   }, []);
 
@@ -243,8 +278,17 @@ export function useMindmapCollector(
   }, []); // intentionally empty: runs only on unmount, reads via refs
 
   const manualSync = useCallback(() => {
+    const traceId = createMindmapTrace('manual-sync');
     const prev = prevLocationRef.current;
-    if (!prev?.href) return;
+    mindmapDebug(traceId, 'manualSync:start', {
+      href: prev?.href,
+      cfi: prev?.cfi,
+      chapterStartCfi: chapterStartCfiRef.current,
+    });
+    if (!prev?.href) {
+      mindmapWarn(traceId, 'manualSync:noCurrentLocation');
+      return;
+    }
     // "立即生成本章" — force=true bypasses the triggeredChapters dedup so a
     // user-initiated sync still fires even if the chapter has already been
     // processed. The 15s cooldown in triggerIncrementalUpdate guards against
