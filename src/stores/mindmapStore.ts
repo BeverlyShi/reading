@@ -150,7 +150,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
     const retryable = pending.filter(b => b.retryCount < MAX_RETRY);
     if (retryable.length === 0) return;
 
-    set({ isAiRunning: true, syncStatus: 'running', syncErrorMsg: null });
+    set({ isAiRunning: true, syncStatus: 'running' });
 
     // #14: use normalizeHref for title lookup
     const findTitle = (items: TocItem[], href: string): string => {
@@ -220,7 +220,9 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
           ]);
           set({ nodes: freshNodes, meta: freshMeta });
 
-          if (rootSuggestion) set({ pendingRootSuggestion: rootSuggestion });
+          if (rootSuggestion && currentNodes.length > 0) {
+            set({ pendingRootSuggestion: rootSuggestion });
+          }
         } catch (chErr) {
           await svc.updateBatchStatus(batch.id, 'failed', String(chErr)).catch(() => {});
         }
@@ -236,7 +238,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
         if (stillFailing.length > 0) parts.push(`${stillFailing.length} 个批次待重试，请点击同步`);
         set({ syncStatus: 'error', syncErrorMsg: parts.join('；') });
       } else {
-        set({ syncStatus: 'idle', lastAiAt: Date.now() });
+        set({ syncStatus: 'idle', syncErrorMsg: null, lastAiAt: Date.now() });
       }
     } catch (err) {
       set({ syncStatus: 'error', syncErrorMsg: String(err) });
@@ -257,7 +259,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
       return;
     }
 
-    set({ isAiRunning: true, syncStatus: 'running', syncErrorMsg: null });
+    set({ isAiRunning: true, syncStatus: 'running' });
 
     const meta = get().meta;
     // #6: normalize so TOC hrefs and spine hrefs both match stored generatedChapters
@@ -324,9 +326,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
           ]);
           set({ nodes: freshNodes, meta: freshMeta });
 
-          if (rootSuggestion && isFirstChapter) {
-            set({ pendingRootSuggestion: rootSuggestion });
-          } else if (rootSuggestion && !isFirstChapter) {
+          if (rootSuggestion && !isFirstChapter) {
             set({ pendingRootSuggestion: rootSuggestion });
           }
         } catch (chErr) {
@@ -334,7 +334,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
         }
       }
 
-      set({ syncStatus: 'idle', lastAiAt: Date.now(), generationProgress: null });
+      set({ syncStatus: 'idle', syncErrorMsg: null, lastAiAt: Date.now(), generationProgress: null });
     } catch (err) {
       set({ syncStatus: 'error', syncErrorMsg: String(err), generationProgress: null });
     } finally {
@@ -355,7 +355,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
       return false;
     }
 
-    set({ isAiRunning: true, syncStatus: 'running', syncErrorMsg: null });
+    set({ isAiRunning: true, syncStatus: 'running' });
 
     // #2: track whether batch was persisted — only signal true after DB write
     let batchQueued = false;
@@ -366,7 +366,6 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
         chapterHref: batch.chapterHref, textContent: batch.text,
         cfiStart: batch.cfiStart, cfiEnd: batch.cfiEnd,
       });
-      batchQueued = true; // batch is now safely in DB; collector can mark chapter triggered
 
       await svc.updateBatchStatus(batchId, 'processing');
 
@@ -430,14 +429,21 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
       ]);
       set({ nodes: freshNodes, meta: freshMeta });
 
-      if (rootSuggestion) set({ pendingRootSuggestion: rootSuggestion });
+      // Only surface a root-update suggestion when revising an existing tree.
+      // On first-gen bootstrap (currentNodes was empty), the root node is already
+      // in the tree — showing the banner would mislead the user into thinking the
+      // root still needs confirmation.
+      if (rootSuggestion && currentNodes.length > 0) {
+        set({ pendingRootSuggestion: rootSuggestion });
+      }
 
-      set({ syncStatus: 'idle', lastAiAt: Date.now() });
-      return batchQueued;
+      batchQueued = true;
+      set({ syncStatus: 'idle', syncErrorMsg: null, lastAiAt: Date.now() });
+      return true;
     } catch (err) {
       await svc.updateBatchStatus(batchId, 'failed', String(err)).catch(() => {});
       set({ syncStatus: 'error', syncErrorMsg: String(err) });
-      return batchQueued;
+      return false;
     } finally {
       set({ isAiRunning: false });
     }
@@ -455,7 +461,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
       return;
     }
 
-    set({ isAiRunning: true, syncStatus: 'running', syncErrorMsg: null });
+    set({ isAiRunning: true, syncStatus: 'running' });
 
     try {
       const currentNodes = get().nodes;
@@ -479,7 +485,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
       set({
         nodes: freshNodes, meta: freshMeta,
         pendingRootSuggestion: rootNode.label,
-        syncStatus: 'idle', lastAiAt: Date.now(),
+        syncStatus: 'idle', syncErrorMsg: null, lastAiAt: Date.now(),
       });
     } catch (err) {
       set({ syncStatus: 'error', syncErrorMsg: String(err) });
@@ -619,3 +625,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
     set({ meta: newMeta });
   },
 }));
+
+if (import.meta.env.DEV && typeof window !== 'undefined') {
+  (window as any).__mindmap = useMindmapStore;
+}

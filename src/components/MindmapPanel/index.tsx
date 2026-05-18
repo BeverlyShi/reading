@@ -82,7 +82,7 @@ export function MindmapPanel({
         manualSync={manualSync}
         onClose={togglePanel}
       />
-      <MindmapRenderer onJumpToSource={onJumpToSource} />
+      {panelOpen && <MindmapRenderer onJumpToSource={onJumpToSource} manualSync={manualSync} />}
     </div>
   );
 }

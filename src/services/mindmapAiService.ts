@@ -326,30 +326,47 @@ export async function callDeepSeek(
   apiKey: string,
   maxTokens = 2000,
 ): Promise<string> {
-  const res = await fetch(DEEPSEEK_API_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: 'deepseek-chat',
-      messages: [
-        { role: 'system', content: prompt.system },
-        { role: 'user',   content: prompt.user },
-      ],
-      max_tokens: maxTokens,
-      temperature: 0.3,
-    }),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60_000);
+  const t0 = Date.now();
+  console.log('[mindmap] callDeepSeek start');
+  try {
+    const res = await fetch(DEEPSEEK_API_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'deepseek-chat',
+        messages: [
+          { role: 'system', content: prompt.system },
+          { role: 'user',   content: prompt.user },
+        ],
+        max_tokens: maxTokens,
+        temperature: 0.3,
+      }),
+      signal: controller.signal,
+    });
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`DeepSeek ${res.status}: ${text.slice(0, 120)}`);
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`DeepSeek ${res.status}: ${text.slice(0, 120)}`);
+    }
+
+    const data = await res.json();
+    const content = data.choices?.[0]?.message?.content;
+    if (!content) throw new Error('Empty response from DeepSeek');
+    console.log(`[mindmap] callDeepSeek success in ${Date.now() - t0}ms`);
+    return content;
+  } catch (e) {
+    if (controller.signal.aborted) {
+      console.log(`[mindmap] callDeepSeek timeout after ${Date.now() - t0}ms`);
+      throw new Error('DeepSeek 请求超时 (60s)');
+    }
+    console.log(`[mindmap] callDeepSeek error in ${Date.now() - t0}ms`, e);
+    throw e;
+  } finally {
+    clearTimeout(timer);
   }
-
-  const data = await res.json();
-  const content = data.choices?.[0]?.message?.content;
-  if (!content) throw new Error('Empty response from DeepSeek');
-  return content;
 }

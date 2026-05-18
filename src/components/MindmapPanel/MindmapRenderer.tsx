@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import MindElixir from 'mind-elixir';
 import 'mind-elixir/style.css';
 import type { MindElixirInstance, MindElixirData, NodeObj } from 'mind-elixir';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
 import { useMindmapStore } from '@/stores/mindmapStore';
 import { NodeContextMenu } from './NodeContextMenu';
 import type { MindmapNode } from '@/types/mindmap';
@@ -17,6 +18,8 @@ function isBusOperation(v: unknown): v is BusOperation {
 
 interface MindmapRendererProps {
   onJumpToSource: (node: MindmapNode) => void;
+  /** Force a flush of the current chapter — surfaced as the empty-state CTA. */
+  manualSync: () => void;
 }
 
 // ── Data conversion ────────────────────────────────────────────────────────
@@ -54,7 +57,7 @@ function buildTree(nodes: MindmapNode[], rootId: string): MindElixirData {
 
 // ── Component ──────────────────────────────────────────────────────────────
 
-export function MindmapRenderer({ onJumpToSource }: MindmapRendererProps) {
+export function MindmapRenderer({ onJumpToSource, manualSync }: MindmapRendererProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mindRef      = useRef<MindElixirInstance | null>(null);
 
@@ -197,9 +200,20 @@ export function MindmapRenderer({ onJumpToSource }: MindmapRendererProps) {
               <p className="text-xs text-muted-foreground">点击右上角同步按钮重试</p>
             </>
           ) : (
-            <p className="text-sm text-muted-foreground text-center px-6 leading-relaxed">
-              继续阅读，翻到下一章后<br />脑图将自动生成
-            </p>
+            <div className="flex flex-col items-center gap-4 px-6 text-center">
+              <p className="text-sm text-muted-foreground leading-relaxed">
+                继续阅读，翻够若干页或翻到下一章<br />脑图将自动生成
+              </p>
+              <Button
+                variant="default"
+                size="sm"
+                onClick={manualSync}
+                className="gap-1.5"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                立即生成本章
+              </Button>
+            </div>
           )}
         </div>
       )}
