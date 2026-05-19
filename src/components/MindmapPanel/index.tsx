@@ -11,7 +11,7 @@ interface MindmapPanelProps {
   manualSync: () => void;
   onJumpToSource: (node: MindmapNode) => void;
   /** Called after the panel open/close animation completes so epubjs can reflow */
-  onTransitionEnd: () => void;
+  onTransitionEnd?: () => void;
   /** Available width of the reader+panel area */
   containerWidth: number;
 }
@@ -39,7 +39,7 @@ export function MindmapPanel({
   const handleTransitionEnd = useCallback((e: React.TransitionEvent) => {
     if (e.currentTarget !== e.target) return;
     if (e.propertyName === 'width' || e.propertyName === 'transform') {
-      onTransitionEnd();
+      onTransitionEnd?.();
     }
   }, [onTransitionEnd]);
 
