@@ -16,7 +16,7 @@ import { ImportCard } from "@/components/ImportCard";
 import { useBookStore } from "@/stores/bookStore";
 import { pickEpubFiles } from "@/services/fileService";
 import type { SortOption } from "@/types/book";
-import { BookMarked, Loader2, Plus, SearchX, Settings } from "lucide-react";
+import { BookMarked, Loader2, Plus, SearchX } from "lucide-react";
 
 interface BookshelfPageProps {
   onOpenBook: (id: string) => void;
@@ -109,12 +109,6 @@ export function BookshelfPage({ onOpenBook, onOpenVocabulary }: BookshelfPagePro
               <BookMarked className="h-[15px] w-[15px]" />
             </TooltipTrigger>
             <TooltipContent side="bottom">词库</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger render={<Button variant="ghost" size="icon" className="h-7 w-7" />}>
-              <Settings className="h-[15px] w-[15px]" />
-            </TooltipTrigger>
-            <TooltipContent side="bottom">设置</TooltipContent>
           </Tooltip>
         </div>
       </div>

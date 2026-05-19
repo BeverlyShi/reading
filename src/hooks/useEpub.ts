@@ -34,8 +34,6 @@ export interface UseEpubResult {
   getBook: () => any;
 }
 
-const WHEEL_THRESHOLD = 80;  // accumulated px before flipping
-const WHEEL_COOLDOWN  = 400; // ms lockout after each flip
 
 const THEME_COLORS: Record<ReaderTheme, { bg: string; fg: string }> = {
   light: { bg: '#ffffff', fg: '#1a1a1a' },
@@ -215,31 +213,6 @@ export function useEpub(
             doc.addEventListener('mousemove', (e: MouseEvent) => {
               const h = doc.documentElement?.clientHeight ?? 1;
               onMouseMoveRef.current?.(e.clientY / h);
-            }, { passive: true });
-
-            // Wheel-to-page: accumulate delta, flip when threshold exceeded.
-            // Prefer horizontal axis when it dominates (trackpad two-finger swipe).
-            // Horizontal direction: scroll-right = prev, scroll-left = next
-            // (matches Apple Books / natural swipe convention).
-            let accumulated = 0;
-            let onCooldown  = false;
-
-            doc.addEventListener('wheel', (e: WheelEvent) => {
-              if (onCooldown || !renditionRef.current) return;
-
-              const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY)
-                ? -e.deltaX   // negate: swipe-left(negative deltaX) = forward
-                : e.deltaY;   // scroll-down(positive deltaY) = forward
-
-              accumulated += delta;
-
-              if (Math.abs(accumulated) >= WHEEL_THRESHOLD) {
-                if (accumulated > 0) renditionRef.current.next();
-                else                 renditionRef.current.prev();
-                accumulated = 0;
-                onCooldown  = true;
-                setTimeout(() => { onCooldown = false; }, WHEEL_COOLDOWN);
-              }
             }, { passive: true });
 
             // ── Selection detection: mouseup + selectionchange (WKWebView fallback) ──
