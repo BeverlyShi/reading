@@ -32,6 +32,10 @@ export interface UseEpubResult {
   addHighlight: (cfiRange: string, id: string) => void;
   removeHighlight: (cfiRange: string) => void;
   getBook: () => any;
+  /** Pause/resume the ResizeObserver — call before a layout animation, then resume on transitionend */
+  setResizePaused: (paused: boolean) => void;
+  /** Force a clean resize+display at the current CFI — call after a layout animation ends */
+  reflowNow: () => void;
 }
 
 
@@ -80,6 +84,8 @@ export function useEpub(
 
   const resizeObserverRef  = useRef<ResizeObserver | null>(null);
   const resizeDebounceRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resizePausedRef    = useRef(false);
+  const frozenResizeRef    = useRef<((...args: any[]) => any) | null>(null);
 
   // Keep refs in sync so callbacks always see current values without re-creating
   const fontFamilyRef = useRef(initialFontFamily ?? READER_SETTINGS_DEFAULTS.fontFamily);
@@ -399,11 +405,10 @@ export function useEpub(
           // call so scaleX is computed relative to a stable baseline.
           let lastResizedWidth = el.offsetWidth;
 
-          // frozenResize holds the original rendition.resize while we have
-          // replaced it with a noop during active dragging. null = not frozen.
-          let frozenResize: ((...args: any[]) => any) | null = null;
-
           const observer = new ResizeObserver((entries) => {
+            // Paused during MindmapPanel open/close animation to prevent flicker.
+            if (resizePausedRef.current) return;
+
             const newWidth  = entries[0]?.contentRect.width  ?? el.offsetWidth;
             const r = renditionRef.current;
             if (!r) return;
@@ -414,8 +419,8 @@ export function useEpub(
             // Replacing it with a noop during dragging prevents blank frames
             // from that internal path — our ResizeObserver becomes the sole
             // owner of resize decisions while dragging is active.
-            if (!frozenResize) {
-              frozenResize = r.resize.bind(r);
+            if (!frozenResizeRef.current) {
+              frozenResizeRef.current = r.resize.bind(r);
               (r as any).resize = () => {};
             }
 
@@ -439,9 +444,9 @@ export function useEpub(
               if (!r || !container) return;
 
               // Restore real resize before calling it so epubjs internals work.
-              if (frozenResize) {
-                (r as any).resize = frozenResize;
-                frozenResize = null;
+              if (frozenResizeRef.current) {
+                (r as any).resize = frozenResizeRef.current;
+                frozenResizeRef.current = null;
               }
 
               // Clear scaleX first; resize() will repaint at correct dimensions.
@@ -516,6 +521,47 @@ export function useEpub(
     rendition.display(cfi || undefined);
   }, []);
 
+  const setResizePaused = useCallback((paused: boolean) => {
+    resizePausedRef.current = paused;
+    if (paused) {
+      if (resizeDebounceRef.current) {
+        clearTimeout(resizeDebounceRef.current);
+        resizeDebounceRef.current = null;
+      }
+      const container = containerRef.current;
+      if (container) {
+        const iframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+        if (iframe) iframe.style.transform = '';
+      }
+    }
+  }, []);
+
+  const reflowNow = useCallback(() => {
+    const r = renditionRef.current;
+    const container = containerRef.current;
+    if (!r || !container) return;
+
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+    if (iframe) iframe.style.transform = '';
+
+    if (frozenResizeRef.current) {
+      (r as any).resize = frozenResizeRef.current;
+      frozenResizeRef.current = null;
+    }
+
+    const cfi = r.location?.start?.cfi;
+    const finalW = container.offsetWidth;
+    const finalH = container.offsetHeight;
+    r.resize(finalW, finalH);
+    if (cfi) {
+      const onceRendered = () => {
+        r.off('rendered', onceRendered);
+        r.display(cfi).catch(() => {});
+      };
+      r.on('rendered', onceRendered);
+    }
+  }, []);
+
   const setFontFamily = useCallback((family: string) => {
     fontFamilyRef.current = family;
     setFontFamilyState(family);
@@ -565,6 +611,7 @@ export function useEpub(
     setFontFamily, setFontSize, setTheme,
     addHighlight, removeHighlight,
     getBook,
+    setResizePaused, reflowNow,
   };
 }
 
