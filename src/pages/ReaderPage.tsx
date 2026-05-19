@@ -307,6 +307,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     prev, next, display,
     setFontFamily, setFontSize, setTheme,
     addHighlight, removeHighlight, getBook,
+    setResizePaused, reflowNow,
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, closeBubble);
 
   // ── Mind map ──────────────────────────────────────────────────────────────
@@ -481,9 +482,20 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   }, [coverPhase]);
 
   // ── Other UI state ────────────────────────────────────────────────────────
-  const readerAreaRef = useRef<HTMLDivElement>(null);
+  const readerAreaRef  = useRef<HTMLDivElement>(null);
+  const contentAreaRef = useRef<HTMLDivElement>(null);
   const [tocOpen, setTocOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Pause ResizeObserver while MindmapPanel animates to prevent iframe flicker.
+  // Skip on initial mount (panelOpenPrevRef starts null).
+  const panelOpenPrevRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (panelOpenPrevRef.current !== null) {
+      setResizePaused(true);
+    }
+    panelOpenPrevRef.current = panelOpen;
+  }, [panelOpen, setResizePaused]);
 
   const activeHref   = location && book ? findActiveHref(book.toc ?? [], location.href) : null;
   const chapterLabel = location && book ? findChapterLabel(book.toc ?? [], location.href) : '';
@@ -790,7 +802,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       </div>
 
       {/* ── Content area (reader + mindmap panel side by side) ─────────── */}
-      <div className="relative flex flex-1 min-h-0 overflow-hidden">
+      <div ref={contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
 
       {/* ── Reader area ────────────────────────────────────────────────── */}
       <div
@@ -905,7 +917,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           book={book}
           manualSync={manualSync}
           onJumpToSource={jumpToSource}
-          containerWidth={readerAreaRef.current?.offsetWidth ?? 800}
+          containerWidth={contentAreaRef.current?.offsetWidth ?? 800}
+          onTransitionEnd={() => { setResizePaused(false); reflowNow(); }}
         />
       )}
 
