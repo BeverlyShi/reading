@@ -80,6 +80,9 @@ export function useEpub(
   const onBlankClickRef = useRef(onBlankClick);
   onBlankClickRef.current = onBlankClick;
 
+  const resizeObserverRef  = useRef<ResizeObserver | null>(null);
+  const resizeDebounceRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // Keep refs in sync so callbacks always see current values without re-creating
   const fontFamilyRef = useRef(initialFontFamily ?? READER_SETTINGS_DEFAULTS.fontFamily);
   const fontSizeRef   = useRef(READER_SETTINGS_DEFAULTS.fontSize);
@@ -412,6 +415,89 @@ export function useEpub(
         await rendition.display(initialCfiRef.current ?? undefined);
         if (!cancelled) setReady(true);
 
+        // rAF: defer one frame so the initial display() fully settles before
+        // the observer connects, preventing the first size report being
+        // misread as a resize event.
+        requestAnimationFrame(() => {
+          if (cancelled || !containerRef.current) return;
+          const el = containerRef.current;
+
+          // lastResizedWidth tracks the container width at the last real resize()
+          // call so scaleX is computed relative to a stable baseline.
+          let lastResizedWidth = el.offsetWidth;
+
+          // frozenResize holds the original rendition.resize while we have
+          // replaced it with a noop during active dragging. null = not frozen.
+          let frozenResize: ((...args: any[]) => any) | null = null;
+
+          const observer = new ResizeObserver((entries) => {
+            const newWidth  = entries[0]?.contentRect.width  ?? el.offsetWidth;
+            const r = renditionRef.current;
+            if (!r) return;
+
+            // ── Step 1: freeze epubjs resize (first callback only) ──────────
+            // epubjs registers its own window 'resize' listener internally and
+            // calls rendition.resize() before our ResizeObserver even fires.
+            // Replacing it with a noop during dragging prevents blank frames
+            // from that internal path — our ResizeObserver becomes the sole
+            // owner of resize decisions while dragging is active.
+            if (!frozenResize) {
+              frozenResize = r.resize.bind(r);
+              (r as any).resize = () => {};
+            }
+
+            // ── Step 2: scaleX on the iframe for immediate visual tracking ──
+            // The transform must target the <iframe> element directly.
+            // In WKWebView, epubjs iframes are compositor layers; z-index
+            // overlays cannot cover them, but a CSS transform on the iframe
+            // itself is handled by the compositor and works correctly.
+            const iframe = el.querySelector('iframe') as HTMLIFrameElement | null;
+            if (iframe) {
+              const scale = lastResizedWidth > 0 ? newWidth / lastResizedWidth : 1;
+              iframe.style.transformOrigin = 'left top';
+              iframe.style.transform = `scaleX(${scale})`;
+            }
+
+            // ── Step 3: debounced real resize once dragging pauses ──────────
+            if (resizeDebounceRef.current) clearTimeout(resizeDebounceRef.current);
+            resizeDebounceRef.current = setTimeout(() => {
+              resizeDebounceRef.current = null;
+              const container = containerRef.current;
+              if (!r || !container) return;
+
+              // Restore real resize before calling it so epubjs internals work.
+              if (frozenResize) {
+                (r as any).resize = frozenResize;
+                frozenResize = null;
+              }
+
+              // Clear scaleX first; resize() will repaint at correct dimensions.
+              const iframeEl = container.querySelector('iframe') as HTMLIFrameElement | null;
+              if (iframeEl) iframeEl.style.transform = '';
+
+              const finalW = container.offsetWidth;
+              const finalH = container.offsetHeight;
+              lastResizedWidth = finalW;
+
+              // Snapshot CFI before resize() mutates the view, then restore it
+              // via display() once rendered — guards against position drift when
+              // resize() internally re-displays at a slightly different offset.
+              const cfi = r.location?.start?.cfi;
+              r.resize(finalW, finalH);
+              if (cfi) {
+                const onceRendered = () => {
+                  r.off('rendered', onceRendered);
+                  r.display(cfi).catch(() => {});
+                };
+                r.on('rendered', onceRendered);
+              }
+            }, 80);
+          });
+
+          observer.observe(el);
+          resizeObserverRef.current = observer;
+        });
+
         // Background location generation for accurate percentage
         book.locations.generate(1024).then(() => {
           if (cancelled) return;
@@ -431,6 +517,9 @@ export function useEpub(
 
     return () => {
       cancelled = true;
+      if (resizeDebounceRef.current) clearTimeout(resizeDebounceRef.current);
+      resizeObserverRef.current?.disconnect();
+      resizeObserverRef.current = null;
       if (pollInterval) clearInterval(pollInterval);
       renditionRef.current?.destroy();
       bookRef.current?.destroy();

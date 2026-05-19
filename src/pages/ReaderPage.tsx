@@ -412,11 +412,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     toast('该节点无原文信息');
   }, [display, addHighlight, removeHighlight]);
 
-  // ── Reflow epubjs after panel transition ─────────────────────────────────
-  const handlePanelTransitionEnd = useCallback(() => {
-    if (location?.cfi) display(location.cfi);
-  }, [location?.cfi, display]);
-
   // Close translation bubble on every page navigation.
   // Root cause: epubjs never emits a "selection cleared" event, and none of the
   // navigation paths (arrows, wheel, click zones) call closeBubble themselves.
@@ -852,7 +847,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           book={book}
           manualSync={manualSync}
           onJumpToSource={jumpToSource}
-          onTransitionEnd={handlePanelTransitionEnd}
           containerWidth={readerAreaRef.current?.offsetWidth ?? 800}
         />
       )}
