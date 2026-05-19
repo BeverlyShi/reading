@@ -52,6 +52,10 @@ function applyStyles(rendition: any, theme: ReaderTheme, fontSize: number, fontF
   rendition.themes.override('line-height', '1.8');
   rendition.themes.override('font-size', `${fontSize}px`);
   rendition.themes.override('padding', '0 3em');
+  // WKWebView treats sandboxed-iframe text as user-select:none by default.
+  // Explicitly enable selection so the translation bubble can trigger.
+  rendition.themes.override('user-select', 'text');
+  rendition.themes.override('-webkit-user-select', 'text');
 }
 
 export function useEpub(
@@ -92,6 +96,7 @@ export function useEpub(
     if (!source) return;
     const src = source;
     let cancelled = false;
+    let pollInterval: ReturnType<typeof setInterval> | null = null;
 
     async function init() {
       await new Promise(r => setTimeout(r, 0)); // let the ref attach
@@ -128,47 +133,25 @@ export function useEpub(
 
         applyStyles(rendition, themeRef.current, fontSizeRef.current, fontFamilyRef.current);
 
-        // ── Text selection → translation bubble ─────────────────────────
-        rendition.on('selected', (cfiRange: string, contents: any) => {
-          try {
-            const sel = contents.window?.getSelection?.();
-            const selectedText = sel?.toString()?.trim() ?? '';
-            if (!selectedText || !onSelectedRef.current) return;
-
-            const range = sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
-            const selRect = range?.getBoundingClientRect();
-
-            // Context: parent element text
-            const node = range?.commonAncestorContainer;
-            const parentEl = node?.nodeType === 3
-              ? (node as Text).parentElement
-              : node as HTMLElement;
-            const contextSentence = parentEl?.textContent?.trim() ?? '';
-
-            // Convert iframe-relative coords → container-relative coords
-            const iframe = el.querySelector('iframe') as HTMLIFrameElement | null;
-            const iframeRect = iframe?.getBoundingClientRect();
-            const containerRect = el.getBoundingClientRect();
-
-            if (!selRect || !iframeRect || !containerRect) return;
-
-            const x       = (iframeRect.left - containerRect.left) + selRect.left + selRect.width / 2;
-            const y       = (iframeRect.top  - containerRect.top)  + selRect.top;
-            const yBottom = (iframeRect.top  - containerRect.top)  + selRect.bottom;
-
-            onSelectedRef.current({ cfiRange, selectedText, contextSentence, x, y, yBottom });
-          } catch { /* cross-origin or missing selection */ }
-        });
+        // Tracks whether a mouseup just snapshotted a selection (timer pending).
+        // Shared across the 'click' handler and the 'rendered' mouseup handler
+        // to prevent the click from misidentifying a selection-drag as a blank
+        // click in WKWebView (where getSelection() may be empty by click time).
+        let selectionPending = false;
 
         // ── Left/right click zones: 30% prev / 30% next / center toggle ──
         rendition.on('click', (e: MouseEvent) => {
-          // If the click is the tail of a drag-to-select, don't navigate
-          const sel = (e.target as Element)?.ownerDocument?.getSelection?.();
+          // Guard 1: visible selection in the iframe at click time (Chrome/Firefox).
+          const iframeDoc = (e.target as Element)?.ownerDocument;
+          const sel = iframeDoc?.getSelection?.();
           if (sel && sel.toString().trim().length > 0) return;
 
-          // Any blank-area click: notify caller first (e.g. to close translation bubble).
-          // epubjs never emits a "selection cleared" event, so this is the only reliable
-          // signal that the user tapped somewhere without text selected.
+          // Guard 2: mouseup already snapshotted a selection (WKWebView path).
+          // WKWebView clears getSelection() before 'click' fires, so guard 1
+          // would miss it — this flag catches that case.
+          if (selectionPending) return;
+
+          // Genuine blank-area click: notify caller (e.g. to close bubble).
           onBlankClickRef.current?.();
 
           const iframe = el.querySelector('iframe') as HTMLIFrameElement | null;
@@ -176,15 +159,21 @@ export function useEpub(
             ?? iframe?.clientWidth
             ?? el.clientWidth;
           const relX = e.clientX / w;
-          if (relX < 0.3)                        renditionRef.current?.prev();
-          else if (relX > 0.7)                   renditionRef.current?.next();
-          else                                   onCenterClickRef.current?.();
+          if (relX < 0.3)      renditionRef.current?.prev();
+          else if (relX > 0.7) renditionRef.current?.next();
+          else                  onCenterClickRef.current?.();
         });
 
-        // ── Relay mousemove + inject wheel handler from iframe ───────────
+        // ── Relay mousemove + inject wheel + selection handlers from iframe ──
         rendition.on('rendered', (_: unknown, view: any) => {
           try {
-            const doc: Document = view?.window?.document;
+            // WKWebView: view.window may be undefined; view.document is more reliable.
+            // Fall back to querying the iframe element directly as last resort.
+            const doc: Document =
+              view?.document ??
+              view?.window?.document ??
+              (el.querySelector('iframe') as HTMLIFrameElement | null)?.contentDocument ??
+              null;
             if (!doc) return;
 
             // ── Fix: structural wrapper links cause "any click → TOC navigation" ──
@@ -250,6 +239,156 @@ export function useEpub(
               }
             }, { passive: true });
 
+            // ── Selection detection: mouseup + selectionchange (WKWebView fallback) ──
+            //
+            // Two parallel mechanisms so at least one fires in any environment:
+            //   1. mouseup   — reliable in Chrome/browser preview
+            //   2. selectionchange — reliable in WKWebView (mouseup may not fire there)
+            //
+            // Both share `selectionTimer` and `selectionPending`; whichever fires
+            // first wins. The other is ignored because selectionTimer is already set.
+            //
+            // Snapshot strategy: capture selection data synchronously at event time
+            // (not inside setTimeout), because WKWebView clears getSelection()
+            // asynchronously after the event. The setTimeout only handles coord
+            // conversion, which needs the iframe to be laid out (stable at +150ms).
+            let selectionTimer: ReturnType<typeof setTimeout> | null = null;
+            let snap: {
+              selectedText: string;
+              contextSentence: string;
+              cfiRange: string;
+              rect: { left: number; top: number; bottom: number; width: number };
+            } | null = null;
+
+            function snapshotSelection(): boolean {
+              const sel = doc.getSelection();
+              const selectedText = sel?.toString()?.trim() ?? '';
+              if (!selectedText || !onSelectedRef.current) {
+                if (import.meta.env.DEV) {
+                  console.log('[useEpub] snapshotSelection: skip (text=', selectedText, ', hasCallback=', !!onSelectedRef.current, ')');
+                }
+                return false;
+              }
+
+              const range   = sel!.rangeCount > 0 ? sel!.getRangeAt(0) : null;
+              const selRect = range?.getBoundingClientRect();
+              if (import.meta.env.DEV) {
+                console.log('[useEpub] snapshotSelection: text=', selectedText.slice(0, 40),
+                  'rect=', selRect && { l: selRect.left, t: selRect.top, w: selRect.width, h: selRect.height });
+              }
+              if (!selRect || selRect.width === 0) return false;
+
+              const node     = range?.commonAncestorContainer;
+              const parentEl = node?.nodeType === Node.TEXT_NODE
+                ? (node as Text).parentElement
+                : node as HTMLElement;
+
+              let cfiRange = '';
+              try {
+                cfiRange = renditionRef.current?.currentLocation?.()?.start?.cfi ?? '';
+                const epubContents = renditionRef.current?.manager
+                  ?.views()
+                  ?.find((v: any) => v.document === doc);
+                if (epubContents?.cfiFromRange) {
+                  cfiRange = epubContents.cfiFromRange(range!) ?? cfiRange;
+                }
+              } catch { /* fall back to page-start CFI */ }
+
+              snap = {
+                selectedText,
+                contextSentence: parentEl?.textContent?.trim() ?? '',
+                cfiRange,
+                rect: { left: selRect.left, top: selRect.top, bottom: selRect.bottom, width: selRect.width },
+              };
+              return true;
+            }
+
+            function scheduleSelectionCallback() {
+              if (selectionTimer) clearTimeout(selectionTimer);
+              selectionPending = true;
+              selectionTimer = setTimeout(() => {
+                selectionTimer = null;
+                selectionPending = false;
+                if (!onSelectedRef.current || !snap) return;
+
+                const iframes = Array.from(el.querySelectorAll('iframe')) as HTMLIFrameElement[];
+                const iframe  = iframes.find(f => f.contentDocument === doc)
+                                ?? iframes[0]
+                                ?? null;
+                const iframeRect    = iframe?.getBoundingClientRect();
+                const containerRect = el.getBoundingClientRect();
+                if (!iframeRect || !containerRect) return;
+
+                const { rect, selectedText, contextSentence, cfiRange } = snap;
+                const x       = (iframeRect.left - containerRect.left) + rect.left + rect.width / 2;
+                const y       = (iframeRect.top  - containerRect.top)  + rect.top;
+                const yBottom = (iframeRect.top  - containerRect.top)  + rect.bottom;
+
+                if (import.meta.env.DEV) {
+                  console.log('[useEpub] onSelected callback fired:', { text: selectedText.slice(0, 40), x, y, yBottom });
+                }
+                onSelectedRef.current({ cfiRange, selectedText, contextSentence, x, y, yBottom });
+              }, 150);
+            }
+
+            // Mechanism 1: mouseup (Chrome, browser preview)
+            // rAF: WKWebView's native UITextInteraction may not have synced
+            // getBoundingClientRect geometry to JS by the time mouseup fires.
+            doc.addEventListener('mouseup', () => {
+              if (import.meta.env.DEV) console.log('[useEpub] mouseup (iframe doc)');
+              requestAnimationFrame(() => {
+                if (snapshotSelection()) scheduleSelectionCallback();
+              });
+            });
+
+            // Mechanism 2: selectionchange on the iframe document.
+            // This is the spec-compliant location (selection belongs to the iframe doc)
+            // and matches what epubjs itself does in contents.js (addSelectionListeners).
+            // Iframe destruction at next render auto-cleans this listener.
+            let scDebounce: ReturnType<typeof setTimeout> | null = null;
+            doc.addEventListener('selectionchange', () => {
+              if (selectionTimer !== null) return;
+
+              const text = doc.getSelection()?.toString()?.trim() ?? '';
+              if (import.meta.env.DEV) {
+                console.log('[useEpub] selectionchange (iframe doc), text=', text.slice(0, 40));
+              }
+              if (!text) {
+                if (scDebounce) { clearTimeout(scDebounce); scDebounce = null; }
+                return;
+              }
+
+              if (scDebounce) clearTimeout(scDebounce);
+              scDebounce = setTimeout(() => {
+                scDebounce = null;
+                if (selectionTimer !== null) return;
+                if (snapshotSelection()) scheduleSelectionCallback();
+              }, 200);
+            });
+
+            // Mechanism 3: polling fallback. WKWebView's sandboxed iframes
+            // (allowScriptedContent:false → sandbox without allow-scripts) do not
+            // dispatch parent-registered listeners reliably on the iframe doc.
+            // Poll the selection state every 250ms; cheap, definitive.
+            if (pollInterval) clearInterval(pollInterval);
+            let lastPolledText = '';
+            pollInterval = setInterval(() => {
+              if (cancelled) return;
+              try {
+                const text = doc.getSelection()?.toString()?.trim() ?? '';
+                if (text && text !== lastPolledText) {
+                  lastPolledText = text;
+                  if (selectionTimer !== null) return;
+                  if (import.meta.env.DEV) {
+                    console.log('[useEpub] poll detected selection:', text.slice(0, 40));
+                  }
+                  if (snapshotSelection()) scheduleSelectionCallback();
+                } else if (!text && lastPolledText) {
+                  lastPolledText = '';
+                }
+              } catch { /* iframe gone or cross-origin */ }
+            }, 250);
+
           } catch { /* cross-origin iframe, ignore */ }
         });
 
@@ -292,6 +431,7 @@ export function useEpub(
 
     return () => {
       cancelled = true;
+      if (pollInterval) clearInterval(pollInterval);
       renditionRef.current?.destroy();
       bookRef.current?.destroy();
       renditionRef.current = null;
