@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
+import { Sheet, SheetTrigger, SheetClose, SheetContent } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 import { getPlaceholderColor } from '@/lib/cover';
 import { useEpub, THEME_COLORS } from '@/hooks/useEpub';
@@ -483,6 +483,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   // ── Other UI state ────────────────────────────────────────────────────────
   const readerAreaRef = useRef<HTMLDivElement>(null);
   const [tocOpen, setTocOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const activeHref   = location && book ? findActiveHref(book.toc ?? [], location.href) : null;
   const chapterLabel = location && book ? findChapterLabel(book.toc ?? [], location.href) : '';
@@ -534,6 +535,35 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     return () => window.removeEventListener('keyup', handleKey);
   }, [handleKey]);
 
+  // Trackpad swipe-to-page at the window level.
+  // In Tauri/WKWebView, wheel events over an iframe may be routed to the outer
+  // document instead of the iframe's document. This handler ensures swipe works
+  // in both scenarios (the iframe-level handler in useEpub.ts covers the other path).
+  useEffect(() => {
+    if (!ready) return;
+    let accumulated = 0;
+    let onCooldown = false;
+    const handleWheel = (e: WheelEvent) => {
+      if (onCooldown || tocOpen || settingsOpen) return;
+      const readerEl = readerAreaRef.current;
+      if (readerEl) {
+        const rect = readerEl.getBoundingClientRect();
+        if (e.clientX < rect.left || e.clientX > rect.right ||
+            e.clientY < rect.top  || e.clientY > rect.bottom) return;
+      }
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      accumulated += delta;
+      if (Math.abs(accumulated) >= 80) {
+        if (accumulated > 0) next(); else prev();
+        accumulated = 0;
+        onCooldown = true;
+        setTimeout(() => { onCooldown = false; }, 900);
+      }
+    };
+    window.addEventListener('wheel', handleWheel, { passive: true });
+    return () => window.removeEventListener('wheel', handleWheel);
+  }, [ready, next, prev, tocOpen, settingsOpen]);
+
   // ── Edge cases ────────────────────────────────────────────────────────────
   if (!book) {
     return (
@@ -581,7 +611,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           variant="ghost"
           size="icon"
           className="h-7 w-7 shrink-0"
-          onClick={() => setTocOpen(o => !o)}
+          onClick={() => { setTocOpen(o => !o); setSettingsOpen(false); }}
         >
           <List className="h-[15px] w-[15px]" />
         </Button>
@@ -603,14 +633,30 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         </div>
 
         <div className="absolute right-3 flex items-center">
-          <Popover>
-            <PopoverTrigger render={
+          <Sheet
+            open={settingsOpen}
+            onOpenChange={(open) => {
+              setSettingsOpen(open);
+              if (open) setTocOpen(false);
+            }}
+          >
+            <SheetTrigger render={
               <Button variant="ghost" size="icon" className="h-7 w-7">
                 <Settings2 className="h-[15px] w-[15px]" />
               </Button>
             } />
-            <PopoverContent>
-              <div className="p-3 space-y-3.5">
+            <SheetContent>
+              {/* Header */}
+              <div className="flex items-center justify-between px-4 py-3 border-b border-border/40 shrink-0">
+                <span className="text-sm font-medium">设置</span>
+                <SheetClose render={
+                  <Button variant="ghost" size="icon" className="h-7 w-7" />
+                }>
+                  <X className="h-4 w-4" />
+                </SheetClose>
+              </div>
+
+              <div className="p-4 space-y-4">
 
                 {/* Font family */}
                 <div>
@@ -698,7 +744,11 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                       className="h-7 text-xs flex-1"
                     />
                     <button
-                      onClick={() => setApiKey(apiKeyDraft)}
+                      onClick={() => {
+                        setApiKey(apiKeyDraft);
+                        toast.success('API Key 已保存');
+                        setTimeout(() => setSettingsOpen(false), 1000);
+                      }}
                       className="h-7 px-2 rounded-md bg-primary text-primary-foreground text-xs shrink-0"
                     >
                       保存
@@ -734,8 +784,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                 )}
 
               </div>
-            </PopoverContent>
-          </Popover>
+            </SheetContent>
+          </Sheet>
         </div>
       </div>
 
@@ -774,6 +824,14 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           ref={containerRef}
           className="absolute inset-0"
           style={{ visibility: ready ? 'visible' : 'hidden' }}
+        />
+
+        {/* Bottom sensing strip: reliably triggers nav bar even when iframe captures mouse events */}
+        <div
+          className="absolute bottom-0 left-0 right-0 z-[5]"
+          style={{ height: '72px' }}
+          onMouseEnter={showNav}
+          onMouseLeave={scheduleHide}
         />
 
         {/* Cover loading screen */}
