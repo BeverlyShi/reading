@@ -256,6 +256,12 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
   const handleSelected = useCallback(async (params: SelectionParams) => {
     const { cfiRange, selectedText, contextSentence, x, y, yBottom } = params;
+
+    if (!apiKey) {
+      setBubble({ visible: true, x, y, yBottom, selectedText, cfiRange, contextSentence, result: null, loading: false, error: '请先在右上角设置中填写 DeepSeek API Key', savedId: null });
+      return;
+    }
+
     setBubble({ visible: true, x, y, yBottom, selectedText, cfiRange, contextSentence, result: null, loading: true, error: null, savedId: null });
 
     try {
@@ -555,13 +561,13 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   }
 
   return (
-    <div className="flex flex-col h-screen bg-background select-none">
+    <div className="flex flex-col h-screen bg-background">
 
       {/* ── Title bar ──────────────────────────────────────────────────── */}
       <div
         data-tauri-drag-region
         className={cn(
-          'h-11 flex items-center relative shrink-0 border-b border-border/40 px-3 gap-2',
+          'h-11 flex items-center relative shrink-0 border-b border-border/40 px-3 gap-2 select-none',
           'transition-all duration-300 ease-in-out overflow-hidden',
           immersive && 'h-0 opacity-0 pointer-events-none'
         )}
