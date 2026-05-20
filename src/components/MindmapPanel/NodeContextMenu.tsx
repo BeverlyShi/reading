@@ -10,6 +10,7 @@ interface NodeContextMenuProps {
   y: number;
   onClose: () => void;
   onJumpToSource: (node: MindmapNode) => void;
+  onBeginEdit: (nodeId: string) => void;
 }
 
 interface MenuItem {
@@ -20,7 +21,7 @@ interface MenuItem {
   onClick: () => void;
 }
 
-export function NodeContextMenu({ node, x, y, onClose, onJumpToSource }: NodeContextMenuProps) {
+export function NodeContextMenu({ node, x, y, onClose, onJumpToSource, onBeginEdit }: NodeContextMenuProps) {
   const userAddNode    = useMindmapStore(s => s.userAddNode);
   const userDeleteNode = useMindmapStore(s => s.userDeleteNode);
   const toggleNodeLock = useMindmapStore(s => s.toggleNodeLock);
@@ -63,7 +64,7 @@ export function NodeContextMenu({ node, x, y, onClose, onJumpToSource }: NodeCon
       disabled: isLocked,
       disabledReason: isLocked ? '请先解锁节点' : undefined,
       onClick: () => {
-        document.dispatchEvent(new CustomEvent('mindmap:beginEdit', { detail: node.id }));
+        onBeginEdit(node.id);
         onClose();
       },
     },
