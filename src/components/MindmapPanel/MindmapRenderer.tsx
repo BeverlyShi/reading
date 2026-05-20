@@ -1,220 +1,348 @@
-import { useEffect, useRef, useState } from 'react';
-import MindElixir from 'mind-elixir';
-import 'mind-elixir/style.css';
-import type { MindElixirInstance, MindElixirData, NodeObj } from 'mind-elixir';
-import { Loader2, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Lock, Loader2, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { useMindmapStore } from '@/stores/mindmapStore';
-import { createMindmapTrace, mindmapDebug, mindmapWarn } from '@/utils/mindmapDebug';
+import { flatToHierarchy, computeLayout } from './mindmapLayout';
+import { useZoomPan } from './useZoomPan';
 import { NodeContextMenu } from './NodeContextMenu';
 import type { MindmapNode } from '@/types/mindmap';
+import type { LayoutNode } from './mindmapLayout';
 
-// Narrowed subset of the mind-elixir bus Operation we handle
-type BusOperation = { name: string; obj?: NodeObj; origin?: unknown; objs?: NodeObj[] };
+// ── Constants ──────────────────────────────────────────────────────────────
 
-function isBusOperation(v: unknown): v is BusOperation {
-  return typeof v === 'object' && v !== null && typeof (v as Record<string, unknown>).name === 'string';
-}
+const NODE_WIDTH   = 150;
+const NODE_HEIGHT  = 34;
+const LEVEL_HEIGHT = 60;
+const SIBLING_GAP  = 10;
+
+// ── Props ──────────────────────────────────────────────────────────────────
 
 interface MindmapRendererProps {
   onJumpToSource: (node: MindmapNode) => void;
-  /** Force a flush of the current chapter — surfaced as the empty-state CTA. */
   manualSync: () => void;
+  direction?: 'top-down' | 'left-right';
+  initialTargetNodeId?: string | null;
 }
 
-// ── Data conversion ────────────────────────────────────────────────────────
+// ── Node style helper ──────────────────────────────────────────────────────
 
-function flatToMindElixirData(nodes: MindmapNode[]): MindElixirData | null {
-  const traceId = createMindmapTrace('renderer-data');
-  if (nodes.length === 0) {
-    mindmapWarn(traceId, 'flatToMindElixirData:emptyNodes');
-    return null;
-  }
-
-  const root = nodes.find(n => n.nodeType === 'core_claim' && !n.parentId);
-  if (!root) {
-    const fallback = nodes[0];
-    if (!fallback) return null;
-    mindmapWarn(traceId, 'flatToMindElixirData:missingRootUsingFallback', {
-      fallbackId: fallback.id,
-      fallbackLabel: fallback.label,
-      nodeCount: nodes.length,
-    });
-    return buildTree(nodes, fallback.id);
-  }
-  mindmapDebug(traceId, 'flatToMindElixirData:rootFound', {
-    rootId: root.id,
-    rootLabel: root.label,
-    nodeCount: nodes.length,
-  });
-  return buildTree(nodes, root.id);
+function getNodeClasses(
+  depth: number,
+  isSelected: boolean,
+  isLocked: boolean,
+): string {
+  const base = cn(
+    'w-full h-full flex items-center justify-center gap-1 px-2',
+    'rounded text-center leading-tight select-none overflow-hidden',
+    isSelected  ? 'ring-2 ring-primary ring-offset-1 ring-offset-background' : '',
+    isLocked    ? 'ring-1 ring-primary/50' : '',
+  );
+  if (depth === 0)
+    return cn(base, 'bg-primary text-primary-foreground text-xs font-semibold rounded-lg');
+  if (depth === 1)
+    return cn(base, 'bg-muted text-foreground border border-border text-xs font-medium rounded-md');
+  return cn(base, 'text-muted-foreground text-[11px] rounded');
 }
 
-function buildTree(nodes: MindmapNode[], rootId: string): MindElixirData {
-  const byId = new Map(nodes.map(n => [n.id, n]));
+// ── Bezier path between parent and child ──────────────────────────────────
 
-  function toNodeObj(id: string): NodeObj {
-    const n = byId.get(id)!;
-    const children = nodes
-      .filter(c => c.parentId === id)
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map(c => toNodeObj(c.id));
-    return {
-      id: n.id,
-      topic: n.label,
-      children: children.length > 0 ? children : undefined,
-    };
+function buildBezierPath(
+  sx: number, sy: number,
+  tx: number, ty: number,
+  direction: 'top-down' | 'left-right',
+): string {
+  if (direction === 'left-right') {
+    // Parent right-center → child left-center, horizontal S-curve
+    const psx  = sx + NODE_WIDTH  / 2;
+    const ptx  = tx - NODE_WIDTH  / 2;
+    const midX = (psx + ptx) / 2;
+    return `M ${psx} ${sy} C ${midX} ${sy}, ${midX} ${ty}, ${ptx} ${ty}`;
   }
-
-  return { nodeData: toNodeObj(rootId) };
+  // top-down: parent bottom-center → child top-center
+  const psy  = sy + NODE_HEIGHT / 2;
+  const pty  = ty - NODE_HEIGHT / 2;
+  const midY = (psy + pty) / 2;
+  return `M ${sx} ${psy} C ${sx} ${midY}, ${tx} ${midY}, ${tx} ${pty}`;
 }
 
-// ── Component ──────────────────────────────────────────────────────────────
+// ── TreeNode ───────────────────────────────────────────────────────────────
 
-export function MindmapRenderer({ onJumpToSource, manualSync }: MindmapRendererProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const mindRef      = useRef<MindElixirInstance | null>(null);
+interface TreeNodeProps {
+  layoutNode: LayoutNode;
+  isSelected: boolean;
+}
 
-  // Suppress the store→mind-elixir refresh triggered by our own finishEdit
-  const suppressNextRefreshRef = useRef(false);
-  const prevNodesRef = useRef<MindmapNode[]>([]);
+function TreeNode({ layoutNode, isSelected }: TreeNodeProps) {
+  const node = layoutNode.data.raw;
+  const x    = layoutNode.x - NODE_WIDTH / 2;
+  const y    = layoutNode.y - NODE_HEIGHT / 2;
 
+  return (
+    <g>
+      {/* Node content via foreignObject — CSS variables work in HTML context */}
+      <foreignObject
+        x={x} y={y}
+        width={NODE_WIDTH} height={NODE_HEIGHT}
+        style={{ pointerEvents: 'none', overflow: 'visible' }}
+      >
+        {/* @ts-expect-error xmlns is needed for foreignObject children */}
+        <div xmlns="http://www.w3.org/1999/xhtml"
+          className={getNodeClasses(layoutNode.depth, isSelected, node.isLocked)}
+        >
+          <span className="truncate min-w-0">{node.label}</span>
+          {node.isLocked && (
+            <Lock className="shrink-0 h-2.5 w-2.5 opacity-50" />
+          )}
+        </div>
+      </foreignObject>
+
+      {/* Transparent interaction rect for reliable SVG event handling in WKWebView */}
+      <rect
+        x={x} y={y}
+        width={NODE_WIDTH} height={NODE_HEIGHT}
+        rx="6" ry="6"
+        fill="transparent"
+        data-nodeid={node.id}
+        style={{ cursor: 'pointer' }}
+      />
+
+    </g>
+  );
+}
+
+// ── MindmapRenderer ────────────────────────────────────────────────────────
+
+export function MindmapRenderer({
+  onJumpToSource,
+  manualSync,
+  direction = 'top-down',
+  initialTargetNodeId,
+}: MindmapRendererProps) {
   const nodes        = useMindmapStore(s => s.nodes);
   const syncStatus   = useMindmapStore(s => s.syncStatus);
   const syncErrorMsg = useMindmapStore(s => s.syncErrorMsg);
   const isAiRunning  = useMindmapStore(s => s.isAiRunning);
   const userEditNode = useMindmapStore(s => s.userEditNode);
 
-  const isEmpty = nodes.length === 0;
-  const isRunning = isAiRunning || syncStatus === 'running';
+  const isEmpty    = nodes.filter(n => !n.isDeleted).length === 0;
+  const isRunning  = isAiRunning || syncStatus === 'running';
 
-  // ── Context menu state ─────────────────────────────────────────────────
-  const [ctxMenu, setCtxMenu] = useState<{ node: MindmapNode; x: number; y: number } | null>(null);
+  // ── Local state ──────────────────────────────────────────────────────────
+  const [editingNodeId, setEditingNodeId]     = useState<string | null>(null);
+  const [editingText,   setEditingText]       = useState('');
+  const [selectedNodeId, setSelectedNodeId]  = useState<string | null>(null);
+  const [ctxMenu, setCtxMenu]                 = useState<{ node: MindmapNode; x: number; y: number } | null>(null);
+  const [containerWidth,  setContainerWidth]  = useState(340);
+  const [containerHeight, setContainerHeight] = useState(600);
 
-  // ── Init mind-elixir once ──────────────────────────────────────────────
+  const outerRef        = useRef<HTMLDivElement>(null);
+  const svgRef          = useRef<SVGSVGElement>(null);
+  const editingInputRef = useRef<HTMLInputElement>(null);
+
+  // ── ResizeObserver: track container dimensions with 80ms debounce ────────
   useEffect(() => {
-    if (!containerRef.current) return;
-
-    const mind = new MindElixir({
-      el: containerRef.current,
-      direction: MindElixir.SIDE,
-      editable: true,
-      contextMenu: false,
-      toolBar: false,
-      keypress: false,
-      // Force light theme so mind-elixir doesn't inherit OS dark mode while the
-      // app itself is always light (Tailwind dark mode is class-based, not OS-based).
-      theme: MindElixir.THEME,
-      before: {
-        // Route structural operations through our store; prevent built-in shortcuts
-        addChild: () => false,
-        insertSibling: () => false,
-        copyNode: () => false,
-        removeNodes: () => false,
-      },
-    }) as unknown as MindElixirInstance;
-
-    const initialData = flatToMindElixirData(nodes);
-    if (initialData) {
-      mindmapDebug(createMindmapTrace('renderer'), 'mindElixir:initWithData', {
-        rootId: initialData.nodeData.id,
-        rootTopic: initialData.nodeData.topic,
-      });
-      mind.init(initialData);
-    } else {
-      // Init with a minimal hidden root so the instance is ready for later data.
-      // The empty-state overlay covers this until real nodes arrive.
-      mindmapDebug(createMindmapTrace('renderer'), 'mindElixir:initPlaceholder');
-      mind.init({ nodeData: { id: 'root-placeholder', topic: '' } });
-    }
-
-    // ── finishEdit: user edited a node label inline ────────────────────
-    mind.bus.addListener('operation', (op: unknown) => {
-      if (!isBusOperation(op)) return;
-      if (op.name !== 'finishEdit' || !op.obj) return;
-      if (op.obj.topic === op.origin) return; // no change
-      suppressNextRefreshRef.current = true;
-      userEditNode(op.obj.id, op.obj.topic).catch(err => {
-        suppressNextRefreshRef.current = false;
-        toast.error(`节点保存失败：${String(err)}`);
-      });
+    if (!outerRef.current) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const ro = new ResizeObserver(entries => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const rect = entries[0]?.contentRect;
+        if (rect) {
+          setContainerWidth(rect.width   || 340);
+          setContainerHeight(rect.height || 600);
+        }
+      }, 80);
     });
+    ro.observe(outerRef.current);
+    return () => { ro.disconnect(); clearTimeout(timer); };
+  }, []);
 
-    // ── showContextMenu: right-click → our custom menu ─────────────────
-    mind.bus.addListener('showContextMenu', (e: MouseEvent) => {
-      const currentNode = mind.currentNode;
-      if (!currentNode) return;
-      const nodeId = currentNode.getAttribute('data-nodeid') ?? currentNode.id;
-      const storeNode = useMindmapStore.getState().nodes.find(n => n.id === nodeId);
-      if (!storeNode) return;
-      e.preventDefault();
-      setCtxMenu({ node: storeNode, x: e.clientX, y: e.clientY });
+  // ── d3 layout (memoized) ─────────────────────────────────────────────────
+  const layout = useMemo(() => {
+    const root = flatToHierarchy(nodes, new Set());
+    if (!root) return null;
+    return computeLayout(root, {
+      containerWidth,
+      containerHeight,
+      nodeWidth:   NODE_WIDTH,
+      nodeHeight:  NODE_HEIGHT,
+      levelHeight: LEVEL_HEIGHT,
+      siblingGap:  SIBLING_GAP,
+      direction,
     });
+  }, [nodes, containerWidth, containerHeight, direction]);
 
-    // ── beginEdit: triggered by NodeContextMenu via custom DOM event ───
-    function onBeginEdit(e: Event) {
-      const id = (e as CustomEvent<string>).detail;
-      const el = mind.findEle(id);
-      if (el) mind.beginEdit(el);
-    }
-    document.addEventListener('mindmap:beginEdit', onBeginEdit);
+  // ── Zoom / pan ────────────────────────────────────────────────────────────
+  const zp = useZoomPan({
+    containerWidth,
+    treeWidth:        layout?.treeWidth ?? containerWidth,
+    centerX:          direction === 'left-right',
+    initialTranslateY: direction === 'left-right' ? 0 : 24,
+  });
 
-    mindRef.current = mind;
-
-    return () => {
-      document.removeEventListener('mindmap:beginEdit', onBeginEdit);
-      mind.destroy();
-      mindRef.current = null;
-    };
+  // ── Auto-focus on initialTargetNodeId (once per mount) ───────────────────
+  const hasAutoFocused = useRef(false);
+  useEffect(() => {
+    if (hasAutoFocused.current || !initialTargetNodeId || !layout) return;
+    const target = layout.nodes.find(n => n.data.raw.id === initialTargetNodeId);
+    if (!target) return;
+    requestAnimationFrame(() => {
+      zp.goToNode(target.x, target.y);
+      hasAutoFocused.current = true;
+    });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // intentional: init once; node changes handled by diff effect below
+  }, [layout]);
 
-  // ── Sync store nodes → mind-elixir ────────────────────────────────────
+  // ── Editing: auto-focus input when editingNodeId is set ──────────────────
   useEffect(() => {
-    const mind = mindRef.current;
-    if (!mind) return;
+    if (editingNodeId) {
+      requestAnimationFrame(() => editingInputRef.current?.focus());
+    }
+  }, [editingNodeId]);
 
-    if (suppressNextRefreshRef.current) {
-      suppressNextRefreshRef.current = false;
-      prevNodesRef.current = nodes;
+  const beginEdit = useCallback((nodeId: string, label: string) => {
+    setEditingNodeId(nodeId);
+    setEditingText(label);
+  }, []);
+
+  const commitEdit = useCallback(async () => {
+    if (!editingNodeId) return;
+    const node  = nodes.find(n => n.id === editingNodeId);
+    const newLabel = editingText.trim();
+    setEditingNodeId(null);
+    setEditingText('');
+    if (!node || newLabel === '' || newLabel === node.label) return;
+    try {
+      await userEditNode(editingNodeId, newLabel);
+    } catch (err) {
+      toast.error(`节点保存失败：${String(err)}`);
+    }
+  }, [editingNodeId, editingText, nodes, userEditNode]);
+
+  // Get bounding rect of the node rect element (for floating input positioning)
+  const getEditInputRect = useCallback(() => {
+    if (!editingNodeId || !svgRef.current) return null;
+    const el = svgRef.current.querySelector<SVGRectElement>(`rect[data-nodeid="${editingNodeId}"]`);
+    if (!el) return null;
+    return el.getBoundingClientRect();
+  }, [editingNodeId]);
+
+  const editRect = editingNodeId ? getEditInputRect() : null;
+
+  // ── Event delegation on the SVG container ────────────────────────────────
+  const handleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (zp.wasDrag()) return;
+
+    const nodeEl = (e.target as Element).closest('[data-nodeid]');
+    if (nodeEl) {
+      const id = nodeEl.getAttribute('data-nodeid')!;
+      setSelectedNodeId(prev => prev === id ? null : id);
+      setCtxMenu(null);
       return;
     }
 
-    const prev = prevNodesRef.current;
-    prevNodesRef.current = nodes;
+    // Click on empty space → deselect
+    setSelectedNodeId(null);
+    setCtxMenu(null);
+  }, [zp]);
 
-    const prevMap = new Map(prev.map(n => [n.id, n]));
-    const curIds  = new Set(nodes.map(n => n.id));
+  const handleDoubleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const nodeEl = (e.target as Element).closest('[data-nodeid]');
+    if (!nodeEl) return;
+    const id   = nodeEl.getAttribute('data-nodeid')!;
+    const node = nodes.find(n => n.id === id);
+    if (!node || node.isLocked) return;
+    beginEdit(id, node.label);
+  }, [nodes, beginEdit]);
 
-    const hasAdded   = nodes.some(n => !prevMap.has(n.id));
-    const hasRemoved = prev.some(n => !curIds.has(n.id));
-    const hasEdited  = nodes.some(n => {
-      const p = prevMap.get(n.id);
-      return p !== undefined && p.label !== n.label;
-    });
-
-    if (!hasAdded && !hasRemoved && !hasEdited) return;
-
-    const data = flatToMindElixirData(nodes);
-    if (data) {
-      mindmapDebug(createMindmapTrace('renderer'), 'mindElixir:refresh', {
-        nodeCount: nodes.length,
-        hasAdded,
-        hasRemoved,
-        hasEdited,
-        rootId: data.nodeData.id,
-        rootTopic: data.nodeData.topic,
-      });
-      mind.refresh(data);
-    }
+  const handleContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const nodeEl = (e.target as Element).closest('[data-nodeid]');
+    if (!nodeEl) return;
+    e.preventDefault();
+    const id   = nodeEl.getAttribute('data-nodeid')!;
+    const node = nodes.find(n => n.id === id);
+    if (!node) return;
+    setCtxMenu({ node, x: e.clientX, y: e.clientY });
   }, [nodes]);
 
+  // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <div className="relative flex-1 min-h-0 overflow-hidden bg-background">
-      <div ref={containerRef} className="w-full h-full" />
+    <div className="relative flex-1 min-h-0 overflow-hidden bg-background" ref={outerRef}>
 
-      {/* Empty / loading overlay — covers the mind-elixir canvas when there's no data */}
+      {/* Zoom/pan container */}
+      <div
+        ref={zp.containerRef}
+        className="w-full h-full overflow-hidden"
+        style={{ cursor: zp.wasDrag() ? 'grabbing' : 'grab' }}
+        onPointerDown={zp.onPointerDown}
+        onPointerMove={zp.onPointerMove}
+        onPointerUp={zp.onPointerUp}
+        onClick={handleClick}
+        onDoubleClick={handleDoubleClick}
+        onContextMenu={handleContextMenu}
+      >
+        <svg
+          ref={svgRef}
+          width="100%"
+          height="100%"
+          style={{ overflow: 'visible' }}
+        >
+          <g transform={`translate(${zp.translateX}, ${zp.translateY}) scale(${zp.scale})`}>
+
+            {/* Edges layer (below nodes) */}
+            {layout?.links.map(({ source, target }) => (
+              <path
+                key={`${source.data.raw.id}-${target.data.raw.id}`}
+                d={buildBezierPath(source.x, source.y, target.x, target.y, direction)}
+                fill="none"
+                className="stroke-border/60"
+                strokeWidth={source.depth === 0 ? 1.5 : 1}
+              />
+            ))}
+
+            {/* Nodes layer */}
+            {layout?.nodes.map(n => (
+              <TreeNode
+                key={n.data.raw.id}
+                layoutNode={n}
+                isSelected={selectedNodeId === n.data.raw.id}
+              />
+            ))}
+
+          </g>
+        </svg>
+      </div>
+
+      {/* Editing floating input (position: fixed, overlays the node rect) */}
+      {editingNodeId && editRect && (
+        <input
+          ref={editingInputRef}
+          value={editingText}
+          onChange={e => setEditingText(e.target.value)}
+          onBlur={commitEdit}
+          onKeyDown={e => {
+            if (e.key === 'Enter')  { e.preventDefault(); commitEdit(); }
+            if (e.key === 'Escape') { setEditingNodeId(null); setEditingText(''); }
+          }}
+          style={{
+            position: 'fixed',
+            left:     editRect.left,
+            top:      editRect.top,
+            width:    editRect.width,
+            height:   editRect.height,
+            zIndex:   50,
+          }}
+          className={cn(
+            'px-2 text-xs bg-background border border-primary rounded',
+            'outline-none focus:ring-1 focus:ring-primary',
+            'text-center leading-none',
+          )}
+        />
+      )}
+
+      {/* Empty / loading overlay */}
       {isEmpty && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background">
           {isRunning ? (
@@ -234,12 +362,7 @@ export function MindmapRenderer({ onJumpToSource, manualSync }: MindmapRendererP
               <p className="text-sm text-muted-foreground leading-relaxed">
                 继续阅读，翻够若干页或翻到下一章<br />脑图将自动生成
               </p>
-              <Button
-                variant="default"
-                size="sm"
-                onClick={manualSync}
-                className="gap-1.5"
-              >
+              <Button variant="default" size="sm" onClick={manualSync} className="gap-1.5">
                 <Sparkles className="h-3.5 w-3.5" />
                 立即生成本章
               </Button>
@@ -248,6 +371,7 @@ export function MindmapRenderer({ onJumpToSource, manualSync }: MindmapRendererP
         </div>
       )}
 
+      {/* Right-click context menu */}
       {ctxMenu && (
         <NodeContextMenu
           node={ctxMenu.node}
@@ -255,6 +379,11 @@ export function MindmapRenderer({ onJumpToSource, manualSync }: MindmapRendererP
           y={ctxMenu.y}
           onClose={() => setCtxMenu(null)}
           onJumpToSource={onJumpToSource}
+          onBeginEdit={nodeId => {
+            setCtxMenu(null);
+            const node = nodes.find(n => n.id === nodeId);
+            if (node) beginEdit(nodeId, node.label);
+          }}
         />
       )}
     </div>

@@ -1,4 +1,4 @@
-import { RefreshCw, RotateCcw, Loader2 } from 'lucide-react';
+import { RefreshCw, RotateCcw, Loader2, Maximize2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
@@ -8,9 +8,10 @@ interface MindmapToolbarProps {
   book: Book;
   manualSync: () => void;
   onClose: () => void;
+  onExpandFullscreen: () => void;
 }
 
-export function MindmapToolbar({ book, manualSync, onClose }: MindmapToolbarProps) {
+export function MindmapToolbar({ book, manualSync, onClose, onExpandFullscreen }: MindmapToolbarProps) {
   const meta                 = useMindmapStore(s => s.meta);
   const syncStatus           = useMindmapStore(s => s.syncStatus);
   const syncErrorMsg         = useMindmapStore(s => s.syncErrorMsg);
@@ -54,6 +55,17 @@ export function MindmapToolbar({ book, manualSync, onClose }: MindmapToolbarProp
           title="重新整理（即将推出）"
         >
           <RotateCcw className="h-3.5 w-3.5" />
+        </Button>
+
+        {/* Expand fullscreen */}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 shrink-0"
+          title="展开全屏"
+          onClick={onExpandFullscreen}
+        >
+          <Maximize2 className="h-3.5 w-3.5" />
         </Button>
 
         {/* Sync */}

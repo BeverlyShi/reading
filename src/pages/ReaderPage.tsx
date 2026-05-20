@@ -919,6 +919,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           onJumpToSource={jumpToSource}
           containerWidth={contentAreaRef.current?.offsetWidth ?? 800}
           onTransitionEnd={() => { setResizePaused(false); reflowNow(); }}
+          activeHref={activeHref}
         />
       )}
 

@@ -11,6 +11,7 @@ import {
   mindmapWarn,
   summarizeText,
 } from '@/utils/mindmapDebug';
+import { isBeforeFirstContent } from '@/utils/epubContentUtils';
 
 export { normalizeHref } from '@/utils/hrefUtils';
 
@@ -172,6 +173,11 @@ export function useMindmapCollector(
     }
     if (!force && triggeredChapters.current.has(norm)) {
       mindmapWarn(traceId, 'flush:chapterAlreadyTriggered', { norm });
+      return;
+    }
+
+    if (!force && isBeforeFirstContent(href, currentBook, epubBook)) {
+      mindmapDebug(traceId, 'flush:beforeFirstContent:skipped', { norm });
       return;
     }
 
