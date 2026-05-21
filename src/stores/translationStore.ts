@@ -69,16 +69,14 @@ export const useTranslationStore = create<TranslationStore>((set) => ({
   closeBubble: () => set({ bubble: { ...BUBBLE_INIT } }),
 
   loadApiKey: async () => {
-    let apiKey = await svc.getApiKey();
-    if (!apiKey) {
-      const legacy = await svc.getLegacyApiKey();
-      if (legacy) {
-        await svc.saveApiKey(legacy);
-        await svc.clearLegacyApiKey();
-        apiKey = legacy;
-      }
+    try {
+      const apiKey = await svc.getApiKey();
+      set({ apiKey: apiKey ?? '' });
+    } catch (e) {
+      // Keychain access failed (e.g. permission denied) — distinct from "no key set"
+      console.error('[keychain] Failed to read API key:', e);
+      set({ apiKey: '' });
     }
-    set({ apiKey });
   },
   setApiKey: async (key) => {
     await svc.saveApiKey(key);

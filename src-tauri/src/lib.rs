@@ -45,11 +45,13 @@ fn generated_chapters_json(chapters: &Option<Vec<String>>) -> Result<Option<Stri
 }
 
 #[tauri::command]
-fn get_api_key(provider: String) -> String {
-    Entry::new(KEYRING_SERVICE, &provider)
-        .ok()
-        .and_then(|e| e.get_password().ok())
-        .unwrap_or_default()
+fn get_api_key(provider: String) -> Result<String, String> {
+    let entry = Entry::new(KEYRING_SERVICE, &provider).map_err(|e| e.to_string())?;
+    match entry.get_password() {
+        Ok(key) => Ok(key),
+        Err(KeyringError::NoEntry) => Ok(String::new()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 #[tauri::command]

@@ -104,6 +104,8 @@ function toBatch(row: BatchRow): PendingBatch {
     status: row.status as BatchStatus,
     retryCount: row.retry_count,
     errorMsg: row.error_msg,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -167,14 +169,16 @@ export async function getNodes(bookId: string): Promise<MindmapNode[]> {
 }
 
 export async function upsertNode(node: MindmapNode): Promise<void> {
+  // AI nodes must go through writeBatchWithNodes / rewriteAllNodes (Rust atomic commands).
+  // Calling upsertNode with an AI node is always a bug in the caller.
+  if (node.nodeSource === 'ai') {
+    throw new Error(
+      `upsertNode must not be called with AI nodes (id=${node.id}). ` +
+      `Use writeBatchWithNodes or rewriteAllNodes instead.`,
+    );
+  }
   if (!isTauri()) return;
   const db = await getDb();
-
-  const existing = await db.select<Array<{ is_locked: number }>>(
-    'SELECT is_locked FROM mind_map_nodes WHERE id = ? LIMIT 1',
-    [node.id],
-  );
-  if (existing[0]?.is_locked === 1 && node.nodeSource === 'ai') return;
 
   const now = Date.now();
   await db.execute(
@@ -192,7 +196,8 @@ export async function upsertNode(node: MindmapNode): Promise<void> {
        sort_order   = excluded.sort_order,
        position_x   = excluded.position_x,
        position_y   = excluded.position_y,
-       updated_at   = excluded.updated_at`,
+       updated_at   = excluded.updated_at
+     WHERE mind_map_nodes.is_locked = 0 OR excluded.node_source != 'ai'`,
     [
       node.id, node.bookId, node.parentId, node.label, node.detail,
       node.sourceQuote, node.cfiHint, node.nodeType, node.nodeSource,
@@ -247,7 +252,7 @@ export async function getPendingBatches(bookId: string): Promise<PendingBatch[]>
 }
 
 export async function createPendingBatch(
-  batch: Omit<PendingBatch, 'status' | 'retryCount' | 'errorMsg'>,
+  batch: Omit<PendingBatch, 'status' | 'retryCount' | 'errorMsg' | 'createdAt' | 'updatedAt'>,
 ): Promise<void> {
   const traceId = createMindmapTrace('db-batch');
   if (!isTauri()) {

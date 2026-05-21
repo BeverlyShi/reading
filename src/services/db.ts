@@ -1,6 +1,6 @@
 import Database from '@tauri-apps/plugin-sql';
 
-let instance: Database | null = null;
+let initPromise: Promise<Database> | null = null;
 
 // Versioned migrations — append new entries to add future schema changes
 const MIGRATIONS: Array<{ version: number; sql: string }> = [
@@ -109,15 +109,26 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
         ON mind_map_pending_batches(book_id, status, created_at);
     `,
   },
+  {
+    version: 4,
+    sql: `DELETE FROM settings WHERE key = 'deepseek_api_key';`,
+  },
 ];
 
-export async function getDb(): Promise<Database> {
-  if (instance) return instance;
-
-  instance = await Database.load('sqlite:reading-sby.db');
-  await instance.execute('PRAGMA foreign_keys = ON');
-  await migrate(instance);
-  return instance;
+export function getDb(): Promise<Database> {
+  if (!initPromise) {
+    initPromise = Database.load('sqlite:reading-sby.db')
+      .then(async db => {
+        await db.execute('PRAGMA foreign_keys = ON');
+        await migrate(db);
+        return db;
+      })
+      .catch(e => {
+        initPromise = null; // allow retry on failure
+        throw e;
+      });
+  }
+  return initPromise;
 }
 
 async function migrate(db: Database): Promise<void> {

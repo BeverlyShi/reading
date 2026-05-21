@@ -381,7 +381,11 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
           if (get().bookId !== book.id) break;
 
           const currentMeta = get().meta;
-          const generatedChapters = [...(currentMeta?.generatedChapters ?? []), ch.href];
+          const generatedChapters = currentMeta?.generatedChapters.some(
+            h => normalizeHref(h) === normalizeHref(ch.href),
+          )
+            ? currentMeta.generatedChapters
+            : [...(currentMeta?.generatedChapters ?? []), ch.href];
 
           await svc.writeBatchWithNodes(batchId, newNodes, {
             bookId: book.id,
@@ -596,6 +600,11 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
       if (get().bookId !== book.id) return;
 
       const { allNodes, rootNode } = mapFirstGenToNodes(result, book.id, '', null, traceId);
+
+      // Locked-node protection is handled at the row level by the Rust command
+      // (rewrite_mindmap_nodes soft-deletes only nodes WHERE is_locked = 0).
+      // No frontend filtering needed — type-based filtering would incorrectly
+      // discard all new nodes of a locked type (e.g., all arguments).
       await svc.rewriteAllNodes(book.id, allNodes, {
         bookId: book.id,
         lastGeneratedAt: Date.now(),

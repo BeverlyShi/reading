@@ -23,10 +23,11 @@ export function getStatusLabel(book: Book): string {
 
   const now = new Date();
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const lastReadDate = new Date(lastReadAt);
   const lastReadDayStart = new Date(
-    lastReadAt.getFullYear(),
-    lastReadAt.getMonth(),
-    lastReadAt.getDate()
+    lastReadDate.getFullYear(),
+    lastReadDate.getMonth(),
+    lastReadDate.getDate()
   );
   const daysDiff = Math.floor(
     (todayStart.getTime() - lastReadDayStart.getTime()) / (1000 * 60 * 60 * 24)

@@ -256,27 +256,25 @@ export function useMindmapCollector(
   // Cannot await in cleanup — fire-and-forget into the DB only.
   useEffect(() => {
     return () => {
-      const prev = prevLocationRef.current;
-      if (!prev?.href) return;
+      // Capture all ref values synchronously at cleanup time — by the time the
+      // async extractChapterText resolves, refs may point to a different book.
+      const bookAtUnmount    = bookRef.current;
+      const epubBookAtUnmount = getBookRef.current();
+      const prev             = prevLocationRef.current;
+      const startCfi         = chapterStartCfiRef.current;
+
+      if (!prev?.href || !bookAtUnmount || !epubBookAtUnmount) return;
       if (triggeredChapters.current.has(normalizeHref(prev.href))) return;
 
-      const currentBook = bookRef.current;
-      const epubBook    = getBookRef.current();
-      if (!currentBook || !epubBook) return;
-
-      // #3: include real CFI boundaries in the pending batch
-      const startCfi = chapterStartCfiRef.current;
-      const endCfi   = prev.cfi;
-
-      extractChapterText(epubBook, prev.href).then(text => {
-        if (text.length >= MIN_TEXT_LEN && bookRef.current) {
+      extractChapterText(epubBookAtUnmount, prev.href).then(text => {
+        if (text.length >= MIN_TEXT_LEN) {
           createPendingBatch({
             id: crypto.randomUUID(),
-            bookId: bookRef.current.id,
+            bookId: bookAtUnmount.id,
             chapterHref: prev.href,
             textContent: text,
             cfiStart: startCfi,
-            cfiEnd: endCfi,
+            cfiEnd: prev.cfi,
           }).catch(() => {});
         }
       }).catch(() => {});

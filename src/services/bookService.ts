@@ -42,12 +42,12 @@ function toBook(row: BookRow, progress?: ProgressRow): Book {
     format: row.format as 'epub',
     totalChars: row.total_chars ?? undefined,
     toc: row.toc ? JSON.parse(row.toc) : undefined,
-    createdAt: new Date(row.created_at),
+    createdAt: row.created_at,
     progress: progress
       ? {
           progressPercent: progress.progress_percent,
           currentChapter: progress.current_chapter ?? undefined,
-          lastReadAt: progress.last_read_at ? new Date(progress.last_read_at) : undefined,
+          lastReadAt: progress.last_read_at ?? undefined,
           cfiPosition: progress.cfi_position ?? undefined,
         }
       : undefined,
@@ -163,7 +163,7 @@ export async function saveProgress(
       progress.cfiPosition ?? null,
       progress.progressPercent,
       progress.currentChapter ?? null,
-      progress.lastReadAt?.getTime() ?? null,
+      progress.lastReadAt ?? null,
     ]
   );
 }

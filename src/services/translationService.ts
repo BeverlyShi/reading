@@ -64,22 +64,6 @@ export async function saveApiKey(key: string): Promise<void> {
   await invoke('set_api_key', { provider: 'deepseek', key });
 }
 
-// ── Legacy SQLite key helpers (used only during one-time migration) ────────
-
-export async function getLegacyApiKey(): Promise<string> {
-  if (!isTauri()) return '';
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>(
-    "SELECT value FROM settings WHERE key = 'deepseek_api_key' LIMIT 1"
-  );
-  return rows[0]?.value ?? '';
-}
-
-export async function clearLegacyApiKey(): Promise<void> {
-  if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute("DELETE FROM settings WHERE key = 'deepseek_api_key'");
-}
 
 // ── DB CRUD ────────────────────────────────────────────────────────────────
 
@@ -106,7 +90,7 @@ function toTranslation(row: TranslationRow): Translation {
     cfiPosition: row.cfi_position ?? undefined,
     highlightType: row.highlight_type as 'word' | 'sentence',
     provider: row.provider,
-    createdAt: new Date(row.created_at),
+    createdAt: row.created_at,
     isFlashcard: row.is_flashcard === 1,
   };
 }
@@ -147,7 +131,7 @@ export async function saveTranslation(params: {
     cfiPosition: params.cfiPosition,
     highlightType: params.highlightType,
     provider: 'deepseek',
-    createdAt: new Date(now),
+    createdAt: now,
     isFlashcard: params.isFlashcard,
   };
 }
