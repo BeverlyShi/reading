@@ -8,7 +8,7 @@ export interface TocItem {
 export interface BookProgress {
   progressPercent: number;
   currentChapter?: string;
-  lastReadAt?: Date;
+  lastReadAt?: number;
   cfiPosition?: string;
 }
 
@@ -22,7 +22,7 @@ export interface Book {
   format: 'epub';
   totalChars?: number;
   toc?: TocItem[];
-  createdAt: Date;
+  createdAt: number;
   progress?: BookProgress;
 }
 

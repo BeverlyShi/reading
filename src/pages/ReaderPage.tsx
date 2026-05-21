@@ -510,7 +510,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       saveProgress(bookId, {
         progressPercent: location.percentage,
         cfiPosition:     location.cfi,
-        lastReadAt:      new Date(),
+        lastReadAt:      Date.now(),
         currentChapter:  chapterLabel || undefined,
       });
     }, 2000);

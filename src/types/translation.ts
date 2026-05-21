@@ -7,7 +7,7 @@ export interface Translation {
   cfiPosition?: string;
   highlightType: 'word' | 'sentence';
   provider: string;
-  createdAt: Date;
+  createdAt: number;
   isFlashcard: boolean;
 }
 

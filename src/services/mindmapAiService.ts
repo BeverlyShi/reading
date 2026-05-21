@@ -201,8 +201,16 @@ export function buildReorganizePrompt(
 // ── Response parsers ────────────────────────────────────────────────────────
 
 function extractJson(raw: string): string {
-  const match = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
-  return match ? match[1].trim() : raw.trim();
+  const matches = [...raw.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)];
+  if (matches.length > 0) {
+    return matches[matches.length - 1][1].trim();
+  }
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start !== -1 && end > start) {
+    return raw.slice(start, end + 1).trim();
+  }
+  return raw.trim();
 }
 
 export function parseFirstGenResponse(raw: string): AiFirstGenResult {

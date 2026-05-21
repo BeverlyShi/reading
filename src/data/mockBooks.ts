@@ -1,7 +1,7 @@
 import { Book } from "@/types/book";
 
-const now = new Date();
-const daysAgo = (n: number) => new Date(now.getTime() - n * 86400000);
+const now = Date.now();
+const daysAgo = (n: number) => now - n * 86400000;
 
 export const mockBooks: Book[] = [
   {

@@ -25,6 +25,14 @@ interface BookshelfPageProps {
 
 export function BookshelfPage({ onOpenBook, onOpenVocabulary }: BookshelfPageProps) {
   const { books, loading, loadBooks, importBooks, removeBook } = useBookStore();
+
+  const handleRemove = useCallback(async (id: string) => {
+    try {
+      await removeBook(id);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '删除失败，请重试');
+    }
+  }, [removeBook]);
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<SortOption>("recent");
   const [importing, setImporting] = useState(false);
@@ -44,11 +52,11 @@ export function BookshelfPage({ onOpenBook, onOpenVocabulary }: BookshelfPagePro
     result.sort((a, b) => {
       switch (sortBy) {
         case "recent": {
-          const at = a.progress?.lastReadAt?.getTime() ?? 0;
-          const bt = b.progress?.lastReadAt?.getTime() ?? 0;
-          return bt !== at ? bt - at : b.createdAt.getTime() - a.createdAt.getTime();
+          const at = a.progress?.lastReadAt ?? 0;
+          const bt = b.progress?.lastReadAt ?? 0;
+          return bt !== at ? bt - at : b.createdAt - a.createdAt;
         }
-        case "created": return b.createdAt.getTime() - a.createdAt.getTime();
+        case "created": return b.createdAt - a.createdAt;
         case "title":   return a.title.localeCompare(b.title, "zh");
         case "progress":
           return (b.progress?.progressPercent ?? 0) - (a.progress?.progressPercent ?? 0);
@@ -167,7 +175,7 @@ export function BookshelfPage({ onOpenBook, onOpenVocabulary }: BookshelfPagePro
                 book={book}
                 onOpen={handleOpen}
                 onEdit={handleEdit}
-                onRemove={removeBook}
+                onRemove={handleRemove}
               />
             ))}
             {!search.trim() && (

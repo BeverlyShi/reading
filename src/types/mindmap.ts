@@ -42,6 +42,8 @@ export interface PendingBatch {
   status: BatchStatus;
   retryCount: number;
   errorMsg: string | null;
+  createdAt: number;
+  updatedAt: number;
 }
 
 // ── AI response shapes ─────────────────────────────────────────────────────
