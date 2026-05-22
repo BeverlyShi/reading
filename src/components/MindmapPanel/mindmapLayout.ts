@@ -1,9 +1,18 @@
 import { hierarchy, tree } from 'd3-hierarchy';
 import type { HierarchyPointNode } from 'd3-hierarchy';
-import type { MindmapNode } from '@/types/mindmap';
+
+/** 布局计算只依赖这几个字段，新旧两套节点类型均满足 */
+export interface BaseNode {
+  id: string;
+  parentId: string | null;
+  label: string;
+  isDeleted: boolean;
+  sortOrder: number;
+  isLocked: boolean;
+}
 
 export interface TreeNodeDatum {
-  raw: MindmapNode;
+  raw: BaseNode;
 }
 
 export type LayoutNode = HierarchyPointNode<TreeNodeDatum>;
@@ -28,13 +37,13 @@ export interface LayoutOptions {
 }
 
 export function flatToHierarchy(
-  nodes: MindmapNode[],
+  nodes: BaseNode[],
   collapsedIds: Set<string>,
 ): ReturnType<typeof hierarchy<TreeNodeDatum>> | null {
   const visible = nodes.filter(n => !n.isDeleted);
   if (visible.length === 0) return null;
 
-  const childrenMap = new Map<string | null, MindmapNode[]>();
+  const childrenMap = new Map<string | null, BaseNode[]>();
   for (const n of visible) {
     const key = n.parentId ?? null;
     if (!childrenMap.has(key)) childrenMap.set(key, []);
@@ -49,11 +58,11 @@ export function flatToHierarchy(
   // Find root node
   const rootCandidates = childrenMap.get(null) ?? [];
   const rootNode =
-    rootCandidates.find(n => n.nodeType === 'core_claim') ??
+    rootCandidates.find(n => (n as any).nodeType === 'root' || (n as any).nodeType === 'core_claim') ??
     rootCandidates[0] ??
     visible[0];
 
-  function buildDatum(node: MindmapNode): TreeNodeDatum & { children?: (TreeNodeDatum & { children?: any })[] } {
+  function buildDatum(node: BaseNode): TreeNodeDatum & { children?: (TreeNodeDatum & { children?: any })[] } {
     const children = collapsedIds.has(node.id)
       ? undefined
       : (childrenMap.get(node.id) ?? []).map(buildDatum);

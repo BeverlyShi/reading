@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
 import { getPanelWidth, savePanelWidth } from '@/services/bookService';
@@ -6,13 +6,11 @@ import { MindmapToolbar } from './MindmapToolbar';
 import { MindmapOutline } from './MindmapOutline';
 import { MindmapFullscreen } from './MindmapFullscreen';
 import type { Book } from '@/types/book';
-import type { TocItem } from '@/types/book';
-import type { MindmapNode } from '@/types/mindmap';
+import type { NewMindmapNode } from '@/types/mindmap';
 
 interface MindmapPanelProps {
   book: Book;
-  manualSync: () => void;
-  onJumpToSource: (node: MindmapNode) => void;
+  onJumpToSource: (node: NewMindmapNode) => void;
   /** Called after the panel open/close animation completes so epubjs can reflow */
   onTransitionEnd?: () => void;
   /** Available width of the reader+panel area */
@@ -25,21 +23,9 @@ const PANEL_WIDTH = 360;
 const PANEL_MIN   = 320;
 const READER_MIN  = 400;
 
-function flattenTocHrefs(toc: TocItem[]): string[] {
-  const result: string[] = [];
-  function walk(items: TocItem[]) {
-    for (const item of items) {
-      if (item.href) result.push(item.href);
-      if (item.subitems?.length) walk(item.subitems);
-    }
-  }
-  walk(toc);
-  return result;
-}
 
 export function MindmapPanel({
   book,
-  manualSync,
   onJumpToSource,
   onTransitionEnd,
   containerWidth,
@@ -71,9 +57,6 @@ export function MindmapPanel({
     setIsFullscreen(false);
     setTargetNodeId(null);
   }, []);
-
-  // Ordered chapter hrefs (DFS order) for unread detection in MindmapOutline
-  const orderedHrefs = useMemo(() => flattenTocHrefs(book.toc ?? []), [book.toc]);
 
   // overlay when the screen can't fit reader (min 400px) + panel (min 320px)
   const isOverlay = containerWidth < READER_MIN + PANEL_MIN;
@@ -150,10 +133,10 @@ export function MindmapPanel({
       tabIndex={panelOpen ? 0 : -1}
       onKeyDown={e => {
         if (!panelOpen) return;
+        // Cmd+Z: 撤销用户编辑（暂无实现，保留占位）
         if ((e.metaKey || e.ctrlKey) && e.key === 'z') {
           e.preventDefault();
           e.stopPropagation();
-          useMindmapStore.getState().undoLastOperation();
         }
       }}
       onTransitionEnd={handleTransitionEnd}
@@ -185,15 +168,13 @@ export function MindmapPanel({
       )}
 
       <MindmapToolbar
-        book={book}
-        manualSync={manualSync}
         onClose={togglePanel}
         onExpandFullscreen={() => openFullscreen(null)}
       />
       {panelOpen && (
         <MindmapOutline
           activeHref={activeHref}
-          orderedHrefs={orderedHrefs}
+          onJumpToSource={onJumpToSource}
         />
       )}
 
@@ -203,7 +184,6 @@ export function MindmapPanel({
           targetNodeId={targetNodeId}
           onClose={closeFullscreen}
           onJumpToSource={onJumpToSource}
-          manualSync={manualSync}
         />
       )}
     </div>

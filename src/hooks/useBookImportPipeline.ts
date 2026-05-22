@@ -1,0 +1,349 @@
+/**
+ * useBookImportPipeline.ts
+ * 两阶段流水线编排 Hook（替换 useMindmapCollector）
+ *
+ * 阶段一（主线程）：epub.js spine 遍历 → 句子预标注 → 写 SQLite sentences 表
+ * 阶段二（主线程）：读取句子 → 分块 → DeepSeek（appFetch）→ 写 mm_nodes
+ *
+ * ⚠️ 阶段二从 Web Worker 迁回主线程：
+ * Tauri/WKWebView 对 Worker 内的原生 fetch() 外网请求静默拦截（无报错，永远挂起）。
+ * appFetch（tauri-plugin-http 走 Rust 层）可以访问外网，但只在主线程可用。
+ * 异步 API 调用不阻塞 UI（React 在 await 间让出控制权），无需 Worker 隔离。
+ */
+
+import { useEffect, useRef, useCallback } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { toast } from 'sonner';
+import { isTauri } from '../services/env';
+import { getApiKey } from '../services/translationService';
+import { annotateAllChapters } from '../services/sentenceExtractor';
+import {
+  buildChapterPromptV2,
+  parseChapterResponseV2,
+  callDeepSeekMain,
+} from '../services/mindmapAiServiceV2';
+import {
+  getMmBookStatus,
+  markPhase1Done,
+  getAnnotatedChapterHrefs,
+  getChunksForProcessing,
+  updateChapterExtractionStatus,
+  setBookStatusError,
+} from '../services/mindmapServiceV2';
+import { useMindmapStore } from '../stores/mindmapStore';
+import type { Book, TocItem } from '../types/book';
+import type { NewMindmapNode } from '../types/mindmap';
+
+// 超大书籍字数阈值
+const LARGE_BOOK_CHAR_THRESHOLD = 500_000;
+
+// ── TOC → Map<href, title> ────────────────────────────────────────────────────
+
+function buildTocTitleMap(toc: TocItem[]): Map<string, string> {
+  const map = new Map<string, string>();
+  function traverse(items: TocItem[]) {
+    for (const item of items) {
+      map.set(item.href, item.label);
+      if (item.subitems?.length) traverse(item.subitems);
+    }
+  }
+  traverse(toc);
+  return map;
+}
+
+function makeRootNodeId(bookId: string): string {
+  return `root_${bookId}`;
+}
+
+// ── 摘要链 ────────────────────────────────────────────────────────────────────
+
+const SUMMARY_WINDOW = 5;
+const SUMMARY_MAX_CHARS = 600;
+
+interface SummaryEntry { title: string; summary: string }
+
+function buildSummaryChain(entries: SummaryEntry[]): string {
+  if (entries.length === 0) return '';
+  return entries
+    .map((e, i) => `第${i + 1}章《${e.title}》摘要：${e.summary}`)
+    .join('\n\n');
+}
+
+// ── Hook ──────────────────────────────────────────────────────────────────────
+
+export function useBookImportPipeline(
+  book: Book | null,
+  getBook: () => any,
+  /** epub.js 是否已加载完成，必须为 true 才能调用 getBook() */
+  epubReady: boolean,
+) {
+  const phase1RunningRef = useRef(false);
+  const phase2RunningRef = useRef(false);
+  const phase2CancelledRef = useRef(false);
+
+  const {
+    setPhase1Progress,
+    setPhase2Progress,
+    setIsAnalysisRunning,
+    mergeChapterNodes,
+    setPhase2Done,
+  } = useMindmapStore();
+
+  // ── 阶段二：主线程循环（appFetch 调用 DeepSeek）────────────────────────────
+
+  const runPhase2 = useCallback(async (
+    bookId: string,
+    bookTitle: string,
+    bookAuthor: string,
+    apiKey: string,
+    epubBook: any,
+  ) => {
+    if (phase2RunningRef.current) return;
+    phase2RunningRef.current = true;
+    phase2CancelledRef.current = false;
+    setIsAnalysisRunning(true);
+
+    try {
+      // 确保根节点存在（书名节点）
+      const rootNodeId = makeRootNodeId(bookId);
+      const storeNodes = useMindmapStore.getState().nodes;
+      if (!storeNodes.some((n) => n.id === rootNodeId)) {
+        const now = Date.now();
+        const rootNode: NewMindmapNode = {
+          id: rootNodeId, bookId, parentId: null,
+          label: bookTitle, detail: null,
+          nodeType: 'root', nodeSource: 'ai',
+          chapterRef: null, sortOrder: 0,
+          isLocked: true, isDeleted: false,
+          createdAt: now, updatedAt: now,
+        };
+        await invoke('write_mm_analysis_result', {
+          bookId, chapterRef: null,
+          nodes: [{
+            id: rootNode.id, bookId: rootNode.bookId, parentId: rootNode.parentId,
+            label: rootNode.label, detail: rootNode.detail,
+            nodeType: rootNode.nodeType, nodeSource: rootNode.nodeSource,
+            chapterRef: rootNode.chapterRef, sortOrder: rootNode.sortOrder,
+            isLocked: rootNode.isLocked, createdAt: rootNode.createdAt,
+          }],
+          nodeSentences: [],
+          phase2Progress: JSON.stringify({ done: 0, total: 0 }),
+          phase2Done: false,
+        }).catch(console.error);
+        mergeChapterNodes([rootNode], []);
+      }
+
+      // 读取已标注章节，按 spine 顺序排列
+      const tocTitles = buildTocTitleMap(book?.toc ?? []);
+      const annotatedHrefs = await getAnnotatedChapterHrefs(bookId);
+      if (annotatedHrefs.length === 0) return;
+
+      const spineItems: any[] = epubBook?.spine?.items ?? [];
+      const spineOrdered = spineItems
+        .map((item: any) => item.href ?? item.canonical ?? '')
+        .filter((href: string) => annotatedHrefs.includes(href));
+      const orderedHrefs = spineOrdered.length > 0 ? spineOrdered : annotatedHrefs;
+
+      const chapters = await getChunksForProcessing(bookId, orderedHrefs, tocTitles);
+      const total = chapters.length;
+      const summaryChain: SummaryEntry[] = [];
+
+      for (let i = 0; i < chapters.length; i++) {
+        if (phase2CancelledRef.current) break;
+
+        const chapter = chapters[i];
+        const { href, title, chapterChunkId, chunks } = chapter;
+
+        // 无内容的章节跳过
+        if (chunks.length === 0) {
+          setPhase2Progress({ done: i + 1, total });
+          continue;
+        }
+
+        try {
+          // 标记该章为 processing
+          await updateChapterExtractionStatus(chapterChunkId, 'processing').catch(() => {});
+
+          // 构建 chunk 格式句子列表（按 6000 字截断，防止超 token）
+          const chunksForPrompt: Array<{
+            chunkId: string;
+            sentences: Array<{ seqInChunk: number; text: string }>;
+          }> = [];
+          let totalChars = 0;
+          const MAX_PROMPT_CHARS = 6000;
+
+          for (const chunk of chunks) {
+            if (totalChars >= MAX_PROMPT_CHARS) break;
+            const chunkSentences: Array<{ seqInChunk: number; text: string }> = [];
+            for (const s of chunk.sentences) {
+              if (totalChars + s.text.length > MAX_PROMPT_CHARS) break;
+              chunkSentences.push({ seqInChunk: s.seqInChunk, text: s.text });
+              totalChars += s.text.length;
+            }
+            if (chunkSentences.length > 0) {
+              chunksForPrompt.push({ chunkId: chunk.id, sentences: chunkSentences });
+            }
+          }
+
+          const prompt = buildChapterPromptV2(
+            bookTitle, bookAuthor, title,
+            buildSummaryChain(summaryChain),
+            chunksForPrompt,
+          );
+
+          // ✅ 使用 appFetch（走 Rust 层，绕过 WKWebView 网络限制）
+          const raw = await callDeepSeekMain(prompt, apiKey);
+          if (!raw || phase2CancelledRef.current) continue;
+
+          // 将所有 chunk 的句子扁平化，供 parseChapterResponseV2 做 ID 查表
+          const allSentences = chunks.flatMap((chunk) =>
+            chunk.sentences.map((s) => ({
+              id: s.id,
+              text: s.text,
+              cfiRange: s.cfiRange,
+              ordinal: s.ordinal,
+              chunkId: chunk.id,
+              seqInChunk: s.seqInChunk,
+            })),
+          );
+
+          const { nodes, nodeSentences, summary } = parseChapterResponseV2(
+            raw, allSentences, bookId, href, makeRootNodeId(bookId),
+          );
+
+          // 维护摘要链（用 chunk 文本拼接，比句子拼接更完整）
+          const chunkSummaryText = chunks
+            .map((c) => c.text)
+            .join('')
+            .slice(0, SUMMARY_MAX_CHARS);
+          summaryChain.push({ title, summary: (summary || chunkSummaryText).slice(0, SUMMARY_MAX_CHARS) });
+          if (summaryChain.length > SUMMARY_WINDOW) summaryChain.shift();
+
+          // 标记该章抽取完成
+          await updateChapterExtractionStatus(chapterChunkId, 'done').catch(() => {});
+
+          // 写库
+          if (nodes.length > 0) {
+            await invoke('write_mm_analysis_result', {
+              bookId,
+              chapterRef: href,
+              nodes: nodes.map((n) => ({
+                id: n.id, bookId: n.bookId, parentId: n.parentId,
+                label: n.label, detail: n.detail,
+                nodeType: n.nodeType, nodeSource: n.nodeSource,
+                chapterRef: n.chapterRef, sortOrder: n.sortOrder,
+                isLocked: n.isLocked, createdAt: n.createdAt,
+              })),
+              nodeSentences,
+              phase2Progress: JSON.stringify({ done: i + 1, total }),
+              phase2Done: i + 1 >= total,
+            });
+            mergeChapterNodes(nodes, nodeSentences);
+          }
+
+          setPhase2Progress({ done: i + 1, total });
+        } catch (err) {
+          console.warn('[useBookImportPipeline] 章节处理错误:', href, err);
+          await updateChapterExtractionStatus(chapterChunkId, 'failed').catch(() => {});
+          await setBookStatusError(bookId, String(err)).catch(() => {});
+          // 单章失败不中断，继续下一章
+        }
+
+        // 章节间短暂延迟，避免 API 限流
+        if (!phase2CancelledRef.current && i < chapters.length - 1) {
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      }
+
+      if (!phase2CancelledRef.current) {
+        setPhase2Done();
+      }
+    } finally {
+      setIsAnalysisRunning(false);
+      phase2RunningRef.current = false;
+    }
+  }, [book, mergeChapterNodes, setPhase2Done, setIsAnalysisRunning, setPhase2Progress]);
+
+  // ── 阶段一：句子预标注 + 语义分块 ───────────────────────────────────────
+
+  const runPhase1 = useCallback(async (bookId: string) => {
+    if (phase1RunningRef.current) return;
+    phase1RunningRef.current = true;
+
+    const epubBook = getBook();
+    if (!epubBook) {
+      phase1RunningRef.current = false;
+      return;
+    }
+
+    try {
+      await annotateAllChapters(
+        epubBook, book!, bookId,
+        (progress) => {
+          setPhase1Progress({ done: progress.done, total: progress.total });
+          // 可在此打印分块信息（调试用）
+          if (progress.chunkCount > 0) {
+            console.debug(
+              `[Phase1] ${progress.chapterHref}：${progress.charCount} 字，${progress.chunkCount} 个段落组`,
+            );
+          }
+        },
+      );
+      await markPhase1Done(bookId);
+    } catch (err) {
+      console.error('[useBookImportPipeline] 阶段一失败:', err);
+      await setBookStatusError(bookId, String(err));
+    } finally {
+      phase1RunningRef.current = false;
+    }
+  }, [book, getBook, setPhase1Progress]);
+
+  // ── 主入口 ────────────────────────────────────────────────────────────────
+
+  useEffect(() => {
+    if (!book?.id || !isTauri() || !epubReady) return;
+
+    let cancelled = false;
+
+    const run = async () => {
+      const bookId = book.id;
+
+      // 使用统一读取函数（Keychain 优先，SQLite 兜底）
+      const apiKey = await getApiKey().catch(() => '');
+
+      const status = await getMmBookStatus(bookId);
+
+      if (!status || !status.phase1Done) {
+        // 超大书籍提示（需求 3.3 节）
+        if (book.totalChars && book.totalChars > LARGE_BOOK_CHAR_THRESHOLD) {
+          toast.info(
+            `这是一本大型书籍（约 ${Math.round(book.totalChars / 10_000)} 万字），` +
+            `AI 分析预计需要较长时间，处理过程中不影响正常阅读。`,
+            { duration: 6000 },
+          );
+        }
+        if (!cancelled) await runPhase1(bookId);
+      }
+
+      if (!cancelled && apiKey) {
+        const updatedStatus = await getMmBookStatus(bookId);
+        if (updatedStatus?.phase1Done && !updatedStatus.phase2Done) {
+          const epubBook = getBook();
+          if (epubBook) {
+            await runPhase2(bookId, book.title, book.author ?? '', apiKey, epubBook);
+          }
+        }
+      }
+    };
+
+    run().catch(console.error);
+
+    return () => {
+      cancelled = true;
+      phase2CancelledRef.current = true;
+      phase1RunningRef.current = false;
+      phase2RunningRef.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book?.id, epubReady]);
+}

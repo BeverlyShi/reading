@@ -71,11 +71,13 @@ export const useTranslationStore = create<TranslationStore>((set) => ({
   loadApiKey: async () => {
     try {
       const apiKey = await svc.getApiKey();
-      set({ apiKey: apiKey ?? '' });
+      // 只有拿到非空值才更新 store，避免 Keychain 偶发失败时把内存中的有效 key 覆盖成空
+      if (apiKey) {
+        set({ apiKey });
+      }
     } catch (e) {
-      // Keychain access failed (e.g. permission denied) — distinct from "no key set"
       console.error('[keychain] Failed to read API key:', e);
-      set({ apiKey: '' });
+      // 不覆盖 store，保留上次成功加载的值
     }
   },
   setApiKey: async (key) => {

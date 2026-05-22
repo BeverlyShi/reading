@@ -1,18 +1,20 @@
 import { useMemo, useState } from 'react';
-import { ChevronRight, Loader2 } from 'lucide-react';
+import { ChevronRight, Loader2, Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
+import { normalizeHref } from '@/utils/hrefUtils';
 import { flatToHierarchy } from './mindmapLayout';
 import type { LayoutNode } from './mindmapLayout';
+import type { NewMindmapNode } from '@/types/mindmap';
 
 // ── Props ──────────────────────────────────────────────────────────────────
 
 interface MindmapOutlineProps {
   activeHref: string | null;
-  orderedHrefs: string[];
+  onJumpToSource: (node: NewMindmapNode) => void;
 }
 
-// ── href comparison (mirrors ReaderPage's matchesLocation) ─────────────────
+// ── href 比较 ──────────────────────────────────────────────────────────────
 
 function sameHref(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false;
@@ -20,121 +22,145 @@ function sameHref(a: string | null | undefined, b: string | null | undefined): b
   return clean(a) === clean(b);
 }
 
-// ── Status bar text ────────────────────────────────────────────────────────
-
-function getStatusText(lastGeneratedAt: number | null, chapterCount: number): string {
-  if (!lastGeneratedAt) return '';
-  const mins = Math.floor((Date.now() - lastGeneratedAt) / 60_000);
-  const time = mins < 1 ? '刚刚' : mins < 60 ? `${mins} 分钟前` : `${Math.floor(mins / 60)} 小时前`;
-  return `已覆盖 ${chapterCount} 章 · ${time}更新`;
-}
-
-// ── Outline row ────────────────────────────────────────────────────────────
+// ── 大纲行 ─────────────────────────────────────────────────────────────────
 
 interface OutlineItemProps {
   layoutNode: LayoutNode;
   activeHref: string | null;
-  orderedHrefs: string[];
-  activeHrefIndex: number;
   collapsedIds: Set<string>;
   onToggleCollapse: (id: string) => void;
+  onJumpToSource: (node: NewMindmapNode) => void;
 }
 
 function OutlineItem({
   layoutNode,
   activeHref,
-  orderedHrefs,
-  activeHrefIndex,
   collapsedIds,
   onToggleCollapse,
+  onJumpToSource,
 }: OutlineItemProps) {
-  const node      = layoutNode.data.raw;
-  const depth     = layoutNode.depth;
-  const children  = layoutNode.children ?? [];
+  const node       = layoutNode.data.raw as unknown as NewMindmapNode;
+  const depth      = layoutNode.depth;
+  const children   = layoutNode.children ?? [];
   const hasChildren = children.length > 0;
   const isCollapsed = collapsedIds.has(node.id);
+  const isActive   = sameHref(node.chapterRef, activeHref);
 
-  const isActive = sameHref(node.chapterRef, activeHref);
-
-  const isUnread = useMemo(() => {
-    if (!node.chapterRef || activeHrefIndex < 0) return false;
-    const nodeIdx = orderedHrefs.findIndex(h => sameHref(h, node.chapterRef));
-    return nodeIdx > activeHrefIndex;
-  }, [node.chapterRef, activeHrefIndex, orderedHrefs]);
+  // root 节点不可点击跳转
+  const isClickable = node.nodeType !== 'root';
 
   return (
     <>
       <div
         className={cn(
           'flex items-center gap-1 py-[3px] pr-2 rounded select-none',
-          isActive && 'border-l-2 border-primary bg-primary/8',
-          !isActive && 'border-l-2 border-transparent',
-          isUnread && 'opacity-45',
+          'border-l-2',
+          isActive ? 'border-primary bg-primary/8' : 'border-transparent',
+          isClickable && 'cursor-pointer hover:bg-accent/50 transition-colors',
         )}
         style={{ paddingLeft: depth === 0 ? 8 : depth * 12 }}
+        onClick={() => {
+          if (isClickable) onJumpToSource(node);
+        }}
       >
-        {/* Collapse toggle */}
+        {/* 折叠按钮 */}
         {hasChildren ? (
           <span
             className="shrink-0 flex items-center justify-center w-3.5 h-3.5"
-            onClick={e => { e.stopPropagation(); onToggleCollapse(node.id); }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleCollapse(node.id);
+            }}
           >
-            <ChevronRight className={cn('h-3 w-3 transition-transform text-muted-foreground/60',
-              !isCollapsed && 'rotate-90')} />
+            <ChevronRight
+              className={cn(
+                'h-3 w-3 transition-transform text-muted-foreground/60',
+                !isCollapsed && 'rotate-90',
+              )}
+            />
           </span>
         ) : (
           <span className="shrink-0 w-3.5" />
         )}
 
-        {/* Label */}
+        {/* 类型指示点 */}
+        {node.nodeType !== 'root' && (
+          <span
+            className={cn(
+              'shrink-0 w-1.5 h-1.5 rounded-full',
+              node.nodeType === 'core_argument' && 'bg-primary/70',
+              node.nodeType === 'sub_argument' && 'bg-primary/40',
+              node.nodeType === 'evidence' && 'bg-muted-foreground/30',
+            )}
+          />
+        )}
+
+        {/* 标签 */}
         <span
           title={node.label}
           className={cn(
             'truncate min-w-0',
-            depth === 0 && 'text-xs font-semibold',
-            depth === 1 && 'text-xs',
-            depth >= 2 && 'text-[11px]',
+            node.nodeType === 'root' && 'text-xs font-bold',
+            node.nodeType === 'core_argument' && 'text-xs font-semibold',
+            node.nodeType === 'sub_argument' && 'text-xs',
+            node.nodeType === 'evidence' && 'text-[11px] text-muted-foreground/80',
           )}
         >
           {node.label}
         </span>
       </div>
 
-      {/* Children */}
-      {!isCollapsed && children.map(child => (
-        <OutlineItem
-          key={child.data.raw.id}
-          layoutNode={child}
-          activeHref={activeHref}
-          orderedHrefs={orderedHrefs}
-          activeHrefIndex={activeHrefIndex}
-          collapsedIds={collapsedIds}
-          onToggleCollapse={onToggleCollapse}
-        />
-      ))}
+      {/* 子节点 */}
+      {!isCollapsed &&
+        children.map((child) => (
+          <OutlineItem
+            key={child.data.raw.id}
+            layoutNode={child}
+            activeHref={activeHref}
+            collapsedIds={collapsedIds}
+            onToggleCollapse={onToggleCollapse}
+            onJumpToSource={onJumpToSource}
+          />
+        ))}
     </>
   );
 }
 
 // ── MindmapOutline ─────────────────────────────────────────────────────────
 
-export function MindmapOutline({ activeHref, orderedHrefs }: MindmapOutlineProps) {
-  const nodes    = useMindmapStore(s => s.nodes);
-  const meta     = useMindmapStore(s => s.meta);
-  const isAiRunning  = useMindmapStore(s => s.isAiRunning);
-  const syncStatus   = useMindmapStore(s => s.syncStatus);
+export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlineProps) {
+  const allNodes        = useMindmapStore((s) => s.nodes);
+  const readChapters    = useMindmapStore((s) => s.readChapters);
+  const isAnalysisRunning = useMindmapStore((s) => s.isAnalysisRunning);
+  const bookStatus      = useMindmapStore((s) => s.bookStatus);
+  const phase2Progress  = useMindmapStore((s) => s.phase2Progress);
 
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
 
-  const hierarchyRoot = useMemo(() => flatToHierarchy(nodes, new Set()), [nodes]);
+  // 过滤：只展示满足「已处理 AND 已读」条件的章节节点（防剧透）
+  // root 节点始终展示
+  const visibleNodes = useMemo(() => {
+    return allNodes.filter((n) => {
+      if (n.isDeleted) return false;
+      if (n.nodeType === 'root') return true;
 
-  const activeHrefIndex = useMemo(
-    () => activeHref ? orderedHrefs.findIndex(h => sameHref(h, activeHref)) : -1,
-    [activeHref, orderedHrefs],
+      // 检查该节点对应的章节是否已读
+      const chapterRef = n.chapterRef;
+      if (!chapterRef) return false;
+      const isRead =
+        readChapters.has(normalizeHref(chapterRef)) ||
+        readChapters.has(chapterRef);
+      return isRead;
+    });
+  }, [allNodes, readChapters]);
+
+  const hierarchyRoot = useMemo(
+    () => flatToHierarchy(visibleNodes as unknown as import('./mindmapLayout').BaseNode[], new Set()),
+    [visibleNodes],
   );
 
   const toggleCollapse = (id: string) => {
-    setCollapsedIds(prev => {
+    setCollapsedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -142,45 +168,60 @@ export function MindmapOutline({ activeHref, orderedHrefs }: MindmapOutlineProps
     });
   };
 
-  const visibleNodes = nodes.filter(n => !n.isDeleted);
-  const isEmpty = visibleNodes.length === 0;
-  const isLoading = isEmpty && (isAiRunning || syncStatus === 'running');
+  const isEmpty = visibleNodes.filter((n) => n.nodeType !== 'root').length === 0;
+  const isProcessing = isAnalysisRunning || (bookStatus ? !bookStatus.phase2Done : false);
 
-  const statusText = getStatusText(
-    meta?.lastGeneratedAt ?? null,
-    meta?.generatedChapters.length ?? 0,
-  );
+  // 状态文本
+  let statusText = '';
+  if (phase2Progress && !bookStatus?.phase2Done) {
+    statusText = `已分析 ${phase2Progress.done} / ${phase2Progress.total} 章`;
+  } else if (bookStatus?.phase2Done) {
+    const chapterCount = new Set(
+      allNodes
+        .filter((n) => n.nodeType === 'core_argument' && n.chapterRef)
+        .map((n) => n.chapterRef),
+    ).size;
+    if (chapterCount > 0) statusText = `已覆盖 ${chapterCount} 章内容`;
+  }
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      {/* Scrollable node list */}
+      {/* 可滚动节点列表 */}
       <div className="flex-1 overflow-y-auto py-2 min-h-0">
         {isEmpty ? (
           <div className="flex flex-col items-center justify-center h-full gap-2 text-muted-foreground px-4">
-            {isLoading ? (
+            {isProcessing ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <p className="text-xs text-center">AI 正在分析中…</p>
+                <p className="text-xs text-center leading-relaxed">
+                  {bookStatus && !bookStatus.phase1Done
+                    ? '正在标注原文句子…'
+                    : 'AI 正在分析论点…'}
+                </p>
               </>
             ) : (
-              <p className="text-xs text-center leading-relaxed">
-                继续阅读，脑图将自动生成
-              </p>
+              <>
+                <Clock className="h-4 w-4 text-muted-foreground/40" />
+                <p className="text-xs text-center leading-relaxed">
+                  继续阅读约 30 秒，
+                  <br />
+                  本章大纲将自动解锁
+                </p>
+              </>
             )}
           </div>
         ) : hierarchyRoot ? (
           <OutlineItem
             layoutNode={hierarchyRoot as unknown as LayoutNode}
             activeHref={activeHref}
-            orderedHrefs={orderedHrefs}
-            activeHrefIndex={activeHrefIndex}
             collapsedIds={collapsedIds}
             onToggleCollapse={toggleCollapse}
+            onJumpToSource={onJumpToSource}
           />
         ) : null}
       </div>
 
-      {/* Status bar */}
+      {/* 状态栏 */}
       {statusText && (
         <div className="shrink-0 border-t border-border/30 px-3 py-1.5">
           <p className="text-[10px] text-muted-foreground/60 truncate">{statusText}</p>

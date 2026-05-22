@@ -52,16 +52,62 @@ export async function translate(
   return JSON.parse(content) as TranslationResult;
 }
 
-// ── API key helpers (stored in OS Keychain via Tauri command) ─────────────
+// ── API key helpers ────────────────────────────────────────────────────────
+// 双重存储策略：
+//   主：macOS Keychain（安全，但 dev 模式下偶发权限问题）
+//   备：SQLite settings 表（始终可靠）
+// 读取优先 Keychain，失败时自动降级到 SQLite。
+
+const SETTINGS_KEY_DEEPSEEK = 'deepseek_api_key';
 
 export async function getApiKey(): Promise<string> {
   if (!isTauri()) return '';
-  return invoke<string>('get_api_key', { provider: 'deepseek' });
+
+  // 1. 优先从 Keychain 读取
+  try {
+    const key = await invoke<string>('get_api_key', { provider: 'deepseek' });
+    if (key) return key;
+  } catch (e) {
+    console.warn('[apiKey] Keychain 读取失败，降级到 SQLite:', e);
+  }
+
+  // 2. Keychain 为空或失败，从 SQLite settings 读取
+  try {
+    const db = await getDb();
+    const rows = await db.select<{ value: string }[]>(
+      'SELECT value FROM settings WHERE key = ?',
+      [SETTINGS_KEY_DEEPSEEK],
+    );
+    return rows[0]?.value ?? '';
+  } catch {
+    return '';
+  }
 }
 
 export async function saveApiKey(key: string): Promise<void> {
   if (!isTauri()) return;
-  await invoke('set_api_key', { provider: 'deepseek', key });
+
+  // 1. 写入 Keychain（尽力而为）
+  try {
+    await invoke('set_api_key', { provider: 'deepseek', key });
+  } catch (e) {
+    console.warn('[apiKey] Keychain 写入失败:', e);
+  }
+
+  // 2. 始终同步写入 SQLite（确保持久化）
+  try {
+    const db = await getDb();
+    if (key) {
+      await db.execute(
+        'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',
+        [SETTINGS_KEY_DEEPSEEK, key],
+      );
+    } else {
+      await db.execute('DELETE FROM settings WHERE key = ?', [SETTINGS_KEY_DEEPSEEK]);
+    }
+  } catch (e) {
+    console.error('[apiKey] SQLite 写入失败:', e);
+  }
 }
 
 

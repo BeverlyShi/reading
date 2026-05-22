@@ -113,6 +113,133 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
     version: 4,
     sql: `DELETE FROM settings WHERE key = 'deepseek_api_key';`,
   },
+  {
+    // v5: 新脑图系统（句子预标注 + 论点节点 + 已读追踪）
+    // 旧 mind_map_* 表软废弃：不删除，停止写入
+    version: 5,
+    sql: `
+      -- 句子预标注表（阶段一产出）
+      CREATE TABLE IF NOT EXISTS sentences (
+        id           TEXT    PRIMARY KEY,
+        book_id      TEXT    NOT NULL,
+        chapter_href TEXT    NOT NULL,
+        ordinal      INTEGER NOT NULL,
+        text         TEXT    NOT NULL,
+        cfi_range    TEXT    NOT NULL,
+        created_at   INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_sentences_book_chapter
+        ON sentences(book_id, chapter_href, ordinal);
+
+      -- 新论点节点表
+      CREATE TABLE IF NOT EXISTS mm_nodes (
+        id          TEXT    PRIMARY KEY,
+        book_id     TEXT    NOT NULL,
+        parent_id   TEXT,
+        label       TEXT    NOT NULL,
+        detail      TEXT,
+        node_type   TEXT    NOT NULL,
+        node_source TEXT    NOT NULL DEFAULT 'ai',
+        chapter_ref TEXT,
+        sort_order  INTEGER NOT NULL DEFAULT 0,
+        is_locked   INTEGER NOT NULL DEFAULT 0,
+        is_deleted  INTEGER NOT NULL DEFAULT 0,
+        created_at  INTEGER NOT NULL,
+        updated_at  INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_mm_nodes_book_deleted
+        ON mm_nodes(book_id, is_deleted, sort_order);
+      CREATE INDEX IF NOT EXISTS idx_mm_nodes_chapter
+        ON mm_nodes(book_id, chapter_ref);
+
+      -- 节点与句子多对多关联
+      CREATE TABLE IF NOT EXISTS node_sentences (
+        node_id     TEXT    NOT NULL,
+        sentence_id TEXT    NOT NULL,
+        seq         INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (node_id, sentence_id),
+        FOREIGN KEY (node_id)     REFERENCES mm_nodes(id) ON DELETE CASCADE,
+        FOREIGN KEY (sentence_id) REFERENCES sentences(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_node_sentences_node
+        ON node_sentences(node_id, seq);
+
+      -- 已读章节状态（防剧透）
+      CREATE TABLE IF NOT EXISTS chapter_read_status (
+        book_id       TEXT    NOT NULL,
+        chapter_href  TEXT    NOT NULL,
+        read_seconds  INTEGER NOT NULL DEFAULT 0,
+        is_read       INTEGER NOT NULL DEFAULT 0,
+        last_active_at INTEGER NOT NULL,
+        PRIMARY KEY (book_id, chapter_href),
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_chapter_read_status_book
+        ON chapter_read_status(book_id, is_read);
+
+      -- 全书处理状态（记录两阶段进度，支持断点续跑）
+      CREATE TABLE IF NOT EXISTS mm_book_status (
+        book_id         TEXT    PRIMARY KEY,
+        phase1_done     INTEGER NOT NULL DEFAULT 0,
+        phase2_done     INTEGER NOT NULL DEFAULT 0,
+        phase2_progress TEXT,
+        last_error      TEXT,
+        created_at      INTEGER NOT NULL,
+        updated_at      INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+    `,
+  },
+  {
+    // v6: 语义分块层（chapter_chunks + paragraph_chunks）
+    // sentences 表新增 chunk 关联字段，支持 chunk-level 定位
+    version: 6,
+    sql: `
+      -- 章节块（每章一条，超大章节 >20000 字时内部拆分为多条）
+      CREATE TABLE IF NOT EXISTS chapter_chunks (
+        id                TEXT    PRIMARY KEY,
+        book_id           TEXT    NOT NULL,
+        chapter_href      TEXT    NOT NULL,
+        chapter_title     TEXT,
+        char_count        INTEGER NOT NULL DEFAULT 0,
+        cfi_start         TEXT,
+        cfi_end           TEXT,
+        summary_order     INTEGER NOT NULL DEFAULT 0,
+        extraction_status TEXT    NOT NULL DEFAULT 'pending',
+        created_at        INTEGER NOT NULL,
+        updated_at        INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_chapter_chunks_book
+        ON chapter_chunks(book_id, chapter_href);
+      CREATE INDEX IF NOT EXISTS idx_chapter_chunks_status
+        ON chapter_chunks(book_id, extraction_status);
+
+      -- 段落组块（章节内按 h2/h3 硬边界 + 1500 字长度边界分割）
+      CREATE TABLE IF NOT EXISTS paragraph_chunks (
+        id               TEXT    PRIMARY KEY,
+        book_id          TEXT    NOT NULL,
+        chapter_chunk_id TEXT    NOT NULL,
+        text             TEXT    NOT NULL,
+        char_count       INTEGER NOT NULL DEFAULT 0,
+        cfi_start        TEXT,
+        cfi_end          TEXT,
+        seq              INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+        FOREIGN KEY (chapter_chunk_id) REFERENCES chapter_chunks(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_paragraph_chunks_chapter
+        ON paragraph_chunks(chapter_chunk_id, seq);
+
+      -- sentences 表追加 chunk 关联字段（nullable，向后兼容旧数据）
+      ALTER TABLE sentences ADD COLUMN chunk_id TEXT;
+      ALTER TABLE sentences ADD COLUMN seq_in_chunk INTEGER;
+      CREATE INDEX IF NOT EXISTS idx_sentences_chunk
+        ON sentences(chunk_id, seq_in_chunk);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

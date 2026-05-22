@@ -4,14 +4,13 @@ import { X, AlignStartVertical, AlignStartHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { getMindmapLayoutDirection, saveMindmapLayoutDirection } from '@/services/bookService';
 import { MindmapRenderer } from './MindmapRenderer';
-import type { MindmapNode } from '@/types/mindmap';
+import type { NewMindmapNode } from '@/types/mindmap';
 
 interface MindmapFullscreenProps {
   bookTitle: string;
   targetNodeId: string | null;
   onClose: () => void;
-  onJumpToSource: (node: MindmapNode) => void;
-  manualSync: () => void;
+  onJumpToSource: (node: NewMindmapNode) => void;
 }
 
 export function MindmapFullscreen({
@@ -19,7 +18,6 @@ export function MindmapFullscreen({
   targetNodeId,
   onClose,
   onJumpToSource,
-  manualSync,
 }: MindmapFullscreenProps) {
   const [direction, setDirection] = useState<'left-right' | 'top-down'>('left-right');
 
@@ -81,7 +79,6 @@ export function MindmapFullscreen({
             direction={direction}
             initialTargetNodeId={targetNodeId}
             onJumpToSource={node => { onClose(); onJumpToSource(node); }}
-            manualSync={manualSync}
           />
         </div>
       </div>
