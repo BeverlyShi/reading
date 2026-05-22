@@ -13,14 +13,17 @@ import { useBookStore, getBookSource } from '@/stores/bookStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { useMindmapStore } from '@/stores/mindmapStore';
-import { useMindmapCollector } from '@/hooks/useMindmapCollector';
+import { useBookImportPipeline } from '@/hooks/useBookImportPipeline';
+import { useChapterReadTimer } from '@/hooks/useChapterReadTimer';
+import { getSentencesForNode } from '@/services/mindmapServiceV2';
 import { MindmapPanel } from '@/components/MindmapPanel';
+import { SourceSentenceDialog } from '@/components/MindmapPanel/SourceSentenceDialog';
 import { translate } from '@/services/translationService';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { READER_FONTS, READER_FONT_SIZES } from '@/types/book';
 import type { TocItem } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
-import type { MindmapNode } from '@/types/mindmap';
+import type { NewMindmapNode, Sentence } from '@/types/mindmap';
 
 // ── TOC helpers ────────────────────────────────────────────────────────────
 
@@ -311,107 +314,94 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, closeBubble);
 
   // ── Mind map ──────────────────────────────────────────────────────────────
-  // Use individual selectors so ReaderPage only re-renders when these specific
-  // values change, not on every node/meta mutation from AI processing.
-  const panelOpen             = useMindmapStore(s => s.panelOpen);
-  const loadMindmap           = useMindmapStore(s => s.loadMindmap);
-  const togglePanel           = useMindmapStore(s => s.togglePanel);
-  const processPendingBatches = useMindmapStore(s => s.processPendingBatches);
-  const syncStatus            = useMindmapStore(s => s.syncStatus);
-  const mindmapMeta           = useMindmapStore(s => s.meta);
-  const setUpdateIntervalPages = useMindmapStore(s => s.setUpdateIntervalPages);
+  const panelOpen   = useMindmapStore(s => s.panelOpen);
+  const loadMindmap = useMindmapStore(s => s.loadMindmap);
+  const togglePanel = useMindmapStore(s => s.togglePanel);
+  const markChapterRead = useMindmapStore(s => s.markChapterRead);
 
-  const { manualSync } = useMindmapCollector(location, getBook, book ?? null);
+  // 两阶段流水线（替换 useMindmapCollector）
+  // 必须在 epub ready 之后才触发，否则 getBook() 返回 null
+  useBookImportPipeline(book ?? null, getBook, ready);
 
-  // Load mind map data when the book is ready
+  // 加载脑图数据
   useEffect(() => {
     if (!ready || !book) return;
     loadMindmap(book.id);
   }, [ready, book?.id, loadMindmap]);
 
-  // Auto-retry pending batches once per book when syncStatus settles to 'error'.
-  // retryAttemptedRef guards against re-triggering on the same book.
-  const retryAttemptedRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!ready || !book || syncStatus !== 'error') return;
-    if (retryAttemptedRef.current === book.id) return;
-    retryAttemptedRef.current = book.id;
-    processPendingBatches(book);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, book?.id, syncStatus, processPendingBatches]);
+  // ── 原文跳转 V2 ──────────────────────────────────────────────────────────
+  const [sourceDialog, setSourceDialog] = useState<{
+    sentences: Sentence[];
+    currentIndex: number;
+  } | null>(null);
+  // 存 cfiRange 而非 id，removeHighlight 期望 CFI 字符串
+  const prevHighlightCfis = useRef<string[]>([]);
 
-  // ── Jump to source ────────────────────────────────────────────────────────
-  const jumpToSource = useCallback((node: MindmapNode) => {
-    if (node.cfiHint) {
-      display(node.cfiHint);
-      // After render: briefly highlight the CFI position
-      const cleanup = () => {
-        addHighlight(node.cfiHint!, 'jump-tmp');
-        setTimeout(() => removeHighlight(node.cfiHint!), 2000);
-      };
-      // Small delay to let display() initiate the render
-      setTimeout(cleanup, 300);
-      return;
+  /**
+   * Range CFI（含逗号分隔两端点）转为起始点 CFI
+   * 供 display() 使用（rendition.display 不接受 Range CFI）
+   * epubcfi(/6/4[ch01]!/4/2/1:0,/4/2/1:42) → epubcfi(/6/4[ch01]!/4/2/1:0)
+   */
+  function cfiRangeToStart(cfiRange: string): string {
+    const commaIdx = cfiRange.indexOf(',');
+    if (commaIdx === -1) return cfiRange;
+    return cfiRange.slice(0, commaIdx) + ')';
+  }
+
+  const jumpToSource = useCallback(async (node: NewMindmapNode) => {
+    // 清除上一次跳转高亮（传 CFI，不是 UUID）
+    prevHighlightCfis.current.forEach(cfi => removeHighlight(cfi));
+    prevHighlightCfis.current = [];
+    setSourceDialog(null);
+
+    let sentences: Sentence[] = [];
+    try {
+      sentences = await getSentencesForNode(node.id);
+    } catch {
+      // 查询失败时降级
     }
 
-    if (node.chapterRef) {
-      display(node.chapterRef);
-
-      if (!node.sourceQuote) {
-        toast('已跳转到章节开头（无原文标注）');
-        return;
+    if (sentences.length === 0) {
+      // 降级：跳转到章节开头
+      if (node.chapterRef) {
+        display(node.chapterRef);
+        toast('已跳转到章节开头（无精确原文标注）');
+      } else {
+        toast('该节点无原文信息');
       }
-
-      const quote = node.sourceQuote;
-
-      // Wait for epubjs to render the new page, then search for the quote
-      const timeout = setTimeout(() => {
-        toast('无法精确定位，已跳转到章节开头');
-      }, 3000);
-
-      const tryHighlight = () => {
-        clearTimeout(timeout);
-        try {
-          const iframes = document.querySelectorAll('iframe');
-          let found = false;
-          for (const frame of iframes) {
-            const doc = frame.contentDocument;
-            if (!doc) continue;
-            const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-            const matches: Range[] = [];
-            let textNode: Node | null;
-            while ((textNode = walker.nextNode())) {
-              const idx = (textNode.textContent ?? '').indexOf(quote.slice(0, 30));
-              if (idx !== -1) {
-                const r = doc.createRange();
-                r.setStart(textNode, idx);
-                r.setEnd(textNode, Math.min(idx + quote.length, (textNode.textContent ?? '').length));
-                matches.push(r);
-              }
-            }
-            if (matches.length > 0) {
-              found = true;
-              const target = matches[matches.length - 1];
-              target.startContainer.parentElement?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              if (matches.length > 1) {
-                toast(`找到 ${matches.length} 处，已定位到最近一处`);
-              }
-              break;
-            }
-          }
-          if (!found) toast('无法精确定位，已跳转到章节开头');
-        } catch {
-          toast('无法精确定位，已跳转到章节开头');
-        }
-      };
-
-      // epubjs emits 'rendered' after the new section is shown; we poll as fallback
-      setTimeout(tryHighlight, 600);
       return;
     }
 
-    toast('该节点无原文信息');
+    // 全部句子高亮，存 cfiRange 用于后续清除
+    const cfis = sentences.map(s => {
+      addHighlight(s.cfiRange, s.id);
+      return s.cfiRange;
+    });
+    prevHighlightCfis.current = cfis;
+
+    // 跳转到第一句起始位置（使用点 CFI，不是 Range CFI）
+    await display(cfiRangeToStart(sentences[0].cfiRange));
+
+    // 多句时显示导航弹框
+    if (sentences.length > 1) {
+      setSourceDialog({ sentences, currentIndex: 0 });
+    }
   }, [display, addHighlight, removeHighlight]);
+
+  const handleDialogNavigate = useCallback(async (index: number) => {
+    if (!sourceDialog) return;
+    const sentence = sourceDialog.sentences[index];
+    if (sentence) {
+      await display(cfiRangeToStart(sentence.cfiRange));
+      setSourceDialog(s => s ? { ...s, currentIndex: index } : null);
+    }
+  }, [sourceDialog, display]);
+
+  const clearSourceHighlights = useCallback(() => {
+    prevHighlightCfis.current.forEach(cfi => removeHighlight(cfi));
+    prevHighlightCfis.current = [];
+    setSourceDialog(null);
+  }, [removeHighlight]);
 
   // Close translation bubble on every page navigation.
   // Root cause: epubjs never emits a "selection cleared" event, and none of the
@@ -500,6 +490,20 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   const activeHref   = location && book ? findActiveHref(book.toc ?? [], location.href) : null;
   const chapterLabel = location && book ? findChapterLabel(book.toc ?? [], location.href) : '';
   const themeBg      = THEME_COLORS[theme].bg;
+
+  // 已读章节计时（必须在 activeHref 声明之后）
+  const { onLocationChange } = useChapterReadTimer(
+    activeHref,
+    book?.id ?? null,
+    (chapterHref) => {
+      if (book) markChapterRead(chapterHref);
+    },
+  );
+
+  // 翻页时重置空闲计时
+  useEffect(() => {
+    onLocationChange();
+  }, [location?.cfi, onLocationChange]);
 
   // ── Save progress (debounced) ─────────────────────────────────────────────
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -768,32 +772,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                   </div>
                 </div>
 
-                {mindmapMeta && (
-                  <>
-                    <div className="h-px bg-border/40" />
-
-                    {/* Mind map update interval */}
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">脑图更新频率</p>
-                        <span className="text-[10px] text-muted-foreground">每 {mindmapMeta.updateIntervalPages} 页</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={1}
-                        max={20}
-                        step={1}
-                        value={mindmapMeta.updateIntervalPages}
-                        onChange={e => setUpdateIntervalPages(Number(e.target.value))}
-                        className="w-full h-1.5 accent-primary cursor-pointer"
-                      />
-                      <div className="flex justify-between mt-1">
-                        <span className="text-[9px] text-muted-foreground/60">1</span>
-                        <span className="text-[9px] text-muted-foreground/60">20</span>
-                      </div>
-                    </div>
-                  </>
-                )}
 
               </div>
             </SheetContent>
@@ -915,11 +893,20 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       {book && (
         <MindmapPanel
           book={book}
-          manualSync={manualSync}
           onJumpToSource={jumpToSource}
           containerWidth={contentAreaRef.current?.offsetWidth ?? 800}
           onTransitionEnd={() => { setResizePaused(false); reflowNow(); }}
           activeHref={activeHref}
+        />
+      )}
+
+      {/* ── 原文句子导航弹框 */}
+      {sourceDialog && (
+        <SourceSentenceDialog
+          sentences={sourceDialog.sentences}
+          currentIndex={sourceDialog.currentIndex}
+          onNavigate={handleDialogNavigate}
+          onClose={clearSourceHighlights}
         />
       )}
 

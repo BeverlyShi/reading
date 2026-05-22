@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Lock, Loader2, Sparkles } from 'lucide-react';
+import { Lock, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { Button } from '@/components/ui/button';
 import { useMindmapStore } from '@/stores/mindmapStore';
 import { flatToHierarchy, computeLayout } from './mindmapLayout';
 import { useZoomPan } from './useZoomPan';
 import { NodeContextMenu } from './NodeContextMenu';
-import type { MindmapNode } from '@/types/mindmap';
+import type { NewMindmapNode } from '@/types/mindmap';
 import type { LayoutNode } from './mindmapLayout';
 
 // ── Constants ──────────────────────────────────────────────────────────────
@@ -20,8 +19,7 @@ const SIBLING_GAP  = 10;
 // ── Props ──────────────────────────────────────────────────────────────────
 
 interface MindmapRendererProps {
-  onJumpToSource: (node: MindmapNode) => void;
-  manualSync: () => void;
+  onJumpToSource: (node: NewMindmapNode) => void;
   direction?: 'top-down' | 'left-right';
   initialTargetNodeId?: string | null;
 }
@@ -116,24 +114,21 @@ function TreeNode({ layoutNode, isSelected }: TreeNodeProps) {
 
 export function MindmapRenderer({
   onJumpToSource,
-  manualSync,
   direction = 'top-down',
   initialTargetNodeId,
 }: MindmapRendererProps) {
-  const nodes        = useMindmapStore(s => s.nodes);
-  const syncStatus   = useMindmapStore(s => s.syncStatus);
-  const syncErrorMsg = useMindmapStore(s => s.syncErrorMsg);
-  const isAiRunning  = useMindmapStore(s => s.isAiRunning);
-  const userEditNode = useMindmapStore(s => s.userEditNode);
+  const nodes             = useMindmapStore(s => s.nodes);
+  const isAnalysisRunning = useMindmapStore(s => s.isAnalysisRunning);
+  const userEditNode      = useMindmapStore(s => s.userEditNode);
 
-  const isEmpty    = nodes.filter(n => !n.isDeleted).length === 0;
-  const isRunning  = isAiRunning || syncStatus === 'running';
+  const isEmpty   = nodes.filter(n => !n.isDeleted).length === 0;
+  const isRunning = isAnalysisRunning;
 
   // ── Local state ──────────────────────────────────────────────────────────
   const [editingNodeId, setEditingNodeId]     = useState<string | null>(null);
   const [editingText,   setEditingText]       = useState('');
   const [selectedNodeId, setSelectedNodeId]  = useState<string | null>(null);
-  const [ctxMenu, setCtxMenu]                 = useState<{ node: MindmapNode; x: number; y: number } | null>(null);
+  const [ctxMenu, setCtxMenu]                 = useState<{ node: NewMindmapNode; x: number; y: number } | null>(null);
   const [containerWidth,  setContainerWidth]  = useState(340);
   const [containerHeight, setContainerHeight] = useState(600);
 
@@ -161,7 +156,7 @@ export function MindmapRenderer({
 
   // ── d3 layout (memoized) ─────────────────────────────────────────────────
   const layout = useMemo(() => {
-    const root = flatToHierarchy(nodes, new Set());
+    const root = flatToHierarchy(nodes as unknown as import('./mindmapLayout').BaseNode[], new Set());
     if (!root) return null;
     return computeLayout(root, {
       containerWidth,
@@ -350,22 +345,11 @@ export function MindmapRenderer({
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
               <p className="text-sm text-muted-foreground">正在生成脑图…</p>
             </>
-          ) : syncStatus === 'error' ? (
-            <>
-              <p className="text-sm text-destructive text-center px-6 leading-relaxed">
-                {syncErrorMsg ?? '同步失败'}
-              </p>
-              <p className="text-xs text-muted-foreground">点击右上角同步按钮重试</p>
-            </>
           ) : (
             <div className="flex flex-col items-center gap-4 px-6 text-center">
               <p className="text-sm text-muted-foreground leading-relaxed">
-                继续阅读，翻够若干页或翻到下一章<br />脑图将自动生成
+                继续阅读约 30 秒，<br />本章脑图将自动解锁
               </p>
-              <Button variant="default" size="sm" onClick={manualSync} className="gap-1.5">
-                <Sparkles className="h-3.5 w-3.5" />
-                立即生成本章
-              </Button>
             </div>
           )}
         </div>

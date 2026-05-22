@@ -2,14 +2,14 @@ import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
-import type { MindmapNode } from '@/types/mindmap';
+import type { NewMindmapNode } from '@/types/mindmap';
 
 interface NodeContextMenuProps {
-  node: MindmapNode;
+  node: NewMindmapNode;
   x: number;
   y: number;
   onClose: () => void;
-  onJumpToSource: (node: MindmapNode) => void;
+  onJumpToSource: (node: NewMindmapNode) => void;
   onBeginEdit: (nodeId: string) => void;
 }
 
@@ -22,7 +22,6 @@ interface MenuItem {
 }
 
 export function NodeContextMenu({ node, x, y, onClose, onJumpToSource, onBeginEdit }: NodeContextMenuProps) {
-  const userAddNode    = useMindmapStore(s => s.userAddNode);
   const userDeleteNode = useMindmapStore(s => s.userDeleteNode);
   const toggleNodeLock = useMindmapStore(s => s.toggleNodeLock);
 
@@ -54,9 +53,9 @@ export function NodeContextMenu({ node, x, y, onClose, onJumpToSource, onBeginEd
     if (rect.bottom > vh) ref.current.style.top = `${y - rect.height}px`;
   }, [x, y]);
 
-  const isRoot   = node.nodeType === 'core_claim';
+  const isRoot   = node.nodeType === 'root';
   const isLocked = node.isLocked;
-  const canJump  = !!(node.cfiHint || node.chapterRef);
+  const canJump  = !!node.chapterRef;
 
   const items: MenuItem[] = [
     {
@@ -68,32 +67,6 @@ export function NodeContextMenu({ node, x, y, onClose, onJumpToSource, onBeginEd
         onClose();
       },
     },
-    {
-      label: '添加子节点',
-      disabled: isLocked,
-      disabledReason: isLocked ? '请先解锁节点' : undefined,
-      onClick: async () => {
-        try {
-          await userAddNode(node.id, '新节点', 'argument');
-          onClose();
-        } catch (err) {
-          toast.error(`添加节点失败：${String(err)}`);
-        }
-      },
-    },
-    ...(isRoot ? [] : [{
-      label: '添加兄弟节点',
-      disabled: isLocked || !node.parentId,
-      onClick: async () => {
-        if (!node.parentId) return;
-        try {
-          await userAddNode(node.parentId, '新节点', node.nodeType);
-          onClose();
-        } catch (err) {
-          toast.error(`添加节点失败：${String(err)}`);
-        }
-      },
-    }]),
     {
       label: isLocked ? '解锁节点' : '锁定节点',
       onClick: async () => {

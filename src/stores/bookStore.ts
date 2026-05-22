@@ -77,8 +77,8 @@ export const useBookStore = create<BookStore>((set, get) => ({
   },
 
   removeBook: async (id: string) => {
-    const { isAiRunning, bookId: mindmapBookId } = useMindmapStore.getState();
-    if (isAiRunning && mindmapBookId === id) {
+    const { isAnalysisRunning, bookId: mindmapBookId } = useMindmapStore.getState();
+    if (isAnalysisRunning && mindmapBookId === id) {
       throw new Error('脑图正在生成中，请稍后再删除');
     }
     await svc.removeBook(id);
