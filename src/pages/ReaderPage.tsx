@@ -17,7 +17,7 @@ import { useBookImportPipeline } from '@/hooks/useBookImportPipeline';
 import { useChapterReadTimer } from '@/hooks/useChapterReadTimer';
 import { getSentencesForNode } from '@/services/mindmapServiceV2';
 import { MindmapPanel } from '@/components/MindmapPanel';
-import { SourceSentenceDialog } from '@/components/MindmapPanel/SourceSentenceDialog';
+import { SourceQuoteBubble } from '@/components/MindmapPanel/SourceQuoteBubble';
 import { translate } from '@/services/translationService';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { READER_FONTS, READER_FONT_SIZES } from '@/types/book';
@@ -311,6 +311,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     setFontFamily, setFontSize, setTheme,
     addHighlight, removeHighlight, getBook,
     setResizePaused, reflowNow,
+    getHighlightRect, waitForRendered,
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, closeBubble);
 
   // ── Mind map ──────────────────────────────────────────────────────────────
@@ -330,9 +331,10 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   }, [ready, book?.id, loadMindmap]);
 
   // ── 原文跳转 V2 ──────────────────────────────────────────────────────────
-  const [sourceDialog, setSourceDialog] = useState<{
+  const [sourceQuote, setSourceQuote] = useState<{
     sentences: Sentence[];
     currentIndex: number;
+    position: { x: number; y: number; yBottom: number } | null;
   } | null>(null);
   // 存 cfiRange 而非 id，removeHighlight 期望 CFI 字符串
   const prevHighlightCfis = useRef<string[]>([]);
@@ -352,7 +354,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     // 清除上一次跳转高亮（传 CFI，不是 UUID）
     prevHighlightCfis.current.forEach(cfi => removeHighlight(cfi));
     prevHighlightCfis.current = [];
-    setSourceDialog(null);
+    setSourceQuote(null);
 
     let sentences: Sentence[] = [];
     try {
@@ -372,35 +374,58 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       return;
     }
 
+    // 按 ordinal 排序，确保"第一条"始终是文档顺序中最靠前的引用
+    const sorted = [...sentences].sort((a, b) => a.ordinal - b.ordinal);
+
     // 全部句子高亮，存 cfiRange 用于后续清除
-    const cfis = sentences.map(s => {
+    const cfis = sorted.map(s => {
       addHighlight(s.cfiRange, s.id);
       return s.cfiRange;
     });
     prevHighlightCfis.current = cfis;
 
     // 跳转到第一句起始位置（使用点 CFI，不是 Range CFI）
-    await display(cfiRangeToStart(sentences[0].cfiRange));
+    await display(cfiRangeToStart(sorted[0].cfiRange));
 
-    // 多句时显示导航弹框
-    if (sentences.length > 1) {
-      setSourceDialog({ sentences, currentIndex: 0 });
-    }
-  }, [display, addHighlight, removeHighlight]);
+    // 单条引用：只高亮，不显示气泡
+    if (sorted.length === 1) return;
 
-  const handleDialogNavigate = useCallback(async (index: number) => {
-    if (!sourceDialog) return;
-    const sentence = sourceDialog.sentences[index];
-    if (sentence) {
-      await display(cfiRangeToStart(sentence.cfiRange));
-      setSourceDialog(s => s ? { ...s, currentIndex: index } : null);
+    // 多条引用：尝试立即读取坐标（同页跳转 rendered 不会再触发）
+    const immediatePos = getHighlightRect(sorted[0].cfiRange);
+    if (immediatePos) {
+      setSourceQuote({ sentences: sorted, currentIndex: 0, position: immediatePos });
+    } else {
+      // 跨页跳转：等待 rendered 事件后再读取坐标
+      waitForRendered(() => {
+        const pos = getHighlightRect(sorted[0].cfiRange);
+        setSourceQuote({ sentences: sorted, currentIndex: 0, position: pos });
+      });
     }
-  }, [sourceDialog, display]);
+  }, [display, addHighlight, removeHighlight, getHighlightRect, waitForRendered]);
+
+  const handleQuoteNavigate = useCallback(async (index: number) => {
+    if (!sourceQuote) return;
+    const sentence = sourceQuote.sentences[index];
+    if (!sentence) return;
+
+    await display(cfiRangeToStart(sentence.cfiRange));
+
+    // 同样先尝试立即读取，失败则等 rendered
+    const immediatePos = getHighlightRect(sentence.cfiRange);
+    if (immediatePos) {
+      setSourceQuote(s => s ? { ...s, currentIndex: index, position: immediatePos } : null);
+    } else {
+      waitForRendered(() => {
+        const pos = getHighlightRect(sentence.cfiRange);
+        setSourceQuote(s => s ? { ...s, currentIndex: index, position: pos } : null);
+      });
+    }
+  }, [sourceQuote, display, getHighlightRect, waitForRendered]);
 
   const clearSourceHighlights = useCallback(() => {
     prevHighlightCfis.current.forEach(cfi => removeHighlight(cfi));
     prevHighlightCfis.current = [];
-    setSourceDialog(null);
+    setSourceQuote(null);
   }, [removeHighlight]);
 
   // Close translation bubble on every page navigation.
@@ -854,6 +879,19 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           onRetry={handleRetryTranslation}
         />
 
+        {/* 原文引用内联气泡（多条引用时显示，锚定在高亮文字上方/下方）*/}
+        {sourceQuote && (
+          <SourceQuoteBubble
+            sentences={sourceQuote.sentences}
+            currentIndex={sourceQuote.currentIndex}
+            position={sourceQuote.position}
+            containerWidth={readerAreaRef.current?.offsetWidth ?? 800}
+            containerHeight={readerAreaRef.current?.offsetHeight ?? 600}
+            onNavigate={handleQuoteNavigate}
+            onClose={clearSourceHighlights}
+          />
+        )}
+
         {/* Floating nav bar */}
         <div
           className={cn(
@@ -900,15 +938,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         />
       )}
 
-      {/* ── 原文句子导航弹框 */}
-      {sourceDialog && (
-        <SourceSentenceDialog
-          sentences={sourceDialog.sentences}
-          currentIndex={sourceDialog.currentIndex}
-          onNavigate={handleDialogNavigate}
-          onClose={clearSourceHighlights}
-        />
-      )}
 
       </div>
     </div>
