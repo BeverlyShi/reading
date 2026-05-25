@@ -28,6 +28,7 @@ interface OutlineItemProps {
   layoutNode: LayoutNode;
   activeHref: string | null;
   collapsedIds: Set<string>;
+  nodeIdsWithSentences: Set<string>;
   onToggleCollapse: (id: string) => void;
   onJumpToSource: (node: NewMindmapNode) => void;
 }
@@ -36,6 +37,7 @@ function OutlineItem({
   layoutNode,
   activeHref,
   collapsedIds,
+  nodeIdsWithSentences,
   onToggleCollapse,
   onJumpToSource,
 }: OutlineItemProps) {
@@ -48,6 +50,8 @@ function OutlineItem({
 
   // root 节点不可点击跳转
   const isClickable = node.nodeType !== 'root';
+  // 是否有原文引用（root 节点不参与判断）
+  const hasSentences = node.nodeType === 'root' || nodeIdsWithSentences.has(node.id);
 
   return (
     <>
@@ -83,23 +87,27 @@ function OutlineItem({
           <span className="shrink-0 w-3.5" />
         )}
 
-        {/* 类型指示点 */}
+        {/* 类型指示点：无引用时显示空心灰点 */}
         {node.nodeType !== 'root' && (
           <span
+            title={!hasSentences ? '暂无原文标注' : undefined}
             className={cn(
-              'shrink-0 w-1.5 h-1.5 rounded-full',
-              node.nodeType === 'core_argument' && 'bg-primary/70',
-              node.nodeType === 'sub_argument' && 'bg-primary/40',
-              node.nodeType === 'evidence' && 'bg-muted-foreground/30',
+              'shrink-0 w-1.5 h-1.5 rounded-full transition-colors',
+              hasSentences ? [
+                node.nodeType === 'core_argument' && 'bg-primary/70',
+                node.nodeType === 'sub_argument' && 'bg-primary/40',
+                node.nodeType === 'evidence' && 'bg-muted-foreground/30',
+              ] : 'border border-muted-foreground/25 bg-transparent',
             )}
           />
         )}
 
-        {/* 标签 */}
+        {/* 标签：无引用时颜色更淡 */}
         <span
-          title={node.label}
+          title={!hasSentences && node.nodeType !== 'root' ? '暂无原文标注' : node.label}
           className={cn(
-            'truncate min-w-0',
+            'truncate min-w-0 transition-opacity',
+            !hasSentences && node.nodeType !== 'root' && 'opacity-50',
             node.nodeType === 'root' && 'text-xs font-bold',
             node.nodeType === 'core_argument' && 'text-xs font-semibold',
             node.nodeType === 'sub_argument' && 'text-xs',
@@ -118,6 +126,7 @@ function OutlineItem({
             layoutNode={child}
             activeHref={activeHref}
             collapsedIds={collapsedIds}
+            nodeIdsWithSentences={nodeIdsWithSentences}
             onToggleCollapse={onToggleCollapse}
             onJumpToSource={onJumpToSource}
           />
@@ -129,11 +138,12 @@ function OutlineItem({
 // ── MindmapOutline ─────────────────────────────────────────────────────────
 
 export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlineProps) {
-  const allNodes        = useMindmapStore((s) => s.nodes);
-  const readChapters    = useMindmapStore((s) => s.readChapters);
-  const isAnalysisRunning = useMindmapStore((s) => s.isAnalysisRunning);
-  const bookStatus      = useMindmapStore((s) => s.bookStatus);
-  const phase2Progress  = useMindmapStore((s) => s.phase2Progress);
+  const allNodes              = useMindmapStore((s) => s.nodes);
+  const readChapters          = useMindmapStore((s) => s.readChapters);
+  const isAnalysisRunning     = useMindmapStore((s) => s.isAnalysisRunning);
+  const bookStatus            = useMindmapStore((s) => s.bookStatus);
+  const phase2Progress        = useMindmapStore((s) => s.phase2Progress);
+  const nodeIdsWithSentences  = useMindmapStore((s) => s.nodeIdsWithSentences);
 
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
 
@@ -215,6 +225,7 @@ export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlinePro
             layoutNode={hierarchyRoot as unknown as LayoutNode}
             activeHref={activeHref}
             collapsedIds={collapsedIds}
+            nodeIdsWithSentences={nodeIdsWithSentences}
             onToggleCollapse={toggleCollapse}
             onJumpToSource={onJumpToSource}
           />

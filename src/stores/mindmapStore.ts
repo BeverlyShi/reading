@@ -15,6 +15,7 @@ import {
   getNewNodes,
   getReadChapters,
   getMmBookStatus,
+  getNodeIdsWithSentences,
   updateNodeLabel,
   softDeleteNode,
   toggleNodeLock as dbToggleNodeLock,
@@ -35,6 +36,9 @@ interface MindmapStore {
 
   /** 已读章节 href 集合（normalizeHref 后的值）*/
   readChapters: Set<string>;
+
+  /** 有原文引用的节点 ID 集合（用于大纲视觉区分）*/
+  nodeIdsWithSentences: Set<string>;
 
   /** 脑图面板是否打开 */
   panelOpen: boolean;
@@ -93,6 +97,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
   nodes: [],
   bookStatus: null,
   readChapters: new Set(),
+  nodeIdsWithSentences: new Set(),
   panelOpen: false,
   isAnalysisRunning: false,
   phase1Progress: null,
@@ -116,13 +121,14 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
     });
 
     try {
-      const [nodes, readChapters, bookStatus] = await Promise.all([
+      const [nodes, readChapters, bookStatus, nodeIdsWithSentences] = await Promise.all([
         getNewNodes(bookId),
         getReadChapters(bookId),
         getMmBookStatus(bookId),
+        getNodeIdsWithSentences(bookId),
       ]);
 
-      set({ nodes, readChapters, bookStatus });
+      set({ nodes, readChapters, bookStatus, nodeIdsWithSentences });
 
       // 恢复 phase2 进度显示（断点续跑时）
       if (bookStatus?.phase2Progress && !bookStatus.phase2Done) {

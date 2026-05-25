@@ -367,9 +367,9 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       // 降级：跳转到章节开头
       if (node.chapterRef) {
         display(node.chapterRef);
-        toast('已跳转到章节开头（无精确原文标注）');
+        toast.info('已跳转到所在章节，暂无精确原文标注');
       } else {
-        toast('该节点无原文信息');
+        toast.info('此节点暂无原文标注');
       }
       return;
     }
@@ -377,12 +377,9 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     // 按 ordinal 排序，确保"第一条"始终是文档顺序中最靠前的引用
     const sorted = [...sentences].sort((a, b) => a.ordinal - b.ordinal);
 
-    // 全部句子高亮，存 cfiRange 用于后续清除
-    const cfis = sorted.map(s => {
-      addHighlight(s.cfiRange, s.id);
-      return s.cfiRange;
-    });
-    prevHighlightCfis.current = cfis;
+    // 只高亮第一条（当前气泡展示的那条），避免多条同时高亮造成视觉噪音
+    addHighlight(sorted[0].cfiRange, sorted[0].id);
+    prevHighlightCfis.current = [sorted[0].cfiRange];
 
     // 跳转到第一句起始位置（使用点 CFI，不是 Range CFI）
     await display(cfiRangeToStart(sorted[0].cfiRange));
@@ -405,8 +402,14 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
   const handleQuoteNavigate = useCallback(async (index: number) => {
     if (!sourceQuote) return;
+    const prevSentence = sourceQuote.sentences[sourceQuote.currentIndex];
     const sentence = sourceQuote.sentences[index];
     if (!sentence) return;
+
+    // 移除上一条高亮，添加新一条（保证始终只有当前展示的引用被高亮）
+    if (prevSentence) removeHighlight(prevSentence.cfiRange);
+    addHighlight(sentence.cfiRange, sentence.id);
+    prevHighlightCfis.current = [sentence.cfiRange];
 
     await display(cfiRangeToStart(sentence.cfiRange));
 
@@ -420,7 +423,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         setSourceQuote(s => s ? { ...s, currentIndex: index, position: pos } : null);
       });
     }
-  }, [sourceQuote, display, getHighlightRect, waitForRendered]);
+  }, [sourceQuote, display, addHighlight, removeHighlight, getHighlightRect, waitForRendered]);
 
   const clearSourceHighlights = useCallback(() => {
     prevHighlightCfis.current.forEach(cfi => removeHighlight(cfi));

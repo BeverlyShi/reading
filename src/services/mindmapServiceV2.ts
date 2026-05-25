@@ -165,6 +165,20 @@ export async function getSentencesForNode(nodeId: string): Promise<Sentence[]> {
   return rows.map(rowToSentence);
 }
 
+/** 返回某本书中所有关联了至少一条原文句子的节点 ID 集合（用于大纲视觉区分）*/
+export async function getNodeIdsWithSentences(bookId: string): Promise<Set<string>> {
+  if (!isTauri()) return new Set();
+  const db = await getDb();
+  const rows = await db.select<{ node_id: string }[]>(
+    `SELECT DISTINCT ns.node_id
+     FROM node_sentences ns
+     JOIN mind_map_nodes n ON ns.node_id = n.id
+     WHERE n.book_id = ? AND n.is_deleted = 0`,
+    [bookId],
+  );
+  return new Set(rows.map(r => r.node_id));
+}
+
 /** 读取某章的所有句子（传给 Worker）*/
 export async function getSentencesByChapter(
   bookId: string,
