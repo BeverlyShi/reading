@@ -121,14 +121,22 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
     });
 
     try {
-      const [nodes, readChapters, bookStatus, nodeIdsWithSentences] = await Promise.all([
+      // 核心数据：任何一个失败都要感知
+      const [nodes, readChapters, bookStatus] = await Promise.all([
         getNewNodes(bookId),
         getReadChapters(bookId),
         getMmBookStatus(bookId),
-        getNodeIdsWithSentences(bookId),
       ]);
 
-      set({ nodes, readChapters, bookStatus, nodeIdsWithSentences });
+      set({ nodes, readChapters, bookStatus });
+
+      // 视觉辅助数据：失败时降级为空 Set，不阻断节点渲染
+      try {
+        const nodeIdsWithSentences = await getNodeIdsWithSentences(bookId);
+        set({ nodeIdsWithSentences });
+      } catch (err) {
+        console.error('[mindmapStore] getNodeIdsWithSentences 失败:', err);
+      }
 
       // 恢复 phase2 进度显示（断点续跑时）
       if (bookStatus?.phase2Progress && !bookStatus.phase2Done) {

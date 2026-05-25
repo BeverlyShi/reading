@@ -25,7 +25,7 @@ export interface UseEpubResult {
   theme: ReaderTheme;
   prev: () => void;
   next: () => void;
-  display: (target: string) => void;
+  display: (target: string) => Promise<void>;
   setFontFamily: (family: string) => void;
   setFontSize: (size: number) => void;
   setTheme: (theme: ReaderTheme) => void;
@@ -522,7 +522,9 @@ export function useEpub(
 
   const prev    = useCallback(() => renditionRef.current?.prev(),           []);
   const next    = useCallback(() => renditionRef.current?.next(),           []);
-  const display = useCallback((t: string) => renditionRef.current?.display(t), []);
+  const display = useCallback((t: string): Promise<void> => {
+    return renditionRef.current?.display(t) ?? Promise.resolve();
+  }, []);
   const getBook = useCallback(() => bookRef.current, []);
 
   const reflowAfterStyle = useCallback(() => {

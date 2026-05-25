@@ -377,26 +377,28 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     // 按 ordinal 排序，确保"第一条"始终是文档顺序中最靠前的引用
     const sorted = [...sentences].sort((a, b) => a.ordinal - b.ordinal);
 
-    // 只高亮第一条（当前气泡展示的那条），避免多条同时高亮造成视觉噪音
-    addHighlight(sorted[0].cfiRange, sorted[0].id);
-    prevHighlightCfis.current = [sorted[0].cfiRange];
-
-    // 跳转到第一句起始位置（使用点 CFI，不是 Range CFI）
+    // ① 先跳转：display() 会销毁旧 iframe 并重建，必须在 iframe 稳定后再注册高亮
     await display(cfiRangeToStart(sorted[0].cfiRange));
 
-    // 单条引用：只高亮，不显示气泡
-    if (sorted.length === 1) return;
+    // ② iframe 稳定后统一注册高亮 + 显示气泡
+    const applyHighlightAndQuote = () => {
+      addHighlight(sorted[0].cfiRange, sorted[0].id);
+      prevHighlightCfis.current = [sorted[0].cfiRange];
 
-    // 多条引用：尝试立即读取坐标（同页跳转 rendered 不会再触发）
-    const immediatePos = getHighlightRect(sorted[0].cfiRange);
-    if (immediatePos) {
-      setSourceQuote({ sentences: sorted, currentIndex: 0, position: immediatePos });
+      if (sorted.length === 1) return;
+
+      const pos = getHighlightRect(sorted[0].cfiRange);
+      setSourceQuote({ sentences: sorted, currentIndex: 0, position: pos });
+    };
+
+    // 用 getHighlightRect 判断 iframe 是否已稳定：
+    // - 同页跳转：DOM 未重建，立即可读取坐标 → 直接执行
+    // - 跨页跳转：iframe 正在重建，返回 null → 等 rendered 事件
+    const immediateRect = getHighlightRect(sorted[0].cfiRange);
+    if (immediateRect !== null) {
+      applyHighlightAndQuote();
     } else {
-      // 跨页跳转：等待 rendered 事件后再读取坐标
-      waitForRendered(() => {
-        const pos = getHighlightRect(sorted[0].cfiRange);
-        setSourceQuote({ sentences: sorted, currentIndex: 0, position: pos });
-      });
+      waitForRendered(applyHighlightAndQuote);
     }
   }, [display, addHighlight, removeHighlight, getHighlightRect, waitForRendered]);
 
@@ -406,22 +408,23 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     const sentence = sourceQuote.sentences[index];
     if (!sentence) return;
 
-    // 移除上一条高亮，添加新一条（保证始终只有当前展示的引用被高亮）
+    // ① 先移除上一条高亮，再跳转
     if (prevSentence) removeHighlight(prevSentence.cfiRange);
-    addHighlight(sentence.cfiRange, sentence.id);
-    prevHighlightCfis.current = [sentence.cfiRange];
-
     await display(cfiRangeToStart(sentence.cfiRange));
 
-    // 同样先尝试立即读取，失败则等 rendered
-    const immediatePos = getHighlightRect(sentence.cfiRange);
-    if (immediatePos) {
-      setSourceQuote(s => s ? { ...s, currentIndex: index, position: immediatePos } : null);
+    // ② iframe 稳定后注册新高亮 + 更新气泡位置
+    const applyNav = () => {
+      addHighlight(sentence.cfiRange, sentence.id);
+      prevHighlightCfis.current = [sentence.cfiRange];
+      const pos = getHighlightRect(sentence.cfiRange);
+      setSourceQuote(s => s ? { ...s, currentIndex: index, position: pos } : null);
+    };
+
+    const immediateRect = getHighlightRect(sentence.cfiRange);
+    if (immediateRect !== null) {
+      applyNav();
     } else {
-      waitForRendered(() => {
-        const pos = getHighlightRect(sentence.cfiRange);
-        setSourceQuote(s => s ? { ...s, currentIndex: index, position: pos } : null);
-      });
+      waitForRendered(applyNav);
     }
   }, [sourceQuote, display, addHighlight, removeHighlight, getHighlightRect, waitForRendered]);
 

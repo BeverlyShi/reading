@@ -172,7 +172,7 @@ export async function getNodeIdsWithSentences(bookId: string): Promise<Set<strin
   const rows = await db.select<{ node_id: string }[]>(
     `SELECT DISTINCT ns.node_id
      FROM node_sentences ns
-     JOIN mind_map_nodes n ON ns.node_id = n.id
+     JOIN mm_nodes n ON ns.node_id = n.id
      WHERE n.book_id = ? AND n.is_deleted = 0`,
     [bookId],
   );
