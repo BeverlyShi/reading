@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { ChevronRight, Loader2, Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
-import { normalizeHref } from '@/utils/hrefUtils';
 import { flatToHierarchy } from './mindmapLayout';
 import type { LayoutNode } from './mindmapLayout';
 import type { NewMindmapNode } from '@/types/mindmap';
@@ -155,7 +154,6 @@ function OutlineItem({
 
 export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlineProps) {
   const allNodes              = useMindmapStore((s) => s.nodes);
-  const readChapters          = useMindmapStore((s) => s.readChapters);
   const isAnalysisRunning     = useMindmapStore((s) => s.isAnalysisRunning);
   const bookStatus            = useMindmapStore((s) => s.bookStatus);
   const phase2Progress        = useMindmapStore((s) => s.phase2Progress);
@@ -164,22 +162,12 @@ export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlinePro
   const [collapsedIds,   setCollapsedIds]   = useState<Set<string>>(new Set());
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
-  // 过滤：只展示满足「已处理 AND 已读」条件的章节节点（防剧透）
-  // root 节点始终展示
+  // 过滤：展示所有未删除的节点
+  // 节点存在于 mm_nodes 本身即证明 AI 已处理该章节（用户曾阅读过），
+  // 不再需要 readChapters 二次门槛——该门槛在会话边界易丢失，导致历史大纲消失
   const visibleNodes = useMemo(() => {
-    return allNodes.filter((n) => {
-      if (n.isDeleted) return false;
-      if (n.nodeType === 'root') return true;
-
-      // 检查该节点对应的章节是否已读
-      const chapterRef = n.chapterRef;
-      if (!chapterRef) return false;
-      const isRead =
-        readChapters.has(normalizeHref(chapterRef)) ||
-        readChapters.has(chapterRef);
-      return isRead;
-    });
-  }, [allNodes, readChapters]);
+    return allNodes.filter((n) => !n.isDeleted && (n.nodeType === 'root' || !!n.chapterRef));
+  }, [allNodes]);
 
   const hierarchyRoot = useMemo(
     () => flatToHierarchy(visibleNodes as unknown as import('./mindmapLayout').BaseNode[], new Set()),
