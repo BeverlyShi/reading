@@ -311,7 +311,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     setFontFamily, setFontSize, setTheme,
     addHighlight, removeHighlight, getBook,
     setResizePaused, reflowNow,
-    getHighlightRect, waitForRendered,
+    getHighlightRect,
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, closeBubble);
 
   // ── Mind map ──────────────────────────────────────────────────────────────
@@ -377,11 +377,13 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     // 按 ordinal 排序，确保"第一条"始终是文档顺序中最靠前的引用
     const sorted = [...sentences].sort((a, b) => a.ordinal - b.ordinal);
 
-    // ① 先跳转：display() 会销毁旧 iframe 并重建，必须在 iframe 稳定后再注册高亮
+    // ① 先跳转：await display() resolve 时 rendered 事件已结束，section 已稳定
     await display(cfiRangeToStart(sorted[0].cfiRange));
 
-    // ② iframe 稳定后统一注册高亮 + 显示气泡
-    const applyHighlightAndQuote = () => {
+    // ② rAF 确保 epubjs SVG 注解层完成初始化，再注册高亮
+    //    不使用 waitForRendered：rendered 在 display() resolve 前已触发，
+    //    再监听会等到"下一次"导航才执行，导致高亮永远不出现
+    requestAnimationFrame(() => {
       addHighlight(sorted[0].cfiRange, sorted[0].id);
       prevHighlightCfis.current = [sorted[0].cfiRange];
 
@@ -389,18 +391,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
       const pos = getHighlightRect(sorted[0].cfiRange);
       setSourceQuote({ sentences: sorted, currentIndex: 0, position: pos });
-    };
-
-    // 用 getHighlightRect 判断 iframe 是否已稳定：
-    // - 同页跳转：DOM 未重建，立即可读取坐标 → 直接执行
-    // - 跨页跳转：iframe 正在重建，返回 null → 等 rendered 事件
-    const immediateRect = getHighlightRect(sorted[0].cfiRange);
-    if (immediateRect !== null) {
-      applyHighlightAndQuote();
-    } else {
-      waitForRendered(applyHighlightAndQuote);
-    }
-  }, [display, addHighlight, removeHighlight, getHighlightRect, waitForRendered]);
+    });
+  }, [display, addHighlight, removeHighlight, getHighlightRect]);
 
   const handleQuoteNavigate = useCallback(async (index: number) => {
     if (!sourceQuote) return;
@@ -412,21 +404,14 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     if (prevSentence) removeHighlight(prevSentence.cfiRange);
     await display(cfiRangeToStart(sentence.cfiRange));
 
-    // ② iframe 稳定后注册新高亮 + 更新气泡位置
-    const applyNav = () => {
+    // ② rAF 确保注解层就绪后注册新高亮 + 更新气泡位置
+    requestAnimationFrame(() => {
       addHighlight(sentence.cfiRange, sentence.id);
       prevHighlightCfis.current = [sentence.cfiRange];
       const pos = getHighlightRect(sentence.cfiRange);
       setSourceQuote(s => s ? { ...s, currentIndex: index, position: pos } : null);
-    };
-
-    const immediateRect = getHighlightRect(sentence.cfiRange);
-    if (immediateRect !== null) {
-      applyNav();
-    } else {
-      waitForRendered(applyNav);
-    }
-  }, [sourceQuote, display, addHighlight, removeHighlight, getHighlightRect, waitForRendered]);
+    });
+  }, [sourceQuote, display, addHighlight, removeHighlight, getHighlightRect]);
 
   const clearSourceHighlights = useCallback(() => {
     prevHighlightCfis.current.forEach(cfi => removeHighlight(cfi));
