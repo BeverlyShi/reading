@@ -29,8 +29,10 @@ interface OutlineItemProps {
   activeHref: string | null;
   collapsedIds: Set<string>;
   nodeIdsWithSentences: Set<string>;
+  selectedNodeId: string | null;
   onToggleCollapse: (id: string) => void;
   onJumpToSource: (node: NewMindmapNode) => void;
+  onSelect: (id: string) => void;
 }
 
 function OutlineItem({
@@ -38,33 +40,40 @@ function OutlineItem({
   activeHref,
   collapsedIds,
   nodeIdsWithSentences,
+  selectedNodeId,
   onToggleCollapse,
   onJumpToSource,
+  onSelect,
 }: OutlineItemProps) {
-  const node       = layoutNode.data.raw as unknown as NewMindmapNode;
-  const depth      = layoutNode.depth;
-  const children   = layoutNode.children ?? [];
+  const node        = layoutNode.data.raw as unknown as NewMindmapNode;
+  const depth       = layoutNode.depth;
+  const children    = layoutNode.children ?? [];
   const hasChildren = children.length > 0;
   const isCollapsed = collapsedIds.has(node.id);
-  const isActive   = sameHref(node.chapterRef, activeHref);
-
-  // root 节点不可点击跳转
   const isClickable = node.nodeType !== 'root';
-  // 是否有原文引用（root 节点不参与判断）
   const hasSentences = node.nodeType === 'root' || nodeIdsWithSentences.has(node.id);
+
+  // 信号 A：当前章节，仅 core_argument 显示细左边框，无背景
+  const isChapterActive = node.nodeType === 'core_argument' && sameHref(node.chapterRef, activeHref);
+  // 信号 B：用户点击选中，精确到单个节点
+  const isSelected = node.id === selectedNodeId;
 
   return (
     <>
       <div
         className={cn(
           'flex items-center gap-1 py-[3px] pr-2 rounded select-none',
-          'border-l-2',
-          isActive ? 'border-primary bg-primary/8' : 'border-transparent',
-          isClickable && 'cursor-pointer hover:bg-accent/50 transition-colors',
+          'border-l-2 transition-colors',
+          isSelected         ? 'border-primary bg-primary/15'
+          : isChapterActive  ? 'border-primary'
+          :                    'border-transparent',
+          isClickable && 'cursor-pointer hover:bg-accent/50',
         )}
         style={{ paddingLeft: depth === 0 ? 8 : depth * 12 }}
         onClick={() => {
-          if (isClickable) onJumpToSource(node);
+          if (!isClickable) return;
+          onSelect(node.id);
+          onJumpToSource(node);
         }}
       >
         {/* 折叠按钮 */}
@@ -87,31 +96,36 @@ function OutlineItem({
           <span className="shrink-0 w-3.5" />
         )}
 
-        {/* 类型指示点：无引用时显示空心灰点 */}
+        {/* 类型指示点：选中时实心加深，无引用时空心灰 */}
         {node.nodeType !== 'root' && (
           <span
             title={!hasSentences ? '暂无原文标注' : undefined}
             className={cn(
               'shrink-0 w-1.5 h-1.5 rounded-full transition-colors',
-              hasSentences ? [
-                node.nodeType === 'core_argument' && 'bg-primary/70',
-                node.nodeType === 'sub_argument' && 'bg-primary/40',
-                node.nodeType === 'evidence' && 'bg-muted-foreground/30',
-              ] : 'border border-muted-foreground/25 bg-transparent',
+              !hasSentences
+                ? 'border border-muted-foreground/25 bg-transparent'
+                : isSelected
+                  ? 'bg-primary'
+                  : [
+                      node.nodeType === 'core_argument' && 'bg-primary/70',
+                      node.nodeType === 'sub_argument'  && 'bg-primary/40',
+                      node.nodeType === 'evidence'      && 'bg-muted-foreground/30',
+                    ],
             )}
           />
         )}
 
-        {/* 标签：无引用时颜色更淡 */}
+        {/* 标签：选中时加粗，无引用时半透明 */}
         <span
           title={!hasSentences && node.nodeType !== 'root' ? '暂无原文标注' : node.label}
           className={cn(
             'truncate min-w-0 transition-opacity',
             !hasSentences && node.nodeType !== 'root' && 'opacity-50',
-            node.nodeType === 'root' && 'text-xs font-bold',
+            isSelected && 'font-medium',
+            node.nodeType === 'root'          && 'text-xs font-bold',
             node.nodeType === 'core_argument' && 'text-xs font-semibold',
-            node.nodeType === 'sub_argument' && 'text-xs',
-            node.nodeType === 'evidence' && 'text-[11px] text-muted-foreground/80',
+            node.nodeType === 'sub_argument'  && 'text-xs',
+            node.nodeType === 'evidence'      && 'text-[11px] text-muted-foreground/80',
           )}
         >
           {node.label}
@@ -127,8 +141,10 @@ function OutlineItem({
             activeHref={activeHref}
             collapsedIds={collapsedIds}
             nodeIdsWithSentences={nodeIdsWithSentences}
+            selectedNodeId={selectedNodeId}
             onToggleCollapse={onToggleCollapse}
             onJumpToSource={onJumpToSource}
+            onSelect={onSelect}
           />
         ))}
     </>
@@ -145,7 +161,8 @@ export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlinePro
   const phase2Progress        = useMindmapStore((s) => s.phase2Progress);
   const nodeIdsWithSentences  = useMindmapStore((s) => s.nodeIdsWithSentences);
 
-  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
+  const [collapsedIds,   setCollapsedIds]   = useState<Set<string>>(new Set());
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
   // 过滤：只展示满足「已处理 AND 已读」条件的章节节点（防剧透）
   // root 节点始终展示
@@ -226,8 +243,10 @@ export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlinePro
             activeHref={activeHref}
             collapsedIds={collapsedIds}
             nodeIdsWithSentences={nodeIdsWithSentences}
+            selectedNodeId={selectedNodeId}
             onToggleCollapse={toggleCollapse}
             onJumpToSource={onJumpToSource}
+            onSelect={setSelectedNodeId}
           />
         ) : null}
       </div>
