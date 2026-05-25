@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { ChevronRight, Loader2, Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
-import { normalizeHref } from '@/utils/hrefUtils';
 import { flatToHierarchy } from './mindmapLayout';
 import type { LayoutNode } from './mindmapLayout';
 import type { NewMindmapNode } from '@/types/mindmap';
@@ -28,39 +27,52 @@ interface OutlineItemProps {
   layoutNode: LayoutNode;
   activeHref: string | null;
   collapsedIds: Set<string>;
+  nodeIdsWithSentences: Set<string>;
+  selectedNodeId: string | null;
   onToggleCollapse: (id: string) => void;
   onJumpToSource: (node: NewMindmapNode) => void;
+  onSelect: (id: string) => void;
 }
 
 function OutlineItem({
   layoutNode,
   activeHref,
   collapsedIds,
+  nodeIdsWithSentences,
+  selectedNodeId,
   onToggleCollapse,
   onJumpToSource,
+  onSelect,
 }: OutlineItemProps) {
-  const node       = layoutNode.data.raw as unknown as NewMindmapNode;
-  const depth      = layoutNode.depth;
-  const children   = layoutNode.children ?? [];
+  const node        = layoutNode.data.raw as unknown as NewMindmapNode;
+  const depth       = layoutNode.depth;
+  const children    = layoutNode.children ?? [];
   const hasChildren = children.length > 0;
   const isCollapsed = collapsedIds.has(node.id);
-  const isActive   = sameHref(node.chapterRef, activeHref);
-
-  // root 节点不可点击跳转
   const isClickable = node.nodeType !== 'root';
+  const hasSentences = node.nodeType === 'root' || nodeIdsWithSentences.has(node.id);
+
+  // 信号 A：当前章节，仅 core_argument 显示细左边框，无背景
+  const isChapterActive = node.nodeType === 'core_argument' && sameHref(node.chapterRef, activeHref);
+  // 信号 B：用户点击选中，精确到单个节点
+  const isSelected = node.id === selectedNodeId;
 
   return (
     <>
       <div
         className={cn(
           'flex items-center gap-1 py-[3px] pr-2 rounded select-none',
-          'border-l-2',
-          isActive ? 'border-primary bg-primary/8' : 'border-transparent',
-          isClickable && 'cursor-pointer hover:bg-accent/50 transition-colors',
+          'border-l-2 transition-colors',
+          isSelected         ? 'border-primary bg-primary/15'
+          : isChapterActive  ? 'border-primary'
+          :                    'border-transparent',
+          isClickable && 'cursor-pointer hover:bg-accent/50',
         )}
         style={{ paddingLeft: depth === 0 ? 8 : depth * 12 }}
         onClick={() => {
-          if (isClickable) onJumpToSource(node);
+          if (!isClickable) return;
+          onSelect(node.id);
+          onJumpToSource(node);
         }}
       >
         {/* 折叠按钮 */}
@@ -83,27 +95,36 @@ function OutlineItem({
           <span className="shrink-0 w-3.5" />
         )}
 
-        {/* 类型指示点 */}
+        {/* 类型指示点：选中时实心加深，无引用时空心灰 */}
         {node.nodeType !== 'root' && (
           <span
+            title={!hasSentences ? '暂无原文标注' : undefined}
             className={cn(
-              'shrink-0 w-1.5 h-1.5 rounded-full',
-              node.nodeType === 'core_argument' && 'bg-primary/70',
-              node.nodeType === 'sub_argument' && 'bg-primary/40',
-              node.nodeType === 'evidence' && 'bg-muted-foreground/30',
+              'shrink-0 w-1.5 h-1.5 rounded-full transition-colors',
+              !hasSentences
+                ? 'border border-muted-foreground/25 bg-transparent'
+                : isSelected
+                  ? 'bg-primary'
+                  : [
+                      node.nodeType === 'core_argument' && 'bg-primary/70',
+                      node.nodeType === 'sub_argument'  && 'bg-primary/40',
+                      node.nodeType === 'evidence'      && 'bg-muted-foreground/30',
+                    ],
             )}
           />
         )}
 
-        {/* 标签 */}
+        {/* 标签：选中时加粗，无引用时半透明 */}
         <span
-          title={node.label}
+          title={!hasSentences && node.nodeType !== 'root' ? '暂无原文标注' : node.label}
           className={cn(
-            'truncate min-w-0',
-            node.nodeType === 'root' && 'text-xs font-bold',
+            'truncate min-w-0 transition-opacity',
+            !hasSentences && node.nodeType !== 'root' && 'opacity-50',
+            isSelected && 'font-medium',
+            node.nodeType === 'root'          && 'text-xs font-bold',
             node.nodeType === 'core_argument' && 'text-xs font-semibold',
-            node.nodeType === 'sub_argument' && 'text-xs',
-            node.nodeType === 'evidence' && 'text-[11px] text-muted-foreground/80',
+            node.nodeType === 'sub_argument'  && 'text-xs',
+            node.nodeType === 'evidence'      && 'text-[11px] text-muted-foreground/80',
           )}
         >
           {node.label}
@@ -118,8 +139,11 @@ function OutlineItem({
             layoutNode={child}
             activeHref={activeHref}
             collapsedIds={collapsedIds}
+            nodeIdsWithSentences={nodeIdsWithSentences}
+            selectedNodeId={selectedNodeId}
             onToggleCollapse={onToggleCollapse}
             onJumpToSource={onJumpToSource}
+            onSelect={onSelect}
           />
         ))}
     </>
@@ -129,30 +153,21 @@ function OutlineItem({
 // ── MindmapOutline ─────────────────────────────────────────────────────────
 
 export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlineProps) {
-  const allNodes        = useMindmapStore((s) => s.nodes);
-  const readChapters    = useMindmapStore((s) => s.readChapters);
-  const isAnalysisRunning = useMindmapStore((s) => s.isAnalysisRunning);
-  const bookStatus      = useMindmapStore((s) => s.bookStatus);
-  const phase2Progress  = useMindmapStore((s) => s.phase2Progress);
+  const allNodes              = useMindmapStore((s) => s.nodes);
+  const isAnalysisRunning     = useMindmapStore((s) => s.isAnalysisRunning);
+  const bookStatus            = useMindmapStore((s) => s.bookStatus);
+  const phase2Progress        = useMindmapStore((s) => s.phase2Progress);
+  const nodeIdsWithSentences  = useMindmapStore((s) => s.nodeIdsWithSentences);
 
-  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
+  const [collapsedIds,   setCollapsedIds]   = useState<Set<string>>(new Set());
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
-  // 过滤：只展示满足「已处理 AND 已读」条件的章节节点（防剧透）
-  // root 节点始终展示
+  // 过滤：展示所有未删除的节点
+  // 节点存在于 mm_nodes 本身即证明 AI 已处理该章节（用户曾阅读过），
+  // 不再需要 readChapters 二次门槛——该门槛在会话边界易丢失，导致历史大纲消失
   const visibleNodes = useMemo(() => {
-    return allNodes.filter((n) => {
-      if (n.isDeleted) return false;
-      if (n.nodeType === 'root') return true;
-
-      // 检查该节点对应的章节是否已读
-      const chapterRef = n.chapterRef;
-      if (!chapterRef) return false;
-      const isRead =
-        readChapters.has(normalizeHref(chapterRef)) ||
-        readChapters.has(chapterRef);
-      return isRead;
-    });
-  }, [allNodes, readChapters]);
+    return allNodes.filter((n) => !n.isDeleted && (n.nodeType === 'root' || !!n.chapterRef));
+  }, [allNodes]);
 
   const hierarchyRoot = useMemo(
     () => flatToHierarchy(visibleNodes as unknown as import('./mindmapLayout').BaseNode[], new Set()),
@@ -203,9 +218,7 @@ export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlinePro
               <>
                 <Clock className="h-4 w-4 text-muted-foreground/40" />
                 <p className="text-xs text-center leading-relaxed">
-                  继续阅读约 30 秒，
-                  <br />
-                  本章大纲将自动解锁
+                  本章暂无大纲
                 </p>
               </>
             )}
@@ -215,8 +228,11 @@ export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlinePro
             layoutNode={hierarchyRoot as unknown as LayoutNode}
             activeHref={activeHref}
             collapsedIds={collapsedIds}
+            nodeIdsWithSentences={nodeIdsWithSentences}
+            selectedNodeId={selectedNodeId}
             onToggleCollapse={toggleCollapse}
             onJumpToSource={onJumpToSource}
+            onSelect={setSelectedNodeId}
           />
         ) : null}
       </div>

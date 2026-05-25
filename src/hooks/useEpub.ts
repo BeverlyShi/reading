@@ -25,7 +25,7 @@ export interface UseEpubResult {
   theme: ReaderTheme;
   prev: () => void;
   next: () => void;
-  display: (target: string) => void;
+  display: (target: string) => Promise<void>;
   setFontFamily: (family: string) => void;
   setFontSize: (size: number) => void;
   setTheme: (theme: ReaderTheme) => void;
@@ -36,6 +36,17 @@ export interface UseEpubResult {
   setResizePaused: (paused: boolean) => void;
   /** Force a clean resize+display at the current CFI — call after a layout animation ends */
   reflowNow: () => void;
+  /**
+   * 获取 CFI Range 对应高亮文字的坐标（容器坐标系）。
+   * 在 rendition rendered 事件后调用可获得最准确的结果。
+   * 若 CFI 无效或 iframe 未就绪则返回 null。
+   */
+  getHighlightRect: (cfiRange: string) => { x: number; y: number; yBottom: number } | null;
+  /**
+   * 注册一次性 rendered 事件回调：渲染完成后执行 cb，然后自动移除监听。
+   * 用于跨页跳转后等待 iframe 稳定再读取坐标。
+   */
+  waitForRendered: (cb: () => void) => void;
 }
 
 
@@ -511,7 +522,9 @@ export function useEpub(
 
   const prev    = useCallback(() => renditionRef.current?.prev(),           []);
   const next    = useCallback(() => renditionRef.current?.next(),           []);
-  const display = useCallback((t: string) => renditionRef.current?.display(t), []);
+  const display = useCallback((t: string): Promise<void> => {
+    return renditionRef.current?.display(t) ?? Promise.resolve();
+  }, []);
   const getBook = useCallback(() => bookRef.current, []);
 
   const reflowAfterStyle = useCallback(() => {
@@ -604,6 +617,57 @@ export function useEpub(
     } catch { /* invalid CFI */ }
   }, []);
 
+  /**
+   * 将 CFI Range 解析为 DOM range，读取其在容器坐标系中的位置。
+   * 复用与 mouseup 选区坐标转换完全一致的逻辑（参见 scheduleSelectionCallback）。
+   */
+  const getHighlightRect = useCallback((cfiRange: string): { x: number; y: number; yBottom: number } | null => {
+    const rendition = renditionRef.current;
+    const container = containerRef.current;
+    if (!rendition || !container) return null;
+
+    try {
+      // epubjs 内置方法：将 CFI range 解析为 iframe 内部的 DOM range
+      const range = rendition.getRange(cfiRange);
+      if (!range) return null;
+
+      // 找到包含该 range 的 iframe（多列布局可能有多个）
+      const iframes = Array.from(container.querySelectorAll('iframe')) as HTMLIFrameElement[];
+      const iframe = iframes.find(f => {
+        try { return f.contentDocument?.contains(range.startContainer); }
+        catch { return false; }
+      }) ?? iframes[0] ?? null;
+      if (!iframe) return null;
+
+      // 坐标转换：iframe 内坐标 → 容器坐标系（与 scheduleSelectionCallback 完全一致）
+      const selRect       = range.getBoundingClientRect();
+      const iframeRect    = iframe.getBoundingClientRect();
+      const containerRect = container.getBoundingClientRect();
+
+      return {
+        x:       (iframeRect.left - containerRect.left) + selRect.left + selRect.width / 2,
+        y:       (iframeRect.top  - containerRect.top)  + selRect.top,
+        yBottom: (iframeRect.top  - containerRect.top)  + selRect.bottom,
+      };
+    } catch {
+      return null;
+    }
+  }, []);
+
+  /**
+   * 注册一次性 rendered 监听：下次渲染完成后执行 cb，然后自动移除。
+   * 用于跨页跳转时等待 iframe 稳定后再读取高亮坐标。
+   */
+  const waitForRendered = useCallback((cb: () => void) => {
+    const r = renditionRef.current;
+    if (!r) return;
+    const handler = () => {
+      r.off('rendered', handler);
+      cb();
+    };
+    r.on('rendered', handler);
+  }, []);
+
   return {
     containerRef, ready, error, location,
     fontFamily, fontSize, theme,
@@ -612,6 +676,7 @@ export function useEpub(
     addHighlight, removeHighlight,
     getBook,
     setResizePaused, reflowNow,
+    getHighlightRect, waitForRendered,
   };
 }
 

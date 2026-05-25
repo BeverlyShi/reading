@@ -165,6 +165,20 @@ export async function getSentencesForNode(nodeId: string): Promise<Sentence[]> {
   return rows.map(rowToSentence);
 }
 
+/** 返回某本书中所有关联了至少一条原文句子的节点 ID 集合（用于大纲视觉区分）*/
+export async function getNodeIdsWithSentences(bookId: string): Promise<Set<string>> {
+  if (!isTauri()) return new Set();
+  const db = await getDb();
+  const rows = await db.select<{ node_id: string }[]>(
+    `SELECT DISTINCT ns.node_id
+     FROM node_sentences ns
+     JOIN mm_nodes n ON ns.node_id = n.id
+     WHERE n.book_id = ? AND n.is_deleted = 0`,
+    [bookId],
+  );
+  return new Set(rows.map(r => r.node_id));
+}
+
 /** 读取某章的所有句子（传给 Worker）*/
 export async function getSentencesByChapter(
   bookId: string,
@@ -301,9 +315,9 @@ export async function getChunksForProcessing(
   for (const href of chapterHrefs) {
     const title = tocTitles.get(href) ?? href;
 
-    // 读取该章的 chapter_chunk
-    const ccRows = await db.select<{ id: string; summary_order: number }[]>(
-      `SELECT id, summary_order FROM chapter_chunks
+    // 读取该章的 chapter_chunk（含抽取状态，用于断点续跑）
+    const ccRows = await db.select<{ id: string; summary_order: number; extraction_status: string }[]>(
+      `SELECT id, summary_order, extraction_status FROM chapter_chunks
        WHERE book_id = ? AND chapter_href = ?
        ORDER BY summary_order ASC LIMIT 1`,
       [bookId, href],
@@ -319,6 +333,7 @@ export async function getChunksForProcessing(
         href,
         title,
         chapterChunkId: `legacy_${href}`,
+        extractionStatus: 'pending' as const,
         chunks: [{
           id: `legacy_chunk_${href}`,
           text: sentences.map((s) => s.text).join(''),
@@ -336,6 +351,7 @@ export async function getChunksForProcessing(
     }
 
     const chapterChunkId = ccRows[0].id;
+    const extractionStatus = (ccRows[0].extraction_status ?? 'pending') as import('../types/mindmap').ExtractionStatus;
 
     // 读取该 chapter_chunk 下所有 paragraph_chunks（按 seq）
     const pcRows = await db.select<{
@@ -384,7 +400,7 @@ export async function getChunksForProcessing(
     }
 
     if (chunks.length > 0) {
-      result.push({ href, title, chapterChunkId, chunks });
+      result.push({ href, title, chapterChunkId, extractionStatus, chunks });
     }
   }
 
@@ -432,6 +448,61 @@ export async function updateChapterExtractionStatus(
     `UPDATE chapter_chunks SET extraction_status = ?, updated_at = ? WHERE id = ?`,
     [status, Date.now(), chapterChunkId],
   );
+}
+
+// ── 断点续跑辅助 ─────────────────────────────────────────────────────────────
+
+/**
+ * 将上次运行时停留在 `processing` 状态的章节重置为 `pending`。
+ * 在每次 Phase 2 启动前调用，确保中断的章节这次能被重新处理。
+ */
+export async function resetStuckProcessingChapters(bookId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    `UPDATE chapter_chunks
+     SET extraction_status = 'pending', updated_at = ?
+     WHERE book_id = ? AND extraction_status = 'processing'`,
+    [Date.now(), bookId],
+  );
+}
+
+/**
+ * 从已有的 mm_nodes 重建该章节的结构化摘要（用于断点续跑时补全 summaryChain）。
+ * 当章节 extraction_status = 'done' 但需要为后续章节提供上下文时使用。
+ *
+ * 输出格式示例：
+ * 核心论点：慢性压力会破坏大脑和身体
+ * - 压力-成功循环的陷阱
+ * - 慢性压力是致命的
+ */
+export async function getChapterNodeSummary(
+  bookId: string,
+  chapterHref: string,
+  maxChars = 600,
+): Promise<string> {
+  if (!isTauri()) return '';
+  const db = await getDb();
+  const rows = await db.select<{ label: string; detail: string | null; node_type: string }[]>(
+    `SELECT label, detail, node_type FROM mm_nodes
+     WHERE book_id = ? AND chapter_ref = ? AND is_deleted = 0
+       AND node_type IN ('core_argument', 'sub_argument')
+     ORDER BY sort_order ASC`,
+    [bookId, chapterHref],
+  );
+
+  if (rows.length === 0) return '';
+
+  const core = rows.find((r) => r.node_type === 'core_argument');
+  const subs = rows.filter((r) => r.node_type === 'sub_argument');
+
+  const lines: string[] = [];
+  if (core) lines.push(`核心论点：${core.label}`);
+  for (const sub of subs) {
+    lines.push(`- ${sub.label}${sub.detail ? `：${sub.detail}` : ''}`);
+  }
+
+  return lines.join('\n').slice(0, maxChars);
 }
 
 // ── 节点合并辅助（Worker 回调使用）─────────────────────────────────────────

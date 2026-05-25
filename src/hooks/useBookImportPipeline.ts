@@ -18,10 +18,16 @@ import { isTauri } from '../services/env';
 import { getApiKey } from '../services/translationService';
 import { annotateAllChapters } from '../services/sentenceExtractor';
 import {
-  buildChapterPromptV2,
+  splitChunksIntoGroups,
+  buildAccumulativeFirstPrompt,
+  buildAccumulativeIncrementalPrompt,
+  parseAccumulativeResponse,
+  accumulatedToAiResponse,
+  formatAccumulatedForSummary,
   parseChapterResponseV2,
   callDeepSeekMain,
 } from '../services/mindmapAiServiceV2';
+import type { AccumulatedStructure } from '../types/mindmap';
 import {
   getMmBookStatus,
   markPhase1Done,
@@ -29,6 +35,8 @@ import {
   getChunksForProcessing,
   updateChapterExtractionStatus,
   setBookStatusError,
+  resetStuckProcessingChapters,
+  getChapterNodeSummary,
 } from '../services/mindmapServiceV2';
 import { useMindmapStore } from '../stores/mindmapStore';
 import type { Book, TocItem } from '../types/book';
@@ -36,6 +44,12 @@ import type { NewMindmapNode } from '../types/mindmap';
 
 // 超大书籍字数阈值
 const LARGE_BOOK_CHAR_THRESHOLD = 500_000;
+
+// 短章节阈值：低于此字数视为辅助性内容（版权页、附录标题等），跳过 AI 分析
+const MIN_CHAPTER_CHARS = 1000;
+
+// 单批最大字数
+const MAX_BATCH_CHARS = 6000;
 
 // ── TOC → Map<href, title> ────────────────────────────────────────────────────
 
@@ -144,6 +158,9 @@ export function useBookImportPipeline(
         .filter((href: string) => annotatedHrefs.includes(href));
       const orderedHrefs = spineOrdered.length > 0 ? spineOrdered : annotatedHrefs;
 
+      // 重置上次中断时卡在 processing 的章节，确保本次能重新处理
+      await resetStuckProcessingChapters(bookId).catch(() => {});
+
       const chapters = await getChunksForProcessing(bookId, orderedHrefs, tocTitles);
       const total = chapters.length;
       const summaryChain: SummaryEntry[] = [];
@@ -160,42 +177,31 @@ export function useBookImportPipeline(
           continue;
         }
 
+        // ── 断点续跑：已完成的章节直接重建摘要链，跳过 AI ────────────────────
+        if (chapter.extractionStatus === 'done') {
+          const summary = await getChapterNodeSummary(bookId, href, SUMMARY_MAX_CHARS);
+          if (summary) {
+            summaryChain.push({ title, summary });
+            if (summaryChain.length > SUMMARY_WINDOW) summaryChain.shift();
+          }
+          setPhase2Progress({ done: i + 1, total });
+          continue;
+        }
+
         try {
           // 标记该章为 processing
           await updateChapterExtractionStatus(chapterChunkId, 'processing').catch(() => {});
 
-          // 构建 chunk 格式句子列表（按 6000 字截断，防止超 token）
-          const chunksForPrompt: Array<{
-            chunkId: string;
-            sentences: Array<{ seqInChunk: number; text: string }>;
-          }> = [];
-          let totalChars = 0;
-          const MAX_PROMPT_CHARS = 6000;
-
-          for (const chunk of chunks) {
-            if (totalChars >= MAX_PROMPT_CHARS) break;
-            const chunkSentences: Array<{ seqInChunk: number; text: string }> = [];
-            for (const s of chunk.sentences) {
-              if (totalChars + s.text.length > MAX_PROMPT_CHARS) break;
-              chunkSentences.push({ seqInChunk: s.seqInChunk, text: s.text });
-              totalChars += s.text.length;
-            }
-            if (chunkSentences.length > 0) {
-              chunksForPrompt.push({ chunkId: chunk.id, sentences: chunkSentences });
-            }
+          // ── 短章节跳过（版权页、附录标题等辅助性内容）──────────────────────
+          const totalChars = chunks.reduce((sum, c) => sum + c.text.length, 0);
+          if (totalChars < MIN_CHAPTER_CHARS) {
+            toast.info(`「${title}」为辅助性内容，暂不生成大纲`, { duration: 3000 });
+            await updateChapterExtractionStatus(chapterChunkId, 'done').catch(() => {});
+            setPhase2Progress({ done: i + 1, total });
+            continue;
           }
 
-          const prompt = buildChapterPromptV2(
-            bookTitle, bookAuthor, title,
-            buildSummaryChain(summaryChain),
-            chunksForPrompt,
-          );
-
-          // ✅ 使用 appFetch（走 Rust 层，绕过 WKWebView 网络限制）
-          const raw = await callDeepSeekMain(prompt, apiKey);
-          if (!raw || phase2CancelledRef.current) continue;
-
-          // 将所有 chunk 的句子扁平化，供 parseChapterResponseV2 做 ID 查表
+          // ── 将整章句子扁平化（整章共享，供章末 parseChapterResponseV2 查表）──
           const allSentences = chunks.flatMap((chunk) =>
             chunk.sentences.map((s) => ({
               id: s.id,
@@ -207,38 +213,106 @@ export function useBookImportPipeline(
             })),
           );
 
-          const { nodes, nodeSentences, summary } = parseChapterResponseV2(
-            raw, allSentences, bookId, href, makeRootNodeId(bookId),
-          );
+          // ── 按字数分组（每组 ≤ MAX_BATCH_CHARS 字）──────────────────────────
+          const batchGroups = splitChunksIntoGroups(chunks, MAX_BATCH_CHARS);
 
-          // 维护摘要链（用 chunk 文本拼接，比句子拼接更完整）
-          const chunkSummaryText = chunks
-            .map((c) => c.text)
-            .join('')
-            .slice(0, SUMMARY_MAX_CHARS);
-          summaryChain.push({ title, summary: (summary || chunkSummaryText).slice(0, SUMMARY_MAX_CHARS) });
-          if (summaryChain.length > SUMMARY_WINDOW) summaryChain.shift();
+          // ── 批次循环：分批调用 AI，每批在已有结构上累积 ───────────────────────
+          let currentStructure: AccumulatedStructure | null = null;
 
-          // 标记该章抽取完成
-          await updateChapterExtractionStatus(chapterChunkId, 'done').catch(() => {});
+          for (let bIdx = 0; bIdx < batchGroups.length; bIdx++) {
+            if (phase2CancelledRef.current) break;
 
-          // 写库
-          if (nodes.length > 0) {
-            await invoke('write_mm_analysis_result', {
-              bookId,
-              chapterRef: href,
-              nodes: nodes.map((n) => ({
-                id: n.id, bookId: n.bookId, parentId: n.parentId,
-                label: n.label, detail: n.detail,
-                nodeType: n.nodeType, nodeSource: n.nodeSource,
-                chapterRef: n.chapterRef, sortOrder: n.sortOrder,
-                isLocked: n.isLocked, createdAt: n.createdAt,
+            const group = batchGroups[bIdx];
+            const chunksForPrompt = group.map((chunk) => ({
+              chunkId: chunk.id,
+              sentences: chunk.sentences.map((s) => ({
+                seqInChunk: s.seqInChunk,
+                text: s.text,
               })),
-              nodeSentences,
-              phase2Progress: JSON.stringify({ done: i + 1, total }),
-              phase2Done: i + 1 >= total,
+            }));
+
+            // ✅ 使用 appFetch（走 Rust 层，绕过 WKWebView 网络限制）
+            const prompt =
+              currentStructure === null
+                ? buildAccumulativeFirstPrompt(
+                    bookTitle, bookAuthor, title,
+                    buildSummaryChain(summaryChain),
+                    chunksForPrompt,
+                    batchGroups.length,
+                  )
+                : buildAccumulativeIncrementalPrompt(
+                    bookTitle, bookAuthor, title,
+                    chunksForPrompt,
+                    currentStructure,
+                    { batchIndex: bIdx, totalBatches: batchGroups.length },
+                  );
+
+            try {
+              const raw = await callDeepSeekMain(prompt, apiKey);
+              if (raw && !phase2CancelledRef.current) {
+                const parsed = parseAccumulativeResponse(raw);
+                if (parsed) {
+                  currentStructure = parsed; // 完整结构覆盖
+                }
+                // parsed 为 null → 保留上次 currentStructure（降级，覆盖率可能不完整但不中断）
+              }
+            } catch (batchErr) {
+              // 第一批失败：currentStructure 仍为 null，章末会跳过写库
+              // 中间批次失败：保留现有 currentStructure，继续下一批
+              console.warn(
+                `[useBookImportPipeline] ${href} 批次 ${bIdx + 1}/${batchGroups.length} 失败:`,
+                batchErr,
+              );
+            }
+
+            // 批次间短暂延迟，避免 API 限流（最后一批不等待）
+            if (!phase2CancelledRef.current && bIdx < batchGroups.length - 1) {
+              await new Promise((r) => setTimeout(r, 200));
+            }
+          }
+
+          // ── 章末处理：累积结构 → 节点树 → 写库 ──────────────────────────────
+          if (currentStructure !== null && !phase2CancelledRef.current) {
+            const { nodes, nodeSentences } = parseChapterResponseV2(
+              accumulatedToAiResponse(currentStructure),
+              allSentences,
+              bookId,
+              href,
+              makeRootNodeId(bookId),
+            );
+
+            // 摘要链升级：使用结构化论点格式（替代原来的原文拼接）
+            summaryChain.push({
+              title,
+              summary: formatAccumulatedForSummary(currentStructure, SUMMARY_MAX_CHARS),
             });
-            mergeChapterNodes(nodes, nodeSentences);
+            if (summaryChain.length > SUMMARY_WINDOW) summaryChain.shift();
+
+            // 标记该章抽取完成
+            await updateChapterExtractionStatus(chapterChunkId, 'done').catch(() => {});
+
+            // 写库（路径不变）
+            if (nodes.length > 0) {
+              await invoke('write_mm_analysis_result', {
+                bookId,
+                chapterRef: href,
+                nodes: nodes.map((n) => ({
+                  id: n.id, bookId: n.bookId, parentId: n.parentId,
+                  label: n.label, detail: n.detail,
+                  nodeType: n.nodeType, nodeSource: n.nodeSource,
+                  chapterRef: n.chapterRef, sortOrder: n.sortOrder,
+                  isLocked: n.isLocked, createdAt: n.createdAt,
+                })),
+                nodeSentences,
+                phase2Progress: JSON.stringify({ done: i + 1, total }),
+                phase2Done: i + 1 >= total,
+              });
+              mergeChapterNodes(nodes, nodeSentences);
+            }
+          } else if (currentStructure === null && !phase2CancelledRef.current) {
+            // 所有批次均失败
+            await updateChapterExtractionStatus(chapterChunkId, 'failed').catch(() => {});
+            await setBookStatusError(bookId, `章节 ${href} 所有批次 AI 调用均失败`).catch(() => {});
           }
 
           setPhase2Progress({ done: i + 1, total });

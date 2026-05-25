@@ -1,15 +1,12 @@
 import { Bookmark, X, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { calcPosition } from '@/lib/bubblePosition';
 import type { BubbleState } from '@/types/translation';
 
 // ── Layout constants ──────────────────────────────────────────────────────────
 const BUBBLE_W   = 280;   // word / sentence bubble width (px)
 const PARA_W     = 380;   // paragraph bubble width (px)
-const ABOVE_GAP  = 12;    // gap: bubble-bottom → selection-top (show-above mode)
-const BELOW_GAP  = 10;    // gap: selection-bottom → bubble-top (show-below mode)
-const NAV_H      = 68;    // clearance for floating nav bar at container bottom
-const TOP_MARGIN = 8;     // min distance from container top edge
 
 // Form thresholds (source-text char count)
 const WORD_LIMIT = 20;    // ≤ this  → word/phrase form
@@ -112,39 +109,6 @@ function SaveAction({ savedId, onSave }: { savedId: string | null; onSave: () =>
       <Bookmark className="h-3 w-3" />收藏
     </Button>
   );
-}
-
-// ── Shared positioning logic ──────────────────────────────────────────────────
-function calcPosition(
-  x: number,
-  y: number,
-  yBottom: number,
-  bubbleW: number,
-  formCap: number,
-  containerWidth: number,
-  containerHeight: number,
-) {
-  const clampedX = Math.max(
-    bubbleW / 2 + 8,
-    Math.min(x, containerWidth - bubbleW / 2 - 8),
-  );
-
-  const spaceAbove = y - ABOVE_GAP - TOP_MARGIN;
-  const spaceBelow = containerHeight - yBottom - BELOW_GAP - NAV_H;
-
-  const showBelow = spaceAbove < 100 || y < containerHeight * 0.22;
-
-  const maxHeight = Math.max(80, Math.min(formCap, showBelow ? spaceBelow : spaceAbove));
-
-  const topPx = showBelow
-    ? Math.min(yBottom + BELOW_GAP, containerHeight - maxHeight - NAV_H - 4)
-    : y - ABOVE_GAP;
-
-  const transform = showBelow
-    ? 'translateX(-50%)'
-    : 'translateX(-50%) translateY(-100%)';
-
-  return { clampedX, topPx, transform, maxHeight };
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
