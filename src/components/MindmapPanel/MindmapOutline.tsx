@@ -218,9 +218,7 @@ export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlinePro
               <>
                 <Clock className="h-4 w-4 text-muted-foreground/40" />
                 <p className="text-xs text-center leading-relaxed">
-                  继续阅读约 30 秒，
-                  <br />
-                  本章大纲将自动解锁
+                  本章暂无大纲
                 </p>
               </>
             )}
