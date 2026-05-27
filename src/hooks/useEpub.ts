@@ -193,7 +193,7 @@ export function useEpub(
           else                  onCenterClickRef.current?.();
         });
 
-        // ── Relay mousemove + inject wheel + selection handlers from iframe ──
+        // ── Relay mousemove + selection handlers from iframe ──
         rendition.on('rendered', (_: unknown, view: any) => {
           try {
             // WKWebView: view.window may be undefined; view.document is more reliable.
@@ -204,6 +204,14 @@ export function useEpub(
               (el.querySelector('iframe') as HTMLIFrameElement | null)?.contentDocument ??
               null;
             if (!doc) return;
+
+            // Disable wheel-driven pagination. epubjs paginated content can still
+            // move through native iframe scrolling even when the app has no wheel
+            // page-turn handler.
+            doc.addEventListener('wheel', (e: WheelEvent) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }, { passive: false, capture: true });
 
             // ── Fix: structural wrapper links cause "any click → TOC navigation" ──
             //
