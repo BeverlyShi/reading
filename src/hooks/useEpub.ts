@@ -26,6 +26,16 @@ export interface UseEpubResult {
   prev: () => Promise<void>;
   next: () => Promise<void>;
   display: (target: string) => Promise<void>;
+  /**
+   * TOC 跳转专用：display(href) 后检测锚点是否真的在当前页，
+   * 若 epubjs 因 Math.floor 四舍五入偏差导致差一页，自动补一次 next() / prev()。
+   */
+  displayToAnchor: (href: string) => Promise<void>;
+  /**
+   * Range CFI 跳转专用（脑图原文跳转）：内部将 Range CFI 转为 start-point CFI，
+   * 跳转后检测目标文本是否在当前页，自动补 next() / prev()。
+   */
+  displayToCfi: (cfiRange: string) => Promise<void>;
   setFontFamily: (family: string) => void;
   setFontSize: (size: number) => void;
   setTheme: (theme: ReaderTheme) => void;
@@ -544,6 +554,105 @@ export function useEpub(
   const display = useCallback((t: string): Promise<void> => {
     return renditionRef.current?.display(t) ?? Promise.resolve();
   }, []);
+
+  /**
+   * TOC 跳转专用。
+   *
+   * 根因：epubjs 在分页模式下通过 getBoundingClientRect().left 定位锚点，
+   * 再用 Math.floor(left / columnWidth) 换算页码。WKWebView 的子像素渲染
+   * 会让处于列边界的元素返回 1023.9 而非 1024，导致 Math.floor 差一页。
+   *
+   * 修法：await display(href) resolve 后（此时 rendered 已触发，DOM 稳定），
+   * 用 rAF 读取目标元素的 getBoundingClientRect，若元素在视口右侧则补一次 next()，
+   * 若在左侧（理论上不出现）则补一次 prev()。
+   */
+  const displayToAnchor = useCallback(async (href: string): Promise<void> => {
+    await (renditionRef.current?.display(href) ?? Promise.resolve());
+
+    const fragment = href.split('#')[1];
+    if (!fragment) return;
+
+    await new Promise<void>(resolve => {
+      requestAnimationFrame(() => {
+        try {
+          const container = containerRef.current;
+          if (!container) { resolve(); return; }
+          const iframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+          const doc = iframe?.contentDocument;
+          const target = doc?.getElementById(fragment);
+          if (!target) { resolve(); return; }
+
+          const rect = target.getBoundingClientRect();
+          const viewW = doc?.documentElement?.clientWidth ?? 0;
+          if (!viewW) { resolve(); return; }
+
+          if (rect.left >= viewW - 1) {
+            // 元素在视口右侧：epubjs 差一页，补 next()
+            (renditionRef.current?.next() ?? Promise.resolve()).then(resolve).catch(resolve);
+          } else if (rect.left < -1) {
+            // 元素在视口左侧（防御性处理）
+            (renditionRef.current?.prev() ?? Promise.resolve()).then(resolve).catch(resolve);
+          } else {
+            resolve();
+          }
+        } catch {
+          resolve();
+        }
+      });
+    });
+  }, []);
+
+  /**
+   * Range CFI 跳转专用（脑图原文跳转 jumpToSource / handleQuoteNavigate）。
+   *
+   * 同 displayToAnchor 的根因：epubjs Math.floor 差一页。
+   * 修法：将 Range CFI 拆出 start-point CFI 后跳转，再用 rAF 读取目标文本
+   * 起始容器的 getBoundingClientRect().left，超出视口则补 next() / prev()。
+   */
+  const displayToCfi = useCallback(async (cfiRange: string): Promise<void> => {
+    // Range CFI → start-point CFI
+    const commaIdx = cfiRange.indexOf(',');
+    const startCfi = commaIdx === -1 ? cfiRange : cfiRange.slice(0, commaIdx) + ')';
+
+    await (renditionRef.current?.display(startCfi) ?? Promise.resolve());
+
+    await new Promise<void>(resolve => {
+      requestAnimationFrame(() => {
+        try {
+          const container = containerRef.current;
+          if (!container) { resolve(); return; }
+          const iframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+          const doc = iframe?.contentDocument;
+          if (!doc) { resolve(); return; }
+          const viewW = doc.documentElement.clientWidth;
+          if (!viewW) { resolve(); return; }
+
+          // 找到 CFI 对应 DOM range，取起始文本节点的父元素判断列位置
+          const range = renditionRef.current?.getRange?.(cfiRange);
+          if (!range) { resolve(); return; }
+          const startNode = range.startContainer;
+          const el = (startNode.nodeType === Node.ELEMENT_NODE
+            ? startNode
+            : startNode.parentElement) as Element | null;
+          if (!el) { resolve(); return; }
+          const rect = el.getBoundingClientRect();
+
+          if (rect.left >= viewW - 1) {
+            // 目标在视口右侧（下一页）：补 next()
+            (renditionRef.current?.next() ?? Promise.resolve()).then(resolve).catch(resolve);
+          } else if (rect.left < -1) {
+            // 目标在视口左侧（防御性处理）
+            (renditionRef.current?.prev() ?? Promise.resolve()).then(resolve).catch(resolve);
+          } else {
+            resolve();
+          }
+        } catch {
+          resolve();
+        }
+      });
+    });
+  }, []);
+
   const getBook = useCallback(() => bookRef.current, []);
 
   const reflowAfterStyle = useCallback(() => {
@@ -690,7 +799,7 @@ export function useEpub(
   return {
     containerRef, ready, error, location,
     fontFamily, fontSize, theme,
-    prev, next, display,
+    prev, next, display, displayToAnchor, displayToCfi,
     setFontFamily, setFontSize, setTheme,
     addHighlight, removeHighlight,
     getBook,

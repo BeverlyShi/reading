@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>深度阅读器 · 脑图功能技术架构</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --bg2: #181c27;
+      --bg3: #1e2435;
+      --border: #2a3048;
+      --accent: #4f8ef7;
+      --accent2: #7c5cbf;
+      --green: #3ecf8e;
+      --orange: #f5a623;
+      --red: #e5534b;
+      --yellow: #f0c040;
+      --text: #e2e6f0;
+      --muted: #7a849e;
+      --code-bg: #12162a;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, 'PingFang SC', 'Noto Sans SC', sans-serif;
+      font-size: 15px;
+      line-height: 1.7;
+    }
+
+    /* ── Layout ── */
+    .header {
+      background: linear-gradient(135deg, #1a1f38 0%, #12162a 100%);
+      border-bottom: 1px solid var(--border);
+      padding: 40px 48px 32px;
+    }
+    .header h1 { font-size: 26px; font-weight: 700; color: #fff; }
+    .header p  { color: var(--muted); margin-top: 6px; font-size: 14px; }
+    .header .tags { margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
+    .tag {
+      display: inline-block; padding: 2px 10px; border-radius: 20px;
+      font-size: 12px; font-weight: 500; border: 1px solid;
+    }
+    .tag-blue  { color: var(--accent);  border-color: var(--accent);  background: rgba(79,142,247,.1); }
+    .tag-green { color: var(--green);   border-color: var(--green);   background: rgba(62,207,142,.1); }
+    .tag-purple{ color: #a78bfa;        border-color: #a78bfa;        background: rgba(167,139,250,.1); }
+
+    .container { max-width: 1100px; margin: 0 auto; padding: 40px 48px 80px; }
+
+    /* ── Sections ── */
+    .section { margin-bottom: 56px; }
+    .section-title {
+      font-size: 20px; font-weight: 700; color: #fff;
+      padding-bottom: 12px; border-bottom: 2px solid var(--border);
+      margin-bottom: 28px; display: flex; align-items: center; gap: 10px;
+    }
+    .section-title .num {
+      width: 30px; height: 30px; border-radius: 50%; background: var(--accent);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 13px; font-weight: 700; color: #fff; flex-shrink: 0;
+    }
+
+    /* ── Cards ── */
+    .card {
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: 10px; padding: 22px 24px; margin-bottom: 16px;
+    }
+    .card-title {
+      font-size: 14px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: .06em; color: var(--muted); margin-bottom: 14px;
+    }
+    .card h3 { font-size: 16px; color: #fff; margin-bottom: 8px; }
+
+    /* ── Flow chart ── */
+    .flow {
+      display: flex; flex-direction: column; gap: 0;
+    }
+    .flow-step {
+      display: flex; gap: 16px; align-items: flex-start; position: relative;
+    }
+    .flow-step:not(:last-child)::before {
+      content: '';
+      position: absolute; left: 17px; top: 40px;
+      width: 2px; height: calc(100% - 12px);
+      background: linear-gradient(to bottom, var(--accent), transparent);
+    }
+    .flow-icon {
+      width: 36px; height: 36px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 16px; flex-shrink: 0; margin-top: 2px;
+    }
+    .flow-body { flex: 1; padding-bottom: 28px; }
+    .flow-body h4 { font-size: 15px; color: #fff; margin-bottom: 6px; }
+    .flow-body p  { color: var(--muted); font-size: 14px; }
+
+    /* ── Grid ── */
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+    @media (max-width: 720px) {
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    }
+
+    /* ── Constant table ── */
+    .const-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px;
+    }
+    .const-item {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 14px 16px;
+    }
+    .const-name  { font-family: 'JetBrains Mono', 'Fira Code', monospace; font-size: 12px; color: var(--accent); }
+    .const-val   { font-size: 22px; font-weight: 700; color: #fff; margin: 4px 0 2px; }
+    .const-desc  { font-size: 12px; color: var(--muted); }
+
+    /* ── Code block ── */
+    pre {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 18px 20px; overflow-x: auto;
+      font-family: 'JetBrains Mono', 'Fira Code', 'Courier New', monospace;
+      font-size: 13px; line-height: 1.65; color: #c9d1d9;
+    }
+    pre .comment { color: #6a737d; }
+    pre .key     { color: #79b8ff; }
+    pre .str     { color: #9ecbff; }
+    pre .num     { color: #f0c040; }
+    pre .kw      { color: #f97583; }
+    pre .fn      { color: var(--green); }
+    pre .sys     { color: var(--orange); }
+
+    /* ── Node type cards ── */
+    .node-card {
+      background: var(--bg3); border: 1px solid var(--border);
+      border-radius: 8px; padding: 16px 18px;
+    }
+    .node-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 3px 10px; border-radius: 20px; font-size: 12px;
+      font-weight: 600; margin-bottom: 8px;
+    }
+    .nb-root   { background: rgba(79,142,247,.18); color: var(--accent); }
+    .nb-core   { background: rgba(62,207,142,.18); color: var(--green); }
+    .nb-sub    { background: rgba(167,139,250,.18); color: #a78bfa; }
+    .nb-ev     { background: rgba(245,166,35,.18);  color: var(--orange); }
+
+    /* ── DB table ── */
+    .db-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .db-table th {
+      background: #1a1f38; color: var(--muted); font-size: 11px;
+      text-transform: uppercase; letter-spacing: .06em;
+      padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--border);
+    }
+    .db-table td {
+      padding: 9px 12px; border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    .db-table tr:last-child td { border-bottom: none; }
+    .db-table tr:hover td { background: rgba(255,255,255,.02); }
+    .col-name  { font-family: monospace; color: var(--accent); white-space: nowrap; }
+    .col-type  { font-family: monospace; color: var(--orange); white-space: nowrap; }
+    .col-desc  { color: var(--muted); }
+    .pk { font-size: 10px; background: rgba(62,207,142,.2); color: var(--green);
+          border-radius: 3px; padding: 1px 5px; margin-left: 4px; }
+    .fk { font-size: 10px; background: rgba(79,142,247,.2); color: var(--accent);
+          border-radius: 3px; padding: 1px 5px; margin-left: 4px; }
+
+    /* ── Pipeline diagram ── */
+    .pipeline {
+      display: flex; align-items: stretch; gap: 0;
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: 10px; overflow: hidden; margin-bottom: 20px;
+    }
+    .pipe-stage {
+      flex: 1; padding: 18px 16px;
+      border-right: 1px solid var(--border);
+      position: relative;
+    }
+    .pipe-stage:last-child { border-right: none; }
+    .pipe-stage::after {
+      content: '→';
+      position: absolute; right: -10px; top: 50%;
+      transform: translateY(-50%);
+      color: var(--muted); font-size: 16px; z-index: 2;
+    }
+    .pipe-stage:last-child::after { display: none; }
+    .pipe-label {
+      font-size: 10px; text-transform: uppercase; letter-spacing: .08em;
+      color: var(--muted); margin-bottom: 6px;
+    }
+    .pipe-title { font-size: 13px; font-weight: 700; color: #fff; margin-bottom: 4px; }
+    .pipe-detail { font-size: 12px; color: var(--muted); }
+
+    /* ── Alert ── */
+    .alert {
+      border-radius: 8px; padding: 12px 16px;
+      font-size: 13px; display: flex; gap: 10px; align-items: flex-start;
+      margin-bottom: 16px;
+    }
+    .alert-icon { font-size: 16px; flex-shrink: 0; margin-top: 1px; }
+    .alert-blue   { background: rgba(79,142,247,.1);  border: 1px solid rgba(79,142,247,.3);  color: #93b4f5; }
+    .alert-orange { background: rgba(245,166,35,.1);  border: 1px solid rgba(245,166,35,.3);  color: #f5c87a; }
+
+    /* ── Prompt block ── */
+    .prompt-box {
+      background: #0c101e; border: 1px solid #2a3048;
+      border-radius: 8px; overflow: hidden; margin-bottom: 16px;
+    }
+    .prompt-header {
+      padding: 8px 16px; font-size: 11px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: .08em;
+      display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #2a3048;
+    }
+    .ph-sys  { background: rgba(245,166,35,.15); color: var(--orange); }
+    .ph-user { background: rgba(79,142,247,.15);  color: var(--accent); }
+    .prompt-body {
+      padding: 14px 16px; font-size: 13px; line-height: 1.7;
+      font-family: 'JetBrains Mono', monospace; color: #c9d1d9; white-space: pre-wrap;
+    }
+    .hl-yellow { color: var(--yellow); }
+    .hl-green  { color: var(--green); }
+    .hl-blue   { color: var(--accent); }
+    .hl-orange { color: var(--orange); }
+
+    /* ── Status machine ── */
+    .state-flow {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    }
+    .state {
+      padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 600;
+    }
+    .s-pending    { background: rgba(122,132,158,.2); color: var(--muted); border: 1px solid var(--muted); }
+    .s-processing { background: rgba(79,142,247,.2);  color: var(--accent); border: 1px solid var(--accent); }
+    .s-done       { background: rgba(62,207,142,.2);  color: var(--green);  border: 1px solid var(--green); }
+    .s-failed     { background: rgba(229,83,75,.2);   color: var(--red);    border: 1px solid var(--red); }
+    .arrow        { color: var(--muted); font-size: 16px; }
+
+    ul.detail-list { list-style: none; padding: 0; }
+    ul.detail-list li { padding: 5px 0; color: var(--muted); font-size: 14px; }
+    ul.detail-list li::before { content: '▸ '; color: var(--accent); }
+    ul.detail-list li strong { color: var(--text); }
+
+    .toc {
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 16px 20px; margin-bottom: 40px;
+    }
+    .toc h4 { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 10px; }
+    .toc a  { color: var(--accent); text-decoration: none; font-size: 14px; }
+    .toc a:hover { text-decoration: underline; }
+    .toc li { padding: 3px 0; }
+    .toc ul { list-style: none; padding: 0; }
+    .toc ul ul { padding-left: 18px; }
+    .toc ul ul li::before { content: '· '; color: var(--muted); }
+
+    .badge {
+      display: inline-flex; align-items: center;
+      padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;
+    }
+    .badge-v1 { background: rgba(229,83,75,.15); color: var(--red); }
+    .badge-v2 { background: rgba(62,207,142,.15); color: var(--green); }
+
+    hr { border: none; border-top: 1px solid var(--border); margin: 32px 0; }
+  </style>
+</head>
+<body>
+
+<div class="header">
+  <h1>📊 深度阅读器 · 脑图功能技术架构文档</h1>
+  <p>feat/BEV-6 · 基于代码实现梳理 · 2026-05-27</p>
+  <div class="tags">
+    <span class="tag tag-blue">Tauri 2.x</span>
+    <span class="tag tag-blue">React 19</span>
+    <span class="tag tag-green">DeepSeek API</span>
+    <span class="tag tag-green">epubjs</span>
+    <span class="tag tag-purple">SQLite</span>
+    <span class="tag tag-purple">mind-elixir v5</span>
+  </div>
+</div>
+
+<div class="container">
+
+  <!-- TOC -->
+  <div class="toc">
+    <h4>目录</h4>
+    <ul>
+      <li><a href="#overview">1. 整体架构概览</a></li>
+      <li><a href="#phase1">2. 阶段一：句子预标注 + 语义分块</a>
+        <ul>
+          <li><a href="#phase1-detail">2.1 处理流程与参数</a></li>
+          <li><a href="#phase1-chunking">2.2 分块算法</a></li>
+        </ul>
+      </li>
+      <li><a href="#phase2">3. 阶段二：AI 论证分析</a>
+        <ul>
+          <li><a href="#phase2-detail">3.1 处理流程与参数</a></li>
+          <li><a href="#prompts">3.2 完整 Prompt</a></li>
+          <li><a href="#ai-output">3.3 AI 输出格式</a></li>
+        </ul>
+      </li>
+      <li><a href="#nodes">4. 节点类型系统</a></li>
+      <li><a href="#database">5. 数据库结构</a></li>
+      <li><a href="#ui">6. 前端交互架构</a></li>
+    </ul>
+  </div>
+
+  <!-- ── 1. Overview ── -->
+  <div class="section" id="overview">
+    <div class="section-title"><span class="num">1</span> 整体架构概览</div>
+
+    <div class="alert alert-blue">
+      <span class="alert-icon">💡</span>
+      <div><strong>核心设计原则：</strong>书籍导入时即触发全书分析，用户打开脑图时看到的是已处理好的结果。分析在后台静默运行，不阻塞阅读体验。</div>
+    </div>
+
+    <div class="pipeline">
+      <div class="pipe-stage">
+        <div class="pipe-label">触发</div>
+        <div class="pipe-title">📥 书籍导入</div>
+        <div class="pipe-detail">用户拖入 .epub</div>
+      </div>
+      <div class="pipe-stage">
+        <div class="pipe-label">快速解析 &lt;100ms</div>
+        <div class="pipe-title">📋 元数据提取</div>
+        <div class="pipe-detail">标题 / 作者 / 封面 / TOC</div>
+      </div>
+      <div class="pipe-stage">
+        <div class="pipe-label">阶段一（无 AI）</div>
+        <div class="pipe-title">✂️ 句子预标注</div>
+        <div class="pipe-detail">断句 + CFI + 语义分块</div>
+      </div>
+      <div class="pipe-stage">
+        <div class="pipe-label">阶段二（DeepSeek）</div>
+        <div class="pipe-title">🧠 AI 论证分析</div>
+        <div class="pipe-detail">逐章分批，累积结构</div>
+      </div>
+      <div class="pipe-stage">
+        <div class="pipe-label">展示</div>
+        <div class="pipe-title">🗺 脑图渲染</div>
+        <div class="pipe-detail">mind-elixir 画布</div>
+      </div>
+    </div>
+
+    <div class="flow">
+      <div class="flow-step">
+        <div class="flow-icon" style="background:rgba(79,142,247,.2)">📥</div>
+        <div class="flow-body">
+          <h4>书籍导入（<code>useBookImportPipeline</code>）</h4>
+          <p>用户打开阅读器时触发。检查 <code>mm_book_status</code> 判断是否已完成，支持断点续跑。超过 50 万字的书籍会弹出提示。</p>
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-icon" style="background:rgba(62,207,142,.2)">🔬</div>
+        <div class="flow-body">
+          <h4>阶段一：本地预标注（<code>sentenceExtractor.ts</code>）</h4>
+          <p>遍历 EPUB spine，对每章用 TreeWalker 断句 + CFI 标注，再通过 <code>buildParagraphChunks</code> 按语义切分为段落组块，最终通过 Rust 命令 <code>write_chapter_phase1</code> 原子写入三层数据。</p>
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-icon" style="background:rgba(167,139,250,.2)">🤖</div>
+        <div class="flow-body">
+          <h4>阶段二：AI 论证分析（<code>mindmapAiServiceV2.ts</code>）</h4>
+          <p>逐章读取段落组块，按 6000 字上限拆成批次，分批送给 DeepSeek，每批在已有结构上累积。章末将累积结构转为节点树，通过 Rust 命令 <code>write_mm_analysis_result</code> 原子写入。</p>
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-icon" style="background:rgba(245,166,35,.2)">🗺</div>
+        <div class="flow-body">
+          <h4>脑图展示（<code>MindmapPanel/</code>）</h4>
+          <p>侧边面板（大纲视图）+ 全屏画布（mind-elixir）。点击节点可跳转到原文对应段落（通过 CFI 定位）。节点可锁定/删除/编辑，锁定后 AI 不再覆盖。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 2. Phase 1 ── -->
+  <div class="section" id="phase1">
+    <div class="section-title"><span class="num">2</span> 阶段一：句子预标注 + 语义分块</div>
+
+    <div id="phase1-detail" class="card">
+      <div class="card-title">📁 入口文件</div>
+      <ul class="detail-list">
+        <li><code>src/services/sentenceExtractor.ts</code> — 断句 + CFI 标注主流程</li>
+        <li><code>src/services/chunkingService.ts</code> — 段落组块算法</li>
+        <li>Rust 命令 <code>write_chapter_phase1</code> — 三层数据原子写入</li>
+      </ul>
+    </div>
+
+    <div class="const-grid" style="margin-bottom:20px">
+      <div class="const-item">
+        <div class="const-name">MIN_SENTENCE_LEN</div>
+        <div class="const-val">10 字</div>
+        <div class="const-desc">短于此的文本片段直接跳过，不作为句子</div>
+      </div>
+      <div class="const-item">
+        <div class="const-name">minChapterChars</div>
+        <div class="const-val">1000 字</div>
+        <div class="const-desc">章节字数低于此值视为辅助性内容（版权页等），跳过全部处理</div>
+      </div>
+      <div class="const-item">
+        <div class="const-name">maxChapterChars</div>
+        <div class="const-val">20000 字</div>
+        <div class="const-desc">超过此字数的章节内部再拆为多个 chapter_chunk</div>
+      </div>
+      <div class="const-item">
+        <div class="const-name">maxChunkChars（段落组）</div>
+        <div class="const-val">1500 字</div>
+        <div class="const-desc">每个 paragraph_chunk 的最大字数（长度边界）</div>
+      </div>
+    </div>
+
+    <div class="card" id="phase1-chunking">
+      <div class="card-title">✂️ 分块算法（两级）</div>
+      <div class="flow" style="margin-top:8px">
+        <div class="flow-step">
+          <div class="flow-icon" style="background:rgba(62,207,142,.15);font-size:13px;width:28px;height:28px">①</div>
+          <div class="flow-body">
+            <h4>过滤非正文页</h4>
+            <p><code>isBeforeFirstContent()</code> 通过 TOC label 关键词（cover / copyright / toc 等）判断并跳过封面、目录、版权页。</p>
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-icon" style="background:rgba(62,207,142,.15);font-size:13px;width:28px;height:28px">②</div>
+          <div class="flow-body">
+            <h4>TreeWalker 断句</h4>
+            <p>遍历章节 DOM 文本节点，用正则 <code>/[^。！？.!?\n\r]+[。！？.!?]+/g</code> 提取句子，对每句调用 <code>item.cfiFromRange(range)</code> 打上精确的 CFI 坐标。</p>
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-icon" style="background:rgba(62,207,142,.15);font-size:13px;width:28px;height:28px">③</div>
+          <div class="flow-body">
+            <h4>语义分块（paragraph_chunks）</h4>
+            <p>遍历 <code>doc.body</code> 直接子元素：<br>
+              · <strong>硬边界（最高优先级）</strong>：遇到 <code>&lt;h2&gt;</code> / <code>&lt;h3&gt;</code> 标签强制结束当前 chunk<br>
+              · <strong>长度边界（兜底）</strong>：累积字数超过 <strong>1500 字</strong>后触发切分<br>
+              每个句子获得 <code>chunkId</code> 和 <code>seqInChunk</code> 编号（供 AI 引用）</p>
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-icon" style="background:rgba(62,207,142,.15);font-size:13px;width:28px;height:28px">④</div>
+          <div class="flow-body">
+            <h4>原子写入</h4>
+            <p>Rust 命令 <code>write_chapter_phase1</code> 在一个事务内写入三层数据：<code>chapter_chunks</code>（章级）→ <code>paragraph_chunks</code>（段落组级）→ <code>sentences</code>（句子级）。支持幂等重跑（先 DELETE 再 INSERT）。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">🆔 ID 命名规范</div>
+      <pre><code><span class="comment">// chapter_chunk ID</span>
+<span class="str">"cc_abcd1234_001"</span>   <span class="comment">// cc_{bookId前8位}_{summaryOrder三位补零}</span>
+
+<span class="comment">// paragraph_chunk ID</span>
+<span class="str">"pc_cc_abcd1234_001_002"</span>  <span class="comment">// pc_{chapterChunkId}_{seq三位补零}</span>
+
+<span class="comment">// 句子引用 key（AI 使用）</span>
+<span class="str">"pc_cc_abcd1234_001_002_s3"</span>  <span class="comment">// {paragraphChunkId}_s{seqInChunk}</span></code></pre>
+    </div>
+  </div>
+
+  <!-- ── 3. Phase 2 ── -->
+  <div class="section" id="phase2">
+    <div class="section-title"><span class="num">3</span> 阶段二：AI 论证分析</div>
+
+    <div id="phase2-detail" class="card">
+      <div class="card-title">📁 入口文件</div>
+      <ul class="detail-list">
+        <li><code>src/hooks/useBookImportPipeline.ts</code> — 主调度循环</li>
+        <li><code>src/services/mindmapAiServiceV2.ts</code> — Prompt 构建 / 响应解析</li>
+        <li><code>src/services/mindmapServiceV2.ts</code> — 数据库读写层</li>
+        <li>Rust 命令 <code>write_mm_analysis_result</code> — 节点原子写入</li>
+      </ul>
+    </div>
+
+    <div class="const-grid" style="margin-bottom:20px">
+      <div class="const-item">
+        <div class="const-name">MAX_BATCH_CHARS</div>
+        <div class="const-val">6000 字</div>
+        <div class="const-desc">每次送给 AI 的最大字数，超长章节按此拆成多批</div>
+      </div>
+      <div class="const-item">
+        <div class="const-name">MAX_TOKENS</div>
+        <div class="const-val">2000 tokens</div>
+        <div class="const-desc">DeepSeek 每次调用的最大输出 token 数</div>
+      </div>
+      <div class="const-item">
+        <div class="const-name">temperature</div>
+        <div class="const-val">0.3</div>
+        <div class="const-desc">保持较低随机性，确保结构一致性</div>
+      </div>
+      <div class="const-item">
+        <div class="const-name">TIMEOUT_MS</div>
+        <div class="const-val">60 秒</div>
+        <div class="const-desc">单次 API 调用超时时间</div>
+      </div>
+      <div class="const-item">
+        <div class="const-name">SUMMARY_WINDOW</div>
+        <div class="const-val">最近 5 章</div>
+        <div class="const-desc">摘要链滑动窗口大小，为下一章提供上下文</div>
+      </div>
+      <div class="const-item">
+        <div class="const-name">SUMMARY_MAX_CHARS</div>
+        <div class="const-val">600 字</div>
+        <div class="const-desc">每章摘要压缩到 600 字以内，进入下一章 Prompt</div>
+      </div>
+      <div class="const-item">
+        <div class="const-name">MIN_CHAPTER_CHARS</div>
+        <div class="const-val">1000 字</div>
+        <div class="const-desc">章节字数低于此值跳过 AI 分析（如版权页）</div>
+      </div>
+      <div class="const-item">
+        <div class="const-name">批次间延迟</div>
+        <div class="const-val">200 ms</div>
+        <div class="const-desc">每批 AI 调用之间的节流延迟，避免 API 限流</div>
+      </div>
+      <div class="const-item">
+        <div class="const-name">LARGE_BOOK_THRESHOLD</div>
+        <div class="const-val">50 万字</div>
+        <div class="const-desc">超过此字数提示用户分析时间较长</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">🔄 分批累积策略（AccumulatedStructure）</div>
+      <div class="flow" style="margin-top:8px">
+        <div class="flow-step">
+          <div class="flow-icon" style="background:rgba(79,142,247,.15);font-size:13px;width:28px;height:28px">1</div>
+          <div class="flow-body">
+            <h4>第 1 批 → 初始结构</h4>
+            <p>使用 <code>buildAccumulativeFirstPrompt</code>，将章节前 6000 字送给 AI，获得初始 <code>AccumulatedStructure</code>（core_argument + sub_arguments）。</p>
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-icon" style="background:rgba(79,142,247,.15);font-size:13px;width:28px;height:28px">N</div>
+          <div class="flow-body">
+            <h4>第 2…N 批 → 累积更新</h4>
+            <p>使用 <code>buildAccumulativeIncrementalPrompt</code>，把上一批的完整论证结构 + 新一批文字一起送给 AI，要求 AI 返回<strong>更新后的完整结构</strong>（不是 diff），逐批覆盖。</p>
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-icon" style="background:rgba(62,207,142,.15);font-size:13px;width:28px;height:28px">✓</div>
+          <div class="flow-body">
+            <h4>章末 → 转节点树</h4>
+            <p><code>parseChapterResponseV2</code> 将最终 AccumulatedStructure 转换为 <code>NewMindmapNode[]</code> + <code>NodeSentenceRow[]</code>，通过 <code>write_mm_analysis_result</code> 原子写入 SQLite。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="alert alert-orange" style="margin-top:8px">
+      <span class="alert-icon">⚠️</span>
+      <div><strong>网络层注意：</strong>Tauri/WKWebView 静默拦截 Web Worker 内的原生 <code>fetch()</code> 外网请求。AI 调用必须走主线程的 <code>appFetch</code>（通过 Rust 的 <code>tauri-plugin-http</code> 代理出去），这也是为什么阶段二从 Web Worker 迁回了主线程。</div>
+    </div>
+
+    <!-- ── Prompts ── -->
+    <div id="prompts" style="margin-top:28px">
+      <div class="card-title" style="font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:16px">3.2 · 完整 Prompt</div>
+
+      <h3 style="color:#fff;margin-bottom:12px;font-size:15px">① 首批 Prompt（章节第 1 批 / 单批章节）</h3>
+      <div class="prompt-box">
+        <div class="prompt-header ph-sys">⚙ System Prompt</div>
+        <div class="prompt-body">你是一个专业的论述类书籍分析助手，专注于提取论证结构。
+请严格按照要求的 JSON 格式输出，不要输出任何额外内容。</div>
+      </div>
+      <div class="prompt-box">
+        <div class="prompt-header ph-user">💬 User Prompt（首批 / 单批）</div>
+        <div class="prompt-body"><span class="hl-orange">## 任务</span>
+
+分析以下章节，提取三层论证结构并输出 JSON：
+- core_argument：本章最核心的论断（20字以内），全章围绕它展开
+- sub_arguments：支撑核心论点的分论点（2-5个，每个15字以内）
+- evidence：每个子论点下的具体论据（1-3条，30字以内）
+
+source_sentence_ids：从下方句子列表中选择最能支撑该论点/论据的句子ID
+  （格式：<span class="hl-green">chunk_id_sN</span>，每项1-3个）。若无合适句子，返回空数组 []。
+
+<span class="hl-orange">## 层级规则</span>
+
+- 最多三层：core_argument → sub_arguments → evidence
+- 不要强行填充，内容不支持三层则用两层
+- sub_arguments 下若没有 evidence，evidence 字段返回空数组
+
+<span class="hl-orange">## 输出格式（仅输出 JSON，不加 markdown 标记）</span>
+
+{
+  "core_argument": "核心论断（20字内）",
+  "sub_arguments": [
+    {
+      "label": "子论点（15字内）",
+      "detail": "补充说明（可选，50字内）",
+      "source_sentence_ids": ["pc_abc123_001_s1", "pc_abc123_002_s3"],
+      "evidence": [
+        {
+          "label": "论据（30字内）",
+          "source_sentence_ids": ["pc_abc123_001_s2"]
+        }
+      ]
+    }
+  ]
+}
+
+<span class="hl-orange">## 背景上下文（前序章节摘要，最多 5 章 × 600 字）</span>
+
+<span class="hl-blue">{summaryChain 或 "（这是第一章，无前序摘要）"}</span>
+
+<span class="hl-orange">## 书籍信息</span>
+
+书名：{bookTitle}
+作者：{bookAuthor}
+本章标题：{chapterTitle}
+
+<span class="hl-orange">## 本章内容（按段落组块排列，每块 ≤ 1500 字）</span>
+
+<span class="hl-green">[chunk_id: pc_cc_abcd1234_001_001]</span>
+[s1] 第一句话内容...
+[s2] 第二句话内容...
+
+<span class="hl-green">[chunk_id: pc_cc_abcd1234_001_002]</span>
+[s1] ...
+
+<span class="hl-yellow">---（多批次时追加）---
+## 分析说明
+
+这是本章第 1 批内容（共 N 批），请仅基于本批内容提取初始论证结构。
+后续批次将在此结构上累积扩展。若内容不足以支撑某个层级，可以简化输出，不要强行填充。</span></div>
+      </div>
+
+      <h3 style="color:#fff;margin-bottom:12px;font-size:15px;margin-top:24px">② 后续批次 Prompt（章节第 2…N 批）</h3>
+      <div class="prompt-box">
+        <div class="prompt-header ph-sys">⚙ System Prompt</div>
+        <div class="prompt-body">你是一个专业的论述类书籍分析助手，专注于提取论证结构。
+请严格按照要求的 JSON 格式输出，不要输出任何额外内容。</div>
+      </div>
+      <div class="prompt-box">
+        <div class="prompt-header ph-user">💬 User Prompt（第 K/N 批）</div>
+        <div class="prompt-body"><span class="hl-orange">## 任务</span>
+
+你正在对《{bookTitle}》（{bookAuthor}）的章节《{chapterTitle}》
+进行分批论证分析（<span class="hl-yellow">第 K/N 批</span>）。
+
+<span class="hl-orange">## 当前已提取的论证结构（基于前 K-1 批内容）</span>
+
+<span class="hl-blue">{currentStructure 的完整 JSON，包含已有的 source_sentence_ids}</span>
+
+<span class="hl-orange">## 本批新增内容（第 K 批，按段落组块排列）</span>
+
+<span class="hl-green">[chunk_id: pc_...]</span>
+[s1] ...
+
+<span class="hl-orange">## 更新规则</span>
+
+1. 若新内容为已有子论点提供了更多支撑，在该子论点下追加 evidence 或补充 source_sentence_ids
+2. 若新内容引入了已有结构未涵盖的重要新论点，可新增 sub_arguments（总数上限 5 个）
+3. 若核心论断需要微调，可更新 core_argument（通常无需修改）
+4. source_sentence_ids <span class="hl-yellow">只能引用本批次句子列表中的 ID</span>（格式：chunk_id_sN）
+5. 已有结构中的 source_sentence_ids 保持不变，不要修改
+
+<span class="hl-orange">## 输出格式（返回完整更新后的论证结构，不是 diff）</span>
+
+{
+  "core_argument": "...",
+  "sub_arguments": [...]
+}</div>
+      </div>
+    </div>
+
+    <!-- ── AI Output ── -->
+    <div id="ai-output" style="margin-top:28px">
+      <div class="card-title" style="font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:16px">3.3 · AI 输出格式 → 节点映射</div>
+      <pre><code><span class="comment">// AI 输出</span>
+{
+  <span class="key">"core_argument"</span>: <span class="str">"慢性压力会系统性破坏大脑认知"</span>,       <span class="comment">// → core_argument 节点</span>
+  <span class="key">"sub_arguments"</span>: [
+    {
+      <span class="key">"label"</span>: <span class="str">"压力-成功循环的陷阱"</span>,                 <span class="comment">// → sub_argument 节点</span>
+      <span class="key">"detail"</span>: <span class="str">"高压力推动成功，成功带来更高压力"</span>,
+      <span class="key">"source_sentence_ids"</span>: [<span class="str">"pc_cc_xxx_001_s2"</span>],  <span class="comment">// → node_sentences 关联</span>
+      <span class="key">"evidence"</span>: [
+        {
+          <span class="key">"label"</span>: <span class="str">"皮质醇长期高水平损害海马体"</span>,       <span class="comment">// → evidence 节点</span>
+          <span class="key">"source_sentence_ids"</span>: [<span class="str">"pc_cc_xxx_002_s1"</span>]
+        }
+      ]
+    }
+  ]
+}
+
+<span class="comment">// parseChapterResponseV2 将上面的 JSON 转化为：</span>
+<span class="comment">// 1. nodes: NewMindmapNode[]（层级树）</span>
+<span class="comment">// 2. nodeSentences: NodeSentenceRow[]（节点与原文句子的关联）</span>
+
+<span class="comment">// 摘要链格式（formatAccumulatedForSummary，传给下一章）</span>
+<span class="str">"核心论点：慢性压力会系统性破坏大脑认知
+- 压力-成功循环的陷阱：高压力推动成功...
+- 慢性压力是致命的"</span></code></pre>
+    </div>
+  </div>
+
+  <!-- ── 4. Nodes ── -->
+  <div class="section" id="nodes">
+    <div class="section-title"><span class="num">4</span> 节点类型系统</div>
+
+    <div class="alert alert-blue" style="margin-bottom:20px">
+      <span class="alert-icon">🌲</span>
+      <div>节点树为 4 层结构：<strong>root（书名）→ core_argument（章节核心论点）→ sub_argument（子论点）→ evidence（论据）</strong></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="node-card">
+        <div class="node-badge nb-root">📗 root</div>
+        <h3 style="color:#fff;font-size:15px">书名根节点</h3>
+        <ul class="detail-list">
+          <li>全书唯一，ID 为 <code>root_{bookId}</code></li>
+          <li><strong>默认锁定</strong>（isLocked = true），AI 不覆盖</li>
+          <li>label = 书名，无 chapterRef</li>
+          <li>每本书 Phase 2 启动时由代码创建</li>
+        </ul>
+      </div>
+      <div class="node-card">
+        <div class="node-badge nb-core">📌 core_argument</div>
+        <h3 style="color:#fff;font-size:15px">章节核心论点</h3>
+        <ul class="detail-list">
+          <li>每章 1 个，父节点为 root</li>
+          <li>label ≤ <strong>20 字</strong></li>
+          <li>chapterRef = 该章节 href</li>
+          <li>可关联原文句子（source_sentence_ids）</li>
+        </ul>
+      </div>
+      <div class="node-card">
+        <div class="node-badge nb-sub">💡 sub_argument</div>
+        <h3 style="color:#fff;font-size:15px">子论点</h3>
+        <ul class="detail-list">
+          <li>每章 <strong>2–5 个</strong>，父节点为 core_argument</li>
+          <li>label ≤ <strong>15 字</strong> + detail ≤ <strong>50 字</strong></li>
+          <li>关联原文句子 1–3 条</li>
+          <li>用户可编辑 label，可锁定</li>
+        </ul>
+      </div>
+      <div class="node-card">
+        <div class="node-badge nb-ev">📎 evidence</div>
+        <h3 style="color:#fff;font-size:15px">论据</h3>
+        <ul class="detail-list">
+          <li>每个 sub_argument 下 <strong>1–3 条</strong></li>
+          <li>label ≤ <strong>30 字</strong></li>
+          <li>关联原文句子，点击可跳转到书中对应段落</li>
+          <li>通过 CFI 精确定位到句子级别</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="card-title">节点状态机</div>
+      <div style="margin-bottom:12px">
+        <div style="font-size:13px;color:var(--muted);margin-bottom:8px">nodeSource 来源：</div>
+        <div style="display:flex;gap:10px">
+          <span style="padding:3px 12px;background:rgba(62,207,142,.15);color:var(--green);border-radius:20px;font-size:12px">ai — AI 生成</span>
+          <span style="padding:3px 12px;background:rgba(167,139,250,.15);color:#a78bfa;border-radius:20px;font-size:12px">user — 用户创建/编辑</span>
+        </div>
+      </div>
+      <div style="font-size:13px;color:var(--muted);margin-bottom:8px">isLocked 锁定规则：</div>
+      <ul class="detail-list">
+        <li>锁定节点：AI 在任何批次都不会修改 label / detail / sort_order</li>
+        <li>root 节点默认锁定，其他节点用户手动锁定</li>
+        <li>Rust 写入时 <code>WHERE mm_nodes.is_locked = 0</code>，数据库层兜底保护</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ── 5. Database ── -->
+  <div class="section" id="database">
+    <div class="section-title"><span class="num">5</span> 数据库结构（V2 系统）</div>
+
+    <div class="alert alert-blue" style="margin-bottom:20px">
+      <span class="alert-icon">📦</span>
+      <div>数据库通过 <code>src/services/db.ts</code> 中的 MIGRATIONS 数组版本化管理，当前版本 <strong>v7</strong>（v7 清理了 V1 遗留表）。</div>
+    </div>
+
+    <!-- chapter_chunks -->
+    <div class="card">
+      <div class="card-title">chapter_chunks — 章节块（阶段一产出）</div>
+      <table class="db-table">
+        <tr><th>字段</th><th>类型</th><th>说明</th></tr>
+        <tr><td class="col-name">id<span class="pk">PK</span></td><td class="col-type">TEXT</td><td class="col-desc">格式：cc_{bookId前8位}_{summaryOrder三位补零}</td></tr>
+        <tr><td class="col-name">book_id<span class="fk">FK</span></td><td class="col-type">TEXT</td><td class="col-desc">关联 books.id</td></tr>
+        <tr><td class="col-name">chapter_href</td><td class="col-type">TEXT</td><td class="col-desc">EPUB spine href，如 OEBPS/chapter01.xhtml</td></tr>
+        <tr><td class="col-name">char_count</td><td class="col-type">INTEGER</td><td class="col-desc">章节字数（去除空白后）</td></tr>
+        <tr><td class="col-name">cfi_start / cfi_end</td><td class="col-type">TEXT</td><td class="col-desc">章节首尾句子的 CFI 范围</td></tr>
+        <tr><td class="col-name">summary_order</td><td class="col-type">INTEGER</td><td class="col-desc">全书章节排列顺序（跨章节累计）</td></tr>
+        <tr><td class="col-name">extraction_status</td><td class="col-type">TEXT</td><td class="col-desc">
+          <div class="state-flow">
+            <span class="state s-pending">pending</span>
+            <span class="arrow">→</span>
+            <span class="state s-processing">processing</span>
+            <span class="arrow">→</span>
+            <span class="state s-done">done</span>
+            <span class="arrow"> / </span>
+            <span class="state s-failed">failed</span>
+          </div>
+        </td></tr>
+      </table>
+    </div>
+
+    <!-- paragraph_chunks -->
+    <div class="card">
+      <div class="card-title">paragraph_chunks — 段落组块（阶段一产出）</div>
+      <table class="db-table">
+        <tr><th>字段</th><th>类型</th><th>说明</th></tr>
+        <tr><td class="col-name">id<span class="pk">PK</span></td><td class="col-type">TEXT</td><td class="col-desc">格式：pc_{chapterChunkId}_{seq三位补零}</td></tr>
+        <tr><td class="col-name">chapter_chunk_id<span class="fk">FK</span></td><td class="col-type">TEXT</td><td class="col-desc">关联 chapter_chunks.id</td></tr>
+        <tr><td class="col-name">text</td><td class="col-type">TEXT</td><td class="col-desc">该段落组的全文（句子拼接，≤1500 字）</td></tr>
+        <tr><td class="col-name">char_count</td><td class="col-type">INTEGER</td><td class="col-desc">段落组字数</td></tr>
+        <tr><td class="col-name">seq</td><td class="col-type">INTEGER</td><td class="col-desc">章内顺序编号（0-based）</td></tr>
+      </table>
+    </div>
+
+    <!-- sentences -->
+    <div class="card">
+      <div class="card-title">sentences — 原文句子（阶段一产出）</div>
+      <table class="db-table">
+        <tr><th>字段</th><th>类型</th><th>说明</th></tr>
+        <tr><td class="col-name">id<span class="pk">PK</span></td><td class="col-type">TEXT</td><td class="col-desc">格式：{normalizeHref(chapterHref)}_s{N}</td></tr>
+        <tr><td class="col-name">chapter_href</td><td class="col-type">TEXT</td><td class="col-desc">所属章节 href</td></tr>
+        <tr><td class="col-name">text</td><td class="col-type">TEXT</td><td class="col-desc">句子原文</td></tr>
+        <tr><td class="col-name">cfi_range</td><td class="col-type">TEXT</td><td class="col-desc">精确到字符的 CFI 范围，如 <code>epubcfi(/6/4!/4/2/1:0,/1:42)</code></td></tr>
+        <tr><td class="col-name">ordinal</td><td class="col-type">INTEGER</td><td class="col-desc">章内绝对顺序（0-based）</td></tr>
+        <tr><td class="col-name">chunk_id<span class="fk">FK</span></td><td class="col-type">TEXT</td><td class="col-desc">关联 paragraph_chunks.id</td></tr>
+        <tr><td class="col-name">seq_in_chunk</td><td class="col-type">INTEGER</td><td class="col-desc">在所属 paragraph_chunk 内的顺序（1-based），构成 AI 引用 key</td></tr>
+      </table>
+    </div>
+
+    <!-- mm_nodes -->
+    <div class="card">
+      <div class="card-title">mm_nodes — 脑图节点（阶段二产出）</div>
+      <table class="db-table">
+        <tr><th>字段</th><th>类型</th><th>说明</th></tr>
+        <tr><td class="col-name">id<span class="pk">PK</span></td><td class="col-type">TEXT</td><td class="col-desc">格式：nd_{slug}_{index}_{时间戳base36}</td></tr>
+        <tr><td class="col-name">parent_id</td><td class="col-type">TEXT</td><td class="col-desc">父节点 ID（root 节点为 null）</td></tr>
+        <tr><td class="col-name">label</td><td class="col-type">TEXT</td><td class="col-desc">节点显示文字</td></tr>
+        <tr><td class="col-name">detail</td><td class="col-type">TEXT</td><td class="col-desc">补充说明（sub_argument 节点有，evidence 节点为 null）</td></tr>
+        <tr><td class="col-name">node_type</td><td class="col-type">TEXT</td><td class="col-desc">root / core_argument / sub_argument / evidence</td></tr>
+        <tr><td class="col-name">node_source</td><td class="col-type">TEXT</td><td class="col-desc">ai / user</td></tr>
+        <tr><td class="col-name">chapter_ref</td><td class="col-type">TEXT</td><td class="col-desc">所属章节 href（root 节点为 null）</td></tr>
+        <tr><td class="col-name">is_locked</td><td class="col-type">INTEGER</td><td class="col-desc">1 = 锁定（AI 不覆盖），0 = 可更新</td></tr>
+        <tr><td class="col-name">is_deleted</td><td class="col-type">INTEGER</td><td class="col-desc">软删除标记，查询时过滤 is_deleted=0</td></tr>
+      </table>
+    </div>
+
+    <!-- node_sentences -->
+    <div class="card">
+      <div class="card-title">node_sentences — 节点与原文句子关联（多对多）</div>
+      <table class="db-table">
+        <tr><th>字段</th><th>类型</th><th>说明</th></tr>
+        <tr><td class="col-name">node_id<span class="fk">FK</span></td><td class="col-type">TEXT</td><td class="col-desc">关联 mm_nodes.id</td></tr>
+        <tr><td class="col-name">sentence_id<span class="fk">FK</span></td><td class="col-type">TEXT</td><td class="col-desc">关联 sentences.id</td></tr>
+        <tr><td class="col-name">seq</td><td class="col-type">INTEGER</td><td class="col-desc">同一节点下多条关联的排列顺序</td></tr>
+      </table>
+      <div style="margin-top:12px;font-size:13px;color:var(--muted)">
+        通过此表，用户点击脑图节点时可跳转到书中对应段落（通过 <code>sentences.cfi_range</code> 定位）。
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">mm_book_status — 两阶段处理状态</div>
+        <table class="db-table">
+          <tr><th>字段</th><th>说明</th></tr>
+          <tr><td class="col-name">phase1_done</td><td class="col-desc">阶段一是否完成</td></tr>
+          <tr><td class="col-name">phase2_done</td><td class="col-desc">阶段二是否完成</td></tr>
+          <tr><td class="col-name">phase2_progress</td><td class="col-desc">JSON: {"done":N,"total":N}</td></tr>
+          <tr><td class="col-name">last_error</td><td class="col-desc">最近一次错误信息</td></tr>
+        </table>
+      </div>
+      <div class="card">
+        <div class="card-title">chapter_read_status — 阅读状态</div>
+        <table class="db-table">
+          <tr><th>字段</th><th>说明</th></tr>
+          <tr><td class="col-name">chapter_href</td><td class="col-desc">章节标识</td></tr>
+          <tr><td class="col-name">read_seconds</td><td class="col-desc">在该章节累计阅读秒数</td></tr>
+          <tr><td class="col-name">is_read</td><td class="col-desc">是否已读完（防剧透用）</td></tr>
+          <tr><td class="col-name">last_active_at</td><td class="col-desc">最后活跃时间戳</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 6. UI ── -->
+  <div class="section" id="ui">
+    <div class="section-title"><span class="num">6</span> 前端交互架构</div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">📂 组件结构</div>
+        <ul class="detail-list">
+          <li><code>MindmapPanel/index.tsx</code> — 面板容器，管理展开/折叠、宽度拖拽</li>
+          <li><code>MindmapOutline.tsx</code> — 侧边文字大纲视图</li>
+          <li><code>MindmapFullscreen.tsx</code> — 全屏 mind-elixir 画布</li>
+          <li><code>MindmapToolbar.tsx</code> — 工具栏（全屏、刷新等）</li>
+          <li><code>NodeContextMenu.tsx</code> — 节点右键菜单（锁定/删除/编辑）</li>
+          <li><code>SourceQuoteBubble.tsx</code> — 节点悬浮原文预览气泡</li>
+          <li><code>SourceSentenceDialog.tsx</code> — 关联原文句子弹窗</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-title">🗄 状态管理（Zustand）</div>
+        <ul class="detail-list">
+          <li><code>mindmapStore.ts</code> — 内存节点树 + 进度状态</li>
+          <li><strong>nodes</strong>: NewMindmapNode[] — 全书节点平铺数组</li>
+          <li><strong>nodeSentences</strong>: NodeSentenceRow[] — 节点-句子关联缓存</li>
+          <li><strong>phase1Progress</strong> / <strong>phase2Progress</strong> — 进度显示</li>
+          <li><strong>isAnalysisRunning</strong> — AI 分析进行中标记</li>
+          <li><code>mergeChapterNodes()</code> — 章末增量合并，不重置整树</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">🔗 "跳转到原文"工作流</div>
+      <div class="flow" style="margin-top:8px">
+        <div class="flow-step">
+          <div class="flow-icon" style="background:rgba(79,142,247,.15);font-size:13px;width:28px;height:28px">1</div>
+          <div class="flow-body">
+            <h4>用户点击脑图节点</h4>
+            <p>触发 <code>onJumpToSource(node)</code> 回调</p>
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-icon" style="background:rgba(79,142,247,.15);font-size:13px;width:28px;height:28px">2</div>
+          <div class="flow-body">
+            <h4>查询关联句子</h4>
+            <p><code>getSentencesForNode(nodeId)</code> — 通过 node_sentences 关联表读取句子列表，取第一条的 <code>cfi_range</code></p>
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-icon" style="background:rgba(62,207,142,.15);font-size:13px;width:28px;height:28px">3</div>
+          <div class="flow-body">
+            <h4>CFI 跳转</h4>
+            <p><code>rendition.display(cfiRange)</code> — epubjs 渲染器定位到原文段落，高亮显示对应句子</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="text-align:center;color:var(--muted);font-size:13px;margin-top:40px;padding-top:24px;border-top:1px solid var(--border)">
+    深度阅读器 · BEV-6 · 文档自动生成于 2026-05-27
+  </div>
+
+</div>
+</body>
+</html>
