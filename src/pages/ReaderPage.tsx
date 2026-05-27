@@ -730,10 +730,21 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     const TRACKPAD_THRESHOLD = 150; // px cumulative before a page turn fires
     const MOUSE_THRESHOLD    = 50;  // px per-event (mouse wheel detent)
     const MIN_DELTA          = 10;  // px — below this is hand-resting noise
-    const GESTURE_END_MS     = 150; // ms of silence → reset accumulator
+    const GESTURE_END_MS     = 150; // ms of silence → new gesture starts
 
-    let accumulated = 0;
+    let accumulated      = 0;
+    // gestureThreshold is determined ONCE at the first event of each gesture and
+    // held fixed until the gesture ends (silence > GESTURE_END_MS) or a page turn
+    // fires.  This prevents the threshold from flipping between MOUSE and TRACKPAD
+    // values mid-gesture due to per-event delta variance, which was the root cause
+    // of the "sometimes 1 scroll / sometimes 2 / sometimes never" inconsistency.
+    let gestureThreshold: number | null = null;
     let gestureEndTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const resetGesture = () => {
+      accumulated      = 0;
+      gestureThreshold = null;
+    };
 
     const handleWheel = (e: WheelEvent) => {
       if (tocOpen || settingsOpen) return;
@@ -754,23 +765,30 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       // Layer 1 — minimum delta filter (palm resting, micro-vibration)
       if (Math.abs(rawDelta) < MIN_DELTA) return;
 
-      // Gesture-end timer: silence → reset accumulator so the next gesture starts fresh
+      // Gesture-end timer: silence for GESTURE_END_MS → treat as a fresh gesture
       if (gestureEndTimer) clearTimeout(gestureEndTimer);
-      gestureEndTimer = setTimeout(() => { accumulated = 0; }, GESTURE_END_MS);
+      gestureEndTimer = setTimeout(resetGesture, GESTURE_END_MS);
 
-      // Distinguish hardware mouse wheel from trackpad:
-      //   deltaMode 1 (LINE) is always a mouse wheel.
-      //   deltaMode 0 (PIXEL) but large per-event jump (≥ 100 px) is also a mouse wheel.
-      //   Small deltaMode 0 values are trackpad inertia/swipe.
-      const isMouseWheel = e.deltaMode === 1 || Math.abs(rawDelta) >= 100;
-      const threshold = isMouseWheel ? MOUSE_THRESHOLD : TRACKPAD_THRESHOLD;
+      // Lock in the threshold at the FIRST event of each gesture.
+      // This is the key fix: threshold must not change mid-gesture, otherwise
+      // accumulated (cross-event state) is compared against an inconsistent target.
+      //
+      // Detection heuristic:
+      //   deltaMode 1 (LINE) → hardware mouse wheel (Windows / some Linux)
+      //   deltaMode 0 + rawDelta ≥ 40 px → hardware mouse wheel on macOS
+      //     (macOS normalises all scroll to pixel mode; one wheel tick ≈ 40–53 px)
+      //   deltaMode 0 + rawDelta < 40 px → trackpad swipe / inertia scroll
+      if (gestureThreshold === null) {
+        const isMouseWheel = e.deltaMode === 1 || Math.abs(rawDelta) >= 40;
+        gestureThreshold   = isMouseWheel ? MOUSE_THRESHOLD : TRACKPAD_THRESHOLD;
+      }
 
       accumulated += rawDelta;
 
       // Layer 2 — cumulative threshold gate
-      if (Math.abs(accumulated) >= threshold) {
+      if (Math.abs(accumulated) >= gestureThreshold) {
         const forward = accumulated > 0;
-        accumulated = 0; // reset so subsequent events don't immediately re-trigger
+        resetGesture(); // clear state before navigating so the next gesture starts clean
         // Layer 3 — animation lock (discard while animating, never queue)
         if (forward) goNext(); else goPrev();
       }
