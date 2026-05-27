@@ -58,6 +58,7 @@ interface MindmapStore {
   loadMindmap: (bookId: string) => Promise<void>;
 
   togglePanel: () => void;
+  setPanelOpen: (open: boolean) => void;
 
   /** Worker 完成一章后，将新节点合并到内存树 */
   mergeChapterNodes: (nodes: NewMindmapNode[], nodeSentences: NodeSentenceRow[]) => void;
@@ -106,6 +107,7 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
   // ── Panel ─────────────────────────────────────────────────────────────────
 
   togglePanel: () => set((s) => ({ panelOpen: !s.panelOpen })),
+  setPanelOpen: (open) => set({ panelOpen: open }),
 
   // ── Load ──────────────────────────────────────────────────────────────────
 

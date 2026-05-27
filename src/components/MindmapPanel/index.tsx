@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
 import { getPanelWidth, savePanelWidth } from '@/services/bookService';
@@ -10,7 +11,9 @@ import type { NewMindmapNode } from '@/types/mindmap';
 
 interface MindmapPanelProps {
   book: Book;
+  activePanel: 'mindmap' | 'chat';
   onJumpToSource: (node: NewMindmapNode) => void;
+  onClosePanel: () => void;
   /** Called after the panel open/close animation completes so epubjs can reflow */
   onTransitionEnd?: () => void;
   /** Available width of the reader+panel area */
@@ -26,13 +29,14 @@ const READER_MIN  = 400;
 
 export function MindmapPanel({
   book,
+  activePanel,
   onJumpToSource,
+  onClosePanel,
   onTransitionEnd,
   containerWidth,
   activeHref,
 }: MindmapPanelProps) {
   const panelOpen   = useMindmapStore(s => s.panelOpen);
-  const togglePanel = useMindmapStore(s => s.togglePanel);
 
   const [isFullscreen, setIsFullscreen]   = useState(false);
   const [targetNodeId, setTargetNodeId]   = useState<string | null>(null);
@@ -169,14 +173,24 @@ export function MindmapPanel({
       )}
 
       <MindmapToolbar
-        onClose={togglePanel}
+        activePanel={activePanel}
+        onClose={onClosePanel}
         onExpandFullscreen={() => openFullscreen(null)}
       />
-      {panelOpen && (
+      {panelOpen && activePanel === 'mindmap' && (
         <MindmapOutline
           activeHref={activeHref}
           onJumpToSource={onJumpToSource}
         />
+      )}
+      {panelOpen && activePanel === 'chat' && (
+        <div className="flex-1 min-h-0 flex items-center justify-center px-6 text-center">
+          <div>
+            <SparklesPlaceholder />
+            <p className="mt-3 text-sm font-medium text-foreground/80">问答功能即将上线</p>
+            <p className="mt-1 text-xs text-muted-foreground">稍后可以在这里围绕选中文本继续提问。</p>
+          </div>
+        </div>
       )}
 
       {isFullscreen && (
@@ -187,6 +201,14 @@ export function MindmapPanel({
           onJumpToSource={onJumpToSource}
         />
       )}
+    </div>
+  );
+}
+
+function SparklesPlaceholder() {
+  return (
+    <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-border/50 bg-muted/40">
+      <Sparkles className="h-4 w-4 text-muted-foreground" />
     </div>
   );
 }
