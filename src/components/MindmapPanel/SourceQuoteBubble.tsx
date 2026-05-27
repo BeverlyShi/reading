@@ -21,8 +21,12 @@ import { calcPosition } from '@/lib/bubblePosition';
 import type { Sentence } from '@/types/mindmap';
 
 // ── 气泡尺寸常量 ──────────────────────────────────────────────────────────────
-const BUBBLE_W = 320;   // 固定宽度 px
-const MAX_H    = 160;   // 内容区最大高度 px
+const BUBBLE_W       = 320;   // 固定宽度 px
+const MAX_H          = 160;   // 内容区最大高度 px（内容滚动区上限）
+const FIXED_H        = 100;   // 标题栏 + 导航栏的固定高度合计（约 36 + 36 + 内边距）
+const MIN_CONTENT_H  = 80;    // 内容区最小可读高度 px（约 4 行文字）
+const FORM_CAP       = MAX_H + FIXED_H;          // 传入 calcPosition 的整体高度上限（260px）
+const MIN_SHOW_ABOVE = FIXED_H + MIN_CONTENT_H;  // 上方空间低于此值（180px）时降级到下方
 
 interface SourceQuoteBubbleProps {
   sentences: Sentence[];
@@ -51,9 +55,13 @@ export function SourceQuoteBubble({
   // 点击气泡外部关闭
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (bubbleRef.current && !bubbleRef.current.contains(e.target as Node)) {
-        onClose();
-      }
+      const target = e.target as Element | null;
+      // 忽略气泡内部的点击
+      if (bubbleRef.current?.contains(target)) return;
+      // 忽略脑图面板内部的点击：脑图节点点击会通过 jumpToSource 自行管理气泡状态，
+      // 若在此处抢先调用 onClose，会与 jumpToSource 的异步流程产生竞态导致气泡无法打开
+      if (target?.closest('[data-no-close-bubble]')) return;
+      onClose();
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
@@ -83,17 +91,19 @@ export function SourceQuoteBubble({
       position.y,
       position.yBottom,
       BUBBLE_W,
-      MAX_H,
+      FORM_CAP,        // 整体高度上限（内容区 + 固定 UI），让 calcPosition 正确约束总高度
       containerWidth,
       containerHeight,
+      MIN_SHOW_ABOVE,  // 180px：上方空间不足以显示固定 UI + 最小可读内容时，降级到下方
     );
     style = {
       width: BUBBLE_W,
       left: clampedX,
       top: topPx,
       transform,
-      // 将 maxHeight 用于整体容器，内容区自行 overflow-y: auto
-      maxHeight: maxHeight + 100, // +100 为标题栏和导航栏的固定高度预留
+      // maxHeight 已由 calcPosition 按可用空间约束，直接使用，不额外 +100
+      // （旧写法 maxHeight + 100 会使气泡超出可用空间，导致上方显示时被容器裁切）
+      maxHeight,
     };
   }
 
@@ -107,6 +117,7 @@ export function SourceQuoteBubble({
       )}
       style={style}
       onWheel={e => e.stopPropagation()}
+      onMouseDown={e => e.stopPropagation()}
     >
       {/* ── 标题栏 ── */}
       <div className="flex items-center justify-between px-3 py-2 border-b border-border shrink-0">

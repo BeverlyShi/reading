@@ -28,6 +28,8 @@ export interface SelectionParams {
 
 export interface BubbleState {
   visible: boolean;
+  /** true → 显示选中操作条；false → 不显示（visible 控制翻译气泡，二者互斥） */
+  showActionBar: boolean;
   x: number;
   y: number;
   yBottom: number;

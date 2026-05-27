@@ -1,0 +1,181 @@
+/**
+ * SelectionActionBar
+ *
+ * 用户选中文本后弹出的毛玻璃操作条，提供「翻译」和「收藏」两个入口。
+ * 遵循两步触发设计：操作条本身不发起任何 AI 请求，由用户主动点击触发。
+ *
+ * 定位逻辑复用 calcPosition()，与 TranslationBubble 共享同一套坐标系。
+ *
+ * 注意：入场动画 keyframe 必须与 calcPosition() 的 showBelow 判断保持一致，
+ * 不能在 keyframe 中硬编码 translateY(-100%)，否则 showBelow=true 时位置错误。
+ */
+
+import { Languages, Bookmark, Loader2 } from 'lucide-react';
+import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
+import type { ReaderTheme } from '@/types/book';
+
+const ACTION_BAR_W = 128;
+const ACTION_BAR_H = 36;
+
+interface SelectionActionBarProps {
+  x: number;
+  y: number;
+  yBottom: number;
+  containerWidth: number;
+  containerHeight?: number; // 保留以便未来扩展，当前仅用 containerWidth 做水平钳位
+  theme: ReaderTheme;
+  isTranslating?: boolean;
+  onTranslate: () => void;
+  onSave: () => void;
+}
+
+export function SelectionActionBar({
+  x, y, yBottom,
+  containerWidth,
+  theme,
+  isTranslating = false,
+  onTranslate,
+  onSave,
+}: SelectionActionBarProps) {
+  // 操作条只有 36px 高，不复用 calcPosition（其 showBelow 阈值按大型气泡设计，会过早切换到下方）。
+  // 只要上方有 ACTION_BAR_H + ABOVE_GAP + TOP_MARGIN = 56px 的空间，就优先显示在选区上方。
+  const spaceAbove = y - ABOVE_GAP - TOP_MARGIN;
+  const showBelow  = spaceAbove < ACTION_BAR_H + ABOVE_GAP;   // ~48px，极少触发
+
+  const clampedX = Math.max(
+    ACTION_BAR_W / 2 + 8,
+    Math.min(x, containerWidth - ACTION_BAR_W / 2 - 8),
+  );
+  const topPx   = showBelow ? yBottom + BELOW_GAP : y - ABOVE_GAP;
+  const transform = showBelow ? 'translateX(-50%)' : 'translateX(-50%) translateY(-100%)';
+
+  // 向上显示时：从略低处淡入；向下显示时：从略高处淡入
+  const animationName = showBelow ? 'actionBarInBelow' : 'actionBarInAbove';
+
+  const isDark = theme === 'dark';
+
+  const glassStyle: React.CSSProperties = {
+    position: 'absolute',
+    left: clampedX,
+    top: topPx,
+    transform,
+    width: ACTION_BAR_W,
+    height: ACTION_BAR_H,
+    display: 'flex',
+    alignItems: 'center',
+    borderRadius: 10,
+    overflow: 'hidden',
+    backdropFilter: 'blur(12px) saturate(180%)',
+    WebkitBackdropFilter: 'blur(12px) saturate(180%)',
+    background: isDark ? 'rgba(30,30,32,0.75)' : 'rgba(255,255,255,0.72)',
+    border: isDark
+      ? '1px solid rgba(255,255,255,0.12)'
+      : '1px solid rgba(255,255,255,0.45)',
+    boxShadow: '0 4px 24px rgba(0,0,0,0.12), 0 1px 4px rgba(0,0,0,0.08)',
+    zIndex: 30,
+    animation: `${animationName} 150ms ease-out forwards`,
+  };
+
+  const btnStyle = (disabled: boolean): React.CSSProperties => ({
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    width: 64,
+    height: '100%',
+    border: 'none',
+    background: 'transparent',
+    cursor: disabled ? 'default' : 'pointer',
+    opacity: disabled ? 0.4 : 1,
+    pointerEvents: disabled ? 'none' : 'auto',
+    color: isDark ? 'rgba(220,220,220,0.9)' : 'rgba(30,30,30,0.85)',
+    transition: 'background 120ms ease',
+    flexShrink: 0,
+  });
+
+  const labelStyle: React.CSSProperties = {
+    fontSize: 11,
+    fontWeight: 500,
+    lineHeight: 1,
+    letterSpacing: 0.2,
+  };
+
+  const dividerStyle: React.CSSProperties = {
+    width: 1,
+    height: 20,
+    background: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)',
+    flexShrink: 0,
+  };
+
+  return (
+    <>
+      {/* keyframe 注入：两套，分别对应显示在选区上方和下方的情况 */}
+      <style>{`
+        @keyframes actionBarInAbove {
+          from { opacity: 0; transform: translateX(-50%) translateY(calc(-100% + 4px)); }
+          to   { opacity: 1; transform: translateX(-50%) translateY(-100%); }
+        }
+        @keyframes actionBarInBelow {
+          from { opacity: 0; transform: translateX(-50%) translateY(-4px); }
+          to   { opacity: 1; transform: translateX(-50%); }
+        }
+      `}</style>
+
+      <div
+        style={glassStyle}
+        onMouseDown={e => {
+          // 阻止冒泡：防止根 div 的 onMouseDown 触发 closeBubble
+          // 阻止默认：防止点击按钮时清除 iframe 内的文字选区
+          e.stopPropagation();
+          e.preventDefault();
+        }}
+      >
+        {/* 翻译按钮 */}
+        <button
+          style={btnStyle(false)}
+          onClick={onTranslate}
+          onMouseEnter={e => {
+            if (!isTranslating)
+              (e.currentTarget as HTMLElement).style.background = isDark
+                ? 'rgba(255,255,255,0.08)'
+                : 'rgba(0,0,0,0.05)';
+          }}
+          onMouseLeave={e => {
+            (e.currentTarget as HTMLElement).style.background = 'transparent';
+          }}
+          title="翻译"
+        >
+          {isTranslating ? (
+            <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} />
+          ) : (
+            <Languages size={14} />
+          )}
+          <span style={labelStyle}>翻译</span>
+        </button>
+
+        {/* 分隔线 */}
+        <div style={dividerStyle} />
+
+        {/* 收藏按钮 */}
+        <button
+          style={btnStyle(isTranslating)}
+          onClick={onSave}
+          onMouseEnter={e => {
+            if (!isTranslating)
+              (e.currentTarget as HTMLElement).style.background = isDark
+                ? 'rgba(255,255,255,0.08)'
+                : 'rgba(0,0,0,0.05)';
+          }}
+          onMouseLeave={e => {
+            (e.currentTarget as HTMLElement).style.background = 'transparent';
+          }}
+          title="收藏"
+        >
+          <Bookmark size={14} />
+          <span style={labelStyle}>收藏</span>
+        </button>
+      </div>
+    </>
+  );
+}

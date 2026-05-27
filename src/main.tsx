@@ -10,3 +10,5 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     </TooltipProvider>
   </React.StrictMode>
 );
+
+import './verify';

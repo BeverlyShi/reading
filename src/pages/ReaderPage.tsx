@@ -20,6 +20,7 @@ import { MindmapPanel } from '@/components/MindmapPanel';
 import { SourceQuoteBubble } from '@/components/MindmapPanel/SourceQuoteBubble';
 import { translate } from '@/services/translationService';
 import { TranslationBubble } from '@/components/TranslationBubble';
+import { SelectionActionBar } from '@/components/SelectionActionBar';
 import { READER_FONTS, READER_FONT_SIZES } from '@/types/book';
 import type { TocItem } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
@@ -242,8 +243,36 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     hideTimerRef.current = setTimeout(() => setNavVisible(false), 1200);
   }, []);
 
-  const handleIframeMouseMove = useCallback((relY: number) => {
+  // ── Left / Right edge page buttons ───────────────────────────────────────
+  const [leftBtnVisible,  setLeftBtnVisible]  = useState(false);
+  const [rightBtnVisible, setRightBtnVisible] = useState(false);
+  const leftHideRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rightHideRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showLeftBtn = useCallback(() => {
+    if (leftHideRef.current) clearTimeout(leftHideRef.current);
+    setLeftBtnVisible(true);
+  }, []);
+  const hideLeftBtn = useCallback(() => {
+    if (leftHideRef.current) clearTimeout(leftHideRef.current);
+    leftHideRef.current = setTimeout(() => setLeftBtnVisible(false), 800);
+  }, []);
+
+  const showRightBtn = useCallback(() => {
+    if (rightHideRef.current) clearTimeout(rightHideRef.current);
+    setRightBtnVisible(true);
+  }, []);
+  const hideRightBtn = useCallback(() => {
+    if (rightHideRef.current) clearTimeout(rightHideRef.current);
+    rightHideRef.current = setTimeout(() => setRightBtnVisible(false), 800);
+  }, []);
+
+  const handleIframeMouseMove = useCallback((relY: number, _relX: number) => {
+    // 底部信息条：iframe relay 覆盖 sensing strip 上方至 72% 高度区间
     if (relY > 0.72) showNav(); else scheduleHide();
+    // 左右翻页按钮不再依赖 iframe relay——
+    // ReaderPage 在容器左右各保留 60px 纯 host DOM sensing strip，
+    // onMouseEnter/onMouseLeave 直接驱动按钮显隐，100% 可靠。
   }, [showNav, scheduleHide]);
 
   // ── Translation ───────────────────────────────────────────────────────────
@@ -257,23 +286,54 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   useEffect(() => { loadApiKey(); }, [loadApiKey]);
   useEffect(() => { setApiKeyDraft(apiKey); }, [apiKey]);
 
-  const handleSelected = useCallback(async (params: SelectionParams) => {
+  // 第一步：选区稳定后显示操作条，不发翻译请求
+  const handleSelected = useCallback((params: SelectionParams) => {
     const { cfiRange, selectedText, contextSentence, x, y, yBottom } = params;
+    setBubble({
+      showActionBar: true,
+      visible: false,
+      x, y, yBottom, selectedText, cfiRange, contextSentence,
+      result: null, loading: false, error: null, savedId: null,
+    });
+  }, [setBubble]);
 
+  // 第二步（翻译）：用户点击操作条「翻译」按钮后触发
+  const handleActionBarTranslate = useCallback(async () => {
     if (!apiKey) {
-      setBubble({ visible: true, x, y, yBottom, selectedText, cfiRange, contextSentence, result: null, loading: false, error: '请先在右上角设置中填写 DeepSeek API Key', savedId: null });
+      setBubble({ showActionBar: false, visible: true, loading: false,
+        error: '请先在右上角设置中填写 DeepSeek API Key' });
       return;
     }
-
-    setBubble({ visible: true, x, y, yBottom, selectedText, cfiRange, contextSentence, result: null, loading: true, error: null, savedId: null });
-
+    setBubble({ showActionBar: false, visible: true, loading: true, error: null });
     try {
-      const result = await translate(selectedText, contextSentence, apiKey);
+      const result = await translate(bubble.selectedText, bubble.contextSentence, apiKey);
       setBubble({ result, loading: false });
     } catch (err) {
       setBubble({ loading: false, error: String(err).replace('Error: ', '').slice(0, 80) });
     }
-  }, [apiKey, setBubble]);
+  }, [apiKey, bubble.selectedText, bubble.contextSentence, setBubble]);
+
+  // 第二步（收藏）：用户点击操作条「收藏」按钮后直接保存，无需翻译
+  const handleActionBarSave = useCallback(async () => {
+    if (!book || !bubble.selectedText) return;
+    const isWord = bubble.selectedText.trim().split(/\s+/).length <= 4;
+    try {
+      const t = await saveTranslation({
+        bookId: book.id,
+        sourceText: bubble.selectedText,
+        targetText: '',
+        contextSentence: bubble.contextSentence,
+        cfiPosition: bubble.cfiRange,
+        highlightType: isWord ? 'word' : 'sentence',
+        isFlashcard: true,
+      });
+      addHighlight(bubble.cfiRange, t.id);
+    } catch {
+      // 收藏失败静默处理，不打断用户
+    }
+    closeBubble();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bubble, book, saveTranslation, closeBubble]);
 
   const handleSaveTranslation = useCallback(async () => {
     if (!bubble.result || !book) return;
@@ -291,19 +351,28 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     addHighlight(bubble.cfiRange, t.id);
   }, [bubble, book, saveTranslation, setBubble]);
 
-  const handleRetryTranslation = useCallback(() => {
-    if (!bubble.selectedText) return;
-    handleSelected({
-      cfiRange: bubble.cfiRange,
-      selectedText: bubble.selectedText,
-      contextSentence: bubble.contextSentence,
-      x: bubble.x,
-      y: bubble.y,
-      yBottom: bubble.yBottom,
-    });
-  }, [bubble, handleSelected]);
+  const handleRetryTranslation = useCallback(async () => {
+    if (!bubble.selectedText || !apiKey) return;
+    setBubble({ loading: true, error: null });
+    try {
+      const result = await translate(bubble.selectedText, bubble.contextSentence, apiKey);
+      setBubble({ result, loading: false });
+    } catch (err) {
+      setBubble({ loading: false, error: String(err).replace('Error: ', '').slice(0, 80) });
+    }
+  }, [bubble.selectedText, bubble.contextSentence, apiKey, setBubble]);
 
   // ── epubjs ────────────────────────────────────────────────────────────────
+  // Ref forwarding pattern: handleBlankClick must be passed to useEpub, but
+  // clearSourceHighlights depends on removeHighlight (returned by useEpub).
+  // We break the cycle by storing clearSourceHighlights in a ref and updating
+  // it after useEpub is called.
+  const _clearSourceHighlightsRef = useRef<() => void>(() => {});
+  const handleBlankClick = useCallback(() => {
+    closeBubble();
+    _clearSourceHighlightsRef.current();
+  }, [closeBubble]);
+
   const {
     containerRef, ready, error, location,
     fontFamily, fontSize, theme,
@@ -312,7 +381,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     addHighlight, removeHighlight, getBook,
     setResizePaused, reflowNow,
     getHighlightRect,
-  } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, closeBubble);
+  } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble);
 
   // ── Mind map ──────────────────────────────────────────────────────────────
   const panelOpen   = useMindmapStore(s => s.panelOpen);
@@ -419,11 +488,17 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     setSourceQuote(null);
   }, [removeHighlight]);
 
+  // Keep the ref current so handleBlankClick always calls the latest version.
+  _clearSourceHighlightsRef.current = clearSourceHighlights;
+
   // Close translation bubble on every page navigation.
   // Root cause: epubjs never emits a "selection cleared" event, and none of the
   // navigation paths (arrows, wheel, click zones) call closeBubble themselves.
   // location.cfi changes on every relocated event, making it the single reliable
   // signal that the reader has moved to a different position.
+  // Note: clearSourceHighlights is intentionally NOT called here — jumpToSource
+  // also calls display() which would trigger this effect and race against the
+  // rAF that sets sourceQuote, causing the bubble to flash and disappear.
   useEffect(() => {
     closeBubble();
   }, [location?.cfi, closeBubble]);
@@ -539,8 +614,9 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   const handleKey = useCallback((e: KeyboardEvent) => {
-    // Escape: exit immersive → close TOC → exit reader
+    // Escape: close action bar / translation bubble → exit immersive → close TOC → exit reader
     if (e.key === 'Escape') {
+      if (bubble.showActionBar || bubble.visible) { closeBubble(); return; }
       if (immersive) { setImmersive(false); return; }
       if (tocOpen) { setTocOpen(false); return; }
       onClose();
@@ -560,7 +636,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'A') return;
       if (e.shiftKey) prev(); else next();
     }
-  }, [prev, next, onClose, tocOpen, immersive]);
+  }, [prev, next, onClose, tocOpen, immersive, bubble.showActionBar, bubble.visible, closeBubble]);
 
   useEffect(() => {
     window.addEventListener('keyup', handleKey);
@@ -618,7 +694,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   }
 
   return (
-    <div className="flex flex-col h-screen bg-background">
+    <div className="flex flex-col h-screen bg-background" onMouseDown={() => { if (bubble.visible || bubble.showActionBar) closeBubble(); }}>
 
       {/* ── Title bar ──────────────────────────────────────────────────── */}
       <div
@@ -648,23 +724,22 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           <List className="h-[15px] w-[15px]" />
         </Button>
 
-        <Button
-          variant="ghost"
-          size="icon"
-          className={cn('h-7 w-7 shrink-0', panelOpen && 'text-primary')}
-          onClick={togglePanel}
-          title="脑图"
-        >
-          <Network className="h-[15px] w-[15px]" />
-        </Button>
-
         <div className="absolute inset-x-0 flex items-center justify-center pointer-events-none">
           <span className="text-sm font-medium text-foreground/80 truncate max-w-[45%]">
             {book.title}
           </span>
         </div>
 
-        <div className="absolute right-3 flex items-center">
+        <div className="absolute right-3 flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn('h-7 w-7 shrink-0', panelOpen && 'text-primary')}
+            onClick={togglePanel}
+            title="脑图"
+          >
+            <Network className="h-[15px] w-[15px]" />
+          </Button>
           <Sheet
             open={settingsOpen}
             onOpenChange={(open) => {
@@ -803,11 +878,18 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         className="flex-1 relative overflow-hidden transition-colors duration-300 min-w-0"
         style={{ backgroundColor: themeBg }}
         onMouseMove={e => {
+          // 此事件仅在 host DOM 区域（sensing strips、进度条等）触发。
+          // 左右按钮由左右 sensing strip 的 onMouseEnter/onMouseLeave 驱动，无需在此重复。
           const rect = e.currentTarget.getBoundingClientRect();
           const relY = (e.clientY - rect.top) / rect.height;
           if (relY > 0.72) showNav(); else scheduleHide();
         }}
-        onMouseLeave={scheduleHide}
+        onMouseLeave={() => {
+          scheduleHide();
+          // 鼠标离开整个阅读区域时立即隐藏左右按钮
+          hideLeftBtn();
+          hideRightBtn();
+        }}
         ref={readerAreaRef}
       >
         {/* Top progress bar */}
@@ -825,20 +907,97 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           </div>
         )}
 
-        {/* epubjs container */}
+        {/* epubjs container — inset 60px on each side so the iframe never covers the
+            left/right sensing strips.  bottom-[60px] reserves space for the floating
+            info bar.  epubjs reads offsetWidth/offsetHeight from this element at
+            renderTo() time, so layout and pagination are always within the visible area. */}
         <div
           ref={containerRef}
-          className="absolute inset-0"
+          className="absolute top-0 left-[60px] right-[60px] bottom-[60px]"
           style={{ visibility: ready ? 'visible' : 'hidden' }}
         />
 
-        {/* Bottom sensing strip: reliably triggers nav bar even when iframe captures mouse events */}
+        {/* Bottom sensing strip: reliably triggers nav bar even when iframe captures mouse events.
+            This works because the iframe stops at bottom-[60px] and never covers this strip. */}
         <div
           className="absolute bottom-0 left-0 right-0 z-[5]"
-          style={{ height: '72px' }}
+          style={{ height: '60px' }}
           onMouseEnter={showNav}
           onMouseLeave={scheduleHide}
         />
+
+        {/* Left sensing strip: 60px wide pure host DOM column.
+            The iframe starts at left-[60px], so this strip is never covered by the iframe.
+            onMouseEnter/onMouseLeave are 100% reliable — same mechanism as the bottom strip. */}
+        {!immersive && (
+          <div
+            className="absolute top-0 left-0 w-[60px] bottom-[60px] z-[5]"
+            onMouseEnter={showLeftBtn}
+            onMouseLeave={hideLeftBtn}
+          />
+        )}
+
+        {/* Right sensing strip: mirror of the left strip. */}
+        {!immersive && (
+          <div
+            className="absolute top-0 right-0 w-[60px] bottom-[60px] z-[5]"
+            onMouseEnter={showRightBtn}
+            onMouseLeave={hideRightBtn}
+          />
+        )}
+
+        {/* Left edge page button — shown on hover, hidden in immersive mode.
+            z-[15] > sensing strip z-[5], so the button is always clickable. */}
+        {!immersive && (
+          <button
+            className={cn(
+              'absolute left-3 top-1/2 -translate-y-1/2 z-[15]',
+              'flex items-center justify-center w-7 h-16 rounded-full',
+              'bg-background/40 backdrop-blur-xl border border-border/25 shadow-md',
+              'transition-all duration-200 ease-out',
+              (leftBtnVisible)
+                ? 'translate-x-0 pointer-events-auto'
+                : '-translate-x-1.5 pointer-events-none',
+              // opacity: hidden=0, visible+disabled=30%, visible+enabled=100%
+              !leftBtnVisible
+                ? 'opacity-0'
+                : (!ready || !!location?.atStart) ? 'opacity-30' : 'opacity-100',
+            )}
+            onClick={prev}
+            disabled={!ready || !!location?.atStart}
+            onMouseEnter={showLeftBtn}
+            onMouseLeave={hideLeftBtn}
+            aria-label="上一页"
+          >
+            <ChevronLeft className="h-4 w-4 text-foreground/60" />
+          </button>
+        )}
+
+        {/* Right edge page button — shown on hover, hidden in immersive mode.
+            z-[15] > sensing strip z-[5], so the button is always clickable. */}
+        {!immersive && (
+          <button
+            className={cn(
+              'absolute right-3 top-1/2 -translate-y-1/2 z-[15]',
+              'flex items-center justify-center w-7 h-16 rounded-full',
+              'bg-background/40 backdrop-blur-xl border border-border/25 shadow-md',
+              'transition-all duration-200 ease-out',
+              (rightBtnVisible)
+                ? 'translate-x-0 pointer-events-auto'
+                : 'translate-x-1.5 pointer-events-none',
+              !rightBtnVisible
+                ? 'opacity-0'
+                : (!ready || !!location?.atEnd) ? 'opacity-30' : 'opacity-100',
+            )}
+            onClick={next}
+            disabled={!ready || !!location?.atEnd}
+            onMouseEnter={showRightBtn}
+            onMouseLeave={hideRightBtn}
+            aria-label="下一页"
+          >
+            <ChevronRight className="h-4 w-4 text-foreground/60" />
+          </button>
+        )}
 
         {/* Cover loading screen */}
         {coverPhase !== 'done' && (
@@ -860,6 +1019,20 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           />
         )}
 
+        {/* Selection Action Bar：选区稳定后弹出，用户主动点击才触发翻译/收藏 */}
+        {bubble.showActionBar && (
+          <SelectionActionBar
+            x={bubble.x}
+            y={bubble.y}
+            yBottom={bubble.yBottom}
+            containerWidth={readerAreaRef.current?.offsetWidth ?? 800}
+            containerHeight={readerAreaRef.current?.offsetHeight ?? 600}
+            theme={theme}
+            onTranslate={handleActionBarTranslate}
+            onSave={handleActionBarSave}
+          />
+        )}
+
         {/* Translation bubble */}
         <TranslationBubble
           bubble={bubble}
@@ -872,21 +1045,34 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
         {/* 原文引用内联气泡（多条引用时显示，锚定在高亮文字上方/下方）*/}
         {sourceQuote && (
-          <SourceQuoteBubble
-            sentences={sourceQuote.sentences}
-            currentIndex={sourceQuote.currentIndex}
-            position={sourceQuote.position}
-            containerWidth={readerAreaRef.current?.offsetWidth ?? 800}
-            containerHeight={readerAreaRef.current?.offsetHeight ?? 600}
-            onNavigate={handleQuoteNavigate}
-            onClose={clearSourceHighlights}
-          />
+          <>
+            {/*
+              透明蒙层：点击阅读区空白处关闭气泡。
+              根因——epub 内容在 allowScriptedContent:false 的沙箱 iframe 内，
+              rendition.on('click') 在 WKWebView 不可靠，无法侦测 iframe 内空白点击。
+              蒙层是 host DOM 元素（React 事件可靠），盖在 iframe 之上(z-20)、气泡之下(z-30)。
+              气泡在蒙层之上，点击气泡命中气泡本身，不会触发蒙层关闭。
+            */}
+            <div
+              className="absolute inset-0 z-20"
+              onMouseDown={clearSourceHighlights}
+            />
+            <SourceQuoteBubble
+              sentences={sourceQuote.sentences}
+              currentIndex={sourceQuote.currentIndex}
+              position={sourceQuote.position}
+              containerWidth={readerAreaRef.current?.offsetWidth ?? 800}
+              containerHeight={readerAreaRef.current?.offsetHeight ?? 600}
+              onNavigate={handleQuoteNavigate}
+              onClose={clearSourceHighlights}
+            />
+          </>
         )}
 
-        {/* Floating nav bar */}
+        {/* Floating info bar — chapter name + progress only, no page buttons */}
         <div
           className={cn(
-            'absolute bottom-5 left-1/2 -translate-x-1/2 z-10',
+            'absolute bottom-4 left-1/2 -translate-x-1/2 z-10',
             'transition-all duration-200 ease-out',
             navVisible
               ? 'opacity-100 translate-y-0 pointer-events-auto'
@@ -895,25 +1081,15 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           onMouseEnter={showNav}
           onMouseLeave={scheduleHide}
         >
-          <div className="flex items-center gap-1 bg-background/80 backdrop-blur-lg border border-border/40 rounded-full px-3 py-1.5 shadow-lg">
-            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full"
-              onClick={prev} disabled={!ready || !!location?.atStart}>
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <div className="px-2 min-w-[5rem] text-center">
-              {chapterLabel && (
-                <p className="text-[11px] text-muted-foreground truncate max-w-[12rem] leading-none">
-                  {chapterLabel}
-                </p>
-              )}
-              <p className="text-xs text-muted-foreground/70 tabular-nums leading-none mt-0.5">
-                {location ? `${location.percentage}%` : '--'}
+          <div className="bg-background/50 backdrop-blur-xl backdrop-saturate-150 border border-border/30 rounded-full px-4 py-1.5 shadow-lg text-center">
+            {chapterLabel && (
+              <p className="text-[11px] text-muted-foreground truncate max-w-[16rem] leading-none">
+                {chapterLabel}
               </p>
-            </div>
-            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full"
-              onClick={next} disabled={!ready || !!location?.atEnd}>
-              <ChevronRight className="h-4 w-4" />
-            </Button>
+            )}
+            <p className="text-xs text-muted-foreground/70 tabular-nums leading-none mt-0.5">
+              {location ? `${location.percentage}%` : '--'}
+            </p>
           </div>
         </div>
       </div>

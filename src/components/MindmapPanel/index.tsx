@@ -131,6 +131,7 @@ export function MindmapPanel({
     <div
       ref={panelRef}
       tabIndex={panelOpen ? 0 : -1}
+      data-no-close-bubble
       onKeyDown={e => {
         if (!panelOpen) return;
         // Cmd+Z: 撤销用户编辑（暂无实现，保留占位）

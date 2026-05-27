@@ -64,7 +64,11 @@ function applyStyles(rendition: any, theme: ReaderTheme, fontSize: number, fontF
   rendition.themes.override('box-sizing', 'border-box');
   rendition.themes.override('line-height', '1.8');
   rendition.themes.override('font-size', `${fontSize}px`);
-  rendition.themes.override('padding', '0 3em');
+  // Left/right padding reduced from 3em to 1em because ReaderPage reserves
+  // 60px host-DOM sensing strips on each side of the epub container.  The
+  // strips handle hover detection for the page-turn buttons, so the epub body
+  // itself no longer needs wide padding as a hover target.
+  rendition.themes.override('padding', '0 1em');
   // WKWebView treats sandboxed-iframe text as user-select:none by default.
   // Explicitly enable selection so the translation bubble can trigger.
   rendition.themes.override('user-select', 'text');
@@ -74,11 +78,16 @@ function applyStyles(rendition: any, theme: ReaderTheme, fontSize: number, fontF
 export function useEpub(
   source: ParseSource | null,
   initialCfi?: string,
-  onIframeMouseMove?: (relY: number) => void,
+  onIframeMouseMove?: (relY: number, relX: number) => void,
   initialFontFamily?: string,
   onSelected?: (params: SelectionParams) => void,
   onCenterClick?: () => void,
   onBlankClick?: () => void,
+  /** Called when the selection is cleared (selectionchange / poll).
+   *  Intentionally separate from onBlankClick: selectionchange can fire
+   *  during page renders and annotation writes, so it should only close
+   *  the translation bubble — not the source-quote bubble. */
+  onSelectionCleared?: () => void,
 ): UseEpubResult {
   const containerRef   = useRef<HTMLDivElement>(null);
   const renditionRef   = useRef<any>(null);
@@ -92,6 +101,8 @@ export function useEpub(
   onCenterClickRef.current = onCenterClick;
   const onBlankClickRef = useRef(onBlankClick);
   onBlankClickRef.current = onBlankClick;
+  const onSelectionClearedRef = useRef(onSelectionCleared);
+  onSelectionClearedRef.current = onSelectionCleared;
 
   const resizeObserverRef  = useRef<ResizeObserver | null>(null);
   const resizeDebounceRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -226,10 +237,11 @@ export function useEpub(
               }
             });
 
-            // Floating nav trigger
+            // Floating nav + edge button trigger
             doc.addEventListener('mousemove', (e: MouseEvent) => {
               const h = doc.documentElement?.clientHeight ?? 1;
-              onMouseMoveRef.current?.(e.clientY / h);
+              const w = doc.documentElement?.clientWidth  ?? 1;
+              onMouseMoveRef.current?.(e.clientY / h, e.clientX / w);
             }, { passive: true });
 
             // ── Selection detection: mouseup + selectionchange (WKWebView fallback) ──
@@ -348,6 +360,11 @@ export function useEpub(
               }
               if (!text) {
                 if (scDebounce) { clearTimeout(scDebounce); scDebounce = null; }
+                // Selection cleared → only close the translation bubble.
+                // Do NOT call onBlankClick here: selectionchange fires during
+                // page renders and annotation writes, which would prematurely
+                // close the source-quote bubble.
+                onSelectionClearedRef.current?.();
                 return;
               }
 
@@ -378,6 +395,8 @@ export function useEpub(
                   if (snapshotSelection()) scheduleSelectionCallback();
                 } else if (!text && lastPolledText) {
                   lastPolledText = '';
+                  // Selection cleared (poll) → only close translation bubble
+                  onSelectionClearedRef.current?.();
                 }
               } catch { /* iframe gone or cross-origin */ }
             }, 250);
