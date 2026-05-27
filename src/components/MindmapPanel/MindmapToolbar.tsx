@@ -4,11 +4,16 @@ import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
 
 interface MindmapToolbarProps {
+  activePanel: 'mindmap' | 'chat';
   onClose: () => void;
   onExpandFullscreen: () => void;
 }
 
-export function MindmapToolbar({ onClose, onExpandFullscreen }: MindmapToolbarProps) {
+export function MindmapToolbar({
+  activePanel,
+  onClose,
+  onExpandFullscreen,
+}: MindmapToolbarProps) {
   const isAnalysisRunning = useMindmapStore((s) => s.isAnalysisRunning);
   const phase1Progress    = useMindmapStore((s) => s.phase1Progress);
   const phase2Progress    = useMindmapStore((s) => s.phase2Progress);
@@ -27,7 +32,7 @@ export function MindmapToolbar({ onClose, onExpandFullscreen }: MindmapToolbarPr
       {/* Main toolbar row */}
       <div className="h-10 flex items-center px-3 gap-2">
         <span className="flex-1 text-xs font-medium text-foreground/70 truncate">
-          {progressText ?? '大纲'}
+          {activePanel === 'mindmap' ? (progressText ?? '大纲') : '问答'}
         </span>
 
         {/* AI 运行指示器 */}
@@ -41,6 +46,7 @@ export function MindmapToolbar({ onClose, onExpandFullscreen }: MindmapToolbarPr
           size="icon"
           className="h-7 w-7 shrink-0"
           title="展开全屏"
+          disabled={activePanel !== 'mindmap'}
           onClick={onExpandFullscreen}
         >
           <Maximize2 className="h-3.5 w-3.5" />

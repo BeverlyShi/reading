@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, List, X, Settings2, Network } from 'lucide-react';
+import { ChevronLeft, ChevronRight, List, X, Settings2, Network, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -233,6 +233,8 @@ function CoverLoading({ title, author, coverData, phase }: CoverLoadingProps) {
 
 // ── Main component ─────────────────────────────────────────────────────────
 
+type RightPanel = 'mindmap' | 'chat';
+
 export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () => void }) {
   const book         = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
@@ -427,8 +429,43 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   // ── Mind map ──────────────────────────────────────────────────────────────
   const panelOpen   = useMindmapStore(s => s.panelOpen);
   const loadMindmap = useMindmapStore(s => s.loadMindmap);
-  const togglePanel = useMindmapStore(s => s.togglePanel);
+  const setPanelOpen = useMindmapStore(s => s.setPanelOpen);
   const markChapterRead = useMindmapStore(s => s.markChapterRead);
+  const [activeRightPanel, setActiveRightPanel] = useState<RightPanel>('mindmap');
+  const [previousRightPanel, setPreviousRightPanel] = useState<RightPanel | null>(null);
+
+  const showRightPanel = useCallback((panel: RightPanel) => {
+    if (panelOpen && activeRightPanel !== panel) {
+      setPreviousRightPanel(activeRightPanel);
+    } else if (!panelOpen) {
+      setPreviousRightPanel(null);
+    }
+    setActiveRightPanel(panel);
+    setPanelOpen(true);
+  }, [activeRightPanel, panelOpen, setPanelOpen]);
+
+  const closeRightPanel = useCallback(() => {
+    if (previousRightPanel) {
+      setActiveRightPanel(previousRightPanel);
+      setPreviousRightPanel(null);
+      return;
+    }
+    setPanelOpen(false);
+  }, [previousRightPanel, setPanelOpen]);
+
+  const handleReaderMindmapClick = useCallback(() => {
+    if (panelOpen && activeRightPanel === 'mindmap') {
+      setPanelOpen(false);
+      setPreviousRightPanel(null);
+      return;
+    }
+    showRightPanel('mindmap');
+  }, [activeRightPanel, panelOpen, setPanelOpen, showRightPanel]);
+
+  const handleActionBarInspire = useCallback(() => {
+    setBubble({ showActionBar: false });
+    showRightPanel('chat');
+  }, [setBubble, showRightPanel]);
 
   // 两阶段流水线（替换 useMindmapCollector）
   // 必须在 epub ready 之后才触发，否则 getBook() 返回 null
@@ -789,8 +826,17 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           <Button
             variant="ghost"
             size="icon"
-            className={cn('h-7 w-7 shrink-0', panelOpen && 'text-primary')}
-            onClick={togglePanel}
+            className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'chat' && 'text-primary')}
+            onClick={() => showRightPanel('chat')}
+            title="灵感"
+          >
+            <Sparkles className="h-[15px] w-[15px]" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'mindmap' && 'text-primary')}
+            onClick={handleReaderMindmapClick}
             title="脑图"
           >
             <Network className="h-[15px] w-[15px]" />
@@ -1084,6 +1130,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             containerHeight={readerAreaRef.current?.offsetHeight ?? 600}
             theme={theme}
             onTranslate={handleActionBarTranslate}
+            onInspire={handleActionBarInspire}
             onSave={handleActionBarSave}
           />
         )}
@@ -1153,7 +1200,9 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       {book && (
         <MindmapPanel
           book={book}
+          activePanel={activeRightPanel}
           onJumpToSource={jumpToSource}
+          onClosePanel={closeRightPanel}
           containerWidth={contentAreaRef.current?.offsetWidth ?? 800}
           onTransitionEnd={() => { setResizePaused(false); reflowNow(); }}
           activeHref={activeHref}
