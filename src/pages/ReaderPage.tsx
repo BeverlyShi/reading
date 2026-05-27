@@ -405,7 +405,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble);
 
   // ── Unified page-turn state machine ──────────────────────────────────────
-  // All three input paths (click buttons, wheel, keyboard) funnel through
+  // Page-turn inputs (click buttons, keyboard) funnel through
   // goNext / goPrev.  While a navigation is in flight, further calls are
   // silently dropped — this is the "discard, not queue" behaviour required
   // by BEV-17.  The lock is released when epubjs resolves its Promise
@@ -534,7 +534,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
   // Close translation bubble on every page navigation.
   // Root cause: epubjs never emits a "selection cleared" event, and none of the
-  // navigation paths (arrows, wheel, click zones) call closeBubble themselves.
+  // navigation paths (arrows, click zones) call closeBubble themselves.
   // location.cfi changes on every relocated event, making it the single reliable
   // signal that the reader has moved to a different position.
   // Note: clearSourceHighlights is intentionally NOT called here — jumpToSource
@@ -704,102 +704,28 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     return () => window.removeEventListener('keydown', handleKey);
   }, [handleKey]);
 
-  // ── Wheel / trackpad swipe-to-page ───────────────────────────────────────
-  //
-  // In Tauri/WKWebView, wheel events over an iframe may be routed to the outer
-  // document rather than the iframe's document — this window-level handler
-  // covers both routing paths.
-  //
-  // Trackpad vs mouse wheel (BEV-17):
-  //   • Trackpad (deltaMode=0, small per-event delta): cumulative threshold 150 px
-  //     — one complete two-finger swipe triggers exactly one page turn, inertia is absorbed.
-  //   • Mouse wheel (deltaMode=1/LINE, or single large delta ≥100 px): threshold 50 px
-  //     — each detent fires one page turn immediately.
-  //
-  // Three protection layers:
-  //   1. Min-delta filter (< 10 px)  — drops palm-resting noise
-  //   2. Cumulative threshold gate   — prevents accidental flicks
-  //   3. Animation lock (isAnimatingRef inside goNext/goPrev)
-  //      — input during a running animation is discarded, never queued
-  //
-  // Gesture-end detection: wheel silence for 150 ms resets the accumulator so
-  // the next deliberate gesture starts from zero.
+  // Disable native wheel scrolling over the reader. In paginated epubjs,
+  // horizontal native scroll can otherwise move pages without calling goNext/goPrev.
   useEffect(() => {
     if (!ready) return;
 
-    const TRACKPAD_THRESHOLD = 150; // px cumulative before a page turn fires
-    const MOUSE_THRESHOLD    = 50;  // px per-event (mouse wheel detent)
-    const MIN_DELTA          = 10;  // px — below this is hand-resting noise
-    const GESTURE_END_MS     = 150; // ms of silence → new gesture starts
-
-    let accumulated      = 0;
-    // gestureThreshold is determined ONCE at the first event of each gesture and
-    // held fixed until the gesture ends (silence > GESTURE_END_MS) or a page turn
-    // fires.  This prevents the threshold from flipping between MOUSE and TRACKPAD
-    // values mid-gesture due to per-event delta variance, which was the root cause
-    // of the "sometimes 1 scroll / sometimes 2 / sometimes never" inconsistency.
-    let gestureThreshold: number | null = null;
-    let gestureEndTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const resetGesture = () => {
-      accumulated      = 0;
-      gestureThreshold = null;
-    };
-
-    const handleWheel = (e: WheelEvent) => {
-      if (tocOpen || settingsOpen) return;
-
-      // Only respond when the cursor is over the reader area
+    const suppressWheel = (e: WheelEvent) => {
       const readerEl = readerAreaRef.current;
-      if (readerEl) {
-        const rect = readerEl.getBoundingClientRect();
-        if (
-          e.clientX < rect.left || e.clientX > rect.right ||
-          e.clientY < rect.top  || e.clientY > rect.bottom
-        ) return;
-      }
+      if (!readerEl) return;
 
-      // Pick the dominant axis
-      const rawDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      const rect = readerEl.getBoundingClientRect();
+      if (
+        e.clientX < rect.left || e.clientX > rect.right ||
+        e.clientY < rect.top  || e.clientY > rect.bottom
+      ) return;
 
-      // Layer 1 — minimum delta filter (palm resting, micro-vibration)
-      if (Math.abs(rawDelta) < MIN_DELTA) return;
-
-      // Gesture-end timer: silence for GESTURE_END_MS → treat as a fresh gesture
-      if (gestureEndTimer) clearTimeout(gestureEndTimer);
-      gestureEndTimer = setTimeout(resetGesture, GESTURE_END_MS);
-
-      // Lock in the threshold at the FIRST event of each gesture.
-      // This is the key fix: threshold must not change mid-gesture, otherwise
-      // accumulated (cross-event state) is compared against an inconsistent target.
-      //
-      // Detection heuristic:
-      //   deltaMode 1 (LINE) → hardware mouse wheel (Windows / some Linux)
-      //   deltaMode 0 + rawDelta ≥ 40 px → hardware mouse wheel on macOS
-      //     (macOS normalises all scroll to pixel mode; one wheel tick ≈ 40–53 px)
-      //   deltaMode 0 + rawDelta < 40 px → trackpad swipe / inertia scroll
-      if (gestureThreshold === null) {
-        const isMouseWheel = e.deltaMode === 1 || Math.abs(rawDelta) >= 40;
-        gestureThreshold   = isMouseWheel ? MOUSE_THRESHOLD : TRACKPAD_THRESHOLD;
-      }
-
-      accumulated += rawDelta;
-
-      // Layer 2 — cumulative threshold gate
-      if (Math.abs(accumulated) >= gestureThreshold) {
-        const forward = accumulated > 0;
-        resetGesture(); // clear state before navigating so the next gesture starts clean
-        // Layer 3 — animation lock (discard while animating, never queue)
-        if (forward) goNext(); else goPrev();
-      }
+      e.preventDefault();
+      e.stopPropagation();
     };
 
-    window.addEventListener('wheel', handleWheel, { passive: true });
-    return () => {
-      window.removeEventListener('wheel', handleWheel);
-      if (gestureEndTimer) clearTimeout(gestureEndTimer);
-    };
-  }, [ready, goNext, goPrev, tocOpen, settingsOpen]);
+    window.addEventListener('wheel', suppressWheel, { passive: false, capture: true });
+    return () => window.removeEventListener('wheel', suppressWheel, { capture: true });
+  }, [ready]);
 
   // ── Edge cases ────────────────────────────────────────────────────────────
   if (!book) {
