@@ -23,8 +23,8 @@ export interface UseEpubResult {
   fontFamily: string;
   fontSize: number;
   theme: ReaderTheme;
-  prev: () => Promise<void>;
-  next: () => Promise<void>;
+  prev: () => void;
+  next: () => void;
   display: (target: string) => Promise<void>;
   setFontFamily: (family: string) => void;
   setFontSize: (size: number) => void;
@@ -539,8 +539,8 @@ export function useEpub(
     };
   }, [source]);
 
-  const prev    = useCallback((): Promise<void> => renditionRef.current?.prev() ?? Promise.resolve(), []);
-  const next    = useCallback((): Promise<void> => renditionRef.current?.next() ?? Promise.resolve(), []);
+  const prev    = useCallback(() => renditionRef.current?.prev(),           []);
+  const next    = useCallback(() => renditionRef.current?.next(),           []);
   const display = useCallback((t: string): Promise<void> => {
     return renditionRef.current?.display(t) ?? Promise.resolve();
   }, []);
