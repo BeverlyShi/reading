@@ -26,6 +26,27 @@ import type { TocItem } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
 import type { NewMindmapNode, Sentence } from '@/types/mindmap';
 
+// ── Keyboard helper ────────────────────────────────────────────────────────
+
+/**
+ * Returns true when the keyboard event originates from an editable element.
+ * Used to suppress reader shortcuts (arrow keys, space, page keys) so they
+ * don't interfere with typing or button activation.
+ */
+function isEditableTarget(e: KeyboardEvent): boolean {
+  const el = e.target as HTMLElement | null;
+  if (!el) return false;
+  const tag = el.tagName.toUpperCase();
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    tag === 'BUTTON' ||
+    tag === 'A' ||
+    el.isContentEditable
+  );
+}
+
 // ── TOC helpers ────────────────────────────────────────────────────────────
 
 function matchesLocation(itemHref: string, locationHref: string): boolean {
@@ -383,6 +404,26 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     getHighlightRect,
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble);
 
+  // ── Unified page-turn state machine ──────────────────────────────────────
+  // All three input paths (click buttons, wheel, keyboard) funnel through
+  // goNext / goPrev.  While a navigation is in flight, further calls are
+  // silently dropped — this is the "discard, not queue" behaviour required
+  // by BEV-17.  The lock is released when epubjs resolves its Promise
+  // (i.e. after the page animation completes, typically ~200-300 ms).
+  const isAnimatingRef = useRef(false);
+
+  const goNext = useCallback(() => {
+    if (isAnimatingRef.current) return;
+    isAnimatingRef.current = true;
+    next().finally(() => { isAnimatingRef.current = false; });
+  }, [next]);
+
+  const goPrev = useCallback(() => {
+    if (isAnimatingRef.current) return;
+    isAnimatingRef.current = true;
+    prev().finally(() => { isAnimatingRef.current = false; });
+  }, [prev]);
+
   // ── Mind map ──────────────────────────────────────────────────────────────
   const panelOpen   = useMindmapStore(s => s.panelOpen);
   const loadMindmap = useMindmapStore(s => s.loadMindmap);
@@ -613,6 +654,17 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   }, [location, bookId, saveProgress, chapterLabel]);
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
+  //
+  // Uses keydown (not keyup) for snappier feedback and correct preventDefault
+  // behaviour on Space / PageDown / PageUp (which must suppress browser scroll).
+  //
+  // Supported keys (BEV-17):
+  //   → / ↓ / PageDown / Space       → next page
+  //   ← / ↑ / PageUp  / Shift+Space  → previous page
+  //
+  // Guards:
+  //   • isEditableTarget — suppressed when focus is on any interactive/editable element
+  //   • tocOpen          — suppressed while TOC overlay is visible
   const handleKey = useCallback((e: KeyboardEvent) => {
     // Escape: close action bar / translation bubble → exit immersive → close TOC → exit reader
     if (e.key === 'Escape') {
@@ -623,54 +675,113 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       return;
     }
 
-    // No page-turning while TOC is open
+    // No page-turning while TOC is open or focus is on an editable element
     if (tocOpen) return;
+    if (isEditableTarget(e)) return;
 
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      next();
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      prev();
-    } else if (e.key === ' ') {
-      // Only capture Space when no interactive element is focused
-      const tag = (e.target as HTMLElement).tagName;
-      if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'A') return;
-      if (e.shiftKey) prev(); else next();
+    switch (e.key) {
+      case 'ArrowRight':
+      case 'ArrowDown':
+      case 'PageDown':
+        e.preventDefault();
+        goNext();
+        break;
+      case 'ArrowLeft':
+      case 'ArrowUp':
+      case 'PageUp':
+        e.preventDefault();
+        goPrev();
+        break;
+      case ' ':
+        e.preventDefault();
+        if (e.shiftKey) goPrev(); else goNext();
+        break;
     }
-  }, [prev, next, onClose, tocOpen, immersive, bubble.showActionBar, bubble.visible, closeBubble]);
+  }, [goPrev, goNext, onClose, tocOpen, immersive, bubble.showActionBar, bubble.visible, closeBubble]);
 
   useEffect(() => {
-    window.addEventListener('keyup', handleKey);
-    return () => window.removeEventListener('keyup', handleKey);
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
   }, [handleKey]);
 
-  // Trackpad swipe-to-page at the window level.
+  // ── Wheel / trackpad swipe-to-page ───────────────────────────────────────
+  //
   // In Tauri/WKWebView, wheel events over an iframe may be routed to the outer
-  // document instead of the iframe's document. This handler ensures swipe works
-  // in both scenarios (the iframe-level handler in useEpub.ts covers the other path).
+  // document rather than the iframe's document — this window-level handler
+  // covers both routing paths.
+  //
+  // Trackpad vs mouse wheel (BEV-17):
+  //   • Trackpad (deltaMode=0, small per-event delta): cumulative threshold 150 px
+  //     — one complete two-finger swipe triggers exactly one page turn, inertia is absorbed.
+  //   • Mouse wheel (deltaMode=1/LINE, or single large delta ≥100 px): threshold 50 px
+  //     — each detent fires one page turn immediately.
+  //
+  // Three protection layers:
+  //   1. Min-delta filter (< 10 px)  — drops palm-resting noise
+  //   2. Cumulative threshold gate   — prevents accidental flicks
+  //   3. Animation lock (isAnimatingRef inside goNext/goPrev)
+  //      — input during a running animation is discarded, never queued
+  //
+  // Gesture-end detection: wheel silence for 150 ms resets the accumulator so
+  // the next deliberate gesture starts from zero.
   useEffect(() => {
     if (!ready) return;
+
+    const TRACKPAD_THRESHOLD = 150; // px cumulative before a page turn fires
+    const MOUSE_THRESHOLD    = 50;  // px per-event (mouse wheel detent)
+    const MIN_DELTA          = 10;  // px — below this is hand-resting noise
+    const GESTURE_END_MS     = 150; // ms of silence → reset accumulator
+
     let accumulated = 0;
-    let onCooldown = false;
+    let gestureEndTimer: ReturnType<typeof setTimeout> | null = null;
+
     const handleWheel = (e: WheelEvent) => {
-      if (onCooldown || tocOpen || settingsOpen) return;
+      if (tocOpen || settingsOpen) return;
+
+      // Only respond when the cursor is over the reader area
       const readerEl = readerAreaRef.current;
       if (readerEl) {
         const rect = readerEl.getBoundingClientRect();
-        if (e.clientX < rect.left || e.clientX > rect.right ||
-            e.clientY < rect.top  || e.clientY > rect.bottom) return;
+        if (
+          e.clientX < rect.left || e.clientX > rect.right ||
+          e.clientY < rect.top  || e.clientY > rect.bottom
+        ) return;
       }
-      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-      accumulated += delta;
-      if (Math.abs(accumulated) >= 80) {
-        if (accumulated > 0) next(); else prev();
-        accumulated = 0;
-        onCooldown = true;
-        setTimeout(() => { onCooldown = false; }, 900);
+
+      // Pick the dominant axis
+      const rawDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+
+      // Layer 1 — minimum delta filter (palm resting, micro-vibration)
+      if (Math.abs(rawDelta) < MIN_DELTA) return;
+
+      // Gesture-end timer: silence → reset accumulator so the next gesture starts fresh
+      if (gestureEndTimer) clearTimeout(gestureEndTimer);
+      gestureEndTimer = setTimeout(() => { accumulated = 0; }, GESTURE_END_MS);
+
+      // Distinguish hardware mouse wheel from trackpad:
+      //   deltaMode 1 (LINE) is always a mouse wheel.
+      //   deltaMode 0 (PIXEL) but large per-event jump (≥ 100 px) is also a mouse wheel.
+      //   Small deltaMode 0 values are trackpad inertia/swipe.
+      const isMouseWheel = e.deltaMode === 1 || Math.abs(rawDelta) >= 100;
+      const threshold = isMouseWheel ? MOUSE_THRESHOLD : TRACKPAD_THRESHOLD;
+
+      accumulated += rawDelta;
+
+      // Layer 2 — cumulative threshold gate
+      if (Math.abs(accumulated) >= threshold) {
+        const forward = accumulated > 0;
+        accumulated = 0; // reset so subsequent events don't immediately re-trigger
+        // Layer 3 — animation lock (discard while animating, never queue)
+        if (forward) goNext(); else goPrev();
       }
     };
+
     window.addEventListener('wheel', handleWheel, { passive: true });
-    return () => window.removeEventListener('wheel', handleWheel);
-  }, [ready, next, prev, tocOpen, settingsOpen]);
+    return () => {
+      window.removeEventListener('wheel', handleWheel);
+      if (gestureEndTimer) clearTimeout(gestureEndTimer);
+    };
+  }, [ready, goNext, goPrev, tocOpen, settingsOpen]);
 
   // ── Edge cases ────────────────────────────────────────────────────────────
   if (!book) {
@@ -963,7 +1074,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                 ? 'opacity-0'
                 : (!ready || !!location?.atStart) ? 'opacity-30' : 'opacity-100',
             )}
-            onClick={prev}
+            onClick={goPrev}
             disabled={!ready || !!location?.atStart}
             onMouseEnter={showLeftBtn}
             onMouseLeave={hideLeftBtn}
@@ -989,7 +1100,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                 ? 'opacity-0'
                 : (!ready || !!location?.atEnd) ? 'opacity-30' : 'opacity-100',
             )}
-            onClick={next}
+            onClick={goNext}
             disabled={!ready || !!location?.atEnd}
             onMouseEnter={showRightBtn}
             onMouseLeave={hideRightBtn}
