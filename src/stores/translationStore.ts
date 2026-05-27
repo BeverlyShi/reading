@@ -4,6 +4,7 @@ import type { Translation, BubbleState } from '@/types/translation';
 
 const BUBBLE_INIT: BubbleState = {
   visible: false,
+  showActionBar: false,
   x: 0, y: 0, yBottom: 0,
   selectedText: '',
   cfiRange: '',

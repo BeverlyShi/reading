@@ -143,6 +143,7 @@ export function TranslationBubble({
         )}
         style={{ width: bubbleW, left: clampedX, top: topPx, transform, maxHeight }}
         onWheel={(e) => e.stopPropagation()}
+        onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
       >
         {/* ── Fixed header: source preview + close ── */}
         <div className="flex items-start gap-2 px-4 pt-3 pb-2 shrink-0">
@@ -199,6 +200,7 @@ export function TranslationBubble({
       )}
       style={{ width: bubbleW, left: clampedX, top: topPx, transform, maxHeight }}
       onWheel={(e) => e.stopPropagation()}
+      onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
     >
       {/* ── Fixed header: source preview + close ── */}
       <div className="flex items-start justify-between px-3 pt-2.5 pb-1 gap-2 shrink-0">
