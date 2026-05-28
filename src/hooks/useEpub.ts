@@ -5,7 +5,6 @@ import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 import type { ReaderTheme } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
 
-export type { ReaderTheme } from '@/types/book';
 
 export interface EpubLocation {
   cfi: string;
