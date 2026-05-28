@@ -29,3 +29,6 @@ keyring = "3"
 tauri-plugin-http = "2"
 sqlx = { version = "0.8.6", features = ["sqlite", "runtime-tokio"] }
 
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+

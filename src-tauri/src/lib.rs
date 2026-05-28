@@ -3,6 +3,8 @@ use serde::Deserialize;
 use tauri::State;
 use tauri_plugin_sql::{DbInstances, DbPool};
 
+mod vector;
+
 const KEYRING_SERVICE: &str = "reading-sby";
 const DB_KEY: &str = "sqlite:reading-sby.db";
 
@@ -96,6 +98,19 @@ struct NodeSentenceInput {
     node_id: String,
     sentence_id: String,
     seq: i64,
+}
+
+// ── V4 数据结构（向量存储）──────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChunkEmbeddingInput {
+    chunk_id: String,
+    book_id: String,
+    embedding: Vec<f32>, // 前端原始 number[]（JSON f64）→ serde 窄化到 f32
+    dim: i64,
+    model: String,
+    created_at: i64,
 }
 
 
@@ -338,6 +353,53 @@ async fn write_chapter_phase1(
     tx.commit().await.map_err(|e| e.to_string())
 }
 
+/// chunk_embeddings upsert SQL（命令与集成测试共用，避免 SQL 漂移）。
+const UPSERT_CHUNK_EMBEDDING_SQL: &str = r#"
+    INSERT INTO chunk_embeddings
+      (chunk_id, book_id, embedding, dim, model, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(chunk_id) DO UPDATE SET
+      embedding  = excluded.embedding,
+      dim        = excluded.dim,
+      model      = excluded.model,
+      created_at = excluded.created_at
+"#;
+
+/// 批量写入 chunk 向量（upsert，单事务原子）。
+/// 同一 chunk_id 重复写走 ON CONFLICT 更新，支持 BEV-40 重试 / 换模型 / 重提取。
+/// 写入前校验 embedding 维度与 dim 一致，拒绝脏向量。
+#[tauri::command]
+async fn write_chunk_embeddings_batch(
+    db_instances: State<'_, DbInstances>,
+    embeddings: Vec<ChunkEmbeddingInput>,
+) -> Result<(), String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+
+    let DbPool::Sqlite(pool) = db;
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+
+    for e in &embeddings {
+        vector::check_dim(e.embedding.len(), e.dim)
+            .map_err(|msg| format!("chunk {}: {msg}", e.chunk_id))?;
+        let blob = vector::f32_to_blob(&e.embedding);
+        sqlx::query(UPSERT_CHUNK_EMBEDDING_SQL)
+            .bind(&e.chunk_id)
+            .bind(&e.book_id)
+            .bind(blob)
+            .bind(e.dim)
+            .bind(&e.model)
+            .bind(e.created_at)
+            .execute(&mut *tx)
+            .await
+            .map_err(|err| err.to_string())?;
+    }
+
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
 
 fn chrono_millis() -> i64 {
     std::time::SystemTime::now()
@@ -368,8 +430,170 @@ pub fn run() {
             get_api_key,
             set_api_key,
             write_mm_analysis_result,
-            write_chapter_phase1
+            write_chapter_phase1,
+            write_chunk_embeddings_batch
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// chunk_embeddings 存储层集成测试：真实 SQLite（内存）走完整 BLOB 往返 +
+/// upsert 幂等 + FK CASCADE。复用命令同款 UPSERT_CHUNK_EMBEDDING_SQL 与
+/// vector 模块，避免测试与生产 SQL / 序列化漂移。
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+    use sqlx::Row;
+
+    // 镜像 v8 schema + 满足 FK 所需的最小父表。
+    const SCHEMA: &str = r#"
+        CREATE TABLE books (id TEXT PRIMARY KEY);
+        CREATE TABLE chapter_chunks (
+            id TEXT PRIMARY KEY,
+            book_id TEXT NOT NULL,
+            FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+        );
+        CREATE TABLE paragraph_chunks (
+            id TEXT PRIMARY KEY,
+            book_id TEXT NOT NULL,
+            chapter_chunk_id TEXT NOT NULL,
+            FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+            FOREIGN KEY (chapter_chunk_id) REFERENCES chapter_chunks(id) ON DELETE CASCADE
+        );
+        CREATE TABLE chunk_embeddings (
+            chunk_id   TEXT PRIMARY KEY,
+            book_id    TEXT NOT NULL,
+            embedding  BLOB NOT NULL,
+            dim        INTEGER NOT NULL,
+            model      TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            FOREIGN KEY (chunk_id) REFERENCES paragraph_chunks(id) ON DELETE CASCADE,
+            FOREIGN KEY (book_id)  REFERENCES books(id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_chunk_embeddings_book ON chunk_embeddings(book_id);
+    "#;
+
+    // 内存库必须单连接：sqlite::memory 每条连接是独立库。
+    // 不显式设 foreign_keys——验证 sqlx 默认即开启（P0#2 结论）。
+    async fn setup() -> SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql(SCHEMA).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO books (id) VALUES ('b1')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO chapter_chunks (id, book_id) VALUES ('c1', 'b1')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO paragraph_chunks (id, book_id, chapter_chunk_id) VALUES ('p1', 'b1', 'c1')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool
+    }
+
+    // 走命令同款 SQL + 序列化写一条向量。
+    async fn upsert(pool: &SqlitePool, chunk_id: &str, vec: &[f32], model: &str, created_at: i64) {
+        vector::check_dim(vec.len(), vec.len() as i64).unwrap();
+        let blob = vector::f32_to_blob(vec);
+        sqlx::query(UPSERT_CHUNK_EMBEDDING_SQL)
+            .bind(chunk_id)
+            .bind("b1")
+            .bind(blob)
+            .bind(vec.len() as i64)
+            .bind(model)
+            .bind(created_at)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    async fn read_vec(pool: &SqlitePool, chunk_id: &str) -> Vec<f32> {
+        let row = sqlx::query("SELECT embedding, dim FROM chunk_embeddings WHERE chunk_id = ?")
+            .bind(chunk_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        let blob: Vec<u8> = row.get("embedding");
+        let dim: i64 = row.get("dim");
+        vector::blob_to_f32(&blob, dim as usize).unwrap()
+    }
+
+    async fn count(pool: &SqlitePool) -> i64 {
+        sqlx::query("SELECT COUNT(*) AS n FROM chunk_embeddings")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+            .get::<i64, _>("n")
+    }
+
+    // 验证真实前后端接缝：前端传的 JSON number[]（f64）能被 serde 反序列化进
+    // Vec<f32>，且 camelCase 字段正确映射。这是 BEV-40 直接依赖的调用契约。
+    #[test]
+    fn deserialize_frontend_payload_narrows_f64_to_f32() {
+        let json = r#"{
+            "chunkId": "p1",
+            "bookId": "b1",
+            "embedding": [0.1, 0.2, 1.5, -2.25],
+            "dim": 4,
+            "model": "BAAI/bge-m3",
+            "createdAt": 1700000000000
+        }"#;
+        let input: ChunkEmbeddingInput = serde_json::from_str(json).unwrap();
+        assert_eq!(input.chunk_id, "p1");
+        assert_eq!(input.book_id, "b1");
+        assert_eq!(input.dim, 4);
+        assert_eq!(input.created_at, 1700000000000);
+        // 0.1 在 f64→f32 会发生窄化（这是预期行为，存的是 f32）
+        assert_eq!(input.embedding[0], 0.1f32);
+        assert_eq!(input.embedding.len(), 4);
+        // 经 BLOB 往返后仍等于「窄化后的 f32」，而非原始 f64
+        let back = vector::blob_to_f32(&vector::f32_to_blob(&input.embedding), 4).unwrap();
+        assert_eq!(back, input.embedding);
+    }
+
+    #[tokio::test]
+    async fn blob_roundtrip_through_sqlite() {
+        let pool = setup().await;
+        let v = vec![1.5f32, -2.25, 3.125, 0.0];
+        upsert(&pool, "p1", &v, "BAAI/bge-m3", 100).await;
+        assert_eq!(read_vec(&pool, "p1").await, v);
+    }
+
+    #[tokio::test]
+    async fn upsert_same_chunk_is_idempotent() {
+        let pool = setup().await;
+        upsert(&pool, "p1", &[1.0, 1.0, 1.0], "m1", 100).await;
+        upsert(&pool, "p1", &[9.0, 8.0, 7.0], "m2", 200).await;
+        assert_eq!(count(&pool).await, 1, "重复写同一 chunk_id 不应新增行");
+        assert_eq!(read_vec(&pool, "p1").await, vec![9.0f32, 8.0, 7.0]);
+        // 验证非向量字段也被更新
+        let model: String = sqlx::query("SELECT model FROM chunk_embeddings WHERE chunk_id='p1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+            .get("model");
+        assert_eq!(model, "m2");
+    }
+
+    #[tokio::test]
+    async fn cascade_delete_book_removes_embedding() {
+        let pool = setup().await;
+        upsert(&pool, "p1", &[1.0, 2.0, 3.0], "m1", 100).await;
+        assert_eq!(count(&pool).await, 1);
+        // 删书应级联清掉向量（验证 sqlx 默认 foreign_keys=ON）
+        sqlx::query("DELETE FROM books WHERE id = 'b1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count(&pool).await, 0, "删书后向量应被 CASCADE 清理");
+    }
 }

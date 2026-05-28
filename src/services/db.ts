@@ -252,6 +252,25 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
       DROP TABLE IF EXISTS mind_map_meta;
     `,
   },
+  {
+    // v8: 向量存储层（chunk_embeddings）
+    // 每个 paragraph_chunk 一条向量，embedding 存小端 float32 BLOB（读写/cosine 全在 Rust）
+    version: 8,
+    sql: `
+      CREATE TABLE IF NOT EXISTS chunk_embeddings (
+        chunk_id   TEXT    PRIMARY KEY,   -- 1:1 关联 paragraph_chunks.id
+        book_id    TEXT    NOT NULL,      -- 反范式，检索时只扫一本书的向量
+        embedding  BLOB    NOT NULL,      -- 小端 float32，1024 维 = 4096 字节
+        dim        INTEGER NOT NULL,      -- 1024，校验 + 未来换模型
+        model      TEXT    NOT NULL,      -- 'BAAI/bge-m3'
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (chunk_id) REFERENCES paragraph_chunks(id) ON DELETE CASCADE,
+        FOREIGN KEY (book_id)  REFERENCES books(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_chunk_embeddings_book
+        ON chunk_embeddings(book_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
