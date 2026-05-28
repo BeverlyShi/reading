@@ -2,15 +2,20 @@ import { Loader2, Maximize2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
+import type { OutlineExpandMode } from './MindmapOutline';
 
 interface MindmapToolbarProps {
   activePanel: 'mindmap' | 'chat';
+  outlineExpandMode: OutlineExpandMode;
+  onOutlineExpandModeChange: (mode: OutlineExpandMode) => void;
   onClose: () => void;
   onExpandFullscreen: () => void;
 }
 
 export function MindmapToolbar({
   activePanel,
+  outlineExpandMode,
+  onOutlineExpandModeChange,
   onClose,
   onExpandFullscreen,
 }: MindmapToolbarProps) {
@@ -31,9 +36,24 @@ export function MindmapToolbar({
     <div className="flex flex-col shrink-0 border-b border-border/40">
       {/* Main toolbar row */}
       <div className="h-10 flex items-center px-3 gap-2">
-        <span className="flex-1 text-xs font-medium text-foreground/70 truncate">
+        <span className="text-xs font-medium text-foreground/70 truncate">
           {activePanel === 'mindmap' ? (progressText ?? '大纲') : '问答'}
         </span>
+
+        {activePanel === 'mindmap' && (
+          <select
+            className="h-7 w-24 rounded-md border border-border/50 bg-background px-2 text-xs font-medium text-foreground outline-none transition-colors hover:bg-accent/50 focus:border-primary/40"
+            value={outlineExpandMode}
+            onChange={(e) => onOutlineExpandModeChange(e.target.value as OutlineExpandMode)}
+          >
+            <option value="level1">一级目录</option>
+            <option value="level2">二级目录</option>
+            <option value="all">全部展开</option>
+            {outlineExpandMode === 'custom' && <option value="custom">自定义</option>}
+          </select>
+        )}
+
+        <span className="flex-1" />
 
         {/* AI 运行指示器 */}
         {isAnalysisRunning && (
