@@ -44,8 +44,12 @@ export interface UseEpubResult {
   getBook: () => any;
   /** Pause/resume the ResizeObserver — call before a layout animation, then resume on transitionend */
   setResizePaused: (paused: boolean) => void;
-  /** Force a clean resize+display at the current CFI — call after a layout animation ends */
-  reflowNow: () => void;
+  /**
+   * Force a clean resize+display at the current CFI — call after a layout animation ends.
+   * onComplete is called after the post-resize display() settles (one rAF after rendered),
+   * allowing the caller to refresh any position-dependent UI (e.g. source-quote bubble).
+   */
+  reflowNow: (onComplete?: () => void) => void;
   /**
    * 获取 CFI Range 对应高亮文字的坐标（容器坐标系）。
    * 在 rendition rendered 事件后调用可获得最准确的结果。
@@ -565,6 +569,9 @@ export function useEpub(
    * 修法：await display(href) resolve 后（此时 rendered 已触发，DOM 稳定），
    * 用 rAF 读取目标元素的 getBoundingClientRect，若元素在视口右侧则补一次 next()，
    * 若在左侧（理论上不出现）则补一次 prev()。
+   *
+   * 注意：viewW 必须取 container.offsetWidth（宿主容器单页宽度），不能取
+   * doc.documentElement.clientWidth（epubjs multi-column 模式下该值为所有列的总宽）。
    */
   const displayToAnchor = useCallback(async (href: string): Promise<void> => {
     await (renditionRef.current?.display(href) ?? Promise.resolve());
@@ -576,24 +583,35 @@ export function useEpub(
       requestAnimationFrame(() => {
         try {
           const container = containerRef.current;
-          if (!container) { resolve(); return; }
+          if (!container) { requestAnimationFrame(() => resolve()); return; }
+          const pageW = container.offsetWidth;
+          if (!pageW) { requestAnimationFrame(() => resolve()); return; }
+
           const iframe = container.querySelector('iframe') as HTMLIFrameElement | null;
           const doc = iframe?.contentDocument;
           const target = doc?.getElementById(fragment);
-          if (!target) { resolve(); return; }
+          if (!target) { requestAnimationFrame(() => resolve()); return; }
 
-          const rect = target.getBoundingClientRect();
-          const viewW = doc?.documentElement?.clientWidth ?? 0;
-          if (!viewW) { resolve(); return; }
+          // 坐标变换：与 getHighlightRect 完全一致。
+          // target.getBoundingClientRect() 是 iframe 内绝对坐标（iframe 不自身滚动）；
+          // iframeRect.left 受宿主容器 scrollLeft 影响，二者相减可消除列偏移。
+          const rect        = target.getBoundingClientRect();
+          const iframeRect  = iframe!.getBoundingClientRect();
+          const cntRect     = container.getBoundingClientRect();
+          const adjustedLeft = (iframeRect.left - cntRect.left) + rect.left;
 
-          if (rect.left >= viewW - 1) {
-            // 元素在视口右侧：epubjs 差一页，补 next()
-            (renditionRef.current?.next() ?? Promise.resolve()).then(resolve).catch(resolve);
-          } else if (rect.left < -1) {
-            // 元素在视口左侧（防御性处理）
-            (renditionRef.current?.prev() ?? Promise.resolve()).then(resolve).catch(resolve);
+          if (adjustedLeft >= pageW - 1) {
+            // 元素在当前视口右侧：epubjs 差一页，补 next()
+            (renditionRef.current?.next() ?? Promise.resolve())
+              .then(() => requestAnimationFrame(() => resolve()))
+              .catch(() => resolve());
+          } else if (adjustedLeft < -1) {
+            // 元素在当前视口左侧（防御性处理）
+            (renditionRef.current?.prev() ?? Promise.resolve())
+              .then(() => requestAnimationFrame(() => resolve()))
+              .catch(() => resolve());
           } else {
-            resolve();
+            requestAnimationFrame(() => resolve());
           }
         } catch {
           resolve();
@@ -606,8 +624,14 @@ export function useEpub(
    * Range CFI 跳转专用（脑图原文跳转 jumpToSource / handleQuoteNavigate）。
    *
    * 同 displayToAnchor 的根因：epubjs Math.floor 差一页。
-   * 修法：将 Range CFI 拆出 start-point CFI 后跳转，再用 rAF 读取目标文本
-   * 起始容器的 getBoundingClientRect().left，超出视口则补 next() / prev()。
+   * 修法：将 Range CFI 拆出 start-point CFI 后跳转，再用 rAF 检测目标文字位置，
+   * 超出视口则补 next() / prev()，并再等一个 rAF 确保 SVG 注解层稳定后再 resolve。
+   *
+   * 关键修正（P0 bug）：
+   *   - viewW 必须用 container.offsetWidth，而非 doc.documentElement.clientWidth
+   *     （后者在 epubjs multi-column 模式下是所有列总宽，校正条件永远不成立）
+   *   - 位置判断必须用 range.getBoundingClientRect()，而非 parentElement.getBoundingClientRect()
+   *     （父元素 <p> 可能跨列，left ≈ 0 但目标文字实际在下一列）
    */
   const displayToCfi = useCallback(async (cfiRange: string): Promise<void> => {
     // Range CFI → start-point CFI
@@ -620,31 +644,41 @@ export function useEpub(
       requestAnimationFrame(() => {
         try {
           const container = containerRef.current;
-          if (!container) { resolve(); return; }
+          if (!container) { requestAnimationFrame(() => resolve()); return; }
+          const pageW = container.offsetWidth;
+          if (!pageW) { requestAnimationFrame(() => resolve()); return; }
+
           const iframe = container.querySelector('iframe') as HTMLIFrameElement | null;
-          const doc = iframe?.contentDocument;
-          if (!doc) { resolve(); return; }
-          const viewW = doc.documentElement.clientWidth;
-          if (!viewW) { resolve(); return; }
+          if (!iframe) { requestAnimationFrame(() => resolve()); return; }
 
-          // 找到 CFI 对应 DOM range，取起始文本节点的父元素判断列位置
+          // 用 range 本身的 rect（而非 parentElement），确保跨列段落时能正确识别目标文字所在列
           const range = renditionRef.current?.getRange?.(cfiRange);
-          if (!range) { resolve(); return; }
-          const startNode = range.startContainer;
-          const el = (startNode.nodeType === Node.ELEMENT_NODE
-            ? startNode
-            : startNode.parentElement) as Element | null;
-          if (!el) { resolve(); return; }
-          const rect = el.getBoundingClientRect();
+          if (!range) { requestAnimationFrame(() => resolve()); return; }
+          const rect = range.getBoundingClientRect();
+          // 零尺寸 rect 说明节点不在当前渲染的列内，跳过检测
+          if (rect.width === 0 && rect.height === 0) { requestAnimationFrame(() => resolve()); return; }
 
-          if (rect.left >= viewW - 1) {
-            // 目标在视口右侧（下一页）：补 next()
-            (renditionRef.current?.next() ?? Promise.resolve()).then(resolve).catch(resolve);
-          } else if (rect.left < -1) {
-            // 目标在视口左侧（防御性处理）
-            (renditionRef.current?.prev() ?? Promise.resolve()).then(resolve).catch(resolve);
+          // 坐标变换：与 getHighlightRect 完全一致。
+          // range.getBoundingClientRect() 是 iframe 内绝对坐标（iframe 不自身滚动）；
+          // iframeRect.left 受宿主容器 scrollLeft 影响，二者相减可消除列偏移，
+          // 使 adjustedLeft 落在 [0, pageW) 时表示目标在当前可见页。
+          const iframeRect   = iframe.getBoundingClientRect();
+          const cntRect      = container.getBoundingClientRect();
+          const adjustedLeft = (iframeRect.left - cntRect.left) + rect.left;
+
+          if (adjustedLeft >= pageW - 1) {
+            // 目标在当前视口右侧（下一页）：补 next()
+            (renditionRef.current?.next() ?? Promise.resolve())
+              .then(() => requestAnimationFrame(() => resolve()))
+              .catch(() => resolve());
+          } else if (adjustedLeft < -1) {
+            // 目标在当前视口左侧（防御性处理）
+            (renditionRef.current?.prev() ?? Promise.resolve())
+              .then(() => requestAnimationFrame(() => resolve()))
+              .catch(() => resolve());
           } else {
-            resolve();
+            // 已在当前页，等一个 rAF 让 SVG 注解层完成初始化
+            requestAnimationFrame(() => resolve());
           }
         } catch {
           resolve();
@@ -677,7 +711,7 @@ export function useEpub(
     }
   }, []);
 
-  const reflowNow = useCallback(() => {
+  const reflowNow = useCallback((onComplete?: () => void) => {
     const r = renditionRef.current;
     const container = containerRef.current;
     if (!r || !container) return;
@@ -697,9 +731,15 @@ export function useEpub(
     if (cfi) {
       const onceRendered = () => {
         r.off('rendered', onceRendered);
-        r.display(cfi).catch(() => {});
+        r.display(cfi).catch(() => {}).then(() => {
+          // 等一个 rAF 确保 epubjs 重新排版完全稳定后再通知调用方
+          requestAnimationFrame(() => onComplete?.());
+        });
       };
       r.on('rendered', onceRendered);
+    } else {
+      // 没有 CFI（尚未初始化完成）时直接回调
+      requestAnimationFrame(() => onComplete?.());
     }
   }, []);
 
