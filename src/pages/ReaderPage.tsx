@@ -402,7 +402,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     prev, next, display, displayToAnchor, displayToCfi,
     setFontFamily, setFontSize, setTheme,
     addHighlight, removeHighlight, getBook,
-    setResizePaused, reflowNow,
+    reflowNow,
     getHighlightRect,
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble);
 
@@ -635,16 +635,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   const [tocOpen, setTocOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Pause ResizeObserver while MindmapPanel animates to prevent iframe flicker.
-  // Skip on initial mount (panelOpenPrevRef starts null).
-  const panelOpenPrevRef = useRef<boolean | null>(null);
-  useEffect(() => {
-    if (panelOpenPrevRef.current !== null) {
-      setResizePaused(true);
-    }
-    panelOpenPrevRef.current = panelOpen;
-  }, [panelOpen, setResizePaused]);
-
   const activeHref   = location && book ? findActiveHref(book.toc ?? [], location.href) : null;
   const chapterLabel = location && book ? findChapterLabel(book.toc ?? [], location.href) : '';
   const themeBg      = THEME_COLORS[theme].bg;
@@ -847,12 +837,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         )}
         style={{ backgroundColor: themeBg }}
       >
-        <div className="flex gap-1.5 items-center shrink-0">
-          <div className="w-3 h-3 rounded-full bg-[#ff5f57]" />
-          <div className="w-3 h-3 rounded-full bg-[#febc2e]" />
-          <div className="w-3 h-3 rounded-full bg-[#28c840]" />
-        </div>
-
         <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" style={glassIconStyle} onClick={onClose}>
           <ChevronLeft className="h-4 w-4" />
         </Button>
@@ -1070,7 +1054,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             renderTo() time, so layout and pagination are always within the visible area. */}
         <div
           ref={containerRef}
-          className="absolute top-0 left-[60px] right-[60px] bottom-[60px]"
+          className="absolute top-0 left-[40px] right-[40px] bottom-[60px]"
           style={{ visibility: ready ? 'visible' : 'hidden' }}
         />
 
@@ -1088,7 +1072,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             onMouseEnter/onMouseLeave are 100% reliable — same mechanism as the bottom strip. */}
         {!immersive && (
           <div
-            className="absolute top-0 left-0 w-[60px] bottom-[60px] z-[5]"
+            className="absolute top-0 left-0 w-[40px] bottom-[60px] z-[5]"
             onMouseEnter={showLeftBtn}
             onMouseLeave={hideLeftBtn}
           />
@@ -1097,7 +1081,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         {/* Right sensing strip: mirror of the left strip. */}
         {!immersive && (
           <div
-            className="absolute top-0 right-0 w-[60px] bottom-[60px] z-[5]"
+            className="absolute top-0 right-0 w-[40px] bottom-[60px] z-[5]"
             onMouseEnter={showRightBtn}
             onMouseLeave={hideRightBtn}
           />
@@ -1296,7 +1280,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           onClosePanel={closeRightPanel}
           containerWidth={contentAreaRef.current?.offsetWidth ?? 800}
           onTransitionEnd={() => {
-            setResizePaused(false);
             reflowNow(() => {
               // resize 排版稳定后，刷新原文气泡锚定坐标（resize 会改变列宽，旧坐标已失效）
               setSourceQuote(s => {

@@ -10,20 +10,18 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { BookCard } from "@/components/BookCard";
 import { ImportCard } from "@/components/ImportCard";
 import { useBookStore } from "@/stores/bookStore";
 import { pickEpubFiles } from "@/services/fileService";
 import type { SortOption } from "@/types/book";
-import { BookMarked, Loader2, Plus, SearchX } from "lucide-react";
+import { Loader2, Plus, SearchX } from "lucide-react";
 
 interface BookshelfPageProps {
   onOpenBook: (id: string) => void;
-  onOpenVocabulary: () => void;
 }
 
-export function BookshelfPage({ onOpenBook, onOpenVocabulary }: BookshelfPageProps) {
+export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
   const { books, loading, loadBooks, importBooks, removeBook } = useBookStore();
 
   const handleRemove = useCallback(async (id: string) => {
@@ -76,9 +74,9 @@ export function BookshelfPage({ onOpenBook, onOpenVocabulary }: BookshelfPagePro
       const added   = results.filter(r => r.book).length;
       const dupes   = results.filter(r => r.error === 'DUPLICATE').length;
       const failed  = results.filter(r => r.error === 'PARSE_FAILED').length;
-      if (added  > 0) toast.success(`已导入 ${added} 本书籍`);
-      if (dupes  > 0) toast.warning(`${dupes} 本书籍已在书架中`);
-      if (failed > 0) toast.error(`${failed} 本书籍解析失败`);
+      if (added  > 0) toast.success('已导入 ' + added + ' 本书籍');
+      if (dupes  > 0) toast.warning(dupes + ' 本书籍已在书架中');
+      if (failed > 0) toast.error(failed + ' 本书籍解析失败');
     } catch {
       toast.error("导入失败，请重试");
     } finally {
@@ -91,38 +89,15 @@ export function BookshelfPage({ onOpenBook, onOpenVocabulary }: BookshelfPagePro
   }, [onOpenBook]);
 
   const handleEdit = useCallback((_id: string) => {
-    // open edit dialog — to be implemented
   }, []);
 
   const isEmpty = !loading && books.length === 0 && !search.trim();
 
   return (
-    <div className="flex flex-col h-screen bg-background select-none">
-      {/* Title bar */}
+    <div className="flex flex-col h-full bg-background">
       <div
         data-tauri-drag-region
-        className="h-11 flex items-center justify-center relative shrink-0 border-b border-border/40"
-      >
-        <div className="absolute left-4 flex gap-1.5 items-center">
-          <div className="w-3 h-3 rounded-full bg-[#ff5f57]" />
-          <div className="w-3 h-3 rounded-full bg-[#febc2e]" />
-          <div className="w-3 h-3 rounded-full bg-[#28c840]" />
-        </div>
-        <span className="text-sm font-medium text-foreground/80">我的书架</span>
-        <div className="absolute right-3 flex items-center gap-1">
-          <Tooltip>
-            <TooltipTrigger render={
-              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onOpenVocabulary} />
-            }>
-              <BookMarked className="h-[15px] w-[15px]" />
-            </TooltipTrigger>
-            <TooltipContent side="bottom">词库</TooltipContent>
-          </Tooltip>
-        </div>
-      </div>
-
-      {/* Toolbar */}
-      <div className="px-6 py-3 flex items-center gap-3 shrink-0 border-b border-border/40">
+        className="px-6 py-3 flex items-center gap-3 shrink-0 border-b border-border/40">
         <Button
           size="sm"
           className="shrink-0 h-8"
@@ -155,7 +130,6 @@ export function BookshelfPage({ onOpenBook, onOpenVocabulary }: BookshelfPagePro
         </div>
       </div>
 
-      {/* Content */}
       <ScrollArea className="flex-1">
         {loading && books.length === 0 ? (
           <div className="flex items-center justify-center mt-24 text-muted-foreground gap-2">

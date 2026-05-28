@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, Trash2, RotateCcw } from 'lucide-react';
+import { Trash2, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
@@ -8,7 +8,6 @@ import { useBookStore } from '@/stores/bookStore';
 import type { Translation } from '@/types/translation';
 
 interface VocabularyPageProps {
-  onClose: () => void;
 }
 
 function TranslationCard({
@@ -74,7 +73,7 @@ function TranslationCard({
   );
 }
 
-export function VocabularyPage({ onClose }: VocabularyPageProps) {
+export function VocabularyPage({}: VocabularyPageProps) {
   const { allTranslations, loadAllTranslations } = useTranslationStore();
   const { books } = useBookStore();
 
@@ -83,24 +82,13 @@ export function VocabularyPage({ onClose }: VocabularyPageProps) {
   const bookMap = Object.fromEntries(books.map(b => [b.id, b.title]));
 
   return (
-    <div className="flex flex-col h-screen bg-background select-none">
-      {/* Title bar */}
+    <div className="flex flex-col h-full bg-background">
+      {/* Title bar — minimal drag region */}
       <div
         data-tauri-drag-region
-        className="h-11 flex items-center relative shrink-0 border-b border-border/40 px-3"
+        className="h-8 flex items-center shrink-0 px-4"
       >
-        <div className="flex gap-1.5 items-center shrink-0">
-          <div className="w-3 h-3 rounded-full bg-[#ff5f57]" />
-          <div className="w-3 h-3 rounded-full bg-[#febc2e]" />
-          <div className="w-3 h-3 rounded-full bg-[#28c840]" />
-        </div>
-        <Button variant="ghost" size="icon" className="h-7 w-7 ml-1 shrink-0" onClick={onClose}>
-          <ChevronLeft className="h-4 w-4" />
-        </Button>
-        <div className="absolute inset-x-0 flex items-center justify-center pointer-events-none">
-          <span className="text-sm font-medium text-foreground/80">词库</span>
-        </div>
-        <span className="absolute right-3 text-xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {allTranslations.length} 条
         </span>
       </div>
