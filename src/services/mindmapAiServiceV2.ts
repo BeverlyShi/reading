@@ -12,8 +12,6 @@ import { appFetch } from './httpClient';
 import type {
   NewMindmapNode,
   NodeSentenceRow,
-  AccumulatedStructure,
-  AccumulativeBatchContext,
 } from '../types/mindmap';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
@@ -116,9 +114,9 @@ export function buildChapterPromptV2(
   const user = `## 任务
 
 分析以下章节，提取三层论证结构并输出 JSON：
-- core_argument：本章最核心的论断（20字以内），全章围绕它展开
-- sub_arguments：支撑核心论点的分论点（2-5个，每个15字以内）
-- evidence：每个子论点下的具体论据（1-3条，30字以内）
+- core_argument：本章最核心的论断，全章围绕它展开
+- sub_arguments：支撑核心论点的分论点（2-5条）
+- evidence：每个子论点下的具体论据（1-3条）
 
 source_sentence_ids：从下方句子列表中选择最能支撑该论点/论据的句子ID（格式：chunk_id_sN，每项1-3个）。若无合适句子，返回空数组 []。
 
@@ -134,12 +132,12 @@ source_sentence_ids：从下方句子列表中选择最能支撑该论点/论据
   "core_argument": "核心论断（20字内）",
   "sub_arguments": [
     {
-      "label": "子论点（15字内）",
-      "detail": "补充说明（可选，50字内）",
+      "label": "子论点",
+      "detail": "补充说明",
       "source_sentence_ids": ["pc_abc123_001_s1", "pc_abc123_002_s3"],
       "evidence": [
         {
-          "label": "论据（30字内）",
+          "label": "论据",
           "source_sentence_ids": ["pc_abc123_001_s2"]
         }
       ]
@@ -204,8 +202,8 @@ export function parseChapterResponseV2(
   const nodes: NewMindmapNode[] = [];
   const nodeSentences: NodeSentenceRow[] = [];
 
-  // 生成本章摘要（前 50 句文本拼接，用于下一章的 summaryChain）
-  const summary = sentences
+  // 原文降级摘要：JSON 解析失败时回退（前 50 句拼接）
+  const fallbackSummary = sentences
     .slice(0, 50)
     .map((s) => s.text)
     .join('');
@@ -215,10 +213,20 @@ export function parseChapterResponseV2(
     parsed = JSON.parse(extractJson(raw)) as AiChapterResponse;
   } catch {
     console.warn('[mindmapAiServiceV2] JSON 解析失败，跳过本章:', raw.slice(0, 200));
-    return { nodes, nodeSentences, summary };
+    return { nodes, nodeSentences, summary: fallbackSummary };
   }
 
-  if (!parsed.core_argument) return { nodes, nodeSentences, summary };
+  if (!parsed.core_argument) return { nodes, nodeSentences, summary: fallbackSummary };
+
+  const subArguments = Array.isArray(parsed.sub_arguments) ? parsed.sub_arguments : [];
+
+  // 结构化摘要：核心论点 + 各子论点 label，给下一章 summaryChain 提供高质量上下文
+  const summary = [
+    `核心论点：${parsed.core_argument}`,
+    ...subArguments
+      .filter((s) => s.label)
+      .map((s) => `- ${s.label}${s.detail ? `：${s.detail}` : ''}`),
+  ].join('\n');
 
   let nodeIndex = 0;
 
@@ -235,6 +243,7 @@ export function parseChapterResponseV2(
    * 将 AI 返回的 source_sentence_ids（v3）或 sentence_indices（v2）转为 NodeSentenceRow
    * 自动检测格式，优先使用 v3
    */
+  let droppedRefCount = 0;
   function addSentenceLinks(
     nodeId: string,
     sourceIds?: string[],
@@ -242,13 +251,16 @@ export function parseChapterResponseV2(
   ): void {
     let seq = 0;
 
-    // v3：通过 source_sentence_ids 查表
+    // v3：通过 source_sentence_ids 查表。与真实 ID 集合取交集，
+    // 不存在的 ID 直接丢弃 —— CFI 溯源不跳错位置的兜底防线。
     if (sourceIds && sourceIds.length > 0) {
       for (const refKey of sourceIds) {
         const sentId = sentenceRefMap.get(refKey);
         if (sentId) {
           nodeSentences.push({ nodeId, sentenceId: sentId, seq });
           seq++;
+        } else {
+          droppedRefCount++;
         }
       }
       return;
@@ -284,7 +296,6 @@ export function parseChapterResponseV2(
   });
 
   // ── 子论点 ────────────────────────────────────────────────────────────────
-  const subArguments = Array.isArray(parsed.sub_arguments) ? parsed.sub_arguments : [];
   for (const sub of subArguments) {
     if (!sub.label) continue;
 
@@ -331,226 +342,13 @@ export function parseChapterResponseV2(
     }
   }
 
+  if (droppedRefCount > 0) {
+    console.warn(
+      `[mindmapAiServiceV2] ${chapterHref}: 丢弃 ${droppedRefCount} 个不存在的 sentence_id（CFI 兜底校验）`,
+    );
+  }
+
   return { nodes, nodeSentences, summary };
-}
-
-// ── 分批累积分析 ──────────────────────────────────────────────────────────────
-
-/**
- * 将段落组块按字数分组，每组不超过 maxCharsPerGroup 字。
- * 用于将长章节拆成多批，每批独立调用一次 AI。
- *
- * 规则：
- * - 单个 chunk 超过上限时独占一组（内部不再拆分）
- * - 当前组加入下一 chunk 会超出上限时，先保存当前组，再开新组
- */
-export function splitChunksIntoGroups<T extends { text: string }>(
-  chunks: T[],
-  maxCharsPerGroup = 6000,
-): T[][] {
-  const groups: T[][] = [];
-  let currentGroup: T[] = [];
-  let currentChars = 0;
-
-  for (const chunk of chunks) {
-    const chunkChars = chunk.text.length;
-
-    // 单 chunk 超出上限 → 先保存当前组，再独占一组
-    if (chunkChars >= maxCharsPerGroup) {
-      if (currentGroup.length > 0) {
-        groups.push(currentGroup);
-        currentGroup = [];
-        currentChars = 0;
-      }
-      groups.push([chunk]);
-      continue;
-    }
-
-    // 加入当前组会超限 → 先保存当前组
-    if (currentChars + chunkChars > maxCharsPerGroup && currentGroup.length > 0) {
-      groups.push(currentGroup);
-      currentGroup = [];
-      currentChars = 0;
-    }
-
-    currentGroup.push(chunk);
-    currentChars += chunkChars;
-  }
-
-  if (currentGroup.length > 0) {
-    groups.push(currentGroup);
-  }
-
-  return groups;
-}
-
-/**
- * 构建第一批的 Prompt（与 buildChapterPromptV2 基本相同，增加批次感知说明）
- */
-export function buildAccumulativeFirstPrompt(
-  bookTitle: string,
-  bookAuthor: string,
-  chapterTitle: string,
-  summaryChain: string,
-  chunks: Array<{
-    chunkId: string;
-    sentences: Array<{ seqInChunk: number; text: string }>;
-  }>,
-  totalBatches: number,
-): { system: string; user: string } {
-  const base = buildChapterPromptV2(bookTitle, bookAuthor, chapterTitle, summaryChain, chunks);
-
-  // 单批次无需额外说明，直接复用现有 Prompt
-  if (totalBatches <= 1) return base;
-
-  return {
-    system: base.system,
-    user:
-      base.user +
-      `\n\n## 分析说明\n\n这是本章第 1 批内容（共 ${totalBatches} 批），请仅基于本批内容提取初始论证结构。` +
-      `后续批次将在此结构上累积扩展。若内容不足以支撑某个层级，可以简化输出，不要强行填充。`,
-  };
-}
-
-/**
- * 构建后续批次的 Prompt（携带已有论证结构，要求 AI 在已有结构上累积扩展）
- *
- * @param currentStructure  上一批返回的累积结构（已规范化）
- * @param batchCtx          批次上下文（index、total）
- */
-export function buildAccumulativeIncrementalPrompt(
-  bookTitle: string,
-  bookAuthor: string,
-  chapterTitle: string,
-  chunks: Array<{
-    chunkId: string;
-    sentences: Array<{ seqInChunk: number; text: string }>;
-  }>,
-  currentStructure: AccumulatedStructure,
-  batchCtx: AccumulativeBatchContext,
-): { system: string; user: string } {
-  const { batchIndex, totalBatches } = batchCtx;
-
-  // 格式化已有结构（完整 JSON，AI 需要保留其中的 source_sentence_ids）
-  const structureJson = JSON.stringify(currentStructure, null, 2);
-
-  // 格式化本批次段落内容
-  const chunkText = chunks
-    .map((chunk) => {
-      const sentLines = chunk.sentences
-        .map((s) => `[s${s.seqInChunk}] ${s.text}`)
-        .join('\n');
-      return `[chunk_id: ${chunk.chunkId}]\n${sentLines}`;
-    })
-    .join('\n\n');
-
-  const system = `你是一个专业的论述类书籍分析助手，专注于提取论证结构。
-请严格按照要求的 JSON 格式输出，不要输出任何额外内容。`;
-
-  const user = `## 任务
-
-你正在对《${bookTitle}》（${bookAuthor}）的章节《${chapterTitle}》进行分批论证分析（第 ${batchIndex + 1}/${totalBatches} 批）。
-
-## 当前已提取的论证结构（基于前 ${batchIndex} 批内容）
-
-${structureJson}
-
-## 本批新增内容（第 ${batchIndex + 1} 批，按段落组块排列）
-
-${chunkText || '（无内容）'}
-
-## 更新规则
-
-1. 若新内容为已有子论点提供了更多支撑，在该子论点下追加 evidence 或补充 source_sentence_ids
-2. 若新内容引入了已有结构未涵盖的重要新论点，可新增 sub_arguments（总数上限 5 个）
-3. 若核心论断需要微调，可更新 core_argument（通常无需修改）
-4. source_sentence_ids 只能引用**本批次**句子列表中的 ID（格式：chunk_id_sN）
-5. 已有结构中的 source_sentence_ids 保持不变，不要修改
-
-## 输出格式（返回完整更新后的论证结构，不是 diff）
-
-{
-  "core_argument": "核心论断（20字以内）",
-  "sub_arguments": [
-    {
-      "label": "子论点（15字以内）",
-      "detail": "补充说明（可选，50字以内）",
-      "source_sentence_ids": ["保留已有或新增本批 ID"],
-      "evidence": [
-        {
-          "label": "论据（30字以内）",
-          "source_sentence_ids": ["ID"]
-        }
-      ]
-    }
-  ]
-}`;
-
-  return { system, user };
-}
-
-/**
- * 解析 AI 返回的累积结构 JSON。
- * 规范化每个 sub_argument / evidence，确保 source_sentence_ids 始终为数组。
- * 解析失败返回 null（调用方保留上一次结构作为降级）。
- */
-export function parseAccumulativeResponse(raw: string): AccumulatedStructure | null {
-  try {
-    const parsed = JSON.parse(extractJson(raw)) as Record<string, unknown>;
-    if (typeof parsed.core_argument !== 'string' || !Array.isArray(parsed.sub_arguments)) {
-      return null;
-    }
-
-    return {
-      core_argument: (parsed.core_argument as string).slice(0, 50),
-      sub_arguments: (parsed.sub_arguments as Array<Record<string, unknown>>).map((sub) => ({
-        label: String(sub.label ?? '').slice(0, 50),
-        detail: sub.detail ? String(sub.detail).slice(0, 200) : undefined,
-        source_sentence_ids: Array.isArray(sub.source_sentence_ids)
-          ? (sub.source_sentence_ids as string[]).filter((id) => typeof id === 'string')
-          : [],
-        evidence: Array.isArray(sub.evidence)
-          ? (sub.evidence as Array<Record<string, unknown>>).map((ev) => ({
-              label: String(ev.label ?? '').slice(0, 80),
-              source_sentence_ids: Array.isArray(ev.source_sentence_ids)
-                ? (ev.source_sentence_ids as string[]).filter((id) => typeof id === 'string')
-                : [],
-            }))
-          : [],
-      })),
-    };
-  } catch {
-    console.warn('[mindmapAiServiceV2] parseAccumulativeResponse 解析失败:', raw.slice(0, 200));
-    return null;
-  }
-}
-
-/**
- * 将 AccumulatedStructure 序列化为 AI 响应格式字符串，
- * 供 parseChapterResponseV2 复用现有节点生成逻辑。
- */
-export function accumulatedToAiResponse(structure: AccumulatedStructure): string {
-  return JSON.stringify(structure);
-}
-
-/**
- * 将累积结构格式化为结构化摘要文本，替代原来的原文拼接。
- * 用于更新 summaryChain，给下一章的 AI 调用提供高质量上下文。
- *
- * 输出示例：
- * 核心论点：慢性压力会破坏大脑和身体
- * - 压力-成功循环的陷阱
- * - 慢性压力是致命的
- */
-export function formatAccumulatedForSummary(
-  structure: AccumulatedStructure,
-  maxChars = 600,
-): string {
-  const lines: string[] = [`核心论点：${structure.core_argument}`];
-  for (const sub of structure.sub_arguments) {
-    lines.push(`- ${sub.label}${sub.detail ? `：${sub.detail}` : ''}`);
-  }
-  return lines.join('\n').slice(0, maxChars);
 }
 
 // ── DeepSeek API 调用 ────────────────────────────────────────────────────────

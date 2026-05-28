@@ -98,14 +98,11 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
       // 此处退化为单一 chunk，保持与新 buildChapterPromptV2 签名兼容）
       // 注意：此 Worker 已不再实际使用（Tauri 中 WKWebView 拦截 Worker 的外网 fetch），
       // 代码保留仅供非 Tauri 环境测试。
-      const sentenceList = sentences.map((s, idx) => ({ index: idx, text: s.text }));
-      const truncatedList = truncateSentenceList(sentenceList, 6000);
-
-      // 将扁平句子列表包装成单一 chunk（降级模式）
+      // 整章直送：不再二次切批，整章句子包装成单一 chunk（降级模式）
       const legacyChunkId = `legacy_${href}`;
       const chunksForPrompt = [{
         chunkId: legacyChunkId,
-        sentences: truncatedList.map((s) => ({ seqInChunk: s.index + 1, text: s.text })),
+        sentences: sentences.map((s, idx) => ({ seqInChunk: idx + 1, text: s.text })),
       }];
 
       const prompt = buildChapterPromptV2(
@@ -178,19 +175,4 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/** 截断句子列表，使总字符数不超过 maxChars */
-function truncateSentenceList(
-  sentences: Array<{ index: number; text: string }>,
-  maxChars: number,
-): Array<{ index: number; text: string }> {
-  let total = 0;
-  const result: Array<{ index: number; text: string }> = [];
-  for (const s of sentences) {
-    if (total + s.text.length > maxChars) break;
-    result.push(s);
-    total += s.text.length;
-  }
-  return result;
 }
