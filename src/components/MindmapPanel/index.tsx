@@ -207,8 +207,8 @@ export function MindmapPanel({
 
 function SparklesPlaceholder() {
   return (
-    <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-border/50 bg-muted/40">
-      <Sparkles className="h-4 w-4 text-muted-foreground" />
+    <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-foreground/10 bg-foreground/[0.08]">
+      <Sparkles className="h-4 w-4 text-foreground/50" />
     </div>
   );
 }
