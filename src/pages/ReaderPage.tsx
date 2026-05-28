@@ -471,11 +471,12 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   // 必须在 epub ready 之后才触发，否则 getBook() 返回 null
   useBookImportPipeline(book ?? null, getBook, ready);
 
-  // 加载脑图数据
+  // 加载脑图数据；每次打开书籍时重置面板为关闭状态
   useEffect(() => {
     if (!ready || !book) return;
     loadMindmap(book.id);
-  }, [ready, book?.id, loadMindmap]);
+    setPanelOpen(false);
+  }, [ready, book?.id, loadMindmap, setPanelOpen]);
 
   // ── 原文跳转 V2 ──────────────────────────────────────────────────────────
   const [sourceQuote, setSourceQuote] = useState<{

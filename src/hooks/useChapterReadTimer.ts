@@ -125,10 +125,20 @@ export function useChapterReadTimer(
       prevHrefRef.current = normalized;
 
       if (bookId) {
+        // 进入章节立即标记已读（防剧透联动，不再等待 30 秒）
+        upsertChapterReadStatus({
+          bookId,
+          chapterHref: normalized,
+          readSeconds: 0,
+          isRead: true,
+          lastActiveAt: Date.now(),
+        }).catch(() => {});
+        onChapterRead?.(normalized);
+
         startTicker(normalized);
       }
     }
-  }, [activeHref, bookId, startTicker, persistCurrentChapter]);
+  }, [activeHref, bookId, startTicker, persistCurrentChapter, onChapterRead]);
 
   // ── 监听翻页（cfi 变化），重置空闲计时 ────────────────────────────────────
   // 这个函数供 ReaderPage 在每次 location 变化时调用

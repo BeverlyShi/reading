@@ -130,7 +130,10 @@ export const useMindmapStore = create<MindmapStore>((set, get) => ({
         getMmBookStatus(bookId),
       ]);
 
-      set({ nodes, readChapters, bookStatus });
+      const normalizedReadChapters = new Set(readChapters);
+      readChapters.forEach((href) => normalizedReadChapters.add(normalizeHref(href)));
+
+      set({ nodes, readChapters: normalizedReadChapters, bookStatus });
 
       // 视觉辅助数据：失败时降级为空 Set，不阻断节点渲染
       try {
