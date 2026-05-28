@@ -78,11 +78,10 @@ function applyStyles(rendition: any, theme: ReaderTheme, fontSize: number, fontF
   rendition.themes.override('box-sizing', 'border-box');
   rendition.themes.override('line-height', '1.8');
   rendition.themes.override('font-size', `${fontSize}px`);
-  // Left/right padding reduced from 3em to 1em because ReaderPage reserves
-  // 60px host-DOM sensing strips on each side of the epub container.  The
-  // strips handle hover detection for the page-turn buttons, so the epub body
-  // itself no longer needs wide padding as a hover target.
-  rendition.themes.override('padding', '0 1em');
+  // Left/right padding reduced from 3em → 1em → 0.5em as the sensing strips
+  // (now 40px each side) handle all hover detection for page-turn buttons,
+  // leaving only a minimal breathing margin inside the epub body.
+  rendition.themes.override('padding', '0 0.5em');
   // WKWebView treats sandboxed-iframe text as user-select:none by default.
   // Explicitly enable selection so the translation bubble can trigger.
   rendition.themes.override('user-select', 'text');
@@ -135,11 +134,46 @@ export function useEpub(
   const [fontSize,   setFontSizeState]   = useState(READER_SETTINGS_DEFAULTS.fontSize);
   const [theme,      setThemeState]      = useState<ReaderTheme>(READER_SETTINGS_DEFAULTS.theme);
 
+  // ── 独立的 ResizeObserver useEffect ──────────────────────────────
+  // 完全脱离 async init() 流程，只依赖 ready 状态。
+  // 容器 div 尺寸变化 → 直接触发 resize() + display()。
+  useEffect(() => {
+    const container = containerRef.current;
+    const r = renditionRef.current;
+    if (!ready || !container || !r) return;
+
+    const ro = new ResizeObserver(() => {
+      if (resizeDebounceRef.current) clearTimeout(resizeDebounceRef.current);
+      resizeDebounceRef.current = setTimeout(() => {
+        resizeDebounceRef.current = null;
+        const container = containerRef.current;
+        const r = renditionRef.current;
+        if (!container || !r) return;
+        const finalW = container.offsetWidth;
+        const finalH = container.offsetHeight;
+        const mgr = (r as any).manager;
+        if (mgr) mgr._stageSize = undefined;
+        r.resize(finalW, finalH);
+        setTimeout(() => {
+          const rr = renditionRef.current;
+          if (rr) rr.display(rr.location?.start?.cfi || undefined).catch(() => {});
+        }, 80);
+      }, 150);
+    });
+    ro.observe(container);
+
+    return () => {
+      ro.disconnect();
+    };
+  }, [ready]);
+
   useEffect(() => {
     if (!source) return;
     const src = source;
     let cancelled = false;
     let pollInterval: ReturnType<typeof setInterval> | null = null;
+    let handleWindowResize: (() => void) | null = null;
+    let unlistenTauriResize: (() => void) | null = null;
 
     async function init() {
       await new Promise(r => setTimeout(r, 0)); // let the ref attach
@@ -171,6 +205,8 @@ export function useEpub(
           height: el.offsetHeight,
           flow: 'paginated',
           allowScriptedContent: false,
+          spread: 'none',  // force single-column; prevents epubjs from activating
+                           // dual-page spread on wide containers (BEV-23)
         });
         renditionRef.current = rendition;
 
@@ -446,87 +482,77 @@ export function useEpub(
         await rendition.display(initialCfiRef.current ?? undefined);
         if (!cancelled) setReady(true);
 
-        // rAF: defer one frame so the initial display() fully settles before
-        // the observer connects, preventing the first size report being
-        // misread as a resize event.
-        requestAnimationFrame(() => {
-          if (cancelled || !containerRef.current) return;
-          const el = containerRef.current;
-
-          // lastResizedWidth tracks the container width at the last real resize()
-          // call so scaleX is computed relative to a stable baseline.
-          let lastResizedWidth = el.offsetWidth;
-
-          const observer = new ResizeObserver((entries) => {
-            // Paused during MindmapPanel open/close animation to prevent flicker.
-            if (resizePausedRef.current) return;
-
-            const newWidth  = entries[0]?.contentRect.width  ?? el.offsetWidth;
+        // ── Window resize handler (BEV-23 root-cause fix) ────────────────
+        //
+        // Previous approach used ResizeObserver + freeze/scaleX on the iframe.
+        // That was solving the WRONG problem:
+        //
+        // 1. stage.js:onResize() only attaches a window resize listener when
+        //    width/height are NOT fixed numbers.  Because we pass pixel values
+        //    to renderTo(), epubjs NEVER registers its own resize listener —
+        //    the freeze/unfreeze mechanism was defending against a ghost.
+        //
+        // 2. manager.resize() short-circuits when _stageSize hasn't changed
+        //    (same pixel width seen before).  When it short-circuits it does
+        //    NOT update viewSettings.width, so any subsequent display() call
+        //    re-renders at the OLD column width — text never reflows.
+        //
+        // Fix: use window.addEventListener('resize') directly, and force-clear
+        // manager._stageSize before each resize() call so the short-circuit
+        // is always bypassed and viewSettings.width is always updated.
+        handleWindowResize = () => {
+          if (resizeDebounceRef.current) clearTimeout(resizeDebounceRef.current);
+          resizeDebounceRef.current = setTimeout(() => {
+            resizeDebounceRef.current = null;
+            if (cancelled) return;
+            const container = containerRef.current;
             const r = renditionRef.current;
-            if (!r) return;
+            if (!container || !r) return;
 
-            // ── Step 1: freeze epubjs resize (first callback only) ──────────
-            // epubjs registers its own window 'resize' listener internally and
-            // calls rendition.resize() before our ResizeObserver even fires.
-            // Replacing it with a noop during dragging prevents blank frames
-            // from that internal path — our ResizeObserver becomes the sole
-            // owner of resize decisions while dragging is active.
-            if (!frozenResizeRef.current) {
-              frozenResizeRef.current = r.resize.bind(r);
-              (r as any).resize = () => {};
-            }
+            const finalW = container.offsetWidth;
+            const finalH = container.offsetHeight;
 
-            // ── Step 2: scaleX on the iframe for immediate visual tracking ──
-            // The transform must target the <iframe> element directly.
-            // In WKWebView, epubjs iframes are compositor layers; z-index
-            // overlays cannot cover them, but a CSS transform on the iframe
-            // itself is handled by the compositor and works correctly.
-            const iframe = el.querySelector('iframe') as HTMLIFrameElement | null;
-            if (iframe) {
-              const scale = lastResizedWidth > 0 ? newWidth / lastResizedWidth : 1;
-              iframe.style.transformOrigin = 'left top';
-              iframe.style.transform = `scaleX(${scale})`;
-            }
+            // Force-clear _stageSize so manager.resize() always proceeds and
+            // updates viewSettings.width — even when the window returns to a
+            // previously seen size (which normally triggers the short-circuit).
+            const mgr = (r as any).manager;
+            if (mgr) mgr._stageSize = undefined;
 
-            // ── Step 3: debounced real resize once dragging pauses ──────────
-            if (resizeDebounceRef.current) clearTimeout(resizeDebounceRef.current);
-            resizeDebounceRef.current = setTimeout(() => {
-              resizeDebounceRef.current = null;
-              const container = containerRef.current;
-              if (!r || !container) return;
-
-              // Restore real resize before calling it so epubjs internals work.
-              if (frozenResizeRef.current) {
-                (r as any).resize = frozenResizeRef.current;
-                frozenResizeRef.current = null;
-              }
-
-              // Clear scaleX first; resize() will repaint at correct dimensions.
-              const iframeEl = container.querySelector('iframe') as HTMLIFrameElement | null;
-              if (iframeEl) iframeEl.style.transform = '';
-
-              const finalW = container.offsetWidth;
-              const finalH = container.offsetHeight;
-              lastResizedWidth = finalW;
-
-              // Snapshot CFI before resize() mutates the view, then restore it
-              // via display() once rendered — guards against position drift when
-              // resize() internally re-displays at a slightly different offset.
-              const cfi = r.location?.start?.cfi;
-              r.resize(finalW, finalH);
-              if (cfi) {
-                const onceRendered = () => {
-                  r.off('rendered', onceRendered);
-                  r.display(cfi).catch(() => {});
-                };
-                r.on('rendered', onceRendered);
-              }
+            r.resize(finalW, finalH);
+            // rendition.onResized() fires after a successful resize() and
+            // auto-calls display(cfi).  Belt-and-suspenders: also call
+            // display() explicitly in case onResized misses (e.g. location
+            // not yet set).
+            setTimeout(() => {
+              const rr = renditionRef.current;
+              if (rr) rr.display(rr.location?.start?.cfi || undefined).catch(() => {});
             }, 80);
-          });
+          }, 150);
+        };
+        window.addEventListener('resize', handleWindowResize, { passive: true });
 
-          observer.observe(el);
-          resizeObserverRef.current = observer;
-        });
+        // Tauri WKWebView 不会触发 window.resize 事件。
+        // 用 Tauri 原生 API —— getCurrentWindow().onResized() 作为替代。
+        unlistenTauriResize = null;
+        try {
+          const { getCurrentWindow } = await import('@tauri-apps/api/window');
+          unlistenTauriResize = await getCurrentWindow().onResized(() => {
+            handleWindowResize?.();
+          });
+        } catch (err) {
+          // 非 Tauri 环境（浏览器）import 会失败，静默忽略
+        }
+
+        // ── ResizeObserver（兜底方案）───────────────────────────
+        // 直接监听容器 div 的尺寸变化。无论 window.resize 还是 Tauri
+        // onResized 是否触发，容器尺寸变化 ResizeObserver 一定捕获。
+        if (containerRef.current) {
+          const ro = new ResizeObserver(() => {
+            handleWindowResize?.();
+          });
+          ro.observe(containerRef.current);
+          resizeObserverRef.current = ro;
+        }
 
         // Background location generation for accurate percentage
         book.locations.generate(1024).then(() => {
@@ -548,6 +574,14 @@ export function useEpub(
     return () => {
       cancelled = true;
       if (resizeDebounceRef.current) clearTimeout(resizeDebounceRef.current);
+      if (handleWindowResize) {
+        window.removeEventListener('resize', handleWindowResize);
+        handleWindowResize = null;
+      }
+      if (unlistenTauriResize) {
+        unlistenTauriResize();
+        unlistenTauriResize = null;
+      }
       resizeObserverRef.current?.disconnect();
       resizeObserverRef.current = null;
       if (pollInterval) clearInterval(pollInterval);
