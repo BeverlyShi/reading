@@ -132,35 +132,3 @@ export type WorkerOutMessage =
   | { type: 'ALL_DONE' }
   | { type: 'ERROR'; chapterHref: string; message: string }
   | { type: 'PROGRESS'; message: string };
-
-// ── 分批累积分析类型（内存中间态，不持久化到 SQLite）────────────────────────
-
-export interface AccumulatedEvidence {
-  label: string;
-  source_sentence_ids: string[];
-}
-
-export interface AccumulatedSubArgument {
-  label: string;
-  detail?: string;
-  /** 直接支撑该子论点的原文引用 */
-  source_sentence_ids: string[];
-  evidence: AccumulatedEvidence[];
-}
-
-/**
- * 分批累积分析的中间结构体。
- * 每批 AI 调用后更新，整章处理完毕后通过 accumulatedToAiResponse + parseChapterResponseV2 落库。
- */
-export interface AccumulatedStructure {
-  core_argument: string;
-  sub_arguments: AccumulatedSubArgument[];
-}
-
-/** 传给 buildAccumulativeIncrementalPrompt 的批次上下文 */
-export interface AccumulativeBatchContext {
-  /** 当前批次索引（0-based，0 = 第一批） */
-  batchIndex: number;
-  /** 本章总批次数 */
-  totalBatches: number;
-}
