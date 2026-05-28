@@ -524,8 +524,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       addHighlight(sorted[0].cfiRange, sorted[0].id);
       prevHighlightCfis.current = [sorted[0].cfiRange];
 
-      if (sorted.length === 1) return;
-
+      // 无论 1 条还是多条，统一弹出气泡：让用户始终能看到原文内容
       const pos = getHighlightRect(sorted[0].cfiRange);
       setSourceQuote({ sentences: sorted, currentIndex: 0, position: pos });
     });
