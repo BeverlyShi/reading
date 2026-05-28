@@ -240,6 +240,18 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
         ON sentences(chunk_id, seq_in_chunk);
     `,
   },
+  {
+    // v7: 清理 V1 脑图残留表（mind_map_nodes / mind_map_meta / mind_map_pending_batches）
+    // 这三张表自 v5 起已停止写入，现在彻底删除，释放存储空间
+    version: 7,
+    sql: `
+      DROP INDEX IF EXISTS idx_mmn_book_deleted_sort;
+      DROP INDEX IF EXISTS idx_mmpb_book_status_created;
+      DROP TABLE IF EXISTS mind_map_pending_batches;
+      DROP TABLE IF EXISTS mind_map_nodes;
+      DROP TABLE IF EXISTS mind_map_meta;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

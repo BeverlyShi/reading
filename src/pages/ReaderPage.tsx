@@ -399,7 +399,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   const {
     containerRef, ready, error, location,
     fontFamily, fontSize, theme,
-    prev, next, display,
+    prev, next, display, displayToAnchor, displayToCfi,
     setFontFamily, setFontSize, setTheme,
     addHighlight, removeHighlight, getBook,
     setResizePaused, reflowNow,
@@ -486,17 +486,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   // 存 cfiRange 而非 id，removeHighlight 期望 CFI 字符串
   const prevHighlightCfis = useRef<string[]>([]);
 
-  /**
-   * Range CFI（含逗号分隔两端点）转为起始点 CFI
-   * 供 display() 使用（rendition.display 不接受 Range CFI）
-   * epubcfi(/6/4[ch01]!/4/2/1:0,/4/2/1:42) → epubcfi(/6/4[ch01]!/4/2/1:0)
-   */
-  function cfiRangeToStart(cfiRange: string): string {
-    const commaIdx = cfiRange.indexOf(',');
-    if (commaIdx === -1) return cfiRange;
-    return cfiRange.slice(0, commaIdx) + ')';
-  }
-
   const jumpToSource = useCallback(async (node: NewMindmapNode) => {
     // 清除上一次跳转高亮（传 CFI，不是 UUID）
     prevHighlightCfis.current.forEach(cfi => removeHighlight(cfi));
@@ -524,8 +513,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     // 按 ordinal 排序，确保"第一条"始终是文档顺序中最靠前的引用
     const sorted = [...sentences].sort((a, b) => a.ordinal - b.ordinal);
 
-    // ① 先跳转：await display() resolve 时 rendered 事件已结束，section 已稳定
-    await display(cfiRangeToStart(sorted[0].cfiRange));
+    // ① 先跳转：displayToCfi 内建 Math.floor 差一页的修正
+    await displayToCfi(sorted[0].cfiRange);
 
     // ② rAF 确保 epubjs SVG 注解层完成初始化，再注册高亮
     //    不使用 waitForRendered：rendered 在 display() resolve 前已触发，
@@ -539,7 +528,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       const pos = getHighlightRect(sorted[0].cfiRange);
       setSourceQuote({ sentences: sorted, currentIndex: 0, position: pos });
     });
-  }, [display, addHighlight, removeHighlight, getHighlightRect]);
+  }, [display, displayToCfi, addHighlight, removeHighlight, getHighlightRect]);
 
   const handleQuoteNavigate = useCallback(async (index: number) => {
     if (!sourceQuote) return;
@@ -549,7 +538,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
     // ① 先移除上一条高亮，再跳转
     if (prevSentence) removeHighlight(prevSentence.cfiRange);
-    await display(cfiRangeToStart(sentence.cfiRange));
+    await displayToCfi(sentence.cfiRange);
 
     // ② rAF 确保注解层就绪后注册新高亮 + 更新气泡位置
     requestAnimationFrame(() => {
@@ -558,7 +547,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       const pos = getHighlightRect(sentence.cfiRange);
       setSourceQuote(s => s ? { ...s, currentIndex: index, position: pos } : null);
     });
-  }, [sourceQuote, display, addHighlight, removeHighlight, getHighlightRect]);
+  }, [sourceQuote, displayToCfi, addHighlight, removeHighlight, getHighlightRect]);
 
   const clearSourceHighlights = useCallback(() => {
     prevHighlightCfis.current.forEach(cfi => removeHighlight(cfi));
@@ -1115,7 +1104,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           <TocPanel
             toc={book.toc ?? []}
             activeHref={activeHref}
-            onSelect={display}
+            onSelect={displayToAnchor}
             onClose={() => setTocOpen(false)}
           />
         )}
@@ -1204,7 +1193,19 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           onJumpToSource={jumpToSource}
           onClosePanel={closeRightPanel}
           containerWidth={contentAreaRef.current?.offsetWidth ?? 800}
-          onTransitionEnd={() => { setResizePaused(false); reflowNow(); }}
+          onTransitionEnd={() => {
+            setResizePaused(false);
+            reflowNow(() => {
+              // resize 排版稳定后，刷新原文气泡锚定坐标（resize 会改变列宽，旧坐标已失效）
+              setSourceQuote(s => {
+                if (!s) return null;
+                const sentence = s.sentences[s.currentIndex];
+                if (!sentence) return s;
+                const pos = getHighlightRect(sentence.cfiRange);
+                return { ...s, position: pos };
+              });
+            });
+          }}
           activeHref={activeHref}
         />
       )}
