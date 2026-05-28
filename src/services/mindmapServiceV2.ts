@@ -122,20 +122,21 @@ export async function softDeleteNode(id: string, bookId: string): Promise<void> 
   if (!isTauri()) return;
   const db = await getDb();
   const now = Date.now();
-  // 递归软删除（SQLite 不支持 WITH RECURSIVE UPDATE，用应用层模拟）
-  const toDelete: string[] = [id];
-  while (toDelete.length > 0) {
-    const current = toDelete.shift()!;
-    await db.execute(
-      `UPDATE mm_nodes SET is_deleted = 1, updated_at = ? WHERE id = ? AND book_id = ?`,
-      [now, current, bookId],
-    );
-    const children = await db.select<{ id: string }[]>(
-      `SELECT id FROM mm_nodes WHERE parent_id = ? AND book_id = ? AND is_deleted = 0`,
-      [current, bookId],
-    );
-    toDelete.push(...children.map((c) => c.id));
-  }
+  // 递归 CTE 收集所有子孙节点，单条 UPDATE 批量软删除
+  await db.execute(
+    `UPDATE mm_nodes SET is_deleted = 1, updated_at = ?
+     WHERE id IN (
+       WITH RECURSIVE descendants(id) AS (
+         SELECT id FROM mm_nodes WHERE id = ? AND book_id = ? AND is_deleted = 0
+         UNION ALL
+         SELECT n.id FROM mm_nodes n
+         INNER JOIN descendants d ON n.parent_id = d.id
+         WHERE n.is_deleted = 0 AND n.book_id = ?
+       )
+       SELECT id FROM descendants
+     )`,
+    [now, id, bookId, bookId],
+  );
 }
 
 /** 切换节点锁定状态 */
