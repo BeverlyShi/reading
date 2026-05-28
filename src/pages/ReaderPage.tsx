@@ -649,6 +649,40 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   const chapterLabel = location && book ? findChapterLabel(book.toc ?? [], location.href) : '';
   const themeBg      = THEME_COLORS[theme].bg;
 
+  // ── Glass token（三主题共享，方案 C：主题色融合玻璃）────────────────────────
+  const glass = ({
+    light: { bg: 'rgba(255,255,255,0.34)', stroke: 'rgba(255,255,255,0.62)', shadow: 'rgba(31,24,12,0.18)',  text: 'rgba(42,39,35,0.85)'   },
+    warm:  { bg: 'rgba(255,248,232,0.42)', stroke: 'rgba(255,255,255,0.52)', shadow: 'rgba(82,54,18,0.19)',  text: 'rgba(58,46,32,0.85)'   },
+    dark:  { bg: 'rgba(255,255,255,0.08)', stroke: 'rgba(255,255,255,0.28)', shadow: 'rgba(0,0,0,0.55)',     text: 'rgba(233,230,223,0.85)' },
+  } as const)[theme];
+
+  // 深色模式用更强的模糊 + 更亮的顶边高光，让玻璃"退隐"而非"存在"
+  const isDark = theme === 'dark';
+
+  const glassIconStyle: React.CSSProperties = {
+    border: `1px solid ${glass.stroke}`,
+    background: glass.bg,
+    backdropFilter: isDark ? 'blur(28px) saturate(1.8)' : 'blur(20px) saturate(1.6)',
+    WebkitBackdropFilter: isDark ? 'blur(28px) saturate(1.8)' : 'blur(20px) saturate(1.6)',
+    boxShadow: `0 6px 18px ${glass.shadow}, inset 0 1px 0 rgba(255,255,255,${isDark ? '0.35' : '0.20'})`,
+    color: glass.text,
+  };
+
+  const glassBarStyle: React.CSSProperties = {
+    border: `1px solid ${glass.stroke}`,
+    background: glass.bg,
+    backdropFilter: isDark ? 'blur(32px) saturate(1.8)' : 'blur(26px) saturate(1.7)',
+    WebkitBackdropFilter: isDark ? 'blur(32px) saturate(1.8)' : 'blur(26px) saturate(1.7)',
+    boxShadow: `0 12px 36px ${glass.shadow}, inset 0 1px 0 rgba(255,255,255,${isDark ? '0.35' : '0.25'})`,
+  };
+
+  // ── Resize overlay 主题样式 ───────────────────────────────────────────────
+  const resizeOverlay = ({
+    light: { backdrop: 'blur(18px) saturate(1.08)', bg: 'rgba(220,222,228,0.38)', pillColor: 'rgba(30,30,40,0.68)',   pillBg: 'rgba(255,255,255,0.52)', pillBorder: 'rgba(200,200,210,0.45)' },
+    warm:  { backdrop: 'blur(18px) saturate(1.12)', bg: 'rgba(255,247,235,0.34)', pillColor: 'rgba(69,47,31,0.72)',   pillBg: 'rgba(255,255,255,0.45)', pillBorder: 'rgba(255,255,255,0.42)' },
+    dark:  { backdrop: 'blur(18px) brightness(0.82) saturate(0.90)', bg: 'rgba(20,20,24,0.48)', pillColor: 'rgba(210,210,220,0.78)', pillBg: 'rgba(55,55,65,0.60)',   pillBorder: 'rgba(255,255,255,0.12)' },
+  } as const)[theme];
+
   // 已读章节计时（必须在 activeHref 声明之后）
   const { onLocationChange } = useChapterReadTimer(
     activeHref,
@@ -753,6 +787,23 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     return () => window.removeEventListener('wheel', suppressWheel, { capture: true });
   }, [ready]);
 
+  // ── Resize blur overlay (BEV-19) ──────────────────────────────────────────
+  const [isResizing, setIsResizing] = useState(false);
+  const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const handleResize = () => {
+      setIsResizing(true);
+      if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
+      resizeTimerRef.current = setTimeout(() => setIsResizing(false), 400);
+    };
+    window.addEventListener('resize', handleResize, { passive: true });
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
+    };
+  }, []);
+
   // ── Edge cases ────────────────────────────────────────────────────────────
   if (!book) {
     return (
@@ -775,7 +826,15 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   }
 
   return (
-    <div className="flex flex-col h-screen bg-background" onMouseDown={() => { if (bubble.visible || bubble.showActionBar) closeBubble(); }}>
+    <div
+      className={cn('flex flex-col h-screen', theme === 'dark' && 'dark')}
+      style={{
+        '--background': themeBg,
+        '--foreground': THEME_COLORS[theme].fg,
+        color: THEME_COLORS[theme].fg,
+      } as React.CSSProperties}
+      onMouseDown={() => { if (bubble.visible || bubble.showActionBar) closeBubble(); }}
+    >
 
       {/* ── Title bar ──────────────────────────────────────────────────── */}
       <div
@@ -783,8 +842,10 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         className={cn(
           'h-11 flex items-center relative shrink-0 border-b border-border/40 px-3 gap-2 select-none',
           'transition-all duration-300 ease-in-out overflow-hidden',
+          theme === 'dark' && 'dark',
           immersive && 'h-0 opacity-0 pointer-events-none'
         )}
+        style={{ backgroundColor: themeBg }}
       >
         <div className="flex gap-1.5 items-center shrink-0">
           <div className="w-3 h-3 rounded-full bg-[#ff5f57]" />
@@ -792,7 +853,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           <div className="w-3 h-3 rounded-full bg-[#28c840]" />
         </div>
 
-        <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={onClose}>
+        <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" style={glassIconStyle} onClick={onClose}>
           <ChevronLeft className="h-4 w-4" />
         </Button>
 
@@ -800,6 +861,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           variant="ghost"
           size="icon"
           className="h-7 w-7 shrink-0"
+          style={glassIconStyle}
           onClick={() => { setTocOpen(o => !o); setSettingsOpen(false); }}
         >
           <List className="h-[15px] w-[15px]" />
@@ -816,6 +878,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             variant="ghost"
             size="icon"
             className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'chat' && 'text-primary')}
+            style={glassIconStyle}
             onClick={() => showRightPanel('chat')}
             title="灵感"
           >
@@ -825,6 +888,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             variant="ghost"
             size="icon"
             className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'mindmap' && 'text-primary')}
+            style={glassIconStyle}
             onClick={handleReaderMindmapClick}
             title="脑图"
           >
@@ -838,11 +902,14 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             }}
           >
             <SheetTrigger render={
-              <Button variant="ghost" size="icon" className="h-7 w-7">
+              <Button variant="ghost" size="icon" className="h-7 w-7" style={glassIconStyle}>
                 <Settings2 className="h-[15px] w-[15px]" />
               </Button>
             } />
-            <SheetContent>
+            <SheetContent
+              className={cn('backdrop-blur-2xl', theme === 'dark' && 'dark')}
+              style={{ backgroundColor: `${themeBg}dd`, color: THEME_COLORS[theme].fg }}
+            >
               {/* Header */}
               <div className="flex items-center justify-between px-4 py-3 border-b border-border/40 shrink-0">
                 <span className="text-sm font-medium">设置</span>
@@ -938,7 +1005,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                       placeholder="sk-..."
                       value={apiKeyDraft}
                       onChange={e => setApiKeyDraft(e.target.value)}
-                      className="h-7 text-xs flex-1"
+                      className="h-7 text-xs flex-1 dark:text-foreground"
                     />
                     <button
                       onClick={() => {
@@ -946,7 +1013,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                         toast.success('API Key 已保存');
                         setTimeout(() => setSettingsOpen(false), 1000);
                       }}
-                      className="h-7 px-2 rounded-md bg-primary text-primary-foreground text-xs shrink-0"
+                      className="h-7 px-2 rounded-md text-xs shrink-0 bg-primary text-primary-foreground dark:bg-white/10 dark:text-foreground dark:border dark:border-white/20"
                     >
                       保存
                     </button>
@@ -1043,7 +1110,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             className={cn(
               'absolute left-3 top-1/2 -translate-y-1/2 z-[15]',
               'flex items-center justify-center w-7 h-16 rounded-full',
-              'bg-background/40 backdrop-blur-xl border border-border/25 shadow-md',
               'transition-all duration-200 ease-out',
               (leftBtnVisible)
                 ? 'translate-x-0 pointer-events-auto'
@@ -1053,13 +1119,14 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                 ? 'opacity-0'
                 : (!ready || !!location?.atStart) ? 'opacity-30' : 'opacity-100',
             )}
+            style={{ ...glassIconStyle, color: glass.text }}
             onClick={goPrev}
             disabled={!ready || !!location?.atStart}
             onMouseEnter={showLeftBtn}
             onMouseLeave={hideLeftBtn}
             aria-label="上一页"
           >
-            <ChevronLeft className="h-4 w-4 text-foreground/60" />
+            <ChevronLeft className="h-4 w-4" />
           </button>
         )}
 
@@ -1070,7 +1137,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             className={cn(
               'absolute right-3 top-1/2 -translate-y-1/2 z-[15]',
               'flex items-center justify-center w-7 h-16 rounded-full',
-              'bg-background/40 backdrop-blur-xl border border-border/25 shadow-md',
               'transition-all duration-200 ease-out',
               (rightBtnVisible)
                 ? 'translate-x-0 pointer-events-auto'
@@ -1079,14 +1145,50 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                 ? 'opacity-0'
                 : (!ready || !!location?.atEnd) ? 'opacity-30' : 'opacity-100',
             )}
+            style={{ ...glassIconStyle, color: glass.text }}
             onClick={goNext}
             disabled={!ready || !!location?.atEnd}
             onMouseEnter={showRightBtn}
             onMouseLeave={hideRightBtn}
             aria-label="下一页"
           >
-            <ChevronRight className="h-4 w-4 text-foreground/60" />
+            <ChevronRight className="h-4 w-4" />
           </button>
+        )}
+
+        {/* Resize blur overlay — Apple Books style (BEV-19) */}
+        {ready && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              zIndex: 18,
+              backdropFilter: resizeOverlay.backdrop,
+              background: resizeOverlay.bg,
+              opacity: isResizing ? 1 : 0,
+              visibility: isResizing ? 'visible' : 'hidden',
+              transition: isResizing
+                ? 'opacity 180ms ease'
+                : 'opacity 220ms ease, visibility 0s linear 220ms',
+            }}
+          >
+            <span
+              className="absolute left-1/2 -translate-x-1/2"
+              style={{
+                bottom: '42px',
+                padding: '8px 14px',
+                borderRadius: '999px',
+                color: resizeOverlay.pillColor,
+                background: resizeOverlay.pillBg,
+                border: `1px solid ${resizeOverlay.pillBorder}`,
+                fontSize: '14px',
+                boxShadow: '0 8px 28px rgba(0,0,0,0.12)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              正在重新排版…
+            </span>
+          </div>
         )}
 
         {/* Cover loading screen */}
@@ -1172,13 +1274,13 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           onMouseEnter={showNav}
           onMouseLeave={scheduleHide}
         >
-          <div className="bg-background/50 backdrop-blur-xl backdrop-saturate-150 border border-border/30 rounded-full px-4 py-1.5 shadow-lg text-center">
+          <div className="rounded-full px-4 py-1.5 text-center" style={{ ...glassBarStyle, color: glass.text }}>
             {chapterLabel && (
-              <p className="text-[11px] text-muted-foreground truncate max-w-[16rem] leading-none">
+              <p className="text-[11px] truncate max-w-[16rem] leading-none">
                 {chapterLabel}
               </p>
             )}
-            <p className="text-xs text-muted-foreground/70 tabular-nums leading-none mt-0.5">
+            <p className="text-xs tabular-nums leading-none mt-0.5 opacity-70">
               {location ? `${location.percentage}%` : '--'}
             </p>
           </div>
