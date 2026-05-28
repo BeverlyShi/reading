@@ -8,7 +8,7 @@ import { Sheet, SheetTrigger, SheetClose, SheetContent } from '@/components/ui/s
 import { cn } from '@/lib/utils';
 import { getPlaceholderColor } from '@/lib/cover';
 import { useEpub, THEME_COLORS } from '@/hooks/useEpub';
-import type { ReaderTheme } from '@/hooks/useEpub';
+import type { ReaderTheme } from '@/types/book';
 import { useBookStore, getBookSource } from '@/stores/bookStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useTranslationStore } from '@/stores/translationStore';
