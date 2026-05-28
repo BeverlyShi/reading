@@ -110,7 +110,7 @@ export function buildParagraphChunks(
   // 策略：先遍历 body 的直接子元素，记录每个 h2/h3 的位置作为边界
   // 然后把句子按 ordinal（提取顺序）划分到各区间
 
-  const sections = detectSections(doc);
+  const sections = detectSections(doc, annotatedSentences.length);
 
   // 把句子按 ordinal 顺序分配到 sections
   let sentenceIndex = 0;
@@ -197,7 +197,7 @@ export function buildParagraphChunks(
 
 // ── 内部工具 ──────────────────────────────────────────────────────────────────
 
-interface DomSection {
+export interface DomSection {
   /** 该 section 结束时对应的句子 ordinal（不含），用于切分句子 */
   endOrdinal: number;
   /** section 的文本字数估算 */
@@ -205,37 +205,47 @@ interface DomSection {
 }
 
 /**
- * 遍历 doc.body 直接子元素，检测 h2/h3 硬边界，
+ * 递归遍历 DOM 树检测 h2/h3 硬边界，
  * 返回各段的大致结束 ordinal（基于字符位置估算）。
  *
- * 注意：这里无法精确映射 DOM 节点到句子 ordinal，
- * 因此用一种近似策略：统计每个 section 的文本字数，
- * 按字数占比把总句子数分配给各 section。
+ * 策略：按文档顺序递归遍历所有节点，累计文本字数，
+ * 遇到 h2/h3 即提交当前 section（支持任意嵌套层级）。
+ * 最后按字数占比把总句子数分配给各 section。
  */
-function detectSections(doc: Document): DomSection[] {
+export function detectSections(doc: Document, totalSentences: number): DomSection[] {
   const body = doc.body;
   if (!body) return [{ endOrdinal: Number.MAX_SAFE_INTEGER, charCount: 0 }];
 
-  const sections: DomSection[] = [];
   let currentSectionChars = 0;
   let totalChars = 0;
 
-  // 遍历直接子元素，收集各 section 的字数
+  // 递归遍历，按文档顺序累计字数，h2/h3 触发 section 切分
   const sectionCharCounts: number[] = [];
 
-  const children = Array.from(body.children);
-  for (const child of children) {
-    const tag = child.tagName?.toLowerCase();
+  function walk(node: Node): void {
+    if (node.nodeType === Node.TEXT_NODE) {
+      currentSectionChars += (node.textContent ?? '').replace(/\s+/g, '').length;
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = (node as Element).tagName?.toLowerCase();
     if (tag === 'h2' || tag === 'h3') {
-      // 硬边界：提交当前 section
-      if (currentSectionChars > 0 || sectionCharCounts.length === 0) {
+      // 硬边界：仅当有累积字数时才提交（避免首个元素即为标题时产生幽灵 section）
+      if (currentSectionChars > 0) {
         sectionCharCounts.push(currentSectionChars);
         totalChars += currentSectionChars;
         currentSectionChars = 0;
       }
+      // 标题文本计入新 section
+      currentSectionChars += (node.textContent ?? '').replace(/\s+/g, '').length;
+      return;
     }
-    currentSectionChars += (child.textContent ?? '').replace(/\s+/g, '').length;
+    // 递归进入子元素（支持任意嵌套层级的 h2/h3）
+    for (const child of Array.from(node.childNodes)) {
+      walk(child);
+    }
   }
+  walk(body);
   // 最后一个 section
   sectionCharCounts.push(currentSectionChars);
   totalChars += currentSectionChars;
@@ -246,14 +256,17 @@ function detectSections(doc: Document): DomSection[] {
 
   // 按字数比例推算每个 section 的 endOrdinal（这是近似值）
   // 实际句子分配以 ordinal 为准，DOM 节点和句子的关系通过顺序推断
+  const sections: DomSection[] = [];
   let cumulativeRatio = 0;
-  // 这里不能直接拿到总句子数，返回 charCount 让调用方自己算
   for (let i = 0; i < sectionCharCounts.length; i++) {
     cumulativeRatio += sectionCharCounts[i] / totalChars;
+    const rawEnd = Math.round(cumulativeRatio * totalSentences);
+    // 确保 endOrdinal 严格递增，防止相邻 section 因舍入映射到同一 ordinal
+    const minEnd = i === 0 ? 1 : sections[i - 1].endOrdinal + 1;
     sections.push({
       endOrdinal: i === sectionCharCounts.length - 1
         ? Number.MAX_SAFE_INTEGER
-        : Math.round(cumulativeRatio * 10_000), // 10000 作为上界，实际由调用方截止
+        : Math.max(rawEnd, minEnd), // 按字数占比映射到句子 ordinal，防舍入吞句
       charCount: sectionCharCounts[i],
     });
   }
