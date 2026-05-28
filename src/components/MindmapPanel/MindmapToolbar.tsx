@@ -1,4 +1,4 @@
-import { Loader2, Maximize2 } from 'lucide-react';
+import { ChevronsDownUp, ChevronsUpDown, Loader2, Maximize2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
@@ -41,16 +41,19 @@ export function MindmapToolbar({
         </span>
 
         {activePanel === 'mindmap' && (
-          <select
-            className="h-7 w-24 rounded-md border border-border/50 bg-background px-2 text-xs font-medium text-foreground outline-none transition-colors hover:bg-accent/50 focus:border-primary/40"
-            value={outlineExpandMode}
-            onChange={(e) => onOutlineExpandModeChange(e.target.value as OutlineExpandMode)}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0"
+            title={outlineExpandMode === 'all' ? '折叠全部' : '展开全部'}
+            onClick={() =>
+              onOutlineExpandModeChange(outlineExpandMode === 'all' ? 'level1' : 'all')
+            }
           >
-            <option value="level1">一级目录</option>
-            <option value="level2">二级目录</option>
-            <option value="all">全部展开</option>
-            {outlineExpandMode === 'custom' && <option value="custom">自定义</option>}
-          </select>
+            {outlineExpandMode === 'all'
+              ? <ChevronsDownUp className="h-3.5 w-3.5" />
+              : <ChevronsUpDown className="h-3.5 w-3.5" />}
+          </Button>
         )}
 
         <span className="flex-1" />

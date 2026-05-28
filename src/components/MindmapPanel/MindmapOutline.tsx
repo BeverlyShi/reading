@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Loader2, Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
+import { normalizeHref } from '@/utils/hrefUtils';
 import { flatToHierarchy } from './mindmapLayout';
 import type { LayoutNode } from './mindmapLayout';
 import type { NewMindmapNode } from '@/types/mindmap';
@@ -43,9 +44,10 @@ interface OutlineItemProps {
   nodeIdsWithChildren: Set<string>;
   nodeIdsWithSentences: Set<string>;
   selectedNodeId: string | null;
+  isChapterRead: (href: string | null | undefined) => boolean;
   onToggleCollapse: (id: string) => void;
   onJumpToSource: (node: NewMindmapNode) => void;
-  onSelect: (id: string) => void;
+  onSelect: (id: string | null) => void;
 }
 
 function OutlineItem({
@@ -55,6 +57,7 @@ function OutlineItem({
   nodeIdsWithChildren,
   nodeIdsWithSentences,
   selectedNodeId,
+  isChapterRead,
   onToggleCollapse,
   onJumpToSource,
   onSelect,
@@ -63,30 +66,40 @@ function OutlineItem({
   const depth       = layoutNode.depth;
   const children    = layoutNode.children ?? [];
   const hasChildren = nodeIdsWithChildren.has(node.id);
+  const isUnreadChapter = node.nodeType === 'core_argument' && !isChapterRead(node.chapterRef);
   const isCollapsed = collapsedIds.has(node.id);
   const isClickable = node.nodeType !== 'root';
   const hasSentences = node.nodeType === 'root' || nodeIdsWithSentences.has(node.id);
 
-  // 信号 A：当前章节，仅 core_argument 显示细左边框，无背景
+  // 信号 A：当前章节，由阅读位置驱动
   const isChapterActive = node.nodeType === 'core_argument' && sameHref(node.chapterRef, activeHref);
-  // 信号 B：用户点击选中，精确到单个节点
+  // 信号 B：用户点击选中，精确到论点/论据节点
   const isSelected = node.id === selectedNodeId;
+
+  // 当前章节变化时，自动滚动到高亮行
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (isChapterActive && rowRef.current) {
+      rowRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [isChapterActive]);
 
   return (
     <>
       <div
+        ref={rowRef}
         className={cn(
           'flex items-center gap-1 py-[3px] pr-2 rounded select-none',
           'border-l-2 transition-colors',
-          isSelected         ? 'border-primary bg-primary/15'
-          : isChapterActive  ? 'border-primary'
+          isSelected         ? 'border-primary bg-primary/15 ring-1 ring-primary/20'
+          : isChapterActive  ? 'border-amber-500 bg-amber-500/15'
           :                    'border-transparent',
           isClickable && 'cursor-pointer hover:bg-accent/50',
         )}
         style={{ paddingLeft: depth === 0 ? 8 : depth * 12 }}
         onClick={() => {
           if (!isClickable) return;
-          onSelect(node.id);
+          onSelect(node.nodeType === 'core_argument' ? null : node.id);
           onJumpToSource(node);
         }}
       >
@@ -98,6 +111,7 @@ function OutlineItem({
               e.stopPropagation();
               onToggleCollapse(node.id);
             }}
+            title={isUnreadChapter ? '未读章节' : undefined}
           >
             <ChevronRight
               className={cn(
@@ -120,6 +134,8 @@ function OutlineItem({
                 ? 'border border-muted-foreground/25 bg-transparent'
                 : isSelected
                   ? 'bg-primary'
+                  : isChapterActive
+                    ? 'bg-amber-500'
                   : [
                       node.nodeType === 'core_argument' && 'bg-primary/70',
                       node.nodeType === 'sub_argument'  && 'bg-primary/40',
@@ -136,6 +152,7 @@ function OutlineItem({
             'truncate min-w-0 transition-opacity',
             !hasSentences && node.nodeType !== 'root' && 'opacity-50',
             isSelected && 'font-medium',
+            isChapterActive && 'text-amber-900 dark:text-amber-200',
             node.nodeType === 'root'          && 'text-xs font-bold',
             node.nodeType === 'core_argument' && 'text-xs font-semibold',
             node.nodeType === 'sub_argument'  && 'text-xs',
@@ -157,6 +174,7 @@ function OutlineItem({
             nodeIdsWithChildren={nodeIdsWithChildren}
             nodeIdsWithSentences={nodeIdsWithSentences}
             selectedNodeId={selectedNodeId}
+            isChapterRead={isChapterRead}
             onToggleCollapse={onToggleCollapse}
             onJumpToSource={onJumpToSource}
             onSelect={onSelect}
@@ -179,6 +197,7 @@ export function MindmapOutline({
   const bookStatus            = useMindmapStore((s) => s.bookStatus);
   const phase2Progress        = useMindmapStore((s) => s.phase2Progress);
   const nodeIdsWithSentences  = useMindmapStore((s) => s.nodeIdsWithSentences);
+  const readChapters          = useMindmapStore((s) => s.readChapters);
 
   const [collapsedIds,   setCollapsedIds]   = useState<Set<string>>(new Set());
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -204,16 +223,87 @@ export function MindmapOutline({
     return new Set(visibleNodes.map((node) => node.parentId).filter(Boolean) as string[]);
   }, [visibleNodes]);
 
+  const isChapterRead = useMemo(() => {
+    return (href: string | null | undefined) => {
+      if (!href) return false;
+      const normalized = normalizeHref(href);
+      return readChapters.has(href) || readChapters.has(normalized);
+    };
+  }, [readChapters]);
+
+  // expandMode 驱动折叠；叠加防剧透
+  // 声明在 activeHref effect 之前，确保同一渲染周期内先跑此 effect
   useEffect(() => {
     if (expandMode === 'custom') return;
+
+    let base: Set<string>;
     if (expandMode === 'all' || !expandedHierarchyRoot) {
-      setCollapsedIds(new Set());
-      return;
+      base = new Set();
+    } else {
+      base = getCollapsedIdsFromDepth(
+        expandedHierarchyRoot as unknown as LayoutNode,
+        expandMode === 'level1' ? 0 : 1,
+      );
     }
-    setCollapsedIds(
-      getCollapsedIdsFromDepth(expandedHierarchyRoot as unknown as LayoutNode, expandMode === 'level1' ? 0 : 1),
+
+    // 根节点（书名）始终展开，不参与任何折叠逻辑
+    const rootNode = visibleNodes.find((n) => n.nodeType === 'root');
+    if (rootNode) base.delete(rootNode.id);
+
+    // 防剧透：无论 expandMode 是什么，未读章节节点始终折叠
+    visibleNodes
+      .filter((n) => n.nodeType === 'core_argument' && !isChapterRead(n.chapterRef))
+      .forEach((n) => base.add(n.id));
+
+    setCollapsedIds(base);
+  }, [expandMode, expandedHierarchyRoot, visibleNodes, isChapterRead]);
+
+  // 章节切换时自动展开当前章节（functional update，叠加在 expandMode effect 之上）
+  // 声明在 expandMode effect 之后，确保同一渲染周期内后跑
+  // 仅在 activeHref 真正变化时执行，用户点工具栏按钮不触发此逻辑
+  const prevActiveHrefRef = useRef<string | null>(null);
+  useEffect(() => {
+    const chapterChanged = activeHref !== prevActiveHrefRef.current;
+    prevActiveHrefRef.current = activeHref;
+    if (!chapterChanged) return; // 章节未变（工具栏切换、节点更新等），直接跳过
+
+    if (!activeHref) return;
+    const activeChapter = visibleNodes.find(
+      (n) => n.nodeType === 'core_argument' && sameHref(n.chapterRef, activeHref),
     );
-  }, [expandMode, expandedHierarchyRoot]);
+    if (!activeChapter) return;
+    setCollapsedIds((prev) => {
+      if (!prev.has(activeChapter.id)) return prev;
+      const next = new Set(prev);
+      next.delete(activeChapter.id);
+      return next;
+    });
+    if (expandMode !== 'custom') onExpandModeChange('custom');
+  }, [activeHref, visibleNodes, expandMode, onExpandModeChange]);
+
+  // custom 模式下，新增已读章节时自动从 collapsedIds 移除（解锁展开）
+  // 非 custom 模式时由上方 expandMode useEffect 重新计算，此处无需处理
+  const prevReadChaptersRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const newlyRead: string[] = [];
+    readChapters.forEach((href) => {
+      if (!prevReadChaptersRef.current.has(href)) newlyRead.push(href);
+    });
+    prevReadChaptersRef.current = new Set(readChapters);
+    if (newlyRead.length === 0 || expandMode !== 'custom') return;
+
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      visibleNodes
+        .filter(
+          (n) =>
+            n.nodeType === 'core_argument' &&
+            newlyRead.some((h) => sameHref(h, n.chapterRef)),
+        )
+        .forEach((n) => next.delete(n.id));
+      return next;
+    });
+  }, [readChapters, visibleNodes, expandMode]);
 
   const toggleCollapse = (id: string) => {
     onExpandModeChange('custom');
@@ -273,6 +363,7 @@ export function MindmapOutline({
             nodeIdsWithChildren={nodeIdsWithChildren}
             nodeIdsWithSentences={nodeIdsWithSentences}
             selectedNodeId={selectedNodeId}
+            isChapterRead={isChapterRead}
             onToggleCollapse={toggleCollapse}
             onJumpToSource={onJumpToSource}
             onSelect={setSelectedNodeId}
