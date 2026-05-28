@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Lock, Loader2 } from 'lucide-react';
+import { Lock, Loader2, Quote } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
@@ -13,6 +13,8 @@ import type { LayoutNode } from './mindmapLayout';
 
 const NODE_WIDTH   = 150;
 const NODE_HEIGHT  = 34;
+// Width of the clickable source-icon strip at the right edge of a node
+const SOURCE_ICON_W = 18;
 const LEVEL_HEIGHT = 60;
 const SIBLING_GAP  = 10;
 
@@ -70,9 +72,10 @@ function buildBezierPath(
 interface TreeNodeProps {
   layoutNode: LayoutNode;
   isSelected: boolean;
+  hasSentences: boolean;
 }
 
-function TreeNode({ layoutNode, isSelected }: TreeNodeProps) {
+function TreeNode({ layoutNode, isSelected, hasSentences }: TreeNodeProps) {
   const node = layoutNode.data.raw;
   const x    = layoutNode.x - NODE_WIDTH / 2;
   const y    = layoutNode.y - NODE_HEIGHT / 2;
@@ -87,11 +90,20 @@ function TreeNode({ layoutNode, isSelected }: TreeNodeProps) {
       >
         {/* @ts-expect-error xmlns is needed for foreignObject children */}
         <div xmlns="http://www.w3.org/1999/xhtml"
-          className={getNodeClasses(layoutNode.depth, isSelected, node.isLocked)}
+          className={cn(
+            getNodeClasses(layoutNode.depth, isSelected, node.isLocked),
+            'relative',
+          )}
         >
           <span className="truncate min-w-0">{node.label}</span>
           {node.isLocked && (
             <Lock className="shrink-0 h-2.5 w-2.5 opacity-50" />
+          )}
+          {/* Source icon — visual only, click handled by rect below */}
+          {hasSentences && (
+            <span className="absolute right-1 top-1/2 -translate-y-1/2 pointer-events-none">
+              <Quote className="h-2.5 w-2.5 opacity-40" />
+            </span>
           )}
         </div>
       </foreignObject>
@@ -106,6 +118,16 @@ function TreeNode({ layoutNode, isSelected }: TreeNodeProps) {
         style={{ cursor: 'pointer' }}
       />
 
+      {/* Source-icon hit area — overlaid on right edge, takes priority in handleClick */}
+      {hasSentences && (
+        <rect
+          x={x + NODE_WIDTH - SOURCE_ICON_W} y={y}
+          width={SOURCE_ICON_W} height={NODE_HEIGHT}
+          fill="transparent"
+          data-source-nodeid={node.id}
+          style={{ cursor: 'pointer' }}
+        />
+      )}
     </g>
   );
 }
@@ -117,9 +139,10 @@ export function MindmapRenderer({
   direction = 'top-down',
   initialTargetNodeId,
 }: MindmapRendererProps) {
-  const nodes             = useMindmapStore(s => s.nodes);
-  const isAnalysisRunning = useMindmapStore(s => s.isAnalysisRunning);
-  const userEditNode      = useMindmapStore(s => s.userEditNode);
+  const nodes                = useMindmapStore(s => s.nodes);
+  const isAnalysisRunning    = useMindmapStore(s => s.isAnalysisRunning);
+  const userEditNode         = useMindmapStore(s => s.userEditNode);
+  const nodeIdsWithSentences = useMindmapStore(s => s.nodeIdsWithSentences);
 
   const isEmpty   = nodes.filter(n => !n.isDeleted).length === 0;
   const isRunning = isAnalysisRunning;
@@ -230,6 +253,15 @@ export function MindmapRenderer({
   const handleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     if (zp.wasDrag()) return;
 
+    // Source-icon click: open source quote bubble (check before data-nodeid)
+    const iconEl = (e.target as Element).closest('[data-source-nodeid]');
+    if (iconEl) {
+      const id   = iconEl.getAttribute('data-source-nodeid')!;
+      const node = nodes.find(n => n.id === id);
+      if (node) onJumpToSource(node);
+      return;
+    }
+
     const nodeEl = (e.target as Element).closest('[data-nodeid]');
     if (nodeEl) {
       const id = nodeEl.getAttribute('data-nodeid')!;
@@ -241,7 +273,7 @@ export function MindmapRenderer({
     // Click on empty space → deselect
     setSelectedNodeId(null);
     setCtxMenu(null);
-  }, [zp]);
+  }, [zp, nodes, onJumpToSource]);
 
   const handleDoubleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const nodeEl = (e.target as Element).closest('[data-nodeid]');
@@ -303,6 +335,7 @@ export function MindmapRenderer({
                 key={n.data.raw.id}
                 layoutNode={n}
                 isSelected={selectedNodeId === n.data.raw.id}
+                hasSentences={nodeIdsWithSentences.has(n.data.raw.id)}
               />
             ))}
 
