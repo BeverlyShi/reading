@@ -8,6 +8,7 @@ import { MindmapOutline } from './MindmapOutline';
 import { MindmapFullscreen } from './MindmapFullscreen';
 import type { Book } from '@/types/book';
 import type { NewMindmapNode } from '@/types/mindmap';
+import type { OutlineExpandMode } from './MindmapOutline';
 
 interface MindmapPanelProps {
   book: Book;
@@ -42,11 +43,16 @@ export function MindmapPanel({
   const [targetNodeId, setTargetNodeId]   = useState<string | null>(null);
   const [userPanelWidth, setUserPanelWidth] = useState(PANEL_WIDTH);
   const [isResizing, setIsResizing]        = useState(false);
+  const [outlineExpandMode, setOutlineExpandMode] = useState<OutlineExpandMode>('level1');
 
   // Load persisted panel width on mount
   useEffect(() => {
     getPanelWidth(PANEL_WIDTH).then(setUserPanelWidth);
   }, []);
+
+  useEffect(() => {
+    setOutlineExpandMode('level1');
+  }, [book.id]);
 
   // Keep a ref so resize handlers always read the latest value without stale closures
   const userPanelWidthRef = useRef(userPanelWidth);
@@ -174,12 +180,16 @@ export function MindmapPanel({
 
       <MindmapToolbar
         activePanel={activePanel}
+        outlineExpandMode={outlineExpandMode}
+        onOutlineExpandModeChange={setOutlineExpandMode}
         onClose={onClosePanel}
         onExpandFullscreen={() => openFullscreen(null)}
       />
       {panelOpen && activePanel === 'mindmap' && (
         <MindmapOutline
           activeHref={activeHref}
+          expandMode={outlineExpandMode}
+          onExpandModeChange={setOutlineExpandMode}
           onJumpToSource={onJumpToSource}
         />
       )}

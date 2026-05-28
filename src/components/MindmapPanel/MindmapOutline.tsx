@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, Loader2, Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
@@ -10,8 +10,12 @@ import type { NewMindmapNode } from '@/types/mindmap';
 
 interface MindmapOutlineProps {
   activeHref: string | null;
+  expandMode: OutlineExpandMode;
+  onExpandModeChange: (mode: OutlineExpandMode) => void;
   onJumpToSource: (node: NewMindmapNode) => void;
 }
+
+export type OutlineExpandMode = 'level1' | 'level2' | 'all' | 'custom';
 
 // ── href 比较 ──────────────────────────────────────────────────────────────
 
@@ -21,12 +25,22 @@ function sameHref(a: string | null | undefined, b: string | null | undefined): b
   return clean(a) === clean(b);
 }
 
+function getCollapsedIdsFromDepth(root: LayoutNode, collapsedDepth: number): Set<string> {
+  return new Set(
+    root
+      .descendants()
+      .filter((node) => node.depth >= collapsedDepth && (node.children?.length ?? 0) > 0)
+      .map((node) => (node.data.raw as unknown as NewMindmapNode).id),
+  );
+}
+
 // ── 大纲行 ─────────────────────────────────────────────────────────────────
 
 interface OutlineItemProps {
   layoutNode: LayoutNode;
   activeHref: string | null;
   collapsedIds: Set<string>;
+  nodeIdsWithChildren: Set<string>;
   nodeIdsWithSentences: Set<string>;
   selectedNodeId: string | null;
   onToggleCollapse: (id: string) => void;
@@ -38,6 +52,7 @@ function OutlineItem({
   layoutNode,
   activeHref,
   collapsedIds,
+  nodeIdsWithChildren,
   nodeIdsWithSentences,
   selectedNodeId,
   onToggleCollapse,
@@ -47,7 +62,7 @@ function OutlineItem({
   const node        = layoutNode.data.raw as unknown as NewMindmapNode;
   const depth       = layoutNode.depth;
   const children    = layoutNode.children ?? [];
-  const hasChildren = children.length > 0;
+  const hasChildren = nodeIdsWithChildren.has(node.id);
   const isCollapsed = collapsedIds.has(node.id);
   const isClickable = node.nodeType !== 'root';
   const hasSentences = node.nodeType === 'root' || nodeIdsWithSentences.has(node.id);
@@ -139,6 +154,7 @@ function OutlineItem({
             layoutNode={child}
             activeHref={activeHref}
             collapsedIds={collapsedIds}
+            nodeIdsWithChildren={nodeIdsWithChildren}
             nodeIdsWithSentences={nodeIdsWithSentences}
             selectedNodeId={selectedNodeId}
             onToggleCollapse={onToggleCollapse}
@@ -152,7 +168,12 @@ function OutlineItem({
 
 // ── MindmapOutline ─────────────────────────────────────────────────────────
 
-export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlineProps) {
+export function MindmapOutline({
+  activeHref,
+  expandMode,
+  onExpandModeChange,
+  onJumpToSource,
+}: MindmapOutlineProps) {
   const allNodes              = useMindmapStore((s) => s.nodes);
   const isAnalysisRunning     = useMindmapStore((s) => s.isAnalysisRunning);
   const bookStatus            = useMindmapStore((s) => s.bookStatus);
@@ -170,11 +191,32 @@ export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlinePro
   }, [allNodes]);
 
   const hierarchyRoot = useMemo(
+    () => flatToHierarchy(visibleNodes as unknown as import('./mindmapLayout').BaseNode[], collapsedIds),
+    [collapsedIds, visibleNodes],
+  );
+
+  const expandedHierarchyRoot = useMemo(
     () => flatToHierarchy(visibleNodes as unknown as import('./mindmapLayout').BaseNode[], new Set()),
     [visibleNodes],
   );
 
+  const nodeIdsWithChildren = useMemo(() => {
+    return new Set(visibleNodes.map((node) => node.parentId).filter(Boolean) as string[]);
+  }, [visibleNodes]);
+
+  useEffect(() => {
+    if (expandMode === 'custom') return;
+    if (expandMode === 'all' || !expandedHierarchyRoot) {
+      setCollapsedIds(new Set());
+      return;
+    }
+    setCollapsedIds(
+      getCollapsedIdsFromDepth(expandedHierarchyRoot as unknown as LayoutNode, expandMode === 'level1' ? 0 : 1),
+    );
+  }, [expandMode, expandedHierarchyRoot]);
+
   const toggleCollapse = (id: string) => {
+    onExpandModeChange('custom');
     setCollapsedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -228,6 +270,7 @@ export function MindmapOutline({ activeHref, onJumpToSource }: MindmapOutlinePro
             layoutNode={hierarchyRoot as unknown as LayoutNode}
             activeHref={activeHref}
             collapsedIds={collapsedIds}
+            nodeIdsWithChildren={nodeIdsWithChildren}
             nodeIdsWithSentences={nodeIdsWithSentences}
             selectedNodeId={selectedNodeId}
             onToggleCollapse={toggleCollapse}
