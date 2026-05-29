@@ -1,60 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, List, X, Settings2, Network, Sparkles } from 'lucide-react';
-import { toast } from 'sonner';
+import { ChevronLeft, ChevronRight, List, Settings2, Network, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { Sheet, SheetTrigger, SheetClose, SheetContent } from '@/components/ui/sheet';
+import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
+import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { getPlaceholderColor } from '@/lib/cover';
 import { useEpub, THEME_COLORS } from '@/hooks/useEpub';
 import type { ReaderTheme } from '@/types/book';
 import { useBookStore, getBookSource } from '@/stores/bookStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useTranslationStore } from '@/stores/translationStore';
-import { useMindmapStore } from '@/stores/mindmapStore';
-import { useBookImportPipeline } from '@/hooks/useBookImportPipeline';
 import { useChapterReadTimer } from '@/hooks/useChapterReadTimer';
+import { translate } from '@/services/translationService';
+import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
+import { useMindmapPanel } from '@/hooks/useMindmapPanel';
 import { getSentencesForNode } from '@/services/mindmapServiceV2';
 import { MindmapPanel } from '@/components/MindmapPanel';
 import { SourceQuoteBubble } from '@/components/MindmapPanel/SourceQuoteBubble';
-import { translate } from '@/services/translationService';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { SelectionActionBar } from '@/components/SelectionActionBar';
-import { READER_FONTS, READER_FONT_SIZES } from '@/types/book';
+import { CoverLoading } from '@/components/CoverLoading';
+import { TocPanel, matchesLocation } from '@/components/TocPanel';
+import { SettingsContent } from '@/components/SettingsContent';
+import { ResizeOverlay } from '@/components/ResizeOverlay';
 import type { TocItem } from '@/types/book';
-import type { SelectionParams } from '@/types/translation';
 import type { NewMindmapNode, Sentence } from '@/types/mindmap';
+import type { SelectionParams } from '@/types/translation';
 
-// ── Keyboard helper ────────────────────────────────────────────────────────
-
-/**
- * Returns true when the keyboard event originates from an editable element.
- * Used to suppress reader shortcuts (arrow keys, space, page keys) so they
- * don't interfere with typing or button activation.
- */
-function isEditableTarget(e: KeyboardEvent): boolean {
-  const el = e.target as HTMLElement | null;
-  if (!el) return false;
-  const tag = el.tagName.toUpperCase();
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    tag === 'BUTTON' ||
-    tag === 'A' ||
-    el.isContentEditable
-  );
-}
 
 // ── TOC helpers ────────────────────────────────────────────────────────────
-
-function matchesLocation(itemHref: string, locationHref: string): boolean {
-  const clean = (h: string) => h.split('#')[0].split('/').pop() ?? '';
-  const a = clean(itemHref);
-  const b = clean(locationHref);
-  return a !== '' && b !== '' && (a === b || a.includes(b) || b.includes(a));
-}
 
 function findActiveHref(toc: TocItem[], locationHref: string): string | null {
   for (const item of toc) {
@@ -74,7 +47,7 @@ function findChapterLabel(toc: TocItem[], locationHref: string): string {
   return '';
 }
 
-// ── TOC panel ─────────────────────────────────────────────────────────────
+
 
 // ── Reader area dimension helpers ───────────────────────────────────────────
 
@@ -89,165 +62,7 @@ function getReaderWidth(el: HTMLDivElement | null): number {
 function getReaderHeight(el: HTMLDivElement | null): number {
   return el?.offsetHeight ?? READER_AREA_FALLBACK_HEIGHT;
 }
-
-interface TocPanelProps {
-  toc: TocItem[];
-  activeHref: string | null;
-  onSelect: (href: string) => void;
-  onClose: () => void;
-}
-
-function TocPanel({ toc, activeHref, onSelect, onClose }: TocPanelProps) {
-  useEffect(() => {
-    if (!activeHref) return;
-    const t = setTimeout(() => {
-      document
-        .querySelector(`[data-toc-href="${CSS.escape(activeHref)}"]`)
-        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 120);
-    return () => clearTimeout(t);
-  }, [activeHref]);
-
-  return (
-    <div className="absolute inset-0 z-20 flex">
-      <div className="w-72 flex flex-col bg-background/75 backdrop-blur-2xl border-r border-white/10 shadow-2xl">
-        <div className="h-11 flex items-center justify-between px-4 shrink-0 border-b border-white/10">
-          <span className="text-sm font-medium">目录</span>
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onClose}>
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-        <ScrollArea className="flex-1 min-h-0">
-          <div className="py-2">
-            {toc.length > 0
-              ? <TocItems items={toc} depth={0} activeHref={activeHref} onSelect={onSelect} onClose={onClose} />
-              : <p className="px-4 py-3 text-xs text-muted-foreground">暂无目录</p>
-            }
-          </div>
-        </ScrollArea>
-      </div>
-      <div className="flex-1 bg-black/20 backdrop-blur-[1px]" onClick={onClose} />
-    </div>
-  );
-}
-
-interface TocItemsProps {
-  items: TocItem[];
-  depth: number;
-  activeHref: string | null;
-  onSelect: (href: string) => void;
-  onClose: () => void;
-}
-
-function TocItems({ items, depth, activeHref, onSelect, onClose }: TocItemsProps) {
-  return (
-    <>
-      {items.map(item => {
-        const isActive = activeHref ? matchesLocation(item.href, activeHref) : false;
-        return (
-          <div key={item.id}>
-            <button
-              data-toc-href={item.href}
-              style={{ paddingLeft: `${16 + depth * 16}px` }}
-              className={cn(
-                'w-full text-left py-2 pr-4 text-sm rounded-sm transition-colors',
-                'hover:bg-muted/50 active:bg-muted',
-                isActive ? 'text-primary font-medium bg-primary/8' : 'text-foreground/80'
-              )}
-              onClick={() => { onSelect(item.href); onClose(); }}
-            >
-              {item.label}
-            </button>
-            {item.subitems.length > 0 && (
-              <TocItems items={item.subitems} depth={depth + 1} activeHref={activeHref} onSelect={onSelect} onClose={onClose} />
-            )}
-          </div>
-        );
-      })}
-    </>
-  );
-}
-
-// ── Cover loading screen ───────────────────────────────────────────────────
-
-interface CoverLoadingProps {
-  title: string;
-  author: string;
-  coverData?: string;
-  /** 'show' = fully visible, 'fade' = fading out, 'done' = unmounted */
-  phase: 'show' | 'fade';
-}
-
-function CoverLoading({ title, author, coverData, phase }: CoverLoadingProps) {
-  const placeholderColor = getPlaceholderColor(title);
-
-  return (
-    <div
-      className={cn(
-        'absolute inset-0 z-10 flex flex-col items-center justify-center',
-        'transition-opacity duration-700 ease-in-out',
-        phase === 'fade' ? 'opacity-0 pointer-events-none' : 'opacity-100'
-      )}
-      style={{ willChange: 'opacity' }}
-    >
-      {/* Blurred cover background */}
-      {coverData ? (
-        <div
-          className="absolute inset-0"
-          style={{
-            backgroundImage: `url(${coverData})`,
-            backgroundSize: 'cover',
-            backgroundPosition: 'center',
-            filter: 'blur(28px)',
-            transform: 'scale(1.15)',
-          }}
-        />
-      ) : (
-        <div className="absolute inset-0" style={{ backgroundColor: placeholderColor }} />
-      )}
-
-      {/* Dim overlay */}
-      <div className="absolute inset-0 bg-black/55" />
-
-      {/* Content card */}
-      <div className="relative flex flex-col items-center gap-5">
-        {/* Cover thumbnail */}
-        <div className="h-40 w-auto rounded-xl overflow-hidden shadow-2xl ring-1 ring-white/10">
-          {coverData ? (
-            <img src={coverData} alt={title} className="h-full w-auto object-cover" />
-          ) : (
-            <div
-              className="h-full w-28 flex items-end p-3"
-              style={{ backgroundColor: placeholderColor }}
-            >
-              <span className="text-white/80 text-xs font-medium leading-snug line-clamp-3">{title}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Title + author */}
-        <div className="text-center px-8">
-          <p className="text-white font-semibold text-[15px] leading-snug">{title}</p>
-          {author && (
-            <p className="text-white/55 text-sm mt-1">{author}</p>
-          )}
-        </div>
-
-        {/* Indeterminate progress bar — uses transform only (compositor thread) */}
-        <div className="relative w-44 h-[2px] rounded-full overflow-hidden bg-white/20">
-          <div
-            className="absolute left-0 h-full w-[45%] rounded-full bg-white/75"
-            style={{ animation: 'indeterminate 1.6s ease-in-out infinite', willChange: 'transform' }}
-          />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ── Main component ─────────────────────────────────────────────────────────
-
-type RightPanel = 'mindmap' | 'chat';
 
 export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () => void }) {
   const book         = useBookStore(s => s.books.find(b => b.id === bookId));
@@ -312,6 +127,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     // onMouseEnter/onMouseLeave 直接驱动按钮显隐，100% 可靠。
   }, [showNav, scheduleHide]);
 
+
   // ── Translation ───────────────────────────────────────────────────────────
   const {
     bubble, setBubble, closeBubble,
@@ -323,7 +139,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   useEffect(() => { loadApiKey(); }, [loadApiKey]);
   useEffect(() => { setApiKeyDraft(apiKey); }, [apiKey]);
 
-  // 第一步：选区稳定后显示操作条，不发翻译请求
+  // Step 1: selection stable, show action bar (no translate request yet)
   const handleSelected = useCallback((params: SelectionParams) => {
     const { cfiRange, selectedText, contextSentence, x, y, yBottom } = params;
     setBubble({
@@ -334,7 +150,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     });
   }, [setBubble]);
 
-  // 第二步（翻译）：用户点击操作条「翻译」按钮后触发
+  // Step 2 (translate): user clicks translate on action bar
   const handleActionBarTranslate = useCallback(async () => {
     if (!apiKey) {
       setBubble({ showActionBar: false, visible: true, loading: false,
@@ -350,7 +166,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     }
   }, [apiKey, bubble.selectedText, bubble.contextSentence, setBubble]);
 
-  // 第二步（收藏）：用户点击操作条「收藏」按钮后直接保存，无需翻译
+  // Step 2 (bookmark): save directly, no translation
   const handleActionBarSave = useCallback(async () => {
     if (!book || !bubble.selectedText) return;
     const isWord = bubble.selectedText.trim().split(/\s+/).length <= 4;
@@ -366,7 +182,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       });
       addHighlight(bubble.cfiRange, t.id);
     } catch {
-      // 收藏失败静默处理，不打断用户
+      // Silent fail for bookmark
     }
     closeBubble();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -440,57 +256,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     prev().finally(() => { isAnimatingRef.current = false; });
   }, [prev]);
 
-  // ── Mind map ──────────────────────────────────────────────────────────────
-  const panelOpen   = useMindmapStore(s => s.panelOpen);
-  const loadMindmap = useMindmapStore(s => s.loadMindmap);
-  const setPanelOpen = useMindmapStore(s => s.setPanelOpen);
-  const markChapterRead = useMindmapStore(s => s.markChapterRead);
-  const [activeRightPanel, setActiveRightPanel] = useState<RightPanel>('mindmap');
-  const [previousRightPanel, setPreviousRightPanel] = useState<RightPanel | null>(null);
-
-  const showRightPanel = useCallback((panel: RightPanel) => {
-    if (panelOpen && activeRightPanel !== panel) {
-      setPreviousRightPanel(activeRightPanel);
-    } else if (!panelOpen) {
-      setPreviousRightPanel(null);
-    }
-    setActiveRightPanel(panel);
-    setPanelOpen(true);
-  }, [activeRightPanel, panelOpen, setPanelOpen]);
-
-  const closeRightPanel = useCallback(() => {
-    if (previousRightPanel) {
-      setActiveRightPanel(previousRightPanel);
-      setPreviousRightPanel(null);
-      return;
-    }
-    setPanelOpen(false);
-  }, [previousRightPanel, setPanelOpen]);
-
-  const handleReaderMindmapClick = useCallback(() => {
-    if (panelOpen && activeRightPanel === 'mindmap') {
-      setPanelOpen(false);
-      setPreviousRightPanel(null);
-      return;
-    }
-    showRightPanel('mindmap');
-  }, [activeRightPanel, panelOpen, setPanelOpen, showRightPanel]);
-
-  const handleActionBarInspire = useCallback(() => {
-    setBubble({ showActionBar: false });
-    showRightPanel('chat');
-  }, [setBubble, showRightPanel]);
-
-  // 两阶段流水线（替换 useMindmapCollector）
-  // 必须在 epub ready 之后才触发，否则 getBook() 返回 null
-  useBookImportPipeline(book ?? null, getBook, ready);
-
-  // 加载脑图数据；每次打开书籍时重置面板为关闭状态
-  useEffect(() => {
-    if (!ready || !book) return;
-    loadMindmap(book.id);
-    setPanelOpen(false);
-  }, [ready, book?.id, loadMindmap, setPanelOpen]);
 
   // ── 原文跳转 V2 ──────────────────────────────────────────────────────────
   const [sourceQuote, setSourceQuote] = useState<{
@@ -607,6 +372,17 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsLoaded, ready]);
 
+
+  // ── Mind map ──────────────────────────────────────────────────────────────
+  const {
+    panelOpen,
+    activeRightPanel,
+    markChapterRead,
+    showRightPanel,
+    closeRightPanel,
+    handleReaderMindmapClick,
+    handleActionBarInspire,
+  } = useMindmapPanel({ book, getBook, ready });
   // ── Settings handlers (update rendition + persist) ────────────────────────
   const handleFontFamily = useCallback((value: string) => {
     setFontFamily(value);
@@ -622,6 +398,11 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     setTheme(t);
     updateSettings({ theme: t });
   }, [setTheme, updateSettings]);
+  const handleSaveApiKey = useCallback(() => {
+    setApiKey(apiKeyDraft);
+    setTimeout(() => setSettingsOpen(false), 1000);
+  }, [apiKeyDraft, setApiKey]);
+
 
   // ── Cover loading phase ───────────────────────────────────────────────────
   const [coverPhase, setCoverPhase] = useState<'show' | 'fade' | 'done'>('show');
@@ -718,55 +499,12 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   }, [location, bookId, saveProgress, chapterLabel]);
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
-  //
-  // Uses keydown (not keyup) for snappier feedback and correct preventDefault
-  // behaviour on Space / PageDown / PageUp (which must suppress browser scroll).
-  //
-  // Supported keys (BEV-17):
-  //   → / ↓ / PageDown / Space       → next page
-  //   ← / ↑ / PageUp  / Shift+Space  → previous page
-  //
-  // Guards:
-  //   • isEditableTarget — suppressed when focus is on any interactive/editable element
-  //   • tocOpen          — suppressed while TOC overlay is visible
-  const handleKey = useCallback((e: KeyboardEvent) => {
-    // Escape: close action bar / translation bubble → exit immersive → close TOC → exit reader
-    if (e.key === 'Escape') {
-      if (bubble.showActionBar || bubble.visible) { closeBubble(); return; }
-      if (immersive) { setImmersive(false); return; }
-      if (tocOpen) { setTocOpen(false); return; }
-      onClose();
-      return;
-    }
-
-    // No page-turning while TOC is open or focus is on an editable element
-    if (tocOpen) return;
-    if (isEditableTarget(e)) return;
-
-    switch (e.key) {
-      case 'ArrowRight':
-      case 'ArrowDown':
-      case 'PageDown':
-        e.preventDefault();
-        goNext();
-        break;
-      case 'ArrowLeft':
-      case 'ArrowUp':
-      case 'PageUp':
-        e.preventDefault();
-        goPrev();
-        break;
-      case ' ':
-        e.preventDefault();
-        if (e.shiftKey) goPrev(); else goNext();
-        break;
-    }
-  }, [goPrev, goNext, onClose, tocOpen, immersive, bubble.showActionBar, bubble.visible, closeBubble]);
-
-  useEffect(() => {
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [handleKey]);
+  useKeyboardShortcuts({
+    goNext, goPrev, onClose,
+    tocOpen, setTocOpen,
+    immersive, setImmersive,
+    bubble, closeBubble,
+  });
 
   // Disable native wheel scrolling over the reader. In paginated epubjs,
   // horizontal native scroll can otherwise move pages without calling goNext/goPrev.
@@ -908,118 +646,17 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
               className={cn('backdrop-blur-2xl', theme === 'dark' && 'dark')}
               style={{ backgroundColor: `${themeBg}dd`, color: THEME_COLORS[theme].fg }}
             >
-              {/* Header */}
-              <div className="flex items-center justify-between px-4 py-3 border-b border-border/40 shrink-0">
-                <span className="text-sm font-medium">设置</span>
-                <SheetClose render={
-                  <Button variant="ghost" size="icon" className="h-7 w-7" />
-                }>
-                  <X className="h-4 w-4" />
-                </SheetClose>
-              </div>
-
-              <div className="p-4 space-y-4">
-
-                {/* Font family */}
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">字体</p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {READER_FONTS.map(f => (
-                      <button
-                        key={f.value}
-                        style={{ fontFamily: f.value }}
-                        onClick={() => handleFontFamily(f.value)}
-                        className={cn(
-                          'h-9 px-3 rounded-lg text-sm border transition-all text-left truncate',
-                          fontFamily === f.value
-                            ? 'border-primary/50 bg-primary/8 text-primary'
-                            : 'border-border/40 bg-muted/30 hover:bg-muted/60 text-foreground/80'
-                        )}
-                      >
-                        {f.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="h-px bg-border/40" />
-
-                {/* Font size */}
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">字号</p>
-                  <div className="flex gap-1">
-                    {READER_FONT_SIZES.map(size => (
-                      <button
-                        key={size}
-                        onClick={() => handleFontSize(size)}
-                        className={cn(
-                          'flex-1 h-7 rounded-md text-xs transition-all',
-                          fontSize === size
-                            ? 'bg-primary text-primary-foreground'
-                            : 'bg-muted/30 hover:bg-muted/60 text-foreground/70'
-                        )}
-                      >
-                        {size}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="h-px bg-border/40" />
-
-                {/* Theme */}
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">主题</p>
-                  <div className="flex gap-1.5">
-                    {(['light', 'warm', 'dark'] as ReaderTheme[]).map(t => (
-                      <button
-                        key={t}
-                        onClick={() => handleTheme(t)}
-                        className={cn(
-                          'flex-1 flex items-center justify-center gap-1.5 h-8 rounded-lg border text-xs transition-all',
-                          theme === t
-                            ? 'border-primary/50 bg-primary/8 text-primary'
-                            : 'border-border/40 bg-muted/30 hover:bg-muted/60 text-foreground/80'
-                        )}
-                      >
-                        <span
-                          className="w-3 h-3 rounded-full border shrink-0"
-                          style={{ backgroundColor: THEME_COLORS[t].bg, borderColor: THEME_COLORS[t].fg + '40' }}
-                        />
-                        {t === 'light' ? '浅色' : t === 'warm' ? '暖色' : '深色'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="h-px bg-border/40" />
-
-                {/* DeepSeek API Key */}
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">翻译 · DeepSeek Key</p>
-                  <div className="flex gap-1.5">
-                    <Input
-                      type="password"
-                      placeholder="sk-..."
-                      value={apiKeyDraft}
-                      onChange={e => setApiKeyDraft(e.target.value)}
-                      className="h-7 text-xs flex-1 dark:text-foreground"
-                    />
-                    <button
-                      onClick={() => {
-                        setApiKey(apiKeyDraft);
-                        toast.success('API Key 已保存');
-                        setTimeout(() => setSettingsOpen(false), 1000);
-                      }}
-                      className="h-7 px-2 rounded-md text-xs shrink-0 bg-primary text-primary-foreground dark:bg-white/10 dark:text-foreground dark:border dark:border-white/20"
-                    >
-                      保存
-                    </button>
-                  </div>
-                </div>
-
-
-              </div>
+              <SettingsContent
+                fontFamily={fontFamily}
+                fontSize={fontSize}
+                theme={theme}
+                apiKeyDraft={apiKeyDraft}
+                onFontFamily={handleFontFamily}
+                onFontSize={handleFontSize}
+                onTheme={handleTheme}
+                onApiKeyDraft={setApiKeyDraft}
+                onSaveApiKey={handleSaveApiKey}
+              />
             </SheetContent>
           </Sheet>
         </div>
@@ -1155,40 +792,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         )}
 
         {/* Resize blur overlay — Apple Books style (BEV-19) */}
-        {ready && (
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              zIndex: 18,
-              backdropFilter: resizeOverlay.backdrop,
-              background: resizeOverlay.bg,
-              opacity: isResizing ? 1 : 0,
-              visibility: isResizing ? 'visible' : 'hidden',
-              transition: isResizing
-                ? 'opacity 180ms ease'
-                : 'opacity 220ms ease, visibility 0s linear 220ms',
-            }}
-          >
-            <span
-              className="absolute left-1/2 -translate-x-1/2"
-              style={{
-                bottom: '42px',
-                padding: '8px 14px',
-                borderRadius: '999px',
-                color: resizeOverlay.pillColor,
-                background: resizeOverlay.pillBg,
-                border: `1px solid ${resizeOverlay.pillBorder}`,
-                fontSize: '14px',
-                boxShadow: '0 8px 28px rgba(0,0,0,0.12)',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              正在重新排版…
-            </span>
-          </div>
-        )}
-
+        {/* Resize blur overlay (Apple Books style, BEV-19) */}
+        {ready && <ResizeOverlay isResizing={isResizing} style={resizeOverlay} />}
         {/* Cover loading screen */}
         {coverPhase !== 'done' && (
           <CoverLoading
