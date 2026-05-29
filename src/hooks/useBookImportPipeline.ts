@@ -18,6 +18,11 @@ import { isTauri } from '../services/env';
 import { getApiKey } from '../services/translationService';
 import { annotateAllChapters } from '../services/sentenceExtractor';
 import {
+  getSiliconflowKey,
+  createEmbeddingMounter,
+  backfillBookEmbeddings,
+} from '../services/embeddingService';
+import {
   buildChapterPromptV2,
   parseChapterResponseV2,
   callDeepSeekMain,
@@ -299,6 +304,10 @@ export function useBookImportPipeline(
       return;
     }
 
+    // 向量化挂载（BEV-40）：取 key（硬编码在 Rust），无 key 则挂载器内部静默跳过
+    const embedKey = await getSiliconflowKey();
+    const embedMounter = createEmbeddingMounter(embedKey);
+
     try {
       await annotateAllChapters(
         epubBook, book!, bookId,
@@ -311,8 +320,23 @@ export function useBookImportPipeline(
             );
           }
         },
+        // 每章落库后触发向量化：不 await，并发跑，不阻塞分块主流程
+        (chunks) => embedMounter.mountChapter(chunks),
       );
+      // 分块完成即标记 phase1，不等向量化（向量化失败不影响分块主流程）
       await markPhase1Done(bookId);
+
+      // 仅为兜错 + 汇总日志：等后台向量化收尾（BEV-46：成功 info / 有失败 warn）
+      const embedCounters = await embedMounter.finish();
+      if (!embedKey) {
+        console.info('[embedding] 未配置 siliconflow key，已跳过向量化');
+      } else if (embedCounters.fail > 0) {
+        console.warn(
+          `[embedding] 向量化完成：成功 ${embedCounters.ok} / 失败 ${embedCounters.fail} 个 chunk`,
+        );
+      } else {
+        console.info(`[embedding] 向量化完成：成功 ${embedCounters.ok} 个 chunk`);
+      }
     } catch (err) {
       console.error('[useBookImportPipeline] 阶段一失败:', err);
       await setBookStatusError(bookId, String(err));
@@ -320,6 +344,24 @@ export function useBookImportPipeline(
       phase1RunningRef.current = false;
     }
   }, [book, getBook, setPhase1Progress]);
+
+  // ── 缺失 embedding 补偿（BEV-44）：后台补跑，不阻塞阅读、失败静默 ──────────
+
+  const runBackfill = useCallback(async (bookId: string) => {
+    try {
+      const key = await getSiliconflowKey();
+      const r = await backfillBookEmbeddings(bookId, key);
+      if (r === null) return;              // 无 key，跳过
+      if (r.ok === 0 && r.fail === 0) return; // 无缺失，静默
+      if (r.fail > 0) {
+        console.warn(`[embedding] 补跑完成：成功 ${r.ok} / 失败 ${r.fail} 个 chunk`);
+      } else {
+        console.info(`[embedding] 补跑完成：补齐 ${r.ok} 个 chunk`);
+      }
+    } catch (e) {
+      console.warn('[embedding] 补跑异常:', e);
+    }
+  }, []);
 
   // ── 主入口 ────────────────────────────────────────────────────────────────
 
@@ -348,13 +390,18 @@ export function useBookImportPipeline(
         if (!cancelled) await runPhase1(bookId);
       }
 
-      if (!cancelled && apiKey) {
-        const updatedStatus = await getMmBookStatus(bookId);
-        if (updatedStatus?.phase1Done && !updatedStatus.phase2Done) {
-          const epubBook = getBook();
-          if (epubBook) {
-            await runPhase2(bookId, book.title, book.author ?? '', apiKey, epubBook);
-          }
+      if (cancelled) return;
+      const updatedStatus = await getMmBookStatus(bookId);
+
+      // BEV-44 补偿：phase1 完成后后台补跑缺失 embedding（不 await，不阻塞阅读/phase2）
+      if (updatedStatus?.phase1Done) {
+        void runBackfill(bookId);
+      }
+
+      if (apiKey && updatedStatus?.phase1Done && !updatedStatus.phase2Done) {
+        const epubBook = getBook();
+        if (epubBook) {
+          await runPhase2(bookId, book.title, book.author ?? '', apiKey, epubBook);
         }
       }
     };

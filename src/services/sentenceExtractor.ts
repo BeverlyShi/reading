@@ -20,7 +20,7 @@ import {
   makeChapterChunkId,
 } from './chunkingService';
 import type { Book } from '../types/book';
-import type { Sentence } from '../types/mindmap';
+import type { ParagraphChunk, Sentence } from '../types/mindmap';
 
 // ── 断句正则 ─────────────────────────────────────────────────────────────────
 // 匹配以中英文句末标点结尾的句子，或以两个换行符分隔的段落
@@ -120,6 +120,8 @@ export interface AnnotateProgress {
  * @param book       应用层 Book 元数据（用于 isBeforeFirstContent 判断）
  * @param bookId     书籍 ID
  * @param onProgress 进度回调
+ * @param onChapterPersisted 每章三层数据落库成功后回调，传该章的 paragraph_chunks
+ *                           （供 BEV-40 挂载向量化；外键要求 chunk 先落库）
  * @returns          成功写入的章节 href 列表（已跳过短章节的不含）
  */
 export async function annotateAllChapters(
@@ -127,6 +129,7 @@ export async function annotateAllChapters(
   book: Book,
   bookId: string,
   onProgress?: (p: AnnotateProgress) => void,
+  onChapterPersisted?: (chunks: ParagraphChunk[]) => void,
 ): Promise<string[]> {
   if (!isTauri()) return [];
 
@@ -220,6 +223,8 @@ export async function annotateAllChapters(
 
       processedHrefs.push(chapterHref);
       summaryOrder++;
+      // 落库成功后挂载向量化（BEV-40）：不在此处 await，由调用方并发编排
+      onChapterPersisted?.(paragraphChunks);
       onProgress?.({
         done: i + 1,
         total,
