@@ -16,9 +16,6 @@ pub fn f32_to_blob(vec: &[f32]) -> Vec<u8> {
 ///
 /// 校验长度必须是 4 的整数倍，且元素数等于 `expected_dim`，否则返回 `Err`
 /// （防御换模型 / 脏数据，绝不 panic）。
-///
-/// 读路径在 BEV-41（语义检索）落地，本 issue 仅交付原语 + 单测。
-#[allow(dead_code)]
 pub fn blob_to_f32(blob: &[u8], expected_dim: usize) -> Result<Vec<f32>, String> {
     if blob.len() % 4 != 0 {
         return Err(format!(
@@ -52,9 +49,6 @@ pub fn check_dim(actual_len: usize, declared_dim: i64) -> Result<(), String> {
 /// 计算两个等长向量的 cosine 相似度。
 ///
 /// 任一向量模长为 0 时返回 `0.0`（而非 NaN）。长度不等返回 `0.0`。
-///
-/// top-k 检索编排在 BEV-41 落地，本 issue 仅交付原语 + 单测。
-#[allow(dead_code)]
 pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     if a.len() != b.len() {
         return 0.0;

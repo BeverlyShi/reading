@@ -148,6 +148,14 @@ export async function embedBatch(texts: string[], apiKey: string): Promise<numbe
   }
 }
 
+/**
+ * 单条文本向量化（语义检索 query 用）。复用 embedBatch，取首个向量。
+ */
+export async function embedQuery(text: string, apiKey: string): Promise<number[]> {
+  const [vec] = await embedBatch([text], apiKey);
+  return vec;
+}
+
 // ── 向量化编排（BEV-45：从 useBookImportPipeline 抽出，便于单测）──────────────
 
 /** 跨章节向量化的并发上限（避免 429） */

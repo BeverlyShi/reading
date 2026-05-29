@@ -3,19 +3,25 @@ import './App.css';
 import { BookshelfPage } from './pages/BookshelfPage';
 import { ReaderPage } from './pages/ReaderPage';
 import { VocabularyPage } from './pages/VocabularyPage';
+import { DevSearchPage } from './pages/__DevSearchPage'; // 临时：BEV-41 验收，验收后删
 import { Toaster } from '@/components/ui/sonner';
-import { Library, BookMarked } from 'lucide-react';
+import { Library, BookMarked, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
+
+// 临时：BEV-41 验收入口，仅开发环境显示，验收后连同 __DevSearchPage 一起删除
+const DEV_SEARCH = import.meta.env.DEV;
 
 type AppView =
   | { page: 'bookshelf' }
   | { page: 'reader'; bookId: string }
-  | { page: 'vocabulary' };
+  | { page: 'vocabulary' }
+  | { page: 'devsearch' };
 
 function App() {
   const [view, setView] = useState<AppView>({ page: 'bookshelf' });
 
-  const isTabbed = view.page === 'bookshelf' || view.page === 'vocabulary';
+  const isTabbed =
+    view.page === 'bookshelf' || view.page === 'vocabulary' || view.page === 'devsearch';
 
   return (
     <>
@@ -29,6 +35,9 @@ function App() {
             )}
             {view.page === 'vocabulary' && (
               <VocabularyPage />
+            )}
+            {view.page === 'devsearch' && (
+              <DevSearchPage />
             )}
           </div>
           {/* Bottom tab bar */}
@@ -53,6 +62,18 @@ function App() {
               <BookMarked className="h-[18px] w-[18px]" />
               <span className="text-[10px] font-medium">词库</span>
             </button>
+            {DEV_SEARCH && (
+              <button
+                onClick={() => setView({ page: 'devsearch' })}
+                className={cn(
+                  'flex-1 h-full flex flex-col items-center justify-center gap-0.5 transition-colors',
+                  view.page === 'devsearch' ? 'text-primary' : 'text-muted-foreground hover:text-foreground/70'
+                )}
+              >
+                <Search className="h-[18px] w-[18px]" />
+                <span className="text-[10px] font-medium">检索验收</span>
+              </button>
+            )}
           </div>
         </div>
       )}
