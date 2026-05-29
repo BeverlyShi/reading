@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { ChatPanel } from '../ChatPanel/ChatPanel';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
 import { getPanelWidth, savePanelWidth } from '@/services/bookService';
@@ -21,6 +21,7 @@ interface MindmapPanelProps {
   containerWidth: number;
   /** Current reading chapter href, for outline highlight */
   activeHref: string | null;
+  inspiredText: string | null;
 }
 
 const PANEL_WIDTH = 360;
@@ -36,6 +37,7 @@ export function MindmapPanel({
   onTransitionEnd,
   containerWidth,
   activeHref,
+  inspiredText,
 }: MindmapPanelProps) {
   const panelOpen   = useMindmapStore(s => s.panelOpen);
 
@@ -194,15 +196,8 @@ export function MindmapPanel({
         />
       )}
       {panelOpen && activePanel === 'chat' && (
-        <div className="flex-1 min-h-0 flex items-center justify-center px-6 text-center">
-          <div>
-            <SparklesPlaceholder />
-            <p className="mt-3 text-sm font-medium text-foreground/80">问答功能即将上线</p>
-            <p className="mt-1 text-xs text-muted-foreground">稍后可以在这里围绕选中文本继续提问。</p>
-          </div>
-        </div>
+        <ChatPanel initialContext={inspiredText} />
       )}
-
       {isFullscreen && (
         <MindmapFullscreen
           bookTitle={book.title}
@@ -215,10 +210,3 @@ export function MindmapPanel({
   );
 }
 
-function SparklesPlaceholder() {
-  return (
-    <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-foreground/10 bg-foreground/[0.08]">
-      <Sparkles className="h-4 w-4 text-foreground/50" />
-    </div>
-  );
-}

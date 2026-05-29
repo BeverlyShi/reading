@@ -382,6 +382,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     closeRightPanel,
     handleReaderMindmapClick,
     handleActionBarInspire,
+    inspiredText,
   } = useMindmapPanel({ book, getBook, ready });
   // ── Settings handlers (update rendition + persist) ────────────────────────
   const handleFontFamily = useCallback((value: string) => {
@@ -824,7 +825,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             containerHeight={getReaderHeight(readerAreaRef.current)}
             theme={theme}
             onTranslate={handleActionBarTranslate}
-            onInspire={handleActionBarInspire}
+            onInspire={() => handleActionBarInspire(bubble.selectedText)}
             onSave={handleActionBarSave}
           />
         )}
@@ -911,6 +912,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             });
           }}
           activeHref={activeHref}
+          inspiredText={inspiredText}
         />
       )}
 

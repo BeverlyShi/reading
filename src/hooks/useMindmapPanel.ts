@@ -20,6 +20,7 @@ export function useMindmapPanel({ book, getBook, ready }: UseMindmapPanelInput) 
   const setBubble = useTranslationStore(s => s.setBubble);
   const [activeRightPanel, setActiveRightPanel] = useState<RightPanel>('mindmap');
   const [previousRightPanel, setPreviousRightPanel] = useState<RightPanel | null>(null);
+  const [inspiredText, setInspiredText] = useState<string | null>(null);
 
   const showRightPanel = useCallback((panel: RightPanel) => {
     if (panelOpen && activeRightPanel !== panel) {
@@ -49,8 +50,11 @@ export function useMindmapPanel({ book, getBook, ready }: UseMindmapPanelInput) 
     showRightPanel('mindmap');
   }, [activeRightPanel, panelOpen, setPanelOpen, showRightPanel]);
 
-  const handleActionBarInspire = useCallback(() => {
+  const handleActionBarInspire = useCallback((selectedText?: string) => {
     setBubble({ showActionBar: false });
+    if (selectedText && selectedText.trim()) {
+      setInspiredText(selectedText.trim());
+    }
     showRightPanel('chat');
   }, [setBubble, showRightPanel]);
 
@@ -70,5 +74,6 @@ export function useMindmapPanel({ book, getBook, ready }: UseMindmapPanelInput) 
     closeRightPanel,
     handleReaderMindmapClick,
     handleActionBarInspire,
+    inspiredText,
   };
 }
