@@ -76,6 +76,20 @@ function findChapterLabel(toc: TocItem[], locationHref: string): string {
 
 // ── TOC panel ─────────────────────────────────────────────────────────────
 
+// ── Reader area dimension helpers ───────────────────────────────────────────
+
+/** Fallback dimensions used when the reader/content area ref is not yet attached to the DOM. */
+const READER_AREA_FALLBACK_WIDTH = 800;
+const READER_AREA_FALLBACK_HEIGHT = 600;
+
+function getReaderWidth(el: HTMLDivElement | null): number {
+  return el?.offsetWidth ?? READER_AREA_FALLBACK_WIDTH;
+}
+
+function getReaderHeight(el: HTMLDivElement | null): number {
+  return el?.offsetHeight ?? READER_AREA_FALLBACK_HEIGHT;
+}
+
 interface TocPanelProps {
   toc: TocItem[];
   activeHref: string | null;
@@ -1201,8 +1215,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             x={bubble.x}
             y={bubble.y}
             yBottom={bubble.yBottom}
-            containerWidth={readerAreaRef.current?.offsetWidth ?? 800}
-            containerHeight={readerAreaRef.current?.offsetHeight ?? 600}
+            containerWidth={getReaderWidth(readerAreaRef.current)}
+            containerHeight={getReaderHeight(readerAreaRef.current)}
             theme={theme}
             onTranslate={handleActionBarTranslate}
             onInspire={handleActionBarInspire}
@@ -1213,8 +1227,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         {/* Translation bubble */}
         <TranslationBubble
           bubble={bubble}
-          containerWidth={readerAreaRef.current?.offsetWidth ?? 800}
-          containerHeight={readerAreaRef.current?.offsetHeight ?? 600}
+          containerWidth={getReaderWidth(readerAreaRef.current)}
+          containerHeight={getReaderHeight(readerAreaRef.current)}
           onSave={handleSaveTranslation}
           onClose={closeBubble}
           onRetry={handleRetryTranslation}
@@ -1238,8 +1252,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
               sentences={sourceQuote.sentences}
               currentIndex={sourceQuote.currentIndex}
               position={sourceQuote.position}
-              containerWidth={readerAreaRef.current?.offsetWidth ?? 800}
-              containerHeight={readerAreaRef.current?.offsetHeight ?? 600}
+              containerWidth={getReaderWidth(readerAreaRef.current)}
+              containerHeight={getReaderHeight(readerAreaRef.current)}
               onNavigate={handleQuoteNavigate}
               onClose={clearSourceHighlights}
             />
@@ -1278,7 +1292,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           activePanel={activeRightPanel}
           onJumpToSource={jumpToSource}
           onClosePanel={closeRightPanel}
-          containerWidth={contentAreaRef.current?.offsetWidth ?? 800}
+          containerWidth={getReaderWidth(contentAreaRef.current)}
           onTransitionEnd={() => {
             reflowNow(() => {
               // resize 排版稳定后，刷新原文气泡锚定坐标（resize 会改变列宽，旧坐标已失效）
