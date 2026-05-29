@@ -47,7 +47,14 @@ export function calcPosition(
   // 优先上方：仅当上方可用空间不足 minUsableHeight 时才降级到下方。
   // 翻译气泡用默认值 80px；含固定 UI 的气泡（如 SourceQuoteBubble）传入更大阈值，
   // 确保内容区拥有最小可读高度，避免气泡被压缩到几乎不可用的状态。
-  const showBelow = spaceAbove < minUsableHeight;
+  let showBelow = spaceAbove < minUsableHeight;
+
+  // Safety flip: when the preferred side (below) has even less usable height
+  // than above, flip back to above. Prevents bubble squish when the
+  // selection extends to the bottom of the page and below offers negligible space.
+  if (showBelow && spaceBelow < spaceAbove) {
+    showBelow = false;
+  }
 
   const maxHeight = Math.max(80, Math.min(formCap, showBelow ? spaceBelow : spaceAbove));
 
