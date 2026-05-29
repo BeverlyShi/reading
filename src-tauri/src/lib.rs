@@ -1,5 +1,6 @@
 use keyring::{Entry, Error as KeyringError};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use sqlx::Row;
 use tauri::State;
 use tauri_plugin_sql::{DbInstances, DbPool};
 
@@ -407,6 +408,99 @@ async fn write_chunk_embeddings_batch(
     tx.commit().await.map_err(|e| e.to_string())
 }
 
+/// 单条检索命中：chunk 主键 + cosine 相似度。前端据 chunk_id 回填 paragraph_chunks。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChunkScore {
+    chunk_id: String,
+    score: f32,
+}
+
+/// 检索结果：top-k 命中 + 因损坏/维度不符被跳过的向量条数（供前端记日志）。
+#[derive(Serialize)]
+struct SearchResult {
+    results: Vec<ChunkScore>,
+    skipped: usize,
+}
+
+/// 在给定连接池上对一本书做 top-k cosine 检索（命令与集成测试共用，避免逻辑漂移）。
+/// 逐行用该行 `dim` 解码；query 维度与某行不符或 BLOB 损坏 → eprintln 跳过并计数，
+/// 不让单条脏数据拖垮整次检索（BEV-41 评审决策）。
+async fn search_similar_in_pool(
+    pool: &sqlx::SqlitePool,
+    book_id: &str,
+    query_embedding: &[f32],
+    top_k: i64,
+) -> Result<SearchResult, String> {
+    if query_embedding.is_empty() {
+        return Err("query_embedding 为空".to_string());
+    }
+    if top_k <= 0 {
+        return Ok(SearchResult { results: Vec::new(), skipped: 0 });
+    }
+
+    let rows = sqlx::query("SELECT chunk_id, embedding, dim FROM chunk_embeddings WHERE book_id = ?")
+        .bind(book_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let mut scored: Vec<ChunkScore> = Vec::with_capacity(rows.len());
+    let mut skipped = 0usize;
+    for row in rows {
+        let chunk_id: String = row.get("chunk_id");
+        let blob: Vec<u8> = row.get("embedding");
+        let dim: i64 = row.get("dim");
+
+        if query_embedding.len() as i64 != dim {
+            eprintln!(
+                "[search] 跳过 chunk={chunk_id}: query 维度 {} 与存储 dim {dim} 不符",
+                query_embedding.len()
+            );
+            skipped += 1;
+            continue;
+        }
+        match vector::blob_to_f32(&blob, dim as usize) {
+            Ok(v) => {
+                let score = vector::cosine_similarity(query_embedding, &v);
+                scored.push(ChunkScore { chunk_id, score });
+            }
+            Err(e) => {
+                eprintln!("[search] 跳过损坏向量 chunk={chunk_id}: {e}");
+                skipped += 1;
+            }
+        }
+    }
+
+    // 按 score 降序，取前 top_k（不足则全返回）
+    scored.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    scored.truncate(top_k as usize);
+
+    Ok(SearchResult { results: scored, skipped })
+}
+
+/// 语义检索：传入 query 向量（前端经 embeddingService 生成的原始 number[]），
+/// 加载该书所有 chunk 向量算 top-k cosine，返回 {chunkId, score}。
+/// 文本/CFI 回填由前端据 chunk_id 查 paragraph_chunks 完成（Rust 只碰向量）。
+#[tauri::command]
+async fn search_similar_chunks(
+    db_instances: State<'_, DbInstances>,
+    book_id: String,
+    query_embedding: Vec<f32>,
+    top_k: i64,
+) -> Result<SearchResult, String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+
+    let DbPool::Sqlite(pool) = db;
+    search_similar_in_pool(pool, &book_id, &query_embedding, top_k).await
+}
 
 fn chrono_millis() -> i64 {
     std::time::SystemTime::now()
@@ -438,7 +532,8 @@ pub fn run() {
             set_api_key,
             write_mm_analysis_result,
             write_chapter_phase1,
-            write_chunk_embeddings_batch
+            write_chunk_embeddings_batch,
+            search_similar_chunks
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -602,5 +697,105 @@ mod storage_tests {
             .await
             .unwrap();
         assert_eq!(count(&pool).await, 0, "删书后向量应被 CASCADE 清理");
+    }
+
+    // ── BEV-41 语义检索 ──────────────────────────────────────────────────────
+
+    // 插入一条 paragraph_chunks 满足 chunk_embeddings 的 FK（setup 只建了 p1）。
+    async fn insert_pc(pool: &SqlitePool, id: &str) {
+        sqlx::query(
+            "INSERT INTO paragraph_chunks (id, book_id, chapter_chunk_id) VALUES (?, 'b1', 'c1')",
+        )
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    // 直接写一条任意 blob/dim 的向量行（用于构造损坏数据）。
+    async fn insert_raw(pool: &SqlitePool, chunk_id: &str, blob: Vec<u8>, dim: i64) {
+        sqlx::query(UPSERT_CHUNK_EMBEDDING_SQL)
+            .bind(chunk_id)
+            .bind("b1")
+            .bind(blob)
+            .bind(dim)
+            .bind("m")
+            .bind(100i64)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn search_ranks_by_cosine_descending() {
+        let pool = setup().await;
+        upsert(&pool, "p1", &[1.0, 0.0, 0.0], "m", 100).await; // 与 query 完全同向 → 1.0
+        insert_pc(&pool, "p2").await;
+        upsert(&pool, "p2", &[0.0, 1.0, 0.0], "m", 100).await; // 正交 → 0.0
+        insert_pc(&pool, "p3").await;
+        upsert(&pool, "p3", &[0.9, 0.1, 0.0], "m", 100).await; // 高度相似
+
+        let q = vec![1.0f32, 0.0, 0.0];
+        let r = search_similar_in_pool(&pool, "b1", &q, 2).await.unwrap();
+
+        assert_eq!(r.skipped, 0);
+        assert_eq!(r.results.len(), 2, "top_k=2 只返回两条");
+        assert_eq!(r.results[0].chunk_id, "p1");
+        assert_eq!(r.results[1].chunk_id, "p3");
+        assert!(r.results[0].score >= r.results[1].score, "score 应降序");
+        assert!((r.results[0].score - 1.0).abs() < 1e-6);
+    }
+
+    #[tokio::test]
+    async fn search_skips_corrupt_blob() {
+        let pool = setup().await;
+        upsert(&pool, "p1", &[1.0, 0.0, 0.0], "m", 100).await;
+        insert_pc(&pool, "pbad").await;
+        // dim 声明 3（与 query 维度一致，绕过维度检查），但 blob 长度非 4 倍数 → 解码失败
+        insert_raw(&pool, "pbad", vec![1u8, 2, 3, 4, 5], 3).await;
+
+        let q = vec![1.0f32, 0.0, 0.0];
+        let r = search_similar_in_pool(&pool, "b1", &q, 10).await.unwrap();
+
+        assert_eq!(r.skipped, 1, "损坏向量应被跳过并计数");
+        assert_eq!(r.results.len(), 1, "其余向量照常返回");
+        assert_eq!(r.results[0].chunk_id, "p1");
+    }
+
+    #[tokio::test]
+    async fn search_skips_dim_mismatch() {
+        let pool = setup().await;
+        upsert(&pool, "p1", &[1.0, 0.0, 0.0], "m", 100).await; // dim 3
+        let q = vec![1.0f32, 0.0]; // query 2 维，与存储 3 维不符
+        let r = search_similar_in_pool(&pool, "b1", &q, 10).await.unwrap();
+        assert_eq!(r.skipped, 1);
+        assert_eq!(r.results.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn search_empty_book_returns_empty() {
+        let pool = setup().await;
+        let q = vec![1.0f32, 0.0, 0.0];
+        let r = search_similar_in_pool(&pool, "b1", &q, 5).await.unwrap();
+        assert_eq!(r.results.len(), 0);
+        assert_eq!(r.skipped, 0);
+    }
+
+    #[tokio::test]
+    async fn search_top_k_larger_than_count_returns_all() {
+        let pool = setup().await;
+        upsert(&pool, "p1", &[1.0, 0.0, 0.0], "m", 100).await;
+        let q = vec![1.0f32, 0.0, 0.0];
+        let r = search_similar_in_pool(&pool, "b1", &q, 100).await.unwrap();
+        assert_eq!(r.results.len(), 1, "top_k 超过实际数应返回全部");
+    }
+
+    #[tokio::test]
+    async fn search_non_positive_top_k_returns_empty() {
+        let pool = setup().await;
+        upsert(&pool, "p1", &[1.0, 0.0, 0.0], "m", 100).await;
+        let q = vec![1.0f32, 0.0, 0.0];
+        let r = search_similar_in_pool(&pool, "b1", &q, 0).await.unwrap();
+        assert_eq!(r.results.len(), 0);
     }
 }
