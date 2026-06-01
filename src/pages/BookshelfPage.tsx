@@ -12,8 +12,8 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BookCard } from "@/components/BookCard";
 import { ImportCard } from "@/components/ImportCard";
+import { ImportModal } from "@/components/ImportModal";
 import { useBookStore } from "@/stores/bookStore";
-import { pickEpubFiles } from "@/services/fileService";
 import type { SortOption } from "@/types/book";
 import { Loader2, Plus, SearchX } from "lucide-react";
 
@@ -22,7 +22,7 @@ interface BookshelfPageProps {
 }
 
 export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
-  const { books, loading, loadBooks, importBooks, removeBook } = useBookStore();
+  const { books, loading, loadBooks, removeBook } = useBookStore();
 
   const handleRemove = useCallback(async (id: string) => {
     try {
@@ -33,7 +33,7 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
   }, [removeBook]);
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<SortOption>("recent");
-  const [importing, setImporting] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
 
   useEffect(() => { loadBooks(); }, [loadBooks]);
 
@@ -65,24 +65,9 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
     return result;
   }, [books, search, sortBy]);
 
-  const handleImport = useCallback(async () => {
-    const sources = await pickEpubFiles();
-    if (!sources.length) return;
-    setImporting(true);
-    try {
-      const results = await importBooks(sources);
-      const added   = results.filter(r => r.book).length;
-      const dupes   = results.filter(r => r.error === 'DUPLICATE').length;
-      const failed  = results.filter(r => r.error === 'PARSE_FAILED').length;
-      if (added  > 0) toast.success('已导入 ' + added + ' 本书籍');
-      if (dupes  > 0) toast.warning(dupes + ' 本书籍已在书架中');
-      if (failed > 0) toast.error(failed + ' 本书籍解析失败');
-    } catch {
-      toast.error("导入失败，请重试");
-    } finally {
-      setImporting(false);
-    }
-  }, [importBooks]);
+  const handleImport = useCallback(() => {
+    setImportModalOpen(true);
+  }, []);
 
   const handleOpen = useCallback((id: string) => {
     onOpenBook(id);
@@ -102,12 +87,9 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
           size="sm"
           className="shrink-0 h-8"
           onClick={handleImport}
-          disabled={importing}
         >
-          {importing
-            ? <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-            : <Plus className="h-4 w-4 mr-1" />}
-          导入书籍
+          <Plus className="h-4 w-4 mr-1" />
+          添加内容
         </Button>
         <Input
           placeholder="搜索书名或作者…"
@@ -158,6 +140,8 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
           </div>
         )}
       </ScrollArea>
+
+      <ImportModal open={importModalOpen} onOpenChange={setImportModalOpen} />
     </div>
   );
 }

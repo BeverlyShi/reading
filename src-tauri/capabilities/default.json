@@ -20,7 +20,10 @@
       "allow": [
         { "url": "https://api.deepseek.com/*" },
         { "url": "https://api.siliconflow.cn/*" },
-        { "url": "http://localhost:3001/*" }
+        { "url": "http://localhost:3001/*" },
+        { "url": "https://api.fxtwitter.com/*" },
+        { "url": "https://*" },
+        { "url": "http://*" }
       ]
     }
   ]

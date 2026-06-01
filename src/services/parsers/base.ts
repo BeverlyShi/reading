@@ -10,11 +10,14 @@ export interface QuickParseResult {
   language: string;
   coverData: string | null;
   toc: TocItem[];
-  format: 'epub';
+  format: 'epub' | 'pdf' | 'article';
+  rawText?: string; // set by ArticleParser: full text extracted during quickParse
 }
 
 export interface DeepParseResult {
   totalChars: number;
+  rawText?: string;   // set by PdfParser: full text extracted during deepParse
+  scanError?: string; // set by PdfParser: 'SCANNED_PDF' when no text layer found
 }
 
 export interface BookParser {

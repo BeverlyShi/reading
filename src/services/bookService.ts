@@ -69,7 +69,8 @@ export async function getAllBooks(): Promise<Book[]> {
 
 export async function importBook(
   source: ParseSource,
-  onStatsReady?: (bookId: string, totalChars: number) => void
+  onStatsReady?: (bookId: string, totalChars: number) => void,
+  onDeepParseError?: (bookId: string, error: string) => void,
 ): Promise<Book> {
   const filePath = source.path;
 
@@ -87,30 +88,51 @@ export async function importBook(
 
   const id = crypto.randomUUID();
   const now = Date.now();
-  const title =
-    parsed.title ||
-    getFileName(filePath).replace(/\.epub$/i, '') ||
-    '未知书名';
+
+  const fallback = parsed.format === 'article'
+    ? (() => { try { return new URL(filePath).hostname; } catch { return ''; } })()
+    : getFileName(filePath).replace(/\.(epub|pdf)$/i, '');
+  const title = parsed.title || fallback || '未知书名';
+
+  const sourceUrl = parsed.format === 'article' ? filePath : null;
 
   if (isTauri()) {
     const db = await getDb();
     await db.execute(
       `INSERT INTO books
-         (id, file_path, title, author, language, cover_data, format, toc, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, file_path, title, author, language, cover_data, format, toc, created_at, source_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [id, filePath, title, parsed.author, parsed.language,
-       parsed.coverData, parsed.format, JSON.stringify(parsed.toc), now]
+       parsed.coverData, parsed.format, JSON.stringify(parsed.toc), now, sourceUrl]
     );
 
+    // Article: full text already available from quickParse — write immediately
+    if (parsed.rawText) {
+      await db.execute(
+        'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
+        [id, parsed.rawText],
+      ).catch(err => console.warn('[content_raw article]', err));
+    }
+
     parser.deepParse(source).then(async result => {
+      if (result.scanError === 'SCANNED_PDF') {
+        onDeepParseError?.(id, 'SCANNED_PDF');
+        return;
+      }
       const db = await getDb();
       await db.execute('UPDATE books SET total_chars = ? WHERE id = ?', [result.totalChars, id]);
+      // PDF: full text extracted during deepParse — write to content_raw
+      if (result.rawText) {
+        await db.execute(
+          'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
+          [id, result.rawText],
+        ).catch(err => console.warn('[content_raw pdf]', err));
+      }
       onStatsReady?.(id, result.totalChars);
     }).catch(err => console.warn('[deepParse]', err));
   } else {
-    // Browser: in-memory only, still compute stats in background
     parser.deepParse(source).then(result => {
-      onStatsReady?.(id, result.totalChars);
+      if (!result.scanError) onStatsReady?.(id, result.totalChars);
     }).catch(err => console.warn('[deepParse]', err));
   }
 
