@@ -9,16 +9,8 @@ mod vector;
 const KEYRING_SERVICE: &str = "reading-sby";
 const DB_KEY: &str = "sqlite:reading-sby.db";
 
-/// 硅基流动 embedding（BAAI/bge-m3）API key，硬编码于后端（BEV-40）。
-/// 不走 Keychain：embedding 是后台基建，统一用此内置 key。
-const SILICONFLOW_API_KEY: &str = "sk-qxeojmmpujhqdyjzmlbgbpuqdcmuxsekutvbdjqtxcwygcvq";
-
-
 #[tauri::command]
 fn get_api_key(provider: String) -> Result<String, String> {
-    if provider == "siliconflow" {
-        return Ok(SILICONFLOW_API_KEY.to_string());
-    }
     let entry = Entry::new(KEYRING_SERVICE, &provider).map_err(|e| e.to_string())?;
     match entry.get_password() {
         Ok(key) => Ok(key),
