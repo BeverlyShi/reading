@@ -279,6 +279,108 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
       ALTER TABLE mm_book_status ADD COLUMN embedding_model TEXT;
     `,
   },
+  {
+    // v10: 内容统一层 + 主题系统
+    // 新建 topics / content_raw；扩展 books / mm_book_status（全部 ALTER TABLE，零迁移成本）
+    version: 10,
+    sql: `
+      CREATE TABLE IF NOT EXISTS topics (
+        id         TEXT    PRIMARY KEY,
+        name       TEXT    NOT NULL UNIQUE,
+        summary    TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS content_raw (
+        book_id  TEXT PRIMARY KEY,
+        raw_text TEXT NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+
+      ALTER TABLE books ADD COLUMN source_url  TEXT;
+      ALTER TABLE books ADD COLUMN tags        TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE books ADD COLUMN topic_id    TEXT REFERENCES topics(id);
+      ALTER TABLE books ADD COLUMN ai_summary  TEXT;
+
+      ALTER TABLE mm_book_status ADD COLUMN lightweight_ai_done INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE mm_book_status ADD COLUMN kg_done             INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE mm_book_status ADD COLUMN kg_progress         TEXT    NOT NULL DEFAULT '{}';
+
+      CREATE INDEX IF NOT EXISTS idx_books_format   ON books(format);
+      CREATE INDEX IF NOT EXISTS idx_books_topic_id ON books(topic_id);
+      CREATE INDEX IF NOT EXISTS idx_topics_name    ON topics(name);
+    `,
+  },
+  {
+    // v11: 知识图谱层
+    // 新建 kg_nodes / kg_node_sources / kg_relations / kg_relation_sources
+    version: 11,
+    sql: `
+      CREATE TABLE IF NOT EXISTS kg_nodes (
+        id           TEXT    PRIMARY KEY,
+        topic_id     TEXT    NOT NULL REFERENCES topics(id),
+        name         TEXT    NOT NULL,
+        type         TEXT    NOT NULL CHECK(type IN ('concept','claim','evidence','action','theme')),
+        summary      TEXT    NOT NULL DEFAULT '',
+        confidence   REAL    NOT NULL DEFAULT 1.0,
+        created_by   TEXT    NOT NULL DEFAULT 'ai',
+        is_confirmed INTEGER NOT NULL DEFAULT 0,
+        is_deleted   INTEGER NOT NULL DEFAULT 0,
+        created_at   INTEGER NOT NULL,
+        updated_at   INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS kg_node_sources (
+        node_id  TEXT NOT NULL REFERENCES kg_nodes(id)         ON DELETE CASCADE,
+        book_id  TEXT NOT NULL REFERENCES books(id)            ON DELETE CASCADE,
+        chunk_id TEXT          REFERENCES paragraph_chunks(id) ON DELETE SET NULL,
+        excerpt  TEXT,
+        PRIMARY KEY (node_id, book_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS kg_relations (
+        id           TEXT    PRIMARY KEY,
+        topic_id     TEXT    NOT NULL REFERENCES topics(id),
+        from_node_id TEXT    NOT NULL REFERENCES kg_nodes(id),
+        to_node_id   TEXT    NOT NULL REFERENCES kg_nodes(id),
+        type         TEXT    NOT NULL CHECK(type IN ('contains','supports','similar','tension','applies_to')),
+        explanation  TEXT    NOT NULL DEFAULT '',
+        confidence   REAL    NOT NULL DEFAULT 1.0,
+        created_by   TEXT    NOT NULL DEFAULT 'ai',
+        is_confirmed INTEGER NOT NULL DEFAULT 0,
+        is_deleted   INTEGER NOT NULL DEFAULT 0,
+        created_at   INTEGER NOT NULL,
+        updated_at   INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS kg_relation_sources (
+        relation_id TEXT NOT NULL REFERENCES kg_relations(id) ON DELETE CASCADE,
+        book_id     TEXT NOT NULL REFERENCES books(id)        ON DELETE CASCADE,
+        PRIMARY KEY (relation_id, book_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_kg_nodes_topic    ON kg_nodes(topic_id, type)   WHERE is_deleted = 0;
+      CREATE INDEX IF NOT EXISTS idx_kg_relations_from ON kg_relations(from_node_id) WHERE is_deleted = 0;
+      CREATE INDEX IF NOT EXISTS idx_kg_relations_to   ON kg_relations(to_node_id)   WHERE is_deleted = 0;
+      CREATE INDEX IF NOT EXISTS idx_kg_node_src_book  ON kg_node_sources(book_id);
+    `,
+  },
+  {
+    // v12: KG 节点向量（格式与 chunk_embeddings 一致，用于 Layer 2 跨书去重）
+    version: 12,
+    sql: `
+      CREATE TABLE IF NOT EXISTS kg_node_embeddings (
+        node_id    TEXT    PRIMARY KEY,
+        embedding  BLOB    NOT NULL,
+        dim        INTEGER NOT NULL,
+        model      TEXT    NOT NULL DEFAULT 'BAAI/bge-m3',
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (node_id) REFERENCES kg_nodes(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_kg_node_emb_node ON kg_node_embeddings(node_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
