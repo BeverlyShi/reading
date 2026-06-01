@@ -22,7 +22,10 @@ interface BookStore {
   error: string | null;
 
   loadBooks: () => Promise<void>;
-  importBooks: (sources: ParseSource[]) => Promise<ImportResult[]>;
+  importBooks: (
+    sources: ParseSource[],
+    onDeepParseError?: (bookId: string, error: string) => void,
+  ) => Promise<ImportResult[]>;
   removeBook: (id: string) => Promise<void>;
   updateBookMeta: (id: string, data: Partial<Pick<Book, 'title' | 'author'>>) => Promise<void>;
   saveProgress: (bookId: string, progress: BookProgress) => Promise<void>;
@@ -50,14 +53,16 @@ export const useBookStore = create<BookStore>((set, get) => ({
     }
   },
 
-  importBooks: async (sources: ParseSource[]) => {
+  importBooks: async (sources: ParseSource[], onDeepParseError?: (bookId: string, error: string) => void) => {
     const results: ImportResult[] = [];
 
     for (const source of sources) {
       try {
-        const book = await svc.importBook(source, (id, totalChars) => {
-          get().patchBook(id, { totalChars });
-        });
+        const book = await svc.importBook(
+          source,
+          (id, totalChars) => { get().patchBook(id, { totalChars }); },
+          onDeepParseError,
+        );
         // Cache File reference so the reader can open it in browser mode
         if (source.type === 'file') {
           browserFileCache.set(book.id, source.file);

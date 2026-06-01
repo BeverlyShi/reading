@@ -1,0 +1,179 @@
+import { Readability } from '@mozilla/readability';
+import { appFetch } from '../httpClient';
+import type { BookParser, ParseSource, QuickParseResult, DeepParseResult } from './base';
+
+const UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 ' +
+  '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+// ── fxtwitter API types ───────────────────────────────────────────────────────
+
+interface FxTweetAuthor {
+  name: string;
+  screen_name: string;
+  avatar_url: string;
+}
+
+interface FxTweetPhoto {
+  url: string;
+}
+
+interface FxTweet {
+  text: string;
+  lang: string;
+  author: FxTweetAuthor;
+  media?: { photos?: FxTweetPhoto[] };
+}
+
+interface FxTweetResponse {
+  code: number;
+  message: string;
+  tweet: FxTweet;
+}
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+function isXTwitterUrl(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    return ['x.com', 'twitter.com', 'www.x.com', 'www.twitter.com'].includes(hostname);
+  } catch {
+    return false;
+  }
+}
+
+function toFxTwitterApiUrl(url: string): string {
+  const u = new URL(url);
+  return `https://api.fxtwitter.com${u.pathname}`;
+}
+
+// ── parser ────────────────────────────────────────────────────────────────────
+
+export class ArticleParser implements BookParser {
+  readonly supportedExtensions = [] as const;
+
+  async quickParse(source: ParseSource): Promise<QuickParseResult> {
+    const url = source.path;
+    return isXTwitterUrl(url)
+      ? this.parseXTweet(url)
+      : this.parseArticle(url);
+  }
+
+  async deepParse(_source: ParseSource): Promise<DeepParseResult> {
+    return { totalChars: 0 };
+  }
+
+  // ── X/Twitter via fxtwitter API ────────────────────────────────────────────
+
+  private async parseXTweet(originalUrl: string): Promise<QuickParseResult> {
+    const apiUrl = toFxTwitterApiUrl(originalUrl);
+    const response = await appFetch(apiUrl, {
+      method: 'GET',
+      headers: { 'User-Agent': UA },
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: 无法获取推文数据`);
+    }
+
+    const data: FxTweetResponse = await response.json();
+
+    if (data.code !== 200 || !data.tweet) {
+      throw new Error(`fxtwitter: ${data.message ?? '获取推文失败'}`);
+    }
+
+    const { tweet } = data;
+    const author = `${tweet.author.name} (@${tweet.author.screen_name})`;
+    // Use first attached photo as cover; fall back to author avatar
+    const imageUrl =
+      tweet.media?.photos?.[0]?.url ?? tweet.author.avatar_url ?? '';
+
+    let coverData: string | null = null;
+    if (imageUrl) {
+      coverData = await this.fetchImageAsBase64(imageUrl).catch(() => null);
+    }
+
+    return {
+      title: `${tweet.author.name}: ${tweet.text}`,
+      author,
+      language: tweet.lang?.slice(0, 2) || 'zh',
+      coverData,
+      toc: [],
+      format: 'article',
+      rawText: tweet.text,
+    };
+  }
+
+  // ── General article via Readability ───────────────────────────────────────
+
+  private async parseArticle(url: string): Promise<QuickParseResult> {
+    const response = await appFetch(url, {
+      method: 'GET',
+      headers: { 'User-Agent': UA },
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: 无法访问 ${url}`);
+    }
+
+    const html = await response.text();
+    const domParser = new DOMParser();
+    const doc = domParser.parseFromString(html, 'text/html');
+
+    const base = doc.createElement('base');
+    base.href = url;
+    doc.head.prepend(base);
+
+    const ogTitle    = doc.querySelector('meta[property="og:title"]')?.getAttribute('content') ?? '';
+    const ogDesc     = doc.querySelector('meta[property="og:description"]')?.getAttribute('content') ?? '';
+    const ogImage    = doc.querySelector('meta[property="og:image"]')?.getAttribute('content') ?? '';
+    const twTitle    = doc.querySelector('meta[name="twitter:title"]')?.getAttribute('content') ?? '';
+    const twDesc     = doc.querySelector('meta[name="twitter:description"]')?.getAttribute('content') ?? '';
+    const twCreator  = doc.querySelector('meta[name="twitter:creator"]')?.getAttribute('content') ?? '';
+    const metaAuthor = doc.querySelector('meta[name="author"]')?.getAttribute('content') ?? '';
+    const langAttr   = doc.documentElement.getAttribute('lang') ?? '';
+
+    const reader = new Readability(doc);
+    const article = reader.parse();
+
+    const rawText = article?.textContent?.trim() || ogDesc || twDesc;
+    const title   = article?.title || ogTitle || twTitle || (() => {
+      try { return new URL(url).hostname; } catch { return '未知文章'; }
+    })();
+    const author   = article?.byline || metaAuthor || twCreator || '';
+    const language = langAttr.toLowerCase().slice(0, 2) || 'zh';
+
+    if (!rawText && !ogTitle && !twTitle) {
+      throw new Error('READABILITY_FAILED: 无法提取文章正文，该页面可能需要登录或 JavaScript 渲染');
+    }
+
+    let coverData: string | null = null;
+    if (ogImage) {
+      coverData = await this.fetchImageAsBase64(ogImage).catch(() => null);
+    }
+
+    return {
+      title,
+      author,
+      language,
+      coverData,
+      toc: [],
+      format: 'article',
+      rawText: rawText || title,
+    };
+  }
+
+  // ── shared ────────────────────────────────────────────────────────────────
+
+  private async fetchImageAsBase64(url: string): Promise<string | null> {
+    const response = await appFetch(url, { method: 'GET' });
+    if (!response.ok) return null;
+    const blob = await response.blob();
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  }
+}

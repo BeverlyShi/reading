@@ -74,7 +74,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     useSettingsStore();
 
   const source = useMemo(
-    () => (book ? getBookSource(book) : null),
+    () => (book && book.format === 'epub' ? getBookSource(book) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [book?.id]
   );
@@ -566,6 +566,17 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     return (
       <div className="flex h-screen items-center justify-center bg-background">
         <span className="text-muted-foreground text-sm">书籍不存在</span>
+      </div>
+    );
+  }
+
+  if (book.format !== 'epub') {
+    const label = book.format === 'pdf' ? 'PDF' : '文章';
+    return (
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-background">
+        <p className="text-sm font-medium text-foreground">{label} 阅读器正在开发中</p>
+        <p className="text-xs text-muted-foreground">将在下一阶段支持 {label} 格式阅读</p>
+        <Button variant="ghost" size="sm" className="mt-1" onClick={onClose}>返回书架</Button>
       </div>
     );
   }
