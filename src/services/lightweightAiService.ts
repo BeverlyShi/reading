@@ -244,3 +244,12 @@ async function upsertTopic(
     return rows[0]?.id ?? null;
   }
 }
+
+// ── Test-only exports ─────────────────────────────────────────────────────────
+// These are exported solely for unit testing and should not be used in production code.
+
+export { parseAiResponse as _parseAiResponse, buildPrompt as _buildPrompt };
+
+export function _resetQueue(): void {
+  queue = Promise.resolve();
+}
