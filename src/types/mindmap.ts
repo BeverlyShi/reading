@@ -7,6 +7,7 @@ export type NodeTypeV2 = 'root' | 'core_argument' | 'sub_argument' | 'evidence';
 // ── V3 语义分块类型 ───────────────────────────────────────────────────────────
 
 export type ExtractionStatus = 'pending' | 'processing' | 'done' | 'failed';
+export type EmbeddingStatus = 'pending' | 'done' | 'partial' | 'skipped';
 
 /** 章节块：一章对应一条（超大章节 >20000 字时内部再拆成多条） */
 export interface ChapterChunk {
@@ -94,6 +95,8 @@ export interface MmBookStatus {
   phase2Done: boolean;
   phase2Progress: { done: number; total: number } | null;
   lastError: string | null;
+  embeddingStatus: EmbeddingStatus;
+  embeddingModel: string | null;
 }
 
 // Worker 消息协议

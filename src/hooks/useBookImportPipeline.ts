@@ -21,6 +21,7 @@ import {
   getSiliconflowKey,
   createEmbeddingMounter,
   backfillBookEmbeddings,
+  EMBEDDING_MODEL,
 } from '../services/embeddingService';
 import {
   buildChapterPromptV2,
@@ -30,6 +31,7 @@ import {
 import {
   getMmBookStatus,
   markPhase1Done,
+  updateEmbeddingStatus,
   getAnnotatedChapterHrefs,
   getChunksForProcessing,
   updateChapterExtractionStatus,
@@ -39,7 +41,7 @@ import {
 } from '../services/mindmapServiceV2';
 import { useMindmapStore } from '../stores/mindmapStore';
 import type { Book, TocItem } from '../types/book';
-import type { NewMindmapNode } from '../types/mindmap';
+import type { EmbeddingStatus, NewMindmapNode } from '../types/mindmap';
 
 // 超大书籍字数阈值
 const LARGE_BOOK_CHAR_THRESHOLD = 500_000;
@@ -63,6 +65,14 @@ function buildTocTitleMap(toc: TocItem[]): Map<string, string> {
 
 function makeRootNodeId(bookId: string): string {
   return `root_${bookId}`;
+}
+
+function resolveEmbeddingStatus(apiKey: string, fail: number): { status: EmbeddingStatus; model: string | null } {
+  if (!apiKey) return { status: 'skipped', model: null };
+  return {
+    status: fail > 0 ? 'partial' : 'done',
+    model: EMBEDDING_MODEL,
+  };
 }
 
 // ── 摘要链 ────────────────────────────────────────────────────────────────────
@@ -328,6 +338,8 @@ export function useBookImportPipeline(
 
       // 仅为兜错 + 汇总日志：等后台向量化收尾（BEV-46：成功 info / 有失败 warn）
       const embedCounters = await embedMounter.finish();
+      const embeddingStatus = resolveEmbeddingStatus(embedKey, embedCounters.fail);
+      await updateEmbeddingStatus(bookId, embeddingStatus.status, embeddingStatus.model);
       if (!embedKey) {
         console.info('[embedding] 未配置 siliconflow key，已跳过向量化');
       } else if (embedCounters.fail > 0) {
@@ -349,9 +361,19 @@ export function useBookImportPipeline(
 
   const runBackfill = useCallback(async (bookId: string) => {
     try {
+      const status = await getMmBookStatus(bookId);
+      if (status?.embeddingStatus === 'done' && status.embeddingModel === EMBEDDING_MODEL) return;
+
       const key = await getSiliconflowKey();
+      if (!key) {
+        await updateEmbeddingStatus(bookId, 'skipped', null);
+        return;
+      }
+
       const r = await backfillBookEmbeddings(bookId, key);
-      if (r === null) return;              // 无 key，跳过
+      if (r === null) return; // 无 key，跳过
+      const embeddingStatus = resolveEmbeddingStatus(key, r.fail);
+      await updateEmbeddingStatus(bookId, embeddingStatus.status, embeddingStatus.model);
       if (r.ok === 0 && r.fail === 0) return; // 无缺失，静默
       if (r.fail > 0) {
         console.warn(`[embedding] 补跑完成：成功 ${r.ok} / 失败 ${r.fail} 个 chunk`);
