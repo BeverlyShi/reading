@@ -99,39 +99,9 @@ export interface MmBookStatus {
   embeddingModel: string | null;
 }
 
-// Worker 消息协议
-export interface ChapterPayload {
-  href: string;
-  title: string;
-  sentences: Array<{ id: string; text: string; cfiRange: string; ordinal: number }>;
-}
-
-export type WorkerInMessage =
-  | {
-      type: 'START';
-      bookId: string;
-      bookTitle: string;
-      bookAuthor: string;
-      apiKey: string;
-      chapters: ChapterPayload[];
-    }
-  | { type: 'ABORT' };
-
 export interface NodeSentenceRow {
   nodeId: string;
   sentenceId: string;
   seq: number;
 }
 
-export type WorkerOutMessage =
-  | {
-      type: 'CHAPTER_DONE';
-      chapterHref: string;
-      done: number;
-      total: number;
-      nodes: NewMindmapNode[];
-      nodeSentences: NodeSentenceRow[];
-    }
-  | { type: 'ALL_DONE' }
-  | { type: 'ERROR'; chapterHref: string; message: string }
-  | { type: 'PROGRESS'; message: string };
