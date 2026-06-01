@@ -127,41 +127,43 @@ describe('G7 — bookService.importBook: enqueueLightweightAi 触发时机', () 
     expect(seedText).toBe('Y'.repeat(1500));
   });
 
-  it('AC1 — EPUB：quickParse 后不立即入队，deepParse 完成后才入队', async () => {
-    mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: 'EPUB 书', format: 'epub' });
-    mockDeepParse.mockResolvedValue({
-      totalChars: 50000,
-      seedText: '第一章内容：这是一本探索深度阅读的书籍。',
+  it('AC1 — EPUB：quickParse 完成后立即入队（不等 deepParse），种子文本来自 quickParse.seedText', async () => {
+    mockQuickParse.mockResolvedValue({
+      ...BASE_PARSE, title: 'EPUB 书', format: 'epub',
+      seedText: '书名：EPUB 书\n作者：作者\n目录：引言、第一章、第二章',
     });
+    mockDeepParse.mockResolvedValue({ totalChars: 50000 });
 
     await importBook(pathSource('/books/novel.epub'));
-    expect(mockEnqueue).not.toHaveBeenCalled();
 
-    await flushAsync(15);
-
+    // importBook 同步返回时 quickParse seedText 已入队
     expect(mockEnqueue).toHaveBeenCalledOnce();
-  });
-
-  it('AC1 — EPUB：种子文本为 deepParse 返回的 seedText', async () => {
-    const expectedSeed = '第一章内容示例文本，供 AI 分析使用。';
-    mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: 'EPUB', format: 'epub' });
-    mockDeepParse.mockResolvedValue({ totalChars: 50000, seedText: expectedSeed });
-
-    await importBook(pathSource('/books/novel.epub'));
-    await flushAsync(15);
-
     const [, seedText] = mockEnqueue.mock.calls[0] as [string, string];
-    expect(seedText).toBe(expectedSeed);
+    expect(seedText).toContain('书名：EPUB 书');
   });
 
-  it('EPUB deepParse 无 seedText 时不入队', async () => {
-    mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: 'EPUB', format: 'epub' });
-    mockDeepParse.mockResolvedValue({ totalChars: 50000 }); // 无 seedText
+  it('EPUB quickParse 无 seedText（纯空书）时不入队', async () => {
+    mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: 'EPUB', format: 'epub' }); // 无 seedText
+    mockDeepParse.mockResolvedValue({ totalChars: 50000 });
 
     await importBook(pathSource('/books/novel.epub'));
     await flushAsync(15);
 
     expect(mockEnqueue).not.toHaveBeenCalled();
+  });
+
+  it('EPUB deepParse 也成功时：quickParse 已入队，deepParse 不重复入队', async () => {
+    mockQuickParse.mockResolvedValue({
+      ...BASE_PARSE, title: 'EPUB', format: 'epub',
+      seedText: '书名：EPUB\n目录：第一章',
+    });
+    mockDeepParse.mockResolvedValue({ totalChars: 50000, seedText: '第一章正文…' });
+
+    await importBook(pathSource('/books/novel.epub'));
+    await flushAsync(15);
+
+    // quickParse 触发了，deepParse.seedText 有 parsed.seedText 兜底所以不重复触发
+    expect(mockEnqueue).toHaveBeenCalledOnce();
   });
 
   it('扫描版 PDF（scanError）：deepParse 结束后不入队', async () => {

@@ -11,7 +11,8 @@ export interface QuickParseResult {
   coverData: string | null;
   toc: TocItem[];
   format: 'epub' | 'pdf' | 'article';
-  rawText?: string; // set by ArticleParser: full text extracted during quickParse
+  rawText?: string;  // set by ArticleParser: full text extracted during quickParse
+  seedText?: string; // set by EpubParser: title + author + TOC titles (no item.load() needed)
 }
 
 export interface DeepParseResult {
