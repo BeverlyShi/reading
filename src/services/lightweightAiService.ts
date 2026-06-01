@@ -74,7 +74,12 @@ async function runLightweightAi(
   if (!isTauri() || !seedText.trim()) return;
 
   const apiKey = await getApiKey().catch(() => '');
-  if (!apiKey) return;
+  if (!apiKey) {
+    console.warn('[lightweightAi] 跳过：未配置 API Key（book:', bookId, ')');
+    return;
+  }
+
+  console.log(`[lightweightAi] ▶ 开始分析 book=${bookId}，种子文本 ${seedText.length} 字`);
 
   try {
     const db = await getDb();
@@ -83,21 +88,35 @@ async function runLightweightAi(
       'SELECT lightweight_ai_done FROM mm_book_status WHERE book_id = ?',
       [bookId],
     );
-    if (statusRows[0]?.lightweight_ai_done === 1) return;
+    if (statusRows[0]?.lightweight_ai_done === 1) {
+      console.log('[lightweightAi] 已分析过，跳过（幂等）book:', bookId);
+      return;
+    }
 
     const topicRows = await db.select<Array<{ name: string }>>(
       'SELECT name FROM topics ORDER BY name',
     );
     const topicNames = topicRows.map(r => r.name);
+    console.log(`[lightweightAi] 现有主题（${topicNames.length} 个）:`, topicNames.join('、') || '（空）');
 
+    console.log('[lightweightAi] → 调用 DeepSeek API…');
+    const t0 = Date.now();
     const raw = await callDeepSeek(buildPrompt(topicNames, seedText), apiKey);
+    console.log(`[lightweightAi] ✓ API 调用成功（耗时 ${Date.now() - t0}ms）`);
+
     const parsed = parseAiResponse(raw);
     if (!parsed) {
-      console.error('[lightweightAi] Failed to parse AI response:', raw.slice(0, 200));
+      console.error('[lightweightAi] ✗ JSON 解析失败，原始响应:', raw.slice(0, 300));
       return;
     }
 
+    console.log('[lightweightAi] AI 分析结果：');
+    console.log('  摘要  :', parsed.summary);
+    console.log('  标签  :', parsed.tags.join('、'));
+    console.log('  主题  :', parsed.topic, parsed.topic_is_new ? '（新建）' : '（已有）');
+
     const topicId = await upsertTopic(db, parsed.topic, topicNames);
+    console.log(`[lightweightAi] 主题写入完成，topic_id=${topicId}`);
 
     const now = Date.now();
     await db.execute(
@@ -110,6 +129,7 @@ async function runLightweightAi(
        ON CONFLICT(book_id) DO UPDATE SET lightweight_ai_done = 1, updated_at = excluded.updated_at`,
       [bookId, now, now],
     );
+    console.log('[lightweightAi] ✓ 写库完成，book:', bookId);
 
     onComplete?.(bookId, {
       aiSummary: parsed.summary,
@@ -117,7 +137,7 @@ async function runLightweightAi(
       topicId,
     });
   } catch (err) {
-    console.error('[lightweightAi] Pipeline failed for book', bookId, err);
+    console.error('[lightweightAi] ✗ Pipeline 异常 book:', bookId, err);
   }
 }
 
