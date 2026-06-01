@@ -2,11 +2,14 @@ import { isTauri } from './env';
 import { getDb } from './db';
 import { getParser } from './parsers';
 import { getFileName } from './fileService';
+import { enqueueLightweightAi, type LightweightAiResult } from './lightweightAiService';
 import type { ParseSource } from './parsers/base';
 import type { Book, BookProgress, ReaderSettings, ReaderTheme } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 
 // ── DB row shapes ──────────────────────────────────────────────────────────
+
+export type LightweightAiCallback = (bookId: string, result: LightweightAiResult) => void;
 
 interface BookRow {
   id: string;
@@ -19,6 +22,9 @@ interface BookRow {
   total_chars: number | null;
   toc: string | null;
   created_at: number;
+  ai_summary: string | null;
+  tags: string | null;
+  topic_id: string | null;
 }
 
 interface ProgressRow {
@@ -32,6 +38,14 @@ interface ProgressRow {
 // ── Mapping ────────────────────────────────────────────────────────────────
 
 function toBook(row: BookRow, progress?: ProgressRow): Book {
+  let tags: string[] | undefined;
+  try {
+    const parsed = JSON.parse(row.tags ?? '[]');
+    tags = Array.isArray(parsed) ? parsed : undefined;
+  } catch {
+    tags = undefined;
+  }
+
   return {
     id: row.id,
     filePath: row.file_path,
@@ -39,10 +53,13 @@ function toBook(row: BookRow, progress?: ProgressRow): Book {
     author: row.author,
     language: row.language,
     coverData: row.cover_data ?? undefined,
-    format: row.format as 'epub',
+    format: row.format as Book['format'],
     totalChars: row.total_chars ?? undefined,
     toc: row.toc ? JSON.parse(row.toc) : undefined,
     createdAt: row.created_at,
+    aiSummary: row.ai_summary ?? undefined,
+    tags,
+    topicId: row.topic_id ?? null,
     progress: progress
       ? {
           progressPercent: progress.progress_percent,
@@ -60,7 +77,9 @@ export async function getAllBooks(): Promise<Book[]> {
   if (!isTauri()) return [];
   const db = await getDb();
   const [books, progresses] = await Promise.all([
-    db.select<BookRow[]>('SELECT * FROM books ORDER BY created_at DESC'),
+    db.select<BookRow[]>(
+      'SELECT id, file_path, title, author, language, cover_data, format, total_chars, toc, created_at, ai_summary, tags, topic_id FROM books ORDER BY created_at DESC',
+    ),
     db.select<ProgressRow[]>('SELECT * FROM reading_progress'),
   ]);
   const progressMap = new Map(progresses.map(p => [p.book_id, p]));
@@ -71,6 +90,7 @@ export async function importBook(
   source: ParseSource,
   onStatsReady?: (bookId: string, totalChars: number) => void,
   onDeepParseError?: (bookId: string, error: string) => void,
+  onLightweightAiDone?: LightweightAiCallback,
 ): Promise<Book> {
   const filePath = source.path;
 
@@ -112,6 +132,8 @@ export async function importBook(
         'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
         [id, parsed.rawText],
       ).catch(err => console.warn('[content_raw article]', err));
+      // Trigger lightweight AI now (full article text available)
+      enqueueLightweightAi(id, parsed.rawText, onLightweightAiDone);
     }
 
     parser.deepParse(source).then(async result => {
@@ -127,6 +149,10 @@ export async function importBook(
           'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
           [id, result.rawText],
         ).catch(err => console.warn('[content_raw pdf]', err));
+        enqueueLightweightAi(id, result.rawText.slice(0, 1500), onLightweightAiDone);
+      } else if (result.seedText) {
+        // EPUB: first chapter text extracted during deepParse
+        enqueueLightweightAi(id, result.seedText, onLightweightAiDone);
       }
       onStatsReady?.(id, result.totalChars);
     }).catch(err => console.warn('[deepParse]', err));
@@ -141,6 +167,7 @@ export async function importBook(
     author: parsed.author, language: parsed.language,
     cover_data: parsed.coverData, format: parsed.format,
     total_chars: null, toc: JSON.stringify(parsed.toc), created_at: now,
+    ai_summary: null, tags: null, topic_id: null,
   });
 }
 

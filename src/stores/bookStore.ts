@@ -62,6 +62,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
           source,
           (id, totalChars) => { get().patchBook(id, { totalChars }); },
           onDeepParseError,
+          (id, data) => { get().patchBook(id, { aiSummary: data.aiSummary, tags: data.tags, topicId: data.topicId }); },
         );
         // Cache File reference so the reader can open it in browser mode
         if (source.type === 'file') {

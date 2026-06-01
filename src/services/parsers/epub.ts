@@ -37,13 +37,18 @@ export class EpubParser implements BookParser {
     await book.loaded.spine;
 
     let totalChars = 0;
+    let seedText = '';
     const spine = (book as any).spine;
 
     for (const item of spine.items as any[]) {
       try {
         await item.load((book as any).load.bind(book));
         const doc = item.document as Document | null;
-        totalChars += doc?.body?.textContent?.length ?? 0;
+        const text = doc?.body?.textContent ?? '';
+        totalChars += text.length;
+        if (!seedText && text.length > 100) {
+          seedText = text.slice(0, 2000);
+        }
         item.unload();
       } catch {
         // skip unreadable chapters
@@ -51,7 +56,7 @@ export class EpubParser implements BookParser {
     }
 
     book.destroy();
-    return { totalChars };
+    return { totalChars, seedText: seedText || undefined };
   }
 
   private async toBuffer(source: ParseSource): Promise<ArrayBuffer> {

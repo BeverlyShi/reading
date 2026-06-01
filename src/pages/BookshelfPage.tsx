@@ -14,6 +14,7 @@ import { BookCard } from "@/components/BookCard";
 import { ImportCard } from "@/components/ImportCard";
 import { ImportModal } from "@/components/ImportModal";
 import { useBookStore } from "@/stores/bookStore";
+import { enqueueLightweightAi, getSeedTextForBook } from "@/services/lightweightAiService";
 import type { SortOption } from "@/types/book";
 import { Loader2, Plus, SearchX } from "lucide-react";
 
@@ -22,7 +23,7 @@ interface BookshelfPageProps {
 }
 
 export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
-  const { books, loading, loadBooks, removeBook } = useBookStore();
+  const { books, loading, loadBooks, removeBook, patchBook } = useBookStore();
 
   const handleRemove = useCallback(async (id: string) => {
     try {
@@ -75,6 +76,20 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
 
   const handleEdit = useCallback((_id: string) => {
   }, []);
+
+  const handleReanalyze = useCallback(async (id: string) => {
+    const book = books.find(b => b.id === id);
+    if (!book) return;
+    const seedText = await getSeedTextForBook(id, book.format).catch(() => '');
+    if (!seedText) {
+      toast.error('暂无内容可分析，请先确认内容已导入');
+      return;
+    }
+    toast.info('已加入分析队列，完成后卡片自动更新');
+    enqueueLightweightAi(id, seedText, (bookId, data) => {
+      patchBook(bookId, { aiSummary: data.aiSummary, tags: data.tags, topicId: data.topicId });
+    });
+  }, [books, patchBook]);
 
   const isEmpty = !loading && books.length === 0 && !search.trim();
 
@@ -132,6 +147,7 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
                 onOpen={handleOpen}
                 onEdit={handleEdit}
                 onRemove={handleRemove}
+                onReanalyze={handleReanalyze}
               />
             ))}
             {!search.trim() && (

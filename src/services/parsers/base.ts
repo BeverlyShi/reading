@@ -17,6 +17,7 @@ export interface QuickParseResult {
 export interface DeepParseResult {
   totalChars: number;
   rawText?: string;   // set by PdfParser: full text extracted during deepParse
+  seedText?: string;  // set by EpubParser: first chapter text (≤2000 chars) for lightweight AI
   scanError?: string; // set by PdfParser: 'SCANNED_PDF' when no text layer found
 }
 
