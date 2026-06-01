@@ -19,7 +19,8 @@
       "identifier": "http:default",
       "allow": [
         { "url": "https://api.deepseek.com/*" },
-        { "url": "https://api.siliconflow.cn/*" }
+        { "url": "https://api.siliconflow.cn/*" },
+        { "url": "http://localhost:3001/*" }
       ]
     }
   ]

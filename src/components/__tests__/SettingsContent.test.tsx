@@ -23,11 +23,14 @@ describe('SettingsContent', () => {
     fontSize: 16,
     theme: 'light' as const,
     apiKeyDraft: '',
+    proxyTokenDraft: '',
     onFontFamily: vi.fn(),
     onFontSize: vi.fn(),
     onTheme: vi.fn(),
     onApiKeyDraft: vi.fn(),
     onSaveApiKey: vi.fn(),
+    onProxyTokenDraft: vi.fn(),
+    onSaveProxyToken: vi.fn(),
   };
 
   it('renders font family options', () => {

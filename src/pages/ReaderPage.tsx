@@ -10,6 +10,8 @@ import { useBookStore, getBookSource } from '@/stores/bookStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { useChapterReadTimer } from '@/hooks/useChapterReadTimer';
+import { invoke } from '@tauri-apps/api/core';
+import { isTauri } from '@/services/env';
 import { translate } from '@/services/translationService';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useMindmapPanel } from '@/hooks/useMindmapPanel';
@@ -138,6 +140,18 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   useEffect(() => { loadApiKey(); }, [loadApiKey]);
   useEffect(() => { setApiKeyDraft(apiKey); }, [apiKey]);
+
+  const [proxyTokenDraft, setProxyTokenDraft] = useState('');
+  useEffect(() => {
+    if (!isTauri()) return;
+    invoke<string>('get_api_key', { provider: 'siliconflow-proxy' })
+      .then(v => { if (v) setProxyTokenDraft(v); })
+      .catch(() => {});
+  }, []);
+  const handleSaveProxyToken = useCallback(async () => {
+    if (!isTauri()) return;
+    await invoke('set_api_key', { provider: 'siliconflow-proxy', key: proxyTokenDraft });
+  }, [proxyTokenDraft]);
 
   // Step 1: selection stable, show action bar (no translate request yet)
   const handleSelected = useCallback((params: SelectionParams) => {
@@ -652,11 +666,14 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                 fontSize={fontSize}
                 theme={theme}
                 apiKeyDraft={apiKeyDraft}
+                proxyTokenDraft={proxyTokenDraft}
                 onFontFamily={handleFontFamily}
                 onFontSize={handleFontSize}
                 onTheme={handleTheme}
                 onApiKeyDraft={setApiKeyDraft}
                 onSaveApiKey={handleSaveApiKey}
+                onProxyTokenDraft={setProxyTokenDraft}
+                onSaveProxyToken={handleSaveProxyToken}
               />
             </SheetContent>
           </Sheet>

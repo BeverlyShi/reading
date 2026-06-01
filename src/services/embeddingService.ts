@@ -1,9 +1,9 @@
 /**
  * embeddingService.ts
- * 调用硅基流动 BAAI/bge-m3 生成文本向量（BEV-40）。
+ * 调用自建代理转发至硅基流动 BAAI/bge-m3 生成文本向量（BEV-52）。
  *
- * 沿用项目现有模式：invoke('get_api_key', { provider: 'siliconflow' }) 取 key
- * （key 硬编码在 Rust 后端）+ appFetch（tauri-plugin-http）裸 fetch 直发，不用 OpenAI SDK。
+ * 代理 URL 通过 VITE_EMBEDDING_PROXY_URL 构建时注入；鉴权 token 存于 macOS Keychain
+ * （key 名 siliconflow-proxy），通过 invoke('get_api_key') 取回。
  * 仅负责"调 API + 重试"，落库与并发编排在调用方（runPhase1）。
  */
 
@@ -13,7 +13,7 @@ import { appFetch } from './httpClient';
 import { getDb } from './db';
 import type { ParagraphChunk } from '../types/mindmap';
 
-const SILICONFLOW_EMBEDDINGS_URL = 'https://api.siliconflow.cn/v1/embeddings';
+const SILICONFLOW_EMBEDDINGS_URL = `${import.meta.env.VITE_EMBEDDING_PROXY_URL}/v1/embeddings`;
 
 export const EMBEDDING_MODEL = 'BAAI/bge-m3';
 export const EMBEDDING_DIM = 1024;
@@ -74,15 +74,18 @@ function backoffMs(attempt: number): number {
 }
 
 /**
- * 读取 siliconflow API key（硬编码在 Rust，invoke 取回）。
- * 非 Tauri 环境或读取失败返回空串，调用方据此跳过向量化。
+ * 读取代理鉴权 token。
+ * 优先级：VITE_PROXY_TOKEN 环境变量（仅 dev 构建有效）> macOS Keychain（生产签名包）。
+ * 非 Tauri 环境或两者均为空时返回空串，调用方据此跳过向量化。
  */
 export async function getSiliconflowKey(): Promise<string> {
+  // dev fallback：未签名开发包无 Keychain entitlement，从 Vite env var 读取
+  if (import.meta.env.VITE_PROXY_TOKEN) return import.meta.env.VITE_PROXY_TOKEN;
   if (!isTauri()) return '';
   try {
-    return (await invoke<string>('get_api_key', { provider: 'siliconflow' })) ?? '';
+    return (await invoke<string>('get_api_key', { provider: 'siliconflow-proxy' })) ?? '';
   } catch (e) {
-    console.warn('[embedding] 读取 siliconflow key 失败:', e);
+    console.warn('[embedding] 读取 proxy token 失败:', e);
     return '';
   }
 }

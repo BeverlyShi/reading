@@ -13,11 +13,14 @@ interface SettingsContentProps {
   fontSize: number;
   theme: ReaderTheme;
   apiKeyDraft: string;
+  proxyTokenDraft: string;
   onFontFamily: (value: string) => void;
   onFontSize: (size: number) => void;
   onTheme: (t: ReaderTheme) => void;
   onApiKeyDraft: (value: string) => void;
   onSaveApiKey: () => void;
+  onProxyTokenDraft: (value: string) => void;
+  onSaveProxyToken: () => void;
 }
 
 export function SettingsContent({
@@ -25,11 +28,14 @@ export function SettingsContent({
   fontSize,
   theme,
   apiKeyDraft,
+  proxyTokenDraft,
   onFontFamily,
   onFontSize,
   onTheme,
   onApiKeyDraft,
   onSaveApiKey,
+  onProxyTokenDraft,
+  onSaveProxyToken,
 }: SettingsContentProps) {
   return (
     <>
@@ -134,6 +140,35 @@ export function SettingsContent({
               onClick={() => {
                 onSaveApiKey();
                 toast.success('API Key 已保存');
+              }}
+              className="h-7 px-2 rounded-md text-xs shrink-0 bg-primary text-primary-foreground dark:bg-white/10 dark:text-foreground dark:border dark:border-white/20"
+            >
+              保存
+            </button>
+          </div>
+        </div>
+
+        <div className="h-px bg-border/40" />
+
+        {/* SiliconFlow Proxy Token */}
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">语义检索 · Proxy Token</p>
+          <div className="flex gap-1.5">
+            <Input
+              type="password"
+              placeholder="proxy token"
+              value={proxyTokenDraft}
+              onChange={e => onProxyTokenDraft(e.target.value)}
+              className="h-7 text-xs flex-1 dark:text-foreground"
+            />
+            <button
+              onClick={async () => {
+                try {
+                  await onSaveProxyToken();
+                  toast.success('Proxy Token 已保存');
+                } catch {
+                  toast.error('保存失败，请查看控制台');
+                }
               }}
               className="h-7 px-2 rounded-md text-xs shrink-0 bg-primary text-primary-foreground dark:bg-white/10 dark:text-foreground dark:border dark:border-white/20"
             >
