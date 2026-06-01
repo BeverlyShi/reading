@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback } from 'react';
 import { toast } from 'sonner';
-import { Loader2, FileText, Link, Upload } from 'lucide-react';
+import { Loader2, FileText, Link, Upload, Plus, Globe } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -18,6 +18,11 @@ interface ImportModalProps {
 }
 
 type Tab = 'file' | 'url';
+
+const TABS: { id: Tab; label: string; icon: typeof FileText }[] = [
+  { id: 'file', label: '选择文件', icon: FileText },
+  { id: 'url', label: '粘贴链接', icon: Link },
+];
 
 export function ImportModal({ open, onOpenChange }: ImportModalProps) {
   const { importBooks } = useBookStore();
@@ -97,66 +102,91 @@ export function ImportModal({ open, onOpenChange }: ImportModalProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-[420px]">
         <DialogHeader>
-          <DialogTitle>添加内容</DialogTitle>
+          <DialogTitle className="flex items-center gap-2">
+            <Plus className="h-4 w-4 text-foreground/70" />
+            添加内容
+          </DialogTitle>
         </DialogHeader>
 
-        {/* Tab switcher */}
-        <div className="flex gap-1 p-1 bg-muted rounded-lg">
-          <button
-            className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md text-sm font-medium transition-colors ${
-              tab === 'file'
-                ? 'bg-background text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-            onClick={() => setTab('file')}
-            disabled={loading}
-          >
-            <FileText className="h-3.5 w-3.5" />
-            选择文件
-          </button>
-          <button
-            className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md text-sm font-medium transition-colors ${
-              tab === 'url'
-                ? 'bg-background text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-            onClick={() => { setTab('url'); setTimeout(() => urlInputRef.current?.focus(), 50); }}
-            disabled={loading}
-          >
-            <Link className="h-3.5 w-3.5" />
-            粘贴 URL
-          </button>
+        {/* Tab switcher with underline indicator */}
+        <div className="relative flex border-b border-border">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              className={`relative flex-1 flex items-center justify-center gap-2 py-2.5 text-sm font-medium transition-colors duration-200 ${
+                tab === id
+                  ? 'text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+              onClick={() => {
+                setTab(id);
+                if (id === 'url') setTimeout(() => urlInputRef.current?.focus(), 0);
+              }}
+              disabled={loading}
+            >
+              <Icon className="h-4 w-4" />
+              {label}
+            </button>
+          ))}
+          <span
+            className="absolute bottom-0 h-[2px] bg-foreground rounded-full transition-all duration-200 ease-out"
+            style={{
+              left: tab === 'file' ? '0%' : '50%',
+              width: '50%',
+            }}
+          />
         </div>
 
         {/* File import panel */}
         {tab === 'file' && (
-          <div className="flex flex-col items-center gap-3 py-4">
-            <div className="flex flex-col items-center gap-1 text-muted-foreground text-sm text-center">
-              <Upload className="h-8 w-8 opacity-40" />
-              <p>支持 EPUB 和 PDF 格式</p>
-            </div>
-            <Button onClick={handleFileImport} disabled={loading} className="w-full">
-              {loading
-                ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />导入中…</>
-                : '选择文件'}
-            </Button>
+          <div className="flex flex-col gap-4 py-1">
+            <button
+              onClick={handleFileImport}
+              disabled={loading}
+              className="group flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed border-border py-8 px-4 transition-colors duration-200 hover:border-foreground/25 hover:bg-muted/30 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted/50 transition-colors duration-200 group-hover:bg-muted">
+                <Upload className="h-5 w-5 text-muted-foreground" />
+              </div>
+              <div className="flex flex-col items-center gap-1">
+                <p className="text-sm font-medium text-foreground">点击选择文件</p>
+                <div className="flex items-center gap-1.5">
+                  <span className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    EPUB
+                  </span>
+                  <span className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    PDF
+                  </span>
+                </div>
+              </div>
+            </button>
+            {loading && (
+              <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                导入中…
+              </div>
+            )}
           </div>
         )}
 
         {/* URL import panel */}
         {tab === 'url' && (
-          <div className="flex flex-col gap-3 py-2">
-            <p className="text-sm text-muted-foreground">粘贴网页文章的 URL，应用将自动提取正文</p>
-            <Input
-              ref={urlInputRef}
-              placeholder="https://example.com/article"
-              value={url}
-              onChange={e => setUrl(e.target.value)}
-              onKeyDown={handleKeyDown}
-              disabled={loading}
-            />
+          <div className="flex flex-col gap-3 py-1">
+            <p className="text-sm text-muted-foreground">粘贴文章链接，自动提取正文内容</p>
+            <div className="relative">
+              <Globe className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+              <Input
+                ref={urlInputRef}
+                placeholder="https://example.com/article"
+                value={url}
+                onChange={e => setUrl(e.target.value)}
+                onKeyDown={handleKeyDown}
+                disabled={loading}
+                className="pl-9"
+              />
+            </div>
             <Button
               onClick={handleUrlImport}
               disabled={loading || !url.trim()}
