@@ -73,6 +73,8 @@ function rowToMmBookStatus(r: Record<string, unknown>): MmBookStatus {
     phase2Done: Boolean(r.phase2_done),
     phase2Progress,
     lastError: (r.last_error as string | null) ?? null,
+    embeddingStatus: (r.embedding_status as MmBookStatus['embeddingStatus'] | null) ?? 'pending',
+    embeddingModel: (r.embedding_model as string | null) ?? null,
   };
 }
 
@@ -290,6 +292,26 @@ export async function markPhase1Done(bookId: string): Promise<void> {
      VALUES (?, 1, 0, ?, ?)
      ON CONFLICT(book_id) DO UPDATE SET phase1_done = 1, updated_at = excluded.updated_at`,
     [bookId, now, now],
+  );
+}
+
+/** 更新 embedding 完成状态 */
+export async function updateEmbeddingStatus(
+  bookId: string,
+  status: MmBookStatus['embeddingStatus'],
+  model: string | null,
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const now = Date.now();
+  await db.execute(
+    `INSERT INTO mm_book_status (book_id, embedding_status, embedding_model, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(book_id) DO UPDATE SET
+       embedding_status = excluded.embedding_status,
+       embedding_model  = excluded.embedding_model,
+       updated_at       = excluded.updated_at`,
+    [bookId, status, model, now, now],
   );
 }
 

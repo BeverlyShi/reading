@@ -271,6 +271,14 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
         ON chunk_embeddings(book_id);
     `,
   },
+  {
+    // v9: embedding 完成状态（用于区分完成、部分失败、无 key 跳过）
+    version: 9,
+    sql: `
+      ALTER TABLE mm_book_status ADD COLUMN embedding_status TEXT DEFAULT 'pending';
+      ALTER TABLE mm_book_status ADD COLUMN embedding_model TEXT;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
