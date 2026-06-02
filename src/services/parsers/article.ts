@@ -59,6 +59,65 @@ function toFxTwitterApiUrl(url: string): string {
   return `https://api.fxtwitter.com${u.pathname}`;
 }
 
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+const DRAFT_TAG_MAP: Record<string, string> = {
+  'header-one':   'h1',
+  'header-two':   'h2',
+  'header-three': 'h3',
+  'header-four':  'h4',
+  'header-five':  'h5',
+  'header-six':   'h6',
+  'blockquote':   'blockquote',
+  'code-block':   'pre',
+  'unstyled':     'p',
+};
+
+function twitterBlocksToHtml(blocks: FxArticleBlock[]): string {
+  const parts: string[] = [];
+  let i = 0;
+
+  while (i < blocks.length) {
+    const { type, text } = blocks[i];
+
+    // Skip media placeholders and empty blocks
+    if (type === 'atomic' || !text.trim()) { i++; continue; }
+
+    // Group consecutive unordered list items into <ul>
+    if (type === 'unordered-list-item') {
+      const items: string[] = [];
+      while (i < blocks.length && blocks[i].type === 'unordered-list-item') {
+        if (blocks[i].text.trim()) items.push(`<li>${blocks[i].text}</li>`);
+        i++;
+      }
+      if (items.length) parts.push(`<ul>${items.join('')}</ul>`);
+      continue;
+    }
+
+    // Group consecutive ordered list items into <ol>
+    if (type === 'ordered-list-item') {
+      const items: string[] = [];
+      while (i < blocks.length && blocks[i].type === 'ordered-list-item') {
+        if (blocks[i].text.trim()) items.push(`<li>${blocks[i].text}</li>`);
+        i++;
+      }
+      if (items.length) parts.push(`<ol>${items.join('')}</ol>`);
+      continue;
+    }
+
+    const tag = DRAFT_TAG_MAP[type] ?? 'p';
+    if (tag === 'pre') {
+      parts.push(`<pre><code>${text}</code></pre>`);
+    } else {
+      parts.push(`<${tag}>${text}</${tag}>`);
+    }
+
+    i++;
+  }
+
+  return parts.join('');
+}
+
 // ── parser ────────────────────────────────────────────────────────────────────
 
 export class ArticleParser implements BookParser {
@@ -103,10 +162,7 @@ export class ArticleParser implements BookParser {
 
     if (!rawText && tweet.article) {
       const blocks = tweet.article.content?.blocks ?? [];
-      rawText = blocks
-        .filter(b => b.type !== 'atomic' && b.text.trim())
-        .map(b => b.text.trim())
-        .join('\n');
+      rawText = twitterBlocksToHtml(blocks);
       title = tweet.article.title || `${tweet.author.name}: ${tweet.article.preview_text ?? ''}`;
     }
 
@@ -160,8 +216,9 @@ export class ArticleParser implements BookParser {
     const reader = new Readability(doc);
     const article = reader.parse();
 
-    const rawText = article?.textContent?.trim() || ogDesc || twDesc;
-    const title   = article?.title || ogTitle || twTitle || (() => {
+    const rawText  = article?.textContent?.trim() || ogDesc || twDesc;
+    const rawHtml  = article?.content?.trim() ?? null;
+    const title    = article?.title || ogTitle || twTitle || (() => {
       try { return new URL(url).hostname; } catch { return '未知文章'; }
     })();
     const author   = article?.byline || metaAuthor || twCreator || '';
@@ -176,6 +233,7 @@ export class ArticleParser implements BookParser {
       coverData = await this.fetchImageAsBase64(ogImage).catch(() => null);
     }
 
+    // Store HTML when Readability produces it; AI pipeline strips tags before use
     return {
       title,
       author,
@@ -183,7 +241,7 @@ export class ArticleParser implements BookParser {
       coverData,
       toc: [],
       format: 'article',
-      rawText: rawText || title,
+      rawText: rawHtml || rawText || title,
     };
   }
 

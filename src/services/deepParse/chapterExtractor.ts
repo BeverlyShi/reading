@@ -199,7 +199,26 @@ async function extractChaptersFromArticle(bookId: string): Promise<ChapterUnit[]
     'SELECT raw_text FROM content_raw WHERE book_id = $1',
     [bookId],
   );
-  const rawText = rows[0]?.raw_text ?? '';
+  const rawContent = rows[0]?.raw_text ?? '';
+  if (!rawContent.trim()) return [];
+
+  // For HTML articles, extract text per block element using the same selector as
+  // ArticleReader's IntersectionObserver, so para:N indices align with data-para-index
+  let rawText: string;
+  if (rawContent.startsWith('<')) {
+    const div = document.createElement('div');
+    div.innerHTML = rawContent;
+    const blocks = Array.from(
+      div.querySelectorAll<HTMLElement>('p, h1, h2, h3, h4, h5, h6, li, blockquote'),
+    );
+    rawText = blocks
+      .map(el => el.textContent?.trim() ?? '')
+      .filter(t => t.length > 0)
+      .join('\n\n');
+  } else {
+    rawText = rawContent;
+  }
+
   if (!rawText.trim()) return [];
 
   return [

@@ -24,6 +24,11 @@ import { TocPanel, matchesLocation } from '@/components/TocPanel';
 import { SettingsContent } from '@/components/SettingsContent';
 import { ResizeOverlay } from '@/components/ResizeOverlay';
 import { PlainTextReader } from '@/components/PlainTextReader';
+import { PdfReader } from '@/components/PdfReader';
+import { ArticleReader } from '@/components/ArticleReader';
+import { useNonEpubProgress } from '@/hooks/useNonEpubProgress';
+import { parsePosition } from '@/types/reader';
+import type { ReaderHandle } from '@/types/reader';
 import type { TocItem } from '@/types/book';
 import type { NewMindmapNode, Sentence } from '@/types/mindmap';
 import type { SelectionParams } from '@/types/translation';
@@ -78,6 +83,20 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [book?.id]
   );
+
+  // ── Non-EPUB reader (PDF / Article) ─────────────────────────────────────
+  const nonEpubReaderRef = useRef<ReaderHandle>(null);
+  const [nonEpubProgress, setNonEpubProgress] = useState(0);
+  const [nonEpubCurPage,  setNonEpubCurPage]  = useState(1);
+
+  const { handleProgress: saveNonEpubProgress } = useNonEpubProgress(book);
+
+  const handleNonEpubProgress = useCallback((position: string, pct: number) => {
+    setNonEpubProgress(pct);
+    const parsed = parsePosition(position);
+    if (parsed.type === 'page') setNonEpubCurPage(parsed.page);
+    saveNonEpubProgress(position, pct);
+  }, [saveNonEpubProgress]);
 
   // ── Immersive mode ───────────────────────────────────────────────────────
   const [immersive, setImmersive] = useState(false);
@@ -279,8 +298,21 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   const jumpToSource = useCallback(async (node: NewMindmapNode) => {
     if (book?.format !== 'epub') {
       const sentences = await getSentencesForNode(node.id).catch(() => []);
-      const firstRef = [...sentences].sort((a, b) => a.ordinal - b.ordinal)[0]?.cfiRange;
-      toast.info(firstRef ? `原文位置：${firstRef}` : '此节点暂无原文标注');
+      const sorted = [...sentences].sort((a, b) => a.ordinal - b.ordinal);
+      const firstRef = sorted[0]?.cfiRange;
+      if (!firstRef) { toast.info('此节点暂无原文标注'); return; }
+
+      const parsed = parsePosition(firstRef);
+      if (parsed.type === 'page') {
+        await nonEpubReaderRef.current?.jumpTo(firstRef);
+        toast.info(`已跳转至第 ${parsed.page} 页`);
+      } else if (parsed.type === 'para') {
+        nonEpubReaderRef.current?.removeHighlight();
+        await nonEpubReaderRef.current?.jumpTo(firstRef);
+        setSourceQuote({ sentences: sorted, currentIndex: 0, position: null });
+      } else {
+        toast.info(`原文位置：${firstRef}`);
+      }
       return;
     }
 
@@ -344,6 +376,15 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       setSourceQuote(s => s ? { ...s, currentIndex: index, position: pos } : null);
     });
   }, [sourceQuote, displayToCfi, addHighlight, removeHighlight, getHighlightRect]);
+
+  const handleQuoteNavigateNonEpub = useCallback(async (index: number) => {
+    if (!sourceQuote) return;
+    const sentence = sourceQuote.sentences[index];
+    if (!sentence) return;
+    nonEpubReaderRef.current?.removeHighlight();
+    await nonEpubReaderRef.current?.jumpTo(sentence.cfiRange);
+    setSourceQuote(s => s ? { ...s, currentIndex: index } : null);
+  }, [sourceQuote]);
 
   const clearSourceHighlights = useCallback(() => {
     prevHighlightCfis.current.forEach(cfi => removeHighlight(cfi));
@@ -576,6 +617,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   if (book.format !== 'epub') {
     return (
       <div className="flex h-screen flex-col bg-background text-foreground">
+        {/* ── Top bar ────────────────────────────────────────────────────── */}
         <div
           data-tauri-drag-region
           className="h-11 flex items-center relative shrink-0 border-b border-border/40 px-3 gap-2 select-none"
@@ -607,13 +649,112 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             >
               <Network className="h-[15px] w-[15px]" />
             </Button>
+            {/* Settings only for article format */}
+            {book.format === 'article' && (
+              <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
+                <SheetTrigger render={
+                  <Button variant="ghost" size="icon" className="h-7 w-7">
+                    <Settings2 className="h-[15px] w-[15px]" />
+                  </Button>
+                } />
+                <SheetContent>
+                  <SettingsContent
+                    fontFamily={readerSettings.fontFamily}
+                    fontSize={readerSettings.fontSize}
+                    theme={readerSettings.theme}
+                    apiKeyDraft={apiKeyDraft}
+                    proxyTokenDraft={proxyTokenDraft}
+                    onFontFamily={f => updateSettings({ fontFamily: f })}
+                    onFontSize={s => updateSettings({ fontSize: s })}
+                    onTheme={t => updateSettings({ theme: t })}
+                    onApiKeyDraft={setApiKeyDraft}
+                    onSaveApiKey={handleSaveApiKey}
+                    onProxyTokenDraft={setProxyTokenDraft}
+                    onSaveProxyToken={handleSaveProxyToken}
+                  />
+                </SheetContent>
+              </Sheet>
+            )}
           </div>
         </div>
 
+        {/* ── Content area ───────────────────────────────────────────────── */}
         <div ref={contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
-          <div className="flex-1 min-w-0 overflow-hidden">
-            <PlainTextReader book={book} />
+          <div className="flex-1 min-w-0 overflow-hidden relative">
+            {book.format === 'pdf' && (
+              <PdfReader
+                ref={nonEpubReaderRef}
+                book={book}
+                onProgress={handleNonEpubProgress}
+                onSelect={handleSelected}
+              />
+            )}
+            {book.format === 'article' && (
+              <ArticleReader
+                ref={nonEpubReaderRef}
+                book={book}
+                settings={readerSettings}
+                onProgress={handleNonEpubProgress}
+                onSelect={handleSelected}
+              />
+            )}
+            {book.format !== 'pdf' && book.format !== 'article' && (
+              <PlainTextReader book={book} />
+            )}
+
+            {/* Progress pill */}
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
+              <div className="rounded-full px-4 py-1.5 text-center bg-background/80 backdrop-blur-sm border border-border/40 shadow-sm">
+                {book.format === 'pdf' && nonEpubCurPage > 0 && (
+                  <p className="text-[11px] truncate max-w-[16rem] leading-none text-foreground/70">
+                    第 {nonEpubCurPage} 页
+                  </p>
+                )}
+                <p className="text-xs tabular-nums leading-none mt-0.5 text-foreground/60">
+                  {nonEpubProgress > 0 ? `${nonEpubProgress}%` : '--'}
+                </p>
+              </div>
+            </div>
+
+            {/* Selection action bar */}
+            {bubble.showActionBar && (
+              <SelectionActionBar
+                x={bubble.x}
+                y={bubble.y}
+                yBottom={bubble.yBottom}
+                containerWidth={getReaderWidth(contentAreaRef.current)}
+                containerHeight={getReaderHeight(contentAreaRef.current)}
+                theme={theme}
+                onTranslate={handleActionBarTranslate}
+                onInspire={() => handleActionBarInspire(bubble.selectedText)}
+                onSave={handleActionBarSave}
+              />
+            )}
+
+            {/* Translation bubble */}
+            <TranslationBubble
+              bubble={bubble}
+              containerWidth={getReaderWidth(contentAreaRef.current)}
+              containerHeight={getReaderHeight(contentAreaRef.current)}
+              onSave={handleSaveTranslation}
+              onClose={closeBubble}
+              onRetry={handleRetryTranslation}
+            />
+
+            {/* 原文引用气泡（文章/PDF 格式，position=null 时固定在右下角）*/}
+            {sourceQuote && (
+              <SourceQuoteBubble
+                sentences={sourceQuote.sentences}
+                currentIndex={sourceQuote.currentIndex}
+                position={sourceQuote.position}
+                containerWidth={getReaderWidth(contentAreaRef.current)}
+                containerHeight={getReaderHeight(contentAreaRef.current)}
+                onNavigate={handleQuoteNavigateNonEpub}
+                onClose={() => { nonEpubReaderRef.current?.removeHighlight(); setSourceQuote(null); }}
+              />
+            )}
           </div>
+
           <MindmapPanel
             book={book}
             activePanel={activeRightPanel}

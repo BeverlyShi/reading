@@ -390,7 +390,6 @@ export async function getChunksForProcessing(
        WHERE chapter_chunk_id = ? ORDER BY seq ASC`,
       [chapterChunkId],
     );
-
     if (pcRows.length === 0) continue;
 
     // 读取每个 paragraph_chunk 的句子
