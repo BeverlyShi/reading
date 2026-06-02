@@ -71,6 +71,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
         set(s => ({ books: [book, ...s.books] }));
         results.push({ filePath: source.path, book });
       } catch (err) {
+        console.error('[importBooks] 导入失败:', source.path, err);
         const msg = String(err);
         results.push({
           filePath: source.path,

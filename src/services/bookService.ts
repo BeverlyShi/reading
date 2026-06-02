@@ -106,6 +106,8 @@ export async function importBook(
   const parser = getParser(source);
   const parsed = await parser.quickParse(source);
 
+  console.log(`[importBook] quickParse 完成 format=${parsed.format} title="${parsed.title}" rawText=${parsed.rawText?.length ?? 0}字 seedText=${parsed.seedText?.length ?? 0}字`);
+
   const id = crypto.randomUUID();
   const now = Date.now();
 
@@ -140,6 +142,8 @@ export async function importBook(
     } else if (parsed.seedText) {
       console.log(`[importBook] 触发轻量 AI（epub quickParse），种子文本 ${parsed.seedText.length} 字`);
       enqueueLightweightAi(id, parsed.seedText, onLightweightAiDone);
+    } else {
+      console.warn(`[importBook] 无种子文本，跳过轻量 AI — format=${parsed.format} rawText=${JSON.stringify(parsed.rawText)} seedText=${JSON.stringify(parsed.seedText)}`);
     }
 
     parser.deepParse(source).then(async result => {
