@@ -197,7 +197,7 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
 
           {/* 最近阅读 + 总体进度 — 有记录时才显示 */}
           {!isEmpty && (
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-[2fr_1fr_1fr] gap-4">
               {recentBook ? (
               /* 最近阅读卡片 */
               <div className="relative bg-muted/30 rounded-2xl p-5 flex gap-5 overflow-hidden">
