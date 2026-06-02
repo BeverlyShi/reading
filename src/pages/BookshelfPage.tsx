@@ -17,7 +17,7 @@ import { getPlaceholderColor, getReadingStatus } from "@/lib/cover";
 import { enqueueLightweightAi, getSeedTextForBook } from "@/services/lightweightAiService";
 import type { Book, Topic, ReadingStatus } from "@/types/book";
 import { cn } from "@/lib/utils";
-import { Plus, Search, SlidersHorizontal, Loader2, SearchX, Check, BookOpen, ArrowUpDown, X } from "lucide-react";
+import { Plus, Search, SlidersHorizontal, Loader2, SearchX, Check, BookOpen, ArrowUpDown, X, Library } from "lucide-react";
 
 type StatusFilter = ReadingStatus | 'all';
 
