@@ -4,7 +4,7 @@ import { getParser } from './parsers';
 import { getFileName } from './fileService';
 import { enqueueLightweightAi, type LightweightAiResult } from './lightweightAiService';
 import type { ParseSource } from './parsers/base';
-import type { Book, BookProgress, ReaderSettings, ReaderTheme } from '@/types/book';
+import type { Book, BookProgress, ReaderSettings, ReaderTheme, Topic } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 
 // ── DB row shapes ──────────────────────────────────────────────────────────
@@ -294,4 +294,10 @@ export async function saveMindmapLayoutDirection(direction: 'left-right' | 'top-
     "INSERT INTO settings (key, value) VALUES ('mindmap_layout_direction', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     [direction]
   );
+}
+
+export async function getAllTopics(): Promise<Topic[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  return db.select<Topic[]>('SELECT id, name FROM topics ORDER BY name');
 }

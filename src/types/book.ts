@@ -31,6 +31,13 @@ export interface Book {
 
 export type SortOption = 'recent' | 'created' | 'title' | 'progress';
 
+export type ReadingStatus = 'unread' | 'reading' | 'done';
+
+export interface Topic {
+  id: string;
+  name: string;
+}
+
 // ── Reader settings ────────────────────────────────────────────────────────
 
 export type ReaderTheme = 'light' | 'warm' | 'dark';

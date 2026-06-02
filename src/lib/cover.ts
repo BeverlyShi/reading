@@ -1,4 +1,4 @@
-import { Book } from "@/types/book";
+import { Book, ReadingStatus } from "@/types/book";
 
 const COVER_COLORS = [
   '#1a1a2e', '#16213e', '#1a472a', '#2d1b69',
@@ -36,5 +36,24 @@ export function getStatusLabel(book: Book): string {
   if (daysDiff === 0) return currentChapter ? `今天 · ${currentChapter}` : '今天';
   if (daysDiff === 1) return '昨天';
   if (daysDiff < 30) return `${daysDiff}天前`;
+  return '很久前';
+}
+
+export function getReadingStatus(book: Book): ReadingStatus {
+  const pct = book.progress?.progressPercent ?? 0;
+  if (pct >= 100) return 'done';
+  if (pct > 0) return 'reading';
+  return 'unread';
+}
+
+export function formatLastRead(lastReadAt?: number): string {
+  if (!lastReadAt) return '';
+  const diff = Date.now() - lastReadAt;
+  const h = Math.floor(diff / 3_600_000);
+  if (h < 1) return '刚刚';
+  if (h < 24) return `${h} 小时前`;
+  const d = Math.floor(h / 24);
+  if (d === 1) return '昨天';
+  if (d < 30) return `${d} 天前`;
   return '很久前';
 }
