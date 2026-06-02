@@ -1,0 +1,55 @@
+import { useCallback, useEffect, useRef } from 'react';
+import { useBookStore } from '@/stores/bookStore';
+import type { Book } from '@/types/book';
+
+export function useNonEpubProgress(book: Book | undefined) {
+  const saveProgress = useBookStore(s => s.saveProgress);
+  const patchBook    = useBookStore(s => s.patchBook);
+  const timerRef     = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openedRef    = useRef(false);
+
+  // Mark as "reading" (progressPercent > 0) on first open — skip for EPUB
+  useEffect(() => {
+    if (!book || book.format === 'epub') return;
+    if (openedRef.current) return;
+    openedRef.current = true;
+    const current = book.progress?.progressPercent ?? 0;
+    if (current === 0) {
+      const now = Date.now();
+      saveProgress(book.id, {
+        cfiPosition: book.progress?.cfiPosition ?? undefined,
+        progressPercent: 1,
+        lastReadAt: now,
+      }).then(() => {
+        patchBook(book.id, {
+          progress: { ...(book.progress ?? {}), progressPercent: 1, lastReadAt: now },
+        });
+      }).catch(() => {});
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book?.id]);
+
+  // Debounced progress write — 95 %+ is saved as 100 to trigger "done" status
+  const handleProgress = useCallback((position: string, percent: number) => {
+    if (!book || book.format === 'epub') return;
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      const finalPct = percent >= 95 ? 100 : Math.max(percent, 1);
+      const now = Date.now();
+      saveProgress(book.id, {
+        cfiPosition: position,
+        progressPercent: finalPct,
+        lastReadAt: now,
+      }).then(() => {
+        patchBook(book.id, {
+          progress: { cfiPosition: position, progressPercent: finalPct, lastReadAt: now },
+        });
+      }).catch(() => {});
+    }, 2000);
+  }, [book?.id, book?.format, saveProgress, patchBook]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+
+  const initialPosition = book?.progress?.cfiPosition ?? null;
+  return { handleProgress, initialPosition };
+}

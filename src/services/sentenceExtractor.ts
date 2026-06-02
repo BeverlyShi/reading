@@ -77,7 +77,7 @@ function extractSentencesFromItem(
         if (!cfiRange) continue;
 
         sentences.push({
-          id: `${normalizeHref(chapterHref)}_s${sentences.length + 1}`,
+          id: `${bookId.slice(0, 8)}_${normalizeHref(chapterHref)}_s${sentences.length + 1}`,
           bookId,
           chapterHref,
           ordinal: sentences.length,
@@ -326,7 +326,7 @@ function extractSentencesFromText(
       const sentenceText = match[0].trim();
       if (sentenceText.length < MIN_SENTENCE_LEN) continue;
       sentences.push({
-        id: `${chapterHref}_s${sentences.length + 1}`,
+        id: `${bookId.slice(0, 8)}_${chapterHref}_s${sentences.length + 1}`,
         bookId,
         chapterHref,
         ordinal: sentences.length,

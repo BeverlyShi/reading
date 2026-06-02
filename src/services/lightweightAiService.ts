@@ -3,6 +3,12 @@ import { isTauri } from './env';
 import { getApiKey } from './translationService';
 import { appFetch } from './httpClient';
 
+function stripHtml(html: string): string {
+  const div = document.createElement('div');
+  div.innerHTML = html;
+  return div.textContent ?? '';
+}
+
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 const TIMEOUT_MS = 30_000;
 const MAX_TOKENS = 400;
@@ -53,7 +59,9 @@ export async function getSeedTextForBook(
       [bookId],
     );
     const raw = rows[0]?.raw_text ?? '';
-    return format === 'pdf' ? raw.slice(0, 1500) : raw;
+    // Article stores HTML — strip tags so AI receives clean text
+    const text = raw.startsWith('<') ? stripHtml(raw) : raw;
+    return format === 'pdf' ? text.slice(0, 1500) : text;
   }
 
   // EPUB: read first chapter's sentences
