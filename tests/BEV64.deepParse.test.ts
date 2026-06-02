@@ -5,7 +5,7 @@
  *   1. buildParagraphChunksFromText — 纯文本按长度切分、seqInChunk 回填
  *   2. chapterExtractor.extractChapters (PDF) — 按 15000 字分节、positionRef 格式
  *   3. chapterExtractor.extractChapters (Article) — 从 content_raw 整篇返回
- *   4. annotateChapterUnits — 句子 cfiRange 格式（para:N / page:N-M）+ invoke 参数结构
+ *   4. annotateChapterUnits — 句子 cfiRange 格式（para:N / page:N）+ invoke 参数结构
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -20,6 +20,9 @@ const { mockPage, mockPdfDoc, mockLoadingTask, mockDbSelect, mockInvoke } = vi.h
   const mockPdfDoc = {
     numPages: 3,
     getPage: vi.fn().mockResolvedValue(mockPage),
+    getOutline: vi.fn().mockResolvedValue(null),
+    getDestination: vi.fn(),
+    getPageIndex: vi.fn(),
   };
   const mockLoadingTask = {
     get promise() { return Promise.resolve(mockPdfDoc); },
@@ -133,6 +136,69 @@ describe('buildParagraphChunksFromText', () => {
     expect(paragraphChunks.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('含 Markdown 标题时按标题产生 chunk 边界', () => {
+    const sentences = [
+      makeSentence(0, '长期压力会让身体保持警觉。'),
+      makeSentence(1, '这会影响睡眠质量。'),
+      makeSentence(2, '第一步是建立稳定的睡前流程。'),
+      makeSentence(3, '第二步是减少睡前刺激。'),
+    ];
+    const rawText = [
+      '## 压力与睡眠',
+      sentences[0].text,
+      sentences[1].text,
+      '',
+      '## 行为改变策略',
+      sentences[2].text,
+      sentences[3].text,
+    ].join('\n');
+
+    const { paragraphChunks } =
+      buildParagraphChunksFromText(sentences, 'book-1', 'cc_book1_001', rawText);
+
+    expect(paragraphChunks).toHaveLength(2);
+    expect(paragraphChunks[0].text).toContain(sentences[0].text);
+    expect(paragraphChunks[0].text).not.toContain(sentences[2].text);
+    expect(paragraphChunks[1].text).toContain(sentences[2].text);
+  });
+
+  it('含短标题和全大写标题时按标题产生 chunk 边界', () => {
+    const sentences = [
+      makeSentence(0, '压力会改变注意力分配。'),
+      makeSentence(1, '睡眠不足会进一步放大压力。'),
+      makeSentence(2, '最后需要回到可执行的日常节律。'),
+    ];
+    const rawText = [
+      '压力如何影响身体',
+      sentences[0].text,
+      '',
+      'CONCLUSION',
+      sentences[1].text,
+      sentences[2].text,
+    ].join('\n');
+
+    const { paragraphChunks } =
+      buildParagraphChunksFromText(sentences, 'book-1', 'cc_book1_001', rawText);
+
+    expect(paragraphChunks).toHaveLength(2);
+    expect(paragraphChunks[0].text).toContain(sentences[0].text);
+    expect(paragraphChunks[0].text).not.toContain(sentences[1].text);
+    expect(paragraphChunks[1].text).toContain(sentences[1].text);
+  });
+
+  it('传入无标题原文时保持长度 fallback 行为', () => {
+    const sentences = [
+      makeSentence(0, '这是第一句话。'),
+      makeSentence(1, '这是第二句话。'),
+      makeSentence(2, '这是第三句话。'),
+    ];
+    const rawText = sentences.map((s) => s.text).join('\n');
+    const { paragraphChunks } =
+      buildParagraphChunksFromText(sentences, 'book-1', 'cc_book1_001', rawText);
+
+    expect(paragraphChunks).toHaveLength(1);
+  });
+
   it('seqInChunk 在每个 chunk 内从 1 重新计数', () => {
     const maxChars = CHUNK_CONFIG.maxChunkChars;
     const sentences = [
@@ -166,6 +232,9 @@ describe('extractChapters (PDF)', () => {
     mockPdfDoc.numPages = 3;
     mockLoadingTask.destroy.mockResolvedValue(undefined);
     mockPdfDoc.getPage.mockResolvedValue(mockPage);
+    mockPdfDoc.getOutline.mockResolvedValue(null);
+    mockPdfDoc.getDestination.mockReset();
+    mockPdfDoc.getPageIndex.mockReset();
   });
 
   it('每页返回文本 → 产出至少一个 ChapterUnit', async () => {
@@ -215,12 +284,69 @@ describe('extractChapters (PDF)', () => {
     expect(units[0].positionRef).toBe('page:1-2');
   });
 
-  it('所有页均为空文本 → 返回空数组', async () => {
+  it('PDF section 保留每页文本，供句子定位到单页', async () => {
+    mockPdfDoc.numPages = 2;
+    mockPage.getTextContent
+      .mockResolvedValueOnce({ items: [{ str: '第一页内容。' }] })
+      .mockResolvedValueOnce({ items: [{ str: '第二页内容。' }] });
+
+    const units = await extractChapters(makeBook('pdf'));
+    expect(units).toHaveLength(1);
+    expect(units[0].pageTexts).toEqual([
+      { pageNum: 1, text: '第一页内容。' },
+      { pageNum: 2, text: '第二页内容。' },
+    ]);
+  });
+
+  it('PDF 有 outline → 优先按目录章节切分', async () => {
+    mockPdfDoc.numPages = 5;
+    const ref1 = { id: 'p1' };
+    const ref3 = { id: 'p3' };
+    mockPdfDoc.getOutline.mockResolvedValue([
+      { title: '第一章 压力的来源', dest: [ref1] },
+      { title: '第二章 身体如何响应压力', dest: [ref3] },
+    ]);
+    mockPdfDoc.getPageIndex.mockImplementation((ref: { id: string }) => {
+      if (ref.id === 'p1') return Promise.resolve(0);
+      if (ref.id === 'p3') return Promise.resolve(2);
+      return Promise.resolve(0);
+    });
+    mockPage.getTextContent
+      .mockResolvedValueOnce({ items: [{ str: '第一页内容。' }] })
+      .mockResolvedValueOnce({ items: [{ str: '第二页内容。' }] })
+      .mockResolvedValueOnce({ items: [{ str: '第三页内容。' }] })
+      .mockResolvedValueOnce({ items: [{ str: '第四页内容。' }] })
+      .mockResolvedValueOnce({ items: [{ str: '第五页内容。' }] });
+
+    const units = await extractChapters(makeBook('pdf'));
+
+    expect(units).toHaveLength(2);
+    expect(units[0]).toMatchObject({
+      href: 'pdf-outline-0',
+      title: '第一章 压力的来源',
+      positionRef: 'page:1-2',
+    });
+    expect(units[0].pageTexts).toEqual([
+      { pageNum: 1, text: '第一页内容。' },
+      { pageNum: 2, text: '第二页内容。' },
+    ]);
+    expect(units[1]).toMatchObject({
+      href: 'pdf-outline-1',
+      title: '第二章 身体如何响应压力',
+      positionRef: 'page:3-5',
+    });
+    expect(units[1].pageTexts).toEqual([
+      { pageNum: 3, text: '第三页内容。' },
+      { pageNum: 4, text: '第四页内容。' },
+      { pageNum: 5, text: '第五页内容。' },
+    ]);
+  });
+
+  it('所有页均为空文本 → 直接报错', async () => {
     mockPdfDoc.numPages = 2;
     mockPage.getTextContent.mockResolvedValue({ items: [] });
 
-    const units = await extractChapters(makeBook('pdf'));
-    expect(units).toHaveLength(0);
+    await expect(extractChapters(makeBook('pdf'))).rejects.toThrow('PDF 无可提取文本');
   });
 });
 
@@ -295,14 +421,22 @@ describe('annotateChapterUnits', () => {
     expect(refs).toContain('para:1');
   });
 
-  it('PDF ChapterUnit → 句子 cfiRange 等于 section positionRef', async () => {
-    const pdfText = '这是PDF第三至五页的内容，这里有足够长度的句子用于测试正确性。'.repeat(40);
+  it('PDF ChapterUnit → 多页 section 内句子 cfiRange 精确到 page:N', async () => {
+    const page3 = '这是PDF第三页的内容，这里有足够长度的句子用于测试正确性。'.repeat(20);
+    const page4 = '这是PDF第四页的内容，这里有足够长度的句子用于测试正确性。'.repeat(20);
+    const page5 = '这是PDF第五页的内容，这里有足够长度的句子用于测试正确性。'.repeat(20);
+    const pdfText = [page3, page4, page5].join('\n\n');
     const unit: ChapterUnit = {
       href: 'pdf-sec-0',
       title: '第 3-5 页',
       text: pdfText,
       charCount: pdfText.replace(/\s+/g, '').length,
       positionRef: 'page:3-5',
+      pageTexts: [
+        { pageNum: 3, text: page3 },
+        { pageNum: 4, text: page4 },
+        { pageNum: 5, text: page5 },
+      ],
     };
 
     await annotateChapterUnits([unit], 'book-1');
@@ -310,9 +444,9 @@ describe('annotateChapterUnits', () => {
     const payload = mockInvoke.mock.calls[0][1];
     const sentences: { cfiRange: string }[] = payload.sentences;
     expect(sentences.length).toBeGreaterThan(0);
-    for (const s of sentences) {
-      expect(s.cfiRange).toBe('page:3-5');
-    }
+    const refs = new Set(sentences.map((s) => s.cfiRange));
+    expect(refs).toEqual(new Set(['page:3', 'page:4', 'page:5']));
+    expect(refs.has('page:3-5')).toBe(false);
   });
 
   it('章节字数低于最小阈值 → 跳过，不调用 invoke', async () => {

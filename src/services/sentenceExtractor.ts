@@ -300,19 +300,22 @@ export async function annotateChapterWithChunks(
 /**
  * 从纯文本中提取句子。
  * - Article（positionRef === 'article'）：按段落（\n\n）拆分，每句 cfiRange = "para:N"
- * - PDF section（positionRef = "page:N-M"）：整段文本作为单一区间，cfiRange = positionRef
+ * - PDF：优先按 pageTexts 逐页拆分，每句 cfiRange = "page:N"
  */
 function extractSentencesFromText(
   text: string,
   bookId: string,
   chapterHref: string,
   positionRef: string,
+  pageTexts?: ChapterUnit['pageTexts'],
 ): Sentence[] {
   const sentences: Sentence[] = [];
   const now = Date.now();
 
   const segments =
-    positionRef === 'article'
+    pageTexts && pageTexts.length > 0
+      ? pageTexts.map((p) => ({ text: p.text, ref: `page:${p.pageNum}` }))
+      : positionRef === 'article'
       ? text.split(/\n\n+/).map((t, i) => ({ text: t, ref: `para:${i}` }))
       : [{ text, ref: positionRef }];
 
@@ -356,7 +359,7 @@ export async function annotateChapterUnits(
   let summaryOrder = 0;
 
   for (let i = 0; i < units.length; i++) {
-    const { href: chapterHref, text, charCount, positionRef, title } = units[i];
+    const { href: chapterHref, text, charCount, positionRef, title, pageTexts } = units[i];
 
     if (isChapterTooShort(charCount)) {
       console.log(`[sentenceExtractor] 章节 ${chapterHref} 字数 ${charCount} < 最小阈值，跳过`);
@@ -364,7 +367,7 @@ export async function annotateChapterUnits(
       continue;
     }
 
-    const rawSentences = extractSentencesFromText(text, bookId, chapterHref, positionRef);
+    const rawSentences = extractSentencesFromText(text, bookId, chapterHref, positionRef, pageTexts);
     if (rawSentences.length === 0) {
       onProgress?.({ done: i + 1, total, chapterHref, charCount, chunkCount: 0 });
       continue;
@@ -375,6 +378,7 @@ export async function annotateChapterUnits(
       rawSentences,
       bookId,
       chapterChunkId,
+      text,
     );
 
     try {

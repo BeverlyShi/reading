@@ -319,9 +319,12 @@ export async function updateEmbeddingStatus(
 export async function setBookStatusError(bookId: string, error: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
+  const now = Date.now();
   await db.execute(
-    `UPDATE mm_book_status SET last_error = ?, updated_at = ? WHERE book_id = ?`,
-    [error, Date.now(), bookId],
+    `INSERT INTO mm_book_status (book_id, phase1_done, phase2_done, last_error, created_at, updated_at)
+     VALUES (?, 0, 0, ?, ?, ?)
+     ON CONFLICT(book_id) DO UPDATE SET last_error = excluded.last_error, updated_at = excluded.updated_at`,
+    [bookId, error, now, now],
   );
 }
 

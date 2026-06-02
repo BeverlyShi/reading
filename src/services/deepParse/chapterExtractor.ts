@@ -17,9 +17,13 @@ export interface ChapterUnit {
   charCount: number;
   /** 位置引用：PDF → "page:N-M"；Article → "article" */
   positionRef: string;
+  /** PDF 专用：保留 section 内每页文本，使句子位置可精确到 page:N */
+  pageTexts?: { pageNum: number; text: string }[];
 }
 
 const PDF_SECTION_MAX_CHARS = 15_000;
+type PdfPageText = { pageNum: number; text: string };
+type PdfOutlineItem = { title?: string; dest?: unknown; items?: PdfOutlineItem[] };
 
 export async function extractChapters(book: Book): Promise<ChapterUnit[]> {
   if (book.format === 'pdf') return extractChaptersFromPdf(book.filePath);
@@ -58,9 +62,91 @@ async function extractChaptersFromPdf(filePath: string): Promise<ChapterUnit[]> 
     }
   }
 
-  await loadingTask.destroy();
-  if (pageTexts.length === 0) return [];
+  if (pageTexts.length === 0) {
+    await loadingTask.destroy();
+    console.warn('[chapterExtractor] PDF 无可提取文本，可能是扫描版');
+    throw new Error('PDF 无可提取文本，可能是扫描版，无法生成脑图');
+  }
 
+  const outlineUnits = await buildPdfUnitsFromOutline(pdfDoc, pageTexts, numPages);
+  await loadingTask.destroy();
+  if (outlineUnits.length > 0) return outlineUnits;
+
+  return buildPdfUnitsByCharBudget(pageTexts);
+}
+
+async function buildPdfUnitsFromOutline(
+  pdfDoc: any,
+  pageTexts: PdfPageText[],
+  numPages: number,
+): Promise<ChapterUnit[]> {
+  let outline: PdfOutlineItem[] | null = null;
+  try {
+    outline = typeof pdfDoc.getOutline === 'function' ? await pdfDoc.getOutline() : null;
+  } catch {
+    outline = null;
+  }
+  if (!outline || outline.length === 0) return [];
+
+  const entries: { title: string; pageNum: number }[] = [];
+  for (const item of flattenOutline(outline)) {
+    const pageNum = await resolveOutlinePage(pdfDoc, item.dest, numPages);
+    if (!pageNum) continue;
+    const title = item.title?.trim();
+    if (!title) continue;
+    entries.push({ title, pageNum });
+  }
+
+  const sorted = entries
+    .sort((a, b) => a.pageNum - b.pageNum)
+    .filter((entry, idx, arr) => idx === 0 || entry.pageNum !== arr[idx - 1].pageNum);
+  if (sorted.length === 0) return [];
+
+  const units: ChapterUnit[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const startPage = sorted[i].pageNum;
+    const endPage = i + 1 < sorted.length ? sorted[i + 1].pageNum - 1 : numPages;
+    if (endPage < startPage) continue;
+    const pages = pageTexts.filter((page) => page.pageNum >= startPage && page.pageNum <= endPage);
+    if (pages.length === 0) continue;
+    units.push(buildPdfUnit(pages, i, `pdf-outline-${i}`, sorted[i].title));
+  }
+
+  return units;
+}
+
+function flattenOutline(items: PdfOutlineItem[]): PdfOutlineItem[] {
+  const result: PdfOutlineItem[] = [];
+  for (const item of items) {
+    result.push(item);
+    if (item.items?.length) result.push(...flattenOutline(item.items));
+  }
+  return result;
+}
+
+async function resolveOutlinePage(
+  pdfDoc: any,
+  dest: unknown,
+  numPages: number,
+): Promise<number | null> {
+  try {
+    const resolvedDest = typeof dest === 'string'
+      ? await pdfDoc.getDestination?.(dest)
+      : dest;
+    const pageRef = Array.isArray(resolvedDest) ? resolvedDest[0] : resolvedDest;
+    if (pageRef == null) return null;
+    const pageIndex = typeof pageRef === 'number'
+      ? pageRef
+      : await pdfDoc.getPageIndex?.(pageRef);
+    if (typeof pageIndex !== 'number') return null;
+    const pageNum = pageIndex + 1;
+    return pageNum >= 1 && pageNum <= numPages ? pageNum : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildPdfUnitsByCharBudget(pageTexts: PdfPageText[]): ChapterUnit[] {
   // Group pages into sections by max char count
   const units: ChapterUnit[] = [];
   let currentPages: typeof pageTexts = [];
@@ -85,8 +171,10 @@ async function extractChaptersFromPdf(filePath: string): Promise<ChapterUnit[]> 
 }
 
 function buildPdfUnit(
-  pages: { pageNum: number; text: string }[],
+  pages: PdfPageText[],
   idx: number,
+  href = `pdf-sec-${idx}`,
+  title?: string,
 ): ChapterUnit {
   const text = pages.map((p) => p.text).join('\n\n');
   const startPage = pages[0].pageNum;
@@ -94,11 +182,12 @@ function buildPdfUnit(
   const positionRef =
     startPage === endPage ? `page:${startPage}` : `page:${startPage}-${endPage}`;
   return {
-    href: `pdf-sec-${idx}`,
-    title: startPage === endPage ? `第 ${startPage} 页` : `第 ${startPage}–${endPage} 页`,
+    href,
+    title: title ?? (startPage === endPage ? `第 ${startPage} 页` : `第 ${startPage}–${endPage} 页`),
     text,
     charCount: text.replace(/\s+/g, '').length,
     positionRef,
+    pageTexts: pages,
   };
 }
 

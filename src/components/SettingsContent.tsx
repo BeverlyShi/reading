@@ -162,6 +162,7 @@ export function SettingsContent({
               className="h-7 text-xs flex-1 dark:text-foreground"
             />
             <button
+              aria-label="保存 Proxy Token"
               onClick={async () => {
                 try {
                   await onSaveProxyToken();
@@ -181,4 +182,3 @@ export function SettingsContent({
     </>
   );
 }
-

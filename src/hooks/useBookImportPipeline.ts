@@ -334,6 +334,9 @@ export function useBookImportPipeline(
       } else {
         // PDF / Article：从 chapterExtractor 获取 ChapterUnit[]，走纯文本路径
         const units = await extractChapters(book!);
+        if (units.length === 0) {
+          throw new Error(`${book!.format === 'pdf' ? 'PDF' : '文章'}无可解析正文，无法生成脑图`);
+        }
         await annotateChapterUnits(
           units, bookId,
           progressCb,
