@@ -200,7 +200,7 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
             <div className="grid grid-cols-[2fr_1fr_1fr] gap-4">
               {recentBook ? (
               /* 最近阅读卡片 */
-              <div className="relative bg-muted/30 rounded-2xl p-5 flex gap-5 overflow-hidden">
+              <div className="relative bg-muted/30 rounded-2xl p-5 flex gap-5 items-center overflow-hidden">
                 <div className="absolute inset-0 bg-[radial-gradient(circle_at_18%_0%,hsl(var(--primary)/0.07),transparent_40%)] pointer-events-none" />
                 <div className="relative z-10 w-[72px] h-[96px] rounded-xl overflow-hidden flex-shrink-0 shadow-md">
                   {recentBook.coverData ? (
@@ -230,12 +230,12 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
                       {recentBook.aiSummary.split(/[。！？]/)[0].slice(0, 80)}
                     </p>
                   )}
-                  <div className="mt-auto pt-3">
+                  <div className="pt-3">
                     <button
                       onClick={() => onOpenBook(recentBook.id)}
-                      className="flex items-center gap-1.5 text-sm font-bold px-4 py-2 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 active:scale-[0.98] transition-all"
+                      className="flex items-center gap-1.5 text-[12px] font-bold px-3 py-1.5 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 active:scale-[0.98] transition-all"
                     >
-                      <BookOpen className="h-4 w-4" />
+                      <BookOpen className="h-3.5 w-3.5" />
                       继续阅读
                     </button>
                   </div>
