@@ -10,12 +10,11 @@ import { useBookStore, getBookSource } from '@/stores/bookStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { useChapterReadTimer } from '@/hooks/useChapterReadTimer';
-import { invoke } from '@tauri-apps/api/core';
-import { isTauri } from '@/services/env';
 import { translate } from '@/services/translationService';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useMindmapPanel } from '@/hooks/useMindmapPanel';
 import { getSentencesForNode } from '@/services/mindmapServiceV2';
+import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
 import { MindmapPanel } from '@/components/MindmapPanel';
 import { SourceQuoteBubble } from '@/components/MindmapPanel/SourceQuoteBubble';
 import { TranslationBubble } from '@/components/TranslationBubble';
@@ -24,6 +23,7 @@ import { CoverLoading } from '@/components/CoverLoading';
 import { TocPanel, matchesLocation } from '@/components/TocPanel';
 import { SettingsContent } from '@/components/SettingsContent';
 import { ResizeOverlay } from '@/components/ResizeOverlay';
+import { PlainTextReader } from '@/components/PlainTextReader';
 import type { TocItem } from '@/types/book';
 import type { NewMindmapNode, Sentence } from '@/types/mindmap';
 import type { SelectionParams } from '@/types/translation';
@@ -143,14 +143,10 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
   const [proxyTokenDraft, setProxyTokenDraft] = useState('');
   useEffect(() => {
-    if (!isTauri()) return;
-    invoke<string>('get_api_key', { provider: 'siliconflow-proxy' })
-      .then(v => { if (v) setProxyTokenDraft(v); })
-      .catch(() => {});
+    getSiliconflowKey().then(v => { if (v) setProxyTokenDraft(v); }).catch(() => {});
   }, []);
   const handleSaveProxyToken = useCallback(async () => {
-    if (!isTauri()) return;
-    await invoke('set_api_key', { provider: 'siliconflow-proxy', key: proxyTokenDraft });
+    await saveSiliconflowKey(proxyTokenDraft);
   }, [proxyTokenDraft]);
 
   // Step 1: selection stable, show action bar (no translate request yet)
@@ -281,6 +277,13 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   const prevHighlightCfis = useRef<string[]>([]);
 
   const jumpToSource = useCallback(async (node: NewMindmapNode) => {
+    if (book?.format !== 'epub') {
+      const sentences = await getSentencesForNode(node.id).catch(() => []);
+      const firstRef = [...sentences].sort((a, b) => a.ordinal - b.ordinal)[0]?.cfiRange;
+      toast.info(firstRef ? `原文位置：${firstRef}` : '此节点暂无原文标注');
+      return;
+    }
+
     // 清除上一次跳转高亮（传 CFI，不是 UUID）
     prevHighlightCfis.current.forEach(cfi => removeHighlight(cfi));
     prevHighlightCfis.current = [];
@@ -321,7 +324,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       const pos = getHighlightRect(sorted[0].cfiRange);
       setSourceQuote({ sentences: sorted, currentIndex: 0, position: pos });
     });
-  }, [display, displayToCfi, addHighlight, removeHighlight, getHighlightRect]);
+  }, [book?.format, display, displayToCfi, addHighlight, removeHighlight, getHighlightRect]);
 
   const handleQuoteNavigate = useCallback(async (index: number) => {
     if (!sourceQuote) return;
@@ -397,7 +400,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     handleReaderMindmapClick,
     handleActionBarInspire,
     inspiredText,
-  } = useMindmapPanel({ book, getBook, ready });
+  } = useMindmapPanel({ book, getBook, ready: book?.format === 'epub' ? ready : !!book });
   // ── Settings handlers (update rendition + persist) ────────────────────────
   const handleFontFamily = useCallback((value: string) => {
     setFontFamily(value);
@@ -571,12 +574,56 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   }
 
   if (book.format !== 'epub') {
-    const label = book.format === 'pdf' ? 'PDF' : '文章';
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-background">
-        <p className="text-sm font-medium text-foreground">{label} 阅读器正在开发中</p>
-        <p className="text-xs text-muted-foreground">将在下一阶段支持 {label} 格式阅读</p>
-        <Button variant="ghost" size="sm" className="mt-1" onClick={onClose}>返回书架</Button>
+      <div className="flex h-screen flex-col bg-background text-foreground">
+        <div
+          data-tauri-drag-region
+          className="h-11 flex items-center relative shrink-0 border-b border-border/40 px-3 gap-2 select-none"
+        >
+          <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={onClose}>
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+          <div className="absolute inset-x-0 flex items-center justify-center pointer-events-none">
+            <span className="text-sm font-medium text-foreground/80 truncate max-w-[45%]">
+              {book.title}
+            </span>
+          </div>
+          <div className="absolute right-3 flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'chat' && 'text-primary')}
+              onClick={() => showRightPanel('chat')}
+              title="灵感"
+            >
+              <Sparkles className="h-[15px] w-[15px]" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'mindmap' && 'text-primary')}
+              onClick={handleReaderMindmapClick}
+              title="脑图"
+            >
+              <Network className="h-[15px] w-[15px]" />
+            </Button>
+          </div>
+        </div>
+
+        <div ref={contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
+          <div className="flex-1 min-w-0 overflow-hidden">
+            <PlainTextReader book={book} />
+          </div>
+          <MindmapPanel
+            book={book}
+            activePanel={activeRightPanel}
+            onJumpToSource={jumpToSource}
+            onClosePanel={closeRightPanel}
+            containerWidth={getReaderWidth(contentAreaRef.current)}
+            activeHref={null}
+            inspiredText={inspiredText}
+          />
+        </div>
       </div>
     );
   }

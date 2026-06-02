@@ -204,6 +204,10 @@ export interface DomSection {
   charCount: number;
 }
 
+interface TextSection {
+  endOrdinal: number;
+}
+
 /**
  * 递归遍历 DOM 树检测 h2/h3 硬边界，
  * 返回各段的大致结束 ordinal（基于字符位置估算）。
@@ -307,6 +311,123 @@ function buildChunkRecord(
     cfiEnd: chunkSentences[chunkSentences.length - 1]?.cfiRange ?? null,
     seq,
   };
+}
+
+/**
+ * 纯文本路径（PDF / Article）：无 DOM，优先识别标题行作为边界，再按长度切分。
+ * 调用方传入 extractSentencesFromText 产出的句子列表即可。
+ */
+export function buildParagraphChunksFromText(
+  sentences: Sentence[],
+  bookId: string,
+  chapterChunkId: string,
+  rawText?: string,
+): { paragraphChunks: ParagraphChunk[]; annotatedSentences: Sentence[] } {
+  const annotated = sentences.map((s) => ({ ...s }));
+  const sections = rawText ? detectTextSections(rawText, annotated) : [];
+  if (sections.length === 0) {
+    return buildFallbackChunk(annotated, bookId, chapterChunkId, []);
+  }
+  return buildChunksFromSections(annotated, sections, bookId, chapterChunkId);
+}
+
+function detectTextSections(rawText: string, sentences: Sentence[]): TextSection[] {
+  if (sentences.length === 0) return [];
+
+  const sentenceOffsets = mapSentenceOffsets(rawText, sentences);
+  const headingOffsets = rawText
+    .split(/\r?\n/)
+    .reduce<{ offset: number; line: string }[]>((acc, line, _idx, lines) => {
+      const offset = lines.slice(0, acc.length).join('\n').length + (acc.length > 0 ? 1 : 0);
+      acc.push({ offset, line });
+      return acc;
+    }, [])
+    .filter(({ line }) => isTextHeadingLine(line))
+    .map(({ offset }) => offset);
+
+  if (headingOffsets.length === 0) return [];
+
+  const endOrdinals: number[] = [];
+  for (const headingOffset of headingOffsets) {
+    const firstSentenceIdx = sentenceOffsets.findIndex((offset) => offset >= headingOffset);
+    if (firstSentenceIdx > 0) endOrdinals.push(firstSentenceIdx);
+  }
+
+  const uniqueEnds = [...new Set(endOrdinals)].sort((a, b) => a - b);
+  if (uniqueEnds.length === 0) return [];
+  return [
+    ...uniqueEnds.map((endOrdinal) => ({ endOrdinal })),
+    { endOrdinal: Number.MAX_SAFE_INTEGER },
+  ];
+}
+
+function mapSentenceOffsets(rawText: string, sentences: Sentence[]): number[] {
+  const offsets: number[] = [];
+  let cursor = 0;
+  for (const sentence of sentences) {
+    const found = rawText.indexOf(sentence.text, cursor);
+    const offset = found >= 0 ? found : cursor;
+    offsets.push(offset);
+    cursor = offset + sentence.text.length;
+  }
+  return offsets;
+}
+
+function isTextHeadingLine(line: string): boolean {
+  const text = line.trim();
+  if (!text) return false;
+  if (/^\s{0,3}#{1,3}\s+\S/.test(line)) return true;
+  if (/[。！？!?；;,.，、：:]$/.test(text)) return false;
+  const plain = text.replace(/^#{1,3}\s+/, '').trim();
+  if (plain.length === 0 || plain.length > 40) return false;
+  if (/^[A-Z][A-Z0-9\s'’&:,-]{2,}$/.test(plain) && /[A-Z]/.test(plain)) return true;
+  return plain.length <= 24 && !/\s{2,}/.test(plain);
+}
+
+function buildChunksFromSections(
+  annotatedSentences: Sentence[],
+  sections: TextSection[],
+  bookId: string,
+  chapterChunkId: string,
+): { paragraphChunks: ParagraphChunk[]; annotatedSentences: Sentence[] } {
+  const paragraphChunks: ParagraphChunk[] = [];
+  let sentenceIndex = 0;
+  let chunkSeq = 0;
+
+  for (const section of sections) {
+    let batch: Sentence[] = [];
+    let batchChars = 0;
+
+    while (
+      sentenceIndex < annotatedSentences.length &&
+      annotatedSentences[sentenceIndex].ordinal < section.endOrdinal
+    ) {
+      const sentence = annotatedSentences[sentenceIndex];
+      if (batch.length > 0 && batchChars + sentence.text.length > CHUNK_CONFIG.maxChunkChars) {
+        paragraphChunks.push(
+          buildChunkRecord(batch, bookId, chapterChunkId, chunkSeq, annotatedSentences),
+        );
+        chunkSeq++;
+        batch = [];
+        batchChars = 0;
+      }
+      batch.push(sentence);
+      batchChars += sentence.text.length;
+      sentenceIndex++;
+    }
+
+    if (batch.length > 0) {
+      paragraphChunks.push(
+        buildChunkRecord(batch, bookId, chapterChunkId, chunkSeq, annotatedSentences),
+      );
+      chunkSeq++;
+    }
+  }
+
+  if (paragraphChunks.length === 0) {
+    return buildFallbackChunk(annotatedSentences, bookId, chapterChunkId, paragraphChunks);
+  }
+  return { paragraphChunks, annotatedSentences };
 }
 
 /**

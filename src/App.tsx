@@ -5,8 +5,9 @@ import { ReaderPage } from './pages/ReaderPage';
 import { VocabularyPage } from './pages/VocabularyPage';
 import { DevSearchPage } from './pages/__DevSearchPage'; // 临时：BEV-41 验收，验收后删
 import { Toaster } from '@/components/ui/sonner';
-import { Library, BookMarked, Search } from 'lucide-react';
+import { Library, BookMarked, Search, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 
 // 临时：BEV-41 验收入口，仅开发环境显示，验收后连同 __DevSearchPage 一起删除
 const DEV_SEARCH = import.meta.env.DEV;
@@ -53,6 +54,7 @@ function NavItem({
 
 function App() {
   const [view, setView] = useState<AppView>({ page: 'bookshelf' });
+  const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
 
   const isTabbed =
     view.page === 'bookshelf' || view.page === 'vocabulary' || view.page === 'devsearch';
@@ -87,6 +89,14 @@ function App() {
                 />
               )}
             </div>
+            <div className="mt-auto w-full px-1.5">
+              <NavItem
+                icon={<Settings className="h-[18px] w-[18px]" />}
+                active={apiSettingsOpen}
+                onClick={() => setApiSettingsOpen(true)}
+                label="API 设置"
+              />
+            </div>
           </nav>
           {/* Page content */}
           <div className="flex-1 min-w-0 overflow-hidden">
@@ -104,6 +114,7 @@ function App() {
           </div>
         </div>
       )}
+      <ApiKeySettingsDialog open={apiSettingsOpen} onOpenChange={setApiSettingsOpen} />
       {view.page === 'reader' && (
         <ReaderPage
           bookId={view.bookId}

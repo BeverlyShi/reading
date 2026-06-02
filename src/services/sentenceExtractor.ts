@@ -15,10 +15,12 @@ import { isBeforeFirstContent } from '../utils/epubContentUtils';
 import { normalizeHref } from '../utils/hrefUtils';
 import {
   buildParagraphChunks,
+  buildParagraphChunksFromText,
   estimateCharCount,
   isChapterTooShort,
   makeChapterChunkId,
 } from './chunkingService';
+import type { ChapterUnit } from './deepParse/chapterExtractor';
 import type { Book } from '../types/book';
 import type { ParagraphChunk, Sentence } from '../types/mindmap';
 
@@ -291,4 +293,144 @@ export async function annotateChapterWithChunks(
   } finally {
     try { item.unload(); } catch { /* ignore */ }
   }
+}
+
+// ── 纯文本路径（PDF / Article）───────────────────────────────────────────────
+
+/**
+ * 从纯文本中提取句子。
+ * - Article（positionRef === 'article'）：按段落（\n\n）拆分，每句 cfiRange = "para:N"
+ * - PDF：优先按 pageTexts 逐页拆分，每句 cfiRange = "page:N"
+ */
+function extractSentencesFromText(
+  text: string,
+  bookId: string,
+  chapterHref: string,
+  positionRef: string,
+  pageTexts?: ChapterUnit['pageTexts'],
+): Sentence[] {
+  const sentences: Sentence[] = [];
+  const now = Date.now();
+
+  const segments =
+    pageTexts && pageTexts.length > 0
+      ? pageTexts.map((p) => ({ text: p.text, ref: `page:${p.pageNum}` }))
+      : positionRef === 'article'
+      ? text.split(/\n\n+/).map((t, i) => ({ text: t, ref: `para:${i}` }))
+      : [{ text, ref: positionRef }];
+
+  for (const { text: segText, ref } of segments) {
+    SENTENCE_PATTERN.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = SENTENCE_PATTERN.exec(segText)) !== null) {
+      const sentenceText = match[0].trim();
+      if (sentenceText.length < MIN_SENTENCE_LEN) continue;
+      sentences.push({
+        id: `${chapterHref}_s${sentences.length + 1}`,
+        bookId,
+        chapterHref,
+        ordinal: sentences.length,
+        text: sentenceText,
+        cfiRange: ref,
+        createdAt: now,
+        chunkId: null,
+        seqInChunk: null,
+      });
+    }
+  }
+
+  return sentences;
+}
+
+/**
+ * 遍历 ChapterUnit[]（PDF / Article），对每章提取句子 + 语义分块，写入 SQLite。
+ * 与 annotateAllChapters 的写入路径完全一致（同一个 Rust 命令 write_chapter_phase1）。
+ */
+export async function annotateChapterUnits(
+  units: ChapterUnit[],
+  bookId: string,
+  onProgress?: (p: AnnotateProgress) => void,
+  onChapterPersisted?: (chunks: ParagraphChunk[]) => void,
+): Promise<string[]> {
+  if (!isTauri()) return [];
+
+  const total = units.length;
+  const processedHrefs: string[] = [];
+  let summaryOrder = 0;
+
+  for (let i = 0; i < units.length; i++) {
+    const { href: chapterHref, text, charCount, positionRef, title, pageTexts } = units[i];
+
+    if (isChapterTooShort(charCount)) {
+      console.log(`[sentenceExtractor] 章节 ${chapterHref} 字数 ${charCount} < 最小阈值，跳过`);
+      onProgress?.({ done: i + 1, total, chapterHref, charCount, chunkCount: 0 });
+      continue;
+    }
+
+    const rawSentences = extractSentencesFromText(text, bookId, chapterHref, positionRef, pageTexts);
+    if (rawSentences.length === 0) {
+      onProgress?.({ done: i + 1, total, chapterHref, charCount, chunkCount: 0 });
+      continue;
+    }
+
+    const chapterChunkId = makeChapterChunkId(bookId, summaryOrder);
+    const { paragraphChunks, annotatedSentences } = buildParagraphChunksFromText(
+      rawSentences,
+      bookId,
+      chapterChunkId,
+      text,
+    );
+
+    try {
+      await invoke('write_chapter_phase1', {
+        chapterChunk: {
+          id: chapterChunkId,
+          bookId,
+          chapterHref,
+          chapterTitle: title || null,
+          charCount,
+          cfiStart: annotatedSentences[0]?.cfiRange ?? null,
+          cfiEnd: annotatedSentences[annotatedSentences.length - 1]?.cfiRange ?? null,
+          summaryOrder,
+        },
+        paragraphChunks: paragraphChunks.map((pc) => ({
+          id: pc.id,
+          bookId: pc.bookId,
+          chapterChunkId: pc.chapterChunkId,
+          text: pc.text,
+          charCount: pc.charCount,
+          cfiStart: pc.cfiStart,
+          cfiEnd: pc.cfiEnd,
+          seq: pc.seq,
+        })),
+        sentences: annotatedSentences.map((s) => ({
+          id: s.id,
+          bookId: s.bookId,
+          chapterHref: s.chapterHref,
+          chunkId: s.chunkId,
+          seqInChunk: s.seqInChunk,
+          ordinal: s.ordinal,
+          text: s.text,
+          cfiRange: s.cfiRange,
+          createdAt: s.createdAt,
+        })),
+      });
+
+      processedHrefs.push(chapterHref);
+      summaryOrder++;
+      onChapterPersisted?.(paragraphChunks);
+      onProgress?.({
+        done: i + 1,
+        total,
+        chapterHref,
+        charCount,
+        chunkCount: paragraphChunks.length,
+      });
+    } catch (err) {
+      console.warn(`[sentenceExtractor] 章节 ${chapterHref} 写入失败:`, err);
+      onProgress?.({ done: i + 1, total, chapterHref, charCount: 0, chunkCount: 0 });
+    }
+  }
+
+  return processedHrefs;
 }

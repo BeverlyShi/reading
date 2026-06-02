@@ -1,0 +1,25 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - navigation [ref=e4]:
+      - generic [ref=e5]:
+        - button "书架" [ref=e8]:
+          - img [ref=e9]
+        - button "词库" [ref=e12]:
+          - img [ref=e13]
+        - button "检索验收" [ref=e17]:
+          - img [ref=e18]
+      - button "API 设置" [ref=e23]:
+        - img [ref=e24]
+    - generic [ref=e28]:
+      - generic [ref=e29]:
+        - heading "内容库" [level=1] [ref=e30]
+        - generic [ref=e31]:
+          - img
+          - textbox "搜索标题、摘要或标签…" [ref=e32]
+        - button "导入内容" [ref=e33]:
+          - img
+          - text: 导入内容
+      - generic [ref=e36] [cursor=pointer]:
+        - img [ref=e38]
+        - paragraph [ref=e39]: 点击导入你的第一条内容
+  - region "Notifications alt+T"

@@ -1,0 +1,46 @@
+- generic [ref=e1]:
+  - generic [ref=e2]:
+    - generic [ref=e3]:
+      - navigation [ref=e4]:
+        - generic [ref=e5]:
+          - button [ref=e73]:
+            - img [ref=e9]
+          - button [ref=e74]:
+            - img [ref=e13]
+          - button [ref=e75]:
+            - img [ref=e18]
+        - button [ref=e77]:
+          - img [ref=e24]
+      - generic [ref=e28]:
+        - generic [ref=e29]:
+          - heading [level=1] [ref=e78]: 内容库
+          - generic [ref=e31]:
+            - img
+            - textbox [ref=e79]:
+              - /placeholder: 搜索标题、摘要或标签…
+          - button [ref=e80]:
+            - img
+            - text: 导入内容
+        - generic [ref=e36] [cursor=pointer]:
+          - img [ref=e38]
+          - paragraph [ref=e39]: 点击导入你的第一条内容
+    - region "Notifications alt+T"
+  - dialog "API 设置" [ref=e84]:
+    - generic [ref=e85]:
+      - heading "API 设置" [level=2] [ref=e86]
+      - paragraph [ref=e87]: 配置 DeepSeek 与语义检索所需的密钥。
+    - generic [ref=e88]:
+      - generic [ref=e89]:
+        - text: DeepSeek API Key
+        - textbox "DeepSeek API Key" [active] [ref=e90]:
+          - /placeholder: sk-...
+      - generic [ref=e91]:
+        - text: Embedding Proxy Token
+        - textbox "Embedding Proxy Token" [ref=e92]:
+          - /placeholder: proxy token
+    - generic [ref=e93]:
+      - button "取消" [ref=e94]
+      - button "保存" [ref=e95]
+    - button "Close" [ref=e96]:
+      - img
+      - generic [ref=e97]: Close

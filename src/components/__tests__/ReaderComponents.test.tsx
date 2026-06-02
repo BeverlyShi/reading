@@ -3,6 +3,13 @@ import { render, screen, fireEvent, within } from '@testing-library/react';
 import { CoverLoading } from '@/components/CoverLoading';
 import { TocPanel } from '@/components/TocPanel';
 import { ResizeOverlay } from '@/components/ResizeOverlay';
+import { PlainTextReader } from '@/components/PlainTextReader';
+
+vi.mock('@/services/contentRawService', () => ({
+  getContentRawText: vi.fn(),
+}));
+
+import { getContentRawText } from '@/services/contentRawService';
 
 // ── CoverLoading ───────────────────────────────────────────────────────────
 
@@ -49,6 +56,37 @@ describe('CoverLoading', () => {
     const root = container.firstChild as HTMLElement;
     expect(root.className).toContain('opacity-0');
     expect(root.className).toContain('pointer-events-none');
+  });
+});
+
+// ── PlainTextReader ─────────────────────────────────────────────────────────
+
+describe('PlainTextReader', () => {
+  const book = {
+    id: 'book-1',
+    filePath: '/tmp/book.pdf',
+    title: 'PDF Book',
+    author: 'Author',
+    language: 'zh',
+    format: 'pdf' as const,
+    createdAt: Date.now(),
+  };
+
+  it('renders raw text paragraphs', async () => {
+    vi.mocked(getContentRawText).mockResolvedValueOnce('第一段正文。\n\n第二段正文。');
+
+    render(<PlainTextReader book={book} />);
+
+    expect(await screen.findByText('第一段正文。')).toBeInTheDocument();
+    expect(screen.getByText('第二段正文。')).toBeInTheDocument();
+  });
+
+  it('renders empty state when no raw text is available', async () => {
+    vi.mocked(getContentRawText).mockResolvedValueOnce('');
+
+    render(<PlainTextReader book={book} />);
+
+    expect(await screen.findByText('暂无可显示正文')).toBeInTheDocument();
   });
 });
 
