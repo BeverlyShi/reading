@@ -197,7 +197,7 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
 
           {/* 最近阅读 + 总体进度 — 有记录时才显示 */}
           {!isEmpty && (
-            <div className="grid grid-cols-[1fr_200px] gap-4">
+            <div className="grid grid-cols-3 gap-4">
               {recentBook ? (
               /* 最近阅读卡片 */
               <div className="relative bg-muted/30 rounded-2xl p-5 flex gap-5 overflow-hidden">
@@ -255,17 +255,79 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
               )}
 
               {/* 总体阅读进度卡片 */}
-              <div className="bg-amber-50 dark:bg-amber-950/20 rounded-2xl p-5 flex flex-col">
-                <h3 className="text-[11px] font-bold text-muted-foreground/70 mb-3">总体阅读进度</h3>
-                <div className="text-5xl font-black tabular-nums leading-none tracking-tighter text-amber-500">
-                  {completionStats.pct}%
+              <div className="bg-amber-50 dark:bg-amber-950/20 rounded-2xl p-5 flex flex-col items-center justify-center gap-3">
+                <h3 className="text-[11px] font-bold text-muted-foreground/50 uppercase tracking-widest">阅读进度</h3>
+                {/* Radial progress ring */}
+                <div className="relative w-20 h-20">
+                  <svg className="w-full h-full -rotate-90" viewBox="0 0 80 80">
+                    <circle cx="40" cy="40" r="34" fill="none" stroke="currentColor" strokeWidth="6" className="text-amber-200 dark:text-amber-900/40" />
+                    <circle
+                      cx="40" cy="40" r="34"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="6"
+                      strokeLinecap="round"
+                      className="text-amber-500"
+                      strokeDasharray={`${2 * Math.PI * 34}`}
+                      strokeDashoffset={`${2 * Math.PI * 34 * (1 - completionStats.pct / 100)}`}
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <span className="text-lg font-black tabular-nums text-amber-600 dark:text-amber-400">{completionStats.pct}%</span>
+                  </div>
                 </div>
-                <p className="text-sm text-muted-foreground mt-3">
-                  已阅读 {completionStats.done}/{completionStats.total} 内容
-                </p>
-                <div className="mt-auto pt-4">
-                  <Progress value={completionStats.pct} className="h-1" />
+                {/* Status breakdown */}
+                <div className="flex gap-4 text-center">
+                  <div>
+                    <div className="text-[15px] font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">{completionStats.done}</div>
+                    <div className="text-[10px] text-muted-foreground/50 mt-0.5">已完成</div>
+                  </div>
+                  <div>
+                    <div className="text-[15px] font-bold text-amber-600 dark:text-amber-400 tabular-nums">{books.filter(b => getReadingStatus(b) === 'reading').length}</div>
+                    <div className="text-[10px] text-muted-foreground/50 mt-0.5">阅读中</div>
+                  </div>
+                  <div>
+                    <div className="text-[15px] font-bold tabular-nums">{books.filter(b => getReadingStatus(b) === 'unread').length}</div>
+                    <div className="text-[10px] text-muted-foreground/50 mt-0.5">未读</div>
+                  </div>
                 </div>
+              </div>
+
+              {/* 阅读陪伴宠物 */}
+              <div className="bg-violet-50/50 dark:bg-violet-950/10 rounded-2xl p-5 flex flex-col items-center justify-center gap-2 overflow-hidden relative">
+                <span className="text-[10px] font-medium text-muted-foreground/40 uppercase tracking-widest">阅读伙伴</span>
+                {/* Sleeping cat SVG */}
+                <svg viewBox="0 0 120 80" className="w-[100px] h-auto" xmlns="http://www.w3.org/2000/svg">
+                  {/* Body */}
+                  <ellipse cx="60" cy="58" rx="42" ry="20" fill="#c4b5fd" className="dark:fill-violet-700/50" />
+                  {/* Head */}
+                  <circle cx="54" cy="42" r="20" fill="#c4b5fd" className="dark:fill-violet-700/50" />
+                  {/* Left ear */}
+                  <polygon points="40,26 36,12 48,22" fill="#c4b5fd" className="dark:fill-violet-700/50" />
+                  <polygon points="42,26 40,16 48,24" fill="#fce7f3" className="dark:fill-violet-500/30" />
+                  {/* Right ear */}
+                  <polygon points="64,22 72,10 70,26" fill="#c4b5fd" className="dark:fill-violet-700/50" />
+                  <polygon points="64,24 70,16 68,26" fill="#fce7f3" className="dark:fill-violet-500/30" />
+                  {/* Closed eyes */}
+                  <path d="M45 42 Q48 38 51 42" fill="none" stroke="#6b21a8" strokeWidth="1.5" strokeLinecap="round" className="dark:stroke-violet-300" />
+                  <path d="M57 42 Q60 38 63 42" fill="none" stroke="#6b21a8" strokeWidth="1.5" strokeLinecap="round" className="dark:stroke-violet-300" />
+                  {/* Nose */}
+                  <ellipse cx="54" cy="47" rx="2" ry="1.5" fill="#f9a8d4" />
+                  {/* Mouth */}
+                  <path d="M52 49 Q54 51 54 49" fill="none" stroke="#6b21a8" strokeWidth="0.8" strokeLinecap="round" className="dark:stroke-violet-300" />
+                  {/* Whiskers */}
+                  <line x1="28" y1="44" x2="40" y2="46" stroke="#a78bfa" strokeWidth="0.8" opacity="0.5" />
+                  <line x1="28" y1="48" x2="40" y2="48" stroke="#a78bfa" strokeWidth="0.8" opacity="0.5" />
+                  <line x1="68" y1="44" x2="80" y2="46" stroke="#a78bfa" strokeWidth="0.8" opacity="0.5" />
+                  <line x1="68" y1="48" x2="80" y2="48" stroke="#a78bfa" strokeWidth="0.8" opacity="0.5" />
+                  {/* Tail curled around */}
+                  <path d="M100 52 Q110 40 105 30 Q102 24 96 28" fill="none" stroke="#c4b5fd" strokeWidth="6" strokeLinecap="round" className="dark:stroke-violet-700/50" />
+                  {/* Zzz */}
+                  <text x="72" y="18" className="text-[8px] font-bold fill-violet-400 dark:fill-violet-300" style={{fontFamily: 'sans-serif'}}>z</text>
+                  <text x="78" y="10" className="text-[10px] font-bold fill-violet-400 dark:fill-violet-300" style={{fontFamily: 'sans-serif'}}>z</text>
+                  <text x="86" y="4" className="text-[11px] font-bold fill-violet-400 dark:fill-violet-300" style={{fontFamily: 'sans-serif'}}>z</text>
+                </svg>
+                <p className="text-[11px] text-muted-foreground/50 mt-0.5">喵~ 休息中</p>
               </div>
             </div>
           )}
