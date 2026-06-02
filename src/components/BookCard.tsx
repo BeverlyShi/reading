@@ -16,9 +16,10 @@ interface BookCardProps {
   onOpen: (id: string) => void;
   onEdit: (id: string) => void;
   onRemove: (id: string) => void;
+  onReanalyze?: (id: string) => void;
 }
 
-export function BookCard({ book, onOpen, onEdit, onRemove }: BookCardProps) {
+export function BookCard({ book, onOpen, onEdit, onRemove, onReanalyze }: BookCardProps) {
   const statusLabel = getStatusLabel(book);
   const bgColor = getPlaceholderColor(book.title);
 
@@ -92,6 +93,14 @@ export function BookCard({ book, onOpen, onEdit, onRemove }: BookCardProps) {
           编辑书籍信息
         </ContextMenuItem>
         <ContextMenuItem>在 Finder 中显示</ContextMenuItem>
+        {onReanalyze && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem onClick={() => onReanalyze(book.id)}>
+              重新分析主题和摘要
+            </ContextMenuItem>
+          </>
+        )}
         <ContextMenuSeparator />
         <ContextMenuItem
           className="text-destructive focus:text-destructive"

@@ -1,10 +1,8 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import type { BookParser, ParseSource, QuickParseResult, DeepParseResult } from './base';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url,
-).href;
+// Worker served from public/ as a static asset — avoids Vite @fs 403 in worktree/symlinked node_modules
+pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
 
 export class PdfParser implements BookParser {
   readonly supportedExtensions = ['pdf'] as const;

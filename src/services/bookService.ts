@@ -2,11 +2,14 @@ import { isTauri } from './env';
 import { getDb } from './db';
 import { getParser } from './parsers';
 import { getFileName } from './fileService';
+import { enqueueLightweightAi, type LightweightAiResult } from './lightweightAiService';
 import type { ParseSource } from './parsers/base';
 import type { Book, BookProgress, ReaderSettings, ReaderTheme } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 
 // ── DB row shapes ──────────────────────────────────────────────────────────
+
+export type LightweightAiCallback = (bookId: string, result: LightweightAiResult) => void;
 
 interface BookRow {
   id: string;
@@ -19,6 +22,9 @@ interface BookRow {
   total_chars: number | null;
   toc: string | null;
   created_at: number;
+  ai_summary: string | null;
+  tags: string | null;
+  topic_id: string | null;
 }
 
 interface ProgressRow {
@@ -32,6 +38,14 @@ interface ProgressRow {
 // ── Mapping ────────────────────────────────────────────────────────────────
 
 function toBook(row: BookRow, progress?: ProgressRow): Book {
+  let tags: string[] | undefined;
+  try {
+    const parsed = JSON.parse(row.tags ?? '[]');
+    tags = Array.isArray(parsed) ? parsed : undefined;
+  } catch {
+    tags = undefined;
+  }
+
   return {
     id: row.id,
     filePath: row.file_path,
@@ -39,10 +53,13 @@ function toBook(row: BookRow, progress?: ProgressRow): Book {
     author: row.author,
     language: row.language,
     coverData: row.cover_data ?? undefined,
-    format: row.format as 'epub',
+    format: row.format as Book['format'],
     totalChars: row.total_chars ?? undefined,
     toc: row.toc ? JSON.parse(row.toc) : undefined,
     createdAt: row.created_at,
+    aiSummary: row.ai_summary ?? undefined,
+    tags,
+    topicId: row.topic_id ?? null,
     progress: progress
       ? {
           progressPercent: progress.progress_percent,
@@ -60,7 +77,9 @@ export async function getAllBooks(): Promise<Book[]> {
   if (!isTauri()) return [];
   const db = await getDb();
   const [books, progresses] = await Promise.all([
-    db.select<BookRow[]>('SELECT * FROM books ORDER BY created_at DESC'),
+    db.select<BookRow[]>(
+      'SELECT id, file_path, title, author, language, cover_data, format, total_chars, toc, created_at, ai_summary, tags, topic_id FROM books ORDER BY created_at DESC',
+    ),
     db.select<ProgressRow[]>('SELECT * FROM reading_progress'),
   ]);
   const progressMap = new Map(progresses.map(p => [p.book_id, p]));
@@ -71,6 +90,7 @@ export async function importBook(
   source: ParseSource,
   onStatsReady?: (bookId: string, totalChars: number) => void,
   onDeepParseError?: (bookId: string, error: string) => void,
+  onLightweightAiDone?: LightweightAiCallback,
 ): Promise<Book> {
   const filePath = source.path;
 
@@ -85,6 +105,8 @@ export async function importBook(
 
   const parser = getParser(source);
   const parsed = await parser.quickParse(source);
+
+  console.log(`[importBook] quickParse 完成 format=${parsed.format} title="${parsed.title}" rawText=${parsed.rawText?.length ?? 0}字 seedText=${parsed.seedText?.length ?? 0}字`);
 
   const id = crypto.randomUUID();
   const now = Date.now();
@@ -106,12 +128,22 @@ export async function importBook(
        parsed.coverData, parsed.format, JSON.stringify(parsed.toc), now, sourceUrl]
     );
 
-    // Article: full text already available from quickParse — write immediately
+    // ── quickParse 完成后立即触发 lightweight AI ─────────────────────────────
+    // Article：rawText 是完整正文
+    // EPUB：seedText 是书名 + 作者 + 目录章节标题（无 item.load()，无 ReadableStream 风险）
+    // PDF：quickParse 无正文，等 deepParse 完成后触发
     if (parsed.rawText) {
       await db.execute(
         'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
         [id, parsed.rawText],
       ).catch(err => console.warn('[content_raw article]', err));
+      console.log(`[importBook] 触发轻量 AI（article），种子文本 ${parsed.rawText.length} 字`);
+      enqueueLightweightAi(id, parsed.rawText, onLightweightAiDone);
+    } else if (parsed.seedText) {
+      console.log(`[importBook] 触发轻量 AI（epub quickParse），种子文本 ${parsed.seedText.length} 字`);
+      enqueueLightweightAi(id, parsed.seedText, onLightweightAiDone);
+    } else {
+      console.warn(`[importBook] 无种子文本，跳过轻量 AI — format=${parsed.format} rawText=${JSON.stringify(parsed.rawText)} seedText=${JSON.stringify(parsed.seedText)}`);
     }
 
     parser.deepParse(source).then(async result => {
@@ -121,12 +153,18 @@ export async function importBook(
       }
       const db = await getDb();
       await db.execute('UPDATE books SET total_chars = ? WHERE id = ?', [result.totalChars, id]);
-      // PDF: full text extracted during deepParse — write to content_raw
       if (result.rawText) {
+        // PDF：deepParse 完成后才有正文
         await db.execute(
           'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
           [id, result.rawText],
         ).catch(err => console.warn('[content_raw pdf]', err));
+        console.log(`[importBook] 触发轻量 AI（pdf deepParse），种子文本 1500 字`);
+        enqueueLightweightAi(id, result.rawText.slice(0, 1500), onLightweightAiDone);
+      } else if (result.seedText && !parsed.seedText) {
+        // EPUB deepParse 成功且 quickParse 未触发时的补充（通常不会走到这里）
+        console.log(`[importBook] 触发轻量 AI（epub deepParse 补充），种子文本 ${result.seedText.length} 字`);
+        enqueueLightweightAi(id, result.seedText, onLightweightAiDone);
       }
       onStatsReady?.(id, result.totalChars);
     }).catch(err => console.warn('[deepParse]', err));
@@ -141,6 +179,7 @@ export async function importBook(
     author: parsed.author, language: parsed.language,
     cover_data: parsed.coverData, format: parsed.format,
     total_chars: null, toc: JSON.stringify(parsed.toc), created_at: now,
+    ai_summary: null, tags: null, topic_id: null,
   });
 }
 

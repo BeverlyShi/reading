@@ -19,11 +19,14 @@ export interface Book {
   author: string;
   language: string;
   coverData?: string;
-  format: 'epub';
+  format: 'epub' | 'pdf' | 'article';
   totalChars?: number;
   toc?: TocItem[];
   createdAt: number;
   progress?: BookProgress;
+  aiSummary?: string;
+  tags?: string[];
+  topicId?: string | null;
 }
 
 export type SortOption = 'recent' | 'created' | 'title' | 'progress';

@@ -17,15 +17,25 @@ export class EpubParser implements BookParser {
     ]);
 
     const coverData = coverUrl ? await this.blobUrlToBase64(coverUrl) : null;
+
+    const title = this.cleanTitle((metadata as any).title ?? '');
+    const author = (metadata as any).creator ?? '';
+    const toc = this.normalizeToc((navigation as any).toc ?? []);
+
+    // Build seed text from metadata + TOC titles — no item.load() needed, no ReadableStream risk.
+    // Provides enough signal for topic classification and rough summary.
+    const seedText = this.buildMetaSeedText(title, author, toc);
+
     book.destroy();
 
     return {
-      title: this.cleanTitle((metadata as any).title ?? ''),
-      author: (metadata as any).creator ?? '',
+      title,
+      author,
       language: ((metadata as any).language ?? 'en').toLowerCase().slice(0, 2),
       coverData,
-      toc: this.normalizeToc((navigation as any).toc ?? []),
+      toc,
       format: 'epub',
+      seedText: seedText || undefined,
     };
   }
 
@@ -37,13 +47,18 @@ export class EpubParser implements BookParser {
     await book.loaded.spine;
 
     let totalChars = 0;
+    let seedText = '';
     const spine = (book as any).spine;
 
     for (const item of spine.items as any[]) {
       try {
         await item.load((book as any).load.bind(book));
         const doc = item.document as Document | null;
-        totalChars += doc?.body?.textContent?.length ?? 0;
+        const text = doc?.body?.textContent ?? '';
+        totalChars += text.length;
+        if (!seedText && text.length > 100) {
+          seedText = text.slice(0, 2000);
+        }
         item.unload();
       } catch {
         // skip unreadable chapters
@@ -51,7 +66,7 @@ export class EpubParser implements BookParser {
     }
 
     book.destroy();
-    return { totalChars };
+    return { totalChars, seedText: seedText || undefined };
   }
 
   private async toBuffer(source: ParseSource): Promise<ArrayBuffer> {
@@ -82,6 +97,17 @@ export class EpubParser implements BookParser {
       .replace(/[《》【】]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
+  }
+
+  private buildMetaSeedText(title: string, author: string, toc: TocItem[]): string {
+    const lines: string[] = [];
+    if (title) lines.push(`书名：${title}`);
+    if (author) lines.push(`作者：${author}`);
+    const chapterTitles = toc.map(t => t.label).filter(Boolean);
+    if (chapterTitles.length > 0) {
+      lines.push(`目录：${chapterTitles.join('、')}`);
+    }
+    return lines.join('\n');
   }
 
   private normalizeToc(items: any[], depth = 0): TocItem[] {

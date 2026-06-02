@@ -18,11 +18,23 @@ interface FxTweetPhoto {
   url: string;
 }
 
+interface FxArticleBlock {
+  text: string;
+  type: string;
+}
+
+interface FxArticle {
+  title: string;
+  preview_text?: string;
+  content?: { blocks: FxArticleBlock[] };
+}
+
 interface FxTweet {
   text: string;
   lang: string;
   author: FxTweetAuthor;
   media?: { photos?: FxTweetPhoto[] };
+  article?: FxArticle;
 }
 
 interface FxTweetResponse {
@@ -84,9 +96,21 @@ export class ArticleParser implements BookParser {
 
     const { tweet } = data;
     const author = `${tweet.author.name} (@${tweet.author.screen_name})`;
-    // Use first attached photo as cover; fall back to author avatar
-    const imageUrl =
-      tweet.media?.photos?.[0]?.url ?? tweet.author.avatar_url ?? '';
+
+    // Extract text — Twitter Articles store body in tweet.article.content.blocks
+    let rawText = tweet.text?.trim() ?? '';
+    let title = `${tweet.author.name}: ${rawText}`;
+
+    if (!rawText && tweet.article) {
+      const blocks = tweet.article.content?.blocks ?? [];
+      rawText = blocks
+        .filter(b => b.type !== 'atomic' && b.text.trim())
+        .map(b => b.text.trim())
+        .join('\n');
+      title = tweet.article.title || `${tweet.author.name}: ${tweet.article.preview_text ?? ''}`;
+    }
+
+    const imageUrl = tweet.media?.photos?.[0]?.url ?? tweet.author.avatar_url ?? '';
 
     let coverData: string | null = null;
     if (imageUrl) {
@@ -94,13 +118,13 @@ export class ArticleParser implements BookParser {
     }
 
     return {
-      title: `${tweet.author.name}: ${tweet.text}`,
+      title,
       author,
       language: tweet.lang?.slice(0, 2) || 'zh',
       coverData,
       toc: [],
       format: 'article',
-      rawText: tweet.text,
+      rawText,
     };
   }
 

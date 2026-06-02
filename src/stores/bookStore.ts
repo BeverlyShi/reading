@@ -62,6 +62,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
           source,
           (id, totalChars) => { get().patchBook(id, { totalChars }); },
           onDeepParseError,
+          (id, data) => { get().patchBook(id, { aiSummary: data.aiSummary, tags: data.tags, topicId: data.topicId }); },
         );
         // Cache File reference so the reader can open it in browser mode
         if (source.type === 'file') {
@@ -70,6 +71,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
         set(s => ({ books: [book, ...s.books] }));
         results.push({ filePath: source.path, book });
       } catch (err) {
+        console.error('[importBooks] 导入失败:', source.path, err);
         const msg = String(err);
         results.push({
           filePath: source.path,
