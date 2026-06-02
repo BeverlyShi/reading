@@ -78,15 +78,57 @@ function backoffMs(attempt: number): number {
  * 优先级：VITE_PROXY_TOKEN 环境变量（仅 dev 构建有效）> macOS Keychain（生产签名包）。
  * 非 Tauri 环境或两者均为空时返回空串，调用方据此跳过向量化。
  */
+const SETTINGS_KEY_SILICONFLOW = 'siliconflow_proxy_token';
+
 export async function getSiliconflowKey(): Promise<string> {
   // dev fallback：未签名开发包无 Keychain entitlement，从 Vite env var 读取
   if (import.meta.env.VITE_PROXY_TOKEN) return import.meta.env.VITE_PROXY_TOKEN;
   if (!isTauri()) return '';
+
+  // 1. 优先从 Keychain 读取
   try {
-    return (await invoke<string>('get_api_key', { provider: 'siliconflow-proxy' })) ?? '';
+    const key = (await invoke<string>('get_api_key', { provider: 'siliconflow-proxy' })) ?? '';
+    if (key) return key;
   } catch (e) {
-    console.warn('[embedding] 读取 proxy token 失败:', e);
+    console.warn('[embedding] Keychain 读取失败，降级到 SQLite:', e);
+  }
+
+  // 2. Keychain 为空或失败，从 SQLite settings 读取
+  try {
+    const db = await getDb();
+    const rows = await db.select<{ value: string }[]>(
+      'SELECT value FROM settings WHERE key = ?',
+      [SETTINGS_KEY_SILICONFLOW],
+    );
+    return rows[0]?.value ?? '';
+  } catch {
     return '';
+  }
+}
+
+export async function saveSiliconflowKey(key: string): Promise<void> {
+  if (!isTauri()) return;
+
+  // 1. 写入 Keychain（尽力而为）
+  try {
+    await invoke('set_api_key', { provider: 'siliconflow-proxy', key });
+  } catch (e) {
+    console.warn('[embedding] Keychain 写入失败:', e);
+  }
+
+  // 2. 始终同步写入 SQLite（确保持久化）
+  try {
+    const db = await getDb();
+    if (key) {
+      await db.execute(
+        'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',
+        [SETTINGS_KEY_SILICONFLOW, key],
+      );
+    } else {
+      await db.execute('DELETE FROM settings WHERE key = ?', [SETTINGS_KEY_SILICONFLOW]);
+    }
+  } catch (e) {
+    console.error('[embedding] SQLite 写入失败:', e);
   }
 }
 

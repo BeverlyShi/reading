@@ -310,6 +310,19 @@ function buildChunkRecord(
 }
 
 /**
+ * 纯文本路径（PDF / Article）：无 DOM，直接按长度切分。
+ * 调用方传入 extractSentencesFromText 产出的句子列表即可。
+ */
+export function buildParagraphChunksFromText(
+  sentences: Sentence[],
+  bookId: string,
+  chapterChunkId: string,
+): { paragraphChunks: ParagraphChunk[]; annotatedSentences: Sentence[] } {
+  const annotated = sentences.map((s) => ({ ...s }));
+  return buildFallbackChunk(annotated, bookId, chapterChunkId, []);
+}
+
+/**
  * 降级处理：无 DOM 内容时把所有句子放入一个 chunk
  */
 function buildFallbackChunk(

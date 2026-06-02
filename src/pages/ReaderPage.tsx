@@ -10,12 +10,11 @@ import { useBookStore, getBookSource } from '@/stores/bookStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { useChapterReadTimer } from '@/hooks/useChapterReadTimer';
-import { invoke } from '@tauri-apps/api/core';
-import { isTauri } from '@/services/env';
 import { translate } from '@/services/translationService';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useMindmapPanel } from '@/hooks/useMindmapPanel';
 import { getSentencesForNode } from '@/services/mindmapServiceV2';
+import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
 import { MindmapPanel } from '@/components/MindmapPanel';
 import { SourceQuoteBubble } from '@/components/MindmapPanel/SourceQuoteBubble';
 import { TranslationBubble } from '@/components/TranslationBubble';
@@ -143,14 +142,10 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
   const [proxyTokenDraft, setProxyTokenDraft] = useState('');
   useEffect(() => {
-    if (!isTauri()) return;
-    invoke<string>('get_api_key', { provider: 'siliconflow-proxy' })
-      .then(v => { if (v) setProxyTokenDraft(v); })
-      .catch(() => {});
+    getSiliconflowKey().then(v => { if (v) setProxyTokenDraft(v); }).catch(() => {});
   }, []);
   const handleSaveProxyToken = useCallback(async () => {
-    if (!isTauri()) return;
-    await invoke('set_api_key', { provider: 'siliconflow-proxy', key: proxyTokenDraft });
+    await saveSiliconflowKey(proxyTokenDraft);
   }, [proxyTokenDraft]);
 
   // Step 1: selection stable, show action bar (no translate request yet)

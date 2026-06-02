@@ -16,7 +16,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { isTauri } from '../services/env';
 import { getApiKey } from '../services/translationService';
-import { annotateAllChapters } from '../services/sentenceExtractor';
+import { annotateAllChapters, annotateChapterUnits } from '../services/sentenceExtractor';
+import { extractChapters } from '../services/deepParse/chapterExtractor';
 import {
   getSiliconflowKey,
   createEmbeddingMounter,
@@ -308,31 +309,37 @@ export function useBookImportPipeline(
     if (phase1RunningRef.current) return;
     phase1RunningRef.current = true;
 
-    const epubBook = getBook();
-    if (!epubBook) {
-      phase1RunningRef.current = false;
-      return;
-    }
-
     // 向量化挂载（BEV-40）：取 key（硬编码在 Rust），无 key 则挂载器内部静默跳过
     const embedKey = await getSiliconflowKey();
     const embedMounter = createEmbeddingMounter(embedKey);
 
+    const progressCb = (progress: { done: number; total: number; chapterHref: string; charCount: number; chunkCount: number }) => {
+      setPhase1Progress({ done: progress.done, total: progress.total });
+      if (progress.chunkCount > 0) {
+        console.debug(
+          `[Phase1] ${progress.chapterHref}：${progress.charCount} 字，${progress.chunkCount} 个段落组`,
+        );
+      }
+    };
+
     try {
-      await annotateAllChapters(
-        epubBook, book!, bookId,
-        (progress) => {
-          setPhase1Progress({ done: progress.done, total: progress.total });
-          // 可在此打印分块信息（调试用）
-          if (progress.chunkCount > 0) {
-            console.debug(
-              `[Phase1] ${progress.chapterHref}：${progress.charCount} 字，${progress.chunkCount} 个段落组`,
-            );
-          }
-        },
-        // 每章落库后触发向量化：不 await，并发跑，不阻塞分块主流程
-        (chunks) => embedMounter.mountChapter(chunks),
-      );
+      if (book!.format === 'epub') {
+        const epubBook = getBook();
+        if (!epubBook) return;
+        await annotateAllChapters(
+          epubBook, book!, bookId,
+          progressCb,
+          (chunks) => embedMounter.mountChapter(chunks),
+        );
+      } else {
+        // PDF / Article：从 chapterExtractor 获取 ChapterUnit[]，走纯文本路径
+        const units = await extractChapters(book!);
+        await annotateChapterUnits(
+          units, bookId,
+          progressCb,
+          (chunks) => embedMounter.mountChapter(chunks),
+        );
+      }
       // 分块完成即标记 phase1，不等向量化（向量化失败不影响分块主流程）
       await markPhase1Done(bookId);
 
@@ -388,7 +395,9 @@ export function useBookImportPipeline(
   // ── 主入口 ────────────────────────────────────────────────────────────────
 
   useEffect(() => {
-    if (!book?.id || !isTauri() || !epubReady) return;
+    if (!book?.id || !isTauri()) return;
+    // EPUB：等 epubjs 渲染器就绪。PDF / Article：挂载后直接开始。
+    if (book.format === 'epub' && !epubReady) return;
 
     let cancelled = false;
 
@@ -422,8 +431,10 @@ export function useBookImportPipeline(
 
       if (apiKey && updatedStatus?.phase1Done && !updatedStatus.phase2Done) {
         const epubBook = getBook();
-        if (epubBook) {
-          await runPhase2(bookId, book.title, book.author ?? '', apiKey, epubBook);
+        // EPUB 需要 epubjs 实例（用于 spine 排序）；PDF/Article 传 null（按标注顺序）
+        const canRunPhase2 = book!.format === 'epub' ? !!epubBook : true;
+        if (canRunPhase2) {
+          await runPhase2(bookId, book!.title, book!.author ?? '', apiKey, epubBook ?? null);
         }
       }
     };
