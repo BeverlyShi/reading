@@ -1,3 +1,4 @@
+import { useRef, useCallback, useState } from "react";
 import { Book } from "@/types/book";
 import { cn } from "@/lib/utils";
 import { getPlaceholderColor, getReadingStatus, formatLastRead } from "@/lib/cover";
@@ -8,7 +9,12 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { BookOpen, FileText, Globe } from "lucide-react";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { BookOpen, FileText, Globe, MoreHorizontal, Trash2, RefreshCw } from "lucide-react";
 
 const STATUS_CONFIG = {
   unread:  { label: '未读',   dotClass: 'bg-muted-foreground/30', textClass: 'text-muted-foreground/60' },
@@ -16,7 +22,12 @@ const STATUS_CONFIG = {
   done:    { label: '已完成', dotClass: 'bg-emerald-500',         textClass: 'text-emerald-600 dark:text-emerald-400' },
 } as const;
 
-const FORMAT_LABEL = { epub: 'EPUB', pdf: 'PDF', article: '文章' } as const;
+const FORMAT_CONFIG = {
+  epub:    { label: 'EPUB',   icon: BookOpen,  iconClass: 'text-slate-500' },
+  pdf:     { label: 'PDF',    icon: FileText,  iconClass: 'text-orange-500' },
+  article: { label: '文章',   icon: Globe,     iconClass: 'text-violet-500' },
+} as const;
+
 const ACTION_LABEL = { unread: '打开', reading: '继续', done: '回顾' } as const;
 
 function Thumb({ book }: { book: Book }) {
@@ -52,7 +63,7 @@ function getDescription(book: Book): string {
   if (pct && pct > 0 && pct < 100) parts.push(`${pct}%`);
   if (book.aiSummary) {
     const sentence = book.aiSummary.split(/[。！？.!?]/)[0];
-    parts.push(sentence.length > 56 ? sentence.slice(0, 56) + '…' : sentence);
+    parts.push(sentence.length > 56 ? sentence.slice(0, 56) + '\u2026' : sentence);
   } else if (book.tags?.length) {
     parts.push(book.tags.slice(0, 3).join(' · '));
   } else {
@@ -73,22 +84,43 @@ interface ContentCardProps {
 export function ContentCard({ book, onOpen, onRemove, onReanalyze }: ContentCardProps) {
   const status = getReadingStatus(book);
   const statusCfg = STATUS_CONFIG[status];
+  const fmtCfg = FORMAT_CONFIG[book.format];
+  const FmtIcon = fmtCfg.icon;
   const desc = getDescription(book);
+  const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const handleTouchStart = useCallback(() => {
+    longPressRef.current = setTimeout(() => {
+      setMenuOpen(true);
+    }, 500);
+  }, []);
+
+  const handleTouchEnd = useCallback(() => {
+    if (longPressRef.current) {
+      clearTimeout(longPressRef.current);
+      longPressRef.current = null;
+    }
+  }, []);
 
   return (
     <ContextMenu>
       <ContextMenuTrigger
         className="group rounded-xl p-4 flex gap-3.5 items-center cursor-pointer hover:bg-muted/40 transition-colors min-h-[88px]"
         onClick={() => onOpen(book.id)}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        onTouchMove={handleTouchEnd}
       >
-          <div className="w-[58px] h-[58px] rounded-xl overflow-hidden flex-shrink-0">
+          <div className="w-16 h-16 rounded-xl overflow-hidden flex-shrink-0">
             <Thumb book={book} />
           </div>
 
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 mb-1.5">
-              <span className="text-[10px] font-mono text-muted-foreground/40 uppercase tracking-wider">
-                {FORMAT_LABEL[book.format]}
+              <span className={cn("flex items-center gap-1 text-[10px] font-medium", fmtCfg.iconClass)}>
+                <FmtIcon className="h-3 w-3" />
+                {fmtCfg.label}
               </span>
               <span className="flex items-center gap-1">
                 <span className={cn('w-1.5 h-1.5 rounded-full flex-shrink-0', statusCfg.dotClass)} />
@@ -101,12 +133,55 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze }: ContentCard
             )}
           </div>
 
+          {/* Desktop hover action button */}
           <button
             className="flex-shrink-0 text-[12px] font-bold bg-muted text-muted-foreground rounded-lg px-3 py-2 opacity-0 group-hover:opacity-100 hover:bg-primary hover:text-primary-foreground transition-all"
             onClick={e => { e.stopPropagation(); onOpen(book.id); }}
           >
             {ACTION_LABEL[status]}
           </button>
+
+          {/* Three-dot menu */}
+          <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+            <PopoverTrigger
+              className="flex-shrink-0 w-8 h-8 flex items-center justify-center rounded-lg opacity-0 group-hover:opacity-100 hover:bg-muted transition-all"
+              onClick={e => e.stopPropagation()}
+            >
+              <MoreHorizontal className="h-4 w-4 text-muted-foreground" />
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              sideOffset={4}
+              className="w-40 p-1.5"
+              onClick={e => e.stopPropagation()}
+            >
+              <button
+                onClick={() => { setMenuOpen(false); onOpen(book.id); }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[13px] font-medium hover:bg-muted transition-colors"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                {ACTION_LABEL[status]}
+              </button>
+              {onReanalyze && (
+                <button
+                  onClick={() => { setMenuOpen(false); onReanalyze(book.id); }}
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[13px] font-medium hover:bg-muted transition-colors"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  重新分析
+                </button>
+              )}
+              {onRemove && (
+                <button
+                  onClick={() => { setMenuOpen(false); onRemove?.(book.id); }}
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[13px] font-medium text-destructive hover:bg-destructive/10 transition-colors"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  移除
+                </button>
+              )}
+            </PopoverContent>
+          </Popover>
       </ContextMenuTrigger>
 
       <ContextMenuContent className="w-44">
