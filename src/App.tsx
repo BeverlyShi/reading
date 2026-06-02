@@ -17,17 +17,79 @@ type AppView =
   | { page: 'vocabulary' }
   | { page: 'devsearch' };
 
+type TabbedPage = 'bookshelf' | 'vocabulary' | 'devsearch';
+
+function NavItem({
+  icon,
+  active,
+  onClick,
+  label,
+}: {
+  icon: React.ReactNode;
+  active: boolean;
+  onClick: () => void;
+  label: string;
+}) {
+  return (
+    <div className="relative w-full flex justify-center py-0.5">
+      {active && (
+        <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-6 rounded-r-full bg-amber-500" />
+      )}
+      <button
+        onClick={onClick}
+        aria-label={label}
+        className={cn(
+          'w-9 h-9 flex items-center justify-center rounded-lg transition-colors duration-150',
+          active
+            ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+            : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'
+        )}
+      >
+        {icon}
+      </button>
+    </div>
+  );
+}
+
 function App() {
   const [view, setView] = useState<AppView>({ page: 'bookshelf' });
 
   const isTabbed =
     view.page === 'bookshelf' || view.page === 'vocabulary' || view.page === 'devsearch';
 
+  const activePage = isTabbed ? (view.page as TabbedPage) : null;
+
   return (
     <>
       {isTabbed && (
-        <div className="flex flex-col h-screen bg-background select-none">
-          <div className="flex-1 min-h-0 overflow-hidden">
+        <div className="flex flex-row h-screen bg-background select-none">
+          {/* Left sidebar */}
+          <nav className="w-[52px] h-full flex flex-col items-center pt-3 pb-3 shrink-0 border-r border-border/40 bg-sidebar">
+            <div className="flex flex-col items-center gap-0.5 w-full px-1.5">
+              <NavItem
+                icon={<Library className="h-[18px] w-[18px]" />}
+                active={activePage === 'bookshelf'}
+                onClick={() => setView({ page: 'bookshelf' })}
+                label="书架"
+              />
+              <NavItem
+                icon={<BookMarked className="h-[18px] w-[18px]" />}
+                active={activePage === 'vocabulary'}
+                onClick={() => setView({ page: 'vocabulary' })}
+                label="词库"
+              />
+              {DEV_SEARCH && (
+                <NavItem
+                  icon={<Search className="h-[18px] w-[18px]" />}
+                  active={activePage === 'devsearch'}
+                  onClick={() => setView({ page: 'devsearch' })}
+                  label="检索验收"
+                />
+              )}
+            </div>
+          </nav>
+          {/* Page content */}
+          <div className="flex-1 min-w-0 overflow-hidden">
             {view.page === 'bookshelf' && (
               <BookshelfPage
                 onOpenBook={id => setView({ page: 'reader', bookId: id })}
@@ -38,41 +100,6 @@ function App() {
             )}
             {view.page === 'devsearch' && (
               <DevSearchPage />
-            )}
-          </div>
-          {/* Bottom tab bar */}
-          <div className="h-12 flex items-center shrink-0 border-t border-border/40 bg-background">
-            <button
-              onClick={() => setView({ page: 'bookshelf' })}
-              className={cn(
-                'flex-1 h-full flex flex-col items-center justify-center gap-0.5 transition-colors',
-                view.page === 'bookshelf' ? 'text-primary' : 'text-muted-foreground hover:text-foreground/70'
-              )}
-            >
-              <Library className="h-[18px] w-[18px]" />
-              <span className="text-[10px] font-medium">书架</span>
-            </button>
-            <button
-              onClick={() => setView({ page: 'vocabulary' })}
-              className={cn(
-                'flex-1 h-full flex flex-col items-center justify-center gap-0.5 transition-colors',
-                view.page === 'vocabulary' ? 'text-primary' : 'text-muted-foreground hover:text-foreground/70'
-              )}
-            >
-              <BookMarked className="h-[18px] w-[18px]" />
-              <span className="text-[10px] font-medium">词库</span>
-            </button>
-            {DEV_SEARCH && (
-              <button
-                onClick={() => setView({ page: 'devsearch' })}
-                className={cn(
-                  'flex-1 h-full flex flex-col items-center justify-center gap-0.5 transition-colors',
-                  view.page === 'devsearch' ? 'text-primary' : 'text-muted-foreground hover:text-foreground/70'
-                )}
-              >
-                <Search className="h-[18px] w-[18px]" />
-                <span className="text-[10px] font-medium">检索验收</span>
-              </button>
             )}
           </div>
         </div>
