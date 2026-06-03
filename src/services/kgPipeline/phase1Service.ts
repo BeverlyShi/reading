@@ -602,6 +602,10 @@ export async function runPhase1(
 
     await finalizePhase1(db, bookId);
 
+    // ── Phase 2：全局处理 ─────────────────────────────────────────────────────
+    const { runPhase2 } = await import('./phase2Service');
+    await runPhase2(bookId, bookTitle);
+
     // ── 最终汇总 ──────────────────────────────────────────────────────────────
     const allNodes = (await db.select(
       `SELECT name, type, description, cross_para_potential, confidence, occurrence_count
