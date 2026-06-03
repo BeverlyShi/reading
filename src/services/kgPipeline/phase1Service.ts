@@ -89,6 +89,17 @@ const SYSTEM_PROMPT = `你是一个专业的知识图谱抽取引擎。你的任
 - 实体仅被提及，而未被论述其与核心主题的关系
 - 概念可被更高级概念自然包含（判断标准：删除该节点后，读者对文章的理解是否有损失）
 
+以下内容**禁止**提取为节点：
+- URL、超链接、邮箱地址
+- 哈希值、区块链钱包地址、十六进制字符串
+- 单个变量赋值或数值算例（如 b = 0.5、f* ≈ 0.175）
+- 文件路径、命令行片段、代码函数名
+- 仅出现在段落内的章节序号、页码、脚注标记
+
+event 类型仅用于**有明确时间锚点的真实事件**（某产品发布、某事件发生、某阶段完成）。操作步骤、配置说明、数学推导过程不属于 event，应归为 concept 或不提取。
+
+若同一概念在段落内同时出现多语言表达（如中英文），只保留书籍主语言版本，不要为同一概念创建两个节点。
+
 ## 跨段落潜力标记
 
 cross_para_potential 字段标记为 "high" 的条件（满足其一即可）：
@@ -373,6 +384,12 @@ async function persistSegmentResult(
       targetId = rows[0].id;
     }
 
+    const existingEdge = (await db.select(
+      'SELECT id FROM book_kg_edges WHERE book_id = ? AND source_node_id = ? AND target_node_id = ? AND rel_type = ?',
+      [bookId, sourceId, targetId, VALID_EDGE_TYPES.includes(rel.type) ? rel.type : '支撑'],
+    )) as { id: string }[];
+    if (existingEdge.length > 0) continue;
+
     const absStart =
       typeof rel.char_offset_start === 'number'
         ? segment.char_base_offset + rel.char_offset_start
@@ -453,11 +470,58 @@ async function setMetaError(db: any, bookId: string, msg: string): Promise<void>
   );
 }
 
+// ── 非 EPUB 段落提取（从 paragraph_chunks 表读取）────────────────────────────
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function extractSegmentsFromDb(db: any, bookId: string): Promise<Segment[]> {
+  const rows = (await db.select(
+    `SELECT pc.id        AS segment_id,
+            cc.chapter_href,
+            COALESCE(cc.chapter_title, cc.chapter_href) AS chapter_title,
+            pc.text      AS text_content,
+            pc.seq
+     FROM paragraph_chunks pc
+     JOIN chapter_chunks    cc ON cc.id = pc.chapter_chunk_id
+     WHERE pc.book_id = ?
+       AND LENGTH(pc.text) >= 20
+     ORDER BY cc.summary_order, pc.seq`,
+    [bookId],
+  )) as Array<{
+    segment_id: string;
+    chapter_href: string;
+    chapter_title: string;
+    text_content: string;
+    seq: number;
+  }>;
+
+  // char_base_offset 按章节累计
+  const segments: Segment[] = [];
+  let prevChapter = '';
+  let charOffset = 0;
+
+  for (const row of rows) {
+    if (row.chapter_href !== prevChapter) {
+      charOffset = 0;
+      prevChapter = row.chapter_href;
+    }
+    segments.push({
+      segment_id: row.segment_id,
+      chapter_href: row.chapter_href,
+      chapter_title: row.chapter_title,
+      text_content: row.text_content,
+      char_base_offset: charOffset,
+    });
+    charOffset += row.text_content.length + 1;
+  }
+
+  return segments;
+}
+
 // ── 主入口 ────────────────────────────────────────────────────────────────────
 
 export async function runPhase1(
-  epubBook: unknown,
-  book: { toc?: TocItem[] },
+  epubBook: unknown | null,
+  book: { toc?: TocItem[]; format?: string },
   bookId: string,
   bookTitle: string,
 ): Promise<void> {
@@ -471,7 +535,12 @@ export async function runPhase1(
 
   const db = await getDb();
 
-  const segments = await extractSegmentsFromEpub(epubBook, book);
+  const isEpub = book.format === 'epub';
+  const segments =
+    isEpub && epubBook
+      ? await extractSegmentsFromEpub(epubBook, book)
+      : await extractSegmentsFromDb(db, bookId);
+
   if (segments.length === 0) {
     console.warn('[phase1] No segments extracted from book');
     return;

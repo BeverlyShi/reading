@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useMindmapStore } from '@/stores/mindmapStore';
 import { useTranslationStore } from '@/stores/translationStore';
-import { useBookImportPipeline } from '@/hooks/useBookImportPipeline';
+// import { useBookImportPipeline } from '@/hooks/useBookImportPipeline'; // [BEV-87] 暂停
 import type { Book } from '@/types/book';
 
 export type RightPanel = 'mindmap' | 'chat';
@@ -12,7 +12,7 @@ interface UseMindmapPanelInput {
   ready: boolean;
 }
 
-export function useMindmapPanel({ book, getBook, ready }: UseMindmapPanelInput) {
+export function useMindmapPanel({ book, getBook: _getBook, ready }: UseMindmapPanelInput) {
   const panelOpen = useMindmapStore(s => s.panelOpen);
   const loadMindmap = useMindmapStore(s => s.loadMindmap);
   const setPanelOpen = useMindmapStore(s => s.setPanelOpen);
@@ -58,7 +58,8 @@ export function useMindmapPanel({ book, getBook, ready }: UseMindmapPanelInput) 
     showRightPanel('chat');
   }, [setBubble, showRightPanel]);
 
-  useBookImportPipeline(book ?? null, getBook, ready);
+  // [BEV-87] 旧 mindmap pipeline 暂停，由新 KG pipeline 替代
+  // useBookImportPipeline(book ?? null, getBook, ready);
 
   useEffect(() => {
     if (!ready || !book) return;
