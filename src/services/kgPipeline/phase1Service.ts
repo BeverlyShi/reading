@@ -493,6 +493,35 @@ export async function runPhase1(
         const result = results[j];
         if (result.status === 'fulfilled') {
           await persistSegmentResult(db, bookId, batch[j], result.value);
+          if (result.value.nodes.length > 0 || result.value.relations.length > 0) {
+            const seg = batch[j];
+            console.groupCollapsed(
+              `[phase1] ${seg.segment_id} | ${seg.chapter_title} | 节点 ${result.value.nodes.length} 条 关系 ${result.value.relations.length} 条`,
+            );
+            if (result.value.nodes.length > 0) {
+              console.table(
+                result.value.nodes.map((n) => ({
+                  名称: n.name,
+                  类型: n.type,
+                  描述: n.description?.slice(0, 40) ?? '',
+                  潜力: n.cross_para_potential,
+                  置信度: n.confidence,
+                })),
+              );
+            }
+            if (result.value.relations.length > 0) {
+              console.table(
+                result.value.relations.map((r) => ({
+                  源节点: r.source,
+                  关系: r.type,
+                  目标节点: r.target,
+                  置信度: r.confidence,
+                  文本片段: r.text_excerpt?.slice(0, 30) ?? '',
+                })),
+              );
+            }
+            console.groupEnd();
+          }
         } else {
           console.warn(`[phase1] segment ${batch[j].segment_id} rejected:`, result.reason);
         }
@@ -503,7 +532,56 @@ export async function runPhase1(
     }
 
     await finalizePhase1(db, bookId);
-    console.log(`[phase1] Done — ${processed} segments, bookId=${bookId}`);
+
+    // ── 最终汇总 ──────────────────────────────────────────────────────────────
+    const allNodes = (await db.select(
+      `SELECT name, type, description, cross_para_potential, confidence, occurrence_count
+       FROM book_kg_nodes WHERE book_id = ? AND is_deleted = 0
+       ORDER BY occurrence_count DESC, confidence DESC`,
+      [bookId],
+    )) as Array<{
+      name: string; type: string; description: string;
+      cross_para_potential: string; confidence: number; occurrence_count: number;
+    }>;
+
+    const allEdges = (await db.select(
+      `SELECT e.rel_type, n1.name AS source, n2.name AS target, e.confidence, e.text_excerpt
+       FROM book_kg_edges e
+       JOIN book_kg_nodes n1 ON n1.id = e.source_node_id
+       JOIN book_kg_nodes n2 ON n2.id = e.target_node_id
+       WHERE e.book_id = ?
+       ORDER BY e.rel_type, e.confidence DESC`,
+      [bookId],
+    )) as Array<{
+      rel_type: string; source: string; target: string;
+      confidence: number; text_excerpt: string;
+    }>;
+
+    console.groupCollapsed(
+      `[phase1] ✅ 完成 — ${processed} 段落 | 节点 ${allNodes.length} 个 | 关系 ${allEdges.length} 条`,
+    );
+    console.log('📌 节点汇总（按出现频次排序）:');
+    console.table(
+      allNodes.map((n) => ({
+        名称: n.name,
+        类型: n.type,
+        描述: n.description?.slice(0, 50) ?? '',
+        出现次数: n.occurrence_count,
+        跨段落潜力: n.cross_para_potential,
+        置信度: n.confidence,
+      })),
+    );
+    console.log('🔗 关系汇总（按关系类型排序）:');
+    console.table(
+      allEdges.map((e) => ({
+        关系: e.rel_type,
+        源节点: e.source,
+        目标节点: e.target,
+        置信度: e.confidence,
+        文本片段: e.text_excerpt?.slice(0, 40) ?? '',
+      })),
+    );
+    console.groupEnd();
   } catch (err) {
     await setMetaError(db, bookId, String(err));
     throw err;
