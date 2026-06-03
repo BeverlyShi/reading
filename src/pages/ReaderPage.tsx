@@ -431,6 +431,18 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   }, [settingsLoaded, ready]);
 
 
+  // ── [DEV] Phase 1 KG 验收触发 ────────────────────────────────────────────
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    if (!book) return;
+    // EPUB 需等渲染器就绪；PDF/文章直接从 DB 读，book 存在即可触发
+    if (book.format === 'epub' && !ready) return;
+    import('@/services/kgPipeline/phase1Service').then(({ runPhase1 }) => {
+      runPhase1(getBook(), book, book.id, book.title ?? '');
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, book?.id]);
+
   // ── Mind map ──────────────────────────────────────────────────────────────
   const {
     panelOpen,
