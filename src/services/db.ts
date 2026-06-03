@@ -381,6 +381,74 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_kg_node_emb_node ON kg_node_embeddings(node_id);
     `,
   },
+  {
+    // v13: 单书知识图谱层（book_kg_nodes / book_kg_edges / book_kg_meta）
+    // 与 v11 跨书主题图谱（kg_nodes / kg_relations）完全隔离，前缀 book_kg_ 区分
+    version: 13,
+    sql: `
+      CREATE TABLE IF NOT EXISTS book_kg_nodes (
+        id                   TEXT    PRIMARY KEY,
+        book_id              TEXT    NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        name                 TEXT    NOT NULL,
+        type                 TEXT    NOT NULL CHECK(type IN ('entity','concept','event','claim')),
+        description          TEXT,
+        chapter_ref          TEXT,
+        confidence           REAL    NOT NULL DEFAULT 0.5,
+        cross_para_potential TEXT    NOT NULL DEFAULT 'low'
+                                     CHECK(cross_para_potential IN ('high','low')),
+        occurrence_count     INTEGER NOT NULL DEFAULT 1,
+        argument_strength    REAL    NOT NULL DEFAULT 0,
+        is_deleted           INTEGER NOT NULL DEFAULT 0,
+        created_at           INTEGER NOT NULL,
+        updated_at           INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_book_kg_nodes_book
+        ON book_kg_nodes(book_id, is_deleted);
+      CREATE INDEX IF NOT EXISTS idx_book_kg_nodes_type
+        ON book_kg_nodes(book_id, type) WHERE is_deleted = 0;
+
+      CREATE TABLE IF NOT EXISTS book_kg_edges (
+        id                TEXT    PRIMARY KEY,
+        book_id           TEXT    NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        source_node_id    TEXT    NOT NULL REFERENCES book_kg_nodes(id) ON DELETE CASCADE,
+        target_node_id    TEXT    NOT NULL REFERENCES book_kg_nodes(id) ON DELETE CASCADE,
+        rel_type          TEXT    NOT NULL
+                                  CHECK(rel_type IN ('属于','支撑','论述','导致','对立')),
+        confidence        REAL    NOT NULL DEFAULT 0.5,
+        segment_id        TEXT,
+        chapter_href      TEXT,
+        char_offset_start INTEGER,
+        char_offset_end   INTEGER,
+        text_excerpt      TEXT,
+        cfi               TEXT,
+        created_at        INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_book_kg_edges_book
+        ON book_kg_edges(book_id);
+      CREATE INDEX IF NOT EXISTS idx_book_kg_edges_source
+        ON book_kg_edges(source_node_id);
+      CREATE INDEX IF NOT EXISTS idx_book_kg_edges_target
+        ON book_kg_edges(target_node_id);
+
+      CREATE TABLE IF NOT EXISTS book_kg_meta (
+        book_id            TEXT    PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+        status             TEXT    NOT NULL DEFAULT 'pending'
+                                   CHECK(status IN ('pending','processing','done','error')),
+        phase1_done        INTEGER NOT NULL DEFAULT 0,
+        phase2_done        INTEGER NOT NULL DEFAULT 0,
+        total_segments     INTEGER NOT NULL DEFAULT 0,
+        processed_segments INTEGER NOT NULL DEFAULT 0,
+        layout_type        TEXT,
+        root_node_id       TEXT,
+        layout_json        TEXT,
+        error_msg          TEXT,
+        started_at         INTEGER,
+        completed_at       INTEGER,
+        created_at         INTEGER NOT NULL,
+        updated_at         INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
