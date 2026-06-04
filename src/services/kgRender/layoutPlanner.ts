@@ -95,7 +95,7 @@ async function callDeepSeek(system: string, user: string, apiKey: string): Promi
       body: JSON.stringify({
         model: 'deepseek-chat',
         messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-        max_tokens: 1500,
+        max_tokens: 4000,
         temperature: 0.1,
         response_format: { type: 'json_object' },
       }),
@@ -106,6 +106,9 @@ async function callDeepSeek(system: string, user: string, apiKey: string): Promi
       return '';
     }
     const json = await res.json();
+    if (json.choices?.[0]?.finish_reason === 'length') {
+      console.warn('[layoutPlanner] response truncated (finish_reason=length), increase max_tokens');
+    }
     return json.choices?.[0]?.message?.content ?? '';
   } catch (err) {
     console.warn('[layoutPlanner] fetch error:', err);
@@ -254,7 +257,7 @@ export async function planLayout(bookId: string, graphData: GraphData): Promise<
   try {
     parsed = JSON.parse(extractJson(raw)) as LayoutPlanRaw;
   } catch {
-    console.warn('[layoutPlanner] JSON parse failed');
+    console.warn('[layoutPlanner] JSON parse failed, raw:', raw.slice(0, 300));
     return bubbleFallback;
   }
 

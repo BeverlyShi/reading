@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, List, Settings2, Network, Sparkles } from 'lucide-react';
+import { ChevronLeft, ChevronRight, List, Settings2, Network, Sparkles, Maximize2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
@@ -553,6 +553,27 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     };
   }, []);
 
+  // ── KG fullscreen expand ────────────────────────────────────────────────
+  const [kgExpanded, setKgExpanded]             = useState(false);
+  const [kgExpandedVisible, setKgExpandedVisible] = useState(false);
+
+  const handleKgExpand = useCallback(() => {
+    setKgExpanded(true);
+    requestAnimationFrame(() => setKgExpandedVisible(true));
+  }, []);
+
+  const handleKgCollapse = useCallback(() => {
+    setKgExpandedVisible(false);
+    setTimeout(() => setKgExpanded(false), 200);
+  }, []);
+
+  useEffect(() => {
+    if (!kgExpanded) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') handleKgCollapse(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [kgExpanded, handleKgCollapse]);
+
   // ── Edge cases ────────────────────────────────────────────────────────────
   if (!book) {
     return (
@@ -708,14 +729,23 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
               <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
                 <span className="text-[12.5px] font-medium text-foreground/70">知识图谱</span>
-                <button
-                  className="text-muted-foreground/50 hover:text-foreground transition-colors"
-                  onClick={closeRightPanel}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M18 6 6 18M6 6l12 12" />
-                  </svg>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    className="text-muted-foreground/50 hover:text-foreground transition-colors"
+                    onClick={handleKgExpand}
+                    title="全屏查看"
+                  >
+                    <Maximize2 size={13} />
+                  </button>
+                  <button
+                    className="text-muted-foreground/50 hover:text-foreground transition-colors"
+                    onClick={closeRightPanel}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M18 6 6 18M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
               </div>
               <div className="flex-1 min-h-0">
                 <KnowledgeGraphPanel bookId={book.id} />
@@ -738,6 +768,34 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                 </button>
               </div>
               <ChatPanel initialContext={inspiredText} />
+            </div>
+          )}
+
+          {/* ── KG 全屏 overlay ──────────────────────────────────────────── */}
+          {kgExpanded && (
+            <div
+              className="absolute inset-0 z-50 bg-background flex flex-col"
+              style={{
+                opacity:    kgExpandedVisible ? 1 : 0,
+                transform:  kgExpandedVisible ? 'translateY(0)' : 'translateY(10px)',
+                transition: 'opacity 200ms ease-out, transform 200ms ease-out',
+              }}
+            >
+              <div className="relative flex items-center px-4 h-10 border-b border-border/40 shrink-0">
+                <button
+                  className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground/70 hover:text-foreground transition-colors"
+                  onClick={handleKgCollapse}
+                >
+                  <ChevronLeft size={14} />
+                  <span>返回阅读</span>
+                </button>
+                <span className="absolute inset-x-0 text-center text-[12.5px] font-medium text-foreground/70 pointer-events-none">
+                  知识图谱
+                </span>
+              </div>
+              <div className="flex-1 min-h-0">
+                <KnowledgeGraphPanel bookId={book.id} />
+              </div>
             </div>
           )}
         </div>
@@ -1089,14 +1147,23 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
           <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
             <span className="text-[12.5px] font-medium text-foreground/70">知识图谱</span>
-            <button
-              className="text-muted-foreground/50 hover:text-foreground transition-colors"
-              onClick={closeRightPanel}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M18 6 6 18M6 6l12 12" />
-              </svg>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                className="text-muted-foreground/50 hover:text-foreground transition-colors"
+                onClick={handleKgExpand}
+                title="全屏查看"
+              >
+                <Maximize2 size={13} />
+              </button>
+              <button
+                className="text-muted-foreground/50 hover:text-foreground transition-colors"
+                onClick={closeRightPanel}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
           </div>
           <div className="flex-1 min-h-0">
             <KnowledgeGraphPanel bookId={book.id} />
@@ -1119,6 +1186,34 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             </button>
           </div>
           <ChatPanel initialContext={inspiredText} />
+        </div>
+      )}
+
+      {/* ── KG 全屏 overlay ────────────────────────────────────────────── */}
+      {kgExpanded && (
+        <div
+          className="absolute inset-0 z-50 bg-background flex flex-col"
+          style={{
+            opacity:    kgExpandedVisible ? 1 : 0,
+            transform:  kgExpandedVisible ? 'translateY(0)' : 'translateY(10px)',
+            transition: 'opacity 200ms ease-out, transform 200ms ease-out',
+          }}
+        >
+          <div className="relative flex items-center px-4 h-10 border-b border-border/40 shrink-0">
+            <button
+              className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground/70 hover:text-foreground transition-colors"
+              onClick={handleKgCollapse}
+            >
+              <ChevronLeft size={14} />
+              <span>返回阅读</span>
+            </button>
+            <span className="absolute inset-x-0 text-center text-[12.5px] font-medium text-foreground/70 pointer-events-none">
+              知识图谱
+            </span>
+          </div>
+          <div className="flex-1 min-h-0">
+            <KnowledgeGraphPanel bookId={book.id} />
+          </div>
         </div>
       )}
 
