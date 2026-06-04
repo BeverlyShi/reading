@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, List, Settings2, Network, Sparkles } from 'lucide-react';
+import { ChevronLeft, ChevronRight, List, Settings2, Network, Sparkles, GitFork } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
 import { toast } from 'sonner';
@@ -16,6 +16,7 @@ import { useMindmapPanel } from '@/hooks/useMindmapPanel';
 import { getSentencesForNode } from '@/services/mindmapServiceV2';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
 import { MindmapPanel } from '@/components/MindmapPanel';
+import { KnowledgeGraphPanel } from '@/components/KnowledgeGraphPanel';
 import { SourceQuoteBubble } from '@/components/MindmapPanel/SourceQuoteBubble';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { SelectionActionBar } from '@/components/SelectionActionBar';
@@ -451,6 +452,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     showRightPanel,
     closeRightPanel,
     handleReaderMindmapClick,
+    handleReaderKgClick,
     handleActionBarInspire,
     inspiredText,
   } = useMindmapPanel({ book, getBook, ready: book?.format === 'epub' ? ready : !!book });
@@ -661,6 +663,15 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             >
               <Network className="h-[15px] w-[15px]" />
             </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'knowledgegraph' && 'text-primary')}
+              onClick={handleReaderKgClick}
+              title="知识图谱"
+            >
+              <GitFork className="h-[15px] w-[15px]" />
+            </Button>
             {/* Settings only for article format */}
             {book.format === 'article' && (
               <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
@@ -769,7 +780,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
           <MindmapPanel
             book={book}
-            activePanel={activeRightPanel}
+            activePanel={activeRightPanel as 'mindmap' | 'chat'}
             onJumpToSource={jumpToSource}
             onClosePanel={closeRightPanel}
             containerWidth={getReaderWidth(contentAreaRef.current)}
@@ -855,6 +866,16 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             title="脑图"
           >
             <Network className="h-[15px] w-[15px]" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'knowledgegraph' && 'text-primary')}
+            style={glassIconStyle}
+            onClick={handleReaderKgClick}
+            title="知识图谱"
+          >
+            <GitFork className="h-[15px] w-[15px]" />
           </Button>
           <Sheet
             open={settingsOpen}
@@ -1123,7 +1144,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       {book && (
         <MindmapPanel
           book={book}
-          activePanel={activeRightPanel}
+          activePanel={activeRightPanel as 'mindmap' | 'chat'}
           onJumpToSource={jumpToSource}
           onClosePanel={closeRightPanel}
           containerWidth={getReaderWidth(contentAreaRef.current)}
@@ -1142,6 +1163,26 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           activeHref={activeHref}
           inspiredText={inspiredText}
         />
+      )}
+
+      {/* ── Knowledge Graph panel */}
+      {book && panelOpen && activeRightPanel === 'knowledgegraph' && (
+        <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
+          <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
+            <span className="text-[12.5px] font-medium text-foreground/70">知识图谱</span>
+            <button
+              className="text-muted-foreground/50 hover:text-foreground transition-colors"
+              onClick={closeRightPanel}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <div className="flex-1 min-h-0">
+            <KnowledgeGraphPanel bookId={book.id} />
+          </div>
+        </div>
       )}
 
 
