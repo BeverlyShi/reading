@@ -80,6 +80,18 @@ export function extractLayoutResult(elkResult: ElkNode): LayoutResult {
   return { nodes, edges };
 }
 
+// ── ELK 布局（主线程）────────────────────────────────────────────────────────
+// elk-worker.min.js 在 Tauri WKWebView 的 Web Worker 上下文中只注册了 fixed/box/random
+// 三个基础算法，layered/force 等均不可用，因此只能在主线程通过 elk.bundled.js 跑。
+// setTimeout(0) 先让出一帧，保证 loading 状态先渲染。
+
+async function elkLayoutSync(graph: ElkNode): Promise<ElkNode> {
+  await new Promise(r => setTimeout(r, 0));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { default: ELK } = await import('elkjs/lib/elk.bundled.js') as any;
+  return new ELK().layout(graph) as Promise<ElkNode>;
+}
+
 // ── 主入口 ────────────────────────────────────────────────────────────────────
 
 export async function computeLayout(
@@ -92,11 +104,8 @@ export async function computeLayout(
     return computeBubbleLayout(graphData);
   }
 
-  // tree / flow — ELK layered，主线程同步计算（节点数通常 < 100，耗时 < 50ms）
   const elkGraph = buildElkGraph(graphData, plan);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { default: ELK } = await import('elkjs/lib/elk.bundled.js') as any;
-  const elkResult = await new ELK().layout(elkGraph) as ElkNode;
+  const elkResult = await elkLayoutSync(elkGraph);
   return extractLayoutResult(elkResult);
 }
 
