@@ -463,9 +463,17 @@ async function identifyCrossParaRelations(db: any, bookId: string, bookTitle: st
     return;
   }
 
+  const nodeIdSet = new Set(highNodes.map(n => n.id));
+
+  // 预加载所有已有边到内存 Set，避免循环内逐条 SELECT
+  const existingEdgeRows = (await db.select(
+    'SELECT source_node_id, target_node_id, rel_type FROM book_kg_edges WHERE book_id = ?',
+    [bookId],
+  )) as Array<{ source_node_id: string; target_node_id: string; rel_type: string }>;
+  const edgeSet = new Set(existingEdgeRows.map(e => `${e.source_node_id}|${e.target_node_id}|${e.rel_type}`));
+
   let newCount = 0;
   const now = Date.now();
-  const nodeIdSet = new Set(highNodes.map(n => n.id));
 
   for (let i = 0; i < highNodes.length; i += CROSS_PARA_BATCH_SIZE) {
     const batch = highNodes.slice(i, i + CROSS_PARA_BATCH_SIZE);
@@ -477,8 +485,8 @@ async function identifyCrossParaRelations(db: any, bookId: string, bookTitle: st
       const relType = VALID_EDGE_TYPES.includes(rel.type) ? rel.type : null;
       if (!relType) continue;
 
-      const exists = await edgeExists(db, bookId, rel.source_id, rel.target_id, relType);
-      if (exists) continue;
+      const key = `${rel.source_id}|${rel.target_id}|${relType}`;
+      if (edgeSet.has(key)) continue;
 
       await db.execute(
         `INSERT INTO book_kg_edges
@@ -495,8 +503,11 @@ async function identifyCrossParaRelations(db: any, bookId: string, bookTitle: st
           now,
         ],
       );
+      edgeSet.add(key);
       newCount++;
     }
+
+    await new Promise(r => setTimeout(r, 0)); // 每批 AI 响应处理完后让出主线程
   }
 
   console.log(`[phase2] 跨段落关系：新增 ${newCount} 条`);
@@ -606,18 +617,23 @@ export async function runPhase2(bookId: string, bookTitle: string): Promise<void
   try {
     // 步骤一：节点合并去重
     await mergeNodes(db, bookId, apiKey);
+    await new Promise(r => setTimeout(r, 0));
 
     // 步骤二：低质量节点过滤
     await filterLowQualityNodes(db, bookId);
+    await new Promise(r => setTimeout(r, 0));
 
     // 步骤一・二后清理：删除 source/target 为已删节点的孤儿边
     await cleanupOrphanedEdges(db, bookId);
+    await new Promise(r => setTimeout(r, 0));
 
     // 步骤三：根节点识别
     await identifyRootNode(db, bookId, bookTitle, apiKey);
+    await new Promise(r => setTimeout(r, 0));
 
     // 步骤四：跨段落关系识别
     await identifyCrossParaRelations(db, bookId, bookTitle, apiKey);
+    await new Promise(r => setTimeout(r, 0));
 
     // 步骤五：argument_strength 计算
     await computeArgumentStrength(db, bookId);

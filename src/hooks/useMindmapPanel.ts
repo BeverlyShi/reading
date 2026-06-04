@@ -4,7 +4,7 @@ import { useTranslationStore } from '@/stores/translationStore';
 // import { useBookImportPipeline } from '@/hooks/useBookImportPipeline'; // [BEV-87] 暂停
 import type { Book } from '@/types/book';
 
-export type RightPanel = 'mindmap' | 'chat';
+export type RightPanel = 'mindmap' | 'chat' | 'knowledgegraph';
 
 interface UseMindmapPanelInput {
   book: Book | undefined | null;
@@ -50,6 +50,15 @@ export function useMindmapPanel({ book, getBook: _getBook, ready }: UseMindmapPa
     showRightPanel('mindmap');
   }, [activeRightPanel, panelOpen, setPanelOpen, showRightPanel]);
 
+  const handleReaderKgClick = useCallback(() => {
+    if (panelOpen && activeRightPanel === 'knowledgegraph') {
+      setPanelOpen(false);
+      setPreviousRightPanel(null);
+      return;
+    }
+    showRightPanel('knowledgegraph');
+  }, [activeRightPanel, panelOpen, setPanelOpen, showRightPanel]);
+
   const handleActionBarInspire = useCallback((selectedText?: string) => {
     setBubble({ showActionBar: false });
     if (selectedText && selectedText.trim()) {
@@ -74,6 +83,7 @@ export function useMindmapPanel({ book, getBook: _getBook, ready }: UseMindmapPa
     showRightPanel,
     closeRightPanel,
     handleReaderMindmapClick,
+    handleReaderKgClick,
     handleActionBarInspire,
     inspiredText,
   };

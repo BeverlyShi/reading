@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, List, Settings2, Network, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
-import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useEpub, THEME_COLORS } from '@/hooks/useEpub';
 import type { ReaderTheme } from '@/types/book';
@@ -13,9 +12,9 @@ import { useChapterReadTimer } from '@/hooks/useChapterReadTimer';
 import { translate } from '@/services/translationService';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useMindmapPanel } from '@/hooks/useMindmapPanel';
-import { getSentencesForNode } from '@/services/mindmapServiceV2';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
-import { MindmapPanel } from '@/components/MindmapPanel';
+import { KnowledgeGraphPanel } from '@/components/KnowledgeGraphPanel';
+import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
 import { SourceQuoteBubble } from '@/components/MindmapPanel/SourceQuoteBubble';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { SelectionActionBar } from '@/components/SelectionActionBar';
@@ -30,7 +29,7 @@ import { useNonEpubProgress } from '@/hooks/useNonEpubProgress';
 import { parsePosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';
 import type { TocItem } from '@/types/book';
-import type { NewMindmapNode, Sentence } from '@/types/mindmap';
+import type { Sentence } from '@/types/mindmap';
 import type { SelectionParams } from '@/types/translation';
 
 
@@ -258,10 +257,9 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   const {
     containerRef, ready, error, location,
     fontFamily, fontSize, theme,
-    prev, next, display, displayToAnchor, displayToCfi,
+    prev, next, displayToAnchor, displayToCfi,
     setFontFamily, setFontSize, setTheme,
     addHighlight, removeHighlight, getBook,
-    reflowNow,
     getHighlightRect,
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble);
 
@@ -295,68 +293,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   // 存 cfiRange 而非 id，removeHighlight 期望 CFI 字符串
   const prevHighlightCfis = useRef<string[]>([]);
 
-  const jumpToSource = useCallback(async (node: NewMindmapNode) => {
-    if (book?.format !== 'epub') {
-      const sentences = await getSentencesForNode(node.id).catch(() => []);
-      const sorted = [...sentences].sort((a, b) => a.ordinal - b.ordinal);
-      const firstRef = sorted[0]?.cfiRange;
-      if (!firstRef) { toast.info('此节点暂无原文标注'); return; }
-
-      const parsed = parsePosition(firstRef);
-      if (parsed.type === 'page') {
-        await nonEpubReaderRef.current?.jumpTo(firstRef);
-        toast.info(`已跳转至第 ${parsed.page} 页`);
-      } else if (parsed.type === 'para') {
-        nonEpubReaderRef.current?.removeHighlight();
-        await nonEpubReaderRef.current?.jumpTo(firstRef);
-        setSourceQuote({ sentences: sorted, currentIndex: 0, position: null });
-      } else {
-        toast.info(`原文位置：${firstRef}`);
-      }
-      return;
-    }
-
-    // 清除上一次跳转高亮（传 CFI，不是 UUID）
-    prevHighlightCfis.current.forEach(cfi => removeHighlight(cfi));
-    prevHighlightCfis.current = [];
-    setSourceQuote(null);
-
-    let sentences: Sentence[] = [];
-    try {
-      sentences = await getSentencesForNode(node.id);
-    } catch {
-      // 查询失败时降级
-    }
-
-    if (sentences.length === 0) {
-      // 降级：跳转到章节开头
-      if (node.chapterRef) {
-        display(node.chapterRef);
-        toast.info('已跳转到所在章节，暂无精确原文标注');
-      } else {
-        toast.info('此节点暂无原文标注');
-      }
-      return;
-    }
-
-    // 按 ordinal 排序，确保"第一条"始终是文档顺序中最靠前的引用
-    const sorted = [...sentences].sort((a, b) => a.ordinal - b.ordinal);
-
-    // ① 先跳转：displayToCfi 内建 Math.floor 差一页的修正
-    await displayToCfi(sorted[0].cfiRange);
-
-    // ② rAF 确保 epubjs SVG 注解层完成初始化，再注册高亮
-    //    不使用 waitForRendered：rendered 在 display() resolve 前已触发，
-    //    再监听会等到"下一次"导航才执行，导致高亮永远不出现
-    requestAnimationFrame(() => {
-      addHighlight(sorted[0].cfiRange, sorted[0].id);
-      prevHighlightCfis.current = [sorted[0].cfiRange];
-
-      // 无论 1 条还是多条，统一弹出气泡：让用户始终能看到原文内容
-      const pos = getHighlightRect(sorted[0].cfiRange);
-      setSourceQuote({ sentences: sorted, currentIndex: 0, position: pos });
-    });
-  }, [book?.format, display, displayToCfi, addHighlight, removeHighlight, getHighlightRect]);
 
   const handleQuoteNavigate = useCallback(async (index: number) => {
     if (!sourceQuote) return;
@@ -450,7 +386,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     markChapterRead,
     showRightPanel,
     closeRightPanel,
-    handleReaderMindmapClick,
+    handleReaderKgClick,
     handleActionBarInspire,
     inspiredText,
   } = useMindmapPanel({ book, getBook, ready: book?.format === 'epub' ? ready : !!book });
@@ -655,8 +591,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             <Button
               variant="ghost"
               size="icon"
-              className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'mindmap' && 'text-primary')}
-              onClick={handleReaderMindmapClick}
+              className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'knowledgegraph' && 'text-primary')}
+              onClick={handleReaderKgClick}
               title="脑图"
             >
               <Network className="h-[15px] w-[15px]" />
@@ -767,15 +703,43 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             )}
           </div>
 
-          <MindmapPanel
-            book={book}
-            activePanel={activeRightPanel}
-            onJumpToSource={jumpToSource}
-            onClosePanel={closeRightPanel}
-            containerWidth={getReaderWidth(contentAreaRef.current)}
-            activeHref={null}
-            inspiredText={inspiredText}
-          />
+          {/* ── Knowledge Graph panel */}
+          {book && panelOpen && activeRightPanel === 'knowledgegraph' && (
+            <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
+              <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
+                <span className="text-[12.5px] font-medium text-foreground/70">知识图谱</span>
+                <button
+                  className="text-muted-foreground/50 hover:text-foreground transition-colors"
+                  onClick={closeRightPanel}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M18 6 6 18M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+              <div className="flex-1 min-h-0">
+                <KnowledgeGraphPanel bookId={book.id} />
+              </div>
+            </div>
+          )}
+
+          {/* ── Chat (灵感) panel */}
+          {book && panelOpen && activeRightPanel === 'chat' && (
+            <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
+              <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
+                <span className="text-[12.5px] font-medium text-foreground/70">灵感</span>
+                <button
+                  className="text-muted-foreground/50 hover:text-foreground transition-colors"
+                  onClick={closeRightPanel}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M18 6 6 18M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+              <ChatPanel initialContext={inspiredText} />
+            </div>
+          )}
         </div>
       </div>
     );
@@ -849,9 +813,9 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           <Button
             variant="ghost"
             size="icon"
-            className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'mindmap' && 'text-primary')}
+            className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'knowledgegraph' && 'text-primary')}
             style={glassIconStyle}
-            onClick={handleReaderMindmapClick}
+            onClick={handleReaderKgClick}
             title="脑图"
           >
             <Network className="h-[15px] w-[15px]" />
@@ -1119,31 +1083,44 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         </div>
       </div>
 
-      {/* ── Mind map panel — always mounted so CSS transition plays on both open and close */}
-      {book && (
-        <MindmapPanel
-          book={book}
-          activePanel={activeRightPanel}
-          onJumpToSource={jumpToSource}
-          onClosePanel={closeRightPanel}
-          containerWidth={getReaderWidth(contentAreaRef.current)}
-          onTransitionEnd={() => {
-            reflowNow(() => {
-              // resize 排版稳定后，刷新原文气泡锚定坐标（resize 会改变列宽，旧坐标已失效）
-              setSourceQuote(s => {
-                if (!s) return null;
-                const sentence = s.sentences[s.currentIndex];
-                if (!sentence) return s;
-                const pos = getHighlightRect(sentence.cfiRange);
-                return { ...s, position: pos };
-              });
-            });
-          }}
-          activeHref={activeHref}
-          inspiredText={inspiredText}
-        />
+
+      {/* ── Knowledge Graph panel */}
+      {book && panelOpen && activeRightPanel === 'knowledgegraph' && (
+        <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
+          <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
+            <span className="text-[12.5px] font-medium text-foreground/70">知识图谱</span>
+            <button
+              className="text-muted-foreground/50 hover:text-foreground transition-colors"
+              onClick={closeRightPanel}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <div className="flex-1 min-h-0">
+            <KnowledgeGraphPanel bookId={book.id} />
+          </div>
+        </div>
       )}
 
+      {/* ── Chat (灵感) panel */}
+      {book && panelOpen && activeRightPanel === 'chat' && (
+        <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
+          <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
+            <span className="text-[12.5px] font-medium text-foreground/70">灵感</span>
+            <button
+              className="text-muted-foreground/50 hover:text-foreground transition-colors"
+              onClick={closeRightPanel}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <ChatPanel initialContext={inspiredText} />
+        </div>
+      )}
 
       </div>
     </div>

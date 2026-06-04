@@ -100,30 +100,10 @@ export function extractLayoutResult(elkResult: ElkNode): LayoutResult {
   return { nodes, edges };
 }
 
-function runElkInWorker(graph: ElkNode): Promise<ElkNode> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(
-      new URL('../../workers/elkWorker.ts', import.meta.url),
-      { type: 'module' },
-    );
-    worker.onmessage = (e: MessageEvent<{ ok: boolean; result?: ElkNode; error?: string }>) => {
-      worker.terminate();
-      if (e.data.ok && e.data.result) {
-        resolve(e.data.result);
-      } else {
-        reject(new Error(e.data.error ?? 'ELK worker error'));
-      }
-    };
-    worker.onerror = (e) => {
-      worker.terminate();
-      reject(new Error(e.message));
-    };
-    worker.postMessage(graph);
-  });
-}
-
 // ── 主入口 ────────────────────────────────────────────────────────────────────
 
+// ELK 计算在主线程直接运行（elk.bundled.js 为纯同步计算，无内部 Worker）。
+// 图谱节点数通常 < 100，计算耗时 < 50ms，不会阻塞 UI。
 export async function computeLayout(
   graphData: GraphData,
   plan: LayoutPlan,
@@ -132,16 +112,10 @@ export async function computeLayout(
 
   const elkGraph = buildElkGraph(graphData, plan);
 
-  let elkResult: ElkNode;
-  try {
-    elkResult = await runElkInWorker(elkGraph);
-  } catch (err) {
-    console.warn('[elkLayout] Worker failed, falling back to direct ELK call:', err);
-    // 降级：直接在主线程调用（Tauri WebView 中 Worker 极少失败，此路径仅作保险）
-    const ELK = (await import('elkjs')).default;
-    const elk = new ELK();
-    elkResult = await elk.layout(elkGraph);
-  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { default: ELK } = await import('elkjs/lib/elk.bundled.js') as any;
+  const elk = new ELK();
+  const elkResult = await elk.layout(elkGraph) as ElkNode;
 
   return extractLayoutResult(elkResult);
 }

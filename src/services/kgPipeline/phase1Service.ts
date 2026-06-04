@@ -9,7 +9,7 @@ import type { BookKgNodeType, BookKgEdgeType } from '../../types/bookKnowledgeGr
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 const TIMEOUT_MS = 60_000;
-const BATCH_SIZE = 5;
+const BATCH_SIZE = 1;
 
 const VALID_NODE_TYPES: BookKgNodeType[] = ['entity', 'concept', 'event', 'claim'];
 const VALID_EDGE_TYPES: BookKgEdgeType[] = ['属于', '支撑', '论述', '导致', '对立'];
@@ -437,8 +437,10 @@ async function initBookKgMeta(db: any, bookId: string, totalSegments: number): P
      ON CONFLICT(book_id) DO UPDATE SET
        status = 'processing',
        phase1_done = 0,
+       phase2_done = 0,
        total_segments = excluded.total_segments,
        processed_segments = 0,
+       layout_json = NULL,
        started_at = excluded.started_at,
        error_msg = NULL,
        updated_at = excluded.updated_at`,
@@ -535,6 +537,16 @@ export async function runPhase1(
 
   const db = await getDb();
 
+  // 幂等守卫：已完成则跳过，避免重启后重复跑 AI
+  const metaRows = (await db.select(
+    'SELECT phase1_done, phase2_done FROM book_kg_meta WHERE book_id = ?',
+    [bookId],
+  )) as Array<{ phase1_done: number; phase2_done: number }>;
+  if (metaRows[0]?.phase1_done === 1 && metaRows[0]?.phase2_done === 1) {
+    console.log('[phase1] KG already complete, skipping');
+    return;
+  }
+
   const isEpub = book.format === 'epub';
   const segments =
     isEpub && epubBook
@@ -598,6 +610,7 @@ export async function runPhase1(
 
       processed += batch.length;
       await updateProgress(db, bookId, processed);
+      await new Promise(r => setTimeout(r, 0)); // 每段处理完后让出主线程
     }
 
     await finalizePhase1(db, bookId);
