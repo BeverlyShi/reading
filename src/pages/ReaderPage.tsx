@@ -15,6 +15,7 @@ import { useMindmapPanel } from '@/hooks/useMindmapPanel';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
 import { KnowledgeGraphPanel } from '@/components/KnowledgeGraphPanel';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
+import { FullscreenOverlay } from '@/components/FullscreenOverlay';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
 import { ResizeHandle } from '@/components/ResizeHandle';
 import { usePanelWidthStore, PANEL_DEFAULT } from '@/stores/panelWidthStore';
@@ -545,6 +546,10 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       const readerEl = readerAreaRef.current;
       if (!readerEl) return;
 
+      // 放行 React Flow 画布（含全屏 overlay 里的画布/知识图谱）：
+      // 其滚轮用于缩放，触控板双指用于平移，不能被翻页拦截吞掉。
+      if ((e.target as HTMLElement | null)?.closest?.('.react-flow')) return;
+
       const rect = readerEl.getBoundingClientRect();
       if (
         e.clientX < rect.left || e.clientX > rect.right ||
@@ -576,26 +581,9 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     };
   }, []);
 
-  // ── KG fullscreen expand ────────────────────────────────────────────────
+  // ── 右栏面板全屏（知识图谱 / 画布）：动画 + Esc 收进 FullscreenOverlay ──────
   const [kgExpanded, setKgExpanded]             = useState(false);
-  const [kgExpandedVisible, setKgExpandedVisible] = useState(false);
-
-  const handleKgExpand = useCallback(() => {
-    setKgExpanded(true);
-    requestAnimationFrame(() => setKgExpandedVisible(true));
-  }, []);
-
-  const handleKgCollapse = useCallback(() => {
-    setKgExpandedVisible(false);
-    setTimeout(() => setKgExpanded(false), 200);
-  }, []);
-
-  useEffect(() => {
-    if (!kgExpanded) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') handleKgCollapse(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [kgExpanded, handleKgCollapse]);
+  const [canvasFullscreen, setCanvasFullscreen] = useState(false);
 
   // ── Edge cases ────────────────────────────────────────────────────────────
   if (!book) {
@@ -808,7 +796,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                 <div className="flex items-center gap-2">
                   <button
                     className="text-muted-foreground/50 hover:text-foreground transition-colors"
-                    onClick={handleKgExpand}
+                    onClick={() => setKgExpanded(true)}
                     title="全屏查看"
                   >
                     <Maximize2 size={13} />
@@ -834,14 +822,23 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             <div style={{ width: rightWidth }} className="shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
               <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
                 <span className="text-[12.5px] font-medium text-foreground/70">画布</span>
-                <button
-                  className="text-muted-foreground/50 hover:text-foreground transition-colors"
-                  onClick={closeRightPanel}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M18 6 6 18M6 6l12 12" />
-                  </svg>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    className="text-muted-foreground/50 hover:text-foreground transition-colors"
+                    onClick={() => setCanvasFullscreen(true)}
+                    title="全屏查看"
+                  >
+                    <Maximize2 size={13} />
+                  </button>
+                  <button
+                    className="text-muted-foreground/50 hover:text-foreground transition-colors"
+                    onClick={closeRightPanel}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M18 6 6 18M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
               </div>
               <div className="flex-1 min-h-0">
                 <ConversationCanvas bookId={book.id} />
@@ -849,33 +846,13 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             </div>
           )}
 
-          {/* ── KG 全屏 overlay ──────────────────────────────────────────── */}
-          {kgExpanded && (
-            <div
-              className="absolute inset-0 z-50 bg-background flex flex-col"
-              style={{
-                opacity:    kgExpandedVisible ? 1 : 0,
-                transform:  kgExpandedVisible ? 'translateY(0)' : 'translateY(10px)',
-                transition: 'opacity 200ms ease-out, transform 200ms ease-out',
-              }}
-            >
-              <div className="relative flex items-center px-4 h-10 border-b border-border/40 shrink-0">
-                <button
-                  className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground/70 hover:text-foreground transition-colors"
-                  onClick={handleKgCollapse}
-                >
-                  <ChevronLeft size={14} />
-                  <span>返回阅读</span>
-                </button>
-                <span className="absolute inset-x-0 text-center text-[12.5px] font-medium text-foreground/70 pointer-events-none">
-                  知识图谱
-                </span>
-              </div>
-              <div className="flex-1 min-h-0">
-                <KnowledgeGraphPanel bookId={book.id} />
-              </div>
-            </div>
-          )}
+          {/* ── 右栏面板全屏 overlay（知识图谱 / 画布共用 FullscreenOverlay）── */}
+          <FullscreenOverlay open={kgExpanded} title="知识图谱" onClose={() => setKgExpanded(false)}>
+            <KnowledgeGraphPanel bookId={book.id} />
+          </FullscreenOverlay>
+          <FullscreenOverlay open={canvasFullscreen} title="画布" onClose={() => setCanvasFullscreen(false)}>
+            <ConversationCanvas bookId={book.id} />
+          </FullscreenOverlay>
         </div>
       </div>
     );
@@ -1282,7 +1259,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             <div className="flex items-center gap-2">
               <button
                 className="text-muted-foreground/50 hover:text-foreground transition-colors"
-                onClick={handleKgExpand}
+                onClick={() => setKgExpanded(true)}
                 title="全屏查看"
               >
                 <Maximize2 size={13} />
@@ -1308,14 +1285,23 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
           <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
             <span className="text-[12.5px] font-medium text-foreground/70">画布</span>
-            <button
-              className="text-muted-foreground/50 hover:text-foreground transition-colors"
-              onClick={closeRightPanel}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M18 6 6 18M6 6l12 12" />
-              </svg>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                className="text-muted-foreground/50 hover:text-foreground transition-colors"
+                onClick={() => setCanvasFullscreen(true)}
+                title="全屏查看"
+              >
+                <Maximize2 size={13} />
+              </button>
+              <button
+                className="text-muted-foreground/50 hover:text-foreground transition-colors"
+                onClick={closeRightPanel}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
           </div>
           <div className="flex-1 min-h-0">
             <ConversationCanvas bookId={book.id} />
@@ -1323,33 +1309,13 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         </div>
       )}
 
-      {/* ── KG 全屏 overlay ────────────────────────────────────────────── */}
-      {kgExpanded && (
-        <div
-          className="absolute inset-0 z-50 bg-background flex flex-col"
-          style={{
-            opacity:    kgExpandedVisible ? 1 : 0,
-            transform:  kgExpandedVisible ? 'translateY(0)' : 'translateY(10px)',
-            transition: 'opacity 200ms ease-out, transform 200ms ease-out',
-          }}
-        >
-          <div className="relative flex items-center px-4 h-10 border-b border-border/40 shrink-0">
-            <button
-              className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground/70 hover:text-foreground transition-colors"
-              onClick={handleKgCollapse}
-            >
-              <ChevronLeft size={14} />
-              <span>返回阅读</span>
-            </button>
-            <span className="absolute inset-x-0 text-center text-[12.5px] font-medium text-foreground/70 pointer-events-none">
-              知识图谱
-            </span>
-          </div>
-          <div className="flex-1 min-h-0">
-            <KnowledgeGraphPanel bookId={book.id} />
-          </div>
-        </div>
-      )}
+      {/* ── 右栏面板全屏 overlay（知识图谱 / 画布共用 FullscreenOverlay）── */}
+      <FullscreenOverlay open={kgExpanded} title="知识图谱" onClose={() => setKgExpanded(false)}>
+        <KnowledgeGraphPanel bookId={book.id} />
+      </FullscreenOverlay>
+      <FullscreenOverlay open={canvasFullscreen} title="画布" onClose={() => setCanvasFullscreen(false)}>
+        <ConversationCanvas bookId={book.id} />
+      </FullscreenOverlay>
 
       </div>
     </div>

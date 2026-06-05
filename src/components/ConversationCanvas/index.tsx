@@ -26,6 +26,7 @@ import {
   type Edge,
   type NodeTypes,
   type NodeMouseHandler,
+  type EdgeMouseHandler,
   type OnNodeDrag,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -37,6 +38,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
+import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import {
   computeClusterBox, staggerPosition, computeAutoPlacement, type ClusterBox,
 } from './canvasLayout';
@@ -65,6 +67,8 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
+  // 卡片选中态：与簇删除选中态（selectedClusterId）相互独立，不混用
+  const [selectedCard, setSelectedCard] = useState<CanvasCardSelection | null>(null);
 
   // 画布自己负责载入：用户可能只开右栏画布、不开左栏对话，不能依赖 ChatPanel 已 load
   useEffect(() => {
@@ -72,10 +76,26 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   }, [bookId, loadCanvas]);
 
   // 选中态完全由本组件 state 驱动（不用 RF 内部选中，否则受控 nodes 重渲染会把它冲掉）
+  // 点击对象分流：子节点 → 节点卡片；簇背景 → 选中簇（删整簇）；两者互斥清空对方。
   const handleNodeClick: NodeMouseHandler = useCallback((_e, node) => {
-    setSelectedClusterId(node.type === 'clusterGroup' ? node.id : null);
+    if (node.type === 'clusterGroup') {
+      setSelectedClusterId(node.id);
+      setSelectedCard(null);
+    } else if (node.type === 'canvasNode') {
+      setSelectedCard({ kind: 'node', id: node.id });
+      setSelectedClusterId(null);
+    }
   }, []);
-  const handlePaneClick = useCallback(() => setSelectedClusterId(null), []);
+  // 点击边 → 边卡片（清簇选中）
+  const handleEdgeClick: EdgeMouseHandler = useCallback((_e, edge) => {
+    setSelectedCard({ kind: 'edge', id: edge.id });
+    setSelectedClusterId(null);
+  }, []);
+  // 点空白 → 关闭卡片 + 清簇选中
+  const handlePaneClick = useCallback(() => {
+    setSelectedClusterId(null);
+    setSelectedCard(null);
+  }, []);
 
   // 选中簇后按 Delete / Backspace → 走二次确认（不直接删，保留确认弹窗）
   useEffect(() => {
@@ -223,13 +243,14 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   }
 
   return (
-    <div className="w-full h-full">
+    <div className="relative w-full h-full">
       <ReactFlow
         nodes={rfNodes}
         edges={rfEdges}
         nodeTypes={NODE_TYPES}
         onNodeDragStop={onNodeDragStop}
         onNodeClick={handleNodeClick}
+        onEdgeClick={handleEdgeClick}
         onPaneClick={handlePaneClick}
         fitView
         fitViewOptions={{ padding: 0.2 }}
@@ -244,6 +265,17 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
       >
         <Controls showInteractive={false} />
       </ReactFlow>
+
+      {/* 点击节点/边的信息卡片（点空白处 onPaneClick 清空关闭） */}
+      {selectedCard && (
+        <CanvasInfoCard
+          selection={selectedCard}
+          clusters={clusters}
+          nodes={nodes}
+          edges={edges}
+          onClose={() => setSelectedCard(null)}
+        />
+      )}
 
       {/* 删整簇二次确认 */}
       <Dialog
