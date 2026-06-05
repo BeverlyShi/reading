@@ -13,19 +13,24 @@ export interface ClusterGroupData {
   onRequestDelete: (clusterId: string) => void;
   /** 选中态由画布组件 state 驱动并透传，不依赖 React Flow 内部选中 */
   isSelected: boolean;
+  /** 新簇加入后的短暂高亮（S3b：对话 → 画布即时反馈），由画布 state 驱动、定时清除 */
+  isHighlighted?: boolean;
   [key: string]: unknown;
 }
 export type ClusterGroupRFNode = Node<ClusterGroupData, 'clusterGroup'>;
 
 export function ClusterGroupNodeComp({ id, data }: NodeProps<ClusterGroupRFNode>) {
   const selected = data.isSelected;
+  const highlighted = data.isHighlighted;
   return (
     <div
       className={
-        'relative w-full h-full rounded-xl border transition-colors ' +
+        'relative w-full h-full rounded-xl border transition-all duration-300 ' +
         (selected
           ? 'border-primary ring-2 ring-primary/40 bg-primary/5'
-          : 'border-border bg-muted/50')
+          : highlighted
+            ? 'border-primary ring-4 ring-primary/30 bg-primary/5'
+            : 'border-border bg-muted/50')
       }
     >
       <button

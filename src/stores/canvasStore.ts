@@ -15,11 +15,15 @@ interface CanvasStore {
   nodes: CanvasNode[];
   edges: CanvasEdge[];
   loading: boolean;
+  /** 刚添加、待画布聚焦/高亮的簇 id（S3b：对话 → 画布即时反馈）。由消费方 fitView 后 consumeFocus 清空 */
+  pendingFocusClusterId: string | null;
 
   /** 载入某本书的画布数据 */
   loadCanvas: (bookId: string) => Promise<void>;
   /** 原子写入一个簇及其节点、簇内边，并更新内存 */
   addCluster: (cluster: CanvasCluster, nodes: CanvasNode[], edges: CanvasEdge[]) => Promise<void>;
+  /** 消费聚焦信号：画布完成 fitView/高亮后清空，避免重复触发 */
+  consumeFocus: () => void;
   /** 更新簇整体位置（拖整簇 / 自动摆放）：落库 + 同步内存 */
   updateClusterPosition: (clusterId: string, x: number, y: number, locked?: boolean) => Promise<void>;
   /** 更新节点相对位置（拖单节点）：落库 + 同步内存 */
@@ -36,6 +40,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   nodes: [],
   edges: [],
   loading: false,
+  pendingFocusClusterId: null,
 
   loadCanvas: async (bookId) => {
     set({ loading: true, bookId });
@@ -52,8 +57,12 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       clusters: [...state.clusters, cluster],
       nodes: [...state.nodes, ...nodes],
       edges: [...state.edges, ...edges],
+      // 收口点：通知画布自动打开右栏并聚焦/高亮这个新簇
+      pendingFocusClusterId: cluster.id,
     }));
   },
+
+  consumeFocus: () => set({ pendingFocusClusterId: null }),
 
   updateClusterPosition: async (clusterId, x, y, locked = true) => {
     await svc.updateClusterPosition(clusterId, x, y, locked);
@@ -83,5 +92,5 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     });
   },
 
-  reset: () => set({ bookId: null, clusters: [], nodes: [], edges: [] }),
+  reset: () => set({ bookId: null, clusters: [], nodes: [], edges: [], pendingFocusClusterId: null }),
 }));

@@ -62,6 +62,8 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const updateClusterPosition = useCanvasStore(s => s.updateClusterPosition);
   const updateNodePosition = useCanvasStore(s => s.updateNodePosition);
   const removeCluster = useCanvasStore(s => s.removeCluster);
+  const pendingFocus = useCanvasStore(s => s.pendingFocusClusterId);
+  const consumeFocus = useCanvasStore(s => s.consumeFocus);
   const { fitView } = useReactFlow();
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -69,6 +71,13 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
   // 卡片选中态：与簇删除选中态（selectedClusterId）相互独立，不混用
   const [selectedCard, setSelectedCard] = useState<CanvasCardSelection | null>(null);
+  // 新簇加入后的短暂高亮（S3b）
+  const [highlightClusterId, setHighlightClusterId] = useState<string | null>(null);
+
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  // 给 length 全局 fitView 与 ResizeObserver 守卫用：聚焦进行中不抢镜头
+  const pendingFocusRef = useRef<string | null>(null);
+  pendingFocusRef.current = pendingFocus;
 
   // 画布自己负责载入：用户可能只开右栏画布、不开左栏对话，不能依赖 ChatPanel 已 load
   useEffect(() => {
@@ -153,8 +162,12 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         id: cluster.id,
         type: 'clusterGroup',
         position: { x: origin.x - box.offsetX, y: origin.y - box.offsetY },
-        // 选中态由本组件 state 驱动并经 data 透传（不依赖 RF 内部选中）
-        data: { onRequestDelete: setPendingDeleteId, isSelected: selectedClusterId === cluster.id },
+        // 选中态/高亮态由本组件 state 驱动并经 data 透传（不依赖 RF 内部选中）
+        data: {
+          onRequestDelete: setPendingDeleteId,
+          isSelected: selectedClusterId === cluster.id,
+          isHighlighted: highlightClusterId === cluster.id,
+        },
         style: { width: box.width, height: box.height },
       });
       for (const n of nodes) {
@@ -174,7 +187,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...groups, ...children];
-  }, [clusters, nodes, clusterBoxes, selectedClusterId]);
+  }, [clusters, nodes, clusterBoxes, selectedClusterId, highlightClusterId]);
 
   const rfEdges: Edge[] = useMemo(() => edges.map(e => ({
     id: e.id,
@@ -203,13 +216,52 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     }
   }, [clusterBoxes, updateClusterPosition, updateNodePosition]);
 
-  // 数据异步载入后（首帧可能为空）重新适配视图
+  // 数据异步载入后（首帧可能为空）重新适配视图。
+  // 聚焦进行中（pendingFocusRef）跳过全局 fitView，让聚焦 effect 独占镜头，避免两次跳动。
   useEffect(() => {
-    if (rfNodes.length > 0) {
-      const t = setTimeout(() => fitView({ padding: 0.2, duration: 200 }), 0);
-      return () => clearTimeout(t);
-    }
+    if (rfNodes.length === 0 || pendingFocusRef.current) return;
+    const t = setTimeout(() => fitView({ padding: 0.2, duration: 200 }), 0);
+    return () => clearTimeout(t);
   }, [rfNodes.length, fitView]);
+
+  // ── S3b：聚焦 + 高亮新簇 ─────────────────────────────────────────────────
+  // 时序关键：等自动摆放 effect 落库完成（簇已锁定/离开原点）后再 fitView，
+  // 否则会 fit 到旧坐标 (0,0) 再被摆放挪走，镜头闪烁。
+  useEffect(() => {
+    if (!pendingFocus) return;
+    const c = clusters.find(x => x.id === pendingFocus);
+    // 仍处于「未摆放」态（未锁定且在原点）→ 等摆放完成后本 effect 会再次触发
+    if (!c || (!c.positionLocked && c.positionX === 0 && c.positionY === 0)) return;
+    const t = setTimeout(() => {
+      fitView({ nodes: [{ id: pendingFocus }], padding: 0.3, duration: 300 });
+      setHighlightClusterId(pendingFocus);
+      consumeFocus();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [pendingFocus, clusters, fitView, consumeFocus]);
+
+  // 高亮短暂存在后自动清除
+  useEffect(() => {
+    if (!highlightClusterId) return;
+    const t = setTimeout(() => setHighlightClusterId(null), 1200);
+    return () => clearTimeout(t);
+  }, [highlightClusterId]);
+
+  // ── S3b：面板改宽 / 全屏切换 / 窗口 resize 时自适应重排 ────────────────────
+  // 用 ResizeObserver 观察容器尺寸变化，debounce 后 fitView；
+  // 聚焦进行中跳过，避免 resize 触发的 fitView 抢掉聚焦镜头。
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const ro = new ResizeObserver(() => {
+      if (pendingFocusRef.current) return;
+      clearTimeout(t);
+      t = setTimeout(() => fitView({ padding: 0.2, duration: 150 }), 120);
+    });
+    ro.observe(el);
+    return () => { ro.disconnect(); clearTimeout(t); };
+  }, [fitView]);
 
   const proOptions = useMemo(() => ({ hideAttribution: true }), []);
 
@@ -243,7 +295,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   }
 
   return (
-    <div className="relative w-full h-full">
+    <div ref={wrapperRef} className="relative w-full h-full">
       <ReactFlow
         nodes={rfNodes}
         edges={rfEdges}

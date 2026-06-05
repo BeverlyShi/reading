@@ -16,6 +16,7 @@ import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingServi
 import { KnowledgeGraphPanel } from '@/components/KnowledgeGraphPanel';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { FullscreenOverlay } from '@/components/FullscreenOverlay';
+import { useCanvasStore } from '@/stores/canvasStore';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
 import { ResizeHandle } from '@/components/ResizeHandle';
 import { usePanelWidthStore, PANEL_DEFAULT } from '@/stores/panelWidthStore';
@@ -390,9 +391,17 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     closeRightPanel,
     handleReaderKgClick,
     handleCanvasClick,
+    showRightPanel,
     handleActionBarInspire,
     inspiredText,
   } = useMindmapPanel({ book, getBook, ready: book?.format === 'epub' ? ready : !!book });
+
+  // S3b：从对话「添加到画布」成功后，canvasStore 写入 pendingFocusClusterId →
+  // 自动打开右栏画布（聚焦/高亮由 ConversationCanvas 消费该信号完成）。
+  const pendingFocusClusterId = useCanvasStore(s => s.pendingFocusClusterId);
+  useEffect(() => {
+    if (pendingFocusClusterId) showRightPanel('canvas');
+  }, [pendingFocusClusterId, showRightPanel]);
 
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
 
@@ -1253,7 +1262,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
       {/* ── Knowledge Graph panel */}
       {book && panelOpen && activeRightPanel === 'knowledgegraph' && (
-        <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
+        <div style={{ width: rightWidth }} className="shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
           <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
             <span className="text-[12.5px] font-medium text-foreground/70">知识图谱</span>
             <div className="flex items-center gap-2">
@@ -1282,7 +1291,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
       {/* ── Canvas panel */}
       {book && panelOpen && activeRightPanel === 'canvas' && (
-        <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
+        <div style={{ width: rightWidth }} className="shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
           <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
             <span className="text-[12.5px] font-medium text-foreground/70">画布</span>
             <div className="flex items-center gap-2">
