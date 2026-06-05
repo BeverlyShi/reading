@@ -975,7 +975,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           <div className="flex items-center px-3 py-2 border-b border-border/40 shrink-0">
             <span className="text-[12.5px] font-medium text-foreground/70">AI 对话</span>
           </div>
-          <div className="flex-1 min-h-0 overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
             <ChatPanel initialContext={inspiredText} book={book} currentChapter={chapterLabel} />
           </div>
         </div>
