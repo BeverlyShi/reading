@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useMindmapStore } from '@/stores/mindmapStore';
 import { useTranslationStore } from '@/stores/translationStore';
-// import { useBookImportPipeline } from '@/hooks/useBookImportPipeline'; // [BEV-87] 暂停
+import { useBookImportPipeline } from '@/hooks/useBookImportPipeline'; // 重新启用：仅跑 Phase1 分块+向量化，Phase2 AI 已在 hook 内注释 (BEV-112)
 import type { Book } from '@/types/book';
 
 export type RightPanel = 'mindmap' | 'chat' | 'knowledgegraph' | 'canvas';
@@ -76,8 +76,8 @@ export function useMindmapPanel({ book, getBook: _getBook, ready }: UseMindmapPa
     // Left panel opening is handled by the caller
   }, [setBubble]);
 
-  // [BEV-87] 旧 mindmap pipeline 暂停，由新 KG pipeline 替代
-  // useBookImportPipeline(book ?? null, getBook, ready);
+  // Phase1 分块 + SiliconFlow 向量化（RAG 依赖），Phase2 AI 已在 hook 内注释 (BEV-112)
+  useBookImportPipeline(book ?? null, _getBook, ready);
 
   useEffect(() => {
     if (!ready || !book) return;

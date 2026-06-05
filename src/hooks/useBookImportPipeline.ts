@@ -15,7 +15,7 @@ import { useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { isTauri } from '../services/env';
-import { getApiKey } from '../services/translationService';
+// import { getApiKey } from '../services/translationService'; // Phase2 暂停期间不需要 (BEV-112)
 import { annotateAllChapters, annotateChapterUnits } from '../services/sentenceExtractor';
 import { extractChapters } from '../services/deepParse/chapterExtractor';
 import {
@@ -110,9 +110,11 @@ export function useBookImportPipeline(
     setPhase2Done,
   } = useMindmapStore();
 
-  // ── 阶段二：主线程循环（appFetch 调用 DeepSeek）────────────────────────────
+  // ── 阶段二：主线程循环（appFetch 调用 DeepSeek）── 暂停 (BEV-112)
 
-  const runPhase2 = useCallback(async (
+  // Phase2 暂停；保留函数体便于将来恢复 (BEV-112)
+  // @ts-ignore — noUnusedLocals: Phase2 intentionally disabled
+  const _runPhase2 = useCallback(async (
     bookId: string,
     bookTitle: string,
     bookAuthor: string,
@@ -407,8 +409,8 @@ export function useBookImportPipeline(
     const run = async () => {
       const bookId = book.id;
 
-      // 使用统一读取函数（Keychain 优先，SQLite 兜底）
-      const apiKey = await getApiKey().catch(() => '');
+      // Phase2 暂停期间 apiKey（DeepSeek）不需要；保留备用 (BEV-112)
+      // const apiKey = await getApiKey().catch(() => '');
 
       const status = await getMmBookStatus(bookId);
 
@@ -432,14 +434,14 @@ export function useBookImportPipeline(
         void runBackfill(bookId);
       }
 
-      if (apiKey && updatedStatus?.phase1Done && !updatedStatus.phase2Done) {
-        const epubBook = getBook();
-        // EPUB 需要 epubjs 实例（用于 spine 排序）；PDF/Article 传 null（按标注顺序）
-        const canRunPhase2 = book!.format === 'epub' ? !!epubBook : true;
-        if (canRunPhase2) {
-          await runPhase2(bookId, book!.title, book!.author ?? '', apiKey, epubBook ?? null);
-        }
-      }
+      // Phase2（旧脑图 AI，DeepSeek）暂停，避免自动消耗 token (BEV-112)
+      // if (apiKey && updatedStatus?.phase1Done && !updatedStatus.phase2Done) {
+      //   const epubBook = getBook();
+      //   const canRunPhase2 = book!.format === 'epub' ? !!epubBook : true;
+      //   if (canRunPhase2) {
+      //     await runPhase2(bookId, book!.title, book!.author ?? '', apiKey, epubBook ?? null);
+      //   }
+      // }
     };
 
     run().catch(console.error);
