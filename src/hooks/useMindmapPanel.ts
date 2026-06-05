@@ -4,7 +4,7 @@ import { useTranslationStore } from '@/stores/translationStore';
 // import { useBookImportPipeline } from '@/hooks/useBookImportPipeline'; // [BEV-87] 暂停
 import type { Book } from '@/types/book';
 
-export type RightPanel = 'mindmap' | 'chat' | 'knowledgegraph';
+export type RightPanel = 'mindmap' | 'chat' | 'knowledgegraph' | 'canvas';
 
 interface UseMindmapPanelInput {
   book: Book | undefined | null;
@@ -59,13 +59,22 @@ export function useMindmapPanel({ book, getBook: _getBook, ready }: UseMindmapPa
     showRightPanel('knowledgegraph');
   }, [activeRightPanel, panelOpen, setPanelOpen, showRightPanel]);
 
+  const handleCanvasClick = useCallback(() => {
+    if (panelOpen && activeRightPanel === 'canvas') {
+      setPanelOpen(false);
+      setPreviousRightPanel(null);
+      return;
+    }
+    showRightPanel('canvas');
+  }, [activeRightPanel, panelOpen, setPanelOpen, showRightPanel]);
+
   const handleActionBarInspire = useCallback((selectedText?: string) => {
     setBubble({ showActionBar: false });
     if (selectedText && selectedText.trim()) {
       setInspiredText(selectedText.trim());
     }
-    showRightPanel('chat');
-  }, [setBubble, showRightPanel]);
+    // Left panel opening is handled by the caller
+  }, [setBubble]);
 
   // [BEV-87] 旧 mindmap pipeline 暂停，由新 KG pipeline 替代
   // useBookImportPipeline(book ?? null, getBook, ready);
@@ -84,6 +93,7 @@ export function useMindmapPanel({ book, getBook: _getBook, ready }: UseMindmapPa
     closeRightPanel,
     handleReaderMindmapClick,
     handleReaderKgClick,
+    handleCanvasClick,
     handleActionBarInspire,
     inspiredText,
   };

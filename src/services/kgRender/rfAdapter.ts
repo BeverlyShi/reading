@@ -71,11 +71,11 @@ export function toRFNodes(graphData: GraphData, layout: LayoutResult): Node<KGNo
 
 export function toRFEdges(
   graphData: GraphData,
-  _layout: LayoutResult,
+  layout: LayoutResult,
   hoveredNodeId: string | null,
 ): Edge<KGEdgeData>[] {
   const allEdges = [...graphData.centripetalEdges, ...graphData.lateralEdges];
-  const nodeIds = new Set(graphData.nodes.map(n => n.id));
+  const nodeIds = new Set(layout.nodes.map(n => n.id));
 
   return allEdges
     .filter(e => nodeIds.has(e.source_node_id) && nodeIds.has(e.target_node_id))
