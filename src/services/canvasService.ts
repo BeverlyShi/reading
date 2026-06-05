@@ -1,0 +1,211 @@
+/**
+ * canvasService.ts — 对话驱动画布（BEV-113 / C1 BEV-118）落库层
+ *
+ * 负责 canvas_clusters / canvas_nodes / canvas_edges 三表的读写。
+ * 内存状态由 canvasStore（Zustand）持有；本文件只管 SQLite。
+ * 沿用项目惯例：前端通过 @tauri-apps/plugin-sql 直接读写，isTauri() 守卫。
+ */
+
+import { getDb } from './db';
+import { isTauri } from './env';
+
+// ── 类型 ──────────────────────────────────────────────────────────────────────
+
+export type RelationshipType = 'caused_by' | 'composed_of' | 'contrasts_with' | 'supports';
+export type EdgeSource = 'batch' | 'user';
+
+export interface CanvasCluster {
+  id: string;
+  bookId: string;
+  sourceMessageId: string | null;
+  sourceQuote: string | null;
+  positionX: number;
+  positionY: number;
+  positionLocked: boolean;
+  createdAt: number;
+}
+
+export interface CanvasNode {
+  id: string;
+  bookId: string;
+  clusterId: string | null;
+  label: string;
+  positionX: number;
+  positionY: number;
+  positionLocked: boolean;
+  createdAt: number;
+}
+
+export interface CanvasEdge {
+  id: string;
+  bookId: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  relationshipLabel: string | null;
+  relationshipType: RelationshipType | null;
+  evidenceQuote: string | null;
+  edgeSource: EdgeSource;
+  createdAt: number;
+}
+
+export interface CanvasData {
+  clusters: CanvasCluster[];
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+}
+
+// ── 行 → 领域对象映射 ──────────────────────────────────────────────────────────
+
+interface ClusterRow {
+  id: string; book_id: string; source_message_id: string | null; source_quote: string | null;
+  position_x: number; position_y: number; position_locked: number; created_at: number;
+}
+interface NodeRow {
+  id: string; book_id: string; cluster_id: string | null; label: string;
+  position_x: number; position_y: number; position_locked: number; created_at: number;
+}
+interface EdgeRow {
+  id: string; book_id: string; source_node_id: string; target_node_id: string;
+  relationship_label: string | null; relationship_type: string | null;
+  evidence_quote: string | null; edge_source: string; created_at: number;
+}
+
+const toCluster = (r: ClusterRow): CanvasCluster => ({
+  id: r.id, bookId: r.book_id, sourceMessageId: r.source_message_id, sourceQuote: r.source_quote,
+  positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
+});
+const toNode = (r: NodeRow): CanvasNode => ({
+  id: r.id, bookId: r.book_id, clusterId: r.cluster_id, label: r.label,
+  positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
+});
+const toEdge = (r: EdgeRow): CanvasEdge => ({
+  id: r.id, bookId: r.book_id, sourceNodeId: r.source_node_id, targetNodeId: r.target_node_id,
+  relationshipLabel: r.relationship_label, relationshipType: (r.relationship_type as RelationshipType | null),
+  evidenceQuote: r.evidence_quote, edgeSource: (r.edge_source as EdgeSource), createdAt: r.created_at,
+});
+
+// ── 读取 ──────────────────────────────────────────────────────────────────────
+
+export async function loadCanvas(bookId: string): Promise<CanvasData> {
+  if (!isTauri()) return { clusters: [], nodes: [], edges: [] };
+  try {
+    const db = await getDb();
+    const [clusters, nodes, edges] = await Promise.all([
+      db.select<ClusterRow[]>('SELECT * FROM canvas_clusters WHERE book_id = ? ORDER BY created_at', [bookId]),
+      db.select<NodeRow[]>('SELECT * FROM canvas_nodes WHERE book_id = ? ORDER BY created_at', [bookId]),
+      db.select<EdgeRow[]>('SELECT * FROM canvas_edges WHERE book_id = ? ORDER BY created_at', [bookId]),
+    ]);
+    return { clusters: clusters.map(toCluster), nodes: nodes.map(toNode), edges: edges.map(toEdge) };
+  } catch (e) {
+    console.warn('[canvas] 读取画布失败:', e);
+    return { clusters: [], nodes: [], edges: [] };
+  }
+}
+
+/** 某条 AI 消息是否已被提炼过（按钮初始态用） */
+export async function isMessageExtracted(messageId: string): Promise<boolean> {
+  if (!isTauri()) return false;
+  try {
+    const db = await getDb();
+    const rows = await db.select<{ id: string }[]>(
+      'SELECT id FROM canvas_clusters WHERE source_message_id = ? LIMIT 1',
+      [messageId],
+    );
+    return rows.length > 0;
+  } catch (e) {
+    console.warn('[canvas] 查询提炼状态失败:', e);
+    return false;
+  }
+}
+
+// ── 写入 ──────────────────────────────────────────────────────────────────────
+
+type DbLike = Awaited<ReturnType<typeof getDb>>;
+
+/** 单条写入，遇到 "database is locked"(SQLITE_BUSY) 时短暂等待并重试 */
+async function execWithRetry(
+  db: DbLike,
+  sql: string,
+  params: unknown[],
+  retries = 4,
+): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await db.execute(sql, params);
+      return;
+    } catch (e) {
+      const msg = String(e);
+      if (attempt < retries && /database is locked|code:\s*5/i.test(msg)) {
+        await new Promise(r => setTimeout(r, 150 * (attempt + 1)));
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
+/**
+ * 写入一个簇及其节点、簇内边。
+ * 顺序 execute（先簇后节点再边，满足外键依赖）。
+ * 注：tauri-plugin-sql 走连接池，跨多次 execute 的手动 BEGIN/COMMIT 不可靠，故不用手动事务。
+ * 写入量极小（1 簇 + ≤6 节点 + ≤6 边），与项目其他 service 的单条 execute 写法保持一致。
+ * nodes / edges 的 id 已由调用方生成（edge 的 source/target 指向 nodes 的 id）。
+ */
+export async function insertCluster(
+  cluster: CanvasCluster,
+  nodes: CanvasNode[],
+  edges: CanvasEdge[],
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+
+  await execWithRetry(
+    db,
+    `INSERT INTO canvas_clusters
+       (id, book_id, source_message_id, source_quote, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [cluster.id, cluster.bookId, cluster.sourceMessageId, cluster.sourceQuote,
+     cluster.positionX, cluster.positionY, cluster.positionLocked ? 1 : 0, cluster.createdAt],
+  );
+  for (const n of nodes) {
+    await execWithRetry(
+      db,
+      `INSERT INTO canvas_nodes
+         (id, book_id, cluster_id, label, position_x, position_y, position_locked, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [n.id, n.bookId, n.clusterId, n.label, n.positionX, n.positionY, n.positionLocked ? 1 : 0, n.createdAt],
+    );
+  }
+  for (const e of edges) {
+    await execWithRetry(
+      db,
+      `INSERT INTO canvas_edges
+         (id, book_id, source_node_id, target_node_id, relationship_label, relationship_type, evidence_quote, edge_source, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [e.id, e.bookId, e.sourceNodeId, e.targetNodeId, e.relationshipLabel, e.relationshipType,
+       e.evidenceQuote, e.edgeSource, e.createdAt],
+    );
+  }
+}
+
+// ── C2/C3 预留（本期不实现，占位以稳定接口） ─────────────────────────────────────
+
+/** TODO(C2-BEV-119): 更新簇整体位置 */
+export async function updateClusterPosition(_clusterId: string, _x: number, _y: number, _locked = true): Promise<void> {
+  // 占位
+}
+
+/** TODO(C2-BEV-119): 更新节点相对位置 */
+export async function updateNodePosition(_nodeId: string, _x: number, _y: number, _locked = true): Promise<void> {
+  // 占位
+}
+
+/** TODO(C2-BEV-119): 删除整簇（连带节点与相关边） */
+export async function deleteCluster(_clusterId: string): Promise<void> {
+  // 占位
+}
+
+/** TODO(C3-BEV-120): 写入一条跨簇手动边 */
+export async function insertEdge(_edge: CanvasEdge): Promise<void> {
+  // 占位
+}
