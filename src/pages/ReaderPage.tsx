@@ -15,6 +15,8 @@ import { useMindmapPanel } from '@/hooks/useMindmapPanel';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
 import { KnowledgeGraphPanel } from '@/components/KnowledgeGraphPanel';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
+import { ResizeHandle } from '@/components/ResizeHandle';
+import { usePanelWidthStore, PANEL_DEFAULT } from '@/stores/panelWidthStore';
 import { SourceQuoteBubble } from '@/components/MindmapPanel/SourceQuoteBubble';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { SelectionActionBar } from '@/components/SelectionActionBar';
@@ -392,6 +394,20 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
 
+  // 可调面板宽度（左栏对话 / 右侧画布·知识图谱）
+  const leftWidth = usePanelWidthStore(s => s.leftWidth);
+  const rightWidth = usePanelWidthStore(s => s.rightWidth);
+  const setLeftWidth = usePanelWidthStore(s => s.setLeftWidth);
+  const setRightWidth = usePanelWidthStore(s => s.setRightWidth);
+  const persistPanelWidths = usePanelWidthStore(s => s.persist);
+  const loadPanelWidths = usePanelWidthStore(s => s.load);
+  const [resizing, setResizing] = useState(false);
+
+  useEffect(() => { loadPanelWidths(); }, [loadPanelWidths]);
+
+  const resetLeftWidth = useCallback(() => { setLeftWidth(PANEL_DEFAULT); persistPanelWidths(); }, [setLeftWidth, persistPanelWidths]);
+  const resetRightWidth = useCallback(() => { setRightWidth(PANEL_DEFAULT); persistPanelWidths(); }, [setRightWidth, persistPanelWidths]);
+
   const handleInspire = useCallback((text?: string) => {
     handleActionBarInspire(text);
     setLeftPanelOpen(true);
@@ -670,10 +686,13 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
           {/* ── Left AI Chat panel ──────────────────────────────────────── */}
           <div
-            className="shrink-0 border-r border-border/40 bg-background overflow-hidden flex flex-col transition-[width] duration-200 ease-in-out"
-            style={{ width: leftPanelOpen ? '320px' : '0px' }}
+            className={cn(
+              'shrink-0 border-r border-border/40 bg-background overflow-hidden flex flex-col',
+              !resizing && 'transition-[width] duration-200 ease-in-out',
+            )}
+            style={{ width: leftPanelOpen ? leftWidth : 0 }}
           >
-            <div className="w-[320px] h-full flex flex-col">
+            <div style={{ width: leftWidth }} className="h-full flex flex-col">
               <div className="flex items-center px-3 py-2 border-b border-border/40 shrink-0">
                 <span className="text-[12.5px] font-medium text-foreground/70">AI 对话</span>
               </div>
@@ -682,6 +701,16 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
               </div>
             </div>
           </div>
+          {leftPanelOpen && (
+            <ResizeHandle
+              panel="left"
+              width={leftWidth}
+              onResize={setLeftWidth}
+              onCommit={persistPanelWidths}
+              onReset={resetLeftWidth}
+              onActiveChange={setResizing}
+            />
+          )}
 
           <div className="flex-1 min-w-0 overflow-hidden relative">
             {book.format === 'pdf' && (
@@ -758,9 +787,21 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             )}
           </div>
 
+          {/* ── 右侧面板拖拽手柄（画布/知识图谱共用） ── */}
+          {book && panelOpen && (activeRightPanel === 'knowledgegraph' || activeRightPanel === 'canvas') && (
+            <ResizeHandle
+              panel="right"
+              width={rightWidth}
+              onResize={setRightWidth}
+              onCommit={persistPanelWidths}
+              onReset={resetRightWidth}
+              onActiveChange={setResizing}
+            />
+          )}
+
           {/* ── Knowledge Graph panel */}
           {book && panelOpen && activeRightPanel === 'knowledgegraph' && (
-            <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
+            <div style={{ width: rightWidth }} className="shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
               <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
                 <span className="text-[12.5px] font-medium text-foreground/70">知识图谱</span>
                 <div className="flex items-center gap-2">
@@ -789,7 +830,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
           {/* ── Canvas panel */}
           {book && panelOpen && activeRightPanel === 'canvas' && (
-            <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
+            <div style={{ width: rightWidth }} className="shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
               <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
                 <span className="text-[12.5px] font-medium text-foreground/70">画布</span>
                 <button
@@ -968,10 +1009,13 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
       {/* ── Left AI Chat panel ──────────────────────────────────────────── */}
       <div
-        className="shrink-0 border-r border-border/40 bg-background overflow-hidden flex flex-col transition-[width] duration-200 ease-in-out"
-        style={{ width: leftPanelOpen ? '320px' : '0px' }}
+        className={cn(
+          'shrink-0 border-r border-border/40 bg-background overflow-hidden flex flex-col',
+          !resizing && 'transition-[width] duration-200 ease-in-out',
+        )}
+        style={{ width: leftPanelOpen ? leftWidth : 0 }}
       >
-        <div className="w-[320px] h-full flex flex-col">
+        <div style={{ width: leftWidth }} className="h-full flex flex-col">
           <div className="flex items-center px-3 py-2 border-b border-border/40 shrink-0">
             <span className="text-[12.5px] font-medium text-foreground/70">AI 对话</span>
           </div>
@@ -980,6 +1024,16 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           </div>
         </div>
       </div>
+      {leftPanelOpen && (
+        <ResizeHandle
+          panel="left"
+          width={leftWidth}
+          onResize={setLeftWidth}
+          onCommit={persistPanelWidths}
+          onReset={resetLeftWidth}
+          onActiveChange={setResizing}
+        />
+      )}
 
       {/* ── Reader area ────────────────────────────────────────────────── */}
       <div
@@ -1206,6 +1260,18 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         </div>
       </div>
 
+
+      {/* ── 右侧面板拖拽手柄（画布/知识图谱共用） ── */}
+      {book && panelOpen && (activeRightPanel === 'knowledgegraph' || activeRightPanel === 'canvas') && (
+        <ResizeHandle
+          panel="right"
+          width={rightWidth}
+          onResize={setRightWidth}
+          onCommit={persistPanelWidths}
+          onReset={resetRightWidth}
+          onActiveChange={setResizing}
+        />
+      )}
 
       {/* ── Knowledge Graph panel */}
       {book && panelOpen && activeRightPanel === 'knowledgegraph' && (

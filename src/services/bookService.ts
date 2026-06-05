@@ -277,6 +277,27 @@ export async function savePanelWidth(width: number): Promise<void> {
   );
 }
 
+// 通用面板宽度读写（AI 对话面板、右侧画布/知识图谱面板）
+export async function getPanelWidthByKey(key: string, defaultWidth: number): Promise<number> {
+  if (!isTauri()) return defaultWidth;
+  const db = await getDb();
+  const rows = await db.select<Array<{ value: string }>>(
+    'SELECT value FROM settings WHERE key = ?',
+    [key],
+  );
+  const v = Number(rows[0]?.value);
+  return Number.isFinite(v) && v >= 200 ? v : defaultWidth;
+}
+
+export async function savePanelWidthByKey(key: string, width: number): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    [key, String(Math.round(width))],
+  );
+}
+
 export async function getMindmapLayoutDirection(): Promise<'left-right' | 'top-down'> {
   if (!isTauri()) return 'left-right';
   const db = await getDb();
