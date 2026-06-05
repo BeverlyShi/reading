@@ -1,0 +1,525 @@
+/**
+ * aiChatService.test.ts — BEV-112 验收测试
+ *
+ * 覆盖范围：
+ *   1. buildSystemPrompt    — 系统提示词格式
+ *   2. defineTools          — Tool 定义结构
+ *   3. formatToolResult     — RAG 结果格式化
+ *   4. loadHistory          — SQLite 历史读取
+ *   5. saveMessage          — SQLite 消息写入
+ *   6. sendMessage (no key) — 无 API key 时 onError
+ *   7. sendMessage (tool)   — tool_calls 路径：RAG + 流式输出
+ *   8. sendMessage (direct) — stop 路径：直接流式模拟
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+// ── 1. hoisted mock 声明（vitest 要求） ───────────────────────────────────────
+
+const {
+  mockGetApiKey,
+  mockSelect,
+  mockExecute,
+  mockFetch,
+  mockSearchSimilarChunks,
+} = vi.hoisted(() => ({
+  mockGetApiKey: vi.fn().mockResolvedValue('sk-test'),
+  mockSelect: vi.fn().mockResolvedValue([]),
+  mockExecute: vi.fn().mockResolvedValue(undefined),
+  mockFetch: vi.fn(),
+  mockSearchSimilarChunks: vi.fn().mockResolvedValue([]),
+}));
+
+// ── 2. 模块 mock ──────────────────────────────────────────────────────────────
+
+vi.mock('@/services/env', () => ({ isTauri: () => true }));
+vi.mock('@/services/db', () => ({
+  getDb: vi.fn().mockResolvedValue({ select: mockSelect, execute: mockExecute }),
+}));
+vi.mock('@/services/translationService', () => ({ getApiKey: mockGetApiKey }));
+vi.mock('@/services/httpClient', () => ({ appFetch: mockFetch }));
+vi.mock('@/services/semanticSearchService', () => ({
+  searchSimilarChunks: mockSearchSimilarChunks,
+}));
+
+// ── 3. 测试目标导入（mock 注册之后） ──────────────────────────────────────────
+
+import {
+  loadHistory,
+  saveMessage,
+  sendMessage,
+  buildSystemPrompt,
+  defineTools,
+  formatToolResult,
+  type BookContext,
+  type SendMessageCallbacks,
+} from '@/services/aiChatService';
+
+// ── 测试辅助 ──────────────────────────────────────────────────────────────────
+
+/** 统一纯函数访问（直接导入） */
+async function getPureFns() {
+  return { buildSystemPrompt, defineTools, formatToolResult };
+}
+
+const BASE_CTX: BookContext = {
+  bookId: 'book-001',
+  title: '人月神话',
+  author: 'Frederick Brooks',
+  currentChapter: '第一章 焦油坑',
+};
+
+/** 构造 SSE 流式响应 */
+function makeStreamResponse(tokens: string[]): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const token of tokens) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({ choices: [{ delta: { content: token } }] })}\n\n`,
+          ),
+        );
+      }
+      controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+      controller.close();
+    },
+  });
+  return new Response(stream, { status: 200 });
+}
+
+/** 构造普通 JSON 响应 */
+function makeJsonResponse(body: object, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+/** 构造 tool_calls 响应 */
+function makeToolCallResponse(query: string): Response {
+  return makeJsonResponse({
+    choices: [{
+      finish_reason: 'tool_calls',
+      message: {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{
+          id: 'call_abc',
+          type: 'function',
+          function: { name: 'search_book_content', arguments: JSON.stringify({ query }) },
+        }],
+      },
+    }],
+  });
+}
+
+/** 构造直接回答响应（stop） */
+function makeStopResponse(content: string): Response {
+  return makeJsonResponse({
+    choices: [{
+      finish_reason: 'stop',
+      message: { role: 'assistant', content },
+    }],
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('buildSystemPrompt', () => {
+  it('包含书名、作者、当前章节', async () => {
+    const { buildSystemPrompt } = await getPureFns();
+    const prompt = buildSystemPrompt(BASE_CTX);
+    expect(prompt).toContain('人月神话');
+    expect(prompt).toContain('Frederick Brooks');
+    expect(prompt).toContain('第一章 焦油坑');
+  });
+
+  it('author 为空时显示"未知"', async () => {
+    const { buildSystemPrompt } = await getPureFns();
+    const prompt = buildSystemPrompt({ ...BASE_CTX, author: '' });
+    expect(prompt).toContain('未知');
+  });
+
+  it('currentChapter 为空时显示"未知"', async () => {
+    const { buildSystemPrompt } = await getPureFns();
+    const prompt = buildSystemPrompt({ ...BASE_CTX, currentChapter: '' });
+    expect(prompt).toContain('未知');
+  });
+
+  it('包含 search_book_content 行为准则', async () => {
+    const { buildSystemPrompt } = await getPureFns();
+    const prompt = buildSystemPrompt(BASE_CTX);
+    expect(prompt).toContain('search_book_content');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('defineTools', () => {
+  it('返回恰好一个 tool', async () => {
+    const { defineTools } = await getPureFns();
+    const tools = defineTools('人月神话');
+    expect(tools).toHaveLength(1);
+  });
+
+  it('tool name 为 search_book_content', async () => {
+    const { defineTools } = await getPureFns();
+    const [tool] = defineTools('人月神话') as { function: { name: string } }[];
+    expect(tool.function.name).toBe('search_book_content');
+  });
+
+  it('描述中动态注入书名', async () => {
+    const { defineTools } = await getPureFns();
+    const [tool] = defineTools('人月神话') as { function: { description: string } }[];
+    expect(tool.function.description).toContain('人月神话');
+  });
+
+  it('参数 schema 包含必填 query', async () => {
+    const { defineTools } = await getPureFns();
+    const [tool] = defineTools('人月神话') as {
+      function: { parameters: { required: string[] } }
+    }[];
+    expect(tool.function.parameters.required).toContain('query');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('formatToolResult', () => {
+  it('空命中 → 返回"未检索到"提示', async () => {
+    const { formatToolResult } = await getPureFns();
+    const result = formatToolResult([], '人月神话');
+    expect(result).toContain('未在《人月神话》中检索到');
+  });
+
+  it('有命中 → 包含书名和段落内容', async () => {
+    const { formatToolResult } = await getPureFns();
+    const makeChunk = (text: string) => ({
+      id: 'c1', bookId: 'b1', chapterChunkId: 'cc1',
+      text, charCount: text.length, cfiStart: null, cfiEnd: null, seq: 0,
+    });
+    const hits = [
+      { chunk: makeChunk('焦油坑是软件工程的核心隐喻'), score: 0.95 },
+      { chunk: makeChunk('进度灾难的根本原因是乐观主义'), score: 0.88 },
+    ];
+    const result = formatToolResult(hits, '人月神话');
+    expect(result).toContain('人月神话');
+    expect(result).toContain('焦油坑是软件工程的核心隐喻');
+    expect(result).toContain('进度灾难的根本原因是乐观主义');
+    expect(result).toContain('段落 1');
+    expect(result).toContain('段落 2');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('loadHistory', () => {
+  beforeEach(() => { mockSelect.mockReset(); });
+
+  it('返回按 created_at ASC 排序的消息', async () => {
+    mockSelect.mockResolvedValueOnce([
+      { id: 'id-3', role: 'assistant', content: '回答', created_at: 3000 },
+      { id: 'id-2', role: 'user',      content: '问题', created_at: 2000 },
+      { id: 'id-1', role: 'user',      content: '你好', created_at: 1000 },
+    ]);
+    const history = await loadHistory('book-001');
+    expect(history[0].content).toBe('你好');
+    expect(history[1].content).toBe('问题');
+    expect(history[2].content).toBe('回答');
+  });
+
+  it('无记录时返回空数组', async () => {
+    mockSelect.mockResolvedValueOnce([]);
+    const history = await loadHistory('book-001');
+    expect(history).toEqual([]);
+  });
+
+  it('正确映射 role 字段', async () => {
+    // DB 以 created_at DESC 返回（新→旧），loadHistory 内部 .reverse() 后变为 ASC（旧→新）
+    mockSelect.mockResolvedValueOnce([
+      { id: 'a1', role: 'assistant', content: 'hello', created_at: 2 }, // 较新
+      { id: 'u1', role: 'user',      content: 'hi',    created_at: 1 }, // 较旧
+    ]);
+    const history = await loadHistory('book-001');
+    expect(history[0].role).toBe('user');      // 较旧 → index 0
+    expect(history[1].role).toBe('assistant'); // 较新 → index 1
+  });
+
+  it('将 limit 参数传入 SQL 查询', async () => {
+    mockSelect.mockResolvedValueOnce([]);
+    await loadHistory('book-001', 5);
+    expect(mockSelect).toHaveBeenCalledWith(
+      expect.stringContaining('LIMIT ?'),
+      ['book-001', 5],
+    );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('saveMessage', () => {
+  beforeEach(() => { mockExecute.mockReset(); });
+
+  it('写入 user 消息到 ai_conversations', async () => {
+    await saveMessage('book-001', 'user', '这本书讲了什么？');
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO ai_conversations'),
+      expect.arrayContaining(['book-001', 'user', '这本书讲了什么？']),
+    );
+  });
+
+  it('写入 assistant 消息到 ai_conversations', async () => {
+    await saveMessage('book-001', 'assistant', '这本书主要讲...');
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO ai_conversations'),
+      expect.arrayContaining(['book-001', 'assistant', '这本书主要讲...']),
+    );
+  });
+
+  it('写入的 id 不为空', async () => {
+    await saveMessage('book-001', 'user', 'test');
+    const args = mockExecute.mock.calls[0][1] as string[];
+    expect(args[0]).toBeTruthy(); // id
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('sendMessage — 无 API Key', () => {
+  beforeEach(() => {
+    mockGetApiKey.mockResolvedValueOnce('');
+    mockFetch.mockReset();
+  });
+
+  it('无 API Key 时调用 onError 且不发起网络请求', async () => {
+    const onError = vi.fn();
+    const callbacks: SendMessageCallbacks = {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError,
+    };
+    await sendMessage(BASE_CTX, [], '这本书讲了什么', callbacks);
+    expect(onError).toHaveBeenCalledWith(expect.any(Error));
+    expect(onError.mock.calls[0][0].message).toContain('API Key');
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('sendMessage — tool_calls 路径', () => {
+  beforeEach(() => {
+    mockGetApiKey.mockResolvedValue('sk-test');
+    mockFetch.mockReset();
+    mockSearchSimilarChunks.mockReset();
+  });
+
+  it('第一次响应为 tool_calls 时触发 onToolCall', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('焦油坑 含义'))
+      .mockResolvedValueOnce(makeStreamResponse(['焦油坑', '比喻']));
+    mockSearchSimilarChunks.mockResolvedValueOnce([]);
+
+    const onToolCall = vi.fn();
+    const callbacks: SendMessageCallbacks = {
+      onToolCall, onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    };
+    await sendMessage(BASE_CTX, [], '焦油坑是什么意思', callbacks);
+    expect(onToolCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('tool_calls 路径调用 searchSimilarChunks 并传入解析的 query', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('焦油坑 软件工程'))
+      .mockResolvedValueOnce(makeStreamResponse(['答案']));
+    mockSearchSimilarChunks.mockResolvedValueOnce([]);
+
+    await sendMessage(BASE_CTX, [], '焦油坑是什么意思', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    expect(mockSearchSimilarChunks).toHaveBeenCalledWith(
+      'book-001', '焦油坑 软件工程', 5,
+    );
+  });
+
+  it('流式 token 通过 onToken 逐个回调', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))
+      .mockResolvedValueOnce(makeStreamResponse(['向', '落后', '项目', '增加', '人手']));
+    mockSearchSimilarChunks.mockResolvedValueOnce([]);
+
+    const tokens: string[] = [];
+    await sendMessage(BASE_CTX, [], 'Brooks 定律是什么', {
+      onToolCall: vi.fn(),
+      onToken: (t) => tokens.push(t),
+      onDone: vi.fn(),
+      onError: vi.fn(),
+    });
+    expect(tokens).toEqual(['向', '落后', '项目', '增加', '人手']);
+  });
+
+  it('流式结束后 onDone 携带完整内容', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))
+      .mockResolvedValueOnce(makeStreamResponse(['Brooks', ' 定律']));
+    mockSearchSimilarChunks.mockResolvedValueOnce([]);
+
+    const onDone = vi.fn();
+    await sendMessage(BASE_CTX, [], '...', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone, onError: vi.fn(),
+    });
+    expect(onDone).toHaveBeenCalledWith('Brooks 定律');
+  });
+
+  it('第二次请求（带 tool result）body 中携带 tool message', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('query'))
+      .mockResolvedValueOnce(makeStreamResponse(['ok']));
+    mockSearchSimilarChunks.mockResolvedValueOnce([
+      { chunk: { text: '相关段落内容' }, score: 0.9 },
+    ]);
+
+    await sendMessage(BASE_CTX, [], '问题', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+
+    const secondCallBody = JSON.parse(mockFetch.mock.calls[1][1].body);
+    const roles = secondCallBody.messages.map((m: { role: string }) => m.role);
+    expect(roles).toContain('tool');
+    expect(secondCallBody.stream).toBe(true);
+  });
+
+  it('第一次请求失败时调用 onError', async () => {
+    mockFetch.mockResolvedValueOnce(new Response('Unauthorized', { status: 401 }));
+
+    const onError = vi.fn();
+    await sendMessage(BASE_CTX, [], '问题', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError,
+    });
+    expect(onError).toHaveBeenCalledWith(expect.any(Error));
+    expect(onError.mock.calls[0][0].message).toContain('401');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('sendMessage — stop 路径（直接回答）', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mockGetApiKey.mockResolvedValue('sk-test');
+    mockFetch.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('finish_reason=stop 时不触发 onToolCall 且不调用 searchSimilarChunks', async () => {
+    mockFetch.mockResolvedValueOnce(makeStopResponse('你好，有什么可以帮助你？'));
+
+    const onToolCall = vi.fn();
+    const promise = sendMessage(BASE_CTX, [], '你好', {
+      onToolCall, onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    expect(onToolCall).not.toHaveBeenCalled();
+    expect(mockSearchSimilarChunks).not.toHaveBeenCalled();
+  });
+
+  it('stop 路径的 onDone 携带完整内容', async () => {
+    const content = '你好，有什么可以帮助你？';
+    mockFetch.mockResolvedValueOnce(makeStopResponse(content));
+
+    const onDone = vi.fn();
+    const promise = sendMessage(BASE_CTX, [], '你好', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone, onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    expect(onDone).toHaveBeenCalledWith(content);
+  });
+
+  it('stop 路径 onToken 的累计内容等于完整回复', async () => {
+    const content = '这是一段较长的直接回答内容，用于测试分块 token 的累计正确性。';
+    mockFetch.mockResolvedValueOnce(makeStopResponse(content));
+
+    const tokens: string[] = [];
+    const promise = sendMessage(BASE_CTX, [], '问题', {
+      onToolCall: vi.fn(),
+      onToken: (t) => tokens.push(t),
+      onDone: vi.fn(),
+      onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    expect(tokens.join('')).toBe(content);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('sendMessage — 对话历史携带', () => {
+  beforeEach(() => {
+    mockGetApiKey.mockResolvedValue('sk-test');
+    mockFetch.mockReset();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('发送时携带历史消息（最近10轮）', async () => {
+    mockFetch.mockResolvedValueOnce(makeStopResponse('ok'));
+
+    const history = Array.from({ length: 12 }, (_, i) => ({
+      id: `id-${i}`,
+      role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `消息 ${i}`,
+      createdAt: i * 1000,
+    }));
+
+    const promise = sendMessage(BASE_CTX, history, '新问题', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
+    // system + 最近20条history + user = 22，但history 12条取后20条 = 12条
+    const historyMessages = body.messages.filter(
+      (m: { role: string }) => m.role !== 'system',
+    );
+    // 最多携带 HISTORY_ROUNDS*2=20 条 + 新 userMsg 1 条
+    expect(historyMessages.length).toBeLessThanOrEqual(21);
+    // 第一条 system 应存在
+    expect(body.messages[0].role).toBe('system');
+  });
+
+  it('system prompt 中包含当前书名', async () => {
+    mockFetch.mockResolvedValueOnce(makeStopResponse('ok'));
+
+    const promise = sendMessage(BASE_CTX, [], '问题', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
+    expect(body.messages[0].content).toContain('人月神话');
+  });
+
+  it('使用正确的模型 ID', async () => {
+    mockFetch.mockResolvedValueOnce(makeStopResponse('ok'));
+
+    const promise = sendMessage(BASE_CTX, [], '问题', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
+    expect(body.model).toBe('deepseek-v4-pro');
+  });
+});

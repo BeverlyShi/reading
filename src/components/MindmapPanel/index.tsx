@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChatPanel } from '../ChatPanel/ChatPanel';
 import { cn } from '@/lib/utils';
 import { useMindmapStore } from '@/stores/mindmapStore';
 import { getPanelWidth, savePanelWidth } from '@/services/bookService';
@@ -21,7 +20,6 @@ interface MindmapPanelProps {
   containerWidth: number;
   /** Current reading chapter href, for outline highlight */
   activeHref: string | null;
-  inspiredText: string | null;
 }
 
 const PANEL_WIDTH = 360;
@@ -37,7 +35,6 @@ export function MindmapPanel({
   onTransitionEnd,
   containerWidth,
   activeHref,
-  inspiredText,
 }: MindmapPanelProps) {
   const panelOpen   = useMindmapStore(s => s.panelOpen);
 
@@ -194,9 +191,6 @@ export function MindmapPanel({
           onExpandModeChange={setOutlineExpandMode}
           onJumpToSource={onJumpToSource}
         />
-      )}
-      {panelOpen && activePanel === 'chat' && (
-        <ChatPanel initialContext={inspiredText} />
       )}
       {isFullscreen && (
         <MindmapFullscreen

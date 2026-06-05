@@ -367,17 +367,16 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   }, [settingsLoaded, ready]);
 
 
-  // ── [DEV] Phase 1 KG 验收触发 ────────────────────────────────────────────
-  useEffect(() => {
-    if (!import.meta.env.DEV) return;
-    if (!book) return;
-    // EPUB 需等渲染器就绪；PDF/文章直接从 DB 读，book 存在即可触发
-    if (book.format === 'epub' && !ready) return;
-    import('@/services/kgPipeline/phase1Service').then(({ runPhase1 }) => {
-      runPhase1(getBook(), book, book.id, book.title ?? '');
-    });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, book?.id]);
+  // ── [DEV] Phase 1 KG 验收触发 ── 暂停，避免自动消耗 DeepSeek token (BEV-112)
+  // useEffect(() => {
+  //   if (!import.meta.env.DEV) return;
+  //   if (!book) return;
+  //   if (book.format === 'epub' && !ready) return;
+  //   import('@/services/kgPipeline/phase1Service').then(({ runPhase1 }) => {
+  //     runPhase1(getBook(), book, book.id, book.title ?? '');
+  //   });
+  // // eslint-disable-next-line react-hooks/exhaustive-deps
+  // }, [ready, book?.id]);
 
   // ── Mind map ──────────────────────────────────────────────────────────────
   const {
@@ -679,7 +678,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                 <span className="text-[12.5px] font-medium text-foreground/70">AI 对话</span>
               </div>
               <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-                <ChatPanel initialContext={inspiredText} />
+                <ChatPanel initialContext={inspiredText} book={book} currentChapter={chapterLabel} />
               </div>
             </div>
           </div>
@@ -977,7 +976,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             <span className="text-[12.5px] font-medium text-foreground/70">AI 对话</span>
           </div>
           <div className="flex-1 min-h-0 overflow-hidden">
-            <ChatPanel initialContext={inspiredText} />
+            <ChatPanel initialContext={inspiredText} book={book} currentChapter={chapterLabel} />
           </div>
         </div>
       </div>
