@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, List, Settings2, Network, Sparkles, Maximize2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, List, Settings2, Network, Layers, Maximize2, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
@@ -384,12 +384,19 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     panelOpen,
     activeRightPanel,
     markChapterRead,
-    showRightPanel,
     closeRightPanel,
     handleReaderKgClick,
+    handleCanvasClick,
     handleActionBarInspire,
     inspiredText,
   } = useMindmapPanel({ book, getBook, ready: book?.format === 'epub' ? ready : !!book });
+
+  const [leftPanelOpen, setLeftPanelOpen] = useState(true);
+
+  const handleInspire = useCallback((text?: string) => {
+    handleActionBarInspire(text);
+    setLeftPanelOpen(true);
+  }, [handleActionBarInspire]);
   // ── Settings handlers (update rendition + persist) ────────────────────────
   const handleFontFamily = useCallback((value: string) => {
     setFontFamily(value);
@@ -594,6 +601,18 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={onClose}>
             <ChevronLeft className="h-4 w-4" />
           </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0"
+            onClick={() => setLeftPanelOpen(o => !o)}
+            title="AI 对话"
+          >
+            {leftPanelOpen
+              ? <PanelLeftClose className="h-[15px] w-[15px]" />
+              : <PanelLeftOpen className="h-[15px] w-[15px]" />
+            }
+          </Button>
           <div className="absolute inset-x-0 flex items-center justify-center pointer-events-none">
             <span className="text-sm font-medium text-foreground/80 truncate max-w-[45%]">
               {book.title}
@@ -603,11 +622,11 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             <Button
               variant="ghost"
               size="icon"
-              className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'chat' && 'text-primary')}
-              onClick={() => showRightPanel('chat')}
-              title="灵感"
+              className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'canvas' && 'text-primary')}
+              onClick={handleCanvasClick}
+              title="画布"
             >
-              <Sparkles className="h-[15px] w-[15px]" />
+              <Layers className="h-[15px] w-[15px]" />
             </Button>
             <Button
               variant="ghost"
@@ -649,6 +668,22 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
         {/* ── Content area ───────────────────────────────────────────────── */}
         <div ref={contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
+
+          {/* ── Left AI Chat panel ──────────────────────────────────────── */}
+          <div
+            className="shrink-0 border-r border-border/40 bg-background overflow-hidden flex flex-col transition-[width] duration-200 ease-in-out"
+            style={{ width: leftPanelOpen ? '320px' : '0px' }}
+          >
+            <div className="w-[320px] h-full flex flex-col">
+              <div className="flex items-center px-3 py-2 border-b border-border/40 shrink-0">
+                <span className="text-[12.5px] font-medium text-foreground/70">AI 对话</span>
+              </div>
+              <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+                <ChatPanel initialContext={inspiredText} />
+              </div>
+            </div>
+          </div>
+
           <div className="flex-1 min-w-0 overflow-hidden relative">
             {book.format === 'pdf' && (
               <PdfReader
@@ -695,7 +730,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                 containerHeight={getReaderHeight(contentAreaRef.current)}
                 theme={theme}
                 onTranslate={handleActionBarTranslate}
-                onInspire={() => handleActionBarInspire(bubble.selectedText)}
+                onInspire={() => handleInspire(bubble.selectedText)}
                 onSave={handleActionBarSave}
               />
             )}
@@ -753,11 +788,11 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             </div>
           )}
 
-          {/* ── Chat (灵感) panel */}
-          {book && panelOpen && activeRightPanel === 'chat' && (
+          {/* ── Canvas panel */}
+          {book && panelOpen && activeRightPanel === 'canvas' && (
             <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
               <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
-                <span className="text-[12.5px] font-medium text-foreground/70">灵感</span>
+                <span className="text-[12.5px] font-medium text-foreground/70">画布</span>
                 <button
                   className="text-muted-foreground/50 hover:text-foreground transition-colors"
                   onClick={closeRightPanel}
@@ -767,7 +802,9 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                   </svg>
                 </button>
               </div>
-              <ChatPanel initialContext={inspiredText} />
+              <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground/50">
+                画布即将上线
+              </div>
             </div>
           )}
 
@@ -851,6 +888,20 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           <List className="h-[15px] w-[15px]" />
         </Button>
 
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 shrink-0"
+          style={glassIconStyle}
+          onClick={() => setLeftPanelOpen(o => !o)}
+          title="AI 对话"
+        >
+          {leftPanelOpen
+            ? <PanelLeftClose className="h-[15px] w-[15px]" />
+            : <PanelLeftOpen className="h-[15px] w-[15px]" />
+          }
+        </Button>
+
         <div className="absolute inset-x-0 flex items-center justify-center pointer-events-none">
           <span className="text-sm font-medium text-foreground/80 truncate max-w-[45%]">
             {book.title}
@@ -861,12 +912,12 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           <Button
             variant="ghost"
             size="icon"
-            className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'chat' && 'text-primary')}
+            className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'canvas' && 'text-primary')}
             style={glassIconStyle}
-            onClick={() => showRightPanel('chat')}
-            title="灵感"
+            onClick={handleCanvasClick}
+            title="画布"
           >
-            <Sparkles className="h-[15px] w-[15px]" />
+            <Layers className="h-[15px] w-[15px]" />
           </Button>
           <Button
             variant="ghost"
@@ -915,6 +966,21 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
       {/* ── Content area (reader + mindmap panel side by side) ─────────── */}
       <div ref={contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
+
+      {/* ── Left AI Chat panel ──────────────────────────────────────────── */}
+      <div
+        className="shrink-0 border-r border-border/40 bg-background overflow-hidden flex flex-col transition-[width] duration-200 ease-in-out"
+        style={{ width: leftPanelOpen ? '320px' : '0px' }}
+      >
+        <div className="w-[320px] h-full flex flex-col">
+          <div className="flex items-center px-3 py-2 border-b border-border/40 shrink-0">
+            <span className="text-[12.5px] font-medium text-foreground/70">AI 对话</span>
+          </div>
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <ChatPanel initialContext={inspiredText} />
+          </div>
+        </div>
+      </div>
 
       {/* ── Reader area ────────────────────────────────────────────────── */}
       <div
@@ -1075,7 +1141,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             containerHeight={getReaderHeight(readerAreaRef.current)}
             theme={theme}
             onTranslate={handleActionBarTranslate}
-            onInspire={() => handleActionBarInspire(bubble.selectedText)}
+            onInspire={() => handleInspire(bubble.selectedText)}
             onSave={handleActionBarSave}
           />
         )}
@@ -1171,11 +1237,11 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         </div>
       )}
 
-      {/* ── Chat (灵感) panel */}
-      {book && panelOpen && activeRightPanel === 'chat' && (
+      {/* ── Canvas panel */}
+      {book && panelOpen && activeRightPanel === 'canvas' && (
         <div className="w-[320px] shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
           <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
-            <span className="text-[12.5px] font-medium text-foreground/70">灵感</span>
+            <span className="text-[12.5px] font-medium text-foreground/70">画布</span>
             <button
               className="text-muted-foreground/50 hover:text-foreground transition-colors"
               onClick={closeRightPanel}
@@ -1185,7 +1251,9 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
               </svg>
             </button>
           </div>
-          <ChatPanel initialContext={inspiredText} />
+          <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground/50">
+            画布即将上线
+          </div>
         </div>
       )}
 

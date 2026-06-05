@@ -41,10 +41,13 @@ export function estimateNodeSize(node: ScoredNode): { width: number; height: num
 export function buildElkGraph(graphData: GraphData, plan: LayoutPlan): ElkNode {
   const layoutOptions = plan.layout_type === 'tree' ? treeOptions : flowOptions;
 
-  const elkNodes = graphData.nodes.map(n => {
-    const { width, height } = estimateNodeSize(n);
-    return { id: n.id, width, height };
-  });
+  const treeNodeIds = new Set(plan.tree_structure.map(e => e.node_id));
+  const elkNodes = graphData.nodes
+    .filter(n => treeNodeIds.has(n.id))
+    .map(n => {
+      const { width, height } = estimateNodeSize(n);
+      return { id: n.id, width, height };
+    });
 
   // tree / flow：从 plan.tree_structure 构建父子边，根节点（parent_id=null）不生成边
   const elkEdges = plan.tree_structure

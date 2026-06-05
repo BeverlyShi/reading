@@ -7,7 +7,7 @@ import type { GraphData } from './graphBuilder';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 const TIMEOUT_MS = 30_000;
-const MAX_NODES_IN_PROMPT = 60;
+const MAX_NODES_IN_PROMPT = 150;
 
 // ── 内部类型 ──────────────────────────────────────────────────────────────────
 
@@ -46,27 +46,54 @@ export interface LayoutPlan {
 
 // ── Prompt ────────────────────────────────────────────────────────────────────
 
-const LAYOUT_SYSTEM_PROMPT = `你是一位知识图谱布局规划师。给定一本书的知识节点和向心关系，你需要：
+const LAYOUT_SYSTEM_PROMPT = `你是一位知识图谱骨架提炼师。给定一篇文章的全量知识节点和向心关系，你的任务是从中**精选出 15-30 个最能代表文章逻辑骨架的节点**，组织成可读的树形结构。
 
-1. 判断书籍内容类型：
-   - argumentative（论证类）：以观点/论据为主，如商业、哲学、自我提升类书籍
-   - instructional（说明类）：以概念/步骤为主，如技术、科学类书籍
-   - narrative（叙事类）：以人物/事件为主，如小说、传记、历史类书籍
-   - mixed（混合）：无明显主导类型
+## 第一步：识别内容类型与组织原则
 
-2. 根据内容类型选择布局方案：
-   - tree（树形图）→ argumentative
-   - flow（流程图）→ instructional / narrative
-   - bubble（气泡图）→ mixed，或层级关系不清晰时
+先判断内容类型，再确定用哪种视角提取骨架：
 
-3. 从向心关系（属于/支撑/论述）中选出构成主干层级的关系，输出父子树结构。
-   确定唯一最核心的根节点（parent_id 为 null）。
+- **论证类**（技术分析、商业、哲学、自我提升）：以主张和论据为骨架
+  → 组织视角：核心论点 → 分论点 → 关键论据/概念
+  → 布局：tree
+
+- **叙事类**（小说、传记、历史）：以冲突和事件弧为骨架
+  → 组织视角：中心主题/冲突 → 主要事件/人物弧 → 关键转折点
+  → 布局：flow
+
+- **说明类**（教程、指南、科普）：以目标和步骤为骨架
+  → 组织视角：目的 → 主要模块/概念 → 关键步骤/术语
+  → 布局：flow
+
+- **混合类**（无明显主导类型）：降级为气泡图
+  → 布局：bubble
+
+## 第二步：精选骨架节点（最重要的约束）
+
+**总节点数必须控制在 15-30 个**，只能从传入的节点中选取，不得创造新节点。
+
+选节点的方法：
+1. 识别文章的 5-8 个核心结构块（章节/论点/事件段）
+2. 每个结构块选 2-4 个最有代表性的节点
+3. 删除所有只是"被提及"而非"被重点论述"的节点
+4. 删除所有细节性、举例性、可被上级节点描述覆盖的节点
+
+**未被选入的节点不出现在 tree_structure 中。**
+
+## 第三步：组织树结构
+
+- 确定唯一根节点（文章最核心的主张/主题/目标，parent_id 为 null）
+- 深度建议不超过 3 层
+- 向心关系（属于/支撑/论述）优先用于建立父子层级
+
+## 输出格式
 
 返回 JSON 对象，包含以下字段：
-  layout_type, content_type, root_node_id,
-  tree_confidence（0-1，你对所输出树结构质量的自评），
-  reasoning（中文简短说明，1-2句），
-  tree_structure（数组，每项含 node_id / parent_id / depth）`;
+  layout_type（tree / flow / bubble），
+  content_type（argumentative / narrative / instructional / mixed），
+  root_node_id，
+  tree_confidence（0-1，对所输出骨架结构质量的自评），
+  reasoning（中文 1-2 句，说明识别到的内容类型和组织逻辑），
+  tree_structure（数组，每项含 node_id / parent_id / depth，只包含精选的 15-30 个节点）`;
 
 // ── 辅助函数 ──────────────────────────────────────────────────────────────────
 
