@@ -9,15 +9,17 @@
  * 原点 (0,0) 的新簇做确定性 stagger，避免多簇全叠在一起（评审方案 A）。
  */
 
-import type { CanvasNode } from '@/services/canvasService';
+import type { CanvasCluster, CanvasNode } from '@/services/canvasService';
 
 /** 只读节点的固定尺寸（与 CanvasNode 组件样式一致：w-28 + 单行高度估值） */
 export const NODE_W = 112; // tailwind w-28 = 7rem = 112px
 export const NODE_H = 34;
 /** 包围盒内边距 */
 export const CLUSTER_PADDING = 24;
-/** 多簇兜底错位步长（仅对未摆放的新簇生效） */
-export const STAGGER_STEP_X = 400;
+/** 多簇兜底竖向错位步长（仅对未摆放的新簇生效，过渡用） */
+export const STAGGER_STEP_Y = 220;
+/** 自动摆放时簇与簇之间的竖向间距 */
+export const CLUSTER_GAP_Y = 40;
 
 export interface ClusterBox {
   /** group 节点尺寸 */
@@ -56,15 +58,45 @@ export function computeClusterBox(nodes: CanvasNode[]): ClusterBox {
 }
 
 /**
- * 兜底摆放：对 position 仍为原点 (0,0) 的新簇按其在列表中的序号横向错开，
- * 已被 S2 落库过位置（非 0,0）的簇保持原位。仅用于显示，不落库。
+ * 兜底错位（过渡用）：自动摆放（computeAutoPlacement）落库前的那一帧，
+ * 对仍在原点且未锁定的新簇按序号竖向错开，避免多簇全叠在 (0,0)。
+ * 已摆放（locked 或非原点）的簇保持其落库位置。
  */
 export function staggerPosition(
-  cluster: { positionX: number; positionY: number },
+  cluster: { positionX: number; positionY: number; positionLocked: boolean },
   index: number,
 ): { x: number; y: number } {
-  if (cluster.positionX !== 0 || cluster.positionY !== 0) {
+  if (cluster.positionLocked || cluster.positionX !== 0 || cluster.positionY !== 0) {
     return { x: cluster.positionX, y: cluster.positionY };
   }
-  return { x: index * STAGGER_STEP_X, y: 0 };
+  return { x: 0, y: index * STAGGER_STEP_Y };
+}
+
+/**
+ * 自动摆放：对仍在原点 (0,0) 且未锁定的新簇，竖向堆叠到已落位簇的下方，
+ * 互不重叠。返回需落库的 clusterId → 位置（簇原点坐标）。
+ * 真实落库由调用方用 updateClusterPosition(locked=true) 完成。
+ */
+export function computeAutoPlacement(
+  clusters: CanvasCluster[],
+  nodesByCluster: Map<string, CanvasNode[]>,
+): Map<string, { x: number; y: number }> {
+  const isUnplaced = (c: CanvasCluster) => !c.positionLocked && c.positionX === 0 && c.positionY === 0;
+
+  // 已落位簇决定当前竖向占用的最低边
+  let cursorY = 0;
+  for (const c of clusters) {
+    if (isUnplaced(c)) continue;
+    const box = computeClusterBox(nodesByCluster.get(c.id) ?? []);
+    cursorY = Math.max(cursorY, c.positionY + box.height + CLUSTER_GAP_Y);
+  }
+
+  const result = new Map<string, { x: number; y: number }>();
+  const unplaced = clusters.filter(isUnplaced).sort((a, b) => a.createdAt - b.createdAt);
+  for (const c of unplaced) {
+    const box = computeClusterBox(nodesByCluster.get(c.id) ?? []);
+    result.set(c.id, { x: 0, y: cursorY });
+    cursorY += box.height + CLUSTER_GAP_Y;
+  }
+  return result;
 }
