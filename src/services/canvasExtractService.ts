@@ -82,20 +82,30 @@ interface RawEdge { source?: number; target?: number; relationship_type?: string
 interface RawGraph { nodes?: RawNode[]; edges?: RawEdge[] }
 
 function parseGraphJson(text: string): RawGraph {
-  try {
-    return JSON.parse(text) as RawGraph;
-  } catch {
-    // 正则抓取第一个 {...} JSON 块（兼容模型偶尔包裹 ```json 或前后多余文字）
-    const match = text.match(/\{[\s\S]*\}/);
-    if (match) {
-      try {
-        return JSON.parse(match[0]) as RawGraph;
-      } catch {
-        // fallthrough
-      }
-    }
-    throw new Error('提取结果解析失败');
+  let s = text.trim();
+  // 1) 剥掉 markdown 代码围栏 ```json ... ``` / ``` ... ```
+  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) s = fence[1].trim();
+
+  const tryParse = (str: string): RawGraph | null => {
+    try { return JSON.parse(str) as RawGraph; } catch { return null; }
+  };
+
+  // 2) 直接 parse
+  let parsed = tryParse(s);
+  // 3) 正则抓取第一个 {...} JSON 块
+  if (!parsed) {
+    const match = s.match(/\{[\s\S]*\}/);
+    if (match) parsed = tryParse(match[0]);
   }
+  // 4) 去掉对象/数组里的尾逗号后再试（模型偶尔多写逗号）
+  if (!parsed) {
+    const match = s.match(/\{[\s\S]*\}/);
+    if (match) parsed = tryParse(match[0].replace(/,(\s*[}\]])/g, '$1'));
+  }
+
+  if (!parsed) throw new Error('提取结果解析失败');
+  return parsed;
 }
 
 // ── 主流程 ──────────────────────────────────────────────────────────────────
@@ -117,8 +127,9 @@ export async function extractLogicGraph(
         { role: 'user', content: buildUserPrompt(messageContent, ctx) },
       ],
       temperature: 0.1,
-      // deepseek-v4-pro 是推理模型，max_tokens 含推理 token；800 太小会截断 JSON 正文，提到 2048 留足空间
-      max_tokens: 2048,
+      // deepseek-v4-pro 是推理模型，max_tokens 含隐藏推理 token；长回复推理量大易把额度吃满、
+      // 截断 JSON 正文导致解析失败，故给到 4096 留足空间
+      max_tokens: 4096,
     }),
   });
 
@@ -128,7 +139,15 @@ export async function extractLogicGraph(
   }
 
   const data = await res.json();
-  const content: string = data.choices?.[0]?.message?.content ?? '';
+  const choice = data.choices?.[0];
+  const finishReason: string = choice?.finish_reason ?? '';
+  const content: string = choice?.message?.content ?? '';
+
+  // 推理模型把额度耗尽 → 输出被截断（finish_reason=length），给出明确原因
+  if (finishReason === 'length') {
+    throw new Error('回复过长，提取被截断（finish_reason=length）');
+  }
+
   const raw = parseGraphJson(content);
   return normalizeGraph(raw);
 }

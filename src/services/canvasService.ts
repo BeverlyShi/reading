@@ -188,22 +188,50 @@ export async function insertCluster(
   }
 }
 
-// ── C2/C3 预留（本期不实现，占位以稳定接口） ─────────────────────────────────────
+// ── 位置更新 / 删簇（C2-S2 BEV-123） ──────────────────────────────────────────
 
-/** TODO(C2-BEV-119): 更新簇整体位置 */
-export async function updateClusterPosition(_clusterId: string, _x: number, _y: number, _locked = true): Promise<void> {
-  // 占位
+/** 更新簇整体位置（拖整簇 / 自动摆放落库） */
+export async function updateClusterPosition(clusterId: string, x: number, y: number, locked = true): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_clusters SET position_x = ?, position_y = ?, position_locked = ? WHERE id = ?`,
+    [x, y, locked ? 1 : 0, clusterId],
+  );
 }
 
-/** TODO(C2-BEV-119): 更新节点相对位置 */
-export async function updateNodePosition(_nodeId: string, _x: number, _y: number, _locked = true): Promise<void> {
-  // 占位
+/** 更新节点相对位置（拖单节点落库） */
+export async function updateNodePosition(nodeId: string, x: number, y: number, locked = true): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_nodes SET position_x = ?, position_y = ?, position_locked = ? WHERE id = ?`,
+    [x, y, locked ? 1 : 0, nodeId],
+  );
 }
 
-/** TODO(C2-BEV-119): 删除整簇（连带节点与相关边） */
-export async function deleteCluster(_clusterId: string): Promise<void> {
-  // 占位
+/**
+ * 删除整簇：连带删除簇内节点，以及以这些节点为端点的所有边（含跨簇边）。
+ * 不依赖 FK 级联（tauri-plugin-sql 未必开启 PRAGMA foreign_keys），显式按
+ * 边 → 节点 → 簇 顺序删除，保证无孤儿数据。
+ */
+export async function deleteCluster(clusterId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `DELETE FROM canvas_edges
+       WHERE source_node_id IN (SELECT id FROM canvas_nodes WHERE cluster_id = ?)
+          OR target_node_id IN (SELECT id FROM canvas_nodes WHERE cluster_id = ?)`,
+    [clusterId, clusterId],
+  );
+  await execWithRetry(db, `DELETE FROM canvas_nodes WHERE cluster_id = ?`, [clusterId]);
+  await execWithRetry(db, `DELETE FROM canvas_clusters WHERE id = ?`, [clusterId]);
 }
+
+// ── C3 预留 ──────────────────────────────────────────────────────────────────
 
 /** TODO(C3-BEV-120): 写入一条跨簇手动边 */
 export async function insertEdge(_edge: CanvasEdge): Promise<void> {

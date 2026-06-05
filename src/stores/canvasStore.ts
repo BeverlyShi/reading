@@ -2,7 +2,7 @@
  * canvasStore.ts — 对话驱动画布（BEV-113 / C1 BEV-118）内存层
  *
  * 持有当前书的 clusters / nodes / edges，落库委托给 canvasService。
- * C1 实现：loadCanvas + addCluster；C2/C3 的位置更新、删簇、加边后续接入。
+ * C1：loadCanvas + addCluster；C2-S2（BEV-123）：updateClusterPosition / updateNodePosition / removeCluster。
  */
 
 import { create } from 'zustand';
@@ -15,11 +15,21 @@ interface CanvasStore {
   nodes: CanvasNode[];
   edges: CanvasEdge[];
   loading: boolean;
+  /** 刚添加、待画布聚焦/高亮的簇 id（S3b：对话 → 画布即时反馈）。由消费方 fitView 后 consumeFocus 清空 */
+  pendingFocusClusterId: string | null;
 
   /** 载入某本书的画布数据 */
   loadCanvas: (bookId: string) => Promise<void>;
   /** 原子写入一个簇及其节点、簇内边，并更新内存 */
   addCluster: (cluster: CanvasCluster, nodes: CanvasNode[], edges: CanvasEdge[]) => Promise<void>;
+  /** 消费聚焦信号：画布完成 fitView/高亮后清空，避免重复触发 */
+  consumeFocus: () => void;
+  /** 更新簇整体位置（拖整簇 / 自动摆放）：落库 + 同步内存 */
+  updateClusterPosition: (clusterId: string, x: number, y: number, locked?: boolean) => Promise<void>;
+  /** 更新节点相对位置（拖单节点）：落库 + 同步内存 */
+  updateNodePosition: (nodeId: string, x: number, y: number, locked?: boolean) => Promise<void>;
+  /** 删整簇：连带删节点与相关边，落库 + 同步内存 */
+  removeCluster: (clusterId: string) => Promise<void>;
   /** 清空内存（切书时用） */
   reset: () => void;
 }
@@ -30,6 +40,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   nodes: [],
   edges: [],
   loading: false,
+  pendingFocusClusterId: null,
 
   loadCanvas: async (bookId) => {
     set({ loading: true, bookId });
@@ -46,8 +57,40 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       clusters: [...state.clusters, cluster],
       nodes: [...state.nodes, ...nodes],
       edges: [...state.edges, ...edges],
+      // 收口点：通知画布自动打开右栏并聚焦/高亮这个新簇
+      pendingFocusClusterId: cluster.id,
     }));
   },
 
-  reset: () => set({ bookId: null, clusters: [], nodes: [], edges: [] }),
+  consumeFocus: () => set({ pendingFocusClusterId: null }),
+
+  updateClusterPosition: async (clusterId, x, y, locked = true) => {
+    await svc.updateClusterPosition(clusterId, x, y, locked);
+    set(state => ({
+      clusters: state.clusters.map(c =>
+        c.id === clusterId ? { ...c, positionX: x, positionY: y, positionLocked: locked } : c),
+    }));
+  },
+
+  updateNodePosition: async (nodeId, x, y, locked = true) => {
+    await svc.updateNodePosition(nodeId, x, y, locked);
+    set(state => ({
+      nodes: state.nodes.map(n =>
+        n.id === nodeId ? { ...n, positionX: x, positionY: y, positionLocked: locked } : n),
+    }));
+  },
+
+  removeCluster: async (clusterId) => {
+    await svc.deleteCluster(clusterId);
+    set(state => {
+      const nodeIds = new Set(state.nodes.filter(n => n.clusterId === clusterId).map(n => n.id));
+      return {
+        clusters: state.clusters.filter(c => c.id !== clusterId),
+        nodes: state.nodes.filter(n => n.clusterId !== clusterId),
+        edges: state.edges.filter(e => !nodeIds.has(e.sourceNodeId) && !nodeIds.has(e.targetNodeId)),
+      };
+    });
+  },
+
+  reset: () => set({ bookId: null, clusters: [], nodes: [], edges: [], pendingFocusClusterId: null }),
 }));

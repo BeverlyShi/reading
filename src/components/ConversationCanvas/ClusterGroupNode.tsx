@@ -1,0 +1,51 @@
+/**
+ * ClusterGroupNode.tsx — 画布上的簇包围盒 group 节点（C2-S2 BEV-123）
+ *
+ * 浅色背景圆角框，右上角常驻一个低调的删除入口（hover 高亮）。
+ * 点击删除 → 交给上层弹二次确认（data.onDelete 只负责触发确认，不直接删）。
+ * 拖动该 group 时，React Flow 会带动其全部 child 节点一起平移。
+ */
+
+import { type Node, type NodeProps } from '@xyflow/react';
+import { Trash2 } from 'lucide-react';
+
+export interface ClusterGroupData {
+  onRequestDelete: (clusterId: string) => void;
+  /** 选中态由画布组件 state 驱动并透传，不依赖 React Flow 内部选中 */
+  isSelected: boolean;
+  /** 新簇加入后的短暂高亮（S3b：对话 → 画布即时反馈），由画布 state 驱动、定时清除 */
+  isHighlighted?: boolean;
+  [key: string]: unknown;
+}
+export type ClusterGroupRFNode = Node<ClusterGroupData, 'clusterGroup'>;
+
+export function ClusterGroupNodeComp({ id, data }: NodeProps<ClusterGroupRFNode>) {
+  const selected = data.isSelected;
+  const highlighted = data.isHighlighted;
+  return (
+    <div
+      className={
+        'relative w-full h-full rounded-xl border transition-all duration-300 ' +
+        (selected
+          ? 'border-primary ring-2 ring-primary/40 bg-primary/5'
+          : highlighted
+            ? 'border-primary ring-4 ring-primary/30 bg-primary/5'
+            : 'border-border bg-muted/50')
+      }
+    >
+      <button
+        type="button"
+        onClick={e => { e.stopPropagation(); data.onRequestDelete(id); }}
+        className={
+          'nodrag nopan absolute top-1.5 right-1.5 flex items-center justify-center w-5 h-5 ' +
+          'rounded-md bg-background/70 transition-opacity hover:opacity-100 hover:text-destructive ' +
+          (selected ? 'opacity-100 text-destructive' : 'opacity-40 text-muted-foreground/50')
+        }
+        title="删除该图块"
+        aria-label="删除该图块"
+      >
+        <Trash2 className="w-3 h-3" />
+      </button>
+    </div>
+  );
+}
