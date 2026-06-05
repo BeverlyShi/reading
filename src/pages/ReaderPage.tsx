@@ -14,6 +14,7 @@ import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useMindmapPanel } from '@/hooks/useMindmapPanel';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
 import { KnowledgeGraphPanel } from '@/components/KnowledgeGraphPanel';
+import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
 import { ResizeHandle } from '@/components/ResizeHandle';
 import { usePanelWidthStore, PANEL_DEFAULT } from '@/stores/panelWidthStore';
@@ -842,8 +843,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
                   </svg>
                 </button>
               </div>
-              <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground/50">
-                画布即将上线
+              <div className="flex-1 min-h-0">
+                <ConversationCanvas bookId={book.id} />
               </div>
             </div>
           )}
@@ -1316,8 +1317,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
               </svg>
             </button>
           </div>
-          <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground/50">
-            画布即将上线
+          <div className="flex-1 min-h-0">
+            <ConversationCanvas bookId={book.id} />
           </div>
         </div>
       )}
