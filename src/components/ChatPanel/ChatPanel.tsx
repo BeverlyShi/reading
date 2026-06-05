@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { cn } from '@/lib/utils';
@@ -10,7 +10,15 @@ import {
   type AIChatMessage,
   type BookContext,
 } from '@/services/aiChatService';
+import { extractLogicGraph, type ExtractedGraph } from '@/services/canvasExtractService';
+import { isMessageExtracted } from '@/services/canvasService';
+import type { CanvasCluster, CanvasNode, CanvasEdge } from '@/services/canvasService';
+import { useCanvasStore } from '@/stores/canvasStore';
+import { CanvasClusterPreview } from '@/components/ConversationCanvas/CanvasClusterPreview';
 import type { Book } from '@/types/book';
+
+// 簇内节点的相对布局（与 CanvasClusterPreview 的网格一致）
+const CLUSTER_COLS = 2, CLUSTER_GAP_X = 170, CLUSTER_GAP_Y = 80;
 
 interface ChatPanelProps {
   initialContext: string | null;
@@ -26,10 +34,24 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
   const scrollRef = useRef<HTMLDivElement>(null);
   const isSendingRef = useRef(false);
 
+  const loadCanvas = useCanvasStore(s => s.loadCanvas);
+
+  const bookCtx = useMemo<BookContext>(() => ({
+    bookId: book.id,
+    title: book.title,
+    author: book.author ?? '',
+    currentChapter,
+  }), [book.id, book.title, book.author, currentChapter]);
+
   // 挂载时从 SQLite 加载历史
   useEffect(() => {
     loadHistory(book.id).then(setMessages);
   }, [book.id]);
+
+  // 载入画布数据（提炼后入库的簇）
+  useEffect(() => {
+    loadCanvas(book.id);
+  }, [book.id, loadCanvas]);
 
   // 同步外部 initialContext
   useEffect(() => {
@@ -58,7 +80,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
       createdAt: Date.now(),
     };
     setMessages(prev => [...prev, userMsg]);
-    await saveMessage(book.id, 'user', userMsg.content);
+    await saveMessage(book.id, 'user', userMsg.content, userMsg.id);
 
     // AI 回复占位（流式逐字填入）
     const assistantId = crypto.randomUUID();
@@ -93,7 +115,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
         setMessages(prev =>
           prev.map(m => m.id === assistantId ? { ...m, content: full } : m),
         );
-        await saveMessage(book.id, 'assistant', full);
+        await saveMessage(book.id, 'assistant', full, assistantId);
       },
       onError: (err) => {
         setIsLoading(false);
@@ -126,7 +148,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
           </div>
         ) : (
           <div className="flex flex-col gap-3">
-            {messages.map(msg => <MessageBubble key={msg.id} message={msg} />)}
+            {messages.map(msg => <MessageBubble key={msg.id} message={msg} bookCtx={bookCtx} />)}
             {isSearching && <SearchingIndicator />}
             {isLoading && !isSearching && <LoadingBubble />}
           </div>
@@ -144,7 +166,11 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
 }
 
 /* ── Message bubble ── */
-function MessageBubble({ message }: { message: AIChatMessage }) {
+// checking: 查询是否已提炼 / idle: 未提炼 / loading: 提炼中 / preview: 展示确认卡片
+// collapsed: 已生成但取消，结果缓存在内存，可「查看结果」重看 / added: 已添加到画布
+type ExtractState = 'checking' | 'idle' | 'loading' | 'preview' | 'collapsed' | 'added';
+
+function MessageBubble({ message, bookCtx }: { message: AIChatMessage; bookCtx: BookContext }) {
   const isUser = message.role === 'user';
   const truncate = (t: string, max = 50) => t.length > max ? t.slice(0, max) + '...' : t;
 
@@ -159,6 +185,102 @@ function MessageBubble({ message }: { message: AIChatMessage }) {
     return [null, message.content];
   })();
 
+  // ── 提炼到画布（仅 AI 消息） ──────────────────────────────────────────────
+  const addCluster = useCanvasStore(s => s.addCluster);
+  const [extractState, setExtractState] = useState<ExtractState>('checking');
+  const [graph, setGraph] = useState<ExtractedGraph | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // 初始：该消息是否已提炼过
+  useEffect(() => {
+    if (isUser) return;
+    let alive = true;
+    isMessageExtracted(message.id).then(done => {
+      if (alive) setExtractState(done ? 'added' : 'idle');
+    });
+    return () => { alive = false; };
+  }, [isUser, message.id]);
+
+  const handleExtract = useCallback(async () => {
+    setExtractState('loading');
+    setNotice(null);
+    try {
+      const g = await extractLogicGraph(message.content, bookCtx);
+      if (g.nodes.length === 0) {
+        setExtractState('idle');
+        setNotice('本条回复未找到可提炼的逻辑结构');
+        return;
+      }
+      setGraph(g);
+      setExtractState('preview');
+    } catch (err) {
+      console.error('[ChatPanel] 提炼失败:', err);
+      setExtractState('idle');
+      setNotice(`提炼失败，请重试${err instanceof Error ? `（${err.message}）` : ''}`);
+    }
+  }, [message.content, bookCtx]);
+
+  // 取消：不丢弃已生成的图，折叠为「查看结果」，避免重新调用 AI
+  const handleCancelPreview = useCallback((edited: ExtractedGraph) => {
+    setGraph(edited);
+    setExtractState('collapsed');
+  }, []);
+
+  // 重新打开缓存的结果
+  const handleReopen = useCallback(() => {
+    setExtractState('preview');
+  }, []);
+
+  const handleConfirm = useCallback(async (final: ExtractedGraph) => {
+    const now = Date.now();
+    const bookId = bookCtx.bookId;
+    const clusterId = crypto.randomUUID();
+    const cluster: CanvasCluster = {
+      id: clusterId,
+      bookId,
+      sourceMessageId: message.id,
+      sourceQuote: message.content.slice(0, 500),
+      positionX: 0,
+      positionY: 0,
+      positionLocked: false,
+      createdAt: now,
+    };
+    const nodes: CanvasNode[] = final.nodes.map((n, i) => ({
+      id: n.id,
+      bookId,
+      clusterId,
+      label: n.label,
+      positionX: (i % CLUSTER_COLS) * CLUSTER_GAP_X,
+      positionY: Math.floor(i / CLUSTER_COLS) * CLUSTER_GAP_Y,
+      positionLocked: false,
+      createdAt: now,
+    }));
+    const edges: CanvasEdge[] = final.edges.map(e => ({
+      id: e.id,
+      bookId,
+      sourceNodeId: e.sourceNodeId,
+      targetNodeId: e.targetNodeId,
+      relationshipLabel: e.relationshipLabel,
+      relationshipType: e.relationshipType,
+      evidenceQuote: null,
+      edgeSource: 'batch',
+      createdAt: now,
+    }));
+    try {
+      await addCluster(cluster, nodes, edges);
+      setGraph(null);
+      setNotice(null);
+      setExtractState('added');
+    } catch (err) {
+      console.error('[ChatPanel] 添加到画布失败:', err);
+      // 保持卡片打开，让用户重试
+      setNotice(`添加失败，请重试${err instanceof Error ? `（${err.message}）` : ''}`);
+    }
+  }, [addCluster, bookCtx.bookId, message.id, message.content]);
+
+  const isLoading = extractState === 'loading';
+  const canShowButton = !isUser && bodyText.trim().length > 0;
+
   return (
     <div className={cn('flex gap-2 max-w-[90%]', isUser ? 'self-end flex-row-reverse' : 'self-start')}>
       <div
@@ -170,33 +292,89 @@ function MessageBubble({ message }: { message: AIChatMessage }) {
         {isUser ? '你' : 'AI'}
       </div>
 
-      <div
-        className={cn(
-          'rounded-xl px-3 py-2 text-sm leading-relaxed',
-          isUser ? 'bg-primary/10 text-foreground' : 'bg-muted/60 text-foreground',
-        )}
-      >
-        {quoteText && (
-          <div className="mb-1 text-[11px] text-muted-foreground truncate max-w-[240px] bg-background/50 rounded-md px-2 py-0.5 border border-border/50">
-            {truncate(quoteText)}
+      {/* group 容器：hover 出提炼按钮 */}
+      <div className="group flex flex-col min-w-0">
+        <div
+          className={cn(
+            'rounded-xl px-3 py-2 text-sm leading-relaxed',
+            isUser ? 'bg-primary/10 text-foreground' : 'bg-muted/60 text-foreground',
+            isLoading && 'border-l-2 border-primary/50',
+          )}
+        >
+          {quoteText && (
+            <div className="mb-1 text-[11px] text-muted-foreground truncate max-w-[240px] bg-background/50 rounded-md px-2 py-0.5 border border-border/50">
+              {truncate(quoteText)}
+            </div>
+          )}
+          {isUser ? (
+            <span className="whitespace-pre-wrap">{bodyText}</span>
+          ) : (
+            <div className="prose prose-sm prose-neutral dark:prose-invert max-w-none
+                            [&>p]:my-1 [&>ul]:my-1 [&>ol]:my-1 [&>ul]:pl-4 [&>ol]:pl-4
+                            [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
+              <ReactMarkdown
+                components={{
+                  code: ({ children }) => (
+                    <code className="bg-background/70 rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
+                  ),
+                }}
+              >
+                {bodyText}
+              </ReactMarkdown>
+            </div>
+          )}
+        </div>
+
+        {/* 提炼入口 / 状态行（仅 AI 消息） */}
+        {canShowButton && (
+          <div className="flex justify-end mt-0.5 min-h-[18px]">
+            {extractState === 'idle' && (
+              <button
+                type="button"
+                onClick={handleExtract}
+                className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+              >
+                <Sparkles className="h-3 w-3" />
+                提炼到画布
+              </button>
+            )}
+            {extractState === 'loading' && (
+              <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
+                <Sparkles className="h-3 w-3 animate-pulse" />
+                正在提炼…
+              </span>
+            )}
+            {extractState === 'collapsed' && (
+              <button
+                type="button"
+                onClick={handleReopen}
+                className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground"
+              >
+                <Sparkles className="h-3 w-3" />
+                查看结果
+              </button>
+            )}
+            {extractState === 'added' && (
+              <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground/60">
+                <Sparkles className="h-3 w-3" />
+                已添加到画布
+              </span>
+            )}
           </div>
         )}
-        {isUser ? (
-          <span className="whitespace-pre-wrap">{bodyText}</span>
-        ) : (
-          <div className="prose prose-sm prose-neutral dark:prose-invert max-w-none
-                          [&>p]:my-1 [&>ul]:my-1 [&>ol]:my-1 [&>ul]:pl-4 [&>ol]:pl-4
-                          [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
-            <ReactMarkdown
-              components={{
-                code: ({ children }) => (
-                  <code className="bg-background/70 rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
-                ),
-              }}
-            >
-              {bodyText}
-            </ReactMarkdown>
-          </div>
+
+        {/* 提示（无结构 / 提炼失败 / 添加失败） */}
+        {notice && (extractState === 'idle' || extractState === 'preview') && (
+          <div className="text-[11px] text-destructive/80 mt-0.5 text-right">{notice}</div>
+        )}
+
+        {/* 确认卡片迷你图 */}
+        {extractState === 'preview' && graph && (
+          <CanvasClusterPreview
+            graph={graph}
+            onCancel={handleCancelPreview}
+            onConfirm={handleConfirm}
+          />
         )}
       </div>
     </div>

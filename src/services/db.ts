@@ -463,6 +463,53 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
         ON ai_conversations(book_id, created_at);
     `,
   },
+  {
+    // v15: 对话驱动画布（BEV-113 / C1 BEV-118）
+    // 用户在 AI 对话中提炼的逻辑图块，独立于书本自动生成的 KG（kg_* / book_kg_*）
+    version: 15,
+    sql: `
+      -- 聚合簇：每条 AI 回复提炼出一个簇
+      CREATE TABLE IF NOT EXISTS canvas_clusters (
+        id                TEXT    PRIMARY KEY,
+        book_id           TEXT    NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        source_message_id TEXT,                       -- 来源 AI 消息 ID = ai_conversations.id
+        source_quote      TEXT,                       -- 来源 AI 回复完整文本（截断至 500 字）
+        position_x        REAL    NOT NULL DEFAULT 0, -- 簇整体位置
+        position_y        REAL    NOT NULL DEFAULT 0,
+        position_locked   INTEGER NOT NULL DEFAULT 0,
+        created_at        INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_clusters_book ON canvas_clusters(book_id);
+
+      -- 节点：簇内的核心命题
+      CREATE TABLE IF NOT EXISTS canvas_nodes (
+        id              TEXT    PRIMARY KEY,
+        book_id         TEXT    NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        cluster_id      TEXT    REFERENCES canvas_clusters(id) ON DELETE CASCADE,
+        label           TEXT    NOT NULL,
+        position_x      REAL    NOT NULL DEFAULT 0,   -- 相对于簇的偏移
+        position_y      REAL    NOT NULL DEFAULT 0,
+        position_locked INTEGER NOT NULL DEFAULT 0,
+        created_at      INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_nodes_book    ON canvas_nodes(book_id);
+      CREATE INDEX IF NOT EXISTS idx_canvas_nodes_cluster ON canvas_nodes(cluster_id);
+
+      -- 边：簇内关系（batch）+ 跨簇手动关系（user，C3）
+      CREATE TABLE IF NOT EXISTS canvas_edges (
+        id                 TEXT    PRIMARY KEY,
+        book_id            TEXT    NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        source_node_id     TEXT    NOT NULL REFERENCES canvas_nodes(id) ON DELETE CASCADE,
+        target_node_id     TEXT    NOT NULL REFERENCES canvas_nodes(id) ON DELETE CASCADE,
+        relationship_label TEXT,                      -- 中文短描述：导致/组成/对比/支撑
+        relationship_type  TEXT,                      -- caused_by | composed_of | contrasts_with | supports
+        evidence_quote     TEXT,                      -- 书中原文证据（仅 C3 手动连线 RAG 找到时填）
+        edge_source        TEXT    NOT NULL DEFAULT 'batch', -- 'batch'(簇内) | 'user'(手动，C3)
+        created_at         INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_edges_book ON canvas_edges(book_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
@@ -470,6 +517,10 @@ export function getDb(): Promise<Database> {
     initPromise = Database.load('sqlite:reading-sby.db')
       .then(async db => {
         await db.execute('PRAGMA foreign_keys = ON');
+        // WAL：写不阻塞读、读不阻塞写，大幅减少后台密集写入下的 "database is locked"
+        await db.execute('PRAGMA journal_mode = WAL');
+        // 锁忙时等待重试而非立即报错（SQLITE_BUSY）
+        await db.execute('PRAGMA busy_timeout = 5000');
         await migrate(db);
         return db;
       })

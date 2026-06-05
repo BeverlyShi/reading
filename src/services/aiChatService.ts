@@ -115,13 +115,18 @@ export async function loadHistory(bookId: string, limit = HISTORY_ROUNDS * 2): P
   }
 }
 
-export async function saveMessage(bookId: string, role: 'user' | 'assistant', content: string): Promise<void> {
+export async function saveMessage(
+  bookId: string,
+  role: 'user' | 'assistant',
+  content: string,
+  id: string = crypto.randomUUID(),
+): Promise<void> {
   if (!isTauri()) return;
   try {
     const db = await getDb();
     await db.execute(
       'INSERT INTO ai_conversations (id, book_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)',
-      [crypto.randomUUID(), bookId, role, content, Date.now()],
+      [id, bookId, role, content, Date.now()],
     );
   } catch (e) {
     console.warn('[aiChat] 写入消息失败:', e);
