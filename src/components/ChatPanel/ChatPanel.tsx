@@ -260,6 +260,8 @@ function MessageBubble({ message, bookCtx }: { message: AIChatMessage; bookCtx: 
       bookId,
       clusterId,
       label: n.label,
+      // S1 过渡态：抽取层（S2）尚未产出富节点详情，先写 null（渲染回退小标签）；S2 完成后改为 n.detail
+      detail: null,
       positionX: (i % CLUSTER_COLS) * CLUSTER_GAP_X,
       positionY: Math.floor(i / CLUSTER_COLS) * CLUSTER_GAP_Y,
       positionLocked: false,
