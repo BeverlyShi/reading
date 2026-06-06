@@ -55,12 +55,12 @@ function Shell({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-function Quote({ label, text }: { label: string; text: string | null }) {
+function Quote({ label, text, emptyHint = '（无）' }: { label: string; text: string | null; emptyHint?: string }) {
   return (
     <div>
       <p className="text-[10.5px] text-muted-foreground/70 mb-1">{label}</p>
       <p className="text-xs text-foreground/80 leading-relaxed max-h-32 overflow-y-auto whitespace-pre-wrap">
-        {text?.trim() ? text : <span className="text-muted-foreground/50">（无）</span>}
+        {text?.trim() ? text : <span className="text-muted-foreground/50">{emptyHint}</span>}
       </p>
     </div>
   );
@@ -93,7 +93,7 @@ export function CanvasInfoCard({ selection, clusters, nodes, edges, onClose }: C
     <Shell title="关系" onClose={onClose}>
       <p className="text-sm font-medium text-foreground break-words">{relText}</p>
       {edge.edgeSource === 'user'
-        ? <Quote label="书中原文证据" text={edge.evidenceQuote} />
+        ? <Quote label="书中原文证据" text={edge.evidenceQuote} emptyHint="（无书中直接依据，用户手动指定）" />
         : <Quote label="来源 · 对话" text={cluster?.sourceQuote ?? null} />}
     </Shell>
   );

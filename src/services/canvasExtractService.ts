@@ -11,21 +11,15 @@
 
 import { appFetch } from './httpClient';
 import { getApiKey } from './translationService';
+import { parseJsonLoose } from './jsonParse';
 import type { BookContext } from './aiChatService';
-import type { RelationshipType } from './canvasService';
+import { REL_TYPES, REL_LABEL_CN, type RelationshipType } from './canvasService';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 const MODEL = 'deepseek-v4-pro';
 
 const MAX_NODES = 6;
 const MAX_EDGES = 6;
-const REL_TYPES: RelationshipType[] = ['caused_by', 'composed_of', 'contrasts_with', 'supports'];
-const REL_LABEL_CN: Record<RelationshipType, string> = {
-  caused_by: '导致',
-  composed_of: '组成',
-  contrasts_with: '对比',
-  supports: '支撑',
-};
 
 // ── 对外类型 ────────────────────────────────────────────────────────────────
 
@@ -81,33 +75,6 @@ interface RawNode { index?: number; label?: string }
 interface RawEdge { source?: number; target?: number; relationship_type?: string; relationship_label?: string }
 interface RawGraph { nodes?: RawNode[]; edges?: RawEdge[] }
 
-function parseGraphJson(text: string): RawGraph {
-  let s = text.trim();
-  // 1) 剥掉 markdown 代码围栏 ```json ... ``` / ``` ... ```
-  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fence) s = fence[1].trim();
-
-  const tryParse = (str: string): RawGraph | null => {
-    try { return JSON.parse(str) as RawGraph; } catch { return null; }
-  };
-
-  // 2) 直接 parse
-  let parsed = tryParse(s);
-  // 3) 正则抓取第一个 {...} JSON 块
-  if (!parsed) {
-    const match = s.match(/\{[\s\S]*\}/);
-    if (match) parsed = tryParse(match[0]);
-  }
-  // 4) 去掉对象/数组里的尾逗号后再试（模型偶尔多写逗号）
-  if (!parsed) {
-    const match = s.match(/\{[\s\S]*\}/);
-    if (match) parsed = tryParse(match[0].replace(/,(\s*[}\]])/g, '$1'));
-  }
-
-  if (!parsed) throw new Error('提取结果解析失败');
-  return parsed;
-}
-
 // ── 主流程 ──────────────────────────────────────────────────────────────────
 
 export async function extractLogicGraph(
@@ -148,7 +115,7 @@ export async function extractLogicGraph(
     throw new Error('回复过长，提取被截断（finish_reason=length）');
   }
 
-  const raw = parseGraphJson(content);
+  const raw = parseJsonLoose<RawGraph>(content);
   return normalizeGraph(raw);
 }
 

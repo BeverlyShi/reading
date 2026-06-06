@@ -14,6 +14,16 @@ import { isTauri } from './env';
 export type RelationshipType = 'caused_by' | 'composed_of' | 'contrasts_with' | 'supports';
 export type EdgeSource = 'batch' | 'user';
 
+/** 4 种关系类型枚举（C1 提取 / C3 手动连线共用） */
+export const REL_TYPES: RelationshipType[] = ['caused_by', 'composed_of', 'contrasts_with', 'supports'];
+/** 关系类型 → 中文短描述（relationship_label 兜底 / 回退选择器展示） */
+export const REL_LABEL_CN: Record<RelationshipType, string> = {
+  caused_by: '导致',
+  composed_of: '组成',
+  contrasts_with: '对比',
+  supports: '支撑',
+};
+
 export interface CanvasCluster {
   id: string;
   bookId: string;
@@ -231,9 +241,21 @@ export async function deleteCluster(clusterId: string): Promise<void> {
   await execWithRetry(db, `DELETE FROM canvas_clusters WHERE id = ?`, [clusterId]);
 }
 
-// ── C3 预留 ──────────────────────────────────────────────────────────────────
+// ── C3（BEV-120）：跨簇手动边落库 ─────────────────────────────────────────────
 
-/** TODO(C3-BEV-120): 写入一条跨簇手动边 */
-export async function insertEdge(_edge: CanvasEdge): Promise<void> {
-  // 占位
+/**
+ * 写入一条边（C3 跨簇手动连线产生，edge_source='user'）。
+ * 与 insertCluster 内的 edge INSERT 同构，单条 execute + 忙重试。
+ */
+export async function insertEdge(edge: CanvasEdge): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `INSERT INTO canvas_edges
+       (id, book_id, source_node_id, target_node_id, relationship_label, relationship_type, evidence_quote, edge_source, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [edge.id, edge.bookId, edge.sourceNodeId, edge.targetNodeId, edge.relationshipLabel,
+     edge.relationshipType, edge.evidenceQuote, edge.edgeSource, edge.createdAt],
+  );
 }

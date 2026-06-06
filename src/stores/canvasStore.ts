@@ -22,6 +22,8 @@ interface CanvasStore {
   loadCanvas: (bookId: string) => Promise<void>;
   /** 原子写入一个簇及其节点、簇内边，并更新内存 */
   addCluster: (cluster: CanvasCluster, nodes: CanvasNode[], edges: CanvasEdge[]) => Promise<void>;
+  /** 写入一条边（C3 跨簇手动连线）：落库 + 同步内存 */
+  addEdge: (edge: CanvasEdge) => Promise<void>;
   /** 消费聚焦信号：画布完成 fitView/高亮后清空，避免重复触发 */
   consumeFocus: () => void;
   /** 更新簇整体位置（拖整簇 / 自动摆放）：落库 + 同步内存 */
@@ -60,6 +62,11 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       // 收口点：通知画布自动打开右栏并聚焦/高亮这个新簇
       pendingFocusClusterId: cluster.id,
     }));
+  },
+
+  addEdge: async (edge) => {
+    await svc.insertEdge(edge);
+    set(state => ({ edges: [...state.edges, edge] }));
   },
 
   consumeFocus: () => set({ pendingFocusClusterId: null }),
