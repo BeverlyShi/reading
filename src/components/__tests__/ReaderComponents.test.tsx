@@ -124,15 +124,28 @@ describe('TocPanel', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('calls onClose when clicking backdrop', () => {
+  it('calls onClose when clicking outside the panel', () => {
     const onClose = vi.fn();
-    const { container } = render(
-      <TocPanel toc={sampleToc} activeHref={null} onSelect={vi.fn()} onClose={onClose} />,
-    );
+    render(<TocPanel toc={sampleToc} activeHref={null} onSelect={vi.fn()} onClose={onClose} />);
 
-    const backdrop = container.querySelector('.bg-black\\/20');
-    expect(backdrop).not.toBeNull();
-    fireEvent.click(backdrop!);
+    // 无遮罩浮层：点击面板外部（document.body）应触发关闭
+    fireEvent.mouseDown(document.body);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('does not close when clicking inside the panel', () => {
+    const onClose = vi.fn();
+    render(<TocPanel toc={sampleToc} activeHref={null} onSelect={vi.fn()} onClose={onClose} />);
+
+    fireEvent.mouseDown(screen.getByText('目录'));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('calls onClose when pressing Escape', () => {
+    const onClose = vi.fn();
+    render(<TocPanel toc={sampleToc} activeHref={null} onSelect={vi.fn()} onClose={onClose} />);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledOnce();
   });
 

@@ -133,6 +133,12 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
 
   const hasMessages = messages.length > 0;
 
+  // 流式占位：AI 回复在收到首个 token 前 content 为空。此时只显示 LoadingBubble，
+  // 不渲染空气泡；收到首个 token 后改由消息气泡承载，LoadingBubble 隐藏。
+  const lastMsg = messages[messages.length - 1];
+  const awaitingFirstToken =
+    isLoading && lastMsg?.role === 'assistant' && lastMsg.content === '';
+
   return (
     <div className="flex flex-col flex-1 min-h-0">
       <div ref={scrollRef} className="flex-1 overflow-y-auto min-h-0 px-4 py-3">
@@ -148,9 +154,13 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
           </div>
         ) : (
           <div className="flex flex-col gap-3">
-            {messages.map(msg => <MessageBubble key={msg.id} message={msg} bookCtx={bookCtx} />)}
+            {messages.map(msg =>
+              msg.role === 'assistant' && !msg.content
+                ? null
+                : <MessageBubble key={msg.id} message={msg} bookCtx={bookCtx} />,
+            )}
             {isSearching && <SearchingIndicator />}
-            {isLoading && !isSearching && <LoadingBubble />}
+            {!isSearching && awaitingFirstToken && <LoadingBubble />}
           </div>
         )}
       </div>
@@ -282,48 +292,46 @@ function MessageBubble({ message, bookCtx }: { message: AIChatMessage; bookCtx: 
   const canShowButton = !isUser && bodyText.trim().length > 0;
 
   return (
-    <div className={cn('flex gap-2 max-w-[90%]', isUser ? 'self-end flex-row-reverse' : 'self-start')}>
+    <div
+      className={cn(
+        'group flex flex-col min-w-0',
+        isUser ? 'self-end items-end max-w-[88%]' : 'self-stretch items-start',
+      )}
+    >
       <div
         className={cn(
-          'shrink-0 w-7 h-7 rounded-md flex items-center justify-center text-xs font-semibold',
-          isUser ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+          'text-sm leading-relaxed text-foreground',
+          // 用户：右对齐浅主色气泡，靠侧上角收小形成对话指向
+          // AI：无气泡、铺满整栏，最大化阅读宽度
+          isUser
+            ? 'rounded-2xl rounded-tr-md px-3.5 py-2 bg-primary/15'
+            : 'w-full',
+          isLoading && !isUser && 'border-l-2 border-primary/40 pl-3',
         )}
       >
-        {isUser ? '你' : 'AI'}
+        {quoteText && (
+          <div className="mb-1 text-[11px] text-muted-foreground truncate max-w-[240px] bg-background/50 rounded-md px-2 py-0.5 border border-border/50">
+            {truncate(quoteText)}
+          </div>
+        )}
+        {isUser ? (
+          <span className="whitespace-pre-wrap">{bodyText}</span>
+        ) : (
+          <div className="prose prose-sm prose-neutral dark:prose-invert max-w-none
+                          [&>p]:my-1 [&>ul]:my-1 [&>ol]:my-1 [&>ul]:pl-4 [&>ol]:pl-4
+                          [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
+            <ReactMarkdown
+              components={{
+                code: ({ children }) => (
+                  <code className="bg-background/70 rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
+                ),
+              }}
+            >
+              {bodyText}
+            </ReactMarkdown>
+          </div>
+        )}
       </div>
-
-      {/* group 容器：hover 出提炼按钮 */}
-      <div className="group flex flex-col min-w-0">
-        <div
-          className={cn(
-            'rounded-xl px-3 py-2 text-sm leading-relaxed',
-            isUser ? 'bg-primary/10 text-foreground' : 'bg-muted/60 text-foreground',
-            isLoading && 'border-l-2 border-primary/50',
-          )}
-        >
-          {quoteText && (
-            <div className="mb-1 text-[11px] text-muted-foreground truncate max-w-[240px] bg-background/50 rounded-md px-2 py-0.5 border border-border/50">
-              {truncate(quoteText)}
-            </div>
-          )}
-          {isUser ? (
-            <span className="whitespace-pre-wrap">{bodyText}</span>
-          ) : (
-            <div className="prose prose-sm prose-neutral dark:prose-invert max-w-none
-                            [&>p]:my-1 [&>ul]:my-1 [&>ol]:my-1 [&>ul]:pl-4 [&>ol]:pl-4
-                            [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
-              <ReactMarkdown
-                components={{
-                  code: ({ children }) => (
-                    <code className="bg-background/70 rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
-                  ),
-                }}
-              >
-                {bodyText}
-              </ReactMarkdown>
-            </div>
-          )}
-        </div>
 
         {/* 提炼入口 / 状态行（仅 AI 消息） */}
         {canShowButton && (
@@ -376,7 +384,6 @@ function MessageBubble({ message, bookCtx }: { message: AIChatMessage; bookCtx: 
             onConfirm={handleConfirm}
           />
         )}
-      </div>
     </div>
   );
 }
@@ -384,14 +391,9 @@ function MessageBubble({ message, bookCtx }: { message: AIChatMessage; bookCtx: 
 /* ── 正在查阅书籍内容 indicator ── */
 function SearchingIndicator() {
   return (
-    <div className="flex gap-2 self-start">
-      <div className="shrink-0 w-7 h-7 rounded-md flex items-center justify-center bg-muted text-muted-foreground text-xs font-semibold">
-        AI
-      </div>
-      <div className="rounded-xl px-3 py-2.5 bg-muted/60 flex items-center gap-2 text-xs text-muted-foreground">
-        <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/50 animate-pulse" />
-        正在查阅书籍内容…
-      </div>
+    <div className="self-start flex items-center gap-2 py-1 text-xs text-muted-foreground">
+      <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/50 animate-pulse" />
+      正在查阅书籍内容…
     </div>
   );
 }
@@ -399,15 +401,10 @@ function SearchingIndicator() {
 /* ── Loading indicator ── */
 function LoadingBubble() {
   return (
-    <div className="flex gap-2 self-start">
-      <div className="shrink-0 w-7 h-7 rounded-md flex items-center justify-center bg-muted text-muted-foreground text-xs font-semibold">
-        AI
-      </div>
-      <div className="rounded-xl px-4 py-3 bg-muted/60 flex gap-1.5">
-        <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/30 animate-bounce" style={{ animationDelay: '0s' }} />
-        <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/30 animate-bounce" style={{ animationDelay: '0.15s' }} />
-        <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/30 animate-bounce" style={{ animationDelay: '0.3s' }} />
-      </div>
+    <div className="self-start flex gap-1.5 py-2">
+      <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/40 animate-bounce" style={{ animationDelay: '0s' }} />
+      <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/40 animate-bounce" style={{ animationDelay: '0.15s' }} />
+      <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/40 animate-bounce" style={{ animationDelay: '0.3s' }} />
     </div>
   );
 }

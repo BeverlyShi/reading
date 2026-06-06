@@ -510,6 +510,17 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_canvas_edges_book ON canvas_edges(book_id);
     `,
   },
+  {
+    version: 16,
+    sql: `
+      -- 每日阅读时长统计（跨所有书聚合，一天一行）
+      CREATE TABLE IF NOT EXISTS daily_reading_stats (
+        day            TEXT PRIMARY KEY,        -- 本地日期 'YYYY-MM-DD'
+        active_seconds INTEGER NOT NULL DEFAULT 0,
+        updated_at     INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

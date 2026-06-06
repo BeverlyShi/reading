@@ -12,6 +12,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { normalizeHref } from '../utils/hrefUtils';
 import { upsertChapterReadStatus } from '../services/mindmapServiceV2';
+import { bumpTodaySeconds, flushNow } from '../services/readingStatsService';
 
 const READ_THRESHOLD_SECONDS = 30;
 const IDLE_TIMEOUT_MS = 5 * 60 * 1000;  // 5分钟无翻页视为空闲
@@ -97,6 +98,8 @@ export function useChapterReadTimer(
         }
 
         state.accumulatedSeconds += 1;
+        // 同一「有效活跃秒」也累加到每日阅读时长统计（挂机/后台天然不计入）
+        bumpTodaySeconds(1);
 
         // 使用 >= 而非 ===，防止 timer 调度抖动跳过第 30 次 tick 导致永不触发
         if (!markedRead && state.accumulatedSeconds >= READ_THRESHOLD_SECONDS) {
@@ -155,7 +158,10 @@ export function useChapterReadTimer(
   useEffect(() => {
     const handleVisibilityChange = () => {
       isHiddenRef.current = document.hidden;
-      if (!document.hidden) {
+      if (document.hidden) {
+        // 切后台：把已攒的每日阅读秒数落库
+        void flushNow();
+      } else {
         // 回到前台：重置空闲计时起点，避免把后台时间算为空闲
         stateRef.current.lastActiveAt = Date.now();
       }
@@ -171,6 +177,8 @@ export function useChapterReadTimer(
     return () => {
       stopTicker();
       persistCurrentChapter(stateRef.current);
+      // 离开阅读器：把已攒的每日阅读秒数落库
+      void flushNow();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
