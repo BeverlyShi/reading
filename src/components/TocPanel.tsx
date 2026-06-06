@@ -1,7 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import type { TocItem } from '@/types/book';
 
@@ -30,6 +29,9 @@ interface TocPanelProps {
 }
 
 export function TocPanel({ toc, activeHref, onSelect, onClose }: TocPanelProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // 自动滚动到当前章节
   useEffect(() => {
     if (!activeHref) return;
     const t = setTimeout(() => {
@@ -40,25 +42,52 @@ export function TocPanel({ toc, activeHref, onSelect, onClose }: TocPanelProps) 
     return () => clearTimeout(t);
   }, [activeHref]);
 
+  // 点击外部 / Esc 关闭（无遮罩浮层）。点击触发按钮本身不在此处理，
+  // 由按钮自己的 toggle 负责，避免「关了又开」的抖动。
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (panelRef.current?.contains(target)) return;
+      if ((target as HTMLElement).closest?.('[data-toc-trigger]')) return;
+      onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+
   return (
-    <div className="absolute inset-0 z-20 flex">
-      <div className="w-72 flex flex-col bg-background/75 backdrop-blur-2xl border-r border-white/10 shadow-2xl">
-        <div className="h-11 flex items-center justify-between px-4 shrink-0 border-b border-white/10">
-          <span className="text-sm font-medium">目录</span>
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onClose}>
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-        <ScrollArea className="flex-1 min-h-0">
-          <div className="py-2">
-            {toc.length > 0
-              ? <TocItems items={toc} depth={0} activeHref={activeHref} onSelect={onSelect} onClose={onClose} />
-              : <p className="px-4 py-3 text-xs text-muted-foreground">暂无目录</p>
-            }
-          </div>
-        </ScrollArea>
+    <div
+      ref={panelRef}
+      data-wheel-passthrough
+      className={cn(
+        'fixed left-2 top-[46px] z-30 w-[300px] flex flex-col',
+        'rounded-2xl border border-white/20 dark:border-white/10 shadow-2xl overflow-hidden',
+        'bg-background/55 backdrop-blur-2xl backdrop-saturate-150',
+        'animate-in fade-in slide-in-from-top-2 duration-150 ease-out',
+      )}
+    >
+      <div className="h-11 flex items-center justify-between pl-4 pr-2 shrink-0 border-b border-white/10">
+        <span className="text-sm font-medium">目录</span>
+        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onClose}>
+          <X className="h-4 w-4" />
+        </Button>
       </div>
-      <div className="flex-1 bg-black/20 backdrop-blur-[1px]" onClick={onClose} />
+      {/* 原生滚动容器：max-height 作用于容器自身，溢出即滚动。
+          不用 base-ui ScrollArea —— 其 viewport 为 height:100%，
+          父级仅有 max-height 时百分比高度无法解析，溢出不触发滚动。 */}
+      <div className="overflow-y-auto overscroll-contain max-h-[calc(100vh-102px)] py-2">
+        {toc.length > 0
+          ? <TocItems items={toc} depth={0} activeHref={activeHref} onSelect={onSelect} onClose={onClose} />
+          : <p className="px-4 py-3 text-xs text-muted-foreground">暂无目录</p>
+        }
+      </div>
     </div>
   );
 }
@@ -77,7 +106,10 @@ function TocItems({ items, depth, activeHref, onSelect, onClose }: TocItemsProps
       {items.map(item => {
         const isActive = activeHref ? matchesLocation(item.href, activeHref) : false;
         return (
-          <div key={item.id}>
+          <div key={item.id} className="relative">
+            {isActive && (
+              <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-full bg-primary" />
+            )}
             <button
               data-toc-href={item.href}
               style={{ paddingLeft: `${16 + depth * 16}px` }}

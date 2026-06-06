@@ -559,6 +559,9 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       // 其滚轮用于缩放，触控板双指用于平移，不能被翻页拦截吞掉。
       if ((e.target as HTMLElement | null)?.closest?.('.react-flow')) return;
 
+      // 放行目录等悬浮浮层：其内部需要原生滚动，不能被翻页拦截吞掉。
+      if ((e.target as HTMLElement | null)?.closest?.('[data-wheel-passthrough]')) return;
+
       const rect = readerEl.getBoundingClientRect();
       if (
         e.clientX < rect.left || e.clientX > rect.right ||
@@ -910,6 +913,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           size="icon"
           className="h-7 w-7 shrink-0"
           style={glassIconStyle}
+          data-toc-trigger
           onClick={() => { setTocOpen(o => !o); setSettingsOpen(false); }}
         >
           <List className="h-[15px] w-[15px]" />
@@ -990,6 +994,16 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           </Sheet>
         </div>
       </div>
+
+      {/* TOC 悬浮面板：贴顶 popover，锚定左上角 ≡ 触发按钮下方 */}
+      {tocOpen && (
+        <TocPanel
+          toc={book.toc ?? []}
+          activeHref={activeHref}
+          onSelect={displayToAnchor}
+          onClose={() => setTocOpen(false)}
+        />
+      )}
 
       {/* ── Content area (reader + mindmap panel side by side) ─────────── */}
       <div ref={contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
@@ -1158,16 +1172,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             author={book.author}
             coverData={book.coverData}
             phase={coverPhase}
-          />
-        )}
-
-        {/* TOC overlay */}
-        {tocOpen && (
-          <TocPanel
-            toc={book.toc ?? []}
-            activeHref={activeHref}
-            onSelect={displayToAnchor}
-            onClose={() => setTocOpen(false)}
           />
         )}
 
