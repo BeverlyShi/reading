@@ -26,7 +26,7 @@ export function ChatInput({
 
   const autoResize = useCallback((el: HTMLTextAreaElement) => {
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
   }, []);
 
   const handleSend = useCallback(() => {
@@ -85,7 +85,17 @@ export function ChatInput({
         </div>
       )}
 
-      <div className="flex gap-2 items-end">
+      {/* 统一 composer：textarea 与发送按钮共用一个圆角容器，按钮浮于右下角内部。
+          flex items-center + 容器 min-h：单行时 textarea 被垂直居中，
+          多行时容器随内容长高，文本仍从顶部自然流动。 */}
+      <div
+        className={cn(
+          'relative flex items-center min-h-[48px] rounded-2xl border bg-muted/50 border-border',
+          'transition-all duration-150',
+          'focus-within:border-primary/60 focus-within:bg-background',
+          'focus-within:ring-4 focus-within:ring-primary/5',
+        )}
+      >
         <textarea
           ref={textareaRef}
           value={value}
@@ -98,33 +108,28 @@ export function ChatInput({
           placeholder={placeholder}
           style={{ scrollbarWidth: 'none' }}
           className={cn(
-            'flex-1 resize-none rounded-lg border px-3 py-2',
-            'text-sm leading-relaxed outline-none',
-            'min-h-[34px] max-h-[120px]',
-            'bg-muted/60 border-border text-foreground',
+            'flex-1 resize-none bg-transparent outline-none',
+            'px-3.5 py-2 pr-12',
+            'text-sm leading-relaxed text-foreground',
+            'max-h-[140px]',
             'placeholder:text-muted-foreground/50',
-            'focus:border-primary focus:bg-background',
-            'transition-all duration-150',
           )}
         />
         <button
           onClick={handleSend}
           disabled={!canSend}
           className={cn(
-            'shrink-0 w-8 h-8 flex items-center justify-center rounded-lg',
+            'absolute bottom-2 right-2 w-8 h-8 flex items-center justify-center rounded-full',
             'transition-all duration-150',
             canSend
-              ? 'bg-primary text-primary-foreground hover:brightness-110'
-              : 'bg-muted text-muted-foreground/40 cursor-default',
+              ? 'bg-primary text-primary-foreground shadow-sm hover:brightness-110 active:scale-90'
+              : 'bg-muted-foreground/10 text-muted-foreground/40 cursor-default',
           )}
           aria-label="发送"
         >
-          <Send size={15} />
+          <Send size={15} className="-ml-px" />
         </button>
       </div>
-      <p className="text-[10px] text-muted-foreground/40 text-center mt-1.5">
-        Enter 发送 · Shift+Enter 换行
-      </p>
     </div>
   );
 }

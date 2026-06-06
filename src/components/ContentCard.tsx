@@ -59,8 +59,6 @@ function Thumb({ book }: { book: Book }) {
 
 function getDescription(book: Book): string {
   const parts: string[] = [];
-  const pct = book.progress?.progressPercent;
-  if (pct && pct > 0 && pct < 100) parts.push(`${pct}%`);
   if (book.aiSummary) {
     const sentence = book.aiSummary.split(/[。！？.!?]/)[0];
     parts.push(sentence.length > 56 ? sentence.slice(0, 56) + '\u2026' : sentence);
@@ -87,6 +85,7 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze }: ContentCard
   const fmtCfg = FORMAT_CONFIG[book.format];
   const FmtIcon = fmtCfg.icon;
   const desc = getDescription(book);
+  const pct = book.progress?.progressPercent ?? 0;
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -130,6 +129,17 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze }: ContentCard
             <p className="text-[15px] font-bold leading-tight truncate">{book.title}</p>
             {desc && (
               <p className="text-[13px] text-muted-foreground mt-1 truncate">{desc}</p>
+            )}
+            {pct > 0 && pct < 100 && (
+              <div className="flex items-center gap-2 mt-2">
+                <div className="h-1 flex-1 max-w-[180px] rounded-full bg-muted overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <span className="text-[11px] font-bold tabular-nums text-muted-foreground">{pct}%</span>
+              </div>
             )}
           </div>
 

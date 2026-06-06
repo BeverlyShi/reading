@@ -17,7 +17,7 @@ import { enqueueLightweightAi, getSeedTextForBook } from "@/services/lightweight
 import { getReadingStats, type ReadingStats } from "@/services/readingStatsService";
 import type { Book, Topic, ReadingStatus } from "@/types/book";
 import { cn } from "@/lib/utils";
-import { Plus, Search, SlidersHorizontal, Loader2, SearchX, Check, BookOpen, ArrowUpDown, X, Library, Flame, Clock, BookMarked } from "lucide-react";
+import { Plus, Search, Loader2, SearchX, Check, BookOpen, ArrowUpDown, X, Library, Flame, Clock, BookMarked, ChevronDown } from "lucide-react";
 
 const WEEK_LABELS = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -47,6 +47,21 @@ const FORMAT_OPTIONS: Array<{ value: Book['format']; label: string }> = [
 
 interface BookshelfPageProps {
   onOpenBook: (id: string) => void;
+}
+
+/** 已生效筛选的可删除 chip */
+function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-foreground bg-muted rounded-full pl-3 pr-1.5 py-1">
+      {label}
+      <button
+        onClick={onRemove}
+        className="w-4 h-4 flex items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground transition-colors"
+      >
+        <X className="h-3 w-3" />
+      </button>
+    </span>
+  );
 }
 
 export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
@@ -169,9 +184,6 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
     setTopicFilter(new Set());
     setSearch('');
   }, []);
-
-  const hasActiveFilters =
-    statusFilter !== 'all' || formatFilter.size > 0 || topicFilter.size > 0 || search.trim() !== '';
 
   const isEmpty = !loading && books.length === 0;
 
@@ -369,33 +381,37 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
 
           {/* 筛选栏 */}
           {!isEmpty && (
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                {STATUS_TABS.map(tab => (
-                  <button
-                    key={tab.value}
-                    onClick={() => setStatusFilter(tab.value)}
-                    className={cn(
-                      'px-3.5 py-1.5 text-[13px] font-bold rounded-full transition-colors',
-                      statusFilter === tab.value
-                        ? 'bg-primary text-primary-foreground'
-                        : 'text-muted-foreground hover:text-foreground'
-                    )}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+            <div className="space-y-3">
+              <div className="flex items-center gap-3 flex-wrap">
+                {/* 状态：分段控件（单选开关）*/}
+                <div className="inline-flex bg-muted rounded-[10px] p-[3px] gap-0.5">
+                  {STATUS_TABS.map(tab => (
+                    <button
+                      key={tab.value}
+                      onClick={() => setStatusFilter(tab.value)}
+                      className={cn(
+                        'px-3.5 py-1.5 text-[13px] font-bold rounded-lg transition-all',
+                        statusFilter === tab.value
+                          ? 'bg-background text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
 
-                {/* 类型筛选 */}
+                <div className="w-px h-5 bg-border" />
+
+                {/* 类型：描边下拉 */}
                 <Popover>
                   <PopoverTrigger className={cn(
-                    'flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-bold rounded-full transition-colors',
+                    'flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] border transition-colors',
                     formatFilter.size > 0
-                      ? 'text-primary bg-primary/10'
-                      : 'text-muted-foreground hover:text-foreground'
+                      ? 'border-primary/30 bg-muted/50 text-foreground'
+                      : 'border-border text-muted-foreground hover:text-foreground'
                   )}>
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                    类型{formatFilter.size > 0 ? ` · ${formatFilter.size}` : ''}
+                    类型 <ChevronDown className="h-3.5 w-3.5 opacity-60" />
                   </PopoverTrigger>
                   <PopoverContent align="start" className="w-44 p-2">
                     <p className="text-[11px] text-muted-foreground px-2 mb-2">内容类型（可多选）</p>
@@ -414,27 +430,19 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
                         {opt.label}
                       </button>
                     ))}
-                    {formatFilter.size > 0 && (
-                      <button
-                        onClick={() => setFormatFilter(new Set())}
-                        className="w-full mt-2 pt-2 border-t border-border text-[11px] text-muted-foreground hover:text-primary transition-colors text-center"
-                      >
-                        清除
-                      </button>
-                    )}
                   </PopoverContent>
                 </Popover>
 
-                {/* 主题筛选 */}
+                {/* 主题：描边下拉 */}
                 {topics.length > 0 && (
                   <Popover>
                     <PopoverTrigger className={cn(
-                      'flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-bold rounded-full transition-colors',
+                      'flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] border transition-colors',
                       topicFilter.size > 0
-                        ? 'text-primary bg-primary/10'
-                        : 'text-muted-foreground hover:text-foreground'
+                        ? 'border-primary/30 bg-muted/50 text-foreground'
+                        : 'border-border text-muted-foreground hover:text-foreground'
                     )}>
-                      主题{topicFilter.size > 0 ? ` · ${topicFilter.size}` : ''}
+                      主题 <ChevronDown className="h-3.5 w-3.5 opacity-60" />
                     </PopoverTrigger>
                     <PopoverContent align="start" className="w-44 p-2">
                       <p className="text-[11px] text-muted-foreground px-2 mb-2">按主题筛选（可多选）</p>
@@ -453,22 +461,14 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
                           {topic.name}
                         </button>
                       ))}
-                      {topicFilter.size > 0 && (
-                        <button
-                          onClick={() => setTopicFilter(new Set())}
-                          className="w-full mt-2 pt-2 border-t border-border text-[11px] text-muted-foreground hover:text-primary transition-colors text-center"
-                        >
-                          清除
-                        </button>
-                      )}
                     </PopoverContent>
                   </Popover>
                 )}
 
-                <div className="ml-auto flex items-center gap-2">
+                <div className="ml-auto flex items-center gap-3">
                   {/* 排序 */}
                   <Popover>
-                    <PopoverTrigger className="flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-bold rounded-full transition-colors text-muted-foreground hover:text-foreground">
+                    <PopoverTrigger className="flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] transition-colors text-muted-foreground hover:text-foreground">
                       <ArrowUpDown className="h-3.5 w-3.5" />
                       {SORT_OPTIONS.find(o => o.value === sortBy)?.label ?? '排序'}
                     </PopoverTrigger>
@@ -492,19 +492,37 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
                   </Popover>
 
                   <span className="text-[12px] text-muted-foreground/50 tabular-nums">{filtered.length} 条</span>
-
-                  {hasActiveFilters && (
-                    <button
-                      onClick={clearAllFilters}
-                      className="flex items-center gap-1 px-2.5 py-1 text-[12px] font-medium rounded-full border border-border text-muted-foreground hover:border-destructive/30 hover:text-destructive transition-colors"
-                    >
-                      <X className="h-3 w-3" />
-                      清除筛选
-                    </button>
-                  )}
                 </div>
               </div>
 
+              {/* 已生效筛选 chips（可逐项删除）*/}
+              {(formatFilter.size > 0 || topicFilter.size > 0 || search.trim() !== '') && (
+                <div className="flex items-center gap-2 flex-wrap">
+                  {search.trim() && (
+                    <FilterChip label={`搜索：${search.trim()}`} onRemove={() => setSearch('')} />
+                  )}
+                  {[...formatFilter].map(fmt => (
+                    <FilterChip
+                      key={fmt}
+                      label={`类型：${FORMAT_OPTIONS.find(o => o.value === fmt)?.label ?? fmt}`}
+                      onRemove={() => toggleFormat(fmt)}
+                    />
+                  ))}
+                  {[...topicFilter].map(id => (
+                    <FilterChip
+                      key={id}
+                      label={`主题：${topics.find(t => t.id === id)?.name ?? id}`}
+                      onRemove={() => toggleTopic(id)}
+                    />
+                  ))}
+                  <button
+                    onClick={clearAllFilters}
+                    className="text-[12px] font-medium text-muted-foreground hover:text-destructive transition-colors px-1.5"
+                  >
+                    清除全部
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
