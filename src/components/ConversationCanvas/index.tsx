@@ -1,5 +1,8 @@
 /**
- * ConversationCanvas — 右栏对话驱动画布（C2-S1 BEV-122 / C2-S2 BEV-123）
+ * ConversationCanvas — 右栏对话驱动画布（C2-S1 BEV-122 / C2-S2 BEV-123 / C3 BEV-120）
+ *
+ * C3（本次）：开启手动连线 onConnect → 跨簇校验 + 无向去重 → 单次 RAG 关系判定
+ *   （canvasRelationService）→ 命中落定 user 边（带书中证据），无命中/无关系回退手动选关系。
  *
  * 把 C1 写入的簇数据用 React Flow 渲染为空间图：
  * - 簇 → clusterGroup 父节点（浅色背景包围盒），尺寸按子节点 bbox + padding 实时算
@@ -28,8 +31,10 @@ import {
   type NodeMouseHandler,
   type EdgeMouseHandler,
   type OnNodeDrag,
+  type OnConnect,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { toast } from 'sonner';
 
 import { useCanvasStore } from '@/stores/canvasStore';
 import {
@@ -39,10 +44,12 @@ import { Button } from '@/components/ui/button';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
+import { RelationPicker } from './RelationPicker';
 import {
   computeClusterBox, staggerPosition, computeAutoPlacement, type ClusterBox,
 } from './canvasLayout';
-import type { CanvasNode } from '@/services/canvasService';
+import { REL_LABEL_CN, type CanvasNode, type RelationshipType } from '@/services/canvasService';
+import { inferCrossClusterRelation } from '@/services/canvasRelationService';
 
 const NODE_TYPES: NodeTypes = {
   clusterGroup: ClusterGroupNodeComp as NodeTypes[string],
@@ -62,6 +69,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const updateClusterPosition = useCanvasStore(s => s.updateClusterPosition);
   const updateNodePosition = useCanvasStore(s => s.updateNodePosition);
   const removeCluster = useCanvasStore(s => s.removeCluster);
+  const addEdge = useCanvasStore(s => s.addEdge);
   const pendingFocus = useCanvasStore(s => s.pendingFocusClusterId);
   const consumeFocus = useCanvasStore(s => s.consumeFocus);
   const { fitView } = useReactFlow();
@@ -73,6 +81,10 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const [selectedCard, setSelectedCard] = useState<CanvasCardSelection | null>(null);
   // 新簇加入后的短暂高亮（S3b）
   const [highlightClusterId, setHighlightClusterId] = useState<string | null>(null);
+  // C3：连线分析中的临时边（dashed「分析中…」），落定/取消后清除
+  const [pendingEdge, setPendingEdge] = useState<{ source: string; target: string } | null>(null);
+  // C3：检索无证据 / AI 判无关系时的手动关系回退（携带用户拖拽的两端 node_id）
+  const [fallbackConn, setFallbackConn] = useState<{ source: string; target: string } | null>(null);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   // 给 length 全局 fitView 与 ResizeObserver 守卫用：聚焦进行中不抢镜头
@@ -105,6 +117,75 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     setSelectedClusterId(null);
     setSelectedCard(null);
   }, []);
+
+  // nodeId → 节点（onConnect 取 label / clusterId 用）
+  const nodeById = useMemo(() => {
+    const m = new Map<string, CanvasNode>();
+    for (const n of nodes) m.set(n.id, n);
+    return m;
+  }, [nodes]);
+
+  // ── C3：手动连线建跨簇边 ─────────────────────────────────────────────────
+  const onConnect: OnConnect = useCallback(async (conn) => {
+    const { source, target } = conn;
+    if (!source || !target || source === target) return;
+    const sNode = nodeById.get(source);
+    const tNode = nodeById.get(target);
+    if (!sNode || !tNode) return;
+    // 决策3：本期只允许跨簇，同簇直接忽略（不调 RAG、不建边）
+    if (sNode.clusterId === tNode.clusterId) return;
+    // 决策2：无向去重，两端已有边则提示且不重复建
+    const dup = edges.some(e =>
+      (e.sourceNodeId === source && e.targetNodeId === target) ||
+      (e.sourceNodeId === target && e.targetNodeId === source));
+    if (dup) { toast('这两个节点已有关系'); return; }
+
+    setPendingEdge({ source, target });
+    try {
+      const rel = await inferCrossClusterRelation(bookId, sNode.label, tNode.label);
+      if (rel) {
+        // 决策1：方向以 LLM 判定为准（backward 调换两端；对比关系 service 已固定 forward）
+        const [src, tgt] = rel.direction === 'backward' ? [target, source] : [source, target];
+        await addEdge({
+          id: crypto.randomUUID(),
+          bookId,
+          sourceNodeId: src,
+          targetNodeId: tgt,
+          relationshipLabel: rel.relationshipLabel,
+          relationshipType: rel.relationshipType,
+          evidenceQuote: rel.evidenceQuote,
+          edgeSource: 'user',
+          createdAt: Date.now(),
+        });
+      } else {
+        // 决策5：无命中 / 无明确关系 → 统一回退到手动选择器
+        setFallbackConn({ source, target });
+      }
+    } catch (err) {
+      console.warn('[canvas] 关系判定失败，回退手动选择:', err);
+      setFallbackConn({ source, target });
+    } finally {
+      setPendingEdge(null);
+    }
+  }, [bookId, nodeById, edges, addEdge]);
+
+  // 回退选择器：选定关系 → 按用户拖拽方向建无证据边（决策1 回退分支）
+  const handleFallbackSelect = useCallback(async (type: RelationshipType) => {
+    if (!fallbackConn) return;
+    const { source, target } = fallbackConn;
+    setFallbackConn(null);
+    await addEdge({
+      id: crypto.randomUUID(),
+      bookId,
+      sourceNodeId: source,
+      targetNodeId: target,
+      relationshipLabel: REL_LABEL_CN[type],
+      relationshipType: type,
+      evidenceQuote: null,
+      edgeSource: 'user',
+      createdAt: Date.now(),
+    });
+  }, [fallbackConn, bookId, addEdge]);
 
   // 选中簇后按 Delete / Backspace → 走二次确认（不直接删，保留确认弹窗）
   useEffect(() => {
@@ -189,17 +270,33 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     return [...groups, ...children];
   }, [clusters, nodes, clusterBoxes, selectedClusterId, highlightClusterId]);
 
-  const rfEdges: Edge[] = useMemo(() => edges.map(e => ({
-    id: e.id,
-    source: e.sourceNodeId,
-    target: e.targetNodeId,
-    label: e.relationshipLabel ?? undefined,
-    labelStyle: { fontSize: 10, fill: 'var(--muted-foreground)' },
-    markerEnd: e.relationshipType === 'contrasts_with'
-      ? undefined
-      : { type: MarkerType.ArrowClosed, width: 14, height: 14, color: 'var(--muted-foreground)' },
-    style: { stroke: 'var(--muted-foreground)', strokeWidth: 1.5 },
-  })), [edges]);
+  const rfEdges: Edge[] = useMemo(() => {
+    const list: Edge[] = edges.map(e => ({
+      id: e.id,
+      source: e.sourceNodeId,
+      target: e.targetNodeId,
+      label: e.relationshipLabel ?? undefined,
+      labelStyle: { fontSize: 10, fill: 'var(--muted-foreground)' },
+      markerEnd: e.relationshipType === 'contrasts_with'
+        ? undefined
+        : { type: MarkerType.ArrowClosed, width: 14, height: 14, color: 'var(--muted-foreground)' },
+      style: { stroke: 'var(--muted-foreground)', strokeWidth: 1.5 },
+    }));
+    // C3：连线分析中的临时虚线边（不入库，仅作 loading 反馈）
+    if (pendingEdge) {
+      list.push({
+        id: '__pending__',
+        source: pendingEdge.source,
+        target: pendingEdge.target,
+        label: '分析中…',
+        animated: true,
+        selectable: false,
+        labelStyle: { fontSize: 10, fill: 'var(--muted-foreground)' },
+        style: { stroke: 'var(--muted-foreground)', strokeWidth: 1.5, strokeDasharray: '4 4' },
+      });
+    }
+    return list;
+  }, [edges, pendingEdge]);
 
   // ── 拖拽落库 ─────────────────────────────────────────────────────────────
   const onNodeDragStop: OnNodeDrag = useCallback((_e, node) => {
@@ -304,9 +401,10 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         onNodeClick={handleNodeClick}
         onEdgeClick={handleEdgeClick}
         onPaneClick={handlePaneClick}
+        onConnect={onConnect}
         fitView
         fitViewOptions={{ padding: 0.2 }}
-        nodesConnectable={false}
+        nodesConnectable
         // 选中态自管，关闭 RF 内部选中（受控 nodes 重渲染会冲掉它）
         elementsSelectable={false}
         // 删除走自定义二次确认弹窗，禁用 React Flow 自带删除键（避免删了画布却没删库）
@@ -326,6 +424,14 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
           nodes={nodes}
           edges={edges}
           onClose={() => setSelectedCard(null)}
+        />
+      )}
+
+      {/* C3：检索无证据 / AI 判无关系 → 手动指定关系类型 */}
+      {fallbackConn && (
+        <RelationPicker
+          onSelect={handleFallbackSelect}
+          onCancel={() => setFallbackConn(null)}
         />
       )}
 

@@ -14,12 +14,17 @@ export interface CanvasNodeData {
 }
 export type CanvasRFNode = Node<CanvasNodeData, 'canvasNode'>;
 
+// 手柄：默认淡色小点，hover 到节点时放大 + 高亮为主色，便于抓取拖线建边（C3）
+const HANDLE_CLS =
+  '!w-2 !h-2 !bg-muted-foreground/30 !border !border-background transition-all ' +
+  'group-hover:!w-3 group-hover:!h-3 group-hover:!bg-primary hover:!w-3.5 hover:!h-3.5 hover:!bg-primary';
+
 export function CanvasNodeComp({ data }: NodeProps<CanvasRFNode>) {
   return (
-    <div className="relative w-28 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground shadow-sm">
-      <Handle type="target" position={Position.Top} className="!w-1.5 !h-1.5 !bg-muted-foreground/40 !border-0" />
+    <div className="group relative w-28 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground shadow-sm">
+      <Handle type="target" position={Position.Top} className={HANDLE_CLS} />
       <span className="block truncate" title={data.label}>{data.label}</span>
-      <Handle type="source" position={Position.Bottom} className="!w-1.5 !h-1.5 !bg-muted-foreground/40 !border-0" />
+      <Handle type="source" position={Position.Bottom} className={HANDLE_CLS} />
     </div>
   );
 }
