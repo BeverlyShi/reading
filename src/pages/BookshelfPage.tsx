@@ -14,9 +14,12 @@ import { useBookStore } from "@/stores/bookStore";
 import { getAllTopics } from "@/services/bookService";
 import { getPlaceholderColor, getReadingStatus } from "@/lib/cover";
 import { enqueueLightweightAi, getSeedTextForBook } from "@/services/lightweightAiService";
+import { getReadingStats, type ReadingStats } from "@/services/readingStatsService";
 import type { Book, Topic, ReadingStatus } from "@/types/book";
 import { cn } from "@/lib/utils";
-import { Plus, Search, SlidersHorizontal, Loader2, SearchX, Check, BookOpen, ArrowUpDown, X, Library } from "lucide-react";
+import { Plus, Search, SlidersHorizontal, Loader2, SearchX, Check, BookOpen, ArrowUpDown, X, Library, Flame, Clock, BookMarked } from "lucide-react";
+
+const WEEK_LABELS = ['一', '二', '三', '四', '五', '六', '日'];
 
 type StatusFilter = ReadingStatus | 'all';
 
@@ -55,9 +58,12 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
   const [sortBy, setSortBy] = useState<SortOption>("lastRead");
   const [topics, setTopics] = useState<Topic[]>([]);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [stats, setStats] = useState<ReadingStats | null>(null);
 
   useEffect(() => { loadBooks(); }, [loadBooks]);
   useEffect(() => { getAllTopics().then(setTopics).catch(() => {}); }, []);
+  // 阅读时长统计：随 books 变化刷新（从阅读器返回后 loadBooks 会更新 books）
+  useEffect(() => { getReadingStats().then(setStats).catch(() => {}); }, [books]);
 
   const recentBook = useMemo(() =>
     [...books]
@@ -66,10 +72,11 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
   , [books]);
 
   const completionStats = useMemo(() => {
-    const total = books.length;
-    const done  = books.filter(b => getReadingStatus(b) === 'done').length;
-    const pct   = total > 0 ? Math.round((done / total) * 100) : 0;
-    return { total, done, pct };
+    const total   = books.length;
+    const done    = books.filter(b => getReadingStatus(b) === 'done').length;
+    const reading = books.filter(b => getReadingStatus(b) === 'reading').length;
+    const pct     = total > 0 ? Math.round((done / total) * 100) : 0;
+    return { total, done, reading, pct };
   }, [books]);
 
   const filtered = useMemo(() => {
@@ -168,6 +175,15 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
 
   const isEmpty = !loading && books.length === 0;
 
+  // Hero 激励指标 — stats 未就绪时用零值占位，不阻塞渲染
+  const hero = stats ?? {
+    todayMinutes: 0, goalMinutes: 20, todayGoalPct: 0,
+    weekMinutes: 0, weekActiveDays: 0,
+    weekDots: [false, false, false, false, false, false, false], todayIndex: 0,
+  };
+  const goalReached = hero.todayGoalPct >= 100;
+  const goalRemain  = Math.max(0, hero.goalMinutes - hero.todayMinutes);
+
   return (
     <div className="flex flex-col h-full bg-background">
       {/* Topbar */}
@@ -192,142 +208,162 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
       </div>
 
       <ScrollArea className="flex-1">
-        <div className="p-5 pb-10 space-y-5">
+        <div className="px-5 pt-3 pb-10 space-y-5">
 
-          {/* 最近阅读 + 总体进度 — 有记录时才显示 */}
+          {/* 最近阅读沉浸 Hero + 激励指标 — 有记录时才显示 */}
           {!isEmpty && (
-            <div className="grid grid-cols-[2fr_1fr_1fr] gap-4">
+            <div className="relative bg-[#f4f4f5] rounded-2xl p-6 overflow-hidden">
+              {/* 靛蓝氛围光晕（照搬原型 hero-b-final.html）*/}
+              <div className="absolute -right-[50px] -top-[70px] w-[340px] h-[340px] rounded-full blur-[6px] bg-[radial-gradient(circle,rgba(99,102,241,0.13),transparent_65%)] pointer-events-none" />
+
               {recentBook ? (
-              /* 最近阅读卡片 */
-              <div className="relative bg-muted/30 rounded-2xl p-5 flex gap-5 items-center overflow-hidden">
-                <div className="absolute inset-0 bg-[radial-gradient(circle_at_18%_0%,hsl(var(--primary)/0.07),transparent_40%)] pointer-events-none" />
-                <div className="relative z-10 w-[72px] h-[96px] rounded-xl overflow-hidden flex-shrink-0 shadow-md">
-                  {recentBook.coverData ? (
-                    <img src={recentBook.coverData} alt={recentBook.title} className="w-full h-full object-cover" />
-                  ) : (
-                    <div
-                      className="w-full h-full flex items-center justify-center"
-                      style={{ backgroundColor: getPlaceholderColor(recentBook.title) }}
-                    >
-                      <span className="text-white text-xl font-bold select-none">{recentBook.title[0]}</span>
+                <>
+                  {/* 上半：封面 + 书籍信息 + 继续阅读 */}
+                  <div className="relative z-10 flex gap-6 items-center">
+                    <div className="w-[92px] h-[124px] rounded-xl overflow-hidden flex-shrink-0 shadow-lg">
+                      {recentBook.coverData ? (
+                        <img src={recentBook.coverData} alt={recentBook.title} className="w-full h-full object-cover" />
+                      ) : (
+                        <div
+                          className="w-full h-full flex items-center justify-center"
+                          style={{ backgroundColor: getPlaceholderColor(recentBook.title) }}
+                        >
+                          <span className="text-white text-2xl font-bold select-none">{recentBook.title[0]}</span>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-                <div className="relative z-10 flex flex-col flex-1 min-w-0">
-                  <span className="text-[10px] font-medium text-muted-foreground/50 uppercase tracking-widest mb-1.5">最近阅读</span>
-                  <h2 className="text-lg font-black tracking-tight truncate">{recentBook.title}</h2>
-                  <p className="text-sm text-muted-foreground mt-0.5 truncate">
-                    {[
-                      recentBook.author || null,
-                      recentBook.progress?.progressPercent
-                        ? `进度 ${recentBook.progress.progressPercent}%`
-                        : null,
-                    ].filter(Boolean).join('  ·  ')}
-                  </p>
-                  {recentBook.aiSummary && (
-                    <p className="text-[13px] text-muted-foreground/70 mt-1.5 truncate leading-relaxed">
-                      {recentBook.aiSummary.split(/[。！？]/)[0].slice(0, 80)}
-                    </p>
-                  )}
-                  <div className="pt-3">
-                    <button
-                      onClick={() => onOpenBook(recentBook.id)}
-                      className="flex items-center gap-1.5 text-[12px] font-bold px-3 py-1.5 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 active:scale-[0.98] transition-all"
-                    >
-                      <BookOpen className="h-3.5 w-3.5" />
-                      继续阅读
-                    </button>
+                    <div className="flex flex-col flex-1 min-w-0">
+                      <span className="text-[10px] font-medium text-muted-foreground/50 uppercase tracking-widest">最近阅读 · 继续上次</span>
+                      <h2 className="text-2xl font-black tracking-tight truncate mt-1.5">{recentBook.title}</h2>
+                      <p className="text-sm text-muted-foreground mt-1 truncate">
+                        {[
+                          recentBook.author || null,
+                          recentBook.progress?.currentChapter || null,
+                          recentBook.progress?.progressPercent
+                            ? `进度 ${recentBook.progress.progressPercent}%`
+                            : null,
+                        ].filter(Boolean).join('  ·  ')}
+                      </p>
+                      {/* 进度条 */}
+                      <div className="h-1.5 rounded-full bg-muted-foreground/15 overflow-hidden mt-3 max-w-[440px]">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all"
+                          style={{ width: `${recentBook.progress?.progressPercent ?? 0}%` }}
+                        />
+                      </div>
+                      <div className="pt-4">
+                        <button
+                          onClick={() => onOpenBook(recentBook.id)}
+                          className="flex items-center gap-1.5 text-[13px] font-bold px-4 py-2 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 active:scale-[0.98] transition-all"
+                        >
+                          <BookOpen className="h-4 w-4" />
+                          继续阅读
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
+
+                  {/* 下半：激励指标条 */}
+                  <div className="relative z-10 mt-5 pt-4 border-t border-border/60 flex items-center gap-7">
+                    {/* 周活跃 */}
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-amber-500/15 flex items-center justify-center flex-shrink-0">
+                        <Flame className="h-[18px] w-[18px] text-amber-600 dark:text-amber-400" />
+                      </div>
+                      <div>
+                        <div className="text-[15px] font-black tabular-nums leading-none">
+                          本周 {hero.weekActiveDays}
+                          <span className="text-[11px] font-bold text-muted-foreground/50 ml-0.5">/7 天</span>
+                        </div>
+                        <div className="flex gap-1 mt-1.5">
+                          {hero.weekDots.map((on, i) => (
+                            <span
+                              key={i}
+                              title={`周${WEEK_LABELS[i]}`}
+                              className={cn(
+                                'w-[7px] h-[7px] rounded-full',
+                                on ? 'bg-amber-500' : 'bg-muted-foreground/20',
+                                i === hero.todayIndex && 'ring-2 ring-amber-500/30',
+                              )}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="w-px h-8 bg-border/60" />
+
+                    {/* 本周时长 */}
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-indigo-500/12 flex items-center justify-center flex-shrink-0">
+                        <Clock className="h-[18px] w-[18px] text-indigo-500" />
+                      </div>
+                      <div>
+                        <div className="text-[15px] font-black tabular-nums leading-none">
+                          {hero.weekMinutes}
+                          <span className="text-[11px] font-bold text-muted-foreground/50 ml-0.5">分钟</span>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground/50 mt-1.5">本周阅读</div>
+                      </div>
+                    </div>
+
+                    <div className="w-px h-8 bg-border/60" />
+
+                    {/* 正在阅读 */}
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-emerald-500/12 flex items-center justify-center flex-shrink-0">
+                        <BookMarked className="h-[18px] w-[18px] text-emerald-600 dark:text-emerald-400" />
+                      </div>
+                      <div>
+                        <div className="text-[15px] font-black tabular-nums leading-none">
+                          {completionStats.reading}
+                          <span className="text-[11px] font-bold text-muted-foreground/50 ml-0.5">本</span>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground/50 mt-1.5">正在阅读</div>
+                      </div>
+                    </div>
+
+                    {/* 今日目标环 — 靠右 */}
+                    <div className="ml-auto flex items-center gap-3">
+                      <div className="relative w-12 h-12 flex-shrink-0">
+                        <svg className="w-full h-full -rotate-90" viewBox="0 0 48 48">
+                          <circle cx="24" cy="24" r="20" fill="none" stroke="currentColor" strokeWidth="5" className="text-amber-500/20" />
+                          <circle
+                            cx="24" cy="24" r="20"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="5"
+                            strokeLinecap="round"
+                            className="text-amber-500"
+                            strokeDasharray={`${2 * Math.PI * 20}`}
+                            strokeDashoffset={`${2 * Math.PI * 20 * (1 - hero.todayGoalPct / 100)}`}
+                          />
+                        </svg>
+                        <div className="absolute inset-0 flex items-center justify-center text-[11px] font-black tabular-nums text-amber-600 dark:text-amber-400">
+                          {hero.todayGoalPct}%
+                        </div>
+                      </div>
+                      <div className="leading-tight">
+                        <div className="text-[13px] font-bold tabular-nums">今日 {hero.todayMinutes} / {hero.goalMinutes} 分钟</div>
+                        <div className="text-[11px] text-muted-foreground/50 mt-0.5">
+                          {goalReached ? '今日目标已达成 ✅' : `再读 ${goalRemain} 分钟达成目标 🔥`}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </>
               ) : (
-              /* 最近阅读为空 */
-              <div className="bg-muted/30 rounded-2xl p-5 flex items-center gap-4">
-                <div className="w-12 h-12 rounded-xl bg-muted/50 flex items-center justify-center flex-shrink-0">
-                  <Library className="h-5 w-5 text-muted-foreground/40" />
+                /* 最近阅读为空 */
+                <div className="relative z-10 flex items-center gap-4">
+                  <div className="w-12 h-12 rounded-xl bg-muted/50 flex items-center justify-center flex-shrink-0">
+                    <Library className="h-5 w-5 text-muted-foreground/40" />
+                  </div>
+                  <div className="flex flex-col">
+                    <span className="text-[10px] font-medium text-muted-foreground/50 uppercase tracking-widest mb-1">最近阅读</span>
+                    <p className="text-sm text-muted-foreground/60">还没有阅读记录，从书架选一本书开始吧</p>
+                  </div>
                 </div>
-                <div className="flex flex-col">
-                  <span className="text-[10px] font-medium text-muted-foreground/50 uppercase tracking-widest mb-1">最近阅读</span>
-                  <p className="text-sm text-muted-foreground/60">还没有阅读记录，从书架选一本书开始吧</p>
-                </div>
-              </div>
               )}
-
-              {/* 总体阅读进度卡片 */}
-              <div className="bg-amber-50 dark:bg-amber-950/20 rounded-2xl p-5 flex flex-col items-center justify-center gap-3">
-                <h3 className="text-[11px] font-bold text-muted-foreground/50 uppercase tracking-widest">阅读进度</h3>
-                {/* Radial progress ring */}
-                <div className="relative w-20 h-20">
-                  <svg className="w-full h-full -rotate-90" viewBox="0 0 80 80">
-                    <circle cx="40" cy="40" r="34" fill="none" stroke="currentColor" strokeWidth="6" className="text-amber-200 dark:text-amber-900/40" />
-                    <circle
-                      cx="40" cy="40" r="34"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="6"
-                      strokeLinecap="round"
-                      className="text-amber-500"
-                      strokeDasharray={`${2 * Math.PI * 34}`}
-                      strokeDashoffset={`${2 * Math.PI * 34 * (1 - completionStats.pct / 100)}`}
-                    />
-                  </svg>
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <span className="text-lg font-black tabular-nums text-amber-600 dark:text-amber-400">{completionStats.pct}%</span>
-                  </div>
-                </div>
-                {/* Status breakdown */}
-                <div className="flex gap-4 text-center">
-                  <div>
-                    <div className="text-[15px] font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">{completionStats.done}</div>
-                    <div className="text-[10px] text-muted-foreground/50 mt-0.5">已完成</div>
-                  </div>
-                  <div>
-                    <div className="text-[15px] font-bold text-amber-600 dark:text-amber-400 tabular-nums">{books.filter(b => getReadingStatus(b) === 'reading').length}</div>
-                    <div className="text-[10px] text-muted-foreground/50 mt-0.5">阅读中</div>
-                  </div>
-                  <div>
-                    <div className="text-[15px] font-bold tabular-nums">{books.filter(b => getReadingStatus(b) === 'unread').length}</div>
-                    <div className="text-[10px] text-muted-foreground/50 mt-0.5">未读</div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 阅读陪伴宠物 */}
-              <div className="bg-violet-50/50 dark:bg-violet-950/10 rounded-2xl p-5 flex flex-col items-center justify-center gap-2 overflow-hidden relative">
-                <span className="text-[10px] font-medium text-muted-foreground/40 uppercase tracking-widest">阅读伙伴</span>
-                {/* Sleeping cat SVG */}
-                <svg viewBox="0 0 120 80" className="w-[100px] h-auto" xmlns="http://www.w3.org/2000/svg">
-                  {/* Body */}
-                  <ellipse cx="60" cy="58" rx="42" ry="20" fill="#c4b5fd" className="dark:fill-violet-700/50" />
-                  {/* Head */}
-                  <circle cx="54" cy="42" r="20" fill="#c4b5fd" className="dark:fill-violet-700/50" />
-                  {/* Left ear */}
-                  <polygon points="40,26 36,12 48,22" fill="#c4b5fd" className="dark:fill-violet-700/50" />
-                  <polygon points="42,26 40,16 48,24" fill="#fce7f3" className="dark:fill-violet-500/30" />
-                  {/* Right ear */}
-                  <polygon points="64,22 72,10 70,26" fill="#c4b5fd" className="dark:fill-violet-700/50" />
-                  <polygon points="64,24 70,16 68,26" fill="#fce7f3" className="dark:fill-violet-500/30" />
-                  {/* Closed eyes */}
-                  <path d="M45 42 Q48 38 51 42" fill="none" stroke="#6b21a8" strokeWidth="1.5" strokeLinecap="round" className="dark:stroke-violet-300" />
-                  <path d="M57 42 Q60 38 63 42" fill="none" stroke="#6b21a8" strokeWidth="1.5" strokeLinecap="round" className="dark:stroke-violet-300" />
-                  {/* Nose */}
-                  <ellipse cx="54" cy="47" rx="2" ry="1.5" fill="#f9a8d4" />
-                  {/* Mouth */}
-                  <path d="M52 49 Q54 51 54 49" fill="none" stroke="#6b21a8" strokeWidth="0.8" strokeLinecap="round" className="dark:stroke-violet-300" />
-                  {/* Whiskers */}
-                  <line x1="28" y1="44" x2="40" y2="46" stroke="#a78bfa" strokeWidth="0.8" opacity="0.5" />
-                  <line x1="28" y1="48" x2="40" y2="48" stroke="#a78bfa" strokeWidth="0.8" opacity="0.5" />
-                  <line x1="68" y1="44" x2="80" y2="46" stroke="#a78bfa" strokeWidth="0.8" opacity="0.5" />
-                  <line x1="68" y1="48" x2="80" y2="48" stroke="#a78bfa" strokeWidth="0.8" opacity="0.5" />
-                  {/* Tail curled around */}
-                  <path d="M100 52 Q110 40 105 30 Q102 24 96 28" fill="none" stroke="#c4b5fd" strokeWidth="6" strokeLinecap="round" className="dark:stroke-violet-700/50" />
-                  {/* Zzz */}
-                  <text x="72" y="18" className="text-[8px] font-bold fill-violet-400 dark:fill-violet-300" style={{fontFamily: 'sans-serif'}}>z</text>
-                  <text x="78" y="10" className="text-[10px] font-bold fill-violet-400 dark:fill-violet-300" style={{fontFamily: 'sans-serif'}}>z</text>
-                  <text x="86" y="4" className="text-[11px] font-bold fill-violet-400 dark:fill-violet-300" style={{fontFamily: 'sans-serif'}}>z</text>
-                </svg>
-                <p className="text-[11px] text-muted-foreground/50 mt-0.5">喵~ 休息中</p>
-              </div>
             </div>
           )}
 
