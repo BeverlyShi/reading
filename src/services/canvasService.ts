@@ -14,6 +14,26 @@ import { isTauri } from './env';
 export type RelationshipType = 'caused_by' | 'composed_of' | 'contrasts_with' | 'supports';
 export type EdgeSource = 'batch' | 'user';
 
+// ── 富节点结构化分区（C 方案 BEV-128 / S1）──────────────────────────────────────
+// concept = 核心概念富节点 | point = 机制/论点节点（任何 role 都可携带 sections）
+export type NodeRole = 'concept' | 'point';
+
+// 节点内「积木」起步集 5 种，数据形状与原型 prototype/canvas-c-demo.html 的 sectionHTML 逐字对齐
+interface SectionText     { type: 'text';     title: string; body: string }
+interface SectionList     { type: 'list';     title: string; items: string[] }
+interface SectionTable    { type: 'table';    title: string; headers: string[]; rows: string[][] }
+interface SectionTimeline { type: 'timeline'; title: string; items: { time: string; label: string }[] }
+interface SectionQuote    { type: 'quote';    title: string; body: string; source?: string }
+/** 节点内积木（按 type 可辨识联合）：文本 / 清单 / 对比表 / 时间线 / 引用 */
+export type Section = SectionText | SectionList | SectionTable | SectionTimeline | SectionQuote;
+
+/** 节点结构化详情（存 canvas_nodes.detail_json）；CanvasNode.detail 为 null 时表示迁移前旧节点 */
+export interface NodeDetail {
+  role: NodeRole;
+  summary: string;
+  sections: Section[];
+}
+
 /** 4 种关系类型枚举（C1 提取 / C3 手动连线共用） */
 export const REL_TYPES: RelationshipType[] = ['caused_by', 'composed_of', 'contrasts_with', 'supports'];
 /** 关系类型 → 中文短描述（relationship_label 兜底 / 回退选择器展示） */
@@ -40,6 +60,8 @@ export interface CanvasNode {
   bookId: string;
   clusterId: string | null;
   label: string;
+  /** 富节点结构化详情；null = 迁移前旧节点（渲染层回退小标签）*/
+  detail: NodeDetail | null;
   positionX: number;
   positionY: number;
   positionLocked: boolean;
@@ -72,6 +94,7 @@ interface ClusterRow {
 }
 interface NodeRow {
   id: string; book_id: string; cluster_id: string | null; label: string;
+  detail_json: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface EdgeRow {
@@ -84,8 +107,32 @@ const toCluster = (r: ClusterRow): CanvasCluster => ({
   id: r.id, bookId: r.book_id, sourceMessageId: r.source_message_id, sourceQuote: r.source_quote,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
+const VALID_ROLES: NodeRole[] = ['concept', 'point'];
+
+/**
+ * 解析 canvas_nodes.detail_json → NodeDetail。仅做「浅校验」：能 parse 成对象且 sections 是数组。
+ * 逐 section 的形状校验下放渲染层（S3 才知道每种积木缺字段如何降级）；写入侧严格校验由抽取层（S2）承担。
+ * parse 失败 / 非对象 / sections 非数组 → 返回 null（渲染层回退小标签）。本函数永不抛错，
+ * 故 loadCanvas 中单个脏节点只会回退成 detail=null，绝不连累整批加载。
+ */
+export function parseNodeDetail(raw: string | null): NodeDetail | null {
+  if (!raw) return null;
+  try {
+    const o = JSON.parse(raw) as Record<string, unknown>;
+    if (!o || typeof o !== 'object' || !Array.isArray(o.sections)) return null;
+    return {
+      role: VALID_ROLES.includes(o.role as NodeRole) ? (o.role as NodeRole) : 'point',
+      summary: typeof o.summary === 'string' ? o.summary : '',
+      sections: o.sections as Section[],
+    };
+  } catch {
+    return null;
+  }
+}
+
 const toNode = (r: NodeRow): CanvasNode => ({
   id: r.id, bookId: r.book_id, clusterId: r.cluster_id, label: r.label,
+  detail: parseNodeDetail(r.detail_json),
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toEdge = (r: EdgeRow): CanvasEdge => ({
@@ -181,9 +228,10 @@ export async function insertCluster(
     await execWithRetry(
       db,
       `INSERT INTO canvas_nodes
-         (id, book_id, cluster_id, label, position_x, position_y, position_locked, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [n.id, n.bookId, n.clusterId, n.label, n.positionX, n.positionY, n.positionLocked ? 1 : 0, n.createdAt],
+         (id, book_id, cluster_id, label, detail_json, position_x, position_y, position_locked, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [n.id, n.bookId, n.clusterId, n.label, n.detail ? JSON.stringify(n.detail) : null,
+       n.positionX, n.positionY, n.positionLocked ? 1 : 0, n.createdAt],
     );
   }
   for (const e of edges) {

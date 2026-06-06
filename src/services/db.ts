@@ -521,6 +521,14 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
       );
     `,
   },
+  {
+    // C 方案富节点（BEV-128 / S1）：节点结构化分区 { role, summary, sections[] } 存为 JSON。
+    // ADD COLUMN 为 O(1) 元数据操作、不重写表；旧行自动 NULL → 渲染层回退小标签（向后兼容）。
+    version: 17,
+    sql: `
+      ALTER TABLE canvas_nodes ADD COLUMN detail_json TEXT;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
