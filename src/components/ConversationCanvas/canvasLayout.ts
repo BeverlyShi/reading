@@ -2,14 +2,13 @@
  * canvasLayout.ts — 对话驱动画布（C2-S1 BEV-122）布局工具
  *
  * 簇 = React Flow group 父节点（浅色背景包围盒）；
- * 簇内节点 = child 节点，position 为相对簇原点的偏移（C1 写库时已按网格生成）。
- * 本文件负责：① 由子节点 bbox 算 group 的尺寸/原点偏移；② 多簇兜底错位。
- *
- * 注：真实"避让已有簇 bbox 的自动摆放"在 S2（BEV-123）。本期仅对位置仍为
- * 原点 (0,0) 的新簇做确定性 stagger，避免多簇全叠在一起（评审方案 A）。
+ * 簇内节点 = child 节点，position 为相对簇原点的偏移。
+ * 本文件负责：① 由子节点 bbox 算 group 的尺寸/原点偏移；② 多簇兜底错位；
+ *   ③ 折叠态尺寸估算（S3）；④ dagre 簇内分层布局（S4 BEV-131）。
  */
 
-import type { CanvasCluster, CanvasNode } from '@/services/canvasService';
+import dagre from '@dagrejs/dagre';
+import type { CanvasCluster, CanvasNode, NodeDetail, RelationshipType } from '@/services/canvasService';
 
 /** 旧（迁移前）小标签节点的固定尺寸（CanvasNode 回退渲染：w-28 + 单行高度估值） */
 export const NODE_W = 112; // tailwind w-28 = 7rem = 112px
@@ -47,7 +46,7 @@ export interface ClusterBox {
  * 旧（detail===null）节点回退小标签固定尺寸。布局只吃折叠态尺寸——展开后实测高度
  * 由 RF 自行测量、与本估算无关（保住「浮起不挤位」）。本函数是 S4（BEV-131）布局输入契约。
  */
-export function estimateCollapsedSize(node: CanvasNode): { w: number; h: number } {
+export function estimateCollapsedSize(node: { detail: NodeDetail | null }): { w: number; h: number } {
   if (!node.detail) return { w: NODE_W, h: NODE_H };
   const w = node.detail.role === 'concept' ? CARD_W_CONCEPT : CARD_W_POINT;
   const summary = node.detail.summary ?? '';
@@ -125,4 +124,57 @@ export function computeAutoPlacement(
     cursorY += box.height + CLUSTER_GAP_Y;
   }
   return result;
+}
+
+// ── 簇内分层布局（S4 BEV-131）──────────────────────────────────────────────
+
+/** dagre 同层水平间距 / 层间垂直间距（富卡片较宽，留足空间） */
+const DAGRE_NODE_SEP = 40;
+const DAGRE_RANK_SEP = 60;
+/** 参与上下分层的有向关系；contrasts_with（对比，无向）排除在外 → 对比概念并排同层（决策 5） */
+const DIRECTIONAL_REL: ReadonlySet<RelationshipType> = new Set(['caused_by', 'composed_of', 'supports']);
+
+type LayoutNode = { id: string; detail: NodeDetail | null };
+type LayoutEdge = { sourceNodeId: string; targetNodeId: string; relationshipType: RelationshipType | null };
+
+/**
+ * 用 dagre 对「一个簇内部」做自上而下分层布局（rankdir=TB：源居顶、汇居底、同层居中）。
+ * - 节点尺寸喂折叠态估算（estimateCollapsedSize），避免重叠（决策 6）。
+ * - 只用有向边分层；contrasts_with / 无类型边不参与（决策 5），但仍由渲染层画连线。
+ * - dagre 返回节点中心点，这里转成左上角（React Flow 约定）作为簇内相对坐标返回。
+ * 返回 Record<id,{x,y}>，与旧网格 layout 同形，方便预览/入库两处直接替换。
+ *
+ * opts.locked 为 S5（增量挂接）预留：固定已有节点、只排其余。S4 不实现，仅占位。
+ */
+export function layoutCluster(
+  nodes: LayoutNode[],
+  edges: LayoutEdge[],
+  _opts?: { locked?: Record<string, { x: number; y: number }> },
+): Record<string, { x: number; y: number }> {
+  if (nodes.length === 0) return {};
+
+  const g = new dagre.graphlib.Graph();
+  g.setGraph({ rankdir: 'TB', nodesep: DAGRE_NODE_SEP, ranksep: DAGRE_RANK_SEP });
+  g.setDefaultEdgeLabel(() => ({}));
+
+  const ids = new Set(nodes.map(n => n.id));
+  for (const n of nodes) {
+    const { w, h } = estimateCollapsedSize(n);
+    g.setNode(n.id, { width: w, height: h });
+  }
+  for (const e of edges) {
+    if (!e.relationshipType || !DIRECTIONAL_REL.has(e.relationshipType)) continue;
+    if (!ids.has(e.sourceNodeId) || !ids.has(e.targetNodeId)) continue;
+    g.setEdge(e.sourceNodeId, e.targetNodeId);
+  }
+
+  dagre.layout(g);
+
+  const pos: Record<string, { x: number; y: number }> = {};
+  for (const n of nodes) {
+    const dn = g.node(n.id);
+    // dagre 给的是中心点 → 转左上角
+    pos[n.id] = { x: dn.x - dn.width / 2, y: dn.y - dn.height / 2 };
+  }
+  return pos;
 }

@@ -15,10 +15,8 @@ import { isMessageExtracted } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { CanvasClusterPreview } from '@/components/ConversationCanvas/CanvasClusterPreview';
+import { layoutCluster } from '@/components/ConversationCanvas/canvasLayout';
 import type { Book } from '@/types/book';
-
-// 簇内节点的相对布局（与 CanvasClusterPreview 的网格一致）
-const CLUSTER_COLS = 2, CLUSTER_GAP_X = 170, CLUSTER_GAP_Y = 80;
 
 interface ChatPanelProps {
   initialContext: string | null;
@@ -271,15 +269,17 @@ function MessageBubble({ message, bookCtx }: { message: AIChatMessage; bookCtx: 
       positionLocked: false,
       createdAt: now,
     };
-    const nodes: CanvasNode[] = final.nodes.map((n, i) => ({
+    // S4：dagre 簇内分层布局，入库时算好坐标持久化（与预览共用 layoutCluster → 所见即所存）
+    const pos = layoutCluster(final.nodes, final.edges);
+    const nodes: CanvasNode[] = final.nodes.map((n) => ({
       id: n.id,
       bookId,
       clusterId,
       label: n.label,
       // 抽取层（S2）产出的富节点详情；无富内容时为 null（渲染回退小标签）
       detail: n.detail,
-      positionX: (i % CLUSTER_COLS) * CLUSTER_GAP_X,
-      positionY: Math.floor(i / CLUSTER_COLS) * CLUSTER_GAP_Y,
+      positionX: pos[n.id]?.x ?? 0,
+      positionY: pos[n.id]?.y ?? 0,
       positionLocked: false,
       createdAt: now,
     }));
