@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>追问提取粒度 · 三方案对比</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root{
+    --bg:#f5f5f7; --panel:#ffffff; --ink:#1d1d1f; --sub:#6e6e73;
+    --line:#e5e5ea; --hair:#d2d2d7;
+    --claim:#0a84ff; --arg:#ff9f0a; --action:#34c759; --mech:#5e5ce6;
+    --soft:#f2f2f7; --red:#ff3b30;
+    --shadow:0 1px 3px rgba(0,0,0,.06), 0 8px 24px rgba(0,0,0,.05);
+  }
+  html{ -webkit-font-smoothing:antialiased; }
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro SC","SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+    background:var(--bg); color:var(--ink); line-height:1.6;
+    padding:48px 24px 96px;
+  }
+  .wrap{ max-width:1180px; margin:0 auto; }
+
+  /* ---------- header ---------- */
+  .head{ text-align:center; margin-bottom:14px; }
+  .head h1{ font-size:30px; font-weight:700; letter-spacing:-.4px; }
+  .head .sub{ color:var(--sub); font-size:15px; margin-top:8px; }
+  .diag{
+    max-width:760px; margin:22px auto 0; background:#fff; border:1px solid var(--line);
+    border-radius:16px; padding:18px 22px; box-shadow:var(--shadow); font-size:14.5px;
+  }
+  .diag b{ color:var(--claim); }
+  .diag .key{ background:#fff0ef; color:var(--red); border-radius:6px; padding:1px 7px; font-weight:600; }
+
+  .section-title{ font-size:13px; font-weight:600; color:var(--sub); letter-spacing:.6px;
+    text-transform:uppercase; margin:44px 0 16px; display:flex; align-items:center; gap:10px;}
+  .section-title::after{ content:""; flex:1; height:1px; background:var(--line); }
+
+  /* ---------- approach card ---------- */
+  .approach{
+    background:var(--panel); border:1px solid var(--line); border-radius:20px;
+    box-shadow:var(--shadow); padding:24px; margin-bottom:22px;
+  }
+  .a-head{ display:flex; align-items:center; gap:14px; margin-bottom:6px; flex-wrap:wrap;}
+  .badge{ width:34px; height:34px; border-radius:10px; display:grid; place-items:center;
+    color:#fff; font-weight:700; font-size:16px; flex:none; }
+  .a-title{ font-size:19px; font-weight:700; }
+  .a-tag{ font-size:12.5px; color:var(--sub); }
+  .rec{ margin-left:auto; font-size:12.5px; font-weight:600; padding:5px 11px; border-radius:999px; }
+  .rec.best{ background:#e7f7ec; color:#1f9d3f; }
+  .rec.mid{ background:#fff5e6; color:#c77800; }
+  .rec.no{ background:#fdeaea; color:#c0392b; }
+
+  .a-desc{ color:var(--sub); font-size:14px; margin:4px 0 18px; }
+
+  .grid{ display:grid; grid-template-columns: 1.1fr 1fr; gap:18px; align-items:stretch; }
+  @media(max-width:820px){ .grid{ grid-template-columns:1fr; } }
+
+  .pane{ background:var(--soft); border:1px solid var(--line); border-radius:14px; padding:16px; position:relative; }
+  .pane-label{ position:absolute; top:12px; right:14px; font-size:11px; font-weight:600;
+    color:var(--sub); background:#fff; border:1px solid var(--line); padding:2px 8px; border-radius:999px; }
+  .pane h4{ font-size:12.5px; color:var(--sub); font-weight:600; margin-bottom:14px; letter-spacing:.3px;}
+
+  /* ---------- mini canvas / nodes ---------- */
+  .canvas{ display:flex; flex-direction:column; align-items:center; gap:4px; padding-top:4px;}
+  .node{
+    width:200px; background:#fff; border:1px solid var(--hair); border-radius:11px;
+    padding:9px 11px; box-shadow:0 1px 2px rgba(0,0,0,.05); position:relative;
+  }
+  .node .row1{ display:flex; align-items:center; gap:6px; }
+  .node .dot{ width:8px; height:8px; border-radius:50%; flex:none; }
+  .node .nm{ font-size:13px; font-weight:600; flex:1; }
+  .node .pill{ font-size:10px; color:var(--sub); background:var(--soft); border:1px solid var(--line);
+    padding:1px 6px; border-radius:6px; flex:none; }
+  .node .chev{ color:#c7c7cc; font-size:12px; }
+  .node .dt{ font-size:11px; color:var(--sub); margin-top:5px; line-height:1.45; }
+  .node.claim{ border-color:#bcdcff; }
+  .node.arg .dot{ background:var(--arg); }
+  .node.action .dot{ background:var(--action); }
+  .node.claim .dot{ background:var(--claim); }
+  .node.mech{ width:178px; border-color:#cdcbf5; background:#faf9ff; }
+  .node.mech .dot{ background:var(--mech); }
+
+  /* edges */
+  .edge{ display:flex; flex-direction:column; align-items:center; color:#b8b8bf; }
+  .edge .lbl{ font-size:10.5px; color:var(--sub); background:#fff; border:1px solid var(--line);
+    padding:0 6px; border-radius:6px; margin:2px 0; }
+  .edge svg{ display:block; }
+  .branchrow{ display:flex; gap:14px; align-items:flex-start; justify-content:center; flex-wrap:wrap; }
+  .branch{ display:flex; flex-direction:column; align-items:center; gap:2px; }
+  .fan{ width:100%; display:flex; justify-content:center; }
+
+  .ghost{ width:200px; border:1.5px dashed var(--hair); border-radius:11px; padding:11px;
+    text-align:center; color:#a1a1a8; font-size:12px; background:repeating-linear-gradient(45deg,#fafafa,#fafafa 8px,#f3f3f5 8px,#f3f3f5 16px);}
+  .ghost b{ color:#8e8e93; }
+
+  .mechchain{ display:flex; flex-direction:column; align-items:center; gap:2px; }
+  .crowd-flag{ position:absolute; left:12px; top:12px; font-size:11px; font-weight:600;
+    color:var(--red); background:#fdeaea; padding:2px 8px; border-radius:999px; }
+
+  /* expand control (方案C) */
+  .expander{ margin-top:6px; }
+  .exp-btn{ font-size:12px; font-weight:600; color:var(--mech); background:#f0effe;
+    border:1px solid #d8d6fb; padding:5px 12px; border-radius:999px; cursor:pointer; user-select:none;
+    transition:.15s; }
+  .exp-btn:hover{ background:#e7e5fd; }
+  .mechwrap{ overflow:hidden; max-height:0; opacity:0; transition:max-height .35s ease, opacity .3s ease; }
+  .mechwrap.open{ max-height:420px; opacity:1; margin-top:6px; }
+
+  /* ---------- rich card ---------- */
+  .card{ background:#fff; border:1px solid var(--line); border-radius:13px; padding:14px;
+    box-shadow:0 2px 8px rgba(0,0,0,.05); }
+  .card .ch{ display:flex; align-items:center; gap:7px; margin-bottom:10px; }
+  .card .ch .dot{ width:8px; height:8px; border-radius:50%; background:var(--claim); }
+  .card .ch .t{ font-size:14px; font-weight:700; }
+  .card .ch .pill{ font-size:10px; color:var(--sub); background:var(--soft); border:1px solid var(--line);
+    padding:1px 6px; border-radius:6px; margin-left:auto; }
+  .seg{ margin-bottom:13px; }
+  .seg .sh{ display:flex; align-items:center; gap:6px; margin-bottom:5px; }
+  .seg .sh b{ font-size:12px; }
+  .seg .sh .typ{ font-size:9.5px; color:#fff; padding:1px 6px; border-radius:5px; }
+  .typ.text{ background:#8e8e93; } .typ.time{ background:var(--claim); } .typ.quote{ background:var(--arg); }
+  .seg p{ font-size:11.5px; color:#3a3a3c; line-height:1.5; }
+  .steps li{ list-style:none; font-size:11.5px; color:#3a3a3c; margin:4px 0; padding-left:14px; position:relative;}
+  .steps li::before{ content:"●"; position:absolute; left:0; color:var(--claim); font-size:8px; top:4px;}
+  .quote{ font-style:italic; color:#48484a; font-size:11.5px; border-left:3px solid var(--arg);
+    padding:3px 0 3px 10px; background:#fffaf0; border-radius:0 6px 6px 0;}
+  .quote .by{ display:block; font-style:normal; color:var(--sub); font-size:10.5px; margin-top:4px;}
+  .seg.removed{ opacity:.45; }
+  .removed-flag{ font-size:10px; color:var(--red); border:1px dashed var(--red); border-radius:5px; padding:0 5px; }
+
+  .pulse{ animation:pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse{ 0%,100%{ box-shadow:0 0 0 0 rgba(94,92,230,.0);} 50%{ box-shadow:0 0 0 4px rgba(94,92,230,.18);} }
+
+  /* ---------- footer of approach: where mechanism lives + pros/cons ---------- */
+  .foot{ display:grid; grid-template-columns:auto 1fr 1fr; gap:14px; margin-top:18px; }
+  @media(max-width:820px){ .foot{ grid-template-columns:1fr; } }
+  .where{ font-size:12.5px; padding:12px 14px; border-radius:11px; background:var(--soft); border:1px solid var(--line);}
+  .where .k{ color:var(--sub); font-size:11px; margin-bottom:4px;}
+  .where .v{ font-weight:600;}
+  .pc{ font-size:12.5px; padding:12px 14px; border-radius:11px; border:1px solid var(--line);}
+  .pc.good{ background:#f2fbf4; border-color:#cdeed5;}
+  .pc.bad{ background:#fff8f2; border-color:#f4e0cd;}
+  .pc .k{ font-size:11px; font-weight:600; margin-bottom:4px;}
+  .pc.good .k{ color:#1f9d3f;} .pc.bad .k{ color:#c77800;}
+  .pc ul{ padding-left:16px;} .pc li{ margin:2px 0;}
+
+  /* ---------- final recommendation ---------- */
+  .final{ background:linear-gradient(135deg,#0a84ff,#5e5ce6); color:#fff; border-radius:20px;
+    padding:28px 30px; box-shadow:var(--shadow); }
+  .final h3{ font-size:20px; margin-bottom:10px;}
+  .final p{ font-size:14.5px; opacity:.95; margin-bottom:8px;}
+  .final .pin{ background:rgba(255,255,255,.16); border-radius:12px; padding:14px 16px; font-size:13.5px; margin-top:14px;}
+  .final code{ background:rgba(0,0,0,.22); padding:1px 6px; border-radius:5px; font-size:12.5px;}
+
+  .legend{ display:flex; gap:18px; justify-content:center; flex-wrap:wrap; margin:8px 0 4px; font-size:12.5px; color:var(--sub);}
+  .legend span{ display:inline-flex; align-items:center; gap:6px;}
+  .legend i{ width:10px; height:10px; border-radius:50%; display:inline-block;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="head">
+    <h1>追问提取粒度 · 三个方案</h1>
+    <div class="sub">以「蓝光扰乱昼夜节律」这次追问为例 —— 机制细节究竟该住在画布里，还是卡片里？</div>
+    <div class="legend">
+      <span><i style="background:#0a84ff"></i>核心主张</span>
+      <span><i style="background:#ff9f0a"></i>反驳/洞见</span>
+      <span><i style="background:#34c759"></i>行动建议</span>
+      <span><i style="background:#5e5ce6"></i>机制细节（ipRGCs / SCN / 松果体）</span>
+    </div>
+    <div class="diag">
+      <b>先把问题诊断准：</b>你感到"多余"，不是因为信息冗余 —— 这条机制信息其实<b>只有一份</b>。
+      问题是它被画了两遍：卡片里的「三步时间线」讲了一遍，画布上又把同样的三步拎成
+      <span class="key">ipRGCs / SCN / 松果体</span> 三个独立节点，<b>同一份信息在两个观看尺度上重复了</b>。
+      三个方案，本质就是在回答一件事：<b>机制该归谁管。</b>
+    </div>
+  </div>
+
+  <!-- ============ 方案 A ============ -->
+  <div class="section-title">方案对比</div>
+
+  <div class="approach">
+    <div class="a-head">
+      <div class="badge" style="background:#0a84ff">A</div>
+      <div>
+        <div class="a-title">机制只活在卡片里</div>
+        <div class="a-tag">画布只留 takeaway，机制三步收进卡片时间线</div>
+      </div>
+      <div class="rec best">推荐 · 先落地</div>
+    </div>
+    <div class="a-desc">追问只生成一个富节点。ipRGCs / SCN / 松果体 不再外溢成节点 —— 它们本来就在卡片的时间线里。</div>
+
+    <div class="grid">
+      <!-- canvas -->
+      <div class="pane">
+        <div class="pane-label">画布视图</div>
+        <h4>画布上看到的</h4>
+        <div class="canvas">
+          <div class="node claim">
+            <div class="row1"><span class="dot"></span><span class="nm">蓝光扰乱昼夜节律</span><span class="pill">核心概念</span><span class="chev">›</span></div>
+            <div class="dt">蓝光通过神经内分泌通路抑制褪黑素分泌</div>
+          </div>
+          <div class="fan">
+            <svg width="160" height="22"><path d="M80 0 L20 22 M80 0 L140 22" stroke="#cfcfd6" fill="none" stroke-width="1.2"/></svg>
+          </div>
+          <div class="branchrow">
+            <div class="branch">
+              <span class="edge"><span class="lbl">对比</span></span>
+              <div class="node arg"><div class="row1"><span class="dot"></span><span class="nm">防蓝光眼镜无效</span><span class="pill">节点</span></div></div>
+            </div>
+            <div class="branch">
+              <span class="edge"><span class="lbl">引出</span></span>
+              <div class="node action"><div class="row1"><span class="dot"></span><span class="nm">根本解决方案</span><span class="pill">节点</span></div></div>
+            </div>
+          </div>
+          <div style="margin-top:14px;width:100%;">
+            <div class="ghost">机制三步（ipRGCs→SCN→松果体）<br><b>已收进卡片，不占画布</b></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- card -->
+      <div class="pane">
+        <div class="pane-label">卡片视图</div>
+        <h4>点开节点看到的</h4>
+        <div class="card">
+          <div class="ch"><span class="dot"></span><span class="t">蓝光扰乱昼夜节律</span><span class="pill">核心概念</span></div>
+          <div class="seg"><div class="sh"><b>机制概述</b><span class="typ text">文本</span></div>
+            <p>蓝光从眼睛直达大脑主时钟，最终抑制睡眠激素分泌的神经内分泌通路。</p></div>
+          <div class="seg"><div class="sh"><b>三步干扰过程</b><span class="typ time">时间线</span></div>
+            <ul class="steps">
+              <li>蓝光激活视网膜 ipRGCs 光感探测器</li>
+              <li>ipRGCs 经视网膜-下丘脑通路向 SCN 发"天亮了"假信号</li>
+              <li>SCN 抑制松果体褪黑素生产，导致清醒焦虑</li>
+            </ul></div>
+          <div class="seg"><div class="sh"><b>作者核心观点</b><span class="typ quote">引用</span></div>
+            <div class="quote">你只要还盯着发光的东西，SCN 就会持续兴奋，压力激素就还是会升高。
+              <span class="by">— Romie Mushtaq, The Busy Brain Cure</span></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <div class="where"><div class="k">机制住在哪</div><div class="v" style="color:#0a84ff">卡片里（一张井）</div></div>
+      <div class="pc good"><div class="k">优点</div><ul>
+        <li>画布永远是"一眼看懂的地图"</li>
+        <li>卡片已经做得很好，几乎不用改</li>
+        <li>提取更省 token、更少噪声</li></ul></div>
+      <div class="pc bad"><div class="k">代价</div><ul>
+        <li>看不到因果链摆成空间图的爽感</li>
+        <li>SCN 等实体无法跨章节自动连线</li></ul></div>
+    </div>
+  </div>
+
+  <!-- ============ 方案 B ============ -->
+  <div class="approach">
+    <div class="a-head">
+      <div class="badge" style="background:#5e5ce6">B</div>
+      <div>
+        <div class="a-title">机制只活在画布里</div>
+        <div class="a-tag">三步摊成子节点，卡片不再列时间线</div>
+      </div>
+      <div class="rec no">不太推荐</div>
+    </div>
+    <div class="a-desc">反过来 —— 把时间线从卡片搬到画布，三步各自成节点。没重复了，但画布被塞满。</div>
+
+    <div class="grid">
+      <div class="pane">
+        <div class="pane-label">画布视图</div>
+        <span class="crowd-flag">⚠ 6 个节点 · 拥挤</span>
+        <h4 style="margin-top:18px">画布上看到的</h4>
+        <div class="canvas">
+          <div class="node claim">
+            <div class="row1"><span class="dot"></span><span class="nm">蓝光扰乱昼夜节律</span><span class="pill">核心概念</span></div>
+          </div>
+          <div class="fan"><svg width="200" height="20"><path d="M100 0 L18 20 M100 0 L100 20 M100 0 L182 20" stroke="#cfcfd6" fill="none" stroke-width="1.2"/></svg></div>
+          <div class="branchrow">
+            <div class="branch">
+              <span class="edge"><span class="lbl">对比</span></span>
+              <div class="node arg"><div class="row1"><span class="dot"></span><span class="nm">防蓝光眼镜无效</span><span class="pill">节点</span></div></div>
+            </div>
+            <div class="branch">
+              <span class="edge"><span class="lbl">引出</span></span>
+              <div class="node action"><div class="row1"><span class="dot"></span><span class="nm">根本解决方案</span><span class="pill">节点</span></div></div>
+            </div>
+            <div class="branch">
+              <span class="edge"><span class="lbl">激活</span></span>
+              <div class="mechchain">
+                <div class="node mech"><div class="row1"><span class="dot"></span><span class="nm">ipRGCs 光感细胞</span><span class="pill">节点</span></div></div>
+                <span class="edge"><span class="lbl">发送信号</span><svg width="10" height="12"><path d="M5 0 V12 M5 12 l-3 -4 M5 12 l3 -4" stroke="#b8b8bf" fill="none"/></svg></span>
+                <div class="node mech"><div class="row1"><span class="dot"></span><span class="nm">SCN 主时钟</span><span class="pill">核心概念</span></div></div>
+                <span class="edge"><span class="lbl">抑制</span><svg width="10" height="12"><path d="M5 0 V12 M5 12 l-3 -4 M5 12 l3 -4" stroke="#b8b8bf" fill="none"/></svg></span>
+                <div class="node mech"><div class="row1"><span class="dot"></span><span class="nm">松果体与褪黑素</span><span class="pill">节点</span></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="pane">
+        <div class="pane-label">卡片视图</div>
+        <h4>点开节点看到的</h4>
+        <div class="card">
+          <div class="ch"><span class="dot"></span><span class="t">蓝光扰乱昼夜节律</span><span class="pill">核心概念</span></div>
+          <div class="seg"><div class="sh"><b>机制概述</b><span class="typ text">文本</span></div>
+            <p>蓝光从眼睛直达大脑主时钟，最终抑制睡眠激素分泌的神经内分泌通路。</p></div>
+          <div class="seg removed"><div class="sh"><b>三步干扰过程</b><span class="removed-flag">已移到画布</span></div>
+            <p style="color:#bbb">— 时间线不在卡片里，请到画布上沿因果链查看 —</p></div>
+          <div class="seg"><div class="sh"><b>作者核心观点</b><span class="typ quote">引用</span></div>
+            <div class="quote">你只要还盯着发光的东西，SCN 就会持续兴奋…
+              <span class="by">— Romie Mushtaq, The Busy Brain Cure</span></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <div class="where"><div class="k">机制住在哪</div><div class="v" style="color:#5e5ce6">画布上（子图）</div></div>
+      <div class="pc good"><div class="k">优点</div><ul>
+        <li>因果链摆成空间图，钻研感强</li>
+        <li>SCN 等实体可跨章节连线</li></ul></div>
+      <div class="pc bad"><div class="k">代价</div><ul>
+        <li>画布被机制内部塞满 —— 正是你想避开的拥挤</li>
+        <li>要读懂机制得在图上来回跳，不如一张卡片顺</li></ul></div>
+    </div>
+  </div>
+
+  <!-- ============ 方案 C ============ -->
+  <div class="approach">
+    <div class="a-head">
+      <div class="badge" style="background:#34c759">C</div>
+      <div>
+        <div class="a-title">默认折叠，按需展开</div>
+        <div class="a-tag">平时是干净地图，想钻研时一键变成机制图 —— 试着点下方按钮 ▼</div>
+      </div>
+      <div class="rec mid">下一步 · 锦上添花</div>
+    </div>
+    <div class="a-desc">默认 = 方案 A 的干净；机制三步折叠在节点内部，点「展开机制」才临时摊成子图，平时不占画布、不参与连线。</div>
+
+    <div class="grid">
+      <div class="pane">
+        <div class="pane-label">画布视图（可交互）</div>
+        <h4>画布上看到的</h4>
+        <div class="canvas">
+          <div class="node claim pulse" id="cClaim">
+            <div class="row1"><span class="dot"></span><span class="nm">蓝光扰乱昼夜节律</span><span class="pill">核心概念</span></div>
+            <div class="dt">蓝光通过神经内分泌通路抑制褪黑素分泌</div>
+            <div class="expander">
+              <span class="exp-btn" id="expBtn">⊕ 展开机制（3）</span>
+            </div>
+          </div>
+
+          <div class="mechwrap" id="mechWrap">
+            <div class="fan"><svg width="40" height="14"><path d="M20 0 V14 M20 14 l-3 -4 M20 14 l3 -4" stroke="#b8b8bf" fill="none"/></svg></div>
+            <div class="mechchain">
+              <div class="node mech"><div class="row1"><span class="dot"></span><span class="nm">ipRGCs 光感细胞</span><span class="pill">子节点</span></div></div>
+              <span class="edge"><span class="lbl">发送信号</span><svg width="10" height="12"><path d="M5 0 V12 M5 12 l-3 -4 M5 12 l3 -4" stroke="#b8b8bf" fill="none"/></svg></span>
+              <div class="node mech"><div class="row1"><span class="dot"></span><span class="nm">SCN 主时钟</span><span class="pill">子节点</span></div></div>
+              <span class="edge"><span class="lbl">抑制</span><svg width="10" height="12"><path d="M5 0 V12 M5 12 l-3 -4 M5 12 l3 -4" stroke="#b8b8bf" fill="none"/></svg></span>
+              <div class="node mech"><div class="row1"><span class="dot"></span><span class="nm">松果体与褪黑素</span><span class="pill">子节点</span></div></div>
+            </div>
+          </div>
+
+          <div class="fan" style="margin-top:6px"><svg width="160" height="22"><path d="M80 0 L20 22 M80 0 L140 22" stroke="#cfcfd6" fill="none" stroke-width="1.2"/></svg></div>
+          <div class="branchrow">
+            <div class="branch">
+              <span class="edge"><span class="lbl">对比</span></span>
+              <div class="node arg"><div class="row1"><span class="dot"></span><span class="nm">防蓝光眼镜无效</span><span class="pill">节点</span></div></div>
+            </div>
+            <div class="branch">
+              <span class="edge"><span class="lbl">引出</span></span>
+              <div class="node action"><div class="row1"><span class="dot"></span><span class="nm">根本解决方案</span><span class="pill">节点</span></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="pane">
+        <div class="pane-label">卡片视图</div>
+        <h4>点开节点看到的（与 A 相同，完整保留）</h4>
+        <div class="card">
+          <div class="ch"><span class="dot"></span><span class="t">蓝光扰乱昼夜节律</span><span class="pill">核心概念</span></div>
+          <div class="seg"><div class="sh"><b>机制概述</b><span class="typ text">文本</span></div>
+            <p>蓝光从眼睛直达大脑主时钟，最终抑制睡眠激素分泌的神经内分泌通路。</p></div>
+          <div class="seg"><div class="sh"><b>三步干扰过程</b><span class="typ time">时间线</span></div>
+            <ul class="steps">
+              <li>蓝光激活视网膜 ipRGCs 光感探测器</li>
+              <li>ipRGCs 经视网膜-下丘脑通路向 SCN 发"天亮了"假信号</li>
+              <li>SCN 抑制松果体褪黑素生产，导致清醒焦虑</li>
+            </ul></div>
+          <div class="seg"><div class="sh"><b>作者核心观点</b><span class="typ quote">引用</span></div>
+            <div class="quote">你只要还盯着发光的东西，SCN 就会持续兴奋…
+              <span class="by">— Romie Mushtaq, The Busy Brain Cure</span></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <div class="where"><div class="k">机制住在哪</div><div class="v" style="color:#34c759">折叠在节点里 · 按需现身</div></div>
+      <div class="pc good"><div class="k">优点</div><ul>
+        <li>默认干净（=A），想深挖一键展开（≈B）</li>
+        <li>子节点只在你要时才存在、才连线</li>
+        <li>一份信息一个家，不重复</li></ul></div>
+      <div class="pc bad"><div class="k">代价</div><ul>
+        <li>要多做"展开/折叠"交互</li>
+        <li>需要层级节点的数据结构支撑</li></ul></div>
+    </div>
+  </div>
+
+  <!-- ============ 建议 ============ -->
+  <div class="section-title">我的建议</div>
+  <div class="final">
+    <h3>先按 A 落地，把 C 留作下一步</h3>
+    <p>你这次的真实痛点是"画布被机制细节污染"，<b>方案 A 一刀就解决，而且那张漂亮的卡片几乎不用动</b> —— 某种意义上，你现在的卡片是对的，过度提取的子节点才是 bug。</p>
+    <p>方案 C 是锦上添花：等确认真有用户想"看因果链"，再补展开能力。方案 B 基本可以排除。</p>
+    <div class="pin">
+      <b>配套给提取层加一条硬规则：</b><br>
+      <code>机制/证据类的内部步骤不单独成节点，收进它所支撑的 claim 的卡片分区；只有能独立成立、且可能在别处复用或被再追问的「主张 / 反驳 / 行动」才升级为节点。</code>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  const btn = document.getElementById('expBtn');
+  const wrap = document.getElementById('mechWrap');
+  const claim = document.getElementById('cClaim');
+  let open = false;
+  btn.addEventListener('click', ()=>{
+    open = !open;
+    wrap.classList.toggle('open', open);
+    btn.textContent = open ? '⊖ 收起机制' : '⊕ 展开机制（3）';
+    claim.classList.toggle('pulse', !open);
+  });
+</script>
+</body>
+</html>
