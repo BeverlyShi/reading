@@ -11,11 +11,20 @@
 
 import type { CanvasCluster, CanvasNode } from '@/services/canvasService';
 
-/** 只读节点的固定尺寸（与 CanvasNode 组件样式一致：w-28 + 单行高度估值） */
+/** 旧（迁移前）小标签节点的固定尺寸（CanvasNode 回退渲染：w-28 + 单行高度估值） */
 export const NODE_W = 112; // tailwind w-28 = 7rem = 112px
 export const NODE_H = 34;
 /** 包围盒内边距 */
 export const CLUSTER_PADDING = 24;
+
+// 富卡片折叠态尺寸常量（与 CanvasNode 富卡片样式对齐；原型 .node 250 / .node.concept 262）
+const CARD_W_CONCEPT = 262;
+const CARD_W_POINT = 230;
+const CARD_HEAD = 38;    // 标题行高度
+const CARD_LINE = 18;    // 摘要每行高度
+const CARD_PAD = 16;     // 卡片上下留白
+const CARD_CHAR_PX = 13; // 中文字宽估值
+const MAX_SUMMARY_LINES = 3;
 /** 多簇兜底竖向错位步长（仅对未摆放的新簇生效，过渡用） */
 export const STAGGER_STEP_Y = 220;
 /** 自动摆放时簇与簇之间的竖向间距 */
@@ -34,7 +43,23 @@ export interface ClusterBox {
 }
 
 /**
+ * 折叠态尺寸估算（决策 A）：富节点按 role + summary 文本长度估算折叠卡片宽高；
+ * 旧（detail===null）节点回退小标签固定尺寸。布局只吃折叠态尺寸——展开后实测高度
+ * 由 RF 自行测量、与本估算无关（保住「浮起不挤位」）。本函数是 S4（BEV-131）布局输入契约。
+ */
+export function estimateCollapsedSize(node: CanvasNode): { w: number; h: number } {
+  if (!node.detail) return { w: NODE_W, h: NODE_H };
+  const w = node.detail.role === 'concept' ? CARD_W_CONCEPT : CARD_W_POINT;
+  const summary = node.detail.summary ?? '';
+  const charsPerLine = Math.max(1, Math.floor((w - 26) / CARD_CHAR_PX));
+  const lines = Math.min(MAX_SUMMARY_LINES, Math.max(1, Math.ceil(summary.length / charsPerLine)));
+  const h = CARD_HEAD + lines * CARD_LINE + CARD_PAD;
+  return { w, h };
+}
+
+/**
  * 由簇内节点（相对坐标）计算 group 的包围盒尺寸与归一偏移。
+ * 节点尺寸按折叠态估算（estimateCollapsedSize），富卡片远大于旧小标签。
  * 空簇返回一个最小盒。
  */
 export function computeClusterBox(nodes: CanvasNode[]): ClusterBox {
@@ -43,10 +68,11 @@ export function computeClusterBox(nodes: CanvasNode[]): ClusterBox {
   }
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const n of nodes) {
+    const { w, h } = estimateCollapsedSize(n);
     minX = Math.min(minX, n.positionX);
     minY = Math.min(minY, n.positionY);
-    maxX = Math.max(maxX, n.positionX + NODE_W);
-    maxY = Math.max(maxY, n.positionY + NODE_H);
+    maxX = Math.max(maxX, n.positionX + w);
+    maxY = Math.max(maxY, n.positionY + h);
   }
   return {
     width: maxX - minX + CLUSTER_PADDING * 2,

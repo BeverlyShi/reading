@@ -405,6 +405,13 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
 
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
 
+  // S3（BEV-130）：画布富节点「来自对话」请求滚动定位 → 确保左栏对话可见
+  // （ChatPanel 始终挂载但关闭时宽度为 0，不开则用户看不到定位结果）。滚动/高亮由 ChatPanel 消费信号完成。
+  const pendingScrollMessageId = useCanvasStore(s => s.pendingScrollMessageId);
+  useEffect(() => {
+    if (pendingScrollMessageId) setLeftPanelOpen(true);
+  }, [pendingScrollMessageId]);
+
   // 可调面板宽度（左栏对话 / 右侧画布·知识图谱）
   const leftWidth = usePanelWidthStore(s => s.leftWidth);
   const rightWidth = usePanelWidthStore(s => s.rightWidth);

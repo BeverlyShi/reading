@@ -35,6 +35,8 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
   const isSendingRef = useRef(false);
 
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
+  const pendingScrollMessageId = useCanvasStore(s => s.pendingScrollMessageId);
+  const consumeScrollToMessage = useCanvasStore(s => s.consumeScrollToMessage);
 
   const bookCtx = useMemo<BookContext>(() => ({
     bookId: book.id,
@@ -64,6 +66,20 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages, isLoading, isSearching]);
+
+  // S3（BEV-130）：响应画布富节点「来自对话」→ 滚动定位到对应消息并短暂高亮（决策 E）
+  useEffect(() => {
+    if (!pendingScrollMessageId) return;
+    const root = scrollRef.current;
+    const el = root?.querySelector<HTMLElement>(`[data-message-id="${pendingScrollMessageId}"]`);
+    consumeScrollToMessage(); // 无论是否命中都消费，避免信号滞留
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const HL = ['bg-primary/10', 'rounded-lg', 'transition-colors'];
+    el.classList.add(...HL);
+    const t = setTimeout(() => el.classList.remove(...HL), 1500);
+    return () => clearTimeout(t);
+  }, [pendingScrollMessageId, consumeScrollToMessage]);
 
   const handleSend = useCallback(async (text: string) => {
     if (isSendingRef.current) return;
@@ -295,6 +311,7 @@ function MessageBubble({ message, bookCtx }: { message: AIChatMessage; bookCtx: 
 
   return (
     <div
+      data-message-id={message.id}
       className={cn(
         'group flex flex-col min-w-0',
         isUser ? 'self-end items-end max-w-[88%]' : 'self-stretch items-start',
