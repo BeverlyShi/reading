@@ -34,8 +34,9 @@ const MAX_EDGES = 12;
 export interface ExtractedNode {
   id: string;
   label: string;
-  /** 富节点结构化详情；null = 无富内容（summary 与 sections 皆空），渲染层回退小标签 */
-  detail: NodeDetail | null;
+  /** 富节点结构化详情。S2 抽取的节点恒有 detail（内容稀薄时为卡片外壳 {role, 空摘要, 空积木}）；
+   *  null 严格保留给 S2 之前的旧节点（S1 契约），抽取层不再产出 null。 */
+  detail: NodeDetail;
 }
 
 export interface ExtractedEdge {
@@ -69,7 +70,7 @@ function buildUserPrompt(messageContent: string, ctx: BookContext): string {
 每个节点输出：
 · label：3-10 字标题，不要用「等 / …」省略，细节进 sections。
 · role："concept"（围绕展开的核心概念，分区丰富）或 "point"（机制/论点节点，可只有简短说明）。允许多个 concept。
-· summary：折叠态显示的一行摘要（concept 必填；point 可空）。
+· summary：折叠态显示的一行摘要。concept 必填；point 也尽量给一句（哪怕一句话概括），避免只有 label 的光杆节点。
 · sections：节点内分区数组，每项按内容选 type（只能用下面 5 种，不要发明新 type）：
    - text     文本/定义     { "type":"text","title":"","body":"" }
    - list     例子/并列后果  { "type":"list","title":"","items":["",""] }
@@ -158,12 +159,15 @@ export async function extractLogicGraph(
   return normalizeGraph(raw);
 }
 
-/** 把单个 raw 节点收敛为富节点详情；summary 与 sections 皆空 → null（与旧节点同构） */
-function toDetail(n: RawNode): NodeDetail | null {
+/**
+ * 把单个 raw 节点收敛为富节点详情。S2 产出的节点恒有 detail——即便 AI 只给了 label
+ * （摘要、积木皆空），也返回卡片外壳 {role, '', []}，由渲染层显示为「标题+角色标签」的
+ * 一致卡片，而非回退旧小标签。null 严格保留给 S2 之前的旧节点（S1 契约），此处不再产出 null。
+ */
+function toDetail(n: RawNode): NodeDetail {
   const role: NodeRole = n.role === 'concept' ? 'concept' : 'point';
   const summary = typeof n.summary === 'string' ? n.summary.trim() : '';
   const sections = sanitizeSections(n.sections);
-  if (summary === '' && sections.length === 0) return null;
   return { role, summary, sections };
 }
 

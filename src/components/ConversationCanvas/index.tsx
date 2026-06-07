@@ -48,7 +48,7 @@ import { RelationPicker } from './RelationPicker';
 import {
   computeClusterBox, staggerPosition, computeAutoPlacement, type ClusterBox,
 } from './canvasLayout';
-import { REL_LABEL_CN, type CanvasNode, type RelationshipType } from '@/services/canvasService';
+import { REL_LABEL_CN, type CanvasCluster, type CanvasNode, type RelationshipType } from '@/services/canvasService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
 
 const NODE_TYPES: NodeTypes = {
@@ -72,6 +72,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const addEdge = useCanvasStore(s => s.addEdge);
   const pendingFocus = useCanvasStore(s => s.pendingFocusClusterId);
   const consumeFocus = useCanvasStore(s => s.consumeFocus);
+  const requestScrollToMessage = useCanvasStore(s => s.requestScrollToMessage);
   const { fitView } = useReactFlow();
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -85,6 +86,8 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const [pendingEdge, setPendingEdge] = useState<{ source: string; target: string } | null>(null);
   // C3：检索无证据 / AI 判无关系时的手动关系回退（携带用户拖拽的两端 node_id）
   const [fallbackConn, setFallbackConn] = useState<{ source: string; target: string } | null>(null);
+  // S3：展开的富节点 id 集合（纯前端视图态、不落库；支持多开，展开浮起不参与布局位移）
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   // 给 length 全局 fitView 与 ResizeObserver 守卫用：聚焦进行中不抢镜头
@@ -96,17 +99,48 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     loadCanvas(bookId);
   }, [bookId, loadCanvas]);
 
+  // nodeId → 节点 / clusterId → 簇（点击分流、展开、跳转溯源共用）
+  const nodeById = useMemo(() => {
+    const m = new Map<string, CanvasNode>();
+    for (const n of nodes) m.set(n.id, n);
+    return m;
+  }, [nodes]);
+  const clusterById = useMemo(() => {
+    const m = new Map<string, CanvasCluster>();
+    for (const c of clusters) m.set(c.id, c);
+    return m;
+  }, [clusters]);
+
+  // S3：展开/收起富节点（多开；纯前端 state，不落库、不触发整图重排——浮起语义）
+  const handleToggleExpand = useCallback((nodeId: string) => {
+    setExpandedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(nodeId)) next.delete(nodeId); else next.add(nodeId);
+      return next;
+    });
+  }, []);
+
+  // S3：富节点「来自对话」→ 经共享信号请求左栏对话滚动定位到簇来源消息（决策 E）
+  const handleJumpToSource = useCallback((nodeId: string) => {
+    const node = nodeById.get(nodeId);
+    if (!node?.clusterId) return;
+    const sourceMessageId = clusterById.get(node.clusterId)?.sourceMessageId;
+    if (sourceMessageId) requestScrollToMessage(sourceMessageId);
+  }, [nodeById, clusterById, requestScrollToMessage]);
+
   // 选中态完全由本组件 state 驱动（不用 RF 内部选中，否则受控 nodes 重渲染会把它冲掉）
-  // 点击对象分流：子节点 → 节点卡片；簇背景 → 选中簇（删整簇）；两者互斥清空对方。
+  // 点击对象分流：富节点 → 展开（卡片内 header 处理，此处不响应）；旧节点 → 节点卡片；
+  // 簇背景 → 选中簇（删整簇）；各态互斥清空对方（决策 E）。
   const handleNodeClick: NodeMouseHandler = useCallback((_e, node) => {
     if (node.type === 'clusterGroup') {
       setSelectedClusterId(node.id);
       setSelectedCard(null);
     } else if (node.type === 'canvasNode') {
+      if (nodeById.get(node.id)?.detail) return; // 富节点点击=展开，不弹信息卡片
       setSelectedCard({ kind: 'node', id: node.id });
       setSelectedClusterId(null);
     }
-  }, []);
+  }, [nodeById]);
   // 点击边 → 边卡片（清簇选中）
   const handleEdgeClick: EdgeMouseHandler = useCallback((_e, edge) => {
     setSelectedCard({ kind: 'edge', id: edge.id });
@@ -117,13 +151,6 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     setSelectedClusterId(null);
     setSelectedCard(null);
   }, []);
-
-  // nodeId → 节点（onConnect 取 label / clusterId 用）
-  const nodeById = useMemo(() => {
-    const m = new Map<string, CanvasNode>();
-    for (const n of nodes) m.set(n.id, n);
-    return m;
-  }, [nodes]);
 
   // ── C3：手动连线建跨簇边 ─────────────────────────────────────────────────
   const onConnect: OnConnect = useCallback(async (conn) => {
@@ -253,12 +280,23 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
       });
       for (const n of nodes) {
         if (n.clusterId !== cluster.id) continue;
+        const isExpanded = expandedIds.has(n.id);
         children.push({
           id: n.id,
           type: 'canvasNode',
           parentId: cluster.id,
           position: { x: n.positionX + box.offsetX, y: n.positionY + box.offsetY },
-          data: { label: n.label },
+          data: {
+            label: n.label,
+            detail: n.detail,
+            expanded: isExpanded,
+            // 「来自对话」入口需簇有 source_message_id 才能跳转（旧簇为空则隐藏）
+            hasSource: !!cluster.sourceMessageId,
+            onToggleExpand: handleToggleExpand,
+            onJumpToSource: handleJumpToSource,
+          },
+          // 展开态浮起到所有簇之上（决策 C：basic 模式下 child z = max(zIndex, parentZ+1)）
+          zIndex: isExpanded ? 1000 : undefined,
           // 本期只支持选中/删整簇，节点本身不可选、不可删（删单节点 → v2）
           selectable: false,
           deletable: false,
@@ -268,7 +306,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...groups, ...children];
-  }, [clusters, nodes, clusterBoxes, selectedClusterId, highlightClusterId]);
+  }, [clusters, nodes, clusterBoxes, selectedClusterId, highlightClusterId, expandedIds, handleToggleExpand, handleJumpToSource]);
 
   const rfEdges: Edge[] = useMemo(() => {
     const list: Edge[] = edges.map(e => ({

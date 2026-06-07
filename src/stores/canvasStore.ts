@@ -17,6 +17,8 @@ interface CanvasStore {
   loading: boolean;
   /** 刚添加、待画布聚焦/高亮的簇 id（S3b：对话 → 画布即时反馈）。由消费方 fitView 后 consumeFocus 清空 */
   pendingFocusClusterId: string | null;
+  /** 待左栏对话滚动定位的消息 id（S3 BEV-130：画布富节点「来自对话」→ 对话）。ChatPanel 消费后 consumeScrollToMessage 清空 */
+  pendingScrollMessageId: string | null;
 
   /** 载入某本书的画布数据 */
   loadCanvas: (bookId: string) => Promise<void>;
@@ -26,6 +28,10 @@ interface CanvasStore {
   addEdge: (edge: CanvasEdge) => Promise<void>;
   /** 消费聚焦信号：画布完成 fitView/高亮后清空，避免重复触发 */
   consumeFocus: () => void;
+  /** 画布侧请求左栏对话滚动定位到某条消息（富节点「来自对话」入口触发） */
+  requestScrollToMessage: (messageId: string) => void;
+  /** 消费滚动定位信号：ChatPanel 滚动完成后清空 */
+  consumeScrollToMessage: () => void;
   /** 更新簇整体位置（拖整簇 / 自动摆放）：落库 + 同步内存 */
   updateClusterPosition: (clusterId: string, x: number, y: number, locked?: boolean) => Promise<void>;
   /** 更新节点相对位置（拖单节点）：落库 + 同步内存 */
@@ -43,6 +49,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   edges: [],
   loading: false,
   pendingFocusClusterId: null,
+  pendingScrollMessageId: null,
 
   loadCanvas: async (bookId) => {
     set({ loading: true, bookId });
@@ -70,6 +77,9 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   },
 
   consumeFocus: () => set({ pendingFocusClusterId: null }),
+
+  requestScrollToMessage: (messageId) => set({ pendingScrollMessageId: messageId }),
+  consumeScrollToMessage: () => set({ pendingScrollMessageId: null }),
 
   updateClusterPosition: async (clusterId, x, y, locked = true) => {
     await svc.updateClusterPosition(clusterId, x, y, locked);
@@ -99,5 +109,5 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     });
   },
 
-  reset: () => set({ bookId: null, clusters: [], nodes: [], edges: [], pendingFocusClusterId: null }),
+  reset: () => set({ bookId: null, clusters: [], nodes: [], edges: [], pendingFocusClusterId: null, pendingScrollMessageId: null }),
 }));

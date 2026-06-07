@@ -26,6 +26,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import { Sparkles, Undo2 } from 'lucide-react';
 import type { ExtractedGraph, ExtractedNode, ExtractedEdge } from '@/services/canvasExtractService';
+import { layoutCluster } from './canvasLayout';
 
 interface CanvasClusterPreviewProps {
   graph: ExtractedGraph;
@@ -93,17 +94,6 @@ function PreviewNodeComp({ id, data }: NodeProps<PreviewNode>) {
 
 const NODE_TYPES: NodeTypes = { preview: PreviewNodeComp as NodeTypes[string] };
 
-// ── 简易布局：≤6 节点排成每行 2 个的网格 ────────────────────────────────────────
-
-function layout(nodes: ExtractedNode[]): Record<string, { x: number; y: number }> {
-  const COLS = 2, GAP_X = 170, GAP_Y = 80;
-  const pos: Record<string, { x: number; y: number }> = {};
-  nodes.forEach((n, i) => {
-    pos[n.id] = { x: (i % COLS) * GAP_X, y: Math.floor(i / COLS) * GAP_Y };
-  });
-  return pos;
-}
-
 // ── 主组件 ──────────────────────────────────────────────────────────────────
 
 export function CanvasClusterPreview({ graph, onCancel, onConfirm }: CanvasClusterPreviewProps) {
@@ -146,7 +136,8 @@ export function CanvasClusterPreview({ graph, onCancel, onConfirm }: CanvasClust
     setEdges(prev => prev.filter(x => x.id !== edge.id));
   }, [pushHistory]);
 
-  const positions = useMemo(() => layout(nodes), [nodes]);
+  // S4：dagre 簇内分层布局（与入库共用 layoutCluster → 预览所见=入库所存）；删边/删节点后重排
+  const positions = useMemo(() => layoutCluster(nodes, edges), [nodes, edges]);
 
   const rfNodes: PreviewNode[] = useMemo(() => nodes.map(n => ({
     id: n.id,

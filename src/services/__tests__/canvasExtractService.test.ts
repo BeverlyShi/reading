@@ -3,7 +3,7 @@
  *
  * 纯确定性：mock appFetch / getApiKey，喂构造好的 DeepSeek 响应，断言 normalizeGraph 行为：
  *   - 富节点往返（concept + 5 积木）→ detail 完整
- *   - 空富内容（无 summary 无 sections）→ detail 收敛 null（与旧节点同构）
+ *   - 空富内容（无 summary 无 sections）→ 卡片外壳 {role, 空摘要, 空积木}（不再塌 null）
  *   - 坏 section 逐积木降级、不连累节点
  *   - relationship_type 非法 → 整条边丢弃；并列多边不被合并
  *   - 纯解释型（edges 空）正常；空 nodes → 空图
@@ -67,10 +67,10 @@ describe('extractLogicGraph / normalizeGraph（富节点）', () => {
     expect(g.edges).toEqual([]);
   });
 
-  it('空富内容（无 summary 无 sections）→ detail 收敛 null', async () => {
+  it('空富内容（无 summary 无 sections）→ 卡片外壳 {role, 空摘要, 空积木}，不再塌 null', async () => {
     mockResponse({ nodes: [{ index: 0, label: '神经炎症', role: 'point' }], edges: [] });
     const g = await run();
-    expect(g.nodes[0].detail).toBeNull();
+    expect(g.nodes[0].detail).toEqual({ role: 'point', summary: '', sections: [] });
   });
 
   it('坏 section 逐积木降级、不连累节点；role 非法兜底 point', async () => {
