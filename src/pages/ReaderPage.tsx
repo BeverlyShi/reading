@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, List, Settings2, Network, Layers, Maximize2, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { ChevronLeft, ChevronRight, List, Settings2, Layers, Maximize2, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
@@ -13,7 +13,6 @@ import { translate } from '@/services/translationService';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useMindmapPanel } from '@/hooks/useMindmapPanel';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
-import { KnowledgeGraphPanel } from '@/components/KnowledgeGraphPanel';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { FullscreenOverlay } from '@/components/FullscreenOverlay';
 import { useCanvasStore } from '@/stores/canvasStore';
@@ -372,24 +371,12 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
   }, [settingsLoaded, ready]);
 
 
-  // ── [DEV] Phase 1 KG 验收触发 ── 暂停，避免自动消耗 DeepSeek token (BEV-112)
-  // useEffect(() => {
-  //   if (!import.meta.env.DEV) return;
-  //   if (!book) return;
-  //   if (book.format === 'epub' && !ready) return;
-  //   import('@/services/kgPipeline/phase1Service').then(({ runPhase1 }) => {
-  //     runPhase1(getBook(), book, book.id, book.title ?? '');
-  //   });
-  // // eslint-disable-next-line react-hooks/exhaustive-deps
-  // }, [ready, book?.id]);
-
   // ── Mind map ──────────────────────────────────────────────────────────────
   const {
     panelOpen,
     activeRightPanel,
     markChapterRead,
     closeRightPanel,
-    handleReaderKgClick,
     handleCanvasClick,
     showRightPanel,
     handleActionBarInspire,
@@ -600,8 +587,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     };
   }, []);
 
-  // ── 右栏面板全屏（知识图谱 / 画布）：动画 + Esc 收进 FullscreenOverlay ──────
-  const [kgExpanded, setKgExpanded]             = useState(false);
+  // ── 右栏面板全屏（画布）：动画 + Esc 收进 FullscreenOverlay ──────
   const [canvasFullscreen, setCanvasFullscreen] = useState(false);
 
   // ── Edge cases ────────────────────────────────────────────────────────────
@@ -650,15 +636,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
               title="画布"
             >
               <Layers className="h-[15px] w-[15px]" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'knowledgegraph' && 'text-primary')}
-              onClick={handleReaderKgClick}
-              title="脑图"
-            >
-              <Network className="h-[15px] w-[15px]" />
             </Button>
             {/* Settings only for article format */}
             {book.format === 'article' && (
@@ -795,8 +772,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             )}
           </div>
 
-          {/* ── 右侧面板拖拽手柄（画布/知识图谱共用） ── */}
-          {book && panelOpen && (activeRightPanel === 'knowledgegraph' || activeRightPanel === 'canvas') && (
+          {/* ── 右侧面板拖拽手柄（画布） ── */}
+          {book && panelOpen && activeRightPanel === 'canvas' && (
             <ResizeHandle
               panel="right"
               width={rightWidth}
@@ -805,35 +782,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
               onReset={resetRightWidth}
               onActiveChange={setResizing}
             />
-          )}
-
-          {/* ── Knowledge Graph panel */}
-          {book && panelOpen && activeRightPanel === 'knowledgegraph' && (
-            <div style={{ width: rightWidth }} className="shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
-              <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
-                <span className="text-[12.5px] font-medium text-foreground/70">知识图谱</span>
-                <div className="flex items-center gap-2">
-                  <button
-                    className="text-muted-foreground/50 hover:text-foreground transition-colors"
-                    onClick={() => setKgExpanded(true)}
-                    title="全屏查看"
-                  >
-                    <Maximize2 size={13} />
-                  </button>
-                  <button
-                    className="text-muted-foreground/50 hover:text-foreground transition-colors"
-                    onClick={closeRightPanel}
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M18 6 6 18M6 6l12 12" />
-                    </svg>
-                  </button>
-                </div>
-              </div>
-              <div className="flex-1 min-h-0">
-                <KnowledgeGraphPanel bookId={book.id} />
-              </div>
-            </div>
           )}
 
           {/* ── Canvas panel */}
@@ -865,10 +813,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             </div>
           )}
 
-          {/* ── 右栏面板全屏 overlay（知识图谱 / 画布共用 FullscreenOverlay）── */}
-          <FullscreenOverlay open={kgExpanded} title="知识图谱" onClose={() => setKgExpanded(false)}>
-            <KnowledgeGraphPanel bookId={book.id} />
-          </FullscreenOverlay>
+          {/* ── 右栏面板全屏 overlay（画布）── */}
           <FullscreenOverlay open={canvasFullscreen} title="画布" onClose={() => setCanvasFullscreen(false)}>
             <ConversationCanvas bookId={book.id} />
           </FullscreenOverlay>
@@ -956,16 +901,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
             title="画布"
           >
             <Layers className="h-[15px] w-[15px]" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'knowledgegraph' && 'text-primary')}
-            style={glassIconStyle}
-            onClick={handleReaderKgClick}
-            title="脑图"
-          >
-            <Network className="h-[15px] w-[15px]" />
           </Button>
           <Sheet
             open={settingsOpen}
@@ -1259,8 +1194,8 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       </div>
 
 
-      {/* ── 右侧面板拖拽手柄（画布/知识图谱共用） ── */}
-      {book && panelOpen && (activeRightPanel === 'knowledgegraph' || activeRightPanel === 'canvas') && (
+      {/* ── 右侧面板拖拽手柄（画布） ── */}
+      {book && panelOpen && activeRightPanel === 'canvas' && (
         <ResizeHandle
           panel="right"
           width={rightWidth}
@@ -1269,35 +1204,6 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           onReset={resetRightWidth}
           onActiveChange={setResizing}
         />
-      )}
-
-      {/* ── Knowledge Graph panel */}
-      {book && panelOpen && activeRightPanel === 'knowledgegraph' && (
-        <div style={{ width: rightWidth }} className="shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
-          <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
-            <span className="text-[12.5px] font-medium text-foreground/70">知识图谱</span>
-            <div className="flex items-center gap-2">
-              <button
-                className="text-muted-foreground/50 hover:text-foreground transition-colors"
-                onClick={() => setKgExpanded(true)}
-                title="全屏查看"
-              >
-                <Maximize2 size={13} />
-              </button>
-              <button
-                className="text-muted-foreground/50 hover:text-foreground transition-colors"
-                onClick={closeRightPanel}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
-          </div>
-          <div className="flex-1 min-h-0">
-            <KnowledgeGraphPanel bookId={book.id} />
-          </div>
-        </div>
       )}
 
       {/* ── Canvas panel */}
@@ -1329,10 +1235,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
         </div>
       )}
 
-      {/* ── 右栏面板全屏 overlay（知识图谱 / 画布共用 FullscreenOverlay）── */}
-      <FullscreenOverlay open={kgExpanded} title="知识图谱" onClose={() => setKgExpanded(false)}>
-        <KnowledgeGraphPanel bookId={book.id} />
-      </FullscreenOverlay>
+      {/* ── 右栏面板全屏 overlay（画布）── */}
       <FullscreenOverlay open={canvasFullscreen} title="画布" onClose={() => setCanvasFullscreen(false)}>
         <ConversationCanvas bookId={book.id} />
       </FullscreenOverlay>

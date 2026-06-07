@@ -4,7 +4,7 @@ import { useTranslationStore } from '@/stores/translationStore';
 import { useBookImportPipeline } from '@/hooks/useBookImportPipeline'; // 重新启用：仅跑 Phase1 分块+向量化，Phase2 AI 已在 hook 内注释 (BEV-112)
 import type { Book } from '@/types/book';
 
-export type RightPanel = 'mindmap' | 'chat' | 'knowledgegraph' | 'canvas';
+export type RightPanel = 'mindmap' | 'chat' | 'canvas';
 
 interface UseMindmapPanelInput {
   book: Book | undefined | null;
@@ -50,15 +50,6 @@ export function useMindmapPanel({ book, getBook: _getBook, ready }: UseMindmapPa
     showRightPanel('mindmap');
   }, [activeRightPanel, panelOpen, setPanelOpen, showRightPanel]);
 
-  const handleReaderKgClick = useCallback(() => {
-    if (panelOpen && activeRightPanel === 'knowledgegraph') {
-      setPanelOpen(false);
-      setPreviousRightPanel(null);
-      return;
-    }
-    showRightPanel('knowledgegraph');
-  }, [activeRightPanel, panelOpen, setPanelOpen, showRightPanel]);
-
   const handleCanvasClick = useCallback(() => {
     if (panelOpen && activeRightPanel === 'canvas') {
       setPanelOpen(false);
@@ -92,7 +83,6 @@ export function useMindmapPanel({ book, getBook: _getBook, ready }: UseMindmapPa
     showRightPanel,
     closeRightPanel,
     handleReaderMindmapClick,
-    handleReaderKgClick,
     handleCanvasClick,
     handleActionBarInspire,
     inspiredText,
