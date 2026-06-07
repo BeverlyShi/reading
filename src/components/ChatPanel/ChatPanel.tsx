@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { cn } from '@/lib/utils';
@@ -10,11 +10,11 @@ import {
   type AIChatMessage,
   type BookContext,
 } from '@/services/aiChatService';
-import { extractLogicGraph, pickClusterRoot, type ExtractedGraph } from '@/services/canvasExtractService';
+import { extractLogicGraph, reviseLogicGraph, pickClusterRoot, type ExtractedGraph } from '@/services/canvasExtractService';
 import { isMessageExtracted } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
-import { CanvasClusterPreview } from '@/components/ConversationCanvas/CanvasClusterPreview';
+import { CanvasDraftBubble } from '@/components/ConversationCanvas/CanvasDraftBubble';
 import { layoutCluster } from '@/components/ConversationCanvas/canvasLayout';
 import type { Book } from '@/types/book';
 
@@ -23,6 +23,39 @@ interface ChatPanelProps {
   book: Book;
   currentChapter: string;
 }
+
+type Anchor = { nodeId: string; label: string };
+
+// BEV-134：对话内「提取草图会话」——临时态（B1），只进内存、不写聊天历史库；永久记录是画布。
+interface DraftTurn {
+  /** 触发这一版的用户气泡文字（首版为「提炼到画布」，后续为修正指令） */
+  requestText: string;
+  /** 该版草图；null = 抽取 / 重出进行中 */
+  graph: ExtractedGraph | null;
+  version: number;
+}
+interface DraftThread {
+  sourceMessageId: string;
+  sourceContent: string;
+  anchor: Anchor | null;
+  turns: DraftTurn[];
+  /** 抽取 / 重出进行中（单轮护栏：期间禁用输入） */
+  busy: boolean;
+  /** 落库进行中 */
+  applying: boolean;
+  error: string | null;
+}
+
+/** 取草图会话里最近一版「已生成」的图 */
+function lastReadyGraph(thread: DraftThread): ExtractedGraph | null {
+  for (let i = thread.turns.length - 1; i >= 0; i--) {
+    if (thread.turns[i].graph) return thread.turns[i].graph;
+  }
+  return null;
+}
+
+// S5 BEV-132：追问回答提炼时，新簇落在锚点节点正下方的竖向间距
+const ANCHOR_CHILD_GAP_Y = 220;
 
 export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelProps) {
   const [messages, setMessages] = useState<AIChatMessage[]>([]);
@@ -33,14 +66,21 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
   const isSendingRef = useRef(false);
 
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
+  const addCluster = useCanvasStore(s => s.addCluster);
+  const addEdge = useCanvasStore(s => s.addEdge);
   const pendingScrollMessageId = useCanvasStore(s => s.pendingScrollMessageId);
   const consumeScrollToMessage = useCanvasStore(s => s.consumeScrollToMessage);
   const pendingFollowup = useCanvasStore(s => s.pendingFollowup);
   const consumeFollowup = useCanvasStore(s => s.consumeFollowup);
 
   // S5 BEV-132：当前追问锚点（来自画布节点「深入追问」）；发送后绑定到对应回答消息上（仅内存）
-  const [followAnchor, setFollowAnchor] = useState<{ nodeId: string; label: string } | null>(null);
-  const anchorByMessageRef = useRef<Map<string, { nodeId: string; label: string }>>(new Map());
+  const [followAnchor, setFollowAnchor] = useState<Anchor | null>(null);
+  const anchorByMessageRef = useRef<Map<string, Anchor>>(new Map());
+
+  // BEV-134：当前活跃的草图会话（同一时间只允许一条）；本轮提炼/应用过的消息 id（让来源回答显示「已添加到画布」）
+  const [draftThread, setDraftThread] = useState<DraftThread | null>(null);
+  const [extractedIds, setExtractedIds] = useState<Set<string>>(new Set());
+  const [extractNotice, setExtractNotice] = useState<{ messageId: string; text: string } | null>(null);
 
   const bookCtx = useMemo<BookContext>(() => ({
     bookId: book.id,
@@ -59,6 +99,13 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
     loadCanvas(book.id);
   }, [book.id, loadCanvas]);
 
+  // 切书：清空临时草图会话与本轮提炼标记
+  useEffect(() => {
+    setDraftThread(null);
+    setExtractedIds(new Set());
+    setExtractNotice(null);
+  }, [book.id]);
+
   // 同步外部 initialContext
   useEffect(() => {
     if (initialContext) setContextText(initialContext);
@@ -76,7 +123,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, isLoading, isSearching]);
+  }, [messages, isLoading, isSearching, draftThread]);
 
   // S3（BEV-130）：响应画布富节点「来自对话」→ 滚动定位到对应消息并短暂高亮（决策 E）
   useEffect(() => {
@@ -92,7 +139,10 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
     return () => clearTimeout(t);
   }, [pendingScrollMessageId, consumeScrollToMessage]);
 
-  const handleSend = useCallback(async (text: string) => {
+  const correctionMode = !!draftThread;
+
+  // ── 正常问答发送 ──────────────────────────────────────────────────────────
+  const sendChat = useCallback(async (text: string) => {
     if (isSendingRef.current) return;
     isSendingRef.current = true;
 
@@ -120,13 +170,6 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
     const assistantMsg: AIChatMessage = { id: assistantId, role: 'assistant', content: '', createdAt: Date.now() };
     setMessages(prev => [...prev, assistantMsg]);
     setIsLoading(true);
-
-    const bookCtx: BookContext = {
-      bookId: book.id,
-      title: book.title,
-      author: book.author ?? '',
-      currentChapter,
-    };
 
     // 发送前的 history 不含刚加的 userMsg（sendMessage 内部会拼入）
     const historySnapshot = await loadHistory(book.id);
@@ -160,17 +203,185 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
         );
       },
     });
-  }, [contextText, book, currentChapter, followAnchor]);
+  }, [contextText, book.id, bookCtx, followAnchor]);
+
+  // ── BEV-134：提炼 → 草图会话 ───────────────────────────────────────────────
+  const handleExtract = useCallback(async (message: AIChatMessage) => {
+    if (draftThread) return; // 同一时间只允许一条草图会话
+    setExtractNotice(null);
+    const anchor = anchorByMessageRef.current.get(message.id) ?? null;
+    setDraftThread({
+      sourceMessageId: message.id,
+      sourceContent: message.content,
+      anchor,
+      turns: [{ requestText: '提炼到画布', graph: null, version: 1 }],
+      busy: true,
+      applying: false,
+      error: null,
+    });
+    try {
+      const g = await extractLogicGraph(message.content, bookCtx);
+      if (g.nodes.length === 0) {
+        setDraftThread(null);
+        setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的逻辑结构' });
+        return;
+      }
+      setDraftThread(prev => {
+        if (!prev || prev.sourceMessageId !== message.id) return prev;
+        const turns = prev.turns.slice();
+        turns[turns.length - 1] = { ...turns[turns.length - 1], graph: g };
+        return { ...prev, turns, busy: false };
+      });
+    } catch (err) {
+      console.error('[ChatPanel] 提炼失败:', err);
+      setDraftThread(null);
+      setExtractNotice({ messageId: message.id, text: `提炼失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` });
+    }
+  }, [draftThread, bookCtx]);
+
+  // ── BEV-134：单轮重出（修正态下的发送） ─────────────────────────────────────
+  const handleRevise = useCallback(async (text: string) => {
+    const thread = draftThread;
+    if (!thread || thread.busy || thread.applying) return;
+    const prevGraph = lastReadyGraph(thread);
+    if (!prevGraph) return;
+    const nextVersion = thread.turns.length + 1;
+    setDraftThread({
+      ...thread,
+      turns: [...thread.turns, { requestText: text, graph: null, version: nextVersion }],
+      busy: true,
+      error: null,
+    });
+    try {
+      const g = await reviseLogicGraph(prevGraph, text, bookCtx);
+      if (g.nodes.length === 0) {
+        // 重出为空 → 撤回这次修正轮，提示
+        setDraftThread(prev => prev && ({ ...prev, turns: prev.turns.slice(0, -1), busy: false, error: '重出结果为空，已撤回这次修正' }));
+        return;
+      }
+      setDraftThread(prev => {
+        if (!prev) return prev;
+        const turns = prev.turns.slice();
+        turns[turns.length - 1] = { ...turns[turns.length - 1], graph: g };
+        return { ...prev, turns, busy: false };
+      });
+    } catch (err) {
+      console.error('[ChatPanel] 重出失败:', err);
+      setDraftThread(prev => prev && ({ ...prev, turns: prev.turns.slice(0, -1), busy: false, error: `重出失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` }));
+    }
+  }, [draftThread, bookCtx]);
+
+  // 撤销到上一版（去掉最近一版重出）
+  const handleUndoDraft = useCallback(() => {
+    setDraftThread(prev => {
+      if (!prev || prev.busy || prev.applying) return prev;
+      const ready = prev.turns.filter(t => t.graph).length;
+      if (ready <= 1) return prev;
+      return { ...prev, turns: prev.turns.slice(0, -1), error: null };
+    });
+  }, []);
+
+  // 退出修正态（放弃当前草图会话）
+  const handleCancelDraft = useCallback(() => {
+    setDraftThread(prev => (prev && prev.applying ? prev : null));
+  }, []);
+
+  // ── BEV-134：应用到画布（复用原 handleConfirm 落库逻辑） ────────────────────
+  const handleApplyDraft = useCallback(async () => {
+    const thread = draftThread;
+    if (!thread || thread.busy || thread.applying) return;
+    const final = lastReadyGraph(thread);
+    if (!final || final.nodes.length === 0) return;
+
+    setDraftThread(prev => prev && ({ ...prev, applying: true, error: null }));
+
+    const now = Date.now();
+    const bookId = bookCtx.bookId;
+    const clusterId = crypto.randomUUID();
+    const anchor = thread.anchor;
+
+    // S5：带锚点且锚点节点仍在画布上 → 新簇落在锚点节点正下方并锁定；否则退回默认 (0,0) 未锁定（走画布自动竖向摆放）
+    const st = useCanvasStore.getState();
+    const anchorNode = anchor ? st.nodes.find(n => n.id === anchor.nodeId) : undefined;
+    const anchorCluster = anchorNode ? st.clusters.find(c => c.id === anchorNode.clusterId) : undefined;
+    const placeNear = !!(anchorNode && anchorCluster);
+    const cluster: CanvasCluster = {
+      id: clusterId,
+      bookId,
+      sourceMessageId: thread.sourceMessageId,
+      sourceQuote: thread.sourceContent.slice(0, 500),
+      positionX: placeNear ? anchorCluster!.positionX + anchorNode!.positionX : 0,
+      positionY: placeNear ? anchorCluster!.positionY + anchorNode!.positionY + ANCHOR_CHILD_GAP_Y : 0,
+      positionLocked: placeNear,
+      createdAt: now,
+    };
+    // S4：dagre 簇内分层布局，入库时算好坐标持久化（与草图共用 layoutCluster → 所见即所存）
+    const pos = layoutCluster(final.nodes, final.edges);
+    const nodes: CanvasNode[] = final.nodes.map((n) => ({
+      id: n.id,
+      bookId,
+      clusterId,
+      label: n.label,
+      detail: n.detail,
+      positionX: pos[n.id]?.x ?? 0,
+      positionY: pos[n.id]?.y ?? 0,
+      positionLocked: false,
+      createdAt: now,
+    }));
+    const edges: CanvasEdge[] = final.edges.map(e => ({
+      id: e.id,
+      bookId,
+      sourceNodeId: e.sourceNodeId,
+      targetNodeId: e.targetNodeId,
+      relationshipLabel: e.relationshipLabel,
+      relationshipType: e.relationshipType,
+      evidenceQuote: null,
+      edgeSource: 'batch',
+      createdAt: now,
+    }));
+    try {
+      await addCluster(cluster, nodes, edges);
+      // S5：带锚点 → 连一条「锚点 → 新簇根节点」的追问边
+      if (placeNear) {
+        const root = pickClusterRoot(final);
+        if (root) {
+          await addEdge({
+            id: crypto.randomUUID(),
+            bookId,
+            sourceNodeId: anchor!.nodeId,
+            targetNodeId: root.id,
+            relationshipLabel: '追问',
+            relationshipType: null,
+            evidenceQuote: null,
+            edgeSource: 'user',
+            createdAt: now,
+          });
+        }
+      }
+      setExtractedIds(prev => new Set(prev).add(thread.sourceMessageId));
+      setDraftThread(null);
+    } catch (err) {
+      console.error('[ChatPanel] 应用到画布失败:', err);
+      setDraftThread(prev => prev && ({ ...prev, applying: false, error: `应用到画布失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` }));
+    }
+  }, [draftThread, bookCtx.bookId, addCluster, addEdge]);
+
+  // 输入框发送：修正态走重出，否则走正常问答
+  const handleSend = useCallback((text: string) => {
+    if (correctionMode) return handleRevise(text);
+    return sendChat(text);
+  }, [correctionMode, handleRevise, sendChat]);
 
   const handleRemoveContext = useCallback(() => setContextText(null), []);
 
   const hasMessages = messages.length > 0;
 
-  // 流式占位：AI 回复在收到首个 token 前 content 为空。此时只显示 LoadingBubble，
-  // 不渲染空气泡；收到首个 token 后改由消息气泡承载，LoadingBubble 隐藏。
+  // 流式占位：AI 回复在收到首个 token 前 content 为空。此时只显示 LoadingBubble，不渲染空气泡。
   const lastMsg = messages[messages.length - 1];
   const awaitingFirstToken =
     isLoading && lastMsg?.role === 'assistant' && lastMsg.content === '';
+
+  const readyVersions = draftThread ? draftThread.turns.filter(t => t.graph).length : 0;
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -193,12 +404,49 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
                 : <MessageBubble
                     key={msg.id}
                     message={msg}
-                    bookCtx={bookCtx}
                     anchor={anchorByMessageRef.current.get(msg.id)}
+                    onExtract={handleExtract}
+                    drafting={draftThread?.sourceMessageId === msg.id}
+                    draftActive={correctionMode}
+                    justExtracted={extractedIds.has(msg.id)}
+                    notice={extractNotice?.messageId === msg.id ? extractNotice.text : null}
                   />,
             )}
             {isSearching && <SearchingIndicator />}
             {!isSearching && awaitingFirstToken && <LoadingBubble />}
+
+            {/* BEV-134：对话内草图会话（临时态，不写库） */}
+            {draftThread && (
+              <>
+                {draftThread.turns.map((turn, i) => {
+                  const isLast = i === draftThread.turns.length - 1;
+                  return (
+                    <Fragment key={i}>
+                      <div className="self-end items-end max-w-[88%] flex flex-col min-w-0">
+                        <div className="text-sm leading-relaxed text-foreground rounded-2xl rounded-tr-md px-3.5 py-2 bg-primary/15">
+                          {turn.requestText}
+                        </div>
+                      </div>
+                      <div className="self-stretch">
+                        <CanvasDraftBubble
+                          graph={turn.graph}
+                          version={turn.version}
+                          active={isLast && !!turn.graph && !draftThread.applying}
+                          applying={draftThread.applying}
+                          canUndo={readyVersions > 1}
+                          onApply={handleApplyDraft}
+                          onUndo={handleUndoDraft}
+                          onDiscard={handleCancelDraft}
+                        />
+                      </div>
+                    </Fragment>
+                  );
+                })}
+                {draftThread.error && (
+                  <div className="self-start text-[11px] text-destructive/80">{draftThread.error}</div>
+                )}
+              </>
+            )}
           </div>
         )}
       </div>
@@ -208,28 +456,33 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
         onRemoveContext={handleRemoveContext}
         onSend={handleSend}
         placeholder="向本书提问..."
-        anchor={followAnchor}
+        anchor={correctionMode ? null : followAnchor}
         onRemoveAnchor={() => setFollowAnchor(null)}
+        correctionMode={correctionMode}
+        correctionHint={!!draftThread && draftThread.turns.length === 1 && !!draftThread.turns[0].graph}
+        disabled={!!draftThread && (draftThread.busy || draftThread.applying)}
       />
     </div>
   );
 }
 
 /* ── Message bubble ── */
-// checking: 查询是否已提炼 / idle: 未提炼 / loading: 提炼中 / preview: 展示确认卡片
-// collapsed: 已生成但取消，结果缓存在内存，可「查看结果」重看 / added: 已添加到画布
-type ExtractState = 'checking' | 'idle' | 'loading' | 'preview' | 'collapsed' | 'added';
-
-// S5 BEV-132：追问回答提炼时，新簇落在锚点节点正下方的竖向间距
-const ANCHOR_CHILD_GAP_Y = 220;
 
 function MessageBubble({
-  message, bookCtx, anchor,
+  message, anchor, onExtract, drafting, draftActive, justExtracted, notice,
 }: {
   message: AIChatMessage;
-  bookCtx: BookContext;
   /** 该回答绑定的追问锚点（来自画布节点「深入追问」）；带锚点 → 提炼时自动连锚点边 */
-  anchor?: { nodeId: string; label: string };
+  anchor?: Anchor;
+  onExtract: (message: AIChatMessage) => void;
+  /** 该回答当前正处于活跃草图会话（显示「草图编辑中」） */
+  drafting: boolean;
+  /** 存在活跃草图会话（其它回答的提炼按钮置灰） */
+  draftActive: boolean;
+  /** 本轮已应用到画布 */
+  justExtracted: boolean;
+  /** 提炼提示（无结构 / 失败），仅来源回答展示 */
+  notice: string | null;
 }) {
   const isUser = message.role === 'user';
   const truncate = (t: string, max = 50) => t.length > max ? t.slice(0, max) + '...' : t;
@@ -245,129 +498,16 @@ function MessageBubble({
     return [null, message.content];
   })();
 
-  // ── 提炼到画布（仅 AI 消息） ──────────────────────────────────────────────
-  const addCluster = useCanvasStore(s => s.addCluster);
-  const addEdge = useCanvasStore(s => s.addEdge);
-  const [extractState, setExtractState] = useState<ExtractState>('checking');
-  const [graph, setGraph] = useState<ExtractedGraph | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  // 初始：该消息是否已提炼过
+  // 历史提炼状态：该消息此前是否已入库（挂载时查一次）
+  const [historyExtracted, setHistoryExtracted] = useState(false);
   useEffect(() => {
     if (isUser) return;
     let alive = true;
-    isMessageExtracted(message.id).then(done => {
-      if (alive) setExtractState(done ? 'added' : 'idle');
-    });
+    isMessageExtracted(message.id).then(done => { if (alive) setHistoryExtracted(done); });
     return () => { alive = false; };
   }, [isUser, message.id]);
 
-  const handleExtract = useCallback(async () => {
-    setExtractState('loading');
-    setNotice(null);
-    try {
-      const g = await extractLogicGraph(message.content, bookCtx);
-      if (g.nodes.length === 0) {
-        setExtractState('idle');
-        setNotice('本条回复未找到可提炼的逻辑结构');
-        return;
-      }
-      setGraph(g);
-      setExtractState('preview');
-    } catch (err) {
-      console.error('[ChatPanel] 提炼失败:', err);
-      setExtractState('idle');
-      setNotice(`提炼失败，请重试${err instanceof Error ? `（${err.message}）` : ''}`);
-    }
-  }, [message.content, bookCtx]);
-
-  // 取消：不丢弃已生成的图，折叠为「查看结果」，避免重新调用 AI
-  const handleCancelPreview = useCallback((edited: ExtractedGraph) => {
-    setGraph(edited);
-    setExtractState('collapsed');
-  }, []);
-
-  // 重新打开缓存的结果
-  const handleReopen = useCallback(() => {
-    setExtractState('preview');
-  }, []);
-
-  const handleConfirm = useCallback(async (final: ExtractedGraph) => {
-    const now = Date.now();
-    const bookId = bookCtx.bookId;
-    const clusterId = crypto.randomUUID();
-
-    // S5：带锚点且锚点节点仍在画布上 → 新簇落在锚点节点正下方并锁定（就近、连线不跨屏）；
-    //     锚点已被删除 / 无锚点 → 退回默认 (0,0) 未锁定（走画布自动竖向摆放）。
-    const st = useCanvasStore.getState();
-    const anchorNode = anchor ? st.nodes.find(n => n.id === anchor.nodeId) : undefined;
-    const anchorCluster = anchorNode ? st.clusters.find(c => c.id === anchorNode.clusterId) : undefined;
-    const placeNear = !!(anchorNode && anchorCluster);
-    const cluster: CanvasCluster = {
-      id: clusterId,
-      bookId,
-      sourceMessageId: message.id,
-      sourceQuote: message.content.slice(0, 500),
-      positionX: placeNear ? anchorCluster!.positionX + anchorNode!.positionX : 0,
-      positionY: placeNear ? anchorCluster!.positionY + anchorNode!.positionY + ANCHOR_CHILD_GAP_Y : 0,
-      positionLocked: placeNear,
-      createdAt: now,
-    };
-    // S4：dagre 簇内分层布局，入库时算好坐标持久化（与预览共用 layoutCluster → 所见即所存）
-    const pos = layoutCluster(final.nodes, final.edges);
-    const nodes: CanvasNode[] = final.nodes.map((n) => ({
-      id: n.id,
-      bookId,
-      clusterId,
-      label: n.label,
-      // 抽取层（S2）产出的富节点详情；无富内容时为 null（渲染回退小标签）
-      detail: n.detail,
-      positionX: pos[n.id]?.x ?? 0,
-      positionY: pos[n.id]?.y ?? 0,
-      positionLocked: false,
-      createdAt: now,
-    }));
-    const edges: CanvasEdge[] = final.edges.map(e => ({
-      id: e.id,
-      bookId,
-      sourceNodeId: e.sourceNodeId,
-      targetNodeId: e.targetNodeId,
-      relationshipLabel: e.relationshipLabel,
-      relationshipType: e.relationshipType,
-      evidenceQuote: null,
-      edgeSource: 'batch',
-      createdAt: now,
-    }));
-    try {
-      await addCluster(cluster, nodes, edges);
-      // S5：带锚点 → 连一条「锚点 → 新簇根节点」的追问边（relationshipType=null + label '追问' + user）
-      if (placeNear) {
-        const root = pickClusterRoot(final);
-        if (root) {
-          await addEdge({
-            id: crypto.randomUUID(),
-            bookId,
-            sourceNodeId: anchor!.nodeId,
-            targetNodeId: root.id,
-            relationshipLabel: '追问',
-            relationshipType: null,
-            evidenceQuote: null,
-            edgeSource: 'user',
-            createdAt: now,
-          });
-        }
-      }
-      setGraph(null);
-      setNotice(null);
-      setExtractState('added');
-    } catch (err) {
-      console.error('[ChatPanel] 添加到画布失败:', err);
-      // 保持卡片打开，让用户重试
-      setNotice(`添加失败，请重试${err instanceof Error ? `（${err.message}）` : ''}`);
-    }
-  }, [addCluster, addEdge, anchor, bookCtx.bookId, message.id, message.content]);
-
-  const isLoading = extractState === 'loading';
+  const extracted = justExtracted || historyExtracted;
   const canShowButton = !isUser && bodyText.trim().length > 0;
 
   return (
@@ -381,12 +521,9 @@ function MessageBubble({
       <div
         className={cn(
           'text-sm leading-relaxed text-foreground',
-          // 用户：右对齐浅主色气泡，靠侧上角收小形成对话指向
-          // AI：无气泡、铺满整栏，最大化阅读宽度
           isUser
             ? 'rounded-2xl rounded-tr-md px-3.5 py-2 bg-primary/15'
             : 'w-full',
-          isLoading && !isUser && 'border-l-2 border-primary/40 pl-3',
         )}
       >
         {quoteText && (
@@ -413,60 +550,42 @@ function MessageBubble({
         )}
       </div>
 
-        {/* 提炼入口 / 状态行（仅 AI 消息） */}
-        {canShowButton && (
-          <div className="flex justify-end mt-0.5 min-h-[18px]">
-            {extractState === 'idle' && (
-              <button
-                type="button"
-                onClick={handleExtract}
-                className={cn(
-                  'inline-flex items-center gap-1 text-[12px] transition-opacity opacity-0 group-hover:opacity-100',
-                  anchor ? 'text-anchor hover:brightness-110' : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Sparkles className="h-3 w-3" />
-                {anchor ? `提炼到画布 · 连到「${anchor.label}」` : '提炼到画布'}
-              </button>
-            )}
-            {extractState === 'loading' && (
-              <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
-                <Sparkles className="h-3 w-3 animate-pulse" />
-                正在提炼…
-              </span>
-            )}
-            {extractState === 'collapsed' && (
-              <button
-                type="button"
-                onClick={handleReopen}
-                className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground"
-              >
-                <Sparkles className="h-3 w-3" />
-                查看结果
-              </button>
-            )}
-            {extractState === 'added' && (
-              <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground/60">
-                <Sparkles className="h-3 w-3" />
-                已添加到画布
-              </span>
-            )}
-          </div>
-        )}
+      {/* 提炼入口 / 状态行（仅 AI 消息） */}
+      {canShowButton && (
+        <div className="flex justify-end mt-0.5 min-h-[18px]">
+          {extracted ? (
+            <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground/60">
+              <Sparkles className="h-3 w-3" />
+              已添加到画布
+            </span>
+          ) : drafting ? (
+            <span className="inline-flex items-center gap-1 text-[12px] text-primary">
+              <Sparkles className="h-3 w-3 animate-pulse" />
+              草图编辑中…
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onExtract(message)}
+              disabled={draftActive}
+              title={draftActive ? '请先处理当前草图' : undefined}
+              className={cn(
+                'inline-flex items-center gap-1 text-[12px] transition-opacity opacity-0 group-hover:opacity-100',
+                'disabled:opacity-30 disabled:cursor-not-allowed',
+                anchor ? 'text-anchor hover:brightness-110' : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Sparkles className="h-3 w-3" />
+              {anchor ? `提炼到画布 · 连到「${anchor.label}」` : '提炼到画布'}
+            </button>
+          )}
+        </div>
+      )}
 
-        {/* 提示（无结构 / 提炼失败 / 添加失败） */}
-        {notice && (extractState === 'idle' || extractState === 'preview') && (
-          <div className="text-[11px] text-destructive/80 mt-0.5 text-right">{notice}</div>
-        )}
-
-        {/* 确认卡片迷你图 */}
-        {extractState === 'preview' && graph && (
-          <CanvasClusterPreview
-            graph={graph}
-            onCancel={handleCancelPreview}
-            onConfirm={handleConfirm}
-          />
-        )}
+      {/* 提示（无结构 / 提炼失败） */}
+      {notice && (
+        <div className="text-[11px] text-destructive/80 mt-0.5 text-right">{notice}</div>
+      )}
     </div>
   );
 }

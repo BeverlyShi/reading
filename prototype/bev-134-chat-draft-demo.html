@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>BEV-134 · 对话式修正抽取 · 视觉骨架草图 + 单轮修正 · 交互原型</title>
+<style>
+  /* ───────────────────────────────────────────────────────────────────────
+     配色与本地 App 一致：中性灰阶主题（App.css :root 浅色）+ 5 积木语义色。
+     沿用 bev-132 原型的对话气泡 / 节点卡片 / 关系边样式。
+     ─────────────────────────────────────────────────────────────────────── */
+  :root{
+    --background:#ffffff; --foreground:#252525; --card:#ffffff;
+    --muted:#f5f5f5; --muted-fg:#8e8e8e; --border:#e6e6e6;
+    --primary:#2f2f2f; --primary-fg:#fafafa; --ring:#b4b4b4; --radius:10px;
+    --edge:#9aa1ab; --accent:#6366f1; --accent-soft:#eef0fe; --accent-border:#d8dbfb;
+    --shadow-sm:0 1px 2px rgba(20,20,20,.05);
+    --shadow-md:0 4px 14px rgba(20,20,20,.08),0 1px 3px rgba(20,20,20,.06);
+    --shadow-lg:0 10px 30px rgba(20,20,20,.13),0 2px 6px rgba(20,20,20,.07);
+    --t-text-bg:rgba(100,116,139,.15); --t-text-fg:#475569;
+    --t-list-bg:rgba(245,158,11,.15);  --t-list-fg:#b45309;
+    --t-table-bg:rgba(99,102,241,.15); --t-table-fg:#4f46e5;
+    --t-tl-bg:rgba(20,184,166,.15);    --t-tl-fg:#0d9488;
+    --t-quote-bg:rgba(249,115,22,.15); --t-quote-fg:#c2410c;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    font-family:-apple-system,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    background:var(--background);color:var(--foreground);
+    display:flex;flex-direction:column;height:100vh;overflow:hidden;
+    -webkit-font-smoothing:antialiased;font-size:13px;
+  }
+  button{font:inherit}
+
+  /* 顶栏 */
+  .topbar{display:flex;align-items:center;justify-content:space-between;
+    padding:10px 18px;border-bottom:1px solid var(--border);background:var(--card);flex:0 0 auto}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:14px}
+  .brand .badge{font-size:11px;font-weight:500;color:#fff;background:var(--primary);border-radius:20px;padding:2px 10px}
+  .top-right{display:flex;align-items:center;gap:12px}
+  .hint{font-size:12px;color:var(--muted-fg)}
+  .btn{font-size:12.5px;border:1px solid var(--border);background:var(--card);color:var(--foreground);
+    padding:6px 12px;border-radius:8px;cursor:pointer;transition:.15s}
+  .btn:hover{border-color:var(--ring);background:var(--muted)}
+
+  .main{display:flex;flex:1 1 auto;min-height:0}
+
+  /* 左：对话 */
+  .chat{flex:0 0 42%;max-width:520px;min-width:380px;border-right:1px solid var(--border);
+    background:var(--card);display:flex;flex-direction:column;min-height:0}
+  .chat-head{padding:12px 16px;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted-fg)}
+  .chat-head b{color:var(--foreground)}
+  .chat-scroll{overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:14px;flex:1 1 auto}
+  .msg{max-width:96%;display:flex;flex-direction:column;animation:rise .3s ease}
+  @keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .msg.user{align-self:flex-end;align-items:flex-end}
+  .msg.ai{align-self:flex-start;width:96%}
+  .bubble{border-radius:14px;padding:10px 13px;font-size:13px;line-height:1.62}
+  .msg.user .bubble{background:var(--primary);color:var(--primary-fg);border-bottom-right-radius:4px}
+  .msg.ai .bubble{background:var(--muted);border:1px solid var(--border);border-bottom-left-radius:4px}
+  .msg.ai .bubble p{margin:0 0 7px}
+  .msg.ai .bubble p:last-child{margin:0}
+  .msg.ai .bubble .lead{font-weight:600}
+  .msg.ai .bubble b{font-weight:600}
+
+  /* 回答上的「提炼到画布」按钮 */
+  .act-row{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+  .viz-btn{display:inline-flex;align-items:center;gap:7px;align-self:flex-start;
+    font-size:12px;font-weight:600;color:var(--primary-fg);background:var(--primary);
+    border:none;border-radius:8px;padding:8px 13px;cursor:pointer;transition:.15s}
+  .viz-btn:hover{filter:brightness(1.18)}
+  .viz-btn:disabled{opacity:.45;cursor:not-allowed;filter:none}
+
+  /* ── 草图气泡（视觉骨架） ── */
+  .draft{margin-top:4px}
+  .draft-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px}
+  .draft-title{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;color:var(--accent)}
+  .draft-ver{font-size:10.5px;color:var(--muted-fg);background:var(--card);border:1px solid var(--border);
+    border-radius:20px;padding:1px 8px}
+  .skeleton{background:var(--card);border:1px dashed var(--accent-border);border-radius:11px;
+    padding:10px 8px 6px;}
+  .skeleton svg{display:block;width:100%;height:auto}
+  .sk-box{fill:var(--card);stroke:var(--edge);stroke-width:1.4;rx:8}
+  .sk-box.core{fill:#f3f4ff;stroke:var(--accent);stroke-width:1.7}
+  .sk-box.flag{stroke:#dc6803;stroke-width:1.8;fill:#fff7ed}
+  .sk-t{font-size:11px;fill:var(--foreground);font-weight:500}
+  .sk-t.core{fill:var(--accent);font-weight:700}
+  .sk-line{stroke:var(--edge);stroke-width:1.5;fill:none}
+  .sk-line.flag{stroke:#dc6803;stroke-width:2;stroke-dasharray:5 3}
+  .sk-cap{font-size:9.5px;fill:var(--muted-fg)}
+  .sk-cap.par{fill:var(--accent);font-weight:600}
+  .sk-cap.flag{fill:#dc6803;font-weight:600}
+  .draft-note{margin-top:8px;font-size:11px;line-height:1.5;color:var(--muted-fg);
+    display:flex;gap:6px;align-items:flex-start}
+  .draft-note.warn{color:#b45309}
+  .draft-note .ic{flex:0 0 auto}
+  .draft-actions{margin-top:9px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .draft-actions .apply{font-size:12px;font-weight:600;color:var(--primary-fg);background:var(--accent);
+    border:none;border-radius:8px;padding:7px 13px;cursor:pointer;transition:.15s}
+  .draft-actions .apply:hover{filter:brightness(1.08)}
+  .draft-actions .undo{font-size:12px;color:var(--muted-fg);background:none;border:1px solid var(--border);
+    border-radius:8px;padding:7px 11px;cursor:pointer;transition:.15s}
+  .draft-actions .undo:hover{border-color:var(--ring);color:var(--foreground)}
+  .draft-actions .undo:disabled{opacity:.4;cursor:not-allowed}
+  .fix-hint{margin-top:7px;font-size:11px;color:var(--accent);background:var(--accent-soft);
+    border:1px solid var(--accent-border);border-radius:8px;padding:6px 9px;cursor:pointer;transition:.15s}
+  .fix-hint:hover{filter:brightness(.98);background:#e6e9ff}
+  .fix-hint b{font-weight:700}
+  .applied{margin-top:8px;display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--accent);font-weight:600}
+
+  /* 输入区 */
+  .composer{flex:0 0 auto;border-top:1px solid var(--border);background:var(--card);padding:10px 14px 12px}
+  .composer-row{display:flex;gap:8px;align-items:flex-end}
+  .composer textarea{flex:1;resize:none;border:1px solid var(--border);border-radius:10px;padding:9px 11px;
+    font:inherit;font-size:13px;line-height:1.5;color:var(--foreground);background:var(--background);
+    min-height:40px;max-height:120px;outline:none;transition:.15s}
+  .composer textarea:focus{border-color:var(--ring)}
+  .composer textarea::placeholder{color:var(--muted-fg)}
+  .send-btn{flex:0 0 auto;width:40px;height:40px;border:none;border-radius:10px;background:var(--primary);
+    color:var(--primary-fg);font-size:16px;cursor:pointer;transition:.15s}
+  .send-btn:hover{filter:brightness(1.15)}
+  .send-btn:disabled{opacity:.4;cursor:not-allowed}
+
+  /* 右：画布 */
+  .canvas-wrap{flex:1 1 auto;display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+  .canvas-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+    padding:9px 16px;border-bottom:1px solid var(--border);background:var(--card);font-size:12px;flex:0 0 auto}
+  .legend{display:flex;align-items:center;gap:10px;color:var(--muted-fg)}
+  .legend .lg-title{color:var(--foreground);font-weight:600}
+  .lg-item{display:inline-flex;align-items:center;gap:6px;font-size:11.5px}
+  .lg-line{width:22px;height:0;border-top:2px solid var(--edge)}
+  .canvas-scroll{flex:1 1 auto;overflow:auto;position:relative;
+    background:radial-gradient(circle at 1px 1px,#e9e9e9 1px,transparent 0) 0 0/22px 22px,var(--background)}
+  .canvas-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:10px;color:var(--muted-fg);text-align:center;padding:0 40px}
+  .canvas-empty .big{font-size:34px;opacity:.5}
+  .canvas-empty .ttl{font-size:14px;color:var(--foreground);font-weight:600}
+  .canvas-empty .sub{font-size:12.5px;line-height:1.6;max-width:320px}
+  .canvas-inner{position:relative;width:900px;height:760px;margin:14px}
+  svg.edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
+  .edge-path{fill:none;stroke:var(--edge);stroke-width:1.7;opacity:0;transition:opacity .5s}
+  .edge-path.show{opacity:.85}
+  .edge-label{position:absolute;transform:translate(-50%,-50%);z-index:2;font-size:11px;color:var(--muted-fg);
+    background:var(--card);border:1px solid var(--border);border-radius:6px;padding:1px 7px;white-space:nowrap;
+    opacity:0;transition:opacity .5s;pointer-events:none}
+  .edge-label.show{opacity:1}
+
+  .node{position:absolute;width:212px;background:var(--card);border:1px solid var(--border);
+    border-radius:14px;box-shadow:var(--shadow-sm);z-index:2;cursor:pointer;
+    opacity:0;transform:translateY(10px) scale(.96);
+    transition:opacity .5s ease,transform .5s ease,box-shadow .2s,border-color .2s}
+  .node.show{opacity:1;transform:none}
+  .node:hover{border-color:var(--ring);box-shadow:var(--shadow-md)}
+  .node.concept{width:226px}
+  .node.expanded{box-shadow:var(--shadow-lg);border-color:var(--primary);z-index:5}
+  .node-head{display:flex;align-items:center;gap:8px;padding:11px 13px 9px}
+  .node-dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:var(--primary);display:none}
+  .node.concept .node-dot{display:block}
+  .node-title{flex:1;font-size:13px;font-weight:600;line-height:1.3}
+  .node-kind{font-size:10px;color:var(--muted-fg);font-weight:500;border:1px solid var(--border);
+    border-radius:4px;padding:0 5px;line-height:15px;flex:0 0 auto}
+  .chev{color:var(--muted-fg);font-size:14px;transition:transform .25s;flex:0 0 auto}
+  .node.expanded .chev{transform:rotate(90deg)}
+  .node-summary{padding:0 13px 12px;font-size:12px;color:var(--muted-fg);line-height:1.5;
+    display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .node.expanded .node-summary{display:none}
+  .node-body{max-height:0;overflow:hidden;transition:max-height .3s ease}
+  .node.expanded .node-body{max-height:600px}
+  .node-body-inner{padding:2px 13px 13px;display:flex;flex-direction:column;gap:11px}
+  .sec-t{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;margin-bottom:5px;opacity:.85}
+  .sub-tag{font-size:9.5px;font-weight:600;border-radius:4px;padding:1px 6px}
+  .tag-list{background:var(--t-list-bg);color:var(--t-list-fg)}
+  .tag-text{background:var(--t-text-bg);color:var(--t-text-fg)}
+  .sec p{margin:0;font-size:12px;line-height:1.6;opacity:.9}
+  .sec ul{margin:0;padding-left:16px}
+  .sec li{font-size:12px;line-height:1.7;opacity:.9}
+
+  /* 三步引导 */
+  .steps{position:absolute;top:54px;right:18px;z-index:9;background:var(--card);border:1px solid var(--border);
+    border-radius:12px;box-shadow:var(--shadow-md);padding:11px 13px;width:248px}
+  .steps h4{margin:0 0 9px;font-size:11.5px;color:var(--muted-fg);font-weight:600;letter-spacing:.3px}
+  .step{display:flex;gap:9px;align-items:flex-start;padding:5px 0;font-size:12px;color:var(--muted-fg);transition:.2s}
+  .step .num{flex:0 0 auto;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--border);
+    display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:600;color:var(--muted-fg);transition:.2s}
+  .step.active{color:var(--foreground)}
+  .step.active .num{border-color:var(--accent);background:var(--accent);color:#fff}
+  .step.done{color:var(--foreground)}
+  .step.done .num{border-color:var(--accent);color:var(--accent)}
+  .step.done .num::after{content:"✓"}
+  .step.done .num span{display:none}
+
+  .foot{padding:7px 16px;border-top:1px solid var(--border);background:var(--card);
+    font-size:11.5px;color:var(--muted-fg);text-align:center;flex:0 0 auto}
+  .typing{display:inline-flex;gap:3px;padding:2px 0}
+  .typing i{width:6px;height:6px;border-radius:50%;background:var(--muted-fg);opacity:.5;animation:blink 1s infinite}
+  .typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}
+  @keyframes blink{0%,100%{opacity:.25}50%{opacity:.8}}
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">深度阅读器 · 对话画布
+      <span class="badge">BEV-134 · 对话式修正抽取（草图 + 单轮修正）</span>
+    </div>
+    <div class="top-right">
+      <span class="hint">跟着右侧三步走：提炼 → 说一句修正 → 应用落画布</span>
+      <button class="btn" id="resetBtn">↺ 重置</button>
+    </div>
+  </div>
+
+  <div class="main">
+    <!-- 左：对话 -->
+    <div class="chat">
+      <div class="chat-head">正在阅读 · <b>《忙碌的大脑》</b> · 与 AI 对话</div>
+      <div class="chat-scroll" id="chatScroll">
+        <div class="msg user"><div class="bubble">什么是「慢性压力」？它会怎样影响大脑？</div></div>
+        <div class="msg ai">
+          <div class="bubble">
+            <p class="lead">慢性压力，是由长期持续的压力源引起、让人感觉看不到尽头的高压状态。</p>
+            <p>它会<b>同时</b>引发神经炎症（IL-1）、损害海马体、扰乱 HPA 轴 —— 多条机制<b>并行</b>，最终汇成一系列脑健康疾病。</p>
+            <div class="act-row">
+              <button class="viz-btn" id="extractBtn">✦ 提炼到画布</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="composer">
+        <div class="composer-row">
+          <textarea id="chatInput" rows="1" placeholder="点上方「提炼到画布」开始，草图出来后可在这里说一句修正…"></textarea>
+          <button class="send-btn" id="sendBtn" title="发送">↑</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右：画布 -->
+    <div class="canvas-wrap">
+      <div class="canvas-toolbar">
+        <div class="legend">
+          <span class="lg-title">正式画布</span>
+          <span class="lg-item"><span class="lg-line"></span>因果关系</span>
+          <span class="lg-item" style="color:var(--muted-fg)">· 富卡片可点开看积木内容</span>
+        </div>
+      </div>
+      <div class="canvas-scroll" id="canvasScroll">
+        <div class="canvas-empty" id="canvasEmpty">
+          <div class="big">🗺️</div>
+          <div class="ttl">画布还是空的</div>
+          <div class="sub">对话里的「草图」只是试衣间里的草稿。<br/>确认结构没问题后点「应用到画布」，正式的富卡片知识图才会落到这里。</div>
+        </div>
+        <div class="canvas-inner" id="canvasInner" style="display:none">
+          <svg class="edges" id="edgesSvg" viewBox="0 0 900 760" preserveAspectRatio="none"></svg>
+        </div>
+      </div>
+
+      <div class="steps">
+        <h4>交互三步</h4>
+        <div class="step active" id="st1"><span class="num"><span>1</span></span><div>点「提炼到画布」→ 对话里出<b>视觉骨架草图</b></div></div>
+        <div class="step" id="st2"><span class="num"><span>2</span></span><div>看出结构错了 → 在输入框<b>说一句修正</b> → 重出整张草图</div></div>
+        <div class="step" id="st3"><span class="num"><span>3</span></span><div>结构对了 → 点<b>「应用到画布」</b>落成正式富卡片图</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot">原型仅演示交互与版式 · 数据为示例 · 草图=对话内试衣间，画布=确认后的永久知识网</div>
+
+<script>
+/* ───────────── 视觉骨架 SVG ───────────── */
+// 第一版草图：AI 把 3 个并列后果错串成一条因果链（头号结构错误）
+const SK_WRONG = `
+<svg viewBox="0 0 360 286" xmlns="http://www.w3.org/2000/svg">
+  <rect class="sk-box core" x="118" y="6"   width="124" height="34" rx="8"/>
+  <text class="sk-t core" x="180" y="27" text-anchor="middle">慢性压力</text>
+  <rect class="sk-box" x="118" y="64"  width="124" height="32" rx="8"/>
+  <text class="sk-t" x="180" y="84" text-anchor="middle">神经炎症</text>
+  <rect class="sk-box" x="118" y="120" width="124" height="32" rx="8"/>
+  <text class="sk-t" x="180" y="140" text-anchor="middle">海马体损伤</text>
+  <rect class="sk-box" x="118" y="176" width="124" height="32" rx="8"/>
+  <text class="sk-t" x="180" y="196" text-anchor="middle">HPA 轴紊乱</text>
+  <rect class="sk-box flag" x="110" y="234" width="140" height="34" rx="8"/>
+  <text class="sk-t" x="180" y="255" text-anchor="middle">脑健康疾病</text>
+  <path class="sk-line flag" d="M180 40 L180 62"/>
+  <path class="sk-line flag" d="M180 96 L180 118"/>
+  <path class="sk-line flag" d="M180 152 L180 174"/>
+  <path class="sk-line flag" d="M180 208 L180 232"/>
+  <text class="sk-cap flag" x="188" y="55"  text-anchor="start">导致</text>
+  <text class="sk-cap flag" x="188" y="111" text-anchor="start">导致</text>
+  <text class="sk-cap flag" x="188" y="167" text-anchor="start">导致</text>
+  <text class="sk-cap flag" x="188" y="223" text-anchor="start">导致</text>
+</svg>`;
+
+// 修正后草图：3 个机制各自挂在「慢性压力」下、彼此并列，再共同汇入「脑健康疾病」
+const SK_RIGHT = `
+<svg viewBox="0 0 360 250" xmlns="http://www.w3.org/2000/svg">
+  <rect class="sk-box core" x="120" y="6" width="120" height="34" rx="8"/>
+  <text class="sk-t core" x="180" y="27" text-anchor="middle">慢性压力</text>
+  <rect class="sk-box" x="6"   y="96" width="106" height="32" rx="8"/>
+  <text class="sk-t" x="59"  y="116" text-anchor="middle">神经炎症</text>
+  <rect class="sk-box" x="127" y="96" width="106" height="32" rx="8"/>
+  <text class="sk-t" x="180" y="116" text-anchor="middle">海马体损伤</text>
+  <rect class="sk-box" x="248" y="96" width="106" height="32" rx="8"/>
+  <text class="sk-t" x="301" y="116" text-anchor="middle">HPA 轴紊乱</text>
+  <rect class="sk-box flag" x="120" y="200" width="120" height="34" rx="8"/>
+  <text class="sk-t" x="180" y="221" text-anchor="middle">脑健康疾病</text>
+  <path class="sk-line" d="M180 40 C140 64, 70 70, 59 94"/>
+  <path class="sk-line" d="M180 40 L180 94"/>
+  <path class="sk-line" d="M180 40 C220 64, 290 70, 301 94"/>
+  <path class="sk-line" d="M59 128  C70 156, 150 176, 178 198"/>
+  <path class="sk-line" d="M180 128 L180 198"/>
+  <path class="sk-line" d="M301 128 C290 156, 210 176, 182 198"/>
+  <text class="sk-cap par" x="116" y="74" text-anchor="middle">并列</text>
+  <text class="sk-cap par" x="244" y="74" text-anchor="middle">并列</text>
+</svg>`;
+
+/* ───────────── 正式画布数据（修正后的并列结构） ───────────── */
+const NODES = [
+  {id:'core', concept:true, kind:'核心概念', x:344, y:24,  title:'慢性压力',
+    summary:'长期持续、看不到尽头的高压状态，是下面多条脑损伤机制的共同源头。'},
+  {id:'inflam', kind:'机制', x:70, y:250, title:'神经炎症',
+    summary:'压力激活免疫反应，释放 IL-1 等炎症因子，长期作用损伤神经元。',
+    list:{title:'关键点', items:['IL-1 等促炎因子升高','小胶质细胞过度激活','慢性、低度、持续']}},
+  {id:'hippo', kind:'机制', x:344, y:250, title:'海马体损伤',
+    summary:'皮质醇长期偏高直接损害海马体，影响记忆与情绪调节。'},
+  {id:'hpa', kind:'机制', x:618, y:250, title:'HPA 轴紊乱',
+    summary:'下丘脑-垂体-肾上腺轴的负反馈失灵，皮质醇调节失衡。'},
+  {id:'disease', kind:'后果', x:344, y:520, title:'脑健康疾病',
+    summary:'多条机制并行累积，最终汇成抑郁、焦虑、认知衰退等一系列问题。'},
+];
+const EDGES = [
+  {from:'core', to:'inflam', label:'引发'},
+  {from:'core', to:'hippo',  label:'损害'},
+  {from:'core', to:'hpa',    label:'扰乱'},
+  {from:'inflam', to:'disease', label:'累积'},
+  {from:'hippo',  to:'disease', label:'累积'},
+  {from:'hpa',    to:'disease', label:'累积'},
+];
+const NW=212, NWC=226, NH=128;
+
+/* ───────────── 状态机 ───────────── */
+let stage = 'idle'; // idle → draft_wrong → draft_right → applied
+const chatScroll = document.getElementById('chatScroll');
+const extractBtn = document.getElementById('extractBtn');
+const chatInput  = document.getElementById('chatInput');
+const sendBtn    = document.getElementById('sendBtn');
+
+function setStep(active){
+  ['st1','st2','st3'].forEach((id,i)=>{
+    const el=document.getElementById(id); el.classList.remove('active','done');
+    if(i < active-1) el.classList.add('done');
+    else if(i === active-1) el.classList.add('active');
+  });
+}
+function scrollDown(){ requestAnimationFrame(()=>{ chatScroll.scrollTop = chatScroll.scrollHeight; }); }
+
+function addTyping(){
+  const m=document.createElement('div'); m.className='msg ai'; m.dataset.typing='1';
+  m.innerHTML=`<div class="bubble"><div class="typing"><i></i><i></i><i></i></div></div>`;
+  chatScroll.appendChild(m); scrollDown(); return m;
+}
+
+/* 草图气泡 */
+function draftBubble({version, svg, wrong, undoable}){
+  const note = wrong
+    ? `<div class="draft-note warn"><span class="ic">⚠️</span><span>看出来了吗？三个机制被<b>错串成一条因果链</b>（神经炎症 → 海马体 → HPA 轴）。它们其实是<b>并列</b>的后果，不是一个接一个发生的。</span></div>`
+    : `<div class="draft-note"><span class="ic">✓</span><span>结构对了：三个机制各自挂在「慢性压力」下、彼此<b>并列</b>，再共同汇入「脑健康疾病」。</span></div>`;
+  const fixHint = wrong
+    ? `<div class="fix-hint" id="fixHint">💡 点这里，或在下方输入框说一句：<b>「神经炎症、海马体、HPA 轴是并列的，别串成链」</b></div>`
+    : '';
+  const html = `
+    <div class="bubble draft">
+      <div class="draft-head">
+        <span class="draft-title">✦ 提取草图（视觉骨架）</span>
+        <span class="draft-ver">${version}</span>
+      </div>
+      <div class="skeleton">${svg}</div>
+      ${note}
+      <div class="draft-actions">
+        <button class="apply" data-apply>应用到画布</button>
+        <button class="undo" data-undo ${undoable?'':'disabled'}>↶ 撤销到上一版</button>
+      </div>
+      ${fixHint}
+    </div>`;
+  const m=document.createElement('div'); m.className='msg ai'; m.innerHTML=html;
+  chatScroll.appendChild(m); scrollDown();
+  m.querySelector('[data-apply]').addEventListener('click', ()=>applyToCanvas(m));
+  const undo=m.querySelector('[data-undo]');
+  if(undoable) undo.addEventListener('click', undoDraft);
+  const fh=m.querySelector('#fixHint');
+  if(fh) fh.addEventListener('click', ()=>{
+    chatInput.value='神经炎症、海马体、HPA 轴是并列的，别串成链';
+    chatInput.focus();
+  });
+  return m;
+}
+
+/* 1) 提炼 → 出第一版（错的）草图 */
+extractBtn.addEventListener('click', ()=>{
+  if(stage!=='idle') return;
+  extractBtn.disabled=true; extractBtn.textContent='✦ 提炼中…';
+  const u=document.createElement('div'); u.className='msg user';
+  u.innerHTML='<div class="bubble">提炼到画布</div>'; chatScroll.appendChild(u); scrollDown();
+  const t=addTyping();
+  setTimeout(()=>{
+    t.remove(); stage='draft_wrong'; setStep(2);
+    draftBubble({version:'第 1 版', svg:SK_WRONG, wrong:true, undoable:false});
+  }, 900);
+});
+
+/* 2) 说一句修正 → 重出整张（对的）草图 */
+function sendCorrection(){
+  if(stage!=='draft_wrong'){ chatInput.value=''; return; }
+  const text=chatInput.value.trim(); if(!text) return;
+  chatInput.value='';
+  const u=document.createElement('div'); u.className='msg user';
+  u.innerHTML=`<div class="bubble">${text.replace(/</g,'&lt;')}</div>`;
+  chatScroll.appendChild(u); scrollDown();
+  const t=addTyping();
+  setTimeout(()=>{
+    t.remove(); stage='draft_right'; setStep(3);
+    const lead=document.createElement('div'); lead.className='msg ai';
+    lead.innerHTML='<div class="bubble" style="margin-bottom:-6px">好的，我按「并列」重出了一整张草图（不是改局部，是整图重画，更稳）：</div>';
+    chatScroll.appendChild(lead);
+    draftBubble({version:'第 2 版（重出）', svg:SK_RIGHT, wrong:false, undoable:true});
+  }, 1000);
+}
+sendBtn.addEventListener('click', sendCorrection);
+chatInput.addEventListener('keydown', e=>{ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); sendCorrection(); }});
+
+/* 撤销到上一版 */
+function undoDraft(){
+  if(stage!=='draft_right') return;
+  const sys=document.createElement('div'); sys.className='msg ai';
+  sys.innerHTML='<div class="bubble" style="font-size:12px;color:var(--muted-fg)">已撤销到上一版草图。可以重新说一句修正。</div>';
+  chatScroll.appendChild(sys);
+  stage='draft_wrong'; setStep(2);
+  draftBubble({version:'第 1 版', svg:SK_WRONG, wrong:true, undoable:false});
+}
+
+/* 3) 应用到画布 → 渲染正式富卡片图 */
+function applyToCanvas(srcMsg){
+  // 把该草图气泡的按钮区换成「已应用」
+  const acts=srcMsg.querySelector('.draft-actions');
+  const fh=srcMsg.querySelector('#fixHint'); if(fh) fh.remove();
+  if(acts) acts.outerHTML='<div class="applied">✓ 已应用到画布 · 5 个节点 · 6 条关系</div>';
+  setStep(3); document.getElementById('st3').classList.add('done'); document.getElementById('st3').classList.remove('active');
+  stage='applied';
+
+  const empty=document.getElementById('canvasEmpty');
+  const inner=document.getElementById('canvasInner');
+  empty.style.display='none'; inner.style.display='block';
+  renderCanvas();
+}
+
+function nodeCenter(n){ const w=n.concept?NWC:NW; return {x:n.x + w/2, y:n.y + 34}; }
+function nodeBottom(n){ const w=n.concept?NWC:NW; return {x:n.x + w/2, y:n.y + NH}; }
+function nodeTop(n){ const w=n.concept?NWC:NW; return {x:n.x + w/2, y:n.y}; }
+
+function renderCanvas(){
+  const inner=document.getElementById('canvasInner');
+  const svg=document.getElementById('edgesSvg');
+  const map={}; NODES.forEach(n=>map[n.id]=n);
+
+  // 边
+  EDGES.forEach((e,i)=>{
+    const a=nodeBottom(map[e.from]), b=nodeTop(map[e.to]);
+    const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+    const midY=(a.y+b.y)/2;
+    path.setAttribute('d',`M${a.x} ${a.y} C${a.x} ${midY}, ${b.x} ${midY}, ${b.x} ${b.y}`);
+    path.setAttribute('class','edge-path'); svg.appendChild(path);
+    const lbl=document.createElement('div'); lbl.className='edge-label';
+    lbl.textContent=e.label; lbl.style.left=((a.x+b.x)/2/900*100)+'%'; lbl.style.top=(midY/760*100)+'%';
+    inner.appendChild(lbl);
+    setTimeout(()=>{ path.classList.add('show'); lbl.classList.add('show'); }, 350 + i*70);
+  });
+
+  // 节点
+  NODES.forEach((n,i)=>{
+    const el=document.createElement('div');
+    el.className='node'+(n.concept?' concept':'');
+    el.style.left=n.x+'px'; el.style.top=n.y+'px';
+    let body='';
+    if(n.list){
+      body=`<div class="node-body"><div class="node-body-inner">
+        <div class="sec"><div class="sec-t"><span class="sub-tag tag-list">清单</span>${n.list.title}</div>
+          <ul>${n.list.items.map(t=>`<li>${t}</li>`).join('')}</ul></div>
+      </div></div>`;
+    }else{
+      body=`<div class="node-body"><div class="node-body-inner">
+        <div class="sec"><div class="sec-t"><span class="sub-tag tag-text">文本</span>说明</div>
+          <p>${n.summary}</p></div></div></div>`;
+    }
+    el.innerHTML=`
+      <div class="node-head">
+        <span class="node-dot"></span>
+        <span class="node-title">${n.title}</span>
+        <span class="node-kind">${n.kind}</span>
+        <span class="chev">›</span>
+      </div>
+      <div class="node-summary">${n.summary}</div>
+      ${body}`;
+    el.addEventListener('click',()=>el.classList.toggle('expanded'));
+    inner.appendChild(el);
+    setTimeout(()=>el.classList.add('show'), 120 + i*90);
+  });
+}
+
+/* 重置 */
+document.getElementById('resetBtn').addEventListener('click',()=>location.reload());
+</script>
+</body>
+</html>
