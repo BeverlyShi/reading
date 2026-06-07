@@ -19,6 +19,8 @@ interface CanvasStore {
   pendingFocusClusterId: string | null;
   /** 待左栏对话滚动定位的消息 id（S3 BEV-130：画布富节点「来自对话」→ 对话）。ChatPanel 消费后 consumeScrollToMessage 清空 */
   pendingScrollMessageId: string | null;
+  /** 待左栏对话发起「深入追问」的锚点（S5 BEV-132：画布节点「深入追问」→ 对话）。ChatPanel 消费后 consumeFollowup 清空 */
+  pendingFollowup: { nodeId: string; label: string } | null;
 
   /** 载入某本书的画布数据 */
   loadCanvas: (bookId: string) => Promise<void>;
@@ -32,6 +34,10 @@ interface CanvasStore {
   requestScrollToMessage: (messageId: string) => void;
   /** 消费滚动定位信号：ChatPanel 滚动完成后清空 */
   consumeScrollToMessage: () => void;
+  /** 画布侧请求左栏对话从某节点发起追问（节点「深入追问」入口触发，携带 label 作上下文与 chip 展示） */
+  requestFollowup: (nodeId: string, label: string) => void;
+  /** 消费追问信号：ChatPanel 接入锚点态后清空 */
+  consumeFollowup: () => void;
   /** 更新簇整体位置（拖整簇 / 自动摆放）：落库 + 同步内存 */
   updateClusterPosition: (clusterId: string, x: number, y: number, locked?: boolean) => Promise<void>;
   /** 更新节点相对位置（拖单节点）：落库 + 同步内存 */
@@ -50,6 +56,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   loading: false,
   pendingFocusClusterId: null,
   pendingScrollMessageId: null,
+  pendingFollowup: null,
 
   loadCanvas: async (bookId) => {
     set({ loading: true, bookId });
@@ -81,6 +88,9 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   requestScrollToMessage: (messageId) => set({ pendingScrollMessageId: messageId }),
   consumeScrollToMessage: () => set({ pendingScrollMessageId: null }),
 
+  requestFollowup: (nodeId, label) => set({ pendingFollowup: { nodeId, label } }),
+  consumeFollowup: () => set({ pendingFollowup: null }),
+
   updateClusterPosition: async (clusterId, x, y, locked = true) => {
     await svc.updateClusterPosition(clusterId, x, y, locked);
     set(state => ({
@@ -109,5 +119,5 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     });
   },
 
-  reset: () => set({ bookId: null, clusters: [], nodes: [], edges: [], pendingFocusClusterId: null, pendingScrollMessageId: null }),
+  reset: () => set({ bookId: null, clusters: [], nodes: [], edges: [], pendingFocusClusterId: null, pendingScrollMessageId: null, pendingFollowup: null }),
 }));

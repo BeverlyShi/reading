@@ -82,8 +82,21 @@ export function CanvasInfoCard({ selection, clusters, nodes, edges, onClose }: C
   // edge
   const edge = edges.find(e => e.id === selection.id);
   if (!edge) return null;
-  const relText = edge.relationshipLabel?.trim()
-    || (edge.relationshipType ? REL_TYPE_LABEL[edge.relationshipType] : '关系');
+
+  // S5 BEV-132：追问/锚点边（relationshipType=null）—— 用户从某节点发起追问后自动连出，无书中证据
+  if (edge.relationshipType === null) {
+    const targetNode = nodes.find(n => n.id === edge.targetNodeId);
+    return (
+      <Shell title="追问 · 延伸" onClose={onClose}>
+        <p className="text-sm font-medium text-foreground break-words">{edge.relationshipLabel?.trim() || '追问'}</p>
+        <p className="text-[11px] text-muted-foreground/80 leading-relaxed">
+          由你从该节点发起的追问，自动连接{targetNode ? `到「${targetNode.label}」` : ''}。无书中直接依据。
+        </p>
+      </Shell>
+    );
+  }
+
+  const relText = edge.relationshipLabel?.trim() || REL_TYPE_LABEL[edge.relationshipType];
 
   // edge → source node → cluster（一跳查找簇来源）
   const sourceNode = nodes.find(n => n.id === edge.sourceNodeId);

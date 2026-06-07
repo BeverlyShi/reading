@@ -73,6 +73,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const pendingFocus = useCanvasStore(s => s.pendingFocusClusterId);
   const consumeFocus = useCanvasStore(s => s.consumeFocus);
   const requestScrollToMessage = useCanvasStore(s => s.requestScrollToMessage);
+  const requestFollowup = useCanvasStore(s => s.requestFollowup);
   const { fitView } = useReactFlow();
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -127,6 +128,13 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     const sourceMessageId = clusterById.get(node.clusterId)?.sourceMessageId;
     if (sourceMessageId) requestScrollToMessage(sourceMessageId);
   }, [nodeById, clusterById, requestScrollToMessage]);
+
+  // S5 BEV-132：从节点「深入追问」→ 携带锚点 id + label 发信号给左栏对话（ChatPanel 接入锚点态）
+  const handleAskFollowup = useCallback((nodeId: string) => {
+    const node = nodeById.get(nodeId);
+    if (!node) return;
+    requestFollowup(nodeId, node.label);
+  }, [nodeById, requestFollowup]);
 
   // 选中态完全由本组件 state 驱动（不用 RF 内部选中，否则受控 nodes 重渲染会把它冲掉）
   // 点击对象分流：富节点 → 展开（卡片内 header 处理，此处不响应）；旧节点 → 节点卡片；
@@ -294,6 +302,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
             hasSource: !!cluster.sourceMessageId,
             onToggleExpand: handleToggleExpand,
             onJumpToSource: handleJumpToSource,
+            onAskFollowup: handleAskFollowup,
           },
           // 展开态浮起到所有簇之上（决策 C：basic 模式下 child z = max(zIndex, parentZ+1)）
           zIndex: isExpanded ? 1000 : undefined,
@@ -306,20 +315,27 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...groups, ...children];
-  }, [clusters, nodes, clusterBoxes, selectedClusterId, highlightClusterId, expandedIds, handleToggleExpand, handleJumpToSource]);
+  }, [clusters, nodes, clusterBoxes, selectedClusterId, highlightClusterId, expandedIds, handleToggleExpand, handleJumpToSource, handleAskFollowup]);
 
   const rfEdges: Edge[] = useMemo(() => {
-    const list: Edge[] = edges.map(e => ({
-      id: e.id,
-      source: e.sourceNodeId,
-      target: e.targetNodeId,
-      label: e.relationshipLabel ?? undefined,
-      labelStyle: { fontSize: 10, fill: 'var(--muted-foreground)' },
-      markerEnd: e.relationshipType === 'contrasts_with'
-        ? undefined
-        : { type: MarkerType.ArrowClosed, width: 14, height: 14, color: 'var(--muted-foreground)' },
-      style: { stroke: 'var(--muted-foreground)', strokeWidth: 1.5 },
-    }));
+    const list: Edge[] = edges.map(e => {
+      // S5 BEV-132：追问/锚点边（relationshipType=null 唯一标识）→ 靛蓝虚线，与真实关系边区分
+      const isAnchor = e.relationshipType === null;
+      const color = isAnchor ? 'var(--anchor)' : 'var(--muted-foreground)';
+      return {
+        id: e.id,
+        source: e.sourceNodeId,
+        target: e.targetNodeId,
+        label: e.relationshipLabel ?? undefined,
+        labelStyle: { fontSize: 10, fill: color },
+        markerEnd: e.relationshipType === 'contrasts_with'
+          ? undefined
+          : { type: MarkerType.ArrowClosed, width: 14, height: 14, color },
+        style: isAnchor
+          ? { stroke: color, strokeWidth: 1.6, strokeDasharray: '6 4' }
+          : { stroke: color, strokeWidth: 1.5 },
+      };
+    });
     // C3：连线分析中的临时虚线边（不入库，仅作 loading 反馈）
     if (pendingEdge) {
       list.push({

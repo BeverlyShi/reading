@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Send, X } from 'lucide-react';
+import { CornerDownRight, Send, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface ChatInputProps {
@@ -7,6 +7,10 @@ interface ChatInputProps {
   onRemoveContext: () => void;
   onSend: (text: string) => void;
   placeholder?: string;
+  /** S5 BEV-132：从画布节点「深入追问」带入的锚点（label 用于 chip 展示）；非空时输入框聚焦 */
+  anchor?: { label: string } | null;
+  /** 取消锚点（点 chip 上的 ✕） */
+  onRemoveAnchor?: () => void;
 }
 
 export function ChatInput({
@@ -14,6 +18,8 @@ export function ChatInput({
   onRemoveContext,
   onSend,
   placeholder = '向本书提问...',
+  anchor = null,
+  onRemoveAnchor,
 }: ChatInputProps) {
   const [value, setValue] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -23,6 +29,11 @@ export function ChatInput({
       textareaRef.current?.focus();
     }
   }, [contextText]);
+
+  // 锚点设入时聚焦输入框，引导用户直接打字追问
+  useEffect(() => {
+    if (anchor) textareaRef.current?.focus();
+  }, [anchor]);
 
   const autoResize = useCallback((el: HTMLTextAreaElement) => {
     el.style.height = 'auto';
@@ -52,6 +63,22 @@ export function ChatInput({
 
   return (
     <div className="px-4 py-3">
+      {/* S5 BEV-132：追问锚点 chip——表示「这次提问将从画布节点 X 发起」 */}
+      {anchor && (
+        <div className="flex items-center gap-2 rounded-lg border border-anchor/30 bg-anchor/10 px-3 py-2 mb-2">
+          <CornerDownRight size={14} className="shrink-0 text-anchor" />
+          <span className="flex-1 truncate text-xs text-anchor">
+            追问节点：{truncate(anchor.label)}
+          </span>
+          <button
+            onClick={onRemoveAnchor}
+            className="shrink-0 w-5 h-5 flex items-center justify-center rounded text-anchor hover:bg-anchor/20 transition-colors"
+            aria-label="取消追问锚点"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
       {contextText && (
         <div
           className={cn(

@@ -215,3 +215,15 @@ function normalizeGraph(raw: RawGraph): ExtractedGraph {
 
   return { nodes, edges };
 }
+
+/**
+ * 选新簇有向图的「根节点」——用于 S5（BEV-132）锚点边的连接目标（决策 B：连漏斗顶端）。
+ * 规则：无入边（从不作为任何边 target）的节点即源头；多个源头优先 concept；
+ * 全是有入边（罕见，如含环）则退回首个节点。空图返回 null。
+ */
+export function pickClusterRoot(graph: ExtractedGraph): ExtractedNode | null {
+  if (graph.nodes.length === 0) return null;
+  const targets = new Set(graph.edges.map(e => e.targetNodeId));
+  const roots = graph.nodes.filter(n => !targets.has(n.id));
+  return roots.find(n => n.detail.role === 'concept') ?? roots[0] ?? graph.nodes[0];
+}
