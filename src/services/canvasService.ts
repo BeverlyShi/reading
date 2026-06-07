@@ -109,9 +109,86 @@ const toCluster = (r: ClusterRow): CanvasCluster => ({
 });
 const VALID_ROLES: NodeRole[] = ['concept', 'point'];
 
+// ── 积木校验（S2 写入侧 normalizeGraph 与 S1 读取侧 parseNodeDetail 共用，单一事实源）──────
+// 铁律：坏积木只丢自己（返回 null），绝不连累节点其余部分或整次提炼。本组函数永不抛错。
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+const trimmed = (v: unknown): string => str(v).trim();
+
 /**
- * 解析 canvas_nodes.detail_json → NodeDetail。仅做「浅校验」：能 parse 成对象且 sections 是数组。
- * 逐 section 的形状校验下放渲染层（S3 才知道每种积木缺字段如何降级）；写入侧严格校验由抽取层（S2）承担。
+ * 逐积木形状校验 + 净化。按 type 分派；返回净化后的合法 Section，或 null（该积木被丢弃）。
+ * 规则与 BEV-129 正文「契约 3」矩阵一致：
+ *  text     — body 非空
+ *  list     — items 过滤空串后非空
+ *  table    — headers 非空；每行规整到 headers.length（截断/补空串）；无有效行 → 丢
+ *  timeline — 每项 {time,label} 均为串，缺则丢该项；项空 → 丢
+ *  quote    — body 非空（source 可选）
+ *  未知 type — 丢
+ * title 缺失统一兜底 ''。
+ */
+export function validateSection(raw: unknown): Section | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const title = trimmed(o.title);
+
+  switch (o.type) {
+    case 'text': {
+      const body = trimmed(o.body);
+      return body ? { type: 'text', title, body } : null;
+    }
+    case 'list': {
+      if (!Array.isArray(o.items)) return null;
+      const items = o.items.map(trimmed).filter(Boolean);
+      return items.length ? { type: 'list', title, items } : null;
+    }
+    case 'table': {
+      if (!Array.isArray(o.headers)) return null;
+      const headers = o.headers.map(trimmed);
+      if (headers.length === 0) return null;
+      const rawRows = Array.isArray(o.rows) ? o.rows : [];
+      const rows = rawRows
+        .filter(Array.isArray)
+        .map(r => {
+          const cells = (r as unknown[]).map(trimmed).slice(0, headers.length);
+          while (cells.length < headers.length) cells.push('');
+          return cells;
+        })
+        .filter(r => r.some(Boolean)); // 整行皆空则丢
+      return rows.length ? { type: 'table', title, headers, rows } : null;
+    }
+    case 'timeline': {
+      if (!Array.isArray(o.items)) return null;
+      const items = o.items
+        .filter((it): it is Record<string, unknown> => !!it && typeof it === 'object')
+        .map(it => ({ time: trimmed(it.time), label: trimmed(it.label) }))
+        .filter(it => it.time && it.label);
+      return items.length ? { type: 'timeline', title, items } : null;
+    }
+    case 'quote': {
+      const body = trimmed(o.body);
+      if (!body) return null;
+      const source = trimmed(o.source);
+      return source ? { type: 'quote', title, body, source } : { type: 'quote', title, body };
+    }
+    default:
+      return null;
+  }
+}
+
+/** 净化整个 sections 数组：非数组 → []；逐项过 validateSection，丢 null。永不抛错。 */
+export function sanitizeSections(raw: unknown): Section[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Section[] = [];
+  for (const item of raw) {
+    const s = validateSection(item);
+    if (s) out.push(s);
+  }
+  return out;
+}
+
+/**
+ * 解析 canvas_nodes.detail_json → NodeDetail。能 parse 成对象且 sections 是数组才继续；
+ * sections 经 sanitizeSections 逐积木净化（与抽取写入侧同一套规则）。
  * parse 失败 / 非对象 / sections 非数组 → 返回 null（渲染层回退小标签）。本函数永不抛错，
  * 故 loadCanvas 中单个脏节点只会回退成 detail=null，绝不连累整批加载。
  */
@@ -123,7 +200,7 @@ export function parseNodeDetail(raw: string | null): NodeDetail | null {
     return {
       role: VALID_ROLES.includes(o.role as NodeRole) ? (o.role as NodeRole) : 'point',
       summary: typeof o.summary === 'string' ? o.summary : '',
-      sections: o.sections as Section[],
+      sections: sanitizeSections(o.sections),
     };
   } catch {
     return null;

@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { parseNodeDetail, type NodeDetail } from '../canvasService';
+import { parseNodeDetail, sanitizeSections, validateSection, type NodeDetail } from '../canvasService';
 
 describe('parseNodeDetail', () => {
   it('null / 空字符串 → null（迁移前旧节点回退）', () => {
@@ -54,5 +54,90 @@ describe('parseNodeDetail', () => {
     expect(parseNodeDetail('{"role":"point","summary":"机制说明","sections":[]}')).toEqual({
       role: 'point', summary: '机制说明', sections: [],
     });
+  });
+
+  it('坏 section 被净化：单个坏积木丢弃，节点其余存活', () => {
+    // 含一个合法 text + 一个未知 type + 一个缺 body 的 quote
+    const raw = JSON.stringify({
+      role: 'concept', summary: 's',
+      sections: [
+        { type: 'text', title: 'T', body: 'B' },
+        { type: 'unknown', title: 'X' },
+        { type: 'quote', title: 'Q' },
+      ],
+    });
+    expect(parseNodeDetail(raw)).toEqual({
+      role: 'concept', summary: 's',
+      sections: [{ type: 'text', title: 'T', body: 'B' }],
+    });
+  });
+});
+
+describe('validateSection（逐积木校验）', () => {
+  it('text：body 非空通过；空则丢；title 缺失兜底空串', () => {
+    expect(validateSection({ type: 'text', body: 'x' })).toEqual({ type: 'text', title: '', body: 'x' });
+    expect(validateSection({ type: 'text', title: 'T', body: '  ' })).toBeNull();
+    expect(validateSection({ type: 'text', title: 'T' })).toBeNull();
+  });
+
+  it('list：过滤空串后非空通过；全空则丢', () => {
+    expect(validateSection({ type: 'list', title: 'L', items: ['a', '', '  ', 'b'] }))
+      .toEqual({ type: 'list', title: 'L', items: ['a', 'b'] });
+    expect(validateSection({ type: 'list', items: ['', ' '] })).toBeNull();
+    expect(validateSection({ type: 'list', items: 'notarray' })).toBeNull();
+  });
+
+  it('table：行规整到 headers.length（截断/补空）；无表头或无有效行则丢', () => {
+    expect(validateSection({
+      type: 'table', title: 'T', headers: ['A', 'B'],
+      rows: [['1', '2', '3'], ['x'], ['', '']],
+    })).toEqual({
+      type: 'table', title: 'T', headers: ['A', 'B'],
+      rows: [['1', '2'], ['x', '']], // 第三行整行空被丢
+    });
+    expect(validateSection({ type: 'table', headers: [], rows: [['x']] })).toBeNull();
+    expect(validateSection({ type: 'table', headers: ['A'], rows: [] })).toBeNull();
+  });
+
+  it('timeline：缺 time/label 的项被丢；项空则丢整块', () => {
+    expect(validateSection({
+      type: 'timeline', title: 'TL',
+      items: [{ time: '清晨', label: '精力不足' }, { time: '', label: 'x' }, { time: '夜里' }],
+    })).toEqual({ type: 'timeline', title: 'TL', items: [{ time: '清晨', label: '精力不足' }] });
+    expect(validateSection({ type: 'timeline', items: [{ time: '', label: '' }] })).toBeNull();
+  });
+
+  it('quote：body 必填、source 可选', () => {
+    expect(validateSection({ type: 'quote', title: 'Q', body: 'b', source: '《书》' }))
+      .toEqual({ type: 'quote', title: 'Q', body: 'b', source: '《书》' });
+    expect(validateSection({ type: 'quote', body: 'b' }))
+      .toEqual({ type: 'quote', title: '', body: 'b' });
+    expect(validateSection({ type: 'quote', title: 'Q' })).toBeNull();
+  });
+
+  it('未知 type / 非对象 → null', () => {
+    expect(validateSection({ type: 'chart', title: 'x' })).toBeNull();
+    expect(validateSection(null)).toBeNull();
+    expect(validateSection('str')).toBeNull();
+  });
+});
+
+describe('sanitizeSections', () => {
+  it('非数组 → []', () => {
+    expect(sanitizeSections('x')).toEqual([]);
+    expect(sanitizeSections(undefined)).toEqual([]);
+    expect(sanitizeSections({})).toEqual([]);
+  });
+
+  it('混合数组：保留合法、丢弃非法', () => {
+    expect(sanitizeSections([
+      { type: 'text', title: 'T', body: 'B' },
+      { type: 'list', items: [] },        // 空 → 丢
+      { type: 'bogus' },                  // 未知 → 丢
+      { type: 'quote', body: 'q' },
+    ])).toEqual([
+      { type: 'text', title: 'T', body: 'B' },
+      { type: 'quote', title: '', body: 'q' },
+    ]);
   });
 });

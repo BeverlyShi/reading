@@ -1,8 +1,12 @@
 /**
- * canvasExtractService.ts — 对话驱动画布（BEV-113 / C1 BEV-118）AI 提取层
+ * canvasExtractService.ts — 对话驱动画布（BEV-113 / C1 BEV-118 / C 方案 S2 BEV-129）AI 提取层
  *
- * 输入一条 AI 回复文本，调用 DeepSeek 提取「论证结构」——一张 ≤6 节点、≤6 边的有向逻辑小图。
- * 复用 aiChatService 同款 appFetch + getApiKey。Temperature 0.1，只返回 JSON。
+ * 输入一条 AI 回复文本，调用 DeepSeek 按「边界规则」提取一张富节点有向图：
+ *   - 静态属性（定义/例子/区别/特点）→ 进节点 sections（5 积木：text/list/table/timeline/quote）
+ *   - 推理步骤链（真实因果/先后）→ 才画成边；并列不串、关系 type 4 选 1、图可以很轻
+ *
+ * 节点产出 { label, role, summary, sections } → 收敛为 ExtractedNode.detail（NodeDetail | null）。
+ * 复用 aiChatService 同款 appFetch + getApiKey；模型常量见 deepseekModels（flash + 关思考）。
  *
  * 返回的 nodes 已分配好 nodeId；edges 的 source/target 已按 AI 返回的 index 解析为 nodeId。
  * - nodes 为空 → 视为「无可提炼结构」（上层提示，不入库）
@@ -13,19 +17,25 @@ import { appFetch } from './httpClient';
 import { getApiKey } from './translationService';
 import { parseJsonLoose } from './jsonParse';
 import type { BookContext } from './aiChatService';
-import { REL_TYPES, REL_LABEL_CN, type RelationshipType } from './canvasService';
+import {
+  REL_TYPES, REL_LABEL_CN, sanitizeSections,
+  type RelationshipType, type NodeDetail, type NodeRole,
+} from './canvasService';
+import { EXTRACT_MODEL, THINKING_OFF, EXTRACT_MAX_TOKENS } from './deepseekModels';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
-const MODEL = 'deepseek-v4-pro';
 
-const MAX_NODES = 6;
-const MAX_EDGES = 6;
+// 上限定位为「安全护栏」而非主动约束；主动控量靠 prompt 的「并列项合并为带 list 的节点」
+const MAX_NODES = 10;
+const MAX_EDGES = 12;
 
 // ── 对外类型 ────────────────────────────────────────────────────────────────
 
 export interface ExtractedNode {
   id: string;
   label: string;
+  /** 富节点结构化详情；null = 无富内容（summary 与 sections 皆空），渲染层回退小标签 */
+  detail: NodeDetail | null;
 }
 
 export interface ExtractedEdge {
@@ -48,22 +58,45 @@ const SYSTEM_PROMPT = '你是知识结构提取助手，只返回 JSON，不输�
 function buildUserPrompt(messageContent: string, ctx: BookContext): string {
   return `书名：${ctx.title}  作者：${ctx.author || '未知'}  章节：${ctx.currentChapter || '未知'}
 
-分析以下 AI 回复的核心论证结构，提取一张有向逻辑图。
+把下面这段 AI 回复抽取成一张「富节点 + 关系」的知识图。
 
-要求：
-1. 识别 2-6 个核心命题作为节点，label 为 3-8 字简洁短句
-2. 识别节点间的逻辑关系作为有向边，relationship_type 从以下选择：
-   caused_by（导致）| composed_of（组成）| contrasts_with（对比）| supports（支撑）
-   方向约定：caused_by A→B 表示 A 导致 B；composed_of A→B 表示 A 包含 B；
-   supports A→B 表示 A 支撑 B；contrasts_with 为 A 与 B 对比（无方向）
-3. relationship_label 用 2-4 字中文描述，如「导致」「组成」「对比」「支撑」
-4. 节点和边各不超过 6 个；如内容更多，合并最相近的节点
-5. 若该回复没有可提炼的逻辑结构（如纯反问/寒暄），返回空 nodes 数组
+━━ 核心边界规则（最重要，逐条信息都先问自己）━━
+· 静态属性（它是什么、和什么不同、有什么特点、举什么例子）→ 进该概念节点的 sections，不要画成边。
+· 推理步骤链（A 导致 B、B 又引出 C，有先后/因果顺序）→ 才画成关系边。
+· 图可以很轻甚至几乎没有：纯解释型回答就只产「1 个富节点 + 空 edges」，禁止为了凑图硬造边。
 
-返回格式：
+━━ 节点 ━━
+每个节点输出：
+· label：3-10 字标题，不要用「等 / …」省略，细节进 sections。
+· role："concept"（围绕展开的核心概念，分区丰富）或 "point"（机制/论点节点，可只有简短说明）。允许多个 concept。
+· summary：折叠态显示的一行摘要（concept 必填；point 可空）。
+· sections：节点内分区数组，每项按内容选 type（只能用下面 5 种，不要发明新 type）：
+   - text     文本/定义     { "type":"text","title":"","body":"" }
+   - list     例子/并列后果  { "type":"list","title":"","items":["",""] }
+   - table    A vs B 对比    { "type":"table","title":"","headers":["",""],"rows":[["",""]] }
+   - timeline 随时间演变     { "type":"timeline","title":"","items":[{"time":"","label":""}] }
+   - quote    书中原文        { "type":"quote","title":"","body":"","source":"" }
+没有合适分区内容的节点，sections 给空数组即可。
+
+━━ 边 ━━
+· relationship_type 只能 4 选 1：caused_by（因果）| composed_of（组成）| contrasts_with（对比，无方向）| supports（支撑）。
+· relationship_label 用 2-4 字精确动词（如「引发」「损害」「扰乱」「最终导致」），但 type 仍须落在上面 4 类。
+· 并列不串：同源的多个并列后果，各自从核心概念连出，禁止互相串成 A→B→C。
+· 方向：caused_by A→B 表 A 导致 B；composed_of A→B 表 A 含 B；supports A→B 表 A 支撑 B；contrasts_with 无方向。
+
+━━ 控量 ━━
+· 节点 ≤ ${MAX_NODES}、边 ≤ ${MAX_EDGES}。内容多时，把并列项合并成一个带 list 的节点，保持图清爽。
+· 若回复没有可提炼结构（纯反问/寒暄）→ 返回空 nodes 数组。
+
+返回格式（只返回 JSON）：
 {
-  "nodes": [{ "index": 0, "label": "" }],
-  "edges": [{ "source": 0, "target": 1, "relationship_type": "", "relationship_label": "" }]
+  "nodes": [
+    { "index": 0, "label": "", "role": "concept", "summary": "",
+      "sections": [ { "type": "text", "title": "", "body": "" } ] }
+  ],
+  "edges": [
+    { "source": 0, "target": 1, "relationship_type": "caused_by", "relationship_label": "" }
+  ]
 }
 
 AI 回复：${messageContent}`;
@@ -71,7 +104,13 @@ AI 回复：${messageContent}`;
 
 // ── JSON 解析容错 ──────────────────────────────────────────────────────────────
 
-interface RawNode { index?: number; label?: string }
+interface RawNode {
+  index?: number;
+  label?: string;
+  role?: string;
+  summary?: string;
+  sections?: unknown;
+}
 interface RawEdge { source?: number; target?: number; relationship_type?: string; relationship_label?: string }
 interface RawGraph { nodes?: RawNode[]; edges?: RawEdge[] }
 
@@ -88,15 +127,15 @@ export async function extractLogicGraph(
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: MODEL,
+      model: EXTRACT_MODEL,
+      // 关思考：不再产生隐藏推理 token，整个预算给到 JSON 正文，消除截断风险（非思考模式方可用 temperature）
+      thinking: THINKING_OFF,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: buildUserPrompt(messageContent, ctx) },
       ],
       temperature: 0.1,
-      // deepseek-v4-pro 是推理模型，max_tokens 含隐藏推理 token；长回复推理量大易把额度吃满、
-      // 截断 JSON 正文导致解析失败，故给到 4096 留足空间
-      max_tokens: 4096,
+      max_tokens: EXTRACT_MAX_TOKENS,
     }),
   });
 
@@ -110,7 +149,7 @@ export async function extractLogicGraph(
   const finishReason: string = choice?.finish_reason ?? '';
   const content: string = choice?.message?.content ?? '';
 
-  // 推理模型把额度耗尽 → 输出被截断（finish_reason=length），给出明确原因
+  // 额度耗尽 → 输出被截断；不静默吞残缺 JSON，给出明确原因让上层提示重试
   if (finishReason === 'length') {
     throw new Error('回复过长，提取被截断（finish_reason=length）');
   }
@@ -119,7 +158,16 @@ export async function extractLogicGraph(
   return normalizeGraph(raw);
 }
 
-/** 将模型返回的 index 引用转换为稳定 nodeId，并做约束/有效性过滤 */
+/** 把单个 raw 节点收敛为富节点详情；summary 与 sections 皆空 → null（与旧节点同构） */
+function toDetail(n: RawNode): NodeDetail | null {
+  const role: NodeRole = n.role === 'concept' ? 'concept' : 'point';
+  const summary = typeof n.summary === 'string' ? n.summary.trim() : '';
+  const sections = sanitizeSections(n.sections);
+  if (summary === '' && sections.length === 0) return null;
+  return { role, summary, sections };
+}
+
+/** 将模型返回的 index 引用转换为稳定 nodeId，并做约束/有效性过滤 + 逐积木净化 */
 function normalizeGraph(raw: RawGraph): ExtractedGraph {
   const rawNodes = (raw.nodes ?? [])
     .filter(n => typeof n?.label === 'string' && n.label.trim().length > 0)
@@ -131,7 +179,7 @@ function normalizeGraph(raw: RawGraph): ExtractedGraph {
     const id = crypto.randomUUID();
     const idx = typeof n.index === 'number' ? n.index : i;
     indexToId.set(idx, id);
-    return { id, label: n.label!.trim() };
+    return { id, label: n.label!.trim(), detail: toDetail(n) };
   });
 
   if (nodes.length === 0) return { nodes: [], edges: [] };
