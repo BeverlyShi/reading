@@ -56,12 +56,12 @@ export interface ExtractedGraph {
 
 const SYSTEM_PROMPT = '你是知识结构提取助手，只返回 JSON，不输出其他任何内容。';
 
-function buildUserPrompt(messageContent: string, ctx: BookContext): string {
-  return `书名：${ctx.title}  作者：${ctx.author || '未知'}  章节：${ctx.currentChapter || '未知'}
+function buildHeader(ctx: BookContext): string {
+  return `书名：${ctx.title}  作者：${ctx.author || '未知'}  章节：${ctx.currentChapter || '未知'}`;
+}
 
-把下面这段 AI 回复抽取成一张「富节点 + 关系」的知识图。
-
-━━ 核心边界规则（最重要，逐条信息都先问自己）━━
+// 抽取与「重出修正」共用的同一套边界规则 + schema + 返回格式（单一事实源，杜绝两套规则漂移）
+const EXTRACT_RULES = `━━ 核心边界规则（最重要，逐条信息都先问自己）━━
 · 静态属性（它是什么、和什么不同、有什么特点、举什么例子）→ 进该概念节点的 sections，不要画成边。
 · 节点资格闸门（决定一段内容配不配做独立节点）：只有「能独立成立、且可能在别处复用或被再追问的主张 / 反驳 / 行动」才升级为画布节点。某个主张「内部怎么一步步运作」的机制 / 证据步骤（如 A 激活 B、B 再通知 C）不单独成节点。
 · 机制步骤链 → 收进它所解释的那个主张节点的一个 timeline（或 list）积木，按步骤逐条列出，而不是拆成 N 个节点再用边串起来。
@@ -105,9 +105,59 @@ function buildUserPrompt(messageContent: string, ctx: BookContext): string {
   "edges": [
     { "source": 0, "target": 1, "relationship_type": "caused_by", "relationship_label": "" }
   ]
-}
+}`;
+
+function buildUserPrompt(messageContent: string, ctx: BookContext): string {
+  return `${buildHeader(ctx)}
+
+把下面这段 AI 回复抽取成一张「富节点 + 关系」的知识图。
+
+${EXTRACT_RULES}
 
 AI 回复：${messageContent}`;
+}
+
+/** 把上一版图序列化为与返回格式同构的 index-based JSON，供「重出修正」prompt 引用 */
+function serializeGraphForPrompt(g: ExtractedGraph): string {
+  const idToIndex = new Map<string, number>();
+  g.nodes.forEach((n, i) => idToIndex.set(n.id, i));
+  const nodes = g.nodes.map((n, i) => ({
+    index: i,
+    label: n.label,
+    role: n.detail.role,
+    summary: n.detail.summary,
+    sections: n.detail.sections,
+  }));
+  const edges = g.edges
+    .filter(e => idToIndex.has(e.sourceNodeId) && idToIndex.has(e.targetNodeId))
+    .map(e => ({
+      source: idToIndex.get(e.sourceNodeId)!,
+      target: idToIndex.get(e.targetNodeId)!,
+      relationship_type: e.relationshipType,
+      relationship_label: e.relationshipLabel,
+    }));
+  return JSON.stringify({ nodes, edges }, null, 2);
+}
+
+/**
+ * 重出修正 prompt（BEV-134）：喂「上一版图 + 用户一句修正指令」，让模型【重出整张图】，
+ * 而非增量改 JSON（增量改会误伤未提及节点，放大非确定性）。沿用与首次抽取完全相同的规则与返回格式。
+ */
+function buildRevisePrompt(prev: ExtractedGraph, instruction: string, ctx: BookContext): string {
+  return `${buildHeader(ctx)}
+
+下面是上一版「富节点 + 关系」知识图（结构数据），以及用户的一句修正要求。请据此【重出一整张完整的图】：
+· 不是只改某一处，而是按修正要求把整张图重新输出一遍；不要保留被用户否定的结构。
+· 与修正无关的部分尽量保持稳定（label / role / sections 不要无谓改写）。
+· 沿用下面与首次抽取完全相同的边界规则、5 积木 schema 与返回格式。
+
+${EXTRACT_RULES}
+
+━━ 上一版图（structure JSON，index 为节点序号）━━
+${serializeGraphForPrompt(prev)}
+
+━━ 用户的修正要求 ━━
+${instruction}`;
 }
 
 // ── JSON 解析容错 ──────────────────────────────────────────────────────────────
@@ -124,10 +174,8 @@ interface RawGraph { nodes?: RawNode[]; edges?: RawEdge[] }
 
 // ── 主流程 ──────────────────────────────────────────────────────────────────
 
-export async function extractLogicGraph(
-  messageContent: string,
-  ctx: BookContext,
-): Promise<ExtractedGraph> {
+/** 抽取与重出共用的模型调用：仅 user prompt 不同，请求体 / 容错 / 解析完全一致 */
+async function callExtractModel(userPrompt: string): Promise<ExtractedGraph> {
   const apiKey = await getApiKey();
   if (!apiKey) throw new Error('未配置 DeepSeek API Key，请在设置中填写。');
 
@@ -140,7 +188,7 @@ export async function extractLogicGraph(
       thinking: THINKING_OFF,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: buildUserPrompt(messageContent, ctx) },
+        { role: 'user', content: userPrompt },
       ],
       temperature: 0.1,
       max_tokens: EXTRACT_MAX_TOKENS,
@@ -164,6 +212,26 @@ export async function extractLogicGraph(
 
   const raw = parseJsonLoose<RawGraph>(content);
   return normalizeGraph(raw);
+}
+
+export async function extractLogicGraph(
+  messageContent: string,
+  ctx: BookContext,
+): Promise<ExtractedGraph> {
+  return callExtractModel(buildUserPrompt(messageContent, ctx));
+}
+
+/**
+ * 重出修正（BEV-134 单轮自然语言修正）：传入上一版图 + 用户一句修正指令，重出整张图。
+ * 复用 extractLogicGraph 的请求体 / normalizeGraph / sanitizeSections，全程同一容错路径。
+ * 单轮：调用方负责「一次发送 = 一次调用、无自动多轮」。
+ */
+export async function reviseLogicGraph(
+  prev: ExtractedGraph,
+  instruction: string,
+  ctx: BookContext,
+): Promise<ExtractedGraph> {
+  return callExtractModel(buildRevisePrompt(prev, instruction, ctx));
 }
 
 /**

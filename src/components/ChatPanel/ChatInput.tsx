@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CornerDownRight, Send, X } from 'lucide-react';
+import { CornerDownRight, Send, X, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface ChatInputProps {
@@ -11,6 +11,12 @@ interface ChatInputProps {
   anchor?: { label: string } | null;
   /** 取消锚点（点 chip 上的 ✕） */
   onRemoveAnchor?: () => void;
+  /** BEV-134：修正态——此时输入框文字用于「重出草图」而非提问（驱动占位提示与聚焦） */
+  correctionMode?: boolean;
+  /** 一次性引导提示：仅在首张草图刚出来时显示，之后靠占位提示，不再常驻 */
+  correctionHint?: boolean;
+  /** 禁用输入（如草图重出 / 落库进行中——单轮护栏） */
+  disabled?: boolean;
 }
 
 export function ChatInput({
@@ -20,6 +26,9 @@ export function ChatInput({
   placeholder = '向本书提问...',
   anchor = null,
   onRemoveAnchor,
+  correctionMode = false,
+  correctionHint = false,
+  disabled = false,
 }: ChatInputProps) {
   const [value, setValue] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -30,10 +39,19 @@ export function ChatInput({
     }
   }, [contextText]);
 
-  // 锚点设入时聚焦输入框，引导用户直接打字追问
+  // 锚点 / 修正态设入时聚焦输入框，引导用户直接打字
   useEffect(() => {
-    if (anchor) textareaRef.current?.focus();
-  }, [anchor]);
+    if (anchor || correctionMode) textareaRef.current?.focus();
+  }, [anchor, correctionMode]);
+
+  // BEV-134：一次性引导提示——首次出现后 3 秒自动隐去（之后只靠占位提示）
+  const [hintVisible, setHintVisible] = useState(false);
+  useEffect(() => {
+    if (!correctionHint) { setHintVisible(false); return; }
+    setHintVisible(true);
+    const t = setTimeout(() => setHintVisible(false), 3000);
+    return () => clearTimeout(t);
+  }, [correctionHint]);
 
   const autoResize = useCallback((el: HTMLTextAreaElement) => {
     el.style.height = 'auto';
@@ -41,6 +59,7 @@ export function ChatInput({
   }, []);
 
   const handleSend = useCallback(() => {
+    if (disabled) return;
     const trimmed = value.trim();
     if (!trimmed) return;
     onSend(trimmed);
@@ -48,7 +67,7 @@ export function ChatInput({
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
-  }, [value, onSend]);
+  }, [value, onSend, disabled]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -57,12 +76,25 @@ export function ChatInput({
     }
   }, [handleSend]);
 
-  const canSend = value.trim().length > 0;
+  const canSend = value.trim().length > 0 && !disabled;
   const truncate = (t: string, max = 60) =>
     t.length > max ? t.slice(0, max) + '...' : t;
 
+  const effectivePlaceholder = correctionMode
+    ? '说一句修正这张草图，例如「神经炎症和海马体是并列的，别串成链」'
+    : placeholder;
+
   return (
     <div className="px-4 py-3">
+      {/* BEV-134：一次性引导提示——首张草图出来时出现，3 秒后自动隐去，之后靠占位提示 */}
+      {hintVisible && (
+        <div className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 mb-2 transition-opacity duration-300">
+          <Sparkles size={14} className="shrink-0 text-primary" />
+          <span className="flex-1 truncate text-xs text-foreground/80">
+            说一句就能重出整张图
+          </span>
+        </div>
+      )}
       {/* S5 BEV-132：追问锚点 chip——表示「这次提问将从画布节点 X 发起」 */}
       {anchor && (
         <div className="flex items-center gap-2 rounded-lg border border-anchor/30 bg-anchor/10 px-3 py-2 mb-2">
@@ -131,8 +163,9 @@ export function ChatInput({
             autoResize(e.target);
           }}
           onKeyDown={handleKeyDown}
+          disabled={disabled}
           rows={1}
-          placeholder={placeholder}
+          placeholder={effectivePlaceholder}
           style={{ scrollbarWidth: 'none' }}
           className={cn(
             'flex-1 resize-none bg-transparent outline-none',
