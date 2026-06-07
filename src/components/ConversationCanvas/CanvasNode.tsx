@@ -11,7 +11,7 @@
  */
 
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import { ChevronRight, MessageSquareText } from 'lucide-react';
+import { ChevronRight, CornerDownRight, MessageSquareText } from 'lucide-react';
 import type { NodeDetail, Section } from '@/services/canvasService';
 
 export interface CanvasNodeData {
@@ -24,6 +24,8 @@ export interface CanvasNodeData {
   hasSource?: boolean;
   onToggleExpand?: (id: string) => void;
   onJumpToSource?: (id: string) => void;
+  /** S5 BEV-132：从本节点发起「深入追问」（hover 工具条触发） */
+  onAskFollowup?: (id: string) => void;
   [key: string]: unknown;
 }
 export type CanvasRFNode = Node<CanvasNodeData, 'canvasNode'>;
@@ -110,6 +112,28 @@ function SectionBlock({ section }: { section: Section }) {
   );
 }
 
+// S5 BEV-132：节点悬浮工具条——「深入追问」入口（hover 显示，浮于节点上方）。
+// 用 bottom-full 让外层贴住节点顶边（零间隙）+ pb-1.5 透明「桥」补齐，避免鼠标
+// 从节点移向按钮时经过死区导致 group-hover 失效、工具条提前消失。
+// nodrag 阻断拖拽、stopPropagation 阻断节点点击冒泡（避免触发展开/选中）。
+// opacity + pointer-events 同步切换，隐藏时不拦截点击。
+function NodeTools({ id, onAsk }: { id: string; onAsk?: (id: string) => void }) {
+  if (!onAsk) return null;
+  return (
+    <div className="nodrag absolute bottom-full right-0 z-10 pb-1.5 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto">
+      <div className="flex items-center rounded-lg border border-border bg-card p-0.5 shadow-md">
+        <button
+          type="button"
+          onClick={e => { e.stopPropagation(); onAsk(id); }}
+          className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-anchor hover:bg-anchor/10"
+        >
+          <CornerDownRight className="h-3 w-3" /> 深入追问
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function CanvasNodeComp({ id, data }: NodeProps<CanvasRFNode>) {
   const detail = data.detail;
 
@@ -117,6 +141,7 @@ export function CanvasNodeComp({ id, data }: NodeProps<CanvasRFNode>) {
   if (!detail) {
     return (
       <div className="group relative w-28 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground shadow-sm">
+        <NodeTools id={id} onAsk={data.onAskFollowup} />
         <Handle type="target" position={Position.Top} className={HANDLE_CLS} />
         <span className="block truncate" title={data.label}>{data.label}</span>
         <Handle type="source" position={Position.Bottom} className={HANDLE_CLS} />
@@ -135,6 +160,7 @@ export function CanvasNodeComp({ id, data }: NodeProps<CanvasRFNode>) {
         (expanded ? 'border-primary/40 shadow-lg' : 'border-border shadow-sm hover:border-border/80')
       }
     >
+      <NodeTools id={id} onAsk={data.onAskFollowup} />
       <Handle type="target" position={Position.Top} className={HANDLE_CLS} />
 
       {/* 标题行：仅此处触发展开/收起（nodrag 避免触发拖拽；stopPropagation 阻断节点点击冒泡） */}

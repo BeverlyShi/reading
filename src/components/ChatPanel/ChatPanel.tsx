@@ -10,7 +10,7 @@ import {
   type AIChatMessage,
   type BookContext,
 } from '@/services/aiChatService';
-import { extractLogicGraph, type ExtractedGraph } from '@/services/canvasExtractService';
+import { extractLogicGraph, pickClusterRoot, type ExtractedGraph } from '@/services/canvasExtractService';
 import { isMessageExtracted } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
@@ -35,6 +35,12 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const pendingScrollMessageId = useCanvasStore(s => s.pendingScrollMessageId);
   const consumeScrollToMessage = useCanvasStore(s => s.consumeScrollToMessage);
+  const pendingFollowup = useCanvasStore(s => s.pendingFollowup);
+  const consumeFollowup = useCanvasStore(s => s.consumeFollowup);
+
+  // S5 BEV-132：当前追问锚点（来自画布节点「深入追问」）；发送后绑定到对应回答消息上（仅内存）
+  const [followAnchor, setFollowAnchor] = useState<{ nodeId: string; label: string } | null>(null);
+  const anchorByMessageRef = useRef<Map<string, { nodeId: string; label: string }>>(new Map());
 
   const bookCtx = useMemo<BookContext>(() => ({
     bookId: book.id,
@@ -57,6 +63,13 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
   useEffect(() => {
     if (initialContext) setContextText(initialContext);
   }, [initialContext]);
+
+  // S5 BEV-132：响应画布节点「深入追问」→ 设为当前锚点（ChatInput 据此显示 chip 并聚焦）
+  useEffect(() => {
+    if (!pendingFollowup) return;
+    setFollowAnchor(pendingFollowup);
+    consumeFollowup();
+  }, [pendingFollowup, consumeFollowup]);
 
   // 自动滚动到底部
   useEffect(() => {
@@ -86,6 +99,10 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
     const ctx = contextText;
     setContextText(null);
 
+    // S5：发送时锁定锚点，绑定到本轮 AI 回答；随即清空锚点态（一次追问只绑一条回答）
+    const anchor = followAnchor;
+    setFollowAnchor(null);
+
     // 用户消息入列 + 持久化
     const userMsg: AIChatMessage = {
       id: crypto.randomUUID(),
@@ -98,6 +115,8 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
 
     // AI 回复占位（流式逐字填入）
     const assistantId = crypto.randomUUID();
+    // 带锚点的回答：记下 messageId → 锚点，供该条「提炼到画布」时自动连锚点边
+    if (anchor) anchorByMessageRef.current.set(assistantId, anchor);
     const assistantMsg: AIChatMessage = { id: assistantId, role: 'assistant', content: '', createdAt: Date.now() };
     setMessages(prev => [...prev, assistantMsg]);
     setIsLoading(true);
@@ -141,7 +160,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
         );
       },
     });
-  }, [contextText, book, currentChapter]);
+  }, [contextText, book, currentChapter, followAnchor]);
 
   const handleRemoveContext = useCallback(() => setContextText(null), []);
 
@@ -171,7 +190,12 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
             {messages.map(msg =>
               msg.role === 'assistant' && !msg.content
                 ? null
-                : <MessageBubble key={msg.id} message={msg} bookCtx={bookCtx} />,
+                : <MessageBubble
+                    key={msg.id}
+                    message={msg}
+                    bookCtx={bookCtx}
+                    anchor={anchorByMessageRef.current.get(msg.id)}
+                  />,
             )}
             {isSearching && <SearchingIndicator />}
             {!isSearching && awaitingFirstToken && <LoadingBubble />}
@@ -184,6 +208,8 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
         onRemoveContext={handleRemoveContext}
         onSend={handleSend}
         placeholder="向本书提问..."
+        anchor={followAnchor}
+        onRemoveAnchor={() => setFollowAnchor(null)}
       />
     </div>
   );
@@ -194,7 +220,17 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
 // collapsed: 已生成但取消，结果缓存在内存，可「查看结果」重看 / added: 已添加到画布
 type ExtractState = 'checking' | 'idle' | 'loading' | 'preview' | 'collapsed' | 'added';
 
-function MessageBubble({ message, bookCtx }: { message: AIChatMessage; bookCtx: BookContext }) {
+// S5 BEV-132：追问回答提炼时，新簇落在锚点节点正下方的竖向间距
+const ANCHOR_CHILD_GAP_Y = 220;
+
+function MessageBubble({
+  message, bookCtx, anchor,
+}: {
+  message: AIChatMessage;
+  bookCtx: BookContext;
+  /** 该回答绑定的追问锚点（来自画布节点「深入追问」）；带锚点 → 提炼时自动连锚点边 */
+  anchor?: { nodeId: string; label: string };
+}) {
   const isUser = message.role === 'user';
   const truncate = (t: string, max = 50) => t.length > max ? t.slice(0, max) + '...' : t;
 
@@ -211,6 +247,7 @@ function MessageBubble({ message, bookCtx }: { message: AIChatMessage; bookCtx: 
 
   // ── 提炼到画布（仅 AI 消息） ──────────────────────────────────────────────
   const addCluster = useCanvasStore(s => s.addCluster);
+  const addEdge = useCanvasStore(s => s.addEdge);
   const [extractState, setExtractState] = useState<ExtractState>('checking');
   const [graph, setGraph] = useState<ExtractedGraph | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -259,14 +296,21 @@ function MessageBubble({ message, bookCtx }: { message: AIChatMessage; bookCtx: 
     const now = Date.now();
     const bookId = bookCtx.bookId;
     const clusterId = crypto.randomUUID();
+
+    // S5：带锚点且锚点节点仍在画布上 → 新簇落在锚点节点正下方并锁定（就近、连线不跨屏）；
+    //     锚点已被删除 / 无锚点 → 退回默认 (0,0) 未锁定（走画布自动竖向摆放）。
+    const st = useCanvasStore.getState();
+    const anchorNode = anchor ? st.nodes.find(n => n.id === anchor.nodeId) : undefined;
+    const anchorCluster = anchorNode ? st.clusters.find(c => c.id === anchorNode.clusterId) : undefined;
+    const placeNear = !!(anchorNode && anchorCluster);
     const cluster: CanvasCluster = {
       id: clusterId,
       bookId,
       sourceMessageId: message.id,
       sourceQuote: message.content.slice(0, 500),
-      positionX: 0,
-      positionY: 0,
-      positionLocked: false,
+      positionX: placeNear ? anchorCluster!.positionX + anchorNode!.positionX : 0,
+      positionY: placeNear ? anchorCluster!.positionY + anchorNode!.positionY + ANCHOR_CHILD_GAP_Y : 0,
+      positionLocked: placeNear,
       createdAt: now,
     };
     // S4：dagre 簇内分层布局，入库时算好坐标持久化（与预览共用 layoutCluster → 所见即所存）
@@ -296,6 +340,23 @@ function MessageBubble({ message, bookCtx }: { message: AIChatMessage; bookCtx: 
     }));
     try {
       await addCluster(cluster, nodes, edges);
+      // S5：带锚点 → 连一条「锚点 → 新簇根节点」的追问边（relationshipType=null + label '追问' + user）
+      if (placeNear) {
+        const root = pickClusterRoot(final);
+        if (root) {
+          await addEdge({
+            id: crypto.randomUUID(),
+            bookId,
+            sourceNodeId: anchor!.nodeId,
+            targetNodeId: root.id,
+            relationshipLabel: '追问',
+            relationshipType: null,
+            evidenceQuote: null,
+            edgeSource: 'user',
+            createdAt: now,
+          });
+        }
+      }
       setGraph(null);
       setNotice(null);
       setExtractState('added');
@@ -304,7 +365,7 @@ function MessageBubble({ message, bookCtx }: { message: AIChatMessage; bookCtx: 
       // 保持卡片打开，让用户重试
       setNotice(`添加失败，请重试${err instanceof Error ? `（${err.message}）` : ''}`);
     }
-  }, [addCluster, bookCtx.bookId, message.id, message.content]);
+  }, [addCluster, addEdge, anchor, bookCtx.bookId, message.id, message.content]);
 
   const isLoading = extractState === 'loading';
   const canShowButton = !isUser && bodyText.trim().length > 0;
@@ -359,10 +420,13 @@ function MessageBubble({ message, bookCtx }: { message: AIChatMessage; bookCtx: 
               <button
                 type="button"
                 onClick={handleExtract}
-                className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+                className={cn(
+                  'inline-flex items-center gap-1 text-[12px] transition-opacity opacity-0 group-hover:opacity-100',
+                  anchor ? 'text-anchor hover:brightness-110' : 'text-muted-foreground hover:text-foreground',
+                )}
               >
                 <Sparkles className="h-3 w-3" />
-                提炼到画布
+                {anchor ? `提炼到画布 · 连到「${anchor.label}」` : '提炼到画布'}
               </button>
             )}
             {extractState === 'loading' && (
