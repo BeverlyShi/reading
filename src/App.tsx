@@ -3,10 +3,9 @@ import './App.css';
 import { BookshelfPage } from './pages/BookshelfPage';
 import { ReaderPage } from './pages/ReaderPage';
 import { VocabularyPage } from './pages/VocabularyPage';
-import { KnowledgeGraphPage } from './pages/KnowledgeGraphPage';
 import { DevSearchPage } from './pages/__DevSearchPage'; // 临时：BEV-41 验收，验收后删
 import { Toaster } from '@/components/ui/sonner';
-import { Library, BookMarked, Network, Search, Settings } from 'lucide-react';
+import { Library, BookMarked, Search, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 
@@ -17,10 +16,9 @@ type AppView =
   | { page: 'bookshelf' }
   | { page: 'reader'; bookId: string }
   | { page: 'vocabulary' }
-  | { page: 'knowledgegraph' }
   | { page: 'devsearch' };
 
-type TabbedPage = 'bookshelf' | 'vocabulary' | 'knowledgegraph' | 'devsearch';
+type TabbedPage = 'bookshelf' | 'vocabulary' | 'devsearch';
 
 function NavItem({
   icon,
@@ -61,7 +59,6 @@ function App() {
   const isTabbed =
     view.page === 'bookshelf' ||
     view.page === 'vocabulary' ||
-    view.page === 'knowledgegraph' ||
     view.page === 'devsearch';
 
   const activePage = isTabbed ? (view.page as TabbedPage) : null;
@@ -84,12 +81,6 @@ function App() {
                 active={activePage === 'vocabulary'}
                 onClick={() => setView({ page: 'vocabulary' })}
                 label="词库"
-              />
-              <NavItem
-                icon={<Network className="h-[18px] w-[18px]" />}
-                active={activePage === 'knowledgegraph'}
-                onClick={() => setView({ page: 'knowledgegraph' })}
-                label="知识图谱"
               />
               {DEV_SEARCH && (
                 <NavItem
@@ -118,9 +109,6 @@ function App() {
             )}
             {view.page === 'vocabulary' && (
               <VocabularyPage />
-            )}
-            {view.page === 'knowledgegraph' && (
-              <KnowledgeGraphPage />
             )}
             {view.page === 'devsearch' && (
               <DevSearchPage />
