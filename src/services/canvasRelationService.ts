@@ -17,9 +17,11 @@ import { getApiKey } from './translationService';
 import { parseJsonLoose } from './jsonParse';
 import { searchSimilarChunks } from './semanticSearchService';
 import { REL_TYPES, REL_LABEL_CN, type RelationshipType } from './canvasService';
+import { RELATION_MODEL } from './deepseekModels';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
-const MODEL = 'deepseek-v4-pro';
+// 本期保持 pro、行为不变；仅集中到共享常量（切 flash 需独立打样，不捆进 S2）
+const MODEL = RELATION_MODEL;
 
 const SEARCH_TOP_K = 5;
 const EVIDENCE_MAX_CHARS = 300;
