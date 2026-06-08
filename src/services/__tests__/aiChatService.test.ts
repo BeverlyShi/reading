@@ -51,6 +51,8 @@ import {
   buildSystemPrompt,
   defineTools,
   formatToolResult,
+  parseCitationMarkers,
+  citationKey,
   type BookContext,
   type SendMessageCallbacks,
 } from '@/services/aiChatService';
@@ -521,5 +523,50 @@ describe('sendMessage — 对话历史携带', () => {
 
     const body = JSON.parse(mockFetch.mock.calls[0][1].body);
     expect(body.model).toBe('deepseek-v4-pro');
+  });
+});
+
+// ── BEV-155 parseCitationMarkers（方案 2：抽取 [段落 N:"片段"]） ─────────────────
+
+describe('parseCitationMarkers', () => {
+  it('无 marker → 返回空', () => {
+    expect(parseCitationMarkers('一段没有引用的普通回答。')).toEqual([]);
+  });
+
+  it('抽取段落编号与逐字片段', () => {
+    const content = '专注是稀缺的[段落 2："attention is scarce"]。';
+    expect(parseCitationMarkers(content)).toEqual([
+      { chunkIndex: 2, quote: 'attention is scarce' },
+    ]);
+  });
+
+  it('同段不同片段 = 两条；同段同片段去重', () => {
+    const content =
+      '甲[段落 4："set a goal"]。乙[段落 4："avoid caffeine"]。丙又说[段落 4："set a goal"]。';
+    expect(parseCitationMarkers(content)).toEqual([
+      { chunkIndex: 4, quote: 'set a goal' },
+      { chunkIndex: 4, quote: 'avoid caffeine' },
+    ]);
+  });
+
+  it('兼容无片段的裸标记 [段落 N]', () => {
+    expect(parseCitationMarkers('文本[段落 3]')).toEqual([{ chunkIndex: 3, quote: '' }]);
+  });
+
+  it('兼容中文引号/冒号与多余空格', () => {
+    expect(parseCitationMarkers('文本[段落  1：“原文片段”]')).toEqual([
+      { chunkIndex: 1, quote: '原文片段' },
+    ]);
+  });
+});
+
+// ── BEV-155 citationKey（行内角标 → 引用映射键） ──────────────────────────────
+
+describe('citationKey', () => {
+  it('归一化空白与大小写', () => {
+    expect(citationKey(2, '  Attention   IS scarce ')).toBe(citationKey(2, 'attention is scarce'));
+  });
+  it('段落不同 → 键不同', () => {
+    expect(citationKey(1, 'x')).not.toBe(citationKey(2, 'x'));
   });
 });

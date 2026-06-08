@@ -41,6 +41,7 @@ const REL_TYPE_LABEL: Record<RelationshipType, string> = {
   composed_of: '构成',
   contrasts_with: '对比',
   supports: '支持',
+  addresses: '解决',
 };
 
 function Shell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {

@@ -1,9 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles, ChevronDown, Trash2, RotateCcw } from 'lucide-react';
+import { Sparkles, ChevronDown, ChevronRight, BookOpen, Trash2, RotateCcw } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
-import rehypeSanitize from 'rehype-sanitize';
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import { cn } from '@/lib/utils';
 import { ChatInput } from './ChatInput';
 import {
@@ -11,9 +11,15 @@ import {
   saveMessage,
   sendMessage,
   clearConversation,
+  parseCitationMarkers,
+  citationMarkerRegExp,
+  citationKey,
   type AIChatMessage,
   type BookContext,
+  type Citation,
+  type CitationCandidate,
 } from '@/services/aiChatService';
+import { resolveCitations } from '@/services/citationLocator';
 import {
   Dialog,
   DialogContent,
@@ -32,9 +38,36 @@ interface ChatPanelProps {
   initialContext: string | null;
   book: Book;
   currentChapter: string;
+  /** BEV-155：点击回答里的原文引用角标 / 来源列表项 → 跳转并高亮对应原文片段 */
+  onJumpToCitation?: (citation: Citation) => void;
 }
 
 type Anchor = { nodeId: string; label: string };
+
+// BEV-155：在默认安全白名单基础上放行引用角标 <sup data-cite="N">
+const CITATION_SANITIZE_SCHEMA = {
+  ...defaultSchema,
+  tagNames: [...(defaultSchema.tagNames ?? []), 'sup'],
+  attributes: {
+    ...defaultSchema.attributes,
+    sup: [...(defaultSchema.attributes?.sup ?? []), 'dataCite', 'className'],
+  },
+};
+
+/**
+ * BEV-155：把回答正文里的 [段落 N："片段"] 角标转成可点 <sup>。
+ * - 有 citations 时：按 (段落,片段) 映射到该引用的展示序号 no；data-cite 保留 no 供点击查回引用；
+ *   映射不到的（模型幻觉/越界，resolveCitations 已丢弃）→ 移除，避免残留丑文本。
+ * - 无 citations 时（流式中 / 纯通用回答）：原样返回，角标作为占位文本存在。
+ */
+function injectCitationMarkers(body: string, citations: Citation[] | undefined): string {
+  if (!citations || citations.length === 0) return body;
+  const noByKey = new Map(citations.map(c => [citationKey(c.chunkIndex, c.quote), c.no]));
+  return body.replace(citationMarkerRegExp(), (_full, nStr: string, quote: string | undefined) => {
+    const no = noByKey.get(citationKey(parseInt(nStr, 10), quote ?? ''));
+    return no ? `<sup data-cite="${no}">${no}</sup>` : '';
+  });
+}
 
 // BEV-134：对话内「提取草图会话」——临时态（B1），只进内存、不写聊天历史库；永久记录是画布。
 interface DraftTurn {
@@ -75,13 +108,15 @@ function precedingQuestion(list: AIChatMessage[], aiMessageId: string): string {
   return prev.role === 'user' ? prev.content : '';
 }
 
-export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelProps) {
+export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitation }: ChatPanelProps) {
   const [messages, setMessages] = useState<AIChatMessage[]>([]);
   const [contextText, setContextText] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const isSendingRef = useRef(false);
+  // BEV-155：暂存本轮 RAG 候选段落（onSources 给来），onDone 时据此对回答做片段级归因
+  const pendingSourcesRef = useRef<CitationCandidate[]>([]);
   // BEV-143：智能贴底 —— 用户向上滚则暂停自动跟随，滚回底部再恢复
   const stickToBottomRef = useRef(true);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
@@ -239,9 +274,16 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
     // 发送前的 history 不含刚加的 userMsg（sendMessage 内部会拼入）
     const historySnapshot = await loadHistory(book.id);
 
+    // BEV-155：清空上一轮候选，避免串轮误挂引用
+    pendingSourcesRef.current = [];
+
     await sendMessage(bookCtx, historySnapshot, userMsg.content, {
       onToolCall: () => {
         setIsSearching(true);
+      },
+      onSources: (sources) => {
+        // BEV-155：暂存本轮候选段落，待回答输出完毕再做归因
+        pendingSourcesRef.current = sources;
       },
       onToken: (token) => {
         // BEV-143：开始吐字即进入「输出阶段」，熄灭「查阅书籍内容中」提示
@@ -254,11 +296,16 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
         setIsLoading(false);
         setIsSearching(false);
         isSendingRef.current = false;
+        // BEV-155：方案 2 片段级归因——抽取 [段落 N:"片段"] 标记，再在该段句子序列里定位到具体句子
+        const markers = parseCitationMarkers(full);
+        const sources = pendingSourcesRef.current;
+        pendingSourcesRef.current = [];
+        const citations = await resolveCitations(markers, sources);
         // 用最终完整内容更新（防止流式 race condition）
         setMessages(prev =>
-          prev.map(m => m.id === assistantId ? { ...m, content: full } : m),
+          prev.map(m => m.id === assistantId ? { ...m, content: full, citations: citations.length ? citations : undefined } : m),
         );
-        await saveMessage(book.id, 'assistant', full, assistantId);
+        await saveMessage(book.id, 'assistant', full, assistantId, citations);
       },
       onError: (err) => {
         setIsLoading(false);
@@ -538,6 +585,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
                     draftActive={correctionMode}
                     justExtracted={extractedIds.has(msg.id)}
                     notice={extractNotice?.messageId === msg.id ? extractNotice.text : null}
+                    onJumpToCitation={onJumpToCitation}
                   />,
             )}
             {isSearching && <SearchingIndicator />}
@@ -651,7 +699,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
 /* ── Message bubble ── */
 
 function MessageBubble({
-  message, anchor, onExtract, drafting, draftActive, justExtracted, notice,
+  message, anchor, onExtract, drafting, draftActive, justExtracted, notice, onJumpToCitation,
 }: {
   message: AIChatMessage;
   /** 该回答绑定的追问锚点（来自画布节点「深入追问」）；带锚点 → 提炼时自动连锚点边 */
@@ -665,9 +713,18 @@ function MessageBubble({
   justExtracted: boolean;
   /** 提炼提示（无结构 / 失败），仅来源回答展示 */
   notice: string | null;
+  /** BEV-155：点击引用角标 / 来源项 → 跳转原文片段 */
+  onJumpToCitation?: (citation: Citation) => void;
 }) {
   const isUser = message.role === 'user';
   const truncate = (t: string, max = 50) => t.length > max ? t.slice(0, max) + '...' : t;
+
+  // BEV-155：引用归因（仅 assistant）。citations 为空 → 不渲染任何引用 UI。
+  const citations = message.citations;
+  const citeByNo = useMemo(
+    () => new Map((citations ?? []).map(c => [c.no, c])),
+    [citations],
+  );
 
   // 分离引用前缀和正文
   const [quoteText, bodyText] = (() => {
@@ -722,13 +779,36 @@ function MessageBubble({
                           [&>h2]:mt-4 [&>h2]:mb-1.5 [&>h3]:mt-4 [&>h3]:mb-1.5 [&>h4]:mt-3 [&>h4]:mb-1">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
-              // rehypeRaw 解析模型输出的原始 HTML（如表格单元格里的 <br>）；
-              // rehypeSanitize 紧随其后做安全白名单消毒，只放行 br/加粗 等安全标签
-              rehypePlugins={[rehypeRaw, rehypeSanitize]}
+              // rehypeRaw 解析模型输出的原始 HTML（如表格单元格里的 <br>、引用角标 <sup>）；
+              // rehypeSanitize 紧随其后做安全白名单消毒（自定义 schema 放行 sup[data-cite]）
+              rehypePlugins={[rehypeRaw, [rehypeSanitize, CITATION_SANITIZE_SCHEMA]]}
               components={{
                 code: ({ children }) => (
                   <code className="bg-background/70 rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
                 ),
+                // BEV-155：原文引用角标。data-cite 携带展示序号 no；可点则跳转，无 cfi 时仅展示
+                sup: ({ node, children }) => {
+                  const raw = (node?.properties as { dataCite?: unknown } | undefined)?.dataCite;
+                  const n = raw == null ? NaN : Number(raw);
+                  const cite = Number.isNaN(n) ? undefined : citeByNo.get(n);
+                  if (!cite) return <sup>{children}</sup>;
+                  const jumpable = !!cite.jumpCfi && !!onJumpToCitation;
+                  return (
+                    <sup
+                      onClick={jumpable ? () => onJumpToCitation!(cite) : undefined}
+                      title={jumpable ? '跳转到原文' : undefined}
+                      className={cn(
+                        'mx-0.5 inline-flex items-center justify-center min-w-[16px] h-[16px] px-1',
+                        'rounded text-[10px] font-semibold align-super leading-none',
+                        jumpable
+                          ? 'cursor-pointer bg-primary/15 text-primary hover:bg-primary/30 transition-colors'
+                          : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      {children}
+                    </sup>
+                  );
+                },
                 // 分隔不画线：把 --- 渲染成一段加大的留白，靠间距 + 标题层级组织结构
                 hr: () => <div aria-hidden className="h-3" />,
                 // 表格：用 not-prose 接管样式 —— 圆角描边容器、表头浅底、发丝线分隔、超宽横向滚动
@@ -750,8 +830,13 @@ function MessageBubble({
                 ),
               }}
             >
-              {bodyText}
+              {injectCitationMarkers(bodyText, citations)}
             </ReactMarkdown>
+
+            {/* BEV-155：底部原文来源列表（仅基于原文的回答） */}
+            {citations && citations.length > 0 && (
+              <CitationList citations={citations} onJump={onJumpToCitation} />
+            )}
           </div>
         )}
       </div>
@@ -803,6 +888,56 @@ function MessageBubble({
       {/* 提示（无结构 / 提炼失败） */}
       {notice && (
         <div className="text-[11px] text-destructive/80 mt-0.5 text-right">{notice}</div>
+      )}
+    </div>
+  );
+}
+
+/* ── BEV-155：底部原文来源列表（可折叠） ── */
+function CitationList({
+  citations,
+  onJump,
+}: {
+  citations: Citation[];
+  onJump?: (citation: Citation) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="not-prose mt-2 border-t border-border/40 pt-1.5">
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground transition-colors"
+      >
+        <BookOpen className="h-3 w-3" />
+        引用了 {citations.length} 处原文
+        <ChevronRight className={cn('h-3 w-3 transition-transform', open && 'rotate-90')} />
+      </button>
+      {open && (
+        <ol className="mt-1.5 flex flex-col gap-1">
+          {citations.map((c) => {
+            const jumpable = !!c.jumpCfi && !!onJump;
+            return (
+              <li key={c.no} className="flex gap-1.5 text-[12px] leading-snug">
+                <span className="shrink-0 text-muted-foreground/70 tabular-nums">{c.no}.</span>
+                <button
+                  type="button"
+                  onClick={jumpable ? () => onJump!(c) : undefined}
+                  disabled={!jumpable}
+                  title={jumpable ? '跳转到原文' : '该段无法定位'}
+                  className={cn(
+                    'min-w-0 flex-1 text-left line-clamp-2',
+                    jumpable
+                      ? 'text-foreground/80 hover:text-primary transition-colors cursor-pointer'
+                      : 'text-muted-foreground cursor-default',
+                  )}
+                >
+                  「{c.text.trim()}」
+                </button>
+              </li>
+            );
+          })}
+        </ol>
       )}
     </div>
   );

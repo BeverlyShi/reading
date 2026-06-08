@@ -530,6 +530,14 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
     `,
   },
   {
+    // BEV-155 回答原文引用与跳转：AI 回复携带的引用来源（[段落 N] → cfi + 原文）存为 JSON。
+    // ADD COLUMN 为 O(1) 元数据操作；旧行 NULL → 无引用 UI（向后兼容）。
+    version: 18,
+    sql: `
+      ALTER TABLE ai_conversations ADD COLUMN citations TEXT;
+    `,
+  },
+  {
     // 画布可编辑能力地基（BEV-145 / B-2-1 BEV-152）。三件事：
     //  1. 节点/簇加来源标记（ai/user）——支撑「重新提炼覆盖前若有用户节点先确认」。
     //  2. 簇加 title（主题）——AI 提炼填 / 用户手填同一字段。
@@ -537,7 +545,9 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
     //     （pool 连接下 PRAGMA foreign_keys 未必生效，一旦生效，端点存簇 id 会违反该 FK），
     //     新增 source_kind/target_kind（node|cluster）。列名沿用 source_node_id/target_node_id
     //     以最小化上层改动；kind 列负责消歧。旧数据 kind 全默认 'node'，零丢失。
-    version: 18,
+    //  注：原为 v18，与 main 已发布的 BEV-155 v18(citations) 撞号；合并 main 时按规矩顺延为 v19
+    //     （已发布迁移不改号，未发布的本迁移排到其后）。
+    version: 19,
     sql: `
       ALTER TABLE canvas_nodes    ADD COLUMN node_source    TEXT NOT NULL DEFAULT 'ai';
       ALTER TABLE canvas_clusters ADD COLUMN title          TEXT;
