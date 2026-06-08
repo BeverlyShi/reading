@@ -133,6 +133,18 @@ export async function saveMessage(
   }
 }
 
+/**
+ * BEV-141：删除本次对话记录与记忆。
+ * 「记忆」即 ai_conversations 里的对话历史（loadHistory 每轮回灌给模型），
+ * 删表即同时清空显示与记忆。仅清对话，画布提炼内容（canvas_*）不受影响。
+ * 失败时抛出，让调用方据此决定是否清空 UI。
+ */
+export async function clearConversation(bookId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute('DELETE FROM ai_conversations WHERE book_id = ?', [bookId]);
+}
+
 // ── 流式 SSE 解析 ───────────────────────────────────────────────────────────
 
 async function readStream(

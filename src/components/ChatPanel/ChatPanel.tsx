@@ -1,15 +1,25 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Sparkles, ChevronDown, Trash2, RotateCcw } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import rehypeRaw from 'rehype-raw';
+import rehypeSanitize from 'rehype-sanitize';
 import { cn } from '@/lib/utils';
 import { ChatInput } from './ChatInput';
 import {
   loadHistory,
   saveMessage,
   sendMessage,
+  clearConversation,
   type AIChatMessage,
   type BookContext,
 } from '@/services/aiChatService';
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog';
 import { extractLogicGraph, reviseLogicGraph, pickClusterRoot, type ExtractedGraph } from '@/services/canvasExtractService';
 import { isMessageExtracted } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge } from '@/services/canvasService';
@@ -64,9 +74,15 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
   const [isSearching, setIsSearching] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const isSendingRef = useRef(false);
+  // BEV-143：智能贴底 —— 用户向上滚则暂停自动跟随，滚回底部再恢复
+  const stickToBottomRef = useRef(true);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  // BEV-141：删除本次对话的二次确认弹窗
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
 
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const addCluster = useCanvasStore(s => s.addCluster);
+  const removeCluster = useCanvasStore(s => s.removeCluster);
   const addEdge = useCanvasStore(s => s.addEdge);
   const pendingScrollMessageId = useCanvasStore(s => s.pendingScrollMessageId);
   const consumeScrollToMessage = useCanvasStore(s => s.consumeScrollToMessage);
@@ -118,12 +134,45 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
     consumeFollowup();
   }, [pendingFollowup, consumeFollowup]);
 
-  // 自动滚动到底部
+  // BEV-143：仅在「贴底跟随」时才自动滚动到底部；用户向上滚后不再被拽回
   useEffect(() => {
-    if (scrollRef.current) {
+    if (stickToBottomRef.current && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages, isLoading, isSearching, draftThread]);
+
+  // 监听滚动：判断是否贴底，决定是否暂停跟随 + 是否显示「回到最新」
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    stickToBottomRef.current = atBottom;
+    setShowJumpToBottom(!atBottom);
+  }, []);
+
+  const jumpToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    stickToBottomRef.current = true;
+    setShowJumpToBottom(false);
+  }, []);
+
+  // BEV-141：删除本次对话记录与记忆（确认后执行）；删库失败则不清 UI，避免重载后又出现
+  const handleClearConversation = useCallback(async () => {
+    setShowClearConfirm(false);
+    try {
+      await clearConversation(book.id);
+    } catch (e) {
+      console.error('[ChatPanel] 删除对话失败:', e);
+      return;
+    }
+    setMessages([]);
+    setDraftThread(null);
+    setExtractNotice(null);
+    setExtractedIds(new Set());
+    setFollowAnchor(null);
+  }, [book.id]);
 
   // S3（BEV-130）：响应画布富节点「来自对话」→ 滚动定位到对应消息并短暂高亮（决策 E）
   useEffect(() => {
@@ -170,6 +219,9 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
     const assistantMsg: AIChatMessage = { id: assistantId, role: 'assistant', content: '', createdAt: Date.now() };
     setMessages(prev => [...prev, assistantMsg]);
     setIsLoading(true);
+    // 发送新消息：强制贴底跟随
+    stickToBottomRef.current = true;
+    setShowJumpToBottom(false);
 
     // 发送前的 history 不含刚加的 userMsg（sendMessage 内部会拼入）
     const historySnapshot = await loadHistory(book.id);
@@ -179,6 +231,8 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
         setIsSearching(true);
       },
       onToken: (token) => {
+        // BEV-143：开始吐字即进入「输出阶段」，熄灭「查阅书籍内容中」提示
+        setIsSearching(false);
         setMessages(prev =>
           prev.map(m => m.id === assistantId ? { ...m, content: m.content + token } : m),
         );
@@ -236,6 +290,36 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
       console.error('[ChatPanel] 提炼失败:', err);
       setDraftThread(null);
       setExtractNotice({ messageId: message.id, text: `提炼失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` });
+    }
+  }, [draftThread, bookCtx]);
+
+  // ── BEV-141：草图阶段「重新生成」整张图（不必输入文字），从来源消息重抽 ────────
+  const handleRegenerateDraft = useCallback(async () => {
+    const thread = draftThread;
+    if (!thread || thread.busy || thread.applying) return;
+    // 重置为一版「正在生成」的全新草图（保留来源消息与锚点）
+    setDraftThread({
+      ...thread,
+      turns: [{ requestText: '重新生成', graph: null, version: 1 }],
+      busy: true,
+      error: null,
+    });
+    try {
+      const g = await extractLogicGraph(thread.sourceContent, bookCtx);
+      if (g.nodes.length === 0) {
+        setDraftThread(null);
+        setExtractNotice({ messageId: thread.sourceMessageId, text: '本条回复未找到可提炼的逻辑结构' });
+        return;
+      }
+      setDraftThread(prev => {
+        if (!prev || prev.sourceMessageId !== thread.sourceMessageId) return prev;
+        const turns = prev.turns.slice();
+        turns[turns.length - 1] = { ...turns[turns.length - 1], graph: g };
+        return { ...prev, turns, busy: false };
+      });
+    } catch (err) {
+      console.error('[ChatPanel] 重新生成失败:', err);
+      setDraftThread(prev => prev && ({ ...prev, busy: false, error: `重新生成失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` }));
     }
   }, [draftThread, bookCtx]);
 
@@ -340,6 +424,9 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
       createdAt: now,
     }));
     try {
+      // BEV-141「重新提炼 = 覆盖」：先删掉该来源消息已有的旧簇，再写入新簇
+      const stale = st.clusters.filter(c => c.sourceMessageId === thread.sourceMessageId);
+      for (const c of stale) await removeCluster(c.id);
       await addCluster(cluster, nodes, edges);
       // S5：带锚点 → 连一条「锚点 → 新簇根节点」的追问边
       if (placeNear) {
@@ -364,7 +451,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
       console.error('[ChatPanel] 应用到画布失败:', err);
       setDraftThread(prev => prev && ({ ...prev, applying: false, error: `应用到画布失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` }));
     }
-  }, [draftThread, bookCtx.bookId, addCluster, addEdge]);
+  }, [draftThread, bookCtx.bookId, addCluster, addEdge, removeCluster]);
 
   // 输入框发送：修正态走重出，否则走正常问答
   const handleSend = useCallback((text: string) => {
@@ -385,7 +472,23 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      <div ref={scrollRef} className="flex-1 overflow-y-auto min-h-0 px-4 py-3">
+      {/* 标题栏：AI 对话 + 删除本次对话（仅有对话时显示） */}
+      <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
+        <span className="text-[12.5px] font-medium text-foreground/70">AI 对话</span>
+        {hasMessages && (
+          <button
+            type="button"
+            onClick={() => setShowClearConfirm(true)}
+            title="删除本次对话"
+            className="inline-flex items-center justify-center w-7 h-7 rounded-md text-muted-foreground/70
+                       hover:text-destructive hover:bg-destructive/10 transition-colors"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+      <div className="relative flex-1 min-h-0 flex flex-col">
+      <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto min-h-0 px-5 py-3">
         {!hasMessages && !isLoading ? (
           <div className="flex flex-col items-center justify-center h-full text-center">
             <div className="w-12 h-12 rounded-xl bg-foreground/[0.06] flex items-center justify-center mb-3">
@@ -423,7 +526,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
                   return (
                     <Fragment key={i}>
                       <div className="self-end items-end max-w-[88%] flex flex-col min-w-0">
-                        <div className="text-sm leading-relaxed text-foreground rounded-2xl rounded-tr-md px-3.5 py-2 bg-primary/15">
+                        <div className="text-sm leading-relaxed text-foreground rounded-2xl rounded-tr-md px-3.5 py-2 bg-[#3a7afe]/[0.12]">
                           {turn.requestText}
                         </div>
                       </div>
@@ -436,6 +539,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
                           canUndo={readyVersions > 1}
                           onApply={handleApplyDraft}
                           onUndo={handleUndoDraft}
+                          onRegenerate={handleRegenerateDraft}
                           onDiscard={handleCancelDraft}
                         />
                       </div>
@@ -451,6 +555,22 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
         )}
       </div>
 
+        {/* BEV-143：暂停跟随时浮出「回到最新」，点击跳回底部并恢复跟随 */}
+        {showJumpToBottom && (
+          <button
+            type="button"
+            onClick={jumpToBottom}
+            className="absolute left-1/2 -translate-x-1/2 bottom-3 inline-flex items-center gap-1
+                       rounded-full border border-border bg-background/95 backdrop-blur
+                       px-3 py-1.5 text-[12px] font-medium text-primary shadow-md
+                       hover:brightness-105 transition"
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+            回到最新
+          </button>
+        )}
+      </div>
+
       <ChatInput
         contextText={contextText}
         onRemoveContext={handleRemoveContext}
@@ -462,6 +582,42 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
         correctionHint={!!draftThread && draftThread.turns.length === 1 && !!draftThread.turns[0].graph}
         disabled={!!draftThread && (draftThread.busy || draftThread.applying)}
       />
+
+      {/* BEV-141：删除本次对话二次确认（方案 B 居中版） */}
+      <Dialog open={showClearConfirm} onOpenChange={setShowClearConfirm}>
+        <DialogContent showCloseButton={false} className="sm:max-w-[340px] gap-0 p-[18px] rounded-[14px]">
+          <div className="flex flex-col items-center text-center">
+            {/* 图标 chip + 标题（居中） */}
+            <div className="mb-2 flex items-center justify-center gap-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#e5484d]/10">
+                <Trash2 className="h-4 w-4 text-[#e5484d]" />
+              </span>
+              <DialogTitle className="text-[15px] font-semibold tracking-[-0.005em]">删除本次对话？</DialogTitle>
+            </div>
+            {/* 正文（居中） */}
+            <DialogDescription className="text-[12.5px] leading-relaxed text-foreground/70">
+              将永久删除本次对话记录，以及 Agent 为本次对话记住的内容。此操作不可恢复，已提炼到画布的内容不受影响。
+            </DialogDescription>
+            {/* 按钮（居中） */}
+            <div className="mt-4 flex justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowClearConfirm(false)}
+                className="rounded-[9px] border border-border px-4 py-1.5 text-[13px] font-medium text-foreground/80 transition-colors hover:bg-foreground/[0.04]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleClearConversation}
+                className="rounded-[9px] bg-[#e5484d] px-4 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#d93b40]"
+              >
+                删除
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -522,7 +678,7 @@ function MessageBubble({
         className={cn(
           'text-sm leading-relaxed text-foreground',
           isUser
-            ? 'rounded-2xl rounded-tr-md px-3.5 py-2 bg-primary/15'
+            ? 'rounded-2xl rounded-tr-md px-3.5 py-2 bg-[#3a7afe]/[0.12]'
             : 'w-full',
         )}
       >
@@ -536,11 +692,35 @@ function MessageBubble({
         ) : (
           <div className="prose prose-sm prose-neutral dark:prose-invert max-w-none
                           [&>p]:my-1 [&>ul]:my-1 [&>ol]:my-1 [&>ul]:pl-4 [&>ol]:pl-4
-                          [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
+                          [&>p:first-child]:mt-0 [&>p:last-child]:mb-0
+                          [&>h2]:mt-4 [&>h2]:mb-1.5 [&>h3]:mt-4 [&>h3]:mb-1.5 [&>h4]:mt-3 [&>h4]:mb-1">
             <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              // rehypeRaw 解析模型输出的原始 HTML（如表格单元格里的 <br>）；
+              // rehypeSanitize 紧随其后做安全白名单消毒，只放行 br/加粗 等安全标签
+              rehypePlugins={[rehypeRaw, rehypeSanitize]}
               components={{
                 code: ({ children }) => (
                   <code className="bg-background/70 rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
+                ),
+                // 分隔不画线：把 --- 渲染成一段加大的留白，靠间距 + 标题层级组织结构
+                hr: () => <div aria-hidden className="h-3" />,
+                // 表格：用 not-prose 接管样式 —— 圆角描边容器、表头浅底、发丝线分隔、超宽横向滚动
+                table: ({ children }) => (
+                  <div className="not-prose my-2 overflow-hidden rounded-lg border border-border/70">
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-[12.5px]">{children}</table>
+                    </div>
+                  </div>
+                ),
+                thead: ({ children }) => (
+                  <thead className="bg-foreground/[0.04]">{children}</thead>
+                ),
+                th: ({ children }) => (
+                  <th className="text-left font-semibold text-foreground px-3 py-2 border-b border-border whitespace-nowrap">{children}</th>
+                ),
+                td: ({ children }) => (
+                  <td className="px-3 py-2 border-b border-border/50 align-top">{children}</td>
                 ),
               }}
             >
@@ -554,9 +734,21 @@ function MessageBubble({
       {canShowButton && (
         <div className="flex justify-end mt-0.5 min-h-[18px]">
           {extracted ? (
-            <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground/60">
-              <Sparkles className="h-3 w-3" />
-              已添加到画布
+            <span className="inline-flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground/60">
+                <Sparkles className="h-3 w-3" />
+                已添加到画布
+              </span>
+              <button
+                type="button"
+                onClick={() => onExtract(message)}
+                disabled={draftActive}
+                title={draftActive ? '请先处理当前草图' : '重新提炼，覆盖画布上已提取的内容'}
+                className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-30 disabled:cursor-not-allowed"
+              >
+                <RotateCcw className="h-3 w-3" />
+                重新提炼
+              </button>
             </span>
           ) : drafting ? (
             <span className="inline-flex items-center gap-1 text-[12px] text-primary">

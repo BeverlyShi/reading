@@ -21,7 +21,7 @@ import {
   type NodeTypes,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Sparkles, Undo2, Loader2, X } from 'lucide-react';
+import { Sparkles, Undo2, Loader2, X, RotateCcw } from 'lucide-react';
 import type { ExtractedGraph } from '@/services/canvasExtractService';
 import { layoutCluster } from './canvasLayout';
 
@@ -38,6 +38,8 @@ interface CanvasDraftBubbleProps {
   canUndo?: boolean;
   onApply: () => void;
   onUndo: () => void;
+  /** BEV-141：一键重新生成整张草图（不必输入文字），仅最新一版显示 */
+  onRegenerate?: () => void;
   /** 放弃整个草图会话、退出修正态（仅最新一版显示 ✕） */
   onDiscard?: () => void;
 }
@@ -62,7 +64,7 @@ function DraftNodeComp({ data }: NodeProps<DraftNode>) {
 const NODE_TYPES: NodeTypes = { draft: DraftNodeComp as NodeTypes[string] };
 
 export function CanvasDraftBubble({
-  graph, version, active, applying = false, canUndo = false, onApply, onUndo, onDiscard,
+  graph, version, active, applying = false, canUndo = false, onApply, onUndo, onRegenerate, onDiscard,
 }: CanvasDraftBubbleProps) {
   // 与画布共用同一套分层布局 → 草图所见 = 落库所存
   const positions = useMemo(() => (graph ? layoutCluster(graph.nodes, graph.edges) : {}), [graph]);
@@ -144,15 +146,31 @@ export function CanvasDraftBubble({
       {graph && active && (
         <>
           <div className="px-3 py-2 border-t border-border/60 flex items-center justify-between">
-            <button
-              type="button"
-              onClick={onUndo}
-              disabled={!canUndo || applying}
-              className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground px-2 py-1 disabled:opacity-30 disabled:cursor-not-allowed"
-            >
-              <Undo2 className="h-3 w-3" />
-              撤销到上一版
-            </button>
+            <div className="flex items-center gap-0.5">
+              {onRegenerate && (
+                <button
+                  type="button"
+                  onClick={onRegenerate}
+                  disabled={applying}
+                  title="重新生成整张草图"
+                  className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground px-2 py-1 disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  重新生成
+                </button>
+              )}
+              {canUndo && (
+                <button
+                  type="button"
+                  onClick={onUndo}
+                  disabled={applying}
+                  className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground px-2 py-1 disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  <Undo2 className="h-3 w-3" />
+                  撤销到上一版
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={onApply}
@@ -163,7 +181,7 @@ export function CanvasDraftBubble({
             </button>
           </div>
           <div className="px-3 pb-2 text-[11px] text-muted-foreground/80">
-            结构不对？在下方输入框说一句即可重出整张图；满意后再「应用到画布」。
+            不满意？点「重新生成」换一张，或在下方输入框说一句精修；满意后再「应用到画布」。
           </div>
         </>
       )}
