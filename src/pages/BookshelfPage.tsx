@@ -220,7 +220,7 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
       </div>
 
       <ScrollArea className="flex-1">
-        <div className="px-5 pt-3 pb-10 space-y-5">
+        <div className="px-5 pt-3 pb-10 space-y-3">
 
           {/* 最近阅读沉浸 Hero + 激励指标 — 有记录时才显示 */}
           {!isEmpty && (
