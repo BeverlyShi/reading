@@ -191,7 +191,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     setSelectedCard(null);
   }, []);
 
-  // ── C3：手动连线建跨簇边 ─────────────────────────────────────────────────
+  // ── 手动连线（C3 节点↔节点 RAG / BEV-154 簇连线朴素线 / 同簇可重连）───────────
   const onConnect: OnConnect = useCallback(async (conn) => {
     const { source, target } = conn;
     if (!source || !target || source === target) return;
@@ -231,9 +231,9 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
       return;
     }
 
-    // 两端皆节点 → 维持 C3：仅跨簇 + RAG 判定
+    // 两端皆节点 → RAG 判定关系。BEV-154 起解除「仅跨簇」限制：同簇也允许手动连线，
+    // 否则用户删掉 AI 提炼的簇内边后无法重连（同簇被静默拒绝，表现为线一碰圆点就消失）。
     if (!sNode || !tNode) return;
-    if (sNode.clusterId === tNode.clusterId) return;
 
     setPendingEdge({ source, target });
     try {
