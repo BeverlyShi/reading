@@ -26,8 +26,12 @@ interface CanvasStore {
   loadCanvas: (bookId: string) => Promise<void>;
   /** 原子写入一个簇及其节点、簇内边，并更新内存 */
   addCluster: (cluster: CanvasCluster, nodes: CanvasNode[], edges: CanvasEdge[]) => Promise<void>;
-  /** 写入一条边（C3 跨簇手动连线）：落库 + 同步内存 */
+  /** 写入一条边（C3 跨簇手动连线 / BEV-154 簇连线）：落库 + 同步内存 */
   addEdge: (edge: CanvasEdge) => Promise<void>;
+  /** 删除一条边（BEV-154 点选连线删除）：落库 + 同步内存 */
+  removeEdge: (edgeId: string) => Promise<void>;
+  /** 改一条边的关系类型/标签（BEV-154 点选连线改关系）：落库 + 同步内存 */
+  updateEdgeRelation: (edgeId: string, relationshipType: CanvasEdge['relationshipType'], relationshipLabel: string | null) => Promise<void>;
   /** 消费聚焦信号：画布完成 fitView/高亮后清空，避免重复触发 */
   consumeFocus: () => void;
   /** 画布侧请求左栏对话滚动定位到某条消息（富节点「来自对话」入口触发） */
@@ -83,6 +87,19 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     set(state => ({ edges: [...state.edges, edge] }));
   },
 
+  removeEdge: async (edgeId) => {
+    await svc.deleteEdge(edgeId);
+    set(state => ({ edges: state.edges.filter(e => e.id !== edgeId) }));
+  },
+
+  updateEdgeRelation: async (edgeId, relationshipType, relationshipLabel) => {
+    await svc.updateEdge(edgeId, relationshipType, relationshipLabel);
+    set(state => ({
+      edges: state.edges.map(e =>
+        e.id === edgeId ? { ...e, relationshipType, relationshipLabel } : e),
+    }));
+  },
+
   consumeFocus: () => set({ pendingFocusClusterId: null }),
 
   requestScrollToMessage: (messageId) => set({ pendingScrollMessageId: messageId }),
@@ -111,10 +128,14 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     await svc.deleteCluster(clusterId);
     set(state => {
       const nodeIds = new Set(state.nodes.filter(n => n.clusterId === clusterId).map(n => n.id));
+      // 端点命中即删：簇内节点为端点（kind=node）、或该簇本身为端点（kind=cluster，BEV-154）
+      const hits = (kind: CanvasEdge['sourceKind'], id: string) =>
+        (kind === 'node' && nodeIds.has(id)) || (kind === 'cluster' && id === clusterId);
       return {
         clusters: state.clusters.filter(c => c.id !== clusterId),
         nodes: state.nodes.filter(n => n.clusterId !== clusterId),
-        edges: state.edges.filter(e => !nodeIds.has(e.sourceNodeId) && !nodeIds.has(e.targetNodeId)),
+        edges: state.edges.filter(e =>
+          !hits(e.sourceKind, e.sourceNodeId) && !hits(e.targetKind, e.targetNodeId)),
       };
     });
   },

@@ -6,8 +6,14 @@
  * 拖动该 group 时，React Flow 会带动其全部 child 节点一起平移。
  */
 
-import { type Node, type NodeProps } from '@xyflow/react';
+import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { Trash2 } from 'lucide-react';
+
+// 簇连线手柄（BEV-154）：左=接收(target) / 右=连出(source)。始终在 DOM 中（保证未选中的簇
+// 也能作为连线落点），视觉上仅在选中 / 悬停时显形为钴蓝小圆点。larger hit area 便于抓取。
+const C_HANDLE = (show: boolean) =>
+  '!w-2.5 !h-2.5 !border-2 !border-background !bg-[var(--canvas-accent)] transition-opacity ' +
+  (show ? '!opacity-100' : '!opacity-0 group-hover/cl:!opacity-60');
 
 export interface ClusterGroupData {
   onRequestDelete: (clusterId: string) => void;
@@ -25,7 +31,7 @@ export function ClusterGroupNodeComp({ id, data }: NodeProps<ClusterGroupRFNode>
   return (
     <div
       className={
-        'relative w-full h-full rounded-xl border transition-all duration-300 ' +
+        'group/cl relative w-full h-full rounded-xl border transition-all duration-300 ' +
         (selected
           ? 'border-[var(--canvas-accent)] ring-2 ring-[var(--canvas-accent)]/40 bg-[var(--canvas-accent-tint)]'
           : highlighted
@@ -33,6 +39,9 @@ export function ClusterGroupNodeComp({ id, data }: NodeProps<ClusterGroupRFNode>
             : 'border-[var(--canvas-bd)] bg-[var(--canvas-bg)]')
       }
     >
+      {/* 簇连线手柄：左接收 / 右连出，垂直居中 */}
+      <Handle type="target" position={Position.Left} className={C_HANDLE(!!selected)} />
+      <Handle type="source" position={Position.Right} className={C_HANDLE(!!selected)} />
       <button
         type="button"
         onClick={e => { e.stopPropagation(); data.onRequestDelete(id); }}

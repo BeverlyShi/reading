@@ -72,6 +72,8 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const updateNodePosition = useCanvasStore(s => s.updateNodePosition);
   const removeCluster = useCanvasStore(s => s.removeCluster);
   const addEdge = useCanvasStore(s => s.addEdge);
+  const removeEdge = useCanvasStore(s => s.removeEdge);
+  const updateEdgeRelation = useCanvasStore(s => s.updateEdgeRelation);
   const pendingFocus = useCanvasStore(s => s.pendingFocusClusterId);
   const consumeFocus = useCanvasStore(s => s.consumeFocus);
   const requestScrollToMessage = useCanvasStore(s => s.requestScrollToMessage);
@@ -92,6 +94,8 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const [pendingEdge, setPendingEdge] = useState<{ source: string; target: string } | null>(null);
   // C3：检索无证据 / AI 判无关系时的手动关系回退（携带用户拖拽的两端 node_id）
   const [fallbackConn, setFallbackConn] = useState<{ source: string; target: string } | null>(null);
+  // BEV-154：点选已有边「改关系」时，正在编辑的边 id（打开 RelationPicker）
+  const [editRelEdgeId, setEditRelEdgeId] = useState<string | null>(null);
   // S3：展开的富节点 id 集合（纯前端视图态、不落库；支持多开，展开浮起不参与布局位移）
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
 
@@ -191,16 +195,45 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const onConnect: OnConnect = useCallback(async (conn) => {
     const { source, target } = conn;
     if (!source || !target || source === target) return;
+    const sIsCluster = clusterById.has(source);
+    const tIsCluster = clusterById.has(target);
     const sNode = nodeById.get(source);
     const tNode = nodeById.get(target);
-    if (!sNode || !tNode) return;
-    // 决策3：本期只允许跨簇，同簇直接忽略（不调 RAG、不建边）
-    if (sNode.clusterId === tNode.clusterId) return;
-    // 决策2：无向去重，两端已有边则提示且不重复建
+    // 端点必须都能解析为「簇」或「节点」，否则忽略
+    if ((!sIsCluster && !sNode) || (!tIsCluster && !tNode)) return;
+
+    // 无向去重（端点 id 比对；簇 id / 节点 id 均为 UUID 不冲突）
     const dup = edges.some(e =>
       (e.sourceNodeId === source && e.targetNodeId === target) ||
       (e.sourceNodeId === target && e.targetNodeId === source));
-    if (dup) { toast('这两个节点已有关系'); return; }
+    if (dup) { toast('这两者之间已有连线'); return; }
+
+    // BEV-154：任一端是簇 → 朴素线（不调 AI 判关系），直接落 user 边、relationship_type=null
+    if (sIsCluster || tIsCluster) {
+      try {
+        await addEdge({
+          id: crypto.randomUUID(),
+          bookId,
+          sourceNodeId: source,
+          targetNodeId: target,
+          sourceKind: sIsCluster ? 'cluster' : 'node',
+          targetKind: tIsCluster ? 'cluster' : 'node',
+          relationshipLabel: null,
+          relationshipType: null,
+          evidenceQuote: null,
+          edgeSource: 'user',
+          createdAt: Date.now(),
+        });
+      } catch (err) {
+        console.error('[canvas] 簇连线写入失败:', err);
+        toast('连线失败，请重试');
+      }
+      return;
+    }
+
+    // 两端皆节点 → 维持 C3：仅跨簇 + RAG 判定
+    if (!sNode || !tNode) return;
+    if (sNode.clusterId === tNode.clusterId) return;
 
     setPendingEdge({ source, target });
     try {
@@ -231,7 +264,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     } finally {
       setPendingEdge(null);
     }
-  }, [bookId, nodeById, edges, addEdge]);
+  }, [bookId, nodeById, clusterById, edges, addEdge]);
 
   // 回退选择器：选定关系 → 按用户拖拽方向建无证据边（决策1 回退分支）
   const handleFallbackSelect = useCallback(async (type: RelationshipType) => {
@@ -252,6 +285,33 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
       createdAt: Date.now(),
     });
   }, [fallbackConn, bookId, addEdge]);
+
+  // ── BEV-154：点选连线的操作（删除 / 改关系 / 簇线改标签）────────────────────────
+  const handleDeleteEdge = useCallback((edgeId: string) => {
+    setSelectedCard(null);
+    removeEdge(edgeId).catch(err => {
+      console.error('[canvas] 删除连线失败:', err);
+      toast(`删除失败：${err instanceof Error ? err.message : String(err)}`);
+    });
+  }, [removeEdge]);
+
+  const handleSaveEdgeLabel = useCallback((edgeId: string, label: string | null) => {
+    updateEdgeRelation(edgeId, null, label).catch(err => {
+      console.error('[canvas] 保存标签失败:', err);
+      toast('保存失败，请重试');
+    });
+  }, [updateEdgeRelation]);
+
+  // 改关系：选定新类型 → 落库（label 跟随类型中文兜底）
+  const handleEditRelSelect = useCallback((type: RelationshipType) => {
+    const id = editRelEdgeId;
+    setEditRelEdgeId(null);
+    if (!id) return;
+    updateEdgeRelation(id, type, REL_LABEL_CN[type]).catch(err => {
+      console.error('[canvas] 改关系失败:', err);
+      toast('修改失败，请重试');
+    });
+  }, [editRelEdgeId, updateEdgeRelation]);
 
   // 选中簇后按 Delete / Backspace → 走统一删除入口（按偏好决定是否弹确认框）
   useEffect(() => {
@@ -350,6 +410,21 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
 
   const rfEdges: Edge[] = useMemo(() => {
     const list: Edge[] = edges.map(e => {
+      // BEV-154：簇连线（任一端 kind=cluster）→ 中性「朴素线」：虚线、无箭头、无关系色，
+      // label 仅在用户手填后显示。须先于 anchor 判定（簇线 relationshipType 也为 null）。
+      if (e.sourceKind === 'cluster' || e.targetKind === 'cluster') {
+        return {
+          id: e.id,
+          source: e.sourceNodeId,
+          target: e.targetNodeId,
+          label: e.relationshipLabel?.trim() || undefined,
+          labelStyle: { fontSize: 10, fill: 'var(--canvas-edge)' },
+          labelBgStyle: { fill: 'var(--canvas-bg)', stroke: 'var(--canvas-bd)' },
+          labelBgPadding: [4, 2] as [number, number],
+          labelBgBorderRadius: 4,
+          style: { stroke: 'var(--canvas-edge)', strokeWidth: 1.5, strokeDasharray: '5 4', opacity: 0.75 },
+        };
+      }
       // S5 BEV-132：追问/锚点边（relationshipType=null 唯一标识）→ 靛蓝虚线，与真实关系边区分
       const isAnchor = e.relationshipType === null;
       const color = isAnchor ? 'var(--anchor)' : 'var(--canvas-edge)';
@@ -519,6 +594,9 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
           nodes={nodes}
           edges={edges}
           onClose={() => setSelectedCard(null)}
+          onDeleteEdge={handleDeleteEdge}
+          onChangeRelation={setEditRelEdgeId}
+          onSaveLabel={handleSaveEdgeLabel}
         />
       )}
 
@@ -527,6 +605,14 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         <RelationPicker
           onSelect={handleFallbackSelect}
           onCancel={() => setFallbackConn(null)}
+        />
+      )}
+
+      {/* BEV-154：点选已有关系边「改关系」→ 复用选择器改 relationship_type */}
+      {editRelEdgeId && (
+        <RelationPicker
+          onSelect={handleEditRelSelect}
+          onCancel={() => setEditRelEdgeId(null)}
         />
       )}
 

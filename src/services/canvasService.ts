@@ -371,15 +371,46 @@ export async function updateNodePosition(nodeId: string, x: number, y: number, l
 export async function deleteCluster(clusterId: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
+  // 1) 清掉以簇内节点为端点的边（含跨簇节点边）
   await execWithRetry(
     db,
     `DELETE FROM canvas_edges
-       WHERE source_node_id IN (SELECT id FROM canvas_nodes WHERE cluster_id = ?)
-          OR target_node_id IN (SELECT id FROM canvas_nodes WHERE cluster_id = ?)`,
+       WHERE (source_kind = 'node' AND source_node_id IN (SELECT id FROM canvas_nodes WHERE cluster_id = ?))
+          OR (target_kind = 'node' AND target_node_id IN (SELECT id FROM canvas_nodes WHERE cluster_id = ?))`,
+    [clusterId, clusterId],
+  );
+  // 2) BEV-154：清掉「以这个簇本身为端点」的簇连线
+  await execWithRetry(
+    db,
+    `DELETE FROM canvas_edges
+       WHERE (source_kind = 'cluster' AND source_node_id = ?)
+          OR (target_kind = 'cluster' AND target_node_id = ?)`,
     [clusterId, clusterId],
   );
   await execWithRetry(db, `DELETE FROM canvas_nodes WHERE cluster_id = ?`, [clusterId]);
   await execWithRetry(db, `DELETE FROM canvas_clusters WHERE id = ?`, [clusterId]);
+}
+
+/** 删除单条边（BEV-154：点选连线 → 删除 / 删节点连带删边共用） */
+export async function deleteEdge(edgeId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, `DELETE FROM canvas_edges WHERE id = ?`, [edgeId]);
+}
+
+/** 更新一条边的关系类型 / 标签（BEV-154：点选连线 → 改关系；簇朴素线只改 label，type 传 null） */
+export async function updateEdge(
+  edgeId: string,
+  relationshipType: RelationshipType | null,
+  relationshipLabel: string | null,
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_edges SET relationship_type = ?, relationship_label = ? WHERE id = ?`,
+    [relationshipType, relationshipLabel, edgeId],
+  );
 }
 
 // ── C3（BEV-120）：跨簇手动边落库 ─────────────────────────────────────────────
