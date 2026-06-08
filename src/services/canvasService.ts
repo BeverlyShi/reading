@@ -13,6 +13,10 @@ import { isTauri } from './env';
 
 export type RelationshipType = 'caused_by' | 'composed_of' | 'contrasts_with' | 'supports' | 'addresses';
 export type EdgeSource = 'batch' | 'user';
+/** 实体来源：AI 提炼产出 vs 用户手动创建/修改（BEV-152） */
+export type EntitySource = 'ai' | 'user';
+/** 连线端点类型：连的是节点还是簇（BEV-152，支撑簇连线 BEV-154） */
+export type EndpointKind = 'node' | 'cluster';
 
 // ── 富节点结构化分区（C 方案 BEV-128 / S1）──────────────────────────────────────
 // concept = 核心概念富节点 | point = 机制/论点节点（任何 role 都可携带 sections）
@@ -50,6 +54,10 @@ export interface CanvasCluster {
   bookId: string;
   sourceMessageId: string | null;
   sourceQuote: string | null;
+  /** 簇主题（BEV-152）：AI 提炼填 / 用户手填；null = 未命名 */
+  title: string | null;
+  /** 簇来源（BEV-152）：'ai' 提炼簇 / 'user' 框选自建簇 */
+  clusterSource: EntitySource;
   positionX: number;
   positionY: number;
   positionLocked: boolean;
@@ -63,6 +71,8 @@ export interface CanvasNode {
   label: string;
   /** 富节点结构化详情；null = 迁移前旧节点（渲染层回退小标签）*/
   detail: NodeDetail | null;
+  /** 节点来源（BEV-152）：'ai' 提炼 / 'user' 用户手动创建或修改；用于重新提炼覆盖前侦测 */
+  nodeSource: EntitySource;
   positionX: number;
   positionY: number;
   positionLocked: boolean;
@@ -72,8 +82,12 @@ export interface CanvasNode {
 export interface CanvasEdge {
   id: string;
   bookId: string;
+  /** 端点 id：节点 id 或簇 id，由对应 kind 决定（列名沿用历史的 *NodeId） */
   sourceNodeId: string;
   targetNodeId: string;
+  /** 端点类型（BEV-152）：默认 'node'；'cluster' 时上面的 id 为簇 id */
+  sourceKind: EndpointKind;
+  targetKind: EndpointKind;
   relationshipLabel: string | null;
   relationshipType: RelationshipType | null;
   evidenceQuote: string | null;
@@ -91,21 +105,28 @@ export interface CanvasData {
 
 interface ClusterRow {
   id: string; book_id: string; source_message_id: string | null; source_quote: string | null;
+  title: string | null; cluster_source: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface NodeRow {
   id: string; book_id: string; cluster_id: string | null; label: string;
-  detail_json: string | null;
+  detail_json: string | null; node_source: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface EdgeRow {
   id: string; book_id: string; source_node_id: string; target_node_id: string;
+  source_kind: string | null; target_kind: string | null;
   relationship_label: string | null; relationship_type: string | null;
   evidence_quote: string | null; edge_source: string; created_at: number;
 }
 
+// 来源/端点 kind 的容错收敛：旧值或脏值一律回落到安全默认（'ai' / 'node'）
+const toEntitySource = (v: string | null): EntitySource => (v === 'user' ? 'user' : 'ai');
+const toEndpointKind = (v: string | null): EndpointKind => (v === 'cluster' ? 'cluster' : 'node');
+
 const toCluster = (r: ClusterRow): CanvasCluster => ({
   id: r.id, bookId: r.book_id, sourceMessageId: r.source_message_id, sourceQuote: r.source_quote,
+  title: r.title, clusterSource: toEntitySource(r.cluster_source),
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const VALID_ROLES: NodeRole[] = ['concept', 'point'];
@@ -210,11 +231,12 @@ export function parseNodeDetail(raw: string | null): NodeDetail | null {
 
 const toNode = (r: NodeRow): CanvasNode => ({
   id: r.id, bookId: r.book_id, clusterId: r.cluster_id, label: r.label,
-  detail: parseNodeDetail(r.detail_json),
+  detail: parseNodeDetail(r.detail_json), nodeSource: toEntitySource(r.node_source),
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toEdge = (r: EdgeRow): CanvasEdge => ({
   id: r.id, bookId: r.book_id, sourceNodeId: r.source_node_id, targetNodeId: r.target_node_id,
+  sourceKind: toEndpointKind(r.source_kind), targetKind: toEndpointKind(r.target_kind),
   relationshipLabel: r.relationship_label, relationshipType: (r.relationship_type as RelationshipType | null),
   evidenceQuote: r.evidence_quote, edgeSource: (r.edge_source as EdgeSource), createdAt: r.created_at,
 });
@@ -297,34 +319,40 @@ export async function insertCluster(
   await execWithRetry(
     db,
     `INSERT INTO canvas_clusters
-       (id, book_id, source_message_id, source_quote, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, book_id, source_message_id, source_quote, title, cluster_source, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [cluster.id, cluster.bookId, cluster.sourceMessageId, cluster.sourceQuote,
+     cluster.title, cluster.clusterSource,
      cluster.positionX, cluster.positionY, cluster.positionLocked ? 1 : 0, cluster.createdAt],
   );
   for (const n of nodes) {
     await execWithRetry(
       db,
       `INSERT INTO canvas_nodes
-         (id, book_id, cluster_id, label, detail_json, position_x, position_y, position_locked, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [n.id, n.bookId, n.clusterId, n.label, n.detail ? JSON.stringify(n.detail) : null,
+         (id, book_id, cluster_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [n.id, n.bookId, n.clusterId, n.label, n.detail ? JSON.stringify(n.detail) : null, n.nodeSource,
        n.positionX, n.positionY, n.positionLocked ? 1 : 0, n.createdAt],
     );
   }
   for (const e of edges) {
-    await execWithRetry(
-      db,
-      `INSERT INTO canvas_edges
-         (id, book_id, source_node_id, target_node_id, relationship_label, relationship_type, evidence_quote, edge_source, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [e.id, e.bookId, e.sourceNodeId, e.targetNodeId, e.relationshipLabel, e.relationshipType,
-       e.evidenceQuote, e.edgeSource, e.createdAt],
-    );
+    await insertEdge(e, db);
   }
 }
 
 // ── 位置更新 / 删簇（C2-S2 BEV-123） ──────────────────────────────────────────
+
+/** 更新簇主题标题（BEV-153：用户双击簇标题手改；空串存 null） */
+export async function updateClusterTitle(clusterId: string, title: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const t = title.trim();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_clusters SET title = ? WHERE id = ?`,
+    [t.length ? t : null, clusterId],
+  );
+}
 
 /** 更新簇整体位置（拖整簇 / 自动摆放落库） */
 export async function updateClusterPosition(clusterId: string, x: number, y: number, locked = true): Promise<void> {
@@ -334,6 +362,17 @@ export async function updateClusterPosition(clusterId: string, x: number, y: num
     db,
     `UPDATE canvas_clusters SET position_x = ?, position_y = ?, position_locked = ? WHERE id = ?`,
     [x, y, locked ? 1 : 0, clusterId],
+  );
+}
+
+/** 把节点改挂到某簇并落定簇内相对坐标（BEV-153 框选成簇 reparent） */
+export async function updateNodeCluster(nodeId: string, clusterId: string, x: number, y: number, locked = true): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_nodes SET cluster_id = ?, position_x = ?, position_y = ?, position_locked = ? WHERE id = ?`,
+    [clusterId, x, y, locked ? 1 : 0, nodeId],
   );
 }
 
@@ -348,6 +387,53 @@ export async function updateNodePosition(nodeId: string, x: number, y: number, l
   );
 }
 
+// ── 节点增删改（BEV-153） ──────────────────────────────────────────────────────
+
+/** 新建单个节点（工具栏「+节点」落游离节点 / 框选成簇前的用户节点） */
+export async function insertNode(node: CanvasNode): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `INSERT INTO canvas_nodes
+       (id, book_id, cluster_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [node.id, node.bookId, node.clusterId, node.label, node.detail ? JSON.stringify(node.detail) : null,
+     node.nodeSource, node.positionX, node.positionY, node.positionLocked ? 1 : 0, node.createdAt],
+  );
+}
+
+/**
+ * 更新节点内容（属性面板改 标签 / 类型 / 摘要）。
+ * 一旦用户改过，node_source 置 'user'——供「重新提炼覆盖前侦测用户节点」用（BEV-153）。
+ */
+export async function updateNode(nodeId: string, label: string, detail: NodeDetail | null): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_nodes SET label = ?, detail_json = ?, node_source = 'user' WHERE id = ?`,
+    [label, detail ? JSON.stringify(detail) : null, nodeId],
+  );
+}
+
+/**
+ * 删除单个节点：先删「以该节点为端点」的边（kind=node），再删节点本身。
+ * 簇连线（kind=cluster）端点是簇 id，与节点删除无关、不受影响。
+ */
+export async function deleteNode(nodeId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `DELETE FROM canvas_edges
+       WHERE (source_kind = 'node' AND source_node_id = ?)
+          OR (target_kind = 'node' AND target_node_id = ?)`,
+    [nodeId, nodeId],
+  );
+  await execWithRetry(db, `DELETE FROM canvas_nodes WHERE id = ?`, [nodeId]);
+}
+
 /**
  * 删除整簇：连带删除簇内节点，以及以这些节点为端点的所有边（含跨簇边）。
  * 不依赖 FK 级联（tauri-plugin-sql 未必开启 PRAGMA foreign_keys），显式按
@@ -356,32 +442,64 @@ export async function updateNodePosition(nodeId: string, x: number, y: number, l
 export async function deleteCluster(clusterId: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
+  // 1) 清掉以簇内节点为端点的边（含跨簇节点边）
   await execWithRetry(
     db,
     `DELETE FROM canvas_edges
-       WHERE source_node_id IN (SELECT id FROM canvas_nodes WHERE cluster_id = ?)
-          OR target_node_id IN (SELECT id FROM canvas_nodes WHERE cluster_id = ?)`,
+       WHERE (source_kind = 'node' AND source_node_id IN (SELECT id FROM canvas_nodes WHERE cluster_id = ?))
+          OR (target_kind = 'node' AND target_node_id IN (SELECT id FROM canvas_nodes WHERE cluster_id = ?))`,
+    [clusterId, clusterId],
+  );
+  // 2) BEV-154：清掉「以这个簇本身为端点」的簇连线
+  await execWithRetry(
+    db,
+    `DELETE FROM canvas_edges
+       WHERE (source_kind = 'cluster' AND source_node_id = ?)
+          OR (target_kind = 'cluster' AND target_node_id = ?)`,
     [clusterId, clusterId],
   );
   await execWithRetry(db, `DELETE FROM canvas_nodes WHERE cluster_id = ?`, [clusterId]);
   await execWithRetry(db, `DELETE FROM canvas_clusters WHERE id = ?`, [clusterId]);
 }
 
-// ── C3（BEV-120）：跨簇手动边落库 ─────────────────────────────────────────────
+/** 删除单条边（BEV-154：点选连线 → 删除 / 删节点连带删边共用） */
+export async function deleteEdge(edgeId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, `DELETE FROM canvas_edges WHERE id = ?`, [edgeId]);
+}
 
-/**
- * 写入一条边（C3 跨簇手动连线产生，edge_source='user'）。
- * 与 insertCluster 内的 edge INSERT 同构，单条 execute + 忙重试。
- */
-export async function insertEdge(edge: CanvasEdge): Promise<void> {
+/** 更新一条边的关系类型 / 标签（BEV-154：点选连线 → 改关系；簇朴素线只改 label，type 传 null） */
+export async function updateEdge(
+  edgeId: string,
+  relationshipType: RelationshipType | null,
+  relationshipLabel: string | null,
+): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
   await execWithRetry(
     db,
+    `UPDATE canvas_edges SET relationship_type = ?, relationship_label = ? WHERE id = ?`,
+    [relationshipType, relationshipLabel, edgeId],
+  );
+}
+
+// ── C3（BEV-120）：跨簇手动边落库 ─────────────────────────────────────────────
+
+/**
+ * 写入一条边（C3 跨簇手动连线 / 簇连线 / 提取簇内边共用）。单条 execute + 忙重试。
+ * 端点 kind 决定 source_node_id/target_node_id 存的是节点 id 还是簇 id（BEV-152）。
+ * 可传入已打开的 db 复用连接（insertCluster 批量写入时用），省去重复 getDb。
+ */
+export async function insertEdge(edge: CanvasEdge, sharedDb?: DbLike): Promise<void> {
+  if (!isTauri()) return;
+  const db = sharedDb ?? await getDb();
+  await execWithRetry(
+    db,
     `INSERT INTO canvas_edges
-       (id, book_id, source_node_id, target_node_id, relationship_label, relationship_type, evidence_quote, edge_source, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [edge.id, edge.bookId, edge.sourceNodeId, edge.targetNodeId, edge.relationshipLabel,
-     edge.relationshipType, edge.evidenceQuote, edge.edgeSource, edge.createdAt],
+       (id, book_id, source_node_id, target_node_id, source_kind, target_kind, relationship_label, relationship_type, evidence_quote, edge_source, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [edge.id, edge.bookId, edge.sourceNodeId, edge.targetNodeId, edge.sourceKind, edge.targetKind,
+     edge.relationshipLabel, edge.relationshipType, edge.evidenceQuote, edge.edgeSource, edge.createdAt],
   );
 }

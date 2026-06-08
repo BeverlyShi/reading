@@ -12,7 +12,7 @@ import type { CanvasNode, NodeDetail, RelationshipType } from '@/services/canvas
 function makeNode(detail: NodeDetail | null): CanvasNode {
   return {
     id: 'n1', bookId: 'b1', clusterId: 'c1', label: '标题',
-    detail, positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
+    detail, nodeSource: 'ai', positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
   };
 }
 const detail = (role: NodeDetail['role'], summary: string): NodeDetail => ({ role, summary, sections: [] });
@@ -22,21 +22,20 @@ describe('estimateCollapsedSize', () => {
     expect(estimateCollapsedSize(makeNode(null))).toEqual({ w: NODE_W, h: NODE_H });
   });
 
-  it('concept 比 point 宽', () => {
+  it('折叠态 point/concept 同宽（248，与 CanvasNode w-[248px] 对齐）', () => {
     const c = estimateCollapsedSize(makeNode(detail('concept', '')));
     const p = estimateCollapsedSize(makeNode(detail('point', '')));
-    expect(c.w).toBe(262);
-    expect(p.w).toBe(230);
-    expect(c.w).toBeGreaterThan(p.w);
+    expect(c.w).toBe(248);
+    expect(p.w).toBe(248);
   });
 
   it('空 summary → 单行高度（38 + 18 + 16 = 72）', () => {
-    expect(estimateCollapsedSize(makeNode(detail('concept', '')))).toEqual({ w: 262, h: 72 });
-    expect(estimateCollapsedSize(makeNode(detail('point', '')))).toEqual({ w: 230, h: 72 });
+    expect(estimateCollapsedSize(makeNode(detail('concept', '')))).toEqual({ w: 248, h: 72 });
+    expect(estimateCollapsedSize(makeNode(detail('point', '')))).toEqual({ w: 248, h: 72 });
   });
 
   it('高度随 summary 增长：concept 约 40 字 → 3 行（38 + 54 + 16 = 108）', () => {
-    // concept charsPerLine = floor((262-26)/13) = 18；40 字 → ceil(40/18)=3 行
+    // charsPerLine = floor((248-26)/13) = 17；40 字 → ceil(40/17)=3 行
     const long = '一'.repeat(40);
     expect(estimateCollapsedSize(makeNode(detail('concept', long))).h).toBe(108);
   });

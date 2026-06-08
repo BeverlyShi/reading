@@ -16,9 +16,9 @@ export const NODE_H = 34;
 /** 包围盒内边距 */
 export const CLUSTER_PADDING = 24;
 
-// 富卡片折叠态尺寸常量（与 CanvasNode 富卡片样式对齐；原型 .node 250 / .node.concept 262）
-const CARD_W_CONCEPT = 262;
-const CARD_W_POINT = 230;
+// 富卡片折叠态尺寸常量（与 CanvasNode 折叠态实际宽对齐：w-[248px]，point/concept 同宽）
+const CARD_W_CONCEPT = 248;
+const CARD_W_POINT = 248;
 const CARD_HEAD = 38;    // 标题行高度
 const CARD_LINE = 18;    // 摘要每行高度
 const CARD_PAD = 16;     // 卡片上下留白

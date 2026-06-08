@@ -6,8 +6,16 @@
  * 拖动该 group 时，React Flow 会带动其全部 child 节点一起平移。
  */
 
-import { type Node, type NodeProps } from '@xyflow/react';
+import { memo } from 'react';
+import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { Trash2 } from 'lucide-react';
+import { EditableText } from './CanvasNode';
+
+// 簇连线手柄（BEV-154）：左=接收(target) / 右=连出(source)。始终在 DOM 中（保证未选中的簇
+// 也能作为连线落点），视觉上仅在选中 / 悬停时显形为钴蓝小圆点。larger hit area 便于抓取。
+const C_HANDLE = (show: boolean) =>
+  '!w-2.5 !h-2.5 !border-2 !border-background !bg-[var(--canvas-accent)] transition-opacity ' +
+  (show ? '!opacity-100' : '!opacity-0 group-hover/cl:!opacity-60');
 
 export interface ClusterGroupData {
   onRequestDelete: (clusterId: string) => void;
@@ -15,17 +23,23 @@ export interface ClusterGroupData {
   isSelected: boolean;
   /** 新簇加入后的短暂高亮（S3b：对话 → 画布即时反馈），由画布 state 驱动、定时清除 */
   isHighlighted?: boolean;
+  /** 簇主题标题（BEV-153：QA 对提炼，空串=未命名主题） */
+  title?: string;
+  /** 双击簇标题手改落库 */
+  onSaveTitle?: (clusterId: string, title: string) => void;
+  /** 框选成簇刚建好：挂载即进入标题编辑，便于立刻命名 */
+  autoEditTitle?: boolean;
   [key: string]: unknown;
 }
 export type ClusterGroupRFNode = Node<ClusterGroupData, 'clusterGroup'>;
 
-export function ClusterGroupNodeComp({ id, data }: NodeProps<ClusterGroupRFNode>) {
+function ClusterGroupNodeCompInner({ id, data }: NodeProps<ClusterGroupRFNode>) {
   const selected = data.isSelected;
   const highlighted = data.isHighlighted;
   return (
     <div
       className={
-        'relative w-full h-full rounded-xl border transition-all duration-300 ' +
+        'group/cl relative w-full h-full rounded-xl border transition-all duration-300 ' +
         (selected
           ? 'border-[var(--canvas-accent)] ring-2 ring-[var(--canvas-accent)]/40 bg-[var(--canvas-accent-tint)]'
           : highlighted
@@ -33,6 +47,22 @@ export function ClusterGroupNodeComp({ id, data }: NodeProps<ClusterGroupRFNode>
             : 'border-[var(--canvas-bd)] bg-[var(--canvas-bg)]')
       }
     >
+      {/* 簇连线手柄：左接收 / 右连出，垂直居中 */}
+      <Handle type="target" position={Position.Left} className={C_HANDLE(!!selected)} />
+      <Handle type="source" position={Position.Right} className={C_HANDLE(!!selected)} />
+
+      {/* 簇主题标题（BEV-153）：左上角，双击就地改名；留出右上角删除入口的位置 */}
+      <div className="absolute left-3 right-9 top-1.5 text-[12px] font-semibold leading-snug">
+        <EditableText
+          value={data.title ?? ''}
+          placeholder="未命名主题"
+          singleLine
+          autoEdit={!!data.autoEditTitle}
+          onCommit={t => data.onSaveTitle?.(id, t)}
+          className="text-[var(--canvas-accent-title)]"
+        />
+      </div>
+
       <button
         type="button"
         onClick={e => { e.stopPropagation(); data.onRequestDelete(id); }}
@@ -49,3 +79,9 @@ export function ClusterGroupNodeComp({ id, data }: NodeProps<ClusterGroupRFNode>
     </div>
   );
 }
+
+// 同 CanvasNode：忽略每帧变化的位置字段，拖簇时 data 不变即跳过重渲染
+export const ClusterGroupNodeComp = memo(
+  ClusterGroupNodeCompInner,
+  (a, b) => a.id === b.id && a.data === b.data,
+);

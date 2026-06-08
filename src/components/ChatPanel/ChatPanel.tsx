@@ -100,6 +100,14 @@ function lastReadyGraph(thread: DraftThread): ExtractedGraph | null {
 // S5 BEV-132：追问回答提炼时，新簇落在锚点节点正下方的竖向间距
 const ANCHOR_CHILD_GAP_Y = 220;
 
+/** 取某条 AI 回答在消息流中「紧邻的前一条用户提问」内容（用于簇主题提炼的 QA 对）。无则空串。 */
+function precedingQuestion(list: AIChatMessage[], aiMessageId: string): string {
+  const idx = list.findIndex(m => m.id === aiMessageId);
+  if (idx <= 0) return '';
+  const prev = list[idx - 1];
+  return prev.role === 'user' ? prev.content : '';
+}
+
 export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitation }: ChatPanelProps) {
   const [messages, setMessages] = useState<AIChatMessage[]>([]);
   const [contextText, setContextText] = useState<string | null>(null);
@@ -127,6 +135,9 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
   // S5 BEV-132：当前追问锚点（来自画布节点「深入追问」）；发送后绑定到对应回答消息上（仅内存）
   const [followAnchor, setFollowAnchor] = useState<Anchor | null>(null);
   const anchorByMessageRef = useRef<Map<string, Anchor>>(new Map());
+  // 取「前一条提问」用：避免 useCallback 闭包拿到旧 messages
+  const messagesRef = useRef<AIChatMessage[]>([]);
+  messagesRef.current = messages;
 
   // BEV-134：当前活跃的草图会话（同一时间只允许一条）；本轮提炼/应用过的消息 id（让来源回答显示「已添加到画布」）
   const [draftThread, setDraftThread] = useState<DraftThread | null>(null);
@@ -323,7 +334,9 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
       error: null,
     });
     try {
-      const g = await extractLogicGraph(message.content, bookCtx);
+      // 簇主题提炼：把「该回答的前一条用户提问 + 回答」一起喂模型，多产出一句 title
+      const question = precedingQuestion(messagesRef.current, message.id);
+      const g = await extractLogicGraph(message.content, bookCtx, question);
       if (g.nodes.length === 0) {
         setDraftThread(null);
         setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的逻辑结构' });
@@ -354,7 +367,8 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
       error: null,
     });
     try {
-      const g = await extractLogicGraph(thread.sourceContent, bookCtx);
+      const question = precedingQuestion(messagesRef.current, thread.sourceMessageId);
+      const g = await extractLogicGraph(thread.sourceContent, bookCtx, question);
       if (g.nodes.length === 0) {
         setDraftThread(null);
         setExtractNotice({ messageId: thread.sourceMessageId, text: '本条回复未找到可提炼的逻辑结构' });
@@ -392,10 +406,12 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
         setDraftThread(prev => prev && ({ ...prev, turns: prev.turns.slice(0, -1), busy: false, error: '重出结果为空，已撤回这次修正' }));
         return;
       }
+      // 修正只调节点细节，簇主题不变 → 沿用上一版的 title，不重起名打扰用户
+      const merged = { ...g, title: prevGraph.title };
       setDraftThread(prev => {
         if (!prev) return prev;
         const turns = prev.turns.slice();
-        turns[turns.length - 1] = { ...turns[turns.length - 1], graph: g };
+        turns[turns.length - 1] = { ...turns[turns.length - 1], graph: merged };
         return { ...prev, turns, busy: false };
       });
     } catch (err) {
@@ -443,6 +459,8 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
       bookId,
       sourceMessageId: thread.sourceMessageId,
       sourceQuote: thread.sourceContent.slice(0, 500),
+      title: final.title?.trim() || null,  // 簇主题：QA 对提炼所得（BEV-153）；空则未命名
+      clusterSource: 'ai',     // 提炼簇恒为 AI 来源
       positionX: placeNear ? anchorCluster!.positionX + anchorNode!.positionX : 0,
       positionY: placeNear ? anchorCluster!.positionY + anchorNode!.positionY + ANCHOR_CHILD_GAP_Y : 0,
       positionLocked: placeNear,
@@ -456,6 +474,7 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
       clusterId,
       label: n.label,
       detail: n.detail,
+      nodeSource: 'ai',        // 提炼节点恒为 AI 来源
       positionX: pos[n.id]?.x ?? 0,
       positionY: pos[n.id]?.y ?? 0,
       positionLocked: false,
@@ -466,6 +485,8 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
       bookId,
       sourceNodeId: e.sourceNodeId,
       targetNodeId: e.targetNodeId,
+      sourceKind: 'node',
+      targetKind: 'node',
       relationshipLabel: e.relationshipLabel,
       relationshipType: e.relationshipType,
       evidenceQuote: null,
@@ -486,6 +507,8 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
             bookId,
             sourceNodeId: anchor!.nodeId,
             targetNodeId: root.id,
+            sourceKind: 'node',
+            targetKind: 'node',
             relationshipLabel: '追问',
             relationshipType: null,
             evidenceQuote: null,

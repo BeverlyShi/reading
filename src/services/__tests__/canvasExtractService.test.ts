@@ -158,7 +158,7 @@ describe('extractLogicGraph / normalizeGraph（富节点）', () => {
 
   it('空 nodes（寒暄/无结构）→ 空图', async () => {
     mockResponse({ nodes: [], edges: [] });
-    expect(await run()).toEqual({ nodes: [], edges: [] });
+    expect(await run()).toEqual({ nodes: [], edges: [], title: '' });
   });
 
   it('label 空白的节点被过滤', async () => {

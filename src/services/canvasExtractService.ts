@@ -50,7 +50,15 @@ export interface ExtractedEdge {
 export interface ExtractedGraph {
   nodes: ExtractedNode[];
   edges: ExtractedEdge[];
+  /** 簇主题：结合「用户问题 + AI 回复」提炼的一句话标题（BEV-153）。
+   *  normalizeGraph 恒会产出（可能空串）；类型上可选仅为兼容历史测试夹具。 */
+  title?: string;
 }
+
+// 簇主题标题长度护栏（模型偶尔超长时硬截）
+const TITLE_MAX = 40;
+// 拼进 prompt 的用户提问截断长度（提问通常很短，仅作 token 护栏）
+const QUESTION_MAX = 200;
 
 // ── Prompt ────────────────────────────────────────────────────────────────────
 
@@ -68,6 +76,7 @@ const EXTRACT_RULES = `━━ 核心边界规则（最重要，逐条信息都�
 · 概念与其状态不拆分：一个概念（如「免疫系统」「血糖」）和它的某种异常状态（「免疫力下降」「血糖失控」）是同一个节点，不要拆成两个再用边相连——那会得到「X 导致 X紊乱」这种读不通的自指边。做法：只保留一个节点（以回答重心命名），上游诱因连进来、下游后果连出去；「它是什么 / 它怎么失调」写进这个节点的积木。
 · 标题与内容相符、选对核心概念：节点 label 必须如实概括它 sections 里的内容。若整段回答主要在讲「某方案 / 方法 / 协议怎么做」，核心 concept 就以这个方案命名，把具体做法收进它的 sections；它所解决的问题另立一个小节点，用 addresses 连过去（方案→问题）。绝不要把一堆解决办法塞进一个以「问题」命名的节点里——那会让标题与内容打架。
 · 机制步骤链 → 收进它所解释的那个主张节点的一个 timeline（或 list）积木，按步骤逐条列出，而不是拆成 N 个节点再用边串起来。
+· 排版不等于结构：回答里的编号（1/2/3）、加粗小标题、分点列表只是版式，绝不能机械地「一个小标题 = 一个节点」。先判断这些小标题是不是同一个主张的并列机制 / 并列后果——若是，合并进父节点的一个 list 积木（每项一行），而不是各拆一个节点。
 · 下游波及 / 连锁反应也算机制：某主张的「次级影响、连锁波及、中间环节」（A 紊乱 → 进而扰乱 B → 再波及 C）属于该主张内部的展开，收进它的 timeline/list 积木，不要把这些中间环节 B、C 各拆成节点再用边串成下游链。（只有真正独立的重大主张或最终结论才仍可成节点。）
 · 推理步骤链（多个各自独立成立的主张之间真有因果/先后）→ 才画成关系边。
 · 图可以很轻甚至几乎没有：纯机制解释型回答就只产「1 个富节点（机制进 timeline 积木）+ 空 edges」，禁止为了凑图把机制内部步骤拆成节点硬造边。
@@ -101,7 +110,9 @@ const EXTRACT_RULES = `━━ 核心边界规则（最重要，逐条信息都�
        【凡是「对策 / 办法 / 协议 / 建议 / 行动」对治某个「问题 / 危害 / 症状」，一律用 addresses，方向永远是 方案→问题；不要错用 supports 或 caused_by。】
    - contrasts_with（对比，无方向）：两者并置对照即可，谁 source 谁 target 都行
 · relationship_label 用 2-4 字精确动词（如「引发」「损害」「扰乱」「缓解」「修复」），但 type 仍须落在上面 5 类。
+· supports 只用于「用证据 / 论据论证某主张」；表示「加剧 / 恶化 / 放大 / 增强」的因果增强一律用 caused_by（标签可写「加剧」，但 type 是 caused_by）。
 · 并列不串：同源的多个并列后果，各自从核心概念连出，禁止互相串成 A→B→C。
+· 并列边同类型：从同一个源头连出的多条并列边，relationship_type 必须一致，禁止一半 composed_of 一半 caused_by。
 
 ━━ 控量 ━━
 · 节点 ≤ ${MAX_NODES}、边 ≤ ${MAX_EDGES}。内容多时，把并列项合并成一个带 list 的节点，保持图清爽。
@@ -112,8 +123,14 @@ const EXTRACT_RULES = `━━ 核心边界规则（最重要，逐条信息都�
 ✓ 正确（3 个节点）：① 蓝光扰乱昼夜节律(concept)——把「ipRGCs 感光 → SCN 收到假信号 → 松果体停产褪黑素」三步放进一个 timeline 积木；② 防蓝光眼镜无效(point，反驳)；③ 睡前远离屏幕(point，行动/对策)。边：①—contrasts_with—②；③—addresses—①（睡前远离屏幕 解决 蓝光扰乱昼夜节律，方向是 方案→问题）。
 ✗ 错误：把 ipRGCs / SCN / 松果体 各做成一个节点再用边串成链——这是把「①内部怎么运作」的机制步骤误当成了独立主张，画布会被冗余节点塞乱。
 
+━━ 示例：编号小标题罗列 ≠ 多个节点 ━━
+回复大意：用「#### 1 攻击血清素 / #### 2 血糖过山车 / #### 3 削减BDNF / #### 4 点燃炎症」四个小标题，罗列「某物质从四条通路危害大脑」，最后给「高危组合」和「错峰建议」。
+✓ 正确（3 个节点）：① 该物质危害大脑(concept)——把四条通路合并进一个 list 积木（每条一行）；② 高危组合(point)；③ 错峰建议(point，行动卡，默认不连边)。边：②—caused_by(加剧)→①。
+✗ 错误：把四个小标题各拆一个节点再都从①连出——四个小标题只是版式，本质是同一主张的并列机制，应收进①的一个 list；更不能让这组并列边一半 composed_of 一半 caused_by。
+
 返回格式（只返回 JSON）：
 {
+  "title": "",
   "nodes": [
     { "index": 0, "label": "", "role": "concept", "summary": "",
       "sections": [ { "type": "text", "title": "", "body": "" } ] }
@@ -123,14 +140,17 @@ const EXTRACT_RULES = `━━ 核心边界规则（最重要，逐条信息都�
   ]
 }`;
 
-function buildUserPrompt(messageContent: string, ctx: BookContext): string {
+function buildUserPrompt(messageContent: string, ctx: BookContext, question?: string): string {
+  const q = question?.trim().slice(0, QUESTION_MAX);
+  const qaBlock = q ? `用户问题：${q}\n\nAI 回复：${messageContent}` : `AI 回复：${messageContent}`;
   return `${buildHeader(ctx)}
 
-把下面这段 AI 回复抽取成一张「富节点 + 关系」的知识图。
+把下面这段${q ? '问答' : 'AI 回复'}抽取成一张「富节点 + 关系」的知识图。
+另外给整张图起一个主题标题 title：${q ? '结合「用户问题 + AI 回复」' : '概括 AI 回复'}，一句话、≤20 字、必须完整成词不得半截，作为这张图的标题。图本身只从 AI 回复抽取，问题仅用于理解主题。
 
 ${EXTRACT_RULES}
 
-AI 回复：${messageContent}`;
+${qaBlock}`;
 }
 
 /** 把上一版图序列化为与返回格式同构的 index-based JSON，供「重出修正」prompt 引用 */
@@ -186,7 +206,7 @@ interface RawNode {
   sections?: unknown;
 }
 interface RawEdge { source?: number; target?: number; relationship_type?: string; relationship_label?: string }
-interface RawGraph { nodes?: RawNode[]; edges?: RawEdge[] }
+interface RawGraph { title?: string; nodes?: RawNode[]; edges?: RawEdge[] }
 
 // ── 主流程 ──────────────────────────────────────────────────────────────────
 
@@ -233,8 +253,9 @@ async function callExtractModel(userPrompt: string): Promise<ExtractedGraph> {
 export async function extractLogicGraph(
   messageContent: string,
   ctx: BookContext,
+  question?: string,
 ): Promise<ExtractedGraph> {
-  return callExtractModel(buildUserPrompt(messageContent, ctx));
+  return callExtractModel(buildUserPrompt(messageContent, ctx, question));
 }
 
 /**
@@ -264,6 +285,7 @@ function toDetail(n: RawNode): NodeDetail {
 
 /** 将模型返回的 index 引用转换为稳定 nodeId，并做约束/有效性过滤 + 逐积木净化 */
 function normalizeGraph(raw: RawGraph): ExtractedGraph {
+  const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, TITLE_MAX) : '';
   const rawNodes = (raw.nodes ?? [])
     .filter(n => typeof n?.label === 'string' && n.label.trim().length > 0)
     .slice(0, MAX_NODES);
@@ -277,7 +299,7 @@ function normalizeGraph(raw: RawGraph): ExtractedGraph {
     return { id, label: n.label!.trim(), detail: toDetail(n) };
   });
 
-  if (nodes.length === 0) return { nodes: [], edges: [] };
+  if (nodes.length === 0) return { nodes: [], edges: [], title };
 
   const edges: ExtractedEdge[] = [];
   for (const e of raw.edges ?? []) {
@@ -304,7 +326,7 @@ function normalizeGraph(raw: RawGraph): ExtractedGraph {
     });
   }
 
-  return { nodes, edges };
+  return { nodes, edges, title };
 }
 
 /**

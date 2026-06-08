@@ -9,8 +9,9 @@
  * 关系判定层（C3）本期不变（仍 pro）；切换需它自己的打样，故只共享常量、不改其行为。
  */
 
-/** 抽取层（canvasExtractService）：非思考 flash */
-export const EXTRACT_MODEL = 'deepseek-v4-flash';
+/** 抽取层（canvasExtractService）：pro 底座但仍关思考——换更强模型验证抽取质量，
+ *  同时保留「关思考」把 token 预算全留给 JSON 正文，规避隐藏推理 token 致截断的风险。 */
+export const EXTRACT_MODEL = 'deepseek-v4-pro';
 
 /** 关系判定层（canvasRelationService / C3）：本期保持 pro，行为不变 */
 export const RELATION_MODEL = 'deepseek-v4-pro';
