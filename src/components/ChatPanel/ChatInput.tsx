@@ -112,31 +112,15 @@ export function ChatInput({
         </div>
       )}
       {contextText && (
-        <div
-          className={cn(
-            'flex items-center gap-2 rounded-lg border px-3 py-2 mb-2',
-            'bg-amber-50 border-amber-200',
-            'dark:bg-amber-950/30 dark:border-amber-800/50',
-          )}
-        >
-          <svg
-            width="14" height="14" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-            className="shrink-0 text-amber-600 dark:text-amber-400"
-          >
-            <path d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/>
-          </svg>
-          <span className="flex-1 truncate text-xs text-amber-900 dark:text-amber-200">
+        // BEV-142 方案 A：蓝色左竖线 + 引文一行，去掉外框/引号/琥珀色，安静不抢戏
+        <div className="flex items-center gap-2 pr-2 py-1.5 mb-2">
+          <span className="w-[3px] self-stretch shrink-0 rounded-full bg-[#3a7afe]" />
+          <span className="flex-1 min-w-0 truncate text-xs leading-snug text-foreground/70">
             {truncate(contextText)}
           </span>
           <button
             onClick={onRemoveContext}
-            className={cn(
-              'shrink-0 w-5 h-5 flex items-center justify-center rounded',
-              'text-amber-600 dark:text-amber-400',
-              'hover:bg-amber-200 dark:hover:bg-amber-800/50',
-              'transition-colors',
-            )}
+            className="shrink-0 w-[18px] h-[18px] flex items-center justify-center rounded text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground transition-colors"
             aria-label="移除上下文"
           >
             <X size={12} />
@@ -149,10 +133,11 @@ export function ChatInput({
           多行时容器随内容长高，文本仍从顶部自然流动。 */}
       <div
         className={cn(
-          'relative flex items-center min-h-[48px] rounded-2xl border bg-muted/50 border-border',
-          'transition-all duration-150',
-          'focus-within:border-primary/60 focus-within:bg-background',
-          'focus-within:ring-4 focus-within:ring-primary/5',
+          // BEV-142 方案 A：闲时浅灰填充无边框；聚焦时白底 + 1.5px 蓝描边 + 极淡蓝柔光（替代原灰色呼吸）
+          'relative flex items-center min-h-[48px] rounded-2xl border-[1.5px] border-transparent bg-muted/50',
+          'transition-[background-color,border-color,box-shadow] duration-200',
+          'focus-within:bg-background focus-within:border-[#3a7afe]',
+          'focus-within:shadow-[0_0_0_4px_rgba(58,122,254,0.06),0_2px_8px_rgba(58,122,254,0.12)]',
         )}
       >
         <textarea
@@ -179,10 +164,10 @@ export function ChatInput({
           onClick={handleSend}
           disabled={!canSend}
           className={cn(
-            'absolute bottom-2 right-2 w-8 h-8 flex items-center justify-center rounded-full',
+            'absolute top-1/2 -translate-y-1/2 right-2 w-8 h-8 flex items-center justify-center rounded-full',
             'transition-all duration-150',
             canSend
-              ? 'bg-primary text-primary-foreground shadow-sm hover:brightness-110 active:scale-90'
+              ? 'bg-[#3a7afe] text-white shadow-[0_1px_3px_rgba(58,122,254,0.4)] hover:brightness-110 active:scale-90'
               : 'bg-muted-foreground/10 text-muted-foreground/40 cursor-default',
           )}
           aria-label="发送"
