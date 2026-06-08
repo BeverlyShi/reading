@@ -78,6 +78,28 @@
   --sidebar-ring: oklch(0.708 0 0);
   /* BEV-132 追问/锚点边 + 锚点 chip 专用靛蓝；浅色用较深以保证白底对比 */
   --anchor: oklch(0.55 0.2 277);
+
+  /* 对话画布配色（BEV-144 · 方案 3 Slate+Cobalt，精确 hex 单一事实源；浅色） */
+  --canvas-bg: #f7f8fb;
+  --canvas-bd: #e7eaf1;
+  --canvas-dot: #e2e6ef;
+  --canvas-node: #ffffff;
+  --canvas-node-bd: #e4e8f1;
+  --canvas-title: #1f2733;
+  --canvas-sum: #697489;
+  --canvas-edge: #a5b1c7;
+  --canvas-handle: #cdd5e6;
+  --canvas-accent: #3457d5;
+  --canvas-accent-title: #2743b5;
+  --canvas-accent-tint: #eef1fd;
+  --canvas-accent-soft: #f5f7fe;
+  --canvas-body: #374152;
+  --canvas-chip-bg: #eef1f6;
+  --canvas-chip-tx: #69748a;
+  --canvas-rule: #edf0f5;
+  --canvas-th: #f4f6fb;
+  --canvas-shadow: 0 1px 2px rgba(30,41,80,.05), 0 8px 22px rgba(30,41,80,.08);
+  --canvas-shadow-lg: 0 2px 6px rgba(30,41,80,.08), 0 14px 34px rgba(30,41,80,.12);
 }
 
 .dark {
@@ -114,6 +136,28 @@
   --sidebar-ring: oklch(0.556 0 0);
   /* 暗色下提亮，保证虚线边/chip 在深色背景上可读 */
   --anchor: oklch(0.72 0.16 277);
+
+  /* 对话画布配色（BEV-144 · 方案 3 Slate+Cobalt；暗色） */
+  --canvas-bg: #080b14;
+  --canvas-bd: #1a2236;
+  --canvas-dot: #151d2e;
+  --canvas-node: #101521;
+  --canvas-node-bd: #212a41;
+  --canvas-title: #e7ebf4;
+  --canvas-sum: #909bb3;
+  --canvas-edge: #384361;
+  --canvas-handle: #384361;
+  --canvas-accent: #6f8bff;
+  --canvas-accent-title: #9db0ff;
+  --canvas-accent-tint: #141c33;
+  --canvas-accent-soft: #121a2c;
+  --canvas-body: #c2cad9;
+  --canvas-chip-bg: #1b2336;
+  --canvas-chip-tx: #97a3bd;
+  --canvas-rule: #1b2336;
+  --canvas-th: #161d2e;
+  --canvas-shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 26px rgba(0,0,0,.5);
+  --canvas-shadow-lg: 0 2px 8px rgba(0,0,0,.5), 0 16px 38px rgba(0,0,0,.6);
 }
 
 /* translateX is % of the element's own width, not the container.

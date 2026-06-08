@@ -38,9 +38,10 @@ import { toast } from 'sonner';
 
 import { useCanvasStore } from '@/stores/canvasStore';
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Trash2 } from 'lucide-react';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
@@ -50,6 +51,7 @@ import {
 } from './canvasLayout';
 import { REL_LABEL_CN, type CanvasCluster, type CanvasNode, type RelationshipType } from '@/services/canvasService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
+import { getCanvasSkipDeleteConfirm, saveCanvasSkipDeleteConfirm } from '@/services/bookService';
 
 const NODE_TYPES: NodeTypes = {
   clusterGroup: ClusterGroupNodeComp as NodeTypes[string],
@@ -78,6 +80,9 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // BEV-144：删除簇「以后不再提示」——弹窗内勾选态 + 已持久化的全局跳过偏好
+  const [dontAskAgain, setDontAskAgain] = useState(false);
+  const [skipDeleteConfirm, setSkipDeleteConfirm] = useState(false);
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
   // 卡片选中态：与簇删除选中态（selectedClusterId）相互独立，不混用
   const [selectedCard, setSelectedCard] = useState<CanvasCardSelection | null>(null);
@@ -94,11 +99,33 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   // 给 length 全局 fitView 与 ResizeObserver 守卫用：聚焦进行中不抢镜头
   const pendingFocusRef = useRef<string | null>(null);
   pendingFocusRef.current = pendingFocus;
+  // 跳过偏好同步进 ref：让 requestDeleteCluster 身份稳定，不随偏好变动重建（否则 rfNodes 里的删除回调会变陈旧）
+  const skipDeleteConfirmRef = useRef(false);
+  skipDeleteConfirmRef.current = skipDeleteConfirm;
 
   // 画布自己负责载入：用户可能只开右栏画布、不开左栏对话，不能依赖 ChatPanel 已 load
   useEffect(() => {
     loadCanvas(bookId);
   }, [bookId, loadCanvas]);
+
+  // BEV-144：载入「以后不再提示」偏好——勾选过则后续删除簇直接执行
+  useEffect(() => {
+    getCanvasSkipDeleteConfirm().then(setSkipDeleteConfirm).catch(() => {});
+  }, []);
+
+  // 删除簇统一入口：勾选过「不再提示」→ 直接删（失败用 toast 兜底，无弹窗承载错误）；否则走二次确认弹窗
+  const requestDeleteCluster = useCallback((id: string) => {
+    if (skipDeleteConfirmRef.current) {
+      removeCluster(id)
+        .then(() => setSelectedClusterId(prev => (prev === id ? null : prev)))
+        .catch(err => {
+          console.error('[canvas] 删除图块失败:', err);
+          toast(`删除失败：${err instanceof Error ? err.message : String(err)}`);
+        });
+    } else {
+      setPendingDeleteId(id);
+    }
+  }, [removeCluster]);
 
   // nodeId → 节点 / clusterId → 簇（点击分流、展开、跳转溯源共用）
   const nodeById = useMemo(() => {
@@ -222,7 +249,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     });
   }, [fallbackConn, bookId, addEdge]);
 
-  // 选中簇后按 Delete / Backspace → 走二次确认（不直接删，保留确认弹窗）
+  // 选中簇后按 Delete / Backspace → 走统一删除入口（按偏好决定是否弹确认框）
   useEffect(() => {
     if (!selectedClusterId) return;
     const onKey = (e: KeyboardEvent) => {
@@ -230,11 +257,11 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       e.preventDefault();
-      setPendingDeleteId(selectedClusterId);
+      requestDeleteCluster(selectedClusterId);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedClusterId]);
+  }, [selectedClusterId, requestDeleteCluster]);
 
   // 每簇的包围盒（含 offsetX/Y），渲染与拖拽落库共用
   const clusterBoxes = useMemo(() => {
@@ -280,7 +307,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         position: { x: origin.x - box.offsetX, y: origin.y - box.offsetY },
         // 选中态/高亮态由本组件 state 驱动并经 data 透传（不依赖 RF 内部选中）
         data: {
-          onRequestDelete: setPendingDeleteId,
+          onRequestDelete: requestDeleteCluster,
           isSelected: selectedClusterId === cluster.id,
           isHighlighted: highlightClusterId === cluster.id,
         },
@@ -321,13 +348,17 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     const list: Edge[] = edges.map(e => {
       // S5 BEV-132：追问/锚点边（relationshipType=null 唯一标识）→ 靛蓝虚线，与真实关系边区分
       const isAnchor = e.relationshipType === null;
-      const color = isAnchor ? 'var(--anchor)' : 'var(--muted-foreground)';
+      const color = isAnchor ? 'var(--anchor)' : 'var(--canvas-edge)';
       return {
         id: e.id,
         source: e.sourceNodeId,
         target: e.targetNodeId,
         label: e.relationshipLabel ?? undefined,
         labelStyle: { fontSize: 10, fill: color },
+        // 标签底匹配画布底（方案 3），暗色下不残留白底块
+        labelBgStyle: { fill: 'var(--canvas-bg)', stroke: 'var(--canvas-bd)' },
+        labelBgPadding: [4, 2] as [number, number],
+        labelBgBorderRadius: 4,
         markerEnd: e.relationshipType === 'contrasts_with'
           ? undefined
           : { type: MarkerType.ArrowClosed, width: 14, height: 14, color },
@@ -345,8 +376,8 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         label: '分析中…',
         animated: true,
         selectable: false,
-        labelStyle: { fontSize: 10, fill: 'var(--muted-foreground)' },
-        style: { stroke: 'var(--muted-foreground)', strokeWidth: 1.5, strokeDasharray: '4 4' },
+        labelStyle: { fontSize: 10, fill: 'var(--canvas-edge)' },
+        style: { stroke: 'var(--canvas-edge)', strokeWidth: 1.5, strokeDasharray: '4 4' },
       });
     }
     return list;
@@ -424,15 +455,21 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     const id = pendingDeleteId;
     try {
       await removeCluster(id);
+      // 勾选了「以后不再提示」→ 持久化偏好，后续删除簇直接执行、不再弹窗
+      if (dontAskAgain) {
+        setSkipDeleteConfirm(true);
+        await saveCanvasSkipDeleteConfirm(true);
+      }
       setPendingDeleteId(null);
       setDeleteError(null);
+      setDontAskAgain(false);
       setSelectedClusterId(prev => (prev === id ? null : prev));
     } catch (err) {
       // 落库失败不静默：保留弹窗并提示
       console.error('[canvas] 删除图块失败:', err);
       setDeleteError(err instanceof Error ? err.message : String(err));
     }
-  }, [pendingDeleteId, removeCluster]);
+  }, [pendingDeleteId, removeCluster, dontAskAgain]);
 
   if (clusters.length === 0 && !loading) {
     return (
@@ -489,26 +526,58 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         />
       )}
 
-      {/* 删整簇二次确认 */}
+      {/* 删整簇二次确认（弹窗统一样式：图标徽章 + 居中标题/正文 + 实心红删除，无右上角 ✕） */}
       <Dialog
         open={pendingDeleteId !== null}
-        onOpenChange={open => { if (!open) { setPendingDeleteId(null); setDeleteError(null); } }}
+        onOpenChange={open => { if (!open) { setPendingDeleteId(null); setDeleteError(null); setDontAskAgain(false); } }}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>删除该图块？</DialogTitle>
-            <DialogDescription>
+        <DialogContent showCloseButton={false} className="gap-0 rounded-2xl p-6 sm:max-w-[400px]">
+          <DialogHeader className="items-center gap-3 text-center">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
+                <Trash2 className="h-[18px] w-[18px]" />
+              </span>
+              <DialogTitle className="text-base font-semibold">删除该图块？</DialogTitle>
+            </div>
+            <DialogDescription className="text-center leading-relaxed">
               将删除该逻辑图块及其 {pendingNodeCount} 个节点与相关连线，此操作不可撤销。
               {pendingCluster?.sourceQuote ? '（来源对话内容不受影响）' : ''}
             </DialogDescription>
           </DialogHeader>
+
           {deleteError && (
-            <p className="text-xs text-destructive">删除失败：{deleteError}，请重试。</p>
+            <p className="mt-3 text-center text-xs text-destructive">删除失败：{deleteError}，请重试。</p>
           )}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => { setPendingDeleteId(null); setDeleteError(null); }}>取消</Button>
-            <Button variant="destructive" onClick={handleConfirmDelete}>删除</Button>
-          </DialogFooter>
+
+          {/* BEV-144：勾选后持久化偏好，后续删除簇直接执行、不再弹此框 */}
+          <label className="mt-4 flex items-center justify-center gap-2 text-sm text-muted-foreground cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={dontAskAgain}
+              onChange={e => setDontAskAgain(e.target.checked)}
+              className="h-4 w-4 rounded border-border accent-primary cursor-pointer"
+            />
+            以后不再提示，直接删除
+          </label>
+
+          <div className="mt-5 flex justify-center gap-3">
+            <Button
+              variant="outline"
+              size="lg"
+              className="min-w-[96px] rounded-xl"
+              onClick={() => { setPendingDeleteId(null); setDeleteError(null); setDontAskAgain(false); }}
+            >
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              size="lg"
+              className="min-w-[96px] rounded-xl bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90"
+              onClick={handleConfirmDelete}
+            >
+              删除
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>
