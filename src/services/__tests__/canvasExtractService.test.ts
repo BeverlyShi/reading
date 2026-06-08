@@ -92,7 +92,7 @@ describe('extractLogicGraph / normalizeGraph（富节点）', () => {
     });
   });
 
-  it('relationship_type 非法 → 整条边丢弃；合法 4 类保留', async () => {
+  it('relationship_type 非法 → 整条边丢弃；合法 5 类保留', async () => {
     mockResponse({
       nodes: [{ index: 0, label: 'A' }, { index: 1, label: 'B' }],
       edges: [
@@ -104,6 +104,22 @@ describe('extractLogicGraph / normalizeGraph（富节点）', () => {
     expect(g.edges).toHaveLength(1);
     expect(g.edges[0].relationshipType).toBe('caused_by');
     expect(g.edges[0].relationshipLabel).toBe('引发');
+  });
+
+  it('addresses（解决/对治）为合法 type，方向 source→target 原样保留（BEV-151）', async () => {
+    mockResponse({
+      nodes: [{ index: 0, label: '睡前远离屏幕' }, { index: 1, label: '蓝光扰乱昼夜节律' }],
+      edges: [
+        // 方案 → 问题
+        { source: 0, target: 1, relationship_type: 'addresses', relationship_label: '缓解' },
+      ],
+    });
+    const g = await run();
+    expect(g.edges).toHaveLength(1);
+    expect(g.edges[0].relationshipType).toBe('addresses');
+    expect(g.edges[0].sourceNodeId).toBe(g.nodes[0].id); // 方案在 source
+    expect(g.edges[0].targetNodeId).toBe(g.nodes[1].id); // 问题在 target
+    expect(g.edges[0].relationshipLabel).toBe('缓解');
   });
 
   it('并列多边不被合并：同源三条并列边全部保留', async () => {

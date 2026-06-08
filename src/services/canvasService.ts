@@ -11,7 +11,7 @@ import { isTauri } from './env';
 
 // ── 类型 ──────────────────────────────────────────────────────────────────────
 
-export type RelationshipType = 'caused_by' | 'composed_of' | 'contrasts_with' | 'supports';
+export type RelationshipType = 'caused_by' | 'composed_of' | 'contrasts_with' | 'supports' | 'addresses';
 export type EdgeSource = 'batch' | 'user';
 
 // ── 富节点结构化分区（C 方案 BEV-128 / S1）──────────────────────────────────────
@@ -34,14 +34,15 @@ export interface NodeDetail {
   sections: Section[];
 }
 
-/** 4 种关系类型枚举（C1 提取 / C3 手动连线共用） */
-export const REL_TYPES: RelationshipType[] = ['caused_by', 'composed_of', 'contrasts_with', 'supports'];
+/** 5 种关系类型枚举（C1 提取 / C3 手动连线共用） */
+export const REL_TYPES: RelationshipType[] = ['caused_by', 'composed_of', 'contrasts_with', 'supports', 'addresses'];
 /** 关系类型 → 中文短描述（relationship_label 兜底 / 回退选择器展示） */
 export const REL_LABEL_CN: Record<RelationshipType, string> = {
   caused_by: '导致',
   composed_of: '组成',
   contrasts_with: '对比',
   supports: '支撑',
+  addresses: '解决',
 };
 
 export interface CanvasCluster {
