@@ -1,7 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Sparkles, ChevronDown } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import rehypeRaw from 'rehype-raw';
+import rehypeSanitize from 'rehype-sanitize';
 import { cn } from '@/lib/utils';
 import { ChatInput } from './ChatInput';
 import {
@@ -65,6 +67,9 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
   const [isSearching, setIsSearching] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const isSendingRef = useRef(false);
+  // BEV-143：智能贴底 —— 用户向上滚则暂停自动跟随，滚回底部再恢复
+  const stickToBottomRef = useRef(true);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
 
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const addCluster = useCanvasStore(s => s.addCluster);
@@ -119,12 +124,29 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
     consumeFollowup();
   }, [pendingFollowup, consumeFollowup]);
 
-  // 自动滚动到底部
+  // BEV-143：仅在「贴底跟随」时才自动滚动到底部；用户向上滚后不再被拽回
   useEffect(() => {
-    if (scrollRef.current) {
+    if (stickToBottomRef.current && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages, isLoading, isSearching, draftThread]);
+
+  // 监听滚动：判断是否贴底，决定是否暂停跟随 + 是否显示「回到最新」
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    stickToBottomRef.current = atBottom;
+    setShowJumpToBottom(!atBottom);
+  }, []);
+
+  const jumpToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    stickToBottomRef.current = true;
+    setShowJumpToBottom(false);
+  }, []);
 
   // S3（BEV-130）：响应画布富节点「来自对话」→ 滚动定位到对应消息并短暂高亮（决策 E）
   useEffect(() => {
@@ -171,6 +193,9 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
     const assistantMsg: AIChatMessage = { id: assistantId, role: 'assistant', content: '', createdAt: Date.now() };
     setMessages(prev => [...prev, assistantMsg]);
     setIsLoading(true);
+    // 发送新消息：强制贴底跟随
+    stickToBottomRef.current = true;
+    setShowJumpToBottom(false);
 
     // 发送前的 history 不含刚加的 userMsg（sendMessage 内部会拼入）
     const historySnapshot = await loadHistory(book.id);
@@ -180,6 +205,8 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
         setIsSearching(true);
       },
       onToken: (token) => {
+        // BEV-143：开始吐字即进入「输出阶段」，熄灭「查阅书籍内容中」提示
+        setIsSearching(false);
         setMessages(prev =>
           prev.map(m => m.id === assistantId ? { ...m, content: m.content + token } : m),
         );
@@ -386,7 +413,8 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      <div ref={scrollRef} className="flex-1 overflow-y-auto min-h-0 px-5 py-3">
+      <div className="relative flex-1 min-h-0 flex flex-col">
+      <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto min-h-0 px-5 py-3">
         {!hasMessages && !isLoading ? (
           <div className="flex flex-col items-center justify-center h-full text-center">
             <div className="w-12 h-12 rounded-xl bg-foreground/[0.06] flex items-center justify-center mb-3">
@@ -449,6 +477,22 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
               </>
             )}
           </div>
+        )}
+      </div>
+
+        {/* BEV-143：暂停跟随时浮出「回到最新」，点击跳回底部并恢复跟随 */}
+        {showJumpToBottom && (
+          <button
+            type="button"
+            onClick={jumpToBottom}
+            className="absolute left-1/2 -translate-x-1/2 bottom-3 inline-flex items-center gap-1
+                       rounded-full border border-border bg-background/95 backdrop-blur
+                       px-3 py-1.5 text-[12px] font-medium text-primary shadow-md
+                       hover:brightness-105 transition"
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+            回到最新
+          </button>
         )}
       </div>
 
@@ -541,6 +585,9 @@ function MessageBubble({
                           [&>h2]:mt-4 [&>h2]:mb-1.5 [&>h3]:mt-4 [&>h3]:mb-1.5 [&>h4]:mt-3 [&>h4]:mb-1">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
+              // rehypeRaw 解析模型输出的原始 HTML（如表格单元格里的 <br>）；
+              // rehypeSanitize 紧随其后做安全白名单消毒，只放行 br/加粗 等安全标签
+              rehypePlugins={[rehypeRaw, rehypeSanitize]}
               components={{
                 code: ({ children }) => (
                   <code className="bg-background/70 rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
