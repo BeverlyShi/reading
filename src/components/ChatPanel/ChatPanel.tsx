@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { cn } from '@/lib/utils';
 import { ChatInput } from './ChatInput';
 import {
@@ -385,7 +386,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      <div ref={scrollRef} className="flex-1 overflow-y-auto min-h-0 px-4 py-3">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto min-h-0 px-5 py-3">
         {!hasMessages && !isLoading ? (
           <div className="flex flex-col items-center justify-center h-full text-center">
             <div className="w-12 h-12 rounded-xl bg-foreground/[0.06] flex items-center justify-center mb-3">
@@ -423,7 +424,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
                   return (
                     <Fragment key={i}>
                       <div className="self-end items-end max-w-[88%] flex flex-col min-w-0">
-                        <div className="text-sm leading-relaxed text-foreground rounded-2xl rounded-tr-md px-3.5 py-2 bg-primary/15">
+                        <div className="text-sm leading-relaxed text-foreground rounded-2xl rounded-tr-md px-3.5 py-2 bg-[#3a7afe]/[0.12]">
                           {turn.requestText}
                         </div>
                       </div>
@@ -522,7 +523,7 @@ function MessageBubble({
         className={cn(
           'text-sm leading-relaxed text-foreground',
           isUser
-            ? 'rounded-2xl rounded-tr-md px-3.5 py-2 bg-primary/15'
+            ? 'rounded-2xl rounded-tr-md px-3.5 py-2 bg-[#3a7afe]/[0.12]'
             : 'w-full',
         )}
       >
@@ -536,11 +537,32 @@ function MessageBubble({
         ) : (
           <div className="prose prose-sm prose-neutral dark:prose-invert max-w-none
                           [&>p]:my-1 [&>ul]:my-1 [&>ol]:my-1 [&>ul]:pl-4 [&>ol]:pl-4
-                          [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
+                          [&>p:first-child]:mt-0 [&>p:last-child]:mb-0
+                          [&>h2]:mt-4 [&>h2]:mb-1.5 [&>h3]:mt-4 [&>h3]:mb-1.5 [&>h4]:mt-3 [&>h4]:mb-1">
             <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
               components={{
                 code: ({ children }) => (
                   <code className="bg-background/70 rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
+                ),
+                // 分隔不画线：把 --- 渲染成一段加大的留白，靠间距 + 标题层级组织结构
+                hr: () => <div aria-hidden className="h-3" />,
+                // 表格：用 not-prose 接管样式 —— 圆角描边容器、表头浅底、发丝线分隔、超宽横向滚动
+                table: ({ children }) => (
+                  <div className="not-prose my-2 overflow-hidden rounded-lg border border-border/70">
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-[12.5px]">{children}</table>
+                    </div>
+                  </div>
+                ),
+                thead: ({ children }) => (
+                  <thead className="bg-foreground/[0.04]">{children}</thead>
+                ),
+                th: ({ children }) => (
+                  <th className="text-left font-semibold text-foreground px-3 py-2 border-b border-border whitespace-nowrap">{children}</th>
+                ),
+                td: ({ children }) => (
+                  <td className="px-3 py-2 border-b border-border/50 align-top">{children}</td>
                 ),
               }}
             >
