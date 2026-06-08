@@ -44,8 +44,18 @@ interface CanvasStore {
   consumeFollowup: () => void;
   /** 更新簇整体位置（拖整簇 / 自动摆放）：落库 + 同步内存 */
   updateClusterPosition: (clusterId: string, x: number, y: number, locked?: boolean) => Promise<void>;
+  /** 改簇主题标题（BEV-153 双击簇标题手改）：落库 + 同步内存 */
+  updateClusterTitle: (clusterId: string, title: string) => Promise<void>;
+  /** 框选成簇（BEV-153）：插入新簇 + 把选中游离节点改挂进来（换算簇内相对坐标）。落库 + 同步内存 */
+  formCluster: (cluster: CanvasCluster, moves: { id: string; x: number; y: number }[]) => Promise<void>;
   /** 更新节点相对位置（拖单节点）：落库 + 同步内存 */
   updateNodePosition: (nodeId: string, x: number, y: number, locked?: boolean) => Promise<void>;
+  /** 新建单个节点（BEV-153 工具栏「+节点」）：落库 + 同步内存 */
+  addNode: (node: CanvasNode) => Promise<void>;
+  /** 改节点内容（BEV-153 属性面板：标签/类型/摘要）：落库（置 node_source=user）+ 同步内存 */
+  updateNodeContent: (nodeId: string, label: string, detail: CanvasNode['detail']) => Promise<void>;
+  /** 删单个节点（BEV-153）：连带删其端点边，落库 + 同步内存 */
+  removeNode: (nodeId: string) => Promise<void>;
   /** 删整簇：连带删节点与相关边，落库 + 同步内存 */
   removeCluster: (clusterId: string) => Promise<void>;
   /** 清空内存（切书时用） */
@@ -116,11 +126,59 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     }));
   },
 
+  updateClusterTitle: async (clusterId, title) => {
+    const next = title.trim() || null;
+    await svc.updateClusterTitle(clusterId, title);
+    set(state => ({
+      clusters: state.clusters.map(c => c.id === clusterId ? { ...c, title: next } : c),
+    }));
+  },
+
+  formCluster: async (cluster, moves) => {
+    // 先插空簇行，再把每个游离节点改挂进来（与 insertCluster 同款逐条 execute）
+    await svc.insertCluster(cluster, [], []);
+    for (const m of moves) {
+      await svc.updateNodeCluster(m.id, cluster.id, m.x, m.y, true);
+    }
+    const moveMap = new Map(moves.map(m => [m.id, m]));
+    set(state => ({
+      clusters: [...state.clusters, cluster],
+      nodes: state.nodes.map(n => {
+        const m = moveMap.get(n.id);
+        return m ? { ...n, clusterId: cluster.id, positionX: m.x, positionY: m.y, positionLocked: true } : n;
+      }),
+    }));
+  },
+
   updateNodePosition: async (nodeId, x, y, locked = true) => {
     await svc.updateNodePosition(nodeId, x, y, locked);
     set(state => ({
       nodes: state.nodes.map(n =>
         n.id === nodeId ? { ...n, positionX: x, positionY: y, positionLocked: locked } : n),
+    }));
+  },
+
+  addNode: async (node) => {
+    await svc.insertNode(node);
+    set(state => ({ nodes: [...state.nodes, node] }));
+  },
+
+  updateNodeContent: async (nodeId, label, detail) => {
+    await svc.updateNode(nodeId, label, detail);
+    set(state => ({
+      nodes: state.nodes.map(n =>
+        n.id === nodeId ? { ...n, label, detail, nodeSource: 'user' } : n),
+    }));
+  },
+
+  removeNode: async (nodeId) => {
+    await svc.deleteNode(nodeId);
+    set(state => ({
+      nodes: state.nodes.filter(n => n.id !== nodeId),
+      // 端点命中即删：删节点连带删它身上的边（kind=node 且端点 id 命中）
+      edges: state.edges.filter(e =>
+        !(e.sourceKind === 'node' && e.sourceNodeId === nodeId) &&
+        !(e.targetKind === 'node' && e.targetNodeId === nodeId)),
     }));
   },
 

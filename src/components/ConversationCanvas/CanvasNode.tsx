@@ -1,19 +1,25 @@
 /**
- * CanvasNode.tsx — 画布上的簇内节点（C2-S1 BEV-122 / C 方案 S3 BEV-130）
+ * CanvasNode.tsx — 画布上的节点（簇内 / 游离）富卡片 + 卡内就地编辑（BEV-153）
  *
- * S3：按 detail.role 渲染可折叠富卡片——折叠态=标题+一行摘要；展开态=按 5 积木
- * （text/list/table/timeline/quote）渲染分区 + 底部「来自对话」溯源入口。
- * - 展开/收起只绑在标题行，正文不触发收起（保证 quote 文字可选中复制）。
- * - 多开浮起：展开态层级提升由上层给 RF node 设 zIndex 实现（本组件只管视觉）。
- * - 旧（detail===null）节点回退原 w-28 小标签，向后兼容。
- * - 配色走 Tailwind 命名色 + 语义 token（border-border/bg-card/text-foreground…），
- *   不复制原型硬编码 hex，保暗色模式正常（决策 F）。
+ * 展示（BEV-153 统一）：
+ * - 所有节点都用「钴蓝头」：左侧钴蓝色条 + 钴蓝淡底标题栏 + 圆点 + 钴蓝标题（point/concept 一致）。
+ * - 「一句话摘要」常驻：折叠/展开都显示在标题下方；展开按钮（chevron）只收放它下方的积木。
+ * - 仅「有积木」的节点才出现展开按钮；纯标题的论点节点无 chevron。
+ * - 展开态：积木分区（text/list/table/timeline/quote，各带小标题 + 类型标签）+「来自对话」溯源入口。
+ *
+ * 编辑（BEV-153 卡内就地编辑，editable=true）：
+ * - 拖动 vs 编辑分工：**整卡可拖/单击选中，字段双击才进入编辑**（EditableText），
+ *   失焦/Enter/Esc 提交落库（onSaveNode）。避免「处处可编辑、无处可拖」。
+ * - 悬停卡片底部浮出「＋ 添加内容」→ 选类型 → 追加一个积木（自动升格核心概念 + 展开）。
+ * - 每个积木可删；列表/表格/时间线可加项/行/列。删整节点走 hover 工具条或 Delete 键。
+ * - 仅「编辑态字段」与按钮加 `nodrag`，其余区域保持可拖；新建节点标题 autoEdit 即点即命名。
  */
 
+import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import {
   AlignLeft, ChevronRight, Clock, CornerDownRight, List, MessageSquareText,
-  Quote, Table2, type LucideIcon,
+  Plus, Quote, Table2, Trash2, X, type LucideIcon,
 } from 'lucide-react';
 import type { NodeDetail, Section } from '@/services/canvasService';
 
@@ -25,15 +31,29 @@ export interface CanvasNodeData {
   expanded?: boolean;
   /** 所属簇是否有对话来源（source_message_id 非空），决定「来自对话」入口是否显示 */
   hasSource?: boolean;
+  /** 选中态（BEV-153 自管：elementsSelectable=false 下 RF 的 selected 恒 false，故经 data 透传） */
+  selected?: boolean;
+  /** 开启卡内就地编辑（BEV-153） */
+  editable?: boolean;
+  /** 刚新建的节点：挂载即聚焦标题（右键新建 / 把手拖出建点的即时命名） */
+  autoFocusTitle?: boolean;
   onToggleExpand?: (id: string) => void;
   onJumpToSource?: (id: string) => void;
   /** S5 BEV-132：从本节点发起「深入追问」（hover 工具条触发） */
   onAskFollowup?: (id: string) => void;
+  /** 编辑落库：写回整节点 label + detail（node_source 置 user） */
+  onSaveNode?: (id: string, label: string, detail: NodeDetail) => void;
+  /** 删除整节点 */
+  onDeleteNode?: (id: string) => void;
+  /** 进入编辑时选中本节点（驱动选中环） */
+  onSelect?: (id: string) => void;
+  /** 加入第一个积木后，确保本节点展开 */
+  onEnsureExpanded?: (id: string) => void;
   [key: string]: unknown;
 }
 export type CanvasRFNode = Node<CanvasNodeData, 'canvasNode'>;
 
-// 手柄：默认淡色小点，hover 到节点时放大 + 高亮为主色，便于抓取拖线建边（C3）
+// 手柄：默认淡色小点，hover 到节点时放大 + 高亮为主色，便于抓取拖线建边（C3 / 把手拖出建点）
 const HANDLE_CLS =
   '!w-2 !h-2 !bg-[var(--canvas-handle)] !border !border-background transition-all ' +
   'group-hover:!w-3 group-hover:!h-3 group-hover:!bg-[var(--canvas-accent)] hover:!w-3.5 hover:!h-3.5 hover:!bg-[var(--canvas-accent)]';
@@ -46,7 +66,209 @@ const TYPE_META: Record<Section['type'], { tag: string; Icon: LucideIcon }> = {
   timeline: { tag: '时间线', Icon: Clock },
   quote:    { tag: '引用',   Icon: Quote },
 };
+const TYPE_ORDER: Section['type'][] = ['text', 'list', 'table', 'timeline', 'quote'];
 
+function defaultSection(type: Section['type']): Section {
+  switch (type) {
+    case 'text':     return { type: 'text', title: '', body: '' };
+    case 'list':     return { type: 'list', title: '', items: [''] };
+    case 'table':    return { type: 'table', title: '', headers: ['列 1', '列 2'], rows: [['', '']] };
+    case 'timeline': return { type: 'timeline', title: '', items: [{ time: '', label: '' }] };
+    case 'quote':    return { type: 'quote', title: '', body: '', source: '' };
+  }
+}
+
+/**
+ * EditableText — 默认普通文本（整卡可拖）；双击才进入编辑（聚焦+全选），失焦/Enter/Esc 提交。
+ * 编辑态加 nodrag + pointerDown stopPropagation，让选字不触发画布拖拽；非编辑态不拦截，整卡可拖。
+ * autoEdit：新建节点的标题挂载即进入编辑，便于立刻命名。
+ */
+export function EditableText({
+  value, placeholder, onCommit, className = '', singleLine = false, autoEdit = false, onEditStart,
+}: {
+  value: string;
+  placeholder?: string;
+  onCommit: (v: string) => void;
+  className?: string;
+  singleLine?: boolean;
+  autoEdit?: boolean;
+  onEditStart?: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [editing, setEditing] = useState(autoEdit);
+
+  // 进入编辑：灌入当前值、聚焦并全选
+  useEffect(() => {
+    if (!editing) return;
+    const el = ref.current;
+    if (!el) return;
+    el.textContent = value;
+    el.focus();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing]);
+
+  const commit = () => {
+    const text = ref.current?.textContent ?? '';
+    setEditing(false);
+    if (text !== value) onCommit(text);
+  };
+
+  const enterEdit = (e: ReactMouseEvent) => {
+    e.stopPropagation(); // 双击编辑：阻断冒泡到画布（避免缩放/选中抖动）
+    if (!editing) { onEditStart?.(); setEditing(true); }
+  };
+
+  if (!editing) {
+    return (
+      <div
+        onDoubleClick={enterEdit}
+        title="双击编辑"
+        className={'whitespace-pre-wrap break-words rounded-[5px] px-1 -mx-1 ' + className}
+      >
+        {value || <span className="text-[var(--canvas-sum)]">{placeholder}</span>}
+      </div>
+    );
+  }
+  return (
+    <div
+      ref={ref}
+      contentEditable
+      suppressContentEditableWarning
+      className={'nodrag cursor-text whitespace-pre-wrap break-words rounded-[5px] px-1 -mx-1 outline-none bg-[var(--canvas-accent-soft)] ring-1 ring-[var(--canvas-accent)] ' + className}
+      onPointerDown={e => e.stopPropagation()}
+      onKeyDown={e => {
+        if (singleLine && e.key === 'Enter') { e.preventDefault(); commit(); }
+        else if (e.key === 'Escape') { e.preventDefault(); commit(); }
+      }}
+      onBlur={commit}
+    />
+  );
+}
+
+const ADD_ROW_CLS =
+  'nodrag mt-1 rounded-[5px] px-1.5 py-0.5 text-[11px] text-[var(--canvas-accent-title)] hover:bg-[var(--canvas-accent-tint)]';
+
+// ── 各类型积木的内容编辑器 ────────────────────────────────────────────────
+function SectionBodyEditor({ section, onChange }: { section: Section; onChange: (s: Section) => void }) {
+  switch (section.type) {
+    case 'text':
+      return (
+        <EditableText
+          value={section.body} placeholder="输入正文…"
+          onCommit={body => onChange({ ...section, body })}
+          className="leading-relaxed text-[var(--canvas-body)]"
+        />
+      );
+    case 'list':
+      return (
+        <div>
+          <ul className="flex flex-col gap-1">
+            {section.items.map((it, i) => (
+              <li key={i} className="group/li relative flex items-start gap-1.5 pl-3 before:absolute before:left-0.5 before:top-[8px] before:h-1 before:w-1 before:rounded-full before:bg-[var(--canvas-accent)]">
+                <EditableText
+                  value={it} placeholder="清单项…" singleLine
+                  onCommit={v => { const items = [...section.items]; items[i] = v; onChange({ ...section, items }); }}
+                  className="flex-1 leading-snug text-[var(--canvas-body)]"
+                />
+                <button
+                  type="button"
+                  onPointerDown={e => e.stopPropagation()}
+                  onClick={e => { e.stopPropagation(); const items = section.items.filter((_, k) => k !== i); onChange({ ...section, items: items.length ? items : [''] }); }}
+                  className="nodrag mt-0.5 flex-none text-[var(--canvas-sum)] opacity-0 transition-opacity group-hover/li:opacity-100 hover:text-destructive"
+                ><X className="h-3 w-3" /></button>
+              </li>
+            ))}
+          </ul>
+          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onChange({ ...section, items: [...section.items, ''] }); }} className={ADD_ROW_CLS}>＋ 清单项</button>
+        </div>
+      );
+    case 'table':
+      return (
+        <div>
+          <table className="w-full border-collapse text-[11px]">
+            <thead>
+              <tr>
+                {section.headers.map((h, c) => (
+                  <th key={c} className="bg-[var(--canvas-th)] px-1.5 py-1 text-left align-top font-semibold text-[var(--canvas-sum)] first:rounded-tl-md last:rounded-tr-md">
+                    <EditableText value={h} singleLine placeholder="表头" onCommit={v => { const headers = [...section.headers]; headers[c] = v; onChange({ ...section, headers }); }} className="font-semibold" />
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {section.rows.map((r, ri) => (
+                <tr key={ri}>
+                  {r.map((cell, ci) => (
+                    <td key={ci} className="border-t border-[var(--canvas-rule)] px-1.5 py-1 align-top text-[var(--canvas-body)]">
+                      <EditableText value={cell} singleLine placeholder="…" onCommit={v => { const rows = section.rows.map(row => [...row]); rows[ri][ci] = v; onChange({ ...section, rows }); }} />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="flex gap-1.5">
+            <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onChange({ ...section, rows: [...section.rows, section.headers.map(() => '')] }); }} className={ADD_ROW_CLS}>＋ 行</button>
+            <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onChange({ ...section, headers: [...section.headers, `列 ${section.headers.length + 1}`], rows: section.rows.map(r => [...r, '']) }); }} className={ADD_ROW_CLS}>＋ 列</button>
+          </div>
+        </div>
+      );
+    case 'timeline':
+      return (
+        <div>
+          <div className="flex flex-col">
+            {section.items.map((it, i) => (
+              <div key={i} className="group/tl relative pb-2.5 pl-5 last:pb-0 before:absolute before:left-[3.5px] before:top-1 before:bottom-0 before:w-px before:bg-[var(--canvas-rule)] last:before:hidden after:absolute after:left-0 after:top-[3px] after:h-[9px] after:w-[9px] after:rounded-full after:border-2 after:border-[var(--canvas-accent)] after:bg-[var(--canvas-node)]">
+                <EditableText value={it.time} singleLine placeholder="时间" onCommit={v => { const items = section.items.map(x => ({ ...x })); items[i].time = v; onChange({ ...section, items }); }} className="text-[11px] font-semibold text-[var(--canvas-accent-title)]" />
+                <EditableText value={it.label} placeholder="发生了什么…" onCommit={v => { const items = section.items.map(x => ({ ...x })); items[i].label = v; onChange({ ...section, items }); }} className="text-[11px] leading-snug text-[var(--canvas-body)]" />
+                <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); const items = section.items.filter((_, k) => k !== i); onChange({ ...section, items: items.length ? items : [{ time: '', label: '' }] }); }} className="nodrag absolute right-0 top-0 text-[var(--canvas-sum)] opacity-0 transition-opacity group-hover/tl:opacity-100 hover:text-destructive"><X className="h-3 w-3" /></button>
+              </div>
+            ))}
+          </div>
+          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onChange({ ...section, items: [...section.items, { time: '', label: '' }] }); }} className={ADD_ROW_CLS}>＋ 时间节点</button>
+        </div>
+      );
+    case 'quote':
+      return (
+        <div className="rounded-r-lg border-l-2 border-[var(--canvas-accent)] bg-[var(--canvas-accent-soft)] px-3 py-2">
+          <EditableText value={section.body} placeholder="引用原文…" onCommit={body => onChange({ ...section, body })} className="italic leading-relaxed text-[var(--canvas-body)]" />
+          <EditableText value={section.source ?? ''} singleLine placeholder="— 出处（可选）" onCommit={v => onChange({ ...section, source: v })} className="mt-1 text-right text-[10px] not-italic text-[var(--canvas-sum)]" />
+        </div>
+      );
+  }
+}
+
+function SectionEditor({ section, onChange, onRemove }: { section: Section; onChange: (s: Section) => void; onRemove: () => void }) {
+  const { tag, Icon } = TYPE_META[section.type];
+  return (
+    <div className="group/sec relative py-3 text-xs first:pt-1">
+      <div className="mb-2 flex items-center gap-2">
+        <EditableText
+          value={section.title} placeholder="小标题（可选）" singleLine
+          onCommit={title => onChange({ ...section, title })}
+          className="max-w-[150px] text-[12.5px] font-semibold text-[var(--canvas-title)]"
+        />
+        <span className="ml-auto inline-flex flex-none items-center gap-1 rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--canvas-chip-tx)]">
+          <Icon className="h-2.5 w-2.5 text-[var(--canvas-accent)]" /> {tag}
+        </span>
+        <button
+          type="button"
+          onPointerDown={e => e.stopPropagation()}
+          onClick={e => { e.stopPropagation(); onRemove(); }}
+          className="nodrag flex-none text-[var(--canvas-sum)] opacity-0 transition-opacity group-hover/sec:opacity-100 hover:text-destructive"
+        ><X className="h-3.5 w-3.5" /></button>
+      </div>
+      <SectionBodyEditor section={section} onChange={onChange} />
+    </div>
+  );
+}
+
+// 只读积木（旧/非编辑态用不到了，但保留以防 editable=false 的调用）
 function SectionBody({ section }: { section: Section }) {
   switch (section.type) {
     case 'text':
@@ -55,49 +277,22 @@ function SectionBody({ section }: { section: Section }) {
       return (
         <ul className="flex flex-col gap-1.5">
           {section.items.map((it, i) => (
-            <li
-              key={i}
-              className="relative pl-4 leading-snug text-[var(--canvas-body)] before:absolute before:left-0.5 before:top-[7px] before:h-1 before:w-1 before:rounded-full before:bg-[var(--canvas-accent)]"
-            >{it}</li>
+            <li key={i} className="relative pl-4 leading-snug text-[var(--canvas-body)] before:absolute before:left-0.5 before:top-[7px] before:h-1 before:w-1 before:rounded-full before:bg-[var(--canvas-accent)]">{it}</li>
           ))}
         </ul>
       );
     case 'table':
-      // 去满格线：无竖线，仅行间细横线 + 浅表头，配色全走 --canvas-*。
       return (
         <table className="w-full border-collapse text-[11px]">
-          <thead>
-            <tr>
-              {section.headers.map((h, i) => (
-                <th
-                  key={i}
-                  className="bg-[var(--canvas-th)] px-2 py-1.5 text-left font-semibold text-[var(--canvas-sum)] first:rounded-tl-md last:rounded-tr-md"
-                >{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {section.rows.map((r, ri) => (
-              <tr key={ri}>
-                {r.map((c, ci) => (
-                  <td key={ci} className="border-t border-[var(--canvas-rule)] px-2 py-1.5 align-top text-[var(--canvas-body)]">{c}</td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
+          <thead><tr>{section.headers.map((h, i) => <th key={i} className="bg-[var(--canvas-th)] px-2 py-1.5 text-left font-semibold text-[var(--canvas-sum)] first:rounded-tl-md last:rounded-tr-md">{h}</th>)}</tr></thead>
+          <tbody>{section.rows.map((r, ri) => <tr key={ri}>{r.map((c, ci) => <td key={ci} className="border-t border-[var(--canvas-rule)] px-2 py-1.5 align-top text-[var(--canvas-body)]">{c}</td>)}</tr>)}</tbody>
         </table>
       );
     case 'timeline':
-      // 左侧细轴 + 钴蓝空心节点；时间钴蓝标题、内容正文色。
       return (
         <div className="flex flex-col">
           {section.items.map((it, i) => (
-            <div
-              key={i}
-              className="relative pb-3 pl-5 last:pb-0
-                         before:absolute before:left-[3.5px] before:top-1 before:bottom-0 before:w-px before:bg-[var(--canvas-rule)] last:before:hidden
-                         after:absolute after:left-0 after:top-[3px] after:h-[9px] after:w-[9px] after:rounded-full after:border-2 after:border-[var(--canvas-accent)] after:bg-[var(--canvas-node)]"
-            >
+            <div key={i} className="relative pb-3 pl-5 last:pb-0 before:absolute before:left-[3.5px] before:top-1 before:bottom-0 before:w-px before:bg-[var(--canvas-rule)] last:before:hidden after:absolute after:left-0 after:top-[3px] after:h-[9px] after:w-[9px] after:rounded-full after:border-2 after:border-[var(--canvas-accent)] after:bg-[var(--canvas-node)]">
               <div className="text-[11px] font-semibold text-[var(--canvas-accent-title)]">{it.time}</div>
               <div className="text-[11px] leading-snug text-[var(--canvas-body)]">{it.label}</div>
             </div>
@@ -113,7 +308,6 @@ function SectionBody({ section }: { section: Section }) {
       );
   }
 }
-
 function SectionBlock({ section }: { section: Section }) {
   const { tag, Icon } = TYPE_META[section.type];
   return (
@@ -129,41 +323,70 @@ function SectionBlock({ section }: { section: Section }) {
   );
 }
 
-// S5 BEV-132：节点悬浮工具条——「深入追问」入口（hover 显示，浮于节点上方）。
-// 用 bottom-full 让外层贴住节点顶边（零间隙）+ pb-1.5 透明「桥」补齐，避免鼠标
-// 从节点移向按钮时经过死区导致 group-hover 失效、工具条提前消失。
-// nodrag 阻断拖拽、stopPropagation 阻断节点点击冒泡（避免触发展开/选中）。
-// opacity + pointer-events 同步切换，隐藏时不拦截点击。
-function NodeTools({ id, onAsk }: { id: string; onAsk?: (id: string) => void }) {
-  if (!onAsk) return null;
+// 卡内「＋ 添加内容」：默认隐藏，悬停卡片浮出；点开内联展开 5 种类型供选。
+function AddSection({ onAdd }: { onAdd: (t: Section['type']) => void }) {
+  const [open, setOpen] = useState(false);
   return (
-    <div className="nodrag absolute bottom-full right-0 z-10 pb-1.5 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto">
-      <div className="flex items-center rounded-lg border border-border bg-card p-0.5 shadow-md">
+    <div>
+      {!open ? (
         <button
           type="button"
-          onClick={e => { e.stopPropagation(); onAsk(id); }}
-          className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-anchor hover:bg-anchor/10"
-        >
-          <CornerDownRight className="h-3 w-3" /> 深入追问
-        </button>
+          onPointerDown={e => e.stopPropagation()}
+          onClick={e => { e.stopPropagation(); setOpen(true); }}
+          className="nodrag flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--canvas-node-bd)] py-1.5 text-[12px] text-[var(--canvas-accent-title)] transition-colors hover:border-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-tint)]"
+        ><Plus className="h-3.5 w-3.5" /> 添加内容</button>
+      ) : (
+        <div className="rounded-lg border border-[var(--canvas-node-bd)] bg-[var(--canvas-node)] p-1 shadow-[var(--canvas-shadow)]">
+          {TYPE_ORDER.map(t => {
+            const { tag, Icon } = TYPE_META[t];
+            return (
+              <button
+                key={t}
+                type="button"
+                onPointerDown={e => e.stopPropagation()}
+                onClick={e => { e.stopPropagation(); onAdd(t); setOpen(false); }}
+                className="nodrag flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-[var(--canvas-body)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
+              ><Icon className="h-3 w-3 text-[var(--canvas-accent)]" /> {tag}</button>
+            );
+          })}
+          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setOpen(false); }} className="nodrag w-full rounded-md px-2 py-1 text-center text-[11px] text-[var(--canvas-sum)] hover:bg-[var(--canvas-chip-bg)]">取消</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// hover 工具条：深入追问 + 删除（浮于节点上方）
+function NodeTools({ id, onAsk, onDelete }: { id: string; onAsk?: (id: string) => void; onDelete?: (id: string) => void }) {
+  if (!onAsk && !onDelete) return null;
+  return (
+    <div className="nodrag absolute bottom-full right-0 z-10 pb-1.5 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto">
+      <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-md">
+        {onAsk && (
+          <button type="button" onClick={e => { e.stopPropagation(); onAsk(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-anchor hover:bg-anchor/10">
+            <CornerDownRight className="h-3 w-3" /> 深入追问
+          </button>
+        )}
+        {onDelete && (
+          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onDelete(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10">
+            <Trash2 className="h-3 w-3" /> 删除
+          </button>
+        )}
       </div>
     </div>
   );
 }
 
-export function CanvasNodeComp({ id, data, selected }: NodeProps<CanvasRFNode>) {
+function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<CanvasRFNode>) {
   const detail = data.detail;
+  const selected = data.selected ?? rfSelected;
+  const editable = !!data.editable;
 
   // 旧节点（无 detail）→ 小标签回退，向后兼容
   if (!detail) {
     return (
-      <div
-        className={
-          'group relative w-28 rounded-lg border bg-background px-3 py-1.5 text-xs text-foreground shadow-sm transition-shadow ' +
-          (selected ? 'border-[var(--canvas-accent)] ring-2 ring-[var(--canvas-accent)]/45 ring-offset-1 ring-offset-background' : 'border-border')
-        }
-      >
-        <NodeTools id={id} onAsk={data.onAskFollowup} />
+      <div className={'group relative w-28 rounded-lg border bg-background px-3 py-1.5 text-xs text-foreground shadow-sm transition-shadow ' + (selected ? 'border-[var(--canvas-accent)] ring-2 ring-[var(--canvas-accent)]/45 ring-offset-1 ring-offset-background' : 'border-border')}>
+        <NodeTools id={id} onAsk={data.onAskFollowup} onDelete={editable ? data.onDeleteNode : undefined} />
         <Handle type="target" position={Position.Top} className={HANDLE_CLS} />
         <span className="block truncate" title={data.label}>{data.label}</span>
         <Handle type="source" position={Position.Bottom} className={HANDLE_CLS} />
@@ -172,69 +395,86 @@ export function CanvasNodeComp({ id, data, selected }: NodeProps<CanvasRFNode>) 
   }
 
   const expanded = !!data.expanded;
-  const isConcept = detail.role === 'concept';
+  const hasSections = detail.sections.length > 0;
 
-  // 方案 3 · Slate+Cobalt：核心概念=白卡身 + 左侧钴蓝色条 + 钴蓝淡底标题栏 + 钴蓝标题/圆点；
-  // 普通节点=纯白卡 + 深色标题（靠深标题+白卡提亮，不发灰）。配色精确取自 App.css
-  // 的 --canvas-* 变量（浅色/暗色各一份），与原型方案 3 完全一致。
-  // 视觉走内层容器 + overflow-hidden：钴蓝左边框、淡底标题栏都干净裁切到圆角内
-  // （左色条随圆角转弯，无矩形角/缺口）。外层只承载阴影、选中环、手柄。
-  const innerBorder = isConcept
-    ? 'border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)]'
-    : 'border-[var(--canvas-node-bd)]';
-  const stateCls = expanded
-    ? 'shadow-[var(--canvas-shadow-lg)]'
-    : 'shadow-[var(--canvas-shadow)] hover:shadow-[var(--canvas-shadow-lg)]';
+  // 落库辅助：所有编辑最终汇成一次 onSaveNode(id, label, detail)
+  const saveLabel = (label: string) => data.onSaveNode?.(id, label.trim() || data.label, detail);
+  const saveDetail = (next: NodeDetail) => data.onSaveNode?.(id, data.label, next);
+  const setSummary = (summary: string) => saveDetail({ ...detail, summary });
+  const setSections = (sections: Section[]) =>
+    saveDetail({ ...detail, role: sections.length ? 'concept' : 'point', sections });
+  const addSection = (type: Section['type']) => {
+    setSections([...detail.sections, defaultSection(type)]);
+    data.onEnsureExpanded?.(id);
+  };
+  const updateSectionAt = (i: number, s: Section) => setSections(detail.sections.map((x, k) => (k === i ? s : x)));
+  const removeSectionAt = (i: number) => setSections(detail.sections.filter((_, k) => k !== i));
+
+  const stateCls = expanded ? 'shadow-[var(--canvas-shadow-lg)]' : 'shadow-[var(--canvas-shadow)] hover:shadow-[var(--canvas-shadow-lg)]';
   const selectedCls = selected ? 'ring-2 ring-[var(--canvas-accent)]/45 ring-offset-1 ring-offset-background' : '';
 
   return (
-    <div
-      className={
-        'group relative rounded-xl transition-shadow ' +
-        (isConcept ? 'w-[262px] ' : 'w-[230px] ') +
-        `${stateCls} ${selectedCls}`
-      }
-    >
-      <NodeTools id={id} onAsk={data.onAskFollowup} />
+    <div className={'group relative rounded-xl transition-shadow ' + (expanded ? 'w-[272px] ' : 'w-[248px] ') + `${stateCls} ${selectedCls}`}>
+      <NodeTools id={id} onAsk={data.onAskFollowup} onDelete={editable ? data.onDeleteNode : undefined} />
       <Handle type="target" position={Position.Top} className={HANDLE_CLS} />
 
-      <div className={'overflow-hidden rounded-xl border bg-[var(--canvas-node)] ' + innerBorder}>
-        {/* 标题行：核心概念为钴蓝淡底标题栏（与白卡身分隔）；仅此处触发展开/收起 */}
-        <button
-          type="button"
-          onClick={e => { e.stopPropagation(); data.onToggleExpand?.(id); }}
-          className={
-            'nodrag flex w-full items-center gap-2 px-3 py-2 text-left ' +
-            (isConcept ? 'bg-[var(--canvas-accent-tint)] border-b border-[var(--canvas-node-bd)]' : '')
-          }
-        >
-          {isConcept && <span className="h-2 w-2 flex-none rounded-full bg-[var(--canvas-accent)]" />}
-          <span className={'flex-1 text-[13px] font-semibold leading-snug ' + (isConcept ? 'text-[var(--canvas-accent-title)]' : 'text-[var(--canvas-title)]')}>{data.label}</span>
-          <ChevronRight className={`h-3.5 w-3.5 flex-none text-muted-foreground transition-transform ${expanded ? 'rotate-90' : ''}`} />
-        </button>
+      {/* 内层容器 + 钴蓝左色条；圆角靠各子块自身控制（标题栏圆上角、末块圆下角） */}
+      <div className="overflow-hidden rounded-xl border border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)] bg-[var(--canvas-node)]">
+        {/* 标题行：钴蓝淡底 + 圆点 + 钴蓝标题（所有节点一致）；右侧 chevron 仅有积木时出现 */}
+        <div className="flex items-center gap-2 border-b border-[var(--canvas-node-bd)] bg-[var(--canvas-accent-tint)] px-3 py-2">
+          <span className="h-2 w-2 flex-none rounded-full bg-[var(--canvas-accent)]" />
+          <div className="min-w-0 flex-1">
+            {editable ? (
+              <EditableText
+                value={data.label} placeholder="未命名" singleLine
+                autoEdit={!!data.autoFocusTitle}
+                onEditStart={() => data.onSelect?.(id)}
+                onCommit={saveLabel}
+                className="text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]"
+              />
+            ) : (
+              <span className="text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]">{data.label}</span>
+            )}
+          </div>
+          {hasSections && (
+            <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); data.onToggleExpand?.(id); }} className="nodrag flex-none text-muted-foreground">
+              <ChevronRight className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`} />
+            </button>
+          )}
+        </div>
 
-        {/* 折叠态：一行摘要（至多 3 行，与 estimateCollapsedSize 估高一致） */}
-        {!expanded && detail.summary && (
-          <p className="px-3 pt-2 pb-2.5 text-xs leading-relaxed text-[var(--canvas-sum)] line-clamp-3">{detail.summary}</p>
+        {/* 摘要常驻：折叠/展开都在标题正下方 */}
+        <div className="px-3 pt-2 pb-2 text-xs leading-relaxed text-[var(--canvas-sum)]">
+          {editable ? (
+            <EditableText value={detail.summary} placeholder="一句话摘要…" onEditStart={() => data.onSelect?.(id)} onCommit={setSummary} className="text-[var(--canvas-sum)]" />
+          ) : (
+            <p className={expanded ? '' : 'line-clamp-3'}>{detail.summary}</p>
+          )}
+        </div>
+
+        {/* 展开态：积木分区 */}
+        {expanded && hasSections && (
+          <div className="divide-y divide-[var(--canvas-rule)] px-3 pb-1">
+            {editable
+              ? detail.sections.map((s, i) => <SectionEditor key={i} section={s} onChange={ns => updateSectionAt(i, ns)} onRemove={() => removeSectionAt(i)} />)
+              : detail.sections.map((s, i) => <SectionBlock key={i} section={s} />)}
+          </div>
         )}
 
-        {/* 展开态：5 积木分区（分区间细线分隔） + 来自对话溯源入口（整行带顶边） */}
-        {expanded && (
-          <>
-            <div className="divide-y divide-[var(--canvas-rule)] px-3 pb-1">
-              {detail.sections.map((s, i) => <SectionBlock key={i} section={s} />)}
-            </div>
-            {data.hasSource && (
-              <button
-                type="button"
-                onClick={e => { e.stopPropagation(); data.onJumpToSource?.(id); }}
-                className="nodrag flex w-full items-center gap-1.5 border-t border-[var(--canvas-node-bd)] px-3 py-2.5 text-[11px] text-[var(--canvas-sum)] transition-colors hover:text-[var(--canvas-accent-title)]"
-              >
-                <MessageSquareText className="h-3.5 w-3.5" /> 来自对话
-                <ChevronRight className="ml-auto h-3.5 w-3.5" />
-              </button>
-            )}
-          </>
+        {/* 加块入口：论点恒可加 / 概念仅展开态可加。悬停才显示（hidden→block，不占静止高度，
+            避免簇盒按折叠态估高时兜不住节点而戳出边界） */}
+        {editable && (!hasSections || expanded) && (
+          <div className="hidden px-3 pb-2 pt-1 group-hover:block">
+            <AddSection onAdd={addSection} />
+          </div>
+        )}
+
+        {/* 来自对话溯源（展开态、有来源时） */}
+        {expanded && data.hasSource && (
+          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); data.onJumpToSource?.(id); }} className="nodrag flex w-full items-center gap-1.5 border-t border-[var(--canvas-node-bd)] px-3 py-2.5 text-[11px] text-[var(--canvas-sum)] transition-colors hover:text-[var(--canvas-accent-title)]">
+            <MessageSquareText className="h-3.5 w-3.5" /> 来自对话
+            <ChevronRight className="ml-auto h-3.5 w-3.5" />
+          </button>
         )}
       </div>
 
@@ -242,3 +482,10 @@ export function CanvasNodeComp({ id, data, selected }: NodeProps<CanvasRFNode>) 
     </div>
   );
 }
+
+// 拖动性能：RF v12 每帧把变化的 positionAbsoluteX/Y 传进来。本组件只依赖 id/data/selected，
+// 用自定义比较忽略位置字段——拖动时 data 不变即跳过整棵重渲染，消除卡顿（簇内子节点同理受益）。
+export const CanvasNodeComp = memo(
+  CanvasNodeCompInner,
+  (a, b) => a.id === b.id && a.data === b.data && a.selected === b.selected,
+);

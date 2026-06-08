@@ -18,12 +18,13 @@
  * 不做：节点/边卡片、全屏、面板改宽自适应（S3）。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   ReactFlow,
   ReactFlowProvider,
   Controls,
   MarkerType,
+  SelectionMode,
   useReactFlow,
   type Node,
   type Edge,
@@ -32,6 +33,8 @@ import {
   type EdgeMouseHandler,
   type OnNodeDrag,
   type OnConnect,
+  type OnConnectEnd,
+  type OnSelectionChangeFunc,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { toast } from 'sonner';
@@ -41,7 +44,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Trash2 } from 'lucide-react';
+import { Trash2, Plus, BoxSelect, Group } from 'lucide-react';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
@@ -49,7 +52,7 @@ import { RelationPicker } from './RelationPicker';
 import {
   computeClusterBox, staggerPosition, computeAutoPlacement, type ClusterBox,
 } from './canvasLayout';
-import { REL_LABEL_CN, type CanvasCluster, type CanvasNode, type RelationshipType } from '@/services/canvasService';
+import { REL_LABEL_CN, type CanvasCluster, type CanvasNode, type NodeDetail, type RelationshipType } from '@/services/canvasService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
 import { getCanvasSkipDeleteConfirm, saveCanvasSkipDeleteConfirm } from '@/services/bookService';
 
@@ -69,16 +72,21 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const loading = useCanvasStore(s => s.loading);
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const updateClusterPosition = useCanvasStore(s => s.updateClusterPosition);
+  const updateClusterTitle = useCanvasStore(s => s.updateClusterTitle);
+  const formCluster = useCanvasStore(s => s.formCluster);
   const updateNodePosition = useCanvasStore(s => s.updateNodePosition);
   const removeCluster = useCanvasStore(s => s.removeCluster);
   const addEdge = useCanvasStore(s => s.addEdge);
   const removeEdge = useCanvasStore(s => s.removeEdge);
   const updateEdgeRelation = useCanvasStore(s => s.updateEdgeRelation);
+  const addNode = useCanvasStore(s => s.addNode);
+  const updateNodeContent = useCanvasStore(s => s.updateNodeContent);
+  const removeNode = useCanvasStore(s => s.removeNode);
   const pendingFocus = useCanvasStore(s => s.pendingFocusClusterId);
   const consumeFocus = useCanvasStore(s => s.consumeFocus);
   const requestScrollToMessage = useCanvasStore(s => s.requestScrollToMessage);
   const requestFollowup = useCanvasStore(s => s.requestFollowup);
-  const { fitView } = useReactFlow();
+  const { fitView, screenToFlowPosition } = useReactFlow();
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -86,6 +94,18 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const [dontAskAgain, setDontAskAgain] = useState(false);
   const [skipDeleteConfirm, setSkipDeleteConfirm] = useState(false);
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
+  // BEV-153：选中的节点 id（驱动选中环 + 快捷键删除）
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  // BEV-153：右键空白处的「新建节点」菜单（屏幕坐标）
+  const [paneMenu, setPaneMenu] = useState<{ x: number; y: number } | null>(null);
+  // BEV-153：刚新建、需挂载即聚焦标题的节点 id（右键新建 / 把手拖出建点的即时命名）
+  const [autoFocusNodeId, setAutoFocusNodeId] = useState<string | null>(null);
+  // BEV-153 框选成簇：框选模式（平拖即画框）、被框中的游离节点 id 集、刚成簇待命名的簇 id
+  const [boxSelectMode, setBoxSelectMode] = useState(false);
+  const [selectedFreeIds, setSelectedFreeIds] = useState<Set<string>>(new Set());
+  const [autoEditClusterId, setAutoEditClusterId] = useState<string | null>(null);
+  // 框选拖拽中只更新 ref（不触发渲染，避免每帧重算 rfNodes 导致闪烁）；松手才提交到 state
+  const boxSelectionRef = useRef<Set<string>>(new Set());
   // 卡片选中态：与簇删除选中态（selectedClusterId）相互独立，不混用
   const [selectedCard, setSelectedCard] = useState<CanvasCardSelection | null>(null);
   // 新簇加入后的短暂高亮（S3b）
@@ -106,9 +126,12 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   // 跳过偏好同步进 ref：让 requestDeleteCluster 身份稳定，不随偏好变动重建（否则 rfNodes 里的删除回调会变陈旧）
   const skipDeleteConfirmRef = useRef(false);
   skipDeleteConfirmRef.current = skipDeleteConfirm;
+  // 是否已对本书做过首帧自动适配——只在数据首次就绪时 fit 一次，之后用户建点/编辑不再抢镜头
+  const didInitialFitRef = useRef(false);
 
   // 画布自己负责载入：用户可能只开右栏画布、不开左栏对话，不能依赖 ChatPanel 已 load
   useEffect(() => {
+    didInitialFitRef.current = false; // 换书重置：新书数据就绪后再自动适配一次
     loadCanvas(bookId);
   }, [bookId, loadCanvas]);
 
@@ -171,24 +194,42 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   // 点击对象分流：富节点 → 展开（卡片内 header 处理，此处不响应）；旧节点 → 节点卡片；
   // 簇背景 → 选中簇（删整簇）；各态互斥清空对方（决策 E）。
   const handleNodeClick: NodeMouseHandler = useCallback((_e, node) => {
+    setPaneMenu(null);
+    // 单击任一节点 = 结束上一次框选（避免「成簇」按钮残留）
+    boxSelectionRef.current = new Set();
+    setSelectedFreeIds(prev => (prev.size ? new Set() : prev));
     if (node.type === 'clusterGroup') {
       setSelectedClusterId(node.id);
+      setSelectedNodeId(null);
       setSelectedCard(null);
     } else if (node.type === 'canvasNode') {
-      if (nodeById.get(node.id)?.detail) return; // 富节点点击=展开，不弹信息卡片
-      setSelectedCard({ kind: 'node', id: node.id });
+      // BEV-153：点节点 → 选中（驱动选中环；编辑/展开走卡内交互，stopPropagation 不冲突）
+      setSelectedNodeId(node.id);
       setSelectedClusterId(null);
+      setSelectedCard(null);
     }
-  }, [nodeById]);
-  // 点击边 → 边卡片（清簇选中）
+  }, []);
+  // 点击边 → 边卡片（清簇/节点选中）
   const handleEdgeClick: EdgeMouseHandler = useCallback((_e, edge) => {
+    setPaneMenu(null);
     setSelectedCard({ kind: 'edge', id: edge.id });
     setSelectedClusterId(null);
+    setSelectedNodeId(null);
   }, []);
-  // 点空白 → 关闭卡片 + 清簇选中
+  // 点空白 → 关闭卡片 + 清簇/节点选中 + 关右键菜单
   const handlePaneClick = useCallback(() => {
     setSelectedClusterId(null);
+    setSelectedNodeId(null);
     setSelectedCard(null);
+    setPaneMenu(null);
+    boxSelectionRef.current = new Set();
+    setSelectedFreeIds(prev => (prev.size ? new Set() : prev));
+  }, []);
+
+  // 右键空白 → 弹「新建节点」菜单（方案 B），记录屏幕坐标
+  const handlePaneContextMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
+    event.preventDefault();
+    setPaneMenu({ x: event.clientX, y: event.clientY });
   }, []);
 
   // ── 手动连线（C3 节点↔节点 RAG / BEV-154 簇连线朴素线 / 同簇可重连）───────────
@@ -313,6 +354,159 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     });
   }, [editRelEdgeId, updateEdgeRelation]);
 
+  // ── BEV-153：节点新建（右键 / 把手拖出 / 空态按钮）/ 卡内编辑 / 删除 ──────────────
+  // 在指定画布坐标落一个游离论点节点；opts.fromNodeId 时连带建一条线（把手拖出建点）。
+  // 建好即选中 + 标记 autoFocus，让卡片挂载后自动聚焦标题命名。
+  const createNodeAt = useCallback((flowPos: { x: number; y: number }, opts?: { fromNodeId?: string; fromKind?: 'node' | 'cluster'; fromIsTarget?: boolean }) => {
+    const id = crypto.randomUUID();
+    const node: CanvasNode = {
+      id, bookId, clusterId: null, label: '',
+      detail: { role: 'point', summary: '', sections: [] },
+      nodeSource: 'user',
+      positionX: flowPos.x, positionY: flowPos.y, positionLocked: true,
+      createdAt: Date.now(),
+    };
+    addNode(node)
+      .then(async () => {
+        if (opts?.fromNodeId) {
+          // 边接到原节点「被抓取的那个把手」：从顶部(target)把手拖出 → 原节点作 target 端（线接顶部）；
+          // 从底部(source)把手拖出 → 原节点作 source 端（线接底部）。新节点恒为另一端。
+          const originIsTarget = !!opts.fromIsTarget;
+          const originKind = opts.fromKind ?? 'node';
+          await addEdge({
+            id: crypto.randomUUID(), bookId,
+            sourceNodeId: originIsTarget ? id : opts.fromNodeId,
+            targetNodeId: originIsTarget ? opts.fromNodeId : id,
+            sourceKind: originIsTarget ? 'node' : originKind,
+            targetKind: originIsTarget ? originKind : 'node',
+            relationshipLabel: null, relationshipType: null, evidenceQuote: null,
+            edgeSource: 'user', createdAt: Date.now(),
+          }).catch(err => console.error('[canvas] 建点连线失败:', err));
+        }
+        setSelectedNodeId(id); setSelectedClusterId(null); setSelectedCard(null);
+        setAutoFocusNodeId(id);
+      })
+      .catch(err => { console.error('[canvas] 新建节点失败:', err); toast('新建节点失败，请重试'); });
+    return id;
+  }, [bookId, addNode, addEdge]);
+
+  // 空态按钮：落到视口中心
+  const handleAddNode = useCallback(() => {
+    const rect = wrapperRef.current?.getBoundingClientRect();
+    const pos = rect
+      ? screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+      : { x: 0, y: 0 };
+    createNodeAt(pos);
+  }, [screenToFlowPosition, createNodeAt]);
+
+  // 右键菜单「新建节点」：屏幕坐标 → 画布坐标 → 建点
+  const handleCreateFromMenu = useCallback(() => {
+    if (!paneMenu) return;
+    createNodeAt(screenToFlowPosition({ x: paneMenu.x, y: paneMenu.y }));
+    setPaneMenu(null);
+  }, [paneMenu, screenToFlowPosition, createNodeAt]);
+
+  // 卡内编辑落库：写回整节点 label + detail（node_source 置 user）
+  const handleSaveNodeInline = useCallback((id: string, label: string, detail: NodeDetail) => {
+    updateNodeContent(id, label, detail).catch(err => {
+      console.error('[canvas] 保存节点失败:', err);
+      toast('保存失败，请重试');
+    });
+  }, [updateNodeContent]);
+
+  // 删指定节点（hover 工具条 / 快捷键）
+  const handleDeleteNodeById = useCallback((id: string) => {
+    setSelectedNodeId(prev => (prev === id ? null : prev));
+    removeNode(id).catch(err => {
+      console.error('[canvas] 删除节点失败:', err);
+      toast(`删除失败：${err instanceof Error ? err.message : String(err)}`);
+    });
+  }, [removeNode]);
+
+  // 加入第一个积木后确保该节点展开（卡内 onEnsureExpanded）
+  const handleEnsureExpanded = useCallback((id: string) => {
+    setExpandedIds(prev => { if (prev.has(id)) return prev; const next = new Set(prev); next.add(id); return next; });
+  }, []);
+
+  // 双击簇标题手改落库（BEV-153 簇主题）
+  const handleSaveClusterTitle = useCallback((clusterId: string, title: string) => {
+    updateClusterTitle(clusterId, title).catch(err => {
+      console.error('[canvas] 保存簇标题失败:', err);
+      toast('保存失败，请重试');
+    });
+  }, [updateClusterTitle]);
+
+  // ── BEV-153 框选成簇 ─────────────────────────────────────────────────────────
+  // RF 选择变化（拖框中每帧触发）→ 只记进 ref，不 setState（否则每帧重算 rfNodes → 闪烁）。
+  // 只收「游离节点」（簇 / 簇内子节点 selectable=false，天然不入选）。
+  const handleSelectionChange: OnSelectionChangeFunc = useCallback(({ nodes: sel }) => {
+    boxSelectionRef.current = new Set(sel.filter(n => n.type === 'canvasNode').map(n => n.id));
+  }, []);
+  // 拖框松手 → 把最终选中集合一次性提交到 state（驱动选中环 + 「成簇」按钮）
+  const handleSelectionEnd = useCallback(() => {
+    setSelectedFreeIds(new Set(boxSelectionRef.current));
+  }, []);
+
+  // 成簇：把选中游离节点收进一个新 user 簇，位置原地保留（换算簇内相对坐标），完成即进入命名
+  const handleFormCluster = useCallback(() => {
+    const picked = nodes.filter(n => n.clusterId === null && selectedFreeIds.has(n.id));
+    if (picked.length < 2) return;
+    const originX = Math.min(...picked.map(n => n.positionX));
+    const originY = Math.min(...picked.map(n => n.positionY));
+    const clusterId = crypto.randomUUID();
+    const cluster: CanvasCluster = {
+      id: clusterId, bookId,
+      sourceMessageId: null, sourceQuote: null,
+      title: null, clusterSource: 'user',
+      positionX: originX, positionY: originY, positionLocked: true,
+      createdAt: Date.now(),
+    };
+    const moves = picked.map(n => ({ id: n.id, x: n.positionX - originX, y: n.positionY - originY }));
+    formCluster(cluster, moves)
+      .then(() => {
+        boxSelectionRef.current = new Set();
+        setSelectedFreeIds(new Set());
+        setBoxSelectMode(false);
+        setSelectedNodeId(null);
+        setSelectedClusterId(clusterId);
+        setAutoEditClusterId(clusterId);
+      })
+      .catch(err => { console.error('[canvas] 成簇失败:', err); toast('成簇失败，请重试'); });
+  }, [nodes, selectedFreeIds, bookId, formCluster]);
+
+  // 自动命名标记用后即清
+  useEffect(() => {
+    if (!autoEditClusterId) return;
+    const t = setTimeout(() => setAutoEditClusterId(null), 600);
+    return () => clearTimeout(t);
+  }, [autoEditClusterId]);
+
+  // 快捷键删除走选中节点
+  const handleDeleteNode = useCallback(() => {
+    const id = selectedNodeId;
+    if (id) handleDeleteNodeById(id);
+  }, [selectedNodeId, handleDeleteNodeById]);
+
+  // 把手拖到空白处松手 → 在落点建相连新节点（方案 C）。落在有效目标上则由 onConnect 处理。
+  const onConnectEnd: OnConnectEnd = useCallback((event, connectionState) => {
+    if (connectionState.isValid) return;
+    const from = connectionState.fromNode;
+    if (!from) return;
+    const p = 'changedTouches' in event ? event.changedTouches[0] : event;
+    const flowPos = screenToFlowPosition({ x: p.clientX, y: p.clientY });
+    const fromKind = clusterById.has(from.id) ? 'cluster' : 'node';
+    // 抓的是 target 把手（节点顶部）→ 原节点作 target 端，连线接在被抓的那一侧
+    const fromIsTarget = connectionState.fromHandle?.type === 'target';
+    createNodeAt(flowPos, { fromNodeId: from.id, fromKind, fromIsTarget });
+  }, [screenToFlowPosition, clusterById, createNodeAt]);
+
+  // 自动聚焦标记用后即清（避免再次渲染仍抢焦点）
+  useEffect(() => {
+    if (!autoFocusNodeId) return;
+    const t = setTimeout(() => setAutoFocusNodeId(null), 500);
+    return () => clearTimeout(t);
+  }, [autoFocusNodeId]);
+
   // 选中簇后按 Delete / Backspace → 走统一删除入口（按偏好决定是否弹确认框）
   useEffect(() => {
     if (!selectedClusterId) return;
@@ -326,6 +520,20 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [selectedClusterId, requestDeleteCluster]);
+
+  // BEV-153：选中节点后按 Delete / Backspace → 删节点（输入态不误触）
+  useEffect(() => {
+    if (!selectedNodeId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      e.preventDefault();
+      handleDeleteNode();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedNodeId, handleDeleteNode]);
 
   // 每簇的包围盒（含 offsetX/Y），渲染与拖拽落库共用
   const clusterBoxes = useMemo(() => {
@@ -374,7 +582,11 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
           onRequestDelete: requestDeleteCluster,
           isSelected: selectedClusterId === cluster.id,
           isHighlighted: highlightClusterId === cluster.id,
+          title: cluster.title ?? '',
+          onSaveTitle: handleSaveClusterTitle,
+          autoEditTitle: autoEditClusterId === cluster.id,
         },
+        zIndex: 0, // 分层：簇底 0 < 连线 1 < 节点卡 2 < 展开卡 1000（zIndexMode=manual）
         style: { width: box.width, height: box.height },
       });
       for (const n of nodes) {
@@ -391,22 +603,60 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
             expanded: isExpanded,
             // 「来自对话」入口需簇有 source_message_id 才能跳转（旧簇为空则隐藏）
             hasSource: !!cluster.sourceMessageId,
+            selected: selectedNodeId === n.id, // BEV-153 自管选中环
+            editable: true,
+            autoFocusTitle: autoFocusNodeId === n.id,
             onToggleExpand: handleToggleExpand,
             onJumpToSource: handleJumpToSource,
             onAskFollowup: handleAskFollowup,
+            onSaveNode: handleSaveNodeInline,
+            onDeleteNode: handleDeleteNodeById,
+            onSelect: setSelectedNodeId,
+            onEnsureExpanded: handleEnsureExpanded,
           },
           // 展开态浮起到所有簇之上（决策 C：basic 模式下 child z = max(zIndex, parentZ+1)）
-          zIndex: isExpanded ? 1000 : undefined,
-          // 本期只支持选中/删整簇，节点本身不可选、不可删（删单节点 → v2）
+          zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
+          // 选中/删除自管（onNodeClick + 快捷键），关 RF 内部选中/删除
           selectable: false,
           deletable: false,
         });
       }
     });
 
+    // BEV-153：游离节点（不属任何簇）→ 顶层节点，按绝对坐标渲染
+    const freeNodes: CanvasRFNode[] = [];
+    for (const n of nodes) {
+      if (n.clusterId !== null) continue;
+      const isExpanded = expandedIds.has(n.id);
+      freeNodes.push({
+        id: n.id,
+        type: 'canvasNode',
+        position: { x: n.positionX, y: n.positionY },
+        data: {
+          label: n.label,
+          detail: n.detail,
+          expanded: isExpanded,
+          hasSource: false,
+          selected: selectedNodeId === n.id || selectedFreeIds.has(n.id),
+          editable: true,
+          autoFocusTitle: autoFocusNodeId === n.id,
+          onToggleExpand: handleToggleExpand,
+          onJumpToSource: handleJumpToSource,
+          onAskFollowup: handleAskFollowup,
+          onSaveNode: handleSaveNodeInline,
+          onDeleteNode: handleDeleteNodeById,
+          onSelect: setSelectedNodeId,
+          onEnsureExpanded: handleEnsureExpanded,
+        },
+        zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
+        selectable: true, // 仅游离节点可被框选成簇（簇/簇内子节点保持 false）
+        deletable: false,
+      });
+    }
+
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
-    return [...groups, ...children];
-  }, [clusters, nodes, clusterBoxes, selectedClusterId, highlightClusterId, expandedIds, handleToggleExpand, handleJumpToSource, handleAskFollowup]);
+    return [...groups, ...children, ...freeNodes];
+  }, [clusters, nodes, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, expandedIds, autoFocusNodeId, autoEditClusterId, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
 
   const rfEdges: Edge[] = useMemo(() => {
     const list: Edge[] = edges.map(e => {
@@ -423,6 +673,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
           labelBgPadding: [4, 2] as [number, number],
           labelBgBorderRadius: 4,
           style: { stroke: 'var(--canvas-edge)', strokeWidth: 1.5, strokeDasharray: '5 4', opacity: 0.75 },
+          zIndex: 1,
         };
       }
       // S5 BEV-132：追问/锚点边（relationshipType=null 唯一标识）→ 靛蓝虚线，与真实关系边区分
@@ -444,6 +695,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         style: isAnchor
           ? { stroke: color, strokeWidth: 1.6, strokeDasharray: '6 4' }
           : { stroke: color, strokeWidth: 1.5 },
+        zIndex: 1,
       };
     });
     // C3：连线分析中的临时虚线边（不入库，仅作 loading 反馈）
@@ -457,6 +709,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         selectable: false,
         labelStyle: { fontSize: 10, fill: 'var(--canvas-edge)' },
         style: { stroke: 'var(--canvas-edge)', strokeWidth: 1.5, strokeDasharray: '4 4' },
+        zIndex: 1,
       });
     }
     return list;
@@ -474,6 +727,9 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
       if (!box) return;
       // child.position（相对 group）反算回原始相对坐标：raw = rel - offset
       updateNodePosition(node.id, node.position.x - box.offsetX, node.position.y - box.offsetY, true);
+    } else if (node.type === 'canvasNode') {
+      // BEV-153：游离节点无 parent，position 即画布绝对坐标，直接落库
+      updateNodePosition(node.id, node.position.x, node.position.y, true);
     }
   }, [clusterBoxes, updateClusterPosition, updateNodePosition]);
 
@@ -481,6 +737,9 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   // 聚焦进行中（pendingFocusRef）跳过全局 fitView，让聚焦 effect 独占镜头，避免两次跳动。
   useEffect(() => {
     if (rfNodes.length === 0 || pendingFocusRef.current) return;
+    // 只在本书数据首次就绪时适配一次；之后用户新建/编辑节点不再自动移动镜头
+    if (didInitialFitRef.current) return;
+    didInitialFitRef.current = true;
     const t = setTimeout(() => fitView({ padding: 0.2, duration: 200 }), 0);
     return () => clearTimeout(t);
   }, [rfNodes.length, fitView]);
@@ -550,13 +809,17 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     }
   }, [pendingDeleteId, removeCluster, dontAskAgain]);
 
-  if (clusters.length === 0 && !loading) {
+  // 空画布：既无簇也无游离节点。仍提供「+节点」入口，让用户能从零手动建画布。
+  if (clusters.length === 0 && nodes.length === 0 && !loading) {
     return (
-      <div className="h-full flex items-center justify-center px-6">
+      <div className="h-full flex flex-col items-center justify-center gap-4 px-6">
         <p className="text-sm text-muted-foreground/60 text-center leading-relaxed">
           ← 在左侧对话中点击「提炼到画布」<br />
           你的理解会在这里生长
         </p>
+        <Button variant="outline" size="sm" className="rounded-lg gap-1.5" onClick={handleAddNode}>
+          <Plus className="h-3.5 w-3.5" /> 新建节点
+        </Button>
       </div>
     );
   }
@@ -571,22 +834,72 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         onNodeClick={handleNodeClick}
         onEdgeClick={handleEdgeClick}
         onPaneClick={handlePaneClick}
+        onPaneContextMenu={handlePaneContextMenu}
         onConnect={onConnect}
+        onConnectEnd={onConnectEnd}
+        onSelectionChange={handleSelectionChange}
+        onSelectionEnd={handleSelectionEnd}
         fitView
         fitViewOptions={{ padding: 0.2 }}
         nodesConnectable
-        // 选中态自管，关闭 RF 内部选中（受控 nodes 重渲染会冲掉它）
-        elementsSelectable={false}
+        // 选中显示走自管 data.selected；开启 RF 选择仅为「框选成簇」读取（只有游离节点 selectable=true）
+        elementsSelectable
+        selectionMode={SelectionMode.Partial}
+        // 框选模式：平拖即画框、暂停平移；非模式下默认平拖平移（Shift+拖始终可框选）
+        selectionOnDrag={boxSelectMode}
+        panOnDrag={!boxSelectMode}
         // 删除走自定义二次确认弹窗，禁用 React Flow 自带删除键（避免删了画布却没删库）
         deleteKeyCode={null}
         minZoom={0.2}
         maxZoom={2}
         proOptions={proOptions}
+        // 手动分层：簇底(0) < 连线(1) < 节点卡(2) < 展开卡(1000)，连线永不被抬到节点之上
+        zIndexMode="manual"
       >
         <Controls showInteractive={false} />
       </ReactFlow>
 
-      {/* 点击节点/边的信息卡片（点空白处 onPaneClick 清空关闭） */}
+      {/* BEV-153：框选工具条（左上）——「框选」模式切换 + 选中 ≥2 个游离节点时「成簇」 */}
+      <div className="absolute left-3 top-3 z-10 flex items-center gap-2">
+        <Button
+          variant={boxSelectMode ? 'default' : 'outline'}
+          size="sm"
+          className={'h-8 gap-1.5 rounded-lg shadow-sm backdrop-blur ' + (boxSelectMode ? '' : 'bg-background/90')}
+          onClick={() => setBoxSelectMode(v => !v)}
+          title="框选成簇：开启后在空白处平拖画框；也可随时按住 Shift 拖拽框选"
+        >
+          <BoxSelect className="h-3.5 w-3.5" /> 框选
+        </Button>
+        {selectedFreeIds.size >= 2 && (
+          <Button size="sm" className="h-8 gap-1.5 rounded-lg shadow-sm" onClick={handleFormCluster}>
+            <Group className="h-3.5 w-3.5" /> 成簇（{selectedFreeIds.size}）
+          </Button>
+        )}
+      </div>
+
+      {/* BEV-153：右键空白处「新建节点」菜单（方案 B）。节点的编辑/删除走卡内就地交互。 */}
+      {paneMenu && (() => {
+        const rect = wrapperRef.current?.getBoundingClientRect();
+        const left = paneMenu.x - (rect?.left ?? 0);
+        const top = paneMenu.y - (rect?.top ?? 0);
+        return (
+          <div
+            className="absolute z-20 min-w-[160px] rounded-xl border border-border bg-popover p-1.5 shadow-lg"
+            style={{ left, top }}
+            onContextMenu={e => e.preventDefault()}
+          >
+            <button
+              type="button"
+              onClick={handleCreateFromMenu}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent"
+            >
+              <Plus className="h-4 w-4 text-[var(--canvas-accent)]" /> 新建节点
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* 点击边的信息卡片（点空白处 onPaneClick 清空关闭） */}
       {selectedCard && (
         <CanvasInfoCard
           selection={selectedCard}

@@ -50,7 +50,15 @@ export interface ExtractedEdge {
 export interface ExtractedGraph {
   nodes: ExtractedNode[];
   edges: ExtractedEdge[];
+  /** 簇主题：结合「用户问题 + AI 回复」提炼的一句话标题（BEV-153）。
+   *  normalizeGraph 恒会产出（可能空串）；类型上可选仅为兼容历史测试夹具。 */
+  title?: string;
 }
+
+// 簇主题标题长度护栏（模型偶尔超长时硬截）
+const TITLE_MAX = 40;
+// 拼进 prompt 的用户提问截断长度（提问通常很短，仅作 token 护栏）
+const QUESTION_MAX = 200;
 
 // ── Prompt ────────────────────────────────────────────────────────────────────
 
@@ -65,6 +73,7 @@ const EXTRACT_RULES = `━━ 核心边界规则（最重要，逐条信息都�
 · 静态属性（它是什么、和什么不同、有什么特点、举什么例子）→ 进该概念节点的 sections，不要画成边。
 · 节点资格闸门（决定一段内容配不配做独立节点）：只有「能独立成立、且可能在别处复用或被再追问的主张 / 反驳 / 行动」才升级为画布节点。某个主张「内部怎么一步步运作」的机制 / 证据步骤（如 A 激活 B、B 再通知 C）不单独成节点。
 · 机制步骤链 → 收进它所解释的那个主张节点的一个 timeline（或 list）积木，按步骤逐条列出，而不是拆成 N 个节点再用边串起来。
+· 排版不等于结构：回答里的编号（1/2/3）、加粗小标题、分点列表只是版式，绝不能机械地「一个小标题 = 一个节点」。先判断这些小标题是不是同一个主张的并列机制 / 并列后果——若是，合并进父节点的一个 list 积木（每项一行），而不是各拆一个节点。
 · 推理步骤链（多个各自独立成立的主张之间真有因果/先后）→ 才画成关系边。
 · 图可以很轻甚至几乎没有：纯机制解释型回答就只产「1 个富节点（机制进 timeline 积木）+ 空 edges」，禁止为了凑图把机制内部步骤拆成节点硬造边。
 
@@ -84,7 +93,10 @@ const EXTRACT_RULES = `━━ 核心边界规则（最重要，逐条信息都�
 ━━ 边 ━━
 · relationship_type 只能 4 选 1：caused_by（因果）| composed_of（组成）| contrasts_with（对比，无方向）| supports（支撑）。
 · relationship_label 用 2-4 字精确动词（如「引发」「损害」「扰乱」「最终导致」），但 type 仍须落在上面 4 类。
+· supports 只用于「用证据 / 论据论证某主张」；表示「加剧 / 恶化 / 放大 / 增强」的因果增强一律用 caused_by，不要挂 supports（标签可写「加剧」，但 type 是 caused_by）。
 · 并列不串：同源的多个并列后果，各自从核心概念连出，禁止互相串成 A→B→C。
+· 并列边同类型：从同一个源头连出的多条并列边，relationship_type 必须一致，禁止一半 composed_of 一半 caused_by。
+· 行动 / 建议类节点（role=point 的解决办法）默认不向问题连边，作为独立行动卡浮在图中即可；确需连接时用 caused_by（标签如「缓解」「应对」），禁止用 contrasts_with 硬塞「解决方案 vs 问题」。
 · 方向：caused_by A→B 表 A 导致 B；composed_of A→B 表 A 含 B；supports A→B 表 A 支撑 B；contrasts_with 无方向。
 
 ━━ 控量 ━━
@@ -96,8 +108,14 @@ const EXTRACT_RULES = `━━ 核心边界规则（最重要，逐条信息都�
 ✓ 正确（3 个节点）：① 蓝光扰乱昼夜节律(concept)——把「ipRGCs 感光 → SCN 收到假信号 → 松果体停产褪黑素」三步放进一个 timeline 积木；② 防蓝光眼镜无效(point，反驳)；③ 睡前远离屏幕(point，行动)。边：①—contrasts_with—②、①—supports—③。
 ✗ 错误：把 ipRGCs / SCN / 松果体 各做成一个节点再用边串成链——这是把「①内部怎么运作」的机制步骤误当成了独立主张，画布会被冗余节点塞乱。
 
+━━ 示例：编号小标题罗列 ≠ 多个节点 ━━
+回复大意：用「#### 1 攻击血清素 / #### 2 血糖过山车 / #### 3 削减BDNF / #### 4 点燃炎症」四个小标题，罗列「某物质从四条通路危害大脑」，最后给「高危组合」和「错峰建议」。
+✓ 正确（3 个节点）：① 该物质危害大脑(concept)——把四条通路合并进一个 list 积木（每条一行）；② 高危组合(point)；③ 错峰建议(point，行动卡，默认不连边)。边：②—caused_by(加剧)→①。
+✗ 错误：把四个小标题各拆一个节点再都从①连出——四个小标题只是版式，本质是同一主张的并列机制，应收进①的一个 list；更不能让这组并列边一半 composed_of 一半 caused_by。
+
 返回格式（只返回 JSON）：
 {
+  "title": "",
   "nodes": [
     { "index": 0, "label": "", "role": "concept", "summary": "",
       "sections": [ { "type": "text", "title": "", "body": "" } ] }
@@ -107,14 +125,17 @@ const EXTRACT_RULES = `━━ 核心边界规则（最重要，逐条信息都�
   ]
 }`;
 
-function buildUserPrompt(messageContent: string, ctx: BookContext): string {
+function buildUserPrompt(messageContent: string, ctx: BookContext, question?: string): string {
+  const q = question?.trim().slice(0, QUESTION_MAX);
+  const qaBlock = q ? `用户问题：${q}\n\nAI 回复：${messageContent}` : `AI 回复：${messageContent}`;
   return `${buildHeader(ctx)}
 
-把下面这段 AI 回复抽取成一张「富节点 + 关系」的知识图。
+把下面这段${q ? '问答' : 'AI 回复'}抽取成一张「富节点 + 关系」的知识图。
+另外给整张图起一个主题标题 title：${q ? '结合「用户问题 + AI 回复」' : '概括 AI 回复'}，一句话、≤20 字、必须完整成词不得半截，作为这张图的标题。图本身只从 AI 回复抽取，问题仅用于理解主题。
 
 ${EXTRACT_RULES}
 
-AI 回复：${messageContent}`;
+${qaBlock}`;
 }
 
 /** 把上一版图序列化为与返回格式同构的 index-based JSON，供「重出修正」prompt 引用 */
@@ -170,7 +191,7 @@ interface RawNode {
   sections?: unknown;
 }
 interface RawEdge { source?: number; target?: number; relationship_type?: string; relationship_label?: string }
-interface RawGraph { nodes?: RawNode[]; edges?: RawEdge[] }
+interface RawGraph { title?: string; nodes?: RawNode[]; edges?: RawEdge[] }
 
 // ── 主流程 ──────────────────────────────────────────────────────────────────
 
@@ -217,8 +238,9 @@ async function callExtractModel(userPrompt: string): Promise<ExtractedGraph> {
 export async function extractLogicGraph(
   messageContent: string,
   ctx: BookContext,
+  question?: string,
 ): Promise<ExtractedGraph> {
-  return callExtractModel(buildUserPrompt(messageContent, ctx));
+  return callExtractModel(buildUserPrompt(messageContent, ctx, question));
 }
 
 /**
@@ -248,6 +270,7 @@ function toDetail(n: RawNode): NodeDetail {
 
 /** 将模型返回的 index 引用转换为稳定 nodeId，并做约束/有效性过滤 + 逐积木净化 */
 function normalizeGraph(raw: RawGraph): ExtractedGraph {
+  const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, TITLE_MAX) : '';
   const rawNodes = (raw.nodes ?? [])
     .filter(n => typeof n?.label === 'string' && n.label.trim().length > 0)
     .slice(0, MAX_NODES);
@@ -261,7 +284,7 @@ function normalizeGraph(raw: RawGraph): ExtractedGraph {
     return { id, label: n.label!.trim(), detail: toDetail(n) };
   });
 
-  if (nodes.length === 0) return { nodes: [], edges: [] };
+  if (nodes.length === 0) return { nodes: [], edges: [], title };
 
   const edges: ExtractedEdge[] = [];
   for (const e of raw.edges ?? []) {
@@ -288,7 +311,7 @@ function normalizeGraph(raw: RawGraph): ExtractedGraph {
     });
   }
 
-  return { nodes, edges };
+  return { nodes, edges, title };
 }
 
 /**

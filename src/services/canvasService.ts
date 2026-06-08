@@ -341,6 +341,18 @@ export async function insertCluster(
 
 // ── 位置更新 / 删簇（C2-S2 BEV-123） ──────────────────────────────────────────
 
+/** 更新簇主题标题（BEV-153：用户双击簇标题手改；空串存 null） */
+export async function updateClusterTitle(clusterId: string, title: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const t = title.trim();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_clusters SET title = ? WHERE id = ?`,
+    [t.length ? t : null, clusterId],
+  );
+}
+
 /** 更新簇整体位置（拖整簇 / 自动摆放落库） */
 export async function updateClusterPosition(clusterId: string, x: number, y: number, locked = true): Promise<void> {
   if (!isTauri()) return;
@@ -349,6 +361,17 @@ export async function updateClusterPosition(clusterId: string, x: number, y: num
     db,
     `UPDATE canvas_clusters SET position_x = ?, position_y = ?, position_locked = ? WHERE id = ?`,
     [x, y, locked ? 1 : 0, clusterId],
+  );
+}
+
+/** 把节点改挂到某簇并落定簇内相对坐标（BEV-153 框选成簇 reparent） */
+export async function updateNodeCluster(nodeId: string, clusterId: string, x: number, y: number, locked = true): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_nodes SET cluster_id = ?, position_x = ?, position_y = ?, position_locked = ? WHERE id = ?`,
+    [clusterId, x, y, locked ? 1 : 0, nodeId],
   );
 }
 
@@ -361,6 +384,53 @@ export async function updateNodePosition(nodeId: string, x: number, y: number, l
     `UPDATE canvas_nodes SET position_x = ?, position_y = ?, position_locked = ? WHERE id = ?`,
     [x, y, locked ? 1 : 0, nodeId],
   );
+}
+
+// ── 节点增删改（BEV-153） ──────────────────────────────────────────────────────
+
+/** 新建单个节点（工具栏「+节点」落游离节点 / 框选成簇前的用户节点） */
+export async function insertNode(node: CanvasNode): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `INSERT INTO canvas_nodes
+       (id, book_id, cluster_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [node.id, node.bookId, node.clusterId, node.label, node.detail ? JSON.stringify(node.detail) : null,
+     node.nodeSource, node.positionX, node.positionY, node.positionLocked ? 1 : 0, node.createdAt],
+  );
+}
+
+/**
+ * 更新节点内容（属性面板改 标签 / 类型 / 摘要）。
+ * 一旦用户改过，node_source 置 'user'——供「重新提炼覆盖前侦测用户节点」用（BEV-153）。
+ */
+export async function updateNode(nodeId: string, label: string, detail: NodeDetail | null): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_nodes SET label = ?, detail_json = ?, node_source = 'user' WHERE id = ?`,
+    [label, detail ? JSON.stringify(detail) : null, nodeId],
+  );
+}
+
+/**
+ * 删除单个节点：先删「以该节点为端点」的边（kind=node），再删节点本身。
+ * 簇连线（kind=cluster）端点是簇 id，与节点删除无关、不受影响。
+ */
+export async function deleteNode(nodeId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `DELETE FROM canvas_edges
+       WHERE (source_kind = 'node' AND source_node_id = ?)
+          OR (target_kind = 'node' AND target_node_id = ?)`,
+    [nodeId, nodeId],
+  );
+  await execWithRetry(db, `DELETE FROM canvas_nodes WHERE id = ?`, [nodeId]);
 }
 
 /**
