@@ -11,7 +11,10 @@
  */
 
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import { ChevronRight, CornerDownRight, MessageSquareText } from 'lucide-react';
+import {
+  AlignLeft, ChevronRight, Clock, CornerDownRight, List, MessageSquareText,
+  Quote, Table2, type LucideIcon,
+} from 'lucide-react';
 import type { NodeDetail, Section } from '@/services/canvasService';
 
 export interface CanvasNodeData {
@@ -32,35 +35,44 @@ export type CanvasRFNode = Node<CanvasNodeData, 'canvasNode'>;
 
 // 手柄：默认淡色小点，hover 到节点时放大 + 高亮为主色，便于抓取拖线建边（C3）
 const HANDLE_CLS =
-  '!w-2 !h-2 !bg-muted-foreground/30 !border !border-background transition-all ' +
-  'group-hover:!w-3 group-hover:!h-3 group-hover:!bg-primary hover:!w-3.5 hover:!h-3.5 hover:!bg-primary';
+  '!w-2 !h-2 !bg-[var(--canvas-handle)] !border !border-background transition-all ' +
+  'group-hover:!w-3 group-hover:!h-3 group-hover:!bg-[var(--canvas-accent)] hover:!w-3.5 hover:!h-3.5 hover:!bg-[var(--canvas-accent)]';
 
-// 5 积木类型标签：名称 + 一组 Tailwind 命名色（带 dark 变体，非硬编码 hex）
-const TYPE_META: Record<Section['type'], { tag: string; cls: string }> = {
-  text:     { tag: '文本',   cls: 'bg-slate-500/15 text-slate-600 dark:text-slate-300' },
-  list:     { tag: '清单',   cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' },
-  table:    { tag: '对比表', cls: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300' },
-  timeline: { tag: '时间线', cls: 'bg-teal-500/15 text-teal-600 dark:text-teal-300' },
-  quote:    { tag: '引用',   cls: 'bg-orange-500/15 text-orange-700 dark:text-orange-300' },
+// 5 积木类型标签（方案 3）：去彩虹——统一中性灰底，靠左侧钴蓝小图标区分类型。
+const TYPE_META: Record<Section['type'], { tag: string; Icon: LucideIcon }> = {
+  text:     { tag: '文本',   Icon: AlignLeft },
+  list:     { tag: '清单',   Icon: List },
+  table:    { tag: '对比表', Icon: Table2 },
+  timeline: { tag: '时间线', Icon: Clock },
+  quote:    { tag: '引用',   Icon: Quote },
 };
 
 function SectionBody({ section }: { section: Section }) {
   switch (section.type) {
     case 'text':
-      return <p className="leading-relaxed text-foreground/90 whitespace-pre-wrap">{section.body}</p>;
+      return <p className="leading-relaxed text-[var(--canvas-body)] whitespace-pre-wrap">{section.body}</p>;
     case 'list':
       return (
-        <ul className="list-disc pl-4 leading-relaxed text-foreground/90 marker:text-muted-foreground">
-          {section.items.map((it, i) => <li key={i}>{it}</li>)}
+        <ul className="flex flex-col gap-1.5">
+          {section.items.map((it, i) => (
+            <li
+              key={i}
+              className="relative pl-4 leading-snug text-[var(--canvas-body)] before:absolute before:left-0.5 before:top-[7px] before:h-1 before:w-1 before:rounded-full before:bg-[var(--canvas-accent)]"
+            >{it}</li>
+          ))}
         </ul>
       );
     case 'table':
+      // 去满格线：无竖线，仅行间细横线 + 浅表头，配色全走 --canvas-*。
       return (
         <table className="w-full border-collapse text-[11px]">
           <thead>
             <tr>
               {section.headers.map((h, i) => (
-                <th key={i} className="border border-border bg-muted px-1.5 py-1 text-left font-semibold text-foreground/80">{h}</th>
+                <th
+                  key={i}
+                  className="bg-[var(--canvas-th)] px-2 py-1.5 text-left font-semibold text-[var(--canvas-sum)] first:rounded-tl-md last:rounded-tr-md"
+                >{h}</th>
               ))}
             </tr>
           </thead>
@@ -68,7 +80,7 @@ function SectionBody({ section }: { section: Section }) {
             {section.rows.map((r, ri) => (
               <tr key={ri}>
                 {r.map((c, ci) => (
-                  <td key={ci} className="border border-border px-1.5 py-1 text-foreground/90">{c}</td>
+                  <td key={ci} className="border-t border-[var(--canvas-rule)] px-2 py-1.5 align-top text-[var(--canvas-body)]">{c}</td>
                 ))}
               </tr>
             ))}
@@ -76,36 +88,41 @@ function SectionBody({ section }: { section: Section }) {
         </table>
       );
     case 'timeline':
+      // 左侧细轴 + 钴蓝空心节点；时间钴蓝标题、内容正文色。
       return (
-        <div className="relative flex flex-col gap-1.5 pl-3 before:absolute before:left-[3px] before:top-1 before:bottom-1 before:w-px before:bg-border">
+        <div className="flex flex-col">
           {section.items.map((it, i) => (
             <div
               key={i}
-              className="relative text-[11px] leading-snug before:absolute before:-left-[10px] before:top-1 before:h-1.5 before:w-1.5 before:rounded-full before:bg-primary before:ring-2 before:ring-card"
+              className="relative pb-3 pl-5 last:pb-0
+                         before:absolute before:left-[3.5px] before:top-1 before:bottom-0 before:w-px before:bg-[var(--canvas-rule)] last:before:hidden
+                         after:absolute after:left-0 after:top-[3px] after:h-[9px] after:w-[9px] after:rounded-full after:border-2 after:border-[var(--canvas-accent)] after:bg-[var(--canvas-node)]"
             >
-              <span className="mr-1 font-semibold text-foreground">{it.time}</span>
-              <span className="text-foreground/80">{it.label}</span>
+              <div className="text-[11px] font-semibold text-[var(--canvas-accent-title)]">{it.time}</div>
+              <div className="text-[11px] leading-snug text-[var(--canvas-body)]">{it.label}</div>
             </div>
           ))}
         </div>
       );
     case 'quote':
       return (
-        <div className="rounded-r border-l-2 border-primary/50 bg-muted px-2.5 py-1.5">
-          <p className="italic leading-relaxed text-foreground/85 whitespace-pre-wrap">{section.body}</p>
-          {section.source && <div className="mt-1 text-[10px] text-muted-foreground">— {section.source}</div>}
+        <div className="rounded-r-lg border-l-2 border-[var(--canvas-accent)] bg-[var(--canvas-accent-soft)] px-3 py-2">
+          <p className="italic leading-relaxed text-[var(--canvas-body)] whitespace-pre-wrap">{section.body}</p>
+          {section.source && <div className="mt-1.5 text-right text-[10px] not-italic text-[var(--canvas-sum)]">{section.source}</div>}
         </div>
       );
   }
 }
 
 function SectionBlock({ section }: { section: Section }) {
-  const meta = TYPE_META[section.type];
+  const { tag, Icon } = TYPE_META[section.type];
   return (
-    <div className="text-xs">
-      <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-foreground/80">
-        {section.title && <span>{section.title}</span>}
-        <span className={`rounded px-1 py-px text-[9px] font-medium ${meta.cls}`}>{meta.tag}</span>
+    <div className="py-3 text-xs first:pt-1">
+      <div className="mb-2 flex items-center gap-2">
+        {section.title && <span className="text-[12.5px] font-semibold text-[var(--canvas-title)]">{section.title}</span>}
+        <span className="ml-auto inline-flex items-center gap-1 rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--canvas-chip-tx)]">
+          <Icon className="h-2.5 w-2.5 text-[var(--canvas-accent)]" /> {tag}
+        </span>
       </div>
       <SectionBody section={section} />
     </div>
@@ -134,13 +151,18 @@ function NodeTools({ id, onAsk }: { id: string; onAsk?: (id: string) => void }) 
   );
 }
 
-export function CanvasNodeComp({ id, data }: NodeProps<CanvasRFNode>) {
+export function CanvasNodeComp({ id, data, selected }: NodeProps<CanvasRFNode>) {
   const detail = data.detail;
 
   // 旧节点（无 detail）→ 小标签回退，向后兼容
   if (!detail) {
     return (
-      <div className="group relative w-28 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground shadow-sm">
+      <div
+        className={
+          'group relative w-28 rounded-lg border bg-background px-3 py-1.5 text-xs text-foreground shadow-sm transition-shadow ' +
+          (selected ? 'border-[var(--canvas-accent)] ring-2 ring-[var(--canvas-accent)]/45 ring-offset-1 ring-offset-background' : 'border-border')
+        }
+      >
         <NodeTools id={id} onAsk={data.onAskFollowup} />
         <Handle type="target" position={Position.Top} className={HANDLE_CLS} />
         <span className="block truncate" title={data.label}>{data.label}</span>
@@ -152,52 +174,69 @@ export function CanvasNodeComp({ id, data }: NodeProps<CanvasRFNode>) {
   const expanded = !!data.expanded;
   const isConcept = detail.role === 'concept';
 
+  // 方案 3 · Slate+Cobalt：核心概念=白卡身 + 左侧钴蓝色条 + 钴蓝淡底标题栏 + 钴蓝标题/圆点；
+  // 普通节点=纯白卡 + 深色标题（靠深标题+白卡提亮，不发灰）。配色精确取自 App.css
+  // 的 --canvas-* 变量（浅色/暗色各一份），与原型方案 3 完全一致。
+  // 视觉走内层容器 + overflow-hidden：钴蓝左边框、淡底标题栏都干净裁切到圆角内
+  // （左色条随圆角转弯，无矩形角/缺口）。外层只承载阴影、选中环、手柄。
+  const innerBorder = isConcept
+    ? 'border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)]'
+    : 'border-[var(--canvas-node-bd)]';
+  const stateCls = expanded
+    ? 'shadow-[var(--canvas-shadow-lg)]'
+    : 'shadow-[var(--canvas-shadow)] hover:shadow-[var(--canvas-shadow-lg)]';
+  const selectedCls = selected ? 'ring-2 ring-[var(--canvas-accent)]/45 ring-offset-1 ring-offset-background' : '';
+
   return (
     <div
       className={
-        'group relative rounded-xl border bg-card text-foreground transition-shadow ' +
+        'group relative rounded-xl transition-shadow ' +
         (isConcept ? 'w-[262px] ' : 'w-[230px] ') +
-        (expanded ? 'border-primary/40 shadow-lg' : 'border-border shadow-sm hover:border-border/80')
+        `${stateCls} ${selectedCls}`
       }
     >
       <NodeTools id={id} onAsk={data.onAskFollowup} />
       <Handle type="target" position={Position.Top} className={HANDLE_CLS} />
 
-      {/* 标题行：仅此处触发展开/收起（nodrag 避免触发拖拽；stopPropagation 阻断节点点击冒泡） */}
-      <button
-        type="button"
-        onClick={e => { e.stopPropagation(); data.onToggleExpand?.(id); }}
-        className="nodrag flex w-full items-center gap-2 px-3 py-2 text-left"
-      >
-        {isConcept && <span className="h-2 w-2 flex-none rounded-full bg-primary" />}
-        <span className="flex-1 text-[13px] font-semibold leading-snug">{data.label}</span>
-        <span className="flex-none rounded border border-border px-1 text-[10px] text-muted-foreground">
-          {isConcept ? '核心概念' : '节点'}
-        </span>
-        <ChevronRight className={`h-3.5 w-3.5 flex-none text-muted-foreground transition-transform ${expanded ? 'rotate-90' : ''}`} />
-      </button>
+      <div className={'overflow-hidden rounded-xl border bg-[var(--canvas-node)] ' + innerBorder}>
+        {/* 标题行：核心概念为钴蓝淡底标题栏（与白卡身分隔）；仅此处触发展开/收起 */}
+        <button
+          type="button"
+          onClick={e => { e.stopPropagation(); data.onToggleExpand?.(id); }}
+          className={
+            'nodrag flex w-full items-center gap-2 px-3 py-2 text-left ' +
+            (isConcept ? 'bg-[var(--canvas-accent-tint)] border-b border-[var(--canvas-node-bd)]' : '')
+          }
+        >
+          {isConcept && <span className="h-2 w-2 flex-none rounded-full bg-[var(--canvas-accent)]" />}
+          <span className={'flex-1 text-[13px] font-semibold leading-snug ' + (isConcept ? 'text-[var(--canvas-accent-title)]' : 'text-[var(--canvas-title)]')}>{data.label}</span>
+          <ChevronRight className={`h-3.5 w-3.5 flex-none text-muted-foreground transition-transform ${expanded ? 'rotate-90' : ''}`} />
+        </button>
 
-      {/* 折叠态：一行摘要（至多 3 行，与 estimateCollapsedSize 估高一致） */}
-      {!expanded && detail.summary && (
-        <p className="px-3 pb-2.5 text-xs leading-relaxed text-muted-foreground line-clamp-3">{detail.summary}</p>
-      )}
+        {/* 折叠态：一行摘要（至多 3 行，与 estimateCollapsedSize 估高一致） */}
+        {!expanded && detail.summary && (
+          <p className="px-3 pt-2 pb-2.5 text-xs leading-relaxed text-[var(--canvas-sum)] line-clamp-3">{detail.summary}</p>
+        )}
 
-      {/* 展开态：5 积木分区 + 来自对话溯源入口 */}
-      {expanded && (
-        <div className="flex flex-col gap-2.5 px-3 pb-3">
-          {detail.sections.map((s, i) => <SectionBlock key={i} section={s} />)}
-          {data.hasSource && (
-            <button
-              type="button"
-              onClick={e => { e.stopPropagation(); data.onJumpToSource?.(id); }}
-              className="nodrag mt-0.5 flex items-center gap-1 self-start text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <MessageSquareText className="h-3 w-3" /> 来自对话
-              <ChevronRight className="h-3 w-3" />
-            </button>
-          )}
-        </div>
-      )}
+        {/* 展开态：5 积木分区（分区间细线分隔） + 来自对话溯源入口（整行带顶边） */}
+        {expanded && (
+          <>
+            <div className="divide-y divide-[var(--canvas-rule)] px-3 pb-1">
+              {detail.sections.map((s, i) => <SectionBlock key={i} section={s} />)}
+            </div>
+            {data.hasSource && (
+              <button
+                type="button"
+                onClick={e => { e.stopPropagation(); data.onJumpToSource?.(id); }}
+                className="nodrag flex w-full items-center gap-1.5 border-t border-[var(--canvas-node-bd)] px-3 py-2.5 text-[11px] text-[var(--canvas-sum)] transition-colors hover:text-[var(--canvas-accent-title)]"
+              >
+                <MessageSquareText className="h-3.5 w-3.5" /> 来自对话
+                <ChevronRight className="ml-auto h-3.5 w-3.5" />
+              </button>
+            )}
+          </>
+        )}
+      </div>
 
       <Handle type="source" position={Position.Bottom} className={HANDLE_CLS} />
     </div>

@@ -321,13 +321,17 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     const list: Edge[] = edges.map(e => {
       // S5 BEV-132：追问/锚点边（relationshipType=null 唯一标识）→ 靛蓝虚线，与真实关系边区分
       const isAnchor = e.relationshipType === null;
-      const color = isAnchor ? 'var(--anchor)' : 'var(--muted-foreground)';
+      const color = isAnchor ? 'var(--anchor)' : 'var(--canvas-edge)';
       return {
         id: e.id,
         source: e.sourceNodeId,
         target: e.targetNodeId,
         label: e.relationshipLabel ?? undefined,
         labelStyle: { fontSize: 10, fill: color },
+        // 标签底匹配画布底（方案 3），暗色下不残留白底块
+        labelBgStyle: { fill: 'var(--canvas-bg)', stroke: 'var(--canvas-bd)' },
+        labelBgPadding: [4, 2] as [number, number],
+        labelBgBorderRadius: 4,
         markerEnd: e.relationshipType === 'contrasts_with'
           ? undefined
           : { type: MarkerType.ArrowClosed, width: 14, height: 14, color },
@@ -345,8 +349,8 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         label: '分析中…',
         animated: true,
         selectable: false,
-        labelStyle: { fontSize: 10, fill: 'var(--muted-foreground)' },
-        style: { stroke: 'var(--muted-foreground)', strokeWidth: 1.5, strokeDasharray: '4 4' },
+        labelStyle: { fontSize: 10, fill: 'var(--canvas-edge)' },
+        style: { stroke: 'var(--canvas-edge)', strokeWidth: 1.5, strokeDasharray: '4 4' },
       });
     }
     return list;

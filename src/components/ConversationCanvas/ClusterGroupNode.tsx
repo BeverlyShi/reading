@@ -27,10 +27,10 @@ export function ClusterGroupNodeComp({ id, data }: NodeProps<ClusterGroupRFNode>
       className={
         'relative w-full h-full rounded-xl border transition-all duration-300 ' +
         (selected
-          ? 'border-primary ring-2 ring-primary/40 bg-primary/5'
+          ? 'border-[var(--canvas-accent)] ring-2 ring-[var(--canvas-accent)]/40 bg-[var(--canvas-accent-tint)]'
           : highlighted
-            ? 'border-primary ring-4 ring-primary/30 bg-primary/5'
-            : 'border-border bg-muted/50')
+            ? 'border-[var(--canvas-accent)] ring-4 ring-[var(--canvas-accent)]/30 bg-[var(--canvas-accent-tint)]'
+            : 'border-[var(--canvas-bd)] bg-[var(--canvas-bg)]')
       }
     >
       <button
