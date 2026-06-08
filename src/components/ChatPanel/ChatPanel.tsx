@@ -140,6 +140,8 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
   }, [pendingScrollMessageId, consumeScrollToMessage]);
 
   const correctionMode = !!draftThread;
+  // BEV-144：草图（预览）已生成完毕才把输入框占位切到「修正这张草图」——生成中不提前提示
+  const correctionReady = !!draftThread && lastReadyGraph(draftThread) !== null;
 
   // ── 正常问答发送 ──────────────────────────────────────────────────────────
   const sendChat = useCallback(async (text: string) => {
@@ -459,6 +461,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
         anchor={correctionMode ? null : followAnchor}
         onRemoveAnchor={() => setFollowAnchor(null)}
         correctionMode={correctionMode}
+        correctionReady={correctionReady}
         correctionHint={!!draftThread && draftThread.turns.length === 1 && !!draftThread.turns[0].graph}
         disabled={!!draftThread && (draftThread.busy || draftThread.applying)}
       />

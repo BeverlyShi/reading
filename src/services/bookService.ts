@@ -317,6 +317,25 @@ export async function saveMindmapLayoutDirection(direction: 'left-right' | 'top-
   );
 }
 
+// BEV-144：画布删除簇「以后不再提示」偏好——勾选后后续删除簇直接执行、不再弹确认框（全局，单用户）
+export async function getCanvasSkipDeleteConfirm(): Promise<boolean> {
+  if (!isTauri()) return false;
+  const db = await getDb();
+  const rows = await db.select<Array<{ value: string }>>(
+    "SELECT value FROM settings WHERE key = 'canvas_skip_delete_cluster_confirm'"
+  );
+  return rows[0]?.value === 'true';
+}
+
+export async function saveCanvasSkipDeleteConfirm(skip: boolean): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    "INSERT INTO settings (key, value) VALUES ('canvas_skip_delete_cluster_confirm', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    [skip ? 'true' : 'false']
+  );
+}
+
 export async function getAllTopics(): Promise<Topic[]> {
   if (!isTauri()) return [];
   const db = await getDb();

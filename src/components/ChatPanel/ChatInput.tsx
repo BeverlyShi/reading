@@ -11,8 +11,10 @@ interface ChatInputProps {
   anchor?: { label: string } | null;
   /** 取消锚点（点 chip 上的 ✕） */
   onRemoveAnchor?: () => void;
-  /** BEV-134：修正态——此时输入框文字用于「重出草图」而非提问（驱动占位提示与聚焦） */
+  /** BEV-134：修正态——此时输入框文字用于「重出草图」而非提问（驱动聚焦；占位提示另由 correctionReady 控制） */
   correctionMode?: boolean;
+  /** BEV-144：草图（预览）是否已生成完毕——仅生成完成后才把占位提示切到「修正这张草图」；生成中保持普通提问占位 */
+  correctionReady?: boolean;
   /** 一次性引导提示：仅在首张草图刚出来时显示，之后靠占位提示，不再常驻 */
   correctionHint?: boolean;
   /** 禁用输入（如草图重出 / 落库进行中——单轮护栏） */
@@ -27,6 +29,7 @@ export function ChatInput({
   anchor = null,
   onRemoveAnchor,
   correctionMode = false,
+  correctionReady = false,
   correctionHint = false,
   disabled = false,
 }: ChatInputProps) {
@@ -80,7 +83,9 @@ export function ChatInput({
   const truncate = (t: string, max = 60) =>
     t.length > max ? t.slice(0, max) + '...' : t;
 
-  const effectivePlaceholder = correctionMode
+  // BEV-144：占位提示只在草图生成完毕、且输入可交互时才切到「修正这张草图」——
+  // 点「提炼到画布」到草图出来之前（生成中，disabled）保持普通提问占位，不提前冒出修正提示。
+  const effectivePlaceholder = correctionReady && !disabled
     ? '说一句修正这张草图，例如「神经炎症和海马体是并列的，别串成链」'
     : placeholder;
 
