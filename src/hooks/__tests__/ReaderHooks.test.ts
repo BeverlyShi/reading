@@ -283,12 +283,15 @@ describe('useMindmapPanel', () => {
     expect(result.current.activeRightPanel).toBe('mindmap');
   });
 
-  it('handleActionBarInspire switches to chat panel', () => {
+  it('handleActionBarInspire records inspired text without changing the right panel', () => {
+    // AI 对话已搬到左栏 ChatPanel，handleActionBarInspire 不再切换右栏面板；
+    // 它只负责记下选中文字（inspiredText），左栏开启由调用方处理 (BEV-138)
     const { result } = renderHook(() =>
       useMindmapPanel({ book: null, getBook: () => null, ready: false }),
     );
 
-    act(() => { result.current.handleActionBarInspire(); });
-    expect(result.current.activeRightPanel).toBe('chat');
+    act(() => { result.current.handleActionBarInspire('选中文字'); });
+    expect(result.current.inspiredText).toBe('选中文字');
+    expect(result.current.activeRightPanel).toBe('mindmap');
   });
 });
