@@ -17,6 +17,7 @@ import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { FullscreenOverlay } from '@/components/FullscreenOverlay';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
+import type { Citation } from '@/services/aiChatService';
 import { ResizeHandle } from '@/components/ResizeHandle';
 import { usePanelWidthStore, PANEL_DEFAULT } from '@/stores/panelWidthStore';
 import { SourceQuoteBubble } from '@/components/MindmapPanel/SourceQuoteBubble';
@@ -417,6 +418,42 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
     handleActionBarInspire(text);
     setLeftPanelOpen(true);
   }, [handleActionBarInspire]);
+
+  // ── BEV-155：回答原文引用跳转（方案 2：高亮匹配到的句子，可跨多句）──────────
+  // 当前引用高亮的句子 CFI 列表（含 3s 自动淡出计时器）。再次跳转/超时会先清掉上一处。
+  const citationHlRef = useRef<{ cfis: string[]; timer: ReturnType<typeof setTimeout> } | null>(null);
+  // 跳转进行中守卫：避免重复点击时 display() 互相打断（epubjs「正在显示」会 reject）
+  const citationJumpingRef = useRef(false);
+  const clearCitationHighlight = useCallback(() => {
+    const prev = citationHlRef.current;
+    if (prev) { clearTimeout(prev.timer); prev.cfis.forEach(removeHighlight); citationHlRef.current = null; }
+  }, [removeHighlight]);
+  const handleCitationJump = useCallback(async (citation: Citation) => {
+    const { jumpCfi, highlightCfis } = citation;
+    if (!jumpCfi || citationJumpingRef.current) return;
+    citationJumpingRef.current = true;
+    setLeftPanelOpen(true); // 保持对话面板可见 ——「返回对话」无需额外操作
+    try {
+      if (book?.format === 'epub') {
+        clearCitationHighlight();
+        await displayToCfi(jumpCfi);
+        requestAnimationFrame(() => {
+          highlightCfis.forEach((cfi, i) => addHighlight(cfi, `citation-jump-${i}`));
+          const timer = setTimeout(() => {
+            highlightCfis.forEach(removeHighlight);
+            if (citationHlRef.current?.timer === timer) citationHlRef.current = null;
+          }, 3000);
+          citationHlRef.current = { cfis: highlightCfis, timer };
+        });
+      } else {
+        // 文章 / 纯文本：jumpTo 内部已含临时高亮
+        nonEpubReaderRef.current?.removeHighlight();
+        await nonEpubReaderRef.current?.jumpTo(jumpCfi);
+      }
+    } finally {
+      citationJumpingRef.current = false;
+    }
+  }, [book?.format, displayToCfi, addHighlight, removeHighlight, clearCitationHighlight]);
   // ── Settings handlers (update rendition + persist) ────────────────────────
   const handleFontFamily = useCallback((value: string) => {
     setFontFamily(value);
@@ -679,7 +716,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           >
             <div style={{ width: leftWidth }} className="h-full flex flex-col">
               <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-                <ChatPanel initialContext={inspiredText} book={book} currentChapter={chapterLabel} />
+                <ChatPanel initialContext={inspiredText} book={book} currentChapter={chapterLabel} onJumpToCitation={handleCitationJump} />
               </div>
             </div>
           </div>
@@ -957,7 +994,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       >
         <div style={{ width: leftWidth }} className="h-full flex flex-col">
           <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-            <ChatPanel initialContext={inspiredText} book={book} currentChapter={chapterLabel} />
+            <ChatPanel initialContext={inspiredText} book={book} currentChapter={chapterLabel} onJumpToCitation={handleCitationJump} />
           </div>
         </div>
       </div>

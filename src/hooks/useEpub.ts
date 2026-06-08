@@ -679,53 +679,65 @@ export function useEpub(
     const commaIdx = cfiRange.indexOf(',');
     const startCfi = commaIdx === -1 ? cfiRange : cfiRange.slice(0, commaIdx) + ')';
 
-    await (renditionRef.current?.display(startCfi) ?? Promise.resolve());
-
-    await new Promise<void>(resolve => {
-      requestAnimationFrame(() => {
+    // 轮询若干帧，直到能读到目标 range 在容器坐标系里的水平偏移（消除列偏移）；
+    // 读不到（几何未就绪 / 目标不在已渲染列内）则返回 null。
+    const waitStableLeft = (): Promise<number | null> => new Promise(resolve => {
+      let frames = 0;
+      const MAX_FRAMES = 10;
+      const tick = () => {
         try {
           const container = containerRef.current;
-          if (!container) { requestAnimationFrame(() => resolve()); return; }
-          const pageW = container.offsetWidth;
-          if (!pageW) { requestAnimationFrame(() => resolve()); return; }
-
-          const iframe = container.querySelector('iframe') as HTMLIFrameElement | null;
-          if (!iframe) { requestAnimationFrame(() => resolve()); return; }
-
-          // 用 range 本身的 rect（而非 parentElement），确保跨列段落时能正确识别目标文字所在列
+          const iframe = container?.querySelector('iframe') as HTMLIFrameElement | null;
           const range = renditionRef.current?.getRange?.(cfiRange);
-          if (!range) { requestAnimationFrame(() => resolve()); return; }
-          const rect = range.getBoundingClientRect();
-          // 零尺寸 rect 说明节点不在当前渲染的列内，跳过检测
-          if (rect.width === 0 && rect.height === 0) { requestAnimationFrame(() => resolve()); return; }
-
-          // 坐标变换：与 getHighlightRect 完全一致。
-          // range.getBoundingClientRect() 是 iframe 内绝对坐标（iframe 不自身滚动）；
-          // iframeRect.left 受宿主容器 scrollLeft 影响，二者相减可消除列偏移，
-          // 使 adjustedLeft 落在 [0, pageW) 时表示目标在当前可见页。
-          const iframeRect   = iframe.getBoundingClientRect();
-          const cntRect      = container.getBoundingClientRect();
-          const adjustedLeft = (iframeRect.left - cntRect.left) + rect.left;
-
-          if (adjustedLeft >= pageW - 1) {
-            // 目标在当前视口右侧（下一页）：补 next()
-            (renditionRef.current?.next() ?? Promise.resolve())
-              .then(() => requestAnimationFrame(() => resolve()))
-              .catch(() => resolve());
-          } else if (adjustedLeft < -1) {
-            // 目标在当前视口左侧（防御性处理）
-            (renditionRef.current?.prev() ?? Promise.resolve())
-              .then(() => requestAnimationFrame(() => resolve()))
-              .catch(() => resolve());
-          } else {
-            // 已在当前页，等一个 rAF 让 SVG 注解层完成初始化
-            requestAnimationFrame(() => resolve());
+          if (container && container.offsetWidth && iframe && range) {
+            // 用 range 本身的 rect（而非 parentElement），跨列段落也能定位到目标文字所在列
+            const rect = range.getBoundingClientRect();
+            if (!(rect.width === 0 && rect.height === 0)) {
+              const iframeRect = iframe.getBoundingClientRect();
+              const cntRect    = container.getBoundingClientRect();
+              resolve((iframeRect.left - cntRect.left) + rect.left);
+              return;
+            }
           }
-        } catch {
-          resolve();
-        }
-      });
+        } catch { resolve(null); return; }
+        if (frames++ < MAX_FRAMES) { requestAnimationFrame(tick); return; }
+        resolve(null);
+      };
+      requestAnimationFrame(tick);
     });
+
+    const pageW = containerRef.current?.offsetWidth ?? 0;
+    const MAX_ATTEMPTS = 3;     // 几何始终读不到 → 目标 section 可能没渲染出来，重发 display 再试
+    const MAX_CORRECTIONS = 6;  // 单次尝试内最多纠正几页（差多页 / 来回抖动的护栏）
+
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      // 容忍 display() 的加载竞态（重复跳转 / section 切换时偶发 reject）
+      try {
+        await (renditionRef.current?.display(startCfi) ?? Promise.resolve());
+      } catch { /* 继续靠补正收敛 */ }
+      if (!pageW) break;
+
+      // 收敛循环：每纠正一页后重新测量，直到目标真正落在当前页 [0, pageW)
+      let unreadable = false;
+      for (let i = 0; i < MAX_CORRECTIONS; i++) {
+        const left = await waitStableLeft();
+        if (left === null) { unreadable = true; break; } // 几何读不到 → 跳出去重发 display
+        try {
+          if (left >= pageW - 1) {
+            await (renditionRef.current?.next() ?? Promise.resolve());  // 目标在右侧（后一页）
+          } else if (left < -1) {
+            await (renditionRef.current?.prev() ?? Promise.resolve());  // 目标在左侧（前一页）
+          } else {
+            unreadable = false;
+            break;                                       // 已在目标页
+          }
+        } catch { unreadable = false; break; }
+      }
+      if (!unreadable) break;  // 已收敛 / 已尽力（非「读不到几何」）→ 结束
+    }
+
+    // 等一帧让 SVG 注解层完成初始化
+    await new Promise<void>(res => requestAnimationFrame(() => res()));
   }, []);
 
   const getBook = useCallback(() => bookRef.current, []);

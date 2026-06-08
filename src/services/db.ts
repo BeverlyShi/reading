@@ -529,6 +529,14 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
       ALTER TABLE canvas_nodes ADD COLUMN detail_json TEXT;
     `,
   },
+  {
+    // BEV-155 回答原文引用与跳转：AI 回复携带的引用来源（[段落 N] → cfi + 原文）存为 JSON。
+    // ADD COLUMN 为 O(1) 元数据操作；旧行 NULL → 无引用 UI（向后兼容）。
+    version: 18,
+    sql: `
+      ALTER TABLE ai_conversations ADD COLUMN citations TEXT;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
