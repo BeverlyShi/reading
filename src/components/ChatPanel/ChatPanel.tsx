@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles, ChevronDown } from 'lucide-react';
+import { Sparkles, ChevronDown, Trash2, RotateCcw } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -10,9 +10,16 @@ import {
   loadHistory,
   saveMessage,
   sendMessage,
+  clearConversation,
   type AIChatMessage,
   type BookContext,
 } from '@/services/aiChatService';
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog';
 import { extractLogicGraph, reviseLogicGraph, pickClusterRoot, type ExtractedGraph } from '@/services/canvasExtractService';
 import { isMessageExtracted } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge } from '@/services/canvasService';
@@ -70,9 +77,12 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
   // BEV-143：智能贴底 —— 用户向上滚则暂停自动跟随，滚回底部再恢复
   const stickToBottomRef = useRef(true);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  // BEV-141：删除本次对话的二次确认弹窗
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
 
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const addCluster = useCanvasStore(s => s.addCluster);
+  const removeCluster = useCanvasStore(s => s.removeCluster);
   const addEdge = useCanvasStore(s => s.addEdge);
   const pendingScrollMessageId = useCanvasStore(s => s.pendingScrollMessageId);
   const consumeScrollToMessage = useCanvasStore(s => s.consumeScrollToMessage);
@@ -147,6 +157,22 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
     stickToBottomRef.current = true;
     setShowJumpToBottom(false);
   }, []);
+
+  // BEV-141：删除本次对话记录与记忆（确认后执行）；删库失败则不清 UI，避免重载后又出现
+  const handleClearConversation = useCallback(async () => {
+    setShowClearConfirm(false);
+    try {
+      await clearConversation(book.id);
+    } catch (e) {
+      console.error('[ChatPanel] 删除对话失败:', e);
+      return;
+    }
+    setMessages([]);
+    setDraftThread(null);
+    setExtractNotice(null);
+    setExtractedIds(new Set());
+    setFollowAnchor(null);
+  }, [book.id]);
 
   // S3（BEV-130）：响应画布富节点「来自对话」→ 滚动定位到对应消息并短暂高亮（决策 E）
   useEffect(() => {
@@ -267,6 +293,36 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
     }
   }, [draftThread, bookCtx]);
 
+  // ── BEV-141：草图阶段「重新生成」整张图（不必输入文字），从来源消息重抽 ────────
+  const handleRegenerateDraft = useCallback(async () => {
+    const thread = draftThread;
+    if (!thread || thread.busy || thread.applying) return;
+    // 重置为一版「正在生成」的全新草图（保留来源消息与锚点）
+    setDraftThread({
+      ...thread,
+      turns: [{ requestText: '重新生成', graph: null, version: 1 }],
+      busy: true,
+      error: null,
+    });
+    try {
+      const g = await extractLogicGraph(thread.sourceContent, bookCtx);
+      if (g.nodes.length === 0) {
+        setDraftThread(null);
+        setExtractNotice({ messageId: thread.sourceMessageId, text: '本条回复未找到可提炼的逻辑结构' });
+        return;
+      }
+      setDraftThread(prev => {
+        if (!prev || prev.sourceMessageId !== thread.sourceMessageId) return prev;
+        const turns = prev.turns.slice();
+        turns[turns.length - 1] = { ...turns[turns.length - 1], graph: g };
+        return { ...prev, turns, busy: false };
+      });
+    } catch (err) {
+      console.error('[ChatPanel] 重新生成失败:', err);
+      setDraftThread(prev => prev && ({ ...prev, busy: false, error: `重新生成失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` }));
+    }
+  }, [draftThread, bookCtx]);
+
   // ── BEV-134：单轮重出（修正态下的发送） ─────────────────────────────────────
   const handleRevise = useCallback(async (text: string) => {
     const thread = draftThread;
@@ -368,6 +424,9 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
       createdAt: now,
     }));
     try {
+      // BEV-141「重新提炼 = 覆盖」：先删掉该来源消息已有的旧簇，再写入新簇
+      const stale = st.clusters.filter(c => c.sourceMessageId === thread.sourceMessageId);
+      for (const c of stale) await removeCluster(c.id);
       await addCluster(cluster, nodes, edges);
       // S5：带锚点 → 连一条「锚点 → 新簇根节点」的追问边
       if (placeNear) {
@@ -392,7 +451,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
       console.error('[ChatPanel] 应用到画布失败:', err);
       setDraftThread(prev => prev && ({ ...prev, applying: false, error: `应用到画布失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` }));
     }
-  }, [draftThread, bookCtx.bookId, addCluster, addEdge]);
+  }, [draftThread, bookCtx.bookId, addCluster, addEdge, removeCluster]);
 
   // 输入框发送：修正态走重出，否则走正常问答
   const handleSend = useCallback((text: string) => {
@@ -413,6 +472,21 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
+      {/* 标题栏：AI 对话 + 删除本次对话（仅有对话时显示） */}
+      <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
+        <span className="text-[12.5px] font-medium text-foreground/70">AI 对话</span>
+        {hasMessages && (
+          <button
+            type="button"
+            onClick={() => setShowClearConfirm(true)}
+            title="删除本次对话"
+            className="inline-flex items-center justify-center w-7 h-7 rounded-md text-muted-foreground/70
+                       hover:text-destructive hover:bg-destructive/10 transition-colors"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        )}
+      </div>
       <div className="relative flex-1 min-h-0 flex flex-col">
       <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto min-h-0 px-5 py-3">
         {!hasMessages && !isLoading ? (
@@ -465,6 +539,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
                           canUndo={readyVersions > 1}
                           onApply={handleApplyDraft}
                           onUndo={handleUndoDraft}
+                          onRegenerate={handleRegenerateDraft}
                           onDiscard={handleCancelDraft}
                         />
                       </div>
@@ -507,6 +582,42 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
         correctionHint={!!draftThread && draftThread.turns.length === 1 && !!draftThread.turns[0].graph}
         disabled={!!draftThread && (draftThread.busy || draftThread.applying)}
       />
+
+      {/* BEV-141：删除本次对话二次确认（方案 B 居中版） */}
+      <Dialog open={showClearConfirm} onOpenChange={setShowClearConfirm}>
+        <DialogContent showCloseButton={false} className="sm:max-w-[340px] gap-0 p-[18px] rounded-[14px]">
+          <div className="flex flex-col items-center text-center">
+            {/* 图标 chip + 标题（居中） */}
+            <div className="mb-2 flex items-center justify-center gap-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#e5484d]/10">
+                <Trash2 className="h-4 w-4 text-[#e5484d]" />
+              </span>
+              <DialogTitle className="text-[15px] font-semibold tracking-[-0.005em]">删除本次对话？</DialogTitle>
+            </div>
+            {/* 正文（居中） */}
+            <DialogDescription className="text-[12.5px] leading-relaxed text-foreground/70">
+              将永久删除本次对话记录，以及 Agent 为本次对话记住的内容。此操作不可恢复，已提炼到画布的内容不受影响。
+            </DialogDescription>
+            {/* 按钮（居中） */}
+            <div className="mt-4 flex justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowClearConfirm(false)}
+                className="rounded-[9px] border border-border px-4 py-1.5 text-[13px] font-medium text-foreground/80 transition-colors hover:bg-foreground/[0.04]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleClearConversation}
+                className="rounded-[9px] bg-[#e5484d] px-4 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#d93b40]"
+              >
+                删除
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -623,9 +734,21 @@ function MessageBubble({
       {canShowButton && (
         <div className="flex justify-end mt-0.5 min-h-[18px]">
           {extracted ? (
-            <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground/60">
-              <Sparkles className="h-3 w-3" />
-              已添加到画布
+            <span className="inline-flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground/60">
+                <Sparkles className="h-3 w-3" />
+                已添加到画布
+              </span>
+              <button
+                type="button"
+                onClick={() => onExtract(message)}
+                disabled={draftActive}
+                title={draftActive ? '请先处理当前草图' : '重新提炼，覆盖画布上已提取的内容'}
+                className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-30 disabled:cursor-not-allowed"
+              >
+                <RotateCcw className="h-3 w-3" />
+                重新提炼
+              </button>
             </span>
           ) : drafting ? (
             <span className="inline-flex items-center gap-1 text-[12px] text-primary">
