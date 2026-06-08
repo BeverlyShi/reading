@@ -529,6 +529,42 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
       ALTER TABLE canvas_nodes ADD COLUMN detail_json TEXT;
     `,
   },
+  {
+    // 画布可编辑能力地基（BEV-145 / B-2-1 BEV-152）。三件事：
+    //  1. 节点/簇加来源标记（ai/user）——支撑「重新提炼覆盖前若有用户节点先确认」。
+    //  2. 簇加 title（主题）——AI 提炼填 / 用户手填同一字段。
+    //  3. 连线端点扩容到可接「簇」：重建 canvas_edges，去掉指向 canvas_nodes 的列级外键
+    //     （pool 连接下 PRAGMA foreign_keys 未必生效，一旦生效，端点存簇 id 会违反该 FK），
+    //     新增 source_kind/target_kind（node|cluster）。列名沿用 source_node_id/target_node_id
+    //     以最小化上层改动；kind 列负责消歧。旧数据 kind 全默认 'node'，零丢失。
+    version: 18,
+    sql: `
+      ALTER TABLE canvas_nodes    ADD COLUMN node_source    TEXT NOT NULL DEFAULT 'ai';
+      ALTER TABLE canvas_clusters ADD COLUMN title          TEXT;
+      ALTER TABLE canvas_clusters ADD COLUMN cluster_source TEXT NOT NULL DEFAULT 'ai';
+
+      ALTER TABLE canvas_edges RENAME TO canvas_edges_old;
+      CREATE TABLE canvas_edges (
+        id                 TEXT    PRIMARY KEY,
+        book_id            TEXT    NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        source_node_id     TEXT    NOT NULL,                  -- 端点 id：节点 id 或簇 id（看 source_kind）
+        target_node_id     TEXT    NOT NULL,                  -- 端点 id：节点 id 或簇 id（看 target_kind）
+        source_kind        TEXT    NOT NULL DEFAULT 'node',   -- 'node' | 'cluster'
+        target_kind        TEXT    NOT NULL DEFAULT 'node',   -- 'node' | 'cluster'
+        relationship_label TEXT,
+        relationship_type  TEXT,
+        evidence_quote     TEXT,
+        edge_source        TEXT    NOT NULL DEFAULT 'batch',
+        created_at         INTEGER NOT NULL
+      );
+      INSERT INTO canvas_edges
+        (id, book_id, source_node_id, target_node_id, relationship_label, relationship_type, evidence_quote, edge_source, created_at)
+        SELECT id, book_id, source_node_id, target_node_id, relationship_label, relationship_type, evidence_quote, edge_source, created_at
+        FROM canvas_edges_old;
+      DROP TABLE canvas_edges_old;
+      CREATE INDEX IF NOT EXISTS idx_canvas_edges_book ON canvas_edges(book_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

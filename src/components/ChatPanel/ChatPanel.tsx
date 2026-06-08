@@ -396,6 +396,8 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
       bookId,
       sourceMessageId: thread.sourceMessageId,
       sourceQuote: thread.sourceContent.slice(0, 500),
+      title: null,             // 簇主题由 B-2-2（BEV-153）从 QA 对提炼填入；本期默认未命名
+      clusterSource: 'ai',     // 提炼簇恒为 AI 来源
       positionX: placeNear ? anchorCluster!.positionX + anchorNode!.positionX : 0,
       positionY: placeNear ? anchorCluster!.positionY + anchorNode!.positionY + ANCHOR_CHILD_GAP_Y : 0,
       positionLocked: placeNear,
@@ -409,6 +411,7 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
       clusterId,
       label: n.label,
       detail: n.detail,
+      nodeSource: 'ai',        // 提炼节点恒为 AI 来源
       positionX: pos[n.id]?.x ?? 0,
       positionY: pos[n.id]?.y ?? 0,
       positionLocked: false,
@@ -419,6 +422,8 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
       bookId,
       sourceNodeId: e.sourceNodeId,
       targetNodeId: e.targetNodeId,
+      sourceKind: 'node',
+      targetKind: 'node',
       relationshipLabel: e.relationshipLabel,
       relationshipType: e.relationshipType,
       evidenceQuote: null,
@@ -439,6 +444,8 @@ export function ChatPanel({ initialContext, book, currentChapter }: ChatPanelPro
             bookId,
             sourceNodeId: anchor!.nodeId,
             targetNodeId: root.id,
+            sourceKind: 'node',
+            targetKind: 'node',
             relationshipLabel: '追问',
             relationshipType: null,
             evidenceQuote: null,
