@@ -15,6 +15,8 @@ export interface TranslationResult {
   translation: string;
   partOfSpeech?: string;
   explanation?: string;
+  /** true → 译文因长度上限被截断，仅返回了前半部分 */
+  truncated?: boolean;
 }
 
 export interface SelectionParams {

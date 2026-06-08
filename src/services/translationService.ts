@@ -6,6 +6,29 @@ import type { Translation, TranslationResult } from '@/types/translation';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 
+// 译文 token 额度按所选文本长度动态计算：选得越长，给 AI 越大的回答空间，
+// 避免长段译文被固定上限（曾写死为 200）截断成残缺 JSON 而解析报错。
+const MAX_TOKENS_FLOOR = 256;    // 短词短句的下限，够装译文 + 词性 + 释义
+const MAX_TOKENS_CEIL  = 4096;   // deepseek-chat 安全上限，防止极端长选区请求过大
+function calcMaxTokens(text: string): number {
+  // 中文译文 token 数与原文长度大致成正比，乘以余量系数并预留 JSON 包裹开销
+  const estimated = Math.ceil(text.length * 1.2) + 120;
+  return Math.min(Math.max(estimated, MAX_TOKENS_FLOOR), MAX_TOKENS_CEIL);
+}
+
+// 兜底：当译文仍被截断、返回的是残缺 JSON 时，尽量从中抢救出已翻好的前半部分，
+// 而不是直接抛错让用户看到一条冷冰冰的报错。
+function salvagePartialTranslation(raw: string): TranslationResult | null {
+  // 截断的内容通常形如 {"translation":"已翻译的部分……（缺失结尾引号与括号）
+  const m = raw.match(/"translation"\s*:\s*"((?:[^"\\]|\\.)*)/);
+  if (!m) return null;
+  let text = m[1];
+  // 尝试反转义抓到的片段；末尾若有残缺转义符则退回原始片段
+  try { text = JSON.parse(`"${text}"`); } catch { /* keep raw fragment */ }
+  if (!text.trim()) return null;
+  return { translation: text, truncated: true };
+}
+
 export async function translate(
   selectedText: string,
   contextSentence: string,
@@ -35,7 +58,7 @@ export async function translate(
         { role: 'user',   content: userPrompt },
       ],
       response_format: { type: 'json_object' },
-      max_tokens: 200,
+      max_tokens: calcMaxTokens(selectedText),
       temperature: 0.3,
     }),
   });
@@ -46,10 +69,25 @@ export async function translate(
   }
 
   const data = await res.json();
-  const content = data.choices?.[0]?.message?.content;
+  const choice = data.choices?.[0];
+  const content = choice?.message?.content;
   if (!content) throw new Error('Empty response');
 
-  return JSON.parse(content) as TranslationResult;
+  // finish_reason === 'length' 表示译文触达 token 上限被截断
+  const truncated = choice?.finish_reason === 'length';
+
+  let result: TranslationResult;
+  try {
+    result = JSON.parse(content) as TranslationResult;
+  } catch {
+    // 完整 JSON 解析失败 → 多半是被截断的残缺 JSON，尝试抢救前半部分
+    const salvaged = salvagePartialTranslation(content);
+    if (!salvaged) throw new Error('翻译解析失败，请重试');
+    return salvaged;
+  }
+
+  if (truncated) result.truncated = true;
+  return result;
 }
 
 // ── API key helpers ────────────────────────────────────────────────────────
