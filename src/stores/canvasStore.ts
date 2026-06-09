@@ -7,10 +7,11 @@
 
 import { create } from 'zustand';
 import * as svc from '@/services/canvasService';
-import type { CanvasCluster, CanvasNode, CanvasEdge } from '@/services/canvasService';
+import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
 
 interface CanvasStore {
-  bookId: string | null;
+  /** 当前画布范围（BEV-157 / A-3）：book 镜头=单书，project 镜头=项目全景。null=未载入 */
+  scope: CanvasScope | null;
   clusters: CanvasCluster[];
   nodes: CanvasNode[];
   edges: CanvasEdge[];
@@ -22,7 +23,9 @@ interface CanvasStore {
   /** 待左栏对话发起「深入追问」的锚点（S5 BEV-132：画布节点「深入追问」→ 对话）。ChatPanel 消费后 consumeFollowup 清空 */
   pendingFollowup: { nodeId: string; label: string } | null;
 
-  /** 载入某本书的画布数据 */
+  /** 载入某个范围（book|project）的画布数据 */
+  loadScope: (scope: CanvasScope) => Promise<void>;
+  /** 载入某本书的画布数据（薄封装，内部走 book 镜头；保留供现有消费方使用） */
   loadCanvas: (bookId: string) => Promise<void>;
   /** 原子写入一个簇及其节点、簇内边，并更新内存 */
   addCluster: (cluster: CanvasCluster, nodes: CanvasNode[], edges: CanvasEdge[]) => Promise<void>;
@@ -63,7 +66,7 @@ interface CanvasStore {
 }
 
 export const useCanvasStore = create<CanvasStore>((set, get) => ({
-  bookId: null,
+  scope: null,
   clusters: [],
   nodes: [],
   edges: [],
@@ -72,13 +75,19 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   pendingScrollMessageId: null,
   pendingFollowup: null,
 
-  loadCanvas: async (bookId) => {
-    set({ loading: true, bookId });
-    const data = await svc.loadCanvas(bookId);
-    // 防止并发切书时旧数据覆盖：只有仍是当前 bookId 才写入
-    if (get().bookId === bookId) {
+  loadScope: async (scope) => {
+    const key = svc.scopeKey(scope);
+    set({ loading: true, scope });
+    const data = await svc.loadScope(scope);
+    // 防止并发切换（切书/切项目）时旧数据覆盖：只有仍是当前 scope（按 scope 键比对）才写入
+    const cur = get().scope;
+    if (cur && svc.scopeKey(cur) === key) {
       set({ clusters: data.clusters, nodes: data.nodes, edges: data.edges, loading: false });
     }
+  },
+
+  loadCanvas: async (bookId) => {
+    await get().loadScope({ kind: 'book', id: bookId });
   },
 
   addCluster: async (cluster, nodes, edges) => {
@@ -119,7 +128,10 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   consumeFollowup: () => set({ pendingFollowup: null }),
 
   updateClusterPosition: async (clusterId, x, y, locked = true) => {
-    await svc.updateClusterPosition(clusterId, x, y, locked);
+    // 难点2 写侧：project 镜头坐标写 canvas_layout（绝对），book 镜头写列；内存更新两镜头一致
+    const scope = get().scope;
+    if (scope?.kind === 'project') await svc.upsertLayout(scope, 'cluster', clusterId, x, y, locked);
+    else await svc.updateClusterPosition(clusterId, x, y, locked);
     set(state => ({
       clusters: state.clusters.map(c =>
         c.id === clusterId ? { ...c, positionX: x, positionY: y, positionLocked: locked } : c),
@@ -151,7 +163,10 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   },
 
   updateNodePosition: async (nodeId, x, y, locked = true) => {
-    await svc.updateNodePosition(nodeId, x, y, locked);
+    // 难点2 写侧：project 镜头坐标写 canvas_layout（绝对），book 镜头写列（相对簇）；内存更新两镜头一致
+    const scope = get().scope;
+    if (scope?.kind === 'project') await svc.upsertLayout(scope, 'node', nodeId, x, y, locked);
+    else await svc.updateNodePosition(nodeId, x, y, locked);
     set(state => ({
       nodes: state.nodes.map(n =>
         n.id === nodeId ? { ...n, positionX: x, positionY: y, positionLocked: locked } : n),
@@ -198,5 +213,5 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     });
   },
 
-  reset: () => set({ bookId: null, clusters: [], nodes: [], edges: [], pendingFocusClusterId: null, pendingScrollMessageId: null, pendingFollowup: null }),
+  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], pendingFocusClusterId: null, pendingScrollMessageId: null, pendingFollowup: null }),
 }));

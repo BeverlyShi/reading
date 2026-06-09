@@ -492,6 +492,7 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
     const cluster: CanvasCluster = {
       id: clusterId,
       bookId,
+      projectId: null,
       sourceMessageId: thread.sourceMessageId,
       sourceQuote: thread.sourceContent.slice(0, 500),
       title: final.title?.trim() || null,  // 簇主题：QA 对提炼所得（BEV-153）；空则未命名
@@ -506,6 +507,7 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
     const nodes: CanvasNode[] = final.nodes.map((n) => ({
       id: n.id,
       bookId,
+      projectId: null,
       clusterId,
       label: n.label,
       detail: n.detail,
@@ -518,6 +520,7 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
     const edges: CanvasEdge[] = final.edges.map(e => ({
       id: e.id,
       bookId,
+      projectId: null,
       sourceNodeId: e.sourceNodeId,
       targetNodeId: e.targetNodeId,
       sourceKind: 'node',
@@ -540,6 +543,7 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
           await addEdge({
             id: crypto.randomUUID(),
             bookId,
+            projectId: null,
             sourceNodeId: anchor!.nodeId,
             targetNodeId: root.id,
             sourceKind: 'node',
