@@ -91,7 +91,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
   const requestScrollToMessage = useCanvasStore(s => s.requestScrollToMessage);
   const requestFollowup = useCanvasStore(s => s.requestFollowup);
-  const { fitView, screenToFlowPosition } = useReactFlow();
+  const { fitView, screenToFlowPosition, setCenter, getNode } = useReactFlow();
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -806,21 +806,40 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     return () => clearTimeout(t);
   }, [rfNodes.length, fitView]);
 
-  // ── S3b：聚焦 + 高亮新簇 ─────────────────────────────────────────────────
-  // 时序关键：等自动摆放 effect 落库完成（簇已锁定/离开原点）后再 fitView，
-  // 否则会 fit 到旧坐标 (0,0) 再被摆放挪走，镜头闪烁。
+  // ── S3b：聚焦 + 高亮新簇（BEV-181 可读聚焦）────────────────────────────────
+  // 时序关键：等自动摆放 effect 落库完成（簇已锁定/离开原点）后再聚焦，
+  // 否则会聚焦到旧坐标 (0,0) 再被摆放挪走，镜头闪烁。
+  // 落点策略（取代旧 fitView「框住整簇」）：平移到新簇中心并放大到「能看清字」的
+  // 舒适缩放（~100%），仅当簇大到一屏放不下时才退回 fitZoom 框住整簇作兜底。
   useEffect(() => {
     if (!pendingFocus) return;
     const c = clusters.find(x => x.id === pendingFocus);
     // 仍处于「未摆放」态（未锁定且在原点）→ 等摆放完成后本 effect 会再次触发
     if (!c || (!c.positionLocked && c.positionX === 0 && c.positionY === 0)) return;
     const t = setTimeout(() => {
-      fitView({ nodes: [{ id: pendingFocus }], padding: 0.3, duration: 300 });
+      const node = getNode(pendingFocus);
+      const box = clusterBoxes.get(pendingFocus);
+      const vp = wrapperRef.current?.getBoundingClientRect();
+      if (node && box && vp) {
+        // 可读聚焦：簇中心（group 位置已吸收 offset）+ min(READABLE, fitZoom) 缩放
+        const READABLE = 1.0, PADDING = 0.18, MIN_Z = 0.2, MAX_Z = 2;
+        const availW = vp.width * (1 - 2 * PADDING);
+        const availH = vp.height * (1 - 2 * PADDING);
+        const fitZoom = Math.max(MIN_Z, Math.min(MAX_Z, Math.min(availW / box.width, availH / box.height)));
+        const zoom = Math.min(READABLE, fitZoom); // 够大就 100%，放不下才缩到框住整簇
+        const cx = node.position.x + box.width / 2;
+        const cy = node.position.y + box.height / 2;
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        setCenter(cx, cy, { zoom, duration: reduceMotion ? 0 : 600 });
+      } else {
+        // 兜底：拿不到节点/尺寸/视口时退回原「框住整簇」行为
+        fitView({ nodes: [{ id: pendingFocus }], padding: 0.3, duration: 300 });
+      }
       setHighlightClusterId(pendingFocus);
       consumeFocus();
     }, 0);
     return () => clearTimeout(t);
-  }, [pendingFocus, clusters, fitView, consumeFocus]);
+  }, [pendingFocus, clusters, clusterBoxes, fitView, setCenter, getNode, consumeFocus]);
 
   // 高亮短暂存在后自动清除
   useEffect(() => {
