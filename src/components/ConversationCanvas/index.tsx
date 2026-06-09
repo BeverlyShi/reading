@@ -369,6 +369,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
       id, bookId, projectId: null, clusterId: null, label: '',
       detail: { role: 'point', summary: '', sections: [] },
       nodeSource: 'user',
+      derivedFromNodeId: null, // 用户手建游离节点，非派生副本
       positionX: flowPos.x, positionY: flowPos.y, positionLocked: true,
       createdAt: Date.now(),
     };

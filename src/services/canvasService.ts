@@ -6,6 +6,7 @@
  * 沿用项目惯例：前端通过 @tauri-apps/plugin-sql 直接读写，isTauri() 守卫。
  */
 
+import { invoke } from '@tauri-apps/api/core';
 import { getDb } from './db';
 import { isTauri } from './env';
 
@@ -87,6 +88,8 @@ export interface CanvasNode {
   detail: NodeDetail | null;
   /** 节点来源（BEV-152）：'ai' 提炼 / 'user' 用户手动创建或修改；用于重新提炼覆盖前侦测 */
   nodeSource: EntitySource;
+  /** 派生溯源（BEV-172 / A-4）：project 锚副本指向被 fork 的原引用节点 id；null = 非派生副本 */
+  derivedFromNodeId: string | null;
   positionX: number;
   positionY: number;
   positionLocked: boolean;
@@ -127,7 +130,7 @@ interface ClusterRow {
 }
 interface NodeRow {
   id: string; book_id: string | null; project_id: string | null; cluster_id: string | null; label: string;
-  detail_json: string | null; node_source: string | null;
+  detail_json: string | null; node_source: string | null; derived_from_node_id: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface EdgeRow {
@@ -251,6 +254,7 @@ export function parseNodeDetail(raw: string | null): NodeDetail | null {
 const toNode = (r: NodeRow): CanvasNode => ({
   id: r.id, bookId: r.book_id, projectId: r.project_id, clusterId: r.cluster_id, label: r.label,
   detail: parseNodeDetail(r.detail_json), nodeSource: toEntitySource(r.node_source),
+  derivedFromNodeId: r.derived_from_node_id,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toEdge = (r: EdgeRow): CanvasEdge => ({
@@ -658,5 +662,105 @@ export async function insertEdge(edge: CanvasEdge, sharedDb?: DbLike): Promise<v
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [edge.id, edge.bookId, edge.projectId, edge.sourceNodeId, edge.targetNodeId, edge.sourceKind, edge.targetKind,
      edge.relationshipLabel, edge.relationshipType, edge.evidenceQuote, edge.edgeSource, edge.createdAt],
+  );
+}
+
+// ── BEV-172 / A-4：引用(live) 成员 + 派生副本(fork) + 项目内隐藏(exclude) ─────────
+
+/** project_node_overrides.kind 取值（DB 无 CHECK，由本层枚举校验，杜绝脏值） */
+export const OVERRIDE_KINDS = ['exclude', 'derive'] as const;
+export type OverrideKind = (typeof OVERRIDE_KINDS)[number];
+
+/**
+ * 加书入项目 = 建立 live 引用（成员层）。原书的内容节点经 loadProjectScope 实时纳入，不复制；
+ * 原书新增节点自动出现在项目。移除书的「降级」归 A-5（BEV-173），本函数只硬删成员行。
+ */
+export async function addBookToProject(projectId: string, bookId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `INSERT OR IGNORE INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)`,
+    [projectId, bookId, Date.now()],
+  );
+}
+
+/** 从项目移除一本书（硬删成员行，可逆=重加恢复 live 引用）。降级处理见 A-5。 */
+export async function removeBookFromProject(projectId: string, bookId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `DELETE FROM project_books WHERE project_id = ? AND book_id = ?`,
+    [projectId, bookId],
+  );
+}
+
+/**
+ * 议题1 派生（fork）：项目镜头下编辑一个引用节点的瞬间，把它复制为项目原生副本（带首次编辑内容），
+ * 原引用节点在本项目隐藏并指向副本，本项目研究边改连到副本——整个过程经 Rust 命令单事务原子完成。
+ * 返回构造好的副本 CanvasNode（供 store 即时替换内存）。
+ */
+export async function forkReferenceNode(
+  projectId: string,
+  originalNodeId: string,
+  label: string,
+  detail: NodeDetail | null,
+): Promise<CanvasNode> {
+  const copyId = crypto.randomUUID();
+  const now = Date.now();
+  const detailJson = detail ? JSON.stringify(detail) : null;
+  if (isTauri()) {
+    await invoke('fork_canvas_node', {
+      input: { projectId, originalNodeId, copyId, label, detailJson, createdAt: now, now },
+    });
+  }
+  return {
+    id: copyId,
+    bookId: null,
+    projectId,
+    clusterId: null,
+    label,
+    detail,
+    nodeSource: 'user',
+    derivedFromNodeId: originalNodeId,
+    positionX: 0,
+    positionY: 0,
+    positionLocked: false,
+    createdAt: now,
+  };
+}
+
+/** 撤销 fork：删副本 + 清 derive override + 还原研究边端点 → 恢复引用态。Rust 单事务原子。 */
+export async function unforkReferenceNode(projectId: string, originalNodeId: string): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('unfork_canvas_node', { input: { projectId, originalNodeId } });
+}
+
+/**
+ * 项目内隐藏一个引用节点（exclude）：写一条无副本的 override，项目视图隐藏该引用节点、原书不受影响。
+ * 单语句写入，无需 Rust 事务。可撤销（restoreExcludedNode）。
+ */
+export async function excludeReferenceNode(projectId: string, nodeId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const kind: OverrideKind = 'exclude';
+  await execWithRetry(
+    db,
+    `INSERT OR IGNORE INTO project_node_overrides
+       (project_id, original_node_id, kind, replacement_node_id, created_at)
+     VALUES (?, ?, ?, NULL, ?)`,
+    [projectId, nodeId, kind, Date.now()],
+  );
+}
+
+/** 撤销项目内隐藏：删除该 exclude override 行 → 引用节点重新出现在项目视图。 */
+export async function restoreExcludedNode(projectId: string, nodeId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `DELETE FROM project_node_overrides WHERE project_id = ? AND original_node_id = ? AND kind = 'exclude'`,
+    [projectId, nodeId],
   );
 }

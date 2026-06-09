@@ -12,7 +12,7 @@ import type { CanvasNode, NodeDetail, RelationshipType } from '@/services/canvas
 function makeNode(detail: NodeDetail | null): CanvasNode {
   return {
     id: 'n1', bookId: 'b1', projectId: null, clusterId: 'c1', label: '标题',
-    detail, nodeSource: 'ai', positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
+    detail, nodeSource: 'ai', derivedFromNodeId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
   };
 }
 const detail = (role: NodeDetail['role'], summary: string): NodeDetail => ({ role, summary, sections: [] });
