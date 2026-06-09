@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles, ChevronDown, ChevronRight, BookOpen, Trash2, RotateCcw } from 'lucide-react';
+import { Sparkles, ChevronDown, ChevronRight, BookOpen, Trash2, RotateCcw, AlertTriangle } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -27,7 +27,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { extractLogicGraph, reviseLogicGraph, pickClusterRoot, type ExtractedGraph } from '@/services/canvasExtractService';
-import { isMessageExtracted } from '@/services/canvasService';
+import { isMessageExtracted, messageClusterHasUserEdits } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { CanvasDraftBubble } from '@/components/ConversationCanvas/CanvasDraftBubble';
@@ -123,6 +123,9 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
   // BEV-141：删除本次对话的二次确认弹窗
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
+  // BEV-165 P0：重新提炼覆盖前确认——待确认的目标消息（簇内有手动改动才弹）
+  const [pendingReextract, setPendingReextract] = useState<AIChatMessage | null>(null);
+
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const addCluster = useCanvasStore(s => s.addCluster);
   const removeCluster = useCanvasStore(s => s.removeCluster);
@@ -166,6 +169,7 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
     setDraftThread(null);
     setExtractedIds(new Set());
     setExtractNotice(null);
+    setPendingReextract(null);
   }, [book.id]);
 
   // 同步外部 initialContext
@@ -354,6 +358,26 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
       setExtractNotice({ messageId: message.id, text: `提炼失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` });
     }
   }, [draftThread, bookCtx]);
+
+  // ── BEV-165 P0：重新提炼覆盖前确认 ──────────────────────────────────────────
+  // 提炼入口（按钮触发）：该回答对应的簇里若有「用户手动添加 / 修改」的节点，重新提炼应用时
+  // 会覆盖这些改动，故先弹确认；纯 AI、没动过的簇直接进试衣间，不打扰。
+  const requestExtract = useCallback((message: AIChatMessage) => {
+    if (draftThread) return; // 同一时间只允许一条草图会话
+    const { clusters, nodes } = useCanvasStore.getState();
+    if (messageClusterHasUserEdits(clusters, nodes, message.id)) {
+      setPendingReextract(message);
+      return;
+    }
+    handleExtract(message);
+  }, [draftThread, handleExtract]);
+
+  // 弹窗「继续重新提炼」：确认后照常进试衣间（后续应用时覆盖，用户已知情）
+  const handleConfirmReextract = useCallback(() => {
+    const message = pendingReextract;
+    setPendingReextract(null);
+    if (message) handleExtract(message);
+  }, [pendingReextract, handleExtract]);
 
   // ── BEV-141：草图阶段「重新生成」整张图（不必输入文字），从来源消息重抽 ────────
   const handleRegenerateDraft = useCallback(async () => {
@@ -580,7 +604,7 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
                     key={msg.id}
                     message={msg}
                     anchor={anchorByMessageRef.current.get(msg.id)}
-                    onExtract={handleExtract}
+                    onExtract={requestExtract}
                     drafting={draftThread?.sourceMessageId === msg.id}
                     draftActive={correctionMode}
                     justExtracted={extractedIds.has(msg.id)}
@@ -687,6 +711,39 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
                 className="rounded-[9px] bg-[#e5484d] px-4 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#d93b40]"
               >
                 删除
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* BEV-165 P0：重新提炼覆盖确认（仅簇内有手动改动时弹；样式同「删除本次对话」） */}
+      <Dialog open={pendingReextract !== null} onOpenChange={open => { if (!open) setPendingReextract(null); }}>
+        <DialogContent showCloseButton={false} className="sm:max-w-[340px] gap-0 p-[18px] rounded-[14px]">
+          <div className="flex flex-col items-center text-center">
+            <div className="mb-2 flex items-center justify-center gap-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#e5484d]/10">
+                <AlertTriangle className="h-4 w-4 text-[#e5484d]" />
+              </span>
+              <DialogTitle className="text-[15px] font-semibold tracking-[-0.005em]">重新提炼会覆盖你的手动改动？</DialogTitle>
+            </div>
+            <DialogDescription className="text-[12.5px] leading-relaxed text-foreground/70">
+              该图块里有你手动添加 / 修改的内容，重新提炼应用后会被替换，此操作不可恢复。
+            </DialogDescription>
+            <div className="mt-4 flex justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPendingReextract(null)}
+                className="rounded-[9px] border border-border px-4 py-1.5 text-[13px] font-medium text-foreground/80 transition-colors hover:bg-foreground/[0.04]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmReextract}
+                className="rounded-[9px] bg-[#e5484d] px-4 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#d93b40]"
+              >
+                继续重新提炼
               </button>
             </div>
           </div>
