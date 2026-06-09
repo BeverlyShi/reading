@@ -26,7 +26,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { extractLogicGraph, reviseLogicGraph, pickClusterRoot, type ExtractedGraph } from '@/services/canvasExtractService';
+import { extractLogicGraph, reviseLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
 import { isMessageExtracted, messageClusterHasUserEdits } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
@@ -87,6 +87,8 @@ interface DraftThread {
   /** 落库进行中 */
   applying: boolean;
   error: string | null;
+  /** BEV-165 首版草图提速：当前生成中的实时进度（已识别的主题 / 节点名）；非生成态为 null */
+  progress: ExtractProgress | null;
 }
 
 /** 取草图会话里最近一版「已生成」的图 */
@@ -336,11 +338,14 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
       busy: true,
       applying: false,
       error: null,
+      progress: null,
     });
     try {
       // 簇主题提炼：把「该回答的前一条用户提问 + 回答」一起喂模型，多产出一句 title
       const question = precedingQuestion(messagesRef.current, message.id);
-      const g = await extractLogicGraph(message.content, bookCtx, question);
+      const onProgress = (p: ExtractProgress) =>
+        setDraftThread(prev => prev && prev.sourceMessageId === message.id ? { ...prev, progress: p } : prev);
+      const g = await extractLogicGraph(message.content, bookCtx, question, onProgress);
       if (g.nodes.length === 0) {
         setDraftThread(null);
         setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的逻辑结构' });
@@ -389,10 +394,13 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
       turns: [{ requestText: '重新生成', graph: null, version: 1 }],
       busy: true,
       error: null,
+      progress: null,
     });
     try {
       const question = precedingQuestion(messagesRef.current, thread.sourceMessageId);
-      const g = await extractLogicGraph(thread.sourceContent, bookCtx, question);
+      const onProgress = (p: ExtractProgress) =>
+        setDraftThread(prev => prev && prev.sourceMessageId === thread.sourceMessageId ? { ...prev, progress: p } : prev);
+      const g = await extractLogicGraph(thread.sourceContent, bookCtx, question, onProgress);
       if (g.nodes.length === 0) {
         setDraftThread(null);
         setExtractNotice({ messageId: thread.sourceMessageId, text: '本条回复未找到可提炼的逻辑结构' });
@@ -422,9 +430,12 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
       turns: [...thread.turns, { requestText: text, graph: null, version: nextVersion }],
       busy: true,
       error: null,
+      progress: null,
     });
     try {
-      const g = await reviseLogicGraph(prevGraph, text, bookCtx);
+      const onProgress = (p: ExtractProgress) =>
+        setDraftThread(prev => prev && prev.sourceMessageId === thread.sourceMessageId ? { ...prev, progress: p } : prev);
+      const g = await reviseLogicGraph(prevGraph, text, bookCtx, onProgress);
       if (g.nodes.length === 0) {
         // 重出为空 → 撤回这次修正轮，提示
         setDraftThread(prev => prev && ({ ...prev, turns: prev.turns.slice(0, -1), busy: false, error: '重出结果为空，已撤回这次修正' }));
@@ -631,6 +642,7 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
                         <CanvasDraftBubble
                           graph={turn.graph}
                           version={turn.version}
+                          progress={isLast ? draftThread.progress : null}
                           active={isLast && !!turn.graph && !draftThread.applying}
                           applying={draftThread.applying}
                           canUndo={readyVersions > 1}

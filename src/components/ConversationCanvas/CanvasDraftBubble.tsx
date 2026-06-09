@@ -22,12 +22,14 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Sparkles, Undo2, Loader2, X, RotateCcw } from 'lucide-react';
-import type { ExtractedGraph } from '@/services/canvasExtractService';
+import type { ExtractedGraph, ExtractProgress } from '@/services/canvasExtractService';
 import { layoutCluster } from './canvasLayout';
 
 interface CanvasDraftBubbleProps {
   /** 该版草图的结构数据；null = 正在生成（抽取 / 重出中） */
   graph: ExtractedGraph | null;
+  /** BEV-165 首版草图提速：生成中的实时进度（已识别主题 / 节点名）；仅 graph 为 null 时展示 */
+  progress?: ExtractProgress | null;
   /** 版本号：1 = 首次提炼，>1 = 第 N 版重出 */
   version: number;
   /** 是否为最新且可操作的一版（显示操作行）；历史版本为只读缩略 */
@@ -64,7 +66,7 @@ function DraftNodeComp({ data }: NodeProps<DraftNode>) {
 const NODE_TYPES: NodeTypes = { draft: DraftNodeComp as NodeTypes[string] };
 
 export function CanvasDraftBubble({
-  graph, version, active, applying = false, canUndo = false, onApply, onUndo, onRegenerate, onDiscard,
+  graph, progress, version, active, applying = false, canUndo = false, onApply, onUndo, onRegenerate, onDiscard,
 }: CanvasDraftBubbleProps) {
   // 与画布共用同一套分层布局 → 草图所见 = 落库所存
   const positions = useMemo(() => (graph ? layoutCluster(graph.nodes, graph.edges) : {}), [graph]);
@@ -119,6 +121,32 @@ export function CanvasDraftBubble({
           </button>
         )}
       </div>
+
+      {/* BEV-165 首版草图提速：生成中实时进度（主题先出 → 概念名一个个冒出），替代零反馈的死等 */}
+      {!graph && progress && (progress.title || progress.labels.length > 0) && (
+        <div className="px-3 py-2.5 space-y-2">
+          {progress.title && (
+            <div className="text-xs text-foreground">
+              <span className="text-muted-foreground">主题：</span>{progress.title}
+            </div>
+          )}
+          {progress.labels.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] text-muted-foreground">已识别概念 · {progress.labels.length}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {progress.labels.map((label, i) => (
+                  <span
+                    key={`${label}-${i}`}
+                    className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-foreground/80"
+                  >
+                    {label}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 轻量方框骨架（只读缩略） */}
       {graph && (
