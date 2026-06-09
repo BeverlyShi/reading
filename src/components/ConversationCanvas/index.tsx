@@ -44,13 +44,15 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Trash2, Plus, BoxSelect, Group } from 'lucide-react';
+import { Trash2, Plus, BoxSelect } from 'lucide-react';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
+import { PendingClusterBoxComp } from './PendingClusterBox';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import { RelationPicker } from './RelationPicker';
 import {
-  computeClusterBox, staggerPosition, computeAutoPlacement, type ClusterBox,
+  computeClusterBox, estimateCollapsedSize, staggerPosition, computeAutoPlacement,
+  CLUSTER_PADDING, type ClusterBox,
 } from './canvasLayout';
 import { REL_LABEL_CN, type CanvasCluster, type CanvasNode, type NodeDetail, type RelationshipType } from '@/services/canvasService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
@@ -59,6 +61,7 @@ import { getCanvasSkipDeleteConfirm, saveCanvasSkipDeleteConfirm } from '@/servi
 const NODE_TYPES: NodeTypes = {
   clusterGroup: ClusterGroupNodeComp as NodeTypes[string],
   canvasNode: CanvasNodeComp as NodeTypes[string],
+  pendingClusterBox: PendingClusterBoxComp as NodeTypes[string],
 };
 
 interface ConversationCanvasProps {
@@ -535,6 +538,21 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [selectedNodeId, handleDeleteNode]);
 
+  // BEV-178：框选 ≥2 个游离节点后按 Enter → 直接成簇（替代「成簇」按钮）。
+  // 用 Enter 而非 Delete/Backspace：后者已是删除快捷键，语义反向且易误操作。输入/编辑态不误触。
+  useEffect(() => {
+    if (selectedFreeIds.size < 2) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter') return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      e.preventDefault();
+      handleFormCluster();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedFreeIds, handleFormCluster]);
+
   // 每簇的包围盒（含 offsetX/Y），渲染与拖拽落库共用
   const clusterBoxes = useMemo(() => {
     const m = new Map<string, ClusterBox>();
@@ -654,8 +672,38 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
       });
     }
 
+    // BEV-178：框选 ≥2 个游离节点松手后，留一个「刚好包住选中节点」的待成簇框（呼吸态 + 按 ⏎ 提示）。
+    // 纯展示节点：低层、不可选/不可拖、pointer-events:none（组件内），按 Enter 才成簇。
+    const pendingBoxNodes: Node[] = [];
+    if (selectedFreeIds.size >= 2) {
+      const picked = nodes.filter(n => n.clusterId === null && selectedFreeIds.has(n.id));
+      if (picked.length >= 2) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const n of picked) {
+          const { w, h } = estimateCollapsedSize(n);
+          minX = Math.min(minX, n.positionX);
+          minY = Math.min(minY, n.positionY);
+          maxX = Math.max(maxX, n.positionX + w);
+          maxY = Math.max(maxY, n.positionY + h);
+        }
+        pendingBoxNodes.push({
+          id: '__pending_cluster_box__',
+          type: 'pendingClusterBox',
+          position: { x: minX - CLUSTER_PADDING, y: minY - CLUSTER_PADDING },
+          data: { count: picked.length },
+          zIndex: 1, // 簇底(0) < 待成簇框(1) ≈ 连线，恒低于节点卡(2)，不遮挡节点内容
+          // pointer-events:none 让框不拦截鼠标——下方节点照常可点、可框选
+          style: { width: maxX - minX + CLUSTER_PADDING * 2, height: maxY - minY + CLUSTER_PADDING * 2, pointerEvents: 'none' },
+          selectable: false,
+          draggable: false,
+          deletable: false,
+          focusable: false,
+        });
+      }
+    }
+
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
-    return [...groups, ...children, ...freeNodes];
+    return [...groups, ...pendingBoxNodes, ...children, ...freeNodes];
   }, [clusters, nodes, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, expandedIds, autoFocusNodeId, autoEditClusterId, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
 
   const rfEdges: Edge[] = useMemo(() => {
@@ -859,7 +907,8 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         <Controls showInteractive={false} />
       </ReactFlow>
 
-      {/* BEV-153：框选工具条（左上）——「框选」模式切换 + 选中 ≥2 个游离节点时「成簇」 */}
+      {/* BEV-153：框选工具条（左上）——「框选」模式切换。
+          BEV-178：选 ≥2 个游离节点松手后，提示改为画布上的「待成簇框」（呼吸态 + 按 ⏎ 标签），不再在此处显示。 */}
       <div className="absolute left-3 top-3 z-10 flex items-center gap-2">
         <Button
           variant={boxSelectMode ? 'default' : 'outline'}
@@ -870,11 +919,6 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         >
           <BoxSelect className="h-3.5 w-3.5" /> 框选
         </Button>
-        {selectedFreeIds.size >= 2 && (
-          <Button size="sm" className="h-8 gap-1.5 rounded-lg shadow-sm" onClick={handleFormCluster}>
-            <Group className="h-3.5 w-3.5" /> 成簇（{selectedFreeIds.size}）
-          </Button>
-        )}
       </div>
 
       {/* BEV-153：右键空白处「新建节点」菜单（方案 B）。节点的编辑/删除走卡内就地交互。 */}
