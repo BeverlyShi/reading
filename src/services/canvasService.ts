@@ -28,6 +28,12 @@ export const scopeKey = (s: CanvasScope): string => `${s.kind}:${s.id}`;
 export type EntitySource = 'ai' | 'user';
 /** 连线端点类型：连的是节点还是簇（BEV-152，支撑簇连线 BEV-154） */
 export type EndpointKind = 'node' | 'cluster';
+/**
+ * 接地状态（BEV-173 / A-5，读时派生、不落库）：project 锚研究节点的来源书是否还在项目里。
+ * grounded=来源齐全 / partial=部分来源缺失 / ungrounded=出处全失（未接地）。
+ * 无来源映射的节点不标（视为 grounded）。
+ */
+export type Grounding = 'grounded' | 'partial' | 'ungrounded';
 
 // ── 富节点结构化分区（C 方案 BEV-128 / S1）──────────────────────────────────────
 // concept = 核心概念富节点 | point = 机制/论点节点（任何 role 都可携带 sections）
@@ -90,6 +96,8 @@ export interface CanvasNode {
   nodeSource: EntitySource;
   /** 派生溯源（BEV-172 / A-4）：project 锚副本指向被 fork 的原引用节点 id；null = 非派生副本 */
   derivedFromNodeId: string | null;
+  /** 接地状态（BEV-173 / A-5，读时派生）：仅 project 镜头下有来源映射的研究节点才标；其余 undefined */
+  grounding?: Grounding;
   positionX: number;
   positionY: number;
   positionLocked: boolean;
@@ -357,7 +365,71 @@ async function loadProjectScope(db: DbLike, projectId: string): Promise<CanvasDa
     const l = layout.get(`${kind}:${it.id}`);
     return l ? { ...it, positionX: l.x, positionY: l.y, positionLocked: !!l.locked } : it;
   });
-  return { clusters: overlay(data.clusters, 'cluster'), nodes: overlay(data.nodes, 'node'), edges: data.edges };
+  const grounding = await computeGrounding(db, projectId, data.nodes);
+  const nodes = overlay(data.nodes, 'node').map(n => {
+    const g = grounding.get(n.id);
+    return g ? { ...n, grounding: g } : n;
+  });
+  return { clusters: overlay(data.clusters, 'cluster'), nodes, edges: data.edges };
+}
+
+/**
+ * 接地判定（A-5，读时派生）：对 project 锚研究节点，按其来源书是否仍是项目 live 成员，
+ * 标 grounded / partial / ungrounded。两类来源映射：
+ *   - fork 派生副本 → `derived_from_node_id` 指向的原节点的 `book_id`（单源）。
+ *   - 多源归纳 → `synthesis_sources` 行（现表空 → 暂不触发，等 D/E 写入后自动生效）。
+ * 无来源映射的节点不返回（视为 grounded）。仅返回需标注的节点 id → 状态。
+ */
+async function computeGrounding(
+  db: DbLike, projectId: string, nodes: CanvasNode[],
+): Promise<Map<string, Grounding>> {
+  const result = new Map<string, Grounding>();
+  const projNodes = nodes.filter(n => n.projectId != null);
+  if (projNodes.length === 0) return result;
+
+  const memberRows = await db.select<Array<{ book_id: string }>>(
+    'SELECT book_id FROM project_books WHERE project_id = ?', [projectId],
+  );
+  const memberBooks = new Set(memberRows.map(r => r.book_id));
+
+  // fork 副本：查原节点的 book_id 与软删态
+  const derivedIds = projNodes.map(n => n.derivedFromNodeId).filter((x): x is string => !!x);
+  const origByDerived = new Map<string, { bookId: string | null; isDeleted: number }>();
+  if (derivedIds.length) {
+    const ph = derivedIds.map(() => '?').join(',');
+    const rows = await db.select<Array<{ id: string; book_id: string | null; is_deleted: number }>>(
+      `SELECT id, book_id, is_deleted FROM canvas_nodes WHERE id IN (${ph})`, derivedIds,
+    );
+    for (const r of rows) origByDerived.set(r.id, { bookId: r.book_id, isDeleted: r.is_deleted });
+  }
+
+  // 多源归纳：synthesis_sources 行（按 synth 节点聚合来源书）
+  const projIds = projNodes.map(n => n.id);
+  const sourcesByNode = new Map<string, string[]>();
+  {
+    const ph = projIds.map(() => '?').join(',');
+    const rows = await db.select<Array<{ synth_node_id: string; book_id: string }>>(
+      `SELECT synth_node_id, book_id FROM synthesis_sources WHERE synth_node_id IN (${ph})`, projIds,
+    );
+    for (const r of rows) {
+      const a = sourcesByNode.get(r.synth_node_id) ?? [];
+      a.push(r.book_id);
+      sourcesByNode.set(r.synth_node_id, a);
+    }
+  }
+
+  for (const n of projNodes) {
+    const srcs = sourcesByNode.get(n.id);
+    if (srcs && srcs.length) {
+      const live = srcs.filter(b => memberBooks.has(b)).length;
+      result.set(n.id, live === 0 ? 'ungrounded' : live === srcs.length ? 'grounded' : 'partial');
+    } else if (n.derivedFromNodeId) {
+      const orig = origByDerived.get(n.derivedFromNodeId);
+      const ok = !!orig && orig.bookId != null && orig.isDeleted === 0 && memberBooks.has(orig.bookId);
+      result.set(n.id, ok ? 'grounded' : 'ungrounded');
+    }
+  }
+  return result;
 }
 
 /** 某条 AI 消息是否已被提炼过（按钮初始态用） */
@@ -694,6 +766,47 @@ export async function removeBookFromProject(projectId: string, bookId: string): 
     `DELETE FROM project_books WHERE project_id = ? AND book_id = ?`,
     [projectId, bookId],
   );
+}
+
+/** 删书影响（BEV-173 / A-5，读，供 BEV-158 影响预览弹窗）：受影响项目 + 归纳节点 / 连线计数。 */
+export interface BookDeletionImpact {
+  projects: string[];
+  affectedSynthNodes: number;
+  affectedEdges: number;
+}
+
+/**
+ * 删一本书前查影响面：哪些项目引用它、受影响的研究节点数（fork 副本 ∪ synthesis_sources 含本书）、
+ * 受影响的跨范围连线数（project 锚边端点为本书 book 锚节点）。纯读，不改任何数据。
+ */
+export async function getBookDeletionImpact(bookId: string): Promise<BookDeletionImpact> {
+  if (!isTauri()) return { projects: [], affectedSynthNodes: 0, affectedEdges: 0 };
+  const db = await getDb();
+  const projRows = await db.select<Array<{ project_id: string }>>(
+    'SELECT project_id FROM project_books WHERE book_id = ?', [bookId],
+  );
+  const synthRows = await db.select<Array<{ n: number }>>(
+    `SELECT COUNT(*) AS n FROM (
+       SELECT id FROM canvas_nodes
+         WHERE project_id IS NOT NULL AND is_deleted = 0
+           AND derived_from_node_id IN (SELECT id FROM canvas_nodes WHERE book_id = ?)
+       UNION
+       SELECT synth_node_id AS id FROM synthesis_sources WHERE book_id = ?
+     )`,
+    [bookId, bookId],
+  );
+  const edgeRows = await db.select<Array<{ n: number }>>(
+    `SELECT COUNT(*) AS n FROM canvas_edges
+       WHERE project_id IS NOT NULL AND is_deleted = 0
+         AND ( (source_kind = 'node' AND source_node_id IN (SELECT id FROM canvas_nodes WHERE book_id = ?))
+            OR (target_kind = 'node' AND target_node_id IN (SELECT id FROM canvas_nodes WHERE book_id = ?)) )`,
+    [bookId, bookId],
+  );
+  return {
+    projects: projRows.map(r => r.project_id),
+    affectedSynthNodes: synthRows[0]?.n ?? 0,
+    affectedEdges: edgeRows[0]?.n ?? 0,
+  };
 }
 
 /**
