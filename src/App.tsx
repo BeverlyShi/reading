@@ -3,11 +3,14 @@ import './App.css';
 import { BookshelfPage } from './pages/BookshelfPage';
 import { ReaderPage } from './pages/ReaderPage';
 import { VocabularyPage } from './pages/VocabularyPage';
+import { ProjectsPage } from './pages/ProjectsPage';
+import { WorkspacePage } from './pages/WorkspacePage';
 import { DevSearchPage } from './pages/__DevSearchPage'; // 临时：BEV-41 验收，验收后删
 import { Toaster } from '@/components/ui/sonner';
-import { Library, BookMarked, Search, Settings } from 'lucide-react';
+import { Library, BookMarked, Search, Settings, FolderKanban } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
+import { useWorkspaceMockStore } from '@/stores/workspaceMockStore';
 
 // 临时：BEV-41 验收入口，仅开发环境显示，验收后连同 __DevSearchPage 一起删除
 const DEV_SEARCH = import.meta.env.DEV;
@@ -16,9 +19,11 @@ type AppView =
   | { page: 'bookshelf' }
   | { page: 'reader'; bookId: string }
   | { page: 'vocabulary' }
+  | { page: 'projects' }
+  | { page: 'workspace' }
   | { page: 'devsearch' };
 
-type TabbedPage = 'bookshelf' | 'vocabulary' | 'devsearch';
+type TabbedPage = 'bookshelf' | 'vocabulary' | 'projects' | 'devsearch';
 
 function NavItem({
   icon,
@@ -59,6 +64,7 @@ function App() {
   const isTabbed =
     view.page === 'bookshelf' ||
     view.page === 'vocabulary' ||
+    view.page === 'projects' ||
     view.page === 'devsearch';
 
   const activePage = isTabbed ? (view.page as TabbedPage) : null;
@@ -75,6 +81,12 @@ function App() {
                 active={activePage === 'bookshelf'}
                 onClick={() => setView({ page: 'bookshelf' })}
                 label="书架"
+              />
+              <NavItem
+                icon={<FolderKanban className="h-[18px] w-[18px]" />}
+                active={activePage === 'projects'}
+                onClick={() => setView({ page: 'projects' })}
+                label="项目"
               />
               <NavItem
                 icon={<BookMarked className="h-[18px] w-[18px]" />}
@@ -110,6 +122,9 @@ function App() {
             {view.page === 'vocabulary' && (
               <VocabularyPage />
             )}
+            {view.page === 'projects' && (
+              <ProjectsPage onOpenWorkspace={() => setView({ page: 'workspace' })} />
+            )}
             {view.page === 'devsearch' && (
               <DevSearchPage />
             )}
@@ -121,6 +136,15 @@ function App() {
         <ReaderPage
           bookId={view.bookId}
           onClose={() => setView({ page: 'bookshelf' })}
+        />
+      )}
+      {view.page === 'workspace' && (
+        <WorkspacePage
+          onClose={() => {
+            // 返回进入来源页（AC7）：独立书来自内容库，项目来自项目列表
+            const origin = useWorkspaceMockStore.getState().origin;
+            setView({ page: origin === 'bookshelf' ? 'bookshelf' : 'projects' });
+          }}
         />
       )}
       <Toaster />
