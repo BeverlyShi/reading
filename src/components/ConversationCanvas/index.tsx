@@ -87,6 +87,8 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const removeNode = useCanvasStore(s => s.removeNode);
   const pendingFocus = useCanvasStore(s => s.pendingFocusClusterId);
   const consumeFocus = useCanvasStore(s => s.consumeFocus);
+  // BEV-174：刚提炼落地的新簇 id（持续「新」标 + 虚线发光框，由 store 在用户编辑/撤销/切书时清）
+  const recentClusterId = useCanvasStore(s => s.recentClusterId);
   const requestScrollToMessage = useCanvasStore(s => s.requestScrollToMessage);
   const requestFollowup = useCanvasStore(s => s.requestFollowup);
   const { fitView, screenToFlowPosition } = useReactFlow();
@@ -113,6 +115,9 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const [selectedCard, setSelectedCard] = useState<CanvasCardSelection | null>(null);
   // 新簇加入后的短暂高亮（S3b）
   const [highlightClusterId, setHighlightClusterId] = useState<string | null>(null);
+  // BEV-174：用户点击查看后隐藏新簇的「新」标 + 虚线框。与撤销令牌（recentClusterId）解耦——
+  // 点击 = 已看到，不等于接受；「撤销此次」仍只在编辑新簇 / 再提炼 / 切书时才失效。
+  const [dismissedNewId, setDismissedNewId] = useState<string | null>(null);
   // C3：连线分析中的临时边（dashed「分析中…」），落定/取消后清除
   const [pendingEdge, setPendingEdge] = useState<{ source: string; target: string } | null>(null);
   // C3：检索无证据 / AI 判无关系时的手动关系回退（携带用户拖拽的两端 node_id）
@@ -201,6 +206,10 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     // 单击任一节点 = 结束上一次框选（避免「成簇」按钮残留）
     boxSelectionRef.current = new Set();
     setSelectedFreeIds(prev => (prev.size ? new Set() : prev));
+    // BEV-174：点击新簇 / 其节点 = 已看到 → 清掉「新」标 + 虚线框（撤销令牌不受影响）
+    const recent = useCanvasStore.getState().recentClusterId;
+    const clickedClusterId = node.type === 'clusterGroup' ? node.id : node.parentId ?? null;
+    if (recent && clickedClusterId === recent) setDismissedNewId(recent);
     if (node.type === 'clusterGroup') {
       setSelectedClusterId(node.id);
       setSelectedNodeId(null);
@@ -603,6 +612,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
           onRequestDelete: requestDeleteCluster,
           isSelected: selectedClusterId === cluster.id,
           isHighlighted: highlightClusterId === cluster.id,
+          isNew: recentClusterId === cluster.id && dismissedNewId !== cluster.id,
           title: cluster.title ?? '',
           onSaveTitle: handleSaveClusterTitle,
           autoEditTitle: autoEditClusterId === cluster.id,
@@ -707,7 +717,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, expandedIds, autoFocusNodeId, autoEditClusterId, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
+  }, [clusters, nodes, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
 
   const rfEdges: Edge[] = useMemo(() => {
     const list: Edge[] = edges.map(e => {

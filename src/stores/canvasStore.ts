@@ -18,6 +18,9 @@ interface CanvasStore {
   loading: boolean;
   /** 刚添加、待画布聚焦/高亮的簇 id（S3b：对话 → 画布即时反馈）。由消费方 fitView 后 consumeFocus 清空 */
   pendingFocusClusterId: string | null;
+  /** BEV-174 落地聚焦：刚提炼落地、画布上打「新」标 + 虚线发光框的簇 id。
+   *  用户编辑该簇 / 下一次提炼 / 切书即清（与对话侧「撤销此次」同生命周期）。 */
+  recentClusterId: string | null;
   /** 待左栏对话滚动定位的消息 id（S3 BEV-130：画布富节点「来自对话」→ 对话）。ChatPanel 消费后 consumeScrollToMessage 清空 */
   pendingScrollMessageId: string | null;
   /** 待左栏对话发起「深入追问」的锚点（S5 BEV-132：画布节点「深入追问」→ 对话）。ChatPanel 消费后 consumeFollowup 清空 */
@@ -27,8 +30,9 @@ interface CanvasStore {
   loadScope: (scope: CanvasScope) => Promise<void>;
   /** 载入某本书的画布数据（薄封装，内部走 book 镜头；保留供现有消费方使用） */
   loadCanvas: (bookId: string) => Promise<void>;
-  /** 原子写入一个簇及其节点、簇内边，并更新内存 */
-  addCluster: (cluster: CanvasCluster, nodes: CanvasNode[], edges: CanvasEdge[]) => Promise<void>;
+  /** 原子写入一个簇及其节点、簇内边，并更新内存。
+   *  opts.markRecent=false：不打「新」标（BEV-174「撤销此次」复原旧簇时用，复原的旧簇不该再被当作新内容）。 */
+  addCluster: (cluster: CanvasCluster, nodes: CanvasNode[], edges: CanvasEdge[], opts?: { markRecent?: boolean }) => Promise<void>;
   /** 写入一条边（C3 跨簇手动连线 / BEV-154 簇连线）：落库 + 同步内存 */
   addEdge: (edge: CanvasEdge) => Promise<void>;
   /** 删除一条边（BEV-154 点选连线删除）：落库 + 同步内存 */
@@ -37,6 +41,8 @@ interface CanvasStore {
   updateEdgeRelation: (edgeId: string, relationshipType: CanvasEdge['relationshipType'], relationshipLabel: string | null) => Promise<void>;
   /** 消费聚焦信号：画布完成 fitView/高亮后清空，避免重复触发 */
   consumeFocus: () => void;
+  /** 清除「新」标（BEV-174：对话侧撤销令牌失效 / 切书时同步清画布角标与虚线框） */
+  clearRecentCluster: () => void;
   /** 画布侧请求左栏对话滚动定位到某条消息（富节点「来自对话」入口触发） */
   requestScrollToMessage: (messageId: string) => void;
   /** 消费滚动定位信号：ChatPanel 滚动完成后清空 */
@@ -72,6 +78,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   edges: [],
   loading: false,
   pendingFocusClusterId: null,
+  recentClusterId: null,
   pendingScrollMessageId: null,
   pendingFollowup: null,
 
@@ -90,14 +97,17 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     await get().loadScope({ kind: 'book', id: bookId });
   },
 
-  addCluster: async (cluster, nodes, edges) => {
+  addCluster: async (cluster, nodes, edges, opts) => {
     await svc.insertCluster(cluster, nodes, edges);
+    const markRecent = opts?.markRecent ?? true;
     set(state => ({
       clusters: [...state.clusters, cluster],
       nodes: [...state.nodes, ...nodes],
       edges: [...state.edges, ...edges],
       // 收口点：通知画布自动打开右栏并聚焦/高亮这个新簇
       pendingFocusClusterId: cluster.id,
+      // BEV-174：打「新」标（虚线发光框 + 角标）；复原旧簇时 markRecent=false 不标
+      recentClusterId: markRecent ? cluster.id : state.recentClusterId,
     }));
   },
 
@@ -121,6 +131,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
 
   consumeFocus: () => set({ pendingFocusClusterId: null }),
 
+  clearRecentCluster: () => set({ recentClusterId: null }),
+
   requestScrollToMessage: (messageId) => set({ pendingScrollMessageId: messageId }),
   consumeScrollToMessage: () => set({ pendingScrollMessageId: null }),
 
@@ -143,6 +155,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     await svc.updateClusterTitle(clusterId, title);
     set(state => ({
       clusters: state.clusters.map(c => c.id === clusterId ? { ...c, title: next } : c),
+      // BEV-174：用户改了新簇主题 → 视为已接受，撤掉「新」标
+      ...(state.recentClusterId === clusterId ? { recentClusterId: null } : {}),
     }));
   },
 
@@ -167,34 +181,53 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     const scope = get().scope;
     if (scope?.kind === 'project') await svc.upsertLayout(scope, 'node', nodeId, x, y, locked);
     else await svc.updateNodePosition(nodeId, x, y, locked);
-    set(state => ({
-      nodes: state.nodes.map(n =>
-        n.id === nodeId ? { ...n, positionX: x, positionY: y, positionLocked: locked } : n),
-    }));
+    set(state => {
+      // BEV-174：簇自动摆放走的是 updateClusterPosition，不经过此函数 → 这里命中必是用户拖节点 → 清「新」标
+      const node = state.nodes.find(n => n.id === nodeId);
+      const clearRecent = !!state.recentClusterId && node?.clusterId === state.recentClusterId;
+      return {
+        nodes: state.nodes.map(n =>
+          n.id === nodeId ? { ...n, positionX: x, positionY: y, positionLocked: locked } : n),
+        ...(clearRecent ? { recentClusterId: null } : {}),
+      };
+    });
   },
 
   addNode: async (node) => {
     await svc.insertNode(node);
-    set(state => ({ nodes: [...state.nodes, node] }));
+    set(state => ({
+      nodes: [...state.nodes, node],
+      ...(state.recentClusterId && node.clusterId === state.recentClusterId ? { recentClusterId: null } : {}),
+    }));
   },
 
   updateNodeContent: async (nodeId, label, detail) => {
     await svc.updateNode(nodeId, label, detail);
-    set(state => ({
-      nodes: state.nodes.map(n =>
-        n.id === nodeId ? { ...n, label, detail, nodeSource: 'user' } : n),
-    }));
+    set(state => {
+      const node = state.nodes.find(n => n.id === nodeId);
+      const clearRecent = !!state.recentClusterId && node?.clusterId === state.recentClusterId;
+      return {
+        nodes: state.nodes.map(n =>
+          n.id === nodeId ? { ...n, label, detail, nodeSource: 'user' } : n),
+        ...(clearRecent ? { recentClusterId: null } : {}),
+      };
+    });
   },
 
   removeNode: async (nodeId) => {
     await svc.deleteNode(nodeId);
-    set(state => ({
-      nodes: state.nodes.filter(n => n.id !== nodeId),
-      // 端点命中即删：删节点连带删它身上的边（kind=node 且端点 id 命中）
-      edges: state.edges.filter(e =>
-        !(e.sourceKind === 'node' && e.sourceNodeId === nodeId) &&
-        !(e.targetKind === 'node' && e.targetNodeId === nodeId)),
-    }));
+    set(state => {
+      const node = state.nodes.find(n => n.id === nodeId);
+      const clearRecent = !!state.recentClusterId && node?.clusterId === state.recentClusterId;
+      return {
+        nodes: state.nodes.filter(n => n.id !== nodeId),
+        // 端点命中即删：删节点连带删它身上的边（kind=node 且端点 id 命中）
+        edges: state.edges.filter(e =>
+          !(e.sourceKind === 'node' && e.sourceNodeId === nodeId) &&
+          !(e.targetKind === 'node' && e.targetNodeId === nodeId)),
+        ...(clearRecent ? { recentClusterId: null } : {}),
+      };
+    });
   },
 
   removeCluster: async (clusterId) => {
@@ -209,9 +242,10 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         nodes: state.nodes.filter(n => n.clusterId !== clusterId),
         edges: state.edges.filter(e =>
           !hits(e.sourceKind, e.sourceNodeId) && !hits(e.targetKind, e.targetNodeId)),
+        ...(state.recentClusterId === clusterId ? { recentClusterId: null } : {}),
       };
     });
   },
 
-  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], pendingFocusClusterId: null, pendingScrollMessageId: null, pendingFollowup: null }),
+  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null }),
 }));
