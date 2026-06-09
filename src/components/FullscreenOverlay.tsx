@@ -7,6 +7,12 @@
  *
  * 父组件只需持有一个 boolean（open），收回逻辑交给 onClose；进入/退出动画与
  * Esc 监听都封装在内部（mounted 控制是否挂载，visible 控制过渡）。
+ *
+ * cover 决定铺满范围：
+ *   - 'content'（默认）：absolute 铺满最近的定位父容器（通常是阅读内容区），
+ *     顶部阅读工具栏仍可见。
+ *   - 'window'：fixed 铺满整个网页视口（macOS 原生标题栏之下），连同阅读工具栏
+ *     一起盖住，给画布等场景一个干净的全屏空间（BEV-179）。
  */
 
 import { useEffect, useState } from 'react';
@@ -17,11 +23,13 @@ interface FullscreenOverlayProps {
   title: string;
   onClose: () => void;
   children: React.ReactNode;
+  /** 铺满范围：'content' = 仅内容区（默认）；'window' = 整个网页视口 */
+  cover?: 'content' | 'window';
 }
 
 const EXIT_MS = 200; // 与下方 transition-duration 对齐
 
-export function FullscreenOverlay({ open, title, onClose, children }: FullscreenOverlayProps) {
+export function FullscreenOverlay({ open, title, onClose, children, cover = 'content' }: FullscreenOverlayProps) {
   // mounted: 是否在 DOM 中（退出动画期间仍需保留）；visible: 过渡目标态
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
@@ -51,7 +59,7 @@ export function FullscreenOverlay({ open, title, onClose, children }: Fullscreen
 
   return (
     <div
-      className="absolute inset-0 z-50 bg-background flex flex-col"
+      className={`${cover === 'window' ? 'fixed' : 'absolute'} inset-0 z-50 bg-background flex flex-col`}
       style={{
         opacity:    visible ? 1 : 0,
         transform:  visible ? 'translateY(0)' : 'translateY(10px)',
