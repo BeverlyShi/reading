@@ -522,7 +522,7 @@ describe('sendMessage — 对话历史携带', () => {
     await promise;
 
     const body = JSON.parse(mockFetch.mock.calls[0][1].body);
-    expect(body.model).toBe('deepseek-v4-pro');
+    expect(body.model).toBe('deepseek-v4-flash');
   });
 });
 
