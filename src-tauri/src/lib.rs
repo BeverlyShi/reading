@@ -494,6 +494,212 @@ async fn search_similar_chunks(
     search_similar_in_pool(pool, &book_id, &query_embedding, top_k).await
 }
 
+// ── BEV-172 / A-4：项目派生副本（fork）原子命令 ───────────────────────────────
+// 多表联动写（建副本 + 写 override + 改研究边），前端跨 execute 事务在本库不可靠，
+// 故走 Rust + sqlx 事务，复刻 write_chapter_phase1 的连接池 + 事务范式：半途失败整体回滚。
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ForkNodeInput {
+    project_id: String,
+    original_node_id: String,
+    copy_id: String,
+    label: String,
+    detail_json: Option<String>,
+    created_at: i64,
+    now: i64,
+}
+
+/// 议题1 派生：在 project 锚下把一个引用（book 锚）节点复制为项目原生副本（带首次编辑内容）
+/// + 写 `kind='derive'` override（原引用节点在本项目隐藏并指向副本）
+/// + 把本项目研究边（project 锚）指向原节点的端点改连到副本。整个过程单事务原子。
+#[tauri::command]
+async fn fork_canvas_node(
+    db_instances: State<'_, DbInstances>,
+    input: ForkNodeInput,
+) -> Result<(), String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+    let DbPool::Sqlite(pool) = db;
+    fork_node_in_pool(pool, &input).await
+}
+
+/// fork 的事务逻辑（命令与集成测试共用，避免 SQL 漂移）。
+async fn fork_node_in_pool(pool: &sqlx::SqlitePool, input: &ForkNodeInput) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+
+    // 1. 校验原节点：存在、未软删，且为 book 锚（引用节点）
+    let row = sqlx::query("SELECT book_id FROM canvas_nodes WHERE id = ? AND is_deleted = 0")
+        .bind(&input.original_node_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    let book_id: Option<String> = match row {
+        Some(r) => r.try_get("book_id").map_err(|e| e.to_string())?,
+        None => return Err("派生失败：原节点不存在或已删除".into()),
+    };
+    if book_id.is_none() {
+        return Err("派生失败：仅引用（书锚）节点可派生".into());
+    }
+
+    // 2. 防重复 fork：该项目下原节点不应已有 override
+    let exists =
+        sqlx::query("SELECT 1 FROM project_node_overrides WHERE project_id = ? AND original_node_id = ?")
+            .bind(&input.project_id)
+            .bind(&input.original_node_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    if exists.is_some() {
+        return Err("派生失败：该节点在本项目已有覆写".into());
+    }
+
+    // 3. 插入项目锚副本（book_id=NULL，project_id 锚，derived_from 溯源，用户态）
+    sqlx::query(
+        r#"
+        INSERT INTO canvas_nodes
+          (id, book_id, project_id, cluster_id, label, detail_json, node_source,
+           position_x, position_y, position_locked, is_deleted, derived_from_node_id, created_at)
+        VALUES (?, NULL, ?, NULL, ?, ?, 'user', 0, 0, 0, 0, ?, ?)
+        "#,
+    )
+    .bind(&input.copy_id)
+    .bind(&input.project_id)
+    .bind(&input.label)
+    .bind(&input.detail_json)
+    .bind(&input.original_node_id)
+    .bind(input.created_at)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    // 4. 写 derive override（原引用节点在本项目隐藏、指向副本）
+    sqlx::query(
+        r#"
+        INSERT INTO project_node_overrides
+          (project_id, original_node_id, kind, replacement_node_id, created_at)
+        VALUES (?, ?, 'derive', ?, ?)
+        "#,
+    )
+    .bind(&input.project_id)
+    .bind(&input.original_node_id)
+    .bind(&input.copy_id)
+    .bind(input.now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    // 5. 把本项目研究边（project 锚）指向原节点的端点改连到副本（决策1：只动 project 锚边，book 锚边不碰）
+    sqlx::query(
+        "UPDATE canvas_edges SET source_node_id = ? \
+         WHERE project_id = ? AND source_kind = 'node' AND source_node_id = ?",
+    )
+    .bind(&input.copy_id)
+    .bind(&input.project_id)
+    .bind(&input.original_node_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    sqlx::query(
+        "UPDATE canvas_edges SET target_node_id = ? \
+         WHERE project_id = ? AND target_kind = 'node' AND target_node_id = ?",
+    )
+    .bind(&input.copy_id)
+    .bind(&input.project_id)
+    .bind(&input.original_node_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UnforkNodeInput {
+    project_id: String,
+    original_node_id: String,
+}
+
+/// 撤销 fork：把研究边端点还原回原节点 + 删副本 + 删 derive override → 恢复引用态。单事务原子。
+/// 备注（P2-6）：以"副本仍属纯净派生态"为前提；副本上后加的 net-new 研究边一并还原到原节点。
+#[tauri::command]
+async fn unfork_canvas_node(
+    db_instances: State<'_, DbInstances>,
+    input: UnforkNodeInput,
+) -> Result<(), String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+    let DbPool::Sqlite(pool) = db;
+    unfork_node_in_pool(pool, &input).await
+}
+
+/// unfork 的事务逻辑（命令与集成测试共用，避免 SQL 漂移）。
+async fn unfork_node_in_pool(pool: &sqlx::SqlitePool, input: &UnforkNodeInput) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+
+    // 1. 找 derive override → 副本 id
+    let row = sqlx::query(
+        "SELECT replacement_node_id FROM project_node_overrides \
+         WHERE project_id = ? AND original_node_id = ? AND kind = 'derive'",
+    )
+    .bind(&input.project_id)
+    .bind(&input.original_node_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    let copy_id: String = match row {
+        Some(r) => {
+            let v: Option<String> = r.try_get("replacement_node_id").map_err(|e| e.to_string())?;
+            v.ok_or_else(|| "撤销失败：派生记录缺副本指向".to_string())?
+        }
+        None => return Err("撤销失败：未找到派生记录".into()),
+    };
+
+    // 2. 研究边端点还原回原节点（与 fork 第 5 步反向）
+    sqlx::query(
+        "UPDATE canvas_edges SET source_node_id = ? \
+         WHERE project_id = ? AND source_kind = 'node' AND source_node_id = ?",
+    )
+    .bind(&input.original_node_id)
+    .bind(&input.project_id)
+    .bind(&copy_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    sqlx::query(
+        "UPDATE canvas_edges SET target_node_id = ? \
+         WHERE project_id = ? AND target_kind = 'node' AND target_node_id = ?",
+    )
+    .bind(&input.original_node_id)
+    .bind(&input.project_id)
+    .bind(&copy_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    // 3. 删副本节点
+    sqlx::query("DELETE FROM canvas_nodes WHERE id = ?")
+        .bind(&copy_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    // 4. 删 override 行 → 恢复引用态
+    sqlx::query("DELETE FROM project_node_overrides WHERE project_id = ? AND original_node_id = ?")
+        .bind(&input.project_id)
+        .bind(&input.original_node_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
 fn chrono_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -525,7 +731,9 @@ pub fn run() {
             write_mm_analysis_result,
             write_chapter_phase1,
             write_chunk_embeddings_batch,
-            search_similar_chunks
+            search_similar_chunks,
+            fork_canvas_node,
+            unfork_canvas_node
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -789,5 +997,164 @@ mod storage_tests {
         let q = vec![1.0f32, 0.0, 0.0];
         let r = search_similar_in_pool(&pool, "b1", &q, 0).await.unwrap();
         assert_eq!(r.results.len(), 0);
+    }
+}
+
+/// BEV-172 / A-4：fork / unfork 事务逻辑集成测试（真实内存 SQLite，复用生产 pool helper）。
+#[cfg(test)]
+mod fork_tests {
+    use super::*;
+    use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+    use sqlx::Row;
+
+    // 镜像 v20 的 canvas 三表 + override 表（fork 涉及的最小子集）。
+    const SCHEMA: &str = r#"
+        CREATE TABLE canvas_nodes (
+            id TEXT PRIMARY KEY, book_id TEXT, project_id TEXT, cluster_id TEXT,
+            label TEXT NOT NULL, detail_json TEXT, node_source TEXT NOT NULL DEFAULT 'ai',
+            position_x REAL NOT NULL DEFAULT 0, position_y REAL NOT NULL DEFAULT 0,
+            position_locked INTEGER NOT NULL DEFAULT 0, is_deleted INTEGER NOT NULL DEFAULT 0,
+            derived_from_node_id TEXT, created_at INTEGER NOT NULL
+        );
+        CREATE TABLE canvas_edges (
+            id TEXT PRIMARY KEY, book_id TEXT, project_id TEXT,
+            source_node_id TEXT NOT NULL, target_node_id TEXT NOT NULL,
+            source_kind TEXT NOT NULL DEFAULT 'node', target_kind TEXT NOT NULL DEFAULT 'node',
+            relationship_label TEXT, relationship_type TEXT, evidence_quote TEXT,
+            edge_source TEXT NOT NULL DEFAULT 'batch', is_deleted INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE project_node_overrides (
+            project_id TEXT NOT NULL, original_node_id TEXT NOT NULL, kind TEXT NOT NULL,
+            replacement_node_id TEXT, created_at INTEGER NOT NULL,
+            PRIMARY KEY (project_id, original_node_id)
+        );
+    "#;
+
+    async fn setup() -> SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query(SCHEMA).execute(&pool).await.unwrap();
+        pool
+    }
+
+    async fn seed_node(pool: &SqlitePool, id: &str, book: Option<&str>, project: Option<&str>) {
+        sqlx::query(
+            "INSERT INTO canvas_nodes (id, book_id, project_id, label, node_source, created_at) \
+             VALUES (?, ?, ?, ?, 'ai', 0)",
+        )
+        .bind(id)
+        .bind(book)
+        .bind(project)
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn seed_edge(pool: &SqlitePool, id: &str, book: Option<&str>, project: Option<&str>, src: &str, tgt: &str) {
+        sqlx::query(
+            "INSERT INTO canvas_edges (id, book_id, project_id, source_node_id, target_node_id, created_at) \
+             VALUES (?, ?, ?, ?, ?, 0)",
+        )
+        .bind(id)
+        .bind(book)
+        .bind(project)
+        .bind(src)
+        .bind(tgt)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    fn fork_input(copy_id: &str, label: &str) -> ForkNodeInput {
+        ForkNodeInput {
+            project_id: "P".into(),
+            original_node_id: "orig".into(),
+            copy_id: copy_id.into(),
+            label: label.into(),
+            detail_json: None,
+            created_at: 1,
+            now: 1,
+        }
+    }
+
+    #[tokio::test]
+    async fn fork_creates_copy_override_and_rewires_only_project_edges() {
+        let pool = setup().await;
+        seed_node(&pool, "orig", Some("A"), None).await; // 引用节点（book 锚）
+        seed_node(&pool, "synthX", None, Some("P")).await; // 归纳节点（project 锚）
+        seed_edge(&pool, "research", None, Some("P"), "synthX", "orig").await; // project 锚研究边 → orig
+        seed_edge(&pool, "bookEdge", Some("A"), None, "orig", "orig").await;   // book 锚边（自环占位，仅验证不被改动）
+
+        fork_node_in_pool(&pool, &fork_input("copy1", "改后标题")).await.unwrap();
+
+        // 副本：project 锚、derived_from=orig、node_source=user、label=改后标题
+        let row = sqlx::query("SELECT project_id, book_id, derived_from_node_id, node_source, label FROM canvas_nodes WHERE id = 'copy1'")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(row.get::<Option<String>, _>("project_id"), Some("P".into()));
+        assert_eq!(row.get::<Option<String>, _>("book_id"), None);
+        assert_eq!(row.get::<Option<String>, _>("derived_from_node_id"), Some("orig".into()));
+        assert_eq!(row.get::<String, _>("node_source"), "user");
+        assert_eq!(row.get::<String, _>("label"), "改后标题");
+
+        // derive override 写入
+        let kind: String = sqlx::query("SELECT kind FROM project_node_overrides WHERE project_id='P' AND original_node_id='orig'")
+            .fetch_one(&pool).await.unwrap().get("kind");
+        assert_eq!(kind, "derive");
+
+        // project 研究边端点改连到副本
+        let rt: String = sqlx::query("SELECT target_node_id FROM canvas_edges WHERE id='research'")
+            .fetch_one(&pool).await.unwrap().get("target_node_id");
+        assert_eq!(rt, "copy1");
+
+        // book 锚边不动
+        let bs: String = sqlx::query("SELECT source_node_id FROM canvas_edges WHERE id='bookEdge'")
+            .fetch_one(&pool).await.unwrap().get("source_node_id");
+        assert_eq!(bs, "orig", "book 锚边端点不应被 fork 改动");
+    }
+
+    #[tokio::test]
+    async fn fork_rejects_non_reference_and_duplicate() {
+        let pool = setup().await;
+        // 原节点不存在
+        assert!(fork_node_in_pool(&pool, &fork_input("c", "x")).await.is_err());
+        // project 锚节点（非引用）不可派生
+        seed_node(&pool, "orig", None, Some("P")).await;
+        assert!(fork_node_in_pool(&pool, &fork_input("c", "x")).await.is_err());
+        // book 锚节点可派生；二次 fork 被拒
+        sqlx::query("DELETE FROM canvas_nodes WHERE id='orig'").execute(&pool).await.unwrap();
+        seed_node(&pool, "orig", Some("A"), None).await;
+        fork_node_in_pool(&pool, &fork_input("c1", "x")).await.unwrap();
+        assert!(fork_node_in_pool(&pool, &fork_input("c2", "y")).await.is_err(), "重复 fork 应被拒");
+    }
+
+    #[tokio::test]
+    async fn unfork_restores_reference_state() {
+        let pool = setup().await;
+        seed_node(&pool, "orig", Some("A"), None).await;
+        seed_node(&pool, "synthX", None, Some("P")).await;
+        seed_edge(&pool, "research", None, Some("P"), "synthX", "orig").await;
+        fork_node_in_pool(&pool, &fork_input("copy1", "改后标题")).await.unwrap();
+
+        unfork_node_in_pool(&pool, &UnforkNodeInput { project_id: "P".into(), original_node_id: "orig".into() })
+            .await
+            .unwrap();
+
+        // 副本删除
+        let cnt: i64 = sqlx::query("SELECT COUNT(*) AS n FROM canvas_nodes WHERE id='copy1'")
+            .fetch_one(&pool).await.unwrap().get("n");
+        assert_eq!(cnt, 0);
+        // override 清除
+        let ocnt: i64 = sqlx::query("SELECT COUNT(*) AS n FROM project_node_overrides WHERE project_id='P' AND original_node_id='orig'")
+            .fetch_one(&pool).await.unwrap().get("n");
+        assert_eq!(ocnt, 0);
+        // 研究边端点还原回原节点
+        let rt: String = sqlx::query("SELECT target_node_id FROM canvas_edges WHERE id='research'")
+            .fetch_one(&pool).await.unwrap().get("target_node_id");
+        assert_eq!(rt, "orig");
     }
 }

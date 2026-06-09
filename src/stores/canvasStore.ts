@@ -63,8 +63,12 @@ interface CanvasStore {
   addNode: (node: CanvasNode) => Promise<void>;
   /** 改节点内容（BEV-153 属性面板：标签/类型/摘要）：落库（置 node_source=user）+ 同步内存 */
   updateNodeContent: (nodeId: string, label: string, detail: CanvasNode['detail']) => Promise<void>;
-  /** 删单个节点（BEV-153）：连带删其端点边，落库 + 同步内存 */
+  /** 删单个节点（BEV-153）：连带删其端点边，落库 + 同步内存。项目镜头删引用节点=exclude 隐藏（BEV-172） */
   removeNode: (nodeId: string) => Promise<void>;
+  /** 撤销 fork（BEV-172）：删项目副本 + 清 derive override + 还原研究边 → 恢复引用态。重读对齐内存 */
+  unforkNode: (originalNodeId: string) => Promise<void>;
+  /** 撤销项目内隐藏（BEV-172 exclude）：删 override → 引用节点重新出现。重读对齐内存 */
+  restoreExcluded: (nodeId: string) => Promise<void>;
   /** 删整簇：连带删节点与相关边，落库 + 同步内存 */
   removeCluster: (clusterId: string) => Promise<void>;
   /** 清空内存（切书时用） */
@@ -202,6 +206,26 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   },
 
   updateNodeContent: async (nodeId, label, detail) => {
+    const scope = get().scope;
+    const node = get().nodes.find(n => n.id === nodeId);
+    // 议题1 派生（BEV-172）：项目镜头下编辑「引用节点」(book 锚) 的瞬间 = fork 为项目副本，编辑落到副本。
+    // 书镜头、或已是项目副本/归纳节点(project 锚)，走常规改内容。
+    if (scope?.kind === 'project' && node && node.bookId != null) {
+      const copy = await svc.forkReferenceNode(scope.id, nodeId, label, detail);
+      set(state => ({
+        // 原引用节点在项目里被副本替换（原位）
+        nodes: state.nodes.map(n => (n.id === nodeId ? copy : n)),
+        // 内存里指向原节点的 project 研究边改连到副本（与 Rust 改库一致；book 锚边不动）
+        edges: state.edges.map(e => {
+          if (e.projectId == null) return e;
+          let ne = e;
+          if (e.sourceKind === 'node' && e.sourceNodeId === nodeId) ne = { ...ne, sourceNodeId: copy.id };
+          if (e.targetKind === 'node' && e.targetNodeId === nodeId) ne = { ...ne, targetNodeId: copy.id };
+          return ne;
+        }),
+      }));
+      return;
+    }
     await svc.updateNode(nodeId, label, detail);
     set(state => {
       const node = state.nodes.find(n => n.id === nodeId);
@@ -215,19 +239,40 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   },
 
   removeNode: async (nodeId) => {
-    await svc.deleteNode(nodeId);
+    const scope = get().scope;
+    const node = get().nodes.find(n => n.id === nodeId);
+    // 项目镜头删「引用节点」(book 锚) = exclude 项目内隐藏（原书不动、可撤销）；否则物理删节点+端点边
+    if (scope?.kind === 'project' && node && node.bookId != null) {
+      await svc.excludeReferenceNode(scope.id, nodeId);
+    } else {
+      await svc.deleteNode(nodeId);
+    }
     set(state => {
-      const node = state.nodes.find(n => n.id === nodeId);
+      // BEV-174：删的若是「新」标簇里的节点，视为已动过 → 清「新」标
       const clearRecent = !!state.recentClusterId && node?.clusterId === state.recentClusterId;
       return {
         nodes: state.nodes.filter(n => n.id !== nodeId),
-        // 端点命中即删：删节点连带删它身上的边（kind=node 且端点 id 命中）
+        // 端点命中即删：删/隐藏节点后，内存里它身上的边一并撤下（与读侧 assembleCanvas 端点失活降级一致）
         edges: state.edges.filter(e =>
           !(e.sourceKind === 'node' && e.sourceNodeId === nodeId) &&
           !(e.targetKind === 'node' && e.targetNodeId === nodeId)),
         ...(clearRecent ? { recentClusterId: null } : {}),
       };
     });
+  },
+
+  unforkNode: async (originalNodeId) => {
+    const scope = get().scope;
+    if (scope?.kind !== 'project') return;
+    await svc.unforkReferenceNode(scope.id, originalNodeId);
+    await get().loadScope(scope); // 重读对齐：副本删除、引用节点回归、研究边还原
+  },
+
+  restoreExcluded: async (nodeId) => {
+    const scope = get().scope;
+    if (scope?.kind !== 'project') return;
+    await svc.restoreExcludedNode(scope.id, nodeId);
+    await get().loadScope(scope); // 重读对齐：被隐藏的引用节点重新出现
   },
 
   removeCluster: async (clusterId) => {

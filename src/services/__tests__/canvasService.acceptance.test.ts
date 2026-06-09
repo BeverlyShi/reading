@@ -86,7 +86,7 @@ describe('BEV-128 / S1 端到端验收（真实 SQLite）', () => {
     };
     const node: CanvasNode = {
       id: 'n-rich', bookId: BOOK_ID, projectId: null, clusterId: 'c-rich', label: '慢性压力',
-      detail: RICH_DETAIL, nodeSource: 'ai', positionX: 0, positionY: 0, positionLocked: false, createdAt: now,
+      detail: RICH_DETAIL, nodeSource: 'ai', derivedFromNodeId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: now,
     };
     await insertCluster(cluster, [node], []);
 

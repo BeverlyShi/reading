@@ -36,7 +36,10 @@ vi.mock('@tauri-apps/plugin-sql', async () => {
 });
 
 import { getDb } from '../db';
-import { loadScope, upsertLayout, insertEdge } from '../canvasService';
+import {
+  loadScope, upsertLayout, insertEdge,
+  addBookToProject, removeBookFromProject, excludeReferenceNode, restoreExcludedNode,
+} from '../canvasService';
 import type { CanvasEdge } from '../canvasService';
 
 type Db = Awaited<ReturnType<typeof getDb>>;
@@ -207,6 +210,74 @@ describe('边锚点（难点3 / G3）：跨书边锚 project，双锚/无锚被�
   it('无锚（book/project 皆空）→ 服务层友好报错', async () => {
     await expect(insertEdge(edge({ id: 'bad2', source: 'x', target: 'y' })))
       .rejects.toThrow(/锚点非法/);
+  });
+});
+
+describe('A-4 · 加书 live 引用（成员层）', () => {
+  it('加书 → 该书 live 节点进项目全景；移除书 → 撤下（可逆）', async () => {
+    const db = await getDb();
+    // 项目 P 起初只含书 A
+    await seedProject(db, 'P', ['A']);
+    await seedNode(db, { id: 'a1', bookId: 'A' });
+    await seedNode(db, { id: 'b1', bookId: 'B' });   // B 尚未加入
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1']);
+
+    // 加入 B → b1 自动出现（live，非复制）
+    await addBookToProject('P', 'B');
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'b1']);
+
+    // 原书 B 新增节点 b2 → 自动出现在项目（实时 SELECT）
+    await seedNode(db, { id: 'b2', bookId: 'B' });
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'b1', 'b2']);
+
+    // 移除 B → 其引用节点撤下；重加可逆
+    await removeBookFromProject('P', 'B');
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1']);
+    await addBookToProject('P', 'B');
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'b1', 'b2']);
+  });
+});
+
+describe('A-4 · exclude 项目内隐藏引用节点（可撤销）', () => {
+  it('exclude → 项目隐藏、书不受影响；restore → 重新出现', async () => {
+    const db = await getDb();
+    await seedProject(db, 'P', ['A']);
+    await seedNode(db, { id: 'a1', bookId: 'A' });
+    await seedNode(db, { id: 'a2', bookId: 'A' });
+
+    await excludeReferenceNode('P', 'a2');
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1']);
+    // 书镜头不受项目内隐藏影响
+    expect(ids(await loadScope({ kind: 'book', id: 'A' }))).toEqual(['a1', 'a2']);
+
+    await restoreExcludedNode('P', 'a2');
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'a2']);
+  });
+});
+
+describe('A-4 · derive 派生副本读侧契约（seed fork 产出态）', () => {
+  it('原引用节点隐藏、project 锚副本出现、改连后的研究边连到副本', async () => {
+    const db = await getDb();
+    await seedProject(db, 'P', ['A']);
+    await seedNode(db, { id: 'orig', bookId: 'A' });        // 被 fork 的引用节点
+    await seedNode(db, { id: 'synth', projectId: 'P' });    // 归纳节点
+    // 模拟 fork_canvas_node 的产出：项目锚副本 + derive override + 研究边已改连到副本
+    await db.execute(
+      `INSERT INTO canvas_nodes (id, book_id, project_id, cluster_id, label, node_source, position_x, position_y, position_locked, is_deleted, derived_from_node_id, created_at)
+       VALUES ('copy', NULL, 'P', NULL, '改后', 'user', 0, 0, 0, 0, 'orig', 0)`,
+    );
+    await db.execute(
+      `INSERT INTO project_node_overrides (project_id, original_node_id, kind, replacement_node_id, created_at) VALUES ('P','orig','derive','copy',0)`,
+    );
+    await seedEdge(db, { id: 'research', projectId: 'P', source: 'synth', target: 'copy' });
+
+    const data = await loadScope({ kind: 'project', id: 'P' });
+    const nodeIds = data.nodes.map(n => n.id).sort();
+    expect(nodeIds).toEqual(['copy', 'synth']);            // orig 隐藏、copy 出现
+    const copy = data.nodes.find(n => n.id === 'copy')!;
+    expect(copy.projectId).toBe('P');
+    expect(copy.derivedFromNodeId).toBe('orig');           // 溯源映射
+    expect(data.edges.map(e => e.id)).toEqual(['research']); // 研究边连到副本，端点可见
   });
 });
 
