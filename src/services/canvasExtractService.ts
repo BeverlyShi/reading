@@ -55,6 +55,34 @@ export interface ExtractedGraph {
   title?: string;
 }
 
+/**
+ * BEV-165 首版草图提速：流式抽取的实时进度。
+ * 边收边扫描已生成 JSON 里的 title / label，把"识别到的概念"即时报给 UI——
+ * 总耗时不变，但用户首字 1-3 秒就看到进度，替代零反馈的死等转圈。
+ */
+export interface ExtractProgress {
+  /** 已识别的簇主题（出现一次后保持） */
+  title?: string;
+  /** 已识别的节点名（累积、去重） */
+  labels: string[];
+}
+
+type ProgressCb = (p: ExtractProgress) => void;
+
+/**
+ * 从（可能未收完的）抽取 JSON 文本里扫出"已闭合"的 title 与全部 label（按出现顺序，含潜在重复）。
+ * 半截的字符串（引号尚未配对）天然不匹配，故流式途中只会读到完整字段——无需等整段 JSON 收完。
+ * 纯函数，供流式进度增量上报使用（去重由调用方维护跨片状态）。
+ */
+export function parseExtractProgress(text: string): { title?: string; labels: string[] } {
+  const tm = text.match(/"title"\s*:\s*"([^"]+)"/);
+  const labels: string[] = [];
+  const re = /"label"\s*:\s*"([^"]+)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) labels.push(m[1]);
+  return { title: tm ? tm[1] : undefined, labels };
+}
+
 // 簇主题标题长度护栏（模型偶尔超长时硬截）
 const TITLE_MAX = 40;
 // 拼进 prompt 的用户提问截断长度（提问通常很短，仅作 token 护栏）
@@ -210,11 +238,72 @@ interface RawGraph { title?: string; nodes?: RawNode[]; edges?: RawEdge[] }
 
 // ── 主流程 ──────────────────────────────────────────────────────────────────
 
-/** 抽取与重出共用的模型调用：仅 user prompt 不同，请求体 / 容错 / 解析完全一致 */
-async function callExtractModel(userPrompt: string): Promise<ExtractedGraph> {
+/**
+ * 流式读取抽取响应（BEV-165）：边收边把已生成 JSON 里的 title / label 扫出来报进度。
+ * 返回完整正文 + finish_reason（与非流式路径同构，后续 parseJsonLoose 解析不变）。
+ * 降级：Tauri 环境若拿不到 ReadableStream（res.body 为空），退回一次性 json()。
+ */
+async function readExtractStream(
+  res: Response,
+  onProgress: ProgressCb,
+): Promise<{ content: string; finishReason: string }> {
+  if (!res.body) {
+    const data = await res.json();
+    const choice = data.choices?.[0];
+    return { content: choice?.message?.content ?? '', finishReason: choice?.finish_reason ?? '' };
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let full = '';
+  let finishReason = '';
+  let currentTitle: string | undefined;
+  const seenLabels = new Set<string>();
+
+  // 扫描当前累积正文，增量报进度：title 一旦出现即固定，label 跨片去重后只报新增的
+  const scan = () => {
+    const { title, labels } = parseExtractProgress(full);
+    if (title) currentTitle = title;
+    let fresh = false;
+    for (const l of labels) {
+      if (!seenLabels.has(l)) { seenLabels.add(l); fresh = true; }
+    }
+    if (currentTitle || fresh) onProgress({ title: currentTitle, labels: [...seenLabels] });
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      const data = line.slice(6).trim();
+      if (data === '[DONE]') return { content: full, finishReason };
+      try {
+        const choice = JSON.parse(data).choices?.[0];
+        if (choice?.finish_reason) finishReason = choice.finish_reason;
+        const token: string = choice?.delta?.content ?? '';
+        if (token) full += token;
+      } catch { /* 忽略格式异常行 */ }
+    }
+    scan();
+  }
+  return { content: full, finishReason };
+}
+
+/**
+ * 抽取与重出共用的模型调用：仅 user prompt 不同，请求体 / 容错 / 解析完全一致。
+ * 传入 onProgress → 走流式（实时报进度）；不传 → 走非流式（原行为，测试夹具沿用）。
+ * 两条路径最终都走同一套 parseJsonLoose + normalizeGraph，无质量差异。
+ */
+async function callExtractModel(userPrompt: string, onProgress?: ProgressCb): Promise<ExtractedGraph> {
   const apiKey = await getApiKey();
   if (!apiKey) throw new Error('未配置 DeepSeek API Key，请在设置中填写。');
 
+  const streaming = !!onProgress;
   const res = await appFetch(DEEPSEEK_API_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
@@ -228,6 +317,7 @@ async function callExtractModel(userPrompt: string): Promise<ExtractedGraph> {
       ],
       temperature: 0.1,
       max_tokens: EXTRACT_MAX_TOKENS,
+      ...(streaming ? { stream: true } : {}),
     }),
   });
 
@@ -236,10 +326,16 @@ async function callExtractModel(userPrompt: string): Promise<ExtractedGraph> {
     throw new Error(`DeepSeek ${res.status}: ${errText.slice(0, 120)}`);
   }
 
-  const data = await res.json();
-  const choice = data.choices?.[0];
-  const finishReason: string = choice?.finish_reason ?? '';
-  const content: string = choice?.message?.content ?? '';
+  let content: string;
+  let finishReason: string;
+  if (streaming) {
+    ({ content, finishReason } = await readExtractStream(res, onProgress!));
+  } else {
+    const data = await res.json();
+    const choice = data.choices?.[0];
+    finishReason = choice?.finish_reason ?? '';
+    content = choice?.message?.content ?? '';
+  }
 
   // 额度耗尽 → 输出被截断；不静默吞残缺 JSON，给出明确原因让上层提示重试
   if (finishReason === 'length') {
@@ -254,8 +350,9 @@ export async function extractLogicGraph(
   messageContent: string,
   ctx: BookContext,
   question?: string,
+  onProgress?: ProgressCb,
 ): Promise<ExtractedGraph> {
-  return callExtractModel(buildUserPrompt(messageContent, ctx, question));
+  return callExtractModel(buildUserPrompt(messageContent, ctx, question), onProgress);
 }
 
 /**
@@ -267,8 +364,9 @@ export async function reviseLogicGraph(
   prev: ExtractedGraph,
   instruction: string,
   ctx: BookContext,
+  onProgress?: ProgressCb,
 ): Promise<ExtractedGraph> {
-  return callExtractModel(buildRevisePrompt(prev, instruction, ctx));
+  return callExtractModel(buildRevisePrompt(prev, instruction, ctx), onProgress);
 }
 
 /**

@@ -275,6 +275,23 @@ export async function isMessageExtracted(messageId: string): Promise<boolean> {
   }
 }
 
+/**
+ * BEV-165 P0：某条来源消息对应的簇里，是否含「用户手动添加 / 修改」的节点（node_source=user）。
+ * 用于「重新提炼覆盖前确认」——重新提炼应用时会先删旧簇再写新簇，这些手动改动会被覆盖，
+ * 故仅当存在手动改动时才弹确认窗。纯函数，输入内存中的 clusters/nodes（由 canvasStore 提供）。
+ */
+export function messageClusterHasUserEdits(
+  clusters: CanvasCluster[],
+  nodes: CanvasNode[],
+  messageId: string,
+): boolean {
+  const clusterIds = new Set(
+    clusters.filter(c => c.sourceMessageId === messageId).map(c => c.id),
+  );
+  if (clusterIds.size === 0) return false;
+  return nodes.some(n => n.clusterId !== null && clusterIds.has(n.clusterId) && n.nodeSource === 'user');
+}
+
 // ── 写入 ──────────────────────────────────────────────────────────────────────
 
 type DbLike = Awaited<ReturnType<typeof getDb>>;
