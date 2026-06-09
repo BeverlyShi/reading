@@ -23,6 +23,8 @@ export interface ClusterGroupData {
   isSelected: boolean;
   /** 新簇加入后的短暂高亮（S3b：对话 → 画布即时反馈），由画布 state 驱动、定时清除 */
   isHighlighted?: boolean;
+  /** BEV-174：刚提炼落地的新簇——持续的虚线发光框 + 角标「新」，直到用户编辑 / 撤销 / 下次提炼 */
+  isNew?: boolean;
   /** 簇主题标题（BEV-153：QA 对提炼，空串=未命名主题） */
   title?: string;
   /** 双击簇标题手改落库 */
@@ -36,20 +38,31 @@ export type ClusterGroupRFNode = Node<ClusterGroupData, 'clusterGroup'>;
 function ClusterGroupNodeCompInner({ id, data }: NodeProps<ClusterGroupRFNode>) {
   const selected = data.isSelected;
   const highlighted = data.isHighlighted;
+  const isNew = data.isNew;
   return (
     <div
       className={
         'group/cl relative w-full h-full rounded-xl border transition-all duration-300 ' +
         (selected
           ? 'border-[var(--canvas-accent)] ring-2 ring-[var(--canvas-accent)]/40 bg-[var(--canvas-accent-tint)]'
-          : highlighted
-            ? 'border-[var(--canvas-accent)] ring-4 ring-[var(--canvas-accent)]/30 bg-[var(--canvas-accent-tint)]'
-            : 'border-[var(--canvas-bd)] bg-[var(--canvas-bg)]')
+          // BEV-174 落地聚焦：新簇用「虚线 + 发光」持续标记，区别于 1.2s 的实线高亮脉冲
+          : isNew
+            ? 'border-dashed border-[var(--canvas-accent)] ring-4 ring-[var(--canvas-accent)]/25 bg-[var(--canvas-accent-tint)] shadow-[0_0_12px_-2px_var(--canvas-accent)]'
+            : highlighted
+              ? 'border-[var(--canvas-accent)] ring-4 ring-[var(--canvas-accent)]/30 bg-[var(--canvas-accent-tint)]'
+              : 'border-[var(--canvas-bd)] bg-[var(--canvas-bg)]')
       }
     >
       {/* 簇连线手柄：左接收 / 右连出，垂直居中 */}
       <Handle type="target" position={Position.Left} className={C_HANDLE(!!selected)} />
       <Handle type="source" position={Position.Right} className={C_HANDLE(!!selected)} />
+
+      {/* BEV-174：角标「新」——左上角骑在边框上，提炼落地后一眼可辨「这次加了啥」 */}
+      {isNew && (
+        <span className="nodrag nopan absolute -top-2 left-2 z-10 rounded-full bg-[var(--canvas-accent)] px-1.5 py-px text-[9px] font-semibold leading-none text-white shadow-sm">
+          新
+        </span>
+      )}
 
       {/* 簇主题标题（BEV-153）：左上角，双击就地改名；留出右上角删除入口的位置 */}
       <div className="absolute left-3 right-9 top-1.5 text-[12px] font-semibold leading-snug">
