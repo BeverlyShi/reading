@@ -1,72 +1,56 @@
 /**
- * ProjectCard — 项目列表卡（B-1）：研究型卡 / 空项目卡
+ * ProjectCard — 学习项目列表卡（BEV-176 / B-2，真数据）
+ * 研究型卡：N 来源 · M 节点 · K 归纳；空项目卡：X 已接地 · Y 未接地。
+ * hover 右上「⋯」= 删除/解散入口之一（AC4 三入口之一）。
  */
 
-import { mockBook, type MockProject } from '@/data/mockProjects';
+import { MoreHorizontal } from 'lucide-react';
+import type { ProjectSummary } from '@/services/projectService';
 
-export function ProjectCard({ project, onOpen }: { project: MockProject; onOpen: () => void }) {
-  if (project.kind === 'research') {
-    const sources = project.sourceBookIds.length;
-    const nodes = sources * 4; // mock 统计
-    const synth = sources > 1 ? 2 : 0;
-    const seed = mockBook(project.sourceBookIds[0]);
-    return (
+export function ProjectCard({
+  project,
+  onOpen,
+  onDissolve,
+}: {
+  project: ProjectSummary;
+  onOpen: () => void;
+  onDissolve: () => void;
+}) {
+  const research = project.kind === 'research';
+  const { stats } = project;
+
+  // 副标题文案
+  const meta = research
+    ? `${stats.sourceCount} 个来源 · ${stats.nodeCount} 个节点${stats.synthCount ? ` · ${stats.synthCount} 个归纳` : ''}`
+    : !(stats.grounded + stats.ungrounded)
+      ? '空项目 · 先和 AI 发散，再导入内容接地'
+      : stats.grounded
+        ? `${stats.grounded} 个已接地 · ${stats.ungrounded} 个未接地`
+        : `${stats.ungrounded} 个未接地节点 · 待导入内容接地`;
+
+  return (
+    <div className="group relative rounded-2xl border border-border bg-card p-4 transition-shadow hover:shadow-lg hover:-translate-y-0.5 duration-150">
+      {/* hover「⋯」解散入口 */}
       <button
-        onClick={onOpen}
-        className="text-left rounded-2xl border border-border bg-card p-4 transition-shadow hover:shadow-lg hover:-translate-y-0.5 duration-150"
+        onClick={e => { e.stopPropagation(); onDissolve(); }}
+        aria-label="更多"
+        className="absolute top-3 right-3 z-10 opacity-0 group-hover:opacity-100 transition-opacity rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
       >
-        <div className="flex items-center gap-2 mb-2.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+        <MoreHorizontal className="h-4 w-4" />
+      </button>
+
+      <button onClick={onOpen} className="block w-full text-left">
+        <div className="flex items-center gap-2 mb-2.5 pr-6">
+          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${research ? 'bg-emerald-500' : 'bg-amber-500'}`} />
           <span className="text-sm font-bold truncate">{project.name}</span>
           <span className="ml-auto text-[10px] font-semibold text-muted-foreground bg-muted px-2 py-0.5 rounded-full shrink-0">
-            展开自《{seed?.short.replace('\n', '') ?? '书'}》
+            {research ? '研究型' : '自顶向下 · 空'}
           </span>
         </div>
-        <div className="text-[11.5px] text-muted-foreground leading-relaxed">
-          {sources} 个来源 · {nodes} 个节点{synth ? ` · ${synth} 个归纳` : ''}
-          <br />最近研究：屏幕 → 节律 → 注意力 因果链
-        </div>
-        <div className="mt-3 h-[54px] rounded-lg bg-violet-50 overflow-hidden">
-          <svg viewBox="0 0 250 54" className="w-full h-full">
-            <line x1="50" y1="20" x2="120" y2="34" stroke="#a5b4fc" strokeWidth="1.5" />
-            <line x1="120" y1="34" x2="190" y2="18" stroke="#c9bdf7" strokeWidth="1.5" strokeDasharray="4 3" />
-            <circle cx="50" cy="20" r="6" fill="#5b6ef0" />
-            <circle cx="120" cy="34" r="6" fill="#7c5cf0" />
-            <circle cx="190" cy="18" r="6" fill="#0e9f6e" />
-          </svg>
+        <div className="text-[11.5px] text-muted-foreground leading-relaxed min-h-[1.5em]">
+          {meta}
         </div>
       </button>
-    );
-  }
-
-  // 空项目卡
-  const g = project.grounded ?? 0;
-  const u = project.ungrounded ?? 0;
-  const cnt = g + u;
-  const meta = !cnt
-    ? '空项目 · 先和 AI 发散，再导入内容接地'
-    : g
-      ? `${g} 个已接地 · ${u} 个未接地`
-      : `${u} 个未接地节点 · 待导入内容接地`;
-  return (
-    <button
-      onClick={onOpen}
-      className="text-left rounded-2xl border border-border bg-card p-4 transition-shadow hover:shadow-lg hover:-translate-y-0.5 duration-150"
-    >
-      <div className="flex items-center gap-2 mb-2.5">
-        <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
-        <span className="text-sm font-bold truncate">{project.name}</span>
-        <span className="ml-auto text-[10px] font-semibold text-muted-foreground bg-muted px-2 py-0.5 rounded-full shrink-0">
-          自顶向下 · 空
-        </span>
-      </div>
-      <div className="text-[11.5px] text-muted-foreground leading-relaxed">{meta}</div>
-      <div className="mt-3 h-[54px] rounded-lg bg-amber-50 overflow-hidden">
-        <svg viewBox="0 0 250 54" className="w-full h-full">
-          <circle cx="90" cy="27" r="7" fill="none" stroke="#d97706" strokeWidth="1.5" strokeDasharray="3 3" />
-          <circle cx="165" cy="27" r="7" fill="none" stroke="#e7c98a" strokeWidth="1.5" strokeDasharray="3 3" />
-        </svg>
-      </div>
-    </button>
+    </div>
   );
 }

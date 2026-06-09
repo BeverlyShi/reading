@@ -740,6 +740,21 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       PRAGMA foreign_keys = ON;
     `,
   },
+  {
+    // v21: 学习项目「解散」闭环地基（BEV-176 / B-2）。两件事，皆追加式，不重建表：
+    //  1. projects 加 is_deleted 软删列 —— 解散项目走软删（与 A 画布三表的 is_deleted 同机制），
+    //     3 秒撤销 = 翻回 0；3 秒后不物理清理，保留软删足迹。所有项目列表/全景查询按 is_deleted=0 过滤。
+    //  2. 部分唯一索引 idx_projects_topic_live：约束「一主题一项目」——仅对「活着的」研究项目生效
+    //     （source_topic_id 非空 + is_deleted=0）。解散后项目 is_deleted=1 不占名额，同主题可再次升级。
+    //  ALTER ADD COLUMN + CREATE INDEX 均为追加式 DDL，无需重建表 / 显式事务（migrate() 逐条 execute 即可）。
+    version: 21,
+    sql: `
+      ALTER TABLE projects ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;
+      CREATE UNIQUE INDEX idx_projects_topic_live
+        ON projects(source_topic_id)
+        WHERE source_topic_id IS NOT NULL AND is_deleted = 0;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

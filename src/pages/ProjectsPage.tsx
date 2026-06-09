@@ -1,27 +1,70 @@
 /**
- * ProjectsPage — 学习项目列表（B-1 mock）
- * 研究型卡 + 空项目卡 + 新建项目弹窗；点卡进入三栏工作区。
- * 另提供"预览独立书阅读态"入口，便于走查独立书态外壳（主题·书 / 加入项目）。
+ * ProjectsPage — 学习项目列表（BEV-176 / B-2，真数据）
+ * 研究型卡 + 空项目卡（读 projectService 真统计）+ 新建项目弹窗 + 解散闭环（影响预览 + 3 秒撤销）。
+ * 点研究型项目 → 打开其首本来源书（复用真 ReaderPage）。
  */
 
-import { useState } from 'react';
-import { Plus, BookOpen } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { ProjectCard } from '@/components/Workspace/ProjectCard';
 import { NewProjectDialog } from '@/components/Workspace/NewProjectDialog';
-import { useProjectList, useWorkspaceMockStore } from '@/stores/workspaceMockStore';
-import { MOCK_BOOKS } from '@/data/mockProjects';
+import { DissolveProjectDialog } from '@/components/Workspace/DissolveProjectDialog';
+import {
+  listProjects, createEmptyProject, dissolveProject, restoreProject,
+  type ProjectSummary, type DissolveImpact,
+} from '@/services/projectService';
 
-export function ProjectsPage({ onOpenWorkspace }: { onOpenWorkspace: () => void }) {
-  const { research, empty } = useProjectList();
-  const enterProject = useWorkspaceMockStore(s => s.enterProject);
-  const enterBlank = useWorkspaceMockStore(s => s.enterBlankProject);
-  const createEmpty = useWorkspaceMockStore(s => s.createEmptyProject);
-  const openIndependentBook = useWorkspaceMockStore(s => s.openIndependentBook);
+export function ProjectsPage({ onOpenBook, onOpenProjectWorkspace }: {
+  onOpenBook: (bookId: string, projectId?: string) => void;
+  onOpenProjectWorkspace: (projectId: string) => void;
+}) {
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [newOpen, setNewOpen] = useState(false);
+  const [dissolveId, setDissolveId] = useState<string | null>(null);
 
-  const total = research.length + empty.length;
+  const refresh = useCallback(async () => {
+    setProjects(await listProjects());
+  }, []);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const research = projects.filter(p => p.kind === 'research');
+  const empty = projects.filter(p => p.kind === 'empty');
+  const total = projects.length;
+
+  const openProject = (p: ProjectSummary) => {
+    if (p.sourceBookIds.length > 0) {
+      onOpenBook(p.sourceBookIds[0], p.id);
+    } else {
+      // 空项目（无书）→ 进项目全景空白工作区（先发散）
+      onOpenProjectWorkspace(p.id);
+    }
+  };
+
+  const handleCreate = async (name: string) => {
+    const id = await createEmptyProject(name);
+    setNewOpen(false);
+    await refresh();
+    toast.success(`已创建项目「${name.trim() || '未命名研究'}」`);
+    onOpenProjectWorkspace(id); // AC1：新建 → 落库 → 进空白工作区
+  };
+
+  // 确认解散 → 真删 + 收尾（列表移除研究产出后刷新）+ 3 秒撤销
+  const handleConfirmDissolve = useCallback(async (impact: DissolveImpact) => {
+    setDissolveId(null);
+    await dissolveProject(impact.projectId);
+    await refresh();
+    toast(`已解散「${impact.name}」`, {
+      duration: 3000,
+      action: {
+        label: '撤销',
+        onClick: async () => { await restoreProject(impact.projectId); await refresh(); },
+      },
+    });
+  }, [refresh]);
 
   return (
     <div className="h-full flex flex-col">
@@ -49,32 +92,27 @@ export function ProjectsPage({ onOpenWorkspace }: { onOpenWorkspace: () => void 
           ) : (
             <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))' }}>
               {research.map(p => (
-                <ProjectCard key={p.id} project={p} onOpen={() => { enterProject(p.id); onOpenWorkspace(); }} />
+                <ProjectCard key={p.id} project={p} onOpen={() => openProject(p)} onDissolve={() => setDissolveId(p.id)} />
               ))}
               {empty.map(p => (
-                <ProjectCard key={p.id} project={p} onOpen={() => { enterBlank(p.id); onOpenWorkspace(); }} />
+                <ProjectCard key={p.id} project={p} onOpen={() => openProject(p)} onDissolve={() => setDissolveId(p.id)} />
               ))}
             </div>
           )}
-
-          {/* 走查辅助：预览独立书阅读态（外壳演示用，B-2 会由真实开书流程进入） */}
-          <div className="mt-8 pt-5 border-t border-border/60">
-            <div className="text-[11px] text-muted-foreground mb-2">外壳走查 · 预览独立书阅读态（演示）</div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => { openIndependentBook(MOCK_BOOKS[0].id); onOpenWorkspace(); }}
-            >
-              <BookOpen className="h-4 w-4 mr-1" /> 打开《{MOCK_BOOKS[0].title}》（独立书）
-            </Button>
-          </div>
         </div>
       </ScrollArea>
 
       <NewProjectDialog
         open={newOpen}
         onOpenChange={setNewOpen}
-        onCreate={name => { createEmpty(name); setNewOpen(false); onOpenWorkspace(); }}
+        onCreate={handleCreate}
+      />
+
+      <DissolveProjectDialog
+        projectId={dissolveId}
+        open={dissolveId !== null}
+        onOpenChange={o => { if (!o) setDissolveId(null); }}
+        onConfirm={handleConfirmDissolve}
       />
     </div>
   );

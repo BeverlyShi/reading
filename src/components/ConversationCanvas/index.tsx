@@ -54,7 +54,7 @@ import {
   computeClusterBox, estimateCollapsedSize, staggerPosition, computeAutoPlacement,
   CLUSTER_PADDING, type ClusterBox,
 } from './canvasLayout';
-import { REL_LABEL_CN, type CanvasCluster, type CanvasNode, type NodeDetail, type RelationshipType } from '@/services/canvasService';
+import { REL_LABEL_CN, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type RelationshipType } from '@/services/canvasService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
 import { getCanvasSkipDeleteConfirm, saveCanvasSkipDeleteConfirm } from '@/services/bookService';
 
@@ -65,15 +65,18 @@ const NODE_TYPES: NodeTypes = {
 };
 
 interface ConversationCanvasProps {
-  bookId: string;
+  /** book 镜头：单书画布（现状）。与 scope 二选一。 */
+  bookId?: string;
+  /** 通用范围（BEV-176 / B-2）：book 镜头或 project 镜头（项目全景）。优先于 bookId。 */
+  scope?: CanvasScope;
 }
 
-function CanvasInner({ bookId }: ConversationCanvasProps) {
+function CanvasInner({ bookId, scope: scopeProp }: ConversationCanvasProps) {
   const clusters = useCanvasStore(s => s.clusters);
   const nodes = useCanvasStore(s => s.nodes);
   const edges = useCanvasStore(s => s.edges);
   const loading = useCanvasStore(s => s.loading);
-  const loadCanvas = useCanvasStore(s => s.loadCanvas);
+  const loadScope = useCanvasStore(s => s.loadScope);
   const updateClusterPosition = useCanvasStore(s => s.updateClusterPosition);
   const updateClusterTitle = useCanvasStore(s => s.updateClusterTitle);
   const formCluster = useCanvasStore(s => s.formCluster);
@@ -92,6 +95,19 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const requestScrollToMessage = useCanvasStore(s => s.requestScrollToMessage);
   const requestFollowup = useCanvasStore(s => s.requestFollowup);
   const { fitView, screenToFlowPosition, setCenter, getNode } = useReactFlow();
+
+  // 统一范围（BEV-176 / B-2）：优先 scope，否则回退 book 镜头（向后兼容现有 bookId 调用方）。
+  // 用 primitives 做 memo 依赖，避免父层 inline scope 对象每帧换身份触发重载。
+  const scopeKind = scopeProp?.kind ?? 'book';
+  const scopeId = scopeProp?.id ?? bookId ?? '';
+  const scope = useMemo<CanvasScope>(() => ({ kind: scopeKind, id: scopeId }), [scopeKind, scopeId]);
+  // 新建簇/节点/边的锚点：book 镜头锚书、project 镜头锚项目（A 的 book XOR project 不变量）
+  const anchor = useMemo(
+    () => (scope.kind === 'book'
+      ? { bookId: scope.id, projectId: null as string | null }
+      : { bookId: null as string | null, projectId: scope.id }),
+    [scope],
+  );
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -139,9 +155,9 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
 
   // 画布自己负责载入：用户可能只开右栏画布、不开左栏对话，不能依赖 ChatPanel 已 load
   useEffect(() => {
-    didInitialFitRef.current = false; // 换书重置：新书数据就绪后再自动适配一次
-    loadCanvas(bookId);
-  }, [bookId, loadCanvas]);
+    didInitialFitRef.current = false; // 换范围重置：新数据就绪后再自动适配一次
+    loadScope(scope);
+  }, [scope, loadScope]);
 
   // BEV-144：载入「以后不再提示」偏好——勾选过则后续删除簇直接执行
   useEffect(() => {
@@ -266,8 +282,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
       try {
         await addEdge({
           id: crypto.randomUUID(),
-          bookId,
-          projectId: null,
+          ...anchor,
           sourceNodeId: source,
           targetNodeId: target,
           sourceKind: sIsCluster ? 'cluster' : 'node',
@@ -289,16 +304,18 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     // 否则用户删掉 AI 提炼的簇内边后无法重连（同簇被静默拒绝，表现为线一碰圆点就消失）。
     if (!sNode || !tNode) return;
 
+    // project 镜头：跨书连线不走单书 RAG 证据判定，直接进手动关系选择器（跨书 RAG 归 F/BEV-162）
+    if (scope.kind !== 'book') { setFallbackConn({ source, target }); return; }
+
     setPendingEdge({ source, target });
     try {
-      const rel = await inferCrossClusterRelation(bookId, sNode.label, tNode.label);
+      const rel = await inferCrossClusterRelation(scope.id, sNode.label, tNode.label);
       if (rel) {
         // 决策1：方向以 LLM 判定为准（backward 调换两端；对比关系 service 已固定 forward）
         const [src, tgt] = rel.direction === 'backward' ? [target, source] : [source, target];
         await addEdge({
           id: crypto.randomUUID(),
-          bookId,
-          projectId: null,
+          ...anchor,
           sourceNodeId: src,
           targetNodeId: tgt,
           sourceKind: 'node',
@@ -319,7 +336,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     } finally {
       setPendingEdge(null);
     }
-  }, [bookId, nodeById, clusterById, edges, addEdge]);
+  }, [scope, anchor, nodeById, clusterById, edges, addEdge]);
 
   // 回退选择器：选定关系 → 按用户拖拽方向建无证据边（决策1 回退分支）
   const handleFallbackSelect = useCallback(async (type: RelationshipType) => {
@@ -328,8 +345,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     setFallbackConn(null);
     await addEdge({
       id: crypto.randomUUID(),
-      bookId,
-      projectId: null,
+      ...anchor,
       sourceNodeId: source,
       targetNodeId: target,
       sourceKind: 'node',
@@ -340,7 +356,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
       edgeSource: 'user',
       createdAt: Date.now(),
     });
-  }, [fallbackConn, bookId, addEdge]);
+  }, [fallbackConn, anchor, addEdge]);
 
   // ── BEV-154：点选连线的操作（删除 / 改关系 / 簇线改标签）────────────────────────
   const handleDeleteEdge = useCallback((edgeId: string) => {
@@ -375,7 +391,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const createNodeAt = useCallback((flowPos: { x: number; y: number }, opts?: { fromNodeId?: string; fromKind?: 'node' | 'cluster'; fromIsTarget?: boolean }) => {
     const id = crypto.randomUUID();
     const node: CanvasNode = {
-      id, bookId, projectId: null, clusterId: null, label: '',
+      id, ...anchor, clusterId: null, label: '',
       detail: { role: 'point', summary: '', sections: [] },
       nodeSource: 'user',
       derivedFromNodeId: null, // 用户手建游离节点，非派生副本
@@ -390,7 +406,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
           const originIsTarget = !!opts.fromIsTarget;
           const originKind = opts.fromKind ?? 'node';
           await addEdge({
-            id: crypto.randomUUID(), bookId, projectId: null,
+            id: crypto.randomUUID(), ...anchor,
             sourceNodeId: originIsTarget ? id : opts.fromNodeId,
             targetNodeId: originIsTarget ? opts.fromNodeId : id,
             sourceKind: originIsTarget ? 'node' : originKind,
@@ -404,7 +420,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
       })
       .catch(err => { console.error('[canvas] 新建节点失败:', err); toast('新建节点失败，请重试'); });
     return id;
-  }, [bookId, addNode, addEdge]);
+  }, [anchor, addNode, addEdge]);
 
   // 空态按钮：落到视口中心
   const handleAddNode = useCallback(() => {
@@ -471,7 +487,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     const originY = Math.min(...picked.map(n => n.positionY));
     const clusterId = crypto.randomUUID();
     const cluster: CanvasCluster = {
-      id: clusterId, bookId, projectId: null,
+      id: clusterId, ...anchor,
       sourceMessageId: null, sourceQuote: null,
       title: null, clusterSource: 'user',
       positionX: originX, positionY: originY, positionLocked: true,
@@ -488,7 +504,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         setAutoEditClusterId(clusterId);
       })
       .catch(err => { console.error('[canvas] 成簇失败:', err); toast('成簇失败，请重试'); });
-  }, [nodes, selectedFreeIds, bookId, formCluster]);
+  }, [nodes, selectedFreeIds, anchor, formCluster]);
 
   // 自动命名标记用后即清
   useEffect(() => {
@@ -1064,10 +1080,11 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   );
 }
 
-export function ConversationCanvas({ bookId }: ConversationCanvasProps) {
+export function ConversationCanvas({ bookId, scope }: ConversationCanvasProps) {
+  // key 强制在切换范围（切书 / 书↔项目）时整树重挂，丢弃上一范围的视图态（展开/选中/框选等）
   return (
     <ReactFlowProvider>
-      <CanvasInner bookId={bookId} />
+      <CanvasInner key={scope ? `${scope.kind}:${scope.id}` : `book:${bookId}`} bookId={bookId} scope={scope} />
     </ReactFlowProvider>
   );
 }
