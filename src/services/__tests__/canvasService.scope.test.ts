@@ -39,6 +39,7 @@ import { getDb } from '../db';
 import {
   loadScope, upsertLayout, insertEdge,
   addBookToProject, removeBookFromProject, excludeReferenceNode, restoreExcludedNode,
+  getBookDeletionImpact,
 } from '../canvasService';
 import type { CanvasEdge } from '../canvasService';
 
@@ -70,6 +71,19 @@ async function seedProject(db: Db, projectId: string, bookIds: string[]) {
   for (const b of bookIds) {
     await db.execute(`INSERT INTO project_books (project_id, book_id, added_at) VALUES (?,?,?)`, [projectId, b, 0]);
   }
+}
+/** 造一个 derive 派生副本（模拟 A-4 fork 产出）：项目锚副本 + derive override（隐藏原节点）。 */
+async function seedDerivedCopy(db: Db, o: { projectId: string; copyId: string; originalId: string }) {
+  await db.execute(
+    `INSERT INTO canvas_nodes (id, book_id, project_id, label, node_source, derived_from_node_id, is_deleted, created_at)
+     VALUES (?, NULL, ?, ?, 'user', ?, 0, 0)`,
+    [o.copyId, o.projectId, o.copyId, o.originalId],
+  );
+  await db.execute(
+    `INSERT INTO project_node_overrides (project_id, original_node_id, kind, replacement_node_id, created_at)
+     VALUES (?, ?, 'derive', ?, 0)`,
+    [o.projectId, o.originalId, o.copyId],
+  );
 }
 
 const ids = (data: { nodes: { id: string }[] }) => data.nodes.map(n => n.id).sort();
@@ -278,6 +292,86 @@ describe('A-4 · derive 派生副本读侧契约（seed fork 产出态）', () =
     expect(copy.projectId).toBe('P');
     expect(copy.derivedFromNodeId).toBe('orig');           // 溯源映射
     expect(data.edges.map(e => e.id)).toEqual(['research']); // 研究边连到副本，端点可见
+  });
+});
+
+describe('A-5 · 接地状态 grounding（读时派生）', () => {
+  it('派生副本：源书在场=grounded；删书(软删原节点+清成员)=ungrounded', async () => {
+    const db = await getDb();
+    await seedProject(db, 'P', ['A']);
+    await seedNode(db, { id: 'orig', bookId: 'A' });            // 被 fork 的原引用节点
+    await seedDerivedCopy(db, { projectId: 'P', copyId: 'copy', originalId: 'orig' });
+
+    // 源书在场 → 接地
+    let copy = (await loadScope({ kind: 'project', id: 'P' })).nodes.find(n => n.id === 'copy')!;
+    expect(copy.grounding).toBe('grounded');
+
+    // 模拟 delete_book_with_degrade 的产出：软删原节点 + 清成员行
+    await db.execute(`UPDATE canvas_nodes SET is_deleted = 1 WHERE id = 'orig'`);
+    await db.execute(`DELETE FROM project_books WHERE book_id = 'A'`);
+
+    const data = await loadScope({ kind: 'project', id: 'P' });
+    copy = data.nodes.find(n => n.id === 'copy')!;
+    expect(copy.grounding).toBe('ungrounded');     // 出处全失 → 未接地
+    expect(data.nodes.map(n => n.id)).toContain('copy');   // 研究产出仍在（思考永远留下）
+  });
+
+  it('从项目移除源书 → 副本 ungrounded；重加 → 回 grounded（可逆）', async () => {
+    const db = await getDb();
+    await seedProject(db, 'P', ['A']);
+    await seedNode(db, { id: 'orig', bookId: 'A' });
+    await seedDerivedCopy(db, { projectId: 'P', copyId: 'copy', originalId: 'orig' });
+
+    await removeBookFromProject('P', 'A');
+    expect((await loadScope({ kind: 'project', id: 'P' })).nodes.find(n => n.id === 'copy')!.grounding).toBe('ungrounded');
+
+    await addBookToProject('P', 'A');
+    expect((await loadScope({ kind: 'project', id: 'P' })).nodes.find(n => n.id === 'copy')!.grounding).toBe('grounded');
+  });
+
+  it('多源归纳 synthesis_sources：全/部分/全失 → grounded/partial/ungrounded', async () => {
+    const db = await getDb();
+    await seedProject(db, 'P', ['A', 'B']);
+    await seedNode(db, { id: 'synth', projectId: 'P' });
+    await db.execute(`INSERT INTO synthesis_sources (synth_node_id, book_id) VALUES ('synth','A'),('synth','B')`);
+    expect((await loadScope({ kind: 'project', id: 'P' })).nodes.find(n => n.id === 'synth')!.grounding).toBe('grounded');
+
+    await removeBookFromProject('P', 'B');   // 掉一个来源
+    expect((await loadScope({ kind: 'project', id: 'P' })).nodes.find(n => n.id === 'synth')!.grounding).toBe('partial');
+
+    await removeBookFromProject('P', 'A');   // 来源全失
+    expect((await loadScope({ kind: 'project', id: 'P' })).nodes.find(n => n.id === 'synth')!.grounding).toBe('ungrounded');
+  });
+
+  it('book 镜头不标 grounding；无来源映射的项目节点也不标', async () => {
+    const db = await getDb();
+    await seedProject(db, 'P', ['A']);
+    await seedNode(db, { id: 'a1', bookId: 'A' });          // 书锚引用节点
+    await seedNode(db, { id: 'plain', projectId: 'P' });    // 项目锚但无来源映射
+    const proj = await loadScope({ kind: 'project', id: 'P' });
+    expect(proj.nodes.find(n => n.id === 'a1')!.grounding).toBeUndefined();
+    expect(proj.nodes.find(n => n.id === 'plain')!.grounding).toBeUndefined();
+    const book = await loadScope({ kind: 'book', id: 'A' });
+    expect(book.nodes[0].grounding).toBeUndefined();
+  });
+});
+
+describe('A-5 · getBookDeletionImpact 影响预览', () => {
+  it('返回引用项目 + 受影响归纳节点 / 连线计数', async () => {
+    const db = await getDb();
+    await seedProject(db, 'P1', ['A']);
+    await seedProject(db, 'P2', ['A']);
+    await seedNode(db, { id: 'orig', bookId: 'A' });
+    await seedNode(db, { id: 'b1', bookId: 'B' });
+    await seedDerivedCopy(db, { projectId: 'P1', copyId: 'copy', originalId: 'orig' }); // fork 副本依赖 A
+    await seedNode(db, { id: 'synth', projectId: 'P2' });
+    await db.execute(`INSERT INTO synthesis_sources (synth_node_id, book_id) VALUES ('synth','A')`); // 多源依赖 A
+    await seedEdge(db, { id: 'cross', projectId: 'P1', source: 'synth', target: 'orig' }); // project 边端点为 A 的 book 锚节点
+
+    const impact = await getBookDeletionImpact('A');
+    expect(impact.projects.sort()).toEqual(['P1', 'P2']);
+    expect(impact.affectedSynthNodes).toBe(2);   // copy(derived) + synth(synthesis_sources)
+    expect(impact.affectedEdges).toBe(1);
   });
 });
 

@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from './env';
 import { getDb } from './db';
 import { getParser } from './parsers';
@@ -183,10 +184,14 @@ export async function importBook(
   });
 }
 
+/**
+ * 删一本书（BEV-173 / A-5）：走 Rust 原子命令 `delete_book_with_degrade`——软删该书的 canvas
+ * 书锚行 + 清悬空 project_books + DELETE books(CASCADE 清子表)。project 锚的研究产出不被触及。
+ * 注：A-2 已摘掉 canvas_*→books 的 CASCADE，故必须由应用层显式降级，不能再裸 DELETE（否则 canvas 行变孤儿）。
+ */
 export async function removeBook(id: string): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute('DELETE FROM books WHERE id = ?', [id]);
+  await invoke('delete_book_with_degrade', { input: { bookId: id } });
 }
 
 export async function updateBookMeta(

@@ -1,6 +1,6 @@
 use keyring::{Entry, Error as KeyringError};
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
+use sqlx::{Acquire, Row};
 use tauri::State;
 use tauri_plugin_sql::{DbInstances, DbPool};
 
@@ -700,6 +700,72 @@ async fn unfork_node_in_pool(pool: &sqlx::SqlitePool, input: &UnforkNodeInput) -
     tx.commit().await.map_err(|e| e.to_string())
 }
 
+// ── BEV-173 / A-5：删书降级（应用层原子）──────────────────────────────────────
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteBookInput {
+    book_id: String,
+}
+
+/// 删一本书：软删该书的 canvas 书锚行（节点/簇/边，`is_deleted=1`）+ 清悬空 `project_books`
+/// 成员行 + `DELETE books`（经 FK CASCADE 清 content_raw / chunks / translations / kg_* 子表）。
+/// project 锚的研究产出（归纳节点/连线/fork 副本）不被触及——「内容随来源走、思考永远留下」。
+/// CASCADE 需 FK 开启；`PRAGMA foreign_keys` 是 per-connection 且事务内设置无效，故先在
+/// 取到的连接上（事务外）置 ON，再在同一连接开事务。
+#[tauri::command]
+async fn delete_book_with_degrade(
+    db_instances: State<'_, DbInstances>,
+    input: DeleteBookInput,
+) -> Result<(), String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+    let DbPool::Sqlite(pool) = db;
+    delete_book_in_pool(pool, &input.book_id).await
+}
+
+/// 删书降级的事务逻辑（命令与集成测试共用，避免 SQL 漂移）。
+async fn delete_book_in_pool(pool: &sqlx::SqlitePool, book_id: &str) -> Result<(), String> {
+    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
+    sqlx::query("PRAGMA foreign_keys = ON")
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let mut tx = conn.begin().await.map_err(|e| e.to_string())?;
+
+    // 1. 软删书锚 canvas 行（节点/簇/边）；project 锚行（book_id IS NULL）不受影响
+    for sql in [
+        "UPDATE canvas_nodes    SET is_deleted = 1 WHERE book_id = ? AND is_deleted = 0",
+        "UPDATE canvas_clusters SET is_deleted = 1 WHERE book_id = ? AND is_deleted = 0",
+        "UPDATE canvas_edges    SET is_deleted = 1 WHERE book_id = ? AND is_deleted = 0",
+    ] {
+        sqlx::query(sql)
+            .bind(book_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+
+    // 2. 清该书在各项目的引用成员行（避免悬空 project_books）
+    sqlx::query("DELETE FROM project_books WHERE book_id = ?")
+        .bind(book_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    // 3. 删书本体 —— FK CASCADE 清 content_raw / chunks / translations / kg_* 等子表
+    sqlx::query("DELETE FROM books WHERE id = ?")
+        .bind(book_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
 fn chrono_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -733,7 +799,8 @@ pub fn run() {
             write_chunk_embeddings_batch,
             search_similar_chunks,
             fork_canvas_node,
-            unfork_canvas_node
+            unfork_canvas_node,
+            delete_book_with_degrade
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1156,5 +1223,74 @@ mod fork_tests {
         let rt: String = sqlx::query("SELECT target_node_id FROM canvas_edges WHERE id='research'")
             .fetch_one(&pool).await.unwrap().get("target_node_id");
         assert_eq!(rt, "orig");
+    }
+}
+
+/// BEV-173 / A-5：删书降级集成测试（真实内存 SQLite，验软删 + 清成员 + CASCADE + 研究产出存活）。
+#[cfg(test)]
+mod delete_book_tests {
+    use super::*;
+    use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+    use sqlx::Row;
+
+    // books + content_raw（FK CASCADE）+ canvas 三表 + project_books 的最小子集。
+    const SCHEMA: &str = r#"
+        CREATE TABLE books (id TEXT PRIMARY KEY);
+        CREATE TABLE content_raw (
+            book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+            raw_text TEXT
+        );
+        CREATE TABLE canvas_nodes (
+            id TEXT PRIMARY KEY, book_id TEXT, project_id TEXT, is_deleted INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE canvas_clusters (
+            id TEXT PRIMARY KEY, book_id TEXT, project_id TEXT, is_deleted INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE canvas_edges (
+            id TEXT PRIMARY KEY, book_id TEXT, project_id TEXT, is_deleted INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE project_books (
+            project_id TEXT NOT NULL, book_id TEXT NOT NULL, PRIMARY KEY (project_id, book_id)
+        );
+    "#;
+
+    async fn setup() -> SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query(SCHEMA).execute(&pool).await.unwrap();
+        pool
+    }
+
+    async fn count(pool: &SqlitePool, sql: &str) -> i64 {
+        sqlx::query(sql).fetch_one(pool).await.unwrap().get::<i64, _>("n")
+    }
+
+    #[tokio::test]
+    async fn delete_book_degrades_canvas_keeps_research_and_cascades_children() {
+        let pool = setup().await;
+        sqlx::query("INSERT INTO books (id) VALUES ('A')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO content_raw (book_id, raw_text) VALUES ('A', 'x')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO project_books (project_id, book_id) VALUES ('P', 'A')").execute(&pool).await.unwrap();
+        // 书锚内容节点 + project 锚研究节点（归纳/fork 副本）+ 书锚边
+        sqlx::query("INSERT INTO canvas_nodes (id, book_id, project_id) VALUES ('bookNode', 'A', NULL)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO canvas_nodes (id, book_id, project_id) VALUES ('synth', NULL, 'P')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO canvas_nodes (id, book_id, project_id) VALUES ('copy', NULL, 'P')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO canvas_edges (id, book_id, project_id) VALUES ('e1', 'A', NULL)").execute(&pool).await.unwrap();
+
+        delete_book_in_pool(&pool, "A").await.unwrap();
+
+        // 书锚 canvas 行软删
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_nodes WHERE id='bookNode' AND is_deleted=1").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_edges WHERE id='e1' AND is_deleted=1").await, 1);
+        // project 锚研究产出存活（未软删）——「思考永远留下」
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_nodes WHERE id IN ('synth','copy') AND is_deleted=0").await, 2);
+        // 成员行清空
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM project_books WHERE book_id='A'").await, 0);
+        // 书本体删除 + content_raw 经 CASCADE 清空
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM books WHERE id='A'").await, 0);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM content_raw WHERE book_id='A'").await, 0);
     }
 }
