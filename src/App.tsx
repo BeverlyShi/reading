@@ -3,9 +3,11 @@ import './App.css';
 import { BookshelfPage } from './pages/BookshelfPage';
 import { ReaderPage } from './pages/ReaderPage';
 import { VocabularyPage } from './pages/VocabularyPage';
+import { ProjectsPage } from './pages/ProjectsPage';
+import { ProjectWorkspacePage } from './pages/ProjectWorkspacePage';
 import { DevSearchPage } from './pages/__DevSearchPage'; // 临时：BEV-41 验收，验收后删
 import { Toaster } from '@/components/ui/sonner';
-import { Library, BookMarked, Search, Settings } from 'lucide-react';
+import { Library, BookMarked, Search, Settings, FolderKanban } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 
@@ -14,11 +16,13 @@ const DEV_SEARCH = import.meta.env.DEV;
 
 type AppView =
   | { page: 'bookshelf' }
-  | { page: 'reader'; bookId: string }
+  | { page: 'reader'; bookId: string; projectId?: string }
+  | { page: 'projectWorkspace'; projectId: string }
   | { page: 'vocabulary' }
+  | { page: 'projects' }
   | { page: 'devsearch' };
 
-type TabbedPage = 'bookshelf' | 'vocabulary' | 'devsearch';
+type TabbedPage = 'bookshelf' | 'vocabulary' | 'projects' | 'devsearch';
 
 function NavItem({
   icon,
@@ -59,6 +63,7 @@ function App() {
   const isTabbed =
     view.page === 'bookshelf' ||
     view.page === 'vocabulary' ||
+    view.page === 'projects' ||
     view.page === 'devsearch';
 
   const activePage = isTabbed ? (view.page as TabbedPage) : null;
@@ -75,6 +80,12 @@ function App() {
                 active={activePage === 'bookshelf'}
                 onClick={() => setView({ page: 'bookshelf' })}
                 label="书架"
+              />
+              <NavItem
+                icon={<FolderKanban className="h-[18px] w-[18px]" />}
+                active={activePage === 'projects'}
+                onClick={() => setView({ page: 'projects' })}
+                label="项目"
               />
               <NavItem
                 icon={<BookMarked className="h-[18px] w-[18px]" />}
@@ -104,11 +115,17 @@ function App() {
           <div className="flex-1 min-w-0 overflow-hidden">
             {view.page === 'bookshelf' && (
               <BookshelfPage
-                onOpenBook={id => setView({ page: 'reader', bookId: id })}
+                onOpenBook={(id, projectId) => setView({ page: 'reader', bookId: id, projectId })}
               />
             )}
             {view.page === 'vocabulary' && (
               <VocabularyPage />
+            )}
+            {view.page === 'projects' && (
+              <ProjectsPage
+                onOpenBook={(id, projectId) => setView({ page: 'reader', bookId: id, projectId })}
+                onOpenProjectWorkspace={id => setView({ page: 'projectWorkspace', projectId: id })}
+              />
             )}
             {view.page === 'devsearch' && (
               <DevSearchPage />
@@ -120,7 +137,17 @@ function App() {
       {view.page === 'reader' && (
         <ReaderPage
           bookId={view.bookId}
-          onClose={() => setView({ page: 'bookshelf' })}
+          projectId={view.projectId}
+          onClose={() => setView(view.projectId ? { page: 'projects' } : { page: 'bookshelf' })}
+          onSwitchBook={id => setView({ page: 'reader', bookId: id, projectId: view.projectId })}
+          onPromoted={pid => setView({ page: 'reader', bookId: view.bookId, projectId: pid })}
+        />
+      )}
+      {view.page === 'projectWorkspace' && (
+        <ProjectWorkspacePage
+          projectId={view.projectId}
+          onClose={() => setView({ page: 'projects' })}
+          onOpenBook={(id, projectId) => setView({ page: 'reader', bookId: id, projectId })}
         />
       )}
       <Toaster />

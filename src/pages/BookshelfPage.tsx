@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ContentCard } from "@/components/ContentCard";
+import { TopicResearchBar } from "@/components/Workspace/TopicResearchBar";
 import { ImportModal } from "@/components/ImportModal";
 import { useBookStore } from "@/stores/bookStore";
 import { getAllTopics } from "@/services/bookService";
@@ -46,7 +47,8 @@ const FORMAT_OPTIONS: Array<{ value: Book['format']; label: string }> = [
 ];
 
 interface BookshelfPageProps {
-  onOpenBook: (id: string) => void;
+  /** projectId 仅在「主题研究」入口进入项目时携带，普通开书不传 */
+  onOpenBook: (id: string, projectId?: string) => void;
 }
 
 /** 已生效筛选的可删除 chip */
@@ -525,6 +527,9 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
               )}
             </div>
           )}
+
+          {/* 主题研究入口（BEV-176）：展开研究 / 进入研究 / 解散 */}
+          <TopicResearchBar onOpenBook={(bookId, projectId) => onOpenBook(bookId, projectId)} />
 
           {/* 内容区 */}
           {loading && books.length === 0 ? (

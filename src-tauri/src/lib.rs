@@ -766,6 +766,62 @@ async fn delete_book_in_pool(pool: &sqlx::SqlitePool, book_id: &str) -> Result<(
     tx.commit().await.map_err(|e| e.to_string())
 }
 
+// ── BEV-176 / B-2：项目解散 / 撤销（软删）原子命令 ──────────────────────────────
+// 解散 = 软删 project 行 + 所有 project 锚画布产出（归纳/手建/派生副本/跨书连线/领地）。
+// 边界天然干净（A 的 CHECK：每行画布数据 book XOR project 锚）：WHERE project_id=? 就是项目层全部产出，
+// 书籍节点（book 锚）一行不碰。成员/override/synthesis/layout 关系行不动——项目软删后查询天然过滤，
+// 撤销零快照（只把 is_deleted 翻回 0）。多表写需原子性，故走 Rust 单事务（同 fork 范式）。
+
+#[tauri::command]
+async fn dissolve_project(
+    db_instances: State<'_, DbInstances>,
+    project_id: String,
+) -> Result<(), String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+    let DbPool::Sqlite(pool) = db;
+    set_project_deleted_in_pool(pool, &project_id, 1).await
+}
+
+#[tauri::command]
+async fn restore_project(
+    db_instances: State<'_, DbInstances>,
+    project_id: String,
+) -> Result<(), String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+    let DbPool::Sqlite(pool) = db;
+    set_project_deleted_in_pool(pool, &project_id, 0).await
+}
+
+/// 解散/撤销共用事务（命令与测试共用，避免 SQL 漂移）：把 project 行 + 所有 project 锚画布产出
+/// 的 is_deleted 统一置为 flag（1=解散软删，0=撤销还原）。半途失败整体回滚。
+async fn set_project_deleted_in_pool(
+    pool: &sqlx::SqlitePool,
+    project_id: &str,
+    flag: i64,
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    for sql in [
+        "UPDATE projects        SET is_deleted = ? WHERE id = ?",
+        "UPDATE canvas_nodes    SET is_deleted = ? WHERE project_id = ?",
+        "UPDATE canvas_clusters SET is_deleted = ? WHERE project_id = ?",
+        "UPDATE canvas_edges    SET is_deleted = ? WHERE project_id = ?",
+    ] {
+        sqlx::query(sql)
+            .bind(flag)
+            .bind(project_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
 fn chrono_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -800,7 +856,9 @@ pub fn run() {
             search_similar_chunks,
             fork_canvas_node,
             unfork_canvas_node,
-            delete_book_with_degrade
+            delete_book_with_degrade,
+            dissolve_project,
+            restore_project
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1292,5 +1350,83 @@ mod delete_book_tests {
         // 书本体删除 + content_raw 经 CASCADE 清空
         assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM books WHERE id='A'").await, 0);
         assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM content_raw WHERE book_id='A'").await, 0);
+    }
+}
+
+// ── BEV-176 / B-2：项目解散 / 撤销（set_project_deleted_in_pool）测试 ────────────
+#[cfg(test)]
+mod dissolve_tests {
+    use super::*;
+    use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+    use sqlx::Row;
+
+    // projects(+is_deleted v21) + canvas 三表（is_deleted + book/project 锚）最小子集。
+    const SCHEMA: &str = r#"
+        CREATE TABLE projects (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, source_topic_id TEXT,
+            is_deleted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE canvas_nodes (
+            id TEXT PRIMARY KEY, book_id TEXT, project_id TEXT,
+            label TEXT NOT NULL, node_source TEXT NOT NULL DEFAULT 'ai',
+            is_deleted INTEGER NOT NULL DEFAULT 0, derived_from_node_id TEXT, created_at INTEGER NOT NULL
+        );
+        CREATE TABLE canvas_clusters (
+            id TEXT PRIMARY KEY, book_id TEXT, project_id TEXT,
+            is_deleted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+        );
+        CREATE TABLE canvas_edges (
+            id TEXT PRIMARY KEY, book_id TEXT, project_id TEXT,
+            source_node_id TEXT NOT NULL, target_node_id TEXT NOT NULL,
+            is_deleted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+        );
+    "#;
+
+    async fn setup() -> SqlitePool {
+        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query(SCHEMA).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, is_deleted, created_at, updated_at) VALUES ('P','P',0,0,0)")
+            .execute(&pool).await.unwrap();
+        // 项目层产出（project 锚，应被软删）
+        sqlx::query("INSERT INTO canvas_nodes (id, project_id, label, node_source, created_at) VALUES ('synth','P','s','ai',0)")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO canvas_clusters (id, project_id, created_at) VALUES ('terr','P',0)")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO canvas_edges (id, project_id, source_node_id, target_node_id, created_at) VALUES ('cross','P','a','b',0)")
+            .execute(&pool).await.unwrap();
+        // 书籍节点（book 锚，绝不能被碰）
+        sqlx::query("INSERT INTO canvas_nodes (id, book_id, label, node_source, created_at) VALUES ('booknode','A','bn','ai',0)")
+            .execute(&pool).await.unwrap();
+        pool
+    }
+
+    async fn deleted(pool: &SqlitePool, table: &str, id: &str) -> i64 {
+        sqlx::query(&format!("SELECT is_deleted AS n FROM {table} WHERE id = ?"))
+            .bind(id).fetch_one(pool).await.unwrap().get("n")
+    }
+
+    #[tokio::test]
+    async fn dissolve_soft_deletes_project_layer_only() {
+        let pool = setup().await;
+        set_project_deleted_in_pool(&pool, "P", 1).await.unwrap();
+        // project 行 + 三类 project 锚产出都软删
+        assert_eq!(deleted(&pool, "projects", "P").await, 1);
+        assert_eq!(deleted(&pool, "canvas_nodes", "synth").await, 1);
+        assert_eq!(deleted(&pool, "canvas_clusters", "terr").await, 1);
+        assert_eq!(deleted(&pool, "canvas_edges", "cross").await, 1);
+        // 书籍节点（book 锚）一行不碰
+        assert_eq!(deleted(&pool, "canvas_nodes", "booknode").await, 0, "book 锚节点不应被解散触碰");
+    }
+
+    #[tokio::test]
+    async fn restore_reverses_dissolve_completely() {
+        let pool = setup().await;
+        set_project_deleted_in_pool(&pool, "P", 1).await.unwrap();
+        set_project_deleted_in_pool(&pool, "P", 0).await.unwrap();
+        assert_eq!(deleted(&pool, "projects", "P").await, 0);
+        assert_eq!(deleted(&pool, "canvas_nodes", "synth").await, 0);
+        assert_eq!(deleted(&pool, "canvas_clusters", "terr").await, 0);
+        assert_eq!(deleted(&pool, "canvas_edges", "cross").await, 0);
+        assert_eq!(deleted(&pool, "canvas_nodes", "booknode").await, 0);
     }
 }

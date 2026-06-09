@@ -10,7 +10,7 @@
  *   AC-零丢失/行为不变（G7）：v19 状态 seed 的 book 锚簇/节点/边，升 v20 后逐行读回完全一致
  *                            —— 重点盯 position_x/y/position_locked/detail_json，spike 有损 INSERT 丢的就是这几列。
  *   AC-多态 CHECK 生效：canvas_nodes 与 canvas_clusters 双锚/无锚均被拒，单锚 project 通过。
- *   AC-幂等：连跑两次 migrate() 不报错、版本停在 20、数据不变。
+ *   AC-幂等：连跑两次 migrate() 不报错、版本停在最新版、数据不变。
  *   G3 一致性：迁移末校验「节点锚 == 所属簇锚」零违例。
  *
  * 注：plugin-sql（sqlx）对多语句串的真机事务行为已据源码确认（整串单连接、不自动包事务，
@@ -21,6 +21,9 @@
 import { describe, it, expect } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { MIGRATIONS, migrate } from '../db';
+
+// migrate() 跑完整链，版本停在最新一条迁移（v20 之后又叠了 v21 等）——按最新版断言，避免后续加版即破。
+const LATEST = MIGRATIONS[MIGRATIONS.length - 1].version;
 
 /** 与 plugin-sql 的 Database 同构的最小适配器：execute(带参→prepare.run / 无参→exec)、select→prepare.all */
 function makeDb() {
@@ -103,7 +106,7 @@ describe('迁移 v20 · 锚点多态化 + 软删 + 成员层', () => {
   it('AC-迁移成功：全新空库 v1→v20 无错，新表 / 新列就位', async () => {
     const db = makeDb();
     await mig(db);
-    expect(await version(db)).toBe(20);
+    expect(await version(db)).toBe(LATEST);
 
     // 5 张新表存在
     for (const t of ['projects', 'project_books', 'canvas_layout', 'project_node_overrides', 'synthesis_sources']) {
@@ -126,7 +129,7 @@ describe('迁移 v20 · 锚点多态化 + 软删 + 成员层', () => {
     await seedV19Canvas(db);
 
     await mig(db); // 仅升 v20
-    expect(await version(db)).toBe(20);
+    expect(await version(db)).toBe(LATEST);
 
     // G7：旧列一列不少（重点盯坐标/锁定三列 + detail_json/node_source）
     const nodeCols = await columns(db, 'canvas_nodes');
@@ -216,15 +219,15 @@ describe('迁移 v20 · 锚点多态化 + 软删 + 成员层', () => {
     expect(n).toBe(1);
   });
 
-  it('AC-幂等：连跑两次 migrate() 不报错、版本停在 20、数据不变', async () => {
+  it('AC-幂等：连跑两次 migrate() 不报错、版本停在最新版、数据不变', async () => {
     const db = makeDb();
     await applyUpTo(db, 19);
     await seedV19Canvas(db);
     await mig(db);
-    expect(await version(db)).toBe(20);
+    expect(await version(db)).toBe(LATEST);
 
     await expect(mig(db)).resolves.toBeUndefined(); // 第二次：版本守卫跳过 v20，不重建
-    expect(await version(db)).toBe(20);
+    expect(await version(db)).toBe(LATEST);
     const [{ n }] = await db.select<Array<{ n: number }>>('SELECT COUNT(*) AS n FROM canvas_nodes');
     expect(n).toBe(2); // 数据未被二次重建动过
   });
