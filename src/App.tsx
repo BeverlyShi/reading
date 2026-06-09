@@ -124,6 +124,15 @@ function App() {
         />
       )}
       <Toaster />
+      {/* Dev-only 分支角标：多 worktree 并行开发时区分当前窗口属于哪个分支；生产构建不渲染 */}
+      {import.meta.env.DEV && (
+        <div
+          className="fixed bottom-1.5 right-2 z-[9999] pointer-events-none select-none rounded bg-black/70 px-1.5 py-0.5 font-mono text-[10px] leading-none text-white/90"
+          title="开发分支（仅 dev 显示）"
+        >
+          {import.meta.env.VITE_GIT_BRANCH || 'dev'}
+        </div>
+      )}
     </>
   );
 }
