@@ -84,6 +84,10 @@ interface RawRelation {
 /**
  * 判定 labelX、labelY 间是否存在书中可证的关系。
  * 无命中 / 关系不成立 / 调用或解析失败 → 返回 null（上层走手动回退）。
+ *
+ * 注（BEV-171 / A-3 难点3）：本函数是**单书 RAG**（按 bookId 检索）。project 镜头下「跨两本书」的
+ * 手动连线无法定位「用哪本书检索」，故**跨书边的 AI 关系推断显式延后**——届时跨书边先落 user 边、
+ * relationship_type=null（不自动配关系标签），待后续项目视图 authoring 落地再定跨书检索策略。
  */
 export async function inferCrossClusterRelation(
   bookId: string,

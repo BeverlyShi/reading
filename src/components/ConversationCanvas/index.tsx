@@ -255,6 +255,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         await addEdge({
           id: crypto.randomUUID(),
           bookId,
+          projectId: null,
           sourceNodeId: source,
           targetNodeId: target,
           sourceKind: sIsCluster ? 'cluster' : 'node',
@@ -285,6 +286,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
         await addEdge({
           id: crypto.randomUUID(),
           bookId,
+          projectId: null,
           sourceNodeId: src,
           targetNodeId: tgt,
           sourceKind: 'node',
@@ -315,6 +317,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     await addEdge({
       id: crypto.randomUUID(),
       bookId,
+      projectId: null,
       sourceNodeId: source,
       targetNodeId: target,
       sourceKind: 'node',
@@ -360,7 +363,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
   const createNodeAt = useCallback((flowPos: { x: number; y: number }, opts?: { fromNodeId?: string; fromKind?: 'node' | 'cluster'; fromIsTarget?: boolean }) => {
     const id = crypto.randomUUID();
     const node: CanvasNode = {
-      id, bookId, clusterId: null, label: '',
+      id, bookId, projectId: null, clusterId: null, label: '',
       detail: { role: 'point', summary: '', sections: [] },
       nodeSource: 'user',
       positionX: flowPos.x, positionY: flowPos.y, positionLocked: true,
@@ -374,7 +377,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
           const originIsTarget = !!opts.fromIsTarget;
           const originKind = opts.fromKind ?? 'node';
           await addEdge({
-            id: crypto.randomUUID(), bookId,
+            id: crypto.randomUUID(), bookId, projectId: null,
             sourceNodeId: originIsTarget ? id : opts.fromNodeId,
             targetNodeId: originIsTarget ? opts.fromNodeId : id,
             sourceKind: originIsTarget ? 'node' : originKind,
@@ -455,7 +458,7 @@ function CanvasInner({ bookId }: ConversationCanvasProps) {
     const originY = Math.min(...picked.map(n => n.positionY));
     const clusterId = crypto.randomUUID();
     const cluster: CanvasCluster = {
-      id: clusterId, bookId,
+      id: clusterId, bookId, projectId: null,
       sourceMessageId: null, sourceQuote: null,
       title: null, clusterSource: 'user',
       positionX: originX, positionY: originY, positionLocked: true,

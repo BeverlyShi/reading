@@ -13,6 +13,16 @@ import { isTauri } from './env';
 
 export type RelationshipType = 'caused_by' | 'composed_of' | 'contrasts_with' | 'supports' | 'addresses';
 export type EdgeSource = 'batch' | 'user';
+
+/**
+ * 画布范围（BEV-157 / A-3）：一面画布锚定在「一本书」或「一个项目」。
+ * book 镜头 = 单书画布（现状）；project 镜头 = 项目全景（成员书 live 引用 ∪ 项目归纳）。
+ * 锚点在 DB 层多态：canvas_* 三表 book_id / project_id 恰好一个非空（v20 CHECK）。
+ */
+export type ScopeKind = 'book' | 'project';
+export interface CanvasScope { kind: ScopeKind; id: string }
+/** scope 的稳定字符串键（并发守卫 / Map 键用），如 'book:xxx' / 'project:yyy' */
+export const scopeKey = (s: CanvasScope): string => `${s.kind}:${s.id}`;
 /** 实体来源：AI 提炼产出 vs 用户手动创建/修改（BEV-152） */
 export type EntitySource = 'ai' | 'user';
 /** 连线端点类型：连的是节点还是簇（BEV-152，支撑簇连线 BEV-154） */
@@ -51,7 +61,9 @@ export const REL_LABEL_CN: Record<RelationshipType, string> = {
 
 export interface CanvasCluster {
   id: string;
-  bookId: string;
+  /** 锚点（多态）：book 锚簇填 bookId，project 锚簇（综合区）填 projectId，恰好一个非空 */
+  bookId: string | null;
+  projectId: string | null;
   sourceMessageId: string | null;
   sourceQuote: string | null;
   /** 簇主题（BEV-152）：AI 提炼填 / 用户手填；null = 未命名 */
@@ -66,7 +78,9 @@ export interface CanvasCluster {
 
 export interface CanvasNode {
   id: string;
-  bookId: string;
+  /** 锚点（多态）：book 锚节点填 bookId，project 锚节点（归纳）填 projectId，恰好一个非空 */
+  bookId: string | null;
+  projectId: string | null;
   clusterId: string | null;
   label: string;
   /** 富节点结构化详情；null = 迁移前旧节点（渲染层回退小标签）*/
@@ -81,7 +95,9 @@ export interface CanvasNode {
 
 export interface CanvasEdge {
   id: string;
-  bookId: string;
+  /** 锚点（多态）：book 内边填 bookId，跨书/含 project 端点的边锚 projectId，恰好一个非空 */
+  bookId: string | null;
+  projectId: string | null;
   /** 端点 id：节点 id 或簇 id，由对应 kind 决定（列名沿用历史的 *NodeId） */
   sourceNodeId: string;
   targetNodeId: string;
@@ -104,17 +120,19 @@ export interface CanvasData {
 // ── 行 → 领域对象映射 ──────────────────────────────────────────────────────────
 
 interface ClusterRow {
-  id: string; book_id: string; source_message_id: string | null; source_quote: string | null;
+  id: string; book_id: string | null; project_id: string | null;
+  source_message_id: string | null; source_quote: string | null;
   title: string | null; cluster_source: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface NodeRow {
-  id: string; book_id: string; cluster_id: string | null; label: string;
+  id: string; book_id: string | null; project_id: string | null; cluster_id: string | null; label: string;
   detail_json: string | null; node_source: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface EdgeRow {
-  id: string; book_id: string; source_node_id: string; target_node_id: string;
+  id: string; book_id: string | null; project_id: string | null;
+  source_node_id: string; target_node_id: string;
   source_kind: string | null; target_kind: string | null;
   relationship_label: string | null; relationship_type: string | null;
   evidence_quote: string | null; edge_source: string; created_at: number;
@@ -125,7 +143,8 @@ const toEntitySource = (v: string | null): EntitySource => (v === 'user' ? 'user
 const toEndpointKind = (v: string | null): EndpointKind => (v === 'cluster' ? 'cluster' : 'node');
 
 const toCluster = (r: ClusterRow): CanvasCluster => ({
-  id: r.id, bookId: r.book_id, sourceMessageId: r.source_message_id, sourceQuote: r.source_quote,
+  id: r.id, bookId: r.book_id, projectId: r.project_id,
+  sourceMessageId: r.source_message_id, sourceQuote: r.source_quote,
   title: r.title, clusterSource: toEntitySource(r.cluster_source),
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
@@ -230,12 +249,12 @@ export function parseNodeDetail(raw: string | null): NodeDetail | null {
 }
 
 const toNode = (r: NodeRow): CanvasNode => ({
-  id: r.id, bookId: r.book_id, clusterId: r.cluster_id, label: r.label,
+  id: r.id, bookId: r.book_id, projectId: r.project_id, clusterId: r.cluster_id, label: r.label,
   detail: parseNodeDetail(r.detail_json), nodeSource: toEntitySource(r.node_source),
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toEdge = (r: EdgeRow): CanvasEdge => ({
-  id: r.id, bookId: r.book_id, sourceNodeId: r.source_node_id, targetNodeId: r.target_node_id,
+  id: r.id, bookId: r.book_id, projectId: r.project_id, sourceNodeId: r.source_node_id, targetNodeId: r.target_node_id,
   sourceKind: toEndpointKind(r.source_kind), targetKind: toEndpointKind(r.target_kind),
   relationshipLabel: r.relationship_label, relationshipType: (r.relationship_type as RelationshipType | null),
   evidenceQuote: r.evidence_quote, edgeSource: (r.edge_source as EdgeSource), createdAt: r.created_at,
@@ -243,20 +262,98 @@ const toEdge = (r: EdgeRow): CanvasEdge => ({
 
 // ── 读取 ──────────────────────────────────────────────────────────────────────
 
-export async function loadCanvas(bookId: string): Promise<CanvasData> {
-  if (!isTauri()) return { clusters: [], nodes: [], edges: [] };
+const EMPTY_CANVAS: CanvasData = { clusters: [], nodes: [], edges: [] };
+
+/**
+ * 行 → 领域对象装配 + 边端点降级（G2/难点4）。
+ * 入参 row 已按范围 + `is_deleted=0` 过滤；这里做映射，并丢弃「端点已不可见」的边
+ * （端点节点/簇被软删或不在本范围 → 该边渲染层隐藏、不返回；端点恢复后重查自动回显）。
+ * 单一装配点，book / project 两个镜头共用，保证降级语义一致。
+ */
+function assembleCanvas(cRows: ClusterRow[], nRows: NodeRow[], eRows: EdgeRow[]): CanvasData {
+  const clusters = cRows.map(toCluster);
+  const nodes = nRows.map(toNode);
+  const edges = eRows.map(toEdge);
+  const liveNodeIds = new Set(nodes.map(n => n.id));
+  const liveClusterIds = new Set(clusters.map(c => c.id));
+  const visible = (kind: EndpointKind, id: string) =>
+    kind === 'cluster' ? liveClusterIds.has(id) : liveNodeIds.has(id);
+  const keptEdges = edges.filter(e => visible(e.sourceKind, e.sourceNodeId) && visible(e.targetKind, e.targetNodeId));
+  return { clusters, nodes, edges: keptEdges };
+}
+
+/** book 镜头：单书画布（现状）。三表按 book_id + is_deleted=0 取，坐标用各自 position 列。 */
+async function loadBookScope(db: DbLike, bookId: string): Promise<CanvasData> {
+  const [clusters, nodes, edges] = await Promise.all([
+    db.select<ClusterRow[]>('SELECT * FROM canvas_clusters WHERE book_id = ? AND is_deleted = 0 ORDER BY created_at', [bookId]),
+    db.select<NodeRow[]>('SELECT * FROM canvas_nodes WHERE book_id = ? AND is_deleted = 0 ORDER BY created_at', [bookId]),
+    db.select<EdgeRow[]>('SELECT * FROM canvas_edges WHERE book_id = ? AND is_deleted = 0 ORDER BY created_at', [bookId]),
+  ]);
+  return assembleCanvas(clusters, nodes, edges);
+}
+
+/**
+ * 载入某个范围的画布。book 镜头 = 单书；project 镜头 = 项目全景（成员书 live ∪ 项目归纳）。
+ * 失败统一吞掉返回空画布（与历史 loadCanvas 行为一致，不让读失败炸 UI）。
+ */
+export async function loadScope(scope: CanvasScope): Promise<CanvasData> {
+  if (!isTauri()) return EMPTY_CANVAS;
   try {
     const db = await getDb();
-    const [clusters, nodes, edges] = await Promise.all([
-      db.select<ClusterRow[]>('SELECT * FROM canvas_clusters WHERE book_id = ? ORDER BY created_at', [bookId]),
-      db.select<NodeRow[]>('SELECT * FROM canvas_nodes WHERE book_id = ? ORDER BY created_at', [bookId]),
-      db.select<EdgeRow[]>('SELECT * FROM canvas_edges WHERE book_id = ? ORDER BY created_at', [bookId]),
-    ]);
-    return { clusters: clusters.map(toCluster), nodes: nodes.map(toNode), edges: edges.map(toEdge) };
+    return scope.kind === 'book'
+      ? await loadBookScope(db, scope.id)
+      : await loadProjectScope(db, scope.id);
   } catch (e) {
     console.warn('[canvas] 读取画布失败:', e);
-    return { clusters: [], nodes: [], edges: [] };
+    return EMPTY_CANVAS;
   }
+}
+
+/** 单书入口薄封装（向后兼容）：现有消费方仍可传 bookId，内部走 book 镜头。 */
+export async function loadCanvas(bookId: string): Promise<CanvasData> {
+  return loadScope({ kind: 'book', id: bookId });
+}
+
+interface LayoutRow { target_kind: string; target_id: string; x: number; y: number; locked: number }
+
+/**
+ * project 镜头：项目全景 = 成员书 live 节点 ∪ project 锚节点（归纳），减去本项目 override 的原节点。
+ * 坐标（难点2 读侧）：project 镜头取自 `canvas_layout`（绝对坐标）覆盖到内存对象；无 layout 行的
+ * 留原列坐标（未来项目 UI 自动摆放，登记技术债）。边端点降级由 assembleCanvas 统一处理。
+ * override 空安全：`original_node_id` 为主键非空，空表时 `NOT IN` 不会全落空（A-4 只填数据、不改本查询）。
+ */
+async function loadProjectScope(db: DbLike, projectId: string): Promise<CanvasData> {
+  // 成员判定：锚本项目 OR 锚本项目成员书。两参均为 projectId
+  const memberFilter = '(project_id = ? OR book_id IN (SELECT book_id FROM project_books WHERE project_id = ?))';
+  const [cRows, nRows, eRows, layoutRows] = await Promise.all([
+    db.select<ClusterRow[]>(
+      `SELECT * FROM canvas_clusters WHERE is_deleted = 0 AND ${memberFilter} ORDER BY created_at`,
+      [projectId, projectId],
+    ),
+    db.select<NodeRow[]>(
+      `SELECT * FROM canvas_nodes WHERE is_deleted = 0 AND ${memberFilter}
+         AND id NOT IN (SELECT original_node_id FROM project_node_overrides WHERE project_id = ?)
+       ORDER BY created_at`,
+      [projectId, projectId, projectId],
+    ),
+    db.select<EdgeRow[]>(
+      `SELECT * FROM canvas_edges WHERE is_deleted = 0 AND ${memberFilter} ORDER BY created_at`,
+      [projectId, projectId],
+    ),
+    db.select<LayoutRow[]>(
+      `SELECT target_kind, target_id, x, y, locked FROM canvas_layout WHERE scope_kind = 'project' AND scope_id = ?`,
+      [projectId],
+    ),
+  ]);
+  const data = assembleCanvas(cRows, nRows, eRows);
+  const layout = new Map(layoutRows.map(l => [`${l.target_kind}:${l.target_id}`, l]));
+  const overlay = <T extends { id: string; positionX: number; positionY: number; positionLocked: boolean }>(
+    items: T[], kind: 'node' | 'cluster',
+  ): T[] => items.map(it => {
+    const l = layout.get(`${kind}:${it.id}`);
+    return l ? { ...it, positionX: l.x, positionY: l.y, positionLocked: !!l.locked } : it;
+  });
+  return { clusters: overlay(data.clusters, 'cluster'), nodes: overlay(data.nodes, 'node'), edges: data.edges };
 }
 
 /** 某条 AI 消息是否已被提炼过（按钮初始态用） */
@@ -313,8 +410,23 @@ async function execWithRetry(
         await new Promise(r => setTimeout(r, 150 * (attempt + 1)));
         continue;
       }
+      // 多态锚点 CHECK 违例 → 转友好错误，不把裸 SQLite 报文抛到 UI（承接 A-1 spike 约束3 / G3）
+      if (/CHECK constraint/i.test(msg)) {
+        throw new Error('画布写入失败：节点 / 簇 / 边必须恰好属于一本书或一个项目（锚点非法）');
+      }
       throw e;
     }
+  }
+}
+
+/**
+ * 锚点不变量（G3）：写入前断言「book / project 锚恰好一个非空」，把非法写入挡在 DB CHECK 之前、
+ * 给出可定位的错误。book 路径（projectId=null）天然通过。
+ */
+function assertExactlyOneAnchor(bookId: string | null, projectId: string | null, what: string): void {
+  const n = (bookId != null ? 1 : 0) + (projectId != null ? 1 : 0);
+  if (n !== 1) {
+    throw new Error(`画布写入失败：${what} 锚点非法（须恰好属于一本书或一个项目；bookId=${bookId}, projectId=${projectId}）`);
   }
 }
 
@@ -333,22 +445,24 @@ export async function insertCluster(
   if (!isTauri()) return;
   const db = await getDb();
 
+  assertExactlyOneAnchor(cluster.bookId, cluster.projectId, '簇');
   await execWithRetry(
     db,
     `INSERT INTO canvas_clusters
-       (id, book_id, source_message_id, source_quote, title, cluster_source, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [cluster.id, cluster.bookId, cluster.sourceMessageId, cluster.sourceQuote,
+       (id, book_id, project_id, source_message_id, source_quote, title, cluster_source, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [cluster.id, cluster.bookId, cluster.projectId, cluster.sourceMessageId, cluster.sourceQuote,
      cluster.title, cluster.clusterSource,
      cluster.positionX, cluster.positionY, cluster.positionLocked ? 1 : 0, cluster.createdAt],
   );
   for (const n of nodes) {
+    assertExactlyOneAnchor(n.bookId, n.projectId, '节点');
     await execWithRetry(
       db,
       `INSERT INTO canvas_nodes
-         (id, book_id, cluster_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [n.id, n.bookId, n.clusterId, n.label, n.detail ? JSON.stringify(n.detail) : null, n.nodeSource,
+         (id, book_id, project_id, cluster_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [n.id, n.bookId, n.projectId, n.clusterId, n.label, n.detail ? JSON.stringify(n.detail) : null, n.nodeSource,
        n.positionX, n.positionY, n.positionLocked ? 1 : 0, n.createdAt],
     );
   }
@@ -382,7 +496,11 @@ export async function updateClusterPosition(clusterId: string, x: number, y: num
   );
 }
 
-/** 把节点改挂到某簇并落定簇内相对坐标（BEV-153 框选成簇 reparent） */
+/**
+ * 把节点改挂到某簇并落定簇内相对坐标（BEV-153 框选成簇 reparent）。
+ * TODO(BEV-171 G3)：项目视图 authoring 落地后，此处需校验「节点锚 == 目标簇锚」，拒绝跨锚挂载。
+ * M1 为单书 authoring（节点与簇恒同 book 锚），该不变量天然成立，故暂不加运行时查询（避开热路径开销）。
+ */
 export async function updateNodeCluster(nodeId: string, clusterId: string, x: number, y: number, locked = true): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
@@ -404,18 +522,39 @@ export async function updateNodePosition(nodeId: string, x: number, y: number, l
   );
 }
 
+/**
+ * 范围化坐标写入（R2 / G4 / 难点2 写侧）：project 镜头的节点/簇坐标存进 `canvas_layout`（绝对坐标），
+ * 不动节点/簇自带的 position 列（book 镜头坐标源，保持原义、零污染）。主键 upsert。
+ * book 镜头不走这里——继续用 updateNodePosition / updateClusterPosition 写列。
+ */
+export async function upsertLayout(
+  scope: CanvasScope, targetKind: EndpointKind, targetId: string, x: number, y: number, locked = true,
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `INSERT INTO canvas_layout (scope_kind, scope_id, target_kind, target_id, x, y, locked)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(scope_kind, scope_id, target_kind, target_id)
+       DO UPDATE SET x = excluded.x, y = excluded.y, locked = excluded.locked`,
+    [scope.kind, scope.id, targetKind, targetId, x, y, locked ? 1 : 0],
+  );
+}
+
 // ── 节点增删改（BEV-153） ──────────────────────────────────────────────────────
 
 /** 新建单个节点（工具栏「+节点」落游离节点 / 框选成簇前的用户节点） */
 export async function insertNode(node: CanvasNode): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
+  assertExactlyOneAnchor(node.bookId, node.projectId, '节点');
   await execWithRetry(
     db,
     `INSERT INTO canvas_nodes
-       (id, book_id, cluster_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [node.id, node.bookId, node.clusterId, node.label, node.detail ? JSON.stringify(node.detail) : null,
+       (id, book_id, project_id, cluster_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [node.id, node.bookId, node.projectId, node.clusterId, node.label, node.detail ? JSON.stringify(node.detail) : null,
      node.nodeSource, node.positionX, node.positionY, node.positionLocked ? 1 : 0, node.createdAt],
   );
 }
@@ -511,12 +650,13 @@ export async function updateEdge(
 export async function insertEdge(edge: CanvasEdge, sharedDb?: DbLike): Promise<void> {
   if (!isTauri()) return;
   const db = sharedDb ?? await getDb();
+  assertExactlyOneAnchor(edge.bookId, edge.projectId, '边');
   await execWithRetry(
     db,
     `INSERT INTO canvas_edges
-       (id, book_id, source_node_id, target_node_id, source_kind, target_kind, relationship_label, relationship_type, evidence_quote, edge_source, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [edge.id, edge.bookId, edge.sourceNodeId, edge.targetNodeId, edge.sourceKind, edge.targetKind,
+       (id, book_id, project_id, source_node_id, target_node_id, source_kind, target_kind, relationship_label, relationship_type, evidence_quote, edge_source, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [edge.id, edge.bookId, edge.projectId, edge.sourceNodeId, edge.targetNodeId, edge.sourceKind, edge.targetKind,
      edge.relationshipLabel, edge.relationshipType, edge.evidenceQuote, edge.edgeSource, edge.createdAt],
   );
 }
