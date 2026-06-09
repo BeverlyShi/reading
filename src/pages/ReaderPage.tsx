@@ -848,7 +848,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
           )}
 
           {/* ── 右栏面板全屏 overlay（画布）── */}
-          <FullscreenOverlay open={canvasFullscreen} title="画布" onClose={() => setCanvasFullscreen(false)}>
+          <FullscreenOverlay open={canvasFullscreen} title="画布" cover="window" onClose={() => setCanvasFullscreen(false)}>
             <ConversationCanvas bookId={book.id} />
           </FullscreenOverlay>
         </div>
@@ -1267,7 +1267,7 @@ export function ReaderPage({ bookId, onClose }: { bookId: string; onClose: () =>
       )}
 
       {/* ── 右栏面板全屏 overlay（画布）── */}
-      <FullscreenOverlay open={canvasFullscreen} title="画布" onClose={() => setCanvasFullscreen(false)}>
+      <FullscreenOverlay open={canvasFullscreen} title="画布" cover="window" onClose={() => setCanvasFullscreen(false)}>
         <ConversationCanvas bookId={book.id} />
       </FullscreenOverlay>
 
