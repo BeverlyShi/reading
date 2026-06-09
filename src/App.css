@@ -168,6 +168,21 @@
   100% { transform: translateX(222%); }
 }
 
+/* BEV-178：框选成簇——松手后留在画布上的「待成簇」框，呼吸态提示按回车。
+   呼吸落在外发光(box-shadow)与边框透明度上，不动尺寸，避免抖动。 */
+@keyframes canvasClusterBreath {
+  0%, 100% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--canvas-accent) 35%, transparent),
+                0 0 0 6px color-mix(in srgb, var(--canvas-accent) 6%, transparent);
+    border-color: color-mix(in srgb, var(--canvas-accent) 55%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--canvas-accent) 70%, transparent),
+                0 0 0 12px color-mix(in srgb, var(--canvas-accent) 14%, transparent);
+    border-color: var(--canvas-accent);
+  }
+}
+
 * {
   border-color: var(--border);
   outline-color: var(--ring);
