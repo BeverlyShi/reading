@@ -344,6 +344,7 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
     const nodes: CanvasNode[] = final.nodes.map(n => ({
       id: n.id, bookId, projectId: null, clusterId, label: n.label, detail: n.detail,
       nodeSource: 'ai',        // 提炼节点恒为 AI 来源
+      derivedFromNodeId: null, // 书内提炼节点非派生副本
       positionX: pos[n.id]?.x ?? 0, positionY: pos[n.id]?.y ?? 0, positionLocked: false,
       createdAt: now,
     }));
