@@ -343,6 +343,53 @@ export async function saveCanvasSkipDeleteConfirm(skip: boolean): Promise<void> 
   );
 }
 
+// BEV-185：内容库「分组方式」偏好——单视图 + 「按主题分组/不分组」开关。
+// 默认按主题分组（主题是核心组织维度）；用户手动选择后持久化、跨会话恢复（优先于默认）。
+export type LibraryGroupMode = 'grouped' | 'flat';
+
+export async function getLibraryGroupMode(): Promise<LibraryGroupMode> {
+  if (!isTauri()) return 'grouped';
+  const db = await getDb();
+  const rows = await db.select<Array<{ value: string }>>(
+    "SELECT value FROM settings WHERE key = 'library_group_mode'"
+  );
+  return rows[0]?.value === 'flat' ? 'flat' : 'grouped';
+}
+
+export async function saveLibraryGroupMode(mode: LibraryGroupMode): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    "INSERT INTO settings (key, value) VALUES ('library_group_mode', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    [mode]
+  );
+}
+
+// BEV-185：分组态下各主题分组的折叠状态——存折叠（collapsed）的分组键数组。
+// 键 = topic.id；「未归类」分组用 '__none__'（与 TopicsView 的 UNCLASSIFIED 对齐）。
+export async function getLibraryCollapsedTopics(): Promise<string[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<Array<{ value: string }>>(
+    "SELECT value FROM settings WHERE key = 'library_collapsed_topics'"
+  );
+  try {
+    const parsed = JSON.parse(rows[0]?.value ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveLibraryCollapsedTopics(ids: string[]): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    "INSERT INTO settings (key, value) VALUES ('library_collapsed_topics', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    [JSON.stringify(ids)]
+  );
+}
+
 // ── 主题组织（BEV-159 / C）─────────────────────────────────────────────────
 // 三原则：来源标识（source 列）/ 手动优先（手动动作置 'user'，AI 永不覆盖）/ 轻重分工（主题只组织不研究）。
 
