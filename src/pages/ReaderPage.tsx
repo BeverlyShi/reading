@@ -103,6 +103,10 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
   const enterLens = useLensStore(s => s.enter);
   const switchToPanorama = useLensStore(s => s.switchToPanorama);
   const switchToReading = useLensStore(s => s.switchToReading);
+  const lensNotice = useLensStore(s => s.notice);
+  const setLensNotice = useLensStore(s => s.setNotice);
+  // 右栏画布全屏态（Esc 收进 FullscreenOverlay）。声明上移，供 handleReadSource 在进阅读时收起全屏。
+  const [canvasFullscreen, setCanvasFullscreen] = useState(false);
   // 派生镜头：看全景且项目在场 → project 镜头；否则 book 镜头。
   const canvasScope: 'book' | 'project' = lensMode === 'panorama' && projectId ? 'project' : 'book';
   // 同步路由身份进 lens（换书自动回 reading；仅升级项目则保留当前镜头，见 lensStore.enter）。
@@ -199,6 +203,22 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
     }
     await advanceCurateQueue();
   }, [projectId, curateBookId, refreshProject, advanceCurateQueue]);
+
+  // 就近直达（AC2 ①）：从全景某领地「阅读这本」→ 切到来源书阅读 + 左栏「范围已收窄」提示。
+  const handleReadSource = useCallback((srcBookId: string) => {
+    const title = allBooks.find(b => b.id === srcBookId)?.title ?? '这本书';
+    setLensNotice(`范围已收窄到《${title}》`);
+    setCanvasFullscreen(false);                     // 若从全屏全景点进，收起全屏回三栏
+    if (srcBookId === bookId) switchToReading();   // 同一本：仅切镜头（中栏书页展开）
+    else onSwitchBook?.(srcBookId);                 // 切来源书：路由换书 → enter 重置为 reading
+  }, [allBooks, bookId, onSwitchBook, switchToReading, setLensNotice]);
+
+  // 「范围已收窄」提示数秒后自动消失。
+  useEffect(() => {
+    if (!lensNotice) return;
+    const t = setTimeout(() => setLensNotice(null), 4000);
+    return () => clearTimeout(t);
+  }, [lensNotice, setLensNotice]);
 
   const { reader: readerSettings, loaded: settingsLoaded, load: loadSettings, update: updateSettings } =
     useSettingsStore();
@@ -754,9 +774,6 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
     };
   }, []);
 
-  // ── 右栏面板全屏（画布）：动画 + Esc 收进 FullscreenOverlay ──────
-  const [canvasFullscreen, setCanvasFullscreen] = useState(false);
-
   // 画布镜头 prop：看全景 → project 镜头；否则 book 镜头（传 undefined 由 ConversationCanvas 回退 bookId）
   const canvasScopeProp = canvasScope === 'project' && projectId
     ? ({ kind: 'project', id: projectId } as const)
@@ -1090,7 +1107,7 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
                     {memberBooks.map(b => (
                       <button
                         key={b.id}
-                        onClick={() => { if (b.id !== book.id) onSwitchBook?.(b.id); }}
+                        onClick={() => { if (b.id !== book.id) handleReadSource(b.id); }}
                         className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-muted text-left"
                       >
                         <div className="flex-1 min-w-0">
@@ -1193,6 +1210,12 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
         style={{ width: leftPanelOpen ? leftWidth : 0 }}
       >
         <div style={{ width: leftWidth }} className="h-full flex flex-col">
+          {/* AC4：进阅读时左栏系统消息明示范围收窄（数秒自动消失；全景下不显示） */}
+          {lensNotice && canvasScope !== 'project' && (
+            <div className="shrink-0 px-3 py-2 border-b border-border/40 bg-primary/[0.05] text-[11.5px] text-foreground/70 flex items-center gap-1.5">
+              <BookOpen className="h-3 w-3 text-primary shrink-0" /> {lensNotice}
+            </div>
+          )}
           <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
             <ChatPanel initialContext={inspiredText} book={book} currentChapter={chapterLabel} onJumpToCitation={handleCitationJump} />
           </div>
@@ -1500,14 +1523,14 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
             </div>
           </div>
           <div className="flex-1 min-h-0">
-            <ConversationCanvas bookId={book.id} scope={canvasScopeProp} />
+            <ConversationCanvas bookId={book.id} scope={canvasScopeProp} onReadSource={handleReadSource} />
           </div>
         </div>
       )}
 
       {/* ── 右栏面板全屏 overlay（画布）── */}
       <FullscreenOverlay open={canvasFullscreen} title="画布" cover="window" onClose={() => setCanvasFullscreen(false)}>
-        <ConversationCanvas bookId={book.id} scope={canvasScopeProp} />
+        <ConversationCanvas bookId={book.id} scope={canvasScopeProp} onReadSource={handleReadSource} />
       </FullscreenOverlay>
 
       {/* 加入更多书籍弹窗（AC1）*/}

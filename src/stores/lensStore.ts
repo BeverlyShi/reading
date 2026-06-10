@@ -20,6 +20,11 @@ interface LensStore {
   projectId: string | null;
   /** 在读的书 id。来自路由。 */
   bookId: string | null;
+  /**
+   * 进阅读时左栏的「范围已收窄」系统提示（AC4）。从全景/某领地进某本书时设上，
+   * ReaderPage 在左栏渲染为一条系统消息条，数秒后自动清。
+   */
+  notice: string | null;
 
   /**
    * 同步路由身份。换书 = 镜头重置回 reading（切到另一本在读的书必然是阅读态）；
@@ -32,12 +37,15 @@ interface LensStore {
   switchToReading: () => void;
   /** 在读 ⇄ 全景间切换。 */
   toggle: () => void;
+  /** 设/清「范围已收窄」系统提示。 */
+  setNotice: (notice: string | null) => void;
 }
 
 export const useLensStore = create<LensStore>((set) => ({
   mode: 'reading',
   projectId: null,
   bookId: null,
+  notice: null,
 
   enter: (bookId, projectId) => set(s => ({
     bookId,
@@ -48,4 +56,5 @@ export const useLensStore = create<LensStore>((set) => ({
   switchToPanorama: () => set(s => (s.projectId ? { mode: 'panorama' } : {})),
   switchToReading: () => set({ mode: 'reading' }),
   toggle: () => set(s => ({ mode: s.mode === 'panorama' ? 'reading' : (s.projectId ? 'panorama' : 'reading') })),
+  setNotice: (notice) => set({ notice }),
 }));

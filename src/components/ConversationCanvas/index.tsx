@@ -80,9 +80,11 @@ interface ConversationCanvasProps {
     onConfirm: (picks: CuratePicks) => void;
     onCancel: () => void;
   };
+  /** BEV-160 就近直达（AC2 ①）：全景里 book 锚领地「阅读这本」→ 切到来源书阅读。 */
+  onReadSource?: (bookId: string) => void;
 }
 
-function CanvasInner({ bookId, scope: scopeProp, curate }: ConversationCanvasProps) {
+function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource }: ConversationCanvasProps) {
   const curateMode = !!curate;
   // 框选加入选中集（RF 原生多选 → 派生）。
   const [curatePicks, setCuratePicks] = useState<CuratePicks>({ nodeIds: [], clusterIds: [] });
@@ -660,6 +662,9 @@ function CanvasInner({ bookId, scope: scopeProp, curate }: ConversationCanvasPro
           title: cluster.title ?? '',
           onSaveTitle: handleSaveClusterTitle,
           autoEditTitle: autoEditClusterId === cluster.id,
+          // 就近直达：仅全景（project 镜头）里 book 锚领地给来源书 + 回调
+          sourceBookId: scope.kind === 'project' ? cluster.bookId : null,
+          onReadSource,
         },
         zIndex: 0, // 分层：簇底 0 < 连线 1 < 节点卡 2 < 展开卡 1000（zIndexMode=manual）
         style: { width: box.width, height: box.height },
@@ -762,7 +767,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate }: ConversationCanvasPro
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
+  }, [clusters, nodes, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
 
   const rfEdges: Edge[] = useMemo(() => {
     const list: Edge[] = edges.map(e => {
@@ -1140,11 +1145,11 @@ function CanvasInner({ bookId, scope: scopeProp, curate }: ConversationCanvasPro
   );
 }
 
-export function ConversationCanvas({ bookId, scope, curate }: ConversationCanvasProps) {
+export function ConversationCanvas({ bookId, scope, curate, onReadSource }: ConversationCanvasProps) {
   // key 强制在切换范围（切书 / 书↔项目）时整树重挂，丢弃上一范围的视图态（展开/选中/框选等）
   return (
     <ReactFlowProvider>
-      <CanvasInner key={scope ? `${scope.kind}:${scope.id}` : `book:${bookId}`} bookId={bookId} scope={scope} curate={curate} />
+      <CanvasInner key={scope ? `${scope.kind}:${scope.id}` : `book:${bookId}`} bookId={bookId} scope={scope} curate={curate} onReadSource={onReadSource} />
     </ReactFlowProvider>
   );
 }
