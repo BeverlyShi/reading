@@ -3,8 +3,8 @@ import { ChevronLeft, ChevronRight, List, Settings2, Layers, Maximize2, PanelLef
 import { toast } from 'sonner';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { DissolveProjectDialog } from '@/components/Workspace/DissolveProjectDialog';
-import { getProject, promoteTopicToProject, createProjectFromBook, dissolveProject, restoreProject, addSourceBook, includeNodes, type ProjectSummary, type DissolveImpact } from '@/services/projectService';
-import { AddBooksDialog } from '@/components/Workspace/AddBooksDialog';
+import { getProject, promoteTopicToProject, createProjectFromBook, dissolveProject, restoreProject, addSourceBook, includeAllOfBook, listImportedBookIds, type ProjectSummary, type DissolveImpact } from '@/services/projectService';
+import { ImportBooksDialog } from '@/components/Workspace/ImportBooksDialog';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
@@ -17,6 +17,7 @@ import { useChapterReadTimer } from '@/hooks/useChapterReadTimer';
 import { translate } from '@/services/translationService';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useMindmapPanel } from '@/hooks/useMindmapPanel';
+import { useMindmapStore } from '@/stores/mindmapStore';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { FullscreenOverlay } from '@/components/FullscreenOverlay';
@@ -81,10 +82,12 @@ function getReaderHeight(el: HTMLDivElement | null): number {
 }
 // ── Main component ─────────────────────────────────────────────────────────
 
-export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromoted }: {
+export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchBook, onPromoted }: {
   bookId: string;
   /** 项目上下文（BEV-176 / B-2）：从项目进入时携带，驱动面包屑项目态 + 看全景 + 切换器项目来源 */
   projectId?: string;
+  /** 进入即落全景（BEV-160）：从内容库/项目列表「进入项目 / 展开研究」进来时为 true，落项目全景而非某本书阅读页 */
+  openPanorama?: boolean;
   onClose: () => void;
   /** 项目内切换到另一本成员书（书籍切换器） */
   onSwitchBook?: (bookId: string) => void;
@@ -105,18 +108,22 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
   const switchToReading = useLensStore(s => s.switchToReading);
   const lensNotice = useLensStore(s => s.notice);
   const setLensNotice = useLensStore(s => s.setNotice);
+  // 右栏面板开关（进阅读时收起画布，回到"对话+书页"的干净阅读视图）。
+  const setRightPanelOpen = useMindmapStore(s => s.setPanelOpen);
   // 右栏画布全屏态（Esc 收进 FullscreenOverlay）。声明上移，供 handleReadSource 在进阅读时收起全屏。
   const [canvasFullscreen, setCanvasFullscreen] = useState(false);
   // 派生镜头：看全景且项目在场 → project 镜头；否则 book 镜头。
   const canvasScope: 'book' | 'project' = lensMode === 'panorama' && projectId ? 'project' : 'book';
   // 同步路由身份进 lens（换书自动回 reading；仅升级项目则保留当前镜头，见 lensStore.enter）。
+  // openPanorama（进入项目/展开研究入口）：记下「落全景」意图，由下方 effect 在项目就位后切 panorama。
   useEffect(() => {
     enterLens(bookId, projectId ?? null);
+    if (openPanorama) pendingPanoramaRef.current = true;
     if (!projectId) { setProject(null); return; }
     let alive = true;
     getProject(projectId).then(p => { if (alive) setProject(p); }).catch(() => {});
     return () => { alive = false; };
-  }, [projectId, bookId, enterLens]);
+  }, [projectId, bookId, openPanorama, enterLens]);
   const memberBooks = useMemo(
     () => (project ? project.sourceBookIds
       .map(id => allBooks.find(b => b.id === id))
@@ -132,6 +139,8 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
       const r = book.topicId
         ? await promoteTopicToProject(book.topicId)
         : await createProjectFromBook(book.id, book.title);
+      // 自底向上「展开研究」：把当前这本的节点整本带进全景（其他同主题书仍需手动导入）。
+      await includeAllOfBook(r.id, book.id);
       toast.success(r.created ? `已升级为研究项目「${r.name}」· 进全景` : `已进入研究项目「${r.name}」`);
       // AC1：展开研究 = 用当前书建项目「进全景」。projectId 经 onPromoted 回传后重渲染才到位，
       // 故先记意图，由 effect 在项目就位后切 panorama + 开画布。
@@ -154,64 +163,60 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
     onClose(); // 返回来源（项目列表）
   }, [onClose]);
 
-  // ── 加书 + 框选加入（BEV-160 / AC1）──────────────────────────────────────────
+  // ── 导入书籍节点（BEV-160 · 2026-06-10 评审定稿：空画布起步 + 整本导入）──────────────
   const reloadCanvasScope = useCanvasStore(s => s.loadScope);
-  const [addBooksOpen, setAddBooksOpen] = useState(false);
-  // 待框选加入的书队列（逐本进画布策展）；queue[0] = 当前正在策展的书。
-  const [curateQueue, setCurateQueue] = useState<string[]>([]);
-  // 同主题、未加入项目、非当前书的候选（决策4：当前书无主题则无候选、入口置灰）。
-  const addableBooks = useMemo(
-    () => (book?.topicId && project
-      ? allBooks.filter(b => b.topicId === book.topicId && b.id !== book.id && !project.sourceBookIds.includes(b.id))
-      : []),
-    [book?.topicId, book?.id, project, allBooks],
+  const [importOpen, setImportOpen] = useState(false);
+  const [importedIds, setImportedIds] = useState<string[]>([]);
+  // 同主题的书（含当前书；含已导入的，用于弹窗里显示 ✓）。当前书无主题则无候选（入口置灰）。
+  const sameTopicBooks = useMemo(
+    () => (book?.topicId ? allBooks.filter(b => b.topicId === book.topicId) : []),
+    [book?.topicId, allBooks],
+  );
+  // 还能导入的书 = 同主题且未导入；为空则「导入书籍节点」按钮置灰。
+  const importableBooks = useMemo(
+    () => sameTopicBooks.filter(b => !importedIds.includes(b.id)),
+    [sameTopicBooks, importedIds],
   );
   const refreshProject = useCallback(async () => {
     if (!projectId) return;
-    try { const p = await getProject(projectId); setProject(p); } catch { /* ignore */ }
+    try {
+      const [p, ids] = await Promise.all([getProject(projectId), listImportedBookIds(projectId)]);
+      setProject(p);
+      setImportedIds(ids);
+    } catch { /* ignore */ }
+  }, [projectId]);
+  // 项目就位时载入「已导入书」列表（驱动置灰 + 弹窗 ✓）。
+  useEffect(() => {
+    if (!projectId) { setImportedIds([]); return; }
+    let alive = true;
+    listImportedBookIds(projectId).then(ids => { if (alive) setImportedIds(ids); }).catch(() => {});
+    return () => { alive = false; };
   }, [projectId]);
 
-  // 弹窗确认选书 → 入成员层 → 进框选加入队列
-  const handleAddBooksConfirm = useCallback(async (bookIds: string[]) => {
+  // 选一本书 → 整本导入（成员关系 + 整张纳入）→ 重载全景画布；保持弹窗开着刷新（全导入后自然只剩已导入）。
+  const handleImportBook = useCallback(async (importBookId: string) => {
     if (!projectId) return;
-    setAddBooksOpen(false);
-    for (const id of bookIds) await addSourceBook(projectId, id);
-    await refreshProject();
-    setCurateQueue(bookIds);
-  }, [projectId, refreshProject]);
-
-  const curateBookId = curateQueue[0] ?? null;
-  const curateBook = useMemo(() => allBooks.find(b => b.id === curateBookId) ?? null, [allBooks, curateBookId]);
-
-  const advanceCurateQueue = useCallback(async () => {
-    setCurateQueue(prev => prev.slice(1));
-    // 队列将空 → 回全景并按新 inclusions 重载画布
-    if (curateQueue.length <= 1 && projectId) {
-      await reloadCanvasScope({ kind: 'project', id: projectId });
-      switchToPanorama();
-    }
-  }, [curateQueue.length, projectId, reloadCanvasScope, switchToPanorama]);
-
-  const handleCurateConfirm = useCallback(async (picks: { nodeIds: string[]; clusterIds: string[] }) => {
-    if (!projectId || !curateBookId) return;
     try {
-      await includeNodes(projectId, curateBookId, picks);
+      await addSourceBook(projectId, importBookId);
+      await includeAllOfBook(projectId, importBookId);
       await refreshProject();
-      toast.success(`已加入 ${picks.nodeIds.length + picks.clusterIds.length} 项到研究画布`);
+      await reloadCanvasScope({ kind: 'project', id: projectId });
+      const t = allBooks.find(b => b.id === importBookId)?.title ?? '该书';
+      toast.success(`已整本导入《${t}》的节点`);
     } catch (e) {
-      toast.error(`加入失败：${e instanceof Error ? e.message : String(e)}`);
+      toast.error(`导入失败：${e instanceof Error ? e.message : String(e)}`);
     }
-    await advanceCurateQueue();
-  }, [projectId, curateBookId, refreshProject, advanceCurateQueue]);
+  }, [projectId, refreshProject, reloadCanvasScope, allBooks]);
 
   // 就近直达（AC2 ①）：从全景某领地「阅读这本」→ 切到来源书阅读 + 左栏「范围已收窄」提示。
   const handleReadSource = useCallback((srcBookId: string) => {
     const title = allBooks.find(b => b.id === srcBookId)?.title ?? '这本书';
     setLensNotice(`范围已收窄到《${title}》`);
     setCanvasFullscreen(false);                     // 若从全屏全景点进，收起全屏回三栏
+    setRightPanelOpen(false);                       // 进阅读收起画布 → 干净的"对话+书页"，书页满宽不被吞
     if (srcBookId === bookId) switchToReading();   // 同一本：仅切镜头（中栏书页展开）
     else onSwitchBook?.(srcBookId);                 // 切来源书：路由换书 → enter 重置为 reading
-  }, [allBooks, bookId, onSwitchBook, switchToReading, setLensNotice]);
+  }, [allBooks, bookId, onSwitchBook, switchToReading, setLensNotice, setRightPanelOpen]);
 
   // 「范围已收窄」提示数秒后自动消失。
   useEffect(() => {
@@ -406,7 +411,7 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
     prev, next, displayToAnchor, displayToCfi,
     setFontFamily, setFontSize, setTheme,
     addHighlight, removeHighlight, getBook,
-    getHighlightRect,
+    getHighlightRect, reflowNow,
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble);
 
   // ── Unified page-turn state machine ──────────────────────────────────────
@@ -532,14 +537,17 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
     if (pendingFocusClusterId) showRightPanel('canvas');
   }, [pendingFocusClusterId, showRightPanel]);
 
-  // AC1：「展开研究」升级落库 + onPromoted 回传 projectId 后，切到看全景并开画布（消费 handleJoinProject 记下的意图）。
+  // AC1：进入项目 / 展开研究 → 落全景并开画布（消费 openPanorama / handleJoinProject 记下的意图）。
+  // 关键：useMindmapPanel 在「书就绪」时会把右栏 panelOpen 复位为 false，会把刚开的全景画布关掉，
+  // 退回成阅读界面。故本 effect 依赖 panelReady 在「书就绪」后再次（在 useMindmapPanel effect 之后）
+  // 开面板并稳定后，才消费意图——确保全景不被复位清掉。
+  const panelReady = book?.format === 'epub' ? ready : !!book;
   useEffect(() => {
-    if (pendingPanoramaRef.current && projectId) {
-      pendingPanoramaRef.current = false;
-      switchToPanorama();
-      showRightPanel('canvas');
-    }
-  }, [projectId, switchToPanorama, showRightPanel]);
+    if (!pendingPanoramaRef.current || !projectId) return;
+    switchToPanorama();
+    showRightPanel('canvas');
+    if (panelReady) pendingPanoramaRef.current = false;
+  }, [projectId, panelReady, book?.id, switchToPanorama, showRightPanel]);
 
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
 
@@ -783,18 +791,54 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
   // 仅当画布面板真的展开时才收中栏，避免画布没开却把书页藏了。
   const panoActive = canvasScope === 'project' && panelOpen && activeRightPanel === 'canvas';
 
-  // 从看全景收回 → 中栏从 0 宽重新展开。epubjs 监听 window.resize、不感知 flex 容器尺寸变化，
-  // 故收回后须主动按当前 CFI 重排（CLAUDE.md：强制重排用 display(currentCfi)）；等 300ms 折叠动画结束再排。
-  const prevPanoRef = useRef(false);
+  // 进入阅读后「列宽 = 容器宽」核对自愈（BEV-160 根因修复）。
+  //
+  // 根因（有调试数据支撑）：epubjs 的单页列宽是它排版那一刻按容器宽算死的。项目里「读这本」
+  // 是从全景（中栏 0 宽 / 画布铺满）切回来的，切换过程中容器经过一个中间宽度，epubjs 偏在那个
+  // 瞬时宽度把列宽算错（实测 colWidth=1280、容器实际只有 827 → 每行溢出 453px）；等布局稳定回
+  // 真实宽度后，自带的 ResizeObserver 没能自愈（容器收窄那一下很可能发生在 epubjs ready 之前被错过）。
+  //
+  // 修法：阅读区变可见后，轮询比对「正文实际列宽」与「容器宽」，不一致就 reflowNow 按当前真实宽度
+  // 强排，直到对齐或超时。幂等——已经对齐时是空操作，故任何入口（面板/全屏）、任何 race 都能兜住。
+  const readColWidth = useCallback((): number => {
+    const c = containerRef.current;
+    const iframe = c?.querySelector('iframe') as HTMLIFrameElement | null;
+    try {
+      const doc = iframe?.contentDocument;
+      if (doc?.body) return parseFloat(doc.defaultView!.getComputedStyle(doc.body).columnWidth) || 0;
+    } catch { /* not ready */ }
+    return 0;
+  }, [containerRef]);
+
+  const reconcileTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconcileReaderWidth = useCallback(() => {
+    if (reconcileTimerRef.current) { clearTimeout(reconcileTimerRef.current); reconcileTimerRef.current = null; }
+    const tick = (tries: number) => {
+      const c = containerRef.current;
+      if (!c) return;
+      const cw = c.offsetWidth;
+      const col = readColWidth();
+      // 已对齐（容差 2px）→ 收工
+      if (cw > 0 && col > 0 && Math.abs(col - cw) <= 2) return;
+      if (tries >= 15) return; // 超时保护（~2.5s）
+      if (cw > 0 && col > 0) {
+        // 量到了、但列宽 ≠ 容器宽 → 强排，留足时间让重排落定再复核
+        reflowNow();
+        reconcileTimerRef.current = setTimeout(() => tick(tries + 1), 280);
+      } else {
+        // 容器或 iframe 还没就绪 → 继续等
+        reconcileTimerRef.current = setTimeout(() => tick(tries + 1), 100);
+      }
+    };
+    reconcileTimerRef.current = setTimeout(() => tick(0), 60);
+  }, [containerRef, readColWidth, reflowNow]);
+
+  // 阅读区可见（非全景、非画布全屏）时触发核对；覆盖「直接落全景后读这本」「全屏全景里读这本」等所有入口。
+  const readerVisible = !panoActive && !canvasFullscreen;
   useEffect(() => {
-    const wasPano = prevPanoRef.current;
-    prevPanoRef.current = panoActive;
-    if (wasPano && !panoActive && book?.format === 'epub' && location?.cfi) {
-      const cfi = location.cfi;
-      const t = setTimeout(() => { displayToCfi(cfi).catch(() => {}); }, 320);
-      return () => clearTimeout(t);
-    }
-  }, [panoActive, book?.format, location?.cfi, displayToCfi]);
+    if (readerVisible && book?.format === 'epub') reconcileReaderWidth();
+    return () => { if (reconcileTimerRef.current) { clearTimeout(reconcileTimerRef.current); reconcileTimerRef.current = null; } };
+  }, [readerVisible, book?.format, reconcileReaderWidth]);
 
   // ── Edge cases ────────────────────────────────────────────────────────────
   if (!book) {
@@ -804,6 +848,160 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
       </div>
     );
   }
+
+  // ── 全景共用节点（BEV-160 方案 A）─────────────────────────────────────────────
+  // 「项目全景」是项目级能力，不该绑在 EPUB 阅读器分支上。把顶栏面包屑、画布面板、画布全屏、
+  // 项目弹窗抽成 const 节点定义一次，EPUB 与非 EPUB（article/pdf/txt）分支共用同一份 —— 杜绝
+  // 「改了一边漏了另一边」的漂移（本次中间阅读页 bug 正是源于此）。book 已非空，所需 handler/状态均已就位。
+
+  // 顶栏中央：项目内 = 面包屑（全景：项目名·全景；阅读：项目名›《书》▾ 来源切换器）；独立书 = 书名。
+  const titleCenterNode = inProject ? (
+    <div className="flex items-center gap-1.5 text-sm min-w-0 max-w-[55%] pointer-events-auto">
+      <span className="font-semibold text-foreground/70 shrink-0 truncate max-w-[60%]">{project?.name}</span>
+      {canvasScope === 'project' ? (
+        <span className="text-[11px] text-muted-foreground shrink-0">· 全景</span>
+      ) : (
+        <>
+          <ChevronRightIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+          {memberBooks.length > 1 ? (
+            <Popover>
+              <PopoverTrigger className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold text-foreground hover:bg-muted transition-colors min-w-0">
+                <span className="truncate">《{book.title}》</span>
+                <ChevronDown className="h-3 w-3 text-muted-foreground shrink-0" />
+              </PopoverTrigger>
+              <PopoverContent align="center" className="w-64 p-1.5">
+                <div className="px-2 py-1.5 text-[10.5px] font-medium text-muted-foreground border-b border-border mb-1">
+                  本项目来源 · {memberBooks.length} 本
+                </div>
+                {memberBooks.map(b => (
+                  <button
+                    key={b.id}
+                    onClick={() => { if (b.id !== book.id) handleReadSource(b.id); }}
+                    className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-muted text-left"
+                  >
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs font-semibold truncate">{b.title}</div>
+                      <div className="text-[10px] text-muted-foreground truncate">{b.author}</div>
+                    </div>
+                    {b.id === book.id && <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />}
+                  </button>
+                ))}
+              </PopoverContent>
+            </Popover>
+          ) : (
+            <span className="font-semibold text-foreground truncate">《{book.title}》</span>
+          )}
+        </>
+      )}
+    </div>
+  ) : (
+    <span className="text-sm font-medium text-foreground/80 truncate max-w-[45%]">{book.title}</span>
+  );
+
+  // 画布拖拽手柄（看全景铺满时不可拖）
+  const canvasResizeHandleNode = panelOpen && activeRightPanel === 'canvas' && !panoActive ? (
+    <ResizeHandle
+      panel="right"
+      width={rightWidth}
+      onResize={setRightWidth}
+      onCommit={persistPanelWidths}
+      onReset={resetRightWidth}
+      onActiveChange={setResizing}
+    />
+  ) : null;
+
+  // 画布面板（看全景 flex-1 铺满；否则定宽可拖）
+  const canvasPanelNode = panelOpen && activeRightPanel === 'canvas' ? (
+    <div
+      style={panoActive ? undefined : { width: rightWidth }}
+      className={cn(
+        'border-l border-border/40 bg-background overflow-hidden flex flex-col transition-[flex-grow,width] duration-300 ease-out',
+        panoActive ? 'flex-1 min-w-0' : 'shrink-0',
+      )}
+    >
+      <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
+        <span className="text-[12.5px] font-medium text-foreground/70">{canvasScope === 'project' ? '项目全景' : '画布'}</span>
+        <div className="flex items-center gap-2">
+          {/* 独立书：加入项目（AC2 升级落库）。项目内：看全景 ⇄ 读这本（book ⇄ project 镜头）。 */}
+          {!projectId && (
+            <button
+              className="inline-flex items-center gap-1 text-[11px] font-semibold rounded-md px-2 py-1 bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+              onClick={handleJoinProject}
+              title={book.topicId ? '把本书所属主题升级为研究项目' : '用本书新建研究项目'}
+            >
+              <FolderPlus size={12} /> 加入项目
+            </button>
+          )}
+          {inProject && (
+            <button
+              className="inline-flex items-center gap-1 text-[11px] font-semibold rounded-md px-2 py-1 bg-violet-600 text-white hover:bg-violet-600/90 transition-colors"
+              onClick={() => (canvasScope === 'project' ? handleReadSource(book.id) : switchToPanorama())}
+              title={canvasScope === 'project' ? '回到只读这本书（收起画布）' : '拉远看整个项目的全景'}
+            >
+              {canvasScope === 'project' ? <><BookOpen size={12} /> 读这本</> : <><Telescope size={12} /> 看全景</>}
+            </button>
+          )}
+          {/* 导入书籍节点（看全景态）：当前书无主题、或同主题书已全部导入 → 置灰 */}
+          {inProject && canvasScope === 'project' && (
+            <button
+              className="inline-flex items-center gap-1 text-[11px] font-semibold rounded-md px-2 py-1 border border-border bg-background hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              onClick={() => setImportOpen(true)}
+              disabled={importableBooks.length === 0}
+              title={!book.topicId
+                ? '先把这本书归入一个主题，才能导入同主题的书'
+                : importableBooks.length === 0 ? '同主题的书已全部导入' : '导入同主题书籍的节点'}
+            >
+              <BookPlus size={12} /> 导入书籍节点
+            </button>
+          )}
+          <button
+            className="text-muted-foreground/50 hover:text-foreground transition-colors"
+            onClick={() => setCanvasFullscreen(true)}
+            title="全屏查看"
+          >
+            <Maximize2 size={13} />
+          </button>
+          <button
+            className="text-muted-foreground/50 hover:text-foreground transition-colors"
+            onClick={closeRightPanel}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div className="flex-1 min-h-0">
+        <ConversationCanvas bookId={book.id} scope={canvasScopeProp} onReadSource={handleReadSource} />
+      </div>
+    </div>
+  ) : null;
+
+  // 画布全屏 overlay
+  const canvasFullscreenNode = (
+    <FullscreenOverlay open={canvasFullscreen} title="画布" cover="window" onClose={() => setCanvasFullscreen(false)}>
+      <ConversationCanvas bookId={book.id} scope={canvasScopeProp} onReadSource={handleReadSource} />
+    </FullscreenOverlay>
+  );
+
+  // 项目弹窗（导入书籍节点 + 解散项目影响预览）
+  const projectDialogsNode = (
+    <>
+      <ImportBooksDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        books={sameTopicBooks}
+        importedIds={importedIds}
+        onImport={(id) => void handleImportBook(id)}
+      />
+      <DissolveProjectDialog
+        projectId={projectId ?? null}
+        open={dissolveOpen}
+        onOpenChange={setDissolveOpen}
+        onConfirm={handleConfirmDissolve}
+      />
+    </>
+  );
 
   if (book.format !== 'epub') {
     return (
@@ -829,9 +1027,7 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
             }
           </Button>
           <div className="absolute inset-x-0 flex items-center justify-center pointer-events-none">
-            <span className="text-sm font-medium text-foreground/80 truncate max-w-[45%]">
-              {book.title}
-            </span>
+            {titleCenterNode}
           </div>
           <div className="absolute right-3 flex items-center gap-1">
             <Button
@@ -900,7 +1096,13 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
             />
           )}
 
-          <div className="flex-1 min-w-0 overflow-hidden relative">
+          <div
+            className={cn(
+              'min-w-0 overflow-hidden relative transition-[flex-grow,width] duration-300 ease-out',
+              // 看全景：收起内容区，画布铺满（与 EPUB 分支一致）
+              panoActive ? 'flex-none w-0' : 'flex-1',
+            )}
+          >
             {book.format === 'pdf' && (
               <PdfReader
                 ref={nonEpubReaderRef}
@@ -975,52 +1177,14 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
             )}
           </div>
 
-          {/* ── 右侧面板拖拽手柄（画布） ── */}
-          {book && panelOpen && activeRightPanel === 'canvas' && (
-            <ResizeHandle
-              panel="right"
-              width={rightWidth}
-              onResize={setRightWidth}
-              onCommit={persistPanelWidths}
-              onReset={resetRightWidth}
-              onActiveChange={setResizing}
-            />
-          )}
-
-          {/* ── Canvas panel */}
-          {book && panelOpen && activeRightPanel === 'canvas' && (
-            <div style={{ width: rightWidth }} className="shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col">
-              <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
-                <span className="text-[12.5px] font-medium text-foreground/70">画布</span>
-                <div className="flex items-center gap-2">
-                  <button
-                    className="text-muted-foreground/50 hover:text-foreground transition-colors"
-                    onClick={() => setCanvasFullscreen(true)}
-                    title="全屏查看"
-                  >
-                    <Maximize2 size={13} />
-                  </button>
-                  <button
-                    className="text-muted-foreground/50 hover:text-foreground transition-colors"
-                    onClick={closeRightPanel}
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M18 6 6 18M6 6l12 12" />
-                    </svg>
-                  </button>
-                </div>
-              </div>
-              <div className="flex-1 min-h-0">
-                <ConversationCanvas bookId={book.id} scope={canvasScopeProp} />
-              </div>
-            </div>
-          )}
-
-          {/* ── 右栏面板全屏 overlay（画布）── */}
-          <FullscreenOverlay open={canvasFullscreen} title="画布" cover="window" onClose={() => setCanvasFullscreen(false)}>
-            <ConversationCanvas bookId={book.id} scope={canvasScopeProp} />
-          </FullscreenOverlay>
+          {/* ── 画布手柄 + 面板 + 全屏（与 EPUB 分支共用全景节点）── */}
+          {canvasResizeHandleNode}
+          {canvasPanelNode}
+          {canvasFullscreenNode}
         </div>
+
+        {/* 项目弹窗（导入书籍节点 + 解散项目）*/}
+        {projectDialogsNode}
       </div>
     );
   }
@@ -1089,45 +1253,7 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
         </Button>
 
         <div className="absolute inset-x-0 flex items-center justify-center pointer-events-none">
-          {inProject ? (
-            // 面包屑项目态（AC3）：项目名 › 《书》▾（切换器候选 = 项目来源书，>1 才可切）
-            <div className="flex items-center gap-1.5 text-sm min-w-0 max-w-[55%] pointer-events-auto">
-              <span className="font-semibold text-foreground/70 shrink-0 truncate max-w-[40%]">{project?.name}</span>
-              <ChevronRightIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-              {memberBooks.length > 1 ? (
-                <Popover>
-                  <PopoverTrigger className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold text-foreground hover:bg-muted transition-colors min-w-0">
-                    <span className="truncate">《{book.title}》</span>
-                    <ChevronDown className="h-3 w-3 text-muted-foreground shrink-0" />
-                  </PopoverTrigger>
-                  <PopoverContent align="center" className="w-64 p-1.5">
-                    <div className="px-2 py-1.5 text-[10.5px] font-medium text-muted-foreground border-b border-border mb-1">
-                      本项目来源 · {memberBooks.length} 本
-                    </div>
-                    {memberBooks.map(b => (
-                      <button
-                        key={b.id}
-                        onClick={() => { if (b.id !== book.id) handleReadSource(b.id); }}
-                        className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-muted text-left"
-                      >
-                        <div className="flex-1 min-w-0">
-                          <div className="text-xs font-semibold truncate">{b.title}</div>
-                          <div className="text-[10px] text-muted-foreground truncate">{b.author}</div>
-                        </div>
-                        {b.id === book.id && <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />}
-                      </button>
-                    ))}
-                  </PopoverContent>
-                </Popover>
-              ) : (
-                <span className="font-semibold text-foreground truncate">《{book.title}》</span>
-              )}
-            </div>
-          ) : (
-            <span className="text-sm font-medium text-foreground/80 truncate max-w-[45%]">
-              {book.title}
-            </span>
-          )}
+          {titleCenterNode}
         </div>
 
         <div className="absolute right-3 flex items-center gap-1">
@@ -1451,122 +1577,13 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
       </div>
 
 
-      {/* ── 右侧面板拖拽手柄（画布）：看全景铺满时不可拖 ── */}
-      {book && panelOpen && activeRightPanel === 'canvas' && !panoActive && (
-        <ResizeHandle
-          panel="right"
-          width={rightWidth}
-          onResize={setRightWidth}
-          onCommit={persistPanelWidths}
-          onReset={resetRightWidth}
-          onActiveChange={setResizing}
-        />
-      )}
+      {/* ── 画布手柄 + 面板 + 全屏（与非 EPUB 分支共用全景节点）── */}
+      {canvasResizeHandleNode}
+      {canvasPanelNode}
+      {canvasFullscreenNode}
 
-      {/* ── Canvas panel（看全景时 flex-1 铺满；否则定宽可拖） */}
-      {book && panelOpen && activeRightPanel === 'canvas' && (
-        <div
-          style={panoActive ? undefined : { width: rightWidth }}
-          className={cn(
-            'border-l border-border/40 bg-background overflow-hidden flex flex-col transition-[flex-grow,width] duration-300 ease-out',
-            panoActive ? 'flex-1 min-w-0' : 'shrink-0',
-          )}
-        >
-          <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
-            <span className="text-[12.5px] font-medium text-foreground/70">{canvasScope === 'project' ? '项目全景' : '画布'}</span>
-            <div className="flex items-center gap-2">
-              {/* 独立书：加入项目（AC2 升级落库）。项目内：看全景 ⇄ 读这本（book ⇄ project 镜头）。 */}
-              {!projectId && (
-                <button
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold rounded-md px-2 py-1 bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
-                  onClick={handleJoinProject}
-                  title={book.topicId ? '把本书所属主题升级为研究项目' : '用本书新建研究项目'}
-                >
-                  <FolderPlus size={12} /> 加入项目
-                </button>
-              )}
-              {inProject && (
-                <button
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold rounded-md px-2 py-1 bg-violet-600 text-white hover:bg-violet-600/90 transition-colors"
-                  onClick={() => (canvasScope === 'project' ? switchToReading() : switchToPanorama())}
-                  title={canvasScope === 'project' ? '回到只看这本书的画布' : '拉远看整个项目的全景'}
-                >
-                  {canvasScope === 'project' ? <><BookOpen size={12} /> 读这本</> : <><Telescope size={12} /> 看全景</>}
-                </button>
-              )}
-              {/* 加入更多书籍（AC1）：看全景态可见；当前书无主题则置灰（决策4） */}
-              {inProject && canvasScope === 'project' && (
-                <button
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold rounded-md px-2 py-1 border border-border bg-background hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                  onClick={() => setAddBooksOpen(true)}
-                  disabled={!book.topicId}
-                  title={book.topicId ? '加入同主题的更多书籍' : '先把这本书归入一个主题，才能加同主题的书'}
-                >
-                  <BookPlus size={12} /> 加书
-                </button>
-              )}
-              <button
-                className="text-muted-foreground/50 hover:text-foreground transition-colors"
-                onClick={() => setCanvasFullscreen(true)}
-                title="全屏查看"
-              >
-                <Maximize2 size={13} />
-              </button>
-              <button
-                className="text-muted-foreground/50 hover:text-foreground transition-colors"
-                onClick={closeRightPanel}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
-          </div>
-          <div className="flex-1 min-h-0">
-            <ConversationCanvas bookId={book.id} scope={canvasScopeProp} onReadSource={handleReadSource} />
-          </div>
-        </div>
-      )}
-
-      {/* ── 右栏面板全屏 overlay（画布）── */}
-      <FullscreenOverlay open={canvasFullscreen} title="画布" cover="window" onClose={() => setCanvasFullscreen(false)}>
-        <ConversationCanvas bookId={book.id} scope={canvasScopeProp} onReadSource={handleReadSource} />
-      </FullscreenOverlay>
-
-      {/* 加入更多书籍弹窗（AC1）*/}
-      <AddBooksDialog
-        open={addBooksOpen}
-        onOpenChange={setAddBooksOpen}
-        candidates={addableBooks}
-        onConfirm={handleAddBooksConfirm}
-      />
-
-      {/* 框选加入 overlay（AC1）：逐本进入所选书画布，框选节点/簇加入研究画布 */}
-      {curateBook && (
-        <FullscreenOverlay
-          open
-          title={`框选加入 · 《${curateBook.title}》`}
-          cover="window"
-          onClose={() => void advanceCurateQueue()}
-        >
-          <ConversationCanvas
-            bookId={curateBook.id}
-            curate={{
-              bookTitle: curateBook.title,
-              onConfirm: (picks) => void handleCurateConfirm(picks),
-              onCancel: () => void advanceCurateQueue(),
-            }}
-          />
-        </FullscreenOverlay>
-      )}
-
-      {/* 解散项目影响预览弹窗（项目工作区顶栏「⋯」入口）*/}
-      <DissolveProjectDialog
-        projectId={projectId ?? null}
-        open={dissolveOpen}
-        onOpenChange={setDissolveOpen}
-        onConfirm={handleConfirmDissolve}
-      />
+      {/* 项目弹窗（导入书籍节点 + 解散项目）*/}
+      {projectDialogsNode}
 
       </div>
     </div>

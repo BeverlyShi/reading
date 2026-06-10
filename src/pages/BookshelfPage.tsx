@@ -50,6 +50,8 @@ const FORMAT_OPTIONS: Array<{ value: Book['format']; label: string }> = [
 interface BookshelfPageProps {
   /** projectId 仅在「主题研究」入口进入项目时携带，普通开书不传 */
   onOpenBook: (id: string, projectId?: string) => void;
+  /** 初始视图镜头（BEV-160）：从主题进入项目再返回时停回「主题」视图 */
+  initialLens?: 'list' | 'topics';
 }
 
 /** 已生效筛选的可删除 chip */
@@ -67,7 +69,7 @@ function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }
   );
 }
 
-export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
+export function BookshelfPage({ onOpenBook, initialLens }: BookshelfPageProps) {
   const { books, loading, loadBooks, removeBook, patchBook } = useBookStore();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -77,7 +79,8 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [stats, setStats] = useState<ReadingStats | null>(null);
   // 视图镜头（BEV-159 / AC1）：列表 = 平铺 + 筛选栏；主题 = AI 聚类镜头，筛选栏隐藏
-  const [lens, setLens] = useState<'list' | 'topics'>('list');
+  // 初始值可由外部指定（BEV-160：从主题进项目再返回时停回「主题」视图）
+  const [lens, setLens] = useState<'list' | 'topics'>(initialLens ?? 'list');
   // 「新建主题」触发态：按钮在 Tab 行，行内出生卡在 TopicsView 里渲染
   const [creatingTopic, setCreatingTopic] = useState(false);
   // 新建主题弹窗；pendingMoveBook 非空 = 「新建主题并移入」入口

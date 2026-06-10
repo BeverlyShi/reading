@@ -229,8 +229,8 @@ export async function createProjectFromBook(bookId: string, bookTitle: string): 
     'INSERT OR IGNORE INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)',
     [id, bookId, now],
   );
-  // 决策2：种子书整张纳入全景（展开研究那本，AC1「用当前书建项目进全景」）。
-  await includeAllOfBook(id, bookId);
+  // 注：节点不在此自动导入。进项目默认空画布、手动「导入书籍节点」（BEV-160 评审 2026-06-10 改）。
+  // 自底向上「展开研究」要把当前这本带进来，由调用方（ReaderPage.handleJoinProject）显式 includeAllOfBook。
   return { id, name, created: true };
 }
 
@@ -270,8 +270,8 @@ export async function promoteTopicToProject(topicId: string): Promise<PromoteRes
       'INSERT OR IGNORE INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)',
       [id, b.id, now],
     );
-    // 决策2：主题升级路径下，每本成员书都视为种子整张纳入（保持「整主题地图汇合」语义）。
-    await includeAllOfBook(id, b.id);
+    // 不自动导入节点：主题升级后画布默认空白，由用户在画布「导入书籍节点」逐本整本导入
+    // （BEV-160 评审 2026-06-10：进项目空画布起步）。成员关系仍灌入（决定可导入候选 + 接地）。
   }
   return { id, name, created: true };
 }
@@ -289,7 +289,18 @@ export async function addSourceBook(projectId: string, bookId: string): Promise<
   );
 }
 
-/** 整张纳入一本书的所有 live 节点 + 簇（种子书 / 「全选加入」用）。 */
+/** 已导入（有纳入记录）的书 id 列表——「导入书籍节点」按钮的候选过滤 + 全导入置灰判定用。 */
+export async function listImportedBookIds(projectId: string): Promise<string[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<Array<{ book_id: string }>>(
+    'SELECT DISTINCT book_id FROM project_node_inclusions WHERE project_id = ?',
+    [projectId],
+  );
+  return rows.map(r => r.book_id);
+}
+
+/** 整张纳入一本书的所有 live 节点 + 簇（导入书籍节点 / 展开研究带入当前书用）。 */
 export async function includeAllOfBook(projectId: string, bookId: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();

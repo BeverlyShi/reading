@@ -780,6 +780,10 @@ export function useEpub(
     const cfi = r.location?.start?.cfi;
     const finalW = container.offsetWidth;
     const finalH = container.offsetHeight;
+    // epubjs 会缓存舞台尺寸，「以为没变」时 resize() 直接短路、不重排。从全景（宽度 0）收回时
+    // 必须先清缓存，强制按当前真实宽度重新测量——否则分页仍停留在错的宽度（文字溢出 / 无翻页箭头）。
+    const mgr = (r as any).manager;
+    if (mgr) mgr._stageSize = undefined;
     r.resize(finalW, finalH);
     if (cfi) {
       const onceRendered = () => {
