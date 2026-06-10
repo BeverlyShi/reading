@@ -26,12 +26,15 @@ import {
   listProjects, promoteTopicToProject, dissolveProject, restoreProject,
   type ProjectSummary, type DissolveImpact,
 } from '@/services/projectService';
-import { renameTopic, createTopic } from '@/services/bookService';
+import {
+  renameTopic, createTopic,
+  getLibraryCollapsedTopics, saveLibraryCollapsedTopics,
+} from '@/services/bookService';
 import { getPlaceholderColor } from '@/lib/cover';
 import { cn } from '@/lib/utils';
 import type { Book, Topic } from '@/types/book';
 import {
-  Sparkles, FolderKanban, Trash2, Pencil, User, FolderInput, Check, X,
+  Sparkles, FolderKanban, Trash2, Pencil, User, FolderInput, Check, X, ChevronRight,
 } from 'lucide-react';
 
 const EASE_OUT = 'cubic-bezier(0.22, 1, 0.36, 1)';
@@ -43,10 +46,14 @@ function prefersReducedMotion(): boolean {
 }
 
 interface TopicsViewProps {
+  /** 原始全集：用于「每组未筛选总数」与「空组判定」，不受筛选影响 */
   books: Book[];
   topics: Topic[];
-  /** 顶栏搜索词：过滤各主题卡内的内容卡，无命中的主题整卡隐藏（AC11） */
-  search: string;
+  /** 父级已筛选 + 已排序的渲染集（共享 search/状态/类型筛选 + 排序，BEV-185）。
+   *  分桶到各主题即「组内排序」；无命中的组按 filtering 决定隐藏/占位 */
+  filteredBooks: Book[];
+  /** 是否有筛选生效（search / 状态 / 类型 任一）：决定空组隐藏 vs 显示拖入占位 */
+  filtering: boolean;
   onOpenBook: (bookId: string, projectId?: string) => void;
   onRemoveBook: (id: string) => void;
   onReanalyzeBook: (id: string) => void;
@@ -227,7 +234,7 @@ function TopicRenameEditor({
 }
 
 export function TopicsView({
-  books, topics, search,
+  books, topics, filteredBooks, filtering,
   onOpenBook, onRemoveBook, onReanalyzeBook,
   onMoveToTopic, onNewTopicAndMove, onDeleteTopic,
   creating, onCreatingChange, onTopicsChanged,
@@ -235,6 +242,17 @@ export function TopicsView({
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [dissolveId, setDissolveId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
+  // 分组折叠态（BEV-185）：Set 内为「已折叠」的分组键（topic.id / 未归类用 UNCLASSIFIED），持久化到 settings
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  useEffect(() => { getLibraryCollapsedTopics().then(ids => setCollapsed(new Set(ids))).catch(() => {}); }, []);
+  const toggleCollapse = useCallback((key: string) => {
+    setCollapsed(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      void saveLibraryCollapsedTopics([...next]);
+      return next;
+    });
+  }, []);
   // 删除主题确认（仅非空主题；空主题直接删，有项目的主题入口隐藏）
   const [deleteTarget, setDeleteTarget] = useState<{ topic: Topic; count: number } | null>(null);
   // 拖拽态：draggingId = 正在拖的书（全部主题卡点亮可投放）；dragOver = 悬停的目标（高亮 + 移入提示）
@@ -345,29 +363,18 @@ export function TopicsView({
   }, []);
   useEffect(() => { void refreshProjects(); }, [refreshProjects]);
 
-  const q = search.trim().toLowerCase();
-  const matches = useCallback((b: Book) =>
-    !q ||
-    b.title.toLowerCase().includes(q) ||
-    b.author.toLowerCase().includes(q) ||
-    (b.aiSummary ?? '').toLowerCase().includes(q) ||
-    (b.tags ?? []).join(' ').toLowerCase().includes(q)
-  , [q]);
-
-  const rows = useMemo(() => topics.map(topic => {
-    const all = books.filter(b => b.topicId === topic.id);
-    return {
-      topic,
-      books: all.filter(matches),
-      total: all.length,
-      project: projects.find(p => p.kind === 'research' && p.sourceTopicId === topic.id) ?? null,
-    };
-  // 搜索时无命中的主题整卡隐藏；无搜索时空主题保留（显示移入引导，AC10）
-  }).filter(r => (q ? r.books.length > 0 : true)), [topics, books, projects, matches, q]);
+  // 分桶：渲染用 filteredBooks（父级已筛序），总数/空组判定用原始 books（未筛选）。
+  const rows = useMemo(() => topics.map(topic => ({
+    topic,
+    books: filteredBooks.filter(b => b.topicId === topic.id),
+    total: books.filter(b => b.topicId === topic.id).length,
+    project: projects.find(p => p.kind === 'research' && p.sourceTopicId === topic.id) ?? null,
+  // 有筛选生效时无命中的主题整卡隐藏；无筛选时空主题保留（显示移入引导，AC10）
+  })).filter(r => (filtering ? r.books.length > 0 : true)), [topics, books, filteredBooks, projects, filtering]);
 
   const unclassified = useMemo(
-    () => books.filter(b => b.topicId == null).filter(matches),
-    [books, matches],
+    () => filteredBooks.filter(b => b.topicId == null),
+    [filteredBooks],
   );
 
   // 「展开研究」：复用 BEV-176 升级逻辑（一主题一项目幂等）。
@@ -531,6 +538,13 @@ export function TopicsView({
           )}
         >
           <div className="flex items-center gap-2.5 mb-1">
+            <button
+              title={collapsed.has(topic.id) ? '展开' : '折叠'}
+              onClick={() => toggleCollapse(topic.id)}
+              className="w-5 h-5 -ml-1 flex items-center justify-center rounded text-muted-foreground/50 hover:text-foreground hover:bg-muted transition-colors shrink-0"
+            >
+              <ChevronRight className={cn('h-4 w-4 transition-transform', !collapsed.has(topic.id) && 'rotate-90')} />
+            </button>
             <span
               className="w-2 h-2 rounded-full shrink-0"
               style={{ backgroundColor: getPlaceholderColor(topic.name) }}
@@ -611,19 +625,21 @@ export function TopicsView({
           </div>
 
           {/* 卡体：内容卡（方案C 紧凑卡，232px 多列铺满）/ 空主题极简单行（方案A）。
-              空态只一行轻提示，不展开大投放框；拖拽中变成「松手移入」并高亮 */}
-          {total === 0 ? (
-            <div className={cn(
-              'flex items-center gap-2 text-[12px] mt-2 px-1 py-1.5 transition-colors',
-              dragOver === topic.id ? 'text-primary font-medium' : 'text-muted-foreground/60',
-            )}>
-              <FolderInput className="h-3.5 w-3.5 opacity-70" />
-              {dragOver === topic.id ? `松手移入「${topic.name}」` : '还没有内容，把书拖到这里'}
-            </div>
-          ) : (
-            <div className="grid gap-2 mt-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(232px, 1fr))' }}>
-              {topicBooks.map(draggableBook)}
-            </div>
+              空态只一行轻提示，不展开大投放框；拖拽中变成「松手移入」并高亮。折叠时整体收起（BEV-185） */}
+          {!collapsed.has(topic.id) && (
+            total === 0 ? (
+              <div className={cn(
+                'flex items-center gap-2 text-[12px] mt-2 px-1 py-1.5 transition-colors',
+                dragOver === topic.id ? 'text-primary font-medium' : 'text-muted-foreground/60',
+              )}>
+                <FolderInput className="h-3.5 w-3.5 opacity-70" />
+                {dragOver === topic.id ? `松手移入「${topic.name}」` : '还没有内容，把书拖到这里'}
+              </div>
+            ) : (
+              <div className="grid gap-2 mt-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(232px, 1fr))' }}>
+                {topicBooks.map(draggableBook)}
+              </div>
+            )
           )}
         </div>
       ))}
@@ -641,22 +657,31 @@ export function TopicsView({
           )}
         >
           <div className="flex items-center gap-2.5 mb-1">
+            <button
+              title={collapsed.has(UNCLASSIFIED) ? '展开' : '折叠'}
+              onClick={() => toggleCollapse(UNCLASSIFIED)}
+              className="w-5 h-5 -ml-1 flex items-center justify-center rounded text-muted-foreground/50 hover:text-foreground hover:bg-muted transition-colors shrink-0"
+            >
+              <ChevronRight className={cn('h-4 w-4 transition-transform', !collapsed.has(UNCLASSIFIED) && 'rotate-90')} />
+            </button>
             <span className="w-2 h-2 rounded-full border border-muted-foreground/40 shrink-0" />
             <span className="text-[14.5px] font-[650] tracking-[-0.01em] text-muted-foreground">未归类</span>
             <span className="text-[12px] text-muted-foreground tabular-nums">{unclassified.length} 项</span>
             <span className="text-[11.5px] text-muted-foreground/60">导入后 AI 会自动归类；也可手动拖入主题</span>
             {dragOver === UNCLASSIFIED && <span className="ml-auto">{dropHint('移回「未归类」')}</span>}
           </div>
-          <div className="grid gap-2 mt-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(232px, 1fr))' }}>
-            {unclassified.map(draggableBook)}
-          </div>
+          {!collapsed.has(UNCLASSIFIED) && (
+            <div className="grid gap-2 mt-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(232px, 1fr))' }}>
+              {unclassified.map(draggableBook)}
+            </div>
+          )}
         </div>
       )}
 
-      {/* 搜索无命中 */}
-      {q && rows.length === 0 && unclassified.length === 0 && (
+      {/* 筛选无命中（搜索 / 状态 / 类型）：分组态整体空集 */}
+      {filtering && rows.length === 0 && unclassified.length === 0 && (
         <div className={cn('flex flex-col items-center justify-center gap-2 py-16 text-muted-foreground')}>
-          <p className="text-sm">没有主题包含「{search.trim()}」相关的内容</p>
+          <p className="text-sm">没有符合当前条件的内容</p>
         </div>
       )}
 

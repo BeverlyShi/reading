@@ -13,13 +13,13 @@ import { TopicsView } from "@/components/TopicsView";
 import { NewTopicDialog } from "@/components/NewTopicDialog";
 import { ImportModal } from "@/components/ImportModal";
 import { useBookStore } from "@/stores/bookStore";
-import { getAllTopics, createTopic, moveBookToTopic, deleteTopic } from "@/services/bookService";
+import { getAllTopics, createTopic, moveBookToTopic, deleteTopic, getLibraryGroupMode, saveLibraryGroupMode, type LibraryGroupMode } from "@/services/bookService";
 import { getPlaceholderColor, getReadingStatus } from "@/lib/cover";
 import { enqueueLightweightAi, getSeedTextForBook } from "@/services/lightweightAiService";
 import { getReadingStats, type ReadingStats } from "@/services/readingStatsService";
 import type { Book, Topic, ReadingStatus } from "@/types/book";
 import { cn } from "@/lib/utils";
-import { Plus, Search, Loader2, SearchX, Check, BookOpen, ArrowUpDown, X, Library, Flame, Clock, BookMarked, ChevronDown, LayoutList, Sparkles } from "lucide-react";
+import { Plus, Search, Loader2, SearchX, Check, BookOpen, ArrowUpDown, X, Library, Flame, Clock, BookMarked, ChevronDown, LayoutGrid, Sparkles } from "lucide-react";
 
 const WEEK_LABELS = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -78,10 +78,11 @@ export function BookshelfPage({ onOpenBook, initialLens }: BookshelfPageProps) {
   const [topics, setTopics] = useState<Topic[]>([]);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [stats, setStats] = useState<ReadingStats | null>(null);
-  // 视图镜头（BEV-159 / AC1）：列表 = 平铺 + 筛选栏；主题 = AI 聚类镜头，筛选栏隐藏
-  // 初始值可由外部指定（BEV-160：从主题进项目再返回时停回「主题」视图）
-  const [lens, setLens] = useState<'list' | 'topics'>(initialLens ?? 'list');
-  // 「新建主题」触发态：按钮在 Tab 行，行内出生卡在 TopicsView 里渲染
+  // 分组方式（BEV-185）：单视图 + 「按主题分组 / 不分组」开关。
+  // 初始默认按主题分组；外部 initialLens 显式指定时优先（BEV-160：从项目返回停回主题分组），
+  // 否则挂载后由持久化值覆盖（见下方 effect）。
+  const [groupMode, setGroupMode] = useState<LibraryGroupMode>(initialLens === 'list' ? 'flat' : 'grouped');
+  // 「新建主题」触发态：按钮在工具栏，行内出生卡在 TopicsView 里渲染
   const [creatingTopic, setCreatingTopic] = useState(false);
   // 新建主题弹窗；pendingMoveBook 非空 = 「新建主题并移入」入口
   const [newTopicOpen, setNewTopicOpen] = useState(false);
@@ -92,6 +93,16 @@ export function BookshelfPage({ onOpenBook, initialLens }: BookshelfPageProps) {
   }, []);
 
   useEffect(() => { loadBooks(); }, [loadBooks]);
+  // 分组方式持久化（BEV-185）：仅当无外部显式镜头时，用上次保存的偏好覆盖默认
+  useEffect(() => {
+    if (initialLens !== undefined) return;
+    getLibraryGroupMode().then(setGroupMode).catch(() => {});
+  }, [initialLens]);
+  const changeGroupMode = useCallback((m: LibraryGroupMode) => {
+    setGroupMode(m);
+    void saveLibraryGroupMode(m);
+    if (m !== 'grouped') setCreatingTopic(false);
+  }, []);
   // books 变化时刷新主题列表（导入后 AI 聚类可能长出新主题）
   useEffect(() => { refreshTopics(); }, [refreshTopics, books]);
   // 阅读时长统计：随 books 变化刷新（从阅读器返回后 loadBooks 会更新 books）
@@ -453,130 +464,144 @@ export function BookshelfPage({ onOpenBook, initialLens }: BookshelfPageProps) {
             </div>
           )}
 
-          {/* 列表 / 主题 视图 Tab（BEV-159 / AC1）。
-              「新建主题」按钮右对齐放在 Tab 行——视图内次操作，仅主题视图出现 */}
+          {/* 单视图工具栏（BEV-185）：分组开关(左) + 排序/计数；状态/类型/新建主题(右)。
+              去掉原「列表/主题」双 Tab 与贯穿横线，靠左右分区表达层级 */}
           {!isEmpty && (
-            <div className="flex items-center gap-5 border-b border-border px-1">
-              {([
-                { value: 'list',   label: '列表', icon: LayoutList },
-                { value: 'topics', label: '主题', icon: Sparkles },
-              ] as const).map(tab => (
-                <button
-                  key={tab.value}
-                  onClick={() => { setLens(tab.value); if (tab.value !== 'topics') setCreatingTopic(false); }}
-                  className={cn(
-                    'flex items-center gap-1.5 pb-2.5 pt-1 text-[13.5px] font-bold border-b-2 -mb-px transition-colors',
-                    lens === tab.value
-                      ? 'border-primary text-foreground'
-                      : 'border-transparent text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  <tab.icon className="h-3.5 w-3.5" />
-                  {tab.label}
-                </button>
-              ))}
-              {lens === 'topics' && (
-                <button
-                  onClick={() => setCreatingTopic(true)}
-                  className="ml-auto mb-1.5 flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] border border-border text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  <Plus className="h-3.5 w-3.5" /> 新建主题
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* 筛选栏 — 仅列表视图（切主题视图时隐藏，AC1）*/}
-          {!isEmpty && lens === 'list' && (
             <div className="space-y-3">
               <div className="flex items-center gap-3 flex-wrap">
-                {/* 状态：分段控件（单选开关）*/}
+                {/* 分组方式：核心组织维度，占最左 */}
                 <div className="inline-flex bg-muted rounded-[10px] p-[3px] gap-0.5">
-                  {STATUS_TABS.map(tab => (
+                  {([
+                    { value: 'grouped', label: '按主题分组', icon: Sparkles },
+                    { value: 'flat',    label: '不分组',     icon: LayoutGrid },
+                  ] as const).map(opt => (
                     <button
-                      key={tab.value}
-                      onClick={() => setStatusFilter(tab.value)}
+                      key={opt.value}
+                      onClick={() => changeGroupMode(opt.value)}
                       className={cn(
-                        'px-3.5 py-1.5 text-[13px] font-bold rounded-lg transition-all',
-                        statusFilter === tab.value
+                        'flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-bold rounded-lg transition-all',
+                        groupMode === opt.value
                           ? 'bg-background text-foreground shadow-sm'
                           : 'text-muted-foreground hover:text-foreground'
                       )}
                     >
-                      {tab.label}
+                      <opt.icon className="h-3.5 w-3.5" />
+                      {opt.label}
                     </button>
                   ))}
                 </div>
 
-                <div className="w-px h-5 bg-border" />
-
-                {/* 类型：描边下拉 */}
+                {/* 排序 + 计数（紧随开关；计数 = 筛选后可见数）*/}
                 <Popover>
-                  <PopoverTrigger className={cn(
-                    'flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] border transition-colors',
-                    formatFilter.size > 0
-                      ? 'border-primary/30 bg-muted/50 text-foreground'
-                      : 'border-border text-muted-foreground hover:text-foreground'
-                  )}>
-                    类型 <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+                  <PopoverTrigger className="flex items-center gap-1.5 px-2.5 py-1.5 text-[13px] font-bold rounded-[9px] transition-colors text-muted-foreground hover:text-foreground">
+                    <ArrowUpDown className="h-3.5 w-3.5" />
+                    {SORT_OPTIONS.find(o => o.value === sortBy)?.label ?? '排序'}
                   </PopoverTrigger>
-                  <PopoverContent align="start" className="w-44 p-2">
-                    <p className="text-[11px] text-muted-foreground px-2 mb-2">内容类型（可多选）</p>
-                    {FORMAT_OPTIONS.map(opt => (
+                  <PopoverContent align="start" className="w-36 p-2">
+                    <p className="text-[11px] text-muted-foreground px-2 mb-2">排序方式</p>
+                    {SORT_OPTIONS.map(opt => (
                       <button
                         key={opt.value}
-                        onClick={() => toggleFormat(opt.value)}
-                        className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-[13px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                        onClick={() => setSortBy(opt.value)}
+                        className={cn(
+                          'w-full text-left px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors',
+                          sortBy === opt.value
+                            ? 'bg-primary/10 text-primary'
+                            : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                        )}
                       >
-                        <div className={cn(
-                          'w-4 h-4 rounded-[4px] border flex items-center justify-center flex-shrink-0',
-                          formatFilter.has(opt.value) ? 'bg-primary border-primary' : 'border-border'
-                        )}>
-                          {formatFilter.has(opt.value) && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-                        </div>
                         {opt.label}
                       </button>
                     ))}
                   </PopoverContent>
                 </Popover>
-
-                {/* 主题维度只由「主题」视图 Tab 表达（BEV-159 / AC1）——原主题筛选下拉已移除，数据底座保留 */}
+                <span className="text-[12px] text-muted-foreground/50 tabular-nums">· {filtered.length} 条</span>
 
                 <div className="ml-auto flex items-center gap-3">
-                  {/* 排序 */}
+                  {/* 状态：下拉，回显当前值，非「全部」时高亮（BEV-185）*/}
                   <Popover>
-                    <PopoverTrigger className="flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] transition-colors text-muted-foreground hover:text-foreground">
-                      <ArrowUpDown className="h-3.5 w-3.5" />
-                      {SORT_OPTIONS.find(o => o.value === sortBy)?.label ?? '排序'}
+                    <PopoverTrigger className={cn(
+                      'flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] border transition-colors',
+                      statusFilter !== 'all'
+                        ? 'border-primary/30 bg-muted/50 text-foreground'
+                        : 'border-border text-muted-foreground hover:text-foreground'
+                    )}>
+                      {STATUS_TABS.find(t => t.value === statusFilter)?.label ?? '状态'}
+                      <ChevronDown className="h-3.5 w-3.5 opacity-60" />
                     </PopoverTrigger>
                     <PopoverContent align="end" className="w-36 p-2">
-                      <p className="text-[11px] text-muted-foreground px-2 mb-2">排序方式</p>
-                      {SORT_OPTIONS.map(opt => (
+                      <p className="text-[11px] text-muted-foreground px-2 mb-2">阅读状态</p>
+                      {STATUS_TABS.map(opt => (
                         <button
                           key={opt.value}
-                          onClick={() => setSortBy(opt.value)}
+                          onClick={() => setStatusFilter(opt.value)}
                           className={cn(
-                            'w-full text-left px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors',
-                            sortBy === opt.value
+                            'w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors',
+                            statusFilter === opt.value
                               ? 'bg-primary/10 text-primary'
                               : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                           )}
                         >
+                          {opt.label}
+                          {statusFilter === opt.value && <Check className="h-3.5 w-3.5" />}
+                        </button>
+                      ))}
+                    </PopoverContent>
+                  </Popover>
+
+                  {/* 类型：描边下拉 */}
+                  <Popover>
+                    <PopoverTrigger className={cn(
+                      'flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] border transition-colors',
+                      formatFilter.size > 0
+                        ? 'border-primary/30 bg-muted/50 text-foreground'
+                        : 'border-border text-muted-foreground hover:text-foreground'
+                    )}>
+                      类型 <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+                    </PopoverTrigger>
+                    <PopoverContent align="end" className="w-44 p-2">
+                      <p className="text-[11px] text-muted-foreground px-2 mb-2">内容类型（可多选）</p>
+                      {FORMAT_OPTIONS.map(opt => (
+                        <button
+                          key={opt.value}
+                          onClick={() => toggleFormat(opt.value)}
+                          className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-[13px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                        >
+                          <div className={cn(
+                            'w-4 h-4 rounded-[4px] border flex items-center justify-center flex-shrink-0',
+                            formatFilter.has(opt.value) ? 'bg-primary border-primary' : 'border-border'
+                          )}>
+                            {formatFilter.has(opt.value) && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
+                          </div>
                           {opt.label}
                         </button>
                       ))}
                     </PopoverContent>
                   </Popover>
 
-                  <span className="text-[12px] text-muted-foreground/50 tabular-nums">{filtered.length} 条</span>
+                  {/* 新建主题：仅分组态出现，触发 TopicsView 行内出生卡 */}
+                  {groupMode === 'grouped' && (
+                    <button
+                      onClick={() => setCreatingTopic(true)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] border border-border text-muted-foreground hover:text-foreground transition-colors"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> 新建主题
+                    </button>
+                  )}
                 </div>
               </div>
 
-              {/* 已生效筛选 chips（可逐项删除）*/}
-              {(formatFilter.size > 0 || search.trim() !== '') && (
+              {/* 已生效筛选 chips（两模式共用）：搜索/状态/类型可逐项删除 */}
+              {(statusFilter !== 'all' || formatFilter.size > 0 || search.trim() !== '') && (
                 <div className="flex items-center gap-2 flex-wrap">
                   {search.trim() && (
                     <FilterChip label={`搜索：${search.trim()}`} onRemove={() => setSearch('')} />
+                  )}
+                  {statusFilter !== 'all' && (
+                    <FilterChip
+                      label={`状态：${STATUS_TABS.find(t => t.value === statusFilter)?.label ?? ''}`}
+                      onRemove={() => setStatusFilter('all')}
+                    />
                   )}
                   {[...formatFilter].map(fmt => (
                     <FilterChip
@@ -612,11 +637,12 @@ export function BookshelfPage({ onOpenBook, initialLens }: BookshelfPageProps) {
               </div>
               <p className="text-sm">点击导入你的第一条内容</p>
             </div>
-          ) : lens === 'topics' ? (
+          ) : groupMode === 'grouped' ? (
             <TopicsView
               books={books}
               topics={topics}
-              search={search}
+              filteredBooks={filtered}
+              filtering={statusFilter !== 'all' || formatFilter.size > 0 || search.trim() !== ''}
               onOpenBook={onOpenBook}
               onRemoveBook={handleRemove}
               onReanalyzeBook={handleReanalyze}
