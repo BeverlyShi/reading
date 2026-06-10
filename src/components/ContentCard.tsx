@@ -1,5 +1,5 @@
 import { useRef, useCallback, useState } from "react";
-import { Book } from "@/types/book";
+import { Book, Topic } from "@/types/book";
 import { cn } from "@/lib/utils";
 import { getPlaceholderColor, getReadingStatus, formatLastRead } from "@/lib/cover";
 import {
@@ -14,7 +14,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { BookOpen, FileText, Globe, MoreHorizontal, Trash2, RefreshCw } from "lucide-react";
+import { BookOpen, FileText, Globe, MoreHorizontal, Trash2, RefreshCw, FolderInput, ChevronLeft, Check, Plus, Pin } from "lucide-react";
 
 const STATUS_CONFIG = {
   unread:  { label: '未读',   dotClass: 'bg-muted-foreground/30', textClass: 'text-muted-foreground/60' },
@@ -77,9 +77,18 @@ interface ContentCardProps {
   onOpen: (id: string) => void;
   onRemove?: (id: string) => void;
   onReanalyze?: (id: string) => void;
+  /** 主题组织（BEV-159）：传入后「⋯」菜单出现「移动到主题…」二级列表 */
+  topics?: Topic[];
+  onMoveToTopic?: (bookId: string, topicId: string | null) => void;
+  /** 「＋ 新建主题并移入」入口（弹窗由父级承载） */
+  onNewTopicAndMove?: (bookId: string) => void;
+  /** 主题视图下，手动归类的书显 📌（topic_source='user' 且有主题） */
+  showPin?: boolean;
+  /** 紧凑变体（BEV-159 主题视图 · 方案C）：小封面 + 描边卡 + 多列铺满，省略描述行与悬停按钮 */
+  compact?: boolean;
 }
 
-export function ContentCard({ book, onOpen, onRemove, onReanalyze }: ContentCardProps) {
+export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMoveToTopic, onNewTopicAndMove, showPin, compact }: ContentCardProps) {
   const status = getReadingStatus(book);
   const statusCfg = STATUS_CONFIG[status];
   const fmtCfg = FORMAT_CONFIG[book.format];
@@ -88,6 +97,15 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze }: ContentCard
   const pct = book.progress?.progressPercent ?? 0;
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // 「⋯」菜单二级页：main = 常规动作；move = 移动到主题列表
+  const [menuView, setMenuView] = useState<'main' | 'move'>('main');
+  const pinned = !!showPin && book.topicSource === 'user' && book.topicId != null;
+  const canMove = !!onMoveToTopic;
+
+  const handleMenuOpenChange = useCallback((open: boolean) => {
+    setMenuOpen(open);
+    if (!open) setMenuView('main');
+  }, []);
 
   const handleTouchStart = useCallback(() => {
     longPressRef.current = setTimeout(() => {
@@ -105,54 +123,82 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze }: ContentCard
   return (
     <ContextMenu>
       <ContextMenuTrigger
-        className="group rounded-xl p-4 flex gap-3.5 items-center cursor-pointer hover:bg-muted/40 transition-colors min-h-[88px]"
+        className={cn(
+          "group flex items-center cursor-pointer transition-colors",
+          compact
+            ? "rounded-[10px] p-2.5 gap-3 border border-border bg-card hover:shadow-sm hover:border-[color:rgba(24,24,30,0.14)]"
+            : "rounded-xl p-4 gap-3.5 hover:bg-muted/40 min-h-[88px]"
+        )}
         onClick={() => onOpen(book.id)}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
         onTouchMove={handleTouchEnd}
       >
-          <div className="w-16 h-16 rounded-xl overflow-hidden flex-shrink-0">
+          <div className={cn(
+            "overflow-hidden flex-shrink-0",
+            compact ? "w-11 h-11 rounded-[9px]" : "w-16 h-16 rounded-xl",
+          )}>
             <Thumb book={book} />
           </div>
 
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 mb-1.5">
-              <span className={cn("flex items-center gap-1 text-[10px] font-medium", fmtCfg.iconClass)}>
-                <FmtIcon className="h-3 w-3" />
-                {fmtCfg.label}
-              </span>
+            <div className={cn("flex items-center gap-2", compact ? "mb-0.5" : "mb-1.5")}>
+              {/* 紧凑卡省略格式文字徽章——封面图标已表达格式 */}
+              {!compact && (
+                <span className={cn("flex items-center gap-1 text-[10px] font-medium", fmtCfg.iconClass)}>
+                  <FmtIcon className="h-3 w-3" />
+                  {fmtCfg.label}
+                </span>
+              )}
               <span className="flex items-center gap-1">
                 <span className={cn('w-1.5 h-1.5 rounded-full flex-shrink-0', statusCfg.dotClass)} />
                 <span className={cn('text-[10px] font-medium', statusCfg.textClass)}>{statusCfg.label}</span>
               </span>
+              {pinned && (
+                <span
+                  title="手动归类 · AI 不会挪动"
+                  className="flex items-center gap-0.5 text-[10px] font-medium text-violet-600 dark:text-violet-400"
+                >
+                  <Pin className="h-3 w-3" />
+                  已钉住
+                </span>
+              )}
             </div>
-            <p className="text-[15px] font-bold leading-tight truncate">{book.title}</p>
-            {desc && (
+            <p className={cn("font-bold leading-tight truncate", compact ? "text-[12.5px]" : "text-[15px]")}>{book.title}</p>
+            {!compact && desc && (
               <p className="text-[13px] text-muted-foreground mt-1 truncate">{desc}</p>
             )}
             {pct > 0 && pct < 100 && (
-              <div className="flex items-center gap-2 mt-2">
-                <div className="h-1 flex-1 max-w-[180px] rounded-full bg-muted overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500"
-                    style={{ width: `${pct}%` }}
-                  />
+              compact ? (
+                <div className="h-[3px] w-full rounded-full bg-muted overflow-hidden mt-1.5">
+                  <div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500" style={{ width: `${pct}%` }} />
                 </div>
-                <span className="text-[11px] font-bold tabular-nums text-muted-foreground">{pct}%</span>
-              </div>
+              ) : (
+                <div className="flex items-center gap-2 mt-2">
+                  <div className="h-1 flex-1 max-w-[180px] rounded-full bg-muted overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <span className="text-[11px] font-bold tabular-nums text-muted-foreground">{pct}%</span>
+                </div>
+              )
             )}
           </div>
 
-          {/* Desktop hover action button */}
-          <button
-            className="flex-shrink-0 text-[12px] font-bold bg-muted text-muted-foreground rounded-lg px-3 py-2 opacity-0 group-hover:opacity-100 hover:bg-primary hover:text-primary-foreground transition-all"
-            onClick={e => { e.stopPropagation(); onOpen(book.id); }}
-          >
-            {ACTION_LABEL[status]}
-          </button>
+          {/* Desktop hover action button — 紧凑卡省略，点卡片即打开 */}
+          {!compact && (
+            <button
+              className="flex-shrink-0 text-[12px] font-bold bg-muted text-muted-foreground rounded-lg px-3 py-2 opacity-0 group-hover:opacity-100 hover:bg-primary hover:text-primary-foreground transition-all"
+              onClick={e => { e.stopPropagation(); onOpen(book.id); }}
+            >
+              {ACTION_LABEL[status]}
+            </button>
+          )}
 
           {/* Three-dot menu */}
-          <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+          <Popover open={menuOpen} onOpenChange={handleMenuOpenChange}>
             <PopoverTrigger
               className="flex-shrink-0 w-8 h-8 flex items-center justify-center rounded-lg opacity-0 group-hover:opacity-100 hover:bg-muted transition-all"
               onClick={e => e.stopPropagation()}
@@ -162,33 +208,92 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze }: ContentCard
             <PopoverContent
               align="end"
               sideOffset={4}
-              className="w-40 p-1.5"
+              className="w-48 p-1.5"
               onClick={e => e.stopPropagation()}
             >
-              <button
-                onClick={() => { setMenuOpen(false); onOpen(book.id); }}
-                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[13px] font-medium hover:bg-muted transition-colors"
-              >
-                <BookOpen className="h-3.5 w-3.5" />
-                {ACTION_LABEL[status]}
-              </button>
-              {onReanalyze && (
-                <button
-                  onClick={() => { setMenuOpen(false); onReanalyze(book.id); }}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[13px] font-medium hover:bg-muted transition-colors"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  重新分析
-                </button>
-              )}
-              {onRemove && (
-                <button
-                  onClick={() => { setMenuOpen(false); onRemove?.(book.id); }}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[13px] font-medium text-destructive hover:bg-destructive/10 transition-colors"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  移除
-                </button>
+              {menuView === 'main' ? (
+                <>
+                  <button
+                    onClick={() => { handleMenuOpenChange(false); onOpen(book.id); }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[13px] font-medium hover:bg-muted transition-colors"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    {ACTION_LABEL[status]}
+                  </button>
+                  {canMove && (
+                    <button
+                      onClick={() => setMenuView('move')}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[13px] font-medium hover:bg-muted transition-colors"
+                    >
+                      <FolderInput className="h-3.5 w-3.5" />
+                      移动到主题…
+                    </button>
+                  )}
+                  {onReanalyze && (
+                    <button
+                      onClick={() => { handleMenuOpenChange(false); onReanalyze(book.id); }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[13px] font-medium hover:bg-muted transition-colors"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      重新分析
+                    </button>
+                  )}
+                  {onRemove && (
+                    <button
+                      onClick={() => { handleMenuOpenChange(false); onRemove?.(book.id); }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[13px] font-medium text-destructive hover:bg-destructive/10 transition-colors"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      移除
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <button
+                    onClick={() => setMenuView('main')}
+                    className="w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-[11px] font-medium text-muted-foreground hover:bg-muted transition-colors"
+                  >
+                    <ChevronLeft className="h-3 w-3" />
+                    移动到主题
+                  </button>
+                  <div className="max-h-56 overflow-y-auto">
+                    {(topics ?? []).map(t => (
+                      <button
+                        key={t.id}
+                        onClick={() => { handleMenuOpenChange(false); onMoveToTopic?.(book.id, t.id); }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[13px] font-medium hover:bg-muted transition-colors"
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full flex-shrink-0"
+                          style={{ backgroundColor: getPlaceholderColor(t.name) }}
+                        />
+                        <span className="flex-1 text-left truncate">{t.name}</span>
+                        {book.topicId === t.id && <Check className="h-3.5 w-3.5 text-primary flex-shrink-0" />}
+                      </button>
+                    ))}
+                    <button
+                      onClick={() => { handleMenuOpenChange(false); onMoveToTopic?.(book.id, null); }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[13px] font-medium text-muted-foreground hover:bg-muted transition-colors"
+                    >
+                      <span className="w-2 h-2 rounded-full border border-muted-foreground/40 flex-shrink-0" />
+                      <span className="flex-1 text-left">未归类</span>
+                      {book.topicId == null && <Check className="h-3.5 w-3.5 text-primary flex-shrink-0" />}
+                    </button>
+                  </div>
+                  {onNewTopicAndMove && (
+                    <>
+                      <div className="h-px bg-border my-1" />
+                      <button
+                        onClick={() => { handleMenuOpenChange(false); onNewTopicAndMove(book.id); }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[13px] font-medium hover:bg-muted transition-colors"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        新建主题并移入
+                      </button>
+                    </>
+                  )}
+                </>
               )}
             </PopoverContent>
           </Popover>

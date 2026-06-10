@@ -9,16 +9,17 @@ import {
 } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ContentCard } from "@/components/ContentCard";
-import { TopicResearchBar } from "@/components/Workspace/TopicResearchBar";
+import { TopicsView } from "@/components/TopicsView";
+import { NewTopicDialog } from "@/components/NewTopicDialog";
 import { ImportModal } from "@/components/ImportModal";
 import { useBookStore } from "@/stores/bookStore";
-import { getAllTopics } from "@/services/bookService";
+import { getAllTopics, createTopic, moveBookToTopic, deleteTopic } from "@/services/bookService";
 import { getPlaceholderColor, getReadingStatus } from "@/lib/cover";
 import { enqueueLightweightAi, getSeedTextForBook } from "@/services/lightweightAiService";
 import { getReadingStats, type ReadingStats } from "@/services/readingStatsService";
 import type { Book, Topic, ReadingStatus } from "@/types/book";
 import { cn } from "@/lib/utils";
-import { Plus, Search, Loader2, SearchX, Check, BookOpen, ArrowUpDown, X, Library, Flame, Clock, BookMarked, ChevronDown } from "lucide-react";
+import { Plus, Search, Loader2, SearchX, Check, BookOpen, ArrowUpDown, X, Library, Flame, Clock, BookMarked, ChevronDown, LayoutList, Sparkles } from "lucide-react";
 
 const WEEK_LABELS = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -71,14 +72,25 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [formatFilter, setFormatFilter] = useState<Set<Book['format']>>(new Set());
-  const [topicFilter, setTopicFilter] = useState<Set<string>>(new Set());
   const [sortBy, setSortBy] = useState<SortOption>("lastRead");
   const [topics, setTopics] = useState<Topic[]>([]);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [stats, setStats] = useState<ReadingStats | null>(null);
+  // 视图镜头（BEV-159 / AC1）：列表 = 平铺 + 筛选栏；主题 = AI 聚类镜头，筛选栏隐藏
+  const [lens, setLens] = useState<'list' | 'topics'>('list');
+  // 「新建主题」触发态：按钮在 Tab 行，行内出生卡在 TopicsView 里渲染
+  const [creatingTopic, setCreatingTopic] = useState(false);
+  // 新建主题弹窗；pendingMoveBook 非空 = 「新建主题并移入」入口
+  const [newTopicOpen, setNewTopicOpen] = useState(false);
+  const [pendingMoveBookId, setPendingMoveBookId] = useState<string | null>(null);
+
+  const refreshTopics = useCallback(() => {
+    getAllTopics().then(setTopics).catch(() => {});
+  }, []);
 
   useEffect(() => { loadBooks(); }, [loadBooks]);
-  useEffect(() => { getAllTopics().then(setTopics).catch(() => {}); }, []);
+  // books 变化时刷新主题列表（导入后 AI 聚类可能长出新主题）
+  useEffect(() => { refreshTopics(); }, [refreshTopics, books]);
   // 阅读时长统计：随 books 变化刷新（从阅读器返回后 loadBooks 会更新 books）
   useEffect(() => { getReadingStats().then(setStats).catch(() => {}); }, [books]);
 
@@ -117,10 +129,6 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
       result = result.filter(b => formatFilter.has(b.format));
     }
 
-    if (topicFilter.size > 0) {
-      result = result.filter(b => b.topicId != null && topicFilter.has(b.topicId));
-    }
-
     switch (sortBy) {
       case "created":
         result.sort((a, b) => b.createdAt - a.createdAt);
@@ -140,7 +148,7 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
     }
 
     return result;
-  }, [books, search, statusFilter, formatFilter, topicFilter, sortBy]);
+  }, [books, search, statusFilter, formatFilter, sortBy]);
 
   const handleRemove = useCallback(async (id: string) => {
     try {
@@ -160,9 +168,78 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
     }
     toast.info('已加入分析队列，完成后卡片自动更新');
     enqueueLightweightAi(id, seedText, (bookId, data) => {
-      patchBook(bookId, { aiSummary: data.aiSummary, tags: data.tags, topicId: data.topicId });
+      patchBook(bookId, { aiSummary: data.aiSummary, tags: data.tags, topicId: data.topicId, topicSource: data.topicSource });
     });
   }, [books, patchBook]);
+
+  // ── 主题组织（BEV-159）：移动 / 新建（手动动作置 source='user'，AI 不覆盖）──────
+  // 方案A：移动 toast 带「撤销」——还原到移动前的主题与来源（撤回 'ai' 时书重新交还 AI 管理）
+  const handleMoveToTopic = useCallback(async (bookId: string, topicId: string | null) => {
+    const book = books.find(b => b.id === bookId);
+    if (!book || (book.topicId ?? null) === topicId) return; // 移回原主题 = 无操作
+    const prev = { topicId: book.topicId ?? null, source: book.topicSource ?? 'ai' as const };
+    try {
+      await moveBookToTopic(bookId, topicId);
+      patchBook(bookId, { topicId, topicSource: 'user' });
+      const name = topicId ? topics.find(t => t.id === topicId)?.name : null;
+      toast.success(name ? `已移入「${name}」· 已钉住，AI 不会再挪动` : '已移回未归类', {
+        duration: 4500,
+        action: {
+          label: '撤销',
+          onClick: async () => {
+            try {
+              await moveBookToTopic(bookId, prev.topicId, prev.source);
+              patchBook(bookId, { topicId: prev.topicId, topicSource: prev.source });
+              toast.success('已撤销移动');
+            } catch {
+              toast.error('撤销失败，请重试');
+            }
+          },
+        },
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '移动失败，请重试');
+    }
+  }, [books, patchBook, topics]);
+
+  const handleNewTopicAndMove = useCallback((bookId: string) => {
+    setPendingMoveBookId(bookId);
+    setNewTopicOpen(true);
+  }, []);
+
+  // 删除主题（验收补充）：书回未归类并解除钉住（交还 AI），KG 派生数据由服务层一并清除
+  const handleDeleteTopic = useCallback(async (topicId: string) => {
+    const topic = topics.find(t => t.id === topicId);
+    const affected = books.filter(b => b.topicId === topicId);
+    try {
+      await deleteTopic(topicId);
+      affected.forEach(b => patchBook(b.id, { topicId: null, topicSource: 'ai' }));
+      refreshTopics();
+      toast.success(affected.length > 0
+        ? `已删除主题「${topic?.name ?? ''}」· ${affected.length} 项内容回到未归类`
+        : `已删除主题「${topic?.name ?? ''}」`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '删除主题失败，请重试');
+    }
+  }, [books, topics, patchBook, refreshTopics]);
+
+  // 「新建主题并移入」弹窗确认（方案A 后弹窗只服务这一入口；工具栏新建已改为 TopicsView 行内出生）
+  const handleCreateTopic = useCallback(async (name: string) => {
+    try {
+      const topic = await createTopic(name);
+      refreshTopics();
+      if (pendingMoveBookId) {
+        await moveBookToTopic(pendingMoveBookId, topic.id);
+        patchBook(pendingMoveBookId, { topicId: topic.id, topicSource: 'user' });
+        toast.success(`已新建主题「${topic.name}」并移入 · 手动管理，AI 不覆盖`);
+      } else {
+        toast.success(`已新建主题「${topic.name}」· 可把内容移入`);
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '新建主题失败，请重试');
+      throw e;
+    }
+  }, [pendingMoveBookId, patchBook, refreshTopics]);
 
   const toggleFormat = useCallback((fmt: Book['format']) => {
     setFormatFilter(prev => {
@@ -172,18 +249,9 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
     });
   }, []);
 
-  const toggleTopic = useCallback((id: string) => {
-    setTopicFilter(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  }, []);
-
   const clearAllFilters = useCallback(() => {
     setStatusFilter('all');
     setFormatFilter(new Set());
-    setTopicFilter(new Set());
     setSearch('');
   }, []);
 
@@ -221,7 +289,8 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
         </Button>
       </div>
 
-      <ScrollArea className="flex-1">
+      {/* min-h-0：flex 子项默认 min-height:auto，会被长内容撑破导致内部永远不滚动 */}
+      <ScrollArea className="flex-1 min-h-0">
         <div className="px-5 pt-3 pb-10 space-y-3">
 
           {/* 最近阅读沉浸 Hero + 激励指标 — 有记录时才显示 */}
@@ -381,8 +450,41 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
             </div>
           )}
 
-          {/* 筛选栏 */}
+          {/* 列表 / 主题 视图 Tab（BEV-159 / AC1）。
+              「新建主题」按钮右对齐放在 Tab 行——视图内次操作，仅主题视图出现 */}
           {!isEmpty && (
+            <div className="flex items-center gap-5 border-b border-border px-1">
+              {([
+                { value: 'list',   label: '列表', icon: LayoutList },
+                { value: 'topics', label: '主题', icon: Sparkles },
+              ] as const).map(tab => (
+                <button
+                  key={tab.value}
+                  onClick={() => { setLens(tab.value); if (tab.value !== 'topics') setCreatingTopic(false); }}
+                  className={cn(
+                    'flex items-center gap-1.5 pb-2.5 pt-1 text-[13.5px] font-bold border-b-2 -mb-px transition-colors',
+                    lens === tab.value
+                      ? 'border-primary text-foreground'
+                      : 'border-transparent text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  <tab.icon className="h-3.5 w-3.5" />
+                  {tab.label}
+                </button>
+              ))}
+              {lens === 'topics' && (
+                <button
+                  onClick={() => setCreatingTopic(true)}
+                  className="ml-auto mb-1.5 flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] border border-border text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  <Plus className="h-3.5 w-3.5" /> 新建主题
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 筛选栏 — 仅列表视图（切主题视图时隐藏，AC1）*/}
+          {!isEmpty && lens === 'list' && (
             <div className="space-y-3">
               <div className="flex items-center gap-3 flex-wrap">
                 {/* 状态：分段控件（单选开关）*/}
@@ -435,37 +537,7 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
                   </PopoverContent>
                 </Popover>
 
-                {/* 主题：描边下拉 */}
-                {topics.length > 0 && (
-                  <Popover>
-                    <PopoverTrigger className={cn(
-                      'flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] border transition-colors',
-                      topicFilter.size > 0
-                        ? 'border-primary/30 bg-muted/50 text-foreground'
-                        : 'border-border text-muted-foreground hover:text-foreground'
-                    )}>
-                      主题 <ChevronDown className="h-3.5 w-3.5 opacity-60" />
-                    </PopoverTrigger>
-                    <PopoverContent align="start" className="w-44 p-2">
-                      <p className="text-[11px] text-muted-foreground px-2 mb-2">按主题筛选（可多选）</p>
-                      {topics.map(topic => (
-                        <button
-                          key={topic.id}
-                          onClick={() => toggleTopic(topic.id)}
-                          className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-[13px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                        >
-                          <div className={cn(
-                            'w-4 h-4 rounded-[4px] border flex items-center justify-center flex-shrink-0',
-                            topicFilter.has(topic.id) ? 'bg-primary border-primary' : 'border-border'
-                          )}>
-                            {topicFilter.has(topic.id) && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-                          </div>
-                          {topic.name}
-                        </button>
-                      ))}
-                    </PopoverContent>
-                  </Popover>
-                )}
+                {/* 主题维度只由「主题」视图 Tab 表达（BEV-159 / AC1）——原主题筛选下拉已移除，数据底座保留 */}
 
                 <div className="ml-auto flex items-center gap-3">
                   {/* 排序 */}
@@ -498,7 +570,7 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
               </div>
 
               {/* 已生效筛选 chips（可逐项删除）*/}
-              {(formatFilter.size > 0 || topicFilter.size > 0 || search.trim() !== '') && (
+              {(formatFilter.size > 0 || search.trim() !== '') && (
                 <div className="flex items-center gap-2 flex-wrap">
                   {search.trim() && (
                     <FilterChip label={`搜索：${search.trim()}`} onRemove={() => setSearch('')} />
@@ -508,13 +580,6 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
                       key={fmt}
                       label={`类型：${FORMAT_OPTIONS.find(o => o.value === fmt)?.label ?? fmt}`}
                       onRemove={() => toggleFormat(fmt)}
-                    />
-                  ))}
-                  {[...topicFilter].map(id => (
-                    <FilterChip
-                      key={id}
-                      label={`主题：${topics.find(t => t.id === id)?.name ?? id}`}
-                      onRemove={() => toggleTopic(id)}
                     />
                   ))}
                   <button
@@ -528,10 +593,7 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
             </div>
           )}
 
-          {/* 主题研究入口（BEV-176）：展开研究 / 进入研究 / 解散 */}
-          <TopicResearchBar onOpenBook={(bookId, projectId) => onOpenBook(bookId, projectId)} />
-
-          {/* 内容区 */}
+          {/* 内容区。BEV-176 的 TopicResearchBar 已退役——主题入口统一由「主题」视图承载（AC6） */}
           {loading && books.length === 0 ? (
             <div className="flex items-center justify-center mt-20 text-muted-foreground gap-2">
               <Loader2 className="h-5 w-5 animate-spin" />
@@ -547,6 +609,21 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
               </div>
               <p className="text-sm">点击导入你的第一条内容</p>
             </div>
+          ) : lens === 'topics' ? (
+            <TopicsView
+              books={books}
+              topics={topics}
+              search={search}
+              onOpenBook={onOpenBook}
+              onRemoveBook={handleRemove}
+              onReanalyzeBook={handleReanalyze}
+              onMoveToTopic={handleMoveToTopic}
+              onNewTopicAndMove={handleNewTopicAndMove}
+              onDeleteTopic={handleDeleteTopic}
+              creating={creatingTopic}
+              onCreatingChange={setCreatingTopic}
+              onTopicsChanged={refreshTopics}
+            />
           ) : filtered.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 mt-16 text-muted-foreground">
               <SearchX className="h-10 w-10 opacity-30" />
@@ -561,6 +638,9 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
                   onOpen={onOpenBook}
                   onRemove={handleRemove}
                   onReanalyze={handleReanalyze}
+                  topics={topics}
+                  onMoveToTopic={handleMoveToTopic}
+                  onNewTopicAndMove={handleNewTopicAndMove}
                 />
               ))}
             </div>
@@ -570,6 +650,12 @@ export function BookshelfPage({ onOpenBook }: BookshelfPageProps) {
       </ScrollArea>
 
       <ImportModal open={importModalOpen} onOpenChange={setImportModalOpen} />
+      <NewTopicDialog
+        open={newTopicOpen}
+        onOpenChange={o => { setNewTopicOpen(o); if (!o) setPendingMoveBookId(null); }}
+        pendingBookTitle={pendingMoveBookId ? books.find(b => b.id === pendingMoveBookId)?.title ?? null : null}
+        onConfirm={handleCreateTopic}
+      />
     </div>
   );
 }

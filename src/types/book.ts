@@ -27,15 +27,21 @@ export interface Book {
   aiSummary?: string;
   tags?: string[];
   topicId?: string | null;
+  /** 归类来源（BEV-159）：'user' = 手动归类（钉住 📌，AI 不挪），'ai' = AI 自动归类 */
+  topicSource?: TopicSource | null;
 }
 
 export type SortOption = 'recent' | 'created' | 'title' | 'progress';
 
 export type ReadingStatus = 'unread' | 'reading' | 'done';
 
+/** 主题/归类的来源标识（BEV-159 / AC3）：'user' = 手动管理（AI 永不覆盖），'ai' = AI 自动归类 */
+export type TopicSource = 'ai' | 'user';
+
 export interface Topic {
   id: string;
   name: string;
+  source: TopicSource;
 }
 
 // ── Reader settings ────────────────────────────────────────────────────────

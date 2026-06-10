@@ -17,6 +17,8 @@ export interface LightweightAiResult {
   aiSummary: string;
   tags: string[];
   topicId: string | null;
+  /** 归类来源：被手动钉住（topic_source='user'）时 AI 不挪，回传 'user' + 原 topicId */
+  topicSource: 'ai' | 'user';
 }
 
 type CompletionCallback = (bookId: string, result: LightweightAiResult) => void;
@@ -123,14 +125,31 @@ async function runLightweightAi(
     console.log('  标签  :', parsed.tags.join('、'));
     console.log('  主题  :', parsed.topic, parsed.topic_is_new ? '（新建）' : '（已有）');
 
-    const topicId = await upsertTopic(db, parsed.topic, topicNames);
-    console.log(`[lightweightAi] 主题写入完成，topic_id=${topicId}`);
+    // AC4 硬约束（BEV-159）：topic_source='user' 且已有主题的书被手动钉住（📌），
+    // AI 不得挪动——只更新摘要/标签。AI 只归类未归类书（topic_source='ai' 或 topic_id 为空）。
+    const pinRows = await db.select<Array<{ topic_id: string | null; topic_source: string | null }>>(
+      'SELECT topic_id, topic_source FROM books WHERE id = ?',
+      [bookId],
+    );
+    const pinned = pinRows[0]?.topic_source === 'user' && pinRows[0]?.topic_id != null;
+
+    const topicId = pinned
+      ? pinRows[0].topic_id
+      : await upsertTopic(db, parsed.topic, topicNames);
+    console.log(`[lightweightAi] 主题写入完成，topic_id=${topicId}${pinned ? '（已钉住，保留手动归类）' : ''}`);
 
     const now = Date.now();
-    await db.execute(
-      'UPDATE books SET ai_summary = ?, tags = ?, topic_id = ? WHERE id = ?',
-      [parsed.summary, JSON.stringify(parsed.tags), topicId, bookId],
-    );
+    if (pinned) {
+      await db.execute(
+        'UPDATE books SET ai_summary = ?, tags = ? WHERE id = ?',
+        [parsed.summary, JSON.stringify(parsed.tags), bookId],
+      );
+    } else {
+      await db.execute(
+        "UPDATE books SET ai_summary = ?, tags = ?, topic_id = ?, topic_source = 'ai' WHERE id = ?",
+        [parsed.summary, JSON.stringify(parsed.tags), topicId, bookId],
+      );
+    }
     await db.execute(
       `INSERT INTO mm_book_status (book_id, created_at, updated_at, lightweight_ai_done)
        VALUES (?, ?, ?, 1)
@@ -143,6 +162,7 @@ async function runLightweightAi(
       aiSummary: parsed.summary,
       tags: parsed.tags,
       topicId,
+      topicSource: pinned ? 'user' : 'ai',
     });
   } catch (err) {
     console.error('[lightweightAi] ✗ Pipeline 异常 book:', bookId, err);
@@ -245,6 +265,7 @@ async function upsertTopic(
   if (!normalized) return null;
 
   // Case-insensitive match against existing topics
+  // AC4 硬约束（BEV-159）：命中已有主题时只复用 id，绝不改名——source='user' 的主题更不可动
   const matched = existingNames.find(n => n.toLowerCase() === normalized.toLowerCase());
   if (matched) {
     const rows = await db.select<Array<{ id: string }>>(
@@ -254,12 +275,12 @@ async function upsertTopic(
     return rows[0]?.id ?? null;
   }
 
-  // Create new topic
+  // Create new topic — AI 长出的新主题标 source='ai'（用户改名/新建才置 'user'）
   const id = crypto.randomUUID();
   const now = Date.now();
   try {
     await db.execute(
-      'INSERT INTO topics (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)',
+      "INSERT INTO topics (id, name, source, created_at, updated_at) VALUES (?, ?, 'ai', ?, ?)",
       [id, normalized, now, now],
     );
     return id;
