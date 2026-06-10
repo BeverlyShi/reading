@@ -139,9 +139,14 @@ describe('getProjectStats / listProjects 统计口径', () => {
     await seedBook(db, 'A', 't1');
     const r = await promoteTopicToProject('t1'); // 项目挂书 A
     const pid = r.id;
-    // 成员书 A 的 live 节点
+    // 成员书 A 的 live 节点（BEV-160 策展模型：需纳入才计入全景口径；
+    // 此处节点在 promote 之后才 seed，故显式纳入，模拟「种子书整张纳入」的等价结果）
     await seedNode(db, { id: 'a1', bookId: 'A' });
     await seedNode(db, { id: 'a2', bookId: 'A' });
+    await db.execute(
+      `INSERT INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at) VALUES (?,?, 'node', ?, 0), (?,?, 'node', ?, 0)`,
+      [pid, 'A', 'a1', pid, 'A', 'a2'],
+    );
     // project 锚产出
     await seedNode(db, { id: 'synth1', projectId: pid, source: 'ai' });
     await seedNode(db, { id: 'user1', projectId: pid, source: 'user' });

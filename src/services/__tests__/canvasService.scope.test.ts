@@ -72,6 +72,18 @@ async function seedProject(db: Db, projectId: string, bookIds: string[]) {
     await db.execute(`INSERT INTO project_books (project_id, book_id, added_at) VALUES (?,?,?)`, [projectId, b, 0]);
   }
 }
+/**
+ * 策展纳入（BEV-160 决策2）：把成员书的节点/簇纳入项目全景。
+ * 新模型下，成员书内容「可见 = 成员关系 AND 纳入」——故凡期望成员书节点出现在全景的用例，都需先纳入。
+ */
+async function seedInclude(db: Db, projectId: string, items: Array<{ id: string; kind?: 'node' | 'cluster'; bookId?: string }>) {
+  for (const it of items) {
+    await db.execute(
+      `INSERT OR IGNORE INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at) VALUES (?,?,?,?,?)`,
+      [projectId, it.bookId ?? 'X', it.kind ?? 'node', it.id, 0],
+    );
+  }
+}
 /** 造一个 derive 派生副本（模拟 A-4 fork 产出）：项目锚副本 + derive override（隐藏原节点）。 */
 async function seedDerivedCopy(db: Db, o: { projectId: string; copyId: string; originalId: string }) {
   await db.execute(
@@ -91,7 +103,7 @@ const ids = (data: { nodes: { id: string }[] }) => data.nodes.map(n => n.id).sor
 beforeEach(async () => {
   const db = await getDb();
   for (const t of ['canvas_edges', 'canvas_nodes', 'canvas_clusters', 'canvas_layout',
-                   'project_node_overrides', 'project_books', 'synthesis_sources', 'projects']) {
+                   'project_node_overrides', 'project_node_inclusions', 'project_books', 'synthesis_sources', 'projects']) {
     await db.execute(`DELETE FROM ${t}`);
   }
 });
@@ -114,6 +126,7 @@ describe('loadScope · project 镜头合并视图', () => {
     await seedNode(db, { id: 'b1', bookId: 'B' });
     await seedNode(db, { id: 'synth', projectId: 'P' });   // 项目锚归纳节点
     await seedNode(db, { id: 'c1', bookId: 'C' });          // 非成员书 → 排除
+    await seedInclude(db, 'P', [{ id: 'a1', bookId: 'A' }, { id: 'b1', bookId: 'B' }]); // 策展纳入成员书节点
     const data = await loadScope({ kind: 'project', id: 'P' });
     expect(ids(data)).toEqual(['a1', 'b1', 'synth']);
   });
@@ -124,6 +137,7 @@ describe('loadScope · project 镜头合并视图', () => {
     await seedNode(db, { id: 'a1', bookId: 'A' });
     await seedNode(db, { id: 'a2', bookId: 'A', isDeleted: 1 });           // 软删 → 排除
     await seedNode(db, { id: 'a3', bookId: 'A' });
+    await seedInclude(db, 'P', [{ id: 'a1', bookId: 'A' }, { id: 'a2', bookId: 'A' }, { id: 'a3', bookId: 'A' }]);
     await db.execute(
       `INSERT INTO project_node_overrides (project_id, original_node_id, kind, created_at) VALUES (?,?,?,?)`,
       ['P', 'a3', 'exclude', 0],
@@ -139,6 +153,7 @@ describe('loadScope · canvas_layout 坐标覆盖（难点2 读侧）', () => {
     await seedProject(db, 'P', ['A']);
     await seedNode(db, { id: 'withLayout', bookId: 'A', x: 11, y: 22, locked: 0 });
     await seedNode(db, { id: 'noLayout', bookId: 'A', x: 7, y: 8, locked: 1 });
+    await seedInclude(db, 'P', [{ id: 'withLayout', bookId: 'A' }, { id: 'noLayout', bookId: 'A' }]);
     await db.execute(
       `INSERT INTO canvas_layout (scope_kind, scope_id, target_kind, target_id, x, y, locked) VALUES ('project',?,?,?,?,?,?)`,
       ['P', 'node', 'withLayout', 500, 600, 1],
@@ -166,6 +181,7 @@ describe('upsertLayout · project 坐标写入不污染列坐标（难点2 写�
     const db = await getDb();
     await seedProject(db, 'P', ['A']);
     await seedNode(db, { id: 'a1', bookId: 'A', x: 7, y: 8, locked: 0 });
+    await seedInclude(db, 'P', [{ id: 'a1', bookId: 'A' }]);
 
     await upsertLayout({ kind: 'project', id: 'P' }, 'node', 'a1', 500, 600, true);
 
@@ -188,6 +204,7 @@ describe('upsertLayout · project 坐标写入不污染列坐标（难点2 写�
     const db = await getDb();
     await seedProject(db, 'P', ['A']);
     await seedNode(db, { id: 'a1', bookId: 'A' });
+    await seedInclude(db, 'P', [{ id: 'a1', bookId: 'A' }]);
     await upsertLayout({ kind: 'project', id: 'P' }, 'node', 'a1', 100, 100, false);
     await upsertLayout({ kind: 'project', id: 'P' }, 'node', 'a1', 250, 350, true);
     const [{ n }] = await db.select<Array<{ n: number }>>(
@@ -211,6 +228,7 @@ describe('边锚点（难点3 / G3）：跨书边锚 project，双锚/无锚被�
     await seedProject(db, 'P', ['A', 'B']);
     await seedNode(db, { id: 'a1', bookId: 'A' });
     await seedNode(db, { id: 'b1', bookId: 'B' });
+    await seedInclude(db, 'P', [{ id: 'a1', bookId: 'A' }, { id: 'b1', bookId: 'B' }]);
     await insertEdge(edge({ id: 'cross', projectId: 'P', source: 'a1', target: 'b1' }));
     const data = await loadScope({ kind: 'project', id: 'P' });
     expect(data.edges.map(e => e.id)).toEqual(['cross']);
@@ -227,28 +245,30 @@ describe('边锚点（难点3 / G3）：跨书边锚 project，双锚/无锚被�
   });
 });
 
-describe('A-4 · 加书 live 引用（成员层）', () => {
-  it('加书 → 该书 live 节点进项目全景；移除书 → 撤下（可逆）', async () => {
+describe('A-4 · 加书成员闸门 ×（BEV-160 策展纳入闸门）', () => {
+  it('可见 = 成员 AND 纳入；新增未纳入节点不自动出现；移除书撤下、重加可逆', async () => {
     const db = await getDb();
     // 项目 P 起初只含书 A
     await seedProject(db, 'P', ['A']);
     await seedNode(db, { id: 'a1', bookId: 'A' });
     await seedNode(db, { id: 'b1', bookId: 'B' });   // B 尚未加入
+    await seedInclude(db, 'P', [{ id: 'a1', bookId: 'A' }, { id: 'b1', bookId: 'B' }]); // 都已策展纳入
+    // 纳入 ≠ 成员：B 还不是成员 → b1 不进全景
     expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1']);
 
-    // 加入 B → b1 自动出现（live，非复制）
+    // 加入 B → b1 出现（成员 AND 纳入）
     await addBookToProject('P', 'B');
     expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'b1']);
 
-    // 原书 B 新增节点 b2 → 自动出现在项目（实时 SELECT）
+    // B 新增节点 b2 但未纳入 → 不自动出现（策展模型，区别于旧「全量倒入」）
     await seedNode(db, { id: 'b2', bookId: 'B' });
-    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'b1', 'b2']);
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'b1']);
 
-    // 移除 B → 其引用节点撤下；重加可逆
+    // 移除 B → 成员闸门关，b1 撤下；重加 → 纳入仍在 → b1 恢复（可逆）
     await removeBookFromProject('P', 'B');
     expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1']);
     await addBookToProject('P', 'B');
-    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'b1', 'b2']);
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'b1']);
   });
 });
 
@@ -258,6 +278,7 @@ describe('A-4 · exclude 项目内隐藏引用节点（可撤销）', () => {
     await seedProject(db, 'P', ['A']);
     await seedNode(db, { id: 'a1', bookId: 'A' });
     await seedNode(db, { id: 'a2', bookId: 'A' });
+    await seedInclude(db, 'P', [{ id: 'a1', bookId: 'A' }, { id: 'a2', bookId: 'A' }]);
 
     await excludeReferenceNode('P', 'a2');
     expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1']);
@@ -348,6 +369,7 @@ describe('A-5 · 接地状态 grounding（读时派生）', () => {
     await seedProject(db, 'P', ['A']);
     await seedNode(db, { id: 'a1', bookId: 'A' });          // 书锚引用节点
     await seedNode(db, { id: 'plain', projectId: 'P' });    // 项目锚但无来源映射
+    await seedInclude(db, 'P', [{ id: 'a1', bookId: 'A' }]);
     const proj = await loadScope({ kind: 'project', id: 'P' });
     expect(proj.nodes.find(n => n.id === 'a1')!.grounding).toBeUndefined();
     expect(proj.nodes.find(n => n.id === 'plain')!.grounding).toBeUndefined();

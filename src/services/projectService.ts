@@ -95,9 +95,11 @@ async function count(db: DbLike, sql: string, params: unknown[]): Promise<number
   return rows[0]?.n ?? 0;
 }
 
-// 成员判定：锚本项目 OR 锚本项目成员书（与 loadProjectScope 完全一致，避免口径漂移）
-const MEMBER_FILTER =
-  '(project_id = ? OR book_id IN (SELECT book_id FROM project_books WHERE project_id = ?))';
+// M 节点纳入判定（BEV-160 决策2）：project 锚 OR（成员书 且 被策展纳入）的节点。
+// 与 loadProjectScope 的 node 过滤完全一致（成员关系 AND 纳入），避免「卡片计数」与「全景实际可见」漂移。
+const INCLUDED_NODE_FILTER =
+  `(project_id = ? OR (book_id IN (SELECT book_id FROM project_books WHERE project_id = ?)
+      AND id IN (SELECT target_id FROM project_node_inclusions WHERE project_id = ? AND target_kind = 'node')))`;
 
 // ── 统计 ──────────────────────────────────────────────────────────────────────
 
@@ -112,11 +114,11 @@ export async function getProjectStats(projectId: string): Promise<ProjectStats> 
   const [sourceCount, nodeCount, synthCount, userNodeCount, crossEdgeCount, territoryCount, ungrounded] =
     await Promise.all([
       count(db, 'SELECT COUNT(*) AS n FROM project_books WHERE project_id = ?', [projectId]),
-      // M 节点：与 loadProjectScope 的 node 过滤同口径（成员 ∪ project 锚，减 override）
+      // M 节点：与 loadProjectScope 的 node 过滤同口径（project 锚 ∪（成员 且 纳入），减 override）
       count(db,
-        `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND ${MEMBER_FILTER}
+        `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND ${INCLUDED_NODE_FILTER}
            AND id NOT IN (SELECT original_node_id FROM project_node_overrides WHERE project_id = ?)`,
-        [projectId, projectId, projectId]),
+        [projectId, projectId, projectId, projectId]),
       count(db, `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND project_id = ? AND node_source = 'ai'`, [projectId]),
       count(db, `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND project_id = ? AND node_source = 'user'`, [projectId]),
       count(db, 'SELECT COUNT(*) AS n FROM canvas_edges WHERE is_deleted = 0 AND project_id = ?', [projectId]),
@@ -227,6 +229,8 @@ export async function createProjectFromBook(bookId: string, bookTitle: string): 
     'INSERT OR IGNORE INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)',
     [id, bookId, now],
   );
+  // 注：节点不在此自动导入。进项目默认空画布、手动「导入书籍节点」（BEV-160 评审 2026-06-10 改）。
+  // 自底向上「展开研究」要把当前这本带进来，由调用方（ReaderPage.handleJoinProject）显式 includeAllOfBook。
   return { id, name, created: true };
 }
 
@@ -266,8 +270,101 @@ export async function promoteTopicToProject(topicId: string): Promise<PromoteRes
       'INSERT OR IGNORE INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)',
       [id, b.id, now],
     );
+    // 不自动导入节点：主题升级后画布默认空白，由用户在画布「导入书籍节点」逐本整本导入
+    // （BEV-160 评审 2026-06-10：进项目空画布起步）。成员关系仍灌入（决定可导入候选 + 接地）。
   }
   return { id, name, created: true };
+}
+
+// ── 成员书 / 策展纳入（BEV-160 / D · 决策2）─────────────────────────────────────────
+
+/** 把一本书加入项目成员层（加书弹窗选定后）。幂等。 */
+export async function addSourceBook(projectId: string, bookId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    'INSERT OR IGNORE INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)',
+    [projectId, bookId, Date.now()],
+  );
+}
+
+/** 已导入（有纳入记录）的书 id 列表——「导入书籍节点」按钮的候选过滤 + 全导入置灰判定用。 */
+export async function listImportedBookIds(projectId: string): Promise<string[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<Array<{ book_id: string }>>(
+    'SELECT DISTINCT book_id FROM project_node_inclusions WHERE project_id = ?',
+    [projectId],
+  );
+  return rows.map(r => r.book_id);
+}
+
+/** 整张纳入一本书的所有 live 节点 + 簇（导入书籍节点 / 展开研究带入当前书用）。 */
+export async function includeAllOfBook(projectId: string, bookId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const now = Date.now();
+  await execWithRetry(
+    db,
+    `INSERT OR IGNORE INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at)
+       SELECT ?, book_id, 'node', id, ? FROM canvas_nodes WHERE book_id = ? AND is_deleted = 0`,
+    [projectId, now, bookId],
+  );
+  await execWithRetry(
+    db,
+    `INSERT OR IGNORE INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at)
+       SELECT ?, book_id, 'cluster', id, ? FROM canvas_clusters WHERE book_id = ? AND is_deleted = 0`,
+    [projectId, now, bookId],
+  );
+}
+
+/**
+ * 框选加入（AC1）：把用户在某书画布框选的节点/簇纳入项目全景，并保持簇完整性——
+ *   选了簇 → 连带其 live 子节点；选了带簇的节点 → 连带其簇（保证全景里有父容器渲染）。
+ */
+export async function includeNodes(
+  projectId: string,
+  bookId: string,
+  picks: { nodeIds: string[]; clusterIds: string[] },
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const now = Date.now();
+  const nodeIds = new Set(picks.nodeIds);
+  const clusterIds = new Set(picks.clusterIds);
+
+  if (clusterIds.size) {
+    const ph = [...clusterIds].map(() => '?').join(',');
+    const children = await db.select<Array<{ id: string }>>(
+      `SELECT id FROM canvas_nodes WHERE is_deleted = 0 AND cluster_id IN (${ph})`, [...clusterIds],
+    );
+    children.forEach(r => nodeIds.add(r.id));
+  }
+  if (nodeIds.size) {
+    const ph = [...nodeIds].map(() => '?').join(',');
+    const parents = await db.select<Array<{ cluster_id: string | null }>>(
+      `SELECT DISTINCT cluster_id FROM canvas_nodes WHERE id IN (${ph}) AND cluster_id IS NOT NULL`, [...nodeIds],
+    );
+    parents.forEach(r => { if (r.cluster_id) clusterIds.add(r.cluster_id); });
+  }
+
+  for (const id of nodeIds) {
+    await execWithRetry(
+      db,
+      `INSERT OR IGNORE INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at)
+         VALUES (?, ?, 'node', ?, ?)`,
+      [projectId, bookId, id, now],
+    );
+  }
+  for (const id of clusterIds) {
+    await execWithRetry(
+      db,
+      `INSERT OR IGNORE INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at)
+         VALUES (?, ?, 'cluster', ?, ?)`,
+      [projectId, bookId, id, now],
+    );
+  }
 }
 
 // ── 解散 / 撤销 ─────────────────────────────────────────────────────────────────

@@ -14,9 +14,11 @@ import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 // 临时：BEV-41 验收入口，仅开发环境显示，验收后连同 __DevSearchPage 一起删除
 const DEV_SEARCH = import.meta.env.DEV;
 
+// reader.from = 返回去向来源（BEV-160）：'topics' 内容库主题 ｜ 'projects' 项目页 ｜ 'bookshelf' 内容库列表
+type ReaderOrigin = 'topics' | 'projects' | 'bookshelf';
 type AppView =
-  | { page: 'bookshelf' }
-  | { page: 'reader'; bookId: string; projectId?: string }
+  | { page: 'bookshelf'; lens?: 'list' | 'topics' }
+  | { page: 'reader'; bookId: string; projectId?: string; panorama?: boolean; from?: ReaderOrigin }
   | { page: 'projectWorkspace'; projectId: string }
   | { page: 'vocabulary' }
   | { page: 'projects' }
@@ -115,7 +117,9 @@ function App() {
           <div className="flex-1 min-w-0 overflow-hidden">
             {view.page === 'bookshelf' && (
               <BookshelfPage
-                onOpenBook={(id, projectId) => setView({ page: 'reader', bookId: id, projectId })}
+                initialLens={view.lens}
+                // 内容库开书：带 projectId（从主题「进入项目」）→ 返回主题视图；普通开书 → 返回内容库列表
+                onOpenBook={(id, projectId) => setView({ page: 'reader', bookId: id, projectId, panorama: !!projectId, from: projectId ? 'topics' : 'bookshelf' })}
               />
             )}
             {view.page === 'vocabulary' && (
@@ -123,7 +127,7 @@ function App() {
             )}
             {view.page === 'projects' && (
               <ProjectsPage
-                onOpenBook={(id, projectId) => setView({ page: 'reader', bookId: id, projectId })}
+                onOpenBook={(id, projectId) => setView({ page: 'reader', bookId: id, projectId, panorama: !!projectId, from: 'projects' })}
                 onOpenProjectWorkspace={id => setView({ page: 'projectWorkspace', projectId: id })}
               />
             )}
@@ -138,16 +142,22 @@ function App() {
         <ReaderPage
           bookId={view.bookId}
           projectId={view.projectId}
-          onClose={() => setView(view.projectId ? { page: 'projects' } : { page: 'bookshelf' })}
-          onSwitchBook={id => setView({ page: 'reader', bookId: id, projectId: view.projectId })}
-          onPromoted={pid => setView({ page: 'reader', bookId: view.bookId, projectId: pid })}
+          openPanorama={view.panorama}
+          // 返回按来源去向（BEV-160）：主题进入 → 回内容库主题视图；项目页进入 → 回项目页；普通开书 → 回内容库列表
+          onClose={() => setView(
+            view.from === 'topics' ? { page: 'bookshelf', lens: 'topics' }
+              : view.from === 'projects' ? { page: 'projects' }
+                : { page: 'bookshelf' }
+          )}
+          onSwitchBook={id => setView({ page: 'reader', bookId: id, projectId: view.projectId, from: view.from })}
+          onPromoted={pid => setView({ page: 'reader', bookId: view.bookId, projectId: pid, from: view.from })}
         />
       )}
       {view.page === 'projectWorkspace' && (
         <ProjectWorkspacePage
           projectId={view.projectId}
           onClose={() => setView({ page: 'projects' })}
-          onOpenBook={(id, projectId) => setView({ page: 'reader', bookId: id, projectId })}
+          onOpenBook={(id, projectId) => setView({ page: 'reader', bookId: id, projectId, from: 'projects' })}
         />
       )}
       <Toaster />

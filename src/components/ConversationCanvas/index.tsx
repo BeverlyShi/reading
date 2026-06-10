@@ -64,14 +64,30 @@ const NODE_TYPES: NodeTypes = {
   pendingClusterBox: PendingClusterBoxComp as NodeTypes[string],
 };
 
+interface CuratePicks { nodeIds: string[]; clusterIds: string[] }
+
 interface ConversationCanvasProps {
   /** book 镜头：单书画布（现状）。与 scope 二选一。 */
   bookId?: string;
   /** 通用范围（BEV-176 / B-2）：book 镜头或 project 镜头（项目全景）。优先于 bookId。 */
   scope?: CanvasScope;
+  /**
+   * 框选加入态（BEV-160 / D · AC1）：传入即进入「策展选择」只读模式——
+   * 左键拖拽框选节点/簇（中键/右键平移），底部确认「加入研究画布」。不可编辑/连线/删除。
+   */
+  curate?: {
+    bookTitle: string;
+    onConfirm: (picks: CuratePicks) => void;
+    onCancel: () => void;
+  };
+  /** BEV-160 就近直达（AC2 ①）：全景里 book 锚领地「阅读这本」→ 切到来源书阅读。 */
+  onReadSource?: (bookId: string) => void;
 }
 
-function CanvasInner({ bookId, scope: scopeProp }: ConversationCanvasProps) {
+function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource }: ConversationCanvasProps) {
+  const curateMode = !!curate;
+  // 框选加入选中集（RF 原生多选 → 派生）。
+  const [curatePicks, setCuratePicks] = useState<CuratePicks>({ nodeIds: [], clusterIds: [] });
   const clusters = useCanvasStore(s => s.clusters);
   const nodes = useCanvasStore(s => s.nodes);
   const edges = useCanvasStore(s => s.edges);
@@ -479,6 +495,19 @@ function CanvasInner({ bookId, scope: scopeProp }: ConversationCanvasProps) {
     setSelectedFreeIds(new Set(boxSelectionRef.current));
   }, []);
 
+  // BEV-160 框选加入：RF 原生多选（节点 + 簇）→ 派生 picks。簇内子节点也可被框中，
+  // 由 includeNodes 负责簇完整性展开，这里只如实收集。
+  const handleCurateSelectionChange: OnSelectionChangeFunc = useCallback(({ nodes: sel }) => {
+    const nodeIds: string[] = [];
+    const clusterIds: string[] = [];
+    for (const n of sel) {
+      if (n.type === 'clusterGroup') clusterIds.push(n.id);
+      else if (n.type === 'canvasNode') nodeIds.push(n.id);
+    }
+    setCuratePicks({ nodeIds, clusterIds });
+  }, []);
+  const curateCount = curatePicks.nodeIds.length + curatePicks.clusterIds.length;
+
   // 成簇：把选中游离节点收进一个新 user 簇，位置原地保留（换算簇内相对坐标），完成即进入命名
   const handleFormCluster = useCallback(() => {
     const picked = nodes.filter(n => n.clusterId === null && selectedFreeIds.has(n.id));
@@ -633,6 +662,9 @@ function CanvasInner({ bookId, scope: scopeProp }: ConversationCanvasProps) {
           title: cluster.title ?? '',
           onSaveTitle: handleSaveClusterTitle,
           autoEditTitle: autoEditClusterId === cluster.id,
+          // 就近直达：仅全景（project 镜头）里 book 锚领地给来源书 + 回调
+          sourceBookId: scope.kind === 'project' ? cluster.bookId : null,
+          onReadSource,
         },
         zIndex: 0, // 分层：簇底 0 < 连线 1 < 节点卡 2 < 展开卡 1000（zIndexMode=manual）
         style: { width: box.width, height: box.height },
@@ -664,8 +696,9 @@ function CanvasInner({ bookId, scope: scopeProp }: ConversationCanvasProps) {
           },
           // 展开态浮起到所有簇之上（决策 C：basic 模式下 child z = max(zIndex, parentZ+1)）
           zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
-          // 选中/删除自管（onNodeClick + 快捷键），关 RF 内部选中/删除
-          selectable: false,
+          // 选中/删除自管（onNodeClick + 快捷键），关 RF 内部选中/删除；
+          // 框选加入态（BEV-160）下放开，让 RF 原生多选能框中簇内子节点。
+          selectable: curateMode,
           deletable: false,
         });
       }
@@ -734,7 +767,7 @@ function CanvasInner({ bookId, scope: scopeProp }: ConversationCanvasProps) {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
+  }, [clusters, nodes, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
 
   const rfEdges: Edge[] = useMemo(() => {
     const list: Edge[] = edges.map(e => {
@@ -907,7 +940,8 @@ function CanvasInner({ bookId, scope: scopeProp }: ConversationCanvasProps) {
   }, [pendingDeleteId, removeCluster, dontAskAgain]);
 
   // 空画布：既无簇也无游离节点。仍提供「+节点」入口，让用户能从零手动建画布。
-  if (clusters.length === 0 && nodes.length === 0 && !loading) {
+  // 框选加入态例外：即使空也要进画布渲染，让底部「跳过这本」可用。
+  if (clusters.length === 0 && nodes.length === 0 && !loading && !curateMode) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-4 px-6">
         <p className="text-sm text-muted-foreground/60 text-center leading-relaxed">
@@ -927,24 +961,26 @@ function CanvasInner({ bookId, scope: scopeProp }: ConversationCanvasProps) {
         nodes={rfNodes}
         edges={rfEdges}
         nodeTypes={NODE_TYPES}
-        onNodeDragStop={onNodeDragStop}
-        onNodeClick={handleNodeClick}
-        onEdgeClick={handleEdgeClick}
-        onPaneClick={handlePaneClick}
-        onPaneContextMenu={handlePaneContextMenu}
-        onConnect={onConnect}
-        onConnectEnd={onConnectEnd}
-        onSelectionChange={handleSelectionChange}
-        onSelectionEnd={handleSelectionEnd}
+        onNodeDragStop={curateMode ? undefined : onNodeDragStop}
+        onNodeClick={curateMode ? undefined : handleNodeClick}
+        onEdgeClick={curateMode ? undefined : handleEdgeClick}
+        onPaneClick={curateMode ? undefined : handlePaneClick}
+        onPaneContextMenu={curateMode ? undefined : handlePaneContextMenu}
+        onConnect={curateMode ? undefined : onConnect}
+        onConnectEnd={curateMode ? undefined : onConnectEnd}
+        onSelectionChange={curateMode ? handleCurateSelectionChange : handleSelectionChange}
+        onSelectionEnd={curateMode ? undefined : handleSelectionEnd}
         fitView
         fitViewOptions={{ padding: 0.2 }}
-        nodesConnectable
+        nodesConnectable={!curateMode}
+        nodesDraggable={!curateMode}
         // 选中显示走自管 data.selected；开启 RF 选择仅为「框选成簇」读取（只有游离节点 selectable=true）
         elementsSelectable
         selectionMode={SelectionMode.Partial}
-        // 框选模式：平拖即画框、暂停平移；非模式下默认平拖平移（Shift+拖始终可框选）
-        selectionOnDrag={boxSelectMode}
-        panOnDrag={!boxSelectMode}
+        // 框选模式：平拖即画框、暂停平移；非模式下默认平拖平移（Shift+拖始终可框选）。
+        // 框选加入态恒为框选优先：左键拖选、中/右键平移。
+        selectionOnDrag={curateMode || boxSelectMode}
+        panOnDrag={curateMode ? [1, 2] : !boxSelectMode}
         // 删除走自定义二次确认弹窗，禁用 React Flow 自带删除键（避免删了画布却没删库）
         deleteKeyCode={null}
         minZoom={0.2}
@@ -956,19 +992,48 @@ function CanvasInner({ bookId, scope: scopeProp }: ConversationCanvasProps) {
         <Controls showInteractive={false} />
       </ReactFlow>
 
-      {/* BEV-153：框选工具条（左上）——「框选」模式切换。
+      {/* BEV-153：框选工具条（左上）——「框选」模式切换。框选加入态隐藏（全程框选优先）。
           BEV-178：选 ≥2 个游离节点松手后，提示改为画布上的「待成簇框」（呼吸态 + 按 ⏎ 标签），不再在此处显示。 */}
-      <div className="absolute left-3 top-3 z-10 flex items-center gap-2">
-        <Button
-          variant={boxSelectMode ? 'default' : 'outline'}
-          size="sm"
-          className={'h-8 gap-1.5 rounded-lg shadow-sm backdrop-blur ' + (boxSelectMode ? '' : 'bg-background/90')}
-          onClick={() => setBoxSelectMode(v => !v)}
-          title="框选成簇：开启后在空白处平拖画框；也可随时按住 Shift 拖拽框选"
-        >
-          <BoxSelect className="h-3.5 w-3.5" /> 框选
-        </Button>
-      </div>
+      {!curateMode && (
+        <div className="absolute left-3 top-3 z-10 flex items-center gap-2">
+          <Button
+            variant={boxSelectMode ? 'default' : 'outline'}
+            size="sm"
+            className={'h-8 gap-1.5 rounded-lg shadow-sm backdrop-blur ' + (boxSelectMode ? '' : 'bg-background/90')}
+            onClick={() => setBoxSelectMode(v => !v)}
+            title="框选成簇：开启后在空白处平拖画框；也可随时按住 Shift 拖拽框选"
+          >
+            <BoxSelect className="h-3.5 w-3.5" /> 框选
+          </Button>
+        </div>
+      )}
+
+      {/* BEV-160 框选加入：顶部说明 + 底部「加入研究画布 / 跳过」操作条 */}
+      {curate && (
+        <>
+          <div className="absolute left-1/2 -translate-x-1/2 top-3 z-20 rounded-full bg-background/90 backdrop-blur border border-border px-4 py-1.5 shadow-sm">
+            <span className="text-[12.5px] text-foreground/80">
+              从《{curate.bookTitle}》<b className="text-foreground">拖拽框选</b>要加入研究的节点 / 簇 · 中键或右键拖拽平移
+            </span>
+          </div>
+          <div className="absolute left-1/2 -translate-x-1/2 bottom-4 z-20 flex items-center gap-2 rounded-2xl bg-background/95 backdrop-blur border border-border px-3 py-2 shadow-lg">
+            <span className="text-[12px] text-muted-foreground tabular-nums px-1">
+              已选 {curateCount} 项
+            </span>
+            <Button variant="ghost" size="sm" className="h-8 rounded-lg" onClick={curate.onCancel}>
+              跳过这本
+            </Button>
+            <Button
+              size="sm"
+              className="h-8 rounded-lg gap-1.5"
+              disabled={curateCount === 0}
+              onClick={() => curate.onConfirm(curatePicks)}
+            >
+              <Plus className="h-3.5 w-3.5" /> 加入研究画布{curateCount > 0 ? `（${curateCount}）` : ''}
+            </Button>
+          </div>
+        </>
+      )}
 
       {/* BEV-153：右键空白处「新建节点」菜单（方案 B）。节点的编辑/删除走卡内就地交互。 */}
       {paneMenu && (() => {
@@ -1080,11 +1145,11 @@ function CanvasInner({ bookId, scope: scopeProp }: ConversationCanvasProps) {
   );
 }
 
-export function ConversationCanvas({ bookId, scope }: ConversationCanvasProps) {
+export function ConversationCanvas({ bookId, scope, curate, onReadSource }: ConversationCanvasProps) {
   // key 强制在切换范围（切书 / 书↔项目）时整树重挂，丢弃上一范围的视图态（展开/选中/框选等）
   return (
     <ReactFlowProvider>
-      <CanvasInner key={scope ? `${scope.kind}:${scope.id}` : `book:${bookId}`} bookId={bookId} scope={scope} />
+      <CanvasInner key={scope ? `${scope.kind}:${scope.id}` : `book:${bookId}`} bookId={bookId} scope={scope} curate={curate} onReadSource={onReadSource} />
     </ReactFlowProvider>
   );
 }

@@ -8,7 +8,7 @@
 
 import { memo } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import { Trash2 } from 'lucide-react';
+import { Trash2, BookOpen } from 'lucide-react';
 import { EditableText } from './CanvasNode';
 
 // 簇连线手柄（BEV-154）：左=接收(target) / 右=连出(source)。始终在 DOM 中（保证未选中的簇
@@ -31,6 +31,10 @@ export interface ClusterGroupData {
   onSaveTitle?: (clusterId: string, title: string) => void;
   /** 框选成簇刚建好：挂载即进入标题编辑，便于立刻命名 */
   autoEditTitle?: boolean;
+  /** BEV-160 就近直达：本领地的来源书 id（仅全景里 book 锚领地有），有则显示「阅读这本」 */
+  sourceBookId?: string | null;
+  /** 点「阅读这本」→ 切到该来源书阅读（AC2 ①） */
+  onReadSource?: (bookId: string) => void;
   [key: string]: unknown;
 }
 export type ClusterGroupRFNode = Node<ClusterGroupData, 'clusterGroup'>;
@@ -75,6 +79,18 @@ function ClusterGroupNodeCompInner({ id, data }: NodeProps<ClusterGroupRFNode>) 
           className="text-[var(--canvas-accent-title)]"
         />
       </div>
+
+      {/* BEV-160 就近直达：全景里 book 锚领地显示「阅读这本」→ 进该来源书阅读（AC2 ① 主入口） */}
+      {data.sourceBookId && data.onReadSource && (
+        <button
+          type="button"
+          onClick={e => { e.stopPropagation(); data.onReadSource!(data.sourceBookId!); }}
+          className="nodrag nopan absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded-md bg-background/80 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--canvas-accent)] opacity-0 transition-opacity hover:bg-background group-hover/cl:opacity-100"
+          title="进入这本书阅读"
+        >
+          <BookOpen className="h-3 w-3" /> 阅读这本
+        </button>
+      )}
 
       <button
         type="button"
