@@ -770,6 +770,34 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       UPDATE books  SET topic_source = 'user' WHERE topic_id IS NOT NULL;
     `,
   },
+  {
+    // v23: 全景「策展纳入」集（BEV-160 / D · 决策2）。把项目全景从「成员书全量倒入」改为「用户策展」：
+    //   成员书的节点/簇只有被显式「纳入」才进全景（project 锚的归纳/手建节点恒纳入，不入此表）。
+    //   - 种子书（展开研究那本）建项目时整张纳入；后加的书只纳入用户框选的节点/簇。
+    //   - 存量项目按旧「全量」语义回填：成员书当前所有 live 节点/簇全部纳入，升级后行为零变化。
+    version: 23,
+    sql: `
+      CREATE TABLE IF NOT EXISTS project_node_inclusions (
+        project_id  TEXT    NOT NULL,
+        book_id     TEXT    NOT NULL,
+        target_kind TEXT    NOT NULL,   -- 'node' | 'cluster'
+        target_id   TEXT    NOT NULL,
+        added_at    INTEGER NOT NULL,
+        PRIMARY KEY (project_id, target_kind, target_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_pni_project ON project_node_inclusions(project_id);
+
+      INSERT OR IGNORE INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at)
+        SELECT pb.project_id, n.book_id, 'node', n.id, CAST(strftime('%s','now') AS INTEGER) * 1000
+        FROM project_books pb
+        JOIN canvas_nodes n ON n.book_id = pb.book_id AND n.is_deleted = 0;
+
+      INSERT OR IGNORE INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at)
+        SELECT pb.project_id, c.book_id, 'cluster', c.id, CAST(strftime('%s','now') AS INTEGER) * 1000
+        FROM project_books pb
+        JOIN canvas_clusters c ON c.book_id = pb.book_id AND c.is_deleted = 0;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

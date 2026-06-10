@@ -335,21 +335,30 @@ interface LayoutRow { target_kind: string; target_id: string; x: number; y: numb
  * override 空安全：`original_node_id` 为主键非空，空表时 `NOT IN` 不会全落空（A-4 只填数据、不改本查询）。
  */
 async function loadProjectScope(db: DbLike, projectId: string): Promise<CanvasData> {
-  // 成员判定：锚本项目 OR 锚本项目成员书。两参均为 projectId
-  const memberFilter = '(project_id = ? OR book_id IN (SELECT book_id FROM project_books WHERE project_id = ?))';
+  // 决策2（BEV-160）：全景 = project 锚产出 ∪「成员书 且 被策展纳入」的节点/簇（减本项目 override）。
+  //   可见性 = 成员关系 AND 纳入：成员关系仍是真相（移除书/重加/降级照旧靠 project_books 生效），
+  //   纳入（project_node_inclusions）是叠加的「策展」闸门——只有用户框选进来的成员书内容才进全景。
+  //   project 锚（归纳/手建/派生副本）恒纳入，不入纳入表。
+  //   边：按成员候选取（book 锚边在成员书间为候选），端点不在可见集的由 assembleCanvas 统一降级隐藏。
+  const memberBooksSub = '(SELECT book_id FROM project_books WHERE project_id = ?)';
+  const inclusionSub = (kind: 'node' | 'cluster') =>
+    `(SELECT target_id FROM project_node_inclusions WHERE project_id = ? AND target_kind = '${kind}')`;
+  const includedNodeFilter = `(project_id = ? OR (book_id IN ${memberBooksSub} AND id IN ${inclusionSub('node')}))`;
+  const includedClusterFilter = `(project_id = ? OR (book_id IN ${memberBooksSub} AND id IN ${inclusionSub('cluster')}))`;
+  const edgeMemberFilter = `(project_id = ? OR book_id IN ${memberBooksSub})`;
   const [cRows, nRows, eRows, layoutRows] = await Promise.all([
     db.select<ClusterRow[]>(
-      `SELECT * FROM canvas_clusters WHERE is_deleted = 0 AND ${memberFilter} ORDER BY created_at`,
-      [projectId, projectId],
-    ),
-    db.select<NodeRow[]>(
-      `SELECT * FROM canvas_nodes WHERE is_deleted = 0 AND ${memberFilter}
-         AND id NOT IN (SELECT original_node_id FROM project_node_overrides WHERE project_id = ?)
-       ORDER BY created_at`,
+      `SELECT * FROM canvas_clusters WHERE is_deleted = 0 AND ${includedClusterFilter} ORDER BY created_at`,
       [projectId, projectId, projectId],
     ),
+    db.select<NodeRow[]>(
+      `SELECT * FROM canvas_nodes WHERE is_deleted = 0 AND ${includedNodeFilter}
+         AND id NOT IN (SELECT original_node_id FROM project_node_overrides WHERE project_id = ?)
+       ORDER BY created_at`,
+      [projectId, projectId, projectId, projectId],
+    ),
     db.select<EdgeRow[]>(
-      `SELECT * FROM canvas_edges WHERE is_deleted = 0 AND ${memberFilter} ORDER BY created_at`,
+      `SELECT * FROM canvas_edges WHERE is_deleted = 0 AND ${edgeMemberFilter} ORDER BY created_at`,
       [projectId, projectId],
     ),
     db.select<LayoutRow[]>(

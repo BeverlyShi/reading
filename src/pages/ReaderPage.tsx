@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, List, Settings2, Layers, Maximize2, PanelLeftClose, PanelLeftOpen, ChevronRight as ChevronRightIcon, ChevronDown, Check, Telescope, BookOpen, FolderPlus, MoreHorizontal } from 'lucide-react';
+import { ChevronLeft, ChevronRight, List, Settings2, Layers, Maximize2, PanelLeftClose, PanelLeftOpen, ChevronRight as ChevronRightIcon, ChevronDown, Check, Telescope, BookOpen, FolderPlus, BookPlus, MoreHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { DissolveProjectDialog } from '@/components/Workspace/DissolveProjectDialog';
-import { getProject, promoteTopicToProject, createProjectFromBook, dissolveProject, restoreProject, type ProjectSummary, type DissolveImpact } from '@/services/projectService';
+import { getProject, promoteTopicToProject, createProjectFromBook, dissolveProject, restoreProject, addSourceBook, includeNodes, type ProjectSummary, type DissolveImpact } from '@/services/projectService';
+import { AddBooksDialog } from '@/components/Workspace/AddBooksDialog';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
@@ -20,6 +21,7 @@ import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingServi
 import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { FullscreenOverlay } from '@/components/FullscreenOverlay';
 import { useCanvasStore } from '@/stores/canvasStore';
+import { useLensStore } from '@/stores/lensStore';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
 import type { Citation } from '@/services/aiChatService';
 import { ResizeHandle } from '@/components/ResizeHandle';
@@ -95,21 +97,30 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
 
   // ── 项目上下文（BEV-176 / B-2）──────────────────────────────────────────────
   const [project, setProject] = useState<ProjectSummary | null>(null);
-  // 画布镜头：'book'=读这本（单书画布）｜'project'=看全景（项目全景）。切书/切项目重置回 book。
-  const [canvasScope, setCanvasScope] = useState<'book' | 'project'>('book');
+  // 镜头单一真相（BEV-160 / AC5）：'reading'=读这本（book 镜头）｜'panorama'=看全景（project 镜头）。
+  // 本地不再各存镜头——画布范围 / 中栏书页显隐 / 对话范围都从 lensStore 派生。
+  const lensMode = useLensStore(s => s.mode);
+  const enterLens = useLensStore(s => s.enter);
+  const switchToPanorama = useLensStore(s => s.switchToPanorama);
+  const switchToReading = useLensStore(s => s.switchToReading);
+  // 派生镜头：看全景且项目在场 → project 镜头；否则 book 镜头。
+  const canvasScope: 'book' | 'project' = lensMode === 'panorama' && projectId ? 'project' : 'book';
+  // 同步路由身份进 lens（换书自动回 reading；仅升级项目则保留当前镜头，见 lensStore.enter）。
   useEffect(() => {
-    setCanvasScope('book');
+    enterLens(bookId, projectId ?? null);
     if (!projectId) { setProject(null); return; }
     let alive = true;
     getProject(projectId).then(p => { if (alive) setProject(p); }).catch(() => {});
     return () => { alive = false; };
-  }, [projectId, bookId]);
+  }, [projectId, bookId, enterLens]);
   const memberBooks = useMemo(
     () => (project ? project.sourceBookIds
       .map(id => allBooks.find(b => b.id === id))
       .filter((b): b is NonNullable<typeof b> => !!b) : []),
     [project, allBooks],
   );
+  // 「展开研究」升级落库后，待项目 id 到位即切到看全景（见下方 effect 消费）。
+  const pendingPanoramaRef = useRef(false);
   const handleJoinProject = useCallback(async () => {
     if (!book) return;
     try {
@@ -117,7 +128,10 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
       const r = book.topicId
         ? await promoteTopicToProject(book.topicId)
         : await createProjectFromBook(book.id, book.title);
-      toast.success(r.created ? `已升级为研究项目「${r.name}」` : `已进入研究项目「${r.name}」`);
+      toast.success(r.created ? `已升级为研究项目「${r.name}」· 进全景` : `已进入研究项目「${r.name}」`);
+      // AC1：展开研究 = 用当前书建项目「进全景」。projectId 经 onPromoted 回传后重渲染才到位，
+      // 故先记意图，由 effect 在项目就位后切 panorama + 开画布。
+      pendingPanoramaRef.current = true;
       onPromoted?.(r.id);
     } catch (e) {
       toast.error(`加入项目失败：${e instanceof Error ? e.message : String(e)}`);
@@ -135,6 +149,56 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
     });
     onClose(); // 返回来源（项目列表）
   }, [onClose]);
+
+  // ── 加书 + 框选加入（BEV-160 / AC1）──────────────────────────────────────────
+  const reloadCanvasScope = useCanvasStore(s => s.loadScope);
+  const [addBooksOpen, setAddBooksOpen] = useState(false);
+  // 待框选加入的书队列（逐本进画布策展）；queue[0] = 当前正在策展的书。
+  const [curateQueue, setCurateQueue] = useState<string[]>([]);
+  // 同主题、未加入项目、非当前书的候选（决策4：当前书无主题则无候选、入口置灰）。
+  const addableBooks = useMemo(
+    () => (book?.topicId && project
+      ? allBooks.filter(b => b.topicId === book.topicId && b.id !== book.id && !project.sourceBookIds.includes(b.id))
+      : []),
+    [book?.topicId, book?.id, project, allBooks],
+  );
+  const refreshProject = useCallback(async () => {
+    if (!projectId) return;
+    try { const p = await getProject(projectId); setProject(p); } catch { /* ignore */ }
+  }, [projectId]);
+
+  // 弹窗确认选书 → 入成员层 → 进框选加入队列
+  const handleAddBooksConfirm = useCallback(async (bookIds: string[]) => {
+    if (!projectId) return;
+    setAddBooksOpen(false);
+    for (const id of bookIds) await addSourceBook(projectId, id);
+    await refreshProject();
+    setCurateQueue(bookIds);
+  }, [projectId, refreshProject]);
+
+  const curateBookId = curateQueue[0] ?? null;
+  const curateBook = useMemo(() => allBooks.find(b => b.id === curateBookId) ?? null, [allBooks, curateBookId]);
+
+  const advanceCurateQueue = useCallback(async () => {
+    setCurateQueue(prev => prev.slice(1));
+    // 队列将空 → 回全景并按新 inclusions 重载画布
+    if (curateQueue.length <= 1 && projectId) {
+      await reloadCanvasScope({ kind: 'project', id: projectId });
+      switchToPanorama();
+    }
+  }, [curateQueue.length, projectId, reloadCanvasScope, switchToPanorama]);
+
+  const handleCurateConfirm = useCallback(async (picks: { nodeIds: string[]; clusterIds: string[] }) => {
+    if (!projectId || !curateBookId) return;
+    try {
+      await includeNodes(projectId, curateBookId, picks);
+      await refreshProject();
+      toast.success(`已加入 ${picks.nodeIds.length + picks.clusterIds.length} 项到研究画布`);
+    } catch (e) {
+      toast.error(`加入失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+    await advanceCurateQueue();
+  }, [projectId, curateBookId, refreshProject, advanceCurateQueue]);
 
   const { reader: readerSettings, loaded: settingsLoaded, load: loadSettings, update: updateSettings } =
     useSettingsStore();
@@ -447,6 +511,15 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
   useEffect(() => {
     if (pendingFocusClusterId) showRightPanel('canvas');
   }, [pendingFocusClusterId, showRightPanel]);
+
+  // AC1：「展开研究」升级落库 + onPromoted 回传 projectId 后，切到看全景并开画布（消费 handleJoinProject 记下的意图）。
+  useEffect(() => {
+    if (pendingPanoramaRef.current && projectId) {
+      pendingPanoramaRef.current = false;
+      switchToPanorama();
+      showRightPanel('canvas');
+    }
+  }, [projectId, switchToPanorama, showRightPanel]);
 
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
 
@@ -1392,10 +1465,21 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
               {inProject && (
                 <button
                   className="inline-flex items-center gap-1 text-[11px] font-semibold rounded-md px-2 py-1 bg-violet-600 text-white hover:bg-violet-600/90 transition-colors"
-                  onClick={() => setCanvasScope(s => (s === 'project' ? 'book' : 'project'))}
+                  onClick={() => (canvasScope === 'project' ? switchToReading() : switchToPanorama())}
                   title={canvasScope === 'project' ? '回到只看这本书的画布' : '拉远看整个项目的全景'}
                 >
                   {canvasScope === 'project' ? <><BookOpen size={12} /> 读这本</> : <><Telescope size={12} /> 看全景</>}
+                </button>
+              )}
+              {/* 加入更多书籍（AC1）：看全景态可见；当前书无主题则置灰（决策4） */}
+              {inProject && canvasScope === 'project' && (
+                <button
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold rounded-md px-2 py-1 border border-border bg-background hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  onClick={() => setAddBooksOpen(true)}
+                  disabled={!book.topicId}
+                  title={book.topicId ? '加入同主题的更多书籍' : '先把这本书归入一个主题，才能加同主题的书'}
+                >
+                  <BookPlus size={12} /> 加书
                 </button>
               )}
               <button
@@ -1425,6 +1509,33 @@ export function ReaderPage({ bookId, projectId, onClose, onSwitchBook, onPromote
       <FullscreenOverlay open={canvasFullscreen} title="画布" cover="window" onClose={() => setCanvasFullscreen(false)}>
         <ConversationCanvas bookId={book.id} scope={canvasScopeProp} />
       </FullscreenOverlay>
+
+      {/* 加入更多书籍弹窗（AC1）*/}
+      <AddBooksDialog
+        open={addBooksOpen}
+        onOpenChange={setAddBooksOpen}
+        candidates={addableBooks}
+        onConfirm={handleAddBooksConfirm}
+      />
+
+      {/* 框选加入 overlay（AC1）：逐本进入所选书画布，框选节点/簇加入研究画布 */}
+      {curateBook && (
+        <FullscreenOverlay
+          open
+          title={`框选加入 · 《${curateBook.title}》`}
+          cover="window"
+          onClose={() => void advanceCurateQueue()}
+        >
+          <ConversationCanvas
+            bookId={curateBook.id}
+            curate={{
+              bookTitle: curateBook.title,
+              onConfirm: (picks) => void handleCurateConfirm(picks),
+              onCancel: () => void advanceCurateQueue(),
+            }}
+          />
+        </FullscreenOverlay>
+      )}
 
       {/* 解散项目影响预览弹窗（项目工作区顶栏「⋯」入口）*/}
       <DissolveProjectDialog
