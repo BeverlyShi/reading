@@ -5,7 +5,7 @@ import { getParser } from './parsers';
 import { getFileName } from './fileService';
 import { enqueueLightweightAi, type LightweightAiResult } from './lightweightAiService';
 import type { ParseSource } from './parsers/base';
-import type { Book, BookProgress, ReaderSettings, ReaderTheme, Topic } from '@/types/book';
+import type { Book, BookProgress, ReaderSettings, ReaderTheme, Topic, TopicSource } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 
 // ── DB row shapes ──────────────────────────────────────────────────────────
@@ -26,6 +26,7 @@ interface BookRow {
   ai_summary: string | null;
   tags: string | null;
   topic_id: string | null;
+  topic_source: string | null;
 }
 
 interface ProgressRow {
@@ -61,6 +62,7 @@ function toBook(row: BookRow, progress?: ProgressRow): Book {
     aiSummary: row.ai_summary ?? undefined,
     tags,
     topicId: row.topic_id ?? null,
+    topicSource: row.topic_source === 'user' ? 'user' : 'ai',
     progress: progress
       ? {
           progressPercent: progress.progress_percent,
@@ -79,7 +81,7 @@ export async function getAllBooks(): Promise<Book[]> {
   const db = await getDb();
   const [books, progresses] = await Promise.all([
     db.select<BookRow[]>(
-      'SELECT id, file_path, title, author, language, cover_data, format, total_chars, toc, created_at, ai_summary, tags, topic_id FROM books ORDER BY created_at DESC',
+      'SELECT id, file_path, title, author, language, cover_data, format, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source FROM books ORDER BY created_at DESC',
     ),
     db.select<ProgressRow[]>('SELECT * FROM reading_progress'),
   ]);
@@ -180,7 +182,7 @@ export async function importBook(
     author: parsed.author, language: parsed.language,
     cover_data: parsed.coverData, format: parsed.format,
     total_chars: null, toc: JSON.stringify(parsed.toc), created_at: now,
-    ai_summary: null, tags: null, topic_id: null,
+    ai_summary: null, tags: null, topic_id: null, topic_source: null,
   });
 }
 
@@ -341,8 +343,86 @@ export async function saveCanvasSkipDeleteConfirm(skip: boolean): Promise<void> 
   );
 }
 
+// ── 主题组织（BEV-159 / C）─────────────────────────────────────────────────
+// 三原则：来源标识（source 列）/ 手动优先（手动动作置 'user'，AI 永不覆盖）/ 轻重分工（主题只组织不研究）。
+
 export async function getAllTopics(): Promise<Topic[]> {
   if (!isTauri()) return [];
   const db = await getDb();
-  return db.select<Topic[]>('SELECT id, name FROM topics ORDER BY name');
+  // 创建时间倒序：新建的主题永远出现在主题视图最上面（验收反馈）
+  const rows = await db.select<Array<{ id: string; name: string; source: string | null }>>(
+    'SELECT id, name, source FROM topics ORDER BY created_at DESC',
+  );
+  return rows.map(r => ({ id: r.id, name: r.name, source: r.source === 'user' ? 'user' : 'ai' }));
+}
+
+/** 新建用户主题（source='user'，AI 永不解散/改名）。同名主题已存在时报错。 */
+export async function createTopic(name: string): Promise<Topic> {
+  const normalized = name.trim();
+  if (!normalized) throw new Error('主题名不能为空');
+  if (!isTauri()) return { id: crypto.randomUUID(), name: normalized, source: 'user' };
+  const db = await getDb();
+  const dup = await db.select<Array<{ id: string }>>(
+    'SELECT id FROM topics WHERE name = ? COLLATE NOCASE LIMIT 1',
+    [normalized],
+  );
+  if (dup.length > 0) throw new Error(`主题「${normalized}」已存在`);
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  await db.execute(
+    "INSERT INTO topics (id, name, source, created_at, updated_at) VALUES (?, ?, 'user', ?, ?)",
+    [id, normalized, now, now],
+  );
+  return { id, name: normalized, source: 'user' };
+}
+
+/** 主题改名。手动动作 → source 置 'user'（此后 AI 不得解散/改名，AC4）。 */
+export async function renameTopic(id: string, name: string): Promise<void> {
+  const normalized = name.trim();
+  if (!normalized) throw new Error('主题名不能为空');
+  if (!isTauri()) return;
+  const db = await getDb();
+  const dup = await db.select<Array<{ id: string }>>(
+    'SELECT id FROM topics WHERE name = ? COLLATE NOCASE AND id != ? LIMIT 1',
+    [normalized, id],
+  );
+  if (dup.length > 0) throw new Error(`主题「${normalized}」已存在`);
+  await db.execute(
+    "UPDATE topics SET name = ?, source = 'user', updated_at = ? WHERE id = ?",
+    [normalized, Date.now(), id],
+  );
+}
+
+/**
+ * 删除主题（BEV-159 验收补充）：
+ * - 主题内书籍回到未归类并解除钉住（topic_source 置 'ai'，交还 AI 下次重新聚类）
+ * - 该主题派生的知识图谱数据一并清除——先删子表（kg_relations/kg_nodes，
+ *   其 sources/embeddings 子表靠 ON DELETE CASCADE 跟随），再删 topics 行，避免 FK 孤儿
+ * - 有活跃研究项目的主题由 UI 层拦截（须先解散项目），此处不做校验
+ */
+export async function deleteTopic(id: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute('DELETE FROM kg_relations WHERE topic_id = ?', [id]);
+  await db.execute('DELETE FROM kg_nodes WHERE topic_id = ?', [id]);
+  await db.execute("UPDATE books SET topic_id = NULL, topic_source = 'ai' WHERE topic_id = ?", [id]);
+  await db.execute('DELETE FROM topics WHERE id = ?', [id]);
+}
+
+/**
+ * 把内容移动到主题（topicId=null 表示移回未归类）。手动动作 → topic_source 置 'user'：
+ * 这本书被钉住（📌），AI 重聚类永不再挪它（AC4 硬约束）。
+ * source 参数仅供「撤销移动」还原现场使用（撤回到 'ai' 时书重新交还给 AI 管理）。
+ */
+export async function moveBookToTopic(
+  bookId: string,
+  topicId: string | null,
+  source: TopicSource = 'user',
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    'UPDATE books SET topic_id = ?, topic_source = ? WHERE id = ?',
+    [topicId, source, bookId],
+  );
 }

@@ -755,6 +755,21 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
         WHERE source_topic_id IS NOT NULL AND is_deleted = 0;
     `,
   },
+  {
+    // v22: 主题来源标识 + 迁移冻结保护（BEV-159 / C · 议题 10/11）。全部 ALTER 追加，零迁移成本：
+    //  1. topics.source / books.topic_source ('ai' | 'user')——'user' = 手动管理，AI 永不覆盖：
+    //     source=user 的主题不解散/不改名；topic_source=user 的书不挪；AI 只动未归类书
+    //     （topic_source='ai' 或 topic_id 为空）。
+    //  2. 冻结保护：存量主题全部标 'user' 冻结、已归类的存量书全部钉住——升级后首次打开
+    //     零意外、用户原有分组完整保留；AI 此后只对 topic_id 为空的书聚类长新主题。
+    version: 22,
+    sql: `
+      ALTER TABLE topics ADD COLUMN source       TEXT NOT NULL DEFAULT 'ai';
+      ALTER TABLE books  ADD COLUMN topic_source TEXT NOT NULL DEFAULT 'ai';
+      UPDATE topics SET source = 'user';
+      UPDATE books  SET topic_source = 'user' WHERE topic_id IS NOT NULL;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
