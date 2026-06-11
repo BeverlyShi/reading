@@ -14,6 +14,7 @@ import { NewTopicDialog } from "@/components/NewTopicDialog";
 import { ImportModal } from "@/components/ImportModal";
 import { useBookStore } from "@/stores/bookStore";
 import { getAllTopics, createTopic, moveBookToTopic, deleteTopic, getLibraryGroupMode, saveLibraryGroupMode, type LibraryGroupMode } from "@/services/bookService";
+import { promoteTopicToProject } from "@/services/projectService";
 import { getPlaceholderColor, getReadingStatus } from "@/lib/cover";
 import { enqueueLightweightAi, getSeedTextForBook } from "@/services/lightweightAiService";
 import { getReadingStats, type ReadingStats } from "@/services/readingStatsService";
@@ -52,6 +53,10 @@ interface BookshelfPageProps {
   onOpenBook: (id: string, projectId?: string) => void;
   /** 初始视图镜头（BEV-160）：从主题进入项目再返回时停回「主题」视图 */
   initialLens?: 'list' | 'topics';
+  /** BEV-190：主题「深入研究」→ 画布主壳（项目已 ensure，携带项目 id） */
+  onOpenTopicCanvas?: (projectId: string) => void;
+  /** BEV-190 阶段二：点单本书 → 画布主壳 + 该书阅读面板已打开；lens 记录来时视图供返回 */
+  onOpenBookCanvas?: (projectId: string, bookId: string, lens: 'list' | 'topics') => void;
 }
 
 /** 已生效筛选的可删除 chip */
@@ -69,7 +74,7 @@ function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }
   );
 }
 
-export function BookshelfPage({ onOpenBook, initialLens }: BookshelfPageProps) {
+export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOpenBookCanvas }: BookshelfPageProps) {
   const { books, loading, loadBooks, removeBook, patchBook } = useBookStore();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -163,6 +168,20 @@ export function BookshelfPage({ onOpenBook, initialLens }: BookshelfPageProps) {
 
     return result;
   }, [books, search, statusFilter, formatFilter, sortBy]);
+
+  // BEV-190 阶段二：点单本书 → ensure 该书所在主题的项目 → 画布主壳 + 阅读面板已打开。
+  // 无主题的书（前置约束由其他线负责）回退旧阅读器路径，不阻塞。
+  const openBook = useCallback(async (id: string, projectId?: string) => {
+    const book = books.find(b => b.id === id);
+    if (!onOpenBookCanvas || !book?.topicId) { onOpenBook(id, projectId); return; }
+    try {
+      const r = await promoteTopicToProject(book.topicId);
+      onOpenBookCanvas(r.id, id, groupMode === 'flat' ? 'list' : 'topics');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '打开失败，请重试');
+      onOpenBook(id, projectId); // 兜底回旧路径
+    }
+  }, [books, onOpenBook, onOpenBookCanvas, groupMode]);
 
   const handleRemove = useCallback(async (id: string) => {
     try {
@@ -350,7 +369,7 @@ export function BookshelfPage({ onOpenBook, initialLens }: BookshelfPageProps) {
                       </div>
                       <div className="pt-4">
                         <button
-                          onClick={() => onOpenBook(recentBook.id)}
+                          onClick={() => void openBook(recentBook.id)}
                           className="flex items-center gap-1.5 text-[13px] font-bold px-4 py-2 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 active:scale-[0.98] transition-all"
                         >
                           <BookOpen className="h-4 w-4" />
@@ -643,7 +662,8 @@ export function BookshelfPage({ onOpenBook, initialLens }: BookshelfPageProps) {
               topics={topics}
               filteredBooks={filtered}
               filtering={statusFilter !== 'all' || formatFilter.size > 0 || search.trim() !== ''}
-              onOpenBook={onOpenBook}
+              onOpenBook={(id, projectId) => void openBook(id, projectId)}
+              onOpenTopicCanvas={onOpenTopicCanvas}
               onRemoveBook={handleRemove}
               onReanalyzeBook={handleReanalyze}
               onMoveToTopic={handleMoveToTopic}
@@ -664,7 +684,7 @@ export function BookshelfPage({ onOpenBook, initialLens }: BookshelfPageProps) {
                 <ContentCard
                   key={book.id}
                   book={book}
-                  onOpen={onOpenBook}
+                  onOpen={id => void openBook(id)}
                   onRemove={handleRemove}
                   onReanalyze={handleReanalyze}
                   topics={topics}

@@ -55,6 +55,8 @@ interface TopicsViewProps {
   /** 是否有筛选生效（search / 状态 / 类型 任一）：决定空组隐藏 vs 显示拖入占位 */
   filtering: boolean;
   onOpenBook: (bookId: string, projectId?: string) => void;
+  /** BEV-190：主题「深入研究」→ 画布主壳（传入则替代旧「进首本书/全景」路径） */
+  onOpenTopicCanvas?: (projectId: string) => void;
   onRemoveBook: (id: string) => void;
   onReanalyzeBook: (id: string) => void;
   onMoveToTopic: (bookId: string, topicId: string | null) => void;
@@ -235,7 +237,7 @@ function TopicRenameEditor({
 
 export function TopicsView({
   books, topics, filteredBooks, filtering,
-  onOpenBook, onRemoveBook, onReanalyzeBook,
+  onOpenBook, onOpenTopicCanvas, onRemoveBook, onReanalyzeBook,
   onMoveToTopic, onNewTopicAndMove, onDeleteTopic,
   creating, onCreatingChange, onTopicsChanged,
 }: TopicsViewProps) {
@@ -377,13 +379,18 @@ export function TopicsView({
     [filteredBooks],
   );
 
-  // 「展开研究」：复用 BEV-176 升级逻辑（一主题一项目幂等）。
-  // AC8 降级行为：D/BEV-160 落地前进首本书读书页，落地后改为直接进全景。
+  // 「展开研究 / 深入研究」：复用 BEV-176 升级逻辑（一主题一项目幂等）。
+  // BEV-190 阶段一：ensure 项目后进画布主壳（静默创建，无需用户感知「升级」动作）；
+  // 未接入画布主壳的旧调用方保留进首本书的降级路径。
   const expand = useCallback(async (topicId: string, firstBookId: string | null) => {
     try {
       const r = await promoteTopicToProject(topicId);
-      if (r.created) toast.success(`已升级为研究项目「${r.name}」`);
       await refreshProjects();
+      if (onOpenTopicCanvas) {
+        onOpenTopicCanvas(r.id);
+        return;
+      }
+      if (r.created) toast.success(`已升级为研究项目「${r.name}」`);
       const target = firstBookId
         ?? (await listProjects()).find(p => p.id === r.id)?.sourceBookIds[0]
         ?? null;
@@ -391,7 +398,7 @@ export function TopicsView({
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '升级失败，请重试');
     }
-  }, [refreshProjects, onOpenBook]);
+  }, [refreshProjects, onOpenBook, onOpenTopicCanvas]);
 
   const handleConfirmDissolve = useCallback(async (impact: DissolveImpact) => {
     setDissolveId(null);
@@ -598,12 +605,14 @@ export function TopicsView({
                 <>
                   <button
                     onClick={() => {
+                      // BEV-190：已有项目 → 直接进画布主壳；未接入时保留旧「进入项目」路径
+                      if (onOpenTopicCanvas) { onOpenTopicCanvas(project.id); return; }
                       const t = project.sourceBookIds[0] ?? topicBooks[0]?.id;
                       if (t) onOpenBook(t, project.id);
                     }}
                     className="inline-flex items-center gap-1.5 text-[12px] font-bold rounded-lg px-3 py-1.5 bg-emerald-600 text-white hover:bg-emerald-600/90 transition-colors"
                   >
-                    <FolderKanban className="h-3.5 w-3.5" /> 进入项目 →
+                    <FolderKanban className="h-3.5 w-3.5" /> {onOpenTopicCanvas ? '深入研究 →' : '进入项目 →'}
                   </button>
                   <button
                     title="解散项目"
@@ -618,7 +627,7 @@ export function TopicsView({
                   onClick={() => void expand(topic.id, topicBooks[0]?.id ?? null)}
                   className="inline-flex items-center gap-1.5 text-[12px] font-bold rounded-lg px-3 py-1.5 bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
                 >
-                  <Sparkles className="h-3.5 w-3.5" /> 展开研究 →
+                  <Sparkles className="h-3.5 w-3.5" /> {onOpenTopicCanvas ? '深入研究 →' : '展开研究 →'}
                 </button>
               ) : null}
             </div>

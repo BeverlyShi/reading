@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>BEV-190 · 内容节点样式 · 三方案</title>
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --accent:#7c5cfc;
+  --accent-soft:#efeafe;
+  --ink:#16161a; --ink2:#6b6b76; --ink3:#a3a3ad;
+  --bd:#e7e7ec;
+}
+body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:#ececef;color:var(--ink);padding:40px 24px 80px}
+.page{max-width:1180px;margin:0 auto}
+h1{font-size:22px;letter-spacing:-.02em;margin-bottom:6px}
+.lead{font-size:13px;color:var(--ink2);margin-bottom:36px;max-width:62ch;line-height:1.7}
+
+.scheme{background:#fff;border:1px solid var(--bd);border-radius:16px;margin-bottom:28px;overflow:hidden}
+.scheme-head{display:flex;align-items:baseline;gap:12px;padding:18px 22px 14px;border-bottom:1px solid var(--bd)}
+.scheme-head .tag{font-size:12px;font-weight:700;color:#fff;background:var(--ink);border-radius:6px;padding:3px 9px}
+.scheme-head h2{font-size:15px;letter-spacing:-.01em}
+.scheme-head p{font-size:12px;color:var(--ink2);margin-left:auto;text-align:right;max-width:46ch;line-height:1.55}
+
+/* 画布预览区：还原 React Flow 点阵底 */
+.canvas{background:#f7f7f9;background-image:radial-gradient(#ddd 1px,transparent 1px);background-size:24px 24px;padding:34px 26px;display:flex;gap:42px;flex-wrap:wrap;align-items:flex-start}
+.slot{display:flex;flex-direction:column;gap:10px;align-items:center}
+.slot .lbl{font-size:11px;color:var(--ink3);font-weight:600}
+
+/* ════════ 方案 A · 微缩书脊卡 ════════
+   主张：内容节点应该「像一本书」。左侧 6px 实体书脊承载身份色，
+   悬停时书脊变厚像被抽出，选中 = 书脊换成 accent + 细环。提示语只在悬停浮现。*/
+.cardA{width:188px;background:#fff;border:1px solid var(--bd);border-left:none;border-radius:10px;box-shadow:0 1px 3px rgba(22,22,26,.06);display:flex;overflow:hidden;cursor:pointer;transition:box-shadow .18s,transform .18s;position:relative}
+.cardA .spine{width:6px;flex-shrink:0;background:#cfd2da;transition:width .18s,background .18s}
+.cardA .bodyA{padding:11px 13px 10px;min-width:0}
+.cardA .kind{font-size:10px;font-weight:600;color:var(--ink3);margin-bottom:5px;display:flex;align-items:center;gap:4px}
+.cardA .kind svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.cardA .t{font-size:12.5px;font-weight:650;letter-spacing:-.01em;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cardA .a{font-size:10.5px;color:var(--ink2);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cardA .hintA{font-size:10px;color:var(--accent);font-weight:600;margin-top:7px;opacity:0;max-height:0;transition:opacity .18s,max-height .18s}
+.cardA:hover{transform:translateY(-1px);box-shadow:0 6px 18px rgba(22,22,26,.10)}
+.cardA:hover .spine{width:9px;background:#b9bdc9}
+.cardA:hover .hintA{opacity:1;max-height:16px}
+.cardA.sel{box-shadow:0 0 0 2px var(--accent),0 6px 18px rgba(124,92,252,.18)}
+.cardA.sel .spine{background:var(--accent)}
+.cardA.sel .kind{color:var(--accent)}
+.cardA.sel .hintA{opacity:1;max-height:16px}
+.cardA.sel .hintA::after{content:" · 阅读中"}
+
+/* ════════ 方案 B · 纸签极简卡 ════════
+   主张：画布是知识的舞台，内容节点退后一步当「素材签」。
+   去掉一切边框噪音，只留纸面 + 阴影；书名是唯一主角，作者与格式合并为一行 meta。
+   悬停整卡微浮起并亮出 accent 下划线，选中 = 标题换 accent 色 + 底部细条。*/
+.cardB{width:178px;background:#fff;border-radius:12px;padding:13px 15px 12px;cursor:pointer;position:relative;box-shadow:0 1px 2px rgba(22,22,26,.05),0 4px 14px rgba(22,22,26,.05);transition:box-shadow .18s,transform .18s}
+.cardB::after{content:"";position:absolute;left:15px;right:15px;bottom:0;height:2.5px;border-radius:3px 3px 0 0;background:transparent;transition:background .18s}
+.cardB .t{font-size:13px;font-weight:700;letter-spacing:-.015em;line-height:1.32;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;transition:color .18s}
+.cardB .meta{font-size:10.5px;color:var(--ink3);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cardB .meta b{color:var(--ink2);font-weight:600}
+.cardB .hintB{position:absolute;left:50%;transform:translateX(-50%) translateY(2px);bottom:-24px;font-size:10px;color:#fff;background:rgba(22,22,26,.78);padding:3px 9px;border-radius:99px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s}
+.cardB:hover{transform:translateY(-2px);box-shadow:0 2px 4px rgba(22,22,26,.06),0 10px 26px rgba(22,22,26,.10)}
+.cardB:hover::after{background:var(--bd)}
+.cardB:hover .hintB{opacity:1;transform:translateX(-50%) translateY(0)}
+.cardB.sel .t{color:var(--accent)}
+.cardB.sel::after{background:var(--accent)}
+.cardB.sel{box-shadow:0 2px 4px rgba(124,92,252,.08),0 10px 26px rgba(124,92,252,.16)}
+
+/* ════════ 方案 C · 封面信息卡 ════════
+   主张：内容节点是「阅读入口」，应携带封面缩略 + 阅读进度，
+   一眼回答「这是哪本、读到哪了」。双击提示由底部进度条悬停时让位。*/
+.cardC{width:208px;background:#fff;border:1px solid var(--bd);border-radius:12px;cursor:pointer;overflow:hidden;box-shadow:0 1px 3px rgba(22,22,26,.06);transition:box-shadow .18s,transform .18s,border-color .18s}
+.cardC .row{display:flex;gap:11px;padding:11px 12px 9px}
+.cardC .cover{width:34px;height:48px;border-radius:5px;flex-shrink:0;background:linear-gradient(160deg,#3b3870,#191736);display:flex;align-items:center;justify-content:center;color:#cdc3ff;font-size:8px;font-weight:800;letter-spacing:.04em;text-align:center;line-height:1.3;box-shadow:inset -2px 0 4px rgba(0,0,0,.35)}
+.cardC .cover.green{background:linear-gradient(160deg,#2c5d46,#12281e);color:#bfe8cf}
+.cardC .info{min-width:0;padding-top:1px}
+.cardC .t{font-size:12.5px;font-weight:650;letter-spacing:-.01em;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cardC .a{font-size:10.5px;color:var(--ink2);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cardC .foot{display:flex;align-items:center;gap:8px;padding:0 12px 10px}
+.cardC .bar{flex:1;height:3px;border-radius:2px;background:#ededf1;overflow:hidden}
+.cardC .bar i{display:block;height:100%;border-radius:2px;background:var(--accent);transition:background .18s}
+.cardC .pct{font-size:10px;color:var(--ink3);font-variant-numeric:tabular-nums}
+.cardC .hintC{font-size:10px;color:var(--accent);font-weight:600;white-space:nowrap;max-width:0;opacity:0;overflow:hidden;transition:max-width .2s,opacity .2s}
+.cardC:hover{transform:translateY(-1px);border-color:#d8d4ee;box-shadow:0 8px 22px rgba(22,22,26,.10)}
+.cardC:hover .hintC{max-width:90px;opacity:1}
+.cardC.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 8px 22px rgba(124,92,252,.16)}
+.cardC.sel .pct{color:var(--accent);font-weight:700}
+
+/* 对比备注 */
+.notes{background:#fff;border:1px solid var(--bd);border-radius:16px;padding:20px 22px}
+.notes h3{font-size:14px;margin-bottom:12px}
+.notes table{width:100%;border-collapse:collapse;font-size:12.5px}
+.notes th{text-align:left;font-size:11px;color:var(--ink3);font-weight:600;padding:6px 10px;border-bottom:1px solid var(--bd)}
+.notes td{padding:9px 10px;border-bottom:1px solid #f1f1f4;color:var(--ink2);line-height:1.55;vertical-align:top}
+.notes td:first-child{font-weight:700;color:var(--ink);white-space:nowrap}
+.notes tr:last-child td{border-bottom:none}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>内容节点样式 · 三方案</h1>
+  <p class="lead">每个方案展示 默认 / 悬停 / 选中（阅读面板打开） 三个状态，底部为同屏对比表。三案共用现有紫色主题与圆角体系，可直接替换现有 ContentNode 实现。把鼠标移到「悬停」列的卡片上可看真实悬停动效。</p>
+
+  <!-- ════════ 方案 A ════════ -->
+  <div class="scheme">
+    <div class="scheme-head">
+      <span class="tag">A</span><h2>微缩书脊卡</h2>
+      <p>内容节点「像一本书」：左侧书脊条承载状态色，悬停书脊变厚似被抽出，提示语仅悬停浮现。安静、有实体隐喻。</p>
+    </div>
+    <div class="canvas">
+      <div class="slot"><span class="lbl">默认</span>
+        <div class="cardA"><div class="spine"></div><div class="bodyA">
+          <div class="kind"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 016.5 17H20V4H6.5A2.5 2.5 0 004 6.5z"/></svg>书籍</div>
+          <div class="t">The Busy Brain Cure</div><div class="a">Romie Mushtaq</div>
+          <div class="hintA">双击打开阅读 →</div>
+        </div></div>
+      </div>
+      <div class="slot"><span class="lbl">悬停（移上来试）</span>
+        <div class="cardA"><div class="spine"></div><div class="bodyA">
+          <div class="kind"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 016.5 17H20V4H6.5A2.5 2.5 0 004 6.5z"/></svg>书籍</div>
+          <div class="t">The Busy Brain Cure</div><div class="a">Romie Mushtaq</div>
+          <div class="hintA">双击打开阅读 →</div>
+        </div></div>
+      </div>
+      <div class="slot"><span class="lbl">选中 · 阅读中</span>
+        <div class="cardA sel"><div class="spine"></div><div class="bodyA">
+          <div class="kind"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 016.5 17H20V4H6.5A2.5 2.5 0 004 6.5z"/></svg>书籍</div>
+          <div class="t">The Busy Brain Cure</div><div class="a">Romie Mushtaq</div>
+          <div class="hintA">双击打开阅读 →</div>
+        </div></div>
+      </div>
+      <div class="slot"><span class="lbl">文章类内容</span>
+        <div class="cardA"><div class="spine" style="background:#cfd9d2"></div><div class="bodyA">
+          <div class="kind"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg>文章</div>
+          <div class="t">强到不敢直接给人用的 Claude Fable 5 模型发布</div><div class="a">网页文章</div>
+          <div class="hintA">双击打开阅读 →</div>
+        </div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ════════ 方案 B ════════ -->
+  <div class="scheme">
+    <div class="scheme-head">
+      <span class="tag">B</span><h2>纸签极简卡</h2>
+      <p>内容节点退后当「素材签」，零边框零图标，书名唯一主角；提示语做成悬停气泡完全离开卡面。画布上最安静的一案，与概念节点区分度最低。</p>
+    </div>
+    <div class="canvas" style="padding-bottom:56px">
+      <div class="slot"><span class="lbl">默认</span>
+        <div class="cardB">
+          <div class="t">The Busy Brain Cure</div>
+          <div class="meta"><b>书籍</b> · Romie Mushtaq</div>
+          <div class="hintB">双击打开阅读</div>
+        </div>
+      </div>
+      <div class="slot"><span class="lbl">悬停（移上来试）</span>
+        <div class="cardB">
+          <div class="t">The Busy Brain Cure</div>
+          <div class="meta"><b>书籍</b> · Romie Mushtaq</div>
+          <div class="hintB">双击打开阅读</div>
+        </div>
+      </div>
+      <div class="slot"><span class="lbl">选中 · 阅读中</span>
+        <div class="cardB sel">
+          <div class="t">The Busy Brain Cure</div>
+          <div class="meta"><b>书籍</b> · Romie Mushtaq · 阅读中</div>
+          <div class="hintB">双击打开阅读</div>
+        </div>
+      </div>
+      <div class="slot"><span class="lbl">文章类内容</span>
+        <div class="cardB">
+          <div class="t">强到不敢直接给人用的 Claude Fable 5 模型发布</div>
+          <div class="meta"><b>文章</b> · 网页</div>
+          <div class="hintB">双击打开阅读</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ════════ 方案 C ════════ -->
+  <div class="scheme">
+    <div class="scheme-head">
+      <span class="tag">C</span><h2>封面信息卡</h2>
+      <p>内容节点是「阅读入口」：真实封面缩略 + 阅读进度条，一眼回答「哪本书、读到哪」。信息最足，体积也最大，多书主题下视觉权重偏高。</p>
+    </div>
+    <div class="canvas">
+      <div class="slot"><span class="lbl">默认</span>
+        <div class="cardC">
+          <div class="row"><div class="cover">THE BUSY BRAIN CURE</div>
+            <div class="info"><div class="t">The Busy Brain Cure</div><div class="a">Romie Mushtaq</div></div></div>
+          <div class="foot"><div class="bar"><i style="width:34%"></i></div><span class="pct">34%</span><span class="hintC">双击阅读 →</span></div>
+        </div>
+      </div>
+      <div class="slot"><span class="lbl">悬停（移上来试）</span>
+        <div class="cardC">
+          <div class="row"><div class="cover">THE BUSY BRAIN CURE</div>
+            <div class="info"><div class="t">The Busy Brain Cure</div><div class="a">Romie Mushtaq</div></div></div>
+          <div class="foot"><div class="bar"><i style="width:34%"></i></div><span class="pct">34%</span><span class="hintC">双击阅读 →</span></div>
+        </div>
+      </div>
+      <div class="slot"><span class="lbl">选中 · 阅读中</span>
+        <div class="cardC sel">
+          <div class="row"><div class="cover">THE BUSY BRAIN CURE</div>
+            <div class="info"><div class="t">The Busy Brain Cure</div><div class="a">Romie Mushtaq</div></div></div>
+          <div class="foot"><div class="bar"><i style="width:34%"></i></div><span class="pct">34%</span><span class="hintC">双击阅读 →</span></div>
+        </div>
+      </div>
+      <div class="slot"><span class="lbl">文章类内容（无进度）</span>
+        <div class="cardC">
+          <div class="row"><div class="cover green">WEB</div>
+            <div class="info"><div class="t">强到不敢直接给人用的 Claude Fable 5 模型发布</div><div class="a">网页文章</div></div></div>
+          <div class="foot"><div class="bar"><i style="width:0%"></i></div><span class="pct">未读</span><span class="hintC">双击阅读 →</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 对比 -->
+  <div class="notes">
+    <h3>同屏对比</h3>
+    <table>
+      <tr><th></th><th>性格</th><th>信息量</th><th>画布上的视觉权重</th><th>实现成本</th></tr>
+      <tr><td>A · 微缩书脊卡</td><td>有书的实体隐喻，安静但有身份感</td><td>类型 + 书名 + 作者</td><td>中。书脊色可按内容类型区分</td><td>低，纯样式替换</td></tr>
+      <tr><td>B · 纸签极简卡</td><td>最克制，让概念节点当主角</td><td>书名 + 一行 meta</td><td>最低。多书主题不喧宾夺主</td><td>最低</td></tr>
+      <tr><td>C · 封面信息卡</td><td>最像「阅读入口」，信息最完整</td><td>封面 + 书名 + 作者 + 进度</td><td>最高。三本书以上时画布偏重</td><td>中，需接封面图与进度数据</td></tr>
+    </table>
+  </div>
+</div>
+</body>
+</html>
