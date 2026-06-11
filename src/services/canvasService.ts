@@ -83,11 +83,18 @@ export interface CanvasCluster {
   createdAt: number;
 }
 
+/** 节点类型（BEV-190）：'concept' = 概念/知识节点（现状全部）；'content' = 内容节点（指向一本书，双击打开阅读） */
+export type CanvasNodeType = 'concept' | 'content';
+
 export interface CanvasNode {
   id: string;
   /** 锚点（多态）：book 锚节点填 bookId，project 锚节点（归纳）填 projectId，恰好一个非空 */
   bookId: string | null;
   projectId: string | null;
+  /** 节点类型（BEV-190）：缺省视为 'concept'；'content' 节点不入簇、不框选、不连线 */
+  nodeType?: CanvasNodeType;
+  /** 内容节点指向的书（仅 nodeType='content' 时有值） */
+  contentBookId?: string | null;
   clusterId: string | null;
   label: string;
   /** 富节点结构化详情；null = 迁移前旧节点（渲染层回退小标签）*/
@@ -139,6 +146,7 @@ interface ClusterRow {
 interface NodeRow {
   id: string; book_id: string | null; project_id: string | null; cluster_id: string | null; label: string;
   detail_json: string | null; node_source: string | null; derived_from_node_id: string | null;
+  node_type: string | null; content_book_id: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface EdgeRow {
@@ -263,6 +271,9 @@ const toNode = (r: NodeRow): CanvasNode => ({
   id: r.id, bookId: r.book_id, projectId: r.project_id, clusterId: r.cluster_id, label: r.label,
   detail: parseNodeDetail(r.detail_json), nodeSource: toEntitySource(r.node_source),
   derivedFromNodeId: r.derived_from_node_id,
+  // BEV-190：脏值/旧行回落 'concept'，content 节点必须带 content_book_id 才算数
+  nodeType: r.node_type === 'content' && r.content_book_id ? 'content' : 'concept',
+  contentBookId: r.content_book_id,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toEdge = (r: EdgeRow): CanvasEdge => ({
@@ -642,6 +653,57 @@ export async function insertNode(node: CanvasNode): Promise<void> {
     [node.id, node.bookId, node.projectId, node.clusterId, node.label, node.detail ? JSON.stringify(node.detail) : null,
      node.nodeSource, node.positionX, node.positionY, node.positionLocked ? 1 : 0, node.createdAt],
   );
+}
+
+/**
+ * 内容节点 ensure（BEV-190 / 阶段一，验收修复后升级为「双向对账」）：
+ * 进入主题画布时，让 live 内容节点与项目成员书严格一一对应——
+ *  1. 成员书缺节点 → 补建；
+ *  2. 节点指向的书不在成员名单（书被删除 / 删后重导致 id 更换 / 移出主题）→ 软删收走（幽灵节点）；
+ *  3. 同一本书有多张卡（历史竞态产物）→ 只留最早一张，其余软删。
+ * 摆位：新建的排成横排（y=-240，与概念簇区分开），positionLocked=1 不参与簇自动摆放；
+ * 用户拖动后走现有 updateNodePosition 持久化。返回是否有变更（供调用方决定要不要重载画布）。
+ */
+export async function ensureContentNodes(
+  projectId: string,
+  books: Array<{ id: string; title: string }>,
+): Promise<boolean> {
+  if (!isTauri()) return false;
+  const db = await getDb();
+  const rows = await db.select<Array<{ id: string; content_book_id: string }>>(
+    `SELECT id, content_book_id FROM canvas_nodes
+      WHERE project_id = ? AND node_type = 'content' AND is_deleted = 0 AND content_book_id IS NOT NULL
+      ORDER BY created_at`,
+    [projectId],
+  );
+  const memberIds = new Set(books.map(b => b.id));
+  // 收走：幽灵（书不在成员名单）+ 重复（同书第二张起）
+  const seen = new Set<string>();
+  const staleIds: string[] = [];
+  for (const r of rows) {
+    if (!memberIds.has(r.content_book_id) || seen.has(r.content_book_id)) staleIds.push(r.id);
+    else seen.add(r.content_book_id);
+  }
+  if (staleIds.length > 0) {
+    const ph = staleIds.map(() => '?').join(',');
+    await execWithRetry(db, `UPDATE canvas_nodes SET is_deleted = 1 WHERE id IN (${ph})`, staleIds);
+  }
+  // 补建缺的
+  const missing = books.filter(b => !seen.has(b.id));
+  const now = Date.now();
+  let i = seen.size; // 接着保留下来的往右排，避免补建时叠在第一格
+  for (const b of missing) {
+    await execWithRetry(
+      db,
+      `INSERT INTO canvas_nodes
+         (id, book_id, project_id, cluster_id, label, detail_json, node_source,
+          node_type, content_book_id, position_x, position_y, position_locked, created_at)
+       VALUES (?, NULL, ?, NULL, ?, NULL, 'user', 'content', ?, ?, ?, 1, ?)`,
+      [crypto.randomUUID(), projectId, b.title, b.id, i * 210, -240, now],
+    );
+    i += 1;
+  }
+  return staleIds.length > 0 || missing.length > 0;
 }
 
 /**

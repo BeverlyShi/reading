@@ -24,6 +24,7 @@ import { FullscreenOverlay } from '@/components/FullscreenOverlay';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { useLensStore } from '@/stores/lensStore';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
+import type { CanvasScope } from '@/services/canvasService';
 import type { Citation } from '@/services/aiChatService';
 import { ResizeHandle } from '@/components/ResizeHandle';
 import { usePanelWidthStore, PANEL_DEFAULT } from '@/stores/panelWidthStore';
@@ -82,12 +83,21 @@ function getReaderHeight(el: HTMLDivElement | null): number {
 }
 // ── Main component ─────────────────────────────────────────────────────────
 
-export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchBook, onPromoted }: {
+export function ReaderPage({ bookId, projectId, openPanorama, embedded, canvasScope: canvasScopeProp2, onClose, onSwitchBook, onPromoted }: {
   bookId: string;
   /** 项目上下文（BEV-176 / B-2）：从项目进入时携带，驱动面包屑项目态 + 看全景 + 切换器项目来源 */
   projectId?: string;
   /** 进入即落全景（BEV-160）：从内容库/项目列表「进入项目 / 展开研究」进来时为 true，落项目全景而非某本书阅读页 */
   openPanorama?: boolean;
+  /**
+   * 嵌入模式（BEV-190 / 阶段一）：作为画布主壳 CanvasWorkspacePage 的右侧阅读面板渲染。
+   * 隐藏与画布主壳职责重叠的 UI（画布按钮/面板、加入项目、看全景、项目面包屑、解散项目、脑图入口），
+   * 容器尺寸从 h-screen 改 h-full 适配父容器；左栏 AI 对话保留但默认收起。
+   * onClose 在嵌入模式下 = 关闭阅读面板（回纯画布）。
+   */
+  embedded?: boolean;
+  /** 嵌入模式下左栏对话的画布范围（BEV-190）：主壳传 project 镜头，提炼落项目画布、不劫持全局范围 */
+  canvasScope?: CanvasScope;
   onClose: () => void;
   /** 项目内切换到另一本成员书（书籍切换器） */
   onSwitchBook?: (bookId: string) => void;
@@ -549,7 +559,8 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
     if (panelReady) pendingPanoramaRef.current = false;
   }, [projectId, panelReady, book?.id, switchToPanorama, showRightPanel]);
 
-  const [leftPanelOpen, setLeftPanelOpen] = useState(true);
+  // 嵌入模式默认收起左栏对话（320px 起步的面板里先把书页给足；按钮仍在，随时可开）
+  const [leftPanelOpen, setLeftPanelOpen] = useState(!embedded);
 
   // S3（BEV-130）：画布富节点「来自对话」请求滚动定位 → 确保左栏对话可见
   // （ChatPanel 始终挂载但关闭时宽度为 0，不开则用户看不到定位结果）。滚动/高亮由 ChatPanel 消费信号完成。
@@ -843,7 +854,7 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
   // ── Edge cases ────────────────────────────────────────────────────────────
   if (!book) {
     return (
-      <div className="flex h-screen items-center justify-center bg-background">
+      <div className={cn('flex items-center justify-center bg-background', embedded ? 'h-full' : 'h-screen')}>
         <span className="text-muted-foreground text-sm">书籍不存在</span>
       </div>
     );
@@ -898,8 +909,8 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
     <span className="text-sm font-medium text-foreground/80 truncate max-w-[45%]">{book.title}</span>
   );
 
-  // 画布拖拽手柄（看全景铺满时不可拖）
-  const canvasResizeHandleNode = panelOpen && activeRightPanel === 'canvas' && !panoActive ? (
+  // 画布拖拽手柄（看全景铺满时不可拖；嵌入模式下画布归外层主壳，整组隐藏）
+  const canvasResizeHandleNode = !embedded && panelOpen && activeRightPanel === 'canvas' && !panoActive ? (
     <ResizeHandle
       panel="right"
       width={rightWidth}
@@ -910,8 +921,8 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
     />
   ) : null;
 
-  // 画布面板（看全景 flex-1 铺满；否则定宽可拖）
-  const canvasPanelNode = panelOpen && activeRightPanel === 'canvas' ? (
+  // 画布面板（看全景 flex-1 铺满；否则定宽可拖；嵌入模式恒隐藏）
+  const canvasPanelNode = !embedded && panelOpen && activeRightPanel === 'canvas' ? (
     <div
       style={panoActive ? undefined : { width: rightWidth }}
       className={cn(
@@ -977,8 +988,8 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
     </div>
   ) : null;
 
-  // 画布全屏 overlay
-  const canvasFullscreenNode = (
+  // 画布全屏 overlay（嵌入模式无画布入口，不渲染）
+  const canvasFullscreenNode = embedded ? null : (
     <FullscreenOverlay open={canvasFullscreen} title="画布" cover="window" onClose={() => setCanvasFullscreen(false)}>
       <ConversationCanvas bookId={book.id} scope={canvasScopeProp} onReadSource={handleReadSource} />
     </FullscreenOverlay>
@@ -1005,40 +1016,44 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
 
   if (book.format !== 'epub') {
     return (
-      <div className="flex h-screen flex-col bg-background text-foreground">
+      <div className={cn('flex flex-col bg-background text-foreground', embedded ? 'h-full' : 'h-screen')}>
         {/* ── Top bar ────────────────────────────────────────────────────── */}
         <div
-          data-tauri-drag-region
+          {...(embedded ? {} : { 'data-tauri-drag-region': true })}
           className="h-11 flex items-center relative shrink-0 border-b border-border/40 px-3 gap-2 select-none"
         >
           <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={onClose}>
             <ChevronLeft className="h-4 w-4" />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 shrink-0"
-            onClick={() => setLeftPanelOpen(o => !o)}
-            title="AI 对话"
-          >
-            {leftPanelOpen
-              ? <PanelLeftClose className="h-[15px] w-[15px]" />
-              : <PanelLeftOpen className="h-[15px] w-[15px]" />
-            }
-          </Button>
+          {!embedded && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 shrink-0"
+              onClick={() => setLeftPanelOpen(o => !o)}
+              title="AI 对话"
+            >
+              {leftPanelOpen
+                ? <PanelLeftClose className="h-[15px] w-[15px]" />
+                : <PanelLeftOpen className="h-[15px] w-[15px]" />
+              }
+            </Button>
+          )}
           <div className="absolute inset-x-0 flex items-center justify-center pointer-events-none">
             {titleCenterNode}
           </div>
           <div className="absolute right-3 flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'canvas' && 'text-primary')}
-              onClick={handleCanvasClick}
-              title="画布"
-            >
-              <Layers className="h-[15px] w-[15px]" />
-            </Button>
+            {!embedded && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'canvas' && 'text-primary')}
+                onClick={handleCanvasClick}
+                title="画布"
+              >
+                <Layers className="h-[15px] w-[15px]" />
+              </Button>
+            )}
             {/* Settings only for article format */}
             {book.format === 'article' && (
               <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
@@ -1071,29 +1086,33 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
         {/* ── Content area ───────────────────────────────────────────────── */}
         <div ref={contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
 
-          {/* ── Left AI Chat panel ──────────────────────────────────────── */}
-          <div
-            className={cn(
-              'shrink-0 border-r border-border/40 bg-background overflow-hidden flex flex-col',
-              !resizing && 'transition-[width] duration-200 ease-in-out',
-            )}
-            style={{ width: leftPanelOpen ? leftWidth : 0 }}
-          >
-            <div style={{ width: leftWidth }} className="h-full flex flex-col">
-              <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-                <ChatPanel initialContext={inspiredText} book={book} currentChapter={chapterLabel} onJumpToCitation={handleCitationJump} />
+          {/* ── Left AI Chat panel（嵌入模式不渲染：对话职责归画布主壳的研究助手，BEV-190）── */}
+          {!embedded && (
+            <>
+              <div
+                className={cn(
+                  'shrink-0 border-r border-border/40 bg-background overflow-hidden flex flex-col',
+                  !resizing && 'transition-[width] duration-200 ease-in-out',
+                )}
+                style={{ width: leftPanelOpen ? leftWidth : 0 }}
+              >
+                <div style={{ width: leftWidth }} className="h-full flex flex-col">
+                  <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+                    <ChatPanel initialContext={inspiredText} book={book} currentChapter={chapterLabel} canvasScope={canvasScopeProp2} onJumpToCitation={handleCitationJump} />
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
-          {leftPanelOpen && (
-            <ResizeHandle
-              panel="left"
-              width={leftWidth}
-              onResize={setLeftWidth}
-              onCommit={persistPanelWidths}
-              onReset={resetLeftWidth}
-              onActiveChange={setResizing}
-            />
+              {leftPanelOpen && (
+                <ResizeHandle
+                  panel="left"
+                  width={leftWidth}
+                  onResize={setLeftWidth}
+                  onCommit={persistPanelWidths}
+                  onReset={resetLeftWidth}
+                  onActiveChange={setResizing}
+                />
+              )}
+            </>
           )}
 
           <div
@@ -1148,7 +1167,7 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
                 containerHeight={getReaderHeight(contentAreaRef.current)}
                 theme={theme}
                 onTranslate={handleActionBarTranslate}
-                onInspire={() => handleInspire(bubble.selectedText)}
+                onInspire={embedded ? undefined : () => handleInspire(bubble.selectedText)}
                 onSave={handleActionBarSave}
               />
             )}
@@ -1203,7 +1222,7 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
 
   return (
     <div
-      className={cn('flex flex-col h-screen', theme === 'dark' && 'dark')}
+      className={cn('flex flex-col', embedded ? 'h-full' : 'h-screen', theme === 'dark' && 'dark')}
       style={{
         '--background': themeBg,
         '--foreground': THEME_COLORS[theme].fg,
@@ -1214,7 +1233,7 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
 
       {/* ── Title bar ──────────────────────────────────────────────────── */}
       <div
-        data-tauri-drag-region
+        {...(embedded ? {} : { 'data-tauri-drag-region': true })}
         className={cn(
           'h-11 flex items-center relative shrink-0 border-b border-border/40 px-3 gap-2 select-none',
           'transition-all duration-300 ease-in-out overflow-hidden',
@@ -1238,19 +1257,21 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
           <List className="h-[15px] w-[15px]" />
         </Button>
 
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 shrink-0"
-          style={glassIconStyle}
-          onClick={() => setLeftPanelOpen(o => !o)}
-          title="AI 对话"
-        >
-          {leftPanelOpen
-            ? <PanelLeftClose className="h-[15px] w-[15px]" />
-            : <PanelLeftOpen className="h-[15px] w-[15px]" />
-          }
-        </Button>
+        {!embedded && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0"
+            style={glassIconStyle}
+            onClick={() => setLeftPanelOpen(o => !o)}
+            title="AI 对话"
+          >
+            {leftPanelOpen
+              ? <PanelLeftClose className="h-[15px] w-[15px]" />
+              : <PanelLeftOpen className="h-[15px] w-[15px]" />
+            }
+          </Button>
+        )}
 
         <div className="absolute inset-x-0 flex items-center justify-center pointer-events-none">
           {titleCenterNode}
@@ -1269,16 +1290,18 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
               <MoreHorizontal className="h-[15px] w-[15px]" />
             </Button>
           )}
-          <Button
-            variant="ghost"
-            size="icon"
-            className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'canvas' && 'text-primary')}
-            style={glassIconStyle}
-            onClick={handleCanvasClick}
-            title="画布"
-          >
-            <Layers className="h-[15px] w-[15px]" />
-          </Button>
+          {!embedded && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn('h-7 w-7 shrink-0', panelOpen && activeRightPanel === 'canvas' && 'text-primary')}
+              style={glassIconStyle}
+              onClick={handleCanvasClick}
+              title="画布"
+            >
+              <Layers className="h-[15px] w-[15px]" />
+            </Button>
+          )}
           <Sheet
             open={settingsOpen}
             onOpenChange={(open) => {
@@ -1327,35 +1350,39 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
       {/* ── Content area (reader + mindmap panel side by side) ─────────── */}
       <div ref={contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
 
-      {/* ── Left AI Chat panel ──────────────────────────────────────────── */}
-      <div
-        className={cn(
-          'shrink-0 border-r border-border/40 bg-background overflow-hidden flex flex-col',
-          !resizing && 'transition-[width] duration-200 ease-in-out',
-        )}
-        style={{ width: leftPanelOpen ? leftWidth : 0 }}
-      >
-        <div style={{ width: leftWidth }} className="h-full flex flex-col">
-          {/* AC4：进阅读时左栏系统消息明示范围收窄（数秒自动消失；全景下不显示） */}
-          {lensNotice && canvasScope !== 'project' && (
-            <div className="shrink-0 px-3 py-2 border-b border-border/40 bg-primary/[0.05] text-[11.5px] text-foreground/70 flex items-center gap-1.5">
-              <BookOpen className="h-3 w-3 text-primary shrink-0" /> {lensNotice}
+      {/* ── Left AI Chat panel（嵌入模式不渲染：对话职责归画布主壳的研究助手，BEV-190）── */}
+      {!embedded && (
+        <>
+          <div
+            className={cn(
+              'shrink-0 border-r border-border/40 bg-background overflow-hidden flex flex-col',
+              !resizing && 'transition-[width] duration-200 ease-in-out',
+            )}
+            style={{ width: leftPanelOpen ? leftWidth : 0 }}
+          >
+            <div style={{ width: leftWidth }} className="h-full flex flex-col">
+              {/* AC4：进阅读时左栏系统消息明示范围收窄（数秒自动消失；全景下不显示） */}
+              {lensNotice && canvasScope !== 'project' && (
+                <div className="shrink-0 px-3 py-2 border-b border-border/40 bg-primary/[0.05] text-[11.5px] text-foreground/70 flex items-center gap-1.5">
+                  <BookOpen className="h-3 w-3 text-primary shrink-0" /> {lensNotice}
+                </div>
+              )}
+              <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+                <ChatPanel initialContext={inspiredText} book={book} currentChapter={chapterLabel} canvasScope={canvasScopeProp2} onJumpToCitation={handleCitationJump} />
+              </div>
             </div>
-          )}
-          <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-            <ChatPanel initialContext={inspiredText} book={book} currentChapter={chapterLabel} onJumpToCitation={handleCitationJump} />
           </div>
-        </div>
-      </div>
-      {leftPanelOpen && (
-        <ResizeHandle
-          panel="left"
-          width={leftWidth}
-          onResize={setLeftWidth}
-          onCommit={persistPanelWidths}
-          onReset={resetLeftWidth}
-          onActiveChange={setResizing}
-        />
+          {leftPanelOpen && (
+            <ResizeHandle
+              panel="left"
+              width={leftWidth}
+              onResize={setLeftWidth}
+              onCommit={persistPanelWidths}
+              onReset={resetLeftWidth}
+              onActiveChange={setResizing}
+            />
+          )}
+        </>
       )}
 
       {/* ── Reader area（看全景时收起：原型 bev-133，中栏 flex:0 + 画布铺满）── */}
@@ -1510,7 +1537,7 @@ export function ReaderPage({ bookId, projectId, openPanorama, onClose, onSwitchB
             containerHeight={getReaderHeight(readerAreaRef.current)}
             theme={theme}
             onTranslate={handleActionBarTranslate}
-            onInspire={() => handleInspire(bubble.selectedText)}
+            onInspire={embedded ? undefined : () => handleInspire(bubble.selectedText)}
             onSave={handleActionBarSave}
           />
         )}

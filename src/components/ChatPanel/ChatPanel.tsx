@@ -28,7 +28,7 @@ import {
 } from '@/components/ui/dialog';
 import { extractLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
 import { isMessageExtracted, messageClusterHasUserEdits } from '@/services/canvasService';
-import type { CanvasCluster, CanvasNode, CanvasEdge } from '@/services/canvasService';
+import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { layoutCluster } from '@/components/ConversationCanvas/canvasLayout';
 import type { Book } from '@/types/book';
@@ -37,6 +37,11 @@ interface ChatPanelProps {
   initialContext: string | null;
   book: Book;
   currentChapter: string;
+  /**
+   * 画布范围（BEV-190）：画布主壳/嵌入阅读面板传 project 镜头——载入与提炼落库都锚项目，
+   * 不再把全局画布劫持回 book 镜头。缺省 = book 镜头（现有 ReaderPage 行为不变）。
+   */
+  canvasScope?: CanvasScope;
   /** BEV-155：点击回答里的原文引用角标 / 来源列表项 → 跳转并高亮对应原文片段 */
   onJumpToCitation?: (citation: Citation) => void;
 }
@@ -88,7 +93,7 @@ function precedingQuestion(list: AIChatMessage[], aiMessageId: string): string {
   return prev.role === 'user' ? prev.content : '';
 }
 
-export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitation }: ChatPanelProps) {
+export function ChatPanel({ initialContext, book, currentChapter, canvasScope, onJumpToCitation }: ChatPanelProps) {
   const [messages, setMessages] = useState<AIChatMessage[]>([]);
   const [contextText, setContextText] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -107,6 +112,7 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
   const [pendingReextract, setPendingReextract] = useState<AIChatMessage | null>(null);
 
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
+  const loadScope = useCanvasStore(s => s.loadScope);
   const addCluster = useCanvasStore(s => s.addCluster);
   const removeCluster = useCanvasStore(s => s.removeCluster);
   const addEdge = useCanvasStore(s => s.addEdge);
@@ -144,10 +150,11 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
     loadHistory(book.id).then(setMessages);
   }, [book.id]);
 
-  // 载入画布数据（提炼后入库的簇）
+  // 载入画布数据（提炼后入库的簇）。BEV-190：主壳传入 project 镜头时载项目范围，不劫持回 book
   useEffect(() => {
-    loadCanvas(book.id);
-  }, [book.id, loadCanvas]);
+    if (canvasScope) void loadScope(canvasScope);
+    else loadCanvas(book.id);
+  }, [book.id, canvasScope, loadCanvas, loadScope]);
 
   // 切书：清空提炼落地态、撤销令牌与本轮提炼标记
   useEffect(() => {
@@ -319,6 +326,10 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
   ) => {
     const now = Date.now();
     const bookId = bookCtx.bookId;
+    // BEV-190：project 镜头下提炼产出锚项目（进项目全景可见）；否则按现状锚书
+    const anchorIds = canvasScope?.kind === 'project'
+      ? { bookId: null as string | null, projectId: canvasScope.id as string | null }
+      : { bookId, projectId: null as string | null };
     const clusterId = crypto.randomUUID();
     const st = useCanvasStore.getState();
 
@@ -328,8 +339,7 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
     const placeNear = !!(anchorNode && anchorCluster);
     const cluster: CanvasCluster = {
       id: clusterId,
-      bookId,
-      projectId: null,
+      ...anchorIds,
       sourceMessageId: message.id,
       sourceQuote: message.content.slice(0, 500),
       title: final.title?.trim() || null, // 簇主题：QA 对提炼所得（BEV-153）；空则未命名
@@ -342,14 +352,14 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
     // S4：dagre 簇内分层布局，入库时算好坐标持久化（与画布共用 layoutCluster → 所见即所存）
     const pos = layoutCluster(final.nodes, final.edges);
     const nodes: CanvasNode[] = final.nodes.map(n => ({
-      id: n.id, bookId, projectId: null, clusterId, label: n.label, detail: n.detail,
+      id: n.id, ...anchorIds, clusterId, label: n.label, detail: n.detail,
       nodeSource: 'ai',        // 提炼节点恒为 AI 来源
       derivedFromNodeId: null, // 书内提炼节点非派生副本
       positionX: pos[n.id]?.x ?? 0, positionY: pos[n.id]?.y ?? 0, positionLocked: false,
       createdAt: now,
     }));
     const edges: CanvasEdge[] = final.edges.map(e => ({
-      id: e.id, bookId, projectId: null,
+      id: e.id, ...anchorIds,
       sourceNodeId: e.sourceNodeId, targetNodeId: e.targetNodeId,
       sourceKind: 'node', targetKind: 'node',
       relationshipLabel: e.relationshipLabel, relationshipType: e.relationshipType,
@@ -377,7 +387,7 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
       const root = pickClusterRoot(final);
       if (root) {
         await addEdge({
-          id: crypto.randomUUID(), bookId, projectId: null,
+          id: crypto.randomUUID(), ...anchorIds,
           sourceNodeId: anchor!.nodeId, targetNodeId: root.id,
           sourceKind: 'node', targetKind: 'node',
           relationshipLabel: '追问', relationshipType: null,
@@ -387,7 +397,7 @@ export function ChatPanel({ initialContext, book, currentChapter, onJumpToCitati
     }
     setExtractedIds(prev => new Set(prev).add(message.id));
     setExtractUndo({ messageId: message.id, newClusterId: clusterId, replaced });
-  }, [bookCtx.bookId, addCluster, addEdge, removeCluster]);
+  }, [bookCtx.bookId, canvasScope, addCluster, addEdge, removeCluster]);
 
   // 提炼入口：直接抽取并落地（同一时间只允许一条），全程在来源回答的状态行展示进度
   const handleExtract = useCallback(async (message: AIChatMessage) => {

@@ -26,7 +26,8 @@ interface SelectionActionBarProps {
   theme: ReaderTheme;
   isTranslating?: boolean;
   onTranslate: () => void;
-  onInspire: () => void;
+  /** 缺省 = 隐藏灵感按钮（BEV-190 嵌入模式：阅读面板内无对话栏，接通研究助手留阶段三） */
+  onInspire?: () => void;
   onSave: () => void;
 }
 
@@ -156,27 +157,30 @@ export function SelectionActionBar({
           <span style={labelStyle}>翻译</span>
         </button>
 
-        {/* 分隔线 */}
-        <div style={dividerStyle} />
-
-        {/* 灵感按钮 */}
-        <button
-          style={btnStyle(isTranslating)}
-          onClick={onInspire}
-          onMouseEnter={e => {
-            if (!isTranslating)
-              (e.currentTarget as HTMLElement).style.background = isDark
-                ? 'rgba(255,255,255,0.08)'
-                : 'rgba(0,0,0,0.05)';
-          }}
-          onMouseLeave={e => {
-            (e.currentTarget as HTMLElement).style.background = 'transparent';
-          }}
-          title="灵感"
-        >
-          <Sparkles size={14} />
-          <span style={labelStyle}>灵感</span>
-        </button>
+        {/* 灵感按钮（onInspire 缺省时整组隐藏） */}
+        {onInspire && (
+          <>
+            {/* 分隔线 */}
+            <div style={dividerStyle} />
+            <button
+              style={btnStyle(isTranslating)}
+              onClick={onInspire}
+              onMouseEnter={e => {
+                if (!isTranslating)
+                  (e.currentTarget as HTMLElement).style.background = isDark
+                    ? 'rgba(255,255,255,0.08)'
+                    : 'rgba(0,0,0,0.05)';
+              }}
+              onMouseLeave={e => {
+                (e.currentTarget as HTMLElement).style.background = 'transparent';
+              }}
+              title="灵感"
+            >
+              <Sparkles size={14} />
+              <span style={labelStyle}>灵感</span>
+            </button>
+          </>
+        )}
 
         {/* 分隔线 */}
         <div style={dividerStyle} />

@@ -116,15 +116,15 @@ export async function getProjectStats(projectId: string): Promise<ProjectStats> 
       count(db, 'SELECT COUNT(*) AS n FROM project_books WHERE project_id = ?', [projectId]),
       // M 节点：与 loadProjectScope 的 node 过滤同口径（project 锚 ∪（成员 且 纳入），减 override）
       count(db,
-        `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND ${INCLUDED_NODE_FILTER}
+        `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND node_type != 'content' AND ${INCLUDED_NODE_FILTER}
            AND id NOT IN (SELECT original_node_id FROM project_node_overrides WHERE project_id = ?)`,
         [projectId, projectId, projectId, projectId]),
       count(db, `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND project_id = ? AND node_source = 'ai'`, [projectId]),
-      count(db, `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND project_id = ? AND node_source = 'user'`, [projectId]),
+      count(db, `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND node_type != 'content' AND project_id = ? AND node_source = 'user'`, [projectId]),
       count(db, 'SELECT COUNT(*) AS n FROM canvas_edges WHERE is_deleted = 0 AND project_id = ?', [projectId]),
       count(db, 'SELECT COUNT(*) AS n FROM canvas_clusters WHERE is_deleted = 0 AND project_id = ?', [projectId]),
       // 未接地（空项目卡）：project 锚、无书溯源的节点（MVP 口径）
-      count(db, `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND project_id = ? AND derived_from_node_id IS NULL AND node_source = 'user'`, [projectId]),
+      count(db, `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND node_type != 'content' AND project_id = ? AND derived_from_node_id IS NULL AND node_source = 'user'`, [projectId]),
     ]);
   return { sourceCount, nodeCount, synthCount, userNodeCount, crossEdgeCount, territoryCount, ungrounded, grounded: 0 };
 }

@@ -798,6 +798,19 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
         JOIN canvas_clusters c ON c.book_id = pb.book_id AND c.is_deleted = 0;
     `,
   },
+  {
+    // v24: 画布「内容节点」（BEV-190 / 阶段一）。主题画布上每本成员书一个可双击打开阅读的内容节点：
+    //  - node_type：'concept'（现有概念/知识节点，默认）| 'content'（新增内容节点）
+    //  - content_book_id：仅 node_type='content' 时有值，指向 books.id（节点锚 project_id，
+    //    与「book_id XOR project_id」CHECK 不冲突——内容节点是项目层对象，书只是它指向的内容）
+    //  追加式 ALTER，零迁移成本；现有插入语句均显式列名，新列走 DEFAULT，不受影响。
+    version: 24,
+    sql: `
+      ALTER TABLE canvas_nodes ADD COLUMN node_type TEXT NOT NULL DEFAULT 'concept';
+      ALTER TABLE canvas_nodes ADD COLUMN content_book_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_canvas_nodes_content_book ON canvas_nodes(content_book_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
