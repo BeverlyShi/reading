@@ -183,6 +183,24 @@
   }
 }
 
+/* BEV-180：AI 提问 Loading「极光胶囊」。
+   flow——胶囊内蓝→紫→青渐变横向流动；只动 background-position，GPU 加速。
+   miniPulse——3 个白点呼吸缩放；只动 transform / opacity。 */
+@keyframes flow {
+  0%   { background-position: 0% 50%; }
+  100% { background-position: 300% 50%; }
+}
+@keyframes miniPulse {
+  0%, 100% { opacity: .4; transform: scale(.7); }
+  50%      { opacity: 1;  transform: scale(1); }
+}
+
+/* 系统开启「减弱动态效果」时，流光与呼吸静止，降级为静态渐变胶囊。 */
+@media (prefers-reduced-motion: reduce) {
+  .aurora-flow,
+  .aurora-dot { animation: none !important; }
+}
+
 * {
   border-color: var(--border);
   outline-color: var(--ring);
