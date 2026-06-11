@@ -21,14 +21,14 @@ vi.mock('../parsers', () => ({ getParser: () => { throw new Error('not used in t
 vi.mock('../fileService', () => ({ getFileName: (p: string) => p.split('/').pop() ?? p }));
 vi.mock('../translationService', () => ({ getApiKey: async () => 'test-key' }));
 
-// DeepSeek mock：每次调用返回 nextAiTopic 指定的主题
-let nextAiTopic = '新主题X';
+// DeepSeek mock：每次调用返回 nextAiTopic 指定的主题（BEV-189 新三字段格式；null = 无法识别）
+let nextAiTopic: string | null = '新主题X';
 vi.mock('../httpClient', () => ({
   appFetch: async () => ({
     ok: true,
     json: async () => ({
       choices: [{ message: { content: JSON.stringify({
-        summary: '测试摘要', tags: ['t1'], topic: nextAiTopic, topic_is_new: true,
+        summary: '测试摘要', topic: nextAiTopic, isNew: true,
       }) } }],
     }),
   }),
@@ -239,5 +239,40 @@ describe('AI 重聚类硬约束（AC4）', () => {
     const rows = await db.select<Array<{ name: string; source: string }>>(
       "SELECT name, source FROM topics WHERE id = 't-sleep'");
     expect(rows[0]).toEqual({ name: 'Sleep', source: 'user' });
+  });
+
+  it('BEV-189 规则4：topic=null 时不建主题、书留未归类，但摘要照写', async () => {
+    const db = await getDb();
+    await seedBook(db, 'b-null', null, 'ai');
+    nextAiTopic = null;
+
+    const r = await runAi('b-null');
+
+    expect(r.topicId).toBeNull();
+    expect(await bookRow(db, 'b-null')).toEqual({ topic_id: null, topic_source: 'ai' });
+    const summary = await db.select<Array<{ ai_summary: string | null }>>(
+      "SELECT ai_summary FROM books WHERE id = 'b-null'");
+    expect(summary[0].ai_summary).toBe('测试摘要');
+  });
+});
+
+// ── BEV-189：扫描版 PDF 低信息量书名判断 ────────────────────────────────────
+
+describe('isLowInfoTitle（BEV-189 扫描版兜底分支）', () => {
+  it('低信息量：纯数字/日期、过短、通用词开头', async () => {
+    const { isLowInfoTitle } = await import('../bookService');
+    expect(isLowInfoTitle('扫描件_2024')).toBe(true);
+    expect(isLowInfoTitle('2024-01-15')).toBe(true);
+    expect(isLowInfoTitle('abc')).toBe(true);
+    expect(isLowInfoTitle('未命名文档')).toBe(true);
+    expect(isLowInfoTitle('Untitled 3')).toBe(true);
+    expect(isLowInfoTitle('document_final')).toBe(true);
+  });
+
+  it('有意义书名不误判', async () => {
+    const { isLowInfoTitle } = await import('../bookService');
+    expect(isLowInfoTitle('万历十五年')).toBe(false);
+    expect(isLowInfoTitle('认知觉醒')).toBe(false);
+    expect(isLowInfoTitle('Thinking, Fast and Slow')).toBe(false);
   });
 });

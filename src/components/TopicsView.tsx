@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ContentCard } from '@/components/ContentCard';
+import { useBookStore } from '@/stores/bookStore';
 import { DeleteTopicDialog } from '@/components/DeleteTopicDialog';
 import { DissolveProjectDialog } from '@/components/Workspace/DissolveProjectDialog';
 import {
@@ -241,6 +242,10 @@ export function TopicsView({
   onMoveToTopic, onNewTopicAndMove, onDeleteTopic,
   creating, onCreatingChange, onTopicsChanged,
 }: TopicsViewProps) {
+  // BEV-189：分类动效状态——暂存区极光呼吸 / slot-in 落组 / 新分组生长扫光
+  const classifyingIds = useBookStore(s => s.classifyingIds);
+  const arrivedIds = useBookStore(s => s.arrivedIds);
+  const bornTopicIds = useBookStore(s => s.bornTopicIds);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [dissolveId, setDissolveId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -374,9 +379,14 @@ export function TopicsView({
   // 有筛选生效时无命中的主题整卡隐藏；无筛选时空主题保留（显示移入引导，AC10）
   })).filter(r => (filtering ? r.books.length > 0 : true)), [topics, books, filteredBooks, projects, filtering]);
 
+  // BEV-189：分类中的书进顶部暂存区，不落「未归类」——未归类只收 AI 明确无法识别的书
+  const classifying = useMemo(
+    () => filteredBooks.filter(b => classifyingIds.has(b.id)),
+    [filteredBooks, classifyingIds],
+  );
   const unclassified = useMemo(
-    () => filteredBooks.filter(b => b.topicId == null),
-    [filteredBooks],
+    () => filteredBooks.filter(b => b.topicId == null && !classifyingIds.has(b.id)),
+    [filteredBooks, classifyingIds],
   );
 
   // 「展开研究 / 深入研究」：复用 BEV-176 升级逻辑（一主题一项目幂等）。
@@ -508,6 +518,7 @@ export function TopicsView({
         onNewTopicAndMove={onNewTopicAndMove}
         showPin
         compact
+        arriving={arrivedIds.has(b.id)}
       />
     </div>
   );
@@ -531,6 +542,27 @@ export function TopicsView({
         />
       )}
 
+      {/* BEV-189 暂存区：刚导入、AI 分类中的书停在这里（极光呼吸），不进未归类；清空后整区消失 */}
+      {classifying.length > 0 && (
+        <div className="rounded-2xl border-[1.5px] border-dashed border-[#5e5ce6]/45 bg-[#5e5ce6]/[0.03] p-4">
+          <div className="flex items-center gap-2 mb-2.5 text-[13px] font-[650] text-[#5e5ce6]">
+            <span className="w-[7px] h-[7px] rounded-full bg-[#5e5ce6] animate-pulse" />
+            刚导入 · AI 分类中
+          </div>
+          <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(232px, 1fr))' }}>
+            {classifying.map(b => (
+              <ContentCard
+                key={b.id}
+                book={b}
+                onOpen={onOpenBook}
+                compact
+                classifying
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* 主题卡列表 */}
       {rows.map(({ topic, books: topicBooks, total, project }) => (
         <div
@@ -542,6 +574,8 @@ export function TopicsView({
             dragOver === topic.id
               ? 'border-primary bg-primary/[0.03] ring-[3px] ring-primary/10'
               : draggingId ? 'border-primary/40' : 'border-border',
+            // BEV-189：AI 刚新建的主题——分组生长 + 一次性极光扫光
+            bornTopicIds.has(topic.id) && 'group-born group-shine',
           )}
         >
           <div className="flex items-center gap-2.5 mb-1">
@@ -574,6 +608,10 @@ export function TopicsView({
             )}
             <span className="text-[12px] text-muted-foreground tabular-nums shrink-0">{total} 项</span>
             <SourceChip source={topic.source} />
+            {/* BEV-189：AI 刚创建的主题——「新」角标，2s 后随 bornTopicIds 清除 */}
+            {bornTopicIds.has(topic.id) && (
+              <span className="chip-stamp text-[9px] font-bold text-violet-600 dark:text-violet-400 bg-violet-500/12 rounded px-1.5 py-px shrink-0">新</span>
+            )}
             {renamingId !== topic.id && (
               <>
                 <button

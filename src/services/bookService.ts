@@ -3,7 +3,7 @@ import { isTauri } from './env';
 import { getDb } from './db';
 import { getParser } from './parsers';
 import { getFileName } from './fileService';
-import { enqueueLightweightAi, type LightweightAiResult } from './lightweightAiService';
+import { enqueueLightweightAi, stripHtml, type LightweightAiResult } from './lightweightAiService';
 import type { ParseSource } from './parsers/base';
 import type { Book, BookProgress, ReaderSettings, ReaderTheme, Topic, TopicSource } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
@@ -74,6 +74,20 @@ function toBook(row: BookRow, progress?: ProgressRow): Book {
   };
 }
 
+// ── BEV-189：扫描版 PDF 书名信息量判断 ─────────────────────────────────────
+// 低信息量书名不值得让 AI 猜主题（猜出来大概率是错的，比留在未归类更糟）。
+// 满足任一条件即视为低信息量：纯数字/日期格式、长度 < 4 个字符、通用词开头。
+const LOW_INFO_PREFIXES = ['扫描件', '文档', '未命名', 'scan', 'untitled', 'document', 'img', 'doc'];
+
+export function isLowInfoTitle(title: string): boolean {
+  const t = title.trim();
+  if (t.length < 4) return true;
+  // 纯数字/日期/序号（允许分隔符：- _ . 空格）
+  if (/^[\d\-_.\s年月日]+$/.test(t)) return true;
+  const lower = t.toLowerCase();
+  return LOW_INFO_PREFIXES.some(p => lower.startsWith(p));
+}
+
 // ── Public API ─────────────────────────────────────────────────────────────
 
 export async function getAllBooks(): Promise<Book[]> {
@@ -131,46 +145,79 @@ export async function importBook(
        parsed.coverData, parsed.format, JSON.stringify(parsed.toc), now, sourceUrl]
     );
 
-    // ── quickParse 完成后立即触发 lightweight AI ─────────────────────────────
-    // Article：rawText 是完整正文
-    // EPUB：seedText 是书名 + 作者 + 目录章节标题（无 item.load()，无 ReadableStream 风险）
-    // PDF：quickParse 无正文，等 deepParse 完成后触发
+    // ── 轻量 AI 触发策略（BEV-189 一段式）──────────────────────────────────
+    // Article：quickParse 即有完整正文，立即触发
+    // EPUB / PDF：等 deepParse 完成后用更丰富的种子文本一次性触发，用户只看到最终分类
     if (parsed.rawText) {
       await db.execute(
         'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
         [id, parsed.rawText],
       ).catch(err => console.warn('[content_raw article]', err));
-      console.log(`[importBook] 触发轻量 AI（article），种子文本 ${parsed.rawText.length} 字`);
-      enqueueLightweightAi(id, parsed.rawText, onLightweightAiDone);
-    } else if (parsed.seedText) {
-      console.log(`[importBook] 触发轻量 AI（epub quickParse），种子文本 ${parsed.seedText.length} 字`);
-      enqueueLightweightAi(id, parsed.seedText, onLightweightAiDone);
-    } else {
-      console.warn(`[importBook] 无种子文本，跳过轻量 AI — format=${parsed.format} rawText=${JSON.stringify(parsed.rawText)} seedText=${JSON.stringify(parsed.seedText)}`);
+      // BEV-189 验收修复：文章 rawText 是原始 HTML，喂给 AI 前剥掉标签（content_raw 仍存原始 HTML）
+      const articleSeed = parsed.rawText.startsWith('<') ? stripHtml(parsed.rawText) : parsed.rawText;
+      console.log(`[importBook] 触发轻量 AI（article），种子文本 ${articleSeed.length} 字（已剥 HTML）`);
+      enqueueLightweightAi(id, articleSeed, onLightweightAiDone);
     }
 
+    const author = parsed.author;
     parser.deepParse(source).then(async result => {
       if (result.scanError === 'SCANNED_PDF') {
+        // BEV-189 扫描版两分支：书名有意义 → 用书名兜底触发 AI（分类中状态保持到 AI 回调）；
+        // 低信息量 → 不触发 AI，用独立错误码告知上层「不会再有 AI 回调」，立刻落未归类
+        if (isLowInfoTitle(title)) {
+          console.log(`[importBook] 扫描版 PDF 书名信息量不足（"${title}"），不触发 AI，留在未归类`);
+          onDeepParseError?.(id, 'SCANNED_PDF_LOW_INFO');
+          return;
+        }
         onDeepParseError?.(id, 'SCANNED_PDF');
+        const seed = [
+          `书名：${title}`,
+          ...(author ? [`作者：${author}`] : []),
+          '（注：该书为扫描版 PDF，无可提取文字）',
+        ].join('\n');
+        console.log('[importBook] 触发轻量 AI（扫描版 PDF 书名兜底）');
+        enqueueLightweightAi(id, seed, onLightweightAiDone);
         return;
       }
       const db = await getDb();
       await db.execute('UPDATE books SET total_chars = ? WHERE id = ?', [result.totalChars, id]);
       if (result.rawText) {
-        // PDF：deepParse 完成后才有正文
+        // PDF：deepParse 完成后才有正文；种子文本带书名/作者上下文（BEV-189）
         await db.execute(
           'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
           [id, result.rawText],
         ).catch(err => console.warn('[content_raw pdf]', err));
-        console.log(`[importBook] 触发轻量 AI（pdf deepParse），种子文本 1500 字`);
-        enqueueLightweightAi(id, result.rawText.slice(0, 1500), onLightweightAiDone);
-      } else if (result.seedText && !parsed.seedText) {
-        // EPUB deepParse 成功且 quickParse 未触发时的补充（通常不会走到这里）
-        console.log(`[importBook] 触发轻量 AI（epub deepParse 补充），种子文本 ${result.seedText.length} 字`);
-        enqueueLightweightAi(id, result.seedText, onLightweightAiDone);
+        const seed = [
+          `书名：${title}`,
+          ...(author ? [`作者：${author}`] : []),
+          '正文节选：',
+          result.rawText.slice(0, 1500),
+        ].join('\n');
+        console.log(`[importBook] 触发轻量 AI（pdf deepParse），种子文本 ${seed.length} 字`);
+        enqueueLightweightAi(id, seed, onLightweightAiDone);
+      } else if (parsed.format === 'epub') {
+        // EPUB 一段式：种子文本 = 书名+作者+目录（quickParse）+ 前言/序言正文（deepParse）
+        const base = parsed.seedText ?? '';
+        const seed = result.introText
+          ? `${base}\n\n章节内容：${result.introText}`
+          : base || result.seedText || '';
+        if (seed) {
+          console.log(`[importBook] 触发轻量 AI（epub 一段式），种子文本 ${seed.length} 字，含前言=${!!result.introText}`);
+          enqueueLightweightAi(id, seed, onLightweightAiDone);
+        } else {
+          console.warn('[importBook] EPUB 无可用种子文本，跳过轻量 AI');
+          onDeepParseError?.(id, 'AI_SKIPPED');
+        }
+      } else if (parsed.format === 'article' && !parsed.rawText) {
+        // 文章无正文（quickParse 未触发 AI）——告知上层解除「分类中」
+        onDeepParseError?.(id, 'AI_SKIPPED');
       }
       onStatsReady?.(id, result.totalChars);
-    }).catch(err => console.warn('[deepParse]', err));
+    }).catch(err => {
+      console.warn('[deepParse]', err);
+      // epub/pdf 的 AI 依赖 deepParse，解析失败则不会再有 AI 回调；article 的 AI 已在 quickParse 触发
+      if (parsed.format !== 'article') onDeepParseError?.(id, 'AI_SKIPPED');
+    });
   } else {
     parser.deepParse(source).then(result => {
       if (!result.scanError) onStatsReady?.(id, result.totalChars);

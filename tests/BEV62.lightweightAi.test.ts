@@ -55,12 +55,11 @@ function makeDeepSeekResponse(body: object): Response {
   } as unknown as Response;
 }
 
-/** 标准 AI 响应体 */
+/** 标准 AI 响应体（BEV-189 三字段格式） */
 const AI_OK_BODY = {
   summary: '这是自动生成的摘要',
-  tags: ['标签A', '标签B'],
   topic: '认知科学',
-  topic_is_new: false,
+  isNew: false,
 };
 
 function executedSql(fragment: string): boolean {
@@ -84,28 +83,26 @@ describe('G1 — parseAiResponse: JSON 解析', () => {
   it('标准 JSON 正确解析所有字段', () => {
     const raw = JSON.stringify({
       summary: '这是一本关于深度阅读的书',
-      tags: ['阅读', '认知科学'],
       topic: '学习方法',
-      topic_is_new: false,
+      isNew: false,
     });
     const result = _parseAiResponse(raw);
     expect(result).not.toBeNull();
     expect(result!.summary).toBe('这是一本关于深度阅读的书');
-    expect(result!.tags).toEqual(['阅读', '认知科学']);
     expect(result!.topic).toBe('学习方法');
-    expect(result!.topic_is_new).toBe(false);
+    expect(result!.isNew).toBe(false);
   });
 
   it('带 ```json 代码块标记的 JSON 能正常解析', () => {
-    const raw = '```json\n{"summary":"摘要","tags":["标签"],"topic":"主题","topic_is_new":true}\n```';
+    const raw = '```json\n{"summary":"摘要","topic":"主题","isNew":true}\n```';
     const result = _parseAiResponse(raw);
     expect(result).not.toBeNull();
     expect(result!.topic).toBe('主题');
-    expect(result!.topic_is_new).toBe(true);
+    expect(result!.isNew).toBe(true);
   });
 
   it('带 ``` 代码块（无 json 标记）也能正常解析', () => {
-    const raw = '```\n{"summary":"s","tags":[],"topic":"t","topic_is_new":false}\n```';
+    const raw = '```\n{"summary":"s","topic":"t","isNew":false}\n```';
     expect(_parseAiResponse(raw)).not.toBeNull();
   });
 
@@ -115,24 +112,22 @@ describe('G1 — parseAiResponse: JSON 解析', () => {
   });
 
   it('缺少 summary 字段时返回 null', () => {
-    expect(_parseAiResponse(JSON.stringify({ tags: ['t'], topic: 'x', topic_is_new: false }))).toBeNull();
-  });
-
-  it('缺少 tags 字段时返回 null', () => {
-    expect(_parseAiResponse(JSON.stringify({ summary: 's', topic: 'x', topic_is_new: false }))).toBeNull();
+    expect(_parseAiResponse(JSON.stringify({ topic: 'x', isNew: false }))).toBeNull();
   });
 
   it('topic 为空字符串时返回 null', () => {
-    expect(_parseAiResponse(JSON.stringify({ summary: 's', tags: [], topic: '   ', topic_is_new: true }))).toBeNull();
+    expect(_parseAiResponse(JSON.stringify({ summary: 's', topic: '   ', isNew: true }))).toBeNull();
   });
 
-  it('tags 中的非字符串值被过滤', () => {
-    const raw = JSON.stringify({ summary: 's', tags: ['有效', 42, null, '也有效'], topic: 'x', topic_is_new: false });
-    expect(_parseAiResponse(raw)!.tags).toEqual(['有效', '也有效']);
+  it('BEV-189 规则4：topic 为 null 是合法兜底，正常返回', () => {
+    const result = _parseAiResponse(JSON.stringify({ summary: '信息不足', topic: null, isNew: false }));
+    expect(result).not.toBeNull();
+    expect(result!.topic).toBeNull();
+    expect(result!.summary).toBe('信息不足');
   });
 
   it('topic 首尾空格被 trim', () => {
-    const raw = JSON.stringify({ summary: 's', tags: [], topic: '  认知科学  ', topic_is_new: false });
+    const raw = JSON.stringify({ summary: 's', topic: '  认知科学  ', isNew: false });
     expect(_parseAiResponse(raw)!.topic).toBe('认知科学');
   });
 });
@@ -190,14 +185,15 @@ describe('G3 — enqueueLightweightAi: 完整 Pipeline', () => {
     expect(getExecuteArgs('UPDATE books SET ai_summary')?.[0]).toBe('这是自动生成的摘要');
   });
 
-  it('AI 调用成功后写入 books.tags（JSON 字符串）', async () => {
+  it('AI 调用成功后写入 topic_id（参数第 2 位，BEV-189 起不再写 tags）', async () => {
     const onComplete = vi.fn();
     enqueueLightweightAi('book-1', '种子文本内容', onComplete);
 
     await vi.waitFor(() => expect(onComplete).toHaveBeenCalledOnce(), { timeout: 2000 });
 
-    const tagsJson = getExecuteArgs('UPDATE books SET ai_summary')?.[1] as string;
-    expect(JSON.parse(tagsJson)).toEqual(['标签A', '标签B']);
+    const args = getExecuteArgs('UPDATE books SET ai_summary');
+    expect(args).toHaveLength(3); // [summary, topicId, bookId]
+    expect(args?.[2]).toBe('book-1');
   });
 
   it('AI 调用成功后 mm_book_status.lightweight_ai_done 设为 1', async () => {
@@ -221,7 +217,7 @@ describe('G3 — enqueueLightweightAi: 完整 Pipeline', () => {
 
     expect(onComplete).toHaveBeenCalledWith('book-1', expect.objectContaining({
       aiSummary: '这是自动生成的摘要',
-      tags: ['标签A', '标签B'],
+      tags: [],
     }));
   });
 
@@ -354,7 +350,7 @@ describe('G5 — Topics 匹配与创建', () => {
       return [];
     });
     mockAppFetch.mockResolvedValue(makeDeepSeekResponse({
-      ...AI_OK_BODY, topic: '认知科学', topic_is_new: false,
+      ...AI_OK_BODY, topic: '认知科学', isNew: false,
     }));
 
     const onComplete = vi.fn();
@@ -362,7 +358,7 @@ describe('G5 — Topics 匹配与创建', () => {
 
     await vi.waitFor(() => expect(onComplete).toHaveBeenCalledOnce(), { timeout: 2000 });
 
-    expect(getExecuteArgs('UPDATE books SET ai_summary')?.[2]).toBe('existing-id-123');
+    expect(getExecuteArgs('UPDATE books SET ai_summary')?.[1]).toBe('existing-id-123');
     expect(executedSql('INSERT INTO topics')).toBe(false);
   });
 
@@ -374,7 +370,7 @@ describe('G5 — Topics 匹配与创建', () => {
       return [];
     });
     mockAppFetch.mockResolvedValue(makeDeepSeekResponse({
-      ...AI_OK_BODY, topic: 'ai', topic_is_new: false,
+      ...AI_OK_BODY, topic: 'ai', isNew: false,
     }));
 
     const onComplete = vi.fn();
@@ -392,7 +388,7 @@ describe('G5 — Topics 匹配与创建', () => {
       return [];
     });
     mockAppFetch.mockResolvedValue(makeDeepSeekResponse({
-      ...AI_OK_BODY, topic: '全新主题名称', topic_is_new: true,
+      ...AI_OK_BODY, topic: '全新主题名称', isNew: true,
     }));
 
     const onComplete = vi.fn();

@@ -20,6 +20,12 @@ interface BookStore {
   books: Book[];
   loading: boolean;
   error: string | null;
+  /** BEV-189：正在等待 AI 分类的书（暂存区显示，整卡极光呼吸；不落未归类） */
+  classifyingIds: Set<string>;
+  /** BEV-189：刚移入分组的书（slot-in 展开淡入动画，约 2s 后清除） */
+  arrivedIds: Set<string>;
+  /** BEV-189：本次 AI 新建的主题（分组生长 + 一次性扫光，约 2s 后清除） */
+  bornTopicIds: Set<string>;
 
   loadBooks: () => Promise<void>;
   importBooks: (
@@ -42,6 +48,9 @@ export const useBookStore = create<BookStore>((set, get) => ({
   books: [],
   loading: false,
   error: null,
+  classifyingIds: new Set<string>(),
+  arrivedIds: new Set<string>(),
+  bornTopicIds: new Set<string>(),
 
   loadBooks: async () => {
     set({ loading: true, error: null });
@@ -56,19 +65,59 @@ export const useBookStore = create<BookStore>((set, get) => ({
   importBooks: async (sources: ParseSource[], onDeepParseError?: (bookId: string, error: string) => void) => {
     const results: ImportResult[] = [];
 
+    // BEV-189：分类中状态管理——导入即标记，AI 回调/扫描版兜底失败时解除
+    const markDone = (id: string) => {
+      set(s => {
+        if (!s.classifyingIds.has(id)) return s;
+        const next = new Set(s.classifyingIds);
+        next.delete(id);
+        return { classifyingIds: next };
+      });
+    };
+
     for (const source of sources) {
       try {
         const book = await svc.importBook(
           source,
           (id, totalChars) => { get().patchBook(id, { totalChars }); },
-          onDeepParseError,
-          (id, data) => { get().patchBook(id, { aiSummary: data.aiSummary, tags: data.tags, topicId: data.topicId, topicSource: data.topicSource }); },
+          (id, error) => {
+            // 扫描版 PDF 分支 A（SCANNED_PDF）：书名兜底 AI 还会回调，分类中状态保持；
+            // SCANNED_PDF_LOW_INFO / AI_SKIPPED：永远不会有 AI 回调，立刻解除、书落未归类
+            if (error === 'SCANNED_PDF_LOW_INFO' || error === 'AI_SKIPPED') markDone(id);
+            onDeepParseError?.(id, error);
+          },
+          (id, data) => {
+            // BEV-189 直接归类：结果一到立即落组（卡片离开暂存区 → 分组内 slot-in 淡入；
+            // 新建主题时分组生长 + 扫光）。无法识别（topic=null）则落未归类，无动画。
+            markDone(id);
+            get().patchBook(id, { aiSummary: data.aiSummary, tags: data.tags, topicId: data.topicId, topicSource: data.topicSource });
+            if (data.topicId) {
+              set(s => ({
+                arrivedIds: new Set(s.arrivedIds).add(id),
+                bornTopicIds: data.topicIsNew ? new Set(s.bornTopicIds).add(data.topicId!) : s.bornTopicIds,
+              }));
+              setTimeout(() => {
+                set(s => {
+                  const arrived = new Set(s.arrivedIds);
+                  arrived.delete(id);
+                  const born = new Set(s.bornTopicIds);
+                  if (data.topicId) born.delete(data.topicId);
+                  return { arrivedIds: arrived, bornTopicIds: born };
+                });
+              }, 2000);
+            }
+          },
         );
         // Cache File reference so the reader can open it in browser mode
         if (source.type === 'file') {
           browserFileCache.set(book.id, source.file);
         }
-        set(s => ({ books: [book, ...s.books] }));
+        // 三种格式导入后都会触发 AI 分类（article 在 quickParse 后、epub/pdf 在 deepParse 后），
+        // 一律进「分类中」名单——暂存区显示极光呼吸，不落未归类（BEV-189 验收修复）
+        set(s => ({
+          books: [book, ...s.books],
+          classifyingIds: new Set(s.classifyingIds).add(book.id),
+        }));
         results.push({ filePath: source.path, book });
       } catch (err) {
         console.error('[importBooks] 导入失败:', source.path, err);

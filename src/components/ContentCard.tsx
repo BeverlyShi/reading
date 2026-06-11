@@ -14,7 +14,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { BookOpen, FileText, Globe, MoreHorizontal, Trash2, RefreshCw, FolderInput, ChevronLeft, Check, Plus, Pin } from "lucide-react";
+import { BookOpen, FileText, Globe, MoreHorizontal, Trash2, RefreshCw, FolderInput, ChevronLeft, Check, Plus, Pin, HelpCircle } from "lucide-react";
 
 const STATUS_CONFIG = {
   unread:  { label: '未读',   dotClass: 'bg-muted-foreground/30', textClass: 'text-muted-foreground/60' },
@@ -86,9 +86,13 @@ interface ContentCardProps {
   showPin?: boolean;
   /** 紧凑变体（BEV-159 主题视图 · 方案C）：小封面 + 描边卡 + 多列铺满，省略描述行与悬停按钮 */
   compact?: boolean;
+  /** BEV-189：导入后等待 AI 分类中——整卡极光呼吸（C-2，暂存区内展示） */
+  classifying?: boolean;
+  /** BEV-189：刚移入分组——slot-in 展开淡入 */
+  arriving?: boolean;
 }
 
-export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMoveToTopic, onNewTopicAndMove, showPin, compact }: ContentCardProps) {
+export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMoveToTopic, onNewTopicAndMove, showPin, compact, classifying, arriving }: ContentCardProps) {
   const status = getReadingStatus(book);
   const statusCfg = STATUS_CONFIG[status];
   const fmtCfg = FORMAT_CONFIG[book.format];
@@ -127,7 +131,9 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
           "group flex items-center cursor-pointer transition-colors",
           compact
             ? "rounded-[10px] p-2.5 gap-3 border border-border bg-card hover:shadow-sm hover:border-[color:rgba(24,24,30,0.14)]"
-            : "rounded-xl p-4 gap-3.5 hover:bg-muted/40 min-h-[88px]"
+            : "rounded-xl p-4 gap-3.5 hover:bg-muted/40 min-h-[88px]",
+          classifying && "classifying-aurora border border-[#5e5ce6]/35 rounded-xl",
+          arriving && "book-arrive",
         )}
         onClick={() => onOpen(book.id)}
         onTouchStart={handleTouchStart}
@@ -162,6 +168,16 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
                   <Pin className="h-3 w-3" />
                   已钉住
                 </span>
+              )}
+              {/* BEV-189：未归类且 AI 不会再处理——问号可点击，直接呼出「移动到主题」菜单 */}
+              {!classifying && book.topicId == null && canMove && (
+                <button
+                  title="未归类 · 点击指定主题"
+                  className="flex items-center text-muted-foreground/60 hover:text-foreground transition-colors"
+                  onClick={e => { e.stopPropagation(); setMenuView('move'); setMenuOpen(true); }}
+                >
+                  <HelpCircle className="h-3 w-3" />
+                </button>
               )}
             </div>
             <p className={cn("font-bold leading-tight truncate", compact ? "text-[12.5px]" : "text-[15px]")}>{book.title}</p>
