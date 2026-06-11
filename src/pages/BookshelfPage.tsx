@@ -75,7 +75,7 @@ function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }
 }
 
 export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOpenBookCanvas }: BookshelfPageProps) {
-  const { books, loading, loadBooks, removeBook, patchBook } = useBookStore();
+  const { books, loading, loadBooks, removeBook, patchBook, classifyingIds, arrivedIds } = useBookStore();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [formatFilter, setFormatFilter] = useState<Set<Book['format']>>(new Set());
@@ -690,6 +690,8 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                   topics={topics}
                   onMoveToTopic={handleMoveToTopic}
                   onNewTopicAndMove={handleNewTopicAndMove}
+                  classifying={classifyingIds.has(book.id)}
+                  arriving={arrivedIds.has(book.id)}
                 />
               ))}
             </div>

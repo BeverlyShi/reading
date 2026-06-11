@@ -20,6 +20,7 @@ export interface DeepParseResult {
   rawText?: string;   // set by PdfParser: full text extracted during deepParse
   seedText?: string;  // set by EpubParser: first chapter text (≤2000 chars) for lightweight AI
   scanError?: string; // set by PdfParser: 'SCANNED_PDF' when no text layer found
+  introText?: string; // set by EpubParser (BEV-189): 前言/序言章节正文前 1500 字
 }
 
 export interface BookParser {

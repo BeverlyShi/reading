@@ -242,7 +242,8 @@ describe('AC3 — 扫描版 PDF：onDeepParseError 触发，不写 content_raw',
     dbSelect.mockResolvedValue([]);
 
     mockQuickParse.mockResolvedValue({
-      title: '扫描书',
+      // BEV-189：≥4 字的有意义书名走分支 A（SCANNED_PDF + 书名兜底 AI）
+      title: '扫描版测试书',
       author: '',
       language: 'zh',
       coverData: null,
@@ -263,6 +264,20 @@ describe('AC3 — 扫描版 PDF：onDeepParseError 触发，不写 content_raw',
     expect(onDeepParseError).toHaveBeenCalledWith(
       expect.any(String),
       'SCANNED_PDF',
+    );
+  });
+
+  it('BEV-189 — 低信息量书名以 SCANNED_PDF_LOW_INFO 为参数被调用', async () => {
+    mockQuickParse.mockResolvedValue({
+      title: '扫描件_2024', author: '', language: 'zh', coverData: null, toc: [], format: 'pdf',
+    });
+    const onDeepParseError = vi.fn();
+    await importBook(pathSource('/docs/scanned2.pdf'), undefined, onDeepParseError);
+    await flushAsync();
+
+    expect(onDeepParseError).toHaveBeenCalledWith(
+      expect.any(String),
+      'SCANNED_PDF_LOW_INFO',
     );
   });
 

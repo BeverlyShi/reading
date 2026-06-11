@@ -3,13 +3,15 @@ import { isTauri } from './env';
 import { getApiKey } from './translationService';
 import { appFetch } from './httpClient';
 
-function stripHtml(html: string): string {
+export function stripHtml(html: string): string {
   const div = document.createElement('div');
   div.innerHTML = html;
   return div.textContent ?? '';
 }
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
+// BEV-189 验收反馈：deepseek-chat 对「语义相近」判断过松（AI 新闻被归入脑科学），升级为 v4-pro
+const DEEPSEEK_MODEL = 'deepseek-v4-pro';
 const TIMEOUT_MS = 30_000;
 const MAX_TOKENS = 400;
 
@@ -19,15 +21,21 @@ export interface LightweightAiResult {
   topicId: string | null;
   /** 归类来源：被手动钉住（topic_source='user'）时 AI 不挪，回传 'user' + 原 topicId */
   topicSource: 'ai' | 'user';
+  /** BEV-189 揭晓动效：AI 给出的主题名（null = 无法识别/钉住保留原归类） */
+  topicName: string | null;
+  /** BEV-189 揭晓动效：本次是否新建了主题（紫色 chip + 分组生长扫光） */
+  topicIsNew: boolean;
 }
 
 type CompletionCallback = (bookId: string, result: LightweightAiResult) => void;
 
 interface AiResponse {
   summary: string;
-  tags: string[];
-  topic: string;
-  topic_is_new: boolean;
+  /** AI 独立识别出的核心主题（强制输出字段，决策留痕，验收日志可审计） */
+  coreTopic?: string;
+  /** null = AI 无法识别主题，书籍归入未归类（BEV-189 规则4） */
+  topic: string | null;
+  isNew: boolean;
 }
 
 // ── Global serial queue ───────────────────────────────────────────────────────
@@ -120,34 +128,56 @@ async function runLightweightAi(
       return;
     }
 
-    console.log('[lightweightAi] AI 分析结果：');
-    console.log('  摘要  :', parsed.summary);
-    console.log('  标签  :', parsed.tags.join('、'));
-    console.log('  主题  :', parsed.topic, parsed.topic_is_new ? '（新建）' : '（已有）');
+    // BEV-189 验收日志：每本书一段完整的分析结果块，包含书名/种子/判定/归宿
+    const titleRows = await db.select<Array<{ title: string }>>(
+      'SELECT title FROM books WHERE id = ?',
+      [bookId],
+    );
+    const bookTitle = titleRows[0]?.title ?? bookId;
+    const decision = parsed.topic === null
+      ? '无法识别 → 归入未归类'
+      : parsed.isNew
+        ? `新建主题「${parsed.topic}」`
+        : `复用已有主题「${parsed.topic}」`;
+    console.log(
+      [
+        '┌──────── [lightweightAi] AI 主题分析结果（BEV-189 验收）────────',
+        `│ 书名    : ${bookTitle}`,
+        `│ 种子预览: ${seedText.slice(0, 120).replace(/\n/g, ' ⏎ ')}${seedText.length > 120 ? '…' : ''}（共 ${seedText.length} 字）`,
+        `│ 现有主题: ${topicNames.join('、') || '（空）'}`,
+        `│ 独立识别: ${parsed.coreTopic ?? '（未输出）'}`,
+        `│ AI 判定 : ${decision}`,
+        `│ 摘要    : ${parsed.summary}`,
+        '└─────────────────────────────────────────────────────────',
+      ].join('\n'),
+    );
 
     // AC4 硬约束（BEV-159）：topic_source='user' 且已有主题的书被手动钉住（📌），
-    // AI 不得挪动——只更新摘要/标签。AI 只归类未归类书（topic_source='ai' 或 topic_id 为空）。
+    // AI 不得挪动——只更新摘要。AI 只归类未归类书（topic_source='ai' 或 topic_id 为空）。
     const pinRows = await db.select<Array<{ topic_id: string | null; topic_source: string | null }>>(
       'SELECT topic_id, topic_source FROM books WHERE id = ?',
       [bookId],
     );
     const pinned = pinRows[0]?.topic_source === 'user' && pinRows[0]?.topic_id != null;
 
+    // BEV-189 规则4：topic 为 null 表示 AI 无法识别——不建主题，书留在未归类
     const topicId = pinned
       ? pinRows[0].topic_id
-      : await upsertTopic(db, parsed.topic, topicNames);
+      : parsed.topic !== null
+        ? await upsertTopic(db, parsed.topic, topicNames)
+        : null;
     console.log(`[lightweightAi] 主题写入完成，topic_id=${topicId}${pinned ? '（已钉住，保留手动归类）' : ''}`);
 
     const now = Date.now();
     if (pinned) {
       await db.execute(
-        'UPDATE books SET ai_summary = ?, tags = ? WHERE id = ?',
-        [parsed.summary, JSON.stringify(parsed.tags), bookId],
+        'UPDATE books SET ai_summary = ? WHERE id = ?',
+        [parsed.summary, bookId],
       );
     } else {
       await db.execute(
-        "UPDATE books SET ai_summary = ?, tags = ?, topic_id = ?, topic_source = 'ai' WHERE id = ?",
-        [parsed.summary, JSON.stringify(parsed.tags), topicId, bookId],
+        "UPDATE books SET ai_summary = ?, topic_id = ?, topic_source = 'ai' WHERE id = ?",
+        [parsed.summary, topicId, bookId],
       );
     }
     await db.execute(
@@ -158,11 +188,17 @@ async function runLightweightAi(
     );
     console.log('[lightweightAi] ✓ 写库完成，book:', bookId);
 
+    // BEV-189 揭晓动效数据：主题名 + 是否新建（与 upsertTopic 的判断口径一致——名称大小写不敏感未命中即新建）
+    const topicIsNew = !pinned && parsed.topic !== null
+      && !topicNames.some(n => n.toLowerCase() === parsed.topic!.toLowerCase());
+
     onComplete?.(bookId, {
       aiSummary: parsed.summary,
-      tags: parsed.tags,
+      tags: [],
       topicId,
       topicSource: pinned ? 'user' : 'ai',
+      topicName: pinned ? null : parsed.topic,
+      topicIsNew,
     });
   } catch (err) {
     console.error('[lightweightAi] ✗ Pipeline 异常 book:', bookId, err);
@@ -171,25 +207,37 @@ async function runLightweightAi(
 
 // ── Prompt ────────────────────────────────────────────────────────────────────
 
+// BEV-189：四条硬规则——先识别后比对、语义近必复用原始名、无关才新建、无法识别返回 null
 function buildPrompt(existingTopics: string[], seedText: string): { system: string; user: string } {
   const topicLine = existingTopics.length > 0
-    ? `现有主题列表：${existingTopics.join('、')}`
+    ? `现有主题列表：${JSON.stringify(existingTopics)}`
     : '现有主题列表：（空）';
 
   return {
-    system: '你是一个内容分析助手。根据提供的文本返回结构化 JSON，只返回 JSON，不要包含其他内容或代码块标记。',
+    system: '你是一个内容分类助手。根据书籍的元数据和正文片段，将书籍归入最合适的主题。只返回 JSON，不要包含其他内容或代码块标记。',
     user: [
       topicLine,
       '',
-      `文本：\n${seedText}`,
+      '分类分两步，按顺序执行：',
       '',
-      '返回格式：',
-      '{',
-      '  "summary": "2-3 句话概括内容核心价值",',
-      '  "tags": ["标签1", "标签2", "标签3"],',
-      '  "topic": "从现有列表中选最匹配的主题名，或新主题名（若无匹配）",',
-      '  "topic_is_new": true 或 false',
-      '}',
+      '第一步 — 独立识别（coreTopic 字段）：完全忽略现有主题列表，只根据内容本身，提炼这本书/这篇文章最核心的领域主题，写入 coreTopic。摘要（summary）也必须只基于内容本身撰写，禁止向任何现有主题的方向靠拢或改写。',
+      '',
+      '第二步 — 决定归属（topic 字段）：拿第一步的 coreTopic 与现有列表逐一比对：',
+      '· coreTopic 与某主题是同一领域（图书馆员会把它们放在同一个书架）→ 复用该主题的原始名称，一字不差，isNew = false。例：coreTopic「个人成长」，列表有「自我提升」→ 复用「自我提升」。',
+      '· coreTopic 与所有主题都不属于同一领域 → topic 填 coreTopic（或更合适的简洁名称），isNew = true。',
+      '',
+      '严禁强行搭桥：如果需要绕一层联想才能扯上关系，就是不同领域，必须新建。',
+      '反例1：AI 模型发布的科技新闻 vs「脑科学」——都涉及"智能"，但领域不同 → 新建「人工智能」。',
+      '反例2：AI 模型发布的科技新闻 vs「压力管理」——"新技术让人焦虑"是强行搭桥 → 新建「人工智能」。',
+      '现有主题列表很短时尤其注意：列表里没有合适的主题是常态，新建是正确行为，不是失败。',
+      '',
+      '无法识别时诚实回答：内容极少、无意义字符、纯图片等无法判断时，不要猜测，topic 输出 null，summary 说明原因。',
+      '',
+      `待分类书籍：\n${seedText}`,
+      '',
+      '严格按 JSON 输出：',
+      '{"coreTopic": "你独立识别的主题", "topic": "最终主题名", "summary": "1-2句中文摘要", "isNew": true|false}',
+      '（无法识别时：{"coreTopic": null, "topic": null, "summary": "说明原因", "isNew": false}）',
     ].join('\n'),
   };
 }
@@ -211,13 +259,16 @@ async function callDeepSeek(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'deepseek-chat',
+        model: DEEPSEEK_MODEL,
         messages: [
           { role: 'system', content: prompt.system },
           { role: 'user', content: prompt.user },
         ],
         max_tokens: MAX_TOKENS,
         temperature: 0.3,
+        // V4 系列默认开启思考模式，思考过程会吃掉 max_tokens 导致正文为空（JSON 解析失败）。
+        // 主题分类是轻量任务，显式关闭思考——输出快且 token 全留给 JSON。
+        thinking: { type: 'disabled' },
       }),
       signal: controller.signal,
     });
@@ -241,13 +292,13 @@ function parseAiResponse(raw: string): AiResponse | null {
     const cleaned = raw.replace(/^```(?:json)?\s*/m, '').replace(/\s*```\s*$/m, '').trim();
     const obj = JSON.parse(cleaned);
     if (typeof obj.summary !== 'string') return null;
-    if (!Array.isArray(obj.tags)) return null;
-    if (typeof obj.topic !== 'string' || !obj.topic.trim()) return null;
+    // BEV-189 规则4：topic === null 是合法兜底（无法识别 → 未归类），不视为解析失败
+    if (obj.topic !== null && (typeof obj.topic !== 'string' || !obj.topic.trim())) return null;
     return {
       summary: obj.summary,
-      tags: (obj.tags as unknown[]).filter((t): t is string => typeof t === 'string'),
-      topic: obj.topic.trim(),
-      topic_is_new: Boolean(obj.topic_is_new),
+      coreTopic: typeof obj.coreTopic === 'string' ? obj.coreTopic.trim() : undefined,
+      topic: obj.topic === null ? null : obj.topic.trim(),
+      isNew: Boolean(obj.isNew),
     };
   } catch {
     return null;

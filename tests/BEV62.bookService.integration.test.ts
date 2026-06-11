@@ -116,7 +116,7 @@ describe('G7 — bookService.importBook: enqueueLightweightAi 触发时机', () 
     expect(mockEnqueue).toHaveBeenCalledOnce();
   });
 
-  it('AC1 — PDF：种子文本为 rawText 前 1500 字', async () => {
+  it('AC1 — PDF（BEV-189）：种子文本带书名/作者前缀 + rawText 前 1500 字', async () => {
     mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: 'PDF', format: 'pdf' });
     mockDeepParse.mockResolvedValue({ totalChars: 10000, rawText: 'Y'.repeat(3000) });
 
@@ -124,22 +124,27 @@ describe('G7 — bookService.importBook: enqueueLightweightAi 触发时机', () 
     await flushAsync(15);
 
     const [, seedText] = mockEnqueue.mock.calls[0] as [string, string];
-    expect(seedText).toBe('Y'.repeat(1500));
+    expect(seedText).toBe(`书名：PDF\n作者：作者\n正文节选：\n${'Y'.repeat(1500)}`);
   });
 
-  it('AC1 — EPUB：quickParse 完成后立即入队（不等 deepParse），种子文本来自 quickParse.seedText', async () => {
+  it('AC1 — EPUB（BEV-189 一段式）：quickParse 不入队，deepParse 完成后用「目录+前言」联合种子入队', async () => {
     mockQuickParse.mockResolvedValue({
       ...BASE_PARSE, title: 'EPUB 书', format: 'epub',
       seedText: '书名：EPUB 书\n作者：作者\n目录：引言、第一章、第二章',
     });
-    mockDeepParse.mockResolvedValue({ totalChars: 50000 });
+    mockDeepParse.mockResolvedValue({ totalChars: 50000, introText: '这是前言正文内容。' });
 
     await importBook(pathSource('/books/novel.epub'));
 
-    // importBook 同步返回时 quickParse seedText 已入队
+    // 一段式：importBook 同步返回时不入队
+    expect(mockEnqueue).not.toHaveBeenCalled();
+
+    await flushAsync(15);
+
     expect(mockEnqueue).toHaveBeenCalledOnce();
     const [, seedText] = mockEnqueue.mock.calls[0] as [string, string];
     expect(seedText).toContain('书名：EPUB 书');
+    expect(seedText).toContain('章节内容：这是前言正文内容。');
   });
 
   it('EPUB quickParse 无 seedText（纯空书）时不入队', async () => {
@@ -152,7 +157,7 @@ describe('G7 — bookService.importBook: enqueueLightweightAi 触发时机', () 
     expect(mockEnqueue).not.toHaveBeenCalled();
   });
 
-  it('EPUB deepParse 也成功时：quickParse 已入队，deepParse 不重复入队', async () => {
+  it('EPUB 无 introText 时：退化为仅目录种子文本，仍只入队一次', async () => {
     mockQuickParse.mockResolvedValue({
       ...BASE_PARSE, title: 'EPUB', format: 'epub',
       seedText: '书名：EPUB\n目录：第一章',
@@ -162,18 +167,31 @@ describe('G7 — bookService.importBook: enqueueLightweightAi 触发时机', () 
     await importBook(pathSource('/books/novel.epub'));
     await flushAsync(15);
 
-    // quickParse 触发了，deepParse.seedText 有 parsed.seedText 兜底所以不重复触发
     expect(mockEnqueue).toHaveBeenCalledOnce();
+    const [, seedText] = mockEnqueue.mock.calls[0] as [string, string];
+    expect(seedText).toBe('书名：EPUB\n目录：第一章');
   });
 
-  it('扫描版 PDF（scanError）：deepParse 结束后不入队', async () => {
-    mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: '扫描版', format: 'pdf' });
+  it('扫描版 PDF（BEV-189 分支B）：书名低信息量 → 不入队，留未归类', async () => {
+    mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: '扫描件_2024', format: 'pdf' });
     mockDeepParse.mockResolvedValue({ totalChars: 0, scanError: 'SCANNED_PDF' });
 
     await importBook(pathSource('/docs/scanned.pdf'));
     await flushAsync(15);
 
     expect(mockEnqueue).not.toHaveBeenCalled();
+  });
+
+  it('扫描版 PDF（BEV-189 分支A）：书名有意义 → 用书名兜底种子入队', async () => {
+    mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: '万历十五年', format: 'pdf' });
+    mockDeepParse.mockResolvedValue({ totalChars: 0, scanError: 'SCANNED_PDF' });
+
+    await importBook(pathSource('/docs/wanli.pdf'));
+    await flushAsync(15);
+
+    expect(mockEnqueue).toHaveBeenCalledOnce();
+    const [, seedText] = mockEnqueue.mock.calls[0] as [string, string];
+    expect(seedText).toBe('书名：万历十五年\n作者：作者\n（注：该书为扫描版 PDF，无可提取文字）');
   });
 
   it('AC4 — onLightweightAiDone 作为第三个参数被传入 enqueueLightweightAi', async () => {

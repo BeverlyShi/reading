@@ -46,8 +46,13 @@ export class EpubParser implements BookParser {
     await book.ready;
     await book.loaded.spine;
 
+    // BEV-189：在 TOC 中定位前言/序言章节，其正文将作为 AI 分类的种子文本
+    const introHref = await this.findIntroHref(book);
+
     let totalChars = 0;
     let seedText = '';
+    let introText = '';
+    let fallbackIntro = '';
     const spine = (book as any).spine;
 
     for (const item of spine.items as any[]) {
@@ -59,6 +64,12 @@ export class EpubParser implements BookParser {
         if (!seedText && text.length > 100) {
           seedText = text.slice(0, 2000);
         }
+        if (!introText && introHref && this.hrefMatches(item.href ?? '', introHref)) {
+          introText = text.slice(0, 1500);
+        }
+        if (!fallbackIntro && text.length > 200) {
+          fallbackIntro = text.slice(0, 1500);
+        }
         item.unload();
       } catch {
         // skip unreadable chapters
@@ -66,7 +77,38 @@ export class EpubParser implements BookParser {
     }
 
     book.destroy();
-    return { totalChars, seedText: seedText || undefined };
+    const intro = introText || fallbackIntro;
+    return { totalChars, seedText: seedText || undefined, introText: intro || undefined };
+  }
+
+  /** BEV-189：在 TOC 中查找前言/序言类章节，返回其 href（大小写不敏感；未命中返回 null） */
+  private async findIntroHref(book: any): Promise<string | null> {
+    try {
+      const navigation = await book.loaded.navigation;
+      const keywords = ['introduction', 'preface', 'prologue', '前言', '序言', '引言'];
+      const walk = (items: any[]): string | null => {
+        for (const item of items) {
+          const label = String(item.label ?? '').toLowerCase();
+          if (keywords.some(k => label.includes(k))) return item.href ?? null;
+          if (item.subitems?.length) {
+            const hit = walk(item.subitems);
+            if (hit) return hit;
+          }
+        }
+        return null;
+      };
+      return walk((navigation as any).toc ?? []);
+    } catch {
+      return null;
+    }
+  }
+
+  /** spine item.href 与 TOC href 比对（TOC href 可能带锚点/相对前缀） */
+  private hrefMatches(itemHref: string, tocHref: string): boolean {
+    const clean = (h: string) => h.split('#')[0].replace(/^\.\//, '');
+    const a = clean(itemHref);
+    const b = clean(tocHref);
+    return !!a && !!b && (a === b || a.endsWith(b) || b.endsWith(a));
   }
 
   private async toBuffer(source: ParseSource): Promise<ArrayBuffer> {
