@@ -49,14 +49,14 @@ const FORMAT_OPTIONS: Array<{ value: Book['format']; label: string }> = [
 ];
 
 interface BookshelfPageProps {
-  /** projectId 仅在「主题研究」入口进入项目时携带，普通开书不传 */
-  onOpenBook: (id: string, projectId?: string) => void;
-  /** 初始视图镜头（BEV-160）：从主题进入项目再返回时停回「主题」视图 */
+  /** 普通开书（无主题的书回退路径）→ 纯阅读页 */
+  onOpenBook: (id: string) => void;
+  /** 初始视图镜头（BEV-160）：从画布/阅读返回时停回来时的视图 */
   initialLens?: 'list' | 'topics';
   /** BEV-190：主题「深入研究」→ 画布主壳（项目已 ensure，携带项目 id） */
-  onOpenTopicCanvas?: (projectId: string) => void;
+  onOpenTopicCanvas: (projectId: string) => void;
   /** BEV-190 阶段二：点单本书 → 画布主壳 + 该书阅读面板已打开；lens 记录来时视图供返回 */
-  onOpenBookCanvas?: (projectId: string, bookId: string, lens: 'list' | 'topics') => void;
+  onOpenBookCanvas: (projectId: string, bookId: string, lens: 'list' | 'topics') => void;
 }
 
 /** 已生效筛选的可删除 chip */
@@ -170,16 +170,16 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
   }, [books, search, statusFilter, formatFilter, sortBy]);
 
   // BEV-190 阶段二：点单本书 → ensure 该书所在主题的项目 → 画布主壳 + 阅读面板已打开。
-  // 无主题的书（前置约束由其他线负责）回退旧阅读器路径，不阻塞。
-  const openBook = useCallback(async (id: string, projectId?: string) => {
+  // 无主题的书（前置约束由其他线负责）回退纯阅读页，不阻塞。
+  const openBook = useCallback(async (id: string) => {
     const book = books.find(b => b.id === id);
-    if (!onOpenBookCanvas || !book?.topicId) { onOpenBook(id, projectId); return; }
+    if (!book?.topicId) { onOpenBook(id); return; }
     try {
       const r = await promoteTopicToProject(book.topicId);
       onOpenBookCanvas(r.id, id, groupMode === 'flat' ? 'list' : 'topics');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '打开失败，请重试');
-      onOpenBook(id, projectId); // 兜底回旧路径
+      onOpenBook(id); // 兜底回纯阅读页
     }
   }, [books, onOpenBook, onOpenBookCanvas, groupMode]);
 
@@ -662,7 +662,7 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
               topics={topics}
               filteredBooks={filtered}
               filtering={statusFilter !== 'all' || formatFilter.size > 0 || search.trim() !== ''}
-              onOpenBook={(id, projectId) => void openBook(id, projectId)}
+              onOpenBook={id => void openBook(id)}
               onOpenTopicCanvas={onOpenTopicCanvas}
               onRemoveBook={handleRemove}
               onReanalyzeBook={handleReanalyze}

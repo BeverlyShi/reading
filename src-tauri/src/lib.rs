@@ -76,30 +76,6 @@ struct SentenceInputV2 {
     created_at: i64,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MmNodeInput {
-    id: String,
-    book_id: String,
-    parent_id: Option<String>,
-    label: String,
-    detail: Option<String>,
-    node_type: String,
-    node_source: String,
-    chapter_ref: Option<String>,
-    sort_order: i64,
-    is_locked: bool,
-    created_at: i64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct NodeSentenceInput {
-    node_id: String,
-    sentence_id: String,
-    seq: i64,
-}
-
 // ── V4 数据结构（向量存储）──────────────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -113,111 +89,6 @@ struct ChunkEmbeddingInput {
     created_at: i64,
 }
 
-
-/// 原子写入一章的论点节点 + 句子关联 + 更新阶段二进度
-/// chapter_ref 用于在写入新节点前软删该章的旧 AI 节点（幂等重跑）
-#[tauri::command]
-async fn write_mm_analysis_result(
-    db_instances: State<'_, DbInstances>,
-    book_id: String,
-    chapter_ref: Option<String>,  // 该章 href，用于软删旧节点
-    nodes: Vec<MmNodeInput>,
-    node_sentences: Vec<NodeSentenceInput>,
-    phase2_progress: String,  // JSON: {"done":n,"total":n}
-    phase2_done: bool,
-) -> Result<(), String> {
-    let instances = db_instances.0.read().await;
-    let db = instances
-        .get(DB_KEY)
-        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
-
-    let DbPool::Sqlite(pool) = db;
-    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let now = chrono_millis();
-
-    // 软删该章节未锁定的旧 AI 节点（支持幂等重跑，不影响用户锁定节点）
-    if let Some(ref chapter) = chapter_ref {
-        sqlx::query(
-            r#"
-            UPDATE mm_nodes
-            SET is_deleted = 1, updated_at = ?
-            WHERE book_id = ? AND chapter_ref = ? AND node_source = 'ai' AND is_locked = 0
-            "#,
-        )
-        .bind(now)
-        .bind(&book_id)
-        .bind(chapter)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| e.to_string())?;
-    }
-
-    for node in nodes {
-        sqlx::query(
-            r#"
-            INSERT INTO mm_nodes
-              (id, book_id, parent_id, label, detail, node_type, node_source,
-               chapter_ref, sort_order, is_locked, is_deleted, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-              label       = excluded.label,
-              detail      = excluded.detail,
-              sort_order  = excluded.sort_order,
-              updated_at  = excluded.updated_at
-            WHERE mm_nodes.is_locked = 0
-            "#,
-        )
-        .bind(node.id)
-        .bind(node.book_id)
-        .bind(node.parent_id)
-        .bind(node.label)
-        .bind(node.detail)
-        .bind(node.node_type)
-        .bind(node.node_source)
-        .bind(node.chapter_ref)
-        .bind(node.sort_order)
-        .bind(node.is_locked)
-        .bind(node.created_at)
-        .bind(now)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| e.to_string())?;
-    }
-
-    for ns in node_sentences {
-        sqlx::query(
-            r#"
-            INSERT OR IGNORE INTO node_sentences (node_id, sentence_id, seq)
-            VALUES (?, ?, ?)
-            "#,
-        )
-        .bind(ns.node_id)
-        .bind(ns.sentence_id)
-        .bind(ns.seq)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| e.to_string())?;
-    }
-
-    sqlx::query(
-        r#"
-        UPDATE mm_book_status
-        SET phase2_progress = ?,
-            phase2_done     = ?,
-            updated_at      = ?
-        WHERE book_id = ?
-        "#,
-    )
-    .bind(phase2_progress)
-    .bind(phase2_done)
-    .bind(now)
-    .bind(book_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?;
-
-    tx.commit().await.map_err(|e| e.to_string())
-}
 
 /// 原子写入一章的语义分块数据（chapter_chunk + paragraph_chunks + sentences）
 /// 替代旧的 write_sentences_batch，支持三层数据结构
@@ -850,7 +721,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_api_key,
             set_api_key,
-            write_mm_analysis_result,
             write_chapter_phase1,
             write_chunk_embeddings_batch,
             search_similar_chunks,

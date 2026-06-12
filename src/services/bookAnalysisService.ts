@@ -1,0 +1,106 @@
+/**
+ * bookAnalysisService.ts
+ * 导入流水线 + 阅读状态的数据库读写层（mm_book_status / chapter_read_status）。
+ *
+ * 历史：原 mindmapServiceV2.ts。脑图功能移除（BEV-193）后，
+ * 仅保留分块/向量化状态管理与已读章节落库——RAG 语义检索与阅读统计的依赖。
+ */
+
+import { getDb } from './db';
+import { isTauri } from './env';
+import type { ChapterReadStatus, MmBookStatus } from '../types/mindmap';
+
+// ── 类型转换工具 ─────────────────────────────────────────────────────────────
+
+function rowToMmBookStatus(r: Record<string, unknown>): MmBookStatus {
+  return {
+    bookId: r.book_id as string,
+    phase1Done: Boolean(r.phase1_done),
+    lastError: (r.last_error as string | null) ?? null,
+    embeddingStatus: (r.embedding_status as MmBookStatus['embeddingStatus'] | null) ?? 'pending',
+    embeddingModel: (r.embedding_model as string | null) ?? null,
+  };
+}
+
+// ── 已读章节状态 ─────────────────────────────────────────────────────────────
+
+/** 写入 / 更新已读章节状态（供阅读统计使用）*/
+export async function upsertChapterReadStatus(status: ChapterReadStatus): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    `INSERT INTO chapter_read_status
+       (book_id, chapter_href, read_seconds, is_read, last_active_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(book_id, chapter_href) DO UPDATE SET
+       read_seconds   = excluded.read_seconds,
+       is_read        = excluded.is_read,
+       last_active_at = excluded.last_active_at`,
+    [
+      status.bookId,
+      status.chapterHref,
+      status.readSeconds,
+      status.isRead ? 1 : 0,
+      status.lastActiveAt,
+    ],
+  );
+}
+
+// ── 处理状态 ─────────────────────────────────────────────────────────────────
+
+/** 读取书籍的导入处理状态 */
+export async function getMmBookStatus(bookId: string): Promise<MmBookStatus | null> {
+  if (!isTauri()) return null;
+  const db = await getDb();
+  const rows = await db.select<Record<string, unknown>[]>(
+    `SELECT * FROM mm_book_status WHERE book_id = ?`,
+    [bookId],
+  );
+  return rows.length > 0 ? rowToMmBookStatus(rows[0]) : null;
+}
+
+/** 标记阶段一（分块）完成 */
+export async function markPhase1Done(bookId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const now = Date.now();
+  await db.execute(
+    `INSERT INTO mm_book_status (book_id, phase1_done, phase2_done, created_at, updated_at)
+     VALUES (?, 1, 0, ?, ?)
+     ON CONFLICT(book_id) DO UPDATE SET phase1_done = 1, updated_at = excluded.updated_at`,
+    [bookId, now, now],
+  );
+}
+
+/** 更新 embedding 完成状态 */
+export async function updateEmbeddingStatus(
+  bookId: string,
+  status: MmBookStatus['embeddingStatus'],
+  model: string | null,
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const now = Date.now();
+  await db.execute(
+    `INSERT INTO mm_book_status (book_id, embedding_status, embedding_model, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(book_id) DO UPDATE SET
+       embedding_status = excluded.embedding_status,
+       embedding_model  = excluded.embedding_model,
+       updated_at       = excluded.updated_at`,
+    [bookId, status, model, now, now],
+  );
+}
+
+/** 写入处理错误信息 */
+export async function setBookStatusError(bookId: string, error: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const now = Date.now();
+  await db.execute(
+    `INSERT INTO mm_book_status (book_id, phase1_done, phase2_done, last_error, created_at, updated_at)
+     VALUES (?, 0, 0, ?, ?, ?)
+     ON CONFLICT(book_id) DO UPDATE SET last_error = excluded.last_error, updated_at = excluded.updated_at`,
+    [bookId, error, now, now],
+  );
+}

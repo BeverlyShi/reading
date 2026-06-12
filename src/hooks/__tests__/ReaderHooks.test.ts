@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { renderHook } from '@testing-library/react';
 import { matchesLocation } from '@/components/TocPanel';
 
 // ── matchesLocation ────────────────────────────────────────────────────────
@@ -223,75 +223,5 @@ describe('useKeyboardShortcuts', () => {
     // After unmount, the listener should be removed — dispatching should not trigger callbacks
     fireKey('ArrowRight');
     expect(goNext).not.toHaveBeenCalled();
-  });
-});
-
-// ── useMindmapPanel ────────────────────────────────────────────────────────
-
-import { useMindmapPanel } from '@/hooks/useMindmapPanel';
-
-vi.mock('@/stores/mindmapStore', () => ({
-  useMindmapStore: (selector: any) => {
-    const state = {
-      panelOpen: false,
-      loadMindmap: vi.fn().mockResolvedValue(undefined),
-      setPanelOpen: vi.fn(),
-      markChapterRead: vi.fn(),
-    };
-    return selector(state);
-  },
-}));
-
-vi.mock('@/stores/translationStore', () => ({
-  useTranslationStore: (selector: any) => {
-    const state = {
-      setBubble: vi.fn(),
-    };
-    return selector(state);
-  },
-}));
-
-vi.mock('@/hooks/useBookImportPipeline', () => ({
-  useBookImportPipeline: vi.fn(),
-}));
-
-describe('useMindmapPanel', () => {
-  it('returns initial state with mindmap as default panel', () => {
-    const { result } = renderHook(() =>
-      useMindmapPanel({ book: null, getBook: () => null, ready: false }),
-    );
-
-    expect(result.current.activeRightPanel).toBe('mindmap');
-    expect(result.current.panelOpen).toBe(false);
-  });
-
-  it('showRightPanel sets active panel', () => {
-    const { result } = renderHook(() =>
-      useMindmapPanel({ book: null, getBook: () => null, ready: false }),
-    );
-
-    act(() => { result.current.showRightPanel('chat'); });
-    expect(result.current.activeRightPanel).toBe('chat');
-  });
-
-  it('handleReaderMindmapClick opens mindmap when panel is closed', () => {
-    const { result } = renderHook(() =>
-      useMindmapPanel({ book: null, getBook: () => null, ready: false }),
-    );
-
-    act(() => { result.current.handleReaderMindmapClick(); });
-    expect(result.current.activeRightPanel).toBe('mindmap');
-  });
-
-  it('handleActionBarInspire records inspired text without changing the right panel', () => {
-    // AI 对话已搬到左栏 ChatPanel，handleActionBarInspire 不再切换右栏面板；
-    // 它只负责记下选中文字（inspiredText），左栏开启由调用方处理 (BEV-138)
-    const { result } = renderHook(() =>
-      useMindmapPanel({ book: null, getBook: () => null, ready: false }),
-    );
-
-    act(() => { result.current.handleActionBarInspire('选中文字'); });
-    expect(result.current.inspiredText).toBe('选中文字');
-    expect(result.current.activeRightPanel).toBe('mindmap');
   });
 });
