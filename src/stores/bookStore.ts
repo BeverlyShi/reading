@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import * as svc from '@/services/bookService';
 import { isTauri } from '@/services/env';
-import { useMindmapStore } from '@/stores/mindmapStore';
 import type { ParseSource } from '@/services/parsers/base';
 import type { Book, BookProgress } from '@/types/book';
 
@@ -133,10 +132,6 @@ export const useBookStore = create<BookStore>((set, get) => ({
   },
 
   removeBook: async (id: string) => {
-    const { isAnalysisRunning, bookId: mindmapBookId } = useMindmapStore.getState();
-    if (isAnalysisRunning && mindmapBookId === id) {
-      throw new Error('脑图正在生成中，请稍后再删除');
-    }
     await svc.removeBook(id);
     browserFileCache.delete(id);
     set(s => ({ books: s.books.filter(b => b.id !== id) }));

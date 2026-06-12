@@ -11,7 +11,7 @@
 
 import { useEffect, useRef, useCallback } from 'react';
 import { normalizeHref } from '../utils/hrefUtils';
-import { upsertChapterReadStatus } from '../services/mindmapServiceV2';
+import { upsertChapterReadStatus } from '../services/bookAnalysisService';
 import { bumpTodaySeconds, flushNow } from '../services/readingStatsService';
 
 const READ_THRESHOLD_SECONDS = 30;

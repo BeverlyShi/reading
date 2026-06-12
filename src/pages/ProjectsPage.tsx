@@ -1,7 +1,7 @@
 /**
  * ProjectsPage — 学习项目列表（BEV-176 / B-2，真数据）
  * 研究型卡 + 空项目卡（读 projectService 真统计）+ 新建项目弹窗 + 解散闭环（影响预览 + 3 秒撤销）。
- * 点研究型项目 → 打开其首本来源书（复用真 ReaderPage）。
+ * 点项目 → 进画布主壳 CanvasWorkspacePage（BEV-193：旧「项目全景」路径已下线）。
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -17,9 +17,8 @@ import {
   type ProjectSummary, type DissolveImpact,
 } from '@/services/projectService';
 
-export function ProjectsPage({ onOpenBook, onOpenProjectWorkspace }: {
-  onOpenBook: (bookId: string, projectId?: string) => void;
-  onOpenProjectWorkspace: (projectId: string) => void;
+export function ProjectsPage({ onOpenProject }: {
+  onOpenProject: (projectId: string) => void;
 }) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [newOpen, setNewOpen] = useState(false);
@@ -36,12 +35,7 @@ export function ProjectsPage({ onOpenBook, onOpenProjectWorkspace }: {
   const total = projects.length;
 
   const openProject = (p: ProjectSummary) => {
-    if (p.sourceBookIds.length > 0) {
-      onOpenBook(p.sourceBookIds[0], p.id);
-    } else {
-      // 空项目（无书）→ 进项目全景空白工作区（先发散）
-      onOpenProjectWorkspace(p.id);
-    }
+    onOpenProject(p.id);
   };
 
   const handleCreate = async (name: string) => {
@@ -49,7 +43,7 @@ export function ProjectsPage({ onOpenBook, onOpenProjectWorkspace }: {
     setNewOpen(false);
     await refresh();
     toast.success(`已创建项目「${name.trim() || '未命名研究'}」`);
-    onOpenProjectWorkspace(id); // AC1：新建 → 落库 → 进空白工作区
+    onOpenProject(id); // AC1：新建 → 落库 → 进画布主壳
   };
 
   // 确认解散 → 真删 + 收尾（列表移除研究产出后刷新）+ 3 秒撤销

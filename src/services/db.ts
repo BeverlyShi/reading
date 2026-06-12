@@ -811,6 +811,20 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_canvas_nodes_content_book ON canvas_nodes(content_book_id);
     `,
   },
+  {
+    // v25: 脑图功能整体下线（BEV-193）。画布是唯一的知识可视化载体，
+    // 脑图节点数据按产品决策不迁移、一并废弃：删除 V2 节点表与节点-句子关联表。
+    // 保留：sentences / chapter_chunks / paragraph_chunks / chunk_embeddings（RAG 语义检索依赖）、
+    //       mm_book_status（分块/向量化处理状态）、chapter_read_status（阅读统计）。
+    version: 25,
+    sql: `
+      DROP INDEX IF EXISTS idx_node_sentences_node;
+      DROP TABLE IF EXISTS node_sentences;
+      DROP INDEX IF EXISTS idx_mm_nodes_book_deleted;
+      DROP INDEX IF EXISTS idx_mm_nodes_chapter;
+      DROP TABLE IF EXISTS mm_nodes;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

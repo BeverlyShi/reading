@@ -23,7 +23,7 @@ vi.mock('../src/services/db', () => ({
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
-import { updateEmbeddingStatus, getMmBookStatus } from '../src/services/mindmapServiceV2';
+import { updateEmbeddingStatus, getMmBookStatus } from '../src/services/bookAnalysisService';
 import { EMBEDDING_MODEL } from '../src/services/embeddingService';
 import type { EmbeddingStatus } from '../src/types/mindmap';
 
@@ -159,13 +159,12 @@ describe('getMmBookStatus — embeddingStatus / embeddingModel 字段映射', ()
     expect(result).toBeNull();
   });
 
-  it('不破坏已有字段：phase1Done / phase2Done 仍正确', async () => {
-    dbSelect.mockResolvedValue([statusRow('done', EMBEDDING_MODEL, { phase1_done: 1, phase2_done: 1 })]);
+  it('不破坏已有字段：phase1Done 仍正确', async () => {
+    dbSelect.mockResolvedValue([statusRow('done', EMBEDDING_MODEL, { phase1_done: 1 })]);
 
     const result = await getMmBookStatus('book-1');
 
     expect(result?.phase1Done).toBe(true);
-    expect(result?.phase2Done).toBe(true);
   });
 });
 

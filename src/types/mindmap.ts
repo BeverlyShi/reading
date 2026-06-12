@@ -1,10 +1,10 @@
-export type NodeSource  = 'ai' | 'user';
+/**
+ * 导入流水线 / 语义分块类型。
+ * 历史：原脑图（mindmap）类型文件；脑图功能移除（BEV-193）后仅保留
+ * 分块、句子、已读章节与处理状态类型——RAG 语义检索与阅读统计的依赖。
+ */
 
-// ── V2 类型（新脑图系统）─────────────────────────────────────────────────────
-
-export type NodeTypeV2 = 'root' | 'core_argument' | 'sub_argument' | 'evidence';
-
-// ── V3 语义分块类型 ───────────────────────────────────────────────────────────
+// ── 语义分块类型 ──────────────────────────────────────────────────────────────
 
 export type ExtractionStatus = 'pending' | 'processing' | 'done' | 'failed';
 export type EmbeddingStatus = 'pending' | 'done' | 'partial' | 'skipped';
@@ -36,37 +36,6 @@ export interface ParagraphChunk {
   seq: number;
 }
 
-/** 供 Phase 2 使用的完整章节数据（paragraph_chunks + sentences） */
-export interface ChapterProcessingData {
-  href: string;
-  title: string;
-  chapterChunkId: string;
-  /** 章节的当前抽取状态，用于断点续跑判断 */
-  extractionStatus: ExtractionStatus;
-  chunks: Array<{
-    id: string;              // paragraph_chunk.id
-    text: string;
-    cfiStart: string | null;
-    sentences: Array<{ id: string; text: string; seqInChunk: number; cfiRange: string; ordinal: number }>;
-  }>;
-}
-
-export interface NewMindmapNode {
-  id: string;
-  bookId: string;
-  parentId: string | null;
-  label: string;
-  detail: string | null;
-  nodeType: NodeTypeV2;
-  nodeSource: NodeSource;   // 复用已有 'ai' | 'user'
-  chapterRef: string | null;
-  sortOrder: number;
-  isLocked: boolean;
-  isDeleted: boolean;
-  createdAt: number;
-  updatedAt: number;
-}
-
 export interface Sentence {
   id: string;
   bookId: string;
@@ -92,16 +61,7 @@ export interface ChapterReadStatus {
 export interface MmBookStatus {
   bookId: string;
   phase1Done: boolean;
-  phase2Done: boolean;
-  phase2Progress: { done: number; total: number } | null;
   lastError: string | null;
   embeddingStatus: EmbeddingStatus;
   embeddingModel: string | null;
 }
-
-export interface NodeSentenceRow {
-  nodeId: string;
-  sentenceId: string;
-  seq: number;
-}
-
