@@ -450,19 +450,18 @@ export async function renameTopic(id: string, name: string): Promise<void> {
 }
 
 /**
- * 删除主题（BEV-159 验收补充）：
- * - 主题内书籍回到未归类并解除钉住（topic_source 置 'ai'，交还 AI 下次重新聚类）
- * - 该主题派生的知识图谱数据一并清除——先删子表（kg_relations/kg_nodes，
- *   其 sources/embeddings 子表靠 ON DELETE CASCADE 跟随），再删 topics 行，避免 FK 孤儿
- * - 有活跃研究项目的主题由 UI 层拦截（须先解散项目），此处不做校验
+ * 删除主题（BEV-194：「主题即研究」概念合并后唯一的破坏性操作，硬删、无撤销）。
+ * 走 Rust 单事务命令 `delete_topic_with_degrade`，一次性原子完成：
+ * - 该主题名下所有项目 + 其 project 锚画布产出（归纳/连线/领地/内容节点）及无 FK 关联裸表硬删
+ * - 主题内书籍回到未归类（topic_id NULL / topic_source 'ai'，交还 AI 重聚类）；书本体与数据键在
+ *   book_id，永不丢失
+ * - 跨书主题图谱派生（kg_relations→kg_nodes，*_sources 经 FK CASCADE 跟随）清除
+ * - 删 topics 行
+ * 多表破坏性写需原子性，故不再在前端裸跑多条 execute（详见 src-tauri delete_topic_in_pool）。
  */
 export async function deleteTopic(id: string): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute('DELETE FROM kg_relations WHERE topic_id = ?', [id]);
-  await db.execute('DELETE FROM kg_nodes WHERE topic_id = ?', [id]);
-  await db.execute("UPDATE books SET topic_id = NULL, topic_source = 'ai' WHERE topic_id = ?", [id]);
-  await db.execute('DELETE FROM topics WHERE id = ?', [id]);
+  await invoke('delete_topic_with_degrade', { topicId: id });
 }
 
 /**

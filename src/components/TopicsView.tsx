@@ -1,8 +1,8 @@
 /**
  * TopicsView — 内容库「主题视图」（BEV-159 / C · S2 + 方案A 动效）
  *
- * 主题 = 内容库的浏览镜头：AI 聚类 + 用户组织（改名 / 新建 / 移动），不承载研究。
- * - 主题卡：来源 chip（手动管理 / AI 自动归类）、N 项、「展开研究 →」/「进入项目 →」+ 解散
+ * 主题 = 内容库的浏览镜头：AI 聚类 + 用户组织（改名 / 新建 / 移动）。
+ * - 主题卡：来源 chip（手动管理 / AI 自动归类）、N 项、「深入研究 →」、删除主题（BEV-194 唯一破坏性操作）
  * - 「未归类」分组兜底——主题视图同样「一个不丢」（AC7）
  * - 改名置 source='user'（AC4）；研究入口复用 BEV-176 projectService（一主题一项目）
  * - 「展开研究」降级行为（AC8）：D/BEV-160 全景落地前 = 建项目 → 进首本书读书页；
@@ -22,10 +22,9 @@ import { toast } from 'sonner';
 import { ContentCard } from '@/components/ContentCard';
 import { useBookStore } from '@/stores/bookStore';
 import { DeleteTopicDialog } from '@/components/DeleteTopicDialog';
-import { DissolveProjectDialog } from '@/components/Workspace/DissolveProjectDialog';
 import {
-  listProjects, promoteTopicToProject, dissolveProject, restoreProject,
-  type ProjectSummary, type DissolveImpact,
+  listProjects, promoteTopicToProject,
+  type ProjectSummary,
 } from '@/services/projectService';
 import {
   renameTopic, createTopic,
@@ -247,7 +246,6 @@ export function TopicsView({
   const arrivedIds = useBookStore(s => s.arrivedIds);
   const bornTopicIds = useBookStore(s => s.bornTopicIds);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
-  const [dissolveId, setDissolveId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   // 分组折叠态（BEV-185）：Set 内为「已折叠」的分组键（topic.id / 未归类用 UNCLASSIFIED），持久化到 settings
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -260,8 +258,8 @@ export function TopicsView({
       return next;
     });
   }, []);
-  // 删除主题确认（仅非空主题；空主题直接删，有项目的主题入口隐藏）
-  const [deleteTarget, setDeleteTarget] = useState<{ topic: Topic; count: number } | null>(null);
+  // 删除主题确认（BEV-194）：无书无研究直接删；有书或有研究 → 此弹窗（hasResearch 决定文案是否加「研究产出将清除」）
+  const [deleteTarget, setDeleteTarget] = useState<{ topic: Topic; count: number; hasResearch: boolean } | null>(null);
   // 拖拽态：draggingId = 正在拖的书（全部主题卡点亮可投放）；dragOver = 悬停的目标（高亮 + 移入提示）
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
@@ -400,19 +398,6 @@ export function TopicsView({
       toast.error(e instanceof Error ? e.message : '升级失败，请重试');
     }
   }, [refreshProjects, onOpenTopicCanvas]);
-
-  const handleConfirmDissolve = useCallback(async (impact: DissolveImpact) => {
-    setDissolveId(null);
-    await dissolveProject(impact.projectId);
-    await refreshProjects();
-    toast(`已解散「${impact.name}」`, {
-      duration: 3000,
-      action: {
-        label: '撤销',
-        onClick: async () => { await restoreProject(impact.projectId); await refreshProjects(); },
-      },
-    });
-  }, [refreshProjects]);
 
   // ── 新建（方案A 行内出生）──────────────────────────────────────────────
   const handleCreated = useCallback((topic: Topic) => {
@@ -612,48 +597,39 @@ export function TopicsView({
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
-                {/* 删除主题：空主题直接删；非空主题弹确认；有活跃项目的主题入口隐藏（先解散项目） */}
-                {!project && (
-                  <button
-                    title="删除主题"
-                    onClick={() => total === 0
-                      ? onDeleteTopic(topic.id)
-                      : setDeleteTarget({ topic, count: total })}
-                    className="w-7 h-7 flex items-center justify-center rounded-lg text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 transition-colors shrink-0"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
+                {/* 删除主题（BEV-194）：唯一破坏性操作，永远可点。
+                    无书且无研究 = 直接删；有书或有研究 = 弹二次确认（讲清后果） */}
+                <button
+                  title="删除主题"
+                  onClick={() => total === 0 && !project
+                    ? onDeleteTopic(topic.id)
+                    : setDeleteTarget({ topic, count: total, hasResearch: !!project })}
+                  className="w-7 h-7 flex items-center justify-center rounded-lg text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 transition-colors shrink-0"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
               </>
             )}
             {dragOver === topic.id && dropHint(`移入「${topic.name}」`)}
 
-            {/* 研究入口（AC2/AC8）：有活项目 = 进入项目 + 解散；有内容 = 展开研究；空主题无按钮（AC10） */}
+            {/* 研究入口（BEV-194）：所有主题均可「深入研究」——有活项目=直接进画布；
+                否则 expand 静默升级后进（空主题=自顶向下，进空白画布从想法起步）。「解散」已并入删除主题 */}
             <div className="ml-auto flex items-center gap-1.5 shrink-0">
               {project ? (
-                <>
-                  <button
-                    onClick={() => onOpenTopicCanvas(project.id)}
-                    className="inline-flex items-center gap-1.5 text-[12px] font-bold rounded-lg px-3 py-1.5 bg-emerald-600 text-white hover:bg-emerald-600/90 transition-colors"
-                  >
-                    <FolderKanban className="h-3.5 w-3.5" /> 深入研究 →
-                  </button>
-                  <button
-                    title="解散项目"
-                    onClick={() => setDissolveId(project.id)}
-                    className="w-8 h-8 flex items-center justify-center rounded-lg text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 transition-colors"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </>
-              ) : total > 0 ? (
+                <button
+                  onClick={() => onOpenTopicCanvas(project.id)}
+                  className="inline-flex items-center gap-1.5 text-[12px] font-bold rounded-lg px-3 py-1.5 bg-emerald-600 text-white hover:bg-emerald-600/90 transition-colors"
+                >
+                  <FolderKanban className="h-3.5 w-3.5" /> 深入研究 →
+                </button>
+              ) : (
                 <button
                   onClick={() => void expand(topic.id)}
                   className="inline-flex items-center gap-1.5 text-[12px] font-bold rounded-lg px-3 py-1.5 bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
                 >
                   <Sparkles className="h-3.5 w-3.5" /> 深入研究 →
                 </button>
-              ) : null}
+              )}
             </div>
           </div>
 
@@ -718,15 +694,10 @@ export function TopicsView({
         </div>
       )}
 
-      <DissolveProjectDialog
-        projectId={dissolveId}
-        open={dissolveId !== null}
-        onOpenChange={o => { if (!o) setDissolveId(null); }}
-        onConfirm={handleConfirmDissolve}
-      />
       <DeleteTopicDialog
         topic={deleteTarget?.topic ?? null}
         count={deleteTarget?.count ?? 0}
+        hasResearch={deleteTarget?.hasResearch ?? false}
         open={deleteTarget !== null}
         onOpenChange={o => { if (!o) setDeleteTarget(null); }}
         onConfirm={() => {
