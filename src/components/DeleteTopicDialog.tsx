@@ -1,8 +1,8 @@
 /**
- * DeleteTopicDialog — 删除主题确认弹窗（BEV-159 验收补充）
+ * DeleteTopicDialog — 删除主题确认弹窗（BEV-159；BEV-194 统一删除）
  *
- * 只有非空主题需要确认（空主题直接删，TopicsView 内联处理）；
- * 有活跃研究项目的主题删除入口隐藏（须先走「解散项目」）。
+ * 无书且无研究的主题直接删（TopicsView 内联处理）；有书或有研究 → 此弹窗二次确认。
+ * BEV-194：删除是唯一破坏性操作（硬删、无撤销）——hasResearch 时额外告知「研究产出将永久清除」。
  * 视觉对齐 BEV-144 iOS 告警风：图标徽章 + 居中标题/正文 + 实心红「删除主题」+ 无右上 ✕。
  */
 
@@ -16,13 +16,16 @@ import type { Topic } from '@/types/book';
 export function DeleteTopicDialog({
   topic,
   count,
+  hasResearch,
   open,
   onOpenChange,
   onConfirm,
 }: {
   topic: Topic | null;
-  /** 主题内内容数（仅非空主题会走到这个弹窗） */
+  /** 主题内内容数（有书或有研究才会走到这个弹窗；纯研究的空主题 count 可为 0） */
   count: number;
+  /** 该主题是否已有研究产出（归纳/跨书连线/综合区）——决定是否追加不可逆清除告知 */
+  hasResearch: boolean;
   open: boolean;
   onOpenChange: (v: boolean) => void;
   onConfirm: () => void;
@@ -40,8 +43,12 @@ export function DeleteTopicDialog({
             </DialogTitle>
           </div>
           <DialogDescription className="text-center leading-relaxed">
-            其中 {count} 项内容将回到「未归类」，解除钉住后交还 AI 重新归类。
-            内容本身不会被删除。
+            {count > 0 && (
+              <>其中 <b className="font-semibold text-foreground">{count}</b> 项内容将回到「未归类」，书本身和阅读数据不会丢失。{hasResearch && <br />}</>
+            )}
+            {hasResearch && (
+              <>针对本主题的研究产出（归纳 / 跨书连线 / 综合区）将被<b className="font-semibold text-destructive">永久清除，无法恢复</b>。</>
+            )}
           </DialogDescription>
         </DialogHeader>
 
