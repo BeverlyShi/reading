@@ -1,15 +1,16 @@
 /**
  * projectService.ts — 学习项目（projects）落库层（BEV-176 / B-2）
  *
- * 负责 projects / project_books 的读写与「项目层产出」统计、解散/撤销。
- * 沿用项目惯例：前端通过 @tauri-apps/plugin-sql 直接读写，isTauri() 守卫；
- * 解散/撤销是破坏性多表写，走 Rust 单事务命令（dissolve_project / restore_project）。
+ * 负责 projects / project_books 的读写与「项目层产出」统计。
+ * 沿用项目惯例：前端通过 @tauri-apps/plugin-sql 直接读写，isTauri() 守卫。
  *
  * 数据模型来自 A（BEV-157，v20）：projects / project_books / canvas_* 锚点 book XOR project；
  * 软删列 is_deleted（projects 的 is_deleted 由本期 v21 追加）。
+ *
+ * BEV-194：「主题即研究」概念合并后，「项目」对用户不可见、projects 仅作画布幕后载体；
+ * 项目级解散/撤销（dissolve/restore）下线，主题删除时由 Rust delete_topic_with_degrade 一并清理。
  */
 
-import { invoke } from '@tauri-apps/api/core';
 import { getDb } from './db';
 import { isTauri } from './env';
 
@@ -47,21 +48,6 @@ export interface ProjectSummary {
   sourceTopicId: string | null;
   sourceBookIds: string[];
   stats: ProjectStats;
-}
-
-/** 解散影响预览：删除组各类计数 + 保留组（成员书数）+ 收尾分叉所需的项目元信息 */
-export interface DissolveImpact {
-  projectId: string;
-  name: string;
-  kind: ProjectKind;
-  sourceTopicId: string | null;
-  /** 删除组 */
-  synthCount: number;
-  userNodeCount: number;
-  crossEdgeCount: number;
-  territoryCount: number;
-  /** 保留组（只读展示）：成员书数 */
-  sourceBookCount: number;
 }
 
 interface ProjectRow {
@@ -187,20 +173,6 @@ export async function getProjectBookIds(projectId: string): Promise<string[]> {
 }
 
 // ── 创建 / 升级 ─────────────────────────────────────────────────────────────────
-
-/** 新建空项目（自顶向下，无主题）。返回新项目 id。 */
-export async function createEmptyProject(name: string): Promise<string> {
-  const id = crypto.randomUUID();
-  if (!isTauri()) return id;
-  const db = await getDb();
-  const now = Date.now();
-  await execWithRetry(
-    db,
-    'INSERT INTO projects (id, name, source_topic_id, is_deleted, created_at, updated_at) VALUES (?, ?, NULL, 0, ?, ?)',
-    [id, name.trim() || '未命名研究', now, now],
-  );
-  return id;
-}
 
 export interface PromoteResult {
   id: string;
@@ -365,46 +337,4 @@ export async function includeNodes(
       [projectId, bookId, id, now],
     );
   }
-}
-
-// ── 解散 / 撤销 ─────────────────────────────────────────────────────────────────
-
-/** 解散影响预览（删/留计数 + 收尾分叉元信息）。 */
-export async function getDissolveImpact(projectId: string): Promise<DissolveImpact | null> {
-  if (!isTauri()) return null;
-  const db = await getDb();
-  const rows = await db.select<ProjectRow[]>(
-    'SELECT id, name, source_topic_id, created_at, updated_at FROM projects WHERE id = ? AND is_deleted = 0',
-    [projectId],
-  );
-  if (rows.length === 0) return null;
-  const row = rows[0];
-  const stats = await getProjectStats(projectId);
-  return {
-    projectId,
-    name: row.name,
-    kind: stats.sourceCount > 0 ? 'research' : 'empty',
-    sourceTopicId: row.source_topic_id,
-    synthCount: stats.synthCount,
-    userNodeCount: stats.userNodeCount,
-    crossEdgeCount: stats.crossEdgeCount,
-    territoryCount: stats.territoryCount,
-    sourceBookCount: stats.sourceCount,
-  };
-}
-
-/**
- * 解散项目（AC4）：软删 project 行 + 所有 project 锚画布产出（归纳/手建/派生副本/跨书连线/领地）。
- * 书籍节点（book 锚）不碰；成员/override 等关系行不动（项目软删后查询天然过滤掉，撤销零快照）。
- * 走 Rust 单事务命令保证原子性。
- */
-export async function dissolveProject(projectId: string): Promise<void> {
-  if (!isTauri()) return;
-  await invoke('dissolve_project', { projectId });
-}
-
-/** 撤销解散（3 秒窗口）：把 project + project 锚画布产出的 is_deleted 翻回 0。Rust 单事务。 */
-export async function restoreProject(projectId: string): Promise<void> {
-  if (!isTauri()) return;
-  await invoke('restore_project', { projectId });
 }

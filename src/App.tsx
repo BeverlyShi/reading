@@ -5,10 +5,9 @@ import { CanvasWorkspacePage } from './pages/CanvasWorkspacePage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { ReaderPage } from './pages/ReaderPage';
 import { VocabularyPage } from './pages/VocabularyPage';
-import { ProjectsPage } from './pages/ProjectsPage';
 import { DevSearchPage } from './pages/__DevSearchPage'; // 临时：BEV-41 验收，验收后删
 import { Toaster } from '@/components/ui/sonner';
-import { Library, BookMarked, Search, Settings, FolderKanban } from 'lucide-react';
+import { Library, BookMarked, Search, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 
@@ -22,10 +21,9 @@ type AppView =
   // 进出走导航栈，返回回「来时那一屏」（评审决策 B）
   | { page: 'canvasWorkspace'; projectId: string; bookId?: string }
   | { page: 'vocabulary' }
-  | { page: 'projects' }
   | { page: 'devsearch' };
 
-type TabbedPage = 'bookshelf' | 'vocabulary' | 'projects' | 'devsearch';
+type TabbedPage = 'bookshelf' | 'vocabulary' | 'devsearch';
 
 function NavItem({
   icon,
@@ -69,7 +67,6 @@ function App() {
   const isTabbed =
     view.page === 'bookshelf' ||
     view.page === 'vocabulary' ||
-    view.page === 'projects' ||
     view.page === 'devsearch';
 
   const activePage = isTabbed ? (view.page as TabbedPage) : null;
@@ -86,12 +83,6 @@ function App() {
                 active={activePage === 'bookshelf'}
                 onClick={() => nav.reset({ page: 'bookshelf' })}
                 label="书架"
-              />
-              <NavItem
-                icon={<FolderKanban className="h-[18px] w-[18px]" />}
-                active={activePage === 'projects'}
-                onClick={() => nav.reset({ page: 'projects' })}
-                label="项目"
               />
               <NavItem
                 icon={<BookMarked className="h-[18px] w-[18px]" />}
@@ -139,12 +130,6 @@ function App() {
             )}
             {view.page === 'vocabulary' && (
               <VocabularyPage />
-            )}
-            {view.page === 'projects' && (
-              <ProjectsPage
-                // 项目页点项目 → 画布主壳（旧「项目全景」路径已下线，BEV-193）
-                onOpenProject={id => nav.push({ page: 'canvasWorkspace', projectId: id })}
-              />
             )}
             {view.page === 'devsearch' && (
               <DevSearchPage />

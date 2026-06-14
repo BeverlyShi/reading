@@ -3,11 +3,10 @@
  *
  * 用 node:sqlite（真实 SQLite + 真实迁移链 v1–v21）驱动生产 projectService，覆盖：
  *   - v21：projects.is_deleted 列 + 部分唯一索引「一主题一项目」（仅约束活项目）。
- *   - createEmptyProject / promoteTopicToProject（新建 + 幂等 + 解散后可再升级）。
- *   - listProjects / getProjectStats 统计口径；getDissolveImpact 删/留计数。
- *   - dissolveProject / restoreProject → invoke 契约（projectId）。
- * 解散/撤销的真实 SQL 由 Rust 测试（dissolve_tests）覆盖；此处只校验 JS→Rust 调用约定 +
- * 用直写 is_deleted 模拟解散效果验证「再升级」。
+ *   - promoteTopicToProject（新建 + 幂等 + 项目失活后可再升级）。
+ *   - listProjects / getProjectStats 统计口径。
+ * BEV-194：「项目」对用户下线后，createEmptyProject / 解散撤销（dissolve/restore）已移除；
+ * 主题删除连带项目硬删由 Rust delete_topic_tests 覆盖。
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -39,8 +38,7 @@ vi.mock('@tauri-apps/plugin-sql', async () => {
 
 import { getDb } from '../db';
 import {
-  createEmptyProject, promoteTopicToProject, listProjects,
-  getProjectStats, getDissolveImpact, dissolveProject, restoreProject,
+  promoteTopicToProject, listProjects, getProjectStats,
 } from '../projectService';
 
 type Db = Awaited<ReturnType<typeof getDb>>;
@@ -71,15 +69,6 @@ beforeEach(async () => {
   invokeMock.mockReset();
 });
 
-describe('createEmptyProject', () => {
-  it('落库空项目（无主题），listProjects 归为 empty', async () => {
-    const id = await createEmptyProject('我的研究');
-    const list = await listProjects();
-    expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({ id, name: '我的研究', kind: 'empty', sourceTopicId: null });
-  });
-});
-
 describe('promoteTopicToProject（AC2 一主题一项目）', () => {
   it('新建研究型项目：名=主题名，灌入该主题所有书', async () => {
     const db = await getDb();
@@ -108,11 +97,11 @@ describe('promoteTopicToProject（AC2 一主题一项目）', () => {
     expect(await listProjects()).toHaveLength(1);
   });
 
-  it('解散后释放占用：同主题可再次升级为新项目', async () => {
+  it('项目失活后释放占用：同主题可再次升级为新项目', async () => {
     const db = await getDb();
     await seedTopic(db, 't1', '主题一');
     const first = await promoteTopicToProject('t1');
-    // 模拟解散（真实解散走 Rust；此处直写 is_deleted 验证再升级）
+    // 模拟项目失活（直写 is_deleted=1）：验证 promote 的「一主题一活项目」守卫放行再升级
     await db.execute('UPDATE projects SET is_deleted = 1 WHERE id = ?', [first.id]);
     const again = await promoteTopicToProject('t1');
     expect(again.created).toBe(true);
@@ -160,35 +149,5 @@ describe('getProjectStats / listProjects 统计口径', () => {
     expect(stats.userNodeCount).toBe(1);
     expect(stats.crossEdgeCount).toBe(1);
     expect(stats.territoryCount).toBe(1);
-  });
-});
-
-describe('getDissolveImpact', () => {
-  it('返回删除组计数 + 保留组成员书数 + 收尾分叉元信息', async () => {
-    const db = await getDb();
-    await seedTopic(db, 't1', '主题一');
-    await seedBook(db, 'A', 't1');
-    const r = await promoteTopicToProject('t1');
-    await seedNode(db, { id: 'synth1', projectId: r.id, source: 'ai' });
-    await seedNode(db, { id: 'user1', projectId: r.id, source: 'user' });
-
-    const impact = await getDissolveImpact(r.id);
-    expect(impact).toMatchObject({
-      projectId: r.id, kind: 'research', sourceTopicId: 't1',
-      synthCount: 1, userNodeCount: 1, sourceBookCount: 1,
-    });
-  });
-
-  it('不存在/已软删项目 → null', async () => {
-    expect(await getDissolveImpact('nope')).toBeNull();
-  });
-});
-
-describe('dissolveProject / restoreProject → invoke 契约', () => {
-  it('以 projectId 调用对应 Rust 命令', async () => {
-    await dissolveProject('P1');
-    expect(invokeMock).toHaveBeenCalledWith('dissolve_project', { projectId: 'P1' });
-    await restoreProject('P1');
-    expect(invokeMock).toHaveBeenCalledWith('restore_project', { projectId: 'P1' });
   });
 });
