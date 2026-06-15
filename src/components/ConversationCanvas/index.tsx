@@ -58,7 +58,7 @@ import {
   computeClusterBox, estimateCollapsedSize, staggerPosition, computeAutoPlacement,
   CLUSTER_PADDING, type ClusterBox,
 } from './canvasLayout';
-import { REL_LABEL_CN, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type RelationshipType } from '@/services/canvasService';
+import { REL_LABEL_CN, getClusterMergeImpact, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type RelationshipType } from '@/services/canvasService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
 import { getCanvasSkipDeleteConfirm, saveCanvasSkipDeleteConfirm } from '@/services/bookService';
 
@@ -143,6 +143,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   );
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  // BEV-205：删本批次后会「降级保留」的跨批次合并卡标题（删前算好，供确认弹窗提示）
+  const [pendingDeleteImpact, setPendingDeleteImpact] = useState<string[]>([]);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   // BEV-144：删除簇「以后不再提示」——弹窗内勾选态 + 已持久化的全局跳过偏好
   const [dontAskAgain, setDontAskAgain] = useState(false);
@@ -200,13 +202,25 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   // 删除簇统一入口：勾选过「不再提示」→ 直接删（失败用 toast 兜底，无弹窗承载错误）；否则走二次确认弹窗
   const requestDeleteCluster = useCallback((id: string) => {
     if (skipDeleteConfirmRef.current) {
-      removeCluster(id)
-        .then(() => setSelectedClusterId(prev => (prev === id ? null : prev)))
-        .catch(err => {
+      // 直接删：先算「降级保留」影响，删完用 toast 告知（BEV-205）
+      void (async () => {
+        const impact = await getClusterMergeImpact(id).catch(() => ({ survivingLabels: [] as string[] }));
+        try {
+          await removeCluster(id);
+          setSelectedClusterId(prev => (prev === id ? null : prev));
+          const labels = impact.survivingLabels;
+          if (labels.length > 0) {
+            toast(`已保留 ${labels.length} 张跨批次合并卡（「${labels[0]}」${labels.length > 1 ? ' 等' : ''}只移除了本批这份）`);
+          }
+        } catch (err) {
           console.error('[canvas] 删除图块失败:', err);
           toast(`删除失败：${err instanceof Error ? err.message : String(err)}`);
-        });
+        }
+      })();
     } else {
+      // 走确认弹窗：删前算好影响，在弹窗里提示「会降级保留哪几张」（BEV-205）
+      setPendingDeleteImpact([]);
+      void getClusterMergeImpact(id).then(i => setPendingDeleteImpact(i.survivingLabels)).catch(() => {});
       setPendingDeleteId(id);
     }
   }, [removeCluster]);
@@ -1014,13 +1028,18 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
       setPendingDeleteId(null);
       setDeleteError(null);
       setDontAskAgain(false);
+      const survivors = pendingDeleteImpact;
+      setPendingDeleteImpact([]);
       setSelectedClusterId(prev => (prev === id ? null : prev));
+      if (survivors.length > 0) {
+        toast(`已保留 ${survivors.length} 张跨批次合并卡（「${survivors[0]}」${survivors.length > 1 ? ' 等' : ''}只移除了本批这份）`);
+      }
     } catch (err) {
       // 落库失败不静默：保留弹窗并提示
       console.error('[canvas] 删除图块失败:', err);
       setDeleteError(err instanceof Error ? err.message : String(err));
     }
-  }, [pendingDeleteId, removeCluster, dontAskAgain]);
+  }, [pendingDeleteId, removeCluster, dontAskAgain, pendingDeleteImpact]);
 
   // 空画布：既无簇也无游离节点。仍提供「+节点」入口，让用户能从零手动建画布。
   // 框选加入态例外：即使空也要进画布渲染，让底部「跳过这本」可用。
@@ -1181,7 +1200,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
       {/* 删整簇二次确认（弹窗统一样式：图标徽章 + 居中标题/正文 + 实心红删除，无右上角 ✕） */}
       <Dialog
         open={pendingDeleteId !== null}
-        onOpenChange={open => { if (!open) { setPendingDeleteId(null); setDeleteError(null); setDontAskAgain(false); } }}
+        onOpenChange={open => { if (!open) { setPendingDeleteId(null); setDeleteError(null); setDontAskAgain(false); setPendingDeleteImpact([]); } }}
       >
         <DialogContent showCloseButton={false} className="gap-0 rounded-2xl p-6 sm:max-w-[400px]">
           <DialogHeader className="items-center gap-3 text-center">
@@ -1196,6 +1215,13 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
               {pendingCluster?.sourceQuote ? '（来源对话内容不受影响）' : ''}
             </DialogDescription>
           </DialogHeader>
+
+          {/* BEV-205：跨批次合并卡的「降级保留」提示——删本批只移除这一份，合并卡保留 */}
+          {pendingDeleteImpact.length > 0 && (
+            <p className="mt-3 rounded-lg bg-[var(--canvas-accent-tint)] px-3 py-2 text-center text-xs leading-relaxed text-[var(--canvas-accent-title)]">
+              其中 {pendingDeleteImpact.length} 张与其它提炼合并过（「{pendingDeleteImpact[0]}」{pendingDeleteImpact.length > 1 ? ' 等' : ''}）：删本批只移除这一份，那几张卡会保留。
+            </p>
+          )}
 
           {deleteError && (
             <p className="mt-3 text-center text-xs text-destructive">删除失败：{deleteError}，请重试。</p>
@@ -1217,7 +1243,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
               variant="outline"
               size="lg"
               className="min-w-[96px] rounded-xl"
-              onClick={() => { setPendingDeleteId(null); setDeleteError(null); setDontAskAgain(false); }}
+              onClick={() => { setPendingDeleteId(null); setDeleteError(null); setDontAskAgain(false); setPendingDeleteImpact([]); }}
             >
               取消
             </Button>

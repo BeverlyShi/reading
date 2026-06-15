@@ -42,6 +42,7 @@ import {
   insertCluster, loadCanvas, mergeNodes, setMergePrimary, dissolveMergeGroup, unmergeNode,
   deleteNode, deleteCluster,
   loadPendingSuggestions, applyMergeSuggestion, dismissSuggestion, undoAutoMerge,
+  getClusterMergeImpact,
   type CanvasCluster, type CanvasNode, type CanvasEdge,
 } from '../canvasService';
 
@@ -256,5 +257,27 @@ describe('BEV-204-B 建议生命周期', () => {
 
     const rows = await raw(['nA1', 'nB1']);
     expect(rows.every(r => r.merge_group_id === null)).toBe(true); // 拆出后剩一张 → 整组解散
+  });
+});
+
+describe('BEV-205 删批次的降级保留影响', () => {
+  it('跨批次合并 → 返回删后会保留的合并卡标题', async () => {
+    await insertCluster(mkCluster('cA'), [mkNode('nA1', 'cA')], []);
+    await insertCluster(mkCluster('cB'), [mkNode('nB1', 'cB')], []);
+    await mergeNodes('nA1', ['nB1']); // 跨批次合并
+
+    expect((await getClusterMergeImpact('cA')).survivingLabels).toEqual(['nB1']); // 删 cA → nB1 保留
+    expect((await getClusterMergeImpact('cB')).survivingLabels).toEqual(['nA1']); // 删 cB → nA1 保留
+  });
+
+  it('组成员都在本批 → 无降级保留（整组随删消失）', async () => {
+    await insertCluster(mkCluster('cA'), [mkNode('nA1', 'cA'), mkNode('nA2', 'cA')], []);
+    await mergeNodes('nA1', ['nA2']);
+    expect((await getClusterMergeImpact('cA')).survivingLabels).toEqual([]);
+  });
+
+  it('无合并 → 空', async () => {
+    await insertCluster(mkCluster('cA'), [mkNode('nA1', 'cA')], []);
+    expect((await getClusterMergeImpact('cA')).survivingLabels).toEqual([]);
   });
 });

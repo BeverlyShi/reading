@@ -464,6 +464,38 @@ export async function undoAutoMerge(suggestionId: string): Promise<void> {
   await execWithRetry(db, `UPDATE canvas_merge_suggestions SET status = 'dismissed' WHERE id = ?`, [suggestionId]);
 }
 
+// ── 删批次的「降级保留」影响（BEV-205）────────────────────────────────────────────
+export interface ClusterMergeImpact {
+  /** 删本簇（批次）后会**降级保留**的合并卡标题：这些卡还来自别的批次，不会整张消失（只移除本批这份）。 */
+  survivingLabels: string[];
+}
+
+/**
+ * 删一个批次（簇）前算「降级保留」影响：本簇里挂在合并组、且该组**还有别批次 live 成员**的，
+ * 删后那张合并卡会保留（×N 减一）。返回这些存活卡的代表标题，供删前提示 / 删后 toast。
+ */
+export async function getClusterMergeImpact(clusterId: string): Promise<ClusterMergeImpact> {
+  if (!isTauri()) return { survivingLabels: [] };
+  const db = await getDb();
+  const groups = await db.select<Array<{ merge_group_id: string }>>(
+    `SELECT DISTINCT merge_group_id FROM canvas_nodes
+       WHERE cluster_id = ? AND merge_group_id IS NOT NULL AND is_deleted = 0`,
+    [clusterId],
+  );
+  const survivingLabels: string[] = [];
+  for (const g of groups) {
+    // 该组里不属于本簇的 live 成员（删本簇后仍存活）→ 取代表（主优先、其次最早）标题
+    const survivors = await db.select<Array<{ label: string }>>(
+      `SELECT label FROM canvas_nodes
+         WHERE merge_group_id = ? AND is_deleted = 0 AND (cluster_id IS NULL OR cluster_id <> ?)
+         ORDER BY merge_is_primary DESC, created_at`,
+      [g.merge_group_id, clusterId],
+    );
+    if (survivors.length > 0) survivingLabels.push(survivors[0].label);
+  }
+  return { survivingLabels };
+}
+
 interface LayoutRow { target_kind: string; target_id: string; x: number; y: number; locked: number }
 
 /**
