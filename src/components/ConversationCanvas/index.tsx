@@ -18,7 +18,7 @@
  * 不做：节点/边卡片、全屏、面板改宽自适应（S3）。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -91,9 +91,11 @@ interface ConversationCanvasProps {
   onOpenContent?: (bookId: string) => void;
   /** BEV-190：阅读面板当前打开的书 → 对应内容节点显示选中光环 */
   activeContentBookId?: string | null;
+  /** BEV-211：左侧阅读面板当前占用宽度（px，关=0）。变化时画布按容器宽度反向平移视口，把内容钉在原地（翻书不晃）。 */
+  readingPanelWidth?: number;
 }
 
-function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenContent, activeContentBookId }: ConversationCanvasProps) {
+function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenContent, activeContentBookId, readingPanelWidth = 0 }: ConversationCanvasProps) {
   const curateMode = !!curate;
   // BEV-190：内容节点显示书的作者/格式，从书架 store 解析（label 兜底书名）
   const allBooks = useBookStore(s => s.books);
@@ -127,7 +129,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
   const requestScrollToMessage = useCanvasStore(s => s.requestScrollToMessage);
   const requestFollowup = useCanvasStore(s => s.requestFollowup);
-  const { fitView, screenToFlowPosition, setCenter, getNode } = useReactFlow();
+  const { fitView, screenToFlowPosition, setCenter, getNode, getViewport, setViewport } = useReactFlow();
 
   // 统一范围（BEV-176 / B-2）：优先 scope，否则回退 book 镜头（向后兼容现有 bookId 调用方）。
   // 用 primitives 做 memo 依赖，避免父层 inline scope 对象每帧换身份触发重载。
@@ -182,6 +184,10 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   // 给 length 全局 fitView 与 ResizeObserver 守卫用：聚焦进行中不抢镜头
   const pendingFocusRef = useRef<string | null>(null);
   pendingFocusRef.current = pendingFocus;
+  // BEV-211 翻书不晃：跟踪画布容器上次宽度 + 标记「阅读面板正在改宽」的窗口。
+  // 面板改宽期间不做 fitView 重排，改为按容器宽度变化量反向平移视口，把内容钉在固定右缘（Agent 侧）。
+  const prevContainerWidthRef = useRef(0);
+  const panelResizingRef = useRef(false);
   // 跳过偏好同步进 ref：让 requestDeleteCluster 身份稳定，不随偏好变动重建（否则 rfNodes 里的删除回调会变陈旧）
   const skipDeleteConfirmRef = useRef(false);
   skipDeleteConfirmRef.current = skipDeleteConfirm;
@@ -995,20 +1001,40 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   }, [highlightClusterId]);
 
   // ── S3b：面板改宽 / 全屏切换 / 窗口 resize 时自适应重排 ────────────────────
-  // 用 ResizeObserver 观察容器尺寸变化，debounce 后 fitView；
-  // 聚焦进行中跳过，避免 resize 触发的 fitView 抢掉聚焦镜头。
+  // BEV-211 翻书不晃：阅读面板宽度一变（开 / 关 / 拖宽），就开启「面板改宽」窗口；
+  // 用 useLayoutEffect 在首帧绘制前立起标志，确保过渡第一帧的 ResizeObserver 就走补偿分支。
+  useLayoutEffect(() => {
+    panelResizingRef.current = true;
+    const t = setTimeout(() => { panelResizingRef.current = false; }, 360); // 略大于面板 300ms 过渡
+    return () => clearTimeout(t);
+  }, [readingPanelWidth]);
+
+  // 用 ResizeObserver 观察容器尺寸变化：
+  // · 阅读面板改宽期间（panelResizingRef）→ 不重排，按宽度变化量反向平移视口、内容钉在右缘（翻书不晃）。
+  // · 其余（窗口 resize 等）→ debounce 后 fitView。聚焦进行中一律跳过，让聚焦独占镜头。
   useEffect(() => {
     const el = wrapperRef.current;
     if (!el) return;
     let t: ReturnType<typeof setTimeout> | undefined;
     const ro = new ResizeObserver(() => {
+      const w = el.getBoundingClientRect().width;
+      const prev = prevContainerWidthRef.current;
+      prevContainerWidthRef.current = w;
+      if (panelResizingRef.current) {
+        clearTimeout(t); // 取消可能已排上的 fitView，避免和补偿打架
+        if (prev > 0 && w !== prev && !pendingFocusRef.current) {
+          const vp = getViewport();
+          setViewport({ x: vp.x + (w - prev), y: vp.y, zoom: vp.zoom });
+        }
+        return;
+      }
       if (pendingFocusRef.current) return;
       clearTimeout(t);
       t = setTimeout(() => fitView({ padding: 0.2, duration: 150 }), 120);
     });
     ro.observe(el);
     return () => { ro.disconnect(); clearTimeout(t); };
-  }, [fitView]);
+  }, [fitView, getViewport, setViewport]);
 
   const proOptions = useMemo(() => ({ hideAttribution: true }), []);
 
@@ -1262,7 +1288,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   );
 }
 
-export function ConversationCanvas({ bookId, scope, curate, onReadSource, onOpenContent, activeContentBookId }: ConversationCanvasProps) {
+export function ConversationCanvas({ bookId, scope, curate, onReadSource, onOpenContent, activeContentBookId, readingPanelWidth }: ConversationCanvasProps) {
   // key 强制在切换范围（切书 / 书↔项目）时整树重挂，丢弃上一范围的视图态（展开/选中/框选等）
   return (
     <ReactFlowProvider>
@@ -1270,6 +1296,7 @@ export function ConversationCanvas({ bookId, scope, curate, onReadSource, onOpen
         key={scope ? `${scope.kind}:${scope.id}` : `book:${bookId}`}
         bookId={bookId} scope={scope} curate={curate} onReadSource={onReadSource}
         onOpenContent={onOpenContent} activeContentBookId={activeContentBookId}
+        readingPanelWidth={readingPanelWidth}
       />
     </ReactFlowProvider>
   );

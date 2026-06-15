@@ -187,6 +187,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
             scope={scope}
             onOpenContent={handleOpenContent}
             activeContentBookId={openBookId}
+            readingPanelWidth={openBookId ? clampReaderWidth(readerWidth) : 0}
           />
           {/* 首次引导（评审 P1-1）：底部胶囊提示，完成一次双击后永久消失 */}
           {hintVisible && memberBooks.length > 0 && (
