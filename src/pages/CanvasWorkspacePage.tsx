@@ -2,15 +2,15 @@
  * CanvasWorkspacePage — 画布主壳（BEV-190 / 阶段一）
  *
  * 「研究是默认态，阅读是临时态」：从内容库点主题「深入研究」进入。
- * 布局：顶栏（返回 + 主题名）｜左 Agent（ChatPanel）｜中 画布（project 镜头，内容节点 + 概念节点）
- *      ｜右 阅读面板（嵌入版 ReaderPage，双击内容节点滑入，320px 起步可拖宽）。
+ * 布局（BEV-210 三栏对调）：顶栏（返回 + 主题名 + 助手开关）｜左 阅读面板（嵌入版 ReaderPage，
+ *      双击内容节点滑入，可拖宽）｜中 画布（project 镜头，内容节点 + 概念节点）｜右 Agent（ChatPanel）。
  *
  * 挤压规则（评审决策 C）：阅读面板拖宽时优先压缩画布、Agent 栏不动；
  * 画布保底 CANVAS_MIN 宽度，到底后阅读面板不能继续拖宽。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { ChevronLeft, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
@@ -44,7 +44,9 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
   const [agentOpen, setAgentOpen] = useState(true);
   // 阅读面板：打开的书 id（null = 纯画布）。单书入口进入即打开（阶段二）
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId ?? null);
-  const [readerWidth, setReaderWidth] = useState(Math.max(PANEL_DEFAULT, 480));
+  // 单书入口默认让阅读铺宽（接近可拖上限，当主角）；主题入口阅读默认收起、画布当主角。
+  // 注：真正「阅读压过画布」的主角姿态随单书入口在 BEV-212 完整落地（需放开宽度上限）。
+  const [readerWidth, setReaderWidth] = useState(initialBookId ? 560 : Math.max(PANEL_DEFAULT, 480));
   const [resizing, setResizing] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   // 首次引导：双击过一次内容节点即永久消失
@@ -129,13 +131,13 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7 shrink-0"
+          className="h-7 w-7 shrink-0 ml-auto"
           onClick={() => setAgentOpen(o => !o)}
           title="研究助手"
         >
           {agentOpen
-            ? <PanelLeftClose className="h-[15px] w-[15px]" />
-            : <PanelLeftOpen className="h-[15px] w-[15px]" />}
+            ? <PanelRightClose className="h-[15px] w-[15px]" />
+            : <PanelRightOpen className="h-[15px] w-[15px]" />}
         </Button>
         <div className="absolute inset-x-0 flex items-center justify-center pointer-events-none">
           <span className="text-sm font-semibold text-foreground/80 truncate max-w-[50%]">
@@ -147,25 +149,37 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
 
       {/* ── 三栏主体 ── */}
       <div ref={bodyRef} className="flex flex-1 min-h-0 overflow-hidden">
-        {/* 左：Agent（ChatPanel，书锚点；无成员书时给占位） */}
+        {/* 左：阅读面板（嵌入版 ReaderPage，双击内容节点滑入；可拖宽，优先压画布） */}
         <div
           className={cn(
-            'shrink-0 border-r border-border/40 bg-background overflow-hidden flex flex-col',
-            !resizing && 'transition-[width] duration-200 ease-in-out',
+            'shrink-0 border-r border-border/40 bg-background overflow-hidden',
+            !resizing && 'transition-[width] duration-300 ease-out',
           )}
-          style={{ width: agentOpen ? AGENT_W : 0 }}
+          style={{ width: openBookId ? clampReaderWidth(readerWidth) : 0 }}
         >
-          <div style={{ width: AGENT_W }} className="h-full flex flex-col">
-            {chatBook ? (
-              <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={scope} />
-            ) : (
-              <div className="flex-1 flex items-center justify-center px-6 text-center text-xs text-muted-foreground/60 leading-relaxed">
-                这个主题还没有内容
-                <br />导入书籍后即可开始研究对话
-              </div>
-            )}
-          </div>
+          {openBookId && (
+            <div style={{ width: clampReaderWidth(readerWidth) }} className="h-full">
+              <ReaderPage
+                key={openBookId}
+                bookId={openBookId}
+                embedded
+                canvasScope={scope}
+                onClose={() => setOpenBookId(null)}
+              />
+            </div>
+          )}
         </div>
+        {/* 阅读面板拖宽手柄（在阅读面板右侧，向右拖变宽；优先压画布、不挤 Agent） */}
+        {openBookId && (
+          <ResizeHandle
+            panel="left"
+            width={readerWidth}
+            onResize={w => setReaderWidth(clampReaderWidth(w))}
+            onCommit={() => {}}
+            onReset={() => setReaderWidth(clampReaderWidth(Math.max(PANEL_DEFAULT, 480)))}
+            onActiveChange={setResizing}
+          />
+        )}
 
         {/* 中：画布（project 镜头；保底 CANVAS_MIN） */}
         <div className="flex-1 relative overflow-hidden" style={{ minWidth: CANVAS_MIN }}>
@@ -182,35 +196,24 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
           )}
         </div>
 
-        {/* 右：阅读面板（嵌入版 ReaderPage，双击内容节点滑入；320 起步可拖宽，优先压画布） */}
-        {openBookId && (
-          <ResizeHandle
-            panel="right"
-            width={readerWidth}
-            onResize={w => setReaderWidth(clampReaderWidth(w))}
-            onCommit={() => {}}
-            onReset={() => setReaderWidth(clampReaderWidth(Math.max(PANEL_DEFAULT, 480)))}
-            onActiveChange={setResizing}
-          />
-        )}
+        {/* 右：Agent（ChatPanel，书锚点；无成员书时给占位） */}
         <div
           className={cn(
-            'shrink-0 border-l border-border/40 bg-background overflow-hidden',
-            !resizing && 'transition-[width] duration-300 ease-out',
+            'shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col',
+            !resizing && 'transition-[width] duration-200 ease-in-out',
           )}
-          style={{ width: openBookId ? clampReaderWidth(readerWidth) : 0 }}
+          style={{ width: agentOpen ? AGENT_W : 0 }}
         >
-          {openBookId && (
-            <div style={{ width: clampReaderWidth(readerWidth) }} className="h-full">
-              <ReaderPage
-                key={openBookId}
-                bookId={openBookId}
-                embedded
-                canvasScope={scope}
-                onClose={() => setOpenBookId(null)}
-              />
-            </div>
-          )}
+          <div style={{ width: AGENT_W }} className="h-full flex flex-col">
+            {chatBook ? (
+              <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={scope} />
+            ) : (
+              <div className="flex-1 flex items-center justify-center px-6 text-center text-xs text-muted-foreground/60 leading-relaxed">
+                这个主题还没有内容
+                <br />导入书籍后即可开始研究对话
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
