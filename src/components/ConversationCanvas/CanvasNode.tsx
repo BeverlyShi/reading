@@ -15,13 +15,14 @@
  * - 仅「编辑态字段」与按钮加 `nodrag`，其余区域保持可拖；新建节点标题 autoEdit 即点即命名。
  */
 
-import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { memo, useEffect, useRef, useState, Fragment, type MouseEvent as ReactMouseEvent } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import {
-  AlignLeft, ChevronRight, Clock, CornerDownRight, List, MessageSquareText,
+  AlignLeft, ChevronRight, Clock, CornerDownRight, Layers, List, MessageSquareText,
   Plus, Quote, Table2, Trash2, X, type LucideIcon,
 } from 'lucide-react';
 import type { NodeDetail, Section } from '@/services/canvasService';
+import type { MergeMember, FusedSection } from './canvasMergeView';
 
 export interface CanvasNodeData {
   label: string;
@@ -49,6 +50,14 @@ export interface CanvasNodeData {
   onSelect?: (id: string) => void;
   /** 加入第一个积木后，确保本节点展开 */
   onEnsureExpanded?: (id: string) => void;
+  /** 合并卡元数据（BEV-204）：count>1 时本卡是合并卡——带 ×N 角标、来源列表、融合积木 */
+  merge?: { count: number; members: MergeMember[]; fused: FusedSection[] };
+  /** 来源列表「拆出」：把某成员移出合并组 */
+  onUnmergeMember?: (id: string) => void;
+  /** 来源列表「设为主」：把某成员设为合并组代表 */
+  onSetMergePrimary?: (id: string) => void;
+  /** 侧面标记数（BEV-204-B facet）：本卡被几条「同一实体不同侧面」建议牵涉 → 卡上标「另N处也讲到」 */
+  crossRef?: number;
   [key: string]: unknown;
 }
 export type CanvasRFNode = Node<CanvasNodeData, 'canvasNode'>;
@@ -377,6 +386,70 @@ function NodeTools({ id, onAsk, onDelete }: { id: string; onAsk?: (id: string) =
   );
 }
 
+// ×N 角标 + 来源列表浮层（BEV-204）：点角标展开成员（主标记 / 来自第几次 / 设为主 / 拆出）
+function MergeBadge({ count, members, onUnmerge, onSetPrimary }: {
+  count: number; members: MergeMember[];
+  onUnmerge?: (id: string) => void; onSetPrimary?: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative flex-none">
+      <button
+        type="button" title={`这个概念合并了 ${count} 张卡`}
+        onPointerDown={e => e.stopPropagation()}
+        onClick={e => { e.stopPropagation(); setOpen(o => !o); }}
+        className="nodrag flex items-center gap-0.5 rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--canvas-chip-tx)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
+      ><Layers className="h-2.5 w-2.5 text-[var(--canvas-accent)]" /> ×{count}</button>
+      {open && (
+        <div
+          className="nodrag absolute right-0 top-full z-[1100] mt-1 w-56 rounded-lg border border-[var(--canvas-node-bd)] bg-[var(--canvas-node)] p-1.5 shadow-[var(--canvas-shadow-lg)]"
+          onPointerDown={e => e.stopPropagation()}
+        >
+          <div className="px-1.5 pb-1 pt-0.5 text-[10px] font-medium text-[var(--canvas-sum)]">这个概念出现在 {count} 处</div>
+          {members.map(m => (
+            <div key={m.id} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] hover:bg-[var(--canvas-chip-bg)]">
+              <span className="min-w-0 flex-1 truncate text-[var(--canvas-body)]" title={m.label}>{m.label}</span>
+              {m.isPrimary
+                ? <span className="flex-none rounded bg-[var(--canvas-accent-tint)] px-1 text-[9px] font-semibold text-[var(--canvas-accent-title)]">主</span>
+                : <span className="flex-none text-[9px] text-[var(--canvas-sum)]">{m.batchOrdinal > 0 ? `第${m.batchOrdinal}次` : ''}</span>}
+              {!m.isPrimary && onSetPrimary && (
+                <button type="button" onClick={e => { e.stopPropagation(); onSetPrimary(m.id); }} className="flex-none rounded px-1 text-[10px] text-[var(--canvas-accent-title)] hover:underline">设为主</button>
+              )}
+              {!m.isPrimary && onUnmerge && (
+                <button type="button" onClick={e => { e.stopPropagation(); onUnmerge(m.id); }} className="flex-none rounded px-1 text-[10px] text-[var(--canvas-sum)] hover:text-destructive">拆出</button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 合并卡正文（BEV-204）：主骨架 + 副独有积木按「来自第N次」分隔带挂载（重复积木已在融合时收起）
+function FusedBody({ fused }: { fused: FusedSection[] }) {
+  return (
+    <div className="px-3 pb-1">
+      {fused.map((fs, i) => {
+        const prevTag = i > 0 ? fused[i - 1].sourceTag : null;
+        const showDivider = !!fs.sourceTag && fs.sourceTag !== prevTag;
+        return (
+          <Fragment key={i}>
+            {showDivider && (
+              <div className="mt-1 flex items-center gap-1.5 pt-2 text-[10px] font-medium text-[var(--canvas-sum)]">
+                <span className="h-px flex-1 bg-[var(--canvas-rule)]" />{fs.sourceTag}<span className="h-px flex-1 bg-[var(--canvas-rule)]" />
+              </div>
+            )}
+            <div className={i > 0 && !showDivider ? 'border-t border-[var(--canvas-rule)]' : ''}>
+              <SectionBlock section={fs.section} />
+            </div>
+          </Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
 function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<CanvasRFNode>) {
   const detail = data.detail;
   const selected = data.selected ?? rfSelected;
@@ -395,7 +468,10 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
   }
 
   const expanded = !!data.expanded;
-  const hasSections = detail.sections.length > 0;
+  // 合并卡（BEV-204）：count>1 时本卡是折叠后的主卡——正文走融合积木、禁用就地编辑（改内容请先「拆出」）
+  const merge = data.merge && data.merge.count > 1 ? data.merge : null;
+  const effEditable = editable && !merge;
+  const hasSections = merge ? merge.fused.length > 0 : detail.sections.length > 0;
 
   // 落库辅助：所有编辑最终汇成一次 onSaveNode(id, label, detail)
   const saveLabel = (label: string) => data.onSaveNode?.(id, label.trim() || data.label, detail);
@@ -415,7 +491,7 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
 
   return (
     <div className={'group relative rounded-xl transition-shadow ' + (expanded ? 'w-[272px] ' : 'w-[248px] ') + `${stateCls} ${selectedCls}`}>
-      <NodeTools id={id} onAsk={data.onAskFollowup} onDelete={editable ? data.onDeleteNode : undefined} />
+      <NodeTools id={id} onAsk={data.onAskFollowup} onDelete={effEditable ? data.onDeleteNode : undefined} />
       <Handle type="target" position={Position.Top} className={HANDLE_CLS} />
 
       {/* 内层容器 + 钴蓝左色条；圆角靠各子块自身控制（标题栏圆上角、末块圆下角） */}
@@ -424,7 +500,7 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
         <div className="flex items-center gap-2 border-b border-[var(--canvas-node-bd)] bg-[var(--canvas-accent-tint)] px-3 py-2">
           <span className="h-2 w-2 flex-none rounded-full bg-[var(--canvas-accent)]" />
           <div className="min-w-0 flex-1">
-            {editable ? (
+            {effEditable ? (
               <EditableText
                 value={data.label} placeholder="未命名" singleLine
                 autoEdit={!!data.autoFocusTitle}
@@ -436,6 +512,15 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
               <span className="text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]">{data.label}</span>
             )}
           </div>
+          {merge && (
+            <MergeBadge count={merge.count} members={merge.members} onUnmerge={data.onUnmergeMember} onSetPrimary={data.onSetMergePrimary} />
+          )}
+          {!merge && !!data.crossRef && data.crossRef > 0 && (
+            <span
+              title="同一概念的不同侧面，另有提及"
+              className="flex-none rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--canvas-sum)]"
+            >另{data.crossRef}处</span>
+          )}
           {hasSections && (
             <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); data.onToggleExpand?.(id); }} className="nodrag flex-none text-muted-foreground">
               <ChevronRight className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`} />
@@ -445,25 +530,29 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
 
         {/* 摘要常驻：折叠/展开都在标题正下方 */}
         <div className="px-3 pt-2 pb-2 text-xs leading-relaxed text-[var(--canvas-sum)]">
-          {editable ? (
+          {effEditable ? (
             <EditableText value={detail.summary} placeholder="一句话摘要…" onEditStart={() => data.onSelect?.(id)} onCommit={setSummary} className="text-[var(--canvas-sum)]" />
           ) : (
             <p className={expanded ? '' : 'line-clamp-3'}>{detail.summary}</p>
           )}
         </div>
 
-        {/* 展开态：积木分区 */}
+        {/* 展开态：积木分区（合并卡走融合正文：主骨架 + 副独有挂载 + 重复收起） */}
         {expanded && hasSections && (
-          <div className="divide-y divide-[var(--canvas-rule)] px-3 pb-1">
-            {editable
-              ? detail.sections.map((s, i) => <SectionEditor key={i} section={s} onChange={ns => updateSectionAt(i, ns)} onRemove={() => removeSectionAt(i)} />)
-              : detail.sections.map((s, i) => <SectionBlock key={i} section={s} />)}
-          </div>
+          merge
+            ? <FusedBody fused={merge.fused} />
+            : (
+              <div className="divide-y divide-[var(--canvas-rule)] px-3 pb-1">
+                {effEditable
+                  ? detail.sections.map((s, i) => <SectionEditor key={i} section={s} onChange={ns => updateSectionAt(i, ns)} onRemove={() => removeSectionAt(i)} />)
+                  : detail.sections.map((s, i) => <SectionBlock key={i} section={s} />)}
+              </div>
+            )
         )}
 
         {/* 加块入口：论点恒可加 / 概念仅展开态可加。悬停才显示（hidden→block，不占静止高度，
             避免簇盒按折叠态估高时兜不住节点而戳出边界） */}
-        {editable && (!hasSections || expanded) && (
+        {effEditable && (!hasSections || expanded) && (
           <div className="hidden px-3 pb-2 pt-1 group-hover:block">
             <AddSection onAdd={addSection} />
           </div>
