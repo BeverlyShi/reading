@@ -17,9 +17,9 @@ const DEV_SEARCH = import.meta.env.DEV;
 type AppView =
   | { page: 'bookshelf'; lens?: 'list' | 'topics' }
   | { page: 'reader'; bookId: string }
-  // BEV-190：画布主壳。阶段一主题入口；阶段二单书入口（bookId = 进入即打开该书阅读面板）。
-  // 进出走导航栈，返回回「来时那一屏」（评审决策 B）
-  | { page: 'canvasWorkspace'; projectId: string; bookId?: string }
+  // BEV-190 / BEV-212：画布主壳。projectId 在 = 主题镜头（成员书全景）；projectId 缺、仅 bookId =
+  // 单书镜头（未分类书也进工作台，阅读当主角 + 单书画布）。进出走导航栈，返回回「来时那一屏」（评审决策 B）
+  | { page: 'canvasWorkspace'; projectId?: string; bookId?: string }
   | { page: 'vocabulary' }
   | { page: 'devsearch' };
 
@@ -113,8 +113,8 @@ function App() {
             {view.page === 'bookshelf' && (
               <BookshelfPage
                 initialLens={view.lens}
-                // 内容库开书：进纯阅读页；返回弹栈回来时那一屏
-                onOpenBook={id => nav.push({ page: 'reader', bookId: id })}
+                // BEV-212：内容库开未分类书 → 进单书工作台（阅读当主角 + 单书画布）；返回弹栈回来时那一屏
+                onOpenBook={id => nav.push({ page: 'canvasWorkspace', bookId: id })}
                 // BEV-190：主题「深入研究」→ 画布主壳（项目已由 TopicsView ensure）。
                 // 先把栈里的内容库屏标记为主题视图，返回时停回主题分组（决策 B：回来时那一屏）
                 onOpenTopicCanvas={projectId => {
@@ -151,6 +151,7 @@ function App() {
           projectId={view.projectId}
           initialBookId={view.bookId}
           onBack={nav.back}
+          onOpenFullReader={bid => nav.push({ page: 'reader', bookId: bid })}
         />
       )}
       <Toaster />

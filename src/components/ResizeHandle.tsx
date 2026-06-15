@@ -24,9 +24,11 @@ interface ResizeHandleProps {
   onReset: () => void;
   /** 拖拽激活态变化（父级据此临时关闭宽度过渡动画） */
   onActiveChange?: (active: boolean) => void;
+  /** 自定义夹取（BEV-212）：缺省用 clampPanelWidth（280~560）；单书工作台传页级 clamp 放开主角宽度上限 */
+  clamp?: (w: number) => number;
 }
 
-export function ResizeHandle({ panel, width, onResize, onCommit, onReset, onActiveChange }: ResizeHandleProps) {
+export function ResizeHandle({ panel, width, onResize, onCommit, onReset, onActiveChange, clamp }: ResizeHandleProps) {
   const [active, setActive] = useState(false);
   const startX = useRef(0);
   const startW = useRef(0);
@@ -35,8 +37,8 @@ export function ResizeHandle({ panel, width, onResize, onCommit, onReset, onActi
     const dx = e.clientX - startX.current;
     // left 面板：手柄在右侧，向右(+dx)变宽；right 面板：手柄在左侧，向左(-dx)变宽
     const delta = panel === 'left' ? dx : -dx;
-    onResize(clampPanelWidth(startW.current + delta));
-  }, [panel, onResize]);
+    onResize((clamp ?? clampPanelWidth)(startW.current + delta));
+  }, [panel, onResize, clamp]);
 
   const stop = useCallback(() => {
     setActive(false);

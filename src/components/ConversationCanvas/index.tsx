@@ -1073,7 +1073,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
     return (
       <div className="h-full flex flex-col items-center justify-center gap-4 px-6">
         <p className="text-sm text-muted-foreground/60 text-center leading-relaxed">
-          ← 在左侧对话中点击「提炼到画布」<br />
+          → 在右侧对话中点击「提炼到画布」<br />
           你的理解会在这里生长
         </p>
         <Button variant="outline" size="sm" className="rounded-lg gap-1.5" onClick={handleAddNode}>
