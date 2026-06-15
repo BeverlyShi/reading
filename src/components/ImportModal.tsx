@@ -19,6 +19,17 @@ interface ImportModalProps {
 
 type Tab = 'file' | 'url';
 
+/** 知乎抓取失败码 → 用户文案；非知乎错误返回 null（回退到通用提示）。 */
+function zhihuErrorToast(msg?: string): string | null {
+  if (!msg) return null;
+  if (msg.includes('ZHIHU_LOGIN_REQUIRED')) return '该知乎回答需要登录才能查看，暂时无法导入';
+  if (msg.includes('ZHIHU_RISK_WALL')) return '知乎触发了安全验证，请稍后再试';
+  if (msg.includes('ZHIHU_CHALLENGE_FAILED')) return '知乎安全验证未通过，请稍后重试';
+  if (msg.includes('ZHIHU_TIMEOUT')) return '抓取知乎回答超时，请检查网络后重试';
+  if (msg.includes('ZHIHU_')) return '知乎回答抓取失败，请稍后重试';
+  return null;
+}
+
 const TABS: { id: Tab; label: string; icon: typeof FileText }[] = [
   { id: 'file', label: '选择文件', icon: FileText },
   { id: 'url', label: '粘贴链接', icon: Link },
@@ -78,7 +89,8 @@ export function ImportModal({ open, onOpenChange }: ImportModalProps) {
       } else if (result?.error === 'DUPLICATE') {
         toast.warning('该文章已在书架中');
       } else {
-        toast.error('无法解析该网页，请确认地址是否正确');
+        const zhihuMsg = zhihuErrorToast(result?.errorMessage);
+        toast.error(zhihuMsg ?? '无法解析该网页，请确认地址是否正确');
       }
     } catch (err) {
       const msg = String(err);
