@@ -389,6 +389,81 @@ export async function loadMergeDupBlocks(scope: CanvasScope): Promise<Record<str
   return out;
 }
 
+// ── 合并建议生命周期（BEV-204-B：待确认评审 / 撤销）────────────────────────────────
+/** 待处理的合并建议（含两端节点，供评审面 / 侧面标记渲染） */
+export interface MergeSuggestion {
+  id: string;
+  verdict: 'duplicate' | 'facet';
+  action: 'confirm_merge' | 'mark';
+  /** 主 / 已有 */
+  existing: CanvasNode;
+  /** 副 / 新 */
+  candidate: CanvasNode;
+  /** 副卡中与主重复的积木下标（合并后融合用） */
+  dupBlocks: number[];
+}
+
+/** 载入某范围下 status='pending' 的合并建议（端点已删的陈旧建议跳过）。 */
+export async function loadPendingSuggestions(scope: CanvasScope): Promise<MergeSuggestion[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const col = scope.kind === 'project' ? 'project_id' : 'book_id';
+  const rows = await db.select<Array<{ id: string; existing_node_id: string; new_node_id: string; verdict: string; action: string; dup_blocks: string | null }>>(
+    `SELECT id, existing_node_id, new_node_id, verdict, action, dup_blocks
+       FROM canvas_merge_suggestions WHERE status = 'pending' AND ${col} = ? ORDER BY created_at`,
+    [scope.id],
+  );
+  if (rows.length === 0) return [];
+  const ids = [...new Set(rows.flatMap(r => [r.existing_node_id, r.new_node_id]))];
+  const byId = new Map((await loadNodesByIds(ids)).map(n => [n.id, n]));
+  const out: MergeSuggestion[] = [];
+  for (const r of rows) {
+    const existing = byId.get(r.existing_node_id);
+    const candidate = byId.get(r.new_node_id);
+    if (!existing || !candidate) continue; // 端点已删 → 陈旧建议，跳过
+    let dupBlocks: number[] = [];
+    try { const a = JSON.parse(r.dup_blocks ?? '[]'); if (Array.isArray(a)) dupBlocks = a.filter((x): x is number => Number.isInteger(x)); } catch { /* 忽略 */ }
+    out.push({
+      id: r.id,
+      verdict: r.verdict === 'facet' ? 'facet' : 'duplicate',
+      action: r.action === 'mark' ? 'mark' : 'confirm_merge',
+      existing, candidate, dupBlocks,
+    });
+  }
+  return out;
+}
+
+/** 应用一条「确认合并」建议：软合并两节点 + 把建议标为 applied（记落定的组）。 */
+export async function applyMergeSuggestion(suggestionId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const [row] = await db.select<Array<{ existing_node_id: string; new_node_id: string }>>(
+    `SELECT existing_node_id, new_node_id FROM canvas_merge_suggestions WHERE id = ?`, [suggestionId],
+  );
+  if (!row) return;
+  const groupId = await mergeNodes(row.existing_node_id, [row.new_node_id]);
+  await execWithRetry(db, `UPDATE canvas_merge_suggestions SET status = 'applied', merge_group_id = ? WHERE id = ?`, [groupId, suggestionId]);
+}
+
+/** 忽略一条建议（保持独立 / 侧面标记知道了）：标为 dismissed，不动节点。 */
+export async function dismissSuggestion(suggestionId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, `UPDATE canvas_merge_suggestions SET status = 'dismissed' WHERE id = ?`, [suggestionId]);
+}
+
+/** 撤销一次静默合并：把副卡拆出其合并组 + 把该 auto_merged 建议标为 dismissed。 */
+export async function undoAutoMerge(suggestionId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const [row] = await db.select<Array<{ new_node_id: string }>>(
+    `SELECT new_node_id FROM canvas_merge_suggestions WHERE id = ?`, [suggestionId],
+  );
+  if (!row) return;
+  await unmergeNode(row.new_node_id);
+  await execWithRetry(db, `UPDATE canvas_merge_suggestions SET status = 'dismissed' WHERE id = ?`, [suggestionId]);
+}
+
 interface LayoutRow { target_kind: string; target_id: string; x: number; y: number; locked: number }
 
 /**

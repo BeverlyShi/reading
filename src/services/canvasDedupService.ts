@@ -239,6 +239,8 @@ export interface DedupOutcome {
   silentMerged: number;
   /** 本次写入的待处理建议数（待确认合并 + 待标记侧面） */
   pending: number;
+  /** 本次静默合并明细：供 UI 出「『X』已自动合并 · 撤销」提示（撤销 = undoAutoMerge(suggestionId)） */
+  autoMerges: { suggestionId: string; label: string }[];
 }
 
 /**
@@ -246,7 +248,7 @@ export interface DedupOutcome {
  * 只处理 book 锚节点；逐个新卡召回 → 判定 → 闸门：静默合并即时落地，其余写建议表。
  */
 export async function runDedupForNodes(newNodeIds: string[], deps: DedupDeps = {}): Promise<DedupOutcome> {
-  const outcome: DedupOutcome = { silentMerged: 0, pending: 0 };
+  const outcome: DedupOutcome = { silentMerged: 0, pending: 0, autoMerges: [] };
   if (!isTauri() || newNodeIds.length === 0) return outcome;
   const judge = deps.judge ?? judgeDuplicate;
   const embed = deps.embed ?? defaultEmbed;
@@ -301,11 +303,12 @@ async function applyDuplicate(
   if (action === 'silent_merge') {
     const primaryId = primaryOf(cand, pool); // 主 = 先到的老卡（已有组则沿用组内主，守增量稳定）
     const groupId = await mergeNodes(primaryId, [node.id]);
-    await insertSuggestion(db, {
+    const suggestionId = await insertSuggestion(db, {
       node, existing: cand, verdict: 'duplicate', action: 'auto_merged',
       status: 'applied', mergeGroupId: groupId, dupBlocks,
     });
     outcome.silentMerged++;
+    outcome.autoMerges.push({ suggestionId, label: cand.label });
   } else {
     await insertSuggestion(db, {
       node, existing: cand, verdict: 'duplicate', action: 'confirm_merge',
@@ -335,13 +338,15 @@ interface SuggestionInput {
   dupBlocks: number[];
 }
 
-async function insertSuggestion(db: DbLike, s: SuggestionInput): Promise<void> {
+async function insertSuggestion(db: DbLike, s: SuggestionInput): Promise<string> {
+  const id = crypto.randomUUID();
   await db.execute(
     `INSERT INTO canvas_merge_suggestions
        (id, book_id, project_id, existing_node_id, new_node_id, verdict, action, status, merge_group_id, dup_blocks, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [crypto.randomUUID(), s.node.bookId, s.node.projectId, s.existing.id, s.node.id,
+    [id, s.node.bookId, s.node.projectId, s.existing.id, s.node.id,
      s.verdict, s.action, s.status, s.mergeGroupId,
      s.dupBlocks.length ? JSON.stringify(s.dupBlocks) : null, Date.now()],
   );
+  return id;
 }

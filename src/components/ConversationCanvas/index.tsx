@@ -48,6 +48,7 @@ import { Trash2, Plus, BoxSelect } from 'lucide-react';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
 import { foldMergeGroups } from './canvasMergeView';
+import { MergeReviewPanel } from './MergeReviewPanel';
 import { ContentNodeComp, type ContentRFNode } from './ContentNode';
 import { PendingClusterBoxComp } from './PendingClusterBox';
 import { useBookStore } from '@/stores/bookStore';
@@ -117,6 +118,9 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   const mergeDups = useCanvasStore(s => s.mergeDups);
   const unmergeMember = useCanvasStore(s => s.unmergeMember);
   const setMergePrimary = useCanvasStore(s => s.setMergePrimary);
+  const pendingSuggestions = useCanvasStore(s => s.pendingSuggestions);
+  const applyMergeSuggestion = useCanvasStore(s => s.applyMergeSuggestion);
+  const dismissSuggestion = useCanvasStore(s => s.dismissSuggestion);
   const pendingFocus = useCanvasStore(s => s.pendingFocusClusterId);
   const consumeFocus = useCanvasStore(s => s.consumeFocus);
   // BEV-174：刚提炼落地的新簇 id（持续「新」标 + 虚线发光框，由 store 在用户编辑/撤销/切书时清）
@@ -225,6 +229,17 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
     () => foldMergeGroups(nodes, clusters, new Map(Object.entries(mergeDups))),
     [nodes, clusters, mergeDups],
   );
+
+  // BEV-204-B facet：「同一实体不同侧面」建议 → 两端节点各记一次，卡上标「另N处也讲到」
+  const facetRefByNode = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const s of pendingSuggestions) {
+      if (s.action !== 'mark') continue;
+      m.set(s.existing.id, (m.get(s.existing.id) ?? 0) + 1);
+      m.set(s.candidate.id, (m.get(s.candidate.id) ?? 0) + 1);
+    }
+    return m;
+  }, [pendingSuggestions]);
 
   // S3：展开/收起富节点（多开；纯前端 state，不落库、不触发整图重排——浮起语义）
   const handleToggleExpand = useCallback((nodeId: string) => {
@@ -730,6 +745,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
             merge: metaByPrimary.get(n.id),
             onUnmergeMember: unmergeMember,
             onSetMergePrimary: setMergePrimary,
+            crossRef: facetRefByNode.get(n.id),
           },
           // 展开态浮起到所有簇之上（决策 C：basic 模式下 child z = max(zIndex, parentZ+1)）
           zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
@@ -794,6 +810,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
           merge: metaByPrimary.get(n.id),
           onUnmergeMember: unmergeMember,
           onSetMergePrimary: setMergePrimary,
+          crossRef: facetRefByNode.get(n.id),
         },
         zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
         selectable: true, // 仅游离节点可被框选成簇（簇/簇内子节点保持 false）
@@ -833,7 +850,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...groups, ...pendingBoxNodes, ...children, ...freeNodes, ...contentNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, activeContentBookId, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, activeContentBookId, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
 
   const rfEdges: Edge[] = useMemo(() => {
     const list: Edge[] = edges.map(e => {
@@ -1058,6 +1075,13 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
       >
         <Controls showInteractive={false} />
       </ReactFlow>
+
+      {/* BEV-204-B：去重「待确认」评审面（仅有 confirm_merge 建议时显示，组件内自守） */}
+      <MergeReviewPanel
+        suggestions={pendingSuggestions}
+        onApply={id => { void applyMergeSuggestion(id); }}
+        onDismiss={id => { void dismissSuggestion(id); }}
+      />
 
       {/* BEV-153：框选工具条（左上）——「框选」模式切换。框选加入态隐藏（全程框选优先）。
           BEV-178：选 ≥2 个游离节点松手后，提示改为画布上的「待成簇框」（呼吸态 + 按 ⏎ 标签），不再在此处显示。 */}

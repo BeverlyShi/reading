@@ -7,7 +7,7 @@
 
 import { create } from 'zustand';
 import * as svc from '@/services/canvasService';
-import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
+import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope, MergeSuggestion } from '@/services/canvasService';
 
 interface CanvasStore {
   /** 当前画布范围（BEV-157 / A-3）：book 镜头=单书，project 镜头=项目全景。null=未载入 */
@@ -17,6 +17,8 @@ interface CanvasStore {
   edges: CanvasEdge[];
   /** 已应用合并的副卡重复积木下标（BEV-204 折叠融合渲染用）：new_node_id → 下标数组 */
   mergeDups: Record<string, number[]>;
+  /** 待处理的合并建议（BEV-204-B 评审面 / 侧面标记用） */
+  pendingSuggestions: MergeSuggestion[];
   loading: boolean;
   /** 刚添加、待画布聚焦/高亮的簇 id（S3b：对话 → 画布即时反馈）。由消费方 fitView 后 consumeFocus 清空 */
   pendingFocusClusterId: string | null;
@@ -77,6 +79,12 @@ interface CanvasStore {
   unmergeMember: (nodeId: string) => Promise<void>;
   /** 设合并组代表（BEV-204 来源列表「设为主」）：落库 + 重读对齐 */
   setMergePrimary: (nodeId: string) => Promise<void>;
+  /** 应用一条「确认合并」建议（BEV-204-B 评审面）：合并 + 重读对齐 */
+  applyMergeSuggestion: (suggestionId: string) => Promise<void>;
+  /** 忽略一条建议（保持独立 / 知道了）：标 dismissed + 重读对齐 */
+  dismissSuggestion: (suggestionId: string) => Promise<void>;
+  /** 撤销一次静默合并（BEV-204-B toast）：拆出 + 标 dismissed + 重读对齐 */
+  undoAutoMerge: (suggestionId: string) => Promise<void>;
   /** 清空内存（切书时用） */
   reset: () => void;
 }
@@ -87,6 +95,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   nodes: [],
   edges: [],
   mergeDups: {},
+  pendingSuggestions: [],
   loading: false,
   pendingFocusClusterId: null,
   recentClusterId: null,
@@ -96,11 +105,13 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
     set({ loading: true, scope });
-    const [data, mergeDups] = await Promise.all([svc.loadScope(scope), svc.loadMergeDupBlocks(scope)]);
+    const [data, mergeDups, pendingSuggestions] = await Promise.all([
+      svc.loadScope(scope), svc.loadMergeDupBlocks(scope), svc.loadPendingSuggestions(scope),
+    ]);
     // 防止并发切换（切书/切项目）时旧数据覆盖：只有仍是当前 scope（按 scope 键比对）才写入
     const cur = get().scope;
     if (cur && svc.scopeKey(cur) === key) {
-      set({ clusters: data.clusters, nodes: data.nodes, edges: data.edges, mergeDups, loading: false });
+      set({ clusters: data.clusters, nodes: data.nodes, edges: data.edges, mergeDups, pendingSuggestions, loading: false });
     }
   },
 
@@ -311,5 +322,23 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     if (scope) await get().loadScope(scope); // 重读对齐：主切换后标题/摘要/位置改取新主
   },
 
-  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], mergeDups: {}, pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null }),
+  applyMergeSuggestion: async (suggestionId) => {
+    await svc.applyMergeSuggestion(suggestionId);
+    const scope = get().scope;
+    if (scope) await get().loadScope(scope); // 重读对齐：合并落地 + 建议出列
+  },
+
+  dismissSuggestion: async (suggestionId) => {
+    await svc.dismissSuggestion(suggestionId);
+    const scope = get().scope;
+    if (scope) await get().loadScope(scope); // 重读对齐：建议出列
+  },
+
+  undoAutoMerge: async (suggestionId) => {
+    await svc.undoAutoMerge(suggestionId);
+    const scope = get().scope;
+    if (scope) await get().loadScope(scope); // 重读对齐：拆开 + 建议出列
+  },
+
+  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null }),
 }));

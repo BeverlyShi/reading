@@ -56,6 +56,8 @@ export interface CanvasNodeData {
   onUnmergeMember?: (id: string) => void;
   /** 来源列表「设为主」：把某成员设为合并组代表 */
   onSetMergePrimary?: (id: string) => void;
+  /** 侧面标记数（BEV-204-B facet）：本卡被几条「同一实体不同侧面」建议牵涉 → 卡上标「另N处也讲到」 */
+  crossRef?: number;
   [key: string]: unknown;
 }
 export type CanvasRFNode = Node<CanvasNodeData, 'canvasNode'>;
@@ -512,6 +514,12 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
           </div>
           {merge && (
             <MergeBadge count={merge.count} members={merge.members} onUnmerge={data.onUnmergeMember} onSetPrimary={data.onSetMergePrimary} />
+          )}
+          {!merge && !!data.crossRef && data.crossRef > 0 && (
+            <span
+              title="同一概念的不同侧面，另有提及"
+              className="flex-none rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--canvas-sum)]"
+            >另{data.crossRef}处</span>
           )}
           {hasSections && (
             <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); data.onToggleExpand?.(id); }} className="nodrag flex-none text-muted-foreground">

@@ -143,7 +143,9 @@ describe('runDedupForNodes', () => {
     await seedBatch('cB', 'new', '多巴胺');
     const out = await runDedupForNodes(['new'], { judge: judgeAs('duplicate', [0]) });
 
-    expect(out).toEqual({ silentMerged: 1, pending: 0 });
+    expect(out).toMatchObject({ silentMerged: 1, pending: 0 });
+    expect(out.autoMerges).toHaveLength(1);
+    expect(out.autoMerges[0].label).toBe('多巴胺'); // 供撤销提示用
     const [oldN, newN] = [await rawNode('old'), await rawNode('new')];
     expect(oldN.merge_group_id).toBeTruthy();
     expect(newN.merge_group_id).toBe(oldN.merge_group_id); // 同组
@@ -163,7 +165,7 @@ describe('runDedupForNodes', () => {
     await seedBatch('cB', 'new', '心智模型');
     const out = await runDedupForNodes(['new'], { judge: judgeAs('different') });
 
-    expect(out).toEqual({ silentMerged: 0, pending: 0 });
+    expect(out).toMatchObject({ silentMerged: 0, pending: 0 });
     expect((await rawNode('new')).merge_group_id).toBe(null);
     expect((await rawNode('old')).merge_group_id).toBe(null);
     expect(await suggestions()).toHaveLength(0);
@@ -174,7 +176,7 @@ describe('runDedupForNodes', () => {
     await seedBatch('cB', 'new', '多巴胺（神经递质）'); // 召回命中（包含），规范化不等 → 确认
     const out = await runDedupForNodes(['new'], { judge: judgeAs('duplicate') });
 
-    expect(out).toEqual({ silentMerged: 0, pending: 1 });
+    expect(out).toMatchObject({ silentMerged: 0, pending: 1 });
     expect((await rawNode('new')).merge_group_id).toBe(null); // 未合并
     const [s] = await suggestions();
     expect(s).toMatchObject({ action: 'confirm_merge', status: 'pending', verdict: 'duplicate' });
@@ -185,7 +187,7 @@ describe('runDedupForNodes', () => {
     await seedBatch('cB', 'new', '多巴胺与动机'); // 召回命中（包含「多巴胺」）
     const out = await runDedupForNodes(['new'], { judge: judgeAs('facet') });
 
-    expect(out).toEqual({ silentMerged: 0, pending: 1 });
+    expect(out).toMatchObject({ silentMerged: 0, pending: 1 });
     expect((await rawNode('new')).merge_group_id).toBe(null);
     const [s] = await suggestions();
     expect(s).toMatchObject({ action: 'mark', status: 'pending', verdict: 'facet' });
@@ -198,7 +200,7 @@ describe('runDedupForNodes', () => {
     const out = await runDedupForNodes(['new'], { judge });
 
     expect(judge).not.toHaveBeenCalled();
-    expect(out).toEqual({ silentMerged: 0, pending: 0 });
+    expect(out).toMatchObject({ silentMerged: 0, pending: 0 });
     expect(await suggestions()).toHaveLength(0);
   });
 });
@@ -240,7 +242,7 @@ describe('runDedupForNodes · 向量召回', () => {
     await seedBatch('cB', 'new', 'dopamine'); // 字面不沾边，关键词召回为空
     const out = await runDedupForNodes(['new'], { embed: embedAlias, judge: judgeAs('duplicate') });
 
-    expect(out).toEqual({ silentMerged: 0, pending: 1 });
+    expect(out).toMatchObject({ silentMerged: 0, pending: 1 });
     const [s] = await suggestions();
     expect(s).toMatchObject({ existing_node_id: 'old', new_node_id: 'new', action: 'confirm_merge', verdict: 'duplicate' });
   });
@@ -252,7 +254,7 @@ describe('runDedupForNodes · 向量召回', () => {
     const out = await runDedupForNodes(['new'], { embed: async () => [], judge });
 
     expect(judge).not.toHaveBeenCalled(); // 无候选 → 不调模型
-    expect(out).toEqual({ silentMerged: 0, pending: 0 });
+    expect(out).toMatchObject({ silentMerged: 0, pending: 0 });
     expect(await suggestions()).toHaveLength(0);
   });
 });

@@ -41,8 +41,11 @@ import { getDb } from '../db';
 import {
   insertCluster, loadCanvas, mergeNodes, setMergePrimary, dissolveMergeGroup, unmergeNode,
   deleteNode, deleteCluster,
+  loadPendingSuggestions, applyMergeSuggestion, dismissSuggestion, undoAutoMerge,
   type CanvasCluster, type CanvasNode, type CanvasEdge,
 } from '../canvasService';
+
+const BOOK_SCOPE = { kind: 'book' as const, id: 'book-merge-1' };
 
 const BOOK = 'book-merge-1';
 let seq = 0;
@@ -73,8 +76,19 @@ async function groupCount(groupId: string): Promise<number> {
   return n;
 }
 
+/** 直插一条 pending 建议（模拟 203 引擎的产出，供 204-B 生命周期测试） */
+async function seedSuggestion(id: string, existingId: string, newId: string, action = 'confirm_merge', verdict = 'duplicate', dupBlocks = '[0]') {
+  const db = await getDb();
+  await db.execute(
+    `INSERT INTO canvas_merge_suggestions (id, book_id, project_id, existing_node_id, new_node_id, verdict, action, status, merge_group_id, dup_blocks, created_at)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, 'pending', NULL, ?, ?)`,
+    [id, BOOK, existingId, newId, verdict, action, dupBlocks, ++seq],
+  );
+}
+
 beforeEach(async () => {
   const db = await getDb();
+  await db.execute('DELETE FROM canvas_merge_suggestions');
   await db.execute('DELETE FROM canvas_edges');
   await db.execute('DELETE FROM canvas_nodes');
   await db.execute('DELETE FROM canvas_clusters');
@@ -191,5 +205,56 @@ describe('BEV-202 合并守卫', () => {
   it('节点不存在 → 抛错', async () => {
     await insertCluster(mkCluster('cA'), [mkNode('nA1', 'cA')], []);
     await expect(mergeNodes('nA1', ['ghost'])).rejects.toThrow();
+  });
+});
+
+describe('BEV-204-B 建议生命周期', () => {
+  it('loadPendingSuggestions 返回 pending 建议并带两端节点；端点已删的跳过', async () => {
+    await insertCluster(mkCluster('cA'), [mkNode('nA1', 'cA')], []);
+    await insertCluster(mkCluster('cB'), [mkNode('nB1', 'cB')], []);
+    await seedSuggestion('sg1', 'nA1', 'nB1');
+    await seedSuggestion('sg2', 'nA1', 'ghost'); // 端点不存在 → 应被跳过
+
+    const list = await loadPendingSuggestions(BOOK_SCOPE);
+    expect(list.map(s => s.id)).toEqual(['sg1']);
+    expect(list[0].existing.id).toBe('nA1');
+    expect(list[0].candidate.id).toBe('nB1');
+    expect(list[0].dupBlocks).toEqual([0]);
+  });
+
+  it('applyMergeSuggestion → 软合并两节点 + 建议转 applied（不再 pending）', async () => {
+    await insertCluster(mkCluster('cA'), [mkNode('nA1', 'cA')], []);
+    await insertCluster(mkCluster('cB'), [mkNode('nB1', 'cB')], []);
+    await seedSuggestion('sg1', 'nA1', 'nB1');
+
+    await applyMergeSuggestion('sg1');
+
+    const rows = await raw(['nA1', 'nB1']);
+    expect(rows[0].merge_group_id).toBeTruthy();
+    expect(rows[0].merge_group_id).toBe(rows[1].merge_group_id); // 同组
+    expect(await loadPendingSuggestions(BOOK_SCOPE)).toHaveLength(0); // 不再待确认
+  });
+
+  it('dismissSuggestion → 标 dismissed、不动节点、不再 pending', async () => {
+    await insertCluster(mkCluster('cA'), [mkNode('nA1', 'cA')], []);
+    await insertCluster(mkCluster('cB'), [mkNode('nB1', 'cB')], []);
+    await seedSuggestion('sg1', 'nA1', 'nB1');
+
+    await dismissSuggestion('sg1');
+
+    expect(await loadPendingSuggestions(BOOK_SCOPE)).toHaveLength(0);
+    expect((await raw(['nB1']))[0].merge_group_id).toBe(null); // 节点未被合并
+  });
+
+  it('undoAutoMerge → 把副卡拆出合并组（剩一张则解散）', async () => {
+    await insertCluster(mkCluster('cA'), [mkNode('nA1', 'cA')], []);
+    await insertCluster(mkCluster('cB'), [mkNode('nB1', 'cB')], []);
+    await mergeNodes('nA1', ['nB1']); // 模拟静默已合
+    await seedSuggestion('sg1', 'nA1', 'nB1', 'auto_merged');
+
+    await undoAutoMerge('sg1');
+
+    const rows = await raw(['nA1', 'nB1']);
+    expect(rows.every(r => r.merge_group_id === null)).toBe(true); // 拆出后剩一张 → 整组解散
   });
 });

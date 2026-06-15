@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/dialog';
 import { extractLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
 import { runDedupForNodes } from '@/services/canvasDedupService';
+import { toast } from 'sonner';
 import { isMessageExtracted, messageClusterHasUserEdits } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
@@ -114,6 +115,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
 
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const loadScope = useCanvasStore(s => s.loadScope);
+  const undoAutoMerge = useCanvasStore(s => s.undoAutoMerge);
   const addCluster = useCanvasStore(s => s.addCluster);
   const removeCluster = useCanvasStore(s => s.removeCluster);
   const addEdge = useCanvasStore(s => s.addEdge);
@@ -420,7 +422,13 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       // 静默合并即时落地后刷新画布；待确认 / 标记建议写入建议表，留给 BEV-204 渲染。
       const newNodeIds = g.nodes.map(n => n.id);
       void runDedupForNodes(newNodeIds)
-        .then(o => { if (o.silentMerged > 0) { if (canvasScope) void loadScope(canvasScope); else void loadCanvas(book.id); } })
+        .then(o => {
+          if (o.silentMerged > 0) { if (canvasScope) void loadScope(canvasScope); else void loadCanvas(book.id); }
+          // BEV-204-B「静默 ≠ 隐形」：每处静默合并冒一条可撤销提示
+          for (const m of o.autoMerges) {
+            toast(`「${m.label}」已自动合并`, { action: { label: '撤销', onClick: () => { void undoAutoMerge(m.suggestionId); } } });
+          }
+        })
         .catch(e => console.warn('[ChatPanel] 去重失败（不影响提炼）:', e));
     } catch (err) {
       console.error('[ChatPanel] 提炼失败:', err);
@@ -429,7 +437,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       setLandingMessageId(null);
       setLandingProgress(null);
     }
-  }, [landingMessageId, bookCtx, landGraph, canvasScope, loadScope, loadCanvas, book.id]);
+  }, [landingMessageId, bookCtx, landGraph, canvasScope, loadScope, loadCanvas, book.id, undoAutoMerge]);
 
   // ── BEV-165 P0：重新提炼覆盖前确认 ──────────────────────────────────────────
   // 提炼入口（按钮触发）：该回答对应的簇里若有「用户手动添加 / 修改」的节点，重新提炼应用时
