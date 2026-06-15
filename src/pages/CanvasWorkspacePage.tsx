@@ -22,6 +22,7 @@ import { useBookStore } from '@/stores/bookStore';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { ensureContentNodes, type CanvasScope } from '@/services/canvasService';
 import { addSourceBook, getProject, type ProjectSummary } from '@/services/projectService';
+import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService';
 
 /** 画布最小可操作宽度：阅读面板拖到这条底线后不能再宽 */
 const CANVAS_MIN = 320;
@@ -42,6 +43,10 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
 }) {
   // 单书镜头：无 projectId、仅有一本锚点书（initialBookId）。
   const isBookLens = !projectId;
+  // 阅读面板默认宽度：单书镜头当主角(720)；主题镜头单书入口 560；主题入口 480。
+  const defaultReaderWidth = isBookLens ? 720 : initialBookId ? 560 : Math.max(PANEL_DEFAULT, 480);
+  // 宽度持久化 key：按镜头分开，单书主角宽度不污染主题镜头的参考宽度。
+  const readerWidthKey = isBookLens ? 'ws_reader_width_book' : 'ws_reader_width_topic';
   const allBooks = useBookStore(s => s.books);
   const reloadScope = useCanvasStore(s => s.loadScope);
 
@@ -49,9 +54,11 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
   const [agentOpen, setAgentOpen] = useState(true);
   // 阅读面板：打开的书 id（null = 纯画布）。单书入口进入即打开（阶段二）
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId ?? null);
-  // 单书入口默认让阅读铺宽（接近可拖上限，当主角）；主题入口阅读默认收起、画布当主角。
-  // 注：真正「阅读压过画布」的主角姿态随单书入口在 BEV-212 完整落地（需放开宽度上限）。
-  const [readerWidth, setReaderWidth] = useState(isBookLens ? 720 : initialBookId ? 560 : Math.max(PANEL_DEFAULT, 480));
+  // 阅读面板宽度（用户可拖；落库持久化——进入载入、松手保存，按 readerWidthKey 分镜头）。
+  // readerWidthRef 取最新值给 onCommit 用：ResizeHandle 的 onCommit 闭包会捕获按下时的旧宽度。
+  const [readerWidth, setReaderWidth] = useState(defaultReaderWidth);
+  const readerWidthRef = useRef(readerWidth);
+  readerWidthRef.current = readerWidth;
   const [resizing, setResizing] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   // 首次引导：双击过一次内容节点即永久消失
@@ -95,6 +102,15 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
     return () => { alive = false; };
     // allBooks 就位时机不定：依赖其 length 重跑 ensure（幂等，无副作用）
   }, [projectId, allBooks, reloadScope]);
+
+  // 阅读面板宽度持久化：进入时载入上次拖定的宽度（按镜头分键；无记录则用默认）
+  useEffect(() => {
+    let alive = true;
+    getPanelWidthByKey(readerWidthKey, defaultReaderWidth)
+      .then(w => { if (alive) setReaderWidth(w); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [readerWidthKey, defaultReaderWidth]);
 
   const memberBooks = useMemo(
     () => (project ? project.sourceBookIds
@@ -204,8 +220,12 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
             panel="left"
             width={readerWidth}
             onResize={w => setReaderWidth(clampReaderWidth(w))}
-            onCommit={() => {}}
-            onReset={() => setReaderWidth(clampReaderWidth(isBookLens ? 720 : Math.max(PANEL_DEFAULT, 480)))}
+            onCommit={() => savePanelWidthByKey(readerWidthKey, readerWidthRef.current)}
+            onReset={() => {
+              const w = clampReaderWidth(defaultReaderWidth);
+              setReaderWidth(w);
+              savePanelWidthByKey(readerWidthKey, w);
+            }}
             onActiveChange={setResizing}
             clamp={isBookLens ? clampReaderWidth : undefined}
           />
