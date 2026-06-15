@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, List, Settings2, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { ChevronLeft, ChevronRight, List, Settings2, PanelLeftClose, PanelLeftOpen, PanelRightClose } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
@@ -615,8 +615,14 @@ export function ReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onC
           {...(embedded ? {} : { 'data-tauri-drag-region': true })}
           className="h-11 flex items-center relative shrink-0 border-b border-border/40 px-3 gap-2 select-none"
         >
-          <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={onClose}>
-            <ChevronLeft className="h-4 w-4" />
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0"
+            onClick={onClose}
+            title={embedded ? '收起阅读面板' : '返回书架'}
+          >
+            {embedded ? <PanelRightClose className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </Button>
           {!embedded && (
             <Button
@@ -798,8 +804,15 @@ export function ReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onC
         )}
         style={{ backgroundColor: themeBg }}
       >
-        <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" style={glassIconStyle} onClick={onClose}>
-          <ChevronLeft className="h-4 w-4" />
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 shrink-0"
+          style={glassIconStyle}
+          onClick={onClose}
+          title={embedded ? '收起阅读面板' : '返回书架'}
+        >
+          {embedded ? <PanelRightClose className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
         </Button>
 
         <Button
