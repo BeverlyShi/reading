@@ -59,6 +59,32 @@ function toFxTwitterApiUrl(url: string): string {
   return `https://api.fxtwitter.com${u.pathname}`;
 }
 
+function isWeChatUrl(url: string): boolean {
+  try {
+    return new URL(url).hostname === 'mp.weixin.qq.com';
+  } catch {
+    return false;
+  }
+}
+
+// 微信图文页在交给 Readability 之前需要两处修正（微信靠自己的 JS 完成这些，我们不跑它的 JS）：
+//   1. 图片懒加载：真实地址在 data-src，src 为空或占位 → 提升 data-src 到 src，否则正文图全丢
+//   2. 正文容器默认 visibility:hidden;opacity:0，靠 JS 解除 → 这里直接清掉，保证正文可见
+// 防盗链（mmbiz 图片拒绝外站 Referer）在渲染层用 referrerpolicy="no-referrer" 解决，不在此处。
+function preprocessWeChatDoc(doc: Document): void {
+  doc.querySelectorAll('img[data-src]').forEach(img => {
+    const real = img.getAttribute('data-src');
+    if (real && !img.getAttribute('src')?.startsWith('http')) {
+      img.setAttribute('src', real);
+    }
+  });
+  const content = doc.querySelector('#js_content');
+  if (content instanceof HTMLElement) {
+    content.style.visibility = 'visible';
+    content.style.opacity = '1';
+  }
+}
+
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 const DRAFT_TAG_MAP: Record<string, string> = {
@@ -204,6 +230,9 @@ export class ArticleParser implements BookParser {
     base.href = url;
     doc.head.prepend(base);
 
+    const isWeChat = isWeChatUrl(url);
+    if (isWeChat) preprocessWeChatDoc(doc);
+
     const ogTitle    = doc.querySelector('meta[property="og:title"]')?.getAttribute('content') ?? '';
     const ogDesc     = doc.querySelector('meta[property="og:description"]')?.getAttribute('content') ?? '';
     const ogImage    = doc.querySelector('meta[property="og:image"]')?.getAttribute('content') ?? '';
@@ -212,6 +241,8 @@ export class ArticleParser implements BookParser {
     const twCreator  = doc.querySelector('meta[name="twitter:creator"]')?.getAttribute('content') ?? '';
     const metaAuthor = doc.querySelector('meta[name="author"]')?.getAttribute('content') ?? '';
     const langAttr   = doc.documentElement.getAttribute('lang') ?? '';
+    // 微信优先取公众号名（用户认得），Readability 可能在 parse 时移除该节点，故提前读
+    const wechatName = isWeChat ? (doc.querySelector('#js_name')?.textContent?.trim() ?? '') : '';
 
     const reader = new Readability(doc);
     const article = reader.parse();
@@ -221,7 +252,7 @@ export class ArticleParser implements BookParser {
     const title    = article?.title || ogTitle || twTitle || (() => {
       try { return new URL(url).hostname; } catch { return '未知文章'; }
     })();
-    const author   = article?.byline || metaAuthor || twCreator || '';
+    const author   = wechatName || article?.byline || metaAuthor || twCreator || '';
     const language = langAttr.toLowerCase().slice(0, 2) || 'zh';
 
     if (!rawText && !ogTitle && !twTitle) {

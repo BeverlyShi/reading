@@ -8,6 +8,7 @@ import type { Book, ReaderSettings } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
 import { THEME_COLORS } from '@/hooks/useEpub';
 import { isTauri } from '@/services/env';
+import { appFetch } from '@/services/httpClient';
 
 function plainTextToHtml(text: string): string {
   const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
@@ -45,9 +46,18 @@ const PURIFY_CONFIG = {
     'table', 'thead', 'tbody', 'tr', 'th', 'td',
     'div', 'span', 'section', 'article', 'aside',
   ],
-  ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'class', 'id', 'target', 'rel', 'width', 'height', 'loading'],
+  ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'class', 'id', 'target', 'rel', 'width', 'height', 'loading', 'referrerpolicy'],
   FORBID_TAGS: ['script', 'style', 'iframe', 'form', 'input', 'button', 'select', 'textarea'],
 };
+
+// 微信图床（mmbiz.qpic.cn）防盗链：拒绝外站 Referer、放行无 Referer。
+// 给所有正文图片强制 referrerpolicy="no-referrer"，请求便不带来源，图床返回真图。
+// 对非微信图片同样无害，故统一处理。
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.tagName === 'IMG') {
+    node.setAttribute('referrerpolicy', 'no-referrer');
+  }
+});
 
 interface ArticleReaderProps {
   book: Book;
@@ -102,6 +112,44 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       };
       el.addEventListener('click', handler);
       return () => el.removeEventListener('click', handler);
+    }, [html]);
+
+    // ── 微信图床防盗链兜底 ─────────────────────────────────────────────────────
+    // WKWebView 不可靠地遵守 referrerpolicy="no-referrer"，图片仍带来源被拒（返回占位图）。
+    // 改由原生 HTTP（appFetch，不带 Referer）取图 → 内存 blob URL 喂回 <img>，绕开 WebView
+    // 的图片加载器。仅代理微信图床域名；图片不入库、随读随取，保持「在线加载」的轻量。
+    useEffect(() => {
+      const el = articleRef.current;
+      if (!el || !html || !isTauri()) return;
+
+      const objectUrls: string[] = [];
+      let cancelled = false;
+
+      const imgs = Array.from(el.querySelectorAll<HTMLImageElement>('img')).filter(img => {
+        const url = img.getAttribute('data-src') || img.getAttribute('src') || '';
+        return /mmbiz\.qpic\.cn|mmbiz\.qlogo\.cn/.test(url);
+      });
+
+      imgs.forEach(async img => {
+        const url = img.getAttribute('data-src') || img.getAttribute('src');
+        if (!url) return;
+        try {
+          const resp = await appFetch(url, { method: 'GET' });
+          if (!resp.ok || cancelled) return;
+          const blob = await resp.blob();
+          if (cancelled) return;
+          const objUrl = URL.createObjectURL(blob);
+          objectUrls.push(objUrl);
+          img.src = objUrl;
+        } catch {
+          /* 单图失败保持原状，不阻断其余图片 */
+        }
+      });
+
+      return () => {
+        cancelled = true;
+        objectUrls.forEach(u => URL.revokeObjectURL(u));
+      };
     }, [html]);
 
     // ── IntersectionObserver: track current paragraph + total count ───────────
