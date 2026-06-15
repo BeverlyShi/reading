@@ -15,6 +15,8 @@ interface CanvasStore {
   clusters: CanvasCluster[];
   nodes: CanvasNode[];
   edges: CanvasEdge[];
+  /** 已应用合并的副卡重复积木下标（BEV-204 折叠融合渲染用）：new_node_id → 下标数组 */
+  mergeDups: Record<string, number[]>;
   loading: boolean;
   /** 刚添加、待画布聚焦/高亮的簇 id（S3b：对话 → 画布即时反馈）。由消费方 fitView 后 consumeFocus 清空 */
   pendingFocusClusterId: string | null;
@@ -71,6 +73,10 @@ interface CanvasStore {
   restoreExcluded: (nodeId: string) => Promise<void>;
   /** 删整簇：连带删节点与相关边，落库 + 同步内存 */
   removeCluster: (clusterId: string) => Promise<void>;
+  /** 从合并组拆出一张卡（BEV-204 来源列表「拆出」）：落库 + 重读对齐 */
+  unmergeMember: (nodeId: string) => Promise<void>;
+  /** 设合并组代表（BEV-204 来源列表「设为主」）：落库 + 重读对齐 */
+  setMergePrimary: (nodeId: string) => Promise<void>;
   /** 清空内存（切书时用） */
   reset: () => void;
 }
@@ -80,6 +86,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   clusters: [],
   nodes: [],
   edges: [],
+  mergeDups: {},
   loading: false,
   pendingFocusClusterId: null,
   recentClusterId: null,
@@ -89,11 +96,11 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
     set({ loading: true, scope });
-    const data = await svc.loadScope(scope);
+    const [data, mergeDups] = await Promise.all([svc.loadScope(scope), svc.loadMergeDupBlocks(scope)]);
     // 防止并发切换（切书/切项目）时旧数据覆盖：只有仍是当前 scope（按 scope 键比对）才写入
     const cur = get().scope;
     if (cur && svc.scopeKey(cur) === key) {
-      set({ clusters: data.clusters, nodes: data.nodes, edges: data.edges, loading: false });
+      set({ clusters: data.clusters, nodes: data.nodes, edges: data.edges, mergeDups, loading: false });
     }
   },
 
@@ -292,5 +299,17 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     });
   },
 
-  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null }),
+  unmergeMember: async (nodeId) => {
+    await svc.unmergeNode(nodeId);
+    const scope = get().scope;
+    if (scope) await get().loadScope(scope); // 重读对齐：组重算（剩 ≤1 自动解散）+ ×N / 融合刷新
+  },
+
+  setMergePrimary: async (nodeId) => {
+    await svc.setMergePrimary(nodeId);
+    const scope = get().scope;
+    if (scope) await get().loadScope(scope); // 重读对齐：主切换后标题/摘要/位置改取新主
+  },
+
+  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], mergeDups: {}, pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null }),
 }));

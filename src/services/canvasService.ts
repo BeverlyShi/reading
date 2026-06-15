@@ -366,6 +366,29 @@ export async function loadBookConceptNodes(bookId: string): Promise<CanvasNode[]
   return rows.map(toNode);
 }
 
+/**
+ * 载入某范围下「已应用合并」的副卡重复积木下标（BEV-204 融合渲染用）：
+ * new_node_id（副卡）→ 与主重复的积木下标数组。来自 canvas_merge_suggestions 里 status='applied' 的行。
+ */
+export async function loadMergeDupBlocks(scope: CanvasScope): Promise<Record<string, number[]>> {
+  if (!isTauri()) return {};
+  const db = await getDb();
+  const col = scope.kind === 'project' ? 'project_id' : 'book_id';
+  const rows = await db.select<Array<{ new_node_id: string; dup_blocks: string | null }>>(
+    `SELECT new_node_id, dup_blocks FROM canvas_merge_suggestions WHERE status = 'applied' AND ${col} = ?`,
+    [scope.id],
+  );
+  const out: Record<string, number[]> = {};
+  for (const r of rows) {
+    if (!r.dup_blocks) continue;
+    try {
+      const arr = JSON.parse(r.dup_blocks);
+      if (Array.isArray(arr)) out[r.new_node_id] = arr.filter((x): x is number => Number.isInteger(x));
+    } catch { /* 脏数据忽略 */ }
+  }
+  return out;
+}
+
 interface LayoutRow { target_kind: string; target_id: string; x: number; y: number; locked: number }
 
 /**
