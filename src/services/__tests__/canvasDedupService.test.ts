@@ -39,6 +39,7 @@ import { getDb } from '../db';
 import { insertCluster, type CanvasCluster, type CanvasNode } from '../canvasService';
 import {
   normalizeLabel, recallKeywordCandidates, decideGate, runDedupForNodes,
+  cosine, recallEmbedCandidates,
   type JudgeResult,
 } from '../canvasDedupService';
 
@@ -197,6 +198,60 @@ describe('runDedupForNodes', () => {
     const out = await runDedupForNodes(['new'], { judge });
 
     expect(judge).not.toHaveBeenCalled();
+    expect(out).toEqual({ silentMerged: 0, pending: 0 });
+    expect(await suggestions()).toHaveLength(0);
+  });
+});
+
+// ── 向量召回（BEV-203-B 轻量版）──────────────────────────────────────────────────
+
+describe('cosine', () => {
+  it('同向=1、正交=0、维度不符=0', () => {
+    expect(cosine([1, 2, 3], [1, 2, 3])).toBeCloseTo(1);
+    expect(cosine([1, 0], [0, 1])).toBe(0);
+    expect(cosine([1, 2], [1, 2, 3])).toBe(0);
+  });
+});
+
+describe('recallEmbedCandidates', () => {
+  it('召回相似、排除同批/内容/无向量/低于阈值', () => {
+    const target = pnode('t', '多巴胺', 'bT');
+    const pool = [
+      pnode('hi', 'dopamine', 'bA'),                 // 相似 → 命中
+      pnode('lo', '血清素', 'bA'),                    // 不相似 → 不中
+      pnode('batch', '多巴胺', 'bT'),                 // 同批 → 排除
+      pnode('content', 'dopamine', 'bC', 'content'),  // 内容 → 排除
+      pnode('novec', 'dopamine', 'bA'),               // 无向量 → 排除
+    ];
+    const vecById = new Map<string, number[]>([
+      ['t', [1, 0]], ['hi', [1, 0]], ['lo', [0, 1]], ['batch', [1, 0]], ['content', [1, 0]],
+    ]);
+    expect(recallEmbedCandidates(target, pool, vecById).map(n => n.id)).toEqual(['hi']);
+  });
+});
+
+// 别名向量打桩：含「多巴胺/dopamine」→ 同向量；其余 → 正交
+const embedAlias = async (texts: string[]): Promise<number[][]> =>
+  texts.map(t => (/多巴胺|dopamine/i.test(t) ? [1, 0] : [0, 1]));
+
+describe('runDedupForNodes · 向量召回', () => {
+  it('抓到关键词漏掉的别名（dopamine ↔ 多巴胺）→ 待确认', async () => {
+    await seedBatch('cA', 'old', '多巴胺');
+    await seedBatch('cB', 'new', 'dopamine'); // 字面不沾边，关键词召回为空
+    const out = await runDedupForNodes(['new'], { embed: embedAlias, judge: judgeAs('duplicate') });
+
+    expect(out).toEqual({ silentMerged: 0, pending: 1 });
+    const [s] = await suggestions();
+    expect(s).toMatchObject({ existing_node_id: 'old', new_node_id: 'new', action: 'confirm_merge', verdict: 'duplicate' });
+  });
+
+  it('无向量（降级关键词）时别名漏网、不误报', async () => {
+    await seedBatch('cA', 'old', '多巴胺');
+    await seedBatch('cB', 'new', 'dopamine');
+    const judge = vi.fn(judgeAs('duplicate'));
+    const out = await runDedupForNodes(['new'], { embed: async () => [], judge });
+
+    expect(judge).not.toHaveBeenCalled(); // 无候选 → 不调模型
     expect(out).toEqual({ silentMerged: 0, pending: 0 });
     expect(await suggestions()).toHaveLength(0);
   });

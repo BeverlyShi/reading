@@ -20,6 +20,7 @@ import {
   mergeNodes, loadNodesByIds, loadBookConceptNodes,
   type CanvasNode, type Section,
 } from './canvasService';
+import { embedBatch, getSiliconflowKey } from './embeddingService';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 
@@ -61,6 +62,53 @@ function labelOverlap(a: string, b: string): boolean {
   if (a === b) return true;
   const [short, long] = a.length <= b.length ? [a, b] : [b, a];
   return short.length >= 2 && long.includes(short);
+}
+
+// ── 向量召回（撒网·语义层 BEV-203-B 轻量版）────────────────────────────────────────
+// 抓「名字不像、意思一样」的同实体：跨语言（dopamine↔多巴胺）/ 别名（DA / 奖赏分子）/ 换措辞。
+// 轻量版：不持久化向量，去重时现算同书召回池的「标题+摘要」向量、前端比 cosine。
+// 阈值放松（高召回，宁多勿漏）——是否同一实体仍由模型判定（召回松 / 静默严）。
+// 无 SiliconFlow key 或 embed 失败 → 自动降级为只用关键词召回，不报错。
+export const EMBED_RECALL_THRESHOLD = 0.5;
+
+/** 节点的向量化文本：标题 + 摘要（BEV-200：标题为主、不连积木，求「同一实体」信号最稳）。 */
+function embedText(node: CanvasNode): string {
+  const s = node.detail?.summary?.trim();
+  return s ? `${node.label}\n${s}` : node.label;
+}
+
+/** 余弦相似度（真算，不假设已归一化）。维度不符 / 空向量 → 0。 */
+export function cosine(a: number[], b: number[]): number {
+  if (a.length !== b.length || a.length === 0) return 0;
+  let dot = 0, na = 0, nb = 0;
+  for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+  return na === 0 || nb === 0 ? 0 : dot / (Math.sqrt(na) * Math.sqrt(nb));
+}
+
+/**
+ * 语义召回：池里与 target 向量相似度 ≥ 阈值的候选。排除同上（自己 / 同批 / 内容 / 无向量）。
+ * vecById 缺 target 向量（无 key / embed 失败）时返回空 → 退化为只用关键词。
+ */
+export function recallEmbedCandidates(
+  target: CanvasNode, pool: CanvasNode[], vecById: Map<string, number[]>,
+  threshold = EMBED_RECALL_THRESHOLD,
+): CanvasNode[] {
+  const tv = vecById.get(target.id);
+  if (!tv) return [];
+  return pool.filter(p => {
+    if (p.id === target.id || p.nodeType === 'content') return false;
+    if (!p.birthBatchId || p.birthBatchId === target.birthBatchId) return false;
+    const pv = vecById.get(p.id);
+    return pv ? cosine(tv, pv) >= threshold : false;
+  });
+}
+
+/** 关键词 ∪ 向量 候选并集（按 id 去重，按 createdAt 升序，最早的老卡优先当主）。 */
+function unionRecall(node: CanvasNode, pool: CanvasNode[], vecById: Map<string, number[]>): CanvasNode[] {
+  const byId = new Map<string, CanvasNode>();
+  for (const c of recallKeywordCandidates(node, pool)) byId.set(c.id, c);
+  for (const c of recallEmbedCandidates(node, pool, vecById)) byId.set(c.id, c);
+  return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt);
 }
 
 // ── 三档判定（模型读两张卡完整内容）──────────────────────────────────────────────
@@ -158,6 +206,33 @@ export function decideGate(verdict: DedupVerdict, primaryLabel: string, candidat
 export interface DedupDeps {
   /** 可注入的判定函数（测试打桩用）；缺省走真实模型 judgeDuplicate */
   judge?: (primary: CanvasNode, candidate: CanvasNode) => Promise<JudgeResult>;
+  /** 可注入的向量化函数（测试免网络）；缺省走 SiliconFlow embedBatch，无 key / 失败时降级为关键词召回 */
+  embed?: (texts: string[]) => Promise<number[][]>;
+}
+
+/** 缺省向量化：SiliconFlow embedBatch；无 key 返回空 → 调用方降级为关键词召回。 */
+async function defaultEmbed(texts: string[]): Promise<number[][]> {
+  if (texts.length === 0) return [];
+  const apiKey = await getSiliconflowKey();
+  if (!apiKey) return [];
+  return embedBatch(texts, apiKey);
+}
+
+/** 现算一份召回池的向量（轻量版，不落库）。embed 失败 / 数量不符 → 返回空 Map（降级关键词）。 */
+async function computeVectors(
+  pool: CanvasNode[], embed: (texts: string[]) => Promise<number[][]>,
+): Promise<Map<string, number[]>> {
+  const map = new Map<string, number[]>();
+  if (pool.length === 0) return map;
+  let vecs: number[][] = [];
+  try {
+    vecs = await embed(pool.map(embedText));
+  } catch (e) {
+    console.warn('[dedup] 向量召回降级（embed 失败，改用关键词）:', e);
+    return map;
+  }
+  if (vecs.length === pool.length) pool.forEach((n, i) => map.set(n.id, vecs[i]));
+  return map;
 }
 export interface DedupOutcome {
   /** 本次静默合并的张数（用于 UI 出可撤销提示） */
@@ -174,21 +249,26 @@ export async function runDedupForNodes(newNodeIds: string[], deps: DedupDeps = {
   const outcome: DedupOutcome = { silentMerged: 0, pending: 0 };
   if (!isTauri() || newNodeIds.length === 0) return outcome;
   const judge = deps.judge ?? judgeDuplicate;
+  const embed = deps.embed ?? defaultEmbed;
   const db = await getDb();
 
   const newNodes = await loadNodesByIds(newNodeIds);
   const bookNew = newNodes.filter(n => n.bookId && n.nodeType !== 'content');
   if (bookNew.length === 0) return outcome;
 
-  // 同书共用一份召回池
+  // 同书共用一份召回池 + 一份现算向量（轻量版：池含新卡，整池一次向量化）
   const poolByBook = new Map<string, CanvasNode[]>();
+  const vecByBook = new Map<string, Map<string, number[]>>();
   for (const bookId of new Set(bookNew.map(n => n.bookId as string))) {
-    poolByBook.set(bookId, await loadBookConceptNodes(bookId));
+    const pool = await loadBookConceptNodes(bookId);
+    poolByBook.set(bookId, pool);
+    vecByBook.set(bookId, await computeVectors(pool, embed));
   }
 
   for (const node of bookNew) {
     const pool = poolByBook.get(node.bookId as string) ?? [];
-    const cands = recallKeywordCandidates(node, pool).sort((a, b) => a.createdAt - b.createdAt);
+    const vecById = vecByBook.get(node.bookId as string) ?? new Map<string, number[]>();
+    const cands = unionRecall(node, pool, vecById); // 关键词 ∪ 向量
     if (cands.length === 0) continue;
 
     let firstFacet: { cand: CanvasNode; dupBlocks: number[] } | null = null;
