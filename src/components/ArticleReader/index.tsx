@@ -114,10 +114,10 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       return () => el.removeEventListener('click', handler);
     }, [html]);
 
-    // ── 微信图床防盗链兜底 ─────────────────────────────────────────────────────
+    // ── 图床防盗链兜底（微信 mmbiz / 知乎 zhimg）──────────────────────────────────
     // WKWebView 不可靠地遵守 referrerpolicy="no-referrer"，图片仍带来源被拒（返回占位图）。
     // 改由原生 HTTP（appFetch，不带 Referer）取图 → 内存 blob URL 喂回 <img>，绕开 WebView
-    // 的图片加载器。仅代理微信图床域名；图片不入库、随读随取，保持「在线加载」的轻量。
+    // 的图片加载器。仅代理已知防盗链域名；图片不入库、随读随取，保持「在线加载」的轻量。
     useEffect(() => {
       const el = articleRef.current;
       if (!el || !html || !isTauri()) return;
@@ -127,7 +127,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
 
       const imgs = Array.from(el.querySelectorAll<HTMLImageElement>('img')).filter(img => {
         const url = img.getAttribute('data-src') || img.getAttribute('src') || '';
-        return /mmbiz\.qpic\.cn|mmbiz\.qlogo\.cn/.test(url);
+        return /mmbiz\.qpic\.cn|mmbiz\.qlogo\.cn|\.zhimg\.com/.test(url);
       });
 
       imgs.forEach(async img => {

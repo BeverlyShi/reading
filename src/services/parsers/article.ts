@@ -1,5 +1,6 @@
 import { Readability } from '@mozilla/readability';
 import { appFetch } from '../httpClient';
+import { fetchZhihuAnswer, isZhihuAnswerUrl } from '../zhihuFetch';
 import type { BookParser, ParseSource, QuickParseResult, DeepParseResult } from './base';
 
 const UA =
@@ -151,6 +152,7 @@ export class ArticleParser implements BookParser {
 
   async quickParse(source: ParseSource): Promise<QuickParseResult> {
     const url = source.path;
+    if (isZhihuAnswerUrl(url)) return this.parseZhihuAnswer(url);
     return isXTwitterUrl(url)
       ? this.parseXTweet(url)
       : this.parseArticle(url);
@@ -158,6 +160,23 @@ export class ArticleParser implements BookParser {
 
   async deepParse(_source: ParseSource): Promise<DeepParseResult> {
     return { totalChars: 0 };
+  }
+
+  // ── 知乎回答 via 隐藏 WebView（过 zse-ck 风控，读 js-initialData）──────────────
+
+  private async parseZhihuAnswer(url: string): Promise<QuickParseResult> {
+    const answer = await fetchZhihuAnswer(url);
+    const title = answer.title?.trim() || '知乎回答';
+    return {
+      title,
+      author: answer.author || '',
+      language: answer.language || 'zh',
+      coverData: null,
+      toc: [],
+      format: 'article',
+      // 正文为 HTML；bookService 原样存 content_raw，喂 AI 前再剥标签
+      rawText: answer.contentHtml,
+    };
   }
 
   // ── X/Twitter via fxtwitter API ────────────────────────────────────────────

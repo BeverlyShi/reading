@@ -738,6 +738,204 @@ async fn delete_topic_in_pool(pool: &sqlx::SqlitePool, topic_id: &str) -> Result
     tx.commit().await.map_err(|e| e.to_string())
 }
 
+// ── 知乎回答导入（BEV-201）：WebView 抓正文，过 zse-ck 风控 ─────────────────────
+// 知乎对无 Cookie 的纯 HTTP 请求一律返回 403 + zse-ck JS 挑战页，必须用真实浏览器
+// 环境跑通它自己的验证脚本才放行正文。这里开一个隐藏 WebView 加载回答页，让知乎
+// 自己的 JS 过验证 + 渲染，再从 js-initialData（首选）/ DOM（兜底）抽正文回传。
+// 回传走双通道：1) 远程页面 emit 事件携带完整正文（需 capabilities/zhihu-fetch.json
+//   授权 core:event:allow-emit）；2) 写 document.title 携带「不含正文」的精简状态，由
+//   Rust 轮询原生窗口标题兜底——正文体量大塞不进窗口标题，故完整正文只走事件通道。
+const ZHIHU_FETCH_SCRIPT: &str = r#"
+(function () {
+  if (window.top !== window) return; // 只在顶层页面运行
+  function emit(entry) {
+    // 事件通道：携带完整 entry（含正文 HTML）
+    try {
+      window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+        event: 'zhihu-fetch-progress',
+        payload: encodeURIComponent(JSON.stringify(entry)),
+      });
+    } catch (e) {}
+    // 标题兜底通道：剥掉正文，只留精简状态（窗口标题装不下大正文）
+    try {
+      var lite = {};
+      for (var k in entry) if (k !== 'contentHtml') lite[k] = entry[k];
+      document.title = 'ZHFETCH|' + encodeURIComponent(JSON.stringify(lite));
+    } catch (e) {}
+  }
+  function report(stage, data) {
+    var entry = { stage: stage, t: Date.now() };
+    if (data) for (var k in data) entry[k] = data[k];
+    emit(entry);
+  }
+  report('init', { hostname: location.hostname });
+
+  function answerId() {
+    var m = location.pathname.match(/answer\/(\d+)/);
+    return m ? m[1] : null;
+  }
+
+  // 正文里的图片归一化：知乎懒加载把真实地址放在 data-actualsrc/data-original，
+  // 真实 src 可能是占位图。提升真实地址到 src，并删掉重复的 <noscript> 镜像图。
+  function normalizeImages(html) {
+    var d = document.createElement('div');
+    d.innerHTML = html;
+    var imgs = d.querySelectorAll('img');
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      var real = img.getAttribute('data-actualsrc') || img.getAttribute('data-original') || img.getAttribute('data-src');
+      var cur = img.getAttribute('src') || '';
+      if (real && (!cur || cur.indexOf('data:') === 0)) img.setAttribute('src', real);
+      img.removeAttribute('data-actualsrc');
+      img.removeAttribute('data-original');
+      img.removeAttribute('data-src');
+    }
+    var ns = d.querySelectorAll('noscript');
+    for (var j = 0; j < ns.length; j++) ns[j].parentNode.removeChild(ns[j]);
+    return d.innerHTML;
+  }
+
+  // 首选：服务端直出的 js-initialData JSON（最干净，含正文 HTML + 作者 + 问题标题）
+  function tryInitialData() {
+    var el = document.getElementById('js-initialData');
+    if (!el) return null;
+    try {
+      var j = JSON.parse(el.textContent);
+      var ent = j && j.initialState && j.initialState.entities;
+      var answers = ent && ent.answers;
+      if (!answers) return null;
+      var aid = answerId();
+      var ans = (aid && answers[aid]) || answers[Object.keys(answers)[0]];
+      if (!ans || !ans.content) return null;
+      return {
+        source: 'initialData',
+        title: (ans.question && ans.question.title) || '',
+        author: (ans.author && ans.author.name) || '',
+        voteup: ans.voteupCount,
+        contentHtml: ans.content,
+      };
+    } catch (e) { return null; }
+  }
+
+  // 兜底：从渲染后的 DOM 抓正文容器
+  function tryDom() {
+    var inner = document.querySelector('.AnswerCard .RichContent-inner, .QuestionAnswer-content .RichContent-inner, .RichContent-inner');
+    if (!inner || !inner.innerHTML.trim()) return null;
+    var titleEl = document.querySelector('.QuestionHeader-title');
+    var ogTitle = document.querySelector('meta[property="og:title"]');
+    var authorEl = document.querySelector('.AnswerCard .AuthorInfo-name, .AuthorInfo-name');
+    return {
+      source: 'dom',
+      title: (titleEl && titleEl.innerText) || (ogTitle && ogTitle.getAttribute('content')) || '',
+      author: (authorEl && authorEl.innerText) || '',
+      contentHtml: inner.innerHTML,
+    };
+  }
+
+  function plain(html) {
+    var d = document.createElement('div');
+    d.innerHTML = html;
+    return (d.innerText || d.textContent || '').trim();
+  }
+
+  // 风控/登录墙提示，便于上层给出针对性文案
+  function wallHint() {
+    if (document.getElementById('zh-zse-ck') || document.querySelector('meta#zh-zse-ck')) return 'zse-ck-challenge';
+    var bt = document.body ? document.body.innerText.slice(0, 200) : '';
+    if (/系统监测|安全验证|unhuman|异常流量/.test(bt)) return 'risk-wall';
+    if (document.querySelector('.signFlowModal, .Login-content')) return 'login-wall';
+    return null;
+  }
+
+  var tries = 0;
+  var timer = setInterval(function () {
+    tries++;
+    var data = tryInitialData() || tryDom();
+    if (data && data.contentHtml) {
+      clearInterval(timer);
+      var html = normalizeImages(data.contentHtml);
+      report('content', {
+        source: data.source,
+        title: (data.title || '').slice(0, 200),
+        author: data.author || '',
+        voteup: data.voteup,
+        charCount: plain(html).length,
+        contentHtml: html,
+      });
+      return;
+    }
+    if (tries % 6 === 0) {
+      report('waiting', { try: tries, wall: wallHint() });
+    }
+    if (tries > 60) { // ~30s
+      clearInterval(timer);
+      report('timeout', { wall: wallHint(), title: String(document.title).slice(0, 80) });
+    }
+  }, 500);
+})();
+"#;
+
+/// 打开（默认隐藏的）知乎抓取窗口，加载回答页。抽取结果由页内脚本走
+/// `zhihu-fetch-progress` 事件回传；前端在收到 content/timeout 后调用 `zhihu_fetch_close`。
+/// `visible` 仅供调试，生产路径传 false。
+#[tauri::command]
+fn zhihu_fetch_run(app: tauri::AppHandle, answer_url: String, visible: bool) -> Result<(), String> {
+    use tauri::{Emitter, Manager};
+
+    if let Some(w) = app.get_webview_window("zhihu-fetch") {
+        let _ = w.close();
+    }
+    let url: tauri::Url = answer_url.parse().map_err(|e| format!("URL 无效: {e}"))?;
+    let window = tauri::WebviewWindowBuilder::new(
+        &app,
+        "zhihu-fetch",
+        tauri::WebviewUrl::External(url),
+    )
+    .title("zhihu-fetch")
+    .inner_size(1100.0, 800.0)
+    .visible(visible)
+    // 伪装成桌面 Safari，贴近真实浏览器，降低被风控特征命中的概率
+    .user_agent(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 \
+         (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+    )
+    .initialization_script(ZHIHU_FETCH_SCRIPT)
+    .build()
+    .map_err(|e| format!("创建窗口失败: {e}"))?;
+
+    // 通道2兜底：轮询原生窗口标题（精简状态，不含正文），变化即转发给主窗口。
+    // 最长 ~100 秒后自动关窗，避免前端异常时遗留隐藏窗口。
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        let mut last = String::new();
+        for _ in 0..200 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let title = match window.title() {
+                Ok(t) => t,
+                Err(_) => break, // 窗口已关
+            };
+            if let Some(payload) = title.strip_prefix("ZHFETCH|") {
+                if payload != last {
+                    last = payload.to_string();
+                    let _ = app_handle.emit("zhihu-fetch-progress", payload);
+                }
+            }
+        }
+        if let Some(w) = app_handle.get_webview_window("zhihu-fetch") {
+            let _ = w.close();
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn zhihu_fetch_close(app: tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("zhihu-fetch") {
+        let _ = w.close();
+    }
+}
+
 fn chrono_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -772,7 +970,9 @@ pub fn run() {
             fork_canvas_node,
             unfork_canvas_node,
             delete_book_with_degrade,
-            delete_topic_with_degrade
+            delete_topic_with_degrade,
+            zhihu_fetch_run,
+            zhihu_fetch_close
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
