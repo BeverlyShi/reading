@@ -27,6 +27,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { extractLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
+import { runDedupForNodes } from '@/services/canvasDedupService';
 import { isMessageExtracted, messageClusterHasUserEdits } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
@@ -415,6 +416,12 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
         return;
       }
       await landGraph(message, g, anchor);
+      // BEV-203-A：提炼落库后**异步**跑去重（卡片已落画布，全程不挡提炼）。
+      // 静默合并即时落地后刷新画布；待确认 / 标记建议写入建议表，留给 BEV-204 渲染。
+      const newNodeIds = g.nodes.map(n => n.id);
+      void runDedupForNodes(newNodeIds)
+        .then(o => { if (o.silentMerged > 0) { if (canvasScope) void loadScope(canvasScope); else void loadCanvas(book.id); } })
+        .catch(e => console.warn('[ChatPanel] 去重失败（不影响提炼）:', e));
     } catch (err) {
       console.error('[ChatPanel] 提炼失败:', err);
       setExtractNotice({ messageId: message.id, text: `提炼失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` });
@@ -422,7 +429,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       setLandingMessageId(null);
       setLandingProgress(null);
     }
-  }, [landingMessageId, bookCtx, landGraph]);
+  }, [landingMessageId, bookCtx, landGraph, canvasScope, loadScope, loadCanvas, book.id]);
 
   // ── BEV-165 P0：重新提炼覆盖前确认 ──────────────────────────────────────────
   // 提炼入口（按钮触发）：该回答对应的簇里若有「用户手动添加 / 修改」的节点，重新提炼应用时

@@ -345,6 +345,27 @@ export async function loadCanvas(bookId: string): Promise<CanvasData> {
   return loadScope({ kind: 'book', id: bookId });
 }
 
+/** 按 id 批量载入 live 节点（去重引擎 BEV-203 用）：含 detail / 出生批次 / 合并字段。 */
+export async function loadNodesByIds(ids: string[]): Promise<CanvasNode[]> {
+  if (!isTauri() || ids.length === 0) return [];
+  const db = await getDb();
+  const ph = ids.map(() => '?').join(',');
+  const rows = await db.select<NodeRow[]>(
+    `SELECT * FROM canvas_nodes WHERE id IN (${ph}) AND is_deleted = 0`, ids,
+  );
+  return rows.map(toNode);
+}
+
+/** 载入一本书的全部 live 概念节点（去重召回池 BEV-203 用；排除内容节点）。 */
+export async function loadBookConceptNodes(bookId: string): Promise<CanvasNode[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<NodeRow[]>(
+    `SELECT * FROM canvas_nodes WHERE book_id = ? AND is_deleted = 0 AND node_type != 'content'`, [bookId],
+  );
+  return rows.map(toNode);
+}
+
 interface LayoutRow { target_kind: string; target_id: string; x: number; y: number; locked: number }
 
 /**

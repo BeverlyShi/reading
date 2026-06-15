@@ -847,6 +847,32 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_canvas_nodes_birth_batch ON canvas_nodes(birth_batch_id);
     `,
   },
+  {
+    // v27: 节点去重·建议产出口（BEV-200 / 去重② BEV-203-A）。去重引擎判定结果落此表，
+    // 作为 BEV-203（写）→ BEV-204（读+渲染确认面/角标/可撤销提示）的数据契约。追加式建表，零迁移成本。
+    //  - action：'auto_merged'（静默已合，记录供撤销）| 'confirm_merge'（待确认合并，别名）| 'mark'（待标记侧面）
+    //  - status：'pending'（待用户处理）| 'applied'（已应用，含静默）| 'dismissed'（用户否决）
+    //  - dup_blocks：JSON 数组，副卡中与主重复的积木下标，供 204 积木融合「重复收起」
+    //  - 锚点多态（与画布三表同纪律）：恰好一个 book_id / project_id；203-A 只产 book 锚。
+    version: 27,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_merge_suggestions (
+        id               TEXT    PRIMARY KEY,
+        book_id          TEXT,
+        project_id       TEXT,
+        existing_node_id TEXT    NOT NULL,
+        new_node_id      TEXT    NOT NULL,
+        verdict          TEXT    NOT NULL,
+        action           TEXT    NOT NULL,
+        status           TEXT    NOT NULL DEFAULT 'pending',
+        merge_group_id   TEXT,
+        dup_blocks       TEXT,
+        created_at       INTEGER NOT NULL,
+        CHECK ( ((book_id IS NOT NULL) + (project_id IS NOT NULL)) = 1 )
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_merge_sugg_book ON canvas_merge_suggestions(book_id, status);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
