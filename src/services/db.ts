@@ -825,6 +825,28 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       DROP TABLE IF EXISTS mm_nodes;
     `,
   },
+  {
+    // v26: 节点去重·数据层地基（BEV-200 / 去重① BEV-202）。全部追加式 DDL
+    //（ALTER ADD COLUMN = O(1) 元数据操作，不重建表、不删任何数据），对现有画布零破坏。
+    // 限定数据层：簇表 / 画布渲染 / 删除整簇 / 重新提炼覆盖 本迁移一律不动（簇盒子的退场留给 BEV-198）。
+    //  1. canvas_nodes.birth_batch_id —— 节点「出生批次」：哪次提炼出生 = 所属簇 id。
+    //     迁移时直接回填 = cluster_id（一次提炼 = 一个簇 = 一个批次，语义天然对齐）。
+    //     让「出生批次」身份从簇容器独立出来，删除/覆盖据此切分；将来 BEV-198 移除簇容器后此身份仍在。
+    //     非提炼节点（如 content 内容节点 cluster_id 为空）→ 批次留空，正确。
+    //  2. canvas_nodes.merge_group_id —— 软合并组：同组节点渲染为一张卡，NULL = 独立未合并。
+    //     底层节点不销毁（软合并），解散组 = 清空本字段 → 随时可拆。
+    //  3. canvas_nodes.merge_is_primary —— 合并组「代表（主）」标记：组内恰一张为 1，可改主 = 翻转标记。
+    //     ×N 不单独存，读时 = 组内 live 成员数（删一个自动减一）。
+    version: 26,
+    sql: `
+      ALTER TABLE canvas_nodes ADD COLUMN birth_batch_id   TEXT;
+      ALTER TABLE canvas_nodes ADD COLUMN merge_group_id   TEXT;
+      ALTER TABLE canvas_nodes ADD COLUMN merge_is_primary INTEGER NOT NULL DEFAULT 0;
+      UPDATE canvas_nodes SET birth_batch_id = cluster_id;
+      CREATE INDEX IF NOT EXISTS idx_canvas_nodes_merge_group ON canvas_nodes(merge_group_id);
+      CREATE INDEX IF NOT EXISTS idx_canvas_nodes_birth_batch ON canvas_nodes(birth_batch_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

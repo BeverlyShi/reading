@@ -103,6 +103,12 @@ export interface CanvasNode {
   nodeSource: EntitySource;
   /** 派生溯源（BEV-172 / A-4）：project 锚副本指向被 fork 的原引用节点 id；null = 非派生副本 */
   derivedFromNodeId: string | null;
+  /** 出生批次（BEV-202 / 去重①）：哪次提炼出生 = 所属簇 id。删除/覆盖据此切分，与簇容器解耦；非提炼节点（如 content）为 null */
+  birthBatchId?: string | null;
+  /** 软合并组（BEV-202）：同组节点渲染为一张卡，null = 独立未合并；解散组 = 清空此字段，随时可拆 */
+  mergeGroupId?: string | null;
+  /** 合并组「代表（主）」标记（BEV-202）：组内恰一张为 true；可改主 */
+  mergeIsPrimary?: boolean;
   /** 接地状态（BEV-173 / A-5，读时派生）：仅 project 镜头下有来源映射的研究节点才标；其余 undefined */
   grounding?: Grounding;
   positionX: number;
@@ -147,6 +153,7 @@ interface NodeRow {
   id: string; book_id: string | null; project_id: string | null; cluster_id: string | null; label: string;
   detail_json: string | null; node_source: string | null; derived_from_node_id: string | null;
   node_type: string | null; content_book_id: string | null;
+  birth_batch_id: string | null; merge_group_id: string | null; merge_is_primary: number;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface EdgeRow {
@@ -274,6 +281,7 @@ const toNode = (r: NodeRow): CanvasNode => ({
   // BEV-190：脏值/旧行回落 'concept'，content 节点必须带 content_book_id 才算数
   nodeType: r.node_type === 'content' && r.content_book_id ? 'content' : 'concept',
   contentBookId: r.content_book_id,
+  birthBatchId: r.birth_batch_id, mergeGroupId: r.merge_group_id, mergeIsPrimary: !!r.merge_is_primary,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toEdge = (r: EdgeRow): CanvasEdge => ({
@@ -556,9 +564,9 @@ export async function insertCluster(
     await execWithRetry(
       db,
       `INSERT INTO canvas_nodes
-         (id, book_id, project_id, cluster_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [n.id, n.bookId, n.projectId, n.clusterId, n.label, n.detail ? JSON.stringify(n.detail) : null, n.nodeSource,
+         (id, book_id, project_id, cluster_id, birth_batch_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [n.id, n.bookId, n.projectId, n.clusterId, cluster.id, n.label, n.detail ? JSON.stringify(n.detail) : null, n.nodeSource,
        n.positionX, n.positionY, n.positionLocked ? 1 : 0, n.createdAt],
     );
   }
@@ -648,9 +656,9 @@ export async function insertNode(node: CanvasNode): Promise<void> {
   await execWithRetry(
     db,
     `INSERT INTO canvas_nodes
-       (id, book_id, project_id, cluster_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [node.id, node.bookId, node.projectId, node.clusterId, node.label, node.detail ? JSON.stringify(node.detail) : null,
+       (id, book_id, project_id, cluster_id, birth_batch_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [node.id, node.bookId, node.projectId, node.clusterId, node.clusterId, node.label, node.detail ? JSON.stringify(node.detail) : null,
      node.nodeSource, node.positionX, node.positionY, node.positionLocked ? 1 : 0, node.createdAt],
   );
 }
@@ -727,6 +735,10 @@ export async function updateNode(nodeId: string, label: string, detail: NodeDeta
 export async function deleteNode(nodeId: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
+  // BEV-202：删前记下它所属的合并组，删后归一化（主被删 → 另立新主；剩 ≤1 张 → 整组解散）
+  const grpRows = await db.select<Array<{ merge_group_id: string | null }>>(
+    `SELECT merge_group_id FROM canvas_nodes WHERE id = ?`, [nodeId],
+  );
   await execWithRetry(
     db,
     `DELETE FROM canvas_edges
@@ -735,6 +747,8 @@ export async function deleteNode(nodeId: string): Promise<void> {
     [nodeId, nodeId],
   );
   await execWithRetry(db, `DELETE FROM canvas_nodes WHERE id = ?`, [nodeId]);
+  const groupId = grpRows[0]?.merge_group_id;
+  if (groupId) await normalizeGroup(db, groupId);
 }
 
 /**
@@ -745,6 +759,12 @@ export async function deleteNode(nodeId: string): Promise<void> {
 export async function deleteCluster(clusterId: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
+  // BEV-202：删前记下簇内节点牵涉的合并组（成员可能来自别的批次），删后归一化，保证别批次的
+  // 存活成员不被孤立、组仍有主。跨批次「降级保留 + 提示」的完整体验是 BEV-205，建在此之上。
+  const grpRows = await db.select<Array<{ merge_group_id: string }>>(
+    `SELECT DISTINCT merge_group_id FROM canvas_nodes WHERE cluster_id = ? AND merge_group_id IS NOT NULL`,
+    [clusterId],
+  );
   // 1) 清掉以簇内节点为端点的边（含跨簇节点边）
   await execWithRetry(
     db,
@@ -763,6 +783,104 @@ export async function deleteCluster(clusterId: string): Promise<void> {
   );
   await execWithRetry(db, `DELETE FROM canvas_nodes WHERE cluster_id = ?`, [clusterId]);
   await execWithRetry(db, `DELETE FROM canvas_clusters WHERE id = ?`, [clusterId]);
+  for (const g of grpRows) await normalizeGroup(db, g.merge_group_id);
+}
+
+// ── 软合并（BEV-200 / 去重①·数据层 BEV-202）──────────────────────────────────────
+// 软合并 = 底层节点不销毁，同一 merge_group_id 的节点渲染为一张卡（折叠呈现在 BEV-204 渲染层做）。
+// 本组函数只动「分组 / 主」两个字段，不删节点、不改连线、不动内容与位置 → 一切随时可拆。
+// ×N 不单独存：读时 = 组内 live 成员数（删一个自动减一）。「该不该合」由 BEV-203 判定，本层只落库。
+
+/** 组归一化（内部）：组内 live 成员 ≤1 → 整组清空（退回独立）；≥2 但无主 → 最早一张升主。 */
+async function normalizeGroup(db: DbLike, groupId: string): Promise<void> {
+  const members = await db.select<Array<{ id: string; merge_is_primary: number }>>(
+    `SELECT id, merge_is_primary FROM canvas_nodes
+       WHERE merge_group_id = ? AND is_deleted = 0 ORDER BY created_at`,
+    [groupId],
+  );
+  if (members.length <= 1) {
+    // 清掉所有挂此组号的行（含已软删的），不留游离组号
+    await execWithRetry(db, `UPDATE canvas_nodes SET merge_group_id = NULL, merge_is_primary = 0 WHERE merge_group_id = ?`, [groupId]);
+    return;
+  }
+  if (!members.some(m => m.merge_is_primary === 1)) {
+    await execWithRetry(db, `UPDATE canvas_nodes SET merge_is_primary = 1 WHERE id = ?`, [members[0].id]);
+  }
+}
+
+/**
+ * 合并：把 secondaryNodeIds 并入 primaryNodeId 所在的合并组（primary 无组则新建）。
+ * primary 标主、其余清零；被并入节点若原属别组，离开后那些旧组自动归一化（可能解散）。
+ * 只落库分组关系——连线 / 内容 / 位置一律不动，底层节点全部存活 → 随时可拆。返回组 id。
+ */
+export async function mergeNodes(primaryNodeId: string, secondaryNodeIds: string[]): Promise<string> {
+  if (!isTauri()) return '';
+  const db = await getDb();
+  const ids = [...new Set([primaryNodeId, ...secondaryNodeIds])];
+  if (ids.length < 2) throw new Error('合并至少需要两个不同的节点');
+
+  const ph = ids.map(() => '?').join(',');
+  const rows = await db.select<Array<{ id: string; book_id: string | null; project_id: string | null; merge_group_id: string | null }>>(
+    `SELECT id, book_id, project_id, merge_group_id FROM canvas_nodes WHERE id IN (${ph}) AND is_deleted = 0`,
+    ids,
+  );
+  if (rows.length !== ids.length) throw new Error('合并失败：部分节点不存在或已删除');
+  const primary = rows.find(r => r.id === primaryNodeId);
+  if (!primary) throw new Error('合并失败：主节点不存在');
+  // 同锚校验：合并只在同一本书 / 同一项目内（与连线、簇同纪律）
+  const anchorKey = (r: { book_id: string | null; project_id: string | null }) => `${r.book_id ?? ''}|${r.project_id ?? ''}`;
+  const key0 = anchorKey(primary);
+  if (rows.some(r => anchorKey(r) !== key0)) throw new Error('合并失败：节点锚点不一致（跨书 / 跨项目不可合并）');
+
+  const groupId = primary.merge_group_id ?? crypto.randomUUID();
+  const oldGroups = [...new Set(rows.map(r => r.merge_group_id).filter((g): g is string => !!g && g !== groupId))];
+
+  await execWithRetry(db, `UPDATE canvas_nodes SET merge_group_id = ? WHERE id IN (${ph})`, [groupId, ...ids]);
+  await execWithRetry(
+    db,
+    `UPDATE canvas_nodes SET merge_is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END
+       WHERE merge_group_id = ? AND is_deleted = 0`,
+    [primaryNodeId, groupId],
+  );
+  for (const g of oldGroups) await normalizeGroup(db, g);
+  return groupId;
+}
+
+/** 改主：在节点所在合并组内把它设为代表（主），其余清零。不在任何组中则忽略。 */
+export async function setMergePrimary(nodeId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const rows = await db.select<Array<{ merge_group_id: string | null }>>(
+    `SELECT merge_group_id FROM canvas_nodes WHERE id = ?`, [nodeId],
+  );
+  const groupId = rows[0]?.merge_group_id;
+  if (!groupId) return;
+  await execWithRetry(
+    db,
+    `UPDATE canvas_nodes SET merge_is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END
+       WHERE merge_group_id = ? AND is_deleted = 0`,
+    [nodeId, groupId],
+  );
+}
+
+/** 解散整个合并组：组内所有成员退回独立卡。底层节点 / 连线 / 内容全不动（纯拆分组）。 */
+export async function dissolveMergeGroup(groupId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, `UPDATE canvas_nodes SET merge_group_id = NULL, merge_is_primary = 0 WHERE merge_group_id = ?`, [groupId]);
+}
+
+/** 拆出单张：把一个节点移出其合并组；移出后剩 ≤1 张则整组自动解散，移走的若是主则组内另立新主。 */
+export async function unmergeNode(nodeId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const rows = await db.select<Array<{ merge_group_id: string | null }>>(
+    `SELECT merge_group_id FROM canvas_nodes WHERE id = ?`, [nodeId],
+  );
+  const groupId = rows[0]?.merge_group_id;
+  if (!groupId) return;
+  await execWithRetry(db, `UPDATE canvas_nodes SET merge_group_id = NULL, merge_is_primary = 0 WHERE id = ?`, [nodeId]);
+  await normalizeGroup(db, groupId);
 }
 
 /** 删除单条边（BEV-154：点选连线 → 删除 / 删节点连带删边共用） */
