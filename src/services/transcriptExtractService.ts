@@ -1,16 +1,10 @@
 /**
- * transcriptExtractService.ts — BEV-218/① 把转写「时间块」提炼成画布节点，连回视频来源 + 时间范围。
- * 复用 canvasService 的 insertNode/insertEdge 与 canvasStore.loadScope（提炼后刷新画布）。
+ * transcriptExtractService.ts — BEV-218/① 把转写「时间块」提炼成画布概念节点。
+ * 来源视频 + 时间点记在节点引用积木里（红线②：用时间不套 CFI）；不画边——内容节点无 Handle、按设计「不连线」。
+ * 复用 canvasService.insertNode + canvasStore.loadScope（提炼后刷新画布）。
  */
 import { isTauri } from './env';
-import {
-  insertNode,
-  insertEdge,
-  loadScope,
-  type CanvasScope,
-  type CanvasNode,
-  type CanvasEdge,
-} from './canvasService';
+import { insertNode, type CanvasScope, type CanvasNode } from './canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { formatTimecode, type TranscriptBlock } from './transcriptReadService';
 
@@ -24,20 +18,19 @@ function snippet(text: string, n = 24): string {
 }
 
 /**
- * 纯函数：把一个时间块构造成「提炼」概念节点（+可选连回视频 content 节点的边）。可单测。
- * 时间范围记在节点 detail 的引用积木标题与边 label 上（红线②：用时间，不用 CFI）。
+ * 纯函数：把一个时间块构造成「提炼」概念节点。来源视频 + 时间点记在 detail 引用积木里
+ * （红线②：用时间，不用 CFI）。不连边——内容节点无 Handle、按设计不参与连线。可单测。
  */
 export function buildExtractNode(
   scope: CanvasScope,
   videoTitle: string,
   block: TranscriptBlock,
-  contentNodeId: string | null,
   now: number = Date.now(),
   id: string = crypto.randomUUID(),
-): { node: CanvasNode; edge: CanvasEdge | null } {
+): CanvasNode {
   const { bookId, projectId } = anchorOf(scope);
   const tc = formatTimecode(block.startMs);
-  const node: CanvasNode = {
+  return {
     id,
     bookId,
     projectId,
@@ -59,38 +52,15 @@ export function buildExtractNode(
     positionLocked: false,
     createdAt: now,
   };
-  const edge: CanvasEdge | null = contentNodeId
-    ? {
-        id: `${id}:edge`,
-        bookId,
-        projectId,
-        sourceNodeId: id,
-        targetNodeId: contentNodeId,
-        sourceKind: 'node',
-        targetKind: 'node',
-        relationshipLabel: `提炼自 ${tc}`,
-        relationshipType: null,
-        evidenceQuote: snippet(block.text, 80),
-        edgeSource: 'user',
-        createdAt: now,
-      }
-    : null;
-  return { node, edge };
 }
 
-/** 把时间块落到当前 scope 的画布：建节点（有视频 content 节点则连边）→ 刷新画布。 */
+/** 把时间块落到当前 scope 的画布：建概念节点（来源/时间点已在节点内）→ 刷新画布。 */
 export async function extractBlockToCanvas(
   scope: CanvasScope,
-  videoBookId: string,
   videoTitle: string,
   block: TranscriptBlock,
 ): Promise<void> {
   if (!isTauri()) return;
-  // 找当前 scope 内该视频的 content 节点（有则连回；单书镜头可能没有 → 节点自带时间、不连边）
-  const data = await loadScope(scope);
-  const contentNode = data.nodes.find(n => n.nodeType === 'content' && n.contentBookId === videoBookId);
-  const { node, edge } = buildExtractNode(scope, videoTitle, block, contentNode?.id ?? null);
-  await insertNode(node);
-  if (edge) await insertEdge(edge);
+  await insertNode(buildExtractNode(scope, videoTitle, block));
   await useCanvasStore.getState().loadScope(scope);
 }
