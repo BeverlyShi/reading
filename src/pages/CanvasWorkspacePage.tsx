@@ -24,10 +24,14 @@ import { ensureContentNodes, type CanvasScope } from '@/services/canvasService';
 import { addSourceBook, getProject, type ProjectSummary } from '@/services/projectService';
 import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService';
 
-/** 画布最小可操作宽度：阅读面板拖到这条底线后不能再宽 */
+/** 画布最小可操作宽度：阅读面板 / Agent 栏拖到这条底线后不能再宽 */
 const CANVAS_MIN = 320;
-/** Agent 左栏固定宽度（原型 240px 基础上放宽到可读） */
-const AGENT_W = 300;
+/** Agent 栏宽度：默认 / 最窄 / 最宽（可拖，松手落库；挤压规则同阅读面板：优先压画布） */
+const AGENT_DEFAULT = 300;
+const AGENT_MIN = 260;
+const AGENT_MAX = 520;
+/** Agent 栏宽度持久化 key（单书/主题镜头共用——助手在两种镜头里是同一角色） */
+const AGENT_WIDTH_KEY = 'ws_agent_width';
 /** 首次引导提示的本地标记：完成一次双击打开阅读后永久消失（评审 P1-1 补充） */
 const HINT_KEY = 'bev190-content-hint-done';
 
@@ -59,6 +63,10 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
   const [readerWidth, setReaderWidth] = useState(defaultReaderWidth);
   const readerWidthRef = useRef(readerWidth);
   readerWidthRef.current = readerWidth;
+  // Agent 栏宽度（用户可拖；落库持久化——进入载入、松手保存）。agentWidthRef 给 onCommit 取最新值。
+  const [agentWidth, setAgentWidth] = useState(AGENT_DEFAULT);
+  const agentWidthRef = useRef(agentWidth);
+  agentWidthRef.current = agentWidth;
   const [resizing, setResizing] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   // 首次引导：双击过一次内容节点即永久消失
@@ -112,6 +120,15 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
     return () => { alive = false; };
   }, [readerWidthKey, defaultReaderWidth]);
 
+  // Agent 栏宽度持久化：进入时载入上次拖定的宽度（单一键，跨镜头共用；无记录则用默认）
+  useEffect(() => {
+    let alive = true;
+    getPanelWidthByKey(AGENT_WIDTH_KEY, AGENT_DEFAULT)
+      .then(w => { if (alive) setAgentWidth(w); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
   const memberBooks = useMemo(
     () => (project ? project.sourceBookIds
       .map(id => allBooks.find(b => b.id === id))
@@ -134,10 +151,18 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
   // 挤压规则 C：阅读面板宽度上限 = 容器宽 - Agent 栏（开着才占位） - 画布保底
   const clampReaderWidth = useCallback((w: number) => {
     const total = bodyRef.current?.offsetWidth ?? window.innerWidth;
-    const agentW = agentOpen ? AGENT_W : 0;
+    const agentW = agentOpen ? agentWidth : 0;
     const max = Math.max(320, total - agentW - CANVAS_MIN);
     return Math.max(320, Math.min(w, max));
-  }, [agentOpen]);
+  }, [agentOpen, agentWidth]);
+
+  // 同一套挤压规则：Agent 栏宽度上限 = 容器宽 - 阅读面板（开着才占位） - 画布保底，再夹到 [MIN, MAX]
+  const clampAgentWidth = useCallback((w: number) => {
+    const total = bodyRef.current?.offsetWidth ?? window.innerWidth;
+    const readerW = openBookId ? readerWidth : 0;
+    const max = Math.min(AGENT_MAX, Math.max(AGENT_MIN, total - readerW - CANVAS_MIN));
+    return Math.max(AGENT_MIN, Math.min(w, max));
+  }, [openBookId, readerWidth]);
 
   // 画布锚点：主题镜头锚项目；单书镜头锚这本书（book 镜头，复用既有单书画布数据）。
   const scope = useMemo<CanvasScope>(
@@ -203,7 +228,12 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
           style={{ width: openBookId ? clampReaderWidth(readerWidth) : 0 }}
         >
           {openBookId && (
-            <div style={{ width: clampReaderWidth(readerWidth) }} className="h-full">
+            // 拖拽期间给阅读内容（含 epub iframe）禁用指针事件，让鼠标穿透回 window，
+            // 否则 iframe 会吞掉 mousemove/mouseup → 拖不动 + 遮罩卡死。
+            <div
+              style={{ width: clampReaderWidth(readerWidth) }}
+              className={cn('h-full', resizing && 'pointer-events-none')}
+            >
               <ReaderPage
                 key={openBookId}
                 bookId={openBookId}
@@ -231,8 +261,11 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
           />
         )}
 
-        {/* 中：画布（project 镜头；保底 CANVAS_MIN） */}
-        <div className="flex-1 relative overflow-hidden" style={{ minWidth: CANVAS_MIN }}>
+        {/* 中：画布（project 镜头；保底 CANVAS_MIN）。拖拽期间禁用指针事件，同理让事件回到 window */}
+        <div
+          className={cn('flex-1 relative overflow-hidden', resizing && 'pointer-events-none')}
+          style={{ minWidth: CANVAS_MIN }}
+        >
           <ConversationCanvas
             scope={scope}
             onOpenContent={handleOpenContent}
@@ -247,15 +280,32 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
           )}
         </div>
 
+        {/* Agent 栏拖宽手柄（在 Agent 栏左侧，向左拖变宽；同样优先压画布、不挤阅读面板） */}
+        {agentOpen && (
+          <ResizeHandle
+            panel="right"
+            width={agentWidth}
+            onResize={w => setAgentWidth(clampAgentWidth(w))}
+            onCommit={() => savePanelWidthByKey(AGENT_WIDTH_KEY, agentWidthRef.current)}
+            onReset={() => {
+              const w = clampAgentWidth(AGENT_DEFAULT);
+              setAgentWidth(w);
+              savePanelWidthByKey(AGENT_WIDTH_KEY, w);
+            }}
+            onActiveChange={setResizing}
+            clamp={clampAgentWidth}
+          />
+        )}
+
         {/* 右：Agent（ChatPanel，书锚点；无成员书时给占位） */}
         <div
           className={cn(
             'shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col',
             !resizing && 'transition-[width] duration-200 ease-in-out',
           )}
-          style={{ width: agentOpen ? AGENT_W : 0 }}
+          style={{ width: agentOpen ? clampAgentWidth(agentWidth) : 0 }}
         >
-          <div style={{ width: AGENT_W }} className="h-full flex flex-col">
+          <div style={{ width: clampAgentWidth(agentWidth) }} className="h-full flex flex-col">
             {chatBook ? (
               <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={scope} />
             ) : (
