@@ -23,7 +23,7 @@ use tokio::sync::oneshot;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{header::AUTHORIZATION, HeaderName, HeaderValue};
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 // ── 切片参数（移植 demo）──────────────────────────────────────────────────────
 const SAMPLE_RATE: u32 = 16_000;
@@ -39,6 +39,8 @@ const GAP_BETWEEN_CHUNKS_MS: u64 = 1500; // 段间停顿，避开实时接口频
 
 const WS_URL: &str = "wss://dashscope.aliyuncs.com/api-ws/v1/inference/";
 const MODEL: &str = "paraformer-realtime-v2";
+// 鉴权失败（401/403）内部标记：重试无意义，让上层快速失败并原样透出清晰提示
+const AUTH_FAIL_TAG: &str = "[AUTH]";
 
 // ── 对外/对内数据结构 ─────────────────────────────────────────────────────────
 #[derive(Deserialize)]
@@ -246,9 +248,19 @@ async fn stream_once(pcm: &[u8], key: &str, app: &AppHandle, book_id: &str) -> R
         );
     }
 
-    let (ws, _resp) = connect_async(request)
-        .await
-        .map_err(|e| format!("连接 ASR 失败: {e}"))?;
+    let (ws, _resp) = connect_async(request).await.map_err(|e| {
+        // 握手被服务端拒：401/403 = 鉴权问题（key 无效/无权限/未开通），重试无济于事
+        if let WsError::Http(resp) = &e {
+            let code = resp.status().as_u16();
+            if code == 401 || code == 403 {
+                return format!(
+                    "{AUTH_FAIL_TAG} 百炼 API Key 无效或未授权（HTTP {code}）。请在「API 设置」核对：① 填的是百炼/DashScope 的 API Key（不是 DeepSeek 的）；② 该阿里云账号已在百炼控制台开通服务；③ key 未被删除或重置。"
+                );
+            }
+            return format!("连接 ASR 失败：服务端返回 HTTP {code}");
+        }
+        format!("连接 ASR 失败: {e}")
+    })?;
     let (mut write, mut read) = ws.split();
 
     // 读侧独立任务：收 task-started 信号 + 持续收句末事件，直到 task-finished
@@ -356,6 +368,10 @@ async fn recognize_chunk(pcm: &[u8], key: &str, app: &AppHandle, book_id: &str) 
     for attempt in 1..=CALL_RETRIES {
         match tokio::time::timeout(timeout, stream_once(pcm, key, app, book_id)).await {
             Ok(Ok(sents)) => return Ok(sents),
+            // 鉴权失败：跳过重试，直接把清晰提示原样返回（去掉内部标记）
+            Ok(Err(e)) if e.starts_with(AUTH_FAIL_TAG) => {
+                return Err(e.trim_start_matches(AUTH_FAIL_TAG).trim().to_string());
+            }
             Ok(Err(e)) => last_err = format!("第 {attempt} 次异常：{e}"),
             Err(_) => last_err = format!("第 {attempt} 次超过 {}s 未完成（疑似卡死）", timeout.as_secs()),
         }

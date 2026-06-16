@@ -874,12 +874,14 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
     `,
   },
   {
-    // v28: 视频/音频转写·数据底座（BEV-209 / 子1 BEV-214）。让「转写」成为一等内容类型。追加式 DDL，零破坏。
+    // v29: 视频/音频转写·数据底座（BEV-209 / 子1 BEV-214）。让「转写」成为一等内容类型。追加式 DDL，零破坏。
+    //  ⚠️ 迁移号 28 已被并行分支 BEV-207（canvas_clusters.source_book_id）占用，共用同一物理库会被「号只认一次」规则跳过，
+    //     故本迁移取 29（“后合并者改更大号”）。两支均未进 main 前，谁后落地谁继续顺延，勿改回 28。
     //  - books.media_path —— 原媒体文件绝对路径（仅引用，不复制进 App；移走文件不影响库内文本读取）。
     //  - transcript_segments —— 逐句转写表，是「点段跳播」的最小单位（idx 句序 + start/end 毫秒时间戳）。
     //    clean_text（DeepSeek 清洗后文本）/ paragraph（时间块序号）留空，由 BEV-215/217 回填。
     //    FK CASCADE 与 sentences/*_chunks 同纪律：删书时本表随 `delete_book_with_degrade` 的 DELETE books 级联清空。
-    version: 28,
+    version: 29,
     sql: `
       ALTER TABLE books ADD COLUMN media_path TEXT;
 
