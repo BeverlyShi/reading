@@ -227,7 +227,7 @@ fn gen_task_id() -> String {
 }
 
 /// 把一段 PCM（i16 小端字节）流式喂给实时接口，收齐句末事件。失败返回 Err。
-async fn stream_once(pcm: &[u8], key: &str, app: &AppHandle) -> Result<Vec<RawSent>, String> {
+async fn stream_once(pcm: &[u8], key: &str, app: &AppHandle, book_id: &str) -> Result<Vec<RawSent>, String> {
     let task_id = gen_task_id();
 
     let mut request = WS_URL
@@ -254,6 +254,7 @@ async fn stream_once(pcm: &[u8], key: &str, app: &AppHandle) -> Result<Vec<RawSe
     // 读侧独立任务：收 task-started 信号 + 持续收句末事件，直到 task-finished
     let (started_tx, started_rx) = oneshot::channel::<Result<(), String>>();
     let app2 = app.clone();
+    let book_id2 = book_id.to_string();
     let reader = tokio::spawn(async move {
         let mut sents: Vec<RawSent> = Vec::new();
         let mut started_tx = Some(started_tx);
@@ -278,7 +279,7 @@ async fn stream_once(pcm: &[u8], key: &str, app: &AppHandle) -> Result<Vec<RawSe
                             });
                             let _ = app2.emit(
                                 "transcribe-progress",
-                                json!({ "phase": "asr_sentence", "sentences": sents.len() }),
+                                json!({ "phase": "asr_sentence", "bookId": book_id2, "sentences": sents.len() }),
                             );
                         }
                     }
@@ -348,12 +349,12 @@ async fn stream_once(pcm: &[u8], key: &str, app: &AppHandle) -> Result<Vec<RawSe
 }
 
 /// 单段识别 + 超时 + 重试（移植 demo _recognize_chunk）。
-async fn recognize_chunk(pcm: &[u8], key: &str, app: &AppHandle) -> Result<Vec<RawSent>, String> {
+async fn recognize_chunk(pcm: &[u8], key: &str, app: &AppHandle, book_id: &str) -> Result<Vec<RawSent>, String> {
     let feed_sec = (pcm.len() / 2) as f64 / SAMPLE_RATE as f64 / FEED_PACE;
     let timeout = Duration::from_secs_f64(feed_sec + 90.0);
     let mut last_err = String::from("未知错误");
     for attempt in 1..=CALL_RETRIES {
-        match tokio::time::timeout(timeout, stream_once(pcm, key, app)).await {
+        match tokio::time::timeout(timeout, stream_once(pcm, key, app, book_id)).await {
             Ok(Ok(sents)) => return Ok(sents),
             Ok(Err(e)) => last_err = format!("第 {attempt} 次异常：{e}"),
             Err(_) => last_err = format!("第 {attempt} 次超过 {}s 未完成（疑似卡死）", timeout.as_secs()),
@@ -427,9 +428,9 @@ pub async fn transcribe_media(
 
     // ② 命中转写缓存：秒返回（不调 ASR、无新计费），但仍按当前 book_id 落库
     if let Some(cached) = load_cache(&cache_file) {
-        let _ = app.emit("transcribe-progress", json!({ "phase": "cache_hit", "sentences": cached.len() }));
+        let _ = app.emit("transcribe-progress", json!({ "phase": "cache_hit", "bookId": book_id, "sentences": cached.len() }));
         write_segments(&db_instances, &book_id, &cached).await?;
-        let _ = app.emit("transcribe-progress", json!({ "phase": "done", "sentences": cached.len(), "cached": true }));
+        let _ = app.emit("transcribe-progress", json!({ "phase": "done", "bookId": book_id, "sentences": cached.len(), "cached": true }));
         return Ok(cached);
     }
 
@@ -442,7 +443,7 @@ pub async fn transcribe_media(
     let total = segs.len();
     let _ = app.emit(
         "transcribe-progress",
-        json!({ "phase": "chunked", "segments": total, "durationSec": dur }),
+        json!({ "phase": "chunked", "bookId": book_id, "segments": total, "durationSec": dur }),
     );
 
     // ④ 逐段流式识别 → 全局平移
@@ -450,11 +451,11 @@ pub async fn transcribe_media(
     for (i, (a, b)) in segs.iter().enumerate() {
         let _ = app.emit(
             "transcribe-progress",
-            json!({ "phase": "asr", "done": i, "total": total, "sentences": out.len() }),
+            json!({ "phase": "asr", "bookId": book_id, "done": i, "total": total, "sentences": out.len() }),
         );
         let offset_ms = (*a as f64 / SAMPLE_RATE as f64 * 1000.0) as i64;
         let pcm: Vec<u8> = samples[*a..*b].iter().flat_map(|s| s.to_le_bytes()).collect();
-        let chunk_sents = recognize_chunk(&pcm, &key, &app).await?;
+        let chunk_sents = recognize_chunk(&pcm, &key, &app, &book_id).await?;
         for s in chunk_sents {
             if s.text.is_empty() {
                 continue;
@@ -477,10 +478,10 @@ pub async fn transcribe_media(
 
     // ⑤ 落盘缓存 + 写库（失败前一律不写库 → 不残留半成品）
     save_cache(&cache_file, &out);
-    let _ = app.emit("transcribe-progress", json!({ "phase": "writing", "sentences": out.len() }));
+    let _ = app.emit("transcribe-progress", json!({ "phase": "writing", "bookId": book_id, "sentences": out.len() }));
     write_segments(&db_instances, &book_id, &out).await?;
 
-    let _ = app.emit("transcribe-progress", json!({ "phase": "done", "sentences": out.len(), "cached": false }));
+    let _ = app.emit("transcribe-progress", json!({ "phase": "done", "bookId": book_id, "sentences": out.len(), "cached": false }));
     Ok(out)
 }
 

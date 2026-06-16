@@ -98,12 +98,20 @@ interface ContentCardProps {
   classifying?: boolean;
   /** BEV-189：刚移入分组——slot-in 展开淡入 */
   arriving?: boolean;
+  /** BEV-216：transcript 正在抽音频/转写——显进度（label + 百分比） */
+  transcribing?: { percent: number; label: string };
+  /** BEV-216：transcript 转写失败——显错误 + 重试 */
+  transcribeError?: { message: string; onRetry: () => void };
 }
 
-export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMoveToTopic, onNewTopicAndMove, showPin, compact, classifying, arriving }: ContentCardProps) {
+export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMoveToTopic, onNewTopicAndMove, showPin, compact, classifying, arriving, transcribing, transcribeError }: ContentCardProps) {
   const status = getReadingStatus(book);
-  // transcript：转写完成前（无 transcript_segments）显「待解析」占位；完成后回归常规阅读状态（BEV-215）
-  const statusCfg = book.format === 'transcript' && !book.transcriptReady
+  // 状态徽章优先级：转写失败 > 解析中 > 待解析（未转写）> 常规阅读状态
+  const statusCfg = transcribeError
+    ? { label: '转写失败', dotClass: 'bg-red-500', textClass: 'text-red-600 dark:text-red-400' }
+    : transcribing
+    ? { label: '解析中', dotClass: 'bg-teal-500', textClass: 'text-teal-600 dark:text-teal-400' }
+    : book.format === 'transcript' && !book.transcriptReady
     ? { label: '待解析', dotClass: 'bg-amber-500', textClass: 'text-amber-600 dark:text-amber-400' }
     : STATUS_CONFIG[status];
   const fmtCfg = FORMAT_CONFIG[book.format];
@@ -192,10 +200,41 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
               )}
             </div>
             <p className={cn("font-bold leading-tight truncate", compact ? "text-[12.5px]" : "text-[15px]")}>{book.title}</p>
-            {!compact && desc && (
+            {transcribeError ? (
+              // BEV-216：转写失败——错误文案 + 重试（不卡死在「解析中」）
+              <div className="mt-1 flex items-center gap-2">
+                <p className="flex-1 text-[12px] text-red-600 dark:text-red-400 truncate" title={transcribeError.message}>
+                  {transcribeError.message}
+                </p>
+                <button
+                  onClick={e => { e.stopPropagation(); transcribeError.onRetry(); }}
+                  className="shrink-0 rounded-md bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold text-red-600 transition-colors hover:bg-red-500/20 dark:text-red-400"
+                >
+                  重试
+                </button>
+              </div>
+            ) : transcribing ? (
+              // BEV-216：解析中——真实进度（teal 条 + 百分比 + 成本副文案）
+              <div className="mt-1.5">
+                <div className="flex items-center gap-2">
+                  <div className="h-[3px] flex-1 max-w-[200px] overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-teal-500 transition-all duration-300"
+                      style={{ width: `${Math.max(4, transcribing.percent)}%` }}
+                    />
+                  </div>
+                  <span className="text-[11px] font-medium tabular-nums text-teal-600 dark:text-teal-400">
+                    {transcribing.percent}%
+                  </span>
+                </div>
+                <p className="mt-1 truncate text-[11.5px] text-muted-foreground">
+                  {transcribing.label} · 按时长计费（每月前 10h 免费）
+                </p>
+              </div>
+            ) : (!compact && desc && (
               <p className="text-[13px] text-muted-foreground mt-1 truncate">{desc}</p>
-            )}
-            {pct > 0 && pct < 100 && (
+            ))}
+            {!transcribing && !transcribeError && pct > 0 && pct < 100 && (
               compact ? (
                 <div className="h-[3px] w-full rounded-full bg-muted overflow-hidden mt-1.5">
                   <div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500" style={{ width: `${pct}%` }} />

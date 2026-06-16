@@ -245,6 +245,11 @@ export function TopicsView({
   const classifyingIds = useBookStore(s => s.classifyingIds);
   const arrivedIds = useBookStore(s => s.arrivedIds);
   const bornTopicIds = useBookStore(s => s.bornTopicIds);
+  // BEV-216：转写中/失败态——同样停在暂存区，显「解析中」进度 / 「失败 · 重试」
+  const transcribingIds = useBookStore(s => s.transcribingIds);
+  const transcribeProgress = useBookStore(s => s.transcribeProgress);
+  const transcribeErrors = useBookStore(s => s.transcribeErrors);
+  const retryTranscription = useBookStore(s => s.retryTranscription);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   // 分组折叠态（BEV-185）：Set 内为「已折叠」的分组键（topic.id / 未归类用 UNCLASSIFIED），持久化到 settings
@@ -377,14 +382,19 @@ export function TopicsView({
   // 有筛选生效时无命中的主题整卡隐藏；无筛选时空主题保留（显示移入引导，AC10）
   })).filter(r => (filtering ? r.books.length > 0 : true)), [topics, books, filteredBooks, projects, filtering]);
 
-  // BEV-189：分类中的书进顶部暂存区，不落「未归类」——未归类只收 AI 明确无法识别的书
+  // BEV-189/216：刚导入处理中的书进顶部暂存区，不落「未归类」——
+  // 分类中（极光呼吸）/ 转写中（解析中进度）/ 转写失败（重试）三态都停在这里。
+  const isStaging = useCallback(
+    (id: string) => classifyingIds.has(id) || transcribingIds.has(id) || transcribeErrors[id] != null,
+    [classifyingIds, transcribingIds, transcribeErrors],
+  );
   const classifying = useMemo(
-    () => filteredBooks.filter(b => classifyingIds.has(b.id)),
-    [filteredBooks, classifyingIds],
+    () => filteredBooks.filter(b => isStaging(b.id)),
+    [filteredBooks, isStaging],
   );
   const unclassified = useMemo(
-    () => filteredBooks.filter(b => b.topicId == null && !classifyingIds.has(b.id)),
-    [filteredBooks, classifyingIds],
+    () => filteredBooks.filter(b => b.topicId == null && !isStaging(b.id)),
+    [filteredBooks, isStaging],
   );
 
   // 「深入研究」：复用 BEV-176 升级逻辑（一主题一项目幂等）。
@@ -518,23 +528,28 @@ export function TopicsView({
         />
       )}
 
-      {/* BEV-189 暂存区：刚导入、AI 分类中的书停在这里（极光呼吸），不进未归类；清空后整区消失 */}
+      {/* BEV-189/216 暂存区：刚导入、处理中的书停在这里（分类中极光呼吸 / 转写中解析进度 / 失败重试），不进未归类 */}
       {classifying.length > 0 && (
         <div className="rounded-2xl border-[1.5px] border-dashed border-[#5e5ce6]/45 bg-[#5e5ce6]/[0.03] p-4">
           <div className="flex items-center gap-2 mb-2.5 text-[13px] font-[650] text-[#5e5ce6]">
             <span className="w-[7px] h-[7px] rounded-full bg-[#5e5ce6] animate-pulse" />
-            刚导入 · AI 分类中
+            刚导入 · 处理中
           </div>
           <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(232px, 1fr))' }}>
-            {classifying.map(b => (
-              <ContentCard
-                key={b.id}
-                book={b}
-                onOpen={onOpenBook}
-                compact
-                classifying
-              />
-            ))}
+            {classifying.map(b => {
+              const err = transcribeErrors[b.id];
+              return (
+                <ContentCard
+                  key={b.id}
+                  book={b}
+                  onOpen={onOpenBook}
+                  compact
+                  classifying={classifyingIds.has(b.id)}
+                  transcribing={transcribingIds.has(b.id) ? (transcribeProgress[b.id] ?? { percent: 0, label: '准备中…' }) : undefined}
+                  transcribeError={err != null ? { message: err, onRetry: () => void retryTranscription(b.id) } : undefined}
+                />
+              );
+            })}
           </div>
         </div>
       )}
