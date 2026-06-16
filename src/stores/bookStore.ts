@@ -1,6 +1,8 @@
 import { create } from 'zustand';
+import { toast } from 'sonner';
 import * as svc from '@/services/bookService';
 import { isTauri } from '@/services/env';
+import { startTranscription } from '@/services/transcriptionService';
 import type { ParseSource } from '@/services/parsers/base';
 import type { Book, BookProgress } from '@/types/book';
 
@@ -124,6 +126,16 @@ export const useBookStore = create<BookStore>((set, get) => ({
             ? s.classifyingIds
             : new Set(s.classifyingIds).add(book.id),
         }));
+        // transcript（BEV-215）：后台触发转写，不阻塞导入返回；完成后刷新卡片就绪态。
+        // 实时进度 UI 属 BEV-216（订阅 transcribe-progress 事件）。
+        if (isTranscript) {
+          void startTranscription(book)
+            .then(() => get().patchBook(book.id, { transcriptReady: true }))
+            .catch(err => {
+              console.error('[transcription]', err);
+              toast.error(`转写失败：${err instanceof Error ? err.message : String(err)}`);
+            });
+        }
         results.push({ filePath: source.path, book });
       } catch (err) {
         console.error('[importBooks] 导入失败:', source.path, err);

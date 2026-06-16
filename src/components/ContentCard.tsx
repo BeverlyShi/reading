@@ -102,8 +102,8 @@ interface ContentCardProps {
 
 export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMoveToTopic, onNewTopicAndMove, showPin, compact, classifying, arriving }: ContentCardProps) {
   const status = getReadingStatus(book);
-  // transcript（BEV-214）本阶段无转写流程，恒显「待解析」占位态；BEV-216 接入真转写后改为动态状态
-  const statusCfg = book.format === 'transcript'
+  // transcript：转写完成前（无 transcript_segments）显「待解析」占位；完成后回归常规阅读状态（BEV-215）
+  const statusCfg = book.format === 'transcript' && !book.transcriptReady
     ? { label: '待解析', dotClass: 'bg-amber-500', textClass: 'text-amber-600 dark:text-amber-400' }
     : STATUS_CONFIG[status];
   const fmtCfg = FORMAT_CONFIG[book.format];

@@ -4,10 +4,11 @@ use sqlx::{Acquire, Row};
 use tauri::State;
 use tauri_plugin_sql::{DbInstances, DbPool};
 
+mod transcribe;
 mod vector;
 
 const KEYRING_SERVICE: &str = "reading-sby";
-const DB_KEY: &str = "sqlite:reading-sby.db";
+pub(crate) const DB_KEY: &str = "sqlite:reading-sby.db";
 
 #[tauri::command]
 fn get_api_key(provider: String) -> Result<String, String> {
@@ -972,7 +973,8 @@ pub fn run() {
             delete_book_with_degrade,
             delete_topic_with_degrade,
             zhihu_fetch_run,
-            zhihu_fetch_close
+            zhihu_fetch_close,
+            transcribe::transcribe_media
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
