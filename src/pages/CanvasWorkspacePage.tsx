@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
 import { ReaderPage } from '@/pages/ReaderPage';
+import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
 import { ResizeHandle } from '@/components/ResizeHandle';
 import { PANEL_DEFAULT } from '@/stores/panelWidthStore';
 import { useBookStore } from '@/stores/bookStore';
@@ -144,9 +145,9 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
 
   // 双击内容节点 → 打开阅读面板（首次完成即收起引导）
   const handleOpenContent = useCallback((bookId: string) => {
-    // BEV-214 守卫：transcript（视频/音频）尚无转写阅读视图（BEV-217），不喂给 epubjs 阅读面板，避免崩溃
+    // BEV-217：transcript 已转写完成 → 打开转写阅读面板；未完成 → 仍提示「转写完成后即可阅读」
     const b = allBooks.find(x => x.id === bookId);
-    if (b?.format === 'transcript') {
+    if (b?.format === 'transcript' && !b.transcriptReady) {
       toast('转写完成后即可阅读');
       return;
     }
@@ -241,13 +242,22 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
               style={{ width: clampReaderWidth(readerWidth) }}
               className={cn('h-full', resizing && 'pointer-events-none')}
             >
-              <ReaderPage
-                key={openBookId}
-                bookId={openBookId}
-                embedded
-                canvasScope={scope}
-                onClose={isBookLens ? onBack : () => setOpenBookId(null)}
-              />
+              {allBooks.find(b => b.id === openBookId)?.format === 'transcript' ? (
+                <TranscriptReaderPage
+                  key={openBookId}
+                  bookId={openBookId}
+                  embedded
+                  onClose={isBookLens ? onBack : () => setOpenBookId(null)}
+                />
+              ) : (
+                <ReaderPage
+                  key={openBookId}
+                  bookId={openBookId}
+                  embedded
+                  canvasScope={scope}
+                  onClose={isBookLens ? onBack : () => setOpenBookId(null)}
+                />
+              )}
             </div>
           )}
         </div>

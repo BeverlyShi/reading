@@ -173,8 +173,8 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
   // 无主题的书（前置约束由其他线负责）回退纯阅读页，不阻塞。
   const openBook = useCallback(async (id: string) => {
     const book = books.find(b => b.id === id);
-    // BEV-214 守卫：transcript（视频/音频）尚无转写阅读视图（BEV-217），先提示，不进阅读器
-    if (book?.format === 'transcript') {
+    // BEV-217：transcript 转写完成 → 正常进工作台（转写阅读器）；未完成 → 提示
+    if (book?.format === 'transcript' && !book.transcriptReady) {
       toast('转写完成后即可阅读');
       return;
     }

@@ -4,6 +4,8 @@ import { BookshelfPage } from './pages/BookshelfPage';
 import { CanvasWorkspacePage } from './pages/CanvasWorkspacePage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { ReaderPage } from './pages/ReaderPage';
+import { TranscriptReaderPage } from './pages/TranscriptReaderPage';
+import { useBookStore } from './stores/bookStore';
 import { VocabularyPage } from './pages/VocabularyPage';
 import { DevSearchPage } from './pages/__DevSearchPage'; // 临时：BEV-41 验收，验收后删
 import { Toaster } from '@/components/ui/sonner';
@@ -139,11 +141,8 @@ function App() {
       )}
       <ApiKeySettingsDialog open={apiSettingsOpen} onOpenChange={setApiSettingsOpen} />
       {view.page === 'reader' && (
-        <ReaderPage
-          bookId={view.bookId}
-          // 返回 = 弹栈回来时那一屏（评审决策 B）
-          onClose={nav.back}
-        />
+        // BEV-217：全屏阅读按格式分流——transcript 走转写阅读器，其余走 epub/pdf/article 阅读器
+        <FullReader bookId={view.bookId} onClose={nav.back} />
       )}
       {/* BEV-190 阶段一：主题 → 研究画布主壳。返回 = 弹栈回来时那一屏（评审决策 B） */}
       {view.page === 'canvasWorkspace' && (
@@ -166,6 +165,14 @@ function App() {
       )}
     </>
   );
+}
+
+/** 全屏阅读路由按内容格式分流（BEV-217）：transcript → 转写阅读器；其余 → 通用阅读器。 */
+function FullReader({ bookId, onClose }: { bookId: string; onClose: () => void }) {
+  const isTranscript = useBookStore(s => s.books.find(b => b.id === bookId)?.format === 'transcript');
+  return isTranscript
+    ? <TranscriptReaderPage bookId={bookId} onClose={onClose} />
+    : <ReaderPage bookId={bookId} onClose={onClose} />;
 }
 
 export default App;
