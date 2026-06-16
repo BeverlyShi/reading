@@ -116,6 +116,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const loadScope = useCanvasStore(s => s.loadScope);
   const undoAutoMerge = useCanvasStore(s => s.undoAutoMerge);
+  const beginDedup = useCanvasStore(s => s.beginDedup);
+  const endDedup = useCanvasStore(s => s.endDedup);
   const addCluster = useCanvasStore(s => s.addCluster);
   const removeCluster = useCanvasStore(s => s.removeCluster);
   const addEdge = useCanvasStore(s => s.addEdge);
@@ -423,15 +425,26 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       // BEV-203-A：提炼落库后**异步**跑去重（卡片已落画布，全程不挡提炼）。
       // 静默合并即时落地后刷新画布；待确认 / 标记建议写入建议表，留给 BEV-204 渲染。
       const newNodeIds = g.nodes.map(n => n.id);
+      // BEV-207：去重开始 → 画布顶部出「正在识别重复…」状态条；结束（含失败）必关。
+      beginDedup();
       void runDedupForNodes(newNodeIds)
         .then(o => {
-          if (o.silentMerged > 0) { if (canvasScope) void loadScope(canvasScope); else void loadCanvas(book.id); }
-          // BEV-204-B「静默 ≠ 隐形」：每处静默合并冒一条可撤销提示
+          // BEV-224：静默合并 / 待确认 / 标记侧面 任一有产出都要刷新画布——否则待确认评审面板
+          // 与卡上「另N处」角标不会即时出现（旧逻辑只在静默合并时刷新，是缺口）。
+          if (o.silentMerged > 0 || o.pending > 0 || o.marked > 0) {
+            if (canvasScope) void loadScope(canvasScope); else void loadCanvas(book.id);
+          }
+          // BEV-204-B「静默 ≠ 隐形」：每处静默合并冒一条可撤销提示（BEV-207：从顶部弹出）
           for (const m of o.autoMerges) {
-            toast(`「${m.label}」已自动合并`, { action: { label: '撤销', onClick: () => { void undoAutoMerge(m.suggestionId); } } });
+            toast(`「${m.label}」已自动合并`, { position: 'top-center', action: { label: '撤销', onClick: () => { void undoAutoMerge(m.suggestionId); } } });
+          }
+          // BEV-224：待确认合并不静默落地 → 冒一条 toast 引导到顶部「疑似重复待确认」评审面板
+          if (o.pending > 0) {
+            toast(`发现 ${o.pending} 处疑似重复，待你确认`, { position: 'top-center' });
           }
         })
-        .catch(e => console.warn('[ChatPanel] 去重失败（不影响提炼）:', e));
+        .catch(e => console.warn('[ChatPanel] 去重失败（不影响提炼）:', e))
+        .finally(() => endDedup());
     } catch (err) {
       console.error('[ChatPanel] 提炼失败:', err);
       setExtractNotice({ messageId: message.id, text: `提炼失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` });

@@ -44,7 +44,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Trash2, Plus, BoxSelect, Combine } from 'lucide-react';
+import { Trash2, Plus, BoxSelect, Combine, Loader2 } from 'lucide-react';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
 import { foldMergeGroups, redirectEdgesToPrimary } from './canvasMergeView';
@@ -130,6 +130,9 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
   const requestScrollToMessage = useCanvasStore(s => s.requestScrollToMessage);
   const requestFollowup = useCanvasStore(s => s.requestFollowup);
+  const dedupRunning = useCanvasStore(s => s.dedupRunning);
+  const beginDedup = useCanvasStore(s => s.beginDedup);
+  const endDedup = useCanvasStore(s => s.endDedup);
   const { fitView, screenToFlowPosition, setCenter, getNode, getViewport, setViewport } = useReactFlow();
 
   // 统一范围（BEV-176 / B-2）：优先 scope，否则回退 book 镜头（向后兼容现有 bookId 调用方）。
@@ -271,22 +274,28 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   const handleRescanDuplicates = useCallback(async () => {
     if (scope.kind !== 'project' || rescanning) return;
     setRescanning(true);
+    beginDedup(); // BEV-207：与自动流程共用顶部「正在识别重复…」状态条
     try {
       const o = await runDedupForExistingProject(scope.id);
       await loadScope(scope); // 刷新：折叠新合并 + 载入待确认建议
-      if (!o.silentMerged && !o.pending) {
-        toast('没有发现重复');
+      if (!o.silentMerged && !o.pending && !o.marked) {
+        toast('没有发现重复', { position: 'top-center' });
       } else {
-        const parts = [o.silentMerged && `合并 ${o.silentMerged} 处`, o.pending && `${o.pending} 处待确认`].filter(Boolean);
-        toast(`整理完成：${parts.join('，')}`);
+        const parts = [
+          o.silentMerged && `合并 ${o.silentMerged} 处`,
+          o.pending && `${o.pending} 处待确认`,
+          o.marked && `标记 ${o.marked} 处侧面`,
+        ].filter(Boolean);
+        toast(`整理完成：${parts.join('，')}`, { position: 'top-center' });
       }
     } catch (e) {
       console.warn('[canvas] 整理重复失败:', e);
-      toast('整理失败，请重试');
+      toast('整理失败，请重试', { position: 'top-center' });
     } finally {
+      endDedup();
       setRescanning(false);
     }
-  }, [scope, rescanning, loadScope]);
+  }, [scope, rescanning, loadScope, beginDedup, endDedup]);
 
   // S3：展开/收起富节点（多开；纯前端 state，不落库、不触发整图重排——浮起语义）
   const handleToggleExpand = useCallback((nodeId: string) => {
@@ -1185,6 +1194,17 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
               <Combine className="h-3.5 w-3.5" /> {rescanning ? '整理中…' : '整理重复'}
             </Button>
           )}
+        </div>
+      )}
+
+      {/* BEV-207：去重进行中——画布顶部居中状态条「正在识别重复…」。自动提炼后台跑去重 / 手动「整理重复」共用，
+          让「合并」从静默变可见；结束（含失败）由 endDedup 计数归零后自动消失。 */}
+      {dedupRunning > 0 && (
+        <div className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2">
+          <div className="flex items-center gap-2 rounded-full border border-[var(--canvas-node-bd)] bg-background/90 px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--canvas-accent-title)] shadow-sm backdrop-blur">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--canvas-accent)]" />
+            正在识别重复…
+          </div>
         </div>
       )}
 
