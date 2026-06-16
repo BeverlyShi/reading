@@ -411,7 +411,7 @@ function MergeBadge({ count, members, onUnmerge, onSetPrimary }: {
               <span className="min-w-0 flex-1 truncate text-[var(--canvas-body)]" title={m.label}>{m.label}</span>
               {m.isPrimary
                 ? <span className="flex-none rounded bg-[var(--canvas-accent-tint)] px-1 text-[9px] font-semibold text-[var(--canvas-accent-title)]">主</span>
-                : <span className="flex-none text-[9px] text-[var(--canvas-sum)]">{m.batchOrdinal > 0 ? `第${m.batchOrdinal}次` : ''}</span>}
+                : <span className="flex-none max-w-[7rem] truncate text-[9px] text-[var(--canvas-sum)]" title={m.sourceBookTitle ? `《${m.sourceBookTitle}》` : undefined}>{m.sourceBookTitle ? `《${m.sourceBookTitle}》` : (m.batchOrdinal > 0 ? `第${m.batchOrdinal}次` : '')}</span>}
               {!m.isPrimary && onSetPrimary && (
                 <button type="button" onClick={e => { e.stopPropagation(); onSetPrimary(m.id); }} className="flex-none rounded px-1 text-[10px] text-[var(--canvas-accent-title)] hover:underline">设为主</button>
               )}

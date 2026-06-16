@@ -245,9 +245,11 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
 
   // BEV-204：渲染前折叠合并组——合并组只渲主卡（带 ×N / 来源列表 / 融合积木），副卡隐去。
   // 下游所有「按 nodes 渲染」改用 foldedNodes；nodeById 仍用全量 nodes（点击/查找需含被折叠的副卡）。
+  // BEV-221：bookId→书名，喂合并卡来源标签显「来自《书名》」（书名取自已加载的 allBooks）
+  const bookTitleById = useMemo(() => new Map(allBooks.map(b => [b.id, b.title])), [allBooks]);
   const { renderNodes: foldedNodes, metaByPrimary } = useMemo(
-    () => foldMergeGroups(nodes, clusters, new Map(Object.entries(mergeDups))),
-    [nodes, clusters, mergeDups],
+    () => foldMergeGroups(nodes, clusters, new Map(Object.entries(mergeDups)), bookTitleById),
+    [nodes, clusters, mergeDups, bookTitleById],
   );
 
   // BEV-204-B facet：「同一实体不同侧面」建议 → 两端节点各记一次，卡上标「另N处也讲到」

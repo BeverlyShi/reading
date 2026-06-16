@@ -15,9 +15,15 @@ export interface MergeMember {
   /** 出生批次序号（同书第几次提炼，1 起）；0 = 非提炼/未知批次 */
   batchOrdinal: number;
   isPrimary: boolean;
+  /** 该成员所在簇的来源书（BEV-221，来自 cluster.sourceBookId）；追不到为 null */
+  sourceBookId: string | null;
+  /** 来源书名（BEV-221，已解析）；追不到为 null（来源列表紧凑显示用） */
+  sourceBookTitle: string | null;
+  /** 预格式化的来源标签（BEV-221）：「来自《书名》」(+ 同书多段「·第k次」)；来源缺失回落「来自第N次」/「另一处」 */
+  sourceTag: string;
 }
 
-/** 融合后的一条积木：sourceTag 非空 = 副卡挂载来的（带「来自第N次」标签）；null = 主骨架 */
+/** 融合后的一条积木：sourceTag 非空 = 副卡挂载来的（带来源标签）；null = 主骨架 */
 export interface FusedSection {
   section: Section;
   sourceTag: string | null;
@@ -51,8 +57,9 @@ export function buildBatchOrdinals(clusters: CanvasCluster[]): Map<string, numbe
 
 /**
  * 积木融合（BEV-200 §积木如何融合）：主积木为骨架原样保留；副积木逐个判——
- * 与主重复（下标在 dupByNode 里）→ 收起；独有 → 挂载 + 来源标签「来自第N次」。
- * 绝不 AI 合成。本版按「块级」融合（list 的逐项并入等更细的归并留作后续细化）。
+ * 与主重复（下标在 dupByNode 里）→ 收起；独有 → 挂载 + 来源标签（取 member.sourceTag，
+ * BEV-221 已预格式化成「来自《书名》」/ 兜底「来自第N次」）。绝不 AI 合成。
+ * 本版按「块级」融合（list 的逐项并入等更细的归并留作后续细化）。
  */
 export function fuseSections(
   primary: CanvasNode,
@@ -66,26 +73,39 @@ export function fuseSections(
     const secs = node?.detail?.sections ?? [];
     if (secs.length === 0) continue;
     const dup = new Set(dupByNode.get(m.id) ?? []);
-    const tag = m.batchOrdinal > 0 ? `来自第${m.batchOrdinal}次` : '另一处';
     secs.forEach((section, i) => {
       if (dup.has(i)) return; // 与主重复 → 收起
-      fused.push({ section, sourceTag: tag });
+      fused.push({ section, sourceTag: m.sourceTag });
     });
   }
   return fused;
 }
 
 /**
+ * 副卡来源标签（BEV-221）：有书名 → 「来自《书名》」；同一本书在本卡内贡献多段（ambiguous）时
+ * 加「·第k次」消歧（k=组内该书第几段）。无书名（来源固化前的旧簇 / 来源书已删）→ 回落旧文案
+ * 「来自第N次」/「另一处」，绝不崩。
+ */
+function formatSourceTag(title: string | null, perBookSeq: number, ambiguous: boolean, batchOrdinal: number): string {
+  if (title) return ambiguous ? `来自《${title}》·第${perBookSeq}次` : `来自《${title}》`;
+  return batchOrdinal > 0 ? `来自第${batchOrdinal}次` : '另一处';
+}
+
+/**
  * 折叠合并组：把同 merge_group_id（且组内 ≥2 张存活）的节点折成一张主卡，副卡隐去。
  * 主 = merge_is_primary 的那张（缺失则取组内最早出生的兜底）。独立节点 / 内容节点原样透传。
+ * bookTitleById（BEV-221）：bookId→书名，用于副卡来源标签显「来自《书名》」；缺省空 Map → 回落旧文案。
  */
 export function foldMergeGroups(
   nodes: CanvasNode[],
   clusters: CanvasCluster[],
   dupByNode: Map<string, number[]>,
+  bookTitleById: Map<string, string> = new Map(),
 ): FoldResult {
   const ordinals = buildBatchOrdinals(clusters);
   const nodeById = new Map(nodes.map(n => [n.id, n]));
+  // 簇 → 来源书（BEV-221：cluster.sourceBookId 由 ① 固化）
+  const sourceBookByCluster = new Map(clusters.map(c => [c.id, c.sourceBookId]));
 
   // 按组聚拢（仅概念节点参与合并；content / 无组 节点直接透传）
   const groups = new Map<string, CanvasNode[]>();
@@ -109,9 +129,23 @@ export function foldMergeGroups(
     primaryByGroup.set(gid, primary);
     members.forEach(n => foldedIds.add(n.id));
 
-    const memberInfos: MergeMember[] = sorted.map(n => ({
-      id: n.id, label: n.label, batchOrdinal: ordOf(n), isPrimary: n.id === primary.id,
-    }));
+    // 来源书解析 + 同书消歧（BEV-221）：先数每本书贡献几段，再按出生序给同书成员排「·第k次」
+    const srcBookOf = (n: CanvasNode) => sourceBookByCluster.get(n.birthBatchId ?? '') ?? null;
+    const bookCount = new Map<string, number>();
+    for (const n of sorted) { const b = srcBookOf(n); if (b) bookCount.set(b, (bookCount.get(b) ?? 0) + 1); }
+    const bookSeq = new Map<string, number>();
+
+    const memberInfos: MergeMember[] = sorted.map(n => {
+      const sourceBookId = srcBookOf(n);
+      const title = sourceBookId ? (bookTitleById.get(sourceBookId) ?? null) : null;
+      const ambiguous = !!sourceBookId && (bookCount.get(sourceBookId) ?? 0) >= 2;
+      let seq = 0;
+      if (sourceBookId) { seq = (bookSeq.get(sourceBookId) ?? 0) + 1; bookSeq.set(sourceBookId, seq); }
+      return {
+        id: n.id, label: n.label, batchOrdinal: ordOf(n), isPrimary: n.id === primary.id,
+        sourceBookId, sourceBookTitle: title, sourceTag: formatSourceTag(title, seq, ambiguous, ordOf(n)),
+      };
+    });
     const secondaries = memberInfos.filter(m => !m.isPrimary);
     metaByPrimary.set(primary.id, {
       count: members.length,

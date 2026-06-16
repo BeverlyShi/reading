@@ -22,8 +22,8 @@ const node = (
   positionX: 0, positionY: 0, positionLocked: false, createdAt: opts.createdAt ?? 0,
 });
 
-const cluster = (id: string, createdAt: number): CanvasCluster => ({
-  id, bookId: 'b', projectId: null, sourceBookId: 'b', sourceMessageId: null, sourceQuote: null,
+const cluster = (id: string, createdAt: number, sourceBookId: string | null = 'b'): CanvasCluster => ({
+  id, bookId: 'b', projectId: null, sourceBookId, sourceMessageId: null, sourceQuote: null,
   title: null, clusterSource: 'ai', positionX: 0, positionY: 0, positionLocked: false, createdAt,
 });
 
@@ -39,11 +39,11 @@ describe('fuseSections', () => {
   it('主骨架保留 + 副独有挂载带来源标签 + 重复收起', () => {
     const primary = node('p', '多巴胺', { batch: 'c1', sections: [sec('定义', 'A'), sec('特点', 'B')] });
     const secNode = node('s', '多巴胺', { batch: 'c2', sections: [sec('定义', 'A'), sec('成瘾', 'C')] });
-    const members: MergeMember[] = [{ id: 's', label: '多巴胺', batchOrdinal: 2, isPrimary: false }];
+    const members: MergeMember[] = [{ id: 's', label: '多巴胺', batchOrdinal: 2, isPrimary: false, sourceBookId: null, sourceBookTitle: null, sourceTag: '来自第2次' }];
     const dup = new Map([['s', [0]]]); // 副第 0 块与主重复 → 收起
     const fused = fuseSections(primary, members, new Map([['p', primary], ['s', secNode]]), dup);
 
-    expect(fused.map(f => f.sourceTag)).toEqual([null, null, '来自第2次']);
+    expect(fused.map(f => f.sourceTag)).toEqual([null, null, '来自第2次']); // 副段用 member.sourceTag
     expect(fused[2].section).toMatchObject({ title: '成瘾' }); // 副独有块挂载
   });
 });
@@ -84,5 +84,39 @@ describe('foldMergeGroups', () => {
     expect(metaByPrimary.has('a')).toBe(true);
     expect(metaByPrimary.get('a')!.members[0].id).toBe('a');
     expect(renderNodes.map(n => n.id)).toEqual(['a']); // 只渲主卡 a
+  });
+});
+
+describe('foldMergeGroups · 来源标签「来自《书名》」（BEV-221）', () => {
+  it('跨书合并：副段标「来自《书名》」，单本一段不加 ·第N次', () => {
+    const p = node('p', '可复用火箭', { batch: 'cA', group: 'g1', primary: true, sections: [sec('定义', 'D')], createdAt: 1 });
+    const s = node('s', '可复用火箭', { batch: 'cB', group: 'g1', sections: [sec('成本', 'C')], createdAt: 2 });
+    const clusters = [cluster('cA', 100, 'book-A'), cluster('cB', 200, 'book-B')];
+    const titles = new Map([['book-A', '马斯克传'], ['book-B', 'SpaceX']]);
+    const meta = foldMergeGroups([p, s], clusters, new Map(), titles).metaByPrimary.get('p')!;
+
+    expect(meta.fused.map(f => f.sourceTag)).toEqual([null, '来自《SpaceX》']);
+    expect(meta.members.map(m => m.sourceBookTitle)).toEqual(['马斯克传', 'SpaceX']); // 来源列表显书名
+  });
+
+  it('同书多段：同一本书贡献多段 → 加「·第k次」消歧', () => {
+    const p = node('p', '多巴胺', { batch: 'c1', group: 'g1', primary: true, sections: [sec('定义', 'D')], createdAt: 1 });
+    const s = node('s', '多巴胺', { batch: 'c2', group: 'g1', sections: [sec('成瘾', 'A')], createdAt: 2 });
+    const clusters = [cluster('c1', 100, 'book-X'), cluster('c2', 200, 'book-X')];
+    const titles = new Map([['book-X', '大脑书']]);
+    const meta = foldMergeGroups([p, s], clusters, new Map(), titles).metaByPrimary.get('p')!;
+
+    expect(meta.fused.map(f => f.sourceTag)).toEqual([null, '来自《大脑书》·第2次']);
+  });
+
+  it('来源缺失（source_book_id 空 / 书名查不到）→ 回落旧文案，不崩', () => {
+    const p = node('p', '熵', { batch: 'c1', group: 'g1', primary: true, sections: [sec('定义', 'D')], createdAt: 1 });
+    const s = node('s', '熵', { batch: 'c2', group: 'g1', sections: [sec('补', 'X')], createdAt: 2 });
+    // c1 有 book-Z 但 titleMap 里没有；c2 来源书为 null（来源固化前的旧簇）→ 都回落
+    const clusters = [cluster('c1', 100, 'book-Z'), cluster('c2', 200, null)];
+    const meta = foldMergeGroups([p, s], clusters, new Map(), new Map()).metaByPrimary.get('p')!;
+
+    expect(meta.fused.map(f => f.sourceTag)).toEqual([null, '来自第2次']);
+    expect(meta.members.map(m => m.sourceBookTitle)).toEqual([null, null]);
   });
 });
