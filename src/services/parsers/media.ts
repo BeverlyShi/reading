@@ -1,4 +1,5 @@
 import type { BookParser, ParseSource, QuickParseResult, DeepParseResult } from './base';
+import { MEDIA_EXTENSIONS } from '../fileService';
 
 /**
  * MediaParser — 视频/音频「转写」内容的导入解析器（BEV-209 / 子1 BEV-214）。
@@ -8,10 +9,9 @@ import type { BookParser, ParseSource, QuickParseResult, DeepParseResult } from 
  *    刻意不设 rawText / seedText —— importBook 据此不会触发轻量 AI 分类（transcript 的「解析中→AI 归类」
  *    生命周期另由 BEV-216 实现）。
  *  - deepParse：no-op（totalChars=0，不抛错）—— 抽音频 + ASR 转写留给 BEV-215。
+ *
+ * 受支持的媒体扩展名单一来源在 fileService.MEDIA_EXTENSIONS（导入对话框与本解析器共用，避免漂移）。
  */
-
-/** 受支持的媒体容器/格式（与 fileService.MEDIA_EXTENSIONS 保持一致） */
-export const MEDIA_EXTENSIONS = ['mp4', 'mov', 'm4a', 'mp3', 'wav'] as const;
 
 function fileNameNoExt(path: string): string {
   const name = path.split(/[/\\]/).pop() ?? path;

@@ -5,8 +5,9 @@
  * 点段跳播、播放时当前段高亮 + 自动滚动。进度用播放时间持久化（红线②，不套 CFI）。
  * 交互参照 demo `prototype/BEV-209-demo` 的 buildReader，样式照原型 .block/.tc/.btext。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import type { Ref } from 'react';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { X, FileVideo, AlertTriangle, Sparkles } from 'lucide-react';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
@@ -25,17 +26,25 @@ import {
 
 const VIDEO_EXTS = ['mp4', 'mov'];
 
+/** 命令式句柄：供工作台在 AI 引用点句跳播时驱动播放器（红线②：用时间，不套 CFI）。 */
+export interface TranscriptReaderHandle {
+  seekTo: (ms: number) => void;
+}
+
 export function TranscriptReaderPage({
   bookId,
   embedded,
   onClose,
   onExtractBlock,
+  ref,
 }: {
   bookId: string;
   embedded?: boolean;
   onClose: () => void;
   /** BEV-218①：把一个时间块提炼到画布（由工作台承载，单书阅读器/全屏可不传） */
   onExtractBlock?: (block: TranscriptBlock) => void;
+  /** BEV-218④：命令式跳播句柄（React 19 ref prop；工作台 AI 引用点句跳播用） */
+  ref?: Ref<TranscriptReaderHandle>;
 }) {
   const book = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
@@ -137,10 +146,18 @@ export function TranscriptReaderPage({
   const lastSaveRef = useRef(0);
 
   const isVideo = book?.mediaPath ? VIDEO_EXTS.includes(getExtension(book.mediaPath)) : true;
-  const mediaUrl = useMemo(
-    () => (book?.mediaPath && isTauri() ? convertFileSrc(book.mediaPath) : ''),
-    [book?.mediaPath],
-  );
+  // ⑤ asset 作用域已收窄为空：播放前先对这一个文件动态授权，授权后再生成可播 URL
+  const [mediaUrl, setMediaUrl] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    const path = book?.mediaPath;
+    if (!path || !isTauri()) { setMediaUrl(''); return; }
+    void (async () => {
+      try { await invoke('allow_media_file', { path }); } catch { /* 授权失败仍尝试，至多走 mediaError */ }
+      if (!cancelled) setMediaUrl(convertFileSrc(path));
+    })();
+    return () => { cancelled = true; };
+  }, [book?.mediaPath]);
 
   // 载入时间块 + 上次播放位置
   useEffect(() => {
@@ -157,16 +174,17 @@ export function TranscriptReaderPage({
     return () => { cancelled = true; };
   }, [bookId]);
 
-  // 当前块 = startMs ≤ 当前播放时间的最后一块
+  // 当前块 = startMs ≤ 当前播放时间的最后一块（blocks 按 startMs 升序，二分）
   const blockIndexAt = useCallback(
     (ms: number) => {
-      if (!blocks) return -1;
-      let i = -1;
-      for (let k = 0; k < blocks.length; k++) {
-        if (ms >= blocks[k].startMs) i = k;
-        else break;
+      if (!blocks || !blocks.length || ms < blocks[0].startMs) return -1;
+      let lo = 0, hi = blocks.length - 1, ans = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (blocks[mid].startMs <= ms) { ans = mid; lo = mid + 1; }
+        else hi = mid - 1;
       }
-      return i;
+      return ans;
     },
     [blocks],
   );
@@ -188,6 +206,9 @@ export function TranscriptReaderPage({
     m.currentTime = startMs / 1000;
     void m.play().catch(() => {});
   }, []);
+
+  // BEV-218④：把跳播能力暴露给工作台（AI 引用「t:<ms>」点句跳播）
+  useImperativeHandle(ref, () => ({ seekTo }), [seekTo]);
 
   const handleTimeUpdate = useCallback(() => {
     const m = mediaRef.current;

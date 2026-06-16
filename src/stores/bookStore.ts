@@ -200,6 +200,8 @@ export const useBookStore = create<BookStore>((set, get) => ({
   // BEV-216：转写 → AI 归类 全流程（后台、不阻塞）。进度经事件实时回写卡片。
   runTranscription: async (book) => {
     const id = book.id;
+    // ⑥ 已在转写中则忽略——挡住重复触发（重试/重复导入）导致的并发双跑双计费
+    if (get().transcribingIds.has(id)) return;
     set(s => {
       const errs = { ...s.transcribeErrors };
       delete errs[id];

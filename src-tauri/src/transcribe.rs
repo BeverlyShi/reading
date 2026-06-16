@@ -9,8 +9,10 @@
 //!
 //! 移植自已验证 demo `prototype/BEV-209-demo/pipeline.py`（切片/流式/超时重试参数一一对应）。
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
@@ -71,6 +73,31 @@ struct RawSent {
     begin: i64,
     end: i64,
     text: String,
+}
+
+// ── 分段缓存（断点续传）：每段 ASR 成功即落盘，重试命中则跳过、不重复计费 ──────────
+#[derive(Serialize, Deserialize, Clone)]
+struct CachedSent {
+    begin_ms: i64, // 已平移为全局毫秒
+    end_ms: i64,
+    text: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ChunkCache {
+    // 该段在 wav 中的样本区间——复用前校验一致，防 wav 变化导致的陈旧错配
+    start_sample: usize,
+    end_sample: usize,
+    sents: Vec<CachedSent>,
+}
+
+/// 同一文件「在飞」转写去重：避免同一视频被当成两本书同时导入 → 双跑双计费（⑥）。
+/// 内部 Arc<Mutex<…>> 让命令里克隆出 'static 句柄，配 RAII guard 在任意退出路径释放。
+pub struct TranscribeInFlight(pub Arc<Mutex<HashSet<String>>>);
+impl Default for TranscribeInFlight {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(HashSet::new())))
+    }
 }
 
 // ── 工具：文件指纹 + 工作目录 ─────────────────────────────────────────────────
@@ -417,11 +444,62 @@ async fn write_segments(
     Ok(())
 }
 
+// ── ④ 清洗回写：一笔事务批量写 clean_text/paragraph（前端分批清洗后调用）──────────
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupUpdate {
+    pub idx: i64,
+    pub clean_text: String,
+    pub paragraph: i64,
+}
+
+/// 把前端分批清洗得到的 clean_text/paragraph 一次事务回写——取代逐句 UPDATE（无事务）。
+#[tauri::command]
+pub async fn write_transcript_cleanup(
+    db_instances: State<'_, DbInstances>,
+    book_id: String,
+    updates: Vec<CleanupUpdate>,
+) -> Result<(), String> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(crate::DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {}", crate::DB_KEY))?;
+    let DbPool::Sqlite(pool) = db;
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    for u in &updates {
+        sqlx::query(
+            "UPDATE transcript_segments SET clean_text = ?, paragraph = ? WHERE book_id = ? AND idx = ?",
+        )
+        .bind(&u.clean_text)
+        .bind(u.paragraph)
+        .bind(&book_id)
+        .bind(u.idx)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ── ⑤ 动态授权单个媒体文件给 asset 协议（取代 tauri.conf 的全盘 "**" scope）──────────
+/// 转写阅读器播放前调用：仅放行用户当前要播的这一个文件，WebView 不再能读任意本地文件。
+#[tauri::command]
+pub fn allow_media_file(app: AppHandle, path: String) -> Result<(), String> {
+    app.asset_protocol_scope()
+        .allow_file(&path)
+        .map_err(|e| format!("授权媒体文件失败: {e}"))
+}
+
 // ── 命令：串起整条管线 ────────────────────────────────────────────────────────
 #[tauri::command]
 pub async fn transcribe_media(
     app: AppHandle,
     db_instances: State<'_, DbInstances>,
+    inflight: State<'_, TranscribeInFlight>,
     input: TranscribeInput,
 ) -> Result<Vec<Segment>, String> {
     let TranscribeInput { book_id, media_path, key } = input;
@@ -430,6 +508,28 @@ pub async fn transcribe_media(
     }
 
     let fp = fingerprint(&media_path);
+
+    // ⑥ 同一文件「在飞」去重：已在转写则直接拦下；否则占位 + RAII guard 兜底释放（任意退出路径）
+    let inflight_set = inflight.0.clone();
+    {
+        let mut set = inflight_set.lock().map_err(|_| "转写在飞锁异常".to_string())?;
+        if !set.insert(fp.clone()) {
+            return Err("该文件正在转写中，请等当前任务完成后再试".to_string());
+        }
+    }
+    struct InFlightGuard {
+        set: Arc<Mutex<HashSet<String>>>,
+        fp: String,
+    }
+    impl Drop for InFlightGuard {
+        fn drop(&mut self) {
+            if let Ok(mut s) = self.set.lock() {
+                s.remove(&self.fp);
+            }
+        }
+    }
+    let _inflight_guard = InFlightGuard { set: inflight_set, fp: fp.clone() };
+
     let dir = work_dir(&app, &fp)?;
     let cache_file = dir.join("transcript.json");
 
@@ -462,7 +562,9 @@ pub async fn transcribe_media(
         json!({ "phase": "chunked", "bookId": book_id, "segments": total, "durationSec": dur }),
     );
 
-    // ④ 逐段流式识别 → 全局平移
+    // ④ 逐段流式识别 → 全局平移。每段成功即落分段缓存；重试命中则跳过 ASR、不重复计费（③）
+    let chunks_dir = dir.join("chunks");
+    let _ = std::fs::create_dir_all(&chunks_dir);
     let mut out: Vec<Segment> = Vec::new();
     for (i, (a, b)) in segs.iter().enumerate() {
         let _ = app.emit(
@@ -470,20 +572,30 @@ pub async fn transcribe_media(
             json!({ "phase": "asr", "bookId": book_id, "done": i, "total": total, "sentences": out.len() }),
         );
         let offset_ms = (*a as f64 / SAMPLE_RATE as f64 * 1000.0) as i64;
-        let pcm: Vec<u8> = samples[*a..*b].iter().flat_map(|s| s.to_le_bytes()).collect();
-        let chunk_sents = recognize_chunk(&pcm, &key, &app, &book_id).await?;
-        for s in chunk_sents {
+        let chunk_file = chunks_dir.join(format!("{i}.json"));
+
+        // 命中分段缓存（样本区间一致）→ 复用、不调 ASR；否则识别后立刻落盘
+        let (sents, billed) = if let Some(cached) = load_chunk_cache(&chunk_file, *a, *b) {
+            (cached, false)
+        } else {
+            let pcm: Vec<u8> = samples[*a..*b].iter().flat_map(|s| s.to_le_bytes()).collect();
+            let raw = recognize_chunk(&pcm, &key, &app, &book_id).await?;
+            let mapped: Vec<CachedSent> = raw
+                .into_iter()
+                .map(|s| CachedSent { begin_ms: s.begin + offset_ms, end_ms: s.end + offset_ms, text: s.text })
+                .collect();
+            save_chunk_cache(&chunk_file, *a, *b, &mapped);
+            (mapped, true)
+        };
+
+        for s in sents {
             if s.text.is_empty() {
                 continue;
             }
-            out.push(Segment {
-                idx: out.len() as i64,
-                begin_ms: s.begin + offset_ms,
-                end_ms: s.end + offset_ms,
-                text: s.text,
-            });
+            out.push(Segment { idx: out.len() as i64, begin_ms: s.begin_ms, end_ms: s.end_ms, text: s.text });
         }
-        if i + 1 < total {
+        // 只有真调了 ASR 才需段间停顿（避开实时接口频率保护）；全缓存命中的重试无需空等
+        if billed && i + 1 < total {
             tokio::time::sleep(Duration::from_millis(GAP_BETWEEN_CHUNKS_MS)).await;
         }
     }
@@ -494,6 +606,8 @@ pub async fn transcribe_media(
 
     // ⑤ 落盘缓存 + 写库（失败前一律不写库 → 不残留半成品）
     save_cache(&cache_file, &out);
+    // 整段缓存已成型，分段缓存功成身退（即便此后写库失败，重试也会命中整段缓存秒回）
+    let _ = std::fs::remove_dir_all(&chunks_dir);
     let _ = app.emit("transcribe-progress", json!({ "phase": "writing", "bookId": book_id, "sentences": out.len() }));
     write_segments(&db_instances, &book_id, &out).await?;
 
@@ -517,6 +631,23 @@ fn save_cache(path: &Path, segments: &[Segment]) {
         segments: segments.to_vec(),
     };
     if let Ok(s) = serde_json::to_string(&cache) {
+        let _ = std::fs::write(path, s);
+    }
+}
+
+/// 读分段缓存：仅当记录的样本区间与本次切片一致才复用，否则视为陈旧、返回 None 触发重跑。
+fn load_chunk_cache(path: &Path, start: usize, end: usize) -> Option<Vec<CachedSent>> {
+    let data = std::fs::read_to_string(path).ok()?;
+    let c: ChunkCache = serde_json::from_str(&data).ok()?;
+    if c.start_sample != start || c.end_sample != end {
+        return None;
+    }
+    Some(c.sents)
+}
+
+fn save_chunk_cache(path: &Path, start: usize, end: usize, sents: &[CachedSent]) {
+    let c = ChunkCache { start_sample: start, end_sample: end, sents: sents.to_vec() };
+    if let Ok(s) = serde_json::to_string(&c) {
         let _ = std::fs::write(path, s);
     }
 }

@@ -952,6 +952,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_http::init())
+        // ⑥ 转写「在飞」去重的共享状态（同一文件不被并发双跑双计费）
+        .manage(transcribe::TranscribeInFlight::default())
         .setup(|_app| {
             #[cfg(debug_assertions)]
             {
@@ -974,7 +976,9 @@ pub fn run() {
             delete_topic_with_degrade,
             zhihu_fetch_run,
             zhihu_fetch_close,
-            transcribe::transcribe_media
+            transcribe::transcribe_media,
+            transcribe::write_transcript_cleanup,
+            transcribe::allow_media_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

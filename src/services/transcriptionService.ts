@@ -9,7 +9,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauri } from './env';
 import { appFetch } from './httpClient';
-import { getDb } from './db';
 import { getApiKey as getDeepSeekKey } from './translationService';
 import type { Book } from '@/types/book';
 
@@ -83,22 +82,65 @@ export async function startTranscription(
   }
 }
 
-/**
- * DeepSeek 清洗：补标点 + 分自然段，写回 clean_text/paragraph。
- * 红线①：返回的句子 idx 集合必须与原集合**完全一致**（数量/顺序未变），否则判为越界、整体回退原始转写。
- */
-async function cleanupTranscript(bookId: string, segments: TranscriptSegment[]): Promise<void> {
-  if (!segments.length) return;
-  const deepseekKey = await getDeepSeekKey().catch(() => '');
-  if (!deepseekKey) return; // 无 Key → 跳过清洗，阅读用原始转写
+/** 每批清洗的句子数。长转写按此分批送 DeepSeek，避免单请求过长 → 模型漏句 → 整篇清洗静默失效。 */
+const CLEANUP_BATCH_SIZE = 100;
 
-  const numbered = segments.map(s => `${s.idx}: ${s.text}`).join('\n');
+/** 一批清洗的归一化结果（已做完红线①校验：失败批 cleanText=原文、groups=整批一段）。 */
+export interface NormalizedBatch {
+  /** 本批句子的原始 idx（顺序） */
+  idxs: number[];
+  /** idx → 文本（采纳清洗时为清洗后，否则为原文） */
+  cleanText: Record<number, string>;
+  /** 段落分组（每组为 idx 列表）；回退批为 [idxs]（整批归一段） */
+  groups: number[][];
+}
+
+/** 写库用的单句更新（与 Rust write_transcript_cleanup 的 CleanupUpdate 对应，camelCase）。 */
+export interface CleanupUpdate {
+  idx: number;
+  cleanText: string;
+  paragraph: number;
+}
+
+/**
+ * 纯函数：把分批清洗结果拼成全库 UPDATE 列表。**段号跨批累加**保持全局单调，
+ * 每批至少占一个段号，避免相邻批重号。可单测。
+ */
+export function assembleCleanup(batches: NormalizedBatch[]): CleanupUpdate[] {
+  const updates: CleanupUpdate[] = [];
+  let paraBase = 0;
+  for (const b of batches) {
+    const paraOf = new Map<number, number>();
+    let count = 0;
+    b.groups.forEach((g, gi) => {
+      if (!Array.isArray(g) || !g.length) return;
+      for (const idx of g) paraOf.set(Number(idx), paraBase + gi);
+      count = Math.max(count, gi + 1);
+    });
+    for (const idx of b.idxs) {
+      updates.push({
+        idx,
+        cleanText: b.cleanText[idx] ?? '',
+        paragraph: paraOf.get(idx) ?? paraBase, // 漏在分组外的句子 → 归本批第一段
+      });
+    }
+    paraBase += Math.max(count, 1); // 至少占一个段号，下一批接续不重号
+  }
+  return updates;
+}
+
+/** 调 DeepSeek 清洗一批：补标点 + 分自然段。返回逐句文本与段落分组（含红线①所需的 idx 集合）。 */
+async function cleanupBatch(
+  slice: TranscriptSegment[],
+  deepseekKey: string,
+): Promise<{ cleaned: Map<number, string>; paragraphs: number[][] }> {
+  const numbered = slice.map(s => `${s.idx}: ${s.text}`).join('\n');
   const prompt =
     '下面是语音转写的逐句结果，每行格式为「序号: 文本」。\n' +
     '只做两件事：①为每句补全标点；②把连续的句子归拢成自然段。\n' +
     '严禁合并、拆分、增删或改写句子，序号与句子必须一一对应保持不变。\n' +
     '返回 JSON：{"sentences":[{"idx":0,"text":"补标点后的文本"}...],"paragraphs":[[0,1],[2,3,4]]}' +
-    '（paragraphs 为每段包含的句子序号）。\n\n' +
+    '（paragraphs 为每段包含的句子序号，序号沿用上面给出的原序号）。\n\n' +
     numbered;
 
   const resp = await appFetch('https://api.deepseek.com/chat/completions', {
@@ -115,28 +157,46 @@ async function cleanupTranscript(bookId: string, segments: TranscriptSegment[]):
   const data = await resp.json();
   const parsed = JSON.parse(data.choices?.[0]?.message?.content ?? '{}');
 
-  const newTexts = new Map<number, string>();
+  const cleaned = new Map<number, string>();
   for (const x of parsed.sentences ?? []) {
-    newTexts.set(Number(x.idx), String(x.text ?? '').trim());
+    cleaned.set(Number(x.idx), String(x.text ?? '').trim());
   }
-  // 红线①：边界一致性校验
-  if (!boundariesPreserved(segments.map(s => s.idx), [...newTexts.keys()])) {
-    throw new Error('清洗后句子边界与原文不一致，已回退原始转写');
+  const paragraphs: number[][] = Array.isArray(parsed.paragraphs) ? parsed.paragraphs : [];
+  return { cleaned, paragraphs };
+}
+
+/**
+ * DeepSeek 清洗：补标点 + 分自然段，**分批**送、**逐批**校验红线①，再一笔事务回写。
+ * 红线①：每批返回的句子 idx 集合须与本批原集合**完全一致**；某批不一致/出错 → 仅该批回退原文，不连累全篇。
+ */
+async function cleanupTranscript(bookId: string, segments: TranscriptSegment[]): Promise<void> {
+  if (!segments.length) return;
+  const deepseekKey = await getDeepSeekKey().catch(() => '');
+  if (!deepseekKey) return; // 无 Key → 跳过清洗，阅读用原始转写
+
+  const batches: NormalizedBatch[] = [];
+  for (let i = 0; i < segments.length; i += CLEANUP_BATCH_SIZE) {
+    const slice = segments.slice(i, i + CLEANUP_BATCH_SIZE);
+    const idxs = slice.map(s => s.idx);
+    const fallback: Record<number, string> = {};
+    for (const s of slice) fallback[s.idx] = s.text;
+    try {
+      const { cleaned, paragraphs } = await cleanupBatch(slice, deepseekKey);
+      // 红线①：本批边界守恒才采纳清洗，否则整批回退原文
+      if (boundariesPreserved(idxs, [...cleaned.keys()])) {
+        const cleanText: Record<number, string> = {};
+        for (const idx of idxs) cleanText[idx] = cleaned.get(idx) || fallback[idx];
+        batches.push({ idxs, cleanText, groups: paragraphs.length ? paragraphs : [idxs] });
+      } else {
+        batches.push({ idxs, cleanText: fallback, groups: [idxs] });
+      }
+    } catch (err) {
+      console.warn('[transcription] 批清洗失败，本批回退原文：', err);
+      batches.push({ idxs, cleanText: fallback, groups: [idxs] });
+    }
   }
 
-  const paragraphs: number[][] = Array.isArray(parsed.paragraphs) && parsed.paragraphs.length
-    ? parsed.paragraphs
-    : [segments.map(s => s.idx)];
-  const paraOf = (idx: number) => {
-    const i = paragraphs.findIndex(g => Array.isArray(g) && g.includes(idx));
-    return i >= 0 ? i : 0;
-  };
-
-  const db = await getDb();
-  for (const s of segments) {
-    await db.execute(
-      'UPDATE transcript_segments SET clean_text = ?, paragraph = ? WHERE book_id = ? AND idx = ?',
-      [newTexts.get(s.idx) || s.text, paraOf(s.idx), bookId, s.idx],
-    );
-  }
+  const updates = assembleCleanup(batches);
+  // 一笔事务批量回写 clean_text/paragraph（Rust，取代逐句无事务 UPDATE）
+  await invoke('write_transcript_cleanup', { bookId, updates });
 }

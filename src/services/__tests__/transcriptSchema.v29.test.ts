@@ -1,7 +1,8 @@
 /**
- * transcriptSchema.v28.test.ts — BEV-209 / 子1（BEV-214）视频/音频转写·数据底座迁移回归
+ * transcriptSchema.v29.test.ts — BEV-209 / 子1（BEV-214）视频/音频转写·数据底座迁移回归
  *
- * v28 为「转写」内容类型铺地基，全部追加式 DDL（ALTER ADD COLUMN + 新建子表），对现有数据零破坏：
+ * v29（原拟 v28，因与并行分支 BEV-207 迁移号撞车顺延）为「转写」内容类型铺地基，
+ * 全部追加式 DDL（ALTER ADD COLUMN + 新建子表），对现有数据零破坏：
  *   - books.media_path —— 原媒体文件路径（可空）。
  *   - transcript_segments(book_id, idx, start_ms, end_ms, text, clean_text?, paragraph?) —— 逐句转写表，跳播最小单位。
  *
@@ -86,7 +87,7 @@ async function insertTranscriptBook(db: FakeDb, id = 'tb-1', path = '/Users/me/M
   }
 }
 
-describe('迁移 v28 · 视频/音频转写数据底座（BEV-214）', () => {
+describe('迁移 v29 · 视频/音频转写数据底座（BEV-214）', () => {
   it('AC-列就位：空库跑到最新版无错，media_path 列与 transcript_segments 表/列存在', async () => {
     const db = makeDb();
     await mig(db);

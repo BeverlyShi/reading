@@ -17,8 +17,9 @@ import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
 import { ReaderPage } from '@/pages/ReaderPage';
-import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
+import { TranscriptReaderPage, type TranscriptReaderHandle } from '@/pages/TranscriptReaderPage';
 import { extractBlockToCanvas } from '@/services/transcriptExtractService';
+import type { Citation } from '@/services/aiChatService';
 import { ResizeHandle } from '@/components/ResizeHandle';
 import { PANEL_DEFAULT } from '@/stores/panelWidthStore';
 import { useBookStore } from '@/stores/bookStore';
@@ -61,6 +62,13 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
   const [agentOpen, setAgentOpen] = useState(true);
   // 阅读面板：打开的书 id（null = 纯画布）。单书入口进入即打开（阶段二）
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId ?? null);
+  // BEV-218④：转写阅读器命令式句柄——AI 引用点「t:<ms>」时驱动播放器跳播（红线②：用时间）
+  const transcriptReaderRef = useRef<TranscriptReaderHandle>(null);
+  const handleCitationJump = useCallback((c: Citation) => {
+    const m = /^t:(\d+)/.exec(c.jumpCfi);
+    // 仅转写引用（合成时间码 t:<ms>）可跳；ref 只挂在转写阅读器上，非转写时为 null → 自然 no-op
+    if (m) transcriptReaderRef.current?.seekTo(Number(m[1]));
+  }, []);
   // 阅读面板宽度（用户可拖；落库持久化——进入载入、松手保存，按 readerWidthKey 分镜头）。
   // readerWidthRef 取最新值给 onCommit 用：ResizeHandle 的 onCommit 闭包会捕获按下时的旧宽度。
   const [readerWidth, setReaderWidth] = useState(defaultReaderWidth);
@@ -246,6 +254,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
               {allBooks.find(b => b.id === openBookId)?.format === 'transcript' ? (
                 <TranscriptReaderPage
                   key={openBookId}
+                  ref={transcriptReaderRef}
                   bookId={openBookId}
                   embedded
                   onClose={isBookLens ? onBack : () => setOpenBookId(null)}
@@ -331,7 +340,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
         >
           <div style={{ width: clampAgentWidth(agentWidth) }} className="h-full flex flex-col">
             {chatBook ? (
-              <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={scope} />
+              <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={scope} onJumpToCitation={handleCitationJump} />
             ) : (
               <div className="flex-1 flex items-center justify-center px-6 text-center text-xs text-muted-foreground/60 leading-relaxed">
                 这个主题还没有内容
