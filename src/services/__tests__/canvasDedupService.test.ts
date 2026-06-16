@@ -202,7 +202,7 @@ describe('runDedupForNodes', () => {
     await seedBatch('cB', 'new', '多巴胺与动机'); // 召回命中（包含「多巴胺」）
     const out = await runDedupForNodes(['new'], { judge: judgeAs('facet') });
 
-    expect(out).toMatchObject({ silentMerged: 0, pending: 1 });
+    expect(out).toMatchObject({ silentMerged: 0, pending: 0, marked: 1 });
     expect((await rawNode('new')).merge_group_id).toBe(null);
     const [s] = await suggestions();
     expect(s).toMatchObject({ action: 'mark', status: 'pending', verdict: 'facet' });
@@ -273,7 +273,7 @@ describe('runDedupForNodes · 项目锚（主题镜头 BEV-207）', () => {
     await seedProjectBatch('cB', 'new', '多巴胺与动机');
     const out = await runDedupForNodes(['new'], { judge: judgeAs('facet') });
 
-    expect(out).toMatchObject({ silentMerged: 0, pending: 1 });
+    expect(out).toMatchObject({ silentMerged: 0, pending: 0, marked: 1 });
     const [s] = await suggestions();
     expect(s).toMatchObject({ action: 'mark', status: 'pending', verdict: 'facet', project_id: PROJ });
   });
