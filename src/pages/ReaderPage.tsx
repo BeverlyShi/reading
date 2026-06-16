@@ -926,7 +926,8 @@ export function ReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onC
 
       {/* ── Reader area ── */}
       <div
-        className="relative overflow-hidden min-w-0 flex-1"
+        // 拖拽对话面板时给阅读区（含 epub iframe）禁用指针事件，让鼠标穿透回 window
+        className={cn('relative overflow-hidden min-w-0 flex-1', resizing && 'pointer-events-none')}
         style={{ backgroundColor: themeBg }}
         onMouseMove={e => {
           // 此事件仅在 host DOM 区域（sensing strips、进度条等）触发。

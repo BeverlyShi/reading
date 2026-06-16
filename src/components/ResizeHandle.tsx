@@ -5,7 +5,13 @@
  * panel='left'：手柄在左栏右侧，向右拖变宽。
  * panel='right'：手柄在右栏左侧，向左拖变宽。
  *
- * 拖拽时渲染一层 fixed 全屏 overlay，越过 epub iframe 捕获鼠标，保证拖动不中断。
+ * 拖拽期间用 body.style.cursor 统一光标；跨 epub iframe 的捕获由父级在 resizing 时
+ * 给内容区加 pointer-events:none 解决（不铺全屏 overlay——它会卡死、挡住点击）。
+ *
+ * ⚠️ 关键：真正挂到 window 的 mousemove/mouseup 必须是「身份恒定」的稳定函数。
+ * 父级（工作台）传的 onResize 是内联箭头、每帧换新引用，若让监听函数随它重建，
+ * 清理逻辑会把刚挂上的监听器移除 → 拖一下就断、松手不收尾。故用 ref 持有最新 props，
+ * 监听器本身永不换身份。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -33,38 +39,53 @@ export function ResizeHandle({ panel, width, onResize, onCommit, onReset, onActi
   const startX = useRef(0);
   const startW = useRef(0);
 
-  const handleMove = useCallback((e: MouseEvent) => {
+  // 把最新 props 收进 ref，供「稳定身份」的监听器在拖拽中读取当前值。
+  const latest = useRef({ panel, width, onResize, onCommit, onActiveChange, clamp });
+  latest.current = { panel, width, onResize, onCommit, onActiveChange, clamp };
+
+  // 真正挂到 window 的两个函数：用 useRef 初始化一次，身份永不变 → 增删监听始终配对。
+  const onMove = useRef((e: MouseEvent) => {
+    const { panel, onResize, clamp } = latest.current;
     const dx = e.clientX - startX.current;
     // left 面板：手柄在右侧，向右(+dx)变宽；right 面板：手柄在左侧，向左(-dx)变宽
     const delta = panel === 'left' ? dx : -dx;
     onResize((clamp ?? clampPanelWidth)(startW.current + delta));
-  }, [panel, onResize, clamp]);
+  });
 
-  const stop = useCallback(() => {
+  const onUp = useRef(() => {
     setActive(false);
-    onActiveChange?.(false);
+    latest.current.onActiveChange?.(false);
     document.body.style.userSelect = '';
-    window.removeEventListener('mousemove', handleMove);
-    window.removeEventListener('mouseup', stop);
-    onCommit();
-  }, [handleMove, onCommit, onActiveChange]);
+    document.body.style.cursor = '';
+    window.removeEventListener('mousemove', onMove.current);
+    window.removeEventListener('mouseup', onUp.current);
+    latest.current.onCommit();
+  });
 
   const handleDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     startX.current = e.clientX;
-    startW.current = width;
+    startW.current = latest.current.width;
     setActive(true);
-    onActiveChange?.(true);
+    latest.current.onActiveChange?.(true);
     document.body.style.userSelect = 'none';
-    window.addEventListener('mousemove', handleMove);
-    window.addEventListener('mouseup', stop);
-  }, [width, handleMove, stop, onActiveChange]);
+    // 拖拽期间统一光标（替代原先那层会挡点击的全屏 overlay）
+    document.body.style.cursor = 'col-resize';
+    window.addEventListener('mousemove', onMove.current);
+    window.addEventListener('mouseup', onUp.current);
+  }, []);
 
-  // 卸载时兜底清理监听
-  useEffect(() => () => {
-    window.removeEventListener('mousemove', handleMove);
-    window.removeEventListener('mouseup', stop);
-  }, [handleMove, stop]);
+  // 仅卸载时兜底：移除稳定监听器 + 复位 body 样式（自愈，绝不卡死界面）
+  useEffect(() => {
+    const move = onMove.current;
+    const up = onUp.current;
+    return () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+    };
+  }, []);
 
   return (
     <div
@@ -73,14 +94,14 @@ export function ResizeHandle({ panel, width, onResize, onCommit, onReset, onActi
       title="拖动调整宽度 · 双击复位"
       className="relative shrink-0 w-1 cursor-col-resize group z-20"
     >
+      {/* 命中区加宽：视觉仍是中间那条 1px 线，左右各延伸 8px 让手柄更好抓（透明、不占布局） */}
+      <div className="absolute inset-y-0 -left-2 -right-2" />
       <div
         className={cn(
           'absolute inset-y-0 left-1/2 -translate-x-1/2 w-px transition-colors',
           active ? 'bg-primary' : 'bg-border/40 group-hover:bg-primary/50',
         )}
       />
-      {/* 拖拽时的全屏遮罩：越过 iframe 捕获鼠标，保证 col-resize 光标与拖动连续 */}
-      {active && <div className="fixed inset-0 z-[100] cursor-col-resize" />}
     </div>
   );
 }
