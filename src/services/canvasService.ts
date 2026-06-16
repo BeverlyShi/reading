@@ -374,6 +374,16 @@ export async function loadBookConceptNodes(bookId: string): Promise<CanvasNode[]
   return rows.map(toNode);
 }
 
+/** 载入一个项目（主题综合区）的全部 live 概念节点（去重召回池 BEV-207 用；排除内容节点）。 */
+export async function loadProjectConceptNodes(projectId: string): Promise<CanvasNode[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<NodeRow[]>(
+    `SELECT * FROM canvas_nodes WHERE project_id = ? AND is_deleted = 0 AND node_type != 'content'`, [projectId],
+  );
+  return rows.map(toNode);
+}
+
 /**
  * 载入某范围下「已应用合并」的副卡重复积木下标（BEV-204 融合渲染用）：
  * new_node_id（副卡）→ 与主重复的积木下标数组。来自 canvas_merge_suggestions 里 status='applied' 的行。

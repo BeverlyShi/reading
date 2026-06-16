@@ -6,8 +6,9 @@
  * 静默合并直接调 BEV-202 的 mergeNodes 落地，其余写进 canvas_merge_suggestions（供 BEV-204 渲染）。
  * 本层只产出 + 执行静默合并，不渲染任何 UI；向量召回（别名/跨语言）留给 BEV-203-B。
  *
- * 范围：只处理 book 锚节点（单书画布）；project 镜头后做。判定/网络任何失败一律按 'different'
- * 兜底（不合并、不误伤），与「召回松 / 静默严」一致。
+ * 范围（BEV-207）：按节点锚点取「容器召回池」——book 锚卡比该书的概念池，project 锚卡（主题全景里
+ * 提炼出的卡）比该项目的概念池；两镜头共用同一套召回/判定/闸门/合并链路，互不串池。判定/网络任何
+ * 失败一律按 'different' 兜底（不合并、不误伤），与「召回松 / 静默严」一致。
  */
 
 import { appFetch } from './httpClient';
@@ -17,7 +18,7 @@ import { EXTRACT_MODEL, THINKING_OFF } from './deepseekModels';
 import { getDb } from './db';
 import { isTauri } from './env';
 import {
-  mergeNodes, loadNodesByIds, loadBookConceptNodes,
+  mergeNodes, loadNodesByIds, loadBookConceptNodes, loadProjectConceptNodes,
   type CanvasNode, type Section,
 } from './canvasService';
 import { embedBatch, getSiliconflowKey } from './embeddingService';
@@ -243,9 +244,19 @@ export interface DedupOutcome {
   autoMerges: { suggestionId: string; label: string }[];
 }
 
+/** 节点的去重容器锚点（BEV-207）：book 锚 → 书；project 锚 → 项目；无锚（异常）→ null。 */
+type DedupAnchor = { kind: 'book' | 'project'; id: string };
+function nodeAnchor(n: CanvasNode): DedupAnchor | null {
+  if (n.bookId) return { kind: 'book', id: n.bookId };
+  if (n.projectId) return { kind: 'project', id: n.projectId };
+  return null;
+}
+const anchorPoolKey = (a: DedupAnchor) => `${a.kind}:${a.id}`;
+
 /**
  * 对一批新生节点跑去重（提炼落库后异步调用，不挡提炼）。
- * 只处理 book 锚节点；逐个新卡召回 → 判定 → 闸门：静默合并即时落地，其余写建议表。
+ * 按锚点取容器召回池（book 锚=书池 / project 锚=项目池，两镜头共用一套引擎，互不串）；
+ * 逐个新卡召回 → 判定 → 闸门：静默合并即时落地，其余写建议表。
  */
 export async function runDedupForNodes(newNodeIds: string[], deps: DedupDeps = {}): Promise<DedupOutcome> {
   const outcome: DedupOutcome = { silentMerged: 0, pending: 0, autoMerges: [] };
@@ -255,21 +266,27 @@ export async function runDedupForNodes(newNodeIds: string[], deps: DedupDeps = {
   const db = await getDb();
 
   const newNodes = await loadNodesByIds(newNodeIds);
-  const bookNew = newNodes.filter(n => n.bookId && n.nodeType !== 'content');
-  if (bookNew.length === 0) return outcome;
+  const conceptNew = newNodes.filter(n => n.nodeType !== 'content' && nodeAnchor(n));
+  if (conceptNew.length === 0) return outcome;
 
-  // 同书共用一份召回池 + 一份现算向量（轻量版：池含新卡，整池一次向量化）
-  const poolByBook = new Map<string, CanvasNode[]>();
-  const vecByBook = new Map<string, Map<string, number[]>>();
-  for (const bookId of new Set(bookNew.map(n => n.bookId as string))) {
-    const pool = await loadBookConceptNodes(bookId);
-    poolByBook.set(bookId, pool);
-    vecByBook.set(bookId, await computeVectors(pool, embed));
+  // 同容器（书 or 项目）共用一份召回池 + 一份现算向量（轻量版：池含新卡，整池一次向量化）
+  const poolByAnchor = new Map<string, CanvasNode[]>();
+  const vecByAnchor = new Map<string, Map<string, number[]>>();
+  for (const node of conceptNew) {
+    const a = nodeAnchor(node)!;
+    const key = anchorPoolKey(a);
+    if (poolByAnchor.has(key)) continue;
+    const pool = a.kind === 'book'
+      ? await loadBookConceptNodes(a.id)
+      : await loadProjectConceptNodes(a.id);
+    poolByAnchor.set(key, pool);
+    vecByAnchor.set(key, await computeVectors(pool, embed));
   }
 
-  for (const node of bookNew) {
-    const pool = poolByBook.get(node.bookId as string) ?? [];
-    const vecById = vecByBook.get(node.bookId as string) ?? new Map<string, number[]>();
+  for (const node of conceptNew) {
+    const key = anchorPoolKey(nodeAnchor(node)!);
+    const pool = poolByAnchor.get(key) ?? [];
+    const vecById = vecByAnchor.get(key) ?? new Map<string, number[]>();
     const cands = unionRecall(node, pool, vecById); // 关键词 ∪ 向量
     if (cands.length === 0) continue;
 
