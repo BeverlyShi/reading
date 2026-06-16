@@ -14,7 +14,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { BookOpen, FileText, Globe, MoreHorizontal, Trash2, RefreshCw, FolderInput, ChevronLeft, Check, Plus, Pin, HelpCircle } from "lucide-react";
+import { BookOpen, FileText, Globe, Video, MoreHorizontal, Trash2, RefreshCw, FolderInput, ChevronLeft, Check, Plus, Pin, HelpCircle } from "lucide-react";
 
 const STATUS_CONFIG = {
   unread:  { label: '未读',   dotClass: 'bg-muted-foreground/30', textClass: 'text-muted-foreground/60' },
@@ -26,6 +26,7 @@ const FORMAT_CONFIG = {
   epub:    { label: 'EPUB',   icon: BookOpen,  iconClass: 'text-slate-500' },
   pdf:     { label: 'PDF',    icon: FileText,  iconClass: 'text-orange-500' },
   article: { label: '文章',   icon: Globe,     iconClass: 'text-violet-500' },
+  transcript: { label: '视频', icon: Video,    iconClass: 'text-teal-500' },
 } as const;
 
 const ACTION_LABEL = { unread: '打开', reading: '继续', done: '回顾' } as const;
@@ -47,6 +48,13 @@ function Thumb({ book }: { book: Book }) {
     return (
       <div className="w-full h-full flex items-center justify-center bg-orange-500/15">
         <FileText className="h-6 w-6 text-orange-400" />
+      </div>
+    );
+  }
+  if (book.format === 'transcript') {
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-teal-500/15">
+        <Video className="h-6 w-6 text-teal-400" />
       </div>
     );
   }
@@ -94,7 +102,10 @@ interface ContentCardProps {
 
 export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMoveToTopic, onNewTopicAndMove, showPin, compact, classifying, arriving }: ContentCardProps) {
   const status = getReadingStatus(book);
-  const statusCfg = STATUS_CONFIG[status];
+  // transcript（BEV-214）本阶段无转写流程，恒显「待解析」占位态；BEV-216 接入真转写后改为动态状态
+  const statusCfg = book.format === 'transcript'
+    ? { label: '待解析', dotClass: 'bg-amber-500', textClass: 'text-amber-600 dark:text-amber-400' }
+    : STATUS_CONFIG[status];
   const fmtCfg = FORMAT_CONFIG[book.format];
   const FmtIcon = fmtCfg.icon;
   const desc = getDescription(book);

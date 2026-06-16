@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { ChevronLeft, Maximize, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -143,10 +144,16 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
 
   // 双击内容节点 → 打开阅读面板（首次完成即收起引导）
   const handleOpenContent = useCallback((bookId: string) => {
+    // BEV-214 守卫：transcript（视频/音频）尚无转写阅读视图（BEV-217），不喂给 epubjs 阅读面板，避免崩溃
+    const b = allBooks.find(x => x.id === bookId);
+    if (b?.format === 'transcript') {
+      toast('转写完成后即可阅读');
+      return;
+    }
     setOpenBookId(bookId);
     setHintVisible(false);
     try { localStorage.setItem(HINT_KEY, '1'); } catch { /* ignore */ }
-  }, []);
+  }, [allBooks]);
 
   // 挤压规则 C：阅读面板宽度上限 = 容器宽 - Agent 栏（开着才占位） - 画布保底
   const clampReaderWidth = useCallback((w: number) => {

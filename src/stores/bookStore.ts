@@ -113,11 +113,16 @@ export const useBookStore = create<BookStore>((set, get) => ({
         if (source.type === 'file') {
           browserFileCache.set(book.id, source.file);
         }
-        // 三种格式导入后都会触发 AI 分类（article 在 quickParse 后、epub/pdf 在 deepParse 后），
-        // 一律进「分类中」名单——暂存区显示极光呼吸，不落未归类（BEV-189 验收修复）
+        // 文本三格式导入后都会触发 AI 分类（article 在 quickParse 后、epub/pdf 在 deepParse 后），
+        // 一律进「分类中」名单——暂存区显示极光呼吸，不落未归类（BEV-189 验收修复）。
+        // transcript（视频/音频，BEV-214）本阶段不触发 AI、无回调，故不进「分类中」——否则极光呼吸永不消除。
+        // 其「解析中 → AI 归类」生命周期另由 BEV-216 实现。
+        const isTranscript = book.format === 'transcript';
         set(s => ({
           books: [book, ...s.books],
-          classifyingIds: new Set(s.classifyingIds).add(book.id),
+          classifyingIds: isTranscript
+            ? s.classifyingIds
+            : new Set(s.classifyingIds).add(book.id),
         }));
         results.push({ filePath: source.path, book });
       } catch (err) {

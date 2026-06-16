@@ -10,6 +10,7 @@
  */
 
 import { memo } from 'react';
+import { Video } from 'lucide-react';
 import type { Node, NodeProps } from '@xyflow/react';
 import { getPlaceholderColor } from '@/lib/cover';
 
@@ -17,7 +18,7 @@ export interface ContentNodeData {
   /** 书名（节点 label） */
   title: string;
   author?: string;
-  /** 内容格式：epub=书、pdf=文档、article=网页（决定封面占位文案） */
+  /** 内容格式：epub=书、pdf=文档、article=网页、transcript=视频/音频（决定封面占位） */
   format?: string;
   /** 封面图（base64 / url）；缺省用书名色块占位 */
   coverData?: string;
@@ -31,6 +32,7 @@ export type ContentRFNode = Node<ContentNodeData, 'contentNode'>;
 
 function ContentNodeCompInner({ data }: NodeProps<ContentRFNode>) {
   const pct = Math.round(data.progressPercent ?? 0);
+  const isTranscript = data.format === 'transcript';
   return (
     <div
       className={
@@ -46,10 +48,16 @@ function ContentNodeCompInner({ data }: NodeProps<ContentRFNode>) {
       <div className="flex gap-2.5 px-3 pt-2.5 pb-2">
         <div
           className="w-[34px] h-12 rounded-[5px] shrink-0 overflow-hidden flex items-center justify-center shadow-[inset_-2px_0_4px_rgba(0,0,0,0.25)]"
-          style={data.coverData ? undefined : { backgroundColor: getPlaceholderColor(data.title) }}
+          style={
+            data.coverData ? undefined
+            : isTranscript ? { backgroundColor: '#0d9488' }
+            : { backgroundColor: getPlaceholderColor(data.title) }
+          }
         >
           {data.coverData ? (
             <img src={data.coverData} alt="" className="w-full h-full object-cover" />
+          ) : isTranscript ? (
+            <Video className="w-4 h-4 text-white" />
           ) : (
             <span className="text-white text-[13px] font-bold select-none">{data.title[0]}</span>
           )}

@@ -10,7 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useBookStore } from '@/stores/bookStore';
-import { pickBookFiles } from '@/services/fileService';
+import { pickBookFiles, isSupportedImportPath, getExtension } from '@/services/fileService';
 
 interface ImportModalProps {
   open: boolean;
@@ -49,7 +49,15 @@ export function ImportModal({ open, onOpenChange }: ImportModalProps) {
   }, []);
 
   const handleFileImport = useCallback(async () => {
-    const sources = await pickBookFiles();
+    const picked = await pickBookFiles();
+    if (!picked.length) return;
+    // 冷门容器（mkv/webm 等）兜底：原生对话框已按扩展名过滤，但浏览器 accept 非强制/未来拖拽可能混入 → 拦下并提示
+    const unsupported = picked.filter(s => !isSupportedImportPath(s.path));
+    if (unsupported.length) {
+      const exts = [...new Set(unsupported.map(s => '.' + getExtension(s.path)))].join('、');
+      toast.error(`暂不支持该格式（${exts}），目前支持 epub/pdf 与 mp4/mov/m4a/mp3/wav`);
+    }
+    const sources = picked.filter(s => isSupportedImportPath(s.path));
     if (!sources.length) return;
     setLoading(true);
     try {
@@ -164,13 +172,15 @@ export function ImportModal({ open, onOpenChange }: ImportModalProps) {
               </div>
               <div className="flex flex-col items-center gap-1">
                 <p className="text-sm font-medium text-foreground">点击选择文件</p>
-                <div className="flex items-center gap-1.5">
-                  <span className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                    EPUB
-                  </span>
-                  <span className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                    PDF
-                  </span>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {['EPUB', 'PDF', 'MP4', 'MOV', 'MP3'].map(fmt => (
+                    <span
+                      key={fmt}
+                      className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                    >
+                      {fmt}
+                    </span>
+                  ))}
                 </div>
               </div>
             </button>

@@ -20,6 +20,7 @@ interface BookRow {
   language: string;
   cover_data: string | null;
   format: string;
+  media_path: string | null;
   total_chars: number | null;
   toc: string | null;
   created_at: number;
@@ -56,6 +57,7 @@ function toBook(row: BookRow, progress?: ProgressRow): Book {
     language: row.language,
     coverData: row.cover_data ?? undefined,
     format: row.format as Book['format'],
+    mediaPath: row.media_path ?? undefined,
     totalChars: row.total_chars ?? undefined,
     toc: row.toc ? JSON.parse(row.toc) : undefined,
     createdAt: row.created_at,
@@ -95,7 +97,7 @@ export async function getAllBooks(): Promise<Book[]> {
   const db = await getDb();
   const [books, progresses] = await Promise.all([
     db.select<BookRow[]>(
-      'SELECT id, file_path, title, author, language, cover_data, format, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source FROM books ORDER BY created_at DESC',
+      'SELECT id, file_path, title, author, language, cover_data, format, media_path, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source FROM books ORDER BY created_at DESC',
     ),
     db.select<ProgressRow[]>('SELECT * FROM reading_progress'),
   ]);
@@ -139,10 +141,10 @@ export async function importBook(
     const db = await getDb();
     await db.execute(
       `INSERT INTO books
-         (id, file_path, title, author, language, cover_data, format, toc, created_at, source_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [id, filePath, title, parsed.author, parsed.language,
-       parsed.coverData, parsed.format, JSON.stringify(parsed.toc), now, sourceUrl]
+       parsed.coverData, parsed.format, parsed.mediaPath ?? null, JSON.stringify(parsed.toc), now, sourceUrl]
     );
 
     // ── 轻量 AI 触发策略（BEV-189 一段式）──────────────────────────────────
@@ -228,6 +230,7 @@ export async function importBook(
     id, file_path: filePath, title,
     author: parsed.author, language: parsed.language,
     cover_data: parsed.coverData, format: parsed.format,
+    media_path: parsed.mediaPath ?? null,
     total_chars: null, toc: JSON.stringify(parsed.toc), created_at: now,
     ai_summary: null, tags: null, topic_id: null, topic_source: null,
   });

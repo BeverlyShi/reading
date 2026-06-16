@@ -19,7 +19,9 @@ export interface Book {
   author: string;
   language: string;
   coverData?: string;
-  format: 'epub' | 'pdf' | 'article';
+  format: 'epub' | 'pdf' | 'article' | 'transcript';
+  /** 视频/音频转写（BEV-209/transcript）：原媒体文件路径，仅引用、不复制进 App */
+  mediaPath?: string;
   totalChars?: number;
   toc?: TocItem[];
   createdAt: number;
