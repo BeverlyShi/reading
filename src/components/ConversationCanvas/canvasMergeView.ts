@@ -6,7 +6,7 @@
  * 纯函数、不碰 DB、不改底层节点（软合并随时可拆）——便于单测，UI 只管照着渲染。
  */
 
-import type { CanvasNode, CanvasCluster, Section } from '@/services/canvasService';
+import type { CanvasNode, CanvasCluster, Section, CanvasEdge } from '@/services/canvasService';
 
 /** 合并组成员（来源列表用） */
 export interface MergeMember {
@@ -44,6 +44,8 @@ export interface FoldResult {
   renderNodes: CanvasNode[];
   /** 主卡 id → 合并元数据（仅 ×N≥2 的组才有） */
   metaByPrimary: Map<string, MergeMeta>;
+  /** 被折叠成员 id → 其合并组主卡 id（仅 ×N≥2 的组；主卡自身也映射到自身）。供连线重定向（BEV-224）。 */
+  primaryByMember: Map<string, string>;
 }
 
 /** 簇（=出生批次）按 createdAt 升序编号：clusterId → 第几次（1 起）。 */
@@ -120,6 +122,7 @@ export function foldMergeGroups(
   const foldedIds = new Set<string>();      // 被折叠（隐去或当主）的节点 id
   const primaryByGroup = new Map<string, CanvasNode>();
   const metaByPrimary = new Map<string, MergeMeta>();
+  const primaryByMember = new Map<string, string>(); // 成员 id → 主卡 id（BEV-224 连线重定向）
 
   for (const [gid, members] of groups) {
     if (members.length < 2) continue; // 单成员组不算合并，按独立渲染
@@ -127,7 +130,7 @@ export function foldMergeGroups(
     const sorted = [...members].sort((a, b) => ordOf(a) - ordOf(b) || a.createdAt - b.createdAt);
     const primary = members.find(n => n.mergeIsPrimary) ?? sorted[0];
     primaryByGroup.set(gid, primary);
-    members.forEach(n => foldedIds.add(n.id));
+    members.forEach(n => { foldedIds.add(n.id); primaryByMember.set(n.id, primary.id); });
 
     // 来源书解析 + 同书消歧（BEV-221）：先数每本书贡献几段，再按出生序给同书成员排「·第k次」
     const srcBookOf = (n: CanvasNode) => sourceBookByCluster.get(n.birthBatchId ?? '') ?? null;
@@ -158,5 +161,53 @@ export function foldMergeGroups(
   const renderNodes = nodes.filter(n => !foldedIds.has(n.id));
   for (const primary of primaryByGroup.values()) renderNodes.push(primary);
 
-  return { renderNodes, metaByPrimary };
+  return { renderNodes, metaByPrimary, primaryByMember };
+}
+
+/** 连线随合并走（BEV-224）后的一条边：保留原 edge（供样式/箭头/类型判定），附重定向后的端点与是否显示标签。 */
+export interface RedirectedEdge {
+  edge: CanvasEdge;
+  /** 重定向后的起点 id（指向已折叠副卡的端点会被改写到其合并组主卡） */
+  source: string;
+  /** 重定向后的终点 id */
+  target: string;
+  /** 同终点 + 同关系的多条边里，仅一条显示标签（合并标签，避免叠成一坨） */
+  showLabel: boolean;
+}
+
+/**
+ * 连线随合并走（BEV-224）：把指向「已折叠副卡」的边两端重定向到其合并组主卡，并清理因此产生的噪音。
+ * 纯函数，不碰 DB / React Flow：
+ *  · 重定向：source/target 经 primaryByMember 映射（簇端点不在 map 里，天然不动）；
+ *  · 去自环：两端落到同一主卡 → 丢弃；
+ *  · 去重复线：同 起点|终点|关系类型 只留第一条；
+ *  · 合并标签：仅对「两端皆 node 且有关系类型」的边，按 终点|关系类型 只让第一条 showLabel=true，
+ *    其余 false；anchor 边（type=null）/ 簇朴素线一律 showLabel=true，绝不抑制用户手填标签。
+ */
+export function redirectEdgesToPrimary(
+  edges: CanvasEdge[],
+  primaryByMember: Map<string, string>,
+): RedirectedEdge[] {
+  const out: RedirectedEdge[] = [];
+  const seenEdge = new Set<string>();   // 起点|终点|关系类型 → 去重复线
+  const seenLabel = new Set<string>();  // 终点|关系类型 → 合并标签
+  for (const e of edges) {
+    const source = primaryByMember.get(e.sourceNodeId) ?? e.sourceNodeId;
+    const target = primaryByMember.get(e.targetNodeId) ?? e.targetNodeId;
+    if (source === target) continue; // 自环（两端被合进同一主卡）
+    const rel = e.relationshipType ?? '';
+    const edgeKey = `${source}|${target}|${rel}`;
+    if (seenEdge.has(edgeKey)) continue; // 重复线
+    seenEdge.add(edgeKey);
+
+    const typed = e.sourceKind === 'node' && e.targetKind === 'node' && e.relationshipType != null;
+    let showLabel = true;
+    if (typed) {
+      const labelKey = `${target}|${rel}`;
+      showLabel = !seenLabel.has(labelKey);
+      seenLabel.add(labelKey);
+    }
+    out.push({ edge: e, source, target, showLabel });
+  }
+  return out;
 }

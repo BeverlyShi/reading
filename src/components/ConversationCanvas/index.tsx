@@ -47,7 +47,7 @@ import { Button } from '@/components/ui/button';
 import { Trash2, Plus, BoxSelect, Combine } from 'lucide-react';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
-import { foldMergeGroups } from './canvasMergeView';
+import { foldMergeGroups, redirectEdgesToPrimary } from './canvasMergeView';
 import { MergeReviewPanel } from './MergeReviewPanel';
 import { ContentNodeComp, type ContentRFNode } from './ContentNode';
 import { PendingClusterBoxComp } from './PendingClusterBox';
@@ -250,7 +250,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   // 下游所有「按 nodes 渲染」改用 foldedNodes；nodeById 仍用全量 nodes（点击/查找需含被折叠的副卡）。
   // BEV-221：bookId→书名，喂合并卡来源标签显「来自《书名》」（书名取自已加载的 allBooks）
   const bookTitleById = useMemo(() => new Map(allBooks.map(b => [b.id, b.title])), [allBooks]);
-  const { renderNodes: foldedNodes, metaByPrimary } = useMemo(
+  const { renderNodes: foldedNodes, metaByPrimary, primaryByMember } = useMemo(
     () => foldMergeGroups(nodes, clusters, new Map(Object.entries(mergeDups)), bookTitleById),
     [nodes, clusters, mergeDups, bookTitleById],
   );
@@ -743,6 +743,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
     const children: CanvasRFNode[] = [];
 
     clusters.forEach((cluster, i) => {
+      // BEV-224：成员被合并合空成 0 卡的簇不渲染盒子（成员都折叠进了别处的主卡），避免空盒残留
+      if (!foldedNodes.some(n => n.clusterId === cluster.id)) return;
       const box = clusterBoxes.get(cluster.id)!;
       const origin = staggerPosition(cluster, i);
       // group 位置吸收 offset，使子节点绝对位置 = 簇原点 + 子节点原始相对坐标（与 minX 无关，重开不漂移）
@@ -901,15 +903,16 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, activeContentBookId, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
 
   const rfEdges: Edge[] = useMemo(() => {
-    const list: Edge[] = edges.map(e => {
+    // BEV-224：连线随合并走——指向已折叠副卡的边重定向到主卡 + 去自环/去重复线 + 合并标签
+    const list: Edge[] = redirectEdgesToPrimary(edges, primaryByMember).map(({ edge: e, source, target, showLabel }) => {
       // BEV-154：簇连线（任一端 kind=cluster）→ 中性「朴素线」：虚线、无箭头、无关系色，
       // label 仅在用户手填后显示。须先于 anchor 判定（簇线 relationshipType 也为 null）。
       if (e.sourceKind === 'cluster' || e.targetKind === 'cluster') {
         return {
           id: e.id,
-          source: e.sourceNodeId,
-          target: e.targetNodeId,
-          label: e.relationshipLabel?.trim() || undefined,
+          source,
+          target,
+          label: showLabel ? (e.relationshipLabel?.trim() || undefined) : undefined,
           labelStyle: { fontSize: 10, fill: 'var(--canvas-edge)' },
           labelBgStyle: { fill: 'var(--canvas-bg)', stroke: 'var(--canvas-bd)' },
           labelBgPadding: [4, 2] as [number, number],
@@ -923,9 +926,9 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
       const color = isAnchor ? 'var(--anchor)' : 'var(--canvas-edge)';
       return {
         id: e.id,
-        source: e.sourceNodeId,
-        target: e.targetNodeId,
-        label: e.relationshipLabel ?? undefined,
+        source,
+        target,
+        label: showLabel ? (e.relationshipLabel ?? undefined) : undefined,
         labelStyle: { fontSize: 10, fill: color },
         // 标签底匹配画布底（方案 3），暗色下不残留白底块
         labelBgStyle: { fill: 'var(--canvas-bg)', stroke: 'var(--canvas-bd)' },
@@ -955,7 +958,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
       });
     }
     return list;
-  }, [edges, pendingEdge]);
+  }, [edges, pendingEdge, primaryByMember]);
 
   // ── 拖拽落库 ─────────────────────────────────────────────────────────────
   const onNodeDragStop: OnNodeDrag = useCallback((_e, node) => {

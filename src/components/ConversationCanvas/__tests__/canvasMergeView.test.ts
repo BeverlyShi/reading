@@ -6,10 +6,21 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { buildBatchOrdinals, fuseSections, foldMergeGroups, type MergeMember } from '../canvasMergeView';
-import type { CanvasNode, CanvasCluster, Section } from '@/services/canvasService';
+import { buildBatchOrdinals, fuseSections, foldMergeGroups, redirectEdgesToPrimary, type MergeMember } from '../canvasMergeView';
+import type { CanvasNode, CanvasCluster, Section, CanvasEdge, RelationshipType, EndpointKind } from '@/services/canvasService';
 
 const sec = (title: string, body: string): Section => ({ type: 'text', title, body });
+
+const edge = (
+  id: string, source: string, target: string,
+  opts: { type?: RelationshipType | null; label?: string | null; sk?: EndpointKind; tk?: EndpointKind } = {},
+): CanvasEdge => ({
+  id, bookId: 'b', projectId: null, sourceNodeId: source, targetNodeId: target,
+  sourceKind: opts.sk ?? 'node', targetKind: opts.tk ?? 'node',
+  relationshipLabel: opts.label ?? '构成递进',
+  relationshipType: opts.type === undefined ? 'composed_of' : opts.type,
+  evidenceQuote: null, edgeSource: 'batch', createdAt: 0,
+});
 
 const node = (
   id: string, label: string,
@@ -118,5 +129,66 @@ describe('foldMergeGroups · 来源标签「来自《书名》」（BEV-221）',
 
     expect(meta.fused.map(f => f.sourceTag)).toEqual([null, '来自第2次']);
     expect(meta.members.map(m => m.sourceBookTitle)).toEqual([null, null]);
+  });
+});
+
+describe('foldMergeGroups · primaryByMember（BEV-224 连线重定向用）', () => {
+  it('×N≥2 组：全部成员映射到主卡（主→自身）；单成员组 / 独立节点不计入', () => {
+    const p = node('p', '多巴胺', { batch: 'c1', group: 'g1', primary: true, createdAt: 1 });
+    const s = node('s', 'dopamine', { batch: 'c2', group: 'g1', createdAt: 2 });
+    const lone = node('lone', 'x', { batch: 'c1', group: 'g3', primary: true });
+    const standalone = node('z', '血清素', { batch: 'c1', createdAt: 3 });
+    const { primaryByMember } = foldMergeGroups(
+      [p, s, lone, standalone], [cluster('c1', 100), cluster('c2', 200)], new Map(),
+    );
+
+    expect(primaryByMember.get('p')).toBe('p'); // 主 → 自身
+    expect(primaryByMember.get('s')).toBe('p'); // 副 → 主
+    expect(primaryByMember.has('lone')).toBe(false); // 单成员组不折叠
+    expect(primaryByMember.has('z')).toBe(false);    // 独立节点
+  });
+});
+
+describe('redirectEdgesToPrimary（BEV-224 连线随合并走）', () => {
+  // s 并入 p、s2 并入 p2（主卡映射到自身）
+  const pm = new Map([['s', 'p'], ['p', 'p'], ['s2', 'p2'], ['p2', 'p2']]);
+
+  it('指向副卡的边 → 终点改写到主卡', () => {
+    const out = redirectEdgesToPrimary([edge('e1', 'x', 's')], pm);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ source: 'x', target: 'p', showLabel: true });
+  });
+
+  it('同组两成员间的边 → 自环被丢', () => {
+    const out = redirectEdgesToPrimary([edge('e1', 'p', 's')], pm); // 两端都落到 p
+    expect(out).toHaveLength(0);
+  });
+
+  it('重定向后同 起点|终点|关系类型 → 只留第一条', () => {
+    const out = redirectEdgesToPrimary([edge('e1', 'x', 's'), edge('e2', 'x', 'p')], pm); // 都 → x→p composed_of
+    expect(out).toHaveLength(1);
+    expect(out[0].edge.id).toBe('e1');
+  });
+
+  it('三条不同起点、同终点同关系 → 仅第一条 showLabel（合并标签）', () => {
+    const out = redirectEdgesToPrimary(
+      [edge('e1', 'a', 's'), edge('e2', 'b', 's'), edge('e3', 'c', 's')], pm,
+    );
+    expect(out.map(o => o.target)).toEqual(['p', 'p', 'p']);
+    expect(out.map(o => o.showLabel)).toEqual([true, false, false]);
+  });
+
+  it('anchor 边（type=null）/ 簇朴素线 → 标签不被抑制', () => {
+    const out = redirectEdgesToPrimary([
+      edge('a1', 'a', 's', { type: null }),
+      edge('a2', 'b', 's', { type: null }),
+      edge('k1', 'kc', 's', { sk: 'cluster' }),
+    ], pm);
+    expect(out.map(o => o.showLabel)).toEqual([true, true, true]);
+  });
+
+  it('空 map → 原样透传', () => {
+    const out = redirectEdgesToPrimary([edge('e1', 'a', 'b')], new Map());
+    expect(out[0]).toMatchObject({ source: 'a', target: 'b', showLabel: true });
   });
 });
