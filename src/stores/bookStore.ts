@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import * as svc from '@/services/bookService';
 import { isTauri } from '@/services/env';
 import { startTranscription } from '@/services/transcriptionService';
+import { indexTranscriptForRag } from '@/services/transcriptIndexService';
 import { enqueueLightweightAi, getSeedTextForBook, type LightweightAiResult } from '@/services/lightweightAiService';
 import { deriveProgress, type TranscribeView } from '@/stores/transcribeProgress';
 import type { ParseSource } from '@/services/parsers/base';
@@ -230,6 +231,8 @@ export const useBookStore = create<BookStore>((set, get) => ({
         set(s => ({ classifyingIds: new Set(s.classifyingIds).add(id) }));
         enqueueLightweightAi(id, seed, (bid, data) => get().applyClassifyResult(bid, data));
       }
+      // BEV-218③：并入 RAG 管线（后台、不阻塞）——AI 面板可检索/引用转写时间块
+      void indexTranscriptForRag(id).catch(err => console.warn('[transcript index]', err));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error('[transcription]', err);

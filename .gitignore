@@ -16,6 +16,7 @@ dist-ssr
 .claude/settings.local.json
 
 # Local env overrides (contain secrets, never commit)
+.env
 .env.development
 .env.local
 .env.*.local

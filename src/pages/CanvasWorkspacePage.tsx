@@ -18,6 +18,7 @@ import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
 import { ReaderPage } from '@/pages/ReaderPage';
 import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
+import { extractBlockToCanvas } from '@/services/transcriptExtractService';
 import { ResizeHandle } from '@/components/ResizeHandle';
 import { PANEL_DEFAULT } from '@/stores/panelWidthStore';
 import { useBookStore } from '@/stores/bookStore';
@@ -248,6 +249,12 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
                   bookId={openBookId}
                   embedded
                   onClose={isBookLens ? onBack : () => setOpenBookId(null)}
+                  onExtractBlock={block => {
+                    const vb = allBooks.find(x => x.id === openBookId);
+                    void extractBlockToCanvas(scope, openBookId, vb?.title ?? '视频', block)
+                      .then(() => toast.success('已提炼到画布'))
+                      .catch(e => toast.error(e instanceof Error ? e.message : '提炼失败'));
+                  }}
                 />
               ) : (
                 <ReaderPage
