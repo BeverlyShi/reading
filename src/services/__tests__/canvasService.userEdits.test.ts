@@ -13,7 +13,7 @@ import { messageClusterHasUserEdits } from '../canvasService';
 import type { CanvasCluster, CanvasNode } from '../canvasService';
 
 const cluster = (id: string, sourceMessageId: string | null): CanvasCluster => ({
-  id, bookId: 'b', projectId: null, sourceMessageId, sourceQuote: null, title: null,
+  id, bookId: 'b', projectId: null, sourceBookId: 'b', sourceMessageId, sourceQuote: null, title: null,
   clusterSource: 'ai', positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
 });
 

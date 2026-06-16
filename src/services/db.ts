@@ -873,6 +873,22 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_canvas_merge_sugg_book ON canvas_merge_suggestions(book_id, status);
     `,
   },
+  {
+    // v28: 主题去重·来源固化（BEV-207 / 子任务① BEV-219）。簇记住「这次提炼来自哪本书」。
+    // 与锚点（book_id/project_id 多态）正交：project 锚簇 book_id 为空，但 source_book_id 仍指向
+    // 产出它的那本书 —— 跨书合并卡的副卡才能显示「来自《书名》」(BEV-221) + 去重溯源。
+    // 存量回填：source_message_id → ai_conversations.book_id；源对话已随书删除则追不到、留空（容忍）。
+    version: 28,
+    sql: `
+      ALTER TABLE canvas_clusters ADD COLUMN source_book_id TEXT;
+      UPDATE canvas_clusters
+         SET source_book_id = (
+           SELECT book_id FROM ai_conversations WHERE ai_conversations.id = canvas_clusters.source_message_id
+         )
+       WHERE source_book_id IS NULL AND source_message_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_canvas_clusters_source_book ON canvas_clusters(source_book_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

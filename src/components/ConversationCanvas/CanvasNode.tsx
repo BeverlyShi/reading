@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import type { NodeDetail, Section } from '@/services/canvasService';
 import type { MergeMember, FusedSection } from './canvasMergeView';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 export interface CanvasNodeData {
   label: string;
@@ -387,42 +388,41 @@ function NodeTools({ id, onAsk, onDelete }: { id: string; onAsk?: (id: string) =
 }
 
 // ×N 角标 + 来源列表浮层（BEV-204）：点角标展开成员（主标记 / 来自第几次 / 设为主 / 拆出）
+// 浮层走 Base UI Popover（Portal 渲染），避免被卡片内层 overflow-hidden 容器裁切（BEV-207）。
 function MergeBadge({ count, members, onUnmerge, onSetPrimary }: {
   count: number; members: MergeMember[];
   onUnmerge?: (id: string) => void; onSetPrimary?: (id: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
   return (
-    <div className="relative flex-none">
-      <button
-        type="button" title={`这个概念合并了 ${count} 张卡`}
+    <Popover>
+      <PopoverTrigger
+        title={`这个概念合并了 ${count} 张卡`}
         onPointerDown={e => e.stopPropagation()}
-        onClick={e => { e.stopPropagation(); setOpen(o => !o); }}
-        className="nodrag flex items-center gap-0.5 rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--canvas-chip-tx)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
-      ><Layers className="h-2.5 w-2.5 text-[var(--canvas-accent)]" /> ×{count}</button>
-      {open && (
-        <div
-          className="nodrag absolute right-0 top-full z-[1100] mt-1 w-56 rounded-lg border border-[var(--canvas-node-bd)] bg-[var(--canvas-node)] p-1.5 shadow-[var(--canvas-shadow-lg)]"
-          onPointerDown={e => e.stopPropagation()}
-        >
-          <div className="px-1.5 pb-1 pt-0.5 text-[10px] font-medium text-[var(--canvas-sum)]">这个概念出现在 {count} 处</div>
-          {members.map(m => (
-            <div key={m.id} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] hover:bg-[var(--canvas-chip-bg)]">
-              <span className="min-w-0 flex-1 truncate text-[var(--canvas-body)]" title={m.label}>{m.label}</span>
-              {m.isPrimary
-                ? <span className="flex-none rounded bg-[var(--canvas-accent-tint)] px-1 text-[9px] font-semibold text-[var(--canvas-accent-title)]">主</span>
-                : <span className="flex-none text-[9px] text-[var(--canvas-sum)]">{m.batchOrdinal > 0 ? `第${m.batchOrdinal}次` : ''}</span>}
-              {!m.isPrimary && onSetPrimary && (
-                <button type="button" onClick={e => { e.stopPropagation(); onSetPrimary(m.id); }} className="flex-none rounded px-1 text-[10px] text-[var(--canvas-accent-title)] hover:underline">设为主</button>
-              )}
-              {!m.isPrimary && onUnmerge && (
-                <button type="button" onClick={e => { e.stopPropagation(); onUnmerge(m.id); }} className="flex-none rounded px-1 text-[10px] text-[var(--canvas-sum)] hover:text-destructive">拆出</button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+        onClick={e => e.stopPropagation()}
+        className="nodrag flex flex-none items-center gap-0.5 rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--canvas-chip-tx)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
+      ><Layers className="h-2.5 w-2.5 text-[var(--canvas-accent)]" /> ×{count}</PopoverTrigger>
+      <PopoverContent
+        align="end" sideOffset={4}
+        onPointerDown={e => e.stopPropagation()}
+        className="nodrag w-56 rounded-lg border-[var(--canvas-node-bd)] bg-[var(--canvas-node)] p-1.5 shadow-[var(--canvas-shadow-lg)] backdrop-blur-none"
+      >
+        <div className="px-1.5 pb-1 pt-0.5 text-[10px] font-medium text-[var(--canvas-sum)]">这个概念出现在 {count} 处</div>
+        {members.map(m => (
+          <div key={m.id} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] hover:bg-[var(--canvas-chip-bg)]">
+            <span className="min-w-0 flex-1 truncate text-[var(--canvas-body)]" title={m.label}>{m.label}</span>
+            {m.isPrimary
+              ? <span className="flex-none rounded bg-[var(--canvas-accent-tint)] px-1 text-[9px] font-semibold text-[var(--canvas-accent-title)]">主</span>
+              : <span className="flex-none max-w-[7rem] truncate text-[9px] text-[var(--canvas-sum)]" title={m.sourceBookTitle ? `《${m.sourceBookTitle}》` : undefined}>{m.sourceBookTitle ? `《${m.sourceBookTitle}》` : (m.batchOrdinal > 0 ? `第${m.batchOrdinal}次` : '')}</span>}
+            {!m.isPrimary && onSetPrimary && (
+              <button type="button" onClick={e => { e.stopPropagation(); onSetPrimary(m.id); }} className="flex-none rounded px-1 text-[10px] text-[var(--canvas-accent-title)] hover:underline">设为主</button>
+            )}
+            {!m.isPrimary && onUnmerge && (
+              <button type="button" onClick={e => { e.stopPropagation(); onUnmerge(m.id); }} className="flex-none rounded px-1 text-[10px] text-[var(--canvas-sum)] hover:text-destructive">拆出</button>
+            )}
+          </div>
+        ))}
+      </PopoverContent>
+    </Popover>
   );
 }
 
