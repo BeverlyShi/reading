@@ -288,27 +288,66 @@ export async function runDedupForNodes(newNodeIds: string[], deps: DedupDeps = {
     const pool = poolByAnchor.get(key) ?? [];
     const vecById = vecByAnchor.get(key) ?? new Map<string, number[]>();
     const cands = unionRecall(node, pool, vecById); // 关键词 ∪ 向量
-    if (cands.length === 0) continue;
+    await dedupeOneAgainstPool(db, node, pool, cands, judge, outcome);
+  }
+  return outcome;
+}
 
-    let firstFacet: { cand: CanvasNode; dupBlocks: number[] } | null = null;
-    let handled = false;
-    for (const cand of cands) {
-      const { verdict, dupBlocks } = await judge(cand, node);
-      const action = decideGate(verdict, cand.label, node.label);
-      if (action === 'silent_merge' || action === 'confirm_merge') {
-        await applyDuplicate(db, node, cand, pool, action, dupBlocks, outcome);
-        handled = true;
-        break; // 一个新卡命中一处重复即收口，不再继续比对
-      }
-      if (action === 'mark' && !firstFacet) firstFacet = { cand, dupBlocks };
+/**
+ * 对单张卡跑「判定 → 闸门 → 合并 / 建议」：逐个候选试，命中 silent/confirm 即合并 / 写确认建议并收口；
+ * 否则若有 facet 命中写一条侧面标记。增量去重(runDedupForNodes)与回扫(runDedupForExistingProject)共用一条路径。
+ */
+async function dedupeOneAgainstPool(
+  db: DbLike, node: CanvasNode, pool: CanvasNode[], cands: CanvasNode[],
+  judge: (primary: CanvasNode, candidate: CanvasNode) => Promise<JudgeResult>,
+  outcome: DedupOutcome,
+): Promise<void> {
+  if (cands.length === 0) return;
+  let firstFacet: { cand: CanvasNode; dupBlocks: number[] } | null = null;
+  let handled = false;
+  for (const cand of cands) {
+    const { verdict, dupBlocks } = await judge(cand, node);
+    const action = decideGate(verdict, cand.label, node.label);
+    if (action === 'silent_merge' || action === 'confirm_merge') {
+      await applyDuplicate(db, node, cand, pool, action, dupBlocks, outcome);
+      handled = true;
+      break; // 一处重复即收口，不再继续比对
     }
-    if (!handled && firstFacet) {
-      await insertSuggestion(db, {
-        node, existing: firstFacet.cand, verdict: 'facet', action: 'mark',
-        status: 'pending', mergeGroupId: null, dupBlocks: firstFacet.dupBlocks,
-      });
-      outcome.pending++;
-    }
+    if (action === 'mark' && !firstFacet) firstFacet = { cand, dupBlocks };
+  }
+  if (!handled && firstFacet) {
+    await insertSuggestion(db, {
+      node, existing: firstFacet.cand, verdict: 'facet', action: 'mark',
+      status: 'pending', mergeGroupId: null, dupBlocks: firstFacet.dupBlocks,
+    });
+    outcome.pending++;
+  }
+}
+
+/**
+ * 对一个项目（主题全景）的已有概念卡跑一遍去重（手动「整理重复」入口，BEV-222）。
+ * 新→旧逐张比「更早的卡」：命中并入更早者（主=先到，与增量去重一致）；
+ * 跳过已在合并组的卡 → 幂等（重复点不再合并、不刷建议、不拆已成组）。
+ */
+export async function runDedupForExistingProject(projectId: string, deps: DedupDeps = {}): Promise<DedupOutcome> {
+  const outcome: DedupOutcome = { silentMerged: 0, pending: 0, autoMerges: [] };
+  if (!isTauri()) return outcome;
+  const judge = deps.judge ?? judgeDuplicate;
+  const embed = deps.embed ?? defaultEmbed;
+  const db = await getDb();
+
+  const pool = await loadProjectConceptNodes(projectId);
+  if (pool.length < 2) return outcome;
+  const vecById = await computeVectors(pool, embed);
+
+  // 新→旧：每张未成组卡跟「更早的卡」比，命中并入更早者（最早卡 primaryOf 恒为自身，主卡判定不受池快照滞后影响）
+  const ordered = [...pool].sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
+  for (const node of ordered) {
+    if (node.mergeGroupId) continue; // 已去过重 → 跳过（幂等）
+    const older = pool.filter(p =>
+      p.createdAt < node.createdAt || (p.createdAt === node.createdAt && p.id < node.id));
+    const cands = unionRecall(node, older, vecById);
+    await dedupeOneAgainstPool(db, node, pool, cands, judge, outcome);
   }
   return outcome;
 }

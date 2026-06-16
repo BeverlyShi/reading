@@ -44,7 +44,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Trash2, Plus, BoxSelect } from 'lucide-react';
+import { Trash2, Plus, BoxSelect, Combine } from 'lucide-react';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
 import { foldMergeGroups } from './canvasMergeView';
@@ -60,6 +60,7 @@ import {
 } from './canvasLayout';
 import { REL_LABEL_CN, getClusterMergeImpact, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type RelationshipType } from '@/services/canvasService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
+import { runDedupForExistingProject } from '@/services/canvasDedupService';
 import { getCanvasSkipDeleteConfirm, saveCanvasSkipDeleteConfirm } from '@/services/bookService';
 
 const NODE_TYPES: NodeTypes = {
@@ -145,6 +146,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   );
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  // BEV-222「整理重复」：项目镜头手动回扫去重的进行态（防重入 + 按钮文案）
+  const [rescanning, setRescanning] = useState(false);
   // BEV-205：删本批次后会「降级保留」的跨批次合并卡标题（删前算好，供确认弹窗提示）
   const [pendingDeleteImpact, setPendingDeleteImpact] = useState<string[]>([]);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -262,6 +265,28 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
     }
     return m;
   }, [pendingSuggestions]);
+
+  // BEV-222「整理重复」：对当前主题已有概念卡跑一遍去重（仅项目镜头）。跑完刷新画布 + 汇总 toast。
+  // 待确认建议经 loadScope 进 store → 现成 MergeReviewPanel 自动浮出；静默合并的卡可在卡上「拆出」撤销。
+  const handleRescanDuplicates = useCallback(async () => {
+    if (scope.kind !== 'project' || rescanning) return;
+    setRescanning(true);
+    try {
+      const o = await runDedupForExistingProject(scope.id);
+      await loadScope(scope); // 刷新：折叠新合并 + 载入待确认建议
+      if (!o.silentMerged && !o.pending) {
+        toast('没有发现重复');
+      } else {
+        const parts = [o.silentMerged && `合并 ${o.silentMerged} 处`, o.pending && `${o.pending} 处待确认`].filter(Boolean);
+        toast(`整理完成：${parts.join('，')}`);
+      }
+    } catch (e) {
+      console.warn('[canvas] 整理重复失败:', e);
+      toast('整理失败，请重试');
+    } finally {
+      setRescanning(false);
+    }
+  }, [scope, rescanning, loadScope]);
 
   // S3：展开/收起富节点（多开；纯前端 state，不落库、不触发整图重排——浮起语义）
   const handleToggleExpand = useCallback((nodeId: string) => {
@@ -1144,6 +1169,19 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
           >
             <BoxSelect className="h-3.5 w-3.5" /> 框选
           </Button>
+          {/* BEV-222：项目镜头「整理重复」——对主题已有概念卡跑一遍去重，合并重复 / 标出待确认 */}
+          {scope.kind === 'project' && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 rounded-lg bg-background/90 shadow-sm backdrop-blur"
+              disabled={rescanning}
+              onClick={handleRescanDuplicates}
+              title="对本主题已有概念卡跑一遍去重：重复的自动合并、疑似的列出待确认"
+            >
+              <Combine className="h-3.5 w-3.5" /> {rescanning ? '整理中…' : '整理重复'}
+            </Button>
+          )}
         </div>
       )}
 

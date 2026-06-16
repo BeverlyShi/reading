@@ -38,7 +38,7 @@ vi.mock('@tauri-apps/plugin-sql', async () => {
 import { getDb } from '../db';
 import { insertCluster, type CanvasCluster, type CanvasNode } from '../canvasService';
 import {
-  normalizeLabel, recallKeywordCandidates, decideGate, runDedupForNodes,
+  normalizeLabel, recallKeywordCandidates, decideGate, runDedupForNodes, runDedupForExistingProject,
   cosine, recallEmbedCandidates,
   type JudgeResult,
 } from '../canvasDedupService';
@@ -349,5 +349,66 @@ describe('runDedupForNodes · 向量召回', () => {
     expect(judge).not.toHaveBeenCalled(); // 无候选 → 不调模型
     expect(out).toMatchObject({ silentMerged: 0, pending: 0 });
     expect(await suggestions()).toHaveLength(0);
+  });
+});
+
+// ── 整理重复·存量回扫（BEV-222）──────────────────────────────────────────────────
+const noEmbed = async (): Promise<number[][]> => []; // 关键词模式，避免向量噪声
+
+describe('runDedupForExistingProject', () => {
+  it('合并存量重复：3 张同名卡 → 合 2 处、同组、最早者为主', async () => {
+    await seedProjectBatch('cA', 'nA', 'SpaceX供应链'); // 最早 → 主
+    await seedProjectBatch('cB', 'nB', 'SpaceX供应链');
+    await seedProjectBatch('cC', 'nC', 'SpaceX供应链'); // 最新
+    const out = await runDedupForExistingProject(PROJ, { judge: judgeAs('duplicate'), embed: noEmbed });
+
+    expect(out).toMatchObject({ silentMerged: 2, pending: 0 });
+    const [a, b, c] = [await rawNode('nA'), await rawNode('nB'), await rawNode('nC')];
+    expect(a.merge_is_primary).toBe(1);                 // 最早 nA 为主
+    expect(a.merge_group_id).toBeTruthy();
+    expect(b.merge_group_id).toBe(a.merge_group_id);
+    expect(c.merge_group_id).toBe(a.merge_group_id);
+  });
+
+  it('幂等：连跑两次，第二次零合并、零建议、组不变', async () => {
+    await seedProjectBatch('cA', 'nA', '可复用火箭');
+    await seedProjectBatch('cB', 'nB', '可复用火箭');
+    await runDedupForExistingProject(PROJ, { judge: judgeAs('duplicate'), embed: noEmbed });
+    const g1 = (await rawNode('nA')).merge_group_id;
+
+    const out2 = await runDedupForExistingProject(PROJ, { judge: judgeAs('duplicate'), embed: noEmbed });
+    expect(out2).toMatchObject({ silentMerged: 0, pending: 0 });
+    expect((await rawNode('nA')).merge_group_id).toBe(g1); // 组不变
+  });
+
+  it('混合：重复合并、无关卡不动', async () => {
+    await seedProjectBatch('cA', 'nA', '多巴胺');
+    await seedProjectBatch('cB', 'nB', '多巴胺');
+    await seedProjectBatch('cZ', 'nZ', '血清素'); // 无重复
+    const out = await runDedupForExistingProject(PROJ, { judge: judgeAs('duplicate'), embed: noEmbed });
+
+    expect(out.silentMerged).toBe(1);
+    expect((await rawNode('nB')).merge_group_id).toBe((await rawNode('nA')).merge_group_id);
+    expect((await rawNode('nZ')).merge_group_id).toBe(null); // 无关卡不动
+  });
+
+  it('别名（名字不全等）→ 待确认，不静默合', async () => {
+    await seedProjectBatch('cA', 'nA', '多巴胺');
+    await seedProjectBatch('cB', 'nB', '多巴胺（神经递质）');
+    const out = await runDedupForExistingProject(PROJ, { judge: judgeAs('duplicate'), embed: noEmbed });
+
+    expect(out).toMatchObject({ silentMerged: 0, pending: 1 });
+    expect((await rawNode('nB')).merge_group_id).toBe(null);
+    const [s] = await suggestions();
+    expect(s).toMatchObject({ action: 'confirm_merge', status: 'pending', project_id: PROJ });
+  });
+
+  it('不足两张 → 不调模型、全 0', async () => {
+    await seedProjectBatch('cA', 'nA', '多巴胺');
+    const judge = vi.fn(judgeAs('duplicate'));
+    const out = await runDedupForExistingProject(PROJ, { judge, embed: noEmbed });
+
+    expect(judge).not.toHaveBeenCalled();
+    expect(out).toMatchObject({ silentMerged: 0, pending: 0 });
   });
 });
