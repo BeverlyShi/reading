@@ -15,6 +15,12 @@ import type { TranscriptSegmentInput } from './transcriptReadService';
 export const TRANSCRIPT_CHAPTER_HREF = 'transcript';
 /** 合成时间码前缀（区别于 epub 的 epubcfi）——引用展示处据此把 cfi 还原为 mm:ss。 */
 export const TIME_CFI_PREFIX = 't:';
+/**
+ * 单个 chunk 字数上限——与 epub chunkingService 对齐（maxChunkChars: 1500）。
+ * 在「整句（转写句）边界」落刀：攒到加上下一句会超此上限就收口、开新块，绝不切断句子/时间点。
+ * 缺这道上限会切出超大块（实测 1.5 万字），超出向量模型输入而整批向量化失败 → 转写检索不到。
+ */
+const MAX_CHUNK_CHARS = 1500;
 
 export interface TranscriptChunkBundle {
   chapterChunk: {
@@ -45,20 +51,24 @@ export function buildTranscriptChunks(
   const paragraphChunks: ParagraphChunk[] = [];
   const sentences: Sentence[] = [];
 
-  let cur: { key: string; chunk: ParagraphChunk; parts: string[]; n: number } | null = null;
+  let cur: { key: string; chunk: ParagraphChunk; parts: string[]; chars: number; n: number } | null = null;
   let seq = 0;
   const closeChunk = () => {
     if (cur) {
       cur.chunk.text = cur.parts.join('');
       cur.chunk.charCount = cur.chunk.text.length;
+      cur = null;
     }
   };
 
   for (const s of segments) {
     const key = s.paragraph != null ? `p${s.paragraph}` : `s${s.idx}`;
     const txt = s.cleanText && s.cleanText.trim() ? s.cleanText : s.text;
-    if (!cur || cur.key !== key) {
+    // 收口条件：①段落变了；②当前块非空且再加这句会超字数上限（按整句落刀，不切断句子/时间点）
+    if (cur && (cur.key !== key || cur.chars + txt.length > MAX_CHUNK_CHARS)) {
       closeChunk();
+    }
+    if (!cur) {
       const chunk: ParagraphChunk = {
         id: `${chapterChunkId}:p${seq}`,
         bookId,
@@ -70,10 +80,11 @@ export function buildTranscriptChunks(
         seq,
       };
       paragraphChunks.push(chunk);
-      cur = { key, chunk, parts: [], n: 0 };
+      cur = { key, chunk, parts: [], chars: 0, n: 0 };
       seq += 1;
     }
     cur.parts.push(txt);
+    cur.chars += txt.length;
     cur.chunk.cfiEnd = `${TIME_CFI_PREFIX}${s.endMs}`;
     sentences.push({
       id: `${bookId}:s${s.idx}`,
@@ -141,4 +152,26 @@ export async function indexTranscriptForRag(bookId: string): Promise<void> {
     mounter.mountChapter(paragraphChunks);
     await mounter.finish();
   }
+}
+
+/**
+ * 安全网：转写「有句但向量没齐」（首次向量化失败 / 旧版超大块 / 网络波动）时后台重新索引一次；
+ * 已就绪则跳过。供转写阅读器打开时调用，自愈历史未向量化的转写，让 AI 能检索它。幂等、不阻塞。
+ */
+export async function ensureTranscriptIndexed(bookId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const rows = await db.select<Array<{ segs: number; chunks: number; embeds: number }>>(
+    `SELECT
+       (SELECT COUNT(*) FROM transcript_segments WHERE book_id = ?) AS segs,
+       (SELECT COUNT(*) FROM paragraph_chunks    WHERE book_id = ?) AS chunks,
+       (SELECT COUNT(*) FROM chunk_embeddings     WHERE book_id = ?) AS embeds`,
+    [bookId, bookId, bookId],
+  );
+  const segs = rows[0]?.segs ?? 0;
+  const chunks = rows[0]?.chunks ?? 0;
+  const embeds = rows[0]?.embeds ?? 0;
+  if (segs === 0) return; // 没转写句，无需索引
+  if (chunks > 0 && embeds >= chunks) return; // 块与向量齐备 → 已就绪
+  await indexTranscriptForRag(bookId); // 缺块或缺向量 → 重新索引（write_chapter_phase1 先删后插，幂等）
 }

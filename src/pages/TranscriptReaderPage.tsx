@@ -23,6 +23,7 @@ import {
   formatTimecode,
   type TranscriptBlock,
 } from '@/services/transcriptReadService';
+import { ensureTranscriptIndexed } from '@/services/transcriptIndexService';
 
 const VIDEO_EXTS = ['mp4', 'mov'];
 
@@ -171,6 +172,8 @@ export function TranscriptReaderPage({
       restoreMsRef.current = pos;
       setBlocks(bs);
     })();
+    // 安全网：缺向量的转写后台自愈（重切块 + 补向量），让 AI 能检索它；不阻塞阅读
+    void ensureTranscriptIndexed(bookId).catch(() => {});
     return () => { cancelled = true; };
   }, [bookId]);
 

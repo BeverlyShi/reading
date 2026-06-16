@@ -38,4 +38,21 @@ describe('buildTranscriptChunks · 转写 → 分块/句（合成时间码）', 
     expect(r.sentences).toEqual([]);
     expect(r.chapterChunk.cfiStart).toBeNull();
   });
+
+  it('超字数上限的大段落 → 在句子边界拆成多块，每块 ≤1500 且各带时间码', () => {
+    const big = 'x'.repeat(900); // 单句 900 字，同段两句即 1800 > 1500
+    const { paragraphChunks, sentences } = buildTranscriptChunks('bk1', 'v', [
+      seg(0, 0, 1000, big, 0),
+      seg(1, 1000, 2000, big, 0),
+      seg(2, 2000, 3000, big, 0),
+    ], 999);
+    expect(paragraphChunks.length).toBeGreaterThanOrEqual(2);
+    for (const c of paragraphChunks) expect(c.charCount).toBeLessThanOrEqual(1500);
+    // 拆出的块时间码接续：首块从 t:0 起，末块到 t:3000 止
+    expect(paragraphChunks[0].cfiStart).toBe('t:0');
+    expect(paragraphChunks[paragraphChunks.length - 1].cfiEnd).toBe('t:3000');
+    // 每句仍挂回各自所属块，句序不丢
+    expect(sentences).toHaveLength(3);
+    expect(new Set(sentences.map(s => s.chunkId)).size).toBe(paragraphChunks.length);
+  });
 });
