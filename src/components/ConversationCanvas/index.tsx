@@ -586,6 +586,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
     const clusterId = crypto.randomUUID();
     const cluster: CanvasCluster = {
       id: clusterId, ...anchor,
+      sourceBookId: null, // 用户框选自建簇无单一来源书（成员节点的来源由各自 birth_batch 追溯）
       sourceMessageId: null, sourceQuote: null,
       title: null, clusterSource: 'user',
       positionX: originX, positionY: originY, positionLocked: true,

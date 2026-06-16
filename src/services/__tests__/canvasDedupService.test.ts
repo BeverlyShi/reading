@@ -101,7 +101,7 @@ describe('decideGate', () => {
 const BOOK = 'book-dedup-1';
 let seq = 0;
 const mkCluster = (id: string): CanvasCluster => ({
-  id, bookId: BOOK, projectId: null, sourceMessageId: `msg-${id}`, sourceQuote: null,
+  id, bookId: BOOK, projectId: null, sourceBookId: BOOK, sourceMessageId: `msg-${id}`, sourceQuote: null,
   title: null, clusterSource: 'ai', positionX: 0, positionY: 0, positionLocked: false, createdAt: ++seq,
 });
 const mkNode = (id: string, clusterId: string, label: string): CanvasNode => ({

@@ -343,6 +343,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     const cluster: CanvasCluster = {
       id: clusterId,
       ...anchorIds,
+      // 来源固化（BEV-207）：无论锚书还是锚项目，这次提炼都来自当前正在读的书
+      sourceBookId: bookId,
       sourceMessageId: message.id,
       sourceQuote: message.content.slice(0, 500),
       title: final.title?.trim() || null, // 簇主题：QA 对提炼所得（BEV-153）；空则未命名

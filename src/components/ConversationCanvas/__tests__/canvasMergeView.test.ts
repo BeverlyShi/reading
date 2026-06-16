@@ -23,7 +23,7 @@ const node = (
 });
 
 const cluster = (id: string, createdAt: number): CanvasCluster => ({
-  id, bookId: 'b', projectId: null, sourceMessageId: null, sourceQuote: null,
+  id, bookId: 'b', projectId: null, sourceBookId: 'b', sourceMessageId: null, sourceQuote: null,
   title: null, clusterSource: 'ai', positionX: 0, positionY: 0, positionLocked: false, createdAt,
 });
 

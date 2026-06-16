@@ -71,6 +71,12 @@ export interface CanvasCluster {
   /** 锚点（多态）：book 锚簇填 bookId，project 锚簇（综合区）填 projectId，恰好一个非空 */
   bookId: string | null;
   projectId: string | null;
+  /**
+   * 来源书（BEV-207·来源固化）：这次提炼实际来自哪本书。与锚点正交——project 锚簇 bookId 为空，
+   * 但 sourceBookId 仍指向产出它的书，供跨书合并卡显示「来自《书名》」。追不到（源对话已删）则为 null。
+   * 用户框选自建簇无单一来源书，置 null。
+   */
+  sourceBookId: string | null;
   sourceMessageId: string | null;
   sourceQuote: string | null;
   /** 簇主题（BEV-152）：AI 提炼填 / 用户手填；null = 未命名 */
@@ -145,6 +151,7 @@ export interface CanvasData {
 
 interface ClusterRow {
   id: string; book_id: string | null; project_id: string | null;
+  source_book_id: string | null;
   source_message_id: string | null; source_quote: string | null;
   title: string | null; cluster_source: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
@@ -170,6 +177,7 @@ const toEndpointKind = (v: string | null): EndpointKind => (v === 'cluster' ? 'c
 
 const toCluster = (r: ClusterRow): CanvasCluster => ({
   id: r.id, bookId: r.book_id, projectId: r.project_id,
+  sourceBookId: r.source_book_id,
   sourceMessageId: r.source_message_id, sourceQuote: r.source_quote,
   title: r.title, clusterSource: toEntitySource(r.cluster_source),
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
@@ -704,9 +712,9 @@ export async function insertCluster(
   await execWithRetry(
     db,
     `INSERT INTO canvas_clusters
-       (id, book_id, project_id, source_message_id, source_quote, title, cluster_source, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [cluster.id, cluster.bookId, cluster.projectId, cluster.sourceMessageId, cluster.sourceQuote,
+       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [cluster.id, cluster.bookId, cluster.projectId, cluster.sourceBookId, cluster.sourceMessageId, cluster.sourceQuote,
      cluster.title, cluster.clusterSource,
      cluster.positionX, cluster.positionY, cluster.positionLocked ? 1 : 0, cluster.createdAt],
   );
