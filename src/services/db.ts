@@ -874,9 +874,24 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
     `,
   },
   {
+    // v28: 主题去重·来源固化（BEV-207 / 子任务① BEV-219）。簇记住「这次提炼来自哪本书」。
+    // 与锚点（book_id/project_id 多态）正交：project 锚簇 book_id 为空，但 source_book_id 仍指向
+    // 产出它的那本书 —— 跨书合并卡的副卡才能显示「来自《书名》」(BEV-221) + 去重溯源。
+    // 存量回填：source_message_id → ai_conversations.book_id；源对话已随书删除则追不到、留空（容忍）。
+    version: 28,
+    sql: `
+      ALTER TABLE canvas_clusters ADD COLUMN source_book_id TEXT;
+      UPDATE canvas_clusters
+         SET source_book_id = (
+           SELECT book_id FROM ai_conversations WHERE ai_conversations.id = canvas_clusters.source_message_id
+         )
+       WHERE source_book_id IS NULL AND source_message_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_canvas_clusters_source_book ON canvas_clusters(source_book_id);
+    `,
+  },
+  {
     // v29: 视频/音频转写·数据底座（BEV-209 / 子1 BEV-214）。让「转写」成为一等内容类型。追加式 DDL，零破坏。
-    //  ⚠️ 迁移号 28 已被并行分支 BEV-207（canvas_clusters.source_book_id）占用，共用同一物理库会被「号只认一次」规则跳过，
-    //     故本迁移取 29（“后合并者改更大号”）。两支均未进 main 前，谁后落地谁继续顺延，勿改回 28。
+    //  迁移号 28 已被并行分支 BEV-207（canvas_clusters.source_book_id）占用，本迁移顺延取 29（升序：先 28 后 29，两者均落地 main）。
     //  - books.media_path —— 原媒体文件绝对路径（仅引用，不复制进 App；移走文件不影响库内文本读取）。
     //  - transcript_segments —— 逐句转写表，是「点段跳播」的最小单位（idx 句序 + start/end 毫秒时间戳）。
     //    clean_text（DeepSeek 清洗后文本）/ paragraph（时间块序号）留空，由 BEV-215/217 回填。

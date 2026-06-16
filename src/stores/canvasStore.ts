@@ -29,6 +29,8 @@ interface CanvasStore {
   pendingScrollMessageId: string | null;
   /** 待左栏对话发起「深入追问」的锚点（S5 BEV-132：画布节点「深入追问」→ 对话）。ChatPanel 消费后 consumeFollowup 清空 */
   pendingFollowup: { nodeId: string; label: string } | null;
+  /** BEV-207：正在跑去重的并发数（>0 时画布顶部出「正在识别重复…」状态条）。自动/手动两条流程共用，用计数避免并发误关。 */
+  dedupRunning: number;
 
   /** 载入某个范围（book|project）的画布数据 */
   loadScope: (scope: CanvasScope) => Promise<void>;
@@ -85,6 +87,10 @@ interface CanvasStore {
   dismissSuggestion: (suggestionId: string) => Promise<void>;
   /** 撤销一次静默合并（BEV-204-B toast）：拆出 + 标 dismissed + 重读对齐 */
   undoAutoMerge: (suggestionId: string) => Promise<void>;
+  /** BEV-207：去重开始 / 结束（计数 ±1，驱动「正在识别重复…」状态条）。自动提炼与手动「整理重复」共用。 */
+  beginDedup: () => void;
+  endDedup: () => void;
+
   /** 清空内存（切书时用） */
   reset: () => void;
 }
@@ -101,6 +107,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   recentClusterId: null,
   pendingScrollMessageId: null,
   pendingFollowup: null,
+  dedupRunning: 0,
 
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
@@ -340,5 +347,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     if (scope) await get().loadScope(scope); // 重读对齐：拆开 + 建议出列
   },
 
-  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null }),
+  beginDedup: () => set(s => ({ dedupRunning: s.dedupRunning + 1 })),
+  endDedup: () => set(s => ({ dedupRunning: Math.max(0, s.dedupRunning - 1) })),
+
+  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, dedupRunning: 0 }),
 }));

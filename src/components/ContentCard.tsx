@@ -40,7 +40,7 @@ function Thumb({ book }: { book: Book }) {
         className="w-full h-full flex items-center justify-center"
         style={{ backgroundColor: getPlaceholderColor(book.title) }}
       >
-        <span className="text-white text-xl font-bold select-none">{book.title[0]}</span>
+        <span className="text-white text-xl font-bold select-none">{book.title?.[0] ?? '·'}</span>
       </div>
     );
   }
@@ -114,7 +114,9 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
     : book.format === 'transcript' && !book.transcriptReady
     ? { label: '待解析', dotClass: 'bg-amber-500', textClass: 'text-amber-600 dark:text-amber-400' }
     : STATUS_CONFIG[status];
-  const fmtCfg = FORMAT_CONFIG[book.format];
+  // book.format 是从数据库行强转来的，遇到枚举外的值（旧导入/异常数据）必须兜底——
+  // 否则 fmtCfg.icon 抛错，而书卡没有错误边界，一张坏卡会把整页 React 树带崩成白屏。
+  const fmtCfg = FORMAT_CONFIG[book.format] ?? { label: (book.format || '文件').toUpperCase(), icon: FileText, iconClass: 'text-slate-400' };
   const FmtIcon = fmtCfg.icon;
   const desc = getDescription(book);
   const pct = book.progress?.progressPercent ?? 0;

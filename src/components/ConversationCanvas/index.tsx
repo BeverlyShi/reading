@@ -44,10 +44,10 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Trash2, Plus, BoxSelect } from 'lucide-react';
+import { Trash2, Plus, BoxSelect, Combine, Loader2 } from 'lucide-react';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
-import { foldMergeGroups } from './canvasMergeView';
+import { foldMergeGroups, redirectEdgesToPrimary } from './canvasMergeView';
 import { MergeReviewPanel } from './MergeReviewPanel';
 import { ContentNodeComp, type ContentRFNode } from './ContentNode';
 import { PendingClusterBoxComp } from './PendingClusterBox';
@@ -60,6 +60,7 @@ import {
 } from './canvasLayout';
 import { REL_LABEL_CN, getClusterMergeImpact, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type RelationshipType } from '@/services/canvasService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
+import { runDedupForExistingProject } from '@/services/canvasDedupService';
 import { getCanvasSkipDeleteConfirm, saveCanvasSkipDeleteConfirm } from '@/services/bookService';
 
 const NODE_TYPES: NodeTypes = {
@@ -129,6 +130,9 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
   const requestScrollToMessage = useCanvasStore(s => s.requestScrollToMessage);
   const requestFollowup = useCanvasStore(s => s.requestFollowup);
+  const dedupRunning = useCanvasStore(s => s.dedupRunning);
+  const beginDedup = useCanvasStore(s => s.beginDedup);
+  const endDedup = useCanvasStore(s => s.endDedup);
   const { fitView, screenToFlowPosition, setCenter, getNode, getViewport, setViewport } = useReactFlow();
 
   // 统一范围（BEV-176 / B-2）：优先 scope，否则回退 book 镜头（向后兼容现有 bookId 调用方）。
@@ -145,6 +149,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   );
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  // BEV-222「整理重复」：项目镜头手动回扫去重的进行态（防重入 + 按钮文案）
+  const [rescanning, setRescanning] = useState(false);
   // BEV-205：删本批次后会「降级保留」的跨批次合并卡标题（删前算好，供确认弹窗提示）
   const [pendingDeleteImpact, setPendingDeleteImpact] = useState<string[]>([]);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -245,9 +251,11 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
 
   // BEV-204：渲染前折叠合并组——合并组只渲主卡（带 ×N / 来源列表 / 融合积木），副卡隐去。
   // 下游所有「按 nodes 渲染」改用 foldedNodes；nodeById 仍用全量 nodes（点击/查找需含被折叠的副卡）。
-  const { renderNodes: foldedNodes, metaByPrimary } = useMemo(
-    () => foldMergeGroups(nodes, clusters, new Map(Object.entries(mergeDups))),
-    [nodes, clusters, mergeDups],
+  // BEV-221：bookId→书名，喂合并卡来源标签显「来自《书名》」（书名取自已加载的 allBooks）
+  const bookTitleById = useMemo(() => new Map(allBooks.map(b => [b.id, b.title])), [allBooks]);
+  const { renderNodes: foldedNodes, metaByPrimary, primaryByMember } = useMemo(
+    () => foldMergeGroups(nodes, clusters, new Map(Object.entries(mergeDups)), bookTitleById),
+    [nodes, clusters, mergeDups, bookTitleById],
   );
 
   // BEV-204-B facet：「同一实体不同侧面」建议 → 两端节点各记一次，卡上标「另N处也讲到」
@@ -260,6 +268,34 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
     }
     return m;
   }, [pendingSuggestions]);
+
+  // BEV-222「整理重复」：对当前主题已有概念卡跑一遍去重（仅项目镜头）。跑完刷新画布 + 汇总 toast。
+  // 待确认建议经 loadScope 进 store → 现成 MergeReviewPanel 自动浮出；静默合并的卡可在卡上「拆出」撤销。
+  const handleRescanDuplicates = useCallback(async () => {
+    if (scope.kind !== 'project' || rescanning) return;
+    setRescanning(true);
+    beginDedup(); // BEV-207：与自动流程共用顶部「正在识别重复…」状态条
+    try {
+      const o = await runDedupForExistingProject(scope.id);
+      await loadScope(scope); // 刷新：折叠新合并 + 载入待确认建议
+      if (!o.silentMerged && !o.pending && !o.marked) {
+        toast('没有发现重复', { position: 'top-center' });
+      } else {
+        const parts = [
+          o.silentMerged && `合并 ${o.silentMerged} 处`,
+          o.pending && `${o.pending} 处待确认`,
+          o.marked && `标记 ${o.marked} 处侧面`,
+        ].filter(Boolean);
+        toast(`整理完成：${parts.join('，')}`, { position: 'top-center' });
+      }
+    } catch (e) {
+      console.warn('[canvas] 整理重复失败:', e);
+      toast('整理失败，请重试', { position: 'top-center' });
+    } finally {
+      endDedup();
+      setRescanning(false);
+    }
+  }, [scope, rescanning, loadScope, beginDedup, endDedup]);
 
   // S3：展开/收起富节点（多开；纯前端 state，不落库、不触发整图重排——浮起语义）
   const handleToggleExpand = useCallback((nodeId: string) => {
@@ -586,6 +622,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
     const clusterId = crypto.randomUUID();
     const cluster: CanvasCluster = {
       id: clusterId, ...anchor,
+      sourceBookId: null, // 用户框选自建簇无单一来源书（成员节点的来源由各自 birth_batch 追溯）
       sourceMessageId: null, sourceQuote: null,
       title: null, clusterSource: 'user',
       positionX: originX, positionY: originY, positionLocked: true,
@@ -715,6 +752,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
     const children: CanvasRFNode[] = [];
 
     clusters.forEach((cluster, i) => {
+      // BEV-224：成员被合并合空成 0 卡的簇不渲染盒子（成员都折叠进了别处的主卡），避免空盒残留
+      if (!foldedNodes.some(n => n.clusterId === cluster.id)) return;
       const box = clusterBoxes.get(cluster.id)!;
       const origin = staggerPosition(cluster, i);
       // group 位置吸收 offset，使子节点绝对位置 = 簇原点 + 子节点原始相对坐标（与 minX 无关，重开不漂移）
@@ -873,15 +912,16 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, activeContentBookId, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
 
   const rfEdges: Edge[] = useMemo(() => {
-    const list: Edge[] = edges.map(e => {
+    // BEV-224：连线随合并走——指向已折叠副卡的边重定向到主卡 + 去自环/去重复线 + 合并标签
+    const list: Edge[] = redirectEdgesToPrimary(edges, primaryByMember).map(({ edge: e, source, target, showLabel }) => {
       // BEV-154：簇连线（任一端 kind=cluster）→ 中性「朴素线」：虚线、无箭头、无关系色，
       // label 仅在用户手填后显示。须先于 anchor 判定（簇线 relationshipType 也为 null）。
       if (e.sourceKind === 'cluster' || e.targetKind === 'cluster') {
         return {
           id: e.id,
-          source: e.sourceNodeId,
-          target: e.targetNodeId,
-          label: e.relationshipLabel?.trim() || undefined,
+          source,
+          target,
+          label: showLabel ? (e.relationshipLabel?.trim() || undefined) : undefined,
           labelStyle: { fontSize: 10, fill: 'var(--canvas-edge)' },
           labelBgStyle: { fill: 'var(--canvas-bg)', stroke: 'var(--canvas-bd)' },
           labelBgPadding: [4, 2] as [number, number],
@@ -895,9 +935,9 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
       const color = isAnchor ? 'var(--anchor)' : 'var(--canvas-edge)';
       return {
         id: e.id,
-        source: e.sourceNodeId,
-        target: e.targetNodeId,
-        label: e.relationshipLabel ?? undefined,
+        source,
+        target,
+        label: showLabel ? (e.relationshipLabel ?? undefined) : undefined,
         labelStyle: { fontSize: 10, fill: color },
         // 标签底匹配画布底（方案 3），暗色下不残留白底块
         labelBgStyle: { fill: 'var(--canvas-bg)', stroke: 'var(--canvas-bd)' },
@@ -927,7 +967,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
       });
     }
     return list;
-  }, [edges, pendingEdge]);
+  }, [edges, pendingEdge, primaryByMember]);
 
   // ── 拖拽落库 ─────────────────────────────────────────────────────────────
   const onNodeDragStop: OnNodeDrag = useCallback((_e, node) => {
@@ -1141,6 +1181,30 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
           >
             <BoxSelect className="h-3.5 w-3.5" /> 框选
           </Button>
+          {/* BEV-222：项目镜头「整理重复」——对主题已有概念卡跑一遍去重，合并重复 / 标出待确认 */}
+          {scope.kind === 'project' && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 rounded-lg bg-background/90 shadow-sm backdrop-blur"
+              disabled={rescanning}
+              onClick={handleRescanDuplicates}
+              title="对本主题已有概念卡跑一遍去重：重复的自动合并、疑似的列出待确认"
+            >
+              <Combine className="h-3.5 w-3.5" /> {rescanning ? '整理中…' : '整理重复'}
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* BEV-207：去重进行中——画布顶部居中状态条「正在识别重复…」。自动提炼后台跑去重 / 手动「整理重复」共用，
+          让「合并」从静默变可见；结束（含失败）由 endDedup 计数归零后自动消失。 */}
+      {dedupRunning > 0 && (
+        <div className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2">
+          <div className="flex items-center gap-2 rounded-full border border-[var(--canvas-node-bd)] bg-background/90 px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--canvas-accent-title)] shadow-sm backdrop-blur">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--canvas-accent)]" />
+            正在识别重复…
+          </div>
         </div>
       )}
 

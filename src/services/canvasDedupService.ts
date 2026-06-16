@@ -6,8 +6,9 @@
  * 静默合并直接调 BEV-202 的 mergeNodes 落地，其余写进 canvas_merge_suggestions（供 BEV-204 渲染）。
  * 本层只产出 + 执行静默合并，不渲染任何 UI；向量召回（别名/跨语言）留给 BEV-203-B。
  *
- * 范围：只处理 book 锚节点（单书画布）；project 镜头后做。判定/网络任何失败一律按 'different'
- * 兜底（不合并、不误伤），与「召回松 / 静默严」一致。
+ * 范围（BEV-207）：按节点锚点取「容器召回池」——book 锚卡比该书的概念池，project 锚卡（主题全景里
+ * 提炼出的卡）比该项目的概念池；两镜头共用同一套召回/判定/闸门/合并链路，互不串池。判定/网络任何
+ * 失败一律按 'different' 兜底（不合并、不误伤），与「召回松 / 静默严」一致。
  */
 
 import { appFetch } from './httpClient';
@@ -17,7 +18,7 @@ import { EXTRACT_MODEL, THINKING_OFF } from './deepseekModels';
 import { getDb } from './db';
 import { isTauri } from './env';
 import {
-  mergeNodes, loadNodesByIds, loadBookConceptNodes,
+  mergeNodes, loadNodesByIds, loadBookConceptNodes, loadProjectConceptNodes,
   type CanvasNode, type Section,
 } from './canvasService';
 import { embedBatch, getSiliconflowKey } from './embeddingService';
@@ -237,61 +238,150 @@ async function computeVectors(
 export interface DedupOutcome {
   /** 本次静默合并的张数（用于 UI 出可撤销提示） */
   silentMerged: number;
-  /** 本次写入的待处理建议数（待确认合并 + 待标记侧面） */
+  /** 本次写入的「待确认合并」建议数（进顶部评审面板，需用户确认） */
   pending: number;
+  /** 本次写入的「标记侧面」建议数（同一实体不同侧面，落卡上「另N处」角标，被动、无需确认） */
+  marked: number;
   /** 本次静默合并明细：供 UI 出「『X』已自动合并 · 撤销」提示（撤销 = undoAutoMerge(suggestionId)） */
   autoMerges: { suggestionId: string; label: string }[];
 }
 
+/** 节点的去重容器锚点（BEV-207）：book 锚 → 书；project 锚 → 项目；无锚（异常）→ null。 */
+type DedupAnchor = { kind: 'book' | 'project'; id: string };
+function nodeAnchor(n: CanvasNode): DedupAnchor | null {
+  if (n.bookId) return { kind: 'book', id: n.bookId };
+  if (n.projectId) return { kind: 'project', id: n.projectId };
+  return null;
+}
+const anchorPoolKey = (a: DedupAnchor) => `${a.kind}:${a.id}`;
+
 /**
  * 对一批新生节点跑去重（提炼落库后异步调用，不挡提炼）。
- * 只处理 book 锚节点；逐个新卡召回 → 判定 → 闸门：静默合并即时落地，其余写建议表。
+ * 按锚点取容器召回池（book 锚=书池 / project 锚=项目池，两镜头共用一套引擎，互不串）；
+ * 逐个新卡召回 → 判定 → 闸门：静默合并即时落地，其余写建议表。
  */
 export async function runDedupForNodes(newNodeIds: string[], deps: DedupDeps = {}): Promise<DedupOutcome> {
-  const outcome: DedupOutcome = { silentMerged: 0, pending: 0, autoMerges: [] };
+  const outcome: DedupOutcome = { silentMerged: 0, pending: 0, marked: 0, autoMerges: [] };
   if (!isTauri() || newNodeIds.length === 0) return outcome;
   const judge = deps.judge ?? judgeDuplicate;
   const embed = deps.embed ?? defaultEmbed;
   const db = await getDb();
 
   const newNodes = await loadNodesByIds(newNodeIds);
-  const bookNew = newNodes.filter(n => n.bookId && n.nodeType !== 'content');
-  if (bookNew.length === 0) return outcome;
+  const conceptNew = newNodes.filter(n => n.nodeType !== 'content' && nodeAnchor(n));
+  if (conceptNew.length === 0) return outcome;
 
-  // 同书共用一份召回池 + 一份现算向量（轻量版：池含新卡，整池一次向量化）
-  const poolByBook = new Map<string, CanvasNode[]>();
-  const vecByBook = new Map<string, Map<string, number[]>>();
-  for (const bookId of new Set(bookNew.map(n => n.bookId as string))) {
-    const pool = await loadBookConceptNodes(bookId);
-    poolByBook.set(bookId, pool);
-    vecByBook.set(bookId, await computeVectors(pool, embed));
+  // 同容器（书 or 项目）共用一份召回池 + 一份现算向量（轻量版：池含新卡，整池一次向量化）
+  const poolByAnchor = new Map<string, CanvasNode[]>();
+  const vecByAnchor = new Map<string, Map<string, number[]>>();
+  for (const node of conceptNew) {
+    const a = nodeAnchor(node)!;
+    const key = anchorPoolKey(a);
+    if (poolByAnchor.has(key)) continue;
+    const pool = a.kind === 'book'
+      ? await loadBookConceptNodes(a.id)
+      : await loadProjectConceptNodes(a.id);
+    poolByAnchor.set(key, pool);
+    vecByAnchor.set(key, await computeVectors(pool, embed));
   }
 
-  for (const node of bookNew) {
-    const pool = poolByBook.get(node.bookId as string) ?? [];
-    const vecById = vecByBook.get(node.bookId as string) ?? new Map<string, number[]>();
+  for (const node of conceptNew) {
+    const key = anchorPoolKey(nodeAnchor(node)!);
+    const pool = poolByAnchor.get(key) ?? [];
+    const vecById = vecByAnchor.get(key) ?? new Map<string, number[]>();
     const cands = unionRecall(node, pool, vecById); // 关键词 ∪ 向量
-    if (cands.length === 0) continue;
+    await dedupeOneAgainstPool(db, node, pool, cands, judge, outcome, vecById);
+  }
+  return outcome;
+}
 
-    let firstFacet: { cand: CanvasNode; dupBlocks: number[] } | null = null;
-    let handled = false;
-    for (const cand of cands) {
-      const { verdict, dupBlocks } = await judge(cand, node);
-      const action = decideGate(verdict, cand.label, node.label);
-      if (action === 'silent_merge' || action === 'confirm_merge') {
-        await applyDuplicate(db, node, cand, pool, action, dupBlocks, outcome);
-        handled = true;
-        break; // 一个新卡命中一处重复即收口，不再继续比对
-      }
-      if (action === 'mark' && !firstFacet) firstFacet = { cand, dupBlocks };
+// ── 调试可观测（BEV-207 验收用）：把每个新卡的「召回 → 相似度 → 判定 → 闸门 → 结果」打到控制台 ──────
+// 默认关；在 app 控制台执行 `localStorage.dedupDebug='1'` 开启（BEV-207 验收后转为按需排查）。测试/无 WebView 环境无 localStorage → 自动静默。
+function dedupLogOn(): boolean {
+  try { return typeof localStorage !== 'undefined' && localStorage.getItem('dedupDebug') === '1'; }
+  catch { return false; }
+}
+const ACTION_CN: Record<DedupAction, string> = {
+  silent_merge: '静默合并', confirm_merge: '待确认合并', mark: '标记侧面', none: '不处理',
+};
+
+/**
+ * 对单张卡跑「判定 → 闸门 → 合并 / 建议」：逐个候选试，命中 silent/confirm 即合并 / 写确认建议并收口；
+ * 否则若有 facet 命中写一条侧面标记。增量去重(runDedupForNodes)与回扫(runDedupForExistingProject)共用一条路径。
+ * vecById 仅供控制台日志展示余弦相似度，不参与判定。
+ */
+async function dedupeOneAgainstPool(
+  db: DbLike, node: CanvasNode, pool: CanvasNode[], cands: CanvasNode[],
+  judge: (primary: CanvasNode, candidate: CanvasNode) => Promise<JudgeResult>,
+  outcome: DedupOutcome,
+  vecById?: Map<string, number[]>,
+): Promise<void> {
+  const log = dedupLogOn();
+  if (log) {
+    const tv = vecById?.get(node.id);
+    console.groupCollapsed(`%c[去重]%c 新卡「${node.label}」 召回 ${cands.length} 个候选`,
+      'color:#3b82f6;font-weight:700', 'color:inherit');
+    for (const c of cands) {
+      const kw = labelOverlap(normalizeLabel(node.label), normalizeLabel(c.label)) ? '关键词✓' : '关键词✗';
+      const cv = vecById?.get(c.id);
+      const sim = tv && cv ? cosine(tv, cv).toFixed(3) : '—';
+      console.log(`  候选「${c.label}」　${kw}　余弦相似度=${sim}`);
     }
-    if (!handled && firstFacet) {
-      await insertSuggestion(db, {
-        node, existing: firstFacet.cand, verdict: 'facet', action: 'mark',
-        status: 'pending', mergeGroupId: null, dupBlocks: firstFacet.dupBlocks,
-      });
-      outcome.pending++;
+    if (cands.length === 0) console.log('  （无候选 → 保留独立，不调模型）');
+  }
+  if (cands.length === 0) { if (log) console.groupEnd(); return; }
+  let firstFacet: { cand: CanvasNode; dupBlocks: number[] } | null = null;
+  let handled = false;
+  for (const cand of cands) {
+    const { verdict, dupBlocks } = await judge(cand, node);
+    const action = decideGate(verdict, cand.label, node.label);
+    if (log) console.log(`  判定 vs「${cand.label}」→ 模型判「${verdict}」→ 闸门「${ACTION_CN[action]}」`);
+    if (action === 'silent_merge' || action === 'confirm_merge') {
+      await applyDuplicate(db, node, cand, pool, action, dupBlocks, outcome);
+      if (log) console.log(`%c  ✓ ${action === 'silent_merge' ? '已静默合并并入「' + cand.label + '」' : '已写入「待确认」（vs「' + cand.label + '」）'}`, 'color:#16a34a;font-weight:600');
+      handled = true;
+      break; // 一处重复即收口，不再继续比对
     }
+    if (action === 'mark' && !firstFacet) firstFacet = { cand, dupBlocks };
+  }
+  if (!handled && firstFacet) {
+    await insertSuggestion(db, {
+      node, existing: firstFacet.cand, verdict: 'facet', action: 'mark',
+      status: 'pending', mergeGroupId: null, dupBlocks: firstFacet.dupBlocks,
+    });
+    outcome.marked++;
+    if (log) console.log(`%c  ◐ 标记「另一处也讲到」（vs「${firstFacet.cand.label}」）`, 'color:#ca8a04;font-weight:600');
+  }
+  if (log) {
+    if (!handled && !firstFacet) console.log('%c  · 无重复 → 保留独立', 'color:#888');
+    console.groupEnd();
+  }
+}
+
+/**
+ * 对一个项目（主题全景）的已有概念卡跑一遍去重（手动「整理重复」入口，BEV-222）。
+ * 新→旧逐张比「更早的卡」：命中并入更早者（主=先到，与增量去重一致）；
+ * 跳过已在合并组的卡 → 幂等（重复点不再合并、不刷建议、不拆已成组）。
+ */
+export async function runDedupForExistingProject(projectId: string, deps: DedupDeps = {}): Promise<DedupOutcome> {
+  const outcome: DedupOutcome = { silentMerged: 0, pending: 0, marked: 0, autoMerges: [] };
+  if (!isTauri()) return outcome;
+  const judge = deps.judge ?? judgeDuplicate;
+  const embed = deps.embed ?? defaultEmbed;
+  const db = await getDb();
+
+  const pool = await loadProjectConceptNodes(projectId);
+  if (pool.length < 2) return outcome;
+  const vecById = await computeVectors(pool, embed);
+
+  // 新→旧：每张未成组卡跟「更早的卡」比，命中并入更早者（最早卡 primaryOf 恒为自身，主卡判定不受池快照滞后影响）
+  const ordered = [...pool].sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
+  for (const node of ordered) {
+    if (node.mergeGroupId) continue; // 已去过重 → 跳过（幂等）
+    const older = pool.filter(p =>
+      p.createdAt < node.createdAt || (p.createdAt === node.createdAt && p.id < node.id));
+    const cands = unionRecall(node, older, vecById);
+    await dedupeOneAgainstPool(db, node, pool, cands, judge, outcome, vecById);
   }
   return outcome;
 }
