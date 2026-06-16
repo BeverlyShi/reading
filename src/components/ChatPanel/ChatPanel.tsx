@@ -20,6 +20,7 @@ import {
   type CitationCandidate,
 } from '@/services/aiChatService';
 import { resolveCitations } from '@/services/citationLocator';
+import { formatTimecode } from '@/services/transcriptReadService';
 import {
   Dialog,
   DialogContent,
@@ -905,6 +906,8 @@ function CitationList({
         <ol className="mt-1.5 flex flex-col gap-1">
           {citations.map((c) => {
             const jumpable = !!c.jumpCfi && !!onJump;
+            // BEV-218③：转写引用的 jumpCfi 是合成时间码 t:<ms> → 显示对应时间点（标到那一刻）
+            const tMatch = /^t:(\d+)/.exec(c.jumpCfi);
             return (
               <li key={c.no} className="flex gap-1.5 text-[12px] leading-snug">
                 <span className="shrink-0 text-muted-foreground/70 tabular-nums">{c.no}.</span>
@@ -920,6 +923,11 @@ function CitationList({
                       : 'text-muted-foreground cursor-default',
                   )}
                 >
+                  {tMatch && (
+                    <span className="mr-1 rounded bg-teal-500/12 px-1 py-px font-mono text-[10.5px] font-bold text-teal-600 dark:text-teal-400">
+                      {formatTimecode(Number(tMatch[1]))}
+                    </span>
+                  )}
                   「{c.text.trim()}」
                 </button>
               </li>

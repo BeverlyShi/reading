@@ -4,10 +4,11 @@ use sqlx::{Acquire, Row};
 use tauri::State;
 use tauri_plugin_sql::{DbInstances, DbPool};
 
+mod transcribe;
 mod vector;
 
 const KEYRING_SERVICE: &str = "reading-sby";
-const DB_KEY: &str = "sqlite:reading-sby.db";
+pub(crate) const DB_KEY: &str = "sqlite:reading-sby.db";
 
 #[tauri::command]
 fn get_api_key(provider: String) -> Result<String, String> {
@@ -951,6 +952,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_http::init())
+        // ⑥ 转写「在飞」去重的共享状态（同一文件不被并发双跑双计费）
+        .manage(transcribe::TranscribeInFlight::default())
         .setup(|_app| {
             #[cfg(debug_assertions)]
             {
@@ -972,7 +975,10 @@ pub fn run() {
             delete_book_with_degrade,
             delete_topic_with_degrade,
             zhihu_fetch_run,
-            zhihu_fetch_close
+            zhihu_fetch_close,
+            transcribe::transcribe_media,
+            transcribe::write_transcript_cleanup,
+            transcribe::allow_media_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

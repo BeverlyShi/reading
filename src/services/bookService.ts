@@ -20,6 +20,7 @@ interface BookRow {
   language: string;
   cover_data: string | null;
   format: string;
+  media_path: string | null;
   total_chars: number | null;
   toc: string | null;
   created_at: number;
@@ -56,6 +57,7 @@ function toBook(row: BookRow, progress?: ProgressRow): Book {
     language: row.language,
     coverData: row.cover_data ?? undefined,
     format: row.format as Book['format'],
+    mediaPath: row.media_path ?? undefined,
     totalChars: row.total_chars ?? undefined,
     toc: row.toc ? JSON.parse(row.toc) : undefined,
     createdAt: row.created_at,
@@ -93,14 +95,21 @@ export function isLowInfoTitle(title: string): boolean {
 export async function getAllBooks(): Promise<Book[]> {
   if (!isTauri()) return [];
   const db = await getDb();
-  const [books, progresses] = await Promise.all([
+  const [books, progresses, transcriptReady] = await Promise.all([
     db.select<BookRow[]>(
-      'SELECT id, file_path, title, author, language, cover_data, format, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source FROM books ORDER BY created_at DESC',
+      'SELECT id, file_path, title, author, language, cover_data, format, media_path, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source FROM books ORDER BY created_at DESC',
     ),
     db.select<ProgressRow[]>('SELECT * FROM reading_progress'),
+    // BEV-215：已有转写句的 transcript 才算「转写完成」，用于消除卡片「待解析」占位
+    db.select<Array<{ book_id: string }>>('SELECT DISTINCT book_id FROM transcript_segments'),
   ]);
   const progressMap = new Map(progresses.map(p => [p.book_id, p]));
-  return books.map(row => toBook(row, progressMap.get(row.id)));
+  const readySet = new Set(transcriptReady.map(r => r.book_id));
+  return books.map(row => {
+    const b = toBook(row, progressMap.get(row.id));
+    if (row.format === 'transcript') b.transcriptReady = readySet.has(row.id);
+    return b;
+  });
 }
 
 export async function importBook(
@@ -139,10 +148,10 @@ export async function importBook(
     const db = await getDb();
     await db.execute(
       `INSERT INTO books
-         (id, file_path, title, author, language, cover_data, format, toc, created_at, source_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [id, filePath, title, parsed.author, parsed.language,
-       parsed.coverData, parsed.format, JSON.stringify(parsed.toc), now, sourceUrl]
+       parsed.coverData, parsed.format, parsed.mediaPath ?? null, JSON.stringify(parsed.toc), now, sourceUrl]
     );
 
     // ── 轻量 AI 触发策略（BEV-189 一段式）──────────────────────────────────
@@ -228,6 +237,7 @@ export async function importBook(
     id, file_path: filePath, title,
     author: parsed.author, language: parsed.language,
     cover_data: parsed.coverData, format: parsed.format,
+    media_path: parsed.mediaPath ?? null,
     total_chars: null, toc: JSON.stringify(parsed.toc), created_at: now,
     ai_summary: null, tags: null, topic_id: null, topic_source: null,
   });

@@ -74,6 +74,15 @@ export async function getSeedTextForBook(
     return format === 'pdf' ? text.slice(0, 1500) : text;
   }
 
+  if (format === 'transcript') {
+    // BEV-216：转写文本（优先清洗后的 clean_text）喂分类器，让视频/音频也能自动归主题
+    const rows = await db.select<Array<{ t: string }>>(
+      'SELECT COALESCE(clean_text, text) AS t FROM transcript_segments WHERE book_id = ? ORDER BY idx ASC LIMIT 200',
+      [bookId],
+    );
+    return rows.map(r => r.t).join(' ').slice(0, 2000);
+  }
+
   // EPUB: read first chapter's sentences
   const rows = await db.select<Array<{ text: string }>>(
     `SELECT text FROM sentences WHERE book_id = ? ORDER BY ordinal ASC LIMIT 80`,

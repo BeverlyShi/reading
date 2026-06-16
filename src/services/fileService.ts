@@ -1,6 +1,19 @@
 import type { ParseSource } from './parsers/base';
 import { isTauri } from './env';
 
+// ── 受支持的导入扩展名（BEV-214）──────────────────────────────────────────────
+// 文本类（走 epub/pdf 解析器）+ 媒体类（走 MediaParser 转写）。冷门容器（mkv/webm 等）
+// 不在此列 → 文件对话框不展示；万一经浏览器 accept/拖拽混入，由 ImportModal 用 isSupportedImportPath 拦下并提示。
+export const BOOK_EXTENSIONS = ['epub', 'pdf'] as const;
+export const MEDIA_EXTENSIONS = ['mp4', 'mov', 'm4a', 'mp3', 'wav'] as const;
+export const SUPPORTED_IMPORT_EXTENSIONS: readonly string[] = [...BOOK_EXTENSIONS, ...MEDIA_EXTENSIONS];
+
+/** 路径扩展名是否受支持（URL 视为受支持，走文章解析器）。 */
+export function isSupportedImportPath(path: string): boolean {
+  if (path.startsWith('http://') || path.startsWith('https://')) return true;
+  return SUPPORTED_IMPORT_EXTENSIONS.includes(getExtension(path));
+}
+
 export async function pickEpubFiles(): Promise<ParseSource[]> {
   if (isTauri()) {
     const { open } = await import('@tauri-apps/plugin-dialog');
@@ -47,7 +60,12 @@ export async function pickBookFiles(): Promise<ParseSource[]> {
     const { open } = await import('@tauri-apps/plugin-dialog');
     const result = await open({
       multiple: true,
-      filters: [{ name: 'Books', extensions: ['epub', 'pdf'] }],
+      filters: [
+        // 一个「全部支持」项让用户一次看到所有可选类型，再按类别细分
+        { name: '支持的内容', extensions: [...BOOK_EXTENSIONS, ...MEDIA_EXTENSIONS] },
+        { name: '电子书', extensions: [...BOOK_EXTENSIONS] },
+        { name: '视频/音频', extensions: [...MEDIA_EXTENSIONS] },
+      ],
     });
     if (!result) return [];
     const paths = Array.isArray(result) ? result : [result];
@@ -57,7 +75,7 @@ export async function pickBookFiles(): Promise<ParseSource[]> {
   return new Promise(resolve => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.epub,.pdf';
+    input.accept = [...BOOK_EXTENSIONS, ...MEDIA_EXTENSIONS].map(e => '.' + e).join(',');
     input.multiple = true;
 
     let settled = false;

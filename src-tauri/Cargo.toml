@@ -18,16 +18,23 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
 tauri-plugin-sql = { version = "2", features = ["sqlite"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-keyring = "3"
+# apple-native 必须显式开启：keyring 3.x 默认用「内存 mock 存储」，不写真实 macOS 钥匙串 →
+# API Key 保存后不持久化（重开即丢）。本应用仅 macOS，启用 apple-native 走 Security.framework。
+keyring = { version = "3", features = ["apple-native"] }
 tauri-plugin-http = "2"
 sqlx = { version = "0.8.6", features = ["sqlite", "runtime-tokio"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "io-util"] }
+tokio-tungstenite = { version = "0.29.0", features = ["rustls-tls-native-roots"] }
+futures-util = "0.3.32"
+hound = "3.5.1"
+sha1 = "0.11.0"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

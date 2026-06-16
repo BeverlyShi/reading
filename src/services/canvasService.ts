@@ -315,9 +315,19 @@ function assembleCanvas(cRows: ClusterRow[], nRows: NodeRow[], eRows: EdgeRow[])
   const edges = eRows.map(toEdge);
   const liveNodeIds = new Set(nodes.map(n => n.id));
   const liveClusterIds = new Set(clusters.map(c => c.id));
+  // 内容节点按设计「不连线」（无 Handle）；任何端点指向内容节点的边都是脏数据 → 丢弃，
+  // 否则 React Flow 找不到连接点而反复报 #008（历史误连边止血 + 不变量守护）。
+  const contentNodeIds = new Set(nodes.filter(n => n.nodeType === 'content').map(n => n.id));
   const visible = (kind: EndpointKind, id: string) =>
     kind === 'cluster' ? liveClusterIds.has(id) : liveNodeIds.has(id);
-  const keptEdges = edges.filter(e => visible(e.sourceKind, e.sourceNodeId) && visible(e.targetKind, e.targetNodeId));
+  const touchesContent = (kind: EndpointKind, id: string) => kind === 'node' && contentNodeIds.has(id);
+  const keptEdges = edges.filter(
+    e =>
+      visible(e.sourceKind, e.sourceNodeId) &&
+      visible(e.targetKind, e.targetNodeId) &&
+      !touchesContent(e.sourceKind, e.sourceNodeId) &&
+      !touchesContent(e.targetKind, e.targetNodeId),
+  );
   return { clusters, nodes, edges: keptEdges };
 }
 

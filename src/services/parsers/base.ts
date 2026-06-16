@@ -10,9 +10,10 @@ export interface QuickParseResult {
   language: string;
   coverData: string | null;
   toc: TocItem[];
-  format: 'epub' | 'pdf' | 'article';
+  format: 'epub' | 'pdf' | 'article' | 'transcript';
   rawText?: string;  // set by ArticleParser: full text extracted during quickParse
   seedText?: string; // set by EpubParser: title + author + TOC titles (no item.load() needed)
+  mediaPath?: string; // set by MediaParser (BEV-214): 原视频/音频文件路径，落 books.media_path
 }
 
 export interface DeepParseResult {

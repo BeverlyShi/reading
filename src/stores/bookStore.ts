@@ -1,6 +1,10 @@
 import { create } from 'zustand';
 import * as svc from '@/services/bookService';
 import { isTauri } from '@/services/env';
+import { startTranscription } from '@/services/transcriptionService';
+import { indexTranscriptForRag } from '@/services/transcriptIndexService';
+import { enqueueLightweightAi, getSeedTextForBook, type LightweightAiResult } from '@/services/lightweightAiService';
+import { deriveProgress, type TranscribeView } from '@/stores/transcribeProgress';
 import type { ParseSource } from '@/services/parsers/base';
 import type { Book, BookProgress } from '@/types/book';
 
@@ -25,6 +29,12 @@ interface BookStore {
   arrivedIds: Set<string>;
   /** BEV-189：本次 AI 新建的主题（分组生长 + 一次性扫光，约 2s 后清除） */
   bornTopicIds: Set<string>;
+  /** BEV-216：正在抽音频/转写中的 transcript book（暂存区显「解析中」+ 进度） */
+  transcribingIds: Set<string>;
+  /** BEV-216：各转写中 book 的实时进度视图（label + 百分比） */
+  transcribeProgress: Record<string, TranscribeView>;
+  /** BEV-216：转写失败的 book → 错误文案（卡片显「失败 · 重试」） */
+  transcribeErrors: Record<string, string>;
 
   loadBooks: () => Promise<void>;
   importBooks: (
@@ -35,6 +45,12 @@ interface BookStore {
   updateBookMeta: (id: string, data: Partial<Pick<Book, 'title' | 'author'>>) => Promise<void>;
   saveProgress: (bookId: string, progress: BookProgress) => Promise<void>;
   patchBook: (id: string, data: Partial<Book>) => void;
+  /** BEV-216：把 AI 分类结果落地（清极光呼吸 + patch + slot-in 动效），导入与转写后归类共用 */
+  applyClassifyResult: (id: string, data: LightweightAiResult) => void;
+  /** BEV-216：跑一本 transcript 的转写→AI 归类全流程（后台、不阻塞） */
+  runTranscription: (book: Book) => Promise<void>;
+  /** BEV-216：失败后重试转写（命中缓存秒回） */
+  retryTranscription: (bookId: string) => Promise<void>;
 }
 
 export interface ImportResult {
@@ -52,6 +68,9 @@ export const useBookStore = create<BookStore>((set, get) => ({
   classifyingIds: new Set<string>(),
   arrivedIds: new Set<string>(),
   bornTopicIds: new Set<string>(),
+  transcribingIds: new Set<string>(),
+  transcribeProgress: {},
+  transcribeErrors: {},
 
   loadBooks: async () => {
     set({ loading: true, error: null });
@@ -87,38 +106,27 @@ export const useBookStore = create<BookStore>((set, get) => ({
             if (error === 'SCANNED_PDF_LOW_INFO' || error === 'AI_SKIPPED') markDone(id);
             onDeepParseError?.(id, error);
           },
-          (id, data) => {
-            // BEV-189 直接归类：结果一到立即落组（卡片离开暂存区 → 分组内 slot-in 淡入；
-            // 新建主题时分组生长 + 扫光）。无法识别（topic=null）则落未归类，无动画。
-            markDone(id);
-            get().patchBook(id, { aiSummary: data.aiSummary, tags: data.tags, topicId: data.topicId, topicSource: data.topicSource });
-            if (data.topicId) {
-              set(s => ({
-                arrivedIds: new Set(s.arrivedIds).add(id),
-                bornTopicIds: data.topicIsNew ? new Set(s.bornTopicIds).add(data.topicId!) : s.bornTopicIds,
-              }));
-              setTimeout(() => {
-                set(s => {
-                  const arrived = new Set(s.arrivedIds);
-                  arrived.delete(id);
-                  const born = new Set(s.bornTopicIds);
-                  if (data.topicId) born.delete(data.topicId);
-                  return { arrivedIds: arrived, bornTopicIds: born };
-                });
-              }, 2000);
-            }
-          },
+          // BEV-189 直接归类：结果一到立即落组（卡片离开暂存区 → 分组内 slot-in 淡入；新建主题分组生长+扫光）。
+          // 抽成 applyClassifyResult，与「转写完成后归类」（BEV-216）共用同一套落地逻辑，避免漂移。
+          (id, data) => get().applyClassifyResult(id, data),
         );
         // Cache File reference so the reader can open it in browser mode
         if (source.type === 'file') {
           browserFileCache.set(book.id, source.file);
         }
-        // 三种格式导入后都会触发 AI 分类（article 在 quickParse 后、epub/pdf 在 deepParse 后），
-        // 一律进「分类中」名单——暂存区显示极光呼吸，不落未归类（BEV-189 验收修复）
+        // 文本三格式导入后都会触发 AI 分类（article 在 quickParse 后、epub/pdf 在 deepParse 后），
+        // 一律进「分类中」名单——暂存区显示极光呼吸，不落未归类（BEV-189 验收修复）。
+        // transcript（视频/音频，BEV-214）本阶段不触发 AI、无回调，故不进「分类中」——否则极光呼吸永不消除。
+        // 其「解析中 → AI 归类」生命周期另由 BEV-216 实现。
+        const isTranscript = book.format === 'transcript';
         set(s => ({
           books: [book, ...s.books],
-          classifyingIds: new Set(s.classifyingIds).add(book.id),
+          classifyingIds: isTranscript
+            ? s.classifyingIds
+            : new Set(s.classifyingIds).add(book.id),
         }));
+        // transcript（BEV-216）：后台跑「转写 → AI 归类」全流程，不阻塞导入返回。
+        if (isTranscript) void get().runTranscription(book);
         results.push({ filePath: source.path, book });
       } catch (err) {
         console.error('[importBooks] 导入失败:', source.path, err);
@@ -156,5 +164,99 @@ export const useBookStore = create<BookStore>((set, get) => ({
 
   patchBook: (id, data) => {
     set(s => ({ books: s.books.map(b => (b.id === id ? { ...b, ...data } : b)) }));
+  },
+
+  // BEV-216：AI 分类结果落地（清极光呼吸 + patch 主题/摘要 + slot-in / 新分组动效）
+  applyClassifyResult: (id, data) => {
+    set(s => {
+      if (!s.classifyingIds.has(id)) return s;
+      const next = new Set(s.classifyingIds);
+      next.delete(id);
+      return { classifyingIds: next };
+    });
+    get().patchBook(id, {
+      aiSummary: data.aiSummary,
+      tags: data.tags,
+      topicId: data.topicId,
+      topicSource: data.topicSource,
+    });
+    if (data.topicId) {
+      set(s => ({
+        arrivedIds: new Set(s.arrivedIds).add(id),
+        bornTopicIds: data.topicIsNew ? new Set(s.bornTopicIds).add(data.topicId!) : s.bornTopicIds,
+      }));
+      setTimeout(() => {
+        set(s => {
+          const arrived = new Set(s.arrivedIds);
+          arrived.delete(id);
+          const born = new Set(s.bornTopicIds);
+          if (data.topicId) born.delete(data.topicId);
+          return { arrivedIds: arrived, bornTopicIds: born };
+        });
+      }, 2000);
+    }
+  },
+
+  // BEV-216：转写 → AI 归类 全流程（后台、不阻塞）。进度经事件实时回写卡片。
+  runTranscription: async (book) => {
+    const id = book.id;
+    // ⑥ 已在转写中则忽略——挡住重复触发（重试/重复导入）导致的并发双跑双计费
+    if (get().transcribingIds.has(id)) return;
+    set(s => {
+      const errs = { ...s.transcribeErrors };
+      delete errs[id];
+      return {
+        transcribingIds: new Set(s.transcribingIds).add(id),
+        transcribeProgress: { ...s.transcribeProgress, [id]: { phase: 'extract', percent: 3, label: '准备中…' } },
+        transcribeErrors: errs,
+      };
+    });
+    try {
+      await startTranscription(book, p => {
+        const d = deriveProgress(p);
+        set(s => {
+          const prev = s.transcribeProgress[id];
+          const percent = d.percent < 0 ? prev?.percent ?? 0 : d.percent;
+          return { transcribeProgress: { ...s.transcribeProgress, [id]: { ...d, percent } } };
+        });
+      });
+      // 转写成功：离开「转写中」，标记就绪
+      set(s => {
+        const next = new Set(s.transcribingIds);
+        next.delete(id);
+        return { transcribingIds: next };
+      });
+      get().patchBook(id, { transcriptReady: true });
+      // 接 AI 归类（复用 BEV-189）：把转写文本喂分类器，进「分类中」极光呼吸
+      const seed = await getSeedTextForBook(id, 'transcript').catch(() => '');
+      if (seed.trim()) {
+        set(s => ({ classifyingIds: new Set(s.classifyingIds).add(id) }));
+        enqueueLightweightAi(id, seed, (bid, data) => get().applyClassifyResult(bid, data));
+      }
+      // BEV-218③：并入 RAG 管线（后台、不阻塞）——AI 面板可检索/引用转写时间块
+      void indexTranscriptForRag(id).catch(err => console.warn('[transcript index]', err));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('[transcription]', err);
+      set(s => {
+        const next = new Set(s.transcribingIds);
+        next.delete(id);
+        return { transcribingIds: next, transcribeErrors: { ...s.transcribeErrors, [id]: msg } };
+      });
+    } finally {
+      // 清理实时进度（卡片态此后由 transcribeErrors / classifyingIds / transcriptReady 决定）
+      set(s => {
+        const prog = { ...s.transcribeProgress };
+        delete prog[id];
+        return { transcribeProgress: prog };
+      });
+    }
+  },
+
+  // BEV-216：失败后重试（命中缓存秒回）
+  retryTranscription: async (bookId) => {
+    const book = get().books.find(b => b.id === bookId);
+    if (!book) return;
+    await get().runTranscription(book);
   },
 }));

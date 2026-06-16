@@ -889,6 +889,31 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_canvas_clusters_source_book ON canvas_clusters(source_book_id);
     `,
   },
+  {
+    // v29: 视频/音频转写·数据底座（BEV-209 / 子1 BEV-214）。让「转写」成为一等内容类型。追加式 DDL，零破坏。
+    //  迁移号 28 已被并行分支 BEV-207（canvas_clusters.source_book_id）占用，本迁移顺延取 29（升序：先 28 后 29，两者均落地 main）。
+    //  - books.media_path —— 原媒体文件绝对路径（仅引用，不复制进 App；移走文件不影响库内文本读取）。
+    //  - transcript_segments —— 逐句转写表，是「点段跳播」的最小单位（idx 句序 + start/end 毫秒时间戳）。
+    //    clean_text（DeepSeek 清洗后文本）/ paragraph（时间块序号）留空，由 BEV-215/217 回填。
+    //    FK CASCADE 与 sentences/*_chunks 同纪律：删书时本表随 `delete_book_with_degrade` 的 DELETE books 级联清空。
+    version: 29,
+    sql: `
+      ALTER TABLE books ADD COLUMN media_path TEXT;
+
+      CREATE TABLE IF NOT EXISTS transcript_segments (
+        book_id    TEXT    NOT NULL,
+        idx        INTEGER NOT NULL,
+        start_ms   INTEGER NOT NULL,
+        end_ms     INTEGER NOT NULL,
+        text       TEXT    NOT NULL,
+        clean_text TEXT,
+        paragraph  INTEGER,
+        PRIMARY KEY (book_id, idx),
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_transcript_segments_book ON transcript_segments(book_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
