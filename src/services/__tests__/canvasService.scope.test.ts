@@ -39,7 +39,7 @@ import { getDb } from '../db';
 import {
   loadScope, upsertLayout, insertEdge,
   addBookToProject, removeBookFromProject, excludeReferenceNode, restoreExcludedNode,
-  getBookDeletionImpact,
+  getBookDeletionImpact, getIncludedBookIds, setBookIncluded,
 } from '../canvasService';
 import type { CanvasEdge } from '../canvasService';
 
@@ -419,5 +419,36 @@ describe('loadScope · 边端点降级（G2/难点4）', () => {
     await seedEdge(db, { id: 'e1', bookId: 'A', source: 'n1', target: 'n2' });
     const data = await loadScope({ kind: 'project', id: 'P' });
     expect(data.edges).toEqual([]);   // n2 被 override 不可见 → 边降级隐藏
+  });
+});
+
+describe('BEV-232 · 书卡「并入/收起」服务（project_included_books 往返）', () => {
+  it('setBookIncluded 写/删 + getIncludedBookIds 读 + 主题画布显隐随之变化', async () => {
+    const db = await getDb();
+    await seedProject(db, 'P', ['A']);
+    await seedNode(db, { id: 'a1', bookId: 'A' });
+    await seedNode(db, { id: 'a2', bookId: 'A' });
+
+    // 默认未并入：列表空、主题画布看不到该书概念
+    expect(await getIncludedBookIds('P')).toEqual([]);
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual([]);
+
+    // 并入 A → 列表含 A、a1/a2 出现
+    await setBookIncluded('P', 'A', true);
+    expect(await getIncludedBookIds('P')).toEqual(['A']);
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'a2']);
+
+    // 幂等：再并入一次仍只一行
+    await setBookIncluded('P', 'A', true);
+    expect(await getIncludedBookIds('P')).toEqual(['A']);
+
+    // 收起 A → 列表空、概念消失（书锚节点本身不删，仅不展示）
+    await setBookIncluded('P', 'A', false);
+    expect(await getIncludedBookIds('P')).toEqual([]);
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual([]);
+    const [{ n }] = await db.select<Array<{ n: number }>>(
+      `SELECT COUNT(*) AS n FROM canvas_nodes WHERE book_id='A' AND is_deleted=0`,
+    );
+    expect(n).toBe(2);   // 收起只摘并入标记，不动书的节点
   });
 });

@@ -1135,6 +1135,42 @@ export async function removeBookFromProject(projectId: string, bookId: string): 
   );
 }
 
+/**
+ * 「并入」集（BEV-232 / BEV-228 子任务④）：返回本项目主题画布里被并入的书 id。
+ * loadProjectScope 据此把这些书的 book 锚概念节点叠进主题画布（书粒度，默认干净）。
+ */
+export async function getIncludedBookIds(projectId: string): Promise<string[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<Array<{ book_id: string }>>(
+    `SELECT book_id FROM project_included_books WHERE project_id = ?`, [projectId],
+  );
+  return rows.map(r => r.book_id);
+}
+
+/**
+ * 并入 / 收起一本书（BEV-232）：included=true 写一行、false 删一行。
+ * 收起只删并入标记，**保留** canvas_layout 的 project 坐标——下次并入位置复现。
+ * 节点显隐由 loadProjectScope 据本表渲染；新书的簇落位由画布自动摆放（index.tsx）兜底。
+ */
+export async function setBookIncluded(projectId: string, bookId: string, included: boolean): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  if (included) {
+    await execWithRetry(
+      db,
+      `INSERT OR IGNORE INTO project_included_books (project_id, book_id, added_at) VALUES (?, ?, ?)`,
+      [projectId, bookId, Date.now()],
+    );
+  } else {
+    await execWithRetry(
+      db,
+      `DELETE FROM project_included_books WHERE project_id = ? AND book_id = ?`,
+      [projectId, bookId],
+    );
+  }
+}
+
 /** 删书影响（BEV-173 / A-5，读，供 BEV-158 影响预览弹窗）：受影响项目 + 归纳节点 / 连线计数。 */
 export interface BookDeletionImpact {
   projects: string[];
