@@ -15,6 +15,7 @@ import { ChevronLeft, Maximize, PanelRightClose, PanelRightOpen } from 'lucide-r
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
+import { ScopeSwitcher, type SwitcherActive } from '@/components/ConversationCanvas/ScopeSwitcher';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
 import { ReaderPage } from '@/pages/ReaderPage';
 import { TranscriptReaderPage, type TranscriptReaderHandle } from '@/pages/TranscriptReaderPage';
@@ -181,13 +182,34 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
     return Math.max(AGENT_MIN, Math.min(w, max));
   }, [openBookId, readerWidth]);
 
-  // 画布锚点：主题镜头锚项目；单书镜头锚这本书（book 镜头，复用既有单书画布数据）。
-  const scope = useMemo<CanvasScope>(
-    () => (isBookLens
+  // 画布范围（BEV-231：可由顶部切换器切换）。初始：
+  //  单书镜头/从书卡进 → book 范围（兑现 BEV-228 流程1「点书进书画布」）；深入研究进 → project 全景。
+  const [canvasScope, setCanvasScope] = useState<CanvasScope>(() =>
+    isBookLens || initialBookId
       ? { kind: 'book', id: initialBookId ?? '' }
-      : { kind: 'project', id: projectId ?? '' }),
-    [isBookLens, initialBookId, projectId],
+      : { kind: 'project', id: projectId ?? '' },
   );
+  // 切到某书画布 + 同时打开左侧阅读面板（点阅读源 = 读这本书 + 看它的节点）
+  const pickBook = useCallback((id: string) => {
+    setCanvasScope({ kind: 'book', id });
+    setOpenBookId(id);
+    setHintVisible(false);
+    try { localStorage.setItem(HINT_KEY, '1'); } catch { /* ignore */ }
+  }, []);
+  // 回主题画布（阅读面板保持不动）
+  const pickTopic = useCallback(() => {
+    if (projectId) setCanvasScope({ kind: 'project', id: projectId });
+  }, [projectId]);
+  // 切换器用：成员书的封面/进度（≥1 本且主题镜头才渲染）
+  const lensBooks = useMemo(
+    () => memberBooks.map(b => ({
+      id: b.id, title: b.title, coverData: b.coverData ?? null,
+      progressPercent: b.progress?.progressPercent ?? 0,
+    })),
+    [memberBooks],
+  );
+  const switcherActive: SwitcherActive =
+    canvasScope.kind === 'book' ? { kind: 'book', id: canvasScope.id } : { kind: 'project' };
 
   return (
     <div className="flex flex-col h-screen bg-background text-foreground">
@@ -234,6 +256,19 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
         </div>
       </div>
 
+      {/* ── BEV-231 常驻范围切换器：主题镜头且有成员书时出现（单书镜头/未分类书无此条） ── */}
+      {!isBookLens && lensBooks.length >= 1 && (
+        <div className="shrink-0 px-3 pb-2 pt-0.5">
+          <ScopeSwitcher
+            topicName={project?.name ?? '主题'}
+            books={lensBooks}
+            active={switcherActive}
+            onPickTopic={pickTopic}
+            onPickBook={pickBook}
+          />
+        </div>
+      )}
+
       {/* ── 三栏主体 ── */}
       <div ref={bodyRef} className="flex flex-1 min-h-0 overflow-hidden">
         {/* 左：阅读面板（嵌入版 ReaderPage，双击内容节点滑入；可拖宽，优先压画布） */}
@@ -262,7 +297,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
                   onExtractBlock={block => {
                     if (!openBookId) return;
                     const vb = allBooks.find(x => x.id === openBookId);
-                    void extractBlockToCanvas(scope, openBookId, vb?.title ?? '视频', block)
+                    void extractBlockToCanvas(canvasScope, openBookId, vb?.title ?? '视频', block)
                       .then(() => toast.success('已提炼到画布'))
                       .catch(e => toast.error(e instanceof Error ? e.message : '提炼失败'));
                   }}
@@ -272,7 +307,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
                   key={openBookId}
                   bookId={openBookId}
                   embedded
-                  canvasScope={scope}
+                  canvasScope={canvasScope}
                   onClose={isBookLens ? onBack : () => setOpenBookId(null)}
                 />
               )}
@@ -307,7 +342,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
           style={{ minWidth: CANVAS_MIN, boxShadow: 'var(--canvas-inset)' }}
         >
           <ConversationCanvas
-            scope={scope}
+            scope={canvasScope}
             onOpenContent={handleOpenContent}
             activeContentBookId={openBookId}
             readingPanelWidth={openBookId ? clampReaderWidth(readerWidth) : 0}
@@ -348,7 +383,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
         >
           <div style={{ width: clampAgentWidth(agentWidth) }} className="h-full flex flex-col">
             {chatBook ? (
-              <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={scope} onJumpToCitation={handleCitationJump} />
+              <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={canvasScope} onJumpToCitation={handleCitationJump} />
             ) : (
               <div className="flex-1 flex items-center justify-center px-6 text-center text-xs text-muted-foreground/60 leading-relaxed">
                 这个主题还没有内容
