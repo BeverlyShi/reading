@@ -13,6 +13,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 // isTauri 守卫放行
 vi.mock('../env', () => ({ isTauri: () => true }));
+// BEV-233：本测试 import moveBookToTopic（bookService 顶层 import parsers/fileService → pdfjs 需 DOMMatrix）。
+// canvasService 不用这两者，挡掉避免加载浏览器侧依赖。
+vi.mock('../parsers', () => ({ getParser: () => { throw new Error('not used in test'); } }));
+vi.mock('../fileService', () => ({ getFileName: (p: string) => p.split('/').pop() ?? p }));
 
 // 真实 node:sqlite 内存库冒充 plugin-sql（与 acceptance 测试同款适配）
 vi.mock('@tauri-apps/plugin-sql', async () => {
@@ -41,6 +45,7 @@ import {
   addBookToProject, removeBookFromProject, excludeReferenceNode, restoreExcludedNode,
   getBookDeletionImpact, getIncludedBookIds, setBookIncluded,
 } from '../canvasService';
+import { moveBookToTopic } from '../bookService';
 import type { CanvasEdge } from '../canvasService';
 
 type Db = Awaited<ReturnType<typeof getDb>>;
@@ -450,5 +455,56 @@ describe('BEV-232 · 书卡「并入/收起」服务（project_included_books �
       `SELECT COUNT(*) AS n FROM canvas_nodes WHERE book_id='A' AND is_deleted=0`,
     );
     expect(n).toBe(2);   // 收起只摘并入标记，不动书的节点
+  });
+});
+
+describe('BEV-233 · 移动书·节点跟随 + 旧主题清理', () => {
+  it('跨主题移动：旧项目撤成员/并入/书卡 + 节点跟随；新项目补成员', async () => {
+    const db = await getDb();
+    await db.execute(`DELETE FROM books`);
+    await db.execute(`DELETE FROM topics`);
+    // 两个主题（books.topic_id 有 FK→topics）+ 各自项目
+    await db.execute(`INSERT INTO topics (id, name, created_at, updated_at) VALUES ('tA','主题A',0,0)`);
+    await db.execute(`INSERT INTO topics (id, name, created_at, updated_at) VALUES ('tB','主题B',0,0)`);
+    // 书 X 在主题 tA（项目 Pa）；主题 tB 已建项目 Pb
+    await db.execute(
+      `INSERT INTO books (id, file_path, title, author, language, format, topic_id, created_at) VALUES ('X','/x.epub','X书','a','zh','epub','tA',0)`,
+    );
+    await db.execute(`INSERT INTO projects (id, name, source_topic_id, is_deleted, created_at, updated_at) VALUES ('Pa','A','tA',0,0,0)`);
+    await db.execute(`INSERT INTO projects (id, name, source_topic_id, is_deleted, created_at, updated_at) VALUES ('Pb','B','tB',0,0,0)`);
+    await db.execute(`INSERT INTO project_books (project_id, book_id, added_at) VALUES ('Pa','X',0)`);
+    await db.execute(`INSERT INTO project_included_books (project_id, book_id, added_at) VALUES ('Pa','X',0)`);
+    // X 的概念节点（书锚）+ Pa 里的内容书卡（项目锚）
+    await seedNode(db, { id: 'x1', bookId: 'X' });
+    await seedNode(db, { id: 'x2', bookId: 'X' });
+    await db.execute(
+      `INSERT INTO canvas_nodes (id, book_id, project_id, node_type, content_book_id, label, node_source, position_x, position_y, position_locked, is_deleted, created_at)
+       VALUES ('card', NULL, 'Pa', 'content', 'X', 'X书', 'user', 0, 0, 1, 0, 0)`,
+    );
+
+    // 移动前：Pa 主题画布含 X 的概念 + 书卡
+    expect(ids(await loadScope({ kind: 'project', id: 'Pa' }))).toEqual(['card', 'x1', 'x2']);
+
+    await moveBookToTopic('X', 'tB');
+
+    // 旧项目 Pa：撤成员、撤并入、书卡软删、主题画布不再含 X
+    expect(await getIncludedBookIds('Pa')).toEqual([]);
+    const paBooks = await db.select<Array<{ book_id: string }>>(`SELECT book_id FROM project_books WHERE project_id='Pa'`);
+    expect(paBooks).toEqual([]);
+    expect(ids(await loadScope({ kind: 'project', id: 'Pa' }))).toEqual([]);
+    const [{ del }] = await db.select<Array<{ del: number }>>(`SELECT is_deleted AS del FROM canvas_nodes WHERE id='card'`);
+    expect(del).toBe(1);
+
+    // 新项目 Pb：补成员
+    const pbBooks = await db.select<Array<{ book_id: string }>>(`SELECT book_id FROM project_books WHERE project_id='Pb'`);
+    expect(pbBooks.map(r => r.book_id)).toEqual(['X']);
+
+    // 节点跟随：X 的 book 锚概念节点仍在（未丢）
+    const [{ n }] = await db.select<Array<{ n: number }>>(`SELECT COUNT(*) AS n FROM canvas_nodes WHERE book_id='X' AND is_deleted=0`);
+    expect(n).toBe(2);
+
+    // books.topic_id 已切到 tB
+    const [{ topic_id }] = await db.select<Array<{ topic_id: string }>>(`SELECT topic_id FROM books WHERE id='X'`);
+    expect(topic_id).toBe('tB');
   });
 });
