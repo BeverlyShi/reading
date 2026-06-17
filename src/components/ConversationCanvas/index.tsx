@@ -48,7 +48,6 @@ import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
 import { foldMergeGroups, redirectEdgesToPrimary } from './canvasMergeView';
 import { MergeReviewPanel } from './MergeReviewPanel';
-import { ContentNodeComp, type ContentRFNode } from './ContentNode';
 import { PendingClusterBoxComp } from './PendingClusterBox';
 import { useBookStore } from '@/stores/bookStore';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
@@ -65,7 +64,6 @@ import { getCanvasSkipDeleteConfirm, saveCanvasSkipDeleteConfirm } from '@/servi
 const NODE_TYPES: NodeTypes = {
   clusterGroup: ClusterGroupNodeComp as NodeTypes[string],
   canvasNode: CanvasNodeComp as NodeTypes[string],
-  contentNode: ContentNodeComp as NodeTypes[string],
   pendingClusterBox: PendingClusterBoxComp as NodeTypes[string],
 };
 
@@ -87,15 +85,11 @@ interface ConversationCanvasProps {
   };
   /** BEV-160 就近直达（AC2 ①）：全景里 book 锚领地「阅读这本」→ 切到来源书阅读。 */
   onReadSource?: (bookId: string) => void;
-  /** BEV-190：双击内容节点 → 打开右侧阅读面板（仅画布主壳 CanvasWorkspacePage 传入） */
-  onOpenContent?: (bookId: string) => void;
-  /** BEV-190：阅读面板当前打开的书 → 对应内容节点显示选中光环 */
-  activeContentBookId?: string | null;
   /** BEV-211：左侧阅读面板当前占用宽度（px，关=0）。变化时画布按容器宽度反向平移视口，把内容钉在原地（翻书不晃）。 */
   readingPanelWidth?: number;
 }
 
-function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenContent, activeContentBookId, readingPanelWidth = 0 }: ConversationCanvasProps) {
+function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0 }: ConversationCanvasProps) {
   const curateMode = !!curate;
   // BEV-190：内容节点显示书的作者/格式，从书架 store 解析（label 兜底书名）
   const allBooks = useBookStore(s => s.books);
@@ -106,9 +100,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   const edges = useCanvasStore(s => s.edges);
   const loading = useCanvasStore(s => s.loading);
   const loadScope = useCanvasStore(s => s.loadScope);
-  // BEV-232：被并入的书集合 + 并入/收起动作（喂内容书卡的「并入/收起」按钮）
-  const includedBookIds = useCanvasStore(s => s.includedBookIds);
-  const setBookIncluded = useCanvasStore(s => s.setBookIncluded);
   const updateClusterPosition = useCanvasStore(s => s.updateClusterPosition);
   const updateClusterTitle = useCanvasStore(s => s.updateClusterTitle);
   const formCluster = useCanvasStore(s => s.formCluster);
@@ -335,12 +326,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
     const recent = useCanvasStore.getState().recentClusterId;
     const clickedClusterId = node.type === 'clusterGroup' ? node.id : node.parentId ?? null;
     if (recent && clickedClusterId === recent) setDismissedNewId(recent);
-    if (node.type === 'contentNode') {
-      // BEV-190：内容节点单击不进入概念节点的选中/编辑链路，只清空其他选中
-      setSelectedClusterId(null);
-      setSelectedNodeId(null);
-      setSelectedCard(null);
-    } else if (node.type === 'clusterGroup') {
+    if (node.type === 'clusterGroup') {
       setSelectedClusterId(node.id);
       setSelectedNodeId(null);
       setSelectedCard(null);
@@ -351,12 +337,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
       setSelectedCard(null);
     }
   }, []);
-  // BEV-190：双击内容节点 → 打开右侧阅读面板
-  const handleNodeDoubleClick: NodeMouseHandler = useCallback((_e, node) => {
-    if (node.type !== 'contentNode' || !onOpenContent) return;
-    const n = nodeById.get(node.id);
-    if (n?.contentBookId) onOpenContent(n.contentBookId);
-  }, [nodeById, onOpenContent]);
 
   // 点击边 → 边卡片（清簇/节点选中）
   const handleEdgeClick: EdgeMouseHandler = useCallback((_e, edge) => {
@@ -818,37 +798,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
       }
     });
 
-    // BEV-190：内容节点 → contentNode 渲染（不框选、不连线、可拖、双击打开阅读）
-    const includedSet = new Set(includedBookIds); // BEV-232：哪些书已并入主题画布
-    const contentNodes: ContentRFNode[] = [];
-    for (const n of foldedNodes) {
-      if (n.nodeType !== 'content' || !n.contentBookId) continue;
-      const b = allBooks.find(x => x.id === n.contentBookId);
-      // 防御（BEV-190 验收修复）：书已不存在（删除/换 id）的幽灵节点不渲染，等 ensure 对账收走
-      if (!b) continue;
-      const bookId = n.contentBookId;
-      const included = includedSet.has(bookId);
-      contentNodes.push({
-        id: n.id,
-        type: 'contentNode',
-        position: { x: n.positionX, y: n.positionY },
-        data: {
-          title: b.title,
-          author: b.author || undefined,
-          format: b.format,
-          coverData: b.coverData,
-          progressPercent: b.progress?.progressPercent ?? 0,
-          selected: !!activeContentBookId && n.contentBookId === activeContentBookId,
-          // BEV-232：并入/收起这本书的概念节点（仅 project 镜头有内容节点）
-          included,
-          onToggleInclude: () => { void setBookIncluded(bookId, !included); },
-        },
-        zIndex: 2,
-        selectable: false, // P0-1 决策：内容节点完全豁免框选
-        connectable: false,
-        deletable: false,
-      });
-    }
+    // 书卡职责已并入顶部范围切换器（点卡进单书画布 / 悬停「阅读·并入画布」），
+    // 画布不再渲染书的内容节点——主题画布只剩概念节点与连线（更干净，且书卡不参与连线）。
 
     // BEV-153：游离节点（不属任何簇）→ 顶层节点，按绝对坐标渲染
     const freeNodes: CanvasRFNode[] = [];
@@ -916,8 +867,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
     }
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
-    return [...groups, ...pendingBoxNodes, ...children, ...freeNodes, ...contentNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, activeContentBookId, includedBookIds, setBookIncluded, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
+    return [...groups, ...pendingBoxNodes, ...children, ...freeNodes];
+  }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
 
   const rfEdges: Edge[] = useMemo(() => {
     // BEV-224：连线随合并走——指向已折叠副卡的边重定向到主卡 + 去自环/去重复线 + 合并标签
@@ -1139,7 +1090,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
         nodeTypes={NODE_TYPES}
         onNodeDragStop={curateMode ? undefined : onNodeDragStop}
         onNodeClick={curateMode ? undefined : handleNodeClick}
-        onNodeDoubleClick={curateMode ? undefined : handleNodeDoubleClick}
         onEdgeClick={curateMode ? undefined : handleEdgeClick}
         onPaneClick={curateMode ? undefined : handlePaneClick}
         onPaneContextMenu={curateMode ? undefined : handlePaneContextMenu}
@@ -1403,14 +1353,13 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   );
 }
 
-export function ConversationCanvas({ bookId, scope, curate, onReadSource, onOpenContent, activeContentBookId, readingPanelWidth }: ConversationCanvasProps) {
+export function ConversationCanvas({ bookId, scope, curate, onReadSource, readingPanelWidth }: ConversationCanvasProps) {
   // key 强制在切换范围（切书 / 书↔项目）时整树重挂，丢弃上一范围的视图态（展开/选中/框选等）
   return (
     <ReactFlowProvider>
       <CanvasInner
         key={scope ? `${scope.kind}:${scope.id}` : `book:${bookId}`}
         bookId={bookId} scope={scope} curate={curate} onReadSource={onReadSource}
-        onOpenContent={onOpenContent} activeContentBookId={activeContentBookId}
         readingPanelWidth={readingPanelWidth}
       />
     </ReactFlowProvider>

@@ -3,7 +3,7 @@
  *
  * 入口：主题「深入研究」= 主题镜头（多书全景）；未分类书直接打开 = 单书镜头（BEV-212，阅读当主角）。
  * 布局（BEV-210 三栏对调）：顶栏（返回 + 标题 + 助手开关）｜左 阅读面板（嵌入版 ReaderPage，可拖宽）
- *      ｜中 画布（主题镜头含内容节点 / 单书镜头为该书概念画布）｜右 Agent（ChatPanel）。
+ *      ｜中 画布（主题镜头=多书概念全景 / 单书镜头=该书概念画布；书卡入口在顶部切换器）｜右 Agent（ChatPanel）。
  *
  * 挤压规则（评审决策 C）：阅读面板拖宽时优先压缩画布、Agent 栏不动；
  * 画布保底 CANVAS_MIN 宽度，到底后阅读面板不能继续拖宽。
@@ -25,7 +25,7 @@ import { ResizeHandle } from '@/components/ResizeHandle';
 import { PANEL_DEFAULT } from '@/stores/panelWidthStore';
 import { useBookStore } from '@/stores/bookStore';
 import { useCanvasStore } from '@/stores/canvasStore';
-import { ensureContentNodes, type CanvasScope } from '@/services/canvasService';
+import { getIncludedBookIds, setBookIncluded, type CanvasScope } from '@/services/canvasService';
 import { addSourceBook, getProject, type ProjectSummary } from '@/services/projectService';
 import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService';
 
@@ -60,6 +60,10 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
   const reloadScope = useCanvasStore(s => s.loadScope);
 
   const [project, setProject] = useState<ProjectSummary | null>(null);
+  // 概念节点已并入主题画布的书集合（项目级，存 project_included_books）。
+  // 单独按 projectId 维护、不走画布 store——store 的 includedBookIds 随 scope 走，
+  // 切到单书镜头(scope=book)时会清空，无法稳定喂顶部切换器的「并入」按钮状态。
+  const [includedBookIds, setIncludedBookIds] = useState<string[]>([]);
   const [agentOpen, setAgentOpen] = useState(true);
   // 阅读面板：打开的书 id（null = 纯画布）。单书入口进入即打开（阶段二）
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId ?? null);
@@ -87,11 +91,11 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
     try { return localStorage.getItem(HINT_KEY) !== '1'; } catch { return true; }
   });
 
-  // 项目就位 + 为每本成员书 ensure 内容节点（幂等），有新建则重载画布
+  // 项目就位 + 成员名单跟随主题增量对账（书卡职责已并入顶部范围切换器，不再建画布内容节点）
   useEffect(() => {
-    // 单书镜头无项目，跳过整套项目初始化（成员对账 / 内容节点）
+    // 单书镜头无项目，跳过整套项目初始化（成员对账）
     if (!projectId) return;
-    // 书库 store 未就绪时不对账：空列表会被误判为「全部不是成员」而错误收走内容节点
+    // 书库 store 未就绪时不对账：空列表会被误判为「全部不是成员」
     if (allBooks.length === 0) return;
     let alive = true;
     (async () => {
@@ -109,19 +113,23 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
         }
         if (!alive) return;
         setProject(p);
-        const books = p.sourceBookIds
-          .map(id => allBooks.find(b => b.id === id))
-          .filter((b): b is NonNullable<typeof b> => !!b)
-          .map(b => ({ id: b.id, title: b.title }));
-        const created = await ensureContentNodes(projectId, books);
-        if (created && alive) await reloadScope({ kind: 'project', id: projectId });
       } catch (e) {
         console.warn('[workspace] 初始化失败:', e);
       }
     })();
     return () => { alive = false; };
-    // allBooks 就位时机不定：依赖其 length 重跑 ensure（幂等，无副作用）
-  }, [projectId, allBooks, reloadScope]);
+    // allBooks 就位时机不定：依赖它重跑成员对账（幂等，无副作用）
+  }, [projectId, allBooks]);
+
+  // 载入「已并入主题画布」的书集合（喂顶部切换器书卡的「并入 / 收起」按钮态）
+  useEffect(() => {
+    if (!projectId) { setIncludedBookIds([]); return; }
+    let alive = true;
+    getIncludedBookIds(projectId)
+      .then(ids => { if (alive) setIncludedBookIds(ids); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [projectId]);
 
   // 阅读面板宽度持久化：进入时载入上次拖定的宽度（按镜头分键；无记录则用默认）
   useEffect(() => {
@@ -200,6 +208,20 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
   const pickTopic = useCallback(() => {
     if (projectId) setCanvasScope({ kind: 'project', id: projectId });
   }, [projectId]);
+  // 顶部书卡「并入画布 / 收起」：切换这本书概念节点在主题画布的显隐（乐观更新 + 失败回滚）
+  const handleToggleInclude = useCallback(async (bookId: string, included: boolean) => {
+    if (!projectId) return;
+    setIncludedBookIds(prev => (included ? [...new Set([...prev, bookId])] : prev.filter(id => id !== bookId)));
+    try {
+      await setBookIncluded(projectId, bookId, included);
+      // 正看主题画布 → 重载以显隐该书概念节点；看单书画布时不影响，回主题时自然生效
+      if (canvasScope.kind === 'project') await reloadScope({ kind: 'project', id: projectId });
+    } catch (e) {
+      console.warn('[workspace] 并入/收起失败:', e);
+      setIncludedBookIds(prev => (included ? prev.filter(id => id !== bookId) : [...new Set([...prev, bookId])]));
+      toast.error('操作失败，请重试');
+    }
+  }, [projectId, canvasScope.kind, reloadScope]);
   // 切换器用：成员书的封面/进度（≥1 本且主题镜头才渲染）
   const lensBooks = useMemo(
     () => memberBooks.map(b => ({
@@ -210,6 +232,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
   );
   const switcherActive: SwitcherActive =
     canvasScope.kind === 'book' ? { kind: 'book', id: canvasScope.id } : { kind: 'project' };
+  const includedSet = useMemo(() => new Set(includedBookIds), [includedBookIds]);
 
   return (
     <div className="flex flex-col h-screen bg-background text-foreground">
@@ -263,8 +286,12 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
             topicName={project?.name ?? '主题'}
             books={lensBooks}
             active={switcherActive}
+            readingId={openBookId}
+            includedIds={includedSet}
             onPickTopic={pickTopic}
             onPickBook={pickBook}
+            onReadBook={handleOpenContent}
+            onToggleInclude={handleToggleInclude}
           />
         </div>
       )}
@@ -343,14 +370,12 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
         >
           <ConversationCanvas
             scope={canvasScope}
-            onOpenContent={handleOpenContent}
-            activeContentBookId={openBookId}
             readingPanelWidth={openBookId ? clampReaderWidth(readerWidth) : 0}
           />
-          {/* 首次引导（评审 P1-1）：底部胶囊提示，完成一次双击后永久消失 */}
+          {/* 首次引导（评审 P1-1）：底部胶囊提示，完成一次操作后永久消失 */}
           {hintVisible && memberBooks.length > 0 && (
             <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none rounded-full bg-foreground/70 px-4 py-1.5 text-[11.5px] text-background whitespace-nowrap">
-              双击书籍节点 → 打开阅读 · 关闭后回到研究画布
+              顶部书卡：点卡进单书画布 · 悬停可「阅读 / 并入画布」
             </div>
           )}
         </div>
