@@ -788,6 +788,14 @@ function MessageBubble({
                 code: ({ children }) => (
                   <code className="bg-background/70 rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
                 ),
+                // BEV-238：围栏代码块（```）改浅色等宽块——not-prose 脱离 prose 默认近黑底，
+                // 配浅底+细描边+横向滚动，与浅色「静默文档流」面板一致（模型常用代码块画 ASCII 图）。
+                // [&_code] 清掉嵌套 code 的底色/内边距，避免与上面 code 覆盖叠成双重底。
+                pre: ({ children }) => (
+                  <pre className="not-prose my-2 overflow-x-auto rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-[11.5px] leading-relaxed text-foreground/85 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
+                    {children}
+                  </pre>
+                ),
                 // BEV-155：原文引用角标。data-cite 携带展示序号 no；可点则跳转，无 cfi 时仅展示
                 sup: ({ node, children }) => {
                   const raw = (node?.properties as { dataCite?: unknown } | undefined)?.dataCite;

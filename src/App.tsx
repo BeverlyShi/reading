@@ -147,10 +147,13 @@ function App() {
       {/* BEV-190 阶段一：主题 → 研究画布主壳。返回 = 弹栈回来时那一屏（评审决策 B） */}
       {view.page === 'canvasWorkspace' && (
         <CanvasWorkspacePage
+          // 切到其他主题用 nav.replace 换 projectId（横跳，不入栈）；key 跟随确保整树重挂、范围/阅读态重置
+          key={view.projectId ?? view.bookId ?? 'ws'}
           projectId={view.projectId}
           initialBookId={view.bookId}
           onBack={nav.back}
           onOpenFullReader={bid => nav.push({ page: 'reader', bookId: bid })}
+          onSwitchProject={pid => nav.replace({ page: 'canvasWorkspace', projectId: pid })}
         />
       )}
       <Toaster />
