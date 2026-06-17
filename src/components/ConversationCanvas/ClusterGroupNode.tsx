@@ -54,7 +54,8 @@ function ClusterGroupNodeCompInner({ id, data }: NodeProps<ClusterGroupRFNode>) 
             ? 'border-dashed border-[var(--canvas-accent)] ring-4 ring-[var(--canvas-accent)]/25 bg-[var(--canvas-accent-tint)] shadow-[0_0_12px_-2px_var(--canvas-accent)]'
             : highlighted
               ? 'border-[var(--canvas-accent)] ring-4 ring-[var(--canvas-accent)]/30 bg-[var(--canvas-accent-tint)]'
-              : 'border-[var(--canvas-bd)] bg-[var(--canvas-bg)]')
+              // BEV-226：主题领地底改用半透明软面板（--canvas-cluster-bg），与下沉点阵画布拉开，避免和画布底糊在一起
+              : 'border-[var(--canvas-bd)] bg-[var(--canvas-cluster-bg)]')
       }
     >
       {/* 簇连线手柄：左接收 / 右连出，垂直居中 */}

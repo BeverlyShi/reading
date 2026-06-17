@@ -36,11 +36,13 @@ function ContentNodeCompInner({ data }: NodeProps<ContentRFNode>) {
   return (
     <div
       className={
-        'group/cn w-[208px] rounded-xl border bg-background overflow-hidden cursor-pointer select-none ' +
+        // BEV-226：与概念卡统一用 --canvas-* token（底色/描边/阴影），在冷灰画布上一致地「浮起」；
+        // 去掉早期硬编码的紫色投影，选中态走画布蓝。
+        'group/cn w-[208px] rounded-xl border bg-[var(--canvas-node)] overflow-hidden cursor-pointer select-none ' +
         'transition-all duration-150 hover:-translate-y-px ' +
         (data.selected
-          ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)] shadow-[0_8px_22px_rgba(124,92,252,0.16)]'
-          : 'border-border shadow-[0_1px_3px_rgba(22,22,26,0.06)] hover:border-[var(--canvas-accent)]/40 hover:shadow-[0_8px_22px_rgba(22,22,26,0.10)]')
+          ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)] shadow-[var(--canvas-shadow-lg)]'
+          : 'border-[var(--canvas-node-bd)] shadow-[var(--canvas-shadow)] hover:border-[var(--canvas-accent)]/40 hover:shadow-[var(--canvas-shadow-lg)]')
       }
       title="双击打开阅读"
     >

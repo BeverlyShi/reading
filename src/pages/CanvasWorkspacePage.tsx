@@ -194,7 +194,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
       {/* ── 顶栏：返回（回来时那一屏） + 主题名 ── */}
       <div
         data-tauri-drag-region
-        className="h-11 flex items-center relative shrink-0 border-b border-border/40 px-3 gap-2 select-none"
+        className="h-11 flex items-center relative shrink-0 px-3 gap-2 select-none"
       >
         <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 shrink-0" onClick={onBack}>
           <ChevronLeft className="h-4 w-4" /> <span className="text-xs">内容库</span>
@@ -239,7 +239,8 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
         {/* 左：阅读面板（嵌入版 ReaderPage，双击内容节点滑入；可拖宽，优先压画布） */}
         <div
           className={cn(
-            'shrink-0 border-r border-border/40 bg-background overflow-hidden',
+            // BEV-226：不再用分隔线分栏——分栏交给「中栏下沉工作台」的深度+色调，这里去掉右边框
+            'shrink-0 bg-background overflow-hidden',
             !resizing && 'transition-[width] duration-300 ease-out',
           )}
           style={{ width: openBookId ? clampReaderWidth(readerWidth) : 0 }}
@@ -296,8 +297,13 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
 
         {/* 中：画布（project 镜头；保底 CANVAS_MIN）。拖拽期间禁用指针事件，同理让事件回到 window */}
         <div
-          className={cn('flex-1 relative overflow-hidden', resizing && 'pointer-events-none')}
-          style={{ minWidth: CANVAS_MIN }}
+          className={cn(
+            // BEV-226：画布列 = 下沉工作台。冷灰底(--canvas-bg) + 内阴影(--canvas-inset)
+            // 让中栏读作「沉在两侧白色面板之下」，三栏一眼分出三种介质。
+            'flex-1 relative overflow-hidden bg-[var(--canvas-bg)]',
+            resizing && 'pointer-events-none',
+          )}
+          style={{ minWidth: CANVAS_MIN, boxShadow: 'var(--canvas-inset)' }}
         >
           <ConversationCanvas
             scope={scope}
@@ -333,7 +339,8 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
         {/* 右：Agent（ChatPanel，书锚点；无成员书时给占位） */}
         <div
           className={cn(
-            'shrink-0 border-l border-border/40 bg-background overflow-hidden flex flex-col',
+            // BEV-226：同上——AI 栏去掉左边框，不靠线分栏
+            'shrink-0 bg-background overflow-hidden flex flex-col',
             !resizing && 'transition-[width] duration-200 ease-in-out',
           )}
           style={{ width: agentOpen ? clampAgentWidth(agentWidth) : 0 }}
