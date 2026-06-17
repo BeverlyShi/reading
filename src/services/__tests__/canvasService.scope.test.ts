@@ -73,14 +73,15 @@ async function seedProject(db: Db, projectId: string, bookIds: string[]) {
   }
 }
 /**
- * 策展纳入（BEV-160 决策2）：把成员书的节点/簇纳入项目全景。
- * 新模型下，成员书内容「可见 = 成员关系 AND 纳入」——故凡期望成员书节点出现在全景的用例，都需先纳入。
+ * 并入（BEV-230 · 书粒度）：把成员书并入主题画布——可见 = book ∈ project_included_books（默认干净）。
+ * 旧 per-node project_node_inclusions「策展纳入」语义作废；本 helper 按 items 的 bookId 去重、并入整本书
+ * （id/kind 字段保留只为兼容旧调用，不再使用）。凡期望成员书节点出现在全景的用例，都需先并入其书。
  */
 async function seedInclude(db: Db, projectId: string, items: Array<{ id: string; kind?: 'node' | 'cluster'; bookId?: string }>) {
-  for (const it of items) {
+  for (const bookId of [...new Set(items.map(it => it.bookId ?? 'X'))]) {
     await db.execute(
-      `INSERT OR IGNORE INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at) VALUES (?,?,?,?,?)`,
-      [projectId, it.bookId ?? 'X', it.kind ?? 'node', it.id, 0],
+      `INSERT OR IGNORE INTO project_included_books (project_id, book_id, added_at) VALUES (?,?,?)`,
+      [projectId, bookId, 0],
     );
   }
 }
@@ -103,7 +104,8 @@ const ids = (data: { nodes: { id: string }[] }) => data.nodes.map(n => n.id).sor
 beforeEach(async () => {
   const db = await getDb();
   for (const t of ['canvas_edges', 'canvas_nodes', 'canvas_clusters', 'canvas_layout',
-                   'project_node_overrides', 'project_node_inclusions', 'project_books', 'synthesis_sources', 'projects']) {
+                   'project_node_overrides', 'project_node_inclusions', 'project_included_books',
+                   'project_books', 'synthesis_sources', 'projects']) {
     await db.execute(`DELETE FROM ${t}`);
   }
 });
@@ -245,30 +247,26 @@ describe('边锚点（难点3 / G3）：跨书边锚 project，双锚/无锚被�
   });
 });
 
-describe('A-4 · 加书成员闸门 ×（BEV-160 策展纳入闸门）', () => {
-  it('可见 = 成员 AND 纳入；新增未纳入节点不自动出现；移除书撤下、重加可逆', async () => {
+describe('BEV-230 · 主题画布可见性 = 书粒度「并入」（默认干净）', () => {
+  it('默认干净（未并入的书不展开）；并入整本书后该书节点全显、含后续新增', async () => {
     const db = await getDb();
-    // 项目 P 起初只含书 A
-    await seedProject(db, 'P', ['A']);
+    await seedProject(db, 'P', ['A', 'B']);   // A、B 都是成员书
     await seedNode(db, { id: 'a1', bookId: 'A' });
-    await seedNode(db, { id: 'b1', bookId: 'B' });   // B 尚未加入
-    await seedInclude(db, 'P', [{ id: 'a1', bookId: 'A' }, { id: 'b1', bookId: 'B' }]); // 都已策展纳入
-    // 纳入 ≠ 成员：B 还不是成员 → b1 不进全景
+    await seedNode(db, { id: 'b1', bookId: 'B' });
+    // 默认干净：没并入任何书 → 成员书的概念节点都不展开（无 project 锚节点 → 空）
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual([]);
+
+    // 并入 A → a1 出现；B 未并入 → b1 仍不出现（书粒度闸门）
+    await seedInclude(db, 'P', [{ id: '_', bookId: 'A' }]);
     expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1']);
 
-    // 加入 B → b1 出现（成员 AND 纳入）
-    await addBookToProject('P', 'B');
+    // 并入 B → b1 出现
+    await seedInclude(db, 'P', [{ id: '_', bookId: 'B' }]);
     expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'b1']);
 
-    // B 新增节点 b2 但未纳入 → 不自动出现（策展模型，区别于旧「全量倒入」）
+    // 书粒度：B 并入后新增 b2 → 自动出现（整本书进，含后续新增；区别于旧 per-node 策展）
     await seedNode(db, { id: 'b2', bookId: 'B' });
-    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'b1']);
-
-    // 移除 B → 成员闸门关，b1 撤下；重加 → 纳入仍在 → b1 恢复（可逆）
-    await removeBookFromProject('P', 'B');
-    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1']);
-    await addBookToProject('P', 'B');
-    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'b1']);
+    expect(ids(await loadScope({ kind: 'project', id: 'P' }))).toEqual(['a1', 'b1', 'b2']);
   });
 });
 
