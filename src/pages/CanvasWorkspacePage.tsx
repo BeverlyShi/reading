@@ -269,27 +269,31 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
               : <PanelRightOpen className="h-[15px] w-[15px]" />}
           </Button>
         </div>
-        {/* 顶栏中央：主题镜头 → 面包屑导航（BEV-236 方案 E）；单书镜头 → 静态书名标题 */}
-        <div className="absolute inset-x-0 flex items-center justify-center px-28">
+        {/* 顶栏中央：主题镜头 → 面包屑导航（BEV-236 方案 E）；单书镜头 → 静态书名标题。
+            容器横跨整条顶栏，必须 pointer-events-none 让点击穿透到两侧的返回/折叠按钮，
+            只有中间的导航本体 pointer-events-auto 才接收点击（修返回按钮被遮挡的回归）。 */}
+        <div className="absolute inset-x-0 flex items-center justify-center px-28 pointer-events-none">
           {isBookLens ? (
-            <span className="text-sm font-semibold text-foreground/80 truncate max-w-full pointer-events-none">
+            <span className="text-sm font-semibold text-foreground/80 truncate max-w-full">
               {chatBook?.title ?? '…'}
               <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">· 单书画布</span>
             </span>
           ) : project ? (
-            <TopicNavigator
-              topicName={project.name}
-              books={lensBooks}
-              activeBookId={canvasScope.kind === 'book' ? canvasScope.id : null}
-              includedIds={includedSet}
-              otherThemes={otherThemes}
-              onPickTopic={pickTopic}
-              onPickBook={pickBook}
-              onToggleInclude={handleToggleInclude}
-              onSwitchTheme={pid => onSwitchProject?.(pid)}
-            />
+            <div className="pointer-events-auto">
+              <TopicNavigator
+                topicName={project.name}
+                books={lensBooks}
+                activeBookId={canvasScope.kind === 'book' ? canvasScope.id : null}
+                includedIds={includedSet}
+                otherThemes={otherThemes}
+                onPickTopic={pickTopic}
+                onPickBook={pickBook}
+                onToggleInclude={handleToggleInclude}
+                onSwitchTheme={pid => onSwitchProject?.(pid)}
+              />
+            </div>
           ) : (
-            <span className="text-sm font-semibold text-foreground/50 pointer-events-none">…</span>
+            <span className="text-sm font-semibold text-foreground/50">…</span>
           )}
         </div>
       </div>
