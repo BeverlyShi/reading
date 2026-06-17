@@ -8,10 +8,6 @@ import { insertNode, type CanvasScope, type CanvasNode } from './canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { formatTimecode, type TranscriptBlock } from './transcriptReadService';
 
-function anchorOf(scope: CanvasScope): { bookId: string | null; projectId: string | null } {
-  return scope.kind === 'book' ? { bookId: scope.id, projectId: null } : { bookId: null, projectId: scope.id };
-}
-
 function snippet(text: string, n = 24): string {
   const t = text.trim().replace(/\s+/g, ' ');
   return t.length <= n ? t : t.slice(0, n) + '…';
@@ -22,18 +18,18 @@ function snippet(text: string, n = 24): string {
  * （红线②：用时间，不用 CFI）。不连边——内容节点无 Handle、按设计不参与连线。可单测。
  */
 export function buildExtractNode(
-  scope: CanvasScope,
+  sourceBookId: string,
   videoTitle: string,
   block: TranscriptBlock,
   now: number = Date.now(),
   id: string = crypto.randomUUID(),
 ): CanvasNode {
-  const { bookId, projectId } = anchorOf(scope);
+  // BEV-229：转写提炼的概念节点锚「来源视频书」——节点属于书（视频本身就是一本 books 记录）。
   const tc = formatTimecode(block.startMs);
   return {
     id,
-    bookId,
-    projectId,
+    bookId: sourceBookId,
+    projectId: null,
     nodeType: 'concept',
     contentBookId: null,
     clusterId: null,
@@ -54,13 +50,14 @@ export function buildExtractNode(
   };
 }
 
-/** 把时间块落到当前 scope 的画布：建概念节点（来源/时间点已在节点内）→ 刷新画布。 */
+/** 把时间块落到画布：建概念节点（锚来源视频书；来源/时间点已在节点内）→ 按当前 scope 刷新画布。 */
 export async function extractBlockToCanvas(
   scope: CanvasScope,
+  sourceBookId: string,
   videoTitle: string,
   block: TranscriptBlock,
 ): Promise<void> {
   if (!isTauri()) return;
-  await insertNode(buildExtractNode(scope, videoTitle, block));
+  await insertNode(buildExtractNode(sourceBookId, videoTitle, block));
   await useCanvasStore.getState().loadScope(scope);
 }

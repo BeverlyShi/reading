@@ -533,27 +533,26 @@ interface LayoutRow { target_kind: string; target_id: string; x: number; y: numb
  * override 空安全：`original_node_id` 为主键非空，空表时 `NOT IN` 不会全落空（A-4 只填数据、不改本查询）。
  */
 async function loadProjectScope(db: DbLike, projectId: string): Promise<CanvasData> {
-  // 决策2（BEV-160）：全景 = project 锚产出 ∪「成员书 且 被策展纳入」的节点/簇（减本项目 override）。
-  //   可见性 = 成员关系 AND 纳入：成员关系仍是真相（移除书/重加/降级照旧靠 project_books 生效），
-  //   纳入（project_node_inclusions）是叠加的「策展」闸门——只有用户框选进来的成员书内容才进全景。
-  //   project 锚（归纳/手建/派生副本）恒纳入，不入纳入表。
-  //   边：按成员候选取（book 锚边在成员书间为候选），端点不在可见集的由 assembleCanvas 统一降级隐藏。
-  const memberBooksSub = '(SELECT book_id FROM project_books WHERE project_id = ?)';
-  const inclusionSub = (kind: 'node' | 'cluster') =>
-    `(SELECT target_id FROM project_node_inclusions WHERE project_id = ? AND target_kind = '${kind}')`;
-  const includedNodeFilter = `(project_id = ? OR (book_id IN ${memberBooksSub} AND id IN ${inclusionSub('node')}))`;
-  const includedClusterFilter = `(project_id = ? OR (book_id IN ${memberBooksSub} AND id IN ${inclusionSub('cluster')}))`;
-  const edgeMemberFilter = `(project_id = ? OR book_id IN ${memberBooksSub})`;
+  // BEV-230（主题画布默认干净）：全景 = project 锚产出 ∪「被并入的书」的 book 锚节点/簇（减本项目 override）。
+  //   可见性闸门改为 project_included_books（书粒度「并入」，BEV-229 建表 + 回填老成员书）：
+  //   只有被用户主动「并入」（或迁移回填）的书，其概念节点/簇才进主题画布；其余成员书默认不展开。
+  //   project 锚（书卡 node_type='content'、跨书归纳、手建、派生副本）恒含，不受并入闸门约束。
+  //   旧 v23 project_node_inclusions 的「全量纳入」语义作废（表暂留）；移除书/重加仍靠 project_books + 并入态。
+  //   边：随可见节点（book 锚边按已并入书取，跨书关系边 project 锚恒含），端点不在可见集的由 assembleCanvas 统一降级隐藏。
+  const includedBooksSub = '(SELECT book_id FROM project_included_books WHERE project_id = ?)';
+  const includedNodeFilter = `(project_id = ? OR book_id IN ${includedBooksSub})`;
+  const includedClusterFilter = `(project_id = ? OR book_id IN ${includedBooksSub})`;
+  const edgeMemberFilter = `(project_id = ? OR book_id IN ${includedBooksSub})`;
   const [cRows, nRows, eRows, layoutRows] = await Promise.all([
     db.select<ClusterRow[]>(
       `SELECT * FROM canvas_clusters WHERE is_deleted = 0 AND ${includedClusterFilter} ORDER BY created_at`,
-      [projectId, projectId, projectId],
+      [projectId, projectId],
     ),
     db.select<NodeRow[]>(
       `SELECT * FROM canvas_nodes WHERE is_deleted = 0 AND ${includedNodeFilter}
          AND id NOT IN (SELECT original_node_id FROM project_node_overrides WHERE project_id = ?)
        ORDER BY created_at`,
-      [projectId, projectId, projectId, projectId],
+      [projectId, projectId, projectId],
     ),
     db.select<EdgeRow[]>(
       `SELECT * FROM canvas_edges WHERE is_deleted = 0 AND ${edgeMemberFilter} ORDER BY created_at`,
@@ -1134,6 +1133,42 @@ export async function removeBookFromProject(projectId: string, bookId: string): 
     `DELETE FROM project_books WHERE project_id = ? AND book_id = ?`,
     [projectId, bookId],
   );
+}
+
+/**
+ * 「并入」集（BEV-232 / BEV-228 子任务④）：返回本项目主题画布里被并入的书 id。
+ * loadProjectScope 据此把这些书的 book 锚概念节点叠进主题画布（书粒度，默认干净）。
+ */
+export async function getIncludedBookIds(projectId: string): Promise<string[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<Array<{ book_id: string }>>(
+    `SELECT book_id FROM project_included_books WHERE project_id = ?`, [projectId],
+  );
+  return rows.map(r => r.book_id);
+}
+
+/**
+ * 并入 / 收起一本书（BEV-232）：included=true 写一行、false 删一行。
+ * 收起只删并入标记，**保留** canvas_layout 的 project 坐标——下次并入位置复现。
+ * 节点显隐由 loadProjectScope 据本表渲染；新书的簇落位由画布自动摆放（index.tsx）兜底。
+ */
+export async function setBookIncluded(projectId: string, bookId: string, included: boolean): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  if (included) {
+    await execWithRetry(
+      db,
+      `INSERT OR IGNORE INTO project_included_books (project_id, book_id, added_at) VALUES (?, ?, ?)`,
+      [projectId, bookId, Date.now()],
+    );
+  } else {
+    await execWithRetry(
+      db,
+      `DELETE FROM project_included_books WHERE project_id = ? AND book_id = ?`,
+      [projectId, bookId],
+    );
+  }
 }
 
 /** 删书影响（BEV-173 / A-5，读，供 BEV-158 影响预览弹窗）：受影响项目 + 归纳节点 / 连线计数。 */

@@ -31,6 +31,8 @@ interface CanvasStore {
   pendingFollowup: { nodeId: string; label: string } | null;
   /** BEV-207：正在跑去重的并发数（>0 时画布顶部出「正在识别重复…」状态条）。自动/手动两条流程共用，用计数避免并发误关。 */
   dedupRunning: number;
+  /** BEV-232：本项目主题画布里被「并入」的书 id（其概念节点叠进主题画布）。book 镜头恒为空。 */
+  includedBookIds: string[];
 
   /** 载入某个范围（book|project）的画布数据 */
   loadScope: (scope: CanvasScope) => Promise<void>;
@@ -90,6 +92,8 @@ interface CanvasStore {
   /** BEV-207：去重开始 / 结束（计数 ±1，驱动「正在识别重复…」状态条）。自动提炼与手动「整理重复」共用。 */
   beginDedup: () => void;
   endDedup: () => void;
+  /** BEV-232：并入 / 收起一本书（仅 project 镜头）。写表 + 重读当前范围（显隐节点 + 触发新书自动落位）。 */
+  setBookIncluded: (bookId: string, included: boolean) => Promise<void>;
 
   /** 清空内存（切书时用） */
   reset: () => void;
@@ -108,17 +112,19 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   pendingScrollMessageId: null,
   pendingFollowup: null,
   dedupRunning: 0,
+  includedBookIds: [],
 
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
     set({ loading: true, scope });
-    const [data, mergeDups, pendingSuggestions] = await Promise.all([
+    const [data, mergeDups, pendingSuggestions, includedBookIds] = await Promise.all([
       svc.loadScope(scope), svc.loadMergeDupBlocks(scope), svc.loadPendingSuggestions(scope),
+      scope.kind === 'project' ? svc.getIncludedBookIds(scope.id) : Promise.resolve<string[]>([]),
     ]);
     // 防止并发切换（切书/切项目）时旧数据覆盖：只有仍是当前 scope（按 scope 键比对）才写入
     const cur = get().scope;
     if (cur && svc.scopeKey(cur) === key) {
-      set({ clusters: data.clusters, nodes: data.nodes, edges: data.edges, mergeDups, pendingSuggestions, loading: false });
+      set({ clusters: data.clusters, nodes: data.nodes, edges: data.edges, mergeDups, pendingSuggestions, includedBookIds, loading: false });
     }
   },
 
@@ -350,5 +356,12 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   beginDedup: () => set(s => ({ dedupRunning: s.dedupRunning + 1 })),
   endDedup: () => set(s => ({ dedupRunning: Math.max(0, s.dedupRunning - 1) })),
 
-  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, dedupRunning: 0 }),
+  setBookIncluded: async (bookId, included) => {
+    const scope = get().scope;
+    if (scope?.kind !== 'project') return;
+    await svc.setBookIncluded(scope.id, bookId, included);
+    await get().loadScope(scope); // 重读：显隐该书节点 + 新书簇走自动落位
+  },
+
+  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], includedBookIds: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, dedupRunning: 0 }),
 }));

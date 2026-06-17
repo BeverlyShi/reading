@@ -26,6 +26,10 @@ export interface ContentNodeData {
   progressPercent?: number;
   /** 阅读面板当前打开的就是这本 → 选中态描边 + 进度高亮 */
   selected?: boolean;
+  /** BEV-232：这本书的概念节点是否已并入主题画布（决定按钮文案） */
+  included?: boolean;
+  /** BEV-232：并入/收起切换（仅 project 镜头内容节点提供）。点按钮触发，不可触发拖动/双击阅读。 */
+  onToggleInclude?: () => void;
   [key: string]: unknown;
 }
 export type ContentRFNode = Node<ContentNodeData, 'contentNode'>;
@@ -91,6 +95,25 @@ function ContentNodeCompInner({ data }: NodeProps<ContentRFNode>) {
           双击阅读 →
         </span>
       </div>
+      {/* BEV-232：并入/收起这本书的概念节点。nodrag + stopPropagation：点按钮不拖卡、不误触双击阅读 */}
+      {data.onToggleInclude && (
+        <div className="px-3 pb-2.5 -mt-0.5">
+          <button
+            type="button"
+            className={
+              'nodrag w-full rounded-md py-1 text-[10.5px] font-semibold select-none transition ' +
+              (data.included
+                ? 'bg-[var(--canvas-accent)]/12 text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/20'
+                : 'border border-[var(--canvas-accent)]/70 text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/10')
+            }
+            title={data.included ? '把这本书的节点从主题画布收起' : '把这本书的节点并入主题画布'}
+            onClick={e => { e.stopPropagation(); data.onToggleInclude?.(); }}
+            onDoubleClick={e => e.stopPropagation()}
+          >
+            {data.included ? '✓ 已并入 · 收起' : '＋ 并入画布'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

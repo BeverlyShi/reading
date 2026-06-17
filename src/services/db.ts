@@ -914,6 +914,88 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_transcript_segments_book ON transcript_segments(book_id);
     `,
   },
+  {
+    // v30: 书/主题节点分离·数据地基（BEV-228 / 子任务① BEV-229）。让「概念节点属于书」坐实。
+    //  现状：项目镜头下 AI 提炼的概念簇/节点锚 project、只用 cluster.source_book_id 记来源 → 节点归主题、不归书，
+    //  移动书留孤儿、单书视图只能靠打光。本迁移把「单一来源」的提炼簇/节点/簇内边从 project 锚改回 book 锚，
+    //  并新增书粒度「并入」表；坐标从 project 范围搬到 book 范围。配套写路径改为提炼恒锚来源书（见 ChatPanel/landGraph）。
+    //  判定与边界（已在真机库 dry-run 核对，15 簇 / 47 节点 / 32 边迁移，5 框选节点 + 7 书卡 + 0 归纳保持 project）：
+    //   - 待迁移簇 = project 锚 + source_book_id 指向「仍存在的书」；source_book_id 为空（用户框选自建簇）/ 源书已删 → 不迁。
+    //   - 待迁移节点 = node_type='concept' 且属于待迁移簇；content 书卡 / synthesis 归纳节点 / 框选簇成员 → 保持 project。
+    //   - 待迁移边 = 两端节点都迁到「同一本书」；跨书关系边 → 保持 project。
+    //  向后兼容（PM 定「自动并入老成员书」）：回填 project_included_books = 当前 project_books，使存量主题在 BEV-230
+    //   新读取语义下「节点照旧都在」、画布第一眼不变空。新加入的书 / 新主题才走「默认干净」。
+    //  锚点改写用「同一 UPDATE 同时改 book_id/project_id」满足 book XOR project CHECK；不重建表。
+    version: 30,
+    sql: `
+      BEGIN;
+
+      CREATE TABLE IF NOT EXISTS project_included_books (
+        project_id TEXT    NOT NULL,
+        book_id    TEXT    NOT NULL,
+        added_at   INTEGER NOT NULL,
+        PRIMARY KEY (project_id, book_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_pib_project ON project_included_books(project_id);
+
+      -- 捕获迁移集到临时表（记下原 project_id 供坐标搬迁）
+      CREATE TEMP TABLE _mig_cluster AS
+        SELECT c.id AS cluster_id, c.project_id AS old_project_id, c.source_book_id AS book_id
+        FROM canvas_clusters c
+        WHERE c.is_deleted = 0 AND c.project_id IS NOT NULL AND c.source_book_id IS NOT NULL
+          AND EXISTS (SELECT 1 FROM books b WHERE b.id = c.source_book_id);
+
+      CREATE TEMP TABLE _mig_node AS
+        SELECT n.id AS node_id, mc.book_id AS book_id, mc.old_project_id AS old_project_id
+        FROM canvas_nodes n JOIN _mig_cluster mc ON mc.cluster_id = n.cluster_id
+        WHERE n.is_deleted = 0 AND n.project_id IS NOT NULL AND n.node_type = 'concept';
+
+      CREATE TEMP TABLE _mig_edge AS
+        SELECT e.id AS edge_id, sn.book_id AS book_id
+        FROM canvas_edges e
+        JOIN _mig_node sn ON sn.node_id = e.source_node_id
+        JOIN _mig_node tn ON tn.node_id = e.target_node_id AND tn.book_id = sn.book_id
+        WHERE e.is_deleted = 0 AND e.project_id IS NOT NULL;
+
+      -- 坐标复制：project 范围 → book 范围（簇 + 节点）。**保留** project 范围行不删——
+      -- 一节点两套坐标（书画布 / 主题画布各一套）。回填的老成员书在主题画布(BEV-230)仍按 project
+      -- 坐标渲染、第一眼不变；book 画布(loadBookScope)用 book 坐标。初始两套相同，之后各自拖动分化。
+      INSERT OR REPLACE INTO canvas_layout (scope_kind, scope_id, target_kind, target_id, x, y, locked)
+        SELECT 'book', mc.book_id, 'cluster', l.target_id, l.x, l.y, l.locked
+        FROM canvas_layout l JOIN _mig_cluster mc
+          ON l.scope_kind = 'project' AND l.scope_id = mc.old_project_id
+         AND l.target_kind = 'cluster' AND l.target_id = mc.cluster_id;
+      INSERT OR REPLACE INTO canvas_layout (scope_kind, scope_id, target_kind, target_id, x, y, locked)
+        SELECT 'book', mn.book_id, 'node', l.target_id, l.x, l.y, l.locked
+        FROM canvas_layout l JOIN _mig_node mn
+          ON l.scope_kind = 'project' AND l.scope_id = mn.old_project_id
+         AND l.target_kind = 'node' AND l.target_id = mn.node_id;
+
+      -- 改锚点：project → book（同一 UPDATE 改两列，满足 CHECK）
+      UPDATE canvas_clusters
+         SET book_id = (SELECT book_id FROM _mig_cluster WHERE cluster_id = canvas_clusters.id),
+             project_id = NULL
+       WHERE id IN (SELECT cluster_id FROM _mig_cluster);
+      UPDATE canvas_nodes
+         SET book_id = (SELECT book_id FROM _mig_node WHERE node_id = canvas_nodes.id),
+             project_id = NULL
+       WHERE id IN (SELECT node_id FROM _mig_node);
+      UPDATE canvas_edges
+         SET book_id = (SELECT book_id FROM _mig_edge WHERE edge_id = canvas_edges.id),
+             project_id = NULL
+       WHERE id IN (SELECT edge_id FROM _mig_edge);
+
+      -- 向后兼容：回填 included_books = 当前成员书（存量主题节点照旧可见）
+      INSERT OR IGNORE INTO project_included_books (project_id, book_id, added_at)
+        SELECT project_id, book_id, CAST(strftime('%s','now') AS INTEGER) * 1000 FROM project_books;
+
+      DROP TABLE _mig_cluster;
+      DROP TABLE _mig_node;
+      DROP TABLE _mig_edge;
+
+      COMMIT;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

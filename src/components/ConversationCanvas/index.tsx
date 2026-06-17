@@ -106,6 +106,9 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   const edges = useCanvasStore(s => s.edges);
   const loading = useCanvasStore(s => s.loading);
   const loadScope = useCanvasStore(s => s.loadScope);
+  // BEV-232：被并入的书集合 + 并入/收起动作（喂内容书卡的「并入/收起」按钮）
+  const includedBookIds = useCanvasStore(s => s.includedBookIds);
+  const setBookIncluded = useCanvasStore(s => s.setBookIncluded);
   const updateClusterPosition = useCanvasStore(s => s.updateClusterPosition);
   const updateClusterTitle = useCanvasStore(s => s.updateClusterTitle);
   const formCluster = useCanvasStore(s => s.formCluster);
@@ -816,12 +819,15 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
     });
 
     // BEV-190：内容节点 → contentNode 渲染（不框选、不连线、可拖、双击打开阅读）
+    const includedSet = new Set(includedBookIds); // BEV-232：哪些书已并入主题画布
     const contentNodes: ContentRFNode[] = [];
     for (const n of foldedNodes) {
       if (n.nodeType !== 'content' || !n.contentBookId) continue;
       const b = allBooks.find(x => x.id === n.contentBookId);
       // 防御（BEV-190 验收修复）：书已不存在（删除/换 id）的幽灵节点不渲染，等 ensure 对账收走
       if (!b) continue;
+      const bookId = n.contentBookId;
+      const included = includedSet.has(bookId);
       contentNodes.push({
         id: n.id,
         type: 'contentNode',
@@ -833,6 +839,9 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
           coverData: b.coverData,
           progressPercent: b.progress?.progressPercent ?? 0,
           selected: !!activeContentBookId && n.contentBookId === activeContentBookId,
+          // BEV-232：并入/收起这本书的概念节点（仅 project 镜头有内容节点）
+          included,
+          onToggleInclude: () => { void setBookIncluded(bookId, !included); },
         },
         zIndex: 2,
         selectable: false, // P0-1 决策：内容节点完全豁免框选
@@ -908,7 +917,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...groups, ...pendingBoxNodes, ...children, ...freeNodes, ...contentNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, activeContentBookId, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, activeContentBookId, includedBookIds, setBookIncluded, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
 
   const rfEdges: Edge[] = useMemo(() => {
     // BEV-224：连线随合并走——指向已折叠副卡的边重定向到主卡 + 去自环/去重复线 + 合并标签

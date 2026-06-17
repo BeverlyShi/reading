@@ -9,8 +9,8 @@ import type { TranscriptBlock } from '../transcriptReadService';
 const block: TranscriptBlock = { startMs: 65_000, endMs: 70_000, text: '刻意练习的核心是反馈', segIdxStart: 3 };
 
 describe('buildExtractNode · 时间块提炼成节点', () => {
-  it('book scope → 节点锚 bookId；来源/时间点记在引用积木（不连边）', () => {
-    const node = buildExtractNode({ kind: 'book', id: 'bk1' }, '学习之道', block, 1000, 'n1');
+  it('节点恒锚来源视频书（BEV-229：节点属于书）；来源/时间点记在引用积木（不连边）', () => {
+    const node = buildExtractNode('bk1', '学习之道', block, 1000, 'n1');
     expect(node.id).toBe('n1');
     expect(node.bookId).toBe('bk1');
     expect(node.projectId).toBeNull();
@@ -21,9 +21,9 @@ describe('buildExtractNode · 时间块提炼成节点', () => {
     expect(node.label.length).toBeLessThanOrEqual(25);
   });
 
-  it('project scope → 节点锚 projectId', () => {
-    const node = buildExtractNode({ kind: 'project', id: 'pj1' }, 'v', block, 1000, 'n1');
-    expect(node.projectId).toBe('pj1');
-    expect(node.bookId).toBeNull();
+  it('即便在主题工作台提炼，也锚视频书而非项目（兑现「点书看书」）', () => {
+    const node = buildExtractNode('vbk9', 'v', block, 1000, 'n1');
+    expect(node.bookId).toBe('vbk9');
+    expect(node.projectId).toBeNull();
   });
 });

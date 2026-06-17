@@ -146,12 +146,14 @@ describe('迁移 v28 · 主题去重来源固化（source_book_id 回填）', ()
     // 用户框选自建（无来源消息）→ 留空
     expect(await sourceBookId(db, 'cUser')).toBeNull();
 
-    // 零丢失：簇行数不变，锚点/标题等其余字段未被回填动过
+    // 零丢失：簇行数不变（v30 只改锚点、不删行）
     const [{ nc }] = await db.select<Array<{ nc: number }>>('SELECT COUNT(*) AS nc FROM canvas_clusters');
     expect(nc).toBe(4);
+    // cP（project 锚 + 可溯源到 book-B）→ v30(BEV-229) 据 source_book_id 把它改挂回 book-B（节点属于书）；
+    // 其余字段（来源消息/标题/坐标）不动。source_book_id 仍为 book-B（v28 的回填不被 v30 覆盖）。
     const [cP] = await db.select<Array<Record<string, unknown>>>('SELECT * FROM canvas_clusters WHERE id=?', ['cP']);
     expect(cP).toMatchObject({
-      id: 'cP', book_id: null, project_id: 'proj-1', source_message_id: 'msg-B',
+      id: 'cP', book_id: 'book-B', project_id: null, source_message_id: 'msg-B',
       title: 'SpaceX供应链', position_x: 10, position_y: 20,
     });
   });

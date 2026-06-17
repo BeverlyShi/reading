@@ -336,10 +336,11 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
   ) => {
     const now = Date.now();
     const bookId = bookCtx.bookId;
-    // BEV-190：project 镜头下提炼产出锚项目（进项目全景可见）；否则按现状锚书
-    const anchorIds = canvasScope?.kind === 'project'
-      ? { bookId: null as string | null, projectId: canvasScope.id as string | null }
-      : { bookId, projectId: null as string | null };
+    // BEV-229：概念提炼恒锚「来源书」——节点属于书（book 与 project 镜头都锚书），
+    // 兑现 BEV-228「点书看书 / 移动书节点跟随」。源书缺失（极少见）才退回旧 project 锚兜底。
+    const anchorIds = bookId
+      ? { bookId, projectId: null as string | null }
+      : { bookId: null as string | null, projectId: (canvasScope?.kind === 'project' ? canvasScope.id : null) as string | null };
     const clusterId = crypto.randomUUID();
     const st = useCanvasStore.getState();
 
