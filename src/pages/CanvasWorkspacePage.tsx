@@ -260,8 +260,9 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
                   embedded
                   onClose={isBookLens ? onBack : () => setOpenBookId(null)}
                   onExtractBlock={block => {
+                    if (!openBookId) return;
                     const vb = allBooks.find(x => x.id === openBookId);
-                    void extractBlockToCanvas(scope, vb?.title ?? '视频', block)
+                    void extractBlockToCanvas(scope, openBookId, vb?.title ?? '视频', block)
                       .then(() => toast.success('已提炼到画布'))
                       .catch(e => toast.error(e instanceof Error ? e.message : '提炼失败'));
                   }}
