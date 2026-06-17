@@ -22,6 +22,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import {
   ReactFlow,
   ReactFlowProvider,
+  ConnectionMode,
   MarkerType,
   SelectionMode,
   useReactFlow,
@@ -54,7 +55,7 @@ import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import { RelationPicker } from './RelationPicker';
 import {
   computeClusterBox, estimateCollapsedSize, staggerPosition, computeAutoPlacement,
-  CLUSTER_PADDING, type ClusterBox,
+  CLUSTER_PADDING, facingSide, type ClusterBox, type HandleSide,
 } from './canvasLayout';
 import { REL_LABEL_CN, getClusterMergeImpact, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type RelationshipType } from '@/services/canvasService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
@@ -66,6 +67,15 @@ const NODE_TYPES: NodeTypes = {
   canvasNode: CanvasNodeComp as NodeTypes[string],
   pendingClusterBox: PendingClusterBoxComp as NodeTypes[string],
 };
+
+// BEV-213：连线翻边判定。facingSide / HandleSide 提到 canvasLayout 共享（画布与提炼共用）。
+const OPPOSITE: Record<HandleSide, HandleSide> = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
+// 翻边判定（BEV-213）：仅当锚点贴在「正背面」（线必穿卡）才翻到朝向边；
+// 垂直相邻的边保留用户选择；老边/未锚定（null）不干预（RF 默认就近已不穿卡）。
+function reanchor(stored: string | null, facing: HandleSide): string | null {
+  if (!stored) return stored;
+  return stored === OPPOSITE[facing] ? facing : stored;
+}
 
 interface CuratePicks { nodeIds: string[]; clusterIds: string[] }
 
@@ -108,6 +118,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const addEdge = useCanvasStore(s => s.addEdge);
   const removeEdge = useCanvasStore(s => s.removeEdge);
   const updateEdgeRelation = useCanvasStore(s => s.updateEdgeRelation);
+  const updateEdgeHandles = useCanvasStore(s => s.updateEdgeHandles);
   const addNode = useCanvasStore(s => s.addNode);
   const updateNodeContent = useCanvasStore(s => s.updateNodeContent);
   const removeNode = useCanvasStore(s => s.removeNode);
@@ -126,7 +137,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const dedupRunning = useCanvasStore(s => s.dedupRunning);
   const beginDedup = useCanvasStore(s => s.beginDedup);
   const endDedup = useCanvasStore(s => s.endDedup);
-  const { fitView, zoomIn, zoomOut, screenToFlowPosition, setCenter, getNode, getViewport, setViewport } = useReactFlow();
+  const { fitView, zoomIn, zoomOut, screenToFlowPosition, setCenter, getNode, getInternalNode, getViewport, setViewport } = useReactFlow();
 
   // 统一范围（BEV-176 / B-2）：优先 scope，否则回退 book 镜头（向后兼容现有 bookId 调用方）。
   // 用 primitives 做 memo 依赖，避免父层 inline scope 对象每帧换身份触发重载。
@@ -173,7 +184,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   // C3：连线分析中的临时边（dashed「分析中…」），落定/取消后清除
   const [pendingEdge, setPendingEdge] = useState<{ source: string; target: string } | null>(null);
   // C3：检索无证据 / AI 判无关系时的手动关系回退（携带用户拖拽的两端 node_id）
-  const [fallbackConn, setFallbackConn] = useState<{ source: string; target: string } | null>(null);
+  const [fallbackConn, setFallbackConn] = useState<{ source: string; target: string; sourceHandle: string | null; targetHandle: string | null } | null>(null);
   // BEV-154：点选已有边「改关系」时，正在编辑的边 id（打开 RelationPicker）
   const [editRelEdgeId, setEditRelEdgeId] = useState<string | null>(null);
   // S3：展开的富节点 id 集合（纯前端视图态、不落库；支持多开，展开浮起不参与布局位移）
@@ -365,6 +376,9 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const onConnect: OnConnect = useCallback(async (conn) => {
     const { source, target } = conn;
     if (!source || !target || source === target) return;
+    // BEV-213：把手 id = 拉出 / 落下的那条边（'top'|'right'|'bottom'|'left'）；老路径可能为空
+    const sHandle = conn.sourceHandle ?? null;
+    const tHandle = conn.targetHandle ?? null;
     const sIsCluster = clusterById.has(source);
     const tIsCluster = clusterById.has(target);
     const sNode = nodeById.get(source);
@@ -390,6 +404,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           targetNodeId: target,
           sourceKind: sIsCluster ? 'cluster' : 'node',
           targetKind: tIsCluster ? 'cluster' : 'node',
+          sourceHandle: sHandle,
+          targetHandle: tHandle,
           relationshipLabel: null,
           relationshipType: null,
           evidenceQuote: null,
@@ -408,14 +424,17 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     if (!sNode || !tNode) return;
 
     // project 镜头：跨书连线不走单书 RAG 证据判定，直接进手动关系选择器（跨书 RAG 归 F/BEV-162）
-    if (scope.kind !== 'book') { setFallbackConn({ source, target }); return; }
+    if (scope.kind !== 'book') { setFallbackConn({ source, target, sourceHandle: sHandle, targetHandle: tHandle }); return; }
 
     setPendingEdge({ source, target });
     try {
       const rel = await inferCrossClusterRelation(scope.id, sNode.label, tNode.label);
       if (rel) {
-        // 决策1：方向以 LLM 判定为准（backward 调换两端；对比关系 service 已固定 forward）
-        const [src, tgt] = rel.direction === 'backward' ? [target, source] : [source, target];
+        // 决策1：方向以 LLM 判定为准（backward 调换两端；对比关系 service 已固定 forward）。
+        // 锚点把手随端点一起调换，始终贴对应节点被拉/落的那条边。
+        const [src, tgt, srcH, tgtH] = rel.direction === 'backward'
+          ? [target, source, tHandle, sHandle]
+          : [source, target, sHandle, tHandle];
         await addEdge({
           id: crypto.randomUUID(),
           ...anchor,
@@ -423,6 +442,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           targetNodeId: tgt,
           sourceKind: 'node',
           targetKind: 'node',
+          sourceHandle: srcH,
+          targetHandle: tgtH,
           relationshipLabel: rel.relationshipLabel,
           relationshipType: rel.relationshipType,
           evidenceQuote: rel.evidenceQuote,
@@ -431,11 +452,11 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         });
       } else {
         // 决策5：无命中 / 无明确关系 → 统一回退到手动选择器
-        setFallbackConn({ source, target });
+        setFallbackConn({ source, target, sourceHandle: sHandle, targetHandle: tHandle });
       }
     } catch (err) {
       console.warn('[canvas] 关系判定失败，回退手动选择:', err);
-      setFallbackConn({ source, target });
+      setFallbackConn({ source, target, sourceHandle: sHandle, targetHandle: tHandle });
     } finally {
       setPendingEdge(null);
     }
@@ -444,7 +465,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   // 回退选择器：选定关系 → 按用户拖拽方向建无证据边（决策1 回退分支）
   const handleFallbackSelect = useCallback(async (type: RelationshipType) => {
     if (!fallbackConn) return;
-    const { source, target } = fallbackConn;
+    const { source, target, sourceHandle, targetHandle } = fallbackConn;
     setFallbackConn(null);
     await addEdge({
       id: crypto.randomUUID(),
@@ -453,6 +474,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       targetNodeId: target,
       sourceKind: 'node',
       targetKind: 'node',
+      sourceHandle,
+      targetHandle,
       relationshipLabel: REL_LABEL_CN[type],
       relationshipType: type,
       evidenceQuote: null,
@@ -491,7 +514,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   // ── BEV-153：节点新建（右键 / 把手拖出 / 空态按钮）/ 卡内编辑 / 删除 ──────────────
   // 在指定画布坐标落一个游离论点节点；opts.fromNodeId 时连带建一条线（把手拖出建点）。
   // 建好即选中 + 标记 autoFocus，让卡片挂载后自动聚焦标题命名。
-  const createNodeAt = useCallback((flowPos: { x: number; y: number }, opts?: { fromNodeId?: string; fromKind?: 'node' | 'cluster'; fromIsTarget?: boolean }) => {
+  const createNodeAt = useCallback((flowPos: { x: number; y: number }, opts?: { fromNodeId?: string; fromKind?: 'node' | 'cluster'; fromHandle?: string | null; toHandle?: string | null }) => {
     const id = crypto.randomUUID();
     const node: CanvasNode = {
       id, ...anchor, clusterId: null, label: '',
@@ -504,16 +527,17 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     addNode(node)
       .then(async () => {
         if (opts?.fromNodeId) {
-          // 边接到原节点「被抓取的那个把手」：从顶部(target)把手拖出 → 原节点作 target 端（线接顶部）；
-          // 从底部(source)把手拖出 → 原节点作 source 端（线接底部）。新节点恒为另一端。
-          const originIsTarget = !!opts.fromIsTarget;
+          // BEV-213：拖出建点——原节点恒作 source（拉出端），线贴在被抓的那条边（fromHandle）；
+          // 新节点作 target，落点锚在朝向来源的那条边（toHandle）。
           const originKind = opts.fromKind ?? 'node';
           await addEdge({
             id: crypto.randomUUID(), ...anchor,
-            sourceNodeId: originIsTarget ? id : opts.fromNodeId,
-            targetNodeId: originIsTarget ? opts.fromNodeId : id,
-            sourceKind: originIsTarget ? 'node' : originKind,
-            targetKind: originIsTarget ? originKind : 'node',
+            sourceNodeId: opts.fromNodeId,
+            targetNodeId: id,
+            sourceKind: originKind,
+            targetKind: 'node',
+            sourceHandle: opts.fromHandle ?? null,
+            targetHandle: opts.toHandle ?? null,
             relationshipLabel: null, relationshipType: null, evidenceQuote: null,
             edgeSource: 'user', createdAt: Date.now(),
           }).catch(err => console.error('[canvas] 建点连线失败:', err));
@@ -644,9 +668,14 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     const p = 'changedTouches' in event ? event.changedTouches[0] : event;
     const flowPos = screenToFlowPosition({ x: p.clientX, y: p.clientY });
     const fromKind = clusterById.has(from.id) ? 'cluster' : 'node';
-    // 抓的是 target 把手（节点顶部）→ 原节点作 target 端，连线接在被抓的那一侧
-    const fromIsTarget = connectionState.fromHandle?.type === 'target';
-    createNodeAt(flowPos, { fromNodeId: from.id, fromKind, fromIsTarget });
+    // BEV-213：原节点恒作 source，线贴在被抓的那条边（fromHandle）；
+    // 新节点落点锚在「朝向来源」的那条边（从落点看向来源中心）。
+    const fromHandle = connectionState.fromHandle?.id ?? null;
+    const fw = from.measured?.width ?? 0;
+    const fh = from.measured?.height ?? 0;
+    const fpos = from.internals?.positionAbsolute ?? from.position;
+    const toHandle = facingSide(flowPos, { x: fpos.x + fw / 2, y: fpos.y + fh / 2 });
+    createNodeAt(flowPos, { fromNodeId: from.id, fromKind, fromHandle, toHandle });
   }, [screenToFlowPosition, clusterById, createNodeAt]);
 
   // 自动聚焦标记用后即清（避免再次渲染仍抢焦点）
@@ -870,6 +899,41 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     return [...groups, ...pendingBoxNodes, ...children, ...freeNodes];
   }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
 
+  // BEV-213：节点/簇的绝对中心表——给「空锚点」的边在渲染时按当前位置实时算朝向边
+  //（提炼边/追问边/旧边都没显式锚点 → 自动贴相邻边；有锚点的手动/翻边边则忠实保留）。
+  // 位置算法与 rfNodes 一致：簇内子节点绝对中心 = 簇原点 + 相对坐标 + 半尺寸。
+  const nodeCenterById = useMemo(() => {
+    const m = new Map<string, { x: number; y: number }>();
+    clusters.forEach((cluster, i) => {
+      const members = foldedNodes.filter(n => n.clusterId === cluster.id);
+      if (members.length === 0) return;
+      const box = clusterBoxes.get(cluster.id)!;
+      const origin = staggerPosition(cluster, i);
+      m.set(cluster.id, { x: origin.x - box.offsetX + box.width / 2, y: origin.y - box.offsetY + box.height / 2 });
+      for (const n of members) {
+        const { w, h } = estimateCollapsedSize(n);
+        m.set(n.id, { x: origin.x + n.positionX + w / 2, y: origin.y + n.positionY + h / 2 });
+      }
+    });
+    for (const n of foldedNodes) {
+      if (n.clusterId !== null || n.nodeType === 'content') continue;
+      const { w, h } = estimateCollapsedSize(n);
+      m.set(n.id, { x: n.positionX + w / 2, y: n.positionY + h / 2 });
+    }
+    return m;
+  }, [clusters, foldedNodes, clusterBoxes]);
+
+  // 空锚点边 → 按两端当前中心算相邻边；有锚点 → 忠实保留
+  const resolveHandles = useCallback((e: { sourceHandle: string | null; targetHandle: string | null }, source: string, target: string) => {
+    const sc = nodeCenterById.get(source);
+    const tc = nodeCenterById.get(target);
+    const facing = sc && tc;
+    return {
+      sourceHandle: e.sourceHandle ?? (facing ? facingSide(sc!, tc!) : undefined),
+      targetHandle: e.targetHandle ?? (facing ? facingSide(tc!, sc!) : undefined),
+    };
+  }, [nodeCenterById]);
+
   const rfEdges: Edge[] = useMemo(() => {
     // BEV-224：连线随合并走——指向已折叠副卡的边重定向到主卡 + 去自环/去重复线 + 合并标签
     const list: Edge[] = redirectEdgesToPrimary(edges, primaryByMember).map(({ edge: e, source, target, showLabel }) => {
@@ -880,6 +944,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           id: e.id,
           source,
           target,
+          // BEV-213：有锚点忠实贴该边；空锚点（提炼/追问/旧边）按当前位置实时算相邻边
+          ...resolveHandles(e, source, target),
           label: showLabel ? (e.relationshipLabel?.trim() || undefined) : undefined,
           labelStyle: { fontSize: 10, fill: 'var(--canvas-edge)' },
           labelBgStyle: { fill: 'var(--canvas-bg)', stroke: 'var(--canvas-bd)' },
@@ -896,6 +962,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         id: e.id,
         source,
         target,
+        ...resolveHandles(e, source, target),
         label: showLabel ? (e.relationshipLabel ?? undefined) : undefined,
         labelStyle: { fontSize: 10, fill: color },
         // 标签底匹配画布底（方案 3），暗色下不残留白底块
@@ -926,9 +993,32 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       });
     }
     return list;
-  }, [edges, pendingEdge, primaryByMember]);
+  }, [edges, pendingEdge, primaryByMember, resolveHandles]);
 
   // ── 拖拽落库 ─────────────────────────────────────────────────────────────
+  // BEV-213 翻边：取节点/簇的绝对中心（含簇内子节点），把背向对方的连线锚点翻到朝向边。
+  const flipEdgeAnchors = useCallback((movedId: string) => {
+    const centerOf = (id: string) => {
+      const n = getInternalNode(id);
+      if (!n) return null;
+      const w = n.measured?.width ?? 0;
+      const h = n.measured?.height ?? 0;
+      const p = n.internals.positionAbsolute;
+      return { x: p.x + w / 2, y: p.y + h / 2 };
+    };
+    for (const e of edges) {
+      if (e.sourceNodeId !== movedId && e.targetNodeId !== movedId) continue;
+      const a = centerOf(e.sourceNodeId);
+      const b = centerOf(e.targetNodeId);
+      if (!a || !b) continue;
+      const ns = reanchor(e.sourceHandle, facingSide(a, b));
+      const nt = reanchor(e.targetHandle, facingSide(b, a));
+      if (ns !== e.sourceHandle || nt !== e.targetHandle) {
+        updateEdgeHandles(e.id, ns, nt).catch(err => console.error('[canvas] 翻边写回失败:', err));
+      }
+    }
+  }, [edges, getInternalNode, updateEdgeHandles]);
+
   const onNodeDragStop: OnNodeDrag = useCallback((_e, node) => {
     if (node.type === 'clusterGroup') {
       const box = clusterBoxes.get(node.id);
@@ -944,7 +1034,9 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       // BEV-153：游离节点无 parent，position 即画布绝对坐标，直接落库
       updateNodePosition(node.id, node.position.x, node.position.y, true);
     }
-  }, [clusterBoxes, updateClusterPosition, updateNodePosition]);
+    // BEV-213 翻边：移动后把牵涉本节点（或本簇）的连线锚点翻正——线绕到背面时贴到朝向对方的边。
+    flipEdgeAnchors(node.id);
+  }, [clusterBoxes, updateClusterPosition, updateNodePosition, flipEdgeAnchors]);
 
   // 数据异步载入后（首帧可能为空）重新适配视图。
   // 聚焦进行中（pendingFocusRef）跳过全局 fitView，让聚焦 effect 独占镜头，避免两次跳动。
@@ -1101,6 +1193,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         fitViewOptions={{ padding: 0.2 }}
         nodesConnectable={!curateMode}
         nodesDraggable={!curateMode}
+        // BEV-213：四边任意方向连线——单把手即可收发，任一边连任一边（不强制 source→target）
+        connectionMode={ConnectionMode.Loose}
         // 选中显示走自管 data.selected；开启 RF 选择仅为「框选成簇」读取（只有游离节点 selectable=true）
         elementsSelectable
         selectionMode={SelectionMode.Partial}

@@ -996,6 +996,16 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       COMMIT;
     `,
   },
+  {
+    // v31: 连线锚定「拉出边 / 落下边」（BEV-213）。给 canvas_edges 记两端贴在节点的哪条边
+    //  （'top'|'right'|'bottom'|'left'），让 A→B 与 B→A 表现不同、随节点移动稳定保留。
+    //  存量老边两列 NULL → 渲染回退 React Flow 默认（自动接最近把手），不破坏现有连线。
+    version: 31,
+    sql: `
+      ALTER TABLE canvas_edges ADD COLUMN source_handle TEXT;
+      ALTER TABLE canvas_edges ADD COLUMN target_handle TEXT;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

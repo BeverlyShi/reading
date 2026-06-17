@@ -11,11 +11,15 @@ import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { Trash2, BookOpen } from 'lucide-react';
 import { EditableText } from './CanvasNode';
 
-// 簇连线手柄（BEV-154）：左=接收(target) / 右=连出(source)。始终在 DOM 中（保证未选中的簇
-// 也能作为连线落点），视觉上仅在选中 / 悬停时显形为钴蓝小圆点。larger hit area 便于抓取。
+// 簇连线手柄（BEV-154 → BEV-213 四边）：四条边各一个，与概念卡手感统一。始终在 DOM 中
+// （保证未选中的簇也能作为连线落点），视觉上仅在选中 / 悬停时显形为钴蓝小圆点。
+// connectionMode=Loose 下单把手即可收发，四个都用 type="source"，由 id 记录是哪条边。
 const C_HANDLE = (show: boolean) =>
   '!w-2.5 !h-2.5 !border-2 !border-background !bg-[var(--canvas-accent)] transition-opacity ' +
   (show ? '!opacity-100' : '!opacity-0 group-hover/cl:!opacity-60');
+const C_HANDLE_SIDES: Array<['top' | 'right' | 'bottom' | 'left', Position]> = [
+  ['top', Position.Top], ['right', Position.Right], ['bottom', Position.Bottom], ['left', Position.Left],
+];
 
 export interface ClusterGroupData {
   onRequestDelete: (clusterId: string) => void;
@@ -58,9 +62,10 @@ function ClusterGroupNodeCompInner({ id, data }: NodeProps<ClusterGroupRFNode>) 
               : 'border-[var(--canvas-bd)] bg-[var(--canvas-cluster-bg)]')
       }
     >
-      {/* 簇连线手柄：左接收 / 右连出，垂直居中 */}
-      <Handle type="target" position={Position.Left} className={C_HANDLE(!!selected)} />
-      <Handle type="source" position={Position.Right} className={C_HANDLE(!!selected)} />
+      {/* 簇连线手柄（BEV-213）：四条边各一个，与概念卡四边手感统一 */}
+      {C_HANDLE_SIDES.map(([sideId, pos]) => (
+        <Handle key={sideId} id={sideId} type="source" position={pos} className={C_HANDLE(!!selected)} />
+      ))}
 
       {/* BEV-174：角标「新」——左上角骑在边框上，提炼落地后一眼可辨「这次加了啥」 */}
       {isNew && (

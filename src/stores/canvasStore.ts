@@ -45,6 +45,8 @@ interface CanvasStore {
   removeEdge: (edgeId: string) => Promise<void>;
   /** 改一条边的关系类型/标签（BEV-154 点选连线改关系）：落库 + 同步内存 */
   updateEdgeRelation: (edgeId: string, relationshipType: CanvasEdge['relationshipType'], relationshipLabel: string | null) => Promise<void>;
+  /** 翻边（BEV-213）：节点移动后改连线两端锚点边：落库 + 同步内存 */
+  updateEdgeHandles: (edgeId: string, sourceHandle: string | null, targetHandle: string | null) => Promise<void>;
   /** 消费聚焦信号：画布完成 fitView/高亮后清空，避免重复触发 */
   consumeFocus: () => void;
   /** 清除「新」标（BEV-174：对话侧撤销令牌失效 / 切书时同步清画布角标与虚线框） */
@@ -155,6 +157,14 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     set(state => ({
       edges: state.edges.map(e =>
         e.id === edgeId ? { ...e, relationshipType, relationshipLabel } : e),
+    }));
+  },
+
+  updateEdgeHandles: async (edgeId, sourceHandle, targetHandle) => {
+    await svc.updateEdgeHandles(edgeId, sourceHandle, targetHandle);
+    set(state => ({
+      edges: state.edges.map(e =>
+        e.id === edgeId ? { ...e, sourceHandle, targetHandle } : e),
     }));
   },
 

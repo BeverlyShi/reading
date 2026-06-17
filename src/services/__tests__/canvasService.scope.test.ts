@@ -227,6 +227,7 @@ describe('边锚点（难点3 / G3）：跨书边锚 project，双锚/无锚被�
   const edge = (o: Partial<CanvasEdge> & { id: string; source: string; target: string }): CanvasEdge => ({
     id: o.id, bookId: o.bookId ?? null, projectId: o.projectId ?? null,
     sourceNodeId: o.source, targetNodeId: o.target, sourceKind: 'node', targetKind: 'node',
+    sourceHandle: null, targetHandle: null,
     relationshipLabel: null, relationshipType: null, evidenceQuote: null, edgeSource: 'user', createdAt: 0,
   });
 

@@ -17,6 +17,7 @@ const edge = (
 ): CanvasEdge => ({
   id, bookId: 'b', projectId: null, sourceNodeId: source, targetNodeId: target,
   sourceKind: opts.sk ?? 'node', targetKind: opts.tk ?? 'node',
+  sourceHandle: null, targetHandle: null,
   relationshipLabel: opts.label ?? '构成递进',
   relationshipType: opts.type === undefined ? 'composed_of' : opts.type,
   evidenceQuote: null, edgeSource: 'batch', createdAt: 0,

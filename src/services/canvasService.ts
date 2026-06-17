@@ -134,6 +134,10 @@ export interface CanvasEdge {
   /** 端点类型（BEV-152）：默认 'node'；'cluster' 时上面的 id 为簇 id */
   sourceKind: EndpointKind;
   targetKind: EndpointKind;
+  /** 锚定边（BEV-213）：连线贴在两端节点的哪条边（'top'|'right'|'bottom'|'left'）。
+   *  null = 老边/未锚定 → 渲染回退 React Flow 默认（自动接最近把手）。 */
+  sourceHandle: string | null;
+  targetHandle: string | null;
   relationshipLabel: string | null;
   relationshipType: RelationshipType | null;
   evidenceQuote: string | null;
@@ -167,6 +171,7 @@ interface EdgeRow {
   id: string; book_id: string | null; project_id: string | null;
   source_node_id: string; target_node_id: string;
   source_kind: string | null; target_kind: string | null;
+  source_handle: string | null; target_handle: string | null;
   relationship_label: string | null; relationship_type: string | null;
   evidence_quote: string | null; edge_source: string; created_at: number;
 }
@@ -295,6 +300,7 @@ const toNode = (r: NodeRow): CanvasNode => ({
 const toEdge = (r: EdgeRow): CanvasEdge => ({
   id: r.id, bookId: r.book_id, projectId: r.project_id, sourceNodeId: r.source_node_id, targetNodeId: r.target_node_id,
   sourceKind: toEndpointKind(r.source_kind), targetKind: toEndpointKind(r.target_kind),
+  sourceHandle: r.source_handle, targetHandle: r.target_handle,
   relationshipLabel: r.relationship_label, relationshipType: (r.relationship_type as RelationshipType | null),
   evidenceQuote: r.evidence_quote, edgeSource: (r.edge_source as EdgeSource), createdAt: r.created_at,
 });
@@ -1097,10 +1103,26 @@ export async function insertEdge(edge: CanvasEdge, sharedDb?: DbLike): Promise<v
   await execWithRetry(
     db,
     `INSERT INTO canvas_edges
-       (id, book_id, project_id, source_node_id, target_node_id, source_kind, target_kind, relationship_label, relationship_type, evidence_quote, edge_source, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, book_id, project_id, source_node_id, target_node_id, source_kind, target_kind, source_handle, target_handle, relationship_label, relationship_type, evidence_quote, edge_source, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [edge.id, edge.bookId, edge.projectId, edge.sourceNodeId, edge.targetNodeId, edge.sourceKind, edge.targetKind,
+     edge.sourceHandle, edge.targetHandle,
      edge.relationshipLabel, edge.relationshipType, edge.evidenceQuote, edge.edgeSource, edge.createdAt],
+  );
+}
+
+/** 翻边写回（BEV-213）：节点移动后把连线两端锚点改到朝向对方的那条边。 */
+export async function updateEdgeHandles(
+  edgeId: string,
+  sourceHandle: string | null,
+  targetHandle: string | null,
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_edges SET source_handle = ?, target_handle = ? WHERE id = ?`,
+    [sourceHandle, targetHandle, edgeId],
   );
 }
 
