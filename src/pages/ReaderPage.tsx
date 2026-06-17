@@ -613,7 +613,7 @@ export function ReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onC
         {/* ── Top bar ────────────────────────────────────────────────────── */}
         <div
           {...(embedded ? {} : { 'data-tauri-drag-region': true })}
-          className="h-11 flex items-center relative shrink-0 border-b border-border/40 px-3 gap-2 select-none"
+          className="h-11 flex items-center relative shrink-0 px-3 gap-2 select-none"
         >
           <Button
             variant="ghost"

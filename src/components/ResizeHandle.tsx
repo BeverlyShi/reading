@@ -99,7 +99,8 @@ export function ResizeHandle({ panel, width, onResize, onCommit, onReset, onActi
       <div
         className={cn(
           'absolute inset-y-0 left-1/2 -translate-x-1/2 w-px transition-colors',
-          active ? 'bg-primary' : 'bg-border/40 group-hover:bg-primary/50',
+          // BEV-226：默认透明（不做常驻灰分隔线），仅拖拽中/悬停时显形，保留拖宽可发现性
+          active ? 'bg-primary' : 'bg-transparent group-hover:bg-primary/50',
         )}
       />
     </div>

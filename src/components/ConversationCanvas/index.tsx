@@ -9,7 +9,7 @@
  * - 簇内节点 → child 节点（parentId 指向簇，position 为相对偏移）
  * - 簇内边 → 普通 edge（contrasts_with 无箭头，其余 ArrowClosed，边上显示 label）
  *
- * S1：只读渲染 + pan/zoom + <Controls /> + 空状态。
+ * S1：只读渲染 + pan/zoom + 视图控件（BEV-226 自定义缩放药丸）+ 空状态。
  * S2（本次）：
  * - 拖整簇 / 拖单节点 → onNodeDragStop 落库（位置往返一致：group 位置吸收 padding
  *   偏移，子节点存原始相对坐标，落库时用同一 offset 反算，避免重开漂移）
@@ -22,7 +22,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import {
   ReactFlow,
   ReactFlowProvider,
-  Controls,
   MarkerType,
   SelectionMode,
   useReactFlow,
@@ -44,7 +43,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Trash2, Plus, BoxSelect, Combine, Loader2 } from 'lucide-react';
+import { Trash2, Plus, Minus, Maximize, BoxSelect, Combine, Loader2 } from 'lucide-react';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
 import { foldMergeGroups, redirectEdgesToPrimary } from './canvasMergeView';
@@ -133,7 +132,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
   const dedupRunning = useCanvasStore(s => s.dedupRunning);
   const beginDedup = useCanvasStore(s => s.beginDedup);
   const endDedup = useCanvasStore(s => s.endDedup);
-  const { fitView, screenToFlowPosition, setCenter, getNode, getViewport, setViewport } = useReactFlow();
+  const { fitView, zoomIn, zoomOut, screenToFlowPosition, setCenter, getNode, getViewport, setViewport } = useReactFlow();
 
   // 统一范围（BEV-176 / B-2）：优先 scope，否则回退 book 镜头（向后兼容现有 bookId 调用方）。
   // 用 primitives 做 memo 依赖，避免父层 inline scope 对象每帧换身份触发重载。
@@ -1158,8 +1157,41 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
         // 手动分层：簇底(0) < 连线(1) < 节点卡(2) < 展开卡(1000)，连线永不被抬到节点之上
         zIndexMode="manual"
       >
-        <Controls showInteractive={false} />
       </ReactFlow>
+
+      {/* BEV-226：视图控件（左下竖向药丸）——替换 react-flow 自带粗描边 Controls，统一为 lucide 细描边图标。
+          放大 / 缩小 / 适应屏幕，与底部其它浮层同一套圆角 + 阴影语言。 */}
+      <div className="absolute bottom-4 left-3 z-10 flex flex-col overflow-hidden rounded-xl border border-[var(--canvas-node-bd)] bg-background/90 shadow-[var(--canvas-shadow)] backdrop-blur">
+        <button
+          type="button"
+          onClick={() => zoomIn({ duration: 150 })}
+          title="放大"
+          aria-label="放大"
+          className="flex h-9 w-9 items-center justify-center text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
+        >
+          <Plus className="h-[17px] w-[17px]" strokeWidth={1.75} />
+        </button>
+        <div className="mx-2 h-px bg-[var(--canvas-node-bd)]" />
+        <button
+          type="button"
+          onClick={() => zoomOut({ duration: 150 })}
+          title="缩小"
+          aria-label="缩小"
+          className="flex h-9 w-9 items-center justify-center text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
+        >
+          <Minus className="h-[17px] w-[17px]" strokeWidth={1.75} />
+        </button>
+        <div className="mx-2 h-px bg-[var(--canvas-node-bd)]" />
+        <button
+          type="button"
+          onClick={() => fitView({ padding: 0.2, duration: 200 })}
+          title="适应屏幕"
+          aria-label="适应屏幕"
+          className="flex h-9 w-9 items-center justify-center text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
+        >
+          <Maximize className="h-[17px] w-[17px]" strokeWidth={1.75} />
+        </button>
+      </div>
 
       {/* BEV-204-B：去重「待确认」评审面（仅有 confirm_merge 建议时显示，组件内自守） */}
       <MergeReviewPanel
@@ -1171,36 +1203,46 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, onOpenCon
       {/* BEV-153：框选工具条（左上）——「框选」模式切换。框选加入态隐藏（全程框选优先）。
           BEV-178：选 ≥2 个游离节点松手后，提示改为画布上的「待成簇框」（呼吸态 + 按 ⏎ 标签），不再在此处显示。 */}
       {!curateMode && (
-        <div className="absolute left-3 top-3 z-10 flex items-center gap-2">
-          <Button
-            variant={boxSelectMode ? 'default' : 'outline'}
-            size="sm"
-            className={'h-8 gap-1.5 rounded-lg shadow-sm backdrop-blur ' + (boxSelectMode ? '' : 'bg-background/90')}
-            onClick={() => setBoxSelectMode(v => !v)}
-            title="框选成簇：开启后在空白处平拖画框；也可随时按住 Shift 拖拽框选"
-          >
-            <BoxSelect className="h-3.5 w-3.5" /> 框选
-          </Button>
-          {/* BEV-222：项目镜头「整理重复」——对主题已有概念卡跑一遍去重，合并重复 / 标出待确认 */}
-          {scope.kind === 'project' && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 rounded-lg bg-background/90 shadow-sm backdrop-blur"
-              disabled={rescanning}
-              onClick={handleRescanDuplicates}
-              title="对本主题已有概念卡跑一遍去重：重复的自动合并、疑似的列出待确认"
+        <div className="absolute left-1/2 top-3 z-10 -translate-x-1/2">
+          {/* BEV-226：操作组 = 顶部居中分段栏。两个动作并入同一圆角容器，中间一道发丝线分隔；
+              图标统一为 lucide 细描边（1.75）。 */}
+          <div className="flex items-center rounded-xl border border-[var(--canvas-node-bd)] bg-background/90 p-1 shadow-[var(--canvas-shadow)] backdrop-blur">
+            <button
+              type="button"
+              onClick={() => setBoxSelectMode(v => !v)}
+              title="框选成簇：开启后在空白处平拖画框；也可随时按住 Shift 拖拽框选"
+              className={
+                'flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors ' +
+                (boxSelectMode
+                  ? 'bg-[var(--canvas-accent)] text-white'
+                  : 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]')
+              }
             >
-              <Combine className="h-3.5 w-3.5" /> {rescanning ? '整理中…' : '整理重复'}
-            </Button>
-          )}
+              <BoxSelect className="h-4 w-4" strokeWidth={1.75} /> 框选
+            </button>
+            {/* BEV-222：项目镜头「整理重复」——对主题已有概念卡跑一遍去重，合并重复 / 标出待确认 */}
+            {scope.kind === 'project' && (
+              <>
+                <div className="mx-1 h-4 w-px bg-[var(--canvas-node-bd)]" />
+                <button
+                  type="button"
+                  disabled={rescanning}
+                  onClick={handleRescanDuplicates}
+                  title="对本主题已有概念卡跑一遍去重：重复的自动合并、疑似的列出待确认"
+                  className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)] disabled:opacity-60"
+                >
+                  <Combine className="h-4 w-4" strokeWidth={1.75} /> {rescanning ? '整理中…' : '整理重复'}
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
 
       {/* BEV-207：去重进行中——画布顶部居中状态条「正在识别重复…」。自动提炼后台跑去重 / 手动「整理重复」共用，
           让「合并」从静默变可见；结束（含失败）由 endDedup 计数归零后自动消失。 */}
       {dedupRunning > 0 && (
-        <div className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2">
+        <div className="pointer-events-none absolute left-1/2 top-14 z-20 -translate-x-1/2">
           <div className="flex items-center gap-2 rounded-full border border-[var(--canvas-node-bd)] bg-background/90 px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--canvas-accent-title)] shadow-sm backdrop-blur">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--canvas-accent)]" />
             正在识别重复…

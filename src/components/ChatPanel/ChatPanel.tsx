@@ -107,6 +107,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
   // BEV-143：智能贴底 —— 用户向上滚则暂停自动跟随，滚回底部再恢复
   const stickToBottomRef = useRef(true);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  // 方案C（BEV-226）：内容滚到标题栏下方时，顶部浮出一层背景色渐隐，把滑入的文字边缘柔柔「吃掉」
+  const [showTopFade, setShowTopFade] = useState(false);
   // BEV-141：删除本次对话的二次确认弹窗
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
@@ -203,6 +205,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
     stickToBottomRef.current = atBottom;
     setShowJumpToBottom(!atBottom);
+    // 方案C：顶端（scrollTop≈0）保持干净无遮罩；一旦内容上滚到标题下方才渐隐
+    setShowTopFade(el.scrollTop > 6);
   }, []);
 
   const jumpToBottom = useCallback(() => {
@@ -511,15 +515,18 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      {/* 标题栏：AI 对话 + 删除本次对话（仅有对话时显示） */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-border/40 shrink-0">
-        <span className="text-[12.5px] font-medium text-foreground/70">AI 对话</span>
+      {/* 标题栏（BEV-226：与左栏阅读头等高同级——h-11 + sparkle 身份 + 同口径图标按钮）。AI 对话 + 删除本次对话（仅有对话时显示） */}
+      <div className="h-11 flex items-center justify-between px-3 shrink-0 gap-2 select-none">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Sparkles className="h-[15px] w-[15px] shrink-0 text-[var(--canvas-accent)]" />
+          <span className="text-sm font-semibold text-foreground/80 truncate">AI 对话</span>
+        </div>
         {hasMessages && (
           <button
             type="button"
             onClick={() => setShowClearConfirm(true)}
             title="删除本次对话"
-            className="inline-flex items-center justify-center w-7 h-7 rounded-md text-muted-foreground/70
+            className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
                        hover:text-destructive hover:bg-destructive/10 transition-colors"
           >
             <Trash2 className="h-4 w-4" />
@@ -563,6 +570,17 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
           </div>
         )}
       </div>
+
+        {/* 方案C（BEV-226）：顶部柔化渐隐——背景色→透明的薄遮罩覆在滚动内容之上，
+            内容滑入标题区时被柔柔「吃掉」边缘，不再与标题硬顶；顶端无遮罩、滚动时淡入。 */}
+        <div
+          aria-hidden
+          style={{ background: 'linear-gradient(to bottom, var(--background), transparent)' }}
+          className={cn(
+            'pointer-events-none absolute inset-x-0 top-0 h-8 z-[1] transition-opacity duration-200',
+            showTopFade ? 'opacity-100' : 'opacity-0',
+          )}
+        />
 
         {/* BEV-143：暂停跟随时浮出「回到最新」，点击跳回底部并恢复跟随 */}
         {showJumpToBottom && (
@@ -730,12 +748,19 @@ function MessageBubble({
     >
       <div
         className={cn(
-          'text-sm leading-relaxed text-foreground',
+          'text-sm leading-relaxed',
           isUser
-            ? 'rounded-2xl rounded-tr-md px-3.5 py-2 bg-[#3a7afe]/[0.12]'
-            : 'w-full',
+            // 方案1 静默文档流：去蓝色气泡，提问改为右侧一条细竖线轻轻收住（relative 容纳竖线）
+            ? 'relative pr-3.5 text-foreground/80'
+            : 'w-full text-foreground',
         )}
       >
+        {isUser && (
+          <span
+            aria-hidden
+            className="absolute right-0 top-[2px] bottom-[2px] w-[2px] rounded-full bg-[var(--canvas-accent)] opacity-50"
+          />
+        )}
         {quoteText && (
           <div className="mb-1 text-[11px] text-muted-foreground truncate max-w-[240px] bg-background/50 rounded-md px-2 py-0.5 border border-border/50">
             {truncate(quoteText)}
@@ -772,7 +797,7 @@ function MessageBubble({
                         'mx-0.5 inline-flex items-center justify-center min-w-[16px] h-[16px] px-1',
                         'rounded text-[10px] font-semibold align-super leading-none',
                         jumpable
-                          ? 'cursor-pointer bg-primary/15 text-primary hover:bg-primary/30 transition-colors'
+                          ? 'cursor-pointer bg-[var(--canvas-accent-tint)] text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/15 transition-colors'
                           : 'bg-muted text-muted-foreground',
                       )}
                     >
