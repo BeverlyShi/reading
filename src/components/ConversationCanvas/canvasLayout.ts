@@ -16,6 +16,18 @@ export const NODE_H = 34;
 /** 包围盒内边距 */
 export const CLUSTER_PADDING = 24;
 
+/** 连线锚定的边（BEV-213）：连线贴在节点的哪条边 */
+export type HandleSide = 'top' | 'right' | 'bottom' | 'left';
+/**
+ * 从 from 中心朝 to 中心看，连线该贴在 from 的哪条边（取主轴方向）。
+ * 用于：手动拖出建点的朝向锚点、节点移动后的翻边避让、提炼落地时按布局定连线方向。
+ */
+export function facingSide(from: { x: number; y: number }, to: { x: number; y: number }): HandleSide {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  return Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : (dy >= 0 ? 'bottom' : 'top');
+}
+
 // 富卡片折叠态尺寸常量（与 CanvasNode 折叠态实际宽对齐：w-[248px]，point/concept 同宽）
 const CARD_W_CONCEPT = 248;
 const CARD_W_POINT = 248;

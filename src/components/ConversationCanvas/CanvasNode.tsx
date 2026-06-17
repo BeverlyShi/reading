@@ -63,10 +63,41 @@ export interface CanvasNodeData {
 }
 export type CanvasRFNode = Node<CanvasNodeData, 'canvasNode'>;
 
-// 手柄：默认淡色小点，hover 到节点时放大 + 高亮为主色，便于抓取拖线建边（C3 / 把手拖出建点）
-const HANDLE_CLS =
-  '!w-2 !h-2 !bg-[var(--canvas-handle)] !border !border-background transition-all ' +
-  'group-hover:!w-3 group-hover:!h-3 group-hover:!bg-[var(--canvas-accent)] hover:!w-3.5 hover:!h-3.5 hover:!bg-[var(--canvas-accent)]';
+// 四边连线把手（BEV-213）：四条边各一个，命中区为贴边窄带（边缘任意处可抓拉线），
+// 视觉是居中小圆点——hover 卡片时渐显作「四边可拉」提示，连线/悬停时放大高亮为主色。
+// connectionMode=Loose 下单把手即可收发，故四个都用 type="source"，由 id 记录是哪条边
+// （'top'|'right'|'bottom'|'left'），供连线锚定「拉出边 / 落下边」。
+const SIDE_POS: Record<'top' | 'right' | 'bottom' | 'left', Position> = {
+  top: Position.Top, right: Position.Right, bottom: Position.Bottom, left: Position.Left,
+};
+export const EDGE_HANDLE_SIDES = ['top', 'right', 'bottom', 'left'] as const;
+export type EdgeHandleSide = (typeof EDGE_HANDLE_SIDES)[number];
+
+function EdgeHandles() {
+  return (
+    <>
+      {EDGE_HANDLE_SIDES.map(side => {
+        const horizontal = side === 'top' || side === 'bottom';
+        return (
+          <Handle
+            key={side}
+            id={side}
+            type="source"
+            position={SIDE_POS[side]}
+            className={
+              'group/h !rounded-none !border-0 !bg-transparent flex items-center justify-center ' +
+              (horizontal ? '!h-3.5 !w-[55%] ' : '!w-3.5 !h-[45%] ')
+            }
+          >
+            <span
+              className="pointer-events-none h-2 w-2 rounded-full border border-background bg-[var(--canvas-handle)] opacity-0 transition-all duration-150 group-hover:opacity-100 group-hover:bg-[var(--canvas-accent)] group-hover/h:!h-2.5 group-hover/h:!w-2.5 group-hover/h:!bg-[var(--canvas-accent)]"
+            />
+          </Handle>
+        );
+      })}
+    </>
+  );
+}
 
 // 5 积木类型标签（方案 3）：去彩虹——统一中性灰底，靠左侧钴蓝小图标区分类型。
 const TYPE_META: Record<Section['type'], { tag: string; Icon: LucideIcon }> = {
@@ -460,9 +491,8 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
     return (
       <div className={'group relative w-28 rounded-lg border bg-background px-3 py-1.5 text-xs text-foreground shadow-sm transition-shadow ' + (selected ? 'border-[var(--canvas-accent)] ring-2 ring-[var(--canvas-accent)]/45 ring-offset-1 ring-offset-background' : 'border-border')}>
         <NodeTools id={id} onAsk={data.onAskFollowup} onDelete={editable ? data.onDeleteNode : undefined} />
-        <Handle type="target" position={Position.Top} className={HANDLE_CLS} />
         <span className="block truncate" title={data.label}>{data.label}</span>
-        <Handle type="source" position={Position.Bottom} className={HANDLE_CLS} />
+        <EdgeHandles />
       </div>
     );
   }
@@ -492,7 +522,7 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
   return (
     <div className={'group relative rounded-xl transition-shadow ' + (expanded ? 'w-[272px] ' : 'w-[248px] ') + `${stateCls} ${selectedCls}`}>
       <NodeTools id={id} onAsk={data.onAskFollowup} onDelete={effEditable ? data.onDeleteNode : undefined} />
-      <Handle type="target" position={Position.Top} className={HANDLE_CLS} />
+      <EdgeHandles />
 
       {/* 内层容器 + 钴蓝左色条；圆角靠各子块自身控制（标题栏圆上角、末块圆下角） */}
       <div className="overflow-hidden rounded-xl border border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)] bg-[var(--canvas-node)]">
@@ -566,8 +596,6 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
           </button>
         )}
       </div>
-
-      <Handle type="source" position={Position.Bottom} className={HANDLE_CLS} />
     </div>
   );
 }

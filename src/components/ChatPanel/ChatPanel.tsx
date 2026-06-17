@@ -371,10 +371,13 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       positionX: pos[n.id]?.x ?? 0, positionY: pos[n.id]?.y ?? 0, positionLocked: false,
       createdAt: now,
     }));
+    // BEV-213：提炼边不存固定锚点——画布渲染时按两端节点当前位置实时算「相邻边」
+    //（上下错开→上下接、左右错开→左右接），与追问边/旧边同一套规则；手动连线才存锚点。
     const edges: CanvasEdge[] = final.edges.map(e => ({
       id: e.id, ...anchorIds,
       sourceNodeId: e.sourceNodeId, targetNodeId: e.targetNodeId,
       sourceKind: 'node', targetKind: 'node',
+      sourceHandle: null, targetHandle: null,
       relationshipLabel: e.relationshipLabel, relationshipType: e.relationshipType,
       evidenceQuote: null, edgeSource: 'batch', createdAt: now,
     }));
@@ -403,6 +406,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
           id: crypto.randomUUID(), ...anchorIds,
           sourceNodeId: anchor!.nodeId, targetNodeId: root.id,
           sourceKind: 'node', targetKind: 'node',
+          sourceHandle: null, targetHandle: null,
           relationshipLabel: '追问', relationshipType: null,
           evidenceQuote: null, edgeSource: 'user', createdAt: now,
         });

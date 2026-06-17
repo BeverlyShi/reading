@@ -174,7 +174,8 @@ describe('BEV-202 删除按底层节点正确作用', () => {
     await insertCluster(mkCluster('cB'), [mkNode('nB1', 'cB')], []);
     const edge: CanvasEdge = {
       id: 'eBC', bookId: BOOK, projectId: null, sourceNodeId: 'nB1', targetNodeId: 'nC1',
-      sourceKind: 'node', targetKind: 'node', relationshipLabel: '支撑', relationshipType: 'supports',
+      sourceKind: 'node', targetKind: 'node', sourceHandle: null, targetHandle: null,
+      relationshipLabel: '支撑', relationshipType: 'supports',
       evidenceQuote: null, edgeSource: 'user', createdAt: ++seq,
     };
     await insertCluster(mkCluster('cC'), [mkNode('nC1', 'cC')], [edge]);
