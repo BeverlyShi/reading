@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronLeft, Maximize, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { ChevronLeft, Maximize, PanelRightClose, PanelRightOpen, Sparkles, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
@@ -406,9 +406,21 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
             {chatBook ? (
               <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={canvasScope} onJumpToCitation={handleCitationJump} />
             ) : (
-              <div className="flex-1 flex items-center justify-center px-6 text-center text-xs text-muted-foreground/60 leading-relaxed">
-                这个主题还没有内容
-                <br />导入书籍后即可开始研究对话
+              // BEV-240：无成员书时不再是冷字占位，而是「有 agent 在等你」的引导态。
+              // 第一人称口吻 + 一个明确动作（去内容库导入）；不接真对话（导入书后由真 ChatPanel 接管）。
+              <div className="flex-1 flex flex-col items-center justify-center px-7 text-center gap-4">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                  <Sparkles className="h-6 w-6" />
+                </div>
+                <div className="space-y-1.5">
+                  <p className="text-sm font-medium text-foreground">这个主题还没有素材</p>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    导入一本书或一篇文章，<br />我就能陪你一起把它研究透。
+                  </p>
+                </div>
+                <Button size="sm" className="gap-1.5" onClick={onBack}>
+                  <Plus className="h-4 w-4" /> 去导入内容
+                </Button>
               </div>
             )}
           </div>

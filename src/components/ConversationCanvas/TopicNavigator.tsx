@@ -108,64 +108,73 @@ export function TopicNavigator({
       {/* 透明背板：点外部关闭 */}
       <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
       <div className="absolute left-1/2 top-full z-50 mt-1.5 w-[320px] -translate-x-1/2 rounded-xl border border-border bg-popover p-1.5 shadow-[0_12px_36px_rgba(20,30,55,.18)]">
-        {/* ① 主题画布·全景 */}
+        {/* BEV-241 ① 主题文件夹头：主题 = 文件夹（点击回全景）。全景态高亮 + ✓ + 「N 本」计数 */}
         <button
           type="button"
           onClick={() => { onPickTopic(); setOpen(false); }}
           className={cn(
-            'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[12.5px] font-semibold transition-colors',
-            !inBook ? 'bg-primary/10 text-primary' : 'text-primary hover:bg-primary/10',
+            'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 transition-colors',
+            !inBook ? 'bg-primary/10' : 'hover:bg-muted',
           )}
         >
-          <FolderKanban className="h-4 w-4 shrink-0" />
-          <span className="truncate">主题画布 · 全景</span>
-          {!inBook && <Check className="ml-auto h-3.5 w-3.5 shrink-0" />}
+          <FolderKanban className={cn('h-4 w-4 shrink-0', !inBook ? 'text-primary' : 'text-muted-foreground')} />
+          <span className={cn('truncate text-[12.5px] font-bold', !inBook ? 'text-primary' : 'text-foreground')}>{topicName}</span>
+          <span className={cn(
+            'rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide shrink-0',
+            !inBook ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground',
+          )}>全景</span>
+          <span className="ml-auto text-[11px] font-semibold text-muted-foreground shrink-0">{books.length} 本</span>
+          {!inBook && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
         </button>
 
-        {/* ② 本主题 · 切换书 */}
-        <div className="px-2.5 pb-1 pt-2 text-[9.5px] font-bold tracking-wide text-muted-foreground">本主题 · 切换书</div>
-        <div className="max-h-[230px] overflow-auto">
+        {/* BEV-241 ② 书 = 文件夹里的文件：缩进 + 左侧目录连接线，明确「挂在」主题之下 */}
+        <div className="relative mt-0.5 max-h-[230px] overflow-auto pl-6">
+          {/* 目录竖线 */}
+          <span className="pointer-events-none absolute left-3 top-0 bottom-4 w-px bg-border" />
           {books.map(b => {
             const included = includedIds.has(b.id);
             const isActive = b.id === activeBookId;
             return (
-              <div
-                key={b.id}
-                className={cn(
-                  'group/row flex items-center gap-2 rounded-lg px-2 py-1.5 transition-colors',
-                  isActive ? 'bg-primary/10' : 'hover:bg-muted',
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => { onPickBook(b.id); setOpen(false); }}
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                  title={`进入《${b.title}》的画布`}
+              <div key={b.id} className="relative">
+                {/* 连到竖线的横向短线 */}
+                <span className="pointer-events-none absolute left-[-12px] top-1/2 h-px w-3 bg-border" />
+                <div
+                  className={cn(
+                    'group/row flex items-center gap-2 rounded-lg px-2 py-1.5 transition-colors',
+                    isActive ? 'bg-primary/10' : 'hover:bg-muted',
+                  )}
                 >
-                  <Cover book={b} className="h-[26px] w-5" />
-                  <span className={cn('truncate text-[12px] font-medium', isActive ? 'text-primary' : 'text-foreground')}>
-                    {b.title}
-                  </span>
-                  {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
-                </button>
-                {/* 次级：并入 / 收起这本书的概念节点。自定义即时 tooltip（避开原生 title 的延迟） */}
-                <span className="group/inc relative shrink-0">
                   <button
                     type="button"
-                    onClick={e => { e.stopPropagation(); onToggleInclude(b.id, !included); }}
-                    className={cn(
-                      'flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-semibold transition-colors',
-                      included
-                        ? 'bg-primary/12 text-primary hover:bg-primary/20'
-                        : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground',
-                    )}
+                    onClick={() => { onPickBook(b.id); setOpen(false); }}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    title={`进入《${b.title}》的画布`}
                   >
-                    {included ? <><Check className="h-3 w-3" />已并入</> : <><Plus className="h-3 w-3" />并入</>}
+                    <Cover book={b} className="h-[26px] w-5" />
+                    <span className={cn('truncate text-[12px]', isActive ? 'text-primary font-semibold' : 'text-foreground font-medium')}>
+                      {b.title}
+                    </span>
+                    {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
                   </button>
-                  <span className="pointer-events-none absolute right-full top-1/2 z-50 mr-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-foreground px-2 py-1 text-[10.5px] font-medium text-background opacity-0 transition-opacity duration-75 group-hover/inc:opacity-100">
-                    {included ? '从主题画布收起这本书的概念' : '把这本书的概念并入主题画布'}
+                  {/* 次级：并入 / 收起这本书的概念节点。自定义即时 tooltip（避开原生 title 的延迟） */}
+                  <span className="group/inc relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={e => { e.stopPropagation(); onToggleInclude(b.id, !included); }}
+                      className={cn(
+                        'flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-semibold transition-colors',
+                        included
+                          ? 'bg-primary/12 text-primary hover:bg-primary/20'
+                          : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground',
+                      )}
+                    >
+                      {included ? <><Check className="h-3 w-3" />已并入</> : <><Plus className="h-3 w-3" />并入</>}
+                    </button>
+                    <span className="pointer-events-none absolute right-full top-1/2 z-50 mr-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-foreground px-2 py-1 text-[10.5px] font-medium text-background opacity-0 transition-opacity duration-75 group-hover/inc:opacity-100">
+                      {included ? '从主题画布收起这本书的概念' : '把这本书的概念并入主题画布'}
+                    </span>
                   </span>
-                </span>
+                </div>
               </div>
             );
           })}
@@ -212,37 +221,36 @@ export function TopicNavigator({
           <ChevronDown className="h-3 w-3 text-muted-foreground" />
         </button>
       ) : (
-        // ── 书态：面包屑（主题胶囊 = 实体可点按钮回主题画布）──
-        <>
+        // ── 书态：分段面包屑（BEV-241）。当前书 = 选中段（白底主色焦点），主题 = 同轨道另一段（点回全景）。
+        //    取代原「主题重胶囊 + 裸书名」——修复父级喧宾夺主：现在焦点落在你真正所在的这本书上。──
+        <div className="flex items-center rounded-xl bg-muted p-0.5">
           <button
             ref={homeRef}
             type="button"
             onClick={onPickTopic}
             title="回到主题画布（全景）"
-            className="group/home flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 transition-all hover:-translate-y-px hover:border-transparent hover:bg-primary hover:text-primary-foreground hover:shadow-[0_6px_18px_rgba(47,95,216,.32)] active:scale-[.96]"
+            className="flex items-center gap-1.5 rounded-[10px] px-2.5 py-1 text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
-            <FolderKanban className="h-[14px] w-[14px] text-primary group-hover/home:text-primary-foreground" />
-            <span className="text-[13px] font-semibold text-primary group-hover/home:text-primary-foreground">{topicName}</span>
-            <span className="rounded bg-white/70 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-primary group-hover/home:bg-white/25 group-hover/home:text-primary-foreground dark:bg-primary/20">主题画布</span>
+            <FolderKanban className="h-[14px] w-[14px]" />
+            <span className="max-w-[160px] truncate">{topicName}</span>
           </button>
-          <span className="text-[14px] text-muted-foreground">›</span>
           <button
             type="button"
             onClick={() => setOpen(o => !o)}
-            className="flex items-center gap-1 rounded-lg px-2 py-1 transition-colors hover:bg-accent"
+            className="flex items-center gap-1.5 rounded-[10px] bg-background px-3 py-1 shadow-[0_1px_3px_rgba(20,30,55,.14)]"
           >
-            <span className="text-[13.5px] font-bold text-primary">《{activeBook?.title ?? '…'}》</span>
-            <ChevronDown className="h-3 w-3 text-muted-foreground" />
+            <span className="max-w-[220px] truncate text-[13px] font-bold text-primary">《{activeBook?.title ?? '…'}》</span>
+            <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
           </button>
 
-          {/* 首次进书指引气泡：指向主题胶囊 */}
+          {/* 首次进书指引气泡：指向主题段（点它回全景） */}
           {coach && (
             <div className="pointer-events-none absolute left-0 top-full z-50 mt-2 rounded-lg bg-primary px-3 py-2 text-[11.5px] font-semibold text-primary-foreground shadow-[0_12px_36px_rgba(20,30,55,.18)] whitespace-nowrap animate-in fade-in-0 slide-in-from-top-1">
               ↩ 点这里随时回主题画布（全景）
               <span className="absolute -top-1.5 left-6 h-3 w-3 rotate-45 bg-primary" />
             </div>
           )}
-        </>
+        </div>
       )}
 
       {open && dropdown}
