@@ -824,8 +824,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           onReadSource,
         },
         zIndex: 0, // 分层：簇底 0 < 连线 1 < 节点卡 2 < 展开卡 1000（zIndexMode=manual）
-        // BEV-249 聚焦 dim：非聚焦书的簇变暗（位置不动）
-        style: { width: box.width, height: box.height, opacity: dimmedIds.has(cluster.id) ? 0.16 : undefined, transition: 'opacity .25s' },
+        // BEV-249 聚焦 hide：非聚焦书的簇隐去（位置不动，fade 过渡）
+        style: { width: box.width, height: box.height, opacity: dimmedIds.has(cluster.id) ? 0 : undefined, transition: 'opacity .25s' },
       });
       for (const n of foldedNodes) {
         if (n.clusterId !== cluster.id) continue;
@@ -857,8 +857,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             onSetMergePrimary: setMergePrimary,
             crossRef: facetRefByNode.get(n.id),
           },
-          // BEV-249 聚焦 dim：非聚焦书的节点变暗、不可点（位置不动）
-          style: dimmedIds.has(n.id) ? { opacity: 0.16, pointerEvents: 'none', transition: 'opacity .25s' } : { transition: 'opacity .25s' },
+          // BEV-249 聚焦 hide：非聚焦书的节点隐去、不可点（位置不动，fade 过渡）
+          style: dimmedIds.has(n.id) ? { opacity: 0, pointerEvents: 'none', transition: 'opacity .25s' } : { transition: 'opacity .25s' },
           // 展开态浮起到所有簇之上（决策 C：basic 模式下 child z = max(zIndex, parentZ+1)）
           zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
           // 选中/删除自管（onNodeClick + 快捷键），关 RF 内部选中/删除；
@@ -901,8 +901,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           onSetMergePrimary: setMergePrimary,
           crossRef: facetRefByNode.get(n.id),
         },
-        // BEV-249 聚焦 dim：非聚焦书的游离节点变暗、不可点（位置不动）
-        style: dimmedIds.has(n.id) ? { opacity: 0.16, pointerEvents: 'none', transition: 'opacity .25s' } : { transition: 'opacity .25s' },
+        // BEV-249 聚焦 hide：非聚焦书的游离节点隐去、不可点（位置不动，fade 过渡）
+        style: dimmedIds.has(n.id) ? { opacity: 0, pointerEvents: 'none', transition: 'opacity .25s' } : { transition: 'opacity .25s' },
         zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
         selectable: true, // 仅游离节点可被框选成簇（簇/簇内子节点保持 false）
         deletable: false,
@@ -1036,11 +1036,15 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         zIndex: 1,
       });
     }
-    // BEV-249 聚焦 dim：任一端点在非聚焦书 → 连线一并变暗（与节点 dim 视觉一致）
+    // BEV-249 聚焦 hide：任一端点在非聚焦书 → 连线一并隐去（fade 过渡，与节点 hide 视觉一致）
+    // 注意：edge label 是独立的 HTML 元素（EdgeLabelRenderer），不继承 SVG path 的 opacity，
+    // 须单独对 labelStyle / labelBgStyle 设 opacity:0 才能一并隐去。
     if (dimmedIds.size > 0) {
       for (const ed of list) {
         if (dimmedIds.has(ed.source) || dimmedIds.has(ed.target)) {
-          ed.style = { ...ed.style, opacity: 0.1 };
+          ed.style = { ...ed.style, opacity: 0, transition: 'opacity .25s' };
+          ed.labelStyle = { ...ed.labelStyle, opacity: 0 };
+          ed.labelBgStyle = { ...ed.labelBgStyle, opacity: 0 };
         }
       }
     }
