@@ -139,7 +139,10 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
       .then(ps => {
         if (!alive) return;
         setOtherThemes(ps
-          .filter(p => p.kind === 'research' && p.id !== projectId)
+          // BEV-246：散书 = 单成员、无主题的自动项目——不算「其他主题」，过滤掉避免淹没真主题列表
+          // （内容库呈现分层细化留 BEV-247）。保留多书研究项目与主题升级而来的项目。
+          .filter(p => p.kind === 'research' && p.id !== projectId
+            && (p.sourceBookIds.length >= 2 || p.sourceTopicId != null))
           .map(p => ({ id: p.id, name: p.name, bookCount: p.stats.sourceCount })));
       })
       .catch(() => {});
@@ -273,13 +276,14 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
                 : <PanelLeftOpen className="h-[15px] w-[15px]" />}
             </Button>
           )}
-          {/* 单书镜头：全屏阅读 → 标准沉浸式阅读页（保留安静读完一本的体验） */}
-          {isBookLens && initialBookId && onOpenFullReader && (
+          {/* 全屏阅读 → 标准沉浸式阅读页（保留安静读完一本的体验）。BEV-246：散书改走单成员
+              project 镜头后 isBookLens 不再为真，改按「当前有书在读」给出全屏入口（对任意来源书都可用） */}
+          {openBookId && onOpenFullReader && (
             <Button
               variant="ghost"
               size="icon"
               className="h-7 w-7"
-              onClick={() => onOpenFullReader(initialBookId)}
+              onClick={() => onOpenFullReader(openBookId)}
               title="全屏阅读"
             >
               <Maximize className="h-[15px] w-[15px]" />

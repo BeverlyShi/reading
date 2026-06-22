@@ -207,6 +207,37 @@ export async function createProjectFromBook(bookId: string, bookTitle: string): 
 }
 
 /**
+ * BEV-246（散书 = 单成员主题）：打开未归类书时，找或建这本书「自己的」单成员研究项目
+ * （source_topic_id=NULL、成员仅此一本），并把它「并入」主题画布（project_included_books），
+ * 使其已有的 book 锚节点经 loadProjectScope 实时显示。**幂等、零迁移、零数据复制**：
+ * 已存在该书的单成员项目则复用；老的 book 锚节点原地不动，只通过并入闸门叠加进 project 镜头。
+ * 注意只匹配「单成员 + 无主题」的项目，避免与用户手建的多书研究项目混淆。
+ * 返回该项目 id（非 Tauri 环境返回合成 id，供 UI 路由占位）。
+ */
+export async function ensureBookProject(bookId: string, bookTitle: string): Promise<string> {
+  if (!isTauri()) return crypto.randomUUID();
+  const db = await getDb();
+  const existing = await db.select<Array<{ id: string }>>(
+    `SELECT p.id FROM projects p
+       JOIN project_books pb ON pb.project_id = p.id AND pb.book_id = ?
+      WHERE p.is_deleted = 0 AND p.source_topic_id IS NULL
+        AND (SELECT COUNT(*) FROM project_books x WHERE x.project_id = p.id) = 1
+      ORDER BY p.created_at LIMIT 1`,
+    [bookId],
+  );
+  const projectId = existing.length > 0
+    ? existing[0].id
+    : (await createProjectFromBook(bookId, bookTitle)).id;
+  // 可见性闸门（BEV-229/230）：并入该书 → 其 book 锚节点进主题画布。幂等。
+  await execWithRetry(
+    db,
+    `INSERT OR IGNORE INTO project_included_books (project_id, book_id, added_at) VALUES (?, ?, ?)`,
+    [projectId, bookId, Date.now()],
+  );
+  return projectId;
+}
+
+/**
  * 主题升级为研究型项目（AC2）。一主题一项目：已有活项目则直接返回其 id/name（不报错、不重复建）；
  * 否则新建项目（名=主题名）并把该主题所有书灌入成员层。
  */
