@@ -158,7 +158,6 @@ function App() {
           projectId={view.projectId}
           initialBookId={view.bookId}
           onBack={nav.back}
-          onOpenFullReader={bid => nav.push({ page: 'reader', bookId: bid })}
           onSwitchProject={pid => nav.replace({ page: 'canvasWorkspace', projectId: pid })}
         />
       )}

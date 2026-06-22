@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronLeft, Maximize, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Sparkles, Plus } from 'lucide-react';
+import { ChevronLeft, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Sparkles, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
@@ -36,15 +36,13 @@ const AGENT_MIN = 260;
 const AGENT_MAX = 520;
 /** Agent 栏宽度持久化 key（单书/主题镜头共用——助手在两种镜头里是同一角色） */
 const AGENT_WIDTH_KEY = 'ws_agent_width';
-export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFullReader, onSwitchProject }: {
+export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitchProject }: {
   /** 主题镜头：项目 id。缺省即「单书镜头」（BEV-212：未分类书进工作台）。 */
   projectId?: string;
   /** 单书入口：进入即打开这本书的阅读面板。单书镜头下它就是画布锚点书。 */
   initialBookId?: string;
   /** 返回「来时那一屏」（评审决策 B）：由 App 导航栈承载 */
   onBack: () => void;
-  /** BEV-212：单书镜头「全屏阅读」→ 推标准沉浸式阅读页（保留安静读完一本的体验） */
-  onOpenFullReader?: (bookId: string) => void;
   /** BEV-236：顶栏面包屑「切换到其他主题」→ 横跳到另一主题画布（App 用 nav.replace 实现） */
   onSwitchProject?: (projectId: string) => void;
 }) {
@@ -245,19 +243,8 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
                 : <PanelLeftOpen className="h-[15px] w-[15px]" />}
             </Button>
           )}
-          {/* 全屏阅读 → 标准沉浸式阅读页（保留安静读完一本的体验）。BEV-246：散书改走单成员
-              project 镜头后 isBookLens 不再为真，改按「当前有书在读」给出全屏入口（对任意来源书都可用） */}
-          {openBookId && onOpenFullReader && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              onClick={() => onOpenFullReader(openBookId)}
-              title="全屏阅读"
-            >
-              <Maximize className="h-[15px] w-[15px]" />
-            </Button>
-          )}
+          {/* BEV-247：移除「全屏阅读」入口——统一画布模型里阅读 = 左侧栏面板，
+              另跳一个全屏沉浸阅读页是重复入口（评审验收决定去掉）。 */}
           <Button
             variant="ghost"
             size="icon"
