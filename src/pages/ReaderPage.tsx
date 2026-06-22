@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { useEpub, THEME_COLORS } from '@/hooks/useEpub';
 import type { ReaderTheme } from '@/types/book';
 import { useBookStore, getBookSource } from '@/stores/bookStore';
+import { useCanvasStore } from '@/stores/canvasStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { useChapterReadTimer } from '@/hooks/useChapterReadTimer';
@@ -384,6 +385,17 @@ export function ReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onC
       citationJumpingRef.current = false;
     }
   }, [book?.format, displayToCfi, addHighlight, removeHighlight, clearCitationHighlight]);
+
+  // BEV-244：消费工作台/画布发来的「进原书这一处」引用跳转信号。
+  // ReaderPage 重挂后再消费 → 切书/召回阅读面板的时序天然对齐（epub 等 rendition ready）；消费即清空，避免重复触发。
+  const pendingCitationJump = useCanvasStore(s => s.pendingCitationJump);
+  const consumeCitationJump = useCanvasStore(s => s.consumeCitationJump);
+  useEffect(() => {
+    if (!pendingCitationJump) return;
+    if (book?.format === 'epub' && !ready) return; // epub 需等渲染就绪再跳
+    void handleCitationJump(pendingCitationJump);
+    consumeCitationJump();
+  }, [ready, pendingCitationJump, book?.format, handleCitationJump, consumeCitationJump]);
   // ── Settings handlers (update rendition + persist) ────────────────────────
   const handleFontFamily = useCallback((value: string) => {
     setFontFamily(value);

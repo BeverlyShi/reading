@@ -8,6 +8,7 @@
 import { create } from 'zustand';
 import * as svc from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope, MergeSuggestion } from '@/services/canvasService';
+import type { Citation } from '@/services/aiChatService';
 
 interface CanvasStore {
   /** 当前画布范围（BEV-157 / A-3）：book 镜头=单书，project 镜头=项目全景。null=未载入 */
@@ -29,6 +30,8 @@ interface CanvasStore {
   pendingScrollMessageId: string | null;
   /** 待左栏对话发起「深入追问」的锚点（S5 BEV-132：画布节点「深入追问」→ 对话）。ChatPanel 消费后 consumeFollowup 清空 */
   pendingFollowup: { nodeId: string; label: string } | null;
+  /** BEV-244：待嵌入阅读面板执行的「进原书这一处」引用跳转。ReaderPage ready 后消费并清空。 */
+  pendingCitationJump: Citation | null;
   /** BEV-207：正在跑去重的并发数（>0 时画布顶部出「正在识别重复…」状态条）。自动/手动两条流程共用，用计数避免并发误关。 */
   dedupRunning: number;
 
@@ -59,6 +62,10 @@ interface CanvasStore {
   requestFollowup: (nodeId: string, label: string) => void;
   /** 消费追问信号：ChatPanel 接入锚点态后清空 */
   consumeFollowup: () => void;
+  /** 请求嵌入阅读面板跳转到引用原文处（BEV-244 进原书这一处）。ReaderPage ready 后消费 */
+  requestCitationJump: (citation: Citation) => void;
+  /** 消费引用跳转信号：ReaderPage 跳转后清空 */
+  consumeCitationJump: () => void;
   /** 更新簇整体位置（拖整簇 / 自动摆放）：落库 + 同步内存 */
   updateClusterPosition: (clusterId: string, x: number, y: number, locked?: boolean) => Promise<void>;
   /** 改簇主题标题（BEV-153 双击簇标题手改）：落库 + 同步内存 */
@@ -109,6 +116,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   recentClusterId: null,
   pendingScrollMessageId: null,
   pendingFollowup: null,
+  pendingCitationJump: null,
   dedupRunning: 0,
 
   loadScope: async (scope) => {
@@ -177,6 +185,9 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
 
   requestFollowup: (nodeId, label) => set({ pendingFollowup: { nodeId, label } }),
   consumeFollowup: () => set({ pendingFollowup: null }),
+
+  requestCitationJump: (citation) => set({ pendingCitationJump: citation }),
+  consumeCitationJump: () => set({ pendingCitationJump: null }),
 
   updateClusterPosition: async (clusterId, x, y, locked = true) => {
     // 难点2 写侧：project 镜头坐标写 canvas_layout（绝对），book 镜头写列；内存更新两镜头一致
@@ -360,5 +371,5 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   beginDedup: () => set(s => ({ dedupRunning: s.dedupRunning + 1 })),
   endDedup: () => set(s => ({ dedupRunning: Math.max(0, s.dedupRunning - 1) })),
 
-  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, dedupRunning: 0 }),
+  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0 }),
 }));

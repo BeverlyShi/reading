@@ -24,6 +24,7 @@ import type { Citation } from '@/services/aiChatService';
 import { ResizeHandle } from '@/components/ResizeHandle';
 import { PANEL_DEFAULT } from '@/stores/panelWidthStore';
 import { useBookStore } from '@/stores/bookStore';
+import { useCanvasStore } from '@/stores/canvasStore';
 import { type CanvasScope } from '@/services/canvasService';
 import { addSourceBook, getProject, listProjects, type ProjectSummary } from '@/services/projectService';
 import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService';
@@ -53,6 +54,8 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   // 宽度持久化 key：按镜头分开，单书主角宽度不污染主题镜头的参考宽度。
   const readerWidthKey = isBookLens ? 'ws_reader_width_book' : 'ws_reader_width_topic';
   const allBooks = useBookStore(s => s.books);
+  // BEV-244：请求嵌入阅读面板执行「进原书这一处」引用跳转（store 信号，ReaderPage ready 后消费）
+  const requestCitationJump = useCanvasStore(s => s.requestCitationJump);
 
   const [project, setProject] = useState<ProjectSummary | null>(null);
   const [agentOpen, setAgentOpen] = useState(true);
@@ -64,11 +67,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   const readerVisible = readerOpen && !!openBookId;
   // BEV-218④：转写阅读器命令式句柄——AI 引用点「t:<ms>」时驱动播放器跳播（红线②：用时间）
   const transcriptReaderRef = useRef<TranscriptReaderHandle>(null);
-  const handleCitationJump = useCallback((c: Citation) => {
-    const m = /^t:(\d+)/.exec(c.jumpCfi);
-    // 仅转写引用（合成时间码 t:<ms>）可跳；ref 只挂在转写阅读器上，非转写时为 null → 自然 no-op
-    if (m) transcriptReaderRef.current?.seekTo(Number(m[1]));
-  }, []);
   // 阅读面板宽度（用户可拖；落库持久化——进入载入、松手保存，按 readerWidthKey 分镜头）。
   // readerWidthRef 取最新值给 onCommit 用：ResizeHandle 的 onCommit 闭包会捕获按下时的旧宽度。
   const [readerWidth, setReaderWidth] = useState(defaultReaderWidth);
@@ -169,6 +167,16 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   }, [openBookId, isBookLens, initialBookId, memberBooks]);
   // 是否有可读对象（决定顶栏是否显示阅读开关）
   const canRead = !!openBookId || (isBookLens ? !!initialBookId : memberBooks.length > 0);
+
+  // AI 引用「进原书这一处」（BEV-244）：转写走时间码即时跳；EPUB/文章 → 召回左侧阅读面板
+  // （锚当前对话书 chatBook）+ 经 store 信号驱动嵌入 ReaderPage 跳转高亮（reader 重挂后 ready 再消费，时序天然对齐）。
+  const handleCitationJump = useCallback((c: Citation) => {
+    const m = /^t:(\d+)/.exec(c.jumpCfi);
+    if (m) { transcriptReaderRef.current?.seekTo(Number(m[1])); return; }
+    if (!c.jumpCfi) return;
+    if (chatBook) { setOpenBookId(chatBook.id); setReaderOpen(true); }
+    requestCitationJump(c);
+  }, [chatBook, requestCitationJump]);
 
   // 挤压规则 C：阅读面板宽度上限 = 容器宽 - Agent 栏（开着才占位） - 画布保底
   const clampReaderWidth = useCallback((w: number) => {
