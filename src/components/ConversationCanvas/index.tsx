@@ -57,7 +57,8 @@ import {
   computeClusterBox, estimateCollapsedSize, staggerPosition, computeAutoPlacement,
   CLUSTER_PADDING, facingSide, type ClusterBox, type HandleSide,
 } from './canvasLayout';
-import { REL_LABEL_CN, getClusterMergeImpact, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type RelationshipType } from '@/services/canvasService';
+import { REL_LABEL_CN, getClusterMergeImpact, getNodeSources, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type RelationshipType } from '@/services/canvasService';
+import type { Citation } from '@/services/aiChatService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
 import { runDedupForExistingProject } from '@/services/canvasDedupService';
 import { getCanvasSkipDeleteConfirm, saveCanvasSkipDeleteConfirm } from '@/services/bookService';
@@ -97,9 +98,11 @@ interface ConversationCanvasProps {
   onReadSource?: (bookId: string) => void;
   /** BEV-211：左侧阅读面板当前占用宽度（px，关=0）。变化时画布按容器宽度反向平移视口，把内容钉在原地（翻书不晃）。 */
   readingPanelWidth?: number;
+  /** BEV-249 聚焦 dim：只看某本书时，其他书的节点/簇/连线变暗（位置不动）。null = 看全部。 */
+  focusBookId?: string | null;
 }
 
-function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0 }: ConversationCanvasProps) {
+function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null }: ConversationCanvasProps) {
   const curateMode = !!curate;
   // BEV-190：内容节点显示书的作者/格式，从书架 store 解析（label 兜底书名）
   const allBooks = useBookStore(s => s.books);
@@ -133,6 +136,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   // BEV-174：刚提炼落地的新簇 id（持续「新」标 + 虚线发光框，由 store 在用户编辑/撤销/切书时清）
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
   const requestScrollToMessage = useCanvasStore(s => s.requestScrollToMessage);
+  const requestCitationJump = useCanvasStore(s => s.requestCitationJump);
   const requestFollowup = useCanvasStore(s => s.requestFollowup);
   const dedupRunning = useCanvasStore(s => s.dedupRunning);
   const beginDedup = useCanvasStore(s => s.beginDedup);
@@ -262,6 +266,20 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     [nodes, clusters, mergeDups, bookTitleById],
   );
 
+  // BEV-249 聚焦 dim：算出「非聚焦书」的节点 + 簇 id 集（位置不动、只变暗）。focusBookId=null 时为空集。
+  // 节点的书 = 自身锚书，缺则取所属簇的来源书/锚书；簇的书 = 锚书/来源书。跨书归纳（无书）一律视为非聚焦。
+  const dimmedIds = useMemo(() => {
+    const s = new Set<string>();
+    if (!focusBookId) return s;
+    const clusterBook = (c?: CanvasCluster) => c?.bookId ?? c?.sourceBookId ?? null;
+    for (const c of clusters) if (clusterBook(c) !== focusBookId) s.add(c.id);
+    for (const n of foldedNodes) {
+      const b = n.bookId ?? clusterBook(n.clusterId ? clusterById.get(n.clusterId) : undefined);
+      if (b !== focusBookId) s.add(n.id);
+    }
+    return s;
+  }, [focusBookId, clusters, foldedNodes, clusterById]);
+
   // BEV-204-B facet：「同一实体不同侧面」建议 → 两端节点各记一次，卡上标「另N处也讲到」
   const facetRefByNode = useMemo(() => {
     const m = new Map<string, number>();
@@ -324,6 +342,26 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     if (!node) return;
     requestFollowup(nodeId, node.label);
   }, [nodeById, requestFollowup]);
+
+  // BEV-248：节点「看原文」→ 进原书这一处。有捕获的来源（引文+CFI，BEV-244）→ 召回阅读面板 + 精确跳转高亮；
+  // 无来源（旧节点）→ 退回打开来源书（book/章级）。来源书取节点锚书，缺则取所属簇的来源书。
+  const handleReadOrigin = useCallback(async (nodeId: string) => {
+    const node = nodeById.get(nodeId);
+    if (!node) return;
+    const sources = await getNodeSources(nodeId).catch(() => []);
+    const src = sources.find(s => s.cfi) ?? sources[0];
+    const clusterBook = node.clusterId ? clusterById.get(node.clusterId)?.sourceBookId ?? null : null;
+    const bookId = src?.bookId ?? node.bookId ?? clusterBook;
+    if (!bookId) { toast('这个节点没有可追溯的原文出处'); return; }
+    onReadSource?.(bookId); // 召回左侧阅读面板，切到来源书
+    if (src?.cfi) {
+      const citation: Citation = {
+        no: 0, chunkIndex: 0, quote: src.quote, text: src.quote,
+        jumpCfi: src.cfi, highlightCfis: [src.cfi],
+      };
+      requestCitationJump(citation); // ReaderPage ready 后消费 → displayToCfi + 高亮
+    }
+  }, [nodeById, clusterById, onReadSource, requestCitationJump]);
 
   // 选中态完全由本组件 state 驱动（不用 RF 内部选中，否则受控 nodes 重渲染会把它冲掉）
   // 点击对象分流：富节点 → 展开（卡片内 header 处理，此处不响应）；旧节点 → 节点卡片；
@@ -786,7 +824,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           onReadSource,
         },
         zIndex: 0, // 分层：簇底 0 < 连线 1 < 节点卡 2 < 展开卡 1000（zIndexMode=manual）
-        style: { width: box.width, height: box.height },
+        // BEV-249 聚焦 hide：非聚焦书的簇隐去（位置不动，fade 过渡）
+        style: { width: box.width, height: box.height, opacity: dimmedIds.has(cluster.id) ? 0 : undefined, transition: 'opacity .25s' },
       });
       for (const n of foldedNodes) {
         if (n.clusterId !== cluster.id) continue;
@@ -808,6 +847,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             onToggleExpand: handleToggleExpand,
             onJumpToSource: handleJumpToSource,
             onAskFollowup: handleAskFollowup,
+            onReadOrigin: handleReadOrigin,
             onSaveNode: handleSaveNodeInline,
             onDeleteNode: handleDeleteNodeById,
             onSelect: setSelectedNodeId,
@@ -817,6 +857,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             onSetMergePrimary: setMergePrimary,
             crossRef: facetRefByNode.get(n.id),
           },
+          // BEV-249 聚焦 hide：非聚焦书的节点隐去、不可点（位置不动，fade 过渡）
+          style: dimmedIds.has(n.id) ? { opacity: 0, pointerEvents: 'none', transition: 'opacity .25s' } : { transition: 'opacity .25s' },
           // 展开态浮起到所有簇之上（决策 C：basic 模式下 child z = max(zIndex, parentZ+1)）
           zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
           // 选中/删除自管（onNodeClick + 快捷键），关 RF 内部选中/删除；
@@ -859,6 +901,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           onSetMergePrimary: setMergePrimary,
           crossRef: facetRefByNode.get(n.id),
         },
+        // BEV-249 聚焦 hide：非聚焦书的游离节点隐去、不可点（位置不动，fade 过渡）
+        style: dimmedIds.has(n.id) ? { opacity: 0, pointerEvents: 'none', transition: 'opacity .25s' } : { transition: 'opacity .25s' },
         zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
         selectable: true, // 仅游离节点可被框选成簇（簇/簇内子节点保持 false）
         deletable: false,
@@ -897,7 +941,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, dimmedIds, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
 
   // BEV-213：节点/簇的绝对中心表——给「空锚点」的边在渲染时按当前位置实时算朝向边
   //（提炼边/追问边/旧边都没显式锚点 → 自动贴相邻边；有锚点的手动/翻边边则忠实保留）。
@@ -992,8 +1036,20 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         zIndex: 1,
       });
     }
+    // BEV-249 聚焦 hide：任一端点在非聚焦书 → 连线一并隐去（fade 过渡，与节点 hide 视觉一致）
+    // 注意：edge label 是独立的 HTML 元素（EdgeLabelRenderer），不继承 SVG path 的 opacity，
+    // 须单独对 labelStyle / labelBgStyle 设 opacity:0 才能一并隐去。
+    if (dimmedIds.size > 0) {
+      for (const ed of list) {
+        if (dimmedIds.has(ed.source) || dimmedIds.has(ed.target)) {
+          ed.style = { ...ed.style, opacity: 0, transition: 'opacity .25s' };
+          ed.labelStyle = { ...ed.labelStyle, opacity: 0 };
+          ed.labelBgStyle = { ...ed.labelBgStyle, opacity: 0 };
+        }
+      }
+    }
     return list;
-  }, [edges, pendingEdge, primaryByMember, resolveHandles]);
+  }, [edges, pendingEdge, primaryByMember, resolveHandles, dimmedIds]);
 
   // ── 拖拽落库 ─────────────────────────────────────────────────────────────
   // BEV-213 翻边：取节点/簇的绝对中心（含簇内子节点），把背向对方的连线锚点翻到朝向边。
@@ -1447,14 +1503,14 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   );
 }
 
-export function ConversationCanvas({ bookId, scope, curate, onReadSource, readingPanelWidth }: ConversationCanvasProps) {
+export function ConversationCanvas({ bookId, scope, curate, onReadSource, readingPanelWidth, focusBookId }: ConversationCanvasProps) {
   // key 强制在切换范围（切书 / 书↔项目）时整树重挂，丢弃上一范围的视图态（展开/选中/框选等）
   return (
     <ReactFlowProvider>
       <CanvasInner
         key={scope ? `${scope.kind}:${scope.id}` : `book:${bookId}`}
         bookId={bookId} scope={scope} curate={curate} onReadSource={onReadSource}
-        readingPanelWidth={readingPanelWidth}
+        readingPanelWidth={readingPanelWidth} focusBookId={focusBookId}
       />
     </ReactFlowProvider>
   );

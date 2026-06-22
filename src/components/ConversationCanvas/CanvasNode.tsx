@@ -18,7 +18,7 @@
 import { memo, useEffect, useRef, useState, Fragment, type MouseEvent as ReactMouseEvent } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import {
-  AlignLeft, ChevronRight, Clock, CornerDownRight, Layers, List, MessageSquareText,
+  AlignLeft, BookOpen, ChevronRight, Clock, CornerDownRight, Layers, List, MessageSquareText,
   Plus, Quote, Table2, Trash2, X, type LucideIcon,
 } from 'lucide-react';
 import type { NodeDetail, Section } from '@/services/canvasService';
@@ -43,6 +43,8 @@ export interface CanvasNodeData {
   onJumpToSource?: (id: string) => void;
   /** S5 BEV-132：从本节点发起「深入追问」（hover 工具条触发） */
   onAskFollowup?: (id: string) => void;
+  /** BEV-248：从本节点「看原文」→ 召回左侧阅读面板进原书这一处（hover 工具条触发） */
+  onReadOrigin?: (id: string) => void;
   /** 编辑落库：写回整节点 label + detail（node_source 置 user） */
   onSaveNode?: (id: string, label: string, detail: NodeDetail) => void;
   /** 删除整节点 */
@@ -397,12 +399,17 @@ function AddSection({ onAdd }: { onAdd: (t: Section['type']) => void }) {
   );
 }
 
-// hover 工具条：深入追问 + 删除（浮于节点上方）
-function NodeTools({ id, onAsk, onDelete }: { id: string; onAsk?: (id: string) => void; onDelete?: (id: string) => void }) {
-  if (!onAsk && !onDelete) return null;
+// hover 工具条：看原文 + 深入追问 + 删除（浮于节点上方）
+function NodeTools({ id, onReadOrigin, onAsk, onDelete }: { id: string; onReadOrigin?: (id: string) => void; onAsk?: (id: string) => void; onDelete?: (id: string) => void }) {
+  if (!onReadOrigin && !onAsk && !onDelete) return null;
   return (
     <div className="nodrag absolute bottom-full right-0 z-10 pb-1.5 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto">
       <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-md">
+        {onReadOrigin && (
+          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onReadOrigin(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--canvas-accent-title)] hover:bg-[var(--canvas-accent-tint)]">
+            <BookOpen className="h-3 w-3" /> 看原文
+          </button>
+        )}
         {onAsk && (
           <button type="button" onClick={e => { e.stopPropagation(); onAsk(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-anchor hover:bg-anchor/10">
             <CornerDownRight className="h-3 w-3" /> 深入追问
@@ -490,7 +497,7 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
   if (!detail) {
     return (
       <div className={'group relative w-28 rounded-lg border bg-background px-3 py-1.5 text-xs text-foreground shadow-sm transition-shadow ' + (selected ? 'border-[var(--canvas-accent)] ring-2 ring-[var(--canvas-accent)]/45 ring-offset-1 ring-offset-background' : 'border-border')}>
-        <NodeTools id={id} onAsk={data.onAskFollowup} onDelete={editable ? data.onDeleteNode : undefined} />
+        <NodeTools id={id} onReadOrigin={data.hasSource ? data.onReadOrigin : undefined} onAsk={data.onAskFollowup} onDelete={editable ? data.onDeleteNode : undefined} />
         <span className="block truncate" title={data.label}>{data.label}</span>
         <EdgeHandles />
       </div>
@@ -521,7 +528,7 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
 
   return (
     <div className={'group relative rounded-xl transition-shadow ' + (expanded ? 'w-[272px] ' : 'w-[248px] ') + `${stateCls} ${selectedCls}`}>
-      <NodeTools id={id} onAsk={data.onAskFollowup} onDelete={effEditable ? data.onDeleteNode : undefined} />
+      <NodeTools id={id} onReadOrigin={data.hasSource ? data.onReadOrigin : undefined} onAsk={data.onAskFollowup} onDelete={effEditable ? data.onDeleteNode : undefined} />
       <EdgeHandles />
 
       {/* 内层容器 + 钴蓝左色条；圆角靠各子块自身控制（标题栏圆上角、末块圆下角） */}

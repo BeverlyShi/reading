@@ -1006,6 +1006,26 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       ALTER TABLE canvas_edges ADD COLUMN target_handle TEXT;
     `,
   },
+  {
+    // v32: 节点来源出处（BEV-244 · 深读召回 provenance）。新增 canvas_node_sources：
+    //  记录画布节点 → 来源句的引文 + EPUB CFI（转写来源 CFI 留空、跳转走时间码）。
+    //  纯追加表、零迁移、零数据复制；供「看原文·引文卡 + 进原书这一处」与 D（BEV-248）消费。
+    //  遵循画布层惯例不加 FK（软删 + 代码维护完整性；删书清理走既有降级流程）。
+    version: 32,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_node_sources (
+        node_id    TEXT    NOT NULL,
+        book_id    TEXT    NOT NULL,
+        quote      TEXT    NOT NULL DEFAULT '',
+        cfi        TEXT,
+        seq        INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (node_id, seq)
+      );
+      CREATE INDEX IF NOT EXISTS idx_cns_node ON canvas_node_sources(node_id, seq);
+      CREATE INDEX IF NOT EXISTS idx_cns_book ON canvas_node_sources(book_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

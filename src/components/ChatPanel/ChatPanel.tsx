@@ -30,7 +30,7 @@ import {
 import { extractLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
 import { runDedupForNodes } from '@/services/canvasDedupService';
 import { toast } from 'sonner';
-import { isMessageExtracted, messageClusterHasUserEdits } from '@/services/canvasService';
+import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { layoutCluster } from '@/components/ConversationCanvas/canvasLayout';
@@ -398,6 +398,14 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     // 先删旧簇，再写新簇（addCluster 收口点会自动聚焦 + 高亮 + 打「新」标）
     for (const c of stale) await removeCluster(c.id);
     await addCluster(cluster, nodes, edges);
+    // BEV-244：把本回答引用的来源（引文 + EPUB CFI）落为节点来源，供「看原文·进原书这一处」。
+    // 回答级共享（提炼不产出 per-node 映射）：该批每个节点记同一组来源；非 epub 的 cfi 留 null（退回书级打开）。
+    const citationSources = (message.citations ?? [])
+      .filter(c => c.quote || c.text)
+      .map(c => ({ bookId, quote: c.quote || c.text, cfi: c.jumpCfi?.startsWith('epubcfi(') ? c.jumpCfi : null }));
+    if (bookId && citationSources.length > 0) {
+      await Promise.all(nodes.map(n => setNodeSources(n.id, citationSources)));
+    }
     // S5：带锚点 → 连一条「锚点 → 新簇根节点」的追问边
     if (placeNear) {
       const root = pickClusterRoot(final);

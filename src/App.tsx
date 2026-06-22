@@ -6,6 +6,7 @@ import { useNavigationStack } from './hooks/useNavigationStack';
 import { ReaderPage } from './pages/ReaderPage';
 import { TranscriptReaderPage } from './pages/TranscriptReaderPage';
 import { useBookStore } from './stores/bookStore';
+import { ensureBookProject } from './services/projectService';
 import { VocabularyPage } from './pages/VocabularyPage';
 import { DevSearchPage } from './pages/__DevSearchPage'; // 临时：BEV-41 验收，验收后删
 import { Toaster } from '@/components/ui/sonner';
@@ -115,8 +116,13 @@ function App() {
             {view.page === 'bookshelf' && (
               <BookshelfPage
                 initialLens={view.lens}
-                // BEV-212：内容库开未分类书 → 进单书工作台（阅读当主角 + 单书画布）；返回弹栈回来时那一屏
-                onOpenBook={id => nav.push({ page: 'canvasWorkspace', bookId: id })}
+                // BEV-246：内容库开未分类书 → 先确保它「自己的」单成员主题项目，再进统一画布（project 镜头）。
+                // 散书 = 只含自己一本的主题；老节点经并入闸门实时显示，零迁移。返回弹栈回来时那一屏。
+                onOpenBook={async id => {
+                  const title = useBookStore.getState().books.find(b => b.id === id)?.title ?? '';
+                  const projectId = await ensureBookProject(id, title);
+                  nav.push({ page: 'canvasWorkspace', projectId, bookId: id });
+                }}
                 // BEV-190：主题「深入研究」→ 画布主壳（项目已由 TopicsView ensure）。
                 // 先把栈里的内容库屏标记为主题视图，返回时停回主题分组（决策 B：回来时那一屏）
                 onOpenTopicCanvas={projectId => {
@@ -152,7 +158,6 @@ function App() {
           projectId={view.projectId}
           initialBookId={view.bookId}
           onBack={nav.back}
-          onOpenFullReader={bid => nav.push({ page: 'reader', bookId: bid })}
           onSwitchProject={pid => nav.replace({ page: 'canvasWorkspace', projectId: pid })}
         />
       )}
