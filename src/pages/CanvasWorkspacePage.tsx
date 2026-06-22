@@ -363,6 +363,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
           <ConversationCanvas
             scope={canvasScope}
             readingPanelWidth={readerVisible ? clampReaderWidth(readerWidth) : 0}
+            onReadSource={bid => { setOpenBookId(bid); setReaderOpen(true); }}
           />
         </div>
 
