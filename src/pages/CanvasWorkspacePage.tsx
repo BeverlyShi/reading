@@ -24,8 +24,7 @@ import type { Citation } from '@/services/aiChatService';
 import { ResizeHandle } from '@/components/ResizeHandle';
 import { PANEL_DEFAULT } from '@/stores/panelWidthStore';
 import { useBookStore } from '@/stores/bookStore';
-import { useCanvasStore } from '@/stores/canvasStore';
-import { getIncludedBookIds, setBookIncluded, type CanvasScope } from '@/services/canvasService';
+import { type CanvasScope } from '@/services/canvasService';
 import { addSourceBook, getProject, listProjects, type ProjectSummary } from '@/services/projectService';
 import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService';
 
@@ -56,13 +55,8 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
   // 宽度持久化 key：按镜头分开，单书主角宽度不污染主题镜头的参考宽度。
   const readerWidthKey = isBookLens ? 'ws_reader_width_book' : 'ws_reader_width_topic';
   const allBooks = useBookStore(s => s.books);
-  const reloadScope = useCanvasStore(s => s.loadScope);
 
   const [project, setProject] = useState<ProjectSummary | null>(null);
-  // 概念节点已并入主题画布的书集合（项目级，存 project_included_books）。
-  // 单独按 projectId 维护、不走画布 store——store 的 includedBookIds 随 scope 走，
-  // 切到单书镜头(scope=book)时会清空，无法稳定喂顶部切换器的「并入」按钮状态。
-  const [includedBookIds, setIncludedBookIds] = useState<string[]>([]);
   const [agentOpen, setAgentOpen] = useState(true);
   // 阅读面板：打开的书 id（null = 纯画布）。单书入口进入即打开（阶段二）
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId ?? null);
@@ -120,16 +114,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
     return () => { alive = false; };
     // allBooks 就位时机不定：依赖它重跑成员对账（幂等，无副作用）
   }, [projectId, allBooks]);
-
-  // 载入「已并入主题画布」的书集合（喂顶部切换器书卡的「并入 / 收起」按钮态）
-  useEffect(() => {
-    if (!projectId) { setIncludedBookIds([]); return; }
-    let alive = true;
-    getIncludedBookIds(projectId)
-      .then(ids => { if (alive) setIncludedBookIds(ids); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [projectId]);
 
   // 载入「其他研究主题」（喂面包屑下拉的「切换到其他主题」；排除当前项目）
   useEffect(() => {
@@ -227,20 +211,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
   const pickTopic = useCallback(() => {
     if (projectId) setCanvasScope({ kind: 'project', id: projectId });
   }, [projectId]);
-  // 顶部书卡「并入画布 / 收起」：切换这本书概念节点在主题画布的显隐（乐观更新 + 失败回滚）
-  const handleToggleInclude = useCallback(async (bookId: string, included: boolean) => {
-    if (!projectId) return;
-    setIncludedBookIds(prev => (included ? [...new Set([...prev, bookId])] : prev.filter(id => id !== bookId)));
-    try {
-      await setBookIncluded(projectId, bookId, included);
-      // 正看主题画布 → 重载以显隐该书概念节点；看单书画布时不影响，回主题时自然生效
-      if (canvasScope.kind === 'project') await reloadScope({ kind: 'project', id: projectId });
-    } catch (e) {
-      console.warn('[workspace] 并入/收起失败:', e);
-      setIncludedBookIds(prev => (included ? prev.filter(id => id !== bookId) : [...new Set([...prev, bookId])]));
-      toast.error('操作失败，请重试');
-    }
-  }, [projectId, canvasScope.kind, reloadScope]);
   // 切换器用：成员书的封面/进度（≥1 本且主题镜头才渲染）
   const lensBooks = useMemo(
     () => memberBooks.map(b => ({
@@ -249,7 +219,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
     })),
     [memberBooks],
   );
-  const includedSet = useMemo(() => new Set(includedBookIds), [includedBookIds]);
 
   return (
     <div className="flex flex-col h-screen bg-background text-foreground">
@@ -301,26 +270,20 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
               : <PanelRightOpen className="h-[15px] w-[15px]" />}
           </Button>
         </div>
-        {/* 顶栏中央：主题镜头 → 面包屑导航（BEV-236 方案 E）；单书镜头 → 静态书名标题。
+        {/* 顶栏中央：主题镜头面包屑导航（BEV-236 方案 E）。BEV-246：散书也走单成员主题，
+            故统一用 TopicNavigator——不再有「· 单书画布」特例标题（散书显示为单成员主题名 = 书名）。
             容器横跨整条顶栏，必须 pointer-events-none 让点击穿透到两侧的返回/折叠按钮，
             只有中间的导航本体 pointer-events-auto 才接收点击（修返回按钮被遮挡的回归）。 */}
         <div className="absolute inset-x-0 flex items-center justify-center px-28 pointer-events-none">
-          {isBookLens ? (
-            <span className="text-sm font-semibold text-foreground/80 truncate max-w-full">
-              {chatBook?.title ?? '…'}
-              <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">· 单书画布</span>
-            </span>
-          ) : project ? (
+          {project ? (
             <div className="pointer-events-auto">
               <TopicNavigator
                 topicName={project.name}
                 books={lensBooks}
                 activeBookId={canvasScope.kind === 'book' ? canvasScope.id : null}
-                includedIds={includedSet}
                 otherThemes={otherThemes}
                 onPickTopic={pickTopic}
                 onPickBook={pickBook}
-                onToggleInclude={handleToggleInclude}
                 onSwitchTheme={pid => onSwitchProject?.(pid)}
               />
             </div>

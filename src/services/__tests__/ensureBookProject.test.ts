@@ -45,14 +45,6 @@ async function seedBook(db: Db, id: string, title: string, topicId: string | nul
     [id, `/${id}.epub`, title, 0, topicId],
   );
 }
-async function includedCount(db: Db, projectId: string, bookId: string): Promise<number> {
-  const rows = await db.select<Array<{ n: number }>>(
-    'SELECT COUNT(*) AS n FROM project_included_books WHERE project_id = ? AND book_id = ?',
-    [projectId, bookId],
-  );
-  return rows[0]?.n ?? 0;
-}
-
 beforeEach(async () => {
   const db = await getDb();
   for (const t of ['canvas_edges', 'canvas_nodes', 'canvas_clusters', 'canvas_layout',
@@ -64,7 +56,7 @@ beforeEach(async () => {
 });
 
 describe('ensureBookProject（散书 = 单成员主题）', () => {
-  it('未归类书 → 建单成员无主题项目（名=书名）并写入并入闸门', async () => {
+  it('未归类书 → 建单成员无主题研究项目（名=书名，成员=该书）', async () => {
     const db = await getDb();
     await seedBook(db, 'bA', '忙碌的大脑');
 
@@ -73,12 +65,11 @@ describe('ensureBookProject（散书 = 单成员主题）', () => {
     const proj = await getProject(pid);
     expect(proj).not.toBeNull();
     expect(proj).toMatchObject({ kind: 'research', sourceTopicId: null, name: '忙碌的大脑' });
+    // 成员关系即可见性（BEV-242 去并入后 loadProjectScope 按 project_books 显示其 book 锚节点）
     expect(proj!.sourceBookIds).toEqual(['bA']);
-    // 并入闸门写入 → loadProjectScope 才会显示该书的 book 锚节点
-    expect(await includedCount(db, pid, 'bA')).toBe(1);
   });
 
-  it('幂等：二次打开复用同一项目，不重复建、不重复并入', async () => {
+  it('幂等：二次打开复用同一项目，不重复建', async () => {
     const db = await getDb();
     await seedBook(db, 'bA', '忙碌的大脑');
 
@@ -87,7 +78,6 @@ describe('ensureBookProject（散书 = 单成员主题）', () => {
 
     expect(second).toBe(first);
     expect(await listProjects()).toHaveLength(1);
-    expect(await includedCount(db, first, 'bA')).toBe(1); // INSERT OR IGNORE → 仍单行
   });
 
   it('区分度：不劫持用户手建的多书研究项目，另建单成员项目', async () => {

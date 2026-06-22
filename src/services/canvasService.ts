@@ -539,13 +539,13 @@ interface LayoutRow { target_kind: string; target_id: string; x: number; y: numb
  * override 空安全：`original_node_id` 为主键非空，空表时 `NOT IN` 不会全落空（A-4 只填数据、不改本查询）。
  */
 async function loadProjectScope(db: DbLike, projectId: string): Promise<CanvasData> {
-  // BEV-230（主题画布默认干净）：全景 = project 锚产出 ∪「被并入的书」的 book 锚节点/簇（减本项目 override）。
-  //   可见性闸门改为 project_included_books（书粒度「并入」，BEV-229 建表 + 回填老成员书）：
-  //   只有被用户主动「并入」（或迁移回填）的书，其概念节点/簇才进主题画布；其余成员书默认不展开。
-  //   project 锚（书卡 node_type='content'、跨书归纳、手建、派生副本）恒含，不受并入闸门约束。
-  //   旧 v23 project_node_inclusions 的「全量纳入」语义作废（表暂留）；移除书/重加仍靠 project_books + 并入态。
-  //   边：随可见节点（book 锚边按已并入书取，跨书关系边 project 锚恒含），端点不在可见集的由 assembleCanvas 统一降级隐藏。
-  const includedBooksSub = '(SELECT book_id FROM project_included_books WHERE project_id = ?)';
+  // BEV-242（统一画布模型 · 去并入）：全景 = project 锚产出 ∪ 所有成员书的 book 锚节点/簇（减本项目 override）。
+  //   可见性闸门 = project_books（成员即可见）：去掉 BEV-230「并入」选择性闸门——成员书的概念节点/簇
+  //   恒进主题画布（散书 = 单成员主题同此一套，节点天然同处一张画布）。
+  //   project 锚（书卡 node_type='content'、跨书归纳、手建、派生副本）恒含，不受成员关系约束。
+  //   旧 project_included_books / v23 project_node_inclusions 闸门作废（表暂留、不再读）；移除书靠 project_books。
+  //   边：随可见节点（book 锚边按成员书取，跨书关系边 project 锚恒含），端点不在可见集的由 assembleCanvas 统一降级隐藏。
+  const includedBooksSub = '(SELECT book_id FROM project_books WHERE project_id = ?)';
   const includedNodeFilter = `(project_id = ? OR book_id IN ${includedBooksSub})`;
   const includedClusterFilter = `(project_id = ? OR book_id IN ${includedBooksSub})`;
   const edgeMemberFilter = `(project_id = ? OR book_id IN ${includedBooksSub})`;
