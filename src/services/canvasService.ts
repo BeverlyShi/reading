@@ -1193,6 +1193,41 @@ export async function setBookIncluded(projectId: string, bookId: string, include
   }
 }
 
+// ── BEV-244：节点来源出处（深读召回 provenance）──────────────────────────────────
+/** 画布节点 → 来源句的引文 + 定位。cfi=EPUB epubcfi（转写来源留 null，跳转走时间码）。 */
+export interface NodeSource {
+  bookId: string;
+  quote: string;
+  cfi: string | null;
+}
+
+/** 读一个节点的来源出处（按 seq 升序；无来源返回空数组）。供「看原文·引文卡」与 D 消费。 */
+export async function getNodeSources(nodeId: string): Promise<NodeSource[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<Array<{ book_id: string; quote: string; cfi: string | null }>>(
+    'SELECT book_id, quote, cfi FROM canvas_node_sources WHERE node_id = ? ORDER BY seq',
+    [nodeId],
+  );
+  return rows.map(r => ({ bookId: r.book_id, quote: r.quote, cfi: r.cfi }));
+}
+
+/** 写一个节点的来源出处（覆盖式：先清后写，按数组次序定 seq）。提炼到画布时调用。 */
+export async function setNodeSources(nodeId: string, sources: NodeSource[]): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const now = Date.now();
+  await execWithRetry(db, 'DELETE FROM canvas_node_sources WHERE node_id = ?', [nodeId]);
+  for (let i = 0; i < sources.length; i++) {
+    const s = sources[i];
+    await execWithRetry(
+      db,
+      'INSERT INTO canvas_node_sources (node_id, book_id, quote, cfi, seq, created_at) VALUES (?,?,?,?,?,?)',
+      [nodeId, s.bookId, s.quote, s.cfi, i, now],
+    );
+  }
+}
+
 /** 删书影响（BEV-173 / A-5，读，供 BEV-158 影响预览弹窗）：受影响项目 + 归纳节点 / 连线计数。 */
 export interface BookDeletionImpact {
   projects: string[];
