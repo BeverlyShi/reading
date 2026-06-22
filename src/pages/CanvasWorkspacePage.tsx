@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronLeft, Maximize, PanelRightClose, PanelRightOpen, Sparkles, Plus } from 'lucide-react';
+import { ChevronLeft, Maximize, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Sparkles, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
@@ -66,6 +66,10 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
   const [agentOpen, setAgentOpen] = useState(true);
   // 阅读面板：打开的书 id（null = 纯画布）。单书入口进入即打开（阶段二）
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId ?? null);
+  // BEV-245：阅读面板「是否可见」与「读哪本」解耦——关掉只隐藏面板、不清空目标书，
+  // 顶栏阅读开关随时收起/召回（修复单书画布关掉阅读后无法再开）。散书默认阅读优先。
+  const [readerOpen, setReaderOpen] = useState<boolean>(!!initialBookId);
+  const readerVisible = readerOpen && !!openBookId;
   // BEV-218④：转写阅读器命令式句柄——AI 引用点「t:<ms>」时驱动播放器跳播（红线②：用时间）
   const transcriptReaderRef = useRef<TranscriptReaderHandle>(null);
   const handleCitationJump = useCallback((c: Citation) => {
@@ -171,6 +175,15 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
     () => (openBookId ? allBooks.find(b => b.id === openBookId) : undefined) ?? memberBooks[0],
     [openBookId, allBooks, memberBooks],
   );
+  // BEV-245：顶栏阅读开关——有目标书则切可见；无目标书则打开一本合理默认书
+  // （单书镜头=锚点书，主题镜头=首本成员书），让「召回阅读」随时可用。
+  const toggleReader = useCallback(() => {
+    if (openBookId) { setReaderOpen(o => !o); return; }
+    const fallback = isBookLens ? (initialBookId ?? null) : (memberBooks[0]?.id ?? null);
+    if (fallback) { setOpenBookId(fallback); setReaderOpen(true); }
+  }, [openBookId, isBookLens, initialBookId, memberBooks]);
+  // 是否有可读对象（决定顶栏是否显示阅读开关）
+  const canRead = !!openBookId || (isBookLens ? !!initialBookId : memberBooks.length > 0);
 
   // 挤压规则 C：阅读面板宽度上限 = 容器宽 - Agent 栏（开着才占位） - 画布保底
   const clampReaderWidth = useCallback((w: number) => {
@@ -183,10 +196,10 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
   // 同一套挤压规则：Agent 栏宽度上限 = 容器宽 - 阅读面板（开着才占位） - 画布保底，再夹到 [MIN, MAX]
   const clampAgentWidth = useCallback((w: number) => {
     const total = bodyRef.current?.offsetWidth ?? window.innerWidth;
-    const readerW = openBookId ? readerWidth : 0;
+    const readerW = readerVisible ? readerWidth : 0;
     const max = Math.min(AGENT_MAX, Math.max(AGENT_MIN, total - readerW - CANVAS_MIN));
     return Math.max(AGENT_MIN, Math.min(w, max));
-  }, [openBookId, readerWidth]);
+  }, [readerVisible, readerWidth]);
 
   // 画布范围（BEV-231：可由顶部切换器切换）。初始：
   //  单书镜头/从书卡进 → book 范围（兑现 BEV-228 流程1「点书进书画布」）；深入研究进 → project 全景。
@@ -205,6 +218,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
     }
     setCanvasScope({ kind: 'book', id });
     setOpenBookId(id);
+    setReaderOpen(true); // BEV-245：选书 = 进画布 + 打开阅读（即使此前收起过阅读面板）
   }, [allBooks]);
   // 回主题画布（阅读面板保持不动）
   const pickTopic = useCallback(() => {
@@ -245,6 +259,20 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
           <ChevronLeft className="h-4 w-4" /> <span className="text-xs">内容库</span>
         </Button>
         <div className="ml-auto flex items-center gap-1 shrink-0">
+          {/* BEV-245：阅读面板开关（对称右侧 Agent 开关；随时收起/召回，修「关掉读不回来」） */}
+          {canRead && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              onClick={toggleReader}
+              title={readerVisible ? '收起阅读' : '召回阅读'}
+            >
+              {readerVisible
+                ? <PanelLeftClose className="h-[15px] w-[15px]" />
+                : <PanelLeftOpen className="h-[15px] w-[15px]" />}
+            </Button>
+          )}
           {/* 单书镜头：全屏阅读 → 标准沉浸式阅读页（保留安静读完一本的体验） */}
           {isBookLens && initialBookId && onOpenFullReader && (
             <Button
@@ -307,9 +335,9 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
             'shrink-0 bg-background overflow-hidden',
             !resizing && 'transition-[width] duration-300 ease-out',
           )}
-          style={{ width: openBookId ? clampReaderWidth(readerWidth) : 0 }}
+          style={{ width: readerVisible ? clampReaderWidth(readerWidth) : 0 }}
         >
-          {openBookId && (
+          {readerVisible && (
             // 拖拽期间给阅读内容（含 epub iframe）禁用指针事件，让鼠标穿透回 window，
             // 否则 iframe 会吞掉 mousemove/mouseup → 拖不动 + 遮罩卡死。
             <div
@@ -322,7 +350,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
                   ref={transcriptReaderRef}
                   bookId={openBookId}
                   embedded
-                  onClose={isBookLens ? onBack : () => setOpenBookId(null)}
+                  onClose={() => setReaderOpen(false)}
                   onExtractBlock={block => {
                     if (!openBookId) return;
                     const vb = allBooks.find(x => x.id === openBookId);
@@ -337,14 +365,14 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
                   bookId={openBookId}
                   embedded
                   canvasScope={canvasScope}
-                  onClose={isBookLens ? onBack : () => setOpenBookId(null)}
+                  onClose={() => setReaderOpen(false)}
                 />
               )}
             </div>
           )}
         </div>
         {/* 阅读面板拖宽手柄（在阅读面板右侧，向右拖变宽；优先压画布、不挤 Agent） */}
-        {openBookId && (
+        {readerVisible && (
           <ResizeHandle
             panel="left"
             width={readerWidth}
@@ -372,7 +400,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onOpenFu
         >
           <ConversationCanvas
             scope={canvasScope}
-            readingPanelWidth={openBookId ? clampReaderWidth(readerWidth) : 0}
+            readingPanelWidth={readerVisible ? clampReaderWidth(readerWidth) : 0}
           />
         </div>
 
