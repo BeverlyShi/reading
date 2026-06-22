@@ -243,7 +243,7 @@
 <div class="wrap">
   <div class="head">
     <h1>统一画布模型 · 可点原型</h1>
-    <p>不再分「单书画布 / 主题画布」——<b>一切都是主题画布，散书 = 只含自己一本的主题</b>。同一张画布上有两个旋钮：<b>布局</b>（按主题意义 / 按书籍出处）与<b>聚焦</b>（看全部 / 只看某本）；「深读」叠加在任意节点上。配色与三栏结构取自真实 app token。</p>
+    <p>不再分「单书画布 / 主题画布」——<b>一切都是主题画布，散书（未归类的书）= 只含自己一本的主题</b>。画布固定<b>按主题意义</b>摆放；一个旋钮：<b>聚焦</b>（看全部 / 只看某本，顶栏切换器下拉切换）；「深读」叠加在任意节点上。配色与三栏结构取自真实 app token。</p>
   </div>
 
   <!-- 场景快捷切换 -->
@@ -296,16 +296,6 @@
       <!-- 中 画布 -->
       <div class="canvas" id="canvas">
         <div class="canvas-tools">
-          <div class="seg" id="layoutSeg">
-            <button data-layout="theme" class="on">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="17" r="2.5"/><circle cx="19" cy="17" r="2.5"/><path d="M12 7.5v4M10 13l-3.5 2M14 13l3.5 2"/></svg>
-              按主题
-            </button>
-            <button data-layout="book">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="4.5" height="16" rx="1"/><rect x="10" y="4" width="4.5" height="16" rx="1"/><rect x="16" y="4" width="4.5" height="16" rx="1"/></svg>
-              按书籍
-            </button>
-          </div>
           <div class="focus-pill" id="focusPill">
             <span class="swatch" id="focusSwatch"></span>
             聚焦：<span id="focusName"></span>
@@ -336,11 +326,10 @@
   </div>
 
   <div class="tipbar">
-    ▸ 点顶栏 <span class="kbd">切换器</span> 展开下拉：<b>点书 = 聚焦那本书</b>、<b>点主题·全景 = 看全部（并复位按主题）</b>；下拉实时高亮当前聚焦谁，且已去掉「并入」。<br />
-    ▸ 点 <b>按主题 / 按书籍</b> 切换布局（与聚焦正交：可「看全部 + 按书籍摆」）。节点重排，连线跟随。<br />
-    ▸ 也可点节点底部 <span class="kbd">来源书 chip</span> 或列头「聚焦」快捷聚焦；聚焦后点画布左上 <span class="kbd">聚焦 ✕</span> 退出。<br />
+    ▸ 点顶栏 <span class="kbd">切换器</span> 展开下拉：<b>点书 = 聚焦那本书</b>、<b>点主题·全景 = 看全部</b>；下拉实时高亮当前聚焦谁，且已去掉「并入」。画布固定按主题摆放，不再有「按书籍」布局。<br />
+    ▸ 也可点节点底部 <span class="kbd">来源书 chip</span> 快捷聚焦；聚焦后点画布左上 <span class="kbd">聚焦 ✕</span> 退出。<br />
     ▸ hover 节点 → <span class="kbd">看原文</span>（浮出引文卡）→ <span class="kbd">进入原书这一处</span> = 召回左侧阅读面板。顶栏 <span class="kbd">阅读开关</span> 随时收起/召回。<br />
-    ▸ 场景 ① <b>散书进入</b>：主题名 = 书名、默认开阅读、画布只剩这本书的节点。
+    ▸ 场景 ① <b>散书进入</b>：顶栏只显示书名、默认开阅读、画布只剩这本书的节点。
   </div>
 </div>
 
@@ -360,12 +349,11 @@ const nodes = [
 ];
 const edges = [['n1','n5'],['n1','n2'],['n3','n4'],['n2','n6']];
 
-const state = { layout:'theme', focus:null, scenario:'topic', readerOpen:false, ddOpen:false };
+const state = { focus:null, scenario:'topic', readerOpen:false, ddOpen:false };
 
 const inner = document.getElementById('inner');
 const svg = document.getElementById('edges');
 const nodeEls = {};
-const colHeads = {};
 
 // 渲染节点
 nodes.forEach(n=>{
@@ -387,19 +375,6 @@ nodes.forEach(n=>{
   el.querySelector('.n-src').addEventListener('click', e=>{ e.stopPropagation(); focusOn(n.book); });
 });
 
-// 列头（按书籍布局）
-['bA','bB','bC'].forEach((bid,i)=>{
-  const colX = [60,300,540][i];
-  const ch = document.createElement('div');
-  ch.className='col-head'; ch.style.left=colX+'px'; ch.style.top='18px';
-  ch.innerHTML = `<span class="cover" style="background:${books[bid].color}">${books[bid].label}</span>
-    <span class="cn">${books[bid].name}</span>
-    <span class="cfocus" data-book="${bid}">聚焦</span>`;
-  inner.appendChild(ch);
-  colHeads[bid]=ch;
-  ch.querySelector('.cfocus').addEventListener('click', e=>{ e.stopPropagation(); focusOn(bid); });
-});
-
 // 边
 const paths = edges.map(()=>{ const p=document.createElementNS('http://www.w3.org/2000/svg','path'); svg.appendChild(p); return p; });
 
@@ -409,28 +384,21 @@ function render(){
   const vis = visibleBooks();
   nodes.forEach(n=>{
     const el = nodeEls[n.id];
-    const pos = state.layout==='theme' ? n.theme : n.book_;
-    el.style.left = pos.x+'px'; el.style.top = pos.y+'px';
+    el.style.left = n.theme.x+'px'; el.style.top = n.theme.y+'px';
     const isVisible = vis.includes(n.book);
     el.classList.toggle('hidden', !isVisible);
     const dim = state.focus && n.book!==state.focus;
     el.classList.toggle('dim', !!dim && isVisible);
   });
-  // 列头：仅按书籍布局 + 多书场景显示
-  ['bA','bB','bC'].forEach(bid=>{
-    const show = state.layout==='book' && vis.includes(bid);
-    colHeads[bid].classList.toggle('show', show);
-    const dim = state.focus && bid!==state.focus;
-    colHeads[bid].style.opacity = dim ? .25 : 1;
-  });
   // 阅读面板
   document.getElementById('reader').classList.toggle('open', state.readerOpen);
   document.getElementById('readerToggle').classList.toggle('on', state.readerOpen);
-  // 顶栏
-  document.getElementById('swName').textContent = state.scenario==='single' ? 'The Busy Brain Cure' : '压力管理与脑健康';
-  document.getElementById('swBadge').textContent = state.scenario==='single' ? '单本 · 主题画布' : '主题画布';
-  // 布局分段
-  document.querySelectorAll('#layoutSeg button').forEach(b=>b.classList.toggle('on', b.dataset.layout===state.layout));
+  // 顶栏：散书只显示书名（无徽章）；多书主题显示「主题画布」徽章
+  const isSingle = state.scenario==='single';
+  document.getElementById('swName').textContent = isSingle ? 'The Busy Brain Cure' : '压力管理与脑健康';
+  const badge = document.getElementById('swBadge');
+  badge.textContent = isSingle ? '' : '主题画布';
+  badge.style.display = isSingle ? 'none' : '';
   // 聚焦 pill
   const fp = document.getElementById('focusPill');
   if(state.focus){ fp.classList.add('show');
@@ -474,7 +442,7 @@ function renderDropdown(){
       <button class="dd-other"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9aa4b8" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>AI辅助编程与智能体开发<span class="cnt">1 本</span></button>`;
   }
   dd.innerHTML = html;
-  dd.querySelector('[data-act="all"]').addEventListener('click', ()=>{ state.focus=null; state.layout='theme'; state.ddOpen=false; render(); });
+  dd.querySelector('[data-act="all"]').addEventListener('click', ()=>{ state.focus=null; state.ddOpen=false; render(); });
   dd.querySelectorAll('[data-act="focus"]').forEach(b=>b.addEventListener('click', ()=>{ state.focus=b.dataset.book; state.ddOpen=false; render(); }));
 }
 
@@ -506,11 +474,6 @@ document.getElementById('focusExit').addEventListener('click', exitFocus);
 document.getElementById('switcher').addEventListener('click', e=>{ e.stopPropagation(); state.ddOpen=!state.ddOpen; render(); });
 document.addEventListener('click', e=>{ if(state.ddOpen && !e.target.closest('.sw-wrap')){ state.ddOpen=false; render(); } });
 
-// 布局切换
-document.querySelectorAll('#layoutSeg button').forEach(btn=>{
-  btn.addEventListener('click', ()=>{ state.layout=btn.dataset.layout; render(); });
-});
-
 // 阅读开关
 document.getElementById('readerToggle').addEventListener('click', ()=>{ state.readerOpen=!state.readerOpen; render(); });
 document.getElementById('agentToggle').addEventListener('click', e=>{
@@ -520,12 +483,12 @@ document.getElementById('agentToggle').addEventListener('click', e=>{
 
 // 场景
 document.getElementById('scSingle').addEventListener('click', ()=>{
-  state.scenario='single'; state.focus=null; state.layout='book'; state.readerOpen=true;
+  state.scenario='single'; state.focus=null; state.readerOpen=true;
   document.getElementById('scSingle').classList.add('on'); document.getElementById('scTopic').classList.remove('on');
   render();
 });
 document.getElementById('scTopic').addEventListener('click', ()=>{
-  state.scenario='topic'; state.focus=null; state.layout='theme'; state.readerOpen=false;
+  state.scenario='topic'; state.focus=null; state.readerOpen=false;
   document.getElementById('scTopic').classList.add('on'); document.getElementById('scSingle').classList.remove('on');
   render();
 });
