@@ -98,9 +98,11 @@ interface ConversationCanvasProps {
   onReadSource?: (bookId: string) => void;
   /** BEV-211：左侧阅读面板当前占用宽度（px，关=0）。变化时画布按容器宽度反向平移视口，把内容钉在原地（翻书不晃）。 */
   readingPanelWidth?: number;
+  /** BEV-249 聚焦 dim：只看某本书时，其他书的节点/簇/连线变暗（位置不动）。null = 看全部。 */
+  focusBookId?: string | null;
 }
 
-function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0 }: ConversationCanvasProps) {
+function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null }: ConversationCanvasProps) {
   const curateMode = !!curate;
   // BEV-190：内容节点显示书的作者/格式，从书架 store 解析（label 兜底书名）
   const allBooks = useBookStore(s => s.books);
@@ -263,6 +265,20 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     () => foldMergeGroups(nodes, clusters, new Map(Object.entries(mergeDups)), bookTitleById),
     [nodes, clusters, mergeDups, bookTitleById],
   );
+
+  // BEV-249 聚焦 dim：算出「非聚焦书」的节点 + 簇 id 集（位置不动、只变暗）。focusBookId=null 时为空集。
+  // 节点的书 = 自身锚书，缺则取所属簇的来源书/锚书；簇的书 = 锚书/来源书。跨书归纳（无书）一律视为非聚焦。
+  const dimmedIds = useMemo(() => {
+    const s = new Set<string>();
+    if (!focusBookId) return s;
+    const clusterBook = (c?: CanvasCluster) => c?.bookId ?? c?.sourceBookId ?? null;
+    for (const c of clusters) if (clusterBook(c) !== focusBookId) s.add(c.id);
+    for (const n of foldedNodes) {
+      const b = n.bookId ?? clusterBook(n.clusterId ? clusterById.get(n.clusterId) : undefined);
+      if (b !== focusBookId) s.add(n.id);
+    }
+    return s;
+  }, [focusBookId, clusters, foldedNodes, clusterById]);
 
   // BEV-204-B facet：「同一实体不同侧面」建议 → 两端节点各记一次，卡上标「另N处也讲到」
   const facetRefByNode = useMemo(() => {
@@ -808,7 +824,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           onReadSource,
         },
         zIndex: 0, // 分层：簇底 0 < 连线 1 < 节点卡 2 < 展开卡 1000（zIndexMode=manual）
-        style: { width: box.width, height: box.height },
+        // BEV-249 聚焦 dim：非聚焦书的簇变暗（位置不动）
+        style: { width: box.width, height: box.height, opacity: dimmedIds.has(cluster.id) ? 0.16 : undefined, transition: 'opacity .25s' },
       });
       for (const n of foldedNodes) {
         if (n.clusterId !== cluster.id) continue;
@@ -840,6 +857,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             onSetMergePrimary: setMergePrimary,
             crossRef: facetRefByNode.get(n.id),
           },
+          // BEV-249 聚焦 dim：非聚焦书的节点变暗、不可点（位置不动）
+          style: dimmedIds.has(n.id) ? { opacity: 0.16, pointerEvents: 'none', transition: 'opacity .25s' } : { transition: 'opacity .25s' },
           // 展开态浮起到所有簇之上（决策 C：basic 模式下 child z = max(zIndex, parentZ+1)）
           zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
           // 选中/删除自管（onNodeClick + 快捷键），关 RF 内部选中/删除；
@@ -882,6 +901,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           onSetMergePrimary: setMergePrimary,
           crossRef: facetRefByNode.get(n.id),
         },
+        // BEV-249 聚焦 dim：非聚焦书的游离节点变暗、不可点（位置不动）
+        style: dimmedIds.has(n.id) ? { opacity: 0.16, pointerEvents: 'none', transition: 'opacity .25s' } : { transition: 'opacity .25s' },
         zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
         selectable: true, // 仅游离节点可被框选成簇（簇/簇内子节点保持 false）
         deletable: false,
@@ -920,7 +941,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, dimmedIds, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
 
   // BEV-213：节点/簇的绝对中心表——给「空锚点」的边在渲染时按当前位置实时算朝向边
   //（提炼边/追问边/旧边都没显式锚点 → 自动贴相邻边；有锚点的手动/翻边边则忠实保留）。
@@ -1015,8 +1036,16 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         zIndex: 1,
       });
     }
+    // BEV-249 聚焦 dim：任一端点在非聚焦书 → 连线一并变暗（与节点 dim 视觉一致）
+    if (dimmedIds.size > 0) {
+      for (const ed of list) {
+        if (dimmedIds.has(ed.source) || dimmedIds.has(ed.target)) {
+          ed.style = { ...ed.style, opacity: 0.1 };
+        }
+      }
+    }
     return list;
-  }, [edges, pendingEdge, primaryByMember, resolveHandles]);
+  }, [edges, pendingEdge, primaryByMember, resolveHandles, dimmedIds]);
 
   // ── 拖拽落库 ─────────────────────────────────────────────────────────────
   // BEV-213 翻边：取节点/簇的绝对中心（含簇内子节点），把背向对方的连线锚点翻到朝向边。
@@ -1470,14 +1499,14 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   );
 }
 
-export function ConversationCanvas({ bookId, scope, curate, onReadSource, readingPanelWidth }: ConversationCanvasProps) {
+export function ConversationCanvas({ bookId, scope, curate, onReadSource, readingPanelWidth, focusBookId }: ConversationCanvasProps) {
   // key 强制在切换范围（切书 / 书↔项目）时整树重挂，丢弃上一范围的视图态（展开/选中/框选等）
   return (
     <ReactFlowProvider>
       <CanvasInner
         key={scope ? `${scope.kind}:${scope.id}` : `book:${bookId}`}
         bookId={bookId} scope={scope} curate={curate} onReadSource={onReadSource}
-        readingPanelWidth={readingPanelWidth}
+        readingPanelWidth={readingPanelWidth} focusBookId={focusBookId}
       />
     </ReactFlowProvider>
   );

@@ -61,6 +61,8 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   const [agentOpen, setAgentOpen] = useState(true);
   // 阅读面板：打开的书 id（null = 纯画布）。单书入口进入即打开（阶段二）
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId ?? null);
+  // BEV-249 聚焦：只看某本书时画布其他书变暗（位置不动）。null = 看全部。由顶栏切换器下拉驱动。
+  const [focusBookId, setFocusBookId] = useState<string | null>(null);
   // BEV-245：阅读面板「是否可见」与「读哪本」解耦——关掉只隐藏面板、不清空目标书，
   // 顶栏阅读开关随时收起/召回（修复单书画布关掉阅读后无法再开）。散书默认阅读优先。
   const [readerOpen, setReaderOpen] = useState<boolean>(!!initialBookId);
@@ -201,21 +203,17 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
       ? { kind: 'book', id: initialBookId ?? '' }
       : { kind: 'project', id: projectId ?? '' },
   );
-  // 切到某书画布 + 同时打开左侧阅读面板（选书 = 进单书画布 + 读这本书）
-  const pickBook = useCallback((id: string) => {
-    // BEV-217：transcript 未转写完成不切入（避免进到空阅读器），提示等待
-    const b = allBooks.find(x => x.id === id);
-    if (b?.format === 'transcript' && !b.transcriptReady) {
-      toast('转写完成后即可阅读');
-      return;
-    }
-    setCanvasScope({ kind: 'book', id });
-    setOpenBookId(id);
-    setReaderOpen(true); // BEV-245：选书 = 进画布 + 打开阅读（即使此前收起过阅读面板）
-  }, [allBooks]);
-  // 回主题画布（阅读面板保持不动）
+  // BEV-249：顶栏下拉「点书」= 聚焦那本（留在主题全景、其他书变暗、位置不动），不再切到单书子画布。
+  // 阅读/进原文走顶栏阅读开关与节点「看原文」，与聚焦解耦。
+  const onFocusBook = useCallback((id: string) => {
+    if (!projectId) return;
+    setCanvasScope({ kind: 'project', id: projectId }); // 确保在全景，dim 才有「其他书」可暗
+    setFocusBookId(id);
+  }, [projectId]);
+  // 回主题画布·全景：清聚焦 + 复位到 project 范围（阅读面板保持不动）
   const pickTopic = useCallback(() => {
     if (projectId) setCanvasScope({ kind: 'project', id: projectId });
+    setFocusBookId(null);
   }, [projectId]);
   // 切换器用：成员书的封面/进度（≥1 本且主题镜头才渲染）
   const lensBooks = useMemo(
@@ -275,10 +273,10 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
               <TopicNavigator
                 topicName={project.name}
                 books={lensBooks}
-                activeBookId={canvasScope.kind === 'book' ? canvasScope.id : null}
+                activeBookId={focusBookId}
                 otherThemes={otherThemes}
                 onPickTopic={pickTopic}
-                onPickBook={pickBook}
+                onPickBook={onFocusBook}
                 onSwitchTheme={pid => onSwitchProject?.(pid)}
               />
             </div>
@@ -364,6 +362,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
             scope={canvasScope}
             readingPanelWidth={readerVisible ? clampReaderWidth(readerWidth) : 0}
             onReadSource={bid => { setOpenBookId(bid); setReaderOpen(true); }}
+            focusBookId={focusBookId}
           />
         </div>
 
