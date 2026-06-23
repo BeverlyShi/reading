@@ -1,46 +1,27 @@
-//! transcribe.rs — BEV-209/子2（BEV-215）视频/音频转写管线（App 内无 Python）。
+//! transcribe.rs — 视频/音频转写管线（App 内无 Python）。
 //!
-//! 形态：阿里云 Paraformer **实时识别 `paraformer-realtime-v2`**（本地切片 + 流式喂帧、**不上传文件**）。
-//! 运行载体：Rust 原生——实时 ASR 是 WebSocket、鉴权靠 Authorization 头（WebView 的 WS 设不了头）。
+//! 形态：阿里云 Paraformer **录音文件识别异步 API `paraformer-v2`**（提交 task → 轮询 → 取结果），
+//! **支持说话人分离（diarization）**——每句带 speaker_id（BEV-258）。
+//! 运行载体：Rust 原生（reqwest 跟随 302 + 鉴权头）。
 //!
-//! 数据流：媒体 → afconvert 抽 16k 单声道 wav（喂 ASR）+ m4a（可播放）→ 停顿处切片
-//!        → 逐段流式 WS → 收句末事件{begin,end,text}→全局平移 → 缓存 + 写 transcript_segments。
+//! 两条链路共用同一异步内核 `run_async_transcription`，差异仅在「如何拿到云端可访问的 audio_url」：
+//!   - 本地视频/音频（BEV-209/258）：afconvert 抽 16k 单声道音频 → 上传百炼临时存储得 `oss://` 链接。
+//!   - 播客（BEV-250）：解析直链 → 下载到本地（供点句跳播）→ 喂重定向后的最终直链。
 //! 抽音频实测用系统自带 `/usr/bin/afconvert` 即可直接读 mp4 视频音轨，无需 AVFoundation/ffmpeg。
-//!
-//! 移植自已验证 demo `prototype/BEV-209-demo/pipeline.py`（切片/流式/超时重试参数一一对应）。
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
-use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha1::{Digest, Sha1};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_sql::{DbInstances, DbPool};
-use tokio::sync::oneshot;
-use tokio_tungstenite::connect_async;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::{header::AUTHORIZATION, HeaderName, HeaderValue};
-use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
-// ── 切片参数（移植 demo）──────────────────────────────────────────────────────
-const SAMPLE_RATE: u32 = 16_000;
-const ASR_CHUNK_TARGET_SEC: f64 = 300.0; // 每段目标 ~5min
-const ASR_CHUNK_MAX_SEC: f64 = 360.0; // 单段硬上限
-const ASR_SILENCE_SEARCH_SEC: f64 = 30.0; // 目标点 ± 此范围找最安静处落刀
-const ASR_ENERGY_WIN_MS: f64 = 30.0; // 音量包络窗口
-// ── 流式喂帧参数（移植 demo）──
-const FEED_FRAME_MS: usize = 100; // 每帧音频时长
-const FEED_PACE: f64 = 2.5; // 喂帧速度（× 实时）
-const CALL_RETRIES: u32 = 2; // 单段最多尝试次数
-const GAP_BETWEEN_CHUNKS_MS: u64 = 1500; // 段间停顿，避开实时接口频率保护
-
-const WS_URL: &str = "wss://dashscope.aliyuncs.com/api-ws/v1/inference/";
-const MODEL: &str = "paraformer-realtime-v2";
+const SAMPLE_RATE: u32 = 16_000; // afconvert 抽音频采样率（单声道，diarization 要求）
 // 鉴权失败（401/403）内部标记：重试无意义，让上层快速失败并原样透出清晰提示
 const AUTH_FAIL_TAG: &str = "[AUTH]";
 
@@ -60,7 +41,7 @@ pub struct Segment {
     pub begin_ms: i64,
     pub end_ms: i64,
     pub text: String,
-    /// 说话人编号（BEV-250 播客 diarization）。本地文件实时链路（BEV-209）无此信息 → None → 落 NULL。
+    /// 说话人编号（diarization）。两条链路均经录音文件识别异步 API 产出（BEV-258）。
     #[serde(default)]
     pub speaker_id: Option<i64>,
 }
@@ -70,28 +51,6 @@ struct TranscriptCache {
     version: u32,
     model: String,
     segments: Vec<Segment>,
-}
-
-struct RawSent {
-    begin: i64,
-    end: i64,
-    text: String,
-}
-
-// ── 分段缓存（断点续传）：每段 ASR 成功即落盘，重试命中则跳过、不重复计费 ──────────
-#[derive(Serialize, Deserialize, Clone)]
-struct CachedSent {
-    begin_ms: i64, // 已平移为全局毫秒
-    end_ms: i64,
-    text: String,
-}
-
-#[derive(Serialize, Deserialize)]
-struct ChunkCache {
-    // 该段在 wav 中的样本区间——复用前校验一致，防 wav 变化导致的陈旧错配
-    start_sample: usize,
-    end_sample: usize,
-    sents: Vec<CachedSent>,
 }
 
 /// 同一文件「在飞」转写去重：避免同一视频被当成两本书同时导入 → 双跑双计费（⑥）。
@@ -145,8 +104,9 @@ fn extract_audio(media_path: &str, dir: &Path) -> Result<(PathBuf, PathBuf, f64)
         run_afconvert(&["-f", "WAVE", "-d", "LEI16@16000", "-c", "1"], media_path, &wav)?;
     }
     if !m4a.exists() {
-        // 可播放音频失败不致命：阅读器可退回原文件播放；wav 才是转写命脉
-        let _ = run_afconvert(&["-f", "m4af", "-d", "aac"], media_path, &m4a);
+        // 单声道 aac（BEV-258 上传源）：体积比 wav 小一个数量级，且 diarization 要求单声道。
+        // 失败不致命：transcribe_media 会回退上传 wav（恒存在的转写命脉）。
+        let _ = run_afconvert(&["-f", "m4af", "-d", "aac", "-c", "1"], media_path, &m4a);
     }
 
     let samples = read_wav_pcm(&wav)?;
@@ -176,240 +136,6 @@ fn read_wav_pcm(wav: &Path) -> Result<Vec<i16>, String> {
         .samples::<i16>()
         .collect::<Result<Vec<i16>, _>>()
         .map_err(|e| format!("解码 wav PCM 失败: {e}"))
-}
-
-// ── 在「停顿处」把长音频切片（纯本地，移植 demo _build_envelope/_find_segments）──
-fn build_envelope(samples: &[i16], win: usize) -> Vec<i32> {
-    let n = samples.len();
-    let stride = (win / 120).max(1);
-    let mut env = Vec::with_capacity(n / win + 1);
-    let mut w0 = 0;
-    while w0 < n {
-        let w1 = (w0 + win).min(n);
-        let mut peak: i32 = 0;
-        let mut i = w0;
-        while i < w1 {
-            let v = (samples[i] as i32).abs();
-            if v > peak {
-                peak = v;
-            }
-            i += stride;
-        }
-        env.push(peak);
-        w0 += win;
-    }
-    env
-}
-
-/// 返回按停顿切片的帧区间 [(start, end), ...]；在每个目标切点附近选「音量最小」窗口落刀。
-fn find_segments(samples: &[i16], sr: u32) -> Vec<(usize, usize)> {
-    let total = samples.len();
-    let maxf = (sr as f64 * ASR_CHUNK_MAX_SEC) as usize;
-    if total <= maxf {
-        return vec![(0, total)];
-    }
-    let win = ((sr as f64 * ASR_ENERGY_WIN_MS / 1000.0) as usize).max(1);
-    let env = build_envelope(samples, win);
-    if env.is_empty() {
-        return vec![(0, total)];
-    }
-    let target = (sr as f64 * ASR_CHUNK_TARGET_SEC) as usize;
-    let search = (sr as f64 * ASR_SILENCE_SEARCH_SEC) as usize;
-    let last = env.len() - 1;
-
-    let mut cuts = vec![0usize];
-    let mut pos = 0usize;
-    while total - pos > maxf {
-        let lo = (pos + target).saturating_sub(search).max(pos + win);
-        let hi = pos + maxf.min(target + search);
-        let wlo = (lo / win).min(last);
-        let whi = (hi / win).min(last);
-        let mut best_i = wlo;
-        let mut best_v = env[wlo];
-        let mut wi = wlo;
-        while wi <= whi {
-            if env[wi] < best_v {
-                best_v = env[wi];
-                best_i = wi;
-            }
-            wi += 1;
-        }
-        let mut cut = best_i * win;
-        if cut <= pos {
-            cut = pos + target; // 兜底：硬切，保证前进
-        }
-        cuts.push(cut);
-        pos = cut;
-    }
-    cuts.push(total);
-    (0..cuts.len() - 1).map(|i| (cuts[i], cuts[i + 1])).collect()
-}
-
-// ── 流式 ASR：单段（移植 demo _stream_once）──────────────────────────────────
-fn gen_task_id() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let mut h = Sha1::new();
-    h.update(nanos.to_le_bytes());
-    h.update(std::process::id().to_le_bytes());
-    let out = h.finalize();
-    out.iter().map(|b| format!("{:02x}", b)).collect::<String>()[..32].to_string()
-}
-
-/// 把一段 PCM（i16 小端字节）流式喂给实时接口，收齐句末事件。失败返回 Err。
-async fn stream_once(pcm: &[u8], key: &str, app: &AppHandle, book_id: &str) -> Result<Vec<RawSent>, String> {
-    let task_id = gen_task_id();
-
-    let mut request = WS_URL
-        .into_client_request()
-        .map_err(|e| format!("构造 WS 请求失败: {e}"))?;
-    {
-        let headers = request.headers_mut();
-        headers.insert(
-            AUTHORIZATION,
-            HeaderValue::from_str(&format!("bearer {key}"))
-                .map_err(|e| format!("Key 含非法字符: {e}"))?,
-        );
-        headers.insert(
-            HeaderName::from_static("x-dashscope-datainspection"),
-            HeaderValue::from_static("enable"),
-        );
-    }
-
-    let (ws, _resp) = connect_async(request).await.map_err(|e| {
-        // 握手被服务端拒：401/403 = 鉴权问题（key 无效/无权限/未开通），重试无济于事
-        if let WsError::Http(resp) = &e {
-            let code = resp.status().as_u16();
-            if code == 401 || code == 403 {
-                return format!(
-                    "{AUTH_FAIL_TAG} 百炼 API Key 无效或未授权（HTTP {code}）。请在「API 设置」核对：① 填的是百炼/DashScope 的 API Key（不是 DeepSeek 的）；② 该阿里云账号已在百炼控制台开通服务；③ key 未被删除或重置。"
-                );
-            }
-            return format!("连接 ASR 失败：服务端返回 HTTP {code}");
-        }
-        format!("连接 ASR 失败: {e}")
-    })?;
-    let (mut write, mut read) = ws.split();
-
-    // 读侧独立任务：收 task-started 信号 + 持续收句末事件，直到 task-finished
-    let (started_tx, started_rx) = oneshot::channel::<Result<(), String>>();
-    let app2 = app.clone();
-    let book_id2 = book_id.to_string();
-    let reader = tokio::spawn(async move {
-        let mut sents: Vec<RawSent> = Vec::new();
-        let mut started_tx = Some(started_tx);
-        while let Some(msg) = read.next().await {
-            let msg = msg.map_err(|e| format!("ASR 读取失败: {e}"))?;
-            if let Message::Text(t) = msg {
-                let v: serde_json::Value =
-                    serde_json::from_str(&t).map_err(|e| format!("ASR 返回非法 JSON: {e}"))?;
-                match v["header"]["event"].as_str() {
-                    Some("task-started") => {
-                        if let Some(tx) = started_tx.take() {
-                            let _ = tx.send(Ok(()));
-                        }
-                    }
-                    Some("result-generated") => {
-                        let s = &v["payload"]["output"]["sentence"];
-                        if s.get("sentence_end").and_then(|b| b.as_bool()) == Some(true) {
-                            sents.push(RawSent {
-                                begin: s["begin_time"].as_i64().unwrap_or(0),
-                                end: s["end_time"].as_i64().unwrap_or(0),
-                                text: s["text"].as_str().unwrap_or("").trim().to_string(),
-                            });
-                            let _ = app2.emit(
-                                "transcribe-progress",
-                                json!({ "phase": "asr_sentence", "bookId": book_id2, "sentences": sents.len() }),
-                            );
-                        }
-                    }
-                    Some("task-finished") => break,
-                    Some("task-failed") => {
-                        let m = v["header"]["error_message"]
-                            .as_str()
-                            .unwrap_or("task-failed")
-                            .to_string();
-                        if let Some(tx) = started_tx.take() {
-                            let _ = tx.send(Err(m.clone()));
-                        }
-                        return Err(m);
-                    }
-                    _ => {}
-                }
-            } else if let Message::Close(_) = msg {
-                break;
-            }
-        }
-        Ok::<Vec<RawSent>, String>(sents)
-    });
-
-    // 发 run-task
-    let run_task = json!({
-        "header": { "action": "run-task", "task_id": task_id, "streaming": "duplex" },
-        "payload": {
-            "task_group": "audio", "task": "asr", "function": "recognition", "model": MODEL,
-            "parameters": { "format": "pcm", "sample_rate": SAMPLE_RATE },
-            "input": {}
-        }
-    });
-    write
-        .send(Message::text(run_task.to_string()))
-        .await
-        .map_err(|e| format!("发送 run-task 失败: {e}"))?;
-
-    // 等 task-started 再喂帧
-    match started_rx.await {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => return Err(e),
-        Err(_) => return Err("ASR 未返回 task-started".to_string()),
-    }
-
-    // 按节奏流式喂帧
-    let frame = SAMPLE_RATE as usize * FEED_FRAME_MS / 1000 * 2; // 16-bit 单声道每帧字节
-    let sleep = Duration::from_millis((FEED_FRAME_MS as f64 / FEED_PACE) as u64);
-    for chunk in pcm.chunks(frame) {
-        write
-            .send(Message::binary(chunk.to_vec()))
-            .await
-            .map_err(|e| format!("喂音频帧失败: {e}"))?;
-        tokio::time::sleep(sleep).await;
-    }
-
-    // 发 finish-task，等读侧收尾
-    let finish = json!({
-        "header": { "action": "finish-task", "task_id": task_id, "streaming": "duplex" },
-        "payload": { "input": {} }
-    });
-    write
-        .send(Message::text(finish.to_string()))
-        .await
-        .map_err(|e| format!("发送 finish-task 失败: {e}"))?;
-
-    reader.await.map_err(|e| format!("ASR 读任务异常: {e}"))?
-}
-
-/// 单段识别 + 超时 + 重试（移植 demo _recognize_chunk）。
-async fn recognize_chunk(pcm: &[u8], key: &str, app: &AppHandle, book_id: &str) -> Result<Vec<RawSent>, String> {
-    let feed_sec = (pcm.len() / 2) as f64 / SAMPLE_RATE as f64 / FEED_PACE;
-    let timeout = Duration::from_secs_f64(feed_sec + 90.0);
-    let mut last_err = String::from("未知错误");
-    for attempt in 1..=CALL_RETRIES {
-        match tokio::time::timeout(timeout, stream_once(pcm, key, app, book_id)).await {
-            Ok(Ok(sents)) => return Ok(sents),
-            // 鉴权失败：跳过重试，直接把清晰提示原样返回（去掉内部标记）
-            Ok(Err(e)) if e.starts_with(AUTH_FAIL_TAG) => {
-                return Err(e.trim_start_matches(AUTH_FAIL_TAG).trim().to_string());
-            }
-            Ok(Err(e)) => last_err = format!("第 {attempt} 次异常：{e}"),
-            Err(_) => last_err = format!("第 {attempt} 次超过 {}s 未完成（疑似卡死）", timeout.as_secs()),
-        }
-        if attempt < CALL_RETRIES {
-            tokio::time::sleep(Duration::from_secs(3)).await;
-        }
-    }
-    Err(format!("该段连试 {CALL_RETRIES} 次均失败：{last_err}"))
 }
 
 // ── 落库：一笔事务幂等写 transcript_segments（移植 write_chapter_phase1 纪律）──
@@ -537,86 +263,31 @@ pub async fn transcribe_media(
     let dir = work_dir(&app, &fp)?;
     let cache_file = dir.join("transcript.json");
 
-    // ① 抽音频（命中缓存跳过）
+    // ① 抽音频（命中缓存跳过）→ 上传源：单声道 m4a（小），回退 wav（恒存在）
     let _ = app.emit("transcribe-progress", json!({ "phase": "extract", "bookId": book_id }));
     let media_path_c = media_path.clone();
     let dir_c = dir.clone();
-    let (_m4a, _wav, dur) =
+    let (m4a, wav, _dur) =
         tokio::task::spawn_blocking(move || extract_audio(&media_path_c, &dir_c))
             .await
             .map_err(|e| format!("抽音频任务异常: {e}"))??;
 
-    // ② 命中转写缓存：秒返回（不调 ASR、无新计费），但仍按当前 book_id 落库
-    if let Some(cached) = load_cache(&cache_file) {
-        let _ = app.emit("transcribe-progress", json!({ "phase": "cache_hit", "bookId": book_id, "sentences": cached.len() }));
-        write_segments(&db_instances, &book_id, &cached).await?;
-        let _ = app.emit("transcribe-progress", json!({ "phase": "done", "bookId": book_id, "sentences": cached.len(), "cached": true }));
-        return Ok(cached);
-    }
+    let client = reqwest::Client::builder()
+        .user_agent("reading-sby/0.1")
+        .build()
+        .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
 
-    // ③ 切片
-    let wav_path = dir.join("audio_16k_mono.wav");
-    let samples = tokio::task::spawn_blocking(move || read_wav_pcm(&wav_path))
-        .await
-        .map_err(|e| format!("读 PCM 任务异常: {e}"))??;
-    let segs = find_segments(&samples, SAMPLE_RATE);
-    let total = segs.len();
-    let _ = app.emit(
-        "transcribe-progress",
-        json!({ "phase": "chunked", "bookId": book_id, "segments": total, "durationSec": dur }),
-    );
+    // ② 未命中转写缓存才上传音频换 oss:// 链接（命中则空 url，内核内部秒返回，免上传/免 ASR）
+    let audio_url = if load_cache(&cache_file).is_some() {
+        String::new()
+    } else {
+        let upload_src = if m4a.exists() { m4a } else { wav };
+        let _ = app.emit("transcribe-progress", json!({ "phase": "upload", "bookId": book_id }));
+        upload_to_dashscope(&client, &key, &upload_src, REMOTE_MODEL).await?
+    };
 
-    // ④ 逐段流式识别 → 全局平移。每段成功即落分段缓存；重试命中则跳过 ASR、不重复计费（③）
-    let chunks_dir = dir.join("chunks");
-    let _ = std::fs::create_dir_all(&chunks_dir);
-    let mut out: Vec<Segment> = Vec::new();
-    for (i, (a, b)) in segs.iter().enumerate() {
-        let _ = app.emit(
-            "transcribe-progress",
-            json!({ "phase": "asr", "bookId": book_id, "done": i, "total": total, "sentences": out.len() }),
-        );
-        let offset_ms = (*a as f64 / SAMPLE_RATE as f64 * 1000.0) as i64;
-        let chunk_file = chunks_dir.join(format!("{i}.json"));
-
-        // 命中分段缓存（样本区间一致）→ 复用、不调 ASR；否则识别后立刻落盘
-        let (sents, billed) = if let Some(cached) = load_chunk_cache(&chunk_file, *a, *b) {
-            (cached, false)
-        } else {
-            let pcm: Vec<u8> = samples[*a..*b].iter().flat_map(|s| s.to_le_bytes()).collect();
-            let raw = recognize_chunk(&pcm, &key, &app, &book_id).await?;
-            let mapped: Vec<CachedSent> = raw
-                .into_iter()
-                .map(|s| CachedSent { begin_ms: s.begin + offset_ms, end_ms: s.end + offset_ms, text: s.text })
-                .collect();
-            save_chunk_cache(&chunk_file, *a, *b, &mapped);
-            (mapped, true)
-        };
-
-        for s in sents {
-            if s.text.is_empty() {
-                continue;
-            }
-            out.push(Segment { idx: out.len() as i64, begin_ms: s.begin_ms, end_ms: s.end_ms, text: s.text, speaker_id: None });
-        }
-        // 只有真调了 ASR 才需段间停顿（避开实时接口频率保护）；全缓存命中的重试无需空等
-        if billed && i + 1 < total {
-            tokio::time::sleep(Duration::from_millis(GAP_BETWEEN_CHUNKS_MS)).await;
-        }
-    }
-
-    if out.is_empty() {
-        return Err("转写返回 0 句，请确认音频里有语音内容".to_string());
-    }
-
-    // ⑤ 落盘缓存 + 写库（失败前一律不写库 → 不残留半成品）
-    save_cache(&cache_file, &out);
-    // 整段缓存已成型，分段缓存功成身退（即便此后写库失败，重试也会命中整段缓存秒回）
-    let _ = std::fs::remove_dir_all(&chunks_dir);
-    let _ = app.emit("transcribe-progress", json!({ "phase": "writing", "bookId": book_id, "sentences": out.len() }));
-    write_segments(&db_instances, &book_id, &out).await?;
-
-    let _ = app.emit("transcribe-progress", json!({ "phase": "done", "bookId": book_id, "sentences": out.len(), "cached": false }));
-    Ok(out)
+    // ③ 共享异步内核：缓存 / 提交(oss:// 带 diarization) / 轮询 / 取结果(带 speaker_id) / 落库
+    run_async_transcription(&app, &db_instances, &client, &key, &book_id, &audio_url, &cache_file).await
 }
 
 fn load_cache(path: &Path) -> Option<Vec<Segment>> {
@@ -631,7 +302,7 @@ fn load_cache(path: &Path) -> Option<Vec<Segment>> {
 fn save_cache(path: &Path, segments: &[Segment]) {
     let cache = TranscriptCache {
         version: 1,
-        model: MODEL.to_string(),
+        model: REMOTE_MODEL.to_string(),
         segments: segments.to_vec(),
     };
     if let Ok(s) = serde_json::to_string(&cache) {
@@ -639,37 +310,18 @@ fn save_cache(path: &Path, segments: &[Segment]) {
     }
 }
 
-/// 读分段缓存：仅当记录的样本区间与本次切片一致才复用，否则视为陈旧、返回 None 触发重跑。
-fn load_chunk_cache(path: &Path, start: usize, end: usize) -> Option<Vec<CachedSent>> {
-    let data = std::fs::read_to_string(path).ok()?;
-    let c: ChunkCache = serde_json::from_str(&data).ok()?;
-    if c.start_sample != start || c.end_sample != end {
-        return None;
-    }
-    Some(c.sents)
-}
-
-fn save_chunk_cache(path: &Path, start: usize, end: usize, sents: &[CachedSent]) {
-    let c = ChunkCache { start_sample: start, end_sample: end, sents: sents.to_vec() };
-    if let Ok(s) = serde_json::to_string(&c) {
-        let _ = std::fs::write(path, s);
-    }
-}
-
 // ════════════════════════════════════════════════════════════════════════════
-// 播客远端转写（BEV-250）：下载音频 + paraformer-v2 录音文件识别异步 API（带说话人分离）。
-//
-// 与本地实时链路（transcribe_media）的根本差异：
-//   - 音频在远端 → 先下载到本地（reqwest 跟随 302，供点句跳播 / 离线）。
-//   - ASR 用「录音文件识别」异步 HTTP（提交 task → 轮询 → 取结果 JSON），整文件一把过，
-//     无需本地切片/流式；**支持 diarization**（realtime 系列不支持）→ 逐句带 speaker_id。
-//   - 喂 ASR 用「下载时重定向后的最终直链」，规避 Fireside 302 在服务端取数侧的不确定性。
+// 录音文件识别异步 API（paraformer-v2，带说话人分离）：提交 task → 轮询 → 取结果 JSON。
+// 整文件一把过，逐句带 speaker_id。本地文件（上传得 oss:// 链接）与播客（远端直链）共用此段。
+// 播客侧额外：下载音频到本地（reqwest 跟随 302，供点句跳播 / 离线），并喂重定向后的最终直链。
 // ════════════════════════════════════════════════════════════════════════════
 
 const ASR_SUBMIT_URL: &str =
     "https://dashscope.aliyuncs.com/api/v1/services/audio/asr/transcription";
 const ASR_TASK_URL: &str = "https://dashscope.aliyuncs.com/api/v1/tasks/";
 const REMOTE_MODEL: &str = "paraformer-v2";
+// 本地文件临时上传（BEV-258）：换取 oss:// 链接喂录音文件识别异步 API（48h 有效）。
+const UPLOAD_POLICY_URL: &str = "https://dashscope.aliyuncs.com/api/v1/uploads";
 const POLL_INTERVAL_SEC: u64 = 3;
 const POLL_MAX_TRIES: u32 = 400; // 3s × 400 ≈ 20 分钟兜底（diarization 建议 ≤2h 音频）
 
@@ -724,7 +376,88 @@ async fn download_audio(
     Ok((out, final_url))
 }
 
+/// 上传本地音频到百炼临时存储，返回 `oss://...` 链接（48h 有效，须与同一 model+key 调用）。
+/// 流程（BEV-258）：① getPolicy 取上传凭证 → ② multipart 表单 POST 到 OSS（file 必须最后）
+/// → ③ 拼 `oss://{key}`。供 transcribe_media 把本地文件喂给录音文件识别异步 API（带 diarization）。
+async fn upload_to_dashscope(
+    client: &reqwest::Client,
+    key: &str,
+    file_path: &Path,
+    model: &str,
+) -> Result<String, String> {
+    let filename = file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("上传文件名非法")?
+        .to_string();
+
+    // ① 取上传凭证
+    let policy_resp = client
+        .get(UPLOAD_POLICY_URL)
+        .query(&[("action", "getPolicy"), ("model", model)])
+        .header("Authorization", format!("Bearer {key}"))
+        .send()
+        .await
+        .map_err(|e| format!("取上传凭证失败: {e}"))?;
+    let status = policy_resp.status().as_u16();
+    let v: serde_json::Value = policy_resp
+        .json()
+        .await
+        .map_err(|e| format!("上传凭证返回非法 JSON: {e}"))?;
+    if status == 401 || status == 403 {
+        return Err(format!(
+            "{AUTH_FAIL_TAG} 百炼 API Key 无效或未授权（HTTP {status}）。请在「API 设置」核对填的是百炼/DashScope 的 Key 且已开通服务。"
+        ));
+    }
+    let d = &v["data"];
+    let get = |k: &str| -> Result<String, String> {
+        d[k].as_str()
+            .map(|s| s.to_string())
+            .ok_or_else(|| format!("上传凭证缺少字段 {k}：{}", v["message"].as_str().unwrap_or("")))
+    };
+    let policy = get("policy")?;
+    let signature = get("signature")?;
+    let upload_dir = get("upload_dir")?;
+    let upload_host = get("upload_host")?;
+    let oss_access_key_id = get("oss_access_key_id")?;
+    let x_oss_object_acl = get("x_oss_object_acl")?;
+    let x_oss_forbid_overwrite = get("x_oss_forbid_overwrite")?;
+
+    // ② multipart 上传到 OSS（字段顺序除 file 必须最后外不限）
+    let object_key = format!("{upload_dir}/{filename}");
+    let bytes = std::fs::read(file_path).map_err(|e| format!("读上传文件失败: {e}"))?;
+    let part = reqwest::multipart::Part::bytes(bytes)
+        .file_name(filename)
+        .mime_str("application/octet-stream")
+        .map_err(|e| format!("构造上传分片失败: {e}"))?;
+    let form = reqwest::multipart::Form::new()
+        .text("OSSAccessKeyId", oss_access_key_id)
+        .text("policy", policy)
+        .text("Signature", signature)
+        .text("x-oss-object-acl", x_oss_object_acl)
+        .text("x-oss-forbid-overwrite", x_oss_forbid_overwrite)
+        .text("key", object_key.clone())
+        .text("success_action_status", "200")
+        .part("file", part);
+    let up = client
+        .post(&upload_host)
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| format!("上传音频到临时存储失败: {e}"))?;
+    if !up.status().is_success() {
+        let code = up.status().as_u16();
+        let body = up.text().await.unwrap_or_default();
+        return Err(format!("上传音频失败：HTTP {code} {}", body.trim()));
+    }
+
+    // ③ 拼 oss:// 链接
+    Ok(format!("oss://{object_key}"))
+}
+
 /// 提交录音文件识别异步任务（diarization 开），返回 task_id。
+/// audio_url 为 `oss://` 临时上传链接时，补头 `X-DashScope-OssResourceResolve: enable`
+/// 让服务端解析百炼内部 OSS 协议（本地文件链路 BEV-258 经此上传后走这条）。
 async fn submit_task(client: &reqwest::Client, key: &str, audio_url: &str) -> Result<String, String> {
     let body = json!({
         "model": REMOTE_MODEL,
@@ -737,10 +470,14 @@ async fn submit_task(client: &reqwest::Client, key: &str, audio_url: &str) -> Re
             "language_hints": ["zh", "en"]
         }
     });
-    let resp = client
+    let mut req = client
         .post(ASR_SUBMIT_URL)
         .header("Authorization", format!("Bearer {key}"))
-        .header("X-DashScope-Async", "enable")
+        .header("X-DashScope-Async", "enable");
+    if audio_url.starts_with("oss://") {
+        req = req.header("X-DashScope-OssResourceResolve", "enable");
+    }
+    let resp = req
         .json(&body)
         .send()
         .await
@@ -834,6 +571,50 @@ async fn fetch_transcription(client: &reqwest::Client, url: &str) -> Result<Vec<
     Ok(out)
 }
 
+/// 共享异步转写内核（BEV-258）：拿到一个云端可访问的 audio_url 后，
+/// 「缓存命中 → 提交 → 轮询 → 取结果(解析 speaker_id) → 缓存 → 落库 → emit done」全在此。
+/// 播客（远端直链）与本地文件（上传得 oss:// 链接）共用，diarization 在 submit_task 内统一开启。
+/// 调用方负责音频获取（下载 / 抽取+上传）与 media_path 回写等链路差异。
+async fn run_async_transcription(
+    app: &AppHandle,
+    db_instances: &State<'_, DbInstances>,
+    client: &reqwest::Client,
+    key: &str,
+    book_id: &str,
+    audio_url: &str,
+    cache_file: &Path,
+) -> Result<Vec<Segment>, String> {
+    // ② 命中转写缓存：秒返回（不调 ASR、无新计费），仍按当前 book_id 落库
+    if let Some(cached) = load_cache(cache_file) {
+        let _ = app.emit("transcribe-progress", json!({ "phase": "cache_hit", "bookId": book_id, "sentences": cached.len() }));
+        write_segments(db_instances, book_id, &cached).await?;
+        let _ = app.emit("transcribe-progress", json!({ "phase": "done", "bookId": book_id, "sentences": cached.len(), "cached": true }));
+        return Ok(cached);
+    }
+
+    // ③ 提交异步任务 → 轮询 → 取结果（diarization 在 submit_task 内统一开启）
+    let _ = app.emit("transcribe-progress", json!({ "phase": "asr", "bookId": book_id }));
+    let task_id = submit_task(client, key, audio_url).await?;
+    let result = poll_task(client, key, &task_id, app, book_id).await?;
+
+    let trans_url = result["output"]["results"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|r| r["transcription_url"].as_str())
+        .ok_or("转写结果缺少 transcription_url（该单集可能无法识别）")?;
+    let segments = fetch_transcription(client, trans_url).await?;
+    if segments.is_empty() {
+        return Err("转写返回 0 句，请确认音频里有语音内容".to_string());
+    }
+
+    // ④ 缓存 + 写库（失败前不写库 → 不残留半成品）
+    save_cache(cache_file, &segments);
+    let _ = app.emit("transcribe-progress", json!({ "phase": "writing", "bookId": book_id, "sentences": segments.len() }));
+    write_segments(db_instances, book_id, &segments).await?;
+    let _ = app.emit("transcribe-progress", json!({ "phase": "done", "bookId": book_id, "sentences": segments.len(), "cached": false }));
+    Ok(segments)
+}
+
 #[tauri::command]
 pub async fn transcribe_remote(
     app: AppHandle,
@@ -888,82 +669,10 @@ pub async fn transcribe_remote(
     let (media_file, final_url) = download_audio(&client, &audio_url, &dir).await?;
     let media_path = media_file.to_string_lossy().to_string();
 
-    // ② 命中转写缓存：秒返回（不调 ASR、无新计费），仍按当前 book_id 落库
-    if let Some(cached) = load_cache(&cache_file) {
-        let _ = app.emit("transcribe-progress", json!({ "phase": "cache_hit", "bookId": book_id, "sentences": cached.len() }));
-        write_segments(&db_instances, &book_id, &cached).await?;
-        let _ = app.emit("transcribe-progress", json!({ "phase": "done", "bookId": book_id, "sentences": cached.len(), "cached": true }));
-        return Ok(RemoteTranscribeOutput { segments: cached, media_path });
-    }
-
-    // ③ 提交异步任务 → 轮询 → 取结果（喂最终直链）
-    let _ = app.emit("transcribe-progress", json!({ "phase": "asr", "bookId": book_id }));
-    let task_id = submit_task(&client, &key, &final_url).await?;
-    let result = poll_task(&client, &key, &task_id, &app, &book_id).await?;
-
-    let trans_url = result["output"]["results"]
-        .as_array()
-        .and_then(|a| a.first())
-        .and_then(|r| r["transcription_url"].as_str())
-        .ok_or("转写结果缺少 transcription_url（该单集可能无法识别）")?;
-    let segments = fetch_transcription(&client, trans_url).await?;
-    if segments.is_empty() {
-        return Err("转写返回 0 句，请确认音频里有语音内容".to_string());
-    }
-
-    // ④ 缓存 + 写库（失败前不写库 → 不残留半成品）
-    save_cache(&cache_file, &segments);
-    let _ = app.emit("transcribe-progress", json!({ "phase": "writing", "bookId": book_id, "sentences": segments.len() }));
-    write_segments(&db_instances, &book_id, &segments).await?;
-    let _ = app.emit("transcribe-progress", json!({ "phase": "done", "bookId": book_id, "sentences": segments.len(), "cached": false }));
+    // ②③④ 共享异步内核：缓存 / 提交(喂最终直链) / 轮询 / 取结果(带 speaker_id) / 落库
+    let segments =
+        run_async_transcription(&app, &db_instances, &client, &key, &book_id, &final_url, &cache_file)
+            .await?;
 
     Ok(RemoteTranscribeOutput { segments, media_path })
-}
-
-// ── 单元测试：切片逻辑（纯本地、可离线验证）─────────────────────────────────────
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn short_audio_is_single_segment() {
-        // 10s 全响 → 短于硬上限，整段一刀不切
-        let n = (SAMPLE_RATE as usize) * 10;
-        let samples = vec![8000i16; n];
-        let segs = find_segments(&samples, SAMPLE_RATE);
-        assert_eq!(segs, vec![(0, n)]);
-    }
-
-    #[test]
-    fn long_audio_splits_and_is_contiguous() {
-        // 12min 全响 → 必然多段，且区间首尾相接覆盖全程
-        let n = (SAMPLE_RATE as usize) * 12 * 60;
-        let samples = vec![8000i16; n];
-        let segs = find_segments(&samples, SAMPLE_RATE);
-        assert!(segs.len() >= 2, "长音频应切成多段，实际 {}", segs.len());
-        assert_eq!(segs.first().unwrap().0, 0);
-        assert_eq!(segs.last().unwrap().1, n);
-        for w in segs.windows(2) {
-            assert_eq!(w[0].1, w[1].0, "段区间必须首尾相接、无缝无叠");
-        }
-    }
-
-    #[test]
-    fn cut_lands_in_quiet_window_near_target() {
-        // 全程响，唯独在目标点(300s)处挖一段静音 → 切点应落在静音附近
-        let n = (SAMPLE_RATE as usize) * 7 * 60; // 7min > 6min 硬上限，必切一刀
-        let mut samples = vec![9000i16; n];
-        let target = (SAMPLE_RATE as f64 * ASR_CHUNK_TARGET_SEC) as usize;
-        let quiet_lo = target - SAMPLE_RATE as usize; // 目标点前后 1s 静音
-        let quiet_hi = target + SAMPLE_RATE as usize;
-        for s in samples.iter_mut().take(quiet_hi).skip(quiet_lo) {
-            *s = 0;
-        }
-        let segs = find_segments(&samples, SAMPLE_RATE);
-        let cut = segs[0].1;
-        assert!(
-            cut >= quiet_lo && cut <= quiet_hi,
-            "切点 {cut} 应落在静音窗 [{quiet_lo}, {quiet_hi}] 内"
-        );
-    }
 }
