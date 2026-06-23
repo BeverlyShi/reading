@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import * as svc from '@/services/bookService';
 import { isTauri } from '@/services/env';
-import { startTranscription } from '@/services/transcriptionService';
+import { startTranscription, startPodcastTranscription, type TranscribeProgress } from '@/services/transcriptionService';
 import { indexTranscriptForRag } from '@/services/transcriptIndexService';
 import { enqueueLightweightAi, getSeedTextForBook, type LightweightAiResult } from '@/services/lightweightAiService';
 import { deriveProgress, type TranscribeView } from '@/stores/transcribeProgress';
@@ -212,14 +212,22 @@ export const useBookStore = create<BookStore>((set, get) => ({
       };
     });
     try {
-      await startTranscription(book, p => {
+      // BEV-250：播客远端链路（transcript + 无本地文件 + 有来源链接）走异步 ASR（带说话人分离）；
+      // 否则走 BEV-209 本地文件实时链路。
+      const isPodcast = book.format === 'transcript' && !book.mediaPath && !!book.sourceUrl;
+      const onProgress = (p: TranscribeProgress) => {
         const d = deriveProgress(p);
         set(s => {
           const prev = s.transcribeProgress[id];
           const percent = d.percent < 0 ? prev?.percent ?? 0 : d.percent;
           return { transcribeProgress: { ...s.transcribeProgress, [id]: { ...d, percent } } };
         });
-      });
+      };
+      if (isPodcast) {
+        await startPodcastTranscription(book, onProgress, path => get().patchBook(id, { mediaPath: path }));
+      } else {
+        await startTranscription(book, onProgress);
+      }
       // 转写成功：离开「转写中」，标记就绪
       set(s => {
         const next = new Set(s.transcribingIds);

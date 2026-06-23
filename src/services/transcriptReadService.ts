@@ -12,6 +12,8 @@ export interface TranscriptSegmentInput {
   text: string;
   cleanText?: string | null;
   paragraph?: number | null;
+  /** 说话人编号（BEV-250 播客 diarization）；本地文件转写为 null。 */
+  speakerId?: number | null;
 }
 
 /** 一个「时间块」= 一个清洗后的自然段（或无清洗时的单句）。点段跳播的单位。 */
@@ -24,28 +26,34 @@ export interface TranscriptBlock {
   text: string;
   /** 块首句序号（进度/提炼锚点用） */
   segIdxStart: number;
+  /** 说话人编号（BEV-250）；无 diarization 时为 null。阅读视图按此分段展示说话人。 */
+  speakerId?: number | null;
 }
 
 /**
  * 把逐句转写按 paragraph 归并成时间块。
  * - paragraph 非空：同段相邻句归一块（清洗已分自然段）。
  * - paragraph 为 null（未清洗）：每句各自成块，保证仍可读、可点。
+ * - BEV-250：说话人切换处**强制断块**（diarization 的 speaker_id 进入分组键），
+ *   保证一块只属一个说话人；speaker_id 全 null（本地文件链路）时退化为原 paragraph 分块。
  */
 export function groupIntoBlocks(segments: TranscriptSegmentInput[]): TranscriptBlock[] {
   const blocks: TranscriptBlock[] = [];
-  let cur: { key: string; startMs: number; endMs: number; parts: string[]; idxStart: number } | null = null;
+  let cur: { key: string; startMs: number; endMs: number; parts: string[]; idxStart: number; speakerId: number | null } | null = null;
   const flush = () => {
     if (cur) {
-      blocks.push({ startMs: cur.startMs, endMs: cur.endMs, text: cur.parts.join(''), segIdxStart: cur.idxStart });
+      blocks.push({ startMs: cur.startMs, endMs: cur.endMs, text: cur.parts.join(''), segIdxStart: cur.idxStart, speakerId: cur.speakerId });
       cur = null;
     }
   };
   for (const s of segments) {
-    const key = s.paragraph != null ? `p${s.paragraph}` : `s${s.idx}`;
+    const spk = s.speakerId ?? null;
+    const base = s.paragraph != null ? `p${s.paragraph}` : `s${s.idx}`;
+    const key = `${spk ?? '-'}|${base}`; // 说话人变化 → key 变 → 断块
     const txt = s.cleanText && s.cleanText.trim() ? s.cleanText : s.text;
     if (!cur || cur.key !== key) {
       flush();
-      cur = { key, startMs: s.startMs, endMs: s.endMs, parts: [txt], idxStart: s.idx };
+      cur = { key, startMs: s.startMs, endMs: s.endMs, parts: [txt], idxStart: s.idx, speakerId: spk };
     } else {
       cur.parts.push(txt);
       cur.endMs = s.endMs;
@@ -59,9 +67,9 @@ export async function loadTranscriptBlocks(bookId: string): Promise<TranscriptBl
   if (!isTauri()) return [];
   const db = await getDb();
   const rows = await db.select<
-    Array<{ idx: number; start_ms: number; end_ms: number; text: string; clean_text: string | null; paragraph: number | null }>
+    Array<{ idx: number; start_ms: number; end_ms: number; text: string; clean_text: string | null; paragraph: number | null; speaker_id: number | null }>
   >(
-    'SELECT idx, start_ms, end_ms, text, clean_text, paragraph FROM transcript_segments WHERE book_id = ? ORDER BY idx ASC',
+    'SELECT idx, start_ms, end_ms, text, clean_text, paragraph, speaker_id FROM transcript_segments WHERE book_id = ? ORDER BY idx ASC',
     [bookId],
   );
   return groupIntoBlocks(
@@ -72,8 +80,31 @@ export async function loadTranscriptBlocks(bookId: string): Promise<TranscriptBl
       text: r.text,
       cleanText: r.clean_text,
       paragraph: r.paragraph,
+      speakerId: r.speaker_id,
     })),
   );
+}
+
+/**
+ * BEV-250：用引文回查转写时间码（毫秒）。供「看原文·进原书这一处」在节点来源没有时间码哨兵
+ * （旧 AI 节点 cfi=null）时的兜底——引文即 chunk 文本，按文本前缀命中 paragraph_chunks，
+ * 读其 cfi_start（格式 `t:<ms>`）。命中不到返回 null。
+ */
+export async function findTranscriptMsByQuote(bookId: string, quote: string): Promise<number | null> {
+  if (!isTauri()) return null;
+  const q = quote.trim();
+  if (!q) return null;
+  const db = await getDb();
+  const head = q.slice(0, 16); // 用前段做前缀匹配，容忍清洗/截断带来的尾部差异
+  const rows = await db.select<Array<{ cfi_start: string | null }>>(
+    `SELECT cfi_start FROM paragraph_chunks
+       WHERE book_id = ? AND cfi_start LIKE 't:%'
+         AND (text = ? OR text LIKE ? OR ? LIKE text || '%')
+     ORDER BY seq ASC LIMIT 1`,
+    [bookId, q, head + '%', q],
+  );
+  const m = /^t:(\d+)/.exec(rows[0]?.cfi_start ?? '');
+  return m ? Number(m[1]) : null;
 }
 
 // ── 播放进度（红线②：用播放时间，不套 CFI）——走 settings 表，免迁移 ──────────────

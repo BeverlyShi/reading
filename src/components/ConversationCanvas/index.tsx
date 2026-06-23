@@ -59,6 +59,7 @@ import {
 } from './canvasLayout';
 import { REL_LABEL_CN, getClusterMergeImpact, getNodeSources, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type RelationshipType } from '@/services/canvasService';
 import type { Citation } from '@/services/aiChatService';
+import { findTranscriptMsByQuote } from '@/services/transcriptReadService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
 import { runDedupForExistingProject } from '@/services/canvasDedupService';
 import { getCanvasSkipDeleteConfirm, saveCanvasSkipDeleteConfirm } from '@/services/bookService';
@@ -95,7 +96,8 @@ interface ConversationCanvasProps {
     onCancel: () => void;
   };
   /** BEV-160 就近直达（AC2 ①）：全景里 book 锚领地「阅读这本」→ 切到来源书阅读。 */
-  onReadSource?: (bookId: string) => void;
+  /** seekMs（BEV-250）：转写来源「看原文」时携带时间码（毫秒），父层据此把转写阅读器跳到这一刻。 */
+  onReadSource?: (bookId: string, seekMs?: number) => void;
   /** BEV-211：左侧阅读面板当前占用宽度（px，关=0）。变化时画布按容器宽度反向平移视口，把内容钉在原地（翻书不晃）。 */
   readingPanelWidth?: number;
   /** BEV-249 聚焦 dim：只看某本书时，其他书的节点/簇/连线变暗（位置不动）。null = 看全部。 */
@@ -353,6 +355,21 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     const clusterBook = node.clusterId ? clusterById.get(node.clusterId)?.sourceBookId ?? null : null;
     const bookId = src?.bookId ?? node.bookId ?? clusterBook;
     if (!bookId) { toast('这个节点没有可追溯的原文出处'); return; }
+    // BEV-250：转写来源用时间码哨兵 t:<ms> 定位（无 CFI）——交给父层把转写阅读器跳到这一刻。
+    const tc = /^t:(\d+)/.exec(src?.cfi ?? '');
+    if (tc) {
+      onReadSource?.(bookId, Number(tc[1]));
+      return;
+    }
+    // BEV-250 兜底：转写来源但来源行没存时间码哨兵（旧 AI 节点 cfi=null）→ 用引文回查 chunk 时间码。
+    const isTranscript = allBooks.find(b => b.id === bookId)?.format === 'transcript';
+    if (isTranscript && src?.quote) {
+      const ms = await findTranscriptMsByQuote(bookId, src.quote).catch(() => null);
+      if (ms != null) {
+        onReadSource?.(bookId, ms);
+        return;
+      }
+    }
     onReadSource?.(bookId); // 召回左侧阅读面板，切到来源书
     if (src?.cfi) {
       const citation: Citation = {
@@ -361,7 +378,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       };
       requestCitationJump(citation); // ReaderPage ready 后消费 → displayToCfi + 高亮
     }
-  }, [nodeById, clusterById, onReadSource, requestCitationJump]);
+  }, [nodeById, clusterById, allBooks, onReadSource, requestCitationJump]);
 
   // 选中态完全由本组件 state 驱动（不用 RF 内部选中，否则受控 nodes 重渲染会把它冲掉）
   // 点击对象分流：富节点 → 展开（卡片内 header 处理，此处不响应）；旧节点 → 节点卡片；

@@ -1026,6 +1026,16 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_cns_book ON canvas_node_sources(book_id);
     `,
   },
+  {
+    // v33: 说话人分离（BEV-250 · 播客访谈转写）。给 transcript_segments 加 speaker_id。
+    //  播客走 paraformer-v2 录音文件识别异步 API（diarization_enabled=true），逐句带说话人标签；
+    //  阅读视图据此按说话人分段。存量本地文件转写（BEV-209 realtime 链路无 diarization）该列为 NULL，
+    //  groupIntoBlocks 退回原「按 paragraph 分块」逻辑，不受影响。
+    version: 33,
+    sql: `
+      ALTER TABLE transcript_segments ADD COLUMN speaker_id INTEGER;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

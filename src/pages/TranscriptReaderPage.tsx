@@ -27,6 +27,11 @@ import { ensureTranscriptIndexed } from '@/services/transcriptIndexService';
 
 const VIDEO_EXTS = ['mp4', 'mov'];
 
+/** 说话人编号 → 展示名（BEV-250 diarization）。0 基转 1 基，更符合人类阅读。 */
+function speakerLabel(id: number): string {
+  return `说话人 ${id + 1}`;
+}
+
 /** 命令式句柄：供工作台在 AI 引用点句跳播时驱动播放器（红线②：用时间，不套 CFI）。 */
 export interface TranscriptReaderHandle {
   seekTo: (ms: number) => void;
@@ -37,6 +42,7 @@ export function TranscriptReaderPage({
   embedded,
   onClose,
   onExtractBlock,
+  initialSeekMs,
   ref,
 }: {
   bookId: string;
@@ -44,6 +50,8 @@ export function TranscriptReaderPage({
   onClose: () => void;
   /** BEV-218①：把一个时间块提炼到画布（由工作台承载，单书阅读器/全屏可不传） */
   onExtractBlock?: (block: TranscriptBlock) => void;
+  /** BEV-250：挂载时跳到的时刻（毫秒，「看原文·进原书这一处」）。优先于上次播放位置；空 = 沿用上次。 */
+  initialSeekMs?: number | null;
   /** BEV-218④：命令式跳播句柄（React 19 ref prop；工作台 AI 引用点句跳播用） */
   ref?: Ref<TranscriptReaderHandle>;
 }) {
@@ -169,7 +177,8 @@ export function TranscriptReaderPage({
         getTranscriptPosition(bookId).catch(() => 0),
       ]);
       if (cancelled) return;
-      restoreMsRef.current = pos;
+      // BEV-250：「看原文」带来的时刻优先于上次播放位置（媒体 onLoadedMetadata 时消费 → 跳 + 高亮 + 滚动）
+      restoreMsRef.current = initialSeekMs != null && initialSeekMs > 0 ? initialSeekMs : pos;
       setBlocks(bs);
     })();
     // 安全网：缺向量的转写后台自愈（重切块 + 补向量），让 AI 能检索它；不阻塞阅读
@@ -321,6 +330,12 @@ export function TranscriptReaderPage({
                     : 'hover:bg-muted/50')
                 }
               >
+                {/* BEV-250：说话人切换处显示说话人标签（diarization；无说话人信息时不展示） */}
+                {b.speakerId != null && (i === 0 || blocks[i - 1].speakerId !== b.speakerId) && (
+                  <div className="mb-1 text-[11px] font-semibold text-teal-600 dark:text-teal-400">
+                    {speakerLabel(b.speakerId)}
+                  </div>
+                )}
                 <button
                   onClick={e => { e.stopPropagation(); seekTo(b.startMs); }}
                   className={

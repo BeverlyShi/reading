@@ -398,11 +398,15 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     // 先删旧簇，再写新簇（addCluster 收口点会自动聚焦 + 高亮 + 打「新」标）
     for (const c of stale) await removeCluster(c.id);
     await addCluster(cluster, nodes, edges);
-    // BEV-244：把本回答引用的来源（引文 + EPUB CFI）落为节点来源，供「看原文·进原书这一处」。
-    // 回答级共享（提炼不产出 per-node 映射）：该批每个节点记同一组来源；非 epub 的 cfi 留 null（退回书级打开）。
+    // BEV-244：把本回答引用的来源（引文 + 定位锚）落为节点来源，供「看原文·进原书这一处」。
+    // 回答级共享（提炼不产出 per-node 映射）：该批每个节点记同一组来源。
+    // 锚点保留两类：EPUB 的 epubcfi(...) 与转写的时间码哨兵 t:<ms>（BEV-250，否则转写节点看原文跳不动）；其余留 null。
     const citationSources = (message.citations ?? [])
       .filter(c => c.quote || c.text)
-      .map(c => ({ bookId, quote: c.quote || c.text, cfi: c.jumpCfi?.startsWith('epubcfi(') ? c.jumpCfi : null }));
+      .map(c => {
+        const anchor = c.jumpCfi && (c.jumpCfi.startsWith('epubcfi(') || c.jumpCfi.startsWith('t:')) ? c.jumpCfi : null;
+        return { bookId, quote: c.quote || c.text, cfi: anchor };
+      });
     if (bookId && citationSources.length > 0) {
       await Promise.all(nodes.map(n => setNodeSources(n.id, citationSources)));
     }

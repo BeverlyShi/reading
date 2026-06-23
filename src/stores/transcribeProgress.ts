@@ -17,14 +17,22 @@ export function deriveProgress(p: TranscribeProgress): TranscribeView {
   switch (p.phase) {
     case 'extract':
       return { phase: p.phase, percent: 5, label: '抽取音频中…' };
+    // BEV-250 播客远端链路：下载远端音频
+    case 'download':
+      return { phase: p.phase, percent: 8, label: '下载音频中…' };
     case 'chunked':
       return { phase: p.phase, percent: 10, label: `准备转写 ${n(p.segments)} 段` };
     case 'asr': {
+      // 本地链路带 done/total（逐段）；播客远端链路无（异步任务整文件一把过）→ 显示「提交转写」
+      if (p.total == null) return { phase: p.phase, percent: 15, label: '提交转写任务…' };
       const done = n(p.done);
       const total = n(p.total, 1);
       const percent = total > 0 ? Math.min(99, Math.round((done / total) * 100)) : 10;
       return { phase: p.phase, percent, label: `转写中 ${done}/${total} 段` };
     }
+    // BEV-250 播客远端链路：轮询云端异步任务（不确定进度，固定显示推进）
+    case 'asr_polling':
+      return { phase: p.phase, percent: 55, label: '云端识别中…' };
     case 'asr_sentence':
       return { phase: p.phase, percent: -1, label: `转写中…已 ${n(p.sentences)} 句` };
     case 'cache_hit':

@@ -4,7 +4,7 @@
  * 复用 canvasService.insertNode + canvasStore.loadScope（提炼后刷新画布）。
  */
 import { isTauri } from './env';
-import { insertNode, type CanvasScope, type CanvasNode } from './canvasService';
+import { insertNode, setNodeSources, type CanvasScope, type CanvasNode } from './canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { formatTimecode, type TranscriptBlock } from './transcriptReadService';
 
@@ -58,6 +58,11 @@ export async function extractBlockToCanvas(
   block: TranscriptBlock,
 ): Promise<void> {
   if (!isTauri()) return;
-  await insertNode(buildExtractNode(sourceBookId, videoTitle, block));
+  const node = buildExtractNode(sourceBookId, videoTitle, block);
+  await insertNode(node);
+  // BEV-250：落「看原文·进原书这一处」来源——转写无 CFI，用时间码哨兵 t:<ms>（与 AI 引用同一套跳转桥）。
+  await setNodeSources(node.id, [
+    { bookId: sourceBookId, quote: block.text, cfi: `t:${Math.round(block.startMs)}` },
+  ]).catch(() => {});
   await useCanvasStore.getState().loadScope(scope);
 }

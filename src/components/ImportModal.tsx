@@ -30,6 +30,23 @@ function zhihuErrorToast(msg?: string): string | null {
   return null;
 }
 
+// BEV-250：播客适配器错误 → 用户可读提示
+function podcastErrorToast(msg?: string): string | null {
+  if (!msg) return null;
+  if (msg.includes('UNSUPPORTED_PODCAST_SOURCE'))
+    return '暂不支持该播客来源（如 Apple / Spotify），目前支持小宇宙和标准 RSS / Fireside';
+  if (msg.includes('XIAOYUZHOU_PRIVATE_MEDIA')) return '该单集为付费 / 会员内容，无法获取音频';
+  if (msg.includes('RSS_EPISODE_NOT_FOUND')) return '未在该播客 RSS 中找到这一期，请确认是单集链接';
+  if (
+    msg.includes('AUDIO_NOT_FOUND') ||
+    msg.includes('ENCLOSURE_NOT_FOUND') ||
+    msg.includes('RSS_NO_ITEMS') ||
+    msg.includes('RSS_PARSE_FAILED')
+  )
+    return '未能从该链接解析出播客音频，请确认地址是否正确';
+  return null;
+}
+
 const TABS: { id: Tab; label: string; icon: typeof FileText }[] = [
   { id: 'file', label: '选择文件', icon: FileText },
   { id: 'url', label: '粘贴链接', icon: Link },
@@ -91,14 +108,16 @@ export function ImportModal({ open, onOpenChange }: ImportModalProps) {
       );
       const result = results[0];
       if (result?.book) {
-        toast.success('文章已导入');
+        // BEV-250：播客单集落 transcript，导入即后台转写
+        toast.success(result.book.format === 'transcript' ? '播客已导入，正在转写…' : '文章已导入');
         setUrl('');
         onOpenChange(false);
       } else if (result?.error === 'DUPLICATE') {
-        toast.warning('该文章已在书架中');
+        toast.warning('该链接已在书架中');
       } else {
+        const podcastMsg = podcastErrorToast(result?.errorMessage);
         const zhihuMsg = zhihuErrorToast(result?.errorMessage);
-        toast.error(zhihuMsg ?? '无法解析该网页，请确认地址是否正确');
+        toast.error(podcastMsg ?? zhihuMsg ?? '无法解析该网页，请确认地址是否正确');
       }
     } catch (err) {
       const msg = String(err);
@@ -196,7 +215,7 @@ export function ImportModal({ open, onOpenChange }: ImportModalProps) {
         {/* URL import panel */}
         {tab === 'url' && (
           <div className="flex flex-col gap-3 py-1">
-            <p className="text-sm text-muted-foreground">粘贴文章链接，自动提取正文内容</p>
+            <p className="text-sm text-muted-foreground">粘贴文章链接提取正文，或播客单集链接（小宇宙 / RSS）转写为文字</p>
             <div className="relative">
               <Globe className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
               <Input

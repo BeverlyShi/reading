@@ -4,6 +4,7 @@ import { getDb } from './db';
 import { getParser } from './parsers';
 import { getFileName } from './fileService';
 import { enqueueLightweightAi, stripHtml, type LightweightAiResult } from './lightweightAiService';
+import { isPodcastUrl, isUnsupportedPodcastUrl, resolvePodcastEpisode } from './podcast';
 import type { ParseSource } from './parsers/base';
 import type { Book, BookProgress, ReaderSettings, ReaderTheme, Topic, TopicSource } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
@@ -21,6 +22,7 @@ interface BookRow {
   cover_data: string | null;
   format: string;
   media_path: string | null;
+  source_url: string | null;
   total_chars: number | null;
   toc: string | null;
   created_at: number;
@@ -58,6 +60,7 @@ function toBook(row: BookRow, progress?: ProgressRow): Book {
     coverData: row.cover_data ?? undefined,
     format: row.format as Book['format'],
     mediaPath: row.media_path ?? undefined,
+    sourceUrl: row.source_url ?? undefined,
     totalChars: row.total_chars ?? undefined,
     toc: row.toc ? JSON.parse(row.toc) : undefined,
     createdAt: row.created_at,
@@ -97,7 +100,7 @@ export async function getAllBooks(): Promise<Book[]> {
   const db = await getDb();
   const [books, progresses, transcriptReady] = await Promise.all([
     db.select<BookRow[]>(
-      'SELECT id, file_path, title, author, language, cover_data, format, media_path, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source FROM books ORDER BY created_at DESC',
+      'SELECT id, file_path, title, author, language, cover_data, format, media_path, source_url, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source FROM books ORDER BY created_at DESC',
     ),
     db.select<ProgressRow[]>('SELECT * FROM reading_progress'),
     // BEV-215：已有转写句的 transcript 才算「转写完成」，用于消除卡片「待解析」占位
@@ -127,6 +130,12 @@ export async function importBook(
       [filePath]
     );
     if (existing.length > 0) throw new Error('DUPLICATE');
+  }
+
+  // BEV-250 链接类型识别分流：播客单集 → 转写链路；暂不支持的播客平台 → 明确报错；
+  // 其余链接照旧走下方文章/文件解析。
+  if (source.type === 'path' && (isPodcastUrl(filePath) || isUnsupportedPodcastUrl(filePath))) {
+    return importPodcastEpisode(filePath);
   }
 
   const parser = getParser(source);
@@ -237,8 +246,42 @@ export async function importBook(
     id, file_path: filePath, title,
     author: parsed.author, language: parsed.language,
     cover_data: parsed.coverData, format: parsed.format,
-    media_path: parsed.mediaPath ?? null,
+    media_path: parsed.mediaPath ?? null, source_url: sourceUrl,
     total_chars: null, toc: JSON.stringify(parsed.toc), created_at: now,
+    ai_summary: null, tags: null, topic_id: null, topic_source: null,
+  });
+}
+
+/**
+ * 播客单集导入（BEV-250）：解析适配器 → 落一本 format='transcript' 的书。
+ *
+ * 与本地文件转写（BEV-209）的区别：**media_path 此刻为空**（音频在远端，待下载）——
+ * 转写触发侧（bookStore.runTranscription）据「transcript + 无 media_path + 有 source_url」
+ * 判定为播客远端链路，先下载再走 paraformer-v2 异步 ASR（带说话人分离）。source_url 既是
+ * provenance，也是转写重试时的「重新解析音频直链」锚点（音频直链不入库）。
+ */
+async function importPodcastEpisode(url: string): Promise<Book> {
+  const episode = await resolvePodcastEpisode(url); // 抛 UNSUPPORTED_PODCAST_SOURCE / NOT_A_PODCAST
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  const title = episode.title || '未命名单集';
+
+  if (isTauri()) {
+    const db = await getDb();
+    await db.execute(
+      `INSERT INTO books
+         (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url)
+       VALUES (?, ?, ?, ?, ?, ?, 'transcript', NULL, '[]', ?, ?)`,
+      [id, url, title, episode.podcastName, '', episode.coverData ?? null, now, episode.episodeUrl],
+    );
+  }
+
+  return toBook({
+    id, file_path: url, title,
+    author: episode.podcastName, language: '',
+    cover_data: episode.coverData ?? null, format: 'transcript',
+    media_path: null, source_url: episode.episodeUrl,
+    total_chars: null, toc: '[]', created_at: now,
     ai_summary: null, tags: null, topic_id: null, topic_source: null,
   });
 }
