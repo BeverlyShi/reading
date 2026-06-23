@@ -17,6 +17,9 @@ export function deriveProgress(p: TranscribeProgress): TranscribeView {
   switch (p.phase) {
     case 'extract':
       return { phase: p.phase, percent: 5, label: '抽取音频中…' };
+    // BEV-258 本地链路：抽出的音频上传百炼临时存储（换 oss:// 链接喂带 diarization 的录音文件识别）
+    case 'upload':
+      return { phase: p.phase, percent: 8, label: '上传音频中…' };
     // BEV-250 播客远端链路：下载远端音频
     case 'download':
       return { phase: p.phase, percent: 8, label: '下载音频中…' };

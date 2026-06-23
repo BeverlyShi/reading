@@ -1,7 +1,8 @@
 /**
- * transcriptionService.ts — BEV-209/子2（BEV-215）前端编排层。
+ * transcriptionService.ts — 转写前端编排层。
  *
- * Rust 命令 `transcribe_media` 做重活（抽音频 + 流式 ASR + 写 transcript_segments 原始文本），
+ * Rust 命令 `transcribe_media` 做重活（抽音频 + 上传百炼临时存储 + 录音文件识别异步 API
+ * 带 diarization + 写 transcript_segments 原始文本与 speaker_id，BEV-258），
  * 本层负责：① 取百炼 Key 并触发；② 把 `transcribe-progress` 事件转交 UI（BEV-216 消费）；
  * ③ 可选 DeepSeek 清洗——**红线①：绝不改动 ASR 句子边界**，校验失败或任一环节出错即回退原始转写。
  */
