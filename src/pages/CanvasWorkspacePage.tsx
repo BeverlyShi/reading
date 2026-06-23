@@ -69,6 +69,9 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   const readerVisible = readerOpen && !!openBookId;
   // BEV-218④：转写阅读器命令式句柄——AI 引用点「t:<ms>」时驱动播放器跳播（红线②：用时间）
   const transcriptReaderRef = useRef<TranscriptReaderHandle>(null);
+  // BEV-250：节点「看原文」打开转写阅读器时要跳到的时刻（毫秒）。新开 → 经 initialSeekMs 在挂载后消费；
+  // 已开同一本 → 直接 seekTo（见 onReadSource）。null = 不指定（沿用上次播放位置）。
+  const [pendingSeekMs, setPendingSeekMs] = useState<number | null>(null);
   // 阅读面板宽度（用户可拖；落库持久化——进入载入、松手保存，按 readerWidthKey 分镜头）。
   // readerWidthRef 取最新值给 onCommit 用：ResizeHandle 的 onCommit 闭包会捕获按下时的旧宽度。
   const [readerWidth, setReaderWidth] = useState(defaultReaderWidth);
@@ -310,6 +313,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
                   ref={transcriptReaderRef}
                   bookId={openBookId}
                   embedded
+                  initialSeekMs={pendingSeekMs}
                   onClose={() => setReaderOpen(false)}
                   onExtractBlock={block => {
                     if (!openBookId) return;
@@ -361,7 +365,18 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
           <ConversationCanvas
             scope={canvasScope}
             readingPanelWidth={readerVisible ? clampReaderWidth(readerWidth) : 0}
-            onReadSource={bid => { setOpenBookId(bid); setReaderOpen(true); }}
+            onReadSource={(bid, seekMs) => {
+              // BEV-250：转写来源「看原文」带时间码——已开同一本 → 直接 seekTo；新开 → 经 initialSeekMs 挂载后跳。
+              const wasOpen = openBookId === bid && readerVisible;
+              setOpenBookId(bid);
+              setReaderOpen(true);
+              if (seekMs != null) {
+                setPendingSeekMs(seekMs);
+                if (wasOpen) transcriptReaderRef.current?.seekTo(seekMs);
+              } else {
+                setPendingSeekMs(null); // 普通打开：清掉上次「看原文」的陈留时刻，避免误跳
+              }
+            }}
             focusBookId={focusBookId}
           />
         </div>

@@ -99,6 +99,13 @@ describe('迁移 v29 · 视频/音频转写数据底座（BEV-214）', () => {
     );
   });
 
+  // BEV-250：v33 给 transcript_segments 追加 speaker_id（播客 diarization）
+  it('AC-说话人列（BEV-250 v33）：transcript_segments 含 speaker_id', async () => {
+    const db = makeDb();
+    await mig(db);
+    expect(await columns(db, 'transcript_segments')).toContain('speaker_id');
+  });
+
   it('AC-写读：可写入/读取 transcript book 与逐句转写，字段一致', async () => {
     const db = makeDb();
     await mig(db);

@@ -22,6 +22,8 @@ export interface Book {
   format: 'epub' | 'pdf' | 'article' | 'transcript';
   /** 视频/音频转写（BEV-209/transcript）：原媒体文件路径，仅引用、不复制进 App */
   mediaPath?: string;
+  /** 来源页面 URL：article = 原文链接；transcript 播客（BEV-250）= 单集页链接（provenance + 转写重解析锚点） */
+  sourceUrl?: string;
   /** transcript 是否已转写完成（有 transcript_segments）——决定卡片「待解析」是否消除（BEV-215） */
   transcriptReady?: boolean;
   totalChars?: number;

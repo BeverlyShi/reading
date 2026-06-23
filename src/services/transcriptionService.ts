@@ -9,7 +9,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauri } from './env';
 import { appFetch } from './httpClient';
+import { getDb } from './db';
 import { getApiKey as getDeepSeekKey } from './translationService';
+import { resolvePodcastEpisode } from './podcast';
 import type { Book } from '@/types/book';
 
 const DASHSCOPE_PROVIDER = 'dashscope';
@@ -76,6 +78,62 @@ export async function startTranscription(
     // 清洗是锦上添花——失败绝不能拖垮已转好的结果
     await cleanupTranscript(book.id, segments).catch(err =>
       console.warn('[transcription] 清洗跳过，沿用原始转写：', err),
+    );
+  } finally {
+    unlisten?.();
+  }
+}
+
+/** Rust transcribe_remote 的返回（camelCase 对应 RemoteTranscribeOutput）。 */
+interface RemoteTranscribeResult {
+  segments: TranscriptSegment[];
+  mediaPath: string;
+}
+
+/**
+ * 触发一期播客的转写（BEV-250 远端链路）。与本地文件（startTranscription）的差异：
+ *  ① 音频在远端——先从 source_url **重新解析**出音频直链（音频 URL 不入库，source_url 为锚点）；
+ *  ② 调 Rust transcribe_remote：下载音频 + paraformer-v2 录音文件识别异步 API（带说话人分离）；
+ *  ③ 下载得到的本地路径回写 books.media_path（供点句跳播），并回调上层更新内存。
+ * 清洗（红线①）与本地链路复用同一套 cleanupTranscript。
+ */
+export async function startPodcastTranscription(
+  book: Book,
+  onProgress?: (p: TranscribeProgress) => void,
+  onMediaPath?: (path: string) => void,
+): Promise<void> {
+  if (!isTauri()) return;
+  if (book.format !== 'transcript') return;
+  const url = book.sourceUrl;
+  if (!url) throw new Error('该播客缺少来源链接，无法转写');
+
+  const key = await getDashscopeKey();
+  if (!key) throw new Error('未配置阿里云百炼 API Key，请在设置中填写');
+
+  // 重新解析音频直链（适配器联网，~1 次请求）——音频 URL 不入库，保证可重试 / 结构变更自愈
+  const episode = await resolvePodcastEpisode(url);
+
+  let unlisten: UnlistenFn | undefined;
+  if (onProgress) {
+    unlisten = await listen<TranscribeProgress>('transcribe-progress', e => {
+      const p = e.payload as TranscribeProgress & { bookId?: string };
+      if (!p.bookId || p.bookId === book.id) onProgress(p);
+    });
+  }
+  try {
+    const result = await invoke<RemoteTranscribeResult>('transcribe_remote', {
+      input: { bookId: book.id, audioUrl: episode.audioUrl, key },
+    });
+    // 下载到本地的音频路径回写 media_path（供点句跳播 / 离线）
+    if (result.mediaPath) {
+      await getDb()
+        .then(db => db.execute('UPDATE books SET media_path = ? WHERE id = ?', [result.mediaPath, book.id]))
+        .catch(err => console.warn('[podcast] 回写 media_path 失败：', err));
+      onMediaPath?.(result.mediaPath);
+    }
+    // 清洗是锦上添花——失败绝不能拖垮已转好的结果
+    await cleanupTranscript(book.id, result.segments).catch(err =>
+      console.warn('[podcast] 清洗跳过，沿用原始转写：', err),
     );
   } finally {
     unlisten?.();

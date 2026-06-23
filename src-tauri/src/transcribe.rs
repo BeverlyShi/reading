@@ -60,6 +60,9 @@ pub struct Segment {
     pub begin_ms: i64,
     pub end_ms: i64,
     pub text: String,
+    /// 说话人编号（BEV-250 播客 diarization）。本地文件实时链路（BEV-209）无此信息 → None → 落 NULL。
+    #[serde(default)]
+    pub speaker_id: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -429,13 +432,14 @@ async fn write_segments(
         .map_err(|e| e.to_string())?;
     for seg in segments {
         sqlx::query(
-            "INSERT INTO transcript_segments (book_id, idx, start_ms, end_ms, text) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO transcript_segments (book_id, idx, start_ms, end_ms, text, speaker_id) VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(book_id)
         .bind(seg.idx)
         .bind(seg.begin_ms)
         .bind(seg.end_ms)
         .bind(&seg.text)
+        .bind(seg.speaker_id)
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
@@ -592,7 +596,7 @@ pub async fn transcribe_media(
             if s.text.is_empty() {
                 continue;
             }
-            out.push(Segment { idx: out.len() as i64, begin_ms: s.begin_ms, end_ms: s.end_ms, text: s.text });
+            out.push(Segment { idx: out.len() as i64, begin_ms: s.begin_ms, end_ms: s.end_ms, text: s.text, speaker_id: None });
         }
         // 只有真调了 ASR 才需段间停顿（避开实时接口频率保护）；全缓存命中的重试无需空等
         if billed && i + 1 < total {
@@ -650,6 +654,270 @@ fn save_chunk_cache(path: &Path, start: usize, end: usize, sents: &[CachedSent])
     if let Ok(s) = serde_json::to_string(&c) {
         let _ = std::fs::write(path, s);
     }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// 播客远端转写（BEV-250）：下载音频 + paraformer-v2 录音文件识别异步 API（带说话人分离）。
+//
+// 与本地实时链路（transcribe_media）的根本差异：
+//   - 音频在远端 → 先下载到本地（reqwest 跟随 302，供点句跳播 / 离线）。
+//   - ASR 用「录音文件识别」异步 HTTP（提交 task → 轮询 → 取结果 JSON），整文件一把过，
+//     无需本地切片/流式；**支持 diarization**（realtime 系列不支持）→ 逐句带 speaker_id。
+//   - 喂 ASR 用「下载时重定向后的最终直链」，规避 Fireside 302 在服务端取数侧的不确定性。
+// ════════════════════════════════════════════════════════════════════════════
+
+const ASR_SUBMIT_URL: &str =
+    "https://dashscope.aliyuncs.com/api/v1/services/audio/asr/transcription";
+const ASR_TASK_URL: &str = "https://dashscope.aliyuncs.com/api/v1/tasks/";
+const REMOTE_MODEL: &str = "paraformer-v2";
+const POLL_INTERVAL_SEC: u64 = 3;
+const POLL_MAX_TRIES: u32 = 400; // 3s × 400 ≈ 20 分钟兜底（diarization 建议 ≤2h 音频）
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteTranscribeInput {
+    pub book_id: String,
+    pub audio_url: String,
+    pub key: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteTranscribeOutput {
+    pub segments: Vec<Segment>,
+    /// 下载到本地的音频路径——前端据此 patch book.media_path，供点句跳播 / 离线播放。
+    pub media_path: String,
+}
+
+/// 下载音频到工作目录（命中已下载文件则跳过）。返回 (本地路径, 重定向后的最终 URL)。
+async fn download_audio(
+    client: &reqwest::Client,
+    url: &str,
+    dir: &Path,
+) -> Result<(PathBuf, String), String> {
+    let ext = url
+        .split('?')
+        .next()
+        .and_then(|u| u.rsplit('.').next())
+        .filter(|e| e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or("audio")
+        .to_string();
+    let out = dir.join(format!("audio.{ext}"));
+    // 已下载（非空）→ 跳过下载；最终 URL 退回原始 URL（DashScope 取数侧会跟随重定向）
+    if out.exists() && std::fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false) {
+        return Ok((out, url.to_string()));
+    }
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("下载音频失败: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("下载音频失败：HTTP {}", resp.status().as_u16()));
+    }
+    let final_url = resp.url().to_string();
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("读取音频流失败: {e}"))?;
+    std::fs::write(&out, &bytes).map_err(|e| format!("写入音频失败: {e}"))?;
+    Ok((out, final_url))
+}
+
+/// 提交录音文件识别异步任务（diarization 开），返回 task_id。
+async fn submit_task(client: &reqwest::Client, key: &str, audio_url: &str) -> Result<String, String> {
+    let body = json!({
+        "model": REMOTE_MODEL,
+        "input": { "file_urls": [audio_url] },
+        "parameters": {
+            // 单声道选取（diarization 仅支持单声道）+ 开说话人分离 + 句级时间戳对齐
+            "channel_id": [0],
+            "diarization_enabled": true,
+            "timestamp_alignment_enabled": true,
+            "language_hints": ["zh", "en"]
+        }
+    });
+    let resp = client
+        .post(ASR_SUBMIT_URL)
+        .header("Authorization", format!("Bearer {key}"))
+        .header("X-DashScope-Async", "enable")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("提交转写任务失败: {e}"))?;
+    let status = resp.status().as_u16();
+    let v: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("提交转写任务返回非法 JSON: {e}"))?;
+    if status == 401 || status == 403 {
+        return Err(format!(
+            "{AUTH_FAIL_TAG} 百炼 API Key 无效或未授权（HTTP {status}）。请在「API 设置」核对填的是百炼/DashScope 的 Key 且已开通服务。"
+        ));
+    }
+    v["output"]["task_id"]
+        .as_str()
+        .map(|s| s.to_string())
+        .ok_or_else(|| format!("提交转写任务失败：{}", v["message"].as_str().unwrap_or("无 task_id")))
+}
+
+/// 轮询任务直到 SUCCEEDED / FAILED（或超时）。返回成功时的完整响应 JSON。
+async fn poll_task(
+    client: &reqwest::Client,
+    key: &str,
+    task_id: &str,
+    app: &AppHandle,
+    book_id: &str,
+) -> Result<serde_json::Value, String> {
+    for _ in 0..POLL_MAX_TRIES {
+        let resp = client
+            .get(format!("{ASR_TASK_URL}{task_id}"))
+            .header("Authorization", format!("Bearer {key}"))
+            .send()
+            .await
+            .map_err(|e| format!("查询转写任务失败: {e}"))?;
+        let v: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("查询转写任务返回非法 JSON: {e}"))?;
+        match v["output"]["task_status"].as_str() {
+            Some("SUCCEEDED") => return Ok(v),
+            Some("FAILED") => {
+                return Err(format!(
+                    "转写任务失败: {}",
+                    v["output"]["message"].as_str().unwrap_or("FAILED")
+                ))
+            }
+            _ => {
+                let _ = app.emit(
+                    "transcribe-progress",
+                    json!({ "phase": "asr_polling", "bookId": book_id }),
+                );
+                tokio::time::sleep(Duration::from_secs(POLL_INTERVAL_SEC)).await;
+            }
+        }
+    }
+    Err("转写超时：任务长时间未完成，请稍后重试".to_string())
+}
+
+/// 拉取并解析转写结果 JSON（transcription_url 指向的文件）→ 逐句 Segment（含 speaker_id）。
+async fn fetch_transcription(client: &reqwest::Client, url: &str) -> Result<Vec<Segment>, String> {
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("下载转写结果失败: {e}"))?;
+    let v: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("转写结果非法 JSON: {e}"))?;
+    let mut out: Vec<Segment> = Vec::new();
+    if let Some(transcripts) = v["transcripts"].as_array() {
+        for t in transcripts {
+            if let Some(sents) = t["sentences"].as_array() {
+                for s in sents {
+                    let text = s["text"].as_str().unwrap_or("").trim().to_string();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    out.push(Segment {
+                        idx: out.len() as i64,
+                        begin_ms: s["begin_time"].as_i64().unwrap_or(0),
+                        end_ms: s["end_time"].as_i64().unwrap_or(0),
+                        text,
+                        speaker_id: s["speaker_id"].as_i64(),
+                    });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn transcribe_remote(
+    app: AppHandle,
+    db_instances: State<'_, DbInstances>,
+    inflight: State<'_, TranscribeInFlight>,
+    input: RemoteTranscribeInput,
+) -> Result<RemoteTranscribeOutput, String> {
+    let RemoteTranscribeInput { book_id, audio_url, key } = input;
+    if key.trim().is_empty() {
+        return Err("未配置阿里云百炼 API Key，请在设置中填写".to_string());
+    }
+
+    // 指纹基于音频 URL（远端无本地文件元数据可取）
+    let fp = {
+        let mut h = Sha1::new();
+        h.update(audio_url.as_bytes());
+        let o = h.finalize();
+        o.iter().map(|b| format!("{:02x}", b)).collect::<String>()[..16].to_string()
+    };
+
+    // 「在飞」去重 + RAII guard 兜底释放（同 transcribe_media）
+    let inflight_set = inflight.0.clone();
+    {
+        let mut set = inflight_set.lock().map_err(|_| "转写在飞锁异常".to_string())?;
+        if !set.insert(fp.clone()) {
+            return Err("该播客正在转写中，请等当前任务完成后再试".to_string());
+        }
+    }
+    struct InFlightGuard {
+        set: Arc<Mutex<HashSet<String>>>,
+        fp: String,
+    }
+    impl Drop for InFlightGuard {
+        fn drop(&mut self) {
+            if let Ok(mut s) = self.set.lock() {
+                s.remove(&self.fp);
+            }
+        }
+    }
+    let _inflight_guard = InFlightGuard { set: inflight_set, fp: fp.clone() };
+
+    let dir = work_dir(&app, &fp)?;
+    let cache_file = dir.join("transcript.json");
+
+    let client = reqwest::Client::builder()
+        .user_agent("reading-sby/0.1")
+        .build()
+        .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
+
+    // ① 下载音频（命中已下载文件跳过）→ 本地路径 + 重定向后的最终直链
+    let _ = app.emit("transcribe-progress", json!({ "phase": "download", "bookId": book_id }));
+    let (media_file, final_url) = download_audio(&client, &audio_url, &dir).await?;
+    let media_path = media_file.to_string_lossy().to_string();
+
+    // ② 命中转写缓存：秒返回（不调 ASR、无新计费），仍按当前 book_id 落库
+    if let Some(cached) = load_cache(&cache_file) {
+        let _ = app.emit("transcribe-progress", json!({ "phase": "cache_hit", "bookId": book_id, "sentences": cached.len() }));
+        write_segments(&db_instances, &book_id, &cached).await?;
+        let _ = app.emit("transcribe-progress", json!({ "phase": "done", "bookId": book_id, "sentences": cached.len(), "cached": true }));
+        return Ok(RemoteTranscribeOutput { segments: cached, media_path });
+    }
+
+    // ③ 提交异步任务 → 轮询 → 取结果（喂最终直链）
+    let _ = app.emit("transcribe-progress", json!({ "phase": "asr", "bookId": book_id }));
+    let task_id = submit_task(&client, &key, &final_url).await?;
+    let result = poll_task(&client, &key, &task_id, &app, &book_id).await?;
+
+    let trans_url = result["output"]["results"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|r| r["transcription_url"].as_str())
+        .ok_or("转写结果缺少 transcription_url（该单集可能无法识别）")?;
+    let segments = fetch_transcription(&client, trans_url).await?;
+    if segments.is_empty() {
+        return Err("转写返回 0 句，请确认音频里有语音内容".to_string());
+    }
+
+    // ④ 缓存 + 写库（失败前不写库 → 不残留半成品）
+    save_cache(&cache_file, &segments);
+    let _ = app.emit("transcribe-progress", json!({ "phase": "writing", "bookId": book_id, "sentences": segments.len() }));
+    write_segments(&db_instances, &book_id, &segments).await?;
+    let _ = app.emit("transcribe-progress", json!({ "phase": "done", "bookId": book_id, "sentences": segments.len(), "cached": false }));
+
+    Ok(RemoteTranscribeOutput { segments, media_path })
 }
 
 // ── 单元测试：切片逻辑（纯本地、可离线验证）─────────────────────────────────────

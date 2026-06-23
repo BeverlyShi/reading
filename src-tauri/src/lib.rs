@@ -977,6 +977,7 @@ pub fn run() {
             zhihu_fetch_run,
             zhihu_fetch_close,
             transcribe::transcribe_media,
+            transcribe::transcribe_remote,
             transcribe::write_transcript_cleanup,
             transcribe::allow_media_file
         ])

@@ -54,6 +54,34 @@ describe('groupIntoBlocks · 时间块分组', () => {
   });
 });
 
+describe('groupIntoBlocks · 说话人分段（BEV-250 diarization）', () => {
+  const segS = (idx: number, text: string, paragraph: number | null, speakerId: number | null) =>
+    ({ idx, startMs: idx * 1000, endMs: idx * 1000 + 900, text, paragraph, cleanText: null, speakerId });
+
+  it('说话人切换处强制断块（即便同一 paragraph）', () => {
+    const blocks = groupIntoBlocks([
+      segS(0, '你好', 0, 0),
+      segS(1, '我先说', 0, 0),
+      segS(2, '好的我接着', 0, 1), // 同段但换人 → 必须断块
+    ]);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toMatchObject({ text: '你好我先说', speakerId: 0 });
+    expect(blocks[1]).toMatchObject({ text: '好的我接着', speakerId: 1 });
+  });
+
+  it('同说话人同段 → 仍合并，块携带 speakerId', () => {
+    const blocks = groupIntoBlocks([segS(0, 'A', 0, 1), segS(1, 'B', 0, 1)]);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ text: 'AB', speakerId: 1 });
+  });
+
+  it('speaker_id 全 null（本地文件链路）→ 退化为原 paragraph 分块，speakerId=null', () => {
+    const blocks = groupIntoBlocks([segS(0, 'A', 0, null), segS(1, 'B', 0, null)]);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ text: 'AB', speakerId: null });
+  });
+});
+
 describe('formatTimecode', () => {
   it('毫秒 → mm:ss', () => {
     expect(formatTimecode(0)).toBe('00:00');
