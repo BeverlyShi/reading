@@ -369,6 +369,31 @@ export async function loadCanvas(bookId: string): Promise<CanvasData> {
   return loadScope({ kind: 'book', id: bookId });
 }
 
+/**
+ * 取镜头标题（BEV-251 主题根节点名）：
+ * - project 镜头 → 项目名（projects.name）
+ * - book 镜头 → 该书所属主题名（books.topic_id → topics.name）；未归类则回退书名（books.title）
+ * 取不到一律回退空串（调用方再兜底）。
+ */
+export async function getScopeTitle(scope: CanvasScope): Promise<string> {
+  if (!isTauri()) return '';
+  try {
+    const db = await getDb();
+    if (scope.kind === 'project') {
+      const rows = await db.select<Array<{ name: string }>>('SELECT name FROM projects WHERE id = ?', [scope.id]);
+      return rows[0]?.name ?? '';
+    }
+    const rows = await db.select<Array<{ name: string | null; title: string }>>(
+      'SELECT t.name AS name, b.title AS title FROM books b LEFT JOIN topics t ON t.id = b.topic_id WHERE b.id = ?',
+      [scope.id],
+    );
+    return rows[0]?.name ?? rows[0]?.title ?? '';
+  } catch (e) {
+    console.warn('[canvas] 取镜头标题失败:', e);
+    return '';
+  }
+}
+
 /** 按 id 批量载入 live 节点（去重引擎 BEV-203 用）：含 detail / 出生批次 / 合并字段。 */
 export async function loadNodesByIds(ids: string[]): Promise<CanvasNode[]> {
   if (!isTauri() || ids.length === 0) return [];
