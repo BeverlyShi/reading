@@ -1009,7 +1009,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           // 框选加入态（BEV-160）下放开，让 RF 原生多选能框中簇内子节点。
           selectable: curateMode,
           deletable: false,
-          draggable: !isTreeScope, // 本期 tree 镜头手动拖动延后
+          // BEV-251：簇内内容节点保留拖动 + 编辑（块内自由排布）；「手动拖动延后」只针对树骨架（pill/簇盒）。
         });
       }
     });
