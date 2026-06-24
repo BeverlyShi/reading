@@ -47,26 +47,33 @@ export async function searchSimilarChunks(
     return [];
   }
 
-  const queryEmbedding = await embedQuery(text, apiKey);
+  // 向量化 + 检索任一失败（代理不可用 / 网络错 / 书未向量化）→ 返回空，不抛错（honor docstring）。
+  // 让上层（对话 RAG / 关系推断）优雅降级：无检索照常进行，而非整条链路报错中断。
+  try {
+    const queryEmbedding = await embedQuery(text, apiKey);
 
-  const { results, skipped } = await invoke<SearchResultRaw>('search_similar_chunks', {
-    bookId,
-    queryEmbedding,
-    topK,
-  });
-  if (skipped > 0) {
-    console.warn(`[search] ${skipped} 条向量因损坏/维度不符被跳过`);
-  }
-  if (results.length === 0) return [];
+    const { results, skipped } = await invoke<SearchResultRaw>('search_similar_chunks', {
+      bookId,
+      queryEmbedding,
+      topK,
+    });
+    if (skipped > 0) {
+      console.warn(`[search] ${skipped} 条向量因损坏/维度不符被跳过`);
+    }
+    if (results.length === 0) return [];
 
-  // 按 chunk_id 批量取回 paragraph_chunks，再按检索 score 顺序组装（IN 不保序）
-  const chunkById = await fetchChunksById(results.map((r) => r.chunkId));
-  const hits: SemanticSearchHit[] = [];
-  for (const { chunkId, score } of results) {
-    const chunk = chunkById.get(chunkId);
-    if (chunk) hits.push({ chunk, score });
+    // 按 chunk_id 批量取回 paragraph_chunks，再按检索 score 顺序组装（IN 不保序）
+    const chunkById = await fetchChunksById(results.map((r) => r.chunkId));
+    const hits: SemanticSearchHit[] = [];
+    for (const { chunkId, score } of results) {
+      const chunk = chunkById.get(chunkId);
+      if (chunk) hits.push({ chunk, score });
+    }
+    return hits;
+  } catch (e) {
+    console.warn('[search] 语义检索失败，降级为无检索（embedding 代理是否配置？）:', e);
+    return [];
   }
-  return hits;
 }
 
 /** 按 id 批量取回 paragraph_chunks，返回 id → chunk 映射。 */
