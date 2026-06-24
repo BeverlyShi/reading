@@ -47,6 +47,11 @@ import { Button } from '@/components/ui/button';
 import { Trash2, Plus, Minus, Maximize, BoxSelect, Combine, Loader2 } from 'lucide-react';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
+import { TopicNodeComp, SourceNodeComp, ClusterTitleNodeComp, type SourceKind } from './HierarchyNodes';
+import {
+  buildCanvasTree, buildTreeLayout, sourceKeyOf,
+  TOPIC_ID, SYNTHESIS_SOURCE, srcNodeId, cluPillId, cluBoxId, type CollapseState,
+} from './canvasTree';
 import { foldMergeGroups, redirectEdgesToPrimary } from './canvasMergeView';
 import { MergeReviewPanel } from './MergeReviewPanel';
 import { PendingClusterBoxComp } from './PendingClusterBox';
@@ -57,7 +62,7 @@ import {
   computeClusterBox, estimateCollapsedSize, staggerPosition, computeAutoPlacement,
   CLUSTER_PADDING, facingSide, type ClusterBox, type HandleSide,
 } from './canvasLayout';
-import { REL_LABEL_CN, getClusterMergeImpact, getNodeSources, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type RelationshipType } from '@/services/canvasService';
+import { REL_LABEL_CN, getClusterMergeImpact, getNodeSources, getScopeTitle, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type RelationshipType } from '@/services/canvasService';
 import type { Citation } from '@/services/aiChatService';
 import { findTranscriptMsByQuote } from '@/services/transcriptReadService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
@@ -68,6 +73,10 @@ const NODE_TYPES: NodeTypes = {
   clusterGroup: ClusterGroupNodeComp as NodeTypes[string],
   canvasNode: CanvasNodeComp as NodeTypes[string],
   pendingClusterBox: PendingClusterBoxComp as NodeTypes[string],
+  // BEV-251 层级树骨架节点
+  topicNode: TopicNodeComp as NodeTypes[string],
+  sourceNode: SourceNodeComp as NodeTypes[string],
+  clusterTitleNode: ClusterTitleNodeComp as NodeTypes[string],
 };
 
 // BEV-213：连线翻边判定。facingSide / HandleSide 提到 canvasLayout 共享（画布与提炼共用）。
@@ -196,6 +205,15 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   // S3：展开的富节点 id 集合（纯前端视图态、不落库；支持多开，展开浮起不参与布局位移）
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
 
+  // BEV-251 层级树收展态（仅 project 镜头；纯前端、不落库——MVP，持久化延后）。
+  // 默认：主题/来源展开（topicCollapsed=false、collapsedSources 空），簇收起（expandedClusters 空集 = 全收起）。
+  const [topicCollapsed, setTopicCollapsed] = useState(false);
+  const [collapsedSources, setCollapsedSources] = useState<Set<string>>(new Set());
+  const [expandedClusters, setExpandedClusters] = useState<Set<string>>(new Set());
+  const toggleInSet = (s: Set<string>, key: string) => {
+    const next = new Set(s); if (next.has(key)) next.delete(key); else next.add(key); return next;
+  };
+
   const wrapperRef = useRef<HTMLDivElement>(null);
   // 给 length 全局 fitView 与 ResizeObserver 守卫用：聚焦进行中不抢镜头
   const pendingFocusRef = useRef<string | null>(null);
@@ -268,19 +286,11 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     [nodes, clusters, mergeDups, bookTitleById],
   );
 
-  // BEV-249 聚焦 dim：算出「非聚焦书」的节点 + 簇 id 集（位置不动、只变暗）。focusBookId=null 时为空集。
-  // 节点的书 = 自身锚书，缺则取所属簇的来源书/锚书；簇的书 = 锚书/来源书。跨书归纳（无书）一律视为非聚焦。
-  const dimmedIds = useMemo(() => {
-    const s = new Set<string>();
-    if (!focusBookId) return s;
-    const clusterBook = (c?: CanvasCluster) => c?.bookId ?? c?.sourceBookId ?? null;
-    for (const c of clusters) if (clusterBook(c) !== focusBookId) s.add(c.id);
-    for (const n of foldedNodes) {
-      const b = n.bookId ?? clusterBook(n.clusterId ? clusterById.get(n.clusterId) : undefined);
-      if (b !== focusBookId) s.add(n.id);
-    }
-    return s;
-  }, [focusBookId, clusters, foldedNodes, clusterById]);
+  // BEV-251：镜头标题（主题根节点名）。project→项目名；book→该书主题名/书名。scope 变化时取一次。
+  const [scopeTitle, setScopeTitle] = useState('');
+  useEffect(() => {
+    getScopeTitle(scope).then(setScopeTitle).catch(() => setScopeTitle(''));
+  }, [scope]);
 
   // BEV-204-B facet：「同一实体不同侧面」建议 → 两端节点各记一次，卡上标「另N处也讲到」
   const facetRefByNode = useMemo(() => {
@@ -392,6 +402,19 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     const recent = useCanvasStore.getState().recentClusterId;
     const clickedClusterId = node.type === 'clusterGroup' ? node.id : node.parentId ?? null;
     if (recent && clickedClusterId === recent) setDismissedNewId(recent);
+    // BEV-251：层级树骨架节点 → 收起/展开其下一层（点节点即切收展）
+    if (node.type === 'topicNode') {
+      setTopicCollapsed(v => !v);
+      return;
+    }
+    if (node.type === 'sourceNode') {
+      setCollapsedSources(prev => toggleInSet(prev, node.id.slice('src:'.length)));
+      return;
+    }
+    if (node.type === 'clusterTitleNode') {
+      setExpandedClusters(prev => toggleInSet(prev, node.id.slice('clp:'.length)));
+      return;
+    }
     if (node.type === 'clusterGroup') {
       setSelectedClusterId(node.id);
       setSelectedNodeId(null);
@@ -792,9 +815,64 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     return m;
   }, [clusters, foldedNodes]);
 
+  // ── BEV-251：层级树派生 + tidy tree 布局（book / project 两种镜头都启用）──────
+  // book 镜头自然得到单一来源（这本书）：主题 → 来源(本书) → 簇。
+  const isTreeScope = true;
+  const bookMetaById = useMemo(() => {
+    const m = new Map<string, { title: string; author: string }>();
+    for (const b of allBooks) m.set(b.id, { title: b.title, author: b.author });
+    return m;
+  }, [allBooks]);
+  const canvasTree = useMemo(() => buildCanvasTree(clusters), [clusters]);
+  // 来源色：按来源出现顺序取调色板；综合区固定石板灰。来源色向下流到其簇/内容（视觉归组）。
+  const sourceColorByKey = useMemo(() => {
+    const pal = ['#f59e0b', '#3b82f6', '#8b5cf6', '#10b981', '#ef4444', '#0ea5e9', '#d946ef', '#14b8a6'];
+    const m = new Map<string, string>();
+    canvasTree.sources.forEach((s, i) => m.set(s.key, s.key === SYNTHESIS_SOURCE ? '#64748b' : pal[i % pal.length]));
+    return m;
+  }, [canvasTree]);
+  const sourceColor = useCallback((key: string) => sourceColorByKey.get(key) ?? '#94a3b8', [sourceColorByKey]);
+  // BEV-251 聚焦改收起（取代 BEV-249 明暗）：聚焦某书 = 收起「除该书外的所有来源」。
+  // 来源 key == bookId（sourceBookId ?? bookId），故 focusBookId 直接作收起判据；未聚焦时用用户手动收起态。
+  const effectiveCollapsedSources = useMemo(
+    () => (focusBookId
+      ? new Set(canvasTree.sources.map(s => s.key).filter(k => k !== focusBookId))
+      : collapsedSources),
+    [focusBookId, canvasTree, collapsedSources],
+  );
+  const collapseState = useMemo<CollapseState>(() => ({
+    topicCollapsed,
+    collapsedSources: effectiveCollapsedSources,
+    collapsedClusters: new Set(clusters.filter(c => !expandedClusters.has(c.id)).map(c => c.id)),
+  }), [topicCollapsed, effectiveCollapsedSources, expandedClusters, clusters]);
+  const treeLayout = useMemo(
+    () => (isTreeScope
+      ? buildTreeLayout(canvasTree, collapseState, id => {
+          const b = clusterBoxes.get(id);
+          return b ? { w: b.width, h: b.height } : { w: 0, h: 0 };
+        })
+      : null),
+    [isTreeScope, canvasTree, collapseState, clusterBoxes],
+  );
+  // 折叠重定向：节点/簇 → 当前「最近可见祖先」对应的 RF 节点 id
+  const resolveVisibleId = useCallback((kind: 'node' | 'cluster', id: string): string => {
+    if (!isTreeScope) return id;
+    if (topicCollapsed) return TOPIC_ID;
+    const clusterId = kind === 'cluster' ? id : (nodeById.get(id)?.clusterId ?? null);
+    if (!clusterId) return id; // 游离/未知端点 → 原样
+    const c = clusterById.get(clusterId);
+    if (!c) return id;
+    const key = sourceKeyOf(c);
+    if (effectiveCollapsedSources.has(key)) return srcNodeId(key);
+    if (!expandedClusters.has(clusterId)) return cluPillId(clusterId);
+    return kind === 'cluster' ? clusterId : id; // 簇展开：簇线落到盒，节点线落到节点本身
+  }, [isTreeScope, topicCollapsed, effectiveCollapsedSources, expandedClusters, nodeById, clusterById]);
+
   // ── 自动摆放：新簇（仍在原点且未锁定）竖向堆叠到空位并落库 ──────────────
+  // BEV-251：project 镜头改由层级树自动布局，跳过此处的绝对坐标摆放。
   const placingRef = useRef(false);
   useEffect(() => {
+    if (isTreeScope) return;
     const hasUnplaced = clusters.some(c => !c.positionLocked && c.positionX === 0 && c.positionY === 0);
     if (!hasUnplaced || placingRef.current) return;
     placingRef.current = true;
@@ -816,17 +894,69 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const rfNodes: Node[] = useMemo(() => {
     const groups: Node[] = [];
     const children: CanvasRFNode[] = [];
+    const pills: Node[] = [];
+
+    // BEV-251：project 镜头先渲层级树骨架（主题 / 来源 / 簇标题 pill）
+    if (isTreeScope && treeLayout) {
+      const tr = treeLayout.pos.get(TOPIC_ID);
+      if (tr) pills.push({
+        id: TOPIC_ID, type: 'topicNode', draggable: false, selectable: false,
+        position: { x: tr.x, y: tr.y }, style: { width: tr.w, height: tr.h }, zIndex: 3,
+        data: { label: scopeTitle || '主题', collapsed: topicCollapsed, sourceCount: canvasTree.sources.length },
+      });
+      for (const s of canvasTree.sources) {
+        const r = treeLayout.pos.get(srcNodeId(s.key));
+        if (!r) continue;
+        const meta = s.bookId ? bookMetaById.get(s.bookId) : null;
+        pills.push({
+          id: srcNodeId(s.key), type: 'sourceNode', draggable: false, selectable: false,
+          position: { x: r.x, y: r.y }, style: { width: r.w, height: r.h }, zIndex: 3,
+          data: {
+            label: s.bookId ? (meta?.title ?? '未知来源') : '综合',
+            meta: s.bookId ? (meta?.author ?? '') : '跨来源归纳',
+            color: sourceColor(s.key), kind: 'book' as SourceKind,
+            collapsed: effectiveCollapsedSources.has(s.key), clusterCount: s.clusterIds.length,
+          },
+        });
+        if (effectiveCollapsedSources.has(s.key)) continue;
+        for (const cid of s.clusterIds) {
+          const cr = treeLayout.pos.get(cluPillId(cid));
+          if (!cr) continue;
+          pills.push({
+            id: cluPillId(cid), type: 'clusterTitleNode', draggable: false, selectable: false,
+            position: { x: cr.x, y: cr.y }, style: { width: cr.w, height: cr.h }, zIndex: 3,
+            data: {
+              label: clusterById.get(cid)?.title ?? '', color: sourceColor(s.key),
+              collapsed: !expandedClusters.has(cid),
+              nodeCount: foldedNodes.filter(n => n.clusterId === cid).length,
+              selected: selectedClusterId === cid,
+            },
+          });
+        }
+      }
+    }
 
     clusters.forEach((cluster, i) => {
       // BEV-224：成员被合并合空成 0 卡的簇不渲染盒子（成员都折叠进了别处的主卡），避免空盒残留
       if (!foldedNodes.some(n => n.clusterId === cluster.id)) return;
       const box = clusterBoxes.get(cluster.id)!;
-      const origin = staggerPosition(cluster, i);
-      // group 位置吸收 offset，使子节点绝对位置 = 簇原点 + 子节点原始相对坐标（与 minX 无关，重开不漂移）
+      // BEV-251 tree 镜头：簇收起 → 只留簇标题 pill（不渲盒/子节点）；展开 → 盒按树坐标摆放
+      let groupPos: { x: number; y: number };
+      if (isTreeScope) {
+        if (!expandedClusters.has(cluster.id)) return;
+        const tb = treeLayout?.pos.get(cluBoxId(cluster.id));
+        if (!tb) return;
+        groupPos = { x: tb.x, y: tb.y };
+      } else {
+        const origin = staggerPosition(cluster, i);
+        // group 位置吸收 offset，使子节点绝对位置 = 簇原点 + 子节点原始相对坐标（与 minX 无关，重开不漂移）
+        groupPos = { x: origin.x - box.offsetX, y: origin.y - box.offsetY };
+      }
       groups.push({
         id: cluster.id,
         type: 'clusterGroup',
-        position: { x: origin.x - box.offsetX, y: origin.y - box.offsetY },
+        position: groupPos,
+        draggable: !isTreeScope, // 本期 tree 镜头手动拖动延后
         // 选中态/高亮态由本组件 state 驱动并经 data 透传（不依赖 RF 内部选中）
         data: {
           onRequestDelete: requestDeleteCluster,
@@ -841,8 +971,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           onReadSource,
         },
         zIndex: 0, // 分层：簇底 0 < 连线 1 < 节点卡 2 < 展开卡 1000（zIndexMode=manual）
-        // BEV-249 聚焦 hide：非聚焦书的簇隐去（位置不动，fade 过渡）
-        style: { width: box.width, height: box.height, opacity: dimmedIds.has(cluster.id) ? 0 : undefined, transition: 'opacity .25s' },
+        style: { width: box.width, height: box.height },
       });
       for (const n of foldedNodes) {
         if (n.clusterId !== cluster.id) continue;
@@ -874,14 +1003,13 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             onSetMergePrimary: setMergePrimary,
             crossRef: facetRefByNode.get(n.id),
           },
-          // BEV-249 聚焦 hide：非聚焦书的节点隐去、不可点（位置不动，fade 过渡）
-          style: dimmedIds.has(n.id) ? { opacity: 0, pointerEvents: 'none', transition: 'opacity .25s' } : { transition: 'opacity .25s' },
           // 展开态浮起到所有簇之上（决策 C：basic 模式下 child z = max(zIndex, parentZ+1)）
           zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
           // 选中/删除自管（onNodeClick + 快捷键），关 RF 内部选中/删除；
           // 框选加入态（BEV-160）下放开，让 RF 原生多选能框中簇内子节点。
           selectable: curateMode,
           deletable: false,
+          // BEV-251：簇内内容节点保留拖动 + 编辑（块内自由排布）；「手动拖动延后」只针对树骨架（pill/簇盒）。
         });
       }
     });
@@ -918,8 +1046,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           onSetMergePrimary: setMergePrimary,
           crossRef: facetRefByNode.get(n.id),
         },
-        // BEV-249 聚焦 hide：非聚焦书的游离节点隐去、不可点（位置不动，fade 过渡）
-        style: dimmedIds.has(n.id) ? { opacity: 0, pointerEvents: 'none', transition: 'opacity .25s' } : { transition: 'opacity .25s' },
         zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
         selectable: true, // 仅游离节点可被框选成簇（簇/簇内子节点保持 false）
         deletable: false,
@@ -957,8 +1083,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     }
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
-    return [...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, dimmedIds, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle]);
+    return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
+  }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, canvasTree, bookMetaById, sourceColor, scopeTitle, topicCollapsed, effectiveCollapsedSources, expandedClusters, clusterById]);
 
   // BEV-213：节点/簇的绝对中心表——给「空锚点」的边在渲染时按当前位置实时算朝向边
   //（提炼边/追问边/旧边都没显式锚点 → 自动贴相邻边；有锚点的手动/翻边边则忠实保留）。
@@ -986,6 +1112,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
   // 空锚点边 → 按两端当前中心算相邻边；有锚点 → 忠实保留
   const resolveHandles = useCallback((e: { sourceHandle: string | null; targetHandle: string | null }, source: string, target: string) => {
+    // BEV-251 tree 镜头：端点可能被重定向成 pill，朝向无意义 → 交给 RF 默认路由
+    if (isTreeScope) return {};
     const sc = nodeCenterById.get(source);
     const tc = nodeCenterById.get(target);
     const facing = sc && tc;
@@ -993,11 +1121,20 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       sourceHandle: e.sourceHandle ?? (facing ? facingSide(sc!, tc!) : undefined),
       targetHandle: e.targetHandle ?? (facing ? facingSide(tc!, sc!) : undefined),
     };
-  }, [nodeCenterById]);
+  }, [nodeCenterById, isTreeScope]);
 
   const rfEdges: Edge[] = useMemo(() => {
     // BEV-224：连线随合并走——指向已折叠副卡的边重定向到主卡 + 去自环/去重复线 + 合并标签
-    const list: Edge[] = redirectEdgesToPrimary(edges, primaryByMember).map(({ edge: e, source, target, showLabel }) => {
+    let redirected = redirectEdgesToPrimary(edges, primaryByMember);
+    // BEV-251 tree 镜头：把端点再重定向到「最近可见祖先」（簇收起→簇标题/来源…），去自环 + 去重复线
+    if (isTreeScope) {
+      const seen = new Set<string>();
+      redirected = redirected
+        .map(r => ({ ...r, source: resolveVisibleId(r.edge.sourceKind, r.source), target: resolveVisibleId(r.edge.targetKind, r.target) }))
+        .filter(r => r.source !== r.target)
+        .filter(r => { const k = r.source + '>' + r.target; if (seen.has(k)) return false; seen.add(k); return true; });
+    }
+    const list: Edge[] = redirected.map(({ edge: e, source, target, showLabel }) => {
       // BEV-154：簇连线（任一端 kind=cluster）→ 中性「朴素线」：虚线、无箭头、无关系色，
       // label 仅在用户手填后显示。须先于 anchor 判定（簇线 relationshipType 也为 null）。
       if (e.sourceKind === 'cluster' || e.targetKind === 'cluster') {
@@ -1053,20 +1190,23 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         zIndex: 1,
       });
     }
-    // BEV-249 聚焦 hide：任一端点在非聚焦书 → 连线一并隐去（fade 过渡，与节点 hide 视觉一致）
-    // 注意：edge label 是独立的 HTML 元素（EdgeLabelRenderer），不继承 SVG path 的 opacity，
-    // 须单独对 labelStyle / labelBgStyle 设 opacity:0 才能一并隐去。
-    if (dimmedIds.size > 0) {
-      for (const ed of list) {
-        if (dimmedIds.has(ed.source) || dimmedIds.has(ed.target)) {
-          ed.style = { ...ed.style, opacity: 0, transition: 'opacity .25s' };
-          ed.labelStyle = { ...ed.labelStyle, opacity: 0 };
-          ed.labelBgStyle = { ...ed.labelBgStyle, opacity: 0 };
-        }
+    // BEV-251：归属树枝（主题→来源→簇标题→节点块），只读、低层、无箭头
+    if (isTreeScope && treeLayout) {
+      for (const [from, to] of treeLayout.links) {
+        const isBox = to.startsWith('box:');
+        const realTo = isBox ? to.slice(4) : to;
+        list.push({
+          id: 'tree:' + from + '>' + realTo,
+          source: from, target: realTo,
+          sourceHandle: 'r', targetHandle: isBox ? 'left' : 'l',
+          selectable: false, focusable: false, deletable: false,
+          style: { stroke: 'var(--canvas-edge)', strokeWidth: 1.6, opacity: 0.6 },
+          zIndex: 0,
+        });
       }
     }
     return list;
-  }, [edges, pendingEdge, primaryByMember, resolveHandles, dimmedIds]);
+  }, [edges, pendingEdge, primaryByMember, resolveHandles, isTreeScope, treeLayout, resolveVisibleId]);
 
   // ── 拖拽落库 ─────────────────────────────────────────────────────────────
   // BEV-213 翻边：取节点/簇的绝对中心（含簇内子节点），把背向对方的连线锚点翻到朝向边。

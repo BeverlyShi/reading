@@ -61,8 +61,11 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   const [agentOpen, setAgentOpen] = useState(true);
   // 阅读面板：打开的书 id（null = 纯画布）。单书入口进入即打开（阶段二）
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId ?? null);
-  // BEV-249 聚焦：只看某本书时画布其他书变暗（位置不动）。null = 看全部。由顶栏切换器下拉驱动。
-  const [focusBookId, setFocusBookId] = useState<string | null>(null);
+  // BEV-251 聚焦（取代 BEV-249 明暗）：聚焦某书 = 收起其他来源。null = 看全部。
+  // 初值：内容库点单本书（projectId + initialBookId）→ 进来即聚焦这本，与面包屑点书同一状态。
+  const [focusBookId, setFocusBookId] = useState<string | null>(
+    projectId && initialBookId ? initialBookId : null,
+  );
   // BEV-245：阅读面板「是否可见」与「读哪本」解耦——关掉只隐藏面板、不清空目标书，
   // 顶栏阅读开关随时收起/召回（修复单书画布关掉阅读后无法再开）。散书默认阅读优先。
   const [readerOpen, setReaderOpen] = useState<boolean>(!!initialBookId);
@@ -199,12 +202,13 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
     return Math.max(AGENT_MIN, Math.min(w, max));
   }, [readerVisible, readerWidth]);
 
-  // 画布范围（BEV-231：可由顶部切换器切换）。初始：
-  //  单书镜头/从书卡进 → book 范围（兑现 BEV-228 流程1「点书进书画布」）；深入研究进 → project 全景。
+  // 画布范围（BEV-231：可由顶部切换器切换）。初始（BEV-251 统一入口）：
+  //  有 projectId（含内容库点单本书——已 ensureBookProject）→ project 全景，并聚焦这本书（见下方 focusBookId 初值），
+  //  与「面包屑点书聚焦」同一状态；仅无 projectId 的纯散书兜底走 book 范围。
   const [canvasScope, setCanvasScope] = useState<CanvasScope>(() =>
-    isBookLens || initialBookId
-      ? { kind: 'book', id: initialBookId ?? '' }
-      : { kind: 'project', id: projectId ?? '' },
+    projectId
+      ? { kind: 'project', id: projectId }
+      : { kind: 'book', id: initialBookId ?? '' },
   );
   // BEV-249：顶栏下拉「点书」= 聚焦那本（留在主题全景、其他书变暗、位置不动），不再切到单书子画布。
   // 阅读/进原文走顶栏阅读开关与节点「看原文」，与聚焦解耦。
