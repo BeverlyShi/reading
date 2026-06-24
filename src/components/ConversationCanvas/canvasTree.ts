@@ -144,6 +144,8 @@ export const treeColX = (() => {
 export const srcNodeId = (key: string) => 'src:' + key;
 export const cluPillId = (id: string) => 'clp:' + id;
 export const cluBoxId = (id: string) => 'box:' + id;
+/** BEV-260：多级布局里每个簇只有一个节点（收起=pill / 展开=box，同位同 id）。 */
+export const cluNodeId = (id: string) => 'clu:' + id;
 
 /**
  * 左→右 tidy tree 布局。父节点竖直居中于其可见子树；子级出现在右侧列。
@@ -212,5 +214,94 @@ export function buildTreeLayout(
     pos.set(TOPIC_ID, { x: treeColX.topic, y: cy, w: TREE_SIZE.topic.w, h: TREE_SIZE.topic.h });
   }
 
+  return { pos, links };
+}
+
+// ── 多级变尺寸 tidy 布局（BEV-260 阶段1·2，方案甲）──────────────────────────────
+// 主题 → 多级簇森林。层级 = 横向列（列距随父节点实际宽度递推，pill/box 宽度不同）；
+// 纵向：父节点居中于其可见子树；父比子树高时整体下推子树（父不超出本子树带顶）。
+// 收起的簇只占一个 pill、其子树不参与布局。节点 id 统一用 cluNodeId（收起/展开同位）。
+
+interface SubBlock {
+  /** 本子树带的总高 */
+  height: number;
+  /** 本子树根节点在带内的中心 y */
+  rootCenterY: number;
+  /** 带内节点（x 为绝对列坐标，y 相对带顶） */
+  nodes: Array<{ id: string; x: number; y: number; w: number; h: number }>;
+  links: Array<[string, string]>;
+}
+
+export function buildForestLayout(
+  forest: ClusterTreeNode[],
+  collapse: CollapseState,
+  boxSizeOf: (clusterId: string) => { w: number; h: number },
+): TreeLayout {
+  const layoutSubtree = (node: ClusterTreeNode, x: number): SubBlock => {
+    const collapsed = collapse.collapsedClusters.has(node.id);
+    const sz = collapsed ? TREE_SIZE.cluster : boxSizeOf(node.id);
+    const w = sz.w, h = sz.h;
+    const id = cluNodeId(node.id);
+    const children = collapsed ? [] : node.children;
+    if (children.length === 0) {
+      return { height: h, rootCenterY: h / 2, nodes: [{ id, x, y: 0, w, h }], links: [] };
+    }
+    const childX = x + w + TREE_GAP.col;
+    const childBlocks: Array<{ block: SubBlock; offset: number; childId: string }> = [];
+    let cursor = 0;
+    for (const ch of children) {
+      const block = layoutSubtree(ch, childX);
+      childBlocks.push({ block, offset: cursor, childId: ch.id });
+      cursor += block.height + TREE_GAP.row;
+    }
+    const childrenHeight = cursor - TREE_GAP.row;
+    const first = childBlocks[0];
+    const last = childBlocks[childBlocks.length - 1];
+    const center = (first.offset + first.block.rootCenterY + last.offset + last.block.rootCenterY) / 2;
+    // 父比子树高、顶超出带顶 → 整体下推子树，保证父顶 = 带顶
+    const topShift = Math.max(0, h / 2 - center);
+    const nodeCenter = center + topShift;
+    const nodes = [{ id, x, y: nodeCenter - h / 2, w, h }];
+    const links: Array<[string, string]> = [];
+    for (const { block, offset, childId } of childBlocks) {
+      for (const n of block.nodes) nodes.push({ ...n, y: n.y + offset + topShift });
+      links.push(...block.links);
+      links.push([id, cluNodeId(childId)]);
+    }
+    const height = Math.max(childrenHeight + topShift, nodeCenter + h / 2);
+    return { height, rootCenterY: nodeCenter, nodes, links };
+  };
+
+  const pos = new Map<string, PlacedBox>();
+  const links: Array<[string, string]> = [];
+  const topicW = TREE_SIZE.topic.w, topicH = TREE_SIZE.topic.h;
+
+  if (collapse.topicCollapsed || forest.length === 0) {
+    pos.set(TOPIC_ID, { x: treeColX.topic, y: TREE_GAP.top, w: topicW, h: topicH });
+    return { pos, links };
+  }
+
+  const rootX = treeColX.topic + topicW + TREE_GAP.col;
+  const rootBlocks: Array<{ block: SubBlock; offset: number; rootId: string }> = [];
+  let cursor = 0;
+  for (const r of forest) {
+    const block = layoutSubtree(r, rootX);
+    rootBlocks.push({ block, offset: cursor, rootId: r.id });
+    cursor += block.height + TREE_GAP.row;
+  }
+  const first = rootBlocks[0];
+  const last = rootBlocks[rootBlocks.length - 1];
+  const center = (first.offset + first.block.rootCenterY + last.offset + last.block.rootCenterY) / 2;
+  const topShift = Math.max(0, topicH / 2 - center);
+  const topicCenter = center + topShift;
+
+  pos.set(TOPIC_ID, { x: treeColX.topic, y: TREE_GAP.top + topicCenter - topicH / 2, w: topicW, h: topicH });
+  for (const { block, offset, rootId } of rootBlocks) {
+    for (const n of block.nodes) {
+      pos.set(n.id, { x: n.x, y: TREE_GAP.top + n.y + offset + topShift, w: n.w, h: n.h });
+    }
+    links.push(...block.links);
+    links.push([TOPIC_ID, cluNodeId(rootId)]);
+  }
   return { pos, links };
 }

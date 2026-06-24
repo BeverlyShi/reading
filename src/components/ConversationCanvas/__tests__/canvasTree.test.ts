@@ -7,8 +7,8 @@
 import { describe, it, expect } from 'vitest';
 import type { CanvasCluster } from '@/services/canvasService';
 import {
-  buildCanvasTree, buildTreeLayout, sourceKeyOf, buildClusterForest,
-  SYNTHESIS_SOURCE, TOPIC_ID, TREE_SIZE, treeColX, srcNodeId, cluPillId, cluBoxId,
+  buildCanvasTree, buildTreeLayout, sourceKeyOf, buildClusterForest, buildForestLayout,
+  SYNTHESIS_SOURCE, TOPIC_ID, TREE_SIZE, TREE_GAP, treeColX, srcNodeId, cluPillId, cluBoxId, cluNodeId,
   type CollapseState, type ClusterTreeNode,
 } from '../canvasTree';
 
@@ -68,6 +68,68 @@ describe('buildClusterForest（BEV-260 多级簇）', () => {
   it('自引用（parent = 自己，脏数据）→ 一级，不死循环、不丢失', () => {
     const forest = buildClusterForest([cluster('self', { parentClusterId: 'self', createdAt: 1 })]);
     expect(shape(forest)).toEqual(['self']);
+  });
+});
+
+describe('buildForestLayout（BEV-260 多级变尺寸 tidy）', () => {
+  const fnode = (id: string, children: ClusterTreeNode[] = []): ClusterTreeNode => ({ id, children });
+  const collapse = (collapsedClusters: string[] = [], topicCollapsed = false): CollapseState => ({
+    topicCollapsed, collapsedSources: new Set(), collapsedClusters: new Set(collapsedClusters),
+  });
+  const bx = (w: number, h: number) => () => ({ w, h });
+  const rootX = treeColX.topic + TREE_SIZE.topic.w + TREE_GAP.col; // 0 + 210 + 92 = 302
+
+  it('单个收起根簇：主题居中于其 pill', () => {
+    const { pos, links } = buildForestLayout([fnode('A')], collapse(['A']), bx(300, 200));
+    const a = pos.get(cluNodeId('A'))!;
+    const t = pos.get(TOPIC_ID)!;
+    expect(a).toMatchObject({ x: rootX, w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h });
+    // 主题(h84)与簇 pill(h66) 垂直同心
+    expect(t.y + t.h / 2).toBe(a.y + a.h / 2);
+    expect(links).toContainEqual([TOPIC_ID, cluNodeId('A')]);
+  });
+
+  it('展开根簇 + 两个收起子簇：父盒居中于子 pill 中点，子在右一列', () => {
+    const forest = [fnode('P', [fnode('c1'), fnode('c2')])];
+    const { pos, links } = buildForestLayout(forest, collapse(['c1', 'c2']), bx(300, 200));
+    const p = pos.get(cluNodeId('P'))!;
+    const c1 = pos.get(cluNodeId('c1'))!;
+    const c2 = pos.get(cluNodeId('c2'))!;
+    // 列：父盒在 rootX，子在 父盒右 + col
+    expect(p).toMatchObject({ x: rootX, w: 300, h: 200 });
+    expect(c1.x).toBe(rootX + 300 + TREE_GAP.col);
+    expect(c2.x).toBe(c1.x);
+    // 父盒中心 = 两子中心的中点
+    expect(p.y + p.h / 2).toBe((c1.y + c1.h / 2 + c2.y + c2.h / 2) / 2);
+    // 父盒(200) 高于子块(66+22+66=154) → 子被下推、父顶不超带顶(=0)
+    expect(p.y).toBe(0);
+    expect(c1.y).toBeGreaterThan(0);
+    expect(links).toContainEqual([cluNodeId('P'), cluNodeId('c1')]);
+    expect(links).toContainEqual([cluNodeId('P'), cluNodeId('c2')]);
+  });
+
+  it('收起的簇：其子树不参与布局（不占位、无坐标）', () => {
+    const forest = [fnode('P', [fnode('child')])];
+    const { pos, links } = buildForestLayout(forest, collapse(['P', 'child']), bx(300, 200));
+    expect(pos.has(cluNodeId('P'))).toBe(true);
+    expect(pos.has(cluNodeId('child'))).toBe(false);
+    expect(links).not.toContainEqual([cluNodeId('P'), cluNodeId('child')]);
+  });
+
+  it('多级链 x 按各节点实际宽度递推', () => {
+    const forest = [fnode('L1', [fnode('L2', [fnode('L3')])])];
+    // L1/L2 展开(box 300)，L3 收起(pill 226)
+    const { pos } = buildForestLayout(forest, collapse(['L3']), bx(300, 200));
+    expect(pos.get(cluNodeId('L1'))!.x).toBe(rootX);                       // 302
+    expect(pos.get(cluNodeId('L2'))!.x).toBe(rootX + 300 + TREE_GAP.col);  // 694
+    expect(pos.get(cluNodeId('L3'))!.x).toBe(rootX + 300 + TREE_GAP.col + 300 + TREE_GAP.col); // 1086
+  });
+
+  it('主题收起：只剩主题节点，森林不参与布局', () => {
+    const forest = [fnode('A'), fnode('B')];
+    const { pos } = buildForestLayout(forest, collapse([], true), bx(300, 200));
+    expect(pos.has(TOPIC_ID)).toBe(true);
+    expect(pos.has(cluNodeId('A'))).toBe(false);
   });
 });
 
