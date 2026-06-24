@@ -14,12 +14,7 @@
 
 import { memo } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import { ChevronRight, ChevronDown, BookOpen, Headphones, FileText } from 'lucide-react';
-
-export type SourceKind = 'book' | 'podcast' | 'article';
-const SOURCE_ICON: Record<SourceKind, typeof BookOpen> = {
-  book: BookOpen, podcast: Headphones, article: FileText,
-};
+import { ChevronRight, ChevronDown } from 'lucide-react';
 
 // 只读树枝把手：左 target（收父）、右 source（发子）。视觉隐藏，仅供 RF 连线落点。
 const HANDLE_CLS = '!w-1.5 !h-1.5 !min-w-0 !min-h-0 !border-0 !bg-transparent !opacity-0';
@@ -59,7 +54,7 @@ function TopicNodeInner({ data }: NodeProps<TopicRFNode>) {
       <div title={data.label} className="mt-0.5 line-clamp-2 pl-5 text-[16px] font-bold leading-tight">{data.label || '未命名主题'}</div>
       {data.collapsed && (
         <span className="mt-1.5 ml-5 inline-block w-fit rounded-full bg-white/20 px-2 py-0.5 text-[9.5px] font-bold">
-          {data.sourceCount} 来源
+          {data.sourceCount} 个一级簇
         </span>
       )}
       <TreeHandles left={false} />
@@ -67,44 +62,6 @@ function TopicNodeInner({ data }: NodeProps<TopicRFNode>) {
   );
 }
 export const TopicNodeComp = memo(TopicNodeInner, (a, b) => a.id === b.id && a.data === b.data);
-
-// ── 来源 ──────────────────────────────────────────────────────────────────────
-export interface SourceNodeData {
-  label: string;
-  meta: string;
-  color: string;
-  kind: SourceKind;
-  collapsed: boolean;
-  clusterCount: number;
-  [key: string]: unknown;
-}
-export type SourceRFNode = Node<SourceNodeData, 'sourceNode'>;
-
-function SourceNodeInner({ data }: NodeProps<SourceRFNode>) {
-  const Icon = SOURCE_ICON[data.kind] ?? BookOpen;
-  return (
-    <div
-      className="group relative flex h-full w-full cursor-pointer flex-col justify-center rounded-xl border bg-[var(--canvas-node)] px-3 py-2.5 shadow-sm transition-shadow hover:shadow-md"
-      style={{ borderColor: 'var(--canvas-bd)', borderLeft: `5px solid ${data.color}` }}
-    >
-      <div className="flex items-center gap-2">
-        <Chevron collapsed={data.collapsed} className="text-[var(--canvas-sum)]" />
-        <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: data.color }} />
-        <span title={data.label} className="line-clamp-2 flex-1 text-[13.5px] font-semibold leading-snug text-[var(--canvas-title)]">{data.label}</span>
-      </div>
-      <div className="mt-0.5 flex items-center gap-1.5 pl-[26px] text-[10.5px] text-[var(--canvas-sum)]">
-        <span className="truncate">{data.meta}</span>
-        {data.collapsed && (
-          <span className="shrink-0 rounded-full bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[9.5px] font-bold text-[var(--canvas-chip-tx)]">
-            {data.clusterCount} 簇
-          </span>
-        )}
-      </div>
-      <TreeHandles />
-    </div>
-  );
-}
-export const SourceNodeComp = memo(SourceNodeInner, (a, b) => a.id === b.id && a.data === b.data);
 
 // ── 簇标题 ────────────────────────────────────────────────────────────────────
 export interface ClusterTitleNodeData {

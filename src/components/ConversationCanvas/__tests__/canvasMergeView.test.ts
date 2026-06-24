@@ -36,7 +36,7 @@ const node = (
 
 const cluster = (id: string, createdAt: number, sourceBookId: string | null = 'b'): CanvasCluster => ({
   id, bookId: 'b', projectId: null, sourceBookId, sourceMessageId: null, sourceQuote: null,
-  title: null, clusterSource: 'ai', positionX: 0, positionY: 0, positionLocked: false, createdAt,
+  title: null, clusterSource: 'ai', parentClusterId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt,
 });
 
 describe('buildBatchOrdinals', () => {

@@ -83,6 +83,9 @@ export interface CanvasCluster {
   title: string | null;
   /** 簇来源（BEV-152）：'ai' 提炼簇 / 'user' 框选自建簇 */
   clusterSource: EntitySource;
+  /** 父簇（BEV-259 / BEV-260 多级簇）：null = 一级簇；level 由深度派生、不落库。
+   *  指向已删簇视为悬空，建树时按一级处理（容错）。 */
+  parentClusterId: string | null;
   positionX: number;
   positionY: number;
   positionLocked: boolean;
@@ -158,6 +161,7 @@ interface ClusterRow {
   source_book_id: string | null;
   source_message_id: string | null; source_quote: string | null;
   title: string | null; cluster_source: string | null;
+  parent_cluster_id: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface NodeRow {
@@ -185,6 +189,7 @@ const toCluster = (r: ClusterRow): CanvasCluster => ({
   sourceBookId: r.source_book_id,
   sourceMessageId: r.source_message_id, sourceQuote: r.source_quote,
   title: r.title, clusterSource: toEntitySource(r.cluster_source),
+  parentClusterId: r.parent_cluster_id,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const VALID_ROLES: NodeRole[] = ['concept', 'point'];
@@ -405,22 +410,12 @@ export async function loadNodesByIds(ids: string[]): Promise<CanvasNode[]> {
   return rows.map(toNode);
 }
 
-/** 载入一本书的全部 live 概念节点（去重召回池 BEV-203 用；排除内容节点）。 */
-export async function loadBookConceptNodes(bookId: string): Promise<CanvasNode[]> {
+/** 载入某个簇的全部 live 概念节点（BEV-261 簇级去重·局部去重池；排除内容节点）。 */
+export async function loadClusterNodes(clusterId: string): Promise<CanvasNode[]> {
   if (!isTauri()) return [];
   const db = await getDb();
   const rows = await db.select<NodeRow[]>(
-    `SELECT * FROM canvas_nodes WHERE book_id = ? AND is_deleted = 0 AND node_type != 'content'`, [bookId],
-  );
-  return rows.map(toNode);
-}
-
-/** 载入一个项目（主题综合区）的全部 live 概念节点（去重召回池 BEV-207 用；排除内容节点）。 */
-export async function loadProjectConceptNodes(projectId: string): Promise<CanvasNode[]> {
-  if (!isTauri()) return [];
-  const db = await getDb();
-  const rows = await db.select<NodeRow[]>(
-    `SELECT * FROM canvas_nodes WHERE project_id = ? AND is_deleted = 0 AND node_type != 'content'`, [projectId],
+    `SELECT * FROM canvas_nodes WHERE cluster_id = ? AND is_deleted = 0 AND node_type != 'content'`, [clusterId],
   );
   return rows.map(toNode);
 }
@@ -762,10 +757,10 @@ export async function insertCluster(
   await execWithRetry(
     db,
     `INSERT INTO canvas_clusters
-       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, parent_cluster_id, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [cluster.id, cluster.bookId, cluster.projectId, cluster.sourceBookId, cluster.sourceMessageId, cluster.sourceQuote,
-     cluster.title, cluster.clusterSource,
+     cluster.title, cluster.clusterSource, cluster.parentClusterId,
      cluster.positionX, cluster.positionY, cluster.positionLocked ? 1 : 0, cluster.createdAt],
   );
   for (const n of nodes) {
@@ -795,6 +790,17 @@ export async function updateClusterTitle(clusterId: string, title: string): Prom
     db,
     `UPDATE canvas_clusters SET title = ? WHERE id = ?`,
     [t.length ? t : null, clusterId],
+  );
+}
+
+/** 改簇父簇（BEV-261 child_of / reparent）：落库。null = 一级簇。 */
+export async function updateClusterParent(clusterId: string, parentId: string | null): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_clusters SET parent_cluster_id = ? WHERE id = ?`,
+    [parentId, clusterId],
   );
 }
 

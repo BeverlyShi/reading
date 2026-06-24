@@ -28,7 +28,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { extractLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
-import { runDedupForNodes } from '@/services/canvasDedupService';
+import { reprOf, recallClusterCandidates, classifyCluster, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
 import { toast } from 'sonner';
 import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
@@ -79,10 +79,13 @@ function injectCitationMarkers(body: string, citations: Citation[] | undefined):
 // BEV-174：提炼即落地——取消对话内「试衣间草图」，提炼结果直接进画布。
 // 一次「撤销此次」所需的内存快照（单槽，仅记最近一次提炼）：
 // replaced 非空 = 这次提炼覆盖了同源消息的旧簇，撤销时把旧簇连节点带边复原；为空则撤销即净删新簇。
+type ClusterSnapshot = { cluster: CanvasCluster; nodes: CanvasNode[]; edges: CanvasEdge[] };
 interface ExtractUndo {
   messageId: string;
   newClusterId: string;
-  replaced: { cluster: CanvasCluster; nodes: CanvasNode[]; edges: CanvasEdge[] } | null;
+  replaced: ClusterSnapshot | null;
+  // BEV-262 same_as：候选被并入了 target（候选簇已删）→ 存 target/候选并前快照，撤销时整体还原
+  merge?: { targetClusterId: string; targetBefore: ClusterSnapshot; candidateBefore: ClusterSnapshot } | null;
 }
 
 // S5 BEV-132：追问回答提炼时，新簇落在锚点节点正下方的竖向间距
@@ -118,7 +121,6 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
 
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const loadScope = useCanvasStore(s => s.loadScope);
-  const undoAutoMerge = useCanvasStore(s => s.undoAutoMerge);
   const beginDedup = useCanvasStore(s => s.beginDedup);
   const endDedup = useCanvasStore(s => s.endDedup);
   const addCluster = useCanvasStore(s => s.addCluster);
@@ -357,6 +359,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       sourceQuote: message.content.slice(0, 500),
       title: final.title?.trim() || null, // 簇主题：QA 对提炼所得（BEV-153）；空则未命名
       clusterSource: 'ai',     // 提炼簇恒为 AI 来源
+      parentClusterId: null,   // BEV-260：乐观落地恒为一级簇，BEV-262 簇级去重判定后再 reparent
       positionX: placeNear ? anchorCluster!.positionX + anchorNode!.positionX : 0,
       positionY: placeNear ? anchorCluster!.positionY + anchorNode!.positionY + ANCHOR_CHILD_GAP_Y : 0,
       positionLocked: placeNear,
@@ -426,7 +429,46 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     }
     setExtractedIds(prev => new Set(prev).add(message.id));
     setExtractUndo({ messageId: message.id, newClusterId: clusterId, replaced });
+    return clusterId;
   }, [bookCtx.bookId, canvasScope, addCluster, addEdge, removeCluster]);
+
+  // BEV-262 簇级去重：候选已乐观落地为顶级簇后异步判定落位（independent 留 / child_of 反挂 / same_as 并入）。
+  const placeCandidateCluster = useCallback(async (messageId: string, candidateId: string) => {
+    const reload = async () => { if (canvasScope) await loadScope(canvasScope); else await loadCanvas(book.id); };
+    const snapshot = (st: ReturnType<typeof useCanvasStore.getState>, cid: string): ClusterSnapshot => {
+      const cluster = st.clusters.find(c => c.id === cid)!;
+      const nodes = st.nodes.filter(n => n.clusterId === cid);
+      const nodeIds = new Set(nodes.map(n => n.id));
+      const hit = (kind: CanvasEdge['sourceKind'], idv: string) =>
+        (kind === 'node' && nodeIds.has(idv)) || (kind === 'cluster' && idv === cid);
+      const edges = st.edges.filter(e => hit(e.sourceKind, e.sourceNodeId) || hit(e.targetKind, e.targetNodeId));
+      return { cluster, nodes, edges };
+    };
+    const st = useCanvasStore.getState();
+    const cand = st.clusters.find(c => c.id === candidateId);
+    if (!cand) return;
+    const candRepr = reprOf(cand, st.nodes);
+    const pool = st.clusters.filter(c => c.id !== candidateId).map(c => reprOf(c, st.nodes));
+    const recalled = recallClusterCandidates(candRepr, pool);
+    const verdict = await classifyCluster(candRepr, recalled);
+    if (verdict.kind === 'independent') return; // 留在顶级，无动作
+    const target = st.clusters.find(c => c.id === verdict.clusterId);
+    if (!target) return;
+    const tTitle = target.title?.trim() || '未命名';
+    if (verdict.kind === 'child_of') {
+      await reparentCluster(candidateId, target.id);
+      await reload();
+      toast(`已作为「${tTitle}」的子簇`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
+    } else { // same_as
+      const targetBefore = snapshot(st, target.id);
+      const candidateBefore = snapshot(st, candidateId);
+      await mergeClusterInto(target.id, candidateId);
+      await reload();
+      setExtractUndo(prev => (prev && prev.newClusterId === candidateId && prev.messageId === messageId
+        ? { ...prev, merge: { targetClusterId: target.id, targetBefore, candidateBefore } } : prev));
+      toast(`已并入「${tTitle}」`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
+    }
+  }, [canvasScope, loadScope, loadCanvas, book.id]);
 
   // 提炼入口：直接抽取并落地（同一时间只允许一条），全程在来源回答的状态行展示进度
   const handleExtract = useCallback(async (message: AIChatMessage) => {
@@ -443,29 +485,12 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
         setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的逻辑结构' });
         return;
       }
-      await landGraph(message, g, anchor);
-      // BEV-203-A：提炼落库后**异步**跑去重（卡片已落画布，全程不挡提炼）。
-      // 静默合并即时落地后刷新画布；待确认 / 标记建议写入建议表，留给 BEV-204 渲染。
-      const newNodeIds = g.nodes.map(n => n.id);
-      // BEV-207：去重开始 → 画布顶部出「正在识别重复…」状态条；结束（含失败）必关。
+      const newClusterId = await landGraph(message, g, anchor);
+      // BEV-262：候选乐观落地后异步跑簇级去重（independent 留 / child_of 反挂 / same_as 并入），不挡提炼。
+      // 顶部「正在识别重复…」状态条由 beginDedup/endDedup 计数驱动。
       beginDedup();
-      void runDedupForNodes(newNodeIds)
-        .then(o => {
-          // BEV-224：静默合并 / 待确认 / 标记侧面 任一有产出都要刷新画布——否则待确认评审面板
-          // 与卡上「另N处」角标不会即时出现（旧逻辑只在静默合并时刷新，是缺口）。
-          if (o.silentMerged > 0 || o.pending > 0 || o.marked > 0) {
-            if (canvasScope) void loadScope(canvasScope); else void loadCanvas(book.id);
-          }
-          // BEV-204-B「静默 ≠ 隐形」：每处静默合并冒一条可撤销提示（BEV-207：从顶部弹出）
-          for (const m of o.autoMerges) {
-            toast(`「${m.label}」已自动合并`, { position: 'top-center', action: { label: '撤销', onClick: () => { void undoAutoMerge(m.suggestionId); } } });
-          }
-          // BEV-224：待确认合并不静默落地 → 冒一条 toast 引导到顶部「疑似重复待确认」评审面板
-          if (o.pending > 0) {
-            toast(`发现 ${o.pending} 处疑似重复，待你确认`, { position: 'top-center' });
-          }
-        })
-        .catch(e => console.warn('[ChatPanel] 去重失败（不影响提炼）:', e))
+      void placeCandidateCluster(message.id, newClusterId)
+        .catch(e => console.warn('[ChatPanel] 簇级去重失败（不影响提炼）:', e))
         .finally(() => endDedup());
     } catch (err) {
       console.error('[ChatPanel] 提炼失败:', err);
@@ -474,7 +499,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       setLandingMessageId(null);
       setLandingProgress(null);
     }
-  }, [landingMessageId, bookCtx, landGraph, canvasScope, loadScope, loadCanvas, book.id, undoAutoMerge]);
+  }, [landingMessageId, bookCtx, landGraph, beginDedup, endDedup, placeCandidateCluster]);
 
   // ── BEV-165 P0：重新提炼覆盖前确认 ──────────────────────────────────────────
   // 提炼入口（按钮触发）：该回答对应的簇里若有「用户手动添加 / 修改」的节点，重新提炼应用时
@@ -502,6 +527,15 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     if (!token) return;
     setExtractUndo(null);
     try {
+      if (token.merge) {
+        // BEV-262 same_as 还原：候选已并入 target（候选簇已删）→ 删当前 target（含并入+合并结果），
+        // 重建 target 并前 + 候选并前两份快照，整体回到这次提炼之前。
+        await removeCluster(token.merge.targetClusterId);
+        await addCluster(token.merge.targetBefore.cluster, token.merge.targetBefore.nodes, token.merge.targetBefore.edges, { markRecent: false });
+        await addCluster(token.merge.candidateBefore.cluster, token.merge.candidateBefore.nodes, token.merge.candidateBefore.edges, { markRecent: false });
+        setExtractedIds(prev => { const next = new Set(prev); next.delete(token.messageId); return next; });
+        return;
+      }
       await removeCluster(token.newClusterId);
       if (token.replaced) {
         // 这次提炼覆盖了旧簇 → 复原旧簇（连节点带边）；复原的旧簇不再标「新」

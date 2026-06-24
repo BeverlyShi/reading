@@ -8,7 +8,7 @@
 
 import { memo } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import { Trash2, BookOpen } from 'lucide-react';
+import { Trash2, BookOpen, ChevronDown } from 'lucide-react';
 import { EditableText } from './CanvasNode';
 
 // 簇连线手柄（BEV-154 → BEV-213 四边）：四条边各一个，与概念卡手感统一。始终在 DOM 中
@@ -39,6 +39,8 @@ export interface ClusterGroupData {
   sourceBookId?: string | null;
   /** 点「阅读这本」→ 切到该来源书阅读（AC2 ①） */
   onReadSource?: (bookId: string) => void;
+  /** BEV-260：层级树镜头下，点头部箭头收起本簇（box → 标题 pill）。非树镜头不传。 */
+  onToggleCollapse?: (clusterId: string) => void;
   [key: string]: unknown;
 }
 export type ClusterGroupRFNode = Node<ClusterGroupData, 'clusterGroup'>;
@@ -74,8 +76,21 @@ function ClusterGroupNodeCompInner({ id, data }: NodeProps<ClusterGroupRFNode>) 
         </span>
       )}
 
-      {/* 簇主题标题（BEV-153）：左上角，双击就地改名；留出右上角删除入口的位置 */}
-      <div className="absolute left-3 right-9 top-1.5 text-[12px] font-semibold leading-snug">
+      {/* BEV-260：收起箭头（树镜头）——把展开的簇框收回标题 pill，与 pill 上的箭头同位同向 */}
+      {data.onToggleCollapse && (
+        <button
+          type="button"
+          onClick={e => { e.stopPropagation(); data.onToggleCollapse!(id); }}
+          className="nodrag nopan absolute left-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-md text-[var(--canvas-sum)] transition-colors hover:bg-background/70"
+          title="收起该簇"
+          aria-label="收起该簇"
+        >
+          <ChevronDown className="h-3.5 w-3.5" />
+        </button>
+      )}
+
+      {/* 簇主题标题（BEV-153）：左上角，双击就地改名；留出左侧收起 + 右上角删除入口的位置 */}
+      <div className={(data.onToggleCollapse ? 'left-8' : 'left-3') + ' absolute right-9 top-1.5 text-[12px] font-semibold leading-snug'}>
         <EditableText
           value={data.title ?? ''}
           placeholder="未命名主题"
