@@ -28,7 +28,6 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { extractLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
-import { runDedupForNodes } from '@/services/canvasDedupService';
 import { reprOf, recallClusterCandidates, classifyCluster, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
 import { toast } from 'sonner';
 import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources } from '@/services/canvasService';
@@ -89,9 +88,6 @@ interface ExtractUndo {
   merge?: { targetClusterId: string; targetBefore: ClusterSnapshot; candidateBefore: ClusterSnapshot } | null;
 }
 
-// BEV-262 簇级去重灰度开关：开 = 提炼后跑簇级去重（独立/子/并入）；关 = 旧的全局节点去重。
-const CLUSTER_DEDUP_ON = true;
-
 // S5 BEV-132：追问回答提炼时，新簇落在锚点节点正下方的竖向间距
 const ANCHOR_CHILD_GAP_Y = 220;
 
@@ -125,7 +121,6 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
 
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const loadScope = useCanvasStore(s => s.loadScope);
-  const undoAutoMerge = useCanvasStore(s => s.undoAutoMerge);
   const beginDedup = useCanvasStore(s => s.beginDedup);
   const endDedup = useCanvasStore(s => s.endDedup);
   const addCluster = useCanvasStore(s => s.addCluster);
@@ -491,34 +486,11 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
         return;
       }
       const newClusterId = await landGraph(message, g, anchor);
-      // BEV-207：去重开始 → 画布顶部出「正在识别重复…」状态条；结束（含失败）必关。
+      // BEV-262：候选乐观落地后异步跑簇级去重（independent 留 / child_of 反挂 / same_as 并入），不挡提炼。
+      // 顶部「正在识别重复…」状态条由 beginDedup/endDedup 计数驱动。
       beginDedup();
-      if (CLUSTER_DEDUP_ON) {
-        // BEV-262：候选乐观落地后，异步跑**簇级**去重（independent 留 / child_of 反挂 / same_as 并入），不挡提炼。
-        void placeCandidateCluster(message.id, newClusterId)
-          .catch(e => console.warn('[ChatPanel] 簇级去重失败（不影响提炼）:', e))
-          .finally(() => endDedup());
-        return;
-      }
-      // ── 灰度关：旧的全局节点去重（阶段4 删除前的回退路径）──
-      const newNodeIds = g.nodes.map(n => n.id);
-      void runDedupForNodes(newNodeIds)
-        .then(o => {
-          // BEV-224：静默合并 / 待确认 / 标记侧面 任一有产出都要刷新画布——否则待确认评审面板
-          // 与卡上「另N处」角标不会即时出现（旧逻辑只在静默合并时刷新，是缺口）。
-          if (o.silentMerged > 0 || o.pending > 0 || o.marked > 0) {
-            if (canvasScope) void loadScope(canvasScope); else void loadCanvas(book.id);
-          }
-          // BEV-204-B「静默 ≠ 隐形」：每处静默合并冒一条可撤销提示（BEV-207：从顶部弹出）
-          for (const m of o.autoMerges) {
-            toast(`「${m.label}」已自动合并`, { position: 'top-center', action: { label: '撤销', onClick: () => { void undoAutoMerge(m.suggestionId); } } });
-          }
-          // BEV-224：待确认合并不静默落地 → 冒一条 toast 引导到顶部「疑似重复待确认」评审面板
-          if (o.pending > 0) {
-            toast(`发现 ${o.pending} 处疑似重复，待你确认`, { position: 'top-center' });
-          }
-        })
-        .catch(e => console.warn('[ChatPanel] 去重失败（不影响提炼）:', e))
+      void placeCandidateCluster(message.id, newClusterId)
+        .catch(e => console.warn('[ChatPanel] 簇级去重失败（不影响提炼）:', e))
         .finally(() => endDedup());
     } catch (err) {
       console.error('[ChatPanel] 提炼失败:', err);
@@ -527,7 +499,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       setLandingMessageId(null);
       setLandingProgress(null);
     }
-  }, [landingMessageId, bookCtx, landGraph, canvasScope, loadScope, loadCanvas, book.id, undoAutoMerge, placeCandidateCluster]);
+  }, [landingMessageId, bookCtx, landGraph, beginDedup, endDedup, placeCandidateCluster]);
 
   // ── BEV-165 P0：重新提炼覆盖前确认 ──────────────────────────────────────────
   // 提炼入口（按钮触发）：该回答对应的簇里若有「用户手动添加 / 修改」的节点，重新提炼应用时
