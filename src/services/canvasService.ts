@@ -83,6 +83,9 @@ export interface CanvasCluster {
   title: string | null;
   /** 簇来源（BEV-152）：'ai' 提炼簇 / 'user' 框选自建簇 */
   clusterSource: EntitySource;
+  /** 父簇（BEV-259 / BEV-260 多级簇）：null = 一级簇；level 由深度派生、不落库。
+   *  指向已删簇视为悬空，建树时按一级处理（容错）。 */
+  parentClusterId: string | null;
   positionX: number;
   positionY: number;
   positionLocked: boolean;
@@ -158,6 +161,7 @@ interface ClusterRow {
   source_book_id: string | null;
   source_message_id: string | null; source_quote: string | null;
   title: string | null; cluster_source: string | null;
+  parent_cluster_id: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface NodeRow {
@@ -185,6 +189,7 @@ const toCluster = (r: ClusterRow): CanvasCluster => ({
   sourceBookId: r.source_book_id,
   sourceMessageId: r.source_message_id, sourceQuote: r.source_quote,
   title: r.title, clusterSource: toEntitySource(r.cluster_source),
+  parentClusterId: r.parent_cluster_id,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const VALID_ROLES: NodeRole[] = ['concept', 'point'];
@@ -762,10 +767,10 @@ export async function insertCluster(
   await execWithRetry(
     db,
     `INSERT INTO canvas_clusters
-       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, parent_cluster_id, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [cluster.id, cluster.bookId, cluster.projectId, cluster.sourceBookId, cluster.sourceMessageId, cluster.sourceQuote,
-     cluster.title, cluster.clusterSource,
+     cluster.title, cluster.clusterSource, cluster.parentClusterId,
      cluster.positionX, cluster.positionY, cluster.positionLocked ? 1 : 0, cluster.createdAt],
   );
   for (const n of nodes) {

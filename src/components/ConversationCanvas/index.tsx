@@ -709,6 +709,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       sourceBookId: null, // 用户框选自建簇无单一来源书（成员节点的来源由各自 birth_batch 追溯）
       sourceMessageId: null, sourceQuote: null,
       title: null, clusterSource: 'user',
+      parentClusterId: null, // BEV-260：用户框选自建簇默认一级
       positionX: originX, positionY: originY, positionLocked: true,
       createdAt: Date.now(),
     };

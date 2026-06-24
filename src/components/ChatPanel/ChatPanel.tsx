@@ -357,6 +357,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       sourceQuote: message.content.slice(0, 500),
       title: final.title?.trim() || null, // 簇主题：QA 对提炼所得（BEV-153）；空则未命名
       clusterSource: 'ai',     // 提炼簇恒为 AI 来源
+      parentClusterId: null,   // BEV-260：乐观落地恒为一级簇，BEV-262 簇级去重判定后再 reparent
       positionX: placeNear ? anchorCluster!.positionX + anchorNode!.positionX : 0,
       positionY: placeNear ? anchorCluster!.positionY + anchorNode!.positionY + ANCHOR_CHILD_GAP_Y : 0,
       positionLocked: placeNear,

@@ -1036,6 +1036,17 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       ALTER TABLE transcript_segments ADD COLUMN speaker_id INTEGER;
     `,
   },
+  {
+    // v34: 多级簇层级地基（BEV-259 / BEV-260）。canvas_clusters 自引用父簇，支撑「主题 → 多级簇」树。
+    //  parent_cluster_id NULL = 一级簇；存量簇默认 NULL（拍平为一级），即 BEV-260 的迁移口径。
+    //  采用 plain TEXT（不加 FK）：与「pool 连接下 FK 未必生效」一致；父簇删除时子簇重挂由应用层兜底，
+    //  canvasTree 对悬空 parent 容错（指向已删簇按一级处理）。追加式 DDL，零破坏。
+    version: 34,
+    sql: `
+      ALTER TABLE canvas_clusters ADD COLUMN parent_cluster_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_canvas_clusters_parent ON canvas_clusters(parent_cluster_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

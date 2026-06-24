@@ -102,7 +102,7 @@ const BOOK = 'book-dedup-1';
 let seq = 0;
 const mkCluster = (id: string): CanvasCluster => ({
   id, bookId: BOOK, projectId: null, sourceBookId: BOOK, sourceMessageId: `msg-${id}`, sourceQuote: null,
-  title: null, clusterSource: 'ai', positionX: 0, positionY: 0, positionLocked: false, createdAt: ++seq,
+  title: null, clusterSource: 'ai', parentClusterId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: ++seq,
 });
 const mkNode = (id: string, clusterId: string, label: string): CanvasNode => ({
   id, bookId: BOOK, projectId: null, clusterId, label, detail: null, nodeSource: 'ai',
@@ -118,7 +118,7 @@ async function seedBatch(clusterId: string, nodeId: string, label: string) {
 const PROJ = 'proj-dedup-1';
 const mkProjectCluster = (id: string, sourceBookId: string): CanvasCluster => ({
   id, bookId: null, projectId: PROJ, sourceBookId, sourceMessageId: `msg-${id}`, sourceQuote: null,
-  title: null, clusterSource: 'ai', positionX: 0, positionY: 0, positionLocked: false, createdAt: ++seq,
+  title: null, clusterSource: 'ai', parentClusterId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: ++seq,
 });
 const mkProjectNode = (id: string, clusterId: string, label: string): CanvasNode => ({
   id, bookId: null, projectId: PROJ, clusterId, label, detail: null, nodeSource: 'ai',
