@@ -430,6 +430,16 @@ export async function loadProjectConceptNodes(projectId: string): Promise<Canvas
   return rows.map(toNode);
 }
 
+/** 载入某个簇的全部 live 概念节点（BEV-261 簇级去重·局部去重池；排除内容节点）。 */
+export async function loadClusterNodes(clusterId: string): Promise<CanvasNode[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<NodeRow[]>(
+    `SELECT * FROM canvas_nodes WHERE cluster_id = ? AND is_deleted = 0 AND node_type != 'content'`, [clusterId],
+  );
+  return rows.map(toNode);
+}
+
 /**
  * 载入某范围下「已应用合并」的副卡重复积木下标（BEV-204 融合渲染用）：
  * new_node_id（副卡）→ 与主重复的积木下标数组。来自 canvas_merge_suggestions 里 status='applied' 的行。
@@ -800,6 +810,17 @@ export async function updateClusterTitle(clusterId: string, title: string): Prom
     db,
     `UPDATE canvas_clusters SET title = ? WHERE id = ?`,
     [t.length ? t : null, clusterId],
+  );
+}
+
+/** 改簇父簇（BEV-261 child_of / reparent）：落库。null = 一级簇。 */
+export async function updateClusterParent(clusterId: string, parentId: string | null): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_clusters SET parent_cluster_id = ? WHERE id = ?`,
+    [parentId, clusterId],
   );
 }
 
