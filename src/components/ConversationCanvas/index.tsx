@@ -44,7 +44,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Trash2, Plus, Minus, Maximize, BoxSelect, Combine, Loader2 } from 'lucide-react';
+import { Trash2, Plus, Minus, Maximize, BoxSelect, Loader2 } from 'lucide-react';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
 import { TopicNodeComp, ClusterTitleNodeComp } from './HierarchyNodes';
@@ -53,7 +53,6 @@ import {
   TOPIC_ID, SYNTHESIS_SOURCE, cluNodeId, TREE_SIZE, type CollapseState,
 } from './canvasTree';
 import { foldMergeGroups, redirectEdgesToPrimary } from './canvasMergeView';
-import { MergeReviewPanel } from './MergeReviewPanel';
 import { PendingClusterBoxComp } from './PendingClusterBox';
 import { useBookStore } from '@/stores/bookStore';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
@@ -66,7 +65,6 @@ import { REL_LABEL_CN, getClusterMergeImpact, getNodeSources, getScopeTitle, typ
 import type { Citation } from '@/services/aiChatService';
 import { findTranscriptMsByQuote } from '@/services/transcriptReadService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
-import { runDedupForExistingProject } from '@/services/canvasDedupService';
 import { getCanvasSkipDeleteConfirm, saveCanvasSkipDeleteConfirm } from '@/services/bookService';
 
 const NODE_TYPES: NodeTypes = {
@@ -138,9 +136,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const mergeDups = useCanvasStore(s => s.mergeDups);
   const unmergeMember = useCanvasStore(s => s.unmergeMember);
   const setMergePrimary = useCanvasStore(s => s.setMergePrimary);
-  const pendingSuggestions = useCanvasStore(s => s.pendingSuggestions);
-  const applyMergeSuggestion = useCanvasStore(s => s.applyMergeSuggestion);
-  const dismissSuggestion = useCanvasStore(s => s.dismissSuggestion);
   const pendingFocus = useCanvasStore(s => s.pendingFocusClusterId);
   const consumeFocus = useCanvasStore(s => s.consumeFocus);
   // BEV-174：刚提炼落地的新簇 id（持续「新」标 + 虚线发光框，由 store 在用户编辑/撤销/切书时清）
@@ -149,8 +144,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const requestCitationJump = useCanvasStore(s => s.requestCitationJump);
   const requestFollowup = useCanvasStore(s => s.requestFollowup);
   const dedupRunning = useCanvasStore(s => s.dedupRunning);
-  const beginDedup = useCanvasStore(s => s.beginDedup);
-  const endDedup = useCanvasStore(s => s.endDedup);
   const { fitView, zoomIn, zoomOut, screenToFlowPosition, setCenter, getNode, getInternalNode, getViewport, setViewport } = useReactFlow();
 
   // 统一范围（BEV-176 / B-2）：优先 scope，否则回退 book 镜头（向后兼容现有 bookId 调用方）。
@@ -168,7 +161,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   // BEV-222「整理重复」：项目镜头手动回扫去重的进行态（防重入 + 按钮文案）
-  const [rescanning, setRescanning] = useState(false);
   // BEV-205：删本批次后会「降级保留」的跨批次合并卡标题（删前算好，供确认弹窗提示）
   const [pendingDeleteImpact, setPendingDeleteImpact] = useState<string[]>([]);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -287,45 +279,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   useEffect(() => {
     getScopeTitle(scope).then(setScopeTitle).catch(() => setScopeTitle(''));
   }, [scope]);
-
-  // BEV-204-B facet：「同一实体不同侧面」建议 → 两端节点各记一次，卡上标「另N处也讲到」
-  const facetRefByNode = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const s of pendingSuggestions) {
-      if (s.action !== 'mark') continue;
-      m.set(s.existing.id, (m.get(s.existing.id) ?? 0) + 1);
-      m.set(s.candidate.id, (m.get(s.candidate.id) ?? 0) + 1);
-    }
-    return m;
-  }, [pendingSuggestions]);
-
-  // BEV-222「整理重复」：对当前主题已有概念卡跑一遍去重（仅项目镜头）。跑完刷新画布 + 汇总 toast。
-  // 待确认建议经 loadScope 进 store → 现成 MergeReviewPanel 自动浮出；静默合并的卡可在卡上「拆出」撤销。
-  const handleRescanDuplicates = useCallback(async () => {
-    if (scope.kind !== 'project' || rescanning) return;
-    setRescanning(true);
-    beginDedup(); // BEV-207：与自动流程共用顶部「正在识别重复…」状态条
-    try {
-      const o = await runDedupForExistingProject(scope.id);
-      await loadScope(scope); // 刷新：折叠新合并 + 载入待确认建议
-      if (!o.silentMerged && !o.pending && !o.marked) {
-        toast('没有发现重复', { position: 'top-center' });
-      } else {
-        const parts = [
-          o.silentMerged && `合并 ${o.silentMerged} 处`,
-          o.pending && `${o.pending} 处待确认`,
-          o.marked && `标记 ${o.marked} 处侧面`,
-        ].filter(Boolean);
-        toast(`整理完成：${parts.join('，')}`, { position: 'top-center' });
-      }
-    } catch (e) {
-      console.warn('[canvas] 整理重复失败:', e);
-      toast('整理失败，请重试', { position: 'top-center' });
-    } finally {
-      endDedup();
-      setRescanning(false);
-    }
-  }, [scope, rescanning, loadScope, beginDedup, endDedup]);
 
   // S3：展开/收起富节点（多开；纯前端 state，不落库、不触发整图重排——浮起语义）
   const handleToggleExpand = useCallback((nodeId: string) => {
@@ -955,7 +908,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
               onSaveNode: handleSaveNodeInline, onDeleteNode: handleDeleteNodeById,
               onSelect: setSelectedNodeId, onEnsureExpanded: handleEnsureExpanded,
               merge: metaByPrimary.get(n.id), onUnmergeMember: unmergeMember,
-              onSetMergePrimary: setMergePrimary, crossRef: facetRefByNode.get(n.id),
+              onSetMergePrimary: setMergePrimary
             },
             zIndex: isExpanded ? 1000 : 2,
             selectable: curateMode, deletable: false,
@@ -1010,8 +963,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           onEnsureExpanded: handleEnsureExpanded,
           merge: metaByPrimary.get(n.id),
           onUnmergeMember: unmergeMember,
-          onSetMergePrimary: setMergePrimary,
-          crossRef: facetRefByNode.get(n.id),
+          onSetMergePrimary: setMergePrimary
         },
         zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
         selectable: true, // 仅游离节点可被框选成簇（簇/簇内子节点保持 false）
@@ -1051,7 +1003,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, facetRefByNode, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster]);
 
   // BEV-213：节点/簇的绝对中心表——给「空锚点」的边在渲染时按当前位置实时算朝向边
   //（提炼边/追问边/旧边都没显式锚点 → 自动贴相邻边；有锚点的手动/翻边边则忠实保留）。
@@ -1463,12 +1415,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         </button>
       </div>
 
-      {/* BEV-204-B：去重「待确认」评审面（仅有 confirm_merge 建议时显示，组件内自守） */}
-      <MergeReviewPanel
-        suggestions={pendingSuggestions}
-        onApply={id => { void applyMergeSuggestion(id); }}
-        onDismiss={id => { void dismissSuggestion(id); }}
-      />
 
       {/* BEV-153：框选工具条（左上）——「框选」模式切换。框选加入态隐藏（全程框选优先）。
           BEV-178：选 ≥2 个游离节点松手后，提示改为画布上的「待成簇框」（呼吸态 + 按 ⏎ 标签），不再在此处显示。 */}
@@ -1490,21 +1436,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             >
               <BoxSelect className="h-4 w-4" strokeWidth={1.75} /> 框选
             </button>
-            {/* BEV-222：项目镜头「整理重复」——对主题已有概念卡跑一遍去重，合并重复 / 标出待确认 */}
-            {scope.kind === 'project' && (
-              <>
-                <div className="mx-1 h-4 w-px bg-[var(--canvas-node-bd)]" />
-                <button
-                  type="button"
-                  disabled={rescanning}
-                  onClick={handleRescanDuplicates}
-                  title="对本主题已有概念卡跑一遍去重：重复的自动合并、疑似的列出待确认"
-                  className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)] disabled:opacity-60"
-                >
-                  <Combine className="h-4 w-4" strokeWidth={1.75} /> {rescanning ? '整理中…' : '整理重复'}
-                </button>
-              </>
-            )}
           </div>
         </div>
       )}

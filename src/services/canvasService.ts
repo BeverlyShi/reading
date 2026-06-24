@@ -410,26 +410,6 @@ export async function loadNodesByIds(ids: string[]): Promise<CanvasNode[]> {
   return rows.map(toNode);
 }
 
-/** 载入一本书的全部 live 概念节点（去重召回池 BEV-203 用；排除内容节点）。 */
-export async function loadBookConceptNodes(bookId: string): Promise<CanvasNode[]> {
-  if (!isTauri()) return [];
-  const db = await getDb();
-  const rows = await db.select<NodeRow[]>(
-    `SELECT * FROM canvas_nodes WHERE book_id = ? AND is_deleted = 0 AND node_type != 'content'`, [bookId],
-  );
-  return rows.map(toNode);
-}
-
-/** 载入一个项目（主题综合区）的全部 live 概念节点（去重召回池 BEV-207 用；排除内容节点）。 */
-export async function loadProjectConceptNodes(projectId: string): Promise<CanvasNode[]> {
-  if (!isTauri()) return [];
-  const db = await getDb();
-  const rows = await db.select<NodeRow[]>(
-    `SELECT * FROM canvas_nodes WHERE project_id = ? AND is_deleted = 0 AND node_type != 'content'`, [projectId],
-  );
-  return rows.map(toNode);
-}
-
 /** 载入某个簇的全部 live 概念节点（BEV-261 簇级去重·局部去重池；排除内容节点）。 */
 export async function loadClusterNodes(clusterId: string): Promise<CanvasNode[]> {
   if (!isTauri()) return [];
