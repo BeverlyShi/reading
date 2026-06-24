@@ -18,9 +18,51 @@ export const SYNTHESIS_SOURCE = '__synthesis__';
 /** 主题根节点的固定 id */
 export const TOPIC_ID = '__topic__';
 
-/** 簇的来源分组键：来源书 id（BEV-207 sourceBookId 优先），退回锚点书 bookId，再退回综合区 */
+/** 簇的来源分组键：来源书 id（BEV-207 sourceBookId 优先），退回锚点书 bookId，再退回综合区。
+ *  BEV-260：来源已从结构层降级为内容标签；此键保留供来源着色/过滤镜头用，不再决定树形。 */
 export function sourceKeyOf(c: CanvasCluster): string {
   return c.sourceBookId ?? c.bookId ?? SYNTHESIS_SOURCE;
+}
+
+// ── 多级簇森林（BEV-259 / BEV-260）─────────────────────────────────────────────
+// 按 parentClusterId 把平铺的簇组织成「主题 → 多级簇」森林（来源不再是结构层）。
+// 纯数据派生，与布局/渲染解耦，便于单测。
+
+/** 簇森林节点：只携带 id 与子节点，几何由布局层另算。 */
+export interface ClusterTreeNode {
+  id: string;
+  children: ClusterTreeNode[];
+}
+
+/**
+ * 把平铺簇按 parentClusterId 组织成森林（roots = 一级簇）。
+ * 容错（BEV-260 迁移口径）：
+ *  - parentClusterId 为 null，或指向不存在/已删的簇（悬空）→ 视为一级簇（root）。
+ *  - 环（A→B→A，脏数据）→ 沿当前路径已访问的节点不再展开，避免无限递归。
+ * 同层按 createdAt 升序（与既有来源内排序一致，保证落地顺序稳定）。
+ */
+export function buildClusterForest(clusters: CanvasCluster[]): ClusterTreeNode[] {
+  const byId = new Map(clusters.map(c => [c.id, c]));
+  const childrenOf = new Map<string, CanvasCluster[]>();
+  const roots: CanvasCluster[] = [];
+  for (const c of clusters) {
+    const pid = c.parentClusterId;
+    if (pid == null || pid === c.id || !byId.has(pid)) {
+      roots.push(c); // 一级 / 自引用 / 悬空父 → 一级
+    } else {
+      const arr = childrenOf.get(pid);
+      if (arr) arr.push(c); else childrenOf.set(pid, [c]);
+    }
+  }
+  const byCreated = (a: CanvasCluster, b: CanvasCluster) => a.createdAt - b.createdAt;
+  const build = (c: CanvasCluster, ancestors: ReadonlySet<string>): ClusterTreeNode => {
+    const path = new Set(ancestors).add(c.id);
+    const kids = (childrenOf.get(c.id) ?? [])
+      .filter(k => !path.has(k.id)) // 切断环
+      .sort(byCreated);
+    return { id: c.id, children: kids.map(k => build(k, path)) };
+  };
+  return roots.sort(byCreated).map(r => build(r, new Set<string>()));
 }
 
 export interface TreeSource {

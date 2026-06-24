@@ -7,9 +7,9 @@
 import { describe, it, expect } from 'vitest';
 import type { CanvasCluster } from '@/services/canvasService';
 import {
-  buildCanvasTree, buildTreeLayout, sourceKeyOf,
+  buildCanvasTree, buildTreeLayout, sourceKeyOf, buildClusterForest,
   SYNTHESIS_SOURCE, TOPIC_ID, TREE_SIZE, treeColX, srcNodeId, cluPillId, cluBoxId,
-  type CollapseState,
+  type CollapseState, type ClusterTreeNode,
 } from '../canvasTree';
 
 function cluster(id: string, over: Partial<CanvasCluster> = {}): CanvasCluster {
@@ -23,6 +23,53 @@ const noCollapse = (over: Partial<CollapseState> = {}): CollapseState => ({
   topicCollapsed: false, collapsedSources: new Set(), collapsedClusters: new Set(), ...over,
 });
 const box = () => ({ w: 300, h: 200 }); // 固定节点块尺寸便于断言
+
+/** 把森林压成易断言的 [id, [子...]] 形状 */
+const shape = (nodes: ClusterTreeNode[]): unknown[] =>
+  nodes.map(n => (n.children.length ? [n.id, shape(n.children)] : n.id));
+
+describe('buildClusterForest（BEV-260 多级簇）', () => {
+  it('全 null（迁移后扁平态）→ 全是一级簇，按 createdAt 升序', () => {
+    const forest = buildClusterForest([
+      cluster('B', { createdAt: 2 }),
+      cluster('A', { createdAt: 1 }),
+      cluster('C', { createdAt: 3 }),
+    ]);
+    expect(shape(forest)).toEqual(['A', 'B', 'C']);
+  });
+
+  it('父子 + 同层 createdAt 升序', () => {
+    const forest = buildClusterForest([
+      cluster('root', { createdAt: 1 }),
+      cluster('c2', { parentClusterId: 'root', createdAt: 3 }),
+      cluster('c1', { parentClusterId: 'root', createdAt: 2 }),
+      cluster('other', { createdAt: 4 }),
+    ]);
+    expect(shape(forest)).toEqual([['root', ['c1', 'c2']], 'other']);
+  });
+
+  it('多级（三层）按 parentClusterId 串成链', () => {
+    const forest = buildClusterForest([
+      cluster('L1', { createdAt: 1 }),
+      cluster('L2', { parentClusterId: 'L1', createdAt: 2 }),
+      cluster('L3', { parentClusterId: 'L2', createdAt: 3 }),
+    ]);
+    expect(shape(forest)).toEqual([['L1', [['L2', ['L3']]]]]);
+  });
+
+  it('悬空父（指向已删/不存在簇）→ 容错为一级，不丢失', () => {
+    const forest = buildClusterForest([
+      cluster('orphan', { parentClusterId: 'gone', createdAt: 1 }),
+      cluster('normal', { createdAt: 2 }),
+    ]);
+    expect(shape(forest)).toEqual(['orphan', 'normal']);
+  });
+
+  it('自引用（parent = 自己，脏数据）→ 一级，不死循环、不丢失', () => {
+    const forest = buildClusterForest([cluster('self', { parentClusterId: 'self', createdAt: 1 })]);
+    expect(shape(forest)).toEqual(['self']);
+  });
+});
 
 describe('buildCanvasTree', () => {
   it('按来源书聚合：同一本书的多个簇归到同一来源', () => {
