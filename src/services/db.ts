@@ -1047,6 +1047,33 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_canvas_clusters_parent ON canvas_clusters(parent_cluster_id);
     `,
   },
+  {
+    // v35: 清理脑图（BEV-193）下线后的死表（BEV-265）。8 张表零生产引用：
+    //  kg_*（跨书主题图谱：kg_nodes/kg_relations/*_sources/kg_node_embeddings）
+    //  + book_kg_*（单书知识图谱：nodes/edges/meta）。索引随表自动删。
+    //  Rust dissolve_project 里对 kg_nodes/kg_relations 的 DELETE 同步移除（见 lib.rs）。
+    //  FK 敏感（表间互相引用）：沿用 v20 套路——foreign_keys=OFF（事务外、同连接）+ 显式事务，
+    //  DROP 按子→父序双保险。schema_version 在 COMMIT 前 bump，migrate() 外层 UPDATE 幂等空操作。
+    version: 35,
+    sql: `
+      PRAGMA foreign_keys = OFF;
+      BEGIN;
+
+      DROP TABLE IF EXISTS kg_node_embeddings;
+      DROP TABLE IF EXISTS kg_node_sources;
+      DROP TABLE IF EXISTS kg_relation_sources;
+      DROP TABLE IF EXISTS kg_relations;
+      DROP TABLE IF EXISTS kg_nodes;
+      DROP TABLE IF EXISTS book_kg_edges;
+      DROP TABLE IF EXISTS book_kg_nodes;
+      DROP TABLE IF EXISTS book_kg_meta;
+
+      UPDATE schema_version SET version = 35;
+
+      COMMIT;
+      PRAGMA foreign_keys = ON;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
