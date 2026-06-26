@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
-import { X, FileVideo, AlertTriangle, Sparkles } from 'lucide-react';
+import { X, FileVideo, AlertTriangle, Sparkles, ChevronLeft } from 'lucide-react';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { isTauri } from '@/services/env';
@@ -41,6 +41,7 @@ export function TranscriptReaderPage({
   bookId,
   embedded,
   onClose,
+  onCloseSidebar,
   onExtractBlock,
   initialSeekMs,
   ref,
@@ -48,6 +49,8 @@ export function TranscriptReaderPage({
   bookId: string;
   embedded?: boolean;
   onClose: () => void;
+  /** BEV-270：嵌入态右上「✕ 关闭」= 收起整条侧边栏 → 画布全宽（与 onClose 返回目录区分） */
+  onCloseSidebar?: () => void;
   /** BEV-218①：把一个时间块提炼到画布（由工作台承载，单书阅读器/全屏可不传） */
   onExtractBlock?: (block: TranscriptBlock) => void;
   /** BEV-250：挂载时跳到的时刻（毫秒，「看原文·进原书这一处」）。优先于上次播放位置；空 = 沿用上次。 */
@@ -269,12 +272,23 @@ export function TranscriptReaderPage({
     <div ref={rootRef} className="relative flex h-full flex-col bg-background">
       {/* 顶栏 */}
       <div className="flex items-center gap-2 border-b border-border/50 px-4 py-2.5">
+        {/* BEV-270：嵌入态返回键=左侧纯图标 ‹（返回目录树），与 EPUB/文章一致 */}
+        {embedded && (
+          <button
+            onClick={onClose}
+            title="返回目录"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+        )}
         <FileVideo className="h-4 w-4 shrink-0 text-teal-500" />
         <span className="flex-1 truncate text-[14px] font-[650]">{book?.title ?? '转写'}</span>
+        {/* 右上「✕ 关闭」：嵌入态=收起整条侧边栏（画布全宽）；非嵌入=返回 */}
         <button
-          onClick={onClose}
-          title={embedded ? '关闭阅读面板' : '返回'}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          onClick={embedded ? (onCloseSidebar ?? onClose) : onClose}
+          title={embedded ? '关闭（收起侧边栏）' : '返回'}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           <X className="h-4 w-4" />
         </button>

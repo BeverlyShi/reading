@@ -1047,6 +1047,60 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_canvas_clusters_parent ON canvas_clusters(parent_cluster_id);
     `,
   },
+  {
+    // v35: 清理脑图（BEV-193）下线后的死表（BEV-265）。8 张表零生产引用：
+    //  kg_*（跨书主题图谱：kg_nodes/kg_relations/*_sources/kg_node_embeddings）
+    //  + book_kg_*（单书知识图谱：nodes/edges/meta）。索引随表自动删。
+    //  Rust dissolve_project 里对 kg_nodes/kg_relations 的 DELETE 同步移除（见 lib.rs）。
+    //  FK 敏感（表间互相引用）：沿用 v20 套路——foreign_keys=OFF（事务外、同连接）+ 显式事务，
+    //  DROP 按子→父序双保险。schema_version 在 COMMIT 前 bump，migrate() 外层 UPDATE 幂等空操作。
+    version: 35,
+    sql: `
+      PRAGMA foreign_keys = OFF;
+      BEGIN;
+
+      DROP TABLE IF EXISTS kg_node_embeddings;
+      DROP TABLE IF EXISTS kg_node_sources;
+      DROP TABLE IF EXISTS kg_relation_sources;
+      DROP TABLE IF EXISTS kg_relations;
+      DROP TABLE IF EXISTS kg_nodes;
+      DROP TABLE IF EXISTS book_kg_edges;
+      DROP TABLE IF EXISTS book_kg_nodes;
+      DROP TABLE IF EXISTS book_kg_meta;
+
+      UPDATE schema_version SET version = 35;
+
+      COMMIT;
+      PRAGMA foreign_keys = ON;
+    `,
+  },
+  {
+    // v36: 群岛模型地基（BEV-271 / BEV-272 · P1）。岛 = 主题簇之上的分组层（单层、不嵌套）。
+    //  新建 canvas_islands：双锚 book_id/project_id（与 canvas_clusters 同口径，CHECK 恰一个非空），
+    //  复用 position_x/y/position_locked（拖岛 / pin 落库由 P4 用）。
+    //  canvas_clusters 追加 island_id TEXT（可空：未分组簇为 NULL；自动分配、可拖改）+ 索引。
+    //  plain TEXT 不加 FK（沿用 v34 口径：pool 连接下 FK 未必生效；岛删除后簇悬空 island_id 由应用层兜底）。
+    //  追加式 DDL（CREATE TABLE/INDEX + ALTER ADD COLUMN），零破坏，无需重建表 / 显式事务。
+    version: 36,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_islands (
+        id              TEXT    PRIMARY KEY,
+        book_id         TEXT,
+        project_id      TEXT,
+        title           TEXT    NOT NULL DEFAULT '',
+        position_x      REAL    NOT NULL DEFAULT 0,
+        position_y      REAL    NOT NULL DEFAULT 0,
+        position_locked INTEGER NOT NULL DEFAULT 0,
+        created_at      INTEGER NOT NULL,
+        CHECK ( ((book_id IS NOT NULL) + (project_id IS NOT NULL)) = 1 )
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_islands_book    ON canvas_islands(book_id);
+      CREATE INDEX IF NOT EXISTS idx_canvas_islands_project ON canvas_islands(project_id);
+
+      ALTER TABLE canvas_clusters ADD COLUMN island_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_canvas_clusters_island ON canvas_clusters(island_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

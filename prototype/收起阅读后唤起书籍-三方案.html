@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>收起阅读后·唤起某本书 — 现状 + 三方案</title>
+<style>
+  :root{
+    /* 取自 src/App.css 真实 token，保证原型与产品一致 */
+    --accent:#3457d5;
+    --accent-title:#2743b5;
+    --accent-tint:#eef1fd;
+    --accent-soft:#f5f7fe;
+    --title:#1f2733;
+    --sum:#697489;
+    --body:#374152;
+    --bg:#eaedf3;
+    --canvas-bg:#eaedf3;
+    --border:#e7eaf1;
+    --rule:#edf0f5;
+    --chip-bg:#eef1f6;
+    --chip-tx:#69748a;
+    --pop-shadow:0 16px 44px rgba(20,30,55,.20);
+    --card-shadow:0 1px 2px rgba(30,41,80,.05), 0 8px 22px rgba(30,41,80,.08);
+    --canvas-inset:inset 0 6px 13px -7px rgba(30,41,80,.16);
+    /* 来源色（颜色=来源，对齐已锁定的画布决策） */
+    --b1:#3457d5; --b1-tint:#e9edfb;
+    --b2:#0f9d6b; --b2-tint:#e4f6ee;
+    --b3:#d98a09; --b3-tint:#fbf0dc;
+    font-synthesis:none;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro SC","SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+    background:var(--bg);color:var(--title);
+    -webkit-font-smoothing:antialiased;padding:36px 28px 80px;
+  }
+  .wrap{max-width:1180px;margin:0 auto}
+  .page-head h1{font-size:23px;font-weight:800;letter-spacing:-.4px}
+  .page-head .sub{margin-top:8px;font-size:13px;color:var(--sum);line-height:1.7;max-width:840px}
+
+  /* ── 方案切换器 ── */
+  .seg{display:inline-flex;gap:4px;margin-top:20px;background:#fff;border:1px solid var(--border);
+       border-radius:13px;padding:5px;box-shadow:var(--card-shadow)}
+  .seg button{font:inherit;border:0;background:transparent;cursor:pointer;border-radius:9px;
+       padding:8px 15px;font-size:13px;font-weight:700;color:var(--sum);transition:.16s;display:flex;gap:7px;align-items:center}
+  .seg button .n{font-size:10px;font-weight:800;width:17px;height:17px;border-radius:5px;display:grid;place-items:center;
+       background:var(--chip-bg);color:var(--chip-tx)}
+  .seg button.on{background:var(--accent);color:#fff}
+  .seg button.on .n{background:rgba(255,255,255,.22);color:#fff}
+
+  /* ── 说明卡 ── */
+  .note{margin-top:16px;background:#fff;border:1px solid var(--border);border-radius:14px;
+        padding:15px 18px;box-shadow:var(--card-shadow);display:flex;gap:14px;align-items:flex-start}
+  .note .tag{flex:none;font-size:11px;font-weight:800;color:#fff;background:var(--accent);border-radius:7px;padding:5px 9px;letter-spacing:.3px}
+  .note .tx{font-size:13px;line-height:1.72;color:var(--body)}
+  .note .tx b{color:var(--title)}
+  .note .tx .hint{color:var(--sum);font-size:12px}
+
+  /* ── 工作台舞台 ── */
+  .stage{margin-top:18px;background:#fff;border:1px solid var(--border);border-radius:18px;
+         overflow:hidden;box-shadow:0 10px 40px rgba(20,30,55,.12)}
+  .frame-label{font-size:11.5px;font-weight:700;color:var(--sum);letter-spacing:.3px;padding:10px 18px;
+        border-bottom:1px solid var(--rule);background:#fbfcfe;display:flex;align-items:center;gap:8px}
+  .frame-label .dot{width:8px;height:8px;border-radius:50%;background:var(--accent)}
+  .frame-label .meta{margin-left:auto;font-weight:600;color:#9aa4b8;font-size:10.5px}
+
+  /* 顶栏 */
+  .topbar{height:46px;display:flex;align-items:center;padding:0 12px;position:relative;
+          background:#fff;border-bottom:1px solid var(--rule);gap:8px;z-index:30}
+  .tb-back{display:flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--body);
+           padding:6px 9px;border-radius:8px;cursor:pointer}
+  .tb-back:hover{background:var(--chip-bg)}
+  .tb-right{margin-left:auto;display:flex;align-items:center;gap:4px}
+  .icobtn{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;cursor:pointer;color:#67718a}
+  .icobtn:hover{background:var(--chip-bg)}
+  .icobtn.live{color:var(--accent)}
+  .icobtn.pulse{animation:pulse 1.8s ease-in-out infinite}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(52,87,213,0)}50%{box-shadow:0 0 0 4px rgba(52,87,213,.16)}}
+
+  /* 顶栏中央：面包屑切换器 */
+  .breadcrumb{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:9px;pointer-events:none}
+  .crumb-host{pointer-events:auto;display:flex;align-items:center;gap:9px;background:#fff;border:1px solid var(--border);
+        border-radius:11px;padding:5px 7px 5px 12px;box-shadow:0 2px 8px rgba(30,41,80,.06)}
+  .crumb-topic{font-size:13px;font-weight:700;color:var(--title);display:flex;align-items:center;gap:6px}
+  .crumb-topic .cnt{font-size:11px;font-weight:600;color:var(--sum)}
+  .crumb-sep{width:1px;height:16px;background:var(--rule)}
+  .chips{display:flex;gap:5px}
+  .chip{position:relative;display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--chip-tx);
+        background:var(--chip-bg);border-radius:8px;padding:5px 9px;cursor:pointer;transition:.15s;border:1.5px solid transparent}
+  .chip .cv{width:13px;height:16px;border-radius:2px;flex:none}
+  .chip.focus{border-color:var(--accent);background:var(--accent-tint);color:var(--accent-title)}
+  .chip .readico{display:none;width:18px;height:18px;border-radius:5px;place-items:center;margin:-2px -3px -2px 1px;color:var(--accent)}
+  .chip .readico:hover{background:#fff}
+  .chip.optB .readico{display:grid}
+  .chip.optB:hover{background:var(--accent-tint)}
+
+  /* 主体三栏 */
+  .body{display:flex;height:472px;position:relative}
+
+  /* 左：阅读面板 */
+  .reader{flex:none;width:0;overflow:hidden;background:#fff;transition:width .3s ease;position:relative;z-index:20}
+  .reader.open{width:344px;border-right:1px solid var(--rule)}
+  .reader-inner{width:344px;height:100%;display:flex;flex-direction:column}
+  .reader-head{height:42px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--rule)}
+  .reader-head .bk{width:14px;height:18px;border-radius:2px;flex:none}
+  .reader-head .t{font-size:13px;font-weight:700;color:var(--title);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .reader-head .x{margin-left:auto;width:26px;height:26px;border-radius:7px;display:grid;place-items:center;cursor:pointer;color:#8b94a7}
+  .reader-head .x:hover{background:var(--chip-bg)}
+  .reader-doc{flex:1;overflow:auto;padding:20px 22px}
+  .reader-doc h3{font-size:15px;font-weight:800;margin-bottom:12px;color:var(--title)}
+  .reader-doc p{font-size:12.5px;line-height:1.95;color:#41495a;margin-bottom:13px}
+  .reader-doc .hl{background:#fff3c4;border-radius:3px;padding:0 2px;box-decoration-break:clone}
+
+  /* 中：画布 */
+  .canvas{flex:1;position:relative;overflow:hidden;box-shadow:var(--canvas-inset);
+    background:radial-gradient(circle at 1px 1px,#dadfe9 1px,transparent 0) 0 0/22px 22px,var(--canvas-bg)}
+  .clabel{position:absolute;top:12px;right:16px;font-size:10.5px;color:#9aa6ba;font-weight:700;letter-spacing:.3px}
+  .node{position:absolute;background:#fff;border-radius:12px;padding:11px 13px;width:166px;
+        box-shadow:var(--card-shadow);border-top:3px solid var(--nc)}
+  .node .src{font-size:9.5px;font-weight:800;letter-spacing:.3px;color:var(--nc);text-transform:none;margin-bottom:5px;display:flex;align-items:center;gap:5px}
+  .node .src .d{width:7px;height:7px;border-radius:50%;background:var(--nc)}
+  .node .txt{font-size:12px;line-height:1.55;color:var(--body);font-weight:500}
+  /* 软簇 */
+  .cluster{position:absolute;border:1.5px dashed #b9c2d6;border-radius:20px;background:rgba(255,255,255,.34)}
+  .cluster .cname{position:absolute;top:-10px;left:16px;background:var(--bg);font-size:11px;font-weight:700;color:#7c869b;padding:0 7px}
+
+  /* 方案C：画布上的「书卡」唤起入口 —— 一本书一张卡，带阅读钮 */
+  .bookcard{position:absolute;display:none;align-items:center;gap:9px;background:#fff;border-radius:12px;
+        padding:8px 9px 8px 11px;box-shadow:var(--card-shadow);border-left:4px solid var(--nc)}
+  .show-C .bookcard{display:flex}
+  .bookcard .cv{width:22px;height:28px;border-radius:3px;flex:none;background:var(--nc)}
+  .bookcard .meta .bt{font-size:12px;font-weight:700;color:var(--title);white-space:nowrap}
+  .bookcard .meta .bp{font-size:10px;color:var(--sum);margin-top:1px}
+  .bookcard .read{font-size:11px;font-weight:700;color:#fff;background:var(--nc);border:0;border-radius:8px;
+        padding:6px 11px;cursor:pointer;display:flex;align-items:center;gap:5px;white-space:nowrap}
+  .bookcard .read:hover{filter:brightness(1.06)}
+
+  /* 右：Agent */
+  .agent{flex:none;width:248px;background:#fff;border-left:1px solid var(--rule);display:flex;flex-direction:column}
+  .agent-head{height:42px;flex:none;display:flex;align-items:center;gap:7px;padding:0 14px;border-bottom:1px solid var(--rule);
+        font-size:12.5px;font-weight:700;color:var(--title)}
+  .agent-body{flex:1;padding:14px;display:flex;flex-direction:column;gap:11px}
+  .bub{font-size:11.5px;line-height:1.6;border-radius:11px;padding:9px 11px;max-width:90%}
+  .bub.ai{background:var(--chip-bg);color:var(--body);align-self:flex-start}
+  .bub.me{background:var(--accent);color:#fff;align-self:flex-end}
+
+  /* 方案A：左缘书脊唤起条 */
+  .spine{position:absolute;left:0;top:0;bottom:0;width:0;overflow:hidden;z-index:25;
+        display:flex;flex-direction:column;align-items:center;background:linear-gradient(180deg,#fff,#fbfcff);
+        border-right:1px solid var(--rule);box-shadow:6px 0 18px -10px rgba(30,41,80,.22);transition:width .2s ease}
+  .show-A .spine{width:46px}
+  .show-A .reader.open ~ .spine, .reader.open ~ .spine{width:0}
+  .spine .sp-top{margin-top:12px;width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:#67718a;cursor:pointer}
+  .spine .sp-top:hover{background:var(--chip-bg)}
+  .spine .sp-books{margin-top:10px;display:flex;flex-direction:column;gap:9px;align-items:center}
+  .spine .sb{width:24px;height:34px;border-radius:3px;cursor:pointer;position:relative;
+        box-shadow:0 1px 3px rgba(30,41,80,.22);transition:.15s}
+  .spine .sb:hover{transform:translateX(2px) scale(1.04)}
+  .spine .sp-word{margin-top:auto;margin-bottom:14px;writing-mode:vertical-rl;font-size:10.5px;font-weight:700;
+        letter-spacing:2px;color:#9aa6ba}
+
+  /* 方案A 弹出书单 */
+  .spine-pop{position:absolute;left:54px;top:50px;width:210px;background:#fff;border:1px solid var(--border);
+        border-radius:13px;box-shadow:var(--pop-shadow);padding:7px;z-index:40;display:none}
+  .spine-pop.show{display:block}
+  .spine-pop .ph{font-size:10.5px;font-weight:700;color:#9aa6ba;padding:5px 8px 7px;letter-spacing:.3px}
+  .spine-pop .row{display:flex;align-items:center;gap:9px;padding:8px;border-radius:9px;cursor:pointer}
+  .spine-pop .row:hover{background:var(--chip-bg)}
+  .spine-pop .row .cv{width:18px;height:23px;border-radius:3px;flex:none}
+  .spine-pop .row .t{font-size:12.5px;font-weight:600;color:var(--title)}
+  .spine-pop .row .p{font-size:10px;color:var(--sum);margin-top:1px}
+
+  /* 空画布提示「现在没有可见阅读入口」 */
+  .ghost{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;display:none}
+  .show-now .ghost{display:block}
+  .ghost .g1{font-size:13px;font-weight:700;color:#8090a8}
+  .ghost .g2{font-size:11.5px;color:#9aa6ba;margin-top:5px;line-height:1.6}
+
+  svg{display:block}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="page-head">
+    <h1>收起阅读面板后，怎么再唤起「某本书」的阅读？</h1>
+    <p class="sub">
+      场景：<b>主题画布（多书）</b>。收起左侧阅读面板后，现状只有右上角一个图标按钮，且只能召回「上一本」。
+      下面切换查看 <b>现状</b> 与 <b>三个方案</b>——每个方案都长在同一套画布交互上，<b>可以直接点</b>：点唤起入口，左侧阅读面板会真的滑进来。
+    </p>
+  </div>
+
+  <div class="seg" id="seg">
+    <button data-opt="now" class="on"><span class="n">0</span>现状</button>
+    <button data-opt="A"><span class="n">A</span>左缘书脊条</button>
+    <button data-opt="B"><span class="n">B</span>顶部切换器入读</button>
+    <button data-opt="C"><span class="n">C</span>画布书卡阅读钮</button>
+  </div>
+
+  <div class="note" id="note"></div>
+
+  <div class="stage">
+    <div class="frame-label">
+      <span class="dot"></span>研究画布工作台 · <span id="lbl">现状</span>
+      <span class="meta">主题「学习与认知」 · 3 本来源 · 阅读面板已收起</span>
+    </div>
+    <!-- 顶栏 -->
+    <div class="topbar">
+      <div class="tb-back">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        内容库
+      </div>
+      <div class="breadcrumb">
+        <div class="crumb-host">
+          <div class="crumb-topic">学习与认知 <span class="cnt">· 3 本</span></div>
+          <div class="crumb-sep"></div>
+          <div class="chips" id="chips"></div>
+        </div>
+      </div>
+      <div class="tb-right">
+        <div class="icobtn" id="readerToggle" title="召回阅读（现状入口：只回上一本）">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+        </div>
+        <div class="icobtn live" title="研究助手">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+        </div>
+      </div>
+    </div>
+
+    <!-- 主体 -->
+    <div class="body" id="bodyEl">
+      <!-- 左：阅读面板 -->
+      <div class="reader" id="reader">
+        <div class="reader-inner">
+          <div class="reader-head">
+            <div class="bk" id="rBk"></div>
+            <div class="t" id="rTitle">—</div>
+            <div class="x" id="rClose">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </div>
+          </div>
+          <div class="reader-doc" id="rDoc"></div>
+        </div>
+      </div>
+
+      <!-- 中：画布 -->
+      <div class="canvas" id="canvas">
+        <div class="clabel">画布 · 位置=语义 / 颜色=来源</div>
+
+        <div class="cluster" style="left:46px;top:150px;width:300px;height:190px"><span class="cname">刻意练习 · 反馈环</span></div>
+
+        <div class="node" style="--nc:var(--b1);left:70px;top:40px">
+          <div class="src"><span class="d"></span>思考，快与慢</div>
+          <div class="txt">系统1 直觉快、系统2 推理慢而耗能</div>
+        </div>
+        <div class="node" style="--nc:var(--b2);left:300px;top:66px">
+          <div class="src"><span class="d"></span>心流</div>
+          <div class="txt">挑战与技能匹配时进入心流通道</div>
+        </div>
+        <div class="node" style="--nc:var(--b3);left:74px;top:188px">
+          <div class="src"><span class="d"></span>刻意练习</div>
+          <div class="txt">在「学习区」反复练 + 即时反馈</div>
+        </div>
+        <div class="node" style="--nc:var(--b3);left:196px;top:250px">
+          <div class="src"><span class="d"></span>刻意练习</div>
+          <div class="txt">心理表征：高手脑中的「组块」</div>
+        </div>
+        <div class="node" style="--nc:var(--b2);left:330px;top:240px">
+          <div class="src"><span class="d"></span>心流</div>
+          <div class="txt">明确目标 + 即时反馈是触发前提</div>
+        </div>
+
+        <!-- 方案C：画布书卡（一本书一张，带阅读钮） -->
+        <div class="bookcard" data-book="b1" style="--nc:var(--b1);left:250px;top:150px">
+          <div class="cv"></div><div class="meta"><div class="bt">思考，快与慢</div><div class="bp">读到 42%</div></div>
+          <button class="read">📖 阅读</button>
+        </div>
+        <div class="bookcard" data-book="b2" style="--nc:var(--b2);left:470px;top:120px">
+          <div class="cv"></div><div class="meta"><div class="bt">心流</div><div class="bp">读到 18%</div></div>
+          <button class="read">📖 阅读</button>
+        </div>
+        <div class="bookcard" data-book="b3" style="--nc:var(--b3);left:430px;top:330px">
+          <div class="cv"></div><div class="meta"><div class="bt">刻意练习</div><div class="bp">读到 7%</div></div>
+          <button class="read">📖 阅读</button>
+        </div>
+
+        <!-- 现状：空提示 -->
+        <div class="ghost">
+          <div class="g1">收起阅读后，画布里没有「打开某本书」的入口</div>
+          <div class="g2">想读某本书 → 只能去右上角点图标（回到上一本），<br>或在画布上找到那本书的节点点「看原文」</div>
+        </div>
+      </div>
+
+      <!-- 方案A：左缘书脊唤起条 -->
+      <div class="spine" id="spine">
+        <div class="sp-top" id="spTop" title="展开书单">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        </div>
+        <div class="sp-books" id="spBooks"></div>
+        <div class="sp-word">阅读</div>
+      </div>
+      <div class="spine-pop" id="spinePop"></div>
+
+      <!-- 右：Agent -->
+      <div class="agent">
+        <div class="agent-head">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+          研究助手
+        </div>
+        <div class="agent-body">
+          <div class="bub ai">这三本书都在讲「专注 / 反馈」对学习的作用，要不要我把它们的共识提炼成一张写作大纲？</div>
+          <div class="bub me">先帮我打开《刻意练习》那一段</div>
+          <div class="bub ai">好的，点画布上那个节点，或左侧唤起入口都能进原文 →</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const BOOKS = {
+  b1:{title:'思考，快与慢', color:'var(--b1)', prog:'读到 42%', body:`<h3>第 1 章 · 一个故事的两个系统</h3>
+    <p>我们以为自己理性地掌控着判断，但<span class="hl">大部分日常决定其实由"系统1"自动完成</span>——它快速、直觉、不费力。</p>
+    <p>"系统2"则负责需要专注的脑力活动：复杂运算、自我控制、逻辑推理。它准确，却懒惰而耗能，常常默许系统1的快速结论。</p>
+    <p>理解这两个系统如何分工与冲突，是理解一切判断偏差的起点。</p>`},
+  b2:{title:'心流', color:'var(--b2)', prog:'读到 18%', body:`<h3>第 3 章 · 心流的构成</h3>
+    <p>当一个人<span class="hl">把全部注意力投入到一项挑战与技能恰好匹配的活动</span>中时，会进入一种忘我的最优体验——心流。</p>
+    <p>触发心流有两个外部前提：明确的目标，以及即时的反馈。少了任何一个，注意力就会从活动本身滑走。</p>`},
+  b3:{title:'刻意练习', color:'var(--b3)', prog:'读到 7%', body:`<h3>第 5 章 · 黄金标准</h3>
+    <p>天才并非天生。决定差距的，是<span class="hl">在"学习区"反复练习，并辅以即时反馈和及时纠正</span>的刻意练习。</p>
+    <p>高手与新手的根本差别，在于脑中更精细的"心理表征"——把零散信息打包成有意义的"组块"，从而看到别人看不到的结构。</p>`},
+};
+const ORDER=['b1','b2','b3'];
+
+const NOTES = {
+  now:`<span class="tag">现状</span><div class="tx"><b>唯一入口 = 右上角图标</b>，而且只能召回「上一本」。收起阅读后画布上没有任何「打开某本书」的可见入口——想换书读，要么去右上角（回上一本），要么在画布里找到那本书的节点点「看原文」。<span class="hint">→ 痛点：入口隐蔽 + 没法指定哪本。点右上角图标试试。</span></div>`,
+  A:`<span class="tag">方案 A</span><div class="tx"><b>左缘常驻「书脊」唤起条</b>。阅读在左，它的把手就留在最左侧一条 46px 的窄条上，竖排"阅读"二字，列出本主题每本书的书脊。<b>点书脊 = 直接读那本</b>；点顶部图标 = 弹出完整书单。<span class="hint">→ 空间直觉最强、永远可见；多书时一眼能挑。点左侧彩色书脊试试。</span></div>`,
+  B:`<span class="tag">方案 B</span><div class="tx"><b>复用顶部书籍切换器</b>。书名 chip 上多一个 📖 小图标：<b>点 chip 本体 = 在画布上聚焦那本（调暗其他）</b>，<b>点 📖 = 打开它的阅读</b>。把"聚焦"和"阅读"两个动作收在同一处、互不打架。<span class="hint">→ 不新增边缘元素，复用已有控件；但需教育用户区分两个点击区。点 chip 里的 📖 试试。</span></div>`,
+  C:`<span class="tag">方案 C</span><div class="tx"><b>画布上每本书一张「书卡」</b>，带封面、进度和「阅读」按钮，<b>从画布里就近唤起</b>，不另设全局入口。<span class="hint">→ 和"颜色=来源"呼应，所见即所得；但会占画布空间、和概念节点争视觉焦点。点书卡上的「阅读」试试。</span></div>`,
+};
+
+const bodyEl=document.getElementById('bodyEl');
+const reader=document.getElementById('reader');
+const canvas=document.getElementById('canvas');
+let opt='now';
+
+function setOpt(o){
+  opt=o;
+  bodyEl.className='body';
+  canvas.parentElement; // noop
+  bodyEl.classList.add('show-'+o);
+  document.querySelectorAll('#seg button').forEach(b=>b.classList.toggle('on',b.dataset.opt===o));
+  document.getElementById('lbl').textContent={now:'现状',A:'方案 A · 左缘书脊条',B:'方案 B · 顶部切换器入读',C:'方案 C · 画布书卡阅读钮'}[o];
+  document.getElementById('note').innerHTML=NOTES[o];
+  document.getElementById('readerToggle').classList.toggle('pulse',o==='now');
+  // chips 的方案B 态
+  document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('optB',o==='B'));
+  closeReader();
+  document.getElementById('spinePop').classList.remove('show');
+}
+
+function openBook(id){
+  const b=BOOKS[id];
+  document.getElementById('rBk').style.background=b.color;
+  document.getElementById('rTitle').textContent=b.title;
+  document.getElementById('rDoc').innerHTML=b.body;
+  reader.classList.add('open');
+  // 聚焦态同步到 chip
+  document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('focus',c.dataset.book===id));
+  document.getElementById('spinePop').classList.remove('show');
+}
+function closeReader(){reader.classList.remove('open');}
+
+document.getElementById('rClose').onclick=closeReader;
+document.getElementById('readerToggle').onclick=()=>{ if(reader.classList.contains('open'))closeReader(); else openBook('b1'); };
+
+// 顶栏 chips
+const chips=document.getElementById('chips');
+ORDER.forEach(id=>{
+  const b=BOOKS[id];
+  const el=document.createElement('div');
+  el.className='chip'; el.dataset.book=id;
+  el.innerHTML=`<span class="cv" style="background:${b.color}"></span>${b.title}
+    <span class="readico" title="打开阅读">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+    </span>`;
+  el.onclick=(e)=>{
+    const onRead=e.target.closest('.readico');
+    if(opt==='B'){
+      if(onRead){ openBook(id); }       // 方案B：点 📖 = 阅读
+      else { focusOnly(id); }           // 点 chip 本体 = 聚焦
+    } else {
+      focusOnly(id);                    // 其他方案：chip 只做聚焦（现状语义）
+    }
+  };
+  chips.appendChild(el);
+});
+function focusOnly(id){ document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('focus',c.dataset.book===id)); }
+
+// 方案A：书脊
+const spBooks=document.getElementById('spBooks');
+ORDER.forEach(id=>{
+  const b=BOOKS[id];
+  const el=document.createElement('div');
+  el.className='sb'; el.style.background=b.color; el.title=b.title;
+  el.onclick=()=>openBook(id);
+  spBooks.appendChild(el);
+});
+// 书脊顶部图标 → 弹书单
+const spinePop=document.getElementById('spinePop');
+spinePop.innerHTML='<div class="ph">本主题的书 · 选一本读</div>'+ORDER.map(id=>{
+  const b=BOOKS[id];
+  return `<div class="row" data-book="${id}"><span class="cv" style="background:${b.color}"></span><div><div class="t">${b.title}</div><div class="p">${b.prog}</div></div></div>`;
+}).join('');
+spinePop.querySelectorAll('.row').forEach(r=>r.onclick=()=>openBook(r.dataset.book));
+document.getElementById('spTop').onclick=(e)=>{e.stopPropagation();spinePop.classList.toggle('show');};
+document.addEventListener('click',(e)=>{ if(!e.target.closest('#spinePop')&&!e.target.closest('#spTop'))spinePop.classList.remove('show'); });
+
+// 方案C：书卡阅读钮
+document.querySelectorAll('.bookcard .read').forEach(btn=>{
+  btn.onclick=()=>openBook(btn.closest('.bookcard').dataset.book);
+});
+
+// seg
+document.querySelectorAll('#seg button').forEach(b=>b.onclick=()=>setOpt(b.dataset.opt));
+
+setOpt('now');
+</script>
+</body>
+</html>

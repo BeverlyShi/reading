@@ -360,6 +360,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       title: final.title?.trim() || null, // 簇主题：QA 对提炼所得（BEV-153）；空则未命名
       clusterSource: 'ai',     // 提炼簇恒为 AI 来源
       parentClusterId: null,   // BEV-260：乐观落地恒为一级簇，BEV-262 簇级去重判定后再 reparent
+      islandId: null,          // BEV-272：新簇默认未分组，待分组 / 吸附（P5）后再挂岛
       positionX: placeNear ? anchorCluster!.positionX + anchorNode!.positionX : 0,
       positionY: placeNear ? anchorCluster!.positionY + anchorNode!.positionY + ANCHOR_CHILD_GAP_Y : 0,
       positionLocked: placeNear,

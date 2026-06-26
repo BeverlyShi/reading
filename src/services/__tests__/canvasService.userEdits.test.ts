@@ -14,7 +14,7 @@ import type { CanvasCluster, CanvasNode } from '../canvasService';
 
 const cluster = (id: string, sourceMessageId: string | null): CanvasCluster => ({
   id, bookId: 'b', projectId: null, sourceBookId: 'b', sourceMessageId, sourceQuote: null, title: null,
-  clusterSource: 'ai', parentClusterId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
+  clusterSource: 'ai', parentClusterId: null, islandId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
 });
 
 const node = (id: string, clusterId: string | null, nodeSource: 'ai' | 'user'): CanvasNode => ({

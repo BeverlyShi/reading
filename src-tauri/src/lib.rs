@@ -645,11 +645,10 @@ async fn delete_book_in_pool(pool: &sqlx::SqlitePool, book_id: &str) -> Result<(
 //      project_books / project_node_* / canvas_layout / synthesis_sources 也是无 FK 裸表，硬删
 //      须显式清，否则留孤儿。
 //   2. 成员书 topic_id→NULL 回未分类（书本体与其数据键在 book_id，永不丢）。
-//   3. 跨书主题图谱派生（kg_relations→kg_nodes，*_sources 经 FK CASCADE 跟随）清除。
-//   4. 删 topics 行。
+//   3. 删 topics 行。
 // 决策（BEV-194 方案 2）：硬删、无撤销；破坏面已足够温和（书及其数据全留）。多表破坏性写需
-// 原子性，故走 Rust 单事务（同 delete_book / dissolve 范式）。CASCADE（canvas_nodes.cluster_id、
-// kg_*_sources）需 FK 开启；PRAGMA foreign_keys 是 per-connection 且事务内设置无效，故先在
+// 原子性，故走 Rust 单事务（同 delete_book / dissolve 范式）。CASCADE（canvas_nodes.cluster_id）
+// 需 FK 开启；PRAGMA foreign_keys 是 per-connection 且事务内设置无效，故先在
 // 取到的连接上（事务外）置 ON，再在同一连接开事务。
 #[tauri::command]
 async fn delete_topic_with_degrade(
@@ -716,20 +715,7 @@ async fn delete_topic_in_pool(pool: &sqlx::SqlitePool, topic_id: &str) -> Result
         .await
         .map_err(|e| e.to_string())?;
 
-    // 4. 跨书主题图谱派生：先关系后节点（kg_relations FK 指向 kg_nodes，无 CASCADE），
-    //    *_sources 子表经 ON DELETE CASCADE 跟随
-    for sql in [
-        "DELETE FROM kg_relations WHERE topic_id = ?",
-        "DELETE FROM kg_nodes     WHERE topic_id = ?",
-    ] {
-        sqlx::query(sql)
-            .bind(topic_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-
-    // 5. 删主题
+    // 4. 删主题
     sqlx::query("DELETE FROM topics WHERE id = ?")
         .bind(topic_id)
         .execute(&mut *tx)
@@ -1500,13 +1486,6 @@ mod delete_topic_tests {
             source_node_id TEXT NOT NULL, target_node_id TEXT NOT NULL,
             is_deleted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0,
             CHECK (((book_id IS NOT NULL) + (project_id IS NOT NULL)) = 1));
-        CREATE TABLE kg_nodes (id TEXT PRIMARY KEY, topic_id TEXT NOT NULL, is_deleted INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE kg_relations (id TEXT PRIMARY KEY, topic_id TEXT NOT NULL,
-            from_node_id TEXT NOT NULL REFERENCES kg_nodes(id), to_node_id TEXT NOT NULL REFERENCES kg_nodes(id));
-        CREATE TABLE kg_node_sources (node_id TEXT NOT NULL REFERENCES kg_nodes(id) ON DELETE CASCADE,
-            book_id TEXT NOT NULL, PRIMARY KEY (node_id, book_id));
-        CREATE TABLE kg_relation_sources (relation_id TEXT NOT NULL REFERENCES kg_relations(id) ON DELETE CASCADE,
-            book_id TEXT NOT NULL, PRIMARY KEY (relation_id, book_id));
         CREATE TABLE project_books (project_id TEXT NOT NULL, book_id TEXT NOT NULL,
             added_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, book_id));
         CREATE TABLE project_node_inclusions (project_id TEXT NOT NULL, book_id TEXT NOT NULL,
@@ -1580,11 +1559,6 @@ mod delete_topic_tests {
         sqlx::query("INSERT INTO project_node_overrides (project_id, original_node_id, kind) VALUES ('P','orig','edit')").execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO canvas_layout (scope_kind, scope_id, target_kind, target_id, x, y) VALUES ('project','P','node','synth',1,2)").execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO synthesis_sources (synth_node_id, book_id) VALUES ('synth','b1')").execute(&pool).await.unwrap();
-        // 跨书主题图谱 + 子表
-        sqlx::query("INSERT INTO kg_nodes (id, topic_id) VALUES ('kgn','T2')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO kg_relations (id, topic_id, from_node_id, to_node_id) VALUES ('kgr','T2','kgn','kgn')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO kg_node_sources (node_id, book_id) VALUES ('kgn','b1')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO kg_relation_sources (relation_id, book_id) VALUES ('kgr','b1')").execute(&pool).await.unwrap();
 
         delete_topic_in_pool(&pool, "T2").await.unwrap();
 
@@ -1600,11 +1574,6 @@ mod delete_topic_tests {
         assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM project_node_overrides WHERE project_id='P'").await, 0);
         assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_layout WHERE scope_id='P'").await, 0);
         assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM synthesis_sources WHERE synth_node_id='synth'").await, 0);
-        // kg 派生（含 CASCADE 子表）清除
-        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM kg_nodes WHERE topic_id='T2'").await, 0);
-        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM kg_relations WHERE topic_id='T2'").await, 0);
-        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM kg_node_sources WHERE node_id='kgn'").await, 0);
-        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM kg_relation_sources WHERE relation_id='kgr'").await, 0);
         // 书全部留存：b1 回未分类、bX 不变
         assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM books WHERE id IN ('b1','bX')").await, 2);
         assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM books WHERE id='b1' AND topic_id IS NULL AND topic_source='ai'").await, 1);

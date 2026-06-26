@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, List, Settings2, PanelLeftClose, PanelLeftOpen, PanelRightClose } from 'lucide-react';
+import { ChevronLeft, ChevronRight, List, Settings2, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
@@ -72,17 +72,19 @@ function getReaderHeight(el: HTMLDivElement | null): number {
 }
 // ── Main component ─────────────────────────────────────────────────────────
 
-export function ReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onClose }: {
+export function ReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onClose, onCloseSidebar }: {
   bookId: string;
   /**
    * 嵌入模式（BEV-190 / 阶段一）：作为画布主壳 CanvasWorkspacePage 的右侧阅读面板渲染。
    * 隐藏与画布主壳职责重叠的 UI；容器尺寸从 h-screen 改 h-full 适配父容器。
-   * onClose 在嵌入模式下 = 关闭阅读面板（回纯画布）。
+   * onClose 在嵌入模式下 = 返回目录树（回左栏侧边栏）。
    */
   embedded?: boolean;
   /** 嵌入模式下左栏对话的画布范围（BEV-190）：主壳传 project 镜头，提炼落项目画布、不劫持全局范围 */
   canvasScope?: CanvasScope;
   onClose: () => void;
+  /** BEV-270：嵌入态右上「✕ 关闭」= 收起整条侧边栏 → 画布全宽（与 onClose 返回目录区分） */
+  onCloseSidebar?: () => void;
 }) {
   const book         = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
@@ -632,9 +634,9 @@ export function ReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onC
             size="icon"
             className="h-7 w-7 shrink-0"
             onClick={onClose}
-            title={embedded ? '收起阅读面板' : '返回书架'}
+            title={embedded ? '返回目录' : '返回书架'}
           >
-            {embedded ? <PanelRightClose className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+            <ChevronLeft className="h-4 w-4" />
           </Button>
           {!embedded && (
             <Button
@@ -654,8 +656,12 @@ export function ReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onC
             {titleCenterNode}
           </div>
           <div className="absolute right-3 flex items-center gap-1">
-            {/* Settings only for article format */}
-            {book.format === 'article' && (
+            {/* BEV-270：嵌入态右上「✕ 关闭」= 收起整条侧边栏（画布全宽）。设置入口在嵌入态移除（文章）。 */}
+            {embedded && onCloseSidebar ? (
+              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onCloseSidebar} title="关闭（收起侧边栏）">
+                <X className="h-4 w-4" />
+              </Button>
+            ) : book.format === 'article' && (
               <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
                 <SheetTrigger render={
                   <Button variant="ghost" size="icon" className="h-7 w-7">
@@ -822,9 +828,9 @@ export function ReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onC
           className="h-7 w-7 shrink-0"
           style={glassIconStyle}
           onClick={onClose}
-          title={embedded ? '收起阅读面板' : '返回书架'}
+          title={embedded ? '返回目录' : '返回书架'}
         >
-          {embedded ? <PanelRightClose className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+          <ChevronLeft className="h-4 w-4" />
         </Button>
 
         <Button
@@ -891,6 +897,12 @@ export function ReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onC
               />
             </SheetContent>
           </Sheet>
+          {/* BEV-270：嵌入态「✕ 关闭」= 收起整条侧边栏（画布全宽）。EPUB 设置保留（字体/主题刚需）。 */}
+          {embedded && onCloseSidebar && (
+            <Button variant="ghost" size="icon" className="h-7 w-7" style={glassIconStyle} onClick={onCloseSidebar} title="关闭（收起侧边栏）">
+              <X className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </div>
 

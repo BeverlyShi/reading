@@ -44,12 +44,13 @@ export function reprOf(cluster: CanvasCluster, nodes: CanvasNode[]): ClusterRepr
   return { id: cluster.id, title: cluster.title?.trim() || '(未命名)', nodeLabels: labels };
 }
 
-const reprText = (r: ClusterRepr): string => [r.title, ...r.nodeLabels].join(' ');
+/** 簇的可比文本（标题 + 代表节点 label）。岛分组（BEV-272）召回/兜底聚类复用。 */
+export const reprText = (r: ClusterRepr): string => [r.title, ...r.nodeLabels].join(' ');
 
 // ── 召回（关键词，纯函数）─────────────────────────────────────────────────────
 // 在 pool 里找与 cand 标题/labels 有词面重叠的候选簇，取重叠最高的 topK。高召回、宁多勿漏，
 // 是否同一/子话题交给 LLM 判定。中文用 2-gram 增强召回。
-function tokenize(s: string): Set<string> {
+export function tokenize(s: string): Set<string> {
   const out = new Set<string>();
   for (const w of normalizeLabel(s).split(/[^\p{L}\p{N}]+/u)) {
     if (!w) continue;
@@ -61,7 +62,7 @@ function tokenize(s: string): Set<string> {
   }
   return out;
 }
-function overlap(a: Set<string>, b: Set<string>): number {
+export function overlap(a: Set<string>, b: Set<string>): number {
   let n = 0;
   for (const t of a) if (b.has(t)) n++;
   return n;

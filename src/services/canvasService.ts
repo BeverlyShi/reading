@@ -86,6 +86,26 @@ export interface CanvasCluster {
   /** 父簇（BEV-259 / BEV-260 多级簇）：null = 一级簇；level 由深度派生、不落库。
    *  指向已删簇视为悬空，建树时按一级处理（容错）。 */
   parentClusterId: string | null;
+  /** 所属岛（BEV-271 / BEV-272 群岛模型）：null = 未分组（新簇默认）；自动分组分配、可拖改。
+   *  仅对顶层主题簇（parentClusterId=null）有意义；子簇随父簇所属岛，不单独落 island_id。
+   *  指向已删岛视为悬空，渲染层按未分组处理（容错）。 */
+  islandId: string | null;
+  positionX: number;
+  positionY: number;
+  positionLocked: boolean;
+  createdAt: number;
+}
+
+/**
+ * 岛（BEV-271 / BEV-272 群岛模型）：主题簇之上的语义分组层（单层、不嵌套）。
+ * 锚点与簇同口径：book 锚岛填 bookId，project 锚岛填 projectId，恰好一个非空。
+ * title 为岛名（LLM 起草 / 用户可改）；position_* 供 P4 拖岛 / pin 落库。
+ */
+export interface CanvasIsland {
+  id: string;
+  bookId: string | null;
+  projectId: string | null;
+  title: string;
   positionX: number;
   positionY: number;
   positionLocked: boolean;
@@ -162,6 +182,7 @@ interface ClusterRow {
   source_message_id: string | null; source_quote: string | null;
   title: string | null; cluster_source: string | null;
   parent_cluster_id: string | null;
+  island_id: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface NodeRow {
@@ -180,6 +201,12 @@ interface EdgeRow {
   evidence_quote: string | null; edge_source: string; created_at: number;
 }
 
+interface IslandRow {
+  id: string; book_id: string | null; project_id: string | null;
+  title: string | null;
+  position_x: number; position_y: number; position_locked: number; created_at: number;
+}
+
 // 来源/端点 kind 的容错收敛：旧值或脏值一律回落到安全默认（'ai' / 'node'）
 const toEntitySource = (v: string | null): EntitySource => (v === 'user' ? 'user' : 'ai');
 const toEndpointKind = (v: string | null): EndpointKind => (v === 'cluster' ? 'cluster' : 'node');
@@ -190,6 +217,12 @@ const toCluster = (r: ClusterRow): CanvasCluster => ({
   sourceMessageId: r.source_message_id, sourceQuote: r.source_quote,
   title: r.title, clusterSource: toEntitySource(r.cluster_source),
   parentClusterId: r.parent_cluster_id,
+  islandId: r.island_id,
+  positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
+});
+const toIsland = (r: IslandRow): CanvasIsland => ({
+  id: r.id, bookId: r.book_id, projectId: r.project_id,
+  title: r.title ?? '',
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const VALID_ROLES: NodeRole[] = ['concept', 'point'];
@@ -813,6 +846,82 @@ export async function updateClusterPosition(clusterId: string, x: number, y: num
     `UPDATE canvas_clusters SET position_x = ?, position_y = ?, position_locked = ? WHERE id = ?`,
     [x, y, locked ? 1 : 0, clusterId],
   );
+}
+
+// ── 岛（BEV-271 / BEV-272 群岛模型） ──────────────────────────────────────────
+
+/** 取某镜头下的全部岛（按 created_at 稳定排序）。非 Tauri → 空。 */
+export async function loadIslands(scope: CanvasScope): Promise<CanvasIsland[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const col = scope.kind === 'book' ? 'book_id' : 'project_id';
+  const rows = await db.select<IslandRow[]>(
+    `SELECT * FROM canvas_islands WHERE ${col} = ? ORDER BY created_at`, [scope.id],
+  );
+  return rows.map(toIsland);
+}
+
+/** 写入一个岛（锚点恰一个非空，与簇同口径）。 */
+export async function insertIsland(island: CanvasIsland): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  assertExactlyOneAnchor(island.bookId, island.projectId, '岛');
+  await execWithRetry(
+    db,
+    `INSERT INTO canvas_islands
+       (id, book_id, project_id, title, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [island.id, island.bookId, island.projectId, island.title,
+     island.positionX, island.positionY, island.positionLocked ? 1 : 0, island.createdAt],
+  );
+}
+
+/** 改岛名（LLM 起草后用户手改 / 自动命名落库）。 */
+export async function updateIslandTitle(islandId: string, title: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, `UPDATE canvas_islands SET title = ? WHERE id = ?`, [title.trim(), islandId]);
+}
+
+/** 更新岛整体位置（拖岛 / pin 落库）。locked=true → buildIslandLayout 视为固定、不参与装箱。 */
+export async function updateIslandPosition(islandId: string, x: number, y: number, locked = true): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_islands SET position_x = ?, position_y = ?, position_locked = ? WHERE id = ?`,
+    [x, y, locked ? 1 : 0, islandId],
+  );
+}
+
+/** 把簇分配到某岛（拖簇换岛 / 自动分组落库）。null = 移出岛（未分组）。 */
+export async function assignClusterToIsland(clusterId: string, islandId: string | null): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, `UPDATE canvas_clusters SET island_id = ? WHERE id = ?`, [islandId, clusterId]);
+}
+
+/** 删除单个岛（BEV-276「整理」保留 pin 岛时用）：先解绑其簇 island_id，再删岛行。 */
+export async function deleteIsland(islandId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, `UPDATE canvas_clusters SET island_id = NULL WHERE island_id = ?`, [islandId]);
+  await execWithRetry(db, `DELETE FROM canvas_islands WHERE id = ?`, [islandId]);
+}
+
+/**
+ * 清空某镜头的全部岛（重新分组 / 「整理」前的台面清理）。
+ * 先解绑本镜头簇的 island_id，再删岛行（硬删——P1 岛不承载不可再生数据，岛名重跑即得）。
+ */
+export async function clearIslands(scope: CanvasScope): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const col = scope.kind === 'book' ? 'book_id' : 'project_id';
+  await execWithRetry(
+    db,
+    `UPDATE canvas_clusters SET island_id = NULL WHERE ${col} = ? AND is_deleted = 0`, [scope.id],
+  );
+  await execWithRetry(db, `DELETE FROM canvas_islands WHERE ${col} = ?`, [scope.id]);
 }
 
 /**

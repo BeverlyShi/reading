@@ -18,7 +18,7 @@ import {
 
 const mkCluster = (id: string, title: string | null): CanvasCluster => ({
   id, bookId: 'b', projectId: null, sourceBookId: null, sourceMessageId: null, sourceQuote: null,
-  title, clusterSource: 'ai', parentClusterId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
+  title, clusterSource: 'ai', parentClusterId: null, islandId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
 });
 const mkNode = (id: string, clusterId: string, label: string, over: Partial<CanvasNode> = {}): CanvasNode => ({
   id, bookId: 'b', projectId: null, clusterId, label, detail: null, nodeSource: 'ai',

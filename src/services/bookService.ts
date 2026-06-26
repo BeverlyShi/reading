@@ -508,7 +508,6 @@ export async function renameTopic(id: string, name: string): Promise<void> {
  * - 该主题名下所有项目 + 其 project 锚画布产出（归纳/连线/领地/内容节点）及无 FK 关联裸表硬删
  * - 主题内书籍回到未归类（topic_id NULL / topic_source 'ai'，交还 AI 重聚类）；书本体与数据键在
  *   book_id，永不丢失
- * - 跨书主题图谱派生（kg_relations→kg_nodes，*_sources 经 FK CASCADE 跟随）清除
  * - 删 topics 行
  * 多表破坏性写需原子性，故不再在前端裸跑多条 execute（详见 src-tauri delete_topic_in_pool）。
  */

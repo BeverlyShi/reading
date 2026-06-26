@@ -7,7 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import type { CanvasCluster } from '@/services/canvasService';
 import {
-  buildCanvasTree, buildTreeLayout, sourceKeyOf, buildClusterForest, buildForestLayout,
+  buildCanvasTree, buildTreeLayout, sourceKeyOf, buildClusterForest, buildForestLayout, partitionBranches,
   SYNTHESIS_SOURCE, TOPIC_ID, TREE_SIZE, TREE_GAP, treeColX, srcNodeId, cluPillId, cluBoxId, cluNodeId,
   type CollapseState, type ClusterTreeNode,
 } from '../canvasTree';
@@ -15,7 +15,7 @@ import {
 function cluster(id: string, over: Partial<CanvasCluster> = {}): CanvasCluster {
   return {
     id, bookId: null, projectId: 'p1', sourceBookId: null, sourceMessageId: null, sourceQuote: null,
-    title: id, clusterSource: 'ai', parentClusterId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
+    title: id, clusterSource: 'ai', parentClusterId: null, islandId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
     ...over,
   };
 }
@@ -71,41 +71,53 @@ describe('buildClusterForest（BEV-260 多级簇）', () => {
   });
 });
 
-describe('buildForestLayout（BEV-260 多级变尺寸 tidy）', () => {
+describe('buildForestLayout（BEV-266 正交四向平衡树）', () => {
   const fnode = (id: string, children: ClusterTreeNode[] = []): ClusterTreeNode => ({ id, children });
   const collapse = (collapsedClusters: string[] = [], topicCollapsed = false): CollapseState => ({
     topicCollapsed, collapsedSources: new Set(), collapsedClusters: new Set(collapsedClusters),
   });
   const bx = (w: number, h: number) => () => ({ w, h });
-  const rootX = treeColX.topic + TREE_SIZE.topic.w + TREE_GAP.col; // 0 + 210 + 92 = 302
+  const tW = TREE_SIZE.topic.w, tH = TREE_SIZE.topic.h;
 
-  it('单个收起根簇：主题居中于其 pill', () => {
+  it('主题居中于坐标原点', () => {
+    const { pos } = buildForestLayout([fnode('A')], collapse(['A']), bx(300, 200));
+    expect(pos.get(TOPIC_ID)!).toMatchObject({ x: -tW / 2, y: -tH / 2, w: tW, h: tH });
+  });
+
+  it('单根 → 右向，深度从主题右缘 + col 起、竖直居中于原点', () => {
     const { pos, links } = buildForestLayout([fnode('A')], collapse(['A']), bx(300, 200));
     const a = pos.get(cluNodeId('A'))!;
-    const t = pos.get(TOPIC_ID)!;
-    expect(a).toMatchObject({ x: rootX, w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h });
-    // 主题(h84)与簇 pill(h66) 垂直同心
-    expect(t.y + t.h / 2).toBe(a.y + a.h / 2);
+    expect(a).toMatchObject({ x: tW / 2 + TREE_GAP.root, w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h });
+    expect(a.y + a.h / 2).toBeCloseTo(0); // 单分支竖直居中于原点
     expect(links).toContainEqual([TOPIC_ID, cluNodeId('A')]);
   });
 
-  it('展开根簇 + 两个收起子簇：父盒居中于子 pill 中点，子在右一列', () => {
-    const forest = [fnode('P', [fnode('c1'), fnode('c2')])];
-    const { pos, links } = buildForestLayout(forest, collapse(['c1', 'c2']), bx(300, 200));
-    const p = pos.get(cluNodeId('P'))!;
-    const c1 = pos.get(cluNodeId('c1'))!;
-    const c2 = pos.get(cluNodeId('c2'))!;
-    // 列：父盒在 rootX，子在 父盒右 + col
-    expect(p).toMatchObject({ x: rootX, w: 300, h: 200 });
-    expect(c1.x).toBe(rootX + 300 + TREE_GAP.col);
-    expect(c2.x).toBe(c1.x);
-    // 父盒中心 = 两子中心的中点
-    expect(p.y + p.h / 2).toBe((c1.y + c1.h / 2 + c2.y + c2.h / 2) / 2);
-    // 父盒(200) 高于子块(66+22+66=154) → 子被下推、父顶不超带顶(=0)
-    expect(p.y).toBe(0);
-    expect(c1.y).toBeGreaterThan(0);
-    expect(links).toContainEqual([cluNodeId('P'), cluNodeId('c1')]);
-    expect(links).toContainEqual([cluNodeId('P'), cluNodeId('c2')]);
+  it('两根 → 一右一左（水平优先），左右镜像', () => {
+    const { pos } = buildForestLayout([fnode('A'), fnode('B')], collapse(['A', 'B']), bx(300, 200));
+    const a = pos.get(cluNodeId('A'))!, b = pos.get(cluNodeId('B'))!;
+    expect(a.x).toBe(tW / 2 + TREE_GAP.root);   // A → 右
+    expect(b.x + b.w).toBe(-(tW / 2 + TREE_GAP.root)); // B → 左（右缘贴主题左侧）
+  });
+
+  it('四根等体量 → 右/左/下/上 各一，四象限铺开', () => {
+    const f = ['A', 'B', 'C', 'D'].map(id => fnode(id));
+    const { pos } = buildForestLayout(f, collapse(['A', 'B', 'C', 'D']), bx(300, 200));
+    const boxes = ['A', 'B', 'C', 'D'].map(id => pos.get(cluNodeId(id))!);
+    expect(boxes.some(n => n.x > 0)).toBe(true);        // 右
+    expect(boxes.some(n => n.x + n.w < 0)).toBe(true);  // 左
+    expect(boxes.some(n => n.y > 0)).toBe(true);        // 下
+    expect(boxes.some(n => n.y + n.h < 0)).toBe(true);  // 上
+  });
+
+  it('右向多级链：深度沿 +x 递推，卡片尺寸不变', () => {
+    const forest = [fnode('L1', [fnode('L2', [fnode('L3')])])]; // 单根 → 右向
+    const { pos } = buildForestLayout(forest, collapse(['L3']), bx(300, 200));
+    const l1 = pos.get(cluNodeId('L1'))!, l2 = pos.get(cluNodeId('L2'))!, l3 = pos.get(cluNodeId('L3'))!;
+    expect(l1.x).toBe(tW / 2 + TREE_GAP.root);
+    expect(l2.x).toBe(l1.x + 300 + TREE_GAP.col);
+    expect(l3.x).toBe(l2.x + 300 + TREE_GAP.col);
+    expect(l1.w).toBe(300);
+    expect(l3.w).toBe(TREE_SIZE.cluster.w); // 横排卡片，宽度即卡宽
   });
 
   it('收起的簇：其子树不参与布局（不占位、无坐标）', () => {
@@ -116,20 +128,57 @@ describe('buildForestLayout（BEV-260 多级变尺寸 tidy）', () => {
     expect(links).not.toContainEqual([cluNodeId('P'), cluNodeId('child')]);
   });
 
-  it('多级链 x 按各节点实际宽度递推', () => {
-    const forest = [fnode('L1', [fnode('L2', [fnode('L3')])])];
-    // L1/L2 展开(box 300)，L3 收起(pill 226)
-    const { pos } = buildForestLayout(forest, collapse(['L3']), bx(300, 200));
-    expect(pos.get(cluNodeId('L1'))!.x).toBe(rootX);                       // 302
-    expect(pos.get(cluNodeId('L2'))!.x).toBe(rootX + 300 + TREE_GAP.col);  // 694
-    expect(pos.get(cluNodeId('L3'))!.x).toBe(rootX + 300 + TREE_GAP.col + 300 + TREE_GAP.col); // 1086
-  });
-
-  it('主题收起：只剩主题节点，森林不参与布局', () => {
+  it('主题收起：只剩主题节点（居中原点），森林不参与布局', () => {
     const forest = [fnode('A'), fnode('B')];
     const { pos } = buildForestLayout(forest, collapse([], true), bx(300, 200));
     expect(pos.has(TOPIC_ID)).toBe(true);
     expect(pos.has(cluNodeId('A'))).toBe(false);
+  });
+});
+
+describe('partitionBranches（BEV-266 四向分组：首次适配 + 水平优先 + 稳定）', () => {
+  const fnode = (id: string): ClusterTreeNode => ({ id, children: [] });
+  const ids = (ns: ClusterTreeNode[]) => ns.map(n => n.id);
+  const ones = () => 1;
+
+  it('1 根 → 只用右', () => {
+    const g = partitionBranches([fnode('A')], ones);
+    expect(ids(g.right)).toEqual(['A']);
+    expect(g.left.concat(g.up, g.down)).toHaveLength(0);
+  });
+
+  it('2 根 → 右、左（水平优先，不碰上下）', () => {
+    const g = partitionBranches([fnode('A'), fnode('B')], ones);
+    expect(ids(g.right)).toEqual(['A']);
+    expect(ids(g.left)).toEqual(['B']);
+    expect(g.up.concat(g.down)).toHaveLength(0);
+  });
+
+  it('4 根等体量 → 右/左/下/上 各一', () => {
+    const g = partitionBranches(['A', 'B', 'C', 'D'].map(fnode), ones);
+    expect(ids(g.right)).toEqual(['A']);
+    expect(ids(g.left)).toEqual(['B']);
+    expect(ids(g.down)).toEqual(['C']);
+    expect(ids(g.up)).toEqual(['D']);
+  });
+
+  it('体量不均：大分支独占一向，后续按 load 均衡', () => {
+    const mass: Record<string, number> = { A: 4, B: 1, C: 1, D: 1, E: 1 };
+    const g = partitionBranches(['A', 'B', 'C', 'D', 'E'].map(fnode), n => mass[n.id]);
+    expect(ids(g.right)).toEqual(['A']);          // A(4) 占右
+    expect(ids(g.left)).toEqual(['B', 'E']);      // E 进当时最空(左 load=1)
+    expect(ids(g.down)).toEqual(['C']);
+    expect(ids(g.up)).toEqual(['D']);
+  });
+
+  it('深分支（有子树）偏好水平，叶子填上下', () => {
+    const deep = (id: string): ClusterTreeNode => ({ id, children: [{ id: id + '_c', children: [] }] });
+    const forest = [deep('D1'), deep('D2'), fnode('L1'), fnode('L2')];
+    const g = partitionBranches(forest, () => 1);
+    expect(ids(g.right)).toEqual(['D1']); // 深 → 右
+    expect(ids(g.left)).toEqual(['D2']);  // 深 → 左
+    expect(ids(g.down)).toEqual(['L1']);  // 叶 → 下
+    expect(ids(g.up)).toEqual(['L2']);    // 叶 → 上
   });
 });
 
