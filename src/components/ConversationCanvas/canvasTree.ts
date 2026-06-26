@@ -217,19 +217,93 @@ export function buildTreeLayout(
   return { pos, links };
 }
 
-// ── 多级变尺寸 tidy 布局（BEV-260 阶段1·2，方案甲）──────────────────────────────
-// 主题 → 多级簇森林。层级 = 横向列（列距随父节点实际宽度递推，pill/box 宽度不同）；
-// 纵向：父节点居中于其可见子树；父比子树高时整体下推子树（父不超出本子树带顶）。
-// 收起的簇只占一个 pill、其子树不参与布局。节点 id 统一用 cluNodeId（收起/展开同位）。
+// ── 正交四向（上下左右）平衡树布局（BEV-266）──────────────────────────────────
+// 主题居中（坐标原点），顶层森林根按「渲染叶子数」均衡分到 右/左/上/下 四组：
+//   · 右/左：水平展开（深度沿 ±x，兄弟沿 y），左组镜像。
+//   · 上/下：旋转 90°（深度沿 ∓y，兄弟沿 x）；文字卡尺寸不变、仍横排，只有连线方向变竖。
+// 分组 = 按 createdAt 顺序「首次适配 + 水平优先」：分支少时自动只用左右；新分支只塞进当前
+//   最空的桶、已分配的不动（稳定优先于绝对均衡，对应锁定原则「稳定性 > 视觉平衡」）。
+// React Flow 侧有 fitView，绝对坐标可为负 / 任意象限，自动框住。
 
-interface SubBlock {
-  /** 本子树带的总高 */
-  height: number;
-  /** 本子树根节点在带内的中心 y */
-  rootCenterY: number;
-  /** 带内节点（x 为绝对列坐标，y 相对带顶） */
-  nodes: Array<{ id: string; x: number; y: number; w: number; h: number }>;
+/** 朝向：深度轴正方向。horizontal = right|left（深度沿 x）；否则 down|up（深度沿 y）。 */
+export type Dir = 'right' | 'left' | 'down' | 'up';
+
+/** 单分支在抽象 (main=深度 / cross=兄弟) frame 下的布局块。main 自 0（根在 main=0）。 */
+interface AbstractBlock {
+  crossExtent: number;       // 沿 cross 轴的总跨度
+  rootCross: number;         // 根节点沿 cross 的中心
+  nodes: Array<{ id: string; main: number; cross: number; w: number; h: number }>;
   links: Array<[string, string]>;
+}
+
+/** 渲染叶子数（收起簇按 1 计，其子树不渲染不计）= 一个分支的视觉体量。 */
+function renderedLeafCount(node: ClusterTreeNode, collapse: CollapseState): number {
+  if (collapse.collapsedClusters.has(node.id) || node.children.length === 0) return 1;
+  return node.children.reduce((s, c) => s + renderedLeafCount(c, collapse), 0);
+}
+
+/**
+ * 顶层森林根按体量分四向。按 createdAt 顺序（forest 已排序）首次适配：每个根塞进当前体量
+ * 最小的桶，平局按 右→左→下→上 优先（分支少时自动只用左右）。已分配的根不重排 → 新分支
+ * 只追加、不打乱既有方向，保护空间记忆（稳定 > 绝对均衡）。
+ * P1 预留：未来可在此并入语义亲和度（相似根偏向同方向）。
+ */
+export function partitionBranches(
+  forest: ClusterTreeNode[],
+  massOf: (n: ClusterTreeNode) => number,
+): Record<Dir, ClusterTreeNode[]> {
+  const order: Dir[] = ['right', 'left', 'down', 'up'];
+  const groups: Record<Dir, ClusterTreeNode[]> = { right: [], left: [], down: [], up: [] };
+  const load: Record<Dir, number> = { right: 0, left: 0, down: 0, up: 0 };
+  for (const root of forest) {
+    let best: Dir = order[0];
+    for (const d of order) if (load[d] < load[best]) best = d; // 严格小于 → 平局保留更高优先
+    groups[best].push(root);
+    load[best] += Math.max(1, massOf(root));
+  }
+  return groups;
+}
+
+/** 抽象 frame 下的 tidy 子树布局（朝向无关，main=深度、cross=兄弟）。等价于原右展递归。 */
+function layoutBranchAbstract(
+  node: ClusterTreeNode,
+  mainStart: number,
+  horizontal: boolean,
+  collapse: CollapseState,
+  boxSizeOf: (clusterId: string) => { w: number; h: number },
+): AbstractBlock {
+  const collapsed = collapse.collapsedClusters.has(node.id);
+  const sz = collapsed ? TREE_SIZE.cluster : boxSizeOf(node.id);
+  const w = sz.w, h = sz.h;
+  const mainSize = horizontal ? w : h;   // 深度方向占用
+  const crossSize = horizontal ? h : w;  // 兄弟方向占用
+  const id = cluNodeId(node.id);
+  const children = collapsed ? [] : node.children;
+  if (children.length === 0) {
+    return { crossExtent: crossSize, rootCross: crossSize / 2, nodes: [{ id, main: mainStart, cross: 0, w, h }], links: [] };
+  }
+  const childMain = mainStart + mainSize + TREE_GAP.col;
+  const blocks: Array<{ block: AbstractBlock; offset: number; childId: string }> = [];
+  let cursor = 0;
+  for (const ch of children) {
+    const block = layoutBranchAbstract(ch, childMain, horizontal, collapse, boxSizeOf);
+    blocks.push({ block, offset: cursor, childId: ch.id });
+    cursor += block.crossExtent + TREE_GAP.row;
+  }
+  const childrenExtent = cursor - TREE_GAP.row;
+  const first = blocks[0], last = blocks[blocks.length - 1];
+  const center = (first.offset + first.block.rootCross + last.offset + last.block.rootCross) / 2;
+  const topShift = Math.max(0, crossSize / 2 - center); // 父比子树「窄」时整体外推，父端不超带端
+  const rootCross = center + topShift;
+  const nodes = [{ id, main: mainStart, cross: rootCross - crossSize / 2, w, h }];
+  const links: Array<[string, string]> = [];
+  for (const { block, offset, childId } of blocks) {
+    for (const n of block.nodes) nodes.push({ ...n, cross: n.cross + offset + topShift });
+    links.push(...block.links);
+    links.push([id, cluNodeId(childId)]);
+  }
+  const crossExtent = Math.max(childrenExtent + topShift, rootCross + crossSize / 2);
+  return { crossExtent, rootCross, nodes, links };
 }
 
 export function buildForestLayout(
@@ -237,71 +311,40 @@ export function buildForestLayout(
   collapse: CollapseState,
   boxSizeOf: (clusterId: string) => { w: number; h: number },
 ): TreeLayout {
-  const layoutSubtree = (node: ClusterTreeNode, x: number): SubBlock => {
-    const collapsed = collapse.collapsedClusters.has(node.id);
-    const sz = collapsed ? TREE_SIZE.cluster : boxSizeOf(node.id);
-    const w = sz.w, h = sz.h;
-    const id = cluNodeId(node.id);
-    const children = collapsed ? [] : node.children;
-    if (children.length === 0) {
-      return { height: h, rootCenterY: h / 2, nodes: [{ id, x, y: 0, w, h }], links: [] };
-    }
-    const childX = x + w + TREE_GAP.col;
-    const childBlocks: Array<{ block: SubBlock; offset: number; childId: string }> = [];
-    let cursor = 0;
-    for (const ch of children) {
-      const block = layoutSubtree(ch, childX);
-      childBlocks.push({ block, offset: cursor, childId: ch.id });
-      cursor += block.height + TREE_GAP.row;
-    }
-    const childrenHeight = cursor - TREE_GAP.row;
-    const first = childBlocks[0];
-    const last = childBlocks[childBlocks.length - 1];
-    const center = (first.offset + first.block.rootCenterY + last.offset + last.block.rootCenterY) / 2;
-    // 父比子树高、顶超出带顶 → 整体下推子树，保证父顶 = 带顶
-    const topShift = Math.max(0, h / 2 - center);
-    const nodeCenter = center + topShift;
-    const nodes = [{ id, x, y: nodeCenter - h / 2, w, h }];
-    const links: Array<[string, string]> = [];
-    for (const { block, offset, childId } of childBlocks) {
-      for (const n of block.nodes) nodes.push({ ...n, y: n.y + offset + topShift });
-      links.push(...block.links);
-      links.push([id, cluNodeId(childId)]);
-    }
-    const height = Math.max(childrenHeight + topShift, nodeCenter + h / 2);
-    return { height, rootCenterY: nodeCenter, nodes, links };
-  };
-
   const pos = new Map<string, PlacedBox>();
   const links: Array<[string, string]> = [];
   const topicW = TREE_SIZE.topic.w, topicH = TREE_SIZE.topic.h;
 
-  if (collapse.topicCollapsed || forest.length === 0) {
-    pos.set(TOPIC_ID, { x: treeColX.topic, y: TREE_GAP.top, w: topicW, h: topicH });
-    return { pos, links };
-  }
+  // 主题居中于坐标原点（四向围绕其铺开；fitView 负责框住负坐标）
+  pos.set(TOPIC_ID, { x: -topicW / 2, y: -topicH / 2, w: topicW, h: topicH });
+  if (collapse.topicCollapsed || forest.length === 0) return { pos, links };
 
-  const rootX = treeColX.topic + topicW + TREE_GAP.col;
-  const rootBlocks: Array<{ block: SubBlock; offset: number; rootId: string }> = [];
-  let cursor = 0;
-  for (const r of forest) {
-    const block = layoutSubtree(r, rootX);
-    rootBlocks.push({ block, offset: cursor, rootId: r.id });
-    cursor += block.height + TREE_GAP.row;
-  }
-  const first = rootBlocks[0];
-  const last = rootBlocks[rootBlocks.length - 1];
-  const center = (first.offset + first.block.rootCenterY + last.offset + last.block.rootCenterY) / 2;
-  const topShift = Math.max(0, topicH / 2 - center);
-  const topicCenter = center + topShift;
+  const groups = partitionBranches(forest, n => renderedLeafCount(n, collapse));
 
-  pos.set(TOPIC_ID, { x: treeColX.topic, y: TREE_GAP.top + topicCenter - topicH / 2, w: topicW, h: topicH });
-  for (const { block, offset, rootId } of rootBlocks) {
-    for (const n of block.nodes) {
-      pos.set(n.id, { x: n.x, y: TREE_GAP.top + n.y + offset + topShift, w: n.w, h: n.h });
-    }
-    links.push(...block.links);
-    links.push([TOPIC_ID, cluNodeId(rootId)]);
-  }
+  const placeGroup = (branches: ClusterTreeNode[], dir: Dir): void => {
+    if (branches.length === 0) return;
+    const horizontal = dir === 'right' || dir === 'left';
+    const mainGap = (horizontal ? topicW / 2 : topicH / 2) + TREE_GAP.col; // 主题边 → 首层间隙
+    const blocks = branches.map(b => layoutBranchAbstract(b, 0, horizontal, collapse, boxSizeOf));
+    const total = blocks.reduce((s, b) => s + b.crossExtent, 0) + TREE_GAP.row * (blocks.length - 1);
+    let cursor = -total / 2; // 整组沿 cross 居中于原点
+    branches.forEach((root, i) => {
+      const blk = blocks[i];
+      for (const n of blk.nodes) {
+        const cross = cursor + n.cross;
+        let x: number, y: number;
+        if (dir === 'right')     { x = mainGap + n.main;        y = cross; }
+        else if (dir === 'left') { x = -mainGap - n.main - n.w; y = cross; }
+        else if (dir === 'down') { y = mainGap + n.main;        x = cross; }
+        else /* up */            { y = -mainGap - n.main - n.h; x = cross; }
+        pos.set(n.id, { x, y, w: n.w, h: n.h });
+      }
+      links.push(...blk.links);
+      links.push([TOPIC_ID, cluNodeId(root.id)]);
+      cursor += blk.crossExtent + TREE_GAP.row;
+    });
+  };
+
+  (['right', 'left', 'down', 'up'] as Dir[]).forEach(d => placeGroup(groups[d], d));
   return { pos, links };
 }
