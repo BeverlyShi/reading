@@ -1492,11 +1492,12 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           })()}
         </div>
       )}
-      {/* BEV-274 群岛模式：主题降为左上 header chip（不再是中心放射节点） */}
+      {/* BEV-274 群岛模式：主题降为左上 header chip（不再是中心放射节点）。
+          错行于居中工具栏之下（top-16），避免长标题与工具栏在同一水平带相撞。 */}
       {islandMode && !inFocus && (
-        <div className="nodrag nopan absolute left-3 top-3 z-20 flex items-center gap-2 rounded-lg border border-border bg-background/95 px-3 py-1.5 shadow-sm backdrop-blur">
+        <div className="nodrag nopan absolute left-3 top-16 z-20 flex items-center gap-2 rounded-lg border border-border bg-background/95 px-3 py-1.5 shadow-sm backdrop-blur">
           <span className="text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">主题 · 研究</span>
-          <span title={scopeTitle} className="max-w-[40vw] truncate text-[14px] font-bold text-foreground">{scopeTitle || '未命名主题'}</span>
+          <span title={scopeTitle} className="max-w-[70vw] truncate text-[14px] font-bold text-foreground">{scopeTitle || '未命名主题'}</span>
         </div>
       )}
       <ReactFlow
