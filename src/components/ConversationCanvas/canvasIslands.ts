@@ -1,0 +1,220 @@
+/**
+ * canvasIslands.ts — 群岛模型布局（BEV-271 / BEV-273 · P2）
+ *
+ * 布局三段式的 ②③（① 语义分组在 P1 islandGroupingService）：纯函数、零 UI、可单测。
+ *   ② 岛内：每个成员主题簇连同其子树用 layoutBranchAbstract 横向排布（复用 S2 资产），
+ *           多个主题簇沿竖向堆叠 → 算出岛的内容 bbox。
+ *   ③ 岛间：按岛 bbox 做 shelf 装箱（离散 / 确定 / 不重叠 / 稳定）。已 pin / 手动定位的岛
+ *           作为固定障碍先就位、其余岛绕开它们顺序铺开（稳定 > 绝对均衡）。
+ *
+ * 输出绝对坐标，key 用 cluNodeId（与 S2 buildForestLayout 同口径）→ P3 渲染层可同样消费。
+ * 软轮廓本期取**矩形**（装箱本就按 bbox 矩形；凸包推迟，见 BEV-271 待确认）。
+ */
+
+import {
+  buildClusterForest, layoutBranchAbstract,
+  TREE_GAP, type CollapseState, type PlacedBox,
+} from './canvasTree';
+import type { CanvasCluster } from '../../services/canvasService';
+
+// ── 间距常量 ──────────────────────────────────────────────────────────────────
+/** 软轮廓内边距（四周）。 */
+export const ISLAND_PAD = 28;
+/** 岛名 header 带高（轮廓顶部留给岛名 + 簇数角标，P3 渲染）。 */
+export const ISLAND_HEADER = 40;
+/** 岛与岛之间的最小间隙（装箱保证 ≥ 此值，绝不重叠）。 */
+export const ISLAND_GAP = 64;
+/** 空岛（无成员簇）的最小内容尺寸，避免轮廓塌成 0。 */
+const EMPTY_ISLAND = { w: 160, h: 40 };
+
+// ── 对外类型 ──────────────────────────────────────────────────────────────────
+
+export interface IslandInput {
+  id: string;
+  title: string;
+  /** pin 或用户手动定位 → 固定不动；为 true 时必须给 x/y。 */
+  fixed?: boolean;
+  x?: number;
+  y?: number;
+}
+
+export interface IslandBox extends PlacedBox {
+  id: string;
+  title: string;
+}
+
+export interface IslandLayout {
+  /** cluNodeId(clusterId) → 绝对坐标框（已含岛内偏移）。 */
+  pos: Map<string, PlacedBox>;
+  /** 簇 → 子簇 树枝（cluNodeId 对），岛内连线；岛之间无连线。 */
+  links: Array<[string, string]>;
+  /** 岛软轮廓矩形 + 岛名（按输入顺序）。 */
+  islands: IslandBox[];
+}
+
+// ── ② 岛内布局 ────────────────────────────────────────────────────────────────
+
+interface InteriorNode { id: string; x: number; y: number; w: number; h: number }
+interface Interior { nodes: InteriorNode[]; links: Array<[string, string]>; w: number; h: number }
+
+/**
+ * 岛内排布：成员主题簇（含子树）各自横向 tidy 布局，竖向堆叠。原点归一到 (0,0)。
+ * clusters 须含该岛的全部簇（顶层主题簇 + 其后代子簇），由 buildClusterForest 还原层级。
+ */
+function layoutInterior(
+  clusters: CanvasCluster[],
+  collapse: CollapseState,
+  boxSizeOf: (clusterId: string) => { w: number; h: number },
+): Interior {
+  const forest = buildClusterForest(clusters);
+  const nodes: InteriorNode[] = [];
+  const links: Array<[string, string]> = [];
+  let cursor = 0; // 竖向堆叠游标（cross 轴 = y，因 horizontal=true）
+
+  for (const root of forest) {
+    const block = layoutBranchAbstract(root, 0, true, collapse, boxSizeOf);
+    for (const n of block.nodes) {
+      nodes.push({ id: n.id, x: n.main, y: n.cross + cursor, w: n.w, h: n.h });
+    }
+    links.push(...block.links);
+    cursor += block.crossExtent + TREE_GAP.row;
+  }
+
+  if (nodes.length === 0) return { nodes, links, w: EMPTY_ISLAND.w, h: EMPTY_ISLAND.h };
+
+  const minX = Math.min(...nodes.map(n => n.x));
+  const minY = Math.min(...nodes.map(n => n.y));
+  for (const n of nodes) { n.x -= minX; n.y -= minY; }
+  const w = Math.max(...nodes.map(n => n.x + n.w));
+  const h = Math.max(...nodes.map(n => n.y + n.h));
+  return { nodes, links, w, h };
+}
+
+// ── ③ 岛间装箱（shelf packing + 固定障碍）─────────────────────────────────────
+
+interface PackItem { id: string; w: number; h: number; fixed: boolean; x?: number; y?: number }
+
+/** 两矩形（含 ISLAND_GAP 间隙）是否相交。相隔 ≥ GAP 即不相交。 */
+function overlapsWithGap(a: PlacedBox, b: PlacedBox): boolean {
+  return !(
+    a.x + a.w + ISLAND_GAP <= b.x ||
+    b.x + b.w + ISLAND_GAP <= a.x ||
+    a.y + a.h + ISLAND_GAP <= b.y ||
+    b.y + b.h + ISLAND_GAP <= a.y
+  );
+}
+
+/**
+ * 装箱：固定岛先按各自坐标占位（障碍），其余岛按输入顺序 shelf 铺开、绕开所有已放矩形。
+ * 确定性 + 与输入顺序一致 → 重跑稳定。岛数很少（2–7），朴素实现足够。
+ */
+function packIslands(items: PackItem[]): Map<string, { x: number; y: number }> {
+  const result = new Map<string, { x: number; y: number }>();
+  const placed: PlacedBox[] = [];
+
+  for (const it of items) {
+    if (it.fixed && it.x != null && it.y != null) {
+      const r = { x: it.x, y: it.y, w: it.w, h: it.h };
+      placed.push(r);
+      result.set(it.id, { x: r.x, y: r.y });
+    }
+  }
+
+  const autos = items.filter(it => !(it.fixed && it.x != null && it.y != null));
+  if (autos.length === 0) return result;
+
+  // 目标每行列数 ≈ √n，让整体接近方形；行宽至少容下最宽的岛。
+  const maxW = Math.max(...items.map(i => i.w));
+  const cols = Math.max(1, Math.ceil(Math.sqrt(autos.length)));
+  const rowWidth = Math.max(maxW, cols * (maxW + ISLAND_GAP));
+
+  let shelfX = 0, shelfY = 0, shelfH = 0;
+  for (const it of autos) {
+    // 当前行放不下 → 换行
+    if (shelfX > 0 && shelfX + it.w > rowWidth) { shelfY += shelfH + ISLAND_GAP; shelfX = 0; shelfH = 0; }
+    let x = shelfX, y = shelfY;
+
+    // 绕开已放矩形（固定岛 / 已放自动岛）：撞上就右移到障碍右侧；越行宽则换行。
+    for (let guard = 0; guard < items.length * 4 + 16; guard++) {
+      const hit = placed.find(p => overlapsWithGap({ x, y, w: it.w, h: it.h }, p));
+      if (!hit) break;
+      x = hit.x + hit.w + ISLAND_GAP;
+      if (x + it.w > rowWidth) { shelfY += shelfH + ISLAND_GAP; shelfH = 0; shelfX = 0; x = 0; y = shelfY; }
+      else { y = shelfY; }
+    }
+
+    placed.push({ x, y, w: it.w, h: it.h });
+    result.set(it.id, { x, y });
+    shelfX = x + it.w + ISLAND_GAP;
+    shelfH = Math.max(shelfH, it.h);
+  }
+  return result;
+}
+
+// ── 主入口 ────────────────────────────────────────────────────────────────────
+
+/**
+ * 群岛布局：算出每个岛的软轮廓矩形 + 岛内全部簇/子簇的绝对坐标 + 岛内树枝。
+ * @param islands          岛（按渲染顺序；fixed 岛需带 x/y）
+ * @param clustersByIsland islandId → 该岛全部簇（顶层主题簇 + 后代子簇）
+ * @param collapse         收展状态（复用 S2）
+ * @param boxSizeOf        展开簇的节点块尺寸（复用 S2 computeClusterBox）
+ */
+export function buildIslandLayout(
+  islands: IslandInput[],
+  clustersByIsland: Map<string, CanvasCluster[]>,
+  collapse: CollapseState,
+  boxSizeOf: (clusterId: string) => { w: number; h: number },
+): IslandLayout {
+  // 1) 各岛内部布局 + 外框尺寸
+  const interiors = new Map<string, Interior>();
+  const packItems: PackItem[] = islands.map(isl => {
+    const interior = layoutInterior(clustersByIsland.get(isl.id) ?? [], collapse, boxSizeOf);
+    interiors.set(isl.id, interior);
+    return {
+      id: isl.id,
+      w: interior.w + ISLAND_PAD * 2,
+      h: interior.h + ISLAND_HEADER + ISLAND_PAD * 2,
+      fixed: !!isl.fixed,
+      x: isl.x,
+      y: isl.y,
+    };
+  });
+
+  // 2) 岛间装箱
+  const placement = packIslands(packItems);
+
+  // 3) 拼绝对坐标
+  const pos = new Map<string, PlacedBox>();
+  const links: Array<[string, string]> = [];
+  const outBoxes: IslandBox[] = [];
+
+  for (const isl of islands) {
+    const interior = interiors.get(isl.id)!;
+    const at = placement.get(isl.id) ?? { x: 0, y: 0 };
+    const box: IslandBox = {
+      id: isl.id,
+      title: isl.title,
+      x: at.x,
+      y: at.y,
+      w: interior.w + ISLAND_PAD * 2,
+      h: interior.h + ISLAND_HEADER + ISLAND_PAD * 2,
+    };
+    outBoxes.push(box);
+
+    const contentX = at.x + ISLAND_PAD;
+    const contentY = at.y + ISLAND_HEADER + ISLAND_PAD;
+    // n.id 已是 layoutBranchAbstract 产出的 cluNodeId（'clu:'+clusterId），勿再包一层
+    for (const n of interior.nodes) {
+      pos.set(n.id, { x: contentX + n.x, y: contentY + n.y, w: n.w, h: n.h });
+    }
+    links.push(...interior.links);
+  }
+
+  return { pos, links, islands: outBoxes };
+}
+
+/** 两岛轮廓是否真正重叠（严格相交，不含间隙）——单测 / 自检用。 */
+export function islandBoxesOverlap(a: PlacedBox, b: PlacedBox): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}

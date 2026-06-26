@@ -229,7 +229,7 @@ export function buildTreeLayout(
 export type Dir = 'right' | 'left' | 'down' | 'up';
 
 /** 单分支在抽象 (main=深度 / cross=兄弟) frame 下的布局块。main 自 0（根在 main=0）。 */
-interface AbstractBlock {
+export interface AbstractBlock {
   crossExtent: number;       // 沿 cross 轴的总跨度
   rootCross: number;         // 根节点沿 cross 的中心
   nodes: Array<{ id: string; main: number; cross: number; w: number; h: number }>;
@@ -268,8 +268,9 @@ export function partitionBranches(
   return groups;
 }
 
-/** 抽象 frame 下的 tidy 子树布局（朝向无关，main=深度、cross=兄弟）。等价于原右展递归。 */
-function layoutBranchAbstract(
+/** 抽象 frame 下的 tidy 子树布局（朝向无关，main=深度、cross=兄弟）。等价于原右展递归。
+ *  BEV-273 群岛布局复用：岛内每个主题簇子树用 horizontal=true 排布、再竖向堆叠。 */
+export function layoutBranchAbstract(
   node: ClusterTreeNode,
   mainStart: number,
   horizontal: boolean,
