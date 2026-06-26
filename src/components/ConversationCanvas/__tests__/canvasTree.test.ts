@@ -87,7 +87,7 @@ describe('buildForestLayout（BEV-266 正交四向平衡树）', () => {
   it('单根 → 右向，深度从主题右缘 + col 起、竖直居中于原点', () => {
     const { pos, links } = buildForestLayout([fnode('A')], collapse(['A']), bx(300, 200));
     const a = pos.get(cluNodeId('A'))!;
-    expect(a).toMatchObject({ x: tW / 2 + TREE_GAP.col, w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h });
+    expect(a).toMatchObject({ x: tW / 2 + TREE_GAP.root, w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h });
     expect(a.y + a.h / 2).toBeCloseTo(0); // 单分支竖直居中于原点
     expect(links).toContainEqual([TOPIC_ID, cluNodeId('A')]);
   });
@@ -95,8 +95,8 @@ describe('buildForestLayout（BEV-266 正交四向平衡树）', () => {
   it('两根 → 一右一左（水平优先），左右镜像', () => {
     const { pos } = buildForestLayout([fnode('A'), fnode('B')], collapse(['A', 'B']), bx(300, 200));
     const a = pos.get(cluNodeId('A'))!, b = pos.get(cluNodeId('B'))!;
-    expect(a.x).toBe(tW / 2 + TREE_GAP.col);   // A → 右
-    expect(b.x + b.w).toBe(-(tW / 2 + TREE_GAP.col)); // B → 左（右缘贴主题左侧）
+    expect(a.x).toBe(tW / 2 + TREE_GAP.root);   // A → 右
+    expect(b.x + b.w).toBe(-(tW / 2 + TREE_GAP.root)); // B → 左（右缘贴主题左侧）
   });
 
   it('四根等体量 → 右/左/下/上 各一，四象限铺开', () => {
@@ -113,7 +113,7 @@ describe('buildForestLayout（BEV-266 正交四向平衡树）', () => {
     const forest = [fnode('L1', [fnode('L2', [fnode('L3')])])]; // 单根 → 右向
     const { pos } = buildForestLayout(forest, collapse(['L3']), bx(300, 200));
     const l1 = pos.get(cluNodeId('L1'))!, l2 = pos.get(cluNodeId('L2'))!, l3 = pos.get(cluNodeId('L3'))!;
-    expect(l1.x).toBe(tW / 2 + TREE_GAP.col);
+    expect(l1.x).toBe(tW / 2 + TREE_GAP.root);
     expect(l2.x).toBe(l1.x + 300 + TREE_GAP.col);
     expect(l3.x).toBe(l2.x + 300 + TREE_GAP.col);
     expect(l1.w).toBe(300);
@@ -169,6 +169,16 @@ describe('partitionBranches（BEV-266 四向分组：首次适配 + 水平优先
     expect(ids(g.left)).toEqual(['B', 'E']);      // E 进当时最空(左 load=1)
     expect(ids(g.down)).toEqual(['C']);
     expect(ids(g.up)).toEqual(['D']);
+  });
+
+  it('深分支（有子树）偏好水平，叶子填上下', () => {
+    const deep = (id: string): ClusterTreeNode => ({ id, children: [{ id: id + '_c', children: [] }] });
+    const forest = [deep('D1'), deep('D2'), fnode('L1'), fnode('L2')];
+    const g = partitionBranches(forest, () => 1);
+    expect(ids(g.right)).toEqual(['D1']); // 深 → 右
+    expect(ids(g.left)).toEqual(['D2']);  // 深 → 左
+    expect(ids(g.down)).toEqual(['L1']);  // 叶 → 下
+    expect(ids(g.up)).toEqual(['L2']);    // 叶 → 上
   });
 });
 

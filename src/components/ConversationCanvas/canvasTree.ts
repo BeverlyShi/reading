@@ -130,8 +130,8 @@ export const TREE_SIZE = {
   source: { w: 234, h: 84 },
   cluster: { w: 226, h: 66 },
 };
-/** 列间水平间距 / 兄弟竖向间距 / 起始 y */
-export const TREE_GAP = { col: 92, row: 22, top: 0 };
+/** 列间水平间距 / 兄弟竖向间距 / 起始 y / 主题→首层间隙（BEV-266，比 col 紧，把四向拉近中心） */
+export const TREE_GAP = { col: 92, row: 22, top: 0, root: 56 };
 
 export const treeColX = (() => {
   const x0 = 0;
@@ -253,11 +253,15 @@ export function partitionBranches(
   massOf: (n: ClusterTreeNode) => number,
 ): Record<Dir, ClusterTreeNode[]> {
   const order: Dir[] = ['right', 'left', 'down', 'up'];
+  const horizontalOnly: Dir[] = ['right', 'left'];
   const groups: Record<Dir, ClusterTreeNode[]> = { right: [], left: [], down: [], up: [] };
   const load: Record<Dir, number> = { right: 0, left: 0, down: 0, up: 0 };
   for (const root of forest) {
-    let best: Dir = order[0];
-    for (const d of order) if (load[d] < load[best]) best = d; // 严格小于 → 平局保留更高优先
+    // 「深」分支（有子树）偏好水平向：深度横排更易读，且不会让画布竖向拔得过高。
+    // 叶子分支可去任意方向，用于填满四向。
+    const cands = root.children.length > 0 ? horizontalOnly : order;
+    let best: Dir = cands[0];
+    for (const d of cands) if (load[d] < load[best]) best = d; // 严格小于 → 平局保留更高优先
     groups[best].push(root);
     load[best] += Math.max(1, massOf(root));
   }
@@ -324,7 +328,7 @@ export function buildForestLayout(
   const placeGroup = (branches: ClusterTreeNode[], dir: Dir): void => {
     if (branches.length === 0) return;
     const horizontal = dir === 'right' || dir === 'left';
-    const mainGap = (horizontal ? topicW / 2 : topicH / 2) + TREE_GAP.col; // 主题边 → 首层间隙
+    const mainGap = (horizontal ? topicW / 2 : topicH / 2) + TREE_GAP.root; // 主题边 → 首层间隙（收紧）
     const blocks = branches.map(b => layoutBranchAbstract(b, 0, horizontal, collapse, boxSizeOf));
     const total = blocks.reduce((s, b) => s + b.crossExtent, 0) + TREE_GAP.row * (blocks.length - 1);
     let cursor = -total / 2; // 整组沿 cross 居中于原点

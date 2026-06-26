@@ -1111,13 +1111,22 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         zIndex: 1,
       });
     }
-    // BEV-260 概览：归属树枝（主题→多级簇），全是 pill→pill，右('r')→左('l')。
+    // BEV-266 概览：归属树枝（主题→多级簇）。正交四向布局下父子可在任意方位，
+    //   故按两端中心的朝向（facingSide）选 source/target 把手，连线走最短的那条边。
     if (isTreeScope && treeLayout && !inFocus) {
       for (const [from, to] of treeLayout.links) {
+        const fb = treeLayout.pos.get(from), tb = treeLayout.pos.get(to);
+        let sourceHandle = 's-right', targetHandle = 't-left';
+        if (fb && tb) {
+          const fc = { x: fb.x + fb.w / 2, y: fb.y + fb.h / 2 };
+          const tc = { x: tb.x + tb.w / 2, y: tb.y + tb.h / 2 };
+          sourceHandle = 's-' + facingSide(fc, tc);
+          targetHandle = 't-' + facingSide(tc, fc);
+        }
         list.push({
           id: 'tree:' + from + '>' + to,
           source: from, target: to,
-          sourceHandle: 'r', targetHandle: 'l',
+          sourceHandle, targetHandle,
           selectable: false, focusable: false, deletable: false,
           style: { stroke: 'var(--canvas-edge)', strokeWidth: 1.6, opacity: 0.6 },
           zIndex: 0,

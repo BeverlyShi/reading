@@ -9,20 +9,27 @@
  *
  * 这三种节点本身不带子结构——展开/收起由画布的 onNodeClick 统一处理（前端收展态）；
  * 簇展开后右侧挂出的「节点块」仍由既有 clusterGroup + canvasNode 渲染（不在本文件）。
- * 连线把手仅用于承载「归属树枝」这类只读 RF edge（左收、右发），不参与用户连线。
+ * 连线把手仅用于承载「归属树枝」这类只读 RF edge，不参与用户连线。
+ * BEV-266：正交四向布局下树枝可从任意方向接入，故每边各放一对 source/target 把手
+ *   （id = s-/t- + 朝向），由 buildForestLayout 输出位置 + facingSide 选边。视觉隐藏。
  */
 
 import { memo } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { ChevronRight, ChevronDown } from 'lucide-react';
 
-// 只读树枝把手：左 target（收父）、右 source（发子）。视觉隐藏，仅供 RF 连线落点。
 const HANDLE_CLS = '!w-1.5 !h-1.5 !min-w-0 !min-h-0 !border-0 !bg-transparent !opacity-0';
-function TreeHandles({ left = true, right = true }: { left?: boolean; right?: boolean }) {
+const HANDLE_SIDES: ReadonlyArray<readonly [string, Position]> = [
+  ['top', Position.Top], ['right', Position.Right], ['bottom', Position.Bottom], ['left', Position.Left],
+];
+/** 四向只读把手：每边一对 source(s-側)/target(t-側)，供归属树枝按朝向接入。 */
+function TreeHandles() {
   return (
     <>
-      {left && <Handle id="l" type="target" position={Position.Left} className={HANDLE_CLS} />}
-      {right && <Handle id="r" type="source" position={Position.Right} className={HANDLE_CLS} />}
+      {HANDLE_SIDES.flatMap(([side, position]) => [
+        <Handle key={'t-' + side} id={'t-' + side} type="target" position={position} className={HANDLE_CLS} />,
+        <Handle key={'s-' + side} id={'s-' + side} type="source" position={position} className={HANDLE_CLS} />,
+      ])}
     </>
   );
 }
@@ -57,7 +64,7 @@ function TopicNodeInner({ data }: NodeProps<TopicRFNode>) {
           {data.sourceCount} 个一级簇
         </span>
       )}
-      <TreeHandles left={false} />
+      <TreeHandles />
     </div>
   );
 }
