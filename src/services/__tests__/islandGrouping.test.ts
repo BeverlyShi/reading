@@ -7,7 +7,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  targetIslandCount, fallbackGroup, parseIslandGrouping, ISLAND_MAX,
+  targetIslandCount, fallbackGroup, parseIslandGrouping, nearestIslandByText, ISLAND_MAX,
 } from '../islandGroupingService';
 import type { ClusterRepr } from '../canvasClusterDedupService';
 
@@ -108,5 +108,26 @@ describe('parseIslandGrouping（LLM 输出解析）', () => {
   it('空 / 缺字段输入不报错', () => {
     expect(parseIslandGrouping(null, reprs).flatMap(g => g.clusterIds).sort()).toEqual(['r0', 'r1', 'r2', 'r3']);
     expect(parseIslandGrouping({}, reprs)).toHaveLength(4);
+  });
+});
+
+describe('nearestIslandByText（新簇吸附·词面近邻）', () => {
+  it('吸附到含相似成员簇的岛', () => {
+    const members = new Map([
+      ['读', [repr('a', '基础阅读', ['略读']), repr('b', '检视阅读', [])]],
+      ['脑', [repr('c', '膳食脂肪', ['DHA'])]],
+    ]);
+    expect(nearestIslandByText(repr('x', '主题阅读', ['检视阅读']), members)).toBe('读');
+    expect(nearestIslandByText(repr('y', 'DHA 与脂肪', ['膳食脂肪']), members)).toBe('脑');
+  });
+
+  it('与所有岛都无重叠 → null（不强行吸附）', () => {
+    const members = new Map([['读', [repr('a', '基础阅读', ['略读'])]]]);
+    expect(nearestIslandByText(repr('z', '量子力学', ['波函数']), members)).toBeNull();
+  });
+
+  it('无成员 / 空候选 → null', () => {
+    expect(nearestIslandByText(repr('z', '任意'), new Map([['岛', []]]))).toBeNull();
+    expect(nearestIslandByText(repr('z', ''), new Map([['岛', [repr('a', '基础阅读')]]]))).toBeNull();
   });
 });

@@ -129,6 +129,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const updateIslandTitle = useCanvasStore(s => s.updateIslandTitle);
   const updateIslandPosition = useCanvasStore(s => s.updateIslandPosition);
   const assignClusterToIsland = useCanvasStore(s => s.assignClusterToIsland);
+  const attachClusterToNearestIsland = useCanvasStore(s => s.attachClusterToNearestIsland);
   const nodes = useCanvasStore(s => s.nodes);
   const edges = useCanvasStore(s => s.edges);
   const loading = useCanvasStore(s => s.loading);
@@ -925,6 +926,16 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       void updateIslandPosition(b.id, b.x + 40, b.y + 40, false); // +40 保证非 (0,0) → 视为已落位
     }
   }, [islandMode, islandLayout, regrouping, islandById, updateIslandPosition]);
+
+  // BEV-276 新簇吸附：群岛模式下，AI 刚提炼的新顶层簇（recentClusterId，尚未分组）→ 吸附到最相似岛。
+  // 只改该簇 island_id；目标岛在原地长大、其余岛固定不动（稳定 > 绝对均衡）。
+  useEffect(() => {
+    if (!islandMode || inFocus || regrouping) return;
+    if (islands.length === 0 || !recentClusterId) return;
+    const cl = clusterById.get(recentClusterId);
+    if (!cl || cl.parentClusterId != null || cl.islandId != null) return;
+    void attachClusterToNearestIsland(recentClusterId);
+  }, [islandMode, inFocus, regrouping, islands.length, recentClusterId, clusterById, attachClusterToNearestIsland]);
   // 聚焦态布局：F 大框（左）+ 直接子簇 pill 列（右），纯几何
   const FOCUS = { bx: 80, by: 60, gap: 96 };
   const focusLayout = useMemo(() => {
@@ -1673,13 +1684,13 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
                 type="button"
                 onClick={handleRegroup}
                 disabled={regrouping}
-                title="重新按语义分组成岛"
+                title="整理：重新按语义分组并重排（已固定/pin 的岛保持不动）"
                 className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)] disabled:opacity-50"
               >
                 {regrouping
                   ? <Loader2 className="h-4 w-4 animate-spin" />
                   : <Shuffle className="h-4 w-4" strokeWidth={1.75} />}
-                重新分组
+                整理
               </button>
             )}
           </div>

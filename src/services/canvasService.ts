@@ -901,6 +901,14 @@ export async function assignClusterToIsland(clusterId: string, islandId: string 
   await execWithRetry(db, `UPDATE canvas_clusters SET island_id = ? WHERE id = ?`, [islandId, clusterId]);
 }
 
+/** 删除单个岛（BEV-276「整理」保留 pin 岛时用）：先解绑其簇 island_id，再删岛行。 */
+export async function deleteIsland(islandId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, `UPDATE canvas_clusters SET island_id = NULL WHERE island_id = ?`, [islandId]);
+  await execWithRetry(db, `DELETE FROM canvas_islands WHERE id = ?`, [islandId]);
+}
+
 /**
  * 清空某镜头的全部岛（重新分组 / 「整理」前的台面清理）。
  * 先解绑本镜头簇的 island_id，再删岛行（硬删——P1 岛不承载不可再生数据，岛名重跑即得）。

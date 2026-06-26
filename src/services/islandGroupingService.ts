@@ -20,7 +20,7 @@ import { EXTRACT_MODEL, THINKING_OFF } from './deepseekModels';
 import { isTauri } from './env';
 import { reprOf, reprText, tokenize, overlap, type ClusterRepr } from './canvasClusterDedupService';
 import {
-  loadScope, clearIslands, insertIsland, assignClusterToIsland,
+  loadScope, loadIslands, deleteIsland, insertIsland, assignClusterToIsland,
   type CanvasScope, type CanvasIsland,
 } from './canvasService';
 
@@ -178,24 +178,49 @@ export async function groupClustersIntoIslands(reprs: ClusterRepr[]): Promise<Is
 // ── 落库（重新分组 / 「整理」）───────────────────────────────────────────────
 
 /**
- * 重新对某镜头的顶层主题簇分组成岛并落库（清旧岛 → 建新岛 → 簇挂 island_id）。
- * 仅 Tauri。返回新建的岛（按分组顺序，created_at 递增保证稳定排序）。
+ * 找候选簇最相似的岛（BEV-276 新簇吸附）。当前用词面重叠近邻（BEV-267 簇向量就绪后换余弦质心）。
+ * 取与岛内任一成员簇重叠最高者；全无重叠 → null（不强行吸附，留「未分组」由用户处置）。
+ */
+export function nearestIslandByText(cand: ClusterRepr, islandMembers: Map<string, ClusterRepr[]>): string | null {
+  const candTokens = tokenize(reprText(cand));
+  if (candTokens.size === 0) return null;
+  let best: string | null = null, bestScore = 0;
+  for (const [islandId, members] of islandMembers) {
+    let score = 0;
+    for (const m of members) score = Math.max(score, overlap(candTokens, tokenize(reprText(m))));
+    if (score > bestScore) { bestScore = score; best = islandId; }
+  }
+  return bestScore > 0 ? best : null;
+}
+
+/**
+ * 「整理」（BEV-276）：重跑 P1 分组 + 全局重排，但**尊重 pin**——已 pin 的岛及其成员簇原样保留、
+ * 不参与重组；只对「不属于任何 pin 岛」的顶层主题簇重新分组成新岛。仅 Tauri。
+ * 返回当前全部岛（pin 的 + 新建的）。新岛位置留 0,0、locked=false，由渲染层装箱避开 pin 岛后落位。
  */
 export async function regroupIslands(scope: CanvasScope): Promise<CanvasIsland[]> {
   if (!isTauri()) return [];
   const { clusters, nodes } = await loadScope(scope);
+  const islands = await loadIslands(scope);
   const tops = clusters.filter(c => c.parentClusterId === null);
-  if (tops.length === 0) return [];
+  if (tops.length === 0) return islands;
 
-  const reprs = tops.map(c => reprOf(c, nodes));
+  const pinned = new Set(islands.filter(i => i.positionLocked).map(i => i.id));
+  // 删除非 pin 岛（其簇 island_id 置空，待重分组）；pin 岛及其簇不动
+  for (const isl of islands) if (!pinned.has(isl.id)) await deleteIsland(isl.id);
+
+  const freeTops = tops.filter(c => !(c.islandId && pinned.has(c.islandId)));
+  const keptPinned = islands.filter(i => pinned.has(i.id));
+  if (freeTops.length === 0) return keptPinned;
+
+  const reprs = freeTops.map(c => reprOf(c, nodes));
   const groups = await groupClustersIntoIslands(reprs);
 
-  await clearIslands(scope);
   const now = Date.now();
   const bookId = scope.kind === 'book' ? scope.id : null;
   const projectId = scope.kind === 'project' ? scope.id : null;
 
-  const islands: CanvasIsland[] = [];
+  const made: CanvasIsland[] = [];
   for (let i = 0; i < groups.length; i++) {
     const g = groups[i];
     const island: CanvasIsland = {
@@ -207,7 +232,7 @@ export async function regroupIslands(scope: CanvasScope): Promise<CanvasIsland[]
     };
     await insertIsland(island);
     for (const cid of g.clusterIds) await assignClusterToIsland(cid, island.id);
-    islands.push(island);
+    made.push(island);
   }
-  return islands;
+  return [...keptPinned, ...made];
 }
