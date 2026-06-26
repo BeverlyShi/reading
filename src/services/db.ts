@@ -1074,6 +1074,33 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       PRAGMA foreign_keys = ON;
     `,
   },
+  {
+    // v36: 群岛模型地基（BEV-271 / BEV-272 · P1）。岛 = 主题簇之上的分组层（单层、不嵌套）。
+    //  新建 canvas_islands：双锚 book_id/project_id（与 canvas_clusters 同口径，CHECK 恰一个非空），
+    //  复用 position_x/y/position_locked（拖岛 / pin 落库由 P4 用）。
+    //  canvas_clusters 追加 island_id TEXT（可空：未分组簇为 NULL；自动分配、可拖改）+ 索引。
+    //  plain TEXT 不加 FK（沿用 v34 口径：pool 连接下 FK 未必生效；岛删除后簇悬空 island_id 由应用层兜底）。
+    //  追加式 DDL（CREATE TABLE/INDEX + ALTER ADD COLUMN），零破坏，无需重建表 / 显式事务。
+    version: 36,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_islands (
+        id              TEXT    PRIMARY KEY,
+        book_id         TEXT,
+        project_id      TEXT,
+        title           TEXT    NOT NULL DEFAULT '',
+        position_x      REAL    NOT NULL DEFAULT 0,
+        position_y      REAL    NOT NULL DEFAULT 0,
+        position_locked INTEGER NOT NULL DEFAULT 0,
+        created_at      INTEGER NOT NULL,
+        CHECK ( ((book_id IS NOT NULL) + (project_id IS NOT NULL)) = 1 )
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_islands_book    ON canvas_islands(book_id);
+      CREATE INDEX IF NOT EXISTS idx_canvas_islands_project ON canvas_islands(project_id);
+
+      ALTER TABLE canvas_clusters ADD COLUMN island_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_canvas_clusters_island ON canvas_clusters(island_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

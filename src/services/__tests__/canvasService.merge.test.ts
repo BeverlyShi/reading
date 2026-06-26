@@ -53,7 +53,7 @@ let seq = 0;
 
 const mkCluster = (id: string): CanvasCluster => ({
   id, bookId: BOOK, projectId: null, sourceBookId: BOOK, sourceMessageId: `msg-${id}`, sourceQuote: null,
-  title: null, clusterSource: 'ai', parentClusterId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: ++seq,
+  title: null, clusterSource: 'ai', parentClusterId: null, islandId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: ++seq,
 });
 const mkNode = (id: string, clusterId: string): CanvasNode => ({
   id, bookId: BOOK, projectId: null, clusterId, label: id, detail: null, nodeSource: 'ai',

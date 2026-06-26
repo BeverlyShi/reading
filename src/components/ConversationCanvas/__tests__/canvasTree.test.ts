@@ -15,7 +15,7 @@ import {
 function cluster(id: string, over: Partial<CanvasCluster> = {}): CanvasCluster {
   return {
     id, bookId: null, projectId: 'p1', sourceBookId: null, sourceMessageId: null, sourceQuote: null,
-    title: id, clusterSource: 'ai', parentClusterId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
+    title: id, clusterSource: 'ai', parentClusterId: null, islandId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
     ...over,
   };
 }

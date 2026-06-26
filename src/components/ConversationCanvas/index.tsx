@@ -661,6 +661,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       sourceMessageId: null, sourceQuote: null,
       title: null, clusterSource: 'user',
       parentClusterId: null, // BEV-260：用户框选自建簇默认一级
+      islandId: null, // BEV-272：新簇默认未分组
       positionX: originX, positionY: originY, positionLocked: true,
       createdAt: Date.now(),
     };
