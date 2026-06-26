@@ -7,13 +7,16 @@
 
 import { create } from 'zustand';
 import * as svc from '@/services/canvasService';
-import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope, MergeSuggestion } from '@/services/canvasService';
+import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, MergeSuggestion } from '@/services/canvasService';
+import { regroupIslands as svcRegroupIslands } from '@/services/islandGroupingService';
 import type { Citation } from '@/services/aiChatService';
 
 interface CanvasStore {
   /** 当前画布范围（BEV-157 / A-3）：book 镜头=单书，project 镜头=项目全景。null=未载入 */
   scope: CanvasScope | null;
   clusters: CanvasCluster[];
+  /** 岛（BEV-271 群岛模型）：随 loadScope 一并载入，islandMode 渲染软轮廓用 */
+  islands: CanvasIsland[];
   nodes: CanvasNode[];
   edges: CanvasEdge[];
   /** 已应用合并的副卡重复积木下标（BEV-204 折叠融合渲染用）：new_node_id → 下标数组 */
@@ -70,6 +73,10 @@ interface CanvasStore {
   updateClusterPosition: (clusterId: string, x: number, y: number, locked?: boolean) => Promise<void>;
   /** 改簇主题标题（BEV-153 双击簇标题手改）：落库 + 同步内存 */
   updateClusterTitle: (clusterId: string, title: string) => Promise<void>;
+  /** 重新分组成岛（BEV-272/274）：跑 LLM/兜底分组并落库，再重读对齐 islands + 簇 island_id */
+  regroupIslands: () => Promise<void>;
+  /** 改岛名（BEV-274 双击岛名手改）：落库 + 同步内存 */
+  updateIslandTitle: (islandId: string, title: string) => Promise<void>;
   /** 框选成簇（BEV-153）：插入新簇 + 把选中游离节点改挂进来（换算簇内相对坐标）。落库 + 同步内存 */
   formCluster: (cluster: CanvasCluster, moves: { id: string; x: number; y: number }[]) => Promise<void>;
   /** 更新节点相对位置（拖单节点）：落库 + 同步内存 */
@@ -107,6 +114,7 @@ interface CanvasStore {
 export const useCanvasStore = create<CanvasStore>((set, get) => ({
   scope: null,
   clusters: [],
+  islands: [],
   nodes: [],
   edges: [],
   mergeDups: {},
@@ -122,13 +130,13 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
     set({ loading: true, scope });
-    const [data, mergeDups, pendingSuggestions] = await Promise.all([
-      svc.loadScope(scope), svc.loadMergeDupBlocks(scope), svc.loadPendingSuggestions(scope),
+    const [data, islands, mergeDups, pendingSuggestions] = await Promise.all([
+      svc.loadScope(scope), svc.loadIslands(scope), svc.loadMergeDupBlocks(scope), svc.loadPendingSuggestions(scope),
     ]);
     // 防止并发切换（切书/切项目）时旧数据覆盖：只有仍是当前 scope（按 scope 键比对）才写入
     const cur = get().scope;
     if (cur && svc.scopeKey(cur) === key) {
-      set({ clusters: data.clusters, nodes: data.nodes, edges: data.edges, mergeDups, pendingSuggestions, loading: false });
+      set({ clusters: data.clusters, islands, nodes: data.nodes, edges: data.edges, mergeDups, pendingSuggestions, loading: false });
     }
   },
 
@@ -207,6 +215,20 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       clusters: state.clusters.map(c => c.id === clusterId ? { ...c, title: next } : c),
       // BEV-174：用户改了新簇主题 → 视为已接受，撤掉「新」标
       ...(state.recentClusterId === clusterId ? { recentClusterId: null } : {}),
+    }));
+  },
+
+  regroupIslands: async () => {
+    const scope = get().scope;
+    if (!scope) return;
+    await svcRegroupIslands(scope);
+    await get().loadScope(scope); // 重读对齐：islands + 簇 island_id 都变了
+  },
+
+  updateIslandTitle: async (islandId, title) => {
+    await svc.updateIslandTitle(islandId, title);
+    set(state => ({
+      islands: state.islands.map(i => i.id === islandId ? { ...i, title: title.trim() } : i),
     }));
   },
 
@@ -371,5 +393,5 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   beginDedup: () => set(s => ({ dedupRunning: s.dedupRunning + 1 })),
   endDedup: () => set(s => ({ dedupRunning: Math.max(0, s.dedupRunning - 1) })),
 
-  reset: () => set({ scope: null, clusters: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0 }),
+  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0 }),
 }));
