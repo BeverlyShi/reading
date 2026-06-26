@@ -883,6 +883,17 @@ export async function updateIslandTitle(islandId: string, title: string): Promis
   await execWithRetry(db, `UPDATE canvas_islands SET title = ? WHERE id = ?`, [title.trim(), islandId]);
 }
 
+/** 更新岛整体位置（拖岛 / pin 落库）。locked=true → buildIslandLayout 视为固定、不参与装箱。 */
+export async function updateIslandPosition(islandId: string, x: number, y: number, locked = true): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_islands SET position_x = ?, position_y = ?, position_locked = ? WHERE id = ?`,
+    [x, y, locked ? 1 : 0, islandId],
+  );
+}
+
 /** 把簇分配到某岛（拖簇换岛 / 自动分组落库）。null = 移出岛（未分组）。 */
 export async function assignClusterToIsland(clusterId: string, islandId: string | null): Promise<void> {
   if (!isTauri()) return;

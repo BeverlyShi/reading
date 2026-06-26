@@ -127,6 +127,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const islands = useCanvasStore(s => s.islands);
   const regroupIslands = useCanvasStore(s => s.regroupIslands);
   const updateIslandTitle = useCanvasStore(s => s.updateIslandTitle);
+  const updateIslandPosition = useCanvasStore(s => s.updateIslandPosition);
+  const assignClusterToIsland = useCanvasStore(s => s.assignClusterToIsland);
   const nodes = useCanvasStore(s => s.nodes);
   const edges = useCanvasStore(s => s.edges);
   const loading = useCanvasStore(s => s.loading);
@@ -848,8 +850,12 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   }, [clusters, islands]);
 
   const islandInputs = useMemo<IslandInput[]>(() => {
+    // fixed = 已落位（有确定坐标）或被 pin。已落位的岛用各自坐标、不再参与装箱 →
+    // 拖一个不影响其它（稳定 > 视觉平衡）。仅「从未落位」的岛（坐标 0,0 且未 pin）才装箱。
     const arr: IslandInput[] = islands.map(i => ({
-      id: i.id, title: i.title, fixed: i.positionLocked, x: i.positionX, y: i.positionY,
+      id: i.id, title: i.title,
+      fixed: i.positionLocked || i.positionX !== 0 || i.positionY !== 0,
+      x: i.positionX, y: i.positionY,
     }));
     if (clustersByIsland.hasUnassigned) arr.push({ id: UNASSIGNED_ISLAND, title: '未分组' });
     return arr;
@@ -868,9 +874,19 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     return m;
   }, [clustersByIsland.map]);
 
+  const islandById = useMemo(() => new Map(islands.map(i => [i.id, i])), [islands]);
+
   const handleSaveIslandTitle = useCallback((islandId: string, title: string) => {
     void updateIslandTitle(islandId, title);
   }, [updateIslandTitle]);
+
+  // pin 切换：固定取当前布局位置落库（locked=true）；取消固定 → locked=false，下次布局重新参与装箱。
+  const handleTogglePin = useCallback((islandId: string) => {
+    const box = islandLayout?.islands.find(b => b.id === islandId);
+    if (!box) return;
+    const pinned = islandById.get(islandId)?.positionLocked ?? false;
+    void updateIslandPosition(islandId, box.x, box.y, !pinned);
+  }, [islandLayout, islandById, updateIslandPosition]);
 
   const handleRegroup = useCallback(async () => {
     if (regrouping) return;
@@ -892,6 +908,23 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     if (!clusters.some(c => c.parentClusterId == null)) return;
     void handleRegroup();
   }, [islandMode, inFocus, regrouping, islands.length, clusters, handleRegroup]);
+
+  // 初始落位：把当前装箱出的无重叠位置一次性写给「从未落位」的岛（坐标 0,0 且未 pin）。
+  // 落位后各岛持有确定坐标 → 之后拖一个不再触发其它岛重排。ref 防 StrictMode/异步窗口内重复提交。
+  const islandPlacedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!islandMode) { islandPlacedRef.current.clear(); return; }
+    if (!islandLayout || regrouping) return;
+    for (const b of islandLayout.islands) {
+      if (b.id === UNASSIGNED_ISLAND) continue;
+      const i = islandById.get(b.id);
+      if (!i || i.positionLocked) continue;
+      if (i.positionX !== 0 || i.positionY !== 0) continue; // 已落位
+      if (islandPlacedRef.current.has(b.id)) continue;
+      islandPlacedRef.current.add(b.id);
+      void updateIslandPosition(b.id, b.x + 40, b.y + 40, false); // +40 保证非 (0,0) → 视为已落位
+    }
+  }, [islandMode, islandLayout, regrouping, islandById, updateIslandPosition]);
   // 聚焦态布局：F 大框（左）+ 直接子簇 pill 列（右），纯几何
   const FOCUS = { bx: 80, by: 60, gap: 96 };
   const focusLayout = useMemo(() => {
@@ -937,15 +970,19 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     if (islandMode && !inFocus && islandLayout) {
       // ── 群岛概览：软轮廓区 + 簇 pill（无中心主题节点、无放射边；主题降为 header chip）──
       for (const ib of islandLayout.islands) {
+        const realIsland = ib.id !== UNASSIGNED_ISLAND;
         groups.push({
-          id: 'island:' + ib.id, type: 'islandRegion', draggable: false, selectable: false,
+          id: 'island:' + ib.id, type: 'islandRegion', draggable: realIsland, selectable: false,
           position: { x: ib.x, y: ib.y },
-          style: { width: ib.w, height: ib.h, pointerEvents: 'none' }, zIndex: 0,
+          // 整个岛体可拖（移动该岛）；pill 在更高 z 层仍可点，岛外空白仍可平移
+          style: { width: ib.w, height: ib.h }, zIndex: 0,
           data: {
             islandId: ib.id, title: ib.title,
             clusterCount: topCountByIsland.get(ib.id) ?? 0,
-            editable: ib.id !== UNASSIGNED_ISLAND,
+            editable: realIsland,
+            pinned: islandById.get(ib.id)?.positionLocked ?? false,
             onSaveTitle: handleSaveIslandTitle,
+            onTogglePin: handleTogglePin,
           },
         });
       }
@@ -953,7 +990,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         const cr = islandLayout.pos.get(cluNodeId(c.id));
         if (!cr) continue;
         pills.push({
-          id: cluNodeId(c.id), type: 'clusterTitleNode', draggable: false, selectable: false,
+          // 仅顶层主题簇 pill 可拖动换岛（子簇随父簇所属岛，不单独换岛）
+          id: cluNodeId(c.id), type: 'clusterTitleNode', draggable: c.parentClusterId == null, selectable: false,
           position: { x: cr.x, y: cr.y }, style: { width: cr.w, height: cr.h, opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: 3,
           data: {
             label: c.title ?? '', color: sourceColor(sourceKeyOf(c)),
@@ -1120,7 +1158,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin]);
 
   // BEV-213：节点/簇的绝对中心表——给「空锚点」的边在渲染时按当前位置实时算朝向边
   //（提炼边/追问边/旧边都没显式锚点 → 自动贴相邻边；有锚点的手动/翻边边则忠实保留）。
@@ -1312,6 +1350,30 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   }, [edges, getInternalNode, updateEdgeHandles]);
 
   const onNodeDragStop: OnNodeDrag = useCallback((_e, node) => {
+    // BEV-275 群岛交互落库
+    if (node.type === 'islandRegion') {
+      const islandId = node.id.slice('island:'.length);
+      if (islandId === UNASSIGNED_ISLAND) return; // 合成「未分组」区不落库
+      // 落新坐标但保留 pin 状态（拖动≠钉住）；坐标非 0,0 即视为已落位，刷新保留、不再被装箱挪动
+      const pinned = islandById.get(islandId)?.positionLocked ?? false;
+      void updateIslandPosition(islandId, node.position.x, node.position.y, pinned);
+      return;
+    }
+    if (node.type === 'clusterTitleNode' && islandMode) {
+      const clusterId = node.id.slice(cluNodeId('').length);
+      // island_id 只落顶层主题簇：拖任一簇 → 重挂其顶层根（拖父簇带上整棵子树）
+      let root = clusterById.get(clusterId) ?? null;
+      while (root?.parentClusterId && clusterById.has(root.parentClusterId)) root = clusterById.get(root.parentClusterId)!;
+      if (!root) return;
+      // 用 pill 中心命中哪个岛（含合成「未分组」区）；落到任何真实岛外 → 移出（island_id=null）
+      const w = node.measured?.width ?? TREE_SIZE.cluster.w;
+      const h = node.measured?.height ?? TREE_SIZE.cluster.h;
+      const cx = node.position.x + w / 2, cy = node.position.y + h / 2;
+      const hit = islandLayout?.islands.find(b => cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h);
+      const targetIslandId = hit && hit.id !== UNASSIGNED_ISLAND ? hit.id : null;
+      if (root.islandId !== targetIslandId) void assignClusterToIsland(root.id, targetIslandId);
+      return;
+    }
     if (node.type === 'clusterGroup') {
       const box = clusterBoxes.get(node.id);
       if (!box) return;
@@ -1328,7 +1390,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     }
     // BEV-213 翻边：移动后把牵涉本节点（或本簇）的连线锚点翻正——线绕到背面时贴到朝向对方的边。
     flipEdgeAnchors(node.id);
-  }, [clusterBoxes, updateClusterPosition, updateNodePosition, flipEdgeAnchors]);
+  }, [clusterBoxes, updateClusterPosition, updateNodePosition, flipEdgeAnchors, islandMode, islandLayout, clusterById, islandById, assignClusterToIsland, updateIslandPosition]);
 
   // 数据异步载入后（首帧可能为空）重新适配视图。
   // 聚焦进行中（pendingFocusRef）跳过全局 fitView，让聚焦 effect 独占镜头，避免两次跳动。
@@ -1493,11 +1555,11 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         </div>
       )}
       {/* BEV-274 群岛模式：主题降为左上 header chip（不再是中心放射节点）。
-          错行于居中工具栏之下（top-16），避免长标题与工具栏在同一水平带相撞。 */}
+          max-w 留出居中工具栏的位置，长标题截断、不与工具栏相撞。 */}
       {islandMode && !inFocus && (
-        <div className="nodrag nopan absolute left-3 top-16 z-20 flex items-center gap-2 rounded-lg border border-border bg-background/95 px-3 py-1.5 shadow-sm backdrop-blur">
-          <span className="text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">主题 · 研究</span>
-          <span title={scopeTitle} className="max-w-[70vw] truncate text-[14px] font-bold text-foreground">{scopeTitle || '未命名主题'}</span>
+        <div className="nodrag nopan absolute left-3 top-3 z-20 flex max-w-[calc(50%-13rem)] items-center gap-2 rounded-lg border border-border bg-background/95 px-3 py-1.5 shadow-sm backdrop-blur">
+          <span className="shrink-0 text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">主题 · 研究</span>
+          <span title={scopeTitle} className="min-w-0 truncate text-[14px] font-bold text-foreground">{scopeTitle || '未命名主题'}</span>
         </div>
       )}
       <ReactFlow

@@ -11,14 +11,18 @@
 
 import { memo, useEffect, useRef, useState } from 'react';
 import type { Node, NodeProps } from '@xyflow/react';
+import { Pin } from 'lucide-react';
 
 export interface IslandRegionData {
   islandId: string;
   title: string;
   clusterCount: number;
-  /** 合成的「未分组」区不可改名 */
+  /** 合成的「未分组」区不可改名 / 不可 pin */
   editable: boolean;
+  /** BEV-275 已 pin（手动定位 / 固定）：buildIslandLayout 视为固定不参与装箱 */
+  pinned?: boolean;
   onSaveTitle?: (islandId: string, title: string) => void;
+  onTogglePin?: (islandId: string) => void;
   [key: string]: unknown;
 }
 export type IslandRegionRFNode = Node<IslandRegionData, 'islandRegion'>;
@@ -40,15 +44,15 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
 
   return (
     <div
-      className="relative h-full w-full rounded-[28px] border-2 border-dashed"
+      className={'relative h-full w-full rounded-[28px] border-2 border-dashed ' + (data.editable ? 'cursor-move' : '')}
       style={{
-        // 本体不拦鼠标：平移 / 点 pill 照常穿透
-        pointerEvents: 'none',
+        // 整个岛体即拖拽面（移动该岛）；pill 在更高 z 层覆于其上仍可点，岛外空白仍可平移
         borderColor: 'var(--canvas-node-bd)',
         background: 'color-mix(in srgb, var(--canvas-accent) 4%, transparent)',
       }}
     >
-      <div className="absolute left-4 top-2.5 flex items-center gap-2" style={{ pointerEvents: 'auto' }}>
+      {/* header：岛名双击改名、pin 按钮（nodrag 防止触发拖动） */}
+      <div className="absolute left-4 top-2.5 flex items-center gap-2">
         {editing ? (
           <input
             ref={inputRef}
@@ -76,6 +80,21 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
         <span className="shrink-0 rounded-full bg-[var(--canvas-accent-tint)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--canvas-accent-title)]">
           {data.clusterCount} 簇
         </span>
+        {data.editable && (
+          <button
+            type="button"
+            className={
+              'nodrag nopan flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors ' +
+              (data.pinned
+                ? 'bg-[var(--canvas-accent)] text-white'
+                : 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]')
+            }
+            title={data.pinned ? '已固定：点按取消固定（重新分组时可被重排）' : '固定此岛位置（拖动 / 重新分组时不被移动）'}
+            onClick={e => { e.stopPropagation(); data.onTogglePin?.(data.islandId); }}
+          >
+            <Pin className="h-3.5 w-3.5" strokeWidth={1.75} fill={data.pinned ? 'currentColor' : 'none'} />
+          </button>
+        )}
       </div>
     </div>
   );

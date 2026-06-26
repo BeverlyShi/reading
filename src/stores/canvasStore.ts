@@ -77,6 +77,10 @@ interface CanvasStore {
   regroupIslands: () => Promise<void>;
   /** 改岛名（BEV-274 双击岛名手改）：落库 + 同步内存 */
   updateIslandTitle: (islandId: string, title: string) => Promise<void>;
+  /** 更新岛位置（BEV-275 拖岛 / pin）：落库 + 同步内存。locked=true 即固定（不参与装箱） */
+  updateIslandPosition: (islandId: string, x: number, y: number, locked?: boolean) => Promise<void>;
+  /** 簇换岛（BEV-275 拖簇入岛）：改顶层簇 island_id（null=移出/未分组）落库 + 同步内存 */
+  assignClusterToIsland: (clusterId: string, islandId: string | null) => Promise<void>;
   /** 框选成簇（BEV-153）：插入新簇 + 把选中游离节点改挂进来（换算簇内相对坐标）。落库 + 同步内存 */
   formCluster: (cluster: CanvasCluster, moves: { id: string; x: number; y: number }[]) => Promise<void>;
   /** 更新节点相对位置（拖单节点）：落库 + 同步内存 */
@@ -229,6 +233,20 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     await svc.updateIslandTitle(islandId, title);
     set(state => ({
       islands: state.islands.map(i => i.id === islandId ? { ...i, title: title.trim() } : i),
+    }));
+  },
+
+  updateIslandPosition: async (islandId, x, y, locked = true) => {
+    await svc.updateIslandPosition(islandId, x, y, locked);
+    set(state => ({
+      islands: state.islands.map(i => i.id === islandId ? { ...i, positionX: x, positionY: y, positionLocked: locked } : i),
+    }));
+  },
+
+  assignClusterToIsland: async (clusterId, islandId) => {
+    await svc.assignClusterToIsland(clusterId, islandId);
+    set(state => ({
+      clusters: state.clusters.map(c => c.id === clusterId ? { ...c, islandId } : c),
     }));
   },
 
