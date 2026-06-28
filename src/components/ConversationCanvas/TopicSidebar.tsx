@@ -13,7 +13,7 @@
  */
 
 import { useRef } from 'react';
-import { FolderOpen, Folder, Crosshair, PanelLeftClose } from 'lucide-react';
+import { FolderOpen, Folder, Crosshair, PanelLeftClose, ListTree } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getPlaceholderColor } from '@/lib/cover';
 import type { NavBook, OtherTheme } from './TopicNavigator';
@@ -40,6 +40,8 @@ interface TopicSidebarProps {
   onSwitchTheme: (projectId: string) => void;
   /** 收起整条侧边栏 */
   onCollapse: () => void;
+  /** 打开「写作大纲」子页面（BEV-268）：主题行右侧大纲 icon。undefined = 不显示（如单书镜头） */
+  onOpenOutline?: () => void;
 }
 
 function Cover({ book }: { book: NavBook }) {
@@ -119,7 +121,7 @@ function CollapseButton({ onCollapse }: { onCollapse: () => void }) {
 export function TopicSidebar({
   mode, topicName, books, otherThemes,
   focusBookId, drilledBookId,
-  onReadBook, onDrillBook, onFocusBook, onPickTopic, onSwitchTheme, onCollapse,
+  onReadBook, onDrillBook, onFocusBook, onPickTopic, onSwitchTheme, onCollapse, onOpenOutline,
 }: TopicSidebarProps) {
   // 单书镜头：只渲染锚点书，高亮 + 聚焦键点亮（BEV-270 退化）
   if (mode === 'book') {
@@ -163,6 +165,16 @@ export function TopicSidebar({
           <span className="flex-1 truncate text-[13.5px] font-bold text-foreground">{topicName}</span>
           <span className="shrink-0 text-[11.5px] font-semibold text-muted-foreground">{books.length} 本</span>
         </button>
+        {onOpenOutline && (
+          <button
+            type="button"
+            onClick={onOpenOutline}
+            title="打开写作大纲"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+          >
+            <ListTree className="h-[17px] w-[17px]" />
+          </button>
+        )}
         <CollapseButton onCollapse={onCollapse} />
       </div>
 

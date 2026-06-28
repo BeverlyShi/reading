@@ -11,12 +11,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronLeft, PanelLeftOpen, PanelRightClose, PanelRightOpen, Sparkles, Plus } from 'lucide-react';
+import { ChevronLeft, PanelLeftOpen, PanelRightClose, PanelRightOpen, Sparkles, Plus, List, ListTree } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { type NavBook, type OtherTheme } from '@/components/ConversationCanvas/TopicNavigator';
 import { TopicSidebar } from '@/components/ConversationCanvas/TopicSidebar';
+import { OutlineSidebar } from '@/components/ConversationCanvas/OutlineSidebar';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
 import { ReaderPage } from '@/pages/ReaderPage';
 import { TranscriptReaderPage, type TranscriptReaderHandle } from '@/pages/TranscriptReaderPage';
@@ -62,6 +63,8 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   const [agentOpen, setAgentOpen] = useState(true);
   // BEV-270③：整条左栏侧边栏可收起（收 0 还画布全宽），顶栏留重开入口。
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  // BEV-268：左栏「目录 ↔ 写作大纲」双 tab（仅主题镜头）。大纲是群岛结构的实时投影派生视图。
+  const [leftTab, setLeftTab] = useState<'catalog' | 'outline'>('catalog');
   // 阅读面板：打开的书 id（null = 纯画布）。单书入口进入即打开（阶段二）
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId ?? null);
   // BEV-251 聚焦（取代 BEV-249 明暗）：聚焦某书 = 收起其他来源。null = 看全部。
@@ -329,22 +332,50 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
                 />
               )
             )}
-            {!readerVisible && (
-              <TopicSidebar
-                mode={sidebarMode}
-                topicName={sidebarTopicName}
-                books={sidebarBooks}
-                otherThemes={otherThemes}
-                focusBookId={focusBookId}
-                drilledBookId={drilledBookId}
-                onPickTopic={pickTopic}
-                onFocusBook={onFocusBook}
-                onReadBook={onReadBook}
-                onDrillBook={onDrillBook}
-                onSwitchTheme={pid => onSwitchProject?.(pid)}
-                onCollapse={() => setSidebarOpen(false)}
-              />
-            )}
+            {!readerVisible && (() => {
+              const sidebar = (
+                <TopicSidebar
+                  mode={sidebarMode}
+                  topicName={sidebarTopicName}
+                  books={sidebarBooks}
+                  otherThemes={otherThemes}
+                  focusBookId={focusBookId}
+                  drilledBookId={drilledBookId}
+                  onPickTopic={pickTopic}
+                  onFocusBook={onFocusBook}
+                  onReadBook={onReadBook}
+                  onDrillBook={onDrillBook}
+                  onSwitchTheme={pid => onSwitchProject?.(pid)}
+                  onCollapse={() => setSidebarOpen(false)}
+                  onOpenOutline={sidebarMode === 'topic' ? () => setLeftTab('outline') : undefined}
+                />
+              );
+              // 单书镜头：无大纲，直接渲目录树（退化）
+              if (sidebarMode !== 'topic') return sidebar;
+              // 主题镜头：目录 ↔ 写作大纲 双 tab（BEV-268）
+              return (
+                <div className="flex h-full flex-col">
+                  <div className="flex shrink-0 items-center gap-1 px-2 pt-2">
+                    {([['catalog', '目录', List], ['outline', '大纲', ListTree]] as const).map(([key, label, Icon]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setLeftTab(key)}
+                        className={cn(
+                          'flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-colors',
+                          leftTab === key ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted',
+                        )}
+                      >
+                        <Icon className="h-[15px] w-[15px]" /> {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="min-h-0 flex-1">
+                    {leftTab === 'catalog' ? sidebar : <OutlineSidebar />}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
         {/* 左栏拖宽手柄（BEV-270：侧边栏展开时才有；目录树/阅读共用宽度，优先压画布、不挤 Agent，松手落库） */}
