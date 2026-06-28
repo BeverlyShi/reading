@@ -194,9 +194,11 @@ export function nearestIslandByText(cand: ClusterRepr, islandMembers: Map<string
 }
 
 /**
- * 「整理」（BEV-276）：重跑 P1 分组 + 全局重排，但**尊重 pin**——已 pin 的岛及其成员簇原样保留、
- * 不参与重组；只对「不属于任何 pin 岛」的顶层主题簇重新分组成新岛。仅 Tauri。
- * 返回当前全部岛（pin 的 + 新建的）。新岛位置留 0,0、locked=false，由渲染层装箱避开 pin 岛后落位。
+ * 「整理」（BEV-276；BEV-277/T6 退为事后清理工具）：新簇落岛已在提炼链按四态完成，这里只做
+ * 「合并漂移岛 / 拆过大岛」式的手动重排——重跑分组，但**尊重用户表达过的意图**：
+ * pin 了位置（positionLocked）或手改过名（titleLocked）的岛及其成员簇原样保留、不参与重组；
+ * 只对「不属于任何保留岛」的顶层主题簇重新分组成新岛。仅 Tauri。
+ * 返回当前全部岛（保留的 + 新建的）。新岛位置留 0,0、locked=false，由渲染层装箱避开保留岛后落位。
  */
 export async function regroupIslands(scope: CanvasScope): Promise<CanvasIsland[]> {
   if (!isTauri()) return [];
@@ -205,13 +207,14 @@ export async function regroupIslands(scope: CanvasScope): Promise<CanvasIsland[]
   const tops = clusters.filter(c => c.parentClusterId === null);
   if (tops.length === 0) return islands;
 
-  const pinned = new Set(islands.filter(i => i.positionLocked).map(i => i.id));
-  // 删除非 pin 岛（其簇 island_id 置空，待重分组）；pin 岛及其簇不动
-  for (const isl of islands) if (!pinned.has(isl.id)) await deleteIsland(isl.id);
+  // 保留用户表达过意图的岛：pin 了位置 或 手改过名（T4 的 titleLocked）——整理不该冲掉它们的名字/位置。
+  const preserved = new Set(islands.filter(i => i.positionLocked || i.titleLocked).map(i => i.id));
+  // 删除非保留岛（其簇 island_id 置空，待重分组）；保留岛及其簇不动
+  for (const isl of islands) if (!preserved.has(isl.id)) await deleteIsland(isl.id);
 
-  const freeTops = tops.filter(c => !(c.islandId && pinned.has(c.islandId)));
-  const keptPinned = islands.filter(i => pinned.has(i.id));
-  if (freeTops.length === 0) return keptPinned;
+  const freeTops = tops.filter(c => !(c.islandId && preserved.has(c.islandId)));
+  const keptPreserved = islands.filter(i => preserved.has(i.id));
+  if (freeTops.length === 0) return keptPreserved;
 
   const reprs = freeTops.map(c => reprOf(c, nodes));
   const groups = await groupClustersIntoIslands(reprs);
@@ -234,5 +237,5 @@ export async function regroupIslands(scope: CanvasScope): Promise<CanvasIsland[]
     for (const cid of g.clusterIds) await assignClusterToIsland(cid, island.id);
     made.push(island);
   }
-  return [...keptPinned, ...made];
+  return [...keptPreserved, ...made];
 }
