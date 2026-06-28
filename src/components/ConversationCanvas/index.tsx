@@ -129,7 +129,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const updateIslandTitle = useCanvasStore(s => s.updateIslandTitle);
   const updateIslandPosition = useCanvasStore(s => s.updateIslandPosition);
   const assignClusterToIsland = useCanvasStore(s => s.assignClusterToIsland);
-  const attachClusterToNearestIsland = useCanvasStore(s => s.attachClusterToNearestIsland);
   const nodes = useCanvasStore(s => s.nodes);
   const edges = useCanvasStore(s => s.edges);
   const loading = useCanvasStore(s => s.loading);
@@ -902,7 +901,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     }
   }, [regrouping, regroupIslands]);
 
-  // 进入群岛模式且尚无岛时，自动跑一次分组让画面有内容（手动「重新分组」走同一入口）。
+  // 引导（BEV-277/T5 后）：进入群岛模式时若画布已有顶层簇却一个岛都没有（老的平铺画布首次进群岛），
+  // 自动批量分组一次把它们装进岛。新提炼的簇已在提炼链按四态落岛，不靠这里——此 effect 只兜底冷启动。
   useEffect(() => {
     if (!islandMode || inFocus || regrouping) return;
     if (islands.length > 0) return;
@@ -927,15 +927,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     }
   }, [islandMode, islandLayout, regrouping, islandById, updateIslandPosition]);
 
-  // BEV-276 新簇吸附：群岛模式下，AI 刚提炼的新顶层簇（recentClusterId，尚未分组）→ 吸附到最相似岛。
-  // 只改该簇 island_id；目标岛在原地长大、其余岛固定不动（稳定 > 绝对均衡）。
-  useEffect(() => {
-    if (!islandMode || inFocus || regrouping) return;
-    if (islands.length === 0 || !recentClusterId) return;
-    const cl = clusterById.get(recentClusterId);
-    if (!cl || cl.parentClusterId != null || cl.islandId != null) return;
-    void attachClusterToNearestIsland(recentClusterId);
-  }, [islandMode, inFocus, regrouping, islands.length, recentClusterId, clusterById, attachClusterToNearestIsland]);
+  // BEV-277 / T5：新簇落岛已收进提炼链（ChatPanel.placeCandidateCluster 的四态落地：
+  // parallel 进目标岛、independent 开新岛），不再需要这里的词面吸附 effect。退役 attachClusterToNearestIsland。
   // 聚焦态布局：F 大框（左）+ 直接子簇 pill 列（右），纯几何
   const FOCUS = { bx: 80, by: 60, gap: 96 };
   const focusLayout = useMemo(() => {

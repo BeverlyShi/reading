@@ -8,8 +8,7 @@
 import { create } from 'zustand';
 import * as svc from '@/services/canvasService';
 import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, MergeSuggestion } from '@/services/canvasService';
-import { regroupIslands as svcRegroupIslands, nearestIslandByText } from '@/services/islandGroupingService';
-import { reprOf } from '@/services/canvasClusterDedupService';
+import { regroupIslands as svcRegroupIslands } from '@/services/islandGroupingService';
 import type { Citation } from '@/services/aiChatService';
 
 interface CanvasStore {
@@ -84,8 +83,6 @@ interface CanvasStore {
   assignClusterToIsland: (clusterId: string, islandId: string | null) => Promise<void>;
   /** 删一个岛（BEV-277 撤销 independent 落位时清空岛）：解绑成员簇 island_id + 删岛行。落库 + 同步内存 */
   deleteIsland: (islandId: string) => Promise<void>;
-  /** 新簇吸附（BEV-276）：把某未分组顶层簇挂到最相似的岛（词面近邻，无相似则不动）。落库 + 同步内存 */
-  attachClusterToNearestIsland: (clusterId: string) => Promise<void>;
   /** 框选成簇（BEV-153）：插入新簇 + 把选中游离节点改挂进来（换算簇内相对坐标）。落库 + 同步内存 */
   formCluster: (cluster: CanvasCluster, moves: { id: string; x: number; y: number }[]) => Promise<void>;
   /** 更新节点相对位置（拖单节点）：落库 + 同步内存 */
@@ -262,21 +259,6 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       islands: state.islands.filter(i => i.id !== islandId),
       clusters: state.clusters.map(c => c.islandId === islandId ? { ...c, islandId: null } : c),
     }));
-  },
-
-  attachClusterToNearestIsland: async (clusterId) => {
-    const { clusters, nodes, islands } = get();
-    const cl = clusters.find(c => c.id === clusterId);
-    if (!cl || cl.parentClusterId != null || cl.islandId != null || islands.length === 0) return;
-    // 各岛的顶层成员簇代表（reprOf 内部按 clusterId 过滤 nodes）
-    const islandMembers = new Map<string, ReturnType<typeof reprOf>[]>();
-    for (const isl of islands) islandMembers.set(isl.id, []);
-    for (const c of clusters) {
-      if (c.parentClusterId != null || c.islandId == null || c.id === clusterId) continue;
-      islandMembers.get(c.islandId)?.push(reprOf(c, nodes));
-    }
-    const target = nearestIslandByText(reprOf(cl, nodes), islandMembers);
-    if (target) await get().assignClusterToIsland(clusterId, target);
   },
 
   formCluster: async (cluster, moves) => {
