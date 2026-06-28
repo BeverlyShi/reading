@@ -8,7 +8,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  parsePlacementVerdict, fallbackPlacement, buildPlacementUser, placeCluster,
+  parsePlacementVerdict, fallbackPlacement, buildPlacementUser, placeCluster, islandNameUpgrade,
   type PlacementCluster, type PlacementIsland,
 } from '../canvasPlacementService';
 import type { ClusterRepr } from '../canvasClusterDedupService';
@@ -109,6 +109,22 @@ describe('buildPlacementUser · 编号与分组', () => {
     expect(out).toContain('【已有簇】（编号见方括号）');
     expect(out).toContain('  [0] 标题：A');
     expect(out).toContain('只可能 same_as / child_of / independent');
+  });
+});
+
+describe('islandNameUpgrade · 勤升级判定（T4）', () => {
+  it('未锁 + 有上位名 → 升级', () => {
+    expect(islandNameUpgrade({ titleLocked: false }, '书籍阅读方法')).toBe('书籍阅读方法');
+  });
+  it('已锁 → 不升级（用户改名后永不覆盖）', () => {
+    expect(islandNameUpgrade({ titleLocked: true }, '书籍阅读方法')).toBeNull();
+  });
+  it('未锁但无名 / 空白名 → 不升级', () => {
+    expect(islandNameUpgrade({ titleLocked: false }, undefined)).toBeNull();
+    expect(islandNameUpgrade({ titleLocked: false }, '  ')).toBeNull();
+  });
+  it('无岛 → 不升级', () => {
+    expect(islandNameUpgrade(undefined, '书籍阅读方法')).toBeNull();
   });
 });
 

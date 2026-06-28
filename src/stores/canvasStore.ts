@@ -76,7 +76,7 @@ interface CanvasStore {
   updateClusterTitle: (clusterId: string, title: string) => Promise<void>;
   /** 重新分组成岛（BEV-272/274）：跑 LLM/兜底分组并落库，再重读对齐 islands + 簇 island_id */
   regroupIslands: () => Promise<void>;
-  /** 改岛名（BEV-274 双击岛名手改）：落库 + 同步内存 */
+  /** 用户手改岛名（BEV-274 双击）：renameIslandByUser 置锁——此后自动「勤升级」永不覆盖（BEV-277/T4）。落库 + 同步内存 */
   updateIslandTitle: (islandId: string, title: string) => Promise<void>;
   /** 更新岛位置（BEV-275 拖岛 / pin）：落库 + 同步内存。locked=true 即固定（不参与装箱） */
   updateIslandPosition: (islandId: string, x: number, y: number, locked?: boolean) => Promise<void>;
@@ -235,9 +235,10 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   },
 
   updateIslandTitle: async (islandId, title) => {
-    await svc.updateIslandTitle(islandId, title);
+    // BEV-277 / T4：画布双击改岛名 = 用户手改 → 置锁，此后自动「勤升级」永不覆盖
+    await svc.renameIslandByUser(islandId, title);
     set(state => ({
-      islands: state.islands.map(i => i.id === islandId ? { ...i, title: title.trim() } : i),
+      islands: state.islands.map(i => i.id === islandId ? { ...i, title: title.trim(), titleLocked: true } : i),
     }));
   },
 

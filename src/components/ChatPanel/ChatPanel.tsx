@@ -29,9 +29,9 @@ import {
 } from '@/components/ui/dialog';
 import { extractLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
 import { reprOf, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
-import { placeCluster, type PlacementCluster, type PlacementIsland } from '@/services/canvasPlacementService';
+import { placeCluster, islandNameUpgrade, type PlacementCluster, type PlacementIsland } from '@/services/canvasPlacementService';
 import { toast } from 'sonner';
-import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources, createIslandForCluster, assignClusterToIsland } from '@/services/canvasService';
+import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources, createIslandForCluster, assignClusterToIsland, setIslandTitleAuto } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { layoutCluster } from '@/components/ConversationCanvas/canvasLayout';
@@ -472,8 +472,12 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
 
     if (verdict.kind === 'parallel') {
       await assignClusterToIsland(candidateId, verdict.islandId);
+      // 勤升级（T4）：并列兄弟加入 → 把（未锁的）岛名升级为模型给的上位主题；已锁/无名则不动
+      const isl = st.islands.find(i => i.id === verdict.islandId);
+      const upgraded = islandNameUpgrade(isl, verdict.islandName);
+      if (upgraded) await setIslandTitleAuto(verdict.islandId, upgraded);
       await reload();
-      const islandTitle = st.islands.find(i => i.id === verdict.islandId)?.title?.trim() || '该岛';
+      const islandTitle = (upgraded ?? isl?.title)?.trim() || '该岛';
       toast(`已并列进「${islandTitle}」`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
       return;
     }

@@ -894,8 +894,6 @@ export async function renameIslandByUser(islandId: string, title: string): Promi
   );
 }
 
-/** @deprecated 用 setIslandTitleAuto（自动）/ renameIslandByUser（用户手改，置锁）；调用方迁移见 T4。 */
-export const updateIslandTitle = setIslandTitleAuto;
 
 /** 更新岛整体位置（拖岛 / pin 落库）。locked=true → buildIslandLayout 视为固定、不参与装箱。 */
 export async function updateIslandPosition(islandId: string, x: number, y: number, locked = true): Promise<void> {

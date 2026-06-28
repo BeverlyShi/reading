@@ -190,6 +190,21 @@ export function fallbackPlacement(
   return { kind: 'parallel', clusterId: best.repr.id, islandId: nearest };
 }
 
+// ── 岛名「勤」升级判定（纯函数，BEV-277 / T4）─────────────────────────────────
+
+/**
+ * 并列落位时是否把岛名升级为模型给的上位主题：岛未锁（titleLocked=false）且 island_name 非空 → 返回该名；
+ * 否则 null（已锁 / 无名 / 无岛 → 不升级）。用户手改过名的岛永不被自动覆盖。
+ */
+export function islandNameUpgrade(
+  island: { titleLocked: boolean } | undefined,
+  verdictIslandName: string | undefined,
+): string | null {
+  if (!island || island.titleLocked) return null;
+  const name = verdictIslandName?.trim();
+  return name ? name : null;
+}
+
 // ── 判定（一次 LLM + 兜底）─────────────────────────────────────────────────
 
 /**
