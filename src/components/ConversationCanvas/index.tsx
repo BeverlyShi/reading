@@ -131,6 +131,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const assignClusterToIsland = useCanvasStore(s => s.assignClusterToIsland);
   const nodes = useCanvasStore(s => s.nodes);
   const edges = useCanvasStore(s => s.edges);
+  const pendingPlacementIds = useCanvasStore(s => s.pendingPlacementIds);
   const loading = useCanvasStore(s => s.loading);
   const loadScope = useCanvasStore(s => s.loadScope);
   const updateClusterPosition = useCanvasStore(s => s.updateClusterPosition);
@@ -857,9 +858,14 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       fixed: i.positionLocked || i.positionX !== 0 || i.positionY !== 0,
       x: i.positionX, y: i.positionY,
     }));
-    if (clustersByIsland.hasUnassigned) arr.push({ id: UNASSIGNED_ISLAND, title: '未分组' });
+    if (clustersByIsland.hasUnassigned) {
+      // 暂存桶标题随内容变（BEV-277/T7）：含「正在落位判定」的簇 → 显示「识别中」；否则才是真正的「未分组」。
+      const unassigned = clustersByIsland.map.get(UNASSIGNED_ISLAND) ?? [];
+      const placing = unassigned.some(c => c.parentClusterId == null && pendingPlacementIds.has(c.id));
+      arr.push({ id: UNASSIGNED_ISLAND, title: placing ? '识别中' : '未分组' });
+    }
     return arr;
-  }, [islands, clustersByIsland.hasUnassigned]);
+  }, [islands, clustersByIsland.hasUnassigned, clustersByIsland.map, pendingPlacementIds]);
 
   const islandLayout = useMemo(
     () => (islandMode && !inFocus
@@ -1002,6 +1008,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             collapsed: true,
             nodeCount: foldedNodes.filter(n => n.clusterId === c.id).length,
             selected: selectedClusterId === c.id,
+            isPlacing: pendingPlacementIds.has(c.id),
           },
         });
       }
@@ -1024,6 +1031,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             collapsed: true,
             nodeCount: foldedNodes.filter(n => n.clusterId === c.id).length,
             selected: selectedClusterId === c.id,
+            isPlacing: pendingPlacementIds.has(c.id),
           },
         });
       }
@@ -1162,7 +1170,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
 
   // BEV-213：节点/簇的绝对中心表——给「空锚点」的边在渲染时按当前位置实时算朝向边
   //（提炼边/追问边/旧边都没显式锚点 → 自动贴相邻边；有锚点的手动/翻边边则忠实保留）。

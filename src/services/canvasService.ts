@@ -915,14 +915,16 @@ export async function assignClusterToIsland(clusterId: string, islandId: string 
 
 /**
  * 为一个簇新建一个岛并把它挂进去（BEV-277：independent 落位 = 开新岛）。
- * 岛名先用传入的 name（一般是簇标题兜底），titleLocked=false（自动名，可被后续并列升级）；
- * 锚点取簇的 book/project。顺序写入（建岛 → 挂簇），同 deleteIsland 风格、非单事务。返回新岛。
+ * 岛名先用传入的 name（一般是簇标题兜底），titleLocked=false（自动名，可被后续并列升级）。
+ * 锚点取**镜头**（与 regroupIslands 同口径）——簇恒锚来源书（BEV-229），项目镜头下若按簇锚会建出
+ * 书锚的岛、被 loadIslands(project) 漏掉而掉「未分组」。簇与岛靠 island_id 关联，锚点可不同。
+ * 顺序写入（建岛 → 挂簇），同 deleteIsland 风格、非单事务。返回新岛。
  */
-export async function createIslandForCluster(cluster: CanvasCluster, name: string): Promise<CanvasIsland> {
+export async function createIslandForCluster(scope: CanvasScope, clusterId: string, name: string): Promise<CanvasIsland> {
   const island: CanvasIsland = {
     id: crypto.randomUUID(),
-    bookId: cluster.bookId,
-    projectId: cluster.projectId,
+    bookId: scope.kind === 'book' ? scope.id : null,
+    projectId: scope.kind === 'project' ? scope.id : null,
     title: name.trim(),
     titleLocked: false,
     positionX: 0,
@@ -931,7 +933,7 @@ export async function createIslandForCluster(cluster: CanvasCluster, name: strin
     createdAt: Date.now(),
   };
   await insertIsland(island);
-  await assignClusterToIsland(cluster.id, island.id);
+  await assignClusterToIsland(clusterId, island.id);
   return island;
 }
 

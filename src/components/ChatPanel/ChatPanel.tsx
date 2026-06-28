@@ -129,6 +129,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
   const addCluster = useCanvasStore(s => s.addCluster);
   const removeCluster = useCanvasStore(s => s.removeCluster);
   const deleteIsland = useCanvasStore(s => s.deleteIsland);
+  const markPlacing = useCanvasStore(s => s.markPlacing);
+  const unmarkPlacing = useCanvasStore(s => s.unmarkPlacing);
   const addEdge = useCanvasStore(s => s.addEdge);
   // BEV-174：画布「新」标随撤销令牌同生命周期；recentClusterId 由 store 在用户编辑新簇时清
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
@@ -441,6 +443,9 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
   // 四态各自落地——same_as 并入 / child_of 反挂 / parallel 进目标岛做兄弟 / independent 独立成新岛。
   const placeCandidateCluster = useCallback(async (messageId: string, candidateId: string) => {
     const reload = async () => { if (canvasScope) await loadScope(canvasScope); else await loadCanvas(book.id); };
+    // 落岛锚点用镜头（与 regroupIslands / loadIslands 同口径），不能用簇锚——簇恒锚来源书（BEV-229），
+    // 项目镜头下按簇锚会建出查不到的书锚岛。
+    const scope: CanvasScope = canvasScope ?? { kind: 'book', id: book.id };
     const snapshot = (st: ReturnType<typeof useCanvasStore.getState>, cid: string): ClusterSnapshot => {
       const cluster = st.clusters.find(c => c.id === cid)!;
       const nodes = st.nodes.filter(n => n.clusterId === cid);
@@ -463,7 +468,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
 
     if (verdict.kind === 'independent') {
       // 全新话题 → 独立成新岛（簇标题兜底名）；记 createdIslandId 供撤销清理空岛。静默（与旧 independent 一致）。
-      const isl = await createIslandForCluster(cand, cand.title?.trim() || '未命名');
+      const isl = await createIslandForCluster(scope, cand.id, cand.title?.trim() || '未命名');
+      console.log(`%c[落位编排]%c independent → 新建岛「${isl.title}」`, 'color:#a60;font-weight:bold', 'color:inherit');
       await reload();
       setExtractUndo(prev => (prev && prev.newClusterId === candidateId && prev.messageId === messageId
         ? { ...prev, createdIslandId: isl.id } : prev));
@@ -478,6 +484,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       if (upgraded) await setIslandTitleAuto(verdict.islandId, upgraded);
       await reload();
       const islandTitle = (upgraded ?? isl?.title)?.trim() || '该岛';
+      console.log(`%c[落位编排]%c parallel → 进岛「${isl?.title ?? ''}」做兄弟${upgraded ? ` · 岛名升级为「${upgraded}」` : ''}`, 'color:#a60;font-weight:bold', 'color:inherit');
       toast(`已并列进「${islandTitle}」`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
       return;
     }
@@ -487,12 +494,14 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     const tTitle = target.title?.trim() || '未命名';
     if (verdict.kind === 'child_of') {
       await reparentCluster(candidateId, target.id);
+      console.log(`%c[落位编排]%c child_of → 「${tTitle}」的子簇`, 'color:#a60;font-weight:bold', 'color:inherit');
       await reload();
       toast(`已作为「${tTitle}」的子簇`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
     } else { // same_as
       const targetBefore = snapshot(st, target.id);
       const candidateBefore = snapshot(st, candidateId);
       await mergeClusterInto(target.id, candidateId);
+      console.log(`%c[落位编排]%c same_as → 并入「${tTitle}」`, 'color:#a60;font-weight:bold', 'color:inherit');
       await reload();
       setExtractUndo(prev => (prev && prev.newClusterId === candidateId && prev.messageId === messageId
         ? { ...prev, merge: { targetClusterId: target.id, targetBefore, candidateBefore } } : prev));
@@ -516,12 +525,14 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
         return;
       }
       const newClusterId = await landGraph(message, g, anchor);
-      // BEV-262：候选乐观落地后异步跑簇级去重（independent 留 / child_of 反挂 / same_as 并入），不挡提炼。
-      // 顶部「正在识别重复…」状态条由 beginDedup/endDedup 计数驱动。
+      // BEV-277：候选乐观落地后异步跑落位判定（same/child/parallel/independent），不挡提炼。
+      // 顶部「正在识别重复…」状态条由 beginDedup/endDedup 计数驱动；
+      // markPlacing 让群岛模式下该簇卡片显示「识别中」loading（精确到簇），落地/出错即取消。
       beginDedup();
+      markPlacing(newClusterId);
       void placeCandidateCluster(message.id, newClusterId)
-        .catch(e => console.warn('[ChatPanel] 簇级去重失败（不影响提炼）:', e))
-        .finally(() => endDedup());
+        .catch(e => console.warn('[ChatPanel] 落位判定失败（不影响提炼）:', e))
+        .finally(() => { endDedup(); unmarkPlacing(newClusterId); });
     } catch (err) {
       console.error('[ChatPanel] 提炼失败:', err);
       setExtractNotice({ messageId: message.id, text: `提炼失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` });
@@ -529,7 +540,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       setLandingMessageId(null);
       setLandingProgress(null);
     }
-  }, [landingMessageId, bookCtx, landGraph, beginDedup, endDedup, placeCandidateCluster]);
+  }, [landingMessageId, bookCtx, landGraph, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster]);
 
   // ── BEV-165 P0：重新提炼覆盖前确认 ──────────────────────────────────────────
   // 提炼入口（按钮触发）：该回答对应的簇里若有「用户手动添加 / 修改」的节点，重新提炼应用时

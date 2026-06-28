@@ -59,11 +59,11 @@ const clusterIslandId = async (cid: string): Promise<string | null> =>
 describe('createIslandForCluster · independent 落地', () => {
   beforeEach(() => { /* 共享内存库，用唯一 id 隔离各用例 */ });
 
-  it('AC-建岛 + 挂簇：返回岛 titleLocked=false、锚点随簇，簇 island_id 挂上', async () => {
+  it('AC-建岛 + 挂簇：返回岛 titleLocked=false、锚点随镜头，簇 island_id 挂上', async () => {
     const c = mkCluster('c-indep');
     await insertCluster(c, [], []);
 
-    const isl = await createIslandForCluster(c, '文学类阅读法');
+    const isl = await createIslandForCluster(SCOPE, c.id, '文学类阅读法');
     expect(isl.title).toBe('文学类阅读法');
     expect(isl.titleLocked).toBe(false);
     expect(isl.bookId).toBe(BOOK);
@@ -71,6 +71,20 @@ describe('createIslandForCluster · independent 落地', () => {
 
     expect(await islandById(isl.id)).toMatchObject({ title: '文学类阅读法', titleLocked: false });
     expect(await clusterIslandId('c-indep')).toBe(isl.id);
+  });
+
+  it('AC-项目镜头：岛锚到镜头(project) 而非簇(book)，loadIslands(project) 查得到（回归：旧实现按簇锚→掉未分组）', async () => {
+    const PROJ = { kind: 'project' as const, id: 'proj-X' };
+    // 项目镜头下提炼的簇恒锚来源书（book_id 非空、project_id 空，BEV-229）
+    const c: CanvasCluster = { ...mkCluster('c-proj'), bookId: 'book-Z', projectId: null };
+    await insertCluster(c, [], []);
+
+    const isl = await createIslandForCluster(PROJ, c.id, '项目岛');
+    // 岛按镜头锚 → project，不是簇的 book
+    expect(isl.projectId).toBe('proj-X');
+    expect(isl.bookId).toBeNull();
+    // 关键回归：项目镜头能加载到这个岛（旧实现按簇 book 锚 → loadIslands(project) 漏掉 → 簇掉「未分组」）
+    expect((await loadIslands(PROJ)).map(i => i.id)).toContain(isl.id);
   });
 });
 

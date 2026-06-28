@@ -37,6 +37,9 @@ interface CanvasStore {
   pendingCitationJump: Citation | null;
   /** BEV-207：正在跑去重的并发数（>0 时画布顶部出「正在识别重复…」状态条）。自动/手动两条流程共用，用计数避免并发误关。 */
   dedupRunning: number;
+  /** BEV-277/T7：正在落位判定的簇 id 集合（精确到簇）。群岛模式下这些簇卡片显示「识别中」loading，
+   *  暂存分组标题相应显示「识别中」而非「未分组」。判定结束（落地或出错）即移除。 */
+  pendingPlacementIds: Set<string>;
 
   /** 载入某个范围（book|project）的画布数据 */
   loadScope: (scope: CanvasScope) => Promise<void>;
@@ -112,6 +115,9 @@ interface CanvasStore {
   /** BEV-207：去重开始 / 结束（计数 ±1，驱动「正在识别重复…」状态条）。自动提炼与手动「整理重复」共用。 */
   beginDedup: () => void;
   endDedup: () => void;
+  /** BEV-277/T7：标记 / 取消标记某簇「正在落位判定」（驱动簇卡片 + 暂存分组的「识别中」loading）。 */
+  markPlacing: (clusterId: string) => void;
+  unmarkPlacing: (clusterId: string) => void;
 
   /** 清空内存（切书时用） */
   reset: () => void;
@@ -132,6 +138,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   pendingFollowup: null,
   pendingCitationJump: null,
   dedupRunning: 0,
+  pendingPlacementIds: new Set<string>(),
 
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
@@ -422,5 +429,16 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   beginDedup: () => set(s => ({ dedupRunning: s.dedupRunning + 1 })),
   endDedup: () => set(s => ({ dedupRunning: Math.max(0, s.dedupRunning - 1) })),
 
-  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0 }),
+  markPlacing: (clusterId) => set(s => {
+    if (s.pendingPlacementIds.has(clusterId)) return {};
+    const next = new Set(s.pendingPlacementIds); next.add(clusterId);
+    return { pendingPlacementIds: next };
+  }),
+  unmarkPlacing: (clusterId) => set(s => {
+    if (!s.pendingPlacementIds.has(clusterId)) return {};
+    const next = new Set(s.pendingPlacementIds); next.delete(clusterId);
+    return { pendingPlacementIds: next };
+  }),
+
+  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, pendingPlacementIds: new Set() }),
 }));

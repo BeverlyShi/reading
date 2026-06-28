@@ -207,9 +207,21 @@ export function islandNameUpgrade(
 
 // ── 判定（一次 LLM + 兜底）─────────────────────────────────────────────────
 
+/** 调试日志：把每次落位判定的「候选 / 路径 / 结论」打到控制台，便于人工验收追踪整条流程。 */
+function logVerdict(candidate: ClusterRepr, verdict: PlacementVerdict, via: string): PlacementVerdict {
+  const detail =
+    verdict.kind === 'independent' ? '开新岛'
+    : verdict.kind === 'parallel'
+      ? `进岛 ${verdict.islandId}${verdict.islandName ? ` · 升级名「${verdict.islandName}」` : ''}`
+      : `→ 簇 ${verdict.clusterId}`;
+  console.log(`%c[落位]%c 候选「${candidate.title}」 · ${via} ⇒ ${verdict.kind} · ${detail}`,
+    'color:#0a7;font-weight:bold', 'color:inherit');
+  return verdict;
+}
+
 /**
  * 判定候选簇落位。pool 为空 → independent。无 key / 失败 / 截断 → 确定性兜底。永不抛错。
- * 候选自身会从 pool 里剔除（按 id）。
+ * 候选自身会从 pool 里剔除（按 id）。每条路径都经 logVerdict 打控制台（验收追踪用）。
  */
 export async function placeCluster(
   candidate: ClusterRepr,
@@ -217,12 +229,13 @@ export async function placeCluster(
   islands: PlacementIsland[],
 ): Promise<PlacementVerdict> {
   const numbered = clusters.filter(c => c.repr.id !== candidate.id);
-  if (numbered.length === 0) return SAFE_INDEPENDENT;
+  if (numbered.length === 0) return logVerdict(candidate, SAFE_INDEPENDENT, '空池');
   const hasIslands = islands.length > 0;
+  console.log(`[落位] 开始判定：候选「${candidate.title}」 · 已有簇 ${numbered.length} · 岛 ${islands.length}`);
 
   try {
     const apiKey = await getApiKey();
-    if (!apiKey) return fallbackPlacement(candidate, numbered, islands);
+    if (!apiKey) return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '无 key·兜底');
 
     const res = await appFetch(DEEPSEEK_API_URL, {
       method: 'POST',
@@ -238,14 +251,15 @@ export async function placeCluster(
         max_tokens: 256,
       }),
     });
-    if (!res.ok) return fallbackPlacement(candidate, numbered, islands);
+    if (!res.ok) return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), `HTTP ${res.status}·兜底`);
     const data = await res.json();
     const choice = data?.choices?.[0];
-    if (choice?.finish_reason === 'length') return fallbackPlacement(candidate, numbered, islands);
+    if (choice?.finish_reason === 'length') return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '截断·兜底');
     const content = choice?.message?.content ?? '';
-    return parsePlacementVerdict(parseJsonLoose<RawVerdict>(content), numbered, hasIslands);
+    console.log('[落位] 模型原始输出:', content);
+    return logVerdict(candidate, parsePlacementVerdict(parseJsonLoose<RawVerdict>(content), numbered, hasIslands), 'LLM');
   } catch (e) {
-    console.warn('[placement] 落位判定失败，走兜底:', e);
-    return fallbackPlacement(candidate, numbered, islands);
+    console.warn('[落位] 判定失败，走兜底:', e);
+    return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '异常·兜底');
   }
 }
