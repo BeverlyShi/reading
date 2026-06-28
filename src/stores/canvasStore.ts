@@ -8,8 +8,7 @@
 import { create } from 'zustand';
 import * as svc from '@/services/canvasService';
 import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, MergeSuggestion } from '@/services/canvasService';
-import { regroupIslands as svcRegroupIslands, nearestIslandByText } from '@/services/islandGroupingService';
-import { reprOf } from '@/services/canvasClusterDedupService';
+import { regroupIslands as svcRegroupIslands } from '@/services/islandGroupingService';
 import type { Citation } from '@/services/aiChatService';
 
 interface CanvasStore {
@@ -38,6 +37,9 @@ interface CanvasStore {
   pendingCitationJump: Citation | null;
   /** BEV-207：正在跑去重的并发数（>0 时画布顶部出「正在识别重复…」状态条）。自动/手动两条流程共用，用计数避免并发误关。 */
   dedupRunning: number;
+  /** BEV-277/T7：正在落位判定的簇 id 集合（精确到簇）。群岛模式下这些簇卡片显示「识别中」loading，
+   *  暂存分组标题相应显示「识别中」而非「未分组」。判定结束（落地或出错）即移除。 */
+  pendingPlacementIds: Set<string>;
 
   /** 载入某个范围（book|project）的画布数据 */
   loadScope: (scope: CanvasScope) => Promise<void>;
@@ -76,14 +78,14 @@ interface CanvasStore {
   updateClusterTitle: (clusterId: string, title: string) => Promise<void>;
   /** 重新分组成岛（BEV-272/274）：跑 LLM/兜底分组并落库，再重读对齐 islands + 簇 island_id */
   regroupIslands: () => Promise<void>;
-  /** 改岛名（BEV-274 双击岛名手改）：落库 + 同步内存 */
+  /** 用户手改岛名（BEV-274 双击）：renameIslandByUser 置锁——此后自动「勤升级」永不覆盖（BEV-277/T4）。落库 + 同步内存 */
   updateIslandTitle: (islandId: string, title: string) => Promise<void>;
   /** 更新岛位置（BEV-275 拖岛 / pin）：落库 + 同步内存。locked=true 即固定（不参与装箱） */
   updateIslandPosition: (islandId: string, x: number, y: number, locked?: boolean) => Promise<void>;
   /** 簇换岛（BEV-275 拖簇入岛）：改顶层簇 island_id（null=移出/未分组）落库 + 同步内存 */
   assignClusterToIsland: (clusterId: string, islandId: string | null) => Promise<void>;
-  /** 新簇吸附（BEV-276）：把某未分组顶层簇挂到最相似的岛（词面近邻，无相似则不动）。落库 + 同步内存 */
-  attachClusterToNearestIsland: (clusterId: string) => Promise<void>;
+  /** 删一个岛（BEV-277 撤销 independent 落位时清空岛）：解绑成员簇 island_id + 删岛行。落库 + 同步内存 */
+  deleteIsland: (islandId: string) => Promise<void>;
   /** 框选成簇（BEV-153）：插入新簇 + 把选中游离节点改挂进来（换算簇内相对坐标）。落库 + 同步内存 */
   formCluster: (cluster: CanvasCluster, moves: { id: string; x: number; y: number }[]) => Promise<void>;
   /** 更新节点相对位置（拖单节点）：落库 + 同步内存 */
@@ -113,6 +115,9 @@ interface CanvasStore {
   /** BEV-207：去重开始 / 结束（计数 ±1，驱动「正在识别重复…」状态条）。自动提炼与手动「整理重复」共用。 */
   beginDedup: () => void;
   endDedup: () => void;
+  /** BEV-277/T7：标记 / 取消标记某簇「正在落位判定」（驱动簇卡片 + 暂存分组的「识别中」loading）。 */
+  markPlacing: (clusterId: string) => void;
+  unmarkPlacing: (clusterId: string) => void;
 
   /** 清空内存（切书时用） */
   reset: () => void;
@@ -133,6 +138,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   pendingFollowup: null,
   pendingCitationJump: null,
   dedupRunning: 0,
+  pendingPlacementIds: new Set<string>(),
 
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
@@ -233,9 +239,10 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   },
 
   updateIslandTitle: async (islandId, title) => {
-    await svc.updateIslandTitle(islandId, title);
+    // BEV-277 / T4：画布双击改岛名 = 用户手改 → 置锁，此后自动「勤升级」永不覆盖
+    await svc.renameIslandByUser(islandId, title);
     set(state => ({
-      islands: state.islands.map(i => i.id === islandId ? { ...i, title: title.trim() } : i),
+      islands: state.islands.map(i => i.id === islandId ? { ...i, title: title.trim(), titleLocked: true } : i),
     }));
   },
 
@@ -253,19 +260,12 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     }));
   },
 
-  attachClusterToNearestIsland: async (clusterId) => {
-    const { clusters, nodes, islands } = get();
-    const cl = clusters.find(c => c.id === clusterId);
-    if (!cl || cl.parentClusterId != null || cl.islandId != null || islands.length === 0) return;
-    // 各岛的顶层成员簇代表（reprOf 内部按 clusterId 过滤 nodes）
-    const islandMembers = new Map<string, ReturnType<typeof reprOf>[]>();
-    for (const isl of islands) islandMembers.set(isl.id, []);
-    for (const c of clusters) {
-      if (c.parentClusterId != null || c.islandId == null || c.id === clusterId) continue;
-      islandMembers.get(c.islandId)?.push(reprOf(c, nodes));
-    }
-    const target = nearestIslandByText(reprOf(cl, nodes), islandMembers);
-    if (target) await get().assignClusterToIsland(clusterId, target);
+  deleteIsland: async (islandId) => {
+    await svc.deleteIsland(islandId);
+    set(state => ({
+      islands: state.islands.filter(i => i.id !== islandId),
+      clusters: state.clusters.map(c => c.islandId === islandId ? { ...c, islandId: null } : c),
+    }));
   },
 
   formCluster: async (cluster, moves) => {
@@ -429,5 +429,16 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   beginDedup: () => set(s => ({ dedupRunning: s.dedupRunning + 1 })),
   endDedup: () => set(s => ({ dedupRunning: Math.max(0, s.dedupRunning - 1) })),
 
-  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0 }),
+  markPlacing: (clusterId) => set(s => {
+    if (s.pendingPlacementIds.has(clusterId)) return {};
+    const next = new Set(s.pendingPlacementIds); next.add(clusterId);
+    return { pendingPlacementIds: next };
+  }),
+  unmarkPlacing: (clusterId) => set(s => {
+    if (!s.pendingPlacementIds.has(clusterId)) return {};
+    const next = new Set(s.pendingPlacementIds); next.delete(clusterId);
+    return { pendingPlacementIds: next };
+  }),
+
+  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, pendingPlacementIds: new Set() }),
 }));

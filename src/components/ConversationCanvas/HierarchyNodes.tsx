@@ -16,7 +16,7 @@
 
 import { memo } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import { ChevronRight, ChevronDown } from 'lucide-react';
+import { ChevronRight, ChevronDown, Loader2 } from 'lucide-react';
 
 const HANDLE_CLS = '!w-1.5 !h-1.5 !min-w-0 !min-h-0 !border-0 !bg-transparent !opacity-0';
 const HANDLE_SIDES: ReadonlyArray<readonly [string, Position]> = [
@@ -77,23 +77,32 @@ export interface ClusterTitleNodeData {
   collapsed: boolean;
   nodeCount: number;
   selected?: boolean;
+  /** BEV-277/T7：该簇正在落位判定 → 卡片显示「识别中」loading（取代节点数角标）。 */
+  isPlacing?: boolean;
   [key: string]: unknown;
 }
 export type ClusterTitleRFNode = Node<ClusterTitleNodeData, 'clusterTitleNode'>;
 
 function ClusterTitleNodeInner({ data }: NodeProps<ClusterTitleRFNode>) {
+  const placing = !!data.isPlacing;
   return (
     <div
       className={
         'group relative flex h-full w-full cursor-pointer items-center gap-2 rounded-xl border bg-[var(--canvas-node)] px-3 shadow-sm transition-shadow hover:shadow-md ' +
-        (data.selected ? 'ring-2 ring-[var(--canvas-accent)]/50' : '')
+        (data.selected ? 'ring-2 ring-[var(--canvas-accent)]/50' : placing ? 'ring-2 ring-[var(--canvas-accent)]/40' : '')
       }
-      style={{ borderColor: data.selected ? 'var(--canvas-accent)' : 'var(--canvas-bd)' }}
+      style={{ borderColor: data.selected || placing ? 'var(--canvas-accent)' : 'var(--canvas-bd)' }}
     >
       <Chevron collapsed={data.collapsed} className="text-[var(--canvas-sum)]" />
       <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: data.color }} />
       <span title={data.label} className="line-clamp-2 flex-1 text-[12.5px] font-semibold leading-snug text-[var(--canvas-title)]">{data.label || '未命名主题'}</span>
-      {data.collapsed && (
+      {placing ? (
+        // 识别中：转圈 + 「识别中」角标，取代节点数。判定结束（落地/出错）由上层移除 isPlacing。
+        <span className="flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[9.5px] font-bold text-[var(--canvas-accent)]" style={{ background: 'color-mix(in srgb, var(--canvas-accent) 12%, transparent)' }}>
+          <Loader2 className="h-2.5 w-2.5 animate-spin" />
+          识别中
+        </span>
+      ) : data.collapsed && (
         <span
           className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-bold"
           style={{ background: `color-mix(in srgb, ${data.color} 12%, transparent)`, color: data.color }}

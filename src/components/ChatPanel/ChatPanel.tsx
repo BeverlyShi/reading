@@ -28,9 +28,10 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { extractLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
-import { reprOf, recallClusterCandidates, classifyCluster, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
+import { reprOf, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
+import { placeCluster, islandNameUpgrade, type PlacementCluster, type PlacementIsland } from '@/services/canvasPlacementService';
 import { toast } from 'sonner';
-import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources } from '@/services/canvasService';
+import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources, createIslandForCluster, assignClusterToIsland, setIslandTitleAuto } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { layoutCluster } from '@/components/ConversationCanvas/canvasLayout';
@@ -86,6 +87,8 @@ interface ExtractUndo {
   replaced: ClusterSnapshot | null;
   // BEV-262 same_as：候选被并入了 target（候选簇已删）→ 存 target/候选并前快照，撤销时整体还原
   merge?: { targetClusterId: string; targetBefore: ClusterSnapshot; candidateBefore: ClusterSnapshot } | null;
+  // BEV-277 independent：候选独立成新岛 → 记新岛 id，撤销删候选后一并清掉空岛
+  createdIslandId?: string | null;
 }
 
 // S5 BEV-132：追问回答提炼时，新簇落在锚点节点正下方的竖向间距
@@ -125,6 +128,9 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
   const endDedup = useCanvasStore(s => s.endDedup);
   const addCluster = useCanvasStore(s => s.addCluster);
   const removeCluster = useCanvasStore(s => s.removeCluster);
+  const deleteIsland = useCanvasStore(s => s.deleteIsland);
+  const markPlacing = useCanvasStore(s => s.markPlacing);
+  const unmarkPlacing = useCanvasStore(s => s.unmarkPlacing);
   const addEdge = useCanvasStore(s => s.addEdge);
   // BEV-174：画布「新」标随撤销令牌同生命周期；recentClusterId 由 store 在用户编辑新簇时清
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
@@ -433,9 +439,13 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     return clusterId;
   }, [bookCtx.bookId, canvasScope, addCluster, addEdge, removeCluster]);
 
-  // BEV-262 簇级去重：候选已乐观落地为顶级簇后异步判定落位（independent 留 / child_of 反挂 / same_as 并入）。
+  // BEV-277 落位判定：候选已乐观落地为顶级簇后，异步对「按岛分组的已有簇清单」做一次语义判定，
+  // 四态各自落地——same_as 并入 / child_of 反挂 / parallel 进目标岛做兄弟 / independent 独立成新岛。
   const placeCandidateCluster = useCallback(async (messageId: string, candidateId: string) => {
     const reload = async () => { if (canvasScope) await loadScope(canvasScope); else await loadCanvas(book.id); };
+    // 落岛锚点用镜头（与 regroupIslands / loadIslands 同口径），不能用簇锚——簇恒锚来源书（BEV-229），
+    // 项目镜头下按簇锚会建出查不到的书锚岛。
+    const scope: CanvasScope = canvasScope ?? { kind: 'book', id: book.id };
     const snapshot = (st: ReturnType<typeof useCanvasStore.getState>, cid: string): ClusterSnapshot => {
       const cluster = st.clusters.find(c => c.id === cid)!;
       const nodes = st.nodes.filter(n => n.clusterId === cid);
@@ -449,21 +459,49 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     const cand = st.clusters.find(c => c.id === candidateId);
     if (!cand) return;
     const candRepr = reprOf(cand, st.nodes);
-    const pool = st.clusters.filter(c => c.id !== candidateId).map(c => reprOf(c, st.nodes));
-    const recalled = recallClusterCandidates(candRepr, pool);
-    const verdict = await classifyCluster(candRepr, recalled);
-    if (verdict.kind === 'independent') return; // 留在顶级，无动作
+    // 池 = 本范围其它顶层簇（含其当前所在岛）；岛清单供 prompt 分组 + 落位引用
+    const pool: PlacementCluster[] = st.clusters
+      .filter(c => c.id !== candidateId && c.parentClusterId == null)
+      .map(c => ({ repr: reprOf(c, st.nodes), islandId: c.islandId }));
+    const islands: PlacementIsland[] = st.islands.map(i => ({ id: i.id, title: i.title }));
+    const verdict = await placeCluster(candRepr, pool, islands);
+
+    if (verdict.kind === 'independent') {
+      // 全新话题 → 独立成新岛（簇标题兜底名）；记 createdIslandId 供撤销清理空岛。静默（与旧 independent 一致）。
+      const isl = await createIslandForCluster(scope, cand.id, cand.title?.trim() || '未命名');
+      console.log(`%c[落位编排]%c independent → 新建岛「${isl.title}」`, 'color:#a60;font-weight:bold', 'color:inherit');
+      await reload();
+      setExtractUndo(prev => (prev && prev.newClusterId === candidateId && prev.messageId === messageId
+        ? { ...prev, createdIslandId: isl.id } : prev));
+      return;
+    }
+
+    if (verdict.kind === 'parallel') {
+      await assignClusterToIsland(candidateId, verdict.islandId);
+      // 勤升级（T4）：并列兄弟加入 → 把（未锁的）岛名升级为模型给的上位主题；已锁/无名则不动
+      const isl = st.islands.find(i => i.id === verdict.islandId);
+      const upgraded = islandNameUpgrade(isl, verdict.islandName);
+      if (upgraded) await setIslandTitleAuto(verdict.islandId, upgraded);
+      await reload();
+      const islandTitle = (upgraded ?? isl?.title)?.trim() || '该岛';
+      console.log(`%c[落位编排]%c parallel → 进岛「${isl?.title ?? ''}」做兄弟${upgraded ? ` · 岛名升级为「${upgraded}」` : ''}`, 'color:#a60;font-weight:bold', 'color:inherit');
+      toast(`已并列进「${islandTitle}」`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
+      return;
+    }
+
     const target = st.clusters.find(c => c.id === verdict.clusterId);
     if (!target) return;
     const tTitle = target.title?.trim() || '未命名';
     if (verdict.kind === 'child_of') {
       await reparentCluster(candidateId, target.id);
+      console.log(`%c[落位编排]%c child_of → 「${tTitle}」的子簇`, 'color:#a60;font-weight:bold', 'color:inherit');
       await reload();
       toast(`已作为「${tTitle}」的子簇`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
     } else { // same_as
       const targetBefore = snapshot(st, target.id);
       const candidateBefore = snapshot(st, candidateId);
       await mergeClusterInto(target.id, candidateId);
+      console.log(`%c[落位编排]%c same_as → 并入「${tTitle}」`, 'color:#a60;font-weight:bold', 'color:inherit');
       await reload();
       setExtractUndo(prev => (prev && prev.newClusterId === candidateId && prev.messageId === messageId
         ? { ...prev, merge: { targetClusterId: target.id, targetBefore, candidateBefore } } : prev));
@@ -487,12 +525,14 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
         return;
       }
       const newClusterId = await landGraph(message, g, anchor);
-      // BEV-262：候选乐观落地后异步跑簇级去重（independent 留 / child_of 反挂 / same_as 并入），不挡提炼。
-      // 顶部「正在识别重复…」状态条由 beginDedup/endDedup 计数驱动。
+      // BEV-277：候选乐观落地后异步跑落位判定（same/child/parallel/independent），不挡提炼。
+      // 顶部「正在识别重复…」状态条由 beginDedup/endDedup 计数驱动；
+      // markPlacing 让群岛模式下该簇卡片显示「识别中」loading（精确到簇），落地/出错即取消。
       beginDedup();
+      markPlacing(newClusterId);
       void placeCandidateCluster(message.id, newClusterId)
-        .catch(e => console.warn('[ChatPanel] 簇级去重失败（不影响提炼）:', e))
-        .finally(() => endDedup());
+        .catch(e => console.warn('[ChatPanel] 落位判定失败（不影响提炼）:', e))
+        .finally(() => { endDedup(); unmarkPlacing(newClusterId); });
     } catch (err) {
       console.error('[ChatPanel] 提炼失败:', err);
       setExtractNotice({ messageId: message.id, text: `提炼失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` });
@@ -500,7 +540,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       setLandingMessageId(null);
       setLandingProgress(null);
     }
-  }, [landingMessageId, bookCtx, landGraph, beginDedup, endDedup, placeCandidateCluster]);
+  }, [landingMessageId, bookCtx, landGraph, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster]);
 
   // ── BEV-165 P0：重新提炼覆盖前确认 ──────────────────────────────────────────
   // 提炼入口（按钮触发）：该回答对应的簇里若有「用户手动添加 / 修改」的节点，重新提炼应用时
@@ -538,6 +578,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
         return;
       }
       await removeCluster(token.newClusterId);
+      // BEV-277：independent 落位时为本次新建了独立岛 → 删候选后清掉这个空岛
+      if (token.createdIslandId) await deleteIsland(token.createdIslandId);
       if (token.replaced) {
         // 这次提炼覆盖了旧簇 → 复原旧簇（连节点带边）；复原的旧簇不再标「新」
         await addCluster(token.replaced.cluster, token.replaced.nodes, token.replaced.edges, { markRecent: false });
@@ -553,7 +595,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       console.error('[ChatPanel] 撤销此次失败:', err);
       setExtractNotice({ messageId: token.messageId, text: `撤销失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` });
     }
-  }, [extractUndo, removeCluster, addCluster]);
+  }, [extractUndo, removeCluster, addCluster, deleteIsland]);
 
   const handleSend = useCallback((text: string) => sendChat(text), [sendChat]);
 
