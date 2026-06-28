@@ -1101,6 +1101,15 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_canvas_clusters_island ON canvas_clusters(island_id);
     `,
   },
+  {
+    // v37: 群岛落岛重构地基（BEV-277 / T1 · BEV-278）。给 canvas_islands 追加 title_locked：
+    //  0 = 自动名（单簇兜底名 / 并列加入时可被自动升级为上位主题）；1 = 用户手改名，自动逻辑永不覆盖。
+    //  纯 ALTER ADD COLUMN（沿用 v34 口径）：零重建/回填，存量岛默认 0（都还是自动名）。
+    version: 37,
+    sql: `
+      ALTER TABLE canvas_islands ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

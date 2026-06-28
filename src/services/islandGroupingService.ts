@@ -226,7 +226,7 @@ export async function regroupIslands(scope: CanvasScope): Promise<CanvasIsland[]
     const island: CanvasIsland = {
       id: crypto.randomUUID(),
       bookId, projectId,
-      title: g.name,
+      title: g.name, titleLocked: false,
       positionX: 0, positionY: 0, positionLocked: false,
       createdAt: now + i, // +i：与分组顺序一致的稳定排序
     };

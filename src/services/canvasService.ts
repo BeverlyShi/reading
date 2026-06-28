@@ -106,6 +106,8 @@ export interface CanvasIsland {
   bookId: string | null;
   projectId: string | null;
   title: string;
+  /** 标题是否用户手改（BEV-277 / T1）：true → 自动命名逻辑永不覆盖；false → 自动名，可被并列升级。 */
+  titleLocked: boolean;
   positionX: number;
   positionY: number;
   positionLocked: boolean;
@@ -203,7 +205,7 @@ interface EdgeRow {
 
 interface IslandRow {
   id: string; book_id: string | null; project_id: string | null;
-  title: string | null;
+  title: string | null; title_locked: number;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 
@@ -222,7 +224,7 @@ const toCluster = (r: ClusterRow): CanvasCluster => ({
 });
 const toIsland = (r: IslandRow): CanvasIsland => ({
   id: r.id, bookId: r.book_id, projectId: r.project_id,
-  title: r.title ?? '',
+  title: r.title ?? '', titleLocked: !!r.title_locked,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const VALID_ROLES: NodeRole[] = ['concept', 'point'];
@@ -869,19 +871,31 @@ export async function insertIsland(island: CanvasIsland): Promise<void> {
   await execWithRetry(
     db,
     `INSERT INTO canvas_islands
-       (id, book_id, project_id, title, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [island.id, island.bookId, island.projectId, island.title,
+       (id, book_id, project_id, title, title_locked, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [island.id, island.bookId, island.projectId, island.title, island.titleLocked ? 1 : 0,
      island.positionX, island.positionY, island.positionLocked ? 1 : 0, island.createdAt],
   );
 }
 
-/** 改岛名（LLM 起草后用户手改 / 自动命名落库）。 */
-export async function updateIslandTitle(islandId: string, title: string): Promise<void> {
+/** 自动改岛名（兜底命名 / 并列升级为上位主题）：只改 title，不动 title_locked。 */
+export async function setIslandTitleAuto(islandId: string, title: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
   await execWithRetry(db, `UPDATE canvas_islands SET title = ? WHERE id = ?`, [title.trim(), islandId]);
 }
+
+/** 用户手改岛名：改 title 且置 title_locked=1，此后自动命名逻辑永不覆盖（BEV-277 / T4 接线）。 */
+export async function renameIslandByUser(islandId: string, title: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db, `UPDATE canvas_islands SET title = ?, title_locked = 1 WHERE id = ?`, [title.trim(), islandId],
+  );
+}
+
+/** @deprecated 用 setIslandTitleAuto（自动）/ renameIslandByUser（用户手改，置锁）；调用方迁移见 T4。 */
+export const updateIslandTitle = setIslandTitleAuto;
 
 /** 更新岛整体位置（拖岛 / pin 落库）。locked=true → buildIslandLayout 视为固定、不参与装箱。 */
 export async function updateIslandPosition(islandId: string, x: number, y: number, locked = true): Promise<void> {
@@ -899,6 +913,28 @@ export async function assignClusterToIsland(clusterId: string, islandId: string 
   if (!isTauri()) return;
   const db = await getDb();
   await execWithRetry(db, `UPDATE canvas_clusters SET island_id = ? WHERE id = ?`, [islandId, clusterId]);
+}
+
+/**
+ * 为一个簇新建一个岛并把它挂进去（BEV-277：independent 落位 = 开新岛）。
+ * 岛名先用传入的 name（一般是簇标题兜底），titleLocked=false（自动名，可被后续并列升级）；
+ * 锚点取簇的 book/project。顺序写入（建岛 → 挂簇），同 deleteIsland 风格、非单事务。返回新岛。
+ */
+export async function createIslandForCluster(cluster: CanvasCluster, name: string): Promise<CanvasIsland> {
+  const island: CanvasIsland = {
+    id: crypto.randomUUID(),
+    bookId: cluster.bookId,
+    projectId: cluster.projectId,
+    title: name.trim(),
+    titleLocked: false,
+    positionX: 0,
+    positionY: 0,
+    positionLocked: false,
+    createdAt: Date.now(),
+  };
+  await insertIsland(island);
+  await assignClusterToIsland(cluster.id, island.id);
+  return island;
 }
 
 /** 删除单个岛（BEV-276「整理」保留 pin 岛时用）：先解绑其簇 island_id，再删岛行。 */
