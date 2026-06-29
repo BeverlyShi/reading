@@ -28,6 +28,8 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { extractLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
+import { extractCard, type ExtractedCard } from '@/services/cardExtractService';
+import { getCardExtractEnabled } from '@/services/bookService';
 import { reprOf, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
 import { placeCluster, islandNameUpgrade, type PlacementCluster, type PlacementIsland } from '@/services/canvasPlacementService';
 import { toast } from 'sonner';
@@ -439,6 +441,83 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     return clusterId;
   }, [bookCtx.bookId, canvasScope, addCluster, addEdge, removeCluster]);
 
+  // BEV-285 阶段1：把结论卡落地为一个簇（带 headline/archetype；要点为节点，带 slot/orderIndex；无边）。
+  // 复用 landGraph 同款锚点 / 来源 / 引用挂载逻辑；节点坐标置 0，交给卡渲染器（阶段2）按版式排布。
+  const landCard = useCallback(async (
+    message: AIChatMessage, card: ExtractedCard, anchor: Anchor | null,
+  ) => {
+    const now = Date.now();
+    const bookId = bookCtx.bookId;
+    const anchorIds = bookId
+      ? { bookId, projectId: null as string | null }
+      : { bookId: null as string | null, projectId: (canvasScope?.kind === 'project' ? canvasScope.id : null) as string | null };
+    const clusterId = crypto.randomUUID();
+    const st = useCanvasStore.getState();
+
+    const anchorNode = anchor ? st.nodes.find(n => n.id === anchor.nodeId) : undefined;
+    const anchorCluster = anchorNode ? st.clusters.find(c => c.id === anchorNode.clusterId) : undefined;
+    const placeNear = !!(anchorNode && anchorCluster);
+    const cluster: CanvasCluster = {
+      id: clusterId,
+      ...anchorIds,
+      sourceBookId: bookId,
+      sourceMessageId: message.id,
+      sourceQuote: message.content.slice(0, 500),
+      title: card.title.trim() || null,
+      headline: card.headline.trim() || null,
+      archetype: card.archetype,
+      clusterSource: 'ai',
+      parentClusterId: null,
+      islandId: null,
+      positionX: placeNear ? anchorCluster!.positionX + anchorNode!.positionX : 0,
+      positionY: placeNear ? anchorCluster!.positionY + anchorNode!.positionY + ANCHOR_CHILD_GAP_Y : 0,
+      positionLocked: placeNear,
+      createdAt: now,
+    };
+    // 卡内要点 → 节点：坐标置 0（阶段2 卡渲染器按 archetype + slot/orderIndex 排布，不读存储坐标）
+    const nodes: CanvasNode[] = card.nodes.map(n => ({
+      id: n.id, ...anchorIds, clusterId, label: n.label, detail: n.detail,
+      slot: n.slot, orderIndex: n.orderIndex,
+      nodeSource: 'ai',
+      derivedFromNodeId: null,
+      positionX: 0, positionY: 0, positionLocked: false,
+      createdAt: now,
+    }));
+    // 结论卡不产簇内边
+    const edges: CanvasEdge[] = [];
+
+    // 覆盖前快照同源消息旧簇（连节点与端点边），供「撤销此次」复原（与 landGraph 同口径）
+    const stale = st.clusters.filter(c => c.sourceMessageId === message.id);
+    let replaced: ExtractUndo['replaced'] = null;
+    if (stale[0]) {
+      const old = stale[0];
+      const oldNodes = st.nodes.filter(n => n.clusterId === old.id);
+      const nodeIds = new Set(oldNodes.map(n => n.id));
+      const hit = (kind: CanvasEdge['sourceKind'], idv: string) =>
+        (kind === 'node' && nodeIds.has(idv)) || (kind === 'cluster' && idv === old.id);
+      const oldEdges = st.edges.filter(e => hit(e.sourceKind, e.sourceNodeId) || hit(e.targetKind, e.targetNodeId));
+      replaced = { cluster: old, nodes: oldNodes, edges: oldEdges };
+    }
+
+    for (const c of stale) await removeCluster(c.id);
+    await addCluster(cluster, nodes, edges);
+
+    // 引用来源挂载（与 landGraph 同口径）：回答级共享，每个节点记同一组来源
+    const citationSources = (message.citations ?? [])
+      .filter(c => c.quote || c.text)
+      .map(c => {
+        const a = c.jumpCfi && (c.jumpCfi.startsWith('epubcfi(') || c.jumpCfi.startsWith('t:')) ? c.jumpCfi : null;
+        return { bookId, quote: c.quote || c.text, cfi: a };
+      });
+    if (bookId && citationSources.length > 0) {
+      await Promise.all(nodes.map(n => setNodeSources(n.id, citationSources)));
+    }
+
+    setExtractedIds(prev => new Set(prev).add(message.id));
+    setExtractUndo({ messageId: message.id, newClusterId: clusterId, replaced });
+    return clusterId;
+  }, [bookCtx.bookId, canvasScope, addCluster, removeCluster]);
+
   // BEV-277 落位判定：候选已乐观落地为顶级簇后，异步对「按岛分组的已有簇清单」做一次语义判定，
   // 四态各自落地——same_as 并入 / child_of 反挂 / parallel 进目标岛做兄弟 / independent 独立成新岛。
   const placeCandidateCluster = useCallback(async (messageId: string, candidateId: string) => {
@@ -519,12 +598,24 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     try {
       // 簇主题提炼：把「该回答的前一条用户提问 + 回答」一起喂模型，多产出一句 title
       const question = precedingQuestion(messagesRef.current, message.id);
-      const g = await extractLogicGraph(message.content, bookCtx, question, p => setLandingProgress(p));
-      if (g.nodes.length === 0) {
-        setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的逻辑结构' });
-        return;
+      // BEV-285 阶段1：开关开 → 出「结论卡」；关（默认）→ 旧「逻辑图」路径。下游落位判定共用。
+      const useCards = await getCardExtractEnabled();
+      let newClusterId: string;
+      if (useCards) {
+        const card = await extractCard(message.content, bookCtx, question);
+        if (card.nodes.length === 0) {
+          setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的内容' });
+          return;
+        }
+        newClusterId = await landCard(message, card, anchor);
+      } else {
+        const g = await extractLogicGraph(message.content, bookCtx, question, p => setLandingProgress(p));
+        if (g.nodes.length === 0) {
+          setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的逻辑结构' });
+          return;
+        }
+        newClusterId = await landGraph(message, g, anchor);
       }
-      const newClusterId = await landGraph(message, g, anchor);
       // BEV-277：候选乐观落地后异步跑落位判定（same/child/parallel/independent），不挡提炼。
       // 顶部「正在识别重复…」状态条由 beginDedup/endDedup 计数驱动；
       // markPlacing 让群岛模式下该簇卡片显示「识别中」loading（精确到簇），落地/出错即取消。
@@ -540,7 +631,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       setLandingMessageId(null);
       setLandingProgress(null);
     }
-  }, [landingMessageId, bookCtx, landGraph, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster]);
+  }, [landingMessageId, bookCtx, landGraph, landCard, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster]);
 
   // ── BEV-165 P0：重新提炼覆盖前确认 ──────────────────────────────────────────
   // 提炼入口（按钮触发）：该回答对应的簇里若有「用户手动添加 / 修改」的节点，重新提炼应用时
