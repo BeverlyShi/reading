@@ -116,6 +116,22 @@ function makeToolCallResponse(query: string): Response {
   });
 }
 
+/** 构造 summarize_to_canvas 的 tool_calls 响应（BEV-285 阶段4） */
+function makeSummarizeToolCallResponse(scope?: string): Response {
+  return makeJsonResponse({
+    choices: [{
+      finish_reason: 'tool_calls',
+      message: {
+        role: 'assistant', content: null,
+        tool_calls: [{
+          id: 'call_sum', type: 'function',
+          function: { name: 'summarize_to_canvas', arguments: JSON.stringify(scope ? { scope } : {}) },
+        }],
+      },
+    }],
+  });
+}
+
 /** 构造直接回答响应（stop） */
 function makeStopResponse(content: string): Response {
   return makeJsonResponse({
@@ -159,10 +175,11 @@ describe('buildSystemPrompt', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('defineTools', () => {
-  it('返回恰好一个 tool', async () => {
+  it('返回 search_book_content 与 summarize_to_canvas 两个工具（BEV-285 阶段4）', async () => {
     const { defineTools } = await getPureFns();
-    const tools = defineTools('人月神话');
-    expect(tools).toHaveLength(1);
+    const tools = defineTools('人月神话') as { function: { name: string } }[];
+    expect(tools).toHaveLength(2);
+    expect(tools.map(t => t.function.name)).toEqual(['search_book_content', 'summarize_to_canvas']);
   });
 
   it('tool name 为 search_book_content', async () => {
@@ -307,6 +324,43 @@ describe('sendMessage — 无 API Key', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+
+describe('sendMessage — summarize_to_canvas 路径（BEV-285 阶段4）', () => {
+  beforeEach(() => {
+    mockGetApiKey.mockResolvedValue('sk-test');
+    mockFetch.mockReset();
+    mockSearchSimilarChunks.mockReset();
+  });
+
+  it('summarize 工具调用 → 触发 onSummarize（不走 RAG），结果喂回第二次调用', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeSummarizeToolCallResponse('since_last'))
+      .mockResolvedValueOnce(makeStreamResponse(['好的，已整理']));
+    const onSummarize = vi.fn().mockResolvedValue({ count: 2, titles: ['话题A', '话题B'] });
+
+    await sendMessage(BASE_CTX, [], '帮我把刚才的讨论总结一下', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(), onSummarize,
+    });
+
+    expect(onSummarize).toHaveBeenCalledWith({ scope: 'since_last' });
+    expect(mockSearchSimilarChunks).not.toHaveBeenCalled();
+    const secondBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
+    const toolMsg = secondBody.messages.find((m: { role: string }) => m.role === 'tool');
+    expect(toolMsg.content).toContain('2 张结论卡');
+  });
+
+  it('scope 缺省时按 since_last 传入 onSummarize', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeSummarizeToolCallResponse())
+      .mockResolvedValueOnce(makeStreamResponse(['ok']));
+    const onSummarize = vi.fn().mockResolvedValue({ count: 1, titles: ['x'] });
+
+    await sendMessage(BASE_CTX, [], '总结', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(), onSummarize,
+    });
+    expect(onSummarize).toHaveBeenCalledWith({ scope: 'since_last' });
+  });
+});
 
 describe('sendMessage — tool_calls 路径', () => {
   beforeEach(() => {

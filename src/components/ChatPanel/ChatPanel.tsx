@@ -147,6 +147,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
   // 取「前一条提问」用：避免 useCallback 闭包拿到旧 messages
   const messagesRef = useRef<AIChatMessage[]>([]);
   messagesRef.current = messages;
+  // BEV-285 阶段4：runSummarize 的 ref，供 sendChat 回调稳定引用（runSummarize 声明在后，避免 TDZ / 依赖环）
+  const runSummarizeRef = useRef<((m: 'since_last' | 'all') => Promise<{ count: number; titles: string[] }>) | null>(null);
 
   // BEV-174：正在提炼落地的来源消息 id（同一时间只允许一条）+ 实时进度（主题/概念名逐个冒出）
   const [landingMessageId, setLandingMessageId] = useState<string | null>(null);
@@ -337,6 +339,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
           prev.map(m => m.id === assistantId ? { ...m, content: errMsg } : m),
         );
       },
+      // BEV-285 阶段4：模型调用 summarize_to_canvas → 交回这里执行真正的多卡提炼
+      onSummarize: async ({ scope }) => (runSummarizeRef.current ? runSummarizeRef.current(scope) : null),
     });
   }, [contextText, book.id, bookCtx, followAnchor]);
 
@@ -675,39 +679,49 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     }
   }, [landingMessageId, bookCtx, landGraph, landCard, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster]);
 
-  // BEV-285 阶段3：总结「自上次总结以来」的多轮讨论 → 按话题切分多卡 → 各自进岛
+  // BEV-285 阶段3/4：总结核心——按 mode 圈定 scope → 多卡 → 落地 + 逐张进岛。供头部按钮与 agent 工具共用。
+  const runSummarize = useCallback(async (mode: 'since_last' | 'all'): Promise<{ count: number; titles: string[] }> => {
+    const all = messagesRef.current.filter(m => m.content.trim());
+    let scope = all;
+    if (mode === 'since_last') {
+      // 最后一条已提炼 AI 消息之后；都没提炼过 → 整段对话
+      let start = 0;
+      for (let i = all.length - 1; i >= 0; i--) {
+        if (all[i].role === 'assistant' && extractedIds.has(all[i].id)) { start = i + 1; break; }
+      }
+      scope = all.slice(start);
+    }
+    if (!scope.some(m => m.role === 'assistant')) return { count: 0, titles: [] };
+    const transcript = scope.map(m => `${m.role === 'user' ? '用户' : 'AI'}：${m.content}`).join('\n\n');
+    const cards = await extractCards(transcript, bookCtx);
+    if (cards.length === 0) return { count: 0, titles: [] };
+    const ids = await landCards(cards, scope);
+    const anchorId = [...scope].reverse().find(m => m.role === 'assistant')?.id ?? scope[scope.length - 1].id;
+    beginDedup();
+    for (const id of ids) { // 顺序执行，避免并发改 store 互相干扰
+      markPlacing(id);
+      await placeCandidateCluster(anchorId, id).catch(e => console.warn('[ChatPanel] 落位判定失败:', e));
+      unmarkPlacing(id);
+    }
+    endDedup();
+    return { count: ids.length, titles: cards.map(c => (c.title || c.headline).trim()).filter(Boolean) };
+  }, [extractedIds, bookCtx, landCards, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster]);
+  runSummarizeRef.current = runSummarize;
+
+  // 头部「总结讨论」按钮：总结「自上次以来」+ toast 提示
   const handleSummarize = useCallback(async () => {
     if (summarizing || landingMessageId) return;
-    const all = messagesRef.current.filter(m => m.content.trim());
-    // scope：最后一条已提炼 AI 消息之后；都没提炼过 → 整段对话
-    let start = 0;
-    for (let i = all.length - 1; i >= 0; i--) {
-      if (all[i].role === 'assistant' && extractedIds.has(all[i].id)) { start = i + 1; break; }
-    }
-    const scope = all.slice(start);
-    if (!scope.some(m => m.role === 'assistant')) { toast('没有新的讨论可总结'); return; }
     setSummarizing(true);
     try {
-      const transcript = scope.map(m => `${m.role === 'user' ? '用户' : 'AI'}：${m.content}`).join('\n\n');
-      const cards = await extractCards(transcript, bookCtx);
-      if (cards.length === 0) { toast('未从这段讨论中提炼出结论'); return; }
-      const ids = await landCards(cards, scope);
-      const anchorId = [...scope].reverse().find(m => m.role === 'assistant')?.id ?? scope[scope.length - 1].id;
-      beginDedup();
-      for (const id of ids) { // 顺序执行，避免并发改 store 互相干扰
-        markPlacing(id);
-        await placeCandidateCluster(anchorId, id).catch(e => console.warn('[ChatPanel] 落位判定失败:', e));
-        unmarkPlacing(id);
-      }
-      endDedup();
-      toast(`已总结为 ${ids.length} 张结论卡`);
+      const r = await runSummarize('since_last');
+      toast(r.count > 0 ? `已总结为 ${r.count} 张结论卡` : '没有新的讨论可总结');
     } catch (err) {
       console.error('[ChatPanel] 总结失败:', err);
       toast(`总结失败${err instanceof Error ? `（${err.message}）` : ''}`);
     } finally {
       setSummarizing(false);
     }
-  }, [summarizing, landingMessageId, extractedIds, bookCtx, landCards, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster]);
+  }, [summarizing, landingMessageId, runSummarize]);
 
   // ── BEV-165 P0：重新提炼覆盖前确认 ──────────────────────────────────────────
   // 提炼入口（按钮触发）：该回答对应的簇里若有「用户手动添加 / 修改」的节点，重新提炼应用时
