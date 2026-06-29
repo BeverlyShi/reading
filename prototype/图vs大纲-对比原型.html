@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>节点图 vs 折叠大纲 · 对比原型</title>
+<style>
+  :root{
+    --bg:#eef0f5;--ink:#222838;--soft:#5b6478;--line:#e2e5ee;--card:#fff;--hot:#eef1fb;
+    --indigo:#4f57c4;--dot:#6b73d8;--edge:#9aa6c4;--bad:#e0584d;--good:#2faa6e;--amber:#c08a2e;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#f5f6f8;color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;line-height:1.5}
+  .wrap{max-width:1260px;margin:0 auto;padding:26px 22px 70px}
+  h1{font-size:23px;margin:0 0 4px}
+  .sub{color:var(--soft);font-size:14px;margin:0 0 16px;max-width:900px}
+  .ctrl{display:flex;gap:10px;align-items:center;margin-bottom:18px}
+  .ctrl .lab{font-size:13px;color:var(--soft)}
+  .btn{padding:8px 15px;border-radius:10px;border:1.5px solid var(--line);background:#fff;
+    cursor:pointer;font-size:13.5px;font-weight:600;color:#3b4256}
+  .btn.on{border-color:var(--indigo);background:var(--indigo);color:#fff}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+  .panel{background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+  .phead{padding:13px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:baseline}
+  .phead .name{font-size:15px;font-weight:700}
+  .phead .name small{font-weight:400;color:#8b93a7;margin-left:6px}
+  .phead .verdict{font-size:12px;font-weight:600}
+  .v-bad{color:var(--bad)} .v-good{color:var(--good)}
+  /* 左：图 */
+  .stage{position:relative;width:100%;height:520px;background:var(--bg);overflow:hidden}
+  .scaler{position:absolute;top:0;left:0;transform-origin:0 0}
+  .scaler svg{position:absolute;inset:0;overflow:visible}
+  .gnode{position:absolute;width:128px;transform:translate(-50%,-50%);background:var(--card);
+    border:1px solid #d8dce8;border-radius:9px;padding:6px 8px;box-shadow:0 1px 3px rgba(40,50,90,.07)}
+  .gnode.hot{background:var(--hot);border-color:#c7cdf0}
+  .gnode .t{font-size:11px;font-weight:700;color:#2b3350;line-height:1.2;display:flex;gap:5px;align-items:center}
+  .gnode .t::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--dot);flex:none}
+  .gnode .s{font-size:9.5px;color:#7a8197;margin-top:2px;line-height:1.25;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  /* 右：大纲 */
+  .outline{padding:14px 18px 6px;height:520px;overflow:auto}
+  .spine{position:relative;padding-left:6px}
+  .move{position:relative;border-left:2px solid #d9ddec;padding:2px 0 14px 20px;margin-left:8px}
+  .move:last-child{border-left-color:transparent}
+  .dot{position:absolute;left:-9px;top:4px;width:16px;height:16px;border-radius:50%;
+    background:var(--indigo);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center}
+  .move.tension .dot{background:var(--amber)}
+  .mhead{display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none}
+  .tag{font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:5px;background:#eef1fb;color:var(--indigo);flex:none}
+  .move.tension .tag{background:#fbf3e4;color:var(--amber)}
+  .htext{font-size:14.5px;font-weight:600;color:#2b3350}
+  .chev{margin-left:auto;color:#a8afc4;font-size:12px;transition:.15s;flex:none}
+  .move.open .chev{transform:rotate(90deg)}
+  .count{font-size:11px;color:#9aa1b5;flex:none}
+  .folds{margin-top:8px;display:none}
+  .move.open .folds{display:block}
+  .fold{font-size:12.5px;color:#5b6478;padding:4px 0 4px 14px;position:relative;line-height:1.45}
+  .fold::before{content:"";position:absolute;left:0;top:11px;width:6px;height:6px;border-radius:50%;
+    background:#fff;border:1.5px solid #c3c9da}
+  .fold.concl{color:#2b3350;font-weight:600}
+  .fold.concl::before{background:var(--dot);border-color:var(--dot)}
+  .pfoot{padding:11px 18px;border-top:1px solid var(--line);font-size:12px;color:var(--soft);
+    display:flex;justify-content:space-between;align-items:center;background:#fbfbfd}
+  .pfoot b{color:var(--ink)}
+  .legend{font-size:12px;color:var(--soft);margin-top:8px}
+  .takeaway{margin-top:20px;background:linear-gradient(180deg,#f3f4fd,#eef0fb);border:1px solid #e0e3f6;
+    border-radius:14px;padding:16px 20px;font-size:14px}
+  .takeaway b{color:var(--indigo)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>同一个 AI 回答：节点图 vs 折叠大纲</h1>
+  <p class="sub">数据 = 实拍簇「HBM需求指数增长的第一性原理」。左边把回答炸成节点图全铺开；右边把它收成「3-4 个承重点 + 渐进披露」。切到「更深入的回答」看：<b>节点变多时，左边越来越糊，右边永远只有几行。</b></p>
+
+  <div class="ctrl">
+    <span class="lab">答案复杂度：</span>
+    <button class="btn on" data-lv="base">这个回答<small> · 8 节点</small></button>
+    <button class="btn" data-lv="deep">更深入的回答<small> · +8 细节</small></button>
+  </div>
+
+  <div class="cols">
+    <!-- 左：节点图 -->
+    <div class="panel">
+      <div class="phead"><span class="name">节点图<small>现状</small></span><span class="verdict v-bad" id="lv">读图 = 破译地图</span></div>
+      <div class="stage"><div class="scaler" id="scaler"><svg id="svg"></svg></div></div>
+      <div class="pfoot"><span id="lfoot"></span><span class="v-bad">负担随节点↑</span></div>
+    </div>
+    <!-- 右：折叠大纲 -->
+    <div class="panel">
+      <div class="phead"><span class="name">折叠大纲<small>渐进披露</small></span><span class="verdict v-good">读 4 行 = 懂全局</span></div>
+      <div class="outline"><div class="spine" id="spine"></div></div>
+      <div class="pfoot"><span id="rfoot"></span><span class="v-good">负担恒定</span></div>
+    </div>
+  </div>
+
+  <div class="takeaway" id="take"></div>
+</div>
+
+<script>
+const W=128,H=44;
+// ── 基础数据（实拍簇）──
+const BASE_NODES=[
+  {id:'n1',t:'AI推理时代最高KPI',s:'从TFLOPS算力转向token吞吐量与成本',hot:true},
+  {id:'n2',t:'HBM带宽瓶颈',s:'Token生成速度依赖HBM带宽'},
+  {id:'n3',t:'HBM供给侧周期风险',s:'需求被锁定为指数增长，供给侧三家会否重蹈周期'},
+  {id:'n4',t:'CPU时代DDR附属地位',s:'DDR升级边际效用极低'},
+  {id:'n5',t:'Token吞吐量公式',s:'吞吐量=批处理数量×每请求token速度',hot:true},
+  {id:'n6',t:'HBM需求第一性原理',s:'吞吐量=HBM容量×HBM带宽',hot:true},
+  {id:'n7',t:'软件优化论反驳',s:'软件优化与硬件进步是独立维度'},
+  {id:'n8',t:'供给侧内生压力',s:'HBM必须代代翻倍，与周期无关',hot:true},
+];
+const BASE_EDGES=[
+  {s:'n2',t:'n3',type:'c'},{s:'n4',t:'n3',type:'c'},{s:'n2',t:'n5',type:'d'},{s:'n3',t:'n5',type:'d'},
+  {s:'n5',t:'n6',type:'d'},{s:'n6',t:'n8',type:'d'},{s:'n7',t:'n6',type:'c'},{s:'n7',t:'n8',type:'d'},
+  {s:'n6',t:'n1',type:'d'},{s:'n2',t:'n1',type:'d'},
+];
+// ── "更深入" = +8 细节节点（挂到主干上，撑爆行宽）──
+const DEEP_NODES=[
+  {id:'x1',t:'批处理调度',s:'连续批处理提升GPU占用'},{id:'x2',t:'KV-cache 驻留',s:'上下文长度吃HBM容量'},
+  {id:'x3',t:'HBM3E 路线图',s:'带宽逐代翻倍'},{id:'x4',t:'良率与成本',s:'堆叠层数受良率制约'},
+  {id:'x5',t:'三星/海力士/美光',s:'供给侧三玩家'},{id:'x6',t:'CoWoS 封装瓶颈',s:'先进封装产能受限'},
+  {id:'x7',t:'量化压缩',s:'低比特降低带宽压力'},{id:'x8',t:'推测解码',s:'算法侧提速尝试'},
+];
+const DEEP_EDGES=[
+  {s:'x1',t:'n5',type:'d'},{s:'x2',t:'n6',type:'d'},{s:'x3',t:'n8',type:'d'},{s:'x4',t:'n8',type:'d'},
+  {s:'x5',t:'n3',type:'d'},{s:'x6',t:'n8',type:'d'},{s:'x7',t:'n7',type:'d'},{s:'x8',t:'n7',type:'d'},
+];
+
+// ── 右侧大纲（恒定 4 承重点；deep 只增加折叠项，不增加行）──
+const SPINE=[
+  {tag:'论点',head:'KPI 范式转移：从算力 → token 吞吐量',
+   folds:[{c:0,x:'AI推理时代最高KPI：从 TFLOPS 算力转向 token 吞吐量与成本'}],
+   deep:[]},
+  {tag:'推导',head:'吞吐量的物理天花板 = HBM',
+   folds:[{x:'Token吞吐量公式 = 批处理数量 × 每请求 token 速度'},
+          {x:'HBM带宽瓶颈：token 生成速度依赖 HBM 带宽'},
+          {c:1,x:'∴ 第一性原理：吞吐量 = HBM容量 × HBM带宽'}],
+   deep:[{x:'批处理调度 / KV-cache 驻留如何吃满 HBM'}]},
+  {tag:'结论',head:'HBM 需求是结构性的，与周期无关',
+   folds:[{c:1,x:'供给侧内生压力：HBM 必须代代翻倍'},
+          {x:'对比 CPU 时代 DDR：过去是附属，如今是主角'},
+          {x:'悬念：供给侧三家会否重蹈周期'}],
+   deep:[{x:'三玩家 / HBM3E 路线图 / CoWoS 封装与良率约束'}]},
+  {tag:'张力',head:'唯一反驳——软件优化——反而坐实结论',tension:true,
+   folds:[{x:'软件优化论：软件优化与硬件进步是独立维度'},
+          {c:1,x:'∴ 不削弱 HBM 内生压力'}],
+   deep:[{x:'量化压缩 / 推测解码等算法侧提速，仍不改物理天花板'}]},
+];
+
+// ── 渲染左侧图（分层布局：方向定层）──
+const scaler=document.getElementById('scaler'), svg=document.getElementById('svg');
+function anchor(f,to){const dx=to[0]-f[0],dy=to[1]-f[1],hw=W/2+2,hh=H/2+2;
+  if(Math.abs(dx)>=Math.abs(dy)){const s=dx>=0?1:-1;return[f[0]+s*hw,f[1],s,0];}
+  const s=dy>=0?1:-1;return[f[0],f[1]+s*hh,0,s];}
+function layoutGraph(nodes,edges){
+  const id2=new Map(nodes.map(n=>[n.id,n])); const rank={}; nodes.forEach(n=>rank[n.id]=0);
+  const dir=edges.filter(e=>e.type==='d');
+  for(let it=0;it<nodes.length;it++)for(const e of dir) if(id2.has(e.s)&&id2.has(e.t)) rank[e.t]=Math.max(rank[e.t],rank[e.s]+1);
+  const rows={}; nodes.forEach(n=>{(rows[rank[n.id]]=rows[rank[n.id]]||[]).push(n.id);});
+  const pos={}; const COL=150,ROW=104;
+  Object.keys(rows).map(Number).sort((a,b)=>a-b).forEach(r=>{
+    const row=rows[r]; const total=(row.length-1)*COL;
+    row.forEach((id,i)=>{pos[id]=[i*COL-total/2, r*ROW];});
+  });
+  return pos;
+}
+function renderGraph(nodes,edges){
+  const pos=layoutGraph(nodes,edges);
+  // bbox
+  let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9;
+  nodes.forEach(n=>{const p=pos[n.id]; minx=Math.min(minx,p[0]-W/2);maxx=Math.max(maxx,p[0]+W/2);
+    miny=Math.min(miny,p[1]-H/2);maxy=Math.max(maxy,p[1]+H/2);});
+  const pad=24, bw=maxx-minx+pad*2, bh=maxy-miny+pad*2;
+  // edges
+  let paths='';
+  for(const e of edges){const a0=pos[e.s],b0=pos[e.t]; if(!a0||!b0)continue;
+    const a=anchor(a0,b0),b=anchor(b0,a0); const d=Math.hypot(b[0]-a[0],b[1]-a[1]),k=Math.min(45,d*0.4);
+    const c1=[a[0]+a[2]*k,a[1]+a[3]*k],c2=[b[0]+b[2]*k,b[1]+b[3]*k];
+    const dash=e.type==='c'?'stroke-dasharray="5 4"':''; const mk=e.type==='c'?'':'marker-end="url(#ar)"';
+    paths+=`<path d="M${a[0]-minx+pad} ${a[1]-miny+pad} C ${c1[0]-minx+pad} ${c1[1]-miny+pad}, ${c2[0]-minx+pad} ${c2[1]-miny+pad}, ${b[0]-minx+pad} ${b[1]-miny+pad}" fill="none" stroke="var(--edge)" stroke-width="1.4" ${dash} ${mk}/>`;}
+  svg.setAttribute('width',bw); svg.setAttribute('height',bh);
+  svg.innerHTML=`<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--edge)"/></marker></defs>`+paths;
+  // nodes
+  [...scaler.querySelectorAll('.gnode')].forEach(e=>e.remove());
+  nodes.forEach(n=>{const p=pos[n.id]; const d=document.createElement('div');
+    d.className='gnode'+(n.hot?' hot':''); d.style.left=(p[0]-minx+pad)+'px'; d.style.top=(p[1]-miny+pad)+'px';
+    d.innerHTML=`<div class="t">${n.t}</div><div class="s">${n.s}</div>`; scaler.appendChild(d);});
+  // fit
+  const SW=document.querySelector('.stage').clientWidth, SH=520;
+  const k=Math.min(SW/bw, SH/bh, 1);
+  scaler.style.transform=`translate(${(SW-bw*k)/2}px,${(SH-bh*k)/2}px) scale(${k})`;
+}
+
+// ── 渲染右侧大纲 ──
+const spineEl=document.getElementById('spine');
+function renderSpine(deep){
+  spineEl.innerHTML='';
+  let totalFold=0;
+  SPINE.forEach((m,i)=>{
+    const folds=[...m.folds, ...(deep?m.deep.map(d=>({x:d.x})):[])];
+    totalFold+=folds.length;
+    const div=document.createElement('div');
+    div.className='move'+(m.tension?' tension':'');
+    div.innerHTML=`<div class="dot">${m.tension?'!':i+1}</div>
+      <div class="mhead"><span class="tag">${m.tag}</span><span class="htext">${m.head}</span>
+        <span class="count">${folds.length} 项</span><span class="chev">▶</span></div>
+      <div class="folds">${folds.map(f=>`<div class="fold${f.c?' concl':''}">${f.x}</div>`).join('')}</div>`;
+    div.querySelector('.mhead').onclick=()=>div.classList.toggle('open');
+    spineEl.appendChild(div);
+  });
+  return totalFold;
+}
+
+// ── 状态切换 ──
+function setLevel(lv){
+  document.querySelectorAll('.btn').forEach(b=>b.classList.toggle('on',b.dataset.lv===lv));
+  const deep = lv==='deep';
+  const nodes = deep? BASE_NODES.concat(DEEP_NODES) : BASE_NODES;
+  const edges = deep? BASE_EDGES.concat(DEEP_EDGES) : BASE_EDGES;
+  renderGraph(nodes,edges);
+  const folds=renderSpine(deep);
+  document.getElementById('lfoot').innerHTML=`<b>${nodes.length}</b> 节点 · <b>${edges.length}</b> 连线 · 全部铺开`;
+  document.getElementById('rfoot').innerHTML=`<b>4</b> 承重点（恒定）· <b>${folds}</b> 项细节已折叠`;
+  document.getElementById('lv').textContent = deep? '已糊成一团' : '读图 = 破译地图';
+  document.getElementById('take').innerHTML = deep
+    ? `从 8 → 16 节点：<b>左边</b>行宽翻倍、连线交叉、卡片缩到看不清——视觉负担随信息量线性上涨；<b>右边</b>依旧 4 行，新细节只是折进对应承重点（细节项 ${folds}），<b>任一时刻只读 4 行</b>。这就是「降形态 + 降粒度」如何让"越多越累赘"失效。`
+    : `同样的回答：<b>左边</b>要你扫 8 张卡 + 10 条带标签的线、自己在脑子里重建论证；<b>右边</b>顺着 4 行就读完整条论证，想深究再点开。<b>图擅长展示关系，却不擅长被"读"；而 AI 回答天生是一篇论证，原生形态就是大纲。</b>`;
+}
+document.querySelector('.ctrl').onclick=e=>{const b=e.target.closest('.btn'); if(b)setLevel(b.dataset.lv);};
+window.addEventListener('resize',()=>setLevel(document.querySelector('.btn.on').dataset.lv));
+setLevel('base');
+</script>
+</body>
+</html>

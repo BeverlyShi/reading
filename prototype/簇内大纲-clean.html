@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>簇内大纲 · 去框纯排版（最终视觉）</title>
+<style>
+  :root{--bg:#f6f7f9;--ink:#222838;--soft:#5b6478;--mut:#8b93a7;--line:#e6e8f0;
+    --cluster:#f0f1f6;--indigo:#4f57c4;--dot:#6b73d8;--amber:#bf8a2c;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;line-height:1.5}
+  .wrap{max-width:860px;margin:0 auto;padding:32px 24px 70px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--soft);font-size:13.5px;margin:0 0 18px}
+  .tabs{display:flex;gap:8px;margin-bottom:18px}
+  .tab{padding:8px 15px;border-radius:10px;border:1.5px solid var(--line);background:#fff;
+    cursor:pointer;font-size:13.5px;font-weight:600;color:#3b4256}
+  .tab small{font-weight:400;color:var(--mut);margin-left:5px}
+  .tab.on{border-color:var(--indigo);background:var(--indigo);color:#fff}
+  .tab.on small{color:#c9cdf2}
+  .case{display:none} .case.on{display:block}
+
+  /* 簇容器：极淡底，只留呼吸，不画重框 */
+  .cluster{background:var(--cluster);border-radius:16px;padding:18px 22px 22px;max-width:620px}
+  .chead{display:flex;align-items:center;gap:9px;margin-bottom:8px;cursor:pointer;user-select:none}
+  .chev0{color:var(--mut);font-size:12px;transition:.15s}
+  .cluster.fold .chev0{transform:rotate(-90deg)}
+  .ctitle{font-size:15px;font-weight:800;color:#272d44;letter-spacing:.2px}
+  .trash{margin-left:auto;color:#c2c7d4;font-size:14px}
+  .cluster.fold .spine{display:none}
+  .spine{padding-left:2px}
+
+  /* 承重点：唯一的结构元素 */
+  .grp{margin-top:6px}
+  .grp-h{display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;padding:9px 0 4px}
+  .gnum{width:19px;height:19px;border-radius:50%;background:var(--indigo);color:#fff;font-size:11px;
+    font-weight:700;display:grid;place-items:center;flex:none}
+  .grp.tension .gnum{background:var(--amber)}
+  .gtag{font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:5px;background:#e7e9fb;color:var(--indigo)}
+  .grp.tension .gtag{background:#f8f0e0;color:var(--amber)}
+  .gtitle{font-size:14px;font-weight:700;color:#2b3350}
+  .gcount{font-size:11px;color:var(--mut)}
+  .gchev{margin-left:auto;color:#b3b9c9;font-size:11px;transition:.15s}
+  .grp.fold .gchev{transform:rotate(-90deg)}
+  .grp.fold .items{display:none}
+
+  /* 条目：一行文字，缩进 + 细竖线，无框 */
+  .items{border-left:1.5px solid #dfe2ee;margin-left:9px;padding:2px 0 2px 0}
+  .item{position:relative;padding:6px 10px 6px 22px;cursor:pointer;border-radius:8px;transition:background .12s}
+  .item:hover{background:#fff}
+  .item::before{content:"";position:absolute;left:-5px;top:13px;width:8px;height:8px;border-radius:50%;
+    background:#fff;border:1.5px solid #c3c9da}
+  .item.key::before{background:var(--dot);border-color:var(--dot)}
+  .iline{font-size:13.5px;color:#3a4258;line-height:1.5}
+  .item.key .iline{color:#272d44;font-weight:700}
+  .item .nm{font-weight:600;color:#2b3350}
+  .item.key .nm{font-weight:700}
+  .pre{font-weight:800;color:var(--indigo);margin-right:3px}
+  .ctag{font-size:10.5px;font-weight:700;color:var(--amber);background:#f8f0e0;border-radius:5px;
+    padding:0 6px;margin-right:5px}
+  .item.aside .iline{color:#6b7286}
+  .item.aside::before{border-style:dashed}
+  .ref{font-size:11px;color:#a3a9ba;margin-left:4px}
+  .iact{position:absolute;right:8px;top:7px;color:#c2c7d4;font-size:13px;opacity:0;transition:.12s}
+  .item:hover .iact{opacity:1}
+  .item.open .iact{opacity:1;color:var(--indigo);transform:rotate(90deg)}
+
+  /* 行内展开详情 */
+  .idetail{display:none;margin:6px 0 4px 2px;padding-left:12px;border-left:2px solid #e6e8f3}
+  .item.open .idetail{display:block;animation:fade .16s ease}
+  @keyframes fade{from{opacity:0}to{opacity:1}}
+  .idetail .d{font-size:12.5px;color:#5a6175;margin:4px 0;line-height:1.45}
+  .quote{font-size:12px;color:var(--mut);margin-top:6px}
+  .acts{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}
+  .act{font-size:11.5px;color:#6b73a0;background:#eef0f8;border-radius:7px;padding:3px 9px}
+
+  .foot{max-width:620px;margin-top:18px;font-size:12.5px;color:var(--mut)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>簇内大纲 · 去框纯排版</h1>
+  <p class="sub">采用图2 的干净度：节点 = 一行文字，无卡片盒子；层级靠缩进+细线，关系靠极小文字前缀。点行展开详情，点承重点收起组。</p>
+
+  <div class="tabs">
+    <div class="tab" data-c="s1">小簇<small> · 3 节点</small></div>
+    <div class="tab on" data-c="s2">大簇<small> · 8 节点</small></div>
+  </div>
+
+  <!-- 小簇 -->
+  <div class="case" id="s1">
+  <div class="cluster">
+    <div class="chead"><span class="chev0">▾</span><span class="ctitle">Token经济学：从算力到产出</span><span class="trash">🗑</span></div>
+    <div class="spine"><div class="grp"><div class="items" style="border-left:none;margin-left:0">
+      <div class="item key"><div class="iline"><span class="nm">Token经济学</span> · 以 token 产出为终极 KPI 的硬件发展逻辑和商业策略</div>
+        <span class="iact">›</span>
+        <div class="idetail"><div class="d">· 硬件衡量标准从「算力」转为「token 产出 / 成本」</div>
+        <div class="d">· 把 HBM 推上价值链核心</div>
+        <div class="acts"><span class="act">↗ 原文</span><span class="act">＋ 追问</span><span class="act">✎ 编辑</span></div></div></div>
+      <div class="item"><div class="iline"><span class="pre">└依赖</span><span class="nm">HBM内存</span> · 决定 token 吞吐量的硬件天花板</div><span class="iact">›</span>
+        <div class="idetail"><div class="d">· HBM 容量 × 带宽 = 吞吐量物理上限</div></div></div>
+      <div class="item aside"><div class="iline"><span class="ctag">⇄ 对比</span><span class="nm">CPU时代算力KPI</span> · 芯片最高 KPI 是 performance，即跑得快</div><span class="iact">›</span>
+        <div class="idetail"><div class="d">· 算力为王 → 产出为王 的范式对照</div></div></div>
+    </div></div></div>
+  </div>
+  </div>
+
+  <!-- 大簇 -->
+  <div class="case on" id="s2">
+  <div class="cluster">
+    <div class="chead"><span class="chev0">▾</span><span class="ctitle">HBM需求指数增长的第一性原理</span><span class="trash">🗑</span></div>
+    <div class="spine">
+
+      <div class="grp">
+        <div class="grp-h"><span class="gnum">1</span><span class="gtag">论点</span>
+          <span class="gtitle">KPI 范式转移：从算力 → token 吞吐量</span><span class="gcount">1 项</span><span class="gchev">▾</span></div>
+        <div class="items">
+          <div class="item key"><div class="iline"><span class="nm">AI推理时代最高KPI</span> · 从 TFLOPS 算力转向 token 吞吐量与成本</div><span class="iact">›</span>
+            <div class="idetail"><div class="d">· 衡量芯片从「跑多快」转为「每瓦产出多少 token」</div>
+            <div class="ref">↳ 由 ② 第一性原理 / 带宽瓶颈支撑</div>
+            <div class="acts"><span class="act">↗ 原文</span><span class="act">＋ 追问</span></div></div></div>
+        </div>
+      </div>
+
+      <div class="grp">
+        <div class="grp-h"><span class="gnum">2</span><span class="gtag">推导</span>
+          <span class="gtitle">吞吐量的物理天花板 = HBM</span><span class="gcount">4 项</span><span class="gchev">▾</span></div>
+        <div class="items">
+          <div class="item"><div class="iline"><span class="nm">Token吞吐量公式</span> · 吞吐量 = 批处理数量 × 每请求 token 速度</div><span class="iact">›</span>
+            <div class="idetail"><div class="d">· 批处理越大、单请求越快，总产出越高</div></div></div>
+          <div class="item"><div class="iline"><span class="nm">HBM带宽瓶颈</span> · token 生成速度依赖 HBM 带宽 <span class="ref">↳也佐证①</span></div><span class="iact">›</span>
+            <div class="idetail"><div class="d">· 每生成一个 token 需反复读权重，受带宽硬限</div></div></div>
+          <div class="item key"><div class="iline"><span class="pre">∴</span><span class="nm">第一性原理</span> · 吞吐量 = HBM容量 × HBM带宽 <span class="ref">⊗×3</span></div><span class="iact">›</span>
+            <div class="idetail"><div class="d">· 吞吐量被 HBM 容量与带宽双重锁定</div>
+            <div class="acts"><span class="act">↗ 原文</span><span class="act">＋ 追问</span></div></div></div>
+          <div class="item aside"><div class="iline"><span class="ctag">⇄ 反驳</span><span class="nm">软件优化论</span> · 与硬件进步是独立维度，不削弱硬需求 <span class="ref">↳反而支撑③ · ⊗×2</span></div><span class="iact">›</span>
+            <div class="idetail"><div class="d">· 量化压缩 / 推测解码属算法侧，不改物理天花板</div></div></div>
+        </div>
+      </div>
+
+      <div class="grp tension">
+        <div class="grp-h"><span class="gnum">!</span><span class="gtag">结论</span>
+          <span class="gtitle">HBM 需求是结构性的，与周期无关</span><span class="gcount">3 项</span><span class="gchev">▾</span></div>
+        <div class="items">
+          <div class="item key"><div class="iline"><span class="nm">供给侧内生压力</span> · HBM 必须代代翻倍，与周期无关 <span class="ref">↳由②导致</span></div><span class="iact">›</span>
+            <div class="idetail"><div class="d">· 需求随模型规模指数增长 → 代代翻倍</div>
+            <div class="d">· 增长是结构性的，不随宏观周期</div>
+            <div class="acts"><span class="act">↗ 原文</span><span class="act">＋ 追问</span></div></div></div>
+          <div class="item"><div class="iline"><span class="nm">HBM供给侧周期风险</span> · 悬念：供给侧三家会否重蹈周期</div><span class="iact">›</span>
+            <div class="idetail"><div class="d">· 三星 / 海力士 / 美光，需求曲线被锁定为指数</div></div></div>
+          <div class="item aside"><div class="iline"><span class="ctag">⇄ 对比</span><span class="nm">CPU时代DDR附属地位</span> · 过去是附属、边际效用低，如今 HBM 是主角</div><span class="iact">›</span>
+            <div class="idetail"><div class="d">· DDR 升级边际效用极低、需求增长缓慢</div></div></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+  </div>
+
+  <div class="foot">和图1 的差别只有一件事：<b>把所有卡片盒子去掉了</b>。节点变成行、关系变成前缀、嵌套变成缩进——可读性就回来了。</div>
+</div>
+
+<script>
+  document.querySelectorAll('.item').forEach(it=>it.addEventListener('click',e=>{
+    if(e.target.classList.contains('act'))return; it.classList.toggle('open');}));
+  document.querySelectorAll('.grp-h').forEach(h=>h.addEventListener('click',()=>h.parentElement.classList.toggle('fold')));
+  document.querySelectorAll('.chead').forEach(h=>h.addEventListener('click',e=>{
+    if(e.target.classList.contains('trash'))return; h.parentElement.classList.toggle('fold');}));
+  document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
+    document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
+    document.querySelectorAll('.case').forEach(c=>c.classList.toggle('on',c.id===t.dataset.c));}));
+</script>
+</body>
+</html>
