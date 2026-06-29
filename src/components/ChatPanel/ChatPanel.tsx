@@ -29,6 +29,7 @@ import {
 } from '@/components/ui/dialog';
 import { extractLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
 import { extractCard, extractCards, type ExtractedCard } from '@/services/cardExtractService';
+import { embedQuery, getSiliconflowKey } from '@/services/embeddingService';
 import { getCardExtractEnabled } from '@/services/bookService';
 import { reprOf, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
 import { placeCluster, islandNameUpgrade, type PlacementCluster, type PlacementIsland } from '@/services/canvasPlacementService';
@@ -97,6 +98,15 @@ interface ExtractUndo {
 const ANCHOR_CHILD_GAP_Y = 220;
 
 /** 取某条 AI 回答在消息流中「紧邻的前一条用户提问」内容（用于簇主题提炼的 QA 对）。无则空串。 */
+// BEV-285 阶段5：话题切换检测阈值（bge-m3 余弦，低于此视为切换）+ 余弦工具
+const TOPIC_SHIFT_SIM = 0.5;
+function cosineSim(a: number[], b: number[]): number {
+  let dot = 0, na = 0, nb = 0;
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+  return na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
+}
+
 function precedingQuestion(list: AIChatMessage[], aiMessageId: string): string {
   const idx = list.findIndex(m => m.id === aiMessageId);
   if (idx <= 0) return '';
@@ -157,6 +167,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
   const [extractUndo, setExtractUndo] = useState<ExtractUndo | null>(null);
   const [extractedIds, setExtractedIds] = useState<Set<string>>(new Set());
   const [summarizing, setSummarizing] = useState(false); // BEV-285 阶段3：多轮总结进行中
+  const [suggestSummary, setSuggestSummary] = useState(false); // BEV-285 阶段5：话题切换 → 建议提炼
+  const prevUserEmbedRef = useRef<number[] | null>(null);
   const [extractNotice, setExtractNotice] = useState<{ messageId: string; text: string } | null>(null);
 
   const bookCtx = useMemo<BookContext>(() => ({
@@ -778,7 +790,28 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     }
   }, [extractUndo, removeCluster, addCluster, deleteIsland]);
 
-  const handleSend = useCallback((text: string) => sendChat(text), [sendChat]);
+  // BEV-285 阶段5：话题切换检测——embed 当前用户消息与上一条比余弦；骤降 + 有未总结讨论 → 建议提炼。
+  // fire-and-forget，不阻塞发送；无 SiliconFlow key 时静默跳过。
+  const detectTopicShift = useCallback(async (text: string) => {
+    try {
+      const key = await getSiliconflowKey();
+      if (!key) return;
+      const emb = await embedQuery(text, key);
+      if (!emb?.length) return;
+      const prev = prevUserEmbedRef.current;
+      prevUserEmbedRef.current = emb;
+      if (!prev) return; // 首条用户消息，无可比
+      const hasUnsummarized = messagesRef.current.some(
+        m => m.role === 'assistant' && m.content.trim() && !extractedIds.has(m.id),
+      );
+      if (cosineSim(prev, emb) < TOPIC_SHIFT_SIM && hasUnsummarized) setSuggestSummary(true);
+    } catch { /* 检测失败不影响主流程 */ }
+  }, [extractedIds]);
+
+  const handleSend = useCallback((text: string) => {
+    void detectTopicShift(text);
+    sendChat(text);
+  }, [sendChat, detectTopicShift]);
 
   const handleRemoveContext = useCallback(() => setContextText(null), []);
 
@@ -885,6 +918,15 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
           </button>
         )}
       </div>
+
+      {suggestSummary && (
+        <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-[var(--canvas-accent)]/30 bg-[var(--canvas-accent)]/[0.06] px-3 py-2">
+          <Wand2 className="h-4 w-4 shrink-0 text-[var(--canvas-accent)]" />
+          <span className="flex-1 text-[12.5px] text-foreground/80">看起来你切换了话题——把刚才的讨论提炼到画布？</span>
+          <button type="button" onClick={() => { setSuggestSummary(false); void handleSummarize(); }} className="shrink-0 rounded-md bg-[var(--canvas-accent)] px-2.5 py-1 text-[12px] font-medium text-white hover:opacity-90">提炼</button>
+          <button type="button" onClick={() => setSuggestSummary(false)} className="shrink-0 rounded-md px-2 py-1 text-[12px] text-muted-foreground hover:bg-foreground/5">忽略</button>
+        </div>
+      )}
 
       <ChatInput
         contextText={contextText}
