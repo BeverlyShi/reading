@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles, ChevronDown, ChevronRight, BookOpen, Trash2, RotateCcw, Undo2, AlertTriangle } from 'lucide-react';
+import { Sparkles, ChevronDown, ChevronRight, BookOpen, Trash2, RotateCcw, Undo2, AlertTriangle, Wand2, Loader2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -28,7 +28,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { extractLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
-import { extractCard, type ExtractedCard } from '@/services/cardExtractService';
+import { extractCard, extractCards, type ExtractedCard } from '@/services/cardExtractService';
 import { getCardExtractEnabled } from '@/services/bookService';
 import { reprOf, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
 import { placeCluster, islandNameUpgrade, type PlacementCluster, type PlacementIsland } from '@/services/canvasPlacementService';
@@ -154,6 +154,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
   // BEV-174：最近一次提炼的「撤销此次」令牌（单槽）；本轮提炼过的消息 id（让来源回答显示「已添加到画布」）
   const [extractUndo, setExtractUndo] = useState<ExtractUndo | null>(null);
   const [extractedIds, setExtractedIds] = useState<Set<string>>(new Set());
+  const [summarizing, setSummarizing] = useState(false); // BEV-285 阶段3：多轮总结进行中
   const [extractNotice, setExtractNotice] = useState<{ messageId: string; text: string } | null>(null);
 
   const bookCtx = useMemo<BookContext>(() => ({
@@ -518,6 +519,47 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     return clusterId;
   }, [bookCtx.bookId, canvasScope, addCluster, removeCluster]);
 
+  // BEV-285 阶段3：多张结论卡作为「新增」落地（不做 landCard 的按消息覆盖）；范围内 AI 消息标记已提炼，锚点前移。
+  const landCards = useCallback(async (cards: ExtractedCard[], scope: AIChatMessage[]) => {
+    const now = Date.now();
+    const bookId = bookCtx.bookId;
+    const anchorIds = bookId
+      ? { bookId, projectId: null as string | null }
+      : { bookId: null as string | null, projectId: (canvasScope?.kind === 'project' ? canvasScope.id : null) as string | null };
+    const lastAiId = [...scope].reverse().find(m => m.role === 'assistant')?.id ?? null;
+    // v1 粗粒度：范围内所有回答的引用合并挂到各卡节点，保证「看原文」可用（精确到卡的归因留后）
+    const citationSources = scope.flatMap(m => (m.citations ?? [])
+      .filter(c => c.quote || c.text)
+      .map(c => {
+        const a = c.jumpCfi && (c.jumpCfi.startsWith('epubcfi(') || c.jumpCfi.startsWith('t:')) ? c.jumpCfi : null;
+        return { bookId, quote: c.quote || c.text, cfi: a };
+      }));
+    const newIds: string[] = [];
+    for (const card of cards) {
+      const clusterId = crypto.randomUUID();
+      const cluster: CanvasCluster = {
+        id: clusterId, ...anchorIds,
+        sourceBookId: bookId, sourceMessageId: lastAiId, sourceQuote: null,
+        title: card.title.trim() || null, headline: card.headline.trim() || null, archetype: card.archetype,
+        clusterSource: 'ai', parentClusterId: null, islandId: null,
+        positionX: 0, positionY: 0, positionLocked: false, createdAt: now,
+      };
+      const nodes: CanvasNode[] = card.nodes.map(n => ({
+        id: n.id, ...anchorIds, clusterId, label: n.label, detail: n.detail,
+        slot: n.slot, orderIndex: n.orderIndex,
+        nodeSource: 'ai', derivedFromNodeId: null,
+        positionX: 0, positionY: 0, positionLocked: false, createdAt: now,
+      }));
+      await addCluster(cluster, nodes, []);
+      if (bookId && citationSources.length > 0) {
+        await Promise.all(nodes.map(n => setNodeSources(n.id, citationSources)));
+      }
+      newIds.push(clusterId);
+    }
+    setExtractedIds(prev => { const next = new Set(prev); for (const m of scope) if (m.role === 'assistant') next.add(m.id); return next; });
+    return newIds;
+  }, [bookCtx.bookId, canvasScope, addCluster]);
+
   // BEV-277 落位判定：候选已乐观落地为顶级簇后，异步对「按岛分组的已有簇清单」做一次语义判定，
   // 四态各自落地——same_as 并入 / child_of 反挂 / parallel 进目标岛做兄弟 / independent 独立成新岛。
   const placeCandidateCluster = useCallback(async (messageId: string, candidateId: string) => {
@@ -633,6 +675,40 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     }
   }, [landingMessageId, bookCtx, landGraph, landCard, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster]);
 
+  // BEV-285 阶段3：总结「自上次总结以来」的多轮讨论 → 按话题切分多卡 → 各自进岛
+  const handleSummarize = useCallback(async () => {
+    if (summarizing || landingMessageId) return;
+    const all = messagesRef.current.filter(m => m.content.trim());
+    // scope：最后一条已提炼 AI 消息之后；都没提炼过 → 整段对话
+    let start = 0;
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (all[i].role === 'assistant' && extractedIds.has(all[i].id)) { start = i + 1; break; }
+    }
+    const scope = all.slice(start);
+    if (!scope.some(m => m.role === 'assistant')) { toast('没有新的讨论可总结'); return; }
+    setSummarizing(true);
+    try {
+      const transcript = scope.map(m => `${m.role === 'user' ? '用户' : 'AI'}：${m.content}`).join('\n\n');
+      const cards = await extractCards(transcript, bookCtx);
+      if (cards.length === 0) { toast('未从这段讨论中提炼出结论'); return; }
+      const ids = await landCards(cards, scope);
+      const anchorId = [...scope].reverse().find(m => m.role === 'assistant')?.id ?? scope[scope.length - 1].id;
+      beginDedup();
+      for (const id of ids) { // 顺序执行，避免并发改 store 互相干扰
+        markPlacing(id);
+        await placeCandidateCluster(anchorId, id).catch(e => console.warn('[ChatPanel] 落位判定失败:', e));
+        unmarkPlacing(id);
+      }
+      endDedup();
+      toast(`已总结为 ${ids.length} 张结论卡`);
+    } catch (err) {
+      console.error('[ChatPanel] 总结失败:', err);
+      toast(`总结失败${err instanceof Error ? `（${err.message}）` : ''}`);
+    } finally {
+      setSummarizing(false);
+    }
+  }, [summarizing, landingMessageId, extractedIds, bookCtx, landCards, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster]);
+
   // ── BEV-165 P0：重新提炼覆盖前确认 ──────────────────────────────────────────
   // 提炼入口（按钮触发）：该回答对应的簇里若有「用户手动添加 / 修改」的节点，重新提炼应用时
   // 会覆盖这些改动，故先弹确认；纯 AI、没动过的簇直接进试衣间，不打扰。
@@ -708,15 +784,27 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
           <span className="text-sm font-semibold text-foreground/80 truncate">AI 对话</span>
         </div>
         {hasMessages && (
-          <button
-            type="button"
-            onClick={() => setShowClearConfirm(true)}
-            title="删除本次对话"
-            className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
-                       hover:text-destructive hover:bg-destructive/10 transition-colors"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={handleSummarize}
+              disabled={summarizing}
+              title="总结讨论为结论卡（自上次总结以来）"
+              className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
+                         hover:text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/10 transition-colors disabled:opacity-50"
+            >
+              {summarizing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowClearConfirm(true)}
+              title="删除本次对话"
+              className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
+                         hover:text-destructive hover:bg-destructive/10 transition-colors"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
         )}
       </div>
       <div className="relative flex-1 min-h-0 flex flex-col">

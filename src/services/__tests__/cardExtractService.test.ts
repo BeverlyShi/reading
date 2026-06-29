@@ -14,7 +14,7 @@ const appFetch = vi.fn();
 vi.mock('../httpClient', () => ({ appFetch: (...a: unknown[]) => appFetch(...a) }));
 vi.mock('../translationService', () => ({ getApiKey: () => Promise.resolve('sk-test') }));
 
-import { extractCard } from '../cardExtractService';
+import { extractCard, extractCards } from '../cardExtractService';
 import type { BookContext } from '../aiChatService';
 
 const CTX: BookContext = { title: '忙碌的大脑', author: '某作者', currentChapter: '第一章' } as BookContext;
@@ -119,5 +119,37 @@ describe('extractCard / normalizeCard', () => {
     expect(userMsg).toContain('problem_solution');
     expect(userMsg).toContain('"archetype"');
     expect(userMsg).toContain('用户的问题');
+  });
+});
+
+describe('extractCards / 多轮总结', () => {
+  it('按 cards 数组产出多张卡，过滤无要点的空卡', async () => {
+    mockResponse({
+      cards: [
+        { topic: '话题A', headline: '结论A', archetype: 'points', items: [{ text: 'a1', slot: 'point' }] },
+        { topic: '话题B', headline: '结论B', archetype: 'contrast', items: [{ text: '左', slot: 'left' }, { text: '右', slot: 'right' }] },
+        { topic: '空卡', headline: 'x', archetype: 'points', items: [] },
+      ],
+    });
+    const cards = await extractCards('用户：问\n\nAI：答', CTX);
+    expect(cards).toHaveLength(2);
+    expect(cards[0].headline).toBe('结论A');
+    expect(cards[1].archetype).toBe('contrast');
+    expect(cards[1].nodes.map(n => n.slot)).toEqual(['left', 'right']);
+  });
+
+  it('cards 缺失 / 非数组 → 空数组', async () => {
+    mockResponse({ foo: 1 });
+    expect(await extractCards('t', CTX)).toHaveLength(0);
+  });
+
+  it('多卡 prompt 含话题切分与 cards 返回格式', async () => {
+    mockResponse({ cards: [] });
+    await extractCards('用户：问\n\nAI：答', CTX);
+    const body = JSON.parse((appFetch.mock.calls[0][1] as { body: string }).body);
+    const userMsg = body.messages.find((m: { role: string }) => m.role === 'user').content as string;
+    expect(userMsg).toContain('话题');
+    expect(userMsg).toContain('"cards"');
+    expect(userMsg).toContain('多轮讨论');
   });
 });

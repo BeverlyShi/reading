@@ -27,6 +27,7 @@ const TITLE_MAX = 40;
 const HEADLINE_MAX = 120;
 const QUESTION_MAX = 200;
 const MAX_ITEMS = 12;
+const MAX_CARDS = 8; // 多轮总结单次最多产出的卡数（护栏）
 
 const ARCHETYPES: CanvasArchetype[] = ['points', 'hublist', 'chain', 'contrast', 'unit', 'problem_solution'];
 
@@ -114,11 +115,37 @@ ${q ? '结合「用户问题 + AI 回复」总结，topic 概括主题、headlin
 ${qaBlock}`;
 }
 
+// 多轮总结：按话题切分成多张卡（自包含 slot / drill 规格，单次返回 {cards:[…]}）
+const CARDS_RULES = `把下面这段【多轮讨论】总结成若干张「结论卡」——先按【话题】切分，每个独立话题一张卡。只返回 JSON。
+
+工作顺序：
+1. 先识别讨论涉及几个【独立话题】：同一话题的多轮合并成一张卡；不同话题分开；闲聊 / 无结论的不出卡。
+2. 每张卡：先抽结论 → 从菜单选 archetype（points/hublist/chain/contrast/unit/problem_solution，不明显回落 points）→ 列要点；关系写进 item.text、不画边；尽量给 drill 溯源。
+
+item.slot 取值：points→"point"；hublist→中心"hub"其余"item"；chain→"step"；contrast→"left"/"right"；unit→"unit"；problem_solution→"problem"/"solution"。
+drill（可省）：{"view":"points","items":[...]} / {"view":"list","items":[["名","说明"]]} / {"view":"quotes","items":[{"q":"原文"},{"g":"解读"}]} / {"view":"qa","items":[{"role":"user","text":""},{"role":"ai","text":""}]} / {"view":"chain","nodes":[...],"loop":""}
+
+返回格式（只返回这个 JSON 对象）：
+{ "cards": [
+  { "topic":"话题主题，≤20 字", "headline":"该话题一句话结论", "archetype":"points",
+    "items":[ {"text":"要点文本","slot":"point","drill":{"view":"points","items":["依据片段"]}} ] }
+] }`;
+
+function buildCardsUserPrompt(transcript: string, ctx: BookContext): string {
+  return `${buildHeader(ctx)}
+
+${CARDS_RULES}
+
+━━ 多轮讨论 ━━
+${transcript}`;
+}
+
 // ── 容错解析 ────────────────────────────────────────────────────────────────
 
 interface RawDrill { view?: string; items?: unknown; nodes?: unknown; loop?: unknown }
 interface RawItem { text?: string; slot?: string; drill?: RawDrill }
 interface RawCard { topic?: string; headline?: string; archetype?: string; items?: RawItem[] }
+interface RawCards { cards?: RawCard[] }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const trimmed = (v: unknown): string => str(v).trim();
@@ -220,9 +247,14 @@ function normalizeCard(raw: RawCard): ExtractedCard {
   return { title, headline, archetype, nodes };
 }
 
+function normalizeCards(raw: RawCards): ExtractedCard[] {
+  const arr = Array.isArray(raw.cards) ? raw.cards : [];
+  return arr.slice(0, MAX_CARDS).map(normalizeCard).filter(c => c.nodes.length > 0);
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────────
 
-async function callCardModel(userPrompt: string): Promise<ExtractedCard> {
+async function callModel(userPrompt: string): Promise<string> {
   const apiKey = await getApiKey();
   if (!apiKey) throw new Error('未配置 DeepSeek API Key，请在设置中填写。');
 
@@ -251,9 +283,7 @@ async function callCardModel(userPrompt: string): Promise<ExtractedCard> {
   if (choice?.finish_reason === 'length') {
     throw new Error('回复过长，提取被截断（finish_reason=length）');
   }
-  const content: string = choice?.message?.content ?? '';
-  const raw = parseJsonLoose<RawCard>(content);
-  return normalizeCard(raw);
+  return choice?.message?.content ?? '';
 }
 
 /**
@@ -265,5 +295,15 @@ export async function extractCard(
   ctx: BookContext,
   question?: string,
 ): Promise<ExtractedCard> {
-  return callCardModel(buildUserPrompt(messageContent, ctx, question));
+  const content = await callModel(buildUserPrompt(messageContent, ctx, question));
+  return normalizeCard(parseJsonLoose<RawCard>(content));
+}
+
+/**
+ * 多轮总结：把一段多轮讨论按话题切分成多张结论卡（单次调用返回 {cards:[…]}）。
+ * 范围由调用方圈定（上次总结之后的增量）；空话题 / 无结论的不出卡。
+ */
+export async function extractCards(transcript: string, ctx: BookContext): Promise<ExtractedCard[]> {
+  const content = await callModel(buildCardsUserPrompt(transcript, ctx));
+  return normalizeCards(parseJsonLoose<RawCards>(content));
 }
