@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>簇布局方案模拟 · HBM 簇真实数据</title>
+<style>
+  :root{
+    --bg:#eef0f5; --ink:#222838; --soft:#5b6478; --line:#e2e5ee;
+    --card:#fff; --hot:#eef1fb; --indigo:#4f57c4; --dot:#6b73d8;
+    --edge:#9aa6c4; --bad:#e0584d; --good:#2faa6e;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#f5f6f8;color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;line-height:1.5}
+  .wrap{max-width:1180px;margin:0 auto;padding:30px 24px 70px}
+  h1{font-size:24px;margin:0 0 4px}
+  .sub{color:var(--soft);font-size:14px;margin:0 0 20px}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+  .tab{padding:9px 16px;border-radius:11px;border:1.5px solid var(--line);background:#fff;
+    cursor:pointer;font-size:14px;font-weight:600;color:#3b4256;transition:.12s}
+  .tab small{font-weight:400;color:#8b93a7;margin-left:6px}
+  .tab.on{border-color:var(--indigo);background:var(--indigo);color:#fff}
+  .tab.on small{color:#c9cdf2}
+  .stage-wrap{margin-top:14px;display:grid;grid-template-columns:1fr 300px;gap:18px;align-items:start}
+  .stage{position:relative;width:100%;height:620px;background:var(--bg);
+    border:1px solid #e3e6ef;border-radius:16px;overflow:hidden}
+  .stage svg{position:absolute;inset:0;width:100%;height:100%}
+  .node{position:absolute;width:160px;min-height:56px;transform:translate(-50%,-50%);
+    background:var(--card);border:1px solid #d8dce8;border-radius:11px;padding:8px 10px;
+    box-shadow:0 1px 3px rgba(40,50,90,.06);transition:left .02s,top .02s}
+  .node.hot{background:var(--hot);border-color:#c7cdf0}
+  .node .t{font-size:12.5px;font-weight:700;color:#2b3350;display:flex;gap:6px;align-items:center;line-height:1.25}
+  .node .t::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dot);flex:none}
+  .node .s{font-size:11px;color:#6b7286;margin-top:4px;line-height:1.35}
+  .side{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px 18px 20px}
+  .side h3{margin:0 0 2px;font-size:16px}
+  .side .tag{font-size:11px;font-weight:700;color:#fff;padding:2px 8px;border-radius:6px;margin-left:7px}
+  .side .principle{font-size:13px;color:var(--soft);margin:10px 0 14px;padding-bottom:14px;border-bottom:1px dashed var(--line)}
+  .side .row{font-size:13px;margin:8px 0;display:flex;gap:8px}
+  .side .row .k{flex:none;width:30px;font-weight:700}
+  .pro .k{color:var(--good)} .con .k{color:var(--bad)} .need .k{color:#c08a2e}
+  .side .replay{margin-top:16px;width:100%;padding:9px;border-radius:9px;border:1px solid var(--indigo);
+    background:#fff;color:var(--indigo);font-weight:600;font-size:13px;cursor:pointer}
+  .side .replay:hover{background:var(--indigo);color:#fff}
+  .side .replay:disabled{opacity:.4;cursor:default}
+  .legend{font-size:12px;color:var(--soft);margin-top:12px;display:flex;gap:16px;flex-wrap:wrap}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .ln{width:22px;height:0;border-top:2px solid var(--edge)}
+  .ln.c{border-top-style:dashed}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>簇布局方案模拟</h1>
+  <p class="sub">数据 = 实拍簇「HBM需求指数增长的第一性原理」的 8 节点 + 10 关系，原样喂给四种布局。A/B 是真实力学模拟（点「重新模拟」可看收敛），现状/C 为定位摆放。连线统一用 facingSide 贴边（第一刀）。</p>
+
+  <div class="tabs" id="tabs">
+    <div class="tab on" data-m="now">现状<small>因果分层</small></div>
+    <div class="tab" data-m="A">方案 A<small>语义定位</small></div>
+    <div class="tab" data-m="B">方案 B<small>关系邻近</small></div>
+    <div class="tab" data-m="C">方案 C<small>母题拼装</small></div>
+  </div>
+
+  <div class="stage-wrap">
+    <div>
+      <div class="stage" id="stage">
+        <svg id="edges"></svg>
+      </div>
+      <div class="legend">
+        <span><i class="ln"></i> 有向关系（因果/支撑/推导，带箭头）</span>
+        <span><i class="ln c"></i> 对比/反驳（无向，无箭头）</span>
+        <span>● 节点 = 一张论据卡</span>
+      </div>
+    </div>
+    <div class="side" id="side"></div>
+  </div>
+</div>
+
+<script>
+const W=160, H=58;           // 卡片尺寸
+// ── 真实数据（照抄截图）──────────────────────────────────────────
+const NODES = [
+  {id:'n1', t:'AI推理时代最高KPI',  s:'从TFLOPS算力转向token吞吐量与成本', hot:true},
+  {id:'n2', t:'HBM带宽瓶颈',        s:'Token生成速度依赖HBM带宽'},
+  {id:'n3', t:'HBM供给侧的周期风险', s:'需求被物理锁定为指数增长，供给侧三家会否重蹈周期'},
+  {id:'n4', t:'CPU时代DDR附属地位',  s:'DDR升级边际效用极低，需求增长缓慢'},
+  {id:'n5', t:'Token吞吐量公式',     s:'吞吐量 = 批处理数量 × 每请求token速度', hot:true},
+  {id:'n6', t:'HBM需求第一性原理',   s:'Token吞吐量 = HBM容量 × HBM带宽', hot:true},
+  {id:'n7', t:'软件优化论反驳',      s:'软件优化与硬件进步是独立维度'},
+  {id:'n8', t:'供给侧内生压力',      s:'HBM必须代代翻倍，与周期无关', hot:true},
+];
+// type: 'dir' 有向(箭头) | 'contrast' 对比/反驳(无向)
+const EDGES = [
+  {s:'n2', t:'n3', l:'对比',  type:'contrast'},
+  {s:'n4', t:'n3', l:'对比',  type:'contrast'},
+  {s:'n2', t:'n5', l:'决定',  type:'dir'},
+  {s:'n3', t:'n5', l:'限制',  type:'dir'},
+  {s:'n5', t:'n6', l:'推导出', type:'dir'},
+  {s:'n6', t:'n8', l:'导致',  type:'dir'},
+  {s:'n7', t:'n6', l:'反驳',  type:'contrast'},
+  {s:'n7', t:'n8', l:'支撑',  type:'dir'},
+  {s:'n6', t:'n1', l:'支撑',  type:'dir'},
+  {s:'n2', t:'n1', l:'佐证',  type:'dir'},
+];
+// 语义相似度（方案 A 用：手标，模拟"节点向量"）。未列= 0.06。
+const SIMS = {
+  'n1-n5':0.88,'n1-n6':0.82,'n5-n6':0.95,'n2-n5':0.7,'n2-n6':0.8,'n2-n3':0.55,
+  'n3-n4':0.6,'n3-n8':0.7,'n4-n8':0.45,'n6-n8':0.65,'n7-n6':0.6,'n7-n8':0.6,'n3-n6':0.4,'n1-n2':0.45,
+};
+const simOf=(a,b)=> SIMS[a+'-'+b] ?? SIMS[b+'-'+a] ?? 0.06;
+
+// ── 定位摆放（现状 / C）以舞台坐标(中心点)给出 ───────────────────
+const STAGE_W=820, STAGE_H=620;
+const POS_NOW = { // 复刻截图：因果分层 → 对角阶梯 + n1 孤立 + n6→n1 长逆流
+  n1:[120,90], n2:[330,110], n3:[540,110], n4:[740,95],
+  n5:[430,300], n6:[440,430], n7:[660,440], n8:[520,545],
+};
+const POS_C = { // 母题拼装：因果链竖排居中 / 对比并排 / 支撑放射 / 语义同族同行
+  n2:[330,80], n3:[540,80], n4:[720,80],     // 上排：n2—n3 对比并排，n4 紧邻 n3
+  n5:[435,210],                               // 输入汇入
+  n1:[160,300], n6:[435,330],                 // 核心行：第一性原理居中，KPI 同族在左
+  n7:[670,330],                               // 反驳/支撑 作右卫星
+  n8:[435,470],                               // 因果下游
+};
+
+// ── 渲染 ────────────────────────────────────────────────────────
+const stage=document.getElementById('stage');
+const svg=document.getElementById('edges');
+const side=document.getElementById('side');
+let nodeEls={}, pos={}, raf=null;
+
+NODES.forEach(n=>{
+  const d=document.createElement('div');
+  d.className='node'+(n.hot?' hot':'');
+  d.innerHTML=`<div class="t">${n.t}</div><div class="s">${n.s}</div>`;
+  stage.appendChild(d); nodeEls[n.id]=d;
+});
+svg.innerHTML=`<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0 0 L10 5 L0 10 z" fill="var(--edge)"/></marker></defs>`;
+
+function anchor(from,to){ // facingSide：从 from 中心朝 to，贴 from 的相邻边
+  const dx=to[0]-from[0], dy=to[1]-from[1];
+  const hw=W/2+2, hh=H/2+2;
+  if(Math.abs(dx)>=Math.abs(dy)){const s=dx>=0?1:-1; return [from[0]+s*hw, from[1], s,0];}
+  const s=dy>=0?1:-1; return [from[0], from[1]+s*hh, 0,s];
+}
+function draw(){
+  for(const n of NODES){const p=pos[n.id]; nodeEls[n.id].style.left=p[0]+'px'; nodeEls[n.id].style.top=p[1]+'px';}
+  let paths='', labels='';
+  for(const e of EDGES){
+    const a=anchor(pos[e.s],pos[e.t]), b=anchor(pos[e.t],pos[e.s]);
+    const d=Math.hypot(b[0]-a[0],b[1]-a[1]); const k=Math.min(55,d*0.4);
+    const c1=[a[0]+a[2]*k, a[1]+a[3]*k], c2=[b[0]+b[2]*k, b[1]+b[3]*k];
+    const dash=e.type==='contrast'?'stroke-dasharray="6 4"':'';
+    const mk=e.type==='contrast'?'':'marker-end="url(#arr)"';
+    paths+=`<path d="M${a[0]} ${a[1]} C ${c1[0]} ${c1[1]}, ${c2[0]} ${c2[1]}, ${b[0]} ${b[1]}"
+       fill="none" stroke="var(--edge)" stroke-width="1.6" ${dash} ${mk}/>`;
+    if(e.l){const mx=(a[0]+b[0])/2, my=(a[1]+b[1])/2;
+      labels+=`<g transform="translate(${mx},${my})">
+        <rect x="-15" y="-9" width="30" height="17" rx="4" fill="#eef0f5" stroke="#d6dae6"/>
+        <text x="0" y="3" font-size="10.5" fill="#6b7286" text-anchor="middle">${e.l}</text></g>`;}
+  }
+  svg.innerHTML=svg.innerHTML.split('</defs>')[0]+'</defs>'+paths+labels;
+}
+
+// ── 力学模拟（方案 A / B 真跑）─────────────────────────────────
+function simulate(mode, animate){
+  if(raf) cancelAnimationFrame(raf);
+  const ids=NODES.map(n=>n.id);
+  // 确定性初始：圆周分布
+  const P={}, V={};
+  ids.forEach((id,i)=>{const a=i/ids.length*6.283; P[id]=[STAGE_W/2+Math.cos(a)*180, STAGE_H/2+Math.sin(a)*150]; V[id]=[0,0];});
+  const cx=STAGE_W/2, cy=STAGE_H/2;
+  const KR=240000, KG=0.012, DAMP=0.86, DT=0.55, CAP=20;
+  function step(){
+    const F={}; ids.forEach(id=>F[id]=[0,0]);
+    // 斥力（全对）
+    for(let i=0;i<ids.length;i++)for(let j=i+1;j<ids.length;j++){
+      const a=ids[i],b=ids[j]; let dx=P[a][0]-P[b][0], dy=P[a][1]-P[b][1];
+      let d=Math.hypot(dx,dy)||1; const dd=Math.max(d,48); const f=KR/(dd*dd);
+      const ux=dx/d, uy=dy/d; F[a][0]+=ux*f; F[a][1]+=uy*f; F[b][0]-=ux*f; F[b][1]-=uy*f;
+    }
+    // 引力
+    if(mode==='B'){ // 只在显式关系边上加弹簧 → 连一起的聚拢
+      for(const e of EDGES){const a=e.s,b=e.t; let dx=P[b][0]-P[a][0],dy=P[b][1]-P[a][1];
+        let d=Math.hypot(dx,dy)||1; const f=0.022*(d-165); const ux=dx/d,uy=dy/d;
+        F[a][0]+=ux*f;F[a][1]+=uy*f;F[b][0]-=ux*f;F[b][1]-=uy*f;}
+    } else { // A：所有对都加弹簧，静止长度按语义相似度（越相似越近）
+      for(let i=0;i<ids.length;i++)for(let j=i+1;j<ids.length;j++){
+        const a=ids[i],b=ids[j]; const sim=simOf(a,b);
+        const rest=300-sim*230; const ks=0.006+sim*0.03;
+        let dx=P[b][0]-P[a][0],dy=P[b][1]-P[a][1]; let d=Math.hypot(dx,dy)||1;
+        const f=ks*(d-rest); const ux=dx/d,uy=dy/d;
+        F[a][0]+=ux*f;F[a][1]+=uy*f;F[b][0]-=ux*f;F[b][1]-=uy*f;}
+    }
+    // 向心
+    ids.forEach(id=>{F[id][0]+=(cx-P[id][0])*KG; F[id][1]+=(cy-P[id][1])*KG;});
+    // 积分
+    let energy=0;
+    ids.forEach(id=>{V[id][0]=(V[id][0]+F[id][0]*DT)*DAMP; V[id][1]=(V[id][1]+F[id][1]*DT)*DAMP;
+      let vx=Math.max(-CAP,Math.min(CAP,V[id][0])), vy=Math.max(-CAP,Math.min(CAP,V[id][1]));
+      P[id][0]+=vx; P[id][1]+=vy; energy+=vx*vx+vy*vy;
+      P[id][0]=Math.max(95,Math.min(STAGE_W-95,P[id][0])); P[id][1]=Math.max(45,Math.min(STAGE_H-45,P[id][1]));});
+    // 防卡片重叠（矩形相离）
+    for(let pass=0;pass<2;pass++)for(let i=0;i<ids.length;i++)for(let j=i+1;j<ids.length;j++){
+      const a=ids[i],b=ids[j]; const ox=(W+14)-Math.abs(P[a][0]-P[b][0]); const oy=(H+18)-Math.abs(P[a][1]-P[b][1]);
+      if(ox>0&&oy>0){ if(ox<oy){const s=(P[a][0]<P[b][0]?-1:1)*ox/2; P[a][0]+=s;P[b][0]-=s;}
+        else{const s=(P[a][1]<P[b][1]?-1:1)*oy/2; P[a][1]+=s;P[b][1]-=s;} }}
+    return energy;
+  }
+  if(animate){
+    let f=0; const run=()=>{let e=0; for(let k=0;k<2;k++) e=step(); pos=P; draw();
+      if(++f<300 && e>0.4){raf=requestAnimationFrame(run);} else {raf=null;}};
+    run();
+  } else { for(let k=0;k<500;k++) step(); pos=P; draw(); }
+}
+
+// ── 说明卡 ──────────────────────────────────────────────────────
+const INFO={
+  now:{c:'#8b93a7',name:'现状 · 因果分层',pr:'用 dagre 把"因果方向"当成自上而下的空间主轴，按拓扑序分层。',
+    rows:[['con','病','相关被拆远（KPI 孤立左上），非因果边变长逆流（n6→n1 横扫空白）'],
+          ['con','病','一维因果脊柱 + 二维画布 = 对角阶梯 + 大片空白'],
+          ['con','根','位置代表"因果秩"，而非语义——与画布"位置=语义"总纲冲突']]},
+  A:{c:'#4f57c4',name:'方案 A · 语义定位',pr:'给节点算语义向量，按相似度铺位；因果只降格为箭头。位置=语义彻底落地。',
+    rows:[['pro','优','两个语义团（吞吐量公式族 / 供给周期族）自动抱团，最贴"位置=语义"'],
+          ['pro','优','相关即使没连线也会靠近，找素材/成组最直观'],
+          ['need','需','要给簇内叶子节点做 embedding（目前未做，有成本）']]},
+  B:{c:'#2faa6e',name:'方案 B · 关系邻近',pr:'不要向量。把关系图当无向引力网：有任何关系就互相吸引，连一起的聚拢。',
+    rows:[['pro','优','零向量依赖，立刻能上；长边/逆流自然变短（连着就被拉近）'],
+          ['pro','优','因果只用来定箭头方向，不再当主轴'],
+          ['con','限','只认显式连线——没连线但语义近的，不会自动靠拢（不如 A）']]},
+  C:{c:'#c08a2e',name:'方案 C · 母题拼装',pr:'识别局部结构：因果链→竖排、对比→并排、支撑→中心放射，再拼起来。',
+    rows:[['pro','优','最像人手画的论证图，因果链该竖排时仍清晰可读'],
+          ['pro','优','保留因果的"流向感"，又把对比/支撑摆成局部母题'],
+          ['con','限','规则最多最复杂；遇到混合/模糊结构容易拼不顺']]},
+};
+function showInfo(m){const o=INFO[m];
+  side.innerHTML=`<h3>${o.name.split(' · ')[1]||o.name}<span class="tag" style="background:${o.c}">${m==='now'?'对照':m}</span></h3>
+    <div class="principle">${o.pr}</div>
+    ${o.rows.map(r=>`<div class="row ${r[0]}"><span class="k">${r[1]}</span><span>${r[2]}</span></div>`).join('')}
+    ${(m==='A'||m==='B')?`<button class="replay" id="rp">▶ 重新模拟（看收敛）</button>`:''}`;
+  if(m==='A'||m==='B') document.getElementById('rp').onclick=()=>simulate(m,true);
+}
+
+function select(m){
+  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.m===m));
+  showInfo(m);
+  if(m==='now'){ pos={}; for(const k in POS_NOW) pos[k]=POS_NOW[k].slice(); if(raf)cancelAnimationFrame(raf); draw(); }
+  else if(m==='C'){ pos={}; for(const k in POS_C) pos[k]=POS_C[k].slice(); if(raf)cancelAnimationFrame(raf); draw(); }
+  else simulate(m, true);
+}
+document.getElementById('tabs').onclick=e=>{const t=e.target.closest('.tab'); if(t) select(t.dataset.m);};
+select('now');
+</script>
+</body>
+</html>
