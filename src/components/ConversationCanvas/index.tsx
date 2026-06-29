@@ -1198,8 +1198,10 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
   // 空锚点边 → 按两端当前中心算相邻边；有锚点 → 忠实保留
   const resolveHandles = useCallback((e: { sourceHandle: string | null; targetHandle: string | null }, source: string, target: string) => {
-    // BEV-251 tree 镜头：端点可能被重定向成 pill，朝向无意义 → 交给 RF 默认路由
-    if (isTreeScope) return {};
+    // BEV-251 tree 概览镜头：端点可能被重定向成 pill，朝向无意义 → 交给 RF 默认路由。
+    // 但聚焦态（inFocus）画的是真实「簇内节点关系边」，两端都是真节点（同簇、共享原点偏移，
+    // 相对向量稳定）→ 仍按朝向贴相邻边，否则空锚点会落到默认把手（top）使连线绕到卡片顶部。
+    if (isTreeScope && !inFocus) return {};
     const sc = nodeCenterById.get(source);
     const tc = nodeCenterById.get(target);
     const facing = sc && tc;
@@ -1207,7 +1209,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       sourceHandle: e.sourceHandle ?? (facing ? facingSide(sc!, tc!) : undefined),
       targetHandle: e.targetHandle ?? (facing ? facingSide(tc!, sc!) : undefined),
     };
-  }, [nodeCenterById, isTreeScope]);
+  }, [nodeCenterById, isTreeScope, inFocus]);
 
   const rfEdges: Edge[] = useMemo(() => {
     // BEV-224：连线随合并走——指向已折叠副卡的边重定向到主卡 + 去自环/去重复线 + 合并标签
