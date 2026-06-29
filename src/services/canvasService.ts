@@ -66,6 +66,10 @@ export const REL_LABEL_CN: Record<RelationshipType, string> = {
   addresses: '解决',
 };
 
+/** 结论卡版式（BEV-285）：null = 旧图簇（无版式，走旧图渲染）；非空 = 新结论卡，决定渲染器与排布 */
+export type CanvasArchetype =
+  | 'points' | 'hublist' | 'chain' | 'contrast' | 'unit' | 'problem_solution';
+
 export interface CanvasCluster {
   id: string;
   /** 锚点（多态）：book 锚簇填 bookId，project 锚簇（综合区）填 projectId，恰好一个非空 */
@@ -81,6 +85,10 @@ export interface CanvasCluster {
   sourceQuote: string | null;
   /** 簇主题（BEV-152）：AI 提炼填 / 用户手填；null = 未命名 */
   title: string | null;
+  /** 结论卡一句话结论（BEV-285 阶段0）；null = 旧图簇 / 尚未生成 */
+  headline?: string | null;
+  /** 结论卡版式（BEV-285 阶段0）；null = 旧图簇（渲染层据此走旧图渲染） */
+  archetype?: CanvasArchetype | null;
   /** 簇来源（BEV-152）：'ai' 提炼簇 / 'user' 框选自建簇 */
   clusterSource: EntitySource;
   /** 父簇（BEV-259 / BEV-260 多级簇）：null = 一级簇；level 由深度派生、不落库。
@@ -130,6 +138,10 @@ export interface CanvasNode {
   label: string;
   /** 富节点结构化详情；null = 迁移前旧节点（渲染层回退小标签）*/
   detail: NodeDetail | null;
+  /** 结论卡：要点在版式中的槽位（BEV-285 阶段0），如 'left'/'right'/'hub'/'step'；null = 旧节点 / 无槽位 */
+  slot?: string | null;
+  /** 结论卡：要点在卡内的阅读顺序（BEV-285 阶段0）；null = 旧节点 */
+  orderIndex?: number | null;
   /** 节点来源（BEV-152）：'ai' 提炼 / 'user' 用户手动创建或修改；用于重新提炼覆盖前侦测 */
   nodeSource: EntitySource;
   /** 派生溯源（BEV-172 / A-4）：project 锚副本指向被 fork 的原引用节点 id；null = 非派生副本 */
@@ -183,6 +195,7 @@ interface ClusterRow {
   source_book_id: string | null;
   source_message_id: string | null; source_quote: string | null;
   title: string | null; cluster_source: string | null;
+  headline: string | null; archetype: string | null;
   parent_cluster_id: string | null;
   island_id: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
@@ -190,6 +203,7 @@ interface ClusterRow {
 interface NodeRow {
   id: string; book_id: string | null; project_id: string | null; cluster_id: string | null; label: string;
   detail_json: string | null; node_source: string | null; derived_from_node_id: string | null;
+  slot: string | null; order_index: number | null;
   node_type: string | null; content_book_id: string | null;
   birth_batch_id: string | null; merge_group_id: string | null; merge_is_primary: number;
   position_x: number; position_y: number; position_locked: number; created_at: number;
@@ -218,6 +232,7 @@ const toCluster = (r: ClusterRow): CanvasCluster => ({
   sourceBookId: r.source_book_id,
   sourceMessageId: r.source_message_id, sourceQuote: r.source_quote,
   title: r.title, clusterSource: toEntitySource(r.cluster_source),
+  headline: r.headline ?? null, archetype: (r.archetype as CanvasArchetype | null) ?? null,
   parentClusterId: r.parent_cluster_id,
   islandId: r.island_id,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
@@ -335,6 +350,7 @@ const toNode = (r: NodeRow): CanvasNode => ({
   nodeType: r.node_type === 'content' && r.content_book_id ? 'content' : 'concept',
   contentBookId: r.content_book_id,
   birthBatchId: r.birth_batch_id, mergeGroupId: r.merge_group_id, mergeIsPrimary: !!r.merge_is_primary,
+  slot: r.slot ?? null, orderIndex: r.order_index ?? null,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toEdge = (r: EdgeRow): CanvasEdge => ({
@@ -792,10 +808,10 @@ export async function insertCluster(
   await execWithRetry(
     db,
     `INSERT INTO canvas_clusters
-       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, parent_cluster_id, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, headline, archetype, parent_cluster_id, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [cluster.id, cluster.bookId, cluster.projectId, cluster.sourceBookId, cluster.sourceMessageId, cluster.sourceQuote,
-     cluster.title, cluster.clusterSource, cluster.parentClusterId,
+     cluster.title, cluster.clusterSource, cluster.headline ?? null, cluster.archetype ?? null, cluster.parentClusterId,
      cluster.positionX, cluster.positionY, cluster.positionLocked ? 1 : 0, cluster.createdAt],
   );
   for (const n of nodes) {
@@ -803,9 +819,10 @@ export async function insertCluster(
     await execWithRetry(
       db,
       `INSERT INTO canvas_nodes
-         (id, book_id, project_id, cluster_id, birth_batch_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, book_id, project_id, cluster_id, birth_batch_id, label, detail_json, node_source, slot, order_index, position_x, position_y, position_locked, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [n.id, n.bookId, n.projectId, n.clusterId, cluster.id, n.label, n.detail ? JSON.stringify(n.detail) : null, n.nodeSource,
+       n.slot ?? null, n.orderIndex ?? null,
        n.positionX, n.positionY, n.positionLocked ? 1 : 0, n.createdAt],
     );
   }
