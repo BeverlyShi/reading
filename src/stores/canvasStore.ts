@@ -76,6 +76,8 @@ interface CanvasStore {
   updateClusterPosition: (clusterId: string, x: number, y: number, locked?: boolean) => Promise<void>;
   /** 改簇主题标题（BEV-153 双击簇标题手改）：落库 + 同步内存 */
   updateClusterTitle: (clusterId: string, title: string) => Promise<void>;
+  /** 结论卡折叠态（岛模式原地展开/收起）：落库 + 同步内存，尺寸变化触发布局重排 */
+  setClusterExpanded: (clusterId: string, expanded: boolean) => Promise<void>;
   /** 重新分组成岛（BEV-272/274）：跑 LLM/兜底分组并落库，再重读对齐 islands + 簇 island_id */
   regroupIslands: () => Promise<void>;
   /** 用户手改岛名（BEV-274 双击）：renameIslandByUser 置锁——此后自动「勤升级」永不覆盖（BEV-277/T4）。落库 + 同步内存 */
@@ -228,6 +230,14 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       clusters: state.clusters.map(c => c.id === clusterId ? { ...c, title: next } : c),
       // BEV-174：用户改了新簇主题 → 视为已接受，撤掉「新」标
       ...(state.recentClusterId === clusterId ? { recentClusterId: null } : {}),
+    }));
+  },
+
+  // 结论卡折叠态：先落库再乐观更新。簇尺寸随 cardExpanded 变 → 触发岛布局重排（同岛其他卡顺移）。
+  setClusterExpanded: async (clusterId, expanded) => {
+    await svc.updateClusterExpanded(clusterId, expanded);
+    set(state => ({
+      clusters: state.clusters.map(c => c.id === clusterId ? { ...c, cardExpanded: expanded } : c),
     }));
   },
 

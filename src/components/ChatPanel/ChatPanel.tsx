@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles, ChevronDown, ChevronRight, BookOpen, Trash2, RotateCcw, Undo2, AlertTriangle } from 'lucide-react';
+import { Sparkles, ChevronDown, ChevronRight, BookOpen, Trash2, RotateCcw, Undo2, AlertTriangle, Wand2, Loader2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -28,10 +28,14 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { extractLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
+import { extractCard, extractCards, type ExtractedCard } from '@/services/cardExtractService';
+import { embedQuery, getSiliconflowKey } from '@/services/embeddingService';
+import { getCardExtractEnabled } from '@/services/bookService';
 import { reprOf, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
 import { placeCluster, islandNameUpgrade, type PlacementCluster, type PlacementIsland } from '@/services/canvasPlacementService';
+import { regroupIslands as regroupIslandsSvc } from '@/services/islandGroupingService';
 import { toast } from 'sonner';
-import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources, createIslandForCluster, assignClusterToIsland, setIslandTitleAuto } from '@/services/canvasService';
+import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources, createIslandForCluster, assignClusterToIsland, setIslandTitleAuto, loadSummarizedMessageIds } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { layoutCluster } from '@/components/ConversationCanvas/canvasLayout';
@@ -95,6 +99,15 @@ interface ExtractUndo {
 const ANCHOR_CHILD_GAP_Y = 220;
 
 /** 取某条 AI 回答在消息流中「紧邻的前一条用户提问」内容（用于簇主题提炼的 QA 对）。无则空串。 */
+// BEV-285 阶段5：话题切换检测阈值（bge-m3 余弦，低于此视为切换）+ 余弦工具
+const TOPIC_SHIFT_SIM = 0.5;
+function cosineSim(a: number[], b: number[]): number {
+  let dot = 0, na = 0, nb = 0;
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+  return na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
+}
+
 function precedingQuestion(list: AIChatMessage[], aiMessageId: string): string {
   const idx = list.findIndex(m => m.id === aiMessageId);
   if (idx <= 0) return '';
@@ -145,6 +158,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
   // 取「前一条提问」用：避免 useCallback 闭包拿到旧 messages
   const messagesRef = useRef<AIChatMessage[]>([]);
   messagesRef.current = messages;
+  // BEV-285 阶段4：runSummarize 的 ref，供 sendChat 回调稳定引用（runSummarize 声明在后，避免 TDZ / 依赖环）
+  const runSummarizeRef = useRef<((m: 'since_last' | 'all') => Promise<{ count: number; titles: string[] }>) | null>(null);
 
   // BEV-174：正在提炼落地的来源消息 id（同一时间只允许一条）+ 实时进度（主题/概念名逐个冒出）
   const [landingMessageId, setLandingMessageId] = useState<string | null>(null);
@@ -152,6 +167,9 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
   // BEV-174：最近一次提炼的「撤销此次」令牌（单槽）；本轮提炼过的消息 id（让来源回答显示「已添加到画布」）
   const [extractUndo, setExtractUndo] = useState<ExtractUndo | null>(null);
   const [extractedIds, setExtractedIds] = useState<Set<string>>(new Set());
+  const [summarizing, setSummarizing] = useState(false); // BEV-285 阶段3：多轮总结进行中
+  const [suggestSummary, setSuggestSummary] = useState(false); // BEV-285 阶段5：话题切换 → 建议提炼
+  const prevUserEmbedRef = useRef<number[] | null>(null);
   const [extractNotice, setExtractNotice] = useState<{ messageId: string; text: string } | null>(null);
 
   const bookCtx = useMemo<BookContext>(() => ({
@@ -334,6 +352,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
           prev.map(m => m.id === assistantId ? { ...m, content: errMsg } : m),
         );
       },
+      // BEV-285 阶段4：模型调用 summarize_to_canvas → 交回这里执行真正的多卡提炼
+      onSummarize: async ({ scope }) => (runSummarizeRef.current ? runSummarizeRef.current(scope) : null),
     });
   }, [contextText, book.id, bookCtx, followAnchor]);
 
@@ -439,9 +459,129 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     return clusterId;
   }, [bookCtx.bookId, canvasScope, addCluster, addEdge, removeCluster]);
 
+  // BEV-285 阶段1：把结论卡落地为一个簇（带 headline/archetype；要点为节点，带 slot/orderIndex；无边）。
+  // 复用 landGraph 同款锚点 / 来源 / 引用挂载逻辑；节点坐标置 0，交给卡渲染器（阶段2）按版式排布。
+  const landCard = useCallback(async (
+    message: AIChatMessage, card: ExtractedCard, anchor: Anchor | null,
+  ) => {
+    const now = Date.now();
+    const bookId = bookCtx.bookId;
+    const anchorIds = bookId
+      ? { bookId, projectId: null as string | null }
+      : { bookId: null as string | null, projectId: (canvasScope?.kind === 'project' ? canvasScope.id : null) as string | null };
+    const clusterId = crypto.randomUUID();
+    const st = useCanvasStore.getState();
+
+    const anchorNode = anchor ? st.nodes.find(n => n.id === anchor.nodeId) : undefined;
+    const anchorCluster = anchorNode ? st.clusters.find(c => c.id === anchorNode.clusterId) : undefined;
+    const placeNear = !!(anchorNode && anchorCluster);
+    const cluster: CanvasCluster = {
+      id: clusterId,
+      ...anchorIds,
+      sourceBookId: bookId,
+      sourceMessageId: message.id,
+      sourceQuote: message.content.slice(0, 500),
+      title: card.title.trim() || null,
+      headline: card.headline.trim() || null,
+      archetype: card.archetype,
+      clusterSource: 'ai',
+      parentClusterId: null,
+      islandId: null,
+      positionX: placeNear ? anchorCluster!.positionX + anchorNode!.positionX : 0,
+      positionY: placeNear ? anchorCluster!.positionY + anchorNode!.positionY + ANCHOR_CHILD_GAP_Y : 0,
+      positionLocked: placeNear,
+      createdAt: now,
+    };
+    // 卡内要点 → 节点：坐标置 0（阶段2 卡渲染器按 archetype + slot/orderIndex 排布，不读存储坐标）
+    const nodes: CanvasNode[] = card.nodes.map(n => ({
+      id: n.id, ...anchorIds, clusterId, label: n.label, detail: n.detail,
+      slot: n.slot, orderIndex: n.orderIndex,
+      nodeSource: 'ai',
+      derivedFromNodeId: null,
+      positionX: 0, positionY: 0, positionLocked: false,
+      createdAt: now,
+    }));
+    // 结论卡不产簇内边
+    const edges: CanvasEdge[] = [];
+
+    // 覆盖前快照同源消息旧簇（连节点与端点边），供「撤销此次」复原（与 landGraph 同口径）
+    const stale = st.clusters.filter(c => c.sourceMessageId === message.id);
+    let replaced: ExtractUndo['replaced'] = null;
+    if (stale[0]) {
+      const old = stale[0];
+      const oldNodes = st.nodes.filter(n => n.clusterId === old.id);
+      const nodeIds = new Set(oldNodes.map(n => n.id));
+      const hit = (kind: CanvasEdge['sourceKind'], idv: string) =>
+        (kind === 'node' && nodeIds.has(idv)) || (kind === 'cluster' && idv === old.id);
+      const oldEdges = st.edges.filter(e => hit(e.sourceKind, e.sourceNodeId) || hit(e.targetKind, e.targetNodeId));
+      replaced = { cluster: old, nodes: oldNodes, edges: oldEdges };
+    }
+
+    for (const c of stale) await removeCluster(c.id);
+    await addCluster(cluster, nodes, edges);
+
+    // 引用来源挂载（与 landGraph 同口径）：回答级共享，每个节点记同一组来源
+    const citationSources = (message.citations ?? [])
+      .filter(c => c.quote || c.text)
+      .map(c => {
+        const a = c.jumpCfi && (c.jumpCfi.startsWith('epubcfi(') || c.jumpCfi.startsWith('t:')) ? c.jumpCfi : null;
+        return { bookId, quote: c.quote || c.text, cfi: a };
+      });
+    if (bookId && citationSources.length > 0) {
+      await Promise.all(nodes.map(n => setNodeSources(n.id, citationSources)));
+    }
+
+    setExtractedIds(prev => new Set(prev).add(message.id));
+    setExtractUndo({ messageId: message.id, newClusterId: clusterId, replaced });
+    return clusterId;
+  }, [bookCtx.bookId, canvasScope, addCluster, removeCluster]);
+
+  // BEV-285 阶段3：多张结论卡作为「新增」落地（不做 landCard 的按消息覆盖）；范围内 AI 消息标记已提炼，锚点前移。
+  const landCards = useCallback(async (cards: ExtractedCard[], scope: AIChatMessage[]) => {
+    const now = Date.now();
+    const bookId = bookCtx.bookId;
+    const anchorIds = bookId
+      ? { bookId, projectId: null as string | null }
+      : { bookId: null as string | null, projectId: (canvasScope?.kind === 'project' ? canvasScope.id : null) as string | null };
+    const lastAiId = [...scope].reverse().find(m => m.role === 'assistant')?.id ?? null;
+    // v1 粗粒度：范围内所有回答的引用合并挂到各卡节点，保证「看原文」可用（精确到卡的归因留后）
+    const citationSources = scope.flatMap(m => (m.citations ?? [])
+      .filter(c => c.quote || c.text)
+      .map(c => {
+        const a = c.jumpCfi && (c.jumpCfi.startsWith('epubcfi(') || c.jumpCfi.startsWith('t:')) ? c.jumpCfi : null;
+        return { bookId, quote: c.quote || c.text, cfi: a };
+      }));
+    const newIds: string[] = [];
+    for (const card of cards) {
+      const clusterId = crypto.randomUUID();
+      const cluster: CanvasCluster = {
+        id: clusterId, ...anchorIds,
+        sourceBookId: bookId, sourceMessageId: lastAiId, sourceQuote: null,
+        title: card.title.trim() || null, headline: card.headline.trim() || null, archetype: card.archetype,
+        clusterSource: 'ai', parentClusterId: null, islandId: null,
+        positionX: 0, positionY: 0, positionLocked: false, createdAt: now,
+      };
+      const nodes: CanvasNode[] = card.nodes.map(n => ({
+        id: n.id, ...anchorIds, clusterId, label: n.label, detail: n.detail,
+        slot: n.slot, orderIndex: n.orderIndex,
+        nodeSource: 'ai', derivedFromNodeId: null,
+        positionX: 0, positionY: 0, positionLocked: false, createdAt: now,
+      }));
+      await addCluster(cluster, nodes, []);
+      if (bookId && citationSources.length > 0) {
+        await Promise.all(nodes.map(n => setNodeSources(n.id, citationSources)));
+      }
+      newIds.push(clusterId);
+    }
+    setExtractedIds(prev => { const next = new Set(prev); for (const m of scope) if (m.role === 'assistant') next.add(m.id); return next; });
+    return newIds;
+  }, [bookCtx.bookId, canvasScope, addCluster]);
+
   // BEV-277 落位判定：候选已乐观落地为顶级簇后，异步对「按岛分组的已有簇清单」做一次语义判定，
   // 四态各自落地——same_as 并入 / child_of 反挂 / parallel 进目标岛做兄弟 / independent 独立成新岛。
-  const placeCandidateCluster = useCallback(async (messageId: string, candidateId: string) => {
+  // siblingIds：与候选簇同一批生成的兄弟簇集合（多卡总结）。提取层已按话题做过语义切分，
+  // 同批兄弟是「语义互斥」的事实源，下游落位不得再把它们互相合并/去重——只与画布上已有的旧簇判重。
+  const placeCandidateCluster = useCallback(async (messageId: string, candidateId: string, siblingIds?: Set<string>) => {
     const reload = async () => { if (canvasScope) await loadScope(canvasScope); else await loadCanvas(book.id); };
     // 落岛锚点用镜头（与 regroupIslands / loadIslands 同口径），不能用簇锚——簇恒锚来源书（BEV-229），
     // 项目镜头下按簇锚会建出查不到的书锚岛。
@@ -459,9 +599,10 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     const cand = st.clusters.find(c => c.id === candidateId);
     if (!cand) return;
     const candRepr = reprOf(cand, st.nodes);
-    // 池 = 本范围其它顶层簇（含其当前所在岛）；岛清单供 prompt 分组 + 落位引用
+    // 池 = 本范围其它顶层簇（含其当前所在岛）；岛清单供 prompt 分组 + 落位引用。
+    // 排除同批兄弟簇：它们由提取层按话题切分而来、彼此语义互斥，不参与本簇的合并/去重判定。
     const pool: PlacementCluster[] = st.clusters
-      .filter(c => c.id !== candidateId && c.parentClusterId == null)
+      .filter(c => c.id !== candidateId && c.parentClusterId == null && !siblingIds?.has(c.id))
       .map(c => ({ repr: reprOf(c, st.nodes), islandId: c.islandId }));
     const islands: PlacementIsland[] = st.islands.map(i => ({ id: i.id, title: i.title }));
     const verdict = await placeCluster(candRepr, pool, islands);
@@ -519,12 +660,24 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     try {
       // 簇主题提炼：把「该回答的前一条用户提问 + 回答」一起喂模型，多产出一句 title
       const question = precedingQuestion(messagesRef.current, message.id);
-      const g = await extractLogicGraph(message.content, bookCtx, question, p => setLandingProgress(p));
-      if (g.nodes.length === 0) {
-        setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的逻辑结构' });
-        return;
+      // BEV-285 阶段1：开关开 → 出「结论卡」；关（默认）→ 旧「逻辑图」路径。下游落位判定共用。
+      const useCards = await getCardExtractEnabled();
+      let newClusterId: string;
+      if (useCards) {
+        const card = await extractCard(message.content, bookCtx, question);
+        if (card.nodes.length === 0) {
+          setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的内容' });
+          return;
+        }
+        newClusterId = await landCard(message, card, anchor);
+      } else {
+        const g = await extractLogicGraph(message.content, bookCtx, question, p => setLandingProgress(p));
+        if (g.nodes.length === 0) {
+          setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的逻辑结构' });
+          return;
+        }
+        newClusterId = await landGraph(message, g, anchor);
       }
-      const newClusterId = await landGraph(message, g, anchor);
       // BEV-277：候选乐观落地后异步跑落位判定（same/child/parallel/independent），不挡提炼。
       // 顶部「正在识别重复…」状态条由 beginDedup/endDedup 计数驱动；
       // markPlacing 让群岛模式下该簇卡片显示「识别中」loading（精确到簇），落地/出错即取消。
@@ -540,7 +693,65 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       setLandingMessageId(null);
       setLandingProgress(null);
     }
-  }, [landingMessageId, bookCtx, landGraph, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster]);
+  }, [landingMessageId, bookCtx, landGraph, landCard, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster]);
+
+  // BEV-285 阶段3/4：总结核心——按 mode 圈定 scope → 多卡 → 落地 + 逐张进岛。供头部按钮与 agent 工具共用。
+  // 持久「已总结边界」：当前对话里已作为某簇来源的 AI 消息 id。直接查 DB（不读画布 store）——
+  // store 异步加载，刚重进画布时为空，会让 since_last 误判全部未总结、再次总结整段。
+  const summarizedMsgIds = useCallback(async (): Promise<Set<string>> => {
+    const aiIds = messagesRef.current.filter(m => m.role === 'assistant').map(m => m.id);
+    return loadSummarizedMessageIds(aiIds);
+  }, []);
+
+  const runSummarize = useCallback(async (mode: 'since_last' | 'all'): Promise<{ count: number; titles: string[] }> => {
+    const all = messagesRef.current.filter(m => m.content.trim());
+    let scope = all;
+    if (mode === 'since_last') {
+      // 边界用持久来源（查 DB）：最后一条「已作为某簇来源」的 AI 消息之后；都没总结过 → 整段对话。
+      const summarized = await summarizedMsgIds();
+      let start = 0;
+      for (let i = all.length - 1; i >= 0; i--) {
+        if (all[i].role === 'assistant' && summarized.has(all[i].id)) { start = i + 1; break; }
+      }
+      scope = all.slice(start);
+    }
+    if (!scope.some(m => m.role === 'assistant')) return { count: 0, titles: [] };
+    const transcript = scope.map(m => `${m.role === 'user' ? '用户' : 'AI'}：${m.content}`).join('\n\n');
+    const cards = await extractCards(transcript, bookCtx);
+    if (cards.length === 0) return { count: 0, titles: [] };
+    const ids = await landCards(cards, scope);
+    const anchorId = [...scope].reverse().find(m => m.role === 'assistant')?.id ?? scope[scope.length - 1].id;
+    beginDedup();
+    const batch = new Set(ids); // 本批兄弟簇：落位时互相排除，只与画布既有旧簇判重
+    for (const id of ids) { // 顺序执行，避免并发改 store 互相干扰
+      markPlacing(id);
+      await placeCandidateCluster(anchorId, id, batch).catch(e => console.warn('[ChatPanel] 落位判定失败:', e));
+      unmarkPlacing(id);
+    }
+    endDedup();
+    // 同批簇互不合并（各自独立成簇）后，按语义把它们整体分到岛——复用「整理」逻辑：
+    // 逻辑相关的簇归同一个岛、不相干的分开，且尊重用户 pin/改名过的岛。
+    const canvasScopeResolved: CanvasScope = canvasScope ?? { kind: 'book', id: book.id };
+    await regroupIslandsSvc(canvasScopeResolved).catch(e => console.warn('[ChatPanel] 总结后整体分岛失败:', e));
+    if (canvasScope) await loadScope(canvasScope); else await loadCanvas(book.id);
+    return { count: ids.length, titles: cards.map(c => (c.title || c.headline).trim()).filter(Boolean) };
+  }, [summarizedMsgIds, bookCtx, landCards, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster, canvasScope, book.id, loadScope, loadCanvas]);
+  runSummarizeRef.current = runSummarize;
+
+  // 头部「总结讨论」按钮：总结「自上次以来」+ toast 提示
+  const handleSummarize = useCallback(async () => {
+    if (summarizing || landingMessageId) return;
+    setSummarizing(true);
+    try {
+      const r = await runSummarize('since_last');
+      toast(r.count > 0 ? `已总结为 ${r.count} 张结论卡` : '没有新的讨论可总结');
+    } catch (err) {
+      console.error('[ChatPanel] 总结失败:', err);
+      toast(`总结失败${err instanceof Error ? `（${err.message}）` : ''}`);
+    } finally {
+      setSummarizing(false);
+    }
+  }, [summarizing, landingMessageId, runSummarize]);
 
   // ── BEV-165 P0：重新提炼覆盖前确认 ──────────────────────────────────────────
   // 提炼入口（按钮触发）：该回答对应的簇里若有「用户手动添加 / 修改」的节点，重新提炼应用时
@@ -597,7 +808,29 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     }
   }, [extractUndo, removeCluster, addCluster, deleteIsland]);
 
-  const handleSend = useCallback((text: string) => sendChat(text), [sendChat]);
+  // BEV-285 阶段5：话题切换检测——embed 当前用户消息与上一条比余弦；骤降 + 有未总结讨论 → 建议提炼。
+  // fire-and-forget，不阻塞发送；无 SiliconFlow key 时静默跳过。
+  const detectTopicShift = useCallback(async (text: string) => {
+    try {
+      const key = await getSiliconflowKey();
+      if (!key) return;
+      const emb = await embedQuery(text, key);
+      if (!emb?.length) return;
+      const prev = prevUserEmbedRef.current;
+      prevUserEmbedRef.current = emb;
+      if (!prev) return; // 首条用户消息，无可比
+      const summarized = await summarizedMsgIds();
+      const hasUnsummarized = messagesRef.current.some(
+        m => m.role === 'assistant' && m.content.trim() && !summarized.has(m.id),
+      );
+      if (cosineSim(prev, emb) < TOPIC_SHIFT_SIM && hasUnsummarized) setSuggestSummary(true);
+    } catch { /* 检测失败不影响主流程 */ }
+  }, [summarizedMsgIds]);
+
+  const handleSend = useCallback((text: string) => {
+    void detectTopicShift(text);
+    sendChat(text);
+  }, [sendChat, detectTopicShift]);
 
   const handleRemoveContext = useCallback(() => setContextText(null), []);
 
@@ -617,15 +850,27 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
           <span className="text-sm font-semibold text-foreground/80 truncate">AI 对话</span>
         </div>
         {hasMessages && (
-          <button
-            type="button"
-            onClick={() => setShowClearConfirm(true)}
-            title="删除本次对话"
-            className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
-                       hover:text-destructive hover:bg-destructive/10 transition-colors"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={handleSummarize}
+              disabled={summarizing}
+              title="总结讨论为结论卡（自上次总结以来）"
+              className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
+                         hover:text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/10 transition-colors disabled:opacity-50"
+            >
+              {summarizing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowClearConfirm(true)}
+              title="删除本次对话"
+              className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
+                         hover:text-destructive hover:bg-destructive/10 transition-colors"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
         )}
       </div>
       <div className="relative flex-1 min-h-0 flex flex-col">
@@ -692,6 +937,15 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
           </button>
         )}
       </div>
+
+      {suggestSummary && (
+        <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-[var(--canvas-accent)]/30 bg-[var(--canvas-accent)]/[0.06] px-3 py-2">
+          <Wand2 className="h-4 w-4 shrink-0 text-[var(--canvas-accent)]" />
+          <span className="flex-1 text-[12.5px] text-foreground/80">看起来你切换了话题——把刚才的讨论提炼到画布？</span>
+          <button type="button" onClick={() => { setSuggestSummary(false); void handleSummarize(); }} className="shrink-0 rounded-md bg-[var(--canvas-accent)] px-2.5 py-1 text-[12px] font-medium text-white hover:opacity-90">提炼</button>
+          <button type="button" onClick={() => setSuggestSummary(false)} className="shrink-0 rounded-md px-2 py-1 text-[12px] text-muted-foreground hover:bg-foreground/5">忽略</button>
+        </div>
+      )}
 
       <ChatInput
         contextText={contextText}

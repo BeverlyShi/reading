@@ -1110,6 +1110,26 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       ALTER TABLE canvas_islands ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    // BEV-285 阶段0：结论卡数据字段。纯追加式 ALTER —— 旧行新列为 null，不改变任何现有行为。
+    //  canvas_clusters：headline（一句话结论）、archetype（版式；null = 旧图簇，渲染层据此分流）
+    //  canvas_nodes：slot（要点在版式中的槽位）、order_index（卡内阅读顺序）
+    version: 38,
+    sql: `
+      ALTER TABLE canvas_clusters ADD COLUMN headline TEXT;
+      ALTER TABLE canvas_clusters ADD COLUMN archetype TEXT;
+      ALTER TABLE canvas_nodes ADD COLUMN slot TEXT;
+      ALTER TABLE canvas_nodes ADD COLUMN order_index INTEGER;
+    `,
+  },
+  {
+    // 岛模式结论卡折叠态：card_expanded（0=折叠，仅显示结论；1=展开，铺开全部要点）。
+    // 纯追加式 ALTER，默认 0 → 新簇及所有旧簇落地即折叠，由用户原地展开。
+    version: 39,
+    sql: `
+      ALTER TABLE canvas_clusters ADD COLUMN card_expanded INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

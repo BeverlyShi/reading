@@ -48,11 +48,23 @@ interface SectionQuote    { type: 'quote';    title: string; body: string; sourc
 /** 节点内积木（按 type 可辨识联合）：文本 / 清单 / 对比表 / 时间线 / 引用 */
 export type Section = SectionText | SectionList | SectionTable | SectionTimeline | SectionQuote;
 
+/** BEV-285 阶段2：要点下挂的内联子卡（方案B 嵌套）——仅一层，子卡内不再嵌套。 */
+export interface SubCardItem { label: string; slot: string | null }
+export interface NodeSubCard {
+  /** 子卡版式（与顶层同一套 archetype） */
+  archetype: CanvasArchetype;
+  /** 子卡小标题 */
+  title: string;
+  items: SubCardItem[];
+}
+
 /** 节点结构化详情（存 canvas_nodes.detail_json）；CanvasNode.detail 为 null 时表示迁移前旧节点 */
 export interface NodeDetail {
   role: NodeRole;
   summary: string;
   sections: Section[];
+  /** 仅要点式/链路式的要点可带；某条要点本身又是一组细化时挂在此处。无则省略。 */
+  subCard?: NodeSubCard | null;
 }
 
 /** 5 种关系类型枚举（C1 提取 / C3 手动连线共用） */
@@ -65,6 +77,10 @@ export const REL_LABEL_CN: Record<RelationshipType, string> = {
   supports: '支撑',
   addresses: '解决',
 };
+
+/** 结论卡版式（BEV-285）：null = 旧图簇（无版式，走旧图渲染）；非空 = 新结论卡，决定渲染器与排布 */
+export type CanvasArchetype =
+  | 'points' | 'chain' | 'contrast' | 'unit' | 'problem_solution' | 'metric' | 'hierarchy';
 
 export interface CanvasCluster {
   id: string;
@@ -81,6 +97,10 @@ export interface CanvasCluster {
   sourceQuote: string | null;
   /** 簇主题（BEV-152）：AI 提炼填 / 用户手填；null = 未命名 */
   title: string | null;
+  /** 结论卡一句话结论（BEV-285 阶段0）；null = 旧图簇 / 尚未生成 */
+  headline?: string | null;
+  /** 结论卡版式（BEV-285 阶段0）；null = 旧图簇（渲染层据此走旧图渲染） */
+  archetype?: CanvasArchetype | null;
   /** 簇来源（BEV-152）：'ai' 提炼簇 / 'user' 框选自建簇 */
   clusterSource: EntitySource;
   /** 父簇（BEV-259 / BEV-260 多级簇）：null = 一级簇；level 由深度派生、不落库。
@@ -93,6 +113,8 @@ export interface CanvasCluster {
   positionX: number;
   positionY: number;
   positionLocked: boolean;
+  /** 岛模式结论卡折叠态：false=折叠（仅结论）/ true=展开（铺开全部要点）。缺省视为折叠。 */
+  cardExpanded?: boolean;
   createdAt: number;
 }
 
@@ -130,6 +152,10 @@ export interface CanvasNode {
   label: string;
   /** 富节点结构化详情；null = 迁移前旧节点（渲染层回退小标签）*/
   detail: NodeDetail | null;
+  /** 结论卡：要点在版式中的槽位（BEV-285 阶段0），如 'left'/'right'/'hub'/'step'；null = 旧节点 / 无槽位 */
+  slot?: string | null;
+  /** 结论卡：要点在卡内的阅读顺序（BEV-285 阶段0）；null = 旧节点 */
+  orderIndex?: number | null;
   /** 节点来源（BEV-152）：'ai' 提炼 / 'user' 用户手动创建或修改；用于重新提炼覆盖前侦测 */
   nodeSource: EntitySource;
   /** 派生溯源（BEV-172 / A-4）：project 锚副本指向被 fork 的原引用节点 id；null = 非派生副本 */
@@ -183,13 +209,16 @@ interface ClusterRow {
   source_book_id: string | null;
   source_message_id: string | null; source_quote: string | null;
   title: string | null; cluster_source: string | null;
+  headline: string | null; archetype: string | null;
   parent_cluster_id: string | null;
   island_id: string | null;
+  card_expanded: number | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface NodeRow {
   id: string; book_id: string | null; project_id: string | null; cluster_id: string | null; label: string;
   detail_json: string | null; node_source: string | null; derived_from_node_id: string | null;
+  slot: string | null; order_index: number | null;
   node_type: string | null; content_book_id: string | null;
   birth_batch_id: string | null; merge_group_id: string | null; merge_is_primary: number;
   position_x: number; position_y: number; position_locked: number; created_at: number;
@@ -218,8 +247,10 @@ const toCluster = (r: ClusterRow): CanvasCluster => ({
   sourceBookId: r.source_book_id,
   sourceMessageId: r.source_message_id, sourceQuote: r.source_quote,
   title: r.title, clusterSource: toEntitySource(r.cluster_source),
+  headline: r.headline ?? null, archetype: (r.archetype as CanvasArchetype | null) ?? null,
   parentClusterId: r.parent_cluster_id,
   islandId: r.island_id,
+  cardExpanded: !!r.card_expanded,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toIsland = (r: IslandRow): CanvasIsland => ({
@@ -312,16 +343,39 @@ export function sanitizeSections(raw: unknown): Section[] {
  * parse 失败 / 非对象 / sections 非数组 → 返回 null（渲染层回退小标签）。本函数永不抛错，
  * 故 loadCanvas 中单个脏节点只会回退成 detail=null，绝不连累整批加载。
  */
+const VALID_ARCHETYPES: CanvasArchetype[] = ['points', 'chain', 'contrast', 'unit', 'problem_solution', 'metric', 'hierarchy'];
+
+/** 容错解析子卡（detail_json.subCard）：版式合法 + items 为数组才取，否则视为无子卡。永不抛错。 */
+function parseSubCard(raw: unknown): NodeSubCard | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  if (!VALID_ARCHETYPES.includes(o.archetype as CanvasArchetype) || !Array.isArray(o.items)) return null;
+  const items: SubCardItem[] = o.items
+    .map(it => (it && typeof it === 'object' ? it as Record<string, unknown> : {}))
+    .filter(it => typeof it.label === 'string' && (it.label as string).trim().length > 0)
+    .map(it => ({ label: (it.label as string).trim(), slot: typeof it.slot === 'string' ? it.slot : null }));
+  if (items.length === 0) return null;
+  return {
+    archetype: o.archetype as CanvasArchetype,
+    title: typeof o.title === 'string' ? o.title : '',
+    items,
+  };
+}
+
 export function parseNodeDetail(raw: string | null): NodeDetail | null {
   if (!raw) return null;
   try {
     const o = JSON.parse(raw) as Record<string, unknown>;
     if (!o || typeof o !== 'object' || !Array.isArray(o.sections)) return null;
-    return {
+    const detail: NodeDetail = {
       role: VALID_ROLES.includes(o.role as NodeRole) ? (o.role as NodeRole) : 'point',
       summary: typeof o.summary === 'string' ? o.summary : '',
       sections: sanitizeSections(o.sections),
     };
+    // 仅在确有子卡时才带 subCard 键，保持无子卡节点的 detail 形状不变（向后兼容）。
+    const sub = parseSubCard(o.subCard);
+    if (sub) detail.subCard = sub;
+    return detail;
   } catch {
     return null;
   }
@@ -335,6 +389,7 @@ const toNode = (r: NodeRow): CanvasNode => ({
   nodeType: r.node_type === 'content' && r.content_book_id ? 'content' : 'concept',
   contentBookId: r.content_book_id,
   birthBatchId: r.birth_batch_id, mergeGroupId: r.merge_group_id, mergeIsPrimary: !!r.merge_is_primary,
+  slot: r.slot ?? null, orderIndex: r.order_index ?? null,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toEdge = (r: EdgeRow): CanvasEdge => ({
@@ -792,10 +847,10 @@ export async function insertCluster(
   await execWithRetry(
     db,
     `INSERT INTO canvas_clusters
-       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, parent_cluster_id, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, headline, archetype, parent_cluster_id, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [cluster.id, cluster.bookId, cluster.projectId, cluster.sourceBookId, cluster.sourceMessageId, cluster.sourceQuote,
-     cluster.title, cluster.clusterSource, cluster.parentClusterId,
+     cluster.title, cluster.clusterSource, cluster.headline ?? null, cluster.archetype ?? null, cluster.parentClusterId,
      cluster.positionX, cluster.positionY, cluster.positionLocked ? 1 : 0, cluster.createdAt],
   );
   for (const n of nodes) {
@@ -803,9 +858,10 @@ export async function insertCluster(
     await execWithRetry(
       db,
       `INSERT INTO canvas_nodes
-         (id, book_id, project_id, cluster_id, birth_batch_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, book_id, project_id, cluster_id, birth_batch_id, label, detail_json, node_source, slot, order_index, position_x, position_y, position_locked, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [n.id, n.bookId, n.projectId, n.clusterId, cluster.id, n.label, n.detail ? JSON.stringify(n.detail) : null, n.nodeSource,
+       n.slot ?? null, n.orderIndex ?? null,
        n.positionX, n.positionY, n.positionLocked ? 1 : 0, n.createdAt],
     );
   }
@@ -825,6 +881,34 @@ export async function updateClusterTitle(clusterId: string, title: string): Prom
     db,
     `UPDATE canvas_clusters SET title = ? WHERE id = ?`,
     [t.length ? t : null, clusterId],
+  );
+}
+
+/**
+ * since_last 总结边界：在给定消息 id 中，挑出「已作为某簇来源」（即已被总结/提炼过）的那些。
+ * 直接查 DB —— 不依赖画布 store 是否已加载，规避「刚进画布 store 还空 → 误判全部未总结 → 又总结整段」。
+ * 按消息 id 过滤而非按 scope，天然作用于当前对话、与锚点/镜头无关。
+ */
+export async function loadSummarizedMessageIds(messageIds: string[]): Promise<Set<string>> {
+  if (!isTauri() || messageIds.length === 0) return new Set();
+  const db = await getDb();
+  const ph = messageIds.map(() => '?').join(',');
+  const rows = await db.select<{ source_message_id: string }[]>(
+    `SELECT DISTINCT source_message_id FROM canvas_clusters
+      WHERE is_deleted = 0 AND source_message_id IS NOT NULL AND source_message_id IN (${ph})`,
+    messageIds,
+  );
+  return new Set(rows.map(r => r.source_message_id));
+}
+
+/** 结论卡折叠态落库（岛模式原地展开/收起）：true=展开 / false=折叠。 */
+export async function updateClusterExpanded(clusterId: string, expanded: boolean): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_clusters SET card_expanded = ? WHERE id = ?`,
+    [expanded ? 1 : 0, clusterId],
   );
 }
 

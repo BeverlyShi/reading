@@ -47,6 +47,7 @@ import { Button } from '@/components/ui/button';
 import { Trash2, Plus, Minus, Maximize, BoxSelect, Loader2, LayoutGrid, Shuffle } from 'lucide-react';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
+import { ConclusionCardNodeComp, ConclusionDrillDrawer, estimateCardSize, type ConclusionCardData } from './ConclusionCardNode';
 import { TopicNodeComp, ClusterTitleNodeComp } from './HierarchyNodes';
 import { IslandRegionNodeComp } from './IslandRegionNode';
 import {
@@ -72,6 +73,7 @@ import { getCanvasSkipDeleteConfirm, saveCanvasSkipDeleteConfirm } from '@/servi
 const NODE_TYPES: NodeTypes = {
   clusterGroup: ClusterGroupNodeComp as NodeTypes[string],
   canvasNode: CanvasNodeComp as NodeTypes[string],
+  conclusionCard: ConclusionCardNodeComp as NodeTypes[string],
   pendingClusterBox: PendingClusterBoxComp as NodeTypes[string],
   // BEV-251/260 层级树骨架节点（来源层已移除）
   topicNode: TopicNodeComp as NodeTypes[string],
@@ -136,6 +138,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const loadScope = useCanvasStore(s => s.loadScope);
   const updateClusterPosition = useCanvasStore(s => s.updateClusterPosition);
   const updateClusterTitle = useCanvasStore(s => s.updateClusterTitle);
+  const setClusterExpanded = useCanvasStore(s => s.setClusterExpanded);
   const formCluster = useCanvasStore(s => s.formCluster);
   const updateNodePosition = useCanvasStore(s => s.updateNodePosition);
   const removeCluster = useCanvasStore(s => s.removeCluster);
@@ -208,6 +211,14 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const [editRelEdgeId, setEditRelEdgeId] = useState<string | null>(null);
   // S3：展开的富节点 id 集合（纯前端视图态、不落库；支持多开，展开浮起不参与布局位移）
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [drillNodeId, setDrillNodeId] = useState<string | null>(null); // BEV-285 阶段2：结论卡下钻抽屉
+  const handleOpenDrill = useCallback((id: string) => setDrillNodeId(id), []);
+  // 结论卡折叠/展开（持久化，与上面节点级 handleToggleExpand 的临时态无关）：
+  // 读 store 当前 cardExpanded 取反 → 落库 + 触发岛重排。
+  const handleToggleCardExpand = useCallback((clusterId: string) => {
+    const cur = useCanvasStore.getState().clusters.find(c => c.id === clusterId)?.cardExpanded ?? false;
+    void setClusterExpanded(clusterId, !cur);
+  }, [setClusterExpanded]);
 
   // BEV-260 钻入式聚焦（纯前端、不落库——MVP）。
   //  focusClusterId = null → 概览：主题 → 多级簇，全是干净 pill，不渲大框、不画跨簇连线。
@@ -867,11 +878,30 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     return arr;
   }, [islands, clustersByIsland.hasUnassigned, clustersByIsland.map, pendingPlacementIds]);
 
+  // BEV-285 阶段2：卡簇按 archetype + 要点数估算尺寸喂给布局，避免与邻居重叠；旧图簇仍用 pill 固定尺寸。
+  const cardSizeOf = useCallback((cid: string) => {
+    const c = clusterById.get(cid);
+    if (c?.archetype) {
+      const nodesOf = foldedNodes.filter(n => n.clusterId === cid);
+      const base = estimateCardSize(c.archetype, nodesOf.length, !!c.cardExpanded);
+      // BEV-285 阶段2：展开态下，带内联子卡的要点要额外预留高度（纯估算，不测量，避免回流）。
+      let extra = 0;
+      if (c.cardExpanded) {
+        for (const n of nodesOf) {
+          const sc = n.detail?.subCard;
+          if (sc) extra += 46 + sc.items.length * 34 + 12;
+        }
+      }
+      return { w: base.w, h: base.h + extra };
+    }
+    return { w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h };
+  }, [clusterById, foldedNodes]);
+
   const islandLayout = useMemo(
     () => (islandMode && !inFocus
-      ? buildIslandLayout(islandInputs, clustersByIsland.map, collapseState, () => ({ w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h }))
+      ? buildIslandLayout(islandInputs, clustersByIsland.map, collapseState, cardSizeOf)
       : null),
-    [islandMode, inFocus, islandInputs, clustersByIsland.map, collapseState],
+    [islandMode, inFocus, islandInputs, clustersByIsland.map, collapseState, cardSizeOf],
   );
   // 岛 → 顶层主题簇数（角标用）
   const topCountByIsland = useMemo(() => {
@@ -999,6 +1029,25 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       for (const c of clusters) {
         const cr = islandLayout.pos.get(cluNodeId(c.id));
         if (!cr) continue;
+        if (c.archetype) {
+          // BEV-285 阶段2：卡簇渲成「结论卡」（替代折叠 pill）；要点按 orderIndex 排序，hasDrill 决定可点
+          const cardItems = foldedNodes
+            .filter(n => n.clusterId === c.id)
+            .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))
+            .map(n => ({ id: n.id, label: n.label, slot: n.slot ?? null, hasDrill: (n.detail?.sections?.length ?? 0) > 0, subCard: n.detail?.subCard ?? null }));
+          const cardData: ConclusionCardData = {
+            clusterId: c.id, title: c.title, headline: c.headline ?? null, archetype: c.archetype,
+            items: cardItems, isSelected: selectedClusterId === c.id, isPlacing: pendingPlacementIds.has(c.id),
+            expanded: !!c.cardExpanded, onToggleExpand: handleToggleCardExpand,
+            onOpenDrill: handleOpenDrill,
+          };
+          pills.push({
+            id: cluNodeId(c.id), type: 'conclusionCard', draggable: false, selectable: false,
+            position: { x: cr.x, y: cr.y }, style: { width: cr.w, opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: 3,
+            data: cardData as unknown as Record<string, unknown>,
+          });
+          continue;
+        }
         pills.push({
           // 仅顶层主题簇 pill 可拖动换岛（子簇随父簇所属岛，不单独换岛）
           id: cluNodeId(c.id), type: 'clusterTitleNode', draggable: c.parentClusterId == null, selectable: false,
@@ -1170,7 +1219,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, handleOpenDrill, handleToggleCardExpand, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
 
   // BEV-213：节点/簇的绝对中心表——给「空锚点」的边在渲染时按当前位置实时算朝向边
   //（提炼边/追问边/旧边都没显式锚点 → 自动贴相邻边；有锚点的手动/翻边边则忠实保留）。
@@ -1611,6 +1660,15 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         zIndexMode="manual"
       >
       </ReactFlow>
+
+      {/* BEV-285 阶段2：结论卡下钻溯源抽屉（右侧）。点卡内要点弹出；「看原文」复用 handleReadOrigin 跳回书。 */}
+      <ConclusionDrillDrawer
+        open={drillNodeId != null}
+        label={drillNodeId ? (nodeById.get(drillNodeId)?.label ?? '') : ''}
+        detail={drillNodeId ? (nodeById.get(drillNodeId)?.detail ?? null) : null}
+        onClose={() => setDrillNodeId(null)}
+        onReadOrigin={drillNodeId ? () => { void handleReadOrigin(drillNodeId); } : undefined}
+      />
 
       {/* BEV-226：视图控件（左下竖向药丸）——替换 react-flow 自带粗描边 Controls，统一为 lucide 细描边图标。
           放大 / 缩小 / 适应屏幕，与底部其它浮层同一套圆角 + 阴影语言。 */}

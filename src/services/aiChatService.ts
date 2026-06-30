@@ -81,6 +81,11 @@ export interface SendMessageCallbacks {
    * 仅 tool 路径触发；纯通用问答不触发 → 不出现引用 UI。
    */
   onSources?: (sources: CitationCandidate[]) => void;
+  /**
+   * BEV-285 阶段4：模型调用 summarize_to_canvas 时触发，由 ChatPanel 执行真正的多卡提炼并落画布。
+   * 返回 {count, titles} 供模型给出自然确认；返回 null / count=0 表示无可总结内容。
+   */
+  onSummarize?: (args: { scope: 'since_last' | 'all' }) => Promise<{ count: number; titles: string[] } | null>;
 }
 
 // ── Prompt 构建 ─────────────────────────────────────────────────────────────
@@ -93,12 +98,12 @@ export function buildSystemPrompt(ctx: BookContext): string {
 - 作者：${ctx.author || '未知'}
 - 当前章节：${ctx.currentChapter || '未知'}
 
-## 行为准则
-1. 涉及书中具体内容（概念解释、情节、论点、人物等）时，必须先调用 search_book_content 检索原文，再基于原文回答。
-2. 通用性问题（不需要查书）可直接回答。
-3. 回答用中文，语言清晰简洁。
-4. 如实引用书中内容，不要编造书中没有的内容。
-5. 若检索结果与问题关联度低，请如实告知用户。`;
+## 行为准则（grounding 优先级，严格遵守）
+1. 涉及书中具体内容（概念解释、情节、论点、人物等）时，必须先调用 search_book_content 检索原文，再【基于原文】回答，并按要求标注 [段落 N] 出处。
+2. 书中检索不到、但属于通用常识或背景知识时，可用你自己的知识回答，但必须【明确标注】这不是书里的内容（例如句末注明「（这是我的理解，书中未直接提及）」）。
+3. 既不在书中、你也无把握时，【直接说不知道】，不要编造或臆测。
+4. 当用户要求「总结 / 提炼 / 整理」已讨论的内容并呈现到画布时，调用 summarize_to_canvas。
+5. 回答用中文，语言清晰简洁。`;
 }
 
 export function defineTools(bookTitle: string): object[] {
@@ -118,6 +123,24 @@ export function defineTools(bookTitle: string): object[] {
             },
           },
           required: ['query'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'summarize_to_canvas',
+        description: '当用户要求「总结 / 提炼 / 整理」已经讨论过的内容、并把结论呈现到画布（知识画布）时调用。它会把讨论按话题整理成结论卡放到画布。仅在用户明确表达这类意图时调用；普通问答不要调用。',
+        parameters: {
+          type: 'object',
+          properties: {
+            scope: {
+              type: 'string',
+              enum: ['since_last', 'all'],
+              description: '总结范围：默认 since_last（只总结自上次总结以来的新讨论）。仅当用户明确表达「全部 / 所有 / 整段对话 / 重新总结所有内容」等意图时用 all——用户的显式要求优先于默认。',
+            },
+          },
+          required: [],
         },
       },
     },
@@ -341,27 +364,45 @@ export async function sendMessage(
       // ── Tool calling 路径 ──────────────────────────────────────────────────
       cb.onToolCall();
 
-      // 取第一个 search 调用的 query（parallel_tool_calls:false 保证只有一个）
       const toolCalls: { id: string; function: { name: string; arguments: string } }[] =
         choice.message.tool_calls ?? [];
       const primaryCall = toolCalls[0];
-      let query = userMsg;
-      try {
-        query = JSON.parse(primaryCall?.function?.arguments ?? '{}').query ?? userMsg;
-      } catch { /* 解析失败则直接用用户原文 */ }
+      const toolName = primaryCall?.function?.name;
 
-      const hits = await searchSimilarChunks(ctx.bookId, query, 5);
-      const toolResult = formatToolResult(hits, ctx.title);
+      let toolResult: string;
+      let withCitation = false;
 
-      // BEV-155：交出可被引用的候选段落（index 与 formatToolResult 的「段落 N」对齐）
-      if (hits.length > 0) {
-        cb.onSources?.(hits.map((h, i) => ({
-          index: i + 1,
-          chunkId: h.chunk.id,
-          text: h.chunk.text,
-          cfiStart: h.chunk.cfiStart ?? '',
-          cfiEnd: h.chunk.cfiEnd ?? '',
-        })));
+      if (toolName === 'summarize_to_canvas') {
+        // ── 总结到画布：交回 ChatPanel 执行真正的多卡提炼（内部用 v4-pro），再让模型给自然确认 ──
+        let scope: 'since_last' | 'all' = 'since_last';
+        try {
+          if (JSON.parse(primaryCall?.function?.arguments ?? '{}').scope === 'all') scope = 'all';
+        } catch { /* 默认 since_last */ }
+        const r = await cb.onSummarize?.({ scope });
+        toolResult = r && r.count > 0
+          ? `已把讨论整理成 ${r.count} 张结论卡放到画布${r.titles.length ? `（主题：${r.titles.join('、')}）` : ''}。请用一句话向用户确认这件事，并提示可在画布查看。`
+          : '没有可总结的新讨论内容，请如实告知用户。';
+      } else {
+        // ── search_book_content（默认）：RAG 检索 ──
+        let query = userMsg;
+        try {
+          query = JSON.parse(primaryCall?.function?.arguments ?? '{}').query ?? userMsg;
+        } catch { /* 解析失败则直接用用户原文 */ }
+
+        const hits = await searchSimilarChunks(ctx.bookId, query, 5);
+        toolResult = formatToolResult(hits, ctx.title);
+        withCitation = true;
+
+        // BEV-155：交出可被引用的候选段落（index 与 formatToolResult 的「段落 N」对齐）
+        if (hits.length > 0) {
+          cb.onSources?.(hits.map((h, i) => ({
+            index: i + 1,
+            chunkId: h.chunk.id,
+            text: h.chunk.text,
+            cfiStart: h.chunk.cfiStart ?? '',
+            cfiEnd: h.chunk.cfiEnd ?? '',
+          })));
+        }
       }
 
       // 为每个 tool call 构造对应的 tool response（防止模型返回多个时 400）
@@ -379,7 +420,7 @@ export async function sendMessage(
           model: MODEL,
           messages: [
             // BEV-155：仅检索路径注入引用标注规则，让回答带 [段落 N] 角标
-            { role: 'system', content: buildSystemPrompt(ctx) + CITATION_PROMPT_SUFFIX },
+            { role: 'system', content: buildSystemPrompt(ctx) + (withCitation ? CITATION_PROMPT_SUFFIX : '') },
             ...messages,
             { role: 'assistant', content: null, tool_calls: choice.message.tool_calls },
             ...toolResponseMessages,
