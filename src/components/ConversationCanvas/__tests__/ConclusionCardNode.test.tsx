@@ -13,7 +13,7 @@ import type { NodeDetail } from '@/services/canvasService';
 function data(partial: Partial<ConclusionCardData>): ConclusionCardData {
   return {
     clusterId: 'c1', title: '主题', headline: '一句话结论', archetype: 'points',
-    items: [], onOpenDrill: vi.fn(), ...partial,
+    items: [], expanded: true, onToggleExpand: vi.fn(), onOpenDrill: vi.fn(), ...partial,
   };
 }
 
@@ -55,17 +55,33 @@ describe('ConclusionCardNode', () => {
     expect(screen.getByText('AI 时代')).toBeTruthy();
   });
 
-  it('清单·枢纽式：枢纽块高亮 + 列表项', () => {
+  it('指标卡：指标名 + 数值（slot 承载数值）', () => {
     render(<ConclusionCardNodeComp data={data({
-      archetype: 'hublist',
+      archetype: 'metric',
       items: [
-        { id: 'h', label: 'SCN 总指挥', slot: 'hub', hasDrill: false },
-        { id: 'i1', label: '甲状腺', slot: 'item', hasDrill: false },
+        { id: 'm1', label: '三星', slot: '10.3%', hasDrill: false },
+        { id: 'm2', label: '长鑫', slot: '32.8%', hasDrill: false },
       ],
     })} />);
-    expect(screen.getByText('枢纽')).toBeTruthy();
-    expect(screen.getByText('SCN 总指挥')).toBeTruthy();
-    expect(screen.getByText('甲状腺')).toBeTruthy();
+    expect(screen.getByText('指标卡')).toBeTruthy();
+    expect(screen.getByText('三星')).toBeTruthy();
+    expect(screen.getByText('10.3%')).toBeTruthy();
+    expect(screen.getByText('长鑫')).toBeTruthy();
+    expect(screen.getByText('32.8%')).toBeTruthy();
+  });
+
+  it('分类层级卡：父类 + 子类（名称：说明 拆分）', () => {
+    render(<ConclusionCardNodeComp data={data({
+      archetype: 'hierarchy',
+      items: [
+        { id: 'r', label: 'DRAM', slot: 'root', hasDrill: false },
+        { id: 'c1', label: 'HBM：高带宽内存', slot: 'child', hasDrill: false },
+      ],
+    })} />);
+    expect(screen.getByText('分类层级卡')).toBeTruthy();
+    expect(screen.getByText('DRAM')).toBeTruthy();
+    expect(screen.getByText('HBM')).toBeTruthy();
+    expect(screen.getByText('高带宽内存')).toBeTruthy();
   });
 
   it('问题→方案：问题块 + 方案步骤', () => {
@@ -80,6 +96,23 @@ describe('ConclusionCardNode', () => {
     expect(screen.getByText('方案')).toBeTruthy();
     expect(screen.getByText('忙脑袋')).toBeTruthy();
     expect(screen.getByText('复位节律')).toBeTruthy();
+  });
+
+  it('要点挂内联子卡（方案B 嵌套）：渲染子卡标题 + 版式标签 + 子要点', () => {
+    render(<ConclusionCardNodeComp data={data({
+      archetype: 'points',
+      items: [
+        { id: 'p1', label: '解决方案：4 周计划', slot: 'point', hasDrill: false,
+          subCard: { archetype: 'points', title: '4 周修复计划', items: [
+            { label: '重置神经系统', slot: 'point' },
+            { label: '优化睡眠', slot: 'point' },
+          ] } },
+        { id: 'p2', label: '最终目标', slot: 'point', hasDrill: false },
+      ],
+    })} />);
+    expect(screen.getByText('4 周修复计划')).toBeTruthy();
+    expect(screen.getByText('重置神经系统')).toBeTruthy();
+    expect(screen.getByText('优化睡眠')).toBeTruthy();
   });
 
   it('estimateCardSize：对比式更宽；要点数影响高度', () => {

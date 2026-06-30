@@ -19,5 +19,8 @@ export const RELATION_MODEL = 'deepseek-v4-pro';
 /** 关闭思考模式：不再产生隐藏推理 token（非思考模式下方可使用 temperature） */
 export const THINKING_OFF = { type: 'disabled' } as const;
 
+/** 开启思考模式：用于需要推理判断的环节（如多话题语义切分）。开思考后不可再传 temperature。 */
+export const THINKING_ON = { type: 'enabled' } as const;
+
 /** 抽取层 max_tokens：富节点 sections 更长，由 4096 上调留足空间 */
 export const EXTRACT_MAX_TOKENS = 8192;

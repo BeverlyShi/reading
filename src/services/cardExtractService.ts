@@ -18,8 +18,8 @@ import { getApiKey } from './translationService';
 import { parseJsonLoose } from './jsonParse';
 import type { BookContext } from './aiChatService';
 import { sanitizeSections } from './canvasService';
-import type { CanvasArchetype, NodeDetail, NodeRole } from './canvasService';
-import { EXTRACT_MODEL, THINKING_OFF, EXTRACT_MAX_TOKENS } from './deepseekModels';
+import type { CanvasArchetype, NodeDetail, NodeRole, NodeSubCard } from './canvasService';
+import { EXTRACT_MODEL, THINKING_OFF, THINKING_ON, EXTRACT_MAX_TOKENS } from './deepseekModels';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 
@@ -29,7 +29,7 @@ const QUESTION_MAX = 200;
 const MAX_ITEMS = 12;
 const MAX_CARDS = 8; // 多轮总结单次最多产出的卡数（护栏）
 
-const ARCHETYPES: CanvasArchetype[] = ['points', 'hublist', 'chain', 'contrast', 'unit', 'problem_solution'];
+const ARCHETYPES: CanvasArchetype[] = ['points', 'chain', 'contrast', 'unit', 'problem_solution', 'metric', 'hierarchy'];
 
 // ── 对外类型 ────────────────────────────────────────────────────────────────
 
@@ -38,7 +38,8 @@ export interface ExtractedCardNode {
   label: string;
   /** 卡内要点恒有 detail（卡片外壳）；sections 为下钻溯源，可空 */
   detail: NodeDetail;
-  /** 版式槽位：'point'|'left'|'right'|'hub'|'item'|'step'|'unit'|'problem'|'solution' 等；渲染层据此排布 */
+  /** 版式槽位：point|step|lhead|left|rhead|right|term|en|def|problem|solution|root|child；
+   *  metric 例外：slot 承载该指标的数值字符串（如 "32.8%"）。渲染层据此排布 */
   slot: string | null;
   /** 卡内阅读顺序（0 起） */
   orderIndex: number;
@@ -68,23 +69,27 @@ const CARD_RULES = `把这段内容总结成一张「结论卡」——结论先
 工作顺序（必须遵守）：
 1. 先想清楚：核心结论是什么？支撑它的要点/证据有哪些？
 2. 再判断结论的逻辑形状，从固定菜单选一个 archetype：
-   · points 要点式：一个论点 + 几条支撑（最通用）
-   · hublist 清单·枢纽式：一个中心概念 + 一组并列要素
-   · chain 链路式：因果链 / 流程 / 循环（有先后）
+   · points 要点式：一个论点 + 几条并列支撑（最通用）
+   · chain 链路式：因果 / 步骤 / 时间 / 发展（有先后）
    · contrast 对比式：A 与 B 两方对照
-   · unit 单元式：一个定义，或一个公式/关系式
-   · problem_solution 问题→方案：先点出问题，再给方案
+   · unit 单元式：一个概念的定义 / 公式 / 关系式
+   · problem_solution 问题→方案：先点出问题，再给对策
+   · metric 指标卡：一组关键数字（CAGR、占比、倍数、年限等）的对照
+   · hierarchy 分类层级卡：一个大类拆成几个子类（总分 / 归类）
 3. 形状不明显时一律回落 points；不要为了用花哨版式而硬套结构。
 4. 关系（对比/因果/反驳/依赖）用语言写进 item.text，不要画边、不要产生节点间关系。
 5. 尽量给每个要点配 drill：把它依据的原文片段 / 讨论原话放进去，供下钻溯源。
 
-各 archetype 的 item.slot 取值：
-· points → 每条 "point"
-· hublist → 中心要素 "hub"，其余 "item"
-· chain → 每一步 "step"（items 顺序即先后）
-· contrast → 左栏 "left"，右栏 "right"
-· unit → "unit"
-· problem_solution → 问题 "problem"，方案及其步骤 "solution"
+各 archetype 的 item 规则（text 为要点文本，slot 见下）：
+· points → 每条 slot "point"
+· chain → 每一步 slot "step"（items 顺序即先后）
+· contrast → 左栏标题 slot "lhead"、左栏要点 "left"；右栏标题 "rhead"、右栏要点 "right"
+· unit → 术语 slot "term"；英文/全称 "en"（可省）；释义 "def"
+· problem_solution → 问题 slot "problem"；方案逐条 "solution"
+· metric → 每条 text 放指标名称（如"长鑫"），slot 放该指标的数值字符串（如"32.8%"）
+· hierarchy → 父类一条 slot "root"；子类每条 slot "child"，text 用「子类名：一句话说明」
+
+嵌套子卡（可选，仅 points / chain 的要点）：若某个要点本身又是一组细化 / 步骤 / 对比，给它加 sub:{"topic":"子卡小标题","archetype":"版式","items":[{"text":"...","slot":"..."}]} —— sub 就是挂在这条要点下的一张子卡（自己的小标题 + 版式 + 子要点）。**子卡内不可再嵌套**（items 里不要再出现 sub）；其余版式的要点不要加 sub；没有真正的细化关系就别硬塞。
 
 drill（下钻溯源，可省略；只在确有依据时给）：
 · {"view":"points","items":["要点1","要点2"]}
@@ -120,9 +125,17 @@ const CARDS_RULES = `把下面这段【多轮讨论】总结成若干张「结�
 
 工作顺序：
 1. 先识别讨论涉及几个【独立话题】：同一话题的多轮合并成一张卡；不同话题分开；闲聊 / 无结论的不出卡。
-2. 每张卡：先抽结论 → 从菜单选 archetype（points/hublist/chain/contrast/unit/problem_solution，不明显回落 points）→ 列要点；关系写进 item.text、不画边；尽量给 drill 溯源。
+2. 每张卡：先抽结论 → 从菜单选 archetype（不明显回落 points）→ 列要点；关系写进 item.text、不画边；尽量给 drill 溯源。
+   archetype 菜单：points 要点式（论点+并列支撑）· chain 链路式（因果/步骤/时间/发展）· contrast 对比式（两方对照）· unit 单元式（概念定义/公式）· problem_solution 问题→方案 · metric 指标卡（一组关键数字对照）· hierarchy 分类层级卡（大类拆子类）。
 
-item.slot 取值：points→"point"；hublist→中心"hub"其余"item"；chain→"step"；contrast→"left"/"right"；unit→"unit"；problem_solution→"problem"/"solution"。
+item.slot 取值：
+· points→"point"；chain→"step"（顺序即先后）；problem_solution→问题"problem"、方案"solution"
+· contrast→左栏标题"lhead"/要点"left"，右栏标题"rhead"/要点"right"
+· unit→术语"term"、全称"en"(可省)、释义"def"
+· metric→每条 text 放指标名、slot 放数值字符串（如"32.8%"）
+· hierarchy→父类一条"root"，子类每条"child"（text 用「子类名：说明」）
+
+嵌套子卡（可选，仅 points/chain 的要点）：某个要点本身又是一组细化/步骤时，可给它加 sub:{"topic":"子卡标题","archetype":"版式","items":[{"text":"","slot":""}]}（挂在该要点下的一张子卡，一层，子卡内不可再加 sub）。没有真正的从属/细化关系就别加。
 drill（可省）：{"view":"points","items":[...]} / {"view":"list","items":[["名","说明"]]} / {"view":"quotes","items":[{"q":"原文"},{"g":"解读"}]} / {"view":"qa","items":[{"role":"user","text":""},{"role":"ai","text":""}]} / {"view":"chain","nodes":[...],"loop":""}
 
 返回格式（只返回这个 JSON 对象）：
@@ -143,7 +156,8 @@ ${transcript}`;
 // ── 容错解析 ────────────────────────────────────────────────────────────────
 
 interface RawDrill { view?: string; items?: unknown; nodes?: unknown; loop?: unknown }
-interface RawItem { text?: string; slot?: string; drill?: RawDrill }
+interface RawSub { topic?: string; archetype?: string; items?: { text?: string; slot?: string }[] }
+interface RawItem { text?: string; slot?: string; drill?: RawDrill; sub?: RawSub }
 interface RawCard { topic?: string; headline?: string; archetype?: string; items?: RawItem[] }
 interface RawCards { cards?: RawCard[] }
 
@@ -204,19 +218,34 @@ function drillToSections(drill: RawDrill | undefined): NodeDetail['sections'] {
   return sanitizeSections(built);
 }
 
-/** 槽位的角色映射：枢纽/单元/问题视为 concept（更突出），其余为 point */
+/** 槽位的角色映射：术语/问题/父类视为 concept（更突出），其余为 point */
 function roleForSlot(slot: string): NodeRole {
-  return slot === 'hub' || slot === 'unit' || slot === 'problem' ? 'concept' : 'point';
+  return slot === 'term' || slot === 'problem' || slot === 'root' ? 'concept' : 'point';
 }
 
 function defaultSlot(archetype: CanvasArchetype): string {
   switch (archetype) {
-    case 'hublist': return 'item';
     case 'chain': return 'step';
-    case 'unit': return 'unit';
+    case 'unit': return 'def';
     case 'problem_solution': return 'solution';
+    case 'hierarchy': return 'child';
+    case 'metric': return '';        // metric 的 slot 用于承载数值，缺省留空
     default: return 'point';
   }
+}
+
+/** BEV-285 阶段2：把要点的 sub 解析成内联子卡。仅 points/chain 的要点允许带；子卡内不再嵌套。 */
+function subFromRaw(raw: RawSub | undefined, parentArchetype: CanvasArchetype): NodeSubCard | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  if (parentArchetype !== 'points' && parentArchetype !== 'chain') return undefined;
+  const archetype: CanvasArchetype = ARCHETYPES.includes(raw.archetype as CanvasArchetype)
+    ? (raw.archetype as CanvasArchetype) : 'points';
+  const items = (raw.items ?? [])
+    .filter(it => trimmed(it?.text).length > 0)
+    .slice(0, MAX_ITEMS)
+    .map(it => ({ label: trimmed(it.text), slot: trimmed(it.slot) || null }));
+  if (items.length === 0) return undefined;
+  return { archetype, title: trimmed(raw.topic).slice(0, TITLE_MAX), items };
 }
 
 function normalizeCard(raw: RawCard): ExtractedCard {
@@ -235,7 +264,7 @@ function normalizeCard(raw: RawCard): ExtractedCard {
     return {
       id: crypto.randomUUID(),
       label: trimmed(it.text),
-      detail: { role: roleForSlot(slot), summary: '', sections: drillToSections(it.drill) },
+      detail: { role: roleForSlot(slot), summary: '', sections: drillToSections(it.drill), subCard: subFromRaw(it.sub, archetype) },
       slot,
       orderIndex: i,
     };
@@ -254,23 +283,27 @@ function normalizeCards(raw: RawCards): ExtractedCard[] {
 
 // ── 主流程 ────────────────────────────────────────────────────────────────────
 
-async function callModel(userPrompt: string): Promise<string> {
+async function callModel(userPrompt: string, opts: { think?: boolean } = {}): Promise<string> {
   const apiKey = await getApiKey();
   if (!apiKey) throw new Error('未配置 DeepSeek API Key，请在设置中填写。');
+
+  // 单卡（think=false）：关思考，token 预算全留给 JSON 正文、规避截断。
+  // 多话题切分（think=true）：开思考，让"有几个独立话题"的语义判断更准；开思考后不可传 temperature。
+  const body: Record<string, unknown> = {
+    model: EXTRACT_MODEL,
+    thinking: opts.think ? THINKING_ON : THINKING_OFF,
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: userPrompt },
+    ],
+    max_tokens: EXTRACT_MAX_TOKENS,
+  };
+  if (!opts.think) body.temperature = 0.1;
 
   const res = await appFetch(DEEPSEEK_API_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: EXTRACT_MODEL,
-      thinking: THINKING_OFF, // 关思考：token 预算全留给 JSON 正文，规避截断
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: userPrompt },
-      ],
-      temperature: 0.1,
-      max_tokens: EXTRACT_MAX_TOKENS,
-    }),
+    body: JSON.stringify(body),
   });
 
   if (!res.ok) {
@@ -304,6 +337,7 @@ export async function extractCard(
  * 范围由调用方圈定（上次总结之后的增量）；空话题 / 无结论的不出卡。
  */
 export async function extractCards(transcript: string, ctx: BookContext): Promise<ExtractedCard[]> {
-  const content = await callModel(buildCardsUserPrompt(transcript, ctx));
+  // 开思考：多话题语义切分是推理判断（"这段讨论有几个独立话题"），关思考易切粗。
+  const content = await callModel(buildCardsUserPrompt(transcript, ctx), { think: true });
   return normalizeCards(parseJsonLoose<RawCards>(content));
 }

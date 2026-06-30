@@ -138,6 +138,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const loadScope = useCanvasStore(s => s.loadScope);
   const updateClusterPosition = useCanvasStore(s => s.updateClusterPosition);
   const updateClusterTitle = useCanvasStore(s => s.updateClusterTitle);
+  const setClusterExpanded = useCanvasStore(s => s.setClusterExpanded);
   const formCluster = useCanvasStore(s => s.formCluster);
   const updateNodePosition = useCanvasStore(s => s.updateNodePosition);
   const removeCluster = useCanvasStore(s => s.removeCluster);
@@ -212,6 +213,12 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [drillNodeId, setDrillNodeId] = useState<string | null>(null); // BEV-285 阶段2：结论卡下钻抽屉
   const handleOpenDrill = useCallback((id: string) => setDrillNodeId(id), []);
+  // 结论卡折叠/展开（持久化，与上面节点级 handleToggleExpand 的临时态无关）：
+  // 读 store 当前 cardExpanded 取反 → 落库 + 触发岛重排。
+  const handleToggleCardExpand = useCallback((clusterId: string) => {
+    const cur = useCanvasStore.getState().clusters.find(c => c.id === clusterId)?.cardExpanded ?? false;
+    void setClusterExpanded(clusterId, !cur);
+  }, [setClusterExpanded]);
 
   // BEV-260 钻入式聚焦（纯前端、不落库——MVP）。
   //  focusClusterId = null → 概览：主题 → 多级簇，全是干净 pill，不渲大框、不画跨簇连线。
@@ -875,8 +882,17 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const cardSizeOf = useCallback((cid: string) => {
     const c = clusterById.get(cid);
     if (c?.archetype) {
-      const count = foldedNodes.filter(n => n.clusterId === cid).length;
-      return estimateCardSize(c.archetype, count);
+      const nodesOf = foldedNodes.filter(n => n.clusterId === cid);
+      const base = estimateCardSize(c.archetype, nodesOf.length, !!c.cardExpanded);
+      // BEV-285 阶段2：展开态下，带内联子卡的要点要额外预留高度（纯估算，不测量，避免回流）。
+      let extra = 0;
+      if (c.cardExpanded) {
+        for (const n of nodesOf) {
+          const sc = n.detail?.subCard;
+          if (sc) extra += 46 + sc.items.length * 34 + 12;
+        }
+      }
+      return { w: base.w, h: base.h + extra };
     }
     return { w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h };
   }, [clusterById, foldedNodes]);
@@ -1018,10 +1034,11 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           const cardItems = foldedNodes
             .filter(n => n.clusterId === c.id)
             .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))
-            .map(n => ({ id: n.id, label: n.label, slot: n.slot ?? null, hasDrill: (n.detail?.sections?.length ?? 0) > 0 }));
+            .map(n => ({ id: n.id, label: n.label, slot: n.slot ?? null, hasDrill: (n.detail?.sections?.length ?? 0) > 0, subCard: n.detail?.subCard ?? null }));
           const cardData: ConclusionCardData = {
             clusterId: c.id, title: c.title, headline: c.headline ?? null, archetype: c.archetype,
             items: cardItems, isSelected: selectedClusterId === c.id, isPlacing: pendingPlacementIds.has(c.id),
+            expanded: !!c.cardExpanded, onToggleExpand: handleToggleCardExpand,
             onOpenDrill: handleOpenDrill,
           };
           pills.push({
@@ -1202,7 +1219,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, handleOpenDrill, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, handleOpenDrill, handleToggleCardExpand, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
 
   // BEV-213：节点/簇的绝对中心表——给「空锚点」的边在渲染时按当前位置实时算朝向边
   //（提炼边/追问边/旧边都没显式锚点 → 自动贴相邻边；有锚点的手动/翻边边则忠实保留）。

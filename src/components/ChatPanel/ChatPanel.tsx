@@ -33,8 +33,9 @@ import { embedQuery, getSiliconflowKey } from '@/services/embeddingService';
 import { getCardExtractEnabled } from '@/services/bookService';
 import { reprOf, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
 import { placeCluster, islandNameUpgrade, type PlacementCluster, type PlacementIsland } from '@/services/canvasPlacementService';
+import { regroupIslands as regroupIslandsSvc } from '@/services/islandGroupingService';
 import { toast } from 'sonner';
-import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources, createIslandForCluster, assignClusterToIsland, setIslandTitleAuto } from '@/services/canvasService';
+import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources, createIslandForCluster, assignClusterToIsland, setIslandTitleAuto, loadSummarizedMessageIds } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { layoutCluster } from '@/components/ConversationCanvas/canvasLayout';
@@ -578,7 +579,9 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
 
   // BEV-277 落位判定：候选已乐观落地为顶级簇后，异步对「按岛分组的已有簇清单」做一次语义判定，
   // 四态各自落地——same_as 并入 / child_of 反挂 / parallel 进目标岛做兄弟 / independent 独立成新岛。
-  const placeCandidateCluster = useCallback(async (messageId: string, candidateId: string) => {
+  // siblingIds：与候选簇同一批生成的兄弟簇集合（多卡总结）。提取层已按话题做过语义切分，
+  // 同批兄弟是「语义互斥」的事实源，下游落位不得再把它们互相合并/去重——只与画布上已有的旧簇判重。
+  const placeCandidateCluster = useCallback(async (messageId: string, candidateId: string, siblingIds?: Set<string>) => {
     const reload = async () => { if (canvasScope) await loadScope(canvasScope); else await loadCanvas(book.id); };
     // 落岛锚点用镜头（与 regroupIslands / loadIslands 同口径），不能用簇锚——簇恒锚来源书（BEV-229），
     // 项目镜头下按簇锚会建出查不到的书锚岛。
@@ -596,9 +599,10 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     const cand = st.clusters.find(c => c.id === candidateId);
     if (!cand) return;
     const candRepr = reprOf(cand, st.nodes);
-    // 池 = 本范围其它顶层簇（含其当前所在岛）；岛清单供 prompt 分组 + 落位引用
+    // 池 = 本范围其它顶层簇（含其当前所在岛）；岛清单供 prompt 分组 + 落位引用。
+    // 排除同批兄弟簇：它们由提取层按话题切分而来、彼此语义互斥，不参与本簇的合并/去重判定。
     const pool: PlacementCluster[] = st.clusters
-      .filter(c => c.id !== candidateId && c.parentClusterId == null)
+      .filter(c => c.id !== candidateId && c.parentClusterId == null && !siblingIds?.has(c.id))
       .map(c => ({ repr: reprOf(c, st.nodes), islandId: c.islandId }));
     const islands: PlacementIsland[] = st.islands.map(i => ({ id: i.id, title: i.title }));
     const verdict = await placeCluster(candRepr, pool, islands);
@@ -692,14 +696,22 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
   }, [landingMessageId, bookCtx, landGraph, landCard, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster]);
 
   // BEV-285 阶段3/4：总结核心——按 mode 圈定 scope → 多卡 → 落地 + 逐张进岛。供头部按钮与 agent 工具共用。
+  // 持久「已总结边界」：当前对话里已作为某簇来源的 AI 消息 id。直接查 DB（不读画布 store）——
+  // store 异步加载，刚重进画布时为空，会让 since_last 误判全部未总结、再次总结整段。
+  const summarizedMsgIds = useCallback(async (): Promise<Set<string>> => {
+    const aiIds = messagesRef.current.filter(m => m.role === 'assistant').map(m => m.id);
+    return loadSummarizedMessageIds(aiIds);
+  }, []);
+
   const runSummarize = useCallback(async (mode: 'since_last' | 'all'): Promise<{ count: number; titles: string[] }> => {
     const all = messagesRef.current.filter(m => m.content.trim());
     let scope = all;
     if (mode === 'since_last') {
-      // 最后一条已提炼 AI 消息之后；都没提炼过 → 整段对话
+      // 边界用持久来源（查 DB）：最后一条「已作为某簇来源」的 AI 消息之后；都没总结过 → 整段对话。
+      const summarized = await summarizedMsgIds();
       let start = 0;
       for (let i = all.length - 1; i >= 0; i--) {
-        if (all[i].role === 'assistant' && extractedIds.has(all[i].id)) { start = i + 1; break; }
+        if (all[i].role === 'assistant' && summarized.has(all[i].id)) { start = i + 1; break; }
       }
       scope = all.slice(start);
     }
@@ -710,14 +722,20 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     const ids = await landCards(cards, scope);
     const anchorId = [...scope].reverse().find(m => m.role === 'assistant')?.id ?? scope[scope.length - 1].id;
     beginDedup();
+    const batch = new Set(ids); // 本批兄弟簇：落位时互相排除，只与画布既有旧簇判重
     for (const id of ids) { // 顺序执行，避免并发改 store 互相干扰
       markPlacing(id);
-      await placeCandidateCluster(anchorId, id).catch(e => console.warn('[ChatPanel] 落位判定失败:', e));
+      await placeCandidateCluster(anchorId, id, batch).catch(e => console.warn('[ChatPanel] 落位判定失败:', e));
       unmarkPlacing(id);
     }
     endDedup();
+    // 同批簇互不合并（各自独立成簇）后，按语义把它们整体分到岛——复用「整理」逻辑：
+    // 逻辑相关的簇归同一个岛、不相干的分开，且尊重用户 pin/改名过的岛。
+    const canvasScopeResolved: CanvasScope = canvasScope ?? { kind: 'book', id: book.id };
+    await regroupIslandsSvc(canvasScopeResolved).catch(e => console.warn('[ChatPanel] 总结后整体分岛失败:', e));
+    if (canvasScope) await loadScope(canvasScope); else await loadCanvas(book.id);
     return { count: ids.length, titles: cards.map(c => (c.title || c.headline).trim()).filter(Boolean) };
-  }, [extractedIds, bookCtx, landCards, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster]);
+  }, [summarizedMsgIds, bookCtx, landCards, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster, canvasScope, book.id, loadScope, loadCanvas]);
   runSummarizeRef.current = runSummarize;
 
   // 头部「总结讨论」按钮：总结「自上次以来」+ toast 提示
@@ -801,12 +819,13 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       const prev = prevUserEmbedRef.current;
       prevUserEmbedRef.current = emb;
       if (!prev) return; // 首条用户消息，无可比
+      const summarized = await summarizedMsgIds();
       const hasUnsummarized = messagesRef.current.some(
-        m => m.role === 'assistant' && m.content.trim() && !extractedIds.has(m.id),
+        m => m.role === 'assistant' && m.content.trim() && !summarized.has(m.id),
       );
       if (cosineSim(prev, emb) < TOPIC_SHIFT_SIM && hasUnsummarized) setSuggestSummary(true);
     } catch { /* 检测失败不影响主流程 */ }
-  }, [extractedIds]);
+  }, [summarizedMsgIds]);
 
   const handleSend = useCallback((text: string) => {
     void detectTopicShift(text);

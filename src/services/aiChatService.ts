@@ -137,7 +137,7 @@ export function defineTools(bookTitle: string): object[] {
             scope: {
               type: 'string',
               enum: ['since_last', 'all'],
-              description: '总结范围：since_last = 自上次总结以来的新讨论（默认）；all = 整段对话',
+              description: '总结范围：默认 since_last（只总结自上次总结以来的新讨论）。仅当用户明确表达「全部 / 所有 / 整段对话 / 重新总结所有内容」等意图时用 all——用户的显式要求优先于默认。',
             },
           },
           required: [],
