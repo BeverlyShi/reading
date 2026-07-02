@@ -2,16 +2,20 @@
  * ConclusionCardNode.tsx — BEV-285 / 阶段2：结论卡渲染（岛模式）。
  *
  * 一个 archetype != null 的簇在岛模式下渲成「一张结论卡」：结论先行(headline) + 按版式排布的要点。
- * BEV-294 / PR1 溯源简化：下钻抽屉（ConclusionDrillDrawer）退役——溯源收敛为展开态卡底一条
- * 统一「看原文」（卡级出处，走 cluster.sourceMessageId / 首要点的 node sources）。
- * 视觉用 app 的 --canvas-* 主题变量，与交互原型 prototype/结论卡-Node验证-v3.html 同款语言。
+ * BEV-294 / PR1 溯源简化：溯源收敛为展开态卡底一条统一「看原文」（卡级出处）。
+ * BEV-294 / PR6 编辑模式（原型方案 A）：卡头「✎」切换。阅读态维持 hover 追问；编辑态点文字就地改
+ * （Enter 提交 / Esc 取消）、hover 板块出「＋同级 / ＋子级(选版式) / 删除」、卡底「＋新板块」、
+ * 对比/指标叶子可加条目。嵌套矩阵即编辑约束：版式选择器只出合法选项（链路不套链路）。
+ * 编辑态为组件内 state（不落库）；内容变更经 data.onEdit* 回调落库。
+ * 仅容器版式（points/chain）的卡可编辑；遗留叶子成卡（对比/单元/指标等旧卡）只读。
  *
+ * 视觉用 app 的 --canvas-* 主题变量，与交互原型 prototype/结论卡-Node验证-v3.html 同款语言。
  * 旧「节点+边」图簇（archetype == null）不走这里，仍由 clusterTitleNode / clusterGroup 渲染。
  */
 
 import { memo, useState, type ReactNode } from 'react';
-import { ChevronDown, BookOpen, MessageCirclePlus } from 'lucide-react';
-import type { CanvasArchetype, NodeSubCard, SubCardItem } from '@/services/canvasService';
+import { ChevronDown, BookOpen, MessageCirclePlus, Pencil, Plus, X } from 'lucide-react';
+import type { CanvasArchetype, NodeOrigin, NodeSubCard, SubCardItem } from '@/services/canvasService';
 
 // ── 布局尺寸估算（喂给 islandLayout 的 boxSizeOf，保证卡不与邻居重叠）──
 const CARD_W = 340;
@@ -63,6 +67,19 @@ export interface ConclusionCardData {
   onReadOrigin?: (clusterId: string) => void;
   /** BEV-294 / PR4：追问（复用 BEV-132 锚点机制）。要点行 hover 按钮=要点级；卡头按钮=卡级（锚卡内首要点）。 */
   onAskFollowup?: (nodeId: string) => void;
+  // ── BEV-294 / PR6 编辑模式回调（全部提供才出「✎」）──
+  /** 就地改板块文字（落库并按 origin 记账：ai → user-edited）。 */
+  onEditSaveText?: (nodeId: string, label: string) => void;
+  /** 覆写板块的内联子卡（子级增删改都经此整体落库）；null = 删空子卡。 */
+  onEditSaveSubCard?: (nodeId: string, sub: NodeSubCard | null) => void;
+  /** 改一句话结论。 */
+  onEditSaveHeadline?: (clusterId: string, headline: string) => void;
+  /** 改卡主题标题。 */
+  onEditSaveTitle?: (clusterId: string, title: string) => void;
+  /** 插入板块：afterNodeId=null 追加到末尾（卡底「＋新板块」），否则插到该板块之后（＋同级）。 */
+  onAddSection?: (clusterId: string, afterNodeId: string | null, label: string) => void;
+  /** 删除板块（连其子卡）。 */
+  onDeleteSection?: (nodeId: string) => void;
 }
 
 const ARCH_LABEL: Record<CanvasArchetype, string> = {
@@ -77,76 +94,292 @@ function bySlot(items: CardItem[], slot: string): CardItem[] {
 const firstSlot = (items: CardItem[], slot: string): CardItem | undefined =>
   items.find(i => (i.slot ?? '') === slot);
 
+// ── BEV-294 / PR6 编辑基元 ──────────────────────────────────────────────────
+
+/** origin 记账：用户改过 AI 内容 → 'user-edited'；手加的保持 'user'。 */
+const editedOrigin = (prev: NodeOrigin | null | undefined): NodeOrigin =>
+  prev === 'user' ? 'user' : 'user-edited';
+
+/** 就地编辑文本：编辑态点击变输入框，Enter 提交、Esc 取消、失焦提交。非编辑态纯展示。 */
+function EditableText({ text, editing, onSave, className, placeholder }: {
+  text: string;
+  editing: boolean;
+  onSave: (next: string) => void;
+  className?: string;
+  placeholder?: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null); // null = 未进入输入态
+  if (!editing) return <span className={className}>{text}</span>;
+  if (draft === null) {
+    return (
+      <span
+        className={(className ?? '') + ' nodrag cursor-text rounded-sm px-0.5 -mx-0.5 hover:bg-[var(--canvas-accent-soft)]'}
+        title="点击编辑"
+        onPointerDown={e => e.stopPropagation()}
+        onClick={e => { e.stopPropagation(); setDraft(text); }}
+      >{text || placeholder || '（空）'}</span>
+    );
+  }
+  const commit = () => {
+    const v = draft.trim();
+    if (v && v !== text) onSave(v);
+    setDraft(null);
+  };
+  return (
+    <input
+      autoFocus
+      value={draft}
+      onChange={e => setDraft(e.target.value)}
+      onPointerDown={e => e.stopPropagation()}
+      onClick={e => e.stopPropagation()}
+      onKeyDown={e => {
+        e.stopPropagation();
+        if (e.key === 'Enter') commit();
+        if (e.key === 'Escape') setDraft(null);
+      }}
+      onBlur={commit}
+      className={(className ?? '') + ' nodrag w-full rounded-sm border border-[var(--canvas-accent)] bg-[var(--canvas-node)] px-1 py-0 outline-none'}
+    />
+  );
+}
+
+/** 编辑态 hover 操作条：＋同级 / ＋子级 / 删除（按能力显隐）。 */
+function EditOps({ onAddSibling, onAddChild, onDelete }: {
+  onAddSibling?: () => void;
+  onAddChild?: () => void;
+  onDelete?: () => void;
+}) {
+  const btn = 'nodrag flex-none rounded px-1 py-0.5 text-[9.5px] font-bold leading-none hover:bg-[var(--canvas-accent-soft)]';
+  return (
+    <span className="flex flex-none items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+      {onAddSibling && (
+        <button type="button" title="在下方加同级" className={btn + ' text-[var(--canvas-accent)]'}
+          onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onAddSibling(); }}>＋同级</button>
+      )}
+      {onAddChild && (
+        <button type="button" title="加子级" className={btn + ' text-[var(--canvas-accent)]'}
+          onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onAddChild(); }}>＋子级</button>
+      )}
+      {onDelete && (
+        <button type="button" title="删除" aria-label="删除" className={btn + ' text-red-400 hover:bg-red-50'}
+          onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onDelete(); }}>
+          <X className="h-3 w-3" />
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** 行内新增输入：Enter 提交（非空）、Esc/失焦取消。 */
+function InlineAdd({ placeholder, onSubmit, onCancel }: {
+  placeholder: string;
+  onSubmit: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const [val, setVal] = useState('');
+  return (
+    <input
+      autoFocus
+      value={val}
+      placeholder={placeholder}
+      onChange={e => setVal(e.target.value)}
+      onPointerDown={e => e.stopPropagation()}
+      onClick={e => e.stopPropagation()}
+      onKeyDown={e => {
+        e.stopPropagation();
+        if (e.key === 'Enter' && val.trim()) { onSubmit(val.trim()); setVal(''); }
+        if (e.key === 'Escape') onCancel();
+      }}
+      onBlur={onCancel}
+      className="nodrag my-1 w-full rounded-md border border-[var(--canvas-accent)] bg-[var(--canvas-node)] px-2 py-1 text-[12px] outline-none placeholder:text-[var(--canvas-sum)]"
+    />
+  );
+}
+
+/** 子级版式菜单（嵌套矩阵过滤：host 是 chain → 不出 chain）。 */
+const SUB_LAYOUT_OPTIONS: Array<{ key: CanvasArchetype; label: string }> = [
+  { key: 'points', label: '要点列表' },
+  { key: 'chain', label: '链路' },
+  { key: 'contrast', label: '对比' },
+  { key: 'metric', label: '指标' },
+  { key: 'unit', label: '术语' },
+];
+
+function LayoutPicker({ hostIsChain, onPick, onCancel }: {
+  hostIsChain: boolean;
+  onPick: (layout: CanvasArchetype) => void;
+  onCancel: () => void;
+}) {
+  const opts = SUB_LAYOUT_OPTIONS.filter(o => !(hostIsChain && o.key === 'chain'));
+  return (
+    <div className="nodrag my-1 flex flex-wrap items-center gap-1" onPointerDown={e => e.stopPropagation()}>
+      <span className="text-[10px] font-bold text-[var(--canvas-sum)]">子级版式：</span>
+      {opts.map(o => (
+        <button key={o.key} type="button"
+          className="rounded-full bg-[var(--canvas-accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--canvas-accent-title)] hover:opacity-80"
+          onClick={e => { e.stopPropagation(); onPick(o.key); }}>{o.label}</button>
+      ))}
+      <button type="button" className="rounded-full px-1.5 py-0.5 text-[10px] text-[var(--canvas-sum)] hover:bg-[var(--canvas-th)]"
+        onClick={e => { e.stopPropagation(); onCancel(); }}>取消</button>
+    </div>
+  );
+}
+
+/** 按版式生成子卡骨架（＋子级选版式后就地可改的占位条目，origin 均记 'user'）。 */
+function subCardSkeleton(layout: CanvasArchetype, firstText: string): NodeSubCard {
+  const u = (item: SubCardItem): SubCardItem => ({ ...item, origin: 'user' });
+  switch (layout) {
+    case 'contrast':
+      return { archetype: 'contrast', title: '', items: [
+        u({ label: '甲方', slot: null, role: 'lhead' }), u({ label: firstText, slot: null, role: 'left' }),
+        u({ label: '乙方', slot: null, role: 'rhead' }), u({ label: '（点击编辑）', slot: null, role: 'right' }),
+      ] };
+    case 'metric':
+      return { archetype: 'metric', title: '', items: [u({ label: firstText, slot: null, value: '—' })] };
+    case 'unit':
+      return { archetype: 'unit', title: '', items: [
+        u({ label: firstText, slot: null, role: 'term' }), u({ label: '（释义，点击编辑）', slot: null, role: 'def' }),
+      ] };
+    default: // points / chain
+      return { archetype: layout === 'chain' ? 'chain' : 'points', title: '', items: [u({ label: firstText, slot: null })] };
+  }
+}
+
 // ── 内联子卡（BEV-285 阶段2 / BEV-294 PR3 递归）：挂在某条要点下、缩进 + 左连线。
 //    渲染纪律：叶子版式（对比/指标/单元）原子块就地铺开；容器子级（第 3 层）折 pill 点击就地展开；
 //    pill 展开态 = 组件内 state（不落库不进 store，卡重挂载即复位，岛布局不感知）。──
 
 const roleOf = (s: SubCardItem): string => s.role ?? s.slot ?? '';
 
-/** 叶子小块：对比双栏 / 指标数值块 / 术语卡（原子，内部无更深结构）。 */
-function LeafBlock({ layout, items }: { layout: 'contrast' | 'metric' | 'unit'; items: SubCardItem[] }) {
+/** 子卡编辑通道：items 整体覆写，由上层写回 detail_json。 */
+interface SubEdit { onChange: (items: SubCardItem[]) => void }
+
+const patchAt = (items: SubCardItem[], i: number, patch: Partial<SubCardItem>): SubCardItem[] =>
+  items.map((s, j) => (j === i ? { ...s, ...patch } : s));
+const insertAfter = (items: SubCardItem[], i: number, item: SubCardItem): SubCardItem[] =>
+  [...items.slice(0, i + 1), item, ...items.slice(i + 1)];
+const removeAt = (items: SubCardItem[], i: number): SubCardItem[] => items.filter((_, j) => j !== i);
+
+/** 叶子小块：对比双栏 / 指标数值块 / 术语卡（原子，内部无更深结构）。编辑态可改文字；对比/指标可加条目。 */
+function LeafBlock({ layout, items, edit }: { layout: 'contrast' | 'metric' | 'unit'; items: SubCardItem[]; edit?: SubEdit }) {
+  const saveText = (i: number, label: string) =>
+    edit?.onChange(patchAt(items, i, { label, origin: editedOrigin(items[i].origin) }));
+  const addBtn = (label: string, onClick: () => void) => (
+    <button type="button"
+      className="nodrag rounded px-1 py-0.5 text-[9.5px] font-bold text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-soft)]"
+      onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onClick(); }}>{label}</button>
+  );
+
   if (layout === 'contrast') {
-    const g = (r: string) => items.filter(s => roleOf(s) === r);
-    const col = (head: SubCardItem | undefined, list: SubCardItem[], accent: boolean) => (
-      <div className={'flex-1 px-2.5 py-2 ' + (accent ? 'bg-[var(--canvas-accent-soft)]' : 'bg-[var(--canvas-th)]')}>
-        {head && <div className={'mb-1 text-[10.5px] font-bold ' + (accent ? 'text-[var(--canvas-accent-title)]' : 'text-[var(--canvas-sum)]')}>{head.label}</div>}
-        {list.map((s, i) => <div key={i} className="py-0.5 text-[11.5px] leading-snug text-[var(--canvas-body)]">{s.label}</div>)}
-      </div>
-    );
+    const g = (r: string) => items.map((s, i) => [s, i] as const).filter(([s]) => roleOf(s) === r);
+    const col = (side: 'left' | 'right', accent: boolean) => {
+      const head = g(side === 'left' ? 'lhead' : 'rhead')[0];
+      const list = g(side);
+      return (
+        <div className={'flex-1 px-2.5 py-2 ' + (accent ? 'bg-[var(--canvas-accent-soft)]' : 'bg-[var(--canvas-th)]')}>
+          {head && (
+            <div className={'mb-1 text-[10.5px] font-bold ' + (accent ? 'text-[var(--canvas-accent-title)]' : 'text-[var(--canvas-sum)]')}>
+              <EditableText text={head[0].label} editing={!!edit} onSave={v => saveText(head[1], v)} />
+            </div>
+          )}
+          {list.map(([s, i]) => (
+            <div key={i} className="group flex items-start gap-1 py-0.5 text-[11.5px] leading-snug text-[var(--canvas-body)]">
+              <span className="min-w-0 flex-1"><EditableText text={s.label} editing={!!edit} onSave={v => saveText(i, v)} /></span>
+              {edit && <EditOps onDelete={() => edit.onChange(removeAt(items, i))} />}
+            </div>
+          ))}
+          {edit && addBtn('＋条目', () => edit.onChange([...items, { label: '（点击编辑）', slot: null, role: side, origin: 'user' }]))}
+        </div>
+      );
+    };
     return (
       <div className="my-1 flex overflow-hidden rounded-[10px] border border-[var(--canvas-rule)]">
-        {col(g('lhead')[0], g('left'), false)}
-        {col(g('rhead')[0], g('right'), true)}
+        {col('left', false)}
+        {col('right', true)}
       </div>
     );
   }
   if (layout === 'metric') {
     return (
-      <div className="my-1 flex flex-wrap gap-1.5">
+      <div className="my-1 flex flex-wrap items-stretch gap-1.5">
         {items.map((s, i) => (
-          <div key={i} className="min-w-[72px] flex-1 rounded-[10px] border border-[var(--canvas-rule)] px-2 py-1.5 text-center">
-            <div className="text-[14px] font-bold text-[var(--canvas-accent-title)]">{s.value || s.slot || '—'}</div>
-            <div className="mt-0.5 text-[10px] leading-tight text-[var(--canvas-sum)]">{s.label}</div>
+          <div key={i} className="group relative min-w-[72px] flex-1 rounded-[10px] border border-[var(--canvas-rule)] px-2 py-1.5 text-center">
+            <div className="text-[14px] font-bold text-[var(--canvas-accent-title)]">
+              <EditableText text={s.value || s.slot || '—'} editing={!!edit}
+                onSave={v => edit?.onChange(patchAt(items, i, { value: v, origin: editedOrigin(s.origin) }))} />
+            </div>
+            <div className="mt-0.5 text-[10px] leading-tight text-[var(--canvas-sum)]">
+              <EditableText text={s.label} editing={!!edit} onSave={v => saveText(i, v)} />
+            </div>
+            {edit && items.length > 1 && (
+              <button type="button" aria-label="删除" title="删除条目"
+                className="nodrag absolute -right-1 -top-1 hidden rounded-full bg-red-50 p-0.5 text-red-400 group-hover:block"
+                onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); edit.onChange(removeAt(items, i)); }}>
+                <X className="h-2.5 w-2.5" />
+              </button>
+            )}
           </div>
         ))}
+        {edit && (
+          <button type="button" title="加指标"
+            className="nodrag min-w-[40px] rounded-[10px] border border-dashed border-[var(--canvas-rule)] px-2 text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-soft)]"
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => { e.stopPropagation(); edit.onChange([...items, { label: '指标', slot: null, value: '—', origin: 'user' }]); }}>
+            <Plus className="mx-auto h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
     );
   }
-  // unit：术语 + 原文 + 释义
-  const pick = (r: string) => items.find(s => roleOf(s) === r);
-  const term = pick('term') ?? items[0];
-  const en = pick('en');
-  const def = pick('def');
+  // unit：术语 + 原文 + 释义（结构固定，编辑态只改文字，不加条目）
+  const pickIdx = (r: string) => items.findIndex(s => roleOf(s) === r);
+  const termI = pickIdx('term') >= 0 ? pickIdx('term') : 0;
+  const enI = pickIdx('en');
+  const defI = pickIdx('def');
+  const term = items[termI];
   return (
     <div className="my-1 overflow-hidden rounded-[10px] border border-[var(--canvas-rule)]">
       <div className="bg-[var(--canvas-th)] px-2.5 py-1.5">
-        <span className="text-[12px] font-bold text-[var(--canvas-title,inherit)]">{term?.label}</span>
-        {en && <span className="ml-1.5 text-[10.5px] font-semibold text-[var(--canvas-sum)]">{en.label}</span>}
+        <span className="text-[12px] font-bold text-[var(--canvas-title,inherit)]">
+          {term && <EditableText text={term.label} editing={!!edit} onSave={v => saveText(termI, v)} />}
+        </span>
+        {enI >= 0 && <span className="ml-1.5 text-[10.5px] font-semibold text-[var(--canvas-sum)]">
+          <EditableText text={items[enI].label} editing={!!edit} onSave={v => saveText(enI, v)} />
+        </span>}
       </div>
-      {def && <div className="border-t border-[var(--canvas-rule)] px-2.5 py-1.5 text-[11.5px] leading-relaxed text-[var(--canvas-body)]">{def.label}</div>}
+      {defI >= 0 && (
+        <div className="border-t border-[var(--canvas-rule)] px-2.5 py-1.5 text-[11.5px] leading-relaxed text-[var(--canvas-body)]">
+          <EditableText text={items[defI].label} editing={!!edit} onSave={v => saveText(defI, v)} />
+        </div>
+      )}
     </div>
   );
 }
 
 /** 一组子级条目按容器版式（默认列表 / chain）排布；条目自己的 layout 决定其 children 怎么长。 */
-function SubItemsView({ items, layout, depth, open, toggle, path }: {
+function SubItemsView({ items, layout, depth, open, toggle, path, edit }: {
   items: SubCardItem[];
   layout: 'points' | 'chain';
   depth: number; // 相对卡面层级：子卡 items = 2；children = 3（折 pill）
   open: Set<string>;
   toggle: (key: string) => void;
   path: string;
+  edit?: SubEdit;
 }) {
+  const [addingAt, setAddingAt] = useState<number | null>(null);       // ＋同级：插到该 index 之后
+  const [addingChildAt, setAddingChildAt] = useState<number | null>(null); // ＋子级：给该条目加 children
   return (
     <div>
       {items.map((s, i) => {
         const key = `${path}.${i}`;
         const kidLayout = s.layout ?? 'points';
         const kids = s.children ?? [];
+        const kidsChange = (next: SubCardItem[]) =>
+          edit?.onChange(patchAt(items, i, { children: next.length > 0 ? next : undefined }));
         let sub: ReactNode = null;
         if (kids.length > 0) {
           if (kidLayout === 'contrast' || kidLayout === 'metric' || kidLayout === 'unit') {
-            sub = <LeafBlock layout={kidLayout} items={kids} />; // 叶子原子块：就地铺开，不折 pill
+            sub = <LeafBlock layout={kidLayout} items={kids} edit={edit ? { onChange: kidsChange } : undefined} />; // 叶子原子块：就地铺开，不折 pill
           } else if (depth >= 3) {
             sub = null; // 已到渲染底线（数据侧也不会更深）
           } else {
@@ -161,7 +394,8 @@ function SubItemsView({ items, layout, depth, open, toggle, path }: {
                 >{isOpen ? '收起 ▾' : `${kids.length} 节点 ▸`}</button>
                 {isOpen && (
                   <div className="ml-2 border-l-2 border-[var(--canvas-accent-soft)] pl-2">
-                    <SubItemsView items={kids} layout={kidLayout === 'chain' ? 'chain' : 'points'} depth={depth + 1} open={open} toggle={toggle} path={key} />
+                    <SubItemsView items={kids} layout={kidLayout === 'chain' ? 'chain' : 'points'} depth={depth + 1} open={open} toggle={toggle} path={key}
+                      edit={edit ? { onChange: kidsChange } : undefined} />
                     {kidLayout === 'chain' && s.loop && <LoopNote text={s.loop} small />}
                   </div>
                 )}
@@ -171,15 +405,41 @@ function SubItemsView({ items, layout, depth, open, toggle, path }: {
         }
         return (
           <div key={i} className={i > 0 ? 'border-t border-[var(--canvas-rule)]' : ''}>
-            <div className="flex items-start gap-2 py-1.5">
+            <div className="group flex items-start gap-2 py-1.5">
               {layout === 'chain'
                 ? <span className="mt-px flex h-[17px] w-[17px] flex-none items-center justify-center rounded-md bg-[var(--canvas-accent)] text-[10px] font-bold text-white">{i + 1}</span>
                 : <span className="mt-[7px] h-[4px] w-[4px] flex-none rounded-full bg-[var(--canvas-accent)]" />}
               <div className="min-w-0 flex-1">
-                <span className="text-[12px] leading-snug text-[var(--canvas-body)]">{s.label}</span>
+                <span className="text-[12px] leading-snug text-[var(--canvas-body)]">
+                  <EditableText text={s.label} editing={!!edit}
+                    onSave={v => edit?.onChange(patchAt(items, i, { label: v, origin: editedOrigin(s.origin) }))} />
+                </span>
                 {sub}
+                {edit && addingChildAt === i && (
+                  <InlineAdd placeholder="新子级内容，Enter 提交" onCancel={() => setAddingChildAt(null)}
+                    onSubmit={text => {
+                      // 第 3 层（孙级）为渲染底线：只允许纯条目、不再选版式
+                      kidsChange([...kids, { label: text, slot: null, origin: 'user' }]);
+                      setAddingChildAt(null);
+                    }} />
+                )}
               </div>
+              {edit && (
+                <EditOps
+                  onAddSibling={() => setAddingAt(i)}
+                  // 深度纪律：depth>=3（孙级）不能再挂子级；叶子子级由 LeafBlock 自己的＋条目负责
+                  onAddChild={depth < 3 && !(kidLayout === 'contrast' || kidLayout === 'metric' || kidLayout === 'unit') ? () => setAddingChildAt(i) : undefined}
+                  onDelete={() => edit.onChange(removeAt(items, i))}
+                />
+              )}
             </div>
+            {edit && addingAt === i && (
+              <InlineAdd placeholder="新条目内容，Enter 提交" onCancel={() => setAddingAt(null)}
+                onSubmit={text => {
+                  edit.onChange(insertAfter(items, i, { label: text, slot: null, origin: 'user' }));
+                  setAddingAt(null);
+                }} />
+            )}
           </div>
         );
       })}
@@ -187,21 +447,24 @@ function SubItemsView({ items, layout, depth, open, toggle, path }: {
   );
 }
 
-function SubCardView({ sub }: { sub: NodeSubCard }) {
+function SubCardView({ sub, edit }: { sub: NodeSubCard; edit?: { onChange: (next: NodeSubCard | null) => void } }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (key: string) => setOpen(prev => {
     const next = new Set(prev);
     if (next.has(key)) next.delete(key); else next.add(key);
     return next;
   });
+  const itemsEdit: SubEdit | undefined = edit
+    ? { onChange: items => edit.onChange(items.length > 0 ? { ...sub, items } : null) } // 删空 → 整个子卡摘除
+    : undefined;
   const isLeaf = sub.archetype === 'contrast' || sub.archetype === 'metric' || sub.archetype === 'unit';
   // BEV-294 Node 树契约：子卡不再有自己的 topic（title 为空）——无标题时不画头部条，
   // 子级直接以缩进 + 左连线内联铺开（对齐原型「板块展开区」的轻量观感）；有标题的存量子卡照旧。
   const body = (
     <>
       {isLeaf
-        ? <LeafBlock layout={sub.archetype as 'contrast' | 'metric' | 'unit'} items={sub.items} />
-        : <SubItemsView items={sub.items} layout={sub.archetype === 'chain' ? 'chain' : 'points'} depth={2} open={open} toggle={toggle} path="r" />}
+        ? <LeafBlock layout={sub.archetype as 'contrast' | 'metric' | 'unit'} items={sub.items} edit={itemsEdit} />
+        : <SubItemsView items={sub.items} layout={sub.archetype === 'chain' ? 'chain' : 'points'} depth={2} open={open} toggle={toggle} path="r" edit={itemsEdit} />}
       {sub.archetype === 'chain' && sub.loop && <LoopNote text={sub.loop} small />}
     </>
   );
@@ -248,29 +511,103 @@ function LoopNote({ text, small }: { text: string; small?: boolean }) {
   );
 }
 
-// ── 各版式正文（一卡 = 一种逻辑关系）。points / chain 的要点可挂一层内联子卡。──
-function CardBody({ data }: { data: ConclusionCardData }) {
-  const { archetype, items, onAskFollowup } = data;
+// ── 板块行（points/chain 共用，BEV-294 / PR6）：阅读态 hover 追问；编辑态就地改 + 操作条。──
+function SectionRow({ it, index, isChain, editing, data }: {
+  it: CardItem;
+  index: number;
+  isChain: boolean;
+  editing: boolean;
+  data: ConclusionCardData;
+}) {
+  const [adding, setAdding] = useState(false);       // ＋同级输入态
+  const [addingChild, setAddingChild] = useState<CanvasArchetype | 'pick' | null>(null); // ＋子级：先选版式再输入
+  const canEdit = editing && !!data.onEditSaveText && !!data.onEditSaveSubCard;
+  const subEdit = canEdit && data.onEditSaveSubCard
+    ? { onChange: (next: NodeSubCard | null) => data.onEditSaveSubCard!(it.id, next) }
+    : undefined;
+  return (
+    <div>
+      <div className={'group flex items-start gap-2.5 ' + (isChain ? 'rounded-[10px] border border-[var(--canvas-rule)] px-3 py-2.5' : 'py-2')}>
+        {isChain
+          ? <span className="flex h-5 w-5 flex-none items-center justify-center rounded-md bg-[var(--canvas-accent)] text-[11px] font-bold text-white">{index + 1}</span>
+          : <span className="mt-[7px] h-[5px] w-[5px] flex-none rounded-full bg-[var(--canvas-accent)]" />}
+        <span className={'min-w-0 flex-1 text-[12.5px] text-[var(--canvas-body)] ' + (isChain ? 'leading-snug' : 'leading-relaxed')}>
+          <EditableText text={it.label} editing={canEdit} onSave={v => data.onEditSaveText!(it.id, v)} />
+        </span>
+        {canEdit ? (
+          <EditOps
+            onAddSibling={data.onAddSection ? () => setAdding(true) : undefined}
+            onAddChild={() => setAddingChild(it.subCard ? (it.subCard.archetype as CanvasArchetype) : 'pick')}
+            onDelete={data.onDeleteSection && data.items.length > 1 ? () => data.onDeleteSection!(it.id) : undefined}
+          />
+        ) : (
+          <AskButton nodeId={it.id} onAsk={editing ? undefined : data.onAskFollowup} />
+        )}
+      </div>
+      {it.subCard && <SubCardView sub={it.subCard} edit={subEdit} />}
+      {canEdit && addingChild === 'pick' && (
+        // 无子卡的板块＋子级：先按嵌套矩阵选版式（整卡 chain → 子级不出 chain）
+        <div className="ml-[15px] pl-3.5">
+          <LayoutPicker hostIsChain={isChain} onPick={l => setAddingChild(l)} onCancel={() => setAddingChild(null)} />
+        </div>
+      )}
+      {canEdit && addingChild && addingChild !== 'pick' && (
+        <div className="ml-[15px] pl-3.5">
+          <InlineAdd placeholder="子级内容，Enter 提交" onCancel={() => setAddingChild(null)}
+            onSubmit={text => {
+              if (it.subCard) {
+                // 已有子卡 → 追加条目（叶子/容器统一走 items 尾插；叶子条目的 role 由 LeafBlock 编辑补）
+                data.onEditSaveSubCard!(it.id, { ...it.subCard, items: [...it.subCard.items, { label: text, slot: null, origin: 'user' }] });
+              } else {
+                data.onEditSaveSubCard!(it.id, subCardSkeleton(addingChild, text));
+              }
+              setAddingChild(null);
+            }} />
+        </div>
+      )}
+      {canEdit && adding && (
+        <InlineAdd placeholder="新板块内容，Enter 提交" onCancel={() => setAdding(false)}
+          onSubmit={text => { data.onAddSection!(data.clusterId, it.id, text); setAdding(false); }} />
+      )}
+    </div>
+  );
+}
 
-  // 链路式：编号块 + 向下箭头（有向序列：因果/步骤/时间/发展）；末尾可有回环说明
-  if (archetype === 'chain') {
+// ── 各版式正文（一卡 = 一种逻辑关系）。points / chain 的要点可挂一层内联子卡。──
+function CardBody({ data, editing }: { data: ConclusionCardData; editing: boolean }) {
+  const { archetype, items } = data;
+  const [addingTail, setAddingTail] = useState(false);
+
+  // 容器版式（points / chain）：板块行 + 可编辑；chain 多编号与 ↓ 连线、末尾回环
+  if (archetype === 'chain' || archetype === 'points') {
+    const isChain = archetype === 'chain';
     return (
-      <div className="flex flex-col px-4 pb-3.5">
+      <div className={isChain ? 'flex flex-col px-4 pb-3.5' : 'px-3.5 pb-3'}>
         {items.map((it, i) => (
-          <div key={it.id}>
-            <div className="group flex items-start gap-2.5 rounded-[10px] border border-[var(--canvas-rule)] px-3 py-2.5">
-              <span className="flex h-5 w-5 flex-none items-center justify-center rounded-md bg-[var(--canvas-accent)] text-[11px] font-bold text-white">{i + 1}</span>
-              <span className="flex-1 text-[12.5px] leading-snug text-[var(--canvas-body)]">{it.label}</span>
-              <AskButton nodeId={it.id} onAsk={onAskFollowup} />
-            </div>
-            {it.subCard && <SubCardView sub={it.subCard} />}
-            {i < items.length - 1 && <div className="py-[3px] text-center text-[14px] leading-none text-[var(--canvas-accent)]">↓</div>}
+          <div key={it.id} className={!isChain && i > 0 ? 'border-t border-[var(--canvas-rule)]' : ''}>
+            <SectionRow it={it} index={i} isChain={isChain} editing={editing} data={data} />
+            {isChain && i < items.length - 1 && <div className="py-[3px] text-center text-[14px] leading-none text-[var(--canvas-accent)]">↓</div>}
           </div>
         ))}
-        {data.loopNote && <LoopNote text={data.loopNote} />}
+        {isChain && data.loopNote && <LoopNote text={data.loopNote} />}
+        {editing && data.onAddSection && (
+          addingTail ? (
+            <InlineAdd placeholder={isChain ? '新步骤内容，Enter 提交' : '新板块内容，Enter 提交'} onCancel={() => setAddingTail(false)}
+              onSubmit={text => { data.onAddSection!(data.clusterId, null, text); setAddingTail(false); }} />
+          ) : (
+            <button type="button"
+              className="nodrag mt-1.5 flex w-full items-center justify-center gap-1 rounded-[10px] border border-dashed border-[var(--canvas-rule)] py-1.5 text-[11px] font-bold text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-soft)]"
+              onPointerDown={e => e.stopPropagation()}
+              onClick={e => { e.stopPropagation(); setAddingTail(true); }}>
+              <Plus className="h-3.5 w-3.5" />{isChain ? '新步骤' : '新板块'}
+            </button>
+          )
+        )}
       </div>
     );
   }
+
+  // ── 以下为只读遗留版式（叶子成卡 / PR2 退役版式）：不进编辑模式，照常渲染 ──
 
   // 对比式：双色双栏 + 表头 + 居中 VS
   if (archetype === 'contrast') {
@@ -383,38 +720,33 @@ function CardBody({ data }: { data: ConclusionCardData }) {
     );
   }
 
-  // points（默认）：圆点平行项 + 细分隔（无序号，强调"并列"）；要点可挂内联子卡
-  return (
-    <div className="px-3.5 pb-3">
-      {items.map((it, i) => (
-        <div key={it.id}>
-          <div className={'group flex items-start gap-2.5 py-2 ' + (i > 0 ? 'border-t border-[var(--canvas-rule)]' : '')}>
-            <span className="mt-[7px] h-[5px] w-[5px] flex-none rounded-full bg-[var(--canvas-accent)]" />
-            <span className="flex-1 text-[12.5px] leading-relaxed text-[var(--canvas-body)]">{it.label}</span>
-            <AskButton nodeId={it.id} onAsk={onAskFollowup} />
-          </div>
-          {it.subCard && <SubCardView sub={it.subCard} />}
-        </div>
-      ))}
-    </div>
-  );
+  return null; // 不可达：全部版式已覆盖
 }
 
 // ── 卡节点 ──
 export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }: { data: ConclusionCardData }) {
+  const [editing, setEditing] = useState(false);
+  // 仅容器版式可编辑，且编辑回调齐备（PR6）；遗留叶子成卡只读
+  const editable = (data.archetype === 'points' || data.archetype === 'chain')
+    && !!data.onEditSaveText && !!data.onEditSaveSubCard && !!data.onAddSection && !!data.onDeleteSection;
   return (
     <div
       className={
         'w-full overflow-hidden rounded-[16px] border bg-[var(--canvas-node)] shadow-md transition-shadow ' +
         (data.isSelected ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
-        (data.isPlacing ? ' opacity-60' : '')
+        (data.isPlacing ? ' opacity-60' : '') +
+        (editing ? ' ring-1 ring-[var(--canvas-accent)]' : '')
       }
     >
       <div className="flex items-center gap-2 px-3.5 pt-3">
         <span className="h-[7px] w-[7px] flex-none rounded-full bg-[var(--canvas-accent)]" />
-        <span className="flex-1 truncate text-[11.5px] font-semibold text-[var(--canvas-sum)]">{data.title || '未命名'}</span>
+        <span className="flex-1 truncate text-[11.5px] font-semibold text-[var(--canvas-sum)]">
+          {editing && data.onEditSaveTitle
+            ? <EditableText text={data.title ?? ''} editing placeholder="未命名" onSave={v => data.onEditSaveTitle!(data.clusterId, v)} />
+            : (data.title || '未命名')}
+        </span>
         <span className="flex-none rounded-md bg-[var(--canvas-accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--canvas-accent-title)]">{ARCH_LABEL[data.archetype]}</span>
-        {data.onAskFollowup && data.items.length > 0 && (
+        {!editing && data.onAskFollowup && data.items.length > 0 && (
           <button
             type="button"
             aria-label="追问整卡"
@@ -427,27 +759,43 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
             <MessageCirclePlus className="h-4 w-4" />
           </button>
         )}
+        {editable && data.expanded && (
+          <button
+            type="button"
+            aria-label={editing ? '完成编辑' : '编辑'}
+            title={editing ? '完成编辑' : '编辑这张卡'}
+            className={'nodrag flex-none rounded-md p-0.5 transition-colors hover:bg-[var(--canvas-accent-soft)] ' +
+              (editing ? 'bg-[var(--canvas-accent-soft)] text-[var(--canvas-accent)]' : 'text-[var(--canvas-sum)] hover:text-[var(--canvas-accent)]')}
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => { e.stopPropagation(); setEditing(v => !v); }}
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+        )}
         <button
           type="button"
           aria-label={data.expanded ? '收起' : '展开'}
           className="nodrag flex-none rounded-md p-0.5 text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-soft)] hover:text-[var(--canvas-accent)]"
           onPointerDown={e => e.stopPropagation()}
-          onClick={e => { e.stopPropagation(); data.onToggleExpand(data.clusterId); }}
+          // 收起同时退出编辑态（简单无歧义）
+          onClick={e => { e.stopPropagation(); if (data.expanded) setEditing(false); data.onToggleExpand(data.clusterId); }}
         >
           <ChevronDown className={'h-4 w-4 transition-transform ' + (data.expanded ? 'rotate-180' : '')} />
         </button>
       </div>
-      {data.headline && (
+      {(data.headline || editing) && (
         <div className="px-3.5 pb-2.5 pt-2 text-[14.5px] font-bold leading-snug text-[var(--canvas-body)]">
           <span className="mr-1.5 inline-block -translate-y-px rounded-md bg-[var(--canvas-accent)] px-1.5 py-0.5 align-middle text-[10px] font-bold text-white">结论</span>
-          {data.headline}
+          {editing && data.onEditSaveHeadline
+            ? <EditableText text={data.headline ?? ''} editing placeholder="（写一句话结论）" onSave={v => data.onEditSaveHeadline!(data.clusterId, v)} />
+            : data.headline}
         </div>
       )}
       {data.expanded && (
         <>
           <div className="mx-3.5 mb-1 h-px bg-[var(--canvas-rule)]" />
-          <CardBody data={data} />
-          {data.onReadOrigin && (
+          <CardBody data={data} editing={editing} />
+          {data.onReadOrigin && !editing && (
             <div className="mx-3.5 border-t border-dashed border-[var(--canvas-rule)] py-2">
               <button
                 type="button"

@@ -171,4 +171,177 @@ describe('ConclusionCardNode', () => {
     expect(estimateCardSize('contrast', 4).w).toBeGreaterThan(estimateCardSize('points', 4).w);
     expect(estimateCardSize('points', 6).h).toBeGreaterThan(estimateCardSize('points', 2).h);
   });
+
+  it('chain 回环说明（BEV-294）：卡级 loopNote 渲染在链条末尾', () => {
+    render(<ConclusionCardNodeComp data={data({
+      archetype: 'chain', loopNote: '需求增长反哺产能',
+      items: [{ id: 's1', label: '第一步', slot: 'step' }],
+    })} />);
+    expect(screen.getByText('需求增长反哺产能')).toBeTruthy();
+  });
+});
+
+// ── BEV-294 / PR6：编辑模式 ──────────────────────────────────────────────────
+function editableData(partial: Partial<ConclusionCardData>): ConclusionCardData {
+  return data({
+    onEditSaveText: vi.fn(), onEditSaveSubCard: vi.fn(),
+    onEditSaveHeadline: vi.fn(), onEditSaveTitle: vi.fn(),
+    onAddSection: vi.fn(), onDeleteSection: vi.fn(),
+    ...partial,
+  });
+}
+
+describe('ConclusionCardNode / 编辑模式（BEV-294 PR6）', () => {
+  const twoPoints = () => ([
+    { id: 'n1', label: '要点一', slot: 'point' },
+    { id: 'n2', label: '要点二', slot: 'point' },
+  ]);
+
+  it('容器版式出「✎」；遗留叶子成卡（contrast）不出', () => {
+    const { rerender } = render(<ConclusionCardNodeComp data={editableData({ items: twoPoints() })} />);
+    expect(screen.getByLabelText('编辑')).toBeTruthy();
+    rerender(<ConclusionCardNodeComp data={editableData({
+      archetype: 'contrast',
+      items: [{ id: 'l', label: '左', slot: 'left' }, { id: 'r', label: '右', slot: 'right' }],
+    })} />);
+    expect(screen.queryByLabelText('编辑')).toBeNull();
+  });
+
+  it('编辑回调不齐备（如策展模式）不出「✎」', () => {
+    render(<ConclusionCardNodeComp data={data({ items: twoPoints() })} />);
+    expect(screen.queryByLabelText('编辑')).toBeNull();
+  });
+
+  it('就地改板块文字：点文字 → 输入框 → Enter 提交回传', () => {
+    const d = editableData({ items: twoPoints() });
+    render(<ConclusionCardNodeComp data={d} />);
+    fireEvent.click(screen.getByLabelText('编辑'));
+    fireEvent.click(screen.getByText('要点一'));
+    const input = screen.getByDisplayValue('要点一');
+    fireEvent.change(input, { target: { value: '改过的要点' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(d.onEditSaveText).toHaveBeenCalledWith('n1', '改过的要点');
+  });
+
+  it('Esc 取消不回传；未改动不回传', () => {
+    const d = editableData({ items: twoPoints() });
+    render(<ConclusionCardNodeComp data={d} />);
+    fireEvent.click(screen.getByLabelText('编辑'));
+    fireEvent.click(screen.getByText('要点一'));
+    const input = screen.getByDisplayValue('要点一');
+    fireEvent.change(input, { target: { value: '临时' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(d.onEditSaveText).not.toHaveBeenCalled();
+  });
+
+  it('＋同级：输入 Enter → onAddSection(clusterId, 该板块 id, 文本)；卡底＋新板块 → afterNodeId=null', () => {
+    const d = editableData({ items: twoPoints() });
+    render(<ConclusionCardNodeComp data={d} />);
+    fireEvent.click(screen.getByLabelText('编辑'));
+    fireEvent.click(screen.getAllByTitle('在下方加同级')[0]);
+    const input = screen.getByPlaceholderText(/新板块内容/);
+    fireEvent.change(input, { target: { value: '插入的板块' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(d.onAddSection).toHaveBeenCalledWith('c1', 'n1', '插入的板块');
+
+    fireEvent.click(screen.getByText('新板块'));
+    const tail = screen.getByPlaceholderText(/新板块内容/);
+    fireEvent.change(tail, { target: { value: '尾部板块' } });
+    fireEvent.keyDown(tail, { key: 'Enter' });
+    expect(d.onAddSection).toHaveBeenCalledWith('c1', null, '尾部板块');
+  });
+
+  it('删除板块：回传 nodeId；只剩 1 个板块时不出删除按钮', () => {
+    const d = editableData({ items: twoPoints() });
+    const { rerender } = render(<ConclusionCardNodeComp data={d} />);
+    fireEvent.click(screen.getByLabelText('编辑'));
+    fireEvent.click(screen.getAllByTitle('删除')[0]);
+    expect(d.onDeleteSection).toHaveBeenCalledWith('n1');
+
+    // rerender 保留组件编辑态：换成单板块数据后，删除按钮应消失（卡至少留一条）
+    const single = editableData({ items: [{ id: 'n1', label: '独苗', slot: 'point' }] });
+    rerender(<ConclusionCardNodeComp data={single} />);
+    expect(screen.getByLabelText('完成编辑')).toBeTruthy();
+    expect(screen.queryByTitle('删除')).toBeNull();
+  });
+
+  it('＋子级（无子卡板块）：版式选择器按嵌套矩阵过滤——chain 卡不出链路选项', () => {
+    const d = editableData({
+      archetype: 'chain',
+      items: [{ id: 's1', label: '步骤一', slot: 'step' }, { id: 's2', label: '步骤二', slot: 'step' }],
+    });
+    render(<ConclusionCardNodeComp data={d} />);
+    fireEvent.click(screen.getByLabelText('编辑'));
+    fireEvent.click(screen.getAllByTitle('加子级')[0]);
+    expect(screen.getByText('要点列表')).toBeTruthy();
+    expect(screen.getByText('对比')).toBeTruthy();
+    expect(screen.queryByText('链路')).toBeNull(); // 链路不套链路
+    // 选版式 → 输入首条 → 回传骨架子卡
+    fireEvent.click(screen.getByText('要点列表'));
+    const input = screen.getByPlaceholderText(/子级内容/);
+    fireEvent.change(input, { target: { value: '第一条子级' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(d.onEditSaveSubCard).toHaveBeenCalledWith('s1', expect.objectContaining({
+      archetype: 'points',
+      items: [expect.objectContaining({ label: '第一条子级', origin: 'user' })],
+    }));
+  });
+
+  it('子级就地改文字：origin 记账 ai → user-edited', () => {
+    const d = editableData({
+      items: [{ id: 'n1', label: '板块', slot: 'point',
+        subCard: { archetype: 'points', title: '', items: [{ label: '子级甲', slot: null }] } }],
+    });
+    render(<ConclusionCardNodeComp data={d} />);
+    fireEvent.click(screen.getByLabelText('编辑'));
+    fireEvent.click(screen.getByText('子级甲'));
+    const input = screen.getByDisplayValue('子级甲');
+    fireEvent.change(input, { target: { value: '子级甲改' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(d.onEditSaveSubCard).toHaveBeenCalledWith('n1', expect.objectContaining({
+      items: [expect.objectContaining({ label: '子级甲改', origin: 'user-edited' })],
+    }));
+  });
+
+  it('子级删空 → onEditSaveSubCard(nodeId, null) 摘除子卡', () => {
+    const d = editableData({
+      items: [{ id: 'n1', label: '板块', slot: 'point',
+        subCard: { archetype: 'points', title: '', items: [{ label: '唯一子级', slot: null }] } }],
+    });
+    render(<ConclusionCardNodeComp data={d} />);
+    fireEvent.click(screen.getByLabelText('编辑'));
+    // 板块行 + 子级行都有删除；子级行的在后
+    const dels = screen.getAllByTitle('删除');
+    fireEvent.click(dels[dels.length - 1]);
+    expect(d.onEditSaveSubCard).toHaveBeenCalledWith('n1', null);
+  });
+
+  it('指标叶子加条目（＋按钮）：追加 origin=user 的条目', () => {
+    const d = editableData({
+      items: [{ id: 'n1', label: '板块', slot: 'point',
+        subCard: { archetype: 'metric', title: '', items: [{ label: 'A100', slot: null, value: '2 TB/s' }] } }],
+    });
+    render(<ConclusionCardNodeComp data={d} />);
+    fireEvent.click(screen.getByLabelText('编辑'));
+    fireEvent.click(screen.getByTitle('加指标'));
+    expect(d.onEditSaveSubCard).toHaveBeenCalledWith('n1', expect.objectContaining({
+      items: [expect.anything(), expect.objectContaining({ origin: 'user' })],
+    }));
+  });
+
+  it('编辑态隐藏追问与看原文；收起卡片自动退出编辑', () => {
+    const onAskFollowup = vi.fn();
+    const onReadOrigin = vi.fn();
+    const onToggleExpand = vi.fn();
+    const d = editableData({ items: twoPoints(), onAskFollowup, onReadOrigin, onToggleExpand });
+    render(<ConclusionCardNodeComp data={d} />);
+    expect(screen.getByLabelText('追问整卡')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('编辑'));
+    expect(screen.queryByLabelText('追问整卡')).toBeNull();
+    expect(screen.queryByText(/看原文/)).toBeNull();
+    // 收起 → 退出编辑（回到阅读态标记）
+    fireEvent.click(screen.getByLabelText('收起'));
+    expect(onToggleExpand).toHaveBeenCalledWith('c1');
+    expect(screen.getByLabelText('编辑')).toBeTruthy(); // ✎ 回到未激活态
+  });
 });

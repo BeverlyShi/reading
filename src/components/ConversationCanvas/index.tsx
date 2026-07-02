@@ -64,7 +64,7 @@ import {
   CLUSTER_PADDING, facingSide, type ClusterBox, type HandleSide,
 } from './canvasLayout';
 import { buildIslandLayout, type IslandInput } from './canvasIslands';
-import { REL_LABEL_CN, getClusterMergeImpact, getNodeSources, getScopeTitle, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type RelationshipType } from '@/services/canvasService';
+import { REL_LABEL_CN, getClusterMergeImpact, getNodeSources, getScopeTitle, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type NodeSubCard, type RelationshipType } from '@/services/canvasService';
 import type { Citation } from '@/services/aiChatService';
 import { findTranscriptMsByQuote } from '@/services/transcriptReadService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
@@ -381,6 +381,54 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))[0];
     if (first) void handleReadOrigin(first.id);
   }, [handleReadOrigin]);
+
+  // ── BEV-294 / PR6：结论卡编辑模式回调（就地改文字 / 子卡覆写 / 插删板块 / 改标题结论）。
+  //    origin 记账：用户改 AI 文字 → 'user-edited'；手加 → 'user'（写进 detail_json，零迁移）。──
+  const handleEditSaveText = useCallback((nodeId: string, label: string) => {
+    const st = useCanvasStore.getState();
+    const n = st.nodes.find(x => x.id === nodeId);
+    if (!n) return;
+    const base: NodeDetail = n.detail ?? { role: 'point', summary: '', sections: [] };
+    void st.updateNodeContent(nodeId, label, { ...base, origin: base.origin === 'user' ? 'user' : 'user-edited' });
+  }, []);
+
+  const handleEditSaveSubCard = useCallback((nodeId: string, sub: NodeSubCard | null) => {
+    const st = useCanvasStore.getState();
+    const n = st.nodes.find(x => x.id === nodeId);
+    if (!n) return;
+    const base: NodeDetail = n.detail ?? { role: 'point', summary: '', sections: [] };
+    const detail: NodeDetail = { ...base };
+    if (sub) detail.subCard = sub;
+    else delete detail.subCard; // 子级删空 → 摘除子卡键，板块退回纯文字行
+    void st.updateNodeContent(nodeId, n.label, detail);
+  }, []);
+
+  const handleEditSaveHeadline = useCallback((clusterId: string, headline: string) => {
+    void useCanvasStore.getState().updateClusterHeadline(clusterId, headline);
+  }, []);
+  const handleEditSaveTitle = useCallback((clusterId: string, title: string) => {
+    void updateClusterTitle(clusterId, title);
+  }, [updateClusterTitle]);
+
+  const handleAddSection = useCallback((clusterId: string, afterNodeId: string | null, label: string) => {
+    const st = useCanvasStore.getState();
+    const c = st.clusters.find(x => x.id === clusterId);
+    if (!c) return;
+    const sibs = st.nodes
+      .filter(n => n.clusterId === clusterId)
+      .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+    const at = afterNodeId ? sibs.findIndex(n => n.id === afterNodeId) + 1 : sibs.length;
+    // 后续板块 orderIndex 顺延（重编为连续序号，容错历史空洞）
+    const reorder = sibs.slice(at).map((n, i) => ({ id: n.id, orderIndex: at + 1 + i }));
+    const node: CanvasNode = {
+      id: crypto.randomUUID(), bookId: c.bookId, projectId: c.projectId, clusterId,
+      label, detail: { role: 'point', summary: '', sections: [], origin: 'user' },
+      slot: c.archetype === 'chain' ? 'step' : 'point', orderIndex: at,
+      nodeSource: 'user', derivedFromNodeId: null,
+      positionX: 0, positionY: 0, positionLocked: false, createdAt: Date.now(),
+    };
+    void st.insertCardSection(node, reorder);
+  }, []);
 
   // 选中态完全由本组件 state 驱动（不用 RF 内部选中，否则受控 nodes 重渲染会把它冲掉）
   // 点击对象分流：富节点 → 展开（卡片内 header 处理，此处不响应）；旧节点 → 节点卡片；
@@ -1053,6 +1101,12 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             expanded: !!c.cardExpanded, onToggleExpand: handleToggleCardExpand,
             onReadOrigin: handleCardReadOrigin,
             onAskFollowup: handleAskFollowup, // BEV-294 / PR4：复用 BEV-132 锚点追问（要点级 + 卡级）
+            // BEV-294 / PR6：编辑模式（策展模式下关闭，避免与合并/审阅操作打架）
+            ...(curateMode ? {} : {
+              onEditSaveText: handleEditSaveText, onEditSaveSubCard: handleEditSaveSubCard,
+              onEditSaveHeadline: handleEditSaveHeadline, onEditSaveTitle: handleEditSaveTitle,
+              onAddSection: handleAddSection, onDeleteSection: handleDeleteNodeById,
+            }),
           };
           pills.push({
             id: cluNodeId(c.id), type: 'conclusionCard', draggable: false, selectable: false,
@@ -1232,7 +1286,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, handleCardReadOrigin, handleToggleCardExpand, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, handleCardReadOrigin, handleToggleCardExpand, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
 
   // BEV-213：节点/簇的绝对中心表——给「空锚点」的边在渲染时按当前位置实时算朝向边
   //（提炼边/追问边/旧边都没显式锚点 → 自动贴相邻边；有锚点的手动/翻边边则忠实保留）。
