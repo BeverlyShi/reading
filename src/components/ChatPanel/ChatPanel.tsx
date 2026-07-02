@@ -32,7 +32,11 @@ import { extractCard, extractCards, type ExtractedCard } from '@/services/cardEx
 import { embedQuery, getSiliconflowKey } from '@/services/embeddingService';
 import { getCardExtractEnabled } from '@/services/bookService';
 import { reprOf, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
-import { placeCluster, islandNameUpgrade, type PlacementCluster, type PlacementIsland } from '@/services/canvasPlacementService';
+import { placeCluster, islandNameUpgrade, SAFE_INDEPENDENT, type PlacementCluster, type PlacementIsland, type PlacementVerdict } from '@/services/canvasPlacementService';
+import {
+  clusterEmbedText, embedAndStoreCluster, recallSimilarClusters,
+  RECALL_MIN_SIM, type ClusterEmbedSource,
+} from '@/services/clusterEmbeddingService';
 import { regroupIslands as regroupIslandsSvc } from '@/services/islandGroupingService';
 import { toast } from 'sonner';
 import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources, createIslandForCluster, assignClusterToIsland, setIslandTitleAuto, loadSummarizedMessageIds } from '@/services/canvasService';
@@ -601,13 +605,58 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     const cand = st.clusters.find(c => c.id === candidateId);
     if (!cand) return;
     const candRepr = reprOf(cand, st.nodes);
-    // 池 = 本范围其它顶层簇（含其当前所在岛）；岛清单供 prompt 分组 + 落位引用。
+    // 子簇的所属岛随顶层祖先（island_id 只落在顶层簇），召回/精判都用这个"有效岛"。
+    const effectiveIslandId = (c: (typeof st.clusters)[number]): string | null => {
+      let cur = c;
+      const seen = new Set<string>();
+      while (cur.parentClusterId && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        const parent = st.clusters.find(p => p.id === cur.parentClusterId);
+        if (!parent) break;
+        cur = parent;
+      }
+      return cur.islandId;
+    };
+    const parentTitleOf = (c: (typeof st.clusters)[number]): string | null =>
+      c.parentClusterId ? (st.clusters.find(p => p.id === c.parentClusterId)?.title ?? null) : null;
+    const embedSrcOf = (c: (typeof st.clusters)[number]): ClusterEmbedSource => ({
+      id: c.id, title: c.title, nodeLabels: reprOf(c, st.nodes).nodeLabels, parentTitle: parentTitleOf(c),
+    });
+
+    // 候选向量落库（fire-and-forget）：供后续新簇召回；失败由懒回填兜底。
+    const candSrc = embedSrcOf(cand);
+    void embedAndStoreCluster(candSrc);
+
+    // 池 = 本范围其它簇（含子簇——子簇也可作落位目标，BEV-295）；岛清单供 prompt 分组 + 落位引用。
     // 排除同批兄弟簇：它们由提取层按话题切分而来、彼此语义互斥，不参与本簇的合并/去重判定。
-    const pool: PlacementCluster[] = st.clusters
-      .filter(c => c.id !== candidateId && c.parentClusterId == null && !siblingIds?.has(c.id))
-      .map(c => ({ repr: reprOf(c, st.nodes), islandId: c.islandId }));
+    const fullPool: PlacementCluster[] = st.clusters
+      .filter(c => c.id !== candidateId && !siblingIds?.has(c.id))
+      .map(c => ({ repr: reprOf(c, st.nodes), islandId: effectiveIslandId(c) }));
     const islands: PlacementIsland[] = st.islands.map(i => ({ id: i.id, title: i.title }));
-    const verdict = await placeCluster(candRepr, pool, islands);
+
+    // 两阶段「召回 → 精判」（BEV-295）：向量召回 Top-K 缩池；最高相似度过低 → 短路 independent；
+    // 召回不可用（无 key / 失败）→ 退回全量精判，行为同旧版。
+    let verdict: PlacementVerdict | null = null;
+    let pool = fullPool;
+    const hits = await recallSimilarClusters(
+      clusterEmbedText(candSrc),
+      fullPool.map(c => {
+        const orig = st.clusters.find(x => x.id === c.repr.id)!;
+        return embedSrcOf(orig);
+      }),
+    );
+    if (hits !== null) {
+      if (hits.length === 0 || hits[0].score < RECALL_MIN_SIM) {
+        console.log(`%c[落位]%c 召回最高相似度 ${hits[0]?.score.toFixed(3) ?? '无'} < ${RECALL_MIN_SIM} → 短路 independent`,
+          'color:#0a7;font-weight:bold', 'color:inherit');
+        verdict = SAFE_INDEPENDENT;
+      } else {
+        const keep = new Set(hits.map(h => h.id));
+        pool = fullPool.filter(c => keep.has(c.repr.id));
+        console.log(`[落位] 召回缩池：${fullPool.length} → ${pool.length}（top=${hits[0].score.toFixed(3)}）`);
+      }
+    }
+    verdict = verdict ?? await placeCluster(candRepr, pool, islands);
 
     if (verdict.kind === 'independent') {
       // 全新话题 → 独立成新岛（簇标题兜底名）；记 createdIslandId 供撤销清理空岛。静默（与旧 independent 一致）。
@@ -637,6 +686,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     const tTitle = target.title?.trim() || '未命名';
     if (verdict.kind === 'child_of') {
       await reparentCluster(candidateId, target.id);
+      // 反挂后向量文本变化（拼上父簇标题），重嵌覆盖
+      void embedAndStoreCluster({ ...candSrc, parentTitle: target.title });
       console.log(`%c[落位编排]%c child_of → 「${tTitle}」的子簇`, 'color:#a60;font-weight:bold', 'color:inherit');
       await reload();
       toast(`已作为「${tTitle}」的子簇`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
