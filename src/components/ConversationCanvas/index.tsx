@@ -389,7 +389,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     const n = st.nodes.find(x => x.id === nodeId);
     if (!n) return;
     const base: NodeDetail = n.detail ?? { role: 'point', summary: '', sections: [] };
-    void st.updateNodeContent(nodeId, label, { ...base, origin: base.origin === 'user' ? 'user' : 'user-edited' });
+    st.updateNodeContent(nodeId, label, { ...base, origin: base.origin === 'user' ? 'user' : 'user-edited' })
+      .catch(err => console.error('[Canvas] 保存板块文字失败:', err));
   }, []);
 
   const handleEditSaveSubCard = useCallback((nodeId: string, sub: NodeSubCard | null) => {
@@ -400,11 +401,13 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     const detail: NodeDetail = { ...base };
     if (sub) detail.subCard = sub;
     else delete detail.subCard; // 子级删空 → 摘除子卡键，板块退回纯文字行
-    void st.updateNodeContent(nodeId, n.label, detail);
+    st.updateNodeContent(nodeId, n.label, detail)
+      .catch(err => console.error('[Canvas] 保存子卡失败:', err));
   }, []);
 
   const handleEditSaveHeadline = useCallback((clusterId: string, headline: string) => {
-    void useCanvasStore.getState().updateClusterHeadline(clusterId, headline);
+    useCanvasStore.getState().updateClusterHeadline(clusterId, headline)
+      .catch(err => console.error('[Canvas] 保存结论失败:', err));
   }, []);
   const handleEditSaveTitle = useCallback((clusterId: string, title: string) => {
     void updateClusterTitle(clusterId, title);
@@ -427,7 +430,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       nodeSource: 'user', derivedFromNodeId: null,
       positionX: 0, positionY: 0, positionLocked: false, createdAt: Date.now(),
     };
-    void st.insertCardSection(node, reorder);
+    st.insertCardSection(node, reorder)
+      .catch(err => console.error('[Canvas] 插入板块失败:', err));
   }, []);
 
   // 选中态完全由本组件 state 驱动（不用 RF 内部选中，否则受控 nodes 重渲染会把它冲掉）

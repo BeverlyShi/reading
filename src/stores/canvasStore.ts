@@ -346,9 +346,13 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   updateNodeContent: async (nodeId, label, detail) => {
     const scope = get().scope;
     const node = get().nodes.find(n => n.id === nodeId);
+    // BEV-294 / PR6：结论卡板块（所属簇 archetype 非空）不走 fork——卡是一个整体，
+    // 项目全景里编辑它就是改这张卡本身；fork 出的副本 clusterId=null 会让板块从卡上消失。
+    const isCardSection = !!node?.clusterId
+      && get().clusters.find(c => c.id === node.clusterId)?.archetype != null;
     // 议题1 派生（BEV-172）：项目镜头下编辑「引用节点」(book 锚) 的瞬间 = fork 为项目副本，编辑落到副本。
     // 书镜头、或已是项目副本/归纳节点(project 锚)，走常规改内容。
-    if (scope?.kind === 'project' && node && node.bookId != null) {
+    if (scope?.kind === 'project' && node && node.bookId != null && !isCardSection) {
       const copy = await svc.forkReferenceNode(scope.id, nodeId, label, detail);
       set(state => ({
         // 原引用节点在项目里被副本替换（原位）
@@ -379,8 +383,11 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   removeNode: async (nodeId) => {
     const scope = get().scope;
     const node = get().nodes.find(n => n.id === nodeId);
+    // BEV-294 / PR6：结论卡板块不走 exclude（同 updateNodeContent 的 fork 豁免）——直接物理删
+    const isCardSection = !!node?.clusterId
+      && get().clusters.find(c => c.id === node.clusterId)?.archetype != null;
     // 项目镜头删「引用节点」(book 锚) = exclude 项目内隐藏（原书不动、可撤销）；否则物理删节点+端点边
-    if (scope?.kind === 'project' && node && node.bookId != null) {
+    if (scope?.kind === 'project' && node && node.bookId != null && !isCardSection) {
       await svc.excludeReferenceNode(scope.id, nodeId);
     } else {
       await svc.deleteNode(nodeId);
