@@ -1133,7 +1133,9 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
   {
     // BEV-294：结论卡 Node 树契约。loop_note = 整卡 chain 版式的回环说明（循环因果），
     // 仅 archetype='chain' 的卡可能非空。纯追加式 ALTER，旧行为 null 不受影响。
-    version: 40,
+    // 注意：跳过 40 直接用 41——BEV-293 曾把 schema_version 推到 40 后回滚表结构而未回退版本号，
+    // 开发库里 version=40 已被占用，复用会被迁移器跳过（发生过一次线下事故，2026-07-01）。
+    version: 41,
     sql: `
       ALTER TABLE canvas_clusters ADD COLUMN loop_note TEXT;
     `,
