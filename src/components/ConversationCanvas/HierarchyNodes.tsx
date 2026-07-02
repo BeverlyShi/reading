@@ -39,37 +39,6 @@ function Chevron({ collapsed, className }: { collapsed: boolean; className?: str
   return <Icon className={'h-3 w-3 shrink-0 ' + (className ?? '')} />;
 }
 
-// ── 主题 ──────────────────────────────────────────────────────────────────────
-export interface TopicNodeData {
-  label: string;
-  collapsed: boolean;
-  sourceCount: number;
-  [key: string]: unknown;
-}
-export type TopicRFNode = Node<TopicNodeData, 'topicNode'>;
-
-function TopicNodeInner({ data }: NodeProps<TopicRFNode>) {
-  return (
-    <div
-      className="group relative flex h-full w-full cursor-pointer flex-col justify-center rounded-2xl px-4 py-3 text-white shadow-lg transition-shadow hover:shadow-xl"
-      style={{ background: 'linear-gradient(135deg, var(--canvas-accent), var(--canvas-accent-title))' }}
-    >
-      <div className="flex items-center gap-2">
-        <Chevron collapsed={data.collapsed} className="text-white/90" />
-        <span className="text-[9.5px] font-semibold uppercase tracking-wider text-white/80">主题 · 研究</span>
-      </div>
-      <div title={data.label} className="mt-0.5 line-clamp-2 pl-5 text-[16px] font-bold leading-tight">{data.label || '未命名主题'}</div>
-      {data.collapsed && (
-        <span className="mt-1.5 ml-5 inline-block w-fit rounded-full bg-white/20 px-2 py-0.5 text-[9.5px] font-bold">
-          {data.sourceCount} 个一级簇
-        </span>
-      )}
-      <TreeHandles />
-    </div>
-  );
-}
-export const TopicNodeComp = memo(TopicNodeInner, (a, b) => a.id === b.id && a.data === b.data);
-
 // ── 簇标题 ────────────────────────────────────────────────────────────────────
 export interface ClusterTitleNodeData {
   label: string;

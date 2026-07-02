@@ -51,7 +51,7 @@ function clusterTitle(c: CanvasCluster, nodes: CanvasNode[]): string {
  * 岛阅读序：已落位（坐标非 0,0）按 (y, x)；都未落位回退 createdAt；
  * 一方未落位 → 排在已落位之后（稳定，避免新岛插到前面）。
  */
-function islandOrder(a: CanvasIsland, b: CanvasIsland): number {
+export function islandOrder(a: CanvasIsland, b: CanvasIsland): number {
   const pa = a.positionX !== 0 || a.positionY !== 0;
   const pb = b.positionX !== 0 || b.positionY !== 0;
   if (pa && pb) return a.positionY - b.positionY || a.positionX - b.positionX;

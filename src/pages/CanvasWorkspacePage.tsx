@@ -65,6 +65,12 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   const [sidebarOpen, setSidebarOpen] = useState(true);
   // BEV-268：左栏「目录 ↔ 写作大纲」双 tab（仅主题镜头）。大纲是群岛结构的实时投影派生视图。
   const [leftTab, setLeftTab] = useState<'catalog' | 'outline'>('catalog');
+  // BEV-295：主题镜头下打开子话题详情时，左栏自动切到「大纲」（此时大纲收敛为该簇子树、承担面板导航）
+  //  并确保侧边栏可见。单书镜头无大纲，面板自渲子树兜底，不在此处理。
+  const detailClusterId = useCanvasStore(s => s.detailClusterId);
+  useEffect(() => {
+    if (detailClusterId && projectId) { setLeftTab('outline'); setSidebarOpen(true); }
+  }, [detailClusterId, projectId]);
   // 阅读面板：打开的书 id（null = 纯画布）。单书入口进入即打开（阶段二）
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId ?? null);
   // BEV-251 聚焦（取代 BEV-249 明暗）：聚焦某书 = 收起其他来源。null = 看全部。

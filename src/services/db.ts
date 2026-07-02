@@ -1140,6 +1140,43 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       ALTER TABLE canvas_clusters ADD COLUMN loop_note TEXT;
     `,
   },
+  {
+    // BEV-295：落位两阶段「召回 → 精判」+ same_as 整合重写 的数据层前置。
+    //  cluster_embeddings：簇向量表（仿 chunk_embeddings/kg_node_embeddings 口径，小端 float32 BLOB），
+    //    cluster_id 1:1 canvas_clusters，簇删除级联清理；无锚定过滤列——检索按调用方给定的簇 id 池过滤。
+    //  canvas_clusters.user_edited：headline/title 被用户编辑过（节点级已有 node_source/origin，这里补簇级）；
+    //    same_as 整合重写据此保护用户改动。
+    //  canvas_clusters.sort_key：岛内显式排序（parallel 插目标簇下方用）；null = 回退 created_at 旧序。
+    version: 42,
+    sql: `
+      CREATE TABLE IF NOT EXISTS cluster_embeddings (
+        cluster_id TEXT PRIMARY KEY,
+        embedding  BLOB    NOT NULL,
+        dim        INTEGER NOT NULL,
+        model      TEXT    NOT NULL,
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (cluster_id) REFERENCES canvas_clusters(id) ON DELETE CASCADE
+      );
+
+      ALTER TABLE canvas_clusters ADD COLUMN user_edited INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE canvas_clusters ADD COLUMN sort_key REAL;
+    `,
+  },
+  {
+    // BEV-295：same_as 整合重写的「总结边界」保护。候选簇被并入目标簇后随即删壳，
+    // 其 source_message_id 会从 canvas_clusters 消失 → since_last 边界回退、同段讨论被重复总结。
+    // 本表把被合并候选的来源消息转记到目标簇名下；loadSummarizedMessageIds 联合两处查询。
+    version: 43,
+    sql: `
+      CREATE TABLE IF NOT EXISTS cluster_merged_sources (
+        cluster_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (cluster_id, message_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_cluster_merged_sources_msg ON cluster_merged_sources(message_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

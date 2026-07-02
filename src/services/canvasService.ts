@@ -147,6 +147,10 @@ export interface CanvasCluster {
   cardExpanded?: boolean;
   /** BEV-294：整卡 chain 版式的回环说明（循环因果）；仅 archetype='chain' 可能非空。 */
   loopNote?: string | null;
+  /** BEV-295：headline/title 被用户编辑过（节点级另有 node_source/origin）。same_as 整合重写据此保护。 */
+  userEdited?: boolean;
+  /** BEV-295：岛内显式排序（parallel 插目标簇下方）；null = 回退 createdAt 旧序。 */
+  sortKey?: number | null;
   createdAt: number;
 }
 
@@ -245,6 +249,8 @@ interface ClusterRow {
   parent_cluster_id: string | null;
   island_id: string | null;
   card_expanded: number | null;
+  user_edited: number | null;
+  sort_key: number | null;
   loop_note: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
@@ -285,6 +291,8 @@ const toCluster = (r: ClusterRow): CanvasCluster => ({
   islandId: r.island_id,
   cardExpanded: !!r.card_expanded,
   loopNote: r.loop_note ?? null,
+  userEdited: !!r.user_edited,
+  sortKey: r.sort_key ?? null,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toIsland = (r: IslandRow): CanvasIsland => ({
@@ -942,7 +950,7 @@ export async function updateClusterTitle(clusterId: string, title: string): Prom
   const t = title.trim();
   await execWithRetry(
     db,
-    `UPDATE canvas_clusters SET title = ? WHERE id = ?`,
+    `UPDATE canvas_clusters SET title = ?, user_edited = 1 WHERE id = ?`,
     [t.length ? t : null, clusterId],
   );
 }
@@ -954,7 +962,7 @@ export async function updateClusterHeadline(clusterId: string, headline: string)
   const h = headline.trim();
   await execWithRetry(
     db,
-    `UPDATE canvas_clusters SET headline = ? WHERE id = ?`,
+    `UPDATE canvas_clusters SET headline = ?, user_edited = 1 WHERE id = ?`,
     [h.length ? h : null, clusterId],
   );
 }
@@ -970,10 +978,54 @@ export async function loadSummarizedMessageIds(messageIds: string[]): Promise<Se
   const ph = messageIds.map(() => '?').join(',');
   const rows = await db.select<{ source_message_id: string }[]>(
     `SELECT DISTINCT source_message_id FROM canvas_clusters
-      WHERE is_deleted = 0 AND source_message_id IS NOT NULL AND source_message_id IN (${ph})`,
-    messageIds,
+      WHERE is_deleted = 0 AND source_message_id IS NOT NULL AND source_message_id IN (${ph})
+     UNION
+     SELECT DISTINCT m.message_id AS source_message_id
+       FROM cluster_merged_sources m
+       JOIN canvas_clusters c ON c.id = m.cluster_id AND c.is_deleted = 0
+      WHERE m.message_id IN (${ph})`,
+    [...messageIds, ...messageIds],
   );
   return new Set(rows.map(r => r.source_message_id));
+}
+
+/**
+ * BEV-295：same_as 合并时把被删候选簇的来源消息转记到目标簇名下，保住 since_last 总结边界。
+ * 幂等（主键去重）；目标簇删除时由 deleteCluster 显式清理。
+ */
+export async function recordMergedSourceMessage(clusterId: string, messageId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `INSERT OR IGNORE INTO cluster_merged_sources (cluster_id, message_id, created_at) VALUES (?, ?, ?)`,
+    [clusterId, messageId, Date.now()],
+  );
+}
+
+/**
+ * BEV-295：整合重写落库（AI 路径专用）——更新卡面字段但【不置 user_edited】。
+ * title/headline 传 undefined = 保留原值（目标簇被用户编辑过时的保护路径）。
+ */
+export async function updateClusterCardAuto(
+  clusterId: string,
+  card: { title?: string; headline?: string; archetype: CanvasArchetype; loopNote: string | null },
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const sets: string[] = ['archetype = ?', 'loop_note = ?'];
+  const args: unknown[] = [card.archetype, card.loopNote];
+  if (card.title !== undefined) { sets.push('title = ?'); args.push(card.title.trim() || null); }
+  if (card.headline !== undefined) { sets.push('headline = ?'); args.push(card.headline.trim() || null); }
+  args.push(clusterId);
+  await execWithRetry(db, `UPDATE canvas_clusters SET ${sets.join(', ')} WHERE id = ?`, args);
+}
+
+/** BEV-295：岛内显式排序键（parallel 插目标簇下方）。null 回退 createdAt 旧序。 */
+export async function updateClusterSortKey(clusterId: string, sortKey: number): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, `UPDATE canvas_clusters SET sort_key = ? WHERE id = ?`, [sortKey, clusterId]);
 }
 
 /** 结论卡折叠态落库（岛模式原地展开/收起）：true=展开 / false=折叠。 */
@@ -1310,6 +1362,9 @@ export async function deleteCluster(clusterId: string): Promise<void> {
     [clusterId, clusterId],
   );
   await execWithRetry(db, `DELETE FROM canvas_nodes WHERE cluster_id = ?`, [clusterId]);
+  // BEV-295：簇向量与合并来源转记不依赖 FK 级联，显式清理
+  await execWithRetry(db, `DELETE FROM cluster_embeddings WHERE cluster_id = ?`, [clusterId]);
+  await execWithRetry(db, `DELETE FROM cluster_merged_sources WHERE cluster_id = ?`, [clusterId]);
   await execWithRetry(db, `DELETE FROM canvas_clusters WHERE id = ?`, [clusterId]);
   for (const g of grpRows) await normalizeGroup(db, g.merge_group_id);
 }

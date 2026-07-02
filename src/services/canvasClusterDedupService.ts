@@ -20,9 +20,11 @@ import { EXTRACT_MODEL, THINKING_OFF } from './deepseekModels';
 import { isTauri } from './env';
 import {
   mergeNodes, updateNodeCluster, deleteCluster, updateClusterParent, loadClusterNodes,
-  type CanvasCluster, type CanvasNode,
+  insertNode, deleteNode, updateNodeOrderIndexes, updateClusterCardAuto, recordMergedSourceMessage,
+  type CanvasCluster, type CanvasNode, type SubCardItem,
 } from './canvasService';
 import { judgeDuplicate, normalizeLabel, type JudgeResult } from './canvasDedupService';
+import { mergeCards, type ExtractedCard } from './cardExtractService';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 
@@ -177,37 +179,134 @@ export async function planLocalDedup(
   return plans;
 }
 
-// ── 落地（DB 操作，仅 Tauri）──────────────────────────────────────────────────
-export interface ClusterDedupDeps {
-  /** 可注入判定（测试打桩）；缺省走真实模型 judgeDuplicate */
-  judge?: (primary: CanvasNode, candidate: CanvasNode) => Promise<JudgeResult>;
+// ── 卡片文本渲染（整合重写的模型输入，纯函数）─────────────────────────────────
+
+function renderSubItems(items: SubCardItem[], indent: string, out: string[]): void {
+  for (const it of items) {
+    const value = it.value ? ` = ${it.value}` : '';
+    const role = it.role ? ` [${it.role}]` : '';
+    out.push(`${indent}- ${it.label}${value}${role}`);
+    if (it.children?.length) renderSubItems(it.children, indent + '  ', out);
+  }
 }
 
+/** 把一张卡（簇 + 板块节点）渲染成整合重写的输入文本：标题/结论/版式 + 板块树。 */
+export function renderClusterCardText(cluster: CanvasCluster, nodes: CanvasNode[]): string {
+  const out: string[] = [
+    `主题：${cluster.title?.trim() || '(未命名)'}`,
+    `结论：${cluster.headline?.trim() || '(无)'}`,
+  ];
+  if (cluster.archetype === 'chain') out.push(`版式：chain（有序步骤）${cluster.loopNote ? ` 回环：${cluster.loopNote}` : ''}`);
+  out.push('板块：');
+  const sorted = [...nodes].sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+  for (const n of sorted) {
+    out.push(`- ${n.label}`);
+    const sub = n.detail?.subCard;
+    if (sub) {
+      if (sub.archetype !== 'points') out.push(`  (子级版式：${sub.archetype}${sub.loop ? `，回环：${sub.loop}` : ''})`);
+      renderSubItems(sub.items, '  ', out);
+    }
+  }
+  return out.join('\n');
+}
+
+// ── 落地（DB 操作，仅 Tauri）──────────────────────────────────────────────────
+export interface ClusterDedupDeps {
+  /** 可注入判定（测试打桩）；缺省走真实模型 judgeDuplicate。仅拼接兜底路径使用。 */
+  judge?: (primary: CanvasNode, candidate: CanvasNode) => Promise<JudgeResult>;
+  /** 可注入整合重写（测试打桩）；缺省走真实模型 mergeCards */
+  rewrite?: (existingText: string, incomingText: string) => Promise<ExtractedCard>;
+}
+
+/** 用户痕迹节点（origin/nodeSource）与内容节点不进重写范围，整合后原样保留。 */
+const isProtectedNode = (n: CanvasNode): boolean =>
+  n.nodeType === 'content'
+  || n.nodeSource === 'user'
+  || n.detail?.origin === 'user'
+  || n.detail?.origin === 'user-edited';
+
 /**
- * same_as 落地：把候选簇并入 target。
- *  1) 候选节点改挂 target（位置先沿用，落库后由布局重排）。
- *  2) 局部去重：在合并后的 target 池里对「原候选节点」判重并 mergeNodes。
- *  3) 删候选空壳簇。
- * 幂等由 planLocalDedup 保证；候选簇删除后再次调用自然 no-op（候选已不存在）。
+ * same_as 落地（BEV-295 整合重写）：把候选簇并入 target。
+ *
+ * 主路径「整合重写」：两卡完整内容一次 LLM 调用重写成一张消化过的卡 →
+ *   1) 卡面字段落 target（title/headline 在 target.userEdited 时保留原值，不覆盖用户改动）；
+ *   2) target 的 AI 板块删除、重写板块插入；用户痕迹板块 / 内容节点原样保留、顺延排在末尾；
+ *   3) 候选来源消息转记 target（保总结边界），删候选簇。
+ *
+ * 兜底路径「拼接合并」（重写失败 / 空卡）：候选节点改挂 + planLocalDedup 两两判重软合并，
+ * 行为与 BEV-261 旧版一致。两条路径最后都删候选、转记来源。
  */
 export async function mergeClusterInto(
-  targetClusterId: string,
-  candidateClusterId: string,
+  target: CanvasCluster,
+  candidate: CanvasCluster,
   deps: ClusterDedupDeps = {},
 ): Promise<void> {
   if (!isTauri()) return;
-  const judge = deps.judge ?? judgeDuplicate;
-  const candidateNodes = await loadClusterNodes(candidateClusterId);
-  for (const n of candidateNodes) {
-    await updateNodeCluster(n.id, targetClusterId, n.positionX, n.positionY, false);
+  const targetNodes = await loadClusterNodes(target.id);
+  const candidateNodes = await loadClusterNodes(candidate.id);
+
+  const preserved = targetNodes.filter(isProtectedNode);
+  const rewritable = targetNodes.filter(n => !isProtectedNode(n));
+
+  const rewrite = deps.rewrite ?? mergeCards;
+  try {
+    const card = await rewrite(
+      renderClusterCardText(target, rewritable),
+      renderClusterCardText(candidate, candidateNodes),
+    );
+    if (card.nodes.length === 0) throw new Error('整合结果为空卡');
+
+    await updateClusterCardAuto(target.id, {
+      title: target.userEdited ? undefined : (card.title || undefined),
+      headline: target.userEdited ? undefined : (card.headline || undefined),
+      archetype: card.archetype,
+      loopNote: card.loop ?? null,
+    });
+    for (const n of rewritable) await deleteNode(n.id);
+    let idx = 0;
+    for (const en of card.nodes) {
+      await insertNode({
+        id: en.id,
+        bookId: target.bookId,
+        projectId: target.projectId,
+        clusterId: target.id,
+        label: en.label,
+        detail: en.detail,
+        slot: en.slot,
+        orderIndex: idx++,
+        nodeSource: 'ai',
+        derivedFromNodeId: null,
+        positionX: 0,
+        positionY: 0,
+        positionLocked: false,
+        createdAt: Date.now(),
+      });
+    }
+    if (preserved.length > 0) {
+      await updateNodeOrderIndexes(preserved.map(n => ({ id: n.id, orderIndex: idx++ })));
+    }
+    console.log(`%c[cluster-merge]%c 整合重写 → 「${card.title}」 · ${card.nodes.length} 板块 · 保留用户板块 ${preserved.length}`,
+      'color:#0a7;font-weight:bold', 'color:inherit');
+  } catch (e) {
+    // 兜底：拼接合并（旧 BEV-261 行为）——绝不让 same_as 落地失败
+    console.warn('[cluster-merge] 整合重写失败，退回拼接合并:', e);
+    const judge = deps.judge ?? judgeDuplicate;
+    for (const n of candidateNodes) {
+      await updateNodeCluster(n.id, target.id, n.positionX, n.positionY, false);
+    }
+    const movedIds = new Set(candidateNodes.map(n => n.id));
+    const merged = await loadClusterNodes(target.id);
+    const moved = merged.filter(n => movedIds.has(n.id));
+    const existing = merged.filter(n => !movedIds.has(n.id));
+    const plans = await planLocalDedup(moved, existing, judge);
+    for (const p of plans) await mergeNodes(p.primaryId, [p.secondaryId]);
   }
-  const movedIds = new Set(candidateNodes.map(n => n.id));
-  const merged = await loadClusterNodes(targetClusterId);
-  const moved = merged.filter(n => movedIds.has(n.id));
-  const existing = merged.filter(n => !movedIds.has(n.id));
-  const plans = await planLocalDedup(moved, existing, judge);
-  for (const p of plans) await mergeNodes(p.primaryId, [p.secondaryId]);
-  await deleteCluster(candidateClusterId);
+
+  if (candidate.sourceMessageId) {
+    await recordMergedSourceMessage(target.id, candidate.sourceMessageId).catch(e =>
+      console.warn('[cluster-merge] 来源转记失败（总结边界可能回退）:', e));
+  }
+  await deleteCluster(candidate.id);
 }
 
 /** child_of 落地 / 反挂：改簇父簇。null = 一级。 */

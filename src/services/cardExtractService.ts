@@ -144,6 +144,39 @@ function buildCardsUserPrompt(transcript: string, ctx: BookContext): string {
   return `${buildHeader(ctx)}\n\n━━ 多轮讨论 ━━\n${transcript}`;
 }
 
+// BEV-295：same_as 整合重写——两张同话题卡 → 一张消化过的整合卡（替代旧节点两两判重拼接）。
+// 输出契约与单卡完全一致（复用 normalizeCard 解析）。
+const MERGE_SYSTEM_PROMPT = `你是一个「结论卡」整合器。给定同一话题的两张结构化结论卡（已有卡 + 新卡），把它们整合重写成一张卡，只输出 JSON，不要任何其它文字或 markdown 代码块。
+
+整合要求：
+- topic 与 headline 重新提炼，吸收两张卡的共同结论；新卡若有更新/更深的洞察，headline 必须体现。
+- 板块做真正的归纳整合：内容重复的合并成一条；部分重叠的归纳到同一板块下；互补的并列保留。
+- 忠实两卡原文：不得编造两卡都没有的数据或结论；两卡冲突时并列呈现、不擅自裁决。
+- 输出格式与下述单卡契约一致。
+
+输出格式：
+{
+  "topic": "卡片主题（≤15字）",
+  "headline": "一句话结论（≤40字，有信息量的完整判断）",
+  "layout": "chain",           // 可选：整卡版式。只允许 "chain"；不写 = 默认要点板块
+  "loop": "回环说明",           // 可选：仅整卡 chain 且存在循环因果时
+  "children": [ Node, ... ]   // 2~5 个板块
+}
+
+Node = { "text": "一句话", "layout": "contrast"|"chain"|"metric"|"unit"（可选）, "children": [Node,...]（可选）, "loop": "回环说明"（可选，仅 chain）, "role": "..."（仅叶子内部） }
+
+版式说明（只有 4 种具名版式，其余一律用默认要点列表）：
+1. 默认（不写 layout）：一句话 + 并列子节点，可递归嵌套。
+2. chain 链路式：children 为有序步骤；可选 loop 表示循环因果。
+3. contrast 对比式（叶子）：children 的 role 依次为 "lhead"/"left"/"rhead"/"right"。
+4. metric 指标卡（叶子）：children 每项 { "text": "指标说明", "value": "数值字符串" }。
+5. unit 单元式（叶子，术语卡）：children 的 role 为 "term"/"en"/"def"。
+
+硬性规则：
+- 嵌套矩阵：默认要点可嵌任意版式；chain 的步骤可嵌默认/contrast/metric/unit，【禁止 chain 套 chain】；contrast/metric/unit 是叶子，其 children 只能是纯条目，【不得再带 layout 或 children】。
+- 深度 ≤ 3 层（板块 → 子级 → 孙级），每层 children ≤ 12 条。
+- 只输出合法 JSON。`;
+
 // ── 容错解析（Node 树 → 落库结构；嵌套矩阵校验对齐原型 evalNormalize：静默降级、永不抛错）──
 
 interface RawNode { text?: string; layout?: string; children?: RawNode[]; loop?: string; role?: string; value?: string }
@@ -325,4 +358,15 @@ export async function extractCards(transcript: string, ctx: BookContext): Promis
   // 开思考：多话题语义切分是推理判断（"这段讨论有几个独立话题"），关思考易切粗。
   const content = await callModel(CARDS_SYSTEM_PROMPT, buildCardsUserPrompt(transcript, ctx), { think: true });
   return normalizeCards(parseJsonLoose<RawCards>(content));
+}
+
+/**
+ * BEV-295 same_as 整合重写：两张同话题卡的文本 → 一张整合卡（单次调用）。
+ * 入参是调用方渲染好的卡片纯文本（标题/结论/板块树），解析复用单卡契约。
+ * 空卡（nodes.length===0）由调用方兜底退回拼接合并。
+ */
+export async function mergeCards(existingCardText: string, incomingCardText: string): Promise<ExtractedCard> {
+  const user = `━━ 已有卡 ━━\n${existingCardText}\n\n━━ 新卡（同一话题的新讨论） ━━\n${incomingCardText}`;
+  const content = await callModel(MERGE_SYSTEM_PROMPT, user);
+  return normalizeCard(parseJsonLoose<RawCard>(content));
 }

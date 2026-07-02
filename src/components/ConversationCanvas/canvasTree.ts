@@ -54,15 +54,43 @@ export function buildClusterForest(clusters: CanvasCluster[]): ClusterTreeNode[]
       if (arr) arr.push(c); else childrenOf.set(pid, [c]);
     }
   }
-  const byCreated = (a: CanvasCluster, b: CanvasCluster) => a.createdAt - b.createdAt;
+  // BEV-295：显式排序键优先（parallel 插目标簇下方），未设置回退 createdAt 旧序；同键再按 createdAt 稳定。
+  const orderKey = (c: CanvasCluster) => c.sortKey ?? c.createdAt;
+  const byOrder = (a: CanvasCluster, b: CanvasCluster) =>
+    orderKey(a) - orderKey(b) || a.createdAt - b.createdAt;
   const build = (c: CanvasCluster, ancestors: ReadonlySet<string>): ClusterTreeNode => {
     const path = new Set(ancestors).add(c.id);
     const kids = (childrenOf.get(c.id) ?? [])
       .filter(k => !path.has(k.id)) // 切断环
-      .sort(byCreated);
+      .sort(byOrder);
     return { id: c.id, children: kids.map(k => build(k, path)) };
   };
-  return roots.sort(byCreated).map(r => build(r, new Set<string>()));
+  return roots.sort(byOrder).map(r => build(r, new Set<string>()));
+}
+
+/** 沿 parentClusterId 上溯到顶层祖先 id（防环、悬空父即止）。用于把子簇定位到它所属整棵树的根。 */
+export function topAncestorId(clusters: CanvasCluster[], id: string): string {
+  const byId = new Map(clusters.map(c => [c.id, c]));
+  const seen = new Set<string>();
+  let cur: string | null = id;
+  let root = id;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    root = cur;
+    const pid: string | null = byId.get(cur)?.parentClusterId ?? null;
+    cur = pid && byId.has(pid) ? pid : null;
+  }
+  return root;
+}
+
+/** 在森林里按 id 深度优先找到节点（承载整棵子树）。 */
+export function findForestNode(forest: ClusterTreeNode[], id: string): ClusterTreeNode | null {
+  for (const n of forest) {
+    if (n.id === id) return n;
+    const r = findForestNode(n.children, id);
+    if (r) return r;
+  }
+  return null;
 }
 
 export interface TreeSource {

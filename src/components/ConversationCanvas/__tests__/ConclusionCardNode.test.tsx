@@ -3,12 +3,16 @@
  *
  * jsdom 组件测试：验证卡按 archetype 渲染 + 卡底「看原文」（BEV-294 / PR1 卡级溯源）。
  * 下钻抽屉（ConclusionDrillDrawer）已随 BEV-294 / PR1 退役。
- * 不依赖 Tauri / xyflow 运行时（直接渲染组件）。
+ * 不依赖 Tauri 运行时；BEV-295 起卡带四向 Handle，渲染包 ReactFlowProvider（wrapper 对 rerender 同样生效）。
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render as rtlRender, screen, fireEvent } from '@testing-library/react';
+import { ReactFlowProvider } from '@xyflow/react';
 import { ConclusionCardNodeComp, estimateCardSize, type ConclusionCardData } from '../ConclusionCardNode';
+
+const render = (ui: Parameters<typeof rtlRender>[0], options?: Parameters<typeof rtlRender>[1]) =>
+  rtlRender(ui, { wrapper: ReactFlowProvider, ...options });
 
 function data(partial: Partial<ConclusionCardData>): ConclusionCardData {
   return {
@@ -378,5 +382,38 @@ describe('ConclusionCardNode / 编辑模式（BEV-294 PR6）', () => {
     fireEvent.click(screen.getByLabelText('收起'));
     expect(onToggleExpand).toHaveBeenCalledWith('c1');
     expect(screen.getByLabelText('编辑')).toBeTruthy(); // ✎ 回到未激活态
+  });
+});
+
+// ── BEV-295：子簇胶囊 + 「子话题」徽章 ────────────────────────────────────────
+describe('ConclusionCardNode / 子簇（BEV-295）', () => {
+  it('胶囊态：只出徽章 + 主题，点击回传 clusterId（逐层下钻）；不渲染结论与正文', () => {
+    const onToggle = vi.fn();
+    render(<ConclusionCardNodeComp data={data({
+      capsule: true, isChild: true, parentTitle: '间隔重复', title: '最佳间隔',
+      expanded: false, onToggleExpand: onToggle,
+      items: [{ id: 'n1', label: '要点A', slot: 'point' }],
+    })} />);
+    expect(screen.getByText('子话题')).toBeTruthy();
+    expect(screen.getByText('最佳间隔')).toBeTruthy();
+    expect(screen.queryByText('一句话结论')).toBeNull();
+    expect(screen.queryByText('要点A')).toBeNull();
+    fireEvent.click(screen.getByText('最佳间隔'));
+    expect(onToggle).toHaveBeenCalledWith('c1');
+  });
+
+  it('展开的子簇：完整卡 + 卡头「子话题」徽章（含父路径提示）', () => {
+    render(<ConclusionCardNodeComp data={data({
+      isChild: true, parentTitle: '间隔重复', title: '最佳间隔', expanded: true,
+      items: [{ id: 'n1', label: '要点A', slot: 'point' }],
+    })} />);
+    const badge = screen.getByText('子话题');
+    expect(badge.getAttribute('title')).toContain('间隔重复');
+    expect(screen.getByText('要点A')).toBeTruthy();
+  });
+
+  it('顶层卡不出「子话题」徽章', () => {
+    render(<ConclusionCardNodeComp data={data({ expanded: true })} />);
+    expect(screen.queryByText('子话题')).toBeNull();
   });
 });

@@ -5,8 +5,13 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render as rtlRender, screen, fireEvent } from '@testing-library/react';
+import { ReactFlowProvider } from '@xyflow/react';
 import { ConclusionCardNodeComp, type ConclusionCardData } from '../ConclusionCardNode';
+
+// BEV-295：卡组件带四向 Handle，渲染需要 ReactFlowProvider 包裹
+const render = (ui: Parameters<typeof rtlRender>[0], options?: Parameters<typeof rtlRender>[1]) =>
+  rtlRender(ui, { wrapper: ReactFlowProvider, ...options });
 import { useCanvasStore } from '@/stores/canvasStore';
 import type { CanvasCluster, CanvasNode, NodeDetail, NodeSubCard } from '@/services/canvasService';
 
