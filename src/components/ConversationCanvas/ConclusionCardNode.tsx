@@ -13,7 +13,7 @@
  * 旧「节点+边」图簇（archetype == null）不走这里，仍由 clusterTitleNode / clusterGroup 渲染。
  */
 
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, BookOpen, MessageCirclePlus, Pencil, Plus, X } from 'lucide-react';
 import type { CanvasArchetype, NodeOrigin, NodeSubCard, SubCardItem } from '@/services/canvasService';
 
@@ -100,7 +100,44 @@ const firstSlot = (items: CardItem[], slot: string): CardItem | undefined =>
 const editedOrigin = (prev: NodeOrigin | null | undefined): NodeOrigin =>
   prev === 'user' ? 'user' : 'user-edited';
 
-/** 就地编辑文本：编辑态点击变输入框，Enter 提交、Esc 取消、失焦提交。非编辑态纯展示。 */
+/** 自适应高度 textarea（就地编辑用）：初始高度 = 原文高度，输入随内容伸缩，不塌缩成单行。 */
+function AutoGrowTextarea({ value, onChange, onCommit, onCancel, className }: {
+  value: string;
+  onChange: (v: string) => void;
+  onCommit: () => void;
+  onCancel: () => void;
+  className?: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const ta = ref.current;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${ta.scrollHeight}px`;
+  }, [value]);
+  return (
+    <textarea
+      ref={ref}
+      autoFocus
+      rows={1}
+      value={value}
+      onChange={e => onChange(e.target.value)}
+      onPointerDown={e => e.stopPropagation()}
+      onClick={e => e.stopPropagation()}
+      onFocus={e => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+      onKeyDown={e => {
+        e.stopPropagation();
+        // 卡片文字是单段语义：Enter 提交（不换行）、Esc 取消
+        if (e.key === 'Enter') { e.preventDefault(); onCommit(); }
+        if (e.key === 'Escape') onCancel();
+      }}
+      onBlur={onCommit}
+      className={(className ?? '') + ' nodrag block w-full resize-none overflow-hidden rounded-md border border-[var(--canvas-accent)] bg-[var(--canvas-node)] px-1 py-0.5 -mx-1 outline-none'}
+    />
+  );
+}
+
+/** 就地编辑文本：编辑态点击变自适应输入框（保持原文换行版式），Enter 提交、Esc 取消、失焦提交。非编辑态纯展示。 */
 function EditableText({ text, editing, onSave, className, placeholder }: {
   text: string;
   editing: boolean;
@@ -126,24 +163,12 @@ function EditableText({ text, editing, onSave, className, placeholder }: {
     setDraft(null);
   };
   return (
-    <input
-      autoFocus
-      value={draft}
-      onChange={e => setDraft(e.target.value)}
-      onPointerDown={e => e.stopPropagation()}
-      onClick={e => e.stopPropagation()}
-      onKeyDown={e => {
-        e.stopPropagation();
-        if (e.key === 'Enter') commit();
-        if (e.key === 'Escape') setDraft(null);
-      }}
-      onBlur={commit}
-      className={(className ?? '') + ' nodrag w-full rounded-sm border border-[var(--canvas-accent)] bg-[var(--canvas-node)] px-1 py-0 outline-none'}
-    />
+    <AutoGrowTextarea value={draft} onChange={setDraft} onCommit={commit} onCancel={() => setDraft(null)} className={className} />
   );
 }
 
-/** 编辑态 hover 操作条：＋同级 / ＋子级 / 删除（按能力显隐）。 */
+/** 编辑态 hover 操作条：＋同级 / ＋子级 / 删除（按能力显隐）。
+ *  悬浮胶囊（绝对定位、不占排版位）：正文占满整行，hover 所在行（group/relative）时浮现在右上角。 */
 function EditOps({ onAddSibling, onAddChild, onDelete }: {
   onAddSibling?: () => void;
   onAddChild?: () => void;
@@ -151,7 +176,7 @@ function EditOps({ onAddSibling, onAddChild, onDelete }: {
 }) {
   const btn = 'nodrag flex-none rounded px-1 py-0.5 text-[9.5px] font-bold leading-none hover:bg-[var(--canvas-accent-soft)]';
   return (
-    <span className="flex flex-none items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+    <div className="pointer-events-none absolute -top-1 right-0 z-10 flex items-center gap-0.5 rounded-lg border border-[var(--canvas-rule)] bg-[var(--canvas-node)]/95 px-1 py-0.5 opacity-0 shadow-sm backdrop-blur-[2px] transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
       {onAddSibling && (
         <button type="button" title="在下方加同级" className={btn + ' text-[var(--canvas-accent)]'}
           onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onAddSibling(); }}>＋同级</button>
@@ -166,7 +191,7 @@ function EditOps({ onAddSibling, onAddChild, onDelete }: {
           <X className="h-3 w-3" />
         </button>
       )}
-    </span>
+    </div>
   );
 }
 
@@ -283,7 +308,7 @@ function LeafBlock({ layout, items, edit }: { layout: 'contrast' | 'metric' | 'u
             </div>
           )}
           {list.map(([s, i]) => (
-            <div key={i} className="group flex items-start gap-1 py-0.5 text-[11.5px] leading-snug text-[var(--canvas-body)]">
+            <div key={i} className="group relative flex items-start gap-1 py-0.5 text-[11.5px] leading-snug text-[var(--canvas-body)]">
               <span className="min-w-0 flex-1"><EditableText text={s.label} editing={!!edit} onSave={v => saveText(i, v)} /></span>
               {edit && <EditOps onDelete={() => edit.onChange(removeAt(items, i))} />}
             </div>
@@ -405,7 +430,7 @@ function SubItemsView({ items, layout, depth, open, toggle, path, edit }: {
         }
         return (
           <div key={i} className={i > 0 ? 'border-t border-[var(--canvas-rule)]' : ''}>
-            <div className="group flex items-start gap-2 py-1.5">
+            <div className="group relative flex items-start gap-2 py-1.5">
               {layout === 'chain'
                 ? <span className="mt-px flex h-[17px] w-[17px] flex-none items-center justify-center rounded-md bg-[var(--canvas-accent)] text-[10px] font-bold text-white">{i + 1}</span>
                 : <span className="mt-[7px] h-[4px] w-[4px] flex-none rounded-full bg-[var(--canvas-accent)]" />}
@@ -527,7 +552,7 @@ function SectionRow({ it, index, isChain, editing, data }: {
     : undefined;
   return (
     <div>
-      <div className={'group flex items-start gap-2.5 ' + (isChain ? 'rounded-[10px] border border-[var(--canvas-rule)] px-3 py-2.5' : 'py-2')}>
+      <div className={'group relative flex items-start gap-2.5 ' + (isChain ? 'rounded-[10px] border border-[var(--canvas-rule)] px-3 py-2.5' : 'py-2')}>
         {isChain
           ? <span className="flex h-5 w-5 flex-none items-center justify-center rounded-md bg-[var(--canvas-accent)] text-[11px] font-bold text-white">{index + 1}</span>
           : <span className="mt-[7px] h-[5px] w-[5px] flex-none rounded-full bg-[var(--canvas-accent)]" />}
