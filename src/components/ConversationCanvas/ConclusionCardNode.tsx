@@ -86,6 +86,8 @@ export interface ConclusionCardData {
   capsule?: boolean;
   /** 点头部箭头切换折叠/展开（落库 + 触发岛重排）。 */
   onToggleExpand: (clusterId: string) => void;
+  /** BEV-295：子簇胶囊点击 → 打开详情面板（取代就地展开）。提供时胶囊走此回调，否则回退 onToggleExpand。 */
+  onOpenDetail?: (clusterId: string) => void;
   /** BEV-294 / PR1：展开态卡底「看原文」——卡级出处（回到生成这张卡的书中位置 / AI 回复）。 */
   onReadOrigin?: (clusterId: string) => void;
   /** BEV-294 / PR4：追问（复用 BEV-132 锚点机制）。要点行 hover 按钮=要点级；卡头按钮=卡级（锚卡内首要点）。 */
@@ -105,7 +107,7 @@ export interface ConclusionCardData {
   onDeleteSection?: (nodeId: string) => void;
 }
 
-const ARCH_LABEL: Record<CanvasArchetype, string> = {
+export const ARCH_LABEL: Record<CanvasArchetype, string> = {
   points: '要点式', chain: '链路式', contrast: '对比式', unit: '单元式',
   // problem_solution / hierarchy：只读遗留版式（BEV-294 / PR2 起不再生成，存量卡照常渲染）
   problem_solution: '问题 → 方案', metric: '指标卡', hierarchy: '分类层级卡',
@@ -714,7 +716,7 @@ function SectionRow({ it, index, isChain, editing, data }: {
 }
 
 // ── 各版式正文（一卡 = 一种逻辑关系）。points / chain 的要点可挂一层内联子卡。──
-function CardBody({ data, editing }: { data: ConclusionCardData; editing: boolean }) {
+export function CardBody({ data, editing }: { data: ConclusionCardData; editing: boolean }) {
   const { archetype, items } = data;
   const [addingTail, setAddingTail] = useState(false);
 
@@ -876,6 +878,54 @@ function ChildBadge({ parentTitle }: { parentTitle?: string | null }) {
   );
 }
 
+/**
+ * BEV-295：详情面板阅读栏用的「只读完整卡内容」——复用画布卡的正文渲染（CardBody），
+ * 但去掉画布节点专属的把手 / 展开箭头 / 编辑入口，改为一个适合沉浸阅读的全宽卡。
+ * 头部保留「结论 + 版式徽章 + 追问」，卡底保留「看原文」。
+ */
+export function ConclusionCardContent({ data }: { data: ConclusionCardData }) {
+  return (
+    <div className="overflow-hidden rounded-[16px] border border-[var(--canvas-rule)] bg-[var(--canvas-node)] shadow-md">
+      <div className="flex items-center gap-2 px-4 pt-3.5">
+        <span className="h-[7px] w-[7px] flex-none rounded-full bg-[var(--canvas-accent)]" />
+        <span className="flex-1 truncate text-[12px] font-semibold text-[var(--canvas-sum)]">{data.title || '未命名'}</span>
+        <span className="flex-none rounded-md bg-[var(--canvas-accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--canvas-accent-title)]">{ARCH_LABEL[data.archetype]}</span>
+        {data.onAskFollowup && data.items.length > 0 && (
+          <button
+            type="button"
+            aria-label="追问整卡"
+            title="追问这张卡的结论"
+            className="flex-none rounded-md p-0.5 text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-soft)] hover:text-[var(--canvas-accent)]"
+            onClick={e => { e.stopPropagation(); data.onAskFollowup!(data.items[0].id); }}
+          >
+            <MessageCirclePlus className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+      {data.headline && (
+        <div className="px-4 pb-3 pt-2 text-[16px] font-bold leading-relaxed text-[var(--canvas-body)]">
+          <span className="mr-1.5 inline-block -translate-y-px rounded-md bg-[var(--canvas-accent)] px-1.5 py-0.5 align-middle text-[10px] font-bold text-white">结论</span>
+          {data.headline}
+        </div>
+      )}
+      <div className="mx-4 mb-1 h-px bg-[var(--canvas-rule)]" />
+      <CardBody data={data} editing={false} />
+      {data.onReadOrigin && (
+        <div className="mx-4 border-t border-dashed border-[var(--canvas-rule)] py-2.5">
+          <button
+            type="button"
+            className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--leaf,#8a6d3b)] hover:underline"
+            onClick={e => { e.stopPropagation(); data.onReadOrigin!(data.clusterId); }}
+          >
+            <BookOpen className="h-3.5 w-3.5 flex-none" />
+            看原文 · 回到这张卡的原文出处
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }: { data: ConclusionCardData }) {
   const [editing, setEditing] = useState(false);
   // 仅容器版式可编辑，且编辑回调齐备（PR6）；遗留叶子成卡只读
@@ -892,8 +942,8 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
           (data.isPlacing ? ' opacity-60' : '')
         }
         role="button"
-        title={`展开子话题「${data.title || '未命名'}」`}
-        onClick={e => { e.stopPropagation(); data.onToggleExpand(data.clusterId); }}
+        title={`查看子话题「${data.title || '未命名'}」`}
+        onClick={e => { e.stopPropagation(); (data.onOpenDetail ?? data.onToggleExpand)(data.clusterId); }}
       >
         <TreeHandles />
         <ChildBadge parentTitle={data.parentTitle} />

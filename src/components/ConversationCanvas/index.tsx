@@ -48,11 +48,12 @@ import { Trash2, Plus, Minus, Maximize, BoxSelect, Loader2, LayoutGrid, Shuffle 
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
 import { ConclusionCardNodeComp, estimateCardSize, type ConclusionCardData } from './ConclusionCardNode';
+import { SubtopicDetailPanel } from './SubtopicDetailPanel';
 import { TopicNodeComp, ClusterTitleNodeComp } from './HierarchyNodes';
 import { IslandRegionNodeComp } from './IslandRegionNode';
 import {
   buildClusterForest, buildForestLayout, sourceKeyOf,
-  TOPIC_ID, SYNTHESIS_SOURCE, cluNodeId, TREE_SIZE, type CollapseState,
+  TOPIC_ID, SYNTHESIS_SOURCE, cluNodeId, TREE_SIZE, type CollapseState, type ClusterTreeNode,
 } from './canvasTree';
 import { foldMergeGroups, redirectEdgesToPrimary } from './canvasMergeView';
 import { PendingClusterBoxComp } from './PendingClusterBox';
@@ -218,6 +219,36 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     const cur = useCanvasStore.getState().clusters.find(c => c.id === clusterId)?.cardExpanded ?? false;
     void setClusterExpanded(clusterId, !cur);
   }, [setClusterExpanded]);
+
+  // BEV-295：子话题详情面板——点子簇胶囊进面板（取代就地展开）。
+  //  detailClusterId = 面板正在阅读的簇；null = 面板关闭。detailCollapsedIds = 子树里用户手动折叠的节点。
+  const [detailClusterId, setDetailClusterId] = useState<string | null>(null);
+  const [detailCollapsedIds, setDetailCollapsedIds] = useState<Set<string>>(new Set());
+  // 面板关闭后「返回定位」：高亮最初点开的那个胶囊簇（选中环，画布上可见）
+  const detailOpenedRef = useRef<string | null>(null);
+  const handleOpenDetail = useCallback((clusterId: string) => {
+    detailOpenedRef.current = clusterId;
+    setDetailCollapsedIds(new Set());
+    setDetailClusterId(clusterId);
+  }, []);
+  const handleDetailNavigate = useCallback((clusterId: string) => setDetailClusterId(clusterId), []);
+  const handleDetailClose = useCallback(() => {
+    setDetailClusterId(null);
+    if (detailOpenedRef.current) setSelectedClusterId(detailOpenedRef.current);
+  }, []);
+  useEffect(() => {
+    if (!detailClusterId) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') handleDetailClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [detailClusterId, handleDetailClose]);
+  const handleDetailToggleCollapse = useCallback((id: string) => {
+    setDetailCollapsedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }, []);
 
   // BEV-260 钻入式聚焦（纯前端、不落库——MVP）。
   //  focusClusterId = null → 概览：主题 → 多级簇，全是干净 pill，不渲大框、不画跨簇连线。
@@ -861,6 +892,49 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   // 主题 → 多级簇（来源降级为标签，不再是结构层）。
   const isTreeScope = true;
   const clusterForest = useMemo(() => buildClusterForest(clusters), [clusters]);
+
+  // BEV-295：详情面板视图数据——当前簇的阅读卡（read-only，画布同款装配）+ 所属整棵簇的森林根。
+  const detailView = useMemo(() => {
+    if (!detailClusterId) return null;
+    const cluster = clusterById.get(detailClusterId);
+    if (!cluster) return null;
+    // 顶层祖先（沿 parentClusterId 上溯，防环）→ 定位森林根节点，承载整棵子树导航。
+    const seen = new Set<string>();
+    let rootId = detailClusterId;
+    let cur: string | null = detailClusterId;
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      rootId = cur;
+      cur = clusterById.get(cur)?.parentClusterId ?? null;
+      if (cur && !clusterById.has(cur)) cur = null; // 悬空父 → 停在此层
+    }
+    const findNode = (nodes: ClusterTreeNode[]): ClusterTreeNode | null => {
+      for (const n of nodes) {
+        if (n.id === rootId) return n;
+        const r = findNode(n.children);
+        if (r) return r;
+      }
+      return null;
+    };
+    const root = findNode(clusterForest);
+    if (!root) return null;
+    // 阅读数据：仅结论卡簇（archetype != null）有正文；否则 readerData=null，面板出空态。
+    const readerData: ConclusionCardData | null = cluster.archetype
+      ? {
+          clusterId: cluster.id, title: cluster.title, headline: cluster.headline ?? null,
+          archetype: cluster.archetype, loopNote: cluster.loopNote ?? null,
+          items: foldedNodes
+            .filter(n => n.clusterId === cluster.id)
+            .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))
+            .map(n => ({ id: n.id, label: n.label, slot: n.slot ?? null, subCard: n.detail?.subCard ?? null })),
+          expanded: true,
+          onToggleExpand: handleToggleCardExpand,
+          onAskFollowup: handleAskFollowup,
+          onReadOrigin: handleCardReadOrigin,
+        }
+      : null;
+    return { root, readerData };
+  }, [detailClusterId, clusterById, clusterForest, foldedNodes, handleToggleCardExpand, handleAskFollowup, handleCardReadOrigin]);
   // 来源色（BEV-260：来源已降级为标签）：按来源出现顺序取调色板，用于簇/内容着色与聚焦过滤，不再决定树形。
   const sourceColorByKey = useMemo(() => {
     const pal = ['#f59e0b', '#3b82f6', '#8b5cf6', '#10b981', '#ef4444', '#0ea5e9', '#d946ef', '#14b8a6'];
@@ -1117,6 +1191,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             capsule: isChild && !c.cardExpanded,
             items: cardItems, isSelected: selectedClusterId === c.id, isPlacing: pendingPlacementIds.has(c.id),
             expanded: !!c.cardExpanded, onToggleExpand: handleToggleCardExpand,
+            onOpenDetail: handleOpenDetail, // BEV-295：子簇胶囊点击 → 详情面板
             onReadOrigin: handleCardReadOrigin,
             onAskFollowup: handleAskFollowup, // BEV-294 / PR4：复用 BEV-132 锚点追问（要点级 + 卡级）
             // BEV-294 / PR6：编辑模式（策展模式下关闭，避免与合并/审阅操作打架）
@@ -1307,7 +1382,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, handleCardReadOrigin, handleToggleCardExpand, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
 
   // BEV-213：节点/簇的绝对中心表——给「空锚点」的边在渲染时按当前位置实时算朝向边
   //（提炼边/追问边/旧边都没显式锚点 → 自动贴相邻边；有锚点的手动/翻边边则忠实保留）。
@@ -1682,6 +1757,26 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
   return (
     <div ref={wrapperRef} className="relative w-full h-full">
+      {/* BEV-295：子话题详情面板（覆盖画布区、不占右侧 Agent 栏）。点子簇胶囊进此面板阅读，取代就地展开。 */}
+      {detailClusterId && detailView && (
+        <SubtopicDetailPanel
+          root={detailView.root}
+          currentId={detailClusterId}
+          clusterById={clusterById}
+          readerData={detailView.readerData}
+          collapsedIds={detailCollapsedIds}
+          onToggleCollapse={handleDetailToggleCollapse}
+          onCollapseAll={() => {
+            // 折叠除当前节点祖先链以外的全部容器节点
+            const next = new Set<string>();
+            const walk = (n: ClusterTreeNode) => { if (n.children.length) next.add(n.id); n.children.forEach(walk); };
+            walk(detailView.root);
+            setDetailCollapsedIds(next);
+          }}
+          onNavigate={handleDetailNavigate}
+          onClose={handleDetailClose}
+        />
+      )}
       {/* BEV-260 钻入式聚焦：面包屑（概览 / 祖先… / 当前簇），逐级返回 */}
       {inFocus && focusClusterId && (
         <div className="nodrag nopan absolute left-3 top-3 z-20 flex max-w-[80%] flex-wrap items-center gap-1.5 rounded-lg border border-border bg-background/95 px-2.5 py-1.5 text-[12px] shadow-sm backdrop-blur">
