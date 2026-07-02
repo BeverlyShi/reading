@@ -40,6 +40,11 @@ interface CanvasStore {
   /** BEV-277/T7：正在落位判定的簇 id 集合（精确到簇）。群岛模式下这些簇卡片显示「识别中」loading，
    *  暂存分组标题相应显示「识别中」而非「未分组」。判定结束（落地或出错）即移除。 */
   pendingPlacementIds: Set<string>;
+  /** BEV-295：子话题详情面板正在阅读的簇 id（null=未打开）。提升到 store 供左栏大纲收敛为该簇子树、
+   *  并驱动面板换内容（面板在画布层、大纲在页面左栏，跨组件共享此信号）。 */
+  detailClusterId: string | null;
+  /** 打开/切换/关闭子话题详情（传 null 关闭）。 */
+  setDetailClusterId: (clusterId: string | null) => void;
 
   /** 载入某个范围（book|project）的画布数据 */
   loadScope: (scope: CanvasScope) => Promise<void>;
@@ -145,6 +150,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   pendingCitationJump: null,
   dedupRunning: 0,
   pendingPlacementIds: new Set<string>(),
+  detailClusterId: null,
+  setDetailClusterId: (clusterId) => set({ detailClusterId: clusterId }),
 
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
@@ -481,5 +488,5 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     return { pendingPlacementIds: next };
   }),
 
-  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, pendingPlacementIds: new Set() }),
+  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, pendingPlacementIds: new Set(), detailClusterId: null }),
 }));

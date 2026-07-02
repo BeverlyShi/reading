@@ -8,11 +8,14 @@
  * 顶部「复制 Markdown」把当前大纲复制成标准 markdown。未归类簇仅顶部提示、不进正文。
  */
 
-import { useMemo } from 'react';
-import { Copy, AlertTriangle } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Copy, AlertTriangle, ChevronLeft } from 'lucide-react';
 import { toast } from 'sonner';
+import type { CanvasCluster } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { buildOutline, outlineToMarkdown, type OutlineChapter } from './canvasOutline';
+import { buildClusterForest, topAncestorId, findForestNode } from './canvasTree';
+import { ClusterSubtreeNav } from './SubtopicDetailPanel';
 
 const CN_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 const chapterNo = (i: number): string => CN_NUM[i] ?? String(i + 1);
@@ -42,6 +45,9 @@ export function OutlineSidebar() {
   const islands = useCanvasStore(s => s.islands);
   const clusters = useCanvasStore(s => s.clusters);
   const nodes = useCanvasStore(s => s.nodes);
+  // BEV-295：打开子话题详情时，大纲「收敛」为该簇子树（承担面板的层级导航），关闭后恢复全局大纲。
+  const detailClusterId = useCanvasStore(s => s.detailClusterId);
+  const setDetailClusterId = useCanvasStore(s => s.setDetailClusterId);
 
   const outline = useMemo(() => buildOutline(islands, clusters, nodes), [islands, clusters, nodes]);
   const empty = outline.chapters.length === 0;
@@ -54,6 +60,47 @@ export function OutlineSidebar() {
       toast.error('复制失败', { position: 'top-center' });
     }
   };
+
+  // ── 收敛态：当前簇所属整棵簇的子树导航（复用详情面板同款 ClusterSubtreeNav）──
+  const clusterById = useMemo(() => new Map<string, CanvasCluster>(clusters.map(c => [c.id, c])), [clusters]);
+  const subtreeRoot = useMemo(() => {
+    if (!detailClusterId || !clusterById.has(detailClusterId)) return null;
+    return findForestNode(buildClusterForest(clusters), topAncestorId(clusters, detailClusterId));
+  }, [detailClusterId, clusters, clusterById]);
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
+  const toggleCollapse = (id: string) => setCollapsedIds(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+
+  if (detailClusterId && subtreeRoot) {
+    const rootTitle = clusterById.get(subtreeRoot.id)?.title || '未命名';
+    return (
+      <div className="flex h-full flex-col overflow-hidden p-2.5">
+        <button
+          type="button"
+          onClick={() => setDetailClusterId(null)}
+          className="mb-1.5 flex flex-none items-center gap-1 self-start rounded-lg px-1.5 py-1 text-[12px] font-semibold text-primary transition-colors hover:bg-muted"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" /> 返回完整大纲
+        </button>
+        <div className="flex-none truncate px-1.5 pb-1.5 text-[11px] font-bold uppercase tracking-wide text-muted-foreground" title={rootTitle}>
+          簇结构 · {rootTitle}
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <ClusterSubtreeNav
+            root={subtreeRoot}
+            currentId={detailClusterId}
+            clusterById={clusterById}
+            collapsedIds={collapsedIds}
+            onToggleCollapse={toggleCollapse}
+            onNavigate={setDetailClusterId}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="h-full overflow-auto p-2.5">

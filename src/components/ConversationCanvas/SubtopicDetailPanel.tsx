@@ -3,12 +3,13 @@
  *
  * 背景：子簇（parentClusterId != null）以「子话题」胶囊落在画布上。旧交互点胶囊 = 就地展开成
  * 完整挂卡，链路式长内容原地铺开会撑爆画布（「满屏都是这个节点」）。改为点胶囊进本面板：
- * 覆盖画布区（不侵占右侧 Agent 栏），左侧「可折叠子树导航」承载整棵簇的层级 + 定位 + 跳转，
- * 右侧阅读栏用 ConclusionCardContent 完整读一张卡。同构递归：点树里/子话题区任意节点 = 同一面板换内容。
+ * 覆盖画布区（不侵占右侧 Agent 栏），右侧阅读栏用 ConclusionCardContent 完整读一张卡。
+ *
+ * 导航（层级 + 定位 + 跳转）由「可折叠子树」ClusterSubtreeNav 承载。合一策略（BEV-295）：
+ *  - 主题镜头：面板不自渲子树（showTree=false），改由左栏「大纲」收敛为该簇子树来导航（OutlineSidebar 复用同款 ClusterSubtreeNav）。
+ *  - 单书镜头：无左栏大纲，面板自渲子树（showTree=true）作兜底。
  *
  * 交互原型：prototype/子话题详情页-方案G-子树导航-原型.html
- * 数据来源全部复用现成结构：子树 = buildClusterForest 的 ClusterTreeNode；阅读数据 = 上层装配的
- * ConclusionCardData；追问 / 看原文 = 复用画布同款回调（BEV-132 锚点 / handleCardReadOrigin）。
  */
 
 import { useMemo } from 'react';
@@ -18,7 +19,7 @@ import type { ClusterTreeNode } from './canvasTree';
 import { ConclusionCardContent, type ConclusionCardData } from './ConclusionCardNode';
 
 /** 一个子树节点下辖的后代簇总数（不含自身）。子簇胶囊/树节点的「簇·N」规模信号。 */
-function subtreeCount(node: ClusterTreeNode): number {
+export function subtreeCount(node: ClusterTreeNode): number {
   return node.children.reduce((n, c) => n + 1 + subtreeCount(c), 0);
 }
 
@@ -87,23 +88,21 @@ function TreeRow({
   );
 }
 
-export function SubtopicDetailPanel({
-  root, currentId, clusterById, readerData, collapsedIds, onToggleCollapse, onCollapseAll, onNavigate, onClose,
+/**
+ * 可折叠子树导航——「整棵簇（以顶层祖先为根）+ 当前节点高亮 + 逐层下钻」。
+ * 详情面板（单书兜底）与左栏大纲（主题镜头收敛态）共用，保证两处层级视图口径一致。
+ * 当前节点的祖先链恒展开；其余节点默认展开，除非用户手动折叠（collapsedIds）。
+ */
+export function ClusterSubtreeNav({
+  root, currentId, clusterById, collapsedIds, onToggleCollapse, onNavigate,
 }: {
-  /** 当前簇所属整棵簇的根（顶层祖先）的森林节点。 */
   root: ClusterTreeNode;
   currentId: string;
   clusterById: Map<string, CanvasCluster>;
-  /** 当前簇的完整阅读数据（上层按画布同款装配，read-only）。null = 该簇无结论卡内容。 */
-  readerData: ConclusionCardData | null;
-  /** 用户手动折叠的节点 id 集合（当前节点的祖先链恒展开，不受此影响）。 */
   collapsedIds: Set<string>;
   onToggleCollapse: (id: string) => void;
-  onCollapseAll: () => void;
   onNavigate: (id: string) => void;
-  onClose: () => void;
 }) {
-  // 当前节点的祖先链恒展开；其余节点：默认展开，除非用户手动折叠。
   const expanded = useMemo(() => {
     const anc = new Set(pathToNode(root, currentId) ?? [root.id]);
     const set = new Set<string>();
@@ -114,13 +113,48 @@ export function SubtopicDetailPanel({
     walk(root);
     return set;
   }, [root, currentId, collapsedIds]);
+  return (
+    <TreeRow node={root} depth={0} currentId={currentId} clusterById={clusterById}
+      expanded={expanded} onToggle={onToggleCollapse} onNavigate={onNavigate} />
+  );
+}
 
+/** 折叠除当前节点祖先链外的全部容器节点（「全部折叠」用）。 */
+export function collapseAllExceptPath(root: ClusterTreeNode, currentId: string): Set<string> {
+  const anc = new Set(pathToNode(root, currentId) ?? []);
+  const next = new Set<string>();
+  const walk = (n: ClusterTreeNode) => {
+    if (n.children.length && !anc.has(n.id)) next.add(n.id);
+    n.children.forEach(walk);
+  };
+  walk(root);
+  return next;
+}
+
+export function SubtopicDetailPanel({
+  root, currentId, clusterById, readerData, showTree,
+  collapsedIds, onToggleCollapse, onCollapseAll, onNavigate, onClose,
+}: {
+  /** 当前簇所属整棵簇的根（顶层祖先）的森林节点。 */
+  root: ClusterTreeNode;
+  currentId: string;
+  clusterById: Map<string, CanvasCluster>;
+  /** 当前簇的完整阅读数据（上层按画布同款装配，read-only）。null = 该簇无结论卡内容。 */
+  readerData: ConclusionCardData | null;
+  /** 是否自渲左侧子树。主题镜头 false（改由左栏大纲导航）；单书镜头 true（无大纲，兜底）。 */
+  showTree: boolean;
+  collapsedIds: Set<string>;
+  onToggleCollapse: (id: string) => void;
+  onCollapseAll: () => void;
+  onNavigate: (id: string) => void;
+  onClose: () => void;
+}) {
   const current = clusterById.get(currentId);
   const rootTitle = clusterById.get(root.id)?.title || '未命名';
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col bg-[var(--canvas-bg,#fbfaf8)]">
-      {/* 顶栏：返回画布 + 当前卡标题（面包屑已由左侧子树取代） */}
+      {/* 顶栏：返回画布 + 当前卡标题（面包屑已由子树/大纲取代） */}
       <div className="flex flex-none items-center gap-3 border-b border-[var(--canvas-rule)] bg-[var(--canvas-node)] px-5 py-2.5">
         <button
           type="button"
@@ -146,25 +180,27 @@ export function SubtopicDetailPanel({
       </div>
 
       <div className="flex min-h-0 flex-1">
-        {/* 子树导航 */}
-        <div className="flex w-[260px] flex-none flex-col border-r border-[var(--canvas-rule)] bg-[var(--canvas-node)]">
-          <div className="flex flex-none items-center justify-between px-4 pb-2 pt-3">
-            <span className="min-w-0 truncate text-[11px] font-bold uppercase tracking-wide text-[var(--canvas-sum)]" title={rootTitle}>
-              簇结构 · {rootTitle}
-            </span>
-            <button
-              type="button"
-              className="flex-none text-[11px] font-semibold text-[var(--canvas-accent)] hover:underline"
-              onClick={onCollapseAll}
-            >
-              全部折叠
-            </button>
+        {/* 子树导航（单书镜头兜底；主题镜头由左栏大纲承担，此处不渲染） */}
+        {showTree && (
+          <div className="flex w-[260px] flex-none flex-col border-r border-[var(--canvas-rule)] bg-[var(--canvas-node)]">
+            <div className="flex flex-none items-center justify-between px-4 pb-2 pt-3">
+              <span className="min-w-0 truncate text-[11px] font-bold uppercase tracking-wide text-[var(--canvas-sum)]" title={rootTitle}>
+                簇结构 · {rootTitle}
+              </span>
+              <button
+                type="button"
+                className="flex-none text-[11px] font-semibold text-[var(--canvas-accent)] hover:underline"
+                onClick={onCollapseAll}
+              >
+                全部折叠
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-8">
+              <ClusterSubtreeNav root={root} currentId={currentId} clusterById={clusterById}
+                collapsedIds={collapsedIds} onToggleCollapse={onToggleCollapse} onNavigate={onNavigate} />
+            </div>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-8">
-            <TreeRow node={root} depth={0} currentId={currentId} clusterById={clusterById}
-              expanded={expanded} onToggle={onToggleCollapse} onNavigate={onNavigate} />
-          </div>
-        </div>
+        )}
 
         {/* 阅读栏 */}
         <div className="min-h-0 flex-1 overflow-y-auto">
