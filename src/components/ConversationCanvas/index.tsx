@@ -1049,6 +1049,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             items: cardItems, isSelected: selectedClusterId === c.id, isPlacing: pendingPlacementIds.has(c.id),
             expanded: !!c.cardExpanded, onToggleExpand: handleToggleCardExpand,
             onReadOrigin: handleCardReadOrigin,
+            onAskFollowup: handleAskFollowup, // BEV-294 / PR4：复用 BEV-132 锚点追问（要点级 + 卡级）
           };
           pills.push({
             id: cluNodeId(c.id), type: 'conclusionCard', draggable: false, selectable: false,

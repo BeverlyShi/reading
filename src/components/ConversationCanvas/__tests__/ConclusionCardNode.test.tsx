@@ -152,6 +152,21 @@ describe('ConclusionCardNode', () => {
     expect(screen.queryByText('库存堆积')).toBeNull();
   });
 
+  it('追问（BEV-294 / PR4）：卡头按钮回传首要点 id；要点行按钮回传该要点 id', () => {
+    const onAskFollowup = vi.fn();
+    render(<ConclusionCardNodeComp data={data({
+      archetype: 'points', onAskFollowup,
+      items: [
+        { id: 'n1', label: '要点一', slot: 'point' },
+        { id: 'n2', label: '要点二', slot: 'point' },
+      ],
+    })} />);
+    fireEvent.click(screen.getByLabelText('追问整卡'));
+    expect(onAskFollowup).toHaveBeenCalledWith('n1'); // 卡级 = 锚卡内首要点
+    fireEvent.click(screen.getAllByLabelText('追问')[1]);
+    expect(onAskFollowup).toHaveBeenCalledWith('n2');
+  });
+
   it('estimateCardSize：对比式更宽；要点数影响高度', () => {
     expect(estimateCardSize('contrast', 4).w).toBeGreaterThan(estimateCardSize('points', 4).w);
     expect(estimateCardSize('points', 6).h).toBeGreaterThan(estimateCardSize('points', 2).h);

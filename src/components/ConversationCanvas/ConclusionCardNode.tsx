@@ -10,7 +10,7 @@
  */
 
 import { memo, useState, type ReactNode } from 'react';
-import { ChevronDown, BookOpen } from 'lucide-react';
+import { ChevronDown, BookOpen, MessageCirclePlus } from 'lucide-react';
 import type { CanvasArchetype, NodeSubCard, SubCardItem } from '@/services/canvasService';
 
 // ── 布局尺寸估算（喂给 islandLayout 的 boxSizeOf，保证卡不与邻居重叠）──
@@ -59,6 +59,8 @@ export interface ConclusionCardData {
   onToggleExpand: (clusterId: string) => void;
   /** BEV-294 / PR1：展开态卡底「看原文」——卡级出处（回到生成这张卡的书中位置 / AI 回复）。 */
   onReadOrigin?: (clusterId: string) => void;
+  /** BEV-294 / PR4：追问（复用 BEV-132 锚点机制）。要点行 hover 按钮=要点级；卡头按钮=卡级（锚卡内首要点）。 */
+  onAskFollowup?: (nodeId: string) => void;
 }
 
 const ARCH_LABEL: Record<CanvasArchetype, string> = {
@@ -208,9 +210,26 @@ function SubCardView({ sub }: { sub: NodeSubCard }) {
   );
 }
 
+// ── 要点级追问按钮（BEV-294 / PR4）：行 hover 浮现，复用 BEV-132 锚点机制。──
+function AskButton({ nodeId, onAsk }: { nodeId: string; onAsk?: (nodeId: string) => void }) {
+  if (!onAsk) return null;
+  return (
+    <button
+      type="button"
+      aria-label="追问"
+      title="追问这一点"
+      className="nodrag mt-px flex-none rounded-md p-0.5 text-[var(--canvas-accent)] opacity-0 transition-opacity hover:bg-[var(--canvas-accent-soft)] group-hover:opacity-100"
+      onPointerDown={e => e.stopPropagation()}
+      onClick={e => { e.stopPropagation(); onAsk(nodeId); }}
+    >
+      <MessageCirclePlus className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
 // ── 各版式正文（一卡 = 一种逻辑关系）。points / chain 的要点可挂一层内联子卡。──
 function CardBody({ data }: { data: ConclusionCardData }) {
-  const { archetype, items } = data;
+  const { archetype, items, onAskFollowup } = data;
 
   // 链路式：编号块 + 向下箭头（有向序列：因果/步骤/时间/发展）
   if (archetype === 'chain') {
@@ -218,9 +237,10 @@ function CardBody({ data }: { data: ConclusionCardData }) {
       <div className="flex flex-col px-4 pb-3.5">
         {items.map((it, i) => (
           <div key={it.id}>
-            <div className="flex items-start gap-2.5 rounded-[10px] border border-[var(--canvas-rule)] px-3 py-2.5">
+            <div className="group flex items-start gap-2.5 rounded-[10px] border border-[var(--canvas-rule)] px-3 py-2.5">
               <span className="flex h-5 w-5 flex-none items-center justify-center rounded-md bg-[var(--canvas-accent)] text-[11px] font-bold text-white">{i + 1}</span>
               <span className="flex-1 text-[12.5px] leading-snug text-[var(--canvas-body)]">{it.label}</span>
+              <AskButton nodeId={it.id} onAsk={onAskFollowup} />
             </div>
             {it.subCard && <SubCardView sub={it.subCard} />}
             {i < items.length - 1 && <div className="py-[3px] text-center text-[14px] leading-none text-[var(--canvas-accent)]">↓</div>}
@@ -346,9 +366,10 @@ function CardBody({ data }: { data: ConclusionCardData }) {
     <div className="px-3.5 pb-3">
       {items.map((it, i) => (
         <div key={it.id}>
-          <div className={'flex items-start gap-2.5 py-2 ' + (i > 0 ? 'border-t border-[var(--canvas-rule)]' : '')}>
+          <div className={'group flex items-start gap-2.5 py-2 ' + (i > 0 ? 'border-t border-[var(--canvas-rule)]' : '')}>
             <span className="mt-[7px] h-[5px] w-[5px] flex-none rounded-full bg-[var(--canvas-accent)]" />
             <span className="flex-1 text-[12.5px] leading-relaxed text-[var(--canvas-body)]">{it.label}</span>
+            <AskButton nodeId={it.id} onAsk={onAskFollowup} />
           </div>
           {it.subCard && <SubCardView sub={it.subCard} />}
         </div>
@@ -371,6 +392,19 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
         <span className="h-[7px] w-[7px] flex-none rounded-full bg-[var(--canvas-accent)]" />
         <span className="flex-1 truncate text-[11.5px] font-semibold text-[var(--canvas-sum)]">{data.title || '未命名'}</span>
         <span className="flex-none rounded-md bg-[var(--canvas-accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--canvas-accent-title)]">{ARCH_LABEL[data.archetype]}</span>
+        {data.onAskFollowup && data.items.length > 0 && (
+          <button
+            type="button"
+            aria-label="追问整卡"
+            title="追问这张卡的结论"
+            className="nodrag flex-none rounded-md p-0.5 text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-soft)] hover:text-[var(--canvas-accent)]"
+            onPointerDown={e => e.stopPropagation()}
+            // 卡级追问：锚点机制是 node 基的（BEV-132），锚卡内首要点（orderIndex 最小 = items[0]）
+            onClick={e => { e.stopPropagation(); data.onAskFollowup!(data.items[0].id); }}
+          >
+            <MessageCirclePlus className="h-4 w-4" />
+          </button>
+        )}
         <button
           type="button"
           aria-label={data.expanded ? '收起' : '展开'}
