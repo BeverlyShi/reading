@@ -1,22 +1,24 @@
 /**
  * ConclusionCardNode.tsx — BEV-285 / 阶段2：结论卡渲染（岛模式）。
  *
- * 一个 archetype != null 的簇在岛模式下渲成「一张结论卡」：结论先行(headline) + 按版式排布的要点；
- * 点要点 → 右侧抽屉下钻溯源（ConclusionDrillDrawer）。视觉用 app 的 --canvas-* 主题变量，
- * 与交互原型 prototype/结论卡-全流程原型.html 同款语言（要点式/清单枢纽/链路/对比/单元/问题方案）。
+ * 一个 archetype != null 的簇在岛模式下渲成「一张结论卡」：结论先行(headline) + 按版式排布的要点。
+ * BEV-294 / PR1 溯源简化：下钻抽屉（ConclusionDrillDrawer）退役——溯源收敛为展开态卡底一条
+ * 统一「看原文」（卡级出处，走 cluster.sourceMessageId / 首要点的 node sources）。
+ * 视觉用 app 的 --canvas-* 主题变量，与交互原型 prototype/结论卡-Node验证-v3.html 同款语言。
  *
  * 旧「节点+边」图簇（archetype == null）不走这里，仍由 clusterTitleNode / clusterGroup 渲染。
  */
 
-import { memo, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent } from 'react';
-import { ChevronRight, ChevronDown, X } from 'lucide-react';
-import type { CanvasArchetype, NodeDetail, NodeSubCard, Section } from '@/services/canvasService';
+import { memo } from 'react';
+import { ChevronDown, BookOpen } from 'lucide-react';
+import type { CanvasArchetype, NodeSubCard } from '@/services/canvasService';
 
 // ── 布局尺寸估算（喂给 islandLayout 的 boxSizeOf，保证卡不与邻居重叠）──
 const CARD_W = 340;
 const CARD_W_WIDE = 392; // 对比式两栏更宽
 const HEAD_H = 104;       // 主题 + 结论
 const ITEM_H = 60;        // 单条要点高度估算
+const FOOT_H = 32;        // 展开态卡底「看原文」一行（BEV-294 / PR1）
 
 export function estimateCardSize(archetype: CanvasArchetype, itemCount: number, expanded = true): { w: number; h: number } {
   const w = archetype === 'contrast' ? CARD_W_WIDE : CARD_W;
@@ -25,13 +27,13 @@ export function estimateCardSize(archetype: CanvasArchetype, itemCount: number, 
   const n = Math.max(itemCount, 1);
   // 各版式保守估高（宁可略高留空隙，不要偏低致重叠）；纯估算、不测量。
   switch (archetype) {
-    case 'contrast':         return { w, h: HEAD_H + Math.ceil(n / 2) * ITEM_H + 56 };
-    case 'unit':             return { w, h: HEAD_H + 116 };
-    case 'metric':           return { w, h: HEAD_H + n * 44 + 16 };
-    case 'hierarchy':        return { w, h: HEAD_H + 30 + Math.max(n - 1, 1) * 42 + 16 };
-    case 'chain':            return { w, h: HEAD_H + n * ITEM_H + (n - 1) * 20 + 16 };
-    case 'problem_solution': return { w, h: HEAD_H + 76 + n * 46 };
-    default:                 return { w, h: HEAD_H + n * ITEM_H + 24 }; // points
+    case 'contrast':         return { w, h: HEAD_H + Math.ceil(n / 2) * ITEM_H + 56 + FOOT_H };
+    case 'unit':             return { w, h: HEAD_H + 116 + FOOT_H };
+    case 'metric':           return { w, h: HEAD_H + n * 44 + 16 + FOOT_H };
+    case 'hierarchy':        return { w, h: HEAD_H + 30 + Math.max(n - 1, 1) * 42 + 16 + FOOT_H };
+    case 'chain':            return { w, h: HEAD_H + n * ITEM_H + (n - 1) * 20 + 16 + FOOT_H };
+    case 'problem_solution': return { w, h: HEAD_H + 76 + n * 46 + FOOT_H };
+    default:                 return { w, h: HEAD_H + n * ITEM_H + 24 + FOOT_H }; // points
   }
 }
 
@@ -40,7 +42,6 @@ export interface CardItem {
   id: string;
   label: string;
   slot: string | null;
-  hasDrill: boolean;
   /** BEV-285 阶段2：该要点下挂的内联子卡（方案B 嵌套）。仅 points/chain 的要点可能有。 */
   subCard?: NodeSubCard | null;
 }
@@ -56,11 +57,13 @@ export interface ConclusionCardData {
   expanded: boolean;
   /** 点头部箭头切换折叠/展开（落库 + 触发岛重排）。 */
   onToggleExpand: (clusterId: string) => void;
-  onOpenDrill: (nodeId: string) => void;
+  /** BEV-294 / PR1：展开态卡底「看原文」——卡级出处（回到生成这张卡的书中位置 / AI 回复）。 */
+  onReadOrigin?: (clusterId: string) => void;
 }
 
 const ARCH_LABEL: Record<CanvasArchetype, string> = {
   points: '要点式', chain: '链路式', contrast: '对比式', unit: '单元式',
+  // problem_solution / hierarchy：只读遗留版式（BEV-294 / PR2 起不再生成，存量卡照常渲染）
   problem_solution: '问题 → 方案', metric: '指标卡', hierarchy: '分类层级卡',
 };
 
@@ -69,15 +72,6 @@ function bySlot(items: CardItem[], slot: string): CardItem[] {
 }
 const firstSlot = (items: CardItem[], slot: string): CardItem | undefined =>
   items.find(i => (i.slot ?? '') === slot);
-
-// 可下钻条目的交互属性：停冒泡 + 打开溯源抽屉；无 drill 返回空。
-function drill(it: CardItem, onOpenDrill: (id: string) => void) {
-  if (!it.hasDrill) return {};
-  return {
-    onPointerDown: (e: RPointerEvent) => e.stopPropagation(),
-    onClick: (e: RMouseEvent) => { e.stopPropagation(); onOpenDrill(it.id); },
-  };
-}
 
 // ── 内联子卡（方案B 嵌套，BEV-285 阶段2）：挂在某条要点下、缩进 + 左连线，带自己的小标题与版式标签。──
 function SubCardView({ sub }: { sub: NodeSubCard }) {
@@ -106,7 +100,7 @@ function SubCardView({ sub }: { sub: NodeSubCard }) {
 
 // ── 各版式正文（一卡 = 一种逻辑关系）。points / chain 的要点可挂一层内联子卡。──
 function CardBody({ data }: { data: ConclusionCardData }) {
-  const { archetype, items, onOpenDrill } = data;
+  const { archetype, items } = data;
 
   // 链路式：编号块 + 向下箭头（有向序列：因果/步骤/时间/发展）
   if (archetype === 'chain') {
@@ -116,7 +110,7 @@ function CardBody({ data }: { data: ConclusionCardData }) {
           <div key={it.id}>
             <div className="flex items-start gap-2.5 rounded-[10px] border border-[var(--canvas-rule)] px-3 py-2.5">
               <span className="flex h-5 w-5 flex-none items-center justify-center rounded-md bg-[var(--canvas-accent)] text-[11px] font-bold text-white">{i + 1}</span>
-              <span className={'flex-1 text-[12.5px] leading-snug text-[var(--canvas-body)] ' + (it.hasDrill ? 'nodrag cursor-pointer hover:text-[var(--canvas-accent)]' : '')} {...drill(it, onOpenDrill)}>{it.label}</span>
+              <span className="flex-1 text-[12.5px] leading-snug text-[var(--canvas-body)]">{it.label}</span>
             </div>
             {it.subCard && <SubCardView sub={it.subCard} />}
             {i < items.length - 1 && <div className="py-[3px] text-center text-[14px] leading-none text-[var(--canvas-accent)]">↓</div>}
@@ -134,7 +128,7 @@ function CardBody({ data }: { data: ConclusionCardData }) {
       <div className={'flex-1 px-3 py-2.5 ' + (accent ? 'bg-[var(--canvas-accent-soft)]' : 'bg-[var(--canvas-th)]')}>
         {head && <div className={'mb-1.5 text-[11px] font-bold ' + (accent ? 'text-[var(--canvas-accent-title)]' : 'text-[var(--canvas-sum)]')}>{head.label}</div>}
         {list.map(it => (
-          <div key={it.id} className={'py-1 text-[12px] leading-snug text-[var(--canvas-body)] ' + (it.hasDrill ? 'nodrag cursor-pointer hover:text-[var(--canvas-accent)]' : '')} {...drill(it, onOpenDrill)}>{it.label}</div>
+          <div key={it.id} className="py-1 text-[12px] leading-snug text-[var(--canvas-body)]">{it.label}</div>
         ))}
       </div>
     );
@@ -166,21 +160,21 @@ function CardBody({ data }: { data: ConclusionCardData }) {
     );
   }
 
-  // 问题 → 方案：问题块 + 方案逐条（→ 标记）
+  // 问题 → 方案：问题块 + 方案逐条（→ 标记）。只读遗留版式（BEV-294 / PR2 起不再生成）。
   if (archetype === 'problem_solution') {
     const problem = firstSlot(items, 'problem') ?? items[0];
     const sols = items.filter(i => i.id !== problem?.id);
     return (
       <div className="px-3.5 pb-3">
         {problem && (
-          <div className={'rounded-[10px] border border-[var(--canvas-rule)] bg-[var(--canvas-th)] px-3 py-2.5 ' + (problem.hasDrill ? 'nodrag cursor-pointer' : '')} {...drill(problem, onOpenDrill)}>
+          <div className="rounded-[10px] border border-[var(--canvas-rule)] bg-[var(--canvas-th)] px-3 py-2.5">
             <div className="text-[11px] font-bold text-[var(--canvas-sum)]">问题</div>
             <div className="mt-0.5 text-[12.5px] font-semibold leading-snug text-[var(--canvas-body)]">{problem.label}</div>
           </div>
         )}
         <div className="mb-1 mt-2.5 text-[11px] font-bold text-[var(--canvas-accent-title)]">方案</div>
         {sols.map(it => (
-          <div key={it.id} className={'flex items-start gap-2.5 rounded-[8px] px-0.5 py-1.5 ' + (it.hasDrill ? 'nodrag cursor-pointer hover:bg-[var(--canvas-accent-soft)]' : '')} {...drill(it, onOpenDrill)}>
+          <div key={it.id} className="flex items-start gap-2.5 rounded-[8px] px-0.5 py-1.5">
             <span className="mt-px flex-none text-[13px] font-bold text-[var(--canvas-accent)]">→</span>
             <span className="flex-1 text-[12.5px] leading-snug text-[var(--canvas-body)]">{it.label}</span>
           </div>
@@ -210,7 +204,7 @@ function CardBody({ data }: { data: ConclusionCardData }) {
     );
   }
 
-  // 分类层级卡：父类 + 缩进子类（连线）；子类 label 形如「名称：说明」
+  // 分类层级卡：父类 + 缩进子类（连线）；子类 label 形如「名称：说明」。只读遗留版式（PR2 起不再生成）。
   if (archetype === 'hierarchy') {
     const root = firstSlot(items, 'root') ?? items[0];
     const kids = items.filter(i => i.id !== root?.id);
@@ -225,7 +219,7 @@ function CardBody({ data }: { data: ConclusionCardData }) {
           {kids.map(it => {
             const [name, desc] = split(it.label);
             return (
-              <div key={it.id} className={'relative py-1.5 pl-4 ' + (it.hasDrill ? 'nodrag cursor-pointer' : '')} {...drill(it, onOpenDrill)}>
+              <div key={it.id} className="relative py-1.5 pl-4">
                 <span className="absolute left-0 top-[14px] h-0.5 w-3 bg-[var(--canvas-accent-soft)]" />
                 <div className="text-[12.5px] font-semibold text-[var(--canvas-body)]">{name}</div>
                 {desc && <div className="mt-px text-[11.5px] text-[var(--canvas-sum)]">{desc}</div>}
@@ -242,10 +236,9 @@ function CardBody({ data }: { data: ConclusionCardData }) {
     <div className="px-3.5 pb-3">
       {items.map((it, i) => (
         <div key={it.id}>
-          <div className={'flex items-start gap-2.5 py-2 ' + (i > 0 ? 'border-t border-[var(--canvas-rule)] ' : '') + (it.hasDrill ? 'nodrag cursor-pointer' : '')} {...drill(it, onOpenDrill)}>
+          <div className={'flex items-start gap-2.5 py-2 ' + (i > 0 ? 'border-t border-[var(--canvas-rule)]' : '')}>
             <span className="mt-[7px] h-[5px] w-[5px] flex-none rounded-full bg-[var(--canvas-accent)]" />
             <span className="flex-1 text-[12.5px] leading-relaxed text-[var(--canvas-body)]">{it.label}</span>
-            {it.hasDrill && <ChevronRight className="mt-0.5 h-3.5 w-3.5 flex-none text-[var(--canvas-sum)]" />}
           </div>
           {it.subCard && <SubCardView sub={it.subCard} />}
         </div>
@@ -288,98 +281,21 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
         <>
           <div className="mx-3.5 mb-1 h-px bg-[var(--canvas-rule)]" />
           <CardBody data={data} />
+          {data.onReadOrigin && (
+            <div className="mx-3.5 border-t border-dashed border-[var(--canvas-rule)] py-2">
+              <button
+                type="button"
+                className="nodrag flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--leaf,#8a6d3b)] hover:underline"
+                onPointerDown={e => e.stopPropagation()}
+                onClick={e => { e.stopPropagation(); data.onReadOrigin!(data.clusterId); }}
+              >
+                <BookOpen className="h-3.5 w-3.5 flex-none" />
+                看原文 · 回到这张卡的原文出处
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>
   );
 });
-
-// ── 只读积木渲染（抽屉用）──
-function SectionView({ section }: { section: Section }) {
-  switch (section.type) {
-    case 'text':
-      return <p className="text-[13px] leading-relaxed text-[var(--canvas-body)]">{section.body}</p>;
-    case 'list':
-      return (
-        <ul className="flex flex-col gap-1">
-          {section.items.map((it, i) => (
-            <li key={i} className="relative pl-3 text-[13px] leading-snug text-[var(--canvas-body)] before:absolute before:left-0.5 before:top-[8px] before:h-1 before:w-1 before:rounded-full before:bg-[var(--canvas-accent)]">{it}</li>
-          ))}
-        </ul>
-      );
-    case 'table':
-      return (
-        <table className="w-full border-collapse text-[11px]">
-          <thead><tr>{section.headers.map((h, c) => <th key={c} className="bg-[var(--canvas-th)] px-1.5 py-1 text-left font-semibold text-[var(--canvas-sum)]">{h}</th>)}</tr></thead>
-          <tbody>{section.rows.map((r, ri) => <tr key={ri}>{r.map((cell, ci) => <td key={ci} className="border-t border-[var(--canvas-rule)] px-1.5 py-1 align-top text-[var(--canvas-body)]">{cell}</td>)}</tr>)}</tbody>
-        </table>
-      );
-    case 'timeline':
-      return (
-        <div className="flex flex-col">
-          {section.items.map((it, i) => (
-            <div key={i} className="relative pb-2.5 pl-5 last:pb-0 before:absolute before:left-[3.5px] before:top-1 before:bottom-0 before:w-px before:bg-[var(--canvas-rule)] last:before:hidden after:absolute after:left-0 after:top-[3px] after:h-[9px] after:w-[9px] after:rounded-full after:border-2 after:border-[var(--canvas-accent)] after:bg-[var(--canvas-node)]">
-              <div className="text-[11px] font-semibold text-[var(--canvas-accent-title)]">{it.time}</div>
-              <div className="text-[12px] leading-snug text-[var(--canvas-body)]">{it.label}</div>
-            </div>
-          ))}
-        </div>
-      );
-    case 'quote':
-      return (
-        <blockquote className="rounded-r-[10px] border-l-[3px] border-[var(--canvas-accent)] bg-[var(--canvas-th)] px-3 py-2 text-[12.5px] italic leading-relaxed text-[var(--canvas-body)]">
-          {section.body}
-          {section.source && <div className="mt-1 text-[11px] not-italic text-[var(--canvas-sum)]">— {section.source}</div>}
-        </blockquote>
-      );
-    default:
-      return null;
-  }
-}
-
-// ── 下钻溯源抽屉（右侧）──
-export function ConclusionDrillDrawer({
-  open, label, detail, onClose, onReadOrigin,
-}: {
-  open: boolean;
-  label: string;
-  detail: NodeDetail | null;
-  onClose: () => void;
-  onReadOrigin?: () => void;
-}) {
-  return (
-    <>
-      <div
-        className={'absolute inset-0 z-40 bg-black/25 transition-opacity ' + (open ? 'opacity-100' : 'pointer-events-none opacity-0')}
-        onClick={onClose}
-      />
-      <aside
-        className={
-          'absolute right-0 top-0 z-50 flex h-full w-[400px] max-w-[90%] flex-col border-l border-[var(--canvas-rule)] bg-[var(--canvas-node)] shadow-2xl transition-transform duration-200 ' +
-          (open ? 'translate-x-0' : 'translate-x-full')
-        }
-      >
-        <div className="flex items-start gap-2 border-b border-[var(--canvas-rule)] px-4 py-3.5">
-          <div className="flex-1">
-            <div className="text-[10px] font-bold tracking-wide text-[var(--canvas-accent-title)]">溯源</div>
-            <div className="mt-1 text-[14px] font-semibold leading-snug text-[var(--canvas-body)]">{label}</div>
-          </div>
-          <button onClick={onClose} className="flex h-7 w-7 flex-none items-center justify-center rounded-md text-[var(--canvas-sum)] hover:bg-[var(--canvas-th)]"><X className="h-4 w-4" /></button>
-        </div>
-        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
-          {detail && detail.sections.length > 0
-            ? detail.sections.map((s, i) => <SectionView key={i} section={s} />)
-            : <div className="text-[12.5px] text-[var(--canvas-sum)]">这条要点暂无下钻内容。</div>}
-        </div>
-        {onReadOrigin && (
-          <div className="border-t border-[var(--canvas-rule)] px-4 py-3">
-            <button
-              onClick={onReadOrigin}
-              className="w-full rounded-[10px] bg-[var(--canvas-accent)] py-2 text-[13px] font-semibold text-white hover:opacity-90"
-            >看原文 · 跳回书中这一处</button>
-          </div>
-        )}
-      </aside>
-    </>
-  );
-}

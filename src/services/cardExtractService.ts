@@ -78,7 +78,6 @@ const CARD_RULES = `把这段内容总结成一张「结论卡」——结论先
    · hierarchy 分类层级卡：一个大类拆成几个子类（总分 / 归类）
 3. 形状不明显时一律回落 points；不要为了用花哨版式而硬套结构。
 4. 关系（对比/因果/反驳/依赖）用语言写进 item.text，不要画边、不要产生节点间关系。
-5. 尽量给每个要点配 drill：把它依据的原文片段 / 讨论原话放进去，供下钻溯源。
 
 各 archetype 的 item 规则（text 为要点文本，slot 见下）：
 · points → 每条 slot "point"
@@ -91,20 +90,13 @@ const CARD_RULES = `把这段内容总结成一张「结论卡」——结论先
 
 嵌套子卡（可选，仅 points / chain 的要点）：若某个要点本身又是一组细化 / 步骤 / 对比，给它加 sub:{"topic":"子卡小标题","archetype":"版式","items":[{"text":"...","slot":"..."}]} —— sub 就是挂在这条要点下的一张子卡（自己的小标题 + 版式 + 子要点）。**子卡内不可再嵌套**（items 里不要再出现 sub）；其余版式的要点不要加 sub；没有真正的细化关系就别硬塞。
 
-drill（下钻溯源，可省略；只在确有依据时给）：
-· {"view":"points","items":["要点1","要点2"]}
-· {"view":"list","items":[["名称","说明"]]}
-· {"view":"quotes","items":[{"q":"逐字原文片段"},{"g":"中文解读"}]}
-· {"view":"qa","items":[{"role":"user","text":"提问"},{"role":"ai","text":"回答"}]}
-· {"view":"chain","nodes":["A","B"],"loop":"回环说明（可省）"}
-
 返回格式（只返回这个 JSON 对象，不要 markdown、不要解释）：
 {
   "topic": "簇主题，≤20 字，完整成词",
   "headline": "一句话结论",
   "archetype": "points",
   "items": [
-    { "text": "要点文本", "slot": "point", "drill": {"view":"points","items":["依据片段"]} }
+    { "text": "要点文本", "slot": "point" }
   ]
 }`;
 
@@ -125,7 +117,7 @@ const CARDS_RULES = `把下面这段【多轮讨论】总结成若干张「结�
 
 工作顺序：
 1. 先识别讨论涉及几个【独立话题】：同一话题的多轮合并成一张卡；不同话题分开；闲聊 / 无结论的不出卡。
-2. 每张卡：先抽结论 → 从菜单选 archetype（不明显回落 points）→ 列要点；关系写进 item.text、不画边；尽量给 drill 溯源。
+2. 每张卡：先抽结论 → 从菜单选 archetype（不明显回落 points）→ 列要点；关系写进 item.text、不画边。
    archetype 菜单：points 要点式（论点+并列支撑）· chain 链路式（因果/步骤/时间/发展）· contrast 对比式（两方对照）· unit 单元式（概念定义/公式）· problem_solution 问题→方案 · metric 指标卡（一组关键数字对照）· hierarchy 分类层级卡（大类拆子类）。
 
 item.slot 取值：
@@ -136,12 +128,11 @@ item.slot 取值：
 · hierarchy→父类一条"root"，子类每条"child"（text 用「子类名：说明」）
 
 嵌套子卡（可选，仅 points/chain 的要点）：某个要点本身又是一组细化/步骤时，可给它加 sub:{"topic":"子卡标题","archetype":"版式","items":[{"text":"","slot":""}]}（挂在该要点下的一张子卡，一层，子卡内不可再加 sub）。没有真正的从属/细化关系就别加。
-drill（可省）：{"view":"points","items":[...]} / {"view":"list","items":[["名","说明"]]} / {"view":"quotes","items":[{"q":"原文"},{"g":"解读"}]} / {"view":"qa","items":[{"role":"user","text":""},{"role":"ai","text":""}]} / {"view":"chain","nodes":[...],"loop":""}
 
 返回格式（只返回这个 JSON 对象）：
 { "cards": [
   { "topic":"话题主题，≤20 字", "headline":"该话题一句话结论", "archetype":"points",
-    "items":[ {"text":"要点文本","slot":"point","drill":{"view":"points","items":["依据片段"]}} ] }
+    "items":[ {"text":"要点文本","slot":"point"} ] }
 ] }`;
 
 function buildCardsUserPrompt(transcript: string, ctx: BookContext): string {
