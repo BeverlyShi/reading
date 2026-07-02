@@ -29,7 +29,10 @@ const QUESTION_MAX = 200;
 const MAX_ITEMS = 12;
 const MAX_CARDS = 8; // 多轮总结单次最多产出的卡数（护栏）
 
-const ARCHETYPES: CanvasArchetype[] = ['points', 'chain', 'contrast', 'unit', 'problem_solution', 'metric', 'hierarchy'];
+/** BEV-294 / PR2：生成白名单——AI 只允许产这 5 种（4 具名版式 + points 默认）。
+ *  problem_solution / hierarchy 退役为只读遗留值（存量卡渲染保留，见 CanvasArchetype 注释），
+ *  模型再输出它们一律回落 points。 */
+const GEN_ARCHETYPES: CanvasArchetype[] = ['points', 'chain', 'contrast', 'unit', 'metric'];
 
 // ── 对外类型 ────────────────────────────────────────────────────────────────
 
@@ -69,14 +72,13 @@ const CARD_RULES = `把这段内容总结成一张「结论卡」——结论先
 工作顺序（必须遵守）：
 1. 先想清楚：核心结论是什么？支撑它的要点/证据有哪些？
 2. 再判断结论的逻辑形状，从固定菜单选一个 archetype：
-   · points 要点式：一个论点 + 几条并列支撑（最通用）
+   · points 要点式：一个论点 + 几条并列支撑（默认兜底，最通用）
    · chain 链路式：因果 / 步骤 / 时间 / 发展（有先后）
    · contrast 对比式：A 与 B 两方对照
    · unit 单元式：一个概念的定义 / 公式 / 关系式
-   · problem_solution 问题→方案：先点出问题，再给对策
    · metric 指标卡：一组关键数字（CAGR、占比、倍数、年限等）的对照
-   · hierarchy 分类层级卡：一个大类拆成几个子类（总分 / 归类）
 3. 形状不明显时一律回落 points；不要为了用花哨版式而硬套结构。
+   问题→对策、大类拆子类这类内容不用专门版式：用 points 表达（问题/父类写进要点文本）。
 4. 关系（对比/因果/反驳/依赖）用语言写进 item.text，不要画边、不要产生节点间关系。
 
 各 archetype 的 item 规则（text 为要点文本，slot 见下）：
@@ -84,9 +86,7 @@ const CARD_RULES = `把这段内容总结成一张「结论卡」——结论先
 · chain → 每一步 slot "step"（items 顺序即先后）
 · contrast → 左栏标题 slot "lhead"、左栏要点 "left"；右栏标题 "rhead"、右栏要点 "right"
 · unit → 术语 slot "term"；英文/全称 "en"（可省）；释义 "def"
-· problem_solution → 问题 slot "problem"；方案逐条 "solution"
 · metric → 每条 text 放指标名称（如"长鑫"），slot 放该指标的数值字符串（如"32.8%"）
-· hierarchy → 父类一条 slot "root"；子类每条 slot "child"，text 用「子类名：一句话说明」
 
 嵌套子卡（可选，仅 points / chain 的要点）：若某个要点本身又是一组细化 / 步骤 / 对比，给它加 sub:{"topic":"子卡小标题","archetype":"版式","items":[{"text":"...","slot":"..."}]} —— sub 就是挂在这条要点下的一张子卡（自己的小标题 + 版式 + 子要点）。**子卡内不可再嵌套**（items 里不要再出现 sub）；其余版式的要点不要加 sub；没有真正的细化关系就别硬塞。
 
@@ -118,14 +118,13 @@ const CARDS_RULES = `把下面这段【多轮讨论】总结成若干张「结�
 工作顺序：
 1. 先识别讨论涉及几个【独立话题】：同一话题的多轮合并成一张卡；不同话题分开；闲聊 / 无结论的不出卡。
 2. 每张卡：先抽结论 → 从菜单选 archetype（不明显回落 points）→ 列要点；关系写进 item.text、不画边。
-   archetype 菜单：points 要点式（论点+并列支撑）· chain 链路式（因果/步骤/时间/发展）· contrast 对比式（两方对照）· unit 单元式（概念定义/公式）· problem_solution 问题→方案 · metric 指标卡（一组关键数字对照）· hierarchy 分类层级卡（大类拆子类）。
+   archetype 菜单：points 要点式（论点+并列支撑，默认兜底）· chain 链路式（因果/步骤/时间/发展）· contrast 对比式（两方对照）· unit 单元式（概念定义/公式）· metric 指标卡（一组关键数字对照）。问题→对策、大类拆子类用 points 表达，不用专门版式。
 
 item.slot 取值：
-· points→"point"；chain→"step"（顺序即先后）；problem_solution→问题"problem"、方案"solution"
+· points→"point"；chain→"step"（顺序即先后）
 · contrast→左栏标题"lhead"/要点"left"，右栏标题"rhead"/要点"right"
 · unit→术语"term"、全称"en"(可省)、释义"def"
 · metric→每条 text 放指标名、slot 放数值字符串（如"32.8%"）
-· hierarchy→父类一条"root"，子类每条"child"（text 用「子类名：说明」）
 
 嵌套子卡（可选，仅 points/chain 的要点）：某个要点本身又是一组细化/步骤时，可给它加 sub:{"topic":"子卡标题","archetype":"版式","items":[{"text":"","slot":""}]}（挂在该要点下的一张子卡，一层，子卡内不可再加 sub）。没有真正的从属/细化关系就别加。
 
@@ -218,10 +217,8 @@ function defaultSlot(archetype: CanvasArchetype): string {
   switch (archetype) {
     case 'chain': return 'step';
     case 'unit': return 'def';
-    case 'problem_solution': return 'solution';
-    case 'hierarchy': return 'child';
     case 'metric': return '';        // metric 的 slot 用于承载数值，缺省留空
-    default: return 'point';
+    default: return 'point';         // 含只读遗留版式（生成侧已回落 points，不会走到）
   }
 }
 
@@ -229,7 +226,7 @@ function defaultSlot(archetype: CanvasArchetype): string {
 function subFromRaw(raw: RawSub | undefined, parentArchetype: CanvasArchetype): NodeSubCard | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   if (parentArchetype !== 'points' && parentArchetype !== 'chain') return undefined;
-  const archetype: CanvasArchetype = ARCHETYPES.includes(raw.archetype as CanvasArchetype)
+  const archetype: CanvasArchetype = GEN_ARCHETYPES.includes(raw.archetype as CanvasArchetype)
     ? (raw.archetype as CanvasArchetype) : 'points';
   const items = (raw.items ?? [])
     .filter(it => trimmed(it?.text).length > 0)
@@ -240,7 +237,7 @@ function subFromRaw(raw: RawSub | undefined, parentArchetype: CanvasArchetype): 
 }
 
 function normalizeCard(raw: RawCard): ExtractedCard {
-  const archetype: CanvasArchetype = ARCHETYPES.includes(raw.archetype as CanvasArchetype)
+  const archetype: CanvasArchetype = GEN_ARCHETYPES.includes(raw.archetype as CanvasArchetype)
     ? (raw.archetype as CanvasArchetype)
     : 'points'; // 形状不明显 / 非法 → 回落 points
 
