@@ -39,7 +39,7 @@ import {
 } from '@/services/clusterEmbeddingService';
 import { regroupIslands as regroupIslandsSvc } from '@/services/islandGroupingService';
 import { toast } from 'sonner';
-import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources, createIslandForCluster, assignClusterToIsland, setIslandTitleAuto, loadSummarizedMessageIds, updateClusterExpanded } from '@/services/canvasService';
+import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources, createIslandForCluster, assignClusterToIsland, setIslandTitleAuto, loadSummarizedMessageIds, updateClusterExpanded, updateClusterSortKey } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { layoutCluster } from '@/components/ConversationCanvas/canvasLayout';
@@ -670,6 +670,31 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
 
     if (verdict.kind === 'parallel') {
       await assignClusterToIsland(candidateId, verdict.islandId);
+      // BEV-295 轴向语义：新并列簇插在判定目标簇（的顶层祖先）正下方——语义最相关的簇物理相邻。
+      // 排序键 = 目标与下一兄弟的中值；目标是岛内最后一个 → 目标键 + 1。
+      const topAncestorOf = (cid: string): (typeof st.clusters)[number] | undefined => {
+        let cur = st.clusters.find(c => c.id === cid);
+        const seen = new Set<string>();
+        while (cur?.parentClusterId && !seen.has(cur.id)) {
+          seen.add(cur.id);
+          cur = st.clusters.find(p => p.id === cur!.parentClusterId) ?? cur;
+          if (seen.has(cur.id)) break;
+        }
+        return cur;
+      };
+      const orderKeyOf = (c: (typeof st.clusters)[number]) => c.sortKey ?? c.createdAt;
+      const targetTop = topAncestorOf(verdict.clusterId);
+      if (targetTop) {
+        const siblings = st.clusters
+          .filter(c => c.parentClusterId == null && c.id !== candidateId && c.islandId === verdict.islandId)
+          .sort((a, b) => orderKeyOf(a) - orderKeyOf(b) || a.createdAt - b.createdAt);
+        const ti = siblings.findIndex(c => c.id === targetTop.id);
+        if (ti >= 0) {
+          const next = siblings[ti + 1];
+          const key = next ? (orderKeyOf(targetTop) + orderKeyOf(next)) / 2 : orderKeyOf(targetTop) + 1;
+          await updateClusterSortKey(candidateId, key);
+        }
+      }
       // 勤升级（T4）：并列兄弟加入 → 把（未锁的）岛名升级为模型给的上位主题；已锁/无名则不动
       const isl = st.islands.find(i => i.id === verdict.islandId);
       const upgraded = islandNameUpgrade(isl, verdict.islandName);

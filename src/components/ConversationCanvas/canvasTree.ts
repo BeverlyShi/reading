@@ -54,15 +54,18 @@ export function buildClusterForest(clusters: CanvasCluster[]): ClusterTreeNode[]
       if (arr) arr.push(c); else childrenOf.set(pid, [c]);
     }
   }
-  const byCreated = (a: CanvasCluster, b: CanvasCluster) => a.createdAt - b.createdAt;
+  // BEV-295：显式排序键优先（parallel 插目标簇下方），未设置回退 createdAt 旧序；同键再按 createdAt 稳定。
+  const orderKey = (c: CanvasCluster) => c.sortKey ?? c.createdAt;
+  const byOrder = (a: CanvasCluster, b: CanvasCluster) =>
+    orderKey(a) - orderKey(b) || a.createdAt - b.createdAt;
   const build = (c: CanvasCluster, ancestors: ReadonlySet<string>): ClusterTreeNode => {
     const path = new Set(ancestors).add(c.id);
     const kids = (childrenOf.get(c.id) ?? [])
       .filter(k => !path.has(k.id)) // 切断环
-      .sort(byCreated);
+      .sort(byOrder);
     return { id: c.id, children: kids.map(k => build(k, path)) };
   };
-  return roots.sort(byCreated).map(r => build(r, new Set<string>()));
+  return roots.sort(byOrder).map(r => build(r, new Set<string>()));
 }
 
 export interface TreeSource {

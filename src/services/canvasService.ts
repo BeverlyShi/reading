@@ -1021,6 +1021,13 @@ export async function updateClusterCardAuto(
   await execWithRetry(db, `UPDATE canvas_clusters SET ${sets.join(', ')} WHERE id = ?`, args);
 }
 
+/** BEV-295：岛内显式排序键（parallel 插目标簇下方）。null 回退 createdAt 旧序。 */
+export async function updateClusterSortKey(clusterId: string, sortKey: number): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, `UPDATE canvas_clusters SET sort_key = ? WHERE id = ?`, [sortKey, clusterId]);
+}
+
 /** 结论卡折叠态落库（岛模式原地展开/收起）：true=展开 / false=折叠。 */
 export async function updateClusterExpanded(clusterId: string, expanded: boolean): Promise<void> {
   if (!isTauri()) return;

@@ -294,3 +294,35 @@ describe('buildTreeLayout', () => {
     expect(pos.get(cluPillId('A'))!).toMatchObject({ w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h });
   });
 });
+
+describe('buildClusterForest / sortKey 显式排序（BEV-295）', () => {
+  it('sortKey 优先于 createdAt：parallel 中值键插在目标下方', () => {
+    const forest = buildClusterForest([
+      cluster('A', { createdAt: 1000 }),
+      cluster('B', { createdAt: 2000 }),
+      // 新簇 createdAt 最大，但 sortKey 取 A/B 中值 → 排在 A 与 B 之间
+      cluster('N', { createdAt: 9000, sortKey: 1500 }),
+    ]);
+    expect(shape(forest)).toEqual(['A', 'N', 'B']);
+  });
+
+  it('无 sortKey 回退 createdAt 旧序；同键按 createdAt 稳定', () => {
+    const forest = buildClusterForest([
+      cluster('B', { createdAt: 2 }),
+      cluster('A', { createdAt: 1 }),
+      cluster('X', { createdAt: 5, sortKey: 1 }),
+      cluster('Y', { createdAt: 4, sortKey: 1 }),
+    ]);
+    // A(createdAt=1) 与 X/Y(sortKey=1) 同键 → 按 createdAt 稳定：A(1) < Y(4) < X(5)
+    expect(shape(forest)).toEqual(['A', 'Y', 'X', 'B']);
+  });
+
+  it('子层同样生效', () => {
+    const forest = buildClusterForest([
+      cluster('root', { createdAt: 1 }),
+      cluster('c1', { parentClusterId: 'root', createdAt: 10 }),
+      cluster('c2', { parentClusterId: 'root', createdAt: 20, sortKey: 5 }),
+    ]);
+    expect(shape(forest)).toEqual([['root', ['c2', 'c1']]]);
+  });
+});
