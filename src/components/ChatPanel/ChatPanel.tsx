@@ -39,7 +39,7 @@ import {
 } from '@/services/clusterEmbeddingService';
 import { regroupIslands as regroupIslandsSvc } from '@/services/islandGroupingService';
 import { toast } from 'sonner';
-import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources, createIslandForCluster, assignClusterToIsland, setIslandTitleAuto, loadSummarizedMessageIds } from '@/services/canvasService';
+import { isMessageExtracted, messageClusterHasUserEdits, setNodeSources, createIslandForCluster, assignClusterToIsland, setIslandTitleAuto, loadSummarizedMessageIds, updateClusterExpanded } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { layoutCluster } from '@/components/ConversationCanvas/canvasLayout';
@@ -686,6 +686,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     const tTitle = target.title?.trim() || '未命名';
     if (verdict.kind === 'child_of') {
       await reparentCluster(candidateId, target.id);
+      // BEV-295：子簇默认胶囊态（折叠），点击逐层下钻
+      await updateClusterExpanded(candidateId, false);
       // 反挂后向量文本变化（拼上父簇标题），重嵌覆盖
       void embedAndStoreCluster({ ...candSrc, parentTitle: target.title });
       console.log(`%c[落位编排]%c child_of → 「${tTitle}」的子簇`, 'color:#a60;font-weight:bold', 'color:inherit');

@@ -960,11 +960,20 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     return { w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h };
   }, [clusterById, foldedNodes]);
 
+  // BEV-295：群岛模式的折叠状态——折叠态子簇（胶囊）不展开其后代子树，逐层下钻。
+  // 顶层簇不进 collapsedClusters（折叠只影响卡体，不隐藏子簇胶囊）。
+  const islandCollapse = useMemo<CollapseState>(() => ({
+    topicCollapsed,
+    collapsedSources: new Set(),
+    collapsedClusters: new Set(
+      clusters.filter(c => c.parentClusterId != null && !c.cardExpanded).map(c => c.id),
+    ),
+  }), [topicCollapsed, clusters]);
   const islandLayout = useMemo(
     () => (islandMode && !inFocus
-      ? buildIslandLayout(islandInputs, clustersByIsland.map, collapseState, cardSizeOf)
+      ? buildIslandLayout(islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf)
       : null),
-    [islandMode, inFocus, islandInputs, clustersByIsland.map, collapseState, cardSizeOf],
+    [islandMode, inFocus, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf],
   );
   // 岛 → 顶层主题簇数（角标用）
   const topCountByIsland = useMemo(() => {
@@ -1098,9 +1107,14 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             .filter(n => n.clusterId === c.id)
             .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))
             .map(n => ({ id: n.id, label: n.label, slot: n.slot ?? null, subCard: n.detail?.subCard ?? null }));
+          const isChild = c.parentClusterId != null;
           const cardData: ConclusionCardData = {
             clusterId: c.id, title: c.title, headline: c.headline ?? null, archetype: c.archetype,
             loopNote: c.loopNote ?? null,
+            // BEV-295：子簇 = 「子话题」旁挂卡；折叠态渲成胶囊（只出徽章+主题），点击逐层下钻
+            isChild,
+            parentTitle: isChild ? (clusterById.get(c.parentClusterId!)?.title ?? null) : null,
+            capsule: isChild && !c.cardExpanded,
             items: cardItems, isSelected: selectedClusterId === c.id, isPlacing: pendingPlacementIds.has(c.id),
             expanded: !!c.cardExpanded, onToggleExpand: handleToggleCardExpand,
             onReadOrigin: handleCardReadOrigin,
@@ -1114,7 +1128,10 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           };
           pills.push({
             id: cluNodeId(c.id), type: 'conclusionCard', draggable: false, selectable: false,
-            position: { x: cr.x, y: cr.y }, style: { width: cr.w, opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: 3,
+            position: { x: cr.x, y: cr.y },
+            // 胶囊态用布局给的 pill 定高（h-full 撑满）；完整卡高度由内容自撑
+            style: { width: cr.w, ...(cardData.capsule ? { height: cr.h } : {}), opacity: dimOpacity(sourceKeyOf(c)) },
+            zIndex: 3,
             data: cardData as unknown as Record<string, unknown>,
           });
           continue;
@@ -1422,16 +1439,17 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         });
       }
     }
-    // BEV-274 群岛：簇→子簇归属枝（去主题放射边）。按朝向选把手，走最短边。
+    // BEV-274 群岛：簇→子簇归属枝（去主题放射边）。
+    // BEV-295 轴向语义（横轴=深入）：父→子固定右出左进（布局本就子在父右）；
+    // 兜底仅允许翻到下方（父卡展开很高、子胶囊落在下侧时），绝不翻到左侧——避免上下游歧义。
     if (islandMode && islandLayout && !inFocus) {
       for (const [from, to] of islandLayout.links) {
         const fb = islandLayout.pos.get(from), tb = islandLayout.pos.get(to);
         let sourceHandle = 's-right', targetHandle = 't-left';
-        if (fb && tb) {
-          const fc = { x: fb.x + fb.w / 2, y: fb.y + fb.h / 2 };
-          const tc = { x: tb.x + tb.w / 2, y: tb.y + tb.h / 2 };
-          sourceHandle = 's-' + facingSide(fc, tc);
-          targetHandle = 't-' + facingSide(tc, fc);
+        if (fb && tb && tb.y > fb.y + fb.h) {
+          // 子簇整体落在父卡下方 → 翻到下边出线（不翻左）
+          sourceHandle = 's-bottom';
+          targetHandle = 't-top';
         }
         list.push({
           id: 'island-tree:' + from + '>' + to,
