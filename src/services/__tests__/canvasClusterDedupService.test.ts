@@ -119,3 +119,49 @@ describe('planLocalDedup', () => {
     expect(plans).toEqual([]);
   });
 });
+
+// ── BEV-295：整合重写的输入文本渲染 ────────────────────────────────────────────
+import { renderClusterCardText } from '../canvasClusterDedupService';
+
+describe('renderClusterCardText', () => {
+  it('标题/结论/板块按 orderIndex 排序输出', () => {
+    const cluster = { ...mkCluster('c1', '间隔重复'), headline: '间隔越拉越长效果最好' };
+    const nodes = [
+      mkNode('n2', 'c1', '第二板块', { orderIndex: 1 }),
+      mkNode('n1', 'c1', '第一板块', { orderIndex: 0 }),
+    ];
+    const text = renderClusterCardText(cluster, nodes);
+    expect(text).toContain('主题：间隔重复');
+    expect(text).toContain('结论：间隔越拉越长效果最好');
+    expect(text.indexOf('第一板块')).toBeLessThan(text.indexOf('第二板块'));
+  });
+
+  it('chain 版式与回环、子级条目递归渲染', () => {
+    const cluster = { ...mkCluster('c1', '流程'), headline: 'H', archetype: 'chain' as const, loopNote: '循环往复' };
+    const nodes = [
+      mkNode('n1', 'c1', '步骤一', {
+        orderIndex: 0,
+        detail: {
+          role: 'point', summary: '', sections: [],
+          subCard: { archetype: 'metric', title: '', items: [
+            { label: '良率', slot: null, value: '90%' },
+            { label: '嵌套', slot: null, children: [{ label: '孙级', slot: null }] },
+          ] },
+        },
+      }),
+    ];
+    const text = renderClusterCardText(cluster, nodes);
+    expect(text).toContain('版式：chain');
+    expect(text).toContain('回环：循环往复');
+    expect(text).toContain('(子级版式：metric)');
+    expect(text).toContain('- 良率 = 90%');
+    expect(text).toContain('  - 嵌套');
+    expect(text).toContain('    - 孙级');
+  });
+
+  it('空标题/空结论兜底占位', () => {
+    const text = renderClusterCardText(mkCluster('c1', null), []);
+    expect(text).toContain('主题：(未命名)');
+    expect(text).toContain('结论：(无)');
+  });
+});

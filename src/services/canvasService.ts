@@ -978,10 +978,47 @@ export async function loadSummarizedMessageIds(messageIds: string[]): Promise<Se
   const ph = messageIds.map(() => '?').join(',');
   const rows = await db.select<{ source_message_id: string }[]>(
     `SELECT DISTINCT source_message_id FROM canvas_clusters
-      WHERE is_deleted = 0 AND source_message_id IS NOT NULL AND source_message_id IN (${ph})`,
-    messageIds,
+      WHERE is_deleted = 0 AND source_message_id IS NOT NULL AND source_message_id IN (${ph})
+     UNION
+     SELECT DISTINCT m.message_id AS source_message_id
+       FROM cluster_merged_sources m
+       JOIN canvas_clusters c ON c.id = m.cluster_id AND c.is_deleted = 0
+      WHERE m.message_id IN (${ph})`,
+    [...messageIds, ...messageIds],
   );
   return new Set(rows.map(r => r.source_message_id));
+}
+
+/**
+ * BEV-295：same_as 合并时把被删候选簇的来源消息转记到目标簇名下，保住 since_last 总结边界。
+ * 幂等（主键去重）；目标簇删除时由 deleteCluster 显式清理。
+ */
+export async function recordMergedSourceMessage(clusterId: string, messageId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `INSERT OR IGNORE INTO cluster_merged_sources (cluster_id, message_id, created_at) VALUES (?, ?, ?)`,
+    [clusterId, messageId, Date.now()],
+  );
+}
+
+/**
+ * BEV-295：整合重写落库（AI 路径专用）——更新卡面字段但【不置 user_edited】。
+ * title/headline 传 undefined = 保留原值（目标簇被用户编辑过时的保护路径）。
+ */
+export async function updateClusterCardAuto(
+  clusterId: string,
+  card: { title?: string; headline?: string; archetype: CanvasArchetype; loopNote: string | null },
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const sets: string[] = ['archetype = ?', 'loop_note = ?'];
+  const args: unknown[] = [card.archetype, card.loopNote];
+  if (card.title !== undefined) { sets.push('title = ?'); args.push(card.title.trim() || null); }
+  if (card.headline !== undefined) { sets.push('headline = ?'); args.push(card.headline.trim() || null); }
+  args.push(clusterId);
+  await execWithRetry(db, `UPDATE canvas_clusters SET ${sets.join(', ')} WHERE id = ?`, args);
 }
 
 /** 结论卡折叠态落库（岛模式原地展开/收起）：true=展开 / false=折叠。 */
@@ -1318,6 +1355,9 @@ export async function deleteCluster(clusterId: string): Promise<void> {
     [clusterId, clusterId],
   );
   await execWithRetry(db, `DELETE FROM canvas_nodes WHERE cluster_id = ?`, [clusterId]);
+  // BEV-295：簇向量与合并来源转记不依赖 FK 级联，显式清理
+  await execWithRetry(db, `DELETE FROM cluster_embeddings WHERE cluster_id = ?`, [clusterId]);
+  await execWithRetry(db, `DELETE FROM cluster_merged_sources WHERE cluster_id = ?`, [clusterId]);
   await execWithRetry(db, `DELETE FROM canvas_clusters WHERE id = ?`, [clusterId]);
   for (const g of grpRows) await normalizeGroup(db, g.merge_group_id);
 }

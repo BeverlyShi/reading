@@ -1162,6 +1162,21 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       ALTER TABLE canvas_clusters ADD COLUMN sort_key REAL;
     `,
   },
+  {
+    // BEV-295：same_as 整合重写的「总结边界」保护。候选簇被并入目标簇后随即删壳，
+    // 其 source_message_id 会从 canvas_clusters 消失 → since_last 边界回退、同段讨论被重复总结。
+    // 本表把被合并候选的来源消息转记到目标簇名下；loadSummarizedMessageIds 联合两处查询。
+    version: 43,
+    sql: `
+      CREATE TABLE IF NOT EXISTS cluster_merged_sources (
+        cluster_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (cluster_id, message_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_cluster_merged_sources_msg ON cluster_merged_sources(message_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

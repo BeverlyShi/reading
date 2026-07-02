@@ -694,9 +694,22 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     } else { // same_as
       const targetBefore = snapshot(st, target.id);
       const candidateBefore = snapshot(st, candidateId);
-      await mergeClusterInto(target.id, candidateId);
+      await mergeClusterInto(target, cand);
       console.log(`%c[落位编排]%c same_as → 并入「${tTitle}」`, 'color:#a60;font-weight:bold', 'color:inherit');
       await reload();
+      // 整合重写后目标卡内容已变，用重载后的新内容重嵌覆盖旧向量
+      const freshSt = useCanvasStore.getState();
+      const freshTarget = freshSt.clusters.find(c => c.id === target.id);
+      if (freshTarget) {
+        void embedAndStoreCluster({
+          id: freshTarget.id,
+          title: freshTarget.title,
+          nodeLabels: reprOf(freshTarget, freshSt.nodes).nodeLabels,
+          parentTitle: freshTarget.parentClusterId
+            ? (freshSt.clusters.find(p => p.id === freshTarget.parentClusterId)?.title ?? null)
+            : null,
+        });
+      }
       setExtractUndo(prev => (prev && prev.newClusterId === candidateId && prev.messageId === messageId
         ? { ...prev, merge: { targetClusterId: target.id, targetBefore, candidateBefore } } : prev));
       toast(`已并入「${tTitle}」`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
