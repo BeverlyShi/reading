@@ -67,6 +67,8 @@ export interface SubCardItem {
   value?: string | null;
   /** 叶子版式内部角色：lhead/left/rhead/right（对比）、term/en/def（单元）。 */
   role?: string | null;
+  /** BEV-294：chain 子级的回环说明（循环因果）。仅 layout='chain' 的条目可能有。 */
+  loop?: string | null;
 }
 export interface NodeSubCard {
   /** 子卡版式（与顶层同一套 archetype） */
@@ -74,6 +76,8 @@ export interface NodeSubCard {
   /** 子卡小标题 */
   title: string;
   items: SubCardItem[];
+  /** BEV-294：chain 子卡的回环说明（循环因果）。仅 archetype='chain' 可能有。 */
+  loop?: string | null;
 }
 
 /** 节点结构化详情（存 canvas_nodes.detail_json）；CanvasNode.detail 为 null 时表示迁移前旧节点 */
@@ -133,6 +137,8 @@ export interface CanvasCluster {
   positionLocked: boolean;
   /** 岛模式结论卡折叠态：false=折叠（仅结论）/ true=展开（铺开全部要点）。缺省视为折叠。 */
   cardExpanded?: boolean;
+  /** BEV-294：整卡 chain 版式的回环说明（循环因果）；仅 archetype='chain' 可能非空。 */
+  loopNote?: string | null;
   createdAt: number;
 }
 
@@ -231,6 +237,7 @@ interface ClusterRow {
   parent_cluster_id: string | null;
   island_id: string | null;
   card_expanded: number | null;
+  loop_note: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface NodeRow {
@@ -269,6 +276,7 @@ const toCluster = (r: ClusterRow): CanvasCluster => ({
   parentClusterId: r.parent_cluster_id,
   islandId: r.island_id,
   cardExpanded: !!r.card_expanded,
+  loopNote: r.loop_note ?? null,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toIsland = (r: IslandRow): CanvasIsland => ({
@@ -382,6 +390,7 @@ function parseSubItems(raw: unknown, depth: number): SubCardItem[] {
       if (VALID_SUB_LAYOUTS.includes(it.layout as SubLayout)) item.layout = it.layout as SubLayout;
       if (typeof it.value === 'string' && it.value.trim()) item.value = it.value.trim();
       if (typeof it.role === 'string' && it.role.trim()) item.role = it.role.trim();
+      if (typeof it.loop === 'string' && it.loop.trim()) item.loop = it.loop.trim();
       if (depth < SUB_MAX_DEPTH) {
         const kids = parseSubItems(it.children, depth + 1);
         if (kids.length > 0) item.children = kids;
@@ -398,6 +407,7 @@ function parseSubCard(raw: unknown): NodeSubCard | null {
   const items = parseSubItems(o.items, 1);
   if (items.length === 0) return null;
   return {
+    ...(typeof o.loop === 'string' && o.loop.trim() ? { loop: o.loop.trim() } : {}),
     archetype: o.archetype as CanvasArchetype,
     title: typeof o.title === 'string' ? o.title : '',
     items,
@@ -889,10 +899,10 @@ export async function insertCluster(
   await execWithRetry(
     db,
     `INSERT INTO canvas_clusters
-       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, headline, archetype, parent_cluster_id, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, headline, archetype, loop_note, parent_cluster_id, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [cluster.id, cluster.bookId, cluster.projectId, cluster.sourceBookId, cluster.sourceMessageId, cluster.sourceQuote,
-     cluster.title, cluster.clusterSource, cluster.headline ?? null, cluster.archetype ?? null, cluster.parentClusterId,
+     cluster.title, cluster.clusterSource, cluster.headline ?? null, cluster.archetype ?? null, cluster.loopNote ?? null, cluster.parentClusterId,
      cluster.positionX, cluster.positionY, cluster.positionLocked ? 1 : 0, cluster.createdAt],
   );
   for (const n of nodes) {

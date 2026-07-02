@@ -484,6 +484,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       title: card.title.trim() || null,
       headline: card.headline.trim() || null,
       archetype: card.archetype,
+      loopNote: card.loop ?? null,
       clusterSource: 'ai',
       parentClusterId: null,
       islandId: null,
@@ -558,6 +559,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
         id: clusterId, ...anchorIds,
         sourceBookId: bookId, sourceMessageId: lastAiId, sourceQuote: null,
         title: card.title.trim() || null, headline: card.headline.trim() || null, archetype: card.archetype,
+        loopNote: card.loop ?? null,
         clusterSource: 'ai', parentClusterId: null, islandId: null,
         positionX: 0, positionY: 0, positionLocked: false, createdAt: now,
       };

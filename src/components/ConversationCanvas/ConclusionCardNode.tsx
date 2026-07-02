@@ -53,6 +53,8 @@ export interface ConclusionCardData {
   items: CardItem[];
   isSelected?: boolean;
   isPlacing?: boolean;
+  /** BEV-294：整卡 chain 的回环说明（循环因果），渲染在链条末尾。 */
+  loopNote?: string | null;
   /** 折叠态：false=仅显示结论；true=原地展开全部要点。 */
   expanded: boolean;
   /** 点头部箭头切换折叠/展开（落库 + 触发岛重排）。 */
@@ -160,6 +162,7 @@ function SubItemsView({ items, layout, depth, open, toggle, path }: {
                 {isOpen && (
                   <div className="ml-2 border-l-2 border-[var(--canvas-accent-soft)] pl-2">
                     <SubItemsView items={kids} layout={kidLayout === 'chain' ? 'chain' : 'points'} depth={depth + 1} open={open} toggle={toggle} path={key} />
+                    {kidLayout === 'chain' && s.loop && <LoopNote text={s.loop} small />}
                   </div>
                 )}
               </div>
@@ -192,20 +195,28 @@ function SubCardView({ sub }: { sub: NodeSubCard }) {
     return next;
   });
   const isLeaf = sub.archetype === 'contrast' || sub.archetype === 'metric' || sub.archetype === 'unit';
+  // BEV-294 Node 树契约：子卡不再有自己的 topic（title 为空）——无标题时不画头部条，
+  // 子级直接以缩进 + 左连线内联铺开（对齐原型「板块展开区」的轻量观感）；有标题的存量子卡照旧。
+  const body = (
+    <>
+      {isLeaf
+        ? <LeafBlock layout={sub.archetype as 'contrast' | 'metric' | 'unit'} items={sub.items} />
+        : <SubItemsView items={sub.items} layout={sub.archetype === 'chain' ? 'chain' : 'points'} depth={2} open={open} toggle={toggle} path="r" />}
+      {sub.archetype === 'chain' && sub.loop && <LoopNote text={sub.loop} small />}
+    </>
+  );
   return (
     <div className="my-1.5 ml-[15px] border-l-2 border-[var(--canvas-accent-soft)] pl-3.5">
-      <div className="overflow-hidden rounded-[12px] border border-[var(--canvas-rule)]">
-        <div className="flex items-center gap-2 bg-[var(--canvas-accent-soft)] px-3 py-2">
-          <span className="h-[6px] w-[6px] flex-none rounded-full bg-[var(--canvas-accent)]" />
-          <span className="flex-1 truncate text-[11px] font-bold text-[var(--canvas-accent-title)]">{sub.title || '细化'}</span>
-          <span className="flex-none rounded-md border border-[var(--canvas-rule)] bg-[var(--canvas-node)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--canvas-accent-title)]">{ARCH_LABEL[sub.archetype]}</span>
+      {sub.title ? (
+        <div className="overflow-hidden rounded-[12px] border border-[var(--canvas-rule)]">
+          <div className="flex items-center gap-2 bg-[var(--canvas-accent-soft)] px-3 py-2">
+            <span className="h-[6px] w-[6px] flex-none rounded-full bg-[var(--canvas-accent)]" />
+            <span className="flex-1 truncate text-[11px] font-bold text-[var(--canvas-accent-title)]">{sub.title}</span>
+            <span className="flex-none rounded-md border border-[var(--canvas-rule)] bg-[var(--canvas-node)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--canvas-accent-title)]">{ARCH_LABEL[sub.archetype]}</span>
+          </div>
+          <div className="px-3 py-2">{body}</div>
         </div>
-        <div className="px-3 py-2">
-          {isLeaf
-            ? <LeafBlock layout={sub.archetype as 'contrast' | 'metric' | 'unit'} items={sub.items} />
-            : <SubItemsView items={sub.items} layout={sub.archetype === 'chain' ? 'chain' : 'points'} depth={2} open={open} toggle={toggle} path="r" />}
-        </div>
-      </div>
+      ) : body}
     </div>
   );
 }
@@ -227,11 +238,21 @@ function AskButton({ nodeId, onAsk }: { nodeId: string; onAsk?: (nodeId: string)
   );
 }
 
+// ── chain 回环说明（BEV-294）：链条末尾一行「↻ …」。卡级 / 子卡级共用。──
+function LoopNote({ text, small }: { text: string; small?: boolean }) {
+  return (
+    <div className={'flex items-start gap-1.5 rounded-[8px] bg-[var(--canvas-accent-soft)] px-2.5 py-1.5 ' + (small ? 'mt-1' : 'mt-1.5')}>
+      <span className={'flex-none font-bold text-[var(--canvas-accent)] ' + (small ? 'text-[11px]' : 'text-[12px]')}>↻</span>
+      <span className={'leading-snug text-[var(--canvas-accent-title)] ' + (small ? 'text-[10.5px]' : 'text-[11.5px]')}>{text}</span>
+    </div>
+  );
+}
+
 // ── 各版式正文（一卡 = 一种逻辑关系）。points / chain 的要点可挂一层内联子卡。──
 function CardBody({ data }: { data: ConclusionCardData }) {
   const { archetype, items, onAskFollowup } = data;
 
-  // 链路式：编号块 + 向下箭头（有向序列：因果/步骤/时间/发展）
+  // 链路式：编号块 + 向下箭头（有向序列：因果/步骤/时间/发展）；末尾可有回环说明
   if (archetype === 'chain') {
     return (
       <div className="flex flex-col px-4 pb-3.5">
@@ -246,6 +267,7 @@ function CardBody({ data }: { data: ConclusionCardData }) {
             {i < items.length - 1 && <div className="py-[3px] text-center text-[14px] leading-none text-[var(--canvas-accent)]">↓</div>}
           </div>
         ))}
+        {data.loopNote && <LoopNote text={data.loopNote} />}
       </div>
     );
   }

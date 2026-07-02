@@ -900,6 +900,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           const sc = n.detail?.subCard;
           if (sc) extra += 46 + sc.items.length * 34 + 12;
         }
+        if (c.loopNote) extra += 32; // BEV-294：chain 卡末尾回环说明一行
       }
       return { w: base.w, h: base.h + extra };
     }
@@ -1046,6 +1047,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             .map(n => ({ id: n.id, label: n.label, slot: n.slot ?? null, subCard: n.detail?.subCard ?? null }));
           const cardData: ConclusionCardData = {
             clusterId: c.id, title: c.title, headline: c.headline ?? null, archetype: c.archetype,
+            loopNote: c.loopNote ?? null,
             items: cardItems, isSelected: selectedClusterId === c.id, isPlacing: pendingPlacementIds.has(c.id),
             expanded: !!c.cardExpanded, onToggleExpand: handleToggleCardExpand,
             onReadOrigin: handleCardReadOrigin,

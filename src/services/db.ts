@@ -1130,6 +1130,14 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       ALTER TABLE canvas_clusters ADD COLUMN card_expanded INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    // BEV-294：结论卡 Node 树契约。loop_note = 整卡 chain 版式的回环说明（循环因果），
+    // 仅 archetype='chain' 的卡可能非空。纯追加式 ALTER，旧行为 null 不受影响。
+    version: 40,
+    sql: `
+      ALTER TABLE canvas_clusters ADD COLUMN loop_note TEXT;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
