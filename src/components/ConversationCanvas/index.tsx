@@ -243,6 +243,11 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [detailClusterId, handleDetailClose]);
+  // BEV-295：把「当前活跃簇」同步给 store（详情打开优先，否则画布选中）→ 左栏大纲高亮当前节点
+  const setActiveClusterId = useCanvasStore(s => s.setActiveClusterId);
+  useEffect(() => {
+    setActiveClusterId(detailClusterId ?? selectedClusterId);
+  }, [detailClusterId, selectedClusterId, setActiveClusterId]);
   const handleDetailToggleCollapse = useCallback((id: string) => {
     setDetailCollapsedIds(prev => {
       const next = new Set(prev);

@@ -45,6 +45,10 @@ interface CanvasStore {
   detailClusterId: string | null;
   /** 打开/切换/关闭子话题详情（传 null 关闭）。 */
   setDetailClusterId: (clusterId: string | null) => void;
+  /** BEV-295：当前「活跃簇」= 详情面板打开的簇 ?? 画布选中的簇。左栏大纲据此高亮当前所在节点。
+   *  由画布层用 effect 同步（detailClusterId ?? selectedClusterId）。 */
+  activeClusterId: string | null;
+  setActiveClusterId: (clusterId: string | null) => void;
 
   /** 载入某个范围（book|project）的画布数据 */
   loadScope: (scope: CanvasScope) => Promise<void>;
@@ -152,6 +156,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   pendingPlacementIds: new Set<string>(),
   detailClusterId: null,
   setDetailClusterId: (clusterId) => set({ detailClusterId: clusterId }),
+  activeClusterId: null,
+  setActiveClusterId: (clusterId) => set({ activeClusterId: clusterId }),
 
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
@@ -488,5 +494,5 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     return { pendingPlacementIds: next };
   }),
 
-  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, pendingPlacementIds: new Set(), detailClusterId: null }),
+  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null }),
 }));
