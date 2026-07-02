@@ -48,14 +48,42 @@ interface SectionQuote    { type: 'quote';    title: string; body: string; sourc
 /** 节点内积木（按 type 可辨识联合）：文本 / 清单 / 对比表 / 时间线 / 引用 */
 export type Section = SectionText | SectionList | SectionTable | SectionTimeline | SectionQuote;
 
-/** BEV-285 阶段2：要点下挂的内联子卡（方案B 嵌套）——仅一层，子卡内不再嵌套。 */
-export interface SubCardItem { label: string; slot: string | null }
+/** BEV-294 / PR3：子级可用的版式（4 具名 + points 默认）。生成/编辑侧共用；遗留版式不在此列。 */
+export type SubLayout = 'points' | 'chain' | 'contrast' | 'metric' | 'unit';
+
+/** BEV-294 / PR6：节点内容来源记账（存 detail_json，零迁移）。缺省视为 'ai'（存量卡不回填）。
+ *  'user' = 用户手加（无原文出处，「看原文」不可用）；'user-edited' = AI 生成但用户改过文字。 */
+export type NodeOrigin = 'ai' | 'user' | 'user-edited';
+
+/**
+ * BEV-285 阶段2 / BEV-294 PR3：要点下挂的内联子卡条目。
+ * PR3 起支持递归：新字段全部可选 → 旧 JSON（仅 label/slot）原样可读，零迁移。
+ * 深度纪律：板块(node)=第1层，子卡 items=第2层，items.children=第3层（渲染折 pill），不再更深。
+ */
+export interface SubCardItem {
+  label: string;
+  slot: string | null;
+  /** 该条目自己的版式；缺省 = 默认要点列表。链路不套链路、叶子内无版式（写入侧已校验）。 */
+  layout?: SubLayout | null;
+  /** 递归子级（相对卡面为第 3 层，渲染折叠成 pill）。 */
+  children?: SubCardItem[];
+  /** metric 条目的数值字符串（如 "32.8%"）。 */
+  value?: string | null;
+  /** 叶子版式内部角色：lhead/left/rhead/right（对比）、term/en/def（单元）。 */
+  role?: string | null;
+  /** BEV-294：chain 子级的回环说明（循环因果）。仅 layout='chain' 的条目可能有。 */
+  loop?: string | null;
+  /** BEV-294 / PR6：条目来源记账。缺省 = 'ai'。 */
+  origin?: NodeOrigin | null;
+}
 export interface NodeSubCard {
   /** 子卡版式（与顶层同一套 archetype） */
   archetype: CanvasArchetype;
   /** 子卡小标题 */
   title: string;
   items: SubCardItem[];
+  /** BEV-294：chain 子卡的回环说明（循环因果）。仅 archetype='chain' 可能有。 */
+  loop?: string | null;
 }
 
 /** 节点结构化详情（存 canvas_nodes.detail_json）；CanvasNode.detail 为 null 时表示迁移前旧节点 */
@@ -65,6 +93,8 @@ export interface NodeDetail {
   sections: Section[];
   /** 仅要点式/链路式的要点可带；某条要点本身又是一组细化时挂在此处。无则省略。 */
   subCard?: NodeSubCard | null;
+  /** BEV-294 / PR6：节点来源记账。缺省 = 'ai'；'user' 手加节点无原文出处。 */
+  origin?: NodeOrigin;
 }
 
 /** 5 种关系类型枚举（C1 提取 / C3 手动连线共用） */
@@ -115,6 +145,8 @@ export interface CanvasCluster {
   positionLocked: boolean;
   /** 岛模式结论卡折叠态：false=折叠（仅结论）/ true=展开（铺开全部要点）。缺省视为折叠。 */
   cardExpanded?: boolean;
+  /** BEV-294：整卡 chain 版式的回环说明（循环因果）；仅 archetype='chain' 可能非空。 */
+  loopNote?: string | null;
   createdAt: number;
 }
 
@@ -213,6 +245,7 @@ interface ClusterRow {
   parent_cluster_id: string | null;
   island_id: string | null;
   card_expanded: number | null;
+  loop_note: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface NodeRow {
@@ -251,6 +284,7 @@ const toCluster = (r: ClusterRow): CanvasCluster => ({
   parentClusterId: r.parent_cluster_id,
   islandId: r.island_id,
   cardExpanded: !!r.card_expanded,
+  loopNote: r.loop_note ?? null,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toIsland = (r: IslandRow): CanvasIsland => ({
@@ -345,17 +379,44 @@ export function sanitizeSections(raw: unknown): Section[] {
  */
 const VALID_ARCHETYPES: CanvasArchetype[] = ['points', 'chain', 'contrast', 'unit', 'problem_solution', 'metric', 'hierarchy'];
 
+const VALID_SUB_LAYOUTS: SubLayout[] = ['points', 'chain', 'contrast', 'metric', 'unit'];
+const SUB_MAX_ITEMS = 12;   // 每层条目上限（与写入侧一致）
+const SUB_MAX_DEPTH = 2;    // 子卡内部最大层数：items(1) → children(2)；更深剪枝
+
+/** BEV-294 / PR3：容错解析子卡条目（递归）。坏形状剪枝、超深剪枝，永不抛错。 */
+function parseSubItems(raw: unknown, depth: number): SubCardItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map(it => (it && typeof it === 'object' ? it as Record<string, unknown> : {}))
+    .filter(it => typeof it.label === 'string' && (it.label as string).trim().length > 0)
+    .slice(0, SUB_MAX_ITEMS)
+    .map(it => {
+      const item: SubCardItem = {
+        label: (it.label as string).trim(),
+        slot: typeof it.slot === 'string' ? it.slot : null,
+      };
+      if (VALID_SUB_LAYOUTS.includes(it.layout as SubLayout)) item.layout = it.layout as SubLayout;
+      if (typeof it.value === 'string' && it.value.trim()) item.value = it.value.trim();
+      if (typeof it.role === 'string' && it.role.trim()) item.role = it.role.trim();
+      if (typeof it.loop === 'string' && it.loop.trim()) item.loop = it.loop.trim();
+      if (it.origin === 'user' || it.origin === 'user-edited') item.origin = it.origin;
+      if (depth < SUB_MAX_DEPTH) {
+        const kids = parseSubItems(it.children, depth + 1);
+        if (kids.length > 0) item.children = kids;
+      }
+      return item;
+    });
+}
+
 /** 容错解析子卡（detail_json.subCard）：版式合法 + items 为数组才取，否则视为无子卡。永不抛错。 */
 function parseSubCard(raw: unknown): NodeSubCard | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   if (!VALID_ARCHETYPES.includes(o.archetype as CanvasArchetype) || !Array.isArray(o.items)) return null;
-  const items: SubCardItem[] = o.items
-    .map(it => (it && typeof it === 'object' ? it as Record<string, unknown> : {}))
-    .filter(it => typeof it.label === 'string' && (it.label as string).trim().length > 0)
-    .map(it => ({ label: (it.label as string).trim(), slot: typeof it.slot === 'string' ? it.slot : null }));
+  const items = parseSubItems(o.items, 1);
   if (items.length === 0) return null;
   return {
+    ...(typeof o.loop === 'string' && o.loop.trim() ? { loop: o.loop.trim() } : {}),
     archetype: o.archetype as CanvasArchetype,
     title: typeof o.title === 'string' ? o.title : '',
     items,
@@ -375,6 +436,8 @@ export function parseNodeDetail(raw: string | null): NodeDetail | null {
     // 仅在确有子卡时才带 subCard 键，保持无子卡节点的 detail 形状不变（向后兼容）。
     const sub = parseSubCard(o.subCard);
     if (sub) detail.subCard = sub;
+    // BEV-294 / PR6：来源记账透传（缺省不带键 = 'ai'）
+    if (o.origin === 'user' || o.origin === 'user-edited') detail.origin = o.origin;
     return detail;
   } catch {
     return null;
@@ -847,10 +910,10 @@ export async function insertCluster(
   await execWithRetry(
     db,
     `INSERT INTO canvas_clusters
-       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, headline, archetype, parent_cluster_id, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, headline, archetype, loop_note, parent_cluster_id, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [cluster.id, cluster.bookId, cluster.projectId, cluster.sourceBookId, cluster.sourceMessageId, cluster.sourceQuote,
-     cluster.title, cluster.clusterSource, cluster.headline ?? null, cluster.archetype ?? null, cluster.parentClusterId,
+     cluster.title, cluster.clusterSource, cluster.headline ?? null, cluster.archetype ?? null, cluster.loopNote ?? null, cluster.parentClusterId,
      cluster.positionX, cluster.positionY, cluster.positionLocked ? 1 : 0, cluster.createdAt],
   );
   for (const n of nodes) {
@@ -881,6 +944,18 @@ export async function updateClusterTitle(clusterId: string, title: string): Prom
     db,
     `UPDATE canvas_clusters SET title = ? WHERE id = ?`,
     [t.length ? t : null, clusterId],
+  );
+}
+
+/** BEV-294 / PR6：编辑结论卡一句话结论（headline）。空串置 null。 */
+export async function updateClusterHeadline(clusterId: string, headline: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const h = headline.trim();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_clusters SET headline = ? WHERE id = ?`,
+    [h.length ? h : null, clusterId],
   );
 }
 
@@ -1100,11 +1175,20 @@ export async function insertNode(node: CanvasNode): Promise<void> {
   await execWithRetry(
     db,
     `INSERT INTO canvas_nodes
-       (id, book_id, project_id, cluster_id, birth_batch_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, book_id, project_id, cluster_id, birth_batch_id, label, detail_json, node_source, slot, order_index, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [node.id, node.bookId, node.projectId, node.clusterId, node.clusterId, node.label, node.detail ? JSON.stringify(node.detail) : null,
-     node.nodeSource, node.positionX, node.positionY, node.positionLocked ? 1 : 0, node.createdAt],
+     node.nodeSource, node.slot ?? null, node.orderIndex ?? null, node.positionX, node.positionY, node.positionLocked ? 1 : 0, node.createdAt],
   );
+}
+
+/** BEV-294 / PR6：批量改卡内板块的阅读顺序（编辑态插入同级后顺延）。 */
+export async function updateNodeOrderIndexes(pairs: Array<{ id: string; orderIndex: number }>): Promise<void> {
+  if (!isTauri() || pairs.length === 0) return;
+  const db = await getDb();
+  for (const p of pairs) {
+    await execWithRetry(db, `UPDATE canvas_nodes SET order_index = ? WHERE id = ?`, [p.orderIndex, p.id]);
+  }
 }
 
 /**

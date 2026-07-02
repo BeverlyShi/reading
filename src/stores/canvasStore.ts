@@ -76,6 +76,10 @@ interface CanvasStore {
   updateClusterPosition: (clusterId: string, x: number, y: number, locked?: boolean) => Promise<void>;
   /** 改簇主题标题（BEV-153 双击簇标题手改）：落库 + 同步内存 */
   updateClusterTitle: (clusterId: string, title: string) => Promise<void>;
+  /** 改结论卡一句话结论（BEV-294 / PR6 编辑态）：落库 + 同步内存 */
+  updateClusterHeadline: (clusterId: string, headline: string) => Promise<void>;
+  /** 结论卡编辑态插入板块（BEV-294 / PR6）：插入新节点 + 后续板块 orderIndex 顺延，落库 + 同步内存 */
+  insertCardSection: (node: CanvasNode, reorder: Array<{ id: string; orderIndex: number }>) => Promise<void>;
   /** 结论卡折叠态（岛模式原地展开/收起）：落库 + 同步内存，尺寸变化触发布局重排 */
   setClusterExpanded: (clusterId: string, expanded: boolean) => Promise<void>;
   /** 重新分组成岛（BEV-272/274）：跑 LLM/兜底分组并落库，再重读对齐 islands + 簇 island_id */
@@ -233,6 +237,26 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     }));
   },
 
+  updateClusterHeadline: async (clusterId, headline) => {
+    const next = headline.trim() || null;
+    await svc.updateClusterHeadline(clusterId, headline);
+    set(state => ({
+      clusters: state.clusters.map(c => c.id === clusterId ? { ...c, headline: next } : c),
+    }));
+  },
+
+  insertCardSection: async (node, reorder) => {
+    await svc.insertNode(node);
+    await svc.updateNodeOrderIndexes(reorder);
+    const shift = new Map(reorder.map(p => [p.id, p.orderIndex]));
+    set(state => ({
+      nodes: [
+        ...state.nodes.map(n => (shift.has(n.id) ? { ...n, orderIndex: shift.get(n.id)! } : n)),
+        node,
+      ],
+    }));
+  },
+
   // 结论卡折叠态：先落库再乐观更新。簇尺寸随 cardExpanded 变 → 触发岛布局重排（同岛其他卡顺移）。
   setClusterExpanded: async (clusterId, expanded) => {
     await svc.updateClusterExpanded(clusterId, expanded);
@@ -322,9 +346,13 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   updateNodeContent: async (nodeId, label, detail) => {
     const scope = get().scope;
     const node = get().nodes.find(n => n.id === nodeId);
+    // BEV-294 / PR6：结论卡板块（所属簇 archetype 非空）不走 fork——卡是一个整体，
+    // 项目全景里编辑它就是改这张卡本身；fork 出的副本 clusterId=null 会让板块从卡上消失。
+    const isCardSection = !!node?.clusterId
+      && get().clusters.find(c => c.id === node.clusterId)?.archetype != null;
     // 议题1 派生（BEV-172）：项目镜头下编辑「引用节点」(book 锚) 的瞬间 = fork 为项目副本，编辑落到副本。
     // 书镜头、或已是项目副本/归纳节点(project 锚)，走常规改内容。
-    if (scope?.kind === 'project' && node && node.bookId != null) {
+    if (scope?.kind === 'project' && node && node.bookId != null && !isCardSection) {
       const copy = await svc.forkReferenceNode(scope.id, nodeId, label, detail);
       set(state => ({
         // 原引用节点在项目里被副本替换（原位）
@@ -355,8 +383,11 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   removeNode: async (nodeId) => {
     const scope = get().scope;
     const node = get().nodes.find(n => n.id === nodeId);
+    // BEV-294 / PR6：结论卡板块不走 exclude（同 updateNodeContent 的 fork 豁免）——直接物理删
+    const isCardSection = !!node?.clusterId
+      && get().clusters.find(c => c.id === node.clusterId)?.archetype != null;
     // 项目镜头删「引用节点」(book 锚) = exclude 项目内隐藏（原书不动、可撤销）；否则物理删节点+端点边
-    if (scope?.kind === 'project' && node && node.bookId != null) {
+    if (scope?.kind === 'project' && node && node.bookId != null && !isCardSection) {
       await svc.excludeReferenceNode(scope.id, nodeId);
     } else {
       await svc.deleteNode(nodeId);
