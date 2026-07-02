@@ -371,12 +371,13 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     }
   }, [nodeById, clusterById, allBooks, onReadSource, requestCitationJump]);
 
-  // BEV-294 / PR1：结论卡卡底「看原文」——卡级出处。取簇内 orderIndex 最小的要点（卡内第一行），
+  // BEV-294 / PR1：结论卡卡底「看原文」——卡级出处。取簇内 orderIndex 最小、且非用户手加
+  //（origin ≠ 'user'，手加节点无原文出处，PR6 记账）的要点做跳转锚，
   // 复用节点级 handleReadOrigin 的完整跳转链路（sources → CFI/时间码 → 召回阅读面板；无来源退回开源书）。
   const handleCardReadOrigin = useCallback((clusterId: string) => {
     const st = useCanvasStore.getState();
     const first = st.nodes
-      .filter(n => n.clusterId === clusterId)
+      .filter(n => n.clusterId === clusterId && n.detail?.origin !== 'user')
       .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))[0];
     if (first) void handleReadOrigin(first.id);
   }, [handleReadOrigin]);

@@ -76,6 +76,10 @@ interface CanvasStore {
   updateClusterPosition: (clusterId: string, x: number, y: number, locked?: boolean) => Promise<void>;
   /** 改簇主题标题（BEV-153 双击簇标题手改）：落库 + 同步内存 */
   updateClusterTitle: (clusterId: string, title: string) => Promise<void>;
+  /** 改结论卡一句话结论（BEV-294 / PR6 编辑态）：落库 + 同步内存 */
+  updateClusterHeadline: (clusterId: string, headline: string) => Promise<void>;
+  /** 结论卡编辑态插入板块（BEV-294 / PR6）：插入新节点 + 后续板块 orderIndex 顺延，落库 + 同步内存 */
+  insertCardSection: (node: CanvasNode, reorder: Array<{ id: string; orderIndex: number }>) => Promise<void>;
   /** 结论卡折叠态（岛模式原地展开/收起）：落库 + 同步内存，尺寸变化触发布局重排 */
   setClusterExpanded: (clusterId: string, expanded: boolean) => Promise<void>;
   /** 重新分组成岛（BEV-272/274）：跑 LLM/兜底分组并落库，再重读对齐 islands + 簇 island_id */
@@ -230,6 +234,26 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       clusters: state.clusters.map(c => c.id === clusterId ? { ...c, title: next } : c),
       // BEV-174：用户改了新簇主题 → 视为已接受，撤掉「新」标
       ...(state.recentClusterId === clusterId ? { recentClusterId: null } : {}),
+    }));
+  },
+
+  updateClusterHeadline: async (clusterId, headline) => {
+    const next = headline.trim() || null;
+    await svc.updateClusterHeadline(clusterId, headline);
+    set(state => ({
+      clusters: state.clusters.map(c => c.id === clusterId ? { ...c, headline: next } : c),
+    }));
+  },
+
+  insertCardSection: async (node, reorder) => {
+    await svc.insertNode(node);
+    await svc.updateNodeOrderIndexes(reorder);
+    const shift = new Map(reorder.map(p => [p.id, p.orderIndex]));
+    set(state => ({
+      nodes: [
+        ...state.nodes.map(n => (shift.has(n.id) ? { ...n, orderIndex: shift.get(n.id)! } : n)),
+        node,
+      ],
     }));
   },
 

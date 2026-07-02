@@ -51,6 +51,10 @@ export type Section = SectionText | SectionList | SectionTable | SectionTimeline
 /** BEV-294 / PR3：子级可用的版式（4 具名 + points 默认）。生成/编辑侧共用；遗留版式不在此列。 */
 export type SubLayout = 'points' | 'chain' | 'contrast' | 'metric' | 'unit';
 
+/** BEV-294 / PR6：节点内容来源记账（存 detail_json，零迁移）。缺省视为 'ai'（存量卡不回填）。
+ *  'user' = 用户手加（无原文出处，「看原文」不可用）；'user-edited' = AI 生成但用户改过文字。 */
+export type NodeOrigin = 'ai' | 'user' | 'user-edited';
+
 /**
  * BEV-285 阶段2 / BEV-294 PR3：要点下挂的内联子卡条目。
  * PR3 起支持递归：新字段全部可选 → 旧 JSON（仅 label/slot）原样可读，零迁移。
@@ -69,6 +73,8 @@ export interface SubCardItem {
   role?: string | null;
   /** BEV-294：chain 子级的回环说明（循环因果）。仅 layout='chain' 的条目可能有。 */
   loop?: string | null;
+  /** BEV-294 / PR6：条目来源记账。缺省 = 'ai'。 */
+  origin?: NodeOrigin | null;
 }
 export interface NodeSubCard {
   /** 子卡版式（与顶层同一套 archetype） */
@@ -87,6 +93,8 @@ export interface NodeDetail {
   sections: Section[];
   /** 仅要点式/链路式的要点可带；某条要点本身又是一组细化时挂在此处。无则省略。 */
   subCard?: NodeSubCard | null;
+  /** BEV-294 / PR6：节点来源记账。缺省 = 'ai'；'user' 手加节点无原文出处。 */
+  origin?: NodeOrigin;
 }
 
 /** 5 种关系类型枚举（C1 提取 / C3 手动连线共用） */
@@ -391,6 +399,7 @@ function parseSubItems(raw: unknown, depth: number): SubCardItem[] {
       if (typeof it.value === 'string' && it.value.trim()) item.value = it.value.trim();
       if (typeof it.role === 'string' && it.role.trim()) item.role = it.role.trim();
       if (typeof it.loop === 'string' && it.loop.trim()) item.loop = it.loop.trim();
+      if (it.origin === 'user' || it.origin === 'user-edited') item.origin = it.origin;
       if (depth < SUB_MAX_DEPTH) {
         const kids = parseSubItems(it.children, depth + 1);
         if (kids.length > 0) item.children = kids;
@@ -427,6 +436,8 @@ export function parseNodeDetail(raw: string | null): NodeDetail | null {
     // 仅在确有子卡时才带 subCard 键，保持无子卡节点的 detail 形状不变（向后兼容）。
     const sub = parseSubCard(o.subCard);
     if (sub) detail.subCard = sub;
+    // BEV-294 / PR6：来源记账透传（缺省不带键 = 'ai'）
+    if (o.origin === 'user' || o.origin === 'user-edited') detail.origin = o.origin;
     return detail;
   } catch {
     return null;
@@ -936,6 +947,18 @@ export async function updateClusterTitle(clusterId: string, title: string): Prom
   );
 }
 
+/** BEV-294 / PR6：编辑结论卡一句话结论（headline）。空串置 null。 */
+export async function updateClusterHeadline(clusterId: string, headline: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const h = headline.trim();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_clusters SET headline = ? WHERE id = ?`,
+    [h.length ? h : null, clusterId],
+  );
+}
+
 /**
  * since_last 总结边界：在给定消息 id 中，挑出「已作为某簇来源」（即已被总结/提炼过）的那些。
  * 直接查 DB —— 不依赖画布 store 是否已加载，规避「刚进画布 store 还空 → 误判全部未总结 → 又总结整段」。
@@ -1152,11 +1175,20 @@ export async function insertNode(node: CanvasNode): Promise<void> {
   await execWithRetry(
     db,
     `INSERT INTO canvas_nodes
-       (id, book_id, project_id, cluster_id, birth_batch_id, label, detail_json, node_source, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, book_id, project_id, cluster_id, birth_batch_id, label, detail_json, node_source, slot, order_index, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [node.id, node.bookId, node.projectId, node.clusterId, node.clusterId, node.label, node.detail ? JSON.stringify(node.detail) : null,
-     node.nodeSource, node.positionX, node.positionY, node.positionLocked ? 1 : 0, node.createdAt],
+     node.nodeSource, node.slot ?? null, node.orderIndex ?? null, node.positionX, node.positionY, node.positionLocked ? 1 : 0, node.createdAt],
   );
+}
+
+/** BEV-294 / PR6：批量改卡内板块的阅读顺序（编辑态插入同级后顺延）。 */
+export async function updateNodeOrderIndexes(pairs: Array<{ id: string; orderIndex: number }>): Promise<void> {
+  if (!isTauri() || pairs.length === 0) return;
+  const db = await getDb();
+  for (const p of pairs) {
+    await execWithRetry(db, `UPDATE canvas_nodes SET order_index = ? WHERE id = ?`, [p.orderIndex, p.id]);
+  }
 }
 
 /**
