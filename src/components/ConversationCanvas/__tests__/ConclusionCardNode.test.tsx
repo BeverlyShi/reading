@@ -276,14 +276,49 @@ describe('ConclusionCardNode / 编辑模式（BEV-294 PR6）', () => {
     expect(screen.getByText('要点列表')).toBeTruthy();
     expect(screen.getByText('对比')).toBeTruthy();
     expect(screen.queryByText('链路')).toBeNull(); // 链路不套链路
-    // 选版式 → 输入首条 → 回传骨架子卡
+    // v3：选版式 → 模板即现（首字段已是输入态）→ 填写 Enter → 落库
     fireEvent.click(screen.getByText('要点列表'));
-    const input = screen.getByPlaceholderText(/子级内容/);
-    fireEvent.change(input, { target: { value: '第一条子级' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByText(/填写任一字段即保存/)).toBeTruthy();
+    const ta = document.querySelector('textarea')!;
+    fireEvent.change(ta, { target: { value: '第一条子级' } });
+    fireEvent.keyDown(ta, { key: 'Enter' });
     expect(d.onEditSaveSubCard).toHaveBeenCalledWith('s1', expect.objectContaining({
       archetype: 'points',
       items: [expect.objectContaining({ label: '第一条子级', origin: 'user' })],
+    }));
+  });
+
+  it('＋子级模板延迟落库：一个字段都没填就点别处 → 模板无痕撤销（BEV-294 / PR6 v3）', () => {
+    const d = editableData({ items: twoPoints() });
+    render(<ConclusionCardNodeComp data={d} />);
+    fireEvent.click(screen.getByLabelText('编辑'));
+    fireEvent.click(screen.getAllByTitle('加子级')[0]);
+    fireEvent.click(screen.getByText('指标'));
+    // 指标模板立现（灰占位 数值/指标名称），未填任何字段
+    expect(screen.getByText(/「指标卡」模板/)).toBeTruthy();
+    fireEvent.pointerDown(document.body); // 点模板外
+    expect(screen.queryByText(/模板/)).toBeNull();
+    expect(d.onEditSaveSubCard).not.toHaveBeenCalled();
+  });
+
+  it('＋子级模板填写即落库：空字段用占位文案补实（fillTemplate）', () => {
+    const d = editableData({ items: twoPoints() });
+    render(<ConclusionCardNodeComp data={d} />);
+    fireEvent.click(screen.getByLabelText('编辑'));
+    fireEvent.click(screen.getAllByTitle('加子级')[0]);
+    fireEvent.click(screen.getByText('对比'));
+    // 对比模板即现，首字段（甲方标题）自动进入输入态
+    const ta = document.querySelector('textarea')!;
+    fireEvent.change(ta, { target: { value: '铁路派' } });
+    fireEvent.keyDown(ta, { key: 'Enter' });
+    expect(d.onEditSaveSubCard).toHaveBeenCalledWith('n1', expect.objectContaining({
+      archetype: 'contrast',
+      items: [
+        expect.objectContaining({ label: '铁路派', role: 'lhead' }),
+        expect.objectContaining({ label: '甲方观点', role: 'left' }),   // 空字段补占位文案
+        expect.objectContaining({ label: '乙方标题', role: 'rhead' }),
+        expect.objectContaining({ label: '乙方观点', role: 'right' }),
+      ],
     }));
   });
 
