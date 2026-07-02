@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>子簇长内容查看 · 四方案原型</title>
+<style>
+  :root {
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --accent-title: #1d4ed8;
+    --ink: #1f2937;
+    --sum: #6b7280;
+    --rule: #e5e7eb;
+    --canvas-bg: #e8eaf2;
+    --node: #ffffff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", sans-serif; color: var(--ink); background: #f7f6f3; }
+
+  /* ── 顶部方案切换 ── */
+  .topbar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 14px 24px; background: #fff; border-bottom: 1px solid var(--rule);
+    position: sticky; top: 0; z-index: 50;
+  }
+  .topbar h1 { font-size: 15px; font-weight: 700; margin-right: 8px; }
+  .tab {
+    padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    border: 1px solid var(--rule); background: #fff; cursor: pointer; color: var(--sum);
+  }
+  .tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .hint { font-size: 12px; color: var(--sum); margin-left: auto; }
+
+  /* ── 画布 ── */
+  .canvas {
+    position: relative; height: calc(100vh - 57px); overflow: hidden;
+    background: var(--canvas-bg);
+    background-image: radial-gradient(#c9cede 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+  /* 世界层：方案F 通过对它做 transform 实现相机缩放 */
+  .world {
+    position: absolute; inset: 0;
+    transform-origin: 0 0;
+    transition: transform .38s cubic-bezier(.25,.8,.35,1);
+  }
+  .island {
+    position: absolute; left: 60px; top: 40px; width: 640px; height: 560px;
+    background: rgba(255,255,255,.35); border-radius: 20px; padding: 14px 18px;
+  }
+  .island-title { font-size: 13px; font-weight: 700; color: #374151; }
+  .island-title .cnt {
+    margin-left: 6px; font-size: 10px; font-weight: 700; color: var(--accent-title);
+    background: var(--accent-soft); border-radius: 999px; padding: 1px 8px;
+  }
+
+  .card {
+    position: absolute; width: 300px; background: var(--node);
+    border: 1px solid var(--rule); border-radius: 16px; box-shadow: 0 2px 6px rgba(0,0,0,.08);
+    overflow: hidden;
+  }
+  .card-head { display: flex; align-items: center; gap: 7px; padding: 11px 14px 0; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+  .card-title { flex: 1; font-size: 11.5px; font-weight: 600; color: var(--sum); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge {
+    flex: none; font-size: 10px; font-weight: 700; border-radius: 6px; padding: 2px 6px;
+    background: var(--accent-soft); color: var(--accent-title);
+  }
+  .headline { padding: 8px 14px 12px; font-size: 13.5px; font-weight: 700; line-height: 1.5; }
+  .headline .tag {
+    display: inline-block; background: var(--accent); color: #fff; font-size: 10px;
+    border-radius: 6px; padding: 1px 6px; margin-right: 6px; transform: translateY(-1px);
+  }
+
+  /* 子话题胶囊 */
+  .capsule {
+    position: absolute; display: flex; align-items: center; gap: 6px;
+    height: 34px; padding: 0 12px; background: var(--node);
+    border: 1px solid var(--rule); border-radius: 999px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.08); cursor: pointer;
+    font-size: 11.5px; font-weight: 600; color: var(--sum);
+    transition: box-shadow .15s, transform .15s;
+  }
+  .capsule:hover { box-shadow: 0 3px 10px rgba(37,99,235,.25); transform: translateY(-1px); }
+  .capsule .arrow { color: #9ca3af; font-size: 12px; }
+
+  /* 连线 */
+  svg.edges { position: absolute; inset: 0; pointer-events: none; }
+  svg.edges path { stroke: #b6bccf; stroke-width: 1.6; fill: none; opacity: .8; }
+
+  /* ── 完整卡内容(各方案共用) ── */
+  .full-head { display: flex; align-items: center; gap: 8px; padding: 16px 20px 0; }
+  .full-headline { padding: 10px 20px 14px; font-size: 15px; font-weight: 700; line-height: 1.6; border-bottom: 1px solid var(--rule); }
+  .steps { padding: 14px 20px 20px; }
+  .step {
+    display: flex; gap: 10px; border: 1px solid var(--rule); border-radius: 12px;
+    padding: 12px 14px; font-size: 13px; line-height: 1.6; background: #fff;
+  }
+  .step .num {
+    flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent);
+    color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+    margin-top: 2px;
+  }
+  .step-arrow { text-align: center; color: var(--accent); padding: 4px 0; font-size: 14px; }
+  .full-foot {
+    padding: 12px 20px 16px; border-top: 1px dashed var(--rule);
+    font-size: 12px; font-weight: 700; color: #8a6d3b; cursor: pointer;
+  }
+
+  /* ── 方案A:聚焦层 ── */
+  .focus-layer {
+    position: absolute; inset: 0; z-index: 30; display: none;
+    background: rgba(30, 35, 50, .45); backdrop-filter: blur(2px);
+    align-items: flex-start; justify-content: center; overflow-y: auto; padding: 40px 0 60px;
+  }
+  .focus-layer.open { display: flex; }
+  .focus-card {
+    width: 520px; background: #fff; border-radius: 18px; box-shadow: 0 12px 48px rgba(0,0,0,.3);
+    animation: pop .18s ease-out;
+  }
+  @keyframes pop { from { transform: scale(.92); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  .focus-bar {
+    display: flex; align-items: center; gap: 8px; padding: 12px 20px;
+    border-bottom: 1px solid var(--rule); font-size: 12px; color: var(--sum);
+  }
+  .crumb { cursor: pointer; color: var(--accent); font-weight: 600; }
+  .crumb:hover { text-decoration: underline; }
+  .focus-close {
+    margin-left: auto; border: none; background: none; cursor: pointer;
+    font-size: 16px; color: var(--sum); padding: 2px 6px; border-radius: 6px;
+  }
+  .focus-close:hover { background: var(--accent-soft); }
+  .sub-capsules { display: flex; gap: 8px; flex-wrap: wrap; padding: 0 20px 18px; }
+  .sub-capsules .capsule { position: static; }
+
+  /* ── 方案B:抽屉 ── */
+  .drawer {
+    position: absolute; top: 0; right: 0; bottom: 0; width: 480px; z-index: 30;
+    background: #fff; box-shadow: -8px 0 32px rgba(0,0,0,.18);
+    transform: translateX(100%); transition: transform .22s ease-out;
+    display: flex; flex-direction: column;
+  }
+  .drawer.open { transform: translateX(0); }
+  .drawer-bar {
+    display: flex; align-items: center; gap: 8px; padding: 14px 20px;
+    border-bottom: 1px solid var(--rule); font-size: 12px; color: var(--sum); flex: none;
+  }
+  .drawer-body { overflow-y: auto; flex: 1; }
+  .drawer-nav { padding: 10px 20px 20px; border-top: 1px solid var(--rule); flex: none; display: flex; gap: 8px; }
+  .drawer-nav button {
+    flex: 1; padding: 8px 0; border-radius: 10px; border: 1px solid var(--rule); background: #fff;
+    font-size: 12px; font-weight: 600; color: var(--sum); cursor: pointer;
+  }
+  .drawer-nav button:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* 画布上被选中的胶囊高亮 */
+  .capsule.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(37,99,235,.25); color: var(--accent-title); }
+
+  /* ── 方案F:语义缩放 ── */
+  .zoom-card {
+    position: absolute; width: 420px; background: var(--node);
+    border: 1px solid var(--rule); border-radius: 18px;
+    box-shadow: 0 8px 32px rgba(0,0,0,.16); display: none;
+  }
+  .zoom-card.show { display: block; }
+  .zoom-exit {
+    position: absolute; top: 74px; left: 24px; z-index: 25; display: none;
+    align-items: center; gap: 6px; padding: 8px 16px; border-radius: 999px;
+    background: #fff; border: 1px solid var(--rule); box-shadow: 0 2px 10px rgba(0,0,0,.12);
+    font-size: 12.5px; font-weight: 600; color: var(--accent); cursor: pointer;
+  }
+  .zoom-exit.show { display: flex; }
+  .canvas.zoomed .world > .capsule,
+  .canvas.zoomed .world > .card,
+  .canvas.zoomed .world > svg.edges { opacity: .35; transition: opacity .38s; }
+  .canvas.zoomed .zoom-card { opacity: 1; }
+
+  /* ── 方案G:独立面板(详情页接管) ── */
+  .page-panel {
+    position: absolute; inset: 0; z-index: 40; background: #fbfaf8;
+    display: none; flex-direction: column;
+    animation: slideUp .22s ease-out;
+  }
+  .page-panel.open { display: flex; }
+  @keyframes slideUp { from { transform: translateY(18px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+  .page-bar {
+    display: flex; align-items: center; gap: 8px; padding: 14px 28px;
+    background: #fff; border-bottom: 1px solid var(--rule); font-size: 12.5px; color: var(--sum); flex: none;
+  }
+  .page-body { flex: 1; overflow-y: auto; padding: 32px 0 60px; }
+  .page-col {
+    width: 620px; max-width: 90%; margin: 0 auto; background: #fff;
+    border: 1px solid var(--rule); border-radius: 18px; box-shadow: 0 2px 12px rgba(0,0,0,.06);
+  }
+  .page-side {
+    width: 620px; max-width: 90%; margin: 16px auto 0; display: flex; gap: 8px; flex-wrap: wrap;
+  }
+  .page-side .capsule { position: static; }
+
+  .note {
+    position: absolute; left: 60px; bottom: 24px; z-index: 5; max-width: 620px;
+    background: #fffbeb; border: 1px solid #fde68a; border-radius: 12px;
+    padding: 10px 16px; font-size: 12px; line-height: 1.7; color: #92400e;
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <h1>子簇长内容查看</h1>
+  <button class="tab active" id="tabA" onclick="switchMode('A')">方案A · 聚焦</button>
+  <button class="tab" id="tabB" onclick="switchMode('B')">方案B · 抽屉</button>
+  <button class="tab" id="tabF" onclick="switchMode('F')">方案F · 语义缩放</button>
+  <button class="tab" id="tabG" onclick="switchMode('G')">方案G · 独立面板</button>
+  <span class="hint">👆 点击画布上的「子话题」胶囊体验 · Esc 返回</span>
+</div>
+
+<div class="canvas" id="canvas">
+
+  <div class="world" id="world">
+    <!-- 岛 -->
+    <div class="island">
+      <div class="island-title">忙碌大脑的8周疗愈方案 <span class="cnt">1 簇</span></div>
+    </div>
+
+    <!-- 连线 -->
+    <svg class="edges">
+      <path d="M 400 300 C 460 300, 470 210, 520 196" />
+      <path d="M 400 340 C 470 340, 480 264, 520 264" />
+    </svg>
+
+    <!-- 顶层卡(折叠态) -->
+    <div class="card" style="left:100px; top:240px;">
+      <div class="card-head">
+        <span class="dot"></span>
+        <span class="card-title">忙碌大脑的8周疗愈方案</span>
+        <span class="badge">要点式</span>
+        <span style="color:#9ca3af; font-size:12px;">⌄</span>
+      </div>
+      <div class="headline"><span class="tag">结论</span>《The Busy Brain Cure》是一本基于神经科学的8周自我疗愈手册,通过逐周叠加微习惯,系统解决慢性压力导致的过劳、焦虑、注意力涣散与失眠。</div>
+    </div>
+
+    <!-- 子话题胶囊 × 2 -->
+    <div class="capsule" id="cap1" style="left:520px; top:180px;" onclick="openSub(this)">
+      <span class="badge">子话题</span> 激素对忙碌大脑的影响 <span class="arrow">›</span>
+    </div>
+    <div class="capsule" style="left:520px; top:248px;" onclick="openSub(this)">
+      <span class="badge">子话题</span> 皮质醇与瘦素 <span class="arrow">›</span>
+    </div>
+
+    <!-- 方案F:缩放目标卡(平时隐藏,放大时替代胶囊出现在原位附近) -->
+    <div class="zoom-card" id="zoomCard" style="left:500px; top:60px;"></div>
+  </div>
+
+  <!-- 方案F:退出按钮 -->
+  <div class="zoom-exit" id="zoomExit" onclick="closeAll()">↩ 返回全局视图</div>
+
+  <div class="note" id="noteA">
+    <strong>方案A · 聚焦:</strong>点胶囊 → 画布压暗退后,该子话题卡放大居中成为唯一焦点;顶部面包屑可跳回父卡,底部平铺它自己的子话题。适合"沉下去认真读一张卡"。Esc / 点暗处返回画布。
+  </div>
+  <div class="note" id="noteB" style="display:none;">
+    <strong>方案B · 抽屉:</strong>点胶囊 → 右侧滑出抽屉显示完整内容,<u>画布不动、结构可见</u>,胶囊高亮标记"正在看谁";可在画布上连续点不同胶囊切换抽屉内容。适合"边看结构边翻内容"。Esc / 点画布空白关闭。<br>⚠️ 已知冲突:右侧空间已被 Agent 对话框占用,此方案仅留作对照。
+  </div>
+  <div class="note" id="noteF" style="display:none;">
+    <strong>方案F · 语义缩放:</strong>点胶囊 → 画布相机自动平移+放大,这张卡在<u>原位</u>展开并占据视口主体,周围节点退到视野边缘、变淡但仍可见。不加任何浮层,空间感完全连续。Esc / 点空白 / 左上角按钮返回全局视图。
+  </div>
+  <div class="note" id="noteG" style="display:none;">
+    <strong>方案G · 独立面板:</strong>点胶囊 → 进入一个全新的详情面板(接管整个画布区域),像"进入一个页面"来阅读这张卡;顶部面包屑返回画布,底部平铺它的子话题可继续下钻。适合长内容沉浸阅读,阅读宽度、排版完全不受画布约束。Esc / 面包屑返回。
+  </div>
+
+  <!-- ══ 方案A:聚焦层 ══ -->
+  <div class="focus-layer" id="focusLayer" onclick="if(event.target===this)closeAll()">
+    <div class="focus-card">
+      <div class="focus-bar">
+        <span class="crumb" onclick="closeAll()">← 忙碌大脑的8周疗愈方案</span>
+        <span>/</span>
+        <span style="font-weight:700; color:var(--ink);">激素对忙碌大脑的影响</span>
+        <button class="focus-close" onclick="closeAll()">✕</button>
+      </div>
+      <div id="fullContentA"></div>
+      <div class="sub-capsules">
+        <div class="capsule" onclick="alert('原型:下钻到「皮质醇与瘦素」,面包屑变三级')">
+          <span class="badge">子话题</span> 皮质醇与瘦素 <span class="arrow">›</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 方案B:抽屉 ══ -->
+  <div class="drawer" id="drawer">
+    <div class="drawer-bar">
+      <span class="badge">子话题</span>
+      <span style="font-weight:700; color:var(--ink); font-size:13px;">激素对忙碌大脑的影响</span>
+      <span style="color:#c4c9d4;">· 属于「忙碌大脑的8周疗愈方案」</span>
+      <button class="focus-close" onclick="closeAll()" style="margin-left:auto;">✕</button>
+    </div>
+    <div class="drawer-body" id="fullContentB"></div>
+    <div class="drawer-nav">
+      <button onclick="alert('原型:定位到父卡并高亮')">⌖ 在画布中定位</button>
+      <button onclick="alert('原型:切换到下一个子话题「皮质醇与瘦素」')">下一个子话题 →</button>
+    </div>
+  </div>
+
+  <!-- ══ 方案G:独立面板 ══ -->
+  <div class="page-panel" id="pagePanel">
+    <div class="page-bar">
+      <span class="crumb" onclick="closeAll()">← 画布</span>
+      <span>/</span>
+      <span class="crumb" onclick="closeAll()">忙碌大脑的8周疗愈方案</span>
+      <span>/</span>
+      <span style="font-weight:700; color:var(--ink);">激素对忙碌大脑的影响</span>
+      <button class="focus-close" onclick="closeAll()">✕</button>
+    </div>
+    <div class="page-body">
+      <div class="page-col" id="fullContentG"></div>
+      <div class="page-side">
+        <div class="capsule" onclick="alert('原型:面板内下钻到「皮质醇与瘦素」,面包屑变四级')">
+          <span class="badge">子话题</span> 皮质醇与瘦素 <span class="arrow">›</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const STEPS = [
+  '昼夜节律紊乱是激素失衡的总开关,它同时控制所有激素的周期与反馈回路。',
+  '皮质醇升高使大脑对瘦素敏感度降低,导致暴饮暴食与情绪体重失控。',
+  '褪黑素分泌节律错乱直接引发入睡困难与睡眠质量恶化,叠加压力形成恶性循环。',
+  '甲状腺激素失衡是关键环节,甲亢或甲减均导致焦虑、失眠、注意力缺陷等忙碌大脑症状,且常被漏诊。',
+  '胰岛素、瘦素、饥饿素等代谢激素依赖昼夜节律,失衡后扰乱大脑进食决策与能量感知。',
+  '维生素D3作为超级前激素,其水平不足会阻碍所有激素及认知聚焦技能的优化。',
+  '最终形成恶性循环:激素失衡损害注意力、情绪、睡眠与食欲,进一步加剧忙碌大脑。',
+];
+
+function fullCardHtml() {
+  const steps = STEPS.map((s, i) =>
+    `<div class="step"><span class="num">${i + 1}</span><span>${s}</span></div>` +
+    (i < STEPS.length - 1 ? '<div class="step-arrow">↓</div>' : '')
+  ).join('');
+  return `
+    <div class="full-head">
+      <span class="dot"></span>
+      <span style="flex:1; font-size:12px; font-weight:600; color:var(--sum);">激素对忙碌大脑的影响</span>
+      <span class="badge">链路式</span>
+    </div>
+    <div class="full-headline"><span class="tag" style="display:inline-block;background:var(--accent);color:#fff;font-size:10px;border-radius:6px;padding:1px 6px;margin-right:6px;">结论</span>激素失衡是忙碌大脑的生理根源,由昼夜节律紊乱驱动,并通过压力、睡眠、甲状腺等路径损害大脑功能。</div>
+    <div class="steps">${steps}</div>
+    <div class="full-foot">📖 看原文 · 回到这张卡的原文出处</div>`;
+}
+
+let mode = 'A';
+function switchMode(m) {
+  mode = m;
+  closeAll();
+  ['A', 'B', 'F', 'G'].forEach(k => {
+    document.getElementById('tab' + k).classList.toggle('active', m === k);
+    document.getElementById('note' + k).style.display = m === k ? '' : 'none';
+  });
+}
+
+function openSub(el) {
+  closeAll();
+  if (mode === 'A') {
+    document.getElementById('fullContentA').innerHTML = fullCardHtml();
+    document.getElementById('focusLayer').classList.add('open');
+  } else if (mode === 'B') {
+    document.getElementById('fullContentB').innerHTML = fullCardHtml();
+    document.getElementById('drawer').classList.add('open');
+    el.classList.add('selected');
+  } else if (mode === 'F') {
+    openZoom(el);
+  } else if (mode === 'G') {
+    document.getElementById('fullContentG').innerHTML = fullCardHtml();
+    document.getElementById('pagePanel').classList.add('open');
+  }
+}
+
+/* ── 方案F:相机缩放 ── */
+function openZoom(el) {
+  const canvas = document.getElementById('canvas');
+  const world = document.getElementById('world');
+  const card = document.getElementById('zoomCard');
+  card.innerHTML = fullCardHtml();
+  // 卡出现在被点击胶囊的原位附近
+  card.style.left = el.offsetLeft + 'px';
+  card.style.top = Math.max(20, el.offsetTop - 120) + 'px';
+  card.classList.add('show');
+  el.style.visibility = 'hidden';
+  card.dataset.capsule = el.id || '';
+
+  // 计算相机变换:让卡占据视口主体
+  const cw = canvas.clientWidth, ch = canvas.clientHeight;
+  const cx = card.offsetLeft, cy = card.offsetTop;
+  const cardW = card.offsetWidth, cardH = card.offsetHeight;
+  const scale = Math.min(1.35, (ch * 0.92) / cardH, (cw * 0.6) / cardW);
+  const tx = cw / 2 - scale * (cx + cardW / 2);
+  const ty = ch * 0.04 - scale * cy;
+  world.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+  canvas.classList.add('zoomed');
+  document.getElementById('zoomExit').classList.add('show');
+}
+
+function closeZoom() {
+  const canvas = document.getElementById('canvas');
+  const world = document.getElementById('world');
+  const card = document.getElementById('zoomCard');
+  if (!canvas.classList.contains('zoomed')) return;
+  world.style.transform = '';
+  canvas.classList.remove('zoomed');
+  document.getElementById('zoomExit').classList.remove('show');
+  card.classList.remove('show');
+  document.querySelectorAll('.world > .capsule').forEach(c => c.style.visibility = '');
+}
+
+function closeAll() {
+  document.getElementById('focusLayer').classList.remove('open');
+  document.getElementById('drawer').classList.remove('open');
+  document.getElementById('pagePanel').classList.remove('open');
+  document.querySelectorAll('.capsule.selected').forEach(c => c.classList.remove('selected'));
+  closeZoom();
+}
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
+// 点画布空白关闭抽屉 / 退出缩放
+document.getElementById('canvas').addEventListener('click', e => {
+  if ((mode === 'B' || mode === 'F') && (e.target.id === 'canvas' || e.target.id === 'world')) closeAll();
+});
+</script>
+</body>
+</html>

@@ -44,16 +44,16 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Trash2, Plus, Minus, Maximize, BoxSelect, Loader2, LayoutGrid, Shuffle } from 'lucide-react';
+import { Trash2, Plus, Minus, Maximize, BoxSelect, Loader2, Shuffle } from 'lucide-react';
 import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
 import { ConclusionCardNodeComp, estimateCardSize, type ConclusionCardData } from './ConclusionCardNode';
 import { SubtopicDetailPanel } from './SubtopicDetailPanel';
-import { TopicNodeComp, ClusterTitleNodeComp } from './HierarchyNodes';
+import { ClusterTitleNodeComp } from './HierarchyNodes';
 import { IslandRegionNodeComp } from './IslandRegionNode';
 import {
-  buildClusterForest, buildForestLayout, sourceKeyOf,
-  TOPIC_ID, SYNTHESIS_SOURCE, cluNodeId, TREE_SIZE, type CollapseState, type ClusterTreeNode,
+  buildClusterForest, sourceKeyOf,
+  SYNTHESIS_SOURCE, cluNodeId, TREE_SIZE, type CollapseState, type ClusterTreeNode,
 } from './canvasTree';
 import { foldMergeGroups, redirectEdgesToPrimary } from './canvasMergeView';
 import { PendingClusterBoxComp } from './PendingClusterBox';
@@ -76,8 +76,7 @@ const NODE_TYPES: NodeTypes = {
   canvasNode: CanvasNodeComp as NodeTypes[string],
   conclusionCard: ConclusionCardNodeComp as NodeTypes[string],
   pendingClusterBox: PendingClusterBoxComp as NodeTypes[string],
-  // BEV-251/260 层级树骨架节点（来源层已移除）
-  topicNode: TopicNodeComp as NodeTypes[string],
+  // BEV-260 簇标题 pill（钻入聚焦的直接子簇入口）
   clusterTitleNode: ClusterTitleNodeComp as NodeTypes[string],
   // BEV-274 群岛软轮廓区
   islandRegion: IslandRegionNodeComp as NodeTypes[string],
@@ -253,10 +252,9 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   // BEV-260 钻入式聚焦（纯前端、不落库——MVP）。
   //  focusClusterId = null → 概览：主题 → 多级簇，全是干净 pill，不渲大框、不画跨簇连线。
   //  focusClusterId = 某簇 → 聚焦：只显示该簇大框 + 其直接子簇 pill + 面包屑，跨簇连线按需。
-  const [topicCollapsed, setTopicCollapsed] = useState(false);
   const [focusClusterId, setFocusClusterId] = useState<string | null>(null);
-  // BEV-274 群岛模式开关：与现四向树并存，开发期可随时切回（隔离风险）。重新分组进行态。
-  const [islandMode, setIslandMode] = useState(false);
+  // BEV-295：群岛是唯一布局（旧四向树已删）。islandMode 恒真，保留常量供岛渲染分支沿用。
+  const islandMode = true;
   const [regrouping, setRegrouping] = useState(false);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -477,11 +475,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     const recent = useCanvasStore.getState().recentClusterId;
     const clickedClusterId = node.type === 'clusterGroup' ? node.id : node.parentId ?? null;
     if (recent && clickedClusterId === recent) setDismissedNewId(recent);
-    // BEV-251：层级树骨架节点 → 收起/展开其下一层（点节点即切收展）
-    if (node.type === 'topicNode') {
-      setTopicCollapsed(v => !v);
-      return;
-    }
     if (node.type === 'clusterTitleNode') {
       setFocusClusterId(node.id.slice('clu:'.length)); // BEV-260：点 pill = 进入该簇
       return;
@@ -955,20 +948,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   );
   // BEV-260：是否处于「钻入聚焦」态（focusClusterId 指向一个仍存在的簇）
   const inFocus = focusClusterId != null && clusterById.has(focusClusterId);
-  // 概览态层级树：所有簇都收成 pill（不就地展开）。聚焦态不走这套树。
-  // 概览：完整多级树、每个簇都渲成 pill（不收起子树）。collapsedClusters 空 + boxSizeOf 恒返 pill 尺寸。
-  const collapseState = useMemo<CollapseState>(() => ({
-    topicCollapsed,
-    collapsedSources: new Set(),
-    collapsedClusters: new Set(),
-  }), [topicCollapsed]);
-  const treeLayout = useMemo(
-    () => (isTreeScope && !inFocus && !islandMode
-      ? buildForestLayout(clusterForest, collapseState, () => ({ w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h }))
-      : null),
-    [isTreeScope, inFocus, islandMode, clusterForest, collapseState],
-  );
-
   // ── BEV-274 群岛模式：岛 → 该岛全部簇（顶层主题簇 + 后代子簇）+ 布局 ──────────
   // 顶层主题簇带 island_id；子簇随父簇所属岛（不单独落 island_id），故按子树整体归岛。
   const clustersByIsland = useMemo(() => {
@@ -1037,12 +1016,12 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   // BEV-295：群岛模式的折叠状态——折叠态子簇（胶囊）不展开其后代子树，逐层下钻。
   // 顶层簇不进 collapsedClusters（折叠只影响卡体，不隐藏子簇胶囊）。
   const islandCollapse = useMemo<CollapseState>(() => ({
-    topicCollapsed,
+    topicCollapsed: false,
     collapsedSources: new Set(),
     collapsedClusters: new Set(
       clusters.filter(c => c.parentClusterId != null && !c.cardExpanded).map(c => c.id),
     ),
-  }), [topicCollapsed, clusters]);
+  }), [clusters]);
   const islandLayout = useMemo(
     () => (islandMode && !inFocus
       ? buildIslandLayout(islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf)
@@ -1224,29 +1203,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
           },
         });
       }
-    } else if (!inFocus && isTreeScope && treeLayout) {
-      // ── 概览：主题 + 全部簇 pill（干净标题条树，无大框、无内容节点）──
-      const tr = treeLayout.pos.get(TOPIC_ID);
-      if (tr) pills.push({
-        id: TOPIC_ID, type: 'topicNode', draggable: false, selectable: false,
-        position: { x: tr.x, y: tr.y }, style: { width: tr.w, height: tr.h }, zIndex: 3,
-        data: { label: scopeTitle || '主题', collapsed: topicCollapsed, sourceCount: clusterForest.length },
-      });
-      for (const c of clusters) {
-        const cr = treeLayout.pos.get(cluNodeId(c.id));
-        if (!cr) continue;
-        pills.push({
-          id: cluNodeId(c.id), type: 'clusterTitleNode', draggable: false, selectable: false,
-          position: { x: cr.x, y: cr.y }, style: { width: cr.w, height: cr.h, opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: 3,
-          data: {
-            label: c.title ?? '', color: sourceColor(sourceKeyOf(c)),
-            collapsed: true,
-            nodeCount: foldedNodes.filter(n => n.clusterId === c.id).length,
-            selected: selectedClusterId === c.id,
-            isPlacing: pendingPlacementIds.has(c.id),
-          },
-        });
-      }
     } else if (inFocus && focusLayout && focusClusterId) {
       // ── 聚焦：F 大框 + F 内容节点 + F 直接子簇 pill ──
       const F = focusClusterId;
@@ -1382,7 +1338,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, treeLayout, clusterForest, sourceColor, dimOpacity, scopeTitle, topicCollapsed, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, allBooks, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, isTreeScope, clusterForest, sourceColor, dimOpacity, scopeTitle, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
 
   // BEV-213：节点/簇的绝对中心表——给「空锚点」的边在渲染时按当前位置实时算朝向边
   //（提炼边/追问边/旧边都没显式锚点 → 自动贴相邻边；有锚点的手动/翻边边则忠实保留）。
@@ -1492,28 +1448,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         zIndex: 1,
       });
     }
-    // BEV-266 概览：归属树枝（主题→多级簇）。正交四向布局下父子可在任意方位，
-    //   故按两端中心的朝向（facingSide）选 source/target 把手，连线走最短的那条边。
-    if (isTreeScope && treeLayout && !inFocus) {
-      for (const [from, to] of treeLayout.links) {
-        const fb = treeLayout.pos.get(from), tb = treeLayout.pos.get(to);
-        let sourceHandle = 's-right', targetHandle = 't-left';
-        if (fb && tb) {
-          const fc = { x: fb.x + fb.w / 2, y: fb.y + fb.h / 2 };
-          const tc = { x: tb.x + tb.w / 2, y: tb.y + tb.h / 2 };
-          sourceHandle = 's-' + facingSide(fc, tc);
-          targetHandle = 't-' + facingSide(tc, fc);
-        }
-        list.push({
-          id: 'tree:' + from + '>' + to,
-          source: from, target: to,
-          sourceHandle, targetHandle,
-          selectable: false, focusable: false, deletable: false,
-          style: { stroke: 'var(--canvas-edge)', strokeWidth: 1.6, opacity: 0.6 },
-          zIndex: 0,
-        });
-      }
-    }
     // BEV-274 群岛：簇→子簇归属枝（去主题放射边）。
     // BEV-295 轴向语义（横轴=深入）：父→子固定右出左进（布局本就子在父右）；
     // 兜底仅允许翻到下方（父卡展开很高、子胶囊落在下侧时），绝不翻到左侧——避免上下游歧义。
@@ -1550,7 +1484,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       }
     }
     return list;
-  }, [edges, pendingEdge, primaryByMember, resolveHandles, isTreeScope, treeLayout, inFocus, focusLayout, focusClusterId, nodeById, islandMode, islandLayout]);
+  }, [edges, pendingEdge, primaryByMember, resolveHandles, isTreeScope, inFocus, focusLayout, focusClusterId, nodeById, islandMode, islandLayout]);
 
   // ── 拖拽落库 ─────────────────────────────────────────────────────────────
   // BEV-213 翻边：取节点/簇的绝对中心（含簇内子节点），把背向对方的连线锚点翻到朝向边。
@@ -1900,35 +1834,20 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
             >
               <BoxSelect className="h-4 w-4" strokeWidth={1.75} /> 框选
             </button>
-            {/* BEV-274 群岛模式开关（与四向树并存，开发期可切回）+ 重新分组 */}
+            {/* BEV-295：群岛为唯一布局（旧四向树已删）→ 「整理」常驻，不再有模式开关 */}
             <div className="mx-1 h-5 w-px bg-[var(--canvas-node-bd)]" />
             <button
               type="button"
-              onClick={() => setIslandMode(v => !v)}
-              title="群岛模式：把主题簇按语义聚成岛（开发期可随时切回四向树）"
-              className={
-                'flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors ' +
-                (islandMode
-                  ? 'bg-[var(--canvas-accent)] text-white'
-                  : 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]')
-              }
+              onClick={handleRegroup}
+              disabled={regrouping}
+              title="整理：重新按语义分组并重排（已固定/pin 的岛保持不动）"
+              className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)] disabled:opacity-50"
             >
-              <LayoutGrid className="h-4 w-4" strokeWidth={1.75} /> 群岛
+              {regrouping
+                ? <Loader2 className="h-4 w-4 animate-spin" />
+                : <Shuffle className="h-4 w-4" strokeWidth={1.75} />}
+              整理
             </button>
-            {islandMode && (
-              <button
-                type="button"
-                onClick={handleRegroup}
-                disabled={regrouping}
-                title="整理：重新按语义分组并重排（已固定/pin 的岛保持不动）"
-                className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)] disabled:opacity-50"
-              >
-                {regrouping
-                  ? <Loader2 className="h-4 w-4 animate-spin" />
-                  : <Shuffle className="h-4 w-4" strokeWidth={1.75} />}
-                整理
-              </button>
-            )}
           </div>
         </div>
       )}
