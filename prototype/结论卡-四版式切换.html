@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>结论卡 · 四版式切换</title>
+<style>
+  :root{
+    --bg:#eceef3;--card:#fff;--ink:#2a2e38;--ink-soft:#565d6b;--muted:#939aa8;
+    --line:#e7e9ef;--indigo:#4f46e5;--indigo-ink:#4338ca;--indigo-bg:#eef0fb;--indigo-bg-2:#f5f6fd;
+    --hl:#fff3d6;--hl-ink:#8a6300;--hub:#0e7490;--hub-bg:#e6f6fa;
+    --shadow:0 1px 2px rgba(28,32,48,.04),0 12px 32px rgba(28,32,48,.08);
+    --shadow-sm:0 1px 2px rgba(28,32,48,.05),0 4px 12px rgba(28,32,48,.05);
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    background:radial-gradient(1200px 600px at 70% -10%,#f3f4f9 0%,transparent 60%),var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;}
+
+  .topbar{max-width:980px;margin:0 auto;padding:28px 28px 4px;}
+  .topbar h1{font-size:16px;margin:0 0 4px;}
+  .topbar p{font-size:12.5px;color:var(--ink-soft);line-height:1.6;margin:0 0 14px;}
+  .switch{display:flex;gap:9px;flex-wrap:wrap;}
+  .chip{cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 14px;transition:.15s;text-align:left;}
+  .chip:hover{border-color:#c7c4f3;}
+  .chip.on{background:var(--indigo);border-color:var(--indigo);}
+  .chip .nm{font-size:13px;font-weight:700;color:var(--ink);}
+  .chip.on .nm{color:#fff;}
+  .chip .sh{font-size:11px;color:var(--muted);margin-top:2px;}
+  .chip.on .sh{color:#cfd0f7;}
+
+  .stage{display:flex;justify-content:center;padding:26px 28px 90px;}
+  .card{width:660px;max-width:100%;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);overflow:hidden;animation:fade .25s ease;}
+  @keyframes fade{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:none;}}
+  .card-head{display:flex;align-items:center;justify-content:space-between;padding:16px 20px 4px;}
+  .topic{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);font-weight:600;}
+  .topic .dot{width:7px;height:7px;border-radius:50%;background:var(--indigo);}
+  .arch{font-size:11px;font-weight:700;color:var(--indigo-ink);background:var(--indigo-bg);border-radius:6px;padding:3px 9px;}
+  .headline{padding:8px 22px 14px;font-size:19px;line-height:1.58;font-weight:700;letter-spacing:.2px;}
+  .headline .lead{display:inline-block;font-size:11px;font-weight:700;color:#fff;background:var(--indigo);border-radius:6px;padding:2px 8px;vertical-align:middle;margin-right:8px;transform:translateY(-2px);}
+  .headline b{color:var(--indigo-ink);}
+  .divider{height:1px;background:var(--line);margin:0 16px;}
+  .card-foot{padding:12px 22px 18px;font-size:12px;color:var(--muted);display:flex;gap:8px;}
+  .card-foot .sep{color:#d4d8e0;}
+  .k{background:var(--hl);color:var(--hl-ink);border-radius:4px;padding:0 4px;font-weight:600;}
+
+  /* 要点式 */
+  .points{padding:8px;}
+  .pt{display:flex;gap:13px;align-items:flex-start;padding:13px 12px;border-radius:12px;cursor:pointer;transition:background .15s;}
+  .pt:hover{background:var(--indigo-bg-2);}
+  .pt .num{flex:0 0 auto;width:22px;height:22px;border-radius:50%;background:var(--indigo-bg);color:var(--indigo-ink);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;margin-top:1px;}
+  .pt .tx{flex:1;font-size:15px;line-height:1.62;}
+  .pt .chev{flex:0 0 auto;align-self:center;color:#c4c9d4;transition:.15s;}
+  .pt:hover .chev{color:var(--indigo);transform:translateX(2px);}
+
+  /* 清单·枢纽式 */
+  .hub{margin:2px 16px 6px;background:var(--hub-bg);border:1px solid #cdeaf1;border-radius:12px;padding:12px 15px;display:flex;gap:11px;cursor:pointer;transition:.15s;}
+  .hub:hover{box-shadow:0 4px 14px rgba(14,116,144,.13);}
+  .hub .badge{flex:0 0 auto;font-size:11px;font-weight:700;color:#fff;background:var(--hub);border-radius:6px;padding:3px 8px;height:fit-content;}
+  .hub .ht{font-size:14px;font-weight:700;color:#0b5566;}
+  .hub .hd{font-size:12.5px;color:#3f6b76;line-height:1.55;margin-top:3px;}
+  .listlabel{font-size:11.5px;font-weight:700;color:var(--muted);letter-spacing:.4px;padding:10px 24px 2px;}
+  .row{display:flex;gap:13px;align-items:flex-start;padding:12px;border-radius:12px;cursor:pointer;transition:background .15s;}
+  .row:hover{background:var(--indigo-bg-2);}
+  .row .ic{flex:0 0 auto;width:24px;height:24px;border-radius:7px;background:var(--indigo-bg);display:flex;align-items:center;justify-content:center;margin-top:1px;font-size:13px;}
+  .row.minor .ic{background:#f0f1f4;}
+  .row .name{font-size:14.5px;font-weight:700;}
+  .row .name .role{font-size:12px;font-weight:600;color:var(--muted);margin-left:7px;}
+  .row .rel{font-size:13.5px;line-height:1.6;color:var(--ink-soft);margin-top:4px;}
+  .row.minor .name,.row.minor .rel{color:var(--muted);}
+  .row .chev{flex:0 0 auto;align-self:center;color:#c4c9d4;transition:.15s;}
+  .row:hover .chev{color:var(--indigo);transform:translateX(2px);}
+  .cycle{margin:6px 16px 4px;background:#fbf7f4;border:1px solid #f0e3da;border-radius:12px;padding:13px 15px;}
+  .cycle .ct{font-size:12px;font-weight:700;color:#9a5b2e;margin-bottom:9px;}
+  .chain2{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12.5px;color:#7a5638;}
+  .chain2 .nd{background:#fff;border:1px solid #ecddd0;border-radius:7px;padding:4px 9px;font-weight:600;}
+  .chain2 .ar{color:#c9a487;font-weight:700;}
+  .cycle .fix{margin-top:10px;font-size:12.5px;color:#8a4b22;}
+  .cycle .fix b{color:#a8501c;background:#fbe6d6;border-radius:4px;padding:1px 6px;}
+
+  /* 链路式 */
+  .spine{padding:8px 22px 12px;display:flex;flex-direction:column;align-items:stretch;}
+  .cnode{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 15px;box-shadow:var(--shadow-sm);cursor:pointer;transition:.15s;}
+  .cnode:hover{border-color:#c7c4f3;box-shadow:0 4px 14px rgba(79,70,229,.12);}
+  .cnode.start{background:var(--indigo);border-color:var(--indigo);}
+  .cnode.start .cn-t{color:#fff;}.cnode.start .cn-d{color:#dcd9fb;}
+  .cnode .cn-t{font-size:14.5px;font-weight:700;}
+  .cnode .cn-d{font-size:12.5px;color:var(--ink-soft);margin-top:3px;line-height:1.55;}
+  .carrow{display:flex;align-items:center;justify-content:center;gap:9px;padding:6px 0;}
+  .carrow .vl{width:2px;height:12px;background:#d3d6e0;}
+  .carrow .lb{font-size:11px;font-weight:600;color:var(--ink-soft);background:#eef0f4;border-radius:5px;padding:1px 8px;}
+  .loopback{margin-top:12px;background:#fbf7f4;border:1px dashed #ecd9c9;border-radius:10px;padding:10px 14px;font-size:12.5px;color:#8a5630;}
+  .loopback b{color:#a8501c;}
+
+  /* 对比式 */
+  .cmp{display:flex;gap:14px;padding:10px 20px 6px;align-items:flex-start;}
+  .col{flex:1;border:1px solid var(--line);border-radius:14px;overflow:hidden;}
+  .col-head{padding:11px 14px;font-weight:700;font-size:13.5px;}
+  .col.old .col-head{background:#f1f2f6;color:#5b6472;}
+  .col.new .col-head{background:var(--indigo-bg);color:var(--indigo-ink);}
+  .col-head .sub{font-size:11px;font-weight:600;opacity:.7;margin-top:2px;}
+  .ci{padding:11px 14px;border-top:1px solid var(--line);font-size:13px;line-height:1.6;color:var(--ink-soft);cursor:pointer;transition:background .15s;}
+  .ci:hover{background:var(--indigo-bg-2);}
+  .ci b{color:var(--ink);}
+  .cmp-vs{align-self:center;font-size:11px;font-weight:700;color:var(--muted);background:#fff;border:1px solid var(--line);border-radius:50%;width:30px;height:30px;display:flex;align-items:center;justify-content:center;}
+  .cmp-concl{margin:10px 22px 2px;font-size:13px;color:var(--indigo-ink);background:var(--indigo-bg);border-radius:10px;padding:11px 14px;line-height:1.6;}
+
+  /* drawer */
+  .scrim{position:fixed;inset:0;background:rgba(26,29,40,.28);opacity:0;pointer-events:none;transition:opacity .2s;}
+  .scrim.open{opacity:1;pointer-events:auto;}
+  .drawer{position:fixed;top:0;right:0;height:100%;width:460px;max-width:92vw;background:#fff;box-shadow:-12px 0 40px rgba(28,32,48,.16);transform:translateX(100%);transition:transform .26s cubic-bezier(.4,0,.2,1);display:flex;flex-direction:column;z-index:10;}
+  .drawer.open{transform:translateX(0);}
+  .dr-head{padding:20px 22px 16px;border-bottom:1px solid var(--line);position:relative;}
+  .dr-kicker{font-size:11px;font-weight:700;color:var(--indigo-ink);letter-spacing:.6px;}
+  .dr-title{font-size:15.5px;font-weight:700;line-height:1.5;margin-top:8px;}
+  .dr-close{position:absolute;top:16px;right:16px;width:30px;height:30px;border:0;cursor:pointer;background:#f1f2f6;border-radius:8px;color:var(--ink-soft);font-size:16px;display:flex;align-items:center;justify-content:center;}
+  .dr-close:hover{background:#e6e8ee;}
+  .dr-body{flex:1;overflow-y:auto;padding:18px 22px 30px;}
+  .dr-src-label{font-size:11.5px;font-weight:600;color:var(--muted);margin-bottom:14px;}
+  .quote{border-left:3px solid #d6d8f6;background:#f7f7fb;border-radius:0 10px 10px 0;padding:11px 14px;margin-bottom:13px;font-size:13px;line-height:1.7;color:#4a4f5c;font-style:italic;}
+  .gloss{font-size:13.5px;line-height:1.75;color:var(--ink-soft);margin-bottom:14px;}
+  .gloss b{color:var(--ink);}
+  .turn{margin-bottom:15px;}
+  .turn .who{font-size:11px;font-weight:700;margin-bottom:6px;display:flex;align-items:center;gap:6px;}
+  .turn.user .who{color:var(--indigo-ink);}.turn.ai .who{color:#5b6472;}
+  .turn .av{width:18px;height:18px;border-radius:6px;font-size:10px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;}
+  .turn.user .av{background:var(--indigo);}.turn.ai .av{background:#9aa1ae;}
+  .bubble{font-size:13.5px;line-height:1.7;color:var(--ink-soft);background:#f6f7f9;border-radius:12px;padding:12px 14px;}
+  .turn.user .bubble{background:var(--indigo-bg);color:var(--indigo-ink);}
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>结论卡 · 不是一种样式,而是一小套版式</h1>
+    <p>版式由<b>内容的逻辑结构</b>自动选中(非用户配置)。点下面的标签切换,每个用最适合它的一份真实内容演示;卡内每条都可点开<b>溯源</b>。</p>
+    <div class="switch" id="switch"></div>
+  </div>
+
+  <div class="stage"><div class="card" id="card"></div></div>
+
+  <div class="scrim" id="scrim" onclick="closeDr()"></div>
+  <aside class="drawer" id="drawer">
+    <div class="dr-head"><div class="dr-kicker">溯源</div><div class="dr-title" id="dr-title"></div><button class="dr-close" onclick="closeDr()">✕</button></div>
+    <div class="dr-body" id="dr-body"></div>
+  </aside>
+
+<script>
+  const chev='<svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>';
+
+  const ARCH = {
+    points:{
+      nm:'要点式', sh:'一个论点 + 支撑',
+      topic:'Token经济学:从算力到产出',
+      render:()=>`
+        <div class="card-head"><div class="topic"><span class="dot"></span>Token经济学:从算力到产出</div><div class="arch">要点式</div></div>
+        <div class="headline"><span class="lead">结论</span>AI 推理时代,最高 KPI 从算力(TFLOPS)转向 <b>token 吞吐量与成本</b>。</div>
+        <div class="divider"></div>
+        <div class="points">
+          ${[
+            ['p1','Token 吞吐量 = HBM 容量 × HBM 带宽 —— 硬件天花板<span class="k">由 HBM 决定,不是算力</span>。'],
+            ['p2','所以 HBM 必须<span class="k">代代翻倍</span>(供给侧内生压力),与传统升级周期无关。'],
+            ['p3','这与「CPU 时代 DDR 只是附属」「软件优化能补上」<span class="k">恰恰相反</span> —— 硬件需求是第一性的。']
+          ].map((p,i)=>`<div class="pt" onclick="openDr('${p[0]}')"><div class="num">${i+1}</div><div class="tx">${p[1]}</div>${chev}</div>`).join('')}
+        </div>
+        <div class="card-foot">基于 6 轮讨论提炼 <span class="sep">·</span> 每条可点开溯源</div>`
+    },
+
+    hublist:{
+      nm:'清单·枢纽式', sh:'一个中心 + 一组并列',
+      topic:'The Busy Brain Cure · 激素与忙脑袋',
+      render:()=>`
+        <div class="card-head"><div class="topic"><span class="dot"></span>The Busy Brain Cure · 激素与忙脑袋</div><div class="arch">清单 · 枢纽式</div></div>
+        <div class="headline"><span class="lead">结论</span>激素与忙脑袋是<b>双向、系统性</b>关系,总开关是<b>昼夜节律(SCN)</b>——节律乱→激素失衡→忙脑袋,且互相恶化成循环;破局先修复节律。</div>
+        <div class="hub" onclick="openDr('scn')"><span class="badge">枢纽</span><div><div class="ht">SCN(视交叉上核)= 全身激素总指挥</div><div class="hd">管的不只是睡眠,而是所有激素的循环与反馈;任一信息系统失灵都会拖累整体激素健康。</div></div></div>
+        <div class="listlabel">受它牵连的激素 ——</div>
+        <div class="points">
+          ${[
+            ['thyroid','🦋','甲状腺激素','最关键的失衡点','甲亢、甲减<span class="k">都会引发忙脑袋</span>;常被当成压力或心理问题误诊。',0],
+            ['cortisol','⚡','皮质醇','压力激素','升高 → 让大脑<span class="k">对瘦素不敏感</span> → 暴食、难减重。',0],
+            ['melatonin','🌙','褪黑素','睡眠激素','节律乱时<span class="k">在错误时间分泌</span> → 睡眠进一步恶化。',0],
+            ['metabolic','🍽️','代谢激素群','胰岛素·瘦素·饥饿素·脂联素','被皮质醇打乱 → <span class="k">能量波动、体重问题</span>。',0],
+            ['vitd','☀️','维生素 D3','超级前激素','<span class="k">没有它,所有激素(乃至认知)都无法优化</span>。',0],
+            ['others','➕','其他相关激素','性腺类固醇·催乳素·生长激素','也受波及,作为延伸提及。',1]
+          ].map(r=>`<div class="row ${r[5]?'minor':''}" onclick="openDr('${r[0]}')"><div class="ic">${r[1]}</div><div style="flex:1"><div class="name">${r[2]}<span class="role">${r[3]}</span></div><div class="rel">${r[4]}</div></div>${chev}</div>`).join('')}
+        </div>
+        <div class="cycle"><div class="ct">↻ 恶性循环</div><div class="chain2"><span class="nd">忙脑袋</span><span class="ar">→</span><span class="nd">睡眠变差</span><span class="ar">→</span><span class="nd">节律更乱</span><span class="ar">→</span><span class="nd">激素更失衡</span><span class="ar">↺ 回到起点</span></div><div class="fix">破局点:从修复昼夜节律入手(<b>brainSHIFT Protocol</b>)。</div></div>
+        <div class="card-foot">基于书中第 4 章 <span class="sep">·</span> 7 处原文引用 <span class="sep">·</span> 每条可溯源</div>`
+    },
+
+    chain:{
+      nm:'链路式', sh:'因果链 / 流程 / 循环',
+      topic:'The Busy Brain Cure · 忙脑袋是怎么形成的',
+      render:()=>`
+        <div class="card-head"><div class="topic"><span class="dot"></span>The Busy Brain Cure · 忙脑袋是怎么形成的</div><div class="arch">链路式</div></div>
+        <div class="headline"><span class="lead">结论</span>忙脑袋不是单点问题,而是一条<b>从昼夜节律出发、自我强化</b>的因果链。</div>
+        <div class="spine">
+          <div class="cnode start" onclick="openDr('scn')"><div class="cn-t">昼夜节律(SCN)紊乱</div><div class="cn-d">光暗信号错乱,总开关失灵</div></div>
+          <div class="carrow"><div class="vl"></div><div class="lb">触发</div><div class="vl"></div></div>
+          <div class="cnode" onclick="openDr('cortisol')"><div class="cn-t">全身激素反馈循环失衡</div><div class="cn-d">皮质醇↑、褪黑素错时、甲状腺失衡同时发生</div></div>
+          <div class="carrow"><div class="vl"></div><div class="lb">表现为</div><div class="vl"></div></div>
+          <div class="cnode" onclick="openDr('symptom')"><div class="cn-t">忙脑袋症状</div><div class="cn-d">焦虑、注意力涣散、疲劳、入睡困难</div></div>
+          <div class="carrow"><div class="vl"></div><div class="lb">反过来加重</div><div class="vl"></div></div>
+          <div class="cnode" onclick="openDr('worse')"><div class="cn-t">睡眠更差 → 节律更乱</div><div class="cn-d">压力状态进一步破坏激素平衡</div></div>
+          <div class="loopback">↺ 回到起点,形成<b>恶性循环</b>。破局唯一入口:先修复昼夜节律(brainSHIFT Protocol)。</div>
+        </div>
+        <div class="card-foot">基于书中因果链梳理 <span class="sep">·</span> 每步可溯源</div>`
+    },
+
+    contrast:{
+      nm:'对比式', sh:'A vs B',
+      topic:'Token经济学 · 两个时代的 KPI',
+      render:()=>`
+        <div class="card-head"><div class="topic"><span class="dot"></span>Token经济学 · 两个时代的 KPI</div><div class="arch">对比式</div></div>
+        <div class="headline"><span class="lead">结论</span>芯片的"最高 KPI"在两个时代被<b>彻底重写</b>。</div>
+        <div class="cmp">
+          <div class="col old">
+            <div class="col-head">CPU 时代<div class="sub">算力为王</div></div>
+            <div class="ci" onclick="openDr('cpu1')">最高 KPI = <b>performance</b>(TFLOPS,跑得快)</div>
+            <div class="ci" onclick="openDr('cpu2')">内存(DDR)是<b>附属</b>,升级边际效用低</div>
+          </div>
+          <div class="cmp-vs">VS</div>
+          <div class="col new">
+            <div class="col-head">AI 推理时代<div class="sub">内存为王</div></div>
+            <div class="ci" onclick="openDr('ai1')">最高 KPI = <b>token 吞吐量与成本</b></div>
+            <div class="ci" onclick="openDr('ai2')">HBM 是<b>第一性瓶颈</b>,必须代代翻倍</div>
+          </div>
+        </div>
+        <div class="cmp-concl">范式从「算力为王」转向「<b>内存(HBM)为王</b>」—— 衡量芯片好坏的标尺整个换了。</div>
+        <div class="card-foot">基于 6 轮讨论提炼 <span class="sep">·</span> 每栏可溯源</div>`
+    }
+  };
+
+  const SRC={
+    p1:{t:'Token 吞吐量为何由 HBM 决定',b:[{u:'为什么瓶颈是内存不是算力?'},{a:'token 逐个生成,每个都要把权重从 HBM 读一遍,所以吞吐量 ≈ HBM 容量 × HBM 带宽,算力再高喂不进数据也空转。'}]},
+    p2:{t:'HBM 为何必须代代翻倍',b:[{u:'这和过去内存升级有何不同?'},{a:'需求被物理锁定为指数增长,形成供给侧内生压力,不随市场周期波动——与 DDR 的升级逻辑完全不同。'}]},
+    p3:{t:'两种反方与第一性结论',b:[{u:'软件优化能不能绕过硬件限制?'},{a:'DDR 附属论、软件优化论都站不住:软件与硬件是独立维度,短期缓解、不改变 token 吞吐由 HBM 决定的第一性结论。'}]},
+    scn:{t:'SCN = 全身激素总指挥',b:[{q:'Circadian rhythm is responsible for not only your sleep-wake cycle but also the cycle and feedback loop of all of your hormones.'},{q:'When any of the messaging systems of the SCN fail to function, it negatively impacts your hormonal health.'},{g:'SCN 是所有激素循环与反馈的<b>共同上游</b>,是后面所有失衡的总开关。'}]},
+    thyroid:{t:'甲状腺激素 · 关键失衡点',b:[{q:'when it comes to symptoms of a Busy Brain, thyroid hormone balance is crucial.'},{g:'甲亢、甲减<b>都</b>可能引发忙脑袋,且神经/精神症状常被当成压力误诊,严重低估。'}]},
+    cortisol:{t:'皮质醇 · 恶性循环',b:[{q:'Cortisol, one of the hormones that is elevated when you have a Busy Brain.'},{g:'升高 → 大脑对<b>瘦素</b>不敏感 → 暴食;并弱化减重能力。'}]},
+    melatonin:{t:'褪黑素 · 睡眠激素',b:[{g:'松果体按光暗信号释放;节律失调时在<b>错误时间</b>分泌,睡眠-清醒周期紊乱。'}]},
+    metabolic:{t:'代谢激素群',b:[{g:'<b>胰岛素、瘦素、饥饿素、脂联素</b>受节律调控;皮质醇升高将其打乱 → 能量波动与体重问题。'}]},
+    vitd:{t:'维生素 D3 · 超级前激素',b:[{q:'…is a super prohormone, meaning that it promotes healthy levels of hormones.'},{q:'None of your hormones (nor many of your cognitive focusing skills) can be optimized without a healthy vitamin D level.'},{g:'没有健康维 D 水平,<b>任何激素与认知能力都无法优化</b>。'}]},
+    others:{t:'其他相关激素',b:[{g:'<b>性腺类固醇</b>(睾酮/雌激素/孕激素)、<b>催乳素</b>、<b>生长激素</b>——延伸提及。'}]},
+    symptom:{t:'忙脑袋症状',b:[{g:'激素失衡的外显:焦虑、注意力涣散、疲劳、入睡困难——常被误判为单纯心理或压力问题。'}]},
+    worse:{t:'循环如何自我强化',b:[{g:'忙脑袋带来的压力与差睡眠,<b>反过来</b>进一步打乱节律与激素,使下一轮更严重。'}]},
+    cpu1:{t:'CPU 时代:performance 为王',b:[{q:'芯片的最高 KPI 是 performance,即跑得快。'},{g:'衡量芯片好坏看峰值算力(TFLOPS)。'}]},
+    cpu2:{t:'CPU 时代:DDR 是附属',b:[{g:'DDR 升级边际效用极低、需求增长缓慢,是 CPU 的<b>附属</b>地位。'}]},
+    ai1:{t:'AI 推理时代:token 产出为王',b:[{g:'最高 KPI 变成 <b>token 吞吐量与单 token 成本</b>——市场真正结算的东西。'}]},
+    ai2:{t:'AI 推理时代:HBM 第一性',b:[{g:'token 吞吐 ≈ HBM 容量 × 带宽,HBM 成为<b>第一性瓶颈</b>,必须代代翻倍。'}]}
+  };
+
+  function openDr(id){
+    const s=SRC[id]; if(!s) return;
+    document.getElementById('dr-title').textContent=s.t;
+    document.getElementById('dr-body').innerHTML='<div class="dr-src-label">这条结论提炼自:</div>'+s.b.map(x=>{
+      if(x.q) return `<div class="quote">“${x.q}”</div>`;
+      if(x.g) return `<div class="gloss">${x.g}</div>`;
+      if(x.u) return `<div class="turn user"><div class="who"><span class="av">你</span>你的提问</div><div class="bubble">${x.u}</div></div>`;
+      if(x.a) return `<div class="turn ai"><div class="who"><span class="av">AI</span>AI 回答</div><div class="bubble">${x.a}</div></div>`;
+      return '';
+    }).join('');
+    document.getElementById('scrim').classList.add('open');
+    document.getElementById('drawer').classList.add('open');
+  }
+  function closeDr(){document.getElementById('scrim').classList.remove('open');document.getElementById('drawer').classList.remove('open');}
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDr();});
+
+  let cur='points';
+  function setArch(id){
+    cur=id;
+    document.getElementById('card').innerHTML=ARCH[id].render();
+    document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.id===id));
+  }
+  document.getElementById('switch').innerHTML=Object.entries(ARCH).map(([id,a])=>
+    `<button class="chip ${id==='points'?'on':''}" data-id="${id}" onclick="setArch('${id}')"><div class="nm">${a.nm}</div><div class="sh">${a.sh}</div></button>`).join('');
+  setArch('points');
+</script>
+</body>
+</html>

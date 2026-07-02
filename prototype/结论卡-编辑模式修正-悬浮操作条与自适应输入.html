@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>结论卡 · 编辑模式修正原型（悬浮操作条 + 自适应输入）</title>
+<title>结论卡 · 编辑模式修正原型（悬浮操作条 + 自适应输入 + 真实增删）</title>
 <style>
   :root{
     --canvas-bg:#eef1f7; --canvas-node:#ffffff; --canvas-rule:#e5e9f2;
@@ -13,11 +13,11 @@
   body{font-family:-apple-system,"PingFang SC",sans-serif;background:var(--canvas-bg);padding:36px;display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
   h1{width:100%;font-size:16px;color:#3a4257;margin-bottom:4px}
   h1 span{font-size:12px;font-weight:700;color:#9aa4b8;margin-left:8px}
-  .note{width:100%;font-size:12.5px;color:#6b7488;line-height:1.7;margin-bottom:14px;max-width:760px}
+  .note{width:100%;font-size:12.5px;color:#6b7488;line-height:1.7;margin-bottom:14px;max-width:780px}
   .note b{color:#3949c8}
 
-  /* ── 卡壳（与 app 同款语言）── */
-  .card{width:340px;background:var(--canvas-node);border:1px solid var(--canvas-accent);box-shadow:0 0 0 1px var(--canvas-accent),0 8px 24px rgba(40,60,120,.12);border-radius:16px;overflow:hidden}
+  /* ── 卡壳 ── */
+  .card{width:360px;background:var(--canvas-node);border:1px solid var(--canvas-accent);box-shadow:0 0 0 1px var(--canvas-accent),0 8px 24px rgba(40,60,120,.12);border-radius:16px;overflow:hidden}
   .chead{display:flex;align-items:center;gap:8px;padding:12px 14px 0}
   .cdot{width:7px;height:7px;border-radius:50%;background:var(--canvas-accent);flex:none}
   .ctitle{flex:1;font-size:11.5px;font-weight:600;color:var(--canvas-sum);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -28,30 +28,66 @@
   .rule{height:1px;background:var(--canvas-rule);margin:0 14px 4px}
   .body{padding:0 14px 12px}
 
-  /* ── 修正① 板块行：正文占满整行，操作条绝对定位悬浮 ── */
+  /* ── 板块行：正文满宽，操作条悬浮 ── */
   .row{position:relative;padding:8px 2px;display:flex;gap:10px;align-items:flex-start}
-  .row + .row{border-top:1px solid var(--canvas-rule)}
+  .rowwrap + .rowwrap{border-top:1px solid var(--canvas-rule)}
   .bullet{width:5px;height:5px;border-radius:50%;background:var(--canvas-accent);flex:none;margin-top:8px}
   .rtext{flex:1;min-width:0;font-size:12.5px;line-height:1.65;color:var(--canvas-body)}
-  .rtext .editable{cursor:text;border-radius:3px}
-  .rtext .editable:hover{background:var(--canvas-accent-soft)}
-  /* 悬浮操作条：不占排版位；行 hover 浮现在右上角，带毛玻璃底防压字 */
+  .editable{cursor:text;border-radius:3px}
+  .editable:hover{background:var(--canvas-accent-soft)}
   .ops{position:absolute;top:2px;right:0;display:flex;gap:2px;align-items:center;
-       background:rgba(255,255,255,.92);backdrop-filter:blur(2px);
+       background:rgba(255,255,255,.95);backdrop-filter:blur(2px);
        border:1px solid var(--canvas-rule);border-radius:8px;padding:2px 4px;
        box-shadow:0 2px 8px rgba(40,60,120,.10);
-       opacity:0;pointer-events:none;transition:opacity .12s}
-  .row:hover .ops{opacity:1;pointer-events:auto}
+       opacity:0;pointer-events:none;transition:opacity .12s;z-index:5}
+  .row:hover > .ops, .subrow:hover > .ops{opacity:1;pointer-events:auto}
   .ops button{border:0;background:none;font-size:9.5px;font-weight:800;color:var(--canvas-accent);border-radius:5px;padding:2px 5px;cursor:pointer;line-height:1}
   .ops button:hover{background:var(--canvas-accent-soft)}
   .ops button.del{color:#e05661}
   .ops button.del:hover{background:#fdeeef}
 
-  /* ── 修正② 就地编辑：自适应高度 textarea，保持原文版式 ── */
   textarea.edit{width:100%;font:inherit;font-size:12.5px;line-height:1.65;color:var(--canvas-body);
     border:1px solid var(--canvas-accent);border-radius:6px;background:var(--canvas-node);
     padding:2px 5px;margin:-3px -6px;resize:none;overflow:hidden;outline:none;display:block}
   textarea.edit.hl{font-size:14.5px;font-weight:700;line-height:1.5}
+  textarea.edit.small{font-size:12px}
+
+  input.inline{width:100%;font:inherit;font-size:12px;color:var(--canvas-body);
+    border:1px solid var(--canvas-accent);border-radius:8px;background:var(--canvas-node);
+    padding:5px 8px;outline:none;margin:4px 0}
+  input.inline::placeholder{color:var(--canvas-sum)}
+
+  /* 版式选择器 */
+  .picker{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:4px 0 4px 15px}
+  .picker .pl{font-size:10px;font-weight:800;color:var(--canvas-sum)}
+  .picker button{border:0;background:var(--canvas-accent-soft);color:var(--canvas-accent-title);
+    font-size:10px;font-weight:800;border-radius:99px;padding:3px 9px;cursor:pointer}
+  .picker button:hover{opacity:.8}
+  .picker button.cancel{background:none;color:var(--canvas-sum)}
+
+  /* ── 子卡（缩进 + 左连线，与 app 同款）── */
+  .sub{margin:6px 0 6px 15px;border-left:2px solid var(--canvas-accent-soft);padding-left:14px}
+  .subrow{position:relative;display:flex;gap:8px;align-items:flex-start;padding:5px 0}
+  .subrow + .subrow{border-top:1px solid var(--canvas-rule)}
+  .sdot{width:4px;height:4px;border-radius:50%;background:var(--canvas-accent);flex:none;margin-top:8px}
+  .snum{width:17px;height:17px;flex:none;border-radius:6px;background:var(--canvas-accent);color:#fff;
+    font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center;margin-top:1px}
+  .stext{flex:1;min-width:0;font-size:12px;line-height:1.6;color:var(--canvas-body)}
+
+  /* 叶子块 */
+  .contrast{display:flex;border:1px solid var(--canvas-rule);border-radius:10px;overflow:hidden;margin:4px 0}
+  .ccol{flex:1;padding:8px 10px}
+  .ccol.l{background:var(--canvas-th)} .ccol.r{background:var(--canvas-accent-soft)}
+  .chd{font-size:10.5px;font-weight:800;margin-bottom:4px}
+  .ccol.l .chd{color:var(--canvas-sum)} .ccol.r .chd{color:var(--canvas-accent-title)}
+  .citem{font-size:11.5px;line-height:1.5;color:var(--canvas-body);padding:2px 0}
+  .metric{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
+  .mblock{flex:1;min-width:72px;border:1px solid var(--canvas-rule);border-radius:10px;padding:6px 8px;text-align:center}
+  .mval{font-size:14px;font-weight:800;color:var(--canvas-accent-title)}
+  .mlab{font-size:10px;color:var(--canvas-sum);margin-top:2px}
+  .unit{border:1px solid var(--canvas-rule);border-radius:10px;overflow:hidden;margin:4px 0}
+  .uhead{background:var(--canvas-th);padding:6px 10px;font-size:12px;font-weight:800}
+  .udef{border-top:1px solid var(--canvas-rule);padding:6px 10px;font-size:11.5px;line-height:1.6;color:var(--canvas-body)}
 
   .footer{margin:0 14px;border-top:1px dashed var(--canvas-rule);padding:8px 0}
   .addbtn{width:100%;border:1px dashed var(--canvas-rule);background:none;border-radius:10px;padding:7px 0;
@@ -64,116 +100,286 @@
 </style>
 </head>
 <body>
-<h1>结论卡 · 编辑模式修正原型 <span>BEV-294 PR6 验收修正 · ① 悬浮操作条 ② 自适应输入</span></h1>
+<h1>结论卡 · 编辑模式修正原型 <span>BEV-294 PR6 验收修正 · v2 真实增删（＋同级 / ＋子级选版式 / 删除 全可玩）</span></h1>
 <p class="note">
-  修正①：「＋同级 / ＋子级 / ✕」不再挤占正文宽度——正文占满整行，<b>hover 行时操作条悬浮在右上角</b>（白底胶囊防压字，移开即隐）。
-  修正②：<b>点任意文字就地编辑</b>——用自适应高度的多行输入，保持原文换行版式、不塌缩成一行；<kbd>Enter</kbd> 提交、<kbd>Esc</kbd> 取消。
-  结论 headline 同样适用。下面这张卡可以直接玩。
+  在 v1（① 悬浮操作条不占正文宽度 ② 自适应输入不塌缩）基础上，本版<b>增删全部真实生效</b>：
+  hover 板块行 → <b>＋同级</b>（下方出输入框，Enter 插入新板块）；<b>＋子级</b>（先选版式：要点列表 / 链路 / 对比 / 指标 / 术语，再输入首条内容，Enter 生成对应版式的子卡）；<b>✕ 删除</b>（连子卡一起删，只剩 1 个板块时不出删除）。
+  子级条目同样可以点文字改、hover 出 ＋同级 / ✕。卡底「＋新板块」追加到末尾。
 </p>
 
 <div class="card" id="card"></div>
 
 <div class="panel">
-  <b>可验证的点</b><br>
-  1. hover 任意板块行 → 操作条浮在右上角，<b>正文宽度不变</b>、无常驻留白。<br>
-  2. 点结论那段长文字 → 输入框<b>保持三四行的原样高度</b>，不缩成一行。<br>
-  3. 编辑中继续输入，高度随内容自动伸缩。<br>
-  4. <kbd>Enter</kbd> 提交（文字更新）、<kbd>Esc</kbd> 取消（原样恢复）。<br>
-  5. 操作条按钮此处为演示（点了有 toast，不真增删）。
+  <b>建议试一遍的完整流程</b><br>
+  1. hover 第一个板块 → <b>＋同级</b> → 输入「新插入的论点」→ <kbd>Enter</kbd>，看它插在正下方。<br>
+  2. hover 新板块 → <b>＋子级</b> → 选「<b>指标</b>」→ 输入「长鑫产能占比」→ <kbd>Enter</kbd>，出指标块（数值「—」点击可改）。<br>
+  3. 再 hover 第二个板块 → ＋子级 → 选「<b>链路</b>」→ 输入首步，之后 hover 子级行 ＋同级 续步骤。<br>
+  4. 子级行 hover → ✕ 删空全部子级，子卡整体消失。<br>
+  5. 点结论长文字，验证输入框保持原高度。<kbd>Enter</kbd> 提交、<kbd>Esc</kbd> 取消。
 </div>
 
 <div id="toast" style="position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#2b3245;color:#fff;font-size:12px;border-radius:8px;padding:8px 14px;opacity:0;transition:opacity .2s;pointer-events:none"></div>
 
 <script>
+/* ── 数据（与 app 落库结构同构：板块 = node，sub = detail_json.subCard）── */
 const state = {
   title: '忙碌大脑的8周疗愈方案',
   headline: '《The Busy Brain Cure》是一本基于神经科学的8周自我疗愈手册，通过逐周叠加微习惯，系统解决慢性压力导致的过劳、焦虑、注意力涣散与失眠。',
   items: [
-    '核心问题：Busy Brain 是由慢性压力、昼夜节律紊乱和神经炎症共同导致的生理-心理综合征，表现为反刍性焦虑、注意力缺陷和睡眠中断。',
-    '全书结构：分三大板块——理解压力-成功循环与神经炎症的致病机制；拆解昼夜节律、激素和科技影响。',
-    '方法论：每周聚焦一个微习惯，8 周渐进叠加，形成可持续的神经系统修复方案。',
+    { text: '核心问题：Busy Brain 是由慢性压力、昼夜节律紊乱和神经炎症共同导致的生理-心理综合征。', sub: null },
+    { text: '全书结构：分三大板块——理解致病机制；拆解昼夜节律、激素和科技影响；执行 8 周计划。', sub: null },
+    { text: '方法论：每周聚焦一个微习惯，8 周渐进叠加，形成可持续的神经系统修复方案。',
+      sub: { archetype: 'points', items: [ { label: '第 1-2 周：稳定睡眠窗口' }, { label: '第 3-4 周：昼间光照与运动' } ] } },
   ],
 };
+/* ui 态：正在进行的插入动作（一次只开一个输入） */
+let ui = null; // {kind:'sibling'|'tail'|'childPick'|'childInput', i, layout}
+
+const LAYOUTS = [['points','要点列表'],['chain','链路'],['contrast','对比'],['metric','指标'],['unit','术语']];
+const isLeaf = a => a==='contrast'||a==='metric'||a==='unit';
 
 function toast(msg){
   const t = document.getElementById('toast');
   t.textContent = msg; t.style.opacity = 1;
-  clearTimeout(t._tm); t._tm = setTimeout(()=>t.style.opacity = 0, 1600);
+  clearTimeout(t._tm); t._tm = setTimeout(()=>t.style.opacity = 0, 1800);
 }
 
-/* 就地编辑：span → 自适应 textarea（初始高度 = 原文高度，输入随内容伸缩） */
-function makeEditable(span, getVal, setVal, extraClass){
-  span.className = 'editable' + (extraClass ? ' ' + extraClass : '');
+/* 子卡骨架（与 app subCardSkeleton 一致：占位可点改，origin=user） */
+function skeleton(layout, firstText){
+  switch(layout){
+    case 'contrast': return { archetype:'contrast', items:[
+      {label:'甲方',role:'lhead'},{label:firstText,role:'left'},
+      {label:'乙方',role:'rhead'},{label:'（点击编辑）',role:'right'}]};
+    case 'metric': return { archetype:'metric', items:[{label:firstText,value:'—'}]};
+    case 'unit': return { archetype:'unit', items:[{label:firstText,role:'term'},{label:'（释义，点击编辑）',role:'def'}]};
+    default: return { archetype: layout, items:[{label:firstText}]};
+  }
+}
+
+/* ── 编辑基元 ── */
+function makeEditable(span, getVal, setVal, cls){
+  span.classList.add('editable');
   span.title = '点击编辑';
-  span.onclick = () => {
+  span.onclick = e => {
+    e.stopPropagation();
     const ta = document.createElement('textarea');
-    ta.className = 'edit' + (extraClass ? ' ' + extraClass : '');
+    ta.className = 'edit' + (cls ? ' ' + cls : '');
     ta.value = getVal();
     span.replaceWith(ta);
-    const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
+    const fit = () => { ta.style.height='auto'; ta.style.height = ta.scrollHeight + 'px'; };
     ta.oninput = fit;
-    ta.onkeydown = e => {
-      if (e.key === 'Enter'){ e.preventDefault();
+    ta.onkeydown = ev => {
+      if (ev.key==='Enter'){ ev.preventDefault();
         const v = ta.value.trim();
-        if (v && v !== getVal()){ setVal(v); toast('已提交（origin 记账 → user-edited）'); }
-        render();
-      }
-      if (e.key === 'Escape') render();
+        if (v && v!==getVal()){ setVal(v); toast('已提交（origin → user-edited）'); }
+        render(); }
+      if (ev.key==='Escape') render();
     };
     ta.onblur = () => render();
-    fit(); ta.focus();
-    // 光标移到末尾
-    ta.setSelectionRange(ta.value.length, ta.value.length);
+    fit(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
   };
 }
+function inlineInput(placeholder, onSubmit){
+  const input = document.createElement('input');
+  input.className = 'inline'; input.placeholder = placeholder;
+  input.onkeydown = ev => {
+    if (ev.key==='Enter' && input.value.trim()){ onSubmit(input.value.trim()); }
+    if (ev.key==='Escape'){ ui = null; render(); }
+  };
+  input.onblur = () => { ui = null; render(); };
+  setTimeout(()=>input.focus(), 0);
+  return input;
+}
+function opsBar(btns){ // btns: [ [label,title,onclick,isDel?], ... ]
+  const ops = document.createElement('div'); ops.className = 'ops';
+  for (const [label, title, fn, del] of btns){
+    const b = document.createElement('button');
+    b.textContent = label; b.title = title; if (del) b.className = 'del';
+    b.onmousedown = e => e.preventDefault(); // 防止先触发别处 blur
+    b.onclick = e => { e.stopPropagation(); fn(); };
+    ops.appendChild(b);
+  }
+  return ops;
+}
 
+/* ── 子卡渲染（容器：points/chain 列表；叶子：contrast/metric/unit 原子块）── */
+function renderSub(item, i){
+  const sub = item.sub;
+  const wrap = document.createElement('div'); wrap.className = 'sub';
+  const setItems = items => { if (items.length===0){ item.sub = null; toast('子级已删空，子卡摘除'); } else sub.items = items; render(); };
+
+  if (sub.archetype==='contrast'){
+    const box = document.createElement('div'); box.className = 'contrast';
+    const col = (side, cssCls) => {
+      const div = document.createElement('div'); div.className = 'ccol ' + cssCls;
+      const headIdx = sub.items.findIndex(s=>s.role===(side==='left'?'lhead':'rhead'));
+      if (headIdx>=0){ const h = document.createElement('div'); h.className='chd';
+        const sp = document.createElement('span'); sp.textContent = sub.items[headIdx].label;
+        makeEditable(sp, ()=>sub.items[headIdx].label, v=>sub.items[headIdx].label=v, 'small');
+        h.appendChild(sp); div.appendChild(h); }
+      sub.items.forEach((s,si)=>{ if (s.role!==side) return;
+        const rowd = document.createElement('div'); rowd.className='citem subrow';
+        const sp = document.createElement('span'); sp.textContent = s.label;
+        makeEditable(sp, ()=>s.label, v=>s.label=v, 'small');
+        rowd.appendChild(sp);
+        rowd.appendChild(opsBar([['✕','删除', ()=>setItems(sub.items.filter((_,j)=>j!==si)), true]]));
+        div.appendChild(rowd); });
+      const add = document.createElement('button'); add.textContent='＋条目';
+      add.style.cssText='border:0;background:none;font-size:9.5px;font-weight:800;color:var(--canvas-accent);cursor:pointer;padding:2px 0';
+      add.onclick = ()=>{ sub.items.push({label:'（点击编辑）', role:side}); render(); toast('已加'+(side==='left'?'左':'右')+'栏条目（origin=user）'); };
+      div.appendChild(add);
+      return div;
+    };
+    box.appendChild(col('left','l')); box.appendChild(col('right','r'));
+    wrap.appendChild(box);
+  } else if (sub.archetype==='metric'){
+    const box = document.createElement('div'); box.className='metric';
+    sub.items.forEach((s,si)=>{
+      const m = document.createElement('div'); m.className='mblock subrow';
+      const v = document.createElement('div'); v.className='mval';
+      const vs = document.createElement('span'); vs.textContent = s.value||'—';
+      makeEditable(vs, ()=>s.value||'—', nv=>s.value=nv, 'small'); v.appendChild(vs);
+      const l = document.createElement('div'); l.className='mlab';
+      const ls = document.createElement('span'); ls.textContent = s.label;
+      makeEditable(ls, ()=>s.label, nv=>s.label=nv, 'small'); l.appendChild(ls);
+      m.appendChild(v); m.appendChild(l);
+      if (sub.items.length>1) m.appendChild(opsBar([['✕','删除', ()=>setItems(sub.items.filter((_,j)=>j!==si)), true]]));
+      box.appendChild(m);
+    });
+    const add = document.createElement('button'); add.className='mblock'; add.textContent='＋';
+    add.style.cssText='border-style:dashed;color:var(--canvas-accent);font-weight:800;cursor:pointer;background:none';
+    add.onclick = ()=>{ sub.items.push({label:'指标', value:'—'}); render(); toast('已加指标块（origin=user）'); };
+    box.appendChild(add);
+    wrap.appendChild(box);
+  } else if (sub.archetype==='unit'){
+    const u = document.createElement('div'); u.className='unit';
+    const term = sub.items.find(s=>s.role==='term') ?? sub.items[0];
+    const def = sub.items.find(s=>s.role==='def');
+    const uh = document.createElement('div'); uh.className='uhead';
+    const ts = document.createElement('span'); ts.textContent = term.label;
+    makeEditable(ts, ()=>term.label, v=>term.label=v, 'small'); uh.appendChild(ts); u.appendChild(uh);
+    if (def){ const ud = document.createElement('div'); ud.className='udef';
+      const ds = document.createElement('span'); ds.textContent = def.label;
+      makeEditable(ds, ()=>def.label, v=>def.label=v, 'small'); ud.appendChild(ds); u.appendChild(ud); }
+    wrap.appendChild(u);
+  } else { // points / chain
+    sub.items.forEach((s,si)=>{
+      const rowd = document.createElement('div'); rowd.className='subrow';
+      rowd.appendChild(sub.archetype==='chain'
+        ? Object.assign(document.createElement('span'),{className:'snum',textContent:si+1})
+        : Object.assign(document.createElement('span'),{className:'sdot'}));
+      const st = document.createElement('div'); st.className='stext';
+      const sp = document.createElement('span'); sp.textContent = s.label;
+      makeEditable(sp, ()=>s.label, v=>s.label=v, 'small');
+      st.appendChild(sp); rowd.appendChild(st);
+      rowd.appendChild(opsBar([
+        ['＋同级','在下方加同级', ()=>{ ui={kind:'subSibling', i, si}; render(); }],
+        ['✕','删除', ()=>setItems(sub.items.filter((_,j)=>j!==si)), true],
+      ]));
+      wrap.appendChild(rowd);
+      if (ui && ui.kind==='subSibling' && ui.i===i && ui.si===si){
+        wrap.appendChild(inlineInput('新条目内容，Enter 提交', text=>{
+          sub.items.splice(si+1, 0, {label:text}); ui=null; render(); toast('已插入子级条目（origin=user）');
+        }));
+      }
+    });
+  }
+  return wrap;
+}
+
+/* ── 整卡渲染 ── */
 function render(){
   const card = document.getElementById('card');
   card.innerHTML = '';
 
-  // 卡头
-  const head = document.createElement('div'); head.className = 'chead';
+  const head = document.createElement('div'); head.className='chead';
   head.innerHTML = '<span class="cdot"></span>';
-  const title = document.createElement('span'); title.className = 'ctitle'; title.textContent = state.title;
-  head.appendChild(title);
-  head.insertAdjacentHTML('beforeend', '<span class="ctag">要点式</span><button class="cbtn" title="编辑中">✎</button><button class="cbtn" style="background:none;color:var(--canvas-sum)">⌃</button>');
+  const title = document.createElement('span'); title.className='ctitle';
+  const tsp = document.createElement('span'); tsp.textContent = state.title;
+  makeEditable(tsp, ()=>state.title, v=>state.title=v, 'small');
+  title.appendChild(tsp); head.appendChild(title);
+  head.insertAdjacentHTML('beforeend','<span class="ctag">要点式</span><button class="cbtn" title="编辑中">✎</button><button class="cbtn" style="background:none;color:var(--canvas-sum)">⌃</button>');
   card.appendChild(head);
 
-  // 结论（可编辑，验证长文本不塌缩）
-  const hl = document.createElement('div'); hl.className = 'headline';
+  const hl = document.createElement('div'); hl.className='headline';
   hl.innerHTML = '<span class="badge">结论</span>';
-  const hlText = document.createElement('span');
-  hlText.textContent = state.headline;
-  makeEditable(hlText, () => state.headline, v => state.headline = v, 'hl');
-  hl.appendChild(hlText);
-  card.appendChild(hl);
+  const hs = document.createElement('span'); hs.textContent = state.headline;
+  makeEditable(hs, ()=>state.headline, v=>state.headline=v, 'hl');
+  hl.appendChild(hs); card.appendChild(hl);
 
-  card.insertAdjacentHTML('beforeend', '<div class="rule"></div>');
+  card.insertAdjacentHTML('beforeend','<div class="rule"></div>');
+  const body = document.createElement('div'); body.className='body';
 
-  // 板块行（正文满宽 + 悬浮操作条）
-  const body = document.createElement('div'); body.className = 'body';
-  state.items.forEach((text, i) => {
-    const row = document.createElement('div'); row.className = 'row';
+  state.items.forEach((item, i)=>{
+    const wrap = document.createElement('div'); wrap.className='rowwrap';
+    const row = document.createElement('div'); row.className='row';
     row.innerHTML = '<span class="bullet"></span>';
-    const rt = document.createElement('div'); rt.className = 'rtext';
-    const span = document.createElement('span');
-    span.textContent = text;
-    makeEditable(span, () => state.items[i], v => state.items[i] = v);
-    rt.appendChild(span);
-    row.appendChild(rt);
-    const ops = document.createElement('div'); ops.className = 'ops';
-    ops.innerHTML = '<button>＋同级</button><button>＋子级</button><button class="del">✕</button>';
-    ops.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); toast(b.textContent + '（演示）'); });
-    row.appendChild(ops);
-    body.appendChild(row);
+    const rt = document.createElement('div'); rt.className='rtext';
+    const sp = document.createElement('span'); sp.textContent = item.text;
+    makeEditable(sp, ()=>item.text, v=>item.text=v);
+    rt.appendChild(sp); row.appendChild(rt);
+    const btns = [
+      ['＋同级','在下方加同级', ()=>{ ui={kind:'sibling', i}; render(); }],
+      ['＋子级','加子级', ()=>{ ui = item.sub ? {kind:'childInput', i, layout:item.sub.archetype} : {kind:'childPick', i}; render(); }],
+    ];
+    if (state.items.length>1) btns.push(['✕','删除', ()=>{ state.items.splice(i,1); render(); toast('板块已删除（连子卡）'); }, true]);
+    row.appendChild(opsBar(btns));
+    wrap.appendChild(row);
+
+    if (item.sub) wrap.appendChild(renderSub(item, i));
+
+    if (ui && ui.i===i){
+      if (ui.kind==='childPick'){
+        const p = document.createElement('div'); p.className='picker';
+        p.innerHTML = '<span class="pl">子级版式：</span>';
+        for (const [key,label] of LAYOUTS){
+          const b = document.createElement('button'); b.textContent = label;
+          b.onmousedown = e=>e.preventDefault();
+          b.onclick = ()=>{ ui={kind:'childInput', i, layout:key}; render(); };
+          p.appendChild(b);
+        }
+        const c = document.createElement('button'); c.textContent='取消'; c.className='cancel';
+        c.onclick = ()=>{ ui=null; render(); };
+        p.appendChild(c);
+        wrap.appendChild(p);
+      }
+      if (ui.kind==='childInput'){
+        const holder = document.createElement('div'); holder.style.marginLeft='15px';
+        holder.appendChild(inlineInput(
+          isLeaf(ui.layout) ? '首条内容（'+LAYOUTS.find(l=>l[0]===ui.layout)[1]+'），Enter 提交' : '子级内容，Enter 提交',
+          text=>{
+            const layout = ui.layout;
+            if (item.sub) item.sub.items.push({label:text});
+            else item.sub = skeleton(layout, text);
+            ui=null; render();
+            toast(item.sub.items.length===1 || isLeaf(layout)
+              ? '已生成「'+LAYOUTS.find(l=>l[0]===layout)[1]+'」子卡（origin=user）'
+              : '已追加子级条目（origin=user）');
+          }));
+        wrap.appendChild(holder);
+      }
+      if (ui.kind==='sibling'){
+        wrap.appendChild(inlineInput('新板块内容，Enter 提交', text=>{
+          state.items.splice(i+1, 0, {text, sub:null});
+          ui=null; render(); toast('已插入同级板块（orderIndex 顺延，origin=user）');
+        }));
+      }
+    }
+    body.appendChild(wrap);
   });
   card.appendChild(body);
 
-  card.insertAdjacentHTML('beforeend', '<div class="footer"></div>');
-  const foot = card.querySelector('.footer');
-  const add = document.createElement('button'); add.className = 'addbtn'; add.textContent = '＋ 新板块';
-  add.onclick = () => toast('＋新板块（演示）');
-  foot.appendChild(add);
+  const foot = document.createElement('div'); foot.className='footer';
+  if (ui && ui.kind==='tail'){
+    foot.appendChild(inlineInput('新板块内容，Enter 提交', text=>{
+      state.items.push({text, sub:null}); ui=null; render(); toast('已追加板块（origin=user）');
+    }));
+  } else {
+    const add = document.createElement('button'); add.className='addbtn'; add.textContent='＋ 新板块';
+    add.onclick = ()=>{ ui={kind:'tail'}; render(); };
+    foot.appendChild(add);
+  }
+  card.appendChild(foot);
 }
 render();
 </script>

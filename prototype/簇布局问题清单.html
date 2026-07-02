@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>簇布局问题清单</title>
+<style>
+  :root{
+    --bg:#f4f5f8; --ink:#222838; --ink-soft:#5b6478; --line:#e2e5ee;
+    --card:#ffffff; --cluster:#eef0f5; --indigo:#4f57c4; --indigo-soft:#eef1fb;
+    --bad:#e0584d; --good:#2faa6e; --dot:#6b73d8; --edge:#9aa6c4;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;
+    line-height:1.6;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1120px;margin:0 auto;padding:48px 28px 80px}
+  header h1{font-size:30px;margin:0 0 6px;letter-spacing:.5px}
+  header .sub{color:var(--ink-soft);font-size:15px;margin:0}
+  .summary{margin:26px 0 36px;background:linear-gradient(180deg,#f3f4fd,#eef0fb);
+    border:1px solid #e0e3f6;border-radius:16px;padding:20px 24px}
+  .summary b{color:var(--indigo)}
+  .summary .layers{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+  .chip{font-size:13px;padding:5px 12px;border-radius:999px;background:#fff;
+    border:1px solid #dfe2f3;color:#3b4256}
+  .chip .n{color:var(--indigo);font-weight:700;margin-right:5px}
+  .legend{display:flex;gap:20px;align-items:center;margin:0 0 30px;font-size:13px;color:var(--ink-soft)}
+  .legend span{display:inline-flex;align-items:center;gap:7px}
+  .swatch{width:22px;height:0;border-top:2.5px solid}
+  .layer{margin-bottom:40px}
+  .layer-head{display:flex;align-items:center;gap:12px;margin:0 0 18px}
+  .layer-head .idx{width:30px;height:30px;border-radius:9px;background:var(--indigo);
+    color:#fff;font-weight:700;display:grid;place-items:center;font-size:15px;flex:none}
+  .layer-head h2{font-size:19px;margin:0}
+  .layer-head .tag{font-size:12px;color:var(--ink-soft);background:#fff;
+    border:1px solid var(--line);padding:3px 10px;border-radius:999px}
+  .grid{display:grid;grid-template-columns:1fr;gap:16px}
+  .prob{background:var(--card);border:1px solid var(--line);border-radius:18px;
+    padding:18px 20px;display:grid;grid-template-columns:280px 1fr;gap:22px;align-items:center}
+  .prob .illus{background:var(--cluster);border-radius:12px;padding:10px;display:grid;place-items:center}
+  .prob h3{margin:0 0 6px;font-size:16px;display:flex;align-items:center;gap:8px}
+  .prob h3 .badge{font-size:11px;font-weight:700;color:#fff;background:var(--bad);
+    border-radius:6px;padding:2px 7px;letter-spacing:.3px}
+  .prob p{margin:0;color:var(--ink-soft);font-size:14px}
+  .prob .ideal{margin-top:9px;font-size:13px;color:var(--good);
+    display:flex;gap:7px;align-items:flex-start}
+  .prob .ideal b{color:var(--good)}
+  .priority{margin-top:48px;background:#1f2333;color:#e8eaf4;border-radius:18px;padding:26px 30px}
+  .priority h2{margin:0 0 4px;font-size:18px;color:#fff}
+  .priority .ps{color:#aab0c8;font-size:14px;margin:0 0 18px}
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .step{background:#2a2f44;border-radius:13px;padding:16px 18px}
+  .step .k{font-size:12px;color:#8e95b8;margin-bottom:6px}
+  .step .t{font-size:15px;font-weight:600;color:#fff;margin-bottom:6px}
+  .step .d{font-size:13px;color:#b7bcd4}
+  .step.s1{border:1.5px solid #6b73d8}
+  @media(max-width:720px){.prob{grid-template-columns:1fr}.steps{grid-template-columns:1fr}}
+  svg{display:block}
+  text{font-family:inherit}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>研究画布 · 簇布局问题清单</h1>
+    <p class="sub">站在「用户在画布上看到什么、为什么难受」的角度梳理 · 四层病灶 · 配现状示意</p>
+  </header>
+
+  <div class="summary">
+    现在的簇有三层病：<b>连线读不通</b>（表层、最扎眼、最好治）→
+    <b>版面排得乱又浪费空间</b>（中层、要动布局算法）→
+    <b>布局不随内容生长、也不懂语义</b>（深层、最根本但最贵）。建议从上往下治。
+    <div class="layers">
+      <span class="chip"><span class="n">一</span>连线读不通</span>
+      <span class="chip"><span class="n">二</span>空间用得乱</span>
+      <span class="chip"><span class="n">三</span>聚散排不好</span>
+      <span class="chip"><span class="n">四</span>布局不会生长</span>
+    </div>
+  </div>
+
+  <div class="legend">
+    <span><i class="swatch" style="border-color:var(--bad)"></i>现状问题</span>
+    <span><i class="swatch" style="border-color:var(--good)"></i>理想效果</span>
+    <span><i class="swatch" style="border-color:var(--edge)"></i>正常连线</span>
+  </div>
+
+  <!-- ============ 层一 ============ -->
+  <section class="layer">
+    <div class="layer-head"><div class="idx">一</div><h2>连线读不通</h2><span class="tag">最伤 · 纯渲染层可治</span></div>
+    <div class="grid">
+
+      <div class="prob">
+        <div class="illus">
+          <svg viewBox="0 0 260 150" width="260" height="150">
+            <!-- bad: rainbow arcs over top into bottom sink -->
+            <g>
+              <rect x="8"  y="20" width="48" height="30" rx="6" fill="#fff" stroke="#d8dce8"/>
+              <rect x="68" y="20" width="48" height="30" rx="6" fill="#fff" stroke="#d8dce8"/>
+              <rect x="128" y="20" width="48" height="30" rx="6" fill="#fff" stroke="#d8dce8"/>
+              <rect x="188" y="20" width="48" height="30" rx="6" fill="#fff" stroke="#d8dce8"/>
+              <rect x="98" y="112" width="64" height="30" rx="6" fill="var(--indigo-soft)" stroke="#c7cdf0"/>
+              <!-- arcs leaving TOP, arcing over, into sink top -->
+              <path d="M32 20 C 32 -8, 130 -8, 130 112" fill="none" stroke="var(--bad)" stroke-width="2"/>
+              <path d="M92 20 C 92 0, 130 4, 130 112" fill="none" stroke="var(--bad)" stroke-width="2"/>
+              <path d="M152 20 C 152 0, 130 4, 130 112" fill="none" stroke="var(--bad)" stroke-width="2"/>
+              <path d="M212 20 C 212 -8, 130 -8, 130 112" fill="none" stroke="var(--bad)" stroke-width="2"/>
+            </g>
+          </svg>
+        </div>
+        <div class="text">
+          <h3><span class="badge">A1</span>线不走最近的路，绕成「彩虹拱桥」</h3>
+          <p>卡片明明在结论正上方，连线却全部从卡片顶部钻出、绕到头顶上方再俯冲下来，几条线糊成一束。多条一交叉，完全看不清谁推出谁。</p>
+          <div class="ideal">✓&nbsp;<span><b>理想：</b>线从卡片底边直接落到结论顶边，一束干净的向下扇形。</span></div>
+        </div>
+      </div>
+
+      <div class="prob">
+        <div class="illus">
+          <svg viewBox="0 0 260 150" width="260" height="150">
+            <!-- left: bad long line across top; right: good short line between -->
+            <rect x="14" y="64" width="80" height="36" rx="7" fill="var(--indigo-soft)" stroke="#c7cdf0"/>
+            <rect x="120" y="64" width="80" height="36" rx="7" fill="#fff" stroke="#d8dce8"/>
+            <!-- bad long line over the top -->
+            <path d="M40 64 C 40 18, 220 18, 220 64" fill="none" stroke="var(--bad)" stroke-width="2"/>
+            <rect x="96" y="14" width="40" height="17" rx="4" fill="#fff" stroke="var(--bad)"/>
+            <text x="116" y="26" font-size="11" fill="var(--bad)" text-anchor="middle">对比</text>
+            <!-- good short line between facing edges -->
+            <line x1="94" y1="82" x2="120" y2="82" stroke="var(--good)" stroke-width="2"/>
+          </svg>
+        </div>
+        <div class="text">
+          <h3><span class="badge">A2</span>「对比」被画成横贯整个簇顶的长线</h3>
+          <p>两个并列对比的概念，本该是它们之间一段干净的短横线；现在却拉成一条横跨整片区域的长线，标签飘在中间，读起来像在对比「整个簇」，而不是这两张卡。</p>
+          <div class="ideal">✓&nbsp;<span><b>理想：</b>两卡相邻边之间一段短线，「对比」标签居中。</span></div>
+        </div>
+      </div>
+
+      <div class="prob">
+        <div class="illus">
+          <svg viewBox="0 0 260 150" width="260" height="150">
+            <rect x="20" y="40" width="220" height="86" rx="12" fill="var(--cluster)" stroke="#e0e3ec"/>
+            <!-- stray vertical line above title -->
+            <line x1="58" y1="14" x2="58" y2="52" stroke="var(--bad)" stroke-width="2"/>
+            <circle cx="42" cy="58" r="4" fill="var(--dot)"/>
+            <rect x="54" y="53" width="92" height="9" rx="3" fill="#c3c9da"/>
+            <rect x="40" y="78" width="180" height="36" rx="7" fill="#fff" stroke="#d8dce8"/>
+          </svg>
+        </div>
+        <div class="text">
+          <h3><span class="badge">A3</span>标题上方挂着一根没来由的竖线</h3>
+          <p>簇标题正上方戳出一截竖线，其实不连着任何东西。纯视觉噪音，却让用户以为标题挂着某种关系。</p>
+          <div class="ideal">✓&nbsp;<span><b>理想：</b>归属连线该朝向父级方向接，不该戳在标题正上方。</span></div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ============ 层二 ============ -->
+  <section class="layer">
+    <div class="layer-head"><div class="idx">二</div><h2>空间用得乱</h2><span class="tag">要动布局算法</span></div>
+    <div class="grid">
+
+      <div class="prob">
+        <div class="illus">
+          <svg viewBox="0 0 260 150" width="260" height="150">
+            <rect x="14" y="12" width="232" height="126" rx="12" fill="var(--cluster)" stroke="#e0e3ec"/>
+            <rect x="30" y="26" width="92" height="34" rx="7" fill="var(--indigo-soft)" stroke="#c7cdf0"/>
+            <rect x="138" y="26" width="92" height="34" rx="7" fill="#fff" stroke="#d8dce8"/>
+            <rect x="30" y="80" width="92" height="34" rx="7" fill="#fff" stroke="#d8dce8"/>
+            <!-- empty corner highlighted -->
+            <rect x="136" y="74" width="96" height="46" rx="8" fill="none" stroke="var(--bad)" stroke-dasharray="5 4"/>
+            <text x="184" y="101" font-size="12" fill="var(--bad)" text-anchor="middle">空白死角</text>
+          </svg>
+        </div>
+        <div class="text">
+          <h3><span class="badge">B1</span>簇排成「L 形」，大片空白死角</h3>
+          <p>一个簇经常只占左上一条 L，右下整块空着。盒子白占地方，画布显得又空又散，不像精心排过的版面。</p>
+          <div class="ideal">✓&nbsp;<span><b>理想：</b>内容紧凑居中，盒子贴着内容收边。</span></div>
+        </div>
+      </div>
+
+      <div class="prob">
+        <div class="illus">
+          <svg viewBox="0 0 260 150" width="260" height="150">
+            <!-- island box -->
+            <rect x="10" y="46" width="180" height="64" rx="12" fill="#eaf0ea" stroke="#cfe0d2"/>
+            <text x="22" y="40" font-size="11" fill="#5a7a60">岛</text>
+            <!-- wide cluster overflowing island to the right -->
+            <rect x="22" y="58" width="226" height="40" rx="10" fill="var(--cluster)" stroke="var(--bad)"/>
+            <rect x="30" y="66" width="40" height="24" rx="5" fill="#fff" stroke="#d8dce8"/>
+            <rect x="76" y="66" width="40" height="24" rx="5" fill="#fff" stroke="#d8dce8"/>
+            <rect x="122" y="66" width="40" height="24" rx="5" fill="#fff" stroke="#d8dce8"/>
+            <rect x="168" y="66" width="40" height="24" rx="5" fill="#fff" stroke="#d8dce8"/>
+            <rect x="214" y="66" width="26" height="24" rx="5" fill="#fff" stroke="#d8dce8"/>
+            <text x="206" y="124" font-size="12" fill="var(--bad)" text-anchor="middle">撑爆岛边界 →</text>
+          </svg>
+        </div>
+        <div class="text">
+          <h3><span class="badge">B2</span>并列论据被摊成长长一排，簇过宽</h3>
+          <p>一堆没有因果关系的并列论据会被排成一整排，单个簇横跨大半屏。不仅自己难看，还会把所在的「岛」撑变形、挤占别的簇。</p>
+          <div class="ideal">✓&nbsp;<span><b>理想：</b>宽簇自动折行 / 网格化，控制在合理宽高比内。</span></div>
+        </div>
+      </div>
+
+      <div class="prob">
+        <div class="illus">
+          <svg viewBox="0 0 260 150" width="260" height="150">
+            <rect x="84" y="10" width="92" height="26" rx="6" fill="#fff" stroke="#d8dce8"/>
+            <rect x="84" y="44" width="92" height="26" rx="6" fill="#fff" stroke="#d8dce8"/>
+            <rect x="84" y="118" width="92" height="26" rx="6" fill="#fff" stroke="#d8dce8"/>
+            <line x1="130" y1="36" x2="130" y2="44" stroke="var(--edge)" stroke-width="2"/>
+            <line x1="130" y1="70" x2="130" y2="118" stroke="var(--bad)" stroke-width="2"/>
+            <text x="150" y="98" font-size="11" fill="var(--bad)">间距忽大</text>
+          </svg>
+        </div>
+        <div class="text">
+          <h3><span class="badge">B3</span>上下间距忽大忽小，没有呼吸感</h3>
+          <p>卡片之间有时贴得近、有时隔得很远，全凭图形算出来，缺乏统一节奏，整体不像一张排过版的图。</p>
+          <div class="ideal">✓&nbsp;<span><b>理想：</b>统一的层间距，疏密一致。</span></div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ============ 层三 ============ -->
+  <section class="layer">
+    <div class="layer-head"><div class="idx">三</div><h2>聚拢和发散排不好</h2><span class="tag">要动布局算法</span></div>
+    <div class="grid">
+
+      <div class="prob">
+        <div class="illus">
+          <svg viewBox="0 0 260 150" width="260" height="150">
+            <rect x="8"  y="18" width="44" height="26" rx="6" fill="#fff" stroke="#d8dce8"/>
+            <rect x="74" y="18" width="44" height="26" rx="6" fill="#fff" stroke="#d8dce8"/>
+            <rect x="142" y="18" width="44" height="26" rx="6" fill="#fff" stroke="#d8dce8"/>
+            <rect x="208" y="18" width="44" height="26" rx="6" fill="#fff" stroke="#d8dce8"/>
+            <rect x="100" y="112" width="60" height="28" rx="6" fill="var(--indigo-soft)" stroke="#c7cdf0"/>
+            <!-- all into one congested point, crossing -->
+            <path d="M30 44 L128 112" fill="none" stroke="var(--bad)" stroke-width="2"/>
+            <path d="M96 44 L130 112" fill="none" stroke="var(--bad)" stroke-width="2"/>
+            <path d="M164 44 L132 112" fill="none" stroke="var(--bad)" stroke-width="2"/>
+            <path d="M230 44 L134 112" fill="none" stroke="var(--bad)" stroke-width="2"/>
+            <circle cx="130" cy="112" r="4" fill="var(--bad)"/>
+          </svg>
+        </div>
+        <div class="text">
+          <h3><span class="badge">C1</span>多条论据汇向结论时，挤成一团</h3>
+          <p>好几条线全往结论卡顶部同一个点扎，箭头叠箭头；两侧远处的卡还要拉很长的斜线穿插过来，密密麻麻看不清来源。</p>
+          <div class="ideal">✓&nbsp;<span><b>理想：</b>多入口锚点分散贴边，扇形收拢、不堆一点。</span></div>
+        </div>
+      </div>
+
+      <div class="prob">
+        <div class="illus">
+          <svg viewBox="0 0 260 150" width="260" height="150">
+            <rect x="20" y="18" width="50" height="26" rx="6" fill="#fff" stroke="#d8dce8"/>
+            <rect x="90" y="18" width="50" height="26" rx="6" fill="#fff" stroke="#d8dce8"/>
+            <rect x="160" y="18" width="50" height="26" rx="6" fill="#fff" stroke="#d8dce8"/>
+            <!-- sink off to the side -->
+            <rect x="14" y="110" width="60" height="28" rx="6" fill="var(--indigo-soft)" stroke="var(--bad)"/>
+            <path d="M45 44 L44 110" stroke="var(--edge)" stroke-width="2" fill="none"/>
+            <path d="M115 44 L52 110" stroke="var(--bad)" stroke-width="2" fill="none"/>
+            <path d="M185 44 L60 110" stroke="var(--bad)" stroke-width="2" fill="none"/>
+            <text x="150" y="120" font-size="11" fill="var(--bad)">结论偏在一边 →</text>
+          </svg>
+        </div>
+        <div class="text">
+          <h3><span class="badge">C2</span>结论卡没落在论据重心的正中间</h3>
+          <p>结论本该稳稳坐在所有论据的重心下方，现在却偏在一侧，整个「漏斗」看着是歪的，视觉重心失衡。</p>
+          <div class="ideal">✓&nbsp;<span><b>理想：</b>结论对齐上方论据的横向重心，居中收口。</span></div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ============ 层四 ============ -->
+  <section class="layer">
+    <div class="layer-head"><div class="idx">四</div><h2>布局是「死的」，不会随内容生长</h2><span class="tag">最根本 · 最贵</span></div>
+    <div class="grid">
+
+      <div class="prob">
+        <div class="illus">
+          <svg viewBox="0 0 260 150" width="260" height="150">
+            <rect x="20" y="22" width="90" height="26" rx="6" fill="#fff" stroke="#d8dce8"/>
+            <rect x="20" y="58" width="90" height="26" rx="6" fill="#fff" stroke="#d8dce8"/>
+            <line x1="65" y1="48" x2="65" y2="58" stroke="var(--edge)" stroke-width="2"/>
+            <!-- new card jammed at an awkward overlapping spot -->
+            <rect x="150" y="74" width="90" height="26" rx="6" fill="#fff" stroke="var(--bad)" stroke-dasharray="5 4"/>
+            <rect x="168" y="92" width="90" height="26" rx="6" fill="#fff" stroke="var(--bad)" stroke-dasharray="5 4"/>
+            <text x="196" y="135" font-size="11" fill="var(--bad)" text-anchor="middle">新卡硬塞、越加越乱</text>
+          </svg>
+        </div>
+        <div class="text">
+          <h3><span class="badge">D1</span>只在生成那一刻排一次，之后再不整理</h3>
+          <p>用户后续追问、自己往簇里加卡片，新卡只能硬塞进去，互相叠压、越加越乱——簇不会重新把自己理顺。</p>
+          <div class="ideal">✓&nbsp;<span><b>理想：</b>新卡就近吸附、局部腾位，必要时一键「整理」全局重排。</span></div>
+        </div>
+      </div>
+
+      <div class="prob">
+        <div class="illus">
+          <svg viewBox="0 0 260 150" width="260" height="150">
+            <!-- scattered, similar-color dots not grouped -->
+            <circle cx="40" cy="40" r="11" fill="#6b73d8"/>
+            <circle cx="200" cy="50" r="11" fill="#6b73d8"/>
+            <circle cx="70" cy="115" r="11" fill="#d98a3d"/>
+            <circle cx="160" cy="30" r="11" fill="#d98a3d"/>
+            <circle cx="120" cy="100" r="11" fill="#6b73d8"/>
+            <circle cx="225" cy="110" r="11" fill="#d98a3d"/>
+            <text x="130" y="142" font-size="11" fill="var(--bad)" text-anchor="middle">相近的没靠在一起</text>
+          </svg>
+        </div>
+        <div class="text">
+          <h3><span class="badge">D2</span>排布只看连线、不看「意思」</h3>
+          <p>当簇里卡片之间没有明确的因果/支持关系时（很常见，就是一堆并列素材），系统等于随机摆，相近的观点不会自动靠在一起——这跟「位置代表语义」的总原则是背离的。</p>
+          <div class="ideal">✓&nbsp;<span><b>理想：</b>语义相近的卡片自动成簇靠拢，位置即含义。</span></div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ============ 优先级 ============ -->
+  <div class="priority">
+    <h2>建议的下手顺序</h2>
+    <p class="ps">从最扎眼、最便宜的往最根本、最贵的走。</p>
+    <div class="steps">
+      <div class="step s1">
+        <div class="k">第一刀 · 立刻见效</div>
+        <div class="t">修连线锚点（A1/A2/A3）</div>
+        <div class="d">纯渲染层、几行改动，不动布局算法、不碰数据库。让线走「右→左 / 下→上」，整屏立刻干净。</div>
+      </div>
+      <div class="step">
+        <div class="k">第二刀 · 中等成本</div>
+        <div class="t">版面平衡与簇外形（B/C）</div>
+        <div class="d">动布局算法：紧凑居中、漏斗对称、宽簇折行、结论居中。影响入库坐标，需谨慎。</div>
+      </div>
+      <div class="step">
+        <div class="k">第三刀 · 最根本</div>
+        <div class="t">语义聚拢 + 增量自整理（D）</div>
+        <div class="d">需要簇内节点向量与增量挂接，成本最高，放最后做。</div>
+      </div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>
