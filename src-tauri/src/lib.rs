@@ -366,6 +366,155 @@ async fn search_similar_chunks(
     search_similar_in_pool(pool, &book_id, &query_embedding, top_k).await
 }
 
+// ── BEV-295：簇向量（cluster_embeddings）写入与检索 ──────────────────────────
+// 落位两阶段「召回 → 精判」的阶段一。与 chunk_embeddings 同一套 vector:: 编解码，
+// 但表访问独立（每种实体一张向量表的既有模式，参照 kg_node_embeddings）。
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClusterEmbeddingInput {
+    cluster_id: String,
+    embedding: Vec<f32>,
+    dim: i64,
+    model: String,
+    created_at: i64,
+}
+
+const UPSERT_CLUSTER_EMBEDDING_SQL: &str = r#"
+    INSERT INTO cluster_embeddings
+      (cluster_id, embedding, dim, model, created_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(cluster_id) DO UPDATE SET
+      embedding  = excluded.embedding,
+      dim        = excluded.dim,
+      model      = excluded.model,
+      created_at = excluded.created_at
+"#;
+
+/// 批量写入簇向量（upsert，单事务原子）。整合重写/标题变更后重写同一 cluster_id 即覆盖。
+#[tauri::command]
+async fn write_cluster_embeddings_batch(
+    db_instances: State<'_, DbInstances>,
+    embeddings: Vec<ClusterEmbeddingInput>,
+) -> Result<(), String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+
+    let DbPool::Sqlite(pool) = db;
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+
+    for e in &embeddings {
+        vector::check_dim(e.embedding.len(), e.dim)
+            .map_err(|msg| format!("cluster {}: {msg}", e.cluster_id))?;
+        let blob = vector::f32_to_blob(&e.embedding);
+        sqlx::query(UPSERT_CLUSTER_EMBEDDING_SQL)
+            .bind(&e.cluster_id)
+            .bind(blob)
+            .bind(e.dim)
+            .bind(&e.model)
+            .bind(e.created_at)
+            .execute(&mut *tx)
+            .await
+            .map_err(|err| err.to_string())?;
+    }
+
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
+/// 簇检索命中：簇主键 + cosine 相似度。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClusterScore {
+    cluster_id: String,
+    score: f32,
+}
+
+/// 簇检索结果：top-k 命中 + 跳过的脏向量数 + 池内没有向量的簇 id（供前端懒回填）。
+#[derive(Serialize)]
+struct ClusterSearchResult {
+    results: Vec<ClusterScore>,
+    skipped: usize,
+    missing: Vec<String>,
+}
+
+/// 在给定簇 id 池内做 top-k cosine 检索。锚定过滤（book/project、排除同批兄弟簇）由前端
+/// 圈定 cluster_ids 完成，Rust 只碰向量。池内无向量的簇进 missing（不计 skipped）。
+#[tauri::command]
+async fn search_similar_clusters(
+    db_instances: State<'_, DbInstances>,
+    cluster_ids: Vec<String>,
+    query_embedding: Vec<f32>,
+    top_k: i64,
+) -> Result<ClusterSearchResult, String> {
+    if query_embedding.is_empty() {
+        return Err("query_embedding 为空".to_string());
+    }
+    if top_k <= 0 || cluster_ids.is_empty() {
+        return Ok(ClusterSearchResult { results: Vec::new(), skipped: 0, missing: cluster_ids });
+    }
+
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+    let DbPool::Sqlite(pool) = db;
+
+    let placeholders = vec!["?"; cluster_ids.len()].join(", ");
+    let sql = format!(
+        "SELECT cluster_id, embedding, dim FROM cluster_embeddings WHERE cluster_id IN ({placeholders})"
+    );
+    let mut q = sqlx::query(&sql);
+    for id in &cluster_ids {
+        q = q.bind(id);
+    }
+    let rows = q.fetch_all(pool).await.map_err(|e| e.to_string())?;
+
+    let mut found: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut scored: Vec<ClusterScore> = Vec::with_capacity(rows.len());
+    let mut skipped = 0usize;
+    for row in rows {
+        let cluster_id: String = row.get("cluster_id");
+        let blob: Vec<u8> = row.get("embedding");
+        let dim: i64 = row.get("dim");
+        found.insert(cluster_id.clone());
+
+        if query_embedding.len() as i64 != dim {
+            eprintln!(
+                "[cluster-search] 跳过 cluster={cluster_id}: query 维度 {} 与存储 dim {dim} 不符",
+                query_embedding.len()
+            );
+            skipped += 1;
+            continue;
+        }
+        match vector::blob_to_f32(&blob, dim as usize) {
+            Ok(v) => {
+                let score = vector::cosine_similarity(&query_embedding, &v);
+                scored.push(ClusterScore { cluster_id, score });
+            }
+            Err(e) => {
+                eprintln!("[cluster-search] 跳过损坏向量 cluster={cluster_id}: {e}");
+                skipped += 1;
+            }
+        }
+    }
+
+    scored.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    scored.truncate(top_k as usize);
+
+    let missing: Vec<String> = cluster_ids
+        .into_iter()
+        .filter(|id| !found.contains(id))
+        .collect();
+
+    Ok(ClusterSearchResult { results: scored, skipped, missing })
+}
+
 // ── BEV-172 / A-4：项目派生副本（fork）原子命令 ───────────────────────────────
 // 多表联动写（建副本 + 写 override + 改研究边），前端跨 execute 事务在本库不可靠，
 // 故走 Rust + sqlx 事务，复刻 write_chapter_phase1 的连接池 + 事务范式：半途失败整体回滚。
@@ -956,6 +1105,8 @@ pub fn run() {
             write_chapter_phase1,
             write_chunk_embeddings_batch,
             search_similar_chunks,
+            write_cluster_embeddings_batch,
+            search_similar_clusters,
             fork_canvas_node,
             unfork_canvas_node,
             delete_book_with_degrade,

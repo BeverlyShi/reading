@@ -1140,6 +1140,28 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       ALTER TABLE canvas_clusters ADD COLUMN loop_note TEXT;
     `,
   },
+  {
+    // BEV-295：落位两阶段「召回 → 精判」+ same_as 整合重写 的数据层前置。
+    //  cluster_embeddings：簇向量表（仿 chunk_embeddings/kg_node_embeddings 口径，小端 float32 BLOB），
+    //    cluster_id 1:1 canvas_clusters，簇删除级联清理；无锚定过滤列——检索按调用方给定的簇 id 池过滤。
+    //  canvas_clusters.user_edited：headline/title 被用户编辑过（节点级已有 node_source/origin，这里补簇级）；
+    //    same_as 整合重写据此保护用户改动。
+    //  canvas_clusters.sort_key：岛内显式排序（parallel 插目标簇下方用）；null = 回退 created_at 旧序。
+    version: 42,
+    sql: `
+      CREATE TABLE IF NOT EXISTS cluster_embeddings (
+        cluster_id TEXT PRIMARY KEY,
+        embedding  BLOB    NOT NULL,
+        dim        INTEGER NOT NULL,
+        model      TEXT    NOT NULL,
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (cluster_id) REFERENCES canvas_clusters(id) ON DELETE CASCADE
+      );
+
+      ALTER TABLE canvas_clusters ADD COLUMN user_edited INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE canvas_clusters ADD COLUMN sort_key REAL;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

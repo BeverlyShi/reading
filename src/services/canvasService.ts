@@ -147,6 +147,10 @@ export interface CanvasCluster {
   cardExpanded?: boolean;
   /** BEV-294：整卡 chain 版式的回环说明（循环因果）；仅 archetype='chain' 可能非空。 */
   loopNote?: string | null;
+  /** BEV-295：headline/title 被用户编辑过（节点级另有 node_source/origin）。same_as 整合重写据此保护。 */
+  userEdited?: boolean;
+  /** BEV-295：岛内显式排序（parallel 插目标簇下方）；null = 回退 createdAt 旧序。 */
+  sortKey?: number | null;
   createdAt: number;
 }
 
@@ -245,6 +249,8 @@ interface ClusterRow {
   parent_cluster_id: string | null;
   island_id: string | null;
   card_expanded: number | null;
+  user_edited: number | null;
+  sort_key: number | null;
   loop_note: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
@@ -285,6 +291,8 @@ const toCluster = (r: ClusterRow): CanvasCluster => ({
   islandId: r.island_id,
   cardExpanded: !!r.card_expanded,
   loopNote: r.loop_note ?? null,
+  userEdited: !!r.user_edited,
+  sortKey: r.sort_key ?? null,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toIsland = (r: IslandRow): CanvasIsland => ({
@@ -942,7 +950,7 @@ export async function updateClusterTitle(clusterId: string, title: string): Prom
   const t = title.trim();
   await execWithRetry(
     db,
-    `UPDATE canvas_clusters SET title = ? WHERE id = ?`,
+    `UPDATE canvas_clusters SET title = ?, user_edited = 1 WHERE id = ?`,
     [t.length ? t : null, clusterId],
   );
 }
@@ -954,7 +962,7 @@ export async function updateClusterHeadline(clusterId: string, headline: string)
   const h = headline.trim();
   await execWithRetry(
     db,
-    `UPDATE canvas_clusters SET headline = ? WHERE id = ?`,
+    `UPDATE canvas_clusters SET headline = ?, user_edited = 1 WHERE id = ?`,
     [h.length ? h : null, clusterId],
   );
 }
