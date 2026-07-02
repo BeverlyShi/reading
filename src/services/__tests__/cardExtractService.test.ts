@@ -111,14 +111,50 @@ describe('extractCard / normalizeCard', () => {
     await expect(extractCard('原始回复', CTX)).rejects.toThrow(/截断|length/);
   });
 
-  it('prompt 喂入了版式菜单与返回格式（buildUserPrompt 接好）', async () => {
+  it('prompt 喂入了版式菜单与返回格式（buildUserPrompt 接好）；退役版式不在菜单（BEV-294 / PR2）', async () => {
     mockResponse({ topic: 't', headline: 'h', archetype: 'points', items: [{ text: '要点' }] });
     await extractCard('原始回复', CTX, '用户的问题');
     const body = JSON.parse((appFetch.mock.calls[0][1] as { body: string }).body);
     const userMsg = body.messages.find((m: { role: string }) => m.role === 'user').content as string;
-    expect(userMsg).toContain('problem_solution');
+    expect(userMsg).toContain('metric');
     expect(userMsg).toContain('"archetype"');
     expect(userMsg).toContain('用户的问题');
+    // PR2：problem_solution / hierarchy 退役，不再出现在菜单里；drill 生成段已删（PR1）
+    expect(userMsg).not.toContain('problem_solution');
+    expect(userMsg).not.toContain('hierarchy');
+    expect(userMsg).not.toContain('drill');
+  });
+
+  it('退役版式（problem_solution）回落 points（BEV-294 / PR2 生成白名单）', async () => {
+    mockResponse({ topic: 't', headline: 'h', archetype: 'problem_solution', items: [{ text: '要点', slot: 'problem' }] });
+    const card = await extractCard('原始回复', CTX);
+    expect(card.archetype).toBe('points');
+  });
+
+  it('递归子卡（BEV-294 / PR3）：children/layout/value 透传；链路不套链路降级；叶子内剥结构', async () => {
+    mockResponse({
+      topic: 't', headline: 'h', archetype: 'chain',
+      items: [
+        { text: '产能释放 → 过剩', slot: 'step',
+          sub: { topic: '细化', archetype: 'chain', items: [   // 卡 chain + 子卡 chain → 违规，子卡降级 points
+            { text: '库存堆积' },
+            { text: '历代带宽', layout: 'metric', children: [
+              { text: 'A100', value: '2 TB/s' },
+              { text: 'H100', value: '3.35 TB/s' },
+            ] },
+            { text: '违规条目', layout: 'timeline', children: [{ text: '孙级' }] }, // 未知版式 → 剥 layout，children 保留为普通列表
+          ] } },
+      ],
+    });
+    const card = await extractCard('原始回复', CTX);
+    const sub = card.nodes[0].detail.subCard!;
+    expect(sub.archetype).toBe('points');                    // 链路不套链路 → 降级
+    expect(sub.items).toHaveLength(3);
+    expect(sub.items[1].layout).toBe('metric');
+    expect(sub.items[1].children![0].value).toBe('2 TB/s');
+    expect(sub.items[1].children![0].layout).toBeUndefined(); // 叶子内部条目无 layout
+    expect(sub.items[2].layout).toBeUndefined();              // 未知版式被剥
+    expect(sub.items[2].children).toHaveLength(1);
   });
 });
 

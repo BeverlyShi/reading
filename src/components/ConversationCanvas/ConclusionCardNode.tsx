@@ -9,9 +9,9 @@
  * 旧「节点+边」图簇（archetype == null）不走这里，仍由 clusterTitleNode / clusterGroup 渲染。
  */
 
-import { memo } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { ChevronDown, BookOpen } from 'lucide-react';
-import type { CanvasArchetype, NodeSubCard } from '@/services/canvasService';
+import type { CanvasArchetype, NodeSubCard, SubCardItem } from '@/services/canvasService';
 
 // ── 布局尺寸估算（喂给 islandLayout 的 boxSizeOf，保证卡不与邻居重叠）──
 const CARD_W = 340;
@@ -73,8 +73,123 @@ function bySlot(items: CardItem[], slot: string): CardItem[] {
 const firstSlot = (items: CardItem[], slot: string): CardItem | undefined =>
   items.find(i => (i.slot ?? '') === slot);
 
-// ── 内联子卡（方案B 嵌套，BEV-285 阶段2）：挂在某条要点下、缩进 + 左连线，带自己的小标题与版式标签。──
+// ── 内联子卡（BEV-285 阶段2 / BEV-294 PR3 递归）：挂在某条要点下、缩进 + 左连线。
+//    渲染纪律：叶子版式（对比/指标/单元）原子块就地铺开；容器子级（第 3 层）折 pill 点击就地展开；
+//    pill 展开态 = 组件内 state（不落库不进 store，卡重挂载即复位，岛布局不感知）。──
+
+const roleOf = (s: SubCardItem): string => s.role ?? s.slot ?? '';
+
+/** 叶子小块：对比双栏 / 指标数值块 / 术语卡（原子，内部无更深结构）。 */
+function LeafBlock({ layout, items }: { layout: 'contrast' | 'metric' | 'unit'; items: SubCardItem[] }) {
+  if (layout === 'contrast') {
+    const g = (r: string) => items.filter(s => roleOf(s) === r);
+    const col = (head: SubCardItem | undefined, list: SubCardItem[], accent: boolean) => (
+      <div className={'flex-1 px-2.5 py-2 ' + (accent ? 'bg-[var(--canvas-accent-soft)]' : 'bg-[var(--canvas-th)]')}>
+        {head && <div className={'mb-1 text-[10.5px] font-bold ' + (accent ? 'text-[var(--canvas-accent-title)]' : 'text-[var(--canvas-sum)]')}>{head.label}</div>}
+        {list.map((s, i) => <div key={i} className="py-0.5 text-[11.5px] leading-snug text-[var(--canvas-body)]">{s.label}</div>)}
+      </div>
+    );
+    return (
+      <div className="my-1 flex overflow-hidden rounded-[10px] border border-[var(--canvas-rule)]">
+        {col(g('lhead')[0], g('left'), false)}
+        {col(g('rhead')[0], g('right'), true)}
+      </div>
+    );
+  }
+  if (layout === 'metric') {
+    return (
+      <div className="my-1 flex flex-wrap gap-1.5">
+        {items.map((s, i) => (
+          <div key={i} className="min-w-[72px] flex-1 rounded-[10px] border border-[var(--canvas-rule)] px-2 py-1.5 text-center">
+            <div className="text-[14px] font-bold text-[var(--canvas-accent-title)]">{s.value || s.slot || '—'}</div>
+            <div className="mt-0.5 text-[10px] leading-tight text-[var(--canvas-sum)]">{s.label}</div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  // unit：术语 + 原文 + 释义
+  const pick = (r: string) => items.find(s => roleOf(s) === r);
+  const term = pick('term') ?? items[0];
+  const en = pick('en');
+  const def = pick('def');
+  return (
+    <div className="my-1 overflow-hidden rounded-[10px] border border-[var(--canvas-rule)]">
+      <div className="bg-[var(--canvas-th)] px-2.5 py-1.5">
+        <span className="text-[12px] font-bold text-[var(--canvas-title,inherit)]">{term?.label}</span>
+        {en && <span className="ml-1.5 text-[10.5px] font-semibold text-[var(--canvas-sum)]">{en.label}</span>}
+      </div>
+      {def && <div className="border-t border-[var(--canvas-rule)] px-2.5 py-1.5 text-[11.5px] leading-relaxed text-[var(--canvas-body)]">{def.label}</div>}
+    </div>
+  );
+}
+
+/** 一组子级条目按容器版式（默认列表 / chain）排布；条目自己的 layout 决定其 children 怎么长。 */
+function SubItemsView({ items, layout, depth, open, toggle, path }: {
+  items: SubCardItem[];
+  layout: 'points' | 'chain';
+  depth: number; // 相对卡面层级：子卡 items = 2；children = 3（折 pill）
+  open: Set<string>;
+  toggle: (key: string) => void;
+  path: string;
+}) {
+  return (
+    <div>
+      {items.map((s, i) => {
+        const key = `${path}.${i}`;
+        const kidLayout = s.layout ?? 'points';
+        const kids = s.children ?? [];
+        let sub: ReactNode = null;
+        if (kids.length > 0) {
+          if (kidLayout === 'contrast' || kidLayout === 'metric' || kidLayout === 'unit') {
+            sub = <LeafBlock layout={kidLayout} items={kids} />; // 叶子原子块：就地铺开，不折 pill
+          } else if (depth >= 3) {
+            sub = null; // 已到渲染底线（数据侧也不会更深）
+          } else {
+            const isOpen = open.has(key);
+            sub = (
+              <div>
+                <button
+                  type="button"
+                  className="nodrag my-0.5 inline-flex items-center gap-1 rounded-full bg-[var(--canvas-accent-tint,var(--canvas-accent-soft))] px-2.5 py-1 text-[10px] font-bold text-[var(--canvas-accent-title)] hover:opacity-80"
+                  onPointerDown={e => e.stopPropagation()}
+                  onClick={e => { e.stopPropagation(); toggle(key); }}
+                >{isOpen ? '收起 ▾' : `${kids.length} 节点 ▸`}</button>
+                {isOpen && (
+                  <div className="ml-2 border-l-2 border-[var(--canvas-accent-soft)] pl-2">
+                    <SubItemsView items={kids} layout={kidLayout === 'chain' ? 'chain' : 'points'} depth={depth + 1} open={open} toggle={toggle} path={key} />
+                  </div>
+                )}
+              </div>
+            );
+          }
+        }
+        return (
+          <div key={i} className={i > 0 ? 'border-t border-[var(--canvas-rule)]' : ''}>
+            <div className="flex items-start gap-2 py-1.5">
+              {layout === 'chain'
+                ? <span className="mt-px flex h-[17px] w-[17px] flex-none items-center justify-center rounded-md bg-[var(--canvas-accent)] text-[10px] font-bold text-white">{i + 1}</span>
+                : <span className="mt-[7px] h-[4px] w-[4px] flex-none rounded-full bg-[var(--canvas-accent)]" />}
+              <div className="min-w-0 flex-1">
+                <span className="text-[12px] leading-snug text-[var(--canvas-body)]">{s.label}</span>
+                {sub}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function SubCardView({ sub }: { sub: NodeSubCard }) {
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const toggle = (key: string) => setOpen(prev => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  const isLeaf = sub.archetype === 'contrast' || sub.archetype === 'metric' || sub.archetype === 'unit';
   return (
     <div className="my-1.5 ml-[15px] border-l-2 border-[var(--canvas-accent-soft)] pl-3.5">
       <div className="overflow-hidden rounded-[12px] border border-[var(--canvas-rule)]">
@@ -84,14 +199,9 @@ function SubCardView({ sub }: { sub: NodeSubCard }) {
           <span className="flex-none rounded-md border border-[var(--canvas-rule)] bg-[var(--canvas-node)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--canvas-accent-title)]">{ARCH_LABEL[sub.archetype]}</span>
         </div>
         <div className="px-3 py-2">
-          {sub.items.map((s, i) => (
-            <div key={i} className={'flex items-start gap-2 py-1.5 ' + (i > 0 ? 'border-t border-[var(--canvas-rule)]' : '')}>
-              {sub.archetype === 'chain'
-                ? <span className="mt-px flex h-[17px] w-[17px] flex-none items-center justify-center rounded-md bg-[var(--canvas-accent)] text-[10px] font-bold text-white">{i + 1}</span>
-                : <span className="mt-[7px] h-[4px] w-[4px] flex-none rounded-full bg-[var(--canvas-accent)]" />}
-              <span className="flex-1 text-[12px] leading-snug text-[var(--canvas-body)]">{s.label}</span>
-            </div>
-          ))}
+          {isLeaf
+            ? <LeafBlock layout={sub.archetype as 'contrast' | 'metric' | 'unit'} items={sub.items} />
+            : <SubItemsView items={sub.items} layout={sub.archetype === 'chain' ? 'chain' : 'points'} depth={2} open={open} toggle={toggle} path="r" />}
         </div>
       </div>
     </div>

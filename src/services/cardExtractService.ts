@@ -18,7 +18,7 @@ import { getApiKey } from './translationService';
 import { parseJsonLoose } from './jsonParse';
 import type { BookContext } from './aiChatService';
 import { sanitizeSections } from './canvasService';
-import type { CanvasArchetype, NodeDetail, NodeRole, NodeSubCard } from './canvasService';
+import type { CanvasArchetype, NodeDetail, NodeRole, NodeSubCard, SubCardItem } from './canvasService';
 import { EXTRACT_MODEL, THINKING_OFF, THINKING_ON, EXTRACT_MAX_TOKENS } from './deepseekModels';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
@@ -88,7 +88,13 @@ const CARD_RULES = `把这段内容总结成一张「结论卡」——结论先
 · unit → 术语 slot "term"；英文/全称 "en"（可省）；释义 "def"
 · metric → 每条 text 放指标名称（如"长鑫"），slot 放该指标的数值字符串（如"32.8%"）
 
-嵌套子卡（可选，仅 points / chain 的要点）：若某个要点本身又是一组细化 / 步骤 / 对比，给它加 sub:{"topic":"子卡小标题","archetype":"版式","items":[{"text":"...","slot":"..."}]} —— sub 就是挂在这条要点下的一张子卡（自己的小标题 + 版式 + 子要点）。**子卡内不可再嵌套**（items 里不要再出现 sub）；其余版式的要点不要加 sub；没有真正的细化关系就别硬塞。
+嵌套子卡（可选，仅 points / chain 的要点）：若某个要点本身又是一组细化 / 步骤 / 对比，给它加 sub:{"topic":"子卡小标题","archetype":"版式","items":[...]} —— sub 就是挂在这条要点下的一张子卡（自己的小标题 + 版式 + 子条目）。
+sub 的 items 条目 = {"text":"...","slot":"...","layout":"...","children":[...],"value":"...","role":"..."}，其中 layout/children/value/role 均可省：
+· 某条目本身又有细分 → 给它 children（一组 {"text":"..."}），可配 layout 指明排布（chain/contrast/metric/unit，不写=普通列表）
+· 嵌套矩阵（硬性）：**链路不套链路**（卡是 chain → sub 不得 chain；sub 是 chain → 其条目不得再 chain）；contrast/metric/unit 是叶子，其条目**不得再带 layout 或 children**
+· 叶子条目字段：contrast 用 role（"lhead"/"left"/"rhead"/"right"）；unit 用 role（"term"/"en"/"def"）；metric 用 value 放数值字符串
+· 深度上限：要点 → sub.items → children 共 3 层，到此为止；每层 ≤ 12 条
+其余版式的要点不要加 sub；没有真正的细化关系就别硬塞。
 
 返回格式（只返回这个 JSON 对象，不要 markdown、不要解释）：
 {
@@ -126,7 +132,7 @@ item.slot 取值：
 · unit→术语"term"、全称"en"(可省)、释义"def"
 · metric→每条 text 放指标名、slot 放数值字符串（如"32.8%"）
 
-嵌套子卡（可选，仅 points/chain 的要点）：某个要点本身又是一组细化/步骤时，可给它加 sub:{"topic":"子卡标题","archetype":"版式","items":[{"text":"","slot":""}]}（挂在该要点下的一张子卡，一层，子卡内不可再加 sub）。没有真正的从属/细化关系就别加。
+嵌套子卡（可选，仅 points/chain 的要点）：某个要点本身又是一组细化/步骤时，可给它加 sub:{"topic":"子卡标题","archetype":"版式","items":[{"text":"","slot":"","layout":"","children":[]}]}。items 条目可再带一层 children（可配 layout：chain/contrast/metric/unit）。硬性规则：**链路不套链路**；contrast/metric/unit 是叶子，条目不得再带 layout/children；最深 3 层、每层 ≤ 12 条。没有真正的从属/细化关系就别加。
 
 返回格式（只返回这个 JSON 对象）：
 { "cards": [
@@ -146,7 +152,8 @@ ${transcript}`;
 // ── 容错解析 ────────────────────────────────────────────────────────────────
 
 interface RawDrill { view?: string; items?: unknown; nodes?: unknown; loop?: unknown }
-interface RawSub { topic?: string; archetype?: string; items?: { text?: string; slot?: string }[] }
+interface RawSubItem { text?: string; slot?: string; layout?: string; children?: RawSubItem[]; value?: string; role?: string }
+interface RawSub { topic?: string; archetype?: string; items?: RawSubItem[] }
 interface RawItem { text?: string; slot?: string; drill?: RawDrill; sub?: RawSub }
 interface RawCard { topic?: string; headline?: string; archetype?: string; items?: RawItem[] }
 interface RawCards { cards?: RawCard[] }
@@ -222,16 +229,70 @@ function defaultSlot(archetype: CanvasArchetype): string {
   }
 }
 
-/** BEV-285 阶段2：把要点的 sub 解析成内联子卡。仅 points/chain 的要点允许带；子卡内不再嵌套。 */
+// ── BEV-294 / PR3：递归子级 + 嵌套矩阵校验（静默降级，逻辑与原型 evalNormalize 对齐）──
+const LEAF_LAYOUTS = new Set<string>(['contrast', 'metric', 'unit']);
+const SUB_LAYOUTS = new Set<string>(['points', 'chain', 'contrast', 'metric', 'unit']);
+const SUB_MAX_DEPTH = 2; // 子卡内部层数：items(1) → children(2)；相对卡面即第 2/3 层
+
+/**
+ * 递归归一化子卡条目。嵌套矩阵（全部静默降级、只 warn 不抛错、渲染不中断）：
+ * · 未知版式 → 剥 layout（降为默认列表）
+ * · 链路不套链路：父 chain 的子级不得再 chain → 剥 layout
+ * · 叶子（contrast/metric/unit）内部：剥掉一切 layout/children（原子单元）
+ * · depth 超限剪掉更深层；每层最多 MAX_ITEMS 条
+ */
+function normalizeChild(raw: RawSubItem | undefined, parentLayout: string, depth: number): SubCardItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const label = trimmed(raw.text);
+  if (!label) return null;
+  const item: SubCardItem = { label, slot: trimmed(raw.slot) || null };
+  if (trimmed(raw.value)) item.value = trimmed(raw.value);
+  if (trimmed(raw.role)) item.role = trimmed(raw.role);
+
+  if (LEAF_LAYOUTS.has(parentLayout)) {
+    // 叶子内部条目：不允许再带结构
+    if (raw.layout || raw.children?.length) console.warn(`[cardExtract] 叶子版式(${parentLayout})内的条目带了 layout/children，已剥除`);
+    return item;
+  }
+  let layout = trimmed(raw.layout);
+  if (layout && !SUB_LAYOUTS.has(layout)) {
+    console.warn(`[cardExtract] 未知子级版式 "${layout}" → 降级为默认列表`);
+    layout = '';
+  }
+  if (layout === 'chain' && parentLayout === 'chain') {
+    console.warn('[cardExtract] 链路不套链路 → 子级降级为默认列表');
+    layout = '';
+  }
+  if (layout && layout !== 'points') item.layout = layout as SubCardItem['layout'];
+
+  if (Array.isArray(raw.children) && raw.children.length > 0) {
+    if (depth >= SUB_MAX_DEPTH) {
+      console.warn(`[cardExtract] 子级深度超限（第 ${depth + 1} 层），已剪枝 ${raw.children.length} 条`);
+    } else {
+      const kids = raw.children
+        .slice(0, MAX_ITEMS)
+        .map(c => normalizeChild(c, layout || 'points', depth + 1))
+        .filter((c): c is SubCardItem => c !== null);
+      if (kids.length > 0) item.children = kids;
+    }
+  }
+  return item;
+}
+
+/** BEV-285 阶段2 / BEV-294 PR3：把要点的 sub 解析成内联子卡（items 可递归一层）。仅 points/chain 的要点允许带。 */
 function subFromRaw(raw: RawSub | undefined, parentArchetype: CanvasArchetype): NodeSubCard | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   if (parentArchetype !== 'points' && parentArchetype !== 'chain') return undefined;
-  const archetype: CanvasArchetype = GEN_ARCHETYPES.includes(raw.archetype as CanvasArchetype)
+  let archetype: CanvasArchetype = GEN_ARCHETYPES.includes(raw.archetype as CanvasArchetype)
     ? (raw.archetype as CanvasArchetype) : 'points';
+  if (archetype === 'chain' && parentArchetype === 'chain') {
+    console.warn('[cardExtract] 链路不套链路（卡级 chain 的要点挂了 chain 子卡）→ 子卡降级为默认列表');
+    archetype = 'points';
+  }
   const items = (raw.items ?? [])
-    .filter(it => trimmed(it?.text).length > 0)
     .slice(0, MAX_ITEMS)
-    .map(it => ({ label: trimmed(it.text), slot: trimmed(it.slot) || null }));
+    .map(it => normalizeChild(it, archetype, 1))
+    .filter((it): it is SubCardItem => it !== null);
   if (items.length === 0) return undefined;
   return { archetype, title: trimmed(raw.topic).slice(0, TITLE_MAX), items };
 }

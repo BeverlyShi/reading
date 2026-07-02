@@ -48,8 +48,26 @@ interface SectionQuote    { type: 'quote';    title: string; body: string; sourc
 /** 节点内积木（按 type 可辨识联合）：文本 / 清单 / 对比表 / 时间线 / 引用 */
 export type Section = SectionText | SectionList | SectionTable | SectionTimeline | SectionQuote;
 
-/** BEV-285 阶段2：要点下挂的内联子卡（方案B 嵌套）——仅一层，子卡内不再嵌套。 */
-export interface SubCardItem { label: string; slot: string | null }
+/** BEV-294 / PR3：子级可用的版式（4 具名 + points 默认）。生成/编辑侧共用；遗留版式不在此列。 */
+export type SubLayout = 'points' | 'chain' | 'contrast' | 'metric' | 'unit';
+
+/**
+ * BEV-285 阶段2 / BEV-294 PR3：要点下挂的内联子卡条目。
+ * PR3 起支持递归：新字段全部可选 → 旧 JSON（仅 label/slot）原样可读，零迁移。
+ * 深度纪律：板块(node)=第1层，子卡 items=第2层，items.children=第3层（渲染折 pill），不再更深。
+ */
+export interface SubCardItem {
+  label: string;
+  slot: string | null;
+  /** 该条目自己的版式；缺省 = 默认要点列表。链路不套链路、叶子内无版式（写入侧已校验）。 */
+  layout?: SubLayout | null;
+  /** 递归子级（相对卡面为第 3 层，渲染折叠成 pill）。 */
+  children?: SubCardItem[];
+  /** metric 条目的数值字符串（如 "32.8%"）。 */
+  value?: string | null;
+  /** 叶子版式内部角色：lhead/left/rhead/right（对比）、term/en/def（单元）。 */
+  role?: string | null;
+}
 export interface NodeSubCard {
   /** 子卡版式（与顶层同一套 archetype） */
   archetype: CanvasArchetype;
@@ -345,15 +363,39 @@ export function sanitizeSections(raw: unknown): Section[] {
  */
 const VALID_ARCHETYPES: CanvasArchetype[] = ['points', 'chain', 'contrast', 'unit', 'problem_solution', 'metric', 'hierarchy'];
 
+const VALID_SUB_LAYOUTS: SubLayout[] = ['points', 'chain', 'contrast', 'metric', 'unit'];
+const SUB_MAX_ITEMS = 12;   // 每层条目上限（与写入侧一致）
+const SUB_MAX_DEPTH = 2;    // 子卡内部最大层数：items(1) → children(2)；更深剪枝
+
+/** BEV-294 / PR3：容错解析子卡条目（递归）。坏形状剪枝、超深剪枝，永不抛错。 */
+function parseSubItems(raw: unknown, depth: number): SubCardItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map(it => (it && typeof it === 'object' ? it as Record<string, unknown> : {}))
+    .filter(it => typeof it.label === 'string' && (it.label as string).trim().length > 0)
+    .slice(0, SUB_MAX_ITEMS)
+    .map(it => {
+      const item: SubCardItem = {
+        label: (it.label as string).trim(),
+        slot: typeof it.slot === 'string' ? it.slot : null,
+      };
+      if (VALID_SUB_LAYOUTS.includes(it.layout as SubLayout)) item.layout = it.layout as SubLayout;
+      if (typeof it.value === 'string' && it.value.trim()) item.value = it.value.trim();
+      if (typeof it.role === 'string' && it.role.trim()) item.role = it.role.trim();
+      if (depth < SUB_MAX_DEPTH) {
+        const kids = parseSubItems(it.children, depth + 1);
+        if (kids.length > 0) item.children = kids;
+      }
+      return item;
+    });
+}
+
 /** 容错解析子卡（detail_json.subCard）：版式合法 + items 为数组才取，否则视为无子卡。永不抛错。 */
 function parseSubCard(raw: unknown): NodeSubCard | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   if (!VALID_ARCHETYPES.includes(o.archetype as CanvasArchetype) || !Array.isArray(o.items)) return null;
-  const items: SubCardItem[] = o.items
-    .map(it => (it && typeof it === 'object' ? it as Record<string, unknown> : {}))
-    .filter(it => typeof it.label === 'string' && (it.label as string).trim().length > 0)
-    .map(it => ({ label: (it.label as string).trim(), slot: typeof it.slot === 'string' ? it.slot : null }));
+  const items = parseSubItems(o.items, 1);
   if (items.length === 0) return null;
   return {
     archetype: o.archetype as CanvasArchetype,

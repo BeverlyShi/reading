@@ -123,6 +123,35 @@ describe('ConclusionCardNode', () => {
     expect(screen.queryByText(/看原文/)).toBeNull();
   });
 
+  it('递归子卡（BEV-294 / PR3）：第 3 层折 pill，点击就地展开；叶子块就地铺开', () => {
+    render(<ConclusionCardNodeComp data={data({
+      archetype: 'points',
+      items: [
+        { id: 'p1', label: '供给侧四步周期', slot: 'point',
+          subCard: { archetype: 'chain', title: '周期链路', items: [
+            { label: '需求旺 → 扩产', slot: null },
+            { label: '产能释放 → 过剩', slot: null, children: [
+              { label: '库存堆积', slot: null },
+              { label: '互相杀价', slot: null },
+            ] },
+            { label: '历代带宽', slot: null, layout: 'metric', children: [
+              { label: 'A100', slot: null, value: '2 TB/s' },
+              { label: 'H100', slot: null, value: '3.35 TB/s' },
+            ] },
+          ] } },
+      ],
+    })} />);
+    // 叶子（metric）就地铺开
+    expect(screen.getByText('2 TB/s')).toBeTruthy();
+    // 容器子级（第 3 层）折 pill：未展开时看不到内容
+    expect(screen.queryByText('库存堆积')).toBeNull();
+    fireEvent.click(screen.getByText(/2 节点/));
+    expect(screen.getByText('库存堆积')).toBeTruthy();
+    expect(screen.getByText('互相杀价')).toBeTruthy();
+    fireEvent.click(screen.getByText(/收起/));
+    expect(screen.queryByText('库存堆积')).toBeNull();
+  });
+
   it('estimateCardSize：对比式更宽；要点数影响高度', () => {
     expect(estimateCardSize('contrast', 4).w).toBeGreaterThan(estimateCardSize('points', 4).w);
     expect(estimateCardSize('points', 6).h).toBeGreaterThan(estimateCardSize('points', 2).h);
