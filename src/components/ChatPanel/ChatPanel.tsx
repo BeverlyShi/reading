@@ -4,6 +4,8 @@ import { cn } from '@/lib/utils';
 import { ChatInput } from './ChatInput';
 import { MessageBubble } from './components/MessageBubble';
 import { SearchingIndicator, LoadingBubble } from './components/AuroraPill';
+import { landGraph as landGraphSvc, landCard as landCardSvc, landCards as landCardsSvc } from './landing';
+import { placeCandidateCluster as placeCandidateClusterSvc } from './placement';
 import {
   loadHistory,
   saveMessage,
@@ -22,30 +24,18 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { extractLogicGraph, pickClusterRoot, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
+import { extractLogicGraph, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
 import { extractCard, extractCards, type ExtractedCard } from '@/services/cardExtractService';
 import { embedQuery, getSiliconflowKey } from '@/services/embeddingService';
 import { getCardExtractEnabled } from '@/services/bookService';
-import { reprOf, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
-import { placeCluster, islandNameUpgrade, SAFE_INDEPENDENT, type PlacementCluster, type PlacementIsland, type PlacementVerdict } from '@/services/canvasPlacementService';
-import {
-  clusterEmbedText, embedAndStoreCluster, recallSimilarClusters,
-  RECALL_MIN_SIM, type ClusterEmbedSource,
-} from '@/services/clusterEmbeddingService';
 import { regroupIslands as regroupIslandsSvc } from '@/services/islandGroupingService';
 import { toast } from 'sonner';
-import { messageClusterHasUserEdits, setNodeSources, createIslandForCluster, assignClusterToIsland, setIslandTitleAuto, loadSummarizedMessageIds, updateClusterExpanded, updateClusterSortKey } from '@/services/canvasService';
-import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
+import { messageClusterHasUserEdits, loadSummarizedMessageIds } from '@/services/canvasService';
+import type { CanvasScope } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
-import { layoutCluster } from '@/components/ConversationCanvas/canvasLayout';
 import type { Book } from '@/types/book';
-import type { Anchor, ClusterSnapshot, ExtractUndo } from './types';
-import {
-  ANCHOR_CHILD_GAP_Y,
-  TOPIC_SHIFT_SIM,
-  cosineSim,
-  precedingQuestion,
-} from './chatUtils';
+import type { Anchor, ExtractUndo } from './types';
+import { TOPIC_SHIFT_SIM, cosineSim, precedingQuestion } from './chatUtils';
 
 interface ChatPanelProps {
   initialContext: string | null;
@@ -89,7 +79,6 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
   const deleteIsland = useCanvasStore(s => s.deleteIsland);
   const markPlacing = useCanvasStore(s => s.markPlacing);
   const unmarkPlacing = useCanvasStore(s => s.unmarkPlacing);
-  const addEdge = useCanvasStore(s => s.addEdge);
   // BEV-174：画布「新」标随撤销令牌同生命周期；recentClusterId 由 store 在用户编辑新簇时清
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
   const pendingScrollMessageId = useCanvasStore(s => s.pendingScrollMessageId);
@@ -302,387 +291,38 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     });
   }, [contextText, book.id, bookCtx, followAnchor]);
 
-  // ── BEV-174：提炼即落地（取消草图预览，直接进画布并聚焦高亮） ──────────────────
-  // 把抽取出的图直接落库成一个新簇：同源消息已有旧簇则先快照（供「撤销此次」复原）再覆盖。
-  const landGraph = useCallback(async (
-    message: AIChatMessage, final: ExtractedGraph, anchor: Anchor | null,
-  ) => {
-    const now = Date.now();
-    const bookId = bookCtx.bookId;
-    // BEV-229：概念提炼恒锚「来源书」——节点属于书（book 与 project 镜头都锚书），
-    // 兑现 BEV-228「点书看书 / 移动书节点跟随」。源书缺失（极少见）才退回旧 project 锚兜底。
-    const anchorIds = bookId
-      ? { bookId, projectId: null as string | null }
-      : { bookId: null as string | null, projectId: (canvasScope?.kind === 'project' ? canvasScope.id : null) as string | null };
-    const clusterId = crypto.randomUUID();
-    const st = useCanvasStore.getState();
-
-    // S5：带锚点且锚点节点仍在画布上 → 新簇落在锚点节点正下方并锁定；否则退回默认 (0,0) 走自动竖向摆放
-    const anchorNode = anchor ? st.nodes.find(n => n.id === anchor.nodeId) : undefined;
-    const anchorCluster = anchorNode ? st.clusters.find(c => c.id === anchorNode.clusterId) : undefined;
-    const placeNear = !!(anchorNode && anchorCluster);
-    const cluster: CanvasCluster = {
-      id: clusterId,
-      ...anchorIds,
-      // 来源固化（BEV-207）：无论锚书还是锚项目，这次提炼都来自当前正在读的书
-      sourceBookId: bookId,
-      sourceMessageId: message.id,
-      sourceQuote: message.content.slice(0, 500),
-      title: final.title?.trim() || null, // 簇主题：QA 对提炼所得（BEV-153）；空则未命名
-      clusterSource: 'ai',     // 提炼簇恒为 AI 来源
-      parentClusterId: null,   // BEV-260：乐观落地恒为一级簇，BEV-262 簇级去重判定后再 reparent
-      islandId: null,          // BEV-272：新簇默认未分组，待分组 / 吸附（P5）后再挂岛
-      positionX: placeNear ? anchorCluster!.positionX + anchorNode!.positionX : 0,
-      positionY: placeNear ? anchorCluster!.positionY + anchorNode!.positionY + ANCHOR_CHILD_GAP_Y : 0,
-      positionLocked: placeNear,
-      createdAt: now,
-    };
-    // S4：dagre 簇内分层布局，入库时算好坐标持久化（与画布共用 layoutCluster → 所见即所存）
-    const pos = layoutCluster(final.nodes, final.edges);
-    const nodes: CanvasNode[] = final.nodes.map(n => ({
-      id: n.id, ...anchorIds, clusterId, label: n.label, detail: n.detail,
-      nodeSource: 'ai',        // 提炼节点恒为 AI 来源
-      derivedFromNodeId: null, // 书内提炼节点非派生副本
-      positionX: pos[n.id]?.x ?? 0, positionY: pos[n.id]?.y ?? 0, positionLocked: false,
-      createdAt: now,
-    }));
-    // BEV-213：提炼边不存固定锚点——画布渲染时按两端节点当前位置实时算「相邻边」
-    //（上下错开→上下接、左右错开→左右接），与追问边/旧边同一套规则；手动连线才存锚点。
-    const edges: CanvasEdge[] = final.edges.map(e => ({
-      id: e.id, ...anchorIds,
-      sourceNodeId: e.sourceNodeId, targetNodeId: e.targetNodeId,
-      sourceKind: 'node', targetKind: 'node',
-      sourceHandle: null, targetHandle: null,
-      relationshipLabel: e.relationshipLabel, relationshipType: e.relationshipType,
-      evidenceQuote: null, edgeSource: 'batch', createdAt: now,
-    }));
-
-    // BEV-174「撤销此次」：覆盖前快照同源消息的旧簇（连节点与端点边），供撤销复原
-    const stale = st.clusters.filter(c => c.sourceMessageId === message.id);
-    let replaced: ExtractUndo['replaced'] = null;
-    if (stale[0]) {
-      const old = stale[0];
-      const oldNodes = st.nodes.filter(n => n.clusterId === old.id);
-      const nodeIds = new Set(oldNodes.map(n => n.id));
-      const hit = (kind: CanvasEdge['sourceKind'], idv: string) =>
-        (kind === 'node' && nodeIds.has(idv)) || (kind === 'cluster' && idv === old.id);
-      const oldEdges = st.edges.filter(e => hit(e.sourceKind, e.sourceNodeId) || hit(e.targetKind, e.targetNodeId));
-      replaced = { cluster: old, nodes: oldNodes, edges: oldEdges };
-    }
-
-    // 先删旧簇，再写新簇（addCluster 收口点会自动聚焦 + 高亮 + 打「新」标）
-    for (const c of stale) await removeCluster(c.id);
-    await addCluster(cluster, nodes, edges);
-    // BEV-244：把本回答引用的来源（引文 + 定位锚）落为节点来源，供「看原文·进原书这一处」。
-    // 回答级共享（提炼不产出 per-node 映射）：该批每个节点记同一组来源。
-    // 锚点保留两类：EPUB 的 epubcfi(...) 与转写的时间码哨兵 t:<ms>（BEV-250，否则转写节点看原文跳不动）；其余留 null。
-    const citationSources = (message.citations ?? [])
-      .filter(c => c.quote || c.text)
-      .map(c => {
-        const anchor = c.jumpCfi && (c.jumpCfi.startsWith('epubcfi(') || c.jumpCfi.startsWith('t:')) ? c.jumpCfi : null;
-        return { bookId, quote: c.quote || c.text, cfi: anchor };
-      });
-    if (bookId && citationSources.length > 0) {
-      await Promise.all(nodes.map(n => setNodeSources(n.id, citationSources)));
-    }
-    // S5：带锚点 → 连一条「锚点 → 新簇根节点」的追问边
-    if (placeNear) {
-      const root = pickClusterRoot(final);
-      if (root) {
-        await addEdge({
-          id: crypto.randomUUID(), ...anchorIds,
-          sourceNodeId: anchor!.nodeId, targetNodeId: root.id,
-          sourceKind: 'node', targetKind: 'node',
-          sourceHandle: null, targetHandle: null,
-          relationshipLabel: '追问', relationshipType: null,
-          evidenceQuote: null, edgeSource: 'user', createdAt: now,
-        });
-      }
-    }
+  // ── BEV-174：提炼即落地——落卡纯逻辑外提到 landing.ts；这里的适配器只负责应用 React state ──
+  const landGraph = useCallback(async (message: AIChatMessage, final: ExtractedGraph, anchor: Anchor | null) => {
+    const { clusterId, replaced } = await landGraphSvc(message, final, anchor, { bookId: bookCtx.bookId, canvasScope });
     setExtractedIds(prev => new Set(prev).add(message.id));
     setExtractUndo({ messageId: message.id, newClusterId: clusterId, replaced });
     return clusterId;
-  }, [bookCtx.bookId, canvasScope, addCluster, addEdge, removeCluster]);
+  }, [bookCtx.bookId, canvasScope]);
 
-  // BEV-285 阶段1：把结论卡落地为一个簇（带 headline/archetype；要点为节点，带 slot/orderIndex；无边）。
-  // 复用 landGraph 同款锚点 / 来源 / 引用挂载逻辑；节点坐标置 0，交给卡渲染器（阶段2）按版式排布。
-  const landCard = useCallback(async (
-    message: AIChatMessage, card: ExtractedCard, anchor: Anchor | null,
-  ) => {
-    const now = Date.now();
-    const bookId = bookCtx.bookId;
-    const anchorIds = bookId
-      ? { bookId, projectId: null as string | null }
-      : { bookId: null as string | null, projectId: (canvasScope?.kind === 'project' ? canvasScope.id : null) as string | null };
-    const clusterId = crypto.randomUUID();
-    const st = useCanvasStore.getState();
-
-    const anchorNode = anchor ? st.nodes.find(n => n.id === anchor.nodeId) : undefined;
-    const anchorCluster = anchorNode ? st.clusters.find(c => c.id === anchorNode.clusterId) : undefined;
-    const placeNear = !!(anchorNode && anchorCluster);
-    const cluster: CanvasCluster = {
-      id: clusterId,
-      ...anchorIds,
-      sourceBookId: bookId,
-      sourceMessageId: message.id,
-      sourceQuote: message.content.slice(0, 500),
-      title: card.title.trim() || null,
-      headline: card.headline.trim() || null,
-      archetype: card.archetype,
-      loopNote: card.loop ?? null,
-      clusterSource: 'ai',
-      parentClusterId: null,
-      islandId: null,
-      positionX: placeNear ? anchorCluster!.positionX + anchorNode!.positionX : 0,
-      positionY: placeNear ? anchorCluster!.positionY + anchorNode!.positionY + ANCHOR_CHILD_GAP_Y : 0,
-      positionLocked: placeNear,
-      createdAt: now,
-    };
-    // 卡内要点 → 节点：坐标置 0（阶段2 卡渲染器按 archetype + slot/orderIndex 排布，不读存储坐标）
-    const nodes: CanvasNode[] = card.nodes.map(n => ({
-      id: n.id, ...anchorIds, clusterId, label: n.label, detail: n.detail,
-      slot: n.slot, orderIndex: n.orderIndex,
-      nodeSource: 'ai',
-      derivedFromNodeId: null,
-      positionX: 0, positionY: 0, positionLocked: false,
-      createdAt: now,
-    }));
-    // 结论卡不产簇内边
-    const edges: CanvasEdge[] = [];
-
-    // 覆盖前快照同源消息旧簇（连节点与端点边），供「撤销此次」复原（与 landGraph 同口径）
-    const stale = st.clusters.filter(c => c.sourceMessageId === message.id);
-    let replaced: ExtractUndo['replaced'] = null;
-    if (stale[0]) {
-      const old = stale[0];
-      const oldNodes = st.nodes.filter(n => n.clusterId === old.id);
-      const nodeIds = new Set(oldNodes.map(n => n.id));
-      const hit = (kind: CanvasEdge['sourceKind'], idv: string) =>
-        (kind === 'node' && nodeIds.has(idv)) || (kind === 'cluster' && idv === old.id);
-      const oldEdges = st.edges.filter(e => hit(e.sourceKind, e.sourceNodeId) || hit(e.targetKind, e.targetNodeId));
-      replaced = { cluster: old, nodes: oldNodes, edges: oldEdges };
-    }
-
-    for (const c of stale) await removeCluster(c.id);
-    await addCluster(cluster, nodes, edges);
-
-    // 引用来源挂载（与 landGraph 同口径）：回答级共享，每个节点记同一组来源
-    const citationSources = (message.citations ?? [])
-      .filter(c => c.quote || c.text)
-      .map(c => {
-        const a = c.jumpCfi && (c.jumpCfi.startsWith('epubcfi(') || c.jumpCfi.startsWith('t:')) ? c.jumpCfi : null;
-        return { bookId, quote: c.quote || c.text, cfi: a };
-      });
-    if (bookId && citationSources.length > 0) {
-      await Promise.all(nodes.map(n => setNodeSources(n.id, citationSources)));
-    }
-
+  const landCard = useCallback(async (message: AIChatMessage, card: ExtractedCard, anchor: Anchor | null) => {
+    const { clusterId, replaced } = await landCardSvc(message, card, anchor, { bookId: bookCtx.bookId, canvasScope });
     setExtractedIds(prev => new Set(prev).add(message.id));
     setExtractUndo({ messageId: message.id, newClusterId: clusterId, replaced });
     return clusterId;
-  }, [bookCtx.bookId, canvasScope, addCluster, removeCluster]);
+  }, [bookCtx.bookId, canvasScope]);
 
-  // BEV-285 阶段3：多张结论卡作为「新增」落地（不做 landCard 的按消息覆盖）；范围内 AI 消息标记已提炼，锚点前移。
   const landCards = useCallback(async (cards: ExtractedCard[], scope: AIChatMessage[]) => {
-    const now = Date.now();
-    const bookId = bookCtx.bookId;
-    const anchorIds = bookId
-      ? { bookId, projectId: null as string | null }
-      : { bookId: null as string | null, projectId: (canvasScope?.kind === 'project' ? canvasScope.id : null) as string | null };
-    const lastAiId = [...scope].reverse().find(m => m.role === 'assistant')?.id ?? null;
-    // v1 粗粒度：范围内所有回答的引用合并挂到各卡节点，保证「看原文」可用（精确到卡的归因留后）
-    const citationSources = scope.flatMap(m => (m.citations ?? [])
-      .filter(c => c.quote || c.text)
-      .map(c => {
-        const a = c.jumpCfi && (c.jumpCfi.startsWith('epubcfi(') || c.jumpCfi.startsWith('t:')) ? c.jumpCfi : null;
-        return { bookId, quote: c.quote || c.text, cfi: a };
-      }));
-    const newIds: string[] = [];
-    for (const card of cards) {
-      const clusterId = crypto.randomUUID();
-      const cluster: CanvasCluster = {
-        id: clusterId, ...anchorIds,
-        sourceBookId: bookId, sourceMessageId: lastAiId, sourceQuote: null,
-        title: card.title.trim() || null, headline: card.headline.trim() || null, archetype: card.archetype,
-        loopNote: card.loop ?? null,
-        clusterSource: 'ai', parentClusterId: null, islandId: null,
-        positionX: 0, positionY: 0, positionLocked: false, createdAt: now,
-      };
-      const nodes: CanvasNode[] = card.nodes.map(n => ({
-        id: n.id, ...anchorIds, clusterId, label: n.label, detail: n.detail,
-        slot: n.slot, orderIndex: n.orderIndex,
-        nodeSource: 'ai', derivedFromNodeId: null,
-        positionX: 0, positionY: 0, positionLocked: false, createdAt: now,
-      }));
-      await addCluster(cluster, nodes, []);
-      if (bookId && citationSources.length > 0) {
-        await Promise.all(nodes.map(n => setNodeSources(n.id, citationSources)));
-      }
-      newIds.push(clusterId);
-    }
+    const newIds = await landCardsSvc(cards, scope, { bookId: bookCtx.bookId, canvasScope });
     setExtractedIds(prev => { const next = new Set(prev); for (const m of scope) if (m.role === 'assistant') next.add(m.id); return next; });
     return newIds;
-  }, [bookCtx.bookId, canvasScope, addCluster]);
+  }, [bookCtx.bookId, canvasScope]);
 
-  // BEV-277 落位判定：候选已乐观落地为顶级簇后，异步对「按岛分组的已有簇清单」做一次语义判定，
-  // 四态各自落地——same_as 并入 / child_of 反挂 / parallel 进目标岛做兄弟 / independent 独立成新岛。
-  // siblingIds：与候选簇同一批生成的兄弟簇集合（多卡总结）。提取层已按话题做过语义切分，
-  // 同批兄弟是「语义互斥」的事实源，下游落位不得再把它们互相合并/去重——只与画布上已有的旧簇判重。
-  const placeCandidateCluster = useCallback(async (messageId: string, candidateId: string, siblingIds?: Set<string>) => {
-    const reload = async () => { if (canvasScope) await loadScope(canvasScope); else await loadCanvas(book.id); };
-    // 落岛锚点用镜头（与 regroupIslands / loadIslands 同口径），不能用簇锚——簇恒锚来源书（BEV-229），
-    // 项目镜头下按簇锚会建出查不到的书锚岛。
-    const scope: CanvasScope = canvasScope ?? { kind: 'book', id: book.id };
-    const snapshot = (st: ReturnType<typeof useCanvasStore.getState>, cid: string): ClusterSnapshot => {
-      const cluster = st.clusters.find(c => c.id === cid)!;
-      const nodes = st.nodes.filter(n => n.clusterId === cid);
-      const nodeIds = new Set(nodes.map(n => n.id));
-      const hit = (kind: CanvasEdge['sourceKind'], idv: string) =>
-        (kind === 'node' && nodeIds.has(idv)) || (kind === 'cluster' && idv === cid);
-      const edges = st.edges.filter(e => hit(e.sourceKind, e.sourceNodeId) || hit(e.targetKind, e.targetNodeId));
-      return { cluster, nodes, edges };
-    };
-    const st = useCanvasStore.getState();
-    const cand = st.clusters.find(c => c.id === candidateId);
-    if (!cand) return;
-    const candRepr = reprOf(cand, st.nodes);
-    // 子簇的所属岛随顶层祖先（island_id 只落在顶层簇），召回/精判都用这个"有效岛"。
-    const effectiveIslandId = (c: (typeof st.clusters)[number]): string | null => {
-      let cur = c;
-      const seen = new Set<string>();
-      while (cur.parentClusterId && !seen.has(cur.id)) {
-        seen.add(cur.id);
-        const parent = st.clusters.find(p => p.id === cur.parentClusterId);
-        if (!parent) break;
-        cur = parent;
-      }
-      return cur.islandId;
-    };
-    const parentTitleOf = (c: (typeof st.clusters)[number]): string | null =>
-      c.parentClusterId ? (st.clusters.find(p => p.id === c.parentClusterId)?.title ?? null) : null;
-    const embedSrcOf = (c: (typeof st.clusters)[number]): ClusterEmbedSource => ({
-      id: c.id, title: c.title, nodeLabels: reprOf(c, st.nodes).nodeLabels, parentTitle: parentTitleOf(c),
-    });
+  // BEV-277 落位判定：撤销令牌补丁经 patchUndo 回写（含 newClusterId/messageId 匹配守卫，与原地内联同口径）
+  const patchUndo = useCallback((candidateId: string, messageId: string, patch: Partial<ExtractUndo>) => {
+    setExtractUndo(prev => (prev && prev.newClusterId === candidateId && prev.messageId === messageId
+      ? { ...prev, ...patch } : prev));
+  }, []);
 
-    // 候选向量落库（fire-and-forget）：供后续新簇召回；失败由懒回填兜底。
-    const candSrc = embedSrcOf(cand);
-    void embedAndStoreCluster(candSrc);
-
-    // 池 = 本范围其它簇（含子簇——子簇也可作落位目标，BEV-295）；岛清单供 prompt 分组 + 落位引用。
-    // 排除同批兄弟簇：它们由提取层按话题切分而来、彼此语义互斥，不参与本簇的合并/去重判定。
-    const fullPool: PlacementCluster[] = st.clusters
-      .filter(c => c.id !== candidateId && !siblingIds?.has(c.id))
-      .map(c => ({ repr: reprOf(c, st.nodes), islandId: effectiveIslandId(c) }));
-    const islands: PlacementIsland[] = st.islands.map(i => ({ id: i.id, title: i.title }));
-
-    // 两阶段「召回 → 精判」（BEV-295）：向量召回 Top-K 缩池；最高相似度过低 → 短路 independent；
-    // 召回不可用（无 key / 失败）→ 退回全量精判，行为同旧版。
-    let verdict: PlacementVerdict | null = null;
-    let pool = fullPool;
-    const hits = await recallSimilarClusters(
-      clusterEmbedText(candSrc),
-      fullPool.map(c => {
-        const orig = st.clusters.find(x => x.id === c.repr.id)!;
-        return embedSrcOf(orig);
-      }),
-    );
-    if (hits !== null) {
-      if (hits.length === 0 || hits[0].score < RECALL_MIN_SIM) {
-        console.log(`%c[落位]%c 召回最高相似度 ${hits[0]?.score.toFixed(3) ?? '无'} < ${RECALL_MIN_SIM} → 短路 independent`,
-          'color:#0a7;font-weight:bold', 'color:inherit');
-        verdict = SAFE_INDEPENDENT;
-      } else {
-        const keep = new Set(hits.map(h => h.id));
-        pool = fullPool.filter(c => keep.has(c.repr.id));
-        console.log(`[落位] 召回缩池：${fullPool.length} → ${pool.length}（top=${hits[0].score.toFixed(3)}）`);
-      }
-    }
-    verdict = verdict ?? await placeCluster(candRepr, pool, islands);
-
-    if (verdict.kind === 'independent') {
-      // 全新话题 → 独立成新岛（簇标题兜底名）；记 createdIslandId 供撤销清理空岛。静默（与旧 independent 一致）。
-      const isl = await createIslandForCluster(scope, cand.id, cand.title?.trim() || '未命名');
-      console.log(`%c[落位编排]%c independent → 新建岛「${isl.title}」`, 'color:#a60;font-weight:bold', 'color:inherit');
-      await reload();
-      setExtractUndo(prev => (prev && prev.newClusterId === candidateId && prev.messageId === messageId
-        ? { ...prev, createdIslandId: isl.id } : prev));
-      return;
-    }
-
-    if (verdict.kind === 'parallel') {
-      await assignClusterToIsland(candidateId, verdict.islandId);
-      // BEV-295 轴向语义：新并列簇插在判定目标簇（的顶层祖先）正下方——语义最相关的簇物理相邻。
-      // 排序键 = 目标与下一兄弟的中值；目标是岛内最后一个 → 目标键 + 1。
-      const topAncestorOf = (cid: string): (typeof st.clusters)[number] | undefined => {
-        let cur = st.clusters.find(c => c.id === cid);
-        const seen = new Set<string>();
-        while (cur?.parentClusterId && !seen.has(cur.id)) {
-          seen.add(cur.id);
-          cur = st.clusters.find(p => p.id === cur!.parentClusterId) ?? cur;
-          if (seen.has(cur.id)) break;
-        }
-        return cur;
-      };
-      const orderKeyOf = (c: (typeof st.clusters)[number]) => c.sortKey ?? c.createdAt;
-      const targetTop = topAncestorOf(verdict.clusterId);
-      if (targetTop) {
-        const siblings = st.clusters
-          .filter(c => c.parentClusterId == null && c.id !== candidateId && c.islandId === verdict.islandId)
-          .sort((a, b) => orderKeyOf(a) - orderKeyOf(b) || a.createdAt - b.createdAt);
-        const ti = siblings.findIndex(c => c.id === targetTop.id);
-        if (ti >= 0) {
-          const next = siblings[ti + 1];
-          const key = next ? (orderKeyOf(targetTop) + orderKeyOf(next)) / 2 : orderKeyOf(targetTop) + 1;
-          await updateClusterSortKey(candidateId, key);
-        }
-      }
-      // 勤升级（T4）：并列兄弟加入 → 把（未锁的）岛名升级为模型给的上位主题；已锁/无名则不动
-      const isl = st.islands.find(i => i.id === verdict.islandId);
-      const upgraded = islandNameUpgrade(isl, verdict.islandName);
-      if (upgraded) await setIslandTitleAuto(verdict.islandId, upgraded);
-      await reload();
-      const islandTitle = (upgraded ?? isl?.title)?.trim() || '该岛';
-      console.log(`%c[落位编排]%c parallel → 进岛「${isl?.title ?? ''}」做兄弟${upgraded ? ` · 岛名升级为「${upgraded}」` : ''}`, 'color:#a60;font-weight:bold', 'color:inherit');
-      toast(`已并列进「${islandTitle}」`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
-      return;
-    }
-
-    const target = st.clusters.find(c => c.id === verdict.clusterId);
-    if (!target) return;
-    const tTitle = target.title?.trim() || '未命名';
-    if (verdict.kind === 'child_of') {
-      await reparentCluster(candidateId, target.id);
-      // BEV-295：子簇默认胶囊态（折叠），点击逐层下钻
-      await updateClusterExpanded(candidateId, false);
-      // 反挂后向量文本变化（拼上父簇标题），重嵌覆盖
-      void embedAndStoreCluster({ ...candSrc, parentTitle: target.title });
-      console.log(`%c[落位编排]%c child_of → 「${tTitle}」的子簇`, 'color:#a60;font-weight:bold', 'color:inherit');
-      await reload();
-      toast(`已作为「${tTitle}」的子簇`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
-    } else { // same_as
-      const targetBefore = snapshot(st, target.id);
-      const candidateBefore = snapshot(st, candidateId);
-      await mergeClusterInto(target, cand);
-      console.log(`%c[落位编排]%c same_as → 并入「${tTitle}」`, 'color:#a60;font-weight:bold', 'color:inherit');
-      await reload();
-      // 整合重写后目标卡内容已变，用重载后的新内容重嵌覆盖旧向量
-      const freshSt = useCanvasStore.getState();
-      const freshTarget = freshSt.clusters.find(c => c.id === target.id);
-      if (freshTarget) {
-        void embedAndStoreCluster({
-          id: freshTarget.id,
-          title: freshTarget.title,
-          nodeLabels: reprOf(freshTarget, freshSt.nodes).nodeLabels,
-          parentTitle: freshTarget.parentClusterId
-            ? (freshSt.clusters.find(p => p.id === freshTarget.parentClusterId)?.title ?? null)
-            : null,
-        });
-      }
-      setExtractUndo(prev => (prev && prev.newClusterId === candidateId && prev.messageId === messageId
-        ? { ...prev, merge: { targetClusterId: target.id, targetBefore, candidateBefore } } : prev));
-      toast(`已并入「${tTitle}」`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
-    }
-  }, [canvasScope, loadScope, loadCanvas, book.id]);
+  const placeCandidateCluster = useCallback(
+    (messageId: string, candidateId: string, siblingIds?: Set<string>) =>
+      placeCandidateClusterSvc(messageId, candidateId, { bookId: book.id, canvasScope, patchUndo }, siblingIds),
+    [book.id, canvasScope, patchUndo],
+  );
 
   // 提炼入口：直接抽取并落地（同一时间只允许一条），全程在来源回答的状态行展示进度
   const handleExtract = useCallback(async (message: AIChatMessage) => {
