@@ -82,7 +82,7 @@ export interface SendMessageCallbacks {
    */
   onSources?: (sources: CitationCandidate[]) => void;
   /**
-   * BEV-285 阶段4：模型调用 summarize_to_canvas 时触发，由 ChatPanel 执行真正的多卡提炼并落画布。
+   * BEV-285 阶段4：模型调用 summarize_to_canvas 时触发，由 ChatPanel/useCanvasExtract.runSummarize 执行真正的多卡提炼并落画布。
    * 返回 {count, titles} 供模型给出自然确认；返回 null / count=0 表示无可总结内容。
    */
   onSummarize?: (args: { scope: 'since_last' | 'all' }) => Promise<{ count: number; titles: string[] } | null>;
@@ -373,7 +373,7 @@ export async function sendMessage(
       let withCitation = false;
 
       if (toolName === 'summarize_to_canvas') {
-        // ── 总结到画布：交回 ChatPanel 执行真正的多卡提炼（内部用 v4-pro），再让模型给自然确认 ──
+        // ── 总结到画布：交回 ChatPanel/useCanvasExtract.runSummarize 执行真正的多卡提炼（内部用 v4-pro），再让模型给自然确认 ──
         let scope: 'since_last' | 'all' = 'since_last';
         try {
           if (JSON.parse(primaryCall?.function?.arguments ?? '{}').scope === 'all') scope = 'all';
