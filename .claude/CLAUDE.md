@@ -24,7 +24,7 @@ macOS 深度阅读应用（Tauri 2 + React 19 + TS + Tailwind v4 + Zustand + SQL
 
 - 画布 `ConversationCanvas/index.tsx`（~1700 行）、`ConclusionCardNode.tsx`（~700 行）—— 活跃开发区，多功能共用
 - `useEpub.ts`（40KB）—— 阅读器核心，改后必须回归翻页/选区/高亮
-- `ReaderPage.tsx` —— 同时挂 7 hooks + 5 stores，牵一发动全身
+- `ReaderPage/` —— 已由单文件拆为目录（容器 hook `useReaderPage.ts` 集中编排 + 视图组件纯渲染）；编排改动集中在 `useReaderPage.ts`，注意 useEpub 的「进出参数环」与子 hook 调用顺序不可乱
 
 **硬规则：改动某模块代码时，必须同步更新对应架构文档（含头部「最后核实」日期）。文档与代码不一致时以代码为准并立即修正文档。** 本项目配有 push 前置钩子（`.claude/hooks/check-doc-sync.sh`）：代码改了而文档没动会拦下 `git push` 提醒；确认无需更新时用 `SKIP_DOC_CHECK=1 git push` 豁免并向用户说明理由。
 
@@ -51,4 +51,3 @@ CI/CD 尚未建立（无 GitHub Actions workflow）；签名打包为规划项�
 - 数据库迁移只在 `src/services/db.ts` 的 MIGRATIONS 追加，禁止修改已有版本。
 - Tauri-only 能力（fs/Keychain/原生 HTTP）必须用 `src/services/env.ts` 的 `isTauri()` 分支。
 - API Key 一律存 macOS Keychain（`get_api_key`/`set_api_key`），禁止入库/入代码。
-- 已知技术债：`useEpub.ts` 的 `allowScriptedContent: true` 需禁用（P0-A）。

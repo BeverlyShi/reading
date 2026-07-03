@@ -6,7 +6,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `src/pages/ReaderPage.tsx` | 阅读器主壳：EPUB/PDF/文章/转写四格式分流、选区处理、翻译气泡、嵌入模式 |
+| `src/pages/ReaderPage/` | 阅读器主壳目录（BEV：拆分自原 1,144 行单文件，纯搬家零行为改动，最大 292 行）：`index.tsx` 四格式分流兜底 + `useReaderPage.ts` 编排容器 hook（挂全部 store/副作用/子 hook）+ `hooks/`（chrome/bubbleActions/citationJump/reconcile/coverPhase/saveProgress）+ `components/`（Epub{ReaderView,TopBar,ReaderArea}/NonEpubReaderView/ChatSidebar/SelectionOverlay）+ `helpers.ts`/`glass.ts`/`viewTypes.ts`。对外仍导出 `ReaderPage` |
 | `src/pages/TranscriptReaderPage.tsx` | 音视频转写稿专用阅读页（BEV-217） |
 | `src/hooks/useEpub.ts` | EPUB 全生命周期（epubjs）：rendition、CFI、高亮、选区、resize（约 40KB，最复杂 hook） |
 | `src/hooks/useNonEpubProgress.ts` | 非 EPUB 进度：`page:N` / `para:N` 格式，2s 防抖落库 |
