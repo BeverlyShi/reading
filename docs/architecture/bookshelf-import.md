@@ -1,0 +1,29 @@
+# 书架、内容导入与主题分类
+
+> 最后核实：2026-07-03 · 依据：全量代码核查（Haiku 探索代理）
+
+## 在哪里
+
+| 文件 | 职责 |
+|---|---|
+| `src/pages/BookshelfPage.tsx` | 内容库：列表/主题分组双视图、搜索筛选排序、导入、AI 分类动效 |
+| `src/components/TopicsView.tsx` + `ContentCard.tsx` + `BookCard.tsx` | 主题分组视图与卡片 |
+| `src/services/bookService.ts` | 书籍/主题/进度/统计的数据库读写；导入后触发 AI 归类 |
+| `src/services/parsers/` | 内容解析路由：EPUB / PDF / Article / Media（`getParser()`） |
+| `src/services/fileService.ts` | 文件选择与扩展名校验（epub/pdf/mp4/m4a/mp3 等，BEV-214） |
+| `src/services/zhihuFetch.ts` | 知乎回答抓取（Rust WebView 过风控，BEV-201） |
+| `src/services/podcast/` | 播客：RSS / 小宇宙解析（BEV-250） |
+| `src/services/lightweightAiService.ts` | AI 主题归类 + 摘要（DeepSeek，序列化队列，BEV-189） |
+| `src/hooks/useBookImportPipeline.ts` | 语义索引流水线入口（见下） |
+
+## 语义索引流水线（书打开后后台运行）
+
+1. **分块**：EPUB 走 `sentenceExtractor`（spine 遍历 + TreeWalker 断句，必须主线程）；PDF/文章走 `deepParse/chapterExtractor` 纯文本路径 → `chunkingService` 两级分块（h2/h3 硬边界 + 1500 字软边界）→ Rust `write_chapter_phase1` 原子写 3 表。
+2. **向量化**：`embeddingService`（SiliconFlow BAAI/bge-m3, 1024 维，代理转发）→ Rust 批量写 `chunk_embeddings`。失败静默，不阻塞主流程；`runBackfill` 后台补齐（BEV-44）。
+3. 状态记在 `mm_book_status`（`bookAnalysisService`）。历史：原「阶段二脑图生成」已随 BEV-193 删除。
+
+## 主题与分类约束
+
+- `topicSource: 'ai' | 'user'`（BEV-159）：user 钉住永不被 AI 覆盖，ai 可被重分类。
+- 分组模式 `grouped | flat` 单视图切换（BEV-185）。
+- 打开单书/主题 → 先 ensure project → 进 CanvasWorkspacePage（书架不直接进阅读器）。

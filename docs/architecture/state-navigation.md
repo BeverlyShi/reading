@@ -1,0 +1,33 @@
+# 状态管理、Hooks 与页面导航
+
+> 最后核实：2026-07-03 · 依据：全量代码核查（Haiku 探索代理）
+
+## Stores（Zustand，src/stores/）
+
+| Store | 管什么 | 主要消费者 |
+|---|---|---|
+| `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216） | 所有页面 |
+| `canvasStore.ts` | 画布数据（簇/节点/边/岛）+ 跨面板 pending 信号（详见 [canvas.md](canvas.md)） | CanvasWorkspacePage、ReaderPage |
+| `translationStore.ts` | 翻译记录、气泡 UI 状态（BubbleState）、API Key | ReaderPage、TranscriptReaderPage、VocabularyPage |
+| `settingsStore.ts` | 阅读器设置（字体/字号/主题） | ReaderPage |
+| `panelWidthStore.ts` | 左右面板宽度持久化 | ReaderPage |
+
+## Hooks（src/hooks/）
+
+`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）。
+
+## 页面与路由（App.tsx，AppView 联合类型，无 router 库）
+
+| AppView | 页面 | 说明 |
+|---|---|---|
+| `bookshelf` (lens: list/topics) | BookshelfPage | 内容库 |
+| `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头） |
+| `reader` (bookId) | ReaderPage / TranscriptReaderPage | 按格式分流（BEV-217） |
+| `vocabulary` | VocabularyPage | 词库 |
+| `devsearch` | __DevSearchPage | 临时验收页（BEV-41，DEV only） |
+
+## 导航约束（BEV-190 评审决策 B）
+
+- 返回永远回「来时那一屏」：`useNavigationStack` 的 push/back/replace；侧边栏 Tab 切换用 `reset()` 清栈。
+- 书架打开书/主题 → 先 ensure project → CanvasWorkspacePage，再从画布进 ReaderPage（嵌入或全屏）。
+- 跨面板通信一律走 canvasStore 的 pending 信号（set → consume），不用 props 钻透。

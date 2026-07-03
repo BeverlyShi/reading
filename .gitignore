@@ -32,3 +32,6 @@ dist-ssr
 *.sln
 *.sw?
 .claude/launch.json
+
+# codegraph 本地代码索引（可随时用 `codegraph init` 重建，不入库）
+.codegraph/

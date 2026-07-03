@@ -1,0 +1,39 @@
+# 数据库结构与 Rust 命令
+
+> 最后核实：2026-07-03 · 依据：全量代码核查（Haiku 探索代理）
+
+## 迁移
+
+`src/services/db.ts` 中 `MIGRATIONS` 数组，**当前 v43**。只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
+
+## 现存表（按主题）
+
+| 主题 | 表 |
+|---|---|
+| 书与阅读 | `books`、`reading_progress`（渐被取代）、`chapter_read_status`、`content_raw`、`translations`、`daily_reading_stats` |
+| 语义分块/向量 | `sentences`、`chapter_chunks`、`paragraph_chunks`、`chunk_embeddings`（1024 维 float32 BLOB）、`cluster_embeddings` |
+| 画布 | `ai_conversations`、`canvas_clusters`、`canvas_nodes`、`canvas_edges`（端点多态 node/cluster）、`canvas_islands`、`canvas_node_sources`、`canvas_layout` |
+| 项目 | `projects`、`project_books`、`project_node_overrides`、`project_included_books`、`project_node_inclusions`、`synthesis_sources` |
+| 其他 | `topics`、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |
+
+**已删除**（不要再引用）：V1/V2 脑图表（mind_map_*、mm_nodes、node_sentences）、全部 KG 表（kg_*、book_kg_*，BEV-265/v35 删）。
+
+## Rust 命令（src-tauri/src/lib.rs，共 17 个）
+
+| 类别 | 命令 |
+|---|---|
+| Keychain | `get_api_key` / `set_api_key`（provider: deepseek / siliconflow-proxy / dashscope） |
+| 批量写 | `write_chapter_phase1`（3 表原子）、`write_chunk_embeddings_batch`、`write_cluster_embeddings_batch` |
+| 向量检索 | `search_similar_chunks`、`search_similar_clusters`（cosine，Rust 侧计算） |
+| 画布派生 | `fork_canvas_node` / `unfork_canvas_node` |
+| 级联删除 | `delete_book_with_degrade`（书锚软删、project 锚产出存活）、`delete_topic_with_degrade`（硬删研究层，书回未分类） |
+| 抓取/转写 | `zhihu_fetch_run` / `zhihu_fetch_close`、`transcribe_media` / `transcribe_remote` / `write_transcript_cleanup` / `allow_media_file` |
+
+## 前端 SQL vs Rust 的分界
+
+前端（tauri-plugin-sql）：单表读写、简单聚合。走 Rust 的判据：**多表事务、向量/BLOB 编解码、Keychain/WebView 跨进程、破坏性级联、异步后台任务**。
+
+## 设计原则
+
+- 双锚多态（book_id XOR project_id，CHECK 约束）。
+- 删除哲学：「内容随来源走，思考永远留下」——删书软删书锚画布行，项目锚研究产出不动。

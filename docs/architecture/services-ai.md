@@ -1,0 +1,35 @@
+# 服务层与 AI 链路
+
+> 最后核实：2026-07-03 · 依据：全量代码核查（Haiku 探索代理）
+
+## AI 服务商（3 家，Key 全部走 Keychain）
+
+| 服务商 | 用途 | Key provider | 入口 |
+|---|---|---|---|
+| DeepSeek | 对话、翻译、提炼、归类、去重、关系判定 | `deepseek` | `translationService.getApiKey()`（全局 Key 枢纽，11+ 服务依赖） |
+| SiliconFlow | 向量化 BAAI/bge-m3（1024 维，经 `VITE_EMBEDDING_PROXY_URL` 代理） | `siliconflow-proxy` | `embeddingService` |
+| Dashscope（阿里百炼） | 音视频转写 ASR + 说话人分离 | `dashscope` | `transcriptionService` |
+
+- 模型选择单一来源：`src/services/deepseekModels.ts`（提取/关系判定用 v4-pro，其余多用 flash）。
+- HTTP 统一走 `httpClient.appFetch`（isTauri ? tauriFetch : fetch）。
+- 容错哲学：无 Key 静默跳过；向量化失败退回全文检索；LLM 分组失败用词面兜底。
+
+## 服务分组（src/services/）
+
+| 组 | 文件 | 一行职责 |
+|---|---|---|
+| 对话 Agent | `aiChatService.ts` | 书籍问答：流式 + Tool Calling RAG + 引用（BEV-112） |
+| 画布 AI | `cardExtractService.ts`（回复→树形结论卡，BEV-294）、`canvasExtractService.ts`（回复→节点图）、`canvasRelationService.ts`（跨簇关系）、`canvasPlacementService.ts`（落位）、`canvasDedupService.ts` + `canvasClusterDedupService.ts`（去重）、`islandGroupingService.ts`（分岛） |
+| 画布落库 | `canvasService.ts`（类型 + CRUD，画布唯一 DB 层）、`projectService.ts` |
+| 检索 | `semanticSearchService.ts`（query→向量→top-k，BEV-41）、`clusterEmbeddingService.ts`（簇向量懒回填） |
+| 导入流水线 | `sentenceExtractor.ts`、`chunkingService.ts`、`embeddingService.ts`、`bookAnalysisService.ts`、`deepParse/chapterExtractor.ts` |
+| 转写 | `transcriptionService.ts`（编排）、`transcriptIndexService.ts`（并入 RAG）、`transcriptReadService.ts`（读侧分块）、`transcriptExtractService.ts`（提炼上画布） |
+| 内容获取 | `bookService.ts`、`parsers/`、`fileService.ts`、`zhihuFetch.ts`、`podcast/`、`contentRawService.ts` |
+| 翻译/定位 | `translationService.ts`（翻译 + Key 管理，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155） |
+| 工具 | `httpClient.ts`、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri）、`readingStatsService.ts`、`lightweightAiService.ts` |
+
+## 约束
+
+- ASR 句子边界绝不能改动（`boundariesPreserved()` 校验）。
+- `sentenceExtractor` 必须主线程（依赖 epubjs Section DOM），但不依赖 rendition、不打扰阅读。
+- 凡 Tauri-only 能力（fs/Keychain/原生 HTTP）必须 `isTauri()` 分支。
