@@ -1,0 +1,311 @@
+/**
+ * useCanvasNodes —— 数据 → React Flow 节点（从 index.tsx 抽出，结构重构，零行为改动）。
+ *
+ * 三种渲染模式：① 群岛概览（软轮廓区 + 簇 pill/结论卡）② 钻入聚焦（F 大框 + 内容节点 + 子簇 pill）
+ * ③ 恒有的游离节点 + 待成簇框。**顺序契约**：group 父节点必须排在 child 之前，否则 React Flow 报
+ * "parent node not found"——故末尾统一 `[...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes]`
+ * 在组装处集中保证，切勿在各分支内改动拼接次序。
+ *
+ * clusters/nodes/合并动作/落位态内部自取；其余派生数据/视图态/回调经 opts 显式传入以保 useMemo 闭包身份稳定。
+ * 依赖数组与原实现一致（剔除原本就未使用的 allBooks/clusterForest/isTreeScope/scopeTitle；补入经参数传入的稳定 setSelectedNodeId）。
+ */
+import { useMemo, type Dispatch, type SetStateAction } from 'react';
+import type { Node } from '@xyflow/react';
+import { useCanvasStore } from '@/stores/canvasStore';
+import { type CanvasRFNode } from '../CanvasNode';
+import { sourceKeyOf, cluNodeId, TREE_SIZE } from '../canvasTree';
+import { estimateCollapsedSize, CLUSTER_PADDING, type ClusterBox } from '../canvasLayout';
+import { UNASSIGNED_ISLAND } from '../constants';
+import { foldMergeGroups } from '../canvasMergeView';
+import { type ConclusionCardData } from '../ConclusionCardNode';
+import type { buildIslandLayout } from '../canvasIslands';
+import type { CanvasCluster, CanvasNode, CanvasScope, NodeDetail, NodeSubCard } from '@/services/canvasService';
+
+type FoldResult = ReturnType<typeof foldMergeGroups>;
+type FocusLayout = {
+  box: { x: number; y: number; w: number; h: number };
+  childIds: string[];
+  childPos: Map<string, { x: number; y: number }>;
+} | null;
+
+export function useCanvasNodes(opts: {
+  foldedNodes: CanvasNode[];
+  metaByPrimary: FoldResult['metaByPrimary'];
+  clusterBoxes: Map<string, ClusterBox>;
+  clusterById: Map<string, CanvasCluster>;
+  islandLayout: ReturnType<typeof buildIslandLayout> | null;
+  topCountByIsland: Map<string, number>;
+  islandById: Map<string, { positionLocked: boolean }>;
+  focusLayout: FocusLayout;
+  focusClusterId: string | null;
+  inFocus: boolean;
+  islandMode: boolean;
+  curateMode: boolean;
+  scope: CanvasScope;
+  onReadSource?: (bookId: string, seekMs?: number) => void;
+  selectedClusterId: string | null;
+  selectedNodeId: string | null;
+  selectedFreeIds: Set<string>;
+  highlightClusterId: string | null;
+  recentClusterId: string | null;
+  dismissedNewId: string | null;
+  autoFocusNodeId: string | null;
+  autoEditClusterId: string | null;
+  expandedIds: Set<string>;
+  setSelectedNodeId: Dispatch<SetStateAction<string | null>>;
+  sourceColor: (key: string) => string;
+  dimOpacity: (sourceKey: string) => number;
+  handleSaveIslandTitle: (islandId: string, title: string) => void;
+  handleTogglePin: (islandId: string) => void;
+  handleToggleCardExpand: (clusterId: string) => void;
+  handleOpenDetail: (clusterId: string) => void;
+  handleCardReadOrigin: (clusterId: string) => void;
+  handleAskFollowup: (nodeId: string) => void;
+  handleEditSaveText: (nodeId: string, label: string) => void;
+  handleEditSaveSubCard: (nodeId: string, sub: NodeSubCard | null) => void;
+  handleEditSaveHeadline: (clusterId: string, headline: string) => void;
+  handleEditSaveTitle: (clusterId: string, title: string) => void;
+  handleAddSection: (clusterId: string, afterNodeId: string | null, label: string) => void;
+  handleDeleteNodeById: (id: string) => void;
+  requestDeleteCluster: (id: string) => void;
+  handleSaveClusterTitle: (clusterId: string, title: string) => void;
+  handleExitFocus: (cid: string) => void;
+  handleToggleExpand: (nodeId: string) => void;
+  handleJumpToSource: (nodeId: string) => void;
+  handleReadOrigin: (nodeId: string) => void | Promise<void>;
+  handleSaveNodeInline: (id: string, label: string, detail: NodeDetail) => void;
+  handleEnsureExpanded: (id: string) => void;
+}) {
+  const {
+    foldedNodes, metaByPrimary, clusterBoxes, clusterById,
+    islandLayout, topCountByIsland, islandById,
+    focusLayout, focusClusterId, inFocus, islandMode, curateMode, scope, onReadSource,
+    selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId,
+    dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
+    sourceColor, dimOpacity,
+    handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
+    handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
+    handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
+    handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
+  } = opts;
+  const clusters = useCanvasStore(s => s.clusters);
+  const nodes = useCanvasStore(s => s.nodes);
+  const pendingPlacementIds = useCanvasStore(s => s.pendingPlacementIds);
+  const unmergeMember = useCanvasStore(s => s.unmergeMember);
+  const setMergePrimary = useCanvasStore(s => s.setMergePrimary);
+
+  const rfNodes: Node[] = useMemo(() => {
+    const groups: Node[] = [];
+    const children: CanvasRFNode[] = [];
+    const pills: Node[] = [];
+
+    if (islandMode && !inFocus && islandLayout) {
+      // ── 群岛概览：软轮廓区 + 簇 pill（无中心主题节点、无放射边；主题降为 header chip）──
+      for (const ib of islandLayout.islands) {
+        const realIsland = ib.id !== UNASSIGNED_ISLAND;
+        groups.push({
+          id: 'island:' + ib.id, type: 'islandRegion', draggable: realIsland, selectable: false,
+          position: { x: ib.x, y: ib.y },
+          // 整个岛体可拖（移动该岛）；pill 在更高 z 层仍可点，岛外空白仍可平移
+          style: { width: ib.w, height: ib.h }, zIndex: 0,
+          data: {
+            islandId: ib.id, title: ib.title,
+            clusterCount: topCountByIsland.get(ib.id) ?? 0,
+            editable: realIsland,
+            pinned: islandById.get(ib.id)?.positionLocked ?? false,
+            onSaveTitle: handleSaveIslandTitle,
+            onTogglePin: handleTogglePin,
+          },
+        });
+      }
+      for (const c of clusters) {
+        const cr = islandLayout.pos.get(cluNodeId(c.id));
+        if (!cr) continue;
+        if (c.archetype) {
+          // BEV-285 阶段2：卡簇渲成「结论卡」（替代折叠 pill）；要点按 orderIndex 排序
+          const cardItems = foldedNodes
+            .filter(n => n.clusterId === c.id)
+            .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))
+            .map(n => ({ id: n.id, label: n.label, slot: n.slot ?? null, subCard: n.detail?.subCard ?? null }));
+          const isChild = c.parentClusterId != null;
+          const cardData: ConclusionCardData = {
+            clusterId: c.id, title: c.title, headline: c.headline ?? null, archetype: c.archetype,
+            loopNote: c.loopNote ?? null,
+            // BEV-295：子簇 = 「子话题」旁挂卡；折叠态渲成胶囊（只出徽章+主题），点击逐层下钻
+            isChild,
+            parentTitle: isChild ? (clusterById.get(c.parentClusterId!)?.title ?? null) : null,
+            capsule: isChild && !c.cardExpanded,
+            items: cardItems, isSelected: selectedClusterId === c.id, isPlacing: pendingPlacementIds.has(c.id),
+            expanded: !!c.cardExpanded, onToggleExpand: handleToggleCardExpand,
+            onOpenDetail: handleOpenDetail, // BEV-295：子簇胶囊点击 → 详情面板
+            onReadOrigin: handleCardReadOrigin,
+            onAskFollowup: handleAskFollowup, // BEV-294 / PR4：复用 BEV-132 锚点追问（要点级 + 卡级）
+            // BEV-294 / PR6：编辑模式（策展模式下关闭，避免与合并/审阅操作打架）
+            ...(curateMode ? {} : {
+              onEditSaveText: handleEditSaveText, onEditSaveSubCard: handleEditSaveSubCard,
+              onEditSaveHeadline: handleEditSaveHeadline, onEditSaveTitle: handleEditSaveTitle,
+              onAddSection: handleAddSection, onDeleteSection: handleDeleteNodeById,
+            }),
+          };
+          pills.push({
+            id: cluNodeId(c.id), type: 'conclusionCard', draggable: false, selectable: false,
+            position: { x: cr.x, y: cr.y },
+            // 胶囊态用布局给的 pill 定高（h-full 撑满）；完整卡高度由内容自撑
+            style: { width: cr.w, ...(cardData.capsule ? { height: cr.h } : {}), opacity: dimOpacity(sourceKeyOf(c)) },
+            zIndex: 3,
+            data: cardData as unknown as Record<string, unknown>,
+          });
+          continue;
+        }
+        pills.push({
+          // 仅顶层主题簇 pill 可拖动换岛（子簇随父簇所属岛，不单独换岛）
+          id: cluNodeId(c.id), type: 'clusterTitleNode', draggable: c.parentClusterId == null, selectable: false,
+          position: { x: cr.x, y: cr.y }, style: { width: cr.w, height: cr.h, opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: 3,
+          data: {
+            label: c.title ?? '', color: sourceColor(sourceKeyOf(c)),
+            collapsed: true,
+            nodeCount: foldedNodes.filter(n => n.clusterId === c.id).length,
+            selected: selectedClusterId === c.id,
+            isPlacing: pendingPlacementIds.has(c.id),
+          },
+        });
+      }
+    } else if (inFocus && focusLayout && focusClusterId) {
+      // ── 聚焦：F 大框 + F 内容节点 + F 直接子簇 pill ──
+      const F = focusClusterId;
+      const cluster = clusterById.get(F);
+      const box = clusterBoxes.get(F);
+      if (cluster && box) {
+        groups.push({
+          id: F, type: 'clusterGroup', draggable: false,
+          position: { x: focusLayout.box.x, y: focusLayout.box.y },
+          data: {
+            onRequestDelete: requestDeleteCluster,
+            isSelected: selectedClusterId === F,
+            isHighlighted: highlightClusterId === F,
+            isNew: recentClusterId === F && dismissedNewId !== F,
+            title: cluster.title ?? '',
+            onSaveTitle: handleSaveClusterTitle,
+            autoEditTitle: autoEditClusterId === F,
+            sourceBookId: scope.kind === 'project' ? cluster.bookId : null,
+            onReadSource,
+            onToggleCollapse: handleExitFocus,
+          },
+          zIndex: 0,
+          style: { width: box.width, height: box.height },
+        });
+        for (const n of foldedNodes) {
+          if (n.clusterId !== F) continue;
+          const isExpanded = expandedIds.has(n.id);
+          children.push({
+            id: n.id, type: 'canvasNode', parentId: F,
+            position: { x: n.positionX + box.offsetX, y: n.positionY + box.offsetY },
+            data: {
+              label: n.label, detail: n.detail, expanded: isExpanded,
+              hasSource: !!cluster.sourceMessageId,
+              selected: selectedNodeId === n.id, editable: true,
+              autoFocusTitle: autoFocusNodeId === n.id,
+              onToggleExpand: handleToggleExpand, onJumpToSource: handleJumpToSource,
+              onAskFollowup: handleAskFollowup, onReadOrigin: handleReadOrigin,
+              onSaveNode: handleSaveNodeInline, onDeleteNode: handleDeleteNodeById,
+              onSelect: setSelectedNodeId, onEnsureExpanded: handleEnsureExpanded,
+              merge: metaByPrimary.get(n.id), onUnmergeMember: unmergeMember,
+              onSetMergePrimary: setMergePrimary
+            },
+            zIndex: isExpanded ? 1000 : 2,
+            selectable: curateMode, deletable: false,
+          });
+        }
+      }
+      // F 的直接子簇 pill（右列，可继续钻入）
+      for (const cid of focusLayout.childIds) {
+        const cc = clusterById.get(cid);
+        const p = focusLayout.childPos.get(cid);
+        if (!cc || !p) continue;
+        pills.push({
+          id: cluNodeId(cid), type: 'clusterTitleNode', draggable: false, selectable: false,
+          position: { x: p.x, y: p.y }, style: { width: TREE_SIZE.cluster.w, height: TREE_SIZE.cluster.h }, zIndex: 3,
+          data: {
+            label: cc.title ?? '', color: sourceColor(sourceKeyOf(cc)),
+            collapsed: true,
+            nodeCount: foldedNodes.filter(n => n.clusterId === cid).length,
+            selected: false,
+          },
+        });
+      }
+    }
+
+
+    // 书卡职责已并入顶部范围切换器（点卡进单书画布 / 悬停「阅读·并入画布」），
+    // 画布不再渲染书的内容节点——主题画布只剩概念节点与连线（更干净，且书卡不参与连线）。
+
+    // BEV-153：游离节点（不属任何簇）→ 顶层节点，按绝对坐标渲染
+    const freeNodes: CanvasRFNode[] = [];
+    for (const n of foldedNodes) {
+      if (n.clusterId !== null || n.nodeType === 'content') continue;
+      const isExpanded = expandedIds.has(n.id);
+      freeNodes.push({
+        id: n.id,
+        type: 'canvasNode',
+        position: { x: n.positionX, y: n.positionY },
+        data: {
+          label: n.label,
+          detail: n.detail,
+          expanded: isExpanded,
+          hasSource: false,
+          selected: selectedNodeId === n.id || selectedFreeIds.has(n.id),
+          editable: true,
+          autoFocusTitle: autoFocusNodeId === n.id,
+          onToggleExpand: handleToggleExpand,
+          onJumpToSource: handleJumpToSource,
+          onAskFollowup: handleAskFollowup,
+          onSaveNode: handleSaveNodeInline,
+          onDeleteNode: handleDeleteNodeById,
+          onSelect: setSelectedNodeId,
+          onEnsureExpanded: handleEnsureExpanded,
+          merge: metaByPrimary.get(n.id),
+          onUnmergeMember: unmergeMember,
+          onSetMergePrimary: setMergePrimary
+        },
+        zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
+        selectable: true, // 仅游离节点可被框选成簇（簇/簇内子节点保持 false）
+        deletable: false,
+      });
+    }
+
+    // BEV-178：框选 ≥2 个游离节点松手后，留一个「刚好包住选中节点」的待成簇框（呼吸态 + 按 ⏎ 提示）。
+    // 纯展示节点：低层、不可选/不可拖、pointer-events:none（组件内），按 Enter 才成簇。
+    const pendingBoxNodes: Node[] = [];
+    if (selectedFreeIds.size >= 2) {
+      const picked = nodes.filter(n => n.clusterId === null && selectedFreeIds.has(n.id));
+      if (picked.length >= 2) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const n of picked) {
+          const { w, h } = estimateCollapsedSize(n);
+          minX = Math.min(minX, n.positionX);
+          minY = Math.min(minY, n.positionY);
+          maxX = Math.max(maxX, n.positionX + w);
+          maxY = Math.max(maxY, n.positionY + h);
+        }
+        pendingBoxNodes.push({
+          id: '__pending_cluster_box__',
+          type: 'pendingClusterBox',
+          position: { x: minX - CLUSTER_PADDING, y: minY - CLUSTER_PADDING },
+          data: { count: picked.length },
+          zIndex: 1, // 簇底(0) < 待成簇框(1) ≈ 连线，恒低于节点卡(2)，不遮挡节点内容
+          // pointer-events:none 让框不拦截鼠标——下方节点照常可点、可框选
+          style: { width: maxX - minX + CLUSTER_PADDING * 2, height: maxY - minY + CLUSTER_PADDING * 2, pointerEvents: 'none' },
+          selectable: false,
+          draggable: false,
+          deletable: false,
+          focusable: false,
+        });
+      }
+    }
+
+    // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
+    return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
+
+  return rfNodes;
+}

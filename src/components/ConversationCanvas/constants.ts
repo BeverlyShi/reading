@@ -1,0 +1,35 @@
+/**
+ * ConversationCanvas 模块级常量与纯工具 —— 从 index.tsx 抽出（结构重构，零行为改动）。
+ * React Flow 节点类型表、合成岛 id、连线翻边判定。
+ */
+import type { NodeTypes } from '@xyflow/react';
+import { CanvasNodeComp } from './CanvasNode';
+import { ClusterGroupNodeComp } from './ClusterGroupNode';
+import { ConclusionCardNodeComp } from './ConclusionCardNode';
+import { ClusterTitleNodeComp } from './HierarchyNodes';
+import { IslandRegionNodeComp } from './IslandRegionNode';
+import { PendingClusterBoxComp } from './PendingClusterBox';
+import type { HandleSide } from './canvasLayout';
+
+export const NODE_TYPES: NodeTypes = {
+  clusterGroup: ClusterGroupNodeComp as NodeTypes[string],
+  canvasNode: CanvasNodeComp as NodeTypes[string],
+  conclusionCard: ConclusionCardNodeComp as NodeTypes[string],
+  pendingClusterBox: PendingClusterBoxComp as NodeTypes[string],
+  // BEV-260 簇标题 pill（钻入聚焦的直接子簇入口）
+  clusterTitleNode: ClusterTitleNodeComp as NodeTypes[string],
+  // BEV-274 群岛软轮廓区
+  islandRegion: IslandRegionNodeComp as NodeTypes[string],
+};
+
+/** 合成「未分组」岛的 id（容纳尚未分到任何岛的顶层主题簇，保证 islandMode 下不丢簇） */
+export const UNASSIGNED_ISLAND = '__unassigned__';
+
+// BEV-213：连线翻边判定。facingSide / HandleSide 提到 canvasLayout 共享（画布与提炼共用）。
+const OPPOSITE: Record<HandleSide, HandleSide> = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
+// 翻边判定（BEV-213）：仅当锚点贴在「正背面」（线必穿卡）才翻到朝向边；
+// 垂直相邻的边保留用户选择；老边/未锚定（null）不干预（RF 默认就近已不穿卡）。
+export function reanchor(stored: string | null, facing: HandleSide): string | null {
+  if (!stored) return stored;
+  return stored === OPPOSITE[facing] ? facing : stored;
+}

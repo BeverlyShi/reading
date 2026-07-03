@@ -1,0 +1,178 @@
+/**
+ * useIslandLayout —— BEV-274 群岛模式布局（从 index.tsx 抽出，结构重构，零行为改动）。
+ *
+ * 岛 → 该岛全部簇（顶层主题簇 + 后代子簇）→ 装箱布局。已落位/pin 的岛用各自坐标不再参与装箱
+ * （拖一个不扰动其它）；仅「从未落位」的岛装箱后一次性落位。含语义分组「整理」、pin 切换、冷启动兜底分组。
+ *
+ * clusters/islands/pendingPlacementIds 与岛写操作内部自取；clusterById/foldedNodes/inFocus/islandMode 由 CanvasInner 传入。
+ * regrouping 进行态与 islandPlacedRef 落位守卫为本 hook 内部状态。依赖数组与原实现逐字一致。
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { useCanvasStore } from '@/stores/canvasStore';
+import { buildIslandLayout, type IslandInput } from '../canvasIslands';
+import { estimateCardSize } from '../ConclusionCardNode';
+import { TREE_SIZE, type CollapseState } from '../canvasTree';
+import { UNASSIGNED_ISLAND } from '../constants';
+import type { CanvasCluster, CanvasNode } from '@/services/canvasService';
+
+export function useIslandLayout(opts: {
+  clusterById: Map<string, CanvasCluster>;
+  foldedNodes: CanvasNode[];
+  inFocus: boolean;
+  islandMode: boolean;
+}) {
+  const { clusterById, foldedNodes, inFocus, islandMode } = opts;
+  const clusters = useCanvasStore(s => s.clusters);
+  const islands = useCanvasStore(s => s.islands);
+  const pendingPlacementIds = useCanvasStore(s => s.pendingPlacementIds);
+  const regroupIslands = useCanvasStore(s => s.regroupIslands);
+  const updateIslandTitle = useCanvasStore(s => s.updateIslandTitle);
+  const updateIslandPosition = useCanvasStore(s => s.updateIslandPosition);
+  const [regrouping, setRegrouping] = useState(false);
+
+  // ── 岛 → 该岛全部簇（顶层主题簇 + 后代子簇）──────────
+  // 顶层主题簇带 island_id；子簇随父簇所属岛（不单独落 island_id），故按子树整体归岛。
+  const clustersByIsland = useMemo(() => {
+    const childrenOf = new Map<string, CanvasCluster[]>();
+    for (const c of clusters) {
+      if (c.parentClusterId == null) continue;
+      const arr = childrenOf.get(c.parentClusterId) ?? [];
+      arr.push(c); childrenOf.set(c.parentClusterId, arr);
+    }
+    const subtree = (root: CanvasCluster): CanvasCluster[] => {
+      const acc: CanvasCluster[] = [];
+      const walk = (n: CanvasCluster) => { acc.push(n); for (const ch of childrenOf.get(n.id) ?? []) walk(ch); };
+      walk(root);
+      return acc;
+    };
+    const m = new Map<string, CanvasCluster[]>();
+    for (const isl of islands) m.set(isl.id, []);
+    let hasUnassigned = false;
+    for (const top of clusters) {
+      if (top.parentClusterId != null) continue; // 只从顶层主题簇展开子树
+      const key = top.islandId && m.has(top.islandId) ? top.islandId : UNASSIGNED_ISLAND;
+      if (key === UNASSIGNED_ISLAND) hasUnassigned = true;
+      const arr = m.get(key) ?? [];
+      arr.push(...subtree(top)); m.set(key, arr);
+    }
+    return { map: m, hasUnassigned };
+  }, [clusters, islands]);
+
+  const islandInputs = useMemo<IslandInput[]>(() => {
+    // fixed = 已落位（有确定坐标）或被 pin。已落位的岛用各自坐标、不再参与装箱 →
+    // 拖一个不影响其它（稳定 > 视觉平衡）。仅「从未落位」的岛（坐标 0,0 且未 pin）才装箱。
+    const arr: IslandInput[] = islands.map(i => ({
+      id: i.id, title: i.title,
+      fixed: i.positionLocked || i.positionX !== 0 || i.positionY !== 0,
+      x: i.positionX, y: i.positionY,
+    }));
+    if (clustersByIsland.hasUnassigned) {
+      // 暂存桶标题随内容变（BEV-277/T7）：含「正在落位判定」的簇 → 显示「识别中」；否则才是真正的「未分组」。
+      const unassigned = clustersByIsland.map.get(UNASSIGNED_ISLAND) ?? [];
+      const placing = unassigned.some(c => c.parentClusterId == null && pendingPlacementIds.has(c.id));
+      arr.push({ id: UNASSIGNED_ISLAND, title: placing ? '识别中' : '未分组' });
+    }
+    return arr;
+  }, [islands, clustersByIsland.hasUnassigned, clustersByIsland.map, pendingPlacementIds]);
+
+  // BEV-285 阶段2：卡簇按 archetype + 要点数估算尺寸喂给布局，避免与邻居重叠；旧图簇仍用 pill 固定尺寸。
+  const cardSizeOf = useCallback((cid: string) => {
+    const c = clusterById.get(cid);
+    if (c?.archetype) {
+      const nodesOf = foldedNodes.filter(n => n.clusterId === cid);
+      const base = estimateCardSize(c.archetype, nodesOf.length, !!c.cardExpanded);
+      // BEV-285 阶段2：展开态下，带内联子卡的要点要额外预留高度（纯估算，不测量，避免回流）。
+      let extra = 0;
+      if (c.cardExpanded) {
+        for (const n of nodesOf) {
+          const sc = n.detail?.subCard;
+          if (sc) extra += 46 + sc.items.length * 34 + 12;
+        }
+        if (c.loopNote) extra += 32; // BEV-294：chain 卡末尾回环说明一行
+      }
+      return { w: base.w, h: base.h + extra };
+    }
+    return { w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h };
+  }, [clusterById, foldedNodes]);
+
+  // BEV-295：群岛模式的折叠状态——折叠态子簇（胶囊）不展开其后代子树，逐层下钻。
+  // 顶层簇不进 collapsedClusters（折叠只影响卡体，不隐藏子簇胶囊）。
+  const islandCollapse = useMemo<CollapseState>(() => ({
+    topicCollapsed: false,
+    collapsedSources: new Set(),
+    collapsedClusters: new Set(
+      clusters.filter(c => c.parentClusterId != null && !c.cardExpanded).map(c => c.id),
+    ),
+  }), [clusters]);
+  const islandLayout = useMemo(
+    () => (islandMode && !inFocus
+      ? buildIslandLayout(islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf)
+      : null),
+    [islandMode, inFocus, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf],
+  );
+  // 岛 → 顶层主题簇数（角标用）
+  const topCountByIsland = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const [iid, cs] of clustersByIsland.map) m.set(iid, cs.filter(c => c.parentClusterId == null).length);
+    return m;
+  }, [clustersByIsland.map]);
+
+  const islandById = useMemo(() => new Map(islands.map(i => [i.id, i])), [islands]);
+
+  const handleSaveIslandTitle = useCallback((islandId: string, title: string) => {
+    void updateIslandTitle(islandId, title);
+  }, [updateIslandTitle]);
+
+  // pin 切换：固定取当前布局位置落库（locked=true）；取消固定 → locked=false，下次布局重新参与装箱。
+  const handleTogglePin = useCallback((islandId: string) => {
+    const box = islandLayout?.islands.find(b => b.id === islandId);
+    if (!box) return;
+    const pinned = islandById.get(islandId)?.positionLocked ?? false;
+    void updateIslandPosition(islandId, box.x, box.y, !pinned);
+  }, [islandLayout, islandById, updateIslandPosition]);
+
+  const handleRegroup = useCallback(async () => {
+    if (regrouping) return;
+    setRegrouping(true);
+    try {
+      await regroupIslands();
+    } catch (e) {
+      console.error('[canvas] 群岛分组失败:', e);
+      toast('群岛分组失败');
+    } finally {
+      setRegrouping(false);
+    }
+  }, [regrouping, regroupIslands]);
+
+  // 引导（BEV-277/T5 后）：进入群岛模式时若画布已有顶层簇却一个岛都没有（老的平铺画布首次进群岛），
+  // 自动批量分组一次把它们装进岛。新提炼的簇已在提炼链按四态落岛，不靠这里——此 effect 只兜底冷启动。
+  useEffect(() => {
+    if (!islandMode || inFocus || regrouping) return;
+    if (islands.length > 0) return;
+    if (!clusters.some(c => c.parentClusterId == null)) return;
+    void handleRegroup();
+  }, [islandMode, inFocus, regrouping, islands.length, clusters, handleRegroup]);
+
+  // 初始落位：把当前装箱出的无重叠位置一次性写给「从未落位」的岛（坐标 0,0 且未 pin）。
+  // 落位后各岛持有确定坐标 → 之后拖一个不再触发其它岛重排。ref 防 StrictMode/异步窗口内重复提交。
+  const islandPlacedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!islandMode) { islandPlacedRef.current.clear(); return; }
+    if (!islandLayout || regrouping) return;
+    for (const b of islandLayout.islands) {
+      if (b.id === UNASSIGNED_ISLAND) continue;
+      const i = islandById.get(b.id);
+      if (!i || i.positionLocked) continue;
+      if (i.positionX !== 0 || i.positionY !== 0) continue; // 已落位
+      if (islandPlacedRef.current.has(b.id)) continue;
+      islandPlacedRef.current.add(b.id);
+      void updateIslandPosition(b.id, b.x + 40, b.y + 40, false); // +40 保证非 (0,0) → 视为已落位
+    }
+  }, [islandMode, islandLayout, regrouping, islandById, updateIslandPosition]);
+
+  return {
+    islandLayout, topCountByIsland, islandById,
+    handleSaveIslandTitle, handleTogglePin, handleRegroup, regrouping,
+  };
+}
