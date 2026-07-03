@@ -1,0 +1,134 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { loadHistory, clearConversation, type AIChatMessage, type BookContext } from '@/services/aiChatService';
+import { useCanvasStore } from '@/stores/canvasStore';
+import type { Book } from '@/types/book';
+import type { CanvasScope } from '@/services/canvasService';
+import type { Anchor } from './types';
+import { useChatScroll } from './hooks/useChatScroll';
+import { useChatStream } from './hooks/useChatStream';
+import { useCanvasExtract } from './hooks/useCanvasExtract';
+
+/**
+ * ChatPanel 容器编排 hook（对齐 #407 ReaderPage 拆分约定）。
+ * 持有跨域共享 state/ref（messages/followAnchor/两个消息 ref/runSummarizeRef），
+ * 组合 useCanvasExtract → useChatStream → useChatScroll（用 stickRef 打断 stream↔scroll 环），
+ * 收口 clearConversation / handleSend / 挂载与镜头 effect，返回视图所需 VM。
+ */
+export function useChatPanel(props: {
+  initialContext: string | null;
+  book: Book;
+  currentChapter: string;
+  canvasScope?: CanvasScope;
+}) {
+  const { initialContext, book, currentChapter, canvasScope } = props;
+
+  // ── 跨域共享 state / ref ──
+  const [messages, setMessages] = useState<AIChatMessage[]>([]);
+  // 取「前一条提问」等用：避免 useCallback 闭包拿到旧 messages
+  const messagesRef = useRef<AIChatMessage[]>([]);
+  messagesRef.current = messages;
+  // S5 BEV-132：当前追问锚点（来自画布节点「深入追问」）；发送后绑定到对应回答消息上（仅内存）
+  const [followAnchor, setFollowAnchor] = useState<Anchor | null>(null);
+  const anchorByMessageRef = useRef<Map<string, Anchor>>(new Map());
+  // BEV-285 阶段4：runSummarize 的 ref，供 sendChat 回调稳定引用（避免 TDZ / 依赖环）
+  const runSummarizeRef = useRef<((m: 'since_last' | 'all') => Promise<{ count: number; titles: string[] }>) | null>(null);
+  // 打断 stream↔scroll 环：sendChat 需要 stickToBottomNow，而它来自后调用的 useChatScroll
+  const stickRef = useRef<() => void>(() => {});
+  // BEV-141：删除本次对话的二次确认弹窗
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+
+  const bookCtx = useMemo<BookContext>(() => ({
+    bookId: book.id,
+    title: book.title,
+    author: book.author ?? '',
+    currentChapter,
+  }), [book.id, book.title, book.author, currentChapter]);
+
+  const loadCanvas = useCanvasStore(s => s.loadCanvas);
+  const loadScope = useCanvasStore(s => s.loadScope);
+  const pendingFollowup = useCanvasStore(s => s.pendingFollowup);
+  const consumeFollowup = useCanvasStore(s => s.consumeFollowup);
+
+  // ── 组合域 hook：extract → stream → scroll ──
+  const extract = useCanvasExtract({ book, bookCtx, canvasScope, messagesRef, anchorByMessageRef, runSummarizeRef });
+
+  const stream = useChatStream({
+    initialContext, book, bookCtx,
+    followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, runSummarizeRef,
+    stickToBottomNow: () => stickRef.current(),
+  });
+
+  const scroll = useChatScroll({
+    messages,
+    isLoading: stream.isLoading,
+    isSearching: stream.isSearching,
+    landingMessageId: extract.landingMessageId,
+  });
+  stickRef.current = scroll.stickToBottomNow;
+
+  // ── 挂载 / 镜头 effect ──
+  // 挂载时从 SQLite 加载历史
+  useEffect(() => {
+    loadHistory(book.id).then(setMessages);
+  }, [book.id]);
+
+  // 载入画布数据（提炼后入库的簇）。BEV-190：主壳传入 project 镜头时载项目范围，不劫持回 book
+  useEffect(() => {
+    if (canvasScope) void loadScope(canvasScope);
+    else loadCanvas(book.id);
+  }, [book.id, canvasScope, loadCanvas, loadScope]);
+
+  // S5 BEV-132：响应画布节点「深入追问」→ 设为当前锚点（ChatInput 据此显示 chip 并聚焦）
+  useEffect(() => {
+    if (!pendingFollowup) return;
+    setFollowAnchor(pendingFollowup);
+    consumeFollowup();
+  }, [pendingFollowup, consumeFollowup]);
+
+  // ── 跨域编排 ──
+  // BEV-141：删除本次对话记录与记忆（确认后执行）；删库失败则不清 UI，避免重载后又出现
+  const handleClearConversation = useCallback(async () => {
+    setShowClearConfirm(false);
+    try {
+      await clearConversation(book.id);
+    } catch (e) {
+      console.error('[ChatPanel] 删除对话失败:', e);
+      return;
+    }
+    setMessages([]);
+    extract.resetForClear();
+    setFollowAnchor(null);
+  }, [book.id, extract]);
+
+  const handleSend = useCallback((text: string) => {
+    void extract.detectTopicShift(text);
+    stream.sendChat(text);
+  }, [stream, extract]);
+
+  const hasMessages = messages.length > 0;
+  // 流式占位：AI 回复在收到首个 token 前 content 为空。此时只显示 LoadingBubble，不渲染空气泡。
+  const lastMsg = messages[messages.length - 1];
+  const awaitingFirstToken = stream.isLoading && lastMsg?.role === 'assistant' && lastMsg.content === '';
+
+  return {
+    // 数据 / 派生
+    messages, hasMessages, awaitingFirstToken,
+    isLoading: stream.isLoading, isSearching: stream.isSearching,
+    anchorByMessageRef, followAnchor, setFollowAnchor,
+    // 发送
+    contextText: stream.contextText, handleRemoveContext: stream.handleRemoveContext, handleSend,
+    // 滚动
+    scrollRef: scroll.scrollRef, showJumpToBottom: scroll.showJumpToBottom, showTopFade: scroll.showTopFade,
+    handleScroll: scroll.handleScroll, jumpToBottom: scroll.jumpToBottom,
+    // 落卡 / 总结 / 撤销
+    landingMessageId: extract.landingMessageId, landingProgress: extract.landingProgress,
+    extractUndo: extract.extractUndo, extractedIds: extract.extractedIds, extractNotice: extract.extractNotice,
+    requestExtract: extract.requestExtract, handleUndoExtract: extract.handleUndoExtract,
+    summarizing: extract.summarizing, handleSummarize: extract.handleSummarize,
+    suggestSummary: extract.suggestSummary, setSuggestSummary: extract.setSuggestSummary,
+    pendingReextract: extract.pendingReextract, setPendingReextract: extract.setPendingReextract,
+    handleConfirmReextract: extract.handleConfirmReextract,
+    // 弹窗
+    showClearConfirm, setShowClearConfirm, handleClearConversation,
+  };
+}

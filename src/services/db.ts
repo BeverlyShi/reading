@@ -918,7 +918,7 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
     // v30: 书/主题节点分离·数据地基（BEV-228 / 子任务① BEV-229）。让「概念节点属于书」坐实。
     //  现状：项目镜头下 AI 提炼的概念簇/节点锚 project、只用 cluster.source_book_id 记来源 → 节点归主题、不归书，
     //  移动书留孤儿、单书视图只能靠打光。本迁移把「单一来源」的提炼簇/节点/簇内边从 project 锚改回 book 锚，
-    //  并新增书粒度「并入」表；坐标从 project 范围搬到 book 范围。配套写路径改为提炼恒锚来源书（见 ChatPanel/landGraph）。
+    //  并新增书粒度「并入」表；坐标从 project 范围搬到 book 范围。配套写路径改为提炼恒锚来源书（见 ChatPanel/landing.ts landGraph）。
     //  判定与边界（已在真机库 dry-run 核对，15 簇 / 47 节点 / 32 边迁移，5 框选节点 + 7 书卡 + 0 归纳保持 project）：
     //   - 待迁移簇 = project 锚 + source_book_id 指向「仍存在的书」；source_book_id 为空（用户框选自建簇）/ 源书已删 → 不迁。
     //   - 待迁移节点 = node_type='concept' 且属于待迁移簇；content 书卡 / synthesis 归纳节点 / 框选簇成员 → 保持 project。

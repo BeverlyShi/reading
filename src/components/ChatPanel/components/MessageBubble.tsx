@@ -1,0 +1,248 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Sparkles, RotateCcw, Undo2 } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import rehypeRaw from 'rehype-raw';
+import rehypeSanitize from 'rehype-sanitize';
+import { cn } from '@/lib/utils';
+import type { AIChatMessage, Citation } from '@/services/aiChatService';
+import type { ExtractProgress } from '@/services/canvasExtractService';
+import { isMessageExtracted } from '@/services/canvasService';
+import { injectCitationMarkers, CITATION_SANITIZE_SCHEMA } from '../chatUtils';
+import type { Anchor } from '../types';
+import { CitationList } from './CitationList';
+
+/* ── Message bubble ── */
+
+export function MessageBubble({
+  message, anchor, onExtract, landing, landingProgress, busy, justExtracted, canUndo, onUndo, notice, onJumpToCitation,
+}: {
+  message: AIChatMessage;
+  /** 该回答绑定的追问锚点（来自画布节点「深入追问」）；带锚点 → 提炼时自动连锚点边 */
+  anchor?: Anchor;
+  onExtract: (message: AIChatMessage) => void;
+  /** BEV-174：该回答正在提炼落地中（状态行显示实时进度） */
+  landing: boolean;
+  /** BEV-174：落地进度（主题 / 已识别概念名）；仅本回答 landing 时非空 */
+  landingProgress: ExtractProgress | null;
+  /** BEV-174：有任一回答正在提炼落地（其它回答的提炼/重提/撤销按钮置灰） */
+  busy: boolean;
+  /** 本轮已提炼到画布 */
+  justExtracted: boolean;
+  /** BEV-174：该回答是最近一次提炼、且撤销令牌仍有效 → 显示「撤销此次」 */
+  canUndo: boolean;
+  /** 撤销此次（净删本次落地的新簇，必要时复原被覆盖的旧簇） */
+  onUndo: () => void;
+  /** 提炼提示（无结构 / 失败），仅来源回答展示 */
+  notice: string | null;
+  /** BEV-155：点击引用角标 / 来源项 → 跳转原文片段 */
+  onJumpToCitation?: (citation: Citation) => void;
+}) {
+  const isUser = message.role === 'user';
+  const truncate = (t: string, max = 50) => t.length > max ? t.slice(0, max) + '...' : t;
+
+  // BEV-155：引用归因（仅 assistant）。citations 为空 → 不渲染任何引用 UI。
+  const citations = message.citations;
+  const citeByNo = useMemo(
+    () => new Map((citations ?? []).map(c => [c.no, c])),
+    [citations],
+  );
+
+  // 分离引用前缀和正文
+  const [quoteText, bodyText] = (() => {
+    if (isUser && message.content.startsWith('[引用] ')) {
+      const nl = message.content.indexOf('\n\n');
+      if (nl !== -1) {
+        return [message.content.slice(5, nl), message.content.slice(nl + 2)];
+      }
+    }
+    return [null, message.content];
+  })();
+
+  // 历史提炼状态：该消息此前是否已入库（挂载时查一次）
+  const [historyExtracted, setHistoryExtracted] = useState(false);
+  useEffect(() => {
+    if (isUser) return;
+    let alive = true;
+    isMessageExtracted(message.id).then(done => { if (alive) setHistoryExtracted(done); });
+    return () => { alive = false; };
+  }, [isUser, message.id]);
+
+  const extracted = justExtracted || historyExtracted;
+  const canShowButton = !isUser && bodyText.trim().length > 0;
+
+  return (
+    <div
+      data-message-id={message.id}
+      className={cn(
+        'group flex flex-col min-w-0',
+        isUser ? 'self-end items-end max-w-[88%]' : 'self-stretch items-start',
+      )}
+    >
+      <div
+        className={cn(
+          'text-sm leading-relaxed',
+          isUser
+            // 方案1 静默文档流：去蓝色气泡，提问改为右侧一条细竖线轻轻收住（relative 容纳竖线）
+            ? 'relative pr-3.5 text-foreground/80'
+            : 'w-full text-foreground',
+        )}
+      >
+        {isUser && (
+          <span
+            aria-hidden
+            className="absolute right-0 top-[2px] bottom-[2px] w-[2px] rounded-full bg-[var(--canvas-accent)] opacity-50"
+          />
+        )}
+        {quoteText && (
+          <div className="mb-1 text-[11px] text-muted-foreground truncate max-w-[240px] bg-background/50 rounded-md px-2 py-0.5 border border-border/50">
+            {truncate(quoteText)}
+          </div>
+        )}
+        {isUser ? (
+          <span className="whitespace-pre-wrap">{bodyText}</span>
+        ) : (
+          <div className="prose prose-sm prose-neutral dark:prose-invert max-w-none
+                          [&>p]:my-1 [&>ul]:my-1 [&>ol]:my-1 [&>ul]:pl-4 [&>ol]:pl-4
+                          [&>p:first-child]:mt-0 [&>p:last-child]:mb-0
+                          [&>h2]:mt-4 [&>h2]:mb-1.5 [&>h3]:mt-4 [&>h3]:mb-1.5 [&>h4]:mt-3 [&>h4]:mb-1">
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              // rehypeRaw 解析模型输出的原始 HTML（如表格单元格里的 <br>、引用角标 <sup>）；
+              // rehypeSanitize 紧随其后做安全白名单消毒（自定义 schema 放行 sup[data-cite]）
+              rehypePlugins={[rehypeRaw, [rehypeSanitize, CITATION_SANITIZE_SCHEMA]]}
+              components={{
+                code: ({ children }) => (
+                  <code className="bg-background/70 rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
+                ),
+                // BEV-238：围栏代码块（```）改浅色等宽块——not-prose 脱离 prose 默认近黑底，
+                // 配浅底+细描边+横向滚动，与浅色「静默文档流」面板一致（模型常用代码块画 ASCII 图）。
+                // [&_code] 清掉嵌套 code 的底色/内边距，避免与上面 code 覆盖叠成双重底。
+                pre: ({ children }) => (
+                  <pre className="not-prose my-2 overflow-x-auto rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-[11.5px] leading-relaxed text-foreground/85 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
+                    {children}
+                  </pre>
+                ),
+                // BEV-155：原文引用角标。data-cite 携带展示序号 no；可点则跳转，无 cfi 时仅展示
+                sup: ({ node, children }) => {
+                  const raw = (node?.properties as { dataCite?: unknown } | undefined)?.dataCite;
+                  const n = raw == null ? NaN : Number(raw);
+                  const cite = Number.isNaN(n) ? undefined : citeByNo.get(n);
+                  if (!cite) return <sup>{children}</sup>;
+                  const jumpable = !!cite.jumpCfi && !!onJumpToCitation;
+                  return (
+                    <sup
+                      onClick={jumpable ? () => onJumpToCitation!(cite) : undefined}
+                      title={jumpable ? '跳转到原文' : undefined}
+                      className={cn(
+                        'mx-0.5 inline-flex items-center justify-center min-w-[16px] h-[16px] px-1',
+                        'rounded text-[10px] font-semibold align-super leading-none',
+                        jumpable
+                          ? 'cursor-pointer bg-[var(--canvas-accent-tint)] text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/15 transition-colors'
+                          : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      {children}
+                    </sup>
+                  );
+                },
+                // 分隔不画线：把 --- 渲染成一段加大的留白，靠间距 + 标题层级组织结构
+                hr: () => <div aria-hidden className="h-3" />,
+                // 表格：用 not-prose 接管样式 —— 圆角描边容器、表头浅底、发丝线分隔、超宽横向滚动
+                table: ({ children }) => (
+                  <div className="not-prose my-2 overflow-hidden rounded-lg border border-border/70">
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-[12.5px]">{children}</table>
+                    </div>
+                  </div>
+                ),
+                thead: ({ children }) => (
+                  <thead className="bg-foreground/[0.04]">{children}</thead>
+                ),
+                th: ({ children }) => (
+                  <th className="text-left font-semibold text-foreground px-3 py-2 border-b border-border whitespace-nowrap">{children}</th>
+                ),
+                td: ({ children }) => (
+                  <td className="px-3 py-2 border-b border-border/50 align-top">{children}</td>
+                ),
+              }}
+            >
+              {injectCitationMarkers(bodyText, citations)}
+            </ReactMarkdown>
+
+            {/* BEV-155：底部原文来源列表（仅基于原文的回答） */}
+            {citations && citations.length > 0 && (
+              <CitationList citations={citations} onJump={onJumpToCitation} />
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 提炼入口 / 状态行（仅 AI 消息） */}
+      {canShowButton && (
+        <div className="flex justify-end mt-0.5 min-h-[18px]">
+          {landing ? (
+            // BEV-174：提炼落地中——直接在状态行给实时进度（主题先出、概念逐个冒出），不再先出缩略草图
+            <span className="inline-flex items-center gap-1.5 text-[12px] text-primary min-w-0 max-w-full">
+              <Sparkles className="h-3 w-3 animate-pulse shrink-0" />
+              <span className="truncate">
+                {landingProgress?.title ? `正在提炼 · ${landingProgress.title}` : '正在提炼…'}
+                {landingProgress && landingProgress.labels.length > 0 && ` · 已识别 ${landingProgress.labels.length} 概念`}
+              </span>
+            </span>
+          ) : extracted ? (
+            <span className="inline-flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground/60">
+                <Sparkles className="h-3 w-3" />
+                已提炼到画布
+              </span>
+              {/* BEV-174：撤销此次——落地后常显（非 hover），一键净删本次新增 */}
+              {canUndo && (
+                <button
+                  type="button"
+                  onClick={onUndo}
+                  disabled={busy}
+                  title="撤销此次提炼，从画布移除本次新增"
+                  className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-destructive transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  <Undo2 className="h-3 w-3" />
+                  撤销此次
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onExtract(message)}
+                disabled={busy}
+                title={busy ? '请等当前提炼完成' : '重新提炼，覆盖画布上已提取的内容'}
+                className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-30 disabled:cursor-not-allowed"
+              >
+                <RotateCcw className="h-3 w-3" />
+                重新提炼
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onExtract(message)}
+              disabled={busy}
+              title={busy ? '请等当前提炼完成' : undefined}
+              className={cn(
+                'inline-flex items-center gap-1 text-[12px] transition-opacity opacity-0 group-hover:opacity-100',
+                'disabled:opacity-30 disabled:cursor-not-allowed',
+                anchor ? 'text-anchor hover:brightness-110' : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Sparkles className="h-3 w-3" />
+              {anchor ? `提炼到画布 · 连到「${anchor.label}」` : '提炼到画布'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 提示（无结构 / 提炼失败） */}
+      {notice && (
+        <div className="text-[11px] text-destructive/80 mt-0.5 text-right">{notice}</div>
+      )}
+    </div>
+  );
+}

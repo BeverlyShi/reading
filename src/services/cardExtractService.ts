@@ -7,7 +7,7 @@
  * contrast/metric/unit 是叶子、不能成卡，只出现在板块内。
  * 旧 drill 下钻已随 PR1 溯源简化退役，本契约不再有 drill 字段。
  *
- * 落库映射（见 ChatPanel.landCard，表结构不变、零迁移）：
+ * 落库映射（见 ChatPanel/landing.ts landCard，表结构不变、零迁移）：
  *   topic → cluster.title；headline → cluster.headline；整卡 layout → cluster.archetype；
  *   整卡 loop → cluster.loopNote；顶层 children → 卡的 items（每板块一个 node，label=text）；
  *   板块的 layout/children → node.detail.subCard（孙级 → subCard.items[].children）；edges 恒为空。
