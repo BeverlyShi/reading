@@ -28,7 +28,6 @@ import {
   useReactFlow,
   type Node,
   type Edge,
-  type NodeTypes,
   type NodeMouseHandler,
   type EdgeMouseHandler,
   type OnNodeDrag,
@@ -45,79 +44,31 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Trash2, Plus, Minus, Maximize, BoxSelect, Loader2, Shuffle } from 'lucide-react';
-import { CanvasNodeComp, type CanvasRFNode } from './CanvasNode';
-import { ClusterGroupNodeComp } from './ClusterGroupNode';
-import { ConclusionCardNodeComp, estimateCardSize, type ConclusionCardData } from './ConclusionCardNode';
+import { type CanvasRFNode } from './CanvasNode';
+import { estimateCardSize, type ConclusionCardData } from './ConclusionCardNode';
 import { SubtopicDetailPanel, collapseAllExceptPath } from './SubtopicDetailPanel';
-import { ClusterTitleNodeComp } from './HierarchyNodes';
-import { IslandRegionNodeComp } from './IslandRegionNode';
 import {
   buildClusterForest, sourceKeyOf, topAncestorId, findForestNode,
-  SYNTHESIS_SOURCE, cluNodeId, TREE_SIZE, type CollapseState,
+  cluNodeId, TREE_SIZE, type CollapseState,
 } from './canvasTree';
-import { foldMergeGroups, redirectEdgesToPrimary } from './canvasMergeView';
-import { PendingClusterBoxComp } from './PendingClusterBox';
+import { redirectEdgesToPrimary } from './canvasMergeView';
 import { useBookStore } from '@/stores/bookStore';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import { RelationPicker } from './RelationPicker';
 import {
   computeClusterBox, estimateCollapsedSize, staggerPosition, computeAutoPlacement,
-  CLUSTER_PADDING, facingSide, type ClusterBox, type HandleSide,
+  CLUSTER_PADDING, facingSide, type ClusterBox,
 } from './canvasLayout';
 import { buildIslandLayout, type IslandInput } from './canvasIslands';
-import { REL_LABEL_CN, getClusterMergeImpact, getNodeSources, getScopeTitle, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type NodeSubCard, type RelationshipType } from '@/services/canvasService';
-import type { Citation } from '@/services/aiChatService';
-import { findTranscriptMsByQuote } from '@/services/transcriptReadService';
+import { REL_LABEL_CN, getScopeTitle, type CanvasCluster, type CanvasNode, type CanvasScope, type NodeDetail, type NodeSubCard, type RelationshipType } from '@/services/canvasService';
 import { inferCrossClusterRelation } from '@/services/canvasRelationService';
-import { getCanvasSkipDeleteConfirm, saveCanvasSkipDeleteConfirm } from '@/services/bookService';
-
-const NODE_TYPES: NodeTypes = {
-  clusterGroup: ClusterGroupNodeComp as NodeTypes[string],
-  canvasNode: CanvasNodeComp as NodeTypes[string],
-  conclusionCard: ConclusionCardNodeComp as NodeTypes[string],
-  pendingClusterBox: PendingClusterBoxComp as NodeTypes[string],
-  // BEV-260 簇标题 pill（钻入聚焦的直接子簇入口）
-  clusterTitleNode: ClusterTitleNodeComp as NodeTypes[string],
-  // BEV-274 群岛软轮廓区
-  islandRegion: IslandRegionNodeComp as NodeTypes[string],
-};
-
-/** 合成「未分组」岛的 id（容纳尚未分到任何岛的顶层主题簇，保证 islandMode 下不丢簇） */
-const UNASSIGNED_ISLAND = '__unassigned__';
-
-// BEV-213：连线翻边判定。facingSide / HandleSide 提到 canvasLayout 共享（画布与提炼共用）。
-const OPPOSITE: Record<HandleSide, HandleSide> = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
-// 翻边判定（BEV-213）：仅当锚点贴在「正背面」（线必穿卡）才翻到朝向边；
-// 垂直相邻的边保留用户选择；老边/未锚定（null）不干预（RF 默认就近已不穿卡）。
-function reanchor(stored: string | null, facing: HandleSide): string | null {
-  if (!stored) return stored;
-  return stored === OPPOSITE[facing] ? facing : stored;
-}
-
-interface CuratePicks { nodeIds: string[]; clusterIds: string[] }
-
-interface ConversationCanvasProps {
-  /** book 镜头：单书画布（现状）。与 scope 二选一。 */
-  bookId?: string;
-  /** 通用范围（BEV-176 / B-2）：book 镜头或 project 镜头（项目全景）。优先于 bookId。 */
-  scope?: CanvasScope;
-  /**
-   * 框选加入态（BEV-160 / D · AC1）：传入即进入「策展选择」只读模式——
-   * 左键拖拽框选节点/簇（中键/右键平移），底部确认「加入研究画布」。不可编辑/连线/删除。
-   */
-  curate?: {
-    bookTitle: string;
-    onConfirm: (picks: CuratePicks) => void;
-    onCancel: () => void;
-  };
-  /** BEV-160 就近直达（AC2 ①）：全景里 book 锚领地「阅读这本」→ 切到来源书阅读。 */
-  /** seekMs（BEV-250）：转写来源「看原文」时携带时间码（毫秒），父层据此把转写阅读器跳到这一刻。 */
-  onReadSource?: (bookId: string, seekMs?: number) => void;
-  /** BEV-211：左侧阅读面板当前占用宽度（px，关=0）。变化时画布按容器宽度反向平移视口，把内容钉在原地（翻书不晃）。 */
-  readingPanelWidth?: number;
-  /** BEV-249 聚焦 dim：只看某本书时，其他书的节点/簇/连线变暗（位置不动）。null = 看全部。 */
-  focusBookId?: string | null;
-}
+import { NODE_TYPES, UNASSIGNED_ISLAND, reanchor } from './constants';
+import type { ConversationCanvasProps, CuratePicks } from './types';
+import { useCanvasData } from './hooks/useCanvasData';
+import { useFocusCluster } from './hooks/useFocusCluster';
+import { useCanvasKeyboard } from './hooks/useCanvasKeyboard';
+import { useSourceNavigation } from './hooks/useSourceNavigation';
+import { useDeleteCluster } from './hooks/useDeleteCluster';
 
 function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null }: ConversationCanvasProps) {
   const curateMode = !!curate;
@@ -141,7 +92,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const setClusterExpanded = useCanvasStore(s => s.setClusterExpanded);
   const formCluster = useCanvasStore(s => s.formCluster);
   const updateNodePosition = useCanvasStore(s => s.updateNodePosition);
-  const removeCluster = useCanvasStore(s => s.removeCluster);
   const addEdge = useCanvasStore(s => s.addEdge);
   const removeEdge = useCanvasStore(s => s.removeEdge);
   const updateEdgeRelation = useCanvasStore(s => s.updateEdgeRelation);
@@ -149,16 +99,12 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   const addNode = useCanvasStore(s => s.addNode);
   const updateNodeContent = useCanvasStore(s => s.updateNodeContent);
   const removeNode = useCanvasStore(s => s.removeNode);
-  const mergeDups = useCanvasStore(s => s.mergeDups);
   const unmergeMember = useCanvasStore(s => s.unmergeMember);
   const setMergePrimary = useCanvasStore(s => s.setMergePrimary);
   const pendingFocus = useCanvasStore(s => s.pendingFocusClusterId);
   const consumeFocus = useCanvasStore(s => s.consumeFocus);
   // BEV-174：刚提炼落地的新簇 id（持续「新」标 + 虚线发光框，由 store 在用户编辑/撤销/切书时清）
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
-  const requestScrollToMessage = useCanvasStore(s => s.requestScrollToMessage);
-  const requestCitationJump = useCanvasStore(s => s.requestCitationJump);
-  const requestFollowup = useCanvasStore(s => s.requestFollowup);
   const dedupRunning = useCanvasStore(s => s.dedupRunning);
   const { fitView, zoomIn, zoomOut, screenToFlowPosition, setCenter, getNode, getInternalNode, getViewport, setViewport } = useReactFlow();
 
@@ -175,14 +121,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     [scope],
   );
 
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
-  // BEV-222「整理重复」：项目镜头手动回扫去重的进行态（防重入 + 按钮文案）
-  // BEV-205：删本批次后会「降级保留」的跨批次合并卡标题（删前算好，供确认弹窗提示）
-  const [pendingDeleteImpact, setPendingDeleteImpact] = useState<string[]>([]);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  // BEV-144：删除簇「以后不再提示」——弹窗内勾选态 + 已持久化的全局跳过偏好
-  const [dontAskAgain, setDontAskAgain] = useState(false);
-  const [skipDeleteConfirm, setSkipDeleteConfirm] = useState(false);
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
   // BEV-153：选中的节点 id（驱动选中环 + 快捷键删除）
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -256,10 +194,8 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     });
   }, []);
 
-  // BEV-260 钻入式聚焦（纯前端、不落库——MVP）。
-  //  focusClusterId = null → 概览：主题 → 多级簇，全是干净 pill，不渲大框、不画跨簇连线。
-  //  focusClusterId = 某簇 → 聚焦：只显示该簇大框 + 其直接子簇 pill + 面包屑，跨簇连线按需。
-  const [focusClusterId, setFocusClusterId] = useState<string | null>(null);
+  // BEV-260 钻入式聚焦（focusClusterId / inFocus / handleExitFocus / focusLayout）见 useFocusCluster，
+  // 因 focusLayout 依赖 clusterBoxes，hook 在 clusterBoxes 之后调用。
   // BEV-295：群岛是唯一布局（旧四向树已删）。islandMode 恒真，保留常量供岛渲染分支沿用。
   const islandMode = true;
   const [regrouping, setRegrouping] = useState(false);
@@ -272,9 +208,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   // 面板改宽期间不做 fitView 重排，改为按容器宽度变化量反向平移视口，把内容钉在固定右缘（Agent 侧）。
   const prevContainerWidthRef = useRef(0);
   const panelResizingRef = useRef(false);
-  // 跳过偏好同步进 ref：让 requestDeleteCluster 身份稳定，不随偏好变动重建（否则 rfNodes 里的删除回调会变陈旧）
-  const skipDeleteConfirmRef = useRef(false);
-  skipDeleteConfirmRef.current = skipDeleteConfirm;
   // 是否已对本书做过首帧自动适配——只在数据首次就绪时 fit 一次，之后用户建点/编辑不再抢镜头
   const didInitialFitRef = useRef(false);
 
@@ -284,57 +217,18 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     loadScope(scope);
   }, [scope, loadScope]);
 
-  // BEV-144：载入「以后不再提示」偏好——勾选过则后续删除簇直接执行
-  useEffect(() => {
-    getCanvasSkipDeleteConfirm().then(setSkipDeleteConfirm).catch(() => {});
-  }, []);
+  // 删簇二次确认状态机 + 跳过偏好（requestDeleteCluster / handleConfirmDelete / pending*）见 useDeleteCluster
+  const {
+    pendingDeleteId, setPendingDeleteId,
+    pendingDeleteImpact, setPendingDeleteImpact,
+    deleteError, setDeleteError,
+    dontAskAgain, setDontAskAgain,
+    requestDeleteCluster, handleConfirmDelete,
+    pendingCluster, pendingNodeCount,
+  } = useDeleteCluster(setSelectedClusterId);
 
-  // 删除簇统一入口：勾选过「不再提示」→ 直接删（失败用 toast 兜底，无弹窗承载错误）；否则走二次确认弹窗
-  const requestDeleteCluster = useCallback((id: string) => {
-    if (skipDeleteConfirmRef.current) {
-      // 直接删：先算「降级保留」影响，删完用 toast 告知（BEV-205）
-      void (async () => {
-        const impact = await getClusterMergeImpact(id).catch(() => ({ survivingLabels: [] as string[] }));
-        try {
-          await removeCluster(id);
-          setSelectedClusterId(prev => (prev === id ? null : prev));
-          const labels = impact.survivingLabels;
-          if (labels.length > 0) {
-            toast(`已保留 ${labels.length} 张跨批次合并卡（「${labels[0]}」${labels.length > 1 ? ' 等' : ''}只移除了本批这份）`);
-          }
-        } catch (err) {
-          console.error('[canvas] 删除图块失败:', err);
-          toast(`删除失败：${err instanceof Error ? err.message : String(err)}`);
-        }
-      })();
-    } else {
-      // 走确认弹窗：删前算好影响，在弹窗里提示「会降级保留哪几张」（BEV-205）
-      setPendingDeleteImpact([]);
-      void getClusterMergeImpact(id).then(i => setPendingDeleteImpact(i.survivingLabels)).catch(() => {});
-      setPendingDeleteId(id);
-    }
-  }, [removeCluster]);
-
-  // nodeId → 节点 / clusterId → 簇（点击分流、展开、跳转溯源共用）
-  const nodeById = useMemo(() => {
-    const m = new Map<string, CanvasNode>();
-    for (const n of nodes) m.set(n.id, n);
-    return m;
-  }, [nodes]);
-  const clusterById = useMemo(() => {
-    const m = new Map<string, CanvasCluster>();
-    for (const c of clusters) m.set(c.id, c);
-    return m;
-  }, [clusters]);
-
-  // BEV-204：渲染前折叠合并组——合并组只渲主卡（带 ×N / 来源列表 / 融合积木），副卡隐去。
-  // 下游所有「按 nodes 渲染」改用 foldedNodes；nodeById 仍用全量 nodes（点击/查找需含被折叠的副卡）。
-  // BEV-221：bookId→书名，喂合并卡来源标签显「来自《书名》」（书名取自已加载的 allBooks）
-  const bookTitleById = useMemo(() => new Map(allBooks.map(b => [b.id, b.title])), [allBooks]);
-  const { renderNodes: foldedNodes, metaByPrimary, primaryByMember } = useMemo(
-    () => foldMergeGroups(nodes, clusters, new Map(Object.entries(mergeDups)), bookTitleById),
-    [nodes, clusters, mergeDups, bookTitleById],
-  );
+  // 画布派生数据表：nodeById/clusterById、BEV-204 合并折叠视图、BEV-260 来源调色板 + 聚焦降透明。见 useCanvasData。
+  const { nodeById, clusterById, foldedNodes, metaByPrimary, primaryByMember, sourceColor, dimOpacity } = useCanvasData(focusBookId);
 
   // BEV-251：镜头标题（主题根节点名）。project→项目名；book→该书主题名/书名。scope 变化时取一次。
   const [scopeTitle, setScopeTitle] = useState('');
@@ -351,72 +245,10 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     });
   }, []);
 
-  // BEV-260：收起一个展开的簇（簇框头部箭头）→ 回到标题 pill
-  // BEV-260：聚焦态簇框头部箭头 = 退出到父簇（无父则回概览）
-  const handleExitFocus = useCallback((cid: string) => {
-    setFocusClusterId(clusterById.get(cid)?.parentClusterId ?? null);
-  }, [clusterById]);
 
-  // S3：富节点「来自对话」→ 经共享信号请求左栏对话滚动定位到簇来源消息（决策 E）
-  const handleJumpToSource = useCallback((nodeId: string) => {
-    const node = nodeById.get(nodeId);
-    if (!node?.clusterId) return;
-    const sourceMessageId = clusterById.get(node.clusterId)?.sourceMessageId;
-    if (sourceMessageId) requestScrollToMessage(sourceMessageId);
-  }, [nodeById, clusterById, requestScrollToMessage]);
-
-  // S5 BEV-132：从节点「深入追问」→ 携带锚点 id + label 发信号给左栏对话（ChatPanel 接入锚点态）
-  const handleAskFollowup = useCallback((nodeId: string) => {
-    const node = nodeById.get(nodeId);
-    if (!node) return;
-    requestFollowup(nodeId, node.label);
-  }, [nodeById, requestFollowup]);
-
-  // BEV-248：节点「看原文」→ 进原书这一处。有捕获的来源（引文+CFI，BEV-244）→ 召回阅读面板 + 精确跳转高亮；
-  // 无来源（旧节点）→ 退回打开来源书（book/章级）。来源书取节点锚书，缺则取所属簇的来源书。
-  const handleReadOrigin = useCallback(async (nodeId: string) => {
-    const node = nodeById.get(nodeId);
-    if (!node) return;
-    const sources = await getNodeSources(nodeId).catch(() => []);
-    const src = sources.find(s => s.cfi) ?? sources[0];
-    const clusterBook = node.clusterId ? clusterById.get(node.clusterId)?.sourceBookId ?? null : null;
-    const bookId = src?.bookId ?? node.bookId ?? clusterBook;
-    if (!bookId) { toast('这个节点没有可追溯的原文出处'); return; }
-    // BEV-250：转写来源用时间码哨兵 t:<ms> 定位（无 CFI）——交给父层把转写阅读器跳到这一刻。
-    const tc = /^t:(\d+)/.exec(src?.cfi ?? '');
-    if (tc) {
-      onReadSource?.(bookId, Number(tc[1]));
-      return;
-    }
-    // BEV-250 兜底：转写来源但来源行没存时间码哨兵（旧 AI 节点 cfi=null）→ 用引文回查 chunk 时间码。
-    const isTranscript = allBooks.find(b => b.id === bookId)?.format === 'transcript';
-    if (isTranscript && src?.quote) {
-      const ms = await findTranscriptMsByQuote(bookId, src.quote).catch(() => null);
-      if (ms != null) {
-        onReadSource?.(bookId, ms);
-        return;
-      }
-    }
-    onReadSource?.(bookId); // 召回左侧阅读面板，切到来源书
-    if (src?.cfi) {
-      const citation: Citation = {
-        no: 0, chunkIndex: 0, quote: src.quote, text: src.quote,
-        jumpCfi: src.cfi, highlightCfis: [src.cfi],
-      };
-      requestCitationJump(citation); // ReaderPage ready 后消费 → displayToCfi + 高亮
-    }
-  }, [nodeById, clusterById, allBooks, onReadSource, requestCitationJump]);
-
-  // BEV-294 / PR1：结论卡卡底「看原文」——卡级出处。取簇内 orderIndex 最小、且非用户手加
-  //（origin ≠ 'user'，手加节点无原文出处，PR6 记账）的要点做跳转锚，
-  // 复用节点级 handleReadOrigin 的完整跳转链路（sources → CFI/时间码 → 召回阅读面板；无来源退回开源书）。
-  const handleCardReadOrigin = useCallback((clusterId: string) => {
-    const st = useCanvasStore.getState();
-    const first = st.nodes
-      .filter(n => n.clusterId === clusterId && n.detail?.origin !== 'user')
-      .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))[0];
-    if (first) void handleReadOrigin(first.id);
-  }, [handleReadOrigin]);
+  // 溯源/看原文/追问回调（handleJumpToSource / handleAskFollowup / handleReadOrigin / handleCardReadOrigin）见 useSourceNavigation
+  const { handleJumpToSource, handleAskFollowup, handleReadOrigin, handleCardReadOrigin } =
+    useSourceNavigation({ nodeById, clusterById, onReadSource });
 
   // ── BEV-294 / PR6：结论卡编辑模式回调（就地改文字 / 子卡覆写 / 插删板块 / 改标题结论）。
   //    origin 记账：用户改 AI 文字 → 'user-edited'；手加 → 'user'（写进 detail_json，零迁移）。──
@@ -496,6 +328,9 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       setSelectedClusterId(null);
       setSelectedCard(null);
     }
+    // 体内全是稳定 setter/ref/静态 store 访问，deps 恒空。setFocusClusterId 来自 useFocusCluster：
+    // 是稳定的 useState setter，但穿过 hook 边界 eslint 无法证明、又因该 hook 在此之后声明无法列入依赖（TDZ）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // 点击边 → 边卡片（清簇/节点选中）
@@ -836,48 +671,12 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     return () => clearTimeout(t);
   }, [autoFocusNodeId]);
 
-  // 选中簇后按 Delete / Backspace → 走统一删除入口（按偏好决定是否弹确认框）
-  useEffect(() => {
-    if (!selectedClusterId) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-      e.preventDefault();
-      requestDeleteCluster(selectedClusterId);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [selectedClusterId, requestDeleteCluster]);
-
-  // BEV-153：选中节点后按 Delete / Backspace → 删节点（输入态不误触）
-  useEffect(() => {
-    if (!selectedNodeId) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-      e.preventDefault();
-      handleDeleteNode();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [selectedNodeId, handleDeleteNode]);
-
-  // BEV-178：框选 ≥2 个游离节点后按 Enter → 直接成簇（替代「成簇」按钮）。
-  // 用 Enter 而非 Delete/Backspace：后者已是删除快捷键，语义反向且易误操作。输入/编辑态不误触。
-  useEffect(() => {
-    if (selectedFreeIds.size < 2) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Enter') return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-      e.preventDefault();
-      handleFormCluster();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [selectedFreeIds, handleFormCluster]);
+  // 画布键盘快捷键（删簇 / 删节点 / Enter 成簇）见 useCanvasKeyboard
+  useCanvasKeyboard({
+    selectedClusterId, requestDeleteCluster,
+    selectedNodeId, handleDeleteNode,
+    selectedFreeIds, handleFormCluster,
+  });
 
   // 每簇的包围盒（含 offsetX/Y），渲染与拖拽落库共用
   const clusterBoxes = useMemo(() => {
@@ -887,6 +686,9 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
     }
     return m;
   }, [clusters, foldedNodes]);
+
+  // BEV-260 钻入式聚焦（focusLayout 依赖 clusterBoxes，故在此之后调用）
+  const { focusClusterId, setFocusClusterId, inFocus, handleExitFocus, focusLayout } = useFocusCluster(clusters, clusterById, clusterBoxes);
 
   // ── BEV-251/260：层级树派生 + tidy tree 布局 ──────
   // 主题 → 多级簇（来源降级为标签，不再是结构层）。
@@ -918,26 +720,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
       : null;
     return { root, readerData };
   }, [detailClusterId, clusters, clusterById, clusterForest, foldedNodes, handleToggleCardExpand, handleAskFollowup, handleCardReadOrigin]);
-  // 来源色（BEV-260：来源已降级为标签）：按来源出现顺序取调色板，用于簇/内容着色与聚焦过滤，不再决定树形。
-  const sourceColorByKey = useMemo(() => {
-    const pal = ['#f59e0b', '#3b82f6', '#8b5cf6', '#10b981', '#ef4444', '#0ea5e9', '#d946ef', '#14b8a6'];
-    const m = new Map<string, string>();
-    let i = 0;
-    for (const c of clusters) {
-      const k = sourceKeyOf(c);
-      if (m.has(k)) continue;
-      m.set(k, k === SYNTHESIS_SOURCE ? '#64748b' : pal[i++ % pal.length]);
-    }
-    return m;
-  }, [clusters]);
-  const sourceColor = useCallback((key: string) => sourceColorByKey.get(key) ?? '#94a3b8', [sourceColorByKey]);
-  // BEV-260 聚焦改过滤（取代收起来源层）：聚焦某书 = 非该来源的簇降透明度，结构不变。
-  const dimOpacity = useCallback(
-    (sourceKey: string) => (focusBookId && sourceKey !== focusBookId ? 0.32 : 1),
-    [focusBookId],
-  );
-  // BEV-260：是否处于「钻入聚焦」态（focusClusterId 指向一个仍存在的簇）
-  const inFocus = focusClusterId != null && clusterById.has(focusClusterId);
   // ── BEV-274 群岛模式：岛 → 该岛全部簇（顶层主题簇 + 后代子簇）+ 布局 ──────────
   // 顶层主题簇带 island_id；子簇随父簇所属岛（不单独落 island_id），故按子树整体归岛。
   const clustersByIsland = useMemo(() => {
@@ -1080,19 +862,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
 
   // BEV-277 / T5：新簇落岛已收进提炼链（ChatPanel.placeCandidateCluster 的四态落地：
   // parallel 进目标岛、independent 开新岛），不再需要这里的词面吸附 effect。退役 attachClusterToNearestIsland。
-  // 聚焦态布局：F 大框（左）+ 直接子簇 pill 列（右），纯几何
-  const FOCUS = { bx: 80, by: 60, gap: 96 };
-  const focusLayout = useMemo(() => {
-    if (!inFocus || !focusClusterId) return null;
-    const box = clusterBoxes.get(focusClusterId);
-    if (!box) return null;
-    const childIds = clusters.filter(c => c.parentClusterId === focusClusterId).map(c => c.id);
-    const colX = FOCUS.bx + box.width + FOCUS.gap;
-    const ph = TREE_SIZE.cluster.h, pgap = 16;
-    const childPos = new Map<string, { x: number; y: number }>();
-    childIds.forEach((cid, i) => childPos.set(cid, { x: colX, y: FOCUS.by + i * (ph + pgap) }));
-    return { box: { x: FOCUS.bx, y: FOCUS.by, w: box.width, h: box.height }, childIds, childPos };
-  }, [inFocus, focusClusterId, clusters, clusterBoxes, FOCUS.bx, FOCUS.by, FOCUS.gap]);
 
   // ── 自动摆放：新簇（仍在原点且未锁定）竖向堆叠到空位并落库 ──────────────
   // BEV-251：project 镜头改由层级树自动布局，跳过此处的绝对坐标摆放。
@@ -1114,7 +883,7 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
         placingRef.current = false;
       }
     })();
-  }, [clusters, foldedNodes, updateClusterPosition]);
+  }, [isTreeScope, clusters, foldedNodes, updateClusterPosition]);
 
   // ── 数据 → React Flow 节点 ───────────────────────────────────────────────
   const rfNodes: Node[] = useMemo(() => {
@@ -1633,35 +1402,6 @@ function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPa
   }, [fitView, getViewport, setViewport]);
 
   const proOptions = useMemo(() => ({ hideAttribution: true }), []);
-
-  const pendingCluster = pendingDeleteId ? clusters.find(c => c.id === pendingDeleteId) : null;
-  const pendingNodeCount = pendingDeleteId ? nodes.filter(n => n.clusterId === pendingDeleteId).length : 0;
-
-  const handleConfirmDelete = useCallback(async () => {
-    if (!pendingDeleteId) return;
-    const id = pendingDeleteId;
-    try {
-      await removeCluster(id);
-      // 勾选了「以后不再提示」→ 持久化偏好，后续删除簇直接执行、不再弹窗
-      if (dontAskAgain) {
-        setSkipDeleteConfirm(true);
-        await saveCanvasSkipDeleteConfirm(true);
-      }
-      setPendingDeleteId(null);
-      setDeleteError(null);
-      setDontAskAgain(false);
-      const survivors = pendingDeleteImpact;
-      setPendingDeleteImpact([]);
-      setSelectedClusterId(prev => (prev === id ? null : prev));
-      if (survivors.length > 0) {
-        toast(`已保留 ${survivors.length} 张跨批次合并卡（「${survivors[0]}」${survivors.length > 1 ? ' 等' : ''}只移除了本批这份）`);
-      }
-    } catch (err) {
-      // 落库失败不静默：保留弹窗并提示
-      console.error('[canvas] 删除图块失败:', err);
-      setDeleteError(err instanceof Error ? err.message : String(err));
-    }
-  }, [pendingDeleteId, removeCluster, dontAskAgain, pendingDeleteImpact]);
 
   // 空画布：既无簇也无游离节点。仍提供「+节点」入口，让用户能从零手动建画布。
   // 框选加入态例外：即使空也要进画布渲染，让底部「跳过这本」可用。
