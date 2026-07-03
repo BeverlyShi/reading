@@ -1,6 +1,6 @@
 # 研究画布（ConversationCanvas）
 
-> 最后核实：2026-07-03 · 依据：全量代码核查（Haiku 探索代理）· 活跃开发区（BEV-294 分支）
+> 最后核实：2026-07-03 · 依据：全量代码核查（Haiku 探索代理）+ ConversationCanvas 结构重构 · 活跃开发区（BEV-294 分支）
 
 ## 在哪里
 
@@ -8,7 +8,11 @@
 
 | 文件 | 职责 |
 |---|---|
-| `index.tsx` | 画布主组件（~1700 行）：布局、拖放、连线、删除、聚焦 |
+| `index.tsx` | 仅 ReactFlowProvider 外壳 + 对外导出（23 行）。切换范围时以 scope key 整树重挂 |
+| `CanvasInner.tsx` | 编排组件（~540 行）：store 选择器 + 视图态 + 13 个子 hook 布线 + 点击/框选/成簇处理 + 主 JSX（详情面板/面包屑/header chip/ReactFlow/浮层） |
+| `CanvasOverlays.tsx` | ReactFlow 之上的浮层 chrome（纯展示、props 注入）：缩放药丸/框选整理条/去重条/curate 条/右键菜单/边信息卡/关系选择器/删簇弹窗 |
+| `constants.ts` / `types.ts` | NODE_TYPES/reanchor/UNASSIGNED_ISLAND · Props/CuratePicks |
+| `hooks/` | 按领域拆分的 13 个单职能 hook（下表） |
 | `ConclusionCardNode.tsx` | 结论卡（新式节点聚合）：8 种版式、递归子卡、编辑模式 ✎（BEV-294 PR6） |
 | `CanvasNode.tsx` / `ClusterGroupNode.tsx` | 要点节点 / 簇包围盒 |
 | `IslandRegionNode.tsx` + `canvasIslands.ts` | 群岛分组软轮廓与装箱（BEV-271/272） |
@@ -16,6 +20,29 @@
 | `OutlineSidebar.tsx` + `canvasOutline.ts` | 左栏大纲投影（BEV-268/295） |
 | `RelationPicker.tsx` / `CanvasInfoCard.tsx` | 手动连线关系选择 / 节点边浮层信息卡 |
 | `canvasLayout.ts` / `canvasMergeView.ts` | 几何工具 / 软合并去重渲染（BEV-202） |
+
+### hooks/ 子 hook（CanvasInner 布线，改画布逻辑先定位到对应 hook）
+
+结构重构、零行为改动。CanvasInner 只保留 store 选择器、视图态、点击/框选处理与主 JSX，重逻辑下沉到 hook。
+
+| hook | 职责 |
+|---|---|
+| `useCanvasData` | 派生表：nodeById/clusterById、BEV-204 合并折叠视图、BEV-260 来源调色板 + 聚焦降透明 |
+| `useCanvasNodes` | rfNodes：群岛概览 / 钻入聚焦 / 游离节点三模式装配；**父子顺序契约集中在组装处** |
+| `useCanvasEdges` | rfEdges + nodeCenterById/resolveHandles（空锚点实时算朝向）+ flipEdgeAnchors 翻边 |
+| `useConnectLogic` | onConnect（RAG 判关系 / 簇朴素线 / 回退）+ onConnectEnd 拖出建点 + 删改边 + 三态（pendingEdge/fallbackConn/editRelEdgeId） |
+| `useCanvasViewport` | 首帧 fitView / 可读聚焦镜头 / 高亮 / BEV-211 面板改宽补偿 + onNodeDragStop 拖拽落库 |
+| `useIslandLayout` | BEV-274 群岛聚集/装箱/pin/落位/整理 + regrouping 态 |
+| `useCardEditing` | 结论卡/节点编辑落库 + 新建（createNodeAt / 卡内保存 / 删节点 / 改簇名） |
+| `useDetailPanel` | BEV-295 子话题详情面板：detailClusterId/detailView + escape/activeCluster effect |
+| `useDeleteCluster` | 删簇二次确认状态机 + 跳过偏好（requestDeleteCluster / handleConfirmDelete） |
+| `useSourceNavigation` | 溯源/看原文/追问（handleReadOrigin / handleAskFollowup / handleJumpToSource） |
+| `useFocusCluster` | BEV-260 钻入聚焦 focusClusterId + focusLayout |
+| `useCanvasKeyboard` | Del/Backspace 删簇删节点、Enter 成簇 |
+
+> 工程约束：本目录配 `eslint.config.js`（仅 `react-hooks/exhaustive-deps`，scope 限本目录）作拆分门禁——
+> tsc 抓不到 useCallback/useMemo 依赖数组抄漏（陈旧闭包），改 hook 后须 `pnpm exec eslint` 无新 "missing dependency"。
+> 穿 hook 边界的稳定 useState setter 显式列入消费方依赖数组（恒稳定 → 行为不变）。
 
 ## 数据模型
 
