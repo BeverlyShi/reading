@@ -3,7 +3,7 @@ import { Sparkles, ChevronDown, ChevronRight, BookOpen, Trash2, RotateCcw, Undo2
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+import rehypeSanitize from 'rehype-sanitize';
 import { cn } from '@/lib/utils';
 import { ChatInput } from './ChatInput';
 import {
@@ -12,8 +12,6 @@ import {
   sendMessage,
   clearConversation,
   parseCitationMarkers,
-  citationMarkerRegExp,
-  citationKey,
   type AIChatMessage,
   type BookContext,
   type Citation,
@@ -44,6 +42,15 @@ import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/servi
 import { useCanvasStore } from '@/stores/canvasStore';
 import { layoutCluster } from '@/components/ConversationCanvas/canvasLayout';
 import type { Book } from '@/types/book';
+import type { Anchor, ClusterSnapshot, ExtractUndo } from './types';
+import {
+  ANCHOR_CHILD_GAP_Y,
+  TOPIC_SHIFT_SIM,
+  cosineSim,
+  precedingQuestion,
+  injectCitationMarkers,
+  CITATION_SANITIZE_SCHEMA,
+} from './chatUtils';
 
 interface ChatPanelProps {
   initialContext: string | null;
@@ -56,67 +63,6 @@ interface ChatPanelProps {
   canvasScope?: CanvasScope;
   /** BEV-155：点击回答里的原文引用角标 / 来源列表项 → 跳转并高亮对应原文片段 */
   onJumpToCitation?: (citation: Citation) => void;
-}
-
-type Anchor = { nodeId: string; label: string };
-
-// BEV-155：在默认安全白名单基础上放行引用角标 <sup data-cite="N">
-const CITATION_SANITIZE_SCHEMA = {
-  ...defaultSchema,
-  tagNames: [...(defaultSchema.tagNames ?? []), 'sup'],
-  attributes: {
-    ...defaultSchema.attributes,
-    sup: [...(defaultSchema.attributes?.sup ?? []), 'dataCite', 'className'],
-  },
-};
-
-/**
- * BEV-155：把回答正文里的 [段落 N："片段"] 角标转成可点 <sup>。
- * - 有 citations 时：按 (段落,片段) 映射到该引用的展示序号 no；data-cite 保留 no 供点击查回引用；
- *   映射不到的（模型幻觉/越界，resolveCitations 已丢弃）→ 移除，避免残留丑文本。
- * - 无 citations 时（流式中 / 纯通用回答）：原样返回，角标作为占位文本存在。
- */
-function injectCitationMarkers(body: string, citations: Citation[] | undefined): string {
-  if (!citations || citations.length === 0) return body;
-  const noByKey = new Map(citations.map(c => [citationKey(c.chunkIndex, c.quote), c.no]));
-  return body.replace(citationMarkerRegExp(), (_full, nStr: string, quote: string | undefined) => {
-    const no = noByKey.get(citationKey(parseInt(nStr, 10), quote ?? ''));
-    return no ? `<sup data-cite="${no}">${no}</sup>` : '';
-  });
-}
-
-// BEV-174：提炼即落地——取消对话内「试衣间草图」，提炼结果直接进画布。
-// 一次「撤销此次」所需的内存快照（单槽，仅记最近一次提炼）：
-// replaced 非空 = 这次提炼覆盖了同源消息的旧簇，撤销时把旧簇连节点带边复原；为空则撤销即净删新簇。
-type ClusterSnapshot = { cluster: CanvasCluster; nodes: CanvasNode[]; edges: CanvasEdge[] };
-interface ExtractUndo {
-  messageId: string;
-  newClusterId: string;
-  replaced: ClusterSnapshot | null;
-  // BEV-262 same_as：候选被并入了 target（候选簇已删）→ 存 target/候选并前快照，撤销时整体还原
-  merge?: { targetClusterId: string; targetBefore: ClusterSnapshot; candidateBefore: ClusterSnapshot } | null;
-  // BEV-277 independent：候选独立成新岛 → 记新岛 id，撤销删候选后一并清掉空岛
-  createdIslandId?: string | null;
-}
-
-// S5 BEV-132：追问回答提炼时，新簇落在锚点节点正下方的竖向间距
-const ANCHOR_CHILD_GAP_Y = 220;
-
-/** 取某条 AI 回答在消息流中「紧邻的前一条用户提问」内容（用于簇主题提炼的 QA 对）。无则空串。 */
-// BEV-285 阶段5：话题切换检测阈值（bge-m3 余弦，低于此视为切换）+ 余弦工具
-const TOPIC_SHIFT_SIM = 0.5;
-function cosineSim(a: number[], b: number[]): number {
-  let dot = 0, na = 0, nb = 0;
-  const n = Math.min(a.length, b.length);
-  for (let i = 0; i < n; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
-  return na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
-}
-
-function precedingQuestion(list: AIChatMessage[], aiMessageId: string): string {
-  const idx = list.findIndex(m => m.id === aiMessageId);
-  if (idx <= 0) return '';
-  const prev = list[idx - 1];
-  return prev.role === 'user' ? prev.content : '';
 }
 
 export function ChatPanel({ initialContext, book, currentChapter, canvasScope, onJumpToCitation }: ChatPanelProps) {
