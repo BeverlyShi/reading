@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>架构扫描报告 · 2026-07-03</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --text: #1a202c;
+    --muted: #64748b;
+    --border: #e2e8f0;
+    --p0: #dc2626;
+    --p0-bg: #fef2f2;
+    --p0-border: #fecaca;
+    --p1: #d97706;
+    --p1-bg: #fffbeb;
+    --p1-border: #fde68a;
+    --p2: #ca8a04;
+    --p2-bg: #fefce8;
+    --p2-border: #fef08a;
+    --good: #059669;
+    --good-bg: #ecfdf5;
+    --good-border: #a7f3d0;
+    --accent: #2563eb;
+    --code-bg: #f1f5f9;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.75;
+    padding: 40px 20px 80px;
+  }
+  .container { max-width: 880px; margin: 0 auto; }
+
+  header { margin-bottom: 36px; }
+  header h1 { font-size: 28px; font-weight: 700; letter-spacing: -0.5px; }
+  header .meta { color: var(--muted); font-size: 14px; margin-top: 6px; }
+
+  .verdict {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--accent);
+    border-radius: 10px;
+    padding: 20px 24px;
+    margin-bottom: 28px;
+    font-size: 15.5px;
+  }
+  .verdict strong { color: var(--accent); }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    margin-bottom: 36px;
+  }
+  .stat {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .stat .num { font-size: 22px; font-weight: 700; }
+  .stat .label { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+
+  h2 {
+    font-size: 20px;
+    font-weight: 700;
+    margin: 44px 0 16px;
+    padding-bottom: 8px;
+    border-bottom: 2px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .badge {
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 2px 10px;
+    border-radius: 99px;
+    white-space: nowrap;
+  }
+  .badge.p0 { background: var(--p0); color: #fff; }
+  .badge.p1 { background: var(--p1); color: #fff; }
+  .badge.p2 { background: var(--p2); color: #fff; }
+  .badge.good { background: var(--good); color: #fff; }
+
+  .issue {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px 24px;
+    margin-bottom: 16px;
+  }
+  .issue.sev-p0 { background: var(--p0-bg); border-color: var(--p0-border); }
+  .issue.sev-p1 { background: var(--p1-bg); border-color: var(--p1-border); }
+  .issue.sev-p2 { background: var(--p2-bg); border-color: var(--p2-border); }
+  .issue.sev-good { background: var(--good-bg); border-color: var(--good-border); }
+
+  .issue h3 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
+  .issue p { font-size: 14.5px; margin-bottom: 8px; }
+  .issue p:last-child { margin-bottom: 0; }
+  .issue .loc {
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 12.5px;
+    background: rgba(0,0,0,0.05);
+    padding: 1px 7px;
+    border-radius: 5px;
+    word-break: break-all;
+  }
+  .issue .fix {
+    margin-top: 10px;
+    padding: 10px 14px;
+    background: rgba(255,255,255,0.7);
+    border-radius: 8px;
+    font-size: 14px;
+    border: 1px dashed rgba(0,0,0,0.15);
+  }
+  .issue .fix::before { content: "💡 建议："; font-weight: 700; }
+
+  code {
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 0.88em;
+    background: var(--code-bg);
+    padding: 1px 6px;
+    border-radius: 5px;
+  }
+  .issue code { background: rgba(0,0,0,0.06); }
+
+  ul.plain { list-style: none; }
+  ul.plain li { margin-bottom: 8px; padding-left: 24px; position: relative; font-size: 14.5px; }
+  ul.plain li::before { content: "✓"; position: absolute; left: 4px; color: var(--good); font-weight: 700; }
+
+  .plan { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--card);
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    font-size: 14px;
+  }
+  th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--code-bg); font-weight: 700; font-size: 13px; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  td:first-child { white-space: nowrap; font-weight: 600; }
+
+  footer { margin-top: 48px; color: var(--muted); font-size: 13px; text-align: center; }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1117;
+      --card: #1a1d27;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --border: #2d3344;
+      --code-bg: #262b3a;
+      --p0-bg: #2a1517;
+      --p0-border: #7f1d1d;
+      --p1-bg: #2a2010;
+      --p1-border: #92580a;
+      --p2-bg: #28240f;
+      --p2-border: #854d0e;
+      --good-bg: #0f231c;
+      --good-border: #065f46;
+      --accent: #60a5fa;
+    }
+    .issue .loc { background: rgba(255,255,255,0.08); }
+    .issue code { background: rgba(255,255,255,0.08); }
+    .issue .fix { background: rgba(255,255,255,0.05); border-color: rgba(255,255,255,0.15); }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+<header>
+  <h1>📋 深度阅读应用 · 架构扫描报告</h1>
+  <div class="meta">扫描日期：2026-07-03 · 范围：前端 src/ 全量 + Rust src-tauri/ + 架构文档 · 方式：五路并行代码扫描 + 人工核实关键发现</div>
+</header>
+
+<div class="verdict">
+  <strong>总体判断：地基是健康的，但有一颗必须马上处理的雷。</strong><br>
+  工程底子好于多数同规模项目（严格类型、测试在位、文档与代码同步机制真实运转、store 零耦合）。
+  但发现 <strong style="color:var(--p0)">1 个 P0 安全问题</strong>（API Key 明文入库，违反项目自己的硬规则）、
+  <strong style="color:var(--p1)">3 类 P1 数据一致性风险</strong>（出问题时界面看不出来、数据悄悄坏掉），
+  以及 5 项可排期的结构性技术债。
+</div>
+
+<div class="stats">
+  <div class="stat"><div class="num">39,071</div><div class="label">前端代码行数（TS/TSX）</div></div>
+  <div class="stat"><div class="num">2,563</div><div class="label">Rust 代码行数</div></div>
+  <div class="stat"><div class="num">51</div><div class="label">测试文件（约 7,800 行）</div></div>
+  <div class="stat"><div class="num">v43</div><div class="label">数据库迁移版本</div></div>
+  <div class="stat"><div class="num">7/7</div><div class="label">架构文档当日核实</div></div>
+</div>
+
+<h2><span class="badge good">健康面</span>先说做对了的事</h2>
+<div class="issue sev-good">
+  <ul class="plain">
+    <li>TypeScript 严格模式全开（strict / noUnusedLocals / noUnusedParameters），类型防线扎实。</li>
+    <li>51 个测试文件约 7,800 行，画布服务、去重、岛分组等核心逻辑有覆盖。</li>
+    <li>七份架构文档「最后核实」均为当日 —— 文档与代码同步的 push 钩子机制真实在运转。</li>
+    <li>六个 Zustand store 之间<strong>零直接耦合</strong>，跨模块信号统一用 <code>pending*</code> 前缀单向传递，设计干净。</li>
+    <li>ConversationCanvas、ReaderPage 近期的目录化拆分方向正确（编排层 + 单职能 hook）。</li>
+  </ul>
+</div>
+
+<h2><span class="badge p0">P0</span>API Key 明文存进了数据库文件</h2>
+<div class="issue sev-p0">
+  <h3>违反了项目自己的硬规则「API Key 一律存 Keychain，禁止入库」</h3>
+  <p>每次保存 Key 时，除了写 macOS Keychain，代码还会<strong>无条件把 Key 明文写入 SQLite 的 settings 表</strong>；读取时 Keychain 失败也会从 SQLite 兜底读回。同样的写法重复了三遍，覆盖全部三家服务商（DeepSeek / SiliconFlow / DashScope）的 Key。</p>
+  <p><span class="loc">src/services/translationService.ts:134-141</span>（写入）· <span class="loc">translationService.ts:112-121</span>（兜底读）· <span class="loc">embeddingService.ts:80-93</span> · <span class="loc">transcriptionService.ts:18-27</span></p>
+  <p><strong>用大白话讲风险：</strong>数据库是个普通文件，会被 Time Machine 备份、可能同步到云盘、卸载应用也不会清理。任何拿到这个文件的人都能直接读出三个 API Key。代码注释里的理由是「dev 模式下 Keychain 偶发权限问题」—— 这是用一个<strong>生产环境的安全漏洞</strong>去修一个<strong>开发环境的便利问题</strong>，方向反了。</p>
+  <div class="fix">SQLite 兜底只保留在 dev 模式，生产构建禁止落库；加一条迁移删除已落库的 Key。三处重复逻辑趁机抽成一个公共函数。预计一天内可完成。</div>
+</div>
+<div class="issue sev-p0">
+  <h3>另有三条已登记未处理的打包安全隐患（上架前必须清）</h3>
+  <p>build-release.md 已记录但尚未修复：① <code>csp: null</code> 内容安全策略完全关闭；② <code>fs:scope: ["**"]</code> 允许读取整个文件系统，远超实际需要；③ HTTP 白名单末尾的 <code>https://*</code> / <code>http://*</code> 使前面的精确白名单形同虚设。</p>
+  <p><span class="loc">src-tauri/tauri.conf.json</span> · <span class="loc">src-tauri/capabilities/default.json</span></p>
+  <div class="fix">与上面的 API Key 问题合并为「上架前安全 P0 清单」，排进版本计划，不要一直躺在文档里。</div>
+</div>
+
+<h2><span class="badge p1">P1</span>三类「数据会悄悄坏」的风险</h2>
+<div class="issue sev-p1">
+  <h3>1. 多步数据库写入没有事务保护 —— 且前端根本没有可靠的事务手段</h3>
+  <p>「把书移到另一个主题」要连续执行 4 条 SQL，中间断掉就会出现「书已移动、项目成员关系还是旧的」的脏数据。更关键的是 <span class="loc">canvasService.ts:905</span> 的注释承认了根因：tauri-plugin-sql 走连接池，<strong>前端手动 BEGIN/COMMIT 不可靠</strong> —— 所以这不是「忘了加事务」，而是前端没有事务能力。此外 canvas_nodes / canvas_clusters 两张表存在 Rust 与前端「同表混写」，职责边界模糊。</p>
+  <p><span class="loc">src/services/bookService.ts:549-594</span>（moveBookToTopic）· 前端直接写 SQL 的服务文件共 14 个</p>
+  <div class="fix">把多步写搬进 Rust command 做原子化 —— 项目已有 <code>fork_canvas_node</code> 等成熟先例,模式是现成的。优先搬「移动书籍」和「删除流水线」。</div>
+</div>
+<div class="issue sev-p1">
+  <h3>2. 两处并发竞态</h3>
+  <p><strong>多卡落地的撤销令牌是单槽位：</strong>批量总结多张结论卡时并发落卡，两张卡同时返回，后一个的撤销信息会冲掉前一个的 —— 这正好在 BEV-294/297 活跃开发区里。<span class="loc">src/components/ChatPanel/hooks/useCanvasExtract.ts:94-104</span></p>
+  <p><strong>播客转写的启动守卫不是原子的：</strong>读守卫和写状态之间有间隙，双触发会同时通过；且转写卡死后书会永久停在「转写中」状态，UI 无法恢复。<span class="loc">src/stores/bookStore.ts:200-262</span></p>
+  <div class="fix">撤销令牌改为按卡片 ID 索引的 Map（趁当前正在改这块顺手修）；转写状态加超时兜底 + 把守卫和写状态合并为一次原子操作。</div>
+</div>
+<div class="issue sev-p1">
+  <h3>3. AI 调用的容错是「双标」的 —— 用户感知最强的链路反而最裸奔</h3>
+  <p>Embedding 服务有完善的 3 次指数退避重试；但<strong>对话和结论卡提取</strong>既没有超时也没有重试：流式读取是 <code>while(true)</code> 死等，服务器不回 <code>[DONE]</code> 前端就永久卡住；API 抖动一次，用户正在提炼的卡片整个失败。</p>
+  <p><span class="loc">src/services/aiChatService.ts:279-315</span>（无超时流读取）· <span class="loc">cardExtractService.ts:321-328</span>（失败直接抛）· 对照 <span class="loc">embeddingService.ts:146-167</span>（有完整重试）</p>
+  <div class="fix">把 embeddingService 里已写好的重试逻辑抽成公共函数；给对话和落卡链路加 AbortController 超时 + 1-2 次重试。</div>
+</div>
+
+<h2><span class="badge p2">P2</span>结构性技术债（不着急，但每次碰相关功能都在付利息）</h2>
+<div class="issue sev-p2">
+  <h3>useEpub 的「三套并行选区检测」—— 全项目改动风险最高的一段代码</h3>
+  <p>为兼容 Chrome 和 WKWebView，「用户划了一段字」用三种机制同时监听（mouseup + selectionchange + 250ms 轮询），共享三个可变变量互相协调，<strong>没有任何测试覆盖</strong>。</p>
+  <p><span class="loc">src/hooks/useEpub.ts:304-459</span></p>
+  <div class="fix">策略：冻结不动、外围加功能。真要动之前先补集成测试。</div>
+</div>
+<div class="issue sev-p2">
+  <h3>四种格式的位置标识各自为政，选区逻辑三处重复</h3>
+  <p>EPUB 用 CFI、PDF 用 page、文章用 para，选区实现三处各写一套且互不兼容 —— 气泡、保存、引用跳转都要写三套分支。将来任何跨格式功能（如「划词翻译自动高亮」）都要付三倍成本。PDF 的高亮接口目前是空实现。</p>
+  <p><span class="loc">src/hooks/useEpub.ts:325-366</span> · <span class="loc">ArticleReader/index.tsx:203-219</span> · <span class="loc">PdfReader/PdfPage.tsx:88-105</span> · <span class="loc">PdfReader/index.tsx:156</span></p>
+  <div class="fix">留一张长期票：抽统一的「选区 → 位置标识 → 高亮」抽象层，新功能只写一遍。</div>
+</div>
+<div class="issue sev-p2">
+  <h3>画布 useCanvasNodes 有 28 个 props、其中 22 个是回调</h3>
+  <p>拆分方向对但没拆透，新增功能容易漏传回调；hook 之间还存在隐式的顺序依赖（clusterBoxes → useCanvasNodes → useCanvasEdges），打乱顺序会静默出 bug。</p>
+  <p><span class="loc">src/components/ConversationCanvas/hooks/useCanvasNodes.ts:31-78</span> · <span class="loc">CanvasInner.tsx:329-338</span></p>
+  <div class="fix">回调按「编辑 / 导航 / 删除」分组打包成对象；空间计算抽成 useCanvasGeometry 作为单一数据源。</div>
+</div>
+<div class="issue sev-p2">
+  <h3>AI 服务商没有统一适配层，prompt 全部硬编码分散各处</h3>
+  <p>DeepSeek 的调用逻辑在 4 个文件里各写一遍，getApiKey 重复 3 遍，JSON 解析防御策略不一致（有的用容错解析、有的失败静默返回 null 掩盖真实错误）。</p>
+  <p><span class="loc">aiChatService.ts</span> · <span class="loc">cardExtractService.ts</span> · <span class="loc">canvasExtractService.ts</span> · <span class="loc">lightweightAiService.ts</span></p>
+  <div class="fix">等 P0/P1 修完，抽一个薄薄的 provider 层 —— 这会让 Key 管理和重试逻辑都只需改一处。</div>
+</div>
+<div class="issue sev-p2">
+  <h3>无外键的关联表靠代码自觉维护级联删除</h3>
+  <p>project_node_inclusions、synthesis_sources、canvas_node_sources、canvas_layout 四张表无外键约束，删除级联全靠手写 DELETE。漏一处就积累孤儿数据，且<strong>永远不会报错</strong>，只有专门审计才能发现。</p>
+  <p><span class="loc">src/services/db.ts</span>（v35 迁移注释）· <span class="loc">bookService.ts:575</span>（已知的坐标孤儿）</p>
+  <div class="fix">低成本缓解：写一个「孤儿数据体检」测试定期跑，比补外键改动小得多。</div>
+</div>
+
+<h2>🗓 建议的行动顺序</h2>
+<div class="plan">
+<table>
+  <tr><th>时间</th><th>事项</th><th>预估</th></tr>
+  <tr>
+    <td>本周</td>
+    <td>修 API Key 落库问题（P0）；顺手修多卡落地撤销令牌竞态（就在当前活跃开发区）</td>
+    <td>1–2 天</td>
+  </tr>
+  <tr>
+    <td>下个迭代</td>
+    <td>对话/落卡链路加超时+重试；「移动书籍」「删除流水线」搬进 Rust command 包事务</td>
+    <td>3–5 天</td>
+  </tr>
+  <tr>
+    <td>上架/分发前</td>
+    <td>清掉三条打包安全隐患：CSP、fs scope、HTTP 白名单</td>
+    <td>1–2 天</td>
+  </tr>
+  <tr>
+    <td>长期（各留一张 Linear 票）</td>
+    <td>AI provider 统一层 · 位置标识统一抽象 · useEpub 选区测试覆盖 · 孤儿数据体检测试 · useCanvasNodes 回调分组</td>
+    <td>按需排期</td>
+  </tr>
+</table>
+</div>
+
+<footer>
+  本报告为只读扫描结论，未改动任何代码 · 扫描方式：codegraph 索引 + 五路并行 code-reader 代理 + 关键发现人工核实
+</footer>
+
+</div>
+</body>
+</html>

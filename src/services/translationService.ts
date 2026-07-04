@@ -1,7 +1,7 @@
-import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from './env';
 import { getDb } from './db';
 import { appFetch } from './httpClient';
+import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
 import type { Translation, TranslationResult } from '@/types/translation';
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
@@ -91,61 +91,17 @@ export async function translate(
 }
 
 // ── API key helpers ────────────────────────────────────────────────────────
-// 双重存储策略：
-//   主：macOS Keychain（安全，但 dev 模式下偶发权限问题）
-//   备：SQLite settings 表（始终可靠）
-// 读取优先 Keychain，失败时自动降级到 SQLite。
+// BEV-298 P0：Key 只存 Keychain（apiKeyStore 统一存取 + 历史明文行懒迁移），禁止入库。
+// 'deepseek_api_key' 是历史版本落库用的 settings 键，仅供迁移清理与 dev 兜底识别旧行。
 
 const SETTINGS_KEY_DEEPSEEK = 'deepseek_api_key';
 
 export async function getApiKey(): Promise<string> {
-  if (!isTauri()) return '';
-
-  // 1. 优先从 Keychain 读取
-  try {
-    const key = await invoke<string>('get_api_key', { provider: 'deepseek' });
-    if (key) return key;
-  } catch (e) {
-    console.warn('[apiKey] Keychain 读取失败，降级到 SQLite:', e);
-  }
-
-  // 2. Keychain 为空或失败，从 SQLite settings 读取
-  try {
-    const db = await getDb();
-    const rows = await db.select<{ value: string }[]>(
-      'SELECT value FROM settings WHERE key = ?',
-      [SETTINGS_KEY_DEEPSEEK],
-    );
-    return rows[0]?.value ?? '';
-  } catch {
-    return '';
-  }
+  return getKeychainKey('deepseek', SETTINGS_KEY_DEEPSEEK);
 }
 
 export async function saveApiKey(key: string): Promise<void> {
-  if (!isTauri()) return;
-
-  // 1. 写入 Keychain（尽力而为）
-  try {
-    await invoke('set_api_key', { provider: 'deepseek', key });
-  } catch (e) {
-    console.warn('[apiKey] Keychain 写入失败:', e);
-  }
-
-  // 2. 始终同步写入 SQLite（确保持久化）
-  try {
-    const db = await getDb();
-    if (key) {
-      await db.execute(
-        'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',
-        [SETTINGS_KEY_DEEPSEEK, key],
-      );
-    } else {
-      await db.execute('DELETE FROM settings WHERE key = ?', [SETTINGS_KEY_DEEPSEEK]);
-    }
-  } catch (e) {
-    console.error('[apiKey] SQLite 写入失败:', e);
-  }
+  await saveKeychainKey('deepseek', key, SETTINGS_KEY_DEEPSEEK);
 }
 
 

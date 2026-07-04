@@ -13,7 +13,7 @@
  *   板块的 layout/children → node.detail.subCard（孙级 → subCard.items[].children）；edges 恒为空。
  */
 
-import { appFetch } from './httpClient';
+import { aiFetch } from './aiHttp';
 import { getApiKey } from './translationService';
 import { parseJsonLoose } from './jsonParse';
 import type { BookContext } from './aiChatService';
@@ -318,11 +318,13 @@ async function callModel(systemPrompt: string, userPrompt: string, opts: { think
     body.response_format = { type: 'json_object' };
   }
 
-  const res = await appFetch(DEEPSEEK_API_URL, {
+  // BEV-298 P1：走 aiFetch（超时 + 429/5xx/网络错重试）。非流式响应头在生成完毕后才
+  // 到达，超时须覆盖整段生成；开思考的多话题切分耗时更长，给更大预算。
+  const res = await aiFetch(DEEPSEEK_API_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
+  }, { timeoutMs: opts.think ? 240_000 : 120_000 });
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');

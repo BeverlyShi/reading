@@ -18,7 +18,7 @@
 
 **已删除**（不要再引用）：V1/V2 脑图表（mind_map_*、mm_nodes、node_sentences）、全部 KG 表（kg_*、book_kg_*，BEV-265/v35 删）。
 
-## Rust 命令（src-tauri/src/lib.rs，共 17 个）
+## Rust 命令（src-tauri/src/lib.rs，共 18 个）
 
 | 类别 | 命令 |
 |---|---|
@@ -27,11 +27,12 @@
 | 向量检索 | `search_similar_chunks`、`search_similar_clusters`（cosine，Rust 侧计算） |
 | 画布派生 | `fork_canvas_node` / `unfork_canvas_node` |
 | 级联删除 | `delete_book_with_degrade`（书锚软删、project 锚产出存活）、`delete_topic_with_degrade`（硬删研究层，书回未分类） |
+| 原子移动 | `move_book_to_topic`（BEV-298：books 更新 + 新旧项目成员同步，单事务；前端 `bookService.moveBookToTopic` 仅 invoke） |
 | 抓取/转写 | `zhihu_fetch_run` / `zhihu_fetch_close`、`transcribe_media` / `transcribe_remote` / `write_transcript_cleanup` / `allow_media_file` |
 
 ## 前端 SQL vs Rust 的分界
 
-前端（tauri-plugin-sql）：单表读写、简单聚合。走 Rust 的判据：**多表事务、向量/BLOB 编解码、Keychain/WebView 跨进程、破坏性级联、异步后台任务**。
+前端（tauri-plugin-sql）：单表读写、简单聚合。走 Rust 的判据：**多表事务、向量/BLOB 编解码、Keychain/WebView 跨进程、破坏性级联、异步后台任务**。注意：tauri-plugin-sql 走连接池，前端手动 BEGIN/COMMIT 不可靠（见 canvasService 注记）——**新的跨表多步写一律做成 Rust 命令**（BEV-298 教训，先例 `move_book_to_topic`）。
 
 ## 设计原则
 

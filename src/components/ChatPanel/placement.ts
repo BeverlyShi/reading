@@ -104,9 +104,17 @@ export async function placeCandidateCluster(
   }
   verdict = verdict ?? await placeCluster(candRepr, pool, islands);
 
+  // BEV-298 P1 竞态修复：判定跨一次慢速 AI 调用（数秒），期间用户可能已「撤销此次」
+  // 删掉候选簇。落位动作前用最新 store 复核：候选消失即整体放弃，避免对已删簇
+  // 建岛（留孤儿空岛）/ 并入（复活已撤销内容）。动作阶段一律用复核后的最新快照
+  // fresh（判定期间用户对目标簇的编辑也以最新为准），判定前的 st 只用于选池。
+  const fresh = useCanvasStore.getState();
+  const candNow = fresh.clusters.find(c => c.id === candidateId);
+  if (!candNow) return;
+
   if (verdict.kind === 'independent') {
     // 全新话题 → 独立成新岛（簇标题兜底名）；记 createdIslandId 供撤销清理空岛。静默（与旧 independent 一致）。
-    const isl = await createIslandForCluster(scope, cand.id, cand.title?.trim() || '未命名');
+    const isl = await createIslandForCluster(scope, candNow.id, candNow.title?.trim() || '未命名');
     console.log(`%c[落位编排]%c independent → 新建岛「${isl.title}」`, 'color:#a60;font-weight:bold', 'color:inherit');
     await reload();
     patchUndo(candidateId, messageId, { createdIslandId: isl.id });
@@ -117,20 +125,20 @@ export async function placeCandidateCluster(
     await assignClusterToIsland(candidateId, verdict.islandId);
     // BEV-295 轴向语义：新并列簇插在判定目标簇（的顶层祖先）正下方——语义最相关的簇物理相邻。
     // 排序键 = 目标与下一兄弟的中值；目标是岛内最后一个 → 目标键 + 1。
-    const topAncestorOf = (cid: string): (typeof st.clusters)[number] | undefined => {
-      let cur = st.clusters.find(c => c.id === cid);
+    const topAncestorOf = (cid: string): (typeof fresh.clusters)[number] | undefined => {
+      let cur = fresh.clusters.find(c => c.id === cid);
       const seen = new Set<string>();
       while (cur?.parentClusterId && !seen.has(cur.id)) {
         seen.add(cur.id);
-        cur = st.clusters.find(p => p.id === cur!.parentClusterId) ?? cur;
+        cur = fresh.clusters.find(p => p.id === cur!.parentClusterId) ?? cur;
         if (seen.has(cur.id)) break;
       }
       return cur;
     };
-    const orderKeyOf = (c: (typeof st.clusters)[number]) => c.sortKey ?? c.createdAt;
+    const orderKeyOf = (c: (typeof fresh.clusters)[number]) => c.sortKey ?? c.createdAt;
     const targetTop = topAncestorOf(verdict.clusterId);
     if (targetTop) {
-      const siblings = st.clusters
+      const siblings = fresh.clusters
         .filter(c => c.parentClusterId == null && c.id !== candidateId && c.islandId === verdict.islandId)
         .sort((a, b) => orderKeyOf(a) - orderKeyOf(b) || a.createdAt - b.createdAt);
       const ti = siblings.findIndex(c => c.id === targetTop.id);
@@ -141,7 +149,7 @@ export async function placeCandidateCluster(
       }
     }
     // 勤升级（T4）：并列兄弟加入 → 把（未锁的）岛名升级为模型给的上位主题；已锁/无名则不动
-    const isl = st.islands.find(i => i.id === verdict.islandId);
+    const isl = fresh.islands.find(i => i.id === verdict.islandId);
     const upgraded = islandNameUpgrade(isl, verdict.islandName);
     if (upgraded) await setIslandTitleAuto(verdict.islandId, upgraded);
     await reload();
@@ -151,7 +159,7 @@ export async function placeCandidateCluster(
     return;
   }
 
-  const target = st.clusters.find(c => c.id === verdict.clusterId);
+  const target = fresh.clusters.find(c => c.id === verdict.clusterId);
   if (!target) return;
   const tTitle = target.title?.trim() || '未命名';
   if (verdict.kind === 'child_of') {
@@ -164,9 +172,9 @@ export async function placeCandidateCluster(
     await reload();
     toast(`已作为「${tTitle}」的子簇`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
   } else { // same_as
-    const targetBefore = snapshot(st, target.id);
-    const candidateBefore = snapshot(st, candidateId);
-    await mergeClusterInto(target, cand);
+    const targetBefore = snapshot(fresh, target.id);
+    const candidateBefore = snapshot(fresh, candidateId);
+    await mergeClusterInto(target, candNow);
     console.log(`%c[落位编排]%c same_as → 并入「${tTitle}」`, 'color:#a60;font-weight:bold', 'color:inherit');
     await reload();
     // 整合重写后目标卡内容已变，用重载后的新内容重嵌覆盖旧向量

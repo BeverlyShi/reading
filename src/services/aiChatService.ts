@@ -7,7 +7,7 @@
  *     → 若 stop：直接流式输出
  */
 
-import { appFetch } from './httpClient';
+import { aiFetch, readChunkIdleGuarded } from './aiHttp';
 import { getDb } from './db';
 import { getApiKey } from './translationService';
 import { searchSimilarChunks } from './semanticSearchService';
@@ -294,7 +294,8 @@ async function readStream(
   let full = '';
 
   while (true) {
-    const { done, value } = await reader.read();
+    // BEV-298 P1：空闲超时兜底——服务器不回 [DONE]/连接半死时不再永久等待
+    const { done, value } = await readChunkIdleGuarded(reader);
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
     const lines = buffer.split('\n');
@@ -337,7 +338,9 @@ export async function sendMessage(
 
   try {
     // ── 第一次调用：非流式，携带 tool 定义，让 LLM 决定是否查书 ──────────────
-    const firstRes = await appFetch(DEEPSEEK_API_URL, {
+    // BEV-298 P1：走 aiFetch（超时 + 429/5xx/网络错重试）；非流式响应头在生成完毕后
+    // 才到达，超时须覆盖整段生成
+    const firstRes = await aiFetch(DEEPSEEK_API_URL, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -349,7 +352,7 @@ export async function sendMessage(
         max_tokens: 2000,
         temperature: 0.7,
       }),
-    });
+    }, { timeoutMs: 90_000 });
 
     if (!firstRes.ok) {
       const errText = await firstRes.text().catch(() => '');
@@ -413,7 +416,8 @@ export async function sendMessage(
       }));
 
       // ── 第二次调用：携带 tool result，流式输出 ─────────────────────────────
-      const secondRes = await appFetch(DEEPSEEK_API_URL, {
+      // BEV-298 P1：流式响应头先到（60s 足够），正文挂起由 readStream 的空闲超时兜底
+      const secondRes = await aiFetch(DEEPSEEK_API_URL, {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({

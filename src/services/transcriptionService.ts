@@ -12,19 +12,18 @@ import { isTauri } from './env';
 import { appFetch } from './httpClient';
 import { getDb } from './db';
 import { getApiKey as getDeepSeekKey } from './translationService';
+import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
 import { resolvePodcastEpisode } from './podcast';
 import type { Book } from '@/types/book';
 
 const DASHSCOPE_PROVIDER = 'dashscope';
 
 export async function getDashscopeKey(): Promise<string> {
-  if (!isTauri()) return '';
-  return (await invoke<string>('get_api_key', { provider: DASHSCOPE_PROVIDER })) ?? '';
+  return getKeychainKey(DASHSCOPE_PROVIDER);
 }
 
 export async function saveDashscopeKey(key: string): Promise<void> {
-  if (!isTauri()) return;
-  await invoke('set_api_key', { provider: DASHSCOPE_PROVIDER, key });
+  await saveKeychainKey(DASHSCOPE_PROVIDER, key);
 }
 
 export interface TranscribeProgress {

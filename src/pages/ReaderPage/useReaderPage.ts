@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { useEpub, THEME_COLORS } from '@/hooks/useEpub';
 import type { ReaderTheme } from '@/types/book';
 import { useBookStore, getBookSource } from '@/stores/bookStore';
@@ -93,7 +94,13 @@ export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, 
     getSiliconflowKey().then(v => { if (v) setProxyTokenDraft(v); }).catch(() => {});
   }, []);
   const handleSaveProxyToken = useCallback(async () => {
-    await saveSiliconflowKey(proxyTokenDraft);
+    // BEV-298 P0 后 Keychain 写失败会抛错（不再静默落库兜底），就地提示避免未捕获 rejection
+    try {
+      await saveSiliconflowKey(proxyTokenDraft);
+    } catch (e) {
+      console.error('[reader] 保存代理 token 失败:', e);
+      toast.error('保存失败：无法写入 Keychain');
+    }
   }, [proxyTokenDraft]);
 
   // Step 1: selection stable, show action bar (no translate request yet)
