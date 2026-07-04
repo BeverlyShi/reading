@@ -40,11 +40,14 @@ export type Grounding = 'grounded' | 'partial' | 'ungrounded';
 export type NodeRole = 'concept' | 'point';
 
 // 节点内「积木」起步集 5 种，数据形状与原型 prototype/canvas-c-demo.html 的 sectionHTML 逐字对齐
-interface SectionText     { type: 'text';     title: string; body: string }
-interface SectionList     { type: 'list';     title: string; items: string[] }
-interface SectionTable    { type: 'table';    title: string; headers: string[]; rows: string[][] }
-interface SectionTimeline { type: 'timeline'; title: string; items: { time: string; label: string }[] }
-interface SectionQuote    { type: 'quote';    title: string; body: string; source?: string }
+// BEV-297：每块积木有自己的 id（写入层分配，见 serializeNodeDetail）——块级编辑/引用/逐块追问的地基。
+// 存量 JSON 无 id 属合法（读取不补，下次写入时补齐）。
+interface SectionText     { type: 'text';     id?: string; title: string; body: string }
+interface SectionList     { type: 'list';     id?: string; title: string; items: string[] }
+interface SectionTable    { type: 'table';    id?: string; title: string; headers: string[]; rows: string[][] }
+/** BEV-297：loop = 链末回环说明（循环因果），可选。 */
+interface SectionTimeline { type: 'timeline'; id?: string; title: string; items: { time: string; label: string }[]; loop?: string }
+interface SectionQuote    { type: 'quote';    id?: string; title: string; body: string; source?: string }
 /** 节点内积木（按 type 可辨识联合）：文本 / 清单 / 对比表 / 时间线 / 引用 */
 export type Section = SectionText | SectionList | SectionTable | SectionTimeline | SectionQuote;
 
@@ -108,8 +111,13 @@ export const REL_LABEL_CN: Record<RelationshipType, string> = {
   addresses: '解决',
 };
 
-/** 结论卡版式（BEV-285）：null = 旧图簇（无版式，走旧图渲染）；非空 = 新结论卡，决定渲染器与排布 */
+/**
+ * 结论卡版式（BEV-285）：null = 旧图簇（无版式，走旧图渲染）；非空 = 新结论卡，决定渲染器与排布。
+ * BEV-297：'card' = 统一卡片模型哨兵（结论+摘要+积木，成员节点渲 CanvasNode）——过渡期判别用，
+ * 存量迁移完成后停写；其余 7 值为 archetype 体系遗留（不再生成，存量照常渲染）。
+ */
 export type CanvasArchetype =
+  | 'card'
   | 'points' | 'chain' | 'contrast' | 'unit' | 'problem_solution' | 'metric' | 'hierarchy';
 
 export interface CanvasCluster {
@@ -323,16 +331,19 @@ export function validateSection(raw: unknown): Section | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   const title = trimmed(o.title);
+  // BEV-297：块 id 白名单放行（非空串才算有；其余未知字段照旧剥除）
+  const id = typeof o.id === 'string' && o.id.trim() ? o.id.trim() : undefined;
+  const withId = <S extends Section>(s: S): S => (id ? { ...s, id } : s);
 
   switch (o.type) {
     case 'text': {
       const body = trimmed(o.body);
-      return body ? { type: 'text', title, body } : null;
+      return body ? withId({ type: 'text', title, body }) : null;
     }
     case 'list': {
       if (!Array.isArray(o.items)) return null;
       const items = o.items.map(trimmed).filter(Boolean);
-      return items.length ? { type: 'list', title, items } : null;
+      return items.length ? withId({ type: 'list', title, items }) : null;
     }
     case 'table': {
       if (!Array.isArray(o.headers)) return null;
@@ -347,21 +358,24 @@ export function validateSection(raw: unknown): Section | null {
           return cells;
         })
         .filter(r => r.some(Boolean)); // 整行皆空则丢
-      return rows.length ? { type: 'table', title, headers, rows } : null;
+      return rows.length ? withId({ type: 'table', title, headers, rows }) : null;
     }
     case 'timeline': {
       if (!Array.isArray(o.items)) return null;
+      // BEV-297：time 改为可选（因果链步骤没有时间点属合法），label 仍必填
       const items = o.items
         .filter((it): it is Record<string, unknown> => !!it && typeof it === 'object')
         .map(it => ({ time: trimmed(it.time), label: trimmed(it.label) }))
-        .filter(it => it.time && it.label);
-      return items.length ? { type: 'timeline', title, items } : null;
+        .filter(it => it.label);
+      if (!items.length) return null;
+      const loop = trimmed(o.loop); // BEV-297：链末回环说明，可选
+      return withId(loop ? { type: 'timeline', title, items, loop } : { type: 'timeline', title, items });
     }
     case 'quote': {
       const body = trimmed(o.body);
       if (!body) return null;
       const source = trimmed(o.source);
-      return source ? { type: 'quote', title, body, source } : { type: 'quote', title, body };
+      return withId(source ? { type: 'quote', title, body, source } : { type: 'quote', title, body });
     }
     default:
       return null;
@@ -377,6 +391,20 @@ export function sanitizeSections(raw: unknown): Section[] {
     if (s) out.push(s);
   }
   return out;
+}
+
+/** BEV-297：给缺 id 的积木分配 id（不改动已有 id；不改动入参对象）。 */
+export function ensureSectionIds(sections: Section[]): Section[] {
+  return sections.map(s => (s.id ? s : { ...s, id: crypto.randomUUID() }));
+}
+
+/**
+ * BEV-297：detail 落库统一出口——写入时给每块积木补 id 后序列化。
+ * 所有 detail_json 写入点一律经此（AI 落卡 / 手动编辑 / fork 同轨），读取侧不补（见 Section 注释）。
+ */
+export function serializeNodeDetail(detail: NodeDetail | null | undefined): string | null {
+  if (!detail) return null;
+  return JSON.stringify({ ...detail, sections: ensureSectionIds(detail.sections) });
 }
 
 /**
@@ -931,7 +959,7 @@ export async function insertCluster(
       `INSERT INTO canvas_nodes
          (id, book_id, project_id, cluster_id, birth_batch_id, label, detail_json, node_source, slot, order_index, position_x, position_y, position_locked, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [n.id, n.bookId, n.projectId, n.clusterId, cluster.id, n.label, n.detail ? JSON.stringify(n.detail) : null, n.nodeSource,
+      [n.id, n.bookId, n.projectId, n.clusterId, cluster.id, n.label, serializeNodeDetail(n.detail), n.nodeSource,
        n.slot ?? null, n.orderIndex ?? null,
        n.positionX, n.positionY, n.positionLocked ? 1 : 0, n.createdAt],
     );
@@ -1229,7 +1257,7 @@ export async function insertNode(node: CanvasNode): Promise<void> {
     `INSERT INTO canvas_nodes
        (id, book_id, project_id, cluster_id, birth_batch_id, label, detail_json, node_source, slot, order_index, position_x, position_y, position_locked, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [node.id, node.bookId, node.projectId, node.clusterId, node.clusterId, node.label, node.detail ? JSON.stringify(node.detail) : null,
+    [node.id, node.bookId, node.projectId, node.clusterId, node.clusterId, node.label, serializeNodeDetail(node.detail),
      node.nodeSource, node.slot ?? null, node.orderIndex ?? null, node.positionX, node.positionY, node.positionLocked ? 1 : 0, node.createdAt],
   );
 }
@@ -1304,7 +1332,7 @@ export async function updateNode(nodeId: string, label: string, detail: NodeDeta
   await execWithRetry(
     db,
     `UPDATE canvas_nodes SET label = ?, detail_json = ?, node_source = 'user' WHERE id = ?`,
-    [label, detail ? JSON.stringify(detail) : null, nodeId],
+    [label, serializeNodeDetail(detail), nodeId],
   );
 }
 
@@ -1681,7 +1709,7 @@ export async function forkReferenceNode(
 ): Promise<CanvasNode> {
   const copyId = crypto.randomUUID();
   const now = Date.now();
-  const detailJson = detail ? JSON.stringify(detail) : null;
+  const detailJson = serializeNodeDetail(detail);
   if (isTauri()) {
     await invoke('fork_canvas_node', {
       input: { projectId, originalNodeId, copyId, label, detailJson, createdAt: now, now },

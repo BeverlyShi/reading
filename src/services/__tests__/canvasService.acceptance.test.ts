@@ -47,6 +47,11 @@ import {
 
 const BOOK_ID = 'book-acc-1';
 
+/** BEV-297：写入层给每块积木补发 id;比较「内容无损往返」时剥掉 id 再深比较。 */
+function stripSectionIds(detail: NodeDetail): NodeDetail {
+  return { ...detail, sections: detail.sections.map(({ id: _id, ...rest }) => rest as NodeDetail['sections'][number]) };
+}
+
 /** 富节点详情样本：覆盖全部 5 种 section（含 table 二维数组、timeline 对象数组、可选 source） */
 const RICH_DETAIL: NodeDetail = {
   role: 'concept',
@@ -93,8 +98,9 @@ describe('BEV-128 / S1 端到端验收（真实 SQLite）', () => {
     const data = await loadCanvas(BOOK_ID);
     const loaded = data.nodes.find(n => n.id === 'n-rich');
     expect(loaded).toBeDefined();
-    // 深比较：经 JSON.stringify → TEXT 列 → JSON.parse → parseNodeDetail 往返后结构完全一致
-    expect(loaded!.detail).toEqual(RICH_DETAIL);
+    // 深比较：往返后内容完全一致；BEV-297 起写入层给每块积木补发 id（内容之外的唯一差异）
+    expect(stripSectionIds(loaded!.detail!)).toEqual(RICH_DETAIL);
+    for (const s of loaded!.detail!.sections) expect(typeof (s as { id?: string }).id).toBe('string');
   });
 
   it('AT-3 向后兼容：迁移前旧行（detail_json NULL）读回 detail === null', async () => {
@@ -133,7 +139,7 @@ describe('BEV-128 / S1 端到端验收（真实 SQLite）', () => {
     // 坏数据降级为 null
     expect(data.nodes.find(n => n.id === 'n-broken')!.detail).toBeNull();
     expect(data.nodes.find(n => n.id === 'n-badshape')!.detail).toBeNull();
-    // 健康节点不受坏邻居影响，detail 依旧完整
-    expect(data.nodes.find(n => n.id === 'n-rich')!.detail).toEqual(RICH_DETAIL);
+    // 健康节点不受坏邻居影响，detail 依旧完整（块 id 为写入层补发，比较时剥除）
+    expect(stripSectionIds(data.nodes.find(n => n.id === 'n-rich')!.detail!)).toEqual(RICH_DETAIL);
   });
 });

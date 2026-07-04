@@ -73,7 +73,11 @@ export function useCanvasEdges(opts: {
     // BEV-251 tree 概览镜头：端点可能被重定向成 pill，朝向无意义 → 交给 RF 默认路由。
     // 但聚焦态（inFocus）画的是真实「簇内节点关系边」，两端都是真节点（同簇、共享原点偏移，
     // 相对向量稳定）→ 仍按朝向贴相邻边，否则空锚点会落到默认把手（top）使连线绕到卡片顶部。
-    if (isTreeScope && !inFocus) return {};
+    // BEV-297：概览放行的 'card' 成员边保留拉线时的锚点（nodeCenterById 用的是旧自由布局
+    // 坐标系，群岛模式下算朝向会错边，故有锚点忠实保留、无锚点交 RF 默认路由）。
+    if (isTreeScope && !inFocus) {
+      return { sourceHandle: e.sourceHandle ?? undefined, targetHandle: e.targetHandle ?? undefined };
+    }
     const sc = nodeCenterById.get(source);
     const tc = nodeCenterById.get(target);
     const facing = sc && tc;
@@ -83,13 +87,37 @@ export function useCanvasEdges(opts: {
     };
   }, [nodeCenterById, isTreeScope, inFocus]);
 
+  // BEV-297：'card' 簇在画布上没有 `clu:` 容器节点（只渲成员 CanvasNode），群岛树枝边
+  // 若仍挂 cluNodeId 会被 RF 静默丢弃 → 这里把端点重定向到卡头节点（orderIndex 最小成员）。
+  // CanvasNode 的把手 id 是 'right'/'left'（非 pill 的 's-right'/'t-left'），随端点一并换。
+  const cardHeadByCluKey = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const c of clusters) {
+      if (c.archetype !== 'card') continue;
+      const head = foldedNodes
+        .filter(n => n.clusterId === c.id)
+        .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))[0];
+      if (head) m.set(cluNodeId(c.id), head.id);
+    }
+    return m;
+  }, [clusters, foldedNodes]);
+
+  // BEV-297：概览里真实渲出的节点集合——'card' 簇成员节点直接以自身 id 上画布，
+  // 两端都可见的关系边在概览应照常渲染（否则用户拉线成功却「看不见线」）。
+  const cardMemberIds = useMemo(() => {
+    const cardClusters = new Set(clusters.filter(c => c.archetype === 'card').map(c => c.id));
+    return new Set(foldedNodes.filter(n => n.clusterId && cardClusters.has(n.clusterId)).map(n => n.id));
+  }, [clusters, foldedNodes]);
+
   const rfEdges: Edge[] = useMemo(() => {
     // BEV-224：连线随合并走——指向已折叠副卡的边重定向到主卡 + 去自环/去重复线 + 合并标签
     let redirected = redirectEdgesToPrimary(edges, primaryByMember);
-    // BEV-260：概览不画关系/跨簇连线；聚焦只画 F 簇内（两端都在 F）的节点关系边（真实节点 id）。
+    // BEV-260：概览不画关系/跨簇连线（端点藏在 pill/旧式卡内无处可挂）；
+    // BEV-297 例外：两端都是 'card' 簇成员节点（概览真实可见）的边放行。
+    // 聚焦只画 F 簇内（两端都在 F）的节点关系边（真实节点 id）。
     if (isTreeScope) {
       if (!inFocus) {
-        redirected = [];
+        redirected = redirected.filter(r => cardMemberIds.has(r.source) && cardMemberIds.has(r.target));
       } else {
         redirected = redirected.filter(r =>
           nodeById.get(r.source)?.clusterId === focusClusterId &&
@@ -158,15 +186,18 @@ export function useCanvasEdges(opts: {
     if (islandMode && islandLayout && !inFocus) {
       for (const [from, to] of islandLayout.links) {
         const fb = islandLayout.pos.get(from), tb = islandLayout.pos.get(to);
-        let sourceHandle = 's-right', targetHandle = 't-left';
+        // BEV-297：端点是 'card' 簇 → 重定向到卡头节点 + 换 CanvasNode 把手 id
+        const fHead = cardHeadByCluKey.get(from), tHead = cardHeadByCluKey.get(to);
+        let sourceHandle = fHead ? 'right' : 's-right';
+        let targetHandle = tHead ? 'left' : 't-left';
         if (fb && tb && tb.y > fb.y + fb.h) {
           // 子簇整体落在父卡下方 → 翻到下边出线（不翻左）
-          sourceHandle = 's-bottom';
-          targetHandle = 't-top';
+          sourceHandle = fHead ? 'bottom' : 's-bottom';
+          targetHandle = tHead ? 'top' : 't-top';
         }
         list.push({
           id: 'island-tree:' + from + '>' + to,
-          source: from, target: to,
+          source: fHead ?? from, target: tHead ?? to,
           sourceHandle, targetHandle,
           selectable: false, focusable: false, deletable: false,
           style: { stroke: 'var(--canvas-edge)', strokeWidth: 1.6, opacity: 0.6 },
@@ -188,7 +219,7 @@ export function useCanvasEdges(opts: {
       }
     }
     return list;
-  }, [edges, pendingEdge, primaryByMember, resolveHandles, isTreeScope, inFocus, focusLayout, focusClusterId, nodeById, islandMode, islandLayout]);
+  }, [edges, pendingEdge, primaryByMember, resolveHandles, isTreeScope, inFocus, focusLayout, focusClusterId, nodeById, islandMode, islandLayout, cardHeadByCluKey, cardMemberIds]);
 
   // ── 拖拽落库翻边 ──
   // BEV-213 翻边：取节点/簇的绝对中心（含簇内子节点），把背向对方的连线锚点翻到朝向边。

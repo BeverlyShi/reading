@@ -68,6 +68,30 @@ export function estimateCollapsedSize(node: { detail: NodeDetail | null }): { w:
   return { w, h };
 }
 
+/** CanvasNode 展开态实际宽（w-[272px]），供群岛布局给 'card' 簇预留槽位。 */
+export const CANVAS_NODE_W_EXPANDED = 272;
+
+/**
+ * BEV-297：CanvasNode 尺寸估算（含展开态积木）。群岛模式 'card' 簇的布局槽位输入——
+ * 折叠态复用 estimateCollapsedSize；展开态逐块保守估高（宁高留隙，不偏低致重叠；纯估算不测量）。
+ */
+export function estimateCanvasNodeSize(node: { detail: NodeDetail | null }, expanded: boolean): { w: number; h: number } {
+  const base = estimateCollapsedSize(node);
+  if (!expanded || !node.detail || node.detail.sections.length === 0) return base;
+  let extra = 0;
+  for (const s of node.detail.sections) {
+    extra += 40; // 块头（小标题 + 类型标签）+ 分隔留白
+    switch (s.type) {
+      case 'text':     extra += Math.max(1, Math.ceil(s.body.length / 18)) * 20; break;
+      case 'list':     extra += s.items.length * 26; break;
+      case 'table':    extra += 32 + s.rows.length * 30; break;
+      case 'timeline': extra += s.items.length * 42 + (s.loop ? 26 : 0); break;
+      case 'quote':    extra += Math.max(1, Math.ceil(s.body.length / 16)) * 20 + 28 + (s.source ? 18 : 0); break;
+    }
+  }
+  return { w: CANVAS_NODE_W_EXPANDED, h: base.h + extra + 24 /* 加块入口/卡底留白 */ };
+}
+
 /**
  * 由簇内节点（相对坐标）计算 group 的包围盒尺寸与归一偏移。
  * 节点尺寸按折叠态估算（estimateCollapsedSize），富卡片远大于旧小标签。

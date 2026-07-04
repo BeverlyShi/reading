@@ -1,6 +1,6 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-03 · 依据：LLM 统一适配层重构（`llm/` + `prompts/` 收口 11 个 DeepSeek 调用点）+ BEV-298 Key/容错改造
+> 最后核实：2026-07-04 · 依据：LLM 统一适配层重构（`llm/` + `prompts/` 收口 11 个 DeepSeek 调用点）+ BEV-298 Key/容错改造 + BEV-297 统一卡片提炼契约 + 对话第二轮 DSML 泄漏修复
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -39,8 +39,13 @@
 |---|---|---|
 | LLM 适配层 | `llm/llmClient.ts`（唯一入口）、`llm/models.ts`（任务→模型）、`llm/providers/deepseek.ts`、`llm/sse.ts`、`llm/types.ts` | 见上节 |
 | Prompt | `prompts/`（11 个文件，一服务一文件） | 见上节 |
+<<<<<<< HEAD
 | 对话 Agent | `aiChatService.ts` | 书籍问答：流式 + Tool Calling RAG + 引用（BEV-112） |
+| 画布 AI | `cardExtractService.ts`（回复→统一卡片 {topic, conclusion, summary, blocks}，BEV-297；旧 Node 树契约已退役）、`canvasExtractService.ts`（回复→节点图）、`canvasRelationService.ts`（跨簇关系）、`canvasPlacementService.ts`（落位）、`canvasDedupService.ts` + `canvasClusterDedupService.ts`（去重）、`islandGroupingService.ts`（分岛） |
+=======
+| 对话 Agent | `aiChatService.ts` | 书籍问答：流式 + Tool Calling RAG + 引用（BEV-112）。两轮调用：第一轮非流式带 tools 判定是否查书；第二轮流式回答**也必须声明 tools 且 `toolChoice:'none'`**——不声明时模型二次查书的 DSML 标记不会被服务端解析，会当正文漏给用户 |
 | 画布 AI | `cardExtractService.ts`（回复→树形结论卡，BEV-294）、`canvasExtractService.ts`（回复→节点图）、`canvasRelationService.ts`（跨簇关系）、`canvasPlacementService.ts`（落位）、`canvasDedupService.ts` + `canvasClusterDedupService.ts`（去重）、`islandGroupingService.ts`（分岛） |
+>>>>>>> e2c487b (fix(chat): 第二轮流式调用补声明 tools + toolChoice none，堵住 DSML 标记漏出为正文)
 | 画布落库 | `canvasService.ts`（类型 + CRUD，画布唯一 DB 层）、`projectService.ts` |
 | 检索 | `semanticSearchService.ts`（query→向量→top-k，BEV-41）、`clusterEmbeddingService.ts`（簇向量懒回填） |
 | 导入流水线 | `sentenceExtractor.ts`、`chunkingService.ts`、`embeddingService.ts`、`bookAnalysisService.ts`、`deepParse/chapterExtractor.ts` |

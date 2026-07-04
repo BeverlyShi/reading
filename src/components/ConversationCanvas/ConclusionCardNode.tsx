@@ -111,6 +111,8 @@ export const ARCH_LABEL: Record<CanvasArchetype, string> = {
   points: '要点式', chain: '链路式', contrast: '对比式', unit: '单元式',
   // problem_solution / hierarchy：只读遗留版式（BEV-294 / PR2 起不再生成，存量卡照常渲染）
   problem_solution: '问题 → 方案', metric: '指标卡', hierarchy: '分类层级卡',
+  // BEV-297：统一卡片模型哨兵——'card' 簇不走本渲染器（成员节点渲 CanvasNode），此标签仅补全类型
+  card: '卡片',
 };
 
 function bySlot(items: CardItem[], slot: string): CardItem[] {

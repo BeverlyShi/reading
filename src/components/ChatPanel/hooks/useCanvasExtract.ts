@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { extractLogicGraph, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
-import { extractCard, extractCards, type ExtractedCard } from '@/services/cardExtractService';
+import { extractCard, extractCards, isEmptyCard, type ExtractedCard } from '@/services/cardExtractService';
 import { embedQuery, getSiliconflowKey } from '@/services/embeddingService';
 import { getCardExtractEnabled } from '@/services/bookService';
 import { regroupIslands as regroupIslandsSvc } from '@/services/islandGroupingService';
@@ -118,7 +118,7 @@ export function useCanvasExtract(deps: {
       let newClusterId: string;
       if (useCards) {
         const card = await extractCard(message.content, bookCtx, question);
-        if (card.nodes.length === 0) {
+        if (isEmptyCard(card)) {
           setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的内容' });
           return;
         }
@@ -187,7 +187,7 @@ export function useCanvasExtract(deps: {
     const canvasScopeResolved: CanvasScope = canvasScope ?? { kind: 'book', id: book.id };
     await regroupIslandsSvc(canvasScopeResolved).catch(e => console.warn('[ChatPanel] 总结后整体分岛失败:', e));
     if (canvasScope) await loadScope(canvasScope); else await loadCanvas(book.id);
-    return { count: ids.length, titles: cards.map(c => (c.title || c.headline).trim()).filter(Boolean) };
+    return { count: ids.length, titles: cards.map(c => (c.title || c.conclusion).trim()).filter(Boolean) };
   }, [summarizedMsgIds, bookCtx, landCards, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster, canvasScope, book.id, loadScope, loadCanvas, messagesRef]);
   runSummarizeRef.current = runSummarize;
 

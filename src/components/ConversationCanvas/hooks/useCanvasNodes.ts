@@ -14,7 +14,7 @@ import type { Node } from '@xyflow/react';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { type CanvasRFNode } from '../CanvasNode';
 import { sourceKeyOf, cluNodeId, TREE_SIZE } from '../canvasTree';
-import { estimateCollapsedSize, CLUSTER_PADDING, type ClusterBox } from '../canvasLayout';
+import { estimateCollapsedSize, estimateCanvasNodeSize, CLUSTER_PADDING, type ClusterBox } from '../canvasLayout';
 import { UNASSIGNED_ISLAND } from '../constants';
 import { foldMergeGroups } from '../canvasMergeView';
 import { type ConclusionCardData } from '../ConclusionCardNode';
@@ -121,6 +121,43 @@ export function useCanvasNodes(opts: {
       for (const c of clusters) {
         const cr = islandLayout.pos.get(cluNodeId(c.id));
         if (!cr) continue;
+        // BEV-297：统一卡片簇（哨兵 'card'）——成员节点直接渲 CanvasNode（结论即卡头，与原型 B 一致），
+        // 竖排堆叠（整合保留的用户板块跟在主卡下方）；展开态走簇级 cardExpanded（与结论卡同一持久化开关）。
+        if (c.archetype === 'card') {
+          const members = foldedNodes
+            .filter(n => n.clusterId === c.id)
+            .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+          const expanded = !!c.cardExpanded;
+          let dy = 0;
+          for (const n of members) {
+            pills.push({
+              id: n.id, type: 'canvasNode', draggable: false, selectable: false,
+              position: { x: cr.x, y: cr.y + dy },
+              style: { opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: 3,
+              data: {
+                label: n.label, detail: n.detail, expanded,
+                hasSource: !!c.sourceMessageId,
+                selected: selectedNodeId === n.id || selectedClusterId === c.id,
+                editable: !curateMode,
+                onToggleExpand: () => handleToggleCardExpand(c.id),
+                onEnsureExpanded: () => { if (!c.cardExpanded) handleToggleCardExpand(c.id); },
+                onJumpToSource: handleJumpToSource,
+                onAskFollowup: handleAskFollowup,
+                onReadOrigin: handleReadOrigin,
+                onSaveNode: handleSaveNodeInline,
+                // 单节点卡删节点 = 删卡（走删簇确认）；多节点（整合保留板块）只删该节点
+                onDeleteNode: members.length === 1
+                  ? () => requestDeleteCluster(c.id)
+                  : handleDeleteNodeById,
+                onSelect: setSelectedNodeId,
+                merge: metaByPrimary.get(n.id),
+                onUnmergeMember: unmergeMember, onSetMergePrimary: setMergePrimary,
+              } as unknown as Record<string, unknown>,
+            });
+            dy += estimateCanvasNodeSize(n, expanded).h + 12;
+          }
+          continue;
+        }
         if (c.archetype) {
           // BEV-285 阶段2：卡簇渲成「结论卡」（替代折叠 pill）；要点按 orderIndex 排序
           const cardItems = foldedNodes

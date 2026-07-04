@@ -300,6 +300,11 @@ export async function sendMessage(
       }, {
         maxTokens: 2000,
         temperature: 0.7,
+        // 第二轮仍须声明 tools：不声明时模型若想再次查书，DeepSeek 不会把
+        // DSML 工具标记解析成 tool_calls，原始标记会当正文流给用户（线上已复现）。
+        // 本链路只支持一轮检索，故 toolChoice 'none' 强制本轮产出文字回答。
+        tools: defineTools(ctx.title),
+        toolChoice: 'none',
         apiKey,
       });
 

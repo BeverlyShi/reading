@@ -235,11 +235,11 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     setPaneMenu({ x: event.clientX, y: event.clientY });
   }, []);
 
-  // 手动连线 + 关系判定 + 边操作（onConnect/onConnectEnd/回退/删改边 + pendingEdge/fallbackConn/editRelEdgeId）见 useConnectLogic
+  // 手动连线 + 关系判定 + 边操作（onConnect/onConnectEnd/删改边 + pendingEdge/editRelEdgeId）见 useConnectLogic
   const {
     onConnect, onConnectEnd,
-    handleFallbackSelect, handleDeleteEdge, handleSaveEdgeLabel, handleEditRelSelect,
-    pendingEdge, fallbackConn, setFallbackConn, editRelEdgeId, setEditRelEdgeId,
+    handleDeleteEdge, handleSaveEdgeLabel, handleEditRelSelect,
+    pendingEdge, editRelEdgeId, setEditRelEdgeId,
   } = useConnectLogic({ scope, anchor, nodeById, clusterById, createNodeAt, setSelectedCard });
 
 
@@ -523,7 +523,6 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         selectedCard={selectedCard} clusters={clusters} nodes={nodes} edges={edges}
         setSelectedCard={setSelectedCard} handleDeleteEdge={handleDeleteEdge}
         setEditRelEdgeId={setEditRelEdgeId} handleSaveEdgeLabel={handleSaveEdgeLabel}
-        fallbackConn={fallbackConn} handleFallbackSelect={handleFallbackSelect} setFallbackConn={setFallbackConn}
         editRelEdgeId={editRelEdgeId} handleEditRelSelect={handleEditRelSelect}
         pendingDeleteId={pendingDeleteId} setPendingDeleteId={setPendingDeleteId}
         pendingNodeCount={pendingNodeCount} pendingCluster={pendingCluster}

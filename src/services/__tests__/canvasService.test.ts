@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { parseNodeDetail, sanitizeSections, validateSection, type NodeDetail } from '../canvasService';
+import { ensureSectionIds, parseNodeDetail, sanitizeSections, serializeNodeDetail, validateSection, type NodeDetail } from '../canvasService';
 
 describe('parseNodeDetail', () => {
   it('null / 空字符串 → null（迁移前旧节点回退）', () => {
@@ -99,12 +99,13 @@ describe('validateSection（逐积木校验）', () => {
     expect(validateSection({ type: 'table', headers: ['A'], rows: [] })).toBeNull();
   });
 
-  it('timeline：缺 time/label 的项被丢；项空则丢整块', () => {
+  it('timeline：缺 label 的项被丢（time 可选，BEV-297 放宽）；项空则丢整块', () => {
     expect(validateSection({
       type: 'timeline', title: 'TL',
       items: [{ time: '清晨', label: '精力不足' }, { time: '', label: 'x' }, { time: '夜里' }],
-    })).toEqual({ type: 'timeline', title: 'TL', items: [{ time: '清晨', label: '精力不足' }] });
+    })).toEqual({ type: 'timeline', title: 'TL', items: [{ time: '清晨', label: '精力不足' }, { time: '', label: 'x' }] });
     expect(validateSection({ type: 'timeline', items: [{ time: '', label: '' }] })).toBeNull();
+    expect(validateSection({ type: 'timeline', items: [{ time: '只有时间没内容' }] })).toBeNull();
   });
 
   it('quote：body 必填、source 可选', () => {
@@ -139,5 +140,62 @@ describe('sanitizeSections', () => {
       { type: 'text', title: 'T', body: 'B' },
       { type: 'quote', title: '', body: 'q' },
     ]);
+  });
+});
+
+// ── BEV-297：块 id + timeline.loop ──────────────────────────────────────────
+describe('BEV-297 块 id 与 timeline.loop', () => {
+  it('validateSection：合法 id 保留，空串/非串 id 剥除，其余未知字段照旧剥除', () => {
+    expect(validateSection({ type: 'text', id: 'blk-1', title: 'T', body: 'B' }))
+      .toEqual({ type: 'text', id: 'blk-1', title: 'T', body: 'B' });
+    expect(validateSection({ type: 'text', id: '  ', body: 'B' }))
+      .toEqual({ type: 'text', title: '', body: 'B' });
+    expect(validateSection({ type: 'text', id: 42, body: 'B' }))
+      .toEqual({ type: 'text', title: '', body: 'B' });
+    expect(validateSection({ type: 'text', body: 'B', children: [1], extra: 'x' }))
+      .toEqual({ type: 'text', title: '', body: 'B' });
+  });
+
+  it('timeline：loop 非空保留、空缺省略', () => {
+    expect(validateSection({
+      type: 'timeline', title: 'TL', items: [{ time: 't1', label: 'l1' }], loop: '回到起点',
+    })).toEqual({ type: 'timeline', title: 'TL', items: [{ time: 't1', label: 'l1' }], loop: '回到起点' });
+    expect(validateSection({
+      type: 'timeline', title: 'TL', items: [{ time: 't1', label: 'l1' }], loop: '  ',
+    })).toEqual({ type: 'timeline', title: 'TL', items: [{ time: 't1', label: 'l1' }] });
+  });
+
+  it('ensureSectionIds：缺 id 补发，已有 id 不动，入参对象不被改写', () => {
+    const src: ReturnType<typeof sanitizeSections> = [
+      { type: 'text', title: '', body: 'a' },
+      { type: 'quote', id: 'keep-me', title: '', body: 'q' },
+    ];
+    const out = ensureSectionIds(src);
+    expect(out[0].id).toBeTruthy();
+    expect(out[1].id).toBe('keep-me');
+    expect(src[0].id).toBeUndefined(); // 不改入参
+  });
+
+  it('serializeNodeDetail：落库前每块积木都有 id；null/undefined → null', () => {
+    const detail: NodeDetail = {
+      role: 'point', summary: 's',
+      sections: [{ type: 'text', title: '', body: 'a' }, { type: 'list', title: '', items: ['x'] }],
+    };
+    const parsed = JSON.parse(serializeNodeDetail(detail)!);
+    expect(parsed.sections).toHaveLength(2);
+    for (const s of parsed.sections) expect(typeof s.id).toBe('string');
+    expect(detail.sections[0].id).toBeUndefined(); // 序列化不污染入参
+    expect(serializeNodeDetail(null)).toBeNull();
+    expect(serializeNodeDetail(undefined)).toBeNull();
+  });
+
+  it('存取闭环：serializeNodeDetail 写出的 JSON 经 parseNodeDetail 读回,id/loop 均存活', () => {
+    const detail: NodeDetail = {
+      role: 'concept', summary: 'S',
+      sections: [{ type: 'timeline', title: 'TL', items: [{ time: 't', label: 'l' }], loop: '循环' }],
+    };
+    const back = parseNodeDetail(serializeNodeDetail(detail));
+    expect(back?.sections[0]).toMatchObject({ type: 'timeline', loop: '循环' });
+    expect((back?.sections[0] as { id?: string }).id).toBeTruthy();
   });
 });

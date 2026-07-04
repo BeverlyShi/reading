@@ -119,8 +119,10 @@ export async function landGraph(
   return { clusterId, replaced };
 }
 
-// BEV-285 阶段1：把结论卡落地为一个簇（带 headline/archetype；要点为节点，带 slot/orderIndex；无边）。
-// 复用 landGraph 同款锚点 / 来源 / 引用挂载逻辑；节点坐标置 0，交给卡渲染器（阶段2）按版式排布。
+// BEV-297 统一卡片模型：把结论卡落地为「簇（纯容器）+ 单节点（一卡一行）」。
+// cluster.archetype 恒写哨兵 'card'（渲染层据此把成员节点渲成 CanvasNode）；
+// headline/loopNote/slot/orderIndex 停止写入（废弃不删列）。
+// 复用 landGraph 同款锚点 / 来源 / 引用挂载逻辑。
 export async function landCard(
   message: AIChatMessage, card: ExtractedCard, anchor: Anchor | null, ctx: LandContext,
 ): Promise<{ clusterId: string; replaced: ClusterSnapshot | null }> {
@@ -142,9 +144,9 @@ export async function landCard(
     sourceMessageId: message.id,
     sourceQuote: message.content.slice(0, 500),
     title: card.title.trim() || null,
-    headline: card.headline.trim() || null,
-    archetype: card.archetype,
-    loopNote: card.loop ?? null,
+    headline: null,       // BEV-297：停写（结论存 node.label）
+    archetype: 'card',    // BEV-297：统一卡片哨兵（渲染层据此走 CanvasNode 单轨）
+    loopNote: null,       // BEV-297：停写（回环存 timeline 积木的 loop）
     clusterSource: 'ai',
     parentClusterId: null,
     islandId: null,
@@ -153,15 +155,16 @@ export async function landCard(
     positionLocked: placeNear,
     createdAt: now,
   };
-  // 卡内要点 → 节点：坐标置 0（阶段2 卡渲染器按 archetype + slot/orderIndex 排布，不读存储坐标）
-  const nodes: CanvasNode[] = card.nodes.map(n => ({
-    id: n.id, ...anchorIds, clusterId, label: n.label, detail: n.detail,
-    slot: n.slot, orderIndex: n.orderIndex,
+  // 一卡一行：结论 → label；摘要 + 积木 → detail（块 id 由写入层 serializeNodeDetail 分配）
+  const nodes: CanvasNode[] = [{
+    id: crypto.randomUUID(), ...anchorIds, clusterId,
+    label: card.conclusion,
+    detail: { role: card.sections.length ? 'concept' : 'point', summary: card.summary, sections: card.sections, origin: 'ai' },
     nodeSource: 'ai',
     derivedFromNodeId: null,
     positionX: 0, positionY: 0, positionLocked: false,
     createdAt: now,
-  }));
+  }];
   // 结论卡不产簇内边
   const edges: CanvasEdge[] = [];
 
@@ -219,17 +222,19 @@ export async function landCards(
     const cluster: CanvasCluster = {
       id: clusterId, ...anchorIds,
       sourceBookId: bookId, sourceMessageId: lastAiId, sourceQuote: null,
-      title: card.title.trim() || null, headline: card.headline.trim() || null, archetype: card.archetype,
-      loopNote: card.loop ?? null,
+      // BEV-297：headline/loopNote 停写、archetype 恒哨兵 'card'（同 landCard 口径）
+      title: card.title.trim() || null, headline: null, archetype: 'card',
+      loopNote: null,
       clusterSource: 'ai', parentClusterId: null, islandId: null,
       positionX: 0, positionY: 0, positionLocked: false, createdAt: now,
     };
-    const nodes: CanvasNode[] = card.nodes.map(n => ({
-      id: n.id, ...anchorIds, clusterId, label: n.label, detail: n.detail,
-      slot: n.slot, orderIndex: n.orderIndex,
+    const nodes: CanvasNode[] = [{
+      id: crypto.randomUUID(), ...anchorIds, clusterId,
+      label: card.conclusion,
+      detail: { role: card.sections.length ? 'concept' : 'point', summary: card.summary, sections: card.sections, origin: 'ai' as const },
       nodeSource: 'ai', derivedFromNodeId: null,
       positionX: 0, positionY: 0, positionLocked: false, createdAt: now,
-    }));
+    }];
     await st.addCluster(cluster, nodes, []);
     if (bookId && citationSources.length > 0) {
       await Promise.all(nodes.map(n => setNodeSources(n.id, citationSources)));
