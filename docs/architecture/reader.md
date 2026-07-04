@@ -1,6 +1,6 @@
 # 阅读器（多格式）与翻译气泡
 
-> 最后核实：2026-07-04 · 依据：全量代码核查 + 选区检测状态机重构
+> 最后核实：2026-07-04 · 依据：code-review 修复批次（P1 生命周期收口、P2×3 定位与降级）
 
 ## 在哪里
 
@@ -35,9 +35,14 @@
 ## 约束（改代码前必读）
 
 - CFI 是唯一跨会话稳定的位置标识；rendition 任何重建后必须从 CFI 恢复。
+  - **降级策略（P2 修复）**：`display(initialCfi)` 若因 CFI 损坏而 reject，catch 住后降级 `display()`（书首）；只有降级也失败才向上抛。
 - WKWebView 默认 `user-select: none`，必须 `rendition.themes.override('user-select','text')` 才能选中。
 - WKWebView 在 click 前会清空 selection，选区检测三并行信号源（mouseup / selectionchange / 250ms 轮询）由 `selectionArbiter` 状态机协调，arbiter.isPending() 标志用于 click 守卫。
+  - **生命周期收口（P1 修复）**：`rendered` 回调每次触发时用 AbortController 一括清理前一轮 wheel/mousemove 监听器，防重复注册；effect cleanup 时 abort renderedAbort，确保卸载无监听器落地。
 - 翻页锁（BEV-17）：动画期间丢弃再次翻页请求（discard, not queue）；`location.cfi` 变化自动关气泡。
 - 样式用 `rendition.themes.override()` 运行时覆盖，非 CSS 注入。
 - ResizeObserver 150ms 防抖后 `resize() + display()`。
 - 单页模式固定 `flow:'paginated', spread:'none'`（BEV-23）。
+- **选区定位降级（P2 修复）**：
+  - `displayToCfi` 前若容器宽度为 0（布局未就绪），等一帧后重取；仍为 0 才放弃并 warn（防未布局时无谓重试）。
+  - `getHighlightRect` 中 iframe 定位失败（find 返回 null）直接返回 null，不再 fallback iframes[0]（避免多列布局下坐标错位）。
