@@ -16,12 +16,12 @@ const BUBBLE_INIT: BubbleState = {
 };
 
 interface TranslationStore {
-  bookTranslations: Translation[];
+  /** 唯一数据源：所有翻译记录 */
   allTranslations: Translation[];
   bubble: BubbleState;
   apiKey: string;
 
-  loadBookTranslations: (bookId: string) => Promise<void>;
+  /** 加载全部翻译记录（供 useReaderPage 调用以初始化本书高亮） */
   loadAllTranslations: () => Promise<void>;
   save: (params: Parameters<typeof svc.saveTranslation>[0]) => Promise<Translation>;
   remove: (id: string) => Promise<void>;
@@ -34,15 +34,9 @@ interface TranslationStore {
 }
 
 export const useTranslationStore = create<TranslationStore>((set) => ({
-  bookTranslations: [],
   allTranslations: [],
   bubble: { ...BUBBLE_INIT },
   apiKey: '',
-
-  loadBookTranslations: async (bookId) => {
-    const bookTranslations = await svc.getBookTranslations(bookId);
-    set({ bookTranslations });
-  },
 
   loadAllTranslations: async () => {
     const allTranslations = await svc.getAllTranslations();
@@ -52,8 +46,7 @@ export const useTranslationStore = create<TranslationStore>((set) => ({
   save: async (params) => {
     const t = await svc.saveTranslation(params);
     set(s => ({
-      bookTranslations: [t, ...s.bookTranslations],
-      allTranslations:  [t, ...s.allTranslations],
+      allTranslations: [t, ...s.allTranslations],
     }));
     return t;
   },
@@ -61,8 +54,7 @@ export const useTranslationStore = create<TranslationStore>((set) => ({
   remove: async (id) => {
     await svc.deleteTranslation(id);
     set(s => ({
-      bookTranslations: s.bookTranslations.filter(t => t.id !== id),
-      allTranslations:  s.allTranslations.filter(t => t.id !== id),
+      allTranslations: s.allTranslations.filter(t => t.id !== id),
     }));
   },
 
