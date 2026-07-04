@@ -11,6 +11,9 @@ import type { Book, BookProgress } from '@/types/book';
 // Runtime-only cache for browser File objects (not persisted to Zustand state)
 const browserFileCache = new Map<string, File>();
 
+// BEV-189/216：动效 timer 管理——新调度前清旧，deleteBook 时同步清理
+const effectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
 export function getBookSource(book: Book): ParseSource | null {
   if (isTauri()) return { type: 'path', path: book.filePath };
   const file = browserFileCache.get(book.id);
@@ -145,6 +148,11 @@ export const useBookStore = create<BookStore>((set, get) => ({
   removeBook: async (id: string) => {
     await svc.removeBook(id);
     browserFileCache.delete(id);
+    const timer = effectTimers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      effectTimers.delete(id);
+    }
     set(s => ({ books: s.books.filter(b => b.id !== id) }));
   },
 
@@ -168,24 +176,37 @@ export const useBookStore = create<BookStore>((set, get) => ({
 
   // BEV-216：AI 分类结果落地（清极光呼吸 + patch 主题/摘要 + slot-in / 新分组动效）
   applyClassifyResult: (id, data) => {
+    // 合并 set 调用：清 classifyingIds + 设 arrivedIds/bornTopicIds（如适用）
     set(s => {
       if (!s.classifyingIds.has(id)) return s;
-      const next = new Set(s.classifyingIds);
-      next.delete(id);
-      return { classifyingIds: next };
+      const nextClassifying = new Set(s.classifyingIds);
+      nextClassifying.delete(id);
+
+      if (!data.topicId) {
+        return { classifyingIds: nextClassifying };
+      }
+
+      // 有 topicId 时一并设动效状态
+      return {
+        classifyingIds: nextClassifying,
+        arrivedIds: new Set(s.arrivedIds).add(id),
+        bornTopicIds: data.topicIsNew ? new Set(s.bornTopicIds).add(data.topicId) : s.bornTopicIds,
+      };
     });
+
     get().patchBook(id, {
       aiSummary: data.aiSummary,
       tags: data.tags,
       topicId: data.topicId,
       topicSource: data.topicSource,
     });
+
+    // 动效 timer：新调度前清旧，存入 Map 以备 removeBook 清理
     if (data.topicId) {
-      set(s => ({
-        arrivedIds: new Set(s.arrivedIds).add(id),
-        bornTopicIds: data.topicIsNew ? new Set(s.bornTopicIds).add(data.topicId!) : s.bornTopicIds,
-      }));
-      setTimeout(() => {
+      const oldTimer = effectTimers.get(id);
+      if (oldTimer) clearTimeout(oldTimer);
+
+      const newTimer = setTimeout(() => {
         set(s => {
           const arrived = new Set(s.arrivedIds);
           arrived.delete(id);
@@ -193,7 +214,10 @@ export const useBookStore = create<BookStore>((set, get) => ({
           if (data.topicId) born.delete(data.topicId);
           return { arrivedIds: arrived, bornTopicIds: born };
         });
+        effectTimers.delete(id);
       }, 2000);
+
+      effectTimers.set(id, newTimer);
     }
   },
 
