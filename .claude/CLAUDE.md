@@ -51,3 +51,11 @@ CI/CD 尚未建立（无 GitHub Actions workflow）；签名打包为规划项�
 - 数据库迁移只在 `src/services/db.ts` 的 MIGRATIONS 追加，禁止修改已有版本。
 - Tauri-only 能力（fs/Keychain/原生 HTTP）必须用 `src/services/env.ts` 的 `isTauri()` 分支。
 - API Key 一律存 macOS Keychain（`get_api_key`/`set_api_key`），禁止入库/入代码。
+
+## 文件体积与拆分规则（防巨型文件）
+
+- **写代码前**：若预计单个 `.tsx`/`.ts` 会超过 300 行，先说明拆分方案（分几个文件、各自职责）再动手，不许闷头写成一个大文件。
+- **改代码时**：现有文件超过 400 行且你要往里加功能，先停下来和产品经理讨论「加进去还是先拆」，不许默默继续堆。
+- 新建组件默认独立成文件；一个文件只放一个主组件 + 它的私有子组件。重逻辑（派生态/副作用/事件处理）下沉到单职能 hook，视图组件保持纯渲染。
+- 拆分范例照抄已有目录：`ReaderPage/`（容器 hook `useReaderPage` 编排 + 视图组件）、`ConversationCanvas/`（外壳 + `CanvasInner` 编排 + `hooks/*` 单职能 hook + 浮层）、`ChatPanel/`（容器 hook + 域 hook + 纯逻辑模块）。
+- **拆分是纯搬家、零行为改动的高风险操作**：必须单独成 commit/PR，与新功能分开做、分开测；改 hook 后跑 `pnpm exec eslint` 确认无新 missing 依赖。
