@@ -6,22 +6,16 @@
  *   方向、关系标签，并指认支撑段落 → 取该段落原文作书中证据。
  *
  * 单次检索 + 至多一次 LLM 判断，成本有界（不做 O(n²) 自动推断）。
- * 复用 semanticSearchService（检索）+ canvasExtractService 同款 appFetch/getApiKey 调用范式。
+ * 复用 semanticSearchService（检索）；模型调用走 llm/llmClient（任务名 relation）。
  *
  * 关系不成立、无命中、解析失败 → 返回 null（上层回退为用户手动选关系类型）。
  * 关系判定只依赖 X、Y + 检索原文，不传 BookContext（详见 BEV-120 评审决策 4）。
  */
 
-import { appFetch } from './httpClient';
-import { getApiKey } from './translationService';
+import { chatComplete } from './llm/llmClient';
 import { parseJsonLoose } from './jsonParse';
 import { searchSimilarChunks } from './semanticSearchService';
 import { REL_TYPES, REL_LABEL_CN, type RelationshipType } from './canvasService';
-import { RELATION_MODEL } from './deepseekModels';
-
-const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
-// 本期保持 pro、行为不变；仅集中到共享常量（切 flash 需独立打样，不捆进 S2）
-const MODEL = RELATION_MODEL;
 
 const SEARCH_TOP_K = 5;
 const EVIDENCE_MAX_CHARS = 300;
@@ -98,31 +92,17 @@ export async function inferCrossClusterRelation(
   const hits = await searchSimilarChunks(bookId, `${labelX} ${labelY}`, SEARCH_TOP_K);
   if (hits.length === 0) return null;
 
-  const apiKey = await getApiKey();
-  if (!apiKey) return null;
-
   const segments = hits.map((h, i) => `[段落 ${i + 1}]\n${h.chunk.text}`).join('\n\n');
 
+  // 无 Key（NoApiKeyError）/ HTTP 错 / 网络错都走 catch → null，上层手动回退
   let content: string;
   try {
-    const res = await appFetch(DEEPSEEK_API_URL, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: MODEL,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: buildUserPrompt(labelX, labelY, segments) },
-        ],
-        temperature: 0.1,
-        max_tokens: 1024,
-      }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const choice = data.choices?.[0];
-    if (choice?.finish_reason === 'length') return null;
-    content = choice?.message?.content ?? '';
+    const result = await chatComplete('relation', [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: buildUserPrompt(labelX, labelY, segments) },
+    ], { temperature: 0.1, maxTokens: 1024 });
+    if (result.finishReason === 'length') return null;
+    content = result.content;
   } catch {
     return null;
   }

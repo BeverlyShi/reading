@@ -245,9 +245,11 @@ describe('G3 — enqueueLightweightAi: 完整 Pipeline', () => {
     mockAppFetch.mockRejectedValue(new Error('Network error'));
     let caught = false;
 
-    // 队列内部的 .catch(() => {}) 会吞掉错误，任务 settled 后队列继续
+    // 队列内部的 .catch(() => {}) 会吞掉错误，任务 settled 后队列继续。
+    // 等待须覆盖 aiFetch 的指数退避重试（500ms + 1s，共 3 次尝试），
+    // 否则在途重试会泄漏进下一个用例的观察窗口。
     enqueueLightweightAi('book-1', '种子文本内容');
-    await new Promise(r => setTimeout(r, 200));
+    await new Promise(r => setTimeout(r, 2200));
 
     expect(caught).toBe(false);
     expect(executedSql('UPDATE books')).toBe(false);

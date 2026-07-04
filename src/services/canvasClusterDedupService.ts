@@ -8,15 +8,14 @@
  *     - same_as(id)：与某已有簇同一话题 → 并入它（节点改挂 + 局部去重 + 删候选空壳）。
  *   parent_of（反向包含）一期不做；判定失败一律 independent，绝不误并。
  *
- * 仿 canvasDedupService（节点级）的召回→判定→落地范式与 appFetch/getApiKey 调用风格。
+ * 仿 canvasDedupService（节点级）的召回→判定→落地范式；模型调用走 llm/llmClient。
  * 纯逻辑核心（reprOf / recallClusterCandidates / parseClusterVerdict / planLocalDedup）与
  * 网络/DB 解耦，便于单测。
  */
 
-import { appFetch } from './httpClient';
-import { getApiKey } from './translationService';
+import { chatComplete } from './llm/llmClient';
+import { NoApiKeyError } from './llm/types';
 import { parseJsonLoose } from './jsonParse';
-import { EXTRACT_MODEL, THINKING_OFF } from './deepseekModels';
 import { isTauri } from './env';
 import {
   mergeNodes, updateNodeCluster, deleteCluster, updateClusterParent, loadClusterNodes,
@@ -25,8 +24,6 @@ import {
 } from './canvasService';
 import { judgeDuplicate, normalizeLabel, type JudgeResult } from './canvasDedupService';
 import { mergeCards, type ExtractedCard } from './cardExtractService';
-
-const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 
 // ── 簇表示（标题 + 代表节点 label）─────────────────────────────────────────────
 // 簇标题往往很短，单靠标题召回/判定不准 → 拼上前若干个代表节点 label 一起做。
@@ -115,36 +112,22 @@ export function parseClusterVerdict(
 export async function classifyCluster(cand: ClusterRepr, recalled: ClusterRepr[]): Promise<ClusterVerdict> {
   if (recalled.length === 0) return SAFE_INDEPENDENT;
   try {
-    const apiKey = await getApiKey();
-    if (!apiKey) return SAFE_INDEPENDENT;
     const idByIdx = new Map<string, string>();
     const lines = recalled.map((r, i) => {
       idByIdx.set(String(i), r.id);
       return `[${i}] 标题：${r.title}；节点：${r.nodeLabels.join('、') || '（无）'}`;
     });
-    const res = await appFetch(DEEPSEEK_API_URL, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: EXTRACT_MODEL,
-        thinking: THINKING_OFF,
-        messages: [
-          { role: 'system', content: CLASSIFY_SYSTEM },
-          {
-            role: 'user',
-            content: `【候选簇】标题：${cand.title}；节点：${cand.nodeLabels.join('、') || '（无）'}\n\n【已有簇】\n${lines.join('\n')}`,
-          },
-        ],
-        temperature: 0.1,
-        max_tokens: 256,
-      }),
-    });
-    if (!res.ok) return SAFE_INDEPENDENT;
-    const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content ?? '';
+    const { content } = await chatComplete('clusterDedup', [
+      { role: 'system', content: CLASSIFY_SYSTEM },
+      {
+        role: 'user',
+        content: `【候选簇】标题：${cand.title}；节点：${cand.nodeLabels.join('、') || '（无）'}\n\n【已有簇】\n${lines.join('\n')}`,
+      },
+    ], { thinking: false, temperature: 0.1, maxTokens: 256 });
     return parseClusterVerdict(parseJsonLoose(content), idByIdx);
   } catch (e) {
-    console.warn('[cluster-dedup] 判定失败，按 independent 兜底:', e);
+    // 无 Key 属正常未配置态，静默兜底（沿原行为）；其余失败记警告
+    if (!(e instanceof NoApiKeyError)) console.warn('[cluster-dedup] 判定失败，按 independent 兜底:', e);
     return SAFE_INDEPENDENT;
   }
 }

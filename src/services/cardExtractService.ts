@@ -13,14 +13,11 @@
  *   板块的 layout/children → node.detail.subCard（孙级 → subCard.items[].children）；edges 恒为空。
  */
 
-import { aiFetch } from './aiHttp';
-import { getApiKey } from './translationService';
+import { chatComplete } from './llm/llmClient';
+import { EXTRACT_MAX_TOKENS } from './llm/models';
 import { parseJsonLoose } from './jsonParse';
 import type { BookContext } from './aiChatService';
 import type { CanvasArchetype, NodeDetail, NodeSubCard, SubCardItem, SubLayout } from './canvasService';
-import { EXTRACT_MODEL, THINKING_OFF, THINKING_ON, EXTRACT_MAX_TOKENS } from './deepseekModels';
-
-const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 
 const TITLE_MAX = 40;
 const HEADLINE_MAX = 120;
@@ -299,44 +296,24 @@ function normalizeCards(raw: RawCards): ExtractedCard[] {
 // ── 主流程 ────────────────────────────────────────────────────────────────────
 
 async function callModel(systemPrompt: string, userPrompt: string, opts: { think?: boolean } = {}): Promise<string> {
-  const apiKey = await getApiKey();
-  if (!apiKey) throw new Error('未配置 DeepSeek API Key，请在设置中填写。');
+  // 单卡（think=false）：关思考 + 强制 JSON（responseFormat），temperature 对齐原型 0.3。
+  // 多话题切分（think=true）：开思考，让"有几个独立话题"的语义判断更准；开思考后不可传
+  // temperature / responseFormat。非流式响应头在生成完毕后才到达，超时须覆盖整段生成；
+  // 开思考的多话题切分耗时更长，给更大预算。
+  const { content, finishReason } = await chatComplete('cardExtract', [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: userPrompt },
+  ], {
+    thinking: opts.think === true,
+    maxTokens: EXTRACT_MAX_TOKENS,
+    ...(opts.think ? {} : { temperature: 0.3, responseFormat: 'json' as const }),
+    timeoutMs: opts.think ? 240_000 : 120_000,
+  });
 
-  // 单卡（think=false）：关思考 + 强制 JSON（response_format），temperature 对齐原型 0.3。
-  // 多话题切分（think=true）：开思考，让"有几个独立话题"的语义判断更准；开思考后不可传 temperature / response_format。
-  const body: Record<string, unknown> = {
-    model: EXTRACT_MODEL,
-    thinking: opts.think ? THINKING_ON : THINKING_OFF,
-    messages: [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt },
-    ],
-    max_tokens: EXTRACT_MAX_TOKENS,
-  };
-  if (!opts.think) {
-    body.temperature = 0.3;
-    body.response_format = { type: 'json_object' };
-  }
-
-  // BEV-298 P1：走 aiFetch（超时 + 429/5xx/网络错重试）。非流式响应头在生成完毕后才
-  // 到达，超时须覆盖整段生成；开思考的多话题切分耗时更长，给更大预算。
-  const res = await aiFetch(DEEPSEEK_API_URL, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }, { timeoutMs: opts.think ? 240_000 : 120_000 });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`DeepSeek ${res.status}: ${errText.slice(0, 120)}`);
-  }
-
-  const data = await res.json();
-  const choice = data.choices?.[0];
-  if (choice?.finish_reason === 'length') {
+  if (finishReason === 'length') {
     throw new Error('回复过长，提取被截断（finish_reason=length）');
   }
-  return choice?.message?.content ?? '';
+  return content;
 }
 
 /**

@@ -1,7 +1,7 @@
 import { getDb } from './db';
 import { isTauri } from './env';
 import { getApiKey } from './translationService';
-import { appFetch } from './httpClient';
+import { chatComplete } from './llm/llmClient';
 
 export function stripHtml(html: string): string {
   const div = document.createElement('div');
@@ -9,9 +9,7 @@ export function stripHtml(html: string): string {
   return div.textContent ?? '';
 }
 
-const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
-// BEV-189 验收反馈：deepseek-chat 对「语义相近」判断过松（AI 新闻被归入脑科学），升级为 v4-pro
-const DEEPSEEK_MODEL = 'deepseek-v4-pro';
+// 模型选型见 llm/models.ts 任务 category（BEV-189：语义判断过松，flash 升 pro）
 const TIMEOUT_MS = 30_000;
 const MAX_TOKENS = 400;
 
@@ -257,41 +255,13 @@ async function callDeepSeek(
   prompt: { system: string; user: string },
   apiKey: string,
 ): Promise<string> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-
-  try {
-    const res = await appFetch(DEEPSEEK_API_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: DEEPSEEK_MODEL,
-        messages: [
-          { role: 'system', content: prompt.system },
-          { role: 'user', content: prompt.user },
-        ],
-        max_tokens: MAX_TOKENS,
-        temperature: 0.3,
-        // V4 系列默认开启思考模式，思考过程会吃掉 max_tokens 导致正文为空（JSON 解析失败）。
-        // 主题分类是轻量任务，显式关闭思考——输出快且 token 全留给 JSON。
-        thinking: { type: 'disabled' },
-      }),
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`DeepSeek ${res.status}: ${errText.slice(0, 200)}`);
-    }
-
-    const data = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
-    return data.choices?.[0]?.message?.content ?? '';
-  } finally {
-    clearTimeout(timer);
-  }
+  // V4 系列默认开启思考模式，思考过程会吃掉 max_tokens 导致正文为空（JSON 解析失败）。
+  // 主题分类是轻量任务，显式关闭思考——输出快且 token 全留给 JSON。
+  const { content } = await chatComplete('category', [
+    { role: 'system', content: prompt.system },
+    { role: 'user', content: prompt.user },
+  ], { maxTokens: MAX_TOKENS, temperature: 0.3, thinking: false, timeoutMs: TIMEOUT_MS, apiKey });
+  return content;
 }
 
 // ── JSON parsing ──────────────────────────────────────────────────────────────

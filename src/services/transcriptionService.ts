@@ -9,7 +9,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauri } from './env';
-import { appFetch } from './httpClient';
+import { chatComplete } from './llm/llmClient';
 import { getDb } from './db';
 import { getApiKey as getDeepSeekKey } from './translationService';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
@@ -201,19 +201,10 @@ async function cleanupBatch(
     '（paragraphs 为每段包含的句子序号，序号沿用上面给出的原序号）。\n\n' +
     numbered;
 
-  const resp = await appFetch('https://api.deepseek.com/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${deepseekKey}` },
-    body: JSON.stringify({
-      model: 'deepseek-v4-flash',
-      messages: [{ role: 'user', content: prompt }],
-      temperature: 0,
-      response_format: { type: 'json_object' },
-    }),
-  });
-  if (!resp.ok) throw new Error(`DeepSeek HTTP ${resp.status}`);
-  const data = await resp.json();
-  const parsed = JSON.parse(data.choices?.[0]?.message?.content ?? '{}');
+  const { content } = await chatComplete('transcriptClean', [
+    { role: 'user', content: prompt },
+  ], { temperature: 0, responseFormat: 'json', apiKey: deepseekKey });
+  const parsed = JSON.parse(content || '{}');
 
   const cleaned = new Map<number, string>();
   for (const x of parsed.sentences ?? []) {

@@ -1,7 +1,7 @@
 /**
  * cardExtractService.test.ts — BEV-294 结论卡提炼（Node 树契约）
  *
- * 纯确定性：mock appFetch / getApiKey，喂模型返回的 Node 树 JSON，验证 normalizeCard 的映射与兜底：
+ * 纯确定性：mock appFetch / apiKeyStore（llmClient 底层），喂模型返回的 Node 树 JSON，验证 normalizeCard 的映射与兜底：
  *  1. {topic, headline, layout?, loop?, children[]} → {archetype, headline, loop, nodes(label/slot/orderIndex)}
  *  2. 板块的 layout/children → detail.subCard（孙级 → subCard.items[].children）
  *  3. 嵌套矩阵：整卡禁叶子、链路不套链路、叶子内剥结构、未知版式降级、深度剪枝
@@ -13,7 +13,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const appFetch = vi.fn();
 vi.mock('../httpClient', () => ({ appFetch: (...a: unknown[]) => appFetch(...a) }));
-vi.mock('../translationService', () => ({ getApiKey: () => Promise.resolve('sk-test') }));
+vi.mock('../apiKeyStore', () => ({ getKeychainKey: () => Promise.resolve('sk-test') }));
 
 import { extractCard, extractCards } from '../cardExtractService';
 import type { BookContext } from '../aiChatService';

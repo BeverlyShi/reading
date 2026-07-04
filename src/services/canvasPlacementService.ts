@@ -9,22 +9,19 @@
  *   - independent     ：与任何簇都无语义关系 → 开一个新岛（T3 用簇标题兜底命名）
  *
  * 纯逻辑核心（buildPlacementUser / parsePlacementVerdict / fallbackPlacement）与网络/DB 解耦，便于单测。
- * 仿 canvasClusterDedupService 的 appFetch/getApiKey/parseJsonLoose 调用范式。**本层不写 DB**——落地见 T3。
+ * 模型调用走 llm/llmClient（任务名 placement）。**本层不写 DB**——落地见 T3。
  *
  * 兜底（无 key / 调用或解析失败）：退回词面近邻（复用 overlap / nearestIslandByText）——
  * 取最相似岛挂为 parallel（安全：不合并、不嵌套），全无相似则 independent。绝不误判 same_as。
  */
 
-import { appFetch } from './httpClient';
-import { getApiKey } from './translationService';
+import { chatComplete } from './llm/llmClient';
+import { NoApiKeyError } from './llm/types';
 import { parseJsonLoose } from './jsonParse';
-import { EXTRACT_MODEL, THINKING_OFF } from './deepseekModels';
 import {
   reprText, tokenize, overlap, type ClusterRepr,
 } from './canvasClusterDedupService';
 import { nearestIslandByText } from './islandGroupingService';
-
-const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 
 /** 每岛喂给模型的成员簇上限（控量，防 token 爆）。reprOf 内部已把每簇代表 label 截到 6。 */
 const MAX_ISLAND_MEMBERS = 8;
@@ -234,31 +231,15 @@ export async function placeCluster(
   console.log(`[落位] 开始判定：候选「${candidate.title}」 · 已有簇 ${numbered.length} · 岛 ${islands.length}`);
 
   try {
-    const apiKey = await getApiKey();
-    if (!apiKey) return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '无 key·兜底');
-
-    const res = await appFetch(DEEPSEEK_API_URL, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: EXTRACT_MODEL,
-        thinking: THINKING_OFF,
-        messages: [
-          { role: 'system', content: PLACE_SYSTEM },
-          { role: 'user', content: buildPlacementUser(candidate, numbered, islands) },
-        ],
-        temperature: 0.1,
-        max_tokens: 256,
-      }),
-    });
-    if (!res.ok) return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), `HTTP ${res.status}·兜底`);
-    const data = await res.json();
-    const choice = data?.choices?.[0];
-    if (choice?.finish_reason === 'length') return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '截断·兜底');
-    const content = choice?.message?.content ?? '';
+    const { content, finishReason } = await chatComplete('placement', [
+      { role: 'system', content: PLACE_SYSTEM },
+      { role: 'user', content: buildPlacementUser(candidate, numbered, islands) },
+    ], { thinking: false, temperature: 0.1, maxTokens: 256 });
+    if (finishReason === 'length') return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '截断·兜底');
     console.log('[落位] 模型原始输出:', content);
     return logVerdict(candidate, parsePlacementVerdict(parseJsonLoose<RawVerdict>(content), numbered, hasIslands), 'LLM');
   } catch (e) {
+    if (e instanceof NoApiKeyError) return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '无 key·兜底');
     console.warn('[落位] 判定失败，走兜底:', e);
     return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '异常·兜底');
   }

@@ -1,10 +1,8 @@
 import { isTauri } from './env';
 import { getDb } from './db';
-import { appFetch } from './httpClient';
+import { chatComplete } from './llm/llmClient';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
 import type { Translation, TranslationResult } from '@/types/translation';
-
-const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 
 // 译文 token 额度按所选文本长度动态计算：选得越长，给 AI 越大的回答空间，
 // 避免长段译文被固定上限（曾写死为 200）截断成残缺 JSON 而解析报错。
@@ -45,36 +43,16 @@ export async function translate(
     : `Sentence: "${selectedText}"\n` +
       `JSON format: {"translation":"中文翻译","partOfSpeech":"","explanation":""}`;
 
-  const res = await appFetch(DEEPSEEK_API_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: 'deepseek-v4-flash',
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user',   content: userPrompt },
-      ],
-      response_format: { type: 'json_object' },
-      max_tokens: calcMaxTokens(selectedText),
-      temperature: 0.3,
-    }),
-  });
+  const chatResult = await chatComplete('translate', [
+    { role: 'system', content: systemPrompt },
+    { role: 'user',   content: userPrompt },
+  ], { responseFormat: 'json', maxTokens: calcMaxTokens(selectedText), temperature: 0.3, apiKey });
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`DeepSeek ${res.status}: ${text.slice(0, 120)}`);
-  }
-
-  const data = await res.json();
-  const choice = data.choices?.[0];
-  const content = choice?.message?.content;
+  const content = chatResult.content;
   if (!content) throw new Error('Empty response');
 
   // finish_reason === 'length' 表示译文触达 token 上限被截断
-  const truncated = choice?.finish_reason === 'length';
+  const truncated = chatResult.finishReason === 'length';
 
   let result: TranslationResult;
   try {

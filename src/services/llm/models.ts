@@ -5,7 +5,9 @@
  * 历史沿革（原 deepseekModels.ts，BEV-129/S2）：
  * - 抽取类任务用 pro 底座但关思考——把 token 预算全留给 JSON 正文，
  *   规避「隐藏推理 token 吃额度 → 截断」的头号风险（关思考由各调用点传 thinking:false）。
- * - 对话 / 轻量分类 / 翻译 / 转写清洗用 flash：任务本质是「套格式」，flash 足够且更快。
+ * - 对话 / 翻译 / 转写清洗用 flash：任务本质是「套格式」，flash 足够且更快。
+ * - 主题分类（category）用 pro：BEV-189 验收反馈 flash 对「语义相近」判断过松
+ *   （AI 新闻被归入脑科学），故升 pro。
  */
 
 export type LlmTaskName =
@@ -38,7 +40,7 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   dedup:           { provider: 'deepseek', model: PRO },
   clusterDedup:    { provider: 'deepseek', model: PRO },
   island:          { provider: 'deepseek', model: PRO },
-  category:        { provider: 'deepseek', model: FLASH },
+  category:        { provider: 'deepseek', model: PRO },
   translate:       { provider: 'deepseek', model: FLASH },
   transcriptClean: { provider: 'deepseek', model: FLASH },
 };

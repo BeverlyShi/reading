@@ -7,13 +7,10 @@
  *   - judgeDuplicate：两张卡是否同一实体的三档判定（簇级「包含→并入」后局部去重用）。
  */
 
-import { appFetch } from './httpClient';
-import { getApiKey } from './translationService';
+import { chatComplete } from './llm/llmClient';
+import { NoApiKeyError } from './llm/types';
 import { parseJsonLoose } from './jsonParse';
-import { EXTRACT_MODEL, THINKING_OFF } from './deepseekModels';
 import type { CanvasNode, Section } from './canvasService';
-
-const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 
 // ── 标题规范化（BEV-200 §静默门槛）──────────────────────────────────────────────
 // 去首尾空格 + 全角→半角 + 去首尾标点 + 转小写；**不剥括号注释**
@@ -50,25 +47,10 @@ const JUDGE_SYSTEM = `你在判断「两张知识卡片是不是同一个实体�
 /** 调模型判定两张卡是否同一实体。primary=主/已有，candidate=副/新。任何失败按 different 兜底。 */
 export async function judgeDuplicate(primary: CanvasNode, candidate: CanvasNode): Promise<JudgeResult> {
   try {
-    const apiKey = await getApiKey();
-    if (!apiKey) return SAFE_DIFFERENT;
-    const res = await appFetch(DEEPSEEK_API_URL, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: EXTRACT_MODEL,
-        thinking: THINKING_OFF,
-        messages: [
-          { role: 'system', content: JUDGE_SYSTEM },
-          { role: 'user', content: `卡A（主/已有）：\n${renderCard(primary)}\n\n卡B（候选/新）：\n${renderCard(candidate)}` },
-        ],
-        temperature: 0.1,
-        max_tokens: 512,
-      }),
-    });
-    if (!res.ok) return SAFE_DIFFERENT;
-    const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content ?? '';
+    const { content } = await chatComplete('dedup', [
+      { role: 'system', content: JUDGE_SYSTEM },
+      { role: 'user', content: `卡A（主/已有）：\n${renderCard(primary)}\n\n卡B（候选/新）：\n${renderCard(candidate)}` },
+    ], { thinking: false, temperature: 0.1, maxTokens: 512 });
     const raw = parseJsonLoose<{ verdict?: string; dupBlocks?: unknown }>(content);
     const verdict: DedupVerdict =
       raw.verdict === 'duplicate' || raw.verdict === 'facet' ? raw.verdict : 'different';
@@ -78,7 +60,8 @@ export async function judgeDuplicate(primary: CanvasNode, candidate: CanvasNode)
       : [];
     return { verdict, dupBlocks };
   } catch (e) {
-    console.warn('[dedup] 判定失败，按 different 兜底:', e);
+    // 无 Key 属正常未配置态，静默兜底（沿原行为）；其余失败记警告
+    if (!(e instanceof NoApiKeyError)) console.warn('[dedup] 判定失败，按 different 兜底:', e);
     return SAFE_DIFFERENT;
   }
 }
