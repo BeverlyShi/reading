@@ -846,6 +846,9 @@ async fn delete_topic_in_pool(pool: &sqlx::SqlitePool, topic_id: &str) -> Result
             "DELETE FROM project_node_overrides  WHERE project_id = ?",
             "DELETE FROM project_books           WHERE project_id = ?",
             "DELETE FROM canvas_edges            WHERE project_id = ?",
+            // 删簇前清理关联的无 FK 表（cluster_merged_sources、cluster_embeddings），防孤儿行
+            "DELETE FROM cluster_merged_sources WHERE cluster_id IN (SELECT id FROM canvas_clusters WHERE project_id = ?)",
+            "DELETE FROM cluster_embeddings     WHERE cluster_id IN (SELECT id FROM canvas_clusters WHERE project_id = ?)",
             "DELETE FROM canvas_clusters         WHERE project_id = ?",
             "DELETE FROM canvas_nodes            WHERE project_id = ?",
         ] {
