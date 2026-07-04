@@ -13,6 +13,17 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 // isTauri 守卫放行
 vi.mock('../env', () => ({ isTauri: () => true }));
+// BEV-298 P1：moveBookToTopic 已搬入 Rust 单事务命令，测试里把 invoke 路由到
+// SQL 语义镜像（moveBookRustMock），继续驱动内存库的真实数据变化
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: async (cmd: string, args?: Record<string, unknown>) => {
+    if (cmd === 'move_book_to_topic') {
+      const { simulateMoveBookToTopic } = await import('./moveBookRustMock');
+      return simulateMoveBookToTopic((args as { input: import('./moveBookRustMock').MoveBookInput }).input);
+    }
+    return undefined;
+  },
+}));
 // BEV-233：本测试 import moveBookToTopic（bookService 顶层 import parsers/fileService → pdfjs 需 DOMMatrix）。
 // canvasService 不用这两者，挡掉避免加载浏览器侧依赖。
 vi.mock('../parsers', () => ({ getParser: () => { throw new Error('not used in test'); } }));

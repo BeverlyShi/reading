@@ -6,14 +6,14 @@
  *   - 推理步骤链（真实因果/先后）→ 才画成边；并列不串、关系 type 4 选 1、图可以很轻
  *
  * 节点产出 { label, role, summary, sections } → 收敛为 ExtractedNode.detail（NodeDetail | null）。
- * 复用 aiChatService 同款 appFetch + getApiKey；模型常量见 deepseekModels（flash + 关思考）。
+ * 复用 aiChatService 同款 aiFetch（超时+重试）+ getApiKey；模型常量见 deepseekModels（flash + 关思考）。
  *
  * 返回的 nodes 已分配好 nodeId；edges 的 source/target 已按 AI 返回的 index 解析为 nodeId。
  * - nodes 为空 → 视为「无可提炼结构」（上层提示，不入库）
  * - 解析彻底失败 → throw（上层提示「提炼失败，请重试」）；不降级为单节点
  */
 
-import { appFetch } from './httpClient';
+import { aiFetch, readChunkIdleGuarded } from './aiHttp';
 import { getApiKey } from './translationService';
 import { parseJsonLoose } from './jsonParse';
 import type { BookContext } from './aiChatService';
@@ -273,7 +273,8 @@ async function readExtractStream(
   };
 
   while (true) {
-    const { done, value } = await reader.read();
+    // BEV-298 P1：空闲超时兜底——服务器不回 [DONE]/连接半死时不再永久等待
+    const { done, value } = await readChunkIdleGuarded(reader);
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
     const lines = buffer.split('\n');
@@ -304,7 +305,9 @@ async function callExtractModel(userPrompt: string, onProgress?: ProgressCb): Pr
   if (!apiKey) throw new Error('未配置 DeepSeek API Key，请在设置中填写。');
 
   const streaming = !!onProgress;
-  const res = await appFetch(DEEPSEEK_API_URL, {
+  // BEV-298 P1：走 aiFetch（超时 + 429/5xx/网络错重试）。流式头部先到、正文挂起由
+  // readExtractStream 的空闲超时兜底；非流式头部在生成完毕后才到，超时覆盖整段生成。
+  const res = await aiFetch(DEEPSEEK_API_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -319,7 +322,7 @@ async function callExtractModel(userPrompt: string, onProgress?: ProgressCb): Pr
       max_tokens: EXTRACT_MAX_TOKENS,
       ...(streaming ? { stream: true } : {}),
     }),
-  });
+  }, { timeoutMs: streaming ? 60_000 : 120_000 });
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
