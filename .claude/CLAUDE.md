@@ -26,7 +26,15 @@ macOS 深度阅读应用（Tauri 2 + React 19 + TS + Tailwind v4 + Zustand + SQL
 - `useEpub.ts`（40KB）—— 阅读器核心，改后必须回归翻页/选区/高亮
 - `ReaderPage/` —— 已由单文件拆为目录（容器 hook `useReaderPage.ts` 集中编排 + 视图组件纯渲染）；编排改动集中在 `useReaderPage.ts`，注意 useEpub 的「进出参数环」与子 hook 调用顺序不可乱
 
-**硬规则：改动某模块代码时，必须同步更新对应架构文档（含头部「最后核实」日期）。文档与代码不一致时以代码为准并立即修正文档。** 本项目配有 push 前置钩子（`.claude/hooks/check-doc-sync.sh`）：代码改了而文档没动会拦下 `git push` 提醒；确认无需更新时用 `SKIP_DOC_CHECK=1 git push` 豁免并向用户说明理由。
+**硬规则：改动某模块代码时，必须同步更新对应架构文档（含头部「最后核实」日期）。文档与代码不一致时以代码为准并立即修正文档。**
+
+push 前置钩子（**两级**，逻辑在 `.claude/hooks/doc-sync-check.sh`，同时被 Claude Code 钩子 `check-doc-sync.sh` 与真 git 钩子 `.githooks/pre-push` 共用，故人肉终端 push 也拦得住；`pnpm install` 会自动 `git config core.hooksPath .githooks`）：
+
+- **第一级 · 硬拦**：改了 `src/`/`src-tauri/` 代码却一个架构文档（`docs/architecture/*.md` 或本文件）都没碰 → 直接拦 `git push`。
+- **第二级 · 仅警告**：按下方「模块→文档」映射，改了某模块但对应那份文档没同步 → 打印提示、放行不拦（映射难免不完美，故只提醒）。
+- 豁免：`SKIP_DOC_CHECK=1 git push ...`，并向用户说明理由。**豁免不等于文档可以不管**——盖「最后核实」日期戳 ≠ 真核对过，钩子只防"忘了动文档"，防不了"动错/动漏"，实质正确性仍靠人。
+
+模块→文档映射（改映射同步改 `doc-sync-check.sh` 的 `expected_docs`）：`ConversationCanvas/`·`ChatPanel/`·画布 store→canvas.md｜`ReaderPage/`·`useEpub`·各阅读器→reader.md｜`db.ts`·`src-tauri/`（整目录，抗拆分）→data-model.md｜AI 服务→services-ai.md｜`stores/`·`hooks/`·路由→state-navigation.md｜书架·导入·`parsers/`→bookshelf-import.md｜`tauri.conf.json`·`capabilities/`→build-release.md。
 
 ## 代码探索规则（控制 token 消耗）
 
