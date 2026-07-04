@@ -47,10 +47,7 @@ interface CanvasOverlaysProps {
   handleDeleteEdge: (edgeId: string) => void;
   setEditRelEdgeId: (v: string | null) => void;
   handleSaveEdgeLabel: (edgeId: string, label: string | null) => void;
-  // 关系选择器（回退 / 改关系）
-  fallbackConn: unknown; // 仅判真值以决定是否渲染
-  handleFallbackSelect: (type: RelationshipType) => void;
-  setFallbackConn: (v: null) => void;
+  // 关系选择器（改关系）
   editRelEdgeId: string | null;
   handleEditRelSelect: (type: RelationshipType) => void;
   // 删簇二次确认弹窗
@@ -74,7 +71,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
     dedupRunning, curate, curateCount, curatePicks,
     paneMenu, wrapperRef, handleCreateFromMenu,
     selectedCard, clusters, nodes, edges, setSelectedCard, handleDeleteEdge, setEditRelEdgeId, handleSaveEdgeLabel,
-    fallbackConn, handleFallbackSelect, setFallbackConn, editRelEdgeId, handleEditRelSelect,
+    editRelEdgeId, handleEditRelSelect,
     pendingDeleteId, setPendingDeleteId, pendingNodeCount, pendingCluster,
     pendingDeleteImpact, setPendingDeleteImpact, deleteError, setDeleteError, dontAskAgain, setDontAskAgain,
     handleConfirmDelete,
@@ -228,14 +225,6 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
           onSaveLabel={handleSaveEdgeLabel}
         />
       )}
-
-      {/* C3：检索无证据 / AI 判无关系 → 手动指定关系类型 */}
-      {fallbackConn ? (
-        <RelationPicker
-          onSelect={handleFallbackSelect}
-          onCancel={() => setFallbackConn(null)}
-        />
-      ) : null}
 
       {/* BEV-154：点选已有关系边「改关系」→ 复用选择器改 relationship_type */}
       {editRelEdgeId && (

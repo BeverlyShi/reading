@@ -1,12 +1,12 @@
 /**
  * useConnectLogic —— 手动连线 + 关系判定 + 边操作（从 index.tsx 抽出，结构重构，零行为改动）。
  *
- * - onConnect：C3 节点↔节点 RAG 判关系 / BEV-154 簇连线朴素线 / 同簇可重连；无向去重；跨书回退手动选关系
+ * - onConnect：C3 节点↔节点 RAG 判关系 / BEV-154 簇连线朴素线 / 同簇可重连；无向去重；
+ *   判不到关系（无证据 / 出错 / 跨书）直接落无关系普通线，不再弹手动选择器（BEV-297 验收反馈）
  * - onConnectEnd：把手拖到空白处松手 → 落点建相连新节点（方案 C）
- * - handleFallbackSelect：回退选择器选定关系 → 建无证据 user 边
  * - handleDeleteEdge / handleSaveEdgeLabel / handleEditRelSelect：点选连线的删除 / 改标签 / 改关系
  *
- * pendingEdge（分析中临时边）/ fallbackConn（回退选择器）/ editRelEdgeId（改关系）为本 hook 内部状态。
+ * pendingEdge（分析中临时边）/ editRelEdgeId（改关系）为本 hook 内部状态。
  * edges 与写操作内部自取，screenToFlowPosition 取自 useReactFlow；scope/anchor/nodeById/clusterById/createNodeAt/setSelectedCard 经 opts 传入。
  * 依赖数组与原实现逐字一致（handleDeleteEdge 补入经参数传入的稳定 setSelectedCard）。
  */
@@ -41,10 +41,35 @@ export function useConnectLogic(opts: {
 
   // C3：连线分析中的临时边（dashed「分析中…」），落定/取消后清除
   const [pendingEdge, setPendingEdge] = useState<{ source: string; target: string } | null>(null);
-  // C3：检索无证据 / AI 判无关系时的手动关系回退（携带用户拖拽的两端 node_id）
-  const [fallbackConn, setFallbackConn] = useState<{ source: string; target: string; sourceHandle: string | null; targetHandle: string | null } | null>(null);
   // BEV-154：点选已有边「改关系」时，正在编辑的边 id（打开 RelationPicker）
   const [editRelEdgeId, setEditRelEdgeId] = useState<string | null>(null);
+
+  // 判不到关系时的落线口径：按用户拖拽方向建无关系普通线（与簇连线同形态），
+  // 事后仍可点选连线「改关系」补语义。
+  const addPlainNodeEdge = useCallback(async (
+    source: string, target: string, sourceHandle: string | null, targetHandle: string | null,
+  ) => {
+    try {
+      await addEdge({
+        id: crypto.randomUUID(),
+        ...anchor,
+        sourceNodeId: source,
+        targetNodeId: target,
+        sourceKind: 'node',
+        targetKind: 'node',
+        sourceHandle,
+        targetHandle,
+        relationshipLabel: null,
+        relationshipType: null,
+        evidenceQuote: null,
+        edgeSource: 'user',
+        createdAt: Date.now(),
+      });
+    } catch (err) {
+      console.error('[canvas] 连线写入失败:', err);
+      toast('连线失败，请重试');
+    }
+  }, [anchor, addEdge]);
 
   // ── 手动连线（C3 节点↔节点 RAG / BEV-154 簇连线朴素线 / 同簇可重连）───────────
   const onConnect: OnConnect = useCallback(async (conn) => {
@@ -97,8 +122,8 @@ export function useConnectLogic(opts: {
     // 否则用户删掉 AI 提炼的簇内边后无法重连（同簇被静默拒绝，表现为线一碰圆点就消失）。
     if (!sNode || !tNode) return;
 
-    // project 镜头：跨书连线不走单书 RAG 证据判定，直接进手动关系选择器（跨书 RAG 归 F/BEV-162）
-    if (scope.kind !== 'book') { setFallbackConn({ source, target, sourceHandle: sHandle, targetHandle: tHandle }); return; }
+    // project 镜头：跨书连线不走单书 RAG 证据判定，直接落普通线（跨书 RAG 归 F/BEV-162）
+    if (scope.kind !== 'book') { await addPlainNodeEdge(source, target, sHandle, tHandle); return; }
 
     setPendingEdge({ source, target });
     try {
@@ -125,38 +150,16 @@ export function useConnectLogic(opts: {
           createdAt: Date.now(),
         });
       } else {
-        // 决策5：无命中 / 无明确关系 → 统一回退到手动选择器
-        setFallbackConn({ source, target, sourceHandle: sHandle, targetHandle: tHandle });
+        // 无命中 / 无明确关系 → 直接落无关系普通线（原为弹手动选择器，BEV-297 验收反馈移除）
+        await addPlainNodeEdge(source, target, sHandle, tHandle);
       }
     } catch (err) {
-      console.warn('[canvas] 关系判定失败，回退手动选择:', err);
-      setFallbackConn({ source, target, sourceHandle: sHandle, targetHandle: tHandle });
+      console.warn('[canvas] 关系判定失败，落无关系普通线:', err);
+      await addPlainNodeEdge(source, target, sHandle, tHandle);
     } finally {
       setPendingEdge(null);
     }
-  }, [scope, anchor, nodeById, clusterById, edges, addEdge]);
-
-  // 回退选择器：选定关系 → 按用户拖拽方向建无证据边（决策1 回退分支）
-  const handleFallbackSelect = useCallback(async (type: RelationshipType) => {
-    if (!fallbackConn) return;
-    const { source, target, sourceHandle, targetHandle } = fallbackConn;
-    setFallbackConn(null);
-    await addEdge({
-      id: crypto.randomUUID(),
-      ...anchor,
-      sourceNodeId: source,
-      targetNodeId: target,
-      sourceKind: 'node',
-      targetKind: 'node',
-      sourceHandle,
-      targetHandle,
-      relationshipLabel: REL_LABEL_CN[type],
-      relationshipType: type,
-      evidenceQuote: null,
-      edgeSource: 'user',
-      createdAt: Date.now(),
-    });
-  }, [fallbackConn, anchor, addEdge]);
+  }, [scope, anchor, nodeById, clusterById, edges, addEdge, addPlainNodeEdge]);
 
   // ── BEV-154：点选连线的操作（删除 / 改关系 / 簇线改标签）────────────────────────
   const handleDeleteEdge = useCallback((edgeId: string) => {
@@ -205,7 +208,7 @@ export function useConnectLogic(opts: {
 
   return {
     onConnect, onConnectEnd,
-    handleFallbackSelect, handleDeleteEdge, handleSaveEdgeLabel, handleEditRelSelect,
-    pendingEdge, fallbackConn, setFallbackConn, editRelEdgeId, setEditRelEdgeId,
+    handleDeleteEdge, handleSaveEdgeLabel, handleEditRelSelect,
+    pendingEdge, editRelEdgeId, setEditRelEdgeId,
   };
 }

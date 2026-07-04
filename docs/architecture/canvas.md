@@ -18,7 +18,7 @@
 | `IslandRegionNode.tsx` + `canvasIslands.ts` | 群岛分组软轮廓与装箱（BEV-271/272） |
 | `HierarchyNodes.tsx` + `canvasTree.ts` + `SubtopicDetailPanel.tsx` | 多级簇树与子话题详情（BEV-259/295） |
 | `OutlineSidebar.tsx` + `canvasOutline.ts` | 左栏大纲投影（BEV-268/295） |
-| `RelationPicker.tsx` / `CanvasInfoCard.tsx` | 手动连线关系选择 / 节点边浮层信息卡 |
+| `RelationPicker.tsx` / `CanvasInfoCard.tsx` | 已有边「改关系」选择器（拉线判不到关系时的回退弹窗已移除，BEV-297）/ 节点边浮层信息卡 |
 | `canvasLayout.ts` / `canvasMergeView.ts` | 几何工具 / 软合并去重渲染（BEV-202） |
 
 ### hooks/ 子 hook（CanvasInner 布线，改画布逻辑先定位到对应 hook）
@@ -29,8 +29,8 @@
 |---|---|
 | `useCanvasData` | 派生表：nodeById/clusterById、BEV-204 合并折叠视图、BEV-260 来源调色板 + 聚焦降透明 |
 | `useCanvasNodes` | rfNodes：群岛概览 / 钻入聚焦 / 游离节点三模式装配；**父子顺序契约集中在组装处** |
-| `useCanvasEdges` | rfEdges + nodeCenterById/resolveHandles（空锚点实时算朝向）+ flipEdgeAnchors 翻边 |
-| `useConnectLogic` | onConnect（RAG 判关系 / 簇朴素线 / 回退）+ onConnectEnd 拖出建点 + 删改边 + 三态（pendingEdge/fallbackConn/editRelEdgeId） |
+| `useCanvasEdges` | rfEdges + nodeCenterById/resolveHandles（空锚点实时算朝向）+ flipEdgeAnchors 翻边；BEV-297：概览放行两端皆 'card' 成员节点的关系边（其余仍不画），'card' 父子树枝边端点重定向到卡头节点 |
+| `useConnectLogic` | onConnect（RAG 判关系 / 簇朴素线；判不到关系/出错/跨书直接落无关系普通线，不弹选择器）+ onConnectEnd 拖出建点 + 删改边 + 两态（pendingEdge/editRelEdgeId） |
 | `useCanvasViewport` | 首帧 fitView / 可读聚焦镜头 / 高亮 / BEV-211 面板改宽补偿 + onNodeDragStop 拖拽落库 |
 | `useIslandLayout` | BEV-274 群岛聚集/装箱/pin/落位/整理 + regrouping 态 |
 | `useCardEditing` | 结论卡/节点编辑落库 + 新建（createNodeAt / 卡内保存 / 删节点 / 改簇名） |
