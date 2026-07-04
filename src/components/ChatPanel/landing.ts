@@ -75,7 +75,8 @@ export async function landGraph(
   }));
 
   // BEV-174「撤销此次」：覆盖前快照同源消息的旧簇（连节点与端点边），供撤销复原
-  const stale = st.clusters.filter(c => c.sourceMessageId === message.id);
+  // 注意：重删前重取最新 clusters 重算 stale 清单，缩窄快照到删除的窗口
+  let stale = st.clusters.filter(c => c.sourceMessageId === message.id);
   let replaced: ClusterSnapshot | null = null;
   if (stale[0]) {
     const old = stale[0];
@@ -88,7 +89,16 @@ export async function landGraph(
   }
 
   // 先删旧簇，再写新簇（addCluster 收口点会自动聚焦 + 高亮 + 打「新」标）
-  for (const c of stale) await st.removeCluster(c.id);
+  // 注意：不做跨调用事务（plugin-sql 连接池下不可靠）；单簇删除失败 catch 住继续不中断
+  stale = useCanvasStore.getState().clusters.filter(c => c.sourceMessageId === message.id);
+  for (const c of stale) {
+    try {
+      await st.removeCluster(c.id);
+    } catch (err) {
+      console.error('[canvas] 删除旧簇失败:', err);
+      // 继续，不中断整个落卡流程
+    }
+  }
   await st.addCluster(cluster, nodes, edges);
   // BEV-244：把本回答引用的来源（引文 + 定位锚）落为节点来源，供「看原文·进原书这一处」。
   // 回答级共享（提炼不产出 per-node 映射）：该批每个节点记同一组来源。
@@ -169,7 +179,8 @@ export async function landCard(
   const edges: CanvasEdge[] = [];
 
   // 覆盖前快照同源消息旧簇（连节点与端点边），供「撤销此次」复原（与 landGraph 同口径）
-  const stale = st.clusters.filter(c => c.sourceMessageId === message.id);
+  // 注意：重删前重取最新 clusters 重算 stale 清单，缩窄快照到删除的窗口
+  let stale = st.clusters.filter(c => c.sourceMessageId === message.id);
   let replaced: ClusterSnapshot | null = null;
   if (stale[0]) {
     const old = stale[0];
@@ -181,7 +192,17 @@ export async function landCard(
     replaced = { cluster: old, nodes: oldNodes, edges: oldEdges };
   }
 
-  for (const c of stale) await st.removeCluster(c.id);
+  // 先删旧簇，再写新簇
+  // 注意：不做跨调用事务（plugin-sql 连接池下不可靠）；单簇删除失败 catch 住继续不中断
+  stale = useCanvasStore.getState().clusters.filter(c => c.sourceMessageId === message.id);
+  for (const c of stale) {
+    try {
+      await st.removeCluster(c.id);
+    } catch (err) {
+      console.error('[canvas] 删除旧簇失败:', err);
+      // 继续，不中断整个落卡流程
+    }
+  }
   await st.addCluster(cluster, nodes, edges);
 
   // 引用来源挂载（与 landGraph 同口径）：回答级共享，每个节点记同一组来源
