@@ -111,7 +111,13 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
   // books 变化时刷新主题列表（导入后 AI 聚类可能长出新主题）
   useEffect(() => { refreshTopics(); }, [refreshTopics, books]);
   // 阅读时长统计：随 books 变化刷新（从阅读器返回后 loadBooks 会更新 books）
-  useEffect(() => { getReadingStats().then(setStats).catch(() => {}); }, [books]);
+  // 批量导入时高频触发，加 500ms 去抖避免重复查库
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      getReadingStats().then(setStats).catch(() => {});
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [books]);
 
   const recentBook = useMemo(() =>
     [...books]

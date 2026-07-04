@@ -155,10 +155,10 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
     <ContextMenu>
       <ContextMenuTrigger
         className={cn(
-          "group flex items-center cursor-pointer transition-colors",
+          "group flex items-center cursor-pointer transition-colors [content-visibility:auto]",
           compact
-            ? "rounded-[10px] p-2.5 gap-3 border border-border bg-card hover:shadow-sm hover:border-[color:rgba(24,24,30,0.14)]"
-            : "rounded-xl p-4 gap-3.5 hover:bg-muted/40 min-h-[88px]",
+            ? "rounded-[10px] p-2.5 gap-3 border border-border bg-card hover:shadow-sm hover:border-[color:rgba(24,24,30,0.14)] [contain-intrinsic-size:auto_64px]"
+            : "rounded-xl p-4 gap-3.5 hover:bg-muted/40 min-h-[88px] [contain-intrinsic-size:auto_128px]",
           classifying && "classifying-aurora border border-[#5e5ce6]/35 rounded-xl",
           arriving && "book-arrive",
         )}
