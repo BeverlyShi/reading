@@ -174,6 +174,9 @@ export function useEpub(
     let handleWindowResize: (() => void) | null = null;
     let unlistenTauriResize: (() => void) | null = null;
     let selectionListenerCleanup: (() => void) | null = null;
+    // AbortController for managing wheel/mousemove listeners in rendered callback.
+    // Prevents duplicate listeners when rendered fires multiple times (resize, etc).
+    let renderedAbort: AbortController | null = null;
 
     async function init() {
       await new Promise(r => setTimeout(r, 0)); // let the ref attach
@@ -244,6 +247,11 @@ export function useEpub(
 
         // ── Relay mousemove + selection handlers from iframe ──
         rendition.on('rendered', (_: unknown, view: any) => {
+          // Abort previous rendered cycle's listeners (wheel/mousemove) to prevent duplicates
+          renderedAbort?.abort();
+          renderedAbort = new AbortController();
+          const { signal } = renderedAbort;
+
           try {
             // WKWebView: view.window may be undefined; view.document is more reliable.
             // Fall back to querying the iframe element directly as last resort.
@@ -260,7 +268,7 @@ export function useEpub(
             doc.addEventListener('wheel', (e: WheelEvent) => {
               e.preventDefault();
               e.stopPropagation();
-            }, { passive: false, capture: true });
+            }, { passive: false, capture: true, signal });
 
             // ── Fix: structural wrapper links cause "any click → TOC navigation" ──
             //
@@ -299,7 +307,7 @@ export function useEpub(
               const h = doc.documentElement?.clientHeight ?? 1;
               const w = doc.documentElement?.clientWidth  ?? 1;
               onMouseMoveRef.current?.(e.clientY / h, e.clientX / w);
-            }, { passive: true });
+            }, { passive: true, signal });
 
             // ── Selection detection: three parallel mechanisms ──
             // Three signal sources (mouseup, selectionchange, polling) coordinated
@@ -445,6 +453,8 @@ export function useEpub(
       }
       resizeObserverRef.current?.disconnect();
       resizeObserverRef.current = null;
+      // Abort rendered cycle's wheel/mousemove listeners
+      renderedAbort?.abort();
       if (selectionListenerCleanup) {
         selectionListenerCleanup();
         selectionListenerCleanup = null;
