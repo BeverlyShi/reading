@@ -1,24 +1,44 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-03 · 依据：全量代码核查（Haiku 探索代理）+ BEV-298 Key/容错改造
+> 最后核实：2026-07-03 · 依据：LLM 统一适配层重构（`llm/` + `prompts/` 收口 11 个 DeepSeek 调用点）+ BEV-298 Key/容错改造
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
 | 服务商 | 用途 | Key provider | 入口 |
 |---|---|---|---|
-| DeepSeek | 对话、翻译、提炼、归类、去重、关系判定 | `deepseek` | `translationService.getApiKey()`（全局 Key 枢纽，11+ 服务依赖） |
-| SiliconFlow | 向量化 BAAI/bge-m3（1024 维，经 `VITE_EMBEDDING_PROXY_URL` 代理） | `siliconflow-proxy` | `embeddingService` |
-| Dashscope（阿里百炼） | 音视频转写 ASR + 说话人分离 | `dashscope` | `transcriptionService` |
+| DeepSeek | 对话、翻译、提炼、归类、去重、关系判定、落位、分岛、转写清洗 | `deepseek` | **`llm/llmClient`（11 个调用点唯一入口）**，Key 内部走 `apiKeyStore` |
+| SiliconFlow | 向量化 BAAI/bge-m3（1024 维，经 `VITE_EMBEDDING_PROXY_URL` 代理） | `siliconflow-proxy` | `embeddingService`（不走 llm 层：embedding 接口形态不同） |
+| Dashscope（阿里百炼） | 音视频转写 ASR + 说话人分离 | `dashscope` | `transcriptionService`（Rust invoke，不走 llm 层） |
 
-- **Key 存取统一走 `apiKeyStore.ts`（BEV-298 P0）**：保存只写 Keychain（dev 构建保留 SQLite settings 兜底）；读取时对历史明文行做一次性懒迁移（回写 Keychain 成功后删行）。三个服务的 get/save 均为其薄封装，**禁止再直接读写 settings 表存 Key**。
-- 模型常量分散两处（非单一来源）：`src/services/deepseekModels.ts` 定义提取/关系判定模型（`EXTRACT_MODEL`/`RELATION_MODEL`，均 v4-pro）；对话 Agent 的 flash 模型硬编码在 `src/services/aiChatService.ts`（`const MODEL = 'deepseek-v4-flash'`）。二者生命周期若统一变更需同改两处。
-- HTTP 统一走 `httpClient.appFetch`（isTauri ? tauriFetch : fetch）；**AI 链路（对话/卡片提取/图提取）再包一层 `aiHttp.aiFetch`（BEV-298 P1）**：429/5xx/网络错指数退避重试 + AbortController 超时，流式正文另有 `readChunkIdleGuarded` 空闲超时（60s 无数据即断流报错，治「服务器不回 [DONE] 前端死等」）。
-- 容错哲学：无 Key 静默跳过；向量化失败退回全文检索；LLM 分组失败用词面兜底；对话/落卡失败经重试后明确报错（不静默）。
+- **Key 存取统一走 `apiKeyStore.ts`（BEV-298 P0）**：保存只写 Keychain（dev 构建保留 SQLite settings 兜底）；读取时对历史明文行做一次性懒迁移（回写 Keychain 成功后删行）。`translationService.getApiKey` 保留为兼容薄封装（部分服务仍用它预检 Key 后经 `opts.apiKey` 透传），**禁止再直接读写 settings 表存 Key**。
+- 容错哲学：无 Key 静默跳过（llm 层抛 `NoApiKeyError`，调用方识别后走各自的静默/兜底口径）；向量化失败退回全文检索；LLM 分组/落位失败用词面兜底；对话/落卡失败经重试后明确报错（不静默）。
+
+## LLM 统一适配层（`src/services/llm/`，业务调 LLM 的唯一入口）
+
+```
+业务服务（11 个调用点）
+  → llmClient.chatComplete / chatStream（唯一入口；Key、报错口径、流式降级都在这层）
+  → models.ts（任务名 → 服务商+模型 单一来源；原 deepseekModels.ts 已删除并入此处）
+  → providers/*（每服务商一个适配器，现仅 deepseek.ts：拼请求体 / 解析响应 / 解析流增量）
+  → aiFetch（aiHttp.ts，BEV-298 P1：429/5xx/网络错指数退避重试 + AbortController 超时）
+  → sse.ts（通用 SSE 逐行解析；readChunkIdleGuarded 空闲超时兜底，治「不回 [DONE] 死等」）
+```
+
+- **接新服务商 = 写 1 个 `providers/xxx.ts` 适配器 + 改 `models.ts` 映射，业务服务零改动**；按功能混搭服务商（如对话 A 家、提炼 B 家）也只改 models.ts。
+- 任务→模型现状：`chat` / `translate` / `transcriptClean` → v4-flash；`canvasExtract` / `cardExtract` / `relation` / `placement` / `dedup` / `clusterDedup` / `island` → v4-pro；`category` → v4-pro（BEV-189：flash 语义判断过松）。
+- DeepSeek 适配器兜住的坑：thinking 开启时不传 temperature；`errorLabel` 保持既有报错口径（`DeepSeek <status>: …`）。
+- 本轮重构收口的历史欠账：2 份手写 SSE 解析（aiChat / canvasExtract）删除；6 处 `appFetch` 裸调（relation / placement / dedup / clusterDedup / island / translation）自动获得超时+重试；`deepseek-chat`（2026-07-24 弃用）两处残留（转写清洗 / 翻译）已换 v4-flash。
+
+## Prompt 集中管理（`src/services/prompts/`）
+
+一服务一文件（chat / cardExtract / canvasExtract / relation / placement / dedup / clusterDedup / island / category / transcript / translation），只放字符串常量与 `buildXxx()` 模板函数；解析、容错、编排逻辑留在服务内。曾对外导出的符号（`buildSystemPrompt` / `defineTools` / `buildPlacementUser` / `ISLAND_MIN`/`MAX` / `_buildPrompt` 等）由原服务 re-export，导入面不变。**改 prompt 措辞只动这个目录。**
 
 ## 服务分组（src/services/）
 
 | 组 | 文件 | 一行职责 |
 |---|---|---|
+| LLM 适配层 | `llm/llmClient.ts`（唯一入口）、`llm/models.ts`（任务→模型）、`llm/providers/deepseek.ts`、`llm/sse.ts`、`llm/types.ts` | 见上节 |
+| Prompt | `prompts/`（11 个文件，一服务一文件） | 见上节 |
 | 对话 Agent | `aiChatService.ts` | 书籍问答：流式 + Tool Calling RAG + 引用（BEV-112） |
 | 画布 AI | `cardExtractService.ts`（回复→树形结论卡，BEV-294）、`canvasExtractService.ts`（回复→节点图）、`canvasRelationService.ts`（跨簇关系）、`canvasPlacementService.ts`（落位）、`canvasDedupService.ts` + `canvasClusterDedupService.ts`（去重）、`islandGroupingService.ts`（分岛） |
 | 画布落库 | `canvasService.ts`（类型 + CRUD，画布唯一 DB 层）、`projectService.ts` |
@@ -26,7 +46,7 @@
 | 导入流水线 | `sentenceExtractor.ts`、`chunkingService.ts`、`embeddingService.ts`、`bookAnalysisService.ts`、`deepParse/chapterExtractor.ts` |
 | 转写 | `transcriptionService.ts`（编排）、`transcriptIndexService.ts`（并入 RAG）、`transcriptReadService.ts`（读侧分块）、`transcriptExtractService.ts`（提炼上画布） |
 | 内容获取 | `bookService.ts`、`parsers/`、`fileService.ts`、`zhihuFetch.ts`、`podcast/`、`contentRawService.ts` |
-| 翻译/定位 | `translationService.ts`（翻译 + Key 管理，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155） |
+| 翻译/定位 | `translationService.ts`（翻译 + Key 兼容封装，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155） |
 | 工具 | `httpClient.ts`、`aiHttp.ts`（AI 请求重试/超时，BEV-298）、`apiKeyStore.ts`（Key 统一存取，BEV-298）、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri）、`readingStatsService.ts`、`lightweightAiService.ts` |
 
 ## 约束
@@ -34,3 +54,4 @@
 - ASR 句子边界绝不能改动（`boundariesPreserved()` 校验）。
 - `sentenceExtractor` 必须主线程（依赖 epubjs Section DOM），但不依赖 rendition、不打扰阅读。
 - 凡 Tauri-only 能力（fs/Keychain/原生 HTTP）必须 `isTauri()` 分支。
+- **新增 AI 调用一律走 `llm/llmClient`，prompt 一律放 `prompts/`；禁止再在业务服务里硬编码 endpoint / 模型名 / 手拼请求体。**
