@@ -6,24 +6,21 @@
  *   - 推理步骤链（真实因果/先后）→ 才画成边；并列不串、关系 type 4 选 1、图可以很轻
  *
  * 节点产出 { label, role, summary, sections } → 收敛为 ExtractedNode.detail（NodeDetail | null）。
- * 复用 aiChatService 同款 aiFetch（超时+重试）+ getApiKey；模型常量见 deepseekModels（flash + 关思考）。
+ * 模型调用走 llm/llmClient（任务名 canvasExtract，超时+重试+流空闲兜底），关思考。
  *
  * 返回的 nodes 已分配好 nodeId；edges 的 source/target 已按 AI 返回的 index 解析为 nodeId。
  * - nodes 为空 → 视为「无可提炼结构」（上层提示，不入库）
  * - 解析彻底失败 → throw（上层提示「提炼失败，请重试」）；不降级为单节点
  */
 
-import { aiFetch, readChunkIdleGuarded } from './aiHttp';
-import { getApiKey } from './translationService';
+import { chatComplete, chatStream } from './llm/llmClient';
+import { EXTRACT_MAX_TOKENS } from './llm/models';
 import { parseJsonLoose } from './jsonParse';
 import type { BookContext } from './aiChatService';
 import {
   REL_TYPES, REL_LABEL_CN, sanitizeSections,
   type RelationshipType, type NodeDetail, type NodeRole,
 } from './canvasService';
-import { EXTRACT_MODEL, THINKING_OFF, EXTRACT_MAX_TOKENS } from './deepseekModels';
-
-const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 
 // 上限定位为「安全护栏」而非主动约束；主动控量靠 prompt 的「并列项合并为带 list 的节点」
 const MAX_NODES = 10;
@@ -239,105 +236,42 @@ interface RawGraph { title?: string; nodes?: RawNode[]; edges?: RawEdge[] }
 // ── 主流程 ──────────────────────────────────────────────────────────────────
 
 /**
- * 流式读取抽取响应（BEV-165）：边收边把已生成 JSON 里的 title / label 扫出来报进度。
- * 返回完整正文 + finish_reason（与非流式路径同构，后续 parseJsonLoose 解析不变）。
- * 降级：Tauri 环境若拿不到 ReadableStream（res.body 为空），退回一次性 json()。
- */
-async function readExtractStream(
-  res: Response,
-  onProgress: ProgressCb,
-): Promise<{ content: string; finishReason: string }> {
-  if (!res.body) {
-    const data = await res.json();
-    const choice = data.choices?.[0];
-    return { content: choice?.message?.content ?? '', finishReason: choice?.finish_reason ?? '' };
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let full = '';
-  let finishReason = '';
-  let currentTitle: string | undefined;
-  const seenLabels = new Set<string>();
-
-  // 扫描当前累积正文，增量报进度：title 一旦出现即固定，label 跨片去重后只报新增的
-  const scan = () => {
-    const { title, labels } = parseExtractProgress(full);
-    if (title) currentTitle = title;
-    let fresh = false;
-    for (const l of labels) {
-      if (!seenLabels.has(l)) { seenLabels.add(l); fresh = true; }
-    }
-    if (currentTitle || fresh) onProgress({ title: currentTitle, labels: [...seenLabels] });
-  };
-
-  while (true) {
-    // BEV-298 P1：空闲超时兜底——服务器不回 [DONE]/连接半死时不再永久等待
-    const { done, value } = await readChunkIdleGuarded(reader);
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue;
-      const data = line.slice(6).trim();
-      if (data === '[DONE]') return { content: full, finishReason };
-      try {
-        const choice = JSON.parse(data).choices?.[0];
-        if (choice?.finish_reason) finishReason = choice.finish_reason;
-        const token: string = choice?.delta?.content ?? '';
-        if (token) full += token;
-      } catch { /* 忽略格式异常行 */ }
-    }
-    scan();
-  }
-  return { content: full, finishReason };
-}
-
-/**
  * 抽取与重出共用的模型调用：仅 user prompt 不同，请求体 / 容错 / 解析完全一致。
- * 传入 onProgress → 走流式（实时报进度）；不传 → 走非流式（原行为，测试夹具沿用）。
+ * 传入 onProgress → 走流式（实时报进度，BEV-165）；不传 → 走非流式（原行为，测试夹具沿用）。
  * 两条路径最终都走同一套 parseJsonLoose + normalizeGraph，无质量差异。
+ * 流式空闲超时 / 非流式整段超时 / 429、5xx 重试均由 llmClient（aiFetch + sse）兜底。
  */
 async function callExtractModel(userPrompt: string, onProgress?: ProgressCb): Promise<ExtractedGraph> {
-  const apiKey = await getApiKey();
-  if (!apiKey) throw new Error('未配置 DeepSeek API Key，请在设置中填写。');
-
-  const streaming = !!onProgress;
-  // BEV-298 P1：走 aiFetch（超时 + 429/5xx/网络错重试）。流式头部先到、正文挂起由
-  // readExtractStream 的空闲超时兜底；非流式头部在生成完毕后才到，超时覆盖整段生成。
-  const res = await aiFetch(DEEPSEEK_API_URL, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: EXTRACT_MODEL,
-      // 关思考：不再产生隐藏推理 token，整个预算给到 JSON 正文，消除截断风险（非思考模式方可用 temperature）
-      thinking: THINKING_OFF,
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: userPrompt },
-      ],
-      temperature: 0.1,
-      max_tokens: EXTRACT_MAX_TOKENS,
-      ...(streaming ? { stream: true } : {}),
-    }),
-  }, { timeoutMs: streaming ? 60_000 : 120_000 });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`DeepSeek ${res.status}: ${errText.slice(0, 120)}`);
-  }
+  const messages = [
+    { role: 'system' as const, content: SYSTEM_PROMPT },
+    { role: 'user' as const, content: userPrompt },
+  ];
+  // 关思考：不再产生隐藏推理 token，整个预算给到 JSON 正文，消除截断风险（非思考模式方可用 temperature）。
+  // 流式头部先到（60s 足够）；非流式头部在生成完毕后才到，超时须覆盖整段生成。
+  const opts = { thinking: false, temperature: 0.1, maxTokens: EXTRACT_MAX_TOKENS };
 
   let content: string;
   let finishReason: string;
-  if (streaming) {
-    ({ content, finishReason } = await readExtractStream(res, onProgress!));
+  if (onProgress) {
+    // 边收边扫描累积正文里的 title / label：title 一旦出现即固定，label 跨片去重后只报新增的
+    let currentTitle: string | undefined;
+    const seenLabels = new Set<string>();
+    const scan = (full: string) => {
+      const { title, labels } = parseExtractProgress(full);
+      if (title) currentTitle = title;
+      let fresh = false;
+      for (const l of labels) {
+        if (!seenLabels.has(l)) { seenLabels.add(l); fresh = true; }
+      }
+      if (currentTitle || fresh) onProgress({ title: currentTitle, labels: [...seenLabels] });
+    };
+    ({ content, finishReason } = await chatStream(
+      'canvasExtract', messages, { onBatch: scan }, { ...opts, timeoutMs: 60_000 },
+    ));
   } else {
-    const data = await res.json();
-    const choice = data.choices?.[0];
-    finishReason = choice?.finish_reason ?? '';
-    content = choice?.message?.content ?? '';
+    ({ content, finishReason } = await chatComplete(
+      'canvasExtract', messages, { ...opts, timeoutMs: 120_000 },
+    ));
   }
 
   // 额度耗尽 → 输出被截断；不静默吞残缺 JSON，给出明确原因让上层提示重试

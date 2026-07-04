@@ -1,7 +1,7 @@
 /**
  * canvasExtractService.revise.test.ts — 对话式修正抽取「单轮重出」（BEV-134）
  *
- * 纯确定性：mock appFetch / getApiKey。验证两件事：
+ * 纯确定性：mock appFetch / apiKeyStore（llmClient 底层）。验证两件事：
  *  1. reviseLogicGraph 复用与抽取同一条 normalizeGraph / sanitizeSections 容错路径
  *     （坏积木降级、非法边丢弃、finish_reason=length 抛错）。
  *  2. 重出 prompt 确实喂入「上一版图（label + 结构）+ 用户修正指令」，并要求【重出整张图】，
@@ -13,7 +13,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const appFetch = vi.fn();
 vi.mock('../httpClient', () => ({ appFetch: (...a: unknown[]) => appFetch(...a) }));
-vi.mock('../translationService', () => ({ getApiKey: () => Promise.resolve('sk-test') }));
+vi.mock('../apiKeyStore', () => ({ getKeychainKey: () => Promise.resolve('sk-test') }));
 
 import { reviseLogicGraph, type ExtractedGraph } from '../canvasExtractService';
 import type { BookContext } from '../aiChatService';

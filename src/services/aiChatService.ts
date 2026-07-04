@@ -7,15 +7,15 @@
  *     → 若 stop：直接流式输出
  */
 
-import { aiFetch, readChunkIdleGuarded } from './aiHttp';
+import { chatComplete, chatStream } from './llm/llmClient';
+import type { LlmMessage } from './llm/types';
 import { getDb } from './db';
 import { getApiKey } from './translationService';
 import { searchSimilarChunks } from './semanticSearchService';
 import type { SemanticSearchHit } from './semanticSearchService';
 import { isTauri } from './env';
 
-const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
-const MODEL = 'deepseek-v4-flash'; // 对话 Agent 用 flash；提取到画布才用 v4-pro
+// 模型选型见 llm/models.ts 任务 chat（对话 Agent 用 flash；提取到画布才用 v4-pro）
 const HISTORY_ROUNDS = 10; // 每次携带最近 N 轮（user+assistant 各算1条）
 
 // ── 对外类型 ────────────────────────────────────────────────────────────────
@@ -274,48 +274,9 @@ export async function clearConversation(bookId: string): Promise<void> {
   await db.execute('DELETE FROM ai_conversations WHERE book_id = ?', [bookId]);
 }
 
-// ── 流式 SSE 解析 ───────────────────────────────────────────────────────────
-
-async function readStream(
-  res: Response,
-  onToken: (t: string) => void,
-): Promise<string> {
-  if (!res.body) {
-    // 降级：非流式响应（Tauri 环境不支持 ReadableStream 时）
-    const data = await res.json();
-    const content: string = data.choices?.[0]?.message?.content ?? '';
-    onToken(content);
-    return content;
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let full = '';
-
-  while (true) {
-    // BEV-298 P1：空闲超时兜底——服务器不回 [DONE]/连接半死时不再永久等待
-    const { done, value } = await readChunkIdleGuarded(reader);
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue;
-      const data = line.slice(6).trim();
-      if (data === '[DONE]') return full;
-      try {
-        const token: string = JSON.parse(data).choices?.[0]?.delta?.content ?? '';
-        if (token) { full += token; onToken(token); }
-      } catch {
-        // 忽略格式异常行
-      }
-    }
-  }
-  return full;
-}
-
 // ── Agent 主循环 ────────────────────────────────────────────────────────────
+// 流式 SSE 解析已统一收口到 llm/sse.ts（llmClient.chatStream），含空闲超时兜底与
+// 非流式降级（Tauri 环境拿不到 ReadableStream 时一次性回吐全文）。
 
 export async function sendMessage(
   ctx: BookContext,
@@ -331,44 +292,32 @@ export async function sendMessage(
 
   // 构建携带历史的 messages 数组（最近 HISTORY_ROUNDS*2 条）
   const recentHistory = history.slice(-(HISTORY_ROUNDS * 2));
-  const messages: object[] = [
+  const messages: LlmMessage[] = [
     ...recentHistory.map(m => ({ role: m.role, content: m.content })),
-    { role: 'user', content: userMsg },
+    { role: 'user' as const, content: userMsg },
   ];
 
   try {
     // ── 第一次调用：非流式，携带 tool 定义，让 LLM 决定是否查书 ──────────────
-    // BEV-298 P1：走 aiFetch（超时 + 429/5xx/网络错重试）；非流式响应头在生成完毕后
-    // 才到达，超时须覆盖整段生成
-    const firstRes = await aiFetch(DEEPSEEK_API_URL, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: MODEL,
-        messages: [{ role: 'system', content: buildSystemPrompt(ctx) }, ...messages],
-        tools: defineTools(ctx.title),
-        tool_choice: 'auto',
-        parallel_tool_calls: false,
-        max_tokens: 2000,
-        temperature: 0.7,
-      }),
-    }, { timeoutMs: 90_000 });
+    // 非流式响应头在生成完毕后才到达，超时须覆盖整段生成（重试由 llmClient 兜底）
+    const first = await chatComplete('chat', [
+      { role: 'system', content: buildSystemPrompt(ctx) },
+      ...messages,
+    ], {
+      tools: defineTools(ctx.title),
+      toolChoice: 'auto',
+      parallelToolCalls: false,
+      maxTokens: 2000,
+      temperature: 0.7,
+      timeoutMs: 90_000,
+      apiKey,
+    });
 
-    if (!firstRes.ok) {
-      const errText = await firstRes.text().catch(() => '');
-      throw new Error(`DeepSeek ${firstRes.status}: ${errText.slice(0, 120)}`);
-    }
-
-    const firstData = await firstRes.json();
-    const choice = firstData.choices?.[0];
-    const finishReason: string = choice?.finish_reason ?? 'stop';
-
-    if (finishReason === 'tool_calls') {
+    if (first.finishReason === 'tool_calls') {
       // ── Tool calling 路径 ──────────────────────────────────────────────────
       cb.onToolCall();
 
-      const toolCalls: { id: string; function: { name: string; arguments: string } }[] =
-        choice.message.tool_calls ?? [];
+      const toolCalls = first.toolCalls ?? [];
       const primaryCall = toolCalls[0];
       const toolName = primaryCall?.function?.name;
 
@@ -416,35 +365,25 @@ export async function sendMessage(
       }));
 
       // ── 第二次调用：携带 tool result，流式输出 ─────────────────────────────
-      // BEV-298 P1：流式响应头先到（60s 足够），正文挂起由 readStream 的空闲超时兜底
-      const secondRes = await aiFetch(DEEPSEEK_API_URL, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: MODEL,
-          messages: [
-            // BEV-155：仅检索路径注入引用标注规则，让回答带 [段落 N] 角标
-            { role: 'system', content: buildSystemPrompt(ctx) + (withCitation ? CITATION_PROMPT_SUFFIX : '') },
-            ...messages,
-            { role: 'assistant', content: null, tool_calls: choice.message.tool_calls },
-            ...toolResponseMessages,
-          ],
-          max_tokens: 2000,
-          temperature: 0.7,
-          stream: true,
-        }),
+      // 流式响应头先到（60s 足够），正文挂起由 llm/sse 的空闲超时兜底
+      const second = await chatStream('chat', [
+        // BEV-155：仅检索路径注入引用标注规则，让回答带 [段落 N] 角标
+        { role: 'system', content: buildSystemPrompt(ctx) + (withCitation ? CITATION_PROMPT_SUFFIX : '') },
+        ...messages,
+        { role: 'assistant', content: null, tool_calls: toolCalls },
+        ...toolResponseMessages,
+      ], {
+        onDelta: token => cb.onToken(token),
+      }, {
+        maxTokens: 2000,
+        temperature: 0.7,
+        apiKey,
       });
 
-      if (!secondRes.ok) {
-        const errText = await secondRes.text().catch(() => '');
-        throw new Error(`DeepSeek ${secondRes.status}: ${errText.slice(0, 120)}`);
-      }
-
-      const full = await readStream(secondRes, cb.onToken);
-      cb.onDone(full);
+      cb.onDone(second.content);
     } else {
       // ── 直接回答路径：用第一次响应内容流式模拟 ────────────────────────────
-      const content: string = choice?.message?.content ?? '';
+      const content = first.content;
       // 将完整内容分批 yield，模拟打字效果（每次约20字）
       const chunkSize = 20;
       for (let i = 0; i < content.length; i += chunkSize) {
