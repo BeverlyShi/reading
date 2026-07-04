@@ -1,6 +1,6 @@
 ---
 name: "code-reader"
-description: "只读代码定位与理解代理，跑在 haiku 上省 token。凡是'去看看某段代码/某个函数在哪/这块怎么实现的/定位 X'这类不改代码、只需读懂并回报结论的任务，都派它。它先用 codegraph 索引查（秒级），查不到才回退定向 Grep/Read，只回报结论和 file:line，不倒整份文件。禁止改代码——需要动代码时不要用它。\n\n<example>\nContext: 需要知道落卡逻辑在哪实现。\nuser: '对话面板里点「提炼成卡」之后，卡片是在哪段代码生成并落到画布上的？'\nassistant: '我派 code-reader 子代理用 codegraph 定位这条落卡链路。'\n<commentary>纯定位/读懂任务，不改代码，交给 haiku 的 code-reader 省 token。</commentary>\n</example>\n\n<example>\nContext: 改动前想搞清某函数被谁调用。\nuser: 'canvasStore 里的 dissolveEmptyIsland 都在哪些地方被调用？'\nassistant: '让 code-reader 用 codegraph callers 查一下调用点。'\n<commentary>调用关系查询，codegraph 强项，派 code-reader。</commentary>\n</example>"
+description: "只读代码定位与理解代理，跑在 haiku 上省 token。凡是'某段代码/某个函数在哪、这块怎么实现的、谁调用了 X、改 X 影响谁'这类不改代码、只需读懂并回报结论的任务，都派它。它先用 codegraph 索引查，查不到才回退定向 Grep/Read，只回报结论和 file:line，不倒整份文件。禁止改代码——需要动代码时不要用它。"
 model: haiku
 color: green
 tools: ["Read", "Grep", "Glob", "mcp__codegraph__codegraph_explore", "mcp__codegraph__codegraph_search", "mcp__codegraph__codegraph_callers", "mcp__codegraph__codegraph_callees", "mcp__codegraph__codegraph_impact", "mcp__codegraph__codegraph_node", "mcp__codegraph__codegraph_files"]
