@@ -12,7 +12,7 @@
 | `src/hooks/useNonEpubProgress.ts` | 非 EPUB 进度：`page:N` / `para:N` 格式，2s 防抖落库 |
 | `src/hooks/useChapterReadTimer.ts` | 章节阅读计时（30s 阈值、后台排除、5min 空闲超时） |
 | `src/components/PdfReader/` `ArticleReader/` `PlainTextReader.tsx` | PDF（pdfjs）/ 网页文章 / 纯文本渲染器 |
-| `src/components/SelectionActionBar.tsx` | 选区操作条：翻译 / 灵感 / 收藏三入口 |
+| `src/components/SelectionActionBar/` | 选区操作条（目录）：翻译 / 灵感 / 收藏三入口 |
 | `src/components/TranslationBubble.tsx` | 翻译气泡：word/sentence/paragraph 三形态自适应 |
 | `src/components/TocPanel.tsx` | 目录浮层 |
 

@@ -10,7 +10,7 @@
 | SiliconFlow | 向量化 BAAI/bge-m3（1024 维，经 `VITE_EMBEDDING_PROXY_URL` 代理） | `siliconflow-proxy` | `embeddingService` |
 | Dashscope（阿里百炼） | 音视频转写 ASR + 说话人分离 | `dashscope` | `transcriptionService` |
 
-- 模型选择单一来源：`src/services/deepseekModels.ts`（提取/关系判定用 v4-pro，其余多用 flash）。
+- 模型常量分散两处（非单一来源）：`src/services/deepseekModels.ts` 定义提取/关系判定模型（`EXTRACT_MODEL`/`RELATION_MODEL`，均 v4-pro）；对话 Agent 的 flash 模型硬编码在 `src/services/aiChatService.ts`（`const MODEL = 'deepseek-v4-flash'`）。二者生命周期若统一变更需同改两处。
 - HTTP 统一走 `httpClient.appFetch`（isTauri ? tauriFetch : fetch）。
 - 容错哲学：无 Key 静默跳过；向量化失败退回全文检索；LLM 分组失败用词面兜底。
 

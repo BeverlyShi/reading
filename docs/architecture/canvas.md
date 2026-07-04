@@ -9,11 +9,11 @@
 | 文件 | 职责 |
 |---|---|
 | `index.tsx` | 仅 ReactFlowProvider 外壳 + 对外导出（23 行）。切换范围时以 scope key 整树重挂 |
-| `CanvasInner.tsx` | 编排组件（~540 行）：store 选择器 + 视图态 + 13 个子 hook 布线 + 点击/框选/成簇处理 + 主 JSX（详情面板/面包屑/header chip/ReactFlow/浮层） |
+| `CanvasInner.tsx` | 编排组件（~540 行）：store 选择器 + 视图态 + 12 个子 hook 布线 + 点击/框选/成簇处理 + 主 JSX（详情面板/面包屑/header chip/ReactFlow/浮层） |
 | `CanvasOverlays.tsx` | ReactFlow 之上的浮层 chrome（纯展示、props 注入）：缩放药丸/框选整理条/去重条/curate 条/右键菜单/边信息卡/关系选择器/删簇弹窗 |
 | `constants.ts` / `types.ts` | NODE_TYPES/reanchor/UNASSIGNED_ISLAND · Props/CuratePicks |
-| `hooks/` | 按领域拆分的 13 个单职能 hook（下表） |
-| `ConclusionCardNode.tsx` | 结论卡（新式节点聚合）：8 种版式、递归子卡、编辑模式 ✎（BEV-294 PR6） |
+| `hooks/` | 按领域拆分的 12 个单职能 hook（下表） |
+| `ConclusionCardNode.tsx` | 结论卡（新式节点聚合，~1040 行，目录内最大文件）：8 种版式、递归子卡、编辑模式 ✎（BEV-294 PR6） |
 | `CanvasNode.tsx` / `ClusterGroupNode.tsx` | 要点节点 / 簇包围盒 |
 | `IslandRegionNode.tsx` + `canvasIslands.ts` | 群岛分组软轮廓与装箱（BEV-271/272） |
 | `HierarchyNodes.tsx` + `canvasTree.ts` + `SubtopicDetailPanel.tsx` | 多级簇树与子话题详情（BEV-259/295） |
@@ -54,7 +54,7 @@
 
 ## 关键数据流
 
-- **对话 → 落卡**：`ChatPanel/landing.ts landCard()` → `cardExtractService.extractBlockToCanvas`（DeepSeek 提炼树形卡）→ `canvasStore.addCluster`（原子写 cluster+nodes+edges）→ `islandGroupingService` 自动分岛 → 聚焦新卡。
+- **对话 → 落卡**：卡片对象在调用方（`useCanvasExtract`）经 `cardExtractService`（`extractCard`/`extractCards`，DeepSeek 提炼树形卡）先提炼好，再由 `ChatPanel/landing.ts landCard()` 直接 `canvasStore.addCluster`（原子写 cluster+nodes+edges）落库并聚焦新卡；`landCard()` 本身不调 extract。**自动分岛只发生在多卡批量总结流程**（`useCanvasExtract` 里 `landCards()` + 逐一 `placeCandidateCluster()` 之后调 `regroupIslands()`），单卡 `landCard()` 不触发分岛。
   - ChatPanel 已由单文件拆为目录（对齐 ReaderPage）：外壳 `ChatPanel.tsx` + 容器 `useChatPanel.ts` + 域 hook `hooks/useChatStream|useChatScroll|useCanvasExtract` + 纯逻辑模块 `landing.ts`（landGraph/landCard/landCards）、`placement.ts`（placeCandidateCluster 落位四态，注入 patchUndo 回调）。改落卡/落位/总结逻辑进 `useCanvasExtract` + 这两个模块。
 - **画布 → 对话/原文**：全部经 canvasStore 的 pending 信号（`pendingFollowup` 追问、`pendingCitationJump` 看原文跳 CFI、`pendingScrollMessageId` 滚到消息等），生产者 set、消费者 consume。
 - **删除**：簇软删（is_deleted）+ 级联；节点/边硬删。

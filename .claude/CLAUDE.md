@@ -22,7 +22,7 @@ macOS 深度阅读应用（Tauri 2 + React 19 + TS + Tailwind v4 + Zustand + SQL
 
 ## 改动热区（大文件/高耦合，只读相关片段，勿顺手重构）
 
-- 画布 `ConversationCanvas/`—— 活跃开发区，多功能共用。已按领域拆分：`index.tsx`（外壳）+ `CanvasInner.tsx`（编排 ~540 行）+ `hooks/*` 13 个单职能 hook + `CanvasOverlays.tsx`。**改画布逻辑先定位到对应 hook**（见 canvas.md）；本目录配 eslint exhaustive-deps 门禁，改 hook 后须跑 `pnpm exec eslint` 无新 missing 依赖。`ConclusionCardNode.tsx`（~700 行）同为热区
+- 画布 `ConversationCanvas/`—— 活跃开发区，多功能共用。已按领域拆分：`index.tsx`（外壳）+ `CanvasInner.tsx`（编排 ~540 行）+ `hooks/*` 12 个单职能 hook + `CanvasOverlays.tsx`。**改画布逻辑先定位到对应 hook**（见 canvas.md）；本目录配 eslint exhaustive-deps 门禁，改 hook 后须跑 `pnpm exec eslint` 无新 missing 依赖。`ConclusionCardNode.tsx`（~1040 行，目录内最大文件）同为热区
 - `useEpub.ts`（40KB）—— 阅读器核心，改后必须回归翻页/选区/高亮
 - `ReaderPage/` —— 已由单文件拆为目录（容器 hook `useReaderPage.ts` 集中编排 + 视图组件纯渲染）；编排改动集中在 `useReaderPage.ts`，注意 useEpub 的「进出参数环」与子 hook 调用顺序不可乱
 
