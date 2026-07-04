@@ -159,9 +159,33 @@ describe('renderClusterCardText', () => {
     expect(text).toContain('    - 孙级');
   });
 
-  it('空标题/空结论兜底占位', () => {
+  it('空标题兜底占位；无 headline（新模型簇）不输出「结论：」行', () => {
     const text = renderClusterCardText(mkCluster('c1', null), []);
     expect(text).toContain('主题：(未命名)');
-    expect(text).toContain('结论：(无)');
+    expect(text).not.toContain('结论：');
+  });
+
+  it('BEV-297 新模型卡：节点 label（结论）+ 摘要 + 积木逐块渲染', () => {
+    const cluster = { ...mkCluster('c1', '注意力经济'), archetype: 'card' as const };
+    const nodes = [
+      mkNode('n1', 'c1', '平台以免费换注意力', {
+        detail: {
+          role: 'concept', summary: '用户是商品本身',
+          sections: [
+            { type: 'list', title: '信号', items: ['无限下拉', '变率奖励'] },
+            { type: 'timeline', title: '', items: [{ time: '1971', label: '注意力稀缺提出' }], loop: '循环强化' },
+            { type: 'quote', title: '', body: '信息富足造成注意力贫乏', source: '西蒙' },
+          ],
+        },
+      }),
+    ];
+    const text = renderClusterCardText(cluster, nodes);
+    expect(text).toContain('- 平台以免费换注意力');
+    expect(text).toContain('摘要：用户是商品本身');
+    expect(text).toContain('[清单·信号]');
+    expect(text).toContain('- 无限下拉');
+    expect(text).toContain('1971：注意力稀缺提出');
+    expect(text).toContain('回环：循环强化');
+    expect(text).toContain('[引用] 信息富足造成注意力贫乏（西蒙）');
   });
 });

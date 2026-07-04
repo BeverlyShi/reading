@@ -99,12 +99,13 @@ describe('validateSection（逐积木校验）', () => {
     expect(validateSection({ type: 'table', headers: ['A'], rows: [] })).toBeNull();
   });
 
-  it('timeline：缺 time/label 的项被丢；项空则丢整块', () => {
+  it('timeline：缺 label 的项被丢（time 可选，BEV-297 放宽）；项空则丢整块', () => {
     expect(validateSection({
       type: 'timeline', title: 'TL',
       items: [{ time: '清晨', label: '精力不足' }, { time: '', label: 'x' }, { time: '夜里' }],
-    })).toEqual({ type: 'timeline', title: 'TL', items: [{ time: '清晨', label: '精力不足' }] });
+    })).toEqual({ type: 'timeline', title: 'TL', items: [{ time: '清晨', label: '精力不足' }, { time: '', label: 'x' }] });
     expect(validateSection({ type: 'timeline', items: [{ time: '', label: '' }] })).toBeNull();
+    expect(validateSection({ type: 'timeline', items: [{ time: '只有时间没内容' }] })).toBeNull();
   });
 
   it('quote：body 必填、source 可选', () => {

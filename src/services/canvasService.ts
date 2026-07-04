@@ -111,8 +111,13 @@ export const REL_LABEL_CN: Record<RelationshipType, string> = {
   addresses: '解决',
 };
 
-/** 结论卡版式（BEV-285）：null = 旧图簇（无版式，走旧图渲染）；非空 = 新结论卡，决定渲染器与排布 */
+/**
+ * 结论卡版式（BEV-285）：null = 旧图簇（无版式，走旧图渲染）；非空 = 新结论卡，决定渲染器与排布。
+ * BEV-297：'card' = 统一卡片模型哨兵（结论+摘要+积木，成员节点渲 CanvasNode）——过渡期判别用，
+ * 存量迁移完成后停写；其余 7 值为 archetype 体系遗留（不再生成，存量照常渲染）。
+ */
 export type CanvasArchetype =
+  | 'card'
   | 'points' | 'chain' | 'contrast' | 'unit' | 'problem_solution' | 'metric' | 'hierarchy';
 
 export interface CanvasCluster {
@@ -357,10 +362,11 @@ export function validateSection(raw: unknown): Section | null {
     }
     case 'timeline': {
       if (!Array.isArray(o.items)) return null;
+      // BEV-297：time 改为可选（因果链步骤没有时间点属合法），label 仍必填
       const items = o.items
         .filter((it): it is Record<string, unknown> => !!it && typeof it === 'object')
         .map(it => ({ time: trimmed(it.time), label: trimmed(it.label) }))
-        .filter(it => it.time && it.label);
+        .filter(it => it.label);
       if (!items.length) return null;
       const loop = trimmed(o.loop); // BEV-297：链末回环说明，可选
       return withId(loop ? { type: 'timeline', title, items, loop } : { type: 'timeline', title, items });

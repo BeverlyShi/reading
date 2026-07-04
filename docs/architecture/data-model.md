@@ -1,6 +1,6 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-07-03 · 依据：全量代码核查（Haiku 探索代理）
+> 最后核实：2026-07-04 · 依据：全量代码核查（Haiku 探索代理）+ BEV-297 字段废弃与哨兵值
 
 ## 迁移
 
@@ -17,6 +17,8 @@
 | 其他 | `topics`、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |
 
 **已删除**（不要再引用）：V1/V2 脑图表（mind_map_*、mm_nodes、node_sentences）、全部 KG 表（kg_*、book_kg_*，BEV-265/v35 删）。
+
+**废弃字段（BEV-297，停写不删列）**：`canvas_clusters.headline`/`loop_note`（结论改存 node.label、回环改存积木 loop）与 `canvas_nodes.slot`/`order_index`（AI 落卡不再写；整合重写仍用 order_index 排保留板块）。`canvas_clusters.archetype` 新增哨兵值 `'card'` = 统一卡片模型簇（零迁移，复用现有列）；`canvas_nodes.detail_json` 的 sections 每块带写入层分配的 `id`。
 
 ## Rust 命令（src-tauri/src/lib.rs，共 18 个）
 

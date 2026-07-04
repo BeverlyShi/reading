@@ -21,10 +21,10 @@ import { isTauri } from './env';
 import {
   mergeNodes, updateNodeCluster, deleteCluster, updateClusterParent, loadClusterNodes,
   insertNode, deleteNode, updateNodeOrderIndexes, updateClusterCardAuto, recordMergedSourceMessage,
-  type CanvasCluster, type CanvasNode, type SubCardItem,
+  type CanvasCluster, type CanvasNode, type Section, type SubCardItem,
 } from './canvasService';
 import { judgeDuplicate, normalizeLabel, type JudgeResult } from './canvasDedupService';
-import { mergeCards, type ExtractedCard } from './cardExtractService';
+import { mergeCards, isEmptyCard, type ExtractedCard } from './cardExtractService';
 
 // ── 簇表示（标题 + 代表节点 label）─────────────────────────────────────────────
 // 簇标题往往很短，单靠标题召回/判定不准 → 拼上前若干个代表节点 label 一起做。
@@ -165,17 +165,41 @@ function renderSubItems(items: SubCardItem[], indent: string, out: string[]): vo
   }
 }
 
-/** 把一张卡（簇 + 板块节点）渲染成整合重写的输入文本：标题/结论/版式 + 板块树。 */
+/** BEV-297：单块积木 → 整合输入文本（紧凑、模型可读）。 */
+function renderSection(s: Section, indent: string, out: string[]): void {
+  const head = (tag: string) => `${indent}[${tag}${s.title ? `·${s.title}` : ''}]`;
+  switch (s.type) {
+    case 'text': out.push(`${head('文本')} ${s.body}`); break;
+    case 'list': out.push(head('清单')); for (const it of s.items) out.push(`${indent}- ${it}`); break;
+    case 'table':
+      out.push(head('对比表'));
+      out.push(`${indent}${s.headers.join(' | ')}`);
+      for (const r of s.rows) out.push(`${indent}${r.join(' | ')}`);
+      break;
+    case 'timeline':
+      out.push(head('时间线'));
+      for (const it of s.items) out.push(`${indent}${it.time ? `${it.time}：` : ''}${it.label}`);
+      if (s.loop) out.push(`${indent}回环：${s.loop}`);
+      break;
+    case 'quote': out.push(`${head('引用')} ${s.body}${s.source ? `（${s.source}）` : ''}`); break;
+  }
+}
+
+/**
+ * 把一张卡渲染成整合重写的输入文本。两代卡通吃：
+ * 新模型卡（BEV-297）＝节点 label（结论）+ detail.summary + sections 积木；
+ * 遗留结论卡＝cluster.headline/版式 + 板块 label + subCard 树。
+ */
 export function renderClusterCardText(cluster: CanvasCluster, nodes: CanvasNode[]): string {
-  const out: string[] = [
-    `主题：${cluster.title?.trim() || '(未命名)'}`,
-    `结论：${cluster.headline?.trim() || '(无)'}`,
-  ];
+  const out: string[] = [`主题：${cluster.title?.trim() || '(未命名)'}`];
+  if (cluster.headline?.trim()) out.push(`结论：${cluster.headline.trim()}`); // 遗留卡才有
   if (cluster.archetype === 'chain') out.push(`版式：chain（有序步骤）${cluster.loopNote ? ` 回环：${cluster.loopNote}` : ''}`);
-  out.push('板块：');
+  out.push('内容：');
   const sorted = [...nodes].sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
   for (const n of sorted) {
     out.push(`- ${n.label}`);
+    if (n.detail?.summary?.trim()) out.push(`  摘要：${n.detail.summary.trim()}`);
+    for (const s of n.detail?.sections ?? []) renderSection(s, '  ', out);
     const sub = n.detail?.subCard;
     if (sub) {
       if (sub.archetype !== 'points') out.push(`  (子级版式：${sub.archetype}${sub.loop ? `，回环：${sub.loop}` : ''})`);
@@ -229,38 +253,37 @@ export async function mergeClusterInto(
       renderClusterCardText(target, rewritable),
       renderClusterCardText(candidate, candidateNodes),
     );
-    if (card.nodes.length === 0) throw new Error('整合结果为空卡');
+    if (isEmptyCard(card)) throw new Error('整合结果为空卡');
 
+    // BEV-297：整合结果升级为统一卡片模型——archetype 置哨兵 'card'、headline 清空
+    //（结论已入 node.label；target 被用户编辑过时 title/headline 保留原值不覆盖）。
     await updateClusterCardAuto(target.id, {
       title: target.userEdited ? undefined : (card.title || undefined),
-      headline: target.userEdited ? undefined : (card.headline || undefined),
-      archetype: card.archetype,
-      loopNote: card.loop ?? null,
+      headline: target.userEdited ? undefined : '',
+      archetype: 'card',
+      loopNote: null,
     });
     for (const n of rewritable) await deleteNode(n.id);
-    let idx = 0;
-    for (const en of card.nodes) {
-      await insertNode({
-        id: en.id,
-        bookId: target.bookId,
-        projectId: target.projectId,
-        clusterId: target.id,
-        label: en.label,
-        detail: en.detail,
-        slot: en.slot,
-        orderIndex: idx++,
-        nodeSource: 'ai',
-        derivedFromNodeId: null,
-        positionX: 0,
-        positionY: 0,
-        positionLocked: false,
-        createdAt: Date.now(),
-      });
-    }
+    // 一卡一行：整合卡 = 单节点（结论 + 摘要 + 积木）；用户痕迹板块顺延其后原样保留
+    await insertNode({
+      id: crypto.randomUUID(),
+      bookId: target.bookId,
+      projectId: target.projectId,
+      clusterId: target.id,
+      label: card.conclusion,
+      detail: { role: card.sections.length ? 'concept' : 'point', summary: card.summary, sections: card.sections, origin: 'ai' },
+      orderIndex: 0,
+      nodeSource: 'ai',
+      derivedFromNodeId: null,
+      positionX: 0,
+      positionY: 0,
+      positionLocked: false,
+      createdAt: Date.now(),
+    });
     if (preserved.length > 0) {
-      await updateNodeOrderIndexes(preserved.map(n => ({ id: n.id, orderIndex: idx++ })));
+      await updateNodeOrderIndexes(preserved.map((n, i) => ({ id: n.id, orderIndex: i + 1 })));
     }
-    console.log(`%c[cluster-merge]%c 整合重写 → 「${card.title}」 · ${card.nodes.length} 板块 · 保留用户板块 ${preserved.length}`,
+    console.log(`%c[cluster-merge]%c 整合重写 → 「${card.title}」 · ${card.sections.length} 积木 · 保留用户板块 ${preserved.length}`,
       'color:#0a7;font-weight:bold', 'color:inherit');
   } catch (e) {
     // 兜底：拼接合并（旧 BEV-261 行为）——绝不让 same_as 落地失败

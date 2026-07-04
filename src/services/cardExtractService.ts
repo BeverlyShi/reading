@@ -1,16 +1,19 @@
 /**
- * cardExtractService.ts — 把 AI 回复提炼成「结论卡」（BEV-285 阶段1 → BEV-294 Node 树契约）。
+ * cardExtractService.ts — 把 AI 回复提炼成「结论卡」（BEV-297 统一卡片模型）。
  *
- * BEV-294：契约对齐 prototype/结论卡-Node验证-v3.html 的 EVAL_PROMPT——模型输出一棵递归 Node 树
- * （topic/headline/layout?/loop?/children[]，Node = text/layout?/children?/loop?/role?/value?），
- * 而非旧版「平铺 items + slot」。整卡只有两种形态：默认板块式(points) 或 chain；
- * contrast/metric/unit 是叶子、不能成卡，只出现在板块内。
- * 旧 drill 下钻已随 PR1 溯源简化退役，本契约不再有 drill 字段。
+ * BEV-297：模型输出 {topic, conclusion, summary, blocks}——卡片 = 结论（必填）+ 摘要（可选）
+ * + 积木堆叠（text/list/table/timeline/quote，扁平不嵌套），与 CanvasNode 的存储结构
+ * （label + detail_json{summary, sections}）一比一对齐。旧 Node 树契约（archetype/slot/subCard）
+ * 已随本版退役：不再生成，存量卡由渲染层照常显示。
  *
  * 落库映射（见 ChatPanel/landing.ts landCard，表结构不变、零迁移）：
- *   topic → cluster.title；headline → cluster.headline；整卡 layout → cluster.archetype；
- *   整卡 loop → cluster.loopNote；顶层 children → 卡的 items（每板块一个 node，label=text）；
- *   板块的 layout/children → node.detail.subCard（孙级 → subCard.items[].children）；edges 恒为空。
+ *   topic → cluster.title；archetype 恒写哨兵 'card'（渲染层据此走 CanvasNode 单轨）；
+ *   conclusion → node.label；summary + blocks → node.detail_json（sections 经 sanitizeSections
+ *   净化，块 id 由写入层 serializeNodeDetail 分配）；headline/loopNote/slot/order_index 停止写入。
+ *
+ * 容错纪律（对齐原型「由真实坏例驱动，不预防性堆规则」）：
+ *   conclusion 缺失 → 兜底 topic，再缺 = 空卡（调用方提示，不入库）；
+ *   未知积木类型 → 有正文则降级 text，否则丢弃；积木内嵌套结构 → 经 sanitizeSections 剥除。
  */
 
 import { chatComplete } from './llm/llmClient';
@@ -20,160 +23,114 @@ import {
   buildUserPrompt, buildCardsUserPrompt, buildMergeUserPrompt,
 } from './prompts/cardExtract';
 import { parseJsonLoose } from './jsonParse';
+import { sanitizeSections, type Section } from './canvasService';
 import type { BookContext } from './aiChatService';
-import type { CanvasArchetype, NodeDetail, NodeSubCard, SubCardItem, SubLayout } from './canvasService';
 
 const TITLE_MAX = 40;
-const HEADLINE_MAX = 120;
+const CONCLUSION_MAX = 120;
+const SUMMARY_MAX = 200;
 const LOOP_MAX = 120;
-const MAX_ITEMS = 12;
-const MAX_CARDS = 8; // 多轮总结单次最多产出的卡数（护栏）
+const MAX_BLOCKS = 8;  // prompt 约定 1~6，解析层宽容到 8（护栏）
+const MAX_CARDS = 8;   // 多轮总结单次最多产出的卡数（护栏）
 
 // ── 对外类型 ────────────────────────────────────────────────────────────────
 
-export interface ExtractedCardNode {
-  id: string;
-  label: string;
-  /** 卡内板块恒有 detail（卡片外壳）；子级结构挂 detail.subCard */
-  detail: NodeDetail;
-  /** 板块槽位：points 卡为 "point"，chain 卡为 "step"（步骤顺序 = orderIndex） */
-  slot: string | null;
-  /** 卡内阅读顺序（0 起） */
-  orderIndex: number;
-}
-
+/** BEV-297 统一卡片：一张卡 = 一行 canvas_nodes。空卡判据：conclusion 为空。 */
 export interface ExtractedCard {
-  /** 簇主题（短，作 cluster.title） */
+  /** 卡片主题（短，作 cluster.title） */
   title: string;
-  /** 一句话结论（结论先行） */
-  headline: string;
-  /** 整卡版式：points（默认板块式）或 chain；叶子版式不能成卡 */
-  archetype: CanvasArchetype;
-  /** 整卡 chain 的回环说明（循环因果），落 cluster.loopNote */
-  loop?: string;
-  /** 有序板块；空 = 无可提炼内容（上层提示，不入库） */
-  nodes: ExtractedCardNode[];
+  /** 结论行（必填；空 = 提炼失败/无可提炼内容，调用方不入库） */
+  conclusion: string;
+  /** 一句话摘要（可选，落 detail.summary） */
+  summary: string;
+  /** 积木堆叠（已净化；空数组 = 纯结论卡，合法） */
+  sections: Section[];
 }
 
-// ── Prompt 已集中到 prompts/cardExtract.ts（三段 system + user 构建器）──────────
+/** 空卡判据（提炼失败/无内容）。 */
+export const isEmptyCard = (c: ExtractedCard): boolean => !c.conclusion;
 
-// ── 容错解析（Node 树 → 落库结构；嵌套矩阵校验对齐原型 evalNormalize：静默降级、永不抛错）──
+// ── 容错解析（模型 JSON → ExtractedCard；静默降级、永不抛错）──────────────────
 
-interface RawNode { text?: string; layout?: string; children?: RawNode[]; loop?: string; role?: string; value?: string }
-interface RawCard { topic?: string; headline?: string; layout?: string; loop?: string; children?: RawNode[] }
-interface RawCards { cards?: RawCard[] }
+interface RawBlock {
+  type?: unknown; title?: unknown;
+  content?: unknown; body?: unknown; text?: unknown;
+  items?: unknown; headers?: unknown; rows?: unknown;
+  steps?: unknown; loop?: unknown; source?: unknown;
+}
+interface RawCard { topic?: unknown; conclusion?: unknown; summary?: unknown; blocks?: unknown }
+interface RawCards { cards?: unknown }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const trimmed = (v: unknown): string => str(v).trim();
 
-const LEAF_LAYOUTS = new Set<string>(['contrast', 'metric', 'unit']);
-const SUB_LAYOUTS = new Set<string>(['points', 'chain', 'contrast', 'metric', 'unit']);
-const SUB_MAX_DEPTH = 2; // 子卡内部层数：items(1) → children(2)；相对卡面即第 2/3 层
+const KNOWN_TYPES = new Set(['text', 'list', 'table', 'timeline', 'quote']);
 
-/** 归一化一个 Node 的版式声明：未知版式剥掉、链路不套链路（相对 parentLayout）。 */
-function normalizeLayout(raw: string, parentLayout: string, where: string): string {
-  let layout = raw;
-  if (layout && !SUB_LAYOUTS.has(layout)) {
-    console.warn(`[cardExtract] ${where}：未知版式 "${layout}" → 降级为默认列表`);
-    layout = '';
+/** timeline 的 steps：宽容接受 {time,label} 对象或纯字符串（字符串 → time 留空）。 */
+function stepToItem(raw: unknown): { time: string; label: string } | null {
+  if (typeof raw === 'string') {
+    const label = raw.trim();
+    return label ? { time: '', label } : null;
   }
-  if (layout === 'chain' && parentLayout === 'chain') {
-    console.warn(`[cardExtract] ${where}：链路不套链路 → 降级为默认列表`);
-    layout = '';
+  if (raw && typeof raw === 'object') {
+    const o = raw as Record<string, unknown>;
+    const label = trimmed(o.label) || trimmed(o.text) || trimmed(o.content);
+    return label ? { time: trimmed(o.time), label } : null;
   }
-  return layout;
+  return null;
 }
 
 /**
- * 递归归一化子级 Node（板块以下）。嵌套矩阵（全部静默降级、只 warn 不抛错、渲染不中断）：
- * · 未知版式 → 剥 layout；链路不套链路 → 剥 layout
- * · 叶子（contrast/metric/unit）内部条目：剥掉一切 layout/children（原子单元）
- * · depth 超限剪掉更深层；每层最多 MAX_ITEMS 条
+ * 单块积木：模型字段名 → 存储字段名（content→body、steps→items），未知类型降级 text。
+ * 只做名字翻译与降级，形状校验交给 sanitizeSections（与手动编辑写入同一套纪律）。
  */
-function normalizeChild(raw: RawNode | undefined, parentLayout: string, depth: number): SubCardItem | null {
+function blockToSection(raw: RawBlock): Record<string, unknown> | null {
   if (!raw || typeof raw !== 'object') return null;
-  const label = trimmed(raw.text);
-  if (!label) return null;
-  const item: SubCardItem = { label, slot: null };
-  if (trimmed(raw.value)) item.value = trimmed(raw.value);
-  if (trimmed(raw.role)) item.role = trimmed(raw.role);
+  const type = trimmed(raw.type);
+  const title = trimmed(raw.title);
+  const body = trimmed(raw.content) || trimmed(raw.body) || trimmed(raw.text);
 
-  if (LEAF_LAYOUTS.has(parentLayout)) {
-    // 叶子内部条目：不允许再带结构
-    if (raw.layout || raw.children?.length) console.warn(`[cardExtract] 叶子版式(${parentLayout})内的条目带了 layout/children，已剥除`);
-    return item;
-  }
-  const layout = normalizeLayout(trimmed(raw.layout), parentLayout, '子级');
-  if (layout && layout !== 'points') item.layout = layout as SubLayout;
-  if (layout === 'chain' && trimmed(raw.loop)) item.loop = trimmed(raw.loop).slice(0, LOOP_MAX);
-
-  if (Array.isArray(raw.children) && raw.children.length > 0) {
-    if (depth >= SUB_MAX_DEPTH) {
-      console.warn(`[cardExtract] 子级深度超限（第 ${depth + 1} 层），已剪枝 ${raw.children.length} 条`);
-    } else {
-      const kids = raw.children
-        .slice(0, MAX_ITEMS)
-        .map(c => normalizeChild(c, layout || 'points', depth + 1))
-        .filter((c): c is SubCardItem => c !== null);
-      if (kids.length > 0) item.children = kids;
+  if (!KNOWN_TYPES.has(type)) {
+    if (body) {
+      console.warn(`[cardExtract] 未知积木类型 "${type}" → 降级为 text`);
+      return { type: 'text', title, body };
     }
+    console.warn(`[cardExtract] 未知积木类型 "${type}" 且无正文 → 丢弃`);
+    return null;
   }
-  return item;
+  switch (type) {
+    case 'text':  return { type, title, body };
+    case 'list':  return { type, title, items: raw.items };
+    case 'table': return { type, title, headers: raw.headers, rows: raw.rows };
+    case 'timeline': {
+      const steps = Array.isArray(raw.steps) ? raw.steps : Array.isArray(raw.items) ? raw.items : [];
+      const items = steps.map(stepToItem).filter(Boolean);
+      const loop = trimmed(raw.loop).slice(0, LOOP_MAX);
+      return loop ? { type, title, items, loop } : { type, title, items };
+    }
+    case 'quote': return { type, title, body, source: raw.source };
+    default: return null;
+  }
 }
 
-/** 把一个板块 Node 的 layout/children 收进内联子卡（detail.subCard）。无子级 → undefined。 */
-function subFromSection(raw: RawNode, cardArchetype: CanvasArchetype): NodeSubCard | undefined {
-  const kids = Array.isArray(raw.children) ? raw.children : [];
-  if (kids.length === 0) return undefined;
-  const layout = normalizeLayout(trimmed(raw.layout), cardArchetype, '板块');
-  const archetype = (layout || 'points') as CanvasArchetype;
-  // 子级 depth 从 1 起：subCard.items(1) → items[].children(2)，更深剪枝
-  const items = kids
-    .slice(0, MAX_ITEMS)
-    .map(it => normalizeChild(it, archetype, 1))
-    .filter((it): it is SubCardItem => it !== null);
-  if (items.length === 0) return undefined;
-  const sub: NodeSubCard = { archetype, title: '', items };
-  if (archetype === 'chain' && trimmed(raw.loop)) sub.loop = trimmed(raw.loop).slice(0, LOOP_MAX);
-  return sub;
-}
-
-function normalizeCard(raw: RawCard): ExtractedCard {
-  // 整卡版式：只有 points（默认，不写 layout）/ chain；叶子不能成卡 → 降级 points（children 变并列板块）
-  let rootLayout = trimmed(raw.layout);
-  if (rootLayout && rootLayout !== 'chain') {
-    if (LEAF_LAYOUTS.has(rootLayout)) console.warn(`[cardExtract] 整卡版式 "${rootLayout}" 是叶子（不能成卡）→ 降级为默认板块`);
-    else if (rootLayout !== 'points') console.warn(`[cardExtract] 未知整卡版式 "${rootLayout}" → 降级为默认板块`);
-    rootLayout = '';
-  }
-  const archetype: CanvasArchetype = rootLayout === 'chain' ? 'chain' : 'points';
-  const slot = archetype === 'chain' ? 'step' : 'point';
-
+export function normalizeCard(raw: RawCard): ExtractedCard {
   const title = trimmed(raw.topic).slice(0, TITLE_MAX);
+  // conclusion 必填：缺失兜底 topic；再缺 = 空卡（调用方据 isEmptyCard 提示，不入库）
+  const conclusion = (trimmed(raw.conclusion) || title).slice(0, CONCLUSION_MAX);
+  const summary = trimmed(raw.summary).slice(0, SUMMARY_MAX);
 
-  const sections = (Array.isArray(raw.children) ? raw.children : [])
-    .filter(n => n && typeof n === 'object' && trimmed(n.text).length > 0)
-    .slice(0, MAX_ITEMS);
+  const blocks = (Array.isArray(raw.blocks) ? raw.blocks : [])
+    .slice(0, MAX_BLOCKS)
+    .map(b => blockToSection(b as RawBlock))
+    .filter((b): b is Record<string, unknown> => b !== null);
+  const sections = sanitizeSections(blocks);
 
-  const nodes: ExtractedCardNode[] = sections.map((n, i) => ({
-    id: crypto.randomUUID(),
-    label: trimmed(n.text),
-    detail: { role: 'point', summary: '', sections: [], subCard: subFromSection(n, archetype) },
-    slot,
-    orderIndex: i,
-  }));
-
-  // headline 缺失兜底：用 topic；再兜底用首个板块（避免空结论卡）
-  const headline = (trimmed(raw.headline) || title || nodes[0]?.label || '').slice(0, HEADLINE_MAX);
-
-  const card: ExtractedCard = { title, headline, archetype, nodes };
-  if (archetype === 'chain' && trimmed(raw.loop)) card.loop = trimmed(raw.loop).slice(0, LOOP_MAX);
-  return card;
+  return { title, conclusion, summary, sections };
 }
 
-function normalizeCards(raw: RawCards): ExtractedCard[] {
+export function normalizeCards(raw: RawCards): ExtractedCard[] {
   const arr = Array.isArray(raw.cards) ? raw.cards : [];
-  return arr.slice(0, MAX_CARDS).map(normalizeCard).filter(c => c.nodes.length > 0);
+  return arr.slice(0, MAX_CARDS).map(c => normalizeCard(c as RawCard)).filter(c => !isEmptyCard(c));
 }
 
 // ── 主流程 ────────────────────────────────────────────────────────────────────
@@ -224,8 +181,8 @@ export async function extractCards(transcript: string, ctx: BookContext): Promis
 
 /**
  * BEV-295 same_as 整合重写：两张同话题卡的文本 → 一张整合卡（单次调用）。
- * 入参是调用方渲染好的卡片纯文本（标题/结论/板块树），解析复用单卡契约。
- * 空卡（nodes.length===0）由调用方兜底退回拼接合并。
+ * 入参是调用方渲染好的卡片纯文本（主题/结论/积木），解析复用单卡契约。
+ * 空卡（isEmptyCard）由调用方兜底退回拼接合并。
  */
 export async function mergeCards(existingCardText: string, incomingCardText: string): Promise<ExtractedCard> {
   const content = await callModel(MERGE_SYSTEM_PROMPT, buildMergeUserPrompt(existingCardText, incomingCardText));

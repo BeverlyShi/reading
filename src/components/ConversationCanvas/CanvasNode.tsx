@@ -354,7 +354,7 @@ function SectionBody({ section }: { section: Section }) {
         <div className="flex flex-col">
           {section.items.map((it, i) => (
             <div key={i} className="relative pb-3 pl-5 last:pb-0 before:absolute before:left-[3.5px] before:top-1 before:bottom-0 before:w-px before:bg-[var(--canvas-rule)] last:before:hidden after:absolute after:left-0 after:top-[3px] after:h-[9px] after:w-[9px] after:rounded-full after:border-2 after:border-[var(--canvas-accent)] after:bg-[var(--canvas-node)]">
-              <div className="text-[11px] font-semibold text-[var(--canvas-accent-title)]">{it.time}</div>
+              {it.time && <div className="text-[11px] font-semibold text-[var(--canvas-accent-title)]">{it.time}</div>}
               <div className="text-[11px] leading-snug text-[var(--canvas-body)]">{it.label}</div>
             </div>
           ))}
