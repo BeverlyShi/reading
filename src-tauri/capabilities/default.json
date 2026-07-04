@@ -15,7 +15,7 @@
     "dialog:allow-open",
     "fs:default",
     "fs:allow-read-file",
-    { "identifier": "fs:scope", "allow": ["**"] },
+    { "identifier": "fs:scope", "allow": ["$APPDATA/**", "$APPCACHE/**"] },
     {
       "identifier": "http:default",
       "allow": [
@@ -23,8 +23,7 @@
         { "url": "https://api.siliconflow.cn/*" },
         { "url": "http://localhost:3001/*" },
         { "url": "https://api.fxtwitter.com/*" },
-        { "url": "https://*" },
-        { "url": "http://*" }
+        { "url": "https://*" }
       ]
     }
   ]

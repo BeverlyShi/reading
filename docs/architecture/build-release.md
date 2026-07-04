@@ -1,6 +1,6 @@
 # 构建、发布与 App 权限配置
 
-> 最后核实：2026-07-03 · 依据：直接读取配置文件
+> 最后核实：2026-07-04 · 依据：直接读取配置文件
 
 ## 现状（重要）
 
@@ -26,11 +26,14 @@ pnpm tsc --noEmit  # 类型检查
 
 sql（execute/select/load）、dialog:open、fs:read-file、http、opener、窗口拖拽。
 
+- **fs:scope 已收紧为 `$APPDATA/**` + `$APPCACHE/**`**（2026-07-04 审查修复）。用户经 dialog 选中的书籍/媒体文件走运行时授权，由 `tauri-plugin-persisted-scope` 跨重启持久化（lib.rs 中注册于 fs 之后）。**收紧前导入的存量书籍没有持久化授权，重开会读不到文件，需重新选择一次文件**（开发期可接受）。
+- **http 白名单已删明文 `http://*`**；`https://*` 保留——网页文章/播客导入是「用户粘贴任意 URL」的产品功能，走 plugin-http，删通配即砍功能。缓解链条：CSP 限制 WebView 侧脚本 + fs 收紧限制可读文件，切断「XSS→读任意文件→外传」链。
+
 ## ⚠️ 已知安全隐患（改此区域前必读，另见 P0 清单）
 
-1. `csp: null` —— 内容安全策略完全关闭。
-2. `fs:scope: ["**"]` —— 允许读取整个文件系统，远超实际需要（书籍文件+封面目录）。
-3. http 白名单末尾的 `https://*` / `http://*` 使前面的精确白名单（deepseek/siliconflow 等）形同虚设。
+1. ~~`csp: null`~~ —— 2026-07-04 已启用 CSP（prod `csp` + dev `devCsp` 分开，见 tauri.conf.json 安全节）。改 CSP 后必须回归：EPUB 阅读（blob iframe）、PDF（worker）、封面图、转写音频播放、AI 对话。
+2. ~~`fs:scope: ["**"]`~~ —— 2026-07-04 已收紧（见上）。
+3. `https://*` 通配保留（原因见上），**属已知接受的风险**：plugin-http 可请求任意 https 域名。若未来导入功能改走 Rust 侧带校验的抓取通道，应删除此条。`http://*` 已删除。
 4. ~~`useEpub.ts` 的 `allowScriptedContent: true`~~ —— 已复核，实际为 `allowScriptedContent: false`（useEpub.ts:206），EPUB 脚本执行已禁用，此项隐患不成立。
 
 **收紧原则**：改权限时逐条对照真实需求（AI 域名白名单、书籍所在目录 scope、开启 CSP），每收紧一条需回归：导入书、封面显示、翻译、向量化、转写、知乎抓取。
