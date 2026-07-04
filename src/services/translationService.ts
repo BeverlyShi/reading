@@ -1,6 +1,7 @@
 import { isTauri } from './env';
 import { getDb } from './db';
 import { chatComplete } from './llm/llmClient';
+import { TRANSLATE_SYSTEM_PROMPT, buildTranslateUserPrompt } from './prompts/translation';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
 import type { Translation, TranslationResult } from '@/types/translation';
 
@@ -32,20 +33,9 @@ export async function translate(
   contextSentence: string,
   apiKey: string,
 ): Promise<TranslationResult> {
-  const isShort = selectedText.trim().split(/\s+/).length <= 4;
-
-  const systemPrompt =
-    'You are an English reading assistant. Respond ONLY with valid JSON, no markdown.';
-
-  const userPrompt = isShort
-    ? `Word/phrase: "${selectedText}"\nContext: "${contextSentence.slice(0, 200)}"\n` +
-      `JSON format: {"translation":"中文","partOfSpeech":"noun/verb/adj/adv/phrase","explanation":"简短释义"}`
-    : `Sentence: "${selectedText}"\n` +
-      `JSON format: {"translation":"中文翻译","partOfSpeech":"","explanation":""}`;
-
   const chatResult = await chatComplete('translate', [
-    { role: 'system', content: systemPrompt },
-    { role: 'user',   content: userPrompt },
+    { role: 'system', content: TRANSLATE_SYSTEM_PROMPT },
+    { role: 'user',   content: buildTranslateUserPrompt(selectedText, contextSentence) },
   ], { responseFormat: 'json', maxTokens: calcMaxTokens(selectedText), temperature: 0.3, apiKey });
 
   const content = chatResult.content;
