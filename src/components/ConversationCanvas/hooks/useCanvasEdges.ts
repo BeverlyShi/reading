@@ -11,6 +11,7 @@
  */
 import { useCallback, useMemo } from 'react';
 import { MarkerType, useReactFlow, type Edge } from '@xyflow/react';
+import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { redirectEdgesToPrimary } from '../canvasMergeView';
 import { estimateCollapsedSize, facingSide, staggerPosition, type ClusterBox } from '../canvasLayout';
@@ -49,8 +50,18 @@ export function useCanvasEdges(opts: {
   // 位置算法与 rfNodes 一致：簇内子节点绝对中心 = 簇原点 + 相对坐标 + 半尺寸。
   const nodeCenterById = useMemo(() => {
     const m = new Map<string, { x: number; y: number }>();
+    // 优化：先建 clusterId → nodes[] 索引，避免 O(N×C) 平方复杂度
+    const nodesByCluster = new Map<string, typeof foldedNodes>();
+    for (const n of foldedNodes) {
+      if (n.clusterId === null) continue;
+      if (!nodesByCluster.has(n.clusterId)) {
+        nodesByCluster.set(n.clusterId, []);
+      }
+      nodesByCluster.get(n.clusterId)!.push(n);
+    }
+
     clusters.forEach((cluster, i) => {
-      const members = foldedNodes.filter(n => n.clusterId === cluster.id);
+      const members = nodesByCluster.get(cluster.id) ?? [];
       if (members.length === 0) return;
       const box = clusterBoxes.get(cluster.id)!;
       const origin = staggerPosition(cluster, i);
@@ -240,7 +251,10 @@ export function useCanvasEdges(opts: {
       const ns = reanchor(e.sourceHandle, facingSide(a, b));
       const nt = reanchor(e.targetHandle, facingSide(b, a));
       if (ns !== e.sourceHandle || nt !== e.targetHandle) {
-        updateEdgeHandles(e.id, ns, nt).catch(err => console.error('[canvas] 翻边写回失败:', err));
+        updateEdgeHandles(e.id, ns, nt).catch(err => {
+          console.error('[canvas] 翻边写回失败:', err);
+          toast.error('连线锚点保存失败，刷新后可能回档');
+        });
       }
     }
   }, [edges, getInternalNode, updateEdgeHandles]);
