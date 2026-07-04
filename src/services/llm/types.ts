@@ -1,0 +1,89 @@
+/**
+ * llm/types.ts — LLM 统一适配层公共类型
+ *
+ * 分层约定：业务服务 → llmClient（唯一入口）→ ProviderAdapter（每家服务商一个）→ aiFetch。
+ * 业务服务只声明「任务名 + messages + 选项」，不感知服务商、endpoint、请求体格式；
+ * 接新服务商 = 新增一个 ProviderAdapter 实现 + 在 models.ts 里改任务映射，业务零改动。
+ */
+
+export type LlmRole = 'system' | 'user' | 'assistant' | 'tool';
+
+/** OpenAI 风格 tool call（对话 Agent 的 Tool Calling 回路：assistant→tool→assistant） */
+export interface LlmToolCall {
+  id: string;
+  type?: string;
+  function: { name: string; arguments: string };
+}
+
+export interface LlmMessage {
+  role: LlmRole;
+  /** assistant 携带 tool_calls 时 content 可为 null（OpenAI/DeepSeek 约定） */
+  content: string | null;
+  tool_call_id?: string;
+  tool_calls?: LlmToolCall[];
+}
+
+export interface ChatOptions {
+  temperature?: number;
+  maxTokens?: number;
+  /** 思考模式开关；服务商侧约束由适配器兜住（如 DeepSeek 开思考时不可传 temperature） */
+  thinking?: boolean;
+  /** 'json' → 要求服务商强制返回 JSON（DeepSeek: response_format json_object） */
+  responseFormat?: 'json';
+  tools?: object[];
+  toolChoice?: 'auto' | 'none';
+  parallelToolCalls?: boolean;
+  /** 单次尝试超时，透传 aiFetch（缺省用 aiFetch 默认 60s） */
+  timeoutMs?: number;
+  /** 调用方已取好的 Key（如 translate 由上游传入）；缺省时 llmClient 自行从 Keychain 读 */
+  apiKey?: string;
+}
+
+export interface ChatResult {
+  content: string;
+  finishReason: string;
+  toolCalls?: LlmToolCall[];
+}
+
+/** 一行 SSE data 载荷解析出的增量 */
+export interface StreamDelta {
+  contentDelta?: string;
+  finishReason?: string;
+}
+
+export interface StreamHandlers {
+  /** 每个 token 调一次；full 为当前累积正文 */
+  onDelta?: (token: string, full: string) => void;
+  /** 每处理完一个网络批次调一次（频率低于 onDelta），供增量扫描累积正文报进度 */
+  onBatch?: (full: string) => void;
+}
+
+export interface BuiltRequest {
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface ProviderAdapter {
+  id: string;
+  /** 报错文案里的服务商名，保持既有口径（如 `DeepSeek 429: ...`） */
+  errorLabel: string;
+  buildRequest(
+    model: string,
+    messages: LlmMessage[],
+    opts: ChatOptions,
+    stream: boolean,
+    apiKey: string,
+  ): BuiltRequest;
+  parseResponse(json: unknown): ChatResult;
+  /** 解析一行 SSE data 载荷；格式异常返回 null（该行被忽略，沿自各服务原行为） */
+  parseStreamData(data: string): StreamDelta | null;
+}
+
+/** 未配置 Key。调用方可 instanceof 识别，保持各链路「静默跳过 / 明确报错」的既有口径 */
+export class NoApiKeyError extends Error {
+  constructor(providerLabel: string) {
+    super(`未配置 ${providerLabel} API Key，请在设置中填写。`);
+    this.name = 'NoApiKeyError';
+  }
+}

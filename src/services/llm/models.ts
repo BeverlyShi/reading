@@ -1,0 +1,49 @@
+/**
+ * llm/models.ts — 「任务 → 服务商 + 模型」单一来源（吸收并取代原 deepseekModels.ts）
+ *
+ * 换模型 / 换服务商只改这张表；业务服务只声明任务名。
+ * 历史沿革（原 deepseekModels.ts，BEV-129/S2）：
+ * - 抽取类任务用 pro 底座但关思考——把 token 预算全留给 JSON 正文，
+ *   规避「隐藏推理 token 吃额度 → 截断」的头号风险（关思考由各调用点传 thinking:false）。
+ * - 对话 / 翻译 / 转写清洗用 flash：任务本质是「套格式」，flash 足够且更快。
+ * - 主题分类（category）用 pro：BEV-189 验收反馈 flash 对「语义相近」判断过松
+ *   （AI 新闻被归入脑科学），故升 pro。
+ */
+
+export type LlmTaskName =
+  | 'chat'            // 书籍问答 Agent（aiChatService）
+  | 'canvasExtract'   // 回复→节点图（canvasExtractService）
+  | 'cardExtract'     // 回复→树形结论卡（cardExtractService）
+  | 'relation'        // 跨簇关系判定（canvasRelationService）
+  | 'placement'       // 新簇落位（canvasPlacementService）
+  | 'dedup'           // 卡片去重（canvasDedupService）
+  | 'clusterDedup'    // 簇级去重分类（canvasClusterDedupService）
+  | 'island'          // 分岛聚类（islandGroupingService）
+  | 'category'        // 主题分类（lightweightAiService）
+  | 'translate'       // 选区翻译（translationService）
+  | 'transcriptClean'; // 转写清洗：补标点+分段（transcriptionService）
+
+export interface TaskModel {
+  provider: 'deepseek';
+  model: string;
+}
+
+const FLASH = 'deepseek-v4-flash';
+const PRO = 'deepseek-v4-pro';
+
+export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
+  chat:            { provider: 'deepseek', model: FLASH },
+  canvasExtract:   { provider: 'deepseek', model: PRO },
+  cardExtract:     { provider: 'deepseek', model: PRO },
+  relation:        { provider: 'deepseek', model: PRO },
+  placement:       { provider: 'deepseek', model: PRO },
+  dedup:           { provider: 'deepseek', model: PRO },
+  clusterDedup:    { provider: 'deepseek', model: PRO },
+  island:          { provider: 'deepseek', model: PRO },
+  category:        { provider: 'deepseek', model: PRO },
+  translate:       { provider: 'deepseek', model: FLASH },
+  transcriptClean: { provider: 'deepseek', model: FLASH },
+};
+
+/** 抽取层 max_tokens：富节点 sections 更长，由 4096 上调留足空间（沿自原 deepseekModels） */
+export const EXTRACT_MAX_TOKENS = 8192;

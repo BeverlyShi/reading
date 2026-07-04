@@ -7,15 +7,17 @@
  *     → 若 stop：直接流式输出
  */
 
-import { aiFetch, readChunkIdleGuarded } from './aiHttp';
+import { chatComplete, chatStream } from './llm/llmClient';
+import type { LlmMessage } from './llm/types';
+import {
+  buildSystemPrompt, defineTools, formatToolResult, CITATION_PROMPT_SUFFIX,
+} from './prompts/chat';
 import { getDb } from './db';
 import { getApiKey } from './translationService';
 import { searchSimilarChunks } from './semanticSearchService';
-import type { SemanticSearchHit } from './semanticSearchService';
 import { isTauri } from './env';
 
-const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
-const MODEL = 'deepseek-v4-flash'; // 对话 Agent 用 flash；提取到画布才用 v4-pro
+// 模型选型见 llm/models.ts 任务 chat（对话 Agent 用 flash；提取到画布才用 v4-pro）
 const HISTORY_ROUNDS = 10; // 每次携带最近 N 轮（user+assistant 各算1条）
 
 // ── 对外类型 ────────────────────────────────────────────────────────────────
@@ -88,88 +90,9 @@ export interface SendMessageCallbacks {
   onSummarize?: (args: { scope: 'since_last' | 'all' }) => Promise<{ count: number; titles: string[] } | null>;
 }
 
-// ── Prompt 构建 ─────────────────────────────────────────────────────────────
+// ── Prompt（已集中到 prompts/chat.ts；re-export 保持既有导入面：测试等仍从本模块取）──
 
-export function buildSystemPrompt(ctx: BookContext): string {
-  return `你是《${ctx.title}》的专属阅读助手。
-
-## 当前阅读状态
-- 书名：${ctx.title}
-- 作者：${ctx.author || '未知'}
-- 当前章节：${ctx.currentChapter || '未知'}
-
-## 行为准则（grounding 优先级，严格遵守）
-1. 涉及书中具体内容（概念解释、情节、论点、人物等）时，必须先调用 search_book_content 检索原文，再【基于原文】回答，并按要求标注 [段落 N] 出处。
-2. 书中检索不到、但属于通用常识或背景知识时，可用你自己的知识回答，但必须【明确标注】这不是书里的内容（例如句末注明「（这是我的理解，书中未直接提及）」）。
-3. 既不在书中、你也无把握时，【直接说不知道】，不要编造或臆测。
-4. 当用户要求「总结 / 提炼 / 整理」已讨论的内容并呈现到画布时，调用 summarize_to_canvas。
-5. 回答用中文，语言清晰简洁。`;
-}
-
-export function defineTools(bookTitle: string): object[] {
-  return [
-    {
-      type: 'function',
-      function: {
-        name: 'search_book_content',
-        description: `在《${bookTitle}》原文中进行语义检索，返回最相关的书中段落。当需要引用书中内容、解释书中概念、回答与书籍内容相关的问题时调用。`,
-        parameters: {
-          type: 'object',
-          properties: {
-            query: {
-              type: 'string',
-              description:
-                '用于语义检索的查询短语。请将用户问题改写为适合语义匹配的关键词短语。例如：用户问"这个概念是什么意思" → query 传概念名称；用户问"作者怎么看待这件事" → query 传"作者观点 + 事件名"',
-            },
-          },
-          required: ['query'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'summarize_to_canvas',
-        description: '当用户要求「总结 / 提炼 / 整理」已经讨论过的内容、并把结论呈现到画布（知识画布）时调用。它会把讨论按话题整理成结论卡放到画布。仅在用户明确表达这类意图时调用；普通问答不要调用。',
-        parameters: {
-          type: 'object',
-          properties: {
-            scope: {
-              type: 'string',
-              enum: ['since_last', 'all'],
-              description: '总结范围：默认 since_last（只总结自上次总结以来的新讨论）。仅当用户明确表达「全部 / 所有 / 整段对话 / 重新总结所有内容」等意图时用 all——用户的显式要求优先于默认。',
-            },
-          },
-          required: [],
-        },
-      },
-    },
-  ];
-}
-
-export function formatToolResult(hits: SemanticSearchHit[], bookTitle: string): string {
-  if (hits.length === 0) {
-    return `未在《${bookTitle}》中检索到相关段落，请根据你的知识尽力回答，并告知用户书中未找到直接依据。`;
-  }
-  const segments = hits
-    .map((h, i) => `[段落 ${i + 1}]\n${h.chunk.text}`)
-    .join('\n\n');
-  return `以下是从《${bookTitle}》原文中检索到的相关段落，请基于这些内容回答用户问题。若段落中没有足够信息，请如实告知。\n\n${segments}`;
-}
-
-/**
- * BEV-155：检索路径下追加到 system prompt 的引用标注规则（方案 2：片段级）。
- * 让模型在引用某段时给出它依据的逐字原文片段，前端据此定位到具体句子并高亮。
- */
-export const CITATION_PROMPT_SUFFIX = `
-
-## 原文引用标注（重要）
-- 当你某句回答基于上面检索到的某个段落时，请在该句末尾、标点之后标注来源，格式为：[段落 N："逐字原文片段"]。
-- 其中"逐字原文片段"必须从该段落里**原样复制**一小段你所依据的文字（一句话或关键短语即可），不得改写、翻译或加省略号，需保留原文的大小写和标点。
-- 同一段落的不同内容，请分别引用各自对应的原文片段（标注不同的片段），不要都笼统指向整段。
-- 一句话可引用多处，连续标注即可，如 [段落 1："..."][段落 3："..."]。
-- 正文请用你自己的话转述，只有方括号内的片段是逐字原文。
-- 只在确实引用了原文时标注；通用常识或书中无依据的内容不要标注。`;
+export { buildSystemPrompt, defineTools, formatToolResult, CITATION_PROMPT_SUFFIX } from './prompts/chat';
 
 /** BEV-155：引用标记正则。匹配 [段落 N] 或 [段落 N："片段"]（中英文引号/冒号均可）。 */
 export function citationMarkerRegExp(): RegExp {
@@ -274,48 +197,9 @@ export async function clearConversation(bookId: string): Promise<void> {
   await db.execute('DELETE FROM ai_conversations WHERE book_id = ?', [bookId]);
 }
 
-// ── 流式 SSE 解析 ───────────────────────────────────────────────────────────
-
-async function readStream(
-  res: Response,
-  onToken: (t: string) => void,
-): Promise<string> {
-  if (!res.body) {
-    // 降级：非流式响应（Tauri 环境不支持 ReadableStream 时）
-    const data = await res.json();
-    const content: string = data.choices?.[0]?.message?.content ?? '';
-    onToken(content);
-    return content;
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let full = '';
-
-  while (true) {
-    // BEV-298 P1：空闲超时兜底——服务器不回 [DONE]/连接半死时不再永久等待
-    const { done, value } = await readChunkIdleGuarded(reader);
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue;
-      const data = line.slice(6).trim();
-      if (data === '[DONE]') return full;
-      try {
-        const token: string = JSON.parse(data).choices?.[0]?.delta?.content ?? '';
-        if (token) { full += token; onToken(token); }
-      } catch {
-        // 忽略格式异常行
-      }
-    }
-  }
-  return full;
-}
-
 // ── Agent 主循环 ────────────────────────────────────────────────────────────
+// 流式 SSE 解析已统一收口到 llm/sse.ts（llmClient.chatStream），含空闲超时兜底与
+// 非流式降级（Tauri 环境拿不到 ReadableStream 时一次性回吐全文）。
 
 export async function sendMessage(
   ctx: BookContext,
@@ -331,44 +215,32 @@ export async function sendMessage(
 
   // 构建携带历史的 messages 数组（最近 HISTORY_ROUNDS*2 条）
   const recentHistory = history.slice(-(HISTORY_ROUNDS * 2));
-  const messages: object[] = [
+  const messages: LlmMessage[] = [
     ...recentHistory.map(m => ({ role: m.role, content: m.content })),
-    { role: 'user', content: userMsg },
+    { role: 'user' as const, content: userMsg },
   ];
 
   try {
     // ── 第一次调用：非流式，携带 tool 定义，让 LLM 决定是否查书 ──────────────
-    // BEV-298 P1：走 aiFetch（超时 + 429/5xx/网络错重试）；非流式响应头在生成完毕后
-    // 才到达，超时须覆盖整段生成
-    const firstRes = await aiFetch(DEEPSEEK_API_URL, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: MODEL,
-        messages: [{ role: 'system', content: buildSystemPrompt(ctx) }, ...messages],
-        tools: defineTools(ctx.title),
-        tool_choice: 'auto',
-        parallel_tool_calls: false,
-        max_tokens: 2000,
-        temperature: 0.7,
-      }),
-    }, { timeoutMs: 90_000 });
+    // 非流式响应头在生成完毕后才到达，超时须覆盖整段生成（重试由 llmClient 兜底）
+    const first = await chatComplete('chat', [
+      { role: 'system', content: buildSystemPrompt(ctx) },
+      ...messages,
+    ], {
+      tools: defineTools(ctx.title),
+      toolChoice: 'auto',
+      parallelToolCalls: false,
+      maxTokens: 2000,
+      temperature: 0.7,
+      timeoutMs: 90_000,
+      apiKey,
+    });
 
-    if (!firstRes.ok) {
-      const errText = await firstRes.text().catch(() => '');
-      throw new Error(`DeepSeek ${firstRes.status}: ${errText.slice(0, 120)}`);
-    }
-
-    const firstData = await firstRes.json();
-    const choice = firstData.choices?.[0];
-    const finishReason: string = choice?.finish_reason ?? 'stop';
-
-    if (finishReason === 'tool_calls') {
+    if (first.finishReason === 'tool_calls') {
       // ── Tool calling 路径 ──────────────────────────────────────────────────
       cb.onToolCall();
 
-      const toolCalls: { id: string; function: { name: string; arguments: string } }[] =
-        choice.message.tool_calls ?? [];
+      const toolCalls = first.toolCalls ?? [];
       const primaryCall = toolCalls[0];
       const toolName = primaryCall?.function?.name;
 
@@ -416,35 +288,25 @@ export async function sendMessage(
       }));
 
       // ── 第二次调用：携带 tool result，流式输出 ─────────────────────────────
-      // BEV-298 P1：流式响应头先到（60s 足够），正文挂起由 readStream 的空闲超时兜底
-      const secondRes = await aiFetch(DEEPSEEK_API_URL, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: MODEL,
-          messages: [
-            // BEV-155：仅检索路径注入引用标注规则，让回答带 [段落 N] 角标
-            { role: 'system', content: buildSystemPrompt(ctx) + (withCitation ? CITATION_PROMPT_SUFFIX : '') },
-            ...messages,
-            { role: 'assistant', content: null, tool_calls: choice.message.tool_calls },
-            ...toolResponseMessages,
-          ],
-          max_tokens: 2000,
-          temperature: 0.7,
-          stream: true,
-        }),
+      // 流式响应头先到（60s 足够），正文挂起由 llm/sse 的空闲超时兜底
+      const second = await chatStream('chat', [
+        // BEV-155：仅检索路径注入引用标注规则，让回答带 [段落 N] 角标
+        { role: 'system', content: buildSystemPrompt(ctx) + (withCitation ? CITATION_PROMPT_SUFFIX : '') },
+        ...messages,
+        { role: 'assistant', content: null, tool_calls: toolCalls },
+        ...toolResponseMessages,
+      ], {
+        onDelta: token => cb.onToken(token),
+      }, {
+        maxTokens: 2000,
+        temperature: 0.7,
+        apiKey,
       });
 
-      if (!secondRes.ok) {
-        const errText = await secondRes.text().catch(() => '');
-        throw new Error(`DeepSeek ${secondRes.status}: ${errText.slice(0, 120)}`);
-      }
-
-      const full = await readStream(secondRes, cb.onToken);
-      cb.onDone(full);
+      cb.onDone(second.content);
     } else {
       // ── 直接回答路径：用第一次响应内容流式模拟 ────────────────────────────
-      const content: string = choice?.message?.content ?? '';
+      const content = first.content;
       // 将完整内容分批 yield，模拟打字效果（每次约20字）
       const chunkSize = 20;
       for (let i = 0; i < content.length; i += chunkSize) {

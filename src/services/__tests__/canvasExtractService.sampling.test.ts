@@ -6,7 +6,7 @@
  *
  * 默认跳过（不联网、不花钱）；仅当提供 DEEPSEEK_API_KEY 时运行。复用**生产代码本身**
  * （extractLogicGraph → buildUserPrompt → normalizeGraph → sanitizeSections），零逻辑漂移；
- * 只把 appFetch 换成真实 fetch、getApiKey 换成读环境变量。
+ * 只把 appFetch 换成真实 fetch、apiKeyStore（llmClient 底层）换成读环境变量。
  *
  * 运行：
  *   DEEPSEEK_API_KEY=sk-xxxx pnpm vitest run src/services/__tests__/canvasExtractService.sampling.test.ts
@@ -23,11 +23,11 @@ import { describe, it, vi } from 'vitest';
 
 const API_KEY = process.env.DEEPSEEK_API_KEY ?? '';
 
-// 真实联网：appFetch → 全局 fetch；getApiKey → 环境变量
+// 真实联网：appFetch → 全局 fetch；apiKeyStore → 环境变量
 vi.mock('../httpClient', () => ({
   appFetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
 }));
-vi.mock('../translationService', () => ({ getApiKey: () => Promise.resolve(API_KEY) }));
+vi.mock('../apiKeyStore', () => ({ getKeychainKey: () => Promise.resolve(API_KEY) }));
 
 import { extractLogicGraph } from '../canvasExtractService';
 import type { BookContext } from '../aiChatService';

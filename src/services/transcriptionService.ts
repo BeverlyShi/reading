@@ -9,7 +9,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauri } from './env';
-import { appFetch } from './httpClient';
+import { chatComplete } from './llm/llmClient';
+import { buildCleanupPrompt } from './prompts/transcript';
 import { getDb } from './db';
 import { getApiKey as getDeepSeekKey } from './translationService';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
@@ -193,27 +194,10 @@ async function cleanupBatch(
   deepseekKey: string,
 ): Promise<{ cleaned: Map<number, string>; paragraphs: number[][] }> {
   const numbered = slice.map(s => `${s.idx}: ${s.text}`).join('\n');
-  const prompt =
-    '下面是语音转写的逐句结果，每行格式为「序号: 文本」。\n' +
-    '只做两件事：①为每句补全标点；②把连续的句子归拢成自然段。\n' +
-    '严禁合并、拆分、增删或改写句子，序号与句子必须一一对应保持不变。\n' +
-    '返回 JSON：{"sentences":[{"idx":0,"text":"补标点后的文本"}...],"paragraphs":[[0,1],[2,3,4]]}' +
-    '（paragraphs 为每段包含的句子序号，序号沿用上面给出的原序号）。\n\n' +
-    numbered;
-
-  const resp = await appFetch('https://api.deepseek.com/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${deepseekKey}` },
-    body: JSON.stringify({
-      model: 'deepseek-chat',
-      messages: [{ role: 'user', content: prompt }],
-      temperature: 0,
-      response_format: { type: 'json_object' },
-    }),
-  });
-  if (!resp.ok) throw new Error(`DeepSeek HTTP ${resp.status}`);
-  const data = await resp.json();
-  const parsed = JSON.parse(data.choices?.[0]?.message?.content ?? '{}');
+  const { content } = await chatComplete('transcriptClean', [
+    { role: 'user', content: buildCleanupPrompt(numbered) },
+  ], { temperature: 0, responseFormat: 'json', apiKey: deepseekKey });
+  const parsed = JSON.parse(content || '{}');
 
   const cleaned = new Map<number, string>();
   for (const x of parsed.sentences ?? []) {

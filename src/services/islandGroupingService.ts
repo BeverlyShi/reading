@@ -5,7 +5,7 @@
  * → 落 canvas_islands + 簇 island_id。无 API key / 调用或解析失败 → 走确定性兜底聚类（词面重叠
  * 贪心凝聚），保证「无 key 不报错、重跑稳定」。
  *
- * 仿 canvasClusterDedupService 的 appFetch/getApiKey/parseJsonLoose 调用范式；纯逻辑核心
+ * 模型调用走 llm/llmClient（任务名 island）；纯逻辑核心
  * （targetIslandCount / fallbackGroup / parseIslandGrouping）与网络/DB 解耦，便于单测。
  *
  * 兜底实现说明：BEV-272 计划里「无 key 兜底用 P0 簇向量聚类」依赖 BEV-267（簇向量基建）。
@@ -13,10 +13,10 @@
  * overlap），接口不变；BEV-267 就绪后把 fallbackGroup 的相似度换成余弦即可，调用方零改动。
  */
 
-import { appFetch } from './httpClient';
-import { getApiKey } from './translationService';
+import { chatComplete } from './llm/llmClient';
+import { NoApiKeyError } from './llm/types';
+import { SYSTEM_PROMPT, buildUserPrompt, ISLAND_MIN, ISLAND_MAX } from './prompts/island';
 import { parseJsonLoose } from './jsonParse';
-import { EXTRACT_MODEL, THINKING_OFF } from './deepseekModels';
 import { isTauri } from './env';
 import { reprOf, reprText, tokenize, overlap, type ClusterRepr } from './canvasClusterDedupService';
 import {
@@ -24,11 +24,8 @@ import {
   type CanvasScope, type CanvasIsland,
 } from './canvasService';
 
-const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
-
-/** 岛数量上下限（BEV-272 待确认项落定：LLM 在 2–7 内自定，兜底按规模派生后夹取） */
-export const ISLAND_MIN = 2;
-export const ISLAND_MAX = 7;
+// 岛数常量与 prompt 已集中到 prompts/island.ts；re-export 保持既有导入面（单测从本模块取）
+export { ISLAND_MIN, ISLAND_MAX } from './prompts/island';
 
 export interface IslandGroup {
   /** 岛名（LLM 起草 / 兜底取代表簇标题） */
@@ -117,24 +114,7 @@ export function parseIslandGrouping(raw: RawIslands | null | undefined, reprs: C
 }
 
 // ── LLM 分组（一次调用）+ 兜底 ────────────────────────────────────────────────
-
-const SYSTEM_PROMPT =
-  '你在为「知识研究画布」把若干主题簇聚成几个「岛」（语义相近的簇归到同一个岛）。只输出 JSON，不要任何多余文字。';
-
-function buildUserPrompt(reprs: ClusterRepr[]): string {
-  const maxK = Math.min(ISLAND_MAX, reprs.length);
-  const lines = reprs.map((r, i) => `[${i}] 标题：${r.title}；节点：${r.nodeLabels.join('、') || '（无）'}`);
-  return `给你 ${reprs.length} 个【主题簇】（编号 + 标题 + 代表节点）。请按语义相近程度把它们聚成 ${ISLAND_MIN} 到 ${maxK} 个岛：
-- 每个岛是一组语义相关的簇，配一个 2-8 字的中文岛名（概括该岛主题）。
-- 每个簇必须且只能属于一个岛，用簇编号（上面的方括号数字）引用。
-- 宁可少分几个大岛，也不要把每个簇都单独成岛。
-
-【主题簇】
-${lines.join('\n')}
-
-只返回如下 JSON：
-{"islands":[{"name":"岛名","members":[0,2]},{"name":"另一岛","members":[1,3]}]}`;
-}
+// Prompt 已集中到 prompts/island.ts（SYSTEM_PROMPT / buildUserPrompt）
 
 /**
  * 把主题簇聚成岛。优先 LLM；无 key / 调用失败 / 解析失败 → 确定性兜底聚类。永不抛错。
@@ -144,33 +124,17 @@ export async function groupClustersIntoIslands(reprs: ClusterRepr[]): Promise<Is
   if (reprs.length <= 2) return fallbackGroup(reprs); // 1–2 簇无需 LLM，合一即可
 
   try {
-    const apiKey = await getApiKey();
-    if (!apiKey) return fallbackGroup(reprs);
-
-    const res = await appFetch(DEEPSEEK_API_URL, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: EXTRACT_MODEL,
-        thinking: THINKING_OFF,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: buildUserPrompt(reprs) },
-        ],
-        temperature: 0.1,
-        max_tokens: 1024,
-      }),
-    });
-    if (!res.ok) return fallbackGroup(reprs);
-    const data = await res.json();
-    const choice = data?.choices?.[0];
-    if (choice?.finish_reason === 'length') return fallbackGroup(reprs);
-    const content = choice?.message?.content ?? '';
+    const { content, finishReason } = await chatComplete('island', [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: buildUserPrompt(reprs) },
+    ], { thinking: false, temperature: 0.1, maxTokens: 1024 });
+    if (finishReason === 'length') return fallbackGroup(reprs);
     const groups = parseIslandGrouping(parseJsonLoose<RawIslands>(content), reprs);
     // LLM 没给出任何有效分组（全靠覆盖兜底成单簇岛）→ 视为无效，转确定性兜底
     return groups.some(g => g.clusterIds.length > 1) ? groups : fallbackGroup(reprs);
   } catch (e) {
-    console.warn('[island-grouping] LLM 分组失败，走兜底聚类:', e);
+    // 无 Key 属正常未配置态，静默走兜底（沿原行为）；其余失败记警告
+    if (!(e instanceof NoApiKeyError)) console.warn('[island-grouping] LLM 分组失败，走兜底聚类:', e);
     return fallbackGroup(reprs);
   }
 }

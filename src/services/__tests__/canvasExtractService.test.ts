@@ -1,7 +1,7 @@
 /**
  * canvasExtractService.test.ts — 抽取层富节点（BEV-129 / S2）
  *
- * 纯确定性：mock appFetch / getApiKey，喂构造好的 DeepSeek 响应，断言 normalizeGraph 行为：
+ * 纯确定性：mock appFetch / apiKeyStore（llmClient 底层），喂构造好的 DeepSeek 响应，断言 normalizeGraph 行为：
  *   - 富节点往返（concept + 5 积木）→ detail 完整
  *   - 空富内容（无 summary 无 sections）→ 卡片外壳 {role, 空摘要, 空积木}（不再塌 null）
  *   - 坏 section 逐积木降级、不连累节点
@@ -15,7 +15,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const appFetch = vi.fn();
 vi.mock('../httpClient', () => ({ appFetch: (...a: unknown[]) => appFetch(...a) }));
-vi.mock('../translationService', () => ({ getApiKey: () => Promise.resolve('sk-test') }));
+vi.mock('../apiKeyStore', () => ({ getKeychainKey: () => Promise.resolve('sk-test') }));
 
 import { extractLogicGraph, type ExtractedGraph } from '../canvasExtractService';
 import type { BookContext } from '../aiChatService';
