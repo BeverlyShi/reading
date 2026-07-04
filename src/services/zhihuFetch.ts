@@ -9,6 +9,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import DOMPurify from 'dompurify';
 import { isTauri } from './env';
 
 export interface ZhihuAnswer {
@@ -85,12 +86,28 @@ export async function fetchZhihuAnswer(url: string): Promise<ZhihuAnswer> {
       }
       // content 经事件与标题双通道送达；标题通道剥掉了正文，只认带 contentHtml 的那条
       if (entry.stage === 'content' && entry.contentHtml) {
+        // 消毒 HTML（防 XSS / 恶意内容，使用 ArticleReader 的同款配置）
+        const sanitized = DOMPurify.sanitize(entry.contentHtml, {
+          ALLOWED_TAGS: [
+            'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+            'p', 'br', 'hr',
+            'strong', 'b', 'em', 'i', 'u', 's', 'del', 'ins',
+            'ul', 'ol', 'li',
+            'blockquote', 'pre', 'code',
+            'figure', 'figcaption', 'img',
+            'a', 'abbr', 'cite', 'time',
+            'table', 'thead', 'tbody', 'tr', 'th', 'td',
+            'div', 'span', 'section', 'article', 'aside',
+          ],
+          ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'class', 'id', 'target', 'rel', 'width', 'height', 'loading', 'referrerpolicy'],
+          FORBID_TAGS: ['script', 'style', 'iframe', 'form', 'input', 'button', 'select', 'textarea'],
+        });
         finish(() =>
           resolve({
             title: entry.title ?? '',
             author: entry.author ?? '',
             voteup: entry.voteup,
-            contentHtml: entry.contentHtml!,
+            contentHtml: sanitized as string,
             language: 'zh',
           }),
         );

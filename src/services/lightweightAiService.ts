@@ -5,9 +5,8 @@ import { chatComplete } from './llm/llmClient';
 import { buildPrompt } from './prompts/category';
 
 export function stripHtml(html: string): string {
-  const div = document.createElement('div');
-  div.innerHTML = html;
-  return div.textContent ?? '';
+  // 用 DOMParser 代替 innerHTML：避免 img src 等发起网络请求的副作用
+  return new DOMParser().parseFromString(html, 'text/html').body?.textContent ?? '';
 }
 
 // 模型选型见 llm/models.ts 任务 category（BEV-189：语义判断过松，flash 升 pro）

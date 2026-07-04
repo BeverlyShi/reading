@@ -616,7 +616,8 @@ export async function loadClusterNodes(clusterId: string): Promise<CanvasNode[]>
 export async function loadMergeDupBlocks(scope: CanvasScope): Promise<Record<string, number[]>> {
   if (!isTauri()) return {};
   const db = await getDb();
-  const col = scope.kind === 'project' ? 'project_id' : 'book_id';
+  // 列名白名单，禁止改为动态来源
+  const col: 'book_id' | 'project_id' = scope.kind === 'project' ? 'project_id' : 'book_id';
   const rows = await db.select<Array<{ new_node_id: string; dup_blocks: string | null }>>(
     `SELECT new_node_id, dup_blocks FROM canvas_merge_suggestions WHERE status = 'applied' AND ${col} = ?`,
     [scope.id],
@@ -650,7 +651,8 @@ export interface MergeSuggestion {
 export async function loadPendingSuggestions(scope: CanvasScope): Promise<MergeSuggestion[]> {
   if (!isTauri()) return [];
   const db = await getDb();
-  const col = scope.kind === 'project' ? 'project_id' : 'book_id';
+  // 列名白名单，禁止改为动态来源
+  const col: 'book_id' | 'project_id' = scope.kind === 'project' ? 'project_id' : 'book_id';
   const rows = await db.select<Array<{ id: string; existing_node_id: string; new_node_id: string; verdict: string; action: string; dup_blocks: string | null }>>(
     `SELECT id, existing_node_id, new_node_id, verdict, action, dup_blocks
        FROM canvas_merge_suggestions WHERE status = 'pending' AND ${col} = ? ORDER BY created_at`,
@@ -1095,7 +1097,8 @@ export async function updateClusterPosition(clusterId: string, x: number, y: num
 export async function loadIslands(scope: CanvasScope): Promise<CanvasIsland[]> {
   if (!isTauri()) return [];
   const db = await getDb();
-  const col = scope.kind === 'book' ? 'book_id' : 'project_id';
+  // 列名白名单，禁止改为动态来源
+  const col: 'book_id' | 'project_id' = scope.kind === 'book' ? 'book_id' : 'project_id';
   const rows = await db.select<IslandRow[]>(
     `SELECT * FROM canvas_islands WHERE ${col} = ? ORDER BY created_at`, [scope.id],
   );
@@ -1191,7 +1194,8 @@ export async function deleteIsland(islandId: string): Promise<void> {
 export async function clearIslands(scope: CanvasScope): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
-  const col = scope.kind === 'book' ? 'book_id' : 'project_id';
+  // 列名白名单，禁止改为动态来源
+  const col: 'book_id' | 'project_id' = scope.kind === 'book' ? 'book_id' : 'project_id';
   await execWithRetry(
     db,
     `UPDATE canvas_clusters SET island_id = NULL WHERE ${col} = ? AND is_deleted = 0`, [scope.id],
