@@ -1,6 +1,6 @@
 # 书架、内容导入与主题分类
 
-> 最后核实：2026-07-03 · 依据：全量代码核查（Haiku 探索代理）
+> 最后核实：2026-07-04 · 依据：重新分析保留用户手动归类（BEV-159）
 
 ## 在哪里
 
@@ -24,6 +24,6 @@
 
 ## 主题与分类约束
 
-- `topicSource: 'ai' | 'user'`（BEV-159）：user 钉住永不被 AI 覆盖，ai 可被重分类。
+- `topicSource: 'ai' | 'user'`（BEV-159）：user 钉住永不被 AI 覆盖。BookshelfPage.handleReanalyze（重新分析）检查 topicSource，若为 'user' 则只更新 aiSummary/tags，不覆盖 topicId/topicSource；移动操作（handleMoveToTopic）始终置 topicSource='user'。
 - 分组模式 `grouped | flat` 单视图切换（BEV-185）。
 - 打开单书/主题 → 先 ensure project → 进 CanvasWorkspacePage（书架不直接进阅读器）。

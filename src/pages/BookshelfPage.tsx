@@ -206,7 +206,13 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
     }
     toast.info('已加入分析队列，完成后卡片自动更新');
     enqueueLightweightAi(id, seedText, (bookId, data) => {
-      patchBook(bookId, { aiSummary: data.aiSummary, tags: data.tags, topicId: data.topicId, topicSource: data.topicSource });
+      // BEV-159：用户手动钉住的归类（topicSource='user'）永不被 AI 覆盖；其他分析结果照常更新
+      const patchData: Record<string, any> = { aiSummary: data.aiSummary, tags: data.tags };
+      if (book.topicSource !== 'user') {
+        patchData.topicId = data.topicId;
+        patchData.topicSource = data.topicSource;
+      }
+      patchBook(bookId, patchData);
     });
   }, [books, patchBook]);
 
