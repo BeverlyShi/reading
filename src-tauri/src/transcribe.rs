@@ -80,6 +80,37 @@ fn fingerprint(media_path: &str) -> String {
     out.iter().map(|b| format!("{:02x}", b)).collect::<String>()[..16].to_string()
 }
 
+/// 校验媒体路径：规范化 + 验证文件存在 + 验证扩展名白名单。
+/// 返回规范化后的绝对路径（用于后续 fingerprint/asset scope）。
+fn validate_media_path(path: &str) -> Result<PathBuf, String> {
+    // 规范化路径（消除 ../ 与符号链接）
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|e| format!("无法规范化路径 '{}': {}", path, e))?;
+
+    // 验证是常规文件
+    let metadata = std::fs::metadata(&canonical)
+        .map_err(|e| format!("无法读取文件元信息: {}", e))?;
+    if !metadata.is_file() {
+        return Err(format!("路径不是常规文件: {:?}", canonical));
+    }
+
+    // 验证扩展名在白名单内
+    let allowed_exts = ["mp3", "m4a", "wav", "aac", "flac", "ogg", "opus",
+                        "mp4", "mov", "m4v", "webm", "mkv", "avi"];
+    let ext = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+
+    let is_allowed = allowed_exts.iter().any(|&allowed| allowed == ext);
+    if !is_allowed {
+        return Err(format!("不支持的媒体格式: .{}", ext));
+    }
+
+    Ok(canonical)
+}
+
 fn work_dir(app: &AppHandle, fp: &str) -> Result<PathBuf, String> {
     let base = app
         .path()
@@ -219,8 +250,9 @@ pub async fn write_transcript_cleanup(
 /// 转写阅读器播放前调用：仅放行用户当前要播的这一个文件，WebView 不再能读任意本地文件。
 #[tauri::command]
 pub fn allow_media_file(app: AppHandle, path: String) -> Result<(), String> {
+    let validated_path = validate_media_path(&path)?;
     app.asset_protocol_scope()
-        .allow_file(&path)
+        .allow_file(&validated_path)
         .map_err(|e| format!("授权媒体文件失败: {e}"))
 }
 
@@ -237,7 +269,10 @@ pub async fn transcribe_media(
         return Err("未配置阿里云百炼 API Key，请在设置中填写".to_string());
     }
 
-    let fp = fingerprint(&media_path);
+    // 路径校验：规范化 + 验证白名单
+    let validated_path = validate_media_path(&media_path)?;
+    let validated_str = validated_path.to_string_lossy().to_string();
+    let fp = fingerprint(&validated_str);
 
     // ⑥ 同一文件「在飞」去重：已在转写则直接拦下；否则占位 + RAII guard 兜底释放（任意退出路径）
     let inflight_set = inflight.0.clone();
@@ -265,12 +300,28 @@ pub async fn transcribe_media(
 
     // ① 抽音频（命中缓存跳过）→ 上传源：单声道 m4a（小），回退 wav（恒存在）
     let _ = app.emit("transcribe-progress", json!({ "phase": "extract", "bookId": book_id }));
-    let media_path_c = media_path.clone();
+    let media_path_c = validated_str.clone();
     let dir_c = dir.clone();
     let (m4a, wav, _dur) =
         tokio::task::spawn_blocking(move || extract_audio(&media_path_c, &dir_c))
             .await
             .map_err(|e| format!("抽音频任务异常: {e}"))??;
+
+    // 音频文件清理 guard：转写成功则 forget()，失败则自动清理 wav/m4a（保留 transcript.json 缓存）
+    struct AudioCleanupGuard {
+        m4a: PathBuf,
+        wav: PathBuf,
+    }
+    impl Drop for AudioCleanupGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.m4a);
+            let _ = std::fs::remove_file(&self.wav);
+        }
+    }
+    let cleanup_guard = AudioCleanupGuard {
+        m4a: m4a.clone(),
+        wav: wav.clone(),
+    };
 
     let client = reqwest::Client::builder()
         .user_agent("reading-sby/0.1")
@@ -287,7 +338,12 @@ pub async fn transcribe_media(
     };
 
     // ③ 共享异步内核：缓存 / 提交(oss:// 带 diarization) / 轮询 / 取结果(带 speaker_id) / 落库
-    run_async_transcription(&app, &db_instances, &client, &key, &book_id, &audio_url, &cache_file).await
+    let result = run_async_transcription(&app, &db_instances, &client, &key, &book_id, &audio_url, &cache_file).await?;
+
+    // 转写成功：防止 guard 清理音频文件
+    std::mem::forget(cleanup_guard);
+
+    Ok(result)
 }
 
 fn load_cache(path: &Path) -> Option<Vec<Segment>> {
