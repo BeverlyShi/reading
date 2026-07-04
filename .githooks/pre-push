@@ -1,0 +1,31 @@
+#!/bin/bash
+# 真·git pre-push 钩子（入库，随 core.hooksPath 生效）：
+# 任何人、任何方式（含人肉终端）的 git push 都会先跑架构文档同步检查。
+# 逻辑委托给 .claude/hooks/doc-sync-check.sh（与 Claude Code 钩子同一套两级规则）。
+# 安装：pnpm install 会自动 `git config core.hooksPath .githooks`（见 package.json 的 prepare）。
+# 豁免：SKIP_DOC_CHECK=1 git push ...
+
+[ -n "${SKIP_DOC_CHECK:-}" ] && exit 0
+
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+CHECK="$REPO_ROOT/.claude/hooks/doc-sync-check.sh"
+[ -x "$CHECK" ] || exit 0   # 检查脚本缺失/不可执行时不阻塞正常开发
+
+# git 把待推送的 ref 列表通过 stdin 传入：<local ref> <local sha> <remote ref> <remote sha>
+Z40="0000000000000000000000000000000000000000"
+FILES=""
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$Z40" ] && continue          # 删除远端分支，跳过
+  if [ "$remote_sha" = "$Z40" ]; then
+    # 远端还没有这个分支：以 origin/main 为基线算范围
+    base=$(git merge-base origin/main "$local_sha" 2>/dev/null || git rev-parse origin/main 2>/dev/null)
+    [ -n "$base" ] && range="${base}..${local_sha}" || range="$local_sha"
+  else
+    range="${remote_sha}..${local_sha}"
+  fi
+  FILES="$FILES
+$(git diff --name-only "$range" 2>/dev/null)"
+done
+
+printf '%s\n' "$FILES" | grep -v '^$' | sort -u | "$CHECK"
+exit $?
