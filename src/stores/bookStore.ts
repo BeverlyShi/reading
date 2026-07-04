@@ -215,7 +215,23 @@ export const useBookStore = create<BookStore>((set, get) => ({
       // BEV-250：播客远端链路（transcript + 无本地文件 + 有来源链接）走异步 ASR（带说话人分离）；
       // 否则走 BEV-209 本地文件实时链路。
       const isPodcast = book.format === 'transcript' && !book.mediaPath && !!book.sourceUrl;
+      // BEV-298 P1：卡死兜底——15 分钟收不到任何进度事件视为挂起，中止等待走 catch
+      // 收走「转写中」状态（否则 UI 永久显示转写中）。每个进度事件重置计时；长播客
+      // 远端 ASR 排队阶段也有 phase 事件，正常链路不会误伤。Rust 侧「在飞去重 +
+      // 结果缓存」保证之后重试安全且命中缓存秒回。
+      const STALL_MS = 15 * 60_000;
+      let stallTimer: ReturnType<typeof setTimeout> | undefined;
+      let stallReject: (e: Error) => void = () => {};
+      const stalled = new Promise<never>((_, reject) => { stallReject = reject; });
+      const armWatchdog = () => {
+        clearTimeout(stallTimer);
+        stallTimer = setTimeout(
+          () => stallReject(new Error('转写长时间无进度，已中止等待，请重试')),
+          STALL_MS,
+        );
+      };
       const onProgress = (p: TranscribeProgress) => {
+        armWatchdog();
         const d = deriveProgress(p);
         set(s => {
           const prev = s.transcribeProgress[id];
@@ -223,10 +239,15 @@ export const useBookStore = create<BookStore>((set, get) => ({
           return { transcribeProgress: { ...s.transcribeProgress, [id]: { ...d, percent } } };
         });
       };
-      if (isPodcast) {
-        await startPodcastTranscription(book, onProgress, path => get().patchBook(id, { mediaPath: path }));
-      } else {
-        await startTranscription(book, onProgress);
+      armWatchdog();
+      const run = isPodcast
+        ? startPodcastTranscription(book, onProgress, path => get().patchBook(id, { mediaPath: path }))
+        : startTranscription(book, onProgress);
+      run.catch(() => {}); // watchdog 中止后迟到的 rejection 不落成 unhandled
+      try {
+        await Promise.race([run, stalled]);
+      } finally {
+        clearTimeout(stallTimer);
       }
       // 转写成功：离开「转写中」，标记就绪
       set(s => {
