@@ -544,7 +544,6 @@ export async function deleteTopic(id: string): Promise<void> {
  * BEV-233：跨主题移动时同步「主题对应项目」的成员关系，根治「移动书、节点不跟随 / 旧主题留残影」——
  * 概念节点已挂书（BEV-229）天然跟随，但旧主题的 project 仍把它算成员（成员同步历史上只加不减），
  * 故此处即时清旧项目、接新项目。三个调用方（移动 / 撤销 / 新建主题并移入）共用；撤销因 old↔new 对称而回滚。
- * 用 raw SQL（不 import projectService/canvasService，避免循环依赖）。
  */
 export async function moveBookToTopic(
   bookId: string,
@@ -552,43 +551,7 @@ export async function moveBookToTopic(
   source: TopicSource = 'user',
 ): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  const [cur] = await db.select<Array<{ topic_id: string | null }>>(
-    'SELECT topic_id FROM books WHERE id = ?', [bookId],
-  );
-  const oldTopicId = cur?.topic_id ?? null;
-  await db.execute(
-    'UPDATE books SET topic_id = ?, topic_source = ? WHERE id = ?',
-    [topicId, source, bookId],
-  );
-  if (oldTopicId === topicId) return; // 同主题（含撤销到原位）→ 无需同步
-
-  const projectOfTopic = async (tid: string | null): Promise<string | null> => {
-    if (!tid) return null;
-    const [p] = await db.select<Array<{ id: string }>>(
-      'SELECT id FROM projects WHERE source_topic_id = ? AND is_deleted = 0 LIMIT 1', [tid],
-    );
-    return p?.id ?? null;
-  };
-
-  // 脱离旧主题的项目：撤成员 + 撤并入（否则 loadProjectScope 仍显示该书节点）+ 收走旧书卡。
-  // canvas_layout 的 project 坐标行保留（inert：书已不显示；便于撤销/再并入复位，非可见孤儿）。
-  const oldProjectId = await projectOfTopic(oldTopicId);
-  if (oldProjectId) {
-    await db.execute('DELETE FROM project_books WHERE project_id = ? AND book_id = ?', [oldProjectId, bookId]);
-    await db.execute('DELETE FROM project_included_books WHERE project_id = ? AND book_id = ?', [oldProjectId, bookId]);
-    await db.execute(
-      `UPDATE canvas_nodes SET is_deleted = 1 WHERE project_id = ? AND node_type = 'content' AND content_book_id = ?`,
-      [oldProjectId, bookId],
-    );
-  }
-
-  // 接入新主题的项目（若已建）：补成员行，新主题阅读源即时含这本书；未建则等「深入研究」时建 + 开场对账兜底。
-  const newProjectId = await projectOfTopic(topicId);
-  if (newProjectId) {
-    await db.execute(
-      'INSERT OR IGNORE INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)',
-      [newProjectId, bookId, Date.now()],
-    );
-  }
+  // BEV-298 P1：跨 4 条 SQL 的多步写在连接池下无可靠事务（见 canvasService 手动事务注记），
+  // 整体搬入 Rust 单事务命令，语义与原前端实现逐句对应（详见 src-tauri move_book_in_pool）。
+  await invoke('move_book_to_topic', { input: { bookId, topicId, source } });
 }

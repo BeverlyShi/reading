@@ -874,6 +874,115 @@ async fn delete_topic_in_pool(pool: &sqlx::SqlitePool, topic_id: &str) -> Result
     tx.commit().await.map_err(|e| e.to_string())
 }
 
+// ── BEV-298 / P1-1：移动书到主题（原子）────────────────────────────────────────
+// 原前端实现（bookService.moveBookToTopic）跨 4 条 execute 且 tauri-plugin-sql 连接池下
+// 手动 BEGIN/COMMIT 不可靠，中途失败会留下「书已移、项目成员关系仍旧」的脏数据，
+// 故整体搬入 Rust 单事务（同 delete_book / delete_topic 范式）。语义与原前端逐句对应：
+//   1. UPDATE books 落新主题与 topic_source；
+//   2. 跨主题时：脱离旧主题项目（撤成员 + 撤并入 + 软删旧项目的该书内容节点，
+//      canvas_layout 坐标行保留为 inert，便于撤销复位）；接入新主题项目（补成员行）。
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MoveBookInput {
+    book_id: String,
+    topic_id: Option<String>,
+    source: String,
+}
+
+#[tauri::command]
+async fn move_book_to_topic(
+    db_instances: State<'_, DbInstances>,
+    input: MoveBookInput,
+) -> Result<(), String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+    let DbPool::Sqlite(pool) = db;
+    move_book_in_pool(pool, &input.book_id, input.topic_id.as_deref(), &input.source).await
+}
+
+/// 移动书的事务逻辑（命令与集成测试共用，避免 SQL 漂移）。
+async fn move_book_in_pool(
+    pool: &sqlx::SqlitePool,
+    book_id: &str,
+    topic_id: Option<&str>,
+    source: &str,
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+
+    let old_topic: Option<String> = sqlx::query("SELECT topic_id FROM books WHERE id = ?")
+        .bind(book_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?
+        .and_then(|row| row.get("topic_id"));
+
+    sqlx::query("UPDATE books SET topic_id = ?, topic_source = ? WHERE id = ?")
+        .bind(topic_id)
+        .bind(source)
+        .bind(book_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    // 同主题（含撤销到原位）→ 无需同步项目成员关系
+    if old_topic.as_deref() == topic_id {
+        return tx.commit().await.map_err(|e| e.to_string());
+    }
+
+    // 主题对应的活项目（未建项目时为 None，等「深入研究」时建 + 开场对账兜底）
+    async fn project_of_topic(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        tid: &str,
+    ) -> Result<Option<String>, String> {
+        Ok(
+            sqlx::query("SELECT id FROM projects WHERE source_topic_id = ? AND is_deleted = 0 LIMIT 1")
+                .bind(tid)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(|e| e.to_string())?
+                .map(|row| row.get("id")),
+        )
+    }
+
+    if let Some(old_tid) = old_topic.as_deref() {
+        if let Some(old_pid) = project_of_topic(&mut tx, old_tid).await? {
+            for sql in [
+                "DELETE FROM project_books WHERE project_id = ? AND book_id = ?",
+                "DELETE FROM project_included_books WHERE project_id = ? AND book_id = ?",
+                "UPDATE canvas_nodes SET is_deleted = 1 WHERE project_id = ? AND node_type = 'content' AND content_book_id = ?",
+            ] {
+                sqlx::query(sql)
+                    .bind(&old_pid)
+                    .bind(book_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+
+    if let Some(new_tid) = topic_id {
+        if let Some(new_pid) = project_of_topic(&mut tx, new_tid).await? {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            sqlx::query("INSERT OR IGNORE INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)")
+                .bind(&new_pid)
+                .bind(book_id)
+                .bind(now_ms)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+    }
+
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
 // ── 知乎回答导入（BEV-201）：WebView 抓正文，过 zse-ck 风控 ─────────────────────
 // 知乎对无 Cookie 的纯 HTTP 请求一律返回 403 + zse-ck JS 挑战页，必须用真实浏览器
 // 环境跑通它自己的验证脚本才放行正文。这里开一个隐藏 WebView 加载回答页，让知乎
@@ -1111,6 +1220,7 @@ pub fn run() {
             unfork_canvas_node,
             delete_book_with_degrade,
             delete_topic_with_degrade,
+            move_book_to_topic,
             zhihu_fetch_run,
             zhihu_fetch_close,
             transcribe::transcribe_media,
@@ -1730,5 +1840,101 @@ mod delete_topic_tests {
         assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM books WHERE id='b1' AND topic_id IS NULL AND topic_source='ai'").await, 1);
         // book 锚节点一行不动
         assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_nodes WHERE id='bookNode' AND is_deleted=0").await, 1);
+    }
+}
+
+// ── BEV-298 / P1-1：移动书到主题（move_book_in_pool）原子性与成员同步测试 ─────────
+#[cfg(test)]
+mod move_book_tests {
+    use super::*;
+    use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+    use sqlx::Row;
+
+    // 命令触及的全部表的最小子集
+    const SCHEMA: &str = r#"
+        CREATE TABLE books (id TEXT PRIMARY KEY, topic_id TEXT, topic_source TEXT);
+        CREATE TABLE projects (id TEXT PRIMARY KEY, source_topic_id TEXT,
+            is_deleted INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE project_books (project_id TEXT NOT NULL, book_id TEXT NOT NULL,
+            added_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, book_id));
+        CREATE TABLE project_included_books (project_id TEXT NOT NULL, book_id TEXT NOT NULL,
+            PRIMARY KEY (project_id, book_id));
+        CREATE TABLE canvas_nodes (id TEXT PRIMARY KEY, project_id TEXT, node_type TEXT,
+            content_book_id TEXT, is_deleted INTEGER NOT NULL DEFAULT 0);
+    "#;
+
+    async fn setup() -> SqlitePool {
+        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query(SCHEMA).execute(&pool).await.unwrap();
+        pool
+    }
+
+    async fn count(pool: &SqlitePool, sql: &str) -> i64 {
+        sqlx::query(sql).fetch_one(pool).await.unwrap().get::<i64, _>("n")
+    }
+
+    // 跨主题移动：书落新主题；旧项目撤成员/撤并入 + 软删旧项目该书内容节点；新项目补成员行
+    #[tokio::test]
+    async fn move_across_topics_syncs_project_membership() {
+        let pool = setup().await;
+        sqlx::query("INSERT INTO books (id, topic_id, topic_source) VALUES ('b1','T1','ai')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, source_topic_id) VALUES ('P1','T1')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, source_topic_id) VALUES ('P2','T2')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO project_books (project_id, book_id) VALUES ('P1','b1')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO project_included_books (project_id, book_id) VALUES ('P1','b1')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO canvas_nodes (id, project_id, node_type, content_book_id) VALUES ('n1','P1','content','b1')").execute(&pool).await.unwrap();
+        // 旧项目里另一本书的内容节点：不得被误软删
+        sqlx::query("INSERT INTO canvas_nodes (id, project_id, node_type, content_book_id) VALUES ('nX','P1','content','bX')").execute(&pool).await.unwrap();
+
+        move_book_in_pool(&pool, "b1", Some("T2"), "user").await.unwrap();
+
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM books WHERE id='b1' AND topic_id='T2' AND topic_source='user'").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM project_books WHERE project_id='P1' AND book_id='b1'").await, 0);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM project_included_books WHERE project_id='P1' AND book_id='b1'").await, 0);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_nodes WHERE id='n1' AND is_deleted=1").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_nodes WHERE id='nX' AND is_deleted=0").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM project_books WHERE project_id='P2' AND book_id='b1'").await, 1);
+    }
+
+    // 同主题（撤销到原位）：只更新 topic_source，项目成员关系不动
+    #[tokio::test]
+    async fn move_to_same_topic_skips_membership_sync() {
+        let pool = setup().await;
+        sqlx::query("INSERT INTO books (id, topic_id, topic_source) VALUES ('b1','T1','ai')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, source_topic_id) VALUES ('P1','T1')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO project_books (project_id, book_id) VALUES ('P1','b1')").execute(&pool).await.unwrap();
+
+        move_book_in_pool(&pool, "b1", Some("T1"), "user").await.unwrap();
+
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM books WHERE id='b1' AND topic_source='user'").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM project_books WHERE project_id='P1' AND book_id='b1'").await, 1);
+    }
+
+    // 移回未分类（topic_id NULL）：脱离旧项目，无新项目可接
+    #[tokio::test]
+    async fn move_to_uncategorized_detaches_old_project() {
+        let pool = setup().await;
+        sqlx::query("INSERT INTO books (id, topic_id, topic_source) VALUES ('b1','T1','user')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, source_topic_id) VALUES ('P1','T1')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO project_books (project_id, book_id) VALUES ('P1','b1')").execute(&pool).await.unwrap();
+
+        move_book_in_pool(&pool, "b1", None, "ai").await.unwrap();
+
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM books WHERE id='b1' AND topic_id IS NULL AND topic_source='ai'").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM project_books WHERE book_id='b1'").await, 0);
+    }
+
+    // 软删的旧项目不参与同步（只同步活项目，历史行为一致）
+    #[tokio::test]
+    async fn soft_deleted_project_is_ignored() {
+        let pool = setup().await;
+        sqlx::query("INSERT INTO books (id, topic_id, topic_source) VALUES ('b1','T1','ai')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, source_topic_id, is_deleted) VALUES ('P1','T1',1)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO project_books (project_id, book_id) VALUES ('P1','b1')").execute(&pool).await.unwrap();
+
+        move_book_in_pool(&pool, "b1", Some("T2"), "user").await.unwrap();
+
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM project_books WHERE project_id='P1' AND book_id='b1'").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM books WHERE id='b1' AND topic_id='T2'").await, 1);
     }
 }
