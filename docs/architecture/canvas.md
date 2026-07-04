@@ -1,6 +1,6 @@
 # 研究画布（ConversationCanvas）
 
-> 最后核实：2026-07-03 · 依据：全量代码核查（Haiku 探索代理）+ ConversationCanvas 结构重构 · 活跃开发区（BEV-294 分支）
+> 最后核实：2026-07-04 · 依据：全量代码核查（Haiku 探索代理）+ BEV-297 PR1（块 id / timeline.loop） · 活跃开发区（BEV-297 分支）
 
 ## 在哪里
 
@@ -51,6 +51,8 @@
 - 锚点多态：`book_id XOR project_id` 恰一个非空（单书画布 vs 项目全景）。
 - 版式 archetype 8 种；AI 只生成 5 种（points/chain/contrast/unit/metric），problem_solution/hierarchy 为遗留只读。
 - 来源记账 `NodeOrigin: 'ai' | 'user' | 'user-edited'`。
+- **块 id（BEV-297）**：每块积木 Section 有可选 `id`，由写入层统一补发——所有 detail_json 落库必须经 `canvasService.serializeNodeDetail()`（内部 `ensureSectionIds`），禁止手写 `JSON.stringify(detail)`。读取侧不补 id（存量 JSON 无 id 合法）；`validateSection` 白名单放行合法 id，其余未知字段照旧剥除。
+- **timeline.loop（BEV-297）**：`SectionTimeline` 可选 `loop` 字段 = 链末回环说明；`CanvasNode.tsx` 只读/编辑态均渲染（`TimelineLoopNote`）。
 
 ## 关键数据流
 

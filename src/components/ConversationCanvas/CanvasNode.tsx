@@ -274,6 +274,14 @@ function SectionBodyEditor({ section, onChange }: { section: Section; onChange: 
             ))}
           </div>
           <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onChange({ ...section, items: [...section.items, { time: '', label: '' }] }); }} className={ADD_ROW_CLS}>＋ 时间节点</button>
+          <div className="mt-1 flex items-start gap-1.5 pl-1 text-[11px] leading-snug text-[var(--canvas-accent-title)]">
+            <span className="flex-none font-bold" aria-hidden>↺</span>
+            <EditableText
+              value={section.loop ?? ''} placeholder="回环说明（可选）"
+              onCommit={v => { const loop = v.trim(); onChange(loop ? { ...section, loop } : { ...section, loop: undefined }); }}
+              className="flex-1"
+            />
+          </div>
         </div>
       );
     case 'quote':
@@ -311,6 +319,16 @@ function SectionEditor({ section, onChange, onRemove }: { section: Section; onCh
   );
 }
 
+/** BEV-297：时间线积木的链末回环说明（循环因果），只读/编辑态共用视觉。 */
+function TimelineLoopNote({ text }: { text: string }) {
+  return (
+    <div className="mt-0.5 flex items-start gap-1.5 pl-5 text-[11px] leading-snug text-[var(--canvas-accent-title)]">
+      <span className="flex-none font-bold" aria-hidden>↺</span>
+      <span className="flex-1">{text}</span>
+    </div>
+  );
+}
+
 // 只读积木（旧/非编辑态用不到了，但保留以防 editable=false 的调用）
 function SectionBody({ section }: { section: Section }) {
   switch (section.type) {
@@ -340,6 +358,7 @@ function SectionBody({ section }: { section: Section }) {
               <div className="text-[11px] leading-snug text-[var(--canvas-body)]">{it.label}</div>
             </div>
           ))}
+          {section.loop && <TimelineLoopNote text={section.loop} />}
         </div>
       );
     case 'quote':
