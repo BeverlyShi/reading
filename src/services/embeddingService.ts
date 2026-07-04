@@ -8,9 +8,9 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
-import { isTauri } from './env';
 import { appFetch } from './httpClient';
 import { getDb } from './db';
+import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
 import type { ParagraphChunk } from '../types/mindmap';
 
 const SILICONFLOW_EMBEDDINGS_URL = `${import.meta.env.VITE_EMBEDDING_PROXY_URL}/v1/embeddings`;
@@ -83,53 +83,12 @@ const SETTINGS_KEY_SILICONFLOW = 'siliconflow_proxy_token';
 export async function getSiliconflowKey(): Promise<string> {
   // dev fallback：未签名开发包无 Keychain entitlement，从 Vite env var 读取
   if (import.meta.env.VITE_PROXY_TOKEN) return import.meta.env.VITE_PROXY_TOKEN;
-  if (!isTauri()) return '';
-
-  // 1. 优先从 Keychain 读取
-  try {
-    const key = (await invoke<string>('get_api_key', { provider: 'siliconflow-proxy' })) ?? '';
-    if (key) return key;
-  } catch (e) {
-    console.warn('[embedding] Keychain 读取失败，降级到 SQLite:', e);
-  }
-
-  // 2. Keychain 为空或失败，从 SQLite settings 读取
-  try {
-    const db = await getDb();
-    const rows = await db.select<{ value: string }[]>(
-      'SELECT value FROM settings WHERE key = ?',
-      [SETTINGS_KEY_SILICONFLOW],
-    );
-    return rows[0]?.value ?? '';
-  } catch {
-    return '';
-  }
+  // BEV-298 P0：Key 只存 Keychain（apiKeyStore 统一存取 + 历史明文行懒迁移），禁止入库
+  return getKeychainKey('siliconflow-proxy', SETTINGS_KEY_SILICONFLOW);
 }
 
 export async function saveSiliconflowKey(key: string): Promise<void> {
-  if (!isTauri()) return;
-
-  // 1. 写入 Keychain（尽力而为）
-  try {
-    await invoke('set_api_key', { provider: 'siliconflow-proxy', key });
-  } catch (e) {
-    console.warn('[embedding] Keychain 写入失败:', e);
-  }
-
-  // 2. 始终同步写入 SQLite（确保持久化）
-  try {
-    const db = await getDb();
-    if (key) {
-      await db.execute(
-        'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',
-        [SETTINGS_KEY_SILICONFLOW, key],
-      );
-    } else {
-      await db.execute('DELETE FROM settings WHERE key = ?', [SETTINGS_KEY_SILICONFLOW]);
-    }
-  } catch (e) {
-    console.error('[embedding] SQLite 写入失败:', e);
-  }
+  await saveKeychainKey('siliconflow-proxy', key, SETTINGS_KEY_SILICONFLOW);
 }
 
 /**
