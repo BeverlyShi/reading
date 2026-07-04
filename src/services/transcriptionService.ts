@@ -205,7 +205,7 @@ async function cleanupBatch(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${deepseekKey}` },
     body: JSON.stringify({
-      model: 'deepseek-chat',
+      model: 'deepseek-v4-flash',
       messages: [{ role: 'user', content: prompt }],
       temperature: 0,
       response_format: { type: 'json_object' },

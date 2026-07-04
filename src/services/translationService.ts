@@ -9,7 +9,7 @@ const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 // 译文 token 额度按所选文本长度动态计算：选得越长，给 AI 越大的回答空间，
 // 避免长段译文被固定上限（曾写死为 200）截断成残缺 JSON 而解析报错。
 const MAX_TOKENS_FLOOR = 256;    // 短词短句的下限，够装译文 + 词性 + 释义
-const MAX_TOKENS_CEIL  = 4096;   // deepseek-chat 安全上限，防止极端长选区请求过大
+const MAX_TOKENS_CEIL  = 4096;   // deepseek-v4-flash 安全上限，防止极端长选区请求过大
 function calcMaxTokens(text: string): number {
   // 中文译文 token 数与原文长度大致成正比，乘以余量系数并预留 JSON 包裹开销
   const estimated = Math.ceil(text.length * 1.2) + 120;
@@ -52,7 +52,7 @@ export async function translate(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: 'deepseek-chat',
+      model: 'deepseek-v4-flash',
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user',   content: userPrompt },
