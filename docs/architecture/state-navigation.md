@@ -6,7 +6,7 @@
 
 | Store | 管什么 | 主要消费者 |
 |---|---|---|
-| `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216） | 所有页面 |
+| `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；runTranscription 带 15 分钟无进度看门狗，挂起自动转失败态，BEV-298） | 所有页面 |
 | `canvasStore.ts` | 画布数据（簇/节点/边/岛）+ 跨面板 pending 信号（详见 [canvas.md](canvas.md)） | CanvasWorkspacePage、ReaderPage |
 | `translationStore.ts` | 翻译记录、气泡 UI 状态（BubbleState）、API Key | ReaderPage、TranscriptReaderPage、VocabularyPage |
 | `settingsStore.ts` | 阅读器设置（字体/字号/主题） | ReaderPage |
