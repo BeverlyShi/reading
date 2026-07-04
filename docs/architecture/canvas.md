@@ -50,7 +50,7 @@
 
 - 锚点多态：`book_id XOR project_id` 恰一个非空（单书画布 vs 项目全景）。
 - **archetype（BEV-297 起）**：AI 落卡恒写哨兵 `'card'`（统一卡片模型：簇=纯容器，一卡一节点，成员节点渲 CanvasNode）；7 个版式值全部为遗留（不再生成，存量照常渲染）；null = 旧图簇。`'card'` 簇的节点在项目镜头照常走 BEV-172 fork/exclude（canvasStore 两处豁免判断已排除哨兵）。
-- **'card' 簇渲染（BEV-297 / PR3）**：群岛模式装配分支在 `useCanvasNodes`（排在遗留 conclusionCard 分支之前）——成员节点按 orderIndex 竖排渲 CanvasNode（结论即卡头，原型 B 口径）；展开/折叠走簇级 `cardExpanded`（与结论卡同一持久化开关）；布局槽位由 `useIslandLayout.cardSizeOf` 的 'card' 分支经 `canvasLayout.estimateCanvasNodeSize`（逐块保守估高）计算；单节点卡删节点=删簇（走确认）。已知留白：详情面板对 'card' 簇暂出空态（正文在画布可读）、'card' 子簇暂无胶囊形态、落位「识别中」loading 不在卡上显示。
+- **'card' 簇渲染（BEV-297 / PR3）**：群岛模式装配分支在 `useCanvasNodes`（排在遗留 conclusionCard 分支之前）——成员节点按 orderIndex 竖排渲 CanvasNode（结论即卡头，原型 B 口径）；展开/折叠走簇级 `cardExpanded`（与结论卡同一持久化开关）；布局槽位由 `useIslandLayout.cardSizeOf` 的 'card' 分支经 `canvasLayout.estimateCanvasNodeSize`（逐块保守估高）计算；单节点卡删节点=删簇（走确认）。父子 'card' 簇以群岛树枝边相连：'card' 簇无 `clu:` 容器节点，`useCanvasEdges` 把树枝边端点重定向到卡头节点（orderIndex 最小成员）、把手换 CanvasNode 的 'right'/'left'（下方兜底翻 'bottom'/'top'）。已知留白：详情面板对 'card' 簇暂出空态（正文在画布可读）、'card' 子簇暂无胶囊折叠形态（渲整卡）、落位「识别中」loading 不在卡上显示。
 - **提炼落卡（BEV-297）**：`cardExtractService` 输出 `{topic, conclusion, summary, blocks}`；落库 topic→cluster.title、conclusion→node.label、summary+blocks→detail_json；cluster.headline/loopNote 与 node.slot/order_index 停止写入（废弃不删列）。撞卡 same_as 整合重写产出同一契约，target 簇整合后升级为 'card' 模型（用户痕迹板块顺延保留；遗留 subCard 内容在 CanvasNode 下不展示，仅存库）。
 - 来源记账 `NodeOrigin: 'ai' | 'user' | 'user-edited'`。
 - **块 id（BEV-297）**：每块积木 Section 有可选 `id`，由写入层统一补发——所有 detail_json 落库必须经 `canvasService.serializeNodeDetail()`（内部 `ensureSectionIds`），禁止手写 `JSON.stringify(detail)`。读取侧不补 id（存量 JSON 无 id 合法）；`validateSection` 白名单放行合法 id，其余未知字段照旧剥除。
