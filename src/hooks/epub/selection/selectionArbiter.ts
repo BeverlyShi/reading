@@ -36,16 +36,18 @@ export function createSelectionArbiter<TSnap>(deps: {
      * @param snap - The snapshot (or lazy snapshot producer), or null if selection cleared
      */
     onSignal(source: 'mouseup' | 'selectionchange' | 'poll', snap: TSnap | null | (() => TSnap | null)) {
-      // If a fire callback is already scheduled, ignore this signal
-      if (fireTimer !== null) return;
-
       if (source === 'mouseup') {
-        // Chrome path: snapshot immediately available (sync), schedule now
+        // Chrome path: snapshot immediately available (sync). Mouseup always
+        // wins — it reschedules even when a fire is already pending, matching
+        // the original implementation (a fresh drag replaces the stale snap).
         if (snap !== null && typeof snap !== 'function') {
           scheduleCallback(snap);
         }
         return;
       }
+
+      // selectionchange/poll: if a fire is already scheduled, ignore this signal
+      if (fireTimer !== null) return;
 
       if (source === 'selectionchange') {
         // WKWebView path: debounce the selectionchange event.

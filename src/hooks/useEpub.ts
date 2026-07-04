@@ -171,7 +171,6 @@ export function useEpub(
     if (!source) return;
     const src = source;
     let cancelled = false;
-    let pollInterval: ReturnType<typeof setInterval> | null = null;
     let handleWindowResize: (() => void) | null = null;
     let unlistenTauriResize: (() => void) | null = null;
     let selectionListenerCleanup: (() => void) | null = null;
@@ -213,9 +212,10 @@ export function useEpub(
 
         applyStyles(rendition, themeRef.current, fontSizeRef.current, fontFamilyRef.current);
 
-        // Selection arbiter instance (created when rendered event fires).
-        // Used by click handler to guard against misidentifying selection-drag as blank click.
-        let selectionArbiter: any = null;
+        // Selection arbiter instance (assigned when the rendered event attaches
+        // listeners). Used by the click handler to guard against misidentifying
+        // a selection-drag as a blank click (replaces the old selectionPending flag).
+        let selectionArbiter: { isPending(): boolean } | null = null;
 
         // ── Left/right click zones: 30% prev / 30% next / center toggle ──
         rendition.on('click', (e: MouseEvent) => {
@@ -305,16 +305,20 @@ export function useEpub(
             // Three signal sources (mouseup, selectionchange, polling) coordinated
             // through selectionArbiter state machine. See src/hooks/epub/selection/
             // for implementation details.
-            selectionListenerCleanup = attachSelectionListeners({
+            // rendered fires on every page/section render: detach the previous
+            // iframe's listeners + poll interval before wiring up the new doc,
+            // otherwise they leak and fire duplicate selection callbacks.
+            selectionListenerCleanup?.();
+            const handle = attachSelectionListeners({
               doc,
               el,
               renditionRef,
               onSelectedRef,
               onSelectionClearedRef,
+              isCancelled: () => cancelled,
             });
-            // Store cleanup in the outer scope's pollInterval cleanup (see effect cleanup below)
-            if (pollInterval) clearInterval(pollInterval);
-            pollInterval = null;
+            selectionArbiter = handle.arbiter;
+            selectionListenerCleanup = handle.cleanup;
 
           } catch { /* cross-origin iframe, ignore */ }
         });
@@ -441,7 +445,6 @@ export function useEpub(
       }
       resizeObserverRef.current?.disconnect();
       resizeObserverRef.current = null;
-      if (pollInterval) clearInterval(pollInterval);
       if (selectionListenerCleanup) {
         selectionListenerCleanup();
         selectionListenerCleanup = null;

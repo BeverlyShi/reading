@@ -17,14 +17,22 @@ import type { SelectionSnap } from './selectionSnapshot';
 import { snapshotSelection as performSnapshot, convertToContainerCoords } from './selectionSnapshot';
 import { createSelectionArbiter } from './selectionArbiter';
 
+export interface SelectionListenerHandle {
+  /** Exposed for the click handler's blank-click guard (replaces the old selectionPending flag). */
+  arbiter: ReturnType<typeof createSelectionArbiter<SelectionSnap>>;
+  cleanup: () => void;
+}
+
 export function attachSelectionListeners(opts: {
   doc: Document;
   el: HTMLElement;
   renditionRef: React.RefObject<any>;
   onSelectedRef: React.MutableRefObject<((params: any) => void) | undefined>;
   onSelectionClearedRef: React.MutableRefObject<(() => void) | undefined>;
-}): () => void {
-  const { doc, el, renditionRef, onSelectedRef, onSelectionClearedRef } = opts;
+  /** Effect-teardown flag from the caller; poll ticks after cancellation are ignored. */
+  isCancelled?: () => boolean;
+}): SelectionListenerHandle {
+  const { doc, el, renditionRef, onSelectedRef, onSelectionClearedRef, isCancelled } = opts;
 
   // Create the arbiter with fire callback
   const arbiter = createSelectionArbiter<SelectionSnap>({
@@ -96,6 +104,7 @@ export function attachSelectionListeners(opts: {
   // dispatch parent-registered listeners reliably on the iframe doc.
   // Poll the selection state every 250ms; cheap, definitive.
   pollInterval = setInterval(() => {
+    if (isCancelled?.()) return;
     try {
       const text = doc.getSelection()?.toString()?.trim() ?? '';
       if (text && text !== lastPolledText) {
@@ -113,11 +122,13 @@ export function attachSelectionListeners(opts: {
     } catch { /* iframe gone or cross-origin */ }
   }, 250);
 
-  // Return cleanup function
-  return () => {
-    doc.removeEventListener('mouseup', mouseupHandler);
-    doc.removeEventListener('selectionchange', selectionchangeHandler);
-    if (pollInterval) clearInterval(pollInterval);
-    arbiter.dispose();
+  return {
+    arbiter,
+    cleanup: () => {
+      doc.removeEventListener('mouseup', mouseupHandler);
+      doc.removeEventListener('selectionchange', selectionchangeHandler);
+      if (pollInterval) clearInterval(pollInterval);
+      arbiter.dispose();
+    },
   };
 }

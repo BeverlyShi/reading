@@ -196,4 +196,24 @@ describe('selectionArbiter', () => {
     vi.advanceTimersByTime(500);
     expect(fire).not.toHaveBeenCalled();
   });
+
+  // Test 10: mouseup always wins — reschedules even when a fire is pending
+  it('mouseup during pending fire window should reschedule with the fresh snap', () => {
+    const fire = vi.fn();
+    const onCleared = vi.fn();
+    const arbiter = createSelectionArbiter({ fire, onCleared });
+
+    // poll schedules first
+    arbiter.onSignal('poll', { text: 'stale' });
+    vi.advanceTimersByTime(100); // 50ms left on the pending fire
+
+    // mouseup arrives with a fresh snap: must replace, not be ignored
+    arbiter.onSignal('mouseup', { text: 'fresh' });
+    vi.advanceTimersByTime(100); // old timer would have fired by now
+    expect(fire).not.toHaveBeenCalled(); // timer was reset
+
+    vi.advanceTimersByTime(50); // complete the rescheduled 150ms
+    expect(fire).toHaveBeenCalledOnce();
+    expect(fire).toHaveBeenCalledWith({ text: 'fresh' });
+  });
 });
