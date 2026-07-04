@@ -94,7 +94,9 @@ export function useCanvasNodes(opts: {
   const unmergeMember = useCanvasStore(s => s.unmergeMember);
   const setMergePrimary = useCanvasStore(s => s.setMergePrimary);
 
-  const rfNodes: Node[] = useMemo(() => {
+  // 第一层 useMemo：稳定的结构装配（clusters/nodes/foldedNodes → 基础节点数组）
+  // 仅依赖结构数据，不依赖易变的选中/高亮状态；避免每次选择都重算布局
+  const baseNodes: Node[] = useMemo(() => {
     const groups: Node[] = [];
     const children: CanvasRFNode[] = [];
     const pills: Node[] = [];
@@ -137,7 +139,7 @@ export function useCanvasNodes(opts: {
               data: {
                 label: n.label, detail: n.detail, expanded,
                 hasSource: !!c.sourceMessageId,
-                selected: selectedNodeId === n.id || selectedClusterId === c.id,
+                selected: false, // 由第二层 memo 根据状态覆盖
                 editable: !curateMode,
                 onToggleExpand: () => handleToggleCardExpand(c.id),
                 onEnsureExpanded: () => { if (!c.cardExpanded) handleToggleCardExpand(c.id); },
@@ -172,7 +174,8 @@ export function useCanvasNodes(opts: {
             isChild,
             parentTitle: isChild ? (clusterById.get(c.parentClusterId!)?.title ?? null) : null,
             capsule: isChild && !c.cardExpanded,
-            items: cardItems, isSelected: selectedClusterId === c.id, isPlacing: pendingPlacementIds.has(c.id),
+            items: cardItems, isSelected: false, // 由第二层 memo 根据状态覆盖
+            isPlacing: pendingPlacementIds.has(c.id),
             expanded: !!c.cardExpanded, onToggleExpand: handleToggleCardExpand,
             onOpenDetail: handleOpenDetail, // BEV-295：子簇胶囊点击 → 详情面板
             onReadOrigin: handleCardReadOrigin,
@@ -202,7 +205,7 @@ export function useCanvasNodes(opts: {
             label: c.title ?? '', color: sourceColor(sourceKeyOf(c)),
             collapsed: true,
             nodeCount: foldedNodes.filter(n => n.clusterId === c.id).length,
-            selected: selectedClusterId === c.id,
+            selected: false, // 由第二层 memo 根据状态覆盖
             isPlacing: pendingPlacementIds.has(c.id),
           },
         });
@@ -218,8 +221,8 @@ export function useCanvasNodes(opts: {
           position: { x: focusLayout.box.x, y: focusLayout.box.y },
           data: {
             onRequestDelete: requestDeleteCluster,
-            isSelected: selectedClusterId === F,
-            isHighlighted: highlightClusterId === F,
+            isSelected: false, // 由第二层 memo 根据状态覆盖
+            isHighlighted: false, // 由第二层 memo 根据状态覆盖
             isNew: recentClusterId === F && dismissedNewId !== F,
             title: cluster.title ?? '',
             onSaveTitle: handleSaveClusterTitle,
@@ -240,7 +243,8 @@ export function useCanvasNodes(opts: {
             data: {
               label: n.label, detail: n.detail, expanded: isExpanded,
               hasSource: !!cluster.sourceMessageId,
-              selected: selectedNodeId === n.id, editable: true,
+              selected: false, // 由第二层 memo 根据状态覆盖
+              editable: true,
               autoFocusTitle: autoFocusNodeId === n.id,
               onToggleExpand: handleToggleExpand, onJumpToSource: handleJumpToSource,
               onAskFollowup: handleAskFollowup, onReadOrigin: handleReadOrigin,
@@ -290,7 +294,7 @@ export function useCanvasNodes(opts: {
           detail: n.detail,
           expanded: isExpanded,
           hasSource: false,
-          selected: selectedNodeId === n.id || selectedFreeIds.has(n.id),
+          selected: false, // 由第二层 memo 根据状态覆盖
           editable: true,
           autoFocusTitle: autoFocusNodeId === n.id,
           onToggleExpand: handleToggleExpand,
@@ -342,7 +346,31 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
+
+  // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
+  // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构
+  const rfNodes: Node[] = useMemo(() => {
+    const result: Node[] = [];
+    for (const node of baseNodes) {
+      const updated = { ...node, data: { ...node.data } };
+
+      // 应用易变状态：selected / isSelected / isHighlighted
+      if (node.type === 'canvasNode') {
+        (updated.data as any).selected = selectedNodeId === node.id || selectedClusterId === (node.data as any).clusterId || selectedFreeIds.has(node.id);
+      } else if (node.type === 'conclusionCard') {
+        (updated.data as any).isSelected = selectedClusterId === (node.data as any).clusterId;
+      } else if (node.type === 'clusterTitleNode') {
+        (updated.data as any).selected = selectedClusterId === (node.data as any)?.id || false;
+      } else if (node.type === 'clusterGroup') {
+        (updated.data as any).isSelected = selectedClusterId === node.id;
+        (updated.data as any).isHighlighted = highlightClusterId === node.id;
+      }
+
+      result.push(updated);
+    }
+    return result;
+  }, [baseNodes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId]);
 
   return rfNodes;
 }
