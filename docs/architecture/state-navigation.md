@@ -11,10 +11,17 @@
 | `translationStore.ts` | 翻译记录、气泡 UI 状态（BubbleState）、API Key | ReaderPage、TranscriptReaderPage、VocabularyPage |
 | `settingsStore.ts` | 阅读器设置（字体/字号/主题） | ReaderPage |
 | `panelWidthStore.ts` | 左右面板宽度持久化 | ReaderPage |
+| `transcribeProgress.ts` | 转写进度「视图态」派生（BEV-216）：Rust 事件 → 卡片可显示进度 | BookshelfPage、转写流程 |
 
-## Hooks（src/hooks/）
+## Hooks（分层）
 
-`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）。
+**全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）。
+
+**页面级（ReaderPage，容器 hook 编排）**：`useReaderPage`（容器）+ `hooks/`：`useBubbleActions`、`useCitationJump`、`useCoverPhase`、`useReaderChrome`、`useReaderReconcile`、`useSaveProgress`。
+
+**组件级（ChatPanel，容器 hook 编排）**：`useChatPanel`（容器）+ `hooks/`：`useChatStream`、`useChatScroll`、`useCanvasExtract`。
+
+**组件级（ConversationCanvas，CanvasInner 布线，详见 [canvas.md](canvas.md)）**：`hooks/` 下 12 个单职能 hook（`useCanvasData`/`useCanvasNodes`/`useCanvasEdges`/`useConnectLogic`/`useCanvasViewport`/`useIslandLayout`/`useCardEditing`/`useDetailPanel`/`useDeleteCluster`/`useSourceNavigation`/`useFocusCluster`/`useCanvasKeyboard`）。
 
 ## 页面与路由（App.tsx，AppView 联合类型，无 router 库）
 

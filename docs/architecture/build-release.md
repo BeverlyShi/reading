@@ -31,7 +31,7 @@ sql（execute/select/load）、dialog:open、fs:read-file、http、opener、窗�
 1. `csp: null` —— 内容安全策略完全关闭。
 2. `fs:scope: ["**"]` —— 允许读取整个文件系统，远超实际需要（书籍文件+封面目录）。
 3. http 白名单末尾的 `https://*` / `http://*` 使前面的精确白名单（deepseek/siliconflow 等）形同虚设。
-4. 与 `useEpub.ts` 的 `allowScriptedContent: true`（P0-A）叠加：恶意 EPUB 脚本理论上可读任意本地文件并外发。
+4. ~~`useEpub.ts` 的 `allowScriptedContent: true`~~ —— 已复核，实际为 `allowScriptedContent: false`（useEpub.ts:206），EPUB 脚本执行已禁用，此项隐患不成立。
 
 **收紧原则**：改权限时逐条对照真实需求（AI 域名白名单、书籍所在目录 scope、开启 CSP），每收紧一条需回归：导入书、封面显示、翻译、向量化、转写、知乎抓取。
 
