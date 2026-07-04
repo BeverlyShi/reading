@@ -777,6 +777,13 @@ async fn delete_book_in_pool(pool: &sqlx::SqlitePool, book_id: &str) -> Result<(
         .await
         .map_err(|e| e.to_string())?;
 
+    // 2b. 清该书在 canvas_node_sources 中的孤儿行（无 FK，代码维护完整性 —— BEV-244）
+    sqlx::query("DELETE FROM canvas_node_sources WHERE book_id = ?")
+        .bind(book_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
     // 3. 删书本体 —— FK CASCADE 清 content_raw / chunks / translations / kg_* 等子表
     sqlx::query("DELETE FROM books WHERE id = ?")
         .bind(book_id)

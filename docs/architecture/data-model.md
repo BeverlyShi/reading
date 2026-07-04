@@ -40,3 +40,4 @@
 
 - 双锚多态（book_id XOR project_id，CHECK 约束）。
 - 删除哲学：「内容随来源走，思考永远留下」——删书软删书锚画布行，项目锚研究产出不动。
+- **无外键表维护**（BEV-244/v32）：`canvas_node_sources` 遵循画布层惯例不加 FK，由 `delete_book_in_pool` 事务显式清理孤儿行。
