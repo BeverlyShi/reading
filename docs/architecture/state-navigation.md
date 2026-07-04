@@ -1,21 +1,21 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-07-03 · 依据：全量代码核查（Haiku 探索代理）
+> 最后核实：2026-07-04 · 依据：代码审查修复（分类/转写状态合并、翻译单源、防重加固）
 
 ## Stores（Zustand，src/stores/）
 
 | Store | 管什么 | 主要消费者 |
 |---|---|---|
-| `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；runTranscription 带 15 分钟无进度看门狗，挂起自动转失败态，BEV-298） | 所有页面 |
+| `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；applyClassifyResult 合并多 set 调用、动效 timer 模块级管理；runTranscription 带 15 分钟无进度看门狗，BEV-298；transcribeProgress 细粒度订阅于 ContentCard 内部） | 所有页面 |
 | `canvasStore.ts` | 画布数据（簇/节点/边/岛）+ 跨面板 pending 信号（详见 [canvas.md](canvas.md)） | CanvasWorkspacePage、ReaderPage |
-| `translationStore.ts` | 翻译记录、气泡 UI 状态（BubbleState）、API Key | ReaderPage、TranscriptReaderPage、VocabularyPage |
+| `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生 | ReaderPage、TranscriptReaderPage、VocabularyPage |
 | `settingsStore.ts` | 阅读器设置（字体/字号/主题） | ReaderPage |
 | `panelWidthStore.ts` | 左右面板宽度持久化 | ReaderPage |
 | `transcribeProgress.ts` | 转写进度「视图态」派生（BEV-216）：Rust 事件 → 卡片可显示进度 | BookshelfPage、转写流程 |
 
 ## Hooks（分层）
 
-**全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）。
+**全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线；phase1 防重由模块级 Set 托管，防 hook 重建后双跑）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）。
 
 **页面级（ReaderPage，容器 hook 编排）**：`useReaderPage`（容器）+ `hooks/`：`useBubbleActions`、`useCitationJump`、`useCoverPhase`、`useReaderChrome`、`useReaderReconcile`、`useSaveProgress`。
 

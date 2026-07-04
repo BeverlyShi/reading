@@ -27,3 +27,14 @@
 - `topicSource: 'ai' | 'user'`（BEV-159）：user 钉住永不被 AI 覆盖。BookshelfPage.handleReanalyze（重新分析）检查 topicSource，若为 'user' 则只更新 aiSummary/tags，不覆盖 topicId/topicSource；移动操作（handleMoveToTopic）始终置 topicSource='user'。
 - 分组模式 `grouped | flat` 单视图切换（BEV-185）。
 - 打开单书/主题 → 先 ensure project → 进 CanvasWorkspacePage（书架不直接进阅读器）。
+
+## 性能与安全加固（2026-07-04）
+
+**性能**：
+- TopicsView rows memo 依赖收窄：projects 预处理为 Map，避免数组变化导致全量重建。
+- BookshelfPage getReadingStats 加 500ms 去抖，避免批量导入时高频查库。
+- ContentCard 列表加 `content-visibility: auto`，浏览器跳过不可见元素渲染。
+
+**安全**：
+- 知乎回答抓取（zhihuFetch）：contentHtml 入库前用 DOMPurify 消毒（同 ArticleReader 配置）。
+- stripHtml / chapterExtractor HTML 解析：改用 DOMParser 代替 innerHTML，避免 img src 网络请求副作用。
