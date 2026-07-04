@@ -8,7 +8,7 @@
  * 历史：原两阶段流水线的阶段二（脑图节点 AI 生成）已随脑图功能整体移除（BEV-193）。
  */
 
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
 import { isTauri } from '../services/env';
 import { annotateAllChapters, annotateChapterUnits } from '../services/sentenceExtractor';
@@ -31,6 +31,9 @@ import type { EmbeddingStatus } from '../types/mindmap';
 // 超大书籍字数阈值
 const LARGE_BOOK_CHAR_THRESHOLD = 500_000;
 
+// BEV-216：phase1 防重——改为模块级 Set（防 hook 重建后同书双跑）
+const phase1Running = new Set<string>();
+
 function resolveEmbeddingStatus(apiKey: string, fail: number): { status: EmbeddingStatus; model: string | null } {
   if (!apiKey) return { status: 'skipped', model: null };
   return {
@@ -47,13 +50,11 @@ export function useBookImportPipeline(
   /** epub.js 是否已加载完成，必须为 true 才能调用 getBook() */
   epubReady: boolean,
 ) {
-  const phase1RunningRef = useRef(false);
-
   // ── 阶段一：句子预标注 + 语义分块 ───────────────────────────────────────
 
   const runPhase1 = useCallback(async (bookId: string) => {
-    if (phase1RunningRef.current) return;
-    phase1RunningRef.current = true;
+    if (phase1Running.has(bookId)) return;
+    phase1Running.add(bookId);
 
     // 向量化挂载（BEV-40）：取 key（硬编码在 Rust），无 key 则挂载器内部静默跳过
     const embedKey = await getSiliconflowKey();
@@ -108,7 +109,7 @@ export function useBookImportPipeline(
       console.error('[useBookImportPipeline] 阶段一失败:', err);
       await setBookStatusError(bookId, String(err));
     } finally {
-      phase1RunningRef.current = false;
+      phase1Running.delete(bookId);
     }
   }, [book, getBook]);
 
@@ -179,7 +180,7 @@ export function useBookImportPipeline(
 
     return () => {
       cancelled = true;
-      phase1RunningRef.current = false;
+      phase1Running.delete(book.id);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book?.id, epubReady]);
