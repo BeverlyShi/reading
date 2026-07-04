@@ -74,8 +74,9 @@ export function useDetailPanel(opts: {
     // 顶层祖先 → 森林根节点，承载整棵子树导航（主题镜头交给左栏大纲，单书镜头面板自渲）。
     const root = findForestNode(clusterForest, topAncestorId(clusters, detailClusterId));
     if (!root) return null;
-    // 阅读数据：仅结论卡簇（archetype != null）有正文；否则 readerData=null，面板出空态。
-    const readerData: ConclusionCardData | null = cluster.archetype
+    // 阅读数据：仅遗留结论卡簇（archetype != null 且非 'card' 哨兵）走 ConclusionCard 渲染；
+    // BEV-297 'card' 簇的内容在画布上以 CanvasNode 直接呈现，面板暂出空态（正文随卡在画布可读）。
+    const readerData: ConclusionCardData | null = cluster.archetype && cluster.archetype !== 'card'
       ? {
           clusterId: cluster.id, title: cluster.title, headline: cluster.headline ?? null,
           archetype: cluster.archetype, loopNote: cluster.loopNote ?? null,

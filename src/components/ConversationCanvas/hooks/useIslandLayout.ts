@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { buildIslandLayout, type IslandInput } from '../canvasIslands';
+import { estimateCanvasNodeSize, CANVAS_NODE_W_EXPANDED } from '../canvasLayout';
 import { estimateCardSize } from '../ConclusionCardNode';
 import { TREE_SIZE, type CollapseState } from '../canvasTree';
 import { UNASSIGNED_ISLAND } from '../constants';
@@ -79,6 +80,16 @@ export function useIslandLayout(opts: {
   // BEV-285 阶段2：卡簇按 archetype + 要点数估算尺寸喂给布局，避免与邻居重叠；旧图簇仍用 pill 固定尺寸。
   const cardSizeOf = useCallback((cid: string) => {
     const c = clusterById.get(cid);
+    // BEV-297：统一卡片簇（哨兵 'card'）——成员 CanvasNode 竖排，槽位 = Σ 各节点估算高 + 间距
+    if (c?.archetype === 'card') {
+      const nodesOf = foldedNodes
+        .filter(n => n.clusterId === cid)
+        .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+      const GAP = 12;
+      let h = 0;
+      for (const n of nodesOf) h += estimateCanvasNodeSize(n, !!c.cardExpanded).h + GAP;
+      return { w: CANVAS_NODE_W_EXPANDED, h: Math.max(h - GAP, 96) };
+    }
     if (c?.archetype) {
       const nodesOf = foldedNodes.filter(n => n.clusterId === cid);
       const base = estimateCardSize(c.archetype, nodesOf.length, !!c.cardExpanded);
