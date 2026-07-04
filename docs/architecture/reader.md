@@ -1,6 +1,6 @@
 # 阅读器（多格式）与翻译气泡
 
-> 最后核实：2026-07-03 · 依据：全量代码核查（Haiku 探索代理）
+> 最后核实：2026-07-04 · 依据：全量代码核查 + 选区检测状态机重构
 
 ## 在哪里
 
@@ -8,7 +8,8 @@
 |---|---|
 | `src/pages/ReaderPage/` | 阅读器主壳目录（BEV：拆分自原 1,144 行单文件，纯搬家零行为改动，最大 292 行）：`index.tsx` 四格式分流兜底 + `useReaderPage.ts` 编排容器 hook（挂全部 store/副作用/子 hook）+ `hooks/`（chrome/bubbleActions/citationJump/reconcile/coverPhase/saveProgress）+ `components/`（Epub{ReaderView,TopBar,ReaderArea}/NonEpubReaderView/ChatSidebar/SelectionOverlay）+ `helpers.ts`/`glass.ts`/`viewTypes.ts`。对外仍导出 `ReaderPage` |
 | `src/pages/TranscriptReaderPage.tsx` | 音视频转写稿专用阅读页（BEV-217） |
-| `src/hooks/useEpub.ts` | EPUB 全生命周期（epubjs）：rendition、CFI、高亮、选区、resize（约 40KB，最复杂 hook） |
+| `src/hooks/useEpub.ts` | EPUB 全生命周期（epubjs）：rendition、CFI、高亮、选区（含状态机详见下）、resize（约 30KB） |
+| `src/hooks/epub/selection/` | 选区检测模块：`selectionArbiter.ts`（纯决策状态机，三信号源协调）+ `selectionSnapshot.ts`（DOM 快照/坐标换算）+ `attachSelectionListeners.ts`（事件接线）+ 单测 |
 | `src/hooks/useNonEpubProgress.ts` | 非 EPUB 进度：`page:N` / `para:N` 格式，2s 防抖落库 |
 | `src/hooks/useChapterReadTimer.ts` | 章节阅读计时（30s 阈值、后台排除、5min 空闲超时） |
 | `src/components/PdfReader/` `ArticleReader/` `PlainTextReader.tsx` | PDF（pdfjs）/ 网页文章 / 纯文本渲染器 |
@@ -35,7 +36,7 @@
 
 - CFI 是唯一跨会话稳定的位置标识；rendition 任何重建后必须从 CFI 恢复。
 - WKWebView 默认 `user-select: none`，必须 `rendition.themes.override('user-select','text')` 才能选中。
-- WKWebView 在 click 前会清空 selection，选区检测依赖 mouseup 标志（selectionPending）。
+- WKWebView 在 click 前会清空 selection，选区检测三并行信号源（mouseup / selectionchange / 250ms 轮询）由 `selectionArbiter` 状态机协调，arbiter.isPending() 标志用于 click 守卫。
 - 翻页锁（BEV-17）：动画期间丢弃再次翻页请求（discard, not queue）；`location.cfi` 变化自动关气泡。
 - 样式用 `rendition.themes.override()` 运行时覆盖，非 CSS 注入。
 - ResizeObserver 150ms 防抖后 `resize() + display()`。
