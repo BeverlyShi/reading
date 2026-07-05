@@ -1,6 +1,6 @@
 # 研究画布（ConversationCanvas）
 
-> 最后核实：2026-07-05 · 依据：'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板支持统一卡片（isCardStack 单点判定）+ 二次评审修复（两层 memo 选中态回归、landing 快照/删除单次读取收口、canvasService 列名映射表）+ BEV-297 全部集成 · 活跃开发区（ConversationCanvas 热区）
+> 最后核实：2026-07-05 · 依据：'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板支持统一卡片（isCardStack 单点判定）+ 二次评审修复（两层 memo 选中态回归、landing 快照/删除单次读取收口、canvasService 列名映射表）+ BEV-297 全部集成 + 修空岛竞态（冷启动兜底分岛让路落位链）+ 修簇撑出岛外/竖排两卡重叠（估算把结论标题恒当单行→改按字数估其多行换行）· 活跃开发区（ConversationCanvas 热区）
 
 ## 在哪里
 
@@ -32,7 +32,7 @@
 | `useCanvasEdges` | rfEdges + nodeCenterById/resolveHandles（空锚点实时算朝向，建 clusterId→nodes Map 去 O(N×C) 平方复杂度）+ flipEdgeAnchors 翻边（失败 toast 用户可感知）；BEV-297：概览放行两端皆 'card' 成员节点的关系边（其余仍不画），'card' 父子树枝边端点重定向到卡头节点 |
 | `useConnectLogic` | onConnect（RAG 判关系 / 簇朴素线；判不到关系/出错/跨书直接落无关系普通线，不弹选择器）+ onConnectEnd 拖出建点 + 删改边 + 两态（pendingEdge/editRelEdgeId） |
 | `useCanvasViewport` | 首帧 fitView / 可读聚焦镜头 / 高亮 / BEV-211 面板改宽补偿 + onNodeDragStop 拖拽落库 |
-| `useIslandLayout` | BEV-274 群岛聚集/装箱/pin/落位/整理 + regrouping 态 |
+| `useIslandLayout` | BEV-274 群岛聚集/装箱/pin/落位/整理 + regrouping 态。**冷启动兜底分岛 effect**（老平铺画布首进群岛才批量建岛）：守卫加 `pendingPlacementIds.size > 0 → 让路`——否则落第一张卡时「岛数仍 0、已有顶层簇」会与落位链抢建同名岛、剩一个 0 簇空壳 |
 | `useCardEditing` | 结论卡/节点编辑落库（保存失败/节点被删 toast 用户可感知）+ 新建（createNodeAt / 卡内保存 / 删节点 / 改簇名） |
 | `useDetailPanel` | BEV-295 子话题详情面板：detailClusterId/detailView + escape/activeCluster effect |
 | `useDeleteCluster` | 删簇二次确认状态机 + 跳过偏好（requestDeleteCluster / handleConfirmDelete） |
@@ -50,7 +50,7 @@
 
 - 锚点多态：`book_id XOR project_id` 恰一个非空（单书画布 vs 项目全景）。按镜头拼列名的 SQL 一律取自 `canvasService` 模块级 `SCOPE_COL` 运行时映射表（闭合 as const，非纯类型注解），禁止改为动态来源。
 - **archetype（BEV-297 起）**：AI 落卡恒写哨兵 `'card'`（统一卡片模型：簇=纯容器，一卡一节点，成员节点渲 CanvasNode）；7 个版式值全部为遗留（不再生成，存量照常渲染）；null = 旧图簇。`'card'` 簇的节点在项目镜头照常走 BEV-172 fork/exclude（canvasStore 两处豁免判断已排除哨兵）。
-- **'card' 簇渲染（BEV-297 / PR3）**：群岛模式装配分支在 `useCanvasNodes`（排在遗留 conclusionCard 分支之前）——成员节点按 orderIndex 竖排渲 CanvasNode（结论即卡头，原型 B 口径）；展开/折叠走簇级 `cardExpanded`（与结论卡同一持久化开关）；布局槽位由 `useIslandLayout.cardSizeOf` 的 'card' 分支经 `canvasLayout.estimateCanvasNodeSize`（逐块保守估高）计算；单节点卡删节点=删簇（走确认）。父子 'card' 簇以群岛树枝边相连：卡片堆无 `clu:` 容器节点，`useCanvasEdges` 把树枝边端点重定向到卡头节点（orderIndex 最小成员）、把手换 CanvasNode 的 'right'/'left'（下方兜底翻 'bottom'/'top'）。**'card' 子簇（子话题）折叠态渲 BEV-295 胶囊**（点击 → 详情面板下钻，与遗留子簇同交互）：是否渲卡片堆由 `canvasTree.isCardStack()` 单点判定——渲染（useCanvasNodes）、布局占位（cardSizeOf）、连线端点（cardHeadByCluKey/cardMemberIds）三处共用，改判定只改这一处。详情面板对 'card' 簇用 `CanvasNodeReadContent`（CanvasNode 导出的只读阅读件）渲结论+摘要+积木。已知留白：落位「识别中」loading 不在卡上显示。
+- **'card' 簇渲染（BEV-297 / PR3）**：群岛模式装配分支在 `useCanvasNodes`（排在遗留 conclusionCard 分支之前）——成员节点按 orderIndex 竖排渲 CanvasNode（结论即卡头，原型 B 口径）；展开/折叠走簇级 `cardExpanded`（与结论卡同一持久化开关）；布局槽位由 `useIslandLayout.cardSizeOf` 的 'card' 分支经 `canvasLayout.estimateCanvasNodeSize`（逐块保守估高）计算；单节点卡删节点=删簇（走确认）。**估高含结论标题多行**：卡头渲染的是 `node.label`（结论），中文长结论常换三四行——`estimateCollapsedSize` 现按标题字数估其换行数计入卡头高度（此前恒当单行 `CARD_HEAD`，导致岛槽位偏低 → 卡撑出岛外 / 竖排下一卡起点被顶上去压重叠）；`label` 缺省则回退单行。父子 'card' 簇以群岛树枝边相连：卡片堆无 `clu:` 容器节点，`useCanvasEdges` 把树枝边端点重定向到卡头节点（orderIndex 最小成员）、把手换 CanvasNode 的 'right'/'left'（下方兜底翻 'bottom'/'top'）。**'card' 子簇（子话题）折叠态渲 BEV-295 胶囊**（点击 → 详情面板下钻，与遗留子簇同交互）：是否渲卡片堆由 `canvasTree.isCardStack()` 单点判定——渲染（useCanvasNodes）、布局占位（cardSizeOf）、连线端点（cardHeadByCluKey/cardMemberIds）三处共用，改判定只改这一处。详情面板对 'card' 簇用 `CanvasNodeReadContent`（CanvasNode 导出的只读阅读件）渲结论+摘要+积木。已知留白：落位「识别中」loading 不在卡上显示。
 - **提炼落卡（BEV-297）**：`cardExtractService` 输出 `{topic, conclusion, summary, blocks}`；落库 topic→cluster.title、conclusion→node.label、summary+blocks→detail_json；cluster.headline/loopNote 与 node.slot/order_index 停止写入（废弃不删列）。撞卡 same_as 整合重写产出同一契约，target 簇整合后升级为 'card' 模型（用户痕迹板块顺延保留；遗留 subCard 内容在 CanvasNode 下不展示，仅存库）。
 - 来源记账 `NodeOrigin: 'ai' | 'user' | 'user-edited'`。
 - **块 id（BEV-297）**：每块积木 Section 有可选 `id`，由写入层统一补发——所有 detail_json 落库必须经 `canvasService.serializeNodeDetail()`（内部 `ensureSectionIds`），禁止手写 `JSON.stringify(detail)`。读取侧不补 id（存量 JSON 无 id 合法）；`validateSection` 白名单放行合法 id，其余未知字段照旧剥除。

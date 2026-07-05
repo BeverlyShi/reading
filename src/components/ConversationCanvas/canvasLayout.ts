@@ -31,11 +31,13 @@ export function facingSide(from: { x: number; y: number }, to: { x: number; y: n
 // 富卡片折叠态尺寸常量（与 CanvasNode 折叠态实际宽对齐：w-[248px]，point/concept 同宽）
 const CARD_W_CONCEPT = 248;
 const CARD_W_POINT = 248;
-const CARD_HEAD = 38;    // 标题行高度
-const CARD_LINE = 18;    // 摘要每行高度
-const CARD_PAD = 16;     // 卡片上下留白
-const CARD_CHAR_PX = 13; // 中文字宽估值
+const CARD_HEAD = 38;      // 结论标题行（单行）高度：py-2 + 一行 13px + 分隔线
+const CARD_HEAD_LINE = 20; // BEV-297 修：结论标题每多换一行的增高（13px semibold leading-snug，略高留缝）
+const CARD_LINE = 18;      // 摘要每行高度
+const CARD_PAD = 16;       // 卡片上下留白
+const CARD_CHAR_PX = 13;   // 中文字宽估值
 const MAX_SUMMARY_LINES = 3;
+const MAX_HEAD_LINES = 6;  // 结论标题保守封顶（一句话结论 realistically ≤6 行；防病态长文本把槽位估爆）
 /** 多簇兜底竖向错位步长（仅对未摆放的新簇生效，过渡用） */
 export const STAGGER_STEP_Y = 220;
 /** 自动摆放时簇与簇之间的竖向间距 */
@@ -57,14 +59,23 @@ export interface ClusterBox {
  * 折叠态尺寸估算（决策 A）：富节点按 role + summary 文本长度估算折叠卡片宽高；
  * 旧（detail===null）节点回退小标签固定尺寸。布局只吃折叠态尺寸——展开后实测高度
  * 由 RF 自行测量、与本估算无关（保住「浮起不挤位」）。本函数是 S4（BEV-131）布局输入契约。
+ *
+ * BEV-297 修（簇撑出岛外 / 竖排两卡重叠）：卡头渲染的是「结论标题」(node.label)，中文长结论
+ * 常换三四行；此前只按 summary 估换行、把标题恒当单行(CARD_HEAD)算，估高显著偏低 → 岛为卡
+ * 预留的槽位包不住真卡（撑出下/右边界），或竖排下一张卡起点被顶上去压重叠。现按标题字数估其
+ * 换行数、计入卡头高度（仍纯估算、不测量；宁高留缝，符合「浮起不挤位」原则）。
+ * label 缺省（如簇内分层 layoutCluster 的 LayoutNode 不传）→ 单行，行为与旧版一致。
  */
-export function estimateCollapsedSize(node: { detail: NodeDetail | null }): { w: number; h: number } {
+export function estimateCollapsedSize(node: { detail: NodeDetail | null; label?: string }): { w: number; h: number } {
   if (!node.detail) return { w: NODE_W, h: NODE_H };
   const w = node.detail.role === 'concept' ? CARD_W_CONCEPT : CARD_W_POINT;
   const summary = node.detail.summary ?? '';
   const charsPerLine = Math.max(1, Math.floor((w - 26) / CARD_CHAR_PX));
   const lines = Math.min(MAX_SUMMARY_LINES, Math.max(1, Math.ceil(summary.length / charsPerLine)));
-  const h = CARD_HEAD + lines * CARD_LINE + CARD_PAD;
+  // 卡头文字可用宽比正文更窄：减掉左右内边距(24) + 圆点及间距(16) + 展开箭头富余 ≈ 44px。
+  const headChars = Math.max(1, Math.floor((w - 44) / CARD_CHAR_PX));
+  const headLines = Math.min(MAX_HEAD_LINES, Math.max(1, Math.ceil((node.label?.length ?? 0) / headChars)));
+  const h = CARD_HEAD + (headLines - 1) * CARD_HEAD_LINE + lines * CARD_LINE + CARD_PAD;
   return { w, h };
 }
 
@@ -75,8 +86,8 @@ export const CANVAS_NODE_W_EXPANDED = 272;
  * BEV-297：CanvasNode 尺寸估算（含展开态积木）。群岛模式 'card' 簇的布局槽位输入——
  * 折叠态复用 estimateCollapsedSize；展开态逐块保守估高（宁高留隙，不偏低致重叠；纯估算不测量）。
  */
-export function estimateCanvasNodeSize(node: { detail: NodeDetail | null }, expanded: boolean): { w: number; h: number } {
-  const base = estimateCollapsedSize(node);
+export function estimateCanvasNodeSize(node: { detail: NodeDetail | null; label?: string }, expanded: boolean): { w: number; h: number } {
+  const base = estimateCollapsedSize(node); // 含结论标题多行估高（BEV-297 修）
   if (!expanded || !node.detail || node.detail.sections.length === 0) return base;
   let extra = 0;
   for (const s of node.detail.sections) {
