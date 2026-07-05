@@ -70,11 +70,28 @@ export interface AIChatMessage {
   citations?: Citation[];
 }
 
+/**
+ * 研究范围（工作区情境）：让对话 Agent 知道自己身处哪个主题、主题下有哪些书、
+ * 用户此刻正打开哪本——解决「多书主题只认第一本 / 无情境感知」。
+ * 一期检索仍锁定单本书（= BookContext.bookId 锚点书），scope 只喂给 prompt 做情境感知；
+ * 跨书检索留二期。缺省（单书镜头/项目未就位）不传，走单书旧行为。
+ */
+export interface ResearchScope {
+  /** 当前研究主题名（散书兜底为书名） */
+  topicName: string;
+  /** 主题下全部成员书 */
+  books: { id: string; title: string; author: string }[];
+  /** 用户此刻打开在读的书 id；null = 纯画布、未打开任何书 */
+  focusBookId: string | null;
+}
+
 export interface BookContext {
   bookId: string;
   title: string;
   author: string;
   currentChapter: string;
+  /** 研究范围（多书主题情境）。缺省 = 单书旧行为，prompt 不渲染 scope 段。 */
+  scope?: ResearchScope;
 }
 
 export interface SendMessageCallbacks {

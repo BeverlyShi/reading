@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-07-05 · 依据：二次评审修复（翻译恢复按书 IO、钉住实时守卫、转写清理原子化）+ 代码审查修复（分类/转写状态合并、翻译单源、防重加固）
+> 最后核实：2026-07-05 · 依据：ChatPanel 跨面板 researchScope 情境下传（对话 Agent 多书主题感知一期）+ 二次评审修复（翻译恢复按书 IO、钉住实时守卫、转写清理原子化）+ 代码审查修复（分类/转写状态合并、翻译单源、防重加固）
 
 ## Stores（Zustand，src/stores/）
 
@@ -19,7 +19,7 @@
 
 **页面级（ReaderPage，容器 hook 编排）**：`useReaderPage`（容器）+ `hooks/`：`useBubbleActions`、`useCitationJump`、`useCoverPhase`、`useReaderChrome`、`useReaderReconcile`、`useSaveProgress`。
 
-**组件级（ChatPanel，容器 hook 编排）**：`useChatPanel`（容器）+ `hooks/`：`useChatStream`、`useChatScroll`、`useCanvasExtract`。
+**组件级（ChatPanel，容器 hook 编排）**：`useChatPanel`（容器）+ `hooks/`：`useChatStream`、`useChatScroll`、`useCanvasExtract`。跨面板情境：`CanvasWorkspacePage` 组装 `researchScope`（主题名 + 成员书单 + `focusBookId`=正打开在读的书）以 prop 下传 ChatPanel → `useChatPanel bookCtx.scope`，喂对话 Agent 做多书主题感知（一期，详见 [services-ai.md](services-ai.md)）。
 
 **组件级（ConversationCanvas，CanvasInner 布线，详见 [canvas.md](canvas.md)）**：`hooks/` 下 12 个单职能 hook（`useCanvasData`/`useCanvasNodes`/`useCanvasEdges`/`useConnectLogic`/`useCanvasViewport`/`useIslandLayout`/`useCardEditing`/`useDetailPanel`/`useDeleteCluster`/`useSourceNavigation`/`useFocusCluster`/`useCanvasKeyboard`）。
 

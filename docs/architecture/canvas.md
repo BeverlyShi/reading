@@ -1,6 +1,6 @@
 # 研究画布（ConversationCanvas）
 
-> 最后核实：2026-07-05 · 依据：'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板支持统一卡片（isCardStack 单点判定）+ 二次评审修复（两层 memo 选中态回归、landing 快照/删除单次读取收口、canvasService 列名映射表）+ BEV-297 全部集成 · 活跃开发区（ConversationCanvas 热区）
+> 最后核实：2026-07-05 · 依据：对话 Agent 研究范围情境一期（CanvasWorkspacePage 组装 researchScope → ChatPanel → bookCtx.scope）+ 'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板支持统一卡片（isCardStack 单点判定）+ 二次评审修复（两层 memo 选中态回归、landing 快照/删除单次读取收口、canvasService 列名映射表）+ BEV-297 全部集成 · 活跃开发区（ConversationCanvas 热区）
 
 ## 在哪里
 
@@ -60,6 +60,7 @@
 
 - **对话 → 落卡**：卡片对象在调用方（`useCanvasExtract`）经 `cardExtractService`（`extractCard`/`extractCards`，DeepSeek 提炼统一卡片 {conclusion, summary, blocks}，BEV-297）先提炼好，再由 `ChatPanel/landing.ts landCard()` 直接 `canvasStore.addCluster`（原子写 cluster+单节点）落库并聚焦新卡；`landCard()` 本身不调 extract。删旧簇经 `snapshotAndRemoveStale()`（landGraph/landCard 共用）：**单次** getState 读取，同一份 stale 清单既构撤销快照也做删除（消除两次读取间集合变化 → 撤销恢复错误集合的窗口）；快照取第一个旧簇、删除清全部同源旧簇，单簇删除失败不中断流程（无跨调用事务）。**自动分岛只发生在多卡批量总结流程**（`useCanvasExtract` 里 `landCards()` + 逐一 `placeCandidateCluster()` 之后调 `regroupIslands()`），单卡 `landCard()` 不触发分岛。
   - ChatPanel 已由单文件拆为目录（对齐 ReaderPage）：外壳 `ChatPanel.tsx` + 容器 `useChatPanel.ts` + 域 hook `hooks/useChatStream|useChatScroll|useCanvasExtract` + 纯逻辑模块 `landing.ts`（landGraph/landCard/landCards 内部并发容错）、`placement.ts`（placeCandidateCluster 落位四态，注入 patchUndo 回调；判定后用最新 store 复核候选在场——「撤销此次」抢先删簇时放弃落位，BEV-298）。改落卡/落位/总结逻辑进 `useCanvasExtract` + 这两个模块。
+  - **对话 Agent 研究范围情境（一期）**：`CanvasWorkspacePage` 组装 `researchScope`（主题名 + 成员书单 + `focusBookId`=正打开在读的书）→ `ChatPanel` prop → `useChatPanel` 塞进 `bookCtx.scope` → `aiChatService`。多书主题下 Agent 据此感知全书单：有 focus 锚定在读那本、无 focus【主动反问让用户选并引导打开】；一期检索仍锁单本（详见 [services-ai.md](services-ai.md) 对话 Agent 行）。
 - **画布 → 对话/原文**：全部经 canvasStore 的 pending 信号（`pendingFollowup` 追问、`pendingCitationJump` 看原文跳 CFI、`pendingScrollMessageId` 滚到消息等），生产者 set、消费者 consume。
 - **删除**：簇软删（is_deleted）+ 级联；节点/边硬删。
 

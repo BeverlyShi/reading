@@ -3,16 +3,75 @@
  * 纯字符串/模板，逻辑（引用解析、SQLite、Agent 主循环）留在服务内。
  */
 
-import type { BookContext } from '../aiChatService';
+import type { BookContext, ResearchScope } from '../aiChatService';
 import type { SemanticSearchHit } from '../semanticSearchService';
 
-export function buildSystemPrompt(ctx: BookContext): string {
-  return `你是《${ctx.title}》的专属阅读助手。
+/**
+ * 渲染「当前研究范围」段：主题名 + 成员书清单。
+ * 若用户正打开某本书在读（focusBookId），在清单里标出它——这是唯一可靠的「在读」信号。
+ */
+function renderScopeList(scope: ResearchScope): string {
+  const list = scope.books
+    .map(b => {
+      const author = b.author ? ` · ${b.author}` : '';
+      const mark = b.id === scope.focusBookId ? '  ← 用户正在读这本' : '';
+      return `  - 《${b.title}》${author}${mark}`;
+    })
+    .join('\n');
+  return `## 当前研究范围
+你正在协助用户研究主题「${scope.topicName}」，它包含以下 ${scope.books.length} 本书：
+${list}`;
+}
 
-## 当前阅读状态
+/**
+ * 有「正在读的书」时的规矩：用户打开了某本书，「这本/这篇」即指它，直接检索作答。
+ * focusTitle = 用户正在读、也是一期检索唯一能命中的那本书。
+ */
+function rulesWithFocus(focusTitle: string): string {
+  return `## 作答规矩（重要）
+- 用户当前正打开在读《${focusTitle}》。他说「这本 / 这篇 / 本书」时默认指《${focusTitle}》，直接调用 search_book_content 检索原文再回答。
+- 你现在能检索原文的就是《${focusTitle}》这一本。若用户明确要问主题里的【另一本】书，不要用《${focusTitle}》的内容硬答，请提示他在左侧目录点开那本书——打开后你就能检索它。`;
+}
+
+/**
+ * 没有「正在读的书」时的规矩（纯画布、未打开任何书）：无法确定用户想研究哪一本，
+ * 【主动反问】让他选，并引导他打开——一期检索锁单本，靠「打开某本书」来重新锚定检索目标。
+ */
+function rulesNoFocus(): string {
+  return `## 作答规矩（重要）
+- 用户还【没有打开任何一本书】，你无法确定他想研究上面哪一本。
+- 【严禁】自作主张默认第一本，也不要凭书名猜测内容作答。
+- 请先【反问】用户想深入研究主题里的哪一本书（把上面的书名列给他选），并提示他在左侧目录点开那一本——打开后你才能检索这本书的原文、正式回答。
+- 唯一例外：用户只是问「这个主题大概是关于什么」这类总览问题时，可基于上面的书名 / 作者做一句话概览，但随后仍要引导他选一本、打开来深入。`;
+}
+
+export function buildSystemPrompt(ctx: BookContext): string {
+  const scope = ctx.scope;
+  const multiBook = !!scope && scope.books.length > 1;
+
+  let identity: string;
+  let stateSection: string;
+  if (multiBook) {
+    // 多书主题：身份 = 主题阅读助手；据「用户是否打开了某本书在读」分两种口径。
+    const focusBook = scope!.focusBookId
+      ? scope!.books.find(b => b.id === scope!.focusBookId)
+      : undefined;
+    identity = `你是研究主题「${scope!.topicName}」的阅读助手。`;
+    stateSection = `${renderScopeList(scope!)}
+
+${focusBook ? rulesWithFocus(focusBook.title) : rulesNoFocus()}`;
+  } else {
+    // 单书（或无 scope / 单成员散书）：保持原有「专属阅读助手」口径，行为零变化。
+    identity = `你是《${ctx.title}》的专属阅读助手。`;
+    stateSection = `## 当前阅读状态
 - 书名：${ctx.title}
 - 作者：${ctx.author || '未知'}
-- 当前章节：${ctx.currentChapter || '未知'}
+- 当前章节：${ctx.currentChapter || '未知'}`;
+  }
+
+  return `${identity}
+
+${stateSection}
 
 ## 行为准则（grounding 优先级，严格遵守）
 1. 涉及书中具体内容（概念解释、情节、论点、人物等）时，必须先调用 search_book_content 检索原文，再【基于原文】回答，并按要求标注 [段落 N] 出处。
