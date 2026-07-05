@@ -123,7 +123,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
             onClick={jumpToBottom}
             className="absolute left-1/2 -translate-x-1/2 bottom-3 inline-flex items-center gap-1
                        rounded-full border border-border bg-background/95 backdrop-blur
-                       px-3 py-1.5 text-[12px] font-medium text-primary shadow-md
+                       px-3 py-1.5 text-xs font-medium text-primary shadow-md
                        hover:brightness-105 transition"
           >
             <ChevronDown className="h-3.5 w-3.5" />
@@ -135,9 +135,9 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
       {suggestSummary && (
         <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-[var(--canvas-accent)]/30 bg-[var(--canvas-accent)]/[0.06] px-3 py-2">
           <Wand2 className="h-4 w-4 shrink-0 text-[var(--canvas-accent)]" />
-          <span className="flex-1 text-[12.5px] text-foreground/80">看起来你切换了话题——把刚才的讨论提炼到画布？</span>
-          <button type="button" onClick={() => { setSuggestSummary(false); void handleSummarize(); }} className="shrink-0 rounded-md bg-[var(--canvas-accent)] px-2.5 py-1 text-[12px] font-medium text-white hover:opacity-90">提炼</button>
-          <button type="button" onClick={() => setSuggestSummary(false)} className="shrink-0 rounded-md px-2 py-1 text-[12px] text-muted-foreground hover:bg-foreground/5">忽略</button>
+          <span className="flex-1 text-[13px] text-foreground/80">看起来你切换了话题——把刚才的讨论提炼到画布？</span>
+          <button type="button" onClick={() => { setSuggestSummary(false); void handleSummarize(); }} className="shrink-0 rounded-md bg-[var(--canvas-accent)] px-2.5 py-1 text-xs font-medium text-white hover:opacity-90">提炼</button>
+          <button type="button" onClick={() => setSuggestSummary(false)} className="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5">忽略</button>
         </div>
       )}
 
@@ -152,17 +152,17 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
 
       {/* BEV-141：删除本次对话二次确认（方案 B 居中版） */}
       <Dialog open={showClearConfirm} onOpenChange={setShowClearConfirm}>
-        <DialogContent showCloseButton={false} className="sm:max-w-[340px] gap-0 p-[18px] rounded-[14px]">
+        <DialogContent showCloseButton={false} className="sm:max-w-[340px] gap-0 p-[18px] rounded-xl">
           <div className="flex flex-col items-center text-center">
             {/* 图标 chip + 标题（居中） */}
             <div className="mb-2 flex items-center justify-center gap-2">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#e5484d]/10">
                 <Trash2 className="h-4 w-4 text-[#e5484d]" />
               </span>
-              <DialogTitle className="text-[15px] font-semibold tracking-[-0.005em]">删除本次对话？</DialogTitle>
+              <DialogTitle className="text-base font-semibold tracking-[-0.005em]">删除本次对话？</DialogTitle>
             </div>
             {/* 正文（居中） */}
-            <DialogDescription className="text-[12.5px] leading-relaxed text-foreground/70">
+            <DialogDescription className="text-[13px] leading-relaxed text-foreground/70">
               将永久删除本次对话记录，以及 Agent 为本次对话记住的内容。此操作不可恢复，已提炼到画布的内容不受影响。
             </DialogDescription>
             {/* 按钮（居中） */}
@@ -170,14 +170,14 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
               <button
                 type="button"
                 onClick={() => setShowClearConfirm(false)}
-                className="rounded-[9px] border border-border px-4 py-1.5 text-[13px] font-medium text-foreground/80 transition-colors hover:bg-foreground/[0.04]"
+                className="rounded-lg border border-border px-4 py-1.5 text-[13px] font-medium text-foreground/80 transition-colors hover:bg-foreground/[0.04]"
               >
                 取消
               </button>
               <button
                 type="button"
                 onClick={handleClearConversation}
-                className="rounded-[9px] bg-[#e5484d] px-4 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#d93b40]"
+                className="rounded-lg bg-[#e5484d] px-4 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#d93b40]"
               >
                 删除
               </button>
@@ -188,29 +188,29 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
 
       {/* BEV-165 P0：重新提炼覆盖确认（仅簇内有手动改动时弹；样式同「删除本次对话」） */}
       <Dialog open={pendingReextract !== null} onOpenChange={open => { if (!open) setPendingReextract(null); }}>
-        <DialogContent showCloseButton={false} className="sm:max-w-[340px] gap-0 p-[18px] rounded-[14px]">
+        <DialogContent showCloseButton={false} className="sm:max-w-[340px] gap-0 p-[18px] rounded-xl">
           <div className="flex flex-col items-center text-center">
             <div className="mb-2 flex items-center justify-center gap-2">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#e5484d]/10">
                 <AlertTriangle className="h-4 w-4 text-[#e5484d]" />
               </span>
-              <DialogTitle className="text-[15px] font-semibold tracking-[-0.005em]">重新提炼会覆盖你的手动改动？</DialogTitle>
+              <DialogTitle className="text-base font-semibold tracking-[-0.005em]">重新提炼会覆盖你的手动改动？</DialogTitle>
             </div>
-            <DialogDescription className="text-[12.5px] leading-relaxed text-foreground/70">
+            <DialogDescription className="text-[13px] leading-relaxed text-foreground/70">
               该图块里有你手动添加 / 修改的内容，重新提炼应用后会被替换，此操作不可恢复。
             </DialogDescription>
             <div className="mt-4 flex justify-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setPendingReextract(null)}
-                className="rounded-[9px] border border-border px-4 py-1.5 text-[13px] font-medium text-foreground/80 transition-colors hover:bg-foreground/[0.04]"
+                className="rounded-lg border border-border px-4 py-1.5 text-[13px] font-medium text-foreground/80 transition-colors hover:bg-foreground/[0.04]"
               >
                 取消
               </button>
               <button
                 type="button"
                 onClick={handleConfirmReextract}
-                className="rounded-[9px] bg-[#e5484d] px-4 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#d93b40]"
+                className="rounded-lg bg-[#e5484d] px-4 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#d93b40]"
               >
                 继续重新提炼
               </button>

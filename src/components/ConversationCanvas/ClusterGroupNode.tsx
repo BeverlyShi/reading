@@ -71,7 +71,7 @@ function ClusterGroupNodeCompInner({ id, data }: NodeProps<ClusterGroupRFNode>) 
 
       {/* BEV-174：角标「新」——左上角骑在边框上，提炼落地后一眼可辨「这次加了啥」 */}
       {isNew && (
-        <span className="nodrag nopan absolute -top-2 left-2 z-10 rounded-full bg-[var(--canvas-accent)] px-1.5 py-px text-[9px] font-semibold leading-none text-white shadow-sm">
+        <span className="nodrag nopan absolute -top-2 left-2 z-10 rounded-full bg-[var(--canvas-accent)] px-1.5 py-px text-[10px] font-semibold leading-none text-white shadow-sm">
           新
         </span>
       )}
@@ -90,7 +90,7 @@ function ClusterGroupNodeCompInner({ id, data }: NodeProps<ClusterGroupRFNode>) 
       )}
 
       {/* 簇主题标题（BEV-153）：左上角，双击就地改名；留出左侧收起 + 右上角删除入口的位置 */}
-      <div className={(data.onToggleCollapse ? 'left-8' : 'left-3') + ' absolute right-9 top-1.5 text-[12px] font-semibold leading-snug'}>
+      <div className={(data.onToggleCollapse ? 'left-8' : 'left-3') + ' absolute right-9 top-1.5 text-xs font-semibold leading-snug'}>
         <EditableText
           value={data.title ?? ''}
           placeholder="未命名主题"

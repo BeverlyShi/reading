@@ -283,7 +283,7 @@ export function TranscriptReaderPage({
           </button>
         )}
         <FileVideo className="h-4 w-4 shrink-0 text-type-video" />
-        <span className="flex-1 truncate text-[14px] font-[650]">{book?.title ?? '转写'}</span>
+        <span className="flex-1 truncate text-sm font-semibold">{book?.title ?? '转写'}</span>
         {/* 右上「✕ 关闭」：嵌入态=收起整条侧边栏（画布全宽）；非嵌入=返回 */}
         <button
           onClick={embedded ? (onCloseSidebar ?? onClose) : onClose}
@@ -297,7 +297,7 @@ export function TranscriptReaderPage({
       {/* 播放器 */}
       <div className="border-b border-border/50 bg-black/[0.02] p-3 dark:bg-white/[0.02]">
         {mediaError || !mediaUrl ? (
-          <div className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2.5 text-[12.5px] text-warning">
+          <div className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2.5 text-[13px] text-warning">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             源文件不可用（可能已被移动或删除）——文本仍可阅读，但无法播放。
           </div>

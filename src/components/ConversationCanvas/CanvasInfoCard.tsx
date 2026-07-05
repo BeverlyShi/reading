@@ -66,7 +66,7 @@ function Shell({ title, onClose, children }: { title: string; onClose: () => voi
 function Quote({ label, text, emptyHint = '（无）' }: { label: string; text: string | null; emptyHint?: string }) {
   return (
     <div>
-      <p className="text-[10.5px] text-muted-foreground/70 mb-1">{label}</p>
+      <p className="text-[10px] text-muted-foreground/70 mb-1">{label}</p>
       <p className="text-xs text-foreground/80 leading-relaxed max-h-32 overflow-y-auto whitespace-pre-wrap">
         {text?.trim() ? text : <span className="text-muted-foreground/50">{emptyHint}</span>}
       </p>
@@ -199,7 +199,7 @@ function ClusterEdgeCard({
       </p>
       {onSaveLabel && (
         <div>
-          <p className="text-[10.5px] text-muted-foreground/70 mb-1">标签（可选）</p>
+          <p className="text-[10px] text-muted-foreground/70 mb-1">标签（可选）</p>
           <div className="flex items-center gap-1.5">
             <input
               value={label}

@@ -368,7 +368,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
                         type="button"
                         onClick={() => setLeftTab(key)}
                         className={cn(
-                          'flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-colors',
+                          'flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg text-[13px] font-semibold transition-colors',
                           leftTab === key ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted',
                         )}
                       >

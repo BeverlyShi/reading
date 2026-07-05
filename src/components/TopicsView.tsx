@@ -74,11 +74,11 @@ interface TopicsViewProps {
 /** 来源标识 chip（AC9）：声明的是保护状态而非出处——'user' = 手动管理（AI 不覆盖） */
 function SourceChip({ source }: { source: Topic['source'] }) {
   return source === 'user' ? (
-    <span data-source-chip className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-brand bg-brand/10 rounded-full px-2 py-0.5">
+    <span data-source-chip className="inline-flex items-center gap-1 text-[10px] font-semibold text-brand bg-brand/10 rounded-full px-2 py-0.5">
       <User className="h-2.5 w-2.5" /> 手动管理
     </span>
   ) : (
-    <span data-source-chip className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-muted-foreground bg-muted rounded-full px-2 py-0.5">
+    <span data-source-chip className="inline-flex items-center gap-1 text-[10px] font-semibold text-muted-foreground bg-muted rounded-full px-2 py-0.5">
       <Sparkles className="h-2.5 w-2.5" /> AI 自动归类
     </span>
   );
@@ -135,7 +135,7 @@ function NewTopicInlineCard({
           onChange={e => setName(e.target.value)}
           maxLength={20}
           placeholder="输入主题名，如：注意力与睡眠"
-          className="flex-1 min-w-0 text-[14.5px] font-[650] tracking-[-0.01em] bg-transparent outline-none placeholder:text-muted-foreground/50 placeholder:font-medium"
+          className="flex-1 min-w-0 text-sm font-semibold tracking-[-0.01em] bg-transparent outline-none placeholder:text-muted-foreground/50 placeholder:font-medium"
           onKeyDown={e => {
             if (e.key === 'Enter') void submit();
             if (e.key === 'Escape') onCancel();
@@ -145,7 +145,7 @@ function NewTopicInlineCard({
         <SourceChip source="user" />
       </div>
       <p className={cn(
-        'text-[11.5px] mt-2 pl-5',
+        'text-[11px] mt-2 pl-5',
         dup ? 'text-destructive font-medium' : 'text-muted-foreground/70',
       )}>
         {dup
@@ -192,7 +192,7 @@ function TopicRenameEditor({
             value={value}
             onChange={e => setValue(e.target.value)}
             maxLength={20}
-            className="w-full text-[14.5px] font-[650] tracking-[-0.01em] bg-transparent outline-none pb-1"
+            className="w-full text-sm font-semibold tracking-[-0.01em] bg-transparent outline-none pb-1"
             onKeyDown={e => {
               if (e.key === 'Enter') commit();
               if (e.key === 'Escape') onCancel();
@@ -222,7 +222,7 @@ function TopicRenameEditor({
       </div>
       {/* 副作用前置告知（方案A）：状态变化要在动作发生前看见，而不是事后 toast 惊讶 */}
       <p className={cn(
-        'text-[11.5px] mt-1',
+        'text-[11px] mt-1',
         dup ? 'text-destructive font-medium' : 'text-muted-foreground/70',
       )}>
         {dup
@@ -538,7 +538,7 @@ export function TopicsView({
       {/* BEV-189/216 暂存区：刚导入、处理中的书停在这里（分类中极光呼吸 / 转写中解析进度 / 失败重试），不进未归类 */}
       {classifying.length > 0 && (
         <div className="rounded-2xl border-[1.5px] border-dashed border-[#5e5ce6]/45 bg-[#5e5ce6]/[0.03] p-4">
-          <div className="flex items-center gap-2 mb-2.5 text-[13px] font-[650] text-[#5e5ce6]">
+          <div className="flex items-center gap-2 mb-2.5 text-[13px] font-semibold text-[#5e5ce6]">
             <span className="w-[7px] h-[7px] rounded-full bg-[#5e5ce6] animate-pulse" />
             刚导入 · 处理中
           </div>
@@ -596,18 +596,18 @@ export function TopicsView({
               />
             ) : (
               <span
-                className="text-[14.5px] font-[650] tracking-[-0.01em] truncate"
+                className="text-sm font-semibold tracking-[-0.01em] truncate"
                 title="双击改名"
                 onDoubleClick={() => setRenamingId(topic.id)}
               >
                 {topic.name}
               </span>
             )}
-            <span className="text-[12px] text-muted-foreground tabular-nums shrink-0">{total} 项</span>
+            <span className="text-xs text-muted-foreground tabular-nums shrink-0">{total} 项</span>
             <SourceChip source={topic.source} />
             {/* BEV-189：AI 刚创建的主题——「新」角标，2s 后随 bornTopicIds 清除 */}
             {bornTopicIds.has(topic.id) && (
-              <span className="chip-stamp text-[9px] font-bold text-brand bg-brand/12 rounded px-1.5 py-px shrink-0">新</span>
+              <span className="chip-stamp text-[10px] font-bold text-brand bg-brand/12 rounded px-1.5 py-px shrink-0">新</span>
             )}
             {renamingId !== topic.id && (
               <>
@@ -639,14 +639,14 @@ export function TopicsView({
               {project ? (
                 <button
                   onClick={() => onOpenTopicCanvas(project.id)}
-                  className="inline-flex items-center gap-1.5 text-[12px] font-bold rounded-lg px-3 py-1.5 bg-brand/10 text-brand hover:bg-brand/15 transition-colors"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold rounded-lg px-3 py-1.5 bg-brand/10 text-brand hover:bg-brand/15 transition-colors"
                 >
                   <FolderKanban className="h-3.5 w-3.5" /> 深入研究 →
                 </button>
               ) : (
                 <button
                   onClick={() => void expand(topic.id)}
-                  className="inline-flex items-center gap-1.5 text-[12px] font-bold rounded-lg px-3 py-1.5 bg-brand/10 text-brand hover:bg-brand/15 transition-colors"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold rounded-lg px-3 py-1.5 bg-brand/10 text-brand hover:bg-brand/15 transition-colors"
                 >
                   <Sparkles className="h-3.5 w-3.5" /> 深入研究 →
                 </button>
@@ -659,7 +659,7 @@ export function TopicsView({
           {!collapsed.has(topic.id) && (
             total === 0 ? (
               <div className={cn(
-                'flex items-center gap-2 text-[12px] mt-2 px-1 py-1.5 transition-colors',
+                'flex items-center gap-2 text-xs mt-2 px-1 py-1.5 transition-colors',
                 dragOver === topic.id ? 'text-primary font-medium' : 'text-muted-foreground/60',
               )}>
                 <FolderInput className="h-3.5 w-3.5 opacity-70" />
@@ -695,9 +695,9 @@ export function TopicsView({
               <ChevronRight className={cn('h-4 w-4 transition-transform', !collapsed.has(UNCLASSIFIED) && 'rotate-90')} />
             </button>
             <span className="w-2 h-2 rounded-full border border-muted-foreground/40 shrink-0" />
-            <span className="text-[14.5px] font-[650] tracking-[-0.01em] text-muted-foreground">未归类</span>
-            <span className="text-[12px] text-muted-foreground tabular-nums">{unclassified.length} 项</span>
-            <span className="text-[11.5px] text-muted-foreground/60">导入后 AI 会自动归类；也可手动拖入主题</span>
+            <span className="text-sm font-semibold tracking-[-0.01em] text-muted-foreground">未归类</span>
+            <span className="text-xs text-muted-foreground tabular-nums">{unclassified.length} 项</span>
+            <span className="text-[11px] text-muted-foreground/60">导入后 AI 会自动归类；也可手动拖入主题</span>
             {dragOver === UNCLASSIFIED && <span className="ml-auto">{dropHint('移回「未归类」')}</span>}
           </div>
           {!collapsed.has(UNCLASSIFIED) && (

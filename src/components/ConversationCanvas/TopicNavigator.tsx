@@ -55,7 +55,7 @@ function Cover({ book, className }: { book: NavBook; className?: string }) {
       className={cn('rounded shrink-0 flex items-end justify-center pb-0.5 text-white font-bold', className)}
       style={{ backgroundColor: getPlaceholderColor(book.title) }}
     >
-      <span className="text-[9px] leading-none">{book.title?.[0] ?? '·'}</span>
+      <span className="text-[10px] leading-none">{book.title?.[0] ?? '·'}</span>
     </span>
   );
 }
@@ -115,9 +115,9 @@ export function TopicNavigator({
           )}
         >
           <FolderKanban className={cn('h-4 w-4 shrink-0', !inBook ? 'text-primary' : 'text-muted-foreground')} />
-          <span className={cn('truncate text-[12.5px] font-bold', !inBook ? 'text-primary' : 'text-foreground')}>{topicName}</span>
+          <span className={cn('truncate text-[13px] font-bold', !inBook ? 'text-primary' : 'text-foreground')}>{topicName}</span>
           <span className={cn(
-            'rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide shrink-0',
+            'rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide shrink-0',
             !inBook ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground',
           )}>全景</span>
           <span className="ml-auto text-[11px] font-semibold text-muted-foreground shrink-0">{books.length} 本</span>
@@ -145,7 +145,7 @@ export function TopicNavigator({
                   title={`进入《${b.title}》的画布`}
                 >
                   <Cover book={b} className="h-[26px] w-5" />
-                  <span className={cn('flex-1 truncate text-[12px]', isActive ? 'text-primary font-semibold' : 'text-foreground font-medium')}>
+                  <span className={cn('flex-1 truncate text-xs', isActive ? 'text-primary font-semibold' : 'text-foreground font-medium')}>
                     {b.title}
                   </span>
                   {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
@@ -157,7 +157,7 @@ export function TopicNavigator({
 
         {/* ③ 切换到其他主题 */}
         <div className="mx-1.5 my-1 h-px bg-border" />
-        <div className="px-2.5 pb-1 text-[9.5px] font-bold tracking-wide text-muted-foreground">切换到其他主题</div>
+        <div className="px-2.5 pb-1 text-[10px] font-bold tracking-wide text-muted-foreground">切换到其他主题</div>
         {otherThemes.length === 0 ? (
           <div className="px-2.5 py-1.5 text-[11px] text-muted-foreground/70">暂无其他主题</div>
         ) : (
@@ -167,7 +167,7 @@ export function TopicNavigator({
                 key={t.id}
                 type="button"
                 onClick={() => { onSwitchTheme(t.id); setOpen(false); }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold text-primary transition-colors hover:bg-primary/10"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/10"
                 title={`切换到主题《${t.name}》的画布`}
               >
                 <FolderKanban className="h-3.5 w-3.5 shrink-0" />
@@ -191,8 +191,8 @@ export function TopicNavigator({
           className="flex items-center gap-2 rounded-lg px-2.5 py-1 transition-colors hover:bg-muted"
         >
           <FolderKanban className="h-[15px] w-[15px] text-primary" />
-          <span className="text-[14px] font-bold text-primary">{topicName}</span>
-          <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-primary">主题画布</span>
+          <span className="text-sm font-bold text-primary">{topicName}</span>
+          <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-primary">主题画布</span>
           <ChevronDown className="h-3 w-3 text-muted-foreground" />
         </button>
       ) : (
@@ -204,7 +204,7 @@ export function TopicNavigator({
             type="button"
             onClick={onPickTopic}
             title="回到主题画布（全景）"
-            className="flex items-center gap-1.5 rounded-[10px] px-2.5 py-1 text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
             <FolderKanban className="h-[14px] w-[14px]" />
             <span className="max-w-[160px] truncate">{topicName}</span>
@@ -212,7 +212,7 @@ export function TopicNavigator({
           <button
             type="button"
             onClick={() => setOpen(o => !o)}
-            className="flex items-center gap-1.5 rounded-[10px] bg-background px-3 py-1 shadow-[0_1px_3px_rgba(20,30,55,.14)]"
+            className="flex items-center gap-1.5 rounded-lg bg-background px-3 py-1 shadow-[0_1px_3px_rgba(20,30,55,.14)]"
           >
             <span className="max-w-[220px] truncate text-[13px] font-bold text-primary">《{activeBook?.title ?? '…'}》</span>
             <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
@@ -220,7 +220,7 @@ export function TopicNavigator({
 
           {/* 首次进书指引气泡：指向主题段（点它回全景） */}
           {coach && (
-            <div className="pointer-events-none absolute left-0 top-full z-50 mt-2 rounded-lg bg-primary px-3 py-2 text-[11.5px] font-semibold text-primary-foreground shadow-[0_12px_36px_rgba(20,30,55,.18)] whitespace-nowrap animate-in fade-in-0 slide-in-from-top-1">
+            <div className="pointer-events-none absolute left-0 top-full z-50 mt-2 rounded-lg bg-primary px-3 py-2 text-[11px] font-semibold text-primary-foreground shadow-[0_12px_36px_rgba(20,30,55,.18)] whitespace-nowrap animate-in fade-in-0 slide-in-from-top-1">
               ↩ 点这里随时回主题画布（全景）
               <span className="absolute -top-1.5 left-6 h-3 w-3 rotate-45 bg-primary" />
             </div>

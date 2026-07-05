@@ -205,7 +205,7 @@ function EditOps({ onAddSibling, onAddChild, onDelete }: {
   onAddChild?: () => void;
   onDelete?: () => void;
 }) {
-  const btn = 'nodrag flex-none rounded px-1 py-0.5 text-[9.5px] font-bold leading-none hover:bg-[var(--canvas-accent-soft)]';
+  const btn = 'nodrag flex-none rounded px-1 py-0.5 text-[10px] font-bold leading-none hover:bg-[var(--canvas-accent-soft)]';
   return (
     <div className="pointer-events-none absolute -top-1 right-0 z-10 flex items-center gap-0.5 rounded-lg border border-[var(--canvas-rule)] bg-[var(--canvas-node)]/95 px-1 py-0.5 opacity-0 shadow-sm backdrop-blur-[2px] transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
       {onAddSibling && (
@@ -247,7 +247,7 @@ function InlineAdd({ placeholder, onSubmit, onCancel }: {
         if (e.key === 'Escape') onCancel();
       }}
       onBlur={onCancel}
-      className="nodrag my-1 w-full rounded-md border border-[var(--canvas-accent)] bg-[var(--canvas-node)] px-2 py-1 text-[12px] outline-none placeholder:text-[var(--canvas-sum)]"
+      className="nodrag my-1 w-full rounded-md border border-[var(--canvas-accent)] bg-[var(--canvas-node)] px-2 py-1 text-xs outline-none placeholder:text-[var(--canvas-sum)]"
     />
   );
 }
@@ -351,7 +351,7 @@ function LeafBlock({ layout, items, edit, autoEditIndex }: { layout: 'contrast' 
   const ph = (s: SubCardItem) => phFor(layout, s);
   const addBtn = (label: string, onClick: () => void) => (
     <button type="button"
-      className="nodrag rounded px-1 py-0.5 text-[9.5px] font-bold text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-soft)]"
+      className="nodrag rounded px-1 py-0.5 text-[10px] font-bold text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-soft)]"
       onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onClick(); }}>{label}</button>
   );
 
@@ -363,12 +363,12 @@ function LeafBlock({ layout, items, edit, autoEditIndex }: { layout: 'contrast' 
       return (
         <div className={'flex-1 px-2.5 py-2 ' + (accent ? 'bg-[var(--canvas-accent-soft)]' : 'bg-[var(--canvas-th)]')}>
           {head && (
-            <div className={'mb-1 text-[10.5px] font-bold ' + (accent ? 'text-[var(--canvas-accent-title)]' : 'text-[var(--canvas-sum)]')}>
+            <div className={'mb-1 text-[10px] font-bold ' + (accent ? 'text-[var(--canvas-accent-title)]' : 'text-[var(--canvas-sum)]')}>
               <EditableText text={head[0].label} editing={!!edit} onSave={v => saveText(head[1], v)} placeholder={ph(head[0])} autoEdit={head[1] === autoEditIndex} />
             </div>
           )}
           {list.map(([s, i]) => (
-            <div key={i} className="group relative flex items-start gap-1 py-0.5 text-[11.5px] leading-snug text-[var(--canvas-body)]">
+            <div key={i} className="group relative flex items-start gap-1 py-0.5 text-[11px] leading-snug text-[var(--canvas-body)]">
               <span className="min-w-0 flex-1"><EditableText text={s.label} editing={!!edit} onSave={v => saveText(i, v)} placeholder={ph(s)} autoEdit={i === autoEditIndex} /></span>
               {edit && <EditOps onDelete={() => edit.onChange(removeAt(items, i))} />}
             </div>
@@ -378,7 +378,7 @@ function LeafBlock({ layout, items, edit, autoEditIndex }: { layout: 'contrast' 
       );
     };
     return (
-      <div className="my-1 flex overflow-hidden rounded-[10px] border border-[var(--canvas-rule)]">
+      <div className="my-1 flex overflow-hidden rounded-lg border border-[var(--canvas-rule)]">
         {col('left', false)}
         {col('right', true)}
       </div>
@@ -388,8 +388,8 @@ function LeafBlock({ layout, items, edit, autoEditIndex }: { layout: 'contrast' 
     return (
       <div className="my-1 flex flex-wrap items-stretch gap-1.5">
         {items.map((s, i) => (
-          <div key={i} className="group relative min-w-[72px] flex-1 rounded-[10px] border border-[var(--canvas-rule)] px-2 py-1.5 text-center">
-            <div className="text-[14px] font-bold text-[var(--canvas-accent-title)]">
+          <div key={i} className="group relative min-w-[72px] flex-1 rounded-lg border border-[var(--canvas-rule)] px-2 py-1.5 text-center">
+            <div className="text-sm font-bold text-[var(--canvas-accent-title)]">
               <EditableText text={s.value || s.slot || ''} editing={!!edit} placeholder="数值"
                 onSave={v => edit?.onChange(patchAt(items, i, { value: v, origin: editedOrigin(s.origin) }))} />
               {!edit && !(s.value || s.slot) && '—'}
@@ -408,7 +408,7 @@ function LeafBlock({ layout, items, edit, autoEditIndex }: { layout: 'contrast' 
         ))}
         {edit && (
           <button type="button" title="加指标"
-            className="nodrag min-w-[40px] rounded-[10px] border border-dashed border-[var(--canvas-rule)] px-2 text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-soft)]"
+            className="nodrag min-w-[40px] rounded-lg border border-dashed border-[var(--canvas-rule)] px-2 text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-soft)]"
             onPointerDown={e => e.stopPropagation()}
             onClick={e => { e.stopPropagation(); edit.onChange([...items, { label: '指标名称', slot: null, value: '—', origin: 'user' }]); }}>
             <Plus className="mx-auto h-3.5 w-3.5" />
@@ -424,17 +424,17 @@ function LeafBlock({ layout, items, edit, autoEditIndex }: { layout: 'contrast' 
   const defI = pickIdx('def');
   const term = items[termI];
   return (
-    <div className="my-1 overflow-hidden rounded-[10px] border border-[var(--canvas-rule)]">
+    <div className="my-1 overflow-hidden rounded-lg border border-[var(--canvas-rule)]">
       <div className="bg-[var(--canvas-th)] px-2.5 py-1.5">
-        <span className="text-[12px] font-bold text-[var(--canvas-title,inherit)]">
+        <span className="text-xs font-bold text-[var(--canvas-title,inherit)]">
           {term && <EditableText text={term.label} editing={!!edit} onSave={v => saveText(termI, v)} placeholder="术语" autoEdit={termI === autoEditIndex} />}
         </span>
-        {enI >= 0 && <span className="ml-1.5 text-[10.5px] font-semibold text-[var(--canvas-sum)]">
+        {enI >= 0 && <span className="ml-1.5 text-[10px] font-semibold text-[var(--canvas-sum)]">
           <EditableText text={items[enI].label} editing={!!edit} onSave={v => saveText(enI, v)} placeholder="原文" />
         </span>}
       </div>
       {defI >= 0 && (
-        <div className="border-t border-[var(--canvas-rule)] px-2.5 py-1.5 text-[11.5px] leading-relaxed text-[var(--canvas-body)]">
+        <div className="border-t border-[var(--canvas-rule)] px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--canvas-body)]">
           <EditableText text={items[defI].label} editing={!!edit} onSave={v => saveText(defI, v)} placeholder="释义" />
         </div>
       )}
@@ -458,7 +458,7 @@ function DraftRow({ marker, placeholder, onCommit, onCancel }: {
   return (
     <div className="flex items-start gap-2 py-1.5">
       {marker}
-      <div className="min-w-0 flex-1 text-[12px] leading-snug text-[var(--canvas-body)]">
+      <div className="min-w-0 flex-1 text-xs leading-snug text-[var(--canvas-body)]">
         <AutoGrowTextarea value={val} onChange={setVal} onCommit={done} onCancel={onCancel} className="placeholder:text-[var(--canvas-sum)]" />
         <div className="mt-0.5 text-[10px] text-[var(--canvas-sum)]">{placeholder} · Enter 保存，未填写自动撤销</div>
       </div>
@@ -522,7 +522,7 @@ function SubItemsView({ items, layout, depth, open, toggle, path, edit, autoEdit
             <div className="group relative flex items-start gap-2 py-1.5">
               {marker(i)}
               <div className="min-w-0 flex-1">
-                <span className="text-[12px] leading-snug text-[var(--canvas-body)]">
+                <span className="text-xs leading-snug text-[var(--canvas-body)]">
                   <EditableText text={s.label} editing={!!edit} placeholder={phFor(layout, s)} autoEdit={i === autoEditIndex}
                     onSave={v => edit?.onChange(patchAt(items, i, { label: v, origin: editedOrigin(s.origin) }))} />
                 </span>
@@ -581,11 +581,11 @@ function SubCardView({ sub, edit, autoEditIndex }: { sub: NodeSubCard; edit?: { 
   return (
     <div className="my-1.5 ml-[15px] border-l-2 border-[var(--canvas-accent-soft)] pl-3.5">
       {sub.title ? (
-        <div className="overflow-hidden rounded-[12px] border border-[var(--canvas-rule)]">
+        <div className="overflow-hidden rounded-xl border border-[var(--canvas-rule)]">
           <div className="flex items-center gap-2 bg-[var(--canvas-accent-soft)] px-3 py-2">
             <span className="h-[6px] w-[6px] flex-none rounded-full bg-[var(--canvas-accent)]" />
             <span className="flex-1 truncate text-[11px] font-bold text-[var(--canvas-accent-title)]">{sub.title}</span>
-            <span className="flex-none rounded-md border border-[var(--canvas-rule)] bg-[var(--canvas-node)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--canvas-accent-title)]">{ARCH_LABEL[sub.archetype]}</span>
+            <span className="flex-none rounded-md border border-[var(--canvas-rule)] bg-[var(--canvas-node)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--canvas-accent-title)]">{ARCH_LABEL[sub.archetype]}</span>
           </div>
           <div className="px-3 py-2">{body}</div>
         </div>
@@ -614,9 +614,9 @@ function AskButton({ nodeId, onAsk }: { nodeId: string; onAsk?: (nodeId: string)
 // ── chain 回环说明（BEV-294）：链条末尾一行「↻ …」。卡级 / 子卡级共用。──
 function LoopNote({ text, small }: { text: string; small?: boolean }) {
   return (
-    <div className={'flex items-start gap-1.5 rounded-[8px] bg-[var(--canvas-accent-soft)] px-2.5 py-1.5 ' + (small ? 'mt-1' : 'mt-1.5')}>
-      <span className={'flex-none font-bold text-[var(--canvas-accent)] ' + (small ? 'text-[11px]' : 'text-[12px]')}>↻</span>
-      <span className={'leading-snug text-[var(--canvas-accent-title)] ' + (small ? 'text-[10.5px]' : 'text-[11.5px]')}>{text}</span>
+    <div className={'flex items-start gap-1.5 rounded-md bg-[var(--canvas-accent-soft)] px-2.5 py-1.5 ' + (small ? 'mt-1' : 'mt-1.5')}>
+      <span className={'flex-none font-bold text-[var(--canvas-accent)] ' + (small ? 'text-[11px]' : 'text-xs')}>↻</span>
+      <span className={'leading-snug text-[var(--canvas-accent-title)] ' + (small ? 'text-[10px]' : 'text-[11px]')}>{text}</span>
     </div>
   );
 }
@@ -660,11 +660,11 @@ function SectionRow({ it, index, isChain, editing, data }: {
   const subIsLeaf = it.subCard && (it.subCard.archetype === 'contrast' || it.subCard.archetype === 'metric' || it.subCard.archetype === 'unit');
   return (
     <div>
-      <div className={'group relative flex items-start gap-2.5 ' + (isChain ? 'rounded-[10px] border border-[var(--canvas-rule)] px-3 py-2.5' : 'py-2')}>
+      <div className={'group relative flex items-start gap-2.5 ' + (isChain ? 'rounded-lg border border-[var(--canvas-rule)] px-3 py-2.5' : 'py-2')}>
         {isChain
           ? <span className="flex h-5 w-5 flex-none items-center justify-center rounded-md bg-[var(--canvas-accent)] text-[11px] font-bold text-white">{index + 1}</span>
           : <span className="mt-[7px] h-[5px] w-[5px] flex-none rounded-full bg-[var(--canvas-accent)]" />}
-        <span className={'min-w-0 flex-1 text-[12.5px] text-[var(--canvas-body)] ' + (isChain ? 'leading-snug' : 'leading-relaxed')}>
+        <span className={'min-w-0 flex-1 text-[13px] text-[var(--canvas-body)] ' + (isChain ? 'leading-snug' : 'leading-relaxed')}>
           <EditableText text={it.label} editing={canEdit} onSave={v => data.onEditSaveText!(it.id, v)} />
         </span>
         {canEdit ? (
@@ -730,7 +730,7 @@ export function CardBody({ data, editing }: { data: ConclusionCardData; editing:
         {items.map((it, i) => (
           <div key={it.id} className={!isChain && i > 0 ? 'border-t border-[var(--canvas-rule)]' : ''}>
             <SectionRow it={it} index={i} isChain={isChain} editing={editing} data={data} />
-            {isChain && i < items.length - 1 && <div className="py-[3px] text-center text-[14px] leading-none text-[var(--canvas-accent)]">↓</div>}
+            {isChain && i < items.length - 1 && <div className="py-[3px] text-center text-sm leading-none text-[var(--canvas-accent)]">↓</div>}
           </div>
         ))}
         {isChain && data.loopNote && <LoopNote text={data.loopNote} />}
@@ -740,7 +740,7 @@ export function CardBody({ data, editing }: { data: ConclusionCardData; editing:
               onSubmit={text => { data.onAddSection!(data.clusterId, null, text); setAddingTail(false); }} />
           ) : (
             <button type="button"
-              className="nodrag mt-1.5 flex w-full items-center justify-center gap-1 rounded-[10px] border border-dashed border-[var(--canvas-rule)] py-1.5 text-[11px] font-bold text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-soft)]"
+              className="nodrag mt-1.5 flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--canvas-rule)] py-1.5 text-[11px] font-bold text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-soft)]"
               onPointerDown={e => e.stopPropagation()}
               onClick={e => { e.stopPropagation(); setAddingTail(true); }}>
               <Plus className="h-3.5 w-3.5" />{isChain ? '新步骤' : '新板块'}
@@ -761,16 +761,16 @@ export function CardBody({ data, editing }: { data: ConclusionCardData; editing:
       <div className={'flex-1 px-3 py-2.5 ' + (accent ? 'bg-[var(--canvas-accent-soft)]' : 'bg-[var(--canvas-th)]')}>
         {head && <div className={'mb-1.5 text-[11px] font-bold ' + (accent ? 'text-[var(--canvas-accent-title)]' : 'text-[var(--canvas-sum)]')}>{head.label}</div>}
         {list.map(it => (
-          <div key={it.id} className="py-1 text-[12px] leading-snug text-[var(--canvas-body)]">{it.label}</div>
+          <div key={it.id} className="py-1 text-xs leading-snug text-[var(--canvas-body)]">{it.label}</div>
         ))}
       </div>
     );
     return (
       <div className="px-3 pb-3">
-        <div className="flex overflow-hidden rounded-[12px] border border-[var(--canvas-rule)]">
+        <div className="flex overflow-hidden rounded-xl border border-[var(--canvas-rule)]">
           {col(lh, bySlot(items, 'left'), false)}
           <div className="relative w-0">
-            <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[var(--canvas-rule)] bg-[var(--canvas-node)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--canvas-sum)]">VS</span>
+            <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[var(--canvas-rule)] bg-[var(--canvas-node)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--canvas-sum)]">VS</span>
           </div>
           {col(rh, bySlot(items, 'right'), true)}
         </div>
@@ -788,7 +788,7 @@ export function CardBody({ data, editing }: { data: ConclusionCardData; editing:
         {term && <div className="text-[22px] font-bold leading-tight tracking-tight text-[var(--canvas-accent-title)]">{term.label}</div>}
         {en && <div className="mt-0.5 text-[11px] font-semibold text-[var(--canvas-sum)]">{en.label}</div>}
         <div className="mx-auto my-2.5 h-px w-11 bg-[var(--canvas-rule)]" />
-        {def && <div className="text-[12.5px] leading-relaxed text-[var(--canvas-body)]">{def.label}</div>}
+        {def && <div className="text-[13px] leading-relaxed text-[var(--canvas-body)]">{def.label}</div>}
       </div>
     );
   }
@@ -800,16 +800,16 @@ export function CardBody({ data, editing }: { data: ConclusionCardData; editing:
     return (
       <div className="px-3.5 pb-3">
         {problem && (
-          <div className="rounded-[10px] border border-[var(--canvas-rule)] bg-[var(--canvas-th)] px-3 py-2.5">
+          <div className="rounded-lg border border-[var(--canvas-rule)] bg-[var(--canvas-th)] px-3 py-2.5">
             <div className="text-[11px] font-bold text-[var(--canvas-sum)]">问题</div>
-            <div className="mt-0.5 text-[12.5px] font-semibold leading-snug text-[var(--canvas-body)]">{problem.label}</div>
+            <div className="mt-0.5 text-[13px] font-semibold leading-snug text-[var(--canvas-body)]">{problem.label}</div>
           </div>
         )}
         <div className="mb-1 mt-2.5 text-[11px] font-bold text-[var(--canvas-accent-title)]">方案</div>
         {sols.map(it => (
-          <div key={it.id} className="flex items-start gap-2.5 rounded-[8px] px-0.5 py-1.5">
+          <div key={it.id} className="flex items-start gap-2.5 rounded-md px-0.5 py-1.5">
             <span className="mt-px flex-none text-[13px] font-bold text-[var(--canvas-accent)]">→</span>
-            <span className="flex-1 text-[12.5px] leading-snug text-[var(--canvas-body)]">{it.label}</span>
+            <span className="flex-1 text-[13px] leading-snug text-[var(--canvas-body)]">{it.label}</span>
           </div>
         ))}
       </div>
@@ -825,8 +825,8 @@ export function CardBody({ data, editing }: { data: ConclusionCardData; editing:
         {vals.map(({ it, num }) => (
           <div key={it.id} className="py-[7px]">
             <div className="mb-1.5 flex items-baseline justify-between gap-2">
-              <span className="text-[12px] font-semibold text-[var(--canvas-body)]">{it.label}</span>
-              <span className="flex-none text-[15px] font-bold text-[var(--canvas-accent)]">{it.slot}</span>
+              <span className="text-xs font-semibold text-[var(--canvas-body)]">{it.label}</span>
+              <span className="flex-none text-base font-bold text-[var(--canvas-accent)]">{it.slot}</span>
             </div>
             <div className="h-1.5 rounded-full bg-[var(--canvas-accent-soft)]">
               <div className="h-1.5 rounded-full bg-[var(--canvas-accent)]" style={{ width: `${Number.isFinite(num) ? Math.max(4, Math.min(100, (Math.abs(num) / max) * 100)) : 0}%` }} />
@@ -854,8 +854,8 @@ export function CardBody({ data, editing }: { data: ConclusionCardData; editing:
             return (
               <div key={it.id} className="relative py-1.5 pl-4">
                 <span className="absolute left-0 top-[14px] h-0.5 w-3 bg-[var(--canvas-accent-soft)]" />
-                <div className="text-[12.5px] font-semibold text-[var(--canvas-body)]">{name}</div>
-                {desc && <div className="mt-px text-[11.5px] text-[var(--canvas-sum)]">{desc}</div>}
+                <div className="text-[13px] font-semibold text-[var(--canvas-body)]">{name}</div>
+                {desc && <div className="mt-px text-[11px] text-[var(--canvas-sum)]">{desc}</div>}
               </div>
             );
           })}
@@ -887,10 +887,10 @@ function ChildBadge({ parentTitle }: { parentTitle?: string | null }) {
  */
 export function ConclusionCardContent({ data }: { data: ConclusionCardData }) {
   return (
-    <div className="overflow-hidden rounded-[16px] border border-[var(--canvas-rule)] bg-[var(--canvas-node)] shadow-md">
+    <div className="overflow-hidden rounded-2xl border border-[var(--canvas-rule)] bg-[var(--canvas-node)] shadow-md">
       <div className="flex items-center gap-2 px-4 pt-3.5">
         <span className="h-[7px] w-[7px] flex-none rounded-full bg-[var(--canvas-accent)]" />
-        <span className="flex-1 truncate text-[12px] font-semibold text-[var(--canvas-sum)]">{data.title || '未命名'}</span>
+        <span className="flex-1 truncate text-xs font-semibold text-[var(--canvas-sum)]">{data.title || '未命名'}</span>
         <span className="flex-none rounded-md bg-[var(--canvas-accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--canvas-accent-title)]">{ARCH_LABEL[data.archetype]}</span>
         {data.onAskFollowup && data.items.length > 0 && (
           <button
@@ -916,7 +916,7 @@ export function ConclusionCardContent({ data }: { data: ConclusionCardData }) {
         <div className="mx-4 border-t border-dashed border-[var(--canvas-rule)] py-2.5">
           <button
             type="button"
-            className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--leaf,#8a6d3b)] hover:underline"
+            className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--leaf,#8a6d3b)] hover:underline"
             onClick={e => { e.stopPropagation(); data.onReadOrigin!(data.clusterId); }}
           >
             <BookOpen className="h-3.5 w-3.5 flex-none" />
@@ -949,7 +949,7 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
       >
         <TreeHandles />
         <ChildBadge parentTitle={data.parentTitle} />
-        <span className="flex-1 truncate text-[11.5px] font-semibold text-[var(--canvas-sum)]">{data.title || '未命名'}</span>
+        <span className="flex-1 truncate text-[11px] font-semibold text-[var(--canvas-sum)]">{data.title || '未命名'}</span>
         <ChevronDown className="h-3.5 w-3.5 flex-none -rotate-90 text-[var(--canvas-sum)]" />
       </div>
     );
@@ -958,7 +958,7 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
   return (
     <div
       className={
-        'w-full overflow-hidden rounded-[16px] border bg-[var(--canvas-node)] shadow-md transition-shadow ' +
+        'w-full overflow-hidden rounded-2xl border bg-[var(--canvas-node)] shadow-md transition-shadow ' +
         (data.isSelected ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
         (data.isPlacing ? ' opacity-60' : '') +
         (editing ? ' ring-1 ring-[var(--canvas-accent)]' : '')
@@ -967,7 +967,7 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
       <TreeHandles />
       <div className="flex items-center gap-2 px-3.5 pt-3">
         <span className="h-[7px] w-[7px] flex-none rounded-full bg-[var(--canvas-accent)]" />
-        <span className="flex-1 truncate text-[11.5px] font-semibold text-[var(--canvas-sum)]">
+        <span className="flex-1 truncate text-[11px] font-semibold text-[var(--canvas-sum)]">
           {editing && data.onEditSaveTitle
             ? <EditableText text={data.title ?? ''} editing placeholder="未命名" onSave={v => data.onEditSaveTitle!(data.clusterId, v)} />
             : (data.title || '未命名')}
@@ -1012,7 +1012,7 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
         </button>
       </div>
       {(data.headline || editing) && (
-        <div className="px-3.5 pb-2.5 pt-2 text-[14.5px] font-bold leading-snug text-[var(--canvas-body)]">
+        <div className="px-3.5 pb-2.5 pt-2 text-sm font-bold leading-snug text-[var(--canvas-body)]">
           <span className="mr-1.5 inline-block -translate-y-px rounded-md bg-[var(--canvas-accent)] px-1.5 py-0.5 align-middle text-[10px] font-bold text-white">结论</span>
           {editing && data.onEditSaveHeadline
             ? <EditableText text={data.headline ?? ''} editing placeholder="（写一句话结论）" onSave={v => data.onEditSaveHeadline!(data.clusterId, v)} />
@@ -1027,7 +1027,7 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
             <div className="mx-3.5 border-t border-dashed border-[var(--canvas-rule)] py-2">
               <button
                 type="button"
-                className="nodrag flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--leaf,#8a6d3b)] hover:underline"
+                className="nodrag flex items-center gap-1.5 text-[11px] font-bold text-[var(--leaf,#8a6d3b)] hover:underline"
                 onPointerDown={e => e.stopPropagation()}
                 onClick={e => { e.stopPropagation(); data.onReadOrigin!(data.clusterId); }}
               >

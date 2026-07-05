@@ -171,7 +171,7 @@ export function EditableText({
       <div
         onDoubleClick={enterEdit}
         title="双击编辑"
-        className={'whitespace-pre-wrap break-words rounded-[5px] px-1 -mx-1 ' + className}
+        className={'whitespace-pre-wrap break-words rounded-sm px-1 -mx-1 ' + className}
       >
         {value || <span className="text-[var(--canvas-sum)]">{placeholder}</span>}
       </div>
@@ -182,7 +182,7 @@ export function EditableText({
       ref={ref}
       contentEditable
       suppressContentEditableWarning
-      className={'nodrag cursor-text whitespace-pre-wrap break-words rounded-[5px] px-1 -mx-1 outline-none bg-[var(--canvas-accent-soft)] ring-1 ring-[var(--canvas-accent)] ' + className}
+      className={'nodrag cursor-text whitespace-pre-wrap break-words rounded-sm px-1 -mx-1 outline-none bg-[var(--canvas-accent-soft)] ring-1 ring-[var(--canvas-accent)] ' + className}
       onPointerDown={e => e.stopPropagation()}
       onKeyDown={e => {
         if (singleLine && e.key === 'Enter') { e.preventDefault(); commit(); }
@@ -194,7 +194,7 @@ export function EditableText({
 }
 
 const ADD_ROW_CLS =
-  'nodrag mt-1 rounded-[5px] px-1.5 py-0.5 text-[11px] text-[var(--canvas-accent-title)] hover:bg-[var(--canvas-accent-tint)]';
+  'nodrag mt-1 rounded-sm px-1.5 py-0.5 text-[11px] text-[var(--canvas-accent-title)] hover:bg-[var(--canvas-accent-tint)]';
 
 // ── 各类型积木的内容编辑器 ────────────────────────────────────────────────
 function SectionBodyEditor({ section, onChange }: { section: Section; onChange: (s: Section) => void }) {
@@ -302,7 +302,7 @@ function SectionEditor({ section, onChange, onRemove }: { section: Section; onCh
         <EditableText
           value={section.title} placeholder="小标题（可选）" singleLine
           onCommit={title => onChange({ ...section, title })}
-          className="max-w-[150px] text-[12.5px] font-semibold text-[var(--canvas-title)]"
+          className="max-w-[150px] text-[13px] font-semibold text-[var(--canvas-title)]"
         />
         <span className="ml-auto inline-flex flex-none items-center gap-1 rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--canvas-chip-tx)]">
           <Icon className="h-2.5 w-2.5 text-[var(--canvas-accent)]" /> {tag}
@@ -375,7 +375,7 @@ function SectionBlock({ section }: { section: Section }) {
   return (
     <div className="py-3 text-xs first:pt-1">
       <div className="mb-2 flex items-center gap-2">
-        {section.title && <span className="text-[12.5px] font-semibold text-[var(--canvas-title)]">{section.title}</span>}
+        {section.title && <span className="text-[13px] font-semibold text-[var(--canvas-title)]">{section.title}</span>}
         <span className="ml-auto inline-flex items-center gap-1 rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--canvas-chip-tx)]">
           <Icon className="h-2.5 w-2.5 text-[var(--canvas-accent)]" /> {tag}
         </span>
@@ -421,7 +421,7 @@ function AddSection({ onAdd }: { onAdd: (t: Section['type']) => void }) {
           type="button"
           onPointerDown={e => e.stopPropagation()}
           onClick={e => { e.stopPropagation(); setOpen(true); }}
-          className="nodrag flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--canvas-node-bd)] py-1.5 text-[12px] text-[var(--canvas-accent-title)] transition-colors hover:border-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-tint)]"
+          className="nodrag flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--canvas-node-bd)] py-1.5 text-xs text-[var(--canvas-accent-title)] transition-colors hover:border-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-tint)]"
         ><Plus className="h-3.5 w-3.5" /> 添加内容</button>
       ) : (
         <div className="rounded-lg border border-[var(--canvas-node-bd)] bg-[var(--canvas-node)] p-1 shadow-[var(--canvas-shadow)]">
@@ -433,7 +433,7 @@ function AddSection({ onAdd }: { onAdd: (t: Section['type']) => void }) {
                 type="button"
                 onPointerDown={e => e.stopPropagation()}
                 onClick={e => { e.stopPropagation(); onAdd(t); setOpen(false); }}
-                className="nodrag flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-[var(--canvas-body)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
+                className="nodrag flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-[var(--canvas-body)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
               ><Icon className="h-3 w-3 text-[var(--canvas-accent)]" /> {tag}</button>
             );
           })}
@@ -494,8 +494,8 @@ function MergeBadge({ count, members, onUnmerge, onSetPrimary }: {
           <div key={m.id} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] hover:bg-[var(--canvas-chip-bg)]">
             <span className="min-w-0 flex-1 truncate text-[var(--canvas-body)]" title={m.label}>{m.label}</span>
             {m.isPrimary
-              ? <span className="flex-none rounded bg-[var(--canvas-accent-tint)] px-1 text-[9px] font-semibold text-[var(--canvas-accent-title)]">主</span>
-              : <span className="flex-none max-w-[7rem] truncate text-[9px] text-[var(--canvas-sum)]" title={m.sourceBookTitle ? `《${m.sourceBookTitle}》` : undefined}>{m.sourceBookTitle ? `《${m.sourceBookTitle}》` : (m.batchOrdinal > 0 ? `第${m.batchOrdinal}次` : '')}</span>}
+              ? <span className="flex-none rounded bg-[var(--canvas-accent-tint)] px-1 text-[10px] font-semibold text-[var(--canvas-accent-title)]">主</span>
+              : <span className="flex-none max-w-[7rem] truncate text-[10px] text-[var(--canvas-sum)]" title={m.sourceBookTitle ? `《${m.sourceBookTitle}》` : undefined}>{m.sourceBookTitle ? `《${m.sourceBookTitle}》` : (m.batchOrdinal > 0 ? `第${m.batchOrdinal}次` : '')}</span>}
             {!m.isPrimary && onSetPrimary && (
               <button type="button" onClick={e => { e.stopPropagation(); onSetPrimary(m.id); }} className="flex-none rounded px-1 text-[10px] text-[var(--canvas-accent-title)] hover:underline">设为主</button>
             )}
@@ -600,7 +600,7 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
           {!merge && !!data.crossRef && data.crossRef > 0 && (
             <span
               title="同一概念的不同侧面，另有提及"
-              className="flex-none rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--canvas-sum)]"
+              className="flex-none rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--canvas-sum)]"
             >另{data.crossRef}处</span>
           )}
           {hasSections && (

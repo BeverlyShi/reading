@@ -88,7 +88,7 @@ export function OutlineSidebar() {
       )}
 
       {empty ? (
-        <div className="px-3 py-10 text-center text-[12px] leading-relaxed text-muted-foreground/70">
+        <div className="px-3 py-10 text-center text-xs leading-relaxed text-muted-foreground/70">
           还没有内容。<br />在画布里提炼一些卡片，<br />大纲会自动浮现。
         </div>
       ) : (

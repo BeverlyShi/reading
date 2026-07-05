@@ -46,10 +46,10 @@ interface TopicSidebarProps {
 
 function Cover({ book }: { book: NavBook }) {
   return book.coverData ? (
-    <img src={book.coverData} alt="" className="h-[26px] w-5 shrink-0 rounded-[3px] object-cover shadow-[0_1px_2px_rgba(20,30,55,.2)]" />
+    <img src={book.coverData} alt="" className="h-[26px] w-5 shrink-0 rounded object-cover shadow-[0_1px_2px_rgba(20,30,55,.2)]" />
   ) : (
     <span
-      className="relative h-[26px] w-5 shrink-0 rounded-[3px] shadow-[0_1px_2px_rgba(20,30,55,.2)]"
+      className="relative h-[26px] w-5 shrink-0 rounded shadow-[0_1px_2px_rgba(20,30,55,.2)]"
       style={{ backgroundColor: getPlaceholderColor(book.title) }}
     >
       <span className="pointer-events-none absolute inset-y-0.5 left-[2.5px] w-px rounded bg-white/40" />
@@ -84,7 +84,7 @@ function BookRow({
       )}
     >
       <Cover book={book} />
-      <span className={cn('flex-1 truncate text-[12.5px]', selected ? 'font-semibold text-primary' : 'font-medium text-foreground')}>
+      <span className={cn('flex-1 truncate text-[13px]', selected ? 'font-semibold text-primary' : 'font-medium text-foreground')}>
         {book.title}
       </span>
       {/* 🎯 聚焦：默认隐藏，hover/已聚焦时显形（点它=画布高亮、不开阅读） */}
@@ -93,7 +93,7 @@ function BookRow({
         onClick={e => { e.stopPropagation(); onFocus(); }}
         title="在画布聚焦（高亮、不开阅读）"
         className={cn(
-          'grid h-[26px] w-[26px] shrink-0 place-items-center rounded-[7px] transition-all',
+          'grid h-[26px] w-[26px] shrink-0 place-items-center rounded-md transition-all',
           focused
             ? 'bg-primary text-primary-foreground opacity-100'
             : 'text-muted-foreground opacity-0 hover:bg-background hover:text-primary group-hover:opacity-100',
@@ -128,7 +128,7 @@ export function TopicSidebar({
     return (
       <div className="h-full overflow-auto p-2">
         <div className="flex items-center justify-between pb-1.5 pl-2.5 pr-1 pt-1">
-          <span className="text-[10.5px] font-bold tracking-wide text-muted-foreground">正在阅读</span>
+          <span className="text-[10px] font-bold tracking-wide text-muted-foreground">正在阅读</span>
           <CollapseButton onCollapse={onCollapse} />
         </div>
         {books.map(b => (
@@ -163,7 +163,7 @@ export function TopicSidebar({
         >
           <FolderOpen className={cn('h-[18px] w-[18px] shrink-0', inPanorama ? 'text-primary' : 'text-muted-foreground')} />
           <span className="flex-1 truncate text-[13.5px] font-bold text-foreground">{topicName}</span>
-          <span className="shrink-0 text-[11.5px] font-semibold text-muted-foreground">{books.length} 本</span>
+          <span className="shrink-0 text-[11px] font-semibold text-muted-foreground">{books.length} 本</span>
         </button>
         {onOpenOutline && (
           <button
@@ -193,14 +193,14 @@ export function TopicSidebar({
           />
         ))}
         {books.length === 0 && (
-          <div className="py-2 text-[11.5px] text-muted-foreground/70">这个主题还没有书</div>
+          <div className="py-2 text-[11px] text-muted-foreground/70">这个主题还没有书</div>
         )}
       </div>
 
       {/* 切换到其他主题（合起的文件夹，整体压暗） */}
       {otherThemes.length > 0 && (
         <div className="mt-2.5 border-t border-border pt-2">
-          <div className="px-2.5 pb-1.5 text-[10.5px] font-bold tracking-wide text-muted-foreground">切换到其他主题</div>
+          <div className="px-2.5 pb-1.5 text-[10px] font-bold tracking-wide text-muted-foreground">切换到其他主题</div>
           {otherThemes.map(t => (
             <button
               key={t.id}
@@ -210,7 +210,7 @@ export function TopicSidebar({
               className="flex w-full items-center gap-2 rounded-lg py-2 pl-3 pr-2.5 text-left transition-colors hover:bg-muted"
             >
               <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="flex-1 truncate text-[12.5px] font-medium text-muted-foreground">{t.name}</span>
+              <span className="flex-1 truncate text-[13px] font-medium text-muted-foreground">{t.name}</span>
               <span className="shrink-0 text-[11px] font-semibold text-muted-foreground">{t.bookCount} 本</span>
             </button>
           ))}
