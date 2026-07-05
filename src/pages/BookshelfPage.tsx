@@ -212,9 +212,12 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
     }
     toast.info('已加入分析队列，完成后卡片自动更新');
     enqueueLightweightAi(id, seedText, (bookId, data) => {
-      // BEV-159：用户手动钉住的归类（topicSource='user'）永不被 AI 覆盖；其他分析结果照常更新
+      // BEV-159：用户手动钉住的归类（topicSource='user'）永不被 AI 覆盖；其他分析结果照常更新。
+      // 守卫必须读回调执行时的实时状态——闭包里的 book 是点击时的快照，
+      // 点「重新分析」后用户再钉住会被旧值误判（DB 层守卫见 lightweightAiService 写库前 pinned 检查）。
+      const cur = useBookStore.getState().books.find(b => b.id === bookId);
       const patchData: Record<string, any> = { aiSummary: data.aiSummary, tags: data.tags };
-      if (book.topicSource !== 'user') {
+      if (cur?.topicSource !== 'user') {
         patchData.topicId = data.topicId;
         patchData.topicSource = data.topicSource;
       }

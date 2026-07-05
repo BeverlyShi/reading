@@ -194,11 +194,14 @@ export const useBookStore = create<BookStore>((set, get) => ({
       };
     });
 
+    // BEV-159：patch 前实时判钉住——用户手动归类（topicSource='user'）不被 AI 覆盖，
+    // 只更新摘要与标签。DB 层同款守卫在 lightweightAiService 写库前的 pinned 检查；
+    // 这里再守一层，堵「服务写库 → 本回调 patch 内存」间隙里用户刚钉住的窗口。
+    const pinned = get().books.find(b => b.id === id)?.topicSource === 'user';
     get().patchBook(id, {
       aiSummary: data.aiSummary,
       tags: data.tags,
-      topicId: data.topicId,
-      topicSource: data.topicSource,
+      ...(pinned ? {} : { topicId: data.topicId, topicSource: data.topicSource }),
     });
 
     // 动效 timer：新调度前清旧，存入 Map 以备 removeBook 清理
