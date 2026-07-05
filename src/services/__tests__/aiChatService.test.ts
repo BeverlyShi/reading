@@ -866,6 +866,45 @@ describe('二期 · 跨书检索路由', () => {
     expect(sources[0].bookId).toBe('book-B');
     expect(sources[0].bookTitle).toBe('书B');
   });
+
+  it('指定 book 歧义（多本书名都含该词）→ 不任选，落到跨书兜底', async () => {
+    const AMBIG_CTX: BookContext = {
+      bookId: 'b1', title: '深度工作', author: '', currentChapter: '',
+      scope: {
+        topicName: '专注',
+        books: [
+          { id: 'b1', title: '深度工作', author: '' },
+          { id: 'b2', title: '工作的深度', author: '' },
+        ],
+        focusBookId: null,
+      },
+    };
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallWithBook('工作 方法', '工作'))
+      .mockResolvedValueOnce(makeStreamResponse(['答']));
+    await sendMessage(AMBIG_CTX, [], '工作方法', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    // 「工作」同时命中两本 → matchBook 返 undefined → 跨书，而非任选一本单书
+    expect(mockSearchAcrossBooks).toHaveBeenCalledWith(['b1', 'b2'], '工作 方法', 2);
+    expect(mockSearchSimilarChunks).not.toHaveBeenCalled();
+  });
+
+  it('单书（无 scope）候选段落不带 bookTitle（避免 UI 冗余书名角标）', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('q'))
+      .mockResolvedValueOnce(makeStreamResponse(['a']));
+    mockSearchSimilarChunks.mockResolvedValueOnce([
+      { chunk: { id: 's1', bookId: 'book-001', chapterChunkId: 'cc', text: '段落', charCount: 2, cfiStart: 'cfi', cfiEnd: null, seq: 0 }, score: 0.9 },
+    ]);
+    const onSources = vi.fn();
+    await sendMessage(BASE_CTX, [], 'q', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(), onSources,
+    });
+    const sources = onSources.mock.calls[onSources.mock.calls.length - 1][0];
+    expect(sources[0].bookTitle).toBeUndefined();
+    expect(sources[0].bookId).toBeUndefined();
+  });
 });
 
 describe('二期 · defineTools 跨书 & formatCrossBookResult', () => {

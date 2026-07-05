@@ -62,8 +62,9 @@ export async function executeToolCalls(
       }
       resultText = state.summarizeResult;
     } else {
-      // search_book_content：解析 query + 可选 book（多书主题时指定检索哪本）；检索模式见 retrieveHits。
-      // 段落编号全局递增，与 sources.index 对齐；候选带 bookId/bookTitle 供跨书溯源。
+      // search_book_content：解析 query + 可选 book；检索模式（单书锚点 / 指定书 / 跨书）由
+      // routeSearch【一次定死】——回灌格式与候选溯源都跟随该模式，避免「结果恰好只命中单书 → 格式突变」。
+      // 段落编号全局递增，与 sources.index 对齐。
       let query = userMsg;
       let bookArg: string | undefined;
       try {
@@ -71,7 +72,10 @@ export async function executeToolCalls(
         query = parsed.query ?? userMsg;
         if (typeof parsed.book === 'string' && parsed.book.trim()) bookArg = parsed.book.trim();
       } catch { /* 解析失败则直接用用户原文、不指定书 */ }
-      const hits = await retrieveHits(ctx, query, bookArg, kPerQuery);
+      const route = routeSearch(ctx, bookArg);
+      const hits = route.crossBook
+        ? capCrossHits(await searchAcrossBooks(ctx.scope!.books.map(b => b.id), query, CROSS_K_PER_BOOK))
+        : await searchSimilarChunks(route.targetBookId, query, kPerQuery);
       const fresh = hits.filter(h => !state.seenChunkIds.has(h.chunk.id));
       fresh.forEach(h => state.seenChunkIds.add(h.chunk.id));
       state.withCitation = true;
@@ -79,15 +83,18 @@ export async function executeToolCalls(
         resultText = '本次检索命中的段落已在前面的检索结果中给出，请直接引用对应的 [段落 N]。';
       } else {
         const startIndex = state.sources.length;
-        resultText = formatHits(fresh, ctx, startIndex);
+        resultText = route.crossBook
+          ? formatCrossBookResult(fresh, id => titleOf(ctx, id), startIndex)
+          : formatToolResult(fresh, titleOf(ctx, route.targetBookId), startIndex);
+        // 溯源信息仅在【多书主题】下附带；单书场景不加，避免 CitationList 冒出冗余「《书名》」角标。
+        const multiBook = !!ctx.scope && ctx.scope.books.length > 1;
         fresh.forEach((h, i) => state.sources.push({
           index: startIndex + i + 1,
           chunkId: h.chunk.id,
           text: h.chunk.text,
           cfiStart: h.chunk.cfiStart ?? '',
           cfiEnd: h.chunk.cfiEnd ?? '',
-          bookId: h.chunk.bookId,
-          bookTitle: titleOf(ctx, h.chunk.bookId),
+          ...(multiBook ? { bookId: h.chunk.bookId, bookTitle: titleOf(ctx, h.chunk.bookId) } : {}),
         }));
       }
     }
@@ -102,62 +109,60 @@ export async function executeToolCalls(
   return toolMsgs;
 }
 
-// ── 二期跨书检索：路由 + 结果格式 ─────────────────────────────────────────────
+// ── 二期跨书检索：路由 + 成本封顶 ─────────────────────────────────────────────
 
 /** 由 chunk.bookId 取书名（scope 成员书里找；找不到回退 ctx.title）。 */
 function titleOf(ctx: BookContext, bookId: string | undefined): string {
   return ctx.scope?.books.find(b => b.id === bookId)?.title ?? ctx.title;
 }
 
-/** 把 book 参数（书名）模糊对到主题成员书（全等/互相包含，大小写不敏感）。 */
+/**
+ * 把 book 参数（书名）对到主题成员书：先精确（大小写不敏感）；否则包含匹配，
+ * 【仅当唯一命中才采纳】——多个歧义（如「工作」同时命中《深度工作》《工作的深度》）→ 返回
+ * undefined，交由跨书兜底，避免按数组顺序任选一本的不确定行为。
+ */
 function matchBook(
   books: { id: string; title: string }[],
   arg: string,
 ): { id: string; title: string } | undefined {
   const a = arg.trim().toLowerCase();
-  return books.find(b => {
+  const exact = books.find(b => b.title.toLowerCase() === a);
+  if (exact) return exact;
+  const partial = books.filter(b => {
     const t = b.title.toLowerCase();
-    return t === a || t.includes(a) || a.includes(t);
+    return t.includes(a) || a.includes(t);
   });
+  return partial.length === 1 ? partial[0] : undefined;
 }
 
 /**
- * 决定检索模式并取回 hits：
- *  - 指定 book 且能对上成员书 → 只搜那一本
- *  - 多书主题且没有 focus → 跨全主题检索（每本 CROSS_K_PER_BOOK 段、总数封顶 CROSS_TOTAL_CAP）
- *  - 其余（单书 / 有 focus / 无 scope）→ 锚点书 ctx.bookId（与拆分前逐字一致）
+ * 一次定检索模式（回灌格式与候选溯源都跟随它，保证同一对话格式稳定）：
+ *  - 指定 book 且【唯一】对上成员书 → 只搜那一本（crossBook=false）
+ *  - 多书主题且无 focus → 跨全主题检索（crossBook=true）
+ *  - 其余（单书 / 有 focus / 无 scope / book 对不上但有 focus）→ 锚点书 ctx.bookId
  */
-async function retrieveHits(
+function routeSearch(
   ctx: BookContext,
-  query: string,
   bookArg: string | undefined,
-  kPerQuery: number,
-): Promise<SemanticSearchHit[]> {
+): { crossBook: boolean; targetBookId: string } {
   const scope = ctx.scope;
   const multiBook = !!scope && scope.books.length > 1;
-
   if (bookArg && multiBook) {
     const matched = matchBook(scope!.books, bookArg);
-    if (matched) return searchSimilarChunks(matched.id, query, kPerQuery);
-    // 书名对不上就不硬失败，落到下面的跨书兜底
+    if (matched) return { crossBook: false, targetBookId: matched.id };
+    // 书名对不上就不硬失败，落到下面：无 focus → 跨书；有 focus → 锚点书
   }
   if (multiBook && !scope!.focusBookId) {
-    const hits = await searchAcrossBooks(scope!.books.map(b => b.id), query, CROSS_K_PER_BOOK);
-    if (hits.length > CROSS_TOTAL_CAP) {
-      console.info(`[aiChatTools] 跨书检索命中 ${hits.length} 段，按 score 取前 ${CROSS_TOTAL_CAP} 段（成本封顶）`);
-      return hits.slice(0, CROSS_TOTAL_CAP);
-    }
-    return hits;
+    return { crossBook: true, targetBookId: ctx.bookId };
   }
-  return searchSimilarChunks(ctx.bookId, query, kPerQuery);
+  return { crossBook: false, targetBookId: ctx.bookId };
 }
 
-/** 选择回灌格式：命中跨多本书 → 每段带书名；否则单书格式（书名取命中那本、回退 ctx.title）。 */
-function formatHits(fresh: SemanticSearchHit[], ctx: BookContext, startIndex: number): string {
-  const distinctBooks = new Set(fresh.map(h => h.chunk.bookId));
-  if (distinctBooks.size > 1) {
-    return formatCrossBookResult(fresh, (id) => titleOf(ctx, id), startIndex);
+/** 跨书结果已按 score 降序；超总数上限按 score 砍尾（成本封顶），并打日志（不静默截断）。 */
+function capCrossHits(hits: SemanticSearchHit[]): SemanticSearchHit[] {
+  if (hits.length > CROSS_TOTAL_CAP) {
+    console.info(`[aiChatTools] 跨书检索命中 ${hits.length} 段，按 score 取前 ${CROSS_TOTAL_CAP} 段（成本封顶）`);
+    return hits.slice(0, CROSS_TOTAL_CAP);
   }
-  const title = fresh.length ? titleOf(ctx, fresh[0].chunk.bookId) : ctx.title;
-  return formatToolResult(fresh, title, startIndex);
+  return hits;
 }
