@@ -1,4 +1,3 @@
-import DOMPurify from 'dompurify';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { getContentRawText } from '@/services/contentRawService';
@@ -9,6 +8,7 @@ import type { SelectionParams } from '@/types/translation';
 import { THEME_COLORS } from '@/hooks/useEpub';
 import { isTauri } from '@/services/env';
 import { appFetch } from '@/services/httpClient';
+import { sanitizeArticleHtml } from '@/services/htmlSanitize';
 
 function plainTextToHtml(text: string): string {
   const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
@@ -33,31 +33,8 @@ function plainTextToHtml(text: string): string {
   return parts.join('');
 }
 
-// DOMPurify allowlist: keep semantic reading elements, strip dangerous tags
-const PURIFY_CONFIG = {
-  ALLOWED_TAGS: [
-    'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-    'p', 'br', 'hr',
-    'strong', 'b', 'em', 'i', 'u', 's', 'del', 'ins',
-    'ul', 'ol', 'li',
-    'blockquote', 'pre', 'code',
-    'figure', 'figcaption', 'img',
-    'a', 'abbr', 'cite', 'time',
-    'table', 'thead', 'tbody', 'tr', 'th', 'td',
-    'div', 'span', 'section', 'article', 'aside',
-  ],
-  ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'class', 'id', 'target', 'rel', 'width', 'height', 'loading', 'referrerpolicy'],
-  FORBID_TAGS: ['script', 'style', 'iframe', 'form', 'input', 'button', 'select', 'textarea'],
-};
-
-// 微信图床（mmbiz.qpic.cn）防盗链：拒绝外站 Referer、放行无 Referer。
-// 给所有正文图片强制 referrerpolicy="no-referrer"，请求便不带来源，图床返回真图。
-// 对非微信图片同样无害，故统一处理。
-DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-  if (node.tagName === 'IMG') {
-    node.setAttribute('referrerpolicy', 'no-referrer');
-  }
-});
+// 消毒白名单与微信图床 referrerpolicy hook 统一收口在 services/htmlSanitize.ts
+//（与知乎入库侧共用同一配置，改白名单只改那一处）。
 
 interface ArticleReaderProps {
   book: Book;
@@ -85,8 +62,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
         if (cancelled) return;
         // Plain text fallback: merge short lines into proper paragraphs
         const asHtml = raw.includes('<') ? raw : plainTextToHtml(raw);
-        const sanitized = DOMPurify.sanitize(asHtml, PURIFY_CONFIG) as unknown as string;
-        setHtml(sanitized);
+        setHtml(sanitizeArticleHtml(asHtml));
       }).catch(() => {
         if (!cancelled) setHtml('');
       }).finally(() => {

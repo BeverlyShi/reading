@@ -36,5 +36,5 @@
 - ContentCard 列表加 `content-visibility: auto`，浏览器跳过不可见元素渲染。
 
 **安全**：
-- 知乎回答抓取（zhihuFetch）：contentHtml 入库前用 DOMPurify 消毒（同 ArticleReader 配置）。
+- 知乎回答抓取（zhihuFetch）：contentHtml 入库前经 `services/htmlSanitize.sanitizeArticleHtml` 消毒——白名单与微信图床 referrerpolicy hook 在该模块**单点收口**，与 ArticleReader 渲染侧共用同一份配置（改白名单只改 htmlSanitize.ts）。
 - stripHtml / chapterExtractor HTML 解析：改用 DOMParser 代替 innerHTML，避免 img src 网络请求副作用。
