@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-07-04 · 依据：代码审查修复（分类/转写状态合并、翻译单源、防重加固）
+> 最后核实：2026-07-05 · 依据：二次评审修复（翻译恢复按书 IO、钉住实时守卫、转写清理原子化）+ 代码审查修复（分类/转写状态合并、翻译单源、防重加固）
 
 ## Stores（Zustand，src/stores/）
 
@@ -8,7 +8,7 @@
 |---|---|---|
 | `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；applyClassifyResult 合并多 set 调用、动效 timer 模块级管理；runTranscription 带 15 分钟无进度看门狗，BEV-298；transcribeProgress 细粒度订阅于 ContentCard 内部） | 所有页面 |
 | `canvasStore.ts` | 画布数据（簇/节点/边/岛）+ 跨面板 pending 信号（详见 [canvas.md](canvas.md)） | CanvasWorkspacePage、ReaderPage |
-| `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生 | ReaderPage、TranscriptReaderPage、VocabularyPage |
+| `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。加载分两口：词库页 `loadAllTranslations`（全表）、阅读器 `loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO） | ReaderPage、TranscriptReaderPage、VocabularyPage |
 | `settingsStore.ts` | 阅读器设置（字体/字号/主题） | ReaderPage |
 | `panelWidthStore.ts` | 左右面板宽度持久化 | ReaderPage |
 | `transcribeProgress.ts` | 转写进度「视图态」派生（BEV-216）：Rust 事件 → 卡片可显示进度 | BookshelfPage、转写流程 |

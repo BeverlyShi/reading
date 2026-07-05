@@ -81,7 +81,7 @@ export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, 
   // ── Translation store ───────────────────────────────────────────────────
   const {
     bubble, setBubble, closeBubble,
-    allTranslations, loadAllTranslations,
+    allTranslations, loadBookTranslations,
     apiKey, loadApiKey, setApiKey,
   } = useTranslationStore();
 
@@ -167,11 +167,11 @@ export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, 
     closeBubble();
   }, [location?.cfi, closeBubble]);
 
-  // Load saved highlights when book is ready
+  // Load saved highlights when book is ready（按书查询，不做全表 IO）
   useEffect(() => {
     if (!ready || !book) return;
-    loadAllTranslations();
-  }, [ready, book?.id, loadAllTranslations]);
+    loadBookTranslations(book.id);
+  }, [ready, book?.id, loadBookTranslations]);
 
   useEffect(() => {
     bookTranslations.forEach(t => {

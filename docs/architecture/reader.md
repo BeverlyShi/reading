@@ -1,6 +1,6 @@
 # 阅读器（多格式）与翻译气泡
 
-> 最后核实：2026-07-04 · 依据：code-review 修复批次（P1 生命周期收口、P2×3 定位与降级）
+> 最后核实：2026-07-05 · 依据：二次评审修复（翻译高亮初始化恢复按书查询）+ code-review 修复批次（P1 生命周期收口、P2×3 定位与降级）
 
 ## 在哪里
 
@@ -28,7 +28,7 @@
 
 ## 关键数据流
 
-- **选区 → 翻译（两步触发，非一步）**：`mouseup` 快照 SelectionParams → 显示 **SelectionActionBar** → 用户点「翻译」→ DeepSeek API → 显示 **TranslationBubble** → 收藏则写 `translations` 表 + `addHighlight(cfiRange)`。
+- **选区 → 翻译（两步触发，非一步）**：`mouseup` 快照 SelectionParams → 显示 **SelectionActionBar** → 用户点「翻译」→ DeepSeek API → 显示 **TranslationBubble** → 收藏则写 `translations` 表 + `addHighlight(cfiRange)`。打开书时高亮初始化走 `translationStore.loadBookTranslations(bookId)`（按书查询，不做全表 IO）。
 - **进度**：EPUB 用 CFI；非 EPUB 用 `page:N`/`para:N`；≥95% 自动记为 100%（完成态）。
 - **嵌入模式（BEV-190）**：ReaderPage 以 `embedded=true` 嵌入 CanvasWorkspacePage 右侧，隐藏自带 ChatPanel，`canvasScope` 限定对话范围。
 
