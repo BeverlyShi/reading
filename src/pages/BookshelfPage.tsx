@@ -383,7 +383,7 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                       {/* 进度条 */}
                       <div className="h-1.5 rounded-full bg-muted-foreground/15 overflow-hidden mt-3 max-w-[440px]">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all"
+                          className="h-full rounded-full bg-progress transition-all"
                           style={{ width: `${recentBook.progress?.progressPercent ?? 0}%` }}
                         />
                       </div>
@@ -403,8 +403,8 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                   <div className="relative z-10 mt-5 pt-4 border-t border-border/60 flex items-center gap-7">
                     {/* 周活跃 */}
                     <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-amber-500/15 flex items-center justify-center flex-shrink-0">
-                        <Flame className="h-[18px] w-[18px] text-amber-600 dark:text-amber-400" />
+                      <div className="w-9 h-9 rounded-xl bg-warning/15 flex items-center justify-center flex-shrink-0">
+                        <Flame className="h-[18px] w-[18px] text-warning" />
                       </div>
                       <div>
                         <div className="text-[15px] font-black tabular-nums leading-none">
@@ -418,8 +418,8 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                               title={`周${WEEK_LABELS[i]}`}
                               className={cn(
                                 'w-[7px] h-[7px] rounded-full',
-                                on ? 'bg-amber-500' : 'bg-muted-foreground/20',
-                                i === hero.todayIndex && 'ring-2 ring-amber-500/30',
+                                on ? 'bg-warning' : 'bg-muted-foreground/20',
+                                i === hero.todayIndex && 'ring-2 ring-warning/30',
                               )}
                             />
                           ))}
@@ -431,8 +431,8 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
 
                     {/* 本周时长 */}
                     <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-indigo-500/12 flex items-center justify-center flex-shrink-0">
-                        <Clock className="h-[18px] w-[18px] text-indigo-500" />
+                      <div className="w-9 h-9 rounded-xl bg-progress/12 flex items-center justify-center flex-shrink-0">
+                        <Clock className="h-[18px] w-[18px] text-progress" />
                       </div>
                       <div>
                         <div className="text-[15px] font-black tabular-nums leading-none">
@@ -447,8 +447,8 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
 
                     {/* 正在阅读 */}
                     <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-emerald-500/12 flex items-center justify-center flex-shrink-0">
-                        <BookMarked className="h-[18px] w-[18px] text-emerald-600 dark:text-emerald-400" />
+                      <div className="w-9 h-9 rounded-xl bg-success/12 flex items-center justify-center flex-shrink-0">
+                        <BookMarked className="h-[18px] w-[18px] text-success" />
                       </div>
                       <div>
                         <div className="text-[15px] font-black tabular-nums leading-none">
@@ -463,19 +463,19 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                     <div className="ml-auto flex items-center gap-3">
                       <div className="relative w-12 h-12 flex-shrink-0">
                         <svg className="w-full h-full -rotate-90" viewBox="0 0 48 48">
-                          <circle cx="24" cy="24" r="20" fill="none" stroke="currentColor" strokeWidth="5" className="text-amber-500/20" />
+                          <circle cx="24" cy="24" r="20" fill="none" stroke="currentColor" strokeWidth="5" className="text-warning/20" />
                           <circle
                             cx="24" cy="24" r="20"
                             fill="none"
                             stroke="currentColor"
                             strokeWidth="5"
                             strokeLinecap="round"
-                            className="text-amber-500"
+                            className="text-warning"
                             strokeDasharray={`${2 * Math.PI * 20}`}
                             strokeDashoffset={`${2 * Math.PI * 20 * (1 - hero.todayGoalPct / 100)}`}
                           />
                         </svg>
-                        <div className="absolute inset-0 flex items-center justify-center text-[11px] font-black tabular-nums text-amber-600 dark:text-amber-400">
+                        <div className="absolute inset-0 flex items-center justify-center text-[11px] font-black tabular-nums text-warning">
                           {hero.todayGoalPct}%
                         </div>
                       </div>

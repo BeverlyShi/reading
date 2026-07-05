@@ -19,15 +19,15 @@ import { BookOpen, FileText, Globe, Video, MoreHorizontal, Trash2, RefreshCw, Fo
 
 const STATUS_CONFIG = {
   unread:  { label: '未读',   dotClass: 'bg-muted-foreground/30', textClass: 'text-muted-foreground/60' },
-  reading: { label: '阅读中', dotClass: 'bg-amber-500',           textClass: 'text-amber-600 dark:text-amber-400' },
-  done:    { label: '已完成', dotClass: 'bg-emerald-500',         textClass: 'text-emerald-600 dark:text-emerald-400' },
+  reading: { label: '阅读中', dotClass: 'bg-warning',           textClass: 'text-muted-foreground' },
+  done:    { label: '已完成', dotClass: 'bg-success',         textClass: 'text-muted-foreground' },
 } as const;
 
 const FORMAT_CONFIG = {
-  epub:    { label: 'EPUB',   icon: BookOpen,  iconClass: 'text-slate-500' },
-  pdf:     { label: 'PDF',    icon: FileText,  iconClass: 'text-orange-500' },
-  article: { label: '文章',   icon: Globe,     iconClass: 'text-violet-500' },
-  transcript: { label: '视频', icon: Video,    iconClass: 'text-teal-500' },
+  epub:    { label: 'EPUB',   icon: BookOpen,  iconClass: 'text-type-epub' },
+  pdf:     { label: 'PDF',    icon: FileText,  iconClass: 'text-type-pdf' },
+  article: { label: '文章',   icon: Globe,     iconClass: 'text-type-article' },
+  transcript: { label: '视频', icon: Video,    iconClass: 'text-type-video' },
 } as const;
 
 const ACTION_LABEL = { unread: '打开', reading: '继续', done: '回顾' } as const;
@@ -47,21 +47,21 @@ function Thumb({ book }: { book: Book }) {
   }
   if (book.format === 'pdf') {
     return (
-      <div className="w-full h-full flex items-center justify-center bg-orange-500/15">
-        <FileText className="h-6 w-6 text-orange-400" />
+      <div className="w-full h-full flex items-center justify-center bg-type-pdf/15">
+        <FileText className="h-6 w-6 text-type-pdf" />
       </div>
     );
   }
   if (book.format === 'transcript') {
     return (
-      <div className="w-full h-full flex items-center justify-center bg-teal-500/15">
-        <Video className="h-6 w-6 text-teal-400" />
+      <div className="w-full h-full flex items-center justify-center bg-type-video/15">
+        <Video className="h-6 w-6 text-type-video" />
       </div>
     );
   }
   return (
-    <div className="w-full h-full flex items-center justify-center bg-violet-500/15">
-      <Globe className="h-6 w-6 text-violet-400" />
+    <div className="w-full h-full flex items-center justify-center bg-type-article/15">
+      <Globe className="h-6 w-6 text-type-article" />
     </div>
   );
 }
@@ -113,12 +113,13 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
   const transcribing = transcribeProgressForThisBook;
   const status = getReadingStatus(book);
   // 状态徽章优先级：转写失败 > 解析中 > 待解析（未转写）> 常规阅读状态
+  // 颜色预算（design-spec §1.5）：状态一律「彩点 + 灰字」，语义只靠圆点发声，文字不上色
   const statusCfg = transcribeError
-    ? { label: '转写失败', dotClass: 'bg-red-500', textClass: 'text-red-600 dark:text-red-400' }
+    ? { label: '转写失败', dotClass: 'bg-danger', textClass: 'text-muted-foreground' }
     : transcribing
-    ? { label: '解析中', dotClass: 'bg-teal-500', textClass: 'text-teal-600 dark:text-teal-400' }
+    ? { label: '解析中', dotClass: 'bg-progress', textClass: 'text-muted-foreground' }
     : book.format === 'transcript' && !book.transcriptReady
-    ? { label: '待解析', dotClass: 'bg-amber-500', textClass: 'text-amber-600 dark:text-amber-400' }
+    ? { label: '待解析', dotClass: 'bg-warning', textClass: 'text-muted-foreground' }
     : STATUS_CONFIG[status];
   // book.format 是从数据库行强转来的，遇到枚举外的值（旧导入/异常数据）必须兜底——
   // 否则 fmtCfg.icon 抛错，而书卡没有错误边界，一张坏卡会把整页 React 树带崩成白屏。
@@ -211,12 +212,12 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
             {transcribeError ? (
               // BEV-216：转写失败——错误文案 + 重试（不卡死在「解析中」）
               <div className="mt-1 flex items-center gap-2">
-                <p className="flex-1 text-[12px] text-red-600 dark:text-red-400 truncate" title={transcribeError.message}>
+                <p className="flex-1 text-[12px] text-danger truncate" title={transcribeError.message}>
                   {transcribeError.message}
                 </p>
                 <button
                   onClick={e => { e.stopPropagation(); transcribeError.onRetry(); }}
-                  className="shrink-0 rounded-md bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold text-red-600 transition-colors hover:bg-red-500/20 dark:text-red-400"
+                  className="shrink-0 rounded-md bg-danger/10 px-2 py-0.5 text-[11px] font-semibold text-danger transition-colors hover:bg-danger/20"
                 >
                   重试
                 </button>
@@ -227,11 +228,11 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
                 <div className="flex items-center gap-2">
                   <div className="h-[3px] flex-1 max-w-[200px] overflow-hidden rounded-full bg-muted">
                     <div
-                      className="h-full rounded-full bg-teal-500 transition-all duration-300"
+                      className="h-full rounded-full bg-progress transition-all duration-300"
                       style={{ width: `${Math.max(4, transcribing.percent)}%` }}
                     />
                   </div>
-                  <span className="text-[11px] font-medium tabular-nums text-teal-600 dark:text-teal-400">
+                  <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
                     {transcribing.percent}%
                   </span>
                 </div>
@@ -245,13 +246,13 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
             {!transcribing && !transcribeError && pct > 0 && pct < 100 && (
               compact ? (
                 <div className="h-[3px] w-full rounded-full bg-muted overflow-hidden mt-1.5">
-                  <div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500" style={{ width: `${pct}%` }} />
+                  <div className="h-full rounded-full bg-progress" style={{ width: `${pct}%` }} />
                 </div>
               ) : (
                 <div className="flex items-center gap-2 mt-2">
                   <div className="h-1 flex-1 max-w-[180px] rounded-full bg-muted overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500"
+                      className="h-full rounded-full bg-progress"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
