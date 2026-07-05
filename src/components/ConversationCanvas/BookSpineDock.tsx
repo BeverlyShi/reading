@@ -9,7 +9,7 @@
  * 数据用现成 NavBook{title,coverData,progressPercent} + getPlaceholderColor。design-spec：图标坞语义色 / 圆角 md-lg。
  */
 
-import { FolderOpen, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getPlaceholderColor } from '@/lib/cover';
 import type { NavBook } from './TopicNavigator';
@@ -23,8 +23,6 @@ interface BookSpineDockProps {
   focusBookId: string | null;
   /** 点书脊：打开阅读+聚焦；再点同一本收起（切换逻辑在父级） */
   onSpineClick: (id: string) => void;
-  /** home：回画布全景（收面板、清聚焦） */
-  onHome: () => void;
   /** + 导入：去内容库导入素材 */
   onImport: () => void;
 }
@@ -78,22 +76,10 @@ function Spine({
 }
 
 export function BookSpineDock({
-  books, activeBookId, focusBookId, onSpineClick, onHome, onImport,
+  books, activeBookId, focusBookId, onSpineClick, onImport,
 }: BookSpineDockProps) {
   return (
     <nav className="flex w-[60px] shrink-0 flex-col items-center gap-1.5 overflow-visible border-r border-border bg-muted/40 py-2">
-      {/* home = 回画布全景 */}
-      <button
-        type="button"
-        onClick={onHome}
-        title="回画布全景（收起面板、清聚焦）"
-        className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary transition-colors hover:bg-primary/20"
-      >
-        <FolderOpen className="h-[18px] w-[18px]" />
-      </button>
-
-      <span className="my-1 h-px w-6 shrink-0 bg-border" />
-
       {books.map(b => (
         <Spine
           key={b.id}

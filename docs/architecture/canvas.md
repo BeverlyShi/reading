@@ -23,7 +23,7 @@
 | `HierarchyNodes.tsx` + `canvasTree.ts` + `SubtopicDetailPanel.tsx` | 多级簇树与子话题详情（BEV-259/295） |
 | `OutlineSidebar.tsx` + `canvasOutline.ts` | 大纲结论投影派生视图（BEV-268/295）；导航改版后由 `OutlineFloat` 渲成画布右上浮层（原左栏「目录/大纲」双 tab 退役），组件本身零改动 |
 | `OutlineFloat.tsx` | 大纲画布右上浮层壳：开关按钮 + 限高滚动容器内渲 `OutlineSidebar`，受控 open/onToggle，与阅读并存 |
-| `BookSpineDock.tsx` | 60px 常驻书脊坞（替换退役的 `TopicSidebar`）：home 回全景 + 书脊列表（点=读+聚焦/再点收起、hover tooltip 书名·进度）+ 导入。数据用 `NavBook` + `getPlaceholderColor` |
+| `BookSpineDock.tsx` | 60px 常驻书脊坞（替换退役的 `TopicSidebar`）：书脊列表（点=读+聚焦/再点收起、hover tooltip 书名·进度）+ 底部导入。回全景由 scope 药丸/再点书脊承担，无独立 home 键。数据用 `NavBook` + `getPlaceholderColor` |
 | `RelationPicker.tsx` / `CanvasInfoCard.tsx` | 已有边「改关系」选择器（拉线判不到关系时的回退弹窗已移除，BEV-297）/ 节点边浮层信息卡 |
 | `canvasLayout.ts` / `canvasMergeView.ts` | 几何工具 / 软合并去重渲染（BEV-202） |
 

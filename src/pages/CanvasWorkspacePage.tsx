@@ -239,12 +239,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
     if (readerVisible && openBookId === id) handleCloseReader();
     else onReadBook(id);
   }, [readerVisible, openBookId, handleCloseReader, onReadBook]);
-  // 书脊坞 home = 回画布全景：关阅读、收大纲浮层、清聚焦复位 project。
-  const onHome = useCallback(() => {
-    setReaderOpen(false);
-    setOutlineFloatOpen(false);
-    pickTopic();
-  }, [pickTopic]);
   // 切换器用：成员书的封面/进度（≥1 本且主题镜头才渲染）
   const lensBooks = useMemo<NavBook[]>(
     () => memberBooks.map(b => ({
@@ -288,7 +282,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
           activeBookId={readerVisible ? openBookId : null}
           focusBookId={focusBookId}
           onSpineClick={onSpineClick}
-          onHome={onHome}
           onImport={onBack}
         />
 
