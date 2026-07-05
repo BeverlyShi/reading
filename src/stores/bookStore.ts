@@ -276,11 +276,14 @@ export const useBookStore = create<BookStore>((set, get) => ({
       } finally {
         clearTimeout(stallTimer);
       }
-      // 转写成功：离开「转写中」，标记就绪
+      // 转写成功：离开「转写中」+ 清实时进度（同一次 set 原子完成，
+      // 避免两次 set 之间渲染读到 transcribingIds 已清、progress 还在的中间态）
       set(s => {
         const next = new Set(s.transcribingIds);
         next.delete(id);
-        return { transcribingIds: next };
+        const prog = { ...s.transcribeProgress };
+        delete prog[id];
+        return { transcribingIds: next, transcribeProgress: prog };
       });
       get().patchBook(id, { transcriptReady: true });
       // 接 AI 归类（复用 BEV-189）：把转写文本喂分类器，进「分类中」极光呼吸
@@ -294,17 +297,14 @@ export const useBookStore = create<BookStore>((set, get) => ({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error('[transcription]', err);
+      // 失败同样一次 set 原子清理：离开「转写中」+ 记错误 + 清实时进度
+      //（卡片态此后由 transcribeErrors / classifyingIds / transcriptReady 决定）
       set(s => {
         const next = new Set(s.transcribingIds);
         next.delete(id);
-        return { transcribingIds: next, transcribeErrors: { ...s.transcribeErrors, [id]: msg } };
-      });
-    } finally {
-      // 清理实时进度（卡片态此后由 transcribeErrors / classifyingIds / transcriptReady 决定）
-      set(s => {
         const prog = { ...s.transcribeProgress };
         delete prog[id];
-        return { transcribeProgress: prog };
+        return { transcribingIds: next, transcribeProgress: prog, transcribeErrors: { ...s.transcribeErrors, [id]: msg } };
       });
     }
   },
