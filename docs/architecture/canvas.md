@@ -1,6 +1,6 @@
 # 研究画布（ConversationCanvas）
 
-> 最后核实：2026-07-05 · 依据：画布导航改版步骤 1-4（顶栏 WorkspaceTopBar 主题切换 / CanvasScopePill 聚焦药丸 + 阅读即聚焦 / OutlineFloat 大纲浮层 / BookSpineDock 60px 书脊坞替换 TopicSidebar 宽目录栏，均零改画布内部；退役 TopicSidebar，不再保留双击钻取单书镜头）+ 'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板支持统一卡片（isCardStack 单点判定）+ 二次评审修复（两层 memo 选中态回归、landing 快照/删除单次读取收口、canvasService 列名映射表）+ BEV-297 全部集成 · 活跃开发区（ConversationCanvas 热区）
+> 最后核实：2026-07-05 · 依据：画布导航改版步骤 1-4 + 验收修复（WorkspaceTopBar 加 z-50 修主题下拉被画布盖住点不到的层叠陷阱——中间切换器 -translate-x-1/2 开了新层叠上下文困住下拉 z 值；书脊坞删「素材」竖标签；CoverLoading 长标题截断 2 行）（顶栏 WorkspaceTopBar 主题切换 / CanvasScopePill 聚焦药丸 + 阅读即聚焦 / OutlineFloat 大纲浮层 / BookSpineDock 60px 书脊坞替换 TopicSidebar 宽目录栏，均零改画布内部；退役 TopicSidebar，不再保留双击钻取单书镜头）+ 'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板支持统一卡片（isCardStack 单点判定）+ 二次评审修复（两层 memo 选中态回归、landing 快照/删除单次读取收口、canvasService 列名映射表）+ BEV-297 全部集成 · 活跃开发区（ConversationCanvas 热区）
 
 ## 在哪里
 

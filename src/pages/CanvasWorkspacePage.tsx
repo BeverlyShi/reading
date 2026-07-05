@@ -290,7 +290,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
           onSpineClick={onSpineClick}
           onHome={onHome}
           onImport={onBack}
-          lensLabel={isBookLens ? '在读' : '素材'}
         />
 
         {/* 阅读抽屉（读时展开、推窄画布不遮挡；可拖宽、松手落库）。

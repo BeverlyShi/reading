@@ -110,7 +110,9 @@ export function WorkspaceTopBar({
   return (
     <div
       data-tauri-drag-region
-      className="relative flex h-11 shrink-0 select-none items-center gap-2 px-3"
+      // z-50：整条 header 抬到 body 之上。中间切换器用了 -translate-x-1/2(transform 会开新层叠上下文)，
+      //  否则其下拉的 z-50 被困在该上下文里、被更靠后的画布兄弟节点盖住 → 下拉点不到（切主题失效）。
+      className="relative z-50 flex h-11 shrink-0 select-none items-center gap-2 px-3"
     >
       <Button variant="ghost" size="sm" className="h-7 shrink-0 gap-1 px-2" onClick={onBack}>
         <ChevronLeft className="h-4 w-4" /> <span className="text-xs">内容库</span>

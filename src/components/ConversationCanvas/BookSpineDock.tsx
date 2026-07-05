@@ -27,8 +27,6 @@ interface BookSpineDockProps {
   onHome: () => void;
   /** + 导入：去内容库导入素材 */
   onImport: () => void;
-  /** 坞顶「素材 / 正在读」小标签 */
-  lensLabel: string;
 }
 
 function progressText(pct: number): string {
@@ -80,7 +78,7 @@ function Spine({
 }
 
 export function BookSpineDock({
-  books, activeBookId, focusBookId, onSpineClick, onHome, onImport, lensLabel,
+  books, activeBookId, focusBookId, onSpineClick, onHome, onImport,
 }: BookSpineDockProps) {
   return (
     <nav className="flex w-[60px] shrink-0 flex-col items-center gap-1.5 overflow-visible border-r border-border bg-muted/40 py-2">
@@ -95,9 +93,6 @@ export function BookSpineDock({
       </button>
 
       <span className="my-1 h-px w-6 shrink-0 bg-border" />
-      <span className="shrink-0 text-[9px] font-bold uppercase tracking-wide text-muted-foreground [writing-mode:vertical-rl]">
-        {lensLabel}
-      </span>
 
       {books.map(b => (
         <Spine
