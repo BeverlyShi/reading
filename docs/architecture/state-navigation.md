@@ -28,7 +28,7 @@
 | AppView | 页面 | 说明 |
 |---|---|---|
 | `bookshelf` (lens: list/topics) | BookshelfPage | 内容库 |
-| `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头）。顶栏 = `WorkspaceTopBar`（返回 + 中间主题名下拉切主题 + Agent 开关）；单书镜头顶栏中间为书名纯文本 |
+| `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头）。顶栏 = `WorkspaceTopBar`（返回 + 中间主题名下拉切主题 + Agent 开关）；单书镜头顶栏中间为书名纯文本。左栏 = 纯目录树（`TopicSidebar`，大纲已迁画布 `OutlineFloat` 浮层，原 BEV-268 左栏双 tab 退役） |
 | `reader` (bookId) | ReaderPage / TranscriptReaderPage | 按格式分流（BEV-217） |
 | `vocabulary` | VocabularyPage | 词库 |
 | `devsearch` | __DevSearchPage | 临时验收页（BEV-41，DEV only） |

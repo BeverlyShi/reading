@@ -11,15 +11,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Sparkles, Plus, List, ListTree } from 'lucide-react';
+import { Sparkles, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { type NavBook, type OtherTheme } from '@/components/ConversationCanvas/TopicNavigator';
 import { WorkspaceTopBar } from '@/components/ConversationCanvas/WorkspaceTopBar';
 import { CanvasScopePill } from '@/components/ConversationCanvas/CanvasScopePill';
+import { OutlineFloat } from '@/components/ConversationCanvas/OutlineFloat';
 import { TopicSidebar } from '@/components/ConversationCanvas/TopicSidebar';
-import { OutlineSidebar } from '@/components/ConversationCanvas/OutlineSidebar';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
 import { ReaderPage } from '@/pages/ReaderPage';
 import { TranscriptReaderPage, type TranscriptReaderHandle } from '@/pages/TranscriptReaderPage';
@@ -65,13 +65,13 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   const [agentOpen, setAgentOpen] = useState(true);
   // BEV-270③：整条左栏侧边栏可收起（收 0 还画布全宽），顶栏留重开入口。
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  // BEV-268：左栏「目录 ↔ 写作大纲」双 tab（仅主题镜头）。大纲是群岛结构的实时投影派生视图。
-  const [leftTab, setLeftTab] = useState<'catalog' | 'outline'>('catalog');
-  // BEV-295：主题镜头下打开子话题详情时，左栏自动切到「大纲」（此时大纲收敛为该簇子树、承担面板导航）
-  //  并确保侧边栏可见。单书镜头无大纲，面板自渲子树兜底，不在此处理。
+  // 大纲画布浮层（导航改版·步骤 3）：大纲从「左栏 tab」搬到画布右上浮层，与阅读并存。仅主题镜头有大纲。
+  const [outlineFloatOpen, setOutlineFloatOpen] = useState(false);
+  // BEV-295：主题镜头下打开子话题详情时，自动开大纲浮层（收敛为该簇子树、承担面板导航）。
+  //  单书镜头无大纲，面板自渲子树兜底，不在此处理。
   const detailClusterId = useCanvasStore(s => s.detailClusterId);
   useEffect(() => {
-    if (detailClusterId && projectId) { setLeftTab('outline'); setSidebarOpen(true); }
+    if (detailClusterId && projectId) setOutlineFloatOpen(true);
   }, [detailClusterId, projectId]);
   // 阅读面板：打开的书 id（null = 纯画布）。单书入口进入即打开（阶段二）
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId ?? null);
@@ -330,50 +330,24 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
                 />
               )
             )}
-            {!readerVisible && (() => {
-              const sidebar = (
-                <TopicSidebar
-                  mode={sidebarMode}
-                  topicName={sidebarTopicName}
-                  books={sidebarBooks}
-                  otherThemes={otherThemes}
-                  focusBookId={focusBookId}
-                  drilledBookId={drilledBookId}
-                  onPickTopic={pickTopic}
-                  onFocusBook={onFocusBook}
-                  onReadBook={onReadBook}
-                  onDrillBook={onDrillBook}
-                  onSwitchTheme={pid => onSwitchProject?.(pid)}
-                  onCollapse={() => setSidebarOpen(false)}
-                  onOpenOutline={sidebarMode === 'topic' ? () => setLeftTab('outline') : undefined}
-                />
-              );
-              // 单书镜头：无大纲，直接渲目录树（退化）
-              if (sidebarMode !== 'topic') return sidebar;
-              // 主题镜头：目录 ↔ 写作大纲 双 tab（BEV-268）
-              return (
-                <div className="flex h-full flex-col">
-                  <div className="flex shrink-0 items-center gap-1 px-2 pt-2">
-                    {([['catalog', '目录', List], ['outline', '大纲', ListTree]] as const).map(([key, label, Icon]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setLeftTab(key)}
-                        className={cn(
-                          'flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg text-[13px] font-semibold transition-colors',
-                          leftTab === key ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted',
-                        )}
-                      >
-                        <Icon className="h-[15px] w-[15px]" /> {label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="min-h-0 flex-1">
-                    {leftTab === 'catalog' ? sidebar : <OutlineSidebar />}
-                  </div>
-                </div>
-              );
-            })()}
+            {/* 左栏 = 纯目录树（大纲已迁画布右上浮层，步骤 3）。主题行 ListTree 改为开大纲浮层 */}
+            {!readerVisible && (
+              <TopicSidebar
+                mode={sidebarMode}
+                topicName={sidebarTopicName}
+                books={sidebarBooks}
+                otherThemes={otherThemes}
+                focusBookId={focusBookId}
+                drilledBookId={drilledBookId}
+                onPickTopic={pickTopic}
+                onFocusBook={onFocusBook}
+                onReadBook={onReadBook}
+                onDrillBook={onDrillBook}
+                onSwitchTheme={pid => onSwitchProject?.(pid)}
+                onCollapse={() => setSidebarOpen(false)}
+                onOpenOutline={sidebarMode === 'topic' ? () => setOutlineFloatOpen(true) : undefined}
+              />
+            )}
           </div>
         </div>
         {/* 左栏拖宽手柄（BEV-270：侧边栏展开时才有；目录树/阅读共用宽度，优先压画布、不挤 Agent，松手落库） */}
@@ -422,6 +396,10 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
           />
           {/* scope 聚焦药丸（步骤 2）：聚焦某书时左上「只看《X》✕」，点击回全景。叠加在画布列，零改画布内部 */}
           <CanvasScopePill bookTitle={focusBookTitle} onClear={pickTopic} />
+          {/* 大纲画布浮层（步骤 3）：右上开关 + 浮层，与阅读并存。仅主题镜头有大纲 */}
+          {!isBookLens && (
+            <OutlineFloat open={outlineFloatOpen} onToggle={() => setOutlineFloatOpen(o => !o)} />
+          )}
         </div>
 
         {/* Agent 栏拖宽手柄（在 Agent 栏左侧，向左拖变宽；同样优先压画布、不挤阅读面板） */}
