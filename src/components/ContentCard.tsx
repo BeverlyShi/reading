@@ -158,7 +158,7 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
         className={cn(
           "group flex items-center cursor-pointer transition-colors [content-visibility:auto]",
           compact
-            ? "rounded-[10px] p-2.5 gap-3 border border-border bg-card hover:shadow-sm hover:border-[color:rgba(24,24,30,0.14)] [contain-intrinsic-size:auto_64px]"
+            ? "rounded-lg p-2.5 gap-3 border border-border bg-card hover:shadow-sm hover:border-[color:rgba(24,24,30,0.14)] [contain-intrinsic-size:auto_64px]"
             : "rounded-xl p-4 gap-3.5 hover:bg-muted/40 min-h-[88px] [contain-intrinsic-size:auto_128px]",
           classifying && "classifying-aurora border border-[#5e5ce6]/35 rounded-xl",
           arriving && "book-arrive",
@@ -170,7 +170,7 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
       >
           <div className={cn(
             "overflow-hidden flex-shrink-0",
-            compact ? "w-11 h-11 rounded-[9px]" : "w-16 h-16 rounded-xl",
+            compact ? "w-11 h-11 rounded-lg" : "w-16 h-16 rounded-xl",
           )}>
             <Thumb book={book} />
           </div>
@@ -191,7 +191,7 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
               {pinned && (
                 <span
                   title="手动归类 · AI 不会挪动"
-                  className="flex items-center gap-0.5 text-[10px] font-medium text-violet-600 dark:text-violet-400"
+                  className="flex items-center gap-0.5 text-[10px] font-medium text-brand"
                 >
                   <Pin className="h-3 w-3" />
                   已钉住
@@ -208,11 +208,11 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
                 </button>
               )}
             </div>
-            <p className={cn("font-bold leading-tight truncate", compact ? "text-[12.5px]" : "text-[15px]")}>{book.title}</p>
+            <p className={cn("font-bold leading-tight truncate", compact ? "text-[13px]" : "text-base")}>{book.title}</p>
             {transcribeError ? (
               // BEV-216：转写失败——错误文案 + 重试（不卡死在「解析中」）
               <div className="mt-1 flex items-center gap-2">
-                <p className="flex-1 text-[12px] text-danger truncate" title={transcribeError.message}>
+                <p className="flex-1 text-xs text-danger truncate" title={transcribeError.message}>
                   {transcribeError.message}
                 </p>
                 <button
@@ -236,7 +236,7 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
                     {transcribing.percent}%
                   </span>
                 </div>
-                <p className="mt-1 truncate text-[11.5px] text-muted-foreground">
+                <p className="mt-1 truncate text-[11px] text-muted-foreground">
                   {transcribing.label} · 按时长计费（每月前 10h 免费）
                 </p>
               </div>
@@ -265,7 +265,7 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
           {/* Desktop hover action button — 紧凑卡省略，点卡片即打开 */}
           {!compact && (
             <button
-              className="flex-shrink-0 text-[12px] font-bold bg-muted text-muted-foreground rounded-lg px-3 py-2 opacity-0 group-hover:opacity-100 hover:bg-primary hover:text-primary-foreground transition-all"
+              className="flex-shrink-0 text-xs font-bold bg-muted text-muted-foreground rounded-lg px-3 py-2 opacity-0 group-hover:opacity-100 hover:bg-primary hover:text-primary-foreground transition-all"
               onClick={e => { e.stopPropagation(); onOpen(book.id); }}
             >
               {ACTION_LABEL[status]}

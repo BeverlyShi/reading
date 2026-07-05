@@ -58,7 +58,7 @@ export function CoverLoading({ title, author, coverData, phase }: CoverLoadingPr
 
         {/* Title + author */}
         <div className="text-center px-8">
-          <p className="text-white font-semibold text-[15px] leading-snug">{title}</p>
+          <p className="text-white font-semibold text-base leading-snug">{title}</p>
           {author && (
             <p className="text-white/55 text-sm mt-1">{author}</p>
           )}
