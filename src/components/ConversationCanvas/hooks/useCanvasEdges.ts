@@ -11,10 +11,11 @@
  */
 import { useCallback, useMemo } from 'react';
 import { MarkerType, useReactFlow, type Edge } from '@xyflow/react';
+import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { redirectEdgesToPrimary } from '../canvasMergeView';
 import { estimateCollapsedSize, facingSide, staggerPosition, type ClusterBox } from '../canvasLayout';
-import { cluNodeId } from '../canvasTree';
+import { cluNodeId, isCardStack } from '../canvasTree';
 import { reanchor } from '../constants';
 import type { buildIslandLayout } from '../canvasIslands';
 import type { CanvasNode } from '@/services/canvasService';
@@ -49,8 +50,18 @@ export function useCanvasEdges(opts: {
   // 位置算法与 rfNodes 一致：簇内子节点绝对中心 = 簇原点 + 相对坐标 + 半尺寸。
   const nodeCenterById = useMemo(() => {
     const m = new Map<string, { x: number; y: number }>();
+    // 优化：先建 clusterId → nodes[] 索引，避免 O(N×C) 平方复杂度
+    const nodesByCluster = new Map<string, typeof foldedNodes>();
+    for (const n of foldedNodes) {
+      if (n.clusterId === null) continue;
+      if (!nodesByCluster.has(n.clusterId)) {
+        nodesByCluster.set(n.clusterId, []);
+      }
+      nodesByCluster.get(n.clusterId)!.push(n);
+    }
+
     clusters.forEach((cluster, i) => {
-      const members = foldedNodes.filter(n => n.clusterId === cluster.id);
+      const members = nodesByCluster.get(cluster.id) ?? [];
       if (members.length === 0) return;
       const box = clusterBoxes.get(cluster.id)!;
       const origin = staggerPosition(cluster, i);
@@ -93,7 +104,8 @@ export function useCanvasEdges(opts: {
   const cardHeadByCluKey = useMemo(() => {
     const m = new Map<string, string>();
     for (const c of clusters) {
-      if (c.archetype !== 'card') continue;
+      // 仅渲成「卡片堆」的 'card' 簇才重定向；子簇折叠态渲胶囊（有 clu: 节点），端点保持原样
+      if (!isCardStack(c)) continue;
       const head = foldedNodes
         .filter(n => n.clusterId === c.id)
         .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))[0];
@@ -105,7 +117,8 @@ export function useCanvasEdges(opts: {
   // BEV-297：概览里真实渲出的节点集合——'card' 簇成员节点直接以自身 id 上画布，
   // 两端都可见的关系边在概览应照常渲染（否则用户拉线成功却「看不见线」）。
   const cardMemberIds = useMemo(() => {
-    const cardClusters = new Set(clusters.filter(c => c.archetype === 'card').map(c => c.id));
+    // 子簇折叠态（胶囊）的成员没上画布，端点不可见 → 不放行其关系边
+    const cardClusters = new Set(clusters.filter(isCardStack).map(c => c.id));
     return new Set(foldedNodes.filter(n => n.clusterId && cardClusters.has(n.clusterId)).map(n => n.id));
   }, [clusters, foldedNodes]);
 
@@ -240,7 +253,10 @@ export function useCanvasEdges(opts: {
       const ns = reanchor(e.sourceHandle, facingSide(a, b));
       const nt = reanchor(e.targetHandle, facingSide(b, a));
       if (ns !== e.sourceHandle || nt !== e.targetHandle) {
-        updateEdgeHandles(e.id, ns, nt).catch(err => console.error('[canvas] 翻边写回失败:', err));
+        updateEdgeHandles(e.id, ns, nt).catch(err => {
+          console.error('[canvas] 翻边写回失败:', err);
+          toast.error('连线锚点保存失败，刷新后可能回档');
+        });
       }
     }
   }, [edges, getInternalNode, updateEdgeHandles]);

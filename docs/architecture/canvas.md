@@ -1,6 +1,6 @@
 # 研究画布（ConversationCanvas）
 
-> 最后核实：2026-07-04 · 依据：全量代码核查（Haiku 探索代理）+ BEV-297 PR1（块 id / timeline.loop） · 活跃开发区（BEV-297 分支）
+> 最后核实：2026-07-05 · 依据：'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板支持统一卡片（isCardStack 单点判定）+ 二次评审修复（两层 memo 选中态回归、landing 快照/删除单次读取收口、canvasService 列名映射表）+ BEV-297 全部集成 · 活跃开发区（ConversationCanvas 热区）
 
 ## 在哪里
 
@@ -28,12 +28,12 @@
 | hook | 职责 |
 |---|---|
 | `useCanvasData` | 派生表：nodeById/clusterById、BEV-204 合并折叠视图、BEV-260 来源调色板 + 聚焦降透明 |
-| `useCanvasNodes` | rfNodes：群岛概览 / 钻入聚焦 / 游离节点三模式装配；**父子顺序契约集中在组装处** |
-| `useCanvasEdges` | rfEdges + nodeCenterById/resolveHandles（空锚点实时算朝向）+ flipEdgeAnchors 翻边；BEV-297：概览放行两端皆 'card' 成员节点的关系边（其余仍不画），'card' 父子树枝边端点重定向到卡头节点 |
+| `useCanvasNodes` | rfNodes：群岛概览 / 钻入聚焦 / 游离节点三模式装配；**两层 memo**（第一层 baseNodes 结构装配仅依赖数据，第二层 rfNodes 轻量应用选中/高亮状态浅拷贝），避免每次选择变化都全量重算。**两层字段契约**：第二层按 `data.clusterId` 做「选簇→联动亮」比对，第一层只给 card 簇成员与群岛簇 pill 装配该字段（聚焦子节点/子簇 pill/游离节点不装配、不因选簇而亮）；比对须判 `clusterId != null`，防未选中时 `null === null` 全亮。**父子顺序契约集中在组装处** |
+| `useCanvasEdges` | rfEdges + nodeCenterById/resolveHandles（空锚点实时算朝向，建 clusterId→nodes Map 去 O(N×C) 平方复杂度）+ flipEdgeAnchors 翻边（失败 toast 用户可感知）；BEV-297：概览放行两端皆 'card' 成员节点的关系边（其余仍不画），'card' 父子树枝边端点重定向到卡头节点 |
 | `useConnectLogic` | onConnect（RAG 判关系 / 簇朴素线；判不到关系/出错/跨书直接落无关系普通线，不弹选择器）+ onConnectEnd 拖出建点 + 删改边 + 两态（pendingEdge/editRelEdgeId） |
 | `useCanvasViewport` | 首帧 fitView / 可读聚焦镜头 / 高亮 / BEV-211 面板改宽补偿 + onNodeDragStop 拖拽落库 |
 | `useIslandLayout` | BEV-274 群岛聚集/装箱/pin/落位/整理 + regrouping 态 |
-| `useCardEditing` | 结论卡/节点编辑落库 + 新建（createNodeAt / 卡内保存 / 删节点 / 改簇名） |
+| `useCardEditing` | 结论卡/节点编辑落库（保存失败/节点被删 toast 用户可感知）+ 新建（createNodeAt / 卡内保存 / 删节点 / 改簇名） |
 | `useDetailPanel` | BEV-295 子话题详情面板：detailClusterId/detailView + escape/activeCluster effect |
 | `useDeleteCluster` | 删簇二次确认状态机 + 跳过偏好（requestDeleteCluster / handleConfirmDelete） |
 | `useSourceNavigation` | 溯源/看原文/追问（handleReadOrigin / handleAskFollowup / handleJumpToSource） |
@@ -48,9 +48,9 @@
 
 层级：**岛 island → 簇 cluster（=一张结论卡，可多级）→ 节点 node（卡内要点行）→ detail_json（sections + 递归 subCard，最多 3 层）**。类型定义集中在 `src/services/canvasService.ts`（CanvasCluster / CanvasNode / CanvasEdge / CanvasIsland / NodeDetail / NodeSubCard / CanvasArchetype / NodeOrigin）。表见 [data-model.md](data-model.md)。
 
-- 锚点多态：`book_id XOR project_id` 恰一个非空（单书画布 vs 项目全景）。
+- 锚点多态：`book_id XOR project_id` 恰一个非空（单书画布 vs 项目全景）。按镜头拼列名的 SQL 一律取自 `canvasService` 模块级 `SCOPE_COL` 运行时映射表（闭合 as const，非纯类型注解），禁止改为动态来源。
 - **archetype（BEV-297 起）**：AI 落卡恒写哨兵 `'card'`（统一卡片模型：簇=纯容器，一卡一节点，成员节点渲 CanvasNode）；7 个版式值全部为遗留（不再生成，存量照常渲染）；null = 旧图簇。`'card'` 簇的节点在项目镜头照常走 BEV-172 fork/exclude（canvasStore 两处豁免判断已排除哨兵）。
-- **'card' 簇渲染（BEV-297 / PR3）**：群岛模式装配分支在 `useCanvasNodes`（排在遗留 conclusionCard 分支之前）——成员节点按 orderIndex 竖排渲 CanvasNode（结论即卡头，原型 B 口径）；展开/折叠走簇级 `cardExpanded`（与结论卡同一持久化开关）；布局槽位由 `useIslandLayout.cardSizeOf` 的 'card' 分支经 `canvasLayout.estimateCanvasNodeSize`（逐块保守估高）计算；单节点卡删节点=删簇（走确认）。父子 'card' 簇以群岛树枝边相连：'card' 簇无 `clu:` 容器节点，`useCanvasEdges` 把树枝边端点重定向到卡头节点（orderIndex 最小成员）、把手换 CanvasNode 的 'right'/'left'（下方兜底翻 'bottom'/'top'）。已知留白：详情面板对 'card' 簇暂出空态（正文在画布可读）、'card' 子簇暂无胶囊折叠形态（渲整卡）、落位「识别中」loading 不在卡上显示。
+- **'card' 簇渲染（BEV-297 / PR3）**：群岛模式装配分支在 `useCanvasNodes`（排在遗留 conclusionCard 分支之前）——成员节点按 orderIndex 竖排渲 CanvasNode（结论即卡头，原型 B 口径）；展开/折叠走簇级 `cardExpanded`（与结论卡同一持久化开关）；布局槽位由 `useIslandLayout.cardSizeOf` 的 'card' 分支经 `canvasLayout.estimateCanvasNodeSize`（逐块保守估高）计算；单节点卡删节点=删簇（走确认）。父子 'card' 簇以群岛树枝边相连：卡片堆无 `clu:` 容器节点，`useCanvasEdges` 把树枝边端点重定向到卡头节点（orderIndex 最小成员）、把手换 CanvasNode 的 'right'/'left'（下方兜底翻 'bottom'/'top'）。**'card' 子簇（子话题）折叠态渲 BEV-295 胶囊**（点击 → 详情面板下钻，与遗留子簇同交互）：是否渲卡片堆由 `canvasTree.isCardStack()` 单点判定——渲染（useCanvasNodes）、布局占位（cardSizeOf）、连线端点（cardHeadByCluKey/cardMemberIds）三处共用，改判定只改这一处。详情面板对 'card' 簇用 `CanvasNodeReadContent`（CanvasNode 导出的只读阅读件）渲结论+摘要+积木。已知留白：落位「识别中」loading 不在卡上显示。
 - **提炼落卡（BEV-297）**：`cardExtractService` 输出 `{topic, conclusion, summary, blocks}`；落库 topic→cluster.title、conclusion→node.label、summary+blocks→detail_json；cluster.headline/loopNote 与 node.slot/order_index 停止写入（废弃不删列）。撞卡 same_as 整合重写产出同一契约，target 簇整合后升级为 'card' 模型（用户痕迹板块顺延保留；遗留 subCard 内容在 CanvasNode 下不展示，仅存库）。
 - 来源记账 `NodeOrigin: 'ai' | 'user' | 'user-edited'`。
 - **块 id（BEV-297）**：每块积木 Section 有可选 `id`，由写入层统一补发——所有 detail_json 落库必须经 `canvasService.serializeNodeDetail()`（内部 `ensureSectionIds`），禁止手写 `JSON.stringify(detail)`。读取侧不补 id（存量 JSON 无 id 合法）；`validateSection` 白名单放行合法 id，其余未知字段照旧剥除。
@@ -58,8 +58,8 @@
 
 ## 关键数据流
 
-- **对话 → 落卡**：卡片对象在调用方（`useCanvasExtract`）经 `cardExtractService`（`extractCard`/`extractCards`，DeepSeek 提炼统一卡片 {conclusion, summary, blocks}，BEV-297）先提炼好，再由 `ChatPanel/landing.ts landCard()` 直接 `canvasStore.addCluster`（原子写 cluster+单节点）落库并聚焦新卡；`landCard()` 本身不调 extract。**自动分岛只发生在多卡批量总结流程**（`useCanvasExtract` 里 `landCards()` + 逐一 `placeCandidateCluster()` 之后调 `regroupIslands()`），单卡 `landCard()` 不触发分岛。
-  - ChatPanel 已由单文件拆为目录（对齐 ReaderPage）：外壳 `ChatPanel.tsx` + 容器 `useChatPanel.ts` + 域 hook `hooks/useChatStream|useChatScroll|useCanvasExtract` + 纯逻辑模块 `landing.ts`（landGraph/landCard/landCards）、`placement.ts`（placeCandidateCluster 落位四态，注入 patchUndo 回调；判定后用最新 store 复核候选在场——「撤销此次」抢先删簇时放弃落位，BEV-298）。改落卡/落位/总结逻辑进 `useCanvasExtract` + 这两个模块。
+- **对话 → 落卡**：卡片对象在调用方（`useCanvasExtract`）经 `cardExtractService`（`extractCard`/`extractCards`，DeepSeek 提炼统一卡片 {conclusion, summary, blocks}，BEV-297）先提炼好，再由 `ChatPanel/landing.ts landCard()` 直接 `canvasStore.addCluster`（原子写 cluster+单节点）落库并聚焦新卡；`landCard()` 本身不调 extract。删旧簇经 `snapshotAndRemoveStale()`（landGraph/landCard 共用）：**单次** getState 读取，同一份 stale 清单既构撤销快照也做删除（消除两次读取间集合变化 → 撤销恢复错误集合的窗口）；快照取第一个旧簇、删除清全部同源旧簇，单簇删除失败不中断流程（无跨调用事务）。**自动分岛只发生在多卡批量总结流程**（`useCanvasExtract` 里 `landCards()` + 逐一 `placeCandidateCluster()` 之后调 `regroupIslands()`），单卡 `landCard()` 不触发分岛。
+  - ChatPanel 已由单文件拆为目录（对齐 ReaderPage）：外壳 `ChatPanel.tsx` + 容器 `useChatPanel.ts` + 域 hook `hooks/useChatStream|useChatScroll|useCanvasExtract` + 纯逻辑模块 `landing.ts`（landGraph/landCard/landCards 内部并发容错）、`placement.ts`（placeCandidateCluster 落位四态，注入 patchUndo 回调；判定后用最新 store 复核候选在场——「撤销此次」抢先删簇时放弃落位，BEV-298）。改落卡/落位/总结逻辑进 `useCanvasExtract` + 这两个模块。
 - **画布 → 对话/原文**：全部经 canvasStore 的 pending 信号（`pendingFollowup` 追问、`pendingCitationJump` 看原文跳 CFI、`pendingScrollMessageId` 滚到消息等），生产者 set、消费者 consume。
 - **删除**：簇软删（is_deleted）+ 级联；节点/边硬删。
 

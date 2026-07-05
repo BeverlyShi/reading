@@ -10,7 +10,7 @@ const API_URL = 'https://api.deepseek.com/chat/completions';
 
 interface DeepSeekChoice {
   finish_reason?: string;
-  message?: { content?: string | null; tool_calls?: LlmToolCall[] };
+  message?: { content?: string | null; reasoning_content?: string | null; tool_calls?: LlmToolCall[] };
   delta?: { content?: string | null };
 }
 interface DeepSeekResponse { choices?: DeepSeekChoice[] }
@@ -48,6 +48,7 @@ export const deepseekAdapter: ProviderAdapter = {
       content: choice?.message?.content ?? '',
       finishReason: choice?.finish_reason ?? '',
       toolCalls: choice?.message?.tool_calls,
+      reasoningContent: choice?.message?.reasoning_content ?? undefined,
     };
   },
 

@@ -13,7 +13,7 @@ import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import type { Node } from '@xyflow/react';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { type CanvasRFNode } from '../CanvasNode';
-import { sourceKeyOf, cluNodeId, TREE_SIZE } from '../canvasTree';
+import { sourceKeyOf, cluNodeId, isCardStack, TREE_SIZE } from '../canvasTree';
 import { estimateCollapsedSize, estimateCanvasNodeSize, CLUSTER_PADDING, type ClusterBox } from '../canvasLayout';
 import { UNASSIGNED_ISLAND } from '../constants';
 import { foldMergeGroups } from '../canvasMergeView';
@@ -94,7 +94,9 @@ export function useCanvasNodes(opts: {
   const unmergeMember = useCanvasStore(s => s.unmergeMember);
   const setMergePrimary = useCanvasStore(s => s.setMergePrimary);
 
-  const rfNodes: Node[] = useMemo(() => {
+  // 第一层 useMemo：稳定的结构装配（clusters/nodes/foldedNodes → 基础节点数组）
+  // 仅依赖结构数据，不依赖易变的选中/高亮状态；避免每次选择都重算布局
+  const baseNodes: Node[] = useMemo(() => {
     const groups: Node[] = [];
     const children: CanvasRFNode[] = [];
     const pills: Node[] = [];
@@ -123,7 +125,8 @@ export function useCanvasNodes(opts: {
         if (!cr) continue;
         // BEV-297：统一卡片簇（哨兵 'card'）——成员节点直接渲 CanvasNode（结论即卡头，与原型 B 一致），
         // 竖排堆叠（整合保留的用户板块跟在主卡下方）；展开态走簇级 cardExpanded（与结论卡同一持久化开关）。
-        if (c.archetype === 'card') {
+        // 子簇（子话题）折叠态不走本分支：落到下方遗留分支渲 BEV-295 胶囊，点击 → 详情面板下钻。
+        if (isCardStack(c)) {
           const members = foldedNodes
             .filter(n => n.clusterId === c.id)
             .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
@@ -137,7 +140,8 @@ export function useCanvasNodes(opts: {
               data: {
                 label: n.label, detail: n.detail, expanded,
                 hasSource: !!c.sourceMessageId,
-                selected: selectedNodeId === n.id || selectedClusterId === c.id,
+                clusterId: c.id, // 供第二层 memo 做「选簇 → 成员联动亮」比对
+                selected: false, // 由第二层 memo 根据状态覆盖
                 editable: !curateMode,
                 onToggleExpand: () => handleToggleCardExpand(c.id),
                 onEnsureExpanded: () => { if (!c.cardExpanded) handleToggleCardExpand(c.id); },
@@ -172,7 +176,8 @@ export function useCanvasNodes(opts: {
             isChild,
             parentTitle: isChild ? (clusterById.get(c.parentClusterId!)?.title ?? null) : null,
             capsule: isChild && !c.cardExpanded,
-            items: cardItems, isSelected: selectedClusterId === c.id, isPlacing: pendingPlacementIds.has(c.id),
+            items: cardItems, isSelected: false, // 由第二层 memo 根据状态覆盖
+            isPlacing: pendingPlacementIds.has(c.id),
             expanded: !!c.cardExpanded, onToggleExpand: handleToggleCardExpand,
             onOpenDetail: handleOpenDetail, // BEV-295：子簇胶囊点击 → 详情面板
             onReadOrigin: handleCardReadOrigin,
@@ -202,7 +207,8 @@ export function useCanvasNodes(opts: {
             label: c.title ?? '', color: sourceColor(sourceKeyOf(c)),
             collapsed: true,
             nodeCount: foldedNodes.filter(n => n.clusterId === c.id).length,
-            selected: selectedClusterId === c.id,
+            clusterId: c.id, // 供第二层 memo 做选中比对
+            selected: false, // 由第二层 memo 根据状态覆盖
             isPlacing: pendingPlacementIds.has(c.id),
           },
         });
@@ -218,8 +224,8 @@ export function useCanvasNodes(opts: {
           position: { x: focusLayout.box.x, y: focusLayout.box.y },
           data: {
             onRequestDelete: requestDeleteCluster,
-            isSelected: selectedClusterId === F,
-            isHighlighted: highlightClusterId === F,
+            isSelected: false, // 由第二层 memo 根据状态覆盖
+            isHighlighted: false, // 由第二层 memo 根据状态覆盖
             isNew: recentClusterId === F && dismissedNewId !== F,
             title: cluster.title ?? '',
             onSaveTitle: handleSaveClusterTitle,
@@ -240,7 +246,8 @@ export function useCanvasNodes(opts: {
             data: {
               label: n.label, detail: n.detail, expanded: isExpanded,
               hasSource: !!cluster.sourceMessageId,
-              selected: selectedNodeId === n.id, editable: true,
+              selected: false, // 由第二层 memo 根据状态覆盖
+              editable: true,
               autoFocusTitle: autoFocusNodeId === n.id,
               onToggleExpand: handleToggleExpand, onJumpToSource: handleJumpToSource,
               onAskFollowup: handleAskFollowup, onReadOrigin: handleReadOrigin,
@@ -290,7 +297,7 @@ export function useCanvasNodes(opts: {
           detail: n.detail,
           expanded: isExpanded,
           hasSource: false,
-          selected: selectedNodeId === n.id || selectedFreeIds.has(n.id),
+          selected: false, // 由第二层 memo 根据状态覆盖
           editable: true,
           autoFocusTitle: autoFocusNodeId === n.id,
           onToggleExpand: handleToggleExpand,
@@ -342,7 +349,36 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId, dismissedNewId, expandedIds, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
+
+  // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
+  // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构
+  const rfNodes: Node[] = useMemo(() => {
+    const result: Node[] = [];
+    for (const node of baseNodes) {
+      const updated = { ...node, data: { ...node.data } };
+
+      // 应用易变状态：selected / isSelected / isHighlighted
+      // 「选簇 → 联动亮」只对第一层显式装配了 data.clusterId 的节点生效（card 簇成员、群岛簇 pill）；
+      // 聚焦子节点/子簇 pill/游离节点不装配该字段（与拆分前语义一致，不因选簇而亮）。
+      // clusterId 可能为 null（游离节点），必须判非空，否则 selectedClusterId 为 null 时 null === null 全亮。
+      if (node.type === 'canvasNode') {
+        const cid = (node.data as any).clusterId;
+        (updated.data as any).selected = selectedNodeId === node.id || (cid != null && selectedClusterId === cid) || selectedFreeIds.has(node.id);
+      } else if (node.type === 'conclusionCard') {
+        (updated.data as any).isSelected = selectedClusterId === (node.data as any).clusterId;
+      } else if (node.type === 'clusterTitleNode') {
+        const cid = (node.data as any).clusterId;
+        (updated.data as any).selected = cid != null && selectedClusterId === cid;
+      } else if (node.type === 'clusterGroup') {
+        (updated.data as any).isSelected = selectedClusterId === node.id;
+        (updated.data as any).isHighlighted = highlightClusterId === node.id;
+      }
+
+      result.push(updated);
+    }
+    return result;
+  }, [baseNodes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId]);
 
   return rfNodes;
 }

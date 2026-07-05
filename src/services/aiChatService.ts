@@ -1,14 +1,16 @@
 /**
  * aiChatService.ts — BEV-112 书籍问答 Agent
  *
- * 单轮 Tool Calling 流程：
- *   用户消息 → DeepSeek 第一次调用（非流式，携带 search_book_content tool）
- *     → 若 tool_calls：执行 RAG → DeepSeek 第二次调用（流式）
- *     → 若 stop：直接流式输出
+ * Tool Calling 流程（支持一次提问多次查书 + DSML 泄漏抢救）：
+ *   用户消息 → DeepSeek 第一次调用（非流式，parallel_tool_calls 开启，模型可一次
+ *   发起多个 search_book_content）→ 逐个执行、段落全局编号 → 流式回答（toolChoice
+ *   'none'）。若流式轮仍泄漏工具意图（llmClient 的 dsmlGuard 拦下乱码并抢救出
+ *   toolCalls），补执行检索再重试，工具轮总数封顶 MAX_TOOL_ROUNDS。
+ *   若 stop：直接流式模拟输出。
  */
 
 import { chatComplete, chatStream } from './llm/llmClient';
-import type { LlmMessage } from './llm/types';
+import type { ChatResult, LlmMessage, LlmToolCall } from './llm/types';
 import {
   buildSystemPrompt, defineTools, formatToolResult, CITATION_PROMPT_SUFFIX,
 } from './prompts/chat';
@@ -19,6 +21,8 @@ import { isTauri } from './env';
 
 // 模型选型见 llm/models.ts 任务 chat（对话 Agent 用 flash；提取到画布才用 v4-pro）
 const HISTORY_ROUNDS = 10; // 每次携带最近 N 轮（user+assistant 各算1条）
+const MAX_TOOL_ROUNDS = 3;      // 一次提问最多执行 3 轮工具（含 DSML 泄漏抢救轮）
+const MAX_CALLS_PER_ROUND = 5;  // 单轮最多执行 5 个工具调用（防模型失控扫库）
 
 // ── 对外类型 ────────────────────────────────────────────────────────────────
 
@@ -220,98 +224,93 @@ export async function sendMessage(
     { role: 'user' as const, content: userMsg },
   ];
 
+  // ── 工具执行（跨轮共享状态：段落全局编号、chunk 去重、summarize 只执行一次）──
+  const sources: CitationCandidate[] = [];
+  const seenChunkIds = new Set<string>();
+  let withCitation = false;
+  let summarizeResult: string | null = null;
+
+  const executeToolCalls = async (toolCalls: LlmToolCall[]): Promise<LlmMessage[]> => {
+    const toolMsgs: LlmMessage[] = [];
+    const capped = toolCalls.slice(0, MAX_CALLS_PER_ROUND);
+    // 多查并行时每查取 3 段、单查取 5 段：控制回灌 token 总量
+    const kPerQuery = capped.length > 1 ? 3 : 5;
+    for (const tc of capped) {
+      let resultText: string;
+      if (tc.function?.name === 'summarize_to_canvas') {
+        // 总结到画布：交回 ChatPanel/useCanvasExtract.runSummarize 执行真正的多卡提炼
+        //（内部用 v4-pro）；同轮多次调用只执行一次，其余复用结果
+        if (summarizeResult == null) {
+          let scope: 'since_last' | 'all' = 'since_last';
+          try {
+            if (JSON.parse(tc.function?.arguments ?? '{}').scope === 'all') scope = 'all';
+          } catch { /* 默认 since_last */ }
+          const r = await cb.onSummarize?.({ scope });
+          summarizeResult = r && r.count > 0
+            ? `已把讨论整理成 ${r.count} 张结论卡放到画布${r.titles.length ? `（主题：${r.titles.join('、')}）` : ''}。请用一句话向用户确认这件事，并提示可在画布查看。`
+            : '没有可总结的新讨论内容，请如实告知用户。';
+        }
+        resultText = summarizeResult;
+      } else {
+        // search_book_content（默认）：RAG 检索；段落编号全局递增，与 sources.index 对齐
+        let query = userMsg;
+        try {
+          query = JSON.parse(tc.function?.arguments ?? '{}').query ?? userMsg;
+        } catch { /* 解析失败则直接用用户原文 */ }
+        const hits = await searchSimilarChunks(ctx.bookId, query, kPerQuery);
+        const fresh = hits.filter(h => !seenChunkIds.has(h.chunk.id));
+        fresh.forEach(h => seenChunkIds.add(h.chunk.id));
+        withCitation = true;
+        if (hits.length > 0 && fresh.length === 0) {
+          resultText = '本次检索命中的段落已在前面的检索结果中给出，请直接引用对应的 [段落 N]。';
+        } else {
+          const startIndex = sources.length;
+          resultText = formatToolResult(fresh, ctx.title, startIndex);
+          fresh.forEach((h, i) => sources.push({
+            index: startIndex + i + 1,
+            chunkId: h.chunk.id,
+            text: h.chunk.text,
+            cfiStart: h.chunk.cfiStart ?? '',
+            cfiEnd: h.chunk.cfiEnd ?? '',
+          }));
+        }
+      }
+      toolMsgs.push({ role: 'tool', tool_call_id: tc.id, content: resultText });
+    }
+    // 超上限的调用也要有 tool response（缺失会 400），一律回「已达上限」
+    for (const tc of toolCalls.slice(MAX_CALLS_PER_ROUND)) {
+      toolMsgs.push({ role: 'tool', tool_call_id: tc.id, content: '本轮检索次数已达上限，请基于已有结果回答。' });
+    }
+    // BEV-155：交出累计候选段落（替换语义，index 与 [段落 N] 全局对齐）
+    if (sources.length > 0) cb.onSources?.(sources.slice());
+    return toolMsgs;
+  };
+
   try {
-    // ── 第一次调用：非流式，携带 tool 定义，让 LLM 决定是否查书 ──────────────
+    // ── 第一次调用：非流式，携带 tool 定义，让 LLM 决定是否查书；开 parallel_tool_calls
+    // 让「第 1~8 周分别讲什么」这类跨度问题一次发起多个检索（也从源头减少 DSML 走样诱因）。
     // 非流式响应头在生成完毕后才到达，超时须覆盖整段生成（重试由 llmClient 兜底）
-    const first = await chatComplete('chat', [
+    const convo: LlmMessage[] = [...messages];
+    let round: ChatResult = await chatComplete('chat', [
       { role: 'system', content: buildSystemPrompt(ctx) },
-      ...messages,
+      ...convo,
     ], {
       tools: defineTools(ctx.title),
       toolChoice: 'auto',
-      parallelToolCalls: false,
+      parallelToolCalls: true,
+      // 对话恒关思考（对齐 models.ts 选型：flash 套格式够用且更快）。v4-flash 服务端
+      // 默认开思考——开着时 tool 回路必须把 reasoning_content 传回否则 400。
+      thinking: false,
       maxTokens: 2000,
       temperature: 0.7,
       timeoutMs: 90_000,
       apiKey,
     });
 
-    if (first.finishReason === 'tool_calls') {
-      // ── Tool calling 路径 ──────────────────────────────────────────────────
-      cb.onToolCall();
-
-      const toolCalls = first.toolCalls ?? [];
-      const primaryCall = toolCalls[0];
-      const toolName = primaryCall?.function?.name;
-
-      let toolResult: string;
-      let withCitation = false;
-
-      if (toolName === 'summarize_to_canvas') {
-        // ── 总结到画布：交回 ChatPanel/useCanvasExtract.runSummarize 执行真正的多卡提炼（内部用 v4-pro），再让模型给自然确认 ──
-        let scope: 'since_last' | 'all' = 'since_last';
-        try {
-          if (JSON.parse(primaryCall?.function?.arguments ?? '{}').scope === 'all') scope = 'all';
-        } catch { /* 默认 since_last */ }
-        const r = await cb.onSummarize?.({ scope });
-        toolResult = r && r.count > 0
-          ? `已把讨论整理成 ${r.count} 张结论卡放到画布${r.titles.length ? `（主题：${r.titles.join('、')}）` : ''}。请用一句话向用户确认这件事，并提示可在画布查看。`
-          : '没有可总结的新讨论内容，请如实告知用户。';
-      } else {
-        // ── search_book_content（默认）：RAG 检索 ──
-        let query = userMsg;
-        try {
-          query = JSON.parse(primaryCall?.function?.arguments ?? '{}').query ?? userMsg;
-        } catch { /* 解析失败则直接用用户原文 */ }
-
-        const hits = await searchSimilarChunks(ctx.bookId, query, 5);
-        toolResult = formatToolResult(hits, ctx.title);
-        withCitation = true;
-
-        // BEV-155：交出可被引用的候选段落（index 与 formatToolResult 的「段落 N」对齐）
-        if (hits.length > 0) {
-          cb.onSources?.(hits.map((h, i) => ({
-            index: i + 1,
-            chunkId: h.chunk.id,
-            text: h.chunk.text,
-            cfiStart: h.chunk.cfiStart ?? '',
-            cfiEnd: h.chunk.cfiEnd ?? '',
-          })));
-        }
-      }
-
-      // 为每个 tool call 构造对应的 tool response（防止模型返回多个时 400）
-      const toolResponseMessages = toolCalls.map(tc => ({
-        role: 'tool' as const,
-        tool_call_id: tc.id,
-        content: toolResult,
-      }));
-
-      // ── 第二次调用：携带 tool result，流式输出 ─────────────────────────────
-      // 流式响应头先到（60s 足够），正文挂起由 llm/sse 的空闲超时兜底
-      const second = await chatStream('chat', [
-        // BEV-155：仅检索路径注入引用标注规则，让回答带 [段落 N] 角标
-        { role: 'system', content: buildSystemPrompt(ctx) + (withCitation ? CITATION_PROMPT_SUFFIX : '') },
-        ...messages,
-        { role: 'assistant', content: null, tool_calls: toolCalls },
-        ...toolResponseMessages,
-      ], {
-        onDelta: token => cb.onToken(token),
-      }, {
-        maxTokens: 2000,
-        temperature: 0.7,
-        // 第二轮仍须声明 tools：不声明时模型若想再次查书，DeepSeek 不会把
-        // DSML 工具标记解析成 tool_calls，原始标记会当正文流给用户（线上已复现）。
-        // 本链路只支持一轮检索，故 toolChoice 'none' 强制本轮产出文字回答。
-        tools: defineTools(ctx.title),
-        toolChoice: 'none',
-        apiKey,
-      });
-
-      cb.onDone(second.content);
-    } else {
-      // ── 直接回答路径：用第一次响应内容流式模拟 ────────────────────────────
-      const content = first.content;
+    if (round.finishReason !== 'tool_calls' || !round.toolCalls?.length) {
+      // ── 直接回答路径：用第一次响应内容流式模拟（llmClient 已保证无 DSML 乱码）──
+      const content = round.content;
+      if (!content.trim()) throw new Error('模型返回了空内容，请重试。');
       // 将完整内容分批 yield，模拟打字效果（每次约20字）
       const chunkSize = 20;
       for (let i = 0; i < content.length; i += chunkSize) {
@@ -319,7 +318,55 @@ export async function sendMessage(
         await new Promise(r => setTimeout(r, 16));
       }
       cb.onDone(content);
+      return;
     }
+
+    // ── Tool calling 路径：执行工具 → 流式回答；流式轮若仍泄漏工具意图
+    //（dsmlGuard 抢救出 toolCalls 且无正文），补执行后重试，工具轮封顶 ──
+    let toolRounds = 0;
+    for (;;) {
+      const isToolRound = round.finishReason === 'tool_calls' && !!round.toolCalls?.length;
+      if (!isToolRound) break;                       // 拿到正文回答
+      if (toolRounds > 0 && round.content.trim()) break; // 流式轮已上屏部分正文 → 直接收尾
+      if (toolRounds >= MAX_TOOL_ROUNDS) {
+        throw new Error('模型反复请求检索仍未产出回答，请重试或换个问法。');
+      }
+      toolRounds++;
+      cb.onToolCall();
+      const toolCalls = round.toolCalls!;
+      const toolMsgs = await executeToolCalls(toolCalls);
+      convo.push({
+        role: 'assistant',
+        content: round.content || null,
+        tool_calls: toolCalls,
+        // thinking 模式下（如未来重新开启）思考过程必须原样传回，否则 DeepSeek 400
+        ...(round.reasoningContent ? { reasoning_content: round.reasoningContent } : {}),
+      }, ...toolMsgs);
+
+      // 流式回答轮：携带 tool 结果。仍须声明 tools + toolChoice 'none'——不声明时模型
+      // 若想再查书，DeepSeek 不解析 DSML 标记；即便如此模型仍可能把标记写进正文，
+      // 由 llmClient 的 dsmlGuard 截留并抢救（本循环即抢救回路）。
+      round = await chatStream('chat', [
+        // BEV-155：仅检索路径注入引用标注规则，让回答带 [段落 N] 角标
+        { role: 'system', content: buildSystemPrompt(ctx) + (withCitation ? CITATION_PROMPT_SUFFIX : '') },
+        ...convo,
+      ], {
+        onDelta: token => cb.onToken(token),
+      }, {
+        maxTokens: 2000,
+        temperature: 0.7,
+        thinking: false, // 同首轮：对话恒关思考
+        tools: defineTools(ctx.title),
+        toolChoice: 'none',
+        apiKey,
+      });
+    }
+
+    if (!round.content.trim()) {
+      // 泄漏被拦截但抢救不出可执行调用（或模型只回了空白）：不给用户看乱码，明确报错
+      throw new Error('模型本次输出异常（已拦截乱码），请重试。');
+    }
+    cb.onDone(round.content);
   } catch (e) {
     cb.onError(e instanceof Error ? e : new Error(String(e)));
   }

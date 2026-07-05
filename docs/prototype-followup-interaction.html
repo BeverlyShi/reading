@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>追问交互原型 — 血缘与归属解绑</title>
+<style>
+  :root {
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --bd: #cbd5e1;
+    --ink: #1e293b;
+    --muted: #64748b;
+    --warn: #d97706;
+    --warn-soft: #fffbeb;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: -apple-system, "PingFang SC", sans-serif; color: var(--ink); background: #f8fafc; }
+  h1 { font-size: 20px; } h2 { font-size: 16px; margin: 18px 0 8px; } h3 { font-size: 14px; margin: 12px 0 6px; }
+  .page { max-width: 1180px; margin: 0 auto; padding: 28px 24px 80px; }
+  .tag { display:inline-block; font-size:11px; padding:2px 8px; border-radius:99px; background:var(--accent-soft); color:var(--accent); margin-left:8px; vertical-align:middle;}
+
+  /* ===== 结论文档 ===== */
+  .doc { background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:22px 26px; margin-bottom:28px; line-height:1.75; font-size:13.5px; }
+  .doc ul { padding-left: 20px; } .doc li { margin: 4px 0; }
+  .doc table { border-collapse: collapse; width:100%; font-size:13px; margin:8px 0; }
+  .doc th, .doc td { border:1px solid #e2e8f0; padding:6px 10px; text-align:left; }
+  .doc th { background:#f8fafc; }
+  .key { color:var(--accent); font-weight:600; }
+
+  /* ===== 原型区 ===== */
+  .proto-wrap { background:#fff; border:1px solid #e2e8f0; border-radius:14px; overflow:hidden; }
+  .proto-toolbar { padding:12px 16px; border-bottom:1px solid #e2e8f0; display:flex; gap:10px; align-items:center; flex-wrap:wrap; background:#fafcff;}
+  .proto-toolbar .hint { font-size:12px; color:var(--muted); margin-left:auto; }
+  button.demo { font-size:12.5px; padding:6px 14px; border-radius:8px; border:1px solid var(--accent); background:#fff; color:var(--accent); cursor:pointer; }
+  button.demo:hover { background:var(--accent-soft); }
+  button.demo.reset { border-color:var(--bd); color:var(--muted); }
+
+  .stage { position:relative; height:560px; background:
+      radial-gradient(#dbeafe 1px, transparent 1px); background-size:24px 24px; overflow:hidden; }
+  svg.links { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:5; }
+
+  /* 岛（软轮廓区，仿 IslandRegionNode） */
+  .island { position:absolute; border:2px dashed var(--bd); border-radius:28px;
+    background:color-mix(in srgb, var(--accent) 4%, transparent); }
+  .island .iname { position:absolute; left:16px; top:10px; font-size:12px; font-weight:600; color:var(--muted); }
+  .island .iname b { color:var(--ink); margin-right:6px; }
+
+  /* 簇（pill 头 + 卡片群） */
+  .cluster-label { position:absolute; z-index:4; font-size:12px; font-weight:600; padding:4px 12px;
+    border-radius:99px; background:var(--accent); color:#fff; box-shadow:0 1px 4px rgba(37,99,235,.35); }
+
+  /* 卡片（仿 CanvasNode 钴蓝头） */
+  .card { position:absolute; z-index:6; width:180px; background:#fff; border:1px solid #dbeafe; border-radius:10px;
+    box-shadow:0 1px 6px rgba(30,41,59,.08); cursor:pointer; transition:transform .18s, box-shadow .18s, left .8s cubic-bezier(.4,.1,.2,1), top .8s cubic-bezier(.4,.1,.2,1); }
+  .card:hover { box-shadow:0 4px 14px rgba(30,41,59,.14); }
+  .card.selected { outline:2px solid var(--accent); outline-offset:2px; }
+  .card .head { display:flex; align-items:center; gap:6px; padding:7px 10px; background:var(--accent-soft);
+    border-left:3px solid var(--accent); border-radius:10px 10px 0 0; }
+  .card .dot { width:6px; height:6px; border-radius:50%; background:var(--accent); flex:none; }
+  .card .title { font-size:12.5px; font-weight:600; color:var(--accent); line-height:1.3; }
+  .card .summary { font-size:11px; color:var(--muted); padding:7px 10px 9px; line-height:1.5; }
+  .card.newborn { animation:grow .5s ease; }
+  @keyframes grow { from { transform:scale(.3); opacity:0; } to { transform:scale(1); opacity:1; } }
+
+  /* hover 工具条上的「深入追问」 */
+  .card .toolbar { position:absolute; top:-30px; right:0; display:none; }
+  .card:hover .toolbar { display:block; }
+  .toolbar button { font-size:11px; padding:3px 10px; border-radius:6px; border:1px solid var(--accent);
+    background:#fff; color:var(--accent); cursor:pointer; box-shadow:0 1px 4px rgba(0,0,0,.1); }
+
+  /* 左栏聊天输入框（模拟 ChatPanel + 锚点 chip，BEV-132 真实交互） */
+  .chat-bar { position:absolute; z-index:20; left:14px; bottom:14px; width:340px; background:#fff;
+    border:1px solid #e2e8f0; border-radius:12px; box-shadow:0 8px 30px rgba(30,41,59,.14); padding:10px 12px; }
+  .chat-bar-head { font-size:11px; color:var(--muted); margin-bottom:6px; }
+  .chip { display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:var(--accent);
+    background:var(--accent-soft); border:1px solid #bfdbfe; border-radius:99px; padding:3px 10px; margin-bottom:7px; }
+  .chip b { color:var(--ink); font-weight:600; }
+  .chip button { border:none; background:none; color:var(--muted); cursor:pointer; font-size:11px; padding:0; }
+  .chip button:hover { color:var(--ink); }
+  .chat-input-row { display:flex; gap:8px; }
+  .chat-input-row input { flex:1; font-size:12px; padding:7px 10px; border:1px solid var(--bd); border-radius:8px; }
+  .chat-input-row input:focus { outline:2px solid var(--accent); outline-offset:-1px; }
+  .btn-primary { background:var(--accent); color:#fff; border:none; font-size:12px; padding:5px 12px; border-radius:7px; cursor:pointer; }
+  .btn-ghost { background:#fff; color:var(--muted); border:1px solid var(--bd); font-size:12px; padding:5px 12px; border-radius:7px; cursor:pointer; }
+
+  /* 漂移确认横幅（保守方案：先落原簇，用户确认后才移动） */
+  .drift-banner { position:absolute; z-index:30; left:50%; transform:translateX(-50%); bottom:18px;
+    background:var(--warn-soft); border:1px solid #fcd34d; border-radius:12px; padding:10px 16px;
+    display:none; align-items:center; gap:12px; font-size:12.5px; box-shadow:0 6px 20px rgba(0,0,0,.1); }
+  .drift-banner .actions button { font-size:12px; padding:5px 12px; border-radius:7px; cursor:pointer; margin-left:6px; }
+  .btn-warn { background:var(--warn); color:#fff; border:none; }
+
+  /* 右侧详情面板（血缘按需呈现） */
+  .detail { position:absolute; z-index:25; right:0; top:0; bottom:0; width:230px; background:#fff;
+    border-left:1px solid #e2e8f0; padding:16px; display:none; box-shadow:-4px 0 16px rgba(0,0,0,.05); }
+  .detail h4 { font-size:13px; margin-bottom:8px; }
+  .detail .row { font-size:12px; color:var(--muted); margin:10px 0; line-height:1.5; }
+  .detail .lineage { font-size:12px; background:var(--accent-soft); border-radius:8px; padding:8px 10px; color:var(--accent); cursor:pointer; }
+  .detail .lineage:hover { text-decoration:underline; }
+  .detail .close { position:absolute; top:10px; right:12px; border:none; background:none; color:var(--muted); cursor:pointer; font-size:14px; }
+
+  .toast { position:absolute; z-index:30; left:50%; top:14px; transform:translateX(-50%); background:var(--ink);
+    color:#fff; font-size:12px; padding:7px 16px; border-radius:99px; display:none; }
+
+  .legend { padding:10px 16px; border-top:1px solid #e2e8f0; font-size:11.5px; color:var(--muted); display:flex; gap:20px; }
+
+  /* ===== 原型B：统一卡片模型（可编辑簇） ===== */
+  .stage2 { position:relative; min-height:420px; padding:28px; background:radial-gradient(#dbeafe 1px, transparent 1px); background-size:24px 24px; }
+  .cluster2 { border:2px dashed var(--bd); border-radius:24px; padding:44px 20px 20px; position:relative;
+    background:color-mix(in srgb, var(--accent) 4%, transparent); min-height:300px; }
+  .cluster2-pill { position:absolute; top:-14px; left:24px; font-size:12.5px; font-weight:600; padding:5px 14px;
+    border-radius:99px; background:var(--accent); color:#fff; box-shadow:0 1px 4px rgba(37,99,235,.35); }
+  .cluster2-pill .cnt { opacity:.75; font-weight:400; }
+  .cluster2-cards { display:flex; flex-wrap:wrap; gap:16px; align-items:flex-start; }
+
+  .card2 { position:relative; width:250px; background:#fff; border:1px solid #dbeafe; border-radius:10px;
+    box-shadow:0 1px 6px rgba(30,41,59,.08); }
+  .card2:hover { box-shadow:0 4px 14px rgba(30,41,59,.14); }
+  .card2.newborn { animation:grow .4s ease; }
+  .card2 .head2 { display:flex; align-items:flex-start; gap:6px; padding:8px 10px; background:var(--accent-soft);
+    border-left:3px solid var(--accent); border-radius:10px 10px 0 0; }
+  .card2 .dot { width:6px; height:6px; border-radius:50%; background:var(--accent); flex:none; margin-top:5px; }
+  .card2 .concl { flex:1; font-size:12.5px; font-weight:600; color:var(--accent); line-height:1.4; outline:none; border-radius:4px; padding:0 2px; }
+  .card2 .concl:focus { background:#fff; box-shadow:0 0 0 2px var(--accent); }
+  .card2 .concl:empty::before, .card2 .summ:empty::before,
+  .blk .btitle:empty::before, .blk .bbody [contenteditable]:empty::before {
+    content:attr(data-ph); color:#94a3b8; font-weight:400; }
+  .card2 .del2 { border:none; background:none; color:#cbd5e1; cursor:pointer; font-size:12px; flex:none; }
+  .card2 .del2:hover { color:#dc2626; }
+  .card2 .summ { font-size:11px; color:var(--muted); padding:7px 10px 4px; line-height:1.5; outline:none; }
+  .card2 .summ:focus { background:#f8fafc; }
+
+  .blk { margin:6px 10px; padding:6px 8px 7px; border:1px solid #f1f5f9; border-radius:8px; position:relative; }
+  .blk:hover { border-color:#e2e8f0; background:#fafcff; }
+  .blk .bhead { display:flex; align-items:center; gap:6px; margin-bottom:3px; }
+  .blk .btitle { flex:1; font-size:11px; font-weight:600; color:var(--ink); outline:none; }
+  .blk .btype { font-size:10px; padding:1px 7px; border-radius:99px; background:#f1f5f9; color:var(--muted); flex:none; }
+  .blk .bx { border:none; background:none; color:#cbd5e1; cursor:pointer; font-size:11px; flex:none; visibility:hidden; }
+  .blk:hover .bx { visibility:visible; } .blk .bx:hover { color:#dc2626; }
+  .blk .bbody { font-size:11.5px; color:#475569; line-height:1.55; }
+  .blk .bbody [contenteditable] { outline:none; border-radius:3px; padding:0 2px; }
+  .blk .bbody [contenteditable]:focus { background:#fff; box-shadow:0 0 0 1.5px var(--accent); }
+  .blk .bbody li { margin:2px 0 2px 14px; list-style:disc; }
+  .blk .addli { font-size:11px; color:var(--accent); cursor:pointer; margin:3px 0 0 2px; display:inline-block; }
+  .blk .bbody .tl-item { display:flex; gap:8px; margin:3px 0; }
+  .blk .bbody .tl-item::before { content:'●'; color:var(--accent); font-size:8px; line-height:2.2; }
+  .blk .bbody table { border-collapse:collapse; width:100%; }
+  .blk .bbody td, .blk .bbody th { border:1px solid #e2e8f0; padding:3px 6px; font-size:11px; }
+  .blk .bbody blockquote { border-left:3px solid var(--accent); padding-left:8px; color:var(--muted); font-style:italic; }
+
+  .addblk { display:none; text-align:center; padding:5px 0 8px; }
+  .card2:hover .addblk { display:block; }
+  .addblk > button { font-size:11px; color:var(--accent); background:none; border:1px dashed #bfdbfe; border-radius:8px; padding:3px 14px; cursor:pointer; }
+  .addblk > button:hover { background:var(--accent-soft); }
+  .picker { position:absolute; z-index:40; left:50%; transform:translateX(-50%); bottom:34px; width:170px; background:#fff;
+    border:1px solid #e2e8f0; border-radius:12px; box-shadow:0 8px 30px rgba(30,41,59,.18); overflow:hidden; }
+  .picker div { font-size:12px; padding:8px 14px; cursor:pointer; display:flex; gap:8px; }
+  .picker div:hover { background:var(--accent-soft); color:var(--accent); }
+  .picker .cancel { border-top:1px solid #f1f5f9; color:var(--muted); justify-content:center; }
+  .legend .dash { display:inline-block; width:26px; border-top:2px dashed var(--accent); vertical-align:middle; margin-right:5px;}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>「追问」交互原型 <span class="tag">血缘与归属解绑 · 讨论结论 + 可点原型</span></h1>
+
+  <!-- ============ 一、讨论结论 ============ -->
+  <div class="doc">
+    <h2>一、模型结论：解绑「血缘」与「归属」</h2>
+    <ul>
+      <li><span class="key">追问不再自动产生子簇。</span>「追问」从结构性概念降级为行为性概念——它只描述提问的动作来源，不决定内容的语义归属。</li>
+      <li><span class="key">血缘（lineage）永远记录：</span>追问产出的卡片始终保留一条指向来源卡片的引用关系（canvas_relations），不可变、低成本。</li>
+      <li><span class="key">归属（clustering）走正常聚类流程，带来源簇偏置：</span>语义贴近就落回原簇（多数情况）；漂移则允许去更合适的簇或成新簇。</li>
+      <li><span class="key">子簇由聚类涌现，不由动作创造：</span>围绕某卡的追问内容积累到足够密度、形成可分离焦点时才升为子簇。「真实子簇」与「追问子簇」在模型上统一，UI 只需处理一种子簇。</li>
+      <li>追问链很长（追问的追问）时血缘链如何可视化 → <b>下次讨论</b>。</li>
+    </ul>
+
+    <h2>二、交互结论：三个时刻</h2>
+    <table>
+      <tr><th>时刻</th><th>设计决策</th></tr>
+      <tr><td><b>① 发起追问</b></td><td>输入框上方显示<b>来源卡引用条</b>（确认血缘），但<b>不承诺归属</b>——不出现「将添加到 XX 簇」类文案。不打断心流。</td></tr>
+      <tr><td><b>② 结果落位</b></td><td>采用<b>保守方案（已拍板）</b>：卡片<b>一律先落回原簇</b>，服从用户心智预期。若聚类判断它更属于别的簇，底部出现轻量横幅「可能更属于『XX簇』，要移过去吗？」——<b>漂移需用户确认</b>，用户的确认/拒绝同时是训练聚类偏置的反馈信号。落位动画从来源卡「生长」出来。</td></tr>
+      <tr><td><b>③ 事后回看</b></td><td>血缘<b>默认隐形</b>，不常驻画线。<b>选中卡片时</b>才显示：到来源卡的<b>虚线</b>（样式区别于语义关系线）+ 详情面板「追问自：XX」可点击跳转；来源卡侧可见「由此追问出 N 张卡」。</td></tr>
+    </table>
+
+    <h2>三、追问入口统一：一卡一入口，现有交互样式不改</h2>
+    <ul>
+      <li><span class="key">真实交互（BEV-132，以代码为准）：</span>点卡上「追问」并不在画布上弹输入框，而是发 <code>pendingFollowup</code> 信号 → <b>左栏对话面板</b>的常规聊天输入框上方出现<b>锚点 chip</b>（「从节点 X 发起」，可 ✕ 取消），输入框自动聚焦，用户在聊天框里打字提问。</li>
+      <li><span class="key">入口统一为卡级：</span>结论卡（BEV-294）上的「要点级追问」按钮（每条要点行 hover 浮现）移除，只保留卡头一个追问按钮，锚一律锚到卡级。理由：一卡多入口占视觉预算；「问这一点还是问整卡」是锚点粒度泄漏到交互层，用户不该做这道分类题。</li>
+      <li><span class="key">无精度损失，无需补偿 UI：</span>锚点只负责把整卡内容作为上下文带给 AI；用户想问哪条要点，直接在问题里用自然语言说（如「第三点里的矛盾指什么」）。自然语言本身就是最好的精度表达——此前讨论的「引用条展开选要点」属于过度设计，<b>不做</b>。</li>
+      <li><span class="key">改动范围极小：</span>只删要点行的追问按钮；chip、聊天框、锚点机制、后续流程全部原样不动。chip 的 label 统一显示卡的结论标题（文案级调整）。普通卡片（CanvasNode）本就单入口，不受影响。</li>
+    </ul>
+
+    <h2>四、卡片模型统一：版式即积木预设</h2>
+    <ul>
+      <li><span class="key">背景：</span>画布上实质存在两套卡系统——积木节点（BEV-153：标题 + 摘要 + 自由堆叠积木）与结论卡（BEV-294：结论先行 + 固定版式）。双系统意味着编辑/追问/合并/大纲都要维护两套语义。</li>
+      <li><span class="key">判断：</span>积木形态作为<b>编辑模型</b>是对的（规则单一、无前置版式决策、创建门槛低），作为<b>知识模型</b>不够（自由堆叠不强制思考收口，卡片易退化为剪藏箱；画布扫读靠结构一致性；AI 生成需要版式当质量下限）。</li>
+      <li><span class="key">方案：</span>数据模型统一到积木——<b>卡片 = 结论行（必填）+ 积木堆叠</b>。「版式」降级为积木预设：要点式 = 结论 + 清单积木；论证链 = 结论 + 时间线积木。AI 生成走预设保证下限；用户手动创建从空卡直接加积木，不选版式。</li>
+      <li><span class="key">唯一硬约束（已确认）：</span><b>结论行必填</b>——聚类、大纲、簇树、追问上下文全部依赖它；摘要可缓填，结论不行。新建卡结论未填即撤（沿用 BEV-294 PR6「未填即撤」精神）。</li>
+    </ul>
+
+    <h2>五、数据结构设计（已确认）：从新卡片模型正向设计</h2>
+    <h3>一张卡 = 内容结构 + 元数据</h3>
+    <ul>
+      <li><span class="key">内容结构：</span><code>conclusion</code>（结论行，必填，≤40字完整判断句）+ <code>summary</code>（摘要，可选可缓填）+ <code>blocks[]</code>（积木堆叠，有序，数组顺序即卡内阅读顺序）。Block = <code>{ id, type, title?, ...按类型字段 }</code>，五种 type：text{content} / list{items[]} / table{headers[], rows[][]} / timeline{steps[], loop?} / quote{content, source?}。<b>每块积木有自己的 id</b>（写入层分配）——块级编辑/引用/未来逐块追问精度的地基，加 id 零成本，事后补代价大。</li>
+      <li><span class="key">元数据：</span><code>id</code> / <code>cluster_id</code>（归属簇，聚类结果写这里，「漂移确认」= 改此字段）/ <code>source</code>('ai'|'user') / <code>user_edited</code>（保护用户编辑不被重生成覆盖）/ <code>source_message_id</code>（AI 卡溯源到对话消息）/ 画布坐标与锁定 / <code>created_at</code>、<code>is_deleted</code>。书/项目归属沿用现有 book_id/project_id 二选一约束，不动。</li>
+      <li><span class="key">血缘不是卡上的字段，是独立关系边：</span><code>来源卡 → 产出卡, type='followup'</code> 存边表。一张卡可被多次追问、追问链成图，边表才能双向查「追问自谁 / 由此追问出几张」，也为长追问链（待议）留余地。</li>
+      <li><span class="key">簇大幅简化为纯容器：</span>Cluster = <code>{ id, title, source, position, created_at }</code>——不再拥有结论/版式等任何内容字段，只回答「哪些卡属于一起」。子簇同构，由聚类涌现时只是多一层归属。</li>
+    </ul>
+    <h3>存储取舍：会被查询的当列，只为渲染的进 JSON</h3>
+    <table>
+      <tr><th>内容</th><th>存法</th><th>理由</th></tr>
+      <tr><td>conclusion</td><td>独立列（NOT NULL）</td><td>大纲/簇树/聚类/追问 chip/搜索都读它；库层强制「结论必填」</td></tr>
+      <tr><td>summary + blocks</td><td>一个 JSON 字段</td><td>仅渲染需要；写入时逐块过校验纪律（非法类型降级、嵌套剥除）并补块 id</td></tr>
+      <tr><td>cluster_id / source / user_edited</td><td>独立列</td><td>按簇取卡、按来源过滤、重生成保护，都是查询条件</td></tr>
+      <tr><td>血缘</td><td>边表</td><td>双向图查询</td></tr>
+    </table>
+    <ul>
+      <li><span class="key">与现有库天然重合：</span>conclusion → <code>canvas_nodes.label</code>（本就 NOT NULL）、summary+blocks → <code>detail_json</code>、血缘 → <code>canvas_edges</code> 加 'followup' 类型值。实际要动的只有三处：<b>块加 id、timeline 加可选 loop、边表加 followup 类型值</b>。簇级的 headline/archetype 与节点级 slot/order_index 按既定纪律「停止生成、停止渲染、不删存量」废弃。</li>
+      <li><span class="key">提炼即存储：</span>AI 输出 <code>{conclusion, summary, blocks}</code> 落库只需三步薄翻译（conclusion 拆列、其余进 JSON 补 id、元数据调用方填）——AI 卡与手动卡在库里是同一种东西，仅 source 不同。</li>
+      <li><span class="key">待拍板（下次）：</span>存量结论卡<b>一次性迁移</b>（推荐：库干净、渲染单轨，但改动与测试面大）vs 双轨读（把两套卡系统从明处赶到暗处，每个后续功能付两遍成本，与统一初衷矛盾）。</li>
+    </ul>
+
+    <h2>六、system prompt 评估结论：不改，按现状开始调试</h2>
+    <ul>
+      <li><span class="key">逐项核对已一比一对齐：</span>conclusion 必填/判断句、summary 可选、五种积木及字段、timeline loop、扁平禁嵌套、按重要性排序——prompt 与数据结构零缺口、零多余字段。</li>
+      <li><span class="key">本就不该在 prompt 里的：</span>块 id（写入层分配，让模型生成只会引入新失败模式）；cluster_id/source/血缘等元数据（系统在提炼外的上下文就知道）。</li>
+      <li><span class="key">两条可选微调，留作观察到症状后的候选：</span>① blocks 下限 1→0（防内容稀薄时为凑积木把结论注水复述；纯结论卡合法，渲染器已支持）；② 加「积木不得重复结论已说的内容」（此类提炼最常见的质量病）。</li>
+      <li><span class="key">调试原则：</span>由真实坏例驱动，不预防性堆规则——规则堆多遵循率反而下降。</li>
+    </ul>
+    <h3>当前版 system prompt 全文（与「结论卡-Node验证-v3.html」AI 测评 tab 默认值一致）</h3>
+    <pre style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;font-size:11.5px;line-height:1.7;overflow-x:auto;white-space:pre-wrap">你是一个「结论卡」提炼器。把给定的 AI 回答内容提炼成一张结构化结论卡，只输出 JSON，不要任何其它文字或 markdown 代码块。
+
+卡片模型：卡片 = 结论（必填）+ 摘要（可选）+ 积木堆叠（扁平，不嵌套）。
+
+输出格式：
+{
+  "conclusion": "一句话结论（≤40字，必填。有信息量的完整判断，不是主题词）",
+  "summary": "一句话摘要（≤60字，可选。补充结论的背景或限定）",
+  "blocks": [ Block, ... ]    // 1~6 块积木，按重要性排序
+}
+
+Block 共 5 种类型（type 必填；title 均可选，≤12字）：
+1. { "type": "text",     "title": "…", "content": "一段正文（≤120字）" }
+2. { "type": "list",     "title": "…", "items": ["条目", ...] }                       // 并列要点，2~10 条
+3. { "type": "table",    "title": "…", "headers": ["列名", ...], "rows": [["格", ...], ...] }  // 对比/矩阵，≤4列 ≤8行
+4. { "type": "timeline", "title": "…", "steps": ["步骤/时间点", ...], "loop": "回环说明（可选）" }  // 有先后关系的链，2~10 步
+5. { "type": "quote",    "title": "…", "content": "摘录原文", "source": "出处（可选）" }
+
+积木选型指引：
+- 内容是有先后/因果关系的链 → timeline；并列支撑点 → list；两方或多方对照 → table；
+  需要保留原文措辞 → quote；其余成段论述 → text。拿不准一律用 text 或 list。
+
+硬性规则：
+- conclusion 必填且必须是完整判断句——没有结论就是提炼失败。
+- 积木一律扁平：Block 内部不得再嵌 blocks / children / type 之外的结构字段。
+- 每种类型只用上面列出的字段；items/steps 每条 ≤40字。
+- 忠实原文：不得编造原文没有的数据或结论。
+- 只输出合法 JSON。</pre>
+  </div>
+
+  <!-- ============ 二、原型 ============ -->
+  <h2>（原型 A）追问与落位交互（模拟真实画布：岛 → 簇 pill → 钴蓝头卡片）</h2>
+  <div class="proto-wrap">
+    <div class="proto-toolbar">
+      <button class="demo" onclick="runScenario(1)">▶ 场景1：深化追问（落回原簇）</button>
+      <button class="demo" onclick="runScenario(2)">▶ 场景2：漂移追问（横幅确认）</button>
+      <button class="demo reset" onclick="resetStage()">↺ 重置</button>
+      <span class="hint">也可以直接玩：hover 卡片 →「追问」→ 锚点 chip 落到左下角聊天框；单击卡片看血缘虚线</span>
+    </div>
+
+    <div class="stage" id="stage">
+      <svg class="links" id="links"></svg>
+
+      <!-- 岛 -->
+      <div class="island" style="left:30px; top:30px; width:560px; height:490px;">
+        <div class="iname"><b>西方哲学</b>2 个主题簇</div>
+      </div>
+
+      <!-- 簇 A -->
+      <div class="cluster-label" style="left:70px; top:70px;">存在主义</div>
+      <div class="card" id="A1" style="left:70px; top:110px;" onclick="selectCard('A1')">
+        <div class="toolbar"><button onclick="openAsk('A1', event)">💬 深入追问</button></div>
+        <div class="head"><span class="dot"></span><span class="title">自由与责任</span></div>
+        <div class="summary">萨特认为人被判定为自由，必须为选择承担全部责任。</div>
+      </div>
+      <div class="card" id="A2" style="left:290px; top:110px;" onclick="selectCard('A2')">
+        <div class="toolbar"><button onclick="openAsk('A2', event)">💬 深入追问</button></div>
+        <div class="head"><span class="dot"></span><span class="title">存在先于本质</span></div>
+        <div class="summary">人先存在，再通过行动定义自己是什么。</div>
+      </div>
+
+      <!-- 簇 B -->
+      <div class="cluster-label" style="left:70px; top:330px;">知识分子论战</div>
+      <div class="card" id="B1" style="left:70px; top:370px;" onclick="selectCard('B1')">
+        <div class="toolbar"><button onclick="openAsk('B1', event)">💬 深入追问</button></div>
+        <div class="head"><span class="dot"></span><span class="title">《反抗者》之争</span></div>
+        <div class="summary">1952 年加缪《反抗者》出版引发左岸阵营分裂。</div>
+      </div>
+
+      <!-- 左栏对话输入框（模拟 ChatPanel：追问 = 锚点 chip 出现在常规聊天框上方，BEV-132） -->
+      <div class="chat-bar" id="chatBar">
+        <div class="chat-bar-head">💬 对话（左栏 ChatPanel）</div>
+        <div class="chip" id="anchorChip" style="display:none">
+          ⚓ 从「<b id="quoteTitle"></b>」发起
+          <button onclick="closeAsk()" title="取消锚点">✕</button>
+        </div>
+        <div class="chat-input-row">
+          <input id="askInput" placeholder="继续对话，或点卡片「追问」带上锚点…（想问某条要点，直接在问题里说）">
+          <button class="btn-primary" onclick="submitAsk()">发送</button>
+        </div>
+      </div>
+
+      <!-- 漂移确认横幅 -->
+      <div class="drift-banner" id="driftBanner">
+        <span>💡 这张卡可能与『<b>知识分子论战</b>』更相关，要移过去吗？</span>
+        <span class="actions">
+          <button class="btn-warn" onclick="confirmDrift()">移动到该簇</button>
+          <button class="btn-ghost" onclick="dismissDrift()">留在原簇</button>
+        </span>
+      </div>
+
+      <!-- 详情面板 -->
+      <div class="detail" id="detail">
+        <button class="close" onclick="closeDetail()">✕</button>
+        <h4 id="dTitle"></h4>
+        <div class="row" id="dSummary"></div>
+        <div id="dLineage"></div>
+      </div>
+
+      <div class="toast" id="toast"></div>
+    </div>
+
+    <div class="legend">
+      <span><span class="dash"></span>血缘虚线（选中时按需显示，区别于语义关系实线）</span>
+      <span>🟡 横幅 = 漂移确认（保守方案：默认留原簇，移动需确认）</span>
+    </div>
+  </div>
+
+  <!-- ============ 三B、簇原型：统一卡片模型（可编辑） ============ -->
+  <h2 style="margin-top:36px">（原型 B）簇原型：统一卡片模型「结论行必填 + 积木堆叠」（可编辑）</h2>
+  <div class="proto-wrap">
+    <div class="proto-toolbar">
+      <button class="demo" onclick="addCard2()">＋ 新建空卡（手动路径）</button>
+      <button class="demo" onclick="addPreset('points')">▶ AI 生成：要点式预设（结论＋清单）</button>
+      <button class="demo" onclick="addPreset('chain')">▶ AI 生成：论证链预设（结论＋时间线）</button>
+      <button class="demo reset" onclick="resetStage2()">↺ 重置</button>
+      <span class="hint">结论行/摘要/积木内容<b>单击即可编辑</b>；hover 卡底「＋ 添加内容」加积木；积木可 ✕ 删</span>
+    </div>
+
+    <div class="stage2" id="stage2">
+      <div class="cluster2">
+        <div class="cluster2-pill">存在主义 <span class="cnt" id="c2count"></span></div>
+        <div class="cluster2-cards" id="c2cards"></div>
+      </div>
+      <div class="toast" id="toast2"></div>
+    </div>
+
+    <div class="legend">
+      <span>🔵 结论行 = 唯一硬约束（必填；新建卡结论未填失焦即撤）</span>
+      <span>🧱 「版式」不存在了——预设只是替你摆好第一块积木</span>
+    </div>
+  </div>
+</div>
+
+<script>
+const cards = {
+  A1: { title:'自由与责任', summary:'萨特认为人被判定为自由，必须为选择承担全部责任。', parent:null },
+  A2: { title:'存在先于本质', summary:'人先存在，再通过行动定义自己是什么。', parent:null },
+  B1: { title:'《反抗者》之争', summary:'1952 年加缪《反抗者》出版引发左岸阵营分裂。', parent:null },
+};
+let askSource = null, newCount = 0, driftCardId = null, selectedId = null;
+
+function el(id){ return document.getElementById(id); }
+function toast(msg){ const t = el('toast'); t.textContent = msg; t.style.display='block';
+  clearTimeout(t._h); t._h = setTimeout(()=> t.style.display='none', 2600); }
+
+/* ---- 时刻①：发起追问（BEV-132 真实交互：不弹窗，锚点 chip 落到左栏聊天框 + 聚焦） ---- */
+function openAsk(id, ev){
+  ev.stopPropagation();
+  askSource = id;
+  el('quoteTitle').textContent = cards[id].title;   // chip label 统一显示卡的结论标题（卡级锚）
+  el('anchorChip').style.display = 'inline-flex';
+  el('askInput').value = '';
+  el('askInput').focus();
+}
+function closeAsk(){ askSource = null; el('anchorChip').style.display='none'; }
+
+/* ---- 时刻②：结果落位（一律先落原簇） ---- */
+function submitAsk(){
+  if (!askSource) { toast('（演示）先 hover 卡片点「追问」带上锚点'); return; }
+  const q = el('askInput').value.trim();
+  const askSourceHold = askSource;
+  closeAsk(); askSource = askSourceHold;
+  el('askInput').value = '';
+  const src = el(askSource);
+  const id = 'N' + (++newCount);
+  const drift = q.includes('论战') || q.includes('加缪') || window._forceDrift;
+  window._forceDrift = false;
+  cards[id] = {
+    title: q ? (q.length>10 ? q.slice(0,10)+'…' : q) : '追问结果 '+newCount,
+    summary: drift ? '（AI 回答摘要）萨特与加缪 1952 年因《反抗者》书评公开决裂…' : '（AI 回答摘要）围绕来源卡片的深化阐释…',
+    parent: askSource,
+  };
+  const card = document.createElement('div');
+  card.className = 'card newborn'; card.id = id;
+  card.style.left = (src.offsetLeft + 30) + 'px';
+  card.style.top = (src.offsetTop + src.offsetHeight + 40) + 'px';
+  card.innerHTML = `<div class="toolbar"><button onclick="openAsk('${id}', event)">💬 深入追问</button></div>
+    <div class="head"><span class="dot"></span><span class="title">${cards[id].title}</span></div>
+    <div class="summary">${cards[id].summary}</div>`;
+  card.onclick = () => selectCard(id);
+  el('stage').appendChild(card);
+  toast('已落回原簇（先服从你的发起意图）');
+  if (drift) { driftCardId = id; setTimeout(()=> el('driftBanner').style.display='flex', 900); }
+  askSource = null;
+}
+function confirmDrift(){
+  el('driftBanner').style.display='none';
+  const c = el(driftCardId);
+  c.style.left = '290px'; c.style.top = '370px';   // 飞往簇 B
+  setTimeout(()=>{ toast('已移入『知识分子论战』· 血缘仍指向来源卡（点卡片查看）'); drawLineage(driftCardId); }, 850);
+}
+function dismissDrift(){
+  el('driftBanner').style.display='none';
+  toast('已留在原簇 · 你的选择会用于校准聚类偏置');
+}
+
+/* ---- 时刻③：选中显示血缘 ---- */
+function selectCard(id){
+  document.querySelectorAll('.card').forEach(c=>c.classList.remove('selected'));
+  el(id).classList.add('selected');
+  selectedId = id;
+  const d = el('detail');
+  el('dTitle').textContent = cards[id].title;
+  el('dSummary').textContent = cards[id].summary;
+  const parent = cards[id].parent;
+  const children = Object.keys(cards).filter(k => cards[k].parent === id);
+  let html = '';
+  if (parent) html += `<div class="lineage" onclick="selectCard('${parent}')">↩ 追问自：${cards[parent].title}</div>`;
+  if (children.length) html += `<div class="row">由此追问出 ${children.length} 张卡：</div>` +
+    children.map(k=>`<div class="lineage" onclick="selectCard('${k}')">↳ ${cards[k].title}</div>`).join('');
+  if (!html) html = '<div class="row">无血缘关系（非追问产生）。</div>';
+  el('dLineage').innerHTML = html;
+  d.style.display = 'block';
+  drawLineage(id);
+}
+function closeDetail(){ el('detail').style.display='none'; clearLines();
+  document.querySelectorAll('.card').forEach(c=>c.classList.remove('selected')); }
+
+function clearLines(){ el('links').innerHTML=''; }
+function drawLineage(id){
+  clearLines();
+  const pairs = [];
+  if (cards[id].parent) pairs.push([cards[id].parent, id]);
+  Object.keys(cards).forEach(k => { if (cards[k].parent === id) pairs.push([id, k]); });
+  pairs.forEach(([a,b])=>{
+    const ea = el(a), eb = el(b);
+    if(!ea||!eb) return;
+    const x1 = ea.offsetLeft + ea.offsetWidth/2, y1 = ea.offsetTop + ea.offsetHeight/2;
+    const x2 = eb.offsetLeft + eb.offsetWidth/2, y2 = eb.offsetTop + eb.offsetHeight/2;
+    el('links').innerHTML += `<path d="M${x1},${y1} C${x1},${(y1+y2)/2} ${x2},${(y1+y2)/2} ${x2},${y2}"
+      fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="6 5" opacity=".7"/>`;
+  });
+}
+
+/* ---- 演示脚本 ---- */
+function runScenario(n){
+  resetStage();
+  if (n===1){
+    openAsk('A2', new Event('click'));
+    el('askInput').value = '「存在先于本质」如何推出道德责任？';
+    setTimeout(()=> submitAsk(), 900);
+    setTimeout(()=> selectCard('N'+newCount), 2200);
+  } else {
+    openAsk('A2', new Event('click'));
+    el('askInput').value = '萨特和加缪为什么决裂？（论战）';
+    window._forceDrift = true;
+    setTimeout(()=> submitAsk(), 900);
+  }
+}
+function resetStage(){
+  Object.keys(cards).forEach(k => { if (k.startsWith('N')) { el(k)?.remove(); delete cards[k]; } });
+  newCount = 0; closeAsk(); closeDetail();
+  el('driftBanner').style.display='none'; el('toast').style.display='none';
+}
+
+/* ================= 原型B：统一卡片模型（结论行必填 + 积木堆叠） ================= */
+function toast2(msg){ const t = el('toast2'); t.textContent = msg; t.style.display='block';
+  clearTimeout(t._h); t._h = setTimeout(()=> t.style.display='none', 2600); }
+
+const BLOCK_TYPES = {
+  '文本':   { icon:'☰', body: () => `<div contenteditable data-ph="输入正文…"></div>` },
+  '清单':   { icon:'≔', body: () => `<ul><li contenteditable data-ph="清单项…"></li></ul><span class="addli" onclick="addListItem(this)">＋ 清单项</span>` },
+  '对比表': { icon:'⊞', body: () => `<table><tr><th contenteditable>维度</th><th contenteditable>A</th><th contenteditable>B</th></tr>
+      <tr><td contenteditable data-ph="…"></td><td contenteditable data-ph="…"></td><td contenteditable data-ph="…"></td></tr></table>` },
+  '时间线': { icon:'◷', body: () => `<div class="tl-item"><div contenteditable data-ph="时间点 — 发生了什么…"></div></div><span class="addli" onclick="addTlItem(this)">＋ 节点</span>` },
+  '引用':   { icon:'❝', body: () => `<blockquote contenteditable data-ph="摘录原文…"></blockquote>` },
+};
+
+function blockHtml(type, title, bodyHtml){
+  return `<div class="blk">
+    <div class="bhead">
+      <span class="btitle" contenteditable data-ph="小标题（可选）">${title||''}</span>
+      <span class="btype">${BLOCK_TYPES[type].icon} ${type}</span>
+      <button class="bx" onclick="this.closest('.blk').remove()" title="删除积木">✕</button>
+    </div>
+    <div class="bbody">${bodyHtml || BLOCK_TYPES[type].body()}</div>
+  </div>`;
+}
+function addListItem(a){ const li = document.createElement('li');
+  li.contentEditable = true; li.dataset.ph = '清单项…';
+  a.previousElementSibling.appendChild(li); li.focus(); }
+function addTlItem(a){ const d = document.createElement('div'); d.className='tl-item';
+  d.innerHTML = `<div contenteditable data-ph="时间点 — 发生了什么…"></div>`;
+  a.parentElement.insertBefore(d, a); d.firstElementChild.focus(); }
+
+let card2Seq = 0;
+function makeCard2({concl='', summ='', blocks=[], isNew=false} = {}){
+  const id = 'card2_' + (++card2Seq);
+  const card = document.createElement('div');
+  card.className = 'card2' + (isNew ? ' newborn' : ''); card.id = id;
+  card.innerHTML = `
+    <div class="head2">
+      <span class="dot"></span>
+      <div class="concl" contenteditable data-ph="结论（必填）：这张卡主张什么？">${concl}</div>
+      <button class="del2" onclick="this.closest('.card2').remove(); c2Count(); toast2('已删除卡片')" title="删除卡片">🗑</button>
+    </div>
+    <div class="summ" contenteditable data-ph="一句话摘要…（可缓填）">${summ}</div>
+    ${blocks.map(b => blockHtml(b.type, b.title, b.body)).join('')}
+    <div class="addblk">
+      <button onclick="openPicker(this)">＋ 添加内容</button>
+    </div>`;
+  // 唯一硬约束：结论行必填。新建空卡结论未填失焦 → 未填即撤；已有卡清空结论 → 恢复原值。
+  const conclEl = card.querySelector('.concl');
+  conclEl.addEventListener('blur', () => {
+    const v = conclEl.textContent.trim();
+    if (v) { conclEl.textContent = v; card.dataset.hasConcl = '1'; return; }
+    if (!card.dataset.hasConcl) { card.remove(); c2Count(); toast2('结论行必填 — 未填即撤（卡片已回收）'); }
+    else { conclEl.textContent = card.dataset.lastConcl || ''; toast2('结论行不能为空，已恢复'); }
+  });
+  conclEl.addEventListener('focus', () => { card.dataset.lastConcl = conclEl.textContent.trim(); });
+  if (concl) card.dataset.hasConcl = '1';
+  el('c2cards').appendChild(card);
+  c2Count();
+  if (isNew) conclEl.focus();
+  return card;
+}
+function c2Count(){ el('c2count').textContent = el('c2cards').children.length + ' 张卡'; }
+
+function openPicker(btn){
+  document.querySelectorAll('.picker').forEach(p=>p.remove());
+  const p = document.createElement('div'); p.className = 'picker';
+  p.innerHTML = Object.entries(BLOCK_TYPES).map(([t,cfg]) =>
+    `<div onclick="pickBlock(this,'${t}')"><span>${cfg.icon}</span>${t}</div>`).join('') +
+    `<div class="cancel" onclick="this.closest('.picker').remove()">取消</div>`;
+  btn.parentElement.appendChild(p);
+}
+function pickBlock(item, type){
+  const card = item.closest('.card2');
+  item.closest('.picker').remove();
+  card.querySelector('.addblk').insertAdjacentHTML('beforebegin', blockHtml(type));
+  const first = card.querySelectorAll('.blk');
+  first[first.length-1].querySelector('.bbody [contenteditable]')?.focus();
+}
+
+/* 手动路径：空卡（只有必填结论行，不选任何版式） */
+function addCard2(){ makeCard2({isNew:true}); }
+
+/* AI 生成路径：「版式」= 积木预设，只是替你摆好第一块积木 */
+function addPreset(kind){
+  if (kind === 'points') {
+    makeCard2({ isNew:true,
+      concl:'荒诞不是终点，而是反抗的起点',
+      summ:'加缪：承认荒诞之后，人仍要选择反抗、自由与激情。',
+      blocks:[{ type:'清单', title:'核心要点', body:
+        `<ul><li contenteditable>荒诞源于人对意义的渴求与世界的沉默之间的冲突</li>
+         <li contenteditable>自杀与「哲学自杀」都是逃避，不是回答</li>
+         <li contenteditable>西西弗的幸福：清醒地承担无意义本身</li></ul><span class="addli" onclick="addListItem(this)">＋ 清单项</span>` }] });
+  } else {
+    makeCard2({ isNew:true,
+      concl:'萨特与加缪的决裂是政治与哲学的双重分歧',
+      summ:'从盟友到公开决裂，导火索是 1952 年《现代》杂志书评。',
+      blocks:[{ type:'时间线', title:'论证链', body:
+        `<div class="tl-item"><div contenteditable>1943 — 二人相识，同属左岸抵抗阵营</div></div>
+         <div class="tl-item"><div contenteditable>1951 — 加缪《反抗者》批判革命暴力</div></div>
+         <div class="tl-item"><div contenteditable>1952 — 《现代》刊出尖锐书评，公开决裂</div></div><span class="addli" onclick="addTlItem(this)">＋ 节点</span>` }] });
+  }
+  toast2('AI 生成走预设：结论已填 + 第一块积木已摆好，其余照常编辑');
+}
+
+function resetStage2(){
+  el('c2cards').innerHTML = ''; card2Seq = 0; seedCluster2();
+}
+function seedCluster2(){
+  makeCard2({ concl:'人被判定为自由', summ:'萨特：不选择也是一种选择，人无法逃避自由。',
+    blocks:[{ type:'引用', title:'原文', body:`<blockquote contenteditable>人是被判定为自由的——一旦被抛入世界，他就要对自己所做的一切负责。</blockquote>` }] });
+  makeCard2({ concl:'存在先于本质', summ:'人先存在，再通过行动定义自己是什么。',
+    blocks:[{ type:'文本', title:'', body:`<div contenteditable>没有预先给定的人性模板；「本质」是行动累积出来的结果，而非出厂设置。</div>` }] });
+  c2Count();
+}
+seedCluster2();
+</script>
+</body>
+</html>

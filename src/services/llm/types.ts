@@ -21,6 +21,11 @@ export interface LlmMessage {
   content: string | null;
   tool_call_id?: string;
   tool_calls?: LlmToolCall[];
+  /**
+   * DeepSeek thinking 模式约定：tool 回路中把上一轮 assistant 的思考过程原样传回，
+   * 否则 400（"The reasoning_content in the thinking mode must be passed back"）。
+   */
+  reasoning_content?: string;
 }
 
 export interface ChatOptions {
@@ -43,6 +48,8 @@ export interface ChatResult {
   content: string;
   finishReason: string;
   toolCalls?: LlmToolCall[];
+  /** thinking 模式下的思考过程；tool 回路回灌 assistant 消息时须原样传回（见 LlmMessage） */
+  reasoningContent?: string;
 }
 
 /** 一行 SSE data 载荷解析出的增量 */

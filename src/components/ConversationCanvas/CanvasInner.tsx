@@ -436,6 +436,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           currentId={detailClusterId}
           clusterById={clusterById}
           readerData={detailView.readerData}
+          cardNodes={detailView.cardNodes}
           // 主题镜头由左栏「大纲」承载子树导航；单书镜头无大纲 → 面板自渲子树兜底
           showTree={scope.kind !== 'project'}
           collapsedIds={detailCollapsedIds}

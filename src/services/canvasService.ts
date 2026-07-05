@@ -24,6 +24,11 @@ export type ScopeKind = 'book' | 'project';
 export interface CanvasScope { kind: ScopeKind; id: string }
 /** scope 的稳定字符串键（并发守卫 / Map 键用），如 'book:xxx' / 'project:yyy' */
 export const scopeKey = (s: CanvasScope): string => `${s.kind}:${s.id}`;
+/**
+ * scope → SQL 锚点列名的**运行时**白名单（闭合映射表，非纯类型注解——类型会被擦除，
+ * `as any` 即可绕过）。凡按镜头拼列名的 SQL 一律取自这里，禁止改为动态来源。
+ */
+const SCOPE_COL = { book: 'book_id', project: 'project_id' } as const;
 /** 实体来源：AI 提炼产出 vs 用户手动创建/修改（BEV-152） */
 export type EntitySource = 'ai' | 'user';
 /** 连线端点类型：连的是节点还是簇（BEV-152，支撑簇连线 BEV-154） */
@@ -616,7 +621,7 @@ export async function loadClusterNodes(clusterId: string): Promise<CanvasNode[]>
 export async function loadMergeDupBlocks(scope: CanvasScope): Promise<Record<string, number[]>> {
   if (!isTauri()) return {};
   const db = await getDb();
-  const col = scope.kind === 'project' ? 'project_id' : 'book_id';
+  const col = SCOPE_COL[scope.kind]; // 运行时白名单映射，见 SCOPE_COL
   const rows = await db.select<Array<{ new_node_id: string; dup_blocks: string | null }>>(
     `SELECT new_node_id, dup_blocks FROM canvas_merge_suggestions WHERE status = 'applied' AND ${col} = ?`,
     [scope.id],
@@ -650,7 +655,7 @@ export interface MergeSuggestion {
 export async function loadPendingSuggestions(scope: CanvasScope): Promise<MergeSuggestion[]> {
   if (!isTauri()) return [];
   const db = await getDb();
-  const col = scope.kind === 'project' ? 'project_id' : 'book_id';
+  const col = SCOPE_COL[scope.kind]; // 运行时白名单映射，见 SCOPE_COL
   const rows = await db.select<Array<{ id: string; existing_node_id: string; new_node_id: string; verdict: string; action: string; dup_blocks: string | null }>>(
     `SELECT id, existing_node_id, new_node_id, verdict, action, dup_blocks
        FROM canvas_merge_suggestions WHERE status = 'pending' AND ${col} = ? ORDER BY created_at`,
@@ -1095,7 +1100,7 @@ export async function updateClusterPosition(clusterId: string, x: number, y: num
 export async function loadIslands(scope: CanvasScope): Promise<CanvasIsland[]> {
   if (!isTauri()) return [];
   const db = await getDb();
-  const col = scope.kind === 'book' ? 'book_id' : 'project_id';
+  const col = SCOPE_COL[scope.kind]; // 运行时白名单映射，见 SCOPE_COL
   const rows = await db.select<IslandRow[]>(
     `SELECT * FROM canvas_islands WHERE ${col} = ? ORDER BY created_at`, [scope.id],
   );
@@ -1191,7 +1196,7 @@ export async function deleteIsland(islandId: string): Promise<void> {
 export async function clearIslands(scope: CanvasScope): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
-  const col = scope.kind === 'book' ? 'book_id' : 'project_id';
+  const col = SCOPE_COL[scope.kind]; // 运行时白名单映射，见 SCOPE_COL
   await execWithRetry(
     db,
     `UPDATE canvas_clusters SET island_id = NULL WHERE ${col} = ? AND is_deleted = 0`, [scope.id],

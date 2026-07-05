@@ -12,6 +12,7 @@
 
 import { aiFetch } from '../aiHttp';
 import { getKeychainKey } from '../apiKeyStore';
+import { containsDsml, salvageDsmlToolCalls, stripDsml, DsmlStreamFilter } from './dsmlGuard';
 import { TASK_MODELS, type LlmTaskName } from './models';
 import { deepseekAdapter } from './providers/deepseek';
 import { readSseStream } from './sse';
@@ -19,6 +20,27 @@ import {
   NoApiKeyError,
   type ChatOptions, type ChatResult, type LlmMessage, type ProviderAdapter, type StreamHandlers,
 } from './types';
+
+/**
+ * DSML 泄漏兜底（总闸门，dsmlGuard）：content 里混进工具标记时——
+ * ① 抢救出模型本想发起的调用并转正为 toolCalls（走正常 tool 路径，用户无感知）；
+ * ② 无论能否抢救，剥离标记后的 content 才交给业务层，乱码永不透出。
+ */
+function guardResult(result: ChatResult): ChatResult {
+  if (!result.content || !containsDsml(result.content)) return result;
+  console.warn('[llm] 检测到 DSML 工具标记泄漏为正文，已拦截', result.content.slice(0, 200));
+  const salvaged = salvageDsmlToolCalls(result.content);
+  const content = stripDsml(result.content);
+  if (salvaged.length > 0) {
+    return {
+      ...result,
+      content,
+      finishReason: 'tool_calls',
+      toolCalls: [...(result.toolCalls ?? []), ...salvaged],
+    };
+  }
+  return { ...result, content };
+}
 
 const ADAPTERS: Record<string, ProviderAdapter> = {
   deepseek: deepseekAdapter,
@@ -59,7 +81,7 @@ export async function chatComplete(
     { timeoutMs: opts.timeoutMs },
   );
   if (!res.ok) await throwHttpError(adapter, res);
-  return adapter.parseResponse(await res.json());
+  return guardResult(adapter.parseResponse(await res.json()));
 }
 
 export async function chatStream(
@@ -80,26 +102,39 @@ export async function chatStream(
 
   if (!res.body) {
     // 降级：环境拿不到 ReadableStream 时退回一次性整包（沿自 aiChat/canvasExtract 原行为）
-    const result = adapter.parseResponse(await res.json());
+    const result = guardResult(adapter.parseResponse(await res.json()));
     handlers.onDelta?.(result.content, result.content);
     handlers.onBatch?.(result.content);
     return result;
   }
 
+  // DSML 泄漏兜底（流式）：token 先过滤再吐给 onDelta——暂扣可疑片段、确认标记即截留，
+  // 乱码绝不上屏；流结束后从截留区抢救 toolCalls（调用方可据此补执行，见 aiChatService）。
+  const dsmlFilter = new DsmlStreamFilter();
   let full = '';
   let finishReason = '';
+  const emit = (text: string) => {
+    if (!text) return;
+    full += text;
+    handlers.onDelta?.(text, full);
+  };
   await readSseStream(
     res.body,
     data => {
       const delta = adapter.parseStreamData(data);
       if (!delta) return;
       if (delta.finishReason) finishReason = delta.finishReason;
-      if (delta.contentDelta) {
-        full += delta.contentDelta;
-        handlers.onDelta?.(delta.contentDelta, full);
-      }
+      if (delta.contentDelta) emit(dsmlFilter.push(delta.contentDelta));
     },
     { onBatchEnd: handlers.onBatch ? () => handlers.onBatch?.(full) : undefined },
   );
-  return { content: full, finishReason };
+  const { safeTail, suppressed } = dsmlFilter.finalize();
+  emit(safeTail);
+  if (!suppressed) return { content: full, finishReason };
+
+  console.warn('[llm] 流式响应中检测到 DSML 工具标记泄漏，已截留', suppressed.slice(0, 200));
+  const salvaged = salvageDsmlToolCalls(suppressed);
+  return salvaged.length > 0
+    ? { content: full, finishReason: 'tool_calls', toolCalls: salvaged }
+    : { content: full, finishReason };
 }

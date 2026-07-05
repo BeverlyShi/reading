@@ -1,5 +1,6 @@
 import { useRef, useCallback, useState } from "react";
 import { Book, Topic } from "@/types/book";
+import { useBookStore } from "@/stores/bookStore";
 import { cn } from "@/lib/utils";
 import { getPlaceholderColor, getReadingStatus, formatLastRead } from "@/lib/cover";
 import {
@@ -98,13 +99,18 @@ interface ContentCardProps {
   classifying?: boolean;
   /** BEV-189：刚移入分组——slot-in 展开淡入 */
   arriving?: boolean;
-  /** BEV-216：transcript 正在抽音频/转写——显进度（label + 百分比） */
+  /** BEV-216：transcript 正在抽音频/转写——显进度（label + 百分比）。
+   * 不传时组件内部用细粒度 selector 订阅（避免全量 transcribeProgress 对象重渲染）。
+   */
   transcribing?: { percent: number; label: string };
   /** BEV-216：transcript 转写失败——显错误 + 重试 */
   transcribeError?: { message: string; onRetry: () => void };
 }
 
-export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMoveToTopic, onNewTopicAndMove, showPin, compact, classifying, arriving, transcribing, transcribeError }: ContentCardProps) {
+export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMoveToTopic, onNewTopicAndMove, showPin, compact, classifying, arriving, transcribeError }: ContentCardProps) {
+  // 细粒度订阅：仅在这个 book 的转写进度变化时重渲染（避免全量对象变化时全列表重渲染）
+  const transcribeProgressForThisBook = useBookStore(s => s.transcribeProgress[book.id]);
+  const transcribing = transcribeProgressForThisBook;
   const status = getReadingStatus(book);
   // 状态徽章优先级：转写失败 > 解析中 > 待解析（未转写）> 常规阅读状态
   const statusCfg = transcribeError
@@ -149,10 +155,10 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
     <ContextMenu>
       <ContextMenuTrigger
         className={cn(
-          "group flex items-center cursor-pointer transition-colors",
+          "group flex items-center cursor-pointer transition-colors [content-visibility:auto]",
           compact
-            ? "rounded-[10px] p-2.5 gap-3 border border-border bg-card hover:shadow-sm hover:border-[color:rgba(24,24,30,0.14)]"
-            : "rounded-xl p-4 gap-3.5 hover:bg-muted/40 min-h-[88px]",
+            ? "rounded-[10px] p-2.5 gap-3 border border-border bg-card hover:shadow-sm hover:border-[color:rgba(24,24,30,0.14)] [contain-intrinsic-size:auto_64px]"
+            : "rounded-xl p-4 gap-3.5 hover:bg-muted/40 min-h-[88px] [contain-intrinsic-size:auto_128px]",
           classifying && "classifying-aurora border border-[#5e5ce6]/35 rounded-xl",
           arriving && "book-arrive",
         )}

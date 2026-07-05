@@ -19,6 +19,36 @@ export interface LandContext {
   canvasScope?: CanvasScope;
 }
 
+/**
+ * 覆盖前处理同源消息的旧簇：**单次** getState 读取，同一份 stale 清单既构撤销快照、
+ * 也做删除——消除「快照与删除两次读取之间集合变化 → 撤销恢复错误集合」的窗口。
+ * 口径沿袭旧实现：快照只取第一个旧簇（连节点与端点边），删除则清掉全部同源旧簇；
+ * 不做跨调用事务（plugin-sql 连接池下不可靠），单簇删除失败 catch 住继续不中断。
+ */
+async function snapshotAndRemoveStale(messageId: string): Promise<ClusterSnapshot | null> {
+  const st = useCanvasStore.getState();
+  const stale = st.clusters.filter(c => c.sourceMessageId === messageId);
+  let replaced: ClusterSnapshot | null = null;
+  if (stale[0]) {
+    const old = stale[0];
+    const oldNodes = st.nodes.filter(n => n.clusterId === old.id);
+    const nodeIds = new Set(oldNodes.map(n => n.id));
+    const hit = (kind: CanvasEdge['sourceKind'], idv: string) =>
+      (kind === 'node' && nodeIds.has(idv)) || (kind === 'cluster' && idv === old.id);
+    const oldEdges = st.edges.filter(e => hit(e.sourceKind, e.sourceNodeId) || hit(e.targetKind, e.targetNodeId));
+    replaced = { cluster: old, nodes: oldNodes, edges: oldEdges };
+  }
+  for (const c of stale) {
+    try {
+      await st.removeCluster(c.id);
+    } catch (err) {
+      console.error('[canvas] 删除旧簇失败:', err);
+      // 继续，不中断整个落卡流程
+    }
+  }
+  return replaced;
+}
+
 // ── BEV-174：提炼即落地（取消草图预览，直接进画布并聚焦高亮） ──────────────────
 // 把抽取出的图直接落库成一个新簇：同源消息已有旧簇则先快照（供「撤销此次」复原）再覆盖。
 export async function landGraph(
@@ -74,21 +104,9 @@ export async function landGraph(
     evidenceQuote: null, edgeSource: 'batch', createdAt: now,
   }));
 
-  // BEV-174「撤销此次」：覆盖前快照同源消息的旧簇（连节点与端点边），供撤销复原
-  const stale = st.clusters.filter(c => c.sourceMessageId === message.id);
-  let replaced: ClusterSnapshot | null = null;
-  if (stale[0]) {
-    const old = stale[0];
-    const oldNodes = st.nodes.filter(n => n.clusterId === old.id);
-    const nodeIds = new Set(oldNodes.map(n => n.id));
-    const hit = (kind: CanvasEdge['sourceKind'], idv: string) =>
-      (kind === 'node' && nodeIds.has(idv)) || (kind === 'cluster' && idv === old.id);
-    const oldEdges = st.edges.filter(e => hit(e.sourceKind, e.sourceNodeId) || hit(e.targetKind, e.targetNodeId));
-    replaced = { cluster: old, nodes: oldNodes, edges: oldEdges };
-  }
-
-  // 先删旧簇，再写新簇（addCluster 收口点会自动聚焦 + 高亮 + 打「新」标）
-  for (const c of stale) await st.removeCluster(c.id);
+  // BEV-174「撤销此次」：先删旧簇（单次读取内快照 + 删除），再写新簇
+  //（addCluster 收口点会自动聚焦 + 高亮 + 打「新」标）
+  const replaced = await snapshotAndRemoveStale(message.id);
   await st.addCluster(cluster, nodes, edges);
   // BEV-244：把本回答引用的来源（引文 + 定位锚）落为节点来源，供「看原文·进原书这一处」。
   // 回答级共享（提炼不产出 per-node 映射）：该批每个节点记同一组来源。
@@ -168,20 +186,8 @@ export async function landCard(
   // 结论卡不产簇内边
   const edges: CanvasEdge[] = [];
 
-  // 覆盖前快照同源消息旧簇（连节点与端点边），供「撤销此次」复原（与 landGraph 同口径）
-  const stale = st.clusters.filter(c => c.sourceMessageId === message.id);
-  let replaced: ClusterSnapshot | null = null;
-  if (stale[0]) {
-    const old = stale[0];
-    const oldNodes = st.nodes.filter(n => n.clusterId === old.id);
-    const nodeIds = new Set(oldNodes.map(n => n.id));
-    const hit = (kind: CanvasEdge['sourceKind'], idv: string) =>
-      (kind === 'node' && nodeIds.has(idv)) || (kind === 'cluster' && idv === old.id);
-    const oldEdges = st.edges.filter(e => hit(e.sourceKind, e.sourceNodeId) || hit(e.targetKind, e.targetNodeId));
-    replaced = { cluster: old, nodes: oldNodes, edges: oldEdges };
-  }
-
-  for (const c of stale) await st.removeCluster(c.id);
+  // 覆盖前先删旧簇（单次读取内快照 + 删除，与 landGraph 同口径），再写新簇
+  const replaced = await snapshotAndRemoveStale(message.id);
   await st.addCluster(cluster, nodes, edges);
 
   // 引用来源挂载（与 landGraph 同口径）：回答级共享，每个节点记同一组来源

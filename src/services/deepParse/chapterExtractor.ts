@@ -206,10 +206,10 @@ async function extractChaptersFromArticle(bookId: string): Promise<ChapterUnit[]
   // ArticleReader's IntersectionObserver, so para:N indices align with data-para-index
   let rawText: string;
   if (rawContent.startsWith('<')) {
-    const div = document.createElement('div');
-    div.innerHTML = rawContent;
+    // 用 DOMParser 代替 innerHTML：避免网络请求和其他副作用
+    const doc = new DOMParser().parseFromString(rawContent, 'text/html');
     const blocks = Array.from(
-      div.querySelectorAll<HTMLElement>('p, h1, h2, h3, h4, h5, h6, li, blockquote'),
+      doc.querySelectorAll<HTMLElement>('p, h1, h2, h3, h4, h5, h6, li, blockquote'),
     );
     rawText = blocks
       .map(el => el.textContent?.trim() ?? '')

@@ -10,6 +10,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { isTauri } from './env';
+import { sanitizeArticleHtml } from './htmlSanitize';
 
 export interface ZhihuAnswer {
   title: string;
@@ -85,12 +86,15 @@ export async function fetchZhihuAnswer(url: string): Promise<ZhihuAnswer> {
       }
       // content 经事件与标题双通道送达；标题通道剥掉了正文，只认带 contentHtml 的那条
       if (entry.stage === 'content' && entry.contentHtml) {
+        // 消毒 HTML（防 XSS / 恶意内容）——与 ArticleReader 渲染侧共用 htmlSanitize 的
+        // 同一份白名单与微信图床 referrerpolicy hook，入库侧一次把关
+        const sanitized = sanitizeArticleHtml(entry.contentHtml);
         finish(() =>
           resolve({
             title: entry.title ?? '',
             author: entry.author ?? '',
             voteup: entry.voteup,
-            contentHtml: entry.contentHtml!,
+            contentHtml: sanitized as string,
             language: 'zh',
           }),
         );

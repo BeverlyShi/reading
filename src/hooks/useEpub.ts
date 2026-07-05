@@ -174,6 +174,9 @@ export function useEpub(
     let handleWindowResize: (() => void) | null = null;
     let unlistenTauriResize: (() => void) | null = null;
     let selectionListenerCleanup: (() => void) | null = null;
+    // AbortController for managing wheel/mousemove listeners in rendered callback.
+    // Prevents duplicate listeners when rendered fires multiple times (resize, etc).
+    let renderedAbort: AbortController | null = null;
 
     async function init() {
       await new Promise(r => setTimeout(r, 0)); // let the ref attach
@@ -244,6 +247,11 @@ export function useEpub(
 
         // ── Relay mousemove + selection handlers from iframe ──
         rendition.on('rendered', (_: unknown, view: any) => {
+          // Abort previous rendered cycle's listeners (wheel/mousemove) to prevent duplicates
+          renderedAbort?.abort();
+          renderedAbort = new AbortController();
+          const { signal } = renderedAbort;
+
           try {
             // WKWebView: view.window may be undefined; view.document is more reliable.
             // Fall back to querying the iframe element directly as last resort.
@@ -260,7 +268,7 @@ export function useEpub(
             doc.addEventListener('wheel', (e: WheelEvent) => {
               e.preventDefault();
               e.stopPropagation();
-            }, { passive: false, capture: true });
+            }, { passive: false, capture: true, signal });
 
             // ── Fix: structural wrapper links cause "any click → TOC navigation" ──
             //
@@ -299,7 +307,7 @@ export function useEpub(
               const h = doc.documentElement?.clientHeight ?? 1;
               const w = doc.documentElement?.clientWidth  ?? 1;
               onMouseMoveRef.current?.(e.clientY / h, e.clientX / w);
-            }, { passive: true });
+            }, { passive: true, signal });
 
             // ── Selection detection: three parallel mechanisms ──
             // Three signal sources (mouseup, selectionchange, polling) coordinated
@@ -340,7 +348,18 @@ export function useEpub(
           });
         });
 
-        await rendition.display(initialCfiRef.current ?? undefined);
+        // Try to display at saved CFI; if it's corrupted/invalid, degrade to book start
+        try {
+          await rendition.display(initialCfiRef.current ?? undefined);
+        } catch (err) {
+          console.warn('[epub] display() with initial CFI failed, degrading to book start:', err);
+          try {
+            await rendition.display();
+          } catch (degradeErr) {
+            // Even fallback to book start failed; let outer try-catch handle it
+            throw degradeErr;
+          }
+        }
         if (!cancelled) setReady(true);
 
         // ── Window resize handler (BEV-23 root-cause fix) ────────────────
@@ -445,6 +464,8 @@ export function useEpub(
       }
       resizeObserverRef.current?.disconnect();
       resizeObserverRef.current = null;
+      // Abort rendered cycle's wheel/mousemove listeners
+      renderedAbort?.abort();
       if (selectionListenerCleanup) {
         selectionListenerCleanup();
         selectionListenerCleanup = null;
@@ -571,7 +592,17 @@ export function useEpub(
       requestAnimationFrame(tick);
     });
 
-    const pageW = containerRef.current?.offsetWidth ?? 0;
+    let pageW = containerRef.current?.offsetWidth ?? 0;
+    // If container has zero width (not yet laid out), wait one frame and retry
+    if (pageW === 0) {
+      await new Promise(r => requestAnimationFrame(r));
+      pageW = containerRef.current?.offsetWidth ?? 0;
+      if (pageW === 0) {
+        console.warn('[epub.displayToCfi] container width still 0 after rAF, giving up position correction');
+        return;
+      }
+    }
+
     const MAX_ATTEMPTS = 3;     // 几何始终读不到 → 目标 section 可能没渲染出来，重发 display 再试
     const MAX_CORRECTIONS = 6;  // 单次尝试内最多纠正几页（差多页 / 来回抖动的护栏）
 
@@ -580,7 +611,6 @@ export function useEpub(
       try {
         await (renditionRef.current?.display(startCfi) ?? Promise.resolve());
       } catch { /* 继续靠补正收敛 */ }
-      if (!pageW) break;
 
       // 收敛循环：每纠正一页后重新测量，直到目标真正落在当前页 [0, pageW)
       let unreadable = false;
@@ -726,7 +756,7 @@ export function useEpub(
       const iframe = iframes.find(f => {
         try { return f.contentDocument?.contains(range.startContainer); }
         catch { return false; }
-      }) ?? iframes[0] ?? null;
+      }) ?? null;
       if (!iframe) return null;
 
       // 坐标转换：iframe 内坐标 → 容器坐标系（与 scheduleSelectionCallback 完全一致）

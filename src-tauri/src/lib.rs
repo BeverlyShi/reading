@@ -777,6 +777,13 @@ async fn delete_book_in_pool(pool: &sqlx::SqlitePool, book_id: &str) -> Result<(
         .await
         .map_err(|e| e.to_string())?;
 
+    // 2b. 清该书在 canvas_node_sources 中的孤儿行（无 FK，代码维护完整性 —— BEV-244）
+    sqlx::query("DELETE FROM canvas_node_sources WHERE book_id = ?")
+        .bind(book_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
     // 3. 删书本体 —— FK CASCADE 清 content_raw / chunks / translations / kg_* 等子表
     sqlx::query("DELETE FROM books WHERE id = ?")
         .bind(book_id)
@@ -839,6 +846,9 @@ async fn delete_topic_in_pool(pool: &sqlx::SqlitePool, topic_id: &str) -> Result
             "DELETE FROM project_node_overrides  WHERE project_id = ?",
             "DELETE FROM project_books           WHERE project_id = ?",
             "DELETE FROM canvas_edges            WHERE project_id = ?",
+            // 删簇前清理关联的无 FK 表（cluster_merged_sources、cluster_embeddings），防孤儿行
+            "DELETE FROM cluster_merged_sources WHERE cluster_id IN (SELECT id FROM canvas_clusters WHERE project_id = ?)",
+            "DELETE FROM cluster_embeddings     WHERE cluster_id IN (SELECT id FROM canvas_clusters WHERE project_id = ?)",
             "DELETE FROM canvas_clusters         WHERE project_id = ?",
             "DELETE FROM canvas_nodes            WHERE project_id = ?",
         ] {
@@ -1195,6 +1205,8 @@ pub fn run() {
         .plugin(tauri_plugin_sql::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        // 必须在 fs 之后注册：持久化 dialog 选中文件的 fs/asset 运行时授权（配合收紧的 fs:scope）
+        .plugin(tauri_plugin_persisted_scope::init())
         .plugin(tauri_plugin_http::init())
         // ⑥ 转写「在飞」去重的共享状态（同一文件不被并发双跑双计费）
         .manage(transcribe::TranscribeInFlight::default())

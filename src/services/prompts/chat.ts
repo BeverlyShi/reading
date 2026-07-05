@@ -63,12 +63,16 @@ export function defineTools(bookTitle: string): object[] {
   ];
 }
 
-export function formatToolResult(hits: SemanticSearchHit[], bookTitle: string): string {
+/**
+ * @param startIndex 段落起始编号偏移——一次提问多次检索时保证全局编号连续
+ *   （与 CitationCandidate.index 对齐）；单次检索传 0 即旧行为。
+ */
+export function formatToolResult(hits: SemanticSearchHit[], bookTitle: string, startIndex = 0): string {
   if (hits.length === 0) {
     return `未在《${bookTitle}》中检索到相关段落，请根据你的知识尽力回答，并告知用户书中未找到直接依据。`;
   }
   const segments = hits
-    .map((h, i) => `[段落 ${i + 1}]\n${h.chunk.text}`)
+    .map((h, i) => `[段落 ${startIndex + i + 1}]\n${h.chunk.text}`)
     .join('\n\n');
   return `以下是从《${bookTitle}》原文中检索到的相关段落，请基于这些内容回答用户问题。若段落中没有足够信息，请如实告知。\n\n${segments}`;
 }

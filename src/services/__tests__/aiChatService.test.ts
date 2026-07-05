@@ -397,7 +397,9 @@ describe('sendMessage — tool_calls 路径', () => {
     );
   });
 
-  it('流式 token 通过 onToken 逐个回调', async () => {
+  it('流式 token 经 onToken 回调、拼接后完整无缺', async () => {
+    // dsmlGuard 流式过滤器有暂扣窗（防标记跨 token 漏出），token 边界可能合并——
+    // 契约是「拼接结果完整且顺序不变」，不再承诺逐 token 边界一致。
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))
       .mockResolvedValueOnce(makeStreamResponse(['向', '落后', '项目', '增加', '人手']));
@@ -410,7 +412,7 @@ describe('sendMessage — tool_calls 路径', () => {
       onDone: vi.fn(),
       onError: vi.fn(),
     });
-    expect(tokens).toEqual(['向', '落后', '项目', '增加', '人手']);
+    expect(tokens.join('')).toBe('向落后项目增加人手');
   });
 
   it('流式结束后 onDone 携带完整内容', async () => {
@@ -622,5 +624,146 @@ describe('citationKey', () => {
   });
   it('段落不同 → 键不同', () => {
     expect(citationKey(1, 'x')).not.toBe(citationKey(2, 'x'));
+  });
+});
+
+// ── DSML 泄漏抢救与一次提问多次查书（2026-07-05 根因修复）─────────────────────
+
+describe('sendMessage · 多次查书与 DSML 抢救', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockSearchSimilarChunks.mockReset();
+    mockGetApiKey.mockResolvedValue('sk-test');
+    mockSelect.mockResolvedValue([]);
+  });
+
+  const chunkOf = (id: string, text: string) => ({
+    id, bookId: 'book-001', chapterChunkId: 'cc1',
+    text, charCount: text.length, cfiStart: null, cfiEnd: null, seq: 0,
+  });
+
+  /** 一次响应携带多个并行 tool_calls */
+  function makeParallelToolCallResponse(queries: string[]): Response {
+    return new Response(JSON.stringify({
+      choices: [{
+        finish_reason: 'tool_calls',
+        message: {
+          role: 'assistant', content: null,
+          tool_calls: queries.map((q, i) => ({
+            id: `call_${i + 1}`, type: 'function',
+            function: { name: 'search_book_content', arguments: JSON.stringify({ query: q }) },
+          })),
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+
+  it('并行多查：每个调用都执行检索，候选段落全局连续编号', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeParallelToolCallResponse(['week 1', 'week 2']))
+      .mockResolvedValueOnce(makeStreamResponse(['第一周微习惯，第二周睡眠挑战。']));
+    mockSearchSimilarChunks
+      .mockResolvedValueOnce([{ chunk: chunkOf('c1', '第一周建立微习惯'), score: 0.9 }])
+      .mockResolvedValueOnce([{ chunk: chunkOf('c2', '第二周七天睡眠挑战'), score: 0.9 }]);
+
+    const onSources = vi.fn();
+    const onDone = vi.fn();
+    await sendMessage(BASE_CTX, [], '第一到第二周做什么', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone, onError: vi.fn(), onSources,
+    });
+
+    // 多查时每查取 3 段
+    expect(mockSearchSimilarChunks).toHaveBeenNthCalledWith(1, 'book-001', 'week 1', 3);
+    expect(mockSearchSimilarChunks).toHaveBeenNthCalledWith(2, 'book-001', 'week 2', 3);
+    // 段落编号跨调用连续（index 1、2），与 [段落 N] 对齐
+    const sources = onSources.mock.calls[onSources.mock.calls.length - 1][0];
+    expect(sources.map((s: { index: number }) => s.index)).toEqual([1, 2]);
+    expect(sources.map((s: { chunkId: string }) => s.chunkId)).toEqual(['c1', 'c2']);
+    expect(onDone).toHaveBeenCalledWith('第一周微习惯，第二周睡眠挑战。');
+  });
+
+  it('第二轮流式泄漏 DSML → 拦截乱码、抢救出检索并重试成功', async () => {
+    const leaked = '<｜DSML｜tool_calls><｜DSML｜invoke name="search_book_content">'
+      + '<｜DSML｜parameter name="query">week 2 sleep</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>';
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('week 1'))
+      .mockResolvedValueOnce(makeStreamResponse([leaked]))
+      .mockResolvedValueOnce(makeStreamResponse(['第二周做七天睡眠挑战。']));
+    mockSearchSimilarChunks.mockResolvedValue([]);
+
+    const tokens: string[] = [];
+    const onDone = vi.fn();
+    const onError = vi.fn();
+    await sendMessage(BASE_CTX, [], '第二周做什么', {
+      onToolCall: vi.fn(), onToken: (t) => tokens.push(t), onDone, onError,
+    });
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(tokens.join('')).not.toContain('DSML');       // 乱码绝不上屏
+    expect(onDone).toHaveBeenCalledWith('第二周做七天睡眠挑战。');
+    // 抢救出的检索真的执行了（week 1 首轮 + week 2 sleep 抢救轮）
+    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-001', 'week 2 sleep', 5);
+  });
+
+  it('泄漏且抢救不出调用 → 明确报错而非展示乱码', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('week 1'))
+      .mockResolvedValueOnce(makeStreamResponse(['</｜DSML｜tool_calls>']));
+    mockSearchSimilarChunks.mockResolvedValue([]);
+
+    const tokens: string[] = [];
+    const onError = vi.fn();
+    await sendMessage(BASE_CTX, [], '第二周做什么', {
+      onToolCall: vi.fn(), onToken: (t) => tokens.push(t), onDone: vi.fn(), onError,
+    });
+
+    expect(tokens.join('')).not.toContain('DSML');
+    expect(onError).toHaveBeenCalled();
+    expect(onError.mock.calls[0][0].message).toContain('已拦截乱码');
+  });
+});
+
+// ── thinking 模式回归（2026-07-05：漏传 thinking:false 导致 reasoning_content 400）──
+
+describe('sendMessage · thinking 关闭与 reasoning_content 传回', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockSearchSimilarChunks.mockReset();
+    mockGetApiKey.mockResolvedValue('sk-test');
+    mockSelect.mockResolvedValue([]);
+    mockSearchSimilarChunks.mockResolvedValue([]);
+  });
+
+  it('两轮请求都显式关思考；首轮带回 reasoning_content 时第二轮原样传回', async () => {
+    const withReasoning = new Response(JSON.stringify({
+      choices: [{
+        finish_reason: 'tool_calls',
+        message: {
+          role: 'assistant', content: null,
+          reasoning_content: '用户在问周计划，需要查书。',
+          tool_calls: [{
+            id: 'call_r', type: 'function',
+            function: { name: 'search_book_content', arguments: JSON.stringify({ query: 'week plan' }) },
+          }],
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    mockFetch
+      .mockResolvedValueOnce(withReasoning)
+      .mockResolvedValueOnce(makeStreamResponse(['每周照计划推进。']));
+
+    await sendMessage(BASE_CTX, [], '周计划', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+
+    const firstBody = JSON.parse(mockFetch.mock.calls[0][1].body);
+    const secondBody = JSON.parse(mockFetch.mock.calls[1][1].body);
+    // 对话恒关思考（对齐全库其他调用点的 thinking:false 惯例）
+    expect(firstBody.thinking).toEqual({ type: 'disabled' });
+    expect(secondBody.thinking).toEqual({ type: 'disabled' });
+    expect(firstBody.parallel_tool_calls).toBe(true);
+    // 防 DeepSeek 400：assistant 回灌消息携带首轮思考过程
+    const assistantMsg = secondBody.messages.find((m: { tool_calls?: unknown }) => m.tool_calls);
+    expect(assistantMsg.reasoning_content).toBe('用户在问周计划，需要查书。');
   });
 });

@@ -1,6 +1,6 @@
 # 书架、内容导入与主题分类
 
-> 最后核实：2026-07-03 · 依据：全量代码核查（Haiku 探索代理）
+> 最后核实：2026-07-05 · 依据：钉住守卫改读实时状态并下沉 applyClassifyResult（二次评审 P1）
 
 ## 在哪里
 
@@ -24,6 +24,17 @@
 
 ## 主题与分类约束
 
-- `topicSource: 'ai' | 'user'`（BEV-159）：user 钉住永不被 AI 覆盖，ai 可被重分类。
+- `topicSource: 'ai' | 'user'`（BEV-159）：user 钉住永不被 AI 覆盖，守卫共两层且都读**实时**状态（闭包快照会被「点分析后再钉住」绕过）：① DB 层 `lightweightAiService` 写库前 pinned 检查（权威）；② 内存层 `bookStore.applyClassifyResult` 与 `BookshelfPage.handleReanalyze` 回调 patch 前经 `getState()` 现查 topicSource，'user' 时只更新 aiSummary/tags。移动操作（handleMoveToTopic）始终置 topicSource='user'。
 - 分组模式 `grouped | flat` 单视图切换（BEV-185）。
 - 打开单书/主题 → 先 ensure project → 进 CanvasWorkspacePage（书架不直接进阅读器）。
+
+## 性能与安全加固（2026-07-04）
+
+**性能**：
+- TopicsView rows memo 依赖收窄：projects 预处理为 Map，避免数组变化导致全量重建。
+- BookshelfPage getReadingStats 加 500ms 去抖，避免批量导入时高频查库。
+- ContentCard 列表加 `content-visibility: auto`，浏览器跳过不可见元素渲染。
+
+**安全**：
+- 知乎回答抓取（zhihuFetch）：contentHtml 入库前经 `services/htmlSanitize.sanitizeArticleHtml` 消毒——白名单与微信图床 referrerpolicy hook 在该模块**单点收口**，与 ArticleReader 渲染侧共用同一份配置（改白名单只改 htmlSanitize.ts）。
+- stripHtml / chapterExtractor HTML 解析：改用 DOMParser 代替 innerHTML，避免 img src 网络请求副作用。

@@ -385,6 +385,32 @@ function SectionBlock({ section }: { section: Section }) {
   );
 }
 
+/**
+ * BEV-295/297 子话题详情面板阅读件：只读渲染一张统一卡片（'card' 簇）的成员节点——
+ * 结论（label）+ 摘要 + 积木分区，样式与画布上 CanvasNode 的只读态一致。
+ * 供 SubtopicDetailPanel 使用（面板内不需要拖拽/编辑/把手，故独立成纯展示组件）。
+ */
+export function CanvasNodeReadContent({ label, detail }: { label: string; detail: NodeDetail | null }) {
+  return (
+    <div className="mb-4 overflow-hidden rounded-xl border border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)] bg-[var(--canvas-node)] shadow-[var(--canvas-shadow)] last:mb-0">
+      <div className="flex items-center gap-2 border-b border-[var(--canvas-node-bd)] bg-[var(--canvas-accent-tint)] px-3 py-2">
+        <span className="h-2 w-2 flex-none rounded-full bg-[var(--canvas-accent)]" />
+        <span className="min-w-0 flex-1 text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]">{label}</span>
+      </div>
+      {!!detail?.summary && (
+        <div className="px-3 pt-2 pb-2 text-xs leading-relaxed text-[var(--canvas-sum)]">
+          <p>{detail.summary}</p>
+        </div>
+      )}
+      {!!detail?.sections.length && (
+        <div className="divide-y divide-[var(--canvas-rule)] px-3 pb-1">
+          {detail.sections.map((s, i) => <SectionBlock key={i} section={s} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // 卡内「＋ 添加内容」：默认隐藏，悬停卡片浮出；点开内联展开 5 种类型供选。
 function AddSection({ onAdd }: { onAdd: (t: Section['type']) => void }) {
   const [open, setOpen] = useState(false);

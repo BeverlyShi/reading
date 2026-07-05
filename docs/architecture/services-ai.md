@@ -1,6 +1,6 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-04 · 依据：LLM 统一适配层重构（`llm/` + `prompts/` 收口 11 个 DeepSeek 调用点）+ BEV-298 Key/容错改造 + BEV-297 统一卡片提炼契约 + 对话第二轮 DSML 泄漏修复
+> 最后核实：2026-07-05 · 依据：DSML 泄漏总闸门根治（llm/dsmlGuard 拦截+抢救）+ 对话 Agent 多次检索 + LLM 统一适配层重构（`llm/` + `prompts/` 收口 11 个 DeepSeek 调用点）+ BEV-298 Key/容错改造 + BEV-297 统一卡片提炼契约（另修一处本文件残留的合并冲突标记）
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -18,6 +18,8 @@
 ```
 业务服务（11 个调用点）
   → llmClient.chatComplete / chatStream（唯一入口；Key、报错口径、流式降级都在这层）
+  → dsmlGuard.ts（DSML 泄漏总闸门：模型把工具标记写进正文时——非流式抢救转正为
+    toolCalls / 流式逐 token 暂扣截留（24 字符窗），乱码绝不透出业务层；线上多次复现的根治点）
   → models.ts（任务名 → 服务商+模型 单一来源；原 deepseekModels.ts 已删除并入此处）
   → providers/*（每服务商一个适配器，现仅 deepseek.ts：拼请求体 / 解析响应 / 解析流增量）
   → aiFetch（aiHttp.ts，BEV-298 P1：429/5xx/网络错指数退避重试 + AbortController 超时）
@@ -26,7 +28,7 @@
 
 - **接新服务商 = 写 1 个 `providers/xxx.ts` 适配器 + 改 `models.ts` 映射，业务服务零改动**；按功能混搭服务商（如对话 A 家、提炼 B 家）也只改 models.ts。
 - 任务→模型现状：`chat` / `translate` / `transcriptClean` → v4-flash；`canvasExtract` / `cardExtract` / `relation` / `placement` / `dedup` / `clusterDedup` / `island` → v4-pro；`category` → v4-pro（BEV-189：flash 语义判断过松）。
-- DeepSeek 适配器兜住的坑：thinking 开启时不传 temperature；`errorLabel` 保持既有报错口径（`DeepSeek <status>: …`）。
+- DeepSeek 适配器兜住的坑：thinking 开启时不传 temperature；`errorLabel` 保持既有报错口径（`DeepSeek <status>: …`）；thinking 模式下 tool 回路必须把 `reasoning_content` 原样传回（parseResponse 已捕获、ChatResult.reasoningContent 透出，assistant 回灌消息带 `reasoning_content` 字段，否则 DeepSeek 400）。**对话（chat）恒传 `thinking:false`**——v4-flash 服务端默认开思考，漏传曾致线上 400（2026-07-05）。
 - 本轮重构收口的历史欠账：2 份手写 SSE 解析（aiChat / canvasExtract）删除；6 处 `appFetch` 裸调（relation / placement / dedup / clusterDedup / island / translation）自动获得超时+重试；`deepseek-chat`（2026-07-24 弃用）两处残留（转写清洗 / 翻译）已换 v4-flash。
 
 ## Prompt 集中管理（`src/services/prompts/`）
@@ -37,15 +39,10 @@
 
 | 组 | 文件 | 一行职责 |
 |---|---|---|
-| LLM 适配层 | `llm/llmClient.ts`（唯一入口）、`llm/models.ts`（任务→模型）、`llm/providers/deepseek.ts`、`llm/sse.ts`、`llm/types.ts` | 见上节 |
+| LLM 适配层 | `llm/llmClient.ts`（唯一入口）、`llm/dsmlGuard.ts`（DSML 泄漏拦截/抢救/流式过滤）、`llm/models.ts`（任务→模型）、`llm/providers/deepseek.ts`、`llm/sse.ts`、`llm/types.ts` | 见上节 |
 | Prompt | `prompts/`（11 个文件，一服务一文件） | 见上节 |
-<<<<<<< HEAD
-| 对话 Agent | `aiChatService.ts` | 书籍问答：流式 + Tool Calling RAG + 引用（BEV-112） |
+| 对话 Agent | `aiChatService.ts` | 书籍问答：流式 + Tool Calling RAG + 引用（BEV-112）。第一轮非流式带 tools + `parallel_tool_calls`（跨度问题可一次发起多个检索，段落全局编号、chunk 去重）判定是否查书；流式回答轮声明 tools 且 `toolChoice:'none'`；若流式轮仍把 DSML 标记写进正文，由 llm 层 dsmlGuard 截留并抢救出 toolCalls，本服务补执行后重试（工具轮封顶 3，抢救失败明确报错不展示乱码） |
 | 画布 AI | `cardExtractService.ts`（回复→统一卡片 {topic, conclusion, summary, blocks}，BEV-297；旧 Node 树契约已退役）、`canvasExtractService.ts`（回复→节点图）、`canvasRelationService.ts`（跨簇关系）、`canvasPlacementService.ts`（落位）、`canvasDedupService.ts` + `canvasClusterDedupService.ts`（去重）、`islandGroupingService.ts`（分岛） |
-=======
-| 对话 Agent | `aiChatService.ts` | 书籍问答：流式 + Tool Calling RAG + 引用（BEV-112）。两轮调用：第一轮非流式带 tools 判定是否查书；第二轮流式回答**也必须声明 tools 且 `toolChoice:'none'`**——不声明时模型二次查书的 DSML 标记不会被服务端解析，会当正文漏给用户 |
-| 画布 AI | `cardExtractService.ts`（回复→树形结论卡，BEV-294）、`canvasExtractService.ts`（回复→节点图）、`canvasRelationService.ts`（跨簇关系）、`canvasPlacementService.ts`（落位）、`canvasDedupService.ts` + `canvasClusterDedupService.ts`（去重）、`islandGroupingService.ts`（分岛） |
->>>>>>> e2c487b (fix(chat): 第二轮流式调用补声明 tools + toolChoice none，堵住 DSML 标记漏出为正文)
 | 画布落库 | `canvasService.ts`（类型 + CRUD，画布唯一 DB 层）、`projectService.ts` |
 | 检索 | `semanticSearchService.ts`（query→向量→top-k，BEV-41）、`clusterEmbeddingService.ts`（簇向量懒回填） |
 | 导入流水线 | `sentenceExtractor.ts`、`chunkingService.ts`、`embeddingService.ts`、`bookAnalysisService.ts`、`deepParse/chapterExtractor.ts` |

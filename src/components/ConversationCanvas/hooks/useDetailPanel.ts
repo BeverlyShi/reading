@@ -75,7 +75,8 @@ export function useDetailPanel(opts: {
     const root = findForestNode(clusterForest, topAncestorId(clusters, detailClusterId));
     if (!root) return null;
     // 阅读数据：仅遗留结论卡簇（archetype != null 且非 'card' 哨兵）走 ConclusionCard 渲染；
-    // BEV-297 'card' 簇的内容在画布上以 CanvasNode 直接呈现，面板暂出空态（正文随卡在画布可读）。
+    // BEV-297 'card' 簇改出 cardNodes（成员节点按 orderIndex 排序），面板用 CanvasNodeReadContent
+    // 只读渲染结论 + 摘要 + 积木——恢复 BEV-295「胶囊点击 → 面板读内容」的下钻交互。
     const readerData: ConclusionCardData | null = cluster.archetype && cluster.archetype !== 'card'
       ? {
           clusterId: cluster.id, title: cluster.title, headline: cluster.headline ?? null,
@@ -90,7 +91,12 @@ export function useDetailPanel(opts: {
           onReadOrigin: handleCardReadOrigin,
         }
       : null;
-    return { root, readerData };
+    const cardNodes: CanvasNode[] | null = cluster.archetype === 'card'
+      ? foldedNodes
+          .filter(n => n.clusterId === cluster.id)
+          .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))
+      : null;
+    return { root, readerData, cardNodes };
   }, [detailClusterId, clusters, clusterById, clusterForest, foldedNodes, handleToggleCardExpand, handleAskFollowup, handleCardReadOrigin]);
 
   return {

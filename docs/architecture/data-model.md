@@ -1,10 +1,13 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-07-04 · 依据：全量代码核查（Haiku 探索代理）+ BEV-297 字段废弃与哨兵值
+> 最后核实：2026-07-04 · 依据：迁移事务化（v44 孤儿清理）+ 前后端级联清理补强（canvasService/delete_topic_in_pool）
 
 ## 迁移
 
-`src/services/db.ts` 中 `MIGRATIONS` 数组，**当前 v43**。只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
+`src/services/db.ts` 中 `MIGRATIONS` 数组，**当前 v44**。只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
+
+- **v43**：`cluster_merged_sources` 表（简单消息→簇关联，v35 来源聚类）
+- **v44**：清理孤儿行（canvas_node_sources 悬空书册记录、cluster_merged_sources 悬空簇记录）；同步迁移 runner 事务化（BEGIN IMMEDIATE/COMMIT 包装无事务版本，防半迁移态）
 
 ## 现存表（按主题）
 
@@ -40,3 +43,4 @@
 
 - 双锚多态（book_id XOR project_id，CHECK 约束）。
 - 删除哲学：「内容随来源走，思考永远留下」——删书软删书锚画布行，项目锚研究产出不动。
+- **无外键表维护**（BEV-244/v32）：`canvas_node_sources` 遵循画布层惯例不加 FK，由应用层级联清理孤儿行。`cluster_merged_sources`（v43）同样无 FK，删簇时前端 `canvasService` + 后端 Rust 命令均需显式清理（v44 一次性修复存量孤儿）。

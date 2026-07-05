@@ -246,8 +246,8 @@ export function TopicsView({
   const arrivedIds = useBookStore(s => s.arrivedIds);
   const bornTopicIds = useBookStore(s => s.bornTopicIds);
   // BEV-216：转写中/失败态——同样停在暂存区，显「解析中」进度 / 「失败 · 重试」
+  // transcribeProgress 的细粒度订阅已下沉到 ContentCard 内部（避免全量对象变化时全列表重渲染）
   const transcribingIds = useBookStore(s => s.transcribingIds);
-  const transcribeProgress = useBookStore(s => s.transcribeProgress);
   const transcribeErrors = useBookStore(s => s.transcribeErrors);
   const retryTranscription = useBookStore(s => s.retryTranscription);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -373,14 +373,21 @@ export function TopicsView({
   }, []);
   useEffect(() => { void refreshProjects(); }, [refreshProjects]);
 
+  // 预处理 projects 为 Map，优化行 useMemo 中的查找（避免 projects 数组变化导致全量重建）
+  const projectMap = useMemo(
+    () => new Map(projects.filter(p => p.kind === 'research').map(p => [p.sourceTopicId, p])),
+    [projects],
+  );
+
   // 分桶：渲染用 filteredBooks（父级已筛序），总数/空组判定用原始 books（未筛选）。
+  // 依赖仅含 topics/books/filteredBooks/filtering（projectMap 变化已被 memoize 吸收）。
   const rows = useMemo(() => topics.map(topic => ({
     topic,
     books: filteredBooks.filter(b => b.topicId === topic.id),
     total: books.filter(b => b.topicId === topic.id).length,
-    project: projects.find(p => p.kind === 'research' && p.sourceTopicId === topic.id) ?? null,
+    project: projectMap.get(topic.id) ?? null,
   // 有筛选生效时无命中的主题整卡隐藏；无筛选时空主题保留（显示移入引导，AC10）
-  })).filter(r => (filtering ? r.books.length > 0 : true)), [topics, books, filteredBooks, projects, filtering]);
+  })).filter(r => (filtering ? r.books.length > 0 : true)), [topics, books, filteredBooks, filtering, projectMap]);
 
   // BEV-189/216：刚导入处理中的书进顶部暂存区，不落「未归类」——
   // 分类中（极光呼吸）/ 转写中（解析中进度）/ 转写失败（重试）三态都停在这里。
@@ -545,7 +552,6 @@ export function TopicsView({
                   onOpen={onOpenBook}
                   compact
                   classifying={classifyingIds.has(b.id)}
-                  transcribing={transcribingIds.has(b.id) ? (transcribeProgress[b.id] ?? { percent: 0, label: '准备中…' }) : undefined}
                   transcribeError={err != null ? { message: err, onRetry: () => void retryTranscription(b.id) } : undefined}
                 />
               );

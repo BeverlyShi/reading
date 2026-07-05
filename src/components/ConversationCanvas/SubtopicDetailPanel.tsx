@@ -14,8 +14,9 @@
 
 import { useMemo } from 'react';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
-import type { CanvasCluster } from '@/services/canvasService';
+import type { CanvasCluster, CanvasNode } from '@/services/canvasService';
 import type { ClusterTreeNode } from './canvasTree';
+import { CanvasNodeReadContent } from './CanvasNode';
 import { ConclusionCardContent, type ConclusionCardData } from './ConclusionCardNode';
 
 /** 一个子树节点下辖的后代簇总数（不含自身）。子簇胶囊/树节点的「簇·N」规模信号。 */
@@ -132,7 +133,7 @@ export function collapseAllExceptPath(root: ClusterTreeNode, currentId: string):
 }
 
 export function SubtopicDetailPanel({
-  root, currentId, clusterById, readerData, showTree,
+  root, currentId, clusterById, readerData, cardNodes, showTree,
   collapsedIds, onToggleCollapse, onCollapseAll, onNavigate, onClose,
 }: {
   /** 当前簇所属整棵簇的根（顶层祖先）的森林节点。 */
@@ -141,6 +142,8 @@ export function SubtopicDetailPanel({
   clusterById: Map<string, CanvasCluster>;
   /** 当前簇的完整阅读数据（上层按画布同款装配，read-only）。null = 该簇无结论卡内容。 */
   readerData: ConclusionCardData | null;
+  /** BEV-297 统一卡片簇的成员节点（按 orderIndex 排序）；与 readerData 互斥。 */
+  cardNodes?: CanvasNode[] | null;
   /** 是否自渲左侧子树。主题镜头 false（改由左栏大纲导航）；单书镜头 true（无大纲，兜底）。 */
   showTree: boolean;
   collapsedIds: Set<string>;
@@ -207,9 +210,11 @@ export function SubtopicDetailPanel({
           <div className="mx-auto w-full max-w-[640px] px-7 py-7">
             {readerData
               ? <ConclusionCardContent data={readerData} />
-              : <div className="rounded-[16px] border border-dashed border-[var(--canvas-rule)] p-10 text-center text-[13px] text-[var(--canvas-sum)]">
-                  这个子话题还没有结论卡内容。
-                </div>}
+              : cardNodes && cardNodes.length > 0
+                ? cardNodes.map(n => <CanvasNodeReadContent key={n.id} label={n.label} detail={n.detail} />)
+                : <div className="rounded-[16px] border border-dashed border-[var(--canvas-rule)] p-10 text-center text-[13px] text-[var(--canvas-sum)]">
+                    这个子话题还没有结论卡内容。
+                  </div>}
           </div>
         </div>
       </div>

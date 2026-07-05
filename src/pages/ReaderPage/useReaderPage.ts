@@ -81,9 +81,15 @@ export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, 
   // ── Translation store ───────────────────────────────────────────────────
   const {
     bubble, setBubble, closeBubble,
-    loadBookTranslations, bookTranslations,
+    allTranslations, loadBookTranslations,
     apiKey, loadApiKey, setApiKey,
   } = useTranslationStore();
+
+  // 从 allTranslations 派生出该书的翻译（细粒度订阅避免全量对象变化时重渲染）
+  const bookTranslations = useMemo(
+    () => allTranslations.filter(t => t.bookId === bookId),
+    [allTranslations, bookId]
+  );
 
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   useEffect(() => { loadApiKey(); }, [loadApiKey]);
@@ -161,7 +167,7 @@ export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, 
     closeBubble();
   }, [location?.cfi, closeBubble]);
 
-  // Load saved highlights when book is ready
+  // Load saved highlights when book is ready（按书查询，不做全表 IO）
   useEffect(() => {
     if (!ready || !book) return;
     loadBookTranslations(book.id);

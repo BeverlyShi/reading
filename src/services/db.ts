@@ -1177,6 +1177,17 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_cluster_merged_sources_msg ON cluster_merged_sources(message_id);
     `,
   },
+  {
+    // v44: 历史孤儿清理——存量数据可能含：
+    //  1. canvas_node_sources 关联已删除书籍的行（book_id 外键无约束，软删维护）
+    //  2. cluster_merged_sources 关联已删除簇的行（无 FK，需手工清理）
+    //  一次性修复，后续靠迁移 runner 的事务化 + 应用层级联清理防新孤儿。
+    version: 44,
+    sql: `
+      DELETE FROM canvas_node_sources WHERE book_id IS NOT NULL AND book_id NOT IN (SELECT id FROM books);
+      DELETE FROM cluster_merged_sources WHERE cluster_id NOT IN (SELECT id FROM canvas_clusters);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
@@ -1215,8 +1226,34 @@ export async function migrate(db: Database): Promise<void> {
 
   for (const m of MIGRATIONS) {
     if (m.version > current) {
-      await db.execute(m.sql);
-      await db.execute('UPDATE schema_version SET version = ?', [m.version]);
+      // 历史版本 v20/v30/v35 已内部管理事务（BEGIN/COMMIT），避免嵌套 BEGIN 报错；
+      // 其他版本无事务，包装成单次执行以原子化迁移 + 版本推进
+      const hasManagedTransaction = /\bBEGIN\b/i.test(m.sql);
+
+      if (hasManagedTransaction) {
+        // v20/v30/v35 内部已有 BEGIN/COMMIT，直接执行，然后更新版本号
+        await db.execute(m.sql);
+        await db.execute('UPDATE schema_version SET version = ?', [m.version]);
+      } else {
+        // 其他版本：在单次 execute 内包装事务，防半迁移态
+        try {
+          await db.execute(
+            `BEGIN IMMEDIATE;\n${m.sql}\nUPDATE schema_version SET version = ${m.version};\nCOMMIT;`
+          );
+        } catch (error) {
+          // 事务失败时尝试回滚（可能连接已离开事务，吞掉回滚错误）
+          try {
+            await db.execute('ROLLBACK;');
+          } catch {
+            // 忽略回滚错误
+          }
+          const message =
+            error instanceof Error ? error.message : String(error);
+          throw new Error(
+            `Migration v${m.version} failed: ${message}`
+          );
+        }
+      }
       current = m.version;
     }
   }

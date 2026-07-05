@@ -82,9 +82,11 @@ export function convertToContainerCoords(
   snap: SelectionSnap,
   containerEl: HTMLElement
 ): { x: number; y: number; yBottom: number } | null {
-  // Find iframe whose contentDocument matches the snapshot's doc
-  const iframes = Array.from(containerEl.querySelectorAll('iframe')) as HTMLIFrameElement[];
-  const iframe = iframes.find(f => f.contentDocument === snap.doc) ?? iframes[0] ?? null;
+  // Find iframe whose contentDocument matches the snapshot's doc.
+  // No iframes[0] fallback: a wrong iframe yields wildly wrong coords in
+  // multi-column layouts — better to skip this positioning attempt entirely.
+  const iframe = (Array.from(containerEl.querySelectorAll('iframe')) as HTMLIFrameElement[])
+    .find(f => f.contentDocument === snap.doc) ?? null;
 
   if (!iframe) {
     if (import.meta.env.DEV) {

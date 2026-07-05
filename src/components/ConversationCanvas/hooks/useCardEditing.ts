@@ -42,27 +42,42 @@ export function useCardEditing(opts: {
   const handleEditSaveText = useCallback((nodeId: string, label: string) => {
     const st = useCanvasStore.getState();
     const n = st.nodes.find(x => x.id === nodeId);
-    if (!n) return;
+    if (!n) {
+      toast.error('节点已被删除，编辑未保存');
+      return;
+    }
     const base: NodeDetail = n.detail ?? { role: 'point', summary: '', sections: [] };
     st.updateNodeContent(nodeId, label, { ...base, origin: base.origin === 'user' ? 'user' : 'user-edited' })
-      .catch(err => console.error('[Canvas] 保存板块文字失败:', err));
+      .catch(err => {
+        console.error('[Canvas] 保存板块文字失败:', err);
+        toast.error('卡片内容保存失败');
+      });
   }, []);
 
   const handleEditSaveSubCard = useCallback((nodeId: string, sub: NodeSubCard | null) => {
     const st = useCanvasStore.getState();
     const n = st.nodes.find(x => x.id === nodeId);
-    if (!n) return;
+    if (!n) {
+      toast.error('节点已被删除，编辑未保存');
+      return;
+    }
     const base: NodeDetail = n.detail ?? { role: 'point', summary: '', sections: [] };
     const detail: NodeDetail = { ...base };
     if (sub) detail.subCard = sub;
     else delete detail.subCard; // 子级删空 → 摘除子卡键，板块退回纯文字行
     st.updateNodeContent(nodeId, n.label, detail)
-      .catch(err => console.error('[Canvas] 保存子卡失败:', err));
+      .catch(err => {
+        console.error('[Canvas] 保存子卡失败:', err);
+        toast.error('卡片内容保存失败');
+      });
   }, []);
 
   const handleEditSaveHeadline = useCallback((clusterId: string, headline: string) => {
     useCanvasStore.getState().updateClusterHeadline(clusterId, headline)
-      .catch(err => console.error('[Canvas] 保存结论失败:', err));
+      .catch(err => {
+        console.error('[Canvas] 保存结论失败:', err);
+        toast.error('结论保存失败');
+      });
   }, []);
   const handleEditSaveTitle = useCallback((clusterId: string, title: string) => {
     void updateClusterTitle(clusterId, title);
