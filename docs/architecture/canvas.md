@@ -1,10 +1,14 @@
 # 研究画布（ConversationCanvas）
 
-> 最后核实：2026-07-05 · 依据：'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板支持统一卡片（isCardStack 单点判定）+ 二次评审修复（两层 memo 选中态回归、landing 快照/删除单次读取收口、canvasService 列名映射表）+ BEV-297 全部集成 · 活跃开发区（ConversationCanvas 热区）
+> 最后核实：2026-07-05 · 依据：画布导航改版步骤 1-2（顶栏 WorkspaceTopBar 主题切换 / 画布列叠加 CanvasScopePill 聚焦药丸 + 阅读即聚焦，零改画布内部）+ 'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板支持统一卡片（isCardStack 单点判定）+ 二次评审修复（两层 memo 选中态回归、landing 快照/删除单次读取收口、canvasService 列名映射表）+ BEV-297 全部集成 · 活跃开发区（ConversationCanvas 热区）
 
 ## 在哪里
 
-入口 `src/pages/CanvasWorkspacePage.tsx`（左阅读面板 + 中画布 + 右 ChatPanel）。画布本体 `src/components/ConversationCanvas/`（基于 @xyflow/react）：
+入口 `src/pages/CanvasWorkspacePage.tsx`（左阅读面板 + 中画布 + 右 ChatPanel）。
+
+> **画布工作台外层叠加（导航改版，均在画布列/页面壳、零改 ConversationCanvas 内部）**：`WorkspaceTopBar`（顶栏返回 + 主题名下拉切主题）｜`CanvasScopePill`（聚焦某书时画布列左上「只看《X》✕」→ 点击 `pickTopic` 回全景）。**阅读即聚焦**：`onReadBook` 打开书时同步 `setFocusBookId(id)`+确保 project 范围；`handleCloseReader` 关阅读即清聚焦回全景。聚焦效果本体仍是 `useCanvasData` 的 `dimOpacity`（其他来源降 0.32）。
+
+画布本体 `src/components/ConversationCanvas/`（基于 @xyflow/react）：
 
 | 文件 | 职责 |
 |---|---|

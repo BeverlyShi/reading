@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { type NavBook, type OtherTheme } from '@/components/ConversationCanvas/TopicNavigator';
 import { WorkspaceTopBar } from '@/components/ConversationCanvas/WorkspaceTopBar';
+import { CanvasScopePill } from '@/components/ConversationCanvas/CanvasScopePill';
 import { TopicSidebar } from '@/components/ConversationCanvas/TopicSidebar';
 import { OutlineSidebar } from '@/components/ConversationCanvas/OutlineSidebar';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
@@ -177,11 +178,20 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
     () => (openBookId ? allBooks.find(b => b.id === openBookId) : undefined) ?? memberBooks[0],
     [openBookId, allBooks, memberBooks],
   );
-  // BEV-270：侧边栏「📖 阅读」——左栏原地切到嵌入 Reader（普通打开，清掉「看原文」陈留跳转时刻）。
+  // 阅读即聚焦（画布导航改版·步骤 2）：打开一本书阅读 → 画布自动聚焦该书（其他变暗）。
+  //  主题镜头确保在全景，dim 才有「其他书」可暗；清掉「看原文」陈留跳转时刻。
   const onReadBook = useCallback((id: string) => {
     setOpenBookId(id);
     setReaderOpen(true);
     setPendingSeekMs(null);
+    if (projectId) setCanvasScope({ kind: 'project', id: projectId });
+    setFocusBookId(id);
+  }, [projectId]);
+  // 关闭阅读面板 = 阅读即聚焦的对称操作：退出该书聚焦、回全景。
+  //  openBookId 保留（BEV-245 解耦：只隐藏面板、不清目标书）。
+  const handleCloseReader = useCallback(() => {
+    setReaderOpen(false);
+    setFocusBookId(null);
   }, []);
 
   // AI 引用「进原书这一处」（BEV-244）：转写走时间码即时跳；EPUB/文章 → 召回左侧阅读面板
@@ -253,6 +263,10 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
     ?? (isBookLens ? (allBooks.find(x => x.id === initialBookId)?.title ?? '') : '');
   // 当前画布钻进的书（canvasScope=book，仅主题镜头算「钻取」）→ 侧边栏行高亮 + 主题行让出全景态。
   const drilledBookId = (!isBookLens && canvasScope.kind === 'book') ? canvasScope.id : null;
+  // scope 药丸（步骤 2）：仅主题镜头有「聚焦某书 / 其他书变暗」语义——单书镜头只有一本书，聚焦无意义、不渲药丸。
+  const focusBookTitle = (!isBookLens && focusBookId)
+    ? (allBooks.find(b => b.id === focusBookId)?.title ?? null)
+    : null;
 
   return (
     <div className="flex flex-col h-screen bg-background text-foreground">
@@ -295,7 +309,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
                   bookId={openBookId}
                   embedded
                   initialSeekMs={pendingSeekMs}
-                  onClose={() => setReaderOpen(false)}
+                  onClose={handleCloseReader}
                   onCloseSidebar={() => setSidebarOpen(false)}
                   onExtractBlock={block => {
                     if (!openBookId) return;
@@ -311,7 +325,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
                   bookId={openBookId}
                   embedded
                   canvasScope={canvasScope}
-                  onClose={() => setReaderOpen(false)}
+                  onClose={handleCloseReader}
                   onCloseSidebar={() => setSidebarOpen(false)}
                 />
               )
@@ -406,6 +420,8 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
             }}
             focusBookId={focusBookId}
           />
+          {/* scope 聚焦药丸（步骤 2）：聚焦某书时左上「只看《X》✕」，点击回全景。叠加在画布列，零改画布内部 */}
+          <CanvasScopePill bookTitle={focusBookTitle} onClear={pickTopic} />
         </div>
 
         {/* Agent 栏拖宽手柄（在 Agent 栏左侧，向左拖变宽；同样优先压画布、不挤阅读面板） */}
