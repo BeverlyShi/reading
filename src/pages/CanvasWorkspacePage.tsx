@@ -195,12 +195,14 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   }, []);
 
   // AI 引用「进原书这一处」（BEV-244）：转写走时间码即时跳；EPUB/文章 → 召回左侧阅读面板
-  // （锚当前对话书 chatBook）+ 经 store 信号驱动嵌入 ReaderPage 跳转高亮（reader 重挂后 ready 再消费，时序天然对齐）。
+  // 经 store 信号驱动嵌入 ReaderPage 跳转高亮（reader 重挂后 ready 再消费，时序天然对齐）。
+  // 二期跨书：优先打开引用【实际出自】的那本书（c.bookId），跨书回答点引用才跳对；单书场景回退 chatBook。
   const handleCitationJump = useCallback((c: Citation) => {
     const m = /^t:(\d+)/.exec(c.jumpCfi);
     if (m) { transcriptReaderRef.current?.seekTo(Number(m[1])); return; }
     if (!c.jumpCfi) return;
-    if (chatBook) { setOpenBookId(chatBook.id); setReaderOpen(true); }
+    const targetBookId = c.bookId ?? chatBook?.id;
+    if (targetBookId) { setOpenBookId(targetBookId); setReaderOpen(true); }
     requestCitationJump(c);
   }, [chatBook, requestCitationJump]);
 

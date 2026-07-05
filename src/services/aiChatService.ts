@@ -43,6 +43,10 @@ export interface Citation {
   jumpCfi: string;
   /** 需高亮的句子 CFI 列表（精确匹配的句子；定位失败时为整段各句） */
   highlightCfis: string[];
+  /** 二期跨书：该引用出自哪本书——跨书检索时用于点击跳回【正确】的书；单书场景可省。 */
+  bookId?: string;
+  /** 二期跨书：出处书名（供 UI 展示「出自《X》」）。 */
+  bookTitle?: string;
 }
 
 /** RAG 候选段落：供引用定位（quote → 句级 CFI）使用，仅在内存中流转，不入库 */
@@ -52,6 +56,9 @@ export interface CitationCandidate {
   text: string;      // 段落全文（兜底展示）
   cfiStart: string;  // 段落起点（无句子数据时的兜底跳转/高亮）
   cfiEnd: string;    // 段落终点
+  /** 二期跨书：该候选段落出自哪本书（跨书检索时用于溯源/跳转；单书可省） */
+  bookId?: string;
+  bookTitle?: string;
 }
 
 /** 从回答正文里抽出的引用标记（含逐字片段），按出现顺序去重后用于定位 */
@@ -112,7 +119,7 @@ export interface SendMessageCallbacks {
 
 // ── Prompt（已集中到 prompts/chat.ts；re-export 保持既有导入面：测试等仍从本模块取）──
 
-export { buildSystemPrompt, defineTools, formatToolResult, CITATION_PROMPT_SUFFIX } from './prompts/chat';
+export { buildSystemPrompt, defineTools, formatToolResult, formatCrossBookResult, CITATION_PROMPT_SUFFIX } from './prompts/chat';
 
 /** BEV-155：引用标记正则。匹配 [段落 N] 或 [段落 N："片段"]（中英文引号/冒号均可）。 */
 export function citationMarkerRegExp(): RegExp {
@@ -173,6 +180,9 @@ export async function sendMessage(
   // 跨轮共享的工具状态（段落全局编号、chunk 去重、summarize 只执行一次）；执行逻辑见 aiChatTools。
   const toolState = newToolRunState();
 
+  // 二期：多书主题（scope 有 >1 本书）时，工具描述改为「跨全部成员书」并放出 book 参数。
+  const multiBook = !!ctx.scope && ctx.scope.books.length > 1;
+
   try {
     // ── 第一次调用：非流式，携带 tool 定义，让 LLM 决定是否查书；开 parallel_tool_calls
     // 让「第 1~8 周分别讲什么」这类跨度问题一次发起多个检索（也从源头减少 DSML 走样诱因）。
@@ -182,7 +192,7 @@ export async function sendMessage(
       { role: 'system', content: buildSystemPrompt(ctx) },
       ...convo,
     ], {
-      tools: defineTools(ctx.title),
+      tools: defineTools(ctx.title, multiBook),
       toolChoice: 'auto',
       parallelToolCalls: true,
       // 对话恒关思考（对齐 models.ts 选型：flash 套格式够用且更快）。v4-flash 服务端
@@ -243,7 +253,7 @@ export async function sendMessage(
         maxTokens: 2000,
         temperature: 0.7,
         thinking: false, // 同首轮：对话恒关思考
-        tools: defineTools(ctx.title),
+        tools: defineTools(ctx.title, multiBook),
         toolChoice: 'none',
         apiKey,
       });

@@ -22,12 +22,14 @@ const {
   mockExecute,
   mockFetch,
   mockSearchSimilarChunks,
+  mockSearchAcrossBooks,
 } = vi.hoisted(() => ({
   mockGetApiKey: vi.fn().mockResolvedValue('sk-test'),
   mockSelect: vi.fn().mockResolvedValue([]),
   mockExecute: vi.fn().mockResolvedValue(undefined),
   mockFetch: vi.fn(),
   mockSearchSimilarChunks: vi.fn().mockResolvedValue([]),
+  mockSearchAcrossBooks: vi.fn().mockResolvedValue([]),
 }));
 
 // ── 2. 模块 mock ──────────────────────────────────────────────────────────────
@@ -40,6 +42,7 @@ vi.mock('@/services/translationService', () => ({ getApiKey: mockGetApiKey }));
 vi.mock('@/services/httpClient', () => ({ appFetch: mockFetch }));
 vi.mock('@/services/semanticSearchService', () => ({
   searchSimilarChunks: mockSearchSimilarChunks,
+  searchAcrossBooks: mockSearchAcrossBooks,
 }));
 
 // ── 3. 测试目标导入（mock 注册之后） ──────────────────────────────────────────
@@ -51,6 +54,7 @@ import {
   buildSystemPrompt,
   defineTools,
   formatToolResult,
+  formatCrossBookResult,
   parseCitationMarkers,
   citationKey,
   type BookContext,
@@ -765,5 +769,136 @@ describe('sendMessage · thinking 关闭与 reasoning_content 传回', () => {
     // 防 DeepSeek 400：assistant 回灌消息携带首轮思考过程
     const assistantMsg = secondBody.messages.find((m: { tool_calls?: unknown }) => m.tool_calls);
     expect(assistantMsg.reasoning_content).toBe('用户在问周计划，需要查书。');
+  });
+});
+
+// ── 二期跨书检索：路由（跨书 / 指定书 / focus）+ 分书溯源候选 + 跨书格式 ──────────
+
+describe('二期 · 跨书检索路由', () => {
+  const MULTI_CTX: BookContext = {
+    bookId: 'book-A',
+    title: '书A',
+    author: '',
+    currentChapter: '',
+    scope: {
+      topicName: '主题X',
+      books: [
+        { id: 'book-A', title: '书A', author: '' },
+        { id: 'book-B', title: '书B', author: '' },
+      ],
+      focusBookId: null,
+    },
+  };
+
+  /** search_book_content 带 book 参数的 tool_calls 响应 */
+  function makeToolCallWithBook(query: string, book: string): Response {
+    return makeJsonResponse({
+      choices: [{
+        finish_reason: 'tool_calls',
+        message: {
+          role: 'assistant', content: null,
+          tool_calls: [{
+            id: 'call_b', type: 'function',
+            function: { name: 'search_book_content', arguments: JSON.stringify({ query, book }) },
+          }],
+        },
+      }],
+    });
+  }
+
+  beforeEach(() => {
+    mockGetApiKey.mockResolvedValue('sk-test');
+    mockFetch.mockReset();
+    mockSearchSimilarChunks.mockReset().mockResolvedValue([]);
+    mockSearchAcrossBooks.mockReset().mockResolvedValue([]);
+  });
+
+  it('多书无 focus → 走跨书 searchAcrossBooks（全部成员书、每本 2 段），不走单书检索', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('主题概要'))
+      .mockResolvedValueOnce(makeStreamResponse(['综合回答']));
+    await sendMessage(MULTI_CTX, [], '这个主题讲了什么', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    expect(mockSearchAcrossBooks).toHaveBeenCalledWith(['book-A', 'book-B'], '主题概要', 2);
+    expect(mockSearchSimilarChunks).not.toHaveBeenCalled();
+  });
+
+  it('指定 book 且对上成员书 → 只搜那一本（searchSimilarChunks），不跨书', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallWithBook('书B 内容', '书B'))
+      .mockResolvedValueOnce(makeStreamResponse(['答']));
+    await sendMessage(MULTI_CTX, [], '书B讲了什么', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', '书B 内容', 5);
+    expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
+  });
+
+  it('有 focus → 只搜正在读那本（ctx.bookId），不跨书', async () => {
+    const focusCtx: BookContext = {
+      ...MULTI_CTX,
+      bookId: 'book-B',
+      scope: { ...MULTI_CTX.scope!, focusBookId: 'book-B' },
+    };
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('q'))
+      .mockResolvedValueOnce(makeStreamResponse(['a']));
+    await sendMessage(focusCtx, [], 'x', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', 'q', 5);
+    expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
+  });
+
+  it('跨书候选段落带 bookId/bookTitle（供点击跳回正确的书）', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('q'))
+      .mockResolvedValueOnce(makeStreamResponse(['a']));
+    mockSearchAcrossBooks.mockResolvedValueOnce([
+      { chunk: { id: 'x1', bookId: 'book-B', chapterChunkId: 'cc', text: '书B段落', charCount: 3, cfiStart: 'cfiB', cfiEnd: null, seq: 0 }, score: 0.9 },
+    ]);
+    const onSources = vi.fn();
+    await sendMessage(MULTI_CTX, [], 'q', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(), onSources,
+    });
+    const sources = onSources.mock.calls[onSources.mock.calls.length - 1][0];
+    expect(sources[0].bookId).toBe('book-B');
+    expect(sources[0].bookTitle).toBe('书B');
+  });
+});
+
+describe('二期 · defineTools 跨书 & formatCrossBookResult', () => {
+  it('defineTools(title, true)：描述跨书、放出可选 book 参数、query 仍必填', () => {
+    const [tool] = defineTools('书A', true) as {
+      function: { description: string; parameters: { properties: Record<string, unknown>; required: string[] } }
+    }[];
+    expect(tool.function.description).toContain('跨全部成员书');
+    expect(tool.function.parameters.properties.book).toBeDefined();
+    expect(tool.function.parameters.required).toEqual(['query']);
+  });
+
+  it('defineTools(title) 单书（默认）：不含 book 参数、描述含书名（回归）', () => {
+    const [tool] = defineTools('书A') as {
+      function: { description: string; parameters: { properties: Record<string, unknown> } }
+    }[];
+    expect(tool.function.description).toContain('书A');
+    expect(tool.function.parameters.properties.book).toBeUndefined();
+  });
+
+  it('formatCrossBookResult：每段带各自书名', () => {
+    const mk = (id: string, bookId: string, text: string) => ({
+      chunk: { id, bookId, chapterChunkId: 'cc', text, charCount: text.length, cfiStart: null, cfiEnd: null, seq: 0 },
+      score: 0.9,
+    });
+    const out = formatCrossBookResult(
+      [mk('c1', 'bA', '甲观点'), mk('c2', 'bB', '乙观点')],
+      (id) => (id === 'bA' ? '书A' : '书B'),
+      0,
+    );
+    expect(out).toContain('段落 1 · 《书A》');
+    expect(out).toContain('段落 2 · 《书B》');
+    expect(out).toContain('甲观点');
+    expect(out).toContain('乙观点');
   });
 });

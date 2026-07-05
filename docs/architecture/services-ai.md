@@ -1,6 +1,6 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-05 · 依据：对话 Agent 研究范围情境一期（`ResearchScope` 三态：单书 / 多书有 focus / 多书无 focus 主动反问）+ DSML 泄漏总闸门根治（llm/dsmlGuard 拦截+抢救）+ 对话 Agent 多次检索 + LLM 统一适配层重构（`llm/` + `prompts/` 收口 11 个 DeepSeek 调用点）+ BEV-298 Key/容错改造 + BEV-297 统一卡片提炼契约
+> 最后核实：2026-07-05 · 依据：对话 Agent 跨书检索二期（多书无 focus 默认跨全主题检索 searchAcrossBooks + 分书溯源 citation.bookId 跳对书 + aiChatService 拆 store/tools 三文件）+ 研究范围情境一期（`ResearchScope` 三态）+ DSML 泄漏总闸门根治（llm/dsmlGuard 拦截+抢救）+ 对话 Agent 多次检索 + LLM 统一适配层重构（`llm/` + `prompts/` 收口 11 个 DeepSeek 调用点）+ BEV-298 Key/容错改造 + BEV-297 统一卡片提炼契约
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -41,7 +41,7 @@
 |---|---|---|
 | LLM 适配层 | `llm/llmClient.ts`（唯一入口）、`llm/dsmlGuard.ts`（DSML 泄漏拦截/抢救/流式过滤）、`llm/models.ts`（任务→模型）、`llm/providers/deepseek.ts`、`llm/sse.ts`、`llm/types.ts` | 见上节 |
 | Prompt | `prompts/`（11 个文件，一服务一文件） | 见上节 |
-| 对话 Agent | `aiChatService.ts`（主循环）+ `aiChatStore.ts`（对话历史持久化 loadHistory/saveMessage/clearConversation，经 aiChatService re-export 保持导入面）+ `aiChatTools.ts`（工具执行 executeToolCalls，跨轮共享态经 ToolRunState 显式传入） | 书籍问答：流式 + Tool Calling RAG + 引用（BEV-112）。第一轮非流式带 tools + `parallel_tool_calls`（跨度问题可一次发起多个检索，段落全局编号、chunk 去重）判定是否查书；流式回答轮声明 tools 且 `toolChoice:'none'`；若流式轮仍把 DSML 标记写进正文，由 llm 层 dsmlGuard 截留并抢救出 toolCalls，本服务补执行后重试（工具轮封顶 3，抢救失败明确报错不展示乱码）。**研究范围情境（一期）**：`BookContext.scope?: ResearchScope`（主题名 + 成员书单 + `focusBookId`=正打开在读的书）由 `CanvasWorkspacePage` 组装、经 ChatPanel 透传；`prompts/chat.ts buildSystemPrompt` 据此分三态——① 单书/无 scope 保持旧口径（逐字不变）② 多书+有 focus 锚定在读那本直接答 ③ 多书+无 focus【主动反问让用户选并引导在左侧打开】。**一期检索仍锁单本（`ctx.bookId`=chatBook），"选书"靠打开来重新锚定；跨书检索 + 分书引用留二期** |
+| 对话 Agent | `aiChatService.ts`（主循环）+ `aiChatStore.ts`（对话历史持久化 loadHistory/saveMessage/clearConversation，经 aiChatService re-export 保持导入面）+ `aiChatTools.ts`（工具执行 executeToolCalls，跨轮共享态经 ToolRunState 显式传入） | 书籍问答：流式 + Tool Calling RAG + 引用（BEV-112）。第一轮非流式带 tools + `parallel_tool_calls`（跨度问题可一次发起多个检索，段落全局编号、chunk 去重）判定是否查书；流式回答轮声明 tools 且 `toolChoice:'none'`；若流式轮仍把 DSML 标记写进正文，由 llm 层 dsmlGuard 截留并抢救出 toolCalls，本服务补执行后重试（工具轮封顶 3，抢救失败明确报错不展示乱码）。**研究范围情境（一期）**：`BookContext.scope?: ResearchScope`（主题名 + 成员书单 + `focusBookId`=正打开在读的书）由 `CanvasWorkspacePage` 组装、经 ChatPanel 透传；`prompts/chat.ts buildSystemPrompt` 据此分三态——① 单书/无 scope 保持旧口径（逐字不变）② 多书+有 focus 锚定在读那本直接答 ③ 多书+无 focus【跨全主题检索、综合作答、逐条标出处书】。**跨书检索（二期）**：`aiChatTools.retrieveHits` 路由——指定 `book` 参数（对成员书模糊匹配）→ 只搜那本；多书无 focus → `semanticSearchService.searchAcrossBooks`（query 只向量化一次、并行搜各成员书、按 score 合并，每本 2 段/总封顶 10；不改 Rust）；其余 → 锚点书（与拆分前逐字一致）。`defineTools(title, multiBook)` 多书时描述跨书并放出 `book` 参数；`formatCrossBookResult` 每段带 `[段落 N · 《书名》]`。**分书溯源**：`CitationCandidate`/`Citation` 带 `bookId/bookTitle`，`citationLocator` 透传，`handleCitationJump` 据 `citation.bookId` 打开【正确】的书跳转高亮，`CitationList` 展示出处书 |
 | 画布 AI | `cardExtractService.ts`（回复→统一卡片 {topic, conclusion, summary, blocks}，BEV-297；旧 Node 树契约已退役）、`canvasExtractService.ts`（回复→节点图）、`canvasRelationService.ts`（跨簇关系）、`canvasPlacementService.ts`（落位）、`canvasDedupService.ts` + `canvasClusterDedupService.ts`（去重）、`islandGroupingService.ts`（分岛） |
 | 画布落库 | `canvasService.ts`（类型 + CRUD，画布唯一 DB 层）、`projectService.ts` |
 | 检索 | `semanticSearchService.ts`（query→向量→top-k，BEV-41）、`clusterEmbeddingService.ts`（簇向量懒回填） |

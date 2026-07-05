@@ -45,6 +45,11 @@ export function CitationList({
                       : 'text-muted-foreground cursor-default',
                   )}
                 >
+                  {c.bookTitle && (
+                    <span className="mr-1 rounded bg-foreground/[0.06] px-1 py-px text-[10px] font-medium text-muted-foreground">
+                      《{c.bookTitle}》
+                    </span>
+                  )}
                   {tMatch && (
                     <span className="mr-1 rounded bg-type-video/12 px-1 py-px font-mono text-[10px] font-bold text-type-video">
                       {formatTimecode(Number(tMatch[1]))}
