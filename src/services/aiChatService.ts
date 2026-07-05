@@ -10,19 +10,18 @@
  */
 
 import { chatComplete, chatStream } from './llm/llmClient';
-import type { ChatResult, LlmMessage, LlmToolCall } from './llm/types';
-import {
-  buildSystemPrompt, defineTools, formatToolResult, CITATION_PROMPT_SUFFIX,
-} from './prompts/chat';
-import { getDb } from './db';
+import type { ChatResult, LlmMessage } from './llm/types';
+import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX } from './prompts/chat';
 import { getApiKey } from './translationService';
-import { searchSimilarChunks } from './semanticSearchService';
-import { isTauri } from './env';
+import { HISTORY_ROUNDS } from './aiChatStore';
+import { executeToolCalls, newToolRunState } from './aiChatTools';
+
+// 持久化搬到 aiChatStore、工具执行搬到 aiChatTools（本文件只留 Agent 主循环 + 对外类型）；
+// 既有导入面经下方 re-export 保持不变（loadHistory/saveMessage/clearConversation 仍可从本模块取）。
+export { loadHistory, saveMessage, clearConversation } from './aiChatStore';
 
 // 模型选型见 llm/models.ts 任务 chat（对话 Agent 用 flash；提取到画布才用 v4-pro）
-const HISTORY_ROUNDS = 10; // 每次携带最近 N 轮（user+assistant 各算1条）
-const MAX_TOOL_ROUNDS = 3;      // 一次提问最多执行 3 轮工具（含 DSML 泄漏抢救轮）
-const MAX_CALLS_PER_ROUND = 5;  // 单轮最多执行 5 个工具调用（防模型失控扫库）
+const MAX_TOOL_ROUNDS = 3; // 一次提问最多执行 3 轮工具（含 DSML 泄漏抢救轮）
 
 // ── 对外类型 ────────────────────────────────────────────────────────────────
 
@@ -146,77 +145,7 @@ export function parseCitationMarkers(content: string): CitationMarker[] {
   return result;
 }
 
-// ── SQLite 持久化 ───────────────────────────────────────────────────────────
-
-/** BEV-155：宽松解析 citations 列（损坏/旧行 NULL → undefined，不影响历史加载） */
-function parseCitationsColumn(raw: string | null): Citation[] | undefined {
-  if (!raw) return undefined;
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? (parsed as Citation[]) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export async function loadHistory(bookId: string, limit = HISTORY_ROUNDS * 2): Promise<AIChatMessage[]> {
-  if (!isTauri()) return [];
-  try {
-    const db = await getDb();
-    const rows = await db.select<{ id: string; role: string; content: string; citations: string | null; created_at: number }[]>(
-      `SELECT id, role, content, citations, created_at
-         FROM ai_conversations
-        WHERE book_id = ?
-        ORDER BY created_at DESC
-        LIMIT ?`,
-      [bookId, limit],
-    );
-    return rows
-      .reverse()
-      .map(r => ({
-        id: r.id,
-        role: r.role as 'user' | 'assistant',
-        content: r.content,
-        citations: parseCitationsColumn(r.citations),
-        createdAt: r.created_at,
-      }));
-  } catch (e) {
-    console.warn('[aiChat] 读取历史失败:', e);
-    return [];
-  }
-}
-
-export async function saveMessage(
-  bookId: string,
-  role: 'user' | 'assistant',
-  content: string,
-  id: string = crypto.randomUUID(),
-  citations?: Citation[],
-): Promise<void> {
-  if (!isTauri()) return;
-  try {
-    const db = await getDb();
-    const citationsJson = citations && citations.length > 0 ? JSON.stringify(citations) : null;
-    await db.execute(
-      'INSERT INTO ai_conversations (id, book_id, role, content, citations, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      [id, bookId, role, content, citationsJson, Date.now()],
-    );
-  } catch (e) {
-    console.warn('[aiChat] 写入消息失败:', e);
-  }
-}
-
-/**
- * BEV-141：删除本次对话记录与记忆。
- * 「记忆」即 ai_conversations 里的对话历史（loadHistory 每轮回灌给模型），
- * 删表即同时清空显示与记忆。仅清对话，画布提炼内容（canvas_*）不受影响。
- * 失败时抛出，让调用方据此决定是否清空 UI。
- */
-export async function clearConversation(bookId: string): Promise<void> {
-  if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute('DELETE FROM ai_conversations WHERE book_id = ?', [bookId]);
-}
+// SQLite 持久化（loadHistory / saveMessage / clearConversation）已搬到 aiChatStore.ts（见上方 re-export）。
 
 // ── Agent 主循环 ────────────────────────────────────────────────────────────
 // 流式 SSE 解析已统一收口到 llm/sse.ts（llmClient.chatStream），含空闲超时兜底与
@@ -241,67 +170,8 @@ export async function sendMessage(
     { role: 'user' as const, content: userMsg },
   ];
 
-  // ── 工具执行（跨轮共享状态：段落全局编号、chunk 去重、summarize 只执行一次）──
-  const sources: CitationCandidate[] = [];
-  const seenChunkIds = new Set<string>();
-  let withCitation = false;
-  let summarizeResult: string | null = null;
-
-  const executeToolCalls = async (toolCalls: LlmToolCall[]): Promise<LlmMessage[]> => {
-    const toolMsgs: LlmMessage[] = [];
-    const capped = toolCalls.slice(0, MAX_CALLS_PER_ROUND);
-    // 多查并行时每查取 3 段、单查取 5 段：控制回灌 token 总量
-    const kPerQuery = capped.length > 1 ? 3 : 5;
-    for (const tc of capped) {
-      let resultText: string;
-      if (tc.function?.name === 'summarize_to_canvas') {
-        // 总结到画布：交回 ChatPanel/useCanvasExtract.runSummarize 执行真正的多卡提炼
-        //（内部用 v4-pro）；同轮多次调用只执行一次，其余复用结果
-        if (summarizeResult == null) {
-          let scope: 'since_last' | 'all' = 'since_last';
-          try {
-            if (JSON.parse(tc.function?.arguments ?? '{}').scope === 'all') scope = 'all';
-          } catch { /* 默认 since_last */ }
-          const r = await cb.onSummarize?.({ scope });
-          summarizeResult = r && r.count > 0
-            ? `已把讨论整理成 ${r.count} 张结论卡放到画布${r.titles.length ? `（主题：${r.titles.join('、')}）` : ''}。请用一句话向用户确认这件事，并提示可在画布查看。`
-            : '没有可总结的新讨论内容，请如实告知用户。';
-        }
-        resultText = summarizeResult;
-      } else {
-        // search_book_content（默认）：RAG 检索；段落编号全局递增，与 sources.index 对齐
-        let query = userMsg;
-        try {
-          query = JSON.parse(tc.function?.arguments ?? '{}').query ?? userMsg;
-        } catch { /* 解析失败则直接用用户原文 */ }
-        const hits = await searchSimilarChunks(ctx.bookId, query, kPerQuery);
-        const fresh = hits.filter(h => !seenChunkIds.has(h.chunk.id));
-        fresh.forEach(h => seenChunkIds.add(h.chunk.id));
-        withCitation = true;
-        if (hits.length > 0 && fresh.length === 0) {
-          resultText = '本次检索命中的段落已在前面的检索结果中给出，请直接引用对应的 [段落 N]。';
-        } else {
-          const startIndex = sources.length;
-          resultText = formatToolResult(fresh, ctx.title, startIndex);
-          fresh.forEach((h, i) => sources.push({
-            index: startIndex + i + 1,
-            chunkId: h.chunk.id,
-            text: h.chunk.text,
-            cfiStart: h.chunk.cfiStart ?? '',
-            cfiEnd: h.chunk.cfiEnd ?? '',
-          }));
-        }
-      }
-      toolMsgs.push({ role: 'tool', tool_call_id: tc.id, content: resultText });
-    }
-    // 超上限的调用也要有 tool response（缺失会 400），一律回「已达上限」
-    for (const tc of toolCalls.slice(MAX_CALLS_PER_ROUND)) {
-      toolMsgs.push({ role: 'tool', tool_call_id: tc.id, content: '本轮检索次数已达上限，请基于已有结果回答。' });
-    }
-    // BEV-155：交出累计候选段落（替换语义，index 与 [段落 N] 全局对齐）
-    if (sources.length > 0) cb.onSources?.(sources.slice());
-    return toolMsgs;
-  };
+  // 跨轮共享的工具状态（段落全局编号、chunk 去重、summarize 只执行一次）；执行逻辑见 aiChatTools。
+  const toolState = newToolRunState();
 
   try {
     // ── 第一次调用：非流式，携带 tool 定义，让 LLM 决定是否查书；开 parallel_tool_calls
@@ -351,7 +221,7 @@ export async function sendMessage(
       toolRounds++;
       cb.onToolCall();
       const toolCalls = round.toolCalls!;
-      const toolMsgs = await executeToolCalls(toolCalls);
+      const toolMsgs = await executeToolCalls(toolCalls, ctx, userMsg, cb, toolState);
       convo.push({
         role: 'assistant',
         content: round.content || null,
@@ -365,7 +235,7 @@ export async function sendMessage(
       // 由 llmClient 的 dsmlGuard 截留并抢救（本循环即抢救回路）。
       round = await chatStream('chat', [
         // BEV-155：仅检索路径注入引用标注规则，让回答带 [段落 N] 角标
-        { role: 'system', content: buildSystemPrompt(ctx) + (withCitation ? CITATION_PROMPT_SUFFIX : '') },
+        { role: 'system', content: buildSystemPrompt(ctx) + (toolState.withCitation ? CITATION_PROMPT_SUFFIX : '') },
         ...convo,
       ], {
         onDelta: token => cb.onToken(token),
