@@ -74,7 +74,7 @@ interface TopicsViewProps {
 /** 来源标识 chip（AC9）：声明的是保护状态而非出处——'user' = 手动管理（AI 不覆盖） */
 function SourceChip({ source }: { source: Topic['source'] }) {
   return source === 'user' ? (
-    <span data-source-chip className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/10 rounded-full px-2 py-0.5">
+    <span data-source-chip className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-brand bg-brand/10 rounded-full px-2 py-0.5">
       <User className="h-2.5 w-2.5" /> 手动管理
     </span>
   ) : (
@@ -607,7 +607,7 @@ export function TopicsView({
             <SourceChip source={topic.source} />
             {/* BEV-189：AI 刚创建的主题——「新」角标，2s 后随 bornTopicIds 清除 */}
             {bornTopicIds.has(topic.id) && (
-              <span className="chip-stamp text-[9px] font-bold text-violet-600 dark:text-violet-400 bg-violet-500/12 rounded px-1.5 py-px shrink-0">新</span>
+              <span className="chip-stamp text-[9px] font-bold text-brand bg-brand/12 rounded px-1.5 py-px shrink-0">新</span>
             )}
             {renamingId !== topic.id && (
               <>

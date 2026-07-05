@@ -191,7 +191,7 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
               {pinned && (
                 <span
                   title="手动归类 · AI 不会挪动"
-                  className="flex items-center gap-0.5 text-[10px] font-medium text-violet-600 dark:text-violet-400"
+                  className="flex items-center gap-0.5 text-[10px] font-medium text-brand"
                 >
                   <Pin className="h-3 w-3" />
                   已钉住
