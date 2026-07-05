@@ -639,14 +639,14 @@ export function TopicsView({
               {project ? (
                 <button
                   onClick={() => onOpenTopicCanvas(project.id)}
-                  className="inline-flex items-center gap-1.5 text-[12px] font-bold rounded-lg px-3 py-1.5 bg-emerald-600 text-white hover:bg-emerald-600/90 transition-colors"
+                  className="inline-flex items-center gap-1.5 text-[12px] font-bold rounded-lg px-3 py-1.5 bg-brand/10 text-brand hover:bg-brand/15 transition-colors"
                 >
                   <FolderKanban className="h-3.5 w-3.5" /> 深入研究 →
                 </button>
               ) : (
                 <button
                   onClick={() => void expand(topic.id)}
-                  className="inline-flex items-center gap-1.5 text-[12px] font-bold rounded-lg px-3 py-1.5 bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+                  className="inline-flex items-center gap-1.5 text-[12px] font-bold rounded-lg px-3 py-1.5 bg-brand/10 text-brand hover:bg-brand/15 transition-colors"
                 >
                   <Sparkles className="h-3.5 w-3.5" /> 深入研究 →
                 </button>

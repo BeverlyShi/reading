@@ -46,7 +46,7 @@ export function CitationList({
                   )}
                 >
                   {tMatch && (
-                    <span className="mr-1 rounded bg-teal-500/12 px-1 py-px font-mono text-[10.5px] font-bold text-teal-600 dark:text-teal-400">
+                    <span className="mr-1 rounded bg-type-video/12 px-1 py-px font-mono text-[10.5px] font-bold text-type-video">
                       {formatTimecode(Number(tMatch[1]))}
                     </span>
                   )}

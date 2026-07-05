@@ -19,6 +19,7 @@ macOS 深度阅读应用（Tauri 2 + React 19 + TS + Tailwind v4 + Zustand + SQL
 - `docs/architecture/state-navigation.md` —— 全部 stores/hooks、页面路由、导航栈约束。**加页面、改跨面板通信、动 store 时先读**
 - `docs/architecture/bookshelf-import.md` —— 书架、内容导入解析、语义索引流水线、主题分类。**改导入、书架、主题逻辑时先读**
 - `docs/architecture/build-release.md` —— 构建打包、tauri.conf.json、capabilities 权限、安全隐患清单。**动 CI、打包、App 权限时先读**
+- `docs/architecture/design-spec.md` —— 设计规范：色彩 token、字号 7 档、圆角 6 档、间距/阴影/动效。**写任何 UI、改任何颜色/字号/圆角前必读；违反规范的写法视为 bug**
 
 ## 改动热区（大文件/高耦合，只读相关片段，勿顺手重构）
 

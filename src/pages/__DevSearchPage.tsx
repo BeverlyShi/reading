@@ -91,7 +91,7 @@ export function DevSearchPage() {
         </div>
       </div>
 
-      {error && <div className="text-sm text-red-500 whitespace-pre-wrap">{error}</div>}
+      {error && <div className="text-sm text-danger whitespace-pre-wrap">{error}</div>}
 
       {searched && hits.length === 0 && (
         <div className="text-sm text-muted-foreground">

@@ -217,7 +217,7 @@ function EditOps({ onAddSibling, onAddChild, onDelete }: {
           onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onAddChild(); }}>＋子级</button>
       )}
       {onDelete && (
-        <button type="button" title="删除" aria-label="删除" className={btn + ' text-red-400 hover:bg-red-50'}
+        <button type="button" title="删除" aria-label="删除" className={btn + ' text-danger hover:bg-danger/10'}
           onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onDelete(); }}>
           <X className="h-3 w-3" />
         </button>
@@ -399,7 +399,7 @@ function LeafBlock({ layout, items, edit, autoEditIndex }: { layout: 'contrast' 
             </div>
             {edit && items.length > 1 && (
               <button type="button" aria-label="删除" title="删除条目"
-                className="nodrag absolute -right-1 -top-1 hidden rounded-full bg-red-50 p-0.5 text-red-400 group-hover:block"
+                className="nodrag absolute -right-1 -top-1 hidden rounded-full bg-danger/10 p-0.5 text-danger group-hover:block"
                 onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); edit.onChange(removeAt(items, i)); }}>
                 <X className="h-2.5 w-2.5" />
               </button>
