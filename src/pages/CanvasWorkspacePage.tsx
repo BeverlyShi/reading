@@ -11,11 +11,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronLeft, PanelLeftOpen, PanelRightClose, PanelRightOpen, Sparkles, Plus, List, ListTree } from 'lucide-react';
+import { Sparkles, Plus, List, ListTree } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { type NavBook, type OtherTheme } from '@/components/ConversationCanvas/TopicNavigator';
+import { WorkspaceTopBar } from '@/components/ConversationCanvas/WorkspaceTopBar';
 import { TopicSidebar } from '@/components/ConversationCanvas/TopicSidebar';
 import { OutlineSidebar } from '@/components/ConversationCanvas/OutlineSidebar';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
@@ -255,42 +256,19 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
 
   return (
     <div className="flex flex-col h-screen bg-background text-foreground">
-      {/* ── 顶栏：返回（回来时那一屏） + 主题名 ── */}
-      <div
-        data-tauri-drag-region
-        className="h-11 flex items-center relative shrink-0 px-3 gap-2 select-none"
-      >
-        <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 shrink-0" onClick={onBack}>
-          <ChevronLeft className="h-4 w-4" /> <span className="text-xs">内容库</span>
-        </Button>
-        {/* BEV-270③：仅在侧边栏收起后，顶栏才出现「展开」入口；展开态的收起按钮在侧边栏/阅读器内部，避免重复 */}
-        {!sidebarOpen && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 shrink-0"
-            onClick={() => setSidebarOpen(true)}
-            title="展开侧边栏"
-          >
-            <PanelLeftOpen className="h-[15px] w-[15px]" />
-          </Button>
-        )}
-        <div className="ml-auto flex items-center gap-1 shrink-0">
-          {/* BEV-270：顶栏「召回阅读」开关已移除——阅读改由左栏目录树的书行 📖 驱动；
-              顶部面包屑（TopicNavigator）整条移除，其「主题 ⊃ 书 + 切主题」职责迁入左栏 TopicSidebar。 */}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            onClick={() => setAgentOpen(o => !o)}
-            title="研究助手"
-          >
-            {agentOpen
-              ? <PanelRightClose className="h-[15px] w-[15px]" />
-              : <PanelRightOpen className="h-[15px] w-[15px]" />}
-          </Button>
-        </div>
-      </div>
+      {/* ── 顶栏：返回 + 中间主题名下拉切换器 + Agent 开关（切主题职责由左栏迁到此处）── */}
+      <WorkspaceTopBar
+        onBack={onBack}
+        title={sidebarTopicName}
+        isTopicLens={!isBookLens}
+        bookCount={memberBooks.length}
+        otherThemes={otherThemes}
+        onSwitchTheme={pid => onSwitchProject?.(pid)}
+        agentOpen={agentOpen}
+        onToggleAgent={() => setAgentOpen(o => !o)}
+        sidebarCollapsed={!sidebarOpen}
+        onExpandSidebar={() => setSidebarOpen(true)}
+      />
 
       {/* ── 三栏主体 ── */}
       <div ref={bodyRef} className="flex flex-1 min-h-0 overflow-hidden">
