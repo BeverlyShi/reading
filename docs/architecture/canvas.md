@@ -1,6 +1,6 @@
 # 研究画布（ConversationCanvas）
 
-> 最后核实：2026-07-04 · 依据：代码审查修复三项性能 + 容错问题（P1 useCanvasNodes 两层 memo、P2×2 edges 平方复杂度 + error toast、P2 landing 窗口收窄）+ BEV-297 全部集成 · 活跃开发区（ConversationCanvas 热区）
+> 最后核实：2026-07-05 · 依据：二次评审修复（两层 memo 选中态回归、landing 快照/删除单次读取收口、canvasService 列名映射表）+ 代码审查修复三项性能 + 容错问题 + BEV-297 全部集成 · 活跃开发区（ConversationCanvas 热区）
 
 ## 在哪里
 
@@ -28,7 +28,7 @@
 | hook | 职责 |
 |---|---|
 | `useCanvasData` | 派生表：nodeById/clusterById、BEV-204 合并折叠视图、BEV-260 来源调色板 + 聚焦降透明 |
-| `useCanvasNodes` | rfNodes：群岛概览 / 钻入聚焦 / 游离节点三模式装配；**两层 memo**（第一层 baseNodes 结构装配仅依赖数据，第二层 rfNodes 轻量应用选中/高亮状态浅拷贝），避免每次选择变化都全量重算。**父子顺序契约集中在组装处** |
+| `useCanvasNodes` | rfNodes：群岛概览 / 钻入聚焦 / 游离节点三模式装配；**两层 memo**（第一层 baseNodes 结构装配仅依赖数据，第二层 rfNodes 轻量应用选中/高亮状态浅拷贝），避免每次选择变化都全量重算。**两层字段契约**：第二层按 `data.clusterId` 做「选簇→联动亮」比对，第一层只给 card 簇成员与群岛簇 pill 装配该字段（聚焦子节点/子簇 pill/游离节点不装配、不因选簇而亮）；比对须判 `clusterId != null`，防未选中时 `null === null` 全亮。**父子顺序契约集中在组装处** |
 | `useCanvasEdges` | rfEdges + nodeCenterById/resolveHandles（空锚点实时算朝向，建 clusterId→nodes Map 去 O(N×C) 平方复杂度）+ flipEdgeAnchors 翻边（失败 toast 用户可感知）；BEV-297：概览放行两端皆 'card' 成员节点的关系边（其余仍不画），'card' 父子树枝边端点重定向到卡头节点 |
 | `useConnectLogic` | onConnect（RAG 判关系 / 簇朴素线；判不到关系/出错/跨书直接落无关系普通线，不弹选择器）+ onConnectEnd 拖出建点 + 删改边 + 两态（pendingEdge/editRelEdgeId） |
 | `useCanvasViewport` | 首帧 fitView / 可读聚焦镜头 / 高亮 / BEV-211 面板改宽补偿 + onNodeDragStop 拖拽落库 |

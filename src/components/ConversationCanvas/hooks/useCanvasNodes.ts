@@ -139,6 +139,7 @@ export function useCanvasNodes(opts: {
               data: {
                 label: n.label, detail: n.detail, expanded,
                 hasSource: !!c.sourceMessageId,
+                clusterId: c.id, // 供第二层 memo 做「选簇 → 成员联动亮」比对
                 selected: false, // 由第二层 memo 根据状态覆盖
                 editable: !curateMode,
                 onToggleExpand: () => handleToggleCardExpand(c.id),
@@ -205,6 +206,7 @@ export function useCanvasNodes(opts: {
             label: c.title ?? '', color: sourceColor(sourceKeyOf(c)),
             collapsed: true,
             nodeCount: foldedNodes.filter(n => n.clusterId === c.id).length,
+            clusterId: c.id, // 供第二层 memo 做选中比对
             selected: false, // 由第二层 memo 根据状态覆盖
             isPlacing: pendingPlacementIds.has(c.id),
           },
@@ -356,12 +358,17 @@ export function useCanvasNodes(opts: {
       const updated = { ...node, data: { ...node.data } };
 
       // 应用易变状态：selected / isSelected / isHighlighted
+      // 「选簇 → 联动亮」只对第一层显式装配了 data.clusterId 的节点生效（card 簇成员、群岛簇 pill）；
+      // 聚焦子节点/子簇 pill/游离节点不装配该字段（与拆分前语义一致，不因选簇而亮）。
+      // clusterId 可能为 null（游离节点），必须判非空，否则 selectedClusterId 为 null 时 null === null 全亮。
       if (node.type === 'canvasNode') {
-        (updated.data as any).selected = selectedNodeId === node.id || selectedClusterId === (node.data as any).clusterId || selectedFreeIds.has(node.id);
+        const cid = (node.data as any).clusterId;
+        (updated.data as any).selected = selectedNodeId === node.id || (cid != null && selectedClusterId === cid) || selectedFreeIds.has(node.id);
       } else if (node.type === 'conclusionCard') {
         (updated.data as any).isSelected = selectedClusterId === (node.data as any).clusterId;
       } else if (node.type === 'clusterTitleNode') {
-        (updated.data as any).selected = selectedClusterId === (node.data as any)?.id || false;
+        const cid = (node.data as any).clusterId;
+        (updated.data as any).selected = cid != null && selectedClusterId === cid;
       } else if (node.type === 'clusterGroup') {
         (updated.data as any).isSelected = selectedClusterId === node.id;
         (updated.data as any).isHighlighted = highlightClusterId === node.id;
