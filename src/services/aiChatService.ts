@@ -298,6 +298,9 @@ export async function sendMessage(
       tools: defineTools(ctx.title),
       toolChoice: 'auto',
       parallelToolCalls: true,
+      // 对话恒关思考（对齐 models.ts 选型：flash 套格式够用且更快）。v4-flash 服务端
+      // 默认开思考——开着时 tool 回路必须把 reasoning_content 传回否则 400。
+      thinking: false,
       maxTokens: 2000,
       temperature: 0.7,
       timeoutMs: 90_000,
@@ -332,7 +335,13 @@ export async function sendMessage(
       cb.onToolCall();
       const toolCalls = round.toolCalls!;
       const toolMsgs = await executeToolCalls(toolCalls);
-      convo.push({ role: 'assistant', content: round.content || null, tool_calls: toolCalls }, ...toolMsgs);
+      convo.push({
+        role: 'assistant',
+        content: round.content || null,
+        tool_calls: toolCalls,
+        // thinking 模式下（如未来重新开启）思考过程必须原样传回，否则 DeepSeek 400
+        ...(round.reasoningContent ? { reasoning_content: round.reasoningContent } : {}),
+      }, ...toolMsgs);
 
       // 流式回答轮：携带 tool 结果。仍须声明 tools + toolChoice 'none'——不声明时模型
       // 若想再查书，DeepSeek 不解析 DSML 标记；即便如此模型仍可能把标记写进正文，
@@ -346,6 +355,7 @@ export async function sendMessage(
       }, {
         maxTokens: 2000,
         temperature: 0.7,
+        thinking: false, // 同首轮：对话恒关思考
         tools: defineTools(ctx.title),
         toolChoice: 'none',
         apiKey,

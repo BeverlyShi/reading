@@ -631,6 +631,8 @@ describe('citationKey', () => {
 
 describe('sendMessage · 多次查书与 DSML 抢救', () => {
   beforeEach(() => {
+    mockFetch.mockReset();
+    mockSearchSimilarChunks.mockReset();
     mockGetApiKey.mockResolvedValue('sk-test');
     mockSelect.mockResolvedValue([]);
   });
@@ -718,5 +720,50 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
     expect(tokens.join('')).not.toContain('DSML');
     expect(onError).toHaveBeenCalled();
     expect(onError.mock.calls[0][0].message).toContain('已拦截乱码');
+  });
+});
+
+// ── thinking 模式回归（2026-07-05：漏传 thinking:false 导致 reasoning_content 400）──
+
+describe('sendMessage · thinking 关闭与 reasoning_content 传回', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockSearchSimilarChunks.mockReset();
+    mockGetApiKey.mockResolvedValue('sk-test');
+    mockSelect.mockResolvedValue([]);
+    mockSearchSimilarChunks.mockResolvedValue([]);
+  });
+
+  it('两轮请求都显式关思考；首轮带回 reasoning_content 时第二轮原样传回', async () => {
+    const withReasoning = new Response(JSON.stringify({
+      choices: [{
+        finish_reason: 'tool_calls',
+        message: {
+          role: 'assistant', content: null,
+          reasoning_content: '用户在问周计划，需要查书。',
+          tool_calls: [{
+            id: 'call_r', type: 'function',
+            function: { name: 'search_book_content', arguments: JSON.stringify({ query: 'week plan' }) },
+          }],
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    mockFetch
+      .mockResolvedValueOnce(withReasoning)
+      .mockResolvedValueOnce(makeStreamResponse(['每周照计划推进。']));
+
+    await sendMessage(BASE_CTX, [], '周计划', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+
+    const firstBody = JSON.parse(mockFetch.mock.calls[0][1].body);
+    const secondBody = JSON.parse(mockFetch.mock.calls[1][1].body);
+    // 对话恒关思考（对齐全库其他调用点的 thinking:false 惯例）
+    expect(firstBody.thinking).toEqual({ type: 'disabled' });
+    expect(secondBody.thinking).toEqual({ type: 'disabled' });
+    expect(firstBody.parallel_tool_calls).toBe(true);
+    // 防 DeepSeek 400：assistant 回灌消息携带首轮思考过程
+    const assistantMsg = secondBody.messages.find((m: { tool_calls?: unknown }) => m.tool_calls);
+    expect(assistantMsg.reasoning_content).toBe('用户在问周计划，需要查书。');
   });
 });

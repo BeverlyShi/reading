@@ -33,6 +33,7 @@ function guardResult(result: ChatResult): ChatResult {
   const content = stripDsml(result.content);
   if (salvaged.length > 0) {
     return {
+      ...result,
       content,
       finishReason: 'tool_calls',
       toolCalls: [...(result.toolCalls ?? []), ...salvaged],
