@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-07-05 · 依据：画布导航改版步骤 1——切主题职责由左栏迁到顶栏 `WorkspaceTopBar`（中间主题名下拉切换器）｜二次评审修复（翻译恢复按书 IO、钉住实时守卫、转写清理原子化）+ 代码审查修复（分类/转写状态合并、翻译单源、防重加固）
+> 最后核实：2026-07-05 · 依据：画布导航改版步骤 1-4——左栏宽目录栏 `TopicSidebar` 退役，换成 60px 常驻 `BookSpineDock` 书脊坞（点书脊=读+聚焦、阅读器改坞右侧抽屉）；切主题迁顶栏 `WorkspaceTopBar`、大纲迁画布 `OutlineFloat` 浮层、聚焦出口 `CanvasScopePill`；不再保留双击钻取单书镜头｜二次评审修复（翻译恢复按书 IO、钉住实时守卫、转写清理原子化）+ 代码审查修复（分类/转写状态合并、翻译单源、防重加固）
 
 ## Stores（Zustand，src/stores/）
 
@@ -28,7 +28,7 @@
 | AppView | 页面 | 说明 |
 |---|---|---|
 | `bookshelf` (lens: list/topics) | BookshelfPage | 内容库 |
-| `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头）。顶栏 = `WorkspaceTopBar`（返回 + 中间主题名下拉切主题 + Agent 开关）；单书镜头顶栏中间为书名纯文本。左栏 = 纯目录树（`TopicSidebar`，大纲已迁画布 `OutlineFloat` 浮层，原 BEV-268 左栏双 tab 退役） |
+| `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头）。顶栏 = `WorkspaceTopBar`（返回 + 中间主题名下拉切主题 + Agent 开关）。布局 = **60px 书脊坞（`BookSpineDock` 常驻）+ 阅读抽屉（读时展开推窄画布）+ 画布 + Agent 栏**；大纲 = 画布 `OutlineFloat` 浮层。左栏宽目录栏 `TopicSidebar`、BEV-268 双 tab、双击钻取单书镜头均退役 |
 | `reader` (bookId) | ReaderPage / TranscriptReaderPage | 按格式分流（BEV-217） |
 | `vocabulary` | VocabularyPage | 词库 |
 | `devsearch` | __DevSearchPage | 临时验收页（BEV-41，DEV only） |
