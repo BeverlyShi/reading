@@ -24,6 +24,16 @@ export function sourceKeyOf(c: CanvasCluster): string {
   return c.sourceBookId ?? c.bookId ?? SYNTHESIS_SOURCE;
 }
 
+/**
+ * 该 'card' 簇在群岛概览是否渲成「成员 CanvasNode 竖排」（卡片堆）。
+ * 子簇（子话题）折叠态不渲卡片堆——渲 BEV-295 胶囊、点击进详情面板下钻；
+ * 渲染（useCanvasNodes）、布局占位（useIslandLayout）、连线端点（useCanvasEdges）
+ * 三处必须用同一判定，否则边挂错节点 / 槽位与实际渲染不符。
+ */
+export function isCardStack(c: CanvasCluster): boolean {
+  return c.archetype === 'card' && (c.parentClusterId == null || !!c.cardExpanded);
+}
+
 // ── 多级簇森林（BEV-259 / BEV-260）─────────────────────────────────────────────
 // 按 parentClusterId 把平铺的簇组织成「主题 → 多级簇」森林（来源不再是结构层）。
 // 纯数据派生，与布局/渲染解耦，便于单测。

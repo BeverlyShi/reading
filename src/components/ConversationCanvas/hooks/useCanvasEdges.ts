@@ -15,7 +15,7 @@ import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { redirectEdgesToPrimary } from '../canvasMergeView';
 import { estimateCollapsedSize, facingSide, staggerPosition, type ClusterBox } from '../canvasLayout';
-import { cluNodeId } from '../canvasTree';
+import { cluNodeId, isCardStack } from '../canvasTree';
 import { reanchor } from '../constants';
 import type { buildIslandLayout } from '../canvasIslands';
 import type { CanvasNode } from '@/services/canvasService';
@@ -104,7 +104,8 @@ export function useCanvasEdges(opts: {
   const cardHeadByCluKey = useMemo(() => {
     const m = new Map<string, string>();
     for (const c of clusters) {
-      if (c.archetype !== 'card') continue;
+      // 仅渲成「卡片堆」的 'card' 簇才重定向；子簇折叠态渲胶囊（有 clu: 节点），端点保持原样
+      if (!isCardStack(c)) continue;
       const head = foldedNodes
         .filter(n => n.clusterId === c.id)
         .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))[0];
@@ -116,7 +117,8 @@ export function useCanvasEdges(opts: {
   // BEV-297：概览里真实渲出的节点集合——'card' 簇成员节点直接以自身 id 上画布，
   // 两端都可见的关系边在概览应照常渲染（否则用户拉线成功却「看不见线」）。
   const cardMemberIds = useMemo(() => {
-    const cardClusters = new Set(clusters.filter(c => c.archetype === 'card').map(c => c.id));
+    // 子簇折叠态（胶囊）的成员没上画布，端点不可见 → 不放行其关系边
+    const cardClusters = new Set(clusters.filter(isCardStack).map(c => c.id));
     return new Set(foldedNodes.filter(n => n.clusterId && cardClusters.has(n.clusterId)).map(n => n.id));
   }, [clusters, foldedNodes]);
 
