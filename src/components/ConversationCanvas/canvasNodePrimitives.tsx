@@ -1,0 +1,159 @@
+/**
+ * canvasNodePrimitives.tsx — CanvasNode 的基础件（从 CanvasNode.tsx 纯搬家，零行为改动）
+ *
+ * 职责：① 节点数据契约 `CanvasNodeData` / RF 节点类型 `CanvasRFNode`；
+ *       ② 四边连线把手 `EdgeHandles`（BEV-213）；③ 就地编辑基元 `EditableText`（BEV-153）。
+ * 这些是渲染件/编辑件/主组件共用的底座，独立成文件供 CanvasNode.tsx 与 canvasNodeSections.tsx 引用。
+ */
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { Handle, Position, type Node } from '@xyflow/react';
+import type { NodeDetail } from '@/services/canvasService';
+import type { MergeMember, FusedSection } from './canvasMergeView';
+
+export interface CanvasNodeData {
+  label: string;
+  /** 富节点详情；null/缺省 = 旧节点，回退小标签 */
+  detail?: NodeDetail | null;
+  /** 展开态（由上层组件 state 驱动，不落库） */
+  expanded?: boolean;
+  /** 所属簇是否有对话来源（source_message_id 非空），决定「来自对话」入口是否显示 */
+  hasSource?: boolean;
+  /** 选中态（BEV-153 自管：elementsSelectable=false 下 RF 的 selected 恒 false，故经 data 透传） */
+  selected?: boolean;
+  /** 开启卡内就地编辑（BEV-153） */
+  editable?: boolean;
+  /** 刚新建的节点：挂载即聚焦标题（右键新建 / 把手拖出建点的即时命名） */
+  autoFocusTitle?: boolean;
+  onToggleExpand?: (id: string) => void;
+  onJumpToSource?: (id: string) => void;
+  /** S5 BEV-132：从本节点发起「深入追问」（hover 工具条触发） */
+  onAskFollowup?: (id: string) => void;
+  /** BEV-248：从本节点「看原文」→ 召回左侧阅读面板进原书这一处（hover 工具条触发） */
+  onReadOrigin?: (id: string) => void;
+  /** 编辑落库：写回整节点 label + detail（node_source 置 user） */
+  onSaveNode?: (id: string, label: string, detail: NodeDetail) => void;
+  /** 删除整节点 */
+  onDeleteNode?: (id: string) => void;
+  /** 进入编辑时选中本节点（驱动选中环） */
+  onSelect?: (id: string) => void;
+  /** 加入第一个积木后，确保本节点展开 */
+  onEnsureExpanded?: (id: string) => void;
+  /** 合并卡元数据（BEV-204）：count>1 时本卡是合并卡——带 ×N 角标、来源列表、融合积木 */
+  merge?: { count: number; members: MergeMember[]; fused: FusedSection[] };
+  /** 来源列表「拆出」：把某成员移出合并组 */
+  onUnmergeMember?: (id: string) => void;
+  /** 来源列表「设为主」：把某成员设为合并组代表 */
+  onSetMergePrimary?: (id: string) => void;
+  /** 侧面标记数（BEV-204-B facet）：本卡被几条「同一实体不同侧面」建议牵涉 → 卡上标「另N处也讲到」 */
+  crossRef?: number;
+  [key: string]: unknown;
+}
+export type CanvasRFNode = Node<CanvasNodeData, 'canvasNode'>;
+
+// 四边连线把手（BEV-213）：四条边各一个，命中区为贴边窄带（边缘任意处可抓拉线），
+// 视觉是居中小圆点——hover 卡片时渐显作「四边可拉」提示，连线/悬停时放大高亮为主色。
+// connectionMode=Loose 下单把手即可收发，故四个都用 type="source"，由 id 记录是哪条边
+// （'top'|'right'|'bottom'|'left'），供连线锚定「拉出边 / 落下边」。
+const SIDE_POS: Record<'top' | 'right' | 'bottom' | 'left', Position> = {
+  top: Position.Top, right: Position.Right, bottom: Position.Bottom, left: Position.Left,
+};
+export const EDGE_HANDLE_SIDES = ['top', 'right', 'bottom', 'left'] as const;
+export type EdgeHandleSide = (typeof EDGE_HANDLE_SIDES)[number];
+
+export function EdgeHandles() {
+  return (
+    <>
+      {EDGE_HANDLE_SIDES.map(side => {
+        const horizontal = side === 'top' || side === 'bottom';
+        return (
+          <Handle
+            key={side}
+            id={side}
+            type="source"
+            position={SIDE_POS[side]}
+            className={
+              'group/h !rounded-none !border-0 !bg-transparent flex items-center justify-center ' +
+              (horizontal ? '!h-3.5 !w-[55%] ' : '!w-3.5 !h-[45%] ')
+            }
+          >
+            <span
+              className="pointer-events-none h-2 w-2 rounded-full border border-background bg-[var(--canvas-handle)] opacity-0 transition-all duration-150 group-hover:opacity-100 group-hover:bg-[var(--canvas-accent)] group-hover/h:!h-2.5 group-hover/h:!w-2.5 group-hover/h:!bg-[var(--canvas-accent)]"
+            />
+          </Handle>
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * EditableText — 默认普通文本（整卡可拖）；双击才进入编辑（聚焦+全选），失焦/Enter/Esc 提交。
+ * 编辑态加 nodrag + pointerDown stopPropagation，让选字不触发画布拖拽；非编辑态不拦截，整卡可拖。
+ * autoEdit：新建节点的标题挂载即进入编辑，便于立刻命名。
+ */
+export function EditableText({
+  value, placeholder, onCommit, className = '', singleLine = false, autoEdit = false, onEditStart,
+}: {
+  value: string;
+  placeholder?: string;
+  onCommit: (v: string) => void;
+  className?: string;
+  singleLine?: boolean;
+  autoEdit?: boolean;
+  onEditStart?: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [editing, setEditing] = useState(autoEdit);
+
+  // 进入编辑：灌入当前值、聚焦并全选
+  useEffect(() => {
+    if (!editing) return;
+    const el = ref.current;
+    if (!el) return;
+    el.textContent = value;
+    el.focus();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing]);
+
+  const commit = () => {
+    const text = ref.current?.textContent ?? '';
+    setEditing(false);
+    if (text !== value) onCommit(text);
+  };
+
+  const enterEdit = (e: ReactMouseEvent) => {
+    e.stopPropagation(); // 双击编辑：阻断冒泡到画布（避免缩放/选中抖动）
+    if (!editing) { onEditStart?.(); setEditing(true); }
+  };
+
+  if (!editing) {
+    return (
+      <div
+        onDoubleClick={enterEdit}
+        title="双击编辑"
+        className={'whitespace-pre-wrap break-words rounded-[5px] px-1 -mx-1 ' + className}
+      >
+        {value || <span className="text-[var(--canvas-sum)]">{placeholder}</span>}
+      </div>
+    );
+  }
+  return (
+    <div
+      ref={ref}
+      contentEditable
+      suppressContentEditableWarning
+      className={'nodrag cursor-text whitespace-pre-wrap break-words rounded-[5px] px-1 -mx-1 outline-none bg-[var(--canvas-accent-soft)] ring-1 ring-[var(--canvas-accent)] ' + className}
+      onPointerDown={e => e.stopPropagation()}
+      onKeyDown={e => {
+        if (singleLine && e.key === 'Enter') { e.preventDefault(); commit(); }
+        else if (e.key === 'Escape') { e.preventDefault(); commit(); }
+      }}
+      onBlur={commit}
+    />
+  );
+}
