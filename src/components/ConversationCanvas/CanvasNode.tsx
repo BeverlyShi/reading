@@ -178,6 +178,15 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
   const effEditable = editable && !merge;
   const hasSections = merge ? merge.fused.length > 0 : detail.sections.length > 0;
 
+  // BEV-297+：统一卡片簇（'card'）卡头——渲「话题标题」(cardTitle=cluster.title) 而非结论(label)，
+  // 折叠态只剩标题、隐藏摘要；展开态才显示「摘要 + 积木」（结论不再上卡，仅详情面板可见）。
+  const isCard = data.cardTitle != null;
+  // 卡片可展开的判据：card 有摘要或积木即可展开；存量节点沿用「有积木」。
+  const showChevron = isCard ? (!!detail.summary || hasSections) : hasSections;
+  // 标题栏下边线：其下有内容才画（card 折叠态标题栏即卡底，不画分隔线）。
+  const showSummary = !isCard || expanded;
+  const headBorder = isCard ? expanded : true;
+
   // 落库辅助：所有编辑最终汇成一次 onSaveNode(id, label, detail)
   const saveLabel = (label: string) => data.onSaveNode?.(id, label.trim() || data.label, detail);
   const saveDetail = (next: NodeDetail) => data.onSaveNode?.(id, data.label, next);
@@ -193,19 +202,37 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
 
   const stateCls = expanded ? 'shadow-[var(--canvas-shadow-lg)]' : 'shadow-[var(--canvas-shadow)] hover:shadow-[var(--canvas-shadow-lg)]';
   const selectedCls = selected ? 'ring-2 ring-[var(--canvas-accent)]/45 ring-offset-1 ring-offset-background' : '';
+  // 方案A：card 母簇卡头 = 统一胶囊——加宽 288、无圆点/无左色轴、钴蓝描边、较圆（14px）；存量节点保持旧壳。
+  const radiusCls = isCard ? 'rounded-[14px]' : 'rounded-xl';
 
   return (
-    <div className={'group relative rounded-xl transition-shadow ' + (expanded ? 'w-[272px] ' : 'w-[248px] ') + `${stateCls} ${selectedCls}`}>
+    <div className={'group relative transition-shadow ' + radiusCls + ' ' + (isCard ? 'w-[340px] ' : (expanded ? 'w-[272px] ' : 'w-[248px] ')) + `${stateCls} ${selectedCls}`}>
       <NodeTools id={id} onReadOrigin={data.hasSource ? data.onReadOrigin : undefined} onAsk={data.onAskFollowup} onDelete={effEditable ? data.onDeleteNode : undefined} />
       <EdgeHandles />
 
-      {/* 内层容器 + 钴蓝左色条；圆角靠各子块自身控制（标题栏圆上角、末块圆下角） */}
-      <div className="overflow-hidden rounded-xl border border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)] bg-[var(--canvas-node)]">
-        {/* 标题行：钴蓝淡底 + 圆点 + 钴蓝标题（所有节点一致）；右侧 chevron 仅有积木时出现 */}
-        <div className="flex items-center gap-2 border-b border-[var(--canvas-node-bd)] bg-[var(--canvas-accent-tint)] px-3 py-2">
-          <span className="h-2 w-2 flex-none rounded-full bg-[var(--canvas-accent)]" />
+      {/* 内层容器：card 用钴蓝淡描边胶囊（无左色轴）；存量保留钴蓝左色条。圆角靠子块自身控制。 */}
+      <div
+        className={'overflow-hidden border bg-[var(--canvas-node)] ' + radiusCls + ' ' + (isCard ? '' : 'border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)]')}
+        style={isCard ? { borderColor: 'color-mix(in srgb, var(--canvas-accent) 22%, var(--canvas-node-bd))' } : undefined}
+      >
+        {/* 标题行：钴蓝淡底 + 标题。card 渲话题标题(无圆点、可多行、静止封 3 行)，存量渲结论(带圆点)。
+            items-start + 圆点顶部微调，让多行标题时圆点对齐首行。 */}
+        <div className={'flex items-start gap-2 bg-[var(--canvas-accent-tint)] ' + (isCard ? 'px-3.5 py-2.5 ' : 'px-3 py-2 ') + (headBorder ? 'border-b border-[var(--canvas-node-bd)]' : '')}>
+          {!isCard && <span className="mt-1 h-2 w-2 flex-none rounded-full bg-[var(--canvas-accent)]" />}
           <div className="min-w-0 flex-1">
-            {effEditable ? (
+            {isCard ? (
+              effEditable ? (
+                <EditableText
+                  value={data.cardTitle ?? ''} placeholder="未命名话题" singleLine idleClamp
+                  autoEdit={!!data.autoFocusTitle}
+                  onEditStart={() => data.onSelect?.(id)}
+                  onCommit={t => data.onSaveCardTitle?.(t)}
+                  className="text-[14px] font-semibold leading-snug text-[var(--canvas-accent-title)]"
+                />
+              ) : (
+                <span className="line-clamp-3 text-[14px] font-semibold leading-snug text-[var(--canvas-accent-title)]">{data.cardTitle}</span>
+              )
+            ) : effEditable ? (
               <EditableText
                 value={data.label} placeholder="未命名" singleLine
                 autoEdit={!!data.autoFocusTitle}
@@ -226,21 +253,23 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
               className="flex-none rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--canvas-sum)]"
             >另{data.crossRef}处</span>
           )}
-          {hasSections && (
-            <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); data.onToggleExpand?.(id); }} className="nodrag flex-none text-muted-foreground">
+          {showChevron && (
+            <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); data.onToggleExpand?.(id); }} className={'nodrag mt-0.5 flex-none ' + (isCard ? 'text-[var(--canvas-accent)]' : 'text-muted-foreground')}>
               <ChevronRight className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`} />
             </button>
           )}
         </div>
 
-        {/* 摘要常驻：折叠/展开都在标题正下方 */}
-        <div className="px-3 pt-2 pb-2 text-xs leading-relaxed text-[var(--canvas-sum)]">
-          {effEditable ? (
-            <EditableText value={detail.summary} placeholder="一句话摘要…" onEditStart={() => data.onSelect?.(id)} onCommit={setSummary} className="text-[var(--canvas-sum)]" />
-          ) : (
-            <p className={expanded ? '' : 'line-clamp-3'}>{detail.summary}</p>
-          )}
-        </div>
+        {/* 摘要：存量节点常驻；card 仅展开态显示（折叠只剩话题标题，见 isCard/showSummary） */}
+        {showSummary && (
+          <div className="px-3 pt-2 pb-2 text-xs leading-relaxed text-[var(--canvas-sum)]">
+            {effEditable ? (
+              <EditableText value={detail.summary} placeholder="一句话摘要…" onEditStart={() => data.onSelect?.(id)} onCommit={setSummary} className="text-[var(--canvas-sum)]" />
+            ) : (
+              <p className={expanded ? '' : 'line-clamp-3'}>{detail.summary}</p>
+            )}
+          </div>
+        )}
 
         {/* 展开态：积木分区（合并卡走融合正文：主骨架 + 副独有挂载 + 重复收起） */}
         {expanded && hasSections && (

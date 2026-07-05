@@ -6,8 +6,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { estimateCollapsedSize, layoutCluster, NODE_W, NODE_H } from '../canvasLayout';
-import type { CanvasNode, NodeDetail, RelationshipType } from '@/services/canvasService';
+import { estimateCollapsedSize, estimateCanvasNodeSize, layoutCluster, NODE_W, NODE_H } from '../canvasLayout';
+import type { CanvasNode, NodeDetail, RelationshipType, Section } from '@/services/canvasService';
 
 function makeNode(detail: NodeDetail | null): CanvasNode {
   return {
@@ -15,7 +15,7 @@ function makeNode(detail: NodeDetail | null): CanvasNode {
     detail, nodeSource: 'ai', derivedFromNodeId: null, positionX: 0, positionY: 0, positionLocked: false, createdAt: 0,
   };
 }
-const detail = (role: NodeDetail['role'], summary: string): NodeDetail => ({ role, summary, sections: [] });
+const detail = (role: NodeDetail['role'], summary: string, sections: Section[] = []): NodeDetail => ({ role, summary, sections });
 
 describe('estimateCollapsedSize', () => {
   it('旧节点（detail===null）→ 回退小标签固定尺寸', () => {
@@ -48,6 +48,44 @@ describe('estimateCollapsedSize', () => {
 
   it('短 summary 仍为单行（不低于 1 行）', () => {
     expect(estimateCollapsedSize(makeNode(detail('concept', '短'))).h).toBe(72);
+  });
+});
+
+// ── estimateCanvasNodeSize（'card' 卡头话题标题口径，BEV-297+）─────────────────
+// 常量：CARD_HEAD=38、CARD_HEAD_LINE=20；母簇卡宽 340（方案A加宽），卡头字宽 floor((340-44)/13)=22 字/行。
+describe('estimateCanvasNodeSize（card 卡头 vs 旧口径）', () => {
+  it('卡头折叠态：短话题单行 → 只算标题栏（38），无摘要，宽 340', () => {
+    const n = makeNode(detail('point', '', [])); // detail 无摘要
+    expect(estimateCanvasNodeSize(n, false, '忙碌大脑综合征')).toEqual({ w: 340, h: 38 });
+  });
+
+  it('卡头折叠态高度与摘要无关：长摘要也不增高（对比旧口径会到 108）', () => {
+    const n = makeNode(detail('point', '字'.repeat(200)));
+    // 传 title → 卡头口径：摘要不上卡，仍是单行标题高 38
+    expect(estimateCanvasNodeSize(n, false, '短话题').h).toBe(38);
+    // 不传 title → 旧口径：摘要封 3 行 → 108（远高于卡头口径）
+    expect(estimateCanvasNodeSize(n, false).h).toBe(108);
+  });
+
+  it('卡头话题多行随字数增高，且封顶 3 行', () => {
+    const n = makeNode(detail('point', ''));
+    expect(estimateCanvasNodeSize(n, false, '一'.repeat(30)).h).toBe(58);  // 2 行（>22 字/行）：38 + 20
+    expect(estimateCanvasNodeSize(n, false, '一'.repeat(100)).h).toBe(78); // 封顶 3 行：38 + 40
+  });
+
+  it('卡头展开态：加回摘要 + 积木，高于折叠', () => {
+    const n = makeNode(detail('point', '一句话摘要补充结论背景', [
+      { type: 'text', title: '', body: '一段正文' } as Section,
+    ]));
+    const collapsed = estimateCanvasNodeSize(n, false, '短话题');
+    const expanded = estimateCanvasNodeSize(n, true, '短话题');
+    expect(expanded.w).toBe(340);
+    expect(expanded.h).toBeGreaterThan(collapsed.h);
+  });
+
+  it('非卡头（不传 title）与旧 estimateCollapsedSize 口径一致', () => {
+    const n = makeNode(detail('concept', '一'.repeat(40)));
+    expect(estimateCanvasNodeSize(n, false)).toEqual(estimateCollapsedSize(n));
   });
 });
 

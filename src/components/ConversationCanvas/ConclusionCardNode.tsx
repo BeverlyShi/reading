@@ -939,7 +939,8 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
     return (
       <div
         className={
-          'flex h-full w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-full border bg-[var(--canvas-node)] px-2.5 shadow-sm transition-shadow hover:shadow-md ' +
+          // 方案A：与母簇卡头统一胶囊语言——较圆(14px)、去「子话题」徽章，只留主题+右向箭头
+          'flex h-full w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-[14px] border bg-[var(--canvas-node)] px-3.5 shadow-sm transition-shadow hover:shadow-md ' +
           (data.isSelected ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
           (data.isPlacing ? ' opacity-60' : '')
         }
@@ -948,8 +949,7 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
         onClick={e => { e.stopPropagation(); (data.onOpenDetail ?? data.onToggleExpand)(data.clusterId); }}
       >
         <TreeHandles />
-        <ChildBadge parentTitle={data.parentTitle} />
-        <span className="flex-1 truncate text-[11.5px] font-semibold text-[var(--canvas-sum)]">{data.title || '未命名'}</span>
+        <span className="flex-1 truncate text-[12.5px] font-semibold text-[var(--canvas-body)]">{data.title || '未命名'}</span>
         <ChevronDown className="h-3.5 w-3.5 flex-none -rotate-90 text-[var(--canvas-sum)]" />
       </div>
     );

@@ -79,18 +79,24 @@ export function estimateCollapsedSize(node: { detail: NodeDetail | null; label?:
   return { w, h };
 }
 
-/** CanvasNode 展开态实际宽（w-[272px]），供群岛布局给 'card' 簇预留槽位。 */
+/** CanvasNode 展开态实际宽（w-[272px]），供群岛布局给存量/非卡头节点预留槽位。 */
 export const CANVAS_NODE_W_EXPANDED = 272;
+/** 'card' 母簇卡宽（方案A：较 248 明显加宽，折叠/展开同宽避免展开跳宽）。与 CanvasNode `w-[340px]` 对齐。 */
+export const CARD_NODE_W = 340;
 
-/**
- * BEV-297：CanvasNode 尺寸估算（含展开态积木）。群岛模式 'card' 簇的布局槽位输入——
- * 折叠态复用 estimateCollapsedSize；展开态逐块保守估高（宁高留隙，不偏低致重叠；纯估算不测量）。
- */
-export function estimateCanvasNodeSize(node: { detail: NodeDetail | null; label?: string }, expanded: boolean): { w: number; h: number } {
-  const base = estimateCollapsedSize(node); // 含结论标题多行估高（BEV-297 修）
-  if (!expanded || !node.detail || node.detail.sections.length === 0) return base;
+/** card 卡头「话题标题」换行封顶（与 CanvasNode 静止态 line-clamp-3 对齐）。 */
+const CARD_TITLE_MAX_LINES = 3;
+
+/** 估卡头文字在给定卡宽下的换行数（扣左右内边距/圆点/箭头 ≈ 44px），封 maxLines 行。 */
+function estimateHeadLines(text: string, width: number, maxLines: number): number {
+  const chars = Math.max(1, Math.floor((width - 44) / CARD_CHAR_PX));
+  return Math.min(maxLines, Math.max(1, Math.ceil(text.length / chars)));
+}
+
+/** 展开态积木逐块保守估高（宁高留隙，不偏低致重叠；纯估算不测量）。 */
+function sectionsHeight(sections: NodeDetail['sections']): number {
   let extra = 0;
-  for (const s of node.detail.sections) {
+  for (const s of sections) {
     extra += 40; // 块头（小标题 + 类型标签）+ 分隔留白
     switch (s.type) {
       case 'text':     extra += Math.max(1, Math.ceil(s.body.length / 18)) * 20; break;
@@ -100,7 +106,37 @@ export function estimateCanvasNodeSize(node: { detail: NodeDetail | null; label?
       case 'quote':    extra += Math.max(1, Math.ceil(s.body.length / 16)) * 20 + 28 + (s.source ? 18 : 0); break;
     }
   }
-  return { w: CANVAS_NODE_W_EXPANDED, h: base.h + extra + 24 /* 加块入口/卡底留白 */ };
+  return extra;
+}
+
+/**
+ * CanvasNode 尺寸估算（群岛模式 'card' 簇布局槽位输入）。两种口径：
+ * - title 缺省（存量节点 / 多成员卡的非卡头）：旧口径——结论标题(label)多行 + 常驻摘要 + 展开积木。
+ * - title 非空（'card' 卡头，BEV-297+）：折叠态只渲话题标题(title)、无摘要 → 高度只按标题多行数；
+ *   展开态(宽 272)再加「摘要(不截断) + 逐块积木」。结论不再上卡（仅详情面板可见）。
+ * 均为纯估算不测量，宁高留缝。
+ */
+export function estimateCanvasNodeSize(node: { detail: NodeDetail | null; label?: string }, expanded: boolean, title?: string): { w: number; h: number } {
+  if (title == null) {
+    // 旧口径：折叠复用 estimateCollapsedSize（结论标题 + 摘要）；展开加积木。
+    const base = estimateCollapsedSize(node);
+    if (!expanded || !node.detail || node.detail.sections.length === 0) return base;
+    return { w: CANVAS_NODE_W_EXPANDED, h: base.h + sectionsHeight(node.detail.sections) + 24 /* 加块入口/卡底留白 */ };
+  }
+  // 'card' 卡头折叠态：只剩标题栏（无摘要）。CARD_HEAD 含单行标题栏，多行按 CARD_HEAD_LINE 累加。
+  if (!expanded || !node.detail) {
+    const lines = estimateHeadLines(title, CARD_NODE_W, CARD_TITLE_MAX_LINES);
+    return { w: CARD_NODE_W, h: CARD_HEAD + (lines - 1) * CARD_HEAD_LINE };
+  }
+  // 'card' 卡头展开态：标题栏 + 摘要（展开才显示，不截断）+ 积木。
+  const w = CARD_NODE_W;
+  let h = CARD_HEAD + (estimateHeadLines(title, w, CARD_TITLE_MAX_LINES) - 1) * CARD_HEAD_LINE;
+  const summary = node.detail.summary ?? '';
+  if (summary) {
+    const cpl = Math.max(1, Math.floor((w - 26) / CARD_CHAR_PX));
+    h += Math.ceil(summary.length / cpl) * CARD_LINE + 16; // 摘要区 pt-2 pb-2
+  }
+  return { w, h: h + sectionsHeight(node.detail.sections) + (node.detail.sections.length ? 24 : 0) };
 }
 
 /**

@@ -14,6 +14,14 @@ export interface CanvasNodeData {
   label: string;
   /** 富节点详情；null/缺省 = 旧节点，回退小标签 */
   detail?: NodeDetail | null;
+  /**
+   * 统一卡片簇（'card'）卡头显示的「话题标题」(= cluster.title)。非空 → 本节点是 card 卡头：
+   * 卡头渲 cardTitle（多行、静止态封 3 行）而非结论(label)，且折叠态隐藏摘要（摘要仅展开态显示）。
+   * 缺省 → 存量老要点/概念节点，照旧渲 label + 常驻摘要。
+   */
+  cardTitle?: string;
+  /** card 卡头改标题 → 存到簇 title（updateClusterTitle），不写结论(label) */
+  onSaveCardTitle?: (title: string) => void;
   /** 展开态（由上层组件 state 驱动，不落库） */
   expanded?: boolean;
   /** 所属簇是否有对话来源（source_message_id 非空），决定「来自对话」入口是否显示 */
@@ -92,7 +100,7 @@ export function EdgeHandles() {
  * autoEdit：新建节点的标题挂载即进入编辑，便于立刻命名。
  */
 export function EditableText({
-  value, placeholder, onCommit, className = '', singleLine = false, autoEdit = false, onEditStart,
+  value, placeholder, onCommit, className = '', singleLine = false, autoEdit = false, onEditStart, idleClamp = false,
 }: {
   value: string;
   placeholder?: string;
@@ -101,6 +109,8 @@ export function EditableText({
   singleLine?: boolean;
   autoEdit?: boolean;
   onEditStart?: () => void;
+  /** 静止态封 3 行 + 省略号（仅非编辑态生效；编辑时不裁，见 card 话题标题） */
+  idleClamp?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(autoEdit);
@@ -136,7 +146,7 @@ export function EditableText({
       <div
         onDoubleClick={enterEdit}
         title="双击编辑"
-        className={'whitespace-pre-wrap break-words rounded-[5px] px-1 -mx-1 ' + className}
+        className={'whitespace-pre-wrap break-words rounded-[5px] px-1 -mx-1 ' + (idleClamp ? 'line-clamp-3 ' : '') + className}
       >
         {value || <span className="text-[var(--canvas-sum)]">{placeholder}</span>}
       </div>

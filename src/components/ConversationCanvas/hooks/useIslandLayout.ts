@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { buildIslandLayout, type IslandInput } from '../canvasIslands';
-import { estimateCanvasNodeSize, CANVAS_NODE_W_EXPANDED } from '../canvasLayout';
+import { estimateCanvasNodeSize, CARD_NODE_W } from '../canvasLayout';
 import { estimateCardSize } from '../ConclusionCardNode';
 import { isCardStack, TREE_SIZE, type CollapseState } from '../canvasTree';
 import { UNASSIGNED_ISLAND } from '../constants';
@@ -88,8 +88,9 @@ export function useIslandLayout(opts: {
         .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
       const GAP = 12;
       let h = 0;
-      for (const n of nodesOf) h += estimateCanvasNodeSize(n, !!c.cardExpanded).h + GAP;
-      return { w: CANVAS_NODE_W_EXPANDED, h: Math.max(h - GAP, 96) };
+      // 卡头（nodesOf[0]，orderIndex 最小）按话题标题估高；非卡头维持旧估高（结论+摘要+积木）
+      for (const n of nodesOf) h += estimateCanvasNodeSize(n, !!c.cardExpanded, n === nodesOf[0] ? (c.title ?? '') : undefined).h + GAP;
+      return { w: CARD_NODE_W, h: Math.max(h - GAP, 96) };
     }
     if (c?.archetype) {
       const nodesOf = foldedNodes.filter(n => n.clusterId === cid);
