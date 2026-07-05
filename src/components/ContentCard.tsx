@@ -19,15 +19,15 @@ import { BookOpen, FileText, Globe, Video, MoreHorizontal, Trash2, RefreshCw, Fo
 
 const STATUS_CONFIG = {
   unread:  { label: '未读',   dotClass: 'bg-muted-foreground/30', textClass: 'text-muted-foreground/60' },
-  reading: { label: '阅读中', dotClass: 'bg-amber-500',           textClass: 'text-amber-600 dark:text-amber-400' },
-  done:    { label: '已完成', dotClass: 'bg-emerald-500',         textClass: 'text-emerald-600 dark:text-emerald-400' },
+  reading: { label: '阅读中', dotClass: 'bg-warning',           textClass: 'text-muted-foreground' },
+  done:    { label: '已完成', dotClass: 'bg-success',         textClass: 'text-muted-foreground' },
 } as const;
 
 const FORMAT_CONFIG = {
-  epub:    { label: 'EPUB',   icon: BookOpen,  iconClass: 'text-slate-500' },
-  pdf:     { label: 'PDF',    icon: FileText,  iconClass: 'text-orange-500' },
-  article: { label: '文章',   icon: Globe,     iconClass: 'text-violet-500' },
-  transcript: { label: '视频', icon: Video,    iconClass: 'text-teal-500' },
+  epub:    { label: 'EPUB',   icon: BookOpen,  iconClass: 'text-type-epub' },
+  pdf:     { label: 'PDF',    icon: FileText,  iconClass: 'text-type-pdf' },
+  article: { label: '文章',   icon: Globe,     iconClass: 'text-type-article' },
+  transcript: { label: '视频', icon: Video,    iconClass: 'text-type-video' },
 } as const;
 
 const ACTION_LABEL = { unread: '打开', reading: '继续', done: '回顾' } as const;
@@ -47,21 +47,21 @@ function Thumb({ book }: { book: Book }) {
   }
   if (book.format === 'pdf') {
     return (
-      <div className="w-full h-full flex items-center justify-center bg-orange-500/15">
-        <FileText className="h-6 w-6 text-orange-400" />
+      <div className="w-full h-full flex items-center justify-center bg-type-pdf/15">
+        <FileText className="h-6 w-6 text-type-pdf" />
       </div>
     );
   }
   if (book.format === 'transcript') {
     return (
-      <div className="w-full h-full flex items-center justify-center bg-teal-500/15">
-        <Video className="h-6 w-6 text-teal-400" />
+      <div className="w-full h-full flex items-center justify-center bg-type-video/15">
+        <Video className="h-6 w-6 text-type-video" />
       </div>
     );
   }
   return (
-    <div className="w-full h-full flex items-center justify-center bg-violet-500/15">
-      <Globe className="h-6 w-6 text-violet-400" />
+    <div className="w-full h-full flex items-center justify-center bg-type-article/15">
+      <Globe className="h-6 w-6 text-type-article" />
     </div>
   );
 }
@@ -113,12 +113,13 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
   const transcribing = transcribeProgressForThisBook;
   const status = getReadingStatus(book);
   // 状态徽章优先级：转写失败 > 解析中 > 待解析（未转写）> 常规阅读状态
+  // 颜色预算（design-spec §1.5）：状态一律「彩点 + 灰字」，语义只靠圆点发声，文字不上色
   const statusCfg = transcribeError
-    ? { label: '转写失败', dotClass: 'bg-red-500', textClass: 'text-red-600 dark:text-red-400' }
+    ? { label: '转写失败', dotClass: 'bg-danger', textClass: 'text-muted-foreground' }
     : transcribing
-    ? { label: '解析中', dotClass: 'bg-teal-500', textClass: 'text-teal-600 dark:text-teal-400' }
+    ? { label: '解析中', dotClass: 'bg-progress', textClass: 'text-muted-foreground' }
     : book.format === 'transcript' && !book.transcriptReady
-    ? { label: '待解析', dotClass: 'bg-amber-500', textClass: 'text-amber-600 dark:text-amber-400' }
+    ? { label: '待解析', dotClass: 'bg-warning', textClass: 'text-muted-foreground' }
     : STATUS_CONFIG[status];
   // book.format 是从数据库行强转来的，遇到枚举外的值（旧导入/异常数据）必须兜底——
   // 否则 fmtCfg.icon 抛错，而书卡没有错误边界，一张坏卡会把整页 React 树带崩成白屏。
@@ -157,7 +158,7 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
         className={cn(
           "group flex items-center cursor-pointer transition-colors [content-visibility:auto]",
           compact
-            ? "rounded-[10px] p-2.5 gap-3 border border-border bg-card hover:shadow-sm hover:border-[color:rgba(24,24,30,0.14)] [contain-intrinsic-size:auto_64px]"
+            ? "rounded-lg p-2.5 gap-3 border border-border bg-card hover:shadow-sm hover:border-[color:rgba(24,24,30,0.14)] [contain-intrinsic-size:auto_64px]"
             : "rounded-xl p-4 gap-3.5 hover:bg-muted/40 min-h-[88px] [contain-intrinsic-size:auto_128px]",
           classifying && "classifying-aurora border border-[#5e5ce6]/35 rounded-xl",
           arriving && "book-arrive",
@@ -169,7 +170,7 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
       >
           <div className={cn(
             "overflow-hidden flex-shrink-0",
-            compact ? "w-11 h-11 rounded-[9px]" : "w-16 h-16 rounded-xl",
+            compact ? "w-11 h-11 rounded-lg" : "w-16 h-16 rounded-xl",
           )}>
             <Thumb book={book} />
           </div>
@@ -190,7 +191,7 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
               {pinned && (
                 <span
                   title="手动归类 · AI 不会挪动"
-                  className="flex items-center gap-0.5 text-[10px] font-medium text-violet-600 dark:text-violet-400"
+                  className="flex items-center gap-0.5 text-[10px] font-medium text-brand"
                 >
                   <Pin className="h-3 w-3" />
                   已钉住
@@ -207,16 +208,16 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
                 </button>
               )}
             </div>
-            <p className={cn("font-bold leading-tight truncate", compact ? "text-[12.5px]" : "text-[15px]")}>{book.title}</p>
+            <p className={cn("font-bold leading-tight truncate", compact ? "text-[13px]" : "text-base")}>{book.title}</p>
             {transcribeError ? (
               // BEV-216：转写失败——错误文案 + 重试（不卡死在「解析中」）
               <div className="mt-1 flex items-center gap-2">
-                <p className="flex-1 text-[12px] text-red-600 dark:text-red-400 truncate" title={transcribeError.message}>
+                <p className="flex-1 text-xs text-danger truncate" title={transcribeError.message}>
                   {transcribeError.message}
                 </p>
                 <button
                   onClick={e => { e.stopPropagation(); transcribeError.onRetry(); }}
-                  className="shrink-0 rounded-md bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold text-red-600 transition-colors hover:bg-red-500/20 dark:text-red-400"
+                  className="shrink-0 rounded-md bg-danger/10 px-2 py-0.5 text-[11px] font-semibold text-danger transition-colors hover:bg-danger/20"
                 >
                   重试
                 </button>
@@ -227,15 +228,15 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
                 <div className="flex items-center gap-2">
                   <div className="h-[3px] flex-1 max-w-[200px] overflow-hidden rounded-full bg-muted">
                     <div
-                      className="h-full rounded-full bg-teal-500 transition-all duration-300"
+                      className="h-full rounded-full bg-progress transition-all duration-300"
                       style={{ width: `${Math.max(4, transcribing.percent)}%` }}
                     />
                   </div>
-                  <span className="text-[11px] font-medium tabular-nums text-teal-600 dark:text-teal-400">
+                  <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
                     {transcribing.percent}%
                   </span>
                 </div>
-                <p className="mt-1 truncate text-[11.5px] text-muted-foreground">
+                <p className="mt-1 truncate text-[11px] text-muted-foreground">
                   {transcribing.label} · 按时长计费（每月前 10h 免费）
                 </p>
               </div>
@@ -245,13 +246,13 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
             {!transcribing && !transcribeError && pct > 0 && pct < 100 && (
               compact ? (
                 <div className="h-[3px] w-full rounded-full bg-muted overflow-hidden mt-1.5">
-                  <div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500" style={{ width: `${pct}%` }} />
+                  <div className="h-full rounded-full bg-progress" style={{ width: `${pct}%` }} />
                 </div>
               ) : (
                 <div className="flex items-center gap-2 mt-2">
                   <div className="h-1 flex-1 max-w-[180px] rounded-full bg-muted overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500"
+                      className="h-full rounded-full bg-progress"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
@@ -264,7 +265,7 @@ export function ContentCard({ book, onOpen, onRemove, onReanalyze, topics, onMov
           {/* Desktop hover action button — 紧凑卡省略，点卡片即打开 */}
           {!compact && (
             <button
-              className="flex-shrink-0 text-[12px] font-bold bg-muted text-muted-foreground rounded-lg px-3 py-2 opacity-0 group-hover:opacity-100 hover:bg-primary hover:text-primary-foreground transition-all"
+              className="flex-shrink-0 text-xs font-bold bg-muted text-muted-foreground rounded-lg px-3 py-2 opacity-0 group-hover:opacity-100 hover:bg-primary hover:text-primary-foreground transition-all"
               onClick={e => { e.stopPropagation(); onOpen(book.id); }}
             >
               {ACTION_LABEL[status]}

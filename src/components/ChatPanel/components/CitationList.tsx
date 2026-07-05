@@ -18,7 +18,7 @@ export function CitationList({
       <button
         type="button"
         onClick={() => setOpen(o => !o)}
-        className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground transition-colors"
+        className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
       >
         <BookOpen className="h-3 w-3" />
         引用了 {citations.length} 处原文
@@ -31,7 +31,7 @@ export function CitationList({
             // BEV-218③：转写引用的 jumpCfi 是合成时间码 t:<ms> → 显示对应时间点（标到那一刻）
             const tMatch = /^t:(\d+)/.exec(c.jumpCfi);
             return (
-              <li key={c.no} className="flex gap-1.5 text-[12px] leading-snug">
+              <li key={c.no} className="flex gap-1.5 text-xs leading-snug">
                 <span className="shrink-0 text-muted-foreground/70 tabular-nums">{c.no}.</span>
                 <button
                   type="button"
@@ -46,7 +46,7 @@ export function CitationList({
                   )}
                 >
                   {tMatch && (
-                    <span className="mr-1 rounded bg-teal-500/12 px-1 py-px font-mono text-[10.5px] font-bold text-teal-600 dark:text-teal-400">
+                    <span className="mr-1 rounded bg-type-video/12 px-1 py-px font-mono text-[10px] font-bold text-type-video">
                       {formatTimecode(Number(tMatch[1]))}
                     </span>
                   )}

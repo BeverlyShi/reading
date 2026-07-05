@@ -62,7 +62,7 @@ interface BookshelfPageProps {
 /** 已生效筛选的可删除 chip */
 function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }) {
   return (
-    <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-foreground bg-muted rounded-full pl-3 pr-1.5 py-1">
+    <span className="inline-flex items-center gap-1 text-xs font-semibold text-foreground bg-muted rounded-full pl-3 pr-1.5 py-1">
       {label}
       <button
         onClick={onRemove}
@@ -383,7 +383,7 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                       {/* 进度条 */}
                       <div className="h-1.5 rounded-full bg-muted-foreground/15 overflow-hidden mt-3 max-w-[440px]">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all"
+                          className="h-full rounded-full bg-progress transition-all"
                           style={{ width: `${recentBook.progress?.progressPercent ?? 0}%` }}
                         />
                       </div>
@@ -403,11 +403,11 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                   <div className="relative z-10 mt-5 pt-4 border-t border-border/60 flex items-center gap-7">
                     {/* 周活跃 */}
                     <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-amber-500/15 flex items-center justify-center flex-shrink-0">
-                        <Flame className="h-[18px] w-[18px] text-amber-600 dark:text-amber-400" />
+                      <div className="w-9 h-9 rounded-xl bg-warning/15 flex items-center justify-center flex-shrink-0">
+                        <Flame className="h-[18px] w-[18px] text-warning" />
                       </div>
                       <div>
-                        <div className="text-[15px] font-black tabular-nums leading-none">
+                        <div className="text-base font-black tabular-nums leading-none">
                           本周 {hero.weekActiveDays}
                           <span className="text-[11px] font-bold text-muted-foreground/50 ml-0.5">/7 天</span>
                         </div>
@@ -418,8 +418,8 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                               title={`周${WEEK_LABELS[i]}`}
                               className={cn(
                                 'w-[7px] h-[7px] rounded-full',
-                                on ? 'bg-amber-500' : 'bg-muted-foreground/20',
-                                i === hero.todayIndex && 'ring-2 ring-amber-500/30',
+                                on ? 'bg-warning' : 'bg-muted-foreground/20',
+                                i === hero.todayIndex && 'ring-2 ring-warning/30',
                               )}
                             />
                           ))}
@@ -431,11 +431,11 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
 
                     {/* 本周时长 */}
                     <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-indigo-500/12 flex items-center justify-center flex-shrink-0">
-                        <Clock className="h-[18px] w-[18px] text-indigo-500" />
+                      <div className="w-9 h-9 rounded-xl bg-progress/12 flex items-center justify-center flex-shrink-0">
+                        <Clock className="h-[18px] w-[18px] text-progress" />
                       </div>
                       <div>
-                        <div className="text-[15px] font-black tabular-nums leading-none">
+                        <div className="text-base font-black tabular-nums leading-none">
                           {hero.weekMinutes}
                           <span className="text-[11px] font-bold text-muted-foreground/50 ml-0.5">分钟</span>
                         </div>
@@ -447,11 +447,11 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
 
                     {/* 正在阅读 */}
                     <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-emerald-500/12 flex items-center justify-center flex-shrink-0">
-                        <BookMarked className="h-[18px] w-[18px] text-emerald-600 dark:text-emerald-400" />
+                      <div className="w-9 h-9 rounded-xl bg-success/12 flex items-center justify-center flex-shrink-0">
+                        <BookMarked className="h-[18px] w-[18px] text-success" />
                       </div>
                       <div>
-                        <div className="text-[15px] font-black tabular-nums leading-none">
+                        <div className="text-base font-black tabular-nums leading-none">
                           {completionStats.reading}
                           <span className="text-[11px] font-bold text-muted-foreground/50 ml-0.5">本</span>
                         </div>
@@ -463,19 +463,19 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                     <div className="ml-auto flex items-center gap-3">
                       <div className="relative w-12 h-12 flex-shrink-0">
                         <svg className="w-full h-full -rotate-90" viewBox="0 0 48 48">
-                          <circle cx="24" cy="24" r="20" fill="none" stroke="currentColor" strokeWidth="5" className="text-amber-500/20" />
+                          <circle cx="24" cy="24" r="20" fill="none" stroke="currentColor" strokeWidth="5" className="text-warning/20" />
                           <circle
                             cx="24" cy="24" r="20"
                             fill="none"
                             stroke="currentColor"
                             strokeWidth="5"
                             strokeLinecap="round"
-                            className="text-amber-500"
+                            className="text-warning"
                             strokeDasharray={`${2 * Math.PI * 20}`}
                             strokeDashoffset={`${2 * Math.PI * 20 * (1 - hero.todayGoalPct / 100)}`}
                           />
                         </svg>
-                        <div className="absolute inset-0 flex items-center justify-center text-[11px] font-black tabular-nums text-amber-600 dark:text-amber-400">
+                        <div className="absolute inset-0 flex items-center justify-center text-[11px] font-black tabular-nums text-warning">
                           {hero.todayGoalPct}%
                         </div>
                       </div>
@@ -509,7 +509,7 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
             <div className="space-y-3">
               <div className="flex items-center gap-3 flex-wrap">
                 {/* 分组方式：核心组织维度，占最左 */}
-                <div className="inline-flex bg-muted rounded-[10px] p-[3px] gap-0.5">
+                <div className="inline-flex bg-muted rounded-lg p-[3px] gap-0.5">
                   {([
                     { value: 'grouped', label: '按主题分组', icon: Sparkles },
                     { value: 'flat',    label: '不分组',     icon: LayoutGrid },
@@ -532,7 +532,7 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
 
                 {/* 排序 + 计数（紧随开关；计数 = 筛选后可见数）*/}
                 <Popover>
-                  <PopoverTrigger className="flex items-center gap-1.5 px-2.5 py-1.5 text-[13px] font-bold rounded-[9px] transition-colors text-muted-foreground hover:text-foreground">
+                  <PopoverTrigger className="flex items-center gap-1.5 px-2.5 py-1.5 text-[13px] font-bold rounded-lg transition-colors text-muted-foreground hover:text-foreground">
                     <ArrowUpDown className="h-3.5 w-3.5" />
                     {SORT_OPTIONS.find(o => o.value === sortBy)?.label ?? '排序'}
                   </PopoverTrigger>
@@ -554,13 +554,13 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                     ))}
                   </PopoverContent>
                 </Popover>
-                <span className="text-[12px] text-muted-foreground/50 tabular-nums">· {filtered.length} 条</span>
+                <span className="text-xs text-muted-foreground/50 tabular-nums">· {filtered.length} 条</span>
 
                 <div className="ml-auto flex items-center gap-3">
                   {/* 状态：下拉，回显当前值，非「全部」时高亮（BEV-185）*/}
                   <Popover>
                     <PopoverTrigger className={cn(
-                      'flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] border transition-colors',
+                      'flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-lg border transition-colors',
                       statusFilter !== 'all'
                         ? 'border-primary/30 bg-muted/50 text-foreground'
                         : 'border-border text-muted-foreground hover:text-foreground'
@@ -591,7 +591,7 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                   {/* 类型：描边下拉 */}
                   <Popover>
                     <PopoverTrigger className={cn(
-                      'flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] border transition-colors',
+                      'flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-lg border transition-colors',
                       formatFilter.size > 0
                         ? 'border-primary/30 bg-muted/50 text-foreground'
                         : 'border-border text-muted-foreground hover:text-foreground'
@@ -607,7 +607,7 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                           className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-[13px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                         >
                           <div className={cn(
-                            'w-4 h-4 rounded-[4px] border flex items-center justify-center flex-shrink-0',
+                            'w-4 h-4 rounded-sm border flex items-center justify-center flex-shrink-0',
                             formatFilter.has(opt.value) ? 'bg-primary border-primary' : 'border-border'
                           )}>
                             {formatFilter.has(opt.value) && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
@@ -622,7 +622,7 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                   {groupMode === 'grouped' && (
                     <button
                       onClick={() => setCreatingTopic(true)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-[9px] border border-border text-muted-foreground hover:text-foreground transition-colors"
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold rounded-lg border border-border text-muted-foreground hover:text-foreground transition-colors"
                     >
                       <Plus className="h-3.5 w-3.5" /> 新建主题
                     </button>
@@ -651,7 +651,7 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
                   ))}
                   <button
                     onClick={clearAllFilters}
-                    className="text-[12px] font-medium text-muted-foreground hover:text-destructive transition-colors px-1.5"
+                    className="text-xs font-medium text-muted-foreground hover:text-destructive transition-colors px-1.5"
                   >
                     清除全部
                   </button>

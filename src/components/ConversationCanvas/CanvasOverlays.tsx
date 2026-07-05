@@ -156,7 +156,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
           让「合并」从静默变可见；结束（含失败）由 endDedup 计数归零后自动消失。 */}
       {dedupRunning > 0 && (
         <div className="pointer-events-none absolute left-1/2 top-14 z-20 -translate-x-1/2">
-          <div className="flex items-center gap-2 rounded-full border border-[var(--canvas-node-bd)] bg-background/90 px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--canvas-accent-title)] shadow-sm backdrop-blur">
+          <div className="flex items-center gap-2 rounded-full border border-[var(--canvas-node-bd)] bg-background/90 px-3.5 py-1.5 text-[13px] font-medium text-[var(--canvas-accent-title)] shadow-sm backdrop-blur">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--canvas-accent)]" />
             正在识别重复…
           </div>
@@ -167,12 +167,12 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
       {curate && (
         <>
           <div className="absolute left-1/2 -translate-x-1/2 top-3 z-20 rounded-full bg-background/90 backdrop-blur border border-border px-4 py-1.5 shadow-sm">
-            <span className="text-[12.5px] text-foreground/80">
+            <span className="text-[13px] text-foreground/80">
               从《{curate.bookTitle}》<b className="text-foreground">拖拽框选</b>要加入研究的节点 / 簇 · 中键或右键拖拽平移
             </span>
           </div>
           <div className="absolute left-1/2 -translate-x-1/2 bottom-4 z-20 flex items-center gap-2 rounded-2xl bg-background/95 backdrop-blur border border-border px-3 py-2 shadow-lg">
-            <span className="text-[12px] text-muted-foreground tabular-nums px-1">
+            <span className="text-xs text-muted-foreground tabular-nums px-1">
               已选 {curateCount} 项
             </span>
             <Button variant="ghost" size="sm" className="h-8 rounded-lg" onClick={curate.onCancel}>

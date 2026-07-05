@@ -119,7 +119,7 @@ export function MessageBubble({
                 // 配浅底+细描边+横向滚动，与浅色「静默文档流」面板一致（模型常用代码块画 ASCII 图）。
                 // [&_code] 清掉嵌套 code 的底色/内边距，避免与上面 code 覆盖叠成双重底。
                 pre: ({ children }) => (
-                  <pre className="not-prose my-2 overflow-x-auto rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-[11.5px] leading-relaxed text-foreground/85 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
+                  <pre className="not-prose my-2 overflow-x-auto rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-[11px] leading-relaxed text-foreground/85 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
                     {children}
                   </pre>
                 ),
@@ -152,7 +152,7 @@ export function MessageBubble({
                 table: ({ children }) => (
                   <div className="not-prose my-2 overflow-hidden rounded-lg border border-border/70">
                     <div className="overflow-x-auto">
-                      <table className="w-full border-collapse text-[12.5px]">{children}</table>
+                      <table className="w-full border-collapse text-[13px]">{children}</table>
                     </div>
                   </div>
                 ),
@@ -183,7 +183,7 @@ export function MessageBubble({
         <div className="flex justify-end mt-0.5 min-h-[18px]">
           {landing ? (
             // BEV-174：提炼落地中——直接在状态行给实时进度（主题先出、概念逐个冒出），不再先出缩略草图
-            <span className="inline-flex items-center gap-1.5 text-[12px] text-primary min-w-0 max-w-full">
+            <span className="inline-flex items-center gap-1.5 text-xs text-primary min-w-0 max-w-full">
               <Sparkles className="h-3 w-3 animate-pulse shrink-0" />
               <span className="truncate">
                 {landingProgress?.title ? `正在提炼 · ${landingProgress.title}` : '正在提炼…'}
@@ -192,7 +192,7 @@ export function MessageBubble({
             </span>
           ) : extracted ? (
             <span className="inline-flex items-center gap-2.5">
-              <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground/60">
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground/60">
                 <Sparkles className="h-3 w-3" />
                 已提炼到画布
               </span>
@@ -203,7 +203,7 @@ export function MessageBubble({
                   onClick={onUndo}
                   disabled={busy}
                   title="撤销此次提炼，从画布移除本次新增"
-                  className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-destructive transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-destructive transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                 >
                   <Undo2 className="h-3 w-3" />
                   撤销此次
@@ -214,7 +214,7 @@ export function MessageBubble({
                 onClick={() => onExtract(message)}
                 disabled={busy}
                 title={busy ? '请等当前提炼完成' : '重新提炼，覆盖画布上已提取的内容'}
-                className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-30 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-30 disabled:cursor-not-allowed"
               >
                 <RotateCcw className="h-3 w-3" />
                 重新提炼
@@ -227,7 +227,7 @@ export function MessageBubble({
               disabled={busy}
               title={busy ? '请等当前提炼完成' : undefined}
               className={cn(
-                'inline-flex items-center gap-1 text-[12px] transition-opacity opacity-0 group-hover:opacity-100',
+                'inline-flex items-center gap-1 text-xs transition-opacity opacity-0 group-hover:opacity-100',
                 'disabled:opacity-30 disabled:cursor-not-allowed',
                 anchor ? 'text-anchor hover:brightness-110' : 'text-muted-foreground hover:text-foreground',
               )}

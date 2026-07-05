@@ -88,7 +88,7 @@ export function OutlineSidebar() {
       )}
 
       {empty ? (
-        <div className="px-3 py-10 text-center text-[12px] leading-relaxed text-muted-foreground/70">
+        <div className="px-3 py-10 text-center text-xs leading-relaxed text-muted-foreground/70">
           还没有内容。<br />在画布里提炼一些卡片，<br />大纲会自动浮现。
         </div>
       ) : (
@@ -96,7 +96,7 @@ export function OutlineSidebar() {
           <div key={ch.id} className="mb-3">
             <div className="flex items-center gap-1.5 px-1 py-0.5 text-[13.5px] font-bold text-foreground">
               {ch.id === UNASSIGNED
-                ? <><AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" />{ch.title}</>
+                ? <><AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" />{ch.title}</>
                 : <>{chapterNo(i)}、{ch.title}</>}
             </div>
             <div className="mt-0.5">

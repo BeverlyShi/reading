@@ -95,7 +95,7 @@ function ResultBody({
             </p>
           )}
           {result.truncated && (
-            <p className="text-[11px] leading-snug text-amber-600 dark:text-amber-500">
+            <p className="text-[11px] leading-snug text-warning">
               内容较长，仅翻译了前面部分；如需完整译文，请缩短选择后重试
             </p>
           )}

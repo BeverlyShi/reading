@@ -29,7 +29,7 @@ export function defaultSection(type: Section['type']): Section {
 }
 
 const ADD_ROW_CLS =
-  'nodrag mt-1 rounded-[5px] px-1.5 py-0.5 text-[11px] text-[var(--canvas-accent-title)] hover:bg-[var(--canvas-accent-tint)]';
+  'nodrag mt-1 rounded-sm px-1.5 py-0.5 text-[11px] text-[var(--canvas-accent-title)] hover:bg-[var(--canvas-accent-tint)]';
 
 // ── 各类型积木的内容编辑器 ────────────────────────────────────────────────
 function SectionBodyEditor({ section, onChange }: { section: Section; onChange: (s: Section) => void }) {
@@ -137,7 +137,7 @@ export function SectionEditor({ section, onChange, onRemove }: { section: Sectio
         <EditableText
           value={section.title} placeholder="小标题（可选）" singleLine
           onCommit={title => onChange({ ...section, title })}
-          className="max-w-[150px] text-[12.5px] font-semibold text-[var(--canvas-title)]"
+          className="max-w-[150px] text-[13px] font-semibold text-[var(--canvas-title)]"
         />
         <span className="ml-auto inline-flex flex-none items-center gap-1 rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--canvas-chip-tx)]">
           <Icon className="h-2.5 w-2.5 text-[var(--canvas-accent)]" /> {tag}
@@ -210,7 +210,7 @@ export function SectionBlock({ section }: { section: Section }) {
   return (
     <div className="py-3 text-xs first:pt-1">
       <div className="mb-2 flex items-center gap-2">
-        {section.title && <span className="text-[12.5px] font-semibold text-[var(--canvas-title)]">{section.title}</span>}
+        {section.title && <span className="text-[13px] font-semibold text-[var(--canvas-title)]">{section.title}</span>}
         <span className="ml-auto inline-flex items-center gap-1 rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--canvas-chip-tx)]">
           <Icon className="h-2.5 w-2.5 text-[var(--canvas-accent)]" /> {tag}
         </span>

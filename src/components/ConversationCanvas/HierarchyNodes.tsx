@@ -64,16 +64,16 @@ function ClusterTitleNodeInner({ data }: NodeProps<ClusterTitleRFNode>) {
     >
       <Chevron collapsed={data.collapsed} className="text-[var(--canvas-sum)]" />
       <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: data.color }} />
-      <span title={data.label} className="line-clamp-2 flex-1 text-[12.5px] font-semibold leading-snug text-[var(--canvas-title)]">{data.label || '未命名主题'}</span>
+      <span title={data.label} className="line-clamp-2 flex-1 text-[13px] font-semibold leading-snug text-[var(--canvas-title)]">{data.label || '未命名主题'}</span>
       {placing ? (
         // 识别中：转圈 + 「识别中」角标，取代节点数。判定结束（落地/出错）由上层移除 isPlacing。
-        <span className="flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[9.5px] font-bold text-[var(--canvas-accent)]" style={{ background: 'color-mix(in srgb, var(--canvas-accent) 12%, transparent)' }}>
+        <span className="flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-[var(--canvas-accent)]" style={{ background: 'color-mix(in srgb, var(--canvas-accent) 12%, transparent)' }}>
           <Loader2 className="h-2.5 w-2.5 animate-spin" />
           识别中
         </span>
       ) : data.collapsed && (
         <span
-          className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-bold"
+          className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold"
           style={{ background: `color-mix(in srgb, ${data.color} 12%, transparent)`, color: data.color }}
         >
           {data.nodeCount} 节点

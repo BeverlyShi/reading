@@ -448,7 +448,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       )}
       {/* BEV-260 钻入式聚焦：面包屑（概览 / 祖先… / 当前簇），逐级返回 */}
       {inFocus && focusClusterId && (
-        <div className="nodrag nopan absolute left-3 top-3 z-20 flex max-w-[80%] flex-wrap items-center gap-1.5 rounded-lg border border-border bg-background/95 px-2.5 py-1.5 text-[12px] shadow-sm backdrop-blur">
+        <div className="nodrag nopan absolute left-3 top-3 z-20 flex max-w-[80%] flex-wrap items-center gap-1.5 rounded-lg border border-border bg-background/95 px-2.5 py-1.5 text-xs shadow-sm backdrop-blur">
           <button type="button" onClick={() => setFocusClusterId(null)} className="font-medium text-[var(--canvas-accent)] hover:underline">概览</button>
           {(() => {
             const chain: string[] = [];
@@ -474,8 +474,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           max-w 留出居中工具栏的位置，长标题截断、不与工具栏相撞。 */}
       {islandMode && !inFocus && (
         <div className="nodrag nopan absolute left-3 top-3 z-20 flex max-w-[calc(50%-13rem)] items-center gap-2 rounded-lg border border-border bg-background/95 px-3 py-1.5 shadow-sm backdrop-blur">
-          <span className="shrink-0 text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">主题 · 研究</span>
-          <span title={scopeTitle} className="min-w-0 truncate text-[14px] font-bold text-foreground">{scopeTitle || '未命名主题'}</span>
+          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">主题 · 研究</span>
+          <span title={scopeTitle} className="min-w-0 truncate text-sm font-bold text-foreground">{scopeTitle || '未命名主题'}</span>
         </div>
       )}
       <ReactFlow

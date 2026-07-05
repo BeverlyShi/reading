@@ -55,7 +55,7 @@ function TreeRow({
     <div>
       <div
         className={
-          'group flex cursor-pointer items-center gap-1 rounded-lg py-1.5 pr-2 text-[12.5px] leading-tight transition-colors ' +
+          'group flex cursor-pointer items-center gap-1 rounded-lg py-1.5 pr-2 text-[13px] leading-tight transition-colors ' +
           (isCurrent
             ? 'bg-[var(--canvas-accent-soft)] font-bold text-[var(--canvas-accent-title)]'
             : 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-th)]')
@@ -73,7 +73,7 @@ function TreeRow({
         </button>
         <span className={'h-[6px] w-[6px] flex-none rounded-full ' + (isCurrent ? 'bg-[var(--canvas-accent)]' : 'bg-[var(--canvas-rule)]')} />
         <span className="min-w-0 flex-1 truncate">{cluster?.title || '未命名'}</span>
-        <span className={'flex-none rounded px-1.5 py-px text-[9px] font-bold ' + (isCurrent ? 'bg-[var(--canvas-node)] text-[var(--canvas-accent-title)]' : 'bg-[var(--canvas-th)] text-[var(--canvas-sum)]')}>
+        <span className={'flex-none rounded px-1.5 py-px text-[10px] font-bold ' + (isCurrent ? 'bg-[var(--canvas-node)] text-[var(--canvas-accent-title)]' : 'bg-[var(--canvas-th)] text-[var(--canvas-sum)]')}>
           {hasKids ? `簇·${cnt}` : kind}
         </span>
       </div>
@@ -161,7 +161,7 @@ export function SubtopicDetailPanel({
       <div className="flex flex-none items-center gap-3 border-b border-[var(--canvas-rule)] bg-[var(--canvas-node)] px-5 py-2.5">
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--canvas-rule)] px-3 py-1.5 text-[12.5px] font-bold text-[var(--canvas-accent)] transition-colors hover:bg-[var(--canvas-accent-soft)] hover:border-[var(--canvas-accent)]"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--canvas-rule)] px-3 py-1.5 text-[13px] font-bold text-[var(--canvas-accent)] transition-colors hover:bg-[var(--canvas-accent-soft)] hover:border-[var(--canvas-accent)]"
           onClick={onClose}
         >
           ← 返回画布
@@ -212,7 +212,7 @@ export function SubtopicDetailPanel({
               ? <ConclusionCardContent data={readerData} />
               : cardNodes && cardNodes.length > 0
                 ? cardNodes.map(n => <CanvasNodeReadContent key={n.id} label={n.label} detail={n.detail} />)
-                : <div className="rounded-[16px] border border-dashed border-[var(--canvas-rule)] p-10 text-center text-[13px] text-[var(--canvas-sum)]">
+                : <div className="rounded-2xl border border-dashed border-[var(--canvas-rule)] p-10 text-center text-[13px] text-[var(--canvas-sum)]">
                     这个子话题还没有结论卡内容。
                   </div>}
           </div>

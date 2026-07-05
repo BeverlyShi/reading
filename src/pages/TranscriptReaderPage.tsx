@@ -282,8 +282,8 @@ export function TranscriptReaderPage({
             <ChevronLeft className="h-4 w-4" />
           </button>
         )}
-        <FileVideo className="h-4 w-4 shrink-0 text-teal-500" />
-        <span className="flex-1 truncate text-[14px] font-[650]">{book?.title ?? '转写'}</span>
+        <FileVideo className="h-4 w-4 shrink-0 text-type-video" />
+        <span className="flex-1 truncate text-sm font-semibold">{book?.title ?? '转写'}</span>
         {/* 右上「✕ 关闭」：嵌入态=收起整条侧边栏（画布全宽）；非嵌入=返回 */}
         <button
           onClick={embedded ? (onCloseSidebar ?? onClose) : onClose}
@@ -297,7 +297,7 @@ export function TranscriptReaderPage({
       {/* 播放器 */}
       <div className="border-b border-border/50 bg-black/[0.02] p-3 dark:bg-white/[0.02]">
         {mediaError || !mediaUrl ? (
-          <div className="flex items-center gap-2 rounded-lg bg-amber-500/10 px-3 py-2.5 text-[12.5px] text-amber-700 dark:text-amber-400">
+          <div className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2.5 text-[13px] text-warning">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             源文件不可用（可能已被移动或删除）——文本仍可阅读，但无法播放。
           </div>
@@ -340,13 +340,13 @@ export function TranscriptReaderPage({
                 className={
                   'group relative mb-2.5 cursor-pointer rounded-xl px-3.5 py-3 transition-colors ' +
                   (i === curIdx
-                    ? 'bg-[#fff3cf] shadow-[inset_0_0_0_1px_#ffd97a] dark:bg-amber-400/10 dark:shadow-[inset_0_0_0_1px_rgba(251,191,36,0.4)]'
+                    ? 'bg-warning/10 shadow-[inset_0_0_0_1px_var(--warning)] dark:bg-warning/10 dark:shadow-[inset_0_0_0_1px_var(--warning)/40]'
                     : 'hover:bg-muted/50')
                 }
               >
                 {/* BEV-250：说话人切换处显示说话人标签（diarization；无说话人信息时不展示） */}
                 {b.speakerId != null && (i === 0 || blocks[i - 1].speakerId !== b.speakerId) && (
-                  <div className="mb-1 text-[11px] font-semibold text-teal-600 dark:text-teal-400">
+                  <div className="mb-1 text-[11px] font-semibold text-progress">
                     {speakerLabel(b.speakerId)}
                   </div>
                 )}
@@ -355,8 +355,8 @@ export function TranscriptReaderPage({
                   className={
                     'mb-1.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums transition-colors ' +
                     (i === curIdx
-                      ? 'bg-white text-[#9a6a12] dark:bg-amber-400/20 dark:text-amber-300'
-                      : 'bg-muted text-muted-foreground group-hover:bg-teal-500/15 group-hover:text-teal-600')
+                      ? 'bg-white text-warning dark:bg-warning/20 dark:text-warning'
+                      : 'bg-muted text-muted-foreground group-hover:bg-progress/15 group-hover:text-progress')
                   }
                   title="跳到这一刻"
                 >
@@ -367,7 +367,7 @@ export function TranscriptReaderPage({
                   <button
                     onClick={e => { e.stopPropagation(); onExtractBlock(b); }}
                     title="提炼到画布"
-                    className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-background/80 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground opacity-0 shadow-sm transition-opacity hover:text-teal-600 group-hover:opacity-100"
+                    className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-background/80 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground opacity-0 shadow-sm transition-opacity hover:text-progress group-hover:opacity-100"
                   >
                     <Sparkles className="h-3 w-3" />
                     提炼

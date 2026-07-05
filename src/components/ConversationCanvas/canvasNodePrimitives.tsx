@@ -146,7 +146,7 @@ export function EditableText({
       <div
         onDoubleClick={enterEdit}
         title="双击编辑"
-        className={'whitespace-pre-wrap break-words rounded-[5px] px-1 -mx-1 ' + (idleClamp ? 'line-clamp-3 ' : '') + className}
+        className={'whitespace-pre-wrap break-words rounded-sm px-1 -mx-1 ' + (idleClamp ? 'line-clamp-3 ' : '') + className}
       >
         {value || <span className="text-[var(--canvas-sum)]">{placeholder}</span>}
       </div>
@@ -157,7 +157,7 @@ export function EditableText({
       ref={ref}
       contentEditable
       suppressContentEditableWarning
-      className={'nodrag cursor-text whitespace-pre-wrap break-words rounded-[5px] px-1 -mx-1 outline-none bg-[var(--canvas-accent-soft)] ring-1 ring-[var(--canvas-accent)] ' + className}
+      className={'nodrag cursor-text whitespace-pre-wrap break-words rounded-sm px-1 -mx-1 outline-none bg-[var(--canvas-accent-soft)] ring-1 ring-[var(--canvas-accent)] ' + className}
       onPointerDown={e => e.stopPropagation()}
       onKeyDown={e => {
         if (singleLine && e.key === 'Enter') { e.preventDefault(); commit(); }

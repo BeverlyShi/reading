@@ -42,7 +42,7 @@ function NavItem({
   return (
     <div className="relative w-full flex justify-center py-0.5">
       {active && (
-        <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-6 rounded-r-full bg-amber-500" />
+        <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-6 rounded-r-full bg-brand" />
       )}
       <button
         onClick={onClick}
