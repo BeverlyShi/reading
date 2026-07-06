@@ -387,14 +387,14 @@ describe('ConclusionCardNode / 编辑模式（BEV-294 PR6）', () => {
 
 // ── BEV-295：子簇胶囊 + 「子话题」徽章 ────────────────────────────────────────
 describe('ConclusionCardNode / 子簇（BEV-295）', () => {
-  it('胶囊态：只出徽章 + 主题，点击回传 clusterId（逐层下钻）；不渲染结论与正文', () => {
+  it('胶囊态：只出主题（方案A 去「子话题」徽章），点击回传 clusterId（逐层下钻）；不渲染结论与正文', () => {
     const onToggle = vi.fn();
     render(<ConclusionCardNodeComp data={data({
       capsule: true, isChild: true, parentTitle: '间隔重复', title: '最佳间隔',
       expanded: false, onToggleExpand: onToggle,
       items: [{ id: 'n1', label: '要点A', slot: 'point' }],
     })} />);
-    expect(screen.getByText('子话题')).toBeTruthy();
+    expect(screen.queryByText('子话题')).toBeNull(); // 方案A：胶囊不再出「子话题」徽章
     expect(screen.getByText('最佳间隔')).toBeTruthy();
     expect(screen.queryByText('一句话结论')).toBeNull();
     expect(screen.queryByText('要点A')).toBeNull();

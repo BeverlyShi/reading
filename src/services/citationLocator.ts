@@ -165,6 +165,9 @@ export async function resolveCitations(
       text: mk.quote || cand.text.slice(0, 80),
       jumpCfi,
       highlightCfis,
+      // 二期跨书：把出处书带进引用，供点击时跳回【正确】的书（单书场景 cand.bookId 为 undefined，无副作用）
+      bookId: cand.bookId,
+      bookTitle: cand.bookTitle,
     });
   }
   return result;

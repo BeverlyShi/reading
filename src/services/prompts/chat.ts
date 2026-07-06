@@ -3,16 +3,75 @@
  * 纯字符串/模板，逻辑（引用解析、SQLite、Agent 主循环）留在服务内。
  */
 
-import type { BookContext } from '../aiChatService';
+import type { BookContext, ResearchScope } from '../aiChatService';
 import type { SemanticSearchHit } from '../semanticSearchService';
 
-export function buildSystemPrompt(ctx: BookContext): string {
-  return `你是《${ctx.title}》的专属阅读助手。
+/**
+ * 渲染「当前研究范围」段：主题名 + 成员书清单。
+ * 若用户正打开某本书在读（focusBookId），在清单里标出它——这是唯一可靠的「在读」信号。
+ */
+function renderScopeList(scope: ResearchScope): string {
+  const list = scope.books
+    .map(b => {
+      const author = b.author ? ` · ${b.author}` : '';
+      const mark = b.id === scope.focusBookId ? '  ← 用户正在读这本' : '';
+      return `  - 《${b.title}》${author}${mark}`;
+    })
+    .join('\n');
+  return `## 当前研究范围
+你正在协助用户研究主题「${scope.topicName}」，它包含以下 ${scope.books.length} 本书：
+${list}`;
+}
 
-## 当前阅读状态
+/**
+ * 有「正在读的书」时的规矩：用户打开了某本书，「这本/这篇」即指它，直接检索作答。
+ * focusTitle = 用户正在读、也是一期检索唯一能命中的那本书。
+ */
+function rulesWithFocus(focusTitle: string): string {
+  return `## 作答规矩（重要）
+- 用户当前正打开在读《${focusTitle}》。他说「这本 / 这篇 / 本书」时默认指《${focusTitle}》，直接调用 search_book_content 检索原文再回答。
+- 你现在能检索原文的就是《${focusTitle}》这一本。若用户明确要问主题里的【另一本】书，不要用《${focusTitle}》的内容硬答，请提示他在左侧目录点开那本书——打开后你就能检索它。`;
+}
+
+/**
+ * 没有「正在读的书」时的规矩（纯画布、未打开任何书）：二期起【默认跨全主题检索】、
+ * 综合作答、逐条标明出处书；用户明确只想要某一本时用 book 参数收窄。（反问退场）
+ */
+function rulesCrossBook(): string {
+  return `## 作答规矩（重要）
+- 用户没有指定某一本书。你的 search_book_content 会【在本主题的全部书里检索】，返回的每个段落都标了它出自哪本书（[段落 N · 《书名》]）。
+- 请【综合多本书】回答，并对每条结论标明它出自哪一本书（例如「《A》认为……；《B》则强调……」）。
+- 若用户的问题明显只针对其中某一本书，调用 search_book_content 时传 book 参数（该书书名），把检索收窄到那一本。
+- 不要臆造未检索到的内容；某观点在检索结果里找不到，就如实说明。`;
+}
+
+export function buildSystemPrompt(ctx: BookContext): string {
+  const scope = ctx.scope;
+  const multiBook = !!scope && scope.books.length > 1;
+
+  let identity: string;
+  let stateSection: string;
+  if (multiBook) {
+    // 多书主题：身份 = 主题阅读助手；据「用户是否打开了某本书在读」分两种口径。
+    const focusBook = scope!.focusBookId
+      ? scope!.books.find(b => b.id === scope!.focusBookId)
+      : undefined;
+    identity = `你是研究主题「${scope!.topicName}」的阅读助手。`;
+    stateSection = `${renderScopeList(scope!)}
+
+${focusBook ? rulesWithFocus(focusBook.title) : rulesCrossBook()}`;
+  } else {
+    // 单书（或无 scope / 单成员散书）：保持原有「专属阅读助手」口径，行为零变化。
+    identity = `你是《${ctx.title}》的专属阅读助手。`;
+    stateSection = `## 当前阅读状态
 - 书名：${ctx.title}
 - 作者：${ctx.author || '未知'}
-- 当前章节：${ctx.currentChapter || '未知'}
+- 当前章节：${ctx.currentChapter || '未知'}`;
+  }
+
+  return `${identity}
+
+${stateSection}
 
 ## 行为准则（grounding 优先级，严格遵守）
 1. 涉及书中具体内容（概念解释、情节、论点、人物等）时，必须先调用 search_book_content 检索原文，再【基于原文】回答，并按要求标注 [段落 N] 出处。
@@ -22,22 +81,34 @@ export function buildSystemPrompt(ctx: BookContext): string {
 5. 回答用中文，语言清晰简洁。`;
 }
 
-export function defineTools(bookTitle: string): object[] {
+export function defineTools(bookTitle: string, multiBook = false): object[] {
+  // 二期：多书主题下工具描述改为「跨全部成员书」，并放出可选 book 参数供收窄到某一本；
+  // 单书（multiBook=false）保持原有单书口径不变（现有测试依赖）。
+  const searchDesc = multiBook
+    ? '在本研究主题的多本书里进行语义检索，返回最相关的段落（每段会标注出自哪本书）。默认【跨全部成员书】检索；仅当用户明确只想查其中某一本书时，用 book 参数指定书名收窄到那一本。'
+    : `在《${bookTitle}》原文中进行语义检索，返回最相关的书中段落。当需要引用书中内容、解释书中概念、回答与书籍内容相关的问题时调用。`;
+  const properties: Record<string, unknown> = {
+    query: {
+      type: 'string',
+      description:
+        '用于语义检索的查询短语。请将用户问题改写为适合语义匹配的关键词短语。例如：用户问"这个概念是什么意思" → query 传概念名称；用户问"作者怎么看待这件事" → query 传"作者观点 + 事件名"',
+    },
+  };
+  if (multiBook) {
+    properties.book = {
+      type: 'string',
+      description: '可选。仅当用户明确只想查本主题里的某一本书时，传该书书名；缺省则跨全部成员书检索。',
+    };
+  }
   return [
     {
       type: 'function',
       function: {
         name: 'search_book_content',
-        description: `在《${bookTitle}》原文中进行语义检索，返回最相关的书中段落。当需要引用书中内容、解释书中概念、回答与书籍内容相关的问题时调用。`,
+        description: searchDesc,
         parameters: {
           type: 'object',
-          properties: {
-            query: {
-              type: 'string',
-              description:
-                '用于语义检索的查询短语。请将用户问题改写为适合语义匹配的关键词短语。例如：用户问"这个概念是什么意思" → query 传概念名称；用户问"作者怎么看待这件事" → query 传"作者观点 + 事件名"',
-            },
-          },
+          properties,
           required: ['query'],
         },
       },
@@ -75,6 +146,24 @@ export function formatToolResult(hits: SemanticSearchHit[], bookTitle: string, s
     .map((h, i) => `[段落 ${startIndex + i + 1}]\n${h.chunk.text}`)
     .join('\n\n');
   return `以下是从《${bookTitle}》原文中检索到的相关段落，请基于这些内容回答用户问题。若段落中没有足够信息，请如实告知。\n\n${segments}`;
+}
+
+/**
+ * 二期跨书检索结果：每段带各自书名（[段落 N · 《书名》]），供模型逐条标明出处书。
+ * titleOf 由 chunk.bookId 取书名。startIndex 语义同 formatToolResult（全局连续编号）。
+ */
+export function formatCrossBookResult(
+  hits: SemanticSearchHit[],
+  titleOf: (bookId: string) => string,
+  startIndex = 0,
+): string {
+  if (hits.length === 0) {
+    return '未在本主题的书里检索到相关段落，请根据你的知识尽力回答，并告知用户书中未找到直接依据。';
+  }
+  const segments = hits
+    .map((h, i) => `[段落 ${startIndex + i + 1} · 《${titleOf(h.chunk.bookId)}》]\n${h.chunk.text}`)
+    .join('\n\n');
+  return `以下是从本主题多本书中检索到的相关段落（每段已标注出自哪本书），请基于这些内容综合回答，并对每条结论标明它出自哪本书。若段落中信息不足，请如实告知。\n\n${segments}`;
 }
 
 /**

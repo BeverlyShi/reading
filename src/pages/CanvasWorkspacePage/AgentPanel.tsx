@@ -13,7 +13,7 @@ import { ResizeHandle } from '@/components/ResizeHandle';
 import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
 import { savePanelWidthByKey } from '@/services/bookService';
 import type { CanvasScope } from '@/services/canvasService';
-import type { Citation } from '@/services/aiChatService';
+import type { Citation, ResearchScope } from '@/services/aiChatService';
 import type { Book } from '@/types/book';
 
 interface AgentPanelProps {
@@ -26,6 +26,8 @@ interface AgentPanelProps {
   /** 对话锚点书；无成员书时 undefined → 渲导入引导态 */
   chatBook: Book | undefined;
   canvasScope: CanvasScope;
+  /** 研究范围（喂 Agent 情境感知；单书镜头 undefined） */
+  researchScope: ResearchScope | undefined;
   onResize: (w: number) => void;
   onReset: (w: number) => void;
   onActiveChange: (resizing: boolean) => void;
@@ -35,7 +37,7 @@ interface AgentPanelProps {
 
 export function AgentPanel({
   agentOpen, agentWidth, agentWidthKey, agentDefault, clampAgentWidth,
-  resizing, chatBook, canvasScope, onResize, onReset, onActiveChange,
+  resizing, chatBook, canvasScope, researchScope, onResize, onReset, onActiveChange,
   onJumpToCitation, onImport,
 }: AgentPanelProps) {
   const agentWidthRef = useRef(agentWidth);
@@ -71,7 +73,7 @@ export function AgentPanel({
       >
         <div style={{ width: clampAgentWidth(agentWidth) }} className="h-full flex flex-col">
           {chatBook ? (
-            <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={canvasScope} onJumpToCitation={onJumpToCitation} />
+            <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={canvasScope} researchScope={researchScope} onJumpToCitation={onJumpToCitation} />
           ) : (
             // BEV-240：无成员书时的「有 agent 在等你」引导态——第一人称 + 一个明确动作（去导入）。
             <div className="flex-1 flex flex-col items-center justify-center px-7 text-center gap-4">

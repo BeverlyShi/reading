@@ -1,7 +1,7 @@
 import { Sparkles, ChevronDown, Trash2, AlertTriangle, Wand2, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import type { Citation } from '@/services/aiChatService';
+import type { Citation, ResearchScope } from '@/services/aiChatService';
 import type { CanvasScope } from '@/services/canvasService';
 import type { Book } from '@/types/book';
 import { ChatInput } from './ChatInput';
@@ -18,11 +18,13 @@ interface ChatPanelProps {
    * 不再把全局画布劫持回 book 镜头。缺省 = book 镜头（现有 ReaderPage 行为不变）。
    */
   canvasScope?: CanvasScope;
+  /** 研究范围（多书主题情境）：喂给对话 Agent 做情境感知；缺省 = 单书旧行为 */
+  researchScope?: ResearchScope;
   /** BEV-155：点击回答里的原文引用角标 / 来源列表项 → 跳转并高亮对应原文片段 */
   onJumpToCitation?: (citation: Citation) => void;
 }
 
-export function ChatPanel({ initialContext, book, currentChapter, canvasScope, onJumpToCitation }: ChatPanelProps) {
+export function ChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope, onJumpToCitation }: ChatPanelProps) {
   const {
     messages, hasMessages, awaitingFirstToken, isLoading, isSearching,
     anchorByMessageRef, followAnchor, setFollowAnchor,
@@ -33,7 +35,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, o
     summarizing, handleSummarize, suggestSummary, setSuggestSummary,
     pendingReextract, setPendingReextract, handleConfirmReextract,
     showClearConfirm, setShowClearConfirm, handleClearConversation,
-  } = useChatPanel({ initialContext, book, currentChapter, canvasScope });
+  } = useChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope });
 
   return (
     <div className="flex flex-col flex-1 min-h-0">

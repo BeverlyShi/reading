@@ -76,6 +76,64 @@ export async function searchSimilarChunks(
   }
 }
 
+/**
+ * 跨书语义检索（二期）：query 只向量化【一次】，对多本书并行 top-k，合并后按 score 降序。
+ * 每条命中的 chunk.bookId 即出处。任一失败静默降级（同 searchSimilarChunks，不抛错）；
+ * 单本检索失败不拖累其他书。复用 Rust 单书命令（每本各调一次、共享同一 queryEmbedding），不改 Rust。
+ *
+ * @param bookIds   要检索的书 id 列表（本主题成员书）
+ * @param queryText 查询文本
+ * @param kPerBook  每本书取的段数（成本预算）
+ */
+export async function searchAcrossBooks(
+  bookIds: string[],
+  queryText: string,
+  kPerBook: number,
+): Promise<SemanticSearchHit[]> {
+  const text = queryText.trim();
+  if (!text || bookIds.length === 0) return [];
+
+  const apiKey = await getSiliconflowKey();
+  if (!apiKey) {
+    console.warn('[search] 无 siliconflow key，跳过跨书检索');
+    return [];
+  }
+
+  try {
+    const queryEmbedding = await embedQuery(text, apiKey); // 只向量化一次
+    // 并行搜每本书；单本失败各自兜底为空，不拖累整体
+    const perBook = await Promise.all(bookIds.map(async (bookId) => {
+      try {
+        const { results } = await invoke<SearchResultRaw>('search_similar_chunks', {
+          bookId,
+          queryEmbedding,
+          topK: kPerBook,
+        });
+        return results;
+      } catch (e) {
+        console.warn(`[search] 跨书检索单本失败（book=${bookId}）：`, e);
+        return [] as { chunkId: string; score: number }[];
+      }
+    }));
+
+    const flat = perBook.flat();
+    if (flat.length === 0) return [];
+
+    // 批量回填文本/CFI（跨书一次取回），再按 score 降序组装
+    const chunkById = await fetchChunksById(flat.map((r) => r.chunkId));
+    const hits: SemanticSearchHit[] = [];
+    for (const { chunkId, score } of flat) {
+      const chunk = chunkById.get(chunkId);
+      if (chunk) hits.push({ chunk, score });
+    }
+    hits.sort((a, b) => b.score - a.score);
+    return hits;
+  } catch (e) {
+    console.warn('[search] 跨书检索失败，降级为无检索：', e);
+    return [];
+  }
+}
+
 /** 按 id 批量取回 paragraph_chunks，返回 id → chunk 映射。 */
 async function fetchChunksById(ids: string[]): Promise<Map<string, ParagraphChunk>> {
   const db = await getDb();
