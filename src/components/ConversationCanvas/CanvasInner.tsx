@@ -340,7 +340,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const {
     detailClusterId, detailView,
     detailCollapsedIds, setDetailCollapsedIds,
-    handleOpenDetail, handleDetailNavigate, handleDetailClose, handleDetailToggleCollapse,
+    handleDetailNavigate, handleDetailClose, handleDetailToggleCollapse,
   } = useDetailPanel({
     clusters, clusterById, clusterForest, foldedNodes,
     selectedClusterId, setSelectedClusterId,
@@ -382,7 +382,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
     sourceColor, dimOpacity,
-    handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
+    handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
@@ -423,7 +423,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
 
   return (
     <div ref={wrapperRef} className="relative w-full h-full">
-      {/* BEV-295：子话题详情面板（覆盖画布区、不占右侧 Agent 栏）。点子簇胶囊进此面板阅读，取代就地展开。 */}
+      {/* 子话题详情面板（覆盖画布区）——已退役：canvas 点子簇胶囊改为「就地展开」(onToggleExpand)，左栏「大纲」点击改为
+          「就地展开 + 画布平移聚焦」(OutlineSidebar→setClusterExpanded+requestFocusCluster)，两个入口都不再 setDetailClusterId。
+          detailClusterId 恒为 null → 本面板不再渲染；组件与 useDetailPanel 暂留（activeClusterId 同步仍走 useDetailPanel），大纲改造时一并清理。 */}
       {detailClusterId && detailView && (
         <SubtopicDetailPanel
           root={detailView.root}

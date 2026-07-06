@@ -67,6 +67,8 @@ interface CanvasStore {
   updateEdgeHandles: (edgeId: string, sourceHandle: string | null, targetHandle: string | null) => Promise<void>;
   /** 消费聚焦信号：画布完成 fitView/高亮后清空，避免重复触发 */
   consumeFocus: () => void;
+  /** 请求画布平移聚焦到某簇（大纲点击等外部入口触发；画布 useCanvasViewport 消费后 consumeFocus 清空） */
+  requestFocusCluster: (clusterId: string) => void;
   /** 清除「新」标（BEV-174：对话侧撤销令牌失效 / 切书时同步清画布角标与虚线框） */
   clearRecentCluster: () => void;
   /** 画布侧请求左栏对话滚动定位到某条消息（富节点「来自对话」入口触发） */
@@ -217,6 +219,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   },
 
   consumeFocus: () => set({ pendingFocusClusterId: null }),
+  requestFocusCluster: (clusterId) => set({ pendingFocusClusterId: clusterId }),
 
   clearRecentCluster: () => set({ recentClusterId: null }),
 

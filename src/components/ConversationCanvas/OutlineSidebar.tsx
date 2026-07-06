@@ -3,7 +3,7 @@
  *
  * BEV-295：大纲直接就是画布簇结构的树形镜像——岛 = 章，章下面挂各顶层簇的「可折叠子树」
  * （复用详情面板同款 ClusterSubtreeNav）。旧的平铺投影（节/子论点压平）已废弃。
- * 大纲高亮跟随 store.activeClusterId（详情面板打开的簇 ?? 画布选中的簇）；点大纲节点 = 打开该簇详情。
+ * 大纲高亮跟随 store.activeClusterId；点大纲节点 = 就地展开该簇 + 画布平移聚焦定位（取代原「打开详情面板」）。
  *
  * 直接读 canvasStore 的 islands/clusters，store 一变即重算；只在大纲浮层展开时挂载（懒）。
  */
@@ -25,9 +25,11 @@ const UNASSIGNED = '__unassigned__';
 export function OutlineSidebar() {
   const islands = useCanvasStore(s => s.islands);
   const clusters = useCanvasStore(s => s.clusters);
-  // BEV-295：大纲高亮当前活跃簇；点大纲节点打开该簇详情
+  // 大纲高亮当前活跃簇；点大纲节点 = 就地展开该簇 + 画布平移聚焦定位（取代原「打开详情面板」）
   const activeClusterId = useCanvasStore(s => s.activeClusterId);
-  const setDetailClusterId = useCanvasStore(s => s.setDetailClusterId);
+  const setClusterExpanded = useCanvasStore(s => s.setClusterExpanded);
+  const setActiveClusterId = useCanvasStore(s => s.setActiveClusterId);
+  const requestFocusCluster = useCanvasStore(s => s.requestFocusCluster);
 
   const clusterById = useMemo(() => new Map<string, CanvasCluster>(clusters.map(c => [c.id, c])), [clusters]);
   const islandById = useMemo(() => new Map(islands.map(i => [i.id, i])), [islands]);
@@ -58,6 +60,13 @@ export function OutlineSidebar() {
     return next;
   });
 
+  // 点大纲节点：大纲高亮同步 + 在画布里就地展开该簇（cardExpanded=true）；先等展开落定（布局按展开态算好）
+  // 再请求聚焦，画布才会平移到「展开后的卡」的正确中心，而不是先飞到折叠位再被撑开挤走。
+  const handleNavigate = (clusterId: string) => {
+    setActiveClusterId(clusterId);
+    void setClusterExpanded(clusterId, true).then(() => requestFocusCluster(clusterId));
+  };
+
   const empty = chapters.length === 0;
 
   return (
@@ -83,7 +92,7 @@ export function OutlineSidebar() {
                   clusterById={clusterById}
                   collapsedIds={collapsedIds}
                   onToggleCollapse={toggleCollapse}
-                  onNavigate={setDetailClusterId}
+                  onNavigate={handleNavigate}
                 />
               ))}
             </div>

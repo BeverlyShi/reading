@@ -58,7 +58,6 @@ export function useCanvasNodes(opts: {
   handleSaveIslandTitle: (islandId: string, title: string) => void;
   handleTogglePin: (islandId: string) => void;
   handleToggleCardExpand: (clusterId: string) => void;
-  handleOpenDetail: (clusterId: string) => void;
   handleCardReadOrigin: (clusterId: string) => void;
   handleAskFollowup: (nodeId: string) => void;
   handleEditSaveText: (nodeId: string, label: string) => void;
@@ -83,7 +82,7 @@ export function useCanvasNodes(opts: {
     selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
     sourceColor, dimOpacity,
-    handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
+    handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
@@ -183,8 +182,7 @@ export function useCanvasNodes(opts: {
             capsule: isChild && !c.cardExpanded,
             items: cardItems, isSelected: false, // 由第二层 memo 根据状态覆盖
             isPlacing: pendingPlacementIds.has(c.id),
-            expanded: !!c.cardExpanded, onToggleExpand: handleToggleCardExpand,
-            onOpenDetail: handleOpenDetail, // BEV-295：子簇胶囊点击 → 详情面板
+            expanded: !!c.cardExpanded, onToggleExpand: handleToggleCardExpand, // 子簇胶囊点击 → 就地展开(cardExpanded)，不再进详情面板
             onReadOrigin: handleCardReadOrigin,
             onAskFollowup: handleAskFollowup, // BEV-294 / PR4：复用 BEV-132 锚点追问（要点级 + 卡级）
             // BEV-294 / PR6：编辑模式（策展模式下关闭，避免与合并/审阅操作打架）
@@ -354,7 +352,7 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构
