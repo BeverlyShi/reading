@@ -133,12 +133,17 @@ export function useCanvasNodes(opts: {
           const expanded = !!c.cardExpanded;
           let dy = 0;
           for (const n of members) {
+            // 卡头（orderIndex 最小成员）渲话题标题；多成员卡的非卡头（整合保留的用户板块）维持旧渲染
+            const isHead = n === members[0];
+            const headTitle = c.title ?? ''; // title 为空也走话题模式（显占位提示命名，不回退结论）
             pills.push({
               id: n.id, type: 'canvasNode', draggable: false, selectable: false,
               position: { x: cr.x, y: cr.y + dy },
               style: { opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: 3,
               data: {
                 label: n.label, detail: n.detail, expanded,
+                // BEV-297+：卡头渲话题标题(cluster.title)而非结论；改标题落到簇 title（不写结论 label）
+                ...(isHead ? { cardTitle: headTitle, onSaveCardTitle: (t: string) => handleEditSaveTitle(c.id, t) } : {}),
                 hasSource: !!c.sourceMessageId,
                 clusterId: c.id, // 供第二层 memo 做「选簇 → 成员联动亮」比对
                 selected: false, // 由第二层 memo 根据状态覆盖
@@ -158,7 +163,7 @@ export function useCanvasNodes(opts: {
                 onUnmergeMember: unmergeMember, onSetMergePrimary: setMergePrimary,
               } as unknown as Record<string, unknown>,
             });
-            dy += estimateCanvasNodeSize(n, expanded).h + 12;
+            dy += estimateCanvasNodeSize(n, expanded, isHead ? headTitle : undefined).h + 12;
           }
           continue;
         }

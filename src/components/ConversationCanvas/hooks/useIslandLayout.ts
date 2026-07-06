@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { buildIslandLayout, type IslandInput } from '../canvasIslands';
-import { estimateCanvasNodeSize, CANVAS_NODE_W_EXPANDED } from '../canvasLayout';
+import { estimateCanvasNodeSize, CARD_NODE_W } from '../canvasLayout';
 import { estimateCardSize } from '../ConclusionCardNode';
 import { isCardStack, TREE_SIZE, type CollapseState } from '../canvasTree';
 import { UNASSIGNED_ISLAND } from '../constants';
@@ -88,8 +88,9 @@ export function useIslandLayout(opts: {
         .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
       const GAP = 12;
       let h = 0;
-      for (const n of nodesOf) h += estimateCanvasNodeSize(n, !!c.cardExpanded).h + GAP;
-      return { w: CANVAS_NODE_W_EXPANDED, h: Math.max(h - GAP, 96) };
+      // 卡头（nodesOf[0]，orderIndex 最小）按话题标题估高；非卡头维持旧估高（结论+摘要+积木）
+      for (const n of nodesOf) h += estimateCanvasNodeSize(n, !!c.cardExpanded, n === nodesOf[0] ? (c.title ?? '') : undefined).h + GAP;
+      return { w: CARD_NODE_W, h: Math.max(h - GAP, 96) };
     }
     if (c?.archetype) {
       const nodesOf = foldedNodes.filter(n => n.clusterId === cid);
@@ -159,12 +160,16 @@ export function useIslandLayout(opts: {
 
   // 引导（BEV-277/T5 后）：进入群岛模式时若画布已有顶层簇却一个岛都没有（老的平铺画布首次进群岛），
   // 自动批量分组一次把它们装进岛。新提炼的簇已在提炼链按四态落岛，不靠这里——此 effect 只兜底冷启动。
+  // 竞态防护：落卡瞬间「岛数仍为 0、但已冒出顶层簇」也满足下方条件，会与落位链（placeCandidateCluster
+  // → createIslandForCluster）抢着给同一张新卡建岛，输的那个岛被剩成 0 簇空壳。故有簇正在落位判定
+  //（pendingPlacementIds 非空）时一律让路：建岛交给落位链，此兜底待判定收尾后再按需触发。
   useEffect(() => {
     if (!islandMode || inFocus || regrouping) return;
+    if (pendingPlacementIds.size > 0) return;
     if (islands.length > 0) return;
     if (!clusters.some(c => c.parentClusterId == null)) return;
     void handleRegroup();
-  }, [islandMode, inFocus, regrouping, islands.length, clusters, handleRegroup]);
+  }, [islandMode, inFocus, regrouping, pendingPlacementIds, islands.length, clusters, handleRegroup]);
 
   // 初始落位：把当前装箱出的无重叠位置一次性写给「从未落位」的岛（坐标 0,0 且未 pin）。
   // 落位后各岛持有确定坐标 → 之后拖一个不再触发其它岛重排。ref 防 StrictMode/异步窗口内重复提交。

@@ -508,6 +508,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         deleteKeyCode={null}
         minZoom={0.2}
         maxZoom={2}
+        // 关掉「双击缩放」：画布双击手势全部让位给节点/卡片的「双击进编辑」（EditableText）——
+        // 否则双击卡片标题会被 React Flow 的 zoomOnDoubleClick 抢去放大，编辑触发不了。缩放仍可用滚轮/按钮。
+        zoomOnDoubleClick={false}
         proOptions={proOptions}
         // 手动分层：簇底(0) < 连线(1) < 节点卡(2) < 展开卡(1000)，连线永不被抬到节点之上
         zIndexMode="manual"
