@@ -15,6 +15,7 @@ import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX } from './prompt
 import { getApiKey } from './translationService';
 import { HISTORY_ROUNDS } from './aiChatStore';
 import { executeToolCalls, newToolRunState } from './aiChatTools';
+import * as trace from './aiChatTrace';
 
 // 持久化搬到 aiChatStore、工具执行搬到 aiChatTools（本文件只留 Agent 主循环 + 对外类型）；
 // 既有导入面经下方 re-export 保持不变（loadHistory/saveMessage/clearConversation 仍可从本模块取）。
@@ -184,14 +185,19 @@ export async function sendMessage(
   const multiBook = !!ctx.scope && ctx.scope.books.length > 1;
 
   try {
+    const t0 = performance.now(); // trace 计时基准（生产 trace 关闭时仅几次廉价取值）
+    trace.traceTurnStart(userMsg, multiBook);
+
     // ── 第一次调用：非流式，携带 tool 定义，让 LLM 决定是否查书；开 parallel_tool_calls
     // 让「第 1~8 周分别讲什么」这类跨度问题一次发起多个检索（也从源头减少 DSML 走样诱因）。
     // 非流式响应头在生成完毕后才到达，超时须覆盖整段生成（重试由 llmClient 兜底）
     const convo: LlmMessage[] = [...messages];
-    let round: ChatResult = await chatComplete('chat', [
+    const probeMessages: LlmMessage[] = [
       { role: 'system', content: buildSystemPrompt(ctx) },
       ...convo,
-    ], {
+    ];
+    trace.traceContext('探测轮·上下文', probeMessages);
+    let round: ChatResult = await chatComplete('chat', probeMessages, {
       tools: defineTools(ctx.title, multiBook),
       toolChoice: 'auto',
       parallelToolCalls: true,
@@ -203,11 +209,15 @@ export async function sendMessage(
       timeoutMs: 90_000,
       apiKey,
     });
+    trace.traceModelDecision(round);
+    trace.traceTiming('探测轮', performance.now() - t0);
 
     if (round.finishReason !== 'tool_calls' || !round.toolCalls?.length) {
       // ── 直接回答路径：用第一次响应内容流式模拟（llmClient 已保证无 DSML 乱码）──
       const content = round.content;
       if (!content.trim()) throw new Error('模型返回了空内容，请重试。');
+      trace.traceExit('无工具调用 → 直接作答');
+      trace.traceFinalOutput(content);
       // 将完整内容分批 yield，模拟打字效果（每次约20字）
       const chunkSize = 20;
       for (let i = 0; i < content.length; i += chunkSize) {
@@ -215,6 +225,7 @@ export async function sendMessage(
         await new Promise(r => setTimeout(r, 16));
       }
       cb.onDone(content);
+      trace.traceTiming('总耗时（直接作答）', performance.now() - t0);
       return;
     }
 
@@ -223,13 +234,16 @@ export async function sendMessage(
     let toolRounds = 0;
     for (;;) {
       const isToolRound = round.finishReason === 'tool_calls' && !!round.toolCalls?.length;
-      if (!isToolRound) break;                       // 拿到正文回答
-      if (toolRounds > 0 && round.content.trim()) break; // 流式轮已上屏部分正文 → 直接收尾
+      if (!isToolRound) { trace.traceExit('模型已产出正文回答 → 收尾'); break; }        // 拿到正文回答
+      if (toolRounds > 0 && round.content.trim()) { trace.traceExit('流式轮已上屏部分正文 → 收尾'); break; } // 流式轮已上屏正文
       if (toolRounds >= MAX_TOOL_ROUNDS) {
+        trace.traceExit(`撞 MAX_TOOL_ROUNDS=${MAX_TOOL_ROUNDS} 上限 → 报错（反复请求检索仍未作答）`);
         throw new Error('模型反复请求检索仍未产出回答，请重试或换个问法。');
       }
       toolRounds++;
+      trace.traceRoundSep(toolRounds);
       cb.onToolCall();
+      const tRound = performance.now();
       const toolCalls = round.toolCalls!;
       const toolMsgs = await executeToolCalls(toolCalls, ctx, userMsg, cb, toolState);
       convo.push({
@@ -243,11 +257,13 @@ export async function sendMessage(
       // 流式回答轮：携带 tool 结果。仍须声明 tools + toolChoice 'none'——不声明时模型
       // 若想再查书，DeepSeek 不解析 DSML 标记；即便如此模型仍可能把标记写进正文，
       // 由 llmClient 的 dsmlGuard 截留并抢救（本循环即抢救回路）。
-      round = await chatStream('chat', [
+      const answerMessages: LlmMessage[] = [
         // BEV-155：仅检索路径注入引用标注规则，让回答带 [段落 N] 角标
         { role: 'system', content: buildSystemPrompt(ctx) + (toolState.withCitation ? CITATION_PROMPT_SUFFIX : '') },
         ...convo,
-      ], {
+      ];
+      trace.traceContext(`作答轮·上下文（第 ${toolRounds} 圈）`, answerMessages);
+      round = await chatStream('chat', answerMessages, {
         onDelta: token => cb.onToken(token),
       }, {
         maxTokens: 2000,
@@ -257,12 +273,16 @@ export async function sendMessage(
         toolChoice: 'none',
         apiKey,
       });
+      trace.traceModelDecision(round);
+      trace.traceTiming(`第 ${toolRounds} 圈（工具执行 + 作答）`, performance.now() - tRound);
     }
 
     if (!round.content.trim()) {
       // 泄漏被拦截但抢救不出可执行调用（或模型只回了空白）：不给用户看乱码，明确报错
       throw new Error('模型本次输出异常（已拦截乱码），请重试。');
     }
+    trace.traceFinalOutput(round.content);
+    trace.traceTiming('总耗时', performance.now() - t0);
     cb.onDone(round.content);
   } catch (e) {
     cb.onError(e instanceof Error ? e : new Error(String(e)));
