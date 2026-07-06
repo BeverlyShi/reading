@@ -210,6 +210,7 @@ export async function sendMessage(
       apiKey,
     });
     trace.traceModelDecision(round);
+    trace.traceUsage('探测轮', round.usage);
     trace.traceTiming('探测轮', performance.now() - t0);
 
     if (round.finishReason !== 'tool_calls' || !round.toolCalls?.length) {
@@ -274,6 +275,7 @@ export async function sendMessage(
         apiKey,
       });
       trace.traceModelDecision(round);
+      trace.traceUsage(`第 ${toolRounds} 圈作答`, round.usage);
       trace.traceTiming(`第 ${toolRounds} 圈（工具执行 + 作答）`, performance.now() - tRound);
     }
 

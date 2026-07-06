@@ -17,7 +17,7 @@
  */
 
 import type { BookContext } from './aiChatService';
-import type { ChatResult, LlmMessage } from './llm/types';
+import type { ChatResult, LlmMessage, LlmUsage } from './llm/types';
 import type { SemanticSearchHit } from './semanticSearchService';
 
 declare global {
@@ -51,9 +51,9 @@ function salvagedFromCalls(toolCalls: ChatResult['toolCalls']): boolean {
   return !!toolCalls?.some(tc => tc.id?.startsWith('dsml-salvaged-'));
 }
 
-/** 该轮 ChatResult 的 toolCalls 是否为抢救而来。 */
+/** 该轮 ChatResult 的 toolCalls 是否为抢救而来：优先显式字段（T3），回退 id 前缀启发（T1）。 */
 function isSalvaged(round: ChatResult): boolean {
-  return salvagedFromCalls(round.toolCalls);
+  return round.salvaged ?? salvagedFromCalls(round.toolCalls);
 }
 
 /** 由 targetBookId 取书名（scope 成员书里找，回退 ctx.title）。 */
@@ -158,6 +158,12 @@ export function traceExit(reason: string): void {
 export function traceFinalOutput(content: string): void {
   if (!enabled()) return;
   console.log(`[最终输出] ${isFull() ? content : preview(content, 120)}`);
+}
+
+/** token 用量（provider 返回的 usage；流式需 stream_options.include_usage 支持，缺省不打）。 */
+export function traceUsage(label: string, usage: LlmUsage | undefined): void {
+  if (!enabled() || !usage) return;
+  console.log(`[token] ${label}: prompt=${usage.promptTokens} · completion=${usage.completionTokens} · total=${usage.totalTokens}`);
 }
 
 /** 某阶段耗时（毫秒）。 */
