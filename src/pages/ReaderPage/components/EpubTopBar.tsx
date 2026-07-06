@@ -23,16 +23,19 @@ export function EpubTopBar({ vm }: ReaderViewProps) {
       )}
       style={{ backgroundColor: themeBg }}
     >
-      <Button
-        variant="ghost"
-        size="icon"
-        className="h-7 w-7 shrink-0"
-        style={glassIconStyle}
-        onClick={vm.onClose}
-        title={embedded ? '返回目录' : '返回书架'}
-      >
-        <ChevronLeft className="h-4 w-4" />
-      </Button>
+      {/* 返回书架：仅独立全屏阅读。嵌入画布时冗余（右上 ✕ 已可关阅读，且目录树已退役），故隐藏 */}
+      {!embedded && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 shrink-0"
+          style={glassIconStyle}
+          onClick={vm.onClose}
+          title="返回书架"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+      )}
 
       <Button
         variant="ghost"

@@ -24,15 +24,18 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
         {...(embedded ? {} : { 'data-tauri-drag-region': true })}
         className="h-11 flex items-center relative shrink-0 px-3 gap-2 select-none"
       >
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 shrink-0"
-          onClick={vm.onClose}
-          title={embedded ? '返回目录' : '返回书架'}
-        >
-          <ChevronLeft className="h-4 w-4" />
-        </Button>
+        {/* 返回书架：仅独立全屏阅读。嵌入画布时冗余（右上 ✕ 已可关阅读，且目录树已退役），故隐藏 */}
+        {!embedded && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0"
+            onClick={vm.onClose}
+            title="返回书架"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+        )}
         {!embedded && (
           <Button
             variant="ghost"

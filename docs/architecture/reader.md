@@ -30,7 +30,7 @@
 
 - **选区 → 翻译（两步触发，非一步）**：`mouseup` 快照 SelectionParams → 显示 **SelectionActionBar** → 用户点「翻译」→ DeepSeek API → 显示 **TranslationBubble** → 收藏则写 `translations` 表 + `addHighlight(cfiRange)`。打开书时高亮初始化走 `translationStore.loadBookTranslations(bookId)`（按书查询，不做全表 IO）。
 - **进度**：EPUB 用 CFI；非 EPUB 用 `page:N`/`para:N`；≥95% 自动记为 100%（完成态）。
-- **嵌入模式（BEV-190）**：ReaderPage 以 `embedded=true` 嵌入 CanvasWorkspacePage 右侧，隐藏自带 ChatPanel，`canvasScope` 限定对话范围。
+- **嵌入模式（BEV-190）**：ReaderPage 以 `embedded=true` 嵌入 CanvasWorkspacePage 右侧，隐藏自带 ChatPanel，`canvasScope` 限定对话范围。顶栏「返回」`<`（`EpubTopBar`/`NonEpubReaderView`）**仅独立全屏阅读渲染**——嵌入画布时冗余（右上 `✕` 已可关阅读、目录树/书脊坞已退役），故 `embedded` 下隐藏。
 
 ## 约束（改代码前必读）
 

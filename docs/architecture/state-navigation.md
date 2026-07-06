@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-07-05 · 依据：画布导航改版步骤 1-4——左栏宽目录栏 `TopicSidebar` 退役，换成 60px 常驻 `BookSpineDock` 书脊坞（点书脊=读+聚焦、阅读器改坞右侧抽屉）；切主题迁顶栏 `WorkspaceTopBar`、大纲迁画布 `OutlineFloat` 浮层、聚焦出口 `CanvasScopePill`；不再保留双击钻取单书镜头｜二次评审修复（翻译恢复按书 IO、钉住实时守卫、转写清理原子化）+ 代码审查修复（分类/转写状态合并、翻译单源、防重加固）
+> 最后核实：2026-07-06 · 依据：画布导航改版步骤 5 + 合并改版 完成——读/聚焦解耦（useBookScope hook）；顶栏导航合并（主题切换 + 书聚焦两下拉合并进单个 `TopicNavigator`，书行抽为 `BookScopeRow`，`BookScopeMenu` 退役）；BookSpineDock/CanvasScopePill 退役；CanvasWorkspacePage 瘦身
 
 ## Stores（Zustand，src/stores/）
 
@@ -17,6 +17,8 @@
 
 **全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线；phase1 防重由模块级 Set 托管，防 hook 重建后双跑）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）。
 
+**页面级（CanvasWorkspacePage）**：`useBookScope`（阅读/聚焦状态管理；openReader/toggleFocus/clearFocus/closeReader，步骤 5 解耦）。
+
 **页面级（ReaderPage，容器 hook 编排）**：`useReaderPage`（容器）+ `hooks/`：`useBubbleActions`、`useCitationJump`、`useCoverPhase`、`useReaderChrome`、`useReaderReconcile`、`useSaveProgress`。
 
 **组件级（ChatPanel，容器 hook 编排）**：`useChatPanel`（容器）+ `hooks/`：`useChatStream`、`useChatScroll`、`useCanvasExtract`。
@@ -28,7 +30,7 @@
 | AppView | 页面 | 说明 |
 |---|---|---|
 | `bookshelf` (lens: list/topics) | BookshelfPage | 内容库 |
-| `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头）。顶栏 = `WorkspaceTopBar`（返回 + 中间主题名下拉切主题 + Agent 开关）。布局 = **60px 书脊坞（`BookSpineDock` 常驻）+ 阅读抽屉（读时展开推窄画布）+ 画布 + Agent 栏**；大纲 = 画布 `OutlineFloat` 浮层。左栏宽目录栏 `TopicSidebar`、BEV-268 双 tab、双击钻取单书镜头均退役 |
+| `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头）。顶栏 = `WorkspaceTopBar`（返回 + 中间 `TopicNavigator`〔合并下拉：本主题的书〔阅读/靶心〕+ 切换其他主题；聚焦时旁挂「只看《X》✕」药丸〕 + Agent 开关）。布局 = **阅读抽屉（读时展开推窄画布）+ 画布 + Agent 栏**（无左侧常驻书脊坞）；大纲 = 画布 `OutlineFloat` 浮层。读/聚焦状态用 `useBookScope` hook 管理，openReader/toggleFocus 互不触发。`BookScopeMenu`、`BookSpineDock`、`CanvasScopePill`、左栏 `TopicSidebar` 均已退役 |
 | `reader` (bookId) | ReaderPage / TranscriptReaderPage | 按格式分流（BEV-217） |
 | `vocabulary` | VocabularyPage | 词库 |
 | `devsearch` | __DevSearchPage | 临时验收页（BEV-41，DEV only） |

@@ -1,0 +1,96 @@
+/**
+ * AgentPanel — 右侧 Agent 栏（ChatPanel + 拖宽手柄，纯视图组件）
+ *
+ * 从 CanvasWorkspacePage 拆离，接收 state 与 handler 作 props。
+ * 无成员书时渲「去导入」引导态（BEV-240）。拖宽落库同 ReaderDrawer：内部持有 ref + savePanelWidthByKey。
+ */
+
+import { useRef } from 'react';
+import { Sparkles, Plus } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import { ResizeHandle } from '@/components/ResizeHandle';
+import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
+import { savePanelWidthByKey } from '@/services/bookService';
+import type { CanvasScope } from '@/services/canvasService';
+import type { Citation } from '@/services/aiChatService';
+import type { Book } from '@/types/book';
+
+interface AgentPanelProps {
+  agentOpen: boolean;
+  agentWidth: number;
+  agentWidthKey: string;
+  agentDefault: number;
+  clampAgentWidth: (w: number) => number;
+  resizing: boolean;
+  /** 对话锚点书；无成员书时 undefined → 渲导入引导态 */
+  chatBook: Book | undefined;
+  canvasScope: CanvasScope;
+  onResize: (w: number) => void;
+  onReset: (w: number) => void;
+  onActiveChange: (resizing: boolean) => void;
+  onJumpToCitation: (c: Citation) => void;
+  onImport: () => void;
+}
+
+export function AgentPanel({
+  agentOpen, agentWidth, agentWidthKey, agentDefault, clampAgentWidth,
+  resizing, chatBook, canvasScope, onResize, onReset, onActiveChange,
+  onJumpToCitation, onImport,
+}: AgentPanelProps) {
+  const agentWidthRef = useRef(agentWidth);
+  agentWidthRef.current = agentWidth;
+
+  return (
+    <>
+      {/* Agent 栏拖宽手柄（在 Agent 栏左侧，向左拖变宽；优先压画布、不挤阅读面板，松手落库） */}
+      {agentOpen && (
+        <ResizeHandle
+          panel="right"
+          width={agentWidth}
+          onResize={onResize}
+          onCommit={() => savePanelWidthByKey(agentWidthKey, agentWidthRef.current)}
+          onReset={() => {
+            const w = clampAgentWidth(agentDefault);
+            onReset(w);
+            savePanelWidthByKey(agentWidthKey, w);
+          }}
+          onActiveChange={onActiveChange}
+          clamp={clampAgentWidth}
+        />
+      )}
+
+      {/* 右：Agent（ChatPanel，书锚点；无成员书时给占位） */}
+      <div
+        className={cn(
+          // BEV-226：AI 栏去掉左边框，不靠线分栏
+          'shrink-0 bg-background overflow-hidden flex flex-col',
+          !resizing && 'transition-[width] duration-200 ease-in-out',
+        )}
+        style={{ width: agentOpen ? clampAgentWidth(agentWidth) : 0 }}
+      >
+        <div style={{ width: clampAgentWidth(agentWidth) }} className="h-full flex flex-col">
+          {chatBook ? (
+            <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={canvasScope} onJumpToCitation={onJumpToCitation} />
+          ) : (
+            // BEV-240：无成员书时的「有 agent 在等你」引导态——第一人称 + 一个明确动作（去导入）。
+            <div className="flex-1 flex flex-col items-center justify-center px-7 text-center gap-4">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                <Sparkles className="h-6 w-6" />
+              </div>
+              <div className="space-y-1.5">
+                <p className="text-sm font-medium text-foreground">这个主题还没有素材</p>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  导入一本书或一篇文章，<br />我就能陪你一起把它研究透。
+                </p>
+              </div>
+              <Button size="sm" className="gap-1.5" onClick={onImport}>
+                <Plus className="h-4 w-4" /> 去导入内容
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

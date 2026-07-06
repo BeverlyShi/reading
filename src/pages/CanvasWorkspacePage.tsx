@@ -10,32 +10,24 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
-import { Sparkles, Plus } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { type NavBook, type OtherTheme } from '@/components/ConversationCanvas/TopicNavigator';
 import { WorkspaceTopBar } from '@/components/ConversationCanvas/WorkspaceTopBar';
-import { CanvasScopePill } from '@/components/ConversationCanvas/CanvasScopePill';
 import { OutlineFloat } from '@/components/ConversationCanvas/OutlineFloat';
-import { BookSpineDock } from '@/components/ConversationCanvas/BookSpineDock';
-import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
-import { ReaderPage } from '@/pages/ReaderPage';
-import { TranscriptReaderPage, type TranscriptReaderHandle } from '@/pages/TranscriptReaderPage';
-import { extractBlockToCanvas } from '@/services/transcriptExtractService';
+import { useBookScope } from './CanvasWorkspacePage/useBookScope';
+import { ReaderDrawer } from './CanvasWorkspacePage/ReaderDrawer';
+import { AgentPanel } from './CanvasWorkspacePage/AgentPanel';
+import type { TranscriptReaderHandle } from '@/pages/TranscriptReaderPage';
 import type { Citation } from '@/services/aiChatService';
-import { ResizeHandle } from '@/components/ResizeHandle';
 import { useBookStore } from '@/stores/bookStore';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { type CanvasScope } from '@/services/canvasService';
 import { addSourceBook, getProject, listProjects, type ProjectSummary } from '@/services/projectService';
-import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService';
+import { getPanelWidthByKey } from '@/services/bookService';
 
 /** 画布最小可操作宽度：阅读面板 / Agent 栏拖到这条底线后不能再宽 */
 const CANVAS_MIN = 320;
-/** 书脊坞固定宽度（常驻，不可拖）——布局改版：左栏由「宽目录树」换成 60px 书脊坞 */
-const DOCK_WIDTH = 60;
 /** Agent 栏宽度：默认 / 最窄 / 最宽（可拖，松手落库；挤压规则同阅读面板：优先压画布） */
 const AGENT_DEFAULT = 300;
 const AGENT_MIN = 260;
@@ -73,29 +65,15 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   useEffect(() => {
     if (detailClusterId && projectId) setOutlineFloatOpen(true);
   }, [detailClusterId, projectId]);
-  // 阅读面板：打开的书 id（null = 纯画布）。单书入口进入即打开（阶段二）
-  const [openBookId, setOpenBookId] = useState<string | null>(initialBookId ?? null);
-  // BEV-251 聚焦（取代 BEV-249 明暗）：聚焦某书 = 收起其他来源。null = 看全部。
-  // 初值：内容库点单本书 / 单书镜头 → 进来即高亮这本（主题镜头=画布聚焦；BEV-270 单书镜头=侧边栏高亮）。
-  const [focusBookId, setFocusBookId] = useState<string | null>(initialBookId ?? null);
-  // BEV-245：阅读面板「是否可见」与「读哪本」解耦——关掉只隐藏面板、不清空目标书，
-  // 顶栏阅读开关随时收起/召回（修复单书画布关掉阅读后无法再开）。散书默认阅读优先。
-  const [readerOpen, setReaderOpen] = useState<boolean>(!!initialBookId);
+  // 阅读 / 聚焦状态与动作（画布导航改版·步骤 5：解耦读与聚焦）
+  const { openBookId, readerOpen, focusBookId, pendingSeekMs, openReader, toggleFocus, clearFocus, closeReader } = useBookScope(initialBookId);
   const readerVisible = readerOpen && !!openBookId;
   // BEV-218④：转写阅读器命令式句柄——AI 引用点「t:<ms>」时驱动播放器跳播（红线②：用时间）
-  const transcriptReaderRef = useRef<TranscriptReaderHandle>(null);
-  // BEV-250：节点「看原文」打开转写阅读器时要跳到的时刻（毫秒）。新开 → 经 initialSeekMs 在挂载后消费；
-  // 已开同一本 → 直接 seekTo（见 onReadSource）。null = 不指定（沿用上次播放位置）。
-  const [pendingSeekMs, setPendingSeekMs] = useState<number | null>(null);
-  // 阅读面板宽度（用户可拖；落库持久化——进入载入、松手保存，按 readerWidthKey 分镜头）。
-  // readerWidthRef 取最新值给 onCommit 用：ResizeHandle 的 onCommit 闭包会捕获按下时的旧宽度。
+  const transcriptReaderRef = useRef<TranscriptReaderHandle | null>(null);
+  // 阅读面板宽度（用户可拖；落库持久化——进入载入、松手保存，按 readerWidthKey 分镜头；落库 ref 由 ReaderDrawer 内部持有）。
   const [readerWidth, setReaderWidth] = useState(defaultReaderWidth);
-  const readerWidthRef = useRef(readerWidth);
-  readerWidthRef.current = readerWidth;
-  // Agent 栏宽度（用户可拖；落库持久化——进入载入、松手保存）。agentWidthRef 给 onCommit 取最新值。
+  // Agent 栏宽度（用户可拖；落库持久化由 AgentPanel 内部处理）。
   const [agentWidth, setAgentWidth] = useState(AGENT_DEFAULT);
-  const agentWidthRef = useRef(agentWidth);
-  agentWidthRef.current = agentWidth;
   const [resizing, setResizing] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   // BEV-236：顶栏面包屑「切换到其他主题」下拉用——其他研究主题（已排除当前）
@@ -173,26 +151,19 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
       .filter((b): b is NonNullable<typeof b> => !!b) : []),
     [project, allBooks],
   );
+  // TopicNavigator 合并下拉「本主题的书」用：成员书转为 NavBook[]（含封面 + 进度）
+  const navBooks = useMemo<NavBook[]>(
+    () => memberBooks.map(b => ({
+      id: b.id, title: b.title, coverData: b.coverData ?? null,
+      progressPercent: b.progress?.progressPercent ?? 0,
+    })),
+    [memberBooks],
+  );
   // Agent 对话锚点书：优先正在阅读的书，否则首本成员书（项目级对话归 BEV-188 后续）
   const chatBook = useMemo(
     () => (openBookId ? allBooks.find(b => b.id === openBookId) : undefined) ?? memberBooks[0],
     [openBookId, allBooks, memberBooks],
   );
-  // 阅读即聚焦（画布导航改版·步骤 2）：打开一本书阅读 → 画布自动聚焦该书（其他变暗）。
-  //  主题镜头确保在全景，dim 才有「其他书」可暗；清掉「看原文」陈留跳转时刻。
-  const onReadBook = useCallback((id: string) => {
-    setOpenBookId(id);
-    setReaderOpen(true);
-    setPendingSeekMs(null);
-    if (projectId) setCanvasScope({ kind: 'project', id: projectId });
-    setFocusBookId(id);
-  }, [projectId]);
-  // 关闭阅读面板 = 阅读即聚焦的对称操作：退出该书聚焦、回全景。
-  //  openBookId 保留（BEV-245 解耦：只隐藏面板、不清目标书）。
-  const handleCloseReader = useCallback(() => {
-    setReaderOpen(false);
-    setFocusBookId(null);
-  }, []);
 
   // AI 引用「进原书这一处」（BEV-244）：转写走时间码即时跳；EPUB/文章 → 召回左侧阅读面板
   // （锚当前对话书 chatBook）+ 经 store 信号驱动嵌入 ReaderPage 跳转高亮（reader 重挂后 ready 再消费，时序天然对齐）。
@@ -200,69 +171,40 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
     const m = /^t:(\d+)/.exec(c.jumpCfi);
     if (m) { transcriptReaderRef.current?.seekTo(Number(m[1])); return; }
     if (!c.jumpCfi) return;
-    if (chatBook) { setOpenBookId(chatBook.id); setReaderOpen(true); }
+    if (chatBook) { openReader(chatBook.id); }
     requestCitationJump(c);
-  }, [chatBook, requestCitationJump]);
+  }, [chatBook, requestCitationJump, openReader]);
 
-  // 挤压规则 C：阅读抽屉宽度上限 = 容器宽 - 常驻书脊坞 - Agent 栏（开着才占位） - 画布保底
+  // 挤压规则 C：阅读抽屉宽度上限 = 容器宽 - Agent 栏（开着才占位） - 画布保底
   const clampReaderWidth = useCallback((w: number) => {
     const total = bodyRef.current?.offsetWidth ?? window.innerWidth;
     const agentW = agentOpen ? agentWidth : 0;
-    const max = Math.max(320, total - DOCK_WIDTH - agentW - CANVAS_MIN);
+    const max = Math.max(320, total - agentW - CANVAS_MIN);
     return Math.max(320, Math.min(w, max));
   }, [agentOpen, agentWidth]);
 
-  // 同一套挤压规则：Agent 栏宽度上限 = 容器宽 - 常驻坞 - 阅读抽屉（读时才占位） - 画布保底，再夹到 [MIN, MAX]
+  // 同一套挤压规则：Agent 栏宽度上限 = 容器宽 - 阅读抽屉（读时才占位） - 画布保底，再夹到 [MIN, MAX]
   const clampAgentWidth = useCallback((w: number) => {
     const total = bodyRef.current?.offsetWidth ?? window.innerWidth;
-    const sideW = DOCK_WIDTH + (readerVisible ? readerWidth : 0);
+    const sideW = readerVisible ? readerWidth : 0;
     const max = Math.min(AGENT_MAX, Math.max(AGENT_MIN, total - sideW - CANVAS_MIN));
     return Math.max(AGENT_MIN, Math.min(w, max));
   }, [readerVisible, readerWidth]);
 
   // 画布范围（BEV-231：可由顶部切换器切换）。初始（BEV-251 统一入口）：
-  //  有 projectId（含内容库点单本书——已 ensureBookProject）→ project 全景，并聚焦这本书（见下方 focusBookId 初值），
-  //  与「面包屑点书聚焦」同一状态；仅无 projectId 的纯散书兜底走 book 范围。
-  const [canvasScope, setCanvasScope] = useState<CanvasScope>(() =>
-    projectId
-      ? { kind: 'project', id: projectId }
-      : { kind: 'book', id: initialBookId ?? '' },
-  );
-  // 回主题画布·全景：清聚焦 + 复位到 project 范围（阅读面板保持不动，可边读边看全图）。
-  //  书脊坞模型下「点书脊=读+聚焦」已满足「只看这本」，不再保留双击钻取单书镜头（canvasScope 主题镜头恒 project）。
-  const pickTopic = useCallback(() => {
-    if (projectId) setCanvasScope({ kind: 'project', id: projectId });
-    setFocusBookId(null);
-  }, [projectId]);
-  // 书脊坞点书（步骤 4）：再点正在读的同一本 = 收起阅读回全景；否则打开阅读+聚焦（阅读即聚焦）。
-  const onSpineClick = useCallback((id: string) => {
-    if (readerVisible && openBookId === id) handleCloseReader();
-    else onReadBook(id);
-  }, [readerVisible, openBookId, handleCloseReader, onReadBook]);
-  // 切换器用：成员书的封面/进度（≥1 本且主题镜头才渲染）
-  const lensBooks = useMemo<NavBook[]>(
-    () => memberBooks.map(b => ({
-      id: b.id, title: b.title, coverData: b.coverData ?? null,
-      progressPercent: b.progress?.progressPercent ?? 0,
-    })),
-    [memberBooks],
-  );
-  // 书脊坞数据：主题镜头=成员书；单书镜头=只渲染锚点书一枚（退化）。
-  const sidebarBooks = useMemo<NavBook[]>(() => {
-    if (!isBookLens) return lensBooks;
-    const b = initialBookId ? allBooks.find(x => x.id === initialBookId) : undefined;
-    return b ? [{ id: b.id, title: b.title, coverData: b.coverData ?? null, progressPercent: b.progress?.progressPercent ?? 0 }] : [];
-  }, [isBookLens, lensBooks, initialBookId, allBooks]);
+  //  有 projectId（含内容库点单本书——已 ensureBookProject）→ project 全景
+  //  仅无 projectId 的纯散书兜底走 book 范围。
+  //  导航改版·步骤 5：不再在 openReader/toggleFocus 中改 scope（scope 与读/聚焦正交）。
+  const canvasScope: CanvasScope = projectId
+    ? { kind: 'project', id: projectId }
+    : { kind: 'book', id: initialBookId ?? '' };
+  // 顶栏标题：主题名或书名
   const sidebarTopicName = project?.name
     ?? (isBookLens ? (allBooks.find(x => x.id === initialBookId)?.title ?? '') : '');
-  // scope 药丸（步骤 2）：仅主题镜头有「聚焦某书 / 其他书变暗」语义——单书镜头只有一本书，聚焦无意义、不渲药丸。
-  const focusBookTitle = (!isBookLens && focusBookId)
-    ? (allBooks.find(b => b.id === focusBookId)?.title ?? null)
-    : null;
 
   return (
     <div className="flex flex-col h-screen bg-background text-foreground">
-      {/* ── 顶栏：返回 + 中间主题名下拉切换器 + Agent 开关（切主题职责由左栏迁到此处）── */}
+      {/* ── 顶栏：返回 + 主题标题 + 书聚焦 chip + Agent 开关（画布导航改版·步骤5）── */}
       <WorkspaceTopBar
         onBack={onBack}
         title={sidebarTopicName}
@@ -270,81 +212,36 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
         bookCount={memberBooks.length}
         otherThemes={otherThemes}
         onSwitchTheme={pid => onSwitchProject?.(pid)}
+        memberBooks={navBooks}
+        focusBookId={focusBookId}
+        onOpenReader={openReader}
+        onToggleFocus={toggleFocus}
+        onClearFocus={clearFocus}
         agentOpen={agentOpen}
         onToggleAgent={() => setAgentOpen(o => !o)}
       />
 
       {/* ── 三栏主体 ── */}
       <div ref={bodyRef} className="flex flex-1 min-h-0 overflow-hidden">
-        {/* 左：书脊坞（60px 常驻）——点书脊=读+聚焦（再点收起）、home=回全景、+=去导入 */}
-        <BookSpineDock
-          books={sidebarBooks}
-          activeBookId={readerVisible ? openBookId : null}
-          focusBookId={focusBookId}
-          onSpineClick={onSpineClick}
-          onImport={onBack}
+        {/* 左：阅读抽屉 */}
+        <ReaderDrawer
+          readerVisible={readerVisible}
+          readerWidth={readerWidth}
+          readerWidthKey={readerWidthKey}
+          defaultReaderWidth={defaultReaderWidth}
+          openBookId={openBookId}
+          pendingSeekMs={pendingSeekMs}
+          canvasScope={canvasScope}
+          allBooks={allBooks}
+          resizing={resizing}
+          transcriptReaderRef={transcriptReaderRef}
+          onClose={closeReader}
+          onResize={w => setReaderWidth(clampReaderWidth(w))}
+          onCommit={() => {}}
+          onReset={setReaderWidth}
+          onActiveChange={setResizing}
+          clamp={clampReaderWidth}
         />
-
-        {/* 阅读抽屉（读时展开、推窄画布不遮挡；可拖宽、松手落库）。
-            拖拽期禁用内容指针事件（含 epub iframe），让鼠标穿透回 window，否则拖不动。 */}
-        <div
-          className={cn(
-            'shrink-0 overflow-hidden bg-background',
-            !resizing && 'transition-[width] duration-300 ease-out',
-          )}
-          style={{ width: readerVisible ? clampReaderWidth(readerWidth) : 0 }}
-        >
-          <div
-            style={{ width: clampReaderWidth(readerWidth) }}
-            className={cn('h-full', resizing && 'pointer-events-none')}
-          >
-            {readerVisible && (
-              allBooks.find(b => b.id === openBookId)?.format === 'transcript' ? (
-                <TranscriptReaderPage
-                  key={openBookId}
-                  ref={transcriptReaderRef}
-                  bookId={openBookId}
-                  embedded
-                  initialSeekMs={pendingSeekMs}
-                  onClose={handleCloseReader}
-                  onCloseSidebar={handleCloseReader}
-                  onExtractBlock={block => {
-                    if (!openBookId) return;
-                    const vb = allBooks.find(x => x.id === openBookId);
-                    void extractBlockToCanvas(canvasScope, openBookId, vb?.title ?? '视频', block)
-                      .then(() => toast.success('已提炼到画布'))
-                      .catch(e => toast.error(e instanceof Error ? e.message : '提炼失败'));
-                  }}
-                />
-              ) : (
-                <ReaderPage
-                  key={openBookId}
-                  bookId={openBookId}
-                  embedded
-                  canvasScope={canvasScope}
-                  onClose={handleCloseReader}
-                  onCloseSidebar={handleCloseReader}
-                />
-              )
-            )}
-          </div>
-        </div>
-        {/* 阅读抽屉拖宽手柄（仅读时；优先压画布、不挤 Agent，松手落库） */}
-        {readerVisible && (
-          <ResizeHandle
-            panel="left"
-            width={readerWidth}
-            onResize={w => setReaderWidth(clampReaderWidth(w))}
-            onCommit={() => savePanelWidthByKey(readerWidthKey, readerWidthRef.current)}
-            onReset={() => {
-              const w = clampReaderWidth(defaultReaderWidth);
-              setReaderWidth(w);
-              savePanelWidthByKey(readerWidthKey, w);
-            }}
-            onActiveChange={setResizing}
-            clamp={clampReaderWidth}
-          />
-        )}
 
         {/* 中：画布（project 镜头；保底 CANVAS_MIN）。拖拽期间禁用指针事件，同理让事件回到 window */}
         <div
@@ -362,74 +259,33 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
             onReadSource={(bid, seekMs) => {
               // BEV-250：转写来源「看原文」带时间码——已开同一本 → 直接 seekTo；新开 → 经 initialSeekMs 挂载后跳。
               const wasOpen = openBookId === bid && readerVisible;
-              setOpenBookId(bid);
-              setReaderOpen(true);
-              if (seekMs != null) {
-                setPendingSeekMs(seekMs);
-                if (wasOpen) transcriptReaderRef.current?.seekTo(seekMs);
-              } else {
-                setPendingSeekMs(null); // 普通打开：清掉上次「看原文」的陈留时刻，避免误跳
-              }
+              openReader(bid, seekMs);
+              if (seekMs != null && wasOpen) transcriptReaderRef.current?.seekTo(seekMs);
             }}
             focusBookId={focusBookId}
           />
-          {/* scope 聚焦药丸（步骤 2）：聚焦某书时左上「只看《X》✕」，点击回全景。叠加在画布列，零改画布内部 */}
-          <CanvasScopePill bookTitle={focusBookTitle} onClear={pickTopic} />
           {/* 大纲画布浮层（步骤 3）：右上开关 + 浮层，与阅读并存。仅主题镜头有大纲 */}
           {!isBookLens && (
             <OutlineFloat open={outlineFloatOpen} onToggle={() => setOutlineFloatOpen(o => !o)} />
           )}
         </div>
 
-        {/* Agent 栏拖宽手柄（在 Agent 栏左侧，向左拖变宽；同样优先压画布、不挤阅读面板） */}
-        {agentOpen && (
-          <ResizeHandle
-            panel="right"
-            width={agentWidth}
-            onResize={w => setAgentWidth(clampAgentWidth(w))}
-            onCommit={() => savePanelWidthByKey(AGENT_WIDTH_KEY, agentWidthRef.current)}
-            onReset={() => {
-              const w = clampAgentWidth(AGENT_DEFAULT);
-              setAgentWidth(w);
-              savePanelWidthByKey(AGENT_WIDTH_KEY, w);
-            }}
-            onActiveChange={setResizing}
-            clamp={clampAgentWidth}
-          />
-        )}
-
-        {/* 右：Agent（ChatPanel，书锚点；无成员书时给占位） */}
-        <div
-          className={cn(
-            // BEV-226：同上——AI 栏去掉左边框，不靠线分栏
-            'shrink-0 bg-background overflow-hidden flex flex-col',
-            !resizing && 'transition-[width] duration-200 ease-in-out',
-          )}
-          style={{ width: agentOpen ? clampAgentWidth(agentWidth) : 0 }}
-        >
-          <div style={{ width: clampAgentWidth(agentWidth) }} className="h-full flex flex-col">
-            {chatBook ? (
-              <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={canvasScope} onJumpToCitation={handleCitationJump} />
-            ) : (
-              // BEV-240：无成员书时不再是冷字占位，而是「有 agent 在等你」的引导态。
-              // 第一人称口吻 + 一个明确动作（去内容库导入）；不接真对话（导入书后由真 ChatPanel 接管）。
-              <div className="flex-1 flex flex-col items-center justify-center px-7 text-center gap-4">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-                  <Sparkles className="h-6 w-6" />
-                </div>
-                <div className="space-y-1.5">
-                  <p className="text-sm font-medium text-foreground">这个主题还没有素材</p>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    导入一本书或一篇文章，<br />我就能陪你一起把它研究透。
-                  </p>
-                </div>
-                <Button size="sm" className="gap-1.5" onClick={onBack}>
-                  <Plus className="h-4 w-4" /> 去导入内容
-                </Button>
-              </div>
-            )}
-          </div>
-        </div>
+        {/* 右：Agent 栏（拖宽手柄 + ChatPanel / 导入引导态） */}
+        <AgentPanel
+          agentOpen={agentOpen}
+          agentWidth={agentWidth}
+          agentWidthKey={AGENT_WIDTH_KEY}
+          agentDefault={AGENT_DEFAULT}
+          clampAgentWidth={clampAgentWidth}
+          resizing={resizing}
+          chatBook={chatBook}
+          canvasScope={canvasScope}
+          onResize={w => setAgentWidth(clampAgentWidth(w))}
+          onReset={setAgentWidth}
+          onActiveChange={setResizing}
+          onJumpToCitation={handleCitationJump}
+          onImport={onBack}
+        />
       </div>
     </div>
   );
