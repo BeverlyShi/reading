@@ -905,6 +905,24 @@ describe('二期 · 跨书检索路由', () => {
     expect(sources[0].bookTitle).toBeUndefined();
     expect(sources[0].bookId).toBeUndefined();
   });
+
+  it('多书主题 + 指定书唯一命中（单本结果）候选不带 bookTitle/bookId（角标跟随 route.crossBook 而非 multiBook）', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallWithBook('书B 内容', '书B'))
+      .mockResolvedValueOnce(makeStreamResponse(['答']));
+    mockSearchSimilarChunks.mockResolvedValueOnce([
+      { chunk: { id: 'sB', bookId: 'book-B', chapterChunkId: 'cc', text: '书B段落', charCount: 3, cfiStart: 'cfiB', cfiEnd: null, seq: 0 }, score: 0.9 },
+    ]);
+    const onSources = vi.fn();
+    await sendMessage(MULTI_CTX, [], '书B讲了什么', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(), onSources,
+    });
+    // 虽在多书主题里，但这轮只搜了一本（route.crossBook=false）→ 不加角标，避免 CitationList 每条冒出同一个《书B》
+    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', '书B 内容', 5);
+    const sources = onSources.mock.calls[onSources.mock.calls.length - 1][0];
+    expect(sources[0].bookTitle).toBeUndefined();
+    expect(sources[0].bookId).toBeUndefined();
+  });
 });
 
 describe('二期 · defineTools 跨书 & formatCrossBookResult', () => {

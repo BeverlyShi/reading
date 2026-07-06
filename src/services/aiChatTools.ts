@@ -86,15 +86,16 @@ export async function executeToolCalls(
         resultText = route.crossBook
           ? formatCrossBookResult(fresh, id => titleOf(ctx, id), startIndex)
           : formatToolResult(fresh, titleOf(ctx, route.targetBookId), startIndex);
-        // 溯源信息仅在【多书主题】下附带；单书场景不加，避免 CitationList 冒出冗余「《书名》」角标。
-        const multiBook = !!ctx.scope && ctx.scope.books.length > 1;
+        // 溯源角标（bookId/bookTitle）跟随 route.crossBook——与回灌格式同一判据：只有【真跨书】这轮
+        // 才逐段带书名；单本结果（单书 / 指定书 / 有 focus / 多书主题恰好只搜一本）不加，
+        // 避免 CitationList 每条冒出同一个冗余「《书名》」角标。
         fresh.forEach((h, i) => state.sources.push({
           index: startIndex + i + 1,
           chunkId: h.chunk.id,
           text: h.chunk.text,
           cfiStart: h.chunk.cfiStart ?? '',
           cfiEnd: h.chunk.cfiEnd ?? '',
-          ...(multiBook ? { bookId: h.chunk.bookId, bookTitle: titleOf(ctx, h.chunk.bookId) } : {}),
+          ...(route.crossBook ? { bookId: h.chunk.bookId, bookTitle: titleOf(ctx, h.chunk.bookId) } : {}),
         }));
       }
     }
@@ -119,7 +120,8 @@ function titleOf(ctx: BookContext, bookId: string | undefined): string {
 /**
  * 把 book 参数（书名）对到主题成员书：先精确（大小写不敏感）；否则包含匹配，
  * 【仅当唯一命中才采纳】——多个歧义（如「工作」同时命中《深度工作》《工作的深度》）→ 返回
- * undefined，交由跨书兜底，避免按数组顺序任选一本的不确定行为。
+ * undefined，避免按数组顺序任选一本的不确定行为。返 undefined 后由 routeSearch 决定去向：
+ * 无 focus → 跨书兜底；有 focus → 锚点书（focus 模式本就关闭跨书）。
  */
 function matchBook(
   books: { id: string; title: string }[],
