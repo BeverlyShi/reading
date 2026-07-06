@@ -56,9 +56,9 @@ export function CoverLoading({ title, author, coverData, phase }: CoverLoadingPr
           )}
         </div>
 
-        {/* Title + author */}
-        <div className="text-center px-8">
-          <p className="text-white font-semibold text-base leading-snug">{title}</p>
+        {/* Title + author（标题可能是超长文章标题——截断 2 行 + 断词，避免撑爆封面唤醒态） */}
+        <div className="text-center px-8 max-w-md">
+          <p className="text-white font-semibold text-base leading-snug line-clamp-2 break-words">{title}</p>
           {author && (
             <p className="text-white/55 text-sm mt-1">{author}</p>
           )}

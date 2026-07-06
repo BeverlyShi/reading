@@ -40,7 +40,7 @@ import { type CanvasCardSelection } from './CanvasInfoCard';
 import {
   computeClusterBox, computeAutoPlacement, type ClusterBox,
 } from './canvasLayout';
-import { getScopeTitle, type CanvasCluster, type CanvasNode, type CanvasScope } from '@/services/canvasService';
+import { type CanvasCluster, type CanvasNode, type CanvasScope } from '@/services/canvasService';
 import { NODE_TYPES } from './constants';
 import type { ConversationCanvasProps, CuratePicks } from './types';
 import { useCanvasData } from './hooks/useCanvasData';
@@ -150,12 +150,6 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
 
   // 画布派生数据表：nodeById/clusterById、BEV-204 合并折叠视图、BEV-260 来源调色板 + 聚焦降透明。见 useCanvasData。
   const { nodeById, clusterById, foldedNodes, metaByPrimary, primaryByMember, sourceColor, dimOpacity } = useCanvasData(focusBookId);
-
-  // BEV-251：镜头标题（主题根节点名）。project→项目名；book→该书主题名/书名。scope 变化时取一次。
-  const [scopeTitle, setScopeTitle] = useState('');
-  useEffect(() => {
-    getScopeTitle(scope).then(setScopeTitle).catch(() => setScopeTitle(''));
-  }, [scope]);
 
   // S3：展开/收起富节点（多开；纯前端 state，不落库、不触发整图重排——浮起语义）
   const handleToggleExpand = useCallback((nodeId: string) => {
@@ -468,14 +462,6 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
               );
             });
           })()}
-        </div>
-      )}
-      {/* BEV-274 群岛模式：主题降为左上 header chip（不再是中心放射节点）。
-          max-w 留出居中工具栏的位置，长标题截断、不与工具栏相撞。 */}
-      {islandMode && !inFocus && (
-        <div className="nodrag nopan absolute left-3 top-3 z-20 flex max-w-[calc(50%-13rem)] items-center gap-2 rounded-lg border border-border bg-background/95 px-3 py-1.5 shadow-sm backdrop-blur">
-          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">主题 · 研究</span>
-          <span title={scopeTitle} className="min-w-0 truncate text-sm font-bold text-foreground">{scopeTitle || '未命名主题'}</span>
         </div>
       )}
       <ReactFlow

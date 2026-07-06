@@ -1,10 +1,20 @@
 # 研究画布（ConversationCanvas）
 
-> 最后核实：2026-07-06 · 依据：对话 Agent 跨书检索二期（多书无 focus 默认跨书作答 + citation.bookId 跳对书）+ 研究范围情境一期（CanvasWorkspacePage 组装 researchScope → ChatPanel → bookCtx.scope）+ 'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板支持统一卡片（isCardStack 单点判定）+ 二次评审修复（两层 memo 选中态回归、landing 快照/删除单次读取收口、canvasService 列名映射表）+ BEV-297 全部集成 + 修空岛竞态（冷启动兜底分岛让路落位链）+ 修簇撑出岛外/竖排两卡重叠（估算把结论标题恒当单行→改按字数估其多行换行）+ **card 卡头改渲话题标题(cluster.title)而非结论、折叠隐藏摘要、结论仅详情面板可见（短标题卡口径；estimateCanvasNodeSize 增 title 双口径）** + **卡头视觉改统一胶囊（方案A：去圆点/去左色轴、钴蓝淡描边、加宽 340 CARD_NODE_W、标题 14px；子话题胶囊去「子话题」徽章、圆角对齐 14px）** · 活跃开发区（ConversationCanvas 热区）
+> 最后核实：2026-07-06 · 依据：**画布导航改版步骤 5 + 合并改版**（读/聚焦解耦 useBookScope〔openReader/toggleFocus/clearFocus/closeReader〕；顶栏「主题切换」与「书聚焦 chip」两下拉合并进单个 `TopicNavigator`〔上段本主题的书含阅读/靶心、下段切换其他主题；聚焦时旁挂「只看《X》✕」药丸〕；`BookSpineDock`/`CanvasScopePill`/`BookScopeMenu` 退役、书行抽 `BookScopeRow`；删画布左上「主题·研究」浮标；CanvasWorkspacePage 瘦身 436→292，抽 ReaderDrawer/AgentPanel）**合并 main**：对话 Agent 跨书检索二期（多书无 focus 默认跨书作答 + citation.bookId 跳对书）+ 研究范围情境一期（CanvasWorkspacePage 组装 researchScope → AgentPanel → ChatPanel → bookCtx.scope）+ 'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板统一卡片（isCardStack）+ BEV-297 全部集成 + 修空岛竞态 + 修簇撑出岛外/竖排重叠 + card 卡头改渲话题标题(cluster.title)、折叠隐藏摘要 + 卡头统一胶囊（方案A：钴蓝淡描边、CARD_NODE_W 340、标题 14px） · 活跃开发区（ConversationCanvas 热区）
 
 ## 在哪里
 
-入口 `src/pages/CanvasWorkspacePage.tsx`（左阅读面板 + 中画布 + 右 ChatPanel）。画布本体 `src/components/ConversationCanvas/`（基于 @xyflow/react）：
+入口 `src/pages/CanvasWorkspacePage.tsx`（左阅读面板 + 中画布 + 右 ChatPanel）；阅读/聚焦状态由 `useBookScope` hook（`src/pages/CanvasWorkspacePage/useBookScope.ts`）管理。
+
+> **画布工作台外层叠加（导航改版步骤 5，均在顶栏/页面壳、零改 ConversationCanvas 内部）**：
+> - `WorkspaceTopBar`（顶栏主体）：返回 + 中间 `TopicNavigator`（合并后的唯一导航控件）+ 右侧 Agent 开关
+> - `TopicNavigator`（合并版，仅主题镜头）：主题标题 chip + 合并下拉【上段「本主题的书」：`BookScopeRow` 每行「阅读」(openReader)/「靶心」(toggleFocus) 两独立按钮，互不触发｜下段「切换到其他主题」：点=横跳画布】；聚焦时标题旁按需冒「只看《X》✕」药丸（onClearFocus）。**其他主题只作切换入口不展开其书**——靶心聚焦的是当前加载的画布，未加载主题的书无法聚焦
+> - `BookScopeRow`（新增）：「本主题的书」单行（封面+进度+阅读+靶心），供 TopicNavigator 复用
+> - `OutlineFloat`（保留）：画布列右上开关 + 浮层，内渲复用 `OutlineSidebar`，与阅读并存，仅主题镜头
+> 
+> **读/聚焦解耦**（步骤 5）：`useBookScope` 提供 `openReader(id, seekMs?)`（仅改阅读态） / `toggleFocus(id)`（仅改聚焦态） / `clearFocus()` / `closeReader()`，互相独立。原「阅读即聚焦」的 onReadBook 与 handleCloseReader 已删除。聚焦效果本体仍是 `useCanvasData` 的 `dimOpacity`（其他来源降 0.32）。**大纲**：`detailClusterId` 打开子话题详情时 `setOutlineFloatOpen(true)`（原 BEV-268 左栏 `leftTab` 双 tab 已退役）。
+
+画布本体 `src/components/ConversationCanvas/`（基于 @xyflow/react）：
 
 | 文件 | 职责 |
 |---|---|
@@ -17,7 +27,9 @@
 | `CanvasNode.tsx` / `ClusterGroupNode.tsx` | 要点节点 / 簇包围盒 |
 | `IslandRegionNode.tsx` + `canvasIslands.ts` | 群岛分组软轮廓与装箱（BEV-271/272） |
 | `HierarchyNodes.tsx` + `canvasTree.ts` + `SubtopicDetailPanel.tsx` | 多级簇树与子话题详情（BEV-259/295） |
-| `OutlineSidebar.tsx` + `canvasOutline.ts` | 左栏大纲投影（BEV-268/295） |
+| `OutlineSidebar.tsx` + `canvasOutline.ts` | 大纲结论投影派生视图（BEV-268/295）；导航改版后由 `OutlineFloat` 渲成画布右上浮层（原左栏「目录/大纲」双 tab 退役），组件本身零改动 |
+| `OutlineFloat.tsx` | 大纲画布右上浮层壳：开关按钮 + 限高滚动容器内渲 `OutlineSidebar`，受控 open/onToggle，与阅读并存 |
+| `BookScopeRow.tsx` | 「本主题的书」单行（封面+进度+「阅读」「靶心」两独立按钮，分别调 openReader / toggleFocus，互不触发）；供 `TopicNavigator` 合并下拉复用 |
 | `RelationPicker.tsx` / `CanvasInfoCard.tsx` | 已有边「改关系」选择器（拉线判不到关系时的回退弹窗已移除，BEV-297）/ 节点边浮层信息卡 |
 | `canvasLayout.ts` / `canvasMergeView.ts` | 几何工具 / 软合并去重渲染（BEV-202） |
 
