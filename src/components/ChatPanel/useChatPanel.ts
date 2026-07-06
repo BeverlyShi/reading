@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { loadHistory, clearConversation, type AIChatMessage, type BookContext } from '@/services/aiChatService';
+import { loadHistory, clearConversation, type AIChatMessage, type BookContext, type ResearchScope } from '@/services/aiChatService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import type { Book } from '@/types/book';
 import type { CanvasScope } from '@/services/canvasService';
@@ -19,8 +19,10 @@ export function useChatPanel(props: {
   book: Book;
   currentChapter: string;
   canvasScope?: CanvasScope;
+  /** 研究范围（多书主题情境）：喂给对话 Agent 做情境感知；缺省 = 单书旧行为 */
+  researchScope?: ResearchScope;
 }) {
-  const { initialContext, book, currentChapter, canvasScope } = props;
+  const { initialContext, book, currentChapter, canvasScope, researchScope } = props;
 
   // ── 跨域共享 state / ref ──
   const [messages, setMessages] = useState<AIChatMessage[]>([]);
@@ -42,7 +44,8 @@ export function useChatPanel(props: {
     title: book.title,
     author: book.author ?? '',
     currentChapter,
-  }), [book.id, book.title, book.author, currentChapter]);
+    scope: researchScope,
+  }), [book.id, book.title, book.author, currentChapter, researchScope]);
 
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const loadScope = useCanvasStore(s => s.loadScope);

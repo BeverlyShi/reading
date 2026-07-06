@@ -22,7 +22,7 @@ import { ChatPanel } from '@/components/ChatPanel/ChatPanel';
 import { ReaderPage } from '@/pages/ReaderPage';
 import { TranscriptReaderPage, type TranscriptReaderHandle } from '@/pages/TranscriptReaderPage';
 import { extractBlockToCanvas } from '@/services/transcriptExtractService';
-import type { Citation } from '@/services/aiChatService';
+import type { Citation, ResearchScope } from '@/services/aiChatService';
 import { ResizeHandle } from '@/components/ResizeHandle';
 import { useBookStore } from '@/stores/bookStore';
 import { useCanvasStore } from '@/stores/canvasStore';
@@ -176,6 +176,17 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
     () => (openBookId ? allBooks.find(b => b.id === openBookId) : undefined) ?? memberBooks[0],
     [openBookId, allBooks, memberBooks],
   );
+  // 研究范围（喂给对话 Agent 做情境感知）：主题名 + 全部成员书 + 正在读哪本。
+  // memberBooks 为空（单书镜头 / 项目未就位）→ 不给 scope，Agent 走单书旧行为。
+  // 一期检索仍锁 chatBook 单本；scope 只影响 prompt 的情境感知与多书作答规矩。
+  const researchScope = useMemo<ResearchScope | undefined>(() => {
+    if (memberBooks.length === 0) return undefined;
+    return {
+      topicName: project?.name ?? chatBook?.title ?? '',
+      books: memberBooks.map(b => ({ id: b.id, title: b.title, author: b.author ?? '' })),
+      focusBookId: openBookId,
+    };
+  }, [memberBooks, project?.name, chatBook?.title, openBookId]);
   // BEV-270：侧边栏「📖 阅读」——左栏原地切到嵌入 Reader（普通打开，清掉「看原文」陈留跳转时刻）。
   const onReadBook = useCallback((id: string) => {
     setOpenBookId(id);
@@ -184,12 +195,14 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   }, []);
 
   // AI 引用「进原书这一处」（BEV-244）：转写走时间码即时跳；EPUB/文章 → 召回左侧阅读面板
-  // （锚当前对话书 chatBook）+ 经 store 信号驱动嵌入 ReaderPage 跳转高亮（reader 重挂后 ready 再消费，时序天然对齐）。
+  // 经 store 信号驱动嵌入 ReaderPage 跳转高亮（reader 重挂后 ready 再消费，时序天然对齐）。
+  // 二期跨书：优先打开引用【实际出自】的那本书（c.bookId），跨书回答点引用才跳对；单书场景回退 chatBook。
   const handleCitationJump = useCallback((c: Citation) => {
     const m = /^t:(\d+)/.exec(c.jumpCfi);
     if (m) { transcriptReaderRef.current?.seekTo(Number(m[1])); return; }
     if (!c.jumpCfi) return;
-    if (chatBook) { setOpenBookId(chatBook.id); setReaderOpen(true); }
+    const targetBookId = c.bookId ?? chatBook?.id;
+    if (targetBookId) { setOpenBookId(targetBookId); setReaderOpen(true); }
     requestCitationJump(c);
   }, [chatBook, requestCitationJump]);
 
@@ -458,7 +471,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
         >
           <div style={{ width: clampAgentWidth(agentWidth) }} className="h-full flex flex-col">
             {chatBook ? (
-              <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={canvasScope} onJumpToCitation={handleCitationJump} />
+              <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={canvasScope} researchScope={researchScope} onJumpToCitation={handleCitationJump} />
             ) : (
               // BEV-240：无成员书时不再是冷字占位，而是「有 agent 在等你」的引导态。
               // 第一人称口吻 + 一个明确动作（去内容库导入）；不接真对话（导入书后由真 ChatPanel 接管）。
