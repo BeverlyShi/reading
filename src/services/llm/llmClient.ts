@@ -18,7 +18,7 @@ import { deepseekAdapter } from './providers/deepseek';
 import { readSseStream } from './sse';
 import {
   NoApiKeyError,
-  type ChatOptions, type ChatResult, type LlmMessage, type ProviderAdapter, type StreamHandlers,
+  type ChatOptions, type ChatResult, type LlmMessage, type LlmUsage, type ProviderAdapter, type StreamHandlers,
 } from './types';
 
 /**
@@ -37,6 +37,7 @@ function guardResult(result: ChatResult): ChatResult {
       content,
       finishReason: 'tool_calls',
       toolCalls: [...(result.toolCalls ?? []), ...salvaged],
+      salvaged: true, // P0/T3：标记本结果的 toolCalls 系抢救而来（usage 经 ...result 透传）
     };
   }
   return { ...result, content };
@@ -113,6 +114,7 @@ export async function chatStream(
   const dsmlFilter = new DsmlStreamFilter();
   let full = '';
   let finishReason = '';
+  let usage: LlmUsage | undefined; // P0/T2：流式最后一帧的 usage（需 stream_options.include_usage）
   const emit = (text: string) => {
     if (!text) return;
     full += text;
@@ -124,17 +126,18 @@ export async function chatStream(
       const delta = adapter.parseStreamData(data);
       if (!delta) return;
       if (delta.finishReason) finishReason = delta.finishReason;
+      if (delta.usage) usage = delta.usage;
       if (delta.contentDelta) emit(dsmlFilter.push(delta.contentDelta));
     },
     { onBatchEnd: handlers.onBatch ? () => handlers.onBatch?.(full) : undefined },
   );
   const { safeTail, suppressed } = dsmlFilter.finalize();
   emit(safeTail);
-  if (!suppressed) return { content: full, finishReason };
+  if (!suppressed) return { content: full, finishReason, usage };
 
   console.warn('[llm] 流式响应中检测到 DSML 工具标记泄漏，已截留', suppressed.slice(0, 200));
   const salvaged = salvageDsmlToolCalls(suppressed);
   return salvaged.length > 0
-    ? { content: full, finishReason: 'tool_calls', toolCalls: salvaged }
-    : { content: full, finishReason };
+    ? { content: full, finishReason: 'tool_calls', toolCalls: salvaged, salvaged: true, usage }
+    : { content: full, finishReason, usage };
 }

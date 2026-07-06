@@ -1,0 +1,173 @@
+/**
+ * aiChatTrace.ts — 对话 Agent 的开发态内部 Trace（P0 可观测性）
+ *
+ * 目的：agent 答得差时能看出「为什么」——没检索到？分数低？模型无视结果？只转一圈就停？
+ * 还是撞了 MAX_TOOL_ROUNDS 上限报错？给两段式 RAG 主循环装一个纯内部（devtools console）
+ * 的仪表盘，作为議題 A（要不要上 ReAct）的 go/no-go 数据依据。
+ *
+ * 设计约束：
+ *  - 纯内部，不面向用户；不改主循环任何行为（只在关键节点插薄调用）。
+ *  - 开关 ENABLED 挂 import.meta.env.DEV——开发自动开、`pnpm build` 生产自动关（死代码）；
+ *    可 `window.__chatTrace = false` 一键运行时全关。
+ *  - 两档详细度在【调用时】读 `window.__chatTraceDetail`（默认 summary），免重编译即时切。
+ *  - 每个函数首行 enabled 短路，字符串格式化重活都在 guard 之内——生产零开销、零内容泄漏
+ *    （本 app 读的是用户的书）。
+ *  - 全部用 import type（BookContext / ChatResult / SemanticSearchHit）——type-only 擦除，
+ *    无运行时循环依赖（aiChatService 反向 import 本模块是运行时依赖，故本模块不可反向运行时依赖它）。
+ */
+
+import type { BookContext } from './aiChatService';
+import type { ChatResult, LlmMessage, LlmUsage } from './llm/types';
+import type { SemanticSearchHit } from './semanticSearchService';
+
+declare global {
+  interface Window {
+    /** 强制关闭 trace（即便 DEV）：控制台敲 `window.__chatTrace = false` 一键全关 */
+    __chatTrace?: boolean;
+    /** 上下文详细度：'full' = 完整不截断；缺省 = summary（前若干字）。即时生效免重编译 */
+    __chatTraceDetail?: 'summary' | 'full';
+  }
+}
+
+/** 总开关：DEV 且未被运行时强制关闭。生产构建下 import.meta.env.DEV 为 false → 恒 false。 */
+function enabled(): boolean {
+  return import.meta.env.DEV && (typeof window === 'undefined' || window.__chatTrace !== false);
+}
+
+/** 当前详细度（调用时读，支持运行时即时切）。 */
+function isFull(): boolean {
+  return typeof window !== 'undefined' && window.__chatTraceDetail === 'full';
+}
+
+/** 归一空白后取前 max 字；超长标「（共 X 字，省略 Y 字）」。 */
+function preview(text: string, max: number): string {
+  const t = (text ?? '').replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  return `${t.slice(0, max)}…（共 ${t.length} 字，省略 ${t.length - max} 字）`;
+}
+
+/** 一组 toolCalls 是否为 DSML 泄漏抢救而来（id 恒为 dsml-salvaged-N，见 dsmlGuard）。 */
+function salvagedFromCalls(toolCalls: ChatResult['toolCalls']): boolean {
+  return !!toolCalls?.some(tc => tc.id?.startsWith('dsml-salvaged-'));
+}
+
+/** 该轮 ChatResult 的 toolCalls 是否为抢救而来：优先显式字段（T3），回退 id 前缀启发（T1）。 */
+function isSalvaged(round: ChatResult): boolean {
+  return round.salvaged ?? salvagedFromCalls(round.toolCalls);
+}
+
+/** 由 targetBookId 取书名（scope 成员书里找，回退 ctx.title）。 */
+function titleOf(ctx: BookContext, bookId: string): string {
+  return ctx.scope?.books.find(b => b.id === bookId)?.title ?? ctx.title;
+}
+
+// ── 打点函数（统一标签前缀，便于 console 过滤：[上下文][模型决策][工具返回][路由][检索]…）──
+
+/** 一次提问开始：分隔符 + 提问原文 + 单书/多书镜头。 */
+export function traceTurnStart(userMsg: string, multiBook: boolean): void {
+  if (!enabled()) return;
+  console.log(`\n════════ 对话 Agent Trace · ${multiBook ? '多书主题' : '单书'}镜头 ════════`);
+  console.log(`[提问] ${preview(userMsg, 200)}`);
+}
+
+/** 完整上下文 messages 逐条：role + 字数 + 前 80 字（summary）/ 完整（full）。 */
+export function traceContext(label: string, messages: LlmMessage[]): void {
+  if (!enabled()) return;
+  const full = isFull();
+  console.log(`[上下文] ${label} · 共 ${messages.length} 条`);
+  messages.forEach((m, i) => {
+    if (m.tool_calls?.length) {
+      const names = m.tool_calls.map(tc => tc.function?.name).join(', ');
+      const extra = m.content ? ` + 正文「${preview(m.content, 40)}」` : '';
+      console.log(`[上下文]   ${i + 1}. ${m.role} → tool_calls: ${names}${salvagedFromCalls(m.tool_calls) ? ' [抢救]' : ''}${extra}`);
+      return;
+    }
+    const c = m.content ?? '';
+    const tag = m.tool_call_id ? `tool(id=${m.tool_call_id})` : m.role;
+    console.log(`[上下文]   ${i + 1}. ${tag} · ${c.length}字 · ${full ? c : preview(c, 80)}`);
+  });
+}
+
+/** 模型这一步的决策：调工具（名+参数，含抢救标记）/ 结束直接作答。 */
+export function traceModelDecision(round: ChatResult): void {
+  if (!enabled()) return;
+  if (round.finishReason === 'tool_calls' && round.toolCalls?.length) {
+    if (isSalvaged(round)) {
+      console.log(`[抢救] 检测到 DSML 泄漏已被抢救为工具调用（id=dsml-salvaged-*）——模型本想调工具却写成了乱码标记`);
+    }
+    round.toolCalls.forEach(tc => {
+      console.log(`[模型决策] 调用 ${tc.function?.name} · 参数 ${preview(tc.function?.arguments ?? '', isFull() ? 400 : 120)}`);
+    });
+  } else {
+    console.log(`[模型决策] 结束（finishReason=${round.finishReason || '空'}）→ 输出正文，不调工具`);
+  }
+}
+
+/** routeSearch 判定 + 为什么（把 crossBook/target 与判据 multiBook/focus/book参数一起亮出来）。 */
+export function traceRoute(
+  ctx: BookContext,
+  bookArg: string | undefined,
+  route: { crossBook: boolean; targetBookId: string },
+): void {
+  if (!enabled()) return;
+  const scope = ctx.scope;
+  const multiBook = !!scope && scope.books.length > 1;
+  let why: string;
+  if (route.crossBook) why = '多书主题且无 focus → 跨全主题检索';
+  else if (multiBook && bookArg) why = `多书 + 指定 book「${bookArg}」→ 锚定单本（唯一命中该书，否则回退锚点书）`;
+  else if (multiBook && scope!.focusBookId) why = '多书 + 有 focus → 锚定在读那本';
+  else if (multiBook) why = '多书但无 book 参数 → 落锚点书';
+  else why = '单书 / 无 scope → 锚点书';
+  console.log(`[路由] ${route.crossBook ? '跨书检索' : '单书检索'} → target=${route.targetBookId}《${titleOf(ctx, route.targetBookId)}》`);
+  console.log(`[路由]   因为：${why}｜判据 multiBook=${multiBook} · focusBookId=${scope?.focusBookId ?? 'null'} · book参数=${bookArg ?? '无'}`);
+}
+
+/** 一次检索的 query / 命中数 / 每段相似度分数 + chunk + 来源书。零命中显式警示。 */
+export function traceRetrieval(query: string, hits: SemanticSearchHit[], crossBook: boolean): void {
+  if (!enabled()) return;
+  console.log(`[检索] query「${preview(query, 120)}」· ${crossBook ? '跨书' : '单书'} · 命中 ${hits.length} 段`);
+  if (hits.length === 0) {
+    console.log('[检索]   ⚠ 零命中——没检索到 / 书未建向量索引 / 无 siliconflow key（此时 agent 只能空答）');
+    return;
+  }
+  const textLen = isFull() ? 200 : 50;
+  hits.forEach((h, i) => {
+    console.log(`[检索]   #${i + 1} score=${h.score.toFixed(4)} · chunk=${h.chunk.id} · book=${h.chunk.bookId} · ${preview(h.chunk.text, textLen)}`);
+  });
+}
+
+/** 工具返回给模型的内容（前 200 字）。 */
+export function traceToolReturn(name: string, text: string): void {
+  if (!enabled()) return;
+  console.log(`[工具返回] ${name || '未知工具'} → ${preview(text, 200)}`);
+}
+
+/** 工具环第 n 圈分隔符。 */
+export function traceRoundSep(n: number): void {
+  if (!enabled()) return;
+  console.log(`──────── 工具环 · 第 ${n} 圈 ────────`);
+}
+
+/** 循环退出原因（答完满意 / 已上屏正文 / 撞上限报错 / 无工具直接作答）——诊断「浅答」最直接的信号。 */
+export function traceExit(reason: string): void {
+  if (!enabled()) return;
+  console.log(`[退出] ${reason}`);
+}
+
+/** 最终输出（前 120 字 / full 完整）。 */
+export function traceFinalOutput(content: string): void {
+  if (!enabled()) return;
+  console.log(`[最终输出] ${isFull() ? content : preview(content, 120)}`);
+}
+
+/** token 用量（provider 返回的 usage；流式需 stream_options.include_usage 支持，缺省不打）。 */
+export function traceUsage(label: string, usage: LlmUsage | undefined): void {
+  if (!enabled() || !usage) return;
+  console.log(`[token] ${label}: prompt=${usage.promptTokens} · completion=${usage.completionTokens} · total=${usage.totalTokens}`);
+}
+
+/** 某阶段耗时（毫秒）。 */
+export function traceTiming(label: string, ms: number): void {
+  if (!enabled()) return;
+  console.log(`[耗时] ${label}: ${Math.round(ms)}ms`);
+}

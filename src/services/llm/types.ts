@@ -44,18 +44,31 @@ export interface ChatOptions {
   apiKey?: string;
 }
 
+/** token 用量：provider 响应里的 usage，映射为统一字段（缺省 = provider 未返回）。 */
+export interface LlmUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
 export interface ChatResult {
   content: string;
   finishReason: string;
   toolCalls?: LlmToolCall[];
   /** thinking 模式下的思考过程；tool 回路回灌 assistant 消息时须原样传回（见 LlmMessage） */
   reasoningContent?: string;
+  /** token 用量（P0/T2 可观测性）：非流式恒有；流式需 provider 支持 stream_options.include_usage */
+  usage?: LlmUsage;
+  /** 该结果的 toolCalls 是否由 DSML 泄漏抢救而来（P0/T3；见 dsmlGuard、llmClient.guardResult） */
+  salvaged?: boolean;
 }
 
 /** 一行 SSE data 载荷解析出的增量 */
 export interface StreamDelta {
   contentDelta?: string;
   finishReason?: string;
+  /** usage 帧（流式最后一帧，choices 为空、仅顶层 usage；需 stream_options.include_usage） */
+  usage?: LlmUsage;
 }
 
 export interface StreamHandlers {

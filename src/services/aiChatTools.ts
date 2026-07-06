@@ -9,6 +9,7 @@ import type { LlmMessage, LlmToolCall } from './llm/types';
 import { searchSimilarChunks, searchAcrossBooks, type SemanticSearchHit } from './semanticSearchService';
 import { formatToolResult, formatCrossBookResult } from './prompts/chat';
 import type { BookContext, CitationCandidate, SendMessageCallbacks } from './aiChatService';
+import * as trace from './aiChatTrace';
 
 const MAX_CALLS_PER_ROUND = 5; // 单轮最多执行 5 个工具调用（防模型失控扫库）
 const CROSS_K_PER_BOOK = 2;    // 二期跨书：每本书取的段数（成本预算）
@@ -73,9 +74,11 @@ export async function executeToolCalls(
         if (typeof parsed.book === 'string' && parsed.book.trim()) bookArg = parsed.book.trim();
       } catch { /* 解析失败则直接用用户原文、不指定书 */ }
       const route = routeSearch(ctx, bookArg);
+      trace.traceRoute(ctx, bookArg, route);
       const hits = route.crossBook
         ? capCrossHits(await searchAcrossBooks(ctx.scope!.books.map(b => b.id), query, CROSS_K_PER_BOOK))
         : await searchSimilarChunks(route.targetBookId, query, kPerQuery);
+      trace.traceRetrieval(query, hits, route.crossBook);
       const fresh = hits.filter(h => !state.seenChunkIds.has(h.chunk.id));
       fresh.forEach(h => state.seenChunkIds.add(h.chunk.id));
       state.withCitation = true;
@@ -99,6 +102,7 @@ export async function executeToolCalls(
         }));
       }
     }
+    trace.traceToolReturn(tc.function?.name ?? '', resultText);
     toolMsgs.push({ role: 'tool', tool_call_id: tc.id, content: resultText });
   }
   // 超上限的调用也要有 tool response（缺失会 400），一律回「已达上限」

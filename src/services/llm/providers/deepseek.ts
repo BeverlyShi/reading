@@ -3,7 +3,7 @@
  */
 
 import type {
-  ChatOptions, ChatResult, LlmMessage, LlmToolCall, ProviderAdapter, StreamDelta,
+  ChatOptions, ChatResult, LlmMessage, LlmToolCall, LlmUsage, ProviderAdapter, StreamDelta,
 } from '../types';
 
 const API_URL = 'https://api.deepseek.com/chat/completions';
@@ -13,7 +13,19 @@ interface DeepSeekChoice {
   message?: { content?: string | null; reasoning_content?: string | null; tool_calls?: LlmToolCall[] };
   delta?: { content?: string | null };
 }
-interface DeepSeekResponse { choices?: DeepSeekChoice[] }
+/** OpenAI 风格 usage；流式最后一帧（choices 为空）携带，需请求带 stream_options.include_usage */
+interface DeepSeekUsage { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+interface DeepSeekResponse { choices?: DeepSeekChoice[]; usage?: DeepSeekUsage }
+
+/** DeepSeek usage → 统一 LlmUsage；无 usage 返回 undefined（表示 provider 未给）。 */
+function mapUsage(u: DeepSeekUsage | undefined): LlmUsage | undefined {
+  if (!u) return undefined;
+  return {
+    promptTokens: u.prompt_tokens ?? 0,
+    completionTokens: u.completion_tokens ?? 0,
+    totalTokens: u.total_tokens ?? 0,
+  };
+}
 
 export const deepseekAdapter: ProviderAdapter = {
   id: 'deepseek',
@@ -33,7 +45,12 @@ export const deepseekAdapter: ProviderAdapter = {
     if (opts.tools !== undefined) body.tools = opts.tools;
     if (opts.toolChoice !== undefined) body.tool_choice = opts.toolChoice;
     if (opts.parallelToolCalls !== undefined) body.parallel_tool_calls = opts.parallelToolCalls;
-    if (stream) body.stream = true;
+    if (stream) {
+      body.stream = true;
+      // 让流式最后一帧（choices 为空）携带 usage（P0/T2 token 可观测）。OpenAI 兼容标准字段；
+      // 该帧对 delta 解析无害（无 contentDelta/finishReason），仅供 parseStreamData 读 usage。
+      body.stream_options = { include_usage: true };
+    }
 
     return {
       url: API_URL,
@@ -43,21 +60,25 @@ export const deepseekAdapter: ProviderAdapter = {
   },
 
   parseResponse(json): ChatResult {
-    const choice = (json as DeepSeekResponse)?.choices?.[0];
+    const res = json as DeepSeekResponse;
+    const choice = res?.choices?.[0];
     return {
       content: choice?.message?.content ?? '',
       finishReason: choice?.finish_reason ?? '',
       toolCalls: choice?.message?.tool_calls,
       reasoningContent: choice?.message?.reasoning_content ?? undefined,
+      usage: mapUsage(res?.usage), // 非流式响应恒带 usage
     };
   },
 
   parseStreamData(data): StreamDelta | null {
     try {
-      const choice = (JSON.parse(data) as DeepSeekResponse)?.choices?.[0];
+      const res = JSON.parse(data) as DeepSeekResponse;
+      const choice = res?.choices?.[0];
       return {
         contentDelta: choice?.delta?.content ?? undefined,
         finishReason: choice?.finish_reason ?? undefined,
+        usage: mapUsage(res?.usage), // usage 帧 choices 为空、仅顶层 usage
       };
     } catch {
       return null; // 格式异常行忽略（沿自各服务原行为）
