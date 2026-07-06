@@ -82,12 +82,10 @@ export interface ConclusionCardData {
   isChild?: boolean;
   /** BEV-295：父簇标题（层级路径提示，徽章 title 提示用）。 */
   parentTitle?: string | null;
-  /** BEV-295：胶囊态（子簇默认形态）：只显示徽章 + 主题，点击展开为完整挂卡（逐层下钻）。 */
+  /** 胶囊态（子簇折叠形态）：只显示主题，点击就地展开为完整卡片（cardExpanded → 渲成卡片堆，邻居不动）。 */
   capsule?: boolean;
   /** 点头部箭头切换折叠/展开（落库 + 触发岛重排）。 */
   onToggleExpand: (clusterId: string) => void;
-  /** BEV-295：子簇胶囊点击 → 打开详情面板（取代就地展开）。提供时胶囊走此回调，否则回退 onToggleExpand。 */
-  onOpenDetail?: (clusterId: string) => void;
   /** BEV-294 / PR1：展开态卡底「看原文」——卡级出处（回到生成这张卡的书中位置 / AI 回复）。 */
   onReadOrigin?: (clusterId: string) => void;
   /** BEV-294 / PR4：追问（复用 BEV-132 锚点机制）。要点行 hover 按钮=要点级；卡头按钮=卡级（锚卡内首要点）。 */
@@ -945,8 +943,8 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
           (data.isPlacing ? ' opacity-60' : '')
         }
         role="button"
-        title={`查看子话题「${data.title || '未命名'}」`}
-        onClick={e => { e.stopPropagation(); (data.onOpenDetail ?? data.onToggleExpand)(data.clusterId); }}
+        title={`展开/收起子话题「${data.title || '未命名'}」`}
+        onClick={e => { e.stopPropagation(); data.onToggleExpand(data.clusterId); }}
       >
         <TreeHandles />
         <span className="flex-1 truncate text-[13px] font-semibold text-[var(--canvas-body)]">{data.title || '未命名'}</span>

@@ -112,32 +112,37 @@ export function useCanvasViewport(opts: {
   useEffect(() => {
     if (!pendingFocus) return;
     const c = clusters.find(x => x.id === pendingFocus);
-    // 仍处于「未摆放」态（未锁定且在原点）→ 等摆放完成后本 effect 会再次触发
-    if (!c || (!c.positionLocked && c.positionX === 0 && c.positionY === 0)) return;
+    // 群岛模式下 'card' 簇坐标由 islandLayout 给（DB 常为 0,0 未锁定），有布局坐标即视为「已摆放」，不再空等。
+    const hasIslandPos = islandLayout?.pos.has(cluNodeId(pendingFocus)) ?? false;
+    // 仍处于「未摆放」态（无布局坐标、未锁定、且在原点）→ 等摆放完成后本 effect 会再次触发
+    if (!c || (!hasIslandPos && !c.positionLocked && c.positionX === 0 && c.positionY === 0)) return;
     const t = setTimeout(() => {
-      const node = getNode(pendingFocus);
+      const rfNode = getNode(pendingFocus);
       const box = clusterBoxes.get(pendingFocus);
       const vp = wrapperRef.current?.getBoundingClientRect();
-      if (node && box && vp) {
+      // 'card' 簇的 RF 节点以成员节点 id 为键，getNode(clusterId) 取不到 → 回退用群岛布局里该簇的渲染坐标，
+      // 使「新簇落地」与「大纲点击聚焦」两条入口对卡片簇也能正确平移居中（否则会走兜底 fitView 到不存在节点）。
+      const pos = rfNode?.position ?? islandLayout?.pos.get(cluNodeId(pendingFocus)) ?? null;
+      if (pos && box && vp) {
         // 可读聚焦：簇中心（group 位置已吸收 offset）+ min(READABLE, fitZoom) 缩放
         const READABLE = 1.0, PADDING = 0.18, MIN_Z = 0.2, MAX_Z = 2;
         const availW = vp.width * (1 - 2 * PADDING);
         const availH = vp.height * (1 - 2 * PADDING);
         const fitZoom = Math.max(MIN_Z, Math.min(MAX_Z, Math.min(availW / box.width, availH / box.height)));
         const zoom = Math.min(READABLE, fitZoom); // 够大就 100%，放不下才缩到框住整簇
-        const cx = node.position.x + box.width / 2;
-        const cy = node.position.y + box.height / 2;
+        const cx = pos.x + box.width / 2;
+        const cy = pos.y + box.height / 2;
         const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         setCenter(cx, cy, { zoom, duration: reduceMotion ? 0 : 600 });
       } else {
-        // 兜底：拿不到节点/尺寸/视口时退回原「框住整簇」行为
+        // 兜底：拿不到坐标/尺寸/视口时退回原「框住整簇」行为
         fitView({ nodes: [{ id: pendingFocus }], padding: 0.3, duration: 300 });
       }
       setHighlightClusterId(pendingFocus);
       consumeFocus();
     }, 0);
     return () => clearTimeout(t);
-  }, [pendingFocus, clusters, clusterBoxes, fitView, setCenter, getNode, consumeFocus, wrapperRef, setHighlightClusterId]);
+  }, [pendingFocus, clusters, clusterBoxes, fitView, setCenter, getNode, consumeFocus, wrapperRef, setHighlightClusterId, islandLayout]);
 
   // 高亮短暂存在后自动清除
   useEffect(() => {
