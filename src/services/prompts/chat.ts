@@ -167,6 +167,23 @@ export function formatCrossBookResult(
 }
 
 /**
+ * BEV-300 检索端「无索引」显式化：目标书（或全部成员书）没有向量时不发起检索，
+ * 回灌这条显式状态——模型才有机会老实告知用户，而不是拿到空结果后凭记忆空手编。
+ */
+export function formatNoIndexResult(titles: string[], crossBook: boolean): string {
+  const list = titles.map(t => `《${t}》`).join('、');
+  const scope = crossBook ? `本主题的书（${list}）` : list;
+  return `${scope}尚未建立语义索引（通常是导入后还没打开过，或向量化未完成），本轮无法检索原文。` +
+    `请如实告知用户：这本书暂时不能引用原文回答，打开一次该书即可建立索引。` +
+    `你可以基于对话上下文提供一般性回答，但必须先声明未查证原文；禁止假装引用原文，禁止使用 [段落 N] 引用格式。`;
+}
+
+/** 跨书检索时部分成员书无索引：附在检索结果末尾的提示（不静默漏检）。 */
+export function formatUnindexedNote(titles: string[]): string {
+  return `\n\n（提示：${titles.map(t => `《${t}》`).join('、')}尚未建立语义索引，未参与本轮检索；涉及这几本书的内容请说明未查证原文。）`;
+}
+
+/**
  * BEV-155：检索路径下追加到 system prompt 的引用标注规则（方案 2：片段级）。
  * 让模型在引用某段时给出它依据的逐字原文片段，前端据此定位到具体句子并高亮。
  */
