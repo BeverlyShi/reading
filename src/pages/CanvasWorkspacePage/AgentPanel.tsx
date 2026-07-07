@@ -65,8 +65,8 @@ export function AgentPanel({
       {/* 右：Agent（ChatPanel，书锚点；无成员书时给占位） */}
       <div
         className={cn(
-          // BEV-226：AI 栏去掉左边框，不靠线分栏
-          'shrink-0 bg-background overflow-hidden flex flex-col',
+          // Agent 面板重设计：恢复左侧发丝线立容器感（推翻 BEV-226「不靠线分栏」，产品已批准）
+          'shrink-0 bg-background overflow-hidden flex flex-col border-l border-border/60',
           !resizing && 'transition-[width] duration-200 ease-in-out',
         )}
         style={{ width: agentOpen ? clampAgentWidth(agentWidth) : 0 }}

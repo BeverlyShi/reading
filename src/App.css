@@ -251,6 +251,17 @@
   .aurora-dot { animation: none !important; }
 }
 
+/* Agent 面板：话题切换提示条入场——300ms 上滑淡入（标准缓动），替代生硬插入。
+   只动 opacity / transform，GPU 加速。 */
+@keyframes chatSuggestIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+.chat-suggest-in { animation: chatSuggestIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-suggest-in { animation: none; }
+}
+
 /* ── BEV-189：分类中整卡极光呼吸 + 揭晓动效（C-2 终稿）──────────────
    分类中：卡片罩一层 12-16% 浓度的极光渐变，横向流动（4s）× 明灭呼吸（1.8s）双层。
    揭晓：主题 chip 盖章（chip-stamp）→ 卡片移入分组时展开淡入（book-arrive）；

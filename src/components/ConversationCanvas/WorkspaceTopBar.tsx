@@ -56,7 +56,7 @@ export function WorkspaceTopBar({
   return (
     <div
       data-tauri-drag-region
-      className="relative z-50 flex h-11 shrink-0 select-none items-center gap-2 px-3"
+      className="relative z-50 flex h-11 shrink-0 select-none items-center gap-2 border-b border-border/50 px-3"
     >
       {/* 左：返回 + 展开 */}
       <Button variant="ghost" size="sm" className="h-7 shrink-0 gap-1 px-2" onClick={onBack}>
