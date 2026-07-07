@@ -9,3 +9,20 @@
 .react-flow__edge.selectable:hover .react-flow__edge-path {
   stroke: var(--canvas-accent) !important;
 }
+
+/* 布局位移过渡（PR2）：整理 / 展开收起引发的 reflow 不再瞬移，用户能追踪卡片去向。
+   300ms 标准缓动（design-spec §6），只动 transform（性能红线）。
+   - 拖拽中禁用（RF 给被拖节点挂 .dragging）：跟手优先；
+   - 首挂载不动画（新 DOM 首帧即最终 transform，无起点可过渡）；
+   - 已知取舍：连线端点由 RF 状态直算、不随 CSS 过渡插值 → 动画期间边先行就位 ~300ms。 */
+.react-flow__node {
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.react-flow__node.dragging {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .react-flow__node {
+    transition: none;
+  }
+}
