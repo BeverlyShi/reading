@@ -1,6 +1,6 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-07 · 依据：Agent 面板重设计（`aiChatStore.saveMessage` 改按 id upsert；停止生成为 UI 层软停止，llm 链路暂无 AbortSignal）+ 对话历史清洗·历史污染第 0 步（新增 `aiChatHistory.ts` 纯函数模块：assistant 旧回答剥引用标记 + 超 300 字截断后才进 LLM 记忆，user 原样；`citationMarkerRegExp` 单一事实源迁入、`aiChatService` re-export 保持导入面；`aiChatTrace` 增 `[历史清洗]` 打点）+ 对话 Agent 内部 Trace 可观测性（P0：T1 新增 `aiChatTrace.ts` 开发态 console 打点零侵入主循环；T2 token 用量 `ChatResult.usage`——deepseek 非流式 `parseResponse` 解析 + 流式 `stream_options.include_usage` 末帧读出；T3 `ChatResult.salvaged` 显式标记 DSML 抢救）+ 对话 Agent 跨书检索二期对抗审查修复（routeSearch 一次定模式 + matchBook 精确优先/歧义落跨书 + 溯源角标跟随 crossBook 不带冗余书名）+ 对话 Agent 跨书检索二期（多书无 focus 默认跨全主题检索 searchAcrossBooks + 分书溯源 citation.bookId 跳对书 + aiChatService 拆 store/tools 三文件）+ 研究范围情境一期（`ResearchScope` 三态）+ DSML 泄漏总闸门根治（llm/dsmlGuard 拦截+抢救）+ 对话 Agent 多次检索 + LLM 统一适配层重构（`llm/` + `prompts/` 收口 11 个 DeepSeek 调用点）+ BEV-298 Key/容错改造 + BEV-297 统一卡片提炼契约
+> 最后核实：2026-07-07 · 依据：向量化时机改造（非 EPUB 导入即索引 + 主题工作台入口补齐）+ Agent 面板重设计等历次改动
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -45,7 +45,7 @@
 | 画布 AI | `cardExtractService.ts`（回复→统一卡片 {topic, conclusion, summary, blocks}，BEV-297；旧 Node 树契约已退役）、`canvasExtractService.ts`（回复→节点图）、`canvasRelationService.ts`（跨簇关系）、`canvasPlacementService.ts`（落位）、`canvasDedupService.ts` + `canvasClusterDedupService.ts`（去重）、`islandGroupingService.ts`（分岛） |
 | 画布落库 | `canvasService.ts`（类型 + CRUD，画布唯一 DB 层）、`projectService.ts` |
 | 检索 | `semanticSearchService.ts`（query→向量→top-k，BEV-41）、`clusterEmbeddingService.ts`（簇向量懒回填） |
-| 导入流水线 | `sentenceExtractor.ts`、`chunkingService.ts`、`embeddingService.ts`、`bookAnalysisService.ts`、`deepParse/chapterExtractor.ts` |
+| 导入流水线 | `indexingService.ts`（编排）、`sentenceExtractor.ts`、`chunkingService.ts`、`embeddingService.ts`、`bookAnalysisService.ts`、`deepParse/chapterExtractor.ts` |
 | 转写 | `transcriptionService.ts`（编排）、`transcriptIndexService.ts`（并入 RAG）、`transcriptReadService.ts`（读侧分块）、`transcriptExtractService.ts`（提炼上画布） |
 | 内容获取 | `bookService.ts`、`parsers/`、`fileService.ts`、`zhihuFetch.ts`、`podcast/`、`contentRawService.ts` |
 | 翻译/定位 | `translationService.ts`（翻译 + Key 兼容封装，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155） |
