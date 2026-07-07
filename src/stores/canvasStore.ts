@@ -387,9 +387,11 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     const node = get().nodes.find(n => n.id === nodeId);
     // BEV-294 / PR6：结论卡板块（所属簇 archetype 非空）不走 fork——卡是一个整体，
     // 项目全景里编辑它就是改这张卡本身；fork 出的副本 clusterId=null 会让板块从卡上消失。
-    // BEV-297：'card' 哨兵簇除外——统一卡片一卡一节点，节点即卡，照常走 BEV-172 fork/exclude。
+    // 'card' 哨兵簇同样豁免（详情页空白页修复）：BEV-297 原先让 card 节点照走 fork，
+    // 但 card 卡的渲染（画布卡堆/详情页）全按「簇成员」过滤——副本无簇 = 整卡内容凭空消失，
+    // 且已落库、重启不愈。故凡有簇归属的卡类节点一律就地编辑（主题镜头改它 = 改原书那张卡）。
     const sectionArch = node?.clusterId ? get().clusters.find(c => c.id === node.clusterId)?.archetype : null;
-    const isCardSection = sectionArch != null && sectionArch !== 'card';
+    const isCardSection = sectionArch != null;
     // 议题1 派生（BEV-172）：项目镜头下编辑「引用节点」(book 锚) 的瞬间 = fork 为项目副本，编辑落到副本。
     // 书镜头、或已是项目副本/归纳节点(project 锚)，走常规改内容。
     if (scope?.kind === 'project' && node && node.bookId != null && !isCardSection) {
@@ -424,7 +426,9 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     const scope = get().scope;
     const node = get().nodes.find(n => n.id === nodeId);
     // BEV-294 / PR6：结论卡板块不走 exclude（同 updateNodeContent 的 fork 豁免）——直接物理删
-    // BEV-297：'card' 哨兵簇除外（同 updateNodeContent 口径）
+    // BEV-297：'card' 哨兵簇除外——注意与 updateNodeContent 口径「有意不同」：
+    // 编辑已改为就地落原书（fork 副本无簇会掏空整卡），但删除保留 exclude（项目内隐藏、
+    // 原书不动、可撤销）——删除若也穿透到原书破坏性更大，且多成员卡隐藏单成员语义自洽。
     const removeArch = node?.clusterId ? get().clusters.find(c => c.id === node.clusterId)?.archetype : null;
     const isCardSection = removeArch != null && removeArch !== 'card';
     // 项目镜头删「引用节点」(book 锚) = exclude 项目内隐藏（原书不动、可撤销）；否则物理删节点+端点边
