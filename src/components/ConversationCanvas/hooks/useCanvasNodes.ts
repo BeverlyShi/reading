@@ -58,6 +58,8 @@ export function useCanvasNodes(opts: {
   handleSaveIslandTitle: (islandId: string, title: string) => void;
   handleTogglePin: (islandId: string) => void;
   handleToggleCardExpand: (clusterId: string) => void;
+  /** 进出进回归：卡头 chevron / 子簇胶囊 / 遗留子簇胶囊点击 → 打开详情页（setDetailClusterId） */
+  handleOpenDetail: (clusterId: string) => void;
   handleCardReadOrigin: (clusterId: string) => void;
   handleAskFollowup: (nodeId: string) => void;
   handleEditSaveText: (nodeId: string, label: string) => void;
@@ -82,7 +84,7 @@ export function useCanvasNodes(opts: {
     selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
     sourceColor, dimOpacity,
-    handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleCardReadOrigin,
+    handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
@@ -129,7 +131,8 @@ export function useCanvasNodes(opts: {
           const members = foldedNodes
             .filter(n => n.clusterId === c.id)
             .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
-          const expanded = !!c.cardExpanded;
+          // 进出进回归：就地展开退役——卡恒折叠（阅读/编辑进详情页），存量 cardExpanded=true 不再生效
+          const expanded = false;
           let dy = 0;
           for (const n of members) {
             // 卡头（orderIndex 最小成员）渲话题标题；多成员卡的非卡头（整合保留的用户板块）维持旧渲染
@@ -148,8 +151,8 @@ export function useCanvasNodes(opts: {
                 clusterId: c.id, // 供第二层 memo 做「选簇 → 成员联动亮」比对
                 selected: false, // 由第二层 memo 根据状态覆盖
                 editable: !curateMode,
-                onToggleExpand: () => handleToggleCardExpand(c.id),
-                onEnsureExpanded: () => { if (!c.cardExpanded) handleToggleCardExpand(c.id); },
+                // 进出进回归：折叠卡点 chevron → 打开详情页阅读（就地展开退役）
+                onToggleExpand: () => handleOpenDetail(c.id),
                 onJumpToSource: handleJumpToSource,
                 onAskFollowup: handleAskFollowup,
                 onReadOrigin: handleReadOrigin,
@@ -180,10 +183,11 @@ export function useCanvasNodes(opts: {
             // BEV-295：子簇 = 「子话题」旁挂卡；折叠态渲成胶囊（只出徽章+主题），点击逐层下钻
             isChild,
             parentTitle: isChild ? (clusterById.get(c.parentClusterId!)?.title ?? null) : null,
-            capsule: isChild && !c.cardExpanded,
+            capsule: isChild, // 进出进回归：子簇恒胶囊（点击进详情页），不再因 cardExpanded 变完整卡
             items: cardItems, isSelected: false, // 由第二层 memo 根据状态覆盖
             isPlacing: pendingPlacementIds.has(c.id),
-            expanded: !!c.cardExpanded, onToggleExpand: handleToggleCardExpand, // 子簇胶囊点击 → 就地展开(cardExpanded)，不再进详情面板
+            // 子簇胶囊点击 → 详情页下钻（进出进回归）；遗留顶层完整卡保留自身收展（存量不折腾）
+            expanded: !!c.cardExpanded, onToggleExpand: isChild ? handleOpenDetail : handleToggleCardExpand,
             onReadOrigin: handleCardReadOrigin,
             onAskFollowup: handleAskFollowup, // BEV-294 / PR4：复用 BEV-132 锚点追问（要点级 + 卡级）
             // BEV-294 / PR6：编辑模式（策展模式下关闭，避免与合并/审阅操作打架）
@@ -354,7 +358,7 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构

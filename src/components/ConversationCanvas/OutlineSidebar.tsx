@@ -25,11 +25,10 @@ const UNASSIGNED = '__unassigned__';
 export function OutlineSidebar() {
   const islands = useCanvasStore(s => s.islands);
   const clusters = useCanvasStore(s => s.clusters);
-  // 大纲高亮当前活跃簇；点大纲节点 = 就地展开该簇 + 画布平移聚焦定位（取代原「打开详情面板」）
+  // 大纲高亮当前活跃簇；点大纲节点 = 打开详情页阅读（进出进回归——就地展开已退役）
   const activeClusterId = useCanvasStore(s => s.activeClusterId);
-  const setClusterExpanded = useCanvasStore(s => s.setClusterExpanded);
   const setActiveClusterId = useCanvasStore(s => s.setActiveClusterId);
-  const requestFocusCluster = useCanvasStore(s => s.requestFocusCluster);
+  const setDetailClusterId = useCanvasStore(s => s.setDetailClusterId);
 
   const clusterById = useMemo(() => new Map<string, CanvasCluster>(clusters.map(c => [c.id, c])), [clusters]);
   const islandById = useMemo(() => new Map(islands.map(i => [i.id, i])), [islands]);
@@ -60,11 +59,10 @@ export function OutlineSidebar() {
     return next;
   });
 
-  // 点大纲节点：大纲高亮同步 + 在画布里就地展开该簇（cardExpanded=true）；先等展开落定（布局按展开态算好）
-  // 再请求聚焦，画布才会平移到「展开后的卡」的正确中心，而不是先飞到折叠位再被撑开挤走。
+  // 点大纲节点：打开该簇详情页阅读（进出进回归；activeClusterId 同步由 useDetailPanel 的 effect 统一处理）
   const handleNavigate = (clusterId: string) => {
     setActiveClusterId(clusterId);
-    void setClusterExpanded(clusterId, true).then(() => requestFocusCluster(clusterId));
+    setDetailClusterId(clusterId);
   };
 
   const empty = chapters.length === 0;
