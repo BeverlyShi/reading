@@ -15,6 +15,7 @@ import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX } from './prompt
 import { getApiKey } from './translationService';
 import { HISTORY_ROUNDS } from './aiChatStore';
 import { executeToolCalls, newToolRunState } from './aiChatTools';
+import { sanitizeHistoryForLlm, citationMarkerRegExp } from './aiChatHistory';
 import * as trace from './aiChatTrace';
 
 // 持久化搬到 aiChatStore、工具执行搬到 aiChatTools（本文件只留 Agent 主循环 + 对外类型）；
@@ -122,10 +123,9 @@ export interface SendMessageCallbacks {
 
 export { buildSystemPrompt, defineTools, formatToolResult, formatCrossBookResult, CITATION_PROMPT_SUFFIX } from './prompts/chat';
 
-/** BEV-155：引用标记正则。匹配 [段落 N] 或 [段落 N："片段"]（中英文引号/冒号均可）。 */
-export function citationMarkerRegExp(): RegExp {
-  return /\[段落\s*(\d+)(?:\s*[:：]\s*["“]([^"”\n]*)["”])?\s*\]/g;
-}
+// BEV-155 引用标记正则已随「历史清洗」搬到 aiChatHistory.ts（单一事实源：历史剥离与
+// 正文解析必须认同一形态）；re-export 保持既有导入面（ChatPanel/测试仍从本模块取）。
+export { citationMarkerRegExp } from './aiChatHistory';
 
 /** BEV-155：(段落编号, 片段) 的归一化键，用于把行内角标映射回具体引用。 */
 export function citationKey(chunkIndex: number, quote: string): string {
@@ -171,10 +171,13 @@ export async function sendMessage(
     return;
   }
 
-  // 构建携带历史的 messages 数组（最近 HISTORY_ROUNDS*2 条）
+  // 构建携带历史的 messages 数组（最近 HISTORY_ROUNDS*2 条）。
+  // 历史污染第 0 步：assistant 旧回答先剥引用标记、再截长（见 aiChatHistory.ts），user 原样——
+  // 只影响送模型的记忆，DB 存储与 UI 展示不动；探测轮/作答轮共用这份 convo，一处清洗全程生效。
   const recentHistory = history.slice(-(HISTORY_ROUNDS * 2));
+  const { messages: historyMessages, stats: sanitizeStats } = sanitizeHistoryForLlm(recentHistory);
   const messages: LlmMessage[] = [
-    ...recentHistory.map(m => ({ role: m.role, content: m.content })),
+    ...historyMessages,
     { role: 'user' as const, content: userMsg },
   ];
 
@@ -187,6 +190,7 @@ export async function sendMessage(
   try {
     const t0 = performance.now(); // trace 计时基准（生产 trace 关闭时仅几次廉价取值）
     trace.traceTurnStart(userMsg, multiBook);
+    trace.traceHistorySanitize(sanitizeStats);
 
     // ── 第一次调用：非流式，携带 tool 定义，让 LLM 决定是否查书；开 parallel_tool_calls
     // 让「第 1~8 周分别讲什么」这类跨度问题一次发起多个检索（也从源头减少 DSML 走样诱因）。

@@ -276,6 +276,9 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
               if (seekMs != null && wasOpen) transcriptReaderRef.current?.seekTo(seekMs);
             }}
             focusBookId={focusBookId}
+            // 空状态 CTA 按面板状态切换：Agent 栏开着（默认态）→ 不传，空状态回退「新建节点」；
+            // 用户手动收起后 → 才给「打开研究助手」（避免面板明明开着还让用户「打开」）
+            onOpenAgent={agentOpen ? undefined : () => setAgentOpen(true)}
           />
           {/* 大纲画布浮层（步骤 3）：右上开关 + 浮层，与阅读并存。仅主题镜头有大纲 */}
           {!isBookLens && (

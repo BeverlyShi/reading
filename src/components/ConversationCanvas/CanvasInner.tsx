@@ -29,11 +29,12 @@ import {
   type OnSelectionChangeFunc,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import './canvas.css';
 import { toast } from 'sonner';
 
 import { useCanvasStore } from '@/stores/canvasStore';
 import { Button } from '@/components/ui/button';
-import { Plus } from 'lucide-react';
+import { Plus, Sparkles } from 'lucide-react';
 import { SubtopicDetailPanel, collapseAllExceptPath } from './SubtopicDetailPanel';
 import { buildClusterForest } from './canvasTree';
 import { type CanvasCardSelection } from './CanvasInfoCard';
@@ -57,7 +58,7 @@ import { useConnectLogic } from './hooks/useConnectLogic';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useCanvasNodes } from './hooks/useCanvasNodes';
 
-export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null }: ConversationCanvasProps) {
+export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null, onOpenAgent }: ConversationCanvasProps) {
   const curateMode = !!curate;
   // 框选加入选中集（RF 原生多选 → 派生）。
   const [curatePicks, setCuratePicks] = useState<CuratePicks>({ nodeIds: [], clusterIds: [] });
@@ -95,14 +96,16 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const [paneMenu, setPaneMenu] = useState<{ x: number; y: number } | null>(null);
   // BEV-153：刚新建、需挂载即聚焦标题的节点 id（右键新建 / 把手拖出建点的即时命名）
   const [autoFocusNodeId, setAutoFocusNodeId] = useState<string | null>(null);
-  // BEV-153 框选成簇：框选模式（平拖即画框）、被框中的游离节点 id 集、刚成簇待命名的簇 id
-  const [boxSelectMode, setBoxSelectMode] = useState(false);
+  // BEV-153 框选成簇：被框中的游离节点 id 集、刚成簇待命名的簇 id。
+  // （原「框选模式」按钮已退场：Shift+拖拽即框选（RF 默认），入口提示见右键菜单与快捷键小抄。）
   const [selectedFreeIds, setSelectedFreeIds] = useState<Set<string>>(new Set());
   const [autoEditClusterId, setAutoEditClusterId] = useState<string | null>(null);
   // 框选拖拽中只更新 ref（不触发渲染，避免每帧重算 rfNodes 导致闪烁）；松手才提交到 state
   const boxSelectionRef = useRef<Set<string>>(new Set());
   // 卡片选中态：与簇删除选中态（selectedClusterId）相互独立，不混用
   const [selectedCard, setSelectedCard] = useState<CanvasCardSelection | null>(null);
+  // 快捷键小抄（缩放药丸 ? 弹出）；Esc / 点空白统一关闭
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // 新簇加入后的短暂高亮（S3b）
   const [highlightClusterId, setHighlightClusterId] = useState<string | null>(null);
   // BEV-174：用户点击查看后隐藏新簇的「新」标 + 虚线框。与撤销令牌（recentClusterId）解耦——
@@ -219,6 +222,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     setSelectedNodeId(null);
     setSelectedCard(null);
     setPaneMenu(null);
+    setShortcutsOpen(false);
     boxSelectionRef.current = new Set();
     setSelectedFreeIds(prev => (prev.size ? new Set() : prev));
   }, []);
@@ -283,7 +287,6 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       .then(() => {
         boxSelectionRef.current = new Set();
         setSelectedFreeIds(new Set());
-        setBoxSelectMode(false);
         setSelectedNodeId(null);
         setSelectedClusterId(clusterId);
         setAutoEditClusterId(clusterId);
@@ -312,11 +315,32 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     return () => clearTimeout(t);
   }, [autoFocusNodeId]);
 
-  // 画布键盘快捷键（删簇 / 删节点 / Enter 成簇）见 useCanvasKeyboard
+  // Esc 逐级退出（关闭一致性）：一次 Esc 只退一级——浮层（右键菜单/改关系/边信息卡）→ 框选选中集 → 节点/簇选中。
+  // 删簇确认 Dialog 开着时让 Radix 自己处理（防连退）；主题下拉/大纲浮层在 capture 阶段 preventDefault 自行消费。
+  const handleEscape = useCallback(() => {
+    if (pendingDeleteId) return;
+    if (shortcutsOpen) { setShortcutsOpen(false); return; }
+    if (paneMenu) { setPaneMenu(null); return; }
+    if (editRelEdgeId) { setEditRelEdgeId(null); return; }
+    if (selectedCard) { setSelectedCard(null); return; }
+    if (selectedFreeIds.size > 0) {
+      boxSelectionRef.current = new Set();
+      setSelectedFreeIds(new Set());
+      return;
+    }
+    if (selectedNodeId || selectedClusterId) {
+      setSelectedNodeId(null);
+      setSelectedClusterId(null);
+    }
+    // setEditRelEdgeId 穿 hook 边界（useConnectLogic 的稳定 setter），按目录约定显式列入依赖
+  }, [pendingDeleteId, shortcutsOpen, paneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedFreeIds, selectedNodeId, selectedClusterId]);
+
+  // 画布键盘快捷键（删簇 / 删节点 / Enter 成簇 / Esc 逐级退出）见 useCanvasKeyboard
   useCanvasKeyboard({
     selectedClusterId, requestDeleteCluster,
     selectedNodeId, handleDeleteNode,
     selectedFreeIds, handleFormCluster,
+    handleEscape,
   });
 
   // 每簇的包围盒（含 offsetX/Y），渲染与拖拽落库共用
@@ -405,18 +429,33 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
 
   const proOptions = useMemo(() => ({ hideAttribution: true }), []);
 
-  // 空画布：既无簇也无游离节点。仍提供「+节点」入口，让用户能从零手动建画布。
-  // 框选加入态例外：即使空也要进画布渲染，让底部「跳过这本」可用。
+  // 空画布：主 CTA 直接打开右侧研究助手（把路铺到底——原文案指向的 Agent 面板可能是收起的，
+  // 用户照提示看过去是空的）；手动建节点降为次入口。框选加入态例外：即使空也进画布渲染，让「跳过这本」可用。
   if (clusters.length === 0 && nodes.length === 0 && !loading && !curateMode) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-4 px-6">
         <p className="text-sm text-muted-foreground/60 text-center leading-relaxed">
-          → 在右侧对话中点击「提炼到画布」<br />
-          你的理解会在这里生长
+          这块画布还是空的<br />
+          和研究助手聊几句，把你的理解提炼成第一张结论卡
         </p>
-        <Button variant="outline" size="sm" className="rounded-lg gap-1.5" onClick={handleAddNode}>
-          <Plus className="h-3.5 w-3.5" /> 新建节点
-        </Button>
+        {onOpenAgent ? (
+          <>
+            <Button size="sm" className="rounded-lg gap-1.5" onClick={onOpenAgent}>
+              <Sparkles className="h-3.5 w-3.5" /> 打开研究助手
+            </Button>
+            <button
+              type="button"
+              onClick={handleAddNode}
+              className="text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+              或手动新建一个节点
+            </button>
+          </>
+        ) : (
+          <Button variant="outline" size="sm" className="rounded-lg gap-1.5" onClick={handleAddNode}>
+            <Plus className="h-3.5 w-3.5" /> 新建节点
+          </Button>
+        )}
       </div>
     );
   }
@@ -488,10 +527,10 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         // 选中显示走自管 data.selected；开启 RF 选择仅为「框选成簇」读取（只有游离节点 selectable=true）
         elementsSelectable
         selectionMode={SelectionMode.Partial}
-        // 框选模式：平拖即画框、暂停平移；非模式下默认平拖平移（Shift+拖始终可框选）。
+        // 框选：Shift+拖拽（RF 默认 selectionKeyCode），平拖平移；「框选模式」按钮已退场。
         // 框选加入态恒为框选优先：左键拖选、中/右键平移。
-        selectionOnDrag={curateMode || boxSelectMode}
-        panOnDrag={curateMode ? [1, 2] : !boxSelectMode}
+        selectionOnDrag={curateMode}
+        panOnDrag={curateMode ? [1, 2] : true}
         // 删除走自定义二次确认弹窗，禁用 React Flow 自带删除键（避免删了画布却没删库）
         deleteKeyCode={null}
         minZoom={0.2}
@@ -507,11 +546,13 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
 
       <CanvasOverlays
         zoomIn={zoomIn} zoomOut={zoomOut} fitView={fitView}
-        curateMode={curateMode} boxSelectMode={boxSelectMode} setBoxSelectMode={setBoxSelectMode}
+        curateMode={curateMode}
         handleRegroup={handleRegroup} regrouping={regrouping}
+        shortcutsOpen={shortcutsOpen} setShortcutsOpen={setShortcutsOpen}
+        selectedFreeCount={selectedFreeIds.size} handleFormCluster={handleFormCluster}
         dedupRunning={dedupRunning}
         curate={curate} curateCount={curateCount} curatePicks={curatePicks}
-        paneMenu={paneMenu} wrapperRef={wrapperRef} handleCreateFromMenu={handleCreateFromMenu}
+        paneMenu={paneMenu} setPaneMenu={setPaneMenu} wrapperRef={wrapperRef} handleCreateFromMenu={handleCreateFromMenu}
         selectedCard={selectedCard} clusters={clusters} nodes={nodes} edges={edges}
         setSelectedCard={setSelectedCard} handleDeleteEdge={handleDeleteEdge}
         setEditRelEdgeId={setEditRelEdgeId} handleSaveEdgeLabel={handleSaveEdgeLabel}

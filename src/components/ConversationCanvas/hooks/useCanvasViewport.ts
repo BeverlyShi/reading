@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { useReactFlow, type OnNodeDrag } from '@xyflow/react';
+import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { TREE_SIZE, cluNodeId } from '../canvasTree';
 import { UNASSIGNED_ISLAND } from '../constants';
@@ -55,9 +56,17 @@ export function useCanvasViewport(opts: {
     if (node.type === 'islandRegion') {
       const islandId = node.id.slice('island:'.length);
       if (islandId === UNASSIGNED_ISLAND) return; // 合成「未分组」区不落库
-      // 落新坐标但保留 pin 状态（拖动≠钉住）；坐标非 0,0 即视为已落位，刷新保留、不再被装箱挪动
-      const pinned = islandById.get(islandId)?.positionLocked ?? false;
-      void updateIslandPosition(islandId, node.position.x, node.position.y, pinned);
+      // 拖动 = 布局意图 → 隐式固定（原「拖动≠钉住」会让下次「整理」打散用户手工布局）。
+      // 首次固定弹带「撤销固定」的 toast，误拖可即时回退。
+      const wasPinned = islandById.get(islandId)?.positionLocked ?? false;
+      const { x, y } = node.position;
+      void updateIslandPosition(islandId, x, y, true);
+      if (!wasPinned) {
+        const title = islandById.get(islandId)?.title || '未命名岛';
+        toast(`「${title}」已固定，整理时不再重排`, {
+          action: { label: '撤销固定', onClick: () => { void updateIslandPosition(islandId, x, y, false); } },
+        });
+      }
       return;
     }
     if (node.type === 'clusterTitleNode' && islandMode) {

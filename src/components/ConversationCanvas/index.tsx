@@ -9,14 +9,14 @@ import { ReactFlowProvider } from '@xyflow/react';
 import { CanvasInner } from './CanvasInner';
 import type { ConversationCanvasProps } from './types';
 
-export function ConversationCanvas({ bookId, scope, curate, onReadSource, readingPanelWidth, focusBookId }: ConversationCanvasProps) {
+export function ConversationCanvas({ bookId, scope, curate, onReadSource, readingPanelWidth, focusBookId, onOpenAgent }: ConversationCanvasProps) {
   // key 强制在切换范围（切书 / 书↔项目）时整树重挂，丢弃上一范围的视图态（展开/选中/框选等）
   return (
     <ReactFlowProvider>
       <CanvasInner
         key={scope ? `${scope.kind}:${scope.id}` : `book:${bookId}`}
         bookId={bookId} scope={scope} curate={curate} onReadSource={onReadSource}
-        readingPanelWidth={readingPanelWidth} focusBookId={focusBookId}
+        readingPanelWidth={readingPanelWidth} focusBookId={focusBookId} onOpenAgent={onOpenAgent}
       />
     </ReactFlowProvider>
   );

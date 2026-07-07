@@ -202,8 +202,9 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
 
   const stateCls = expanded ? 'shadow-[var(--canvas-shadow-lg)]' : 'shadow-[var(--canvas-shadow)] hover:shadow-[var(--canvas-shadow-lg)]';
   const selectedCls = selected ? 'ring-2 ring-[var(--canvas-accent)]/45 ring-offset-1 ring-offset-background' : '';
-  // 方案A：card 母簇卡头 = 统一胶囊——加宽 288、无圆点/无左色轴、钴蓝描边、较圆（14px）；存量节点保持旧壳。
-  const radiusCls = isCard ? 'rounded-[14px]' : 'rounded-xl';
+  // 方案A：card 母簇卡头 = 统一胶囊——加宽 340、无圆点/无左色轴、钴蓝描边；存量节点保持旧壳。
+  // 圆角两分支同为 xl(14px)，收敛掉 rounded-[14px] 任意值写法（design-spec §3）。
+  const radiusCls = 'rounded-xl';
 
   return (
     <div className={'group relative transition-shadow ' + radiusCls + ' ' + (isCard ? 'w-[340px] ' : (expanded ? 'w-[272px] ' : 'w-[248px] ')) + `${stateCls} ${selectedCls}`}>
