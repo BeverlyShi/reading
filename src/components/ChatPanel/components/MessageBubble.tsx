@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Sparkles, RotateCcw, Undo2 } from 'lucide-react';
+import { Sparkles, RotateCcw, Undo2, Copy, Check, RefreshCw } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -16,6 +16,7 @@ import { CitationList } from './CitationList';
 
 export function MessageBubble({
   message, anchor, onExtract, landing, landingProgress, busy, justExtracted, canUndo, onUndo, notice, onJumpToCitation,
+  isLast = false, streaming = false, onRegenerate,
 }: {
   message: AIChatMessage;
   /** 该回答绑定的追问锚点（来自画布节点「深入追问」）；带锚点 → 提炼时自动连锚点边 */
@@ -37,6 +38,12 @@ export function MessageBubble({
   notice: string | null;
   /** BEV-155：点击引用角标 / 来源项 → 跳转原文片段 */
   onJumpToCitation?: (citation: Citation) => void;
+  /** 该条是最后一条 AI 回答（只有它能「重新回答」） */
+  isLast?: boolean;
+  /** 该条正在流式生成中（动作条随之隐藏，交给底部生成指示器） */
+  streaming?: boolean;
+  /** 重新回答（就地重出最后一条 AI 回答） */
+  onRegenerate?: () => void;
 }) {
   const isUser = message.role === 'user';
   const truncate = (t: string, max = 50) => t.length > max ? t.slice(0, max) + '...' : t;
@@ -72,7 +79,27 @@ export function MessageBubble({
   }, [isUser, message.id]);
 
   const extracted = justExtracted || historyExtracted;
-  const canShowButton = !isUser && bodyText.trim().length > 0;
+  // 流式生成中不出动作条（半截回答上的 提炼/复制 没有意义，状态交给底部生成指示器）
+  const canShowButton = !isUser && bodyText.trim().length > 0 && !streaming;
+
+  // 复制回答正文（Tauri WKWebView 支持 navigator.clipboard；兜底走临时 textarea）
+  const [copied, setCopied] = useState(false);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(bodyText);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = bodyText;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
 
   return (
     <div
@@ -243,6 +270,32 @@ export function MessageBubble({
               <Sparkles className="h-3 w-3" />
               {anchor ? `提炼到画布 · 连到「${anchor.label}」` : '提炼到画布'}
             </button>
+          )}
+          {/* 复制 / 重新回答：提炼进行中不出（避免与进度行挤在一起） */}
+          {!landing && (
+            <>
+              <button
+                type="button"
+                onClick={handleCopy}
+                title="复制回答"
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-foreground/[0.04] transition-colors"
+              >
+                {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
+                {copied ? '已复制' : '复制'}
+              </button>
+              {isLast && !extracted && onRegenerate && (
+                <button
+                  type="button"
+                  onClick={onRegenerate}
+                  disabled={busy}
+                  title="重新回答（就地覆盖这条回答）"
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-foreground/[0.04] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  重新回答
+                </button>
+              )}
+            </>
           )}
         </div>
       )}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadHistory, clearConversation, type AIChatMessage, type BookContext, type ResearchScope } from '@/services/aiChatService';
+import { loadSummarizedMessageIds } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import type { Book } from '@/types/book';
 import type { CanvasScope } from '@/services/canvasService';
@@ -57,7 +58,7 @@ export function useChatPanel(props: {
 
   const stream = useChatStream({
     initialContext, book, bookCtx,
-    followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, runSummarizeRef,
+    followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, messagesRef, runSummarizeRef,
     stickToBottomNow: () => stickRef.current(),
   });
 
@@ -88,6 +89,24 @@ export function useChatPanel(props: {
     consumeFollowup();
   }, [pendingFollowup, consumeFollowup]);
 
+  // 总结边界可视化：最后一条「已作为画布簇来源」的 AI 消息 id（分隔线渲在它之后），
+  // 与 runSummarize('since_last') 的圈定口径同源（loadSummarizedMessageIds 查 DB）。
+  // 依赖 messages.length 而非 messages 本体——流式逐 token 只改内容不改长度，避免逐 token 查库；
+  // extractedIds / summarizing / extractUndo 变化覆盖「提炼完成 / 总结完成 / 撤销」三类边界移动时机。
+  const [summaryBoundaryId, setSummaryBoundaryId] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const aiMsgs = messagesRef.current.filter(m => m.role === 'assistant' && m.content.trim());
+    if (aiMsgs.length === 0) { setSummaryBoundaryId(null); return; }
+    loadSummarizedMessageIds(aiMsgs.map(m => m.id)).then(ids => {
+      if (!alive) return;
+      const last = [...aiMsgs].reverse().find(m => ids.has(m.id));
+      setSummaryBoundaryId(last?.id ?? null);
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 刻意用 length 代替 messages 本体（见上注释）
+  }, [messages.length, extract.extractedIds, extract.summarizing, extract.extractUndo]);
+
   // ── 跨域编排 ──
   // BEV-141：删除本次对话记录与记忆（确认后执行）；删库失败则不清 UI，避免重载后又出现
   const handleClearConversation = useCallback(async () => {
@@ -115,11 +134,12 @@ export function useChatPanel(props: {
 
   return {
     // 数据 / 派生
-    messages, hasMessages, awaitingFirstToken,
+    messages, hasMessages, awaitingFirstToken, summaryBoundaryId,
     isLoading: stream.isLoading, isSearching: stream.isSearching,
     anchorByMessageRef, followAnchor, setFollowAnchor,
-    // 发送
+    // 发送 / 停止 / 重答
     contextText: stream.contextText, handleRemoveContext: stream.handleRemoveContext, handleSend,
+    stopGenerating: stream.stopGenerating, regenerateLast: stream.regenerateLast,
     // 滚动
     scrollRef: scroll.scrollRef, showJumpToBottom: scroll.showJumpToBottom, showTopFade: scroll.showTopFade,
     handleScroll: scroll.handleScroll, jumpToBottom: scroll.jumpToBottom,

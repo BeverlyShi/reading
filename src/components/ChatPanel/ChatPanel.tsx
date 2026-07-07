@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { Sparkles, ChevronDown, Trash2, AlertTriangle, Wand2, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -6,7 +7,7 @@ import type { CanvasScope } from '@/services/canvasService';
 import type { Book } from '@/types/book';
 import { ChatInput } from './ChatInput';
 import { MessageBubble } from './components/MessageBubble';
-import { SearchingIndicator, LoadingBubble } from './components/AuroraPill';
+import { GeneratingIndicator } from './components/AuroraPill';
 import { ChatEmptyState } from './components/ChatEmptyState';
 import { chatPlaceholder } from './chatUtils';
 import { useChatPanel } from './useChatPanel';
@@ -28,9 +29,9 @@ interface ChatPanelProps {
 
 export function ChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope, onJumpToCitation }: ChatPanelProps) {
   const {
-    messages, hasMessages, awaitingFirstToken, isLoading, isSearching,
+    messages, hasMessages, awaitingFirstToken, summaryBoundaryId, isLoading, isSearching,
     anchorByMessageRef, followAnchor, setFollowAnchor,
-    contextText, handleRemoveContext, handleSend,
+    contextText, handleRemoveContext, handleSend, stopGenerating, regenerateLast,
     scrollRef, showJumpToBottom, showTopFade, handleScroll, jumpToBottom,
     landingMessageId, landingProgress, extractUndo, extractedIds, extractNotice,
     requestExtract, handleUndoExtract,
@@ -38,6 +39,11 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
     pendingReextract, setPendingReextract, handleConfirmReextract,
     showClearConfirm, setShowClearConfirm, handleClearConversation,
   } = useChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope });
+
+  // 「重新回答」只对「列表末尾恰好是 AI 回答」的那条开放（与 regenerateLast 的守卫同口径——
+  // 软停止移除空占位后末尾是用户提问，此时不亮重答入口）；流式中它就是正在生成的那条（动作条随之隐藏）
+  const lastMsg = messages[messages.length - 1];
+  const lastAssistantId = lastMsg?.role === 'assistant' ? lastMsg.id : null;
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -78,11 +84,10 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
           <ChatEmptyState scope={researchScope} onAsk={handleSend} />
         ) : (
           <div className="flex flex-col gap-3">
-            {messages.map(msg =>
-              msg.role === 'assistant' && !msg.content
-                ? null
-                : <MessageBubble
-                    key={msg.id}
+            {messages.map(msg => (
+              <Fragment key={msg.id}>
+                {!(msg.role === 'assistant' && !msg.content) && (
+                  <MessageBubble
                     message={msg}
                     anchor={anchorByMessageRef.current.get(msg.id)}
                     onExtract={requestExtract}
@@ -94,10 +99,32 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
                     onUndo={handleUndoExtract}
                     notice={extractNotice?.messageId === msg.id ? extractNotice.text : null}
                     onJumpToCitation={onJumpToCitation}
-                  />,
+                    isLast={msg.id === lastAssistantId}
+                    streaming={isLoading && msg.id === lastAssistantId}
+                    onRegenerate={regenerateLast}
+                  />
+                )}
+                {/* 总结边界：分隔线渲在最后一条已提炼来源的 AI 消息之后——
+                    魔棒「总结自上次以来」圈定的正是线以下的讨论，按之前范围可预期 */}
+                {msg.id === summaryBoundaryId && (
+                  <div className="flex items-center gap-2 select-none">
+                    <span className="h-px flex-1 bg-border/60" />
+                    <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground/60">
+                      <Sparkles className="h-3 w-3 text-[var(--canvas-accent)]/50" />
+                      上次已提炼到画布
+                    </span>
+                    <span className="h-px flex-1 bg-border/60" />
+                  </div>
+                )}
+              </Fragment>
+            ))}
+            {/* 生成指示器：isLoading 全程可见（查阅→思考→作答递进）+ 可中断 */}
+            {isLoading && (
+              <GeneratingIndicator
+                label={isSearching ? '查阅书籍中' : awaitingFirstToken ? '思考中' : '正在作答'}
+                onStop={stopGenerating}
+              />
             )}
-            {isSearching && <SearchingIndicator />}
-            {!isSearching && awaitingFirstToken && <LoadingBubble />}
           </div>
         )}
       </div>
