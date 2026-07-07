@@ -13,7 +13,9 @@ export function ChatEmptyState({ scope, onAsk }: {
   const prompts = buildSuggestedPrompts(scope);
 
   return (
-    <div className="flex flex-col items-center justify-center h-full text-center">
+    // 视觉中心：上 2 / 下 3 弹性留白把整块抬到约 40% 高度处——几何正中在高面板里读作「偏沉」
+    <div className="flex h-full flex-col items-center text-center">
+      <span aria-hidden className="flex-[2]" />
       <div className="w-12 h-12 rounded-xl bg-[var(--canvas-accent-tint)] flex items-center justify-center mb-3">
         <Sparkles className="h-5 w-5 text-[var(--canvas-accent)]" />
       </div>
@@ -34,16 +36,17 @@ export function ChatEmptyState({ scope, onAsk }: {
               key={p}
               type="button"
               onClick={() => onAsk(p)}
-              className="flex items-start gap-2 rounded-lg border border-border/60 bg-foreground/[0.03] px-3 py-2
-                         text-left text-xs leading-relaxed text-foreground/80 transition-colors
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-border/60 bg-foreground/[0.03] px-3 py-2
+                         text-center text-xs leading-relaxed text-foreground/80 transition-colors
                          hover:border-[var(--canvas-accent)]/30 hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent)]"
             >
-              <Sparkles className="mt-0.5 h-3 w-3 shrink-0 text-[var(--canvas-accent)]/70" />
+              <Sparkles className="h-3 w-3 shrink-0 text-[var(--canvas-accent)]/70" />
               {p}
             </button>
           ))}
         </div>
       )}
+      <span aria-hidden className="flex-[3]" />
     </div>
   );
 }
