@@ -32,9 +32,12 @@ interface ResizeHandleProps {
   onActiveChange?: (active: boolean) => void;
   /** 自定义夹取（BEV-212）：缺省用 clampPanelWidth（280~560）；单书工作台传页级 clamp 放开主角宽度上限 */
   clamp?: (w: number) => number;
+  /** 附加到手柄根节点（cn 带 twMerge 可覆盖基础类）。画布工作台 Agent 侧传 'w-0'：
+      手柄零占位、两栏直接相贴不留色带，拖拽靠 ±8px 隐形命中区（见下）承接 */
+  className?: string;
 }
 
-export function ResizeHandle({ panel, width, onResize, onCommit, onReset, onActiveChange, clamp }: ResizeHandleProps) {
+export function ResizeHandle({ panel, width, onResize, onCommit, onReset, onActiveChange, clamp, className }: ResizeHandleProps) {
   const [active, setActive] = useState(false);
   const startX = useRef(0);
   const startW = useRef(0);
@@ -92,7 +95,7 @@ export function ResizeHandle({ panel, width, onResize, onCommit, onReset, onActi
       onMouseDown={handleDown}
       onDoubleClick={onReset}
       title="拖动调整宽度 · 双击复位"
-      className="relative shrink-0 w-1 cursor-col-resize group z-20"
+      className={cn('relative shrink-0 w-1 cursor-col-resize group z-20', className)}
     >
       {/* 命中区加宽：视觉仍是中间那条 1px 线，左右各延伸 8px 让手柄更好抓（透明、不占布局） */}
       <div className="absolute inset-y-0 -left-2 -right-2" />

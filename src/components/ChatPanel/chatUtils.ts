@@ -4,6 +4,7 @@ import {
   citationKey,
   type AIChatMessage,
   type Citation,
+  type ResearchScope,
 } from '@/services/aiChatService';
 
 // S5 BEV-132：追问回答提炼时，新簇落在锚点节点正下方的竖向间距
@@ -50,4 +51,35 @@ export function injectCitationMarkers(body: string, citations: Citation[] | unde
     const no = noByKey.get(citationKey(parseInt(nStr, 10), quote ?? ''));
     return no ? `<sup data-cite="${no}">${no}</sup>` : '';
   });
+}
+
+// ── Agent 面板重设计：情境化文案（多书主题 vs 单书阅读器，纯函数） ──────────────
+
+/** 输入框占位：随研究范围切换口径；无 scope（ReaderPage 单书）保持旧文案零回归。 */
+export function chatPlaceholder(scope?: ResearchScope): string {
+  if (!scope) return '向本书提问...';
+  if (scope.focusBookId) {
+    const focus = scope.books.find(b => b.id === scope.focusBookId);
+    if (focus) return `向《${focus.title}》提问...`;
+  }
+  if (scope.books.length > 1) return `向本主题提问 · 默认检索全部 ${scope.books.length} 本书`;
+  return '向本书提问...';
+}
+
+/** 空状态建议问题（静态生成，点击即发送）：仅画布工作台（有 scope）提供。 */
+export function buildSuggestedPrompts(scope?: ResearchScope): string[] {
+  if (!scope || scope.books.length === 0) return [];
+  const first = scope.books[0];
+  if (scope.books.length > 1) {
+    return [
+      `这 ${scope.books.length} 本书对「${scope.topicName}」的观点有什么分歧？`,
+      `用一张卡总结「${scope.topicName}」目前最重要的结论`,
+      `《${first.title}》的核心论点是什么？`,
+    ];
+  }
+  return [
+    `《${first.title}》的核心论点是什么？`,
+    '作者用什么证据支撑核心结论？',
+    '这本书的方法有什么局限？',
+  ];
 }
