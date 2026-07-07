@@ -479,6 +479,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           onCollapseAll={() => setDetailCollapsedIds(collapseAllExceptPath(detailView.root, detailClusterId))}
           onNavigate={handleDetailNavigate}
           onClose={handleDetailClose}
+          // 页内编辑（进出进回归·第二步）：card 簇成员卡就地可编辑 + 顶栏标题双击改名；策展模式只读
+          onSaveNode={curateMode ? undefined : handleSaveNodeInline}
+          onSaveClusterTitle={curateMode ? undefined : handleSaveClusterTitle}
         />
       )}
       {/* BEV-260 钻入式聚焦：面包屑（概览 / 祖先… / 当前簇），逐级返回 */}
