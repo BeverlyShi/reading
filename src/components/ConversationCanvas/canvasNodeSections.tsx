@@ -2,9 +2,12 @@
  * canvasNodeSections.tsx — 积木分区渲染件（从 CanvasNode.tsx 纯搬家，零行为改动）
  *
  * 职责：5 种积木类型的元数据/工厂 + 编辑器（SectionEditor 系）+ 只读渲染（SectionBlock 系）+
- *       子话题详情面板阅读件 CanvasNodeReadContent。编辑基元 EditableText 复用 canvasNodePrimitives。
+ *       详情页阅读件 CanvasNodeReadContent / 可编辑件 CanvasNodeEditContent（进出进回归·第二步）+
+ *       加块入口 AddSection（自 CanvasNode 搬入，画布卡与详情页共用）。
+ *       编辑基元 EditableText 复用 canvasNodePrimitives。
  */
-import { AlignLeft, Clock, List, Quote, Table2, X, type LucideIcon } from 'lucide-react';
+import { useState } from 'react';
+import { AlignLeft, Clock, List, Plus, Quote, Table2, X, type LucideIcon } from 'lucide-react';
 import type { NodeDetail, Section } from '@/services/canvasService';
 import { EditableText } from './canvasNodePrimitives';
 
@@ -225,6 +228,39 @@ export function SectionBlock({ section }: { section: Section }) {
  * 结论（label）+ 摘要 + 积木分区，样式与画布上 CanvasNode 的只读态一致。
  * 供 SubtopicDetailPanel 使用（面板内不需要拖拽/编辑/把手，故独立成纯展示组件）。
  */
+// 卡内「＋ 添加内容」（自 CanvasNode.tsx 搬入，画布卡与详情页共用）：点开内联展开 5 种类型供选。
+export function AddSection({ onAdd }: { onAdd: (t: Section['type']) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      {!open ? (
+        <button
+          type="button"
+          onPointerDown={e => e.stopPropagation()}
+          onClick={e => { e.stopPropagation(); setOpen(true); }}
+          className="nodrag flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--canvas-node-bd)] py-1.5 text-xs text-[var(--canvas-accent-title)] transition-colors hover:border-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-tint)]"
+        ><Plus className="h-3.5 w-3.5" /> 添加内容</button>
+      ) : (
+        <div className="rounded-lg border border-[var(--canvas-node-bd)] bg-[var(--canvas-node)] p-1 shadow-[var(--canvas-shadow)]">
+          {TYPE_ORDER.map(t => {
+            const { tag, Icon } = TYPE_META[t];
+            return (
+              <button
+                key={t}
+                type="button"
+                onPointerDown={e => e.stopPropagation()}
+                onClick={e => { e.stopPropagation(); onAdd(t); setOpen(false); }}
+                className="nodrag flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-[var(--canvas-body)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
+              ><Icon className="h-3 w-3 text-[var(--canvas-accent)]" /> {tag}</button>
+            );
+          })}
+          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setOpen(false); }} className="nodrag w-full rounded-md px-2 py-1 text-center text-[11px] text-[var(--canvas-sum)] hover:bg-[var(--canvas-chip-bg)]">取消</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function CanvasNodeReadContent({ label, detail }: { label: string; detail: NodeDetail | null }) {
   return (
     <div className="mb-4 overflow-hidden rounded-xl border border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)] bg-[var(--canvas-node)] shadow-[var(--canvas-shadow)] last:mb-0">
@@ -242,6 +278,57 @@ export function CanvasNodeReadContent({ label, detail }: { label: string; detail
           {detail.sections.map((s, i) => <SectionBlock key={i} section={s} />)}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * 详情页可编辑阅读件（进出进回归·第二步）：与画布展开卡同一套编辑语言——
+ * 字段双击进编辑（EditableText）、积木 SectionEditor 就地增删改、底部 AddSection 加块；
+ * 所有修改经 onSave(label, detail) 汇成一次落库（对齐 CanvasNode 的 onSaveNode 契约）。
+ */
+export function CanvasNodeEditContent({ label, detail, onSave }: {
+  label: string;
+  detail: NodeDetail | null;
+  onSave: (label: string, detail: NodeDetail) => void;
+}) {
+  const d: NodeDetail = detail ?? { role: 'point', summary: '', sections: [] };
+  const saveDetail = (next: NodeDetail) => onSave(label, next);
+  const setSections = (sections: Section[]) =>
+    saveDetail({ ...d, role: sections.length ? 'concept' : 'point', sections });
+  return (
+    <div className="mb-4 overflow-hidden rounded-xl border border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)] bg-[var(--canvas-node)] shadow-[var(--canvas-shadow)] last:mb-0">
+      <div className="flex items-center gap-2 border-b border-[var(--canvas-node-bd)] bg-[var(--canvas-accent-tint)] px-3 py-2">
+        <span className="h-2 w-2 flex-none rounded-full bg-[var(--canvas-accent)]" />
+        <div className="min-w-0 flex-1">
+          <EditableText
+            value={label} placeholder="未命名" singleLine
+            onCommit={t => onSave(t.trim() || label, d)}
+            className="text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]"
+          />
+        </div>
+      </div>
+      <div className="px-3 pt-2 pb-2 text-xs leading-relaxed text-[var(--canvas-sum)]">
+        <EditableText
+          value={d.summary} placeholder="一句话摘要…"
+          onCommit={t => saveDetail({ ...d, summary: t })}
+          className="text-[var(--canvas-sum)]"
+        />
+      </div>
+      {d.sections.length > 0 && (
+        <div className="divide-y divide-[var(--canvas-rule)] px-3 pb-1">
+          {d.sections.map((s, i) => (
+            <SectionEditor
+              key={i} section={s}
+              onChange={ns => setSections(d.sections.map((x, k) => (k === i ? ns : x)))}
+              onRemove={() => setSections(d.sections.filter((_, k) => k !== i))}
+            />
+          ))}
+        </div>
+      )}
+      <div className="px-3 pb-2.5 pt-1">
+        <AddSection onAdd={t => setSections([...d.sections, defaultSection(t)])} />
+      </div>
     </div>
   );
 }

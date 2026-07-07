@@ -2,10 +2,11 @@
  * canvasIslands.ts — 群岛模型布局（BEV-271 / BEV-273 · P2）
  *
  * 布局三段式的 ②③（① 语义分组在 P1 islandGroupingService）：纯函数、零 UI、可单测。
- *   ② 岛内：每个成员主题簇连同其子树用 layoutBranchAbstract 横向排布（复用 S2 资产），
- *           多个主题簇沿竖向堆叠 → 算出岛的内容 bbox。
- *   ③ 岛间：按岛 bbox 做 shelf 装箱（离散 / 确定 / 不重叠 / 稳定）。已 pin / 手动定位的岛
- *           作为固定障碍先就位、其余岛绕开它们顺序铺开（稳定 > 绝对均衡）。
+ *   ② 岛内：每个成员主题簇连同其子树用 layoutBranchAbstract 横向排布（复用 S2 资产）；
+ *           窄块 ≥4 时贪心分两列、否则竖向堆叠（PR2）→ 算出岛的内容 bbox。
+ *   ③ 岛间：按岛 bbox 做 shelf 装箱（离散 / 确定 / 不重叠 / 稳定），行宽按目标宽高比
+ *           横向优先铺满（PR2）。已 pin / 手动定位的岛作为固定障碍先就位、
+ *           其余岛绕开它们顺序铺开（稳定 > 绝对均衡）。
  *
  * 输出绝对坐标，key 用 cluNodeId（与 S2 buildForestLayout 同口径）→ P3 渲染层可同样消费。
  * 软轮廓本期取**矩形**（装箱本就按 bbox 矩形；凸包推迟，见 BEV-271 待确认）。
@@ -13,8 +14,9 @@
 
 import {
   buildClusterForest, layoutBranchAbstract,
-  TREE_GAP, type CollapseState, type PlacedBox,
+  TREE_GAP, type AbstractBlock, type CollapseState, type PlacedBox,
 } from './canvasTree';
+import { CARD_NODE_W } from './canvasLayout';
 import type { CanvasCluster } from '../../services/canvasService';
 
 // ── 间距常量 ──────────────────────────────────────────────────────────────────
@@ -57,9 +59,18 @@ export interface IslandLayout {
 interface InteriorNode { id: string; x: number; y: number; w: number; h: number }
 interface Interior { nodes: InteriorNode[]; links: Array<[string, string]>; w: number; h: number }
 
+/** 根块宽度（main 轴从 0 起，horizontal=true 时即 x 向总宽）。 */
+function blockWidth(b: AbstractBlock): number {
+  return Math.max(...b.nodes.map(n => n.main + n.w));
+}
+
 /**
- * 岛内排布：成员主题簇（含子树）各自横向 tidy 布局，竖向堆叠。原点归一到 (0,0)。
+ * 岛内排布：成员主题簇（含子树）各自横向 tidy 布局。原点归一到 (0,0)。
  * clusters 须含该岛的全部簇（顶层主题簇 + 其后代子簇），由 buildClusterForest 还原层级。
+ *
+ * 堆叠策略（PR2 两列流式）：根块 ≥4 且全为「窄块」（宽 ≤ 卡宽，即无横向展开的子簇树）→
+ * 贪心分两列（放进较矮列，保持输入顺序 → 确定性），列/行间距 16（design-spec「卡片之间」）——
+ * 岛形从「一根长柱」变「块」；含宽树块（带子簇下钻）的岛维持单列竖排，避免树并排把岛撑爆。
  */
 function layoutInterior(
   clusters: CanvasCluster[],
@@ -69,15 +80,30 @@ function layoutInterior(
   const forest = buildClusterForest(clusters);
   const nodes: InteriorNode[] = [];
   const links: Array<[string, string]> = [];
-  let cursor = 0; // 竖向堆叠游标（cross 轴 = y，因 horizontal=true）
+  const blocks = forest.map(root => layoutBranchAbstract(root, 0, true, collapse, boxSizeOf));
 
-  for (const root of forest) {
-    const block = layoutBranchAbstract(root, 0, true, collapse, boxSizeOf);
-    for (const n of block.nodes) {
-      nodes.push({ id: n.id, x: n.main, y: n.cross + cursor, w: n.w, h: n.h });
+  const twoCol = blocks.length >= 4 && blocks.every(b => blockWidth(b) <= CARD_NODE_W + 1);
+  if (twoCol) {
+    const GAP = 16;
+    const colX = [0, CARD_NODE_W + GAP];
+    const colY = [0, 0];
+    for (const block of blocks) {
+      const col = colY[0] <= colY[1] ? 0 : 1;
+      for (const n of block.nodes) {
+        nodes.push({ id: n.id, x: colX[col] + n.main, y: colY[col] + n.cross, w: n.w, h: n.h });
+      }
+      links.push(...block.links);
+      colY[col] += block.crossExtent + GAP;
     }
-    links.push(...block.links);
-    cursor += block.crossExtent + TREE_GAP.row;
+  } else {
+    let cursor = 0; // 竖向堆叠游标（cross 轴 = y，因 horizontal=true）
+    for (const block of blocks) {
+      for (const n of block.nodes) {
+        nodes.push({ id: n.id, x: n.main, y: n.cross + cursor, w: n.w, h: n.h });
+      }
+      links.push(...block.links);
+      cursor += block.crossExtent + TREE_GAP.row;
+    }
   }
 
   if (nodes.length === 0) return { nodes, links, w: EMPTY_ISLAND.w, h: EMPTY_ISLAND.h };
@@ -123,10 +149,12 @@ function packIslands(items: PackItem[]): Map<string, { x: number; y: number }> {
   const autos = items.filter(it => !(it.fixed && it.x != null && it.y != null));
   if (autos.length === 0) return result;
 
-  // 目标每行列数 ≈ √n，让整体接近方形；行宽至少容下最宽的岛。
+  // 横向优先（PR2）：行宽按目标宽高比由总面积推算——先把一行铺满、放不下才换行，
+  // 替代原「每行 ≈ √n 个」的方形目标（岛窄而高时观感成竖排一条）。仍只依赖输入尺寸 → 确定、可单测。
+  const ASPECT = 2.4; // 目标整体 宽:高（画布视口普遍是宽屏）
   const maxW = Math.max(...items.map(i => i.w));
-  const cols = Math.max(1, Math.ceil(Math.sqrt(autos.length)));
-  const rowWidth = Math.max(maxW, cols * (maxW + ISLAND_GAP));
+  const totalArea = autos.reduce((s, it) => s + (it.w + ISLAND_GAP) * (it.h + ISLAND_GAP), 0);
+  const rowWidth = Math.max(maxW, Math.sqrt(totalArea * ASPECT));
 
   let shelfX = 0, shelfY = 0, shelfH = 0;
   for (const it of autos) {

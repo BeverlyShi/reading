@@ -95,6 +95,9 @@ interface CanvasStore {
   setClusterExpanded: (clusterId: string, expanded: boolean) => Promise<void>;
   /** 重新分组成岛（BEV-272/274）：跑 LLM/兜底分组并落库，再重读对齐 islands + 簇 island_id */
   regroupIslands: () => Promise<void>;
+  /** 撤销整理（PR2）：按整理前快照回滚——删整理新建的岛、原样重建被删的旧岛（id/名/位置/锁不变）、
+   *  恢复顶层簇归属（null=未分组），最后 loadScope 重读对齐。快照由调用方（useIslandLayout）在整理前采集 */
+  restoreIslandSnapshot: (islands: CanvasIsland[], assignments: Array<[string, string | null]>) => Promise<void>;
   /** 用户手改岛名（BEV-274 双击）：renameIslandByUser 置锁——此后自动「勤升级」永不覆盖（BEV-277/T4）。落库 + 同步内存 */
   updateIslandTitle: (islandId: string, title: string) => Promise<void>;
   /** 更新岛位置（BEV-275 拖岛 / pin）：落库 + 同步内存。locked=true 即固定（不参与装箱） */
@@ -286,6 +289,26 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     if (!scope) return;
     await svcRegroupIslands(scope);
     await get().loadScope(scope); // 重读对齐：islands + 簇 island_id 都变了
+  },
+
+  restoreIslandSnapshot: async (islands, assignments) => {
+    const scope = get().scope;
+    if (!scope) return;
+    const keep = new Set(islands.map(i => i.id));
+    // 1) 删整理新建的岛（deleteIsland 顺带把其簇 island_id 置空）；保留岛（pin/手改名）本就没被整理动过
+    for (const isl of get().islands) {
+      if (!keep.has(isl.id)) await svc.deleteIsland(isl.id);
+    }
+    // 2) 被整理删掉的旧岛按快照原样重建（id 是 randomUUID、重插不冲突；名/位置/锁全保留）
+    const alive = new Set(get().islands.filter(i => keep.has(i.id)).map(i => i.id));
+    for (const isl of islands) {
+      if (!alive.has(isl.id)) await svc.insertIsland(isl);
+    }
+    // 3) 顶层簇归属恢复（含 null=未分组）。整理后才新落的簇不在快照内：其岛若被删则自然回未分组
+    for (const [clusterId, islandId] of assignments) {
+      await svc.assignClusterToIsland(clusterId, islandId);
+    }
+    await get().loadScope(scope); // 重读对齐（与 regroupIslands 同款收口）
   },
 
   updateIslandTitle: async (islandId, title) => {

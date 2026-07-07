@@ -28,6 +28,7 @@ export function useIslandLayout(opts: {
   const islands = useCanvasStore(s => s.islands);
   const pendingPlacementIds = useCanvasStore(s => s.pendingPlacementIds);
   const regroupIslands = useCanvasStore(s => s.regroupIslands);
+  const restoreIslandSnapshot = useCanvasStore(s => s.restoreIslandSnapshot);
   const updateIslandTitle = useCanvasStore(s => s.updateIslandTitle);
   const updateIslandPosition = useCanvasStore(s => s.updateIslandPosition);
   const [regrouping, setRegrouping] = useState(false);
@@ -88,8 +89,9 @@ export function useIslandLayout(opts: {
         .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
       const GAP = 12;
       let h = 0;
-      // 卡头（nodesOf[0]，orderIndex 最小）按话题标题估高；非卡头维持旧估高（结论+摘要+积木）
-      for (const n of nodesOf) h += estimateCanvasNodeSize(n, !!c.cardExpanded, n === nodesOf[0] ? (c.title ?? '') : undefined).h + GAP;
+      // 卡头（nodesOf[0]，orderIndex 最小）按话题标题估高；非卡头维持旧估高（结论+摘要+积木）。
+      // 进出进回归：卡恒折叠估高（渲染层同口径），存量 cardExpanded=true 不再撑大槽位。
+      for (const n of nodesOf) h += estimateCanvasNodeSize(n, false, n === nodesOf[0] ? (c.title ?? '') : undefined).h + GAP;
       return { w: CARD_NODE_W, h: Math.max(h - GAP, 96) };
     }
     if (c?.archetype) {
@@ -109,13 +111,14 @@ export function useIslandLayout(opts: {
     return { w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h };
   }, [clusterById, foldedNodes]);
 
-  // BEV-295：群岛模式的折叠状态——折叠态子簇（胶囊）不展开其后代子树，逐层下钻。
+  // BEV-295：群岛模式的折叠状态——子簇（胶囊）不展开其后代子树，逐层下钻（详情页内导航）。
+  // 进出进回归：子簇恒胶囊 → 全部子簇进 collapsedClusters（与 isCardStack 判定同口径）。
   // 顶层簇不进 collapsedClusters（折叠只影响卡体，不隐藏子簇胶囊）。
   const islandCollapse = useMemo<CollapseState>(() => ({
     topicCollapsed: false,
     collapsedSources: new Set(),
     collapsedClusters: new Set(
-      clusters.filter(c => c.parentClusterId != null && !c.cardExpanded).map(c => c.id),
+      clusters.filter(c => c.parentClusterId != null).map(c => c.id),
     ),
   }), [clusters]);
   const islandLayout = useMemo(
@@ -145,18 +148,34 @@ export function useIslandLayout(opts: {
     void updateIslandPosition(islandId, box.x, box.y, !pinned);
   }, [islandLayout, islandById, updateIslandPosition]);
 
-  const handleRegroup = useCallback(async () => {
+  /**
+   * 整理（重新分组）。PR2 起可撤销：整理前快照「岛行 + 顶层簇归属」，成功后 toast 给「撤销」——
+   * 整理会删岛重建且全局重排，是画布上少数高破坏性操作，必须给回退口。
+   * @param silent 冷启动兜底分岛（下方 effect）时置 true：首次自动建岛不是用户动作，不弹 toast
+   */
+  const handleRegroup = useCallback(async (silent = false) => {
     if (regrouping) return;
     setRegrouping(true);
+    const st = useCanvasStore.getState();
+    const snapIslands = st.islands.map(i => ({ ...i }));
+    const snapAssign: Array<[string, string | null]> = st.clusters
+      .filter(c => c.parentClusterId == null)
+      .map(c => [c.id, c.islandId]);
     try {
       await regroupIslands();
+      if (!silent) {
+        toast('已按语义重新分组（固定的岛未动）', {
+          duration: 8000,
+          action: { label: '撤销', onClick: () => { void restoreIslandSnapshot(snapIslands, snapAssign); } },
+        });
+      }
     } catch (e) {
       console.error('[canvas] 群岛分组失败:', e);
       toast('群岛分组失败');
     } finally {
       setRegrouping(false);
     }
-  }, [regrouping, regroupIslands]);
+  }, [regrouping, regroupIslands, restoreIslandSnapshot]);
 
   // 引导（BEV-277/T5 后）：进入群岛模式时若画布已有顶层簇却一个岛都没有（老的平铺画布首次进群岛），
   // 自动批量分组一次把它们装进岛。新提炼的簇已在提炼链按四态落岛，不靠这里——此 effect 只兜底冷启动。
@@ -168,7 +187,7 @@ export function useIslandLayout(opts: {
     if (pendingPlacementIds.size > 0) return;
     if (islands.length > 0) return;
     if (!clusters.some(c => c.parentClusterId == null)) return;
-    void handleRegroup();
+    void handleRegroup(true); // 冷启动自动建岛：非用户动作，不弹撤销 toast
   }, [islandMode, inFocus, regrouping, pendingPlacementIds, islands.length, clusters, handleRegroup]);
 
   // 初始落位：把当前装箱出的无重叠位置一次性写给「从未落位」的岛（坐标 0,0 且未 pin）。

@@ -18,54 +18,23 @@
  * CanvasNodeReadContent 在 canvasNodeSections；本文件保留卡壳（工具条/角标/融合正文/加块）与主组件。
  */
 
-import { memo, useState, Fragment } from 'react';
+import { memo, Fragment } from 'react';
 import { type NodeProps } from '@xyflow/react';
 import {
-  BookOpen, ChevronRight, CornerDownRight, Layers, MessageSquareText, Plus, Trash2,
+  BookOpen, ChevronRight, CornerDownRight, Layers, MessageSquareText, Trash2,
 } from 'lucide-react';
 import type { NodeDetail, Section } from '@/services/canvasService';
 import type { MergeMember, FusedSection } from './canvasMergeView';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { EditableText, EdgeHandles, type CanvasRFNode } from './canvasNodePrimitives';
-import { SectionBlock, SectionEditor, defaultSection, TYPE_META, TYPE_ORDER } from './canvasNodeSections';
+import { AddSection, SectionBlock, SectionEditor, defaultSection } from './canvasNodeSections';
 
 // 对外接口保持不变：把拆到子文件的公共符号在本模块原样再导出（import 站点零改动）。
 export { EditableText, EdgeHandles, EDGE_HANDLE_SIDES } from './canvasNodePrimitives';
 export type { CanvasNodeData, CanvasRFNode, EdgeHandleSide } from './canvasNodePrimitives';
 export { CanvasNodeReadContent } from './canvasNodeSections';
 
-// 卡内「＋ 添加内容」：默认隐藏，悬停卡片浮出；点开内联展开 5 种类型供选。
-function AddSection({ onAdd }: { onAdd: (t: Section['type']) => void }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div>
-      {!open ? (
-        <button
-          type="button"
-          onPointerDown={e => e.stopPropagation()}
-          onClick={e => { e.stopPropagation(); setOpen(true); }}
-          className="nodrag flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--canvas-node-bd)] py-1.5 text-xs text-[var(--canvas-accent-title)] transition-colors hover:border-[var(--canvas-accent)] hover:bg-[var(--canvas-accent-tint)]"
-        ><Plus className="h-3.5 w-3.5" /> 添加内容</button>
-      ) : (
-        <div className="rounded-lg border border-[var(--canvas-node-bd)] bg-[var(--canvas-node)] p-1 shadow-[var(--canvas-shadow)]">
-          {TYPE_ORDER.map(t => {
-            const { tag, Icon } = TYPE_META[t];
-            return (
-              <button
-                key={t}
-                type="button"
-                onPointerDown={e => e.stopPropagation()}
-                onClick={e => { e.stopPropagation(); onAdd(t); setOpen(false); }}
-                className="nodrag flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-[var(--canvas-body)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
-              ><Icon className="h-3 w-3 text-[var(--canvas-accent)]" /> {tag}</button>
-            );
-          })}
-          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setOpen(false); }} className="nodrag w-full rounded-md px-2 py-1 text-center text-[11px] text-[var(--canvas-sum)] hover:bg-[var(--canvas-chip-bg)]">取消</button>
-        </div>
-      )}
-    </div>
-  );
-}
+// 卡内「＋ 添加内容」（AddSection）已搬入 canvasNodeSections（画布卡与详情页共用），此处仅导入。
 
 // hover 工具条：看原文 + 深入追问 + 删除（浮于节点上方）
 function NodeTools({ id, onReadOrigin, onAsk, onDelete }: { id: string; onReadOrigin?: (id: string) => void; onAsk?: (id: string) => void; onDelete?: (id: string) => void }) {

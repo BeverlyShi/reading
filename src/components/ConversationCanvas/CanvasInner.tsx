@@ -360,11 +360,12 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const isTreeScope = true;
   const clusterForest = useMemo(() => buildClusterForest(clusters), [clusters]);
 
-  // BEV-295 子话题详情面板（状态 + detailView + escape/activeCluster effect）见 useDetailPanel
+  // 详情页（进出进回归）：卡头 chevron / 子簇胶囊 / 大纲点击 → 打开阅读；状态 + detailView +
+  // escape/activeCluster effect 见 useDetailPanel
   const {
     detailClusterId, detailView,
     detailCollapsedIds, setDetailCollapsedIds,
-    handleDetailNavigate, handleDetailClose, handleDetailToggleCollapse,
+    handleOpenDetail, handleDetailNavigate, handleDetailClose, handleDetailToggleCollapse,
   } = useDetailPanel({
     clusters, clusterById, clusterForest, foldedNodes,
     selectedClusterId, setSelectedClusterId,
@@ -406,7 +407,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
     sourceColor, dimOpacity,
-    handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleCardReadOrigin,
+    handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
@@ -462,9 +463,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
 
   return (
     <div ref={wrapperRef} className="relative w-full h-full">
-      {/* 子话题详情面板（覆盖画布区）——已退役：canvas 点子簇胶囊改为「就地展开」(onToggleExpand)，左栏「大纲」点击改为
-          「就地展开 + 画布平移聚焦」(OutlineSidebar→setClusterExpanded+requestFocusCluster)，两个入口都不再 setDetailClusterId。
-          detailClusterId 恒为 null → 本面板不再渲染；组件与 useDetailPanel 暂留（activeClusterId 同步仍走 useDetailPanel），大纲改造时一并清理。 */}
+      {/* 详情页（覆盖画布区）——进出进回归（2026-07-07 产品拍板）：就地展开经真机验证不适合文档级内容、
+          浮动阅读面板方案亦被否，阅读收敛回本页。入口：卡头 chevron / 子簇胶囊 / 大纲点击 → setDetailClusterId。 */}
       {detailClusterId && detailView && (
         <SubtopicDetailPanel
           root={detailView.root}
@@ -479,6 +479,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           onCollapseAll={() => setDetailCollapsedIds(collapseAllExceptPath(detailView.root, detailClusterId))}
           onNavigate={handleDetailNavigate}
           onClose={handleDetailClose}
+          // 页内编辑（进出进回归·第二步）：card 簇成员卡就地可编辑 + 顶栏标题双击改名；策展模式只读
+          onSaveNode={curateMode ? undefined : handleSaveNodeInline}
+          onSaveClusterTitle={curateMode ? undefined : handleSaveClusterTitle}
         />
       )}
       {/* BEV-260 钻入式聚焦：面包屑（概览 / 祖先… / 当前簇），逐级返回 */}

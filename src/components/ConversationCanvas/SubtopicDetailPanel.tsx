@@ -14,9 +14,11 @@
 
 import { useMemo } from 'react';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
-import type { CanvasCluster, CanvasNode } from '@/services/canvasService';
+import type { CanvasCluster, CanvasNode, NodeDetail } from '@/services/canvasService';
 import type { ClusterTreeNode } from './canvasTree';
 import { CanvasNodeReadContent } from './CanvasNode';
+import { CanvasNodeEditContent } from './canvasNodeSections';
+import { EditableText } from './canvasNodePrimitives';
 import { ConclusionCardContent, type ConclusionCardData } from './ConclusionCardNode';
 
 /** 一个子树节点下辖的后代簇总数（不含自身）。子簇胶囊/树节点的「簇·N」规模信号。 */
@@ -135,6 +137,7 @@ export function collapseAllExceptPath(root: ClusterTreeNode, currentId: string):
 export function SubtopicDetailPanel({
   root, currentId, clusterById, readerData, cardNodes, showTree,
   collapsedIds, onToggleCollapse, onCollapseAll, onNavigate, onClose,
+  onSaveNode, onSaveClusterTitle,
 }: {
   /** 当前簇所属整棵簇的根（顶层祖先）的森林节点。 */
   root: ClusterTreeNode;
@@ -151,6 +154,10 @@ export function SubtopicDetailPanel({
   onCollapseAll: () => void;
   onNavigate: (id: string) => void;
   onClose: () => void;
+  /** 页内编辑（进出进回归·第二步，card 簇专用）：传入即把 cardNodes 渲成可编辑件；缺省只读（策展模式） */
+  onSaveNode?: (id: string, label: string, detail: NodeDetail) => void;
+  /** 页内改话题标题：传入即顶栏标题双击可改（落 cluster.title） */
+  onSaveClusterTitle?: (clusterId: string, title: string) => void;
 }) {
   const current = clusterById.get(currentId);
   const rootTitle = clusterById.get(root.id)?.title || '未命名';
@@ -166,11 +173,21 @@ export function SubtopicDetailPanel({
         >
           ← 返回画布
         </button>
-        <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-bold text-[var(--canvas-body)]">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px] font-bold text-[var(--canvas-body)]">
           <span className="flex-none rounded-md bg-[var(--canvas-accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--canvas-accent-title)]">
             {root.id === currentId ? '母簇' : '子话题'}
           </span>
-          <span className="truncate">{current?.title || '未命名'}</span>
+          {onSaveClusterTitle ? (
+            <span className="min-w-0 flex-1">
+              <EditableText
+                value={current?.title ?? ''} placeholder="未命名话题" singleLine
+                onCommit={t => onSaveClusterTitle(currentId, t)}
+                className="text-[13px] font-bold text-[var(--canvas-body)]"
+              />
+            </span>
+          ) : (
+            <span className="truncate">{current?.title || '未命名'}</span>
+          )}
         </span>
         <button
           type="button"
@@ -211,7 +228,11 @@ export function SubtopicDetailPanel({
             {readerData
               ? <ConclusionCardContent data={readerData} />
               : cardNodes && cardNodes.length > 0
-                ? cardNodes.map(n => <CanvasNodeReadContent key={n.id} label={n.label} detail={n.detail} />)
+                ? cardNodes.map(n => onSaveNode
+                    // 页内编辑（第二步）：与画布展开卡同一套编辑语言——双击改字段、积木就地增删改、底部加块
+                    ? <CanvasNodeEditContent key={n.id} label={n.label} detail={n.detail}
+                        onSave={(label, detail) => onSaveNode(n.id, label, detail)} />
+                    : <CanvasNodeReadContent key={n.id} label={n.label} detail={n.detail} />)
                 : <div className="rounded-2xl border border-dashed border-[var(--canvas-rule)] p-10 text-center text-[13px] text-[var(--canvas-sum)]">
                     这个子话题还没有结论卡内容。
                   </div>}
