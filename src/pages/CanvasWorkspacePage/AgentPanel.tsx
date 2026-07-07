@@ -49,6 +49,9 @@ export function AgentPanel({
       {agentOpen && (
         <ResizeHandle
           panel="right"
+          // 手柄零占位（w-0）：画布直接贴上面板发丝线，边界不留任何色带；
+          // 拖拽靠手柄自带的 ±8px 隐形命中区，悬停显形线正落在发丝线上
+          className="w-0"
           width={agentWidth}
           onResize={onResize}
           onCommit={() => savePanelWidthByKey(agentWidthKey, agentWidthRef.current)}
