@@ -1,17 +1,18 @@
 /**
  * CanvasOverlays —— 画布 ReactFlow 之上的浮层 chrome（从 index.tsx return 段抽出，结构重构，零行为改动）。
  *
- * 覆盖 ReactFlow 之后渲染的全部浮层：缩放药丸 / 框选·整理工具条 / 去重指示条 / 框选加入条 /
- * 右键新建菜单 / 边信息卡 / 关系选择器（回退·改关系）/ 删簇二次确认弹窗。
+ * 覆盖 ReactFlow 之后渲染的全部浮层：缩放药丸（含 ? 快捷键小抄）/ 成簇 chip / 去重指示条 / 框选加入条 /
+ * 右键菜单（新建节点 · 整理 · 回到全览）/ 边信息卡 / 关系选择器（回退·改关系）/ 删簇二次确认弹窗。
+ * 原顶部「框选/整理」工具条已退场：框选靠 Shift+拖拽（RF 默认），整理入口下沉到右键菜单。
  * ReactFlow 之前的详情面板 / 面包屑 / header chip 仍留在 CanvasInner（保 DOM 顺序）。
  * 纯展示组件、无自身 hook——状态与回调全部由 CanvasInner 经 props 注入。
  */
-import { type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { type RefObject } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
-import { Trash2, Plus, Minus, Maximize, BoxSelect, Loader2, Shuffle } from 'lucide-react';
+import { Trash2, Plus, Minus, Maximize, Loader2, Shuffle, CircleHelp } from 'lucide-react';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import { RelationPicker } from './RelationPicker';
 import type { CuratePicks } from './types';
@@ -22,20 +23,25 @@ interface CanvasOverlaysProps {
   zoomIn: (o?: { duration?: number }) => void;
   zoomOut: (o?: { duration?: number }) => void;
   fitView: (o?: { padding?: number; duration?: number }) => void;
-  // 框选 / 整理工具条
+  // 整理（右键菜单入口）
   curateMode: boolean;
-  boxSelectMode: boolean;
-  setBoxSelectMode: Dispatch<SetStateAction<boolean>>;
   handleRegroup: () => void;
   regrouping: boolean;
+  // 快捷键小抄（缩放药丸 ? 开关；状态归 CanvasInner，Esc/点空白统一收口）
+  shortcutsOpen: boolean;
+  setShortcutsOpen: (v: boolean) => void;
+  // 成簇 chip（框选 ≥2 游离节点时浮现，Enter 之外的可见入口）
+  selectedFreeCount: number;
+  handleFormCluster: () => void;
   // 去重指示
   dedupRunning: number;
   // 框选加入（curate）
   curate?: { bookTitle: string; onConfirm: (picks: CuratePicks) => void; onCancel: () => void };
   curateCount: number;
   curatePicks: CuratePicks;
-  // 右键新建菜单
+  // 右键菜单（新建节点 · 整理 · 回到全览）
   paneMenu: { x: number; y: number } | null;
+  setPaneMenu: (v: { x: number; y: number } | null) => void;
   wrapperRef: RefObject<HTMLDivElement | null>;
   handleCreateFromMenu: () => void;
   // 边信息卡
@@ -67,9 +73,11 @@ interface CanvasOverlaysProps {
 export function CanvasOverlays(props: CanvasOverlaysProps) {
   const {
     zoomIn, zoomOut, fitView,
-    curateMode, boxSelectMode, setBoxSelectMode, handleRegroup, regrouping,
+    curateMode, handleRegroup, regrouping,
+    shortcutsOpen, setShortcutsOpen,
+    selectedFreeCount, handleFormCluster,
     dedupRunning, curate, curateCount, curatePicks,
-    paneMenu, wrapperRef, handleCreateFromMenu,
+    paneMenu, setPaneMenu, wrapperRef, handleCreateFromMenu,
     selectedCard, clusters, nodes, edges, setSelectedCard, handleDeleteEdge, setEditRelEdgeId, handleSaveEdgeLabel,
     editRelEdgeId, handleEditRelSelect,
     pendingDeleteId, setPendingDeleteId, pendingNodeCount, pendingCluster,
@@ -111,52 +119,59 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
         >
           <Maximize className="h-[17px] w-[17px]" strokeWidth={1.75} />
         </button>
+        <div className="mx-2 h-px bg-[var(--canvas-node-bd)]" />
+        <button
+          type="button"
+          onClick={() => setShortcutsOpen(!shortcutsOpen)}
+          title="快捷键"
+          aria-label="快捷键"
+          className={
+            'flex h-9 w-9 items-center justify-center transition-colors ' +
+            (shortcutsOpen
+              ? 'bg-[var(--canvas-accent-tint)] text-[var(--canvas-accent-title)]'
+              : 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]')
+          }
+        >
+          <CircleHelp className="h-[17px] w-[17px]" strokeWidth={1.75} />
+        </button>
       </div>
 
+      {/* 快捷键小抄（缩放药丸 ? 弹出）：隐藏功能的可发现性出口。Esc / 点空白由 CanvasInner 统一收口。 */}
+      {shortcutsOpen && (
+        <div className="absolute bottom-4 left-[52px] z-20 w-[236px] rounded-xl border border-[var(--canvas-node-bd)] bg-popover p-3.5 shadow-lg">
+          <div className="mb-2 text-[11px] font-bold tracking-wide text-muted-foreground">快捷键</div>
+          {([
+            ['框选要点', 'Shift + 拖拽'],
+            ['选中成簇', '⏎'],
+            ['删除选中', 'Del / ⌫'],
+            ['逐级退出', 'Esc'],
+            ['缩放', '滚轮 / 触控板'],
+            ['改标题', '双击标题'],
+          ] as const).map(([label, key]) => (
+            <div key={label} className="flex items-center justify-between py-1 text-xs text-[var(--canvas-body)]">
+              <span>{label}</span>
+              <span className="rounded-md border border-border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{key}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
-      {/* BEV-153：框选工具条（左上）——「框选」模式切换。框选加入态隐藏（全程框选优先）。
-          BEV-178：选 ≥2 个游离节点松手后，提示改为画布上的「待成簇框」（呼吸态 + 按 ⏎ 标签），不再在此处显示。 */}
-      {!curateMode && (
-        <div className="absolute left-1/2 top-3 z-10 -translate-x-1/2">
-          {/* BEV-226：操作组 = 顶部居中分段栏。两个动作并入同一圆角容器，中间一道发丝线分隔；
-              图标统一为 lucide 细描边（1.75）。 */}
-          <div className="flex items-center rounded-xl border border-[var(--canvas-node-bd)] bg-background/90 p-1 shadow-[var(--canvas-shadow)] backdrop-blur">
-            <button
-              type="button"
-              onClick={() => setBoxSelectMode(v => !v)}
-              title="框选成簇：开启后在空白处平拖画框；也可随时按住 Shift 拖拽框选"
-              className={
-                'flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors ' +
-                (boxSelectMode
-                  ? 'bg-[var(--canvas-accent)] text-white'
-                  : 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]')
-              }
-            >
-              <BoxSelect className="h-4 w-4" strokeWidth={1.75} /> 框选
-            </button>
-            {/* BEV-295：群岛为唯一布局（旧四向树已删）→ 「整理」常驻，不再有模式开关 */}
-            <div className="mx-1 h-5 w-px bg-[var(--canvas-node-bd)]" />
-            <button
-              type="button"
-              onClick={handleRegroup}
-              disabled={regrouping}
-              title="整理：重新按语义分组并重排（已固定/pin 的岛保持不动）"
-              className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)] disabled:opacity-50"
-            >
-              {regrouping
-                ? <Loader2 className="h-4 w-4 animate-spin" />
-                : <Shuffle className="h-4 w-4" strokeWidth={1.75} />}
-              整理
-            </button>
-          </div>
+      {/* BEV-178 可见入口补齐：框选 ≥2 游离节点 → 底部中央成簇 chip（与 ⏎ 快捷键同一动作）。
+          原顶部「框选/整理」工具条已退场：框选=Shift+拖拽（RF 默认），整理下沉右键菜单。 */}
+      {!curateMode && selectedFreeCount >= 2 && (
+        <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-[var(--canvas-node-bd)] bg-background/95 py-1.5 pl-3 pr-1.5 shadow-[var(--canvas-shadow)] backdrop-blur">
+          <span className="text-xs text-muted-foreground tabular-nums">已选 {selectedFreeCount} 个要点</span>
+          <Button size="sm" className="h-7 rounded-lg" onClick={handleFormCluster}>
+            成簇 ⏎
+          </Button>
         </div>
       )}
 
       {/* BEV-207：去重进行中——画布顶部居中状态条「正在识别重复…」。自动提炼后台跑去重 / 手动「整理重复」共用，
           让「合并」从静默变可见；结束（含失败）由 endDedup 计数归零后自动消失。 */}
       {dedupRunning > 0 && (
-        <div className="pointer-events-none absolute left-1/2 top-14 z-20 -translate-x-1/2">
-          <div className="flex items-center gap-2 rounded-full border border-[var(--canvas-node-bd)] bg-background/90 px-3.5 py-1.5 text-[13px] font-medium text-[var(--canvas-accent-title)] shadow-sm backdrop-blur">
+        <div className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2">
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--canvas-node-bd)] bg-background/90 px-3.5 py-1.5 text-[13px] font-medium text-[var(--canvas-accent-title)] shadow-sm backdrop-blur">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--canvas-accent)]" />
             正在识别重复…
           </div>
@@ -166,12 +181,12 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
       {/* BEV-160 框选加入：顶部说明 + 底部「加入研究画布 / 跳过」操作条 */}
       {curate && (
         <>
-          <div className="absolute left-1/2 -translate-x-1/2 top-3 z-20 rounded-full bg-background/90 backdrop-blur border border-border px-4 py-1.5 shadow-sm">
+          <div className="absolute left-1/2 -translate-x-1/2 top-3 z-20 rounded-xl bg-background/90 backdrop-blur border border-border px-4 py-1.5 shadow-sm">
             <span className="text-[13px] text-foreground/80">
               从《{curate.bookTitle}》<b className="text-foreground">拖拽框选</b>要加入研究的节点 / 簇 · 中键或右键拖拽平移
             </span>
           </div>
-          <div className="absolute left-1/2 -translate-x-1/2 bottom-4 z-20 flex items-center gap-2 rounded-2xl bg-background/95 backdrop-blur border border-border px-3 py-2 shadow-lg">
+          <div className="absolute left-1/2 -translate-x-1/2 bottom-4 z-20 flex items-center gap-2 rounded-xl bg-background/95 backdrop-blur border border-border px-3 py-2 shadow-lg">
             <span className="text-xs text-muted-foreground tabular-nums px-1">
               已选 {curateCount} 项
             </span>
@@ -190,14 +205,15 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
         </>
       )}
 
-      {/* BEV-153：右键空白处「新建节点」菜单（方案 B）。节点的编辑/删除走卡内就地交互。 */}
+      {/* BEV-153：右键空白菜单。原顶部工具条退场后，「整理」「回到全览」入口收纳于此；
+          尾部提示行补隐藏手势的可发现性。节点的编辑/删除走卡内就地交互。 */}
       {paneMenu && (() => {
         const rect = wrapperRef.current?.getBoundingClientRect();
         const left = paneMenu.x - (rect?.left ?? 0);
         const top = paneMenu.y - (rect?.top ?? 0);
         return (
           <div
-            className="absolute z-20 min-w-[160px] rounded-xl border border-border bg-popover p-1.5 shadow-lg"
+            className="absolute z-20 min-w-[190px] rounded-xl border border-border bg-popover p-1.5 shadow-lg"
             style={{ left, top }}
             onContextMenu={e => e.preventDefault()}
           >
@@ -208,6 +224,27 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
             >
               <Plus className="h-4 w-4 text-[var(--canvas-accent)]" /> 新建节点
             </button>
+            <button
+              type="button"
+              disabled={regrouping}
+              onClick={() => { setPaneMenu(null); handleRegroup(); }}
+              title="重新按语义分组并重排（已固定/pin 的岛保持不动）"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent disabled:opacity-50"
+            >
+              {regrouping
+                ? <Loader2 className="h-4 w-4 animate-spin text-[var(--canvas-sum)]" />
+                : <Shuffle className="h-4 w-4 text-[var(--canvas-sum)]" strokeWidth={1.75} />}
+              整理 · 重新分组
+            </button>
+            <button
+              type="button"
+              onClick={() => { setPaneMenu(null); fitView({ padding: 0.2, duration: 200 }); }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent"
+            >
+              <Maximize className="h-4 w-4 text-[var(--canvas-sum)]" strokeWidth={1.75} /> 回到全览
+            </button>
+            <div className="mx-1 my-1 h-px bg-border" />
+            <div className="px-2.5 py-1 text-[11px] text-muted-foreground">Shift+拖拽 框选 · ⏎ 成簇</div>
           </div>
         );
       })()}
