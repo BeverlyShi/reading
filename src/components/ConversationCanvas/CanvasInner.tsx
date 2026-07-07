@@ -312,11 +312,31 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     return () => clearTimeout(t);
   }, [autoFocusNodeId]);
 
-  // 画布键盘快捷键（删簇 / 删节点 / Enter 成簇）见 useCanvasKeyboard
+  // Esc 逐级退出（关闭一致性）：一次 Esc 只退一级——浮层（右键菜单/改关系/边信息卡）→ 框选选中集 → 节点/簇选中。
+  // 删簇确认 Dialog 开着时让 Radix 自己处理（防连退）；主题下拉/大纲浮层在 capture 阶段 preventDefault 自行消费。
+  const handleEscape = useCallback(() => {
+    if (pendingDeleteId) return;
+    if (paneMenu) { setPaneMenu(null); return; }
+    if (editRelEdgeId) { setEditRelEdgeId(null); return; }
+    if (selectedCard) { setSelectedCard(null); return; }
+    if (selectedFreeIds.size > 0) {
+      boxSelectionRef.current = new Set();
+      setSelectedFreeIds(new Set());
+      return;
+    }
+    if (selectedNodeId || selectedClusterId) {
+      setSelectedNodeId(null);
+      setSelectedClusterId(null);
+    }
+    // setEditRelEdgeId 穿 hook 边界（useConnectLogic 的稳定 setter），按目录约定显式列入依赖
+  }, [pendingDeleteId, paneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedFreeIds, selectedNodeId, selectedClusterId]);
+
+  // 画布键盘快捷键（删簇 / 删节点 / Enter 成簇 / Esc 逐级退出）见 useCanvasKeyboard
   useCanvasKeyboard({
     selectedClusterId, requestDeleteCluster,
     selectedNodeId, handleDeleteNode,
     selectedFreeIds, handleFormCluster,
+    handleEscape,
   });
 
   // 每簇的包围盒（含 offsetX/Y），渲染与拖拽落库共用

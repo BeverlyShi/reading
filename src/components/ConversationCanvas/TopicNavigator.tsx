@@ -9,7 +9,8 @@
  * 故其他主题只作切换入口（切过去后它的书才进到上段变得可操作），避免「操作没加载的画布」。
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, Folder, FolderKanban, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { BookScopeRow } from './BookScopeRow';
@@ -62,6 +63,19 @@ export function TopicNavigator({
   const [open, setOpen] = useState(false);
   const focusedBook = focusBookId ? memberBooks.find(b => b.id === focusBookId) : undefined;
 
+  // 关闭一致性：Esc 关下拉。capture + preventDefault，让画布的 Esc 级联（useCanvasKeyboard）
+  // 经 defaultPrevented 感知「本次已被浮层消费」，不再往下清选中。
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      setOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open]);
+
   return (
     <div className="relative flex items-center gap-2">
       {/* 主题标题 + 下拉开关 */}
@@ -96,7 +110,13 @@ export function TopicNavigator({
       {/* 合并下拉 */}
       {open && (
         <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+          {/* 点击外部关闭层：必须 portal 到 body——顶栏居中容器带 -translate-x-1/2（transform），
+              transform 会把 fixed 后代的包含块改成自己，导致「全屏」关闭层实际只有顶栏中间一小条、
+              点画布空白关不掉（用户实测 bug 的根因）。 */}
+          {createPortal(
+            <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />,
+            document.body,
+          )}
           <div className="absolute left-0 top-full z-50 mt-1.5 w-[320px] rounded-xl border border-border bg-popover p-1.5 shadow-lg">
             {/* 上段：本主题的书 */}
             <div className="flex items-center justify-between px-2.5 pb-1 pt-1">
