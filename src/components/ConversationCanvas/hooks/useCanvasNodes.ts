@@ -138,7 +138,8 @@ export function useCanvasNodes(opts: {
             pills.push({
               id: n.id, type: 'canvasNode', draggable: false, selectable: false,
               position: { x: cr.x, y: cr.y + dy },
-              style: { opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: 3,
+              // 展开卡抬到 1000（与聚焦/游离分支同约定）：岛间重叠时邻岛胶囊不得盖在展开内容上
+              style: { opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: expanded ? 1000 : 3,
               data: {
                 label: n.label, detail: n.detail, expanded,
                 // BEV-297+：卡头渲话题标题(cluster.title)而非结论；改标题落到簇 title（不写结论 label）
@@ -197,7 +198,8 @@ export function useCanvasNodes(opts: {
             position: { x: cr.x, y: cr.y },
             // 胶囊态用布局给的 pill 定高（h-full 撑满）；完整卡高度由内容自撑
             style: { width: cr.w, ...(cardData.capsule ? { height: cr.h } : {}), opacity: dimOpacity(sourceKeyOf(c)) },
-            zIndex: 3,
+            // 展开的遗留结论卡同样抬 1000（与 card 卡堆/聚焦/游离分支同约定），防邻岛胶囊压脸
+            zIndex: c.cardExpanded ? 1000 : 3,
             data: cardData as unknown as Record<string, unknown>,
           });
           continue;
