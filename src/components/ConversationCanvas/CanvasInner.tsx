@@ -34,7 +34,7 @@ import { toast } from 'sonner';
 
 import { useCanvasStore } from '@/stores/canvasStore';
 import { Button } from '@/components/ui/button';
-import { Plus } from 'lucide-react';
+import { Plus, Sparkles } from 'lucide-react';
 import { SubtopicDetailPanel, collapseAllExceptPath } from './SubtopicDetailPanel';
 import { buildClusterForest } from './canvasTree';
 import { type CanvasCardSelection } from './CanvasInfoCard';
@@ -58,7 +58,7 @@ import { useConnectLogic } from './hooks/useConnectLogic';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useCanvasNodes } from './hooks/useCanvasNodes';
 
-export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null }: ConversationCanvasProps) {
+export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null, onOpenAgent }: ConversationCanvasProps) {
   const curateMode = !!curate;
   // 框选加入选中集（RF 原生多选 → 派生）。
   const [curatePicks, setCuratePicks] = useState<CuratePicks>({ nodeIds: [], clusterIds: [] });
@@ -429,18 +429,33 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
 
   const proOptions = useMemo(() => ({ hideAttribution: true }), []);
 
-  // 空画布：既无簇也无游离节点。仍提供「+节点」入口，让用户能从零手动建画布。
-  // 框选加入态例外：即使空也要进画布渲染，让底部「跳过这本」可用。
+  // 空画布：主 CTA 直接打开右侧研究助手（把路铺到底——原文案指向的 Agent 面板可能是收起的，
+  // 用户照提示看过去是空的）；手动建节点降为次入口。框选加入态例外：即使空也进画布渲染，让「跳过这本」可用。
   if (clusters.length === 0 && nodes.length === 0 && !loading && !curateMode) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-4 px-6">
         <p className="text-sm text-muted-foreground/60 text-center leading-relaxed">
-          → 在右侧对话中点击「提炼到画布」<br />
-          你的理解会在这里生长
+          这块画布还是空的<br />
+          和研究助手聊几句，把你的理解提炼成第一张结论卡
         </p>
-        <Button variant="outline" size="sm" className="rounded-lg gap-1.5" onClick={handleAddNode}>
-          <Plus className="h-3.5 w-3.5" /> 新建节点
-        </Button>
+        {onOpenAgent ? (
+          <>
+            <Button size="sm" className="rounded-lg gap-1.5" onClick={onOpenAgent}>
+              <Sparkles className="h-3.5 w-3.5" /> 打开研究助手
+            </Button>
+            <button
+              type="button"
+              onClick={handleAddNode}
+              className="text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+              或手动新建一个节点
+            </button>
+          </>
+        ) : (
+          <Button variant="outline" size="sm" className="rounded-lg gap-1.5" onClick={handleAddNode}>
+            <Plus className="h-3.5 w-3.5" /> 新建节点
+          </Button>
+        )}
       </div>
     );
   }

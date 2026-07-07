@@ -27,4 +27,6 @@ export interface ConversationCanvasProps {
   readingPanelWidth?: number;
   /** BEV-249 聚焦 dim：只看某本书时，其他书的节点/簇/连线变暗（位置不动）。null = 看全部。 */
   focusBookId?: string | null;
+  /** 空状态 CTA「打开研究助手」：展开右侧 Agent 栏（把路铺到底，不再指望面板恰好开着）。 */
+  onOpenAgent?: () => void;
 }

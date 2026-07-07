@@ -276,6 +276,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
               if (seekMs != null && wasOpen) transcriptReaderRef.current?.seekTo(seekMs);
             }}
             focusBookId={focusBookId}
+            onOpenAgent={() => setAgentOpen(true)}
           />
           {/* 大纲画布浮层（步骤 3）：右上开关 + 浮层，与阅读并存。仅主题镜头有大纲 */}
           {!isBookLens && (
