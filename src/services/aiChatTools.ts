@@ -7,7 +7,8 @@
 
 import type { LlmMessage, LlmToolCall } from './llm/types';
 import { searchSimilarChunks, searchAcrossBooks, type SemanticSearchHit } from './semanticSearchService';
-import { formatToolResult, formatCrossBookResult } from './prompts/chat';
+import { formatToolResult, formatCrossBookResult, formatNoIndexResult, formatUnindexedNote } from './prompts/chat';
+import { isBookSearchable } from './bookAnalysisService';
 import type { BookContext, CitationCandidate, SendMessageCallbacks } from './aiChatService';
 import * as trace from './aiChatTrace';
 
@@ -75,31 +76,48 @@ export async function executeToolCalls(
       } catch { /* 解析失败则直接用用户原文、不指定书 */ }
       const route = routeSearch(ctx, bookArg);
       trace.traceRoute(ctx, bookArg, route);
-      const hits = route.crossBook
-        ? capCrossHits(await searchAcrossBooks(ctx.scope!.books.map(b => b.id), query, CROSS_K_PER_BOOK))
-        : await searchSimilarChunks(route.targetBookId, query, kPerQuery);
-      trace.traceRetrieval(query, hits, route.crossBook);
-      const fresh = hits.filter(h => !state.seenChunkIds.has(h.chunk.id));
-      fresh.forEach(h => state.seenChunkIds.add(h.chunk.id));
+      // BEV-300 无索引显式化：检索前查目标书索引状态，没向量的书不发起检索、
+      // 回灌显式「尚未建立索引」——把「没索引」和「有索引但 0 命中」区分开，堵住静默降级。
+      const targetIds = route.crossBook ? ctx.scope!.books.map(b => b.id) : [route.targetBookId];
+      const searchableIds: string[] = [];
+      const unindexedIds: string[] = [];
+      for (const id of targetIds) {
+        (await isBookSearchable(id) ? searchableIds : unindexedIds).push(id);
+      }
       state.withCitation = true;
-      if (hits.length > 0 && fresh.length === 0) {
-        resultText = '本次检索命中的段落已在前面的检索结果中给出，请直接引用对应的 [段落 N]。';
+      if (searchableIds.length === 0) {
+        trace.traceRetrieval(query, [], route.crossBook);
+        resultText = formatNoIndexResult(unindexedIds.map(id => titleOf(ctx, id)), route.crossBook);
       } else {
-        const startIndex = state.sources.length;
-        resultText = route.crossBook
-          ? formatCrossBookResult(fresh, id => titleOf(ctx, id), startIndex)
-          : formatToolResult(fresh, titleOf(ctx, route.targetBookId), startIndex);
-        // 溯源角标（bookId/bookTitle）跟随 route.crossBook——与回灌格式同一判据：只有【真跨书】这轮
-        // 才逐段带书名；单本结果（单书 / 指定书 / 有 focus / 多书主题恰好只搜一本）不加，
-        // 避免 CitationList 每条冒出同一个冗余「《书名》」角标。
-        fresh.forEach((h, i) => state.sources.push({
-          index: startIndex + i + 1,
-          chunkId: h.chunk.id,
-          text: h.chunk.text,
-          cfiStart: h.chunk.cfiStart ?? '',
-          cfiEnd: h.chunk.cfiEnd ?? '',
-          ...(route.crossBook ? { bookId: h.chunk.bookId, bookTitle: titleOf(ctx, h.chunk.bookId) } : {}),
-        }));
+        const hits = route.crossBook
+          ? capCrossHits(await searchAcrossBooks(searchableIds, query, CROSS_K_PER_BOOK))
+          : await searchSimilarChunks(route.targetBookId, query, kPerQuery);
+        trace.traceRetrieval(query, hits, route.crossBook);
+        const fresh = hits.filter(h => !state.seenChunkIds.has(h.chunk.id));
+        fresh.forEach(h => state.seenChunkIds.add(h.chunk.id));
+        if (hits.length > 0 && fresh.length === 0) {
+          resultText = '本次检索命中的段落已在前面的检索结果中给出，请直接引用对应的 [段落 N]。';
+        } else {
+          const startIndex = state.sources.length;
+          resultText = route.crossBook
+            ? formatCrossBookResult(fresh, id => titleOf(ctx, id), startIndex)
+            : formatToolResult(fresh, titleOf(ctx, route.targetBookId), startIndex);
+          // 溯源角标（bookId/bookTitle）跟随 route.crossBook——与回灌格式同一判据：只有【真跨书】这轮
+          // 才逐段带书名；单本结果（单书 / 指定书 / 有 focus / 多书主题恰好只搜一本）不加，
+          // 避免 CitationList 每条冒出同一个冗余「《书名》」角标。
+          fresh.forEach((h, i) => state.sources.push({
+            index: startIndex + i + 1,
+            chunkId: h.chunk.id,
+            text: h.chunk.text,
+            cfiStart: h.chunk.cfiStart ?? '',
+            cfiEnd: h.chunk.cfiEnd ?? '',
+            ...(route.crossBook ? { bookId: h.chunk.bookId, bookTitle: titleOf(ctx, h.chunk.bookId) } : {}),
+          }));
+        }
+        // 跨书时部分成员书无索引：结果末尾附注，不静默漏检
+        if (unindexedIds.length > 0) {
+          resultText += formatUnindexedNote(unindexedIds.map(id => titleOf(ctx, id)));
+        }
       }
     }
     trace.traceToolReturn(tc.function?.name ?? '', resultText);

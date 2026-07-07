@@ -59,6 +59,21 @@ export async function getMmBookStatus(bookId: string): Promise<MmBookStatus | nu
   return rows.length > 0 ? rowToMmBookStatus(rows[0]) : null;
 }
 
+/**
+ * 书是否可语义检索：分块完成且向量化至少部分成功。
+ * BEV-300 检索端「无索引」显式化：对话工具据此把「没向量」和「有向量但 0 命中」区分开，
+ * 不再让无索引的书静默返回空结果。住本文件（纯状态读）而非 indexingService，
+ * 避免 aiChatTools 经编排服务拖进 pdfjs 等重依赖。
+ */
+export async function isBookSearchable(bookId: string): Promise<boolean> {
+  try {
+    const s = await getMmBookStatus(bookId);
+    return !!s?.phase1Done && (s.embeddingStatus === 'done' || s.embeddingStatus === 'partial');
+  } catch {
+    return true; // 状态读取失败不拦检索：保守放行，交给检索自身兜底
+  }
+}
+
 /** 标记阶段一（分块）完成 */
 export async function markPhase1Done(bookId: string): Promise<void> {
   if (!isTauri()) return;

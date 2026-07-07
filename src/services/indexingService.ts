@@ -1,0 +1,217 @@
+/**
+ * indexingService.ts
+ * 语义索引流水线编排服务（Headless）
+ *
+ * 职责：脱离 hook 的索引逻辑编排
+ * - 阶段一（主线程）：epub.js spine 遍历 → 句子预标注 → 语义分块 → 写 SQLite sentences/chunks 表
+ * - 向量化：SiliconFlow embedding 挂载（RAG 语义检索依赖）
+ * - 补偿回填：缺失 embedding 后台补跑
+ *
+ * 触发点：
+ * 1. 非 EPUB 导入完成即索引（bookStore.ts）
+ * 2. 主题工作台入口补齐（useScopeIndexBackfill）
+ * 3. 阅读器打开兜底（useBookImportPipeline）— EPUB 分块仍只能在阅读器
+ *
+ * 历史：原 useBookImportPipeline.ts 的核心逻辑纯搬家提取而来（BEV-300 向量化时机改造）。
+ */
+
+import { toast } from 'sonner';
+import { isTauri } from './env';
+import { annotateAllChapters, annotateChapterUnits } from './sentenceExtractor';
+import { extractChapters } from './deepParse/chapterExtractor';
+import {
+  getSiliconflowKey,
+  createEmbeddingMounter,
+  backfillBookEmbeddings,
+  EMBEDDING_MODEL,
+} from './embeddingService';
+import {
+  getMmBookStatus,
+  markPhase1Done,
+  updateEmbeddingStatus,
+  setBookStatusError,
+} from './bookAnalysisService';
+import type { Book } from '../types/book';
+import type { EmbeddingStatus } from '../types/mindmap';
+
+// 超大书籍字数阈值
+const LARGE_BOOK_CHAR_THRESHOLD = 500_000;
+
+// BEV-216：phase1 防重——模块级 Set（防 hook 重建后同书双跑）
+const phase1Running = new Set<string>();
+
+// 已扫过的书，会话内只补一次
+const sweptBooks = new Set<string>();
+
+function resolveEmbeddingStatus(apiKey: string, fail: number): { status: EmbeddingStatus; model: string | null } {
+  if (!apiKey) return { status: 'skipped', model: null };
+  return {
+    status: fail > 0 ? 'partial' : 'done',
+    model: EMBEDDING_MODEL,
+  };
+}
+
+// ── 阶段一：句子预标注 + 语义分块 ───────────────────────────────────────
+
+export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<void> {
+  if (!isTauri()) return;
+
+  const bookId = book.id;
+  if (phase1Running.has(bookId)) return;
+  phase1Running.add(bookId);
+
+  // 向量化挂载（BEV-40）：取 key（硬编码在 Rust），无 key 则挂载器内部静默跳过
+  const embedKey = await getSiliconflowKey();
+  const embedMounter = createEmbeddingMounter(embedKey);
+
+  const progressCb = (progress: { done: number; total: number; chapterHref: string; charCount: number; chunkCount: number }) => {
+    if (progress.chunkCount > 0) {
+      console.debug(
+        `[Phase1] ${progress.chapterHref}：${progress.charCount} 字，${progress.chunkCount} 个段落组`,
+      );
+    }
+  };
+
+  try {
+    if (book.format === 'epub') {
+      const epubBook = getEpubBook?.();
+      if (!epubBook) return;
+      await annotateAllChapters(
+        epubBook, book, bookId,
+        progressCb,
+        (chunks) => embedMounter.mountChapter(chunks),
+      );
+    } else {
+      // PDF / Article：从 chapterExtractor 获取 ChapterUnit[]，走纯文本路径
+      const units = await extractChapters(book);
+      if (units.length === 0) {
+        throw new Error(`${book.format === 'pdf' ? 'PDF' : '文章'}无可解析正文，无法建立语义索引`);
+      }
+      await annotateChapterUnits(
+        units, bookId,
+        progressCb,
+        (chunks) => embedMounter.mountChapter(chunks),
+      );
+    }
+    // 分块完成即标记 phase1，不等向量化（向量化失败不影响分块主流程）
+    await markPhase1Done(bookId);
+
+    // 仅为兜错 + 汇总日志：等后台向量化收尾（BEV-46：成功 info / 有失败 warn）
+    const embedCounters = await embedMounter.finish();
+    const embeddingStatus = resolveEmbeddingStatus(embedKey, embedCounters.fail);
+    await updateEmbeddingStatus(bookId, embeddingStatus.status, embeddingStatus.model);
+    if (!embedKey) {
+      console.info('[embedding] 未配置 siliconflow key，已跳过向量化');
+    } else if (embedCounters.fail > 0) {
+      console.warn(
+        `[embedding] 向量化完成：成功 ${embedCounters.ok} / 失败 ${embedCounters.fail} 个 chunk`,
+      );
+    } else {
+      console.info(`[embedding] 向量化完成：成功 ${embedCounters.ok} 个 chunk`);
+    }
+  } catch (err) {
+    console.error('[indexingService] 阶段一失败:', err);
+    await setBookStatusError(bookId, String(err));
+  } finally {
+    phase1Running.delete(bookId);
+  }
+}
+
+// ── 缺失 embedding 补偿（BEV-44）：后台补跑，不阻塞阅读、失败静默 ──────────
+
+export async function runBackfill(bookId: string): Promise<void> {
+  if (!isTauri()) return;
+
+  try {
+    const status = await getMmBookStatus(bookId);
+    if (status?.embeddingStatus === 'done' && status.embeddingModel === EMBEDDING_MODEL) return;
+
+    const key = await getSiliconflowKey();
+    if (!key) {
+      await updateEmbeddingStatus(bookId, 'skipped', null);
+      return;
+    }
+
+    const r = await backfillBookEmbeddings(bookId, key);
+    if (r === null) return; // 无 key，跳过
+    const embeddingStatus = resolveEmbeddingStatus(key, r.fail);
+    await updateEmbeddingStatus(bookId, embeddingStatus.status, embeddingStatus.model);
+    if (r.ok === 0 && r.fail === 0) return; // 无缺失，静默
+    if (r.fail > 0) {
+      console.warn(`[embedding] 补跑完成：成功 ${r.ok} / 失败 ${r.fail} 个 chunk`);
+    } else {
+      console.info(`[embedding] 补跑完成：补齐 ${r.ok} 个 chunk`);
+    }
+  } catch (e) {
+    console.warn('[embedding] 补跑异常:', e);
+  }
+}
+
+// ── 编排入口 ───────────────────────────────────────────────────────────────
+
+/**
+ * 确保书籍已索引。
+ * - EPUB：需由调用者传 getEpubBook()；本函数负责提供后续分块/向量化逻辑
+ * - PDF/Article：直接提取+分块+向量化
+ *
+ * 超大书提示仅在 phase1 未完成时触发。
+ */
+export async function ensureBookIndexed(book: Book, opts?: { getEpubBook?: () => any }): Promise<void> {
+  if (!isTauri()) return;
+
+  const bookId = book.id;
+  const status = await getMmBookStatus(bookId);
+
+  if (!status || !status.phase1Done) {
+    // 超大书籍提示（需求 3.3 节）
+    if (book.totalChars && book.totalChars > LARGE_BOOK_CHAR_THRESHOLD) {
+      toast.info(
+        `这是一本大型书籍（约 ${Math.round(book.totalChars / 10_000)} 万字），` +
+        `语义索引预计需要较长时间，处理过程中不影响正常阅读。`,
+        { duration: 6000 },
+      );
+    }
+    await runPhase1(book, opts?.getEpubBook);
+  }
+
+  const updatedStatus = await getMmBookStatus(bookId);
+
+  // BEV-44 补偿：phase1 完成后后台补跑缺失 embedding（不 await，不阻塞）
+  if (updatedStatus?.phase1Done) {
+    void runBackfill(bookId);
+  }
+}
+
+/**
+ * 批量补齐书籍索引（按序，非并发）。
+ * 主题工作台入口场景：成员书可能因导入时无 EPUB 或导入时 Keychain 无 key 而缺索引。
+ * 本函数顺序遍历，避免并发压爆 embedding 代理。
+ */
+export async function ensureBooksIndexed(books: Book[]): Promise<void> {
+  if (!isTauri()) return;
+
+  for (const book of books) {
+    // 会话内每本只扫一次
+    if (sweptBooks.has(book.id)) continue;
+    sweptBooks.add(book.id);
+
+    try {
+      const status = await getMmBookStatus(book.id);
+
+      if (!status || !status.phase1Done) {
+        // 未 phase1 且是 PDF/Article → 提交完整索引
+        if (book.format === 'pdf' || book.format === 'article') {
+          await ensureBookIndexed(book);
+        } else {
+          // EPUB 无 headless epubjs、transcript 由转写流程负责索引：都跳过
+          console.debug(`[ensureBooksIndexed] ${book.format}《${book.title}》缺 phase1，跳过（EPUB 需在阅读器打开；transcript 走转写流程）`);
+        }
+      } else if (status.phase1Done && (status.embeddingStatus !== 'done' || status.embeddingModel !== EMBEDDING_MODEL)) {
+        // phase1 已完成但缺 embedding → 补跑
+        await runBackfill(book.id);
+      }
+    } catch (e) {
+      console.warn(`[ensureBooksIndexed] 处理 ${book.id} 异常:`, e);
+    }
+  }
+}

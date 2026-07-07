@@ -1,6 +1,6 @@
 # 书架、内容导入与主题分类
 
-> 最后核实：2026-07-05 · 依据：钉住守卫改读实时状态并下沉 applyClassifyResult（二次评审 P1）
+> 最后核实：2026-07-07 · 依据：向量化时机改造（Commit: feat/embedding-index-timing）
 
 ## 在哪里
 
@@ -14,13 +14,25 @@
 | `src/services/zhihuFetch.ts` | 知乎回答抓取（Rust WebView 过风控，BEV-201） |
 | `src/services/podcast/` | 播客：RSS / 小宇宙解析（BEV-250） |
 | `src/services/lightweightAiService.ts` | AI 主题归类 + 摘要（DeepSeek，序列化队列，BEV-189） |
-| `src/hooks/useBookImportPipeline.ts` | 语义索引流水线入口（见下） |
+| `src/hooks/useBookImportPipeline.ts` | 阅读器打开时兜底索引（见下） |
+| `src/services/indexingService.ts` | 语义索引流水线编排（headless） |
+| `src/hooks/useScopeIndexBackfill.ts` | 主题工作台入口补索引 |
 
-## 语义索引流水线（书打开后后台运行）
+## 语义索引流水线：三触发点 + 统一编排
 
-1. **分块**：EPUB 走 `sentenceExtractor`（spine 遍历 + TreeWalker 断句，必须主线程）；PDF/文章走 `deepParse/chapterExtractor` 纯文本路径 → `chunkingService` 两级分块（h2/h3 硬边界 + 1500 字软边界）→ Rust `write_chapter_phase1` 原子写 3 表。
-2. **向量化**：`embeddingService`（SiliconFlow BAAI/bge-m3, 1024 维，代理转发）→ Rust 批量写 `chunk_embeddings`。失败静默，不阻塞主流程；`runBackfill` 后台补齐（BEV-44）。
-3. 状态记在 `mm_book_status`（`bookAnalysisService`）。历史：原「阶段二脑图生成」已随 BEV-193 删除。
+**编排入口**：`indexingService.ts`（headless，无 hook 依赖）
+- `ensureBookIndexed(book, opts)`：单本索引，查状态 → phase1 缺失时执行 → 补跑
+- `ensureBooksIndexed(books[])`：批量顺序补齐（避免并发压爆 embedding），会话内每本仅扫一次
+
+**三个触发点**：
+1. **非 EPUB 导入完成即索引**：`bookStore.importBooks` 循环内，PDF/Article 导入成功后 fire-and-forget 调 `ensureBookIndexed`。优点：用户进主题工作台时书可能已补好向量。
+2. **主题工作台入口补齐**：`CanvasWorkspacePage` 挂 `useScopeIndexBackfill(memberBooks)`。覆盖「导入时无 key」「EPUB 无 headless 环境」等缺索引场景。
+3. **阅读器打开兜底**：EPUB 仍在 `useBookImportPipeline` 触发（因需 epubjs 运行时环境）；PDF/Article 触发已下沉到前两点。
+
+**分块 + 向量化流程**：
+- **分块**：EPUB 走 `sentenceExtractor`（spine 遍历 + TreeWalker 断句，主线程）；PDF/文章走 `deepParse/chapterExtractor` 纯文本 → `chunkingService` 两级分块（h2/h3 硬边界 + 1500 字软边界）→ Rust `write_chapter_phase1` 原子写 3 表。
+- **向量化**：`embeddingService`（SiliconFlow BAAI/bge-m3, 1024 维，代理转发）→ Rust 批量写 `chunk_embeddings`。失败静默，不阻塞主流程；`runBackfill` 后台补齐（BEV-44）。
+- **状态管理**：记在 `mm_book_status`（`bookAnalysisService`）；模块级 Set 防重（phase1Running、sweptBooks）。
 
 ## 主题与分类约束
 

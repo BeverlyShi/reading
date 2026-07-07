@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-07-06 · 依据：画布导航改版步骤 5 + 合并改版——读/聚焦解耦（useBookScope hook）；顶栏导航合并（主题切换 + 书聚焦两下拉合并进单个 `TopicNavigator`，书行抽为 `BookScopeRow`，`BookScopeMenu` 退役）；BookSpineDock/CanvasScopePill 退役；CanvasWorkspacePage 瘦身、Agent 栏抽 `AgentPanel`。**合并 main**：ChatPanel 跨面板 researchScope 情境下传（对话 Agent 多书主题感知一期，researchScope 现经 CanvasWorkspacePage→AgentPanel→ChatPanel）+ 二次评审修复（翻译按书 IO、钉住实时守卫、转写清理原子化）
+> 最后核实：2026-07-07 · 依据：向量化时机改造（非 EPUB 导入即索引 + 主题工作台补齐）+ 历次改动
 
 ## Stores（Zustand，src/stores/）
 
@@ -17,7 +17,7 @@
 
 **全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线；phase1 防重由模块级 Set 托管，防 hook 重建后双跑）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）。
 
-**页面级（CanvasWorkspacePage）**：`useBookScope`（阅读/聚焦状态管理；openReader/toggleFocus/clearFocus/closeReader，步骤 5 解耦）。
+**页面级（CanvasWorkspacePage）**：`useBookScope`（阅读/聚焦状态管理；openReader/toggleFocus/clearFocus/closeReader，步骤 5 解耦）、`useScopeIndexBackfill`（成员书补索引；导入时缺 key 或 EPUB 缺 headless 环境）。
 
 **页面级（ReaderPage，容器 hook 编排）**：`useReaderPage`（容器）+ `hooks/`：`useBubbleActions`、`useCitationJump`、`useCoverPhase`、`useReaderChrome`、`useReaderReconcile`、`useSaveProgress`。
 

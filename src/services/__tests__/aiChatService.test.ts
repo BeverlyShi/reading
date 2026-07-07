@@ -23,6 +23,7 @@ const {
   mockFetch,
   mockSearchSimilarChunks,
   mockSearchAcrossBooks,
+  mockIsBookSearchable,
 } = vi.hoisted(() => ({
   mockGetApiKey: vi.fn().mockResolvedValue('sk-test'),
   mockSelect: vi.fn().mockResolvedValue([]),
@@ -30,6 +31,8 @@ const {
   mockFetch: vi.fn(),
   mockSearchSimilarChunks: vi.fn().mockResolvedValue([]),
   mockSearchAcrossBooks: vi.fn().mockResolvedValue([]),
+  // BEV-300 无索引显式化：默认全部可检索，个别用例按需改
+  mockIsBookSearchable: vi.fn().mockResolvedValue(true),
 }));
 
 // ── 2. 模块 mock ──────────────────────────────────────────────────────────────
@@ -43,6 +46,10 @@ vi.mock('@/services/httpClient', () => ({ appFetch: mockFetch }));
 vi.mock('@/services/semanticSearchService', () => ({
   searchSimilarChunks: mockSearchSimilarChunks,
   searchAcrossBooks: mockSearchAcrossBooks,
+}));
+vi.mock('@/services/bookAnalysisService', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  isBookSearchable: mockIsBookSearchable,
 }));
 
 // ── 3. 测试目标导入（mock 注册之后） ──────────────────────────────────────────
@@ -1002,5 +1009,89 @@ describe('二期 · defineTools 跨书 & formatCrossBookResult', () => {
     expect(out).toContain('段落 2 · 《书B》');
     expect(out).toContain('甲观点');
     expect(out).toContain('乙观点');
+  });
+});
+
+// ── BEV-300 · 检索端「无索引」显式化 ─────────────────────────────────────────
+
+describe('BEV-300 · 检索端无索引显式化', () => {
+  const MULTI_CTX: BookContext = {
+    bookId: 'book-A',
+    title: '书A',
+    author: '',
+    currentChapter: '',
+    scope: {
+      topicName: '主题X',
+      books: [
+        { id: 'book-A', title: '书A', author: '' },
+        { id: 'book-B', title: '书B', author: '' },
+      ],
+      focusBookId: null,
+    },
+  };
+  const chunkOf = (id: string, text: string, bookId = 'book-A') =>
+    ({ id, bookId, chapterChunkId: 'ch1', text, charCount: text.length, cfiStart: 'cfi(a)', cfiEnd: 'cfi(b)', seq: 0 });
+
+  beforeEach(() => {
+    mockGetApiKey.mockResolvedValue('sk-test');
+    mockFetch.mockReset();
+    mockSearchSimilarChunks.mockReset().mockResolvedValue([]);
+    mockSearchAcrossBooks.mockReset().mockResolvedValue([]);
+    mockIsBookSearchable.mockReset().mockResolvedValue(true);
+  });
+
+  it('单书无索引 → 不发起检索，回灌「尚未建立索引」显式状态', async () => {
+    mockIsBookSearchable.mockResolvedValue(false);
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('主要观点'))
+      .mockResolvedValueOnce(makeStreamResponse(['这本书还不能原文检索。']));
+    const onDone = vi.fn();
+    await sendMessage(BASE_CTX, [], '这本书讲了什么', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone, onError: vi.fn(),
+    });
+    // 不发起任何检索
+    expect(mockSearchSimilarChunks).not.toHaveBeenCalled();
+    expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
+    // tool 回灌是显式无索引状态，且明确禁止引用格式
+    const secondBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
+    const toolMsg = secondBody.messages.find((m: { role: string }) => m.role === 'tool');
+    expect(toolMsg.content).toContain('尚未建立语义索引');
+    expect(toolMsg.content).toContain('禁止假装引用原文');
+    expect(onDone).toHaveBeenCalled();
+  });
+
+  it('跨书部分成员无索引 → 只搜有索引的书，结果末尾附注未参与检索的书', async () => {
+    mockIsBookSearchable.mockImplementation(async (id: string) => id !== 'book-B');
+    mockSearchAcrossBooks.mockResolvedValue([
+      { chunk: chunkOf('c1', '甲观点'), score: 0.9 },
+    ]);
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('主题概要'))
+      .mockResolvedValueOnce(makeStreamResponse(['综合回答']));
+    await sendMessage(MULTI_CTX, [], '这个主题讲了什么', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    // 只对有索引的 book-A 发起跨书检索
+    expect(mockSearchAcrossBooks).toHaveBeenCalledWith(['book-A'], '主题概要', 2);
+    // 回灌结果末尾附注《书B》未参与
+    const secondBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
+    const toolMsg = secondBody.messages.find((m: { role: string }) => m.role === 'tool');
+    expect(toolMsg.content).toContain('甲观点');
+    expect(toolMsg.content).toContain('《书B》尚未建立语义索引');
+  });
+
+  it('跨书全部成员无索引 → 不检索，回灌整体无索引状态', async () => {
+    mockIsBookSearchable.mockResolvedValue(false);
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('主题概要'))
+      .mockResolvedValueOnce(makeStreamResponse(['都还没索引。']));
+    await sendMessage(MULTI_CTX, [], '这个主题讲了什么', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
+    const secondBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
+    const toolMsg = secondBody.messages.find((m: { role: string }) => m.role === 'tool');
+    expect(toolMsg.content).toContain('本主题的书');
+    expect(toolMsg.content).toContain('尚未建立语义索引');
   });
 });

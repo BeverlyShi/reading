@@ -18,6 +18,7 @@ import { OutlineFloat } from '@/components/ConversationCanvas/OutlineFloat';
 import { useBookScope } from './CanvasWorkspacePage/useBookScope';
 import { ReaderDrawer } from './CanvasWorkspacePage/ReaderDrawer';
 import { AgentPanel } from './CanvasWorkspacePage/AgentPanel';
+import { useScopeIndexBackfill } from '@/hooks/useScopeIndexBackfill';
 import type { TranscriptReaderHandle } from '@/pages/TranscriptReaderPage';
 import type { Citation, ResearchScope } from '@/services/aiChatService';
 import { useBookStore } from '@/stores/bookStore';
@@ -151,6 +152,8 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
       .filter((b): b is NonNullable<typeof b> => !!b) : []),
     [project, allBooks],
   );
+  // 主题工作台入口补索引：成员书可能缺向量（导入时无 key 或 EPUB 无 headless 环境）
+  useScopeIndexBackfill(memberBooks);
   // TopicNavigator 合并下拉「本主题的书」用：成员书转为 NavBook[]（含封面 + 进度）
   const navBooks = useMemo<NavBook[]>(
     () => memberBooks.map(b => ({
