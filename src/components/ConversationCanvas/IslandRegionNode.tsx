@@ -44,11 +44,12 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
 
   return (
     <div
-      className={'relative h-full w-full rounded-[28px] border-2 border-dashed ' + (data.editable ? 'cursor-move' : '')}
+      className={'relative h-full w-full rounded-[28px] border ' + (data.editable ? 'cursor-move' : '')}
       style={{
-        // 整个岛体即拖拽面（移动该岛）；pill 在更高 z 层覆于其上仍可点，岛外空白仍可平移
-        borderColor: 'var(--canvas-node-bd)',
-        background: 'color-mix(in srgb, var(--canvas-accent) 4%, transparent)',
+        // 整个岛体即拖拽面（移动该岛）；pill 在更高 z 层覆于其上仍可点，岛外空白仍可平移。
+        // 视觉去工程感：1px 实线淡描边（accent 16% 混入）+ 7% 钴蓝底，替代原 2px 虚线 + 4%（像调试辅助线）。
+        borderColor: 'color-mix(in srgb, var(--canvas-accent) 16%, var(--canvas-node-bd))',
+        background: 'color-mix(in srgb, var(--canvas-accent) 7%, transparent)',
       }}
     >
       {/* header：岛名双击改名、pin 按钮（nodrag 防止触发拖动） */}
@@ -63,14 +64,14 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
               if (e.key === 'Enter') commit();
               else if (e.key === 'Escape') { setVal(data.title); setEditing(false); }
             }}
-            className="nodrag nopan w-40 rounded-md border border-[var(--canvas-accent)] bg-[var(--canvas-node)] px-2 py-0.5 text-[13px] font-bold text-[var(--canvas-title)] outline-none"
+            className="nodrag nopan w-40 rounded-md border border-[var(--canvas-accent)] bg-[var(--canvas-node)] px-2 py-0.5 text-sm font-semibold text-[var(--canvas-title)] outline-none"
           />
         ) : (
           <span
             onDoubleClick={() => data.editable && setEditing(true)}
             title={data.editable ? '双击改岛名' : undefined}
             className={
-              'rounded-md px-1.5 py-0.5 text-[13px] font-bold text-[var(--canvas-title)] ' +
+              'rounded-md px-1.5 py-0.5 text-sm font-semibold text-[var(--canvas-title)] ' +
               (data.editable ? 'cursor-text hover:bg-[var(--canvas-accent-tint)]' : 'cursor-default opacity-70')
             }
           >

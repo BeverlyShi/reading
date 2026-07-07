@@ -89,8 +89,9 @@ function ClusterGroupNodeCompInner({ id, data }: NodeProps<ClusterGroupRFNode>) 
         </button>
       )}
 
-      {/* 簇主题标题（BEV-153）：左上角，双击就地改名；留出左侧收起 + 右上角删除入口的位置 */}
-      <div className={(data.onToggleCollapse ? 'left-8' : 'left-3') + ' absolute right-9 top-1.5 text-xs font-semibold leading-snug'}>
+      {/* 簇主题标题（BEV-153）：左上角，双击就地改名；留出左侧收起 + 右上角删除入口的位置。
+          标题提到 body-s（13px）：标题不小于卡内正文（原 12px 层级倒挂）。 */}
+      <div className={(data.onToggleCollapse ? 'left-8' : 'left-3') + ' absolute right-9 top-1.5 text-[13px] font-semibold leading-snug'}>
         <EditableText
           value={data.title ?? ''}
           placeholder="未命名主题"

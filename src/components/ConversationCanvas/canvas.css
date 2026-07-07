@@ -1,0 +1,11 @@
+/**
+ * canvas.css — 画布专属样式：只放 Tailwind 类覆盖不到的 React Flow 内部元素。
+ * 颜色一律取 --canvas-* token（design-spec §1.7），禁止裸色号。
+ */
+
+/* 边 hover 反馈：命中区已由 edge.interactionWidth 扩到 14px，hover 时线体转钴蓝。
+   React Flow 把 edge.style 写成 path 的内联样式，必须 !important 才能覆盖；
+   限定 .selectable —— 群岛树枝/聚焦枝（selectable:false）不参与反馈。 */
+.react-flow__edge.selectable:hover .react-flow__edge-path {
+  stroke: var(--canvas-accent) !important;
+}
