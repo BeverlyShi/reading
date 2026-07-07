@@ -43,3 +43,10 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
+# 提速 dev 编译：不生成 Rust 调试符号。macOS 上调试信息的打包（dsymutil）是每次
+# 链接的大头，关掉后每次启动明显更快，target 目录也大幅瘦身。panic 信息照常打印，
+# 只是 Rust 侧 backtrace 少了行号——本项目无人用 Rust 断点调试，基本无感。
+# 需要调试 Rust 时把 debug 改回 true 即可。
+[profile.dev]
+debug = 0
+

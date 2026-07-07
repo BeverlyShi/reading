@@ -1,6 +1,6 @@
 # 构建、发布与 App 权限配置
 
-> 最后核实：2026-07-04 · 依据：直接读取配置文件
+> 最后核实：2026-07-07 · 依据：直接读取配置文件
 
 ## 现状（重要）
 
@@ -9,10 +9,25 @@
 ## 构建命令
 
 ```bash
-pnpm tauri dev     # 开发（热重载），devUrl http://localhost:1420
-pnpm tauri build   # 本地生产构建（beforeBuildCommand: pnpm build → ../dist）
-pnpm tsc --noEmit  # 类型检查
+pnpm tauri dev              # 开发（热重载），devUrl http://localhost:1420
+pnpm dev:branch <分支名>    # 一键起某分支的 worktree 开发版（见下「本地开发提速」）
+pnpm tauri build           # 本地生产构建（beforeBuildCommand: pnpm build → ../dist）
+pnpm tsc --noEmit          # 类型检查
 ```
+
+## 本地开发提速（2026-07-07）
+
+瓶颈是 Rust 编译（前端 Vite ~300ms 就绪，不是问题）；worktree 尤其慢，因默认每个 worktree 各建一份 `src-tauri/target`（~3G）并冷编译。三项优化：
+
+| 项 | 配置位置 | 作用 |
+|---|---|---|
+| 共享编译缓存 | `.cargo/config.toml`（仓库根，`[build] target-dir`；**机器本地绝对路径，已 gitignore 不入库**） | 主仓库与所有 worktree 共用一份 target。worktree 嵌套在 `.claude/worktrees/` 下，cargo 从 `src-tauri/` 向上查找必命中此配置，故一处配置全生效。换分支只重编改动 crate |
+| 精简调试信息 | `src-tauri/Cargo.toml` 的 `[profile.dev] debug = 0` | 砍掉 macOS dsymutil 打包，链接更快、target 2.9G→1.7G。panic 信息照常，仅 backtrace 少行号；本项目不用 Rust 断点调试。需调试改回 `debug = true` |
+| 一键脚本 | `scripts/dev-branch.sh` + package.json `dev:branch` | `pnpm dev:branch <分支名>`：建/复用 worktree → 软链主仓库 node_modules → 起 tauri dev |
+
+- **限制**：cargo 对 target 加锁，同一时刻只能编译一个 worktree（另一个排队等待）；别让两个分支的 app 同时在编译。
+- **回退**：删 `.cargo/config.toml` 与 `[profile.dev]` 段即恢复各目录独立编译。
+- `.cargo/config.toml` 因含机器绝对路径不入库；他人克隆后无此文件，各自走默认独立编译，不受影响。
 
 ## 关键配置文件
 
