@@ -559,6 +559,51 @@ describe('sendMessage — 对话历史携带', () => {
     expect(body.messages[0].role).toBe('system');
   });
 
+  it('历史清洗（历史污染第 0 步）：旧回答剥引用标记 + 截长后才发给模型，user 原样', async () => {
+    mockFetch.mockResolvedValueOnce(makeStopResponse('ok'));
+
+    const longAnswer = '特'.repeat(400); // 超 HISTORY_ASSISTANT_MAX_CHARS=300
+    const history = [
+      { id: 'u1', role: 'user' as const, content: '帮我解释 [段落 9] 是什么？', createdAt: 1 },
+      {
+        id: 'a1', role: 'assistant' as const, createdAt: 2,
+        content: 'IPO 首日上涨 19%。[段落 2："首日收盘上涨19%"]出处见[段落 3 · 《硅谷钢铁侠》]',
+      },
+      { id: 'u2', role: 'user' as const, content: '后来呢？', createdAt: 3 },
+      { id: 'a2', role: 'assistant' as const, content: longAnswer, createdAt: 4 },
+    ];
+
+    const logSpy = vi.spyOn(console, 'log');
+    const promise = sendMessage(BASE_CTX, history, '新问题', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
+    const msgs = body.messages as { role: string; content: string }[];
+    const assistantMsgs = msgs.filter(m => m.role === 'assistant');
+
+    // 1. 发出去的 assistant 历史里不再有任何引用标记（两种严格形态 + 跨书形态都剥）
+    for (const m of assistantMsgs) expect(m.content).not.toMatch(/\[段落/);
+    expect(assistantMsgs[0].content).toBe('IPO 首日上涨 19%。出处见');
+
+    // 2. 超长旧回答被截断：留开头 300 字 + 截断标记
+    const truncated = assistantMsgs.find(m => m.content.includes('已省略'));
+    expect(truncated).toBeDefined();
+    expect(truncated!.content.startsWith('特'.repeat(300))).toBe(true);
+    expect(truncated!.content.length).toBeLessThan(longAnswer.length);
+
+    // 3. user 历史原样保留（即便包含形似标记的文本）
+    expect(msgs.find(m => m.role === 'user' && m.content.includes('[段落 9]'))).toBeDefined();
+
+    // 4. trace 打出 [历史清洗] 概况行
+    expect(
+      logSpy.mock.calls.some(args => String(args[0]).includes('[历史清洗]')),
+    ).toBe(true);
+    logSpy.mockRestore();
+  });
+
   it('system prompt 中包含当前书名', async () => {
     mockFetch.mockResolvedValueOnce(makeStopResponse('ok'));
 
