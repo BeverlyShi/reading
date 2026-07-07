@@ -39,6 +39,6 @@ if [ ! -e "$WT_DIR/node_modules" ]; then
   ln -s "$ROOT/node_modules" "$WT_DIR/node_modules"
 fi
 
-echo "▶ 启动 Tauri dev @ $SAFE（共享编译缓存已自动生效）"
+echo "▶ 启动 Tauri dev @ ${SAFE}（共享编译缓存已自动生效）"
 cd "$WT_DIR"
 exec pnpm tauri dev
