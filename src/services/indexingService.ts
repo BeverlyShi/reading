@@ -12,7 +12,7 @@
  * 2. 主题工作台入口补齐（useScopeIndexBackfill）
  * 3. 阅读器打开兜底（useBookImportPipeline）— EPUB 分块仍只能在阅读器
  *
- * 历史：原 useBookImportPipeline.ts 的两个核心函数提取而来（BEV-xxx）。
+ * 历史：原 useBookImportPipeline.ts 的核心逻辑纯搬家提取而来（BEV-300 向量化时机改造）。
  */
 
 import { toast } from 'sonner';
@@ -203,8 +203,8 @@ export async function ensureBooksIndexed(books: Book[]): Promise<void> {
         if (book.format === 'pdf' || book.format === 'article') {
           await ensureBookIndexed(book);
         } else {
-          // EPUB：无 headless epubjs，跳过
-          console.debug(`[ensureBooksIndexed] EPUB ${book.title} 缺 phase1，需在阅读器打开`);
+          // EPUB 无 headless epubjs、transcript 由转写流程负责索引：都跳过
+          console.debug(`[ensureBooksIndexed] ${book.format}《${book.title}》缺 phase1，跳过（EPUB 需在阅读器打开；transcript 走转写流程）`);
         }
       } else if (status.phase1Done && (status.embeddingStatus !== 'done' || status.embeddingModel !== EMBEDDING_MODEL)) {
         // phase1 已完成但缺 embedding → 补跑

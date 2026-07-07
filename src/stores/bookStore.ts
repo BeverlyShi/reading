@@ -131,7 +131,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
         }));
         // transcript（BEV-216）：后台跑「转写 → AI 归类」全流程，不阻塞导入返回。
         if (isTranscript) void get().runTranscription(book);
-        // 非 EPUB 导入完成即索引（BEV-xxx）：PDF/Article 无需 epubjs 运行时，可立刻分块
+        // 非 EPUB 导入完成即索引（BEV-300 向量化时机改造）：PDF/Article 无需 epubjs 运行时，可立刻分块
         if ((book.format === 'pdf' || book.format === 'article') && isTauri()) {
           void ensureBookIndexed(book).catch(err => console.warn('[indexing] 导入后补索引异常:', err));
         }
