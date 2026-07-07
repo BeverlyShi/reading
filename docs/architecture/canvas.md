@@ -1,6 +1,6 @@
 # 研究画布（ConversationCanvas）
 
-> 最后核实：2026-07-06 · 依据：**退役详情页「进出进」——改为就地展开 + 大纲点击聚焦**：①canvas 点子簇胶囊由「开 SubtopicDetailPanel 详情页」改回「就地展开」(`onToggleExpand`→`cardExpanded=true`→`isCardStack` 渲成卡片堆，邻居不动)；②左栏「大纲」点节点由「开详情页」改为「就地展开该簇 + 画布平移聚焦定位」(OutlineSidebar `handleNavigate`：`setClusterExpanded(true)` + 新增 store 动作 `requestFocusCluster` 置 `pendingFocusClusterId` + `setActiveClusterId`)；③`useCanvasViewport` 可读聚焦 effect 修 'card' 簇不飞的两处：**放行守卫**（`islandLayout.pos.has(id)` 即视为已摆放——群岛簇 DB 常 0,0 未锁定，原守卫误判「未摆放」直接 return、镜头永不飞）+ **坐标回退**（`getNode(clusterId)` 取不到→用 `islandLayout.pos.get(cluNodeId(id))`）；OutlineSidebar `handleNavigate` 先 `await setClusterExpanded` 再 `requestFocusCluster`，飞到「展开后」的卡中心。两入口都不再 `setDetailClusterId` → `detailClusterId` 恒 null、`SubtopicDetailPanel` 不再渲染（组件与 useDetailPanel 暂留承载 activeClusterId 同步，待大纲改造清理）。 · **画布导航改版步骤 5 + 合并改版**（读/聚焦解耦 useBookScope〔openReader/toggleFocus/clearFocus/closeReader〕；顶栏「主题切换」与「书聚焦 chip」两下拉合并进单个 `TopicNavigator`〔上段本主题的书含阅读/靶心、下段切换其他主题；聚焦时旁挂「只看《X》✕」药丸〕；`BookSpineDock`/`CanvasScopePill`/`BookScopeMenu` 退役、书行抽 `BookScopeRow`；删画布左上「主题·研究」浮标；CanvasWorkspacePage 瘦身 436→292，抽 ReaderDrawer/AgentPanel）**合并 main**：对话 Agent 跨书检索二期（多书无 focus 默认跨书作答 + citation.bookId 跳对书）+ 研究范围情境一期（CanvasWorkspacePage 组装 researchScope → AgentPanel → ChatPanel → bookCtx.scope）+ 'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板统一卡片（isCardStack）+ BEV-297 全部集成 + 修空岛竞态 + 修簇撑出岛外/竖排重叠 + card 卡头改渲话题标题(cluster.title)、折叠隐藏摘要 + 卡头统一胶囊（方案A：钴蓝淡描边、CARD_NODE_W 340、标题 14px） · 活跃开发区（ConversationCanvas 热区）
+> 最后核实：2026-07-07 · 依据：**画布交互/视觉改版 PR1（低风险批次，feat/canvas-ux-p1）**：①**浮层关闭一致性**——TopicNavigator 关闭层 `createPortal` 到 body（根因：顶栏居中容器 `-translate-x-1/2` 的 transform 把 fixed 后代包含块改写为自身，「全屏」关闭层实际只有顶栏中间一小条）+ Esc 关闭；OutlineFloat 补同款点外关闭层 + Esc；两者 capture 阶段 `preventDefault`，画布 Esc 级联经 `defaultPrevented` 让行。②**Esc 逐级退出**（useCanvasKeyboard 新增，级联逻辑在 CanvasInner.handleEscape）：快捷键小抄 → 右键菜单 → 改关系选择器 → 边信息卡 → 框选选中集 → 节点/簇选中；删簇 Dialog 开着时让 Radix 自理。③**顶部「框选/整理」工具条退场**：boxSelectMode 删除（框选=Shift+拖拽 RF 默认、平拖恒平移）；「整理」下沉右键菜单（新建节点/整理·重新分组/回到全览 + 尾部提示行）；框选 ≥2 游离节点浮出底部中央「成簇 ⏎」chip；缩放药丸尾部 ? 弹快捷键小抄（状态 shortcutsOpen 归 CanvasInner）。④**视觉收敛**：岛轮廓 2px 虚线+4% 底 → 1px 实线(accent 16% 混入)+7% 底、岛名 14px semibold；`rounded-[14px]` 任意值收敛 rounded-xl；簇标题 12→13px、遗留结论卡卡头 11→13px；关系边/簇线加 `interactionWidth: 14`、label 底改卡片底+描边、圆角 8；新增 `canvas.css`（边 hover 转钴蓝，RF 内联样式须 !important，限定 .selectable）。⑤**空状态**CTA 按 Agent 面板状态切换（验收反馈）：面板开着（默认态）→「新建节点」；用户手动收起 → 才给主 CTA「打开研究助手」（新 prop `onOpenAgent` 三层透传，CanvasWorkspacePage 仅在 `!agentOpen` 时传入，缺省即回退新建节点分支）。⑥**拖岛=隐式固定**：onNodeDragStop 岛分支落库恒 `positionLocked=true` + sonner action toast「撤销固定」（原「拖动≠钉住」会被下次整理打散）。PR2（横向装箱/岛内两列/布局动画/整理撤销）另批。 · 上一轮：**退役详情页「进出进」——改为就地展开 + 大纲点击聚焦**：①canvas 点子簇胶囊由「开 SubtopicDetailPanel 详情页」改回「就地展开」(`onToggleExpand`→`cardExpanded=true`→`isCardStack` 渲成卡片堆，邻居不动)；②左栏「大纲」点节点由「开详情页」改为「就地展开该簇 + 画布平移聚焦定位」(OutlineSidebar `handleNavigate`：`setClusterExpanded(true)` + 新增 store 动作 `requestFocusCluster` 置 `pendingFocusClusterId` + `setActiveClusterId`)；③`useCanvasViewport` 可读聚焦 effect 修 'card' 簇不飞的两处：**放行守卫**（`islandLayout.pos.has(id)` 即视为已摆放——群岛簇 DB 常 0,0 未锁定，原守卫误判「未摆放」直接 return、镜头永不飞）+ **坐标回退**（`getNode(clusterId)` 取不到→用 `islandLayout.pos.get(cluNodeId(id))`）；OutlineSidebar `handleNavigate` 先 `await setClusterExpanded` 再 `requestFocusCluster`，飞到「展开后」的卡中心。两入口都不再 `setDetailClusterId` → `detailClusterId` 恒 null、`SubtopicDetailPanel` 不再渲染（组件与 useDetailPanel 暂留承载 activeClusterId 同步，待大纲改造清理）。 · **画布导航改版步骤 5 + 合并改版**（读/聚焦解耦 useBookScope〔openReader/toggleFocus/clearFocus/closeReader〕；顶栏「主题切换」与「书聚焦 chip」两下拉合并进单个 `TopicNavigator`〔上段本主题的书含阅读/靶心、下段切换其他主题；聚焦时旁挂「只看《X》✕」药丸〕；`BookSpineDock`/`CanvasScopePill`/`BookScopeMenu` 退役、书行抽 `BookScopeRow`；删画布左上「主题·研究」浮标；CanvasWorkspacePage 瘦身 436→292，抽 ReaderDrawer/AgentPanel）**合并 main**：对话 Agent 跨书检索二期（多书无 focus 默认跨书作答 + citation.bookId 跳对书）+ 研究范围情境一期（CanvasWorkspacePage 组装 researchScope → AgentPanel → ChatPanel → bookCtx.scope）+ 'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板统一卡片（isCardStack）+ BEV-297 全部集成 + 修空岛竞态 + 修簇撑出岛外/竖排重叠 + card 卡头改渲话题标题(cluster.title)、折叠隐藏摘要 + 卡头统一胶囊（方案A：钴蓝淡描边、CARD_NODE_W 340、标题 14px） · 活跃开发区（ConversationCanvas 热区）
 
 ## 在哪里
 
@@ -8,7 +8,7 @@
 
 > **画布工作台外层叠加（导航改版步骤 5，均在顶栏/页面壳、零改 ConversationCanvas 内部）**：
 > - `WorkspaceTopBar`（顶栏主体）：返回 + 中间 `TopicNavigator`（合并后的唯一导航控件）+ 右侧 Agent 开关
-> - `TopicNavigator`（合并版，仅主题镜头）：主题标题 chip + 合并下拉【上段「本主题的书」：`BookScopeRow` 每行「阅读」(openReader)/「靶心」(toggleFocus) 两独立按钮，互不触发｜下段「切换到其他主题」：点=横跳画布】；聚焦时标题旁按需冒「只看《X》✕」药丸（onClearFocus）。**其他主题只作切换入口不展开其书**——靶心聚焦的是当前加载的画布，未加载主题的书无法聚焦
+> - `TopicNavigator`（合并版，仅主题镜头）：主题标题 chip + 合并下拉【上段「本主题的书」：`BookScopeRow` 每行「阅读」(openReader)/「靶心」(toggleFocus) 两独立按钮，互不触发｜下段「切换到其他主题」：点=横跳画布】；聚焦时标题旁按需冒「只看《X》✕」药丸（onClearFocus）。下拉关闭层 `createPortal` 到 body（顶栏居中容器的 transform 会困住 fixed 后代，PR1 修复）+ Esc 关闭。**其他主题只作切换入口不展开其书**——靶心聚焦的是当前加载的画布，未加载主题的书无法聚焦
 > - `BookScopeRow`（新增）：「本主题的书」单行（封面+进度+阅读+靶心），供 TopicNavigator 复用
 > - `OutlineFloat`（保留）：画布列右上开关 + 浮层，内渲复用 `OutlineSidebar`，与阅读并存，仅主题镜头
 > 
@@ -20,7 +20,7 @@
 |---|---|
 | `index.tsx` | 仅 ReactFlowProvider 外壳 + 对外导出（23 行）。切换范围时以 scope key 整树重挂 |
 | `CanvasInner.tsx` | 编排组件（~540 行）：store 选择器 + 视图态 + 12 个子 hook 布线 + 点击/框选/成簇处理 + 主 JSX（详情面板/面包屑/header chip/ReactFlow/浮层） |
-| `CanvasOverlays.tsx` | ReactFlow 之上的浮层 chrome（纯展示、props 注入）：缩放药丸/框选整理条/去重条/curate 条/右键菜单/边信息卡/关系选择器/删簇弹窗 |
+| `CanvasOverlays.tsx` | ReactFlow 之上的浮层 chrome（纯展示、props 注入）：缩放药丸（含 ? 快捷键小抄）/成簇 chip/去重条/curate 条/右键菜单（新建节点·整理·回到全览）/边信息卡/关系选择器/删簇弹窗。原「框选/整理」工具条已退场（PR1） |
 | `constants.ts` / `types.ts` | NODE_TYPES/reanchor/UNASSIGNED_ISLAND · Props/CuratePicks |
 | `hooks/` | 按领域拆分的 12 个单职能 hook（下表） |
 | `ConclusionCardNode.tsx` | 结论卡（新式节点聚合，~1040 行，目录内最大文件）：8 种版式、递归子卡、编辑模式 ✎（BEV-294 PR6） |
@@ -28,7 +28,8 @@
 | `IslandRegionNode.tsx` + `canvasIslands.ts` | 群岛分组软轮廓与装箱（BEV-271/272） |
 | `HierarchyNodes.tsx` + `canvasTree.ts` + `SubtopicDetailPanel.tsx` | 多级簇树与子话题详情（BEV-259/295） |
 | `OutlineSidebar.tsx` + `canvasOutline.ts` | 大纲结论投影派生视图（BEV-268/295）；导航改版后由 `OutlineFloat` 渲成画布右上浮层（原左栏「目录/大纲」双 tab 退役），组件本身零改动 |
-| `OutlineFloat.tsx` | 大纲画布右上浮层壳：开关按钮 + 限高滚动容器内渲 `OutlineSidebar`，受控 open/onToggle，与阅读并存 |
+| `OutlineFloat.tsx` | 大纲画布右上浮层壳：开关按钮 + 限高滚动容器内渲 `OutlineSidebar`，受控 open/onToggle，与阅读并存；点外部（portal 关闭层）/Esc 均关 |
+| `canvas.css` | 画布专属样式（Tailwind 覆盖不到的 RF 内部元素）：边 hover 转钴蓝（!important 盖内联、限 .selectable）；颜色只取 `--canvas-*` token |
 | `BookScopeRow.tsx` | 「本主题的书」单行（封面+进度+「阅读」「靶心」两独立按钮，分别调 openReader / toggleFocus，互不触发）；供 `TopicNavigator` 合并下拉复用 |
 | `RelationPicker.tsx` / `CanvasInfoCard.tsx` | 已有边「改关系」选择器（拉线判不到关系时的回退弹窗已移除，BEV-297）/ 节点边浮层信息卡 |
 | `canvasLayout.ts` / `canvasMergeView.ts` | 几何工具 / 软合并去重渲染（BEV-202） |
@@ -43,14 +44,14 @@
 | `useCanvasNodes` | rfNodes：群岛概览 / 钻入聚焦 / 游离节点三模式装配；**两层 memo**（第一层 baseNodes 结构装配仅依赖数据，第二层 rfNodes 轻量应用选中/高亮状态浅拷贝），避免每次选择变化都全量重算。**两层字段契约**：第二层按 `data.clusterId` 做「选簇→联动亮」比对，第一层只给 card 簇成员与群岛簇 pill 装配该字段（聚焦子节点/子簇 pill/游离节点不装配、不因选簇而亮）；比对须判 `clusterId != null`，防未选中时 `null === null` 全亮。**父子顺序契约集中在组装处** |
 | `useCanvasEdges` | rfEdges + nodeCenterById/resolveHandles（空锚点实时算朝向，建 clusterId→nodes Map 去 O(N×C) 平方复杂度）+ flipEdgeAnchors 翻边（失败 toast 用户可感知）；BEV-297：概览放行两端皆 'card' 成员节点的关系边（其余仍不画），'card' 父子树枝边端点重定向到卡头节点 |
 | `useConnectLogic` | onConnect（RAG 判关系 / 簇朴素线；判不到关系/出错/跨书直接落无关系普通线，不弹选择器）+ onConnectEnd 拖出建点 + 删改边 + 两态（pendingEdge/editRelEdgeId） |
-| `useCanvasViewport` | 首帧 fitView / 可读聚焦镜头 / 高亮 / BEV-211 面板改宽补偿 + onNodeDragStop 拖拽落库 |
+| `useCanvasViewport` | 首帧 fitView / 可读聚焦镜头 / 高亮 / BEV-211 面板改宽补偿 + onNodeDragStop 拖拽落库（拖岛=隐式 pin：恒置 positionLocked=true + 撤销 toast，PR1） |
 | `useIslandLayout` | BEV-274 群岛聚集/装箱/pin/落位/整理 + regrouping 态。**冷启动兜底分岛 effect**（老平铺画布首进群岛才批量建岛）：守卫加 `pendingPlacementIds.size > 0 → 让路`——否则落第一张卡时「岛数仍 0、已有顶层簇」会与落位链抢建同名岛、剩一个 0 簇空壳 |
 | `useCardEditing` | 结论卡/节点编辑落库（保存失败/节点被删 toast 用户可感知）+ 新建（createNodeAt / 卡内保存 / 删节点 / 改簇名） |
 | `useDetailPanel` | 子话题详情面板（**已退役、暂留**）：canvas 胶囊改就地展开、大纲改就地展开+聚焦后，两入口都不再 setDetailClusterId → `detailClusterId` 恒 null、`SubtopicDetailPanel` 不再渲染；本 hook 仅剩 **activeClusterId 同步**（`detailClusterId ?? selectedClusterId` → 大纲高亮）尚有用途，待大纲改造清理整块 |
 | `useDeleteCluster` | 删簇二次确认状态机 + 跳过偏好（requestDeleteCluster / handleConfirmDelete） |
 | `useSourceNavigation` | 溯源/看原文/追问（handleReadOrigin / handleAskFollowup / handleJumpToSource） |
 | `useFocusCluster` | BEV-260 钻入聚焦 focusClusterId + focusLayout（**仅 pill 点击触发**：clusterTitleNode → setFocusClusterId；'card' 胶囊不走此路，改就地展开）|
-| `useCanvasKeyboard` | Del/Backspace 删簇删节点、Enter 成簇 |
+| `useCanvasKeyboard` | Del/Backspace 删簇删节点、Enter 成簇、Esc 逐级退出（级联在 CanvasInner.handleEscape；defaultPrevented 与顶栏下拉/大纲浮层协调） |
 
 > 工程约束：本目录配 `eslint.config.js`（仅 `react-hooks/exhaustive-deps`，scope 限本目录）作拆分门禁——
 > tsc 抓不到 useCallback/useMemo 依赖数组抄漏（陈旧闭包），改 hook 后须 `pnpm exec eslint` 无新 "missing dependency"。

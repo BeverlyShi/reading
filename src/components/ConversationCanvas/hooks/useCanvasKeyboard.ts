@@ -4,8 +4,9 @@
  * - 选中簇 + Delete/Backspace → 统一删除入口（按偏好决定是否弹确认框）
  * - 选中节点 + Delete/Backspace → 删节点（BEV-153）
  * - 框选 ≥2 游离节点 + Enter → 直接成簇（BEV-178）
+ * - Esc → 逐级退出（关浮层 → 退框选选中 → 清选中；级联逻辑在 CanvasInner.handleEscape）
  *
- * 三处一律在输入/编辑态（INPUT/TEXTAREA/contentEditable）内不误触。依赖数组与原实现逐字一致。
+ * 各处一律在输入/编辑态（INPUT/TEXTAREA/contentEditable）内不误触。既有三处依赖数组与原实现逐字一致。
  */
 import { useEffect } from 'react';
 
@@ -16,11 +17,13 @@ export function useCanvasKeyboard(opts: {
   handleDeleteNode: () => void;
   selectedFreeIds: Set<string>;
   handleFormCluster: () => void;
+  handleEscape: () => void;
 }) {
   const {
     selectedClusterId, requestDeleteCluster,
     selectedNodeId, handleDeleteNode,
     selectedFreeIds, handleFormCluster,
+    handleEscape,
   } = opts;
 
   // 选中簇后按 Delete / Backspace → 走统一删除入口（按偏好决定是否弹确认框）
@@ -65,4 +68,17 @@ export function useCanvasKeyboard(opts: {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [selectedFreeIds, handleFormCluster]);
+
+  // Esc → 逐级退出。defaultPrevented = 本次 Esc 已被更上层浮层（主题下拉/大纲浮层，capture 阶段
+  // preventDefault）或 Radix Dialog 消费，此处让行，避免一键连退两级。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      handleEscape();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [handleEscape]);
 }

@@ -149,10 +149,13 @@ export function useCanvasEdges(opts: {
           ...resolveHandles(e, source, target),
           label: showLabel ? (e.relationshipLabel?.trim() || undefined) : undefined,
           labelStyle: { fontSize: 10, fill: 'var(--canvas-edge)' },
-          labelBgStyle: { fill: 'var(--canvas-bg)', stroke: 'var(--canvas-bd)' },
+          // 标签底用卡片底色（node）+ 卡片描边：缩小后仍与画布底分得开（原画布同色底看不清）
+          labelBgStyle: { fill: 'var(--canvas-node)', stroke: 'var(--canvas-node-bd)' },
           labelBgPadding: [4, 2] as [number, number],
-          labelBgBorderRadius: 4,
+          labelBgBorderRadius: 8,
           style: { stroke: 'var(--canvas-edge)', strokeWidth: 1.5, strokeDasharray: '5 4', opacity: 0.75 },
+          // 1.5px 线肉眼可见但极难点中：扩宽不可见命中区（hover/点击都吃这个宽度）
+          interactionWidth: 14,
           zIndex: 1,
         };
       }
@@ -166,16 +169,17 @@ export function useCanvasEdges(opts: {
         ...resolveHandles(e, source, target),
         label: showLabel ? (e.relationshipLabel ?? undefined) : undefined,
         labelStyle: { fontSize: 10, fill: color },
-        // 标签底匹配画布底（方案 3），暗色下不残留白底块
-        labelBgStyle: { fill: 'var(--canvas-bg)', stroke: 'var(--canvas-bd)' },
+        // 标签底用卡片底色（node）+ 卡片描边（token 深浅色都有值，暗色不残留白底块）
+        labelBgStyle: { fill: 'var(--canvas-node)', stroke: 'var(--canvas-node-bd)' },
         labelBgPadding: [4, 2] as [number, number],
-        labelBgBorderRadius: 4,
+        labelBgBorderRadius: 8,
         markerEnd: e.relationshipType === 'contrasts_with'
           ? undefined
           : { type: MarkerType.ArrowClosed, width: 14, height: 14, color },
         style: isAnchor
           ? { stroke: color, strokeWidth: 1.6, strokeDasharray: '6 4' }
           : { stroke: color, strokeWidth: 1.5 },
+        interactionWidth: 14,
         zIndex: 1,
       };
     });

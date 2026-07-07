@@ -937,8 +937,8 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
     return (
       <div
         className={
-          // 方案A：与母簇卡头统一胶囊语言——较圆(14px)、去「子话题」徽章，只留主题+右向箭头
-          'flex h-full w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-[14px] border bg-[var(--canvas-node)] px-3.5 shadow-sm transition-shadow hover:shadow-md ' +
+          // 方案A：与母簇卡头统一胶囊语言——rounded-xl(14px)、去「子话题」徽章，只留主题+右向箭头
+          'flex h-full w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-xl border bg-[var(--canvas-node)] px-3.5 shadow-sm transition-shadow hover:shadow-md ' +
           (data.isSelected ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
           (data.isPlacing ? ' opacity-60' : '')
         }
@@ -965,7 +965,8 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
       <TreeHandles />
       <div className="flex items-center gap-2 px-3.5 pt-3">
         <span className="h-[7px] w-[7px] flex-none rounded-full bg-[var(--canvas-accent)]" />
-        <span className="flex-1 truncate text-[11px] font-semibold text-[var(--canvas-sum)]">
+        {/* 卡头标题提到 body-s（13px）：标题不小于正文（原 11px 层级倒挂） */}
+        <span className="flex-1 truncate text-[13px] font-semibold text-[var(--canvas-sum)]">
           {editing && data.onEditSaveTitle
             ? <EditableText text={data.title ?? ''} editing placeholder="未命名" onSave={v => data.onEditSaveTitle!(data.clusterId, v)} />
             : (data.title || '未命名')}
