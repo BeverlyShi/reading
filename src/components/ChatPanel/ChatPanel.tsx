@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { Sparkles, ChevronDown, Trash2, AlertTriangle, Wand2, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -6,7 +7,9 @@ import type { CanvasScope } from '@/services/canvasService';
 import type { Book } from '@/types/book';
 import { ChatInput } from './ChatInput';
 import { MessageBubble } from './components/MessageBubble';
-import { SearchingIndicator, LoadingBubble } from './components/AuroraPill';
+import { GeneratingIndicator } from './components/AuroraPill';
+import { ChatEmptyState } from './components/ChatEmptyState';
+import { chatPlaceholder } from './chatUtils';
 import { useChatPanel } from './useChatPanel';
 
 interface ChatPanelProps {
@@ -26,9 +29,9 @@ interface ChatPanelProps {
 
 export function ChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope, onJumpToCitation }: ChatPanelProps) {
   const {
-    messages, hasMessages, awaitingFirstToken, isLoading, isSearching,
+    messages, hasMessages, awaitingFirstToken, summaryBoundaryId, isLoading, isSearching,
     anchorByMessageRef, followAnchor, setFollowAnchor,
-    contextText, handleRemoveContext, handleSend,
+    contextText, handleRemoveContext, handleSend, stopGenerating, regenerateLast,
     scrollRef, showJumpToBottom, showTopFade, handleScroll, jumpToBottom,
     landingMessageId, landingProgress, extractUndo, extractedIds, extractNotice,
     requestExtract, handleUndoExtract,
@@ -37,13 +40,19 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
     showClearConfirm, setShowClearConfirm, handleClearConversation,
   } = useChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope });
 
+  // 「重新回答」只对「列表末尾恰好是 AI 回答」的那条开放（与 regenerateLast 的守卫同口径——
+  // 软停止移除空占位后末尾是用户提问，此时不亮重答入口）；流式中它就是正在生成的那条（动作条随之隐藏）
+  const lastMsg = messages[messages.length - 1];
+  const lastAssistantId = lastMsg?.role === 'assistant' ? lastMsg.id : null;
+
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      {/* 标题栏（BEV-226：与左栏阅读头等高同级——h-11 + sparkle 身份 + 同口径图标按钮）。AI 对话 + 删除本次对话（仅有对话时显示） */}
-      <div className="h-11 flex items-center justify-between px-3 shrink-0 gap-2 select-none">
+      {/* 标题栏（BEV-226：与左栏阅读头等高同级——h-11 + sparkle 身份 + 同口径图标按钮）。
+          重设计：命名与顶栏开关统一为「研究助手」；底部发丝线立面板容器感；px-4 与消息/输入区同一纵向网格 */}
+      <div className="h-11 flex items-center justify-between px-4 shrink-0 gap-2 select-none border-b border-border/40">
         <div className="flex items-center gap-1.5 min-w-0">
           <Sparkles className="h-[15px] w-[15px] shrink-0 text-[var(--canvas-accent)]" />
-          <span className="text-sm font-semibold text-foreground/80 truncate">AI 对话</span>
+          <span className="text-sm font-semibold text-foreground/80 truncate">研究助手</span>
         </div>
         {hasMessages && (
           <div className="flex items-center gap-1 shrink-0">
@@ -70,24 +79,15 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
         )}
       </div>
       <div className="relative flex-1 min-h-0 flex flex-col">
-      <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto min-h-0 px-5 py-3">
+      <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto min-h-0 px-4 py-3">
         {!hasMessages && !isLoading ? (
-          <div className="flex flex-col items-center justify-center h-full text-center">
-            <div className="w-12 h-12 rounded-xl bg-foreground/[0.06] flex items-center justify-center mb-3">
-              <Sparkles className="h-5 w-5 text-muted-foreground/50" />
-            </div>
-            <h3 className="text-sm font-medium text-foreground/80 mb-1">向本书提问</h3>
-            <p className="text-xs text-muted-foreground leading-relaxed max-w-[240px]">
-              可以自由输入问题，或选中书中文字后点击灵感按钮，将选中内容作为上下文进行提问。
-            </p>
-          </div>
+          <ChatEmptyState scope={researchScope} onAsk={handleSend} />
         ) : (
           <div className="flex flex-col gap-3">
-            {messages.map(msg =>
-              msg.role === 'assistant' && !msg.content
-                ? null
-                : <MessageBubble
-                    key={msg.id}
+            {messages.map(msg => (
+              <Fragment key={msg.id}>
+                {!(msg.role === 'assistant' && !msg.content) && (
+                  <MessageBubble
                     message={msg}
                     anchor={anchorByMessageRef.current.get(msg.id)}
                     onExtract={requestExtract}
@@ -99,10 +99,32 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
                     onUndo={handleUndoExtract}
                     notice={extractNotice?.messageId === msg.id ? extractNotice.text : null}
                     onJumpToCitation={onJumpToCitation}
-                  />,
+                    isLast={msg.id === lastAssistantId}
+                    streaming={isLoading && msg.id === lastAssistantId}
+                    onRegenerate={regenerateLast}
+                  />
+                )}
+                {/* 总结边界：分隔线渲在最后一条已提炼来源的 AI 消息之后——
+                    魔棒「总结自上次以来」圈定的正是线以下的讨论，按之前范围可预期 */}
+                {msg.id === summaryBoundaryId && (
+                  <div className="flex items-center gap-2 select-none">
+                    <span className="h-px flex-1 bg-border/60" />
+                    <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground/60">
+                      <Sparkles className="h-3 w-3 text-[var(--canvas-accent)]/50" />
+                      上次已提炼到画布
+                    </span>
+                    <span className="h-px flex-1 bg-border/60" />
+                  </div>
+                )}
+              </Fragment>
+            ))}
+            {/* 生成指示器：isLoading 全程可见（查阅→思考→作答递进）+ 可中断 */}
+            {isLoading && (
+              <GeneratingIndicator
+                label={isSearching ? '查阅书籍中' : awaitingFirstToken ? '思考中' : '正在作答'}
+                onStop={stopGenerating}
+              />
             )}
-            {isSearching && <SearchingIndicator />}
-            {!isSearching && awaitingFirstToken && <LoadingBubble />}
           </div>
         )}
       </div>
@@ -135,7 +157,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
       </div>
 
       {suggestSummary && (
-        <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-[var(--canvas-accent)]/30 bg-[var(--canvas-accent)]/[0.06] px-3 py-2">
+        <div className="chat-suggest-in mx-4 mb-2 flex items-center gap-2 rounded-lg border border-[var(--canvas-accent)]/30 bg-[var(--canvas-accent)]/[0.06] px-3 py-2">
           <Wand2 className="h-4 w-4 shrink-0 text-[var(--canvas-accent)]" />
           <span className="flex-1 text-[13px] text-foreground/80">看起来你切换了话题——把刚才的讨论提炼到画布？</span>
           <button type="button" onClick={() => { setSuggestSummary(false); void handleSummarize(); }} className="shrink-0 rounded-md bg-[var(--canvas-accent)] px-2.5 py-1 text-xs font-medium text-white hover:opacity-90">提炼</button>
@@ -147,7 +169,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
         contextText={contextText}
         onRemoveContext={handleRemoveContext}
         onSend={handleSend}
-        placeholder="向本书提问..."
+        placeholder={chatPlaceholder(researchScope)}
         anchor={followAnchor}
         onRemoveAnchor={() => setFollowAnchor(null)}
       />
@@ -158,8 +180,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
           <div className="flex flex-col items-center text-center">
             {/* 图标 chip + 标题（居中） */}
             <div className="mb-2 flex items-center justify-center gap-2">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#e5484d]/10">
-                <Trash2 className="h-4 w-4 text-[#e5484d]" />
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-danger/10">
+                <Trash2 className="h-4 w-4 text-danger" />
               </span>
               <DialogTitle className="text-base font-semibold tracking-[-0.005em]">删除本次对话？</DialogTitle>
             </div>
@@ -179,7 +201,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
               <button
                 type="button"
                 onClick={handleClearConversation}
-                className="rounded-lg bg-[#e5484d] px-4 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#d93b40]"
+                className="rounded-lg border border-danger/40 px-4 py-1.5 text-[13px] font-semibold text-danger transition-colors hover:bg-danger/10"
               >
                 删除
               </button>
@@ -193,8 +215,8 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
         <DialogContent showCloseButton={false} className="sm:max-w-[340px] gap-0 p-[18px] rounded-xl">
           <div className="flex flex-col items-center text-center">
             <div className="mb-2 flex items-center justify-center gap-2">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#e5484d]/10">
-                <AlertTriangle className="h-4 w-4 text-[#e5484d]" />
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-danger/10">
+                <AlertTriangle className="h-4 w-4 text-danger" />
               </span>
               <DialogTitle className="text-base font-semibold tracking-[-0.005em]">重新提炼会覆盖你的手动改动？</DialogTitle>
             </div>
@@ -212,7 +234,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
               <button
                 type="button"
                 onClick={handleConfirmReextract}
-                className="rounded-lg bg-[#e5484d] px-4 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#d93b40]"
+                className="rounded-lg border border-danger/40 px-4 py-1.5 text-[13px] font-semibold text-danger transition-colors hover:bg-danger/10"
               >
                 继续重新提炼
               </button>

@@ -13,8 +13,15 @@ import type { Book } from '@/types/book';
 import type { Anchor } from '../types';
 
 /**
- * 发送 / 流式域（从 ChatPanel 外提，行为零改动）：引用上下文、正常问答发送、
+ * 发送 / 流式域（从 ChatPanel 外提）：引用上下文、正常问答发送、
  * 流式回调（检索→吐字→归因→落库）、summarize 工具回调转交。
+ *
+ * Agent 面板重设计新增：
+ * - runTurn：sendChat / regenerateLast 共用的「占位回答 → 流式回调 → 落库」一轮执行体。
+ * - stopGenerating（软停止）：底层 llm 链路暂无 AbortSignal，截停发生在 UI 层——
+ *   冻结上屏、解锁输入、半截回答非空则落库（空则移除占位）；底层请求返回后按截停标记丢弃。
+ * - regenerateLast：仅最后一条 assistant 可重出——就地清空内容，复用同一消息 id 重跑一轮，
+ *   落库靠 saveMessage 按 id upsert 覆盖旧回答。
  */
 export function useChatStream(deps: {
   initialContext: string | null;
@@ -24,23 +31,105 @@ export function useChatStream(deps: {
   setFollowAnchor: Dispatch<SetStateAction<Anchor | null>>;
   anchorByMessageRef: React.MutableRefObject<Map<string, Anchor>>;
   setMessages: Dispatch<SetStateAction<AIChatMessage[]>>;
+  /** 当前消息列表 ref（regenerateLast 取「最后一轮问答」用，避免闭包旧值） */
+  messagesRef: React.MutableRefObject<AIChatMessage[]>;
   runSummarizeRef: React.MutableRefObject<((m: 'since_last' | 'all') => Promise<{ count: number; titles: string[] }>) | null>;
   /** 发送新消息时强制贴底跟随（来自 useChatScroll） */
   stickToBottomNow: () => void;
 }) {
-  const { initialContext, book, bookCtx, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, runSummarizeRef, stickToBottomNow } = deps;
+  const { initialContext, book, bookCtx, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, messagesRef, runSummarizeRef, stickToBottomNow } = deps;
 
   const [contextText, setContextText] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const isSendingRef = useRef(false);
-  // BEV-155：暂存本轮 RAG 候选段落（onSources 给来），onDone 时据此对回答做片段级归因
+  // BEV-155：暂存本轮 RAG 候选段落（onSources 给来，onDone 时据此对回答做片段级归因）
   const pendingSourcesRef = useRef<CitationCandidate[]>([]);
+  // 软停止：指向「截停当前这一轮」的闭包；无进行中轮次时为 null
+  const stopRef = useRef<(() => void) | null>(null);
 
   // 同步外部 initialContext
   useEffect(() => {
     if (initialContext) setContextText(initialContext);
   }, [initialContext]);
+
+  // ── 一轮问答执行体（sendChat / regenerateLast 共用）────────────────────────
+  // 调用前提：assistantId 的空占位消息已在列表中，isSendingRef 已置位。
+  const runTurn = useCallback(async (assistantId: string, history: AIChatMessage[], userContent: string) => {
+    setIsLoading(true);
+    stickToBottomNow();
+
+    // BEV-155：清空上一轮候选，避免串轮误挂引用
+    pendingSourcesRef.current = [];
+
+    let partial = '';   // 已上屏的半截内容（软停止时以此为准落库）
+    let stopped = false;
+
+    stopRef.current = () => {
+      if (stopped) return;
+      stopped = true;
+      stopRef.current = null;
+      setIsLoading(false);
+      setIsSearching(false);
+      isSendingRef.current = false;
+      if (partial.trim()) {
+        // 半截回答保留：用户可基于它继续追问；upsert 按 id 覆盖占位
+        void saveMessage(book.id, 'assistant', partial, assistantId);
+      } else {
+        // 一字未出就停：移除空占位，不留空气泡
+        setMessages(prev => prev.filter(m => m.id !== assistantId));
+      }
+    };
+
+    await sendMessage(bookCtx, history, userContent, {
+      onToolCall: () => {
+        if (!stopped) setIsSearching(true);
+      },
+      onSources: (sources) => {
+        pendingSourcesRef.current = sources;
+      },
+      onToken: (token) => {
+        if (stopped) return;
+        partial += token;
+        // BEV-143：开始吐字即进入「输出阶段」，熄灭「查阅书籍内容中」提示
+        setIsSearching(false);
+        setMessages(prev =>
+          prev.map(m => m.id === assistantId ? { ...m, content: m.content + token } : m),
+        );
+      },
+      onDone: async (full) => {
+        if (stopped) return; // 已截停：半截内容即最终态，丢弃迟到的完整回答
+        stopRef.current = null;
+        setIsLoading(false);
+        setIsSearching(false);
+        isSendingRef.current = false;
+        // BEV-155：方案 2 片段级归因——抽取 [段落 N:"片段"] 标记，再在该段句子序列里定位到具体句子
+        const markers = parseCitationMarkers(full);
+        const sources = pendingSourcesRef.current;
+        pendingSourcesRef.current = [];
+        const citations = await resolveCitations(markers, sources);
+        // 用最终完整内容更新（防止流式 race condition）
+        setMessages(prev =>
+          prev.map(m => m.id === assistantId ? { ...m, content: full, citations: citations.length ? citations : undefined } : m),
+        );
+        await saveMessage(book.id, 'assistant', full, assistantId, citations);
+      },
+      onError: (err) => {
+        if (stopped) return;
+        stopRef.current = null;
+        setIsLoading(false);
+        setIsSearching(false);
+        isSendingRef.current = false;
+        const errMsg = `抱歉，出现了错误：${err.message}`;
+        setMessages(prev =>
+          prev.map(m => m.id === assistantId ? { ...m, content: errMsg } : m),
+        );
+      },
+      // BEV-285 阶段4：模型调用 summarize_to_canvas → 交回这里执行真正的多卡提炼
+      // 已截停的轮次不再执行（防止「停止」后模型工具回调仍在后台默默落卡）
+      onSummarize: async ({ scope }) => (!stopped && runSummarizeRef.current ? runSummarizeRef.current(scope) : null),
+    });
+  }, [book.id, bookCtx, setMessages, runSummarizeRef, stickToBottomNow]);
 
   // ── 正常问答发送 ──────────────────────────────────────────────────────────
   const sendChat = useCallback(async (text: string) => {
@@ -76,55 +165,35 @@ export function useChatStream(deps: {
 
     // 发送前的 history 不含刚加的 userMsg（sendMessage 内部会拼入）
     const historySnapshot = await loadHistory(book.id);
+    await runTurn(assistantId, historySnapshot, userMsg.content);
+  }, [contextText, book.id, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, stickToBottomNow, runTurn]);
 
-    // BEV-155：清空上一轮候选，避免串轮误挂引用
-    pendingSourcesRef.current = [];
+  // ── 软停止：截停当前进行中的一轮 ─────────────────────────────────────────
+  const stopGenerating = useCallback(() => {
+    stopRef.current?.();
+  }, []);
 
-    await sendMessage(bookCtx, historySnapshot, userMsg.content, {
-      onToolCall: () => {
-        setIsSearching(true);
-      },
-      onSources: (sources) => {
-        // BEV-155：暂存本轮候选段落，待回答输出完毕再做归因
-        pendingSourcesRef.current = sources;
-      },
-      onToken: (token) => {
-        // BEV-143：开始吐字即进入「输出阶段」，熄灭「查阅书籍内容中」提示
-        setIsSearching(false);
-        setMessages(prev =>
-          prev.map(m => m.id === assistantId ? { ...m, content: m.content + token } : m),
-        );
-      },
-      onDone: async (full) => {
-        setIsLoading(false);
-        setIsSearching(false);
-        isSendingRef.current = false;
-        // BEV-155：方案 2 片段级归因——抽取 [段落 N:"片段"] 标记，再在该段句子序列里定位到具体句子
-        const markers = parseCitationMarkers(full);
-        const sources = pendingSourcesRef.current;
-        pendingSourcesRef.current = [];
-        const citations = await resolveCitations(markers, sources);
-        // 用最终完整内容更新（防止流式 race condition）
-        setMessages(prev =>
-          prev.map(m => m.id === assistantId ? { ...m, content: full, citations: citations.length ? citations : undefined } : m),
-        );
-        await saveMessage(book.id, 'assistant', full, assistantId, citations);
-      },
-      onError: (err) => {
-        setIsLoading(false);
-        setIsSearching(false);
-        isSendingRef.current = false;
-        const errMsg = `抱歉，出现了错误：${err.message}`;
-        setMessages(prev =>
-          prev.map(m => m.id === assistantId ? { ...m, content: errMsg } : m),
-        );
-      },
-      // BEV-285 阶段4：模型调用 summarize_to_canvas → 交回这里执行真正的多卡提炼
-      onSummarize: async ({ scope }) => (runSummarizeRef.current ? runSummarizeRef.current(scope) : null),
-    });
-  }, [contextText, book.id, bookCtx, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, runSummarizeRef, stickToBottomNow]);
+  // ── 重新回答：仅最后一条 assistant，就地清空后复用同一 id 重跑一轮 ─────────
+  const regenerateLast = useCallback(async () => {
+    if (isSendingRef.current) return;
+    const all = messagesRef.current;
+    const last = all[all.length - 1];
+    if (!last || last.role !== 'assistant') return;
+    // 找到本轮提问（最后一条 assistant 前最近的 user）
+    let ui = all.length - 2;
+    while (ui >= 0 && all[ui].role !== 'user') ui--;
+    if (ui < 0) return;
+
+    isSendingRef.current = true;
+    setIsLoading(true);
+    // 就地清空旧回答（内容 + 引用），流式重新填入；落库由 onDone 的 upsert 覆盖
+    setMessages(prev => prev.map(m => m.id === last.id ? { ...m, content: '', citations: undefined } : m));
+    // history 用内存态干净切出「本轮之前」（提问由 sendMessage 内部拼入，不重复）
+    const history = all.slice(0, ui);
+    await runTurn(last.id, history, all[ui].content);
+  }, [messagesRef, setMessages, runTurn]);
 
   const handleRemoveContext = useCallback(() => setContextText(null), []);
 
-  return { contextText, isLoading, isSearching, sendChat, handleRemoveContext };
+  return { contextText, isLoading, isSearching, sendChat, stopGenerating, regenerateLast, handleRemoveContext };
 }

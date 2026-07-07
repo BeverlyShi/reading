@@ -119,7 +119,7 @@ export function ChatInput({
       {contextText && (
         // BEV-142 方案 A：蓝色左竖线 + 引文一行，去掉外框/引号/琥珀色，安静不抢戏
         <div className="flex items-center gap-2 pr-2 py-1.5 mb-2">
-          <span className="w-[3px] self-stretch shrink-0 rounded-full bg-[#3a7afe]" />
+          <span className="w-[3px] self-stretch shrink-0 rounded-full bg-brand" />
           <span className="flex-1 min-w-0 truncate text-xs leading-snug text-foreground/70">
             {truncate(contextText)}
           </span>
@@ -138,11 +138,11 @@ export function ChatInput({
           多行时容器随内容长高，文本仍从顶部自然流动。 */}
       <div
         className={cn(
-          // BEV-142 方案 A：闲时浅灰填充无边框；聚焦时白底 + 1.5px 蓝描边 + 极淡蓝柔光（替代原灰色呼吸）
-          'relative flex items-center min-h-[48px] rounded-2xl border-[1.5px] border-transparent bg-muted/50',
+          // BEV-142 方案 A：闲时浅灰填充无边框；聚焦时白底 + 1px 品牌钴蓝描边 + 淡柔光 ring（token 化，深色自适应）
+          'relative flex items-center min-h-[48px] rounded-2xl border border-transparent bg-muted/50',
           'transition-[background-color,border-color,box-shadow] duration-200',
-          'focus-within:bg-background focus-within:border-[#3a7afe]',
-          'focus-within:shadow-[0_0_0_4px_rgba(58,122,254,0.06),0_2px_8px_rgba(58,122,254,0.12)]',
+          'focus-within:bg-background focus-within:border-brand',
+          'focus-within:ring-[3px] focus-within:ring-brand/10',
         )}
       >
         <textarea
@@ -172,7 +172,7 @@ export function ChatInput({
             'absolute top-1/2 -translate-y-1/2 right-2 w-8 h-8 flex items-center justify-center rounded-full',
             'transition-all duration-150',
             canSend
-              ? 'bg-[#3a7afe] text-white shadow-[0_1px_3px_rgba(58,122,254,0.4)] hover:brightness-110 active:scale-90'
+              ? 'bg-brand text-white shadow-sm hover:bg-brand/90 active:scale-90'
               : 'bg-muted-foreground/10 text-muted-foreground/40 cursor-default',
           )}
           aria-label="发送"

@@ -60,8 +60,11 @@ export async function saveMessage(
   try {
     const db = await getDb();
     const citationsJson = citations && citations.length > 0 ? JSON.stringify(citations) : null;
+    // 按 id upsert：撞 id 时只覆盖内容与引用、保留 created_at（消息顺序不变）——
+    // 支撑「重新回答」就地覆盖旧回答与「停止生成」的半截落库；对现有新 id 调用幂等无害。
     await db.execute(
-      'INSERT INTO ai_conversations (id, book_id, role, content, citations, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      `INSERT INTO ai_conversations (id, book_id, role, content, citations, created_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET content = excluded.content, citations = excluded.citations`,
       [id, bookId, role, content, citationsJson, Date.now()],
     );
   } catch (e) {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Sparkles, RotateCcw, Undo2 } from 'lucide-react';
+import { Sparkles, RotateCcw, Undo2, Copy, Check, RefreshCw } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -16,6 +16,7 @@ import { CitationList } from './CitationList';
 
 export function MessageBubble({
   message, anchor, onExtract, landing, landingProgress, busy, justExtracted, canUndo, onUndo, notice, onJumpToCitation,
+  isLast = false, streaming = false, onRegenerate,
 }: {
   message: AIChatMessage;
   /** 该回答绑定的追问锚点（来自画布节点「深入追问」）；带锚点 → 提炼时自动连锚点边 */
@@ -37,6 +38,12 @@ export function MessageBubble({
   notice: string | null;
   /** BEV-155：点击引用角标 / 来源项 → 跳转原文片段 */
   onJumpToCitation?: (citation: Citation) => void;
+  /** 该条是最后一条 AI 回答（只有它能「重新回答」） */
+  isLast?: boolean;
+  /** 该条正在流式生成中（动作条随之隐藏，交给底部生成指示器） */
+  streaming?: boolean;
+  /** 重新回答（就地重出最后一条 AI 回答） */
+  onRegenerate?: () => void;
 }) {
   const isUser = message.role === 'user';
   const truncate = (t: string, max = 50) => t.length > max ? t.slice(0, max) + '...' : t;
@@ -59,6 +66,9 @@ export function MessageBubble({
     return [null, message.content];
   })();
 
+  // 用户引文 chip 展开态（点击在截断/全文间切换）
+  const [quoteExpanded, setQuoteExpanded] = useState(false);
+
   // 历史提炼状态：该消息此前是否已入库（挂载时查一次）
   const [historyExtracted, setHistoryExtracted] = useState(false);
   useEffect(() => {
@@ -69,36 +79,58 @@ export function MessageBubble({
   }, [isUser, message.id]);
 
   const extracted = justExtracted || historyExtracted;
-  const canShowButton = !isUser && bodyText.trim().length > 0;
+  // 流式生成中不出动作条（半截回答上的 提炼/复制 没有意义，状态交给底部生成指示器）
+  const canShowButton = !isUser && bodyText.trim().length > 0 && !streaming;
+
+  // 复制回答正文（Tauri WKWebView 支持 navigator.clipboard；兜底走临时 textarea）
+  const [copied, setCopied] = useState(false);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(bodyText);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = bodyText;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
 
   return (
     <div
       data-message-id={message.id}
       className={cn(
         'group flex flex-col min-w-0',
-        isUser ? 'self-end items-end max-w-[88%]' : 'self-stretch items-start',
+        isUser ? 'self-end items-end max-w-[85%]' : 'self-stretch items-start',
       )}
     >
+      {/* 用户引文 chip：气泡外、右对齐；点击展开/收起全文（与 AI 引用同等回看待遇） */}
+      {isUser && quoteText && (
+        <button
+          type="button"
+          onClick={() => setQuoteExpanded(v => !v)}
+          title={quoteExpanded ? '收起引文' : '展开完整引文'}
+          className="mb-1 max-w-[260px] rounded-md border border-border/50 bg-background/50 px-2 py-0.5 text-left text-[11px] text-muted-foreground hover:bg-foreground/[0.04] transition-colors"
+        >
+          <span className={quoteExpanded ? 'whitespace-pre-wrap' : 'block truncate'}>
+            {quoteExpanded ? quoteText : truncate(quoteText)}
+          </span>
+        </button>
+      )}
       <div
         className={cn(
           'text-sm leading-relaxed',
           isUser
-            // 方案1 静默文档流：去蓝色气泡，提问改为右侧一条细竖线轻轻收住（relative 容纳竖线）
-            ? 'relative pr-3.5 text-foreground/80'
+            // 回合骨架：用户消息用钴蓝淡底气泡收住（替代原「右侧细竖线」的方案1）；AI 保持全宽静默文档流
+            ? 'rounded-2xl bg-[var(--canvas-accent-tint)] px-3.5 py-2 text-foreground'
             : 'w-full text-foreground',
         )}
       >
-        {isUser && (
-          <span
-            aria-hidden
-            className="absolute right-0 top-[2px] bottom-[2px] w-[2px] rounded-full bg-[var(--canvas-accent)] opacity-50"
-          />
-        )}
-        {quoteText && (
-          <div className="mb-1 text-[11px] text-muted-foreground truncate max-w-[240px] bg-background/50 rounded-md px-2 py-0.5 border border-border/50">
-            {truncate(quoteText)}
-          </div>
-        )}
         {isUser ? (
           <span className="whitespace-pre-wrap">{bodyText}</span>
         ) : (
@@ -135,8 +167,9 @@ export function MessageBubble({
                       onClick={jumpable ? () => onJumpToCitation!(cite) : undefined}
                       title={jumpable ? '跳转到原文' : undefined}
                       className={cn(
-                        'mx-0.5 inline-flex items-center justify-center min-w-[16px] h-[16px] px-1',
-                        'rounded text-[10px] font-semibold align-super leading-none',
+                        // 命中区 ≥20px（桌面指针目标下限）；圆角走规范 sm 档
+                        'mx-0.5 inline-flex items-center justify-center min-w-[20px] h-[20px] px-1',
+                        'rounded-sm text-[10px] font-semibold align-super leading-none',
                         jumpable
                           ? 'cursor-pointer bg-[var(--canvas-accent-tint)] text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/15 transition-colors'
                           : 'bg-muted text-muted-foreground',
@@ -178,9 +211,9 @@ export function MessageBubble({
         )}
       </div>
 
-      {/* 提炼入口 / 状态行（仅 AI 消息） */}
+      {/* 动作条 / 状态行（仅 AI 消息）：常显、左对齐——提炼是产品核心闭环，不再藏 hover 后面 */}
       {canShowButton && (
-        <div className="flex justify-end mt-0.5 min-h-[18px]">
+        <div className="flex items-center gap-1.5 mt-1.5 min-h-[24px]">
           {landing ? (
             // BEV-174：提炼落地中——直接在状态行给实时进度（主题先出、概念逐个冒出），不再先出缩略草图
             <span className="inline-flex items-center gap-1.5 text-xs text-primary min-w-0 max-w-full">
@@ -214,7 +247,7 @@ export function MessageBubble({
                 onClick={() => onExtract(message)}
                 disabled={busy}
                 title={busy ? '请等当前提炼完成' : '重新提炼，覆盖画布上已提取的内容'}
-                className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-30 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
               >
                 <RotateCcw className="h-3 w-3" />
                 重新提炼
@@ -227,21 +260,49 @@ export function MessageBubble({
               disabled={busy}
               title={busy ? '请等当前提炼完成' : undefined}
               className={cn(
-                'inline-flex items-center gap-1 text-xs transition-opacity opacity-0 group-hover:opacity-100',
+                'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
                 'disabled:opacity-30 disabled:cursor-not-allowed',
-                anchor ? 'text-anchor hover:brightness-110' : 'text-muted-foreground hover:text-foreground',
+                anchor
+                  ? 'bg-anchor/10 text-anchor hover:bg-anchor/15'
+                  : 'bg-[var(--canvas-accent-tint)] text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/15',
               )}
             >
               <Sparkles className="h-3 w-3" />
               {anchor ? `提炼到画布 · 连到「${anchor.label}」` : '提炼到画布'}
             </button>
           )}
+          {/* 复制 / 重新回答：提炼进行中不出（避免与进度行挤在一起） */}
+          {!landing && (
+            <>
+              <button
+                type="button"
+                onClick={handleCopy}
+                title="复制回答"
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-foreground/[0.04] transition-colors"
+              >
+                {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
+                {copied ? '已复制' : '复制'}
+              </button>
+              {isLast && !extracted && onRegenerate && (
+                <button
+                  type="button"
+                  onClick={onRegenerate}
+                  disabled={busy}
+                  title="重新回答（就地覆盖这条回答）"
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-foreground/[0.04] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  重新回答
+                </button>
+              )}
+            </>
+          )}
         </div>
       )}
 
       {/* 提示（无结构 / 提炼失败） */}
       {notice && (
-        <div className="text-[11px] text-destructive/80 mt-0.5 text-right">{notice}</div>
+        <div className="text-[11px] text-destructive/80 mt-0.5">{notice}</div>
       )}
     </div>
   );
