@@ -84,6 +84,8 @@ export interface ConclusionCardData {
   parentTitle?: string | null;
   /** 胶囊态（子簇折叠形态）：只显示主题，点击就地展开为完整卡片（cardExpanded → 渲成卡片堆，邻居不动）。 */
   capsule?: boolean;
+  /** BEV-305：被折叠隐藏的后代簇数（用于「+N」徽章）。 */
+  hiddenDescendants?: number;
   /** 点头部箭头切换折叠/展开（落库 + 触发岛重排）。 */
   onToggleExpand: (clusterId: string) => void;
   /** BEV-294 / PR1：展开态卡底「看原文」——卡级出处（回到生成这张卡的书中位置 / AI 回复）。 */
@@ -954,9 +956,14 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
             <span className="truncate">{data.parentTitle}</span>
           </span>
         )}
-        {/* 主题行：标题 + 右向箭头 */}
+        {/* 主题行：标题 + 右向箭头 + 隐藏后代计数徽章（BEV-305） */}
         <span className="flex items-center gap-1.5">
           <span className="flex-1 truncate text-[13px] font-semibold text-[var(--canvas-body)]">{data.title || '未命名'}</span>
+          {data.hiddenDescendants && data.hiddenDescendants > 0 && (
+            <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full text-[10px] font-semibold bg-[color-mix(in_srgb,var(--canvas-accent)_12%,transparent)] text-[var(--canvas-accent)] flex-none">
+              +{data.hiddenDescendants}
+            </span>
+          )}
           <ChevronDown className="h-3.5 w-3.5 flex-none -rotate-90 text-[var(--canvas-sum)]" />
         </span>
       </div>

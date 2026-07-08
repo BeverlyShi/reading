@@ -9,6 +9,7 @@ import { ConclusionCardNodeComp } from './ConclusionCardNode';
 import { ClusterTitleNodeComp } from './HierarchyNodes';
 import { IslandRegionNodeComp } from './IslandRegionNode';
 import { PendingClusterBoxComp } from './PendingClusterBox';
+import { TreeStationNode } from './TreeStationNode';
 import type { HandleSide } from './canvasLayout';
 
 export const NODE_TYPES: NodeTypes = {
@@ -20,6 +21,8 @@ export const NODE_TYPES: NodeTypes = {
   clusterTitleNode: ClusterTitleNodeComp as NodeTypes[string],
   // BEV-274 群岛软轮廓区
   islandRegion: IslandRegionNodeComp as NodeTypes[string],
+  // BEV-305 树形干支脉络站点
+  treeStation: TreeStationNode as NodeTypes[string],
 };
 
 /** 合成「未分组」岛的 id（容纳尚未分到任何岛的顶层主题簇，保证 islandMode 下不丢簇） */

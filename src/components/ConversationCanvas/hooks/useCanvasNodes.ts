@@ -19,6 +19,7 @@ import { UNASSIGNED_ISLAND } from '../constants';
 import { foldMergeGroups } from '../canvasMergeView';
 import { type ConclusionCardData } from '../ConclusionCardNode';
 import type { buildIslandLayout } from '../canvasIslands';
+import { buildStationNodes } from '../canvasSpineAssembly';
 import type { CanvasCluster, CanvasNode, CanvasScope, NodeDetail, NodeSubCard } from '@/services/canvasService';
 
 type FoldResult = ReturnType<typeof foldMergeGroups>;
@@ -177,6 +178,7 @@ export function useCanvasNodes(opts: {
             .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))
             .map(n => ({ id: n.id, label: n.label, slot: n.slot ?? null, subCard: n.detail?.subCard ?? null }));
           const isChild = c.parentClusterId != null;
+          const hiddenDescendants = islandLayout?.hiddenCounts?.get(cluNodeId(c.id)) ?? 0; // BEV-305
           const cardData: ConclusionCardData = {
             clusterId: c.id, title: c.title, headline: c.headline ?? null, archetype: c.archetype,
             loopNote: c.loopNote ?? null,
@@ -190,6 +192,7 @@ export function useCanvasNodes(opts: {
             expanded: !!c.cardExpanded, onToggleExpand: isChild ? handleOpenDetail : handleToggleCardExpand,
             onReadOrigin: handleCardReadOrigin,
             onAskFollowup: handleAskFollowup, // BEV-294 / PR4：复用 BEV-132 锚点追问（要点级 + 卡级）
+            hiddenDescendants, // BEV-305：折叠簇的隐藏后代数（用于「+N」徽章）
             // BEV-294 / PR6：编辑模式（策展模式下关闭，避免与合并/审阅操作打架）
             ...(curateMode ? {} : {
               onEditSaveText: handleEditSaveText, onEditSaveSubCard: handleEditSaveSubCard,
@@ -356,8 +359,13 @@ export function useCanvasNodes(opts: {
       }
     }
 
+    // BEV-305：树形岛的站点节点
+    const stationNodes = islandMode && islandLayout?.stations
+      ? buildStationNodes(islandLayout, clusters, clusterById)
+      : [];
+
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
-    return [...pills, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
+    return [...pills, ...stationNodes, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
   }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
