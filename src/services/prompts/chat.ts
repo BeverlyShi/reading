@@ -141,7 +141,7 @@ export function defineTools(bookTitle: string, multiBook = false): object[] {
  */
 export function formatToolResult(hits: SemanticSearchHit[], bookTitle: string, startIndex = 0): string {
   if (hits.length === 0) {
-    return `未在《${bookTitle}》中检索到相关段落，请根据你的知识尽力回答，并告知用户书中未找到直接依据。`;
+    return `未在《${bookTitle}》中检索到相关段落，请根据你的知识尽力回答，并告知用户书中未找到直接依据。禁止使用 [段落 N] 引用格式。`;
   }
   const segments = hits
     .map((h, i) => `[段落 ${startIndex + i + 1}]\n${h.chunk.text}`)
@@ -159,7 +159,7 @@ export function formatCrossBookResult(
   startIndex = 0,
 ): string {
   if (hits.length === 0) {
-    return '未在本主题的书里检索到相关段落，请根据你的知识尽力回答，并告知用户书中未找到直接依据。';
+    return '未在本主题的书里检索到相关段落，请根据你的知识尽力回答，并告知用户书中未找到直接依据。禁止使用 [段落 N] 引用格式。';
   }
   const segments = hits
     .map((h, i) => `[段落 ${startIndex + i + 1} · 《${titleOf(h.chunk.bookId)}》]\n${h.chunk.text}`)
@@ -213,14 +213,15 @@ export function formatUnindexedNote(bookStates: Array<{ title: string; state: Bo
 
 /**
  * BEV-155：检索路径下追加到 system prompt 的引用标注规则（方案 2：片段级）。
+ * BEV-304：加强逐字校验要求——禁止编造/改写引文。
  * 让模型在引用某段时给出它依据的逐字原文片段，前端据此定位到具体句子并高亮。
  */
 export const CITATION_PROMPT_SUFFIX = `
 
 ## 原文引用标注（重要）
 - 当你某句回答基于上面检索到的某个段落时，请在该句末尾、标点之后标注来源，格式为：[段落 N："逐字原文片段"]。
-- 其中"逐字原文片段"必须从该段落里**原样复制**一小段你所依据的文字（一句话或关键短语即可），不得改写、翻译或加省略号，需保留原文的大小写和标点。
+- 其中"逐字原文片段"**必须从该段落里原样复制**一小段你所依据的文字（一句话或关键短语即可），不得改写、翻译、删节或加省略号，需保留原文的大小写和标点。前端会逐字校验片段是否真的存在于原文，编造或改写的引文会被拦截并从正文移除。
 - 同一段落的不同内容，请分别引用各自对应的原文片段（标注不同的片段），不要都笼统指向整段。
 - 一句话可引用多处，连续标注即可，如 [段落 1："..."][段落 3："..."]。
 - 正文请用你自己的话转述，只有方括号内的片段是逐字原文。
-- 只在确实引用了原文时标注；通用常识或书中无依据的内容不要标注。`;
+- 只在确实引用了原文时标注；凭记忆、常识或书中无依据的内容禁止使用引用格式——直接转述或说明缺乏原文依据即可。`;

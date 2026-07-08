@@ -31,6 +31,8 @@ const MAX_TOOL_ROUNDS = 3; // 一次提问最多执行 3 轮工具（含 DSML �
  * BEV-155 原文引用（方案 2：片段级归因）。
  * 一条 AI 回复里的一处引用：模型给出它依据的逐字原文片段 quote，前端在该段落的
  * 句子序列里定位到对应句子，highlightCfis 即需高亮的句子 CFI（可跨多句）。
+ *
+ * BEV-304 引用逐字校验门：增加 trust 分档，区分真引用、段落级（无片段）、编造/改写、无效。
  */
 export interface Citation {
   /** 展示序号（按出现顺序 1..K）；同段不同片段 = 不同序号 */
@@ -49,6 +51,14 @@ export interface Citation {
   bookId?: string;
   /** 二期跨书：出处书名（供 UI 展示「出自《X》」）。 */
   bookTitle?: string;
+  /**
+   * BEV-304 引用信任等级：
+   * - 'trusted'：编号有效 + 片段是原文规范化子串 → 完全可信，高亮、可跳、进引用列表
+   * - 'paragraph'：编号有效 + 无片段（[段落 N]）→ 段落级，高亮整段、可跳、进列表（无逐字声称）
+   * - 'unverified'：编号有效 + 片段不是子串（编造/改写）→ 未验真，从正文删除 [...]、排除列表
+   * - 'invalid'：编号越界/残缺 → 无效，从正文删除 [...] 、排除列表
+   */
+  trust: 'trusted' | 'paragraph' | 'unverified' | 'invalid';
 }
 
 /** RAG 候选段落：供引用定位（quote → 句级 CFI）使用，仅在内存中流转，不入库 */
