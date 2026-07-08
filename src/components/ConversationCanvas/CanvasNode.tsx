@@ -18,7 +18,7 @@
  * CanvasNodeReadContent 在 canvasNodeSections；本文件保留卡壳（工具条/角标/融合正文/加块）与主组件。
  */
 
-import { memo, Fragment, useRef } from 'react';
+import { memo, Fragment, useRef, useEffect } from 'react';
 import { type NodeProps } from '@xyflow/react';
 import {
   BookOpen, ChevronRight, CornerDownRight, Layers, MessageSquareText, Trash2,
@@ -130,6 +130,8 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
   const selected = data.selected ?? rfSelected;
   const editable = !!data.editable;
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 卸载清理：220ms 延迟打开详情的定时器不得在组件卸载后迟发
+  useEffect(() => () => { if (clickTimerRef.current) clearTimeout(clickTimerRef.current); }, []);
 
   // 旧节点（无 detail）→ 小标签回退，向后兼容
   if (!detail) {

@@ -36,6 +36,8 @@ export function useCanvasNodes(opts: {
   clusterById: Map<string, CanvasCluster>;
   islandLayout: ReturnType<typeof buildIslandLayout> | null;
   topCountByIsland: Map<string, number>;
+  /** BEV-305：岛 → 成员卡总数（含子簇/折叠簇；useIslandLayout 按岛归属预聚合） */
+  cardCountByIsland: Map<string, number>;
   islandById: Map<string, { positionLocked: boolean }>;
   focusLayout: FocusLayout;
   focusClusterId: string | null;
@@ -81,7 +83,7 @@ export function useCanvasNodes(opts: {
 }) {
   const {
     foldedNodes, metaByPrimary, clusterBoxes, clusterById,
-    islandLayout, topCountByIsland, islandById,
+    islandLayout, topCountByIsland, cardCountByIsland, islandById,
     focusLayout, focusClusterId, inFocus, islandMode, curateMode, scope, onReadSource,
     selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
@@ -106,18 +108,6 @@ export function useCanvasNodes(opts: {
 
     if (islandMode && !inFocus && islandLayout) {
       // ── 群岛概览：软轮廓区 + 簇 pill（无中心主题节点、无放射边；主题降为 header chip）──
-      // BEV-305：计算每个岛内的成员节点总数（用于「N 簇 · N 卡」文案）
-      const cardCountByIsland = new Map<string, number>();
-      for (const ib of islandLayout.islands) {
-        let cardCount = 0;
-        for (const c of clusters) {
-          if (!islandLayout.pos.has(cluNodeId(c.id))) continue; // 该簇不在该岛
-          // 统计这个簇的成员数
-          cardCount += foldedNodes.filter(n => n.clusterId === c.id).length;
-        }
-        cardCountByIsland.set(ib.id, cardCount);
-      }
-
       for (const ib of islandLayout.islands) {
         const realIsland = ib.id !== UNASSIGNED_ISLAND;
         groups.push({
@@ -387,7 +377,7 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...stationNodes, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, cardCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构

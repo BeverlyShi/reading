@@ -937,7 +937,7 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
     && !!data.onEditSaveText && !!data.onEditSaveSubCard && !!data.onAddSection && !!data.onDeleteSection;
 
   // BEV-305：子簇胶囊态（树折叠形态）→ 单行 pill：标题 12px/500、定高 40px、「+N」徽章 margin-left auto
-  // 点击打开详情页（改由 data.onOpenDetail 处理，但目前调用方还传 onToggleExpand；TODO 核实改造）
+  // 点击=打开详情页：onToggleExpand 在 useCanvasNodes 已接 handleOpenDetail（prop 名沿用旧名，行为已核实）
   if (data.capsule) {
     return (
       <div
