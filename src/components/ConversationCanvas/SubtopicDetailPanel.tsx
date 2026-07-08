@@ -14,7 +14,7 @@
  */
 
 import { useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, ListTree } from 'lucide-react';
 import type { CanvasCluster, CanvasNode, NodeDetail } from '@/services/canvasService';
 import type { ClusterTreeNode } from './canvasTree';
 import { CanvasNodeReadContent } from './CanvasNode';
@@ -169,6 +169,7 @@ export function SubtopicDetailPanel({
   // 单书镜头（showTree=true）不使用停靠，恒为 'none'；主题镜头（showTree=false）用计算的档位
   const dockState = showTree ? 'none' : dockStateComputed;
   const [tocOpen, setTocOpen] = useState(true);
+  const [overlayOpen, setOverlayOpen] = useState(false);
 
   return (
     <div
@@ -190,18 +191,22 @@ export function SubtopicDetailPanel({
             title="研究大纲"
             className={
               'pointer-events-auto inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-bold shadow-sm transition-colors ' +
-              (tocOpen
-                ? 'border-[var(--canvas-accent)] bg-[var(--canvas-accent-soft)] text-[var(--canvas-accent-title)]'
-                : 'border-[var(--canvas-rule)] bg-[var(--canvas-node)] text-[var(--canvas-body)] hover:bg-[var(--canvas-accent-soft)] hover:border-[var(--canvas-accent)]')
+              (dockState === 'none'
+                ? overlayOpen
+                  ? 'border-[var(--canvas-accent)] bg-[var(--canvas-accent-soft)] text-[var(--canvas-accent-title)]'
+                  : 'border-[var(--canvas-rule)] bg-[var(--canvas-node)] text-[var(--canvas-body)] hover:bg-[var(--canvas-accent-soft)] hover:border-[var(--canvas-accent)]'
+                : tocOpen
+                  ? 'border-[var(--canvas-accent)] bg-[var(--canvas-accent-soft)] text-[var(--canvas-accent-title)]'
+                  : 'border-[var(--canvas-rule)] bg-[var(--canvas-node)] text-[var(--canvas-body)] hover:bg-[var(--canvas-accent-soft)] hover:border-[var(--canvas-accent)]')
             }
-            onClick={() => setTocOpen(o => !o)}
+            onClick={() => dockState === 'none' ? setOverlayOpen(o => !o) : setTocOpen(o => !o)}
           >
-            📋 大纲
+            <ListTree className="h-[15px] w-[15px]" /> 大纲
           </button>
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1 justify-center gap-11">
+      <div className={`flex min-h-0 flex-1 justify-center ${dockState === 'tight' ? 'gap-[26px]' : 'gap-11'}`}>
         {/* 子树导航（单书镜头兜底；主题镜头由左栏大纲承担或浮层，此处不渲染） */}
         {showTree && (
           <div className="flex w-[260px] flex-none flex-col border-r border-[var(--canvas-rule)] bg-[var(--canvas-node)]">
@@ -266,7 +271,15 @@ export function SubtopicDetailPanel({
         </div>
 
         {/* 大纲 rail（主题镜头）：三档停靠或浮层 */}
-        {!showTree && <DetailOutlineRail dockState={dockState} tocOpen={tocOpen} onTocToggle={() => setTocOpen(o => !o)} />}
+        {!showTree && (
+          <DetailOutlineRail
+            dockState={dockState}
+            currentId={currentId}
+            tocOpen={tocOpen}
+            overlayOpen={overlayOpen}
+            onOverlayToggle={() => setOverlayOpen(o => !o)}
+          />
+        )}
       </div>
     </div>
   );
