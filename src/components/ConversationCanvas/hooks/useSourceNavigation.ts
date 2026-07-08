@@ -72,6 +72,7 @@ export function useSourceNavigation(opts: {
       const citation: Citation = {
         no: 0, chunkIndex: 0, quote: src.quote, text: src.quote,
         jumpCfi: src.cfi, highlightCfis: [src.cfi],
+        trust: 'trusted', // 来自画布卡的出处，暂作可信
       };
       requestCitationJump(citation); // ReaderPage ready 后消费 → displayToCfi + 高亮
     }

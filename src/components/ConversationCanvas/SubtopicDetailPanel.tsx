@@ -13,7 +13,7 @@
  * 交互原型：prototype/子话题详情页-方案G-子树导航-原型.html
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ListTree } from 'lucide-react';
 import type { CanvasCluster, CanvasNode, NodeDetail } from '@/services/canvasService';
 import type { ClusterTreeNode } from './canvasTree';
@@ -60,9 +60,9 @@ function TreeRow({
   const cnt = hasKids ? subtreeCount(node) : 0;
   const kind = depth === 0 ? '母簇' : '子话题';
 
-  // rail 变体：无缩进占位、小字号
+  // rail 变体：缩进 12px/级、小字号
   const isRail = variant === 'rail';
-  const paddingLeft = isRail ? 6 : 6 + depth * 14;
+  const paddingLeft = 6 + depth * (isRail ? 12 : 14);
   const textSize = isRail ? 'text-[12px]' : 'text-[13px]';
 
   return (
@@ -77,7 +77,7 @@ function TreeRow({
         style={{ paddingLeft }}
         onClick={() => onNavigate(node.id)}
       >
-        {/* rail 变体：仅有子项时渲箭头，否则不占位 */}
+        {/* 有子项渲箭头，无子项渲占位 */}
         {hasKids ? (
           <button
             type="button"
@@ -87,7 +87,7 @@ function TreeRow({
           >
             {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
           </button>
-        ) : isRail ? null : (
+        ) : (
           <button
             type="button"
             className="flex h-4 w-4 flex-none items-center justify-center invisible"
@@ -98,8 +98,8 @@ function TreeRow({
         <span className={`min-w-0 flex-1 ${isRail ? 'line-clamp-2' : 'truncate'}`}>
           {cluster?.title || '未命名'}
         </span>
-        {/* rail 变体：隐藏徽章 */}
-        {!isRail && (
+        {/* rail 变体：仅有子条目出簇·N 徽章 */}
+        {(!isRail || hasKids) && (
           <span className={'flex-none rounded px-1.5 py-px text-[10px] font-bold ' + (isCurrent ? 'bg-[var(--canvas-node)] text-[var(--canvas-accent-title)]' : 'bg-[var(--canvas-th)] text-[var(--canvas-sum)]')}>
             {hasKids ? `簇·${cnt}` : kind}
           </span>
@@ -194,6 +194,14 @@ export function SubtopicDetailPanel({
   const dockState = showTree ? 'none' : dockStateComputed;
   const [tocOpen, setTocOpen] = useState(true);
   const [overlayOpen, setOverlayOpen] = useState(false);
+  const [outlineCollapsedIds, setOutlineCollapsedIds] = useState<Set<string>>(new Set());
+  const toggleOutlineCollapse = useCallback((id: string) => {
+    setOutlineCollapsedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }, []);
   // 浮层「点选即关」：大纲项跳转（currentId 变化）后收起浮层。只关不开——
   // 开浮层唯一入口是「大纲」药丸，进详情/档位变窄都不得自动弹浮层盖卡（本次改版要修的问题①）。
   useEffect(() => { setOverlayOpen(false); }, [currentId]);
@@ -307,6 +315,8 @@ export function SubtopicDetailPanel({
               tocOpen={tocOpen}
               overlayOpen={overlayOpen}
               onOverlayToggle={() => setOverlayOpen(o => !o)}
+              collapsedIds={outlineCollapsedIds}
+              onToggleCollapse={toggleOutlineCollapse}
             />
           )}
         </div>

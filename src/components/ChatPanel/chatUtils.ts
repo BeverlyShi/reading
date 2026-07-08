@@ -39,18 +39,29 @@ export const CITATION_SANITIZE_SCHEMA = {
 };
 
 /**
- * BEV-155：把回答正文里的 [段落 N："片段"] 角标转成可点 <sup>。
+ * BEV-155/BEV-304：把回答正文里的 [段落 N："片段"] 角标转成可点 <sup>。
  * - 有 citations 时：按 (段落,片段) 映射到该引用的展示序号 no；data-cite 保留 no 供点击查回引用；
- *   映射不到的（模型幻觉/越界，resolveCitations 已丢弃）→ 移除，避免残留丑文本。
- * - 无 citations 时（流式中 / 纯通用回答）：原样返回，角标作为占位文本存在。
+ *   只有 trust='trusted'/'paragraph' 才进引用列表；映射不到的（trust='unverified'/'invalid'）→ 移除，避免残留丑文本。
+ * - 无 citations 时（流式中 / 纯通用回答）：删掉所有引用形状的残留方括号，防止裸露格式。
  */
 export function injectCitationMarkers(body: string, citations: Citation[] | undefined): string {
-  if (!citations || citations.length === 0) return body;
-  const noByKey = new Map(citations.map(c => [citationKey(c.chunkIndex, c.quote), c.no]));
-  return body.replace(citationMarkerRegExp(), (_full, nStr: string, quote: string | undefined) => {
-    const no = noByKey.get(citationKey(parseInt(nStr, 10), quote ?? ''));
-    return no ? `<sup data-cite="${no}">${no}</sup>` : '';
-  });
+  if (!citations || citations.length === 0) {
+    // 无 citations：删掉所有引用形状的残留方括号（残缺/无效的），防止裸显
+    return body.replace(citationMarkerRegExp(), '').replace(/\[段落[^\]]*\]/g, '');
+  }
+  // 仅可信和段落级引用进映射表
+  const noByKey = new Map(
+    citations
+      .filter(c => c.trust === 'trusted' || c.trust === 'paragraph')
+      .map(c => [citationKey(c.chunkIndex, c.quote), c.no])
+  );
+  // 标准正则 + 宽松兜底，完全清除未验真和无效标记
+  return body
+    .replace(citationMarkerRegExp(), (_full, nStr: string, quote: string | undefined) => {
+      const no = noByKey.get(citationKey(parseInt(nStr, 10), quote ?? ''));
+      return no ? `<sup data-cite="${no}">${no}</sup>` : '';
+    })
+    .replace(/\[段落[^\]]*\]/g, ''); // 兜底：任何遗留的方括号形状都删掉
 }
 
 // ── Agent 面板重设计：情境化文案（多书主题 vs 单书阅读器，纯函数） ──────────────

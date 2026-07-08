@@ -17,13 +17,15 @@ interface DetailOutlineRailProps {
   tocOpen: boolean;
   overlayOpen: boolean;
   onOverlayToggle: () => void;
+  collapsedIds?: Set<string>;
+  onToggleCollapse?: (id: string) => void;
 }
 
 // 注意：本组件是纯受控视图，不得自带任何「自动开/关浮层」的 effect——
 // 「点选即关」由 SubtopicDetailPanel 的 setOverlayOpen(false) on currentId 承担（只关不开）。
 // 历史上两次在此处写 toggle 型 effect 都导致回归（自动弹开盖卡 / 点开即被关），勿再引入。
 export function DetailOutlineRail({
-  dockState, tocOpen, overlayOpen, onOverlayToggle,
+  dockState, tocOpen, overlayOpen, onOverlayToggle, collapsedIds, onToggleCollapse,
 }: DetailOutlineRailProps) {
   // Esc 关浮层（降级态）：capture + preventDefault 让上层 Esc 处理经 defaultPrevented 让行
   useEffect(() => {
@@ -64,7 +66,7 @@ export function DetailOutlineRail({
                 </button>
               </div>
               <div className="overflow-y-auto" style={{ maxHeight: 'min(60vh, 520px)' }}>
-                <OutlineSidebar variant="float" />
+                <OutlineSidebar variant="float" collapsedIds={collapsedIds} onToggleCollapse={onToggleCollapse} />
               </div>
             </div>
           </>
@@ -80,7 +82,7 @@ export function DetailOutlineRail({
   }
 
   // 停靠态（full/tight）：rail 直接排在灰底上，sticky 跟随外层滚动
-  const railWidth = dockState === 'full' ? 232 : 204;
+  const railWidth = dockState === 'full' ? 288 : 204;
 
   return (
     <div
@@ -96,7 +98,7 @@ export function DetailOutlineRail({
           <div className="mb-2 px-1 text-[11.5px] font-bold tracking-wide text-[var(--canvas-sum)]">
             研究大纲 · 画布结论投影
           </div>
-          <OutlineSidebar variant="rail" />
+          <OutlineSidebar variant="rail" collapsedIds={collapsedIds} onToggleCollapse={onToggleCollapse} />
         </div>
       )}
     </div>
