@@ -15,6 +15,8 @@
     "dialog:allow-open",
     "fs:default",
     "fs:allow-read-file",
+    "fs:allow-write-text-file",
+    "fs:allow-mkdir",
     { "identifier": "fs:scope", "allow": ["$APPDATA/**", "$APPCACHE/**"] },
     {
       "identifier": "http:default",

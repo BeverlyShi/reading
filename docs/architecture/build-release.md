@@ -41,9 +41,9 @@ pnpm tsc --noEmit          # 类型检查
 
 ## 当前权限（default capability）
 
-sql（execute/select/load）、dialog:open、fs:read-file、http、opener、窗口拖拽。
+sql（execute/select/load）、dialog:open、fs（read-file / write-text-file / mkdir）、http、opener、窗口拖拽。
 
-- **fs:scope 已收紧为 `$APPDATA/**` + `$APPCACHE/**`**（2026-07-04 审查修复）。用户经 dialog 选中的书籍/媒体文件走运行时授权，由 `tauri-plugin-persisted-scope` 跨重启持久化（lib.rs 中注册于 fs 之后）。**收紧前导入的存量书籍没有持久化授权，重开会读不到文件，需重新选择一次文件**（开发期可接受）。
+- **fs:scope 已收紧为 `$APPDATA/**` + `$APPCACHE/**`**（2026-07-04 审查修复）。用户经 dialog 选中的书籍/媒体文件走运行时授权，由 `tauri-plugin-persisted-scope` 跨重启持久化（lib.rs 中注册于 fs 之后）。**收紧前导入的存量书籍没有持久化授权，重开会读不到文件，需重新选择一次文件**（开发期可接受）。`fs:allow-write-text-file` 与 `fs:allow-mkdir` 为 dev trace 落盘用（BEV-315：NDJSON 日志在 `$APPDATA/dev-logs/chat-trace/`；注意 `writeTextFile` 对应 `write_text_file` 命令，须用 `allow-write-text-file` 而非 `allow-write-file`），scope 仍限 `$APPDATA/**` 不扩。
 - **http 白名单已删明文 `http://*`**；`https://*` 保留——网页文章/播客导入是「用户粘贴任意 URL」的产品功能，走 plugin-http，删通配即砍功能。缓解链条：CSP 限制 WebView 侧脚本 + fs 收紧限制可读文件，切断「XSS→读任意文件→外传」链。
 
 ## ⚠️ 已知安全隐患（改此区域前必读，另见 P0 清单）

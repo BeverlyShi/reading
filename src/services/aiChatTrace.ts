@@ -20,6 +20,7 @@ import type { BookContext } from './aiChatService';
 import type { HistorySanitizeStats } from './aiChatHistory';
 import type { ChatResult, LlmMessage, LlmUsage } from './llm/types';
 import type { SemanticSearchHit } from './semanticSearchService';
+import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit } from './aiChatTraceSink';
 
 declare global {
   interface Window {
@@ -69,6 +70,8 @@ export function traceTurnStart(userMsg: string, multiBook: boolean): void {
   if (!enabled()) return;
   console.log(`\n════════ 对话 Agent Trace · ${multiBook ? '多书主题' : '单书'}镜头 ════════`);
   console.log(`[提问] ${preview(userMsg, 200)}`);
+  // fire-and-forget sink（不阻塞主循环）
+  void sinkTurnStart(userMsg);
 }
 
 /** 历史清洗（历史污染第 0 步）：本次送模型的历史里剥了多少引用标记、截了几条长回答。 */
@@ -128,6 +131,8 @@ export function traceRoute(
   else why = '单书 / 无 scope → 锚点书';
   console.log(`[路由] ${route.crossBook ? '跨书检索' : '单书检索'} → target=${route.targetBookId}《${titleOf(ctx, route.targetBookId)}》`);
   console.log(`[路由]   因为：${why}｜判据 multiBook=${multiBook} · focusBookId=${scope?.focusBookId ?? 'null'} · book参数=${bookArg ?? '无'}`);
+  // fire-and-forget sink（不阻塞主循环）
+  void sinkRoute(route.crossBook, route.targetBookId);
 }
 
 /** 一次检索的 query / 命中数 / 每段相似度分数 + chunk + 来源书。零命中显式警示。 */
@@ -136,12 +141,16 @@ export function traceRetrieval(query: string, hits: SemanticSearchHit[], crossBo
   console.log(`[检索] query「${preview(query, 120)}」· ${crossBook ? '跨书' : '单书'} · 命中 ${hits.length} 段`);
   if (hits.length === 0) {
     console.log('[检索]   ⚠ 零命中——没检索到 / 书未建向量索引 / 无 siliconflow key（此时 agent 只能空答）');
+    // fire-and-forget sink（即使零命中也记录）
+    void sinkRetrieval(query, hits, crossBook);
     return;
   }
   const textLen = isFull() ? 200 : 50;
   hits.forEach((h, i) => {
     console.log(`[检索]   #${i + 1} score=${h.score.toFixed(4)} · chunk=${h.chunk.id} · book=${h.chunk.bookId} · ${preview(h.chunk.text, textLen)}`);
   });
+  // fire-and-forget sink（不阻塞主循环）
+  void sinkRetrieval(query, hits, crossBook);
 }
 
 /** 工具返回给模型的内容（前 200 字）。 */
@@ -160,12 +169,16 @@ export function traceRoundSep(n: number): void {
 export function traceExit(reason: string): void {
   if (!enabled()) return;
   console.log(`[退出] ${reason}`);
+  // fire-and-forget sink（不阻塞主循环）
+  void sinkExit(reason);
 }
 
 /** 最终输出（前 120 字 / full 完整）。 */
 export function traceFinalOutput(content: string): void {
   if (!enabled()) return;
   console.log(`[最终输出] ${isFull() ? content : preview(content, 120)}`);
+  // fire-and-forget sink（不阻塞主循环）
+  void sinkFinal(content);
 }
 
 /** token 用量（provider 返回的 usage；流式需 stream_options.include_usage 支持，缺省不打）。 */
