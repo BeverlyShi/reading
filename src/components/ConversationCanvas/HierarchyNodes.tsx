@@ -48,6 +48,8 @@ export interface ClusterTitleNodeData {
   selected?: boolean;
   /** BEV-277/T7：该簇正在落位判定 → 卡片显示「识别中」loading（取代节点数角标）。 */
   isPlacing?: boolean;
+  /** BEV-305：折叠簇的隐藏后代数（用于「+N」徽章）。若为 0 则不显示。 */
+  hiddenDescendants?: number;
   [key: string]: unknown;
 }
 export type ClusterTitleRFNode = Node<ClusterTitleNodeData, 'clusterTitleNode'>;
@@ -76,7 +78,8 @@ function ClusterTitleNodeInner({ data }: NodeProps<ClusterTitleRFNode>) {
           className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold"
           style={{ background: `color-mix(in srgb, ${data.color} 12%, transparent)`, color: data.color }}
         >
-          {data.nodeCount} 节点
+          {/* BEV-305：显示隐藏后代数（若有），否则显示节点数 */}
+          {data.hiddenDescendants && data.hiddenDescendants > 0 ? `+${data.hiddenDescendants}` : `${data.nodeCount} 节点`}
         </span>
       )}
       <TreeHandles />

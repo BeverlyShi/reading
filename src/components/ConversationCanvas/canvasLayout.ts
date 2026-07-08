@@ -33,6 +33,7 @@ const CARD_W_CONCEPT = 248;
 const CARD_W_POINT = 248;
 const CARD_HEAD = 38;      // 结论标题行（单行）高度：py-2 + 一行 13px + 分隔线
 const CARD_HEAD_LINE = 20; // BEV-297 修：结论标题每多换一行的增高（13px semibold leading-snug，略高留缝）
+export const CARD_HEAD_PILL = 40; // BEV-305：簇行单行 pill 定高（h-10 含边框；卡头/子簇胶囊/槽位估算三处同口径）
 const CARD_LINE = 18;      // 摘要每行高度
 const CARD_PAD = 16;       // 卡片上下留白
 const CARD_CHAR_PX = 13;   // 中文字宽估值
@@ -84,15 +85,6 @@ export const CANVAS_NODE_W_EXPANDED = 272;
 /** 'card' 母簇卡宽（方案A：较 248 明显加宽，折叠/展开同宽避免展开跳宽）。与 CanvasNode `w-[340px]` 对齐。 */
 export const CARD_NODE_W = 340;
 
-/** card 卡头「话题标题」换行封顶（与 CanvasNode 静止态 line-clamp-3 对齐）。 */
-const CARD_TITLE_MAX_LINES = 3;
-
-/** 估卡头文字在给定卡宽下的换行数（扣左右内边距/圆点/箭头 ≈ 44px），封 maxLines 行。 */
-function estimateHeadLines(text: string, width: number, maxLines: number): number {
-  const chars = Math.max(1, Math.floor((width - 44) / CARD_CHAR_PX));
-  return Math.min(maxLines, Math.max(1, Math.ceil(text.length / chars)));
-}
-
 /** 展开态积木逐块保守估高（宁高留隙，不偏低致重叠；纯估算不测量）。 */
 function sectionsHeight(sections: NodeDetail['sections']): number {
   let extra = 0;
@@ -123,14 +115,13 @@ export function estimateCanvasNodeSize(node: { detail: NodeDetail | null; label?
     if (!expanded || !node.detail || node.detail.sections.length === 0) return base;
     return { w: CANVAS_NODE_W_EXPANDED, h: base.h + sectionsHeight(node.detail.sections) + 24 /* 加块入口/卡底留白 */ };
   }
-  // 'card' 卡头折叠态：只剩标题栏（无摘要）。CARD_HEAD 含单行标题栏，多行按 CARD_HEAD_LINE 累加。
+  // 'card' 卡头折叠态：单行 pill 定高 CARD_HEAD_PILL（无摘要）。
   if (!expanded || !node.detail) {
-    const lines = estimateHeadLines(title, CARD_NODE_W, CARD_TITLE_MAX_LINES);
-    return { w: CARD_NODE_W, h: CARD_HEAD + (lines - 1) * CARD_HEAD_LINE };
+    return { w: CARD_NODE_W, h: CARD_HEAD_PILL };
   }
-  // 'card' 卡头展开态：标题栏 + 摘要（展开才显示，不截断）+ 积木。
+  // 'card' 卡头展开态：pill 高 + 摘要（展开才显示，不截断）+ 积木。
   const w = CARD_NODE_W;
-  let h = CARD_HEAD + (estimateHeadLines(title, w, CARD_TITLE_MAX_LINES) - 1) * CARD_HEAD_LINE;
+  let h = CARD_HEAD_PILL;
   const summary = node.detail.summary ?? '';
   if (summary) {
     const cpl = Math.max(1, Math.floor((w - 26) / CARD_CHAR_PX));

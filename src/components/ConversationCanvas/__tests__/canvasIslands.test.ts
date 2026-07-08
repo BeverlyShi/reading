@@ -1,7 +1,7 @@
 /**
  * canvasIslands.test.ts — 群岛布局 buildIslandLayout 回归（BEV-273 · P2）
  *
- * 验收：岛之间不重叠、岛内层级正确（深度沿 +x、簇→子簇树枝）、pin/手动定位的岛固定不动、
+ * 验收：岛之间不重叠、岛内层级正确（BEV-305 竖排树形：深度缩进、簇→子簇树枝）、pin/手动定位的岛固定不动、
  * 簇坐标落在各自岛轮廓内、空岛不塌陷。纯函数、零 UI。
  */
 
@@ -11,7 +11,8 @@ import {
   ISLAND_PAD, ISLAND_HEADER,
   type IslandInput,
 } from '../canvasIslands';
-import { cluNodeId, TREE_GAP, type CollapseState } from '../canvasTree';
+import { cluNodeId, type CollapseState } from '../canvasTree';
+import { DEPTH_INDENT } from '../canvasSpine';
 import type { CanvasCluster } from '../../../services/canvasService';
 
 let seq = 0;
@@ -42,7 +43,7 @@ function withinIsland(node: { x: number; y: number; w: number; h: number }, box:
 }
 
 describe('buildIslandLayout · 岛内布局', () => {
-  it('簇→子簇：深度沿 +x，产出树枝，坐标落在岛内', () => {
+  it('簇→子簇：树形竖排缩进，产出树枝，坐标落在岛内', () => {
     const clusters = [clu('root'), clu('child', { parentClusterId: 'root' })];
     const { pos, links, islands } = buildIslandLayout(
       [{ id: 'i1', title: '阅读方法' }],
@@ -54,7 +55,8 @@ describe('buildIslandLayout · 岛内布局', () => {
     const child = pos.get(cluNodeId('child'))!;
     expect(root).toBeDefined();
     expect(child).toBeDefined();
-    expect(child.x).toBe(root.x + BOX.w + TREE_GAP.col); // 子簇在父右侧一列
+    expect(child.x).toBe(root.x + DEPTH_INDENT); // 子簇缩进一级
+    expect(child.y).toBeGreaterThan(root.y); // 子簇在父下方（竖排）
     expect(links).toContainEqual([cluNodeId('root'), cluNodeId('child')]);
     // 都在岛轮廓内
     expect(withinIsland(root, islands[0])).toBe(true);

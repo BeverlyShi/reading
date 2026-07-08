@@ -17,6 +17,7 @@ import { redirectEdgesToPrimary } from '../canvasMergeView';
 import { estimateCollapsedSize, facingSide, staggerPosition, type ClusterBox } from '../canvasLayout';
 import { cluNodeId, isCardStack } from '../canvasTree';
 import { reanchor } from '../constants';
+import { buildSpineEdges, applyLineageHighlightToEdge } from '../canvasSpineAssembly';
 import type { buildIslandLayout } from '../canvasIslands';
 import type { CanvasNode } from '@/services/canvasService';
 
@@ -34,11 +35,12 @@ export function useCanvasEdges(opts: {
   islandMode: boolean;
   islandLayout: IslandLayout;
   pendingEdge: { source: string; target: string } | null;
+  lineageIds?: Set<string> | null; // BEV-305：血缘高亮
 }) {
   const {
     foldedNodes, clusterBoxes, nodeById, primaryByMember,
     isTreeScope, inFocus, focusLayout, focusClusterId,
-    islandMode, islandLayout, pendingEdge,
+    islandMode, islandLayout, pendingEdge, lineageIds,
   } = opts;
   const edges = useCanvasStore(s => s.edges);
   const clusters = useCanvasStore(s => s.clusters);
@@ -197,29 +199,35 @@ export function useCanvasEdges(opts: {
         zIndex: 1,
       });
     }
-    // BEV-274 群岛：簇→子簇归属枝（去主题放射边）。
-    // BEV-295 轴向语义（横轴=深入）：父→子固定右出左进（布局本就子在父右）；
-    // 兜底仅允许翻到下方（父卡展开很高、子胶囊落在下侧时），绝不翻到左侧——避免上下游歧义。
+    // BEV-274/305 群岛：簇→子簇归属枝（去主题放射边）。
+    // BEV-305 树形岛用 spine 边替代旧的树枝边（target 改为子站点，不再需要 cardHeadByCluKey 重定向）
     if (islandMode && islandLayout && !inFocus) {
-      for (const [from, to] of islandLayout.links) {
-        const fb = islandLayout.pos.get(from), tb = islandLayout.pos.get(to);
-        // BEV-297：端点是 'card' 簇 → 重定向到卡头节点 + 换 CanvasNode 把手 id
-        const fHead = cardHeadByCluKey.get(from), tHead = cardHeadByCluKey.get(to);
-        let sourceHandle = fHead ? 'right' : 's-right';
-        let targetHandle = tHead ? 'left' : 't-left';
-        if (fb && tb && tb.y > fb.y + fb.h) {
-          // 子簇整体落在父卡下方 → 翻到下边出线（不翻左）
-          sourceHandle = fHead ? 'bottom' : 's-bottom';
-          targetHandle = tHead ? 'top' : 't-top';
+      if (islandLayout.stations) {
+        // 树形岛：用 buildSpineEdges 生成，并应用血缘高亮
+        const spineEdges = buildSpineEdges(islandLayout, clusters);
+        list.push(...spineEdges.map(edge => applyLineageHighlightToEdge(edge, lineageIds)));
+      } else {
+        // 平铺岛：旧逻辑（BEV-295 轴向语义）
+        for (const [from, to] of islandLayout.links) {
+          const fb = islandLayout.pos.get(from), tb = islandLayout.pos.get(to);
+          // BEV-297：端点是 'card' 簇 → 重定向到卡头节点 + 换 CanvasNode 把手 id
+          const fHead = cardHeadByCluKey.get(from), tHead = cardHeadByCluKey.get(to);
+          let sourceHandle = fHead ? 'right' : 's-right';
+          let targetHandle = tHead ? 'left' : 't-left';
+          if (fb && tb && tb.y > fb.y + fb.h) {
+            // 子簇整体落在父卡下方 → 翻到下边出线（不翻左）
+            sourceHandle = fHead ? 'bottom' : 's-bottom';
+            targetHandle = tHead ? 'top' : 't-top';
+          }
+          list.push({
+            id: 'island-tree:' + from + '>' + to,
+            source: fHead ?? from, target: tHead ?? to,
+            sourceHandle, targetHandle,
+            selectable: false, focusable: false, deletable: false,
+            style: { stroke: 'var(--canvas-edge)', strokeWidth: 1.6, opacity: 0.6 },
+            zIndex: 0,
+          });
         }
-        list.push({
-          id: 'island-tree:' + from + '>' + to,
-          source: fHead ?? from, target: tHead ?? to,
-          sourceHandle, targetHandle,
-          selectable: false, focusable: false, deletable: false,
-          style: { stroke: 'var(--canvas-edge)', strokeWidth: 1.6, opacity: 0.6 },
-          zIndex: 0,
-        });
       }
     }
     // BEV-260 聚焦：F 大框 → 其直接子簇 pill 的归属枝
@@ -236,7 +244,7 @@ export function useCanvasEdges(opts: {
       }
     }
     return list;
-  }, [edges, pendingEdge, primaryByMember, resolveHandles, isTreeScope, inFocus, focusLayout, focusClusterId, nodeById, islandMode, islandLayout, cardHeadByCluKey, cardMemberIds]);
+  }, [edges, pendingEdge, primaryByMember, resolveHandles, isTreeScope, inFocus, focusLayout, focusClusterId, nodeById, islandMode, islandLayout, cardHeadByCluKey, cardMemberIds, clusters, lineageIds]);
 
   // ── 拖拽落库翻边 ──
   // BEV-213 翻边：取节点/簇的绝对中心（含簇内子节点），把背向对方的连线锚点翻到朝向边。

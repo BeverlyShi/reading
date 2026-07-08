@@ -37,6 +37,7 @@ import { Button } from '@/components/ui/button';
 import { Plus, Sparkles } from 'lucide-react';
 import { SubtopicDetailPanel, collapseAllExceptPath } from './SubtopicDetailPanel';
 import { buildClusterForest } from './canvasTree';
+import { collectLineage } from './canvasSpineAssembly';
 import { type CanvasCardSelection } from './CanvasInfoCard';
 import {
   computeClusterBox, computeAutoPlacement, type ClusterBox,
@@ -108,6 +109,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // 新簇加入后的短暂高亮（S3b）
   const [highlightClusterId, setHighlightClusterId] = useState<string | null>(null);
+  // BEV-305：树形岛血缘高亮（悬停簇站点/卡片高亮整条祖先链）
+  const [lineageIds, setLineageIds] = useState<Set<string> | null>(null);
   // BEV-174：用户点击查看后隐藏新簇的「新」标 + 虚线框。与撤销令牌（recentClusterId）解耦——
   // 点击 = 已看到，不等于接受；「撤销此次」仍只在编辑新簇 / 再提炼 / 切书时才失效。
   const [dismissedNewId, setDismissedNewId] = useState<string | null>(null);
@@ -252,6 +255,19 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     setSelectedFreeIds(new Set(boxSelectionRef.current));
   }, []);
 
+  // BEV-305：树形岛血缘高亮（悬停站点/卡片时亮整条祖先链）
+  const handleNodeMouseEnter: NodeMouseHandler = useCallback((_, node) => {
+    const clusterId = node.data?.clusterId as string | undefined;
+    if (clusterId) {
+      const lineage = collectLineage(clusterId, clusterById);
+      setLineageIds(lineage);
+    }
+  }, [clusterById]);
+
+  const handleNodeMouseLeave: NodeMouseHandler = useCallback(() => {
+    setLineageIds(null);
+  }, []);
+
   // BEV-160 框选加入：RF 原生多选（节点 + 簇）→ 派生 picks。簇内子节点也可被框中，
   // 由 includeNodes 负责簇完整性展开，这里只如实收集。
   const handleCurateSelectionChange: OnSelectionChangeFunc = useCallback(({ nodes: sel }) => {
@@ -373,7 +389,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   });
   // BEV-274 群岛模式布局（clustersByIsland/装箱/pin/落位/整理）见 useIslandLayout
   const {
-    islandLayout, topCountByIsland, islandById,
+    islandLayout, topCountByIsland, cardCountByIsland, islandById,
     handleSaveIslandTitle, handleTogglePin, handleRegroup, regrouping,
   } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode });
 
@@ -402,9 +418,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // 数据 → React Flow 节点（群岛概览 / 钻入聚焦 / 游离节点；父子顺序契约在组装处集中保证）见 useCanvasNodes
   const rfNodes = useCanvasNodes({
     foldedNodes, metaByPrimary, clusterBoxes, clusterById,
-    islandLayout, topCountByIsland, islandById,
+    islandLayout, topCountByIsland, cardCountByIsland, islandById,
     focusLayout, focusClusterId, inFocus, islandMode, curateMode, scope, onReadSource,
-    selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId,
+    selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
     sourceColor, dimOpacity,
     handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
@@ -417,7 +433,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const { rfEdges, flipEdgeAnchors } = useCanvasEdges({
     foldedNodes, clusterBoxes, nodeById, primaryByMember,
     isTreeScope, inFocus, focusLayout, focusClusterId,
-    islandMode, islandLayout, pendingEdge,
+    islandMode, islandLayout, pendingEdge, lineageIds,
   });
 
   // 镜头自适应 + 拖拽落库（onNodeDragStop + 首帧 fitView + 可读聚焦 + 面板改宽补偿）见 useCanvasViewport
@@ -514,6 +530,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         nodeTypes={NODE_TYPES}
         onNodeDragStop={curateMode ? undefined : onNodeDragStop}
         onNodeClick={curateMode ? undefined : handleNodeClick}
+        onNodeMouseEnter={curateMode ? undefined : handleNodeMouseEnter}
+        onNodeMouseLeave={curateMode ? undefined : handleNodeMouseLeave}
         onEdgeClick={curateMode ? undefined : handleEdgeClick}
         onPaneClick={curateMode ? undefined : handlePaneClick}
         onPaneContextMenu={curateMode ? undefined : handlePaneContextMenu}

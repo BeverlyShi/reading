@@ -164,6 +164,8 @@ export interface CanvasCluster {
   userEdited?: boolean;
   /** BEV-295：岛内显式排序（parallel 插目标簇下方）；null = 回退 createdAt 旧序。 */
   sortKey?: number | null;
+  /** BEV-305：树折叠态（岛内多级簇）；true=折叠、false=展开；仅顶层簇有子簇时有意义。 */
+  collapsed?: boolean;
   createdAt: number;
 }
 
@@ -265,6 +267,7 @@ interface ClusterRow {
   user_edited: number | null;
   sort_key: number | null;
   loop_note: string | null;
+  collapsed: number | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 interface NodeRow {
@@ -306,6 +309,7 @@ const toCluster = (r: ClusterRow): CanvasCluster => ({
   loopNote: r.loop_note ?? null,
   userEdited: !!r.user_edited,
   sortKey: r.sort_key ?? null,
+  collapsed: !!r.collapsed,
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 const toIsland = (r: IslandRow): CanvasIsland => ({
@@ -1069,6 +1073,17 @@ export async function updateClusterExpanded(clusterId: string, expanded: boolean
     db,
     `UPDATE canvas_clusters SET card_expanded = ? WHERE id = ?`,
     [expanded ? 1 : 0, clusterId],
+  );
+}
+
+/** 树折叠态落库（岛内多级簇干支脉络）：true=折叠 / false=展开。 */
+export async function updateClusterCollapsed(clusterId: string, collapsed: boolean): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_clusters SET collapsed = ? WHERE id = ?`,
+    [collapsed ? 1 : 0, clusterId],
   );
 }
 

@@ -15,7 +15,7 @@
 
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Handle, Position } from '@xyflow/react';
-import { ChevronDown, BookOpen, MessageCirclePlus, Pencil, Plus, X, CornerDownRight } from 'lucide-react';
+import { ChevronDown, BookOpen, MessageCirclePlus, Pencil, Plus, X } from 'lucide-react';
 import type { CanvasArchetype, NodeOrigin, NodeSubCard, SubCardItem } from '@/services/canvasService';
 
 // BEV-295：结论卡也承载「归属树枝」edge（子簇右挂连线），补四向隐形把手（与 HierarchyNodes 同契约）
@@ -84,6 +84,10 @@ export interface ConclusionCardData {
   parentTitle?: string | null;
   /** 胶囊态（子簇折叠形态）：只显示主题，点击就地展开为完整卡片（cardExpanded → 渲成卡片堆，邻居不动）。 */
   capsule?: boolean;
+  /** BEV-305：被折叠隐藏的后代簇数（用于「+N」徽章）。 */
+  hiddenDescendants?: number;
+  /** BEV-305：是否在血缘高亮链上（悬停祖先时亮）。 */
+  isLineage?: boolean;
   /** 点头部箭头切换折叠/展开（落库 + 触发岛重排）。 */
   onToggleExpand: (clusterId: string) => void;
   /** BEV-294 / PR1：展开态卡底「看原文」——卡级出处（回到生成这张卡的书中位置 / AI 回复）。 */
@@ -932,14 +936,15 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
   const editable = (data.archetype === 'points' || data.archetype === 'chain')
     && !!data.onEditSaveText && !!data.onEditSaveSubCard && !!data.onAddSection && !!data.onDeleteSection;
 
-  // BEV-295：子簇胶囊态——两行结构：↳ 归属父簇小字行 + 主题行，点击展开为完整挂卡（一次只展一层）
+  // BEV-305：子簇胶囊态（树折叠形态）→ 单行 pill：标题 12px/500、定高 40px、「+N」徽章 margin-left auto
+  // 点击=打开详情页：onToggleExpand 在 useCanvasNodes 已接 handleOpenDetail（prop 名沿用旧名，行为已核实）
   if (data.capsule) {
     return (
       <div
         className={
-          // 外层容器保持原有交互语言（rounded-xl 14px、border、bg、hover:shadow-md、选中态 ring），改为纵向堆叠居中
-          'flex h-full w-full flex-col justify-center gap-0.5 overflow-hidden cursor-pointer rounded-xl border bg-[var(--canvas-node)] px-3.5 shadow-sm transition-shadow hover:shadow-md ' +
-          (data.isSelected ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
+          // pill 样式：白底、淡边、圆角、单行 flex items-center、定高 40px
+          'flex items-center gap-2 h-10 w-full overflow-hidden cursor-pointer rounded-xl border bg-[var(--canvas-node)] px-3 shadow-sm transition-shadow hover:shadow-md ' +
+          (data.isSelected || data.isLineage ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
           (data.isPlacing ? ' opacity-60' : '')
         }
         role="button"
@@ -947,18 +952,14 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
         onClick={e => { e.stopPropagation(); data.onToggleExpand(data.clusterId); }}
       >
         <TreeHandles />
-        {/* 归属行：仅当子簇且有父簇名时显示 */}
-        {data.isChild && data.parentTitle && (
-          <span className="flex items-center gap-1 truncate text-[10px] text-[var(--canvas-sum)]" title={`归属:${data.parentTitle}`}>
-            <CornerDownRight className="h-3 w-3 flex-none" />
-            <span className="truncate">{data.parentTitle}</span>
-          </span>
+        {/* 单行 pill：标题 + 「+N」徽章（margin-left auto 右对齐）。删掉归属行与右向箭头。 */}
+        <span className="flex-1 truncate text-xs font-medium text-[var(--canvas-body)]">{data.title || '未命名'}</span>
+        {(data.hiddenDescendants ?? 0) > 0 && (
+          <span
+            className="ml-auto flex-none rounded-full px-2 py-0.5 text-[10px] font-semibold text-[var(--canvas-accent)]"
+            style={{ background: 'color-mix(in srgb, var(--canvas-accent) 12%, transparent)' }}
+          >+{data.hiddenDescendants}</span>
         )}
-        {/* 主题行：标题 + 右向箭头 */}
-        <span className="flex items-center gap-1.5">
-          <span className="flex-1 truncate text-[13px] font-semibold text-[var(--canvas-body)]">{data.title || '未命名'}</span>
-          <ChevronDown className="h-3.5 w-3.5 flex-none -rotate-90 text-[var(--canvas-sum)]" />
-        </span>
       </div>
     );
   }

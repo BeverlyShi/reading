@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { buildIslandLayout, type IslandInput } from '../canvasIslands';
-import { estimateCanvasNodeSize, CARD_NODE_W } from '../canvasLayout';
+import { estimateCanvasNodeSize, CARD_NODE_W, CARD_HEAD_PILL } from '../canvasLayout';
 import { estimateCardSize } from '../ConclusionCardNode';
 import { isCardStack, TREE_SIZE, type CollapseState } from '../canvasTree';
 import { UNASSIGNED_ISLAND } from '../constants';
@@ -78,11 +78,17 @@ export function useIslandLayout(opts: {
     return arr;
   }, [islands, clustersByIsland.hasUnassigned, clustersByIsland.map, pendingPlacementIds]);
 
-  // BEV-285 阶段2：卡簇按 archetype + 要点数估算尺寸喂给布局，避免与邻居重叠；旧图簇仍用 pill 固定尺寸。
+  // BEV-285 阶段2：卡簇按 archetype + 要点数估算尺寸喂给布局，避免与邻居重叠。
+  // BEV-305：树形干支脉络岛中的簇改为单行 pill 定高（40px）。
   const cardSizeOf = useCallback((cid: string) => {
     const c = clusterById.get(cid);
+    // BEV-305：子簇（恒渲 40px 单行胶囊）必须最先判——'card'/遗留 archetype 子簇否则落进下方
+    // archetype 估高分支拿到旧完整卡尺寸（真机症状：叶簇小圆点比胶囊中心低 13px、槽位虚高）。
+    // 名义宽度给满 CARD_NODE_W，按深度收窄在 layoutSpineTree 做（子簇右缘与母簇对齐）。
+    if (c?.parentClusterId != null) {
+      return { w: CARD_NODE_W, h: CARD_HEAD_PILL };
+    }
     // BEV-297：统一卡片簇（哨兵 'card'）——成员 CanvasNode 竖排，槽位 = Σ 各节点估算高 + 间距。
-    // 子簇折叠态渲 BEV-295 胶囊（isCardStack=false）→ 落到下方分支按折叠卡尺寸占位（与遗留子簇胶囊一致）
     if (c && isCardStack(c)) {
       const nodesOf = foldedNodes
         .filter(n => n.clusterId === cid)
@@ -92,7 +98,7 @@ export function useIslandLayout(opts: {
       // 卡头（nodesOf[0]，orderIndex 最小）按话题标题估高；非卡头维持旧估高（结论+摘要+积木）。
       // 进出进回归：卡恒折叠估高（渲染层同口径），存量 cardExpanded=true 不再撑大槽位。
       for (const n of nodesOf) h += estimateCanvasNodeSize(n, false, n === nodesOf[0] ? (c.title ?? '') : undefined).h + GAP;
-      return { w: CARD_NODE_W, h: Math.max(h - GAP, 96) };
+      return { w: CARD_NODE_W, h: Math.max(h - GAP, CARD_HEAD_PILL) };
     }
     if (c?.archetype) {
       const nodesOf = foldedNodes.filter(n => n.clusterId === cid);
@@ -112,15 +118,14 @@ export function useIslandLayout(opts: {
   }, [clusterById, foldedNodes]);
 
   // BEV-295：群岛模式的折叠状态——子簇（胶囊）不展开其后代子树，逐层下钻（详情页内导航）。
-  // 进出进回归：子簇恒胶囊 → 全部子簇进 collapsedClusters（与 isCardStack 判定同口径）。
-  // 顶层簇不进 collapsedClusters（折叠只影响卡体，不隐藏子簇胶囊）。
+  // BEV-305：树形干支脉络后，折叠的唯一事实源是 cluster.collapsed（v46 列，站点点击切换）。
+  // 旧「子簇恒胶囊 → 全部子簇进 collapsedClusters」的强制集合已退役——保留它会把
+  // 「点子簇站点展开孙簇」永远压回折叠（spine 布局按 collapsed || 集合判定），≥3 层嵌套失效。
   const islandCollapse = useMemo<CollapseState>(() => ({
     topicCollapsed: false,
     collapsedSources: new Set(),
-    collapsedClusters: new Set(
-      clusters.filter(c => c.parentClusterId != null).map(c => c.id),
-    ),
-  }), [clusters]);
+    collapsedClusters: new Set(),
+  }), []);
   const islandLayout = useMemo(
     () => (islandMode && !inFocus
       ? buildIslandLayout(islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf)
@@ -133,6 +138,23 @@ export function useIslandLayout(opts: {
     for (const [iid, cs] of clustersByIsland.map) m.set(iid, cs.filter(c => c.parentClusterId == null).length);
     return m;
   }, [clustersByIsland.map]);
+
+  // BEV-305：岛 → 成员卡总数（岛头「N 簇 · N 卡」）。按 clustersByIsland 的岛归属统计
+  // 全部簇（含子簇、含折叠中的簇——统计的是内容量，不随折叠态变），单趟预聚合防 O(岛×簇×节点)。
+  const cardCountByIsland = useMemo(() => {
+    const perCluster = new Map<string, number>();
+    for (const n of foldedNodes) {
+      if (n.clusterId == null) continue;
+      perCluster.set(n.clusterId, (perCluster.get(n.clusterId) ?? 0) + 1);
+    }
+    const m = new Map<string, number>();
+    for (const [iid, cs] of clustersByIsland.map) {
+      let total = 0;
+      for (const c of cs) total += perCluster.get(c.id) ?? 0;
+      m.set(iid, total);
+    }
+    return m;
+  }, [clustersByIsland.map, foldedNodes]);
 
   const islandById = useMemo(() => new Map(islands.map(i => [i.id, i])), [islands]);
 
@@ -208,7 +230,7 @@ export function useIslandLayout(opts: {
   }, [islandMode, islandLayout, regrouping, islandById, updateIslandPosition]);
 
   return {
-    islandLayout, topCountByIsland, islandById,
+    islandLayout, topCountByIsland, cardCountByIsland, islandById,
     handleSaveIslandTitle, handleTogglePin, handleRegroup, regrouping,
   };
 }

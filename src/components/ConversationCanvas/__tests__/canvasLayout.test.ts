@@ -52,25 +52,26 @@ describe('estimateCollapsedSize', () => {
 });
 
 // ── estimateCanvasNodeSize（'card' 卡头话题标题口径，BEV-297+）─────────────────
-// 常量：CARD_HEAD=38、CARD_HEAD_LINE=20；母簇卡宽 340（方案A加宽），卡头字宽 floor((340-44)/13)=22 字/行。
+// BEV-305 返工：卡头折叠态单行定高 40px（CARD_HEAD_PILL），无论标题长短。
+// 常量：CARD_HEAD_PILL=40；母簇卡宽 340（方案A加宽）。
 describe('estimateCanvasNodeSize（card 卡头 vs 旧口径）', () => {
-  it('卡头折叠态：短话题单行 → 只算标题栏（38），无摘要，宽 340', () => {
+  it('卡头折叠态：短话题单行 → 只算标题栏（40），无摘要，宽 340', () => {
     const n = makeNode(detail('point', '', [])); // detail 无摘要
-    expect(estimateCanvasNodeSize(n, false, '忙碌大脑综合征')).toEqual({ w: 340, h: 38 });
+    expect(estimateCanvasNodeSize(n, false, '忙碌大脑综合征')).toEqual({ w: 340, h: 40 });
   });
 
   it('卡头折叠态高度与摘要无关：长摘要也不增高（对比旧口径会到 108）', () => {
     const n = makeNode(detail('point', '字'.repeat(200)));
-    // 传 title → 卡头口径：摘要不上卡，仍是单行标题高 38
-    expect(estimateCanvasNodeSize(n, false, '短话题').h).toBe(38);
+    // 传 title → 卡头口径：摘要不上卡，单行定高 40
+    expect(estimateCanvasNodeSize(n, false, '短话题').h).toBe(40);
     // 不传 title → 旧口径：摘要封 3 行 → 108（远高于卡头口径）
     expect(estimateCanvasNodeSize(n, false).h).toBe(108);
   });
 
-  it('卡头话题多行随字数增高，且封顶 3 行', () => {
+  it('卡头折叠态恒为单行定高 40（不按标题字数多行）', () => {
     const n = makeNode(detail('point', ''));
-    expect(estimateCanvasNodeSize(n, false, '一'.repeat(30)).h).toBe(58);  // 2 行（>22 字/行）：38 + 20
-    expect(estimateCanvasNodeSize(n, false, '一'.repeat(100)).h).toBe(78); // 封顶 3 行：38 + 40
+    expect(estimateCanvasNodeSize(n, false, '一'.repeat(30)).h).toBe(40);  // 定高，不管字数
+    expect(estimateCanvasNodeSize(n, false, '一'.repeat(100)).h).toBe(40); // 定高，不管字数
   });
 
   it('卡头展开态：加回摘要 + 积木，高于折叠', () => {

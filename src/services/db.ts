@@ -1201,6 +1201,40 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
        WHERE instr(title, char(10)) > 0 OR length(title) > 120;
     `,
   },
+  {
+    // v46: 树折叠态（BEV-305）：canvas_clusters 加 collapsed 列，支撑岛内簇树形干支脉络的展开/折叠。
+    //  collapsed=1 时子树隐藏；持久化到库。
+    //  回填策略：对每个岛统计簇总数（含全部后代），总数 >4 的岛把「有子簇的顶层簇」置 collapsed=1。
+    version: 46,
+    sql: `
+      ALTER TABLE canvas_clusters ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0;
+
+      -- 按「岛」（island_id，仅顶层簇持有；后代归属其顶层祖先的岛）统计簇总数（含后代）；
+      -- 岛内总数 >4 → 该岛「有子簇的顶层簇」置 collapsed=1（拍板：>4 簇的岛默认收纳到一级）。
+      -- 注意不能按 book_id/project_id 分组——那是整个画布镜头，一个画布可有多个岛。
+      WITH RECURSIVE cluster_descendants AS (
+        SELECT id, island_id FROM canvas_clusters
+        WHERE parent_cluster_id IS NULL AND is_deleted = 0 AND island_id IS NOT NULL
+        UNION ALL
+        SELECT c.id, cd.island_id
+        FROM canvas_clusters c
+        INNER JOIN cluster_descendants cd ON c.parent_cluster_id = cd.id
+        WHERE c.is_deleted = 0
+      ),
+      big_islands AS (
+        SELECT island_id FROM cluster_descendants GROUP BY island_id HAVING COUNT(*) > 4
+      )
+      UPDATE canvas_clusters
+      SET collapsed = 1
+      WHERE parent_cluster_id IS NULL
+        AND is_deleted = 0
+        AND island_id IN (SELECT island_id FROM big_islands)
+        AND EXISTS(
+          SELECT 1 FROM canvas_clusters c2
+          WHERE c2.parent_cluster_id = canvas_clusters.id AND c2.is_deleted = 0
+        );
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

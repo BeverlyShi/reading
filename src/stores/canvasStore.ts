@@ -93,6 +93,8 @@ interface CanvasStore {
   insertCardSection: (node: CanvasNode, reorder: Array<{ id: string; orderIndex: number }>) => Promise<void>;
   /** 结论卡折叠态（岛模式原地展开/收起）：落库 + 同步内存，尺寸变化触发布局重排 */
   setClusterExpanded: (clusterId: string, expanded: boolean) => Promise<void>;
+  /** 树折叠态（岛内多级簇干支脉络）：折叠 → 子树隐藏；落库 + 同步内存 */
+  setClusterCollapsed: (clusterId: string, collapsed: boolean) => Promise<void>;
   /** 重新分组成岛（BEV-272/274）：跑 LLM/兜底分组并落库，再重读对齐 islands + 簇 island_id */
   regroupIslands: () => Promise<void>;
   /** 撤销整理（PR2）：按整理前快照回滚——删整理新建的岛、原样重建被删的旧岛（id/名/位置/锁不变）、
@@ -281,6 +283,14 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     await svc.updateClusterExpanded(clusterId, expanded);
     set(state => ({
       clusters: state.clusters.map(c => c.id === clusterId ? { ...c, cardExpanded: expanded } : c),
+    }));
+  },
+
+  // 树折叠态：先落库再乐观更新。collapsed=true 时子簇全隐藏 → 岛布局重排。
+  setClusterCollapsed: async (clusterId, collapsed) => {
+    await svc.updateClusterCollapsed(clusterId, collapsed);
+    set(state => ({
+      clusters: state.clusters.map(c => c.id === clusterId ? { ...c, collapsed } : c),
     }));
   },
 

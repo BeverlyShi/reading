@@ -14,14 +14,15 @@
 
 import {
   buildClusterForest, layoutBranchAbstract,
-  TREE_GAP, type AbstractBlock, type CollapseState, type PlacedBox,
+  TREE_GAP, cluNodeId, type AbstractBlock, type CollapseState, type PlacedBox,
 } from './canvasTree';
+import { layoutSpineTree } from './canvasSpine';
 import { CARD_NODE_W } from './canvasLayout';
 import type { CanvasCluster } from '../../services/canvasService';
 
 // ── 间距常量 ──────────────────────────────────────────────────────────────────
 /** 软轮廓内边距（四周）。 */
-export const ISLAND_PAD = 28;
+export const ISLAND_PAD = 20;
 /** 岛名 header 带高（轮廓顶部留给岛名 + 簇数角标，P3 渲染）。 */
 export const ISLAND_HEADER = 40;
 /** 岛与岛之间的最小间隙（装箱保证 ≥ 此值，绝不重叠）。 */
@@ -50,6 +51,10 @@ export interface IslandLayout {
   pos: Map<string, PlacedBox>;
   /** 簇 → 子簇 树枝（cluNodeId 对），岛内连线；岛之间无连线。 */
   links: Array<[string, string]>;
+  /** 树形布局：cluNodeId(clusterId) → 站点圆心坐标（相对、仅树形岛有）。 */
+  stations?: Map<string, { x: number; y: number }>;
+  /** 树形布局：cluNodeId(clusterId) → 被隐藏后代数（相对、仅树形岛有）。 */
+  hiddenCounts?: Map<string, number>;
   /** 岛软轮廓矩形 + 岛名（按输入顺序）。 */
   islands: IslandBox[];
 }
@@ -57,7 +62,14 @@ export interface IslandLayout {
 // ── ② 岛内布局 ────────────────────────────────────────────────────────────────
 
 interface InteriorNode { id: string; x: number; y: number; w: number; h: number }
-interface Interior { nodes: InteriorNode[]; links: Array<[string, string]>; w: number; h: number }
+interface Interior {
+  nodes: InteriorNode[];
+  links: Array<[string, string]>;
+  stations?: Map<string, { x: number; y: number }>; // 树形布局：簇站点位置（BEV-305）
+  hiddenCounts?: Map<string, number>; // 树形布局：折叠簇的隐藏后代数（BEV-305）
+  w: number;
+  h: number;
+}
 
 /** 根块宽度（main 轴从 0 起，horizontal=true 时即 x 向总宽）。 */
 function blockWidth(b: AbstractBlock): number {
@@ -65,18 +77,105 @@ function blockWidth(b: AbstractBlock): number {
 }
 
 /**
+ * 树形布局（BEV-305）：岛内多级簇的干支脉络布局。
+ */
+function layoutInteriorSpine(
+  clusters: CanvasCluster[],
+  collapse: CollapseState, // 支持旧的 CollapseState（测试兼容）和新的 cluster.collapsed
+  boxSizeOf: (clusterId: string) => { w: number; h: number },
+): Interior {
+  // 构建顶层簇和子簇映射
+  const byId = new Map(clusters.map(c => [c.id, c]));
+  const topClusters: CanvasCluster[] = [];
+  const childrenByParent = new Map<string, CanvasCluster[]>();
+
+  for (const c of clusters) {
+    if (c.parentClusterId == null || !byId.has(c.parentClusterId)) {
+      topClusters.push(c);
+    }
+    if (c.parentClusterId != null) {
+      const arr = childrenByParent.get(c.parentClusterId);
+      if (arr) arr.push(c);
+      else childrenByParent.set(c.parentClusterId, [c]);
+    }
+  }
+
+  // 排序顶层簇
+  const orderKey = (c: CanvasCluster) => c.sortKey ?? c.createdAt;
+  topClusters.sort((a, b) => orderKey(a) - orderKey(b) || a.createdAt - b.createdAt);
+
+  // 构建已折叠簇集合（同时支持新的 cluster.collapsed 和旧的 CollapseState）
+  const collapsedIds = new Set(
+    clusters.filter(c => c.collapsed || collapse.collapsedClusters?.has(c.id)).map(c => c.id),
+  );
+
+  // 调用树布局
+  const spine = layoutSpineTree(topClusters, childrenByParent, collapsedIds, boxSizeOf);
+
+  // 转换为 Interior 格式（加 cluNodeId 前缀）
+  const nodes: InteriorNode[] = [];
+  for (const [clusterId, pos] of spine.positions) {
+    const box = boxSizeOf(clusterId);
+    nodes.push({
+      id: cluNodeId(clusterId),
+      x: pos.x,
+      y: pos.y,
+      // 宽度取 layoutSpineTree 的按深度收窄值（pill 右缘对齐），兜底原始估宽
+      w: spine.widths.get(clusterId) ?? box.w,
+      h: box.h,
+    });
+  }
+
+  // 转换连线（加 cluNodeId 前缀）
+  const links: Array<[string, string]> = spine.links.map(([parent, child]) => [
+    cluNodeId(parent),
+    cluNodeId(child),
+  ]);
+
+  // 转换站点和隐藏计数（不加前缀，因为在外层会用到）
+  const stations = new Map<string, { x: number; y: number }>();
+  for (const [clusterId, pos] of spine.stations) {
+    stations.set(cluNodeId(clusterId), pos);
+  }
+  const hiddenCounts = new Map<string, number>();
+  for (const [clusterId, count] of spine.hiddenCounts) {
+    hiddenCounts.set(cluNodeId(clusterId), count);
+  }
+
+  if (nodes.length === 0) return { nodes, links, w: EMPTY_ISLAND.w, h: EMPTY_ISLAND.h };
+
+  return {
+    nodes,
+    links,
+    stations,
+    hiddenCounts,
+    w: spine.bounds.w,
+    h: spine.bounds.h,
+  };
+}
+
+/**
  * 岛内排布：成员主题簇（含子树）各自横向 tidy 布局。原点归一到 (0,0)。
  * clusters 须含该岛的全部簇（顶层主题簇 + 其后代子簇），由 buildClusterForest 还原层级。
  *
- * 堆叠策略（PR2 两列流式）：根块 ≥4 且全为「窄块」（宽 ≤ 卡宽，即无横向展开的子簇树）→
- * 贪心分两列（放进较矮列，保持输入顺序 → 确定性），列/行间距 16（design-spec「卡片之间」）——
- * 岛形从「一根长柱」变「块」；含宽树块（带子簇下钻）的岛维持单列竖排，避免树并排把岛撑爆。
+ * 堆叠策略：
+ * - 如有多级簇（parentClusterId 非空）→ 树形干支脉络（BEV-305）：竖排、深度缩进、展开/折叠
+ * - 否则走原有平铺策略（PR2 两列流式或单列）
  */
 function layoutInterior(
   clusters: CanvasCluster[],
   collapse: CollapseState,
   boxSizeOf: (clusterId: string) => { w: number; h: number },
 ): Interior {
+  // 检测是否有多级簇
+  const hasMultiLevel = clusters.some(c => c.parentClusterId != null);
+
+  if (hasMultiLevel) {
+    // 树形布局（BEV-305）
+    return layoutInteriorSpine(clusters, collapse, boxSizeOf);
+  }
+
+  // 原有平铺布局
   const forest = buildClusterForest(clusters);
   const nodes: InteriorNode[] = [];
   const links: Array<[string, string]> = [];
@@ -215,6 +314,8 @@ export function buildIslandLayout(
   // 3) 拼绝对坐标
   const pos = new Map<string, PlacedBox>();
   const links: Array<[string, string]> = [];
+  const stations = new Map<string, { x: number; y: number }>();
+  const hiddenCounts = new Map<string, number>();
   const outBoxes: IslandBox[] = [];
 
   for (const isl of islands) {
@@ -237,9 +338,24 @@ export function buildIslandLayout(
       pos.set(n.id, { x: contentX + n.x, y: contentY + n.y, w: n.w, h: n.h });
     }
     links.push(...interior.links);
+
+    // 树形布局的站点和隐藏计数
+    if (interior.stations) {
+      for (const [cluId, st] of interior.stations) {
+        stations.set(cluId, { x: contentX + st.x, y: contentY + st.y });
+      }
+    }
+    if (interior.hiddenCounts) {
+      for (const [cluId, count] of interior.hiddenCounts) {
+        hiddenCounts.set(cluId, count);
+      }
+    }
   }
 
-  return { pos, links, islands: outBoxes };
+  const result: IslandLayout = { pos, links, islands: outBoxes };
+  if (stations.size > 0) result.stations = stations;
+  if (hiddenCounts.size > 0) result.hiddenCounts = hiddenCounts;
+  return result;
 }
 
 /** 两岛轮廓是否真正重叠（严格相交，不含间隙）——单测 / 自检用。 */
