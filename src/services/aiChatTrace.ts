@@ -179,3 +179,16 @@ export function traceTiming(label: string, ms: number): void {
   if (!enabled()) return;
   console.log(`[耗时] ${label}: ${Math.round(ms)}ms`);
 }
+
+/** BEV-304 引用逐字校验门：验真结果统计（已验证/未验证/无效编号）。 */
+export function traceCitationVerification(verified: number, unverified: number, invalid: number): void {
+  if (!enabled()) return;
+  const total = verified + unverified + invalid;
+  if (total === 0) return; // 无引用不刷屏
+  const stats = [
+    verified > 0 ? `✓ 已验证 ${verified} 条` : null,
+    unverified > 0 ? `✗ 未验证 ${unverified} 条（编造/改写）` : null,
+    invalid > 0 ? `⊘ 无效 ${invalid} 条（越界/残缺）` : null,
+  ].filter(Boolean).join(' · ');
+  console.log(`[引用校验] 共 ${total} 处标记 · ${stats}`);
+}

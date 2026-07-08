@@ -9,6 +9,7 @@
 import { getDb } from './db';
 import { isTauri } from './env';
 import type { Citation, CitationCandidate, CitationMarker } from './aiChatService';
+import * as trace from './aiChatTrace';
 
 export interface ChunkSentence {
   text: string;
@@ -35,6 +36,21 @@ export async function fetchChunkSentences(chunkId: string): Promise<ChunkSentenc
     console.warn('[citation] 取句子失败:', e);
     return [];
   }
+}
+
+/**
+ * 引用验真的规范化：
+ * - 折叠所有空白（空格、换行、制表符）
+ * - 统一中英文引号（""''）为直引号（""）
+ * - 统一中英文冒号（：:）为中文冒号（：）
+ * 不转小写，保留大小写差异用于验真，但验真时做大小写不敏感匹配。
+ */
+function normalizeForVerification(s: string): string {
+  return s
+    .replace(/\s+/g, '') // 去除所有空白
+    .replace(/['']/g, '"') // 中英文单引号 → 直引号
+    .replace(/[""]/g, '"') // 中文双引号 → 直引号
+    .replace(/[:：]/g, '：'); // 中英文冒号 → 中文冒号
 }
 
 /** 归一化：折叠空白、去首尾、转小写，便于跨大小写/换行匹配。 */
@@ -114,9 +130,24 @@ export function locateQuote(
 }
 
 /**
+ * 逐字校验：检查 quote 是否真的出现在 chunkText 中（规范化后）。
+ * 用于判断引用真伪，防止模型编造/改写引文。
+ * 返回 true 当且仅当规范化后的 quote 是规范化后 chunkText 的子串（大小写不敏感）。
+ */
+export function verifyQuote(quote: string, chunkText: string): boolean {
+  if (!quote || !chunkText) return false;
+  const q = normalizeForVerification(quote).toLowerCase();
+  const text = normalizeForVerification(chunkText).toLowerCase();
+  return text.includes(q);
+}
+
+/**
  * 把回答里抽到的标记（含逐字片段）逐条解析成可跳转/高亮的 Citation。
- * - 编号无效（越界/幻觉）→ 丢弃；
- * - quote 定位到句子 → 高亮这些句；定位失败或无 quote → 兜底整段各句 / 段落起点。
+ * BEV-304 引用逐字校验门：先验真、再分档、才定位。
+ * - 编号无效（越界）→ trust='invalid'，不进结果
+ * - 编号有效，无 quote → trust='paragraph'，高亮整段（无逐字声称）
+ * - 编号有效，quote 是原文子串 → trust='trusted'，定位到句子高亮
+ * - 编号有效，quote 不是子串（编造/改写）→ trust='unverified'，不进结果
  * 句子查询按 chunk 缓存，避免同段重复查库。
  */
 export async function resolveCitations(
@@ -128,10 +159,17 @@ export async function resolveCitations(
   const sentenceCache = new Map<string, ChunkSentence[]>();
   const result: Citation[] = [];
   let no = 0;
+  let verifiedCount = 0;
+  let unverifiedCount = 0;
+  let invalidCount = 0;
 
   for (const mk of markers) {
     const cand = byIndex.get(mk.chunkIndex);
-    if (!cand) continue; // 越界 / 幻觉编号
+    if (!cand) {
+      // 越界 / 幻觉编号 → invalid
+      invalidCount++;
+      continue;
+    }
 
     let sentences = sentenceCache.get(cand.chunkId);
     if (!sentences) {
@@ -141,13 +179,11 @@ export async function resolveCitations(
 
     let jumpCfi = '';
     let highlightCfis: string[] = [];
+    let trust: 'trusted' | 'paragraph' | 'unverified' | 'invalid' = 'invalid';
 
-    const loc = mk.quote ? locateQuote(mk.quote, sentences) : null;
-    if (loc) {
-      highlightCfis = sentences.slice(loc.startIdx, loc.endIdx + 1).map(s => s.cfiRange);
-      jumpCfi = highlightCfis[0] ?? '';
-    }
-    if (highlightCfis.length === 0) {
+    if (!mk.quote) {
+      // 无逐字片段 → 段落级（无逐字声称风险）
+      trust = 'paragraph';
       // 兜底：整段（有句子→逐句；否则→段落 cfiStart）
       if (sentences.length > 0) {
         highlightCfis = sentences.map(s => s.cfiRange);
@@ -155,6 +191,35 @@ export async function resolveCitations(
       } else if (cand.cfiStart) {
         highlightCfis = [cand.cfiStart];
         jumpCfi = cand.cfiStart;
+      }
+    } else {
+      // 有逐字片段 → 先验真
+      const isVerified = verifyQuote(mk.quote, cand.text);
+      if (isVerified) {
+        // 验真成功 → 定位到句子
+        trust = 'trusted';
+        const loc = locateQuote(mk.quote, sentences);
+        if (loc) {
+          highlightCfis = sentences.slice(loc.startIdx, loc.endIdx + 1).map(s => s.cfiRange);
+          jumpCfi = highlightCfis[0] ?? '';
+        }
+        if (highlightCfis.length === 0) {
+          // 定位失败但已验真，兜底整段
+          if (sentences.length > 0) {
+            highlightCfis = sentences.map(s => s.cfiRange);
+            jumpCfi = highlightCfis[0] ?? cand.cfiStart;
+          } else if (cand.cfiStart) {
+            highlightCfis = [cand.cfiStart];
+            jumpCfi = cand.cfiStart;
+          }
+        }
+        verifiedCount++;
+      } else {
+        // 验真失败 → 编造/改写
+        trust = 'unverified';
+        unverifiedCount++;
+        // 不进结果列表、正文会被清掉
+        continue;
       }
     }
 
@@ -165,10 +230,13 @@ export async function resolveCitations(
       text: mk.quote || cand.text.slice(0, 80),
       jumpCfi,
       highlightCfis,
-      // 二期跨书：把出处书带进引用，供点击时跳回【正确】的书（单书场景 cand.bookId 为 undefined，无副作用）
       bookId: cand.bookId,
       bookTitle: cand.bookTitle,
+      trust,
     });
   }
+
+  // BEV-304 trace：打点验真结果
+  trace.traceCitationVerification(verifiedCount, unverifiedCount, invalidCount);
   return result;
 }
