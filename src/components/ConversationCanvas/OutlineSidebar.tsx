@@ -29,7 +29,15 @@ const UNASSIGNED = '__unassigned__';
  */
 export type OutlineSidebarVariant = 'float' | 'rail';
 
-export function OutlineSidebar({ variant = 'float' }: { variant?: OutlineSidebarVariant } = {}) {
+export function OutlineSidebar({
+  variant = 'float',
+  collapsedIds: controlledCollapsedIds,
+  onToggleCollapse: controlledToggle,
+}: {
+  variant?: OutlineSidebarVariant;
+  collapsedIds?: Set<string>;
+  onToggleCollapse?: (id: string) => void;
+} = {}) {
   const islands = useCanvasStore(s => s.islands);
   const clusters = useCanvasStore(s => s.clusters);
   // 大纲高亮当前活跃簇；点大纲节点 = 打开详情页阅读（进出进回归——就地展开已退役）
@@ -59,12 +67,16 @@ export function OutlineSidebar({ variant = 'float' }: { variant?: OutlineSidebar
       : realIslands;
   }, [clusters, islands, clusterById, islandById]);
 
-  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
-  const toggleCollapse = (id: string) => setCollapsedIds(prev => {
+  const [localCollapsedIds, setLocalCollapsedIds] = useState<Set<string>>(new Set());
+  const localToggle = (id: string) => setLocalCollapsedIds(prev => {
     const next = new Set(prev);
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
+
+  // 受控优先：若传入则用传入的，否则用本地 state
+  const effectiveCollapsedIds = controlledCollapsedIds ?? localCollapsedIds;
+  const effectiveToggle = controlledToggle ?? localToggle;
 
   // 点大纲节点：打开该簇详情页阅读（进出进回归；activeClusterId 同步由 useDetailPanel 的 effect 统一处理）
   const handleNavigate = (clusterId: string) => {
@@ -95,8 +107,8 @@ export function OutlineSidebar({ variant = 'float' }: { variant?: OutlineSidebar
                   root={root}
                   currentId={activeClusterId ?? ''}
                   clusterById={clusterById}
-                  collapsedIds={collapsedIds}
-                  onToggleCollapse={toggleCollapse}
+                  collapsedIds={effectiveCollapsedIds}
+                  onToggleCollapse={effectiveToggle}
                   onNavigate={handleNavigate}
                   variant={variant}
                 />
