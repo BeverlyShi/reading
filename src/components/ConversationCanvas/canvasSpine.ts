@@ -13,7 +13,7 @@ import type { CanvasCluster } from '../../services/canvasService';
 import { TREE_GAP } from './canvasTree';
 
 /** 深度缩进量（像素/级） */
-const DEPTH_INDENT = 34;
+export const DEPTH_INDENT = 34;
 
 /** 站点圆形直径 */
 const STATION_DIAMETER = 22; // 一级站点
