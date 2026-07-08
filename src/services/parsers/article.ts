@@ -203,7 +203,7 @@ export class ArticleParser implements BookParser {
 
     // Extract text — Twitter Articles store body in tweet.article.content.blocks
     let rawText = tweet.text?.trim() ?? '';
-    let title = `${tweet.author.name}: ${rawText}`;
+    let title = `${tweet.author.name}: ${rawText.split('\n')[0].trim().slice(0, 60)}`;
 
     if (!rawText && tweet.article) {
       const blocks = tweet.article.content?.blocks ?? [];
@@ -291,7 +291,7 @@ export class ArticleParser implements BookParser {
       coverData,
       toc: [],
       format: 'article',
-      rawText: rawHtml || rawText || title,
+      rawText: rawHtml || rawText || '',
     };
   }
 

@@ -1188,6 +1188,19 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       DELETE FROM cluster_merged_sources WHERE cluster_id NOT IN (SELECT id FROM canvas_clusters);
     `,
   },
+  {
+    // v45: title 污染修复（BEV-300 problem 4、BEV-303）
+    //  X/推文导入时正文被塞进 title（存量 2 本 title 长 1 万字）。
+    //  修解析后，清存量：title 含换行或超长的书，title 取首行 trim。幂等。
+    version: 45,
+    sql: `
+      UPDATE books
+         SET title = TRIM(CASE WHEN instr(title, char(10)) > 0
+                               THEN substr(title, 1, instr(title, char(10)) - 1)
+                               ELSE title END)
+       WHERE instr(title, char(10)) > 0 OR length(title) > 120;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
