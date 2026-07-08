@@ -22,6 +22,8 @@ export interface CanvasNodeData {
   cardTitle?: string;
   /** card 卡头改标题 → 存到簇 title（updateClusterTitle），不写结论(label) */
   onSaveCardTitle?: (title: string) => void;
+  /** BEV-305：折叠簇的隐藏后代数（卡头「+N」徽章），仅卡头装配；0/缺省不显示 */
+  hiddenDescendants?: number;
   /** 展开态（由上层组件 state 驱动，不落库） */
   expanded?: boolean;
   /** 所属簇是否有对话来源（source_message_id 非空），决定「来自对话」入口是否显示 */

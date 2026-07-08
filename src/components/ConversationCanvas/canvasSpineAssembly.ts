@@ -36,13 +36,13 @@ export function collectLineage(
  *
  * @param islandLayout 岛布局数据（含 stations、hiddenCounts）
  * @param clusters 该岛全部簇（含后代）
- * @param _clusterById 簇 id → CanvasCluster 映射（保留用于将来扩展）
+ * @param clusterById 簇 id → CanvasCluster 映射（算真实深度用）
  * @returns RF 节点对象数组
  */
 export function buildStationNodes(
   islandLayout: IslandLayout | null,
   clusters: CanvasCluster[],
-  _clusterById: Map<string, CanvasCluster>,
+  clusterById: Map<string, CanvasCluster>,
 ): Node[] {
   if (!islandLayout?.stations) return [];
 
@@ -58,16 +58,30 @@ export function buildStationNodes(
     }
   }
 
+  // 真实深度：沿 parentClusterId 上溯到根（带防环守卫）
+  const depthOf = (id: string): number => {
+    let depth = 0;
+    const seen = new Set<string>([id]);
+    let cur = clusterById.get(id);
+    while (cur?.parentClusterId && clusterById.has(cur.parentClusterId) && !seen.has(cur.parentClusterId)) {
+      seen.add(cur.parentClusterId);
+      cur = clusterById.get(cur.parentClusterId);
+      depth += 1;
+    }
+    return depth;
+  };
+
   // 为每个簇生成 station 节点
   for (const cluster of clusters) {
     const stationCenter = islandLayout.stations.get(cluNodeId(cluster.id));
     if (!stationCenter) continue;
 
     const hasChildren = (childrenOf.get(cluster.id) ?? []).length > 0;
-    const depth = cluster.parentClusterId == null ? 0 : 1; // 简化：仅二级
+    const depth = depthOf(cluster.id);
 
-    // RF position 是左上角，而 stationCenter 是圆心，所以需要减去半径
-    const diameter = depth === 0 ? 22 : 20;
+    // RF position 是左上角，而 stationCenter 是圆心 → 按「实际渲染尺寸」回退半径：
+    // 容器站点 22/20（TreeStationNode 实心圆），叶簇小圆点 10（尺寸错配会导致圆心偏移）
+    const diameter = hasChildren ? (depth === 0 ? 22 : 20) : 10;
     const radius = diameter / 2;
     const rfPosition = {
       x: stationCenter.x - radius,
@@ -97,73 +111,61 @@ export function buildStationNodes(
  *
  * @param islandLayout 岛布局数据（含 links）
  * @param clusters 该岛全部簇
- * @param _clusterById 簇 id → CanvasCluster 映射（保留用于将来扩展）
+ * @param headByCluKey cluNodeId('clu:xxx') → 卡头节点 id（'card' 簇画布上没有 clu: 容器节点，
+ *                     边必须重定向到卡头，否则被 RF 静默丢弃——与 useCanvasEdges 旧平铺逻辑同口径）
  * @returns RF 边对象数组
  */
 export function buildSpineEdges(
   islandLayout: IslandLayout | null,
   clusters: CanvasCluster[],
-  _clusterById: Map<string, CanvasCluster>,
+  headByCluKey: Map<string, string>,
 ): Edge[] {
   if (!islandLayout?.links) return [];
 
   const edges: Edge[] = [];
-  const collapsedIds = new Set(clusters.filter(c => c.collapsed).map(c => c.id));
-  const topLevel = new Map<string, CanvasCluster>(); // 一级簇列表（顺序）
+  const SPINE_STROKE = 'color-mix(in srgb, var(--canvas-accent) 28%, transparent)';
 
-  // 收集一级簇
-  for (const c of clusters) {
-    if (c.parentClusterId == null) {
-      topLevel.set(c.id, c);
-    }
-  }
-
-  // 父→子树枝边（islandLayout.links 已过滤折叠的后代）
+  // 父→子树枝边。islandLayout.links 只含「已布局（可见）」的父子对，折叠子树天然不在其中。
+  // type 不写 = RF 默认 bezier（注意：'bezier' 不是合法 type 名，未知 type 的边会被丢弃）。
   for (const [parentNodeId, childNodeId] of islandLayout.links) {
-    // islandLayout.links 的 id 已带 cluNodeId 前缀（'clu:...'），需要剥离以查询 collapsed 状态
     const parentClusterId = parentNodeId.replace(/^clu:/, '');
     const childClusterId = childNodeId.replace(/^clu:/, '');
 
-    if (collapsedIds.has(parentClusterId)) continue; // 折叠簇的连线不生成
-
-    const parentNode = `station:${parentClusterId}`;
-    const childNode = childNodeId; // 已是 cluNodeId 格式
+    // 'card' 簇 → 卡头节点 + CanvasNode 把手 id（'left'）；胶囊/pill → clu: 节点 + 't-left'
+    const tHead = headByCluKey.get(childNodeId);
 
     edges.push({
       id: `spine:${parentClusterId}→${childClusterId}`,
-      source: parentNode,
-      sourceHandle: 's-bottom', // 站点下方出
-      target: childNode,
-      targetHandle: 't-top', // 卡头上方入
-      type: 'bezier',
-      style: {
-        stroke: 'color-mix(in srgb, var(--canvas-accent) 28%, transparent)',
-        strokeWidth: 2,
-      },
-      markerEnd: undefined,
-      data: { isSpineEdge: true },
+      source: `station:${parentClusterId}`,
+      sourceHandle: 's-bottom', // 站点下方出，swoop 进子卡左侧
+      target: tHead ?? childNodeId,
+      targetHandle: tHead ? 'left' : 't-left',
+      selectable: false, focusable: false, deletable: false,
+      style: { stroke: SPINE_STROKE, strokeWidth: 2 },
+      zIndex: 0,
+      data: { isSpineEdge: true, parentClusterId, childClusterId },
     });
   }
 
-  // 一级站点主干边（顶层相邻簇间连线）
-  const topLevelIds = Array.from(topLevel.keys());
-  for (let i = 0; i < topLevelIds.length - 1; i++) {
-    const cur = topLevelIds[i];
-    const next = topLevelIds[i + 1];
-    if (collapsedIds.has(cur) || collapsedIds.has(next)) continue;
-
+  // 一级主干边：按与布局同一排序（sortKey ?? createdAt）连接相邻顶层站点。
+  // 折叠的顶层簇站点仍然在画布上 → 主干不断链（折叠只影响子树，不影响干线）。
+  const orderKey = (c: CanvasCluster) => c.sortKey ?? c.createdAt;
+  const topLevel = clusters
+    .filter(c => c.parentClusterId == null)
+    .sort((a, b) => orderKey(a) - orderKey(b) || a.createdAt - b.createdAt);
+  for (let i = 0; i < topLevel.length - 1; i++) {
+    const cur = topLevel[i].id;
+    const next = topLevel[i + 1].id;
     edges.push({
       id: `spine-trunk:${cur}→${next}`,
       source: `station:${cur}`,
-      sourceHandle: 's-bottom', // 当前站点下方出
+      sourceHandle: 's-bottom',
       target: `station:${next}`,
-      targetHandle: 't-top', // 下一站点上方入
+      targetHandle: 't-top',
       type: 'straight',
-      style: {
-        stroke: 'color-mix(in srgb, var(--canvas-accent) 28%, transparent)',
-        strokeWidth: 2,
-      },
-      markerEnd: undefined,
+      selectable: false, focusable: false, deletable: false,
+      style: { stroke: SPINE_STROKE, strokeWidth: 2 },
+      zIndex: 0,
       data: { isSpineTrunk: true },
     });
   }
@@ -180,15 +182,10 @@ export function applyLineageHighlightToEdge(
 ): Edge {
   if (!lineageIds) return edge;
 
-  // 检查两端是否在血缘链上
-  const sourceInLineage = edge.source.startsWith('station:')
-    ? lineageIds.has(edge.source.replace('station:', ''))
-    : false;
-  const targetInLineage = edge.target.startsWith('clu:')
-    ? lineageIds.has(edge.target.replace('clu:', ''))
-    : false;
-
-  if (sourceInLineage && targetInLineage) {
+  // 从 edge.data 读簇 id 判定（'card' 簇的 target 已重定向到卡头节点 id，不能再解析 'clu:' 前缀）
+  const d = edge.data as { parentClusterId?: string; childClusterId?: string } | undefined;
+  if (d?.parentClusterId && d?.childClusterId
+    && lineageIds.has(d.parentClusterId) && lineageIds.has(d.childClusterId)) {
     return {
       ...edge,
       style: {

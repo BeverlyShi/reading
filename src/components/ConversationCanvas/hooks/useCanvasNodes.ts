@@ -148,7 +148,12 @@ export function useCanvasNodes(opts: {
               data: {
                 label: n.label, detail: n.detail, expanded,
                 // BEV-297+：卡头渲话题标题(cluster.title)而非结论；改标题落到簇 title（不写结论 label）
-                ...(isHead ? { cardTitle: headTitle, onSaveCardTitle: (t: string) => handleEditSaveTitle(c.id, t) } : {}),
+                // BEV-305：折叠簇的隐藏后代数（卡头「+N」徽章）只装给卡头
+                ...(isHead ? {
+                  cardTitle: headTitle,
+                  onSaveCardTitle: (t: string) => handleEditSaveTitle(c.id, t),
+                  hiddenDescendants: islandLayout?.hiddenCounts?.get(cluNodeId(c.id)) ?? 0,
+                } : {}),
                 hasSource: !!c.sourceMessageId,
                 clusterId: c.id, // 供第二层 memo 做「选簇 → 成员联动亮」比对
                 selected: false, // 由第二层 memo 根据状态覆盖

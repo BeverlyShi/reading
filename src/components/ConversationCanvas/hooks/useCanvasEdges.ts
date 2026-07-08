@@ -44,7 +44,6 @@ export function useCanvasEdges(opts: {
   } = opts;
   const edges = useCanvasStore(s => s.edges);
   const clusters = useCanvasStore(s => s.clusters);
-  const clusterById = useMemo(() => new Map(clusters.map(c => [c.id, c])), [clusters]);
   const updateEdgeHandles = useCanvasStore(s => s.updateEdgeHandles);
   const { getInternalNode } = useReactFlow();
 
@@ -204,8 +203,8 @@ export function useCanvasEdges(opts: {
     // BEV-305 树形岛用 spine 边替代旧的树枝边
     if (islandMode && islandLayout && !inFocus) {
       if (islandLayout.stations) {
-        // 树形岛：用 buildSpineEdges 生成，并应用血缘高亮
-        const spineEdges = buildSpineEdges(islandLayout, clusters, clusterById);
+        // 树形岛：用 buildSpineEdges 生成（'card' 簇端点经 cardHeadByCluKey 重定向到卡头），并应用血缘高亮
+        const spineEdges = buildSpineEdges(islandLayout, clusters, cardHeadByCluKey);
         list.push(...spineEdges.map(edge => applyLineageHighlightToEdge(edge, lineageIds)));
       } else {
         // 平铺岛：旧逻辑（BEV-295 轴向语义）
@@ -245,7 +244,7 @@ export function useCanvasEdges(opts: {
       }
     }
     return list;
-  }, [edges, pendingEdge, primaryByMember, resolveHandles, isTreeScope, inFocus, focusLayout, focusClusterId, nodeById, islandMode, islandLayout, cardHeadByCluKey, cardMemberIds, clusters, clusterById, lineageIds]);
+  }, [edges, pendingEdge, primaryByMember, resolveHandles, isTreeScope, inFocus, focusLayout, focusClusterId, nodeById, islandMode, islandLayout, cardHeadByCluKey, cardMemberIds, clusters, lineageIds]);
 
   // ── 拖拽落库翻边 ──
   // BEV-213 翻边：取节点/簇的绝对中心（含簇内子节点），把背向对方的连线锚点翻到朝向边。

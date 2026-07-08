@@ -1209,39 +1209,30 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
     sql: `
       ALTER TABLE canvas_clusters ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0;
 
-      -- 递归统计每个岛的全部簇数（含后代）；总数 >4 则对有子簇的顶层簇设 collapsed=1
+      -- 按「岛」（island_id，仅顶层簇持有；后代归属其顶层祖先的岛）统计簇总数（含后代）；
+      -- 岛内总数 >4 → 该岛「有子簇的顶层簇」置 collapsed=1（拍板：>4 簇的岛默认收纳到一级）。
+      -- 注意不能按 book_id/project_id 分组——那是整个画布镜头，一个画布可有多个岛。
       WITH RECURSIVE cluster_descendants AS (
-        -- 基础：每个顶层簇（parentClusterId=NULL）及其岛锚点
-        SELECT id, parent_cluster_id, book_id, project_id FROM canvas_clusters WHERE parent_cluster_id IS NULL
+        SELECT id, island_id FROM canvas_clusters
+        WHERE parent_cluster_id IS NULL AND is_deleted = 0 AND island_id IS NOT NULL
         UNION ALL
-        -- 递归：该簇的所有子孙
-        SELECT c.id, c.parent_cluster_id, cd.book_id, cd.project_id
+        SELECT c.id, cd.island_id
         FROM canvas_clusters c
         INNER JOIN cluster_descendants cd ON c.parent_cluster_id = cd.id
+        WHERE c.is_deleted = 0
       ),
-      island_counts AS (
-        -- 统计每个岛（book_id/project_id）的总簇数（含后代）
-        SELECT book_id, project_id, COUNT(*) as total
-        FROM cluster_descendants
-        GROUP BY book_id, project_id
-      ),
-      top_clusters_with_children AS (
-        -- 找出有子簇的顶层簇，仅在其所属岛总数 >4 时标记
-        SELECT cd.id
-        FROM cluster_descendants cd
-        INNER JOIN island_counts ic
-          ON (cd.book_id IS ic.book_id OR (cd.book_id IS NULL AND ic.book_id IS NULL))
-          AND (cd.project_id IS ic.project_id OR (cd.project_id IS NULL AND ic.project_id IS NULL))
-          AND ic.total > 4
-        WHERE cd.parent_cluster_id IS NULL
-          AND EXISTS(
-            SELECT 1 FROM canvas_clusters c2
-            WHERE c2.parent_cluster_id = cd.id
-          )
+      big_islands AS (
+        SELECT island_id FROM cluster_descendants GROUP BY island_id HAVING COUNT(*) > 4
       )
       UPDATE canvas_clusters
       SET collapsed = 1
-      WHERE id IN (SELECT id FROM top_clusters_with_children);
+      WHERE parent_cluster_id IS NULL
+        AND is_deleted = 0
+        AND island_id IN (SELECT island_id FROM big_islands)
+        AND EXISTS(
+          SELECT 1 FROM canvas_clusters c2
+          WHERE c2.parent_cluster_id = canvas_clusters.id AND c2.is_deleted = 0
+        );
     `,
   },
 ];

@@ -223,6 +223,14 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
               className="flex-none rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--canvas-sum)]"
             >另{data.crossRef}处</span>
           )}
+          {/* BEV-305：折叠簇的隐藏后代计数（点左侧站点展开） */}
+          {isCard && !!data.hiddenDescendants && data.hiddenDescendants > 0 && (
+            <span
+              title={`已收起 ${data.hiddenDescendants} 个子话题，点左侧站点展开`}
+              className="mt-0.5 flex-none rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-[var(--canvas-accent)]"
+              style={{ background: 'color-mix(in srgb, var(--canvas-accent) 12%, var(--canvas-node))' }}
+            >+{data.hiddenDescendants}</span>
+          )}
           {showChevron && (
             <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); data.onToggleExpand?.(id); }} className={'nodrag mt-0.5 flex-none ' + (isCard ? 'text-[var(--canvas-accent)]' : 'text-muted-foreground')}>
               <ChevronRight className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`} />

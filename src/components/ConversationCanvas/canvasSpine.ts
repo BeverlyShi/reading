@@ -19,6 +19,13 @@ export const DEPTH_INDENT = 34;
 const STATION_DIAMETER = 22; // 一级站点
 const STATION_DIAMETER_CHILD = 20; // 子级站点
 
+/**
+ * 站点垂直对齐上限：boxSizeOf 给的是「估算盒高」（卡片堆/展开卡可能远高于折叠态实际渲染高），
+ * 站点若对齐估算盒中心会下坠到卡片下方。实际卡头/胶囊渲染高约 66px，
+ * 故站点圆心 = min(盒高一半, 33)——小盒对齐真中心，大盒对齐头部中心。
+ */
+const STATION_ALIGN_MAX = 33;
+
 export interface SpineLayout {
   /** 每个可见簇的相对坐标（左上角） */
   positions: Map<string, { x: number; y: number }>;
@@ -69,7 +76,7 @@ export function layoutSpineTree(
     // 站点圆心：在卡片左侧中央
     const stationDiameter = depth === 0 ? STATION_DIAMETER : STATION_DIAMETER_CHILD;
     const stationX = x - stationDiameter / 2 - 6; // 6px 左边距
-    const stationY = y + box.h / 2;
+    const stationY = y + Math.min(box.h / 2, STATION_ALIGN_MAX);
     stations.set(cluster.id, { x: stationX, y: stationY });
 
     // 从父连线到该簇
@@ -109,14 +116,10 @@ export function layoutSpineTree(
     cursor -= TREE_GAP.row; // 移除最后的间隙
   }
 
-  // 计算包围盒（假设最大宽度 = 最深层簇的 x + 宽度）
+  // 计算包围盒（最大宽度 = 各可见簇的 x + 宽度）
   let maxWidth = 0;
-  for (const [, pos] of positions) {
-    const id = Array.from(positions.keys()).find(k => positions.get(k) === pos);
-    if (id) {
-      const box = boxSizeOf(id);
-      maxWidth = Math.max(maxWidth, pos.x + box.w);
-    }
+  for (const [id, pos] of positions) {
+    maxWidth = Math.max(maxWidth, pos.x + boxSizeOf(id).w);
   }
 
   return {
