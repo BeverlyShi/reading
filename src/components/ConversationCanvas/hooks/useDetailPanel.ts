@@ -50,7 +50,9 @@ export function useDetailPanel(opts: {
   }, [setDetailClusterId, setSelectedClusterId]);
   useEffect(() => {
     if (!detailClusterId) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') handleDetailClose(); };
+    // 与 OutlineFloat/DetailOutlineRail 的 capture+preventDefault 约定配合：
+    // 若浮层/其他组件已 preventDefault，则不触发详情页关闭（级联逐层让行，见 useCanvasKeyboard.ts）
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) handleDetailClose(); };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [detailClusterId, handleDetailClose]);
