@@ -14,14 +14,13 @@ import type { DockState } from './hooks/useDetailDockState';
 
 interface DetailOutlineRailProps {
   dockState: DockState;
-  currentId: string;
   tocOpen: boolean;
   overlayOpen: boolean;
   onOverlayToggle: () => void;
 }
 
 export function DetailOutlineRail({
-  dockState, currentId, tocOpen, overlayOpen, onOverlayToggle,
+  dockState, tocOpen, overlayOpen, onOverlayToggle,
 }: DetailOutlineRailProps) {
   // Esc 关浮层（降级态）：capture + preventDefault 让上层 Esc 处理经 defaultPrevented 让行
   useEffect(() => {
@@ -34,13 +33,6 @@ export function DetailOutlineRail({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [dockState, overlayOpen, onOverlayToggle]);
-
-  // 浮层中点选大纲项跳转后自动关（currentId 变化时）
-  useEffect(() => {
-    if (dockState === 'none') {
-      onOverlayToggle();
-    }
-  }, [currentId, dockState, onOverlayToggle]);
 
   if (dockState === 'none') {
     // 降级态：临时浮层（absolute in page） + 中央提示药丸

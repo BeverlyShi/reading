@@ -13,7 +13,7 @@
  * 交互原型：prototype/子话题详情页-方案G-子树导航-原型.html
  */
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ListTree } from 'lucide-react';
 import type { CanvasCluster, CanvasNode, NodeDetail } from '@/services/canvasService';
 import type { ClusterTreeNode } from './canvasTree';
@@ -170,6 +170,9 @@ export function SubtopicDetailPanel({
   const dockState = showTree ? 'none' : dockStateComputed;
   const [tocOpen, setTocOpen] = useState(true);
   const [overlayOpen, setOverlayOpen] = useState(false);
+  // 浮层「点选即关」：大纲项跳转（currentId 变化）后收起浮层。只关不开——
+  // 开浮层唯一入口是「大纲」药丸，进详情/档位变窄都不得自动弹浮层盖卡（本次改版要修的问题①）。
+  useEffect(() => { setOverlayOpen(false); }, [currentId]);
 
   return (
     <div
@@ -274,7 +277,6 @@ export function SubtopicDetailPanel({
         {!showTree && (
           <DetailOutlineRail
             dockState={dockState}
-            currentId={currentId}
             tocOpen={tocOpen}
             overlayOpen={overlayOpen}
             onOverlayToggle={() => setOverlayOpen(o => !o)}
