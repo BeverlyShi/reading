@@ -3,7 +3,7 @@
  *
  * 响应式阈值：根据容器宽度判断大纲 rail 的三档停靠方案。
  * 阈值：
- *  - DOCK_FULL = 972px（640 正文 + 232 rail + 44 间距 + 56 内边距）
+ *  - DOCK_FULL = 1028px（640 正文 + 288 rail + 44 间距 + 56 内边距）
  *  - DOCK_TIGHT = 770px（正文压到 ~500 + 204 rail + 收紧间距/边距）
  *  - < DOCK_TIGHT：rail 退场、转浮层
  *
@@ -12,7 +12,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-const DOCK_FULL = 972;
+const DOCK_FULL = 1028;
 const DOCK_TIGHT = 770;
 
 export type DockState = 'full' | 'tight' | 'none';
@@ -20,7 +20,7 @@ export type DockState = 'full' | 'tight' | 'none';
 /**
  * 根据容器宽度自适应大纲停靠档位。
  * @param containerRef 详情页根容器 ref
- * @returns 三档之一：'full'（232px rail）| 'tight'（204px rail）| 'none'（浮层）
+ * @returns 三档之一：'full'（288px rail）| 'tight'（204px rail）| 'none'（浮层）
  */
 export function useDetailDockState(containerRef: React.RefObject<HTMLDivElement | null>): DockState {
   const [dockState, setDockState] = useState<DockState>('full');

@@ -80,7 +80,7 @@ export function DetailOutlineRail({
   }
 
   // 停靠态（full/tight）：rail 直接排在灰底上，sticky 跟随外层滚动
-  const railWidth = dockState === 'full' ? 232 : 204;
+  const railWidth = dockState === 'full' ? 288 : 204;
 
   return (
     <div
