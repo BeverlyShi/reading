@@ -124,6 +124,8 @@ export async function executeToolCalls(
           resultText += formatUnindexedNote(unindexedBookStates);
         }
       }
+      // BEV-311 D6b：指定书名对不上而被路由退回时，把退回去向明确前置告知模型（不再悄悄退回）
+      if (route.redirectNote) resultText = route.redirectNote + '\n\n' + resultText;
     }
     trace.traceToolReturn(tc.function?.name ?? '', resultText);
     toolMsgs.push({ role: 'tool', tool_call_id: tc.id, content: resultText });
@@ -169,17 +171,32 @@ function matchBook(
  *  - 指定 book 且【唯一】对上成员书 → 只搜那一本（crossBook=false）
  *  - 多书主题且无 focus → 跨全主题检索（crossBook=true）
  *  - 其余（单书 / 有 focus / 无 scope / book 对不上但有 focus）→ 锚点书 ctx.bookId
+ *
+ * BEV-311 D6b：指定书名对不上时不再【悄悄】退回——附 `redirectNote`，由 executeToolCalls
+ * 前置到工具结果回灌给模型，让研究环知道「你点的书没对上、已退到哪」，能自行纠正书名或调整推理。
  */
 function routeSearch(
   ctx: BookContext,
   bookArg: string | undefined,
-): { crossBook: boolean; targetBookId: string } {
+): { crossBook: boolean; targetBookId: string; redirectNote?: string } {
   const scope = ctx.scope;
   const multiBook = !!scope && scope.books.length > 1;
   if (bookArg && multiBook) {
     const matched = matchBook(scope!.books, bookArg);
     if (matched) return { crossBook: false, targetBookId: matched.id };
-    // 书名对不上就不硬失败，落到下面：无 focus → 跨书；有 focus → 锚点书
+    // 书名对不上不硬失败，但明确告知退回去向（无 focus → 跨书；有 focus → 锚点书）
+    if (!scope!.focusBookId) {
+      return {
+        crossBook: true,
+        targetBookId: ctx.bookId,
+        redirectNote: `（提示：你指定的《${bookArg}》未对上本主题任何书名，已改为跨全部成员书检索。若要单独查某一本，请使用主题内准确的书名。）`,
+      };
+    }
+    return {
+      crossBook: false,
+      targetBookId: ctx.bookId,
+      redirectNote: `（提示：你指定的《${bookArg}》未对上本主题任何在读的书，已改用当前锚定的《${titleOf(ctx, ctx.bookId)}》检索。若要查其它书，请使用主题内准确的书名。）`,
+    };
   }
   if (multiBook && !scope!.focusBookId) {
     return { crossBook: true, targetBookId: ctx.bookId };

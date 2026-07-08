@@ -1,5 +1,5 @@
 /**
- * aiChatService.test.ts — BEV-112 验收测试
+ * aiChatService.test.ts — BEV-112 验收测试（BEV-307/308/309/310 ReAct 研究环）
  *
  * 覆盖范围：
  *   1. buildSystemPrompt    — 系统提示词格式
@@ -8,8 +8,8 @@
  *   4. loadHistory          — SQLite 历史读取
  *   5. saveMessage          — SQLite 消息写入
  *   6. sendMessage (no key) — 无 API key 时 onError
- *   7. sendMessage (tool)   — tool_calls 路径：RAG + 流式输出
- *   8. sendMessage (direct) — stop 路径：直接流式模拟
+ *   7. sendMessage (tool)   — 三相位路径：探测轮 + 研究环 + 作答轮
+ *   8. sendMessage (direct) — stop 路径：直接流式模拟（跳过研究环）
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -154,6 +154,17 @@ function makeStopResponse(content: string): Response {
       finish_reason: 'stop',
       message: { role: 'assistant', content },
     }],
+  });
+}
+
+/** 构造研究笔记响应（BEV-307 研究环，非流式 chatComplete 返回 content） */
+function makeResearchNoteResponse(notes: string): Response {
+  return makeJsonResponse({
+    choices: [{
+      finish_reason: 'stop',
+      message: { role: 'assistant', content: notes },
+    }],
+    usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
   });
 }
 
@@ -347,10 +358,11 @@ describe('sendMessage — summarize_to_canvas 路径（BEV-285 阶段4）', () =
     mockSearchSimilarChunks.mockReset();
   });
 
-  it('summarize 工具调用 → 触发 onSummarize（不走 RAG），结果喂回第二次调用', async () => {
+  it('summarize 工具调用 → 触发 onSummarize（不走 RAG），结果喂回研究轮和作答轮', async () => {
     mockFetch
-      .mockResolvedValueOnce(makeSummarizeToolCallResponse('since_last'))
-      .mockResolvedValueOnce(makeStreamResponse(['好的，已整理']));
+      .mockResolvedValueOnce(makeSummarizeToolCallResponse('since_last'))    // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('已整理完毕'))        // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['好的，已整理']));          // 作答轮
     const onSummarize = vi.fn().mockResolvedValue({ count: 2, titles: ['话题A', '话题B'] });
 
     await sendMessage(BASE_CTX, [], '帮我把刚才的讨论总结一下', {
@@ -359,15 +371,16 @@ describe('sendMessage — summarize_to_canvas 路径（BEV-285 阶段4）', () =
 
     expect(onSummarize).toHaveBeenCalledWith({ scope: 'since_last' });
     expect(mockSearchSimilarChunks).not.toHaveBeenCalled();
-    const secondBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
-    const toolMsg = secondBody.messages.find((m: { role: string }) => m.role === 'tool');
+    const researchBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
+    const toolMsg = researchBody.messages.find((m: { role: string }) => m.role === 'tool');
     expect(toolMsg.content).toContain('2 张结论卡');
   });
 
   it('scope 缺省时按 since_last 传入 onSummarize', async () => {
     mockFetch
-      .mockResolvedValueOnce(makeSummarizeToolCallResponse())
-      .mockResolvedValueOnce(makeStreamResponse(['ok']));
+      .mockResolvedValueOnce(makeSummarizeToolCallResponse())             // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('ok'))              // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['ok']));                 // 作答轮
     const onSummarize = vi.fn().mockResolvedValue({ count: 1, titles: ['x'] });
 
     await sendMessage(BASE_CTX, [], '总结', {
@@ -384,10 +397,11 @@ describe('sendMessage — tool_calls 路径', () => {
     mockSearchSimilarChunks.mockReset();
   });
 
-  it('第一次响应为 tool_calls 时触发 onToolCall', async () => {
+  it('第一次响应为 tool_calls 时触发 onToolCall（BEV-307 研究环）', async () => {
     mockFetch
-      .mockResolvedValueOnce(makeToolCallResponse('焦油坑 含义'))
-      .mockResolvedValueOnce(makeStreamResponse(['焦油坑', '比喻']));
+      .mockResolvedValueOnce(makeToolCallResponse('焦油坑 含义'))          // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('焦油坑的相关要点')) // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['焦油坑', '比喻']));      // 作答轮
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 
     const onToolCall = vi.fn();
@@ -400,8 +414,9 @@ describe('sendMessage — tool_calls 路径', () => {
 
   it('tool_calls 路径调用 searchSimilarChunks 并传入解析的 query', async () => {
     mockFetch
-      .mockResolvedValueOnce(makeToolCallResponse('焦油坑 软件工程'))
-      .mockResolvedValueOnce(makeStreamResponse(['答案']));
+      .mockResolvedValueOnce(makeToolCallResponse('焦油坑 软件工程'))      // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('要点'))           // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['答案']));              // 作答轮
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 
     await sendMessage(BASE_CTX, [], '焦油坑是什么意思', {
@@ -416,8 +431,9 @@ describe('sendMessage — tool_calls 路径', () => {
     // dsmlGuard 流式过滤器有暂扣窗（防标记跨 token 漏出），token 边界可能合并——
     // 契约是「拼接结果完整且顺序不变」，不再承诺逐 token 边界一致。
     mockFetch
-      .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))
-      .mockResolvedValueOnce(makeStreamResponse(['向', '落后', '项目', '增加', '人手']));
+      .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))                          // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('Brooks 定律的关键'))               // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['向', '落后', '项目', '增加', '人手'])); // 作答轮
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 
     const tokens: string[] = [];
@@ -432,8 +448,9 @@ describe('sendMessage — tool_calls 路径', () => {
 
   it('流式结束后 onDone 携带完整内容', async () => {
     mockFetch
-      .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))
-      .mockResolvedValueOnce(makeStreamResponse(['Brooks', ' 定律']));
+      .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))           // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('Brooks 定律'))       // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['Brooks', ' 定律']));      // 作答轮
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 
     const onDone = vi.fn();
@@ -443,10 +460,11 @@ describe('sendMessage — tool_calls 路径', () => {
     expect(onDone).toHaveBeenCalledWith('Brooks 定律');
   });
 
-  it('第二次请求（带 tool result）body 中携带 tool message', async () => {
+  it('研究轮/作答轮 body 中携带 tool message（BEV-307 研究环）', async () => {
     mockFetch
-      .mockResolvedValueOnce(makeToolCallResponse('query'))
-      .mockResolvedValueOnce(makeStreamResponse(['ok']));
+      .mockResolvedValueOnce(makeToolCallResponse('query'))                    // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('研究笔记'))            // 研究轮（包含 tool msg）
+      .mockResolvedValueOnce(makeStreamResponse(['ok']));                      // 作答轮（包含 tool msg）
     mockSearchSimilarChunks.mockResolvedValueOnce([
       { chunk: { text: '相关段落内容' }, score: 0.9 },
     ]);
@@ -455,10 +473,17 @@ describe('sendMessage — tool_calls 路径', () => {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
 
-    const secondCallBody = JSON.parse(mockFetch.mock.calls[1][1].body);
-    const roles = secondCallBody.messages.map((m: { role: string }) => m.role);
-    expect(roles).toContain('tool');
-    expect(secondCallBody.stream).toBe(true);
+    // 检查研究轮（第二次请求）是否包含 tool message
+    const researchBody = JSON.parse(mockFetch.mock.calls[1][1].body);
+    const researchRoles = researchBody.messages.map((m: { role: string }) => m.role);
+    expect(researchRoles).toContain('tool');
+    expect(researchBody.stream).toBeFalsy(); // 研究轮非流式
+
+    // 检查作答轮（第三次请求）是否包含 tool message 且为流式
+    const answerBody = JSON.parse(mockFetch.mock.calls[2][1].body);
+    const answerRoles = answerBody.messages.map((m: { role: string }) => m.role);
+    expect(answerRoles).toContain('tool');
+    expect(answerBody.stream).toBe(true); // 作答轮流式
   });
 
   it('第一次请求失败时调用 onError', async () => {
@@ -720,8 +745,9 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
 
   it('并行多查：每个调用都执行检索，候选段落全局连续编号', async () => {
     mockFetch
-      .mockResolvedValueOnce(makeParallelToolCallResponse(['week 1', 'week 2']))
-      .mockResolvedValueOnce(makeStreamResponse(['第一周微习惯，第二周睡眠挑战。']));
+      .mockResolvedValueOnce(makeParallelToolCallResponse(['week 1', 'week 2']))    // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('两周要点'))                 // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['第一周微习惯，第二周睡眠挑战。'])); // 作答轮
     mockSearchSimilarChunks
       .mockResolvedValueOnce([{ chunk: chunkOf('c1', '第一周建立微习惯'), score: 0.9 }])
       .mockResolvedValueOnce([{ chunk: chunkOf('c2', '第二周七天睡眠挑战'), score: 0.9 }]);
@@ -742,13 +768,13 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
     expect(onDone).toHaveBeenCalledWith('第一周微习惯，第二周睡眠挑战。');
   });
 
-  it('第二轮流式泄漏 DSML → 拦截乱码、抢救出检索并重试成功', async () => {
+  it('作答轮流式泄漏 DSML → 拦截乱码、报错（新流程中作答轮已是最后）', async () => {
     const leaked = '<｜DSML｜tool_calls><｜DSML｜invoke name="search_book_content">'
       + '<｜DSML｜parameter name="query">week 2 sleep</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>';
     mockFetch
-      .mockResolvedValueOnce(makeToolCallResponse('week 1'))
-      .mockResolvedValueOnce(makeStreamResponse([leaked]))
-      .mockResolvedValueOnce(makeStreamResponse(['第二周做七天睡眠挑战。']));
+      .mockResolvedValueOnce(makeToolCallResponse('week 1'))                    // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('第一周要点'))           // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse([leaked]));                     // 作答轮泄漏乱码
     mockSearchSimilarChunks.mockResolvedValue([]);
 
     const tokens: string[] = [];
@@ -758,17 +784,16 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
       onToolCall: vi.fn(), onToken: (t) => tokens.push(t), onDone, onError,
     });
 
-    expect(onError).not.toHaveBeenCalled();
+    // 作答轮乱码被拦截，无后续重试机制 → 报错
+    expect(onError).toHaveBeenCalled();
     expect(tokens.join('')).not.toContain('DSML');       // 乱码绝不上屏
-    expect(onDone).toHaveBeenCalledWith('第二周做七天睡眠挑战。');
-    // 抢救出的检索真的执行了（week 1 首轮 + week 2 sleep 抢救轮）
-    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-001', 'week 2 sleep', 5);
   });
 
-  it('泄漏且抢救不出调用 → 明确报错而非展示乱码', async () => {
+  it('作答轮泄漏且无法解析 → 明确报错而非展示乱码', async () => {
     mockFetch
-      .mockResolvedValueOnce(makeToolCallResponse('week 1'))
-      .mockResolvedValueOnce(makeStreamResponse(['</｜DSML｜tool_calls>']));
+      .mockResolvedValueOnce(makeToolCallResponse('week 1'))                    // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('第一周要点'))           // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['</｜DSML｜tool_calls>']));    // 作答轮无效乱码
     mockSearchSimilarChunks.mockResolvedValue([]);
 
     const tokens: string[] = [];
@@ -780,6 +805,58 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
     expect(tokens.join('')).not.toContain('DSML');
     expect(onError).toHaveBeenCalled();
     expect(onError.mock.calls[0][0].message).toContain('已拦截乱码');
+  });
+});
+
+// ── BEV-307/308/309 ReAct 研究环：换模（探测 flash / 研究 pro）与撞顶强制作答 ──
+
+describe('sendMessage · ReAct 研究环换模与停止', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockSearchSimilarChunks.mockReset();
+    mockGetApiKey.mockResolvedValue('sk-test');
+    mockSelect.mockResolvedValue([]);
+  });
+
+  it('BEV-308：探测轮用 flash、研究轮升 pro、作答轮回 flash', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('week 1'))        // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('一周要点'))  // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['答案']));         // 作答轮
+    mockSearchSimilarChunks.mockResolvedValue([]);
+
+    const onError = vi.fn();
+    await sendMessage(BASE_CTX, [], '第一周做什么', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError,
+    });
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).model).toBe('deepseek-v4-flash'); // 探测
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body).model).toBe('deepseek-v4-pro');   // 研究
+    expect(JSON.parse(mockFetch.mock.calls[2][1].body).model).toBe('deepseek-v4-flash'); // 作答
+  });
+
+  it('BEV-309：研究轮持续请求检索、撞 MAX_RESEARCH_ROUNDS(4) 时不抛错、拿已有材料强制作答', async () => {
+    // 探测轮 + 4 个研究轮全部请求 tool_calls（永不收敛）→ 第 5 次判定时撞顶强制作答
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('q0'))   // 探测轮
+      .mockResolvedValueOnce(makeToolCallResponse('q1'))   // 研究轮 1
+      .mockResolvedValueOnce(makeToolCallResponse('q2'))   // 研究轮 2
+      .mockResolvedValueOnce(makeToolCallResponse('q3'))   // 研究轮 3
+      .mockResolvedValueOnce(makeToolCallResponse('q4'))   // 研究轮 4（此后 researchRounds=4 撞顶）
+      .mockResolvedValueOnce(makeStreamResponse(['基于已有材料的作答'])); // 强制作答轮
+    mockSearchSimilarChunks.mockResolvedValue([]);
+
+    const onError = vi.fn();
+    const onDone = vi.fn();
+    await sendMessage(BASE_CTX, [], '反复查', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone, onError,
+    });
+
+    expect(onError).not.toHaveBeenCalled();                     // 撞顶不再报错（旧行为是 throw）
+    expect(onDone).toHaveBeenCalledWith('基于已有材料的作答');   // 拿已有材料强制作答
+    expect(mockFetch).toHaveBeenCalledTimes(6);                 // 探测 + 4 研究 + 1 作答
+    expect(JSON.parse(mockFetch.mock.calls[5][1].body).stream).toBe(true); // 末轮为流式作答
   });
 });
 
@@ -905,6 +982,29 @@ describe('二期 · 跨书检索路由', () => {
     });
     expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', 'q', 5);
     expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
+  });
+
+  it('BEV-311 D6b：focus 下指定书名对不上 → 退回锚点书，且工具结果明确告知退回（不再悄悄退回）', async () => {
+    const focusCtx: BookContext = {
+      ...MULTI_CTX,
+      bookId: 'book-B',
+      scope: { ...MULTI_CTX.scope!, focusBookId: 'book-B' },
+    };
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallWithBook('q', '不存在的书')) // 探测轮：点了对不上的书名
+      .mockResolvedValueOnce(makeResearchNoteResponse('要点'))        // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['答']));            // 作答轮
+    await sendMessage(focusCtx, [], 'x', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    // 仍退回锚点书 book-B 检索，不跨书
+    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', 'q', 5);
+    expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
+    // 研究轮 body 里的 tool message 带明确退回提示（含被拒的书名）
+    const researchBody = JSON.parse(mockFetch.mock.calls[1][1].body);
+    const toolMsg = researchBody.messages.find((m: { role: string }) => m.role === 'tool');
+    expect(toolMsg.content).toContain('未对上');
+    expect(toolMsg.content).toContain('不存在的书');
   });
 
   it('跨书候选段落带 bookId/bookTitle（供点击跳回正确的书）', async () => {
@@ -1048,8 +1148,9 @@ describe('BEV-300 · 检索端无索引显式化', () => {
     mockIsBookSearchable.mockResolvedValue(false);
     mockGetBookIndexState.mockResolvedValue('none'); // 状态：未建
     mockFetch
-      .mockResolvedValueOnce(makeToolCallResponse('主要观点'))
-      .mockResolvedValueOnce(makeStreamResponse(['这本书还不能原文检索。']));
+      .mockResolvedValueOnce(makeToolCallResponse('主要观点'))                 // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('无法检索'))             // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['这本书还不能原文检索。']));  // 作答轮
     const onDone = vi.fn();
     await sendMessage(BASE_CTX, [], '这本书讲了什么', {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone, onError: vi.fn(),
@@ -1057,9 +1158,9 @@ describe('BEV-300 · 检索端无索引显式化', () => {
     // 不发起任何检索
     expect(mockSearchSimilarChunks).not.toHaveBeenCalled();
     expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
-    // tool 回灌按状态显示文案（none 状态 → "尚未建立"）
-    const secondBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
-    const toolMsg = secondBody.messages.find((m: { role: string }) => m.role === 'tool');
+    // tool 回灌按状态显示文案（none 状态 → "尚未建立"）在研究轮（第二次请求）中
+    const researchBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
+    const toolMsg = researchBody.messages.find((m: { role: string }) => m.role === 'tool');
     expect(toolMsg.content).toContain('尚未建立');
     expect(toolMsg.content).toContain('禁止假装引用原文');
     expect(onDone).toHaveBeenCalled();
@@ -1072,16 +1173,17 @@ describe('BEV-300 · 检索端无索引显式化', () => {
       { chunk: chunkOf('c1', '甲观点'), score: 0.9 },
     ]);
     mockFetch
-      .mockResolvedValueOnce(makeToolCallResponse('主题概要'))
-      .mockResolvedValueOnce(makeStreamResponse(['综合回答']));
+      .mockResolvedValueOnce(makeToolCallResponse('主题概要'))           // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('甲观点'))         // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['综合回答']));          // 作答轮
     await sendMessage(MULTI_CTX, [], '这个主题讲了什么', {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
     // 只对有索引的 book-A 发起跨书检索
     expect(mockSearchAcrossBooks).toHaveBeenCalledWith(['book-A'], '主题概要', 2);
-    // 回灌结果末尾按 none 状态附注《书B》（含"尚未建立"）
-    const secondBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
-    const toolMsg = secondBody.messages.find((m: { role: string }) => m.role === 'tool');
+    // 回灌结果末尾按 none 状态附注《书B》（含"尚未建立"）在研究轮（第二次请求）中
+    const researchBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
+    const toolMsg = researchBody.messages.find((m: { role: string }) => m.role === 'tool');
     expect(toolMsg.content).toContain('甲观点');
     expect(toolMsg.content).toContain('《书B》');
     expect(toolMsg.content).toContain('尚未建立');
@@ -1091,14 +1193,15 @@ describe('BEV-300 · 检索端无索引显式化', () => {
     mockIsBookSearchable.mockResolvedValue(false);
     mockGetBookIndexState.mockResolvedValue('indexing'); // 状态：在建
     mockFetch
-      .mockResolvedValueOnce(makeToolCallResponse('主题概要'))
-      .mockResolvedValueOnce(makeStreamResponse(['都正在索引中。']));
+      .mockResolvedValueOnce(makeToolCallResponse('主题概要'))             // 探测轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('待索引'))           // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['都正在索引中。']));      // 作答轮
     await sendMessage(MULTI_CTX, [], '这个主题讲了什么', {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
     expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
-    const secondBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
-    const toolMsg = secondBody.messages.find((m: { role: string }) => m.role === 'tool');
+    const researchBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
+    const toolMsg = researchBody.messages.find((m: { role: string }) => m.role === 'tool');
     expect(toolMsg.content).toContain('本主题的书');
     expect(toolMsg.content).toContain('正在建立语义索引'); // indexing 状态的文案
   });

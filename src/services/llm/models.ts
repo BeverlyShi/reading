@@ -11,7 +11,8 @@
  */
 
 export type LlmTaskName =
-  | 'chat'            // 书籍问答 Agent（aiChatService）
+  | 'chat'            // 书籍问答 Agent（aiChatService 探测轮）
+  | 'research'        // 书籍问答 Agent（aiChatService 研究环）
   | 'canvasExtract'   // 回复→节点图（canvasExtractService）
   | 'cardExtract'     // 回复→树形结论卡（cardExtractService）
   | 'relation'        // 跨簇关系判定（canvasRelationService）
@@ -33,6 +34,7 @@ const PRO = 'deepseek-v4-pro';
 
 export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   chat:            { provider: 'deepseek', model: FLASH },
+  research:        { provider: 'deepseek', model: PRO },
   canvasExtract:   { provider: 'deepseek', model: PRO },
   cardExtract:     { provider: 'deepseek', model: PRO },
   relation:        { provider: 'deepseek', model: PRO },
