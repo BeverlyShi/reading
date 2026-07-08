@@ -1,10 +1,12 @@
 # 构建、发布与 App 权限配置
 
-> 最后核实：2026-07-07 · 依据：直接读取配置文件
+> 最后核实：2026-07-08 · 依据：直接读取配置文件
 
 ## 现状（重要）
 
-**CI/CD 尚未建立**：仓库中没有 `.github/workflows/`。「.dmg 必须经 GitHub Actions 签名打包」是规划而非现实，目前只能本地构建（无签名）。建立 CI 时更新本文档。
+**CI 已建立（最小门禁）**：`.github/workflows/ci.yml`（2026-07-08 起）在每个 PR 和 main push 上跑：pnpm 安装（带缓存）→ `pnpm tsc --noEmit` → ESLint 门禁（范围仅 `ConversationCanvas/`，与 eslint.config.js 一致，勿擅自扩大）→ `pnpm test`（vitest，Node 24，测试依赖 node:sqlite）。ubuntu runner，超时 15 分钟，不碰 Tauri/Rust 打包。
+
+**签名打包仍未建立**：「.dmg 必须经 GitHub Actions 签名打包」是规划而非现实，目前只能本地构建（无签名）。建立打包流水线时更新本文档。
 
 ## 构建命令
 

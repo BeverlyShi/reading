@@ -23,6 +23,13 @@ color: blue
 - API Key 只走 Keychain（`get_api_key`/`set_api_key`），禁止入库/入代码。
 - 不许顺手重构计划之外的代码；拆分类改动必须与功能改动分开。
 
+## worktree 施工须知（被派到独立 worktree 时）
+
+- **进场第一件事**：确认依赖可用。worktree 不带 `node_modules`，先软链主仓库的：`ln -s /Users/shiboyang/reading/node_modules <worktree根目录>/node_modules`（已存在则跳过）。没有依赖就跑不了 tsc/eslint，此时绝不许跳过自检直接报完工。
+- **自检在 worktree 里跑**：`pnpm tsc --noEmit` 和 `pnpm exec eslint` 都在 worktree 根目录执行，别跑到主仓库去（那里是别的工作区，结果无效）。
+- **提交到本 worktree 的分支**，不许碰主仓库的 main；合并/提 PR 是主会话验收后的事，不是你的事。
+- 需要真机验证的改动，在回报中说明「未真机验证，主会话可用 `pnpm dev:branch <分支名>` 起本分支」。
+
 ## 回报格式
 
 最终回报给：①做了什么（对照计划逐项勾）→ ②改动文件清单 + 每个文件行数 → ③自检结果（tsc/eslint 输出摘要）→ ④遇到的问题/偏离计划之处（没有就明说没有）。不要倒代码原文。

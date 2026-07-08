@@ -1,0 +1,39 @@
+# 最小 CI 门禁：类型检查 + ESLint 门禁 + 单元测试。
+# 不碰 Tauri/Rust 打包（重，签名打包是独立规划项，见 docs/architecture/build-release.md）。
+# 定位：合并前的机器兜底——本地自检（/wrap-up、code-writer 自查）可能被跳过或谎报，这里绕不过去。
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # 与本地一致；测试依赖 node:sqlite（Node 22+）
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 类型检查
+        run: pnpm tsc --noEmit
+
+      # 范围与 eslint.config.js 一致：ConversationCanvas 拆分门禁（rules-of-hooks 为 error）。
+      # 全库无 ESLint 是有意为之，勿擅自扩大范围——见 eslint.config.js 头注。
+      - name: ESLint 门禁
+        run: pnpm exec eslint 'src/components/ConversationCanvas/**/*.{ts,tsx}'
+
+      - name: 单元测试
+        run: pnpm test

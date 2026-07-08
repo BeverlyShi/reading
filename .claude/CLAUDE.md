@@ -64,7 +64,7 @@ pnpm dev              # 仅前端
 pnpm tsc --noEmit     # 类型检查
 ```
 
-CI/CD 尚未建立（无 GitHub Actions workflow）；签名打包为规划项，详见 build-release.md。
+CI：`.github/workflows/ci.yml` 在每个 PR 和 main push 上跑 tsc + ESLint 门禁 + vitest（约 2-3 分钟，不碰 Tauri 打包）——这是合并前的机器兜底，本地自检谎报到这里会被拦下。收工/提交前可跑 `/wrap-up` 技能本地预检同一套检查 + doc-sync 预演。签名打包仍为规划项，详见 build-release.md。
 
 ## 全局工程约束
 
