@@ -14,14 +14,16 @@ import type { DockState } from './hooks/useDetailDockState';
 
 interface DetailOutlineRailProps {
   dockState: DockState;
-  currentId: string;
   tocOpen: boolean;
   overlayOpen: boolean;
   onOverlayToggle: () => void;
 }
 
+// 注意：本组件是纯受控视图，不得自带任何「自动开/关浮层」的 effect——
+// 「点选即关」由 SubtopicDetailPanel 的 setOverlayOpen(false) on currentId 承担（只关不开）。
+// 历史上两次在此处写 toggle 型 effect 都导致回归（自动弹开盖卡 / 点开即被关），勿再引入。
 export function DetailOutlineRail({
-  dockState, currentId, tocOpen, overlayOpen, onOverlayToggle,
+  dockState, tocOpen, overlayOpen, onOverlayToggle,
 }: DetailOutlineRailProps) {
   // Esc 关浮层（降级态）：capture + preventDefault 让上层 Esc 处理经 defaultPrevented 让行
   useEffect(() => {
@@ -34,13 +36,6 @@ export function DetailOutlineRail({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [dockState, overlayOpen, onOverlayToggle]);
-
-  // 浮层中点选大纲项跳转后自动关（currentId 变化时，对齐原型「点选即关」）
-  useEffect(() => {
-    if (dockState === 'none' && overlayOpen) {
-      onOverlayToggle();
-    }
-  }, [currentId, dockState, overlayOpen, onOverlayToggle]);
 
   if (dockState === 'none') {
     // 降级态：临时浮层（absolute in page） + 中央提示药丸

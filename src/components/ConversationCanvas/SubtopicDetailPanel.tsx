@@ -304,7 +304,6 @@ export function SubtopicDetailPanel({
           {!showTree && (
             <DetailOutlineRail
               dockState={dockState}
-              currentId={currentId}
               tocOpen={tocOpen}
               overlayOpen={overlayOpen}
               onOverlayToggle={() => setOverlayOpen(o => !o)}
