@@ -94,6 +94,7 @@ export function buildStationNodes(
       position: rfPosition,
       draggable: false,
       selectable: false,
+      zIndex: 3,
       data: {
         clusterId: cluster.id,
         cluster,
@@ -109,16 +110,16 @@ export function buildStationNodes(
 /**
  * 为树形岛生成父→子树枝边 + 一级站点主干边。
  *
+ * 树枝边 target = 子站点（`station:${childClusterId}` + 't-left'）——站点节点对每个可见簇都生成，
+ * target 必存在。不再需要 headByCluKey 卡头重定向（旧平铺逻辑的特例）。
+ *
  * @param islandLayout 岛布局数据（含 links）
  * @param clusters 该岛全部簇
- * @param headByCluKey cluNodeId('clu:xxx') → 卡头节点 id（'card' 簇画布上没有 clu: 容器节点，
- *                     边必须重定向到卡头，否则被 RF 静默丢弃——与 useCanvasEdges 旧平铺逻辑同口径）
  * @returns RF 边对象数组
  */
 export function buildSpineEdges(
   islandLayout: IslandLayout | null,
   clusters: CanvasCluster[],
-  headByCluKey: Map<string, string>,
 ): Edge[] {
   if (!islandLayout?.links) return [];
 
@@ -127,19 +128,17 @@ export function buildSpineEdges(
 
   // 父→子树枝边。islandLayout.links 只含「已布局（可见）」的父子对，折叠子树天然不在其中。
   // type 不写 = RF 默认 bezier（注意：'bezier' 不是合法 type 名，未知 type 的边会被丢弃）。
+  // target 现已改为子站点，不再重定向到卡头。
   for (const [parentNodeId, childNodeId] of islandLayout.links) {
     const parentClusterId = parentNodeId.replace(/^clu:/, '');
     const childClusterId = childNodeId.replace(/^clu:/, '');
 
-    // 'card' 簇 → 卡头节点 + CanvasNode 把手 id（'left'）；胶囊/pill → clu: 节点 + 't-left'
-    const tHead = headByCluKey.get(childNodeId);
-
     edges.push({
       id: `spine:${parentClusterId}→${childClusterId}`,
       source: `station:${parentClusterId}`,
-      sourceHandle: 's-bottom', // 站点下方出，swoop 进子卡左侧
-      target: tHead ?? childNodeId,
-      targetHandle: tHead ? 'left' : 't-left',
+      sourceHandle: 's-bottom',
+      target: `station:${childClusterId}`,
+      targetHandle: 't-left',
       selectable: false, focusable: false, deletable: false,
       style: { stroke: SPINE_STROKE, strokeWidth: 2 },
       zIndex: 0,

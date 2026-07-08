@@ -17,6 +17,8 @@ export interface IslandRegionData {
   islandId: string;
   title: string;
   clusterCount: number;
+  /** BEV-305：岛内全部簇的成员节点总数（用于「N 卡」文案） */
+  cardCount?: number;
   /** 合成的「未分组」区不可改名 / 不可 pin */
   editable: boolean;
   /** BEV-275 已 pin（手动定位 / 固定）：buildIslandLayout 视为固定不参与装箱 */
@@ -44,12 +46,12 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
 
   return (
     <div
-      className={'relative h-full w-full rounded-[28px] border ' + (data.editable ? 'cursor-move' : '')}
+      className={'relative h-full w-full rounded-[24px] border ' + (data.editable ? 'cursor-move' : '')}
       style={{
         // 整个岛体即拖拽面（移动该岛）；pill 在更高 z 层覆于其上仍可点，岛外空白仍可平移。
-        // 视觉去工程感：1px 实线淡描边（accent 16% 混入）+ 7% 钴蓝底，替代原 2px 虚线 + 4%（像调试辅助线）。
+        // 视觉对齐：1px 实线淡描边（accent 16% 混入）+ 10% 钴蓝底（接近原型深度）。
         borderColor: 'color-mix(in srgb, var(--canvas-accent) 16%, var(--canvas-node-bd))',
-        background: 'color-mix(in srgb, var(--canvas-accent) 7%, transparent)',
+        background: 'color-mix(in srgb, var(--canvas-accent) 10%, transparent)',
       }}
     >
       {/* header：岛名双击改名、pin 按钮（nodrag 防止触发拖动） */}
@@ -71,15 +73,16 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
             onDoubleClick={() => data.editable && setEditing(true)}
             title={data.editable ? '双击改岛名' : undefined}
             className={
-              'rounded-md px-1.5 py-0.5 text-sm font-semibold text-[var(--canvas-title)] ' +
+              'rounded-md px-1.5 py-0.5 text-[13px] font-semibold text-[var(--canvas-title)] ' +
               (data.editable ? 'cursor-text hover:bg-[var(--canvas-accent-tint)]' : 'cursor-default opacity-70')
             }
           >
             {data.title || '未命名岛'}
           </span>
         )}
-        <span className="shrink-0 rounded-full bg-[var(--canvas-accent-tint)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--canvas-accent-title)]">
-          {data.clusterCount} 簇
+        {/* 「N 簇 · N 卡」文案（tabular-nums 对齐数字） */}
+        <span className="shrink-0 rounded-full bg-transparent text-[11px] font-medium text-[var(--canvas-sum)]" style={{ fontVariantNumeric: 'tabular-nums' }}>
+          {data.clusterCount} 簇 · {data.cardCount ?? 0} 卡
         </span>
         {data.editable && (
           <button

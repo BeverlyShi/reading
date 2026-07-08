@@ -46,24 +46,22 @@ const clusters = [
 const clusterById = new Map(clusters.map(c => [c.id, c]));
 
 // 模拟岛布局：A 折叠 → a1 未布局（links/stations 均无 a1）；B 展开 → b1 在场
+// BEV-305 返工：站点列内置 STATION_COL=32，各深度站点圆心 x = depth*DEPTH_INDENT+11
 const islandLayout: IslandLayout = {
   pos: new Map([
-    ['clu:A', { x: 0, y: 0, w: 340, h: 66 }],
-    ['clu:B', { x: 0, y: 88, w: 340, h: 66 }],
-    ['clu:b1', { x: 34, y: 176, w: 340, h: 66 }],
+    ['clu:A', { x: 32, y: 0, w: 340, h: 66 }],      // 卡片 x = STATION_COL + 0*DEPTH_INDENT
+    ['clu:B', { x: 32, y: 88, w: 340, h: 66 }],
+    ['clu:b1', { x: 70, y: 176, w: 340, h: 66 }],   // 卡片 x = STATION_COL + 1*DEPTH_INDENT
   ]),
   links: [['clu:B', 'clu:b1']],
   islands: [],
   stations: new Map([
-    ['clu:A', { x: -17, y: 33 }],
-    ['clu:B', { x: -17, y: 121 }],
-    ['clu:b1', { x: 17, y: 209 }],
+    ['clu:A', { x: 11, y: 33 }],    // 站点圆心 x = 0*DEPTH_INDENT+11=11（depth 0）
+    ['clu:B', { x: 11, y: 121 }],
+    ['clu:b1', { x: 49, y: 209 }],  // 站点圆心 x = 1*DEPTH_INDENT+11=49（depth 1）
   ]),
   hiddenCounts: new Map([['clu:A', 1]]),
 };
-
-// b1 是 'card' 簇 → 画布上没有 clu:b1 容器节点，树枝边须重定向到卡头节点
-const headByCluKey = new Map([['clu:b1', 'node-b1-head']]);
 
 describe('canvasSpineAssembly', () => {
   it('station 节点覆盖全部可见簇，且叶簇/容器簇尺寸口径与 TreeStationNode 一致', () => {
@@ -71,35 +69,32 @@ describe('canvasSpineAssembly', () => {
     const ids = new Set(stationNodes.map(n => n.id));
     expect(ids).toEqual(new Set(['station:A', 'station:B', 'station:b1']));
 
-    // 容器站点（A：depth0 直径 22）圆心 (-17, 33) → 左上角 (-28, 22)
+    // 容器站点（A：depth0 直径 22）圆心 (11, 33) → 左上角 (0, 22)
+    // 推导：stationX=0*38+11=11, stationY=33; 左上=圆心-半径=(11-11, 33-11)=(0, 22)
     const a = stationNodes.find(n => n.id === 'station:A')!;
-    expect(a.position).toEqual({ x: -28, y: 22 });
-    // 叶簇（b1：小圆点直径 10）圆心 (17, 209) → 左上角 (12, 204)
+    expect(a.position).toEqual({ x: 0, y: 22 });
+    expect(a.zIndex).toBe(3); // BEV-305：站点节点 zIndex=3，与卡片同层、高于岛
+    // 叶簇（b1：小圆点直径 10）圆心 (49, 209) → 左上角 (44, 204)
+    // 推导：stationX=1*38+11=49, stationY=209; 左上=圆心-半径=(49-5, 209-5)=(44, 204)
     const b1 = stationNodes.find(n => n.id === 'station:b1')!;
-    expect(b1.position).toEqual({ x: 12, y: 204 });
+    expect(b1.position).toEqual({ x: 44, y: 204 });
+    expect(b1.zIndex).toBe(3);
   });
 
-  it("'card' 子簇的树枝边重定向到卡头节点并换 CanvasNode 把手 id", () => {
-    const edges = buildSpineEdges(islandLayout, clusters, headByCluKey);
+  it('树枝边 target 改为子站点', () => {
+    const edges = buildSpineEdges(islandLayout, clusters);
     const branch = edges.find(e => e.data?.isSpineEdge);
     expect(branch).toBeDefined();
     expect(branch!.source).toBe('station:B');
     expect(branch!.sourceHandle).toBe('s-bottom');
-    expect(branch!.target).toBe('node-b1-head'); // 不是 clu:b1
-    expect(branch!.targetHandle).toBe('left'); // CanvasNode 把手 id，非 't-left'
-    // 血缘高亮依赖 data 里的簇 id（target 已非 clu: 前缀，不能再靠解析 id）
+    expect(branch!.target).toBe('station:b1'); // target 改为子站点
+    expect(branch!.targetHandle).toBe('t-left'); // 站点把手 t-left
+    // 血缘高亮依赖 data 里的簇 id
     expect(branch!.data).toMatchObject({ parentClusterId: 'B', childClusterId: 'b1' });
   });
 
-  it('遗留胶囊子簇（无卡头映射）的树枝边保持 clu: 端点 + t- 把手', () => {
-    const edges = buildSpineEdges(islandLayout, clusters, new Map());
-    const branch = edges.find(e => e.data?.isSpineEdge)!;
-    expect(branch.target).toBe('clu:b1');
-    expect(branch.targetHandle).toBe('t-left');
-  });
-
   it('顶层簇折叠不切断主干边，主干按 sortKey 顺序连接', () => {
-    const edges = buildSpineEdges(islandLayout, clusters, headByCluKey);
+    const edges = buildSpineEdges(islandLayout, clusters);
     const trunks = edges.filter(e => e.data?.isSpineTrunk);
     // A 虽 collapsed，站点仍在画布上 → A→B 主干边必须存在
     expect(trunks).toHaveLength(1);
@@ -110,7 +105,7 @@ describe('canvasSpineAssembly', () => {
   });
 
   it('树枝边不得使用非法 type（未知 type 会被 RF 静默丢弃）', () => {
-    const edges = buildSpineEdges(islandLayout, clusters, headByCluKey);
+    const edges = buildSpineEdges(islandLayout, clusters);
     for (const e of edges) {
       // 只允许缺省（default bezier）或 RF 内置 'straight'
       expect(e.type === undefined || e.type === 'straight').toBe(true);

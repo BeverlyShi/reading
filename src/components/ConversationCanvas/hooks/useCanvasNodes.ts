@@ -106,6 +106,18 @@ export function useCanvasNodes(opts: {
 
     if (islandMode && !inFocus && islandLayout) {
       // ── 群岛概览：软轮廓区 + 簇 pill（无中心主题节点、无放射边；主题降为 header chip）──
+      // BEV-305：计算每个岛内的成员节点总数（用于「N 簇 · N 卡」文案）
+      const cardCountByIsland = new Map<string, number>();
+      for (const ib of islandLayout.islands) {
+        let cardCount = 0;
+        for (const c of clusters) {
+          if (!islandLayout.pos.has(cluNodeId(c.id))) continue; // 该簇不在该岛
+          // 统计这个簇的成员数
+          cardCount += foldedNodes.filter(n => n.clusterId === c.id).length;
+        }
+        cardCountByIsland.set(ib.id, cardCount);
+      }
+
       for (const ib of islandLayout.islands) {
         const realIsland = ib.id !== UNASSIGNED_ISLAND;
         groups.push({
@@ -116,6 +128,7 @@ export function useCanvasNodes(opts: {
           data: {
             islandId: ib.id, title: ib.title,
             clusterCount: topCountByIsland.get(ib.id) ?? 0,
+            cardCount: cardCountByIsland.get(ib.id) ?? 0,
             editable: realIsland,
             pinned: islandById.get(ib.id)?.positionLocked ?? false,
             onSaveTitle: handleSaveIslandTitle,

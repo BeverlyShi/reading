@@ -18,7 +18,7 @@
  * CanvasNodeReadContent 在 canvasNodeSections；本文件保留卡壳（工具条/角标/融合正文/加块）与主组件。
  */
 
-import { memo, Fragment } from 'react';
+import { memo, Fragment, useRef } from 'react';
 import { type NodeProps } from '@xyflow/react';
 import {
   BookOpen, ChevronRight, CornerDownRight, Layers, MessageSquareText, Trash2,
@@ -129,6 +129,7 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
   const detail = data.detail;
   const selected = data.selected ?? rfSelected;
   const editable = !!data.editable;
+  const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 旧节点（无 detail）→ 小标签回退，向后兼容
   if (!detail) {
@@ -171,8 +172,8 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
 
   const stateCls = expanded ? 'shadow-[var(--canvas-shadow-lg)]' : 'shadow-[var(--canvas-shadow)] hover:shadow-[var(--canvas-shadow-lg)]';
   const selectedCls = selected ? 'ring-2 ring-[var(--canvas-accent)]/45 ring-offset-1 ring-offset-background' : '';
-  // 方案A：card 母簇卡头 = 统一胶囊——加宽 340、无圆点/无左色轴、钴蓝描边；存量节点保持旧壳。
-  // 圆角两分支同为 xl(14px)，收敛掉 rounded-[14px] 任意值写法（design-spec §3）。
+  // 方案A：card 母簇卡头 = 单行细 pill——白底、淡边、圆角、padding 9x12、单行文字 13px/600
+  // 存量节点保持旧壳（圆角 xl=14px）。
   const radiusCls = 'rounded-xl';
 
   return (
@@ -180,63 +181,96 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
       <NodeTools id={id} onReadOrigin={data.hasSource ? data.onReadOrigin : undefined} onAsk={data.onAskFollowup} onDelete={effEditable ? data.onDeleteNode : undefined} />
       <EdgeHandles />
 
-      {/* 内层容器：card 用钴蓝淡描边胶囊（无左色轴）；存量保留钴蓝左色条。圆角靠子块自身控制。 */}
+      {/* 内层容器：card 用白底淡边 pill（无左色轴）；存量保留钴蓝左色条。圆角靠子块自身控制。
+          折叠态 pill 锁 40px 定高（h-10，含边框）——与子簇胶囊同一套壳，圆角观感才一致。 */}
       <div
-        className={'overflow-hidden border bg-[var(--canvas-node)] ' + radiusCls + ' ' + (isCard ? '' : 'border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)]')}
-        style={isCard ? { borderColor: 'color-mix(in srgb, var(--canvas-accent) 22%, var(--canvas-node-bd))' } : undefined}
+        className={'overflow-hidden border bg-[var(--canvas-node)] ' + radiusCls + ' ' + (isCard && !expanded ? 'h-10 ' : '') + (isCard ? 'border-[var(--canvas-rule)]' : 'border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)]')}
       >
-        {/* 标题行：钴蓝淡底 + 标题。card 渲话题标题(无圆点、可多行、静止封 3 行)，存量渲结论(带圆点)。
-            items-start + 圆点顶部微调，让多行标题时圆点对齐首行。 */}
-        <div className={'flex items-start gap-2 bg-[var(--canvas-accent-tint)] ' + (isCard ? 'px-3.5 py-2.5 ' : 'px-3 py-2 ') + (headBorder ? 'border-b border-[var(--canvas-node-bd)]' : '')}>
-          {!isCard && <span className="mt-1 h-2 w-2 flex-none rounded-full bg-[var(--canvas-accent)]" />}
-          <div className="min-w-0 flex-1">
-            {isCard ? (
-              effEditable ? (
+        {/* card 卡头：单行 pill，整个行单击打开详情页；标题双击改名（EditableText 支持）。
+            延迟法：onClick 里 setTimeout ~220ms 后触发打开，onDoubleClick 进编辑时 clearTimeout 取消。
+            行内：标题(单行 truncate) + 徽章(margin-left auto)。
+            样式：白底 --canvas-node、1px 淡边 --canvas-rule、padding 9px 12px、字 13px/600。 */}
+        {isCard ? (
+          <div
+            className={'flex items-center gap-2 px-3 ' + (expanded ? 'py-2' : 'h-full')}
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              if (clickTimerRef.current) return; // 编辑中，容器 onClick 不触发
+              clickTimerRef.current = setTimeout(() => {
+                clickTimerRef.current = null;
+                data.onToggleExpand?.(id);
+              }, 220);
+            }}
+            onDoubleClick={() => {
+              if (clickTimerRef.current) { clearTimeout(clickTimerRef.current); clickTimerRef.current = null; }
+            }}
+          >
+            <div className="min-w-0 flex-1">
+              {effEditable ? (
                 <EditableText
                   value={data.cardTitle ?? ''} placeholder="未命名话题" singleLine idleClamp
                   autoEdit={!!data.autoFocusTitle}
                   onEditStart={() => data.onSelect?.(id)}
                   onCommit={t => data.onSaveCardTitle?.(t)}
-                  className="text-[14px] font-semibold leading-snug text-[var(--canvas-accent-title)]"
+                  className="truncate text-[13px] font-semibold leading-snug text-[var(--canvas-body)]"
                 />
               ) : (
-                <span className="line-clamp-3 text-[14px] font-semibold leading-snug text-[var(--canvas-accent-title)]">{data.cardTitle}</span>
+                <span className="truncate text-[13px] font-semibold leading-snug text-[var(--canvas-body)]">{data.cardTitle}</span>
               )
-            ) : effEditable ? (
-              <EditableText
-                value={data.label} placeholder="未命名" singleLine
-                autoEdit={!!data.autoFocusTitle}
-                onEditStart={() => data.onSelect?.(id)}
-                onCommit={saveLabel}
-                className="text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]"
-              />
-            ) : (
-              <span className="text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]">{data.label}</span>
+              }
+            </div>
+            {merge && (
+              <MergeBadge count={merge.count} members={merge.members} onUnmerge={data.onUnmergeMember} onSetPrimary={data.onSetMergePrimary} />
+            )}
+            {!merge && !!data.crossRef && data.crossRef > 0 && (
+              <span
+                title="同一概念的不同侧面，另有提及"
+                className="flex-none rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--canvas-sum)]"
+              >另{data.crossRef}处</span>
+            )}
+            {/* BEV-305：折叠簇的隐藏后代计数，pill 内右侧（margin-left auto） */}
+            {!!data.hiddenDescendants && data.hiddenDescendants > 0 && (
+              <span
+                title={`已收起 ${data.hiddenDescendants} 个子话题，点左侧站点展开`}
+                className="ml-auto flex-none rounded-full px-2 py-0.5 text-[10px] font-semibold text-[var(--canvas-accent)]"
+                style={{ background: 'color-mix(in srgb, var(--canvas-accent) 12%, var(--canvas-node))' }}
+              >+{data.hiddenDescendants}</span>
             )}
           </div>
-          {merge && (
-            <MergeBadge count={merge.count} members={merge.members} onUnmerge={data.onUnmergeMember} onSetPrimary={data.onSetMergePrimary} />
-          )}
-          {!merge && !!data.crossRef && data.crossRef > 0 && (
-            <span
-              title="同一概念的不同侧面，另有提及"
-              className="flex-none rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--canvas-sum)]"
-            >另{data.crossRef}处</span>
-          )}
-          {/* BEV-305：折叠簇的隐藏后代计数（点左侧站点展开） */}
-          {isCard && !!data.hiddenDescendants && data.hiddenDescendants > 0 && (
-            <span
-              title={`已收起 ${data.hiddenDescendants} 个子话题，点左侧站点展开`}
-              className="mt-0.5 flex-none rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-[var(--canvas-accent)]"
-              style={{ background: 'color-mix(in srgb, var(--canvas-accent) 12%, var(--canvas-node))' }}
-            >+{data.hiddenDescendants}</span>
-          )}
-          {showChevron && (
-            <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); data.onToggleExpand?.(id); }} className={'nodrag mt-0.5 flex-none ' + (isCard ? 'text-[var(--canvas-accent)]' : 'text-muted-foreground')}>
-              <ChevronRight className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`} />
-            </button>
-          )}
-        </div>
+        ) : (
+          /* 存量卡头（非 card 分支）保留原样式 */
+          <div className={'flex items-start gap-2 bg-[var(--canvas-accent-tint)] px-3 py-2 ' + (headBorder ? 'border-b border-[var(--canvas-node-bd)]' : '')}>
+            <span className="mt-1 h-2 w-2 flex-none rounded-full bg-[var(--canvas-accent)]" />
+            <div className="min-w-0 flex-1">
+              {effEditable ? (
+                <EditableText
+                  value={data.label} placeholder="未命名" singleLine
+                  autoEdit={!!data.autoFocusTitle}
+                  onEditStart={() => data.onSelect?.(id)}
+                  onCommit={saveLabel}
+                  className="text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]"
+                />
+              ) : (
+                <span className="text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]">{data.label}</span>
+              )}
+            </div>
+            {merge && (
+              <MergeBadge count={merge.count} members={merge.members} onUnmerge={data.onUnmergeMember} onSetPrimary={data.onSetMergePrimary} />
+            )}
+            {!merge && !!data.crossRef && data.crossRef > 0 && (
+              <span
+                title="同一概念的不同侧面，另有提及"
+                className="flex-none rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--canvas-sum)]"
+              >另{data.crossRef}处</span>
+            )}
+            {showChevron && (
+              <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); data.onToggleExpand?.(id); }} className="nodrag mt-0.5 flex-none text-muted-foreground">
+                <ChevronRight className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`} />
+              </button>
+            )}
+          </div>
+        )}
 
         {/* 摘要：存量节点常驻；card 仅展开态显示（折叠只剩话题标题，见 isCard/showSummary） */}
         {showSummary && (

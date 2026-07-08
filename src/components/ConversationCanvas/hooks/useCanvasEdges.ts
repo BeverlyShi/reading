@@ -200,11 +200,11 @@ export function useCanvasEdges(opts: {
       });
     }
     // BEV-274/305 群岛：簇→子簇归属枝（去主题放射边）。
-    // BEV-305 树形岛用 spine 边替代旧的树枝边
+    // BEV-305 树形岛用 spine 边替代旧的树枝边（target 改为子站点，不再需要 cardHeadByCluKey 重定向）
     if (islandMode && islandLayout && !inFocus) {
       if (islandLayout.stations) {
-        // 树形岛：用 buildSpineEdges 生成（'card' 簇端点经 cardHeadByCluKey 重定向到卡头），并应用血缘高亮
-        const spineEdges = buildSpineEdges(islandLayout, clusters, cardHeadByCluKey);
+        // 树形岛：用 buildSpineEdges 生成，并应用血缘高亮
+        const spineEdges = buildSpineEdges(islandLayout, clusters);
         list.push(...spineEdges.map(edge => applyLineageHighlightToEdge(edge, lineageIds)));
       } else {
         // 平铺岛：旧逻辑（BEV-295 轴向语义）

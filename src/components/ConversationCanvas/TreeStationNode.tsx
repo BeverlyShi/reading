@@ -1,11 +1,12 @@
 /**
  * TreeStationNode.tsx — 岛内树形簇的站点圆形节点（BEV-305）
  *
- * 每个有子簇的顶层或子簇显示为一个实心圆（站点）：
- * - 一级簇：22px 直径、`--canvas-accent` 底色、白色 chevron down
- * - 子级簇：20px 直径、同色、同 chevron
- * - Collapsed 时 chevron 旋转 -90°
- * - 叶簇（无子簇）：10px 空心小圆点，无交互
+ * 站点分级样式（原型规格）：
+ * - 一级簇（depth=0）：22px 实心圆、accent 底色、白色 SVG chevron + 常驻光环 box-shadow
+ * - 子级簇（depth>0）：20px 白底 + 2px accent 描边、accent 色 SVG chevron + 常驻光环
+ * - 叶簇（无子）：10px 小圆点、2px 边框 color-mix(accent 55%, transparent)、底色填 node
+ * - Collapsed 时 chevron 旋转 -90°（150-200ms 过渡）
+ * - 光环（有子站点）：常驻 0 0 0 3px 14% mix；hover 时 5px 24% mix；血缘高亮时 5px 30% mix
  *
  * 点击站点切换折叠态（调 setClusterCollapsed）。
  * 不可拖、不可选（ReactFlow 原生 props）。
@@ -53,7 +54,7 @@ export function TreeStationNode({ data }: NodeProps) {
   const diameter = depth === 0 ? 22 : 20;
 
   if (!hasChildren) {
-    // 叶簇：10px 空心小圆点
+    // 叶簇：10px 小圆点、2px 边框 color-mix(accent 55%, transparent)、底色 node
     return (
       <div className="tree-station-leaf">
         <div
@@ -61,7 +62,9 @@ export function TreeStationNode({ data }: NodeProps) {
             width: '10px',
             height: '10px',
             borderRadius: '50%',
-            border: '2px solid var(--canvas-accent)',
+            border: '2px solid',
+            borderColor: 'color-mix(in srgb, var(--canvas-accent) 55%, transparent)',
+            backgroundColor: 'var(--canvas-node)',
             cursor: 'default',
           }}
         />
@@ -70,7 +73,18 @@ export function TreeStationNode({ data }: NodeProps) {
     );
   }
 
-  // 有子簇的站点：实心圆 + chevron
+  // 有子簇的站点：
+  // 一级（depth=0）：22px 实心圆、accent 底、白色 SVG chevron
+  // 子级（depth>0）：20px 白底 + 2px accent 描边、accent 色 SVG chevron
+  // 光环：常驻 0 0 0 3px 14% mix；blood lineage 时改为 0 0 0 5px 30% mix
+  const isParent = depth === 0;
+  const circleStyle = isParent
+    ? { backgroundColor: 'var(--canvas-accent)', borderColor: 'transparent', border: 'none' }
+    : { backgroundColor: 'var(--canvas-node)', borderColor: 'var(--canvas-accent)', border: '2px solid' };
+  const chevronColor = isParent ? 'white' : 'var(--canvas-accent)';
+  const glowOpacity = isLineage ? 30 : 14;
+  const glowRadius = isLineage ? '5px' : '3px';
+
   return (
     <>
       <button
@@ -82,32 +96,35 @@ export function TreeStationNode({ data }: NodeProps) {
           width: `${diameter}px`,
           height: `${diameter}px`,
           borderRadius: '50%',
-          backgroundColor: 'var(--canvas-accent)',
-          border: 'none',
+          ...circleStyle,
           cursor: 'pointer',
           padding: 0,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: 'white',
-          fontSize: '12px',
-          fontWeight: 'bold',
-          transition: 'transform 150ms ease-out, ring 150ms ease-out',
-          outline: isLineage ? '2px solid var(--canvas-accent)' : 'none',
-          outlineOffset: '3px',
+          transition: 'transform 150ms ease-out, box-shadow 200ms ease-out',
+          boxShadow: `0 0 0 ${glowRadius} color-mix(in srgb, var(--canvas-accent) ${glowOpacity}%, transparent)`,
         }}
       >
-        <span
+        {/* SVG chevron down：10px viewBox、path "M2 3.5 L5 6.5 L8 3.5"、strokeWidth 1.8、round cap/join、collapsed 旋转 -90° */}
+        <svg
+          width="10"
+          height="10"
+          viewBox="0 0 10 10"
           style={{
             transform: isCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
             transition: 'transform 150ms ease-out',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
           }}
         >
-          ▼
-        </span>
+          <path
+            d="M2 3.5 L5 6.5 L8 3.5"
+            stroke={chevronColor}
+            strokeWidth="1.8"
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
       </button>
       <StationHandles />
     </>

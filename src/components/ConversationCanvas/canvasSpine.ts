@@ -2,22 +2,27 @@
  * canvasSpine.ts — 岛内多级簇树形干支脉络布局（BEV-305）
  *
  * 纯函数、零副作用、无 DOM/React 依赖。对岛内树形簇做竖排布局：
- * - 深度缩进 34px/级
- * - 竖排，行距沿用 TREE_GAP.row (22px)
+ * - 站点列（左侧，宽 STATION_COL = 32px）：22px 站点 + 10px 与卡间距
+ * - 卡片列：x = STATION_COL + depth * DEPTH_INDENT，右边缘对齐
+ * - 竖排，行距分层：顶层簇间 10px，子簇间 8px
  * - 每个簇左侧一个圆形站点，父→子用贝塞尔连线
  * - collapsed 簇的子树完全隐藏，不参与坐标计算
  * - 计算隐藏的后代计数（用于「+N」徽章）
+ * - 宽度按深度收窄：w = max(box.w - depth*DEPTH_INDENT, 220)，右边缘对齐
  */
 
 import type { CanvasCluster } from '../../services/canvasService';
-import { TREE_GAP } from './canvasTree';
+
+/** 站点列宽度（22px 站点 + 10px 与卡间距） */
+export const STATION_COL = 32;
 
 /** 深度缩进量（像素/级） */
-export const DEPTH_INDENT = 34;
+export const DEPTH_INDENT = 38;
 
-/** 站点圆形直径 */
-const STATION_DIAMETER = 22; // 一级站点
-const STATION_DIAMETER_CHILD = 20; // 子级站点
+/** 顶层簇间行距 */
+const SPINE_GAP_TOP = 10;
+/** 子簇间行距 */
+const SPINE_GAP_CHILD = 8;
 
 /**
  * 站点垂直对齐上限：boxSizeOf 给的是「估算盒高」（卡片堆/展开卡可能远高于折叠态实际渲染高），
@@ -31,6 +36,8 @@ export interface SpineLayout {
   positions: Map<string, { x: number; y: number }>;
   /** 每个簇的站点圆心坐标（相对坐标系） */
   stations: Map<string, { x: number; y: number }>;
+  /** 每个簇的有效宽度（按深度收窄：max(box.w - depth*DEPTH_INDENT, 220)） */
+  widths: Map<string, number>;
   /** 父→子连线对 [parentClusterId, childClusterId] */
   links: Array<[string, string]>;
   /** 折叠簇 → 被隐藏后代总数 */
@@ -56,10 +63,12 @@ export function layoutSpineTree(
 ): SpineLayout {
   const positions = new Map<string, { x: number; y: number }>();
   const stations = new Map<string, { x: number; y: number }>();
+  const widths = new Map<string, number>();
   const links: Array<[string, string]> = [];
   const hiddenCounts = new Map<string, number>();
 
   let cursor = 0; // 竖向游标
+  let lastGap = 0; // 最后一行的间距（用于最后调整）
 
   // 递归布局函数：返回该簇及其子树占用的竖向高度
   const layoutSubtree = (
@@ -67,15 +76,17 @@ export function layoutSpineTree(
     depth: number,
     parentY?: number,
   ): number => {
-    const x = depth * DEPTH_INDENT;
+    const x = STATION_COL + depth * DEPTH_INDENT;
     const y = cursor;
 
     const box = boxSizeOf(cluster.id);
+    // 宽度按深度收窄（pill 右边缘对齐）
+    const effectiveWidth = Math.max(box.w - depth * DEPTH_INDENT, 220);
+    widths.set(cluster.id, effectiveWidth);
     positions.set(cluster.id, { x, y });
 
-    // 站点圆心：在卡片左侧中央
-    const stationDiameter = depth === 0 ? STATION_DIAMETER : STATION_DIAMETER_CHILD;
-    const stationX = x - stationDiameter / 2 - 6; // 6px 左边距
+    // 站点圆心：各深度站点都居中在自己那格 22px 列轴上（x = depth*DEPTH_INDENT + 11）
+    const stationX = depth * DEPTH_INDENT + 11; // 11 = 22/2（站点直径的一半）
     const stationY = y + Math.min(box.h / 2, STATION_ALIGN_MAX);
     stations.set(cluster.id, { x: stationX, y: stationY });
 
@@ -84,7 +95,10 @@ export function layoutSpineTree(
       links.push([cluster.parentClusterId!, cluster.id]);
     }
 
-    cursor += box.h + TREE_GAP.row;
+    // 行距分层：顶层簇间 10px，子簇间 8px
+    const gap = depth === 0 ? SPINE_GAP_TOP : SPINE_GAP_CHILD;
+    cursor += box.h + gap;
+    lastGap = gap; // 记下最后一行的间距
 
     const children = childrenByParent.get(cluster.id) ?? [];
     let hiddenDescendants = 0;
@@ -103,7 +117,7 @@ export function layoutSpineTree(
       hiddenCounts.set(cluster.id, hiddenDescendants);
     }
 
-    return cursor - y - TREE_GAP.row; // 减去最后一个 TREE_GAP.row
+    return cursor - y - gap; // 减去最后的间隙
   };
 
   // 布局所有顶层簇
@@ -111,20 +125,22 @@ export function layoutSpineTree(
     layoutSubtree(cluster, 0);
   }
 
-  // 调整为相对坐标（从 0 开始）
+  // 调整为相对坐标（从 0 开始）——去掉最后一行的间距
   if (cursor > 0) {
-    cursor -= TREE_GAP.row; // 移除最后的间隙
+    cursor -= lastGap; // 移除最后一行的实际间隙（而非固定顶层间距）
   }
 
-  // 计算包围盒（最大宽度 = 各可见簇的 x + 宽度）
+  // 计算包围盒（最大宽度 = 各可见簇的 x + 有效宽度）
   let maxWidth = 0;
   for (const [id, pos] of positions) {
-    maxWidth = Math.max(maxWidth, pos.x + boxSizeOf(id).w);
+    const width = widths.get(id) ?? boxSizeOf(id).w;
+    maxWidth = Math.max(maxWidth, pos.x + width);
   }
 
   return {
     positions,
     stations,
+    widths,
     links,
     hiddenCounts,
     bounds: { w: maxWidth, h: cursor },

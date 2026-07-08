@@ -22,7 +22,7 @@ import type { CanvasCluster } from '../../services/canvasService';
 
 // ── 间距常量 ──────────────────────────────────────────────────────────────────
 /** 软轮廓内边距（四周）。 */
-export const ISLAND_PAD = 28;
+export const ISLAND_PAD = 20;
 /** 岛名 header 带高（轮廓顶部留给岛名 + 簇数角标，P3 渲染）。 */
 export const ISLAND_HEADER = 40;
 /** 岛与岛之间的最小间隙（装箱保证 ≥ 此值，绝不重叠）。 */
@@ -120,7 +120,8 @@ function layoutInteriorSpine(
       id: cluNodeId(clusterId),
       x: pos.x,
       y: pos.y,
-      w: box.w,
+      // 宽度取 layoutSpineTree 的按深度收窄值（pill 右缘对齐），兜底原始估宽
+      w: spine.widths.get(clusterId) ?? box.w,
       h: box.h,
     });
   }

@@ -78,11 +78,17 @@ export function useIslandLayout(opts: {
     return arr;
   }, [islands, clustersByIsland.hasUnassigned, clustersByIsland.map, pendingPlacementIds]);
 
-  // BEV-285 阶段2：卡簇按 archetype + 要点数估算尺寸喂给布局，避免与邻居重叠；旧图簇仍用 pill 固定尺寸。
+  // BEV-285 阶段2：卡簇按 archetype + 要点数估算尺寸喂给布局，避免与邻居重叠。
+  // BEV-305：树形干支脉络岛中的簇改为单行 pill 定高（40px）。
   const cardSizeOf = useCallback((cid: string) => {
     const c = clusterById.get(cid);
+    // BEV-305：子簇（恒渲 40px 单行胶囊）必须最先判——'card'/遗留 archetype 子簇否则落进下方
+    // archetype 估高分支拿到旧完整卡尺寸（真机症状：叶簇小圆点比胶囊中心低 13px、槽位虚高）。
+    // 名义宽度给满 CARD_NODE_W，按深度收窄在 layoutSpineTree 做（子簇右缘与母簇对齐）。
+    if (c?.parentClusterId != null) {
+      return { w: CARD_NODE_W, h: 40 };
+    }
     // BEV-297：统一卡片簇（哨兵 'card'）——成员 CanvasNode 竖排，槽位 = Σ 各节点估算高 + 间距。
-    // 子簇折叠态渲 BEV-295 胶囊（isCardStack=false）→ 落到下方分支按折叠卡尺寸占位（与遗留子簇胶囊一致）
     if (c && isCardStack(c)) {
       const nodesOf = foldedNodes
         .filter(n => n.clusterId === cid)
@@ -92,7 +98,7 @@ export function useIslandLayout(opts: {
       // 卡头（nodesOf[0]，orderIndex 最小）按话题标题估高；非卡头维持旧估高（结论+摘要+积木）。
       // 进出进回归：卡恒折叠估高（渲染层同口径），存量 cardExpanded=true 不再撑大槽位。
       for (const n of nodesOf) h += estimateCanvasNodeSize(n, false, n === nodesOf[0] ? (c.title ?? '') : undefined).h + GAP;
-      return { w: CARD_NODE_W, h: Math.max(h - GAP, 96) };
+      return { w: CARD_NODE_W, h: Math.max(h - GAP, 40) };
     }
     if (c?.archetype) {
       const nodesOf = foldedNodes.filter(n => n.clusterId === cid);
