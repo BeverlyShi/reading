@@ -14,13 +14,14 @@ import type { DockState } from './hooks/useDetailDockState';
 
 interface DetailOutlineRailProps {
   dockState: DockState;
+  currentId: string;
   tocOpen: boolean;
   overlayOpen: boolean;
   onOverlayToggle: () => void;
 }
 
 export function DetailOutlineRail({
-  dockState, tocOpen, overlayOpen, onOverlayToggle,
+  dockState, currentId, tocOpen, overlayOpen, onOverlayToggle,
 }: DetailOutlineRailProps) {
   // Esc 关浮层（降级态）：capture + preventDefault 让上层 Esc 处理经 defaultPrevented 让行
   useEffect(() => {
@@ -33,6 +34,13 @@ export function DetailOutlineRail({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [dockState, overlayOpen, onOverlayToggle]);
+
+  // 浮层中点选大纲项跳转后自动关（currentId 变化时，对齐原型「点选即关」）
+  useEffect(() => {
+    if (dockState === 'none' && overlayOpen) {
+      onOverlayToggle();
+    }
+  }, [currentId, dockState, overlayOpen, onOverlayToggle]);
 
   if (dockState === 'none') {
     // 降级态：临时浮层（absolute in page） + 中央提示药丸
@@ -61,7 +69,7 @@ export function DetailOutlineRail({
                 </button>
               </div>
               <div className="overflow-y-auto" style={{ maxHeight: 'min(60vh, 520px)' }}>
-                <OutlineSidebar />
+                <OutlineSidebar variant="float" />
               </div>
             </div>
           </>
@@ -76,24 +84,24 @@ export function DetailOutlineRail({
     );
   }
 
-  // 停靠态（full/tight）：rail 直接排在灰底上，无额外容器样式
+  // 停靠态（full/tight）：rail 直接排在灰底上，sticky 跟随外层滚动
   const railWidth = dockState === 'full' ? 232 : 204;
 
   return (
     <div
-      className="shrink-0 overflow-y-auto sticky top-0"
+      className="shrink-0 sticky top-0 self-start"
       style={{
         width: tocOpen ? railWidth : 0,
         transition: `width 280ms cubic-bezier(0.22, 1, 0.36, 1)`,
       }}
     >
       {tocOpen && (
-        <div className="h-full bg-[var(--canvas-bg)] p-2.5 pb-8 pt-14">
-          {/* 标头：「研究大纲 · 画布结论投影」灰字 */}
+        <div className="h-full bg-[var(--canvas-bg)] p-2.5 pb-8">
+          {/* 标头：「研究大纲 · 画布结论投影」灰字（顶部让位由外层两列组 pt-14 提供） */}
           <div className="mb-2 px-1 text-[11.5px] font-bold tracking-wide text-[var(--canvas-sum)]">
             研究大纲 · 画布结论投影
           </div>
-          <OutlineSidebar />
+          <OutlineSidebar variant="rail" />
         </div>
       )}
     </div>

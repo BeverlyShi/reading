@@ -39,8 +39,10 @@ function pathToNode(node: ClusterTreeNode, targetId: string, acc: string[] = [])
   return null;
 }
 
+type TreeRowVariant = 'float' | 'rail';
+
 function TreeRow({
-  node, depth, currentId, clusterById, expanded, onToggle, onNavigate,
+  node, depth, currentId, clusterById, expanded, onToggle, onNavigate, variant = 'float',
 }: {
   node: ClusterTreeNode;
   depth: number;
@@ -49,6 +51,7 @@ function TreeRow({
   expanded: Set<string>;
   onToggle: (id: string) => void;
   onNavigate: (id: string) => void;
+  variant?: TreeRowVariant;
 }) {
   const cluster = clusterById.get(node.id);
   const hasKids = node.children.length > 0;
@@ -56,37 +59,57 @@ function TreeRow({
   const isCurrent = node.id === currentId;
   const cnt = hasKids ? subtreeCount(node) : 0;
   const kind = depth === 0 ? '母簇' : '子话题';
+
+  // rail 变体：无缩进占位、小字号
+  const isRail = variant === 'rail';
+  const paddingLeft = isRail ? 6 : 6 + depth * 14;
+  const textSize = isRail ? 'text-[12px]' : 'text-[13px]';
+
   return (
     <div>
       <div
         className={
-          'group flex cursor-pointer items-center gap-1 rounded-lg py-1.5 pr-2 text-[13px] leading-tight transition-colors ' +
+          `group flex cursor-pointer items-center gap-1 rounded-lg py-1.5 pr-2 leading-tight transition-colors ${textSize} ` +
           (isCurrent
             ? 'bg-[var(--canvas-accent-soft)] font-bold text-[var(--canvas-accent-title)]'
             : 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-th)]')
         }
-        style={{ paddingLeft: 6 + depth * 14 }}
+        style={{ paddingLeft }}
         onClick={() => onNavigate(node.id)}
       >
-        <button
-          type="button"
-          aria-label={hasKids ? (isOpen ? '折叠' : '展开') : undefined}
-          className={'flex h-4 w-4 flex-none items-center justify-center text-[var(--canvas-sum)] ' + (hasKids ? 'hover:text-[var(--canvas-accent)]' : 'invisible')}
-          onClick={e => { e.stopPropagation(); onToggle(node.id); }}
-        >
-          {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-        </button>
+        {/* rail 变体：仅有子项时渲箭头，否则不占位 */}
+        {hasKids ? (
+          <button
+            type="button"
+            aria-label={isOpen ? '折叠' : '展开'}
+            className="flex h-4 w-4 flex-none items-center justify-center text-[var(--canvas-sum)] hover:text-[var(--canvas-accent)]"
+            onClick={e => { e.stopPropagation(); onToggle(node.id); }}
+          >
+            {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          </button>
+        ) : isRail ? null : (
+          <button
+            type="button"
+            className="flex h-4 w-4 flex-none items-center justify-center invisible"
+          />
+        )}
         <span className={'h-[6px] w-[6px] flex-none rounded-full ' + (isCurrent ? 'bg-[var(--canvas-accent)]' : 'bg-[var(--canvas-rule)]')} />
-        <span className="min-w-0 flex-1 truncate">{cluster?.title || '未命名'}</span>
-        <span className={'flex-none rounded px-1.5 py-px text-[10px] font-bold ' + (isCurrent ? 'bg-[var(--canvas-node)] text-[var(--canvas-accent-title)]' : 'bg-[var(--canvas-th)] text-[var(--canvas-sum)]')}>
-          {hasKids ? `簇·${cnt}` : kind}
+        {/* rail 变体：两行完整换行，无截断；float 变体：单行截断 */}
+        <span className={`min-w-0 flex-1 ${isRail ? 'line-clamp-2' : 'truncate'}`}>
+          {cluster?.title || '未命名'}
         </span>
+        {/* rail 变体：隐藏徽章 */}
+        {!isRail && (
+          <span className={'flex-none rounded px-1.5 py-px text-[10px] font-bold ' + (isCurrent ? 'bg-[var(--canvas-node)] text-[var(--canvas-accent-title)]' : 'bg-[var(--canvas-th)] text-[var(--canvas-sum)]')}>
+            {hasKids ? `簇·${cnt}` : kind}
+          </span>
+        )}
       </div>
       {hasKids && isOpen && (
         <div>
           {node.children.map(c => (
             <TreeRow key={c.id} node={c} depth={depth + 1} currentId={currentId}
-              clusterById={clusterById} expanded={expanded} onToggle={onToggle} onNavigate={onNavigate} />
+              clusterById={clusterById} expanded={expanded} onToggle={onToggle} onNavigate={onNavigate} variant={variant} />
           ))}
         </div>
       )}
@@ -100,7 +123,7 @@ function TreeRow({
  * 当前节点的祖先链恒展开；其余节点默认展开，除非用户手动折叠（collapsedIds）。
  */
 export function ClusterSubtreeNav({
-  root, currentId, clusterById, collapsedIds, onToggleCollapse, onNavigate,
+  root, currentId, clusterById, collapsedIds, onToggleCollapse, onNavigate, variant = 'float',
 }: {
   root: ClusterTreeNode;
   currentId: string;
@@ -108,6 +131,7 @@ export function ClusterSubtreeNav({
   collapsedIds: Set<string>;
   onToggleCollapse: (id: string) => void;
   onNavigate: (id: string) => void;
+  variant?: TreeRowVariant;
 }) {
   const expanded = useMemo(() => {
     const anc = new Set(pathToNode(root, currentId) ?? [root.id]);
@@ -121,7 +145,7 @@ export function ClusterSubtreeNav({
   }, [root, currentId, collapsedIds]);
   return (
     <TreeRow node={root} depth={0} currentId={currentId} clusterById={clusterById}
-      expanded={expanded} onToggle={onToggleCollapse} onNavigate={onNavigate} />
+      expanded={expanded} onToggle={onToggleCollapse} onNavigate={onNavigate} variant={variant} />
   );
 }
 
@@ -209,34 +233,37 @@ export function SubtopicDetailPanel({
         )}
       </div>
 
-      <div className={`flex min-h-0 flex-1 justify-center ${dockState === 'tight' ? 'gap-[26px]' : 'gap-11'}`}>
-        {/* 子树导航（单书镜头兜底；主题镜头由左栏大纲承担或浮层，此处不渲染） */}
-        {showTree && (
-          <div className="flex w-[260px] flex-none flex-col border-r border-[var(--canvas-rule)] bg-[var(--canvas-node)]">
-            <div className="flex flex-none items-center justify-between px-4 pb-2 pt-3">
-              <span className="min-w-0 truncate text-[11px] font-bold uppercase tracking-wide text-[var(--canvas-sum)]" title={rootTitle}>
-                簇结构 · {rootTitle}
-              </span>
-              <button
-                type="button"
-                className="flex-none text-[11px] font-semibold text-[var(--canvas-accent)] hover:underline"
-                onClick={onCollapseAll}
-              >
-                全部折叠
-              </button>
+      {/* 主题镜头：整页滚动外层；单书镜头：内层滚动（原状） */}
+      <div className={`flex min-h-0 flex-1 ${!showTree ? 'overflow-y-auto detail-panel-scroll' : ''}`}>
+        {/* 两列组：正文 + rail（主题镜头时），或正文(单书时) */}
+        <div className={`flex justify-center w-full ${dockState === 'tight' ? 'gap-[26px]' : 'gap-11'} ${!showTree ? 'pt-14' : ''}`}>
+          {/* 子树导航（单书镜头兜底；主题镜头由左栏大纲承担或浮层，此处不渲染） */}
+          {showTree && (
+            <div className="flex w-[260px] flex-none flex-col border-r border-[var(--canvas-rule)] bg-[var(--canvas-node)]">
+              <div className="flex flex-none items-center justify-between px-4 pb-2 pt-3">
+                <span className="min-w-0 truncate text-[11px] font-bold uppercase tracking-wide text-[var(--canvas-sum)]" title={rootTitle}>
+                  簇结构 · {rootTitle}
+                </span>
+                <button
+                  type="button"
+                  className="flex-none text-[11px] font-semibold text-[var(--canvas-accent)] hover:underline"
+                  onClick={onCollapseAll}
+                >
+                  全部折叠
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-8">
+                <ClusterSubtreeNav root={root} currentId={currentId} clusterById={clusterById}
+                  collapsedIds={collapsedIds} onToggleCollapse={onToggleCollapse} onNavigate={onNavigate} />
+              </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-8">
-              <ClusterSubtreeNav root={root} currentId={currentId} clusterById={clusterById}
-                collapsedIds={collapsedIds} onToggleCollapse={onToggleCollapse} onNavigate={onNavigate} />
-            </div>
-          </div>
-        )}
+          )}
 
-        {/* 阅读栏：主体正文列 */}
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[640px] px-7 pt-14 pb-7">
-            {/* 标题下沉到页内：徽章 + 22px 加粗标题 + 12px 灰提示 */}
-            <div className="mb-5 flex flex-col gap-2">
+          {/* 阅读栏：主体正文列 */}
+          <div className={showTree ? 'min-h-0 flex-1 overflow-y-auto' : 'flex-1'}>
+            <div className="mx-auto w-full max-w-[640px] px-7 pb-7">
+              {/* 标题下沉到页内：徽章 + 22px 加粗标题 + 12px 灰提示 */}
+              <div className="mb-5 flex flex-col gap-2">
               <div className="flex items-center gap-1.5">
                 <span className="flex-none rounded-md bg-[var(--canvas-accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--canvas-accent-title)]">
                   {root.id === currentId ? '母簇' : '子话题'}
@@ -258,30 +285,32 @@ export function SubtopicDetailPanel({
               </div>
             </div>
 
-            {/* 正文内容 */}
-            {readerData
-              ? <ConclusionCardContent data={readerData} />
-              : cardNodes && cardNodes.length > 0
-                ? cardNodes.map(n => onSaveNode
-                    // 页内编辑（第二步）：与画布展开卡同一套编辑语言——双击改字段、积木就地增删改、底部加块
-                    ? <CanvasNodeEditContent key={n.id} label={n.label} detail={n.detail}
-                        onSave={(label, detail) => onSaveNode(n.id, label, detail)} />
-                    : <CanvasNodeReadContent key={n.id} label={n.label} detail={n.detail} />)
-                : <div className="rounded-2xl border border-dashed border-[var(--canvas-rule)] p-10 text-center text-[13px] text-[var(--canvas-sum)]">
-                    这个子话题还没有结论卡内容。
-                  </div>}
+              {/* 正文内容 */}
+              {readerData
+                ? <ConclusionCardContent data={readerData} />
+                : cardNodes && cardNodes.length > 0
+                  ? cardNodes.map(n => onSaveNode
+                      // 页内编辑（第二步）：与画布展开卡同一套编辑语言——双击改字段、积木就地增删改、底部加块
+                      ? <CanvasNodeEditContent key={n.id} label={n.label} detail={n.detail}
+                          onSave={(label, detail) => onSaveNode(n.id, label, detail)} />
+                      : <CanvasNodeReadContent key={n.id} label={n.label} detail={n.detail} />)
+                  : <div className="rounded-2xl border border-dashed border-[var(--canvas-rule)] p-10 text-center text-[13px] text-[var(--canvas-sum)]">
+                      这个子话题还没有结论卡内容。
+                    </div>}
+            </div>
           </div>
-        </div>
 
-        {/* 大纲 rail（主题镜头）：三档停靠或浮层 */}
-        {!showTree && (
-          <DetailOutlineRail
-            dockState={dockState}
-            tocOpen={tocOpen}
-            overlayOpen={overlayOpen}
-            onOverlayToggle={() => setOverlayOpen(o => !o)}
-          />
-        )}
+          {/* 大纲 rail（主题镜头）：三档停靠或浮层 */}
+          {!showTree && (
+            <DetailOutlineRail
+              dockState={dockState}
+              currentId={currentId}
+              tocOpen={tocOpen}
+              overlayOpen={overlayOpen}
+              onOverlayToggle={() => setOverlayOpen(o => !o)}
+            />
+          )}
+        </div>
       </div>
     </div>
   );

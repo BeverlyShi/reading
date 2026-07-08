@@ -22,7 +22,14 @@ const chapterNo = (i: number): string => CN_NUM[i] ?? String(i + 1);
 /** 未归任何岛的顶层簇的分组键（渲染在最后一章「未分组」）。 */
 const UNASSIGNED = '__unassigned__';
 
-export function OutlineSidebar() {
+/**
+ * OutlineSidebar 显示变体
+ * - 'float': 300px 白浮层（画布全览 OutlineFloat 用），默认缩进 + 徽章 + 单行截断
+ * - 'rail': 232/204px 停靠 rail（详情页用），无缩进占位 + 无徽章 + 两行换行
+ */
+export type OutlineSidebarVariant = 'float' | 'rail';
+
+export function OutlineSidebar({ variant = 'float' }: { variant?: OutlineSidebarVariant } = {}) {
   const islands = useCanvasStore(s => s.islands);
   const clusters = useCanvasStore(s => s.clusters);
   // 大纲高亮当前活跃簇；点大纲节点 = 打开详情页阅读（进出进回归——就地展开已退役）
@@ -91,6 +98,7 @@ export function OutlineSidebar() {
                   collapsedIds={collapsedIds}
                   onToggleCollapse={toggleCollapse}
                   onNavigate={handleNavigate}
+                  variant={variant}
                 />
               ))}
             </div>
