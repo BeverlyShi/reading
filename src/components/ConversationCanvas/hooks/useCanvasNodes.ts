@@ -223,6 +223,7 @@ export function useCanvasNodes(opts: {
             clusterId: c.id, // 供第二层 memo 做选中比对
             selected: false, // 由第二层 memo 根据状态覆盖
             isPlacing: pendingPlacementIds.has(c.id),
+            hiddenDescendants: islandLayout?.hiddenCounts?.get(cluNodeId(c.id)) ?? 0, // BEV-305：折叠簇的隐藏后代数（用于「+N」徽章）
           },
         });
       }
@@ -287,6 +288,7 @@ export function useCanvasNodes(opts: {
             collapsed: true,
             nodeCount: foldedNodes.filter(n => n.clusterId === cid).length,
             selected: false,
+            hiddenDescendants: islandLayout?.hiddenCounts?.get(cluNodeId(cid)) ?? 0, // BEV-305：折叠簇的隐藏后代数
           },
         });
       }

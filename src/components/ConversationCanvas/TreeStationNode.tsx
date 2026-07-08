@@ -11,7 +11,7 @@
  * 不可拖、不可选（ReactFlow 原生 props）。
  */
 
-import { NodeProps } from '@xyflow/react';
+import { NodeProps, Handle, Position } from '@xyflow/react';
 import { useCallback } from 'react';
 import { useCanvasStore } from '../../stores/canvasStore';
 import type { CanvasCluster } from '../../services/canvasService';
@@ -21,6 +21,22 @@ interface TreeStationData {
   cluster: CanvasCluster;
   hasChildren: boolean;
   depth: number; // 0 = 一级；>0 = 子级
+}
+
+/** 四向隐形把手：用于承载树枝边。Handle id = t-/s- + 朝向。 */
+const HANDLE_CLS = '!w-1.5 !h-1.5 !min-w-0 !min-h-0 !border-0 !bg-transparent !opacity-0';
+const HANDLE_SIDES: ReadonlyArray<readonly [string, Position]> = [
+  ['top', Position.Top], ['right', Position.Right], ['bottom', Position.Bottom], ['left', Position.Left],
+];
+function StationHandles() {
+  return (
+    <>
+      {HANDLE_SIDES.flatMap(([side, position]) => [
+        <Handle key={'t-' + side} id={'t-' + side} type="target" position={position} className={HANDLE_CLS} />,
+        <Handle key={'s-' + side} id={'s-' + side} type="source" position={position} className={HANDLE_CLS} />,
+      ])}
+    </>
+  );
 }
 
 export function TreeStationNode({ data }: NodeProps) {
@@ -49,47 +65,51 @@ export function TreeStationNode({ data }: NodeProps) {
             cursor: 'default',
           }}
         />
+        <StationHandles />
       </div>
     );
   }
 
   // 有子簇的站点：实心圆 + chevron
   return (
-    <button
-      onClick={handleClick}
-      className="tree-station-button"
-      aria-expanded={!isCollapsed}
-      aria-label={`${isCollapsed ? '展开' : '折叠'} ${cluster.title || '簇'}`}
-      style={{
-        width: `${diameter}px`,
-        height: `${diameter}px`,
-        borderRadius: '50%',
-        backgroundColor: 'var(--canvas-accent)',
-        border: 'none',
-        cursor: 'pointer',
-        padding: 0,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        color: 'white',
-        fontSize: '12px',
-        fontWeight: 'bold',
-        transition: 'transform 150ms ease-out, ring 150ms ease-out',
-        outline: isLineage ? '2px solid var(--canvas-accent)' : 'none',
-        outlineOffset: '3px',
-      }}
-    >
-      <span
+    <>
+      <button
+        onClick={handleClick}
+        className="tree-station-button"
+        aria-expanded={!isCollapsed}
+        aria-label={`${isCollapsed ? '展开' : '折叠'} ${cluster.title || '簇'}`}
         style={{
-          transform: isCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
-          transition: 'transform 150ms ease-out',
+          width: `${diameter}px`,
+          height: `${diameter}px`,
+          borderRadius: '50%',
+          backgroundColor: 'var(--canvas-accent)',
+          border: 'none',
+          cursor: 'pointer',
+          padding: 0,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
+          color: 'white',
+          fontSize: '12px',
+          fontWeight: 'bold',
+          transition: 'transform 150ms ease-out, ring 150ms ease-out',
+          outline: isLineage ? '2px solid var(--canvas-accent)' : 'none',
+          outlineOffset: '3px',
         }}
       >
-        ▼
-      </span>
-    </button>
+        <span
+          style={{
+            transform: isCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
+            transition: 'transform 150ms ease-out',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          ▼
+        </span>
+      </button>
+      <StationHandles />
+    </>
   );
 }

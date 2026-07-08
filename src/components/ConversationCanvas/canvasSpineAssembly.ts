@@ -60,16 +60,24 @@ export function buildStationNodes(
 
   // 为每个簇生成 station 节点
   for (const cluster of clusters) {
-    const stationPos = islandLayout.stations.get(cluNodeId(cluster.id));
-    if (!stationPos) continue;
+    const stationCenter = islandLayout.stations.get(cluNodeId(cluster.id));
+    if (!stationCenter) continue;
 
     const hasChildren = (childrenOf.get(cluster.id) ?? []).length > 0;
     const depth = cluster.parentClusterId == null ? 0 : 1; // 简化：仅二级
 
+    // RF position 是左上角，而 stationCenter 是圆心，所以需要减去半径
+    const diameter = depth === 0 ? 22 : 20;
+    const radius = diameter / 2;
+    const rfPosition = {
+      x: stationCenter.x - radius,
+      y: stationCenter.y - radius,
+    };
+
     nodes.push({
       id: `station:${cluster.id}`,
       type: 'treeStation',
-      position: stationPos,
+      position: rfPosition,
       draggable: false,
       selectable: false,
       data: {
@@ -111,16 +119,22 @@ export function buildSpineEdges(
   }
 
   // 父→子树枝边（islandLayout.links 已过滤折叠的后代）
-  for (const [parentId, childId] of islandLayout.links) {
-    if (collapsedIds.has(parentId)) continue; // 折叠簇的连线不生成
+  for (const [parentNodeId, childNodeId] of islandLayout.links) {
+    // islandLayout.links 的 id 已带 cluNodeId 前缀（'clu:...'），需要剥离以查询 collapsed 状态
+    const parentClusterId = parentNodeId.replace(/^clu:/, '');
+    const childClusterId = childNodeId.replace(/^clu:/, '');
 
-    const parentNode = `station:${parentId}`;
-    const childNode = cluNodeId(childId); // 连到卡头/胶囊
+    if (collapsedIds.has(parentClusterId)) continue; // 折叠簇的连线不生成
+
+    const parentNode = `station:${parentClusterId}`;
+    const childNode = childNodeId; // 已是 cluNodeId 格式
 
     edges.push({
-      id: `spine:${parentId}→${childId}`,
+      id: `spine:${parentClusterId}→${childClusterId}`,
       source: parentNode,
+      sourceHandle: 's-bottom', // 站点下方出
       target: childNode,
+      targetHandle: 't-top', // 卡头上方入
       type: 'bezier',
       style: {
         stroke: 'color-mix(in srgb, var(--canvas-accent) 28%, transparent)',
@@ -141,7 +155,9 @@ export function buildSpineEdges(
     edges.push({
       id: `spine-trunk:${cur}→${next}`,
       source: `station:${cur}`,
+      sourceHandle: 's-bottom', // 当前站点下方出
       target: `station:${next}`,
+      targetHandle: 't-top', // 下一站点上方入
       type: 'straight',
       style: {
         stroke: 'color-mix(in srgb, var(--canvas-accent) 28%, transparent)',
