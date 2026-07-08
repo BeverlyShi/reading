@@ -15,7 +15,7 @@
 
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Handle, Position } from '@xyflow/react';
-import { ChevronDown, BookOpen, MessageCirclePlus, Pencil, Plus, X } from 'lucide-react';
+import { ChevronDown, BookOpen, MessageCirclePlus, Pencil, Plus, X, CornerDownRight } from 'lucide-react';
 import type { CanvasArchetype, NodeOrigin, NodeSubCard, SubCardItem } from '@/services/canvasService';
 
 // BEV-295：结论卡也承载「归属树枝」edge（子簇右挂连线），补四向隐形把手（与 HierarchyNodes 同契约）
@@ -932,13 +932,13 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
   const editable = (data.archetype === 'points' || data.archetype === 'chain')
     && !!data.onEditSaveText && !!data.onEditSaveSubCard && !!data.onAddSection && !!data.onDeleteSection;
 
-  // BEV-295：子簇胶囊态——只出徽章 + 主题一行，点击展开为完整挂卡（一次只展一层）
+  // BEV-295：子簇胶囊态——两行结构：↳ 归属父簇小字行 + 主题行，点击展开为完整挂卡（一次只展一层）
   if (data.capsule) {
     return (
       <div
         className={
-          // 方案A：与母簇卡头统一胶囊语言——rounded-xl(14px)、去「子话题」徽章，只留主题+右向箭头
-          'flex h-full w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-xl border bg-[var(--canvas-node)] px-3.5 shadow-sm transition-shadow hover:shadow-md ' +
+          // 外层容器保持原有交互语言（rounded-xl 14px、border、bg、hover:shadow-md、选中态 ring），改为纵向堆叠居中
+          'flex h-full w-full flex-col justify-center gap-0.5 overflow-hidden cursor-pointer rounded-xl border bg-[var(--canvas-node)] px-3.5 shadow-sm transition-shadow hover:shadow-md ' +
           (data.isSelected ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
           (data.isPlacing ? ' opacity-60' : '')
         }
@@ -947,8 +947,18 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
         onClick={e => { e.stopPropagation(); data.onToggleExpand(data.clusterId); }}
       >
         <TreeHandles />
-        <span className="flex-1 truncate text-[13px] font-semibold text-[var(--canvas-body)]">{data.title || '未命名'}</span>
-        <ChevronDown className="h-3.5 w-3.5 flex-none -rotate-90 text-[var(--canvas-sum)]" />
+        {/* 归属行：仅当子簇且有父簇名时显示 */}
+        {data.isChild && data.parentTitle && (
+          <span className="flex items-center gap-1 truncate text-[10px] text-[var(--canvas-sum)]" title={`归属:${data.parentTitle}`}>
+            <CornerDownRight className="h-3 w-3 flex-none" />
+            <span className="truncate">{data.parentTitle}</span>
+          </span>
+        )}
+        {/* 主题行：标题 + 右向箭头 */}
+        <span className="flex items-center gap-1.5">
+          <span className="flex-1 truncate text-[13px] font-semibold text-[var(--canvas-body)]">{data.title || '未命名'}</span>
+          <ChevronDown className="h-3.5 w-3.5 flex-none -rotate-90 text-[var(--canvas-sum)]" />
+        </span>
       </div>
     );
   }
