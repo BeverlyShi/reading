@@ -1,13 +1,14 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-07-04 · 依据：迁移事务化（v44 孤儿清理）+ 前后端级联清理补强（canvasService/delete_topic_in_pool）
+> 最后核实：2026-07-08 · 依据：title 污染修复迁移（v45）+ 迁移事务化（v44 孤儿清理）
 
 ## 迁移
 
-`src/services/db.ts` 中 `MIGRATIONS` 数组，**当前 v44**。只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
+`src/services/db.ts` 中 `MIGRATIONS` 数组，**当前 v45**。只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
 
 - **v43**：`cluster_merged_sources` 表（简单消息→簇关联，v35 来源聚类）
 - **v44**：清理孤儿行（canvas_node_sources 悬空书册记录、cluster_merged_sources 悬空簇记录）；同步迁移 runner 事务化（BEGIN IMMEDIATE/COMMIT 包装无事务版本，防半迁移态）
+- **v45**：`books.title` 污染修复（BEV-300 problem 4、BEV-303）——X/推文导入时正文整体被塞进 title（存量 2 本 title 长 1 万字），取首行 trim；超过 120 字截断。幂等。
 
 ## 现存表（按主题）
 

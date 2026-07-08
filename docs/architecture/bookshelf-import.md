@@ -1,6 +1,6 @@
 # 书架、内容导入与主题分类
 
-> 最后核实：2026-07-08 · 依据：EPUB 无头索引（BEV-301）
+> 最后核实：2026-07-08 · 依据：EPUB 无头索引 + 索引在建状态文案（BEV-301）、title 污染修复（BEV-300 problem 4 / BEV-303）
 
 ## 在哪里
 
@@ -50,3 +50,13 @@
 **安全**：
 - 知乎回答抓取（zhihuFetch）：contentHtml 入库前经 `services/htmlSanitize.sanitizeArticleHtml` 消毒——白名单与微信图床 referrerpolicy hook 在该模块**单点收口**，与 ArticleReader 渲染侧共用同一份配置（改白名单只改 htmlSanitize.ts）。
 - stripHtml / chapterExtractor HTML 解析：改用 DOMParser 代替 innerHTML，避免 img src 网络请求副作用。
+
+## 数据净化与 title 污染修复（BEV-300 problem 4、BEV-303）
+
+X/推文导入时正文整体被塞进了 `books.title`（存量 2 本 title 长达 1 万字），根因是推文解析 `parseXTweet` 把「作者名 + 整条推文正文」当了 title。修复三层：
+
+1. **X 长文 title 截断**（`src/services/parsers/article.ts:206`）：`parseXTweet` 的 title 改为只取正文首行、截断 ~60 字。
+2. **中央兜底净化**（`src/services/bookService.ts:152`）：所有格式（EPUB/PDF/Article/Transcript）的 title 导入时统一走 `clampTitle()` 工具函数：首行 + 超长截断 120 字 + 空则 '未知书名'。
+3. **存量清理**（`src/services/db.ts:v45 迁移`）：title 含换行或超过 120 字的书取首行 trim，幂等。
+
+`clampTitle()` 单测覆盖：多行→首行、超长→截断、空/仅空白→默认值。

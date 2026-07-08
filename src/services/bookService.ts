@@ -3,6 +3,7 @@ import { isTauri } from './env';
 import { getDb } from './db';
 import { getParser } from './parsers';
 import { getFileName } from './fileService';
+import { clampTitle } from '@/utils/titleUtils';
 import { enqueueLightweightAi, stripHtml, type LightweightAiResult } from './lightweightAiService';
 import { isPodcastUrl, isUnsupportedPodcastUrl, resolvePodcastEpisode } from './podcast';
 import type { ParseSource } from './parsers/base';
@@ -149,7 +150,7 @@ export async function importBook(
   const fallback = parsed.format === 'article'
     ? (() => { try { return new URL(filePath).hostname; } catch { return ''; } })()
     : getFileName(filePath).replace(/\.(epub|pdf)$/i, '');
-  const title = parsed.title || fallback || '未知书名';
+  const title = clampTitle(parsed.title || fallback || '未知书名');
 
   const sourceUrl = parsed.format === 'article' ? filePath : null;
 
