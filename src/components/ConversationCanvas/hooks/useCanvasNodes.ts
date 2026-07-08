@@ -48,6 +48,7 @@ export function useCanvasNodes(opts: {
   selectedNodeId: string | null;
   selectedFreeIds: Set<string>;
   highlightClusterId: string | null;
+  lineageIds?: Set<string> | null; // BEV-305：血缘高亮
   recentClusterId: string | null;
   dismissedNewId: string | null;
   autoFocusNodeId: string | null;
@@ -82,7 +83,7 @@ export function useCanvasNodes(opts: {
     foldedNodes, metaByPrimary, clusterBoxes, clusterById,
     islandLayout, topCountByIsland, islandById,
     focusLayout, focusClusterId, inFocus, islandMode, curateMode, scope, onReadSource,
-    selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, recentClusterId,
+    selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
     sourceColor, dimOpacity,
     handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
@@ -375,18 +376,25 @@ export function useCanvasNodes(opts: {
     for (const node of baseNodes) {
       const updated = { ...node, data: { ...node.data } };
 
-      // 应用易变状态：selected / isSelected / isHighlighted
+      // 应用易变状态：selected / isSelected / isHighlighted / isLineage
       // 「选簇 → 联动亮」只对第一层显式装配了 data.clusterId 的节点生效（card 簇成员、群岛簇 pill）；
       // 聚焦子节点/子簇 pill/游离节点不装配该字段（与拆分前语义一致，不因选簇而亮）。
       // clusterId 可能为 null（游离节点），必须判非空，否则 selectedClusterId 为 null 时 null === null 全亮。
       if (node.type === 'canvasNode') {
         const cid = (node.data as any).clusterId;
         (updated.data as any).selected = selectedNodeId === node.id || (cid != null && selectedClusterId === cid) || selectedFreeIds.has(node.id);
+        (updated.data as any).isLineage = cid != null && lineageIds?.has(cid); // BEV-305
       } else if (node.type === 'conclusionCard') {
-        (updated.data as any).isSelected = selectedClusterId === (node.data as any).clusterId;
+        const cid = (node.data as any).clusterId;
+        (updated.data as any).isSelected = selectedClusterId === cid;
+        (updated.data as any).isLineage = cid != null && lineageIds?.has(cid); // BEV-305
       } else if (node.type === 'clusterTitleNode') {
         const cid = (node.data as any).clusterId;
         (updated.data as any).selected = cid != null && selectedClusterId === cid;
+        (updated.data as any).isLineage = cid != null && lineageIds?.has(cid); // BEV-305
+      } else if (node.type === 'treeStation') {
+        const cid = (node.data as any).clusterId;
+        (updated.data as any).isLineage = cid != null && lineageIds?.has(cid); // BEV-305
       } else if (node.type === 'clusterGroup') {
         (updated.data as any).isSelected = selectedClusterId === node.id;
         (updated.data as any).isHighlighted = highlightClusterId === node.id;
@@ -395,7 +403,7 @@ export function useCanvasNodes(opts: {
       result.push(updated);
     }
     return result;
-  }, [baseNodes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId]);
+  }, [baseNodes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds]);
 
   return rfNodes;
 }

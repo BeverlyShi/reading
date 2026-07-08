@@ -160,7 +160,7 @@ export function buildSpineEdges(
  */
 export function applyLineageHighlightToEdge(
   edge: Edge,
-  lineageIds: Set<string> | null,
+  lineageIds: Set<string> | null | undefined,
 ): Edge {
   if (!lineageIds) return edge;
 

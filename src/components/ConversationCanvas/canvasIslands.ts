@@ -81,7 +81,7 @@ function blockWidth(b: AbstractBlock): number {
  */
 function layoutInteriorSpine(
   clusters: CanvasCluster[],
-  _collapse: CollapseState, // 暂未使用，预留给 C3 站点渲染
+  collapse: CollapseState, // 支持旧的 CollapseState（测试兼容）和新的 cluster.collapsed
   boxSizeOf: (clusterId: string) => { w: number; h: number },
 ): Interior {
   // 构建顶层簇和子簇映射
@@ -104,9 +104,9 @@ function layoutInteriorSpine(
   const orderKey = (c: CanvasCluster) => c.sortKey ?? c.createdAt;
   topClusters.sort((a, b) => orderKey(a) - orderKey(b) || a.createdAt - b.createdAt);
 
-  // 构建已折叠簇集合
+  // 构建已折叠簇集合（同时支持新的 cluster.collapsed 和旧的 CollapseState）
   const collapsedIds = new Set(
-    clusters.filter(c => c.collapsed).map(c => c.id),
+    clusters.filter(c => c.collapsed || collapse.collapsedClusters?.has(c.id)).map(c => c.id),
   );
 
   // 调用树布局

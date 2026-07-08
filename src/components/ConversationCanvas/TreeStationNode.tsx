@@ -24,7 +24,7 @@ interface TreeStationData {
 }
 
 export function TreeStationNode({ data }: NodeProps) {
-  const { clusterId, cluster, hasChildren, depth } = data as unknown as TreeStationData;
+  const { clusterId, cluster, hasChildren, depth, isLineage } = data as unknown as (TreeStationData & { isLineage?: boolean });
   const setClusterCollapsed = useCanvasStore(s => s.setClusterCollapsed);
 
   const handleClick = useCallback(() => {
@@ -74,7 +74,9 @@ export function TreeStationNode({ data }: NodeProps) {
         color: 'white',
         fontSize: '12px',
         fontWeight: 'bold',
-        transition: 'transform 150ms ease-out',
+        transition: 'transform 150ms ease-out, ring 150ms ease-out',
+        outline: isLineage ? '2px solid var(--canvas-accent)' : 'none',
+        outlineOffset: '3px',
       }}
     >
       <span

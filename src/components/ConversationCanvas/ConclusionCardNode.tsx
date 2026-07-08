@@ -86,6 +86,8 @@ export interface ConclusionCardData {
   capsule?: boolean;
   /** BEV-305：被折叠隐藏的后代簇数（用于「+N」徽章）。 */
   hiddenDescendants?: number;
+  /** BEV-305：是否在血缘高亮链上（悬停祖先时亮）。 */
+  isLineage?: boolean;
   /** 点头部箭头切换折叠/展开（落库 + 触发岛重排）。 */
   onToggleExpand: (clusterId: string) => void;
   /** BEV-294 / PR1：展开态卡底「看原文」——卡级出处（回到生成这张卡的书中位置 / AI 回复）。 */
@@ -941,7 +943,7 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
         className={
           // 外层容器保持原有交互语言（rounded-xl 14px、border、bg、hover:shadow-md、选中态 ring），改为纵向堆叠居中
           'flex h-full w-full flex-col justify-center gap-0.5 overflow-hidden cursor-pointer rounded-xl border bg-[var(--canvas-node)] px-3.5 shadow-sm transition-shadow hover:shadow-md ' +
-          (data.isSelected ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
+          (data.isSelected || data.isLineage ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
           (data.isPlacing ? ' opacity-60' : '')
         }
         role="button"
