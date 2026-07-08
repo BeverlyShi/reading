@@ -5,6 +5,7 @@
 
 import type { BookContext, ResearchScope } from '../aiChatService';
 import type { SemanticSearchHit } from '../semanticSearchService';
+import type { BookIndexState } from '../bookAnalysisService';
 
 /**
  * 渲染「当前研究范围」段：主题名 + 成员书清单。
@@ -167,20 +168,47 @@ export function formatCrossBookResult(
 }
 
 /**
- * BEV-300 检索端「无索引」显式化：目标书（或全部成员书）没有向量时不发起检索，
- * 回灌这条显式状态——模型才有机会老实告知用户，而不是拿到空结果后凭记忆空手编。
+ * BEV-301 按状态分别返回不同文案：
+ * - 在建(indexing)：正在建立索引，请稍候
+ * - 无key(no_key)：未配置向量化服务
+ * - 未建(none)：尚未建立，打开该书或进入主题即可自动建立
  */
-export function formatNoIndexResult(titles: string[], crossBook: boolean): string {
-  const list = titles.map(t => `《${t}》`).join('、');
-  const scope = crossBook ? `本主题的书（${list}）` : list;
-  return `${scope}尚未建立语义索引（通常是导入后还没打开过，或向量化未完成），本轮无法检索原文。` +
-    `请如实告知用户：这本书暂时不能引用原文回答，打开一次该书即可建立索引。` +
-    `你可以基于对话上下文提供一般性回答，但必须先声明未查证原文；禁止假装引用原文，禁止使用 [段落 N] 引用格式。`;
+function formatBookStatusText(title: string, state: BookIndexState): string {
+  switch (state) {
+    case 'indexing':
+      return `《${title}》正在建立语义索引，请稍候片刻再问（无需手动打开该书）`;
+    case 'no_key':
+      return `《${title}》未配置向量化服务，暂无法语义检索`;
+    case 'none':
+      return `《${title}》尚未建立索引，打开该书或进入其所在主题即可自动建立`;
+    default:
+      return `《${title}》尚未建立语义索引`;
+  }
 }
 
-/** 跨书检索时部分成员书无索引：附在检索结果末尾的提示（不静默漏检）。 */
-export function formatUnindexedNote(titles: string[]): string {
-  return `\n\n（提示：${titles.map(t => `《${t}》`).join('、')}尚未建立语义索引，未参与本轮检索；涉及这几本书的内容请说明未查证原文。）`;
+/**
+ * BEV-300 检索端「无索引」显式化：目标书（或全部成员书）没有向量时不发起检索，
+ * 回灌这条显式状态——模型才有机会老实告知用户，而不是拿到空结果后凭记忆空手编。
+ * BEV-301 增强：按索引状态分别返回文案。
+ */
+export function formatNoIndexResult(
+  bookStates: Array<{ title: string; state: BookIndexState }>,
+  crossBook: boolean,
+): string {
+  const statusLines = bookStates.map(({ title, state }) => formatBookStatusText(title, state)).join('；');
+  const scope = crossBook ? `本主题的书` : `该书`;
+  return `${statusLines}。${scope}本轮无法检索原文。` +
+    `请如实告知用户上述状态，并根据对话上下文尽力提供一般性回答（但必须先声明未查证原文）；` +
+    `禁止假装引用原文，禁止使用 [段落 N] 引用格式。`;
+}
+
+/**
+ * 跨书检索时部分成员书无索引：附在检索结果末尾的提示（不静默漏检）。
+ * BEV-301 增强：按状态区分文案。
+ */
+export function formatUnindexedNote(bookStates: Array<{ title: string; state: BookIndexState }>): string {
+  const statusLines = bookStates.map(({ title, state }) => formatBookStatusText(title, state)).join('；');
+  return `\n\n（提示：${statusLines}。未参与本轮检索；涉及这几本书的内容请说明未查证原文。）`;
 }
 
 /**

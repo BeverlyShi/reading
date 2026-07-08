@@ -74,6 +74,30 @@ export async function isBookSearchable(bookId: string): Promise<boolean> {
   }
 }
 
+/**
+ * 取书籍的索引状态（BEV-301）：区分「未建」「在建」「就绪」「无key」四态。
+ * 供对话端按状态返回不同文案。
+ */
+export type BookIndexState = 'ready' | 'indexing' | 'none' | 'no_key';
+
+export async function getBookIndexState(bookId: string): Promise<BookIndexState> {
+  try {
+    const s = await getMmBookStatus(bookId);
+    if (s?.phase1Done && (s.embeddingStatus === 'done' || s.embeddingStatus === 'partial')) {
+      return 'ready';
+    }
+    if (s?.embeddingStatus === 'pending') {
+      return 'indexing';
+    }
+    if (s?.embeddingStatus === 'skipped') {
+      return 'no_key';
+    }
+    return 'none';
+  } catch {
+    return 'none'; // 状态读取失败默认未建
+  }
+}
+
 /** 标记阶段一（分块）完成 */
 export async function markPhase1Done(bookId: string): Promise<void> {
   if (!isTauri()) return;

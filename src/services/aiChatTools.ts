@@ -8,7 +8,7 @@
 import type { LlmMessage, LlmToolCall } from './llm/types';
 import { searchSimilarChunks, searchAcrossBooks, type SemanticSearchHit } from './semanticSearchService';
 import { formatToolResult, formatCrossBookResult, formatNoIndexResult, formatUnindexedNote } from './prompts/chat';
-import { isBookSearchable } from './bookAnalysisService';
+import { isBookSearchable, getBookIndexState, type BookIndexState } from './bookAnalysisService';
 import type { BookContext, CitationCandidate, SendMessageCallbacks } from './aiChatService';
 import * as trace from './aiChatTrace';
 
@@ -76,18 +76,23 @@ export async function executeToolCalls(
       } catch { /* 解析失败则直接用用户原文、不指定书 */ }
       const route = routeSearch(ctx, bookArg);
       trace.traceRoute(ctx, bookArg, route);
-      // BEV-300 无索引显式化：检索前查目标书索引状态，没向量的书不发起检索、
-      // 回灌显式「尚未建立索引」——把「没索引」和「有索引但 0 命中」区分开，堵住静默降级。
+      // BEV-300/BEV-301 无索引显式化：检索前查目标书索引状态，按状态分别回复。
+      // 没向量的书不发起检索、回灌显式状态——把「没索引」和「有索引但 0 命中」区分开。
       const targetIds = route.crossBook ? ctx.scope!.books.map(b => b.id) : [route.targetBookId];
       const searchableIds: string[] = [];
-      const unindexedIds: string[] = [];
+      const unindexedBookStates: Array<{ title: string; state: BookIndexState }> = [];
       for (const id of targetIds) {
-        (await isBookSearchable(id) ? searchableIds : unindexedIds).push(id);
+        if (await isBookSearchable(id)) {
+          searchableIds.push(id);
+        } else {
+          const state_ = await getBookIndexState(id);
+          unindexedBookStates.push({ title: titleOf(ctx, id), state: state_ });
+        }
       }
       state.withCitation = true;
       if (searchableIds.length === 0) {
         trace.traceRetrieval(query, [], route.crossBook);
-        resultText = formatNoIndexResult(unindexedIds.map(id => titleOf(ctx, id)), route.crossBook);
+        resultText = formatNoIndexResult(unindexedBookStates, route.crossBook);
       } else {
         const hits = route.crossBook
           ? capCrossHits(await searchAcrossBooks(searchableIds, query, CROSS_K_PER_BOOK))
@@ -114,9 +119,9 @@ export async function executeToolCalls(
             ...(route.crossBook ? { bookId: h.chunk.bookId, bookTitle: titleOf(ctx, h.chunk.bookId) } : {}),
           }));
         }
-        // 跨书时部分成员书无索引：结果末尾附注，不静默漏检
-        if (unindexedIds.length > 0) {
-          resultText += formatUnindexedNote(unindexedIds.map(id => titleOf(ctx, id)));
+        // 跨书时部分成员书无索引：结果末尾附注，不静默漏检（BEV-301 增强：按状态显示）
+        if (unindexedBookStates.length > 0) {
+          resultText += formatUnindexedNote(unindexedBookStates);
         }
       }
     }

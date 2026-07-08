@@ -7,10 +7,10 @@
  * - 向量化：SiliconFlow embedding 挂载（RAG 语义检索依赖）
  * - 补偿回填：缺失 embedding 后台补跑
  *
- * 触发点：
- * 1. 非 EPUB 导入完成即索引（bookStore.ts）
- * 2. 主题工作台入口补齐（useScopeIndexBackfill）
- * 3. 阅读器打开兜底（useBookImportPipeline）— EPUB 分块仍只能在阅读器
+ * 触发点（BEV-301：EPUB 现已支持 headless）：
+ * 1. 导入完成即索引（bookStore.ts）— PDF/Article/EPUB 皆可
+ * 2. 主题工作台入口补齐（useScopeIndexBackfill）— 补齐缺向量
+ * 3. 阅读器打开兜底（useBookImportPipeline）— PDF/Article 无需，EPUB 低成本兜底
  *
  * 历史：原 useBookImportPipeline.ts 的核心逻辑纯搬家提取而来（BEV-300 向量化时机改造）。
  */
@@ -19,6 +19,7 @@ import { toast } from 'sonner';
 import { isTauri } from './env';
 import { annotateAllChapters, annotateChapterUnits } from './sentenceExtractor';
 import { extractChapters } from './deepParse/chapterExtractor';
+import { loadHeadlessEpubBook } from './epub/headlessEpub';
 import {
   getSiliconflowKey,
   createEmbeddingMounter,
@@ -60,6 +61,9 @@ export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<vo
   if (phase1Running.has(bookId)) return;
   phase1Running.add(bookId);
 
+  // 标记为「在建」状态（BEV-301）：分块前显式写 pending，让检索知道正在索引
+  await updateEmbeddingStatus(bookId, 'pending', null);
+
   // 向量化挂载（BEV-40）：取 key（硬编码在 Rust），无 key 则挂载器内部静默跳过
   const embedKey = await getSiliconflowKey();
   const embedMounter = createEmbeddingMounter(embedKey);
@@ -74,13 +78,19 @@ export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<vo
 
   try {
     if (book.format === 'epub') {
-      const epubBook = getEpubBook?.();
+      let epubBook = getEpubBook?.();
+      const ownBook = !epubBook;
+      if (!epubBook) epubBook = await loadHeadlessEpubBook(book);
       if (!epubBook) return;
-      await annotateAllChapters(
-        epubBook, book, bookId,
-        progressCb,
-        (chunks) => embedMounter.mountChapter(chunks),
-      );
+      try {
+        await annotateAllChapters(
+          epubBook, book, bookId,
+          progressCb,
+          (chunks) => embedMounter.mountChapter(chunks),
+        );
+      } finally {
+        if (ownBook) { try { epubBook.destroy(); } catch { /* ignore */ } }
+      }
     } else {
       // PDF / Article：从 chapterExtractor 获取 ChapterUnit[]，走纯文本路径
       const units = await extractChapters(book);
@@ -199,12 +209,11 @@ export async function ensureBooksIndexed(books: Book[]): Promise<void> {
       const status = await getMmBookStatus(book.id);
 
       if (!status || !status.phase1Done) {
-        // 未 phase1 且是 PDF/Article → 提交完整索引
-        if (book.format === 'pdf' || book.format === 'article') {
+        if (book.format === 'pdf' || book.format === 'article' || book.format === 'epub') {
           await ensureBookIndexed(book);
         } else {
-          // EPUB 无 headless epubjs、transcript 由转写流程负责索引：都跳过
-          console.debug(`[ensureBooksIndexed] ${book.format}《${book.title}》缺 phase1，跳过（EPUB 需在阅读器打开；transcript 走转写流程）`);
+          // transcript：正文由转写流程负责索引，跳过
+          console.debug(`[ensureBooksIndexed] ${book.format}《${book.title}》缺 phase1，跳过（transcript 走转写流程）`);
         }
       } else if (status.phase1Done && (status.embeddingStatus !== 'done' || status.embeddingModel !== EMBEDDING_MODEL)) {
         // phase1 已完成但缺 embedding → 补跑
