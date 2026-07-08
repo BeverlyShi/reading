@@ -1,17 +1,18 @@
 /**
- * aiChatService.ts — BEV-112 书籍问答 Agent
+ * aiChatService.ts — BEV-112 书籍问答 Agent（BEV-307/308/309/310 ReAct 研究环）
  *
- * Tool Calling 流程（支持一次提问多次查书 + DSML 泄漏抢救）：
- *   用户消息 → DeepSeek 第一次调用（非流式，parallel_tool_calls 开启，模型可一次
- *   发起多个 search_book_content）→ 逐个执行、段落全局编号 → 流式回答（toolChoice
- *   'none'）。若流式轮仍泄漏工具意图（llmClient 的 dsmlGuard 拦下乱码并抢救出
- *   toolCalls），补执行检索再重试，工具轮总数封顶 MAX_TOOL_ROUNDS。
- *   若 stop：直接流式模拟输出。
+ * 两相位流程（支持多轮查书 + 软停判定 + 研究笔记交接）：
+ *   1. 探测轮（flash）：用户消息 → 非流式 chatComplete，判定是否需查书（toolChoice auto）。
+ *   2. 直接作答路径：若无工具调用，流式模拟输出后返回。
+ *   3. 研究环（v4-pro，round≥1）：多轮 chatComplete（非流式，toolChoice auto）→ 执行工具 →
+ *      重复，直至模型判定信息充分或撞上限。convo 末尾积累工具结果（研究笔记）。
+ *   4. 作答环（flash，真流式）：单轮 chatStream（toolChoice none）→ 注入研究笔记到 system →
+ *      流式输出最终回答。
  */
 
 import { chatComplete, chatStream } from './llm/llmClient';
 import type { ChatResult, LlmMessage } from './llm/types';
-import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX } from './prompts/chat';
+import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX } from './prompts/chat';
 import { getApiKey } from './translationService';
 import { HISTORY_ROUNDS } from './aiChatStore';
 import { executeToolCalls, newToolRunState } from './aiChatTools';
@@ -22,8 +23,7 @@ import * as trace from './aiChatTrace';
 // 既有导入面经下方 re-export 保持不变（loadHistory/saveMessage/clearConversation 仍可从本模块取）。
 export { loadHistory, saveMessage, clearConversation } from './aiChatStore';
 
-// 模型选型见 llm/models.ts 任务 chat（对话 Agent 用 flash；提取到画布才用 v4-pro）
-const MAX_TOOL_ROUNDS = 3; // 一次提问最多执行 3 轮工具（含 DSML 泄漏抢救轮）
+// 模型选型见 llm/models.ts：chat 任务用 flash（探测轮）；research 任务用 v4-pro（研究环）
 
 // ── 对外类型 ────────────────────────────────────────────────────────────────
 
@@ -244,62 +244,90 @@ export async function sendMessage(
       return;
     }
 
-    // ── Tool calling 路径：执行工具 → 流式回答；流式轮若仍泄漏工具意图
-    //（dsmlGuard 抢救出 toolCalls 且无正文），补执行后重试，工具轮封顶 ──
-    let toolRounds = 0;
+    // ── 研究环（BEV-307）：多轮自主检索，直至模型判定信息充分或撞上限 ──
+    const MAX_RESEARCH_ROUNDS = 4; // 研究轮封顶（不同于旧工具轮概念）
+    let researchRounds = 0;
+    let researchNotes = '';
     for (;;) {
-      const isToolRound = round.finishReason === 'tool_calls' && !!round.toolCalls?.length;
-      if (!isToolRound) { trace.traceExit('模型已产出正文回答 → 收尾'); break; }        // 拿到正文回答
-      if (toolRounds > 0 && round.content.trim()) { trace.traceExit('流式轮已上屏部分正文 → 收尾'); break; } // 流式轮已上屏正文
-      if (toolRounds >= MAX_TOOL_ROUNDS) {
-        trace.traceExit(`撞 MAX_TOOL_ROUNDS=${MAX_TOOL_ROUNDS} 上限 → 报错（反复请求检索仍未作答）`);
-        throw new Error('模型反复请求检索仍未产出回答，请重试或换个问法。');
+      const hasToolCalls = round.finishReason === 'tool_calls' && !!round.toolCalls?.length;
+      if (!hasToolCalls) {
+        // 模型判定信息充分，不再请求工具 → 其正文当作研究笔记（BEV-310 交接）
+        researchNotes = round.content.trim();
+        trace.traceExit('模型判定研究充分 → 进作答环');
+        break;
       }
-      toolRounds++;
-      trace.traceRoundSep(toolRounds);
-      cb.onToolCall();
+      if (researchRounds >= MAX_RESEARCH_ROUNDS) {
+        // BEV-309 D2：撞上限不再抛错，用已有材料强制进作答环
+        trace.traceExit(`撞 MAX_RESEARCH_ROUNDS=${MAX_RESEARCH_ROUNDS} → 用已有材料强制作答`);
+        break;
+      }
+      researchRounds++;
+      trace.traceRoundSep(researchRounds);
+      cb.onToolCall(); // D3：ChatPanel 据此显示「正在查阅…」步骤标签
       const tRound = performance.now();
       const toolCalls = round.toolCalls!;
       const toolMsgs = await executeToolCalls(toolCalls, ctx, userMsg, cb, toolState);
-      convo.push({
-        role: 'assistant',
-        content: round.content || null,
-        tool_calls: toolCalls,
-        // thinking 模式下（如未来重新开启）思考过程必须原样传回，否则 DeepSeek 400
-        ...(round.reasoningContent ? { reasoning_content: round.reasoningContent } : {}),
-      }, ...toolMsgs);
-
-      // 流式回答轮：携带 tool 结果。仍须声明 tools + toolChoice 'none'——不声明时模型
-      // 若想再查书，DeepSeek 不解析 DSML 标记；即便如此模型仍可能把标记写进正文，
-      // 由 llmClient 的 dsmlGuard 截留并抢救（本循环即抢救回路）。
-      const answerMessages: LlmMessage[] = [
-        // BEV-155：仅检索路径注入引用标注规则，让回答带 [段落 N] 角标
-        { role: 'system', content: buildSystemPrompt(ctx) + (toolState.withCitation ? CITATION_PROMPT_SUFFIX : '') },
+      convo.push(
+        {
+          role: 'assistant',
+          content: round.content || null,
+          tool_calls: toolCalls,
+          ...(round.reasoningContent ? { reasoning_content: round.reasoningContent } : {}),
+        },
+        ...toolMsgs,
+      );
+      // 下一轮研究决策：继续用 chatComplete（非流式），toolChoice auto（给模型合法的再次检索机会）
+      // BEV-308 D1：研究轮≥1 用 research 任务（v4-pro）以支持多跳判断
+      const researchMessages: LlmMessage[] = [
+        { role: 'system', content: buildSystemPrompt(ctx) + RESEARCH_PROMPT_SUFFIX },
         ...convo,
       ];
-      trace.traceContext(`作答轮·上下文（第 ${toolRounds} 圈）`, answerMessages);
-      round = await chatStream('chat', answerMessages, {
-        onDelta: token => cb.onToken(token),
-      }, {
+      trace.traceContext(`研究轮·上下文（第 ${researchRounds} 圈）`, researchMessages);
+      round = await chatComplete('research', researchMessages, {
+        tools: defineTools(ctx.title, multiBook),
+        toolChoice: 'auto',
+        parallelToolCalls: true,
+        thinking: false,
         maxTokens: 2000,
         temperature: 0.7,
-        thinking: false, // 同首轮：对话恒关思考
-        tools: defineTools(ctx.title, multiBook),
-        toolChoice: 'none',
+        timeoutMs: 90_000,
         apiKey,
       });
       trace.traceModelDecision(round);
-      trace.traceUsage(`第 ${toolRounds} 圈作答`, round.usage);
-      trace.traceTiming(`第 ${toolRounds} 圈（工具执行 + 作答）`, performance.now() - tRound);
+      trace.traceUsage(`研究第 ${researchRounds} 圈`, round.usage);
+      trace.traceTiming(`研究第 ${researchRounds} 圈`, performance.now() - tRound);
     }
 
-    if (!round.content.trim()) {
-      // 泄漏被拦截但抢救不出可执行调用（或模型只回了空白）：不给用户看乱码，明确报错
+    // ── 作答环（真流式、toolChoice none、注入研究笔记）──
+    const notesBlock = researchNotes
+      ? `\n\n【你在研究阶段记下的要点，据此作答，不要推翻重来】\n${researchNotes}`
+      : '';
+    const answerMessages: LlmMessage[] = [
+      {
+        role: 'system',
+        content: buildSystemPrompt(ctx) + (toolState.withCitation ? CITATION_PROMPT_SUFFIX : '') + notesBlock,
+      },
+      ...convo,
+    ];
+    trace.traceContext('作答轮·上下文', answerMessages);
+    const answer = await chatStream('chat', answerMessages, {
+      onDelta: token => cb.onToken(token),
+    }, {
+      maxTokens: 2000,
+      temperature: 0.7,
+      thinking: false,
+      tools: defineTools(ctx.title, multiBook),
+      toolChoice: 'none',
+      apiKey,
+    });
+    trace.traceModelDecision(answer);
+    trace.traceUsage('作答轮', answer.usage);
+    if (!answer.content.trim()) {
       throw new Error('模型本次输出异常（已拦截乱码），请重试。');
     }
-    trace.traceFinalOutput(round.content);
+    trace.traceFinalOutput(answer.content);
     trace.traceTiming('总耗时', performance.now() - t0);
-    cb.onDone(round.content);
+    cb.onDone(answer.content);
   } catch (e) {
     cb.onError(e instanceof Error ? e : new Error(String(e)));
   }
