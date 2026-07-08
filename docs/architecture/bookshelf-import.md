@@ -1,6 +1,6 @@
 # 书架、内容导入与主题分类
 
-> 最后核实：2026-07-07 · 依据：向量化时机改造（Commit: feat/embedding-index-timing）
+> 最后核实：2026-07-08 · 依据：EPUB 无头索引（BEV-301）
 
 ## 在哪里
 
@@ -24,10 +24,10 @@
 - `ensureBookIndexed(book, opts)`：单本索引，查状态 → phase1 缺失时执行 → 补跑
 - `ensureBooksIndexed(books[])`：批量顺序补齐（避免并发压爆 embedding），会话内每本仅扫一次
 
-**三个触发点**：
-1. **非 EPUB 导入完成即索引**：`bookStore.importBooks` 循环内，PDF/Article 导入成功后 fire-and-forget 调 `ensureBookIndexed`。优点：用户进主题工作台时书可能已补好向量。
-2. **主题工作台入口补齐**：`CanvasWorkspacePage` 挂 `useScopeIndexBackfill(memberBooks)`。覆盖「导入时无 key」「EPUB 无 headless 环境」等缺索引场景。
-3. **阅读器打开兜底**：EPUB 仍在 `useBookImportPipeline` 触发（因需 epubjs 运行时环境）；PDF/Article 触发已下沉到前两点。
+**三个触发点**（BEV-301 EPUB 现已支持 headless）：
+1. **导入完成即索引**：`bookStore.importBooks` 循环内，PDF/Article/EPUB 导入成功后 fire-and-forget 调 `ensureBookIndexed`。优点：用户进主题工作台时书可能已补好向量。
+2. **主题工作台入口补齐**：`CanvasWorkspacePage` 挂 `useScopeIndexBackfill(memberBooks)`。覆盖「导入时无 key」等缺索引场景。
+3. **阅读器打开兜底**：EPUB 打开时在 `useBookImportPipeline` 触发 live Book 索引（低成本兜底）；PDF/Article 无需。
 
 **分块 + 向量化流程**：
 - **分块**：EPUB 走 `sentenceExtractor`（spine 遍历 + TreeWalker 断句，主线程）；PDF/文章走 `deepParse/chapterExtractor` 纯文本 → `chunkingService` 两级分块（h2/h3 硬边界 + 1500 字软边界）→ Rust `write_chapter_phase1` 原子写 3 表。
