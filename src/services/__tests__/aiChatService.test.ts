@@ -24,6 +24,7 @@ const {
   mockSearchSimilarChunks,
   mockSearchAcrossBooks,
   mockIsBookSearchable,
+  mockGetBookIndexState,
 } = vi.hoisted(() => ({
   mockGetApiKey: vi.fn().mockResolvedValue('sk-test'),
   mockSelect: vi.fn().mockResolvedValue([]),
@@ -33,6 +34,8 @@ const {
   mockSearchAcrossBooks: vi.fn().mockResolvedValue([]),
   // BEV-300 无索引显式化：默认全部可检索，个别用例按需改
   mockIsBookSearchable: vi.fn().mockResolvedValue(true),
+  // BEV-301 索引状态：默认未建，个别用例按需改
+  mockGetBookIndexState: vi.fn().mockResolvedValue('none'),
 }));
 
 // ── 2. 模块 mock ──────────────────────────────────────────────────────────────
@@ -50,6 +53,7 @@ vi.mock('@/services/semanticSearchService', () => ({
 vi.mock('@/services/bookAnalysisService', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   isBookSearchable: mockIsBookSearchable,
+  getBookIndexState: mockGetBookIndexState,
 }));
 
 // ── 3. 测试目标导入（mock 注册之后） ──────────────────────────────────────────
@@ -1040,8 +1044,9 @@ describe('BEV-300 · 检索端无索引显式化', () => {
     mockIsBookSearchable.mockReset().mockResolvedValue(true);
   });
 
-  it('单书无索引 → 不发起检索，回灌「尚未建立索引」显式状态', async () => {
+  it('单书无索引 → 不发起检索，回灌按状态分类的显式文案（BEV-301）', async () => {
     mockIsBookSearchable.mockResolvedValue(false);
+    mockGetBookIndexState.mockResolvedValue('none'); // 状态：未建
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('主要观点'))
       .mockResolvedValueOnce(makeStreamResponse(['这本书还不能原文检索。']));
@@ -1052,16 +1057,17 @@ describe('BEV-300 · 检索端无索引显式化', () => {
     // 不发起任何检索
     expect(mockSearchSimilarChunks).not.toHaveBeenCalled();
     expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
-    // tool 回灌是显式无索引状态，且明确禁止引用格式
+    // tool 回灌按状态显示文案（none 状态 → "尚未建立"）
     const secondBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
     const toolMsg = secondBody.messages.find((m: { role: string }) => m.role === 'tool');
-    expect(toolMsg.content).toContain('尚未建立语义索引');
+    expect(toolMsg.content).toContain('尚未建立');
     expect(toolMsg.content).toContain('禁止假装引用原文');
     expect(onDone).toHaveBeenCalled();
   });
 
-  it('跨书部分成员无索引 → 只搜有索引的书，结果末尾附注未参与检索的书', async () => {
+  it('跨书部分成员无索引 → 只搜有索引的书，结果末尾按状态附注未参与检索的书（BEV-301）', async () => {
     mockIsBookSearchable.mockImplementation(async (id: string) => id !== 'book-B');
+    mockGetBookIndexState.mockImplementation(async (id: string) => (id === 'book-B' ? 'none' : 'ready'));
     mockSearchAcrossBooks.mockResolvedValue([
       { chunk: chunkOf('c1', '甲观点'), score: 0.9 },
     ]);
@@ -1073,18 +1079,20 @@ describe('BEV-300 · 检索端无索引显式化', () => {
     });
     // 只对有索引的 book-A 发起跨书检索
     expect(mockSearchAcrossBooks).toHaveBeenCalledWith(['book-A'], '主题概要', 2);
-    // 回灌结果末尾附注《书B》未参与
+    // 回灌结果末尾按 none 状态附注《书B》（含"尚未建立"）
     const secondBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
     const toolMsg = secondBody.messages.find((m: { role: string }) => m.role === 'tool');
     expect(toolMsg.content).toContain('甲观点');
-    expect(toolMsg.content).toContain('《书B》尚未建立语义索引');
+    expect(toolMsg.content).toContain('《书B》');
+    expect(toolMsg.content).toContain('尚未建立');
   });
 
-  it('跨书全部成员无索引 → 不检索，回灌整体无索引状态', async () => {
+  it('跨书全部成员无索引 → 不检索，按各自状态回灌文案（BEV-301）', async () => {
     mockIsBookSearchable.mockResolvedValue(false);
+    mockGetBookIndexState.mockResolvedValue('indexing'); // 状态：在建
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('主题概要'))
-      .mockResolvedValueOnce(makeStreamResponse(['都还没索引。']));
+      .mockResolvedValueOnce(makeStreamResponse(['都正在索引中。']));
     await sendMessage(MULTI_CTX, [], '这个主题讲了什么', {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
@@ -1092,6 +1100,6 @@ describe('BEV-300 · 检索端无索引显式化', () => {
     const secondBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
     const toolMsg = secondBody.messages.find((m: { role: string }) => m.role === 'tool');
     expect(toolMsg.content).toContain('本主题的书');
-    expect(toolMsg.content).toContain('尚未建立语义索引');
+    expect(toolMsg.content).toContain('正在建立语义索引'); // indexing 状态的文案
   });
 });

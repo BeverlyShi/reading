@@ -61,6 +61,9 @@ export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<vo
   if (phase1Running.has(bookId)) return;
   phase1Running.add(bookId);
 
+  // 标记为「在建」状态（BEV-301）：分块前显式写 pending，让检索知道正在索引
+  await updateEmbeddingStatus(bookId, 'pending', null);
+
   // 向量化挂载（BEV-40）：取 key（硬编码在 Rust），无 key 则挂载器内部静默跳过
   const embedKey = await getSiliconflowKey();
   const embedMounter = createEmbeddingMounter(embedKey);
