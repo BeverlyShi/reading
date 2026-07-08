@@ -37,6 +37,18 @@ push 前置钩子（**两级**，逻辑在 `.claude/hooks/doc-sync-check.sh`，�
 
 模块→文档映射（改映射同步改 `doc-sync-check.sh` 的 `expected_docs`）：`ConversationCanvas/`·`ChatPanel/`·画布 store→canvas.md｜`ReaderPage/`·`useEpub`·各阅读器→reader.md｜`db.ts`·`src-tauri/`（整目录，抗拆分）→data-model.md｜AI 服务→services-ai.md｜`stores/`·`hooks/`·路由→state-navigation.md｜书架·导入·`parsers/`→bookshelf-import.md｜`tauri.conf.json`·`capabilities/`→build-release.md。
 
+## 模型与子代理分工（advisor 模式）
+
+**主会话是顾问/编排者，不是打字员**：负责和产品经理讨论方案、拆解计划、审查子代理产出，不亲自写大段代码。模型选择：日常开发主会话用 Sonnet 5；方案设计、技术评审、疑难诊断由用户手动 `/model` 切 Fable 5 或 Opus——切到贵模型时上述「只编排不亲写」纪律必须更严格执行。
+
+子代理分工（定义在 `.claude/agents/`）：
+
+- `code-writer`（sonnet）—— 计划定稿后照计划实施。派发时必须把完整计划写进 prompt（它看不到主会话历史）；热区文件或疑难任务用 model 参数临时升 opus。
+- `code-reader`（haiku）—— 只读定位/理解代码，见下方「代码探索规则」。
+- `tech-architect-reviewer`（opus）—— 技术评审、架构设计、面向产品经理的技术解释。评审是全流程最值得花钱的关口，故用强模型。
+
+**收工核验**：子代理回报不可尽信（有谎报「文档已提交」的前科），主会话收工前必查 `git status`/`git diff` 与自检输出。
+
 ## 代码探索规则（控制 token 消耗）
 
 - **纯定位/读懂代码的任务（不改代码）一律派 `code-reader` 子代理（跑在 haiku 上），不要用主会话（Opus）读。** 例：「X 在哪实现」「这块怎么跑的」「谁调用了 Y」。它先走 codegraph、只回报结论+`文件:行号`，是当前最省 token 的读代码方式。
