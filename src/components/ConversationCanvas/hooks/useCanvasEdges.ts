@@ -35,11 +35,12 @@ export function useCanvasEdges(opts: {
   islandMode: boolean;
   islandLayout: IslandLayout;
   pendingEdge: { source: string; target: string } | null;
+  lineageIds?: Set<string> | null; // BEV-305：血缘高亮
 }) {
   const {
     foldedNodes, clusterBoxes, nodeById, primaryByMember,
     isTreeScope, inFocus, focusLayout, focusClusterId,
-    islandMode, islandLayout, pendingEdge,
+    islandMode, islandLayout, pendingEdge, lineageIds: _lineageIds, // BEV-305：预留用于后续高亮完善
   } = opts;
   const edges = useCanvasStore(s => s.edges);
   const clusters = useCanvasStore(s => s.clusters);
