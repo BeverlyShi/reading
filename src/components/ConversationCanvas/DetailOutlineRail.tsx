@@ -1,0 +1,101 @@
+/**
+ * DetailOutlineRail.tsx — 话题详情页大纲停靠 rail（三档响应式）
+ *
+ * 停靠态（full/tight）：正文右侧 rail 直接排在灰底上，无白底、无边框、无面板 chrome。
+ * 降级态（none）：转为右上临时浮层（white bg, rounded-xl, portal）+ 中央小提示药丸。
+ * 交互：「大纲」药丸 toggle，控制 tocOpen state。
+ */
+
+import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
+import { OutlineSidebar } from './OutlineSidebar';
+import type { DockState } from './hooks/useDetailDockState';
+
+interface DetailOutlineRailProps {
+  dockState: DockState;
+  tocOpen: boolean;
+  onTocToggle: () => void;
+}
+
+export function DetailOutlineRail({ dockState, tocOpen, onTocToggle }: DetailOutlineRailProps) {
+  // Esc 关浮层（降级态）：capture + preventDefault 让上层 Esc 处理经 defaultPrevented 让行
+  useEffect(() => {
+    if (dockState !== 'none' || !tocOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      onTocToggle();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [dockState, tocOpen, onTocToggle]);
+
+  if (dockState === 'none') {
+    // 降级态：临时浮层 + 中央提示药丸
+    return (
+      <>
+        {tocOpen && (
+          <>
+            {/* 点外关闭层（portal 到 body，避免被 transform 祖先改写包含块） */}
+            {createPortal(
+              <div className="fixed inset-0 z-20" onClick={onTocToggle} />,
+              document.body,
+            )}
+            {/* 浮层：右上角、白底、限高滚动 */}
+            {createPortal(
+              <div className="pointer-events-auto fixed right-3 top-3 z-30 flex w-[288px] flex-col overflow-hidden rounded-xl border border-[var(--canvas-rule)] bg-[var(--canvas-node)] shadow-lg">
+                <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--canvas-rule)] pl-3 pr-1.5">
+                  <span className="text-[11.5px] font-bold tracking-wide text-[var(--canvas-sum)]">
+                    研究大纲 · 画布结论投影
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onTocToggle}
+                    title="收起大纲"
+                    className="grid h-6 w-6 place-items-center rounded-md text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-th)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="overflow-y-auto" style={{ maxHeight: 'min(60vh, 520px)' }}>
+                  <OutlineSidebar />
+                </div>
+              </div>,
+              document.body,
+            )}
+          </>
+        )}
+        {/* 中央提示药丸：详情页底部中央 */}
+        <div className="pointer-events-none absolute bottom-5 left-1/2 z-10 -translate-x-1/2 transform">
+          <div className="rounded-full bg-[var(--canvas-accent-soft)] px-3 py-1.5 text-[11px] font-medium text-[var(--canvas-accent-title)]">
+            中列过窄 · 目录已转为临时浮层
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  // 停靠态（full/tight）：rail 直接排在灰底上，无额外容器样式
+  const railWidth = dockState === 'full' ? 232 : 204;
+
+  return (
+    <div
+      className="shrink-0 overflow-y-auto sticky top-0"
+      style={{
+        width: tocOpen ? railWidth : 0,
+        transition: `width 280ms cubic-bezier(0.22, 1, 0.36, 1)`,
+      }}
+    >
+      {tocOpen && (
+        <div className="h-full bg-[var(--canvas-bg)] p-2.5 pb-8">
+          {/* 标头：「研究大纲 · 画布结论投影」灰字 */}
+          <div className="mb-2 px-1 text-[11.5px] font-bold tracking-wide text-[var(--canvas-sum)]">
+            研究大纲 · 画布结论投影
+          </div>
+          <OutlineSidebar />
+        </div>
+      )}
+    </div>
+  );
+}

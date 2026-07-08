@@ -59,13 +59,9 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   const [project, setProject] = useState<ProjectSummary | null>(null);
   const [agentOpen, setAgentOpen] = useState(true);
   // 大纲画布浮层（导航改版·步骤 3）：大纲从「左栏 tab」搬到画布右上浮层，与阅读并存。仅主题镜头有大纲。
+  // 详情页打开时由页内 rail 接管大纲导航，画布浮层不再渲（详情页改版：改为停靠 rail）。
   const [outlineFloatOpen, setOutlineFloatOpen] = useState(false);
-  // BEV-295：主题镜头下打开子话题详情时，自动开大纲浮层（收敛为该簇子树、承担面板导航）。
-  //  单书镜头无大纲，面板自渲子树兜底，不在此处理。
   const detailClusterId = useCanvasStore(s => s.detailClusterId);
-  useEffect(() => {
-    if (detailClusterId && projectId) setOutlineFloatOpen(true);
-  }, [detailClusterId, projectId]);
   // 阅读 / 聚焦状态与动作（画布导航改版·步骤 5：解耦读与聚焦）
   const { openBookId, readerOpen, focusBookId, pendingSeekMs, openReader, toggleFocus, clearFocus, closeReader } = useBookScope(initialBookId);
   const readerVisible = readerOpen && !!openBookId;
@@ -283,8 +279,9 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
             // 用户手动收起后 → 才给「打开研究助手」（避免面板明明开着还让用户「打开」）
             onOpenAgent={agentOpen ? undefined : () => setAgentOpen(true)}
           />
-          {/* 大纲画布浮层（步骤 3）：右上开关 + 浮层，与阅读并存。仅主题镜头有大纲 */}
-          {!isBookLens && (
+          {/* 大纲画布浮层（步骤 3）：右上开关 + 浮层，与阅读并存。仅主题镜头有大纲。
+              详情页打开时（detailClusterId != null）由页内 rail 接管大纲，不渲浮层。 */}
+          {!isBookLens && detailClusterId == null && (
             <OutlineFloat open={outlineFloatOpen} onToggle={() => setOutlineFloatOpen(o => !o)} />
           )}
         </div>

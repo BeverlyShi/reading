@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-07-07 · 依据：向量化时机改造（非 EPUB 导入即索引 + 主题工作台补齐）+ 历次改动
+> 最后核实：2026-07-08 · 依据：子话题详情页改版（feat/canvas-detail-toc-dock）：删 CanvasWorkspacePage 自动弹浮层 effect，大纲改由详情页内 DetailOutlineRail 三档停靠提供
 
 ## Stores（Zustand，src/stores/）
 
@@ -30,7 +30,7 @@
 | AppView | 页面 | 说明 |
 |---|---|---|
 | `bookshelf` (lens: list/topics) | BookshelfPage | 内容库 |
-| `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头）。顶栏 = `WorkspaceTopBar`（返回 + 中间 `TopicNavigator`〔合并下拉：本主题的书〔阅读/靶心〕+ 切换其他主题；聚焦时旁挂「只看《X》✕」药丸〕 + Agent 开关）。布局 = **阅读抽屉（读时展开推窄画布）+ 画布 + Agent 栏**（无左侧常驻书脊坞）；大纲 = 画布 `OutlineFloat` 浮层。读/聚焦状态用 `useBookScope` hook 管理，openReader/toggleFocus 互不触发。`BookScopeMenu`、`BookSpineDock`、`CanvasScopePill`、左栏 `TopicSidebar` 均已退役 |
+| `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头）。顶栏 = `WorkspaceTopBar`（返回 + 中间 `TopicNavigator`〔合并下拉：本主题的书〔阅读/靶心〕+ 切换其他主题；聚焦时旁挂「只看《X》✕」药丸〕 + Agent 开关）。布局 = **阅读抽屉（读时展开推窄画布）+ 画布 + Agent 栏**（无左侧常驻书脊坞）；大纲 = 主题镜头：子话题详情页内 `DetailOutlineRail` 三档停靠 rail（auto 响应容器宽度）；画布全览下 `OutlineFloat` 浮层（详情页打开时 detailClusterId != null 则不渲）。读/聚焦状态用 `useBookScope` hook 管理，openReader/toggleFocus 互不触发。`BookScopeMenu`、`BookSpineDock`、`CanvasScopePill`、左栏 `TopicSidebar` 均已退役 |
 | `reader` (bookId) | ReaderPage / TranscriptReaderPage | 按格式分流（BEV-217） |
 | `vocabulary` | VocabularyPage | 词库 |
 | `devsearch` | __DevSearchPage | 临时验收页（BEV-41，DEV only） |
