@@ -984,6 +984,29 @@ describe('二期 · 跨书检索路由', () => {
     expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
   });
 
+  it('BEV-311 D6b：focus 下指定书名对不上 → 退回锚点书，且工具结果明确告知退回（不再悄悄退回）', async () => {
+    const focusCtx: BookContext = {
+      ...MULTI_CTX,
+      bookId: 'book-B',
+      scope: { ...MULTI_CTX.scope!, focusBookId: 'book-B' },
+    };
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallWithBook('q', '不存在的书')) // 探测轮：点了对不上的书名
+      .mockResolvedValueOnce(makeResearchNoteResponse('要点'))        // 研究轮
+      .mockResolvedValueOnce(makeStreamResponse(['答']));            // 作答轮
+    await sendMessage(focusCtx, [], 'x', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    // 仍退回锚点书 book-B 检索，不跨书
+    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', 'q', 5);
+    expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
+    // 研究轮 body 里的 tool message 带明确退回提示（含被拒的书名）
+    const researchBody = JSON.parse(mockFetch.mock.calls[1][1].body);
+    const toolMsg = researchBody.messages.find((m: { role: string }) => m.role === 'tool');
+    expect(toolMsg.content).toContain('未对上');
+    expect(toolMsg.content).toContain('不存在的书');
+  });
+
   it('跨书候选段落带 bookId/bookTitle（供点击跳回正确的书）', async () => {
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('q'))
