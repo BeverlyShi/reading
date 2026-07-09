@@ -249,6 +249,7 @@ export async function sendMessage(
 
       // BEV-313 D3：守门打回（真拦截升级）
       const gateSignals = detectGateSignals(content, toolState.didSearch, 0);
+      trace.traceGate(gateSignals, 'direct');
       if (gateSignals.wouldIntercept && !toolState.bounced) {
         trace.traceExit(`[守门打回] 检测到「声称书背书但无引用且未检索」→ 强制重新检索`);
         cb.onToolCall(); // UI 显示「正在查阅」标签
@@ -330,10 +331,10 @@ export async function sendMessage(
           // 打回失败或模型不调工具，放行原始内容
           trace.traceExit(`[守门打回] 放行原答案（未拿到工具调用）`);
 
-          // BEV-313 D4：流完轻量清理（直接作答路径、无检索、白名单为空）
+          // BEV-313 D4：流完轻量清理（直接作答路径、无检索、白名单含用户提问）
           let cleanedContent = content;
           const cleanupEvents: string[] = [];
-          const q1 = stripUnverifiedQuotes(cleanedContent, []);
+          const q1 = stripUnverifiedQuotes(cleanedContent, [userMsg]);
           if (q1.removedCount > 0) {
             cleanedContent = q1.cleaned;
             cleanupEvents.push(`伪引号删壳 ${q1.removedCount} 处`);
@@ -370,10 +371,10 @@ export async function sendMessage(
           : '无工具调用 → 直接作答（⚠ 模型未输出检索判断标记）';
         trace.traceExit(exitMsg);
 
-        // BEV-313 D4：流完轻量清理（直接作答路径、无检索、白名单为空）
+        // BEV-313 D4：流完轻量清理（直接作答路径、无检索、白名单含用户提问）
         let cleanedContent = content;
         const cleanupEvents: string[] = [];
-        const q1 = stripUnverifiedQuotes(cleanedContent, []);
+        const q1 = stripUnverifiedQuotes(cleanedContent, [userMsg]);
         if (q1.removedCount > 0) {
           cleanedContent = q1.cleaned;
           cleanupEvents.push(`伪引号删壳 ${q1.removedCount} 处`);
@@ -555,8 +556,8 @@ export async function sendMessage(
     // BEV-313 D4：流完轻量清理（作答环出口、含有检索路径时用 whitelist）
     let cleanedContent = finalContent;
     const cleanupEvents: string[] = [];
-    // 构造 whitelist：证据摘录的 quote + 检索段落的文本
-    const whitelist: string[] = [];
+    // 构造 whitelist：证据摘录的 quote + 检索段落的文本 + 用户提问原文
+    const whitelist: string[] = [userMsg];
     if (toolState.evidenceQuotes && toolState.evidenceQuotes.length > 0) {
       whitelist.push(...toolState.evidenceQuotes.map(eq => eq.quote));
     }
@@ -586,6 +587,7 @@ export async function sendMessage(
     trace.traceFinalOutput(cleanedContent);
     // BEV-313 D2：守门观察（纯 trace，不拦截）— 作用在【剥离后】的内容上
     const gateSignals = detectGateSignals(cleanedContent, toolState.didSearch, researchRounds);
+    trace.traceGate(gateSignals, 'answer');
     if (gateSignals.wouldIntercept) {
       trace.traceExit(`[守门观察] 检测到「声称书背书但无引用且未检索」的编造风险`);
     }

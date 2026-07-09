@@ -118,7 +118,7 @@ export const GATE_BOUNCE_FEEDBACK = `【系统提示】你上一轮没有检索�
  * 正则模式：(书中|原文|原书)[^「『]{0,8}[:：]?\s*([「『])([^」』]{8,})([」』])
  * 引号内 ≥8 字才处理，<8 字短引用词不动（避免误伤）。
  * @param content 待清理正文
- * @param whitelist 白名单（来自 evidenceQuotes + sources 原文文本）
+ * @param whitelist 白名单（来自 evidenceQuotes + sources 原文文本 + 用户提问原文）
  * @returns { cleaned: 清理后文本, removedCount: 删除的壳数 }
  */
 export function stripUnverifiedQuotes(
@@ -130,7 +130,7 @@ export function stripUnverifiedQuotes(
   const pattern = /(?:(?:书中|原文|原书|書中)[^「『]{0,8}[:：]?\s*|(?:根据|出自|来自)《[^》]+》\s*)([「『])([^「『」』]{8,})([」』])/g;
   let removedCount = 0;
 
-  const cleaned = content.replace(pattern, (_match, _openQuote, quotedText, _closeQuote) => {
+  let cleaned = content.replace(pattern, (_match, _openQuote, quotedText, _closeQuote) => {
     // 检查 quotedText 是否在白名单中
     const isInWhitelist = whitelist.some(item => item.includes(quotedText));
 
@@ -143,6 +143,16 @@ export function stripUnverifiedQuotes(
       return quotedText;
     }
   });
+
+  // BEV-313 D4b：缝合处理——删壳后折叠因删除引号壳产生的重复助词/标点
+  // 规则：的的→的、，，→，、。。→。、：：→：、、、→、
+  cleaned = cleaned.replace(/的{2,}/g, '的');
+  cleaned = cleaned.replace(/，{2,}/g, '，');
+  cleaned = cleaned.replace(/。{2,}/g, '。');
+  cleaned = cleaned.replace(/：{2,}/g, '：');
+  cleaned = cleaned.replace(/、{2,}/g, '、');
+  // 去掉替换处首尾多余空格（删壳后可能留下的额外空白）
+  cleaned = cleaned.replace(/\s+/g, ' ').trim();
 
   return { cleaned, removedCount };
 }

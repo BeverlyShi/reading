@@ -20,7 +20,8 @@ import type { BookContext } from './aiChatService';
 import type { HistorySanitizeStats } from './aiChatHistory';
 import type { ChatResult, LlmMessage, LlmUsage } from './llm/types';
 import type { SemanticSearchHit } from './semanticSearchService';
-import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit } from './aiChatTraceSink';
+import type { GateSignals } from './answerGate';
+import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate } from './aiChatTraceSink';
 
 declare global {
   interface Window {
@@ -204,4 +205,20 @@ export function traceCitationVerification(verified: number, unverified: number, 
     invalid > 0 ? `⊘ 无效 ${invalid} 条（越界/残缺）` : null,
   ].filter(Boolean).join(' · ');
   console.log(`[引用校验] 共 ${total} 处标记 · ${stats}`);
+}
+
+/** BEV-313 D6：守门信号全量记录（放行/拦截都落 trace）。 */
+export function traceGate(signals: GateSignals, where: 'direct' | 'answer'): void {
+  if (!enabled()) return;
+  const status = signals.wouldIntercept ? '🚫 拦截' : '✓ 放行';
+  console.log(`[守门] ${status} · 位置=${where} · 声称书背=${signals.claimsBookBacking} · 有引用标记=${signals.hasCitationMarkers} · 检索=${signals.searchedThisTurn} · 轮数=${signals.researchRounds}`);
+  // fire-and-forget sink（不阻塞主循环）
+  void sinkGate(
+    where,
+    signals.wouldIntercept,
+    signals.claimsBookBacking,
+    signals.hasCitationMarkers,
+    signals.searchedThisTurn,
+    signals.researchRounds,
+  );
 }

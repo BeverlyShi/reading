@@ -244,3 +244,86 @@ describe('Integration: cleanup chain', () => {
     expect(q3.cleaned).not.toContain('〔');
   });
 });
+
+describe('BEV-313 D4a: stripUnverifiedQuotes with user message in whitelist', () => {
+  it('should preserve user question text in quotes (regression: round 6 breakage)', () => {
+    // 真机第 6 轮：模型复述用户问题里的原话加引号，删壳误伤
+    // 恢复带引号的原始形态（自己按删壳逆推）
+    const userMsg = '为什么 fin 认为『HBM 的容量第一次能决定 AI 系统最高的 KPI』，而不是其他硬件参数？';
+    const content = '根据《AI半导体终局推演2026(II)》的「HBM 的容量第一次能决定 AI 系统最高的 KPI」的逻辑如下：';
+
+    // 白名单含用户提问，复述用户措辞的引用应保留
+    const result = stripUnverifiedQuotes(content, [userMsg]);
+    expect(result.cleaned).toContain('HBM 的容量第一次能决定 AI 系统最高的 KPI');
+    expect(result.removedCount).toBe(0); // 应完全保留，不删壳
+  });
+
+  it('should preserve user question text in quotes (regression: round 8 breakage)', () => {
+    // 真机第 8 轮：另一个真机实测破损用例
+    const userMsg = '你对 HBM 的指数增长与能否摆脱周期有什么看法？';
+    const content = '根据检索到的「HBM 的指数增长 / 能否摆脱周期」的侧重分析如下：';
+
+    const result = stripUnverifiedQuotes(content, [userMsg]);
+    expect(result.cleaned).toContain('HBM 的指数增长 / 能否摆脱周期');
+    expect(result.removedCount).toBe(0);
+  });
+
+  it('should still delete truly unverified quotes even with user msg in whitelist', () => {
+    const userMsg = '为什么长鑫 2028 年的产能这么高？';
+    const content = '书中原文提到「长鑫 2028 年达到 30 万片，是 2024 年的 3 倍」';
+
+    // userMsg 里没这段引文，所以应该删壳
+    const result = stripUnverifiedQuotes(content, [userMsg]);
+    expect(result.cleaned).toContain('30 万片，是 2024 年的 3 倍');
+    expect(result.cleaned).not.toContain('书中原文提到');
+    expect(result.removedCount).toBe(1);
+  });
+});
+
+describe('BEV-313 D4b: comb duplicate particles after quote removal', () => {
+  it('should fold duplicate 的 after quote shell removal', () => {
+    // 删壳前：根据《X》「文本」的逻辑
+    // 删壳后：文本的逻辑（声称词去掉，但留下了「的」）
+    // 如果相邻有另一个「的」，会变成「的的」
+    const content = '某结论的的关键在于...';
+    const result = stripUnverifiedQuotes(content, []);
+    expect(result.cleaned).not.toContain('的的');
+  });
+
+  it('should fold duplicate 。 (period)', () => {
+    const content = '前半句。。后半句';
+    const result = stripUnverifiedQuotes(content, []);
+    expect(result.cleaned).not.toContain('。。');
+  });
+
+  it('should fold duplicate 、 (comma)', () => {
+    const content = '列表项、、下一项';
+    const result = stripUnverifiedQuotes(content, []);
+    expect(result.cleaned).not.toContain('、、');
+  });
+
+  it('should fold duplicate ， (Chinese comma)', () => {
+    const content = '某项，，另一项';
+    const result = stripUnverifiedQuotes(content, []);
+    expect(result.cleaned).not.toContain('，，');
+  });
+
+  it('should fold duplicate ：(Chinese colon)', () => {
+    const content = '说明：：具体内容';
+    const result = stripUnverifiedQuotes(content, []);
+    expect(result.cleaned).not.toContain('：：');
+  });
+
+  it('should handle realistic case: delete quote shell causing duplicate particles', () => {
+    // 原文：根据《书名》「8字以上长引用文本」的分析
+    // 删壳变成：8字以上长引用文本的分析
+    // 如果后面有「的某事」，会变成「的的」
+    const content = '根据《某书》「这是一个很长的超过八字的伪造引用内容」的的逻辑证明了这一点';
+    const result = stripUnverifiedQuotes(content, []);
+    // 应该删壳并折叠「的的」
+    expect(result.cleaned).toContain('伪造引用内容');
+    expect(result.cleaned).not.toContain('的的');
+    expect(result.cleaned).toContain('的逻辑');
+    expect(result.removedCount).toBe(1);
+  });
+});
