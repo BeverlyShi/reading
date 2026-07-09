@@ -1,14 +1,14 @@
 /**
  * aiChatTools.ts — 对话 Agent 的工具执行（从 aiChatService.sendMessage 拆出的闭包）。
- * 两个工具：search_books（RAG 检索、段落全局编号、chunk 去重）与
- * summarize_to_canvas（转交 ChatPanel 落卡）。跨轮共享状态经 ToolRunState 显式传入
- * （原闭包变量：sources / seenChunkIds / withCitation / summarizeResult）。行为与拆分前一致。
+ * 三个工具：search_books（RAG 检索）、summarize_to_canvas（落卡）、read_section（精读）。
+ * 跨轮共享状态经 ToolRunState 显式传入（原闭包变量）。行为与拆分前一致。
  */
 
 import type { LlmMessage, LlmToolCall } from './llm/types';
 import { searchSimilarChunks, searchAcrossBooks, type SemanticSearchHit } from './semanticSearchService';
 import { formatToolResult, formatCrossBookResult, formatNoIndexResult, formatUnindexedNote } from './prompts/chat';
 import { isBookSearchable, getBookIndexState, type BookIndexState } from './bookAnalysisService';
+import { executeReadSection } from './aiChatReadSection';
 import type { BookContext, CitationCandidate, SendMessageCallbacks } from './aiChatService';
 import * as trace from './aiChatTrace';
 
@@ -86,6 +86,11 @@ export async function executeToolCalls(
           : '没有可总结的新讨论内容，请如实告知用户。';
       }
       resultText = state.summarizeResult;
+    } else if (tc.function?.name === 'read_section') {
+      // BEV-321 D2：精读连续原文。
+      // 编号复用：已在 sources 里的段落沿用旧编号、新段落分配递增编号。
+      // consecutiveWeakRounds 不变（精读无相关度分，既不累加也不清零）。
+      resultText = await executeReadSection(tc.function?.arguments ?? '{}', ctx, state);
     } else {
       // search_books：解析 query + 可选 book_ids；检索模式（单书锚点 / 指定书 / 跨书）由
       // routeSearch【一次定死】——回灌格式与候选溯源都跟随该模式，避免「结果恰好只命中单书 → 格式突变」。

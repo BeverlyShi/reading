@@ -133,6 +133,31 @@ export function defineTools(bookTitle: string, multiBook = false): object[] {
         },
       },
     },
+    {
+      type: 'function',
+      function: {
+        name: 'read_section',
+        description: '按段落编号精读连续原文。当语义检索的碎片段落不足以回答（如需要看作者的连续论证、某概念的完整上下文）时，传入检索结果中某个 [段落 N] 的编号 N，取回该段落在书中前后相邻的连续原文。',
+        parameters: {
+          type: 'object',
+          properties: {
+            paragraph: {
+              type: 'integer',
+              description: '此前检索结果中标注的段落编号 N',
+            },
+            before: {
+              type: 'integer',
+              description: '可选。向前多取几段，默认 2，最多 10',
+            },
+            after: {
+              type: 'integer',
+              description: '可选。向后多取几段，默认 5，最多 20',
+            },
+          },
+          required: ['paragraph'],
+        },
+      },
+    },
   ];
 }
 
@@ -260,6 +285,7 @@ export const RESEARCH_PROMPT_SUFFIX = `
 - 有 → 停止调用工具，用一两句话（不超过 50 字）简述查到的关键要点（作为"研究笔记"交给作答阶段）
 - 没有或只是沾边（弱命中）→ 【换一个角度改写 query】再查一次，不要原样重复上一个 query
 - 检索结果可能附带相关度参考分；分数只是参考，以你对内容的判断为准
+- 命中段落沾边但缺上下文（如需要作者的连续推导）→ 用 read_section 传该段落编号精读前后原文，不要反复改写 query 碰运气
 
 【重要】无索引/零命中处理：
 - 当某本书返回「尚未建立索引」或「未检索到相关内容」时，**不要对同一本书换关键词反复重试**

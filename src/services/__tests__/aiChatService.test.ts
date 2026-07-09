@@ -213,11 +213,11 @@ describe('buildSystemPrompt', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('defineTools', () => {
-  it('返回 search_books 与 summarize_to_canvas 两个工具（BEV-285 阶段4）', async () => {
+  it('返回 search_books、summarize_to_canvas、read_section 三个工具（BEV-285 + BEV-321）', async () => {
     const { defineTools } = await getPureFns();
     const tools = defineTools('人月神话') as { function: { name: string } }[];
-    expect(tools).toHaveLength(2);
-    expect(tools.map(t => t.function.name)).toEqual(['search_books', 'summarize_to_canvas']);
+    expect(tools).toHaveLength(3);
+    expect(tools.map(t => t.function.name)).toEqual(['search_books', 'summarize_to_canvas', 'read_section']);
   });
 
   it('tool name 为 search_books', async () => {
