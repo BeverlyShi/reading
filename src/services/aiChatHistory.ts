@@ -24,11 +24,18 @@ export function citationMarkerRegExp(): RegExp {
   return /\[段落\s*(\d+)(?:\s*[:：]\s*["“]([^"”\n]*)["”])?\s*\]/g;
 }
 
+/** BEV-322 S5-③：E 编号标记正则。 */
+export function evidenceMarkerRegExp(): RegExp {
+  return /\[\s*E\s*(\d+)\s*\]/g;
+}
+
 /**
  * 宽松兜底：跨书 [段落 N · 《书名》] 及其它同方括号变体（严格正则只认标准两形态）。
  * 不跨行（历史里跨行的残缺标记本就解析不出引用，无伪装能力，留着无害）。
  */
 const LOOSE_CITATION_RE = /\[段落\s*\d+[^\]\n]*\]/g;
+
+const LOOSE_EVIDENCE_RE = /\[\s*E[^\]\n]*\]/g;
 
 /** assistant 旧回答进 LLM 记忆的长度上限（字符）。留开头——中文长答案的论点通常前置。 */
 export const HISTORY_ASSISTANT_MAX_CHARS = 300;
@@ -54,6 +61,8 @@ export function stripCitationMarkers(text: string): { text: string; count: numbe
     });
   let out = strip(text, citationMarkerRegExp());
   out = strip(out, LOOSE_CITATION_RE);
+  out = strip(out, evidenceMarkerRegExp());
+  out = strip(out, LOOSE_EVIDENCE_RE);
   // 标记常缀在句尾标点后，剥除后可能留下成串空格；只归并空格/制表符，不动换行结构
   out = out.replace(/[ \t]{2,}/g, ' ');
   return { text: out, count };

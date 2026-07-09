@@ -10,7 +10,7 @@
  *      流式输出最终回答。
  */
 
-import { citationMarkerRegExp } from './aiChatHistory';
+import { citationMarkerRegExp, evidenceMarkerRegExp } from './aiChatHistory';
 import * as trace from './aiChatTrace';
 // BEV-320：相位模块
 import { buildTurnContext } from './aiChatPhases/turnContext';
@@ -67,6 +67,8 @@ export interface Citation {
    * - 'invalid'：编号越界/残缺 → 无效，从正文删除 [...] 、排除列表
    */
   trust: 'trusted' | 'paragraph' | 'unverified' | 'invalid';
+  /** BEV-322 S5-③：E 编号路径标记；存在则此条引用来自 [En]，角标/列表显示 E id 而非序号 */
+  evidenceId?: number;
 }
 
 /** RAG 候选段落：供引用定位（quote → 句级 CFI）使用，仅在内存中流转，不入库 */
@@ -133,6 +135,11 @@ export interface SendMessageCallbacks {
    */
   onSources?: (sources: CitationCandidate[]) => void;
   /**
+   * BEV-322 S5-③：证据账本回调（可选）。研究环交出本轮的证据账本状态。
+   * 模型侧 E 编号渲染链路使用。（import type 无运行时循环）
+   */
+  onLedger?: (evidence: import('./aiChatLedger').EvidenceEntry[]) => void;
+  /**
    * BEV-285 阶段4：模型调用 summarize_to_canvas 时触发，由 ChatPanel/useCanvasExtract.runSummarize 执行真正的多卡提炼并落画布。
    * 返回 {count, titles} 供模型给出自然确认；返回 null / count=0 表示无可总结内容。
    */
@@ -145,7 +152,8 @@ export { buildSystemPrompt, defineTools, formatToolResult, formatCrossBookResult
 
 // BEV-155 引用标记正则已随「历史清洗」搬到 aiChatHistory.ts（单一事实源：历史剥离与
 // 正文解析必须认同一形态）；re-export 保持既有导入面（ChatPanel/测试仍从本模块取）。
-export { citationMarkerRegExp } from './aiChatHistory';
+// BEV-322：E 编号标记正则同样 re-export
+export { citationMarkerRegExp, evidenceMarkerRegExp } from './aiChatHistory';
 
 /** BEV-155：(段落编号, 片段) 的归一化键，用于把行内角标映射回具体引用。 */
 export function citationKey(chunkIndex: number, quote: string): string {
@@ -169,6 +177,25 @@ export function parseCitationMarkers(content: string): CitationMarker[] {
     if (seen.has(key)) continue;
     seen.add(key);
     result.push({ chunkIndex, quote });
+  }
+  return result;
+}
+
+/**
+ * BEV-322 S5-③：从回答正文里抽取 E 编号标记，按出现顺序去重返回。
+ * E 编号是账本派生的全局唯一编号；片段和出处在账本 EvidenceEntry 里，此处不需。
+ */
+export function parseEvidenceMarkers(content: string): number[] {
+  if (!content) return [];
+  const seen = new Set<number>();
+  const result: number[] = [];
+  const re = evidenceMarkerRegExp();
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    const eId = parseInt(m[1], 10);
+    if (seen.has(eId)) continue;
+    seen.add(eId);
+    result.push(eId);
   }
   return result;
 }

@@ -4,11 +4,14 @@ import {
   saveMessage,
   sendMessage,
   parseCitationMarkers,
+  parseEvidenceMarkers,
   type AIChatMessage,
   type BookContext,
+  type Citation,
   type CitationCandidate,
 } from '@/services/aiChatService';
-import { resolveCitations } from '@/services/citationLocator';
+import { resolveCitations, resolveEvidenceCitations } from '@/services/citationLocator';
+import type { EvidenceEntry } from '@/services/aiChatLedger';
 import type { Book } from '@/types/book';
 import type { Anchor } from '../types';
 
@@ -45,6 +48,8 @@ export function useChatStream(deps: {
   const isSendingRef = useRef(false);
   // BEV-155：暂存本轮 RAG 候选段落（onSources 给来，onDone 时据此对回答做片段级归因）
   const pendingSourcesRef = useRef<CitationCandidate[]>([]);
+  // BEV-322 S5-③：暂存本轮证据账本（onLedger 给来，onDone 时用于 E 标记解析）
+  const pendingLedgerRef = useRef<EvidenceEntry[]>([]);
   // 软停止：指向「截停当前这一轮」的闭包；无进行中轮次时为 null
   const stopRef = useRef<(() => void) | null>(null);
 
@@ -61,6 +66,8 @@ export function useChatStream(deps: {
 
     // BEV-155：清空上一轮候选，避免串轮误挂引用
     pendingSourcesRef.current = [];
+    // BEV-322：清空上一轮证据账本
+    pendingLedgerRef.current = [];
 
     let partial = '';   // 已上屏的半截内容（软停止时以此为准落库）
     let stopped = false;
@@ -88,6 +95,9 @@ export function useChatStream(deps: {
       onSources: (sources) => {
         pendingSourcesRef.current = sources;
       },
+      onLedger: (evidence) => {
+        pendingLedgerRef.current = evidence;
+      },
       onToken: (token) => {
         if (stopped) return;
         partial += token;
@@ -103,11 +113,26 @@ export function useChatStream(deps: {
         setIsLoading(false);
         setIsSearching(false);
         isSendingRef.current = false;
-        // BEV-155：方案 2 片段级归因——抽取 [段落 N:"片段"] 标记，再在该段句子序列里定位到具体句子
-        const markers = parseCitationMarkers(full);
+        // BEV-322 S5-③：双路径解析——先试 E 标记，无命中回退 [段落 N] 路径
+        // sources 只读取/清空一次，防止 E 路径解析为空后回退路径拿到已清空的数组
+        let citations: Citation[] = [];
+        const eIds = parseEvidenceMarkers(full);
+        const ledger = pendingLedgerRef.current;
+        pendingLedgerRef.current = [];
         const sources = pendingSourcesRef.current;
         pendingSourcesRef.current = [];
-        const citations = await resolveCitations(markers, sources);
+
+        if (eIds.length > 0 && ledger.length > 0) {
+          // E 路径：[E N] 标记存在且已收到账本 → 用 E 编号解析
+          citations = await resolveEvidenceCitations(eIds, ledger, sources);
+        }
+
+        // E 路径无命中或无标记 → 回退 [段落 N] 路径
+        if (citations.length === 0) {
+          const markers = parseCitationMarkers(full);
+          citations = await resolveCitations(markers, sources);
+        }
+
         // 用最终完整内容更新（防止流式 race condition）
         setMessages(prev =>
           prev.map(m => m.id === assistantId ? { ...m, content: full, citations: citations.length ? citations : undefined } : m),
