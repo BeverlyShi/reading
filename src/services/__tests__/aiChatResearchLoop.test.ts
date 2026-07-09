@@ -169,8 +169,9 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
   it('② 双调用节奏：检索轮后发登记调用，body 含 update_research_state', async () => {
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('q'))              // 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse())                 // 登记调用
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 登记调用，Q 无覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('note'))       // 研究调用
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 无覆盖
       .mockResolvedValueOnce(makeStreamResponse(['answer']));        // 作答流式
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 
@@ -215,7 +216,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
       .mockResolvedValueOnce(makeToolCallResponse('q'))              // 探测轮
       .mockResolvedValueOnce(makeResearchNoteResponse('no-register')) // 登记响应无 tool_calls（stop，容错）
       .mockResolvedValueOnce(makeResearchNoteResponse('note2'))      // 研究调用
-      .mockResolvedValueOnce(makeRegisterResponse())                 // 收尾登记
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 闭合
       .mockResolvedValueOnce(makeStreamResponse(['answer']));        // 作答流式
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 
@@ -359,9 +360,9 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
 
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('q'))                      // 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse([], evidenceWithQuote))    // 登记调用，带证据
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}], evidenceWithQuote)) // 登记，Q 无覆盖，带证据
       .mockResolvedValueOnce(makeResearchNoteResponse('note'))               // 研究调用
-      .mockResolvedValueOnce(makeRegisterResponse())                         // 收尾登记
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}], evidenceWithQuote)) // 收尾登记，Q 无覆盖
       .mockResolvedValueOnce(makeStreamResponse(['answer']));                // 作答流式
     mockSearchSimilarChunks.mockResolvedValueOnce([
       {
@@ -388,5 +389,35 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
       expect(evidence[0]).toHaveProperty('id');
       expect(evidence[0]).toHaveProperty('quote');
     }
+  });
+
+  it('BEV-324 S6-③：研究退出闸门——open 问题触发打回，打回后改为 no_coverage 则正常退出', async () => {
+    // 测试退出闸门：第 1 轮结束有 open → 打回 → 第 2 轮改为 no_coverage → 正常退出（不再打回）
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('q'))              // 探测轮
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'open'}])) // 登记，Q=open
+      .mockResolvedValueOnce(makeResearchNoteResponse('note1'))      // 研究轮 #1，返回 stop 触发收尾
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'open'}])) // 收尾登记，Q=open → 触发打回
+      .mockResolvedValueOnce(makeResearchNoteResponse('note2'))      // 打回后研究轮 #2，仍返回 stop
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q=no_coverage → 正常退出
+      .mockResolvedValueOnce(makeStreamResponse(['答案']));          // 作答轮
+    mockSearchSimilarChunks.mockResolvedValue([]);
+
+    let onLedgerCalls = 0;
+    const onDone = vi.fn();
+    await sendMessage(BASE_CTX, [], 'Q', {
+      onToolCall: vi.fn(),
+      onToken: vi.fn(),
+      onDone,
+      onError: vi.fn(),
+      onLedger: () => { onLedgerCalls++; },
+    });
+
+    // 验证流程完成
+    expect(onDone).toHaveBeenCalled();
+    expect(onLedgerCalls).toBe(1);
+
+    // 验证仅打回一次：mockFetch 调用总数 7（探+登+研+登+研+登+答）
+    expect(mockFetch.mock.calls.length).toBe(7);
   });
 });

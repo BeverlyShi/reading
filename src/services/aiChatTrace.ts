@@ -200,19 +200,28 @@ export function traceCitationVerification(verified: number, unverified: number, 
   console.log(`[引用校验] 共 ${total} 处标记 · ${stats}`);
 }
 
-/** BEV-313 D6：守门信号全量记录（放行/拦截都落 trace）。 */
+/** BEV-324 S6-③：守门信号全量记录（结构判据）。 */
 export function traceGate(signals: GateSignals, where: 'direct' | 'answer'): void {
   if (!enabled()) return;
   const status = signals.wouldIntercept ? '🚫 拦截' : '✓ 放行';
-  console.log(`[守门] ${status} · 位置=${where} · 声称书背=${signals.claimsBookBacking} · 有引用标记=${signals.hasCitationMarkers} · 检索=${signals.searchedThisTurn} · 轮数=${signals.researchRounds}`);
+  const reason = signals.invalidEIds.length > 0
+    ? `编造编号[${signals.invalidEIds.join(',')}]`
+    : signals.validEIds.length > 0
+    ? `有效E背书[${signals.validEIds.join(',')}]`
+    : signals.searchedThisTurn
+    ? '本轮检索'
+    : signals.hasJudgment
+    ? '四类声明'
+    : '裸答/无背书';
+  console.log(`[守门] ${status} · 位置=${where} · ${reason} · 搜索=${signals.searchedThisTurn}`);
   // fire-and-forget sink（不阻塞主循环）
   void sinkGate(
     where,
     signals.wouldIntercept,
-    signals.claimsBookBacking,
-    signals.hasCitationMarkers,
+    signals.validEIds,
+    signals.invalidEIds,
+    signals.hasJudgment,
     signals.searchedThisTurn,
-    signals.researchRounds,
   );
 }
 

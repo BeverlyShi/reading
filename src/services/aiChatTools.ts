@@ -40,6 +40,8 @@ export interface ToolRunState {
   didSearch: boolean;
   /** BEV-313 D3：守门打回标志（同一用户消息最多打回 1 次） */
   bounced?: boolean;
+  /** BEV-324 S6-③：研究环退出闸门打回标志（防止无限循环，最多打回 1 次） */
+  exitBounced?: boolean;
 }
 
 export function newToolRunState(): ToolRunState {

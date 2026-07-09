@@ -37,6 +37,60 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
     if (!hasToolCalls) {
       // 模型判定信息充分，不再请求工具 → 收尾登记（最后一段思考可能包含终局对账）
       await registerRound(tc, '收尾', null);
+
+      // BEV-324 S6-③：研究环退出闸门——检查未闭合子问题
+      const openQuestions = tc.ledger.questions.filter(q => q.status === 'open' || q.status === 'partial');
+      if (openQuestions.length > 0 && !tc.toolState.exitBounced) {
+        // 未闭合且尚未打回过 → 打回重新研究
+        const qList = openQuestions.map(q => `${q.id}. ${q.text} (${q.status}${q.missing ? '：' + q.missing : ''})`).join('\n');
+        trace.traceExit(`[研究退出闸门] 清单未闭合 → 打回继续研究（${openQuestions.map(q => q.id).join(',')}）`);
+
+        tc.cb.onToolCall(); // UI 显示「正在查阅」标签
+        tc.convo.push({
+          role: 'assistant',
+          content: tc.round.content || null,
+        });
+        tc.convo.push({
+          role: 'user',
+          content: `子问题清单未闭合，不得结束研究。缺口清单：\n${qList}\n现在必须继续检索这些缺口；确认书中确实没有的，把该子问题标记为 no_coverage 后再结束。`,
+        });
+        tc.toolState.exitBounced = true;
+
+        // 发起一次新的研究调用
+        tc.researchRounds++;
+        trace.traceRoundSep(tc.researchRounds);
+        const researchMessages: LlmMessage[] = [
+          { role: 'system', content: buildSystemPrompt(tc.ctx) + RESEARCH_PROMPT_SUFFIX },
+          ...tc.convo,
+          {
+            role: 'user',
+            content:
+              renderLedgerForResearch(tc.ledger) +
+              '\n（以上为当前研究状态。有子问题未闭合，继续检索这些缺口；确认书中无覆盖的标记为 no_coverage 再结束。）',
+          },
+        ];
+        trace.traceContext(`研究轮·上下文（第 ${tc.researchRounds} 圈·退出打回）`, researchMessages);
+
+        const allTools = defineTools(tc.ctx.title, tc.multiBook);
+        const researchTools = allTools.filter(
+          (t: any) => t.function?.name === 'search_books' || t.function?.name === 'read_section',
+        );
+
+        tc.round = await chatComplete('research', researchMessages, {
+          tools: researchTools,
+          toolChoice: 'auto',
+          parallelToolCalls: true,
+          thinking: true,
+          maxTokens: 2000,
+          timeoutMs: 120_000,
+          apiKey: tc.apiKey,
+        });
+        trace.traceModelDecision(tc.round);
+        trace.traceUsage(`研究第 ${tc.researchRounds} 圈（退出打回）`, tc.round.usage);
+        tc.usedTokens += tc.round.usage?.totalTokens ?? 0;
+        continue; // 继续循环判定（可能有工具调用，或再次收尾）
+      }
+
       tc.sufficiency = deriveSufficiency(tc.ledger, { hardExit: false, weakNoContent: false });
       trace.traceExit('模型判定研究充分 → 进作答环');
       trace.traceLedgerExit('模型判定充分', tc.researchRounds, tc.usedTokens, tc.ledger.evidence.length, tc.sufficiency.level);

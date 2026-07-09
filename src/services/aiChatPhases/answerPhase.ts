@@ -114,11 +114,12 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
 
   trace.traceFinalOutput(cleanedContent);
 
-  // BEV-313 D2：守门观察（纯 trace，不拦截）— 作用在【剥离后】的内容上
-  const gateSignals = detectGateSignals(cleanedContent, tc.toolState.didSearch, tc.researchRounds);
+  // BEV-324 S6-③：守门观察（纯 trace，不拦截）— 作用在【剥离后】的内容上
+  const ledgerEIds = new Set(tc.ledger.evidence.map(e => e.id));
+  const gateSignals = detectGateSignals(cleanedContent, ledgerEIds, false, tc.toolState.didSearch);
   trace.traceGate(gateSignals, 'answer');
   if (gateSignals.wouldIntercept) {
-    trace.traceExit(`[守门观察] 检测到「声称书背书但无引用且未检索」的编造风险`);
+    trace.traceExit(`[守门观察] 检测到拦截条件：无有效背书 / 编造编号 / 裸答风险`);
   }
 
   trace.traceTiming('总耗时', performance.now() - tc.t0);

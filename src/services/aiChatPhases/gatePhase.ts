@@ -36,8 +36,9 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
     content = content.replace(judgmentRegex, '');
   }
 
-  // BEV-313 D3：守门打回（真拦截升级）
-  const gateSignals = detectGateSignals(content, tc.toolState.didSearch, 0);
+  // BEV-324 S6-③：结构守门——从 ledger 提 E IDs
+  const ledgerEIds = new Set(tc.ledger.evidence.map(e => e.id));
+  const gateSignals = detectGateSignals(content, ledgerEIds, judgment !== '', tc.toolState.didSearch);
   trace.traceGate(gateSignals, 'direct');
 
   if (gateSignals.wouldIntercept && !tc.toolState.bounced) {
