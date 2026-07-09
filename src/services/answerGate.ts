@@ -11,16 +11,18 @@
  *  - searchedThisTurn：本轮发生过检索
  *  - researchRounds：研究轮数
  *
- * 拦截逻辑：wouldIntercept = claimsBookBacking && !hasCitationMarkers && !searchedThisTurn
- * （结构检测为主：真正危险的是「没查还声称书背书」）
+ * 拦截逻辑：wouldIntercept = claimsBookBacking && !searchedThisTurn
+ * （结构检测为主：真正危险的是「没查还声称书背书」；任何未检索时的引用标记都必为编造）
  */
 
 /**
  * 话术检测：匹配声称「书背书」的关键表达。
  * 包括：根据《…》、出自《…》、来自《…》、《…》(中)?(提到|指出|…)、书中(提到|…)、原文、一书中
- * 注意「书中未涉及」不会被误伤（动词不匹配）。
+ * 以及不带书名号的检索表达：根据(本轮)?检索(结果)?、检索结果(显示|表明)、根据(检索到的)?原文
+ * 注意「书中未涉及」「提议去检索」不会被误伤（动词不匹配或语式不同）。
+ * 去掉 g 标志（.test() 不需要状态，g 标志会导致 lastIndex 跨调用残留）。
  */
-export const BOOK_CLAIM_REGEXP = /根据《|出自《|来自《|《[^》]+》\s*(?:中)?(?:提到|指出|写道|认为|强调|说|讲)|书中(?:提到|指出|写道|说|认为|强调)|原文|一书中/g;
+export const BOOK_CLAIM_REGEXP = /根据《|出自《|来自《|《[^》]+》\s*(?:中)?(?:提到|指出|写道|认为|强调|说|讲)|书中(?:提到|指出|写道|说|认为|强调)|原文|一书中|根据(?:本轮)?检索(?:结果)?|检索结果(?:显示|表明)|根据(?:检索到的)?原文/;
 
 export interface GateSignals {
   /** 若守门开启，本条会被拦截 */
@@ -47,8 +49,8 @@ export function detectGateSignals(answer: string, searchedThisTurn: boolean, res
   // 检测 [段落 N] 或 [段落 N："片段"] 或 [段落 N · 《书名》]
   const hasCitationMarkers = /\[段落\s*\d+/.test(answer);
 
-  // 拦截条件：声称书背书 && 无引用标记 && 本轮未检索
-  const wouldIntercept = claimsBookBacking && !hasCitationMarkers && !searchedThisTurn;
+  // 拦截条件：声称书背书 && 本轮未检索（未检索时任何标记都必为编造，不再豁免有标记的情况）
+  const wouldIntercept = claimsBookBacking && !searchedThisTurn;
 
   return {
     wouldIntercept,
@@ -105,7 +107,7 @@ export function parseEvidenceExtracts(
 }
 
 /** BEV-313 D3：守门打回的系统反馈文案常量 */
-export const GATE_BOUNCE_FEEDBACK = `【系统提示】你上一轮没有检索任何原文就声称了书中内容。现在必须调用 search_book_content 检索查证后重新回答；若检索不到，如实说明没查到。`;
+export const GATE_BOUNCE_FEEDBACK = `【系统提示】你上一轮没有检索任何原文就声称了书中内容。现在必须调用 search_book_content 检索查证后重新回答；若检索不到，如实说明没查到。重新回答时直接给出经过检索核实的答案，不要提及、评价或对比你上一稿的内容（用户没有看到过它）。`;
 
 /**
  * BEV-313 D4：流完轻量清理——三个纯函数，返回 { cleaned: string; removedCount: number }

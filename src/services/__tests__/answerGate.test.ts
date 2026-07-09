@@ -1,9 +1,89 @@
 import { describe, it, expect } from 'vitest';
 import {
+  detectGateSignals,
   stripUnverifiedQuotes,
   stripEmptySourceShells,
   stripTruncationLeak,
+  GATE_BOUNCE_FEEDBACK,
 } from '../answerGate';
+
+describe('detectGateSignals', () => {
+  it('should detect claims with book-backed language', () => {
+    const answer = '根据《三体》，这是宇宙社会学的第一法则。';
+    const signals = detectGateSignals(answer, false, 1);
+    expect(signals.claimsBookBacking).toBe(true);
+  });
+
+  it('should detect claims with 根据检索结果 pattern (without book quotes)', () => {
+    const answer = '根据检索结果，这个观点得到了验证。';
+    const signals = detectGateSignals(answer, false, 1);
+    expect(signals.claimsBookBacking).toBe(true);
+  });
+
+  it('should detect claims with 检索结果表明 pattern', () => {
+    const answer = '检索结果表明，这个事实确实存在。';
+    const signals = detectGateSignals(answer, false, 1);
+    expect(signals.claimsBookBacking).toBe(true);
+  });
+
+  it('should detect claims with 根据原文 pattern', () => {
+    const answer = '根据检索到的原文，可以看出这一点。';
+    const signals = detectGateSignals(answer, false, 1);
+    expect(signals.claimsBookBacking).toBe(true);
+  });
+
+  it('should not trigger on 提议去检索 (not a backing claim)', () => {
+    const answer = '建议您检索一下这个话题的相关资料。';
+    const signals = detectGateSignals(answer, false, 1);
+    expect(signals.claimsBookBacking).toBe(false);
+  });
+
+  it('should intercept when claiming backing without searching this turn (g-flag regression test)', () => {
+    const answer = '根据《原书》，这是核心观点。';
+    // 连续调用 3 次，都应该检测为 true（检查 g 标志状态残留 bug）
+    const signals1 = detectGateSignals(answer, false, 1);
+    const signals2 = detectGateSignals(answer, false, 1);
+    const signals3 = detectGateSignals(answer, false, 1);
+    expect(signals1.claimsBookBacking).toBe(true);
+    expect(signals2.claimsBookBacking).toBe(true);
+    expect(signals3.claimsBookBacking).toBe(true);
+    // 都应该拦截
+    expect(signals1.wouldIntercept).toBe(true);
+    expect(signals2.wouldIntercept).toBe(true);
+    expect(signals3.wouldIntercept).toBe(true);
+  });
+
+  it('should not intercept when searched this turn (even with fake citation markers)', () => {
+    const answer = '根据《某书》，[段落 1] 提到了这一点。';
+    const signals = detectGateSignals(answer, true, 1); // searchedThisTurn = true
+    expect(signals.claimsBookBacking).toBe(true);
+    expect(signals.hasCitationMarkers).toBe(true);
+    expect(signals.wouldIntercept).toBe(false); // 因为本轮已检索，不拦
+  });
+
+  it('should intercept when not searched + claiming + no real check (new logic)', () => {
+    const answer = '根据检索结果，[段落 5] 说明了这个事实。';
+    const signals = detectGateSignals(answer, false, 1); // searchedThisTurn = false
+    expect(signals.claimsBookBacking).toBe(true);
+    expect(signals.hasCitationMarkers).toBe(true);
+    // 新逻辑：去掉 !hasCitationMarkers 豁免，未检索时任何声称都拦
+    expect(signals.wouldIntercept).toBe(true);
+  });
+
+  it('should not intercept when no claim is made', () => {
+    const answer = '这个观点很有趣。';
+    const signals = detectGateSignals(answer, false, 1);
+    expect(signals.claimsBookBacking).toBe(false);
+    expect(signals.wouldIntercept).toBe(false);
+  });
+});
+
+describe('GATE_BOUNCE_FEEDBACK', () => {
+  it('should contain instruction not to mention previous draft', () => {
+    expect(GATE_BOUNCE_FEEDBACK).toContain('不要提及');
+    expect(GATE_BOUNCE_FEEDBACK).toContain('用户没有看到过它');
+  });
+});
 
 describe('stripUnverifiedQuotes', () => {
   it('should remove fake quotes with book claim but preserve those in whitelist', () => {
