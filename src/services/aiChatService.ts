@@ -27,8 +27,10 @@ export { loadHistory, saveMessage, clearConversation } from './aiChatStore';
 // 模型选型见 llm/models.ts：chat 任务用 flash（探测轮）；research 任务用 v4-pro（研究环）
 
 // BEV-312 Evals runner：仅开发态动态挂载 window.__runReactEvals（生产 tree-shake、零开销、零泄漏）。
+// BEV-319 structSpike runner：结构化状态输出 spike（双通道、多轮、指标统计）。
 if (import.meta.env.DEV) {
   void import('./__evals__/runReactEvals').then(m => m.registerEvalRunner()).catch(() => { /* dev-only，忽略 */ });
+  void import('./__evals__/structSpike/runStructSpike').then(m => m.registerStructSpike()).catch(() => { /* dev-only，忽略 */ });
 }
 
 // ── 对外类型 ────────────────────────────────────────────────────────────────
