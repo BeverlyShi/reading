@@ -36,7 +36,7 @@ export interface ChatOptions {
   /** 'json' → 要求服务商强制返回 JSON（DeepSeek: response_format json_object） */
   responseFormat?: 'json';
   tools?: object[];
-  toolChoice?: 'auto' | 'none';
+  toolChoice?: 'auto' | 'none' | 'required';
   parallelToolCalls?: boolean;
   /** 单次尝试超时，透传 aiFetch（缺省用 aiFetch 默认 60s） */
   timeoutMs?: number;

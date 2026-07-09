@@ -52,7 +52,7 @@ interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: 'probe' | 'answer' | null; // 当前阶段（暂时都填 null）
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit'; // 打点类型
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate'; // 打点类型
   userMsg?: string; // kind=turn_start
   query?: string; // kind=retrieval：模型检索词（不截断）
   crossBook?: boolean; // kind=retrieval/route
@@ -60,6 +60,13 @@ interface TraceRecord {
   hits?: Array<{ chunkId: string; score: number; bookId: string; preview: string }>; // kind=retrieval
   content?: string; // kind=final：前 500 字
   reason?: string; // kind=exit：退出原因
+  // kind=gate 的字段
+  gateWhere?: 'direct' | 'answer'; // 守门发生位置（直接作答/作答环）
+  gateWouldIntercept?: boolean; // 若守门开启会拦此条
+  gateClaimsBookBacking?: boolean; // 正文声称书背书
+  gateHasCitationMarkers?: boolean; // 正文含 [段落 N] 标记
+  gateSearchedThisTurn?: boolean; // 本轮发生过检索
+  gateResearchRounds?: number; // 研究轮数
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -239,6 +246,35 @@ export async function sinkExit(reason: string): Promise<void> {
     phase: null,
     kind: 'exit',
     reason: truncate(reason, 200),
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-313 D6：守门信号（放行/拦截都记）
+ */
+export async function sinkGate(
+  where: 'direct' | 'answer',
+  wouldIntercept: boolean,
+  claimsBookBacking: boolean,
+  hasCitationMarkers: boolean,
+  searchedThisTurn: boolean,
+  researchRounds: number,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'gate',
+    gateWhere: where,
+    gateWouldIntercept: wouldIntercept,
+    gateClaimsBookBacking: claimsBookBacking,
+    gateHasCitationMarkers: hasCitationMarkers,
+    gateSearchedThisTurn: searchedThisTurn,
+    gateResearchRounds: researchRounds,
   };
 
   await appendLine(record);

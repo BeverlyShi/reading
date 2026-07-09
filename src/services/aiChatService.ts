@@ -12,11 +12,12 @@
 
 import { chatComplete, chatStream } from './llm/llmClient';
 import type { ChatResult, LlmMessage } from './llm/types';
-import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX } from './prompts/chat';
+import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX, CITATION_PROMPT_SUFFIX_NO_SOURCES, RESEARCH_PROMPT_SUFFIX, CONCEDE_PROMPT_SUFFIX, PROBE_PROMPT_SUFFIX, EVIDENCE_EXTRACT_PROMPT } from './prompts/chat';
 import { getApiKey } from './translationService';
 import { HISTORY_ROUNDS } from './aiChatStore';
 import { executeToolCalls, newToolRunState } from './aiChatTools';
 import { sanitizeHistoryForLlm, citationMarkerRegExp } from './aiChatHistory';
+import { detectGateSignals, parseEvidenceExtracts, GATE_BOUNCE_FEEDBACK, stripUnverifiedQuotes, stripEmptySourceShells, stripTruncationLeak } from './answerGate';
 import * as trace from './aiChatTrace';
 
 // 持久化搬到 aiChatStore、工具执行搬到 aiChatTools（本文件只留 Agent 主循环 + 对外类型）；
@@ -136,7 +137,7 @@ export interface SendMessageCallbacks {
 
 // ── Prompt（已集中到 prompts/chat.ts；re-export 保持既有导入面：测试等仍从本模块取）──
 
-export { buildSystemPrompt, defineTools, formatToolResult, formatCrossBookResult, CITATION_PROMPT_SUFFIX } from './prompts/chat';
+export { buildSystemPrompt, defineTools, formatToolResult, formatCrossBookResult, CITATION_PROMPT_SUFFIX, PROBE_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX } from './prompts/chat';
 
 // BEV-155 引用标记正则已随「历史清洗」搬到 aiChatHistory.ts（单一事实源：历史剥离与
 // 正文解析必须认同一形态）；re-export 保持既有导入面（ChatPanel/测试仍从本模块取）。
@@ -212,7 +213,7 @@ export async function sendMessage(
     // 非流式响应头在生成完毕后才到达，超时须覆盖整段生成（重试由 llmClient 兜底）
     const convo: LlmMessage[] = [...messages];
     const probeMessages: LlmMessage[] = [
-      { role: 'system', content: buildSystemPrompt(ctx) },
+      { role: 'system', content: buildSystemPrompt(ctx) + PROBE_PROMPT_SUFFIX },
       ...convo,
     ];
     trace.traceContext('探测轮·上下文', probeMessages);
@@ -224,7 +225,7 @@ export async function sendMessage(
       // 默认开思考——开着时 tool 回路必须把 reasoning_content 传回否则 400。
       thinking: false,
       maxTokens: 2000,
-      temperature: 0.7,
+      temperature: 0.2, // BEV-313 件⑤：终审定案，探测轮降温以降噪
       timeoutMs: 90_000,
       apiKey,
     });
@@ -234,25 +235,182 @@ export async function sendMessage(
 
     if (round.finishReason !== 'tool_calls' || !round.toolCalls?.length) {
       // ── 直接回答路径：用第一次响应内容流式模拟（llmClient 已保证无 DSML 乱码）──
-      const content = round.content;
+      let content = round.content;
       if (!content.trim()) throw new Error('模型返回了空内容，请重试。');
-      trace.traceExit('无工具调用 → 直接作答');
-      trace.traceFinalOutput(content);
-      // 将完整内容分批 yield，模拟打字效果（每次约20字）
-      const chunkSize = 20;
-      for (let i = 0; i < content.length; i += chunkSize) {
-        cb.onToken(content.slice(i, i + chunkSize));
-        await new Promise(r => setTimeout(r, 16));
+
+      // BEV-313 件③：剥离〔检索判断：...〕标记，落 trace
+      const judgmentRegex = /^\s*〔检索判断[:：][^〕]*〕\s*/;
+      let judgment = '';
+      const match = judgmentRegex.exec(content);
+      if (match) {
+        judgment = match[0].replace(/^[\s〔]*检索判断[:：]\s*/, '').replace(/\s*〕\s*$/, '');
+        content = content.replace(judgmentRegex, '');
       }
-      cb.onDone(content);
-      trace.traceTiming('总耗时（直接作答）', performance.now() - t0);
-      return;
+
+      // BEV-313 D3：守门打回（真拦截升级）
+      const gateSignals = detectGateSignals(content, toolState.didSearch, 0);
+      trace.traceGate(gateSignals, 'direct');
+      if (gateSignals.wouldIntercept && !toolState.bounced) {
+        trace.traceExit(`[守门打回] 检测到「声称书背书但无引用且未检索」→ 强制重新检索`);
+        cb.onToolCall(); // UI 显示「正在查阅」标签
+
+        // 追加原 assistant 消息到 convo
+        convo.push({
+          role: 'assistant',
+          content: content || null,
+        });
+        // 追加用户系统反馈
+        convo.push({
+          role: 'user',
+          content: GATE_BOUNCE_FEEDBACK,
+        });
+        toolState.bounced = true;
+
+        // 用 toolChoice: 'required' 重发探测调用
+        let bounceRound: ChatResult | null = null;
+        try {
+          const bounceMessages: LlmMessage[] = [
+            { role: 'system', content: buildSystemPrompt(ctx) + PROBE_PROMPT_SUFFIX },
+            ...convo,
+          ];
+          trace.traceContext('打回轮·上下文（toolChoice:required）', bounceMessages);
+          bounceRound = await chatComplete('chat', bounceMessages, {
+            tools: defineTools(ctx.title, multiBook),
+            toolChoice: 'required', // 强制调用工具
+            parallelToolCalls: true,
+            thinking: false,
+            maxTokens: 2000,
+            temperature: 0.2,
+            timeoutMs: 90_000,
+            apiKey,
+          });
+          trace.traceModelDecision(bounceRound);
+          trace.traceUsage('打回轮', bounceRound.usage);
+        } catch (bounceErr) {
+          // 回退：toolChoice:'required' 失败，改用 'auto'
+          if (bounceErr instanceof Error && bounceErr.message.includes('tool_choice')) {
+            trace.traceExit(`[守门打回] toolChoice:required 失败（400/tool_choice） → 回退用 auto`);
+            try {
+              const fallbackMessages: LlmMessage[] = [
+                {
+                  role: 'system',
+                  content: buildSystemPrompt(ctx) + PROBE_PROMPT_SUFFIX,
+                },
+                ...convo,
+              ];
+              trace.traceContext('打回轮·回退（toolChoice:auto）', fallbackMessages);
+              bounceRound = await chatComplete('chat', fallbackMessages, {
+                tools: defineTools(ctx.title, multiBook),
+                toolChoice: 'auto',
+                parallelToolCalls: true,
+                thinking: false,
+                maxTokens: 2000,
+                temperature: 0.2,
+                timeoutMs: 90_000,
+                apiKey,
+              });
+              trace.traceModelDecision(bounceRound);
+              trace.traceUsage('打回轮·回退', bounceRound.usage);
+            } catch (fallbackErr) {
+              trace.traceExit(`[守门打回] 回退失败 → 放行原答案`);
+              bounceRound = null;
+            }
+          } else {
+            trace.traceExit(`[守门打回] 调用失败 → 放行原答案`);
+            bounceRound = null;
+          }
+        }
+
+        // 判断打回结果
+        if (bounceRound && bounceRound.finishReason === 'tool_calls' && bounceRound.toolCalls?.length) {
+          // 打回成功，进研究环
+          trace.traceExit(`[守门打回] 成功拿到工具调用 → 进研究环`);
+          round = bounceRound;
+          // 继续到研究环逻辑，不返回
+        } else {
+          // 打回失败或模型不调工具，放行原始内容
+          trace.traceExit(`[守门打回] 放行原答案（未拿到工具调用）`);
+
+          // BEV-313 D4：流完轻量清理（直接作答路径、无检索、白名单含用户提问）
+          let cleanedContent = content;
+          const cleanupEvents: string[] = [];
+          const q1 = stripUnverifiedQuotes(cleanedContent, [userMsg]);
+          if (q1.removedCount > 0) {
+            cleanedContent = q1.cleaned;
+            cleanupEvents.push(`伪引号删壳 ${q1.removedCount} 处`);
+          }
+          const q2 = stripEmptySourceShells(cleanedContent);
+          if (q2.removedCount > 0) {
+            cleanedContent = q2.cleaned;
+            cleanupEvents.push(`空壳 ${q2.removedCount} 处`);
+          }
+          const q3 = stripTruncationLeak(cleanedContent);
+          if (q3.removedCount > 0) {
+            cleanedContent = q3.cleaned;
+            cleanupEvents.push(`截断泄漏 ${q3.removedCount} 处`);
+          }
+          if (cleanupEvents.length > 0) {
+            trace.traceExit(`[流完清理] ${cleanupEvents.join(' / ')}`);
+          }
+
+          trace.traceFinalOutput(cleanedContent);
+
+          const chunkSize = 20;
+          for (let i = 0; i < cleanedContent.length; i += chunkSize) {
+            cb.onToken(cleanedContent.slice(i, i + chunkSize));
+            await new Promise(r => setTimeout(r, 16));
+          }
+          cb.onDone(cleanedContent);
+          trace.traceTiming('总耗时（直接作答）', performance.now() - t0);
+          return;
+        }
+      } else if (!gateSignals.wouldIntercept) {
+        // 合法直答，无需打回
+        const exitMsg = judgment
+          ? `无工具调用 → 直接作答（检索判断：${judgment}）`
+          : '无工具调用 → 直接作答（⚠ 模型未输出检索判断标记）';
+        trace.traceExit(exitMsg);
+
+        // BEV-313 D4：流完轻量清理（直接作答路径、无检索、白名单含用户提问）
+        let cleanedContent = content;
+        const cleanupEvents: string[] = [];
+        const q1 = stripUnverifiedQuotes(cleanedContent, [userMsg]);
+        if (q1.removedCount > 0) {
+          cleanedContent = q1.cleaned;
+          cleanupEvents.push(`伪引号删壳 ${q1.removedCount} 处`);
+        }
+        const q2 = stripEmptySourceShells(cleanedContent);
+        if (q2.removedCount > 0) {
+          cleanedContent = q2.cleaned;
+          cleanupEvents.push(`空壳 ${q2.removedCount} 处`);
+        }
+        const q3 = stripTruncationLeak(cleanedContent);
+        if (q3.removedCount > 0) {
+          cleanedContent = q3.cleaned;
+          cleanupEvents.push(`截断泄漏 ${q3.removedCount} 处`);
+        }
+        if (cleanupEvents.length > 0) {
+          trace.traceExit(`[流完清理] ${cleanupEvents.join(' / ')}`);
+        }
+
+        trace.traceFinalOutput(cleanedContent);
+
+        const chunkSize = 20;
+        for (let i = 0; i < cleanedContent.length; i += chunkSize) {
+          cb.onToken(cleanedContent.slice(i, i + chunkSize));
+          await new Promise(r => setTimeout(r, 16));
+        }
+        cb.onDone(cleanedContent);
+        trace.traceTiming('总耗时（直接作答）', performance.now() - t0);
+        return;
+      }
     }
 
     // ── 研究环（BEV-307）：多轮自主检索，直至模型判定信息充分或撞上限 ──
     const MAX_RESEARCH_ROUNDS = 4; // 研究轮封顶（不同于旧工具轮概念）
     let researchRounds = 0;
     let researchNotes = '';
+    let weakExit = false; // BEV-313 D2：连续弱命中认怂出口标志
     for (;;) {
       const hasToolCalls = round.finishReason === 'tool_calls' && !!round.toolCalls?.length;
       if (!hasToolCalls) {
@@ -281,6 +439,12 @@ export async function sendMessage(
         },
         ...toolMsgs,
       );
+      // BEV-313 D2：检查连续弱命中，≥2 轮触发认怂出口
+      if (toolState.consecutiveWeakRounds >= 2) {
+        weakExit = true;
+        trace.traceExit(`连续 2 轮弱命中 → 认怂出口`);
+        break;
+      }
       // 下一轮研究决策：继续用 chatComplete（非流式），toolChoice auto（给模型合法的再次检索机会）
       // BEV-308 D1：研究轮≥1 用 research 任务（v4-pro）以支持多跳判断
       const researchMessages: LlmMessage[] = [
@@ -294,7 +458,7 @@ export async function sendMessage(
         parallelToolCalls: true,
         thinking: false,
         maxTokens: 2000,
-        temperature: 0.7,
+        temperature: 0.7, // BEV-313 件⑤：终审定案，研究环保持 0.7（多跳探索需要多样性）
         timeoutMs: 90_000,
         apiKey,
       });
@@ -303,14 +467,68 @@ export async function sendMessage(
       trace.traceTiming(`研究第 ${researchRounds} 圈`, performance.now() - tRound);
     }
 
+    // ── BEV-313 D3：证据摘录步（研究路径专属、非流式；需要候选段落）──
+    if (researchRounds > 0 && toolState.withCitation && toolState.sources.length > 0) {
+      try {
+        cb.onToolCall?.(); // 若有回调，触发「正在核查」标签（onVerifying）
+        // 不改 onToolCall，而是加新回调让前端显示不同标签，这里先用 onToolCall 兼容
+        const tExtract = performance.now();
+
+        // 构造摘录文本：用户原问题 + 本轮全部检索段落
+        const sourcesText = toolState.sources
+          .map(s => `[段落 ${s.index}]\n${s.text}`)
+          .join('\n\n');
+        const extractionUserMsg = `用户问题：${userMsg}\n\n本轮检索到的原文段落：\n${sourcesText}`;
+
+        const extractMessages: LlmMessage[] = [
+          { role: 'system', content: EVIDENCE_EXTRACT_PROMPT },
+          { role: 'user', content: extractionUserMsg },
+        ];
+        trace.traceContext('证据摘录轮·上下文', extractMessages);
+
+        const extractionResult = await chatComplete('chat', extractMessages, {
+          thinking: false,
+          temperature: 0.2,
+          maxTokens: 800,
+          timeoutMs: 30_000,
+          apiKey,
+        });
+        trace.traceModelDecision(extractionResult);
+        trace.traceUsage('证据摘录轮', extractionResult.usage);
+
+        // 解析摘录结果并逐字校验
+        const evidenceQuotes = parseEvidenceExtracts(
+          extractionResult.content,
+          toolState.sources.map(s => ({ index: s.index, text: s.text })),
+        );
+        toolState.evidenceQuotes = evidenceQuotes;
+
+        if (evidenceQuotes.length === 0) {
+          trace.traceExit(`证据摘录为空（已检索路径）`);
+        } else {
+          trace.traceExit(`证据摘录完成：${evidenceQuotes.length} 条通过逐字校验`);
+        }
+        trace.traceTiming('证据摘录轮', performance.now() - tExtract);
+      } catch (extractErr) {
+        // 摘录失败不阻断作答
+        trace.traceExit(`证据摘录调用失败 → 继续作答（${extractErr instanceof Error ? extractErr.message : '未知错误'}）`);
+      }
+    }
+
     // ── 作答环（真流式、toolChoice none、注入研究笔记）──
     const notesBlock = researchNotes
       ? `\n\n【你在研究阶段记下的要点，据此作答，不要推翻重来】\n${researchNotes}`
       : '';
+    // BEV-313 D2：连续弱命中时追加认怂模板指令
+    const concedeBlock = weakExit ? CONCEDE_PROMPT_SUFFIX : '';
+    // BEV-313 D3：摘录块追加到 system prompt（作答环使用证据白名单）
+    const evidenceBlock = toolState.evidenceQuotes && toolState.evidenceQuotes.length > 0
+      ? `\n\n【证据摘录（逐字，引用时从中选取）】\n${toolState.evidenceQuotes.map(eq => `[段落 ${eq.index}]｜${eq.quote}`).join('\n')}`
+      : '';
     const answerMessages: LlmMessage[] = [
       {
         role: 'system',
-        content: buildSystemPrompt(ctx) + (toolState.withCitation ? CITATION_PROMPT_SUFFIX : '') + notesBlock,
+        content: buildSystemPrompt(ctx) + (toolState.withCitation ? CITATION_PROMPT_SUFFIX : CITATION_PROMPT_SUFFIX_NO_SOURCES) + concedeBlock + evidenceBlock + notesBlock,
       },
       ...convo,
     ];
@@ -319,7 +537,7 @@ export async function sendMessage(
       onDelta: token => cb.onToken(token),
     }, {
       maxTokens: 2000,
-      temperature: 0.7,
+      temperature: 0.2, // BEV-313 件⑤：终审定案，作答轮降温以降噪
       thinking: false,
       tools: defineTools(ctx.title, multiBook),
       toolChoice: 'none',
@@ -327,12 +545,54 @@ export async function sendMessage(
     });
     trace.traceModelDecision(answer);
     trace.traceUsage('作答轮', answer.usage);
-    if (!answer.content.trim()) {
+    let finalContent = answer.content;
+    if (!finalContent.trim()) {
       throw new Error('模型本次输出异常（已拦截乱码），请重试。');
     }
-    trace.traceFinalOutput(answer.content);
+    // BEV-313 件③ 防御性剥离：作答环若也漏出检索判断标记，静默删除（不影响流式显示，仅影响落库）
+    const judgmentRegex = /^\s*〔检索判断[:：][^〕]*〕\s*/;
+    finalContent = finalContent.replace(judgmentRegex, '');
+
+    // BEV-313 D4：流完轻量清理（作答环出口、含有检索路径时用 whitelist）
+    let cleanedContent = finalContent;
+    const cleanupEvents: string[] = [];
+    // 构造 whitelist：证据摘录的 quote + 检索段落的文本 + 用户提问原文
+    const whitelist: string[] = [userMsg];
+    if (toolState.evidenceQuotes && toolState.evidenceQuotes.length > 0) {
+      whitelist.push(...toolState.evidenceQuotes.map(eq => eq.quote));
+    }
+    if (toolState.sources && toolState.sources.length > 0) {
+      whitelist.push(...toolState.sources.map(s => s.text));
+    }
+
+    const q1 = stripUnverifiedQuotes(cleanedContent, whitelist);
+    if (q1.removedCount > 0) {
+      cleanedContent = q1.cleaned;
+      cleanupEvents.push(`伪引号删壳 ${q1.removedCount} 处`);
+    }
+    const q2 = stripEmptySourceShells(cleanedContent);
+    if (q2.removedCount > 0) {
+      cleanedContent = q2.cleaned;
+      cleanupEvents.push(`空壳 ${q2.removedCount} 处`);
+    }
+    const q3 = stripTruncationLeak(cleanedContent);
+    if (q3.removedCount > 0) {
+      cleanedContent = q3.cleaned;
+      cleanupEvents.push(`截断泄漏 ${q3.removedCount} 处`);
+    }
+    if (cleanupEvents.length > 0) {
+      trace.traceExit(`[流完清理] ${cleanupEvents.join(' / ')}`);
+    }
+
+    trace.traceFinalOutput(cleanedContent);
+    // BEV-313 D2：守门观察（纯 trace，不拦截）— 作用在【剥离后】的内容上
+    const gateSignals = detectGateSignals(cleanedContent, toolState.didSearch, researchRounds);
+    trace.traceGate(gateSignals, 'answer');
+    if (gateSignals.wouldIntercept) {
+      trace.traceExit(`[守门观察] 检测到「声称书背书但无引用且未检索」的编造风险`);
+    }
     trace.traceTiming('总耗时', performance.now() - t0);
-    cb.onDone(answer.content);
+    cb.onDone(cleanedContent);
   } catch (e) {
     cb.onError(e instanceof Error ? e : new Error(String(e)));
   }
