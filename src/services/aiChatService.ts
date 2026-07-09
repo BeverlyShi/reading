@@ -143,6 +143,10 @@ export interface SendMessageCallbacks {
    * 返回 {count, titles} 供模型给出自然确认；返回 null / count=0 表示无可总结内容。
    */
   onSummarize?: (args: { scope: 'since_last' | 'all' }) => Promise<{ count: number; titles: string[] } | null>;
+  /**
+   * BEV-325 S7-①：作答环蕴含校验启动时触发（可选）。前端可在此显示「正在核对引用…」的等待提示。
+   */
+  onVerifying?: () => void;
 }
 
 // ── Prompt（已集中到 prompts/chat.ts；re-export 保持既有导入面：测试等仍从本模块取）──

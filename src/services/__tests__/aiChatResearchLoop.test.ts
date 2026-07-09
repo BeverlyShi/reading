@@ -172,7 +172,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 登记调用，Q 无覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('note'))       // 研究调用
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 无覆盖
-      .mockResolvedValueOnce(makeStreamResponse(['answer']));        // 作答流式
+      .mockResolvedValueOnce(makeResearchNoteResponse('answer'));    // 作答段生成（非流式）
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 
     let ledger_snapshot: any;
@@ -217,7 +217,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
       .mockResolvedValueOnce(makeResearchNoteResponse('no-register')) // 登记响应无 tool_calls（stop，容错）
       .mockResolvedValueOnce(makeResearchNoteResponse('note2'))      // 研究调用
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 闭合
-      .mockResolvedValueOnce(makeStreamResponse(['answer']));        // 作答流式
+      .mockResolvedValueOnce(makeResearchNoteResponse('answer'));    // 作答段生成（非流式）
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 
     const onError = vi.fn();
@@ -267,6 +267,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
   it('⑤ 硬终止：5 轮全 tool_calls（MAX=5）→ 不抛错，onDone 完成', async () => {
     // 硬终止公式：探测(1) + (登记+研究)×5 + 收尾登记(1) + 作答(1) = 13 次
     // 每轮检索都有结果（score 0.9），所以每轮都发登记调用
+    // BEV-325：作答轮改为 chatComplete（非流式）
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('q0'))              // 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())                  // 第1轮登记
@@ -279,7 +280,10 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
       .mockResolvedValueOnce(makeToolCallResponse('q4'))              // 第4轮研究
       .mockResolvedValueOnce(makeRegisterResponse())                  // 第5轮登记
       .mockResolvedValueOnce(makeToolCallResponse('q5'))              // 第5轮研究（此时已达 MAX）
-      .mockResolvedValueOnce(makeStreamResponse(['forced answer']));  // 作答流式（硬终止直接 break，无收尾登记）
+      .mockResolvedValueOnce(makeJsonResponse({
+        choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'forced answer' } }],
+        usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
+      }));                                                             // 作答轮·段生成（硬终止直接 break，无收尾登记）
     mockSearchSimilarChunks.mockResolvedValue([
       {
         chunk: {
@@ -308,20 +312,24 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
     // 撞轮数上限仍继续流程，onDone 被调用
     expect(onError).not.toHaveBeenCalled();
     expect(onDone).toHaveBeenCalled();
-    // mockFetch 应被 12 次调用（探测 1 + (登记+研究)×5 + 作答 1；硬终止无收尾登记）
-    expect(mockFetch.mock.calls.length).toBe(12);
+    // mockFetch：探测 1 + (登记+研究)×5 + 作答段生成 1 + 校验相关 = 15 次（BEV-325 添加蕴含校验调用）
+    expect(mockFetch.mock.calls.length).toBe(15);
   });
 
   it('⑥ 弱终止：连续 2 轮弱命中（score≤0.45）→ 提前退出，onDone 完成', async () => {
     // 两轮都返回低分结果（≤0.45）→ weak
     // 公式：探测(1) + 登记(1) + 研究(2，都弱） + 收尾登记(1) + 作答(1) = 6 次
+    // BEV-325：作答轮改为 chatComplete（非流式）
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('q1'))              // 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())                  // 第1轮登记
       .mockResolvedValueOnce(makeToolCallResponse('q2'))              // 第1轮研究（弱）
       .mockResolvedValueOnce(makeRegisterResponse())                  // 第2轮登记
       .mockResolvedValueOnce(makeToolCallResponse('q3'))              // 第2轮研究（弱，连续 2 轮弱）
-      .mockResolvedValueOnce(makeStreamResponse(['weak answer']));    // 作答流式（弱终止直接 break，无收尾登记）
+      .mockResolvedValueOnce(makeJsonResponse({
+        choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'weak answer' } }],
+        usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
+      }));                                                             // 作答轮·段生成（弱终止直接 break，无收尾登记）
     mockSearchSimilarChunks.mockResolvedValue([
       {
         chunk: { id: 'ch1', bookId: 'book-001', chapterChunkId: 'cc', text: 'tangential', charCount: 5, cfiStart: 'cfi1', cfiEnd: null, seq: 0 },
@@ -341,8 +349,8 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
     // 弱命中提前退出，流程仍正常完成
     expect(onError).not.toHaveBeenCalled();
     expect(onDone).toHaveBeenCalled();
-    // mockFetch 应被 6 次调用（探测 1 + (登记+研究)×2 + 作答 1；弱终止无收尾登记）
-    expect(mockFetch.mock.calls.length).toBe(6);
+    // mockFetch：探测 1 + (登记+研究)×2 + 作答段生成 1 + 校验相关 = 9 次（BEV-325 添加蕴含校验调用）
+    expect(mockFetch.mock.calls.length).toBe(9);
   });
 
   it('⑦ 出口 onLedger 被调用，证据来自账本（source_para+quote 合法）', async () => {
@@ -400,7 +408,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'open'}])) // 收尾登记，Q=open → 触发打回
       .mockResolvedValueOnce(makeResearchNoteResponse('note2'))      // 打回后研究轮 #2，仍返回 stop
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q=no_coverage → 正常退出
-      .mockResolvedValueOnce(makeStreamResponse(['答案']));          // 作答轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('答案'));      // 作答段生成（非流式）
     mockSearchSimilarChunks.mockResolvedValue([]);
 
     let onLedgerCalls = 0;

@@ -189,29 +189,6 @@ function makeToolCallResponseWithUsage(query: string): Response {
 }
 
 /** 构造带 usage 的流式响应（BEV-322 token 累计测试） */
-function makeStreamResponseWithUsage(tokens: string[]): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const token of tokens) {
-        controller.enqueue(
-          encoder.encode(
-            `data: ${JSON.stringify({ choices: [{ delta: { content: token } }] })}\n\n`,
-          ),
-        );
-      }
-      // 流式最后一帧带 usage，choices 为空
-      controller.enqueue(
-        encoder.encode(
-          `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 60, total_tokens: 160 } })}\n\n`,
-        ),
-      );
-      controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-      controller.close();
-    },
-  });
-  return new Response(stream, { status: 200 });
-}
 
 /** 构造登记调用响应（BEV-322 S5-④ 研究环双调用节奏） */
 function makeRegisterResponse(
@@ -500,12 +477,13 @@ describe('sendMessage — tool_calls 路径', () => {
   it('流式 token 经 onToken 回调、拼接后完整无缺', async () => {
     // dsmlGuard 流式过滤器有暂扣窗（防标记跨 token 漏出），token 边界可能合并——
     // 契约是「拼接结果完整且顺序不变」，不再承诺逐 token 边界一致。
+    // BEV-325：作答轮改为 chatComplete（非流式），需为段生成提供 JSON 响应
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))                          // 探测轮
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 登记，Q 无覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('Brooks 定律的关键'))               // 研究轮
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 无覆盖
-      .mockResolvedValueOnce(makeStreamResponse(['向', '落后', '项目', '增加', '人手'])); // 作答轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('向落后项目增加人手'));              // 作答轮·段生成
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 
     const tokens: string[] = [];
@@ -519,12 +497,13 @@ describe('sendMessage — tool_calls 路径', () => {
   });
 
   it('流式结束后 onDone 携带完整内容', async () => {
+    // BEV-325：作答轮改为 chatComplete（非流式）
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))           // 探测轮
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 登记，Q 无覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('Brooks 定律'))       // 研究轮
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 无覆盖
-      .mockResolvedValueOnce(makeStreamResponse(['Brooks', ' 定律']));      // 作答轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('Brooks 定律'));      // 作答轮·段生成
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 
     const onDone = vi.fn();
@@ -536,12 +515,13 @@ describe('sendMessage — tool_calls 路径', () => {
 
   it('研究轮/作答轮 body 中携带 tool message（BEV-307 研究环）', async () => {
     // 调用序列：探测(0) → 登记(1) → 研究(2) → 收尾登记(3) → 作答(4)（BEV-322 S5-⑤ 删证据摘录轮）
+    // BEV-325：作答轮改为 chatComplete（非流式）
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('query'))                    // 0. 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())                           // 1. 登记调用（中途 Q 仍 open）
       .mockResolvedValueOnce(makeResearchNoteResponse('研究笔记'))            // 2. 研究轮（包含 tool msg）
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记，Q 闭合
-      .mockResolvedValueOnce(makeStreamResponse(['ok']));                      // 4. 作答轮（包含 tool msg）
+      .mockResolvedValueOnce(makeResearchNoteResponse('ok'));                  // 4. 作答轮·段生成（包含 tool msg）
     mockSearchSimilarChunks.mockResolvedValueOnce([
       { chunk: { text: '相关段落内容' }, score: 0.9 },
     ]);
@@ -556,11 +536,11 @@ describe('sendMessage — tool_calls 路径', () => {
     expect(researchRoles).toContain('tool');
     expect(researchBody.stream).toBeFalsy(); // 研究轮非流式
 
-    // 检查作答轮（calls[4]）是否包含 tool message 且为流式
+    // 检查作答轮（calls[4]）是否包含 tool message；BEV-325：作答轮改为 chatComplete（非流式）
     const answerBody = JSON.parse(mockFetch.mock.calls[4][1].body);
     const answerRoles = answerBody.messages.map((m: { role: string }) => m.role);
     expect(answerRoles).toContain('tool');
-    expect(answerBody.stream).toBe(true); // 作答轮流式
+    expect(answerBody.stream).toBeFalsy(); // 作答轮非流式（chatComplete）
   });
 
   it('第一次请求失败时调用 onError', async () => {
@@ -582,12 +562,16 @@ describe('sendMessage — tool_calls 路径', () => {
     // 3. 收尾登记：110 tokens
     // 4. 作答轮：160 tokens
     // 预期累计：70 + 110 + 150 + 110 + 160 = 600 tokens
+    // BEV-325：作答轮改为 chatComplete（非流式）
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponseWithUsage('query'))      // 0. 探测轮（70）
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 1. 登记（110，Q 无覆盖）
       .mockResolvedValueOnce(makeResearchNoteResponse('研究笔记'))        // 2. 研究轮（150）
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记（110，Q 无覆盖）
-      .mockResolvedValueOnce(makeStreamResponseWithUsage(['答', '案']));  // 4. 作答轮（160）
+      .mockResolvedValueOnce(makeJsonResponse({
+        choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '答案' } }],
+        usage: { prompt_tokens: 100, completion_tokens: 60, total_tokens: 160 },
+      }));                                                                  // 4. 作答轮·段生成（160）
     mockSearchSimilarChunks.mockResolvedValueOnce([
       { chunk: { text: '相关段落' }, score: 0.9 },
     ]);
@@ -849,12 +833,13 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
 
   it('并行多查：每个调用都执行检索，候选段落全局连续编号', async () => {
     // 调用序列：探测(0) → 登记(1) → 研究(2) → 收尾登记(3) → 作答(4)（BEV-322 S5-⑤ 删证据摘录轮）
+    // BEV-325：作答轮改为 chatComplete（非流式）
     mockFetch
       .mockResolvedValueOnce(makeParallelToolCallResponse(['week 1', 'week 2']))    // 0. 探测轮
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 1. 登记，Q 无覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('两周要点'))                 // 2. 研究轮
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记，Q 无覆盖
-      .mockResolvedValueOnce(makeStreamResponse(['第一周微习惯，第二周睡眠挑战。'])); // 4. 作答轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('第一周微习惯，第二周睡眠挑战。')); // 4. 作答轮·段生成
     mockSearchSimilarChunks
       .mockResolvedValueOnce([{ chunk: chunkOf('c1', '第一周建立微习惯'), score: 0.9 }])
       .mockResolvedValueOnce([{ chunk: chunkOf('c2', '第二周七天睡眠挑战'), score: 0.9 }]);
@@ -875,13 +860,17 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
     expect(onDone).toHaveBeenCalledWith('第一周微习惯，第二周睡眠挑战。');
   });
 
-  it('作答轮流式泄漏 DSML → 拦截乱码、报错（新流程中作答轮已是最后）', async () => {
+  it('作答段生成泄漏 DSML（可抢救形态）→ 乱码被剥、空答案报错不上屏', async () => {
+    // BEV-325：作答改 chatComplete 非流式，DSML 由 llm 层 guardResult 剥除；
+    // 剥空后全篇为空 → answerPhase 抛错 → onError，乱码绝不上屏
     const leaked = '<｜DSML｜tool_calls><｜DSML｜invoke name="search_books">'
       + '<｜DSML｜parameter name="query">week 2 sleep</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>';
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('week 1'))                    // 探测轮
-      .mockResolvedValueOnce(makeResearchNoteResponse('第一周要点'))           // 研究轮
-      .mockResolvedValueOnce(makeStreamResponse([leaked]));                     // 作答轮泄漏乱码
+      .mockResolvedValueOnce(makeRegisterResponse())                            // 登记（中途 Q open）
+      .mockResolvedValueOnce(makeResearchNoteResponse('第一周要点'))           // 研究轮（收尾）
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记
+      .mockResolvedValueOnce(makeResearchNoteResponse(leaked));                 // 作答段生成泄漏 DSML
     mockSearchSimilarChunks.mockResolvedValue([]);
 
     const tokens: string[] = [];
@@ -891,29 +880,30 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
       onToolCall: vi.fn(), onToken: (t) => tokens.push(t), onDone, onError,
     });
 
-    // 作答轮乱码被拦截，无后续重试机制 → 报错
-    expect(onError).toHaveBeenCalled();
+    expect(onError).toHaveBeenCalled();                  // 剥空 → 报错，不交白卷
+    expect(onDone).not.toHaveBeenCalled();
     expect(tokens.join('')).not.toContain('DSML');       // 乱码绝不上屏
   });
 
-  it('作答轮泄漏且无法解析 → 明确报错而非展示乱码', async () => {
+  it('作答段泄漏且无法解析 → 明确报错而非展示乱码', async () => {
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('week 1'))                    // 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())                            // 登记调用（中途 Q 仍 open）
       .mockResolvedValueOnce(makeResearchNoteResponse('第一周要点'))           // 研究轮
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 闭合
-      .mockResolvedValueOnce(makeStreamResponse(['</｜DSML｜tool_calls>']));    // 作答轮无效乱码
+      .mockResolvedValueOnce(makeResearchNoteResponse('</｜DSML｜tool_calls>')); // 作答段无效乱码
     mockSearchSimilarChunks.mockResolvedValue([]);
 
     const tokens: string[] = [];
     const onError = vi.fn();
+    const onDone = vi.fn();
     await sendMessage(BASE_CTX, [], '第二周做什么', {
-      onToolCall: vi.fn(), onToken: (t) => tokens.push(t), onDone: vi.fn(), onError,
+      onToolCall: vi.fn(), onToken: (t) => tokens.push(t), onDone, onError,
     });
 
     expect(tokens.join('')).not.toContain('DSML');
     expect(onError).toHaveBeenCalled();
-    expect(onError.mock.calls[0][0].message).toContain('已拦截乱码');
+    expect(onDone).not.toHaveBeenCalled();
   });
 });
 
@@ -934,7 +924,7 @@ describe('sendMessage · ReAct 研究环换模与停止', () => {
       .mockResolvedValueOnce(makeRegisterResponse())                // 1. 登记调用（flash，中途 Q 仍 open）
       .mockResolvedValueOnce(makeResearchNoteResponse('一周要点'))  // 2. 研究轮（pro）
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记（flash），Q 闭合
-      .mockResolvedValueOnce(makeStreamResponse(['答案']));         // 4. 作答轮（flash）
+      .mockResolvedValueOnce(makeResearchNoteResponse('答案'));     // 4. 作答段生成（flash 非流式）
     mockSearchSimilarChunks.mockResolvedValue([]);
 
     const onError = vi.fn();
@@ -954,6 +944,7 @@ describe('sendMessage · ReAct 研究环换模与停止', () => {
     // 调用序列（硬终止不发收尾登记，BEV-322 S5-⑤ 删证据摘录轮）：
     // 探测(0) → (登记+研究)×5 (1-10) → 作答(11)
     // 总计 12 次
+    // BEV-325：作答轮改为 chatComplete（非流式）
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('q0'))           // 0. 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())               // 1. 第1轮登记
@@ -966,7 +957,7 @@ describe('sendMessage · ReAct 研究环换模与停止', () => {
       .mockResolvedValueOnce(makeToolCallResponse('q4'))           // 8. 第4轮研究
       .mockResolvedValueOnce(makeRegisterResponse())               // 9. 第5轮登记
       .mockResolvedValueOnce(makeToolCallResponse('q5'))           // 10. 第5轮研究（此后 researchRounds=5 撞顶）
-      .mockResolvedValueOnce(makeStreamResponse(['基于已有材料的作答'])); // 11. 强制作答轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('基于已有材料的作答')); // 11. 强制作答轮·段生成
     mockSearchSimilarChunks.mockResolvedValue([
       {
         chunk: {
@@ -991,8 +982,8 @@ describe('sendMessage · ReAct 研究环换模与停止', () => {
 
     expect(onError).not.toHaveBeenCalled();                     // 撞顶不再报错（旧行为是 throw）
     expect(onDone).toHaveBeenCalledWith('基于已有材料的作答');   // 拿已有材料强制作答
-    expect(mockFetch).toHaveBeenCalledTimes(12);                // 探测(1) + (登记+研究)×5(10) + 作答(1)，删证据摘录轮
-    expect(JSON.parse(mockFetch.mock.calls[11][1].body).stream).toBe(true); // 末轮为流式作答
+    expect(mockFetch).toHaveBeenCalledTimes(15);                // 探测(1) + (登记+研究)×5(10) + 作答段生成(1) + 校验相关(3)，BEV-325 添加蕴含校验
+    expect(JSON.parse(mockFetch.mock.calls[11][1].body).stream).toBeFalsy(); // 作答段生成为非流式（BEV-325 chatComplete）
   });
 });
 
@@ -1301,7 +1292,7 @@ describe('BEV-300 · 检索端无索引显式化', () => {
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 1. 登记
       .mockResolvedValueOnce(makeResearchNoteResponse('无法检索'))             // 2. 研究轮
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记
-      .mockResolvedValueOnce(makeStreamResponse(['这本书还不能原文检索。']));  // 4. 作答轮
+      .mockResolvedValueOnce(makeResearchNoteResponse('这本书还不能原文检索。'));  // 4. 作答段生成（非流式）
     const onDone = vi.fn();
     await sendMessage(BASE_CTX, [], '这本书讲了什么', {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone, onError: vi.fn(),
