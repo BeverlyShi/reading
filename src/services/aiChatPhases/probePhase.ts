@@ -31,5 +31,7 @@ export async function runProbePhase(tc: SendTurnContext): Promise<void> {
 
   trace.traceModelDecision(tc.round);
   trace.traceUsage('探测轮', tc.round.usage);
+  // BEV-322：累计 token 用量
+  tc.usedTokens += tc.round.usage?.totalTokens ?? 0;
   trace.traceTiming('探测轮', performance.now() - tc.t0);
 }

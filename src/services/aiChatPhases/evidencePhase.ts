@@ -42,6 +42,8 @@ export async function runEvidencePhase(tc: SendTurnContext): Promise<void> {
       });
       trace.traceModelDecision(extractionResult);
       trace.traceUsage('证据摘录轮', extractionResult.usage);
+      // BEV-322：累计 token 用量
+      tc.usedTokens += extractionResult.usage?.totalTokens ?? 0;
 
       // 解析摘录结果并逐字校验
       const evidenceQuotes = parseEvidenceExtracts(

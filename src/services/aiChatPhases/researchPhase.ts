@@ -70,6 +70,8 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
     });
     trace.traceModelDecision(tc.round);
     trace.traceUsage(`研究第 ${tc.researchRounds} 圈`, tc.round.usage);
+    // BEV-322：累计 token 用量
+    tc.usedTokens += tc.round.usage?.totalTokens ?? 0;
     trace.traceTiming(`研究第 ${tc.researchRounds} 圈`, performance.now() - tRound);
   }
 }

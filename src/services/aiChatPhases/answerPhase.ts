@@ -47,6 +47,8 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
 
   trace.traceModelDecision(answer);
   trace.traceUsage('作答轮', answer.usage);
+  // BEV-322：累计 token 用量
+  tc.usedTokens += answer.usage?.totalTokens ?? 0;
 
   let finalContent = answer.content;
   if (!finalContent.trim()) {

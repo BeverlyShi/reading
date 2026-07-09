@@ -76,6 +76,8 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
       });
       trace.traceModelDecision(bounceRound);
       trace.traceUsage('打回轮', bounceRound.usage);
+      // BEV-322：累计 token 用量
+      tc.usedTokens += bounceRound.usage?.totalTokens ?? 0;
     } catch (bounceErr) {
       // 回退：toolChoice:'required' 失败，改用 'auto'
       if (bounceErr instanceof Error && bounceErr.message.includes('tool_choice')) {
@@ -101,6 +103,8 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
           });
           trace.traceModelDecision(bounceRound);
           trace.traceUsage('打回轮·回退', bounceRound.usage);
+          // BEV-322：累计 token 用量
+          tc.usedTokens += bounceRound.usage?.totalTokens ?? 0;
         } catch (fallbackErr) {
           trace.traceExit(`[守门打回] 回退失败 → 放行原答案`);
           bounceRound = null;

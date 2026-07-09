@@ -32,6 +32,15 @@ export const deepseekAdapter: ProviderAdapter = {
   errorLabel: 'DeepSeek',
 
   buildRequest(model, messages: LlmMessage[], opts: ChatOptions, stream, apiKey) {
+    // BEV-322 约束检查：thinking 模式与强制 toolChoice 互斥（DeepSeek API 限制）
+    if (opts.thinking === true && opts.toolChoice !== undefined) {
+      const isForced = opts.toolChoice === 'required'
+        || (typeof opts.toolChoice === 'object' && opts.toolChoice.type === 'function');
+      if (isForced) {
+        throw new Error('DeepSeek 不支持 thinking + 强制 tool_choice 同时使用，请关闭 thinking');
+      }
+    }
+
     const body: Record<string, unknown> = { model, messages };
     if (opts.thinking !== undefined) {
       body.thinking = { type: opts.thinking ? 'enabled' : 'disabled' };
@@ -43,6 +52,7 @@ export const deepseekAdapter: ProviderAdapter = {
     if (opts.maxTokens !== undefined) body.max_tokens = opts.maxTokens;
     if (opts.responseFormat === 'json') body.response_format = { type: 'json_object' };
     if (opts.tools !== undefined) body.tools = opts.tools;
+    // BEV-322：toolChoice 可为字符串或 named 对象形式，原样透传
     if (opts.toolChoice !== undefined) body.tool_choice = opts.toolChoice;
     if (opts.parallelToolCalls !== undefined) body.parallel_tool_calls = opts.parallelToolCalls;
     if (stream) {

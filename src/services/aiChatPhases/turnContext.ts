@@ -43,6 +43,9 @@ export interface SendTurnContext {
   researchRounds: number;
   researchNotes: string;
   weakExit: boolean;            // BEV-313 D2：连续弱命中认怂出口标志
+
+  // token 用量累计（BEV-322 S5 研究环硬终止的判据）
+  usedTokens: number;           // 跨相位累计 LLM 消耗，单位 tokens，初始 0
 }
 
 /**
@@ -89,6 +92,7 @@ export async function buildTurnContext(
     researchRounds: 0,
     researchNotes: '',
     weakExit: false,
+    usedTokens: 0,            // BEV-322：跨相位累计 token 消耗
   };
 
   return { context, sanitizeStats };
