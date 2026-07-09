@@ -225,9 +225,14 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
         if (entailResult.callFailed) {
           // 校验不可用，直接放行并打点
           trace.traceExit(`[段 ${plan.key}] 蕴含校验不可用，降级放行`);
+          // BEV-326 S8：打点校验事件（降级）
+          trace.traceVerify(tc.turnType, plan.key, 0, 0, 0, 'fallback');
         } else {
           // 有校验结果，判定是否存在失败
           const failedVerdicts = entailResult.verdicts.filter(v => v.verdict !== 'supported');
+          const supportedCount = entailResult.verdicts.filter(v => v.verdict === 'supported').length;
+          const partialCount = entailResult.verdicts.filter(v => v.verdict === 'partial').length;
+          const unsupportedCount = entailResult.verdicts.filter(v => v.verdict === 'unsupported').length;
           if (failedVerdicts.length > 0) {
             // 有 partial/unsupported，进入重写路径
             const feedback = failedVerdicts
@@ -235,6 +240,8 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
               .join('; ');
 
             trace.traceExit(`[段 ${plan.key}] 蕴含校验失败，进入重写：${feedback}`);
+            // BEV-326 S8：打点校验事件（重写）
+            trace.traceVerify(tc.turnType, plan.key, supportedCount, partialCount, unsupportedCount, 'rewrite');
             rewrittenSegs++;
 
             // 局部重写（一次）
@@ -289,6 +296,10 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
                 deletedClaims += count;
               }
             }
+          } else {
+            // 无失败的 verdict，直接放行（pass 动作）
+            // BEV-326 S8：打点校验事件（放行）
+            trace.traceVerify(tc.turnType, plan.key, supportedCount, partialCount, unsupportedCount, 'pass');
           }
         }
       }
@@ -350,7 +361,7 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
   // ─── 守门观察 ───────────────────────────────────────────────────────────────
   const ledgerEIds = new Set(tc.ledger.evidence.map(e => e.id));
   const gateSignals = detectGateSignals(emitted, ledgerEIds, false, tc.toolState.didSearch);
-  trace.traceGate(gateSignals, 'answer');
+  trace.traceGate(gateSignals, 'answer', tc.turnType);  // BEV-326 S8：增加 turnType
   if (gateSignals.wouldIntercept) {
     trace.traceExit(`[守门观察] 检测到拦截条件：无有效背书 / 编造编号 / 裸答风险`);
   }
@@ -358,6 +369,8 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
   // ─── trace 汇总 ───────────────────────────────────────────────────────────────
   trace.traceFinalOutput(emitted);
   trace.traceExit(`[作答管道] 分段: ${segments.length}, 重写: ${rewrittenSegs}, 删除claim: ${deletedClaims}/${totalClaims}`);
+  // BEV-326 S8：作答汇总打点
+  trace.traceAnswerSummary(tc.turnType, totalClaims, deletedClaims, rewrittenSegs, segments.length);
   trace.traceTiming('总耗时', performance.now() - tc.t0);
 
   // ─── 回调 ─────────────────────────────────────────────────────────────────────

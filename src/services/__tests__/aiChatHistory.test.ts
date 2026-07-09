@@ -1,55 +1,45 @@
 /**
- * aiChatHistory.test.ts — 引用标记处理（BEV-324 S6-② 历史清洗退役后仅保留渲染/解析用函数）
+ * aiChatHistory.test.ts — 引用标记正则（单一事实源）形态测试
  *
- * 覆盖范围：
- *   1. stripCitationMarkers  — 剥引用标记：标准两形态 + 跨书宽松兜底 + 计数
- *      （保留原因：renderAnswer 等渲染流程仍需剥标记）
+ * BEV-324 S6-② 历史清洗退役、BEV-326 S8 清账（stripCitationMarkers 无生产调用方已删）后，
+ * 本模块仅剩两个正则：
+ *   citationMarkerRegExp（[段落 N] 体系，历史消息渲染兼容）
+ *   evidenceMarkerRegExp（[E n] 体系）
  */
 
 import { describe, it, expect } from 'vitest';
-import { stripCitationMarkers } from '@/services/aiChatHistory';
+import { citationMarkerRegExp, evidenceMarkerRegExp } from '@/services/aiChatHistory';
 
-// ── stripCitationMarkers ────────────────────────────────────────────────────
-
-describe('stripCitationMarkers', () => {
-  it('无标记文本原样返回，计数 0', () => {
-    const r = stripCitationMarkers('一段没有引用的普通回答。');
-    expect(r.text).toBe('一段没有引用的普通回答。');
-    expect(r.count).toBe(0);
+describe('citationMarkerRegExp', () => {
+  it('匹配 [段落 N] 与 [段落 N："片段"] 两形态并捕获编号/片段', () => {
+    const re = citationMarkerRegExp();
+    const text = '结论一。[段落 2]结论二。[段落 3："逐字片段"]';
+    const hits = [...text.matchAll(re)];
+    expect(hits).toHaveLength(2);
+    expect(hits[0][1]).toBe('2');
+    expect(hits[1][1]).toBe('3');
+    expect(hits[1][2]).toBe('逐字片段');
   });
 
-  it('剥掉裸编号 [段落 N]', () => {
-    const r = stripCitationMarkers('IPO 首日上涨 19%。[段落 2]之后继续讲。');
-    expect(r.text).toBe('IPO 首日上涨 19%。之后继续讲。');
-    expect(r.count).toBe(1);
+  it('直引号形态同样匹配', () => {
+    const re = citationMarkerRegExp();
+    const hits = [...'[段落 1:"quoted"]'.matchAll(re)];
+    expect(hits).toHaveLength(1);
+    expect(hits[0][2]).toBe('quoted');
+  });
+});
+
+describe('evidenceMarkerRegExp', () => {
+  it('匹配 [E3] 与含内部空白的 [E 3] 变体并捕获编号', () => {
+    const re = evidenceMarkerRegExp();
+    const hits = [...'观点甲 [E3]，观点乙 [E 12]。'.matchAll(re)];
+    expect(hits).toHaveLength(2);
+    expect(hits[0][1]).toBe('3');
+    expect(hits[1][1]).toBe('12');
   });
 
-  it('剥掉带逐字片段形态（中文冒号引号）', () => {
-    const r = stripCitationMarkers('结论如此。[段落 1：“逐字原文片段”]');
-    expect(r.text).toBe('结论如此。');
-    expect(r.count).toBe(1);
-  });
-
-  it('剥掉带逐字片段形态（英文冒号引号）', () => {
-    const r = stripCitationMarkers('So it is.[段落  3: "verbatim quote"]');
-    expect(r.text).toBe('So it is.');
-    expect(r.count).toBe(1);
-  });
-
-  it('宽松兜底剥掉跨书形态 [段落 N · 《书名》]', () => {
-    const r = stripCitationMarkers('能力圈的定义。[段落 4 · 《巴菲特之道》]');
-    expect(r.text).toBe('能力圈的定义。');
-    expect(r.count).toBe(1);
-  });
-
-  it('连续多个标记全部剥掉并逐个计数', () => {
-    const r = stripCitationMarkers('要点。[段落 1：“甲”][段落 3：“乙”][段落 5]');
-    expect(r.text).toBe('要点。');
-    expect(r.count).toBe(3);
-  });
-
-  it('剥除后残留的连续空格被归并（不动换行）', () => {
-    const r = stripCitationMarkers('前半 [段落 1] 后半\n下一行');
-    expect(r.text).toBe('前半 后半\n下一行');
+  it('不误匹配非 E 形态', () => {
+    const re = evidenceMarkerRegExp();
+    expect([...'[段落 3] [EX] [e3]'.matchAll(re)]).toHaveLength(0);
   });
 });

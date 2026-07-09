@@ -28,6 +28,7 @@ export interface SendTurnContext {
   userMsg: string;
   cb: SendMessageCallbacks;
   apiKey: string;
+  turnType: 'first' | 'followup';  // BEV-326 S8：首轮 vs 追问分类
 
   // 消息队列
   messages: LlmMessage[];       // 历史消息 + 当前用户消息（工作副本，不改）
@@ -97,6 +98,7 @@ export async function buildTurnContext(
     userMsg,
     cb,
     apiKey,
+    turnType: history.length === 0 ? 'first' : 'followup',  // BEV-326 S8：首轮判定
     messages,
     convo: [...messages],
     toolState,

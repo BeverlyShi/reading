@@ -20,7 +20,7 @@ import type { BookContext } from './aiChatService';
 import type { ChatResult, LlmMessage, LlmUsage } from './llm/types';
 import type { SemanticSearchHit } from './semanticSearchService';
 import type { GateSignals } from './answerGate';
-import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate } from './aiChatTraceSink';
+import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate, sinkVerify, sinkAnswerSummary, sinkExitBounce } from './aiChatTraceSink';
 
 declare global {
   interface Window {
@@ -66,12 +66,12 @@ function titleOf(ctx: BookContext, bookId: string): string {
 // ── 打点函数（统一标签前缀，便于 console 过滤：[上下文][模型决策][工具返回][路由][检索]…）──
 
 /** 一次提问开始：分隔符 + 提问原文 + 单书/多书镜头。 */
-export function traceTurnStart(userMsg: string, multiBook: boolean): void {
+export function traceTurnStart(userMsg: string, multiBook: boolean, turnType?: 'first' | 'followup'): void {
   if (!enabled()) return;
   console.log(`\n════════ 对话 Agent Trace · ${multiBook ? '多书主题' : '单书'}镜头 ════════`);
   console.log(`[提问] ${preview(userMsg, 200)}`);
-  // fire-and-forget sink（不阻塞主循环）
-  void sinkTurnStart(userMsg);
+  // fire-and-forget sink（不阻塞主循环；turnType 供 BEV-326 分轮报表计总轮次）
+  void sinkTurnStart(userMsg, turnType);
 }
 
 /** 完整上下文 messages 逐条：role + 字数 + 前 80 字（summary）/ 完整（full）。 */
@@ -200,8 +200,8 @@ export function traceCitationVerification(verified: number, unverified: number, 
   console.log(`[引用校验] 共 ${total} 处标记 · ${stats}`);
 }
 
-/** BEV-324 S6-③：守门信号全量记录（结构判据）。 */
-export function traceGate(signals: GateSignals, where: 'direct' | 'answer'): void {
+/** BEV-324 S6-③ / BEV-326 S8：守门信号全量记录（结构判据），增加首轮/追问分类。 */
+export function traceGate(signals: GateSignals, where: 'direct' | 'answer', turnType: 'first' | 'followup'): void {
   if (!enabled()) return;
   const status = signals.wouldIntercept ? '🚫 拦截' : '✓ 放行';
   const reason = signals.invalidEIds.length > 0
@@ -213,16 +213,53 @@ export function traceGate(signals: GateSignals, where: 'direct' | 'answer'): voi
     : signals.hasJudgment
     ? '四类声明'
     : '裸答/无背书';
-  console.log(`[守门] ${status} · 位置=${where} · ${reason} · 搜索=${signals.searchedThisTurn}`);
+  console.log(`[守门] ${status} · 位置=${where} · ${reason} · 搜索=${signals.searchedThisTurn} · ${turnType}`);
   // fire-and-forget sink（不阻塞主循环）
   void sinkGate(
     where,
     signals.wouldIntercept,
-    signals.validEIds,
-    signals.invalidEIds,
-    signals.hasJudgment,
+    turnType,
+    signals.validEIds.length,
+    signals.wouldIntercept,
     signals.searchedThisTurn,
   );
+}
+
+/** BEV-326 S8：段校验事件——每段蕴含校验后落。 */
+export function traceVerify(
+  turnType: 'first' | 'followup',
+  segKey: string,
+  supported: number,
+  partial: number,
+  unsupported: number,
+  action: 'pass' | 'rewrite' | 'delete' | 'fallback',
+): void {
+  if (!enabled()) return;
+  const total = supported + partial + unsupported;
+  const failedRate = total > 0 ? (((partial + unsupported) / total) * 100).toFixed(0) : '0';
+  console.log(`[校验] ${turnType} · 段${segKey} · ${supported}✓ ${partial}⚠ ${unsupported}✗ (失败率${failedRate}%) → ${action}`);
+  void sinkVerify(turnType, segKey, supported, partial, unsupported, action);
+}
+
+/** BEV-326 S8：作答汇总——answerPhase 结束落。 */
+export function traceAnswerSummary(
+  turnType: 'first' | 'followup',
+  totalClaims: number,
+  deletedClaims: number,
+  rewrittenSegs: number,
+  segmentCount: number,
+): void {
+  if (!enabled()) return;
+  const deleteRate = totalClaims > 0 ? (((deletedClaims / totalClaims) * 100).toFixed(1)) : '0.0';
+  console.log(`[作答汇总] ${turnType} · ${segmentCount}段 · ${totalClaims}claim · 删除${deletedClaims}(${deleteRate}%) · 重写${rewrittenSegs}段`);
+  void sinkAnswerSummary(turnType, totalClaims, deletedClaims, rewrittenSegs, segmentCount);
+}
+
+/** BEV-326 S8：研究环退出闸门打回。 */
+export function traceExitBounce(turnType: 'first' | 'followup', openQIds: string[]): void {
+  if (!enabled()) return;
+  console.log(`[研究退出闸门] ${turnType} · 未闭合问题：${openQIds.join(',')}`);
+  void sinkExitBounce(turnType, openQIds);
 }
 
 /** BEV-322 S5-④：登记调用结果统计（accepted/duplicates/rejected/demoted）。 */

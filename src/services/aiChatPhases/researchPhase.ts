@@ -38,12 +38,15 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
       // 模型判定信息充分，不再请求工具 → 收尾登记（最后一段思考可能包含终局对账）
       await registerRound(tc, '收尾', null);
 
-      // BEV-324 S6-③：研究环退出闸门——检查未闭合子问题
+      // BEV-324 S6-③ / BEV-326 S8：研究环退出闸门——检查未闭合子问题
       const openQuestions = tc.ledger.questions.filter(q => q.status === 'open' || q.status === 'partial');
       if (openQuestions.length > 0 && !tc.toolState.exitBounced) {
         // 未闭合且尚未打回过 → 打回重新研究
         const qList = openQuestions.map(q => `${q.id}. ${q.text} (${q.status}${q.missing ? '：' + q.missing : ''})`).join('\n');
-        trace.traceExit(`[研究退出闸门] 清单未闭合 → 打回继续研究（${openQuestions.map(q => q.id).join(',')}）`);
+        const openQIds = openQuestions.map(q => q.id);
+        trace.traceExit(`[研究退出闸门] 清单未闭合 → 打回继续研究（${openQIds.join(',')}）`);
+        // BEV-326 S8：退出闸门打回事件
+        void trace.traceExitBounce(tc.turnType, openQIds);
 
         tc.cb.onToolCall(); // UI 显示「正在查阅」标签
         tc.convo.push({

@@ -219,7 +219,7 @@ export async function sendMessage(
     // 构建轮次上下文（吸收阶段①②：工具状态初始化等）
     const { context: tc } = await buildTurnContext(ctx, history, userMsg, cb);
 
-    trace.traceTurnStart(userMsg, tc.multiBook);
+    trace.traceTurnStart(userMsg, tc.multiBook, tc.turnType);
 
     // 阶段③：探测轮（非流式）
     await runProbePhase(tc);

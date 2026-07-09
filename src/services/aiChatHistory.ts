@@ -18,28 +18,3 @@ export function citationMarkerRegExp(): RegExp {
 export function evidenceMarkerRegExp(): RegExp {
   return /\[\s*E\s*(\d+)\s*\]/g;
 }
-
-/**
- * 宽松兜底：跨书 [段落 N · 《书名》] 及其它同方括号变体（严格正则只认标准两形态）。
- * 不跨行（历史里跨行的残缺标记本就解析不出引用，无伪装能力，留着无害）。
- */
-const LOOSE_CITATION_RE = /\[段落\s*\d+[^\]\n]*\]/g;
-
-const LOOSE_EVIDENCE_RE = /\[\s*E[^\]\n]*\]/g;
-
-/** 剥掉文本里的引用标记（严格形态 + 宽松兜底），并归并剥除后残留的连续空格。 */
-export function stripCitationMarkers(text: string): { text: string; count: number } {
-  let count = 0;
-  const strip = (s: string, re: RegExp): string =>
-    s.replace(re, () => {
-      count++;
-      return '';
-    });
-  let out = strip(text, citationMarkerRegExp());
-  out = strip(out, LOOSE_CITATION_RE);
-  out = strip(out, evidenceMarkerRegExp());
-  out = strip(out, LOOSE_EVIDENCE_RE);
-  // 标记常缀在句尾标点后，剥除后可能留下成串空格；只归并空格/制表符，不动换行结构
-  out = out.replace(/[ \t]{2,}/g, ' ');
-  return { text: out, count };
-}

@@ -52,7 +52,8 @@ interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: 'probe' | 'answer' | null; // 当前阶段（暂时都填 null）
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate'; // 打点类型
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce'; // 打点类型
+  turnType?: 'first' | 'followup'; // BEV-326 S8：首轮 vs 追问分类（verify/answer_summary/gate/exit_bounce 时填）
   userMsg?: string; // kind=turn_start
   query?: string; // kind=retrieval：模型检索词（不截断）
   crossBook?: boolean; // kind=retrieval/route
@@ -63,10 +64,22 @@ interface TraceRecord {
   // kind=gate 的字段（BEV-324 S6-③ 结构判据）
   gateWhere?: 'direct' | 'answer'; // 守门发生位置（直接作答/作答环）
   gateWouldIntercept?: boolean; // 若守门开启会拦此条
-  gateValidEIds?: number[]; // 有效 E 编号
-  gateInvalidEIds?: number[]; // 无效 E 编号（编造）
-  gateHasJudgment?: boolean; // 有〔检索判断〕声明
+  gateValidECount?: number; // BEV-326 S8：有效 E 数量（用于复用率计算）
+  gateIntercepted?: boolean; // 是否被拦截（true=拦截，false=放行）
   gateSearchedThisTurn?: boolean; // 本轮发生过检索
+  // kind=verify 的字段（校验事件，BEV-326 S8）
+  verifySegKey?: string; // 段 key（intro/body/etc）
+  verifySupported?: number; // 支撑的 claim 数
+  verifyPartial?: number; // 部分支撑的 claim 数
+  verifyUnsupported?: number; // 无支撑的 claim 数
+  verifyAction?: 'pass' | 'rewrite' | 'delete' | 'fallback'; // 动作
+  // kind=answer_summary 的字段（作答汇总，BEV-326 S8）
+  answerTotalClaims?: number; // 总 claim 数
+  answerDeletedClaims?: number; // 被删除的 claim 数
+  answerRewrittenSegs?: number; // 重写的段数
+  answerSegmentCount?: number; // 总段数
+  // kind=exit_bounce 的字段（退出闸门打回，BEV-326 S8）
+  exitBounceOpenQIds?: string[]; // 未闭合的子问题 ID 列表
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -155,7 +168,7 @@ function truncate(text: string | null | undefined, maxLen: number): string {
 /**
  * 一次提问开始：turn 计数 +1
  */
-export async function sinkTurnStart(userMsg: string): Promise<void> {
+export async function sinkTurnStart(userMsg: string, turnType?: 'first' | 'followup'): Promise<void> {
   if (!sinkEnabled()) return;
 
   turnCounter += 1;
@@ -166,6 +179,7 @@ export async function sinkTurnStart(userMsg: string): Promise<void> {
     phase: null,
     kind: 'turn_start',
     userMsg: truncate(userMsg, 500),
+    ...(turnType ? { turnType } : {}),
   };
 
   await appendLine(record);
@@ -252,14 +266,14 @@ export async function sinkExit(reason: string): Promise<void> {
 }
 
 /**
- * BEV-324 S6-③：守门信号（结构判据）——放行/拦截都记
+ * BEV-324 S6-③ / BEV-326 S8：守门信号——放行/拦截都记，增加 turnType 与复用率指标
  */
 export async function sinkGate(
   where: 'direct' | 'answer',
   wouldIntercept: boolean,
-  validEIds: number[],
-  invalidEIds: number[],
-  hasJudgment: boolean,
+  turnType: 'first' | 'followup',
+  validECount: number,
+  intercepted: boolean,
   searchedThisTurn: boolean,
 ): Promise<void> {
   if (!sinkEnabled()) return;
@@ -269,12 +283,89 @@ export async function sinkGate(
     turn: turnCounter,
     phase: null,
     kind: 'gate',
+    turnType,
     gateWhere: where,
     gateWouldIntercept: wouldIntercept,
-    gateValidEIds: validEIds,
-    gateInvalidEIds: invalidEIds,
-    gateHasJudgment: hasJudgment,
+    gateValidECount: validECount,
+    gateIntercepted: intercepted,
     gateSearchedThisTurn: searchedThisTurn,
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-326 S8：段校验事件——每段蕴含校验后落
+ */
+export async function sinkVerify(
+  turnType: 'first' | 'followup',
+  segKey: string,
+  supported: number,
+  partial: number,
+  unsupported: number,
+  action: 'pass' | 'rewrite' | 'delete' | 'fallback',
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'verify',
+    turnType,
+    verifySegKey: segKey,
+    verifySupported: supported,
+    verifyPartial: partial,
+    verifyUnsupported: unsupported,
+    verifyAction: action,
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-326 S8：作答汇总——answerPhase 结束落
+ */
+export async function sinkAnswerSummary(
+  turnType: 'first' | 'followup',
+  totalClaims: number,
+  deletedClaims: number,
+  rewrittenSegs: number,
+  segmentCount: number,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'answer_summary',
+    turnType,
+    answerTotalClaims: totalClaims,
+    answerDeletedClaims: deletedClaims,
+    answerRewrittenSegs: rewrittenSegs,
+    answerSegmentCount: segmentCount,
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-326 S8：研究环退出闸门打回——researchPhase 退出闸门打回时落
+ */
+export async function sinkExitBounce(
+  turnType: 'first' | 'followup',
+  openQIds: string[],
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'exit_bounce',
+    turnType,
+    exitBounceOpenQIds: openQIds,
   };
 
   await appendLine(record);

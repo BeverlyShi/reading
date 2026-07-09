@@ -53,10 +53,10 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
     content = content.replace(judgmentRegex, '');
   }
 
-  // BEV-324 S6-③：结构守门——从 ledger 提 E IDs
+  // BEV-324 S6-③ / BEV-326 S8：结构守门——从 ledger 提 E IDs
   const ledgerEIds = new Set(tc.ledger.evidence.map(e => e.id));
   const gateSignals = detectGateSignals(content, ledgerEIds, judgment !== '', tc.toolState.didSearch);
-  trace.traceGate(gateSignals, 'direct');
+  trace.traceGate(gateSignals, 'direct', tc.turnType);
 
   if (gateSignals.wouldIntercept && !tc.toolState.bounced) {
     trace.traceExit(`[守门打回] 检测到「声称书背书但无引用且未检索」→ 强制重新检索`);

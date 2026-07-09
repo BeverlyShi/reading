@@ -7,7 +7,6 @@ import {
   evidenceMarkerRegExp,
   parseEvidenceMarkers,
 } from '../aiChatService';
-import { stripCitationMarkers } from '../aiChatHistory';
 
 describe('BEV-322 E 标记:', () => {
   describe('evidenceMarkerRegExp', () => {
@@ -67,27 +66,4 @@ describe('BEV-322 E 标记:', () => {
     });
   });
 
-  describe('stripCitationMarkers E 路径', () => {
-    it('剥除 [E N] 标记', () => {
-      const { text, count } = stripCitationMarkers('文本[E5]包含');
-      expect(text).toBe('文本包含');
-      expect(count).toBe(1);
-    });
-
-    it('混合标记都剥除', () => {
-      const { text, count } = stripCitationMarkers('[段落1][E2]文本[段落3:"引文"][E4]');
-      expect(text).toBe('文本');
-      expect(count).toBe(4); // 4 个标记被剥除
-    });
-
-    it('归并剥除后的多余空格', () => {
-      const { text } = stripCitationMarkers('文  [E1]  本');
-      expect(text).toBe('文 本');
-    });
-
-    it('不动换行结构', () => {
-      const { text } = stripCitationMarkers('行1[E1]\n行2[E2]');
-      expect(text).toBe('行1\n行2');
-    });
-  });
 });

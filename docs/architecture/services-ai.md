@@ -1,6 +1,6 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-09 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）等历次改动
+> 最后核实：2026-07-09 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）等历次改动
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -97,6 +97,107 @@
 **探测直答四类清单**（PROBE_PROMPT_SUFFIX 改写为白名单）：仅以下四类可不检索直接回答：① 会话元问题（总结刚聊了啥、刚问了什么）② 纯交互（寒暄、闲聊） ③ 操作类（再简洁一点、翻译成英文）④ 系统能力（你能做什么、支持什么格式）；其余全查书。直接作答时第一行必输出`〔检索判断：不需要检索，因为【理由】〕`。
 
 **Thought 三问**（RESEARCH_PROMPT_SUFFIX 改写）：替代旧自评，结构化指导研究思维。① 对账：本轮结果中哪些值得登记（段号+用途），哪些 Q 已支撑，去重信号是什么 ② 缺口：还缺什么（粒度到「《B书》对 X 的定义」），多书时按分布收窄 book_ids ③ 行动：下一步工具调用是什么、针对哪个缺口；沾边缺上下文用 read_section 精读不盲试。
+
+## 监控指标（BEV-326 S8）
+
+> 最后核实：2026-07-09 · 目的：数据驱动决定是否收紧复用规则
+
+**设计背景**：原计划「新问题出现账本外实体时强制检索」作为第二道守门，但尚未预加——追问轮校验失败率的数据决定其优先级。BEV-326 S8 在现有 trace 框架（BEV-313 D6 + BEV-315 NDJSON 落盘）基础上，增加首轮/追问分轮统计的四项业务指标。
+
+### turnType 标记
+
+**定义**：`SendTurnContext` 增 `turnType: 'first' | 'followup'` 字段，`buildTurnContext` 根据历史长度判定——`history.length === 0` 为首轮，否则追问。该字段向下层各阶段透传。
+
+**作用**：所有指标事件记录时携带 turnType，支撑分轮统计。
+
+### 四项指标与事件类型
+
+| 指标 | 来源事件 | 定义 | 口径 |
+|---|---|---|---|
+| **校验失败率** | `kind='verify'` | 蕴含校验中部分支撑或无支撑的比例 | (partial+unsupported) / (supported+partial+unsupported) × 100% |
+| **claim 删除率** | `kind='answer_summary'` | 作答环中被校验删除的 claim 比例 | Σ deletedClaims / Σ totalClaims × 100% |
+| **账本复用率** | `kind='gate'` 且 `gateWhere='direct'` | 直接作答放行轮次中有有效 E 引用的比例 | (放行 && validECount>0 的轮次) / (全部放行轮次) × 100% |
+| **闸门打回率** | `kind='gate'` 且 `gateWouldIntercept=true` 或 `kind='exit_bounce'` | 被拦截或被研究环退出闸门打回的轮次比例 | (直答拦截数 + 退出闸门打回数) / 总提问轮次 × 100% |
+
+### NDJSON 事件结构
+
+**新增三类事件**（`aiChatTraceSink.ts` TraceRecord）：
+
+#### 1. verify（校验事件）
+```json
+{
+  "kind": "verify",
+  "turnType": "first" | "followup",
+  "verifySegKey": "intro" | "body" | "conclusion",
+  "verifySupported": 3,
+  "verifyPartial": 1,
+  "verifyUnsupported": 0,
+  "verifyAction": "pass" | "rewrite" | "delete" | "fallback"
+}
+```
+每段蕴含校验后落（含重写后的复查结果）。
+
+#### 2. answer_summary（作答汇总）
+```json
+{
+  "kind": "answer_summary",
+  "turnType": "first" | "followup",
+  "answerTotalClaims": 10,
+  "answerDeletedClaims": 2,
+  "answerRewrittenSegs": 1,
+  "answerSegmentCount": 3
+}
+```
+answerPhase 结束时落一条（反映整篇作答的删除/重写聚合）。
+
+#### 3. exit_bounce（研究环退出闸门打回）
+```json
+{
+  "kind": "exit_bounce",
+  "turnType": "first" | "followup",
+  "exitBounceOpenQIds": ["Q1", "Q3"]
+}
+```
+researchPhase 退出闸门检测到未闭合子问题时落。
+
+#### 增强现有 gate 事件
+```json
+{
+  "kind": "gate",
+  "turnType": "first" | "followup",
+  "gateWhere": "direct" | "answer",
+  "gateWouldIntercept": false,
+  "gateValidECount": 2,
+  "gateIntercepted": false,
+  "gateSearchedThisTurn": true
+}
+```
+现有 sinkGate 函数改签，增 turnType / validECount / intercepted，已有 searchedThisTurn 保留。
+
+### 报表脚本
+
+**文件**：`scripts/chat-metrics-report.mjs`（Node.js 脚本，≤300 行）
+
+**用法**：
+```bash
+node scripts/chat-metrics-report.mjs <ndjson文件或目录>
+```
+
+**输出**：表格格式列出首轮 vs 追问的四项指标 + 样本量统计 + 决策参考（自动判断是否建议收紧规则）。
+
+**决策逻辑**：追问校验失败率 > 首轮失败率 × 1.5 且样本 ≥10 时，输出「⚠ 建议收紧规则」，否则「✓ 维持现状」。
+
+### 开发流程
+
+1. **启用 trace**：在 Tauri 开发态（`pnpm tauri dev`）自动启用，NDJSON 落 `$APPDATA/dev-logs/chat-trace/chat-trace-{timestamp}.ndjson`。
+2. **生成报表**：实验期间或发现异常时，运行脚本分析日志。
+3. **数据驱动决策**：根据首轮 vs 追问的指标差异，评估「新问题强制检索」规则的收益/风险。
+
+**注意**：不预加收紧规则——决策权归产品经理，数据仅供参考；追问失败率显著高于首轮才考虑预加第二道守门。
+
+### 无生产开销
+
+所有打点均在 `sinkEnabled()` 和 `enabled()` 的 DEV 开关内——生产构建时死代码段 tree-shake；Tauri 应用在 `window.__chatTraceSink = false` 一键禁用。
 
 **登记提示词**（REGISTER_PROMPT，新增）：身份定位为登记员，唯一任务把本轮原文登记进账本。首轮拆解 ≤4 个子问题，quote 规范化逐字校验，无新证据也要提交 Q 状态，冲突关系用 conflicts 配对已登记 E。
 
