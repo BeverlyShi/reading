@@ -17,7 +17,6 @@ import { buildTurnContext } from './aiChatPhases/turnContext';
 import { runProbePhase } from './aiChatPhases/probePhase';
 import { runGatePhase } from './aiChatPhases/gatePhase';
 import { runResearchPhase } from './aiChatPhases/researchPhase';
-import { runEvidencePhase } from './aiChatPhases/evidencePhase';
 import { runAnswerPhase } from './aiChatPhases/answerPhase';
 
 // 持久化搬到 aiChatStore、工具执行搬到 aiChatTools（本文件只留 Agent 主循环 + 对外类型）；
@@ -148,7 +147,7 @@ export interface SendMessageCallbacks {
 
 // ── Prompt（已集中到 prompts/chat.ts；re-export 保持既有导入面：测试等仍从本模块取）──
 
-export { buildSystemPrompt, defineTools, formatToolResult, formatCrossBookResult, CITATION_PROMPT_SUFFIX, CITATION_PROMPT_SUFFIX_NO_SOURCES, PROBE_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX, CONCEDE_PROMPT_SUFFIX, EVIDENCE_EXTRACT_PROMPT } from './prompts/chat';
+export { buildSystemPrompt, defineTools, formatToolResult, formatCrossBookResult, E_CITATION_PROMPT_SUFFIX, CITATION_PROMPT_SUFFIX_NO_SOURCES, PROBE_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX, CONCEDE_PROMPT_SUFFIX } from './prompts/chat';
 
 // BEV-155 引用标记正则已随「历史清洗」搬到 aiChatHistory.ts（单一事实源：历史剥离与
 // 正文解析必须认同一形态）；re-export 保持既有导入面（ChatPanel/测试仍从本模块取）。
@@ -230,10 +229,7 @@ export async function sendMessage(
     // 阶段⑤：研究环（多轮循环）
     await runResearchPhase(tc);
 
-    // 阶段⑥：证据摘录（非流式）
-    await runEvidencePhase(tc);
-
-    // 阶段⑦：作答环（真流式）
+    // 阶段⑥：作答环（真流式）
     await runAnswerPhase(tc);
   } catch (e) {
     cb.onError(e instanceof Error ? e : new Error(String(e)));

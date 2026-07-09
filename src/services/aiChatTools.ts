@@ -38,8 +38,6 @@ export interface ToolRunState {
   consecutiveWeakRounds: number;
   /** BEV-313 D2：本轮是否发生过检索（用于守门观察的 searchedThisTurn 参数） */
   didSearch: boolean;
-  /** BEV-313 D3：证据摘录白名单（逐字校验通过的引文片段）。阶段4伪引号清理用 */
-  evidenceQuotes?: Array<{ index: number; quote: string }>;
   /** BEV-313 D3：守门打回标志（同一用户消息最多打回 1 次） */
   bounced?: boolean;
 }

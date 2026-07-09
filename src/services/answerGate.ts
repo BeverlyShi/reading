@@ -62,51 +62,6 @@ export function detectGateSignals(answer: string, searchedThisTurn: boolean, res
 }
 
 /**
- * BEV-313 D3：证据摘录解析。从摘录文本中逐行解析「[段落 N]｜原文片段」格式。
- * @param extractionText 证据摘录调用的响应文本
- * @param sources 候选段落列表（用于逐字校验）
- * @returns 通过校验的摘录白名单 [{index, quote}]；无有效摘录时返回空数组
- */
-export interface EvidenceQuote {
-  index: number;
-  quote: string;
-}
-
-export function parseEvidenceExtracts(
-  extractionText: string,
-  sources: Array<{ index: number; text: string }>,
-): EvidenceQuote[] {
-  if (!extractionText || extractionText.trim() === '无') {
-    return [];
-  }
-
-  const result: EvidenceQuote[] = [];
-  const lines = extractionText.split('\n').map(l => l.trim()).filter(l => l && l !== '无');
-
-  for (const line of lines) {
-    // 解析「[段落 N]｜原文片段」格式
-    const match = line.match(/^\[段落\s*(\d+)\]\s*[|｜]\s*(.+)$/);
-    if (!match) continue;
-
-    const index = parseInt(match[1], 10);
-    const quote = match[2];
-
-    // 逐字校验：quote 必须是对应段落的子串
-    const source = sources.find(s => s.index === index);
-    if (!source) continue; // 段落不存在，丢弃
-
-    if (!source.text.includes(quote)) {
-      // 逐字校验失败（编造或改写），丢弃并可在 trace 记录
-      continue;
-    }
-
-    result.push({ index, quote });
-  }
-
-  return result;
-}
-
-/**
  * BEV-318：守门打回反馈——复述用户当前问题原文，锚定重答目标。
  * 曾有模型把「重新回答」理解成重答上一轮问题，故需锚定当前问题本身。
  */
@@ -124,7 +79,7 @@ export function buildGateBounceFeedback(question: string): string {
  * 正则模式：(书中|原文|原书)[^「『]{0,8}[:：]?\s*([「『])([^」』]{8,})([」』])
  * 引号内 ≥8 字才处理，<8 字短引用词不动（避免误伤）。
  * @param content 待清理正文
- * @param whitelist 白名单（来自 evidenceQuotes + sources 原文文本 + 用户提问原文）
+ * @param whitelist 白名单（来自 ledger.evidence + sources 原文文本 + 用户提问原文）
  * @returns { cleaned: 清理后文本, removedCount: 删除的壳数 }
  */
 export function stripUnverifiedQuotes(

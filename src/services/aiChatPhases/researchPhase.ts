@@ -8,7 +8,7 @@
  * 循环直至软终止（全 Q supported/no_coverage）、弱终止（连续弱命中）、
  * 硬终止（轮数/token 上限）。
  *
- * 更新 context 的 ledger / sufficiency / researchNotes。
+ * 更新 context 的 ledger / sufficiency。
  */
 
 import { chatComplete } from '../llm/llmClient';
@@ -36,7 +36,6 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
     if (!hasToolCalls) {
       // 模型判定信息充分，不再请求工具 → 收尾登记（最后一段思考可能包含终局对账）
       await registerRound(tc, '收尾', null);
-      tc.researchNotes = tc.round.content.trim();
       tc.sufficiency = deriveSufficiency(tc.ledger, { hardExit: false, weakNoContent: false });
       trace.traceExit('模型判定研究充分 → 进作答环');
       trace.traceLedgerExit('模型判定充分', tc.researchRounds, tc.usedTokens, tc.ledger.evidence.length, tc.sufficiency.level);

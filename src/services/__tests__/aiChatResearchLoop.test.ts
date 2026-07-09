@@ -278,8 +278,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
       .mockResolvedValueOnce(makeToolCallResponse('q4'))              // 第4轮研究
       .mockResolvedValueOnce(makeRegisterResponse())                  // 第5轮登记
       .mockResolvedValueOnce(makeToolCallResponse('q5'))              // 第5轮研究（此时已达 MAX）
-      .mockResolvedValueOnce(makeRegisterResponse())                  // 收尾登记
-      .mockResolvedValueOnce(makeStreamResponse(['forced answer']));  // 作答流式
+      .mockResolvedValueOnce(makeStreamResponse(['forced answer']));  // 作答流式（硬终止直接 break，无收尾登记）
     mockSearchSimilarChunks.mockResolvedValue([
       {
         chunk: {
@@ -308,8 +307,8 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
     // 撞轮数上限仍继续流程，onDone 被调用
     expect(onError).not.toHaveBeenCalled();
     expect(onDone).toHaveBeenCalled();
-    // mockFetch 应被 13 次调用（探测 1 + (登记+研究)×5 + 收尾登记 1 + 作答 1）
-    expect(mockFetch.mock.calls.length).toBe(13);
+    // mockFetch 应被 12 次调用（探测 1 + (登记+研究)×5 + 作答 1；硬终止无收尾登记）
+    expect(mockFetch.mock.calls.length).toBe(12);
   });
 
   it('⑥ 弱终止：连续 2 轮弱命中（score≤0.45）→ 提前退出，onDone 完成', async () => {
@@ -321,8 +320,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
       .mockResolvedValueOnce(makeToolCallResponse('q2'))              // 第1轮研究（弱）
       .mockResolvedValueOnce(makeRegisterResponse())                  // 第2轮登记
       .mockResolvedValueOnce(makeToolCallResponse('q3'))              // 第2轮研究（弱，连续 2 轮弱）
-      .mockResolvedValueOnce(makeRegisterResponse())                  // 收尾登记
-      .mockResolvedValueOnce(makeStreamResponse(['weak answer']));    // 作答流式
+      .mockResolvedValueOnce(makeStreamResponse(['weak answer']));    // 作答流式（弱终止直接 break，无收尾登记）
     mockSearchSimilarChunks.mockResolvedValue([
       {
         chunk: { id: 'ch1', bookId: 'book-001', chapterChunkId: 'cc', text: 'tangential', charCount: 5, cfiStart: 'cfi1', cfiEnd: null, seq: 0 },
@@ -342,8 +340,8 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
     // 弱命中提前退出，流程仍正常完成
     expect(onError).not.toHaveBeenCalled();
     expect(onDone).toHaveBeenCalled();
-    // mockFetch 应被约 7 次调用（探测 1 + (登记+研究)×2 + 收尾登记 1 + 作答 1 + 可能的摘录）
-    expect(mockFetch.mock.calls.length).toBeGreaterThanOrEqual(6);
+    // mockFetch 应被 6 次调用（探测 1 + (登记+研究)×2 + 作答 1；弱终止无收尾登记）
+    expect(mockFetch.mock.calls.length).toBe(6);
   });
 
   it('⑦ 出口 onLedger 被调用，证据来自账本（source_para+quote 合法）', async () => {

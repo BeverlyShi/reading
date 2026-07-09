@@ -43,7 +43,6 @@ export interface SendTurnContext {
 
   // 研究环状态
   researchRounds: number;
-  researchNotes: string;
   weakExit: boolean;            // BEV-313 D2：连续弱命中认怂出口标志
 
   // 账本与充分性（BEV-322 S5-④ 双调用节奏）
@@ -96,7 +95,6 @@ export async function buildTurnContext(
     t0: performance.now(),
     round: {} as ChatResult,  // 探测轮会填入
     researchRounds: 0,
-    researchNotes: '',
     weakExit: false,
     ledger: newLedger(),      // BEV-322 S5-④：初始化证据账本（per-query）
     sufficiency: null,        // 研究环出口写入
