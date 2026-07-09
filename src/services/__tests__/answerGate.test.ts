@@ -4,7 +4,7 @@ import {
   stripUnverifiedQuotes,
   stripEmptySourceShells,
   stripTruncationLeak,
-  GATE_BOUNCE_FEEDBACK,
+  buildGateBounceFeedback,
 } from '../answerGate';
 
 describe('detectGateSignals', () => {
@@ -78,10 +78,31 @@ describe('detectGateSignals', () => {
   });
 });
 
-describe('GATE_BOUNCE_FEEDBACK', () => {
+describe('buildGateBounceFeedback', () => {
   it('should contain instruction not to mention previous draft', () => {
-    expect(GATE_BOUNCE_FEEDBACK).toContain('不要提及');
-    expect(GATE_BOUNCE_FEEDBACK).toContain('用户没有看到过它');
+    const feedback = buildGateBounceFeedback('测试问题');
+    expect(feedback).toContain('不要提及');
+    expect(feedback).toContain('用户没有看到过它');
+  });
+
+  it('should anchor to the current question and include problem text', () => {
+    const feedback = buildGateBounceFeedback('有分析白酒或消费板块吗');
+    expect(feedback).toContain('用户当前的问题是');
+    expect(feedback).toContain('有分析白酒或消费板块吗');
+  });
+
+  it('should include anchor word 这个 and instruction about not answering earlier rounds', () => {
+    const feedback = buildGateBounceFeedback('测试问题');
+    expect(feedback).toContain('这个');
+    expect(feedback).toContain('不要回答更早轮次的问题');
+  });
+
+  it('should truncate long questions at 200 chars with ellipsis', () => {
+    const longQuestion = 'x'.repeat(300);
+    const feedback = buildGateBounceFeedback(longQuestion);
+    // Should contain first 200 chars + ellipsis, but NOT the full 300
+    expect(feedback).toContain('x'.repeat(200) + '……');
+    expect(feedback).not.toContain('x'.repeat(300));
   });
 });
 

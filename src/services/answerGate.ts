@@ -106,8 +106,14 @@ export function parseEvidenceExtracts(
   return result;
 }
 
-/** BEV-313 D3：守门打回的系统反馈文案常量 */
-export const GATE_BOUNCE_FEEDBACK = `【系统提示】你上一轮没有检索任何原文就声称了书中内容。现在必须调用 search_book_content 检索查证后重新回答；若检索不到，如实说明没查到。重新回答时直接给出经过检索核实的答案，不要提及、评价或对比你上一稿的内容（用户没有看到过它）。`;
+/**
+ * BEV-318：守门打回反馈——复述用户当前问题原文，锚定重答目标。
+ * 曾有模型把「重新回答」理解成重答上一轮问题，故需锚定当前问题本身。
+ */
+export function buildGateBounceFeedback(question: string): string {
+  const q = question.length > 200 ? `${question.slice(0, 200)}……` : question;
+  return `【系统提示】你上一轮没有检索任何原文就声称了书中内容。用户当前的问题是：「${q}」。现在必须调用 search_book_content 检索查证后重新回答**这个**问题；若检索不到，如实说明没查到。重新回答时直接给出经过检索核实的答案，不要提及、评价或对比你上一稿的内容（用户没有看到过它），也不要回答更早轮次的问题。`;
+}
 
 /**
  * BEV-313 D4：流完轻量清理——三个纯函数，返回 { cleaned: string; removedCount: number }
