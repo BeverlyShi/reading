@@ -1206,3 +1206,134 @@ describe('BEV-300 · 检索端无索引显式化', () => {
     expect(toolMsg.content).toContain('正在建立语义索引'); // indexing 状态的文案
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('BEV-313：探测轮显式检索决策与温度纪律', () => {
+  beforeEach(() => {
+    mockGetApiKey.mockResolvedValue('sk-test');
+    mockFetch.mockReset();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('探测轮 system content 包含 PROBE_PROMPT_SUFFIX 标志性片段', async () => {
+    mockFetch.mockResolvedValueOnce(makeStopResponse('你好'));
+
+    const promise = sendMessage(BASE_CTX, [], '你好', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    const probeBody = JSON.parse((mockFetch.mock.calls[0][1] as { body: string }).body);
+    const systemContent = probeBody.messages.find((m: { role: string }) => m.role === 'system')?.content || '';
+    expect(systemContent).toContain('检索决策（回答前先判断）');
+    expect(systemContent).toContain('历史问答不算本轮证据');
+  });
+
+  it('研究轮 system content 包含 RESEARCH_PROMPT_SUFFIX 但不含 PROBE_PROMPT_SUFFIX', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('焦油坑'))
+      .mockResolvedValueOnce(makeResearchNoteResponse('笔记'))
+      .mockResolvedValueOnce(makeStreamResponse(['答案']));
+    mockSearchSimilarChunks.mockResolvedValueOnce([]);
+
+    const promise = sendMessage(BASE_CTX, [], '焦油坑是什么', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    const researchBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
+    const systemContent = researchBody.messages.find((m: { role: string }) => m.role === 'system')?.content || '';
+    expect(systemContent).toContain('研究阶段指南');
+    expect(systemContent).not.toContain('检索决策（回答前先判断）');
+  });
+
+  it('作答轮 system content 不含 PROBE_PROMPT_SUFFIX', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))
+      .mockResolvedValueOnce(makeResearchNoteResponse('笔记'))
+      .mockResolvedValueOnce(makeStreamResponse(['答案']));
+    mockSearchSimilarChunks.mockResolvedValueOnce([]);
+
+    const promise = sendMessage(BASE_CTX, [], '什么是 Brooks 定律', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    const answerBody = JSON.parse((mockFetch.mock.calls[2][1] as { body: string }).body);
+    const systemContent = answerBody.messages.find((m: { role: string }) => m.role === 'system')?.content || '';
+    expect(systemContent).not.toContain('检索决策（回答前先判断）');
+  });
+
+  it('探测轮温度为 0.2', async () => {
+    mockFetch.mockResolvedValueOnce(makeStopResponse('ok'));
+
+    const promise = sendMessage(BASE_CTX, [], '问题', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    const probeBody = JSON.parse((mockFetch.mock.calls[0][1] as { body: string }).body);
+    expect(probeBody.temperature).toBe(0.2);
+  });
+
+  it('研究轮温度为 0.7', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('query'))
+      .mockResolvedValueOnce(makeResearchNoteResponse('笔记'))
+      .mockResolvedValueOnce(makeStreamResponse(['答案']));
+    mockSearchSimilarChunks.mockResolvedValueOnce([]);
+
+    const promise = sendMessage(BASE_CTX, [], '问题', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    const researchBody = JSON.parse((mockFetch.mock.calls[1][1] as { body: string }).body);
+    expect(researchBody.temperature).toBe(0.7);
+  });
+
+  it('作答轮温度为 0.2', async () => {
+    mockFetch
+      .mockResolvedValueOnce(makeToolCallResponse('query'))
+      .mockResolvedValueOnce(makeResearchNoteResponse('笔记'))
+      .mockResolvedValueOnce(makeStreamResponse(['答案']));
+    mockSearchSimilarChunks.mockResolvedValueOnce([]);
+
+    const promise = sendMessage(BASE_CTX, [], '问题', {
+      onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    const answerBody = JSON.parse((mockFetch.mock.calls[2][1] as { body: string }).body);
+    expect(answerBody.temperature).toBe(0.2);
+  });
+
+  it('stop 路径：模型返回检索判断标记时被剥离', async () => {
+    const content = '〔检索判断：不需要检索，因为这是寒暄〕你好！有什么可以帮助你？';
+    mockFetch.mockResolvedValueOnce(makeStopResponse(content));
+
+    const tokens: string[] = [];
+    const onDone = vi.fn();
+    const promise = sendMessage(BASE_CTX, [], '你好', {
+      onToolCall: vi.fn(),
+      onToken: (t) => tokens.push(t),
+      onDone,
+      onError: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    await promise;
+
+    const displayedContent = tokens.join('');
+    expect(displayedContent).not.toContain('检索判断');
+    expect(displayedContent).toContain('你好！有什么可以帮助你？');
+  });
+});

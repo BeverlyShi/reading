@@ -12,7 +12,7 @@
 
 import { chatComplete, chatStream } from './llm/llmClient';
 import type { ChatResult, LlmMessage } from './llm/types';
-import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX } from './prompts/chat';
+import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX, PROBE_PROMPT_SUFFIX } from './prompts/chat';
 import { getApiKey } from './translationService';
 import { HISTORY_ROUNDS } from './aiChatStore';
 import { executeToolCalls, newToolRunState } from './aiChatTools';
@@ -136,7 +136,7 @@ export interface SendMessageCallbacks {
 
 // ── Prompt（已集中到 prompts/chat.ts；re-export 保持既有导入面：测试等仍从本模块取）──
 
-export { buildSystemPrompt, defineTools, formatToolResult, formatCrossBookResult, CITATION_PROMPT_SUFFIX } from './prompts/chat';
+export { buildSystemPrompt, defineTools, formatToolResult, formatCrossBookResult, CITATION_PROMPT_SUFFIX, PROBE_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX } from './prompts/chat';
 
 // BEV-155 引用标记正则已随「历史清洗」搬到 aiChatHistory.ts（单一事实源：历史剥离与
 // 正文解析必须认同一形态）；re-export 保持既有导入面（ChatPanel/测试仍从本模块取）。
@@ -212,7 +212,7 @@ export async function sendMessage(
     // 非流式响应头在生成完毕后才到达，超时须覆盖整段生成（重试由 llmClient 兜底）
     const convo: LlmMessage[] = [...messages];
     const probeMessages: LlmMessage[] = [
-      { role: 'system', content: buildSystemPrompt(ctx) },
+      { role: 'system', content: buildSystemPrompt(ctx) + PROBE_PROMPT_SUFFIX },
       ...convo,
     ];
     trace.traceContext('探测轮·上下文', probeMessages);
@@ -224,7 +224,7 @@ export async function sendMessage(
       // 默认开思考——开着时 tool 回路必须把 reasoning_content 传回否则 400。
       thinking: false,
       maxTokens: 2000,
-      temperature: 0.7,
+      temperature: 0.2, // BEV-313 件⑤：终审定案，探测轮降温以降噪
       timeoutMs: 90_000,
       apiKey,
     });
@@ -234,10 +234,24 @@ export async function sendMessage(
 
     if (round.finishReason !== 'tool_calls' || !round.toolCalls?.length) {
       // ── 直接回答路径：用第一次响应内容流式模拟（llmClient 已保证无 DSML 乱码）──
-      const content = round.content;
+      let content = round.content;
       if (!content.trim()) throw new Error('模型返回了空内容，请重试。');
-      trace.traceExit('无工具调用 → 直接作答');
+
+      // BEV-313 件③：剥离〔检索判断：...〕标记，落 trace
+      const judgmentRegex = /^\s*〔检索判断[:：][^〕]*〕\s*/;
+      let judgment = '';
+      const match = judgmentRegex.exec(content);
+      if (match) {
+        judgment = match[0].replace(/^[\s〔]*检索判断[:：]\s*/, '').replace(/\s*〕\s*$/, '');
+        content = content.replace(judgmentRegex, '');
+      }
+
+      const exitMsg = judgment
+        ? `无工具调用 → 直接作答（检索判断：${judgment}）`
+        : '无工具调用 → 直接作答（⚠ 模型未输出检索判断标记）';
+      trace.traceExit(exitMsg);
       trace.traceFinalOutput(content);
+
       // 将完整内容分批 yield，模拟打字效果（每次约20字）
       const chunkSize = 20;
       for (let i = 0; i < content.length; i += chunkSize) {
@@ -294,7 +308,7 @@ export async function sendMessage(
         parallelToolCalls: true,
         thinking: false,
         maxTokens: 2000,
-        temperature: 0.7,
+        temperature: 0.7, // BEV-313 件⑤：终审定案，研究环保持 0.7（多跳探索需要多样性）
         timeoutMs: 90_000,
         apiKey,
       });
@@ -319,7 +333,7 @@ export async function sendMessage(
       onDelta: token => cb.onToken(token),
     }, {
       maxTokens: 2000,
-      temperature: 0.7,
+      temperature: 0.2, // BEV-313 件⑤：终审定案，作答轮降温以降噪
       thinking: false,
       tools: defineTools(ctx.title, multiBook),
       toolChoice: 'none',
@@ -327,12 +341,16 @@ export async function sendMessage(
     });
     trace.traceModelDecision(answer);
     trace.traceUsage('作答轮', answer.usage);
-    if (!answer.content.trim()) {
+    let finalContent = answer.content;
+    if (!finalContent.trim()) {
       throw new Error('模型本次输出异常（已拦截乱码），请重试。');
     }
-    trace.traceFinalOutput(answer.content);
+    // BEV-313 件③ 防御性剥离：作答环若也漏出检索判断标记，静默删除（不影响流式显示，仅影响落库）
+    const judgmentRegex = /^\s*〔检索判断[:：][^〕]*〕\s*/;
+    finalContent = finalContent.replace(judgmentRegex, '');
+    trace.traceFinalOutput(finalContent);
     trace.traceTiming('总耗时', performance.now() - t0);
-    cb.onDone(answer.content);
+    cb.onDone(finalContent);
   } catch (e) {
     cb.onError(e instanceof Error ? e : new Error(String(e)));
   }
