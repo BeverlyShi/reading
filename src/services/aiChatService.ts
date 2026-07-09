@@ -17,7 +17,7 @@ import { getApiKey } from './translationService';
 import { HISTORY_ROUNDS } from './aiChatStore';
 import { executeToolCalls, newToolRunState } from './aiChatTools';
 import { sanitizeHistoryForLlm, citationMarkerRegExp } from './aiChatHistory';
-import { detectGateSignals, parseEvidenceExtracts, GATE_BOUNCE_FEEDBACK, stripUnverifiedQuotes, stripEmptySourceShells, stripTruncationLeak } from './answerGate';
+import { detectGateSignals, parseEvidenceExtracts, buildGateBounceFeedback, stripUnverifiedQuotes, stripEmptySourceShells, stripTruncationLeak } from './answerGate';
 import * as trace from './aiChatTrace';
 
 // 持久化搬到 aiChatStore、工具执行搬到 aiChatTools（本文件只留 Agent 主循环 + 对外类型）；
@@ -262,7 +262,7 @@ export async function sendMessage(
         // 追加用户系统反馈
         convo.push({
           role: 'user',
-          content: GATE_BOUNCE_FEEDBACK,
+          content: buildGateBounceFeedback(userMsg),
         });
         toolState.bounced = true;
 
