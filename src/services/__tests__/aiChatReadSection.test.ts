@@ -15,6 +15,12 @@ vi.mock('../readSectionService', () => ({
 
 import { readSection } from '../readSectionService';
 
+
+/** 构造完整 LedgerState（测试只关心 evidence，其余字段给默认值） */
+function makeTestLedger(evidence: any[]): any {
+  return { questions: [], evidence, conflicts: [], nextEvidenceId: evidence.length + 1, rejectedCount: 0 };
+}
+
 describe('aiChatReadSection', () => {
   let mockState: ToolRunState;
   let mockCtx: BookContext;
@@ -78,14 +84,14 @@ describe('aiChatReadSection', () => {
     expect(result).toContain('[段落 2]'); // 新编号
   });
 
-  it('缺少 paragraph 参数返回错误', async () => {
+  it('BEV-324 S6-②：缺少 paragraph 和 evidence 都返回错误', async () => {
     const result = await executeReadSection(
       JSON.stringify({ before: 2 }),
       mockCtx,
       mockState
     );
 
-    expect(result).toContain('缺少必要参数 paragraph');
+    expect(result).toContain('至少传入 paragraph 或 evidence 之一');
   });
 
   it('参数解析失败返回错误', async () => {
@@ -339,5 +345,133 @@ describe('aiChatReadSection', () => {
     expect(newSegment).toBeDefined();
     expect(newSegment.bookId).toBe('book1');
     expect(newSegment.bookTitle).toBe('书1');
+  });
+
+  // ── BEV-324 S6-② evidence 参数支持 ──────────────────────────────────────
+
+  it('evidence 参数：E 编号命中账本条目', async () => {
+    const mockLedger = makeTestLedger([
+        {
+          id: 3,
+          quote: '证据三内容',
+          sourceIndex: 1,
+          chunkId: 'chunk1',
+          bookId: 'book1',
+          bookTitle: '测试书',
+          chapterTitle: '第一章',
+          cfiStart: 'c1s',
+          cfiEnd: 'c1e',
+          supports: ['Q1'],
+        },
+      ]);
+
+    const mockReadResult = {
+      bookId: 'book1',
+      chapterId: 'ch1',
+      chapterTitle: '第一章',
+      segments: [
+        { paragraphId: 'chunk1', seq: 0, text: '周边段落1', cfiStart: 'c1s', cfiEnd: 'c1e' },
+        { paragraphId: 'chunk1_next', seq: 1, text: '周边段落2', cfiStart: 'c2s', cfiEnd: 'c2e' },
+      ],
+      truncated: false,
+    };
+
+    (readSection as any).mockResolvedValueOnce(mockReadResult);
+
+    const result = await executeReadSection(
+      JSON.stringify({ evidence: 3, before: 1, after: 1 }),
+      mockCtx,
+      mockState,
+      mockLedger
+    );
+
+    // 应该以 E 编号为锚精读
+    expect(readSection).toHaveBeenCalledWith({
+      bookId: 'book1',
+      paragraphId: 'chunk1',
+      before: 1,
+      after: 1,
+      maxChars: 6000,
+    });
+    expect(result).toContain('【连续原文');
+  });
+
+  it('evidence 参数：E 编号不存在返回错误', async () => {
+    const mockLedger = makeTestLedger([
+        {
+          id: 1,
+          quote: '证据一',
+          sourceIndex: 1,
+          chunkId: 'chunk1',
+          cfiStart: 'c1s',
+          cfiEnd: 'c1e',
+          supports: ['Q1'],
+        },
+      ]);
+
+    const result = await executeReadSection(
+      JSON.stringify({ evidence: 999 }),
+      mockCtx,
+      mockState,
+      mockLedger
+    );
+
+    expect(result).toContain('E999 不存在于账本');
+  });
+
+  it('evidence 参数：账本为空返回错误', async () => {
+    const mockLedger = makeTestLedger([]);
+
+    const result = await executeReadSection(
+      JSON.stringify({ evidence: 1 }),
+      mockCtx,
+      mockState,
+      mockLedger
+    );
+
+    expect(result).toContain('不存在于账本');
+  });
+
+  it('evidence 优先于 paragraph：两个都传时用 evidence', async () => {
+    const mockLedger = makeTestLedger([
+        {
+          id: 2,
+          quote: '证据二',
+          sourceIndex: 1,
+          chunkId: 'evidence_chunk',
+          bookId: 'book1',
+          cfiStart: 'c1s',
+          cfiEnd: 'c1e',
+          supports: ['Q1'],
+        },
+      ]);
+
+    const mockReadResult = {
+      bookId: 'book1',
+      chapterId: 'ch1',
+      chapterTitle: '第一章',
+      segments: [
+        { paragraphId: 'evidence_chunk', seq: 0, text: '从E锚点取段', cfiStart: 'c1s', cfiEnd: 'c1e' },
+      ],
+      truncated: false,
+    };
+
+    (readSection as any).mockResolvedValueOnce(mockReadResult);
+
+    await executeReadSection(
+      JSON.stringify({ evidence: 2, paragraph: 1 }),
+      mockCtx,
+      mockState,
+      mockLedger
+    );
+
+    // 应该用 evidence 的 chunkId，而不是 paragraph 对应的
+    expect(readSection).toHaveBeenCalledWith({
+      bookId: 'book1',
+      paragraphId: 'evidence_chunk',
+      before: 2,
+      after: 5,
+      maxChars: 6000,
+    });
   });
 });

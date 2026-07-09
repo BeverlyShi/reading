@@ -81,7 +81,8 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
     tc.cb.onToolCall();
     const tRound = performance.now();
     const toolCalls = tc.round.toolCalls!;
-    const toolMsgs = await executeToolCalls(toolCalls, tc.ctx, tc.userMsg, tc.cb, tc.toolState);
+    // BEV-324 S6-②：传递 ledger 供 read_section E 锚点精读
+    const toolMsgs = await executeToolCalls(toolCalls, tc.ctx, tc.userMsg, tc.cb, tc.toolState, tc.ledger);
 
     // 记录该轮 assistant 消息的 convo 位置（用于后续上下文裁剪）
     const assistantMsgIndex = tc.convo.length;

@@ -17,7 +17,6 @@
  */
 
 import type { BookContext } from './aiChatService';
-import type { HistorySanitizeStats } from './aiChatHistory';
 import type { ChatResult, LlmMessage, LlmUsage } from './llm/types';
 import type { SemanticSearchHit } from './semanticSearchService';
 import type { GateSignals } from './answerGate';
@@ -73,13 +72,6 @@ export function traceTurnStart(userMsg: string, multiBook: boolean): void {
   console.log(`[提问] ${preview(userMsg, 200)}`);
   // fire-and-forget sink（不阻塞主循环）
   void sinkTurnStart(userMsg);
-}
-
-/** 历史清洗（历史污染第 0 步）：本次送模型的历史里剥了多少引用标记、截了几条长回答。 */
-export function traceHistorySanitize(s: HistorySanitizeStats): void {
-  if (!enabled()) return;
-  if (!s.strippedMarkers && !s.truncatedMessages) return; // 无清洗动作不刷屏
-  console.log(`[历史清洗] 剥除旧引用标记 ${s.strippedMarkers} 处 · 截断长回答 ${s.truncatedMessages} 条（旧答案只当线索，事实须本轮检索）`);
 }
 
 /** 完整上下文 messages 逐条：role + 字数 + 前 80 字（summary）/ 完整（full）。 */

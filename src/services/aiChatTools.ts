@@ -63,6 +63,7 @@ export async function executeToolCalls(
   userMsg: string,
   cb: SendMessageCallbacks,
   state: ToolRunState,
+  ledger?: any,  // BEV-324 S6-②：账本（用于 read_section 的 E 锚点精读）
 ): Promise<LlmMessage[]> {
   const toolMsgs: LlmMessage[] = [];
   const capped = toolCalls.slice(0, MAX_CALLS_PER_ROUND);
@@ -88,7 +89,8 @@ export async function executeToolCalls(
       // BEV-321 D2：精读连续原文。
       // 编号复用：已在 sources 里的段落沿用旧编号、新段落分配递增编号。
       // consecutiveWeakRounds 不变（精读无相关度分，既不累加也不清零）。
-      resultText = await executeReadSection(tc.function?.arguments ?? '{}', ctx, state);
+      // BEV-324 S6-②：支持 E 锚点精读（需要 ledger）
+      resultText = await executeReadSection(tc.function?.arguments ?? '{}', ctx, state, ledger);
     } else {
       // search_books：解析 query + 可选 book_ids；检索模式（单书锚点 / 指定书 / 跨书）由
       // routeSearch【一次定死】——回灌格式与候选溯源都跟随该模式，避免「结果恰好只命中单书 → 格式突变」。

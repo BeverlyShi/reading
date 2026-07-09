@@ -706,10 +706,10 @@ describe('sendMessage — 对话历史携带', () => {
     expect(body.messages[0].role).toBe('system');
   });
 
-  it('历史清洗（历史污染第 0 步）：旧回答剥引用标记 + 截长后才发给模型，user 原样', async () => {
+  it('BEV-324 S6-②：历史原样保留（指代消解需完整历史+E标记）', async () => {
     mockFetch.mockResolvedValueOnce(makeStopResponse('ok'));
 
-    const longAnswer = '特'.repeat(400); // 超 HISTORY_ASSISTANT_MAX_CHARS=300
+    const longAnswer = '特'.repeat(400);
     const history = [
       { id: 'u1', role: 'user' as const, content: '帮我解释 [段落 9] 是什么？', createdAt: 1 },
       {
@@ -720,7 +720,6 @@ describe('sendMessage — 对话历史携带', () => {
       { id: 'a2', role: 'assistant' as const, content: longAnswer, createdAt: 4 },
     ];
 
-    const logSpy = vi.spyOn(console, 'log');
     const promise = sendMessage(BASE_CTX, history, '新问题', {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
@@ -731,24 +730,18 @@ describe('sendMessage — 对话历史携带', () => {
     const msgs = body.messages as { role: string; content: string }[];
     const assistantMsgs = msgs.filter(m => m.role === 'assistant');
 
-    // 1. 发出去的 assistant 历史里不再有任何引用标记（两种严格形态 + 跨书形态都剥）
-    for (const m of assistantMsgs) expect(m.content).not.toMatch(/\[段落/);
-    expect(assistantMsgs[0].content).toBe('IPO 首日上涨 19%。出处见');
+    // 1. 历史清洗退役：assistant 消息原样保留（含引用标记、完整文本）
+    expect(assistantMsgs[0].content).toBe('IPO 首日上涨 19%。[段落 2："首日收盘上涨19%"]出处见[段落 3 · 《硅谷钢铁侠》]');
+    expect(assistantMsgs[1].content).toBe(longAnswer); // 超长回答不再截断
 
-    // 2. 超长旧回答被截断：留开头 300 字 + 截断标记
-    const truncated = assistantMsgs.find(m => m.content.includes('已省略'));
-    expect(truncated).toBeDefined();
-    expect(truncated!.content.startsWith('特'.repeat(300))).toBe(true);
-    expect(truncated!.content.length).toBeLessThan(longAnswer.length);
-
-    // 3. user 历史原样保留（即便包含形似标记的文本）
+    // 2. user 历史原样保留
     expect(msgs.find(m => m.role === 'user' && m.content.includes('[段落 9]'))).toBeDefined();
 
-    // 4. trace 打出 [历史清洗] 概况行
-    expect(
-      logSpy.mock.calls.some(args => String(args[0]).includes('[历史清洗]')),
-    ).toBe(true);
-    logSpy.mockRestore();
+    // 3. 指代消解需要完整历史与 E 标记，复用纪律由 prompt 层接管
+    // （验证：提示词中包含指代消解和复用纪律段）
+    const systemMsg = msgs[0].content;
+    expect(systemMsg).toContain('指代消解');
+    expect(systemMsg).toContain('复用纪律');
   });
 
   it('system prompt 中包含当前书名', async () => {

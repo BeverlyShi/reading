@@ -212,11 +212,10 @@ export async function sendMessage(
   cb: SendMessageCallbacks,
 ): Promise<void> {
   try {
-    // 构建轮次上下文（吸收阶段①②：历史清洗、工具状态初始化等）
-    const { context: tc, sanitizeStats } = await buildTurnContext(ctx, history, userMsg, cb);
+    // 构建轮次上下文（吸收阶段①②：工具状态初始化等）
+    const { context: tc } = await buildTurnContext(ctx, history, userMsg, cb);
 
     trace.traceTurnStart(userMsg, tc.multiBook);
-    trace.traceHistorySanitize(sanitizeStats);
 
     // 阶段③：探测轮（非流式）
     await runProbePhase(tc);

@@ -7,9 +7,11 @@
 import { readSection, type ReadSectionResult } from './readSectionService';
 import type { ToolRunState } from './aiChatTools';
 import type { BookContext, CitationCandidate } from './aiChatService';
+import type { LedgerState } from './aiChatLedger';
 
 /**
  * 执行 read_section 工具，返回回灌文本。
+ * BEV-324 S6-②：支持 E 锚点精读（evidence 参数优先于 paragraph）。
  * 编号策略：
  * - 已在 state.sources 里的段落（通过 chunkId 匹配）沿用旧 index
  * - 新段落分配递增编号（state.sources.length 为基数）
@@ -19,10 +21,12 @@ import type { BookContext, CitationCandidate } from './aiChatService';
 export async function executeReadSection(
   args: string,
   ctx: BookContext,
-  state: ToolRunState
+  state: ToolRunState,
+  ledger?: LedgerState,
 ): Promise<string> {
   // 解析参数
   let paragraph: number | undefined;
+  let evidence: number | undefined;
   let before: number | undefined;
   let after: number | undefined;
 
@@ -30,6 +34,9 @@ export async function executeReadSection(
     const parsed = JSON.parse(args);
     if (typeof parsed.paragraph === 'number') {
       paragraph = Math.floor(parsed.paragraph);
+    }
+    if (typeof parsed.evidence === 'number') {
+      evidence = Math.floor(parsed.evidence);
     }
     if (typeof parsed.before === 'number') {
       before = Math.floor(parsed.before);
@@ -39,18 +46,44 @@ export async function executeReadSection(
     }
   } catch {
     // 参数解析失败，返回错误提示
-    return '（参数解析失败，read_section 调用异常。请确认 paragraph 编号有效。）';
+    return '（参数解析失败，read_section 调用异常。请确认 paragraph/evidence 编号有效。）';
   }
 
-  // paragraph 必填
-  if (paragraph === undefined) {
-    return '（缺少必要参数 paragraph。请传入此前检索结果中的段落编号 N。）';
-  }
+  // 优先级：evidence > paragraph；至少传一个
+  let candidate;
+  let anchorIndex: number; // 用于格式化结果的锚点段落编号
 
-  // 在 state.sources 里查找该编号的段落
-  const candidate = state.sources.find(c => c.index === paragraph);
-  if (!candidate) {
-    return `（段落 ${paragraph} 不存在或不属于本轮对话的检索结果。请先用 search_books 检索定位，再用返回的 [段落 N] 编号精读。）`;
+  if (evidence !== undefined) {
+    // E 锚点模式
+    if (!ledger || !ledger.evidence || ledger.evidence.length === 0) {
+      return `（E${evidence} 不存在于账本，或账本为空。请先用 search_books 检索。）`;
+    }
+    const evidenceEntry = ledger.evidence.find(e => e.id === evidence);
+    if (!evidenceEntry) {
+      return `（E${evidence} 不存在于账本。有效的 E 编号范围：E1~E${ledger.nextEvidenceId - 1}。）`;
+    }
+    // 从 evidence 条目取 chunkId 和 bookId 等信息
+    anchorIndex = evidenceEntry.sourceIndex;
+    candidate = {
+      index: anchorIndex,
+      chunkId: evidenceEntry.chunkId,
+      text: evidenceEntry.quote,
+      cfiStart: evidenceEntry.cfiStart,
+      cfiEnd: evidenceEntry.cfiEnd,
+      bookId: evidenceEntry.bookId,
+      bookTitle: evidenceEntry.bookTitle,
+      chapterTitle: evidenceEntry.chapterTitle,
+    };
+  } else if (paragraph !== undefined) {
+    // 既有段落编号模式
+    anchorIndex = paragraph;
+    candidate = state.sources.find(c => c.index === paragraph);
+    if (!candidate) {
+      return `（段落 ${paragraph} 不存在或不属于本轮对话的检索结果。请先用 search_books 检索定位，再用返回的 [段落 N] 编号精读。）`;
+    }
+  } else {
+    // 两个都没传
+    return '（缺少必要参数：至少传入 paragraph 或 evidence 之一。）';
   }
 
   // 调用 readSection 模式B（以段为锚）
@@ -59,17 +92,17 @@ export async function executeReadSection(
     const result = await readSection({
       bookId: candidate.bookId || ctx.bookId,
       paragraphId: candidate.chunkId,
-      before,
-      after,
+      before: before ?? 2,
+      after: after ?? 5,
       maxChars: 6000,
     });
 
     if (result.segments.length === 0) {
-      return `（段落 ${paragraph} 的精读数据异常，未获取到连续原文。）`;
+      return `（段落 ${anchorIndex} 的精读数据异常，未获取到连续原文。）`;
     }
 
     return formatReadSectionResult(
-      paragraph,
+      anchorIndex,
       before ?? 2,
       after ?? 5,
       result,

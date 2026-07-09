@@ -6,14 +6,14 @@
  */
 
 import { chatComplete } from '../llm/llmClient';
-import { buildSystemPrompt, defineTools, PROBE_PROMPT_SUFFIX } from '../prompts/chat';
+import { defineTools, buildProbeSystem } from '../prompts/chat';
 import * as trace from '../aiChatTrace';
 import type { SendTurnContext } from './turnContext';
 import type { LlmMessage } from '../llm/types';
 
 export async function runProbePhase(tc: SendTurnContext): Promise<void> {
   const probeMessages: LlmMessage[] = [
-    { role: 'system', content: buildSystemPrompt(tc.ctx) + PROBE_PROMPT_SUFFIX },
+    { role: 'system', content: buildProbeSystem(tc.ctx, tc.ledger) },
     ...tc.convo,
   ];
   trace.traceContext('探测轮·上下文', probeMessages);

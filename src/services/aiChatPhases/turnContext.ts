@@ -2,7 +2,7 @@
  * turnContext.ts — BEV-320 拆分：轮次上下文容器
  *
  * 定义 SendTurnContext（可变字段容器），吸收阶段①②：
- * - 历史清洗（sanitizeHistoryForLlm）
+ * - 历史原样携带（BEV-324 S6-②：历史清洗已退役，指代消解需要完整旧回复）
  * - messages 构建
  * - 工具状态初始化（newToolRunState）
  * - multiBook 判定
@@ -13,7 +13,6 @@ import type { ChatResult, LlmMessage } from '../llm/types';
 import type { ToolRunState } from '../aiChatTools';
 import type { AIChatMessage, BookContext, SendMessageCallbacks } from '../aiChatService';
 import type { LedgerState, Sufficiency } from '../aiChatLedger';
-import { sanitizeHistoryForLlm } from '../aiChatHistory';
 import { newToolRunState } from '../aiChatTools';
 import { newLedger } from '../aiChatLedger';
 import { loadPersistedLedger } from '../aiChatLedgerStore';
@@ -56,26 +55,25 @@ export interface SendTurnContext {
 
 /**
  * 根据输入构建 SendTurnContext，吸收阶段①②的初始化逻辑。
- * 返回 context 及历史清洗统计（供 trace）。
+ * BEV-324 S6-②：历史原样保留（指代消解需要完整历史与 E 标记）；复用纪律由 prompt 层接管。
  */
 export async function buildTurnContext(
   ctx: BookContext,
   history: AIChatMessage[],
   userMsg: string,
   cb: SendMessageCallbacks,
-): Promise<{ context: SendTurnContext; sanitizeStats: { strippedMarkers: number; truncatedMessages: number } }> {
+): Promise<{ context: SendTurnContext }> {
   const apiKey = await getApiKey();
   if (!apiKey) {
     cb.onError(new Error('未配置 DeepSeek API Key，请在设置中填写。'));
     throw new Error('API Key not configured');
   }
 
-  // 历史清洗：剥离引用标记、截长
+  // 最近 HISTORY_ROUNDS*2 条历史原样进 messages（assistant 旧回复保留全文与 [E n]/[段落 N] 标记——指代消解的锚点）
   const recentHistory = history.slice(-(HISTORY_ROUNDS * 2));
-  const { messages: historyMessages, stats: sanitizeStats } = sanitizeHistoryForLlm(recentHistory);
   const messages: LlmMessage[] = [
-    ...historyMessages,
-    { role: 'user' as const, content: userMsg },
+    ...recentHistory.map(m => ({ role: m.role, content: m.content } as const)),
+    { role: 'user', content: userMsg } as const,
   ];
 
   // 工具状态初始化（段落全局编号、chunk 去重、summarize 只执行一次）
@@ -112,5 +110,5 @@ export async function buildTurnContext(
     usedTokens: 0,            // BEV-322：跨相位累计 token 消耗
   };
 
-  return { context, sanitizeStats };
+  return { context };
 }

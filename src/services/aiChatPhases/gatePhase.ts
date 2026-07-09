@@ -9,7 +9,7 @@
  */
 
 import { chatComplete } from '../llm/llmClient';
-import { buildSystemPrompt, defineTools, PROBE_PROMPT_SUFFIX } from '../prompts/chat';
+import { defineTools, buildProbeSystem } from '../prompts/chat';
 import { detectGateSignals, buildGateBounceFeedback, stripUnverifiedQuotes, stripEmptySourceShells, stripTruncationLeak } from '../answerGate';
 import * as trace from '../aiChatTrace';
 import type { SendTurnContext } from './turnContext';
@@ -60,7 +60,7 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
     let bounceRound: ChatResult | null = null;
     try {
       const bounceMessages: LlmMessage[] = [
-        { role: 'system', content: buildSystemPrompt(tc.ctx) + PROBE_PROMPT_SUFFIX },
+        { role: 'system', content: buildProbeSystem(tc.ctx, tc.ledger) },
         ...tc.convo,
       ];
       trace.traceContext('打回轮·上下文（toolChoice:required）', bounceMessages);
@@ -86,7 +86,7 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
           const fallbackMessages: LlmMessage[] = [
             {
               role: 'system',
-              content: buildSystemPrompt(tc.ctx) + PROBE_PROMPT_SUFFIX,
+              content: buildProbeSystem(tc.ctx, tc.ledger),
             },
             ...tc.convo,
           ];

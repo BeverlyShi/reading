@@ -4,6 +4,24 @@
 
 import type { EvidenceEntry, SubQuestion, Sufficiency, LedgerState } from './aiChatLedger';
 
+/**
+ * BEV-324 S6-②：探测轮注入的紧凑账本块（可复用证据，指代消解锚点）。
+ * 若账本非空，返回紧凑格式 E n｜《书》·章节｜「quote 前 80 字」；无证据返回空串。
+ */
+export function renderLedgerForProbe(ledger: LedgerState): string {
+  if (ledger.evidence.length === 0) {
+    return '';
+  }
+  const lines: string[] = [];
+  for (const e of ledger.evidence) {
+    const book = e.bookTitle ? `《${e.bookTitle}》` : '未知书籍';
+    const chapter = e.chapterTitle ? `·${e.chapterTitle}` : '';
+    const quotePreview = e.quote.length > 80 ? e.quote.substring(0, 80) + '…' : e.quote;
+    lines.push(`E${e.id}｜${book}${chapter}｜「${quotePreview}」`);
+  }
+  return lines.join('\n');
+}
+
 /** 研究调用每轮注入的当前状态块 */
 export function renderLedgerForResearch(ledger: LedgerState): string {
   const lines: string[] = ['【当前研究状态】'];

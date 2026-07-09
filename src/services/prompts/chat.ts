@@ -6,6 +6,8 @@
 import type { BookContext, ResearchScope } from '../aiChatService';
 import type { SemanticSearchHit } from '../semanticSearchService';
 import type { BookIndexState } from '../bookAnalysisService';
+import type { LedgerState } from '../aiChatLedger';
+import { renderLedgerForProbe } from '../aiChatLedgerRender';
 
 /**
  * 渲染「当前研究范围」段：主题名 + 成员书清单。
@@ -137,13 +139,17 @@ export function defineTools(bookTitle: string, multiBook = false): object[] {
       type: 'function',
       function: {
         name: 'read_section',
-        description: '按段落编号精读连续原文。当语义检索的碎片段落不足以回答（如需要看作者的连续论证、某概念的完整上下文）时，传入检索结果中某个 [段落 N] 的编号 N，取回该段落在书中前后相邻的连续原文。',
+        description: '按段落编号或证据 E 编号精读连续原文。当语义检索的碎片段落不足以回答（如需要看作者的连续论证、某概念的完整上下文）时，传入检索结果中某个 [段落 N] 的编号 N，或已核实证据的 [E编号]，取回该段落在书中前后相邻的连续原文。',
         parameters: {
           type: 'object',
           properties: {
             paragraph: {
               type: 'integer',
-              description: '此前检索结果中标注的段落编号 N',
+              description: '此前检索结果中标注的段落编号 N（与 evidence 二选一）',
+            },
+            evidence: {
+              type: 'integer',
+              description: '可选。以账本某条证据的 E 编号为锚精读其前后原文（与 paragraph 二选一，优先 evidence）',
             },
             before: {
               type: 'integer',
@@ -154,7 +160,7 @@ export function defineTools(bookTitle: string, multiBook = false): object[] {
               description: '可选。向后多取几段，默认 5，最多 20',
             },
           },
-          required: ['paragraph'],
+          required: [],
         },
       },
     },
@@ -273,7 +279,16 @@ export const PROBE_PROMPT_SUFFIX = `
 
 【历史问答不算本轮证据】：前几轮的检索结果和你自己的旧回答都不构成本轮证据。即使确信「之前答过」，涉及书中具体事实仍须本轮重新检索；不检索就只能明确标注「这是推断，未经本轮查证」。
 
-若你判定属于上述四类、决定不调用任何工具直接作答：回答的第一行必须是「〔检索判断：不需要检索，因为【类别简述】〕」（一句话说明理由）。这一行会被系统剥离存档，用户看不到，不写会被记为异常。`;
+若你判定属于上述四类、决定不调用任何工具直接作答：回答的第一行必须是「〔检索判断：不需要检索，因为【类别简述】〕」（一句话说明理由）。这一行会被系统剥离存档，用户看不到，不写会被记为异常。
+
+## 指代消解（BEV-324 S6-②）
+【追问时的指代定位】：用户的追问若指向你上一轮回答的内容（「第二个部分」「他后来怎样」「那本书里说的」）：
+- 先在对话历史中定位所指内容及其挂的 [E 编号]；
+- 若下方账本中已有证据足以直接回答 → 直接回答并给每个书内事实挂对应 [E 编号]；
+- 需要展开更多细节 → 调用工具检索，可用 read_section 传 evidence 参数以该 E 编号为锚精读上下文。
+
+## 复用纪律
+【证据背书】：上一轮回答文本不具备证据资格（它是渲染给用户的结果，可能有转述偏差）——它只用于定位「用户指的是什么」，内容必须回到 [E 编号] 对应的账本原文。每个「不检索直接回答书内内容」的决定必须有 [E 编号] 背书，写不出编号就必须检索。`;
 
 /**
  * BEV-307/BEV-313 → BEV-322 S5-④ 改写：研究环提示词（Thought 三问）。
@@ -330,3 +345,18 @@ export const CONCEDE_PROMPT_SUFFIX = `
 - 第一句明确告知：书中没有查到该问题的直接答案/具体事实
 - 然后如实报告查到的沾边内容（如有），并标注这些内容只是相关、不是直接答案
 - 禁止用通用知识补全书中没有的具体事实（数字、公司名、清单）；确要补充背景，必须标注「这是通用知识，书中未涉及」`;
+
+/**
+ * BEV-324 S6-②：组装探测轮的完整 system prompt（基础 + PROBE_PROMPT_SUFFIX + 可选账本块）。
+ * 避免 probePhase/gatePhase 打回两处拼接漂移。
+ */
+export function buildProbeSystem(ctx: BookContext, ledger: LedgerState): string {
+  const basePart = buildSystemPrompt(ctx);
+  const probePart = PROBE_PROMPT_SUFFIX;
+  const ledgerPart = renderLedgerForProbe(ledger);
+
+  if (!ledgerPart) {
+    return basePart + probePart;
+  }
+  return basePart + probePart + '\n\n## 已核实证据账本（可复用，引用时挂 [E编号]）\n' + ledgerPart;
+}
