@@ -127,7 +127,8 @@ export function stripUnverifiedQuotes(
 ): { cleaned: string; removedCount: number } {
   // 匹配 (书中|原文|原书|書中) 或 (根据|出自|来自)《...》 这样的声称词前缀，后接引号的模式
   // 使用非捕获组 (?:...) 来避免改变捕获组编号
-  const pattern = /(?:(?:书中|原文|原书|書中)[^「『]{0,8}[:：]?\s*|(?:根据|出自|来自)《[^》]+》\s*)([「『])([^「『」』]{8,})([」』])/g;
+  // 评审修复：《…》系声称词与引号之间允许 ≤3 个中文标点/空白（「根据《某书》，『引文』」逃逸案）
+  const pattern = /(?:(?:书中|原文|原书|書中)[^「『]{0,8}[:：]?\s*|(?:根据|出自|来自)《[^》]+》[，。；：、\s]{0,3})([「『])([^「『」』]{8,})([」』])/g;
   let removedCount = 0;
 
   let cleaned = content.replace(pattern, (_match, _openQuote, quotedText, _closeQuote) => {
@@ -151,8 +152,9 @@ export function stripUnverifiedQuotes(
   cleaned = cleaned.replace(/。{2,}/g, '。');
   cleaned = cleaned.replace(/：{2,}/g, '：');
   cleaned = cleaned.replace(/、{2,}/g, '、');
-  // 去掉替换处首尾多余空格（删壳后可能留下的额外空白）
-  cleaned = cleaned.replace(/\s+/g, ' ').trim();
+  // 去掉替换处多余空格（评审修复：只折叠行内空格/制表符，不许吞换行——
+  // \s+ 会把整个答案的 Markdown 换行压成一行，表格/列表全毁）
+  cleaned = cleaned.replace(/[ \t]{2,}/g, ' ').trim();
 
   return { cleaned, removedCount };
 }

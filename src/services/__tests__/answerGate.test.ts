@@ -327,3 +327,32 @@ describe('BEV-313 D4b: comb duplicate particles after quote removal', () => {
     expect(result.removedCount).toBe(1);
   });
 });
+
+describe('BEV-313 合并前评审修复回归', () => {
+  it('声称词与引号之间隔中文逗号仍应删壳（逃逸案）', () => {
+    const content = '根据《某书》，「一段书中并不存在的超过八字的伪造引文」可见结论成立';
+    const result = stripUnverifiedQuotes(content, []);
+    expect(result.removedCount).toBe(1);
+    expect(result.cleaned).not.toContain('「');
+    expect(result.cleaned).toContain('伪造引文');
+  });
+
+  it('声称词与引号之间隔句号/顿号也应删壳', () => {
+    const comma = stripUnverifiedQuotes('出自《某书》。「另一段超过八个字的伪造引文内容」', []);
+    expect(comma.removedCount).toBe(1);
+    const dun = stripUnverifiedQuotes('来自《某书》、「再来一段超过八个字的伪造引文」', []);
+    expect(dun.removedCount).toBe(1);
+  });
+
+  it('删壳后必须保留换行——Markdown 表格/列表不得被压平', () => {
+    const content =
+      '根据《某书》「一段书中并不存在的超过八字的伪造引文」。\n\n## 小结\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n- 列表项一\n- 列表项二';
+    const result = stripUnverifiedQuotes(content, []);
+    expect(result.removedCount).toBe(1);
+    // 换行必须存活（此前 \s+ → ' ' 会把整个答案压成一行）
+    expect(result.cleaned).toContain('\n');
+    expect(result.cleaned).toContain('## 小结');
+    expect(result.cleaned).toContain('|---|---|');
+    expect(result.cleaned.split('\n').length).toBeGreaterThan(5);
+  });
+});
