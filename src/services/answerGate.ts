@@ -58,3 +58,51 @@ export function detectGateSignals(answer: string, searchedThisTurn: boolean, res
     researchRounds,
   };
 }
+
+/**
+ * BEV-313 D3：证据摘录解析。从摘录文本中逐行解析「[段落 N]｜原文片段」格式。
+ * @param extractionText 证据摘录调用的响应文本
+ * @param sources 候选段落列表（用于逐字校验）
+ * @returns 通过校验的摘录白名单 [{index, quote}]；无有效摘录时返回空数组
+ */
+export interface EvidenceQuote {
+  index: number;
+  quote: string;
+}
+
+export function parseEvidenceExtracts(
+  extractionText: string,
+  sources: Array<{ index: number; text: string }>,
+): EvidenceQuote[] {
+  if (!extractionText || extractionText.trim() === '无') {
+    return [];
+  }
+
+  const result: EvidenceQuote[] = [];
+  const lines = extractionText.split('\n').map(l => l.trim()).filter(l => l && l !== '无');
+
+  for (const line of lines) {
+    // 解析「[段落 N]｜原文片段」格式
+    const match = line.match(/^\[段落\s*(\d+)\]\s*[|｜]\s*(.+)$/);
+    if (!match) continue;
+
+    const index = parseInt(match[1], 10);
+    const quote = match[2];
+
+    // 逐字校验：quote 必须是对应段落的子串
+    const source = sources.find(s => s.index === index);
+    if (!source) continue; // 段落不存在，丢弃
+
+    if (!source.text.includes(quote)) {
+      // 逐字校验失败（编造或改写），丢弃并可在 trace 记录
+      continue;
+    }
+
+    result.push({ index, quote });
+  }
+
+  return result;
+}
+
+/** BEV-313 D3：守门打回的系统反馈文案常量 */
+export const GATE_BOUNCE_FEEDBACK = `【系统提示】你上一轮没有检索任何原文就声称了书中内容。现在必须调用 search_book_content 检索查证后重新回答；若检索不到，如实说明没查到。`;

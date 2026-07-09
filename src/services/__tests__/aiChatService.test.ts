@@ -168,6 +168,18 @@ function makeResearchNoteResponse(notes: string): Response {
   });
 }
 
+/** 构造证据摘录响应（BEV-313 D3，非流式 chatComplete 返回摘录结果） */
+function makeEvidenceExtractionResponse(extracts?: string): Response {
+  const content = extracts || '无';
+  return makeJsonResponse({
+    choices: [{
+      finish_reason: 'stop',
+      message: { role: 'assistant', content },
+    }],
+    usage: { prompt_tokens: 100, completion_tokens: 30, total_tokens: 130 },
+  });
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('buildSystemPrompt', () => {
@@ -464,6 +476,7 @@ describe('sendMessage — tool_calls 路径', () => {
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('query'))                    // 探测轮
       .mockResolvedValueOnce(makeResearchNoteResponse('研究笔记'))            // 研究轮（包含 tool msg）
+      .mockResolvedValueOnce(makeEvidenceExtractionResponse())                 // BEV-313 D3：证据摘录轮
       .mockResolvedValueOnce(makeStreamResponse(['ok']));                      // 作答轮（包含 tool msg）
     mockSearchSimilarChunks.mockResolvedValueOnce([
       { chunk: { text: '相关段落内容' }, score: 0.9 },
@@ -479,8 +492,8 @@ describe('sendMessage — tool_calls 路径', () => {
     expect(researchRoles).toContain('tool');
     expect(researchBody.stream).toBeFalsy(); // 研究轮非流式
 
-    // 检查作答轮（第三次请求）是否包含 tool message 且为流式
-    const answerBody = JSON.parse(mockFetch.mock.calls[2][1].body);
+    // 检查作答轮（第四次请求，BEV-313 D3 摘录占第三次）是否包含 tool message 且为流式
+    const answerBody = JSON.parse(mockFetch.mock.calls[3][1].body);
     const answerRoles = answerBody.messages.map((m: { role: string }) => m.role);
     expect(answerRoles).toContain('tool');
     expect(answerBody.stream).toBe(true); // 作答轮流式
@@ -747,6 +760,7 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
     mockFetch
       .mockResolvedValueOnce(makeParallelToolCallResponse(['week 1', 'week 2']))    // 探测轮
       .mockResolvedValueOnce(makeResearchNoteResponse('两周要点'))                 // 研究轮
+      .mockResolvedValueOnce(makeEvidenceExtractionResponse())                     // BEV-313 D3：证据摘录轮
       .mockResolvedValueOnce(makeStreamResponse(['第一周微习惯，第二周睡眠挑战。'])); // 作答轮
     mockSearchSimilarChunks
       .mockResolvedValueOnce([{ chunk: chunkOf('c1', '第一周建立微习惯'), score: 0.9 }])
@@ -837,13 +851,14 @@ describe('sendMessage · ReAct 研究环换模与停止', () => {
   });
 
   it('BEV-309：研究轮持续请求检索、撞 MAX_RESEARCH_ROUNDS(4) 时不抛错、拿已有材料强制作答', async () => {
-    // 探测轮 + 4 个研究轮全部请求 tool_calls（永不收敛）→ 第 5 次判定时撞顶强制作答
+    // 探测轮 + 4 个研究轮全部请求 tool_calls（永不收敛）→ 第 5 次判定时撞顶强制作答 + 摘录 + 作答
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('q0'))   // 探测轮
       .mockResolvedValueOnce(makeToolCallResponse('q1'))   // 研究轮 1
       .mockResolvedValueOnce(makeToolCallResponse('q2'))   // 研究轮 2
       .mockResolvedValueOnce(makeToolCallResponse('q3'))   // 研究轮 3
       .mockResolvedValueOnce(makeToolCallResponse('q4'))   // 研究轮 4（此后 researchRounds=4 撞顶）
+      .mockResolvedValueOnce(makeEvidenceExtractionResponse()) // BEV-313 D3：证据摘录轮
       .mockResolvedValueOnce(makeStreamResponse(['基于已有材料的作答'])); // 强制作答轮
     // BEV-313 D2：改为返回强命中（分数 >= 0.45）而不是 0 命中，避免触发弱命中认怂出口
     mockSearchSimilarChunks.mockResolvedValue([
@@ -870,8 +885,8 @@ describe('sendMessage · ReAct 研究环换模与停止', () => {
 
     expect(onError).not.toHaveBeenCalled();                     // 撞顶不再报错（旧行为是 throw）
     expect(onDone).toHaveBeenCalledWith('基于已有材料的作答');   // 拿已有材料强制作答
-    expect(mockFetch).toHaveBeenCalledTimes(6);                 // 探测 + 4 研究 + 1 作答
-    expect(JSON.parse(mockFetch.mock.calls[5][1].body).stream).toBe(true); // 末轮为流式作答
+    expect(mockFetch).toHaveBeenCalledTimes(7);                 // 探测 + 4 研究 + 1 摘录 + 1 作答（BEV-313 D3）
+    expect(JSON.parse(mockFetch.mock.calls[6][1].body).stream).toBe(true); // 末轮为流式作答
   });
 });
 

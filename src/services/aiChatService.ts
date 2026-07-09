@@ -12,12 +12,12 @@
 
 import { chatComplete, chatStream } from './llm/llmClient';
 import type { ChatResult, LlmMessage } from './llm/types';
-import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX, CONCEDE_PROMPT_SUFFIX, PROBE_PROMPT_SUFFIX } from './prompts/chat';
+import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX, CONCEDE_PROMPT_SUFFIX, PROBE_PROMPT_SUFFIX, EVIDENCE_EXTRACT_PROMPT } from './prompts/chat';
 import { getApiKey } from './translationService';
 import { HISTORY_ROUNDS } from './aiChatStore';
 import { executeToolCalls, newToolRunState } from './aiChatTools';
 import { sanitizeHistoryForLlm, citationMarkerRegExp } from './aiChatHistory';
-import { detectGateSignals } from './answerGate';
+import { detectGateSignals, parseEvidenceExtracts, GATE_BOUNCE_FEEDBACK } from './answerGate';
 import * as trace from './aiChatTrace';
 
 // 持久化搬到 aiChatStore、工具执行搬到 aiChatTools（本文件只留 Agent 主循环 + 对外类型）；
@@ -247,27 +247,116 @@ export async function sendMessage(
         content = content.replace(judgmentRegex, '');
       }
 
-      const exitMsg = judgment
-        ? `无工具调用 → 直接作答（检索判断：${judgment}）`
-        : '无工具调用 → 直接作答（⚠ 模型未输出检索判断标记）';
-      trace.traceExit(exitMsg);
-      trace.traceFinalOutput(content);
-
-      // BEV-313 D2：守门观察（纯 trace，不拦截）— 作用在【剥离后】的内容上
+      // BEV-313 D3：守门打回（真拦截升级）
       const gateSignals = detectGateSignals(content, toolState.didSearch, 0);
-      if (gateSignals.wouldIntercept) {
-        trace.traceExit(`[守门观察] 检测到「声称书背书但无引用且未检索」的编造风险`);
-      }
+      if (gateSignals.wouldIntercept && !toolState.bounced) {
+        trace.traceExit(`[守门打回] 检测到「声称书背书但无引用且未检索」→ 强制重新检索`);
+        cb.onToolCall(); // UI 显示「正在查阅」标签
 
-      // 将完整内容分批 yield，模拟打字效果（每次约20字）
-      const chunkSize = 20;
-      for (let i = 0; i < content.length; i += chunkSize) {
-        cb.onToken(content.slice(i, i + chunkSize));
-        await new Promise(r => setTimeout(r, 16));
+        // 追加原 assistant 消息到 convo
+        convo.push({
+          role: 'assistant',
+          content: content || null,
+        });
+        // 追加用户系统反馈
+        convo.push({
+          role: 'user',
+          content: GATE_BOUNCE_FEEDBACK,
+        });
+        toolState.bounced = true;
+
+        // 用 toolChoice: 'required' 重发探测调用
+        let bounceRound: ChatResult | null = null;
+        try {
+          const bounceMessages: LlmMessage[] = [
+            { role: 'system', content: buildSystemPrompt(ctx) + PROBE_PROMPT_SUFFIX },
+            ...convo,
+          ];
+          trace.traceContext('打回轮·上下文（toolChoice:required）', bounceMessages);
+          bounceRound = await chatComplete('chat', bounceMessages, {
+            tools: defineTools(ctx.title, multiBook),
+            toolChoice: 'required', // 强制调用工具
+            parallelToolCalls: true,
+            thinking: false,
+            maxTokens: 2000,
+            temperature: 0.2,
+            timeoutMs: 90_000,
+            apiKey,
+          });
+          trace.traceModelDecision(bounceRound);
+          trace.traceUsage('打回轮', bounceRound.usage);
+        } catch (bounceErr) {
+          // 回退：toolChoice:'required' 失败，改用 'auto'
+          if (bounceErr instanceof Error && bounceErr.message.includes('tool_choice')) {
+            trace.traceExit(`[守门打回] toolChoice:required 失败（400/tool_choice） → 回退用 auto`);
+            try {
+              const fallbackMessages: LlmMessage[] = [
+                {
+                  role: 'system',
+                  content: buildSystemPrompt(ctx) + PROBE_PROMPT_SUFFIX,
+                },
+                ...convo,
+              ];
+              trace.traceContext('打回轮·回退（toolChoice:auto）', fallbackMessages);
+              bounceRound = await chatComplete('chat', fallbackMessages, {
+                tools: defineTools(ctx.title, multiBook),
+                toolChoice: 'auto',
+                parallelToolCalls: true,
+                thinking: false,
+                maxTokens: 2000,
+                temperature: 0.2,
+                timeoutMs: 90_000,
+                apiKey,
+              });
+              trace.traceModelDecision(bounceRound);
+              trace.traceUsage('打回轮·回退', bounceRound.usage);
+            } catch (fallbackErr) {
+              trace.traceExit(`[守门打回] 回退失败 → 放行原答案`);
+              bounceRound = null;
+            }
+          } else {
+            trace.traceExit(`[守门打回] 调用失败 → 放行原答案`);
+            bounceRound = null;
+          }
+        }
+
+        // 判断打回结果
+        if (bounceRound && bounceRound.finishReason === 'tool_calls' && bounceRound.toolCalls?.length) {
+          // 打回成功，进研究环
+          trace.traceExit(`[守门打回] 成功拿到工具调用 → 进研究环`);
+          round = bounceRound;
+          // 继续到研究环逻辑，不返回
+        } else {
+          // 打回失败或模型不调工具，放行原始内容
+          trace.traceExit(`[守门打回] 放行原答案（未拿到工具调用）`);
+          trace.traceFinalOutput(content);
+
+          const chunkSize = 20;
+          for (let i = 0; i < content.length; i += chunkSize) {
+            cb.onToken(content.slice(i, i + chunkSize));
+            await new Promise(r => setTimeout(r, 16));
+          }
+          cb.onDone(content);
+          trace.traceTiming('总耗时（直接作答）', performance.now() - t0);
+          return;
+        }
+      } else if (!gateSignals.wouldIntercept) {
+        // 合法直答，无需打回
+        const exitMsg = judgment
+          ? `无工具调用 → 直接作答（检索判断：${judgment}）`
+          : '无工具调用 → 直接作答（⚠ 模型未输出检索判断标记）';
+        trace.traceExit(exitMsg);
+        trace.traceFinalOutput(content);
+
+        const chunkSize = 20;
+        for (let i = 0; i < content.length; i += chunkSize) {
+          cb.onToken(content.slice(i, i + chunkSize));
+          await new Promise(r => setTimeout(r, 16));
+        }
+        cb.onDone(content);
+        trace.traceTiming('总耗时（直接作答）', performance.now() - t0);
+        return;
       }
-      cb.onDone(content);
-      trace.traceTiming('总耗时（直接作答）', performance.now() - t0);
-      return;
     }
 
     // ── 研究环（BEV-307）：多轮自主检索，直至模型判定信息充分或撞上限 ──
@@ -331,16 +420,68 @@ export async function sendMessage(
       trace.traceTiming(`研究第 ${researchRounds} 圈`, performance.now() - tRound);
     }
 
+    // ── BEV-313 D3：证据摘录步（研究路径专属、非流式；需要候选段落）──
+    if (researchRounds > 0 && toolState.withCitation && toolState.sources.length > 0) {
+      try {
+        cb.onToolCall?.(); // 若有回调，触发「正在核查」标签（onVerifying）
+        // 不改 onToolCall，而是加新回调让前端显示不同标签，这里先用 onToolCall 兼容
+        const tExtract = performance.now();
+
+        // 构造摘录文本：用户原问题 + 本轮全部检索段落
+        const sourcesText = toolState.sources
+          .map(s => `[段落 ${s.index}]\n${s.text}`)
+          .join('\n\n');
+        const extractionUserMsg = `用户问题：${userMsg}\n\n本轮检索到的原文段落：\n${sourcesText}`;
+
+        const extractMessages: LlmMessage[] = [
+          { role: 'system', content: EVIDENCE_EXTRACT_PROMPT },
+          { role: 'user', content: extractionUserMsg },
+        ];
+        trace.traceContext('证据摘录轮·上下文', extractMessages);
+
+        const extractionResult = await chatComplete('chat', extractMessages, {
+          thinking: false,
+          temperature: 0.2,
+          maxTokens: 800,
+          timeoutMs: 30_000,
+          apiKey,
+        });
+        trace.traceModelDecision(extractionResult);
+        trace.traceUsage('证据摘录轮', extractionResult.usage);
+
+        // 解析摘录结果并逐字校验
+        const evidenceQuotes = parseEvidenceExtracts(
+          extractionResult.content,
+          toolState.sources.map(s => ({ index: s.index, text: s.text })),
+        );
+        toolState.evidenceQuotes = evidenceQuotes;
+
+        if (evidenceQuotes.length === 0) {
+          trace.traceExit(`证据摘录为空（已检索路径）`);
+        } else {
+          trace.traceExit(`证据摘录完成：${evidenceQuotes.length} 条通过逐字校验`);
+        }
+        trace.traceTiming('证据摘录轮', performance.now() - tExtract);
+      } catch (extractErr) {
+        // 摘录失败不阻断作答
+        trace.traceExit(`证据摘录调用失败 → 继续作答（${extractErr instanceof Error ? extractErr.message : '未知错误'}）`);
+      }
+    }
+
     // ── 作答环（真流式、toolChoice none、注入研究笔记）──
     const notesBlock = researchNotes
       ? `\n\n【你在研究阶段记下的要点，据此作答，不要推翻重来】\n${researchNotes}`
       : '';
     // BEV-313 D2：连续弱命中时追加认怂模板指令
     const concedeBlock = weakExit ? CONCEDE_PROMPT_SUFFIX : '';
+    // BEV-313 D3：摘录块追加到 system prompt（作答环使用证据白名单）
+    const evidenceBlock = toolState.evidenceQuotes && toolState.evidenceQuotes.length > 0
+      ? `\n\n【证据摘录（逐字，引用时从中选取）】\n${toolState.evidenceQuotes.map(eq => `[段落 ${eq.index}]｜${eq.quote}`).join('\n')}`
+      : '';
     const answerMessages: LlmMessage[] = [
       {
         role: 'system',
-        content: buildSystemPrompt(ctx) + (toolState.withCitation ? CITATION_PROMPT_SUFFIX : '') + concedeBlock + notesBlock,
+        content: buildSystemPrompt(ctx) + (toolState.withCitation ? CITATION_PROMPT_SUFFIX : '') + concedeBlock + evidenceBlock + notesBlock,
       },
       ...convo,
     ];
