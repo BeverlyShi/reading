@@ -151,7 +151,7 @@ export interface SendMessageCallbacks {
 
 // ── Prompt（已集中到 prompts/chat.ts；re-export 保持既有导入面：测试等仍从本模块取）──
 
-export { buildSystemPrompt, defineTools, formatToolResult, formatCrossBookResult, E_CITATION_PROMPT_SUFFIX, CITATION_PROMPT_SUFFIX_NO_SOURCES, PROBE_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX, CONCEDE_PROMPT_SUFFIX } from './prompts/chat';
+export { buildSystemPrompt, defineTools, formatToolResult, formatCrossBookResult, E_CITATION_PROMPT_SUFFIX, NO_EVIDENCE_PROMPT_SUFFIX, PROBE_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX } from './prompts/chat';
 
 // BEV-155 引用标记正则已随「历史清洗」搬到 aiChatHistory.ts（单一事实源：历史剥离与
 // 正文解析必须认同一形态）；re-export 保持既有导入面（ChatPanel/测试仍从本模块取）。

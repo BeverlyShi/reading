@@ -10,10 +10,27 @@
 
 import { chatComplete } from '../llm/llmClient';
 import { defineTools, buildProbeSystem } from '../prompts/chat';
-import { detectGateSignals, buildGateBounceFeedback, stripUnverifiedQuotes, stripEmptySourceShells, stripTruncationLeak } from '../answerGate';
+import { detectGateSignals, buildGateBounceFeedback } from '../answerGate';
 import * as trace from '../aiChatTrace';
 import type { SendTurnContext } from './turnContext';
 import type { ChatResult, LlmMessage } from '../llm/types';
+
+/**
+ * 直接作答出口的共同尾逻辑：模拟流式、调用回调、记 trace。
+ * BEV-325 S7-②：旧防线（三正则清理）已退役，改由分段 NLI 校验承担。
+ */
+async function emitDirectAnswer(tc: SendTurnContext, content: string): Promise<void> {
+  trace.traceFinalOutput(content);
+
+  // 模拟流式：每 20 字符一个 token，间隔 16ms
+  const chunkSize = 20;
+  for (let i = 0; i < content.length; i += chunkSize) {
+    tc.cb.onToken(content.slice(i, i + chunkSize));
+    await new Promise(r => setTimeout(r, 16));
+  }
+  tc.cb.onDone(content);
+  trace.traceTiming('总耗时（直接作答）', performance.now() - tc.t0);
+}
 
 export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
   // 若工具调用存在，即刻返回 false，交由研究环处理
@@ -125,39 +142,7 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
     } else {
       // 打回失败或模型不调工具，放行原始内容
       trace.traceExit(`[守门打回] 放行原答案（未拿到工具调用）`);
-
-      // BEV-313 D4：流完轻量清理（直接作答路径、无检索、白名单含用户提问）
-      // 第一处重复的流完清理逻辑
-      let cleanedContent = content;
-      const cleanupEvents: string[] = [];
-      const q1 = stripUnverifiedQuotes(cleanedContent, [tc.userMsg]);
-      if (q1.removedCount > 0) {
-        cleanedContent = q1.cleaned;
-        cleanupEvents.push(`伪引号删壳 ${q1.removedCount} 处`);
-      }
-      const q2 = stripEmptySourceShells(cleanedContent);
-      if (q2.removedCount > 0) {
-        cleanedContent = q2.cleaned;
-        cleanupEvents.push(`空壳 ${q2.removedCount} 处`);
-      }
-      const q3 = stripTruncationLeak(cleanedContent);
-      if (q3.removedCount > 0) {
-        cleanedContent = q3.cleaned;
-        cleanupEvents.push(`截断泄漏 ${q3.removedCount} 处`);
-      }
-      if (cleanupEvents.length > 0) {
-        trace.traceExit(`[流完清理] ${cleanupEvents.join(' / ')}`);
-      }
-
-      trace.traceFinalOutput(cleanedContent);
-
-      const chunkSize = 20;
-      for (let i = 0; i < cleanedContent.length; i += chunkSize) {
-        tc.cb.onToken(cleanedContent.slice(i, i + chunkSize));
-        await new Promise(r => setTimeout(r, 16));
-      }
-      tc.cb.onDone(cleanedContent);
-      trace.traceTiming('总耗时（直接作答）', performance.now() - tc.t0);
+      await emitDirectAnswer(tc, content);
       return true; // 直接作答完毕
     }
   } else if (!gateSignals.wouldIntercept) {
@@ -166,39 +151,7 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
       ? `无工具调用 → 直接作答（检索判断：${judgment}）`
       : '无工具调用 → 直接作答（⚠ 模型未输出检索判断标记）';
     trace.traceExit(exitMsg);
-
-    // BEV-313 D4：流完轻量清理（直接作答路径、无检索、白名单含用户提问）
-    // 第二处重复的流完清理逻辑
-    let cleanedContent = content;
-    const cleanupEvents: string[] = [];
-    const q1 = stripUnverifiedQuotes(cleanedContent, [tc.userMsg]);
-    if (q1.removedCount > 0) {
-      cleanedContent = q1.cleaned;
-      cleanupEvents.push(`伪引号删壳 ${q1.removedCount} 处`);
-    }
-    const q2 = stripEmptySourceShells(cleanedContent);
-    if (q2.removedCount > 0) {
-      cleanedContent = q2.cleaned;
-      cleanupEvents.push(`空壳 ${q2.removedCount} 处`);
-    }
-    const q3 = stripTruncationLeak(cleanedContent);
-    if (q3.removedCount > 0) {
-      cleanedContent = q3.cleaned;
-      cleanupEvents.push(`截断泄漏 ${q3.removedCount} 处`);
-    }
-    if (cleanupEvents.length > 0) {
-      trace.traceExit(`[流完清理] ${cleanupEvents.join(' / ')}`);
-    }
-
-    trace.traceFinalOutput(cleanedContent);
-
-    const chunkSize = 20;
-    for (let i = 0; i < cleanedContent.length; i += chunkSize) {
-      tc.cb.onToken(cleanedContent.slice(i, i + chunkSize));
-      await new Promise(r => setTimeout(r, 16));
-    }
-    tc.cb.onDone(cleanedContent);
-    trace.traceTiming('总耗时（直接作答）', performance.now() - tc.t0);
+    await emitDirectAnswer(tc, content);
     return true; // 直接作答完毕
   }
 

@@ -9,11 +9,11 @@
  */
 
 import { chatComplete } from '../llm/llmClient';
-import { buildSystemPrompt, E_CITATION_PROMPT_SUFFIX, CITATION_PROMPT_SUFFIX_NO_SOURCES, CONCEDE_PROMPT_SUFFIX } from '../prompts/chat';
+import { buildSystemPrompt, E_CITATION_PROMPT_SUFFIX, NO_EVIDENCE_PROMPT_SUFFIX } from '../prompts/chat';
 import { renderLedgerForAnswer } from '../aiChatLedgerRender';
 import { planSegments } from '../aiChatAnswerPipeline';
 import { verifySegmentStructure, verifySegmentEntailment } from '../aiChatAnswerVerify';
-import { detectGateSignals, stripUnverifiedQuotes, stripEmptySourceShells, stripTruncationLeak } from '../answerGate';
+import { detectGateSignals } from '../answerGate';
 import * as trace from '../aiChatTrace';
 import type { SendTurnContext } from './turnContext';
 import type { LlmMessage } from '../llm/types';
@@ -64,21 +64,17 @@ async function generateSegment(
   // 组装 system prompt（同 answerPhase 原逻辑）
   const citationBlock = hasEvidence
     ? E_CITATION_PROMPT_SUFFIX
-    : CITATION_PROMPT_SUFFIX_NO_SOURCES;
+    : NO_EVIDENCE_PROMPT_SUFFIX;
 
   const ledgerBlock = hasEvidence
     ? `\n\n${renderLedgerForAnswer(tc.ledger, tc.sufficiency ?? { level: 'partial', gaps: [] })}`
-    : '';
-
-  const concedeBlock = !hasEvidence && (tc.weakExit || tc.sufficiency?.level === 'none')
-    ? CONCEDE_PROMPT_SUFFIX
     : '';
 
   // 构造消息：段指令 + 前文
   const genMessages: LlmMessage[] = [
     {
       role: 'system',
-      content: buildSystemPrompt(tc.ctx) + citationBlock + ledgerBlock + concedeBlock,
+      content: buildSystemPrompt(tc.ctx) + citationBlock + ledgerBlock,
     },
     ...tc.convo,
   ];
@@ -138,15 +134,6 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
   let totalClaims = 0;
   let rewrittenSegs = 0;
   let deletedClaims = 0;
-
-  // 流完三正则清理的白名单构造
-  const whitelist: string[] = [tc.userMsg];
-  if (tc.ledger.evidence && tc.ledger.evidence.length > 0) {
-    whitelist.push(...tc.ledger.evidence.map(e => e.quote));
-  }
-  if (tc.toolState.sources && tc.toolState.sources.length > 0) {
-    whitelist.push(...tc.toolState.sources.map(s => s.text));
-  }
 
   // ─── 逐段处理 ───────────────────────────────────────────────────────────────
   for (const plan of segments) {
@@ -306,41 +293,16 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
         }
       }
 
-      // ④ 流完轻量清理（三正则）
-      let cleanedSegment = segmentText;
-      const cleanupEvents: string[] = [];
-
-      const q1 = stripUnverifiedQuotes(cleanedSegment, whitelist);
-      if (q1.removedCount > 0) {
-        cleanedSegment = q1.cleaned;
-        cleanupEvents.push(`伪引号删壳 ${q1.removedCount} 处`);
-      }
-
-      const q2 = stripEmptySourceShells(cleanedSegment);
-      if (q2.removedCount > 0) {
-        cleanedSegment = q2.cleaned;
-        cleanupEvents.push(`空壳 ${q2.removedCount} 处`);
-      }
-
-      const q3 = stripTruncationLeak(cleanedSegment);
-      if (q3.removedCount > 0) {
-        cleanedSegment = q3.cleaned;
-        cleanupEvents.push(`截断泄漏 ${q3.removedCount} 处`);
-      }
-
-      if (cleanupEvents.length > 0) {
-        trace.traceExit(`[段 ${plan.key}·流完清理] ${cleanupEvents.join(' / ')}`);
-      }
-
-      // 首段（intro，定调段）从严兜底：校验/清理后为空不允许缺——用保守模板替代
-      if (plan.key === 'intro' && cleanedSegment.trim().length === 0 && segments.length > 1) {
-        cleanedSegment = '围绕你的问题，我在书中核实到以下内容：';
+      // ④ 首段（intro，定调段）从严兜底：校验后为空不允许缺——用保守模板替代
+      let finalSegment = segmentText;
+      if (plan.key === 'intro' && finalSegment.trim().length === 0 && segments.length > 1) {
+        finalSegment = '围绕你的问题，我在书中核实到以下内容：';
         action = 'fallback';
         trace.traceExit(`[段 intro] 为空 → 保守模板兜底（定调段不可缺）`);
       }
 
       // ⑤ 放行（模拟流式 + 拼接）
-      if (cleanedSegment.trim().length > 0) {
+      if (finalSegment.trim().length > 0) {
         // 段间分隔符
         if (emitted.length > 0) {
           emitted += '\n\n';
@@ -348,17 +310,17 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
         }
 
         // 模拟流式 token 回调（同步调用）
-        for (const token of cleanedSegment) {
+        for (const token of finalSegment) {
           tc.cb.onToken(token);
         }
 
-        emitted += cleanedSegment;
-        const segClaims = extractClaims(cleanedSegment).length;
+        emitted += finalSegment;
+        const segClaims = extractClaims(finalSegment).length;
         totalClaims += segClaims;
       } else {
         // 段被删空
         action = 'delete';
-        trace.traceExit(`[段 ${plan.key}] 经校验/清理后为空，丢弃`);
+        trace.traceExit(`[段 ${plan.key}] 经校验后为空，丢弃`);
       }
     } catch (err) {
       trace.traceExit(`[段 ${plan.key}] 异常：${err instanceof Error ? err.message : String(err)}`);
