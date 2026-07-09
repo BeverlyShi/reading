@@ -46,7 +46,7 @@ export async function handleRound(
     const toolMessages = await executeSearch(result.toolCalls, ctx, questionText, toolState);
     convo.push(...toolMessages);
 
-    if (state.done && !result.toolCalls?.some((tc: any) => tc.function?.name === 'search_book_content')) {
+    if (state.done && !result.toolCalls?.some((tc: any) => tc.function?.name === 'search_books')) {
       endReason = 'done';
     }
   } else if (roundType === 'search') {
@@ -98,7 +98,7 @@ export function buildToolDefs(channel: 'text' | 'tool', bookTitle: string): obje
     {
       type: 'function',
       function: {
-        name: 'search_book_content',
+        name: 'search_books',
         description: `在《${bookTitle}》中进行语义检索`,
         parameters: {
           type: 'object',

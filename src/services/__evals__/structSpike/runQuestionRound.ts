@@ -134,7 +134,7 @@ export async function runSingleQuestion(
 
     // 解析状态与轮次分型
     const [state, stateJson] = parseState(channel, result.content, result.toolCalls);
-    const hasSearch = result.toolCalls?.some(tc => tc.function?.name === 'search_book_content');
+    const hasSearch = result.toolCalls?.some(tc => tc.function?.name === 'search_books');
     let roundType: 'state' | 'search' | 'invalid';
 
     if (state) {
@@ -258,8 +258,8 @@ export async function executeSearch(
 
   const toolMessages: LlmMessage[] = [];
 
-  // 处理 search_book_content 调用
-  const searchCalls = toolCalls.filter(tc => tc.function?.name === 'search_book_content');
+  // 处理 search_books 调用
+  const searchCalls = toolCalls.filter(tc => tc.function?.name === 'search_books');
   if (searchCalls.length > 0) {
     const fakeCallbacks = {
       onSummarize: undefined,
@@ -277,7 +277,7 @@ export async function executeSearch(
 
   // 处理其他工具调用（确保每个都有确认消息）
   for (const tc of toolCalls) {
-    if (tc.function?.name === 'search_book_content') {
+    if (tc.function?.name === 'search_books') {
       // 已由 executeToolCalls 处理
       continue;
     } else if (tc.function?.name === 'update_research_state') {

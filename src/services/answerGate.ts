@@ -112,7 +112,7 @@ export function parseEvidenceExtracts(
  */
 export function buildGateBounceFeedback(question: string): string {
   const q = question.length > 200 ? `${question.slice(0, 200)}……` : question;
-  return `【系统提示】你上一轮没有检索任何原文就声称了书中内容。用户当前的问题是：「${q}」。现在必须调用 search_book_content 检索查证后重新回答**这个**问题；若检索不到，如实说明没查到。重新回答时直接给出经过检索核实的答案，不要提及、评价或对比你上一稿的内容（用户没有看到过它），也不要回答更早轮次的问题。`;
+  return `【系统提示】你上一轮没有检索任何原文就声称了书中内容。用户当前的问题是：「${q}」。现在必须调用 search_books 检索查证后重新回答**这个**问题；若检索不到，如实说明没查到。重新回答时直接给出经过检索核实的答案，不要提及、评价或对比你上一稿的内容（用户没有看到过它），也不要回答更早轮次的问题。`;
 }
 
 /**

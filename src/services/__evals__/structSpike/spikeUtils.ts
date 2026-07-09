@@ -27,7 +27,7 @@ export interface RoundRecord {
   /**
    * 轮次类型：
    * - 'state'：有完整状态 JSON（无论是否同时有 search 调用）→ 成功
-   * - 'search'：无状态但有 search_book_content 调用 → 合法检索轮
+   * - 'search'：无状态但有 search_books 调用 → 合法检索轮
    * - 'invalid'：既无状态也无 search → 需纠偏
    */
   roundType: 'state' | 'search' | 'invalid';

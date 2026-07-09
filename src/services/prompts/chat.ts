@@ -16,7 +16,7 @@ function renderScopeList(scope: ResearchScope): string {
     .map(b => {
       const author = b.author ? ` · ${b.author}` : '';
       const mark = b.id === scope.focusBookId ? '  ← 用户正在读这本' : '';
-      return `  - 《${b.title}》${author}${mark}`;
+      return `  - 《${b.title}》${author}（book_id: ${b.id}）${mark}`;
     })
     .join('\n');
   return `## 当前研究范围
@@ -30,19 +30,19 @@ ${list}`;
  */
 function rulesWithFocus(focusTitle: string): string {
   return `## 作答规矩（重要）
-- 用户当前正打开在读《${focusTitle}》。他说「这本 / 这篇 / 本书」时默认指《${focusTitle}》，直接调用 search_book_content 检索原文再回答。
+- 用户当前正打开在读《${focusTitle}》。他说「这本 / 这篇 / 本书」时默认指《${focusTitle}》，直接调用 search_books 检索原文再回答。
 - 你现在能检索原文的就是《${focusTitle}》这一本。若用户明确要问主题里的【另一本】书，不要用《${focusTitle}》的内容硬答，请提示他在左侧目录点开那本书——打开后你就能检索它。`;
 }
 
 /**
  * 没有「正在读的书」时的规矩（纯画布、未打开任何书）：二期起【默认跨全主题检索】、
- * 综合作答、逐条标明出处书；用户明确只想要某一本时用 book 参数收窄。（反问退场）
+ * 综合作答、逐条标明出处书；用户明确只想要某一本时用 book_ids 参数收窄。（反问退场）
  */
 function rulesCrossBook(): string {
   return `## 作答规矩（重要）
-- 用户没有指定某一本书。你的 search_book_content 会【在本主题的全部书里检索】，返回的每个段落都标了它出自哪本书（[段落 N · 《书名》]）。
+- 用户没有指定某一本书。你的 search_books 会【在本主题的全部书里检索】，返回的每个段落都标了它出自哪本书（[段落 N · 《书名》]）。
 - 请【综合多本书】回答，并对每条结论标明它出自哪一本书（例如「《A》认为……；《B》则强调……」）。
-- 若用户的问题明显只针对其中某一本书，调用 search_book_content 时传 book 参数（该书书名），把检索收窄到那一本。
+- 若用户的问题明显只针对其中某一本书，调用 search_books 时传 book_ids 参数（上方清单里该书标注的 book_id），把检索收窄到那一本。
 - 不要臆造未检索到的内容；某观点在检索结果里找不到，就如实说明。`;
 }
 
@@ -75,7 +75,7 @@ ${focusBook ? rulesWithFocus(focusBook.title) : rulesCrossBook()}`;
 ${stateSection}
 
 ## 行为准则（grounding 优先级，严格遵守）
-1. 涉及书中具体内容（概念解释、情节、论点、人物等）时，必须先调用 search_book_content 检索原文，再【基于原文】回答，并按要求标注 [段落 N] 出处。
+1. 涉及书中具体内容（概念解释、情节、论点、人物等）时，必须先调用 search_books 检索原文，再【基于原文】回答，并按要求标注 [段落 N] 出处。
 2. 书中检索不到、但属于通用常识或背景知识时，可用你自己的知识回答，但必须【明确标注】这不是书里的内容（例如句末注明「（这是我的理解，书中未直接提及）」）。
 3. 既不在书中、你也无把握时，【直接说不知道】，不要编造或臆测。
 4. 当用户要求「总结 / 提炼 / 整理」已讨论的内容并呈现到画布时，调用 summarize_to_canvas。
@@ -83,10 +83,10 @@ ${stateSection}
 }
 
 export function defineTools(bookTitle: string, multiBook = false): object[] {
-  // 二期：多书主题下工具描述改为「跨全部成员书」，并放出可选 book 参数供收窄到某一本；
-  // 单书（multiBook=false）保持原有单书口径不变（现有测试依赖）。
+  // BEV-321：多书主题下工具改用 book_ids 参数（ID 列表）替代 book（书名字符串）；
+  // 单书（multiBook=false）保持原有口径不变（不放出 book_ids 参数）。
   const searchDesc = multiBook
-    ? '在本研究主题的多本书里进行语义检索，返回最相关的段落（每段会标注出自哪本书）。默认【跨全部成员书】检索；仅当用户明确只想查其中某一本书时，用 book 参数指定书名收窄到那一本。'
+    ? '在本研究主题的多本书里进行语义检索，返回最相关的段落（每段会标注出自哪本书）。默认【跨全部成员书】检索；仅当用户明确只想查其中某一本或多本书时，用 book_ids 参数指定（从上方研究范围里各书标注的 book_id 取）。'
     : `在《${bookTitle}》原文中进行语义检索，返回最相关的书中段落。当需要引用书中内容、解释书中概念、回答与书籍内容相关的问题时调用。`;
   const properties: Record<string, unknown> = {
     query: {
@@ -96,16 +96,17 @@ export function defineTools(bookTitle: string, multiBook = false): object[] {
     },
   };
   if (multiBook) {
-    properties.book = {
-      type: 'string',
-      description: '可选。仅当用户明确只想查本主题里的某一本书时，传该书书名；缺省则跨全部成员书检索。',
+    properties.book_ids = {
+      type: 'array',
+      items: { type: 'string' },
+      description: '可选。要限定检索的书 id 列表（从上方研究范围里各书标注的 book_id 取）。不传 = 默认策略（有正在读的书搜那本，否则跨全主题检索）。',
     };
   }
   return [
     {
       type: 'function',
       function: {
-        name: 'search_book_content',
+        name: 'search_books',
         description: searchDesc,
         parameters: {
           type: 'object',
@@ -238,7 +239,7 @@ export const PROBE_PROMPT_SUFFIX = `
 
 ## 检索决策（回答前先判断）
 动手回答前，先明确判断两件事：(1) 这个问题需要陈述书中的具体事实（数字、公司名、清单、观点原文）吗？(2) 这些事实你在【本轮】检索核实过了吗？
-- 需要书中具体事实且本轮尚未核实 → 必须调用 search_book_content，禁止凭记忆或通用知识直接作答。
+- 需要书中具体事实且本轮尚未核实 → 必须调用 search_books，禁止凭记忆或通用知识直接作答。
 - 【历史问答不算本轮证据】：前几轮的检索结果和你自己的旧回答都不构成本轮证据。即使你确信「之前答过」，涉及书中具体事实仍须本轮重新检索；不检索就只能明确标注「这是推断，未经本轮查证」。
 - 只有对话元问题（如「总结我们刚才聊了什么」）、寒暄、与书无关的通用知识问题可以不检索。
 - 若你决定不调用任何工具、直接作答：回答的第一行必须是「〔检索判断：不需要检索，因为……〕」（一句话说明理由）。这一行会被系统剥离存档，用户看不到，不写会被记为异常。`;
@@ -254,7 +255,7 @@ export const PROBE_PROMPT_SUFFIX = `
 export const RESEARCH_PROMPT_SUFFIX = `
 
 ## 研究阶段指南（每轮必做自评）
-你现在处于【研究阶段】，可以进行多轮检索来逐步查证用户的问题。每次 search_book_content 返回后，必须先自评：
+你现在处于【研究阶段】，可以进行多轮检索来逐步查证用户的问题。每次 search_books 返回后，必须先自评：
 - 「命中段落里有没有能【直接回答】用户问题的内容？」
 - 有 → 停止调用工具，用一两句话（不超过 50 字）简述查到的关键要点（作为"研究笔记"交给作答阶段）
 - 没有或只是沾边（弱命中）→ 【换一个角度改写 query】再查一次，不要原样重复上一个 query

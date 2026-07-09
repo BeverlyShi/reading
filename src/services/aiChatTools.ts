@@ -1,6 +1,6 @@
 /**
  * aiChatTools.ts — 对话 Agent 的工具执行（从 aiChatService.sendMessage 拆出的闭包）。
- * 两个工具：search_book_content（RAG 检索、段落全局编号、chunk 去重）与
+ * 两个工具：search_books（RAG 检索、段落全局编号、chunk 去重）与
  * summarize_to_canvas（转交 ChatPanel 落卡）。跨轮共享状态经 ToolRunState 显式传入
  * （原闭包变量：sources / seenChunkIds / withCitation / summarizeResult）。行为与拆分前一致。
  */
@@ -87,21 +87,26 @@ export async function executeToolCalls(
       }
       resultText = state.summarizeResult;
     } else {
-      // search_book_content：解析 query + 可选 book；检索模式（单书锚点 / 指定书 / 跨书）由
+      // search_books：解析 query + 可选 book_ids；检索模式（单书锚点 / 指定书 / 跨书）由
       // routeSearch【一次定死】——回灌格式与候选溯源都跟随该模式，避免「结果恰好只命中单书 → 格式突变」。
       // 段落编号全局递增，与 sources.index 对齐。
       let query = userMsg;
-      let bookArg: string | undefined;
+      let bookIds: string[] | undefined;
       try {
         const parsed = JSON.parse(tc.function?.arguments ?? '{}');
         query = parsed.query ?? userMsg;
-        if (typeof parsed.book === 'string' && parsed.book.trim()) bookArg = parsed.book.trim();
+        if (Array.isArray(parsed.book_ids) && parsed.book_ids.length > 0) {
+          bookIds = (parsed.book_ids as unknown[])
+            .filter((id): id is string => typeof id === 'string')
+            .filter(id => id.trim())
+            .map(id => id.trim());
+        }
       } catch { /* 解析失败则直接用用户原文、不指定书 */ }
-      const route = routeSearch(ctx, bookArg);
-      trace.traceRoute(ctx, bookArg, route);
+      const route = routeSearch(ctx, bookIds);
+      trace.traceRoute(ctx, bookIds, route);
       // BEV-300/BEV-301 无索引显式化：检索前查目标书索引状态，按状态分别回复。
       // 没向量的书不发起检索、回灌显式状态——把「没索引」和「有索引但 0 命中」区分开。
-      const targetIds = route.crossBook ? ctx.scope!.books.map(b => b.id) : [route.targetBookId];
+      const targetIds = route.targetBookIds;
       const searchableIds: string[] = [];
       const unindexedBookStates: Array<{ title: string; state: BookIndexState }> = [];
       for (const id of targetIds) {
@@ -122,7 +127,7 @@ export async function executeToolCalls(
       } else {
         const hits = route.crossBook
           ? capCrossHits(await searchAcrossBooks(searchableIds, query, CROSS_K_PER_BOOK))
-          : await searchSimilarChunks(route.targetBookId, query, kPerQuery);
+          : await searchSimilarChunks(route.targetBookIds[0], query, kPerQuery);
         trace.traceRetrieval(query, hits, route.crossBook);
         const fresh = hits.filter(h => !state.seenChunkIds.has(h.chunk.id));
         fresh.forEach(h => state.seenChunkIds.add(h.chunk.id));
@@ -143,7 +148,7 @@ export async function executeToolCalls(
           const scores = fresh.map(h => h.score);
           resultText = route.crossBook
             ? formatCrossBookResult(fresh, id => titleOf(ctx, id), startIndex, scores)
-            : formatToolResult(fresh, titleOf(ctx, route.targetBookId), startIndex, scores);
+            : formatToolResult(fresh, titleOf(ctx, route.targetBookIds[0]), startIndex, scores);
           // 溯源角标（bookId/bookTitle）跟随 route.crossBook——与回灌格式同一判据：只有【真跨书】这轮
           // 才逐段带书名；单本结果（单书 / 指定书 / 有 focus / 多书主题恰好只搜一本）不加，
           // 避免 CitationList 每条冒出同一个冗余「《书名》」角标。
@@ -154,6 +159,7 @@ export async function executeToolCalls(
             cfiStart: h.chunk.cfiStart ?? '',
             cfiEnd: h.chunk.cfiEnd ?? '',
             ...(route.crossBook ? { bookId: h.chunk.bookId, bookTitle: titleOf(ctx, h.chunk.bookId) } : {}),
+            ...(h.chapterTitle ? { chapterTitle: h.chapterTitle } : {}),
           }));
         }
         // 跨书时部分成员书无索引：结果末尾附注，不静默漏检（BEV-301 增强：按状态显示）
@@ -184,61 +190,63 @@ function titleOf(ctx: BookContext, bookId: string | undefined): string {
 }
 
 /**
- * 把 book 参数（书名）对到主题成员书：先精确（大小写不敏感）；否则包含匹配，
- * 【仅当唯一命中才采纳】——多个歧义（如「工作」同时命中《深度工作》《工作的深度》）→ 返回
- * undefined，避免按数组顺序任选一本的不确定行为。返 undefined 后由 routeSearch 决定去向：
- * 无 focus → 跨书兜底；有 focus → 锚点书（focus 模式本就关闭跨书）。
- */
-function matchBook(
-  books: { id: string; title: string }[],
-  arg: string,
-): { id: string; title: string } | undefined {
-  const a = arg.trim().toLowerCase();
-  const exact = books.find(b => b.title.toLowerCase() === a);
-  if (exact) return exact;
-  const partial = books.filter(b => {
-    const t = b.title.toLowerCase();
-    return t.includes(a) || a.includes(t);
-  });
-  return partial.length === 1 ? partial[0] : undefined;
-}
-
-/**
- * 一次定检索模式（回灌格式与候选溯源都跟随它，保证同一对话格式稳定）：
- *  - 指定 book 且【唯一】对上成员书 → 只搜那一本（crossBook=false）
- *  - 多书主题且无 focus → 跨全主题检索（crossBook=true）
- *  - 其余（单书 / 有 focus / 无 scope / book 对不上但有 focus）→ 锚点书 ctx.bookId
+ * 路由检索模式与目标书列表（回灌格式与候选溯源都跟随 crossBook，保证同一对话格式稳定）。
+ * BEV-321 D1：书 id 直传，消灭 matchBook 模糊匹配。
  *
- * BEV-311 D6b：指定书名对不上时不再【悄悄】退回——附 `redirectNote`，由 executeToolCalls
- * 前置到工具结果回灌给模型，让研究环知道「你点的书没对上、已退到哪」，能自行纠正书名或调整推理。
+ * 路由规则：
+ *  a) 无 scope（单书旧行为）→ crossBook=false，targetBookIds=[ctx.bookId]；
+ *     模型传 book_ids 时忽略，附 redirectNote 明确告知切换到锚点书
+ *  b) 有 scope 且传 book_ids → 与 scope.books 的 id 求交集：
+ *     - 全部有效 → 检索这些书（1 本=单书格式 crossBook=false，多本=跨书格式 crossBook=true）
+ *     - 部分无效 → 检索有效子集 + redirectNote 列出无效 id
+ *     - 全部无效 → 落默认策略（有 focusBookId 用锚点书 crossBook=false；无 → 跨全主题 crossBook=true）
+ *  c) 有 scope 未传 book_ids → 现状默认：focusBookId 有 → 锚点书 crossBook=false；无 → 跨全主题 crossBook=true
  */
-function routeSearch(
+export function routeSearch(
   ctx: BookContext,
-  bookArg: string | undefined,
-): { crossBook: boolean; targetBookId: string; redirectNote?: string } {
+  bookIds?: string[],
+): { crossBook: boolean; targetBookIds: string[]; redirectNote?: string } {
   const scope = ctx.scope;
   const multiBook = !!scope && scope.books.length > 1;
-  if (bookArg && multiBook) {
-    const matched = matchBook(scope!.books, bookArg);
-    if (matched) return { crossBook: false, targetBookId: matched.id };
-    // 书名对不上不硬失败，但明确告知退回去向（无 focus → 跨书；有 focus → 锚点书）
-    if (!scope!.focusBookId) {
-      return {
-        crossBook: true,
-        targetBookId: ctx.bookId,
-        redirectNote: `（提示：你指定的《${bookArg}》未对上本主题任何书名，已改为跨全部成员书检索。若要单独查某一本，请使用主题内准确的书名。）`,
-      };
+
+  if (!multiBook) {
+    // 无 scope 或单书主题：恒返回锚点书
+    let redirectNote: string | undefined;
+    if (bookIds && bookIds.length > 0) {
+      redirectNote = `（提示：本书是单独内容，不支持跨书检索；已改用《${ctx.title}》检索。）`;
     }
-    return {
-      crossBook: false,
-      targetBookId: ctx.bookId,
-      redirectNote: `（提示：你指定的《${bookArg}》未对上本主题任何在读的书，已改用当前锚定的《${titleOf(ctx, ctx.bookId)}》检索。若要查其它书，请使用主题内准确的书名。）`,
-    };
+    return { crossBook: false, targetBookIds: [ctx.bookId], redirectNote };
   }
-  if (multiBook && !scope!.focusBookId) {
-    return { crossBook: true, targetBookId: ctx.bookId };
+
+  // 有 scope 且多书
+  if (bookIds && bookIds.length > 0) {
+    const scopeIds = new Set(scope!.books.map(b => b.id));
+    const validIds = bookIds.filter(id => scopeIds.has(id));
+    const invalidIds = bookIds.filter(id => !scopeIds.has(id));
+
+    if (validIds.length > 0) {
+      let redirectNote: string | undefined;
+      if (invalidIds.length > 0) {
+        redirectNote = `（提示：你指定的书 id 中 ${invalidIds.join(', ')} 不在本主题范围内，已忽略；仅搜索 ${validIds.join(', ')} 对应的书。）`;
+      }
+      const crossBook = validIds.length > 1;
+      return { crossBook, targetBookIds: validIds, redirectNote };
+    }
+
+    // 全部无效：落默认策略（锚点书 = ctx.bookId，与改造前 routeSearch 判据一致）
+    if (scope!.focusBookId) {
+      const redirectNote = `（提示：你指定的书 id（${invalidIds.join(', ')}）均不在本主题范围内；已改用当前锚定的《${titleOf(ctx, ctx.bookId)}》检索。）`;
+      return { crossBook: false, targetBookIds: [ctx.bookId], redirectNote };
+    }
+    const redirectNote = `（提示：你指定的书 id（${invalidIds.join(', ')}）均不在本主题范围内；已改为跨全部成员书检索。）`;
+    return { crossBook: true, targetBookIds: scope!.books.map(b => b.id), redirectNote };
   }
-  return { crossBook: false, targetBookId: ctx.bookId };
+
+  // 未传 book_ids：按现状默认（有 focus → 锚点书 ctx.bookId，与改造前行为逐字一致）
+  if (scope!.focusBookId) {
+    return { crossBook: false, targetBookIds: [ctx.bookId] };
+  }
+  return { crossBook: true, targetBookIds: scope!.books.map(b => b.id) };
 }
 
 /** 跨书结果已按 score 降序；超总数上限按 score 砍尾（成本封顶），并打日志（不静默截断）。 */

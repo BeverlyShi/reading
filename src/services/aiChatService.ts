@@ -79,6 +79,8 @@ export interface CitationCandidate {
   /** 二期跨书：该候选段落出自哪本书（跨书检索时用于溯源/跳转；单书可省） */
   bookId?: string;
   bookTitle?: string;
+  /** BEV-321：所属章节标题（后续账本化做出处补充） */
+  chapterTitle?: string;
 }
 
 /** 从回答正文里抽出的引用标记（含逐字片段），按出现顺序去重后用于定位 */

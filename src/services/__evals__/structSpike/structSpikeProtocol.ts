@@ -169,7 +169,7 @@ source_para 填段落编号（[段落 N] 的 N）。
 
 ## 检索与终止规则
 
-- 每轮要么发起 search_book_content 调用，要么置 done=true。
+- 每轮要么发起 search_books 调用，要么置 done=true。
 - 信息足够（核心问题已支撑）或确认书中无覆盖时，置 done=true 并停止检索。
 - 单点问题允许只建一个 Q；multi/chain 问题应自动拆成 2~4 个子问题。`;
 
@@ -179,14 +179,14 @@ export const SPIKE_PROMPT_TEXT = `${COMMON_SYSTEM}
 
 状态放在正文的 \`\`\`json 围栏块中输出，围栏外可写简短说明文字。
 每个 JSON 块必须包含完整的当前状态（thought、questions、new_evidence、done）。
-【硬性要求】即使本轮同时发起 search_book_content 调用，回复正文中也必须包含完整状态 JSON 块；只发工具调用、正文为空视为违规。`;
+【硬性要求】即使本轮同时发起 search_books 调用，回复正文中也必须包含完整状态 JSON 块；只发工具调用、正文为空视为违规。`;
 
 export const SPIKE_PROMPT_TOOL = `${COMMON_SYSTEM}
 
 ## 输出格式（通道 B：工具调用）
 
 每轮【必须】调用 update_research_state 工具提交状态（参数为完整状态 JSON）。
-若需检索，在同一轮并行调用 search_book_content；不再需检索时，仅提交 done=true 的状态。`;
+若需检索，在同一轮并行调用 search_books；不再需检索时，仅提交 done=true 的状态。`;
 
 // ──────────────────────────────────────────────────────────────────
 // 通道 B 的工具定义

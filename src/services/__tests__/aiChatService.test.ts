@@ -124,7 +124,7 @@ function makeToolCallResponse(query: string): Response {
         tool_calls: [{
           id: 'call_abc',
           type: 'function',
-          function: { name: 'search_book_content', arguments: JSON.stringify({ query }) },
+          function: { name: 'search_books', arguments: JSON.stringify({ query }) },
         }],
       },
     }],
@@ -203,27 +203,27 @@ describe('buildSystemPrompt', () => {
     expect(prompt).toContain('未知');
   });
 
-  it('包含 search_book_content 行为准则', async () => {
+  it('包含 search_books 行为准则', async () => {
     const { buildSystemPrompt } = await getPureFns();
     const prompt = buildSystemPrompt(BASE_CTX);
-    expect(prompt).toContain('search_book_content');
+    expect(prompt).toContain('search_books');
   });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('defineTools', () => {
-  it('返回 search_book_content 与 summarize_to_canvas 两个工具（BEV-285 阶段4）', async () => {
+  it('返回 search_books 与 summarize_to_canvas 两个工具（BEV-285 阶段4）', async () => {
     const { defineTools } = await getPureFns();
     const tools = defineTools('人月神话') as { function: { name: string } }[];
     expect(tools).toHaveLength(2);
-    expect(tools.map(t => t.function.name)).toEqual(['search_book_content', 'summarize_to_canvas']);
+    expect(tools.map(t => t.function.name)).toEqual(['search_books', 'summarize_to_canvas']);
   });
 
-  it('tool name 为 search_book_content', async () => {
+  it('tool name 为 search_books', async () => {
     const { defineTools } = await getPureFns();
     const [tool] = defineTools('人月神话') as { function: { name: string } }[];
-    expect(tool.function.name).toBe('search_book_content');
+    expect(tool.function.name).toBe('search_books');
   });
 
   it('描述中动态注入书名', async () => {
@@ -749,7 +749,7 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
           role: 'assistant', content: null,
           tool_calls: queries.map((q, i) => ({
             id: `call_${i + 1}`, type: 'function',
-            function: { name: 'search_book_content', arguments: JSON.stringify({ query: q }) },
+            function: { name: 'search_books', arguments: JSON.stringify({ query: q }) },
           })),
         },
       }],
@@ -783,7 +783,7 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
   });
 
   it('作答轮流式泄漏 DSML → 拦截乱码、报错（新流程中作答轮已是最后）', async () => {
-    const leaked = '<｜DSML｜tool_calls><｜DSML｜invoke name="search_book_content">'
+    const leaked = '<｜DSML｜tool_calls><｜DSML｜invoke name="search_books">'
       + '<｜DSML｜parameter name="query">week 2 sleep</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>';
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('week 1'))                    // 探测轮
@@ -910,7 +910,7 @@ describe('sendMessage · thinking 关闭与 reasoning_content 传回', () => {
           reasoning_content: '用户在问周计划，需要查书。',
           tool_calls: [{
             id: 'call_r', type: 'function',
-            function: { name: 'search_book_content', arguments: JSON.stringify({ query: 'week plan' }) },
+            function: { name: 'search_books', arguments: JSON.stringify({ query: 'week plan' }) },
           }],
         },
       }],
@@ -953,8 +953,8 @@ describe('二期 · 跨书检索路由', () => {
     },
   };
 
-  /** search_book_content 带 book 参数的 tool_calls 响应 */
-  function makeToolCallWithBook(query: string, book: string): Response {
+  /** search_books 带 book_ids 参数的 tool_calls 响应（BEV-321：book_ids 为 ID 数组） */
+  function makeToolCallWithBook(query: string, bookId: string): Response {
     return makeJsonResponse({
       choices: [{
         finish_reason: 'tool_calls',
@@ -962,7 +962,7 @@ describe('二期 · 跨书检索路由', () => {
           role: 'assistant', content: null,
           tool_calls: [{
             id: 'call_b', type: 'function',
-            function: { name: 'search_book_content', arguments: JSON.stringify({ query, book }) },
+            function: { name: 'search_books', arguments: JSON.stringify({ query, book_ids: [bookId] }) },
           }],
         },
       }],
@@ -987,9 +987,9 @@ describe('二期 · 跨书检索路由', () => {
     expect(mockSearchSimilarChunks).not.toHaveBeenCalled();
   });
 
-  it('指定 book 且对上成员书 → 只搜那一本（searchSimilarChunks），不跨书', async () => {
+  it('指定 book_ids 且对上成员书 → 只搜那一本（searchSimilarChunks），不跨书', async () => {
     mockFetch
-      .mockResolvedValueOnce(makeToolCallWithBook('书B 内容', '书B'))
+      .mockResolvedValueOnce(makeToolCallWithBook('书B 内容', 'book-B'))
       .mockResolvedValueOnce(makeStreamResponse(['答']));
     await sendMessage(MULTI_CTX, [], '书B讲了什么', {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
@@ -1014,14 +1014,14 @@ describe('二期 · 跨书检索路由', () => {
     expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
   });
 
-  it('BEV-311 D6b：focus 下指定书名对不上 → 退回锚点书，且工具结果明确告知退回（不再悄悄退回）', async () => {
+  it('BEV-321：book_ids 中不在范围的 id → 退回锚点书，且明确告知被拒（不再悄悄退回）', async () => {
     const focusCtx: BookContext = {
       ...MULTI_CTX,
       bookId: 'book-B',
       scope: { ...MULTI_CTX.scope!, focusBookId: 'book-B' },
     };
     mockFetch
-      .mockResolvedValueOnce(makeToolCallWithBook('q', '不存在的书')) // 探测轮：点了对不上的书名
+      .mockResolvedValueOnce(makeToolCallWithBook('q', 'unknown-id')) // 探测轮：指定不存在的 id
       .mockResolvedValueOnce(makeResearchNoteResponse('要点'))        // 研究轮
       .mockResolvedValueOnce(makeStreamResponse(['答']));            // 作答轮
     await sendMessage(focusCtx, [], 'x', {
@@ -1030,11 +1030,11 @@ describe('二期 · 跨书检索路由', () => {
     // 仍退回锚点书 book-B 检索，不跨书
     expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', 'q', 5);
     expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
-    // 研究轮 body 里的 tool message 带明确退回提示（含被拒的书名）
+    // 研究轮 body 里的 tool message 带明确退回提示
     const researchBody = JSON.parse(mockFetch.mock.calls[1][1].body);
     const toolMsg = researchBody.messages.find((m: { role: string }) => m.role === 'tool');
-    expect(toolMsg.content).toContain('未对上');
-    expect(toolMsg.content).toContain('不存在的书');
+    expect(toolMsg.content).toContain('不在本主题范围');
+    expect(toolMsg.content).toContain('unknown-id');
   });
 
   it('跨书候选段落带 bookId/bookTitle（供点击跳回正确的书）', async () => {
@@ -1071,7 +1071,7 @@ describe('二期 · 跨书检索路由', () => {
     await sendMessage(AMBIG_CTX, [], '工作方法', {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
-    // 「工作」同时命中两本 → matchBook 返 undefined → 跨书，而非任选一本单书
+    // 无 book_ids 参数时，多书无 focus → 跨书检索
     expect(mockSearchAcrossBooks).toHaveBeenCalledWith(['b1', 'b2'], '工作 方法', 2);
     expect(mockSearchSimilarChunks).not.toHaveBeenCalled();
   });
@@ -1094,7 +1094,7 @@ describe('二期 · 跨书检索路由', () => {
 
   it('多书主题 + 指定书唯一命中（单本结果）候选不带 bookTitle/bookId（角标跟随 route.crossBook 而非 multiBook）', async () => {
     mockFetch
-      .mockResolvedValueOnce(makeToolCallWithBook('书B 内容', '书B'))
+      .mockResolvedValueOnce(makeToolCallWithBook('书B 内容', 'book-B'))
       .mockResolvedValueOnce(makeStreamResponse(['答']));
     mockSearchSimilarChunks.mockResolvedValueOnce([
       { chunk: { id: 'sB', bookId: 'book-B', chapterChunkId: 'cc', text: '书B段落', charCount: 3, cfiStart: 'cfiB', cfiEnd: null, seq: 0 }, score: 0.9 },
@@ -1112,12 +1112,12 @@ describe('二期 · 跨书检索路由', () => {
 });
 
 describe('二期 · defineTools 跨书 & formatCrossBookResult', () => {
-  it('defineTools(title, true)：描述跨书、放出可选 book 参数、query 仍必填', () => {
+  it('defineTools(title, true)：描述跨书、放出可选 book_ids 参数、query 仍必填', () => {
     const [tool] = defineTools('书A', true) as {
       function: { description: string; parameters: { properties: Record<string, unknown>; required: string[] } }
     }[];
     expect(tool.function.description).toContain('跨全部成员书');
-    expect(tool.function.parameters.properties.book).toBeDefined();
+    expect(tool.function.parameters.properties.book_ids).toBeDefined();
     expect(tool.function.parameters.required).toEqual(['query']);
   });
 

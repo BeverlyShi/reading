@@ -118,22 +118,23 @@ export function traceModelDecision(round: ChatResult): void {
 /** routeSearch 判定 + 为什么（把 crossBook/target 与判据 multiBook/focus/book参数一起亮出来）。 */
 export function traceRoute(
   ctx: BookContext,
-  bookArg: string | undefined,
-  route: { crossBook: boolean; targetBookId: string },
+  bookIds: string[] | undefined,
+  route: { crossBook: boolean; targetBookIds: string[] },
 ): void {
   if (!enabled()) return;
   const scope = ctx.scope;
   const multiBook = !!scope && scope.books.length > 1;
   let why: string;
-  if (route.crossBook) why = '多书主题且无 focus → 跨全主题检索';
-  else if (multiBook && bookArg) why = `多书 + 指定 book「${bookArg}」→ 锚定单本（唯一命中该书，否则回退锚点书）`;
+  if (route.crossBook) why = '多书主题且无 focus / 全部 book_ids 无效 → 跨全主题检索';
+  else if (multiBook && bookIds && bookIds.length > 0) why = `多书 + 指定 book_ids → 检索这些书`;
   else if (multiBook && scope!.focusBookId) why = '多书 + 有 focus → 锚定在读那本';
-  else if (multiBook) why = '多书但无 book 参数 → 落锚点书';
+  else if (multiBook) why = '多书但无 book_ids → 落锚点书';
   else why = '单书 / 无 scope → 锚点书';
-  console.log(`[路由] ${route.crossBook ? '跨书检索' : '单书检索'} → target=${route.targetBookId}《${titleOf(ctx, route.targetBookId)}》`);
-  console.log(`[路由]   因为：${why}｜判据 multiBook=${multiBook} · focusBookId=${scope?.focusBookId ?? 'null'} · book参数=${bookArg ?? '无'}`);
+  const targetNames = route.targetBookIds.map(id => `《${titleOf(ctx, id)}》`).join(' + ');
+  console.log(`[路由] ${route.crossBook ? '跨书检索' : '单书检索'} → targets=${targetNames}`);
+  console.log(`[路由]   因为：${why}｜判据 multiBook=${multiBook} · focusBookId=${scope?.focusBookId ?? 'null'} · book_ids=${bookIds?.length ?? 0}项`);
   // fire-and-forget sink（不阻塞主循环）
-  void sinkRoute(route.crossBook, route.targetBookId);
+  void sinkRoute(route.crossBook, route.targetBookIds[0]);
 }
 
 /** 一次检索的 query / 命中数 / 每段相似度分数 + chunk + 来源书。零命中显式警示。 */
