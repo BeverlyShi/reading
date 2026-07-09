@@ -223,3 +223,35 @@ export function traceGate(signals: GateSignals, where: 'direct' | 'answer'): voi
     signals.researchRounds,
   );
 }
+
+/** BEV-322 S5-④：登记调用结果统计（accepted/duplicates/rejected/demoted）。 */
+export function traceRegister(
+  round: number,
+  accepted: number,
+  duplicates: number,
+  rejected: number,
+  demoted: string[],
+): void {
+  if (!enabled()) return;
+  const parts = [
+    accepted > 0 ? `✓ 接受 ${accepted} 条` : null,
+    duplicates > 0 ? `〜 重复 ${duplicates} 条` : null,
+    rejected > 0 ? `✗ 拒绝 ${rejected} 条` : null,
+    demoted.length > 0 ? `↓ 降级 ${demoted.length} 个 Q (${demoted.join(',')})` : null,
+  ].filter(Boolean);
+  console.log(`[登记第 ${round} 圈] ${parts.join(' · ')}`);
+}
+
+/** BEV-322 S5-④：研究环出口记录（终止原因/轮数/token/证据数/充分性）。 */
+export function traceLedgerExit(
+  reason: string,
+  rounds: number,
+  usedTokens: number,
+  evidenceCount: number,
+  sufficiencyLevel: string,
+): void {
+  if (!enabled()) return;
+  console.log(
+    `[账本出口] 原因=${reason} · 研究轮=${rounds} · token=${usedTokens} · 证据数=${evidenceCount} · 充分性=${sufficiencyLevel}`,
+  );
+}

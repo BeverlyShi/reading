@@ -12,8 +12,10 @@
 import type { ChatResult, LlmMessage } from '../llm/types';
 import type { ToolRunState } from '../aiChatTools';
 import type { AIChatMessage, BookContext, SendMessageCallbacks } from '../aiChatService';
+import type { LedgerState, Sufficiency } from '../aiChatLedger';
 import { sanitizeHistoryForLlm } from '../aiChatHistory';
 import { newToolRunState } from '../aiChatTools';
+import { newLedger } from '../aiChatLedger';
 import { getApiKey } from '../translationService';
 import { HISTORY_ROUNDS } from '../aiChatStore';
 
@@ -43,6 +45,10 @@ export interface SendTurnContext {
   researchRounds: number;
   researchNotes: string;
   weakExit: boolean;            // BEV-313 D2：连续弱命中认怂出口标志
+
+  // 账本与充分性（BEV-322 S5-④ 双调用节奏）
+  ledger: LedgerState;          // 研究环维护的证据账本（per-query，S6 才升 session 级）
+  sufficiency: Sufficiency | null; // 研究环出口写入；探测直答路径保持 null
 
   // token 用量累计（BEV-322 S5 研究环硬终止的判据）
   usedTokens: number;           // 跨相位累计 LLM 消耗，单位 tokens，初始 0
@@ -92,6 +98,8 @@ export async function buildTurnContext(
     researchRounds: 0,
     researchNotes: '',
     weakExit: false,
+    ledger: newLedger(),      // BEV-322 S5-④：初始化证据账本（per-query）
+    sufficiency: null,        // 研究环出口写入
     usedTokens: 0,            // BEV-322：跨相位累计 token 消耗
   };
 

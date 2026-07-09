@@ -1,6 +1,6 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-09 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 流完轻量清理与 suffix 双变体（BEV-313 D4）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）等历次改动
+> 最后核实：2026-07-09 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 流完轻量清理与 suffix 双变体（BEV-313 D4）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④）等历次改动
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -80,3 +80,36 @@
 - `sentenceExtractor` 必须主线程（依赖 epubjs Section DOM），但不依赖 rendition、不打扰阅读。
 - 凡 Tauri-only 能力（fs/Keychain/原生 HTTP）必须 `isTauri()` 分支。
 - **新增 AI 调用一律走 `llm/llmClient`，prompt 一律放 `prompts/`；禁止再在业务服务里硬编码 endpoint / 模型名 / 手拼请求体。**
+
+## 研究环双调用节奏与探测直答清单（BEV-322 S5-④）
+
+**核心机制变更**：研究环从「模型每轮自觉输出完整状态」改为「双调用节奏」——**判断归模型，结构归代码**。S2 spike（BEV-319）实锤「模型输出完整结构状态」不可靠（解析率/逐字保真全不达标），故代码侧强制把语义结构化。
+
+**双调用节奏**（per-query per-turn）：
+①  **研究调用**（`chatComplete('research', ..., {tools:[search_books, read_section], toolChoice:'auto', thinking:true})`）—— 模型进行语义判断和工具决策，新增 Thought 三问指导：「对账」哪些段值得登记/子问题已有支撑、「缺口」还需什么、「行动」下一个工具调用。打开 thinking 让思维链可见；持续 5 轮上限（`MAX_RESEARCH_ROUNDS=5`，原 4）或达 token 预算上限（`RESEARCH_TOKEN_BUDGET=80_000`）。
+②  **登记调用**（每轮研究后自动发起，`chatComplete('chat', ..., {tools:[update_research_state], toolChoice:{type:'function',function:{name:'update_research_state'}}, thinking:false, temperature:0.2})`）—— 代码强制模型调用 update_research_state 提交本轮清单全量与新增证据。工具定义要求 quote 逐字复制、段号对应、支撑关系明确。后端（applyRegisterSubmission）校验逐字、去重、状态一致性，自动分配 E 编号、维护账本。容错设计：登记调用失败（网络/超时）不阻断研究环、降级继续。
+
+**上下文裁剪**：登记成功且有新证据时，将该轮 convo 中的工具消息 content 替换为紧凑摘要（renderRegisterDigest），原始检索结果不再进后续轮，防止上下文膨胀与重复。
+
+**终止条件四择一**（按序判定）：
+- **软终止**（充分）：全部子问题 status ∈ {supported, no_coverage} → sufficiency='sufficient'
+- **弱终止**（放弃）：连续 2 轮弱命中 → sufficiency='none'
+- **硬终止**（资源）：轮数达 5 或 token 用量达 80K → sufficiency='partial'
+- **收尾登记**：模型判定信息充分（无工具调用）→ 强制一轮登记再退出
+
+任何出口都调用 `cb.onLedger?.(ledger.evidence)` 回调渲染证据。
+
+**探测直答四类清单**（PROBE_PROMPT_SUFFIX 改写为白名单）：仅以下四类可不检索直接回答：① 会话元问题（总结刚聊了啥、刚问了什么）② 纯交互（寒暄、闲聊） ③ 操作类（再简洁一点、翻译成英文）④ 系统能力（你能做什么、支持什么格式）；其余全查书。直接作答时第一行必输出`〔检索判断：不需要检索，因为【理由】〕`。
+
+**Thought 三问**（RESEARCH_PROMPT_SUFFIX 改写）：替代旧自评，结构化指导研究思维。① 对账：本轮结果中哪些值得登记（段号+用途），哪些 Q 已支撑，去重信号是什么 ② 缺口：还缺什么（粒度到「《B书》对 X 的定义」），多书时按分布收窄 book_ids ③ 行动：下一步工具调用是什么、针对哪个缺口；沾边缺上下文用 read_section 精读不盲试。
+
+**登记提示词**（REGISTER_PROMPT，新增）：身份定位为登记员，唯一任务把本轮原文登记进账本。首轮拆解 ≤4 个子问题，quote 规范化逐字校验，无新证据也要提交 Q 状态，冲突关系用 conflicts 配对已登记 E。
+
+**全链路 trace**：新增 `traceRegister(round, accepted, duplicates, rejected, demoted)` 和 `traceLedgerExit(reason, rounds, usedTokens, evidenceCount, sufficiencyLevel)` 打点；每轮研究/登记调用各标注 token 用量、耗时，研究环出口记退出原因与充分性级别。
+
+**文件与行数（BEV-322 S5-④）**：
+- `turnContext.ts`：+ledger / +sufficiency 两字段初始化
+- `researchPhase.ts`：206 行，循环架构改双调用（研究+登记+裁剪）、终止条件四分支、出口登记与 sufficiency 更新
+- `prompts/chat.ts`：345 行，PROBE_PROMPT_SUFFIX 四类白名单、RESEARCH_PROMPT_SUFFIX Thought 三问
+- `aiChatRegisterToolDef.ts`：+REGISTER_PROMPT 常量
+- `aiChatTrace.ts`：+traceRegister / +traceLedgerExit 两函数

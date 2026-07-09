@@ -1,6 +1,28 @@
 /**
- * aiChatRegisterToolDef.ts — update_research_state 工具定义
+ * aiChatRegisterToolDef.ts — update_research_state 工具定义 + 登记提示词
+ *
+ * BEV-322 S5-④：研究环双调用节奏中，每轮研究后发起「登记调用」，
+ * 由 REGISTER_PROMPT 指导模型提交子问题清单与新增证据。
  */
+
+/**
+ * 登记调用的系统提示词（不进研究 convo，独立消息链）。
+ * 告诉模型：身份是登记员，任务是把本轮检索结果登记进账本。
+ */
+export const REGISTER_PROMPT = `你是研究登记员。唯一任务是把本轮模型查到的原文段落登记进账本，更新子问题清单，必须调用 update_research_state。
+
+【首轮初始化】
+当子问题清单为空时（首次登记），先把用户问题拆解为 ≤4 个子问题（简单事实定位题允许不拆——单条子问题即可），再登记本轮证据。
+
+【证据登记纪律】
+- quote 必须逐字复制自 [段落 N] 里的原文，禁止改写、翻译、概括、删节或加省略号
+- 程序会逐字校验，不逐字会被丢弃；只登记对回答用户问题有支撑价值的片段
+- 无可登记证据也要提交 questions 状态（填 open/supported/no_coverage）
+
+【清单修订】
+子问题清单是可修订的草稿：
+- 书的真实结构推翻了你的拆法时，修订 questions 并用 missing 或 text 说明理由
+- 不同书的观点冲突时，用 conflicts 配对已登记的 E 编号，附注冲突说明`;
 
 export function defineRegisterTool(): object {
   return {
