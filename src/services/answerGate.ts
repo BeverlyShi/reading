@@ -106,3 +106,80 @@ export function parseEvidenceExtracts(
 
 /** BEV-313 D3：守门打回的系统反馈文案常量 */
 export const GATE_BOUNCE_FEEDBACK = `【系统提示】你上一轮没有检索任何原文就声称了书中内容。现在必须调用 search_book_content 检索查证后重新回答；若检索不到，如实说明没查到。`;
+
+/**
+ * BEV-313 D4：流完轻量清理——三个纯函数，返回 { cleaned: string; removedCount: number }
+ */
+
+/**
+ * 伪引号删壳：删除「书中原文提到『...』」类带声称词的假引用（白名单内文字保留）。
+ * 正则模式：(书中|原文|原书)[^「『]{0,8}[:：]?\s*([「『])([^」』]{8,})([」』])
+ * 引号内 ≥8 字才处理，<8 字短引用词不动（避免误伤）。
+ * @param content 待清理正文
+ * @param whitelist 白名单（来自 evidenceQuotes + sources 原文文本）
+ * @returns { cleaned: 清理后文本, removedCount: 删除的壳数 }
+ */
+export function stripUnverifiedQuotes(
+  content: string,
+  whitelist: string[] = [],
+): { cleaned: string; removedCount: number } {
+  // 匹配 (书中|原文|原书|書中) 或 (根据|出自|来自)《...》 这样的声称词前缀，后接引号的模式
+  // 使用非捕获组 (?:...) 来避免改变捕获组编号
+  const pattern = /(?:(?:书中|原文|原书|書中)[^「『]{0,8}[:：]?\s*|(?:根据|出自|来自)《[^》]+》\s*)([「『])([^「『」』]{8,})([」』])/g;
+  let removedCount = 0;
+
+  const cleaned = content.replace(pattern, (_match, _openQuote, quotedText, _closeQuote) => {
+    // 检查 quotedText 是否在白名单中
+    const isInWhitelist = whitelist.some(item => item.includes(quotedText));
+
+    if (isInWhitelist) {
+      // 白名单内，保留原样
+      return _match;
+    } else {
+      // 不在白名单，删壳：去掉声称词和引号，只留引号内文字
+      removedCount++;
+      return quotedText;
+    }
+  });
+
+  return { cleaned, removedCount };
+}
+
+/**
+ * 空壳清理：删除「（出自 ）」「（来自 ）」等空括号壳（内容为空或只剩标点）。
+ * @param content 待清理正文
+ * @returns { cleaned: 清理后文本, removedCount: 删除的壳数 }
+ */
+export function stripEmptySourceShells(content: string): { cleaned: string; removedCount: number } {
+  // 全角括号「（」和「）」，匹配「（出自 ）」「（来自 ）」等空壳
+  // 内容为空或仅含空白/标点时删除
+  const pattern = /（\s*(?:出自|来自)\s*[^）]{0,2}\s*）/g;
+  let removedCount = 0;
+
+  const cleaned = content.replace(pattern, () => {
+    removedCount++;
+    return '';
+  });
+
+  return { cleaned, removedCount };
+}
+
+/**
+ * 截断标记泄漏过滤：删除「〔...已省略...〕」类截断标记及紧邻的省略号残留。
+ * 不改 aiChatHistory.ts 的 TRUNCATION_SUFFIX（历史里的 grounding 提醒仍有用），
+ * 只在答案出口过滤模型照抄。
+ * @param content 待清理正文
+ * @returns { cleaned: 清理后文本, removedCount: 删除的标记数 }
+ */
+export function stripTruncationLeak(content: string): { cleaned: string; removedCount: number } {
+  // 匹配 〔...内容{0,60}...〕，内容中包含「已省略」或「请重新检索」关键词
+  const pattern = /〔[^〕]{0,60}(?:已省略|请重新检索)[^〕]{0,60}〕/g;
+  let removedCount = 0;
+
+  const cleaned = content.replace(pattern, () => {
+    removedCount++;
+    return '';
+  });
+
+  return { cleaned, removedCount };
+}

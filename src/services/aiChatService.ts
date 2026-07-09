@@ -12,12 +12,12 @@
 
 import { chatComplete, chatStream } from './llm/llmClient';
 import type { ChatResult, LlmMessage } from './llm/types';
-import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX, CONCEDE_PROMPT_SUFFIX, PROBE_PROMPT_SUFFIX, EVIDENCE_EXTRACT_PROMPT } from './prompts/chat';
+import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX, CITATION_PROMPT_SUFFIX_NO_SOURCES, RESEARCH_PROMPT_SUFFIX, CONCEDE_PROMPT_SUFFIX, PROBE_PROMPT_SUFFIX, EVIDENCE_EXTRACT_PROMPT } from './prompts/chat';
 import { getApiKey } from './translationService';
 import { HISTORY_ROUNDS } from './aiChatStore';
 import { executeToolCalls, newToolRunState } from './aiChatTools';
 import { sanitizeHistoryForLlm, citationMarkerRegExp } from './aiChatHistory';
-import { detectGateSignals, parseEvidenceExtracts, GATE_BOUNCE_FEEDBACK } from './answerGate';
+import { detectGateSignals, parseEvidenceExtracts, GATE_BOUNCE_FEEDBACK, stripUnverifiedQuotes, stripEmptySourceShells, stripTruncationLeak } from './answerGate';
 import * as trace from './aiChatTrace';
 
 // 持久化搬到 aiChatStore、工具执行搬到 aiChatTools（本文件只留 Agent 主循环 + 对外类型）；
@@ -329,14 +329,37 @@ export async function sendMessage(
         } else {
           // 打回失败或模型不调工具，放行原始内容
           trace.traceExit(`[守门打回] 放行原答案（未拿到工具调用）`);
-          trace.traceFinalOutput(content);
+
+          // BEV-313 D4：流完轻量清理（直接作答路径、无检索、白名单为空）
+          let cleanedContent = content;
+          const cleanupEvents: string[] = [];
+          const q1 = stripUnverifiedQuotes(cleanedContent, []);
+          if (q1.removedCount > 0) {
+            cleanedContent = q1.cleaned;
+            cleanupEvents.push(`伪引号删壳 ${q1.removedCount} 处`);
+          }
+          const q2 = stripEmptySourceShells(cleanedContent);
+          if (q2.removedCount > 0) {
+            cleanedContent = q2.cleaned;
+            cleanupEvents.push(`空壳 ${q2.removedCount} 处`);
+          }
+          const q3 = stripTruncationLeak(cleanedContent);
+          if (q3.removedCount > 0) {
+            cleanedContent = q3.cleaned;
+            cleanupEvents.push(`截断泄漏 ${q3.removedCount} 处`);
+          }
+          if (cleanupEvents.length > 0) {
+            trace.traceExit(`[流完清理] ${cleanupEvents.join(' / ')}`);
+          }
+
+          trace.traceFinalOutput(cleanedContent);
 
           const chunkSize = 20;
-          for (let i = 0; i < content.length; i += chunkSize) {
-            cb.onToken(content.slice(i, i + chunkSize));
+          for (let i = 0; i < cleanedContent.length; i += chunkSize) {
+            cb.onToken(cleanedContent.slice(i, i + chunkSize));
             await new Promise(r => setTimeout(r, 16));
           }
-          cb.onDone(content);
+          cb.onDone(cleanedContent);
           trace.traceTiming('总耗时（直接作答）', performance.now() - t0);
           return;
         }
@@ -346,14 +369,37 @@ export async function sendMessage(
           ? `无工具调用 → 直接作答（检索判断：${judgment}）`
           : '无工具调用 → 直接作答（⚠ 模型未输出检索判断标记）';
         trace.traceExit(exitMsg);
-        trace.traceFinalOutput(content);
+
+        // BEV-313 D4：流完轻量清理（直接作答路径、无检索、白名单为空）
+        let cleanedContent = content;
+        const cleanupEvents: string[] = [];
+        const q1 = stripUnverifiedQuotes(cleanedContent, []);
+        if (q1.removedCount > 0) {
+          cleanedContent = q1.cleaned;
+          cleanupEvents.push(`伪引号删壳 ${q1.removedCount} 处`);
+        }
+        const q2 = stripEmptySourceShells(cleanedContent);
+        if (q2.removedCount > 0) {
+          cleanedContent = q2.cleaned;
+          cleanupEvents.push(`空壳 ${q2.removedCount} 处`);
+        }
+        const q3 = stripTruncationLeak(cleanedContent);
+        if (q3.removedCount > 0) {
+          cleanedContent = q3.cleaned;
+          cleanupEvents.push(`截断泄漏 ${q3.removedCount} 处`);
+        }
+        if (cleanupEvents.length > 0) {
+          trace.traceExit(`[流完清理] ${cleanupEvents.join(' / ')}`);
+        }
+
+        trace.traceFinalOutput(cleanedContent);
 
         const chunkSize = 20;
-        for (let i = 0; i < content.length; i += chunkSize) {
-          cb.onToken(content.slice(i, i + chunkSize));
+        for (let i = 0; i < cleanedContent.length; i += chunkSize) {
+          cb.onToken(cleanedContent.slice(i, i + chunkSize));
           await new Promise(r => setTimeout(r, 16));
         }
-        cb.onDone(content);
+        cb.onDone(cleanedContent);
         trace.traceTiming('总耗时（直接作答）', performance.now() - t0);
         return;
       }
@@ -481,7 +527,7 @@ export async function sendMessage(
     const answerMessages: LlmMessage[] = [
       {
         role: 'system',
-        content: buildSystemPrompt(ctx) + (toolState.withCitation ? CITATION_PROMPT_SUFFIX : '') + concedeBlock + evidenceBlock + notesBlock,
+        content: buildSystemPrompt(ctx) + (toolState.withCitation ? CITATION_PROMPT_SUFFIX : CITATION_PROMPT_SUFFIX_NO_SOURCES) + concedeBlock + evidenceBlock + notesBlock,
       },
       ...convo,
     ];
@@ -505,14 +551,46 @@ export async function sendMessage(
     // BEV-313 件③ 防御性剥离：作答环若也漏出检索判断标记，静默删除（不影响流式显示，仅影响落库）
     const judgmentRegex = /^\s*〔检索判断[:：][^〕]*〕\s*/;
     finalContent = finalContent.replace(judgmentRegex, '');
-    trace.traceFinalOutput(finalContent);
+
+    // BEV-313 D4：流完轻量清理（作答环出口、含有检索路径时用 whitelist）
+    let cleanedContent = finalContent;
+    const cleanupEvents: string[] = [];
+    // 构造 whitelist：证据摘录的 quote + 检索段落的文本
+    const whitelist: string[] = [];
+    if (toolState.evidenceQuotes && toolState.evidenceQuotes.length > 0) {
+      whitelist.push(...toolState.evidenceQuotes.map(eq => eq.quote));
+    }
+    if (toolState.sources && toolState.sources.length > 0) {
+      whitelist.push(...toolState.sources.map(s => s.text));
+    }
+
+    const q1 = stripUnverifiedQuotes(cleanedContent, whitelist);
+    if (q1.removedCount > 0) {
+      cleanedContent = q1.cleaned;
+      cleanupEvents.push(`伪引号删壳 ${q1.removedCount} 处`);
+    }
+    const q2 = stripEmptySourceShells(cleanedContent);
+    if (q2.removedCount > 0) {
+      cleanedContent = q2.cleaned;
+      cleanupEvents.push(`空壳 ${q2.removedCount} 处`);
+    }
+    const q3 = stripTruncationLeak(cleanedContent);
+    if (q3.removedCount > 0) {
+      cleanedContent = q3.cleaned;
+      cleanupEvents.push(`截断泄漏 ${q3.removedCount} 处`);
+    }
+    if (cleanupEvents.length > 0) {
+      trace.traceExit(`[流完清理] ${cleanupEvents.join(' / ')}`);
+    }
+
+    trace.traceFinalOutput(cleanedContent);
     // BEV-313 D2：守门观察（纯 trace，不拦截）— 作用在【剥离后】的内容上
-    const gateSignals = detectGateSignals(finalContent, toolState.didSearch, researchRounds);
+    const gateSignals = detectGateSignals(cleanedContent, toolState.didSearch, researchRounds);
     if (gateSignals.wouldIntercept) {
       trace.traceExit(`[守门观察] 检测到「声称书背书但无引用且未检索」的编造风险`);
     }
     trace.traceTiming('总耗时', performance.now() - t0);
-    cb.onDone(finalContent);
+    cb.onDone(cleanedContent);
   } catch (e) {
     cb.onError(e instanceof Error ? e : new Error(String(e)));
   }
