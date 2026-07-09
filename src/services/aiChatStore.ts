@@ -6,6 +6,7 @@
 
 import { getDb } from './db';
 import { isTauri } from './env';
+import { clearLedger } from './aiChatLedgerStore';
 import type { AIChatMessage, Citation } from './aiChatService';
 
 /** 每次携带最近 N 轮（user+assistant 各算 1 条）；loadHistory 默认取 N*2 条 */
@@ -76,10 +77,12 @@ export async function saveMessage(
  * BEV-141：删除本次对话记录与记忆。
  * 「记忆」即 ai_conversations 里的对话历史（loadHistory 每轮回灌给模型），
  * 删表即同时清空显示与记忆。仅清对话，画布提炼内容（canvas_*）不受影响。
+ * BEV-324 S6-①：同时清空会话账本（证据、冲突），会话终结。
  * 失败时抛出，让调用方据此决定是否清空 UI。
  */
 export async function clearConversation(bookId: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
   await db.execute('DELETE FROM ai_conversations WHERE book_id = ?', [bookId]);
+  await clearLedger(bookId);  // BEV-324 S6-①：同步清空会话账本
 }

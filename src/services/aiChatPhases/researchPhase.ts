@@ -23,6 +23,7 @@ import type { ApplyResult } from '../aiChatLedger';
 import { REGISTER_PROMPT } from '../aiChatRegisterToolDef';
 import { renderLedgerForResearch, renderRegisterDigest } from '../aiChatLedgerRender';
 import { executeToolCalls } from '../aiChatTools';
+import { appendEvidence, appendConflicts } from '../aiChatLedgerStore';
 import * as trace from '../aiChatTrace';
 import type { SendTurnContext } from './turnContext';
 import type { LlmMessage } from '../llm/types';
@@ -102,6 +103,16 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
         .filter(Boolean)
         .join('\n\n---\n\n');
       const reg = await registerRound(tc, `第 ${tc.researchRounds} 圈`, toolResultsText);
+
+      // BEV-324 S6-①：登记成功后追加持久化本轮新证据与冲突关系
+      if (reg) {
+        if (reg.accepted.length > 0) {
+          await appendEvidence(tc.ctx.bookId, reg.accepted);
+        }
+        if (tc.ledger.conflicts.length > 0) {
+          await appendConflicts(tc.ctx.bookId, tc.ledger.conflicts);
+        }
+      }
 
       // 上下文裁剪：登记成功（有新证据或复用）→ 本轮工具消息 content 替换为账本摘要，
       // 原始检索结果不再进后续轮上下文；登记失败保留原文（模型下轮还能看到）

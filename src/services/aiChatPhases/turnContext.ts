@@ -16,6 +16,7 @@ import type { LedgerState, Sufficiency } from '../aiChatLedger';
 import { sanitizeHistoryForLlm } from '../aiChatHistory';
 import { newToolRunState } from '../aiChatTools';
 import { newLedger } from '../aiChatLedger';
+import { loadPersistedLedger } from '../aiChatLedgerStore';
 import { getApiKey } from '../translationService';
 import { HISTORY_ROUNDS } from '../aiChatStore';
 
@@ -83,6 +84,16 @@ export async function buildTurnContext(
   // 二期：多书主题判定
   const multiBook = !!ctx.scope && ctx.scope.books.length > 1;
 
+  // BEV-324 S6-①：加载 session 级持久账本（evidence/conflicts/nextEvidenceId 跨提问累积）
+  const persistedLedger = await loadPersistedLedger(ctx.bookId);
+  const ledger = {
+    ...newLedger(),
+    evidence: persistedLedger.evidence,
+    conflicts: persistedLedger.conflicts,
+    nextEvidenceId: persistedLedger.nextEvidenceId,
+    // questions per-query 重建，不从持久层恢复
+  };
+
   const context: SendTurnContext = {
     ctx,
     userMsg,
@@ -96,7 +107,7 @@ export async function buildTurnContext(
     round: {} as ChatResult,  // 探测轮会填入
     researchRounds: 0,
     weakExit: false,
-    ledger: newLedger(),      // BEV-322 S5-④：初始化证据账本（per-query）
+    ledger,                   // BEV-324 S6-①：session 级持久账本
     sufficiency: null,        // 研究环出口写入
     usedTokens: 0,            // BEV-322：跨相位累计 token 消耗
   };

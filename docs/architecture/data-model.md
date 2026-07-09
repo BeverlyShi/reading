@@ -1,15 +1,16 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-07-08 · 依据：树折叠态迁移（v46）+ title 污染修复迁移（v45）+ 迁移事务化（v44 孤儿清理）
+> 最后核实：2026-07-09 · 依据：证据账本 session 级持久化迁移（v47）+ 树折叠态迁移（v46）
 
 ## 迁移
 
-`src/services/db.ts` 中 `MIGRATIONS` 数组，**当前 v46**。只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
+`src/services/db.ts` 中 `MIGRATIONS` 数组，**当前 v47**。只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
 
 - **v43**：`cluster_merged_sources` 表（简单消息→簇关联，v35 来源聚类）
 - **v44**：清理孤儿行（canvas_node_sources 悬空书册记录、cluster_merged_sources 悬空簇记录）；同步迁移 runner 事务化（BEGIN IMMEDIATE/COMMIT 包装无事务版本，防半迁移态）
 - **v45**：`books.title` 污染修复（BEV-300 problem 4、BEV-303）——X/推文导入时正文整体被塞进 title（存量 2 本 title 长 1 万字），取首行 trim；超过 120 字截断。幂等。
 - **v46**：`canvas_clusters.collapsed` 列（BEV-305 树形干支脉络）——折叠态 INTEGER NOT NULL DEFAULT 0，支撑岛内多级簇树形布局的展开/折叠交互；回填策略：**按 island_id 分组**（后代归其顶层祖先的岛；勿按 book/project 分组——那是画布镜头，一画布多岛）统计簇总数（含全部后代、排除软删），总数 >4 的岛把「有子簇的顶层簇」置 collapsed=1。
+- **v47**：证据账本 session 级持久化（BEV-324 S6-①）——`chat_evidence`、`chat_evidence_conflicts` 两表，evidence 跨提问累积，session 边界 = 单书会话（以 book_id 为 key）；App 重启后从 DB 恢复，旧 E 编号可继续引用；questions 保持 per-query 重建不入库；clearConversation 清空即会话终结。
 
 ## 现存表（按主题）
 
@@ -17,7 +18,8 @@
 |---|---|
 | 书与阅读 | `books`、`reading_progress`（渐被取代）、`chapter_read_status`、`content_raw`、`translations`、`daily_reading_stats` |
 | 语义分块/向量 | `sentences`、`chapter_chunks`、`paragraph_chunks`、`chunk_embeddings`（1024 维 float32 BLOB）、`cluster_embeddings` |
-| 画布 | `ai_conversations`、`canvas_clusters`、`canvas_nodes`、`canvas_edges`（端点多态 node/cluster）、`canvas_islands`、`canvas_node_sources`、`canvas_layout` |
+| 对话/账本 | `ai_conversations`（对话历史）、`chat_evidence`（会话账本证据，v47）、`chat_evidence_conflicts`（会话账本冲突，v47） |
+| 画布 | `canvas_clusters`、`canvas_nodes`、`canvas_edges`（端点多态 node/cluster）、`canvas_islands`、`canvas_node_sources`、`canvas_layout` |
 | 项目 | `projects`、`project_books`、`project_node_overrides`、`project_included_books`、`project_node_inclusions`、`synthesis_sources` |
 | 其他 | `topics`、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |
 
