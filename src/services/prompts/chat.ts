@@ -138,25 +138,38 @@ export function defineTools(bookTitle: string, multiBook = false): object[] {
 /**
  * @param startIndex 段落起始编号偏移——一次提问多次检索时保证全局编号连续
  *   （与 CitationCandidate.index 对齐）；单次检索传 0 即旧行为。
+ * @param scores 可选的相关度分数列表（对应 hits 各段，BEV-313 D2）；若提供则在末尾追加参考分行
  */
-export function formatToolResult(hits: SemanticSearchHit[], bookTitle: string, startIndex = 0): string {
+export function formatToolResult(
+  hits: SemanticSearchHit[],
+  bookTitle: string,
+  startIndex = 0,
+  scores?: number[],
+): string {
   if (hits.length === 0) {
     return `未在《${bookTitle}》中检索到相关段落，请根据你的知识尽力回答，并告知用户书中未找到直接依据。禁止使用 [段落 N] 引用格式。`;
   }
   const segments = hits
     .map((h, i) => `[段落 ${startIndex + i + 1}]\n${h.chunk.text}`)
     .join('\n\n');
-  return `以下是从《${bookTitle}》原文中检索到的相关段落，请基于这些内容回答用户问题。若段落中没有足够信息，请如实告知。\n\n${segments}`;
+  let result = `以下是从《${bookTitle}》原文中检索到的相关段落，请基于这些内容回答用户问题。若段落中没有足够信息，请如实告知。\n\n${segments}`;
+  if (scores && scores.length > 0) {
+    const scoreStr = scores.map((s, i) => `段落${startIndex + i + 1} ${s.toFixed(2)}`).join(' · ');
+    result += `\n\n（相关度参考分：${scoreStr}；仅供判断参考）`;
+  }
+  return result;
 }
 
 /**
  * 二期跨书检索结果：每段带各自书名（[段落 N · 《书名》]），供模型逐条标明出处书。
  * titleOf 由 chunk.bookId 取书名。startIndex 语义同 formatToolResult（全局连续编号）。
+ * @param scores 可选的相关度分数列表（对应 hits 各段，BEV-313 D2）；若提供则在末尾追加参考分行
  */
 export function formatCrossBookResult(
   hits: SemanticSearchHit[],
   titleOf: (bookId: string) => string,
   startIndex = 0,
+  scores?: number[],
 ): string {
   if (hits.length === 0) {
     return '未在本主题的书里检索到相关段落，请根据你的知识尽力回答，并告知用户书中未找到直接依据。禁止使用 [段落 N] 引用格式。';
@@ -164,7 +177,12 @@ export function formatCrossBookResult(
   const segments = hits
     .map((h, i) => `[段落 ${startIndex + i + 1} · 《${titleOf(h.chunk.bookId)}》]\n${h.chunk.text}`)
     .join('\n\n');
-  return `以下是从本主题多本书中检索到的相关段落（每段已标注出自哪本书），请基于这些内容综合回答，并对每条结论标明它出自哪本书。若段落中信息不足，请如实告知。\n\n${segments}`;
+  let result = `以下是从本主题多本书中检索到的相关段落（每段已标注出自哪本书），请基于这些内容综合回答，并对每条结论标明它出自哪本书。若段落中信息不足，请如实告知。\n\n${segments}`;
+  if (scores && scores.length > 0) {
+    const scoreStr = scores.map((s, i) => `段落${startIndex + i + 1} ${s.toFixed(2)}`).join(' · ');
+    result += `\n\n（相关度参考分：${scoreStr}；仅供判断参考）`;
+  }
+  return result;
 }
 
 /**
@@ -212,10 +230,9 @@ export function formatUnindexedNote(bookStates: Array<{ title: string; state: Bo
 }
 
 /**
- * BEV-313 件①：探测轮显式检索决策。此前探测轮无任何专属 prompt（只有系统
- * prompt + 工具描述），「查不查」的决策不可审计；本 suffix 要求模型先判断再行动，
- * 并立「历史问答不算本轮证据」戒律。直接作答时须输出〔检索判断〕标记行，
- * 由 aiChatService 剥离并落 trace。
+ * BEV-313 D1：探测轮提示词（显式检索判断 + 历史证据戒律）。
+ * 让模型在决定是否查书时明确判断「本问题需要书中具体事实吗」和「这些事实我本轮核实过吗」。
+ * 要求直接作答时必须输出检索判断标记，供后端剥离追踪。
  */
 export const PROBE_PROMPT_SUFFIX = `
 
@@ -232,14 +249,16 @@ export const PROBE_PROMPT_SUFFIX = `
  *  - D2 软停：信息充分后停止工具调用，改为简述要点
  *  - 无索引/0 命中时不反复重试同一本书
  *  - 不臆造引用
+ * BEV-313 D2：升级为强制每轮自评，弱命中时换角度重查
  */
 export const RESEARCH_PROMPT_SUFFIX = `
 
-## 研究阶段指南
-你现在处于【研究阶段】，可以进行多轮检索来逐步查证用户的问题：
-- 每次调用 search_book_content 后，检查返回结果是否包含足以回答问题的关键信息
-- 如果新的检索结果没有带来新的关键信息，或者你已经掌握了足够的材料可以作答，就【停止调用工具】
-- 改为用一两句话（不超过 50 字）简述你在研究中查到的关键要点，这会作为"研究笔记"交给接下来的作答阶段
+## 研究阶段指南（每轮必做自评）
+你现在处于【研究阶段】，可以进行多轮检索来逐步查证用户的问题。每次 search_book_content 返回后，必须先自评：
+- 「命中段落里有没有能【直接回答】用户问题的内容？」
+- 有 → 停止调用工具，用一两句话（不超过 50 字）简述查到的关键要点（作为"研究笔记"交给作答阶段）
+- 没有或只是沾边（弱命中）→ 【换一个角度改写 query】再查一次，不要原样重复上一个 query
+- 检索结果可能附带相关度参考分；分数只是参考，以你对内容的判断为准
 
 【重要】无索引/零命中处理：
 - 当某本书返回「尚未建立索引」或「未检索到相关内容」时，**不要对同一本书换关键词反复重试**
@@ -263,3 +282,15 @@ export const CITATION_PROMPT_SUFFIX = `
 - 一句话可引用多处，连续标注即可，如 [段落 1："..."][段落 3："..."]。
 - 正文请用你自己的话转述，只有方括号内的片段是逐字原文。
 - 只在确实引用了原文时标注；凭记忆、常识或书中无依据的内容禁止使用引用格式——直接转述或说明缺乏原文依据即可。`;
+
+/**
+ * BEV-313 D2：连续弱命中认怂出口（无直接答案时的回答指南）。
+ * 多轮检索都没找到能直接回答问题的原文内容时追加到 system prompt。
+ */
+export const CONCEDE_PROMPT_SUFFIX = `
+
+## 本轮检索未找到直接答案（如实认怂）
+多轮检索都没有找到能直接回答用户问题的原文内容。你的回答必须：
+- 第一句明确告知：书中没有查到该问题的直接答案/具体事实
+- 然后如实报告查到的沾边内容（如有），并标注这些内容只是相关、不是直接答案
+- 禁止用通用知识补全书中没有的具体事实（数字、公司名、清单）；确要补充背景，必须标注「这是通用知识，书中未涉及」`;

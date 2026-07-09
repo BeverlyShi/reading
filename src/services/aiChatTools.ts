@@ -16,6 +16,14 @@ const MAX_CALLS_PER_ROUND = 5; // 单轮最多执行 5 个工具调用（防模�
 const CROSS_K_PER_BOOK = 2;    // 二期跨书：每本书取的段数（成本预算）
 const CROSS_TOTAL_CAP = 10;    // 二期跨书：合并后回灌的段落总数上限（成本封顶）
 
+/**
+ * BEV-313 D2：相关度分数阈值（标定中）。来自 4 个 trace 会话的初步分界：
+ * - 正确命中（能直接回答问题）：0.52~0.67
+ * - 无关或弱相关：0.31~0.41
+ * 本阈值仅用于认怂触发计数与 trace 标定，不做检索过滤；调整时需重新标定。
+ */
+const WEAK_HIT_FLOOR = 0.45;
+
 /** 一次提问内、跨工具轮共享的可变状态（原 sendMessage 里的闭包变量）。 */
 export interface ToolRunState {
   /** 累计候选段落（index 与 [段落 N] 全局对齐） */
@@ -26,10 +34,21 @@ export interface ToolRunState {
   withCitation: boolean;
   /** summarize_to_canvas 结果（同一次提问只执行一次，其余复用） */
   summarizeResult: string | null;
+  /** BEV-313 D2：连续弱命中轮数（用于认怂出口触发）。弱命中 +1，强命中清零 */
+  consecutiveWeakRounds: number;
+  /** BEV-313 D2：本轮是否发生过检索（用于守门观察的 searchedThisTurn 参数） */
+  didSearch: boolean;
 }
 
 export function newToolRunState(): ToolRunState {
-  return { sources: [], seenChunkIds: new Set(), withCitation: false, summarizeResult: null };
+  return {
+    sources: [],
+    seenChunkIds: new Set(),
+    withCitation: false,
+    summarizeResult: null,
+    consecutiveWeakRounds: 0,
+    didSearch: false,
+  };
 }
 
 /**
@@ -90,9 +109,12 @@ export async function executeToolCalls(
         }
       }
       state.withCitation = true;
+      state.didSearch = true; // BEV-313 D2：本轮有检索尝试
       if (searchableIds.length === 0) {
         trace.traceRetrieval(query, [], route.crossBook);
         resultText = formatNoIndexResult(unindexedBookStates, route.crossBook);
+        // BEV-313 D2：无索引也算弱命中，计数 +1
+        state.consecutiveWeakRounds++;
       } else {
         const hits = route.crossBook
           ? capCrossHits(await searchAcrossBooks(searchableIds, query, CROSS_K_PER_BOOK))
@@ -100,13 +122,24 @@ export async function executeToolCalls(
         trace.traceRetrieval(query, hits, route.crossBook);
         const fresh = hits.filter(h => !state.seenChunkIds.has(h.chunk.id));
         fresh.forEach(h => state.seenChunkIds.add(h.chunk.id));
+
+        // BEV-313 D2：判定本轮是否弱命中（0 命中 或 top 命中分数 < WEAK_HIT_FLOOR）
+        const isWeakHit = hits.length === 0 || (hits.length > 0 && hits[0].score < WEAK_HIT_FLOOR);
+        if (isWeakHit) {
+          state.consecutiveWeakRounds++;
+        } else {
+          state.consecutiveWeakRounds = 0;
+        }
+
         if (hits.length > 0 && fresh.length === 0) {
           resultText = '本次检索命中的段落已在前面的检索结果中给出，请直接引用对应的 [段落 N]。';
         } else {
           const startIndex = state.sources.length;
+          // BEV-313 D2：传递分数给 format 函数用于回灌相关度参考分
+          const scores = fresh.map(h => h.score);
           resultText = route.crossBook
-            ? formatCrossBookResult(fresh, id => titleOf(ctx, id), startIndex)
-            : formatToolResult(fresh, titleOf(ctx, route.targetBookId), startIndex);
+            ? formatCrossBookResult(fresh, id => titleOf(ctx, id), startIndex, scores)
+            : formatToolResult(fresh, titleOf(ctx, route.targetBookId), startIndex, scores);
           // 溯源角标（bookId/bookTitle）跟随 route.crossBook——与回灌格式同一判据：只有【真跨书】这轮
           // 才逐段带书名；单本结果（单书 / 指定书 / 有 focus / 多书主题恰好只搜一本）不加，
           // 避免 CitationList 每条冒出同一个冗余「《书名》」角标。

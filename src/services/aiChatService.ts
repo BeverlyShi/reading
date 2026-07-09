@@ -12,11 +12,12 @@
 
 import { chatComplete, chatStream } from './llm/llmClient';
 import type { ChatResult, LlmMessage } from './llm/types';
-import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX, PROBE_PROMPT_SUFFIX } from './prompts/chat';
+import { buildSystemPrompt, defineTools, CITATION_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX, CONCEDE_PROMPT_SUFFIX, PROBE_PROMPT_SUFFIX } from './prompts/chat';
 import { getApiKey } from './translationService';
 import { HISTORY_ROUNDS } from './aiChatStore';
 import { executeToolCalls, newToolRunState } from './aiChatTools';
 import { sanitizeHistoryForLlm, citationMarkerRegExp } from './aiChatHistory';
+import { detectGateSignals } from './answerGate';
 import * as trace from './aiChatTrace';
 
 // 持久化搬到 aiChatStore、工具执行搬到 aiChatTools（本文件只留 Agent 主循环 + 对外类型）；
@@ -252,6 +253,12 @@ export async function sendMessage(
       trace.traceExit(exitMsg);
       trace.traceFinalOutput(content);
 
+      // BEV-313 D2：守门观察（纯 trace，不拦截）— 作用在【剥离后】的内容上
+      const gateSignals = detectGateSignals(content, toolState.didSearch, 0);
+      if (gateSignals.wouldIntercept) {
+        trace.traceExit(`[守门观察] 检测到「声称书背书但无引用且未检索」的编造风险`);
+      }
+
       // 将完整内容分批 yield，模拟打字效果（每次约20字）
       const chunkSize = 20;
       for (let i = 0; i < content.length; i += chunkSize) {
@@ -267,6 +274,7 @@ export async function sendMessage(
     const MAX_RESEARCH_ROUNDS = 4; // 研究轮封顶（不同于旧工具轮概念）
     let researchRounds = 0;
     let researchNotes = '';
+    let weakExit = false; // BEV-313 D2：连续弱命中认怂出口标志
     for (;;) {
       const hasToolCalls = round.finishReason === 'tool_calls' && !!round.toolCalls?.length;
       if (!hasToolCalls) {
@@ -295,6 +303,12 @@ export async function sendMessage(
         },
         ...toolMsgs,
       );
+      // BEV-313 D2：检查连续弱命中，≥2 轮触发认怂出口
+      if (toolState.consecutiveWeakRounds >= 2) {
+        weakExit = true;
+        trace.traceExit(`连续 2 轮弱命中 → 认怂出口`);
+        break;
+      }
       // 下一轮研究决策：继续用 chatComplete（非流式），toolChoice auto（给模型合法的再次检索机会）
       // BEV-308 D1：研究轮≥1 用 research 任务（v4-pro）以支持多跳判断
       const researchMessages: LlmMessage[] = [
@@ -321,10 +335,12 @@ export async function sendMessage(
     const notesBlock = researchNotes
       ? `\n\n【你在研究阶段记下的要点，据此作答，不要推翻重来】\n${researchNotes}`
       : '';
+    // BEV-313 D2：连续弱命中时追加认怂模板指令
+    const concedeBlock = weakExit ? CONCEDE_PROMPT_SUFFIX : '';
     const answerMessages: LlmMessage[] = [
       {
         role: 'system',
-        content: buildSystemPrompt(ctx) + (toolState.withCitation ? CITATION_PROMPT_SUFFIX : '') + notesBlock,
+        content: buildSystemPrompt(ctx) + (toolState.withCitation ? CITATION_PROMPT_SUFFIX : '') + concedeBlock + notesBlock,
       },
       ...convo,
     ];
@@ -349,6 +365,11 @@ export async function sendMessage(
     const judgmentRegex = /^\s*〔检索判断[:：][^〕]*〕\s*/;
     finalContent = finalContent.replace(judgmentRegex, '');
     trace.traceFinalOutput(finalContent);
+    // BEV-313 D2：守门观察（纯 trace，不拦截）— 作用在【剥离后】的内容上
+    const gateSignals = detectGateSignals(finalContent, toolState.didSearch, researchRounds);
+    if (gateSignals.wouldIntercept) {
+      trace.traceExit(`[守门观察] 检测到「声称书背书但无引用且未检索」的编造风险`);
+    }
     trace.traceTiming('总耗时', performance.now() - t0);
     cb.onDone(finalContent);
   } catch (e) {

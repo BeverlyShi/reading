@@ -845,7 +845,22 @@ describe('sendMessage · ReAct 研究环换模与停止', () => {
       .mockResolvedValueOnce(makeToolCallResponse('q3'))   // 研究轮 3
       .mockResolvedValueOnce(makeToolCallResponse('q4'))   // 研究轮 4（此后 researchRounds=4 撞顶）
       .mockResolvedValueOnce(makeStreamResponse(['基于已有材料的作答'])); // 强制作答轮
-    mockSearchSimilarChunks.mockResolvedValue([]);
+    // BEV-313 D2：改为返回强命中（分数 >= 0.45）而不是 0 命中，避免触发弱命中认怂出口
+    mockSearchSimilarChunks.mockResolvedValue([
+      {
+        chunk: {
+          id: 'ch1',
+          bookId: 'book-001',
+          chapterChunkId: 'cc',
+          text: '相关段落内容',
+          charCount: 9,
+          cfiStart: 'cfi1',
+          cfiEnd: null,
+          seq: 0,
+        },
+        score: 0.6,
+      },
+    ]);
 
     const onError = vi.fn();
     const onDone = vi.fn();
