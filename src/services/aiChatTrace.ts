@@ -20,7 +20,7 @@ import type { BookContext } from './aiChatService';
 import type { ChatResult, LlmMessage, LlmUsage } from './llm/types';
 import type { SemanticSearchHit } from './semanticSearchService';
 import type { GateSignals } from './answerGate';
-import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate, sinkVerify, sinkAnswerSummary, sinkExitBounce } from './aiChatTraceSink';
+import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate, sinkVerify, sinkAnswerSummary, sinkExitBounce, sinkContext, sinkPlan, sinkAction } from './aiChatTraceSink';
 
 declare global {
   interface Window {
@@ -74,8 +74,8 @@ export function traceTurnStart(userMsg: string, multiBook: boolean, turnType?: '
   void sinkTurnStart(userMsg, turnType);
 }
 
-/** 完整上下文 messages 逐条：role + 字数 + 前 80 字（summary）/ 完整（full）。 */
-export function traceContext(label: string, messages: LlmMessage[]): void {
+/** 完整上下文 messages 逐条：role + 字数 + 前 80 字（summary）/ 完整（full）。BEV-317 D1：探测轮上下文体积打点 */
+export function traceContext(label: string, messages: LlmMessage[], turnType?: 'first' | 'followup'): void {
   if (!enabled()) return;
   const full = isFull();
   console.log(`[上下文] ${label} · 共 ${messages.length} 条`);
@@ -90,6 +90,18 @@ export function traceContext(label: string, messages: LlmMessage[]): void {
     const tag = m.tool_call_id ? `tool(id=${m.tool_call_id})` : m.role;
     console.log(`[上下文]   ${i + 1}. ${tag} · ${c.length}字 · ${full ? c : preview(c, 80)}`);
   });
+
+  // BEV-317 D1：探测轮上下文体积打点（仅在 label 含"探测轮"时落盘）
+  if (label.includes('探测轮')) {
+    const systemChars = (messages[0]?.content ?? '').length;
+    const userChars = (messages[messages.length - 1]?.content ?? '').length;
+    let historyChars = 0;
+    for (let i = 1; i < messages.length - 1; i++) {
+      historyChars += (messages[i]?.content ?? '').length;
+    }
+    const totalChars = systemChars + historyChars + userChars;
+    void sinkContext(messages.length, systemChars, historyChars, userChars, totalChars, turnType);
+  }
 }
 
 /** 模型这一步的决策：调工具（名+参数，含抢救标记）/ 结束直接作答。 */
@@ -129,14 +141,14 @@ export function traceRoute(
   void sinkRoute(route.crossBook, route.targetBookIds[0]);
 }
 
-/** 一次检索的 query / 命中数 / 每段相似度分数 + chunk + 来源书。零命中显式警示。 */
-export function traceRetrieval(query: string, hits: SemanticSearchHit[], crossBook: boolean): void {
+/** 一次检索的 query / 命中数 / 每段相似度分数 + chunk + 来源书。零命中显式警示。BEV-317 D2-②：支持 round 参数 */
+export function traceRetrieval(query: string, hits: SemanticSearchHit[], crossBook: boolean, round?: number): void {
   if (!enabled()) return;
   console.log(`[检索] query「${preview(query, 120)}」· ${crossBook ? '跨书' : '单书'} · 命中 ${hits.length} 段`);
   if (hits.length === 0) {
     console.log('[检索]   ⚠ 零命中——没检索到 / 书未建向量索引 / 无 siliconflow key（此时 agent 只能空答）');
     // fire-and-forget sink（即使零命中也记录）
-    void sinkRetrieval(query, hits, crossBook);
+    void sinkRetrieval(query, hits, crossBook, round);
     return;
   }
   const textLen = isFull() ? 200 : 50;
@@ -144,7 +156,7 @@ export function traceRetrieval(query: string, hits: SemanticSearchHit[], crossBo
     console.log(`[检索]   #${i + 1} score=${h.score.toFixed(4)} · chunk=${h.chunk.id} · book=${h.chunk.bookId} · ${preview(h.chunk.text, textLen)}`);
   });
   // fire-and-forget sink（不阻塞主循环）
-  void sinkRetrieval(query, hits, crossBook);
+  void sinkRetrieval(query, hits, crossBook, round);
 }
 
 /** 工具返回给模型的内容（前 200 字）。 */
@@ -292,4 +304,22 @@ export function traceLedgerExit(
   console.log(
     `[账本出口] 原因=${reason} · 研究轮=${rounds} · token=${usedTokens} · 证据数=${evidenceCount} · 充分性=${sufficiencyLevel}`,
   );
+}
+
+/** BEV-317 D2-②：拆解清单落盘 */
+export function tracePlan(
+  round: number,
+  questions: Array<{ id: string; text: string; status: string; missing?: string }>,
+): void {
+  if (!enabled()) return;
+  const parts = questions.map((q) => `${q.id}[${q.status}] ${preview(q.text, 50)}`);
+  console.log(`[拆解第 ${round} 圈] ${parts.join(' | ')}`);
+  void sinkPlan(round, questions);
+}
+
+/** BEV-317 D2-②：read_section 工具行动落盘 */
+export function traceAction(tool: string, round: number, argsSummary: string, resultText: string): void {
+  if (!enabled()) return;
+  console.log(`[行动第 ${round} 圈] ${tool} · 参数=${argsSummary} · 结果 ${resultText.length} 字`);
+  void sinkAction(tool, round, argsSummary, resultText);
 }

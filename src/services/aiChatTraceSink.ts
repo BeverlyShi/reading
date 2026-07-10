@@ -52,15 +52,22 @@ interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: 'probe' | 'answer' | null; // 当前阶段（暂时都填 null）
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce'; // 打点类型
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action'; // 打点类型
   turnType?: 'first' | 'followup'; // BEV-326 S8：首轮 vs 追问分类（verify/answer_summary/gate/exit_bounce 时填）
   userMsg?: string; // kind=turn_start
   query?: string; // kind=retrieval：模型检索词（不截断）
   crossBook?: boolean; // kind=retrieval/route
   targetBookId?: string; // kind=route
   hits?: Array<{ chunkId: string; score: number; bookId: string; preview: string }>; // kind=retrieval
+  retrievalRound?: number; // kind=retrieval：研究环轮次编号（BEV-317 D2-②）
   content?: string; // kind=final：前 500 字
   reason?: string; // kind=exit：退出原因
+  // kind=context 的字段（探测轮上下文体积，BEV-317 D1）
+  ctxMsgCount?: number; // 消息条数
+  ctxSystemChars?: number; // system 消息字符数
+  ctxHistoryChars?: number; // 历史消息字符数
+  ctxUserChars?: number; // 当前 user 消息字符数
+  ctxTotalChars?: number; // 总字符数
   // kind=gate 的字段（BEV-324 S6-③ 结构判据）
   gateWhere?: 'direct' | 'answer'; // 守门发生位置（直接作答/作答环）
   gateWouldIntercept?: boolean; // 若守门开启会拦此条
@@ -80,6 +87,15 @@ interface TraceRecord {
   answerSegmentCount?: number; // 总段数
   // kind=exit_bounce 的字段（退出闸门打回，BEV-326 S8）
   exitBounceOpenQIds?: string[]; // 未闭合的子问题 ID 列表
+  // kind=plan 的字段（拆解清单落盘，BEV-317 D2-②）
+  planRound?: number; // 研究轮次编号
+  planQuestions?: Array<{ id: string; text: string; status: string; missing?: string }>; // 问题清单
+  // kind=action 的字段（工具行动落盘，BEV-317 D2-②）
+  actionTool?: string; // 工具名称（read_section）
+  actionRound?: number; // 研究轮次编号
+  actionArgs?: string; // 工具参数摘要
+  actionResultChars?: number; // 结果字符数
+  actionResultPreview?: string; // 结果前 120 字预览
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -204,12 +220,13 @@ export async function sinkRoute(crossBook: boolean, targetBookId: string): Promi
 }
 
 /**
- * 语义检索：query + hits
+ * 语义检索：query + hits。BEV-317 D2-②：支持 round 参数
  */
 export async function sinkRetrieval(
   query: string,
   hits: SemanticSearchHit[],
   crossBook: boolean,
+  round?: number,
 ): Promise<void> {
   if (!sinkEnabled()) return;
 
@@ -220,6 +237,7 @@ export async function sinkRetrieval(
     kind: 'retrieval',
     query: truncate(query, 99999), // query 不截断（诊断核心）
     crossBook,
+    ...(round !== undefined ? { retrievalRound: round } : {}),
     hits: hits.map((h) => ({
       chunkId: h.chunk.id,
       score: h.score,
@@ -366,6 +384,82 @@ export async function sinkExitBounce(
     kind: 'exit_bounce',
     turnType,
     exitBounceOpenQIds: openQIds,
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-317 D1：探测轮上下文体积打点
+ */
+export async function sinkContext(
+  msgCount: number,
+  systemChars: number,
+  historyChars: number,
+  userChars: number,
+  totalChars: number,
+  turnType?: 'first' | 'followup',
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'context',
+    ...(turnType ? { turnType } : {}),
+    ctxMsgCount: msgCount,
+    ctxSystemChars: systemChars,
+    ctxHistoryChars: historyChars,
+    ctxUserChars: userChars,
+    ctxTotalChars: totalChars,
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-317 D2-②：拆解清单落盘
+ */
+export async function sinkPlan(
+  round: number,
+  questions: Array<{ id: string; text: string; status: string; missing?: string }>,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'plan',
+    planRound: round,
+    planQuestions: questions,
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-317 D2-②：read_section 工具行动落盘
+ */
+export async function sinkAction(
+  tool: string,
+  round: number,
+  argsSummary: string,
+  resultText: string,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'action',
+    actionTool: tool,
+    actionRound: round,
+    actionArgs: truncate(argsSummary, 100),
+    actionResultChars: resultText.length,
+    actionResultPreview: truncate(resultText, 120),
   };
 
   await appendLine(record);

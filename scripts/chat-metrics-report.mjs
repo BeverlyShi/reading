@@ -25,6 +25,7 @@ export class MetricsCollector {
         answerSummaries: [],    // kind='answer_summary' 的记录
         gateSignals: [],        // kind='gate' 的记录
         exitBounces: [],        // kind='exit_bounce' 的记录
+        probeContexts: [],      // kind='context' 的记录（BEV-317 D1）
         totalTurns: 0,          // 该轮类型的总轮次（按 turn_start 计）
       },
       followup: {
@@ -32,6 +33,7 @@ export class MetricsCollector {
         answerSummaries: [],
         gateSignals: [],
         exitBounces: [],
+        probeContexts: [],
         totalTurns: 0,
       },
     };
@@ -58,6 +60,8 @@ export class MetricsCollector {
       bucket.gateSignals.push(record);
     } else if (record.kind === 'exit_bounce') {
       bucket.exitBounces.push(record);
+    } else if (record.kind === 'context') {
+      bucket.probeContexts.push(record);
     }
   }
 
@@ -122,6 +126,18 @@ export class MetricsCollector {
       ? (((directAnswerIntercepted + exitBounceCount) / bucket.totalTurns) * 100).toFixed(1)
       : 'N/A';
 
+    // 5. 探测轮上下文均值（BEV-317 D1）
+    let totalCtxChars = 0, totalSystemChars = 0, totalHistoryChars = 0;
+    const ctxCount = bucket.probeContexts.length;
+    for (const rec of bucket.probeContexts) {
+      totalCtxChars += rec.ctxTotalChars || 0;
+      totalSystemChars += rec.ctxSystemChars || 0;
+      totalHistoryChars += rec.ctxHistoryChars || 0;
+    }
+    const avgProbeCtxChars = ctxCount > 0 ? Math.round(totalCtxChars / ctxCount) : 'N/A';
+    const avgProbeSystemChars = ctxCount > 0 ? Math.round(totalSystemChars / ctxCount) : 'N/A';
+    const avgProbeHistoryChars = ctxCount > 0 ? Math.round(totalHistoryChars / ctxCount) : 'N/A';
+
     return {
       verifyFailureRate,
       claimDeleteRate,
@@ -132,6 +148,10 @@ export class MetricsCollector {
       answerSummaryCount: bucket.answerSummaries.length,
       gateSignalCount: bucket.gateSignals.length,
       exitBounceCount: bucket.exitBounces.length,
+      probeContextCount: bucket.probeContexts.length,
+      avgProbeCtxChars,
+      avgProbeSystemChars,
+      avgProbeHistoryChars,
       totalTurns: bucket.totalTurns,
     };
   }
@@ -219,9 +239,14 @@ function printReport(collector) {
   );
 
   console.log('\n' + '-'.repeat(70));
+  console.log('探测轮上下文均值（字符数）：');
+  console.log(`首轮：总 ${firstMetrics.avgProbeCtxChars} 字（system ${firstMetrics.avgProbeSystemChars} / 历史 ${firstMetrics.avgProbeHistoryChars}）`);
+  console.log(`追问：总 ${followupMetrics.avgProbeCtxChars} 字（system ${followupMetrics.avgProbeSystemChars} / 历史 ${followupMetrics.avgProbeHistoryChars}）`);
+
+  console.log('\n' + '-'.repeat(70));
   console.log('样本量统计：');
-  console.log(`首轮：${firstMetrics.totalTurns} 轮 | 校验 ${firstMetrics.verifyRecordCount} 条 | 作答汇总 ${firstMetrics.answerSummaryCount} 条 | 守门 ${firstMetrics.gateSignalCount} 条 | 退出打回 ${firstMetrics.exitBounceCount} 条`);
-  console.log(`追问：${followupMetrics.totalTurns} 轮 | 校验 ${followupMetrics.verifyRecordCount} 条 | 作答汇总 ${followupMetrics.answerSummaryCount} 条 | 守门 ${followupMetrics.gateSignalCount} 条 | 退出打回 ${followupMetrics.exitBounceCount} 条`);
+  console.log(`首轮：${firstMetrics.totalTurns} 轮 | 校验 ${firstMetrics.verifyRecordCount} 条 | 作答汇总 ${firstMetrics.answerSummaryCount} 条 | 守门 ${firstMetrics.gateSignalCount} 条 | 退出打回 ${firstMetrics.exitBounceCount} 条 | 探测上下文 ${firstMetrics.probeContextCount} 条`);
+  console.log(`追问：${followupMetrics.totalTurns} 轮 | 校验 ${followupMetrics.verifyRecordCount} 条 | 作答汇总 ${followupMetrics.answerSummaryCount} 条 | 守门 ${followupMetrics.gateSignalCount} 条 | 退出打回 ${followupMetrics.exitBounceCount} 条 | 探测上下文 ${followupMetrics.probeContextCount} 条`);
 
   console.log('\n' + '='.repeat(70));
   console.log('收紧规则决策参考：');

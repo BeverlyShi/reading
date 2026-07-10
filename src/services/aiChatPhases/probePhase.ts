@@ -16,7 +16,7 @@ export async function runProbePhase(tc: SendTurnContext): Promise<void> {
     { role: 'system', content: buildProbeSystem(tc.ctx, tc.ledger) },
     ...tc.convo,
   ];
-  trace.traceContext('探测轮·上下文', probeMessages);
+  trace.traceContext('探测轮·上下文', probeMessages, tc.turnType);
 
   tc.round = await chatComplete('chat', probeMessages, {
     tools: defineTools(tc.ctx.title, tc.multiBook),
