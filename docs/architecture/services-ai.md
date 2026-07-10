@@ -1,6 +1,6 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-10 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）等历次改动
+> 最后核实：2026-07-10 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 作答流水线三题修复（退役 intro 段治复读+标题装配+内部术语防泄漏+空响应兜底，BEV-317 S7-①）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）等历次改动
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -52,6 +52,8 @@
 | 工具 | `httpClient.ts`、`aiHttp.ts`（AI 请求重试/超时，BEV-298）、`apiKeyStore.ts`（Key 统一存取，BEV-298）、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri）、`readingStatsService.ts`、`lightweightAiService.ts` |
 
 ## 流完轻量清理与 suffix 双变体（BEV-313 D4）
+
+**BEV-317 S7-①：作答流水线三题修复**（2026-07-10 新建）。真机验收三个问题已修复：① **答案复读**（intro 段把全部结论写完、Q 段又各说一遍，8/15 题重复 1~2 遍）→ 退役 intro 段、多 Q 场景每个子问题生成一段并以其文本为标题（≥2 段时）装配在标题下 ② **内部术语泄漏**（「根据账本证据」等系统概念渗漏正文）→ Q 段指令改措辞去掉「账本」改「下方已核实的原文证据」、禁止提及内部流程并约束「续写同一篇回答的下一节，不重复、无套话」，decoding 端追加清洗函数 `scrubInternalTerms(text)` 逐行处理三条规则（`根据账本证据→根据已核实的证据` / `账本证据→已核实证据` / `账本→证据清单`）③ **空响应**（认怂出口连续弱命中后所有段生成为空 → 现抛错，用户界面零反馈）→ 全段为空时不抛错改产出确定性兜底文案，两档分类：sufficiency.level==='none' 时输出「没有在书中找到与这个问题直接相关的内容。你可以换个问法（比如换用书里的原词），或者切换到其他书籍/主题再试。」，其他异常场景输出「抱歉，这次没有生成出可靠的回答（模型输出异常）。请重试一次；若反复出现请告诉我。」，兜底文案模拟流式回调并正常走 onDone 落库。**修改点梳理**：`aiChatAnswerPipeline.ts` 中 `planSegments()` 方法删除 intro 段、Q 段新增 title 字段与改进指令；新增导出纯函数 `scrubInternalTerms(text: string)` 三条规则清洗；`answerPhase.ts` 装配改造在 315-328 行处：先 scrub 段文本再根据 title 拼接，全篇为空处理（原 350-352 行抛错）改为二档兜底文案；trace 记录「全篇为空 → 兜底文案」原因。
 
 **BEV-325 S7-②：旧防线退役**（2026-07-09 已删除）。真机实证的答案污染三类已在新流水线中被替代：① **伪引号删壳** → NLI 蕴含校验 + 逐字片段验真 ② **（出自 ）空壳** → 分段校验时删除 ③ **截断标记泄漏** → 新 NO_EVIDENCE_PROMPT_SUFFIX 口径防泄漏。原三正则函数 `stripUnverifiedQuotes / stripEmptySourceShells / stripTruncationLeak` 及双 suffix `CITATION_PROMPT_SUFFIX_NO_SOURCES + CONCEDE_PROMPT_SUFFIX` 已删除，统一改为 `NO_EVIDENCE_PROMPT_SUFFIX`（无可引用证据时作答口径）。
 
