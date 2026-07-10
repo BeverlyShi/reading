@@ -36,7 +36,10 @@ export interface ChatOptions {
   /** 'json' → 要求服务商强制返回 JSON（DeepSeek: response_format json_object） */
   responseFormat?: 'json';
   tools?: object[];
-  toolChoice?: 'auto' | 'none' | 'required';
+  /** 工具选择模式：'auto'=模型自主决策、'none'=禁用工具、'required'=强制调用任意工具、
+   *  named={type:'function',function:{name}}=强制调用指定工具（S5 研究环登记调用）。
+   *  DeepSeek API 支持 named 形式；thinking 模式与强制 toolChoice 互斥（会 throw） */
+  toolChoice?: 'auto' | 'none' | 'required' | { type: 'function'; function: { name: string } };
   parallelToolCalls?: boolean;
   /** 单次尝试超时，透传 aiFetch（缺省用 aiFetch 默认 60s） */
   timeoutMs?: number;

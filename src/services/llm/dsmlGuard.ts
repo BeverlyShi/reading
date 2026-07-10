@@ -2,7 +2,7 @@
  * llm/dsmlGuard.ts — DSML 工具标记泄漏的总闸门防线（检测 / 剥离 / 抢救 / 流式过滤）
  *
  * 背景：DeepSeek 模型偶发把工具调用写成走样的 DSML 标记（如
- * `<｜DSML｜tool_calls>...<｜DSML｜invoke name="search_book_content">...`），
+ * `<｜DSML｜tool_calls>...<｜DSML｜invoke name="search_books">...`），
  * 服务端解析不了就当普通正文原样返回/流出——用户会看到满屏乱码（线上多次复现：
  * BEV-297、fix/code-review-20260704 二次评审后又现）。逐调用点补 tools 声明只能降
  * 低概率，**不能保证模型不把标记写进正文**。本模块在 llmClient 唯一入口统一兜底：

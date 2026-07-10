@@ -17,11 +17,10 @@
  */
 
 import type { BookContext } from './aiChatService';
-import type { HistorySanitizeStats } from './aiChatHistory';
 import type { ChatResult, LlmMessage, LlmUsage } from './llm/types';
 import type { SemanticSearchHit } from './semanticSearchService';
 import type { GateSignals } from './answerGate';
-import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate } from './aiChatTraceSink';
+import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate, sinkVerify, sinkAnswerSummary, sinkExitBounce, sinkContext, sinkPlan, sinkAction } from './aiChatTraceSink';
 
 declare global {
   interface Window {
@@ -67,23 +66,16 @@ function titleOf(ctx: BookContext, bookId: string): string {
 // ── 打点函数（统一标签前缀，便于 console 过滤：[上下文][模型决策][工具返回][路由][检索]…）──
 
 /** 一次提问开始：分隔符 + 提问原文 + 单书/多书镜头。 */
-export function traceTurnStart(userMsg: string, multiBook: boolean): void {
+export function traceTurnStart(userMsg: string, multiBook: boolean, turnType?: 'first' | 'followup'): void {
   if (!enabled()) return;
   console.log(`\n════════ 对话 Agent Trace · ${multiBook ? '多书主题' : '单书'}镜头 ════════`);
   console.log(`[提问] ${preview(userMsg, 200)}`);
-  // fire-and-forget sink（不阻塞主循环）
-  void sinkTurnStart(userMsg);
+  // fire-and-forget sink（不阻塞主循环；turnType 供 BEV-326 分轮报表计总轮次）
+  void sinkTurnStart(userMsg, turnType);
 }
 
-/** 历史清洗（历史污染第 0 步）：本次送模型的历史里剥了多少引用标记、截了几条长回答。 */
-export function traceHistorySanitize(s: HistorySanitizeStats): void {
-  if (!enabled()) return;
-  if (!s.strippedMarkers && !s.truncatedMessages) return; // 无清洗动作不刷屏
-  console.log(`[历史清洗] 剥除旧引用标记 ${s.strippedMarkers} 处 · 截断长回答 ${s.truncatedMessages} 条（旧答案只当线索，事实须本轮检索）`);
-}
-
-/** 完整上下文 messages 逐条：role + 字数 + 前 80 字（summary）/ 完整（full）。 */
-export function traceContext(label: string, messages: LlmMessage[]): void {
+/** 完整上下文 messages 逐条：role + 字数 + 前 80 字（summary）/ 完整（full）。BEV-317 D1：探测轮上下文体积打点 */
+export function traceContext(label: string, messages: LlmMessage[], turnType?: 'first' | 'followup'): void {
   if (!enabled()) return;
   const full = isFull();
   console.log(`[上下文] ${label} · 共 ${messages.length} 条`);
@@ -98,6 +90,18 @@ export function traceContext(label: string, messages: LlmMessage[]): void {
     const tag = m.tool_call_id ? `tool(id=${m.tool_call_id})` : m.role;
     console.log(`[上下文]   ${i + 1}. ${tag} · ${c.length}字 · ${full ? c : preview(c, 80)}`);
   });
+
+  // BEV-317 D1：探测轮上下文体积打点（仅在 label 含"探测轮"时落盘）
+  if (label.includes('探测轮')) {
+    const systemChars = (messages[0]?.content ?? '').length;
+    const userChars = (messages[messages.length - 1]?.content ?? '').length;
+    let historyChars = 0;
+    for (let i = 1; i < messages.length - 1; i++) {
+      historyChars += (messages[i]?.content ?? '').length;
+    }
+    const totalChars = systemChars + historyChars + userChars;
+    void sinkContext(messages.length, systemChars, historyChars, userChars, totalChars, turnType);
+  }
 }
 
 /** 模型这一步的决策：调工具（名+参数，含抢救标记）/ 结束直接作答。 */
@@ -118,32 +122,33 @@ export function traceModelDecision(round: ChatResult): void {
 /** routeSearch 判定 + 为什么（把 crossBook/target 与判据 multiBook/focus/book参数一起亮出来）。 */
 export function traceRoute(
   ctx: BookContext,
-  bookArg: string | undefined,
-  route: { crossBook: boolean; targetBookId: string },
+  bookIds: string[] | undefined,
+  route: { crossBook: boolean; targetBookIds: string[] },
 ): void {
   if (!enabled()) return;
   const scope = ctx.scope;
   const multiBook = !!scope && scope.books.length > 1;
   let why: string;
-  if (route.crossBook) why = '多书主题且无 focus → 跨全主题检索';
-  else if (multiBook && bookArg) why = `多书 + 指定 book「${bookArg}」→ 锚定单本（唯一命中该书，否则回退锚点书）`;
+  if (route.crossBook) why = '多书主题且无 focus / 全部 book_ids 无效 → 跨全主题检索';
+  else if (multiBook && bookIds && bookIds.length > 0) why = `多书 + 指定 book_ids → 检索这些书`;
   else if (multiBook && scope!.focusBookId) why = '多书 + 有 focus → 锚定在读那本';
-  else if (multiBook) why = '多书但无 book 参数 → 落锚点书';
+  else if (multiBook) why = '多书但无 book_ids → 落锚点书';
   else why = '单书 / 无 scope → 锚点书';
-  console.log(`[路由] ${route.crossBook ? '跨书检索' : '单书检索'} → target=${route.targetBookId}《${titleOf(ctx, route.targetBookId)}》`);
-  console.log(`[路由]   因为：${why}｜判据 multiBook=${multiBook} · focusBookId=${scope?.focusBookId ?? 'null'} · book参数=${bookArg ?? '无'}`);
+  const targetNames = route.targetBookIds.map(id => `《${titleOf(ctx, id)}》`).join(' + ');
+  console.log(`[路由] ${route.crossBook ? '跨书检索' : '单书检索'} → targets=${targetNames}`);
+  console.log(`[路由]   因为：${why}｜判据 multiBook=${multiBook} · focusBookId=${scope?.focusBookId ?? 'null'} · book_ids=${bookIds?.length ?? 0}项`);
   // fire-and-forget sink（不阻塞主循环）
-  void sinkRoute(route.crossBook, route.targetBookId);
+  void sinkRoute(route.crossBook, route.targetBookIds[0]);
 }
 
-/** 一次检索的 query / 命中数 / 每段相似度分数 + chunk + 来源书。零命中显式警示。 */
-export function traceRetrieval(query: string, hits: SemanticSearchHit[], crossBook: boolean): void {
+/** 一次检索的 query / 命中数 / 每段相似度分数 + chunk + 来源书。零命中显式警示。BEV-317 D2-②：支持 round 参数 */
+export function traceRetrieval(query: string, hits: SemanticSearchHit[], crossBook: boolean, round?: number): void {
   if (!enabled()) return;
   console.log(`[检索] query「${preview(query, 120)}」· ${crossBook ? '跨书' : '单书'} · 命中 ${hits.length} 段`);
   if (hits.length === 0) {
     console.log('[检索]   ⚠ 零命中——没检索到 / 书未建向量索引 / 无 siliconflow key（此时 agent 只能空答）');
     // fire-and-forget sink（即使零命中也记录）
-    void sinkRetrieval(query, hits, crossBook);
+    void sinkRetrieval(query, hits, crossBook, round);
     return;
   }
   const textLen = isFull() ? 200 : 50;
@@ -151,7 +156,7 @@ export function traceRetrieval(query: string, hits: SemanticSearchHit[], crossBo
     console.log(`[检索]   #${i + 1} score=${h.score.toFixed(4)} · chunk=${h.chunk.id} · book=${h.chunk.bookId} · ${preview(h.chunk.text, textLen)}`);
   });
   // fire-and-forget sink（不阻塞主循环）
-  void sinkRetrieval(query, hits, crossBook);
+  void sinkRetrieval(query, hits, crossBook, round);
 }
 
 /** 工具返回给模型的内容（前 200 字）。 */
@@ -207,18 +212,118 @@ export function traceCitationVerification(verified: number, unverified: number, 
   console.log(`[引用校验] 共 ${total} 处标记 · ${stats}`);
 }
 
-/** BEV-313 D6：守门信号全量记录（放行/拦截都落 trace）。 */
-export function traceGate(signals: GateSignals, where: 'direct' | 'answer'): void {
+/** BEV-324 S6-③ / BEV-326 S8：守门信号全量记录（结构判据），增加首轮/追问分类。 */
+export function traceGate(signals: GateSignals, where: 'direct' | 'answer', turnType: 'first' | 'followup'): void {
   if (!enabled()) return;
   const status = signals.wouldIntercept ? '🚫 拦截' : '✓ 放行';
-  console.log(`[守门] ${status} · 位置=${where} · 声称书背=${signals.claimsBookBacking} · 有引用标记=${signals.hasCitationMarkers} · 检索=${signals.searchedThisTurn} · 轮数=${signals.researchRounds}`);
+  const reason = signals.invalidEIds.length > 0
+    ? `编造编号[${signals.invalidEIds.join(',')}]`
+    : signals.validEIds.length > 0
+    ? `有效E背书[${signals.validEIds.join(',')}]`
+    : signals.searchedThisTurn
+    ? '本轮检索'
+    : signals.hasJudgment
+    ? '四类声明'
+    : '裸答/无背书';
+  console.log(`[守门] ${status} · 位置=${where} · ${reason} · 搜索=${signals.searchedThisTurn} · ${turnType}`);
   // fire-and-forget sink（不阻塞主循环）
   void sinkGate(
     where,
     signals.wouldIntercept,
-    signals.claimsBookBacking,
-    signals.hasCitationMarkers,
+    turnType,
+    signals.validEIds.length,
+    signals.wouldIntercept,
     signals.searchedThisTurn,
-    signals.researchRounds,
   );
+}
+
+/** BEV-326 S8：段校验事件——每段蕴含校验后落。 */
+export function traceVerify(
+  turnType: 'first' | 'followup',
+  segKey: string,
+  supported: number,
+  partial: number,
+  unsupported: number,
+  action: 'pass' | 'rewrite' | 'delete' | 'fallback',
+): void {
+  if (!enabled()) return;
+  const total = supported + partial + unsupported;
+  const failedRate = total > 0 ? (((partial + unsupported) / total) * 100).toFixed(0) : '0';
+  console.log(`[校验] ${turnType} · 段${segKey} · ${supported}✓ ${partial}⚠ ${unsupported}✗ (失败率${failedRate}%) → ${action}`);
+  void sinkVerify(turnType, segKey, supported, partial, unsupported, action);
+}
+
+/** BEV-326 S8：作答汇总——answerPhase 结束落。 */
+export function traceAnswerSummary(
+  turnType: 'first' | 'followup',
+  totalClaims: number,
+  deletedClaims: number,
+  rewrittenSegs: number,
+  segmentCount: number,
+): void {
+  if (!enabled()) return;
+  const deleteRate = totalClaims > 0 ? (((deletedClaims / totalClaims) * 100).toFixed(1)) : '0.0';
+  console.log(`[作答汇总] ${turnType} · ${segmentCount}段 · ${totalClaims}claim · 删除${deletedClaims}(${deleteRate}%) · 重写${rewrittenSegs}段`);
+  void sinkAnswerSummary(turnType, totalClaims, deletedClaims, rewrittenSegs, segmentCount);
+}
+
+/** BEV-326 S8：研究环退出闸门打回。 */
+export function traceExitBounce(turnType: 'first' | 'followup', openQIds: string[]): void {
+  if (!enabled()) return;
+  console.log(`[研究退出闸门] ${turnType} · 未闭合问题：${openQIds.join(',')}`);
+  void sinkExitBounce(turnType, openQIds);
+}
+
+/** BEV-322 S5-④：登记调用结果统计（accepted/duplicates/rejected/demoted）。BEV-317 D2-②：支持 questions 参数 */
+export function traceRegister(
+  round: number,
+  accepted: number,
+  duplicates: number,
+  rejected: number,
+  demoted: string[],
+  questions?: Array<{ id: string; text: string; status: string; missing?: string }>,
+): void {
+  if (!enabled()) return;
+  const parts = [
+    accepted > 0 ? `✓ 接受 ${accepted} 条` : null,
+    duplicates > 0 ? `〜 重复 ${duplicates} 条` : null,
+    rejected > 0 ? `✗ 拒绝 ${rejected} 条` : null,
+    demoted.length > 0 ? `↓ 降级 ${demoted.length} 个 Q (${demoted.join(',')})` : null,
+  ].filter(Boolean);
+  console.log(`[登记第 ${round} 圈] ${parts.join(' · ')}`);
+  if (questions && questions.length > 0) {
+    void tracePlan(round, questions);
+  }
+}
+
+/** BEV-322 S5-④：研究环出口记录（终止原因/轮数/token/证据数/充分性）。 */
+export function traceLedgerExit(
+  reason: string,
+  rounds: number,
+  usedTokens: number,
+  evidenceCount: number,
+  sufficiencyLevel: string,
+): void {
+  if (!enabled()) return;
+  console.log(
+    `[账本出口] 原因=${reason} · 研究轮=${rounds} · token=${usedTokens} · 证据数=${evidenceCount} · 充分性=${sufficiencyLevel}`,
+  );
+}
+
+/** BEV-317 D2-②：拆解清单落盘 */
+export function tracePlan(
+  round: number,
+  questions: Array<{ id: string; text: string; status: string; missing?: string }>,
+): void {
+  if (!enabled()) return;
+  const parts = questions.map((q) => `${q.id}[${q.status}] ${preview(q.text, 50)}`);
+  console.log(`[拆解第 ${round} 圈] ${parts.join(' | ')}`);
+  void sinkPlan(round, questions);
+}
+
+/** BEV-317 D2-②：read_section 工具行动落盘 */
+export function traceAction(tool: string, round: number, argsSummary: string, resultText: string): void {
+  if (!enabled()) return;
+  console.log(`[行动第 ${round} 圈] ${tool} · 参数=${argsSummary} · 结果 ${resultText.length} 字`);
+  void sinkAction(tool, round, argsSummary, resultText);
 }

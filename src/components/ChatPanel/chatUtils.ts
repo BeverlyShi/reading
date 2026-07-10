@@ -1,6 +1,7 @@
 import { defaultSchema } from 'rehype-sanitize';
 import {
   citationMarkerRegExp,
+  evidenceMarkerRegExp,
   citationKey,
   type AIChatMessage,
   type Citation,
@@ -39,29 +40,56 @@ export const CITATION_SANITIZE_SCHEMA = {
 };
 
 /**
- * BEV-155/BEV-304：把回答正文里的 [段落 N："片段"] 角标转成可点 <sup>。
- * - 有 citations 时：按 (段落,片段) 映射到该引用的展示序号 no；data-cite 保留 no 供点击查回引用；
- *   只有 trust='trusted'/'paragraph' 才进引用列表；映射不到的（trust='unverified'/'invalid'）→ 移除，避免残留丑文本。
- * - 无 citations 时（流式中 / 纯通用回答）：删掉所有引用形状的残留方括号，防止裸露格式。
+ * BEV-155/BEV-304/BEV-322：把回答正文里的引用角标转成可点 <sup>。
+ * 支持两种标记形式：
+ *   1. [段落 N："片段"] - 传统路径（[段落 N] 的 N 与 quote 组合映射）
+ *   2. [E N] - E 编号路径（BEV-322，evidenceId 映射）
+ * 角标上显示 no（传统）或 E id（E 路径）；data-cite 保留映射值供点击查回引用。
+ * - 有 citations 时：仅可信和段落级进映射；invalid/unverified 的标记被删除。
+ * - 无 citations 时：删掉所有引用形状的残留方括号，防止裸露格式。
  */
 export function injectCitationMarkers(body: string, citations: Citation[] | undefined): string {
   if (!citations || citations.length === 0) {
     // 无 citations：删掉所有引用形状的残留方括号（残缺/无效的），防止裸显
-    return body.replace(citationMarkerRegExp(), '').replace(/\[段落[^\]]*\]/g, '');
+    return body
+      .replace(citationMarkerRegExp(), '')
+      .replace(/\[段落[^\]]*\]/g, '')
+      .replace(evidenceMarkerRegExp(), '')
+      .replace(/\[\s*E[^\]]*\]/g, '');
   }
+
   // 仅可信和段落级引用进映射表
-  const noByKey = new Map(
+  const trustableByKey = new Map(
     citations
       .filter(c => c.trust === 'trusted' || c.trust === 'paragraph')
-      .map(c => [citationKey(c.chunkIndex, c.quote), c.no])
+      .map(c => [citationKey(c.chunkIndex, c.quote), c])
   );
-  // 标准正则 + 宽松兜底，完全清除未验真和无效标记
-  return body
-    .replace(citationMarkerRegExp(), (_full, nStr: string, quote: string | undefined) => {
-      const no = noByKey.get(citationKey(parseInt(nStr, 10), quote ?? ''));
-      return no ? `<sup data-cite="${no}">${no}</sup>` : '';
-    })
-    .replace(/\[段落[^\]]*\]/g, ''); // 兜底：任何遗留的方括号形状都删掉
+
+  // E 编号映射（evidenceId 存在则来自 E 路径）
+  const trustableByEid = new Map(
+    citations
+      .filter(c => c.trust === 'trusted' || c.trust === 'paragraph')
+      .filter(c => c.evidenceId !== undefined)
+      .map(c => [c.evidenceId, c])
+  );
+
+  // 处理 [段落 N] 标记
+  let out = body.replace(citationMarkerRegExp(), (_full, nStr: string, quote: string | undefined) => {
+    const cite = trustableByKey.get(citationKey(parseInt(nStr, 10), quote ?? ''));
+    return cite ? `<sup data-cite="${cite.no}">${cite.no}</sup>` : '';
+  });
+
+  // 处理 [E N] 标记
+  out = out.replace(evidenceMarkerRegExp(), (_full, eStr: string) => {
+    const eId = parseInt(eStr, 10);
+    const cite = trustableByEid.get(eId);
+    return cite ? `<sup data-cite="${cite.no}">E${eId}</sup>` : '';
+  });
+
+  // 兜底：清除任何遗留的方括号形状（[段落...] 和 [E...]）
+  out = out.replace(/\[段落[^\]]*\]/g, '').replace(/\[\s*E[^\]]*\]/g, '');
+
+  return out;
 }
 
 // ── Agent 面板重设计：情境化文案（多书主题 vs 单书阅读器，纯函数） ──────────────

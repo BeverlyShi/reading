@@ -18,10 +18,11 @@ interface SearchResultRaw {
   skipped: number;
 }
 
-/** 检索命中：paragraph_chunk 全量字段 + cosine 相似度 */
+/** 检索命中：paragraph_chunk 全量字段 + cosine 相似度 + 章节标题 */
 export interface SemanticSearchHit {
   chunk: ParagraphChunk;
   score: number;
+  chapterTitle?: string; // BEV-321：来自 chapter_chunks.chapter_title
 }
 
 /**
@@ -63,11 +64,17 @@ export async function searchSimilarChunks(
     if (results.length === 0) return [];
 
     // 按 chunk_id 批量取回 paragraph_chunks，再按检索 score 顺序组装（IN 不保序）
-    const chunkById = await fetchChunksById(results.map((r) => r.chunkId));
+    const { chunks: chunkById, chapterTitles } = await fetchChunksById(results.map((r) => r.chunkId));
     const hits: SemanticSearchHit[] = [];
     for (const { chunkId, score } of results) {
       const chunk = chunkById.get(chunkId);
-      if (chunk) hits.push({ chunk, score });
+      if (chunk) {
+        hits.push({
+          chunk,
+          score,
+          chapterTitle: chapterTitles.get(chunkId),
+        });
+      }
     }
     return hits;
   } catch (e) {
@@ -120,11 +127,17 @@ export async function searchAcrossBooks(
     if (flat.length === 0) return [];
 
     // 批量回填文本/CFI（跨书一次取回），再按 score 降序组装
-    const chunkById = await fetchChunksById(flat.map((r) => r.chunkId));
+    const { chunks: chunkById, chapterTitles } = await fetchChunksById(flat.map((r) => r.chunkId));
     const hits: SemanticSearchHit[] = [];
     for (const { chunkId, score } of flat) {
       const chunk = chunkById.get(chunkId);
-      if (chunk) hits.push({ chunk, score });
+      if (chunk) {
+        hits.push({
+          chunk,
+          score,
+          chapterTitle: chapterTitles.get(chunkId),
+        });
+      }
     }
     hits.sort((a, b) => b.score - a.score);
     return hits;
@@ -134,18 +147,23 @@ export async function searchAcrossBooks(
   }
 }
 
-/** 按 id 批量取回 paragraph_chunks，返回 id → chunk 映射。 */
-async function fetchChunksById(ids: string[]): Promise<Map<string, ParagraphChunk>> {
+/** 按 id 批量取回 paragraph_chunks（BEV-321：JOIN chapter_chunks 补充章节标题）。 */
+export async function fetchChunksById(
+  ids: string[],
+): Promise<{ chunks: Map<string, ParagraphChunk>; chapterTitles: Map<string, string> }> {
   const db = await getDb();
   const placeholders = ids.map((_, i) => `$${i + 1}`).join(', ');
   const rows = await db.select<Record<string, unknown>[]>(
-    `SELECT id, book_id, chapter_chunk_id, text, char_count, cfi_start, cfi_end, seq
-       FROM paragraph_chunks WHERE id IN (${placeholders})`,
+    `SELECT p.id, p.book_id, p.chapter_chunk_id, p.text, p.char_count, p.cfi_start, p.cfi_end, p.seq, c.chapter_title
+       FROM paragraph_chunks p
+       LEFT JOIN chapter_chunks c ON p.chapter_chunk_id = c.id
+       WHERE p.id IN (${placeholders})`,
     ids,
   );
-  const map = new Map<string, ParagraphChunk>();
+  const chunks = new Map<string, ParagraphChunk>();
+  const chapterTitles = new Map<string, string>();
   for (const r of rows) {
-    map.set(r.id as string, {
+    chunks.set(r.id as string, {
       id: r.id as string,
       bookId: r.book_id as string,
       chapterChunkId: r.chapter_chunk_id as string,
@@ -155,6 +173,9 @@ async function fetchChunksById(ids: string[]): Promise<Map<string, ParagraphChun
       cfiEnd: (r.cfi_end as string | null) ?? null,
       seq: (r.seq as number) ?? 0,
     });
+    if (r.chapter_title) {
+      chapterTitles.set(r.id as string, r.chapter_title as string);
+    }
   }
-  return map;
+  return { chunks, chapterTitles };
 }

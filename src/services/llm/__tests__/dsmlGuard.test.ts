@@ -1,19 +1,19 @@
 /**
  * dsmlGuard 单测 —— 样本取自线上泄漏截图（2026-07-05，书籍问答「第一周到第八周」）：
- * 模型把 4 个 search_book_content 调用写成走样 DSML 标记，服务端未解析、当正文流出。
+ * 模型把 4 个 search_books 调用写成走样 DSML 标记，服务端未解析、当正文流出。
  */
 import { describe, it, expect } from 'vitest';
 import { containsDsml, stripDsml, salvageDsmlToolCalls, DsmlStreamFilter } from '../dsmlGuard';
 
 // 线上截图同款（全角双竖线、parameter 带走样的 string="true" 属性）
-const LEAKED = '<｜｜DSML｜｜tool_calls> <｜｜DSML｜｜invoke name="search_book_content"> '
+const LEAKED = '<｜｜DSML｜｜tool_calls> <｜｜DSML｜｜invoke name="search_books"> '
   + '<｜｜DSML｜｜parameter name="query" string="true">"week 1" brainSHIFT protocol microhabit</｜｜DSML｜｜parameter> '
-  + '</｜｜DSML｜｜invoke> <｜｜DSML｜｜invoke name="search_book_content"> '
+  + '</｜｜DSML｜｜invoke> <｜｜DSML｜｜invoke name="search_books"> '
   + '<｜｜DSML｜｜parameter name="query" string="true">"week 2" brainSHIFT 7-day sleep challenge</｜｜DSML｜｜parameter> '
   + '</｜｜DSML｜｜invoke> </｜｜DSML｜｜tool_calls>';
 
 // 单竖线变体
-const LEAKED_SINGLE_BAR = '<｜DSML｜tool_calls><｜DSML｜invoke name="search_book_content">'
+const LEAKED_SINGLE_BAR = '<｜DSML｜tool_calls><｜DSML｜invoke name="search_books">'
   + '<｜DSML｜parameter name="query">主角的动机</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>';
 
 describe('containsDsml', () => {
@@ -47,7 +47,7 @@ describe('salvageDsmlToolCalls', () => {
   it('从截图样本抢救出 2 个 search 调用', () => {
     const calls = salvageDsmlToolCalls(LEAKED);
     expect(calls).toHaveLength(2);
-    expect(calls[0].function.name).toBe('search_book_content');
+    expect(calls[0].function.name).toBe('search_books');
     // 值仅两端成对引号才剥（此样本引号在中间，原样保留）
     expect(JSON.parse(calls[0].function.arguments)).toEqual({ query: '"week 1" brainSHIFT protocol microhabit' });
     expect(JSON.parse(calls[1].function.arguments).query).toContain('week 2');
@@ -99,7 +99,7 @@ describe('DsmlStreamFilter', () => {
   });
 
   it('逐字符流式（极端切分）不漏任何标记片段', () => {
-    const text = `查到了。${'<｜DSML｜invoke name="search_book_content">'}`;
+    const text = `查到了。${'<｜DSML｜invoke name="search_books">'}`;
     const { out } = drain([...text]);
     expect(out).toBe('查到了。');
   });

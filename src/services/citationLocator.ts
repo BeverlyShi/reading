@@ -142,6 +142,72 @@ export function verifyQuote(quote: string, chunkText: string): boolean {
 }
 
 /**
+ * BEV-322 S5-③：单条引用解析（私有）。
+ * 被 resolveCitations 和 resolveEvidenceCitations 共用，以复用逻辑而不是复制。
+ */
+async function resolveSingleCitation(
+  _chunkIndex: number,
+  quote: string,
+  candidate: CitationCandidate | null | undefined,
+  sentenceCache: Map<string, ChunkSentence[]>,
+): Promise<{ trust: 'trusted' | 'paragraph' | 'unverified' | 'invalid'; jumpCfi: string; highlightCfis: string[] }> {
+  if (!candidate) {
+    // 越界 / 幻觉编号 → invalid
+    return { trust: 'invalid', jumpCfi: '', highlightCfis: [] };
+  }
+
+  let sentences = sentenceCache.get(candidate.chunkId);
+  if (!sentences) {
+    sentences = await fetchChunkSentences(candidate.chunkId);
+    sentenceCache.set(candidate.chunkId, sentences);
+  }
+
+  let jumpCfi = '';
+  let highlightCfis: string[] = [];
+  let trust: 'trusted' | 'paragraph' | 'unverified' | 'invalid' = 'invalid';
+
+  if (!quote) {
+    // 无逐字片段 → 段落级（无逐字声称风险）
+    trust = 'paragraph';
+    // 兜底：整段（有句子→逐句；否则→段落 cfiStart）
+    if (sentences.length > 0) {
+      highlightCfis = sentences.map(s => s.cfiRange);
+      jumpCfi = highlightCfis[0] ?? candidate.cfiStart;
+    } else if (candidate.cfiStart) {
+      highlightCfis = [candidate.cfiStart];
+      jumpCfi = candidate.cfiStart;
+    }
+  } else {
+    // 有逐字片段 → 先验真
+    const isVerified = verifyQuote(quote, candidate.text);
+    if (isVerified) {
+      // 验真成功 → 定位到句子
+      trust = 'trusted';
+      const loc = locateQuote(quote, sentences);
+      if (loc) {
+        highlightCfis = sentences.slice(loc.startIdx, loc.endIdx + 1).map(s => s.cfiRange);
+        jumpCfi = highlightCfis[0] ?? '';
+      }
+      if (highlightCfis.length === 0) {
+        // 定位失败但已验真，兜底整段
+        if (sentences.length > 0) {
+          highlightCfis = sentences.map(s => s.cfiRange);
+          jumpCfi = highlightCfis[0] ?? candidate.cfiStart;
+        } else if (candidate.cfiStart) {
+          highlightCfis = [candidate.cfiStart];
+          jumpCfi = candidate.cfiStart;
+        }
+      }
+    } else {
+      // 验真失败 → 编造/改写
+      trust = 'unverified';
+    }
+  }
+
+  return { trust, jumpCfi, highlightCfis };
+}
+
+/**
  * 把回答里抽到的标记（含逐字片段）逐条解析成可跳转/高亮的 Citation。
  * BEV-304 引用逐字校验门：先验真、再分档、才定位。
  * - 编号无效（越界）→ trust='invalid'，不进结果
@@ -165,78 +231,100 @@ export async function resolveCitations(
 
   for (const mk of markers) {
     const cand = byIndex.get(mk.chunkIndex);
-    if (!cand) {
-      // 越界 / 幻觉编号 → invalid
+    const resolved = await resolveSingleCitation(mk.chunkIndex, mk.quote, cand, sentenceCache);
+
+    if (resolved.trust === 'invalid') {
       invalidCount++;
       continue;
+    } else if (resolved.trust === 'unverified') {
+      unverifiedCount++;
+      continue;
     }
-
-    let sentences = sentenceCache.get(cand.chunkId);
-    if (!sentences) {
-      sentences = await fetchChunkSentences(cand.chunkId);
-      sentenceCache.set(cand.chunkId, sentences);
-    }
-
-    let jumpCfi = '';
-    let highlightCfis: string[] = [];
-    let trust: 'trusted' | 'paragraph' | 'unverified' | 'invalid' = 'invalid';
-
-    if (!mk.quote) {
-      // 无逐字片段 → 段落级（无逐字声称风险）
-      trust = 'paragraph';
-      // 兜底：整段（有句子→逐句；否则→段落 cfiStart）
-      if (sentences.length > 0) {
-        highlightCfis = sentences.map(s => s.cfiRange);
-        jumpCfi = highlightCfis[0] ?? cand.cfiStart;
-      } else if (cand.cfiStart) {
-        highlightCfis = [cand.cfiStart];
-        jumpCfi = cand.cfiStart;
-      }
-    } else {
-      // 有逐字片段 → 先验真
-      const isVerified = verifyQuote(mk.quote, cand.text);
-      if (isVerified) {
-        // 验真成功 → 定位到句子
-        trust = 'trusted';
-        const loc = locateQuote(mk.quote, sentences);
-        if (loc) {
-          highlightCfis = sentences.slice(loc.startIdx, loc.endIdx + 1).map(s => s.cfiRange);
-          jumpCfi = highlightCfis[0] ?? '';
-        }
-        if (highlightCfis.length === 0) {
-          // 定位失败但已验真，兜底整段
-          if (sentences.length > 0) {
-            highlightCfis = sentences.map(s => s.cfiRange);
-            jumpCfi = highlightCfis[0] ?? cand.cfiStart;
-          } else if (cand.cfiStart) {
-            highlightCfis = [cand.cfiStart];
-            jumpCfi = cand.cfiStart;
-          }
-        }
-        verifiedCount++;
-      } else {
-        // 验真失败 → 编造/改写
-        trust = 'unverified';
-        unverifiedCount++;
-        // 不进结果列表、正文会被清掉
-        continue;
-      }
-    }
+    // trusted or paragraph
+    if (resolved.trust === 'trusted') verifiedCount++;
 
     result.push({
       no: ++no,
       chunkIndex: mk.chunkIndex,
       quote: mk.quote,
-      text: mk.quote || cand.text.slice(0, 80),
-      jumpCfi,
-      highlightCfis,
-      bookId: cand.bookId,
-      bookTitle: cand.bookTitle,
-      trust,
+      text: mk.quote || (cand?.text.slice(0, 80) ?? ''),
+      jumpCfi: resolved.jumpCfi,
+      highlightCfis: resolved.highlightCfis,
+      bookId: cand?.bookId,
+      bookTitle: cand?.bookTitle,
+      trust: resolved.trust,
     });
   }
 
   // BEV-304 trace：打点验真结果
   trace.traceCitationVerification(verifiedCount, unverifiedCount, invalidCount);
+  return result;
+}
+
+/**
+ * BEV-322 S5-③：E 编号 → Citation 解析。
+ * 模型产 [E3] 标记，前端根据 E id 查账本 evidence，再据 sourceIndex 定位段落、建立 Citation。
+ *
+ * 分档决策：
+ * - eId 查不到 → trust='invalid'（编造 E 编号），从正文删除（渲染层剥除）
+ * - eId 查到，候选在 → 走 resolveSingleCitation 同款逻辑（verifyQuote + locateQuote + 分档）
+ * - eId 查到，候选缺失（理论不该，防御）→ 用 entry 自带出处直接构造 paragraph 级（跳转 cfiStart，高亮整段）
+ */
+export async function resolveEvidenceCitations(
+  eIds: number[],
+  evidence: Array<{ id: number; quote: string; sourceIndex: number; chunkId: string; bookId?: string; bookTitle?: string; cfiStart: string; cfiEnd: string }>,
+  candidates: CitationCandidate[],
+): Promise<Citation[]> {
+  if (eIds.length === 0 || evidence.length === 0) return [];
+
+  const byEid = new Map(evidence.map(e => [e.id, e]));
+  const byIndex = new Map(candidates.map(c => [c.index, c]));
+  const sentenceCache = new Map<string, ChunkSentence[]>();
+  const result: Citation[] = [];
+  let no = 0;
+
+  for (const eId of eIds) {
+    const entry = byEid.get(eId);
+    if (!entry) {
+      // eId 查不到 → invalid，正文删除该标记
+      continue;
+    }
+
+    const cand = byIndex.get(entry.sourceIndex);
+    const resolved = await resolveSingleCitation(entry.sourceIndex, entry.quote, cand, sentenceCache);
+
+    // 若候选缺失或解析失败，但 eId 有效，兜底用账本出处直接构造段落级 Citation
+    if (!cand || (resolved.trust === 'invalid' && entry.quote)) {
+      // 账本 quote 可信，直接用 entry 出处构造 paragraph 级
+      result.push({
+        no: ++no,
+        chunkIndex: entry.sourceIndex,
+        quote: entry.quote,
+        text: entry.quote,
+        jumpCfi: entry.cfiStart,
+        highlightCfis: [entry.cfiStart], // 兜底：段落起点
+        bookId: entry.bookId,
+        bookTitle: entry.bookTitle,
+        trust: 'paragraph',
+        evidenceId: eId, // 标记来自 E 路径
+      });
+    } else if (resolved.trust !== 'invalid' && resolved.trust !== 'unverified') {
+      // resolved 成功（trusted 或 paragraph）
+      result.push({
+        no: ++no,
+        chunkIndex: entry.sourceIndex,
+        quote: entry.quote,
+        text: entry.quote || (cand?.text.slice(0, 80) ?? ''),
+        jumpCfi: resolved.jumpCfi,
+        highlightCfis: resolved.highlightCfis,
+        bookId: cand?.bookId ?? entry.bookId,
+        bookTitle: cand?.bookTitle ?? entry.bookTitle,
+        trust: resolved.trust,
+        evidenceId: eId, // 标记来自 E 路径
+      });
+    }
+    // 若 unverified（quote 不是子串），亦从正文删除（不构造 Citation）
+  }
+
   return result;
 }

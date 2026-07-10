@@ -52,21 +52,50 @@ interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: 'probe' | 'answer' | null; // 当前阶段（暂时都填 null）
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate'; // 打点类型
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action'; // 打点类型
+  turnType?: 'first' | 'followup'; // BEV-326 S8：首轮 vs 追问分类（verify/answer_summary/gate/exit_bounce 时填）
   userMsg?: string; // kind=turn_start
   query?: string; // kind=retrieval：模型检索词（不截断）
   crossBook?: boolean; // kind=retrieval/route
   targetBookId?: string; // kind=route
   hits?: Array<{ chunkId: string; score: number; bookId: string; preview: string }>; // kind=retrieval
+  retrievalRound?: number; // kind=retrieval：研究环轮次编号（BEV-317 D2-②）
   content?: string; // kind=final：前 500 字
   reason?: string; // kind=exit：退出原因
-  // kind=gate 的字段
+  // kind=context 的字段（探测轮上下文体积，BEV-317 D1）
+  ctxMsgCount?: number; // 消息条数
+  ctxSystemChars?: number; // system 消息字符数
+  ctxHistoryChars?: number; // 历史消息字符数
+  ctxUserChars?: number; // 当前 user 消息字符数
+  ctxTotalChars?: number; // 总字符数
+  // kind=gate 的字段（BEV-324 S6-③ 结构判据）
   gateWhere?: 'direct' | 'answer'; // 守门发生位置（直接作答/作答环）
   gateWouldIntercept?: boolean; // 若守门开启会拦此条
-  gateClaimsBookBacking?: boolean; // 正文声称书背书
-  gateHasCitationMarkers?: boolean; // 正文含 [段落 N] 标记
+  gateValidECount?: number; // BEV-326 S8：有效 E 数量（用于复用率计算）
+  gateIntercepted?: boolean; // 是否被拦截（true=拦截，false=放行）
   gateSearchedThisTurn?: boolean; // 本轮发生过检索
-  gateResearchRounds?: number; // 研究轮数
+  // kind=verify 的字段（校验事件，BEV-326 S8）
+  verifySegKey?: string; // 段 key（intro/body/etc）
+  verifySupported?: number; // 支撑的 claim 数
+  verifyPartial?: number; // 部分支撑的 claim 数
+  verifyUnsupported?: number; // 无支撑的 claim 数
+  verifyAction?: 'pass' | 'rewrite' | 'delete' | 'fallback'; // 动作
+  // kind=answer_summary 的字段（作答汇总，BEV-326 S8）
+  answerTotalClaims?: number; // 总 claim 数
+  answerDeletedClaims?: number; // 被删除的 claim 数
+  answerRewrittenSegs?: number; // 重写的段数
+  answerSegmentCount?: number; // 总段数
+  // kind=exit_bounce 的字段（退出闸门打回，BEV-326 S8）
+  exitBounceOpenQIds?: string[]; // 未闭合的子问题 ID 列表
+  // kind=plan 的字段（拆解清单落盘，BEV-317 D2-②）
+  planRound?: number; // 研究轮次编号
+  planQuestions?: Array<{ id: string; text: string; status: string; missing?: string }>; // 问题清单
+  // kind=action 的字段（工具行动落盘，BEV-317 D2-②）
+  actionTool?: string; // 工具名称（read_section）
+  actionRound?: number; // 研究轮次编号
+  actionArgs?: string; // 工具参数摘要
+  actionResultChars?: number; // 结果字符数
+  actionResultPreview?: string; // 结果前 120 字预览
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -155,7 +184,7 @@ function truncate(text: string | null | undefined, maxLen: number): string {
 /**
  * 一次提问开始：turn 计数 +1
  */
-export async function sinkTurnStart(userMsg: string): Promise<void> {
+export async function sinkTurnStart(userMsg: string, turnType?: 'first' | 'followup'): Promise<void> {
   if (!sinkEnabled()) return;
 
   turnCounter += 1;
@@ -166,6 +195,7 @@ export async function sinkTurnStart(userMsg: string): Promise<void> {
     phase: null,
     kind: 'turn_start',
     userMsg: truncate(userMsg, 500),
+    ...(turnType ? { turnType } : {}),
   };
 
   await appendLine(record);
@@ -190,12 +220,13 @@ export async function sinkRoute(crossBook: boolean, targetBookId: string): Promi
 }
 
 /**
- * 语义检索：query + hits
+ * 语义检索：query + hits。BEV-317 D2-②：支持 round 参数
  */
 export async function sinkRetrieval(
   query: string,
   hits: SemanticSearchHit[],
   crossBook: boolean,
+  round?: number,
 ): Promise<void> {
   if (!sinkEnabled()) return;
 
@@ -206,6 +237,7 @@ export async function sinkRetrieval(
     kind: 'retrieval',
     query: truncate(query, 99999), // query 不截断（诊断核心）
     crossBook,
+    ...(round !== undefined ? { retrievalRound: round } : {}),
     hits: hits.map((h) => ({
       chunkId: h.chunk.id,
       score: h.score,
@@ -252,15 +284,15 @@ export async function sinkExit(reason: string): Promise<void> {
 }
 
 /**
- * BEV-313 D6：守门信号（放行/拦截都记）
+ * BEV-324 S6-③ / BEV-326 S8：守门信号——放行/拦截都记，增加 turnType 与复用率指标
  */
 export async function sinkGate(
   where: 'direct' | 'answer',
   wouldIntercept: boolean,
-  claimsBookBacking: boolean,
-  hasCitationMarkers: boolean,
+  turnType: 'first' | 'followup',
+  validECount: number,
+  intercepted: boolean,
   searchedThisTurn: boolean,
-  researchRounds: number,
 ): Promise<void> {
   if (!sinkEnabled()) return;
 
@@ -269,12 +301,165 @@ export async function sinkGate(
     turn: turnCounter,
     phase: null,
     kind: 'gate',
+    turnType,
     gateWhere: where,
     gateWouldIntercept: wouldIntercept,
-    gateClaimsBookBacking: claimsBookBacking,
-    gateHasCitationMarkers: hasCitationMarkers,
+    gateValidECount: validECount,
+    gateIntercepted: intercepted,
     gateSearchedThisTurn: searchedThisTurn,
-    gateResearchRounds: researchRounds,
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-326 S8：段校验事件——每段蕴含校验后落
+ */
+export async function sinkVerify(
+  turnType: 'first' | 'followup',
+  segKey: string,
+  supported: number,
+  partial: number,
+  unsupported: number,
+  action: 'pass' | 'rewrite' | 'delete' | 'fallback',
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'verify',
+    turnType,
+    verifySegKey: segKey,
+    verifySupported: supported,
+    verifyPartial: partial,
+    verifyUnsupported: unsupported,
+    verifyAction: action,
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-326 S8：作答汇总——answerPhase 结束落
+ */
+export async function sinkAnswerSummary(
+  turnType: 'first' | 'followup',
+  totalClaims: number,
+  deletedClaims: number,
+  rewrittenSegs: number,
+  segmentCount: number,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'answer_summary',
+    turnType,
+    answerTotalClaims: totalClaims,
+    answerDeletedClaims: deletedClaims,
+    answerRewrittenSegs: rewrittenSegs,
+    answerSegmentCount: segmentCount,
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-326 S8：研究环退出闸门打回——researchPhase 退出闸门打回时落
+ */
+export async function sinkExitBounce(
+  turnType: 'first' | 'followup',
+  openQIds: string[],
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'exit_bounce',
+    turnType,
+    exitBounceOpenQIds: openQIds,
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-317 D1：探测轮上下文体积打点
+ */
+export async function sinkContext(
+  msgCount: number,
+  systemChars: number,
+  historyChars: number,
+  userChars: number,
+  totalChars: number,
+  turnType?: 'first' | 'followup',
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'context',
+    ...(turnType ? { turnType } : {}),
+    ctxMsgCount: msgCount,
+    ctxSystemChars: systemChars,
+    ctxHistoryChars: historyChars,
+    ctxUserChars: userChars,
+    ctxTotalChars: totalChars,
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-317 D2-②：拆解清单落盘
+ */
+export async function sinkPlan(
+  round: number,
+  questions: Array<{ id: string; text: string; status: string; missing?: string }>,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'plan',
+    planRound: round,
+    planQuestions: questions,
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-317 D2-②：read_section 工具行动落盘
+ */
+export async function sinkAction(
+  tool: string,
+  round: number,
+  argsSummary: string,
+  resultText: string,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'action',
+    actionTool: tool,
+    actionRound: round,
+    actionArgs: truncate(argsSummary, 100),
+    actionResultChars: resultText.length,
+    actionResultPreview: truncate(resultText, 120),
   };
 
   await appendLine(record);

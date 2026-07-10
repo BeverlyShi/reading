@@ -1235,6 +1235,40 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
         );
     `,
   },
+  {
+    // v47: 证据账本 session 级持久化（BEV-324 S6-①）：evidence/conflicts/nextEvidenceId 跨提问累积。
+    // session 边界 = 单书会话（以 book_id 为 key），clearConversation 清空即会话终结。
+    // App 重启后账本从 DB 恢复，旧 E 编号可继续引用与复用。
+    // questions 保持 per-query 重建，不入库。
+    version: 47,
+    sql: `
+      CREATE TABLE chat_evidence (
+        conversation_book_id TEXT NOT NULL,
+        e_id INTEGER NOT NULL,
+        chunk_id TEXT NOT NULL,
+        source_index INTEGER NOT NULL,
+        quote TEXT NOT NULL,
+        supports TEXT NOT NULL,
+        evidence_book_id TEXT,
+        book_title TEXT,
+        chapter_title TEXT,
+        cfi_start TEXT NOT NULL DEFAULT '',
+        cfi_end TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (conversation_book_id, e_id)
+      );
+
+      CREATE TABLE chat_evidence_conflicts (
+        conversation_book_id TEXT NOT NULL,
+        a INTEGER NOT NULL,
+        b INTEGER NOT NULL,
+        note TEXT,
+        PRIMARY KEY (conversation_book_id, a, b)
+      );
+
+      CREATE INDEX idx_chat_evidence_conv ON chat_evidence(conversation_book_id, e_id);
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
