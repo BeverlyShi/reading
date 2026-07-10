@@ -955,10 +955,13 @@ export async function insertCluster(
   await execWithRetry(
     db,
     `INSERT INTO canvas_clusters
-       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, headline, archetype, loop_note, parent_cluster_id, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, headline, archetype, loop_note, parent_cluster_id, island_id, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [cluster.id, cluster.bookId, cluster.projectId, cluster.sourceBookId, cluster.sourceMessageId, cluster.sourceQuote,
      cluster.title, cluster.clusterSource, cluster.headline ?? null, cluster.archetype ?? null, cluster.loopNote ?? null, cluster.parentClusterId,
+     // island_id：新簇恒 null（待分组/落位后再挂岛）；撤销还原快照簇时携带原岛 id，岛仍在即复链回原岛
+     //（岛已被空岛回收则链悬空，useIslandLayout 对悬空 island_id 安全降级为未分组，待重新分组时收编）。
+     cluster.islandId ?? null,
      cluster.positionX, cluster.positionY, cluster.positionLocked ? 1 : 0, cluster.createdAt],
   );
   for (const n of nodes) {
@@ -1220,6 +1223,34 @@ export async function clearIslands(scope: CanvasScope): Promise<void> {
 }
 
 /**
+ * 清掉本镜头下「无任何存活成员簇」的空岛（0 簇空壳）。
+ * 空岛只可能是历史遗留孤儿——删簇路径已在 deleteCluster 就地回收，但存量老图 / 早期竞态
+ * 留下的空壳靠这里在加载时自愈。硬删（岛不承载不可再生数据）。
+ *
+ * 单条原子 DELETE（不先 SELECT 再删）：既省一次往返，又消掉「SELECT 出空岛→DELETE 之间被落位链
+ * 挂上簇→仍按旧 id 删掉」的 TOCTOU 窗口。
+ *
+ * 关键：岛按镜头列（book/project）锚，但「岛↔簇」的从属只由 `cluster.island_id` 定义，与簇锚点无关——
+ * 项目镜头下簇恒锚来源书（BEV-229，project_id 为 NULL）。故外层按 `${col}` 圈定本镜头的岛，
+ * 内层子查询**不得**再按镜头列过滤簇（否则项目镜头下子查询恒空 → NOT IN 命中全部岛 → 误删非空岛）。
+ */
+export async function deleteEmptyIslands(scope: CanvasScope): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const col = SCOPE_COL[scope.kind]; // 运行时白名单映射，见 SCOPE_COL
+  await execWithRetry(
+    db,
+    `DELETE FROM canvas_islands
+      WHERE ${col} = ?
+        AND id NOT IN (
+          SELECT island_id FROM canvas_clusters
+           WHERE island_id IS NOT NULL AND is_deleted = 0
+        )`,
+    [scope.id],
+  );
+}
+
+/**
  * 把节点改挂到某簇并落定簇内相对坐标（BEV-153 框选成簇 reparent）。
  * TODO(BEV-171 G3)：项目视图 authoring 落地后，此处需校验「节点锚 == 目标簇锚」，拒绝跨锚挂载。
  * M1 为单书 authoring（节点与簇恒同 book 锚），该不变量天然成立，故暂不加运行时查询（避开热路径开销）。
@@ -1393,6 +1424,18 @@ export async function deleteCluster(clusterId: string): Promise<void> {
     `SELECT DISTINCT merge_group_id FROM canvas_nodes WHERE cluster_id = ? AND merge_group_id IS NOT NULL`,
     [clusterId],
   );
+  // 空岛回收（尽力而为）：删前记下该簇所属岛（island_id 只落在顶层簇），删后若该岛再无存活成员则连岛一并删。
+  // 否则删掉岛里最后一张卡会剩下永久「0 簇」空壳岛（重新提炼覆盖 / 手动删卡 / same_as 并入删候选皆走此处）。
+  // 读失败 → islandId 留 null、跳过回收，绝不连累删簇本身（回收失败由 deleteEmptyIslands 加载时兜底）。
+  let islandId: string | null = null;
+  try {
+    const islRows = await db.select<Array<{ island_id: string | null }>>(
+      `SELECT island_id FROM canvas_clusters WHERE id = ?`, [clusterId],
+    );
+    islandId = islRows[0]?.island_id ?? null;
+  } catch (e) {
+    console.warn('[canvas] 读簇所属岛失败，跳过空岛回收:', e);
+  }
   // 1) 清掉以簇内节点为端点的边（含跨簇节点边）
   await execWithRetry(
     db,
@@ -1415,6 +1458,22 @@ export async function deleteCluster(clusterId: string): Promise<void> {
   await execWithRetry(db, `DELETE FROM cluster_merged_sources WHERE cluster_id = ?`, [clusterId]);
   await execWithRetry(db, `DELETE FROM canvas_clusters WHERE id = ?`, [clusterId]);
   for (const g of grpRows) await normalizeGroup(db, g.merge_group_id);
+  // 该簇原属岛若再无存活成员 → 单条原子 DELETE 清空岛（NOT EXISTS 内联判空，省一次 SELECT + 天然原子）。
+  // 尽力而为、失败不上抛：岛回收是二级操作，簇已删成功；不让它连累调用方（removeCluster）的内存更新，
+  // 且残留空岛由 deleteEmptyIslands 加载时兜底。
+  if (islandId) {
+    try {
+      await execWithRetry(
+        db,
+        `DELETE FROM canvas_islands
+          WHERE id = ?
+            AND NOT EXISTS (SELECT 1 FROM canvas_clusters WHERE island_id = ? AND is_deleted = 0)`,
+        [islandId, islandId],
+      );
+    } catch (e) {
+      console.warn('[canvas] 空岛回收失败（加载时会兜底）:', e);
+    }
+  }
 }
 
 // ── 软合并（BEV-200 / 去重①·数据层 BEV-202）──────────────────────────────────────

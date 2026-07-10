@@ -169,6 +169,13 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
     set({ loading: true, scope });
+    // 加载前自愈：清掉本镜头存量「0 簇」空岛孤儿（删簇路径已就地回收，这里兜底老图 / 早期竞态遗留），
+    // 使其不被 loadIslands 读出来渲染。失败不阻断加载（顶多空岛照旧显示，非致命）。
+    // 有簇正在落位判定（pendingPlacementIds 非空）时让路：落位链正 insert 岛 / assign 簇，此刻清空岛
+    // 可能误删「刚建、尚未挂簇」的新岛；待落位收尾后的干净加载再清（呼应 useIslandLayout 冷启动竞态防护）。
+    if (get().pendingPlacementIds.size === 0) {
+      await svc.deleteEmptyIslands(scope).catch(e => console.warn('[canvas] 清理空岛失败:', e));
+    }
     const [data, islands, mergeDups, pendingSuggestions] = await Promise.all([
       svc.loadScope(scope), svc.loadIslands(scope), svc.loadMergeDupBlocks(scope), svc.loadPendingSuggestions(scope),
     ]);
@@ -482,11 +489,17 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       // 端点命中即删：簇内节点为端点（kind=node）、或该簇本身为端点（kind=cluster，BEV-154）
       const hits = (kind: CanvasEdge['sourceKind'], id: string) =>
         (kind === 'node' && nodeIds.has(id)) || (kind === 'cluster' && id === clusterId);
+      const clusters = state.clusters.filter(c => c.id !== clusterId);
+      // 空岛回收（与 svc.deleteCluster 同规则的内存镜像）：删掉的若是岛里最后一张卡，该岛已空 →
+      // 从内存移除，否则残留一个「0 簇」空壳岛直到下次重载。
+      const removedIslandId = state.clusters.find(c => c.id === clusterId)?.islandId ?? null;
+      const islandNowEmpty = removedIslandId != null && !clusters.some(c => c.islandId === removedIslandId);
       return {
-        clusters: state.clusters.filter(c => c.id !== clusterId),
+        clusters,
         nodes: state.nodes.filter(n => n.clusterId !== clusterId),
         edges: state.edges.filter(e =>
           !hits(e.sourceKind, e.sourceNodeId) && !hits(e.targetKind, e.targetNodeId)),
+        ...(islandNowEmpty ? { islands: state.islands.filter(i => i.id !== removedIslandId) } : {}),
         ...(state.recentClusterId === clusterId ? { recentClusterId: null } : {}),
       };
     });
