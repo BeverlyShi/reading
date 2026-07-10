@@ -12,7 +12,7 @@ import { planSegments, scrubInternalTerms } from '../aiChatAnswerPipeline';
 import { detectGateSignals } from '../answerGate';
 import * as trace from '../aiChatTrace';
 import type { SendTurnContext } from './turnContext';
-import { processSegment, type SegmentResult } from './segmentRunner';
+import { processSegment, extractClaims, type SegmentResult } from './segmentRunner';
 
 export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
   const segments = planSegments(
@@ -80,10 +80,7 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
 
         emitted += displaySegment;
         // 统计段内 claim 数
-        const segClaims = segmentText
-          .split('\n')
-          .map(line => line.trim())
-          .filter(line => line.length > 0).length;
+        const segClaims = extractClaims(segmentText).length;
         totalClaims += segClaims;
       } else {
         // 段被删空（校验过程中被清空）

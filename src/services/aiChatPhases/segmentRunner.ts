@@ -48,7 +48,7 @@ function buildAnswerSystem(tc: SendTurnContext): string {
  * 提取段内用 [E编号] 标注的陈述句
  * 简单实现：按 '\n' 分行，非空行即作为 claim
  */
-function extractClaims(segment: string): string[] {
+export function extractClaims(segment: string): string[] {
   return segment
     .split('\n')
     .map(line => line.trim())
@@ -71,11 +71,12 @@ function deleteClaimsFromSegment(segment: string, claimsToDelete: Set<string>): 
 
 /**
  * 剥离〔检索判断〕标记（不限位置，只替换首个出现）
- * 正则不带 g 标志，保持只替换首个标记的行为
+ * 正则不带 g 标志，保持只替换首个标记的行为。补 trim 恢复边缘空白清理
+ * （原限行首正则会吞周围空白，现改为不限位置后需显式 trim 防止遗留行首空白）
  */
 function stripJudgmentMarker(content: string): string {
   const judgmentRegex = /〔检索判断[:：][^〕]*〕/;
-  return content.replace(judgmentRegex, '');
+  return content.replace(judgmentRegex, '').trim();
 }
 
 /**
@@ -292,12 +293,6 @@ export async function processSegment(
         trace.traceVerify(tc.turnType, plan.key, supportedCount, partialCount, unsupportedCount, 'pass');
       }
     }
-  }
-
-  // 检查重写后是否为空
-  if (segmentText.trim().length === 0) {
-    action = 'delete';
-    trace.traceExit(`[段 ${plan.key}] 经校验后为空，丢弃`);
   }
 
   return {
