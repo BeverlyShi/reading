@@ -14,8 +14,9 @@
 import type { SubQuestion, Sufficiency } from './aiChatLedger';
 
 export interface AnswerSegmentPlan {
-  key: string;  // 'intro' | 'Q1'..'Q4' | 'single'
+  key: string;  // 'Q1'..'Q4' | 'single'（intro 已退役）
   instruction: string;  // 段的生成指令
+  title?: string;  // 子问题标题（仅多 Q 场景 && answerable >= 2 时设置）
 }
 
 /**
@@ -23,14 +24,12 @@ export interface AnswerSegmentPlan {
  * @param questions 子问题清单（来自 ledger.questions）
  * @param sufficiency 充分性判定
  * @param userMsg 用户原始问题
- * @param gaps 未覆盖的内容（来自 sufficiency.gaps）
  * @returns 段计划有序数组
  */
 export function planSegments(
   questions: SubQuestion[],
   sufficiency: Sufficiency | null,
   userMsg: string,
-  gaps: string[] = [],
 ): AnswerSegmentPlan[] {
   // fallback 给 sufficiency 一个默认值
   const suff = sufficiency ?? { level: 'partial' as const, gaps: [] };
@@ -42,20 +41,17 @@ export function planSegments(
   if (questions.length > 0 && answerable.length > 0) {
     const segments: AnswerSegmentPlan[] = [];
 
-    // intro 段：总起、点明下面按哪几个方面展开、不展开细节；gaps 如实列入
-    const gapText = gaps.length > 0 ? `；同时，以下方面在书中无覆盖：${gaps.join('、')}` : '';
-    const introInstruction = `你正在回答以下问题："${userMsg}"。 基于已核实的证据，按以下 ${answerable.length} 个方面逐一回应${gapText}，每个方面只写本段内容，不要重复已写部分或提前写下一方面。`;
-    segments.push({
-      key: 'intro',
-      instruction: introInstruction,
-    });
-
-    // 每个可答问题一段
+    // 每个可答问题一段（intro 段已退役以治复读）
     answerable.forEach((q) => {
-      segments.push({
+      const segment: AnswerSegmentPlan = {
         key: q.id,
-        instruction: `【${q.id}】回应："${q.text}"。仅基于账本的证据，用 [E编号] 标注每个陈述句的来源。句末必须挂 [E 编号] 或编号列表。只写这一段，不要重复已写内容或写下一段。`,
-      });
+        instruction: `【${q.id}】回应："${q.text}"。仅基于下方已核实的原文证据，用 [E编号] 标注每个陈述句的来源。句末必须挂 [E 编号] 或编号列表。不要在回答中提到"账本""证据清单""检索"等系统内部过程，直接陈述内容本身。你在续写同一篇回答的下一节：不要重复前文已说过的内容，不要写开场白和总结套话，直接进入本节内容。`,
+      };
+      // 仅当可答子问题 >= 2 时，给 title 用于装配
+      if (answerable.length >= 2) {
+        segment.title = q.text;
+      }
+      segments.push(segment);
     });
 
     return segments;
@@ -76,7 +72,27 @@ export function planSegments(
   return [
     {
       key: 'single',
-      instruction: `综合已核实的证据，围绕"${userMsg}"直接作答。每个陈述句用 [E编号] 标注出处；若涉及书中无覆盖的点，明示为书外知识。只写整体回答，不要分段。`,
+      instruction: `综合已核实的证据，围绕"${userMsg}"直接作答。每个陈述句用 [E编号] 标注出处；若涉及书中无覆盖的点，明示为书外知识。只写整体回答，不要分段。不要在回答中提到"账本""证据清单""检索"等系统内部过程。`,
     },
   ];
+}
+
+/**
+ * 清洗正文中的内部术语
+ * 规则按顺序应用：
+ * 1. "根据账本证据，?" → "根据已核实的证据，"
+ * 2. "账本证据" → "已核实证据"
+ * 3. "账本" → "证据清单"
+ * @param text 待清洗文本
+ * @returns 清洗后文本
+ */
+export function scrubInternalTerms(text: string): string {
+  let result = text;
+  // 规则1：「根据账本证据，?」→「根据已核实的证据，」
+  result = result.replace(/根据账本证据[，、]/g, '根据已核实的证据，');
+  // 规则2：「账本证据」→「已核实证据」
+  result = result.replace(/账本证据/g, '已核实证据');
+  // 规则3：「账本」→「证据清单」
+  result = result.replace(/账本/g, '证据清单');
+  return result;
 }

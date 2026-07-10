@@ -11,7 +11,7 @@
 import { chatComplete } from '../llm/llmClient';
 import { buildSystemPrompt, E_CITATION_PROMPT_SUFFIX, NO_EVIDENCE_PROMPT_SUFFIX } from '../prompts/chat';
 import { renderLedgerForAnswer } from '../aiChatLedgerRender';
-import { planSegments } from '../aiChatAnswerPipeline';
+import { planSegments, scrubInternalTerms } from '../aiChatAnswerPipeline';
 import { verifySegmentStructure, verifySegmentEntailment } from '../aiChatAnswerVerify';
 import { detectGateSignals } from '../answerGate';
 import * as trace from '../aiChatTrace';
@@ -126,7 +126,6 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
     tc.ledger.questions,
     tc.sufficiency,
     tc.userMsg,
-    tc.sufficiency?.gaps ?? [],
   );
 
   let emitted = '';  // 已放行拼接的内容
@@ -314,18 +313,26 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
 
       // ⑤ 放行（模拟流式 + 拼接）
       if (finalSegment.trim().length > 0) {
+        // 先清洗内部术语
+        let displaySegment = scrubInternalTerms(finalSegment);
+
         // 段间分隔符
         if (emitted.length > 0) {
           emitted += '\n\n';
           tc.cb.onToken('\n\n');
         }
 
+        // 如果有 title（多 Q 场景 && answerable >= 2 时），在段开头拼接
+        if (plan.title) {
+          displaySegment = `**${plan.title}**\n\n${displaySegment}`;
+        }
+
         // 模拟流式 token 回调（同步调用）
-        for (const token of finalSegment) {
+        for (const token of displaySegment) {
           tc.cb.onToken(token);
         }
 
-        emitted += finalSegment;
+        emitted += displaySegment;
         const segClaims = extractClaims(finalSegment).length;
         totalClaims += segClaims;
       } else {

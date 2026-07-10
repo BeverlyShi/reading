@@ -312,8 +312,8 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
     // 撞轮数上限仍继续流程，onDone 被调用
     expect(onError).not.toHaveBeenCalled();
     expect(onDone).toHaveBeenCalled();
-    // mockFetch：探测 1 + (登记+研究)×5 + 作答段生成 1 + 校验相关 = 15 次（BEV-325 添加蕴含校验调用）
-    expect(mockFetch.mock.calls.length).toBe(15);
+    // mockFetch：探测 1 + (登记+研究)×5 + 作答段生成 1 = 12 次（intro 段已退役）
+    expect(mockFetch.mock.calls.length).toBe(12);
   });
 
   it('⑥ 弱终止：连续 2 轮弱命中（score≤0.45）→ 提前退出，onDone 完成', async () => {
@@ -349,8 +349,8 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
     // 弱命中提前退出，流程仍正常完成
     expect(onError).not.toHaveBeenCalled();
     expect(onDone).toHaveBeenCalled();
-    // mockFetch：探测 1 + (登记+研究)×2 + 作答段生成 1 + 校验相关 = 9 次（BEV-325 添加蕴含校验调用）
-    expect(mockFetch.mock.calls.length).toBe(9);
+    // mockFetch：探测 1 + (登记+研究)×2 + 作答段生成 1 = 6 次（intro 段已退役）
+    expect(mockFetch.mock.calls.length).toBe(6);
   });
 
   it('⑦ 出口 onLedger 被调用，证据来自账本（source_para+quote 合法）', async () => {
