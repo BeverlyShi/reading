@@ -8,120 +8,11 @@
  * 4. 最后守门观察（detectGateSignals）
  */
 
-import { chatComplete } from '../llm/llmClient';
-import { buildSystemPrompt, E_CITATION_PROMPT_SUFFIX, NO_EVIDENCE_PROMPT_SUFFIX } from '../prompts/chat';
-import { renderLedgerForAnswer } from '../aiChatLedgerRender';
 import { planSegments, scrubInternalTerms } from '../aiChatAnswerPipeline';
-import { verifySegmentStructure, verifySegmentEntailment } from '../aiChatAnswerVerify';
 import { detectGateSignals } from '../answerGate';
 import * as trace from '../aiChatTrace';
 import type { SendTurnContext } from './turnContext';
-import type { LlmMessage } from '../llm/types';
-
-interface SegmentResult {
-  key: string;
-  generated: string;  // 生成的段文本
-  action: 'pass' | 'rewrite' | 'delete' | 'fallback';  // 动作
-  deletedClaims: number;  // 被删除的 claim 句数
-}
-
-/**
- * 组装作答阶段的 system prompt（含条件判断无证据场景）
- */
-function buildAnswerSystem(tc: SendTurnContext): string {
-  const hasEvidence = tc.toolState.withCitation && tc.ledger.evidence.length > 0;
-  const citationBlock = hasEvidence
-    ? E_CITATION_PROMPT_SUFFIX
-    : NO_EVIDENCE_PROMPT_SUFFIX;
-  const ledgerBlock = hasEvidence
-    ? `\n\n${renderLedgerForAnswer(tc.ledger, tc.sufficiency ?? { level: 'partial', gaps: [] })}`
-    : '';
-  return buildSystemPrompt(tc.ctx) + citationBlock + ledgerBlock;
-}
-
-/**
- * 提取段内用 [E编号] 标注的陈述句
- * 简单实现：按 '\n' 分行，非空行即作为 claim
- */
-function extractClaims(segment: string): string[] {
-  return segment
-    .split('\n')
-    .map(line => line.trim())
-    .filter(line => line.length > 0);
-}
-
-/**
- * 删除 claims 中特定句子（按字符串匹配）
- */
-function deleteClaimsFromSegment(segment: string, claimsToDelete: Set<string>): { cleaned: string; count: number } {
-  const lines = segment.split('\n');
-  const kept = lines.filter(line => {
-    const trimmed = line.trim();
-    return trimmed.length === 0 || !claimsToDelete.has(trimmed);
-  });
-  const cleaned = kept.join('\n').trim();
-  const deleted = lines.length - kept.length;
-  return { cleaned, count: deleted };
-}
-
-/**
- * 生成单个段的内容（一次 chatComplete 调用）
- */
-async function generateSegment(
-  prevSegments: string,  // 已放行的前几段拼接
-  segmentPlan: { key: string; instruction: string },
-  tc: SendTurnContext,
-): Promise<string> {
-  // 构造消息：段指令 + 前文
-  const genMessages: LlmMessage[] = [
-    {
-      role: 'system',
-      content: buildAnswerSystem(tc),
-    },
-    ...tc.convo,
-  ];
-
-  // 添加已放行的前文，保证段间连贯
-  if (prevSegments.length > 0) {
-    genMessages.push({
-      role: 'assistant',
-      content: prevSegments,
-    });
-  }
-
-  // 段指令（禁止工具、证据冻结）
-  genMessages.push({
-    role: 'user',
-    content: segmentPlan.instruction,
-  });
-
-  trace.traceContext(`作答轮·${segmentPlan.key}·生成`, genMessages);
-
-  const result = await chatComplete(
-    'chat',
-    genMessages,
-    {
-      apiKey: tc.apiKey,
-      maxTokens: 900,
-      temperature: 0.2,
-      thinking: false,
-      // 禁止工具调用（证据冻结）
-      toolChoice: 'none',
-    },
-  );
-
-  trace.traceModelDecision(result);
-  trace.traceUsage(`作答轮·${segmentPlan.key}·生成`, result.usage);
-  tc.usedTokens += result.usage?.totalTokens ?? 0;
-
-  let content = result.content.trim();
-
-  // 剥离〔检索判断〕标记（防御性，不限行首）
-  const judgmentRegex = /〔检索判断[:：][^〕]*〕/;
-  content = content.replace(judgmentRegex, '');
-
-  return content;
-}
+import { processSegment, extractClaims, type SegmentResult } from './segmentRunner';
 
 export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
   const segments = planSegments(
@@ -138,17 +29,16 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
 
   // ─── 逐段处理 ───────────────────────────────────────────────────────────────
   for (const plan of segments) {
-    let segmentText = '';
     let action: SegmentResult['action'] = 'pass';
+    let segmentText = '';
     let segmentDeletedClaims = 0;
 
     try {
-      // ① 生成段
-      segmentText = await generateSegment(emitted, plan, tc);
+      // 处理单段：① 生成 ② 结构校验+重写+复查 ③ 蕴含校验+重写+复查
+      const result = await processSegment(plan, emitted, tc);
 
-      if (!segmentText.trim()) {
-        // 空段跳过
-        trace.traceExit(`[段 ${plan.key}] 生成为空，跳过`);
+      // 如果生成为空，直接记录并跳过放行
+      if (result.emptyGeneration) {
         segmentResults.push({
           key: plan.key,
           generated: '',
@@ -158,158 +48,19 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
         continue;
       }
 
-      // ② 结构校验：悬空 E 编号
-      const structResult = verifySegmentStructure(segmentText, tc.ledger);
-      if (structResult.danglingEIds.length > 0) {
-        // 有悬空编号，进入重写路径
-        const feedback = `以下编号在账本中不存在，请删除或替换为有效编号：E${structResult.danglingEIds.join(', E')}`;
-        trace.traceExit(`[段 ${plan.key}] 结构校验失败，悬空编号：${structResult.danglingEIds.join(', ')}`);
+      segmentText = result.text;
+      action = result.action;
+      segmentDeletedClaims = result.deletedClaims;
+      deletedClaims += result.deletedClaims;
 
-        // 局部重写（一次）
-        const rewriteMsg: LlmMessage[] = [
-          ...tc.convo,
-        ];
-        if (emitted.length > 0) {
-          rewriteMsg.push({
-            role: 'assistant',
-            content: emitted,
-          });
-        }
-        rewriteMsg.push({
-          role: 'user',
-          content: `${plan.instruction}\n\n[校验反馈] ${feedback}`,
-        });
-
-        const rewriteResult = await chatComplete(
-          'chat',
-          [
-            {
-              role: 'system',
-              content: buildAnswerSystem(tc),
-            },
-            ...rewriteMsg,
-          ],
-          {
-            apiKey: tc.apiKey,
-            maxTokens: 900,
-            temperature: 0.2,
-            thinking: false,
-            toolChoice: 'none',
-          },
-        );
-
-        segmentText = rewriteResult.content.trim().replace(/^\s*〔检索判断[:：][^〕]*〕\s*/, '');
-        tc.usedTokens += rewriteResult.usage?.totalTokens ?? 0;
-        action = 'rewrite';
+      if (action === 'rewrite') {
         rewrittenSegs++;
-
-        // 重写后再次结构校验
-        const recheck = verifySegmentStructure(segmentText, tc.ledger);
-        if (recheck.danglingEIds.length > 0) {
-          // 重写后仍有悬空，强制删除这些句子
-          const claimsToDelete = new Set<string>();
-          extractClaims(segmentText).forEach(claim => {
-            if (recheck.danglingEIds.some(id => claim.includes(`[E${id}]`) || claim.includes(`[E ${id}]`))) {
-              claimsToDelete.add(claim);
-            }
-          });
-          const { cleaned, count } = deleteClaimsFromSegment(segmentText, claimsToDelete);
-          segmentText = cleaned;
-          segmentDeletedClaims += count;
-          deletedClaims += count;
-        }
-      } else {
-        // ③ 蕴含校验
-        tc.cb.onVerifying?.();
-        const entailResult = await verifySegmentEntailment(segmentText, tc.ledger, tc.apiKey);
-
-        if (entailResult.callFailed) {
-          // 校验不可用，直接放行并打点
-          trace.traceExit(`[段 ${plan.key}] 蕴含校验不可用，降级放行`);
-          // BEV-326 S8：打点校验事件（降级）
-          trace.traceVerify(tc.turnType, plan.key, 0, 0, 0, 'fallback');
-        } else {
-          // 有校验结果，判定是否存在失败
-          const failedVerdicts = entailResult.verdicts.filter(v => v.verdict !== 'supported');
-          const supportedCount = entailResult.verdicts.filter(v => v.verdict === 'supported').length;
-          const partialCount = entailResult.verdicts.filter(v => v.verdict === 'partial').length;
-          const unsupportedCount = entailResult.verdicts.filter(v => v.verdict === 'unsupported').length;
-          if (failedVerdicts.length > 0) {
-            // 有 partial/unsupported，进入重写路径
-            const feedback = failedVerdicts
-              .map(v => `「${v.claim}」— ${v.verdict === 'partial' ? '部分支撑' : '无支撑'}`)
-              .join('; ');
-
-            trace.traceExit(`[段 ${plan.key}] 蕴含校验失败，进入重写：${feedback}`);
-            // BEV-326 S8：打点校验事件（重写）
-            trace.traceVerify(tc.turnType, plan.key, supportedCount, partialCount, unsupportedCount, 'rewrite');
-            rewrittenSegs++;
-
-            // 局部重写（一次）
-            const rewriteMsg: LlmMessage[] = [
-              ...tc.convo,
-            ];
-            if (emitted.length > 0) {
-              rewriteMsg.push({
-                role: 'assistant',
-                content: emitted,
-              });
-            }
-            rewriteMsg.push({
-              role: 'user',
-              content: `${plan.instruction}\n\n[校验反馈] 以下句子的引用校验失败，请修改或删除：${feedback}`,
-            });
-
-            const rewriteResult = await chatComplete(
-              'chat',
-              [
-                {
-                  role: 'system',
-                  content: buildAnswerSystem(tc),
-                },
-                ...rewriteMsg,
-              ],
-              {
-                apiKey: tc.apiKey,
-                maxTokens: 900,
-                temperature: 0.2,
-                thinking: false,
-                toolChoice: 'none',
-              },
-            );
-
-            segmentText = rewriteResult.content.trim().replace(/^\s*〔检索判断[:：][^〕]*〕\s*/, '');
-            tc.usedTokens += rewriteResult.usage?.totalTokens ?? 0;
-            action = 'rewrite';
-
-            // 重写后再校验，删除仍失败的 claim
-            const recheck = await verifySegmentEntailment(segmentText, tc.ledger, tc.apiKey);
-            if (!recheck.callFailed) {
-              const stillFailed = recheck.verdicts.filter(v => v.verdict !== 'supported');
-              if (stillFailed.length > 0) {
-                const claimsToDelete = new Set<string>();
-                stillFailed.forEach(v => {
-                  claimsToDelete.add(v.claim);
-                });
-                const { cleaned, count } = deleteClaimsFromSegment(segmentText, claimsToDelete);
-                segmentText = cleaned;
-                segmentDeletedClaims += count;
-                deletedClaims += count;
-              }
-            }
-          } else {
-            // 无失败的 verdict，直接放行（pass 动作）
-            // BEV-326 S8：打点校验事件（放行）
-            trace.traceVerify(tc.turnType, plan.key, supportedCount, partialCount, unsupportedCount, 'pass');
-          }
-        }
       }
 
       // ④ 放行（模拟流式 + 拼接）
-      let finalSegment = segmentText;
-      if (finalSegment.trim().length > 0) {
+      if (segmentText.trim().length > 0) {
         // 先清洗内部术语
-        let displaySegment = scrubInternalTerms(finalSegment);
+        let displaySegment = scrubInternalTerms(segmentText);
 
         // 段间分隔符
         if (emitted.length > 0) {
@@ -328,16 +79,19 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
         }
 
         emitted += displaySegment;
-        const segClaims = extractClaims(finalSegment).length;
+        // 统计段内 claim 数
+        const segClaims = extractClaims(segmentText).length;
         totalClaims += segClaims;
       } else {
-        // 段被删空
+        // 段被删空（校验过程中被清空）
         action = 'delete';
         trace.traceExit(`[段 ${plan.key}] 经校验后为空，丢弃`);
       }
     } catch (err) {
       trace.traceExit(`[段 ${plan.key}] 异常：${err instanceof Error ? err.message : String(err)}`);
       action = 'delete';
+      segmentText = '';
+      segmentDeletedClaims = 0;
     }
 
     segmentResults.push({
