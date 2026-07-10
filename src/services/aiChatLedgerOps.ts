@@ -161,7 +161,10 @@ function applyConflicts(conflicts: ConflictPair[], evidence: EvidenceEntry[]): C
   for (const c of conflicts) {
     const { a, b, note } = c;
     if (typeof a !== 'number' || typeof b !== 'number' || a === b) continue;
-    if (!evidence.some(e => e.id === a) || !evidence.some(e => e.id === b)) continue;
+    if (!evidence.some(e => e.id === a) || !evidence.some(e => e.id === b)) {
+      console.warn(`[账本] 冲突对引用不存在的证据编号，已跳过: a=${a} b=${b}`);
+      continue;
+    }
     const pair = a < b ? `${a}-${b}` : `${b}-${a}`;
     if (seenPairs.has(pair)) continue;
     seenPairs.add(pair);

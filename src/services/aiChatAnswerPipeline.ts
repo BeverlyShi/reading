@@ -24,14 +24,12 @@ export interface AnswerSegmentPlan {
  * @param questions 子问题清单（来自 ledger.questions）
  * @param sufficiency 充分性判定
  * @param userMsg 用户原始问题
- * @param _gaps 未覆盖的内容（来自 sufficiency.gaps，在 answerPhase 中用于尾注披露，此处仅参数传递）
  * @returns 段计划有序数组
  */
 export function planSegments(
   questions: SubQuestion[],
   sufficiency: Sufficiency | null,
   userMsg: string,
-  _gaps: string[] = [],
 ): AnswerSegmentPlan[] {
   // fallback 给 sufficiency 一个默认值
   const suff = sufficiency ?? { level: 'partial' as const, gaps: [] };
@@ -82,7 +80,7 @@ export function planSegments(
 /**
  * 清洗正文中的内部术语
  * 规则按顺序应用：
- * 1. "根据账本证据，?" → "根据已核实的证据，"
+ * 1. "根据账本证据[，、。：:；]?" → "根据已核实的证据$1"（保留原标点）
  * 2. "账本证据" → "已核实证据"
  * 3. "账本" → "证据清单"
  * @param text 待清洗文本
@@ -90,8 +88,8 @@ export function planSegments(
  */
 export function scrubInternalTerms(text: string): string {
   let result = text;
-  // 规则1：「根据账本证据，?」→「根据已核实的证据，」
-  result = result.replace(/根据账本证据[，、]/g, '根据已核实的证据，');
+  // 规则1：「根据账本证据[，、。：:；]?」→「根据已核实的证据$1」（保留原标点）
+  result = result.replace(/根据账本证据([，、。：:；]?)/g, '根据已核实的证据$1');
   // 规则2：「账本证据」→「已核实证据」
   result = result.replace(/账本证据/g, '已核实证据');
   // 规则3：「账本」→「证据清单」

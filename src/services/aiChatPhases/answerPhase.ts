@@ -25,6 +25,19 @@ interface SegmentResult {
   deletedClaims: number;  // 被删除的 claim 句数
 }
 
+/**
+ * 组装作答阶段的 system prompt（含条件判断无证据场景）
+ */
+function buildAnswerSystem(tc: SendTurnContext): string {
+  const hasEvidence = tc.toolState.withCitation && tc.ledger.evidence.length > 0;
+  const citationBlock = hasEvidence
+    ? E_CITATION_PROMPT_SUFFIX
+    : NO_EVIDENCE_PROMPT_SUFFIX;
+  const ledgerBlock = hasEvidence
+    ? `\n\n${renderLedgerForAnswer(tc.ledger, tc.sufficiency ?? { level: 'partial', gaps: [] })}`
+    : '';
+  return buildSystemPrompt(tc.ctx) + citationBlock + ledgerBlock;
+}
 
 /**
  * 提取段内用 [E编号] 标注的陈述句
@@ -59,22 +72,11 @@ async function generateSegment(
   segmentPlan: { key: string; instruction: string },
   tc: SendTurnContext,
 ): Promise<string> {
-  const hasEvidence = tc.toolState.withCitation && tc.ledger.evidence.length > 0;
-
-  // 组装 system prompt（同 answerPhase 原逻辑）
-  const citationBlock = hasEvidence
-    ? E_CITATION_PROMPT_SUFFIX
-    : NO_EVIDENCE_PROMPT_SUFFIX;
-
-  const ledgerBlock = hasEvidence
-    ? `\n\n${renderLedgerForAnswer(tc.ledger, tc.sufficiency ?? { level: 'partial', gaps: [] })}`
-    : '';
-
   // 构造消息：段指令 + 前文
   const genMessages: LlmMessage[] = [
     {
       role: 'system',
-      content: buildSystemPrompt(tc.ctx) + citationBlock + ledgerBlock,
+      content: buildAnswerSystem(tc),
     },
     ...tc.convo,
   ];
@@ -114,8 +116,8 @@ async function generateSegment(
 
   let content = result.content.trim();
 
-  // 剥离〔检索判断〕标记（防御性）
-  const judgmentRegex = /^\s*〔检索判断[:：][^〕]*〕\s*/;
+  // 剥离〔检索判断〕标记（防御性，不限行首）
+  const judgmentRegex = /〔检索判断[:：][^〕]*〕/;
   content = content.replace(judgmentRegex, '');
 
   return content;
@@ -126,7 +128,6 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
     tc.ledger.questions,
     tc.sufficiency,
     tc.userMsg,
-    tc.sufficiency?.gaps ?? [],
   );
 
   let emitted = '';  // 已放行拼接的内容
@@ -184,7 +185,7 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
           [
             {
               role: 'system',
-              content: buildSystemPrompt(tc.ctx) + E_CITATION_PROMPT_SUFFIX + `\n\n${renderLedgerForAnswer(tc.ledger, tc.sufficiency ?? { level: 'partial', gaps: [] })}`,
+              content: buildAnswerSystem(tc),
             },
             ...rewriteMsg,
           ],
@@ -264,7 +265,7 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
               [
                 {
                   role: 'system',
-                  content: buildSystemPrompt(tc.ctx) + E_CITATION_PROMPT_SUFFIX + `\n\n${renderLedgerForAnswer(tc.ledger, tc.sufficiency ?? { level: 'partial', gaps: [] })}`,
+                  content: buildAnswerSystem(tc),
                 },
                 ...rewriteMsg,
               ],
@@ -304,15 +305,8 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
         }
       }
 
-      // ④ 首段（intro，定调段）从严兜底：校验后为空不允许缺——用保守模板替代
+      // ④ 放行（模拟流式 + 拼接）
       let finalSegment = segmentText;
-      if (plan.key === 'intro' && finalSegment.trim().length === 0 && segments.length > 1) {
-        finalSegment = '围绕你的问题，我在书中核实到以下内容：';
-        action = 'fallback';
-        trace.traceExit(`[段 intro] 为空 → 保守模板兜底（定调段不可缺）`);
-      }
-
-      // ⑤ 放行（模拟流式 + 拼接）
       if (finalSegment.trim().length > 0) {
         // 先清洗内部术语
         let displaySegment = scrubInternalTerms(finalSegment);
@@ -376,6 +370,12 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
     } else {
       // 模型输出异常（不是认怂）
       fallbackText = '抱歉，这次没有生成出可靠的回答（模型输出异常）。请重试一次；若反复出现请告诉我。';
+    }
+
+    // 当 gaps 非空时，末尾追加无覆盖披露
+    const gaps = tc.sufficiency?.gaps ?? [];
+    if (gaps.length > 0) {
+      fallbackText += `\n\n（书中未找到相关内容的方面：${gaps.join('、')}）`;
     }
 
     // 兜底文案模拟流式回调

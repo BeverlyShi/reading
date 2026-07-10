@@ -127,17 +127,55 @@ ${refQuotes}
       },
     );
 
-    // 提取 JSON：查找 { ... } 包裹的部分
+    // 提取 JSON：多策略容错
     const content = result.content.trim();
-    const jsonMatch = content.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
+    let jsonStr: string | null = null;
+
+    // 策略1：直接 parse 全文
+    try {
+      JSON.parse(content);
+      jsonStr = content;
+    } catch {
+      // 策略2：括号配平扫描找第一个 { 到配平点
+      const openBraceIdx = content.indexOf('{');
+      if (openBraceIdx !== -1) {
+        let braceCount = 0;
+        let inString = false;
+        let escapeNext = false;
+        for (let i = openBraceIdx; i < content.length; i++) {
+          const ch = content[i];
+          if (escapeNext) {
+            escapeNext = false;
+            continue;
+          }
+          if (ch === '\\') {
+            escapeNext = true;
+            continue;
+          }
+          if (ch === '"' && !escapeNext) {
+            inString = !inString;
+            continue;
+          }
+          if (!inString) {
+            if (ch === '{') braceCount++;
+            if (ch === '}') braceCount--;
+            if (braceCount === 0) {
+              jsonStr = content.substring(openBraceIdx, i + 1);
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (!jsonStr) {
       return {
         verdicts: [],
         callFailed: true,
       };
     }
 
-    const parsed = JSON.parse(jsonMatch[0]);
+    const parsed = JSON.parse(jsonStr);
     const verdicts = Array.isArray(parsed.verdicts) ? parsed.verdicts : [];
 
     return {

@@ -45,7 +45,7 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
   }
 
   // BEV-313 件③：剥离〔检索判断：...〕标记，落 trace
-  const judgmentRegex = /^\s*〔检索判断[:：][^〕]*〕\s*/;
+  const judgmentRegex = /〔检索判断[:：][^〕]*〕/;
   let judgment = '';
   const match = judgmentRegex.exec(content);
   if (match) {
