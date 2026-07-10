@@ -66,6 +66,7 @@ export async function executeToolCalls(
   cb: SendMessageCallbacks,
   state: ToolRunState,
   ledger?: any,  // BEV-324 S6-②：账本（用于 read_section 的 E 锚点精读）
+  round?: number,  // BEV-317 D2-②：研究轮次编号（用于 trace action）
 ): Promise<LlmMessage[]> {
   const toolMsgs: LlmMessage[] = [];
   const capped = toolCalls.slice(0, MAX_CALLS_PER_ROUND);
@@ -92,7 +93,32 @@ export async function executeToolCalls(
       // 编号复用：已在 sources 里的段落沿用旧编号、新段落分配递增编号。
       // consecutiveWeakRounds 不变（精读无相关度分，既不累加也不清零）。
       // BEV-324 S6-②：支持 E 锚点精读（需要 ledger）
-      resultText = await executeReadSection(tc.function?.arguments ?? '{}', ctx, state, ledger);
+      const readSectionArgs = tc.function?.arguments ?? '{}';
+      resultText = await executeReadSection(readSectionArgs, ctx, state, ledger);
+      // BEV-317 D2-②：read_section 工具行动落盘
+      if (round !== undefined) {
+        let argsSummary = '';
+        try {
+          const parsed = JSON.parse(readSectionArgs);
+          const parts = [];
+          if (typeof parsed.evidence === 'number') {
+            parts.push(`evidence=${parsed.evidence}`);
+          }
+          if (typeof parsed.paragraph === 'number') {
+            parts.push(`paragraph=${parsed.paragraph}`);
+          }
+          if (typeof parsed.before === 'number') {
+            parts.push(`before=${parsed.before}`);
+          }
+          if (typeof parsed.after === 'number') {
+            parts.push(`after=${parsed.after}`);
+          }
+          argsSummary = parts.length > 0 ? parts.join(' ') : '无参数';
+        } catch {
+          argsSummary = '参数解析失败';
+        }
+        trace.traceAction('read_section', round, argsSummary, resultText);
+      }
     } else {
       // search_books：解析 query + 可选 book_ids；检索模式（单书锚点 / 指定书 / 跨书）由
       // routeSearch【一次定死】——回灌格式与候选溯源都跟随该模式，避免「结果恰好只命中单书 → 格式突变」。
@@ -127,7 +153,7 @@ export async function executeToolCalls(
       state.withCitation = true;
       state.didSearch = true; // BEV-313 D2：本轮有检索尝试
       if (searchableIds.length === 0) {
-        trace.traceRetrieval(query, [], route.crossBook);
+        trace.traceRetrieval(query, [], route.crossBook, round);
         resultText = formatNoIndexResult(unindexedBookStates, route.crossBook);
         // BEV-313 D2：无索引也算弱命中，计数 +1
         state.consecutiveWeakRounds++;
@@ -135,7 +161,7 @@ export async function executeToolCalls(
         const hits = route.crossBook
           ? capCrossHits(await searchAcrossBooks(searchableIds, query, CROSS_K_PER_BOOK))
           : await searchSimilarChunks(route.targetBookIds[0], query, kPerQuery);
-        trace.traceRetrieval(query, hits, route.crossBook);
+        trace.traceRetrieval(query, hits, route.crossBook, round);
         const fresh = hits.filter(h => !state.seenChunkIds.has(h.chunk.id));
         fresh.forEach(h => state.seenChunkIds.add(h.chunk.id));
 

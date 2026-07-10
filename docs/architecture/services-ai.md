@@ -1,6 +1,6 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-09 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）等历次改动
+> 最后核实：2026-07-10 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）等历次改动
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -121,9 +121,63 @@
 
 ### NDJSON 事件结构
 
-**新增三类事件**（`aiChatTraceSink.ts` TraceRecord）：
+**全事件类型**（`aiChatTraceSink.ts` TraceRecord）：
 
-#### 1. verify（校验事件）
+#### 0. context（探测轮上下文体积）——BEV-317 D1
+```json
+{
+  "kind": "context",
+  "turnType": "first" | "followup",
+  "ctxMsgCount": 15,
+  "ctxSystemChars": 2500,
+  "ctxHistoryChars": 8000,
+  "ctxUserChars": 150,
+  "ctxTotalChars": 10650
+}
+```
+probePhase 探测轮发起 LLM 调用时落，记录上下文体积便于评估「是否需压缩历史」。系统字数 = system message 长度；历史字数 = messages[1:-1] 累加；用户字数 = 当前 user 消息；总字数 = 三者和。
+
+#### 1. retrieval（语义检索）
+```json
+{
+  "kind": "retrieval",
+  "retrievalRound": 1,
+  "query": "作者如何定义创新",
+  "crossBook": false,
+  "hits": [
+    { "chunkId": "chunk-001", "score": 0.78, "bookId": "book-1", "preview": "…" }
+  ]
+}
+```
+**BEV-317 D2-②**：新增 `retrievalRound` 字段记录研究环轮次，便于链路回放。search_books 工具执行后落（传递 tc.researchRounds）。
+
+#### 2. plan（拆解清单落盘）——BEV-317 D2-②
+```json
+{
+  "kind": "plan",
+  "planRound": 1,
+  "planQuestions": [
+    { "id": "Q1", "text": "作者如何定义创新", "status": "open" },
+    { "id": "Q2", "text": "创新的分类有哪些", "status": "supported" }
+  ]
+}
+```
+researchPhase 每轮登记后落，记录 update_research_state 工具提交后 tc.ledger.questions 的完整清单，还原问题拆解与当前状态。
+
+#### 3. action（工具行动落盘）——BEV-317 D2-②
+```json
+{
+  "kind": "action",
+  "actionTool": "read_section",
+  "actionRound": 1,
+  "actionArgs": "paragraph=5 before=2 after=3",
+  "actionResultChars": 1850,
+  "actionResultPreview": "【连续原文 · 《书名》…"
+}
+```
+read_section 工具执行完落，记录工具名称、调用参数、返回长度与预览。便于诊断「精读效果如何、返回了多少文本」。actionArgs 格式如 `evidence=E19 before=1 after=2` 或 `paragraph=45`，actionResultPreview 取结果前 120 字。
+
+#### 4. verify（校验事件）
 ```json
 {
   "kind": "verify",

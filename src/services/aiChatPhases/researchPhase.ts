@@ -139,7 +139,8 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
     const tRound = performance.now();
     const toolCalls = tc.round.toolCalls!;
     // BEV-324 S6-②：传递 ledger 供 read_section E 锚点精读
-    const toolMsgs = await executeToolCalls(toolCalls, tc.ctx, tc.userMsg, tc.cb, tc.toolState, tc.ledger);
+    // BEV-317 D2-②：传递 researchRounds 供 trace action
+    const toolMsgs = await executeToolCalls(toolCalls, tc.ctx, tc.userMsg, tc.cb, tc.toolState, tc.ledger, tc.researchRounds);
 
     // 记录该轮 assistant 消息的 convo 位置（用于后续上下文裁剪）
     const assistantMsgIndex = tc.convo.length;
@@ -267,7 +268,7 @@ async function registerRound(
       return null;
     }
     const result = applyRegisterSubmission(tc.ledger, submission, tc.toolState.sources);
-    trace.traceRegister(tc.researchRounds, result.accepted.length, result.duplicates.length, result.rejected.length, result.demoted);
+    trace.traceRegister(tc.researchRounds, result.accepted.length, result.duplicates.length, result.rejected.length, result.demoted, tc.ledger.questions);
     return result;
   } catch (err) {
     // 登记失败不阻断主研究环（容错哲学：降级继续）

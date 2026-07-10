@@ -274,13 +274,14 @@ export function traceExitBounce(turnType: 'first' | 'followup', openQIds: string
   void sinkExitBounce(turnType, openQIds);
 }
 
-/** BEV-322 S5-④：登记调用结果统计（accepted/duplicates/rejected/demoted）。 */
+/** BEV-322 S5-④：登记调用结果统计（accepted/duplicates/rejected/demoted）。BEV-317 D2-②：支持 questions 参数 */
 export function traceRegister(
   round: number,
   accepted: number,
   duplicates: number,
   rejected: number,
   demoted: string[],
+  questions?: Array<{ id: string; text: string; status: string; missing?: string }>,
 ): void {
   if (!enabled()) return;
   const parts = [
@@ -290,6 +291,9 @@ export function traceRegister(
     demoted.length > 0 ? `↓ 降级 ${demoted.length} 个 Q (${demoted.join(',')})` : null,
   ].filter(Boolean);
   console.log(`[登记第 ${round} 圈] ${parts.join(' · ')}`);
+  if (questions && questions.length > 0) {
+    void tracePlan(round, questions);
+  }
 }
 
 /** BEV-322 S5-④：研究环出口记录（终止原因/轮数/token/证据数/充分性）。 */
