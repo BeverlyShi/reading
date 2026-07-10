@@ -353,9 +353,24 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
     });
   }
 
-  // ─── 全篇为空兜底：所有段生成失败/被剥空（如 DSML 乱码被 llm 层拦截剥除）→ 报错不交白卷 ───
+  // ─── 全篇为空兜底：所有段生成失败/被剥空（如 DSML 乱码被 llm 层拦截剥除）→ 产出确定性兜底文案 ───
   if (!emitted.trim()) {
-    throw new Error('模型本次输出异常（已拦截乱码或内容为空），请重试。');
+    let fallbackText: string;
+    if (tc.sufficiency?.level === 'none') {
+      // 认怂出口：无证据或连续弱命中
+      fallbackText = '没有在书中找到与这个问题直接相关的内容。你可以换个问法（比如换用书里的原词），或者切换到其他书籍/主题再试。';
+    } else {
+      // 模型输出异常（不是认怂）
+      fallbackText = '抱歉，这次没有生成出可靠的回答（模型输出异常）。请重试一次；若反复出现请告诉我。';
+    }
+
+    // 兜底文案模拟流式回调
+    for (const token of fallbackText) {
+      tc.cb.onToken(token);
+    }
+
+    emitted = fallbackText;
+    trace.traceExit(`[全篇为空] → 产出兜底文案（原因：${tc.sufficiency?.level === 'none' ? '无证据' : '模型异常'}）`);
   }
 
   // ─── 尾部处理：删除比例超阈值 ───────────────────────────────────────────────

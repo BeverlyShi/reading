@@ -860,16 +860,16 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
     expect(onDone).toHaveBeenCalledWith('第一周微习惯，第二周睡眠挑战。');
   });
 
-  it('作答段生成泄漏 DSML（可抢救形态）→ 乱码被剥、空答案报错不上屏', async () => {
+  it('作答段生成泄漏 DSML（可抢救形态）→ 乱码被剥、产出兜底文案', async () => {
     // BEV-325：作答改 chatComplete 非流式，DSML 由 llm 层 guardResult 剥除；
-    // 剥空后全篇为空 → answerPhase 抛错 → onError，乱码绝不上屏
+    // 剥空后全篇为空 → BEV-317 产出兜底文案 → onDone，乱码绝不上屏
     const leaked = '<｜DSML｜tool_calls><｜DSML｜invoke name="search_books">'
       + '<｜DSML｜parameter name="query">week 2 sleep</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>';
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('week 1'))                    // 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())                            // 登记（中途 Q open）
       .mockResolvedValueOnce(makeResearchNoteResponse('第一周要点'))           // 研究轮（收尾）
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记（sufficiency='none'）
       .mockResolvedValueOnce(makeResearchNoteResponse(leaked));                 // 作答段生成泄漏 DSML
     mockSearchSimilarChunks.mockResolvedValue([]);
 
@@ -880,18 +880,20 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
       onToolCall: vi.fn(), onToken: (t) => tokens.push(t), onDone, onError,
     });
 
-    expect(onError).toHaveBeenCalled();                  // 剥空 → 报错，不交白卷
-    expect(onDone).not.toHaveBeenCalled();
-    expect(tokens.join('')).not.toContain('DSML');       // 乱码绝不上屏
+    const output = tokens.join('');
+    expect(output).not.toContain('DSML');       // 乱码绝不上屏
+    expect(onError).not.toHaveBeenCalled();     // 不再报错（BEV-317 改为兜底）
+    expect(onDone).toHaveBeenCalled();          // onDone 正常走，兜底文案落库
+    expect(output).toContain('没有在书中找到'); // 应该是认怂出口的兜底文案
   });
 
-  it('作答段泄漏且无法解析 → 明确报错而非展示乱码', async () => {
+  it('作答段泄漏且无法解析 → 产出兜底文案而非报错', async () => {
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('week 1'))                    // 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())                            // 登记调用（中途 Q 仍 open）
       .mockResolvedValueOnce(makeResearchNoteResponse('第一周要点'))           // 研究轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 闭合
-      .mockResolvedValueOnce(makeResearchNoteResponse('</｜DSML｜tool_calls>')); // 作答段无效乱码
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 闭合（no_coverage → sufficiency='none'）
+      .mockResolvedValueOnce(makeResearchNoteResponse('</｜DSML｜tool_calls>')); // 作答段无效乱码（被剥除 → emitted 为空 → 兜底）
     mockSearchSimilarChunks.mockResolvedValue([]);
 
     const tokens: string[] = [];
@@ -901,9 +903,11 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
       onToolCall: vi.fn(), onToken: (t) => tokens.push(t), onDone, onError,
     });
 
-    expect(tokens.join('')).not.toContain('DSML');
-    expect(onError).toHaveBeenCalled();
-    expect(onDone).not.toHaveBeenCalled();
+    const output = tokens.join('');
+    expect(output).not.toContain('DSML');       // 乱码绝不上屏
+    expect(onError).not.toHaveBeenCalled();     // 不再报错（BEV-317 改为兜底）
+    expect(onDone).toHaveBeenCalled();          // onDone 正常走，兜底文案落库
+    expect(output).toContain('没有在书中找到'); // 应该是认怂出口的兜底文案
   });
 });
 
