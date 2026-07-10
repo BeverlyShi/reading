@@ -132,6 +132,24 @@ describe('planSegments', () => {
     expect(segments).toHaveLength(1);
     expect(segments[0].key).toBe('single');
   });
+
+  it('多 Q 场景接收 gaps 参数（用于后续尾注处理）', () => {
+    const questions: SubQuestion[] = [
+      { id: 'Q1', text: '问题1', status: 'supported' },
+      { id: 'Q2', text: '问题2', status: 'supported' },
+    ];
+    const sufficiency: Sufficiency = { level: 'partial', gaps: ['第三方观点', '具体案例'] };
+    const userMsg = '用户问题';
+
+    // planSegments 本身不处理 gaps，只接收；真正的 gaps 尾注处理在 answerPhase.ts
+    // 这里验证 planSegments 能正确接收 gaps 参数（签名兼容）
+    const segments = planSegments(questions, sufficiency, userMsg, sufficiency.gaps);
+
+    // 应该正常返回多 Q 段（gaps 不影响 planSegments 的返回结构）
+    expect(segments).toHaveLength(2);
+    expect(segments[0].key).toBe('Q1');
+    expect(segments[1].key).toBe('Q2');
+  });
 });
 
 describe('scrubInternalTerms', () => {

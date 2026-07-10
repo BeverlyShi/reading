@@ -985,7 +985,8 @@ describe('sendMessage · ReAct 研究环换模与停止', () => {
     });
 
     expect(onError).not.toHaveBeenCalled();                     // 撞顶不再报错（旧行为是 throw）
-    expect(onDone).toHaveBeenCalledWith('基于已有材料的作答');   // 拿已有材料强制作答
+    // 撞顶后 Q1 仍为 open（无覆盖），故在答案末尾追加 gaps 尾注
+    expect(onDone).toHaveBeenCalledWith('基于已有材料的作答\n\n（说明：以下方面书中未找到相关内容——子问题）');
     expect(mockFetch).toHaveBeenCalledTimes(12);                // 探测(1) + (登记+研究)×5(10) + 作答段生成(1)，intro 段已退役
     expect(JSON.parse(mockFetch.mock.calls[11][1].body).stream).toBeFalsy(); // 作答段生成为非流式（BEV-325 chatComplete）
   });

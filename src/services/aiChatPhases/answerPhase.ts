@@ -126,6 +126,7 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
     tc.ledger.questions,
     tc.sufficiency,
     tc.userMsg,
+    tc.sufficiency?.gaps ?? [],
   );
 
   let emitted = '';  // 已放行拼接的内容
@@ -351,6 +352,19 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
       action,
       deletedClaims: segmentDeletedClaims,
     });
+  }
+
+  // ─── gaps 无覆盖披露尾注：多 Q 场景且有无覆盖内容时，追加确定性尾注 ───
+  const hasQSegments = segments.some(seg => seg.key.startsWith('Q'));
+  const gaps = tc.sufficiency?.gaps ?? [];
+  if (hasQSegments && gaps.length > 0 && emitted.trim()) {
+    // 多 Q 场景下，在末尾追加无覆盖披露
+    const gapNote = `\n\n（说明：以下方面书中未找到相关内容——${gaps.join('、')}）`;
+    for (const token of gapNote) {
+      tc.cb.onToken(token);
+    }
+    emitted += gapNote;
+    trace.traceExit(`[gaps 尾注] 多 Q 场景下追加无覆盖披露：${gaps.join('、')}`);
   }
 
   // ─── 全篇为空兜底：所有段生成失败/被剥空（如 DSML 乱码被 llm 层拦截剥除）→ 产出确定性兜底文案 ───
