@@ -70,6 +70,15 @@ function deleteClaimsFromSegment(segment: string, claimsToDelete: Set<string>): 
 }
 
 /**
+ * 剥离〔检索判断〕标记（不限位置，只替换首个出现）
+ * 正则不带 g 标志，保持只替换首个标记的行为
+ */
+function stripJudgmentMarker(content: string): string {
+  const judgmentRegex = /〔检索判断[:：][^〕]*〕/;
+  return content.replace(judgmentRegex, '');
+}
+
+/**
  * 生成单个段的内容（一次 chatComplete 调用）
  */
 async function generateSegment(
@@ -121,9 +130,8 @@ async function generateSegment(
 
   let content = result.content.trim();
 
-  // 剥离〔检索判断〕标记（防御性，不限行首）
-  const judgmentRegex = /〔检索判断[:：][^〕]*〕/;
-  content = content.replace(judgmentRegex, '');
+  // 剥离〔检索判断〕标记
+  content = stripJudgmentMarker(content);
 
   return content;
 }
@@ -172,7 +180,8 @@ async function rewriteSegment(
 
   tc.usedTokens += rewriteResult.usage?.totalTokens ?? 0;
 
-  let content = rewriteResult.content.trim().replace(/^\s*〔检索判断[:：][^〕]*〕\s*/, '');
+  let content = rewriteResult.content.trim();
+  content = stripJudgmentMarker(content);
   return content;
 }
 
