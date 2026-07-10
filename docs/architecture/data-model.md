@@ -1,6 +1,6 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-07-09 · 依据：证据账本 session 级持久化迁移（v47）+ 树折叠态迁移（v46）
+> 最后核实：2026-07-10 · 依据：空岛回收（deleteCluster 级联清空岛 + deleteEmptyIslands 加载自愈）；前序：证据账本 session 级持久化迁移（v47）+ 树折叠态迁移（v46）
 
 ## 迁移
 
@@ -48,3 +48,4 @@
 - 双锚多态（book_id XOR project_id，CHECK 约束）。
 - 删除哲学：「内容随来源走，思考永远留下」——删书软删书锚画布行，项目锚研究产出不动。
 - **无外键表维护**（BEV-244/v32）：`canvas_node_sources` 遵循画布层惯例不加 FK，由应用层级联清理孤儿行。`cluster_merged_sources`（v43）同样无 FK，删簇时前端 `canvasService` + 后端 Rust 命令均需显式清理（v44 一次性修复存量孤儿）。
+- **空岛回收**（2026-07-07）：`canvas_islands` 无 FK 到簇，删簇不会自动清岛。`deleteCluster` 删簇后按 `island_id` 回查，该岛再无存活成员（`COUNT(island_id=? AND is_deleted=0)=0`）即连岛硬删——否则删掉岛里最后一张卡会剩「0 簇」空壳岛（重新提炼覆盖 / 手动删卡 / same_as 并入删候选皆走 deleteCluster）。存量老图 / 早期竞态遗留的空壳由 `deleteEmptyIslands(scope)` 在 `loadScope` 加载时自愈（落位判定中让路）。**注意口径**：岛↔簇从属只由 `cluster.island_id` 定义、与簇锚点无关（项目镜头下簇恒 book 锚、`project_id` 为 NULL），故 `deleteEmptyIslands` 子查询按 `island_id` 找成员、**不得**再按镜头列过滤簇。
