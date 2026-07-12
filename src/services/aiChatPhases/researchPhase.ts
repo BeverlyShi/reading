@@ -112,13 +112,28 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
       break;
     }
 
-    // 弱终止判定（连续弱命中）
+    // 弱终止判定（连续弱命中）——BEV-329：book 弱 2 圈先给升级窗口（升级提示已随工具结果注入），
+    // 只有 web 也试过且同样枯竭（连续弱 / 链路不可用）才认怂退出；模型不响应升级时由 5 圈硬终止兜底。
     if (tc.toolState.consecutiveWeakRounds >= 2) {
-      tc.weakExit = true;
-      tc.sufficiency = deriveSufficiency(tc.ledger, { hardExit: false, weakNoContent: true });
-      trace.traceExit(`连续 2 轮弱命中 → 认怂出口`);
-      trace.traceLedgerExit('连续弱命中', tc.researchRounds, tc.usedTokens, tc.ledger.evidence.length, tc.sufficiency.level);
-      break;
+      const webTried = (tc.toolState.webSearchCalls ?? 0) > 0 || tc.toolState.webUnavailable === true;
+      const webExhausted =
+        (tc.toolState.consecutiveWeakWebRounds ?? 0) >= 2 || tc.toolState.webUnavailable === true;
+      if (webTried && webExhausted) {
+        tc.weakExit = true;
+        tc.sufficiency = deriveSufficiency(tc.ledger, { hardExit: false, weakNoContent: true });
+        const reason = tc.toolState.webUnavailable
+          ? '连续 2 轮弱命中且联网不可用 → 认怂出口'
+          : '书内与联网均连续弱命中 → 认怂出口（内外均无覆盖）';
+        trace.traceExit(reason);
+        trace.traceEscalation({
+          trigger: tc.toolState.webUnavailable ? 'web_unavailable' : 'web_weak_exhausted',
+          qIds: [...(tc.toolState.webAttemptedQIds ?? [])],
+          round: tc.researchRounds,
+        });
+        trace.traceLedgerExit('内外均无覆盖', tc.researchRounds, tc.usedTokens, tc.ledger.evidence.length, tc.sufficiency.level);
+        break;
+      }
+      // 未试 web（升级窗口）或 web 尚有强命中：不认怂，继续研究
     }
 
     // 软终止判定（全部 Q supported 或 no_coverage）
