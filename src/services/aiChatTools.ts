@@ -157,7 +157,6 @@ export async function executeToolCalls(
         const hits = route.crossBook
           ? capCrossHits(await searchAcrossBooks(searchableIds, query, CROSS_K_PER_BOOK, { rerank: true }))
           : await searchSimilarChunks(route.targetBookIds[0], query, kPerQuery, { rerank: true });
-        trace.traceRetrieval(query, hits, route.crossBook, round);
         const fresh = hits.filter(h => !state.seenChunkIds.has(h.chunk.id));
         fresh.forEach(h => state.seenChunkIds.add(h.chunk.id));
 
