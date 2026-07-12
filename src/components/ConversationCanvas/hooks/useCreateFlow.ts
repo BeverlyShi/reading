@@ -126,15 +126,9 @@ export function useCreateFlow(opts: CreateFlowOpts) {
         createdAt: Date.now(),
       };
 
-      // 落库
-      await svc.insertIsland(island);
-      await svc.insertCluster(cluster, [node], []);
-
-      // 同步内存
+      // 落库 + 同步内存（单一路径：store action 穿过 service）
       useCanvasStore.getState().addIsland(island);
-      const state = useCanvasStore.getState();
-      state.clusters.push(cluster);
-      state.nodes.push(node);
+      await useCanvasStore.getState().addCluster(cluster, [node], []);
 
       // 进编辑态（待命名簇）
       setPendingRenameIslandId(islandId);
@@ -150,14 +144,25 @@ export function useCreateFlow(opts: CreateFlowOpts) {
     async (islandId: string, title: string) => {
       if (!scope) return;
 
+      // V4：快照岛内簇集合（用于 undo 时的级联保护检查）
+      const clustersAtCreateTime = useCanvasStore.getState().clusters.filter(c => c.islandId === islandId);
+
       const entry = createUndoEntry(
         `新建簇「${title}」`,
         async () => {
-          // undo：删除岛
-          await svc.deleteIsland(islandId);
-          useCanvasStore.getState().deleteIsland(islandId);
-          // 重载画布以对齐内存
-          await useCanvasStore.getState().loadScope(scope);
+          // undo：检查岛内簇集合是否变化 → 若用户已加内容，安全降级
+          const state = useCanvasStore.getState();
+          const currentClusters = state.clusters.filter(c => c.islandId === islandId);
+          if (currentClusters.length === clustersAtCreateTime.length) {
+            // 簇数不变，可以安全删岛
+            await svc.deleteIsland(islandId);
+            state.deleteIsland(islandId);
+            // 重载画布以对齐内存
+            await state.loadScope(scope);
+          } else {
+            // 簇内已有新内容，跳过撤销
+            toast('簇内已有新内容，已跳过撤销');
+          }
         },
         async () => {
           // redo：重建岛+改名
@@ -167,7 +172,7 @@ export function useCreateFlow(opts: CreateFlowOpts) {
             await svc.insertIsland(island);
             await svc.renameIslandByUser(islandId, title);
           }
-          await useCanvasStore.getState().loadScope(scope);
+          await state.loadScope(scope);
         },
       );
 
@@ -181,15 +186,26 @@ export function useCreateFlow(opts: CreateFlowOpts) {
     async (islandId: string, clusterId: string, title: string) => {
       if (!scope) return;
 
+      // V4：快照簇内节点（用于 undo 时的级联保护检查）
+      const nodesAtCreateTime = useCanvasStore.getState().nodes.filter(n => n.clusterId === clusterId);
+
       const entry = createUndoEntry(
         `新建节点「${title}」`,
         async () => {
-          // undo：删簇（级联删岛）
-          await svc.deleteCluster(clusterId);
-          // 手动清岛（deleteCluster 后岛可能仍空）
-          const island = useCanvasStore.getState().islands.find(i => i.id === islandId);
-          if (island && !island.title) await svc.deleteIsland(islandId);
-          await useCanvasStore.getState().loadScope(scope);
+          // undo：检查簇内节点集合是否变化 → 若用户已加内容，安全降级
+          const state = useCanvasStore.getState();
+          const currentNodes = state.nodes.filter(n => n.clusterId === clusterId);
+          if (currentNodes.length === nodesAtCreateTime.length) {
+            // 节点数不变，可以安全删簇
+            await svc.deleteCluster(clusterId);
+            // 手动清岛（deleteCluster 后岛可能仍空）
+            const island = state.islands.find(i => i.id === islandId);
+            if (island && !island.title) await svc.deleteIsland(islandId);
+            await state.loadScope(scope);
+          } else {
+            // 簇内已有新内容，跳过撤销
+            toast('簇内已有新内容，已跳过撤销');
+          }
         },
         async () => {
           // redo：重建岛+簇+节点+改名
@@ -205,7 +221,7 @@ export function useCreateFlow(opts: CreateFlowOpts) {
               await svc.renameIslandByUser(islandId, title);
             }
           }
-          await useCanvasStore.getState().loadScope(scope);
+          await state.loadScope(scope);
         },
       );
 
@@ -252,11 +268,8 @@ export function useCreateFlow(opts: CreateFlowOpts) {
           createdAt: Date.now(),
         };
 
-        // 落库（无节点）
-        await svc.insertCluster(cluster, [], []);
-
-        // 同步内存
-        state.clusters.push(cluster);
+        // 落库 + 同步内存（单一路径：store action 穿过 service）
+        await state.addCluster(cluster, [], []);
 
         // 进编辑态
         setPendingRenameIslandId(islandId);

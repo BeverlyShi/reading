@@ -241,14 +241,14 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
             <button
               type="button"
               onClick={handleCreateFromMenu}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-[var(--canvas-body)] hover:bg-[var(--canvas-accent-tint)]"
             >
               <Plus className="h-4 w-4 text-[var(--canvas-accent)]" /> 新建节点
             </button>
             <button
               type="button"
               onClick={handleCreateCluster}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-[var(--canvas-body)] hover:bg-[var(--canvas-accent-tint)]"
             >
               <Plus className="h-4 w-4 text-[var(--canvas-accent)]" /> 新建簇
             </button>

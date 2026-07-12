@@ -206,7 +206,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     createNodeAt, handleAddNode,
     handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle,
   } = useCardEditing({
-    anchor, wrapperRef, paneMenu, setPaneMenu,
+    anchor, wrapperRef,
     setSelectedNodeId, setSelectedClusterId, setSelectedCard, setAutoFocusNodeId, setExpandedIds,
   });
 

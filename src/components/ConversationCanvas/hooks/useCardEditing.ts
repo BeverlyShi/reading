@@ -19,8 +19,6 @@ import { createUndoEntry } from '@/services/canvasUndo';
 export function useCardEditing(opts: {
   anchor: { bookId: string | null; projectId: string | null };
   wrapperRef: RefObject<HTMLDivElement | null>;
-  paneMenu: { x: number; y: number } | null;
-  setPaneMenu: Dispatch<SetStateAction<{ x: number; y: number } | null>>;
   setSelectedNodeId: Dispatch<SetStateAction<string | null>>;
   setSelectedClusterId: Dispatch<SetStateAction<string | null>>;
   setSelectedCard: Dispatch<SetStateAction<CanvasCardSelection | null>>;
@@ -28,7 +26,7 @@ export function useCardEditing(opts: {
   setExpandedIds: Dispatch<SetStateAction<Set<string>>>;
 }) {
   const {
-    anchor, wrapperRef, paneMenu, setPaneMenu,
+    anchor, wrapperRef,
     setSelectedNodeId, setSelectedClusterId, setSelectedCard, setAutoFocusNodeId, setExpandedIds,
   } = opts;
   const { screenToFlowPosition } = useReactFlow();
@@ -152,13 +150,6 @@ export function useCardEditing(opts: {
     createNodeAt(pos);
   }, [screenToFlowPosition, createNodeAt, wrapperRef]);
 
-  // 右键菜单「新建节点」：屏幕坐标 → 画布坐标 → 建点
-  const handleCreateFromMenu = useCallback(() => {
-    if (!paneMenu) return;
-    createNodeAt(screenToFlowPosition({ x: paneMenu.x, y: paneMenu.y }));
-    setPaneMenu(null);
-  }, [paneMenu, screenToFlowPosition, createNodeAt, setPaneMenu]);
-
   // 卡内编辑落库：写回整节点 label + detail（node_source 置 user）
   const handleSaveNodeInline = useCallback((id: string, label: string, detail: NodeDetail) => {
     updateNodeContent(id, label, detail).catch(err => {
@@ -214,7 +205,7 @@ export function useCardEditing(opts: {
 
   return {
     handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection,
-    createNodeAt, handleAddNode, handleCreateFromMenu,
+    createNodeAt, handleAddNode,
     handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle,
   };
 }

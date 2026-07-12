@@ -48,36 +48,55 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
   const [editing, setEditing] = useState(data.autoRename ?? false);
   const [val, setVal] = useState(data.title ?? '');
   const inputRef = useRef<HTMLInputElement>(null);
+  const autoRenameConsumedRef = useRef(false);
+  const committingRef = useRef(false);
 
   useEffect(() => { if (editing) inputRef.current?.select(); }, [editing]);
   useEffect(() => { if (!editing) setVal(data.title ?? ''); }, [data.title, editing]);
   // BEV-337：autoRename 标记触发进编辑态（新建簇立即命名）
-  useEffect(() => { if (data.autoRename && !editing) setEditing(true); }, [data.autoRename, editing]);
+  // 仅在首次接收信号时激活，进入后立即标记已消费防止重复；信号清除时重置 ref
+  useEffect(() => {
+    if (data.autoRename && !autoRenameConsumedRef.current && !editing) {
+      autoRenameConsumedRef.current = true;
+      setEditing(true);
+    } else if (!data.autoRename) {
+      // 信号被清除（上游 pendingRenameIslandId 清了）→ 重置 ref 以备下次使用
+      autoRenameConsumedRef.current = false;
+    }
+  }, [data.autoRename, editing]);
 
   const commit = async () => {
-    setEditing(false);
-    const t = val.trim();
-    // BEV-337：未命名空岛 → 静默删除；已命名 → 保存
-    if (t) {
-      if (t !== data.title) {
-        data.onSaveTitle?.(data.islandId, t);
-        // Z1：新建簇/节点命名完成后推撤销栈（根据 clusterCount 区分）
-        if (data.autoRename) {
-          if (data.clusterCount > 0 && data.onPushUndoAfterRenameNode) {
-            // 新建节点：岛+单簇，undo = 删簇级联删岛
-            await data.onPushUndoAfterRenameNode(data.islandId, t);
-          } else if (data.clusterCount === 0 && data.onPushUndoAfterRename) {
-            // 新建簇：空岛，undo = 删岛
-            await data.onPushUndoAfterRename(data.islandId, t);
+    // V3：防止 Enter 与 blur 双触发 → 进行中直接 return
+    if (committingRef.current) return;
+    committingRef.current = true;
+
+    try {
+      setEditing(false);
+      const t = val.trim();
+      // BEV-337：未命名空岛 → 静默删除；已命名 → 保存
+      if (t) {
+        if (t !== data.title) {
+          data.onSaveTitle?.(data.islandId, t);
+          // Z1：新建簇/节点命名完成后推撤销栈（根据 clusterCount 区分）
+          if (data.autoRename) {
+            if (data.clusterCount > 0 && data.onPushUndoAfterRenameNode) {
+              // 新建节点：岛+单簇，undo = 删簇级联删岛
+              await data.onPushUndoAfterRenameNode(data.islandId, t);
+            } else if (data.clusterCount === 0 && data.onPushUndoAfterRename) {
+              // 新建簇：空岛，undo = 删岛
+              await data.onPushUndoAfterRename(data.islandId, t);
+            }
           }
         }
+      } else if (!data.title) {
+        // 从未有过名字（新建）→ 删除
+        data.onDeleteIsland?.(data.islandId);
+      } else {
+        // 有过名字，现在清空 → 保留并重置（不允许清空已命名岛）
+        setVal(data.title);
       }
-    } else if (!data.title) {
-      // 从未有过名字（新建）→ 删除
-      data.onDeleteIsland?.(data.islandId);
-    } else {
-      // 有过名字，现在清空 → 保留并重置（不允许清空已命名岛）
-      setVal(data.title);
+    } finally {
+      committingRef.current = false;
     }
   };
 
