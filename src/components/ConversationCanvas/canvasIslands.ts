@@ -217,7 +217,7 @@ function layoutInterior(
 
 // ── ③ 岛间装箱（shelf packing + 固定障碍）─────────────────────────────────────
 
-interface PackItem { id: string; w: number; h: number; fixed: boolean; x?: number; y?: number }
+export interface PackItem { id: string; w: number; h: number; fixed: boolean; x?: number; y?: number }
 
 /** 两矩形（含 ISLAND_GAP 间隙）是否相交。相隔 ≥ GAP 即不相交。 */
 function overlapsWithGap(a: PlacedBox, b: PlacedBox): boolean {
@@ -233,7 +233,7 @@ function overlapsWithGap(a: PlacedBox, b: PlacedBox): boolean {
  * 装箱：固定岛先按各自坐标占位（障碍），其余岛按输入顺序 shelf 铺开、绕开所有已放矩形。
  * 确定性 + 与输入顺序一致 → 重跑稳定。岛数很少（2–7），朴素实现足够。
  */
-function packIslands(items: PackItem[]): Map<string, { x: number; y: number }> {
+export function packIslands(items: PackItem[]): Map<string, { x: number; y: number }> {
   const result = new Map<string, { x: number; y: number }>();
   const placed: PlacedBox[] = [];
 

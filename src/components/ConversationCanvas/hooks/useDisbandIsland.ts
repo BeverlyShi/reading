@@ -10,6 +10,9 @@ import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { createUndoEntry } from '@/services/canvasUndo';
 import { disbandIsland, undoDisbandIsland } from '@/services/canvasDeleteService';
+import { packIslands, type PackItem } from '../canvasIslands';
+import { updateIslandPosition } from '@/services/canvasService';
+import { isTauri } from '@/services/env';
 
 export function useDisbandIsland() {
   const clusters = useCanvasStore(s => s.clusters);
@@ -35,6 +38,30 @@ export function useDisbandIsland() {
           origIsland,
           clusters,
         );
+
+        // R3: packIslands 落位 — 为新岛计算合理的位置，避免都堆在 (0,0)
+        if (isTauri() && newIslands.length > 0) {
+          try {
+            // 构建 PackItem 数组（尺寸用合理估计，后续布局会精确计算）
+            const items: PackItem[] = newIslands.map(island => ({
+              id: island.id,
+              w: 200, // 估计宽度
+              h: 150, // 估计高度
+              fixed: false,
+            }));
+
+            // 调 packIslands 计算新坐标
+            const positions = packIslands(items);
+
+            // 写回每个新岛的位置
+            for (const [islandId, pos] of positions) {
+              await updateIslandPosition(islandId, pos.x, pos.y, false);
+            }
+          } catch (err) {
+            console.warn('[canvas] packIslands 计算失败:', err);
+            // 非致命错误，继续重新加载
+          }
+        }
 
         // 重新加载画布
         await useCanvasStore.getState().loadScope(scope);
