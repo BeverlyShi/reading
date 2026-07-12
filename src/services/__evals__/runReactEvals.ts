@@ -13,11 +13,13 @@
  */
 
 import { sendMessage, type BookContext } from '../aiChatService';
-import { getAllBooks } from '../bookService';
+import { getAllBooks, getAllTopics } from '../bookService';
+import { isBookSearchable } from '../bookAnalysisService';
 import {
   REACT_EVAL_SET, CATEGORY_NAMES, CATEGORY_REDLINE,
   type EvalCategory, type EvalQuestion,
 } from './reactEvalSet';
+import { writeEvalReport } from './evalFileSink';
 
 export interface RunOpts {
   /** 只跑某一类（A/B/C/D/E） */
@@ -151,10 +153,150 @@ export async function runReactEvals(opts: RunOpts = {}): Promise<EvalReport[]> {
   return reports;
 }
 
+/** 解析书籍上下文：优先 bookId，其次自动挑第一本可检索的书（自动运行用）。 */
+async function resolveCtxAuto(bookId?: string): Promise<BookContext | null> {
+  const books = await getAllBooks();
+  if (!books.length) {
+    console.error('[ReAct Evals] 未找到任何书籍');
+    return null;
+  }
+
+  let book: typeof books[number] | undefined;
+  if (bookId) {
+    book = books.find((b: typeof books[number]) => b.id === bookId);
+    if (!book) {
+      console.error(`[ReAct Evals] 未找到书籍 ${bookId}`);
+      return null;
+    }
+  } else {
+    // 取第一本可搜索的书
+    for (const b of books) {
+      if (await isBookSearchable(b.id)) {
+        book = b;
+        break;
+      }
+    }
+    if (!book) {
+      console.error('[ReAct Evals] 无可搜索的书籍');
+      return null;
+    }
+  }
+
+  return {
+    bookId: book.id,
+    title: book.title,
+    author: book.author || '',
+    currentChapter: '',
+  };
+}
+
+/**
+ * 解析主题上下文（多书）：
+ *   根据主题名找到对应的主题 id，再找成员书。
+ *   成员书 >= 2 本时返回含 scope 的 BookContext；否则返回 null。
+ */
+async function resolveTopicCtx(topicName: string): Promise<BookContext | null> {
+  try {
+    const topics = await getAllTopics();
+    const topic = topics.find(t => t.name === topicName);
+    if (!topic) {
+      console.error(`[ReAct Evals] 未找到主题 "${topicName}"`);
+      return null;
+    }
+
+    const allBooks = await getAllBooks();
+    const memberBooks = allBooks.filter(b => b.topicId === topic.id);
+
+    if (memberBooks.length < 2) {
+      console.error(`[ReAct Evals] 主题 "${topicName}" 的成员书数 ${memberBooks.length} 不足 2 本`);
+      return null;
+    }
+
+    const firstBook = memberBooks[0];
+    return {
+      bookId: firstBook.id,
+      title: firstBook.title,
+      author: firstBook.author || '',
+      currentChapter: '',
+      scope: {
+        topicName: topic.name,
+        books: memberBooks.map(b => ({
+          id: b.id,
+          title: b.title,
+          author: b.author || '',
+        })),
+        focusBookId: null,
+      },
+    };
+  } catch (e) {
+    console.error('[ReAct Evals] 主题上下文解析失败:', e);
+    return null;
+  }
+}
+
 /** dev-only：把 runner 挂到 window，供控制台调用。生产不调用此函数（tree-shake）。 */
 export function registerEvalRunner(): void {
   if (typeof window === 'undefined') return;
   window.__runReactEvals = runReactEvals;
   // eslint-disable-next-line no-console
   console.log('%c[ReAct Evals] 已就绪：await window.__runReactEvals({ bookId: "<id>" })', 'color:#79818F');
+
+  // Auto-run：若环境变量启用
+  // VITE_REACT_EVALS_BOOK：指定书（否则自动挑第一本可检索的）
+  // VITE_REACT_EVALS_TOPIC：多书主题名（优先级低于 BOOK，需成员书>1）
+  // VITE_REACT_EVALS_ONLY：单类探针（如 A/B/C/D/E）
+  // VITE_REACT_EVALS_MULTITURN：也跑多轮依赖题
+  if (import.meta.env.VITE_REACT_EVALS === '1') {
+    setTimeout(async () => {
+      try {
+        const startedAt = new Date().toISOString();
+        let ctx: BookContext | null = null;
+
+        // 优先级：VITE_REACT_EVALS_BOOK > VITE_REACT_EVALS_TOPIC > 自动挑第一本可检索的
+        if (import.meta.env.VITE_REACT_EVALS_BOOK) {
+          ctx = await resolveCtxAuto(import.meta.env.VITE_REACT_EVALS_BOOK);
+        } else if (import.meta.env.VITE_REACT_EVALS_TOPIC) {
+          ctx = await resolveTopicCtx(import.meta.env.VITE_REACT_EVALS_TOPIC);
+        } else {
+          ctx = await resolveCtxAuto(undefined);
+        }
+
+        if (!ctx) {
+          // eslint-disable-next-line no-console
+          console.error('[ReAct Evals] auto-run 因书籍/主题解析失败而退出');
+          const finishedAt = new Date().toISOString();
+          await writeEvalReport([], {
+            bookId: undefined,
+            startedAt,
+            finishedAt,
+            error: '书籍/主题解析失败',
+          });
+          return;
+        }
+
+        const reports = await runReactEvals({
+          bookId: ctx.bookId,
+          ctx: ctx.scope ? ctx : undefined,
+          only: (import.meta.env.VITE_REACT_EVALS_ONLY as EvalCategory | undefined) || undefined,
+          includeMultiTurn: import.meta.env.VITE_REACT_EVALS_MULTITURN === '1',
+        });
+
+        const finishedAt = new Date().toISOString();
+        await writeEvalReport(reports, {
+          bookId: ctx.bookId,
+          startedAt,
+          finishedAt,
+        });
+      } catch (e) {
+        const finishedAt = new Date().toISOString();
+        // eslint-disable-next-line no-console
+        console.error('[ReAct Evals] auto-run 失败:', e);
+        await writeEvalReport([], {
+          startedAt: new Date().toISOString(),
+          finishedAt,
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }, 15_000); // 延迟 15 秒启动
+  }
 }
