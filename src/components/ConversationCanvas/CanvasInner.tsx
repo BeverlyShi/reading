@@ -231,7 +231,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   useEffect(() => {
     if (!newClusteredIslandId) return;
     setPendingRenameIslandId(newClusteredIslandId);
-  }, [newClusteredIslandId]);
+  }, [newClusteredIslandId, setPendingRenameIslandId]);
 
   // 选中态完全由本组件 state 驱动（不用 RF 内部选中，否则受控 nodes 重渲染会把它冲掉）
   // 点击对象分流：富节点 → 展开（卡片内 header 处理，此处不响应）；旧节点 → 节点卡片；
