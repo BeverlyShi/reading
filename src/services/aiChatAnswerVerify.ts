@@ -12,7 +12,7 @@
  */
 
 import { chatComplete } from './llm/llmClient';
-import { evidenceMarkerRegExp } from './aiChatHistory';
+import { evidenceMarkerRegExp, webEvidenceMarkerRegExp } from './aiChatHistory';
 import type { LedgerState } from './aiChatLedger';
 
 /** 蕴含校验返回结构 */
@@ -26,34 +26,46 @@ export interface VerifySegmentResult {
 }
 
 /**
- * 结构校验：检测段内 [E编号] 是否全部存在于账本
+ * 结构校验：检测段内 [E编号] 和 [W编号] 是否全部存在于账本
  * @param segment 段落正文
  * @param ledger 账本
- * @returns { danglingEIds: 悬空的编号列表 }
+ * @returns { danglingEIds: 悬空的 E 编号列表, danglingWIds: 悬空的 W 编号列表 }
  */
 export function verifySegmentStructure(
   segment: string,
   ledger: LedgerState,
-): { danglingEIds: number[] } {
-  const ledgerEIds = new Set(ledger.evidence.map(e => e.id));
-  const eIdSet = new Set<number>();
+): { danglingEIds: number[]; danglingWIds?: number[] } {
+  const ledgerEIds = new Set(ledger.evidence.filter(e => e.source !== 'web').map(e => e.id));
+  const ledgerWIds = new Set(ledger.evidence.filter(e => e.source === 'web').map(e => e.id));
 
+  const eIdSet = new Set<number>();
   const re = evidenceMarkerRegExp();
   let m: RegExpExecArray | null;
   while ((m = re.exec(segment)) !== null) {
     eIdSet.add(parseInt(m[1], 10));
   }
 
+  // BEV-329：检测 W 标记
+  const wIdSet = new Set<number>();
+  const reW = webEvidenceMarkerRegExp();
+  while ((m = reW.exec(segment)) !== null) {
+    wIdSet.add(parseInt(m[1], 10));
+  }
+
   const danglingEIds = Array.from(eIdSet)
     .filter(eid => !ledgerEIds.has(eid))
     .sort((a, b) => a - b);
 
-  return { danglingEIds };
+  const danglingWIds = Array.from(wIdSet)
+    .filter(wid => !ledgerWIds.has(wid))
+    .sort((a, b) => a - b);
+
+  return { danglingEIds, danglingWIds };
 }
 
 /**
  * 按段打包蕴含校验：一次 LLM 调用判定段内全部 claim
- * 若段中无 [E编号] 引用，直接返回（无需校验）
+ * 若段中无 [E编号] 或 [W编号] 引用，直接返回（无需校验）
  * @param segment 段落正文
  * @param ledger 账本
  * @param apiKey API 密钥
@@ -64,7 +76,7 @@ export async function verifySegmentEntailment(
   ledger: LedgerState,
   apiKey: string,
 ): Promise<VerifySegmentResult> {
-  // 提取段内所有 [E编号]
+  // 提取段内所有 [E编号] 和 [W编号]
   const eIdSet = new Set<number>();
   const re = evidenceMarkerRegExp();
   let m: RegExpExecArray | null;
@@ -72,23 +84,43 @@ export async function verifySegmentEntailment(
     eIdSet.add(parseInt(m[1], 10));
   }
 
+  // BEV-329：提取 W 编号
+  const wIdSet = new Set<number>();
+  const reW = webEvidenceMarkerRegExp();
+  while ((m = reW.exec(segment)) !== null) {
+    wIdSet.add(parseInt(m[1], 10));
+  }
+
   // 若无引用，直接返回（无需校验）
-  if (eIdSet.size === 0) {
+  if (eIdSet.size === 0 && wIdSet.size === 0) {
     return {
       verdicts: [],
       callFailed: false,
     };
   }
 
-  // 构造证据清单：E id → quote 原文
-  const evidenceMap = new Map(ledger.evidence.map(e => [e.id, e.quote]));
+  // 构造证据清单：E id → quote 原文；W id → quote 原文（带 URL）
+  const evidenceMap = new Map(ledger.evidence.map(e => [
+    e.source === 'web' ? `W${e.id}` : `E${e.id}`,
+    e.quote,
+  ]));
 
   const refQuotes = Array.from(eIdSet)
     .sort((a, b) => a - b)
     .map(id => {
-      const quote = evidenceMap.get(id);
+      const quote = evidenceMap.get(`E${id}`);
       return quote ? `E${id}: 「${quote}」` : `E${id}: （无）`;
     })
+    .concat(
+      Array.from(wIdSet)
+        .sort((a, b) => a - b)
+        .map(id => {
+          const evidence = ledger.evidence.find(e => e.source === 'web' && e.id === id);
+          const quote = evidence?.quote || '';
+          const url = evidence?.web?.url || '未知';
+          return quote ? `W${id}: 「${quote}」(来自 ${url})` : `W${id}: （无）`;
+        }),
+    )
     .join('\n');
 
   // 构造校验提示词

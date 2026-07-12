@@ -330,3 +330,33 @@ export function traceAction(tool: string, round: number, argsSummary: string, re
   console.log(`[行动第 ${round} 圈] ${tool} · 参数=${argsSummary} · 结果 ${resultText.length} 字`);
   void sinkAction(tool, round, argsSummary, resultText);
 }
+
+/** BEV-329：联网搜索 trace */
+export function traceWebSearch(opts: {
+  query: string;
+  provider: 'tavily' | 'bocha';
+  fallbackTriggered: boolean;
+  preRerankCount: number;
+  afterRerankCount: number;
+  filteredCount: number;
+  isWeakHit: boolean;
+  round?: number;
+}): void {
+  if (!enabled()) return;
+  const fallbackLabel = opts.fallbackTriggered ? '(含fallback)' : '';
+  const weakLabel = opts.isWeakHit ? '⚠弱命中' : '';
+  const filterStr = opts.filteredCount > 0 ? ` · 低分过滤${opts.filteredCount}条` : '';
+  console.log(
+    `[联网第${opts.round ?? '?'}] ${opts.provider}${fallbackLabel} · query「${preview(opts.query, 80)}」` +
+    ` · 命中${opts.afterRerankCount}条${filterStr} ${weakLabel}`,
+  );
+  // TODO: 落盘到 sink
+}
+
+/** BEV-329：网页读取 trace */
+export function traceWebRead(opts: { url: string; contentLength: number; truncated: boolean; round?: number }): void {
+  if (!enabled()) return;
+  const truncLabel = opts.truncated ? '(已截断)' : '';
+  console.log(`[网页第${opts.round ?? '?'}] ${preview(opts.url, 80)} · ${opts.contentLength}字${truncLabel}`);
+  // TODO: 落盘到 sink
+}

@@ -8,7 +8,7 @@
  * 放行：searchedThisTurn || validEIds.length>0 || (无E标记 && hasJudgment)
  */
 
-import { evidenceMarkerRegExp } from './aiChatHistory';
+import { evidenceMarkerRegExp, webEvidenceMarkerRegExp } from './aiChatHistory';
 
 export interface GateSignals {
   /** 若守门开启，本条会被拦截 */
@@ -17,6 +17,10 @@ export interface GateSignals {
   validEIds: number[];
   /** 内容中出现但账本查无的 E 编号（编造） */
   invalidEIds: number[];
+  /** BEV-329：内容中出现且存在于账本的 W 编号 */
+  validWIds?: number[];
+  /** BEV-329：内容中出现但账本查无的 W 编号（编造） */
+  invalidWIds?: number[];
   /** 是否带〔检索判断〕声明 */
   hasJudgment: boolean;
   /** 本轮发生过检索 */
@@ -31,6 +35,7 @@ export interface GateSignals {
  * @param ledgerEvidenceIds 账本中已存在的 E 编号集合（从 ledger.evidence 提取）
  * @param hasJudgment 是否包含〔检索判断〕声明
  * @param searchedThisTurn 本轮是否发生过检索
+ * @param ledgerWebEvidenceIds BEV-329：账本中已存在的 W 编号集合
  * @returns GateSignals 信号集合
  */
 export function detectGateSignals(
@@ -38,6 +43,7 @@ export function detectGateSignals(
   ledgerEvidenceIds: Set<number>,
   hasJudgment: boolean,
   searchedThisTurn: boolean,
+  ledgerWebEvidenceIds?: Set<number>,
 ): GateSignals {
   // 从内容提取 [E n] 标记（单一事实源正则，与渲染层同形态——含内部空白变体），去重
   const eIdSet = new Set<number>();
@@ -45,6 +51,13 @@ export function detectGateSignals(
   let m: RegExpExecArray | null;
   while ((m = re.exec(content)) !== null) {
     eIdSet.add(parseInt(m[1], 10));
+  }
+
+  // BEV-329：从内容提取 [W n] 标记
+  const wIdSet = new Set<number>();
+  const reW = webEvidenceMarkerRegExp();
+  while ((m = reW.exec(content)) !== null) {
+    wIdSet.add(parseInt(m[1], 10));
   }
 
   // 分类：有效 vs 无效
@@ -58,13 +71,25 @@ export function detectGateSignals(
     }
   }
 
+  const validWIds: number[] = [];
+  const invalidWIds: number[] = [];
+  if (ledgerWebEvidenceIds) {
+    for (const wid of Array.from(wIdSet).sort((a, b) => a - b)) {
+      if (ledgerWebEvidenceIds.has(wid)) {
+        validWIds.push(wid);
+      } else {
+        invalidWIds.push(wid);
+      }
+    }
+  }
+
   // 拦截判据
   let wouldIntercept = false;
-  if (invalidEIds.length > 0) {
-    // 有编造编号，必拦
+  if (invalidEIds.length > 0 || invalidWIds.length > 0) {
+    // 有编造编号（E 或 W），必拦
     wouldIntercept = true;
-  } else if (validEIds.length === 0 && !hasJudgment && !searchedThisTurn) {
-    // 无 E 标记、无 judgment、无检索，拦（裸答）
+  } else if (validEIds.length === 0 && validWIds.length === 0 && !hasJudgment && !searchedThisTurn) {
+    // 无 E/W 标记、无 judgment、无检索，拦（裸答）；注意：有 W 无 E 不算裸答（BEV-329）
     wouldIntercept = true;
   }
   // 其余放行
@@ -73,6 +98,8 @@ export function detectGateSignals(
     wouldIntercept,
     validEIds,
     invalidEIds,
+    validWIds,
+    invalidWIds,
     hasJudgment,
     searchedThisTurn,
   };
