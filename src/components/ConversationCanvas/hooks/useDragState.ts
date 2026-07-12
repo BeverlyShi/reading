@@ -10,6 +10,7 @@
 
 import { useCallback, useState } from 'react';
 import type { CanvasCluster } from '@/services/canvasService';
+import { ZONE_TOP, ZONE_CHILD } from '../canvasDragLogic';
 
 export type DragPosition = 'become-child' | 'insert-before' | 'insert-after' | 'promote-to-top' | null;
 
@@ -44,11 +45,11 @@ function isDescendant(
  * @returns 落点位置
  */
 function determineDropPosition(relativeY: number): DragPosition {
-  // 上边缘：0~28%
-  if (relativeY < 0.28) return 'insert-before';
-  // 中段：28%~72%
-  if (relativeY < 0.72) return 'become-child';
-  // 下边缘：72%~100%
+  // 上边缘：0~ZONE_TOP
+  if (relativeY < ZONE_TOP) return 'insert-before';
+  // 中段：ZONE_TOP~ZONE_CHILD
+  if (relativeY < ZONE_CHILD) return 'become-child';
+  // 下边缘：ZONE_CHILD~100%
   return 'insert-after';
 }
 

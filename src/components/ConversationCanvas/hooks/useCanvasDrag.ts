@@ -19,6 +19,9 @@ import {
   findIslandIdFromElement,
   getRelativeYInElement,
   calculateInsertLineCoords,
+  ZONE_TOP,
+  ZONE_CHILD,
+  calculateDropValues,
 } from '../canvasDragLogic';
 
 const DRAG_THRESHOLD = 8; // 8px 阈值
@@ -72,6 +75,9 @@ export function useCanvasDrag() {
     targetIslandId: string | null;
     position: DragPosition | null;
   } | null>(null);
+
+  // Y3：rAF 门限 - 一帧至多一次命中检测
+  const lastHitTestFrameRef = useRef<number>(-1);
   const handleNodeDragStart = useCallback<OnNodeDrag>((_e, node) => {
     if (node.type !== 'clusterTitleNode') return;
     const cluster = clusterById.get(node.id);
@@ -97,7 +103,7 @@ export function useCanvasDrag() {
   }, [clusterById]);
 
   /**
-   * RF onNodeDrag：进度条判定 + 落点检测 + UI 更新
+   * RF onNodeDrag：进度条判定 + Y3 rAF 门限的命中检测 + UI 更新
    */
   const handleNodeDrag = useCallback<OnNodeDrag>((_e, node) => {
     if (node.type !== 'clusterTitleNode' || !dragStartDataRef.current) return;
@@ -118,46 +124,58 @@ export function useCanvasDrag() {
       startDrag(draggedNodeId);
     }
 
-    const hitElement = document.elementFromPoint(
-      e.clientX,
-      e.clientY,
-    ) as HTMLElement | null;
+    // Y3：rAF 门限 - 一帧至多一次命中检测
+    const frameId = Math.floor(Date.now() / 16); // ~60fps 帧 ID
+    if (lastHitTestFrameRef.current === frameId) return;
+    lastHitTestFrameRef.current = frameId;
+
+    const hitElement = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
     const targetClusterId = findClusterIdFromElement(hitElement);
     const targetIslandId = !targetClusterId ? findIslandIdFromElement(hitElement) : null;
-
     let relativeY = 0.5;
     let isSpaceClick = !targetClusterId;
-    let position: DragPosition = null;
     if (targetClusterId && hitElement) {
       relativeY = getRelativeYInElement(hitElement, e.clientY);
     }
 
-    // X3 修复：同步写 ref（即时更新，避免 useState 滞后）
-    if (dragStartDataRef.current) {
-      dragStartDataRef.current.targetClusterId = targetClusterId;
-      dragStartDataRef.current.targetIslandId = targetIslandId;
-      if (targetClusterId) {
-        position = relativeY < 0.28 ? 'insert-before'
-          : relativeY < 0.72 ? 'become-child'
-            : 'insert-after';
-      } else if (isSpaceClick) {
-        position = 'promote-to-top';
-      }
-      dragStartDataRef.current.position = position;
+    // 检查状态是否改变，避免无变化 setState
+    const stateChanged =
+      dragStartDataRef.current.targetClusterId !== targetClusterId ||
+      dragStartDataRef.current.targetIslandId !== targetIslandId;
 
-      if (position === 'insert-before' || position === 'insert-after') {
-        dragStartDataRef.current.insertLineCoords = calculateInsertLineCoords(
-          hitElement,
-          position as 'insert-before' | 'insert-after',
-        );
-        setInsertLineCoords(dragStartDataRef.current.insertLineCoords);
-      } else {
-        dragStartDataRef.current.insertLineCoords = null;
-        setInsertLineCoords(null);
-      }
+    // 同步更新 ref
+    let position: DragPosition = null;
+    if (targetClusterId) {
+      position = relativeY < ZONE_TOP ? 'insert-before'
+        : relativeY < ZONE_CHILD ? 'become-child'
+          : 'insert-after';
+    } else if (isSpaceClick) {
+      position = 'promote-to-top';
     }
 
-    updateDropZone(targetClusterId, relativeY, isSpaceClick);
+    dragStartDataRef.current.targetClusterId = targetClusterId;
+    dragStartDataRef.current.targetIslandId = targetIslandId;
+    dragStartDataRef.current.position = position;
+
+    // 仅在位置改变时更新 insertLine
+    if (position === 'insert-before' || position === 'insert-after') {
+      const newCoords = calculateInsertLineCoords(
+        hitElement,
+        position as 'insert-before' | 'insert-after',
+      );
+      if (JSON.stringify(dragStartDataRef.current.insertLineCoords) !== JSON.stringify(newCoords)) {
+        dragStartDataRef.current.insertLineCoords = newCoords;
+        setInsertLineCoords(newCoords);
+      }
+    } else if (dragStartDataRef.current.insertLineCoords !== null) {
+      dragStartDataRef.current.insertLineCoords = null;
+      setInsertLineCoords(null);
+    }
+
+    // 仅在状态改变时更新 UI
+    if (stateChanged) {
+      updateDropZone(targetClusterId, relativeY, isSpaceClick);
+    }
   }, [startDrag, updateDropZone]);
 
   /**
@@ -199,45 +217,17 @@ export function useCanvasDrag() {
         return;
       }
 
-      // 根据落点类型执行不同操作
+      // Y4：抽取纯函数计算新值
       const descendants = getDescendantIds(draggedClusterId, clusterById);
-
-      let newParentId: string | null = null;
-      let newSortKey: number | null = null;
-      let newIslandId: string | null = null;
-
-      if (position === 'promote-to-top') {
-        // 提为顶层：parent = null，可能跨岛（X2 修复）
-        newParentId = null;
-        newIslandId = targetIslandId ?? draggedCluster.islandId ?? null;
-        // 提为顶层时，sortKey 应取目标岛顶层末尾
-        newSortKey = await calculateSortKeyForInsertion(
-          null,
-          'after',
-          draggedClusterId,
-          clusters,
-        );
-      } else if (position === 'become-child') {
-        // 成为子级：parent = targetId
-        newParentId = targetClusterId!;
-        newSortKey = await calculateSortKeyForInsertion(
-          newParentId,
-          'after',
-          targetClusterId!,
-          clusters,
-        );
-        newIslandId = clusterById.get(targetClusterId!)?.islandId ?? null;
-      } else if (position === 'insert-before' || position === 'insert-after') {
-        // 插入：parent 不变，sort_key 插值
-        newParentId = clusterById.get(targetClusterId!)?.parentClusterId ?? null;
-        newSortKey = await calculateSortKeyForInsertion(
-          newParentId,
-          position === 'insert-before' ? 'before' : 'after',
-          targetClusterId!,
-          clusters,
-        );
-        newIslandId = clusterById.get(targetClusterId!)?.islandId ?? null;
-      }
+      const { newParentId, newSortKey, newIslandId } = await calculateDropValues(
+        position,
+        targetClusterId,
+        targetIslandId,
+        draggedCluster,
+        clusterById,
+        clusters,
+        calculateSortKeyForInsertion,
+      );
 
       // 执行落库
       await moveClusterToNewParent(
@@ -299,7 +289,6 @@ export function useCanvasDrag() {
     handleNodeDragStart,
     handleNodeDrag,
     handleNodeDragStop,
-
     // UI 状态派生
     isDragging: isDraggingForUI,
     draggedClusterId: dragState.draggedClusterId,

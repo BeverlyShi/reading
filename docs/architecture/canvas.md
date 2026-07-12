@@ -193,6 +193,10 @@
 - 落库后用 `createUndoEntry` 推栈（undo 反向写回、redo 重放新值）
 - 子树 island_id 跟随批量迁移（`moveClusterToNewParent` 已支持）
 
+**已知边界**（并发容错、空簇自愈）：
+- **边界 1**：拖动期间 Agent 改树/用户撤销可导致前子树被改，descendants 列表以拖动时点为准（鼠标落地时已捕获，本操作独立不受后续 store 变更影响）；多并发改动不做顺序保证，归入 S6 并发容错计划
+- **边界 2**：把最后一个节点（唯一子级）拖离其父簇后，父簇变空；loadScope 加载画布状态时会自动调用 `deleteEmptyIslands(scope)` 回收 0 簇空岛（见「空岛回收」条目的「自愈」机制），无需 DragStop 显式调用
+
 **代码位置**：
 - 编排：`src/components/ConversationCanvas/hooks/useCanvasDrag.ts`（299 行）、`canvasDragLogic.ts`（68 行）
 - 基础：`src/components/ConversationCanvas/hooks/useDragState.ts`（105 行）、`useDragInsert.ts`（97 行）

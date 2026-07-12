@@ -17,6 +17,7 @@ import {
   deleteCluster, updateClusterParent, updateClusterSortKey,
   deleteIsland, insertIsland, assignClusterToIsland,
 } from './canvasService';
+import { getDescendantIds } from '@/components/ConversationCanvas/canvasDragLogic';
 
 /** 快照：单个簇及其全部内容 + 受影响子级的原属性 + 所属岛（F3 单簇岛撤销） */
 export interface ClusterSnapshot {
@@ -219,29 +220,21 @@ function captureClusterSnapshot(
   return { clusterNodes, clusterEdges };
 }
 
-/** 递归收集岛内全部簇（包括子树） */
+/** Y6：递归收集岛内全部簇（包括子树）—— 复用 getDescendantIds */
 function collectAllClustersRecursive(islandId: string, clusters: CanvasCluster[]): CanvasCluster[] {
   const result: CanvasCluster[] = [];
   const topLevel = clusters.filter(c => c.islandId === islandId && !c.parentClusterId);
 
+  const clusterById = new Map(clusters.map(c => [c.id, c]));
+
   for (const top of topLevel) {
-    collectClusterAndChildren(top.id, clusters, result);
+    result.push(top);
+    // 使用导入的 getDescendantIds 获取所有后代
+    const descendants = getDescendantIds(top.id, clusterById);
+    result.push(...descendants.map(id => clusterById.get(id)!).filter(c => c));
   }
 
   return result;
-}
-
-/** 递归收集单个簇及其全部子树 */
-function collectClusterAndChildren(clusterId: string, clusters: CanvasCluster[], result: CanvasCluster[]): void {
-  const cluster = clusters.find(c => c.id === clusterId);
-  if (!cluster) return;
-
-  result.push(cluster);
-
-  const children = clusters.filter(c => c.parentClusterId === clusterId);
-  for (const child of children) {
-    collectClusterAndChildren(child.id, clusters, result);
-  }
 }
 
 /** 递归给 cluster 及其全部后代改 island_id */

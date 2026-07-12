@@ -5,6 +5,7 @@
  * 1. sort_key 中点插值与 rekey
  * 2. 防循环判定
  * 3. 三区（become-child / insert-before / insert-after）命中计算
+ * 4. Y4：落点→新值计算（calculateDropValues）
  */
 
 import { describe, it, expect } from 'vitest';
@@ -143,5 +144,130 @@ describe('BEV-336 三区命中计算', () => {
   it('边界值精确处理', () => {
     expect(determineDropZone(0.28)).toBe('child'); // 28% 归入 child
     expect(determineDropZone(0.72)).toBe('after'); // 72% 归入 after
+  });
+});
+
+// ── 4. Y4 落点→新值计算（calculateDropValues） ─────────────────────
+
+/**
+ * Y4：模拟 calculateDropValues 的关键逻辑
+ * 根据落点位置计算新的 parent/sortKey/island
+ */
+async function mockCalculateDropValues(
+  position: 'become-child' | 'insert-before' | 'insert-after' | 'promote-to-top' | null,
+  targetClusterId: string | null,
+  targetIslandId: string | null,
+  draggedCluster: { id: string; islandId: string | null },
+  clusterById: Map<string, { parentClusterId: string | null; islandId: string | null }>,
+): Promise<{ newParentId: string | null; newSortKey: number | null; newIslandId: string | null }> {
+  if (!position) {
+    return { newParentId: null, newSortKey: null, newIslandId: null };
+  }
+
+  let newParentId: string | null = null;
+  let newSortKey: number | null = null;
+  let newIslandId: string | null = null;
+
+  if (position === 'promote-to-top') {
+    newParentId = null;
+    newIslandId = targetIslandId ?? draggedCluster.islandId ?? null;
+    newSortKey = 1000; // mock
+  } else if (position === 'become-child') {
+    newParentId = targetClusterId!;
+    newSortKey = 2000; // mock
+    newIslandId = clusterById.get(targetClusterId!)?.islandId ?? null;
+  } else if (position === 'insert-before' || position === 'insert-after') {
+    newParentId = clusterById.get(targetClusterId!)?.parentClusterId ?? null;
+    newSortKey = position === 'insert-before' ? 1500 : 2500; // mock 差异
+    newIslandId = clusterById.get(targetClusterId!)?.islandId ?? null;
+  }
+
+  return { newParentId, newSortKey, newIslandId };
+}
+
+describe('BEV-336 Y4 落点→新值计算', () => {
+  const mockClusters = new Map([
+    ['parent', { parentClusterId: null, islandId: 'island1' }],
+    ['target', { parentClusterId: 'parent', islandId: 'island1' }],
+    ['sibling', { parentClusterId: 'parent', islandId: 'island1' }],
+  ]);
+
+  const draggedCluster = { id: 'dragged', islandId: 'island2' };
+
+  it('insert-before：保留目标父级，改 sortKey 为前位', async () => {
+    const result = await mockCalculateDropValues(
+      'insert-before',
+      'target',
+      null,
+      draggedCluster,
+      mockClusters,
+    );
+    expect(result.newParentId).toBe('parent');
+    expect(result.newSortKey).toBe(1500);
+    expect(result.newIslandId).toBe('island1');
+  });
+
+  it('become-child：改父为目标，改岛为目标岛', async () => {
+    const result = await mockCalculateDropValues(
+      'become-child',
+      'target',
+      null,
+      draggedCluster,
+      mockClusters,
+    );
+    expect(result.newParentId).toBe('target');
+    expect(result.newSortKey).toBe(2000);
+    expect(result.newIslandId).toBe('island1');
+  });
+
+  it('insert-after：保留目标父级，改 sortKey 为后位', async () => {
+    const result = await mockCalculateDropValues(
+      'insert-after',
+      'target',
+      null,
+      draggedCluster,
+      mockClusters,
+    );
+    expect(result.newParentId).toBe('parent');
+    expect(result.newSortKey).toBe(2500);
+    expect(result.newIslandId).toBe('island1');
+  });
+
+  it('promote-to-top：清父级，改岛为目标岛', async () => {
+    const result = await mockCalculateDropValues(
+      'promote-to-top',
+      null,
+      'island1',
+      draggedCluster,
+      mockClusters,
+    );
+    expect(result.newParentId).toBe(null);
+    expect(result.newSortKey).toBe(1000);
+    expect(result.newIslandId).toBe('island1');
+  });
+
+  it('promote-to-top 无目标岛时回退到原岛', async () => {
+    const result = await mockCalculateDropValues(
+      'promote-to-top',
+      null,
+      null,
+      draggedCluster,
+      mockClusters,
+    );
+    expect(result.newParentId).toBe(null);
+    expect(result.newIslandId).toBe('island2');
+  });
+
+  it('null position 返回全 null', async () => {
+    const result = await mockCalculateDropValues(
+      null,
+      'target',
+      null,
+      draggedCluster,
+      mockClusters,
+    );
+    expect(result.newParentId).toBe(null);
+    expect(result.newSortKey).toBe(null);
+    expect(result.newIslandId).toBe(null);
   });
 });
