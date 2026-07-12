@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
-import { Trash2, Plus, Minus, Maximize, Loader2, Shuffle, CircleHelp } from 'lucide-react';
+import { Trash2, Plus, Minus, Maximize, Loader2, Shuffle, CircleHelp, Split } from 'lucide-react';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import { RelationPicker } from './RelationPicker';
 import type { CuratePicks } from './types';
@@ -73,6 +73,10 @@ interface CanvasOverlaysProps {
   setPendingHardDeleteIslandId: (v: string | null) => void;
   pendingHardDeleteIslandTitle?: string;
   handleConfirmHardDeleteIsland: () => Promise<void>;
+  // BEV-335 T3：岛右键菜单
+  islandMenu: { islandId: string; x: number; y: number } | null;
+  setIslandMenu: (v: { islandId: string; x: number; y: number } | null) => void;
+  handleDisbandIsland?: (islandId: string) => void;
 }
 
 export function CanvasOverlays(props: CanvasOverlaysProps) {
@@ -89,6 +93,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
     pendingDeleteImpact, setPendingDeleteImpact, deleteError, setDeleteError, dontAskAgain, setDontAskAgain,
     handleConfirmDelete,
     pendingHardDeleteIslandId, setPendingHardDeleteIslandId, pendingHardDeleteIslandTitle, handleConfirmHardDeleteIsland,
+    islandMenu, setIslandMenu, handleDisbandIsland,
   } = props;
 
   return (
@@ -251,6 +256,35 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
             </button>
             <div className="mx-1 my-1 h-px bg-border" />
             <div className="px-2.5 py-1 text-[11px] text-muted-foreground">Shift+拖拽 框选 · ⏎ 成簇</div>
+          </div>
+        );
+      })()}
+
+      {/* BEV-335 T3：岛右键菜单（解散 / 删除） */}
+      {islandMenu && (() => {
+        const rect = wrapperRef.current?.getBoundingClientRect();
+        const left = islandMenu.x - (rect?.left ?? 0);
+        const top = islandMenu.y - (rect?.top ?? 0);
+        return (
+          <div
+            className="absolute z-20 min-w-[190px] rounded-xl border border-border bg-popover p-1.5 shadow-lg"
+            style={{ left, top }}
+            onContextMenu={e => e.preventDefault()}
+          >
+            <button
+              type="button"
+              onClick={() => { setIslandMenu(null); handleDisbandIsland?.(islandMenu.islandId); }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent"
+            >
+              <Split className="h-4 w-4 text-[var(--canvas-sum)]" strokeWidth={1.75} /> 解散簇
+            </button>
+            <button
+              type="button"
+              onClick={() => { setIslandMenu(null); setPendingHardDeleteIslandId(islandMenu.islandId); }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-destructive hover:bg-destructive/10"
+            >
+              <Trash2 className="h-4 w-4" /> 删除簇及全部节点
+            </button>
           </div>
         );
       })()}

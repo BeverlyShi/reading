@@ -2,15 +2,17 @@
  * useDisbandIsland — 解散簇 hook（BEV-335 S3）
  *
  * 行为：岛头按钮 → 解散（拆容器不删内容）→ 顶层簇各成新岛，原岛删除。
- * 撤销恢复：硬删前捕获原岛/簇 islandId，undo 重建原岛 + 复原归属。
+ * 撤销恢复：硬删前捕获原岛/簇 islandId，undo 重建原岛 + 复原归属 + 删新岛，redo 再解散一次。
+ *
+ * T2 改造：undo 显式删新岛（via runRef.newIslandIds）；redo 更新 runRef；undo 按 runRef 删除。
  */
 
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { createUndoEntry } from '@/services/canvasUndo';
 import { disbandIsland, undoDisbandIsland } from '@/services/canvasDeleteService';
-import { packIslands, type PackItem } from '../canvasIslands';
+import { packIslands, type PackItem, ISLAND_PAD, ISLAND_HEADER } from '../canvasIslands';
 import { updateIslandPosition } from '@/services/canvasService';
 import { isTauri } from '@/services/env';
 
@@ -19,6 +21,9 @@ export function useDisbandIsland() {
   const islands = useCanvasStore(s => s.islands);
   const scope = useCanvasStore(s => s.scope);
   const pushUndo = useCanvasStore(s => s.pushUndo);
+
+  // T2：undo 闭包共享可变引用，追踪本次 redo 生成的新岛 id
+  const runRef = useRef<{ newIslandIds: string[] }>({ newIslandIds: [] });
 
   const handleDisbandIsland = useCallback(
     async (islandId: string) => {
@@ -39,23 +44,53 @@ export function useDisbandIsland() {
           clusters,
         );
 
-        // R3: packIslands 落位 — 为新岛计算合理的位置，避免都堆在 (0,0)
+        // T1: packIslands 落位 — 既有岛当固定障碍，新岛初锚原岛位置
         if (isTauri() && newIslands.length > 0) {
           try {
-            // 构建 PackItem 数组（尺寸用合理估计，后续布局会精确计算）
-            const items: PackItem[] = newIslands.map(island => ({
-              id: island.id,
-              w: 200, // 估计宽度
-              h: 150, // 估计高度
-              fixed: false,
-            }));
+            // 估算岛内容尺寸（保守值；真实尺寸待后续布局精算）
+            // 参照 buildIslandLayout 逻辑：总尺寸 = 内容 + padding*2 + header
+            const CONTENT_W = 300;
+            const CONTENT_H = 240;
+            const estimatedW = CONTENT_W + ISLAND_PAD * 2;
+            const estimatedH = CONTENT_H + ISLAND_HEADER + ISLAND_PAD * 2;
+
+            // 构建完整 PackItem 列表：既有岛 fixed=true 作障碍，新岛 fixed=false
+            const items: PackItem[] = [];
+
+            // 既有岛（除被解散的）作固定障碍
+            for (const isl of islands) {
+              if (isl.id === islandId) continue; // 原岛被删，不加入
+              items.push({
+                id: isl.id,
+                w: estimatedW,
+                h: estimatedH,
+                fixed: isl.positionLocked || isl.positionX !== 0 || isl.positionY !== 0,
+                x: isl.positionX,
+                y: isl.positionY,
+              });
+            }
+
+            // 新岛：初锚原岛位置，fixed=false 让 packIslands 重排
+            for (const island of newIslands) {
+              items.push({
+                id: island.id,
+                w: estimatedW,
+                h: estimatedH,
+                fixed: false,
+                x: origIsland.positionX,
+                y: origIsland.positionY,
+              });
+            }
 
             // 调 packIslands 计算新坐标
             const positions = packIslands(items);
 
             // 写回每个新岛的位置
-            for (const [islandId, pos] of positions) {
-              await updateIslandPosition(islandId, pos.x, pos.y, false);
+            for (const newIsland of newIslands) {
+              const pos = positions.get(newIsland.id);
+              if (pos) {
+                await updateIslandPosition(newIsland.id, pos.x, pos.y, false);
+              }
             }
           } catch (err) {
             console.warn('[canvas] packIslands 计算失败:', err);
@@ -63,19 +98,29 @@ export function useDisbandIsland() {
           }
         }
 
+        // T2：保存本次生成的新岛 id，用于 undo 删除
+        runRef.current.newIslandIds = newIslands.map(isl => isl.id);
+
         // 重新加载画布
         await useCanvasStore.getState().loadScope(scope);
 
-        // 撤销栈：undo 恢复原岛 + 复原簇归属，redo 再解散一次
+        // 撤销栈：undo 恢复原岛 + 复原簇归属 + 删新岛，redo 再解散一次
         const entry = createUndoEntry(
           `解散簇「${origIsland.title}」`,
           async () => {
-            await undoDisbandIsland(origSnapshot, clusterIslandIdBackup);
+            await undoDisbandIsland(origSnapshot, clusterIslandIdBackup, runRef.current.newIslandIds);
             await useCanvasStore.getState().loadScope(scope);
           },
           async () => {
             const updated = useCanvasStore.getState();
-            await disbandIsland(scope, islandId, origIsland, updated.clusters);
+            const { newIslands: redoNewIslands } = await disbandIsland(
+              scope,
+              islandId,
+              origIsland,
+              updated.clusters,
+            );
+            // T2：redo 执行后更新 runRef，以便后续 undo 能删对
+            runRef.current.newIslandIds = redoNewIslands.map(isl => isl.id);
             await useCanvasStore.getState().loadScope(scope);
           },
         );

@@ -78,6 +78,8 @@ export function useCanvasNodes(opts: {
   handleExitFocus: (cid: string) => void;
   handleToggleExpand: (nodeId: string) => void;
   handleDisbandIsland?: (islandId: string) => void | Promise<void>;
+  /** BEV-335 T3：右键岛菜单 */
+  handleIslandContextMenu?: (islandId: string, x: number, y: number) => void;
   handleJumpToSource: (nodeId: string) => void;
   handleReadOrigin: (nodeId: string) => void | Promise<void>;
   handleSaveNodeInline: (id: string, label: string, detail: NodeDetail) => void;
@@ -89,7 +91,7 @@ export function useCanvasNodes(opts: {
     focusLayout, focusClusterId, inFocus, islandMode, curateMode, scope, onReadSource,
     selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
-    sourceColor, dimOpacity,
+    sourceColor, dimOpacity, handleIslandContextMenu,
     handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleDeleteNodeById, handleDeleteNodeOrphanSink, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
@@ -127,6 +129,7 @@ export function useCanvasNodes(opts: {
             onSaveTitle: handleSaveIslandTitle,
             onTogglePin: handleTogglePin,
             onDisband: realIsland ? handleDisbandIsland : undefined,
+            onContextMenu: realIsland ? handleIslandContextMenu : undefined,
           },
         });
       }
@@ -381,7 +384,7 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...stationNodes, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleDeleteNodeOrphanSink, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, cardCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisbandIsland, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleDeleteNodeOrphanSink, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, cardCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisbandIsland, handleIslandContextMenu, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构

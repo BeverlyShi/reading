@@ -27,6 +27,8 @@ export interface IslandRegionData {
   onTogglePin?: (islandId: string) => void;
   /** BEV-335 解散簇：拆容器不删内容 */
   onDisband?: (islandId: string) => void;
+  /** BEV-335 T3：右键岛菜单（屏幕坐标 + 岛 id） */
+  onContextMenu?: (islandId: string, x: number, y: number) => void;
   [key: string]: unknown;
 }
 export type IslandRegionRFNode = Node<IslandRegionData, 'islandRegion'>;
@@ -46,6 +48,12 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
     else setVal(data.title);
   };
 
+  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!data.editable) return;
+    e.preventDefault();
+    data.onContextMenu?.(data.islandId, e.clientX, e.clientY);
+  };
+
   return (
     <div
       className={'relative h-full w-full rounded-[24px] border ' + (data.editable ? 'cursor-move' : '')}
@@ -55,6 +63,7 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
         borderColor: 'color-mix(in srgb, var(--canvas-accent) 16%, var(--canvas-node-bd))',
         background: 'color-mix(in srgb, var(--canvas-accent) 10%, transparent)',
       }}
+      onContextMenu={handleContextMenu}
     >
       {/* header：岛名双击改名、pin 按钮（nodrag 防止触发拖动） */}
       <div className="absolute left-4 top-2.5 flex items-center gap-2">

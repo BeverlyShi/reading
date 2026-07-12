@@ -99,6 +99,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   // BEV-153：右键空白处的「新建节点」菜单（屏幕坐标）
   const [paneMenu, setPaneMenu] = useState<{ x: number; y: number } | null>(null);
+  // BEV-335 T3：右键岛菜单（岛 id + 屏幕坐标）
+  const [islandMenu, setIslandMenu] = useState<{ islandId: string; x: number; y: number } | null>(null);
   // BEV-153：刚新建、需挂载即聚焦标题的节点 id（右键新建 / 把手拖出建点的即时命名）
   const [autoFocusNodeId, setAutoFocusNodeId] = useState<string | null>(null);
   // BEV-153 框选成簇：被框中的游离节点 id 集、刚成簇待命名的簇 id。
@@ -169,9 +171,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   void handleDeleteNodeOrphanSink;
 
   // BEV-335 S3：解散簇
-  // 集成：待修改 useIslandLayout 以替换 IslandRegionNode 的 onDisband 回调
+  // T3：右键菜单集成 + IslandRegionNode 按钮集成
   const { handleDisbandIsland } = useDisbandIsland();
-  void handleDisbandIsland;
 
   // BEV-335 S4：彻底删除岛
   const {
@@ -250,6 +251,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     setSelectedNodeId(null);
     setSelectedCard(null);
     setPaneMenu(null);
+    setIslandMenu(null);
     setShortcutsOpen(false);
     boxSelectionRef.current = new Set();
     setSelectedFreeIds(prev => (prev.size ? new Set() : prev));
@@ -259,6 +261,12 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const handlePaneContextMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
     event.preventDefault();
     setPaneMenu({ x: event.clientX, y: event.clientY });
+  }, []);
+
+  // BEV-335 T3：右键岛 → 弹岛菜单（解散/删除）
+  const handleIslandContextMenu = useCallback((islandId: string, x: number, y: number) => {
+    setPaneMenu(null);
+    setIslandMenu({ islandId, x, y });
   }, []);
 
   // 手动连线 + 关系判定 + 边操作（onConnect/onConnectEnd/删改边 + pendingEdge/editRelEdgeId）见 useConnectLogic
@@ -457,7 +465,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleDeleteNodeById, handleDeleteNodeOrphanSink, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
-    handleDisbandIsland,
+    handleDisbandIsland, handleIslandContextMenu,
   });
 
   // 数据 → RF 边 + 锚点解析 + 翻边（nodeCenterById/resolveHandles/rfEdges/flipEdgeAnchors）见 useCanvasEdges
@@ -618,6 +626,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         pendingHardDeleteIslandId={pendingIslandId} setPendingHardDeleteIslandId={setPendingIslandId}
         pendingHardDeleteIslandTitle={pendingIsland?.title}
         handleConfirmHardDeleteIsland={handleConfirmHardDelete}
+        islandMenu={islandMenu} setIslandMenu={setIslandMenu} handleDisbandIsland={handleDisbandIsland}
       />
     </div>
   );

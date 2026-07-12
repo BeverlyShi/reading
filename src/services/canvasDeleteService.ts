@@ -221,25 +221,36 @@ export async function undoDeleteNodeOrphanSink(snapshot: ClusterSnapshot): Promi
 }
 
 /**
- * 撤销解散岛：删新岛，恢复原岛，复原簇 islandId
+ * 撤销解散岛：删新岛，恢复原岛，复原簇 islandId（BEV-335 T2 改造）
+ * @param newIslandIds 解散时生成的新岛 id，需逐个删除
  */
 export async function undoDisbandIsland(
   origIsland: CanvasIsland,
   clusterIslandIdBackup: Array<{ id: string; islandId: string | null }>,
+  newIslandIds: string[] = [],
 ): Promise<void> {
   if (!isTauri()) return;
 
-  // 1. 恢复原岛
+  // 1. 恢复原岛（先于复原归属，保证原岛存在）
   await insertIsland(origIsland);
 
-  // 2. 复原所有簇的 islandId
+  // 2. 复原所有簇的 islandId（恢复归属到原岛）
   for (const backup of clusterIslandIdBackup) {
     if (backup.islandId) {
       await assignClusterToIsland(backup.id, backup.islandId);
     }
   }
 
-  // 3. 刷新（调用方负责）
+  // 3. 删除解散时生成的新岛（显式清理，避免幽灵岛）
+  for (const newIslandId of newIslandIds) {
+    try {
+      await deleteIsland(newIslandId);
+    } catch (e) {
+      console.warn(`[canvas] 删新岛 ${newIslandId} 失败，继续:`, e);
+    }
+  }
+
+  // 4. 刷新（调用方负责）
 }
 
 /**
