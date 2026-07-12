@@ -11,7 +11,7 @@
 
 import { memo, useEffect, useRef, useState } from 'react';
 import type { Node, NodeProps } from '@xyflow/react';
-import { Pin } from 'lucide-react';
+import { Pin, Split } from 'lucide-react';
 
 export interface IslandRegionData {
   islandId: string;
@@ -25,6 +25,8 @@ export interface IslandRegionData {
   pinned?: boolean;
   onSaveTitle?: (islandId: string, title: string) => void;
   onTogglePin?: (islandId: string) => void;
+  /** BEV-335 解散簇：拆容器不删内容 */
+  onDisband?: (islandId: string) => void;
   [key: string]: unknown;
 }
 export type IslandRegionRFNode = Node<IslandRegionData, 'islandRegion'>;
@@ -85,19 +87,30 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
           {data.clusterCount} 簇 · {data.cardCount ?? 0} 卡
         </span>
         {data.editable && (
-          <button
-            type="button"
-            className={
-              'nodrag nopan flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors ' +
-              (data.pinned
-                ? 'bg-[var(--canvas-accent)] text-white'
-                : 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]')
-            }
-            title={data.pinned ? '已固定：点按取消固定（重新分组时可被重排）' : '固定此岛位置（拖动 / 重新分组时不被移动）'}
-            onClick={e => { e.stopPropagation(); data.onTogglePin?.(data.islandId); }}
-          >
-            <Pin className="h-3.5 w-3.5" strokeWidth={1.75} fill={data.pinned ? 'currentColor' : 'none'} />
-          </button>
+          <>
+            <button
+              type="button"
+              className={
+                'nodrag nopan flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors ' +
+                (data.pinned
+                  ? 'bg-[var(--canvas-accent)] text-white'
+                  : 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]')
+              }
+              title={data.pinned ? '已固定：点按取消固定（重新分组时可被重排）' : '固定此岛位置（拖动 / 重新分组时不被移动）'}
+              onClick={e => { e.stopPropagation(); data.onTogglePin?.(data.islandId); }}
+            >
+              <Pin className="h-3.5 w-3.5" strokeWidth={1.75} fill={data.pinned ? 'currentColor' : 'none'} />
+            </button>
+            {/* BEV-335：解散按钮（虚线方框、中性色调） */}
+            <button
+              type="button"
+              className="nodrag nopan flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
+              title="解散簇：拆分为独立小簇"
+              onClick={e => { e.stopPropagation(); data.onDisband?.(data.islandId); }}
+            >
+              <Split className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+          </>
         )}
       </div>
     </div>

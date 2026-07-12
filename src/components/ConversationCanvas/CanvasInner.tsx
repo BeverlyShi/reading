@@ -50,6 +50,9 @@ import { useFocusCluster } from './hooks/useFocusCluster';
 import { useCanvasKeyboard } from './hooks/useCanvasKeyboard';
 import { useSourceNavigation } from './hooks/useSourceNavigation';
 import { useDeleteCluster } from './hooks/useDeleteCluster';
+import { useNodeOrphanSink } from './hooks/useNodeOrphanSink';
+import { useDisbandIsland } from './hooks/useDisbandIsland';
+import { useHardDeleteIsland } from './hooks/useHardDeleteIsland';
 import { useDetailPanel } from './hooks/useDetailPanel';
 import { useUndoShortcuts } from './hooks/useUndoShortcuts';
 import { CanvasOverlays } from './CanvasOverlays';
@@ -154,6 +157,27 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     requestDeleteCluster, handleConfirmDelete,
     pendingCluster, pendingNodeCount,
   } = useDeleteCluster(setSelectedClusterId);
+
+  // BEV-335：脉冲高亮临时 state（孤儿沉底后高亮用）
+  const [visiblePulseClusterId, setVisiblePulseClusterId] = useState<string | null>(null);
+  // 临时消费以消除 unused 警告（待交互层完全集成后移除）
+  void visiblePulseClusterId;
+
+  // BEV-335 S2：删节点（点击即删）
+  // 集成：待修改 useCanvasNodes 以替换 ClusterGroupNode 的 onRequestDelete 回调
+  const { handleDeleteNodeOrphanSink } = useNodeOrphanSink(setVisiblePulseClusterId);
+  void handleDeleteNodeOrphanSink;
+
+  // BEV-335 S3：解散簇
+  // 集成：待修改 useIslandLayout 以替换 IslandRegionNode 的 onDisband 回调
+  const { handleDisbandIsland } = useDisbandIsland();
+  void handleDisbandIsland;
+
+  // BEV-335 S4：彻底删除岛
+  const {
+    pendingIslandId, setPendingIslandId,
+    pendingIsland, handleConfirmHardDelete,
+  } = useHardDeleteIsland();
 
   // 画布派生数据表：nodeById/clusterById、BEV-204 合并折叠视图、BEV-260 来源调色板 + 聚焦降透明。见 useCanvasData。
   const { nodeById, clusterById, foldedNodes, metaByPrimary, primaryByMember, sourceColor, dimOpacity } = useCanvasData(focusBookId);
@@ -590,6 +614,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         deleteError={deleteError} setDeleteError={setDeleteError}
         dontAskAgain={dontAskAgain} setDontAskAgain={setDontAskAgain}
         handleConfirmDelete={handleConfirmDelete}
+        pendingHardDeleteIslandId={pendingIslandId} setPendingHardDeleteIslandId={setPendingIslandId}
+        pendingHardDeleteIslandTitle={pendingIsland?.title}
+        handleConfirmHardDeleteIsland={handleConfirmHardDelete}
       />
     </div>
   );
