@@ -17,6 +17,8 @@ import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import { RelationPicker } from './RelationPicker';
 import { IslandContextMenu } from './IslandContextMenu';
 import { HardDeleteIslandDialog } from './HardDeleteIslandDialog';
+import { DragInsertLineOverlay } from './DragInsertLineOverlay';
+import { DragGhostBadge } from './DragGhostBadge';
 import type { CuratePicks } from './types';
 import type { CanvasCluster, CanvasEdge, CanvasNode, RelationshipType } from '@/services/canvasService';
 
@@ -79,6 +81,10 @@ interface CanvasOverlaysProps {
   islandMenu: { islandId: string; x: number; y: number } | null;
   setIslandMenu: (v: { islandId: string; x: number; y: number } | null) => void;
   handleDisbandIsland?: (islandId: string) => void;
+  // BEV-336：拖动体系视觉
+  ghostBadgeData: { clusterId: string; title: string; outcome: string } | null;
+  shouldShowInsertLine: boolean;
+  insertLineCoords: { x1: number; y1: number; x2: number; y2: number } | null;
 }
 
 export function CanvasOverlays(props: CanvasOverlaysProps) {
@@ -96,6 +102,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
     handleConfirmDelete,
     pendingHardDeleteIslandId, setPendingHardDeleteIslandId, pendingHardDeleteIslandTitle, handleConfirmHardDeleteIsland,
     islandMenu, setIslandMenu, handleDisbandIsland,
+    ghostBadgeData, shouldShowInsertLine, insertLineCoords,
   } = props;
 
   return (
@@ -362,6 +369,10 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
         islandTitle={pendingHardDeleteIslandTitle}
         onConfirm={handleConfirmHardDeleteIsland}
       />
+
+      {/* BEV-336：拖动体系视觉浮层 */}
+      <DragInsertLineOverlay coords={insertLineCoords} visible={shouldShowInsertLine} />
+      {ghostBadgeData && <DragGhostBadge title={ghostBadgeData.title} outcome={ghostBadgeData.outcome} visible={!!ghostBadgeData} />}
     </>
   );
 }

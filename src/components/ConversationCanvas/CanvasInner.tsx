@@ -62,7 +62,7 @@ import { useCanvasEdges } from './hooks/useCanvasEdges';
 import { useConnectLogic } from './hooks/useConnectLogic';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useCanvasNodes } from './hooks/useCanvasNodes';
-// BEV-336: import { useDragState } from './hooks/useDragState'; // 待完整接线
+import { useCanvasDrag } from './hooks/useCanvasDrag';
 import { useIslandMenu } from './hooks/useIslandMenu';
 
 export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null, onOpenAgent }: ConversationCanvasProps) {
@@ -481,12 +481,25 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   });
 
   // 镜头自适应 + 拖拽落库（onNodeDragStop + 首帧 fitView + 可读聚焦 + 面板改宽补偿）见 useCanvasViewport
-  const { onNodeDragStop } = useCanvasViewport({
+  const { onNodeDragStop: onNodeDragStopViewport } = useCanvasViewport({
     wrapperRef, pendingFocusRef, didInitialFitRef,
     rfNodeCount: rfNodes.length, readingPanelWidth,
     highlightClusterId, setHighlightClusterId,
     clusterBoxes, clusterById, islandLayout, islandById, flipEdgeAnchors, islandMode,
   });
+
+  // BEV-336：拖动编排 + 撤销集成
+  const {
+    handleNodeDragStart, handleNodeDrag, handleNodeDragStop: onNodeDragStopDrag,
+    ghostBadgeData, shouldShowInsertLine, insertLineCoords,
+  } = useCanvasDrag();
+
+  const onNodeDragStop = useCallback((...args: any[]) => {
+    // @ts-ignore
+    onNodeDragStopViewport(...args);
+    // @ts-ignore
+    void onNodeDragStopDrag(...args);
+  }, [onNodeDragStopViewport, onNodeDragStopDrag]);
 
   const proOptions = useMemo(() => ({ hideAttribution: true }), []);
 
@@ -572,6 +585,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         nodes={rfNodes}
         edges={rfEdges}
         nodeTypes={NODE_TYPES}
+        onNodeDragStart={curateMode ? undefined : handleNodeDragStart}
+        onNodeDrag={curateMode ? undefined : handleNodeDrag}
         onNodeDragStop={curateMode ? undefined : onNodeDragStop}
         onNodeClick={curateMode ? undefined : handleNodeClick}
         onNodeMouseEnter={curateMode ? undefined : handleNodeMouseEnter}
@@ -632,6 +647,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         pendingHardDeleteIslandTitle={pendingIsland?.title}
         handleConfirmHardDeleteIsland={handleConfirmHardDelete}
         islandMenu={islandMenu} setIslandMenu={setIslandMenu} handleDisbandIsland={handleDisbandIsland}
+        ghostBadgeData={ghostBadgeData} shouldShowInsertLine={shouldShowInsertLine} insertLineCoords={insertLineCoords}
       />
     </div>
   );
