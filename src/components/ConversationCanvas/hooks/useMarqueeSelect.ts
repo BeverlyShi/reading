@@ -25,21 +25,12 @@ import { useCallback, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useReactFlow } from '@xyflow/react';
 import { useCanvasStore } from '@/stores/canvasStore';
-import { createUndoEntry } from '@/services/canvasUndo';
-import * as svc from '@/services/canvasService';
+import { rectsIntersect, rectContains, performFormCluster, performBatchDelete } from '../marqueeLogic';
+import type { MarqueeBox, SelectedItems } from '../marqueeLogic';
 import type { CanvasCluster, CanvasNode } from '@/services/canvasService';
 
-export interface MarqueeBox {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface SelectedItems {
-  nodeIds: Set<string>;
-  clusterIds: Set<string>;
-}
+// 导出给外部组件（如 MarqueeOverlay）
+export type { MarqueeBox, SelectedItems };
 
 export function useMarqueeSelect() {
   const { getNodes } = useReactFlow();
@@ -68,27 +59,8 @@ export function useMarqueeSelect() {
     setMenuPos(null);
   }, []);
 
-  // 判定两个矩形是否相交（选框与节点）
-  const rectsIntersect = useCallback((box1: DOMRect, box2: MarqueeBox): boolean => {
-    return !(
-      box1.right < box2.x
-      || box1.left > box2.x + box2.width
-      || box1.bottom < box2.y
-      || box1.top > box2.y + box2.height
-    );
-  }, []);
 
-  // 判定矩形是否完全包含（多节点簇判定）
-  const rectContains = useCallback((box1: MarqueeBox, box2: DOMRect): boolean => {
-    return (
-      box1.x <= box2.left
-      && box1.x + box1.width >= box2.right
-      && box1.y <= box2.top
-      && box1.y + box1.height >= box2.bottom
-    );
-  }, []);
-
-  // 计算选中：遍历所有 RF 节点，按类型判定
+  // 计算选中：遍历所有 RF 节点，按类型判定（坐标已是 wrapper 相对系）
   const computeSelection = useCallback((box: MarqueeBox) => {
     const nodes = useCanvasStore.getState().nodes;
     const rfNodes = getNodes();
@@ -158,7 +130,7 @@ export function useMarqueeSelect() {
     }
 
     setSelectedItems({ nodeIds, clusterIds });
-  }, [rectsIntersect, rectContains, getNodes]);
+  }, [getNodes]);
 
   // 框选矩形更新（拖拽过程中）
   const updateMarqueeBox = useCallback((box: MarqueeBox) => {
@@ -182,239 +154,60 @@ export function useMarqueeSelect() {
   const handleFormCluster = useCallback(async () => {
     if (selectedItems.clusterIds.size === 0 && selectedItems.nodeIds.size === 0) return;
 
-    try {
-      const state = useCanvasStore.getState();
-      const scope = state.scope;
-      if (!scope) {
-        toast.error('画布未加载');
-        return;
-      }
-
-      const clusters = state.clusters;
-      const nodes = state.nodes;
-
-      // 收集选中的簇及其节点
-      const selectedClusters = Array.from(selectedItems.clusterIds)
-        .map(id => clusters.find(c => c.id === id))
-        .filter((c): c is CanvasCluster => c != null);
-
-      const selectedNodes = Array.from(selectedItems.nodeIds)
-        .map(id => nodes.find(n => n.id === id))
-        .filter((n): n is CanvasNode => n != null);
-
-      // 快照原始状态（用于撤销）
-      const snapshotClusters = selectedClusters.map(c => ({ ...c }));
-      const snapshotNodes = selectedNodes.map(n => ({ ...n }));
-      const snapshotIslands = selectedClusters
-        .map(c => state.islands.find(i => i.id === c.islandId))
-        .filter((i): i is any => i != null)
-        .map(i => ({ ...i }));
-
-      // 创建新岛和新簇
-      const newIslandId = crypto.randomUUID();
-      const newClusterId = crypto.randomUUID();
-
-      // 取选中簇的平均位置作为新岛位置
-      const avgX = selectedClusters.reduce((sum, c) => sum + c.positionX, 0) / Math.max(selectedClusters.length, 1);
-      const avgY = selectedClusters.reduce((sum, c) => sum + c.positionY, 0) / Math.max(selectedClusters.length, 1);
-
-      const firstCluster = selectedClusters[0];
-      const bookId = firstCluster?.bookId ?? null;
-      const projectId = firstCluster?.projectId ?? null;
-
-      const newIsland: any = {
-        id: newIslandId,
-        bookId,
-        projectId,
-        title: null,
-        titleLocked: false,
-        positionX: avgX,
-        positionY: avgY,
-        positionLocked: false,
-        createdAt: Date.now(),
-      };
-
-      // 迁移所有选中节点到新岛下的新簇（按原顺序排序）
-      const migratedNodes = selectedNodes.map((node, idx) => ({
-        ...node,
-        clusterId: newClusterId,
-        orderIndex: idx,
-      }));
-
-      const newCluster: CanvasCluster = {
-        id: newClusterId,
-        bookId: bookId as string | null,
-        projectId: projectId as string | null,
-        islandId: newIslandId,
-        parentClusterId: null,
-        title: null, // 待编辑
-        headline: null,
-        archetype: 'card',
-        sourceMessageId: null,
-        loopNote: null,
-        sourceBookId: null,
-        sourceQuote: null,
-        clusterSource: 'user',
-        cardExpanded: true,
-        collapsed: false,
-        positionX: 0,
-        positionY: 0,
-        positionLocked: true,
-        sortKey: 0,
-        createdAt: Date.now(),
-      };
-
-      // 落库
-      await svc.insertIsland(newIsland);
-      await svc.insertCluster(newCluster, migratedNodes, []);
-
-      // 删除原簇与岛
-      for (const cluster of selectedClusters) {
-        await svc.deleteCluster(cluster.id);
-      }
-
-      // 删除原岛（已无成员）
-      for (const island of snapshotIslands) {
-        const remaining = clusters.filter(c => c.islandId === island.id && !selectedItems.clusterIds.has(c.id));
-        if (remaining.length === 0) {
-          await svc.deleteIsland(island.id);
-        }
-      }
-
-      // 同步内存
-      await state.loadScope(scope);
-
-      // 推撤销栈
-      const entry = createUndoEntry(
-        '成簇',
-        async () => {
-          // undo：恢复原簇和原岛
-          const s = useCanvasStore.getState();
-          for (const island of snapshotIslands) {
-            await svc.insertIsland(island);
-          }
-          for (const cluster of snapshotClusters) {
-            const clusterNodes = snapshotNodes.filter(n => n.clusterId === cluster.id);
-            await svc.insertCluster(cluster, clusterNodes, []);
-          }
-          // 删除新岛新簇
-          await svc.deleteIsland(newIslandId);
-          await s.loadScope(scope);
-        },
-        async () => {
-          // redo：重建新岛新簇
-          const s = useCanvasStore.getState();
-          await svc.insertIsland(newIsland);
-          await svc.insertCluster(newCluster, migratedNodes, []);
-          for (const island of snapshotIslands) {
-            await svc.deleteIsland(island.id);
-          }
-          await s.loadScope(scope);
-        },
-      );
-      state.pushUndo(entry);
-
-      // 设置新岛 ID 用于进编辑态
-      setNewClusteredIslandId(newIslandId);
-
-      setMenuPos(null);
-      exitMarqueeMode();
-      toast.success(`成簇成功（${selectedNodes.length} 个节点）`);
-    } catch (err) {
-      console.error('[canvas] 成簇失败:', err);
-      toast.error(`成簇失败：${err instanceof Error ? err.message : String(err)}`);
+    const state = useCanvasStore.getState();
+    const scope = state.scope;
+    if (!scope) {
+      toast.error('画布未加载');
+      return;
     }
+
+    const clusters = state.clusters;
+    const nodes = state.nodes;
+
+    const selectedClusters = Array.from(selectedItems.clusterIds)
+      .map(id => clusters.find(c => c.id === id))
+      .filter((c): c is CanvasCluster => c != null);
+
+    const selectedNodes = Array.from(selectedItems.nodeIds)
+      .map(id => nodes.find(n => n.id === id))
+      .filter((n): n is CanvasNode => n != null);
+
+    const result = await performFormCluster(selectedClusters, selectedNodes, scope, state);
+    if (!result) return;
+
+    state.pushUndo(result.entry);
+    setNewClusteredIslandId(result.newIslandId);
+    setMenuPos(null);
+    exitMarqueeMode();
+    toast.success(`成簇成功（${selectedNodes.length} 个节点）`);
   }, [selectedItems, exitMarqueeMode]);
 
   // 批量删除
   const handleBatchDelete = useCallback(async () => {
     if (selectedItems.nodeIds.size === 0 && selectedItems.clusterIds.size === 0) return;
 
-    try {
-      const state = useCanvasStore.getState();
-      const scope = state.scope;
-      if (!scope) {
-        toast.error('画布未加载');
-        return;
-      }
-
-      const clusters = state.clusters;
-      const nodes = state.nodes;
-
-      // 快照全部数据（用于撤销）
-      const snapshotClusters = Array.from(selectedItems.clusterIds)
-        .map(id => clusters.find(c => c.id === id))
-        .filter((c): c is CanvasCluster => c != null)
-        .map(c => ({ ...c }));
-
-      const snapshotNodes = snapshotClusters
-        .flatMap(c => nodes.filter(n => n.clusterId === c.id))
-        .map(n => ({ ...n }));
-
-      const snapshotIslands = snapshotClusters
-        .map(c => state.islands.find(i => i.id === c.islandId))
-        .filter((i): i is any => i != null)
-        .map(i => ({ ...i }));
-
-      const clusterCount = selectedItems.clusterIds.size;
-      const nodeCount = selectedItems.nodeIds.size;
-
-      // 删除簇
-      for (const clusterId of selectedItems.clusterIds) {
-        await svc.deleteCluster(clusterId);
-      }
-
-      // 删除孤立岛
-      const deletedIslands = new Set<string>();
-      for (const island of snapshotIslands) {
-        const remaining = clusters.filter(
-          c => c.islandId === island.id && !selectedItems.clusterIds.has(c.id),
-        );
-        if (remaining.length === 0) {
-          await svc.deleteIsland(island.id);
-          deletedIslands.add(island.id);
-        }
-      }
-
-      // 同步内存
-      await state.loadScope(scope);
-
-      // 推撤销栈
-      const entry = createUndoEntry(
-        `删除 ${clusterCount} 个簇（${nodeCount} 个节点）`,
-        async () => {
-          // undo：恢复
-          const s = useCanvasStore.getState();
-          for (const island of snapshotIslands) {
-            await svc.insertIsland(island);
-          }
-          for (const cluster of snapshotClusters) {
-            const clusterNodes = snapshotNodes.filter(n => n.clusterId === cluster.id);
-            await svc.insertCluster(cluster, clusterNodes, []);
-          }
-          await s.loadScope(scope);
-        },
-        async () => {
-          // redo：删除
-          const s = useCanvasStore.getState();
-          for (const clusterId of selectedItems.clusterIds) {
-            await svc.deleteCluster(clusterId);
-          }
-          for (const islandId of deletedIslands) {
-            await svc.deleteIsland(islandId);
-          }
-          await s.loadScope(scope);
-        },
-      );
-      state.pushUndo(entry);
-
-      setMenuPos(null);
-      exitMarqueeMode();
-      toast.success(`删除成功（${clusterCount} 个簇，${nodeCount} 个节点）`);
-    } catch (err) {
-      console.error('[canvas] 批量删除失败:', err);
-      toast.error(`批量删除失败：${err instanceof Error ? err.message : String(err)}`);
+    const state = useCanvasStore.getState();
+    const scope = state.scope;
+    if (!scope) {
+      toast.error('画布未加载');
+      return;
     }
+
+    const entry = await performBatchDelete(
+      selectedItems.clusterIds,
+      selectedItems.nodeIds,
+      state.clusters,
+      state.nodes,
+      state.islands,
+      scope,
+      state,
+    );
+    if (!entry) return;
+
+    state.pushUndo(entry);
+    setMenuPos(null);
+    exitMarqueeMode();
+    toast.success(`删除成功（${selectedItems.clusterIds.size} 个簇，${selectedItems.nodeIds.size} 个节点）`);
   }, [selectedItems, exitMarqueeMode]);
 
   return {

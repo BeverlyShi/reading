@@ -37,8 +37,8 @@ interface CanvasOverlaysProps {
   // 快捷键小抄（缩放药丸 ? 开关；状态归 CanvasInner，Esc/点空白统一收口）
   shortcutsOpen: boolean;
   setShortcutsOpen: (v: boolean) => void;
-  // 成簇 chip（框选 ≥2 游离节点时浮现，Enter 之外的可见入口）
-  selectedFreeCount: number;
+  // 成簇 chip（框选菜单弹出时显示，BEV-338）
+  selectedItems: { nodeIds: Set<string>; clusterIds: Set<string> };
   handleFormCluster: () => void;
   // 去重指示
   dedupRunning: number;
@@ -97,7 +97,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
     marqueeMode, enterMarqueeMode,
     curateMode, handleRegroup, regrouping,
     shortcutsOpen, setShortcutsOpen,
-    selectedFreeCount, handleFormCluster,
+    selectedItems, handleFormCluster,
     dedupRunning, curate, curateCount, curatePicks,
     paneMenu, setPaneMenu, wrapperRef, handleCreateFromMenu, handleCreateCluster,
     selectedCard, clusters, nodes, edges, setSelectedCard, handleDeleteEdge, setEditRelEdgeId, handleSaveEdgeLabel,
@@ -183,7 +183,6 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
           {([
             ['框选要点（一次性）', '点按钮或拖框'],
             ['框选快捷', 'Shift + 拖拽'],
-            ['选中成簇', '⏎'],
             ['删除选中', 'Del / ⌫'],
             ['逐级退出', 'Esc'],
             ['缩放', '滚轮 / 触控板'],
@@ -197,13 +196,12 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
         </div>
       )}
 
-      {/* BEV-178 可见入口补齐：框选 ≥2 游离节点 → 底部中央成簇 chip（与 ⏎ 快捷键同一动作）。
-          原顶部「框选/整理」工具条已退场：框选=Shift+拖拽（RF 默认），整理下沉右键菜单。 */}
-      {!curateMode && selectedFreeCount >= 2 && (
+      {/* BEV-338：框选完弹菜单时显示成簇 chip（菜单包含成簇/删除两个操作）。 */}
+      {!curateMode && selectedItems.nodeIds.size >= 2 && (
         <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-[var(--canvas-node-bd)] bg-background/95 py-1.5 pl-3 pr-1.5 shadow-[var(--canvas-shadow)] backdrop-blur">
-          <span className="text-xs text-muted-foreground tabular-nums">已选 {selectedFreeCount} 个要点</span>
+          <span className="text-xs text-muted-foreground tabular-nums">已选 {selectedItems.nodeIds.size} 个要点</span>
           <Button size="sm" className="h-7 rounded-lg" onClick={handleFormCluster}>
-            成簇 ⏎
+            成簇
           </Button>
         </div>
       )}
@@ -292,7 +290,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
               <Maximize className="h-4 w-4 text-[var(--canvas-sum)]" strokeWidth={1.75} /> 回到全览
             </button>
             <div className="mx-1 my-1 h-px bg-border" />
-            <div className="px-2.5 py-1 text-[11px] text-muted-foreground">Shift+拖拽 框选 · ⏎ 成簇</div>
+            <div className="px-2.5 py-1 text-[11px] text-muted-foreground">Shift+拖拽 框选 · 菜单成簇或删除</div>
           </div>
         );
       })()}

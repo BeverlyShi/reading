@@ -30,7 +30,6 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './canvas.css';
-import { toast } from 'sonner';
 
 import { useCanvasStore } from '@/stores/canvasStore';
 import { Button } from '@/components/ui/button';
@@ -42,12 +41,13 @@ import { type CanvasCardSelection } from './CanvasInfoCard';
 import {
   computeClusterBox, computeAutoPlacement, type ClusterBox,
 } from './canvasLayout';
-import { type CanvasCluster, type CanvasNode, type CanvasScope } from '@/services/canvasService';
+import { type CanvasNode, type CanvasScope } from '@/services/canvasService';
 import { NODE_TYPES } from './constants';
 import type { ConversationCanvasProps, CuratePicks } from './types';
 import { useCanvasData } from './hooks/useCanvasData';
 import { useFocusCluster } from './hooks/useFocusCluster';
 import { useCanvasKeyboard } from './hooks/useCanvasKeyboard';
+import { useMarqueeMouseHandler } from './hooks/useMarqueeMouseHandler';
 import { useSourceNavigation } from './hooks/useSourceNavigation';
 import { useDeleteCluster } from './hooks/useDeleteCluster';
 import { useNodeOrphanSink } from './hooks/useNodeOrphanSink';
@@ -79,7 +79,6 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const loadScope = useCanvasStore(s => s.loadScope);
   const updateClusterPosition = useCanvasStore(s => s.updateClusterPosition);
   const setClusterExpanded = useCanvasStore(s => s.setClusterExpanded);
-  const formCluster = useCanvasStore(s => s.formCluster);
   const pendingFocus = useCanvasStore(s => s.pendingFocusClusterId);
   // BEV-174：刚提炼落地的新簇 id（持续「新」标 + 虚线发光框，由 store 在用户编辑/撤销/切书时清）
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
@@ -108,12 +107,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const { islandMenu, setIslandMenu, handleIslandContextMenu: _dummy } = useIslandMenu();
   // BEV-153：刚新建、需挂载即聚焦标题的节点 id（右键新建 / 把手拖出建点的即时命名）
   const [autoFocusNodeId, setAutoFocusNodeId] = useState<string | null>(null);
-  // BEV-153 框选成簇：被框中的游离节点 id 集、刚成簇待命名的簇 id。
-  // （原「框选模式」按钮已退场：Shift+拖拽即框选（RF 默认），入口提示见右键菜单与快捷键小抄。）
-  const [selectedFreeIds, setSelectedFreeIds] = useState<Set<string>>(new Set());
+  // BEV-338：新簇待命名标记（框选成簇后由 useMarqueeSelect 通过 newClusteredIslandId 触发）
   const [autoEditClusterId, setAutoEditClusterId] = useState<string | null>(null);
-  // 框选拖拽中只更新 ref（不触发渲染，避免每帧重算 rfNodes 导致闪烁）；松手才提交到 state
-  const boxSelectionRef = useRef<Set<string>>(new Set());
   // 卡片选中态：与簇删除选中态（selectedClusterId）相互独立，不混用
   const [selectedCard, setSelectedCard] = useState<CanvasCardSelection | null>(null);
   // 快捷键小抄（缩放药丸 ? 弹出）；Esc / 点空白统一关闭
@@ -227,6 +222,13 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     newClusteredIslandId,
   } = useMarqueeSelect();
 
+  // BEV-338 W3：菜单点外关闭时自动退出框选模式（生命周期补漏）
+  useEffect(() => {
+    if (menuPos || !marqueeMode) return;
+    // menuPos 从有变无（菜单被关闭），如果还在框选模式则自动退出
+    exitMarqueeMode();
+  }, [menuPos, marqueeMode, exitMarqueeMode]);
+
   // 框选成簇后进编辑态（命名新簇）
   useEffect(() => {
     if (!newClusteredIslandId) return;
@@ -238,9 +240,6 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // 簇背景 → 选中簇（删整簇）；各态互斥清空对方（决策 E）。
   const handleNodeClick: NodeMouseHandler = useCallback((_e, node) => {
     setPaneMenu(null);
-    // 单击任一节点 = 结束上一次框选（避免「成簇」按钮残留）
-    boxSelectionRef.current = new Set();
-    setSelectedFreeIds(prev => (prev.size ? new Set() : prev));
     // BEV-174：点击新簇 / 其节点 = 已看到 → 清掉「新」标 + 虚线框（撤销令牌不受影响）
     const recent = useCanvasStore.getState().recentClusterId;
     const clickedClusterId = node.type === 'clusterGroup' ? node.id : node.parentId ?? null;
@@ -279,8 +278,6 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     setPaneMenu(null); // F6：右键菜单关闭
     setIslandMenu(null); // F6：岛菜单同步关闭
     setShortcutsOpen(false);
-    boxSelectionRef.current = new Set();
-    setSelectedFreeIds(prev => (prev.size ? new Set() : prev));
   }, [setIslandMenu]);
 
   // 右键空白 → 弹「新建节点」菜单（方案 B），记录屏幕坐标
@@ -295,66 +292,16 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     setIslandMenu({ islandId, x, y });
   }, [setIslandMenu]);
 
-  // BEV-338：框选鼠标处理（光标 crosshair、记录起点、拖拽更新框、松手弹菜单）
-  const marqueeStartRef = useRef<{ x: number; y: number } | null>(null);
+  // BEV-338：框选鼠标处理（下沉到 useMarqueeMouseHandler，内部完整处理）
+  const { handleMouseDown: handleCanvasPaneMouseDown } = useMarqueeMouseHandler({
+    marqueeMode,
+    wrapperRef,
+    updateMarqueeBox,
+    finishMarquee,
+  });
 
-  const handleCanvasPaneMouseDown = useCallback((e: ReactMouseEvent | MouseEvent) => {
-    if (!marqueeMode || e.button !== 0) return; // 仅左键框选
-
-    const clientRect = wrapperRef.current?.getBoundingClientRect();
-    if (!clientRect) return;
-
-    marqueeStartRef.current = {
-      x: e.clientX - clientRect.left,
-      y: e.clientY - clientRect.top,
-    };
-  }, [marqueeMode]);
-
-  const handleCanvasPaneMouseMove = useCallback((e: MouseEvent) => {
-    if (!marqueeMode || !marqueeStartRef.current) return;
-
-    const clientRect = wrapperRef.current?.getBoundingClientRect();
-    if (!clientRect) return;
-
-    const currentX = e.clientX - clientRect.left;
-    const currentY = e.clientY - clientRect.top;
-    const startX = marqueeStartRef.current.x;
-    const startY = marqueeStartRef.current.y;
-
-    const x = Math.min(startX, currentX);
-    const y = Math.min(startY, currentY);
-    const width = Math.abs(currentX - startX);
-    const height = Math.abs(currentY - startY);
-
-    updateMarqueeBox({ x, y, width, height });
-  }, [marqueeMode, updateMarqueeBox]);
-
-  const handleCanvasPaneMouseUp = useCallback((e: MouseEvent) => {
-    if (!marqueeMode || !marqueeStartRef.current) return;
-
-    const clientRect = wrapperRef.current?.getBoundingClientRect();
-    if (!clientRect) return;
-
-    // 弹菜单在松手位置
-    const x = e.clientX;
-    const y = e.clientY;
-
-    finishMarquee(x, y);
-    marqueeStartRef.current = null;
-  }, [marqueeMode, finishMarquee]);
-
-  // 绑定全局鼠标事件（框选模式下）
-  useEffect(() => {
-    if (!marqueeMode) return;
-
-    document.addEventListener('mousemove', handleCanvasPaneMouseMove, true);
-    document.addEventListener('mouseup', handleCanvasPaneMouseUp, true);
-
-    return () => {
-      document.removeEventListener('mousemove', handleCanvasPaneMouseMove, true);
-      document.removeEventListener('mouseup', handleCanvasPaneMouseUp, true);
-    };
-  }, [marqueeMode, handleCanvasPaneMouseMove, handleCanvasPaneMouseUp]);
+  // BEV-338 W1：旧的 selectedFreeIds 已删除，useCanvasNodes 不再需要（待成簇框改由菜单承载）
+  const emptySet = new Set<string>();
 
   // 手动连线 + 关系判定 + 边操作（onConnect/onConnectEnd/删改边 + pendingEdge/editRelEdgeId）见 useConnectLogic
   const {
@@ -362,18 +309,6 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     handleDeleteEdge, handleSaveEdgeLabel, handleEditRelSelect,
     pendingEdge, editRelEdgeId, setEditRelEdgeId,
   } = useConnectLogic({ scope, anchor, nodeById, clusterById, createNodeAt, setSelectedCard });
-
-
-  // ── BEV-153 框选成簇 ─────────────────────────────────────────────────────────
-  // RF 选择变化（拖框中每帧触发）→ 只记进 ref，不 setState（否则每帧重算 rfNodes → 闪烁）。
-  // 只收「游离节点」（簇 / 簇内子节点 selectable=false，天然不入选）。
-  const handleSelectionChange: OnSelectionChangeFunc = useCallback(({ nodes: sel }) => {
-    boxSelectionRef.current = new Set(sel.filter(n => n.type === 'canvasNode').map(n => n.id));
-  }, []);
-  // 拖框松手 → 把最终选中集合一次性提交到 state（驱动选中环 + 「成簇」按钮）
-  const handleSelectionEnd = useCallback(() => {
-    setSelectedFreeIds(new Set(boxSelectionRef.current));
-  }, []);
 
   // BEV-305：树形岛血缘高亮（悬停站点/卡片时亮整条祖先链）
   const handleNodeMouseEnter: NodeMouseHandler = useCallback((_, node) => {
@@ -401,34 +336,6 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   }, []);
   const curateCount = curatePicks.nodeIds.length + curatePicks.clusterIds.length;
 
-  // 成簇：把选中游离节点收进一个新 user 簇，位置原地保留（换算簇内相对坐标），完成即进入命名
-  const handleFormCluster = useCallback(() => {
-    const picked = nodes.filter(n => n.clusterId === null && selectedFreeIds.has(n.id));
-    if (picked.length < 2) return;
-    const originX = Math.min(...picked.map(n => n.positionX));
-    const originY = Math.min(...picked.map(n => n.positionY));
-    const clusterId = crypto.randomUUID();
-    const cluster: CanvasCluster = {
-      id: clusterId, ...anchor,
-      sourceBookId: null, // 用户框选自建簇无单一来源书（成员节点的来源由各自 birth_batch 追溯）
-      sourceMessageId: null, sourceQuote: null,
-      title: null, clusterSource: 'user',
-      parentClusterId: null, // BEV-260：用户框选自建簇默认一级
-      islandId: null, // BEV-272：新簇默认未分组
-      positionX: originX, positionY: originY, positionLocked: true,
-      createdAt: Date.now(),
-    };
-    const moves = picked.map(n => ({ id: n.id, x: n.positionX - originX, y: n.positionY - originY }));
-    formCluster(cluster, moves)
-      .then(() => {
-        boxSelectionRef.current = new Set();
-        setSelectedFreeIds(new Set());
-        setSelectedNodeId(null);
-        setSelectedClusterId(clusterId);
-        setAutoEditClusterId(clusterId);
-      })
-      .catch(err => { console.error('[canvas] 成簇失败:', err); toast('成簇失败，请重试'); });
-  }, [nodes, selectedFreeIds, anchor, formCluster]);
 
   // 自动命名标记用后即清
   useEffect(() => {
@@ -454,7 +361,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // BEV-333 / F6：撤销/重做快捷键逻辑拆入 useUndoShortcuts hook，瘦身 CanvasInner
   const { handleUndo, handleRedo } = useUndoShortcuts();
 
-  // Esc 逐级退出（关闭一致性）：一次 Esc 只退一级——框选菜单 → 框选模式 → 浮层（岛菜单/右键菜单/改关系/边信息卡）→ 框选选中集 → 节点/簇选中。
+  // Esc 逐级退出（关闭一致性）：一次 Esc 只退一级——框选菜单 → 框选模式 → 浮层（岛菜单/右键菜单/改关系/边信息卡）→ 节点/簇选中。
   // F6：islandMenu 首先级优先，与 paneMenu 互斥。删簇确认 Dialog 开着时让 Radix 自己处理（防连退）；
   // 主题下拉/大纲浮层在 capture 阶段 preventDefault 自行消费。BEV-338：框选菜单和模式优先。
   const handleEscape = useCallback(() => {
@@ -466,24 +373,18 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     if (paneMenu) { setPaneMenu(null); return; }
     if (editRelEdgeId) { setEditRelEdgeId(null); return; }
     if (selectedCard) { setSelectedCard(null); return; }
-    if (selectedFreeIds.size > 0) {
-      boxSelectionRef.current = new Set();
-      setSelectedFreeIds(new Set());
-      return;
-    }
     if (selectedNodeId || selectedClusterId) {
       setSelectedNodeId(null);
       setSelectedClusterId(null);
     }
     // setEditRelEdgeId 穿 hook 边界（useConnectLogic 的稳定 setter），按目录约定显式列入依赖
-  }, [pendingDeleteId, menuPos, setMenuPos, marqueeMode, exitMarqueeMode, shortcutsOpen, islandMenu, setIslandMenu, paneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedFreeIds, selectedNodeId, selectedClusterId]);
+  }, [pendingDeleteId, menuPos, setMenuPos, marqueeMode, exitMarqueeMode, shortcutsOpen, islandMenu, setIslandMenu, paneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedNodeId, selectedClusterId]);
 
-  // 画布键盘快捷键（删簇 / 删节点 / Enter 成簇 / Esc 逐级退出 / Cmd+Z 撤销 / Shift+Cmd+Z 重做）见 useCanvasKeyboard
-  // M1 修复：删簇改统一到 handleDeleteNodeOrphanSink（删+沉底+撤销），参数改名
+  // 画布键盘快捷键（删簇 / 删节点 / Esc 逐级退出 / Cmd+Z 撤销 / Shift+Cmd+Z 重做）见 useCanvasKeyboard
+  // BEV-338：Enter 成簇改入 useMarqueeSelect 菜单操作（框选完松手弹菜单）
   useCanvasKeyboard({
     selectedClusterId, handleDeleteNodeOrphanSink,
     selectedNodeId, handleDeleteNode,
-    selectedFreeIds, handleFormCluster,
     handleEscape,
     handleUndo,
     handleRedo,
@@ -550,7 +451,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     foldedNodes, metaByPrimary, clusterBoxes, clusterById,
     islandLayout, topCountByIsland, cardCountByIsland, islandById,
     focusLayout, focusClusterId, inFocus, islandMode, curateMode, scope, onReadSource,
-    selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds, recentClusterId,
+    selectedClusterId, selectedNodeId, selectedFreeIds: emptySet, highlightClusterId, lineageIds, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
     sourceColor, dimOpacity, pendingRenameIslandId, setPendingRenameIslandId,
     handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
@@ -681,7 +582,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         onNodeDragStart={curateMode ? undefined : handleNodeDragStart}
         onNodeDrag={curateMode ? undefined : handleNodeDrag}
         onNodeDragStop={curateMode ? undefined : onNodeDragStop}
-        onNodeClick={curateMode ? undefined : handleNodeClick}
+        onNodeClick={curateMode || marqueeMode ? undefined : handleNodeClick}
         onNodeMouseEnter={curateMode ? undefined : handleNodeMouseEnter}
         onNodeMouseLeave={curateMode ? undefined : handleNodeMouseLeave}
         onEdgeClick={curateMode ? undefined : handleEdgeClick}
@@ -689,8 +590,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         onPaneContextMenu={curateMode || marqueeMode ? undefined : handlePaneContextMenu}
         onConnect={curateMode ? undefined : onConnect}
         onConnectEnd={curateMode ? undefined : onConnectEnd}
-        onSelectionChange={curateMode ? handleCurateSelectionChange : handleSelectionChange}
-        onSelectionEnd={curateMode ? undefined : handleSelectionEnd}
+        onSelectionChange={curateMode ? handleCurateSelectionChange : undefined}
+        onSelectionEnd={curateMode ? undefined : undefined}
         fitView
         fitViewOptions={{ padding: 0.2 }}
         nodesConnectable={!curateMode && !marqueeMode}
@@ -734,7 +635,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         curateMode={curateMode}
         handleRegroup={handleRegroup} regrouping={regrouping}
         shortcutsOpen={shortcutsOpen} setShortcutsOpen={setShortcutsOpen}
-        selectedFreeCount={selectedFreeIds.size} handleFormCluster={handleFormCluster}
+        selectedItems={selectedItems} handleFormCluster={handleMarqueeFormCluster}
         dedupRunning={dedupRunning}
         curate={curate} curateCount={curateCount} curatePicks={curatePicks}
         paneMenu={paneMenu} setPaneMenu={setPaneMenu} wrapperRef={wrapperRef} handleCreateFromMenu={handleCreateNode} handleCreateCluster={handleCreateCluster}
