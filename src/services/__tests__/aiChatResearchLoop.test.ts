@@ -289,6 +289,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
       .mockResolvedValueOnce(makeRegisterResponse(noContextQ))               // 登记调用，Q 全 no_coverage（被守门拒）
       .mockResolvedValueOnce(makeWebSearchToolCallResponse('search q', ['Q1', 'Q2'])) // 研究轮，模型调 web_search
       .mockResolvedValueOnce(makeRegisterResponse(noContextQ))               // 登记调用，Q 仍 no_coverage（守门放行，已尝试 web）
+      .mockResolvedValueOnce(makeResearchNoteResponse('结论：书内与联网均无覆盖')) // 圈底研究决策（下一圈顶触发软终止）
       .mockResolvedValueOnce(makeStreamResponse(['final']));                 // 作答流式
 
     mockSearchSimilarChunks.mockResolvedValue([]);
@@ -418,6 +419,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}], evidenceWithQuote)) // 登记，Q 无覆盖，带证据（被守门拒）
       .mockResolvedValueOnce(makeWebSearchToolCallResponse('search q', ['Q1'])) // 研究轮，模型调 web_search
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}], evidenceWithQuote)) // 登记，Q 无覆盖（守门放行）
+      .mockResolvedValueOnce(makeResearchNoteResponse('结论：已登记证据，Q1 无进一步覆盖')) // 圈底研究决策（下一圈顶触发软终止）
       .mockResolvedValueOnce(makeStreamResponse(['answer']));                // 作答流式
     mockSearchSimilarChunks.mockResolvedValue([
       {
