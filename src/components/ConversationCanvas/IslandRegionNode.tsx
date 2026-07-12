@@ -34,6 +34,8 @@ export interface IslandRegionData {
   canDisband?: boolean;
   /** BEV-335 T3：右键岛菜单（屏幕坐标 + 岛 id） */
   onContextMenu?: (islandId: string, x: number, y: number) => void;
+  /** BEV-337：新建簇命名完成后推撤销栈 */
+  onPushUndoAfterRename?: (islandId: string, title: string) => Promise<void>;
   [key: string]: unknown;
 }
 export type IslandRegionRFNode = Node<IslandRegionData, 'islandRegion'>;
@@ -48,12 +50,18 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
   // BEV-337：autoRename 标记触发进编辑态（新建簇立即命名）
   useEffect(() => { if (data.autoRename && !editing) setEditing(true); }, [data.autoRename, editing]);
 
-  const commit = () => {
+  const commit = async () => {
     setEditing(false);
     const t = val.trim();
     // BEV-337：未命名空岛 → 静默删除；已命名 → 保存
     if (t) {
-      if (t !== data.title) data.onSaveTitle?.(data.islandId, t);
+      if (t !== data.title) {
+        data.onSaveTitle?.(data.islandId, t);
+        // Z1：新建簇命名完成后推撤销栈
+        if (data.autoRename && data.onPushUndoAfterRename) {
+          await data.onPushUndoAfterRename(data.islandId, t);
+        }
+      }
     } else if (!data.title) {
       // 从未有过名字（新建）→ 删除
       data.onDeleteIsland?.(data.islandId);
@@ -82,6 +90,19 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
       }}
       onContextMenu={handleContextMenu}
     >
+      {/* Z2 空岛按钮：new node CTA */}
+      {data.clusterCount === 0 && !editing && (
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+          <button
+            type="button"
+            className="nodrag nopan pointer-events-auto rounded-lg border border-dashed border-[var(--canvas-accent)] bg-transparent px-3 py-1.5 text-xs font-medium text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
+            title="新建节点"
+            disabled
+          >
+            ＋ 新建节点（或拖卡片进来）
+          </button>
+        </div>
+      )}
       {/* header：岛名双击改名、pin 按钮（nodrag 防止触发拖动） */}
       <div className="absolute left-4 top-2.5 flex items-center gap-2">
         {editing ? (
@@ -89,9 +110,9 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
             ref={inputRef}
             value={val}
             onChange={e => setVal(e.target.value)}
-            onBlur={commit}
+            onBlur={() => { commit().catch(console.error); }}
             onKeyDown={e => {
-              if (e.key === 'Enter') commit();
+              if (e.key === 'Enter') { commit().catch(console.error); }
               else if (e.key === 'Escape') { setVal(data.title ?? ''); setEditing(false); }
             }}
             className="nodrag nopan w-40 rounded-md border border-[var(--canvas-accent)] bg-[var(--canvas-node)] px-2 py-0.5 text-sm font-semibold text-[var(--canvas-title)] outline-none"

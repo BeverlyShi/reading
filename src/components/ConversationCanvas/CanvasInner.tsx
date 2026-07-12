@@ -42,7 +42,7 @@ import { type CanvasCardSelection } from './CanvasInfoCard';
 import {
   computeClusterBox, computeAutoPlacement, type ClusterBox,
 } from './canvasLayout';
-import { type CanvasCluster, type CanvasNode, type CanvasScope, type CanvasIsland } from '@/services/canvasService';
+import { type CanvasCluster, type CanvasNode, type CanvasScope } from '@/services/canvasService';
 import { NODE_TYPES } from './constants';
 import type { ConversationCanvasProps, CuratePicks } from './types';
 import { useCanvasData } from './hooks/useCanvasData';
@@ -64,6 +64,7 @@ import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useCanvasNodes } from './hooks/useCanvasNodes';
 import { useCanvasDrag } from './hooks/useCanvasDrag';
 import { useIslandMenu } from './hooks/useIslandMenu';
+import { useCreateFlow } from './hooks/useCreateFlow';
 
 export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null, onOpenAgent }: ConversationCanvasProps) {
   const curateMode = !!curate;
@@ -81,7 +82,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // BEV-174：刚提炼落地的新簇 id（持续「新」标 + 虚线发光框，由 store 在用户编辑/撤销/切书时清）
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
   const dedupRunning = useCanvasStore(s => s.dedupRunning);
-  const { fitView, zoomIn, zoomOut, screenToFlowPosition } = useReactFlow();
+  const { fitView, zoomIn, zoomOut } = useReactFlow();
 
   // 统一范围（BEV-176 / B-2）：优先 scope，否则回退 book 镜头（向后兼容现有 bookId 调用方）。
   // 用 primitives 做 memo 依赖，避免父层 inline scope 对象每帧换身份触发重载。
@@ -124,8 +125,6 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const [dismissedNewId, setDismissedNewId] = useState<string | null>(null);
   // S3：展开的富节点 id 集合（纯前端视图态、不落库；支持多开，展开浮起不参与布局位移）
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
-  // BEV-337：新建簇时待命名的岛 id —— 进入编辑态的信号
-  const [pendingRenameIslandId, setPendingRenameIslandId] = useState<string | null>(null);
   // BEV-294 / PR1：下钻抽屉（drillNodeId / ConclusionDrillDrawer）退役——溯源收敛为卡底统一「看原文」。
   // 结论卡折叠/展开（持久化，与上面节点级 handleToggleExpand 的临时态无关）：
   // 读 store 当前 cardExpanded 取反 → 落库 + 触发岛重排。
@@ -211,32 +210,12 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     setSelectedNodeId, setSelectedClusterId, setSelectedCard, setAutoFocusNodeId, setExpandedIds,
   });
 
-  // BEV-337：新建簇（右键菜单「新建簇」）——在右键坐标处创建空岛，立即进编辑态
-  const handleCreateCluster = useCallback(() => {
-    if (!paneMenu) return;
-    const flowPos = screenToFlowPosition({ x: paneMenu.x, y: paneMenu.y });
-    const islandId = crypto.randomUUID();
-    const island: CanvasIsland = {
-      id: islandId,
-      bookId: anchor.bookId,
-      projectId: anchor.projectId,
-      title: null,
-      titleLocked: false,
-      positionX: flowPos.x,
-      positionY: flowPos.y,
-      positionLocked: false,
-      createdAt: Date.now(),
-    };
-    useCanvasStore.getState().addIsland(island)
-      .then(() => {
-        setPendingRenameIslandId(islandId);
-        setPaneMenu(null);
-      })
-      .catch(err => {
-        console.error('[canvas] 新建簇失败:', err);
-        toast('新建簇失败，请重试');
-      });
-  }, [paneMenu, anchor, screenToFlowPosition]);
+  // BEV-337：新建流程（簇/节点命名）、撤销栈集成
+  const {
+    pendingRenameIslandId, setPendingRenameIslandId,
+    handleCreateCluster, handleCreateNode: _handleCreateNode,
+    pushUndoAfterRenameCluster, pushUndoAfterRenameNode: _pushUndoAfterRenameNode,
+  } = useCreateFlow({ paneMenu, setPaneMenu, anchor, scope });
 
   // 选中态完全由本组件 state 驱动（不用 RF 内部选中，否则受控 nodes 重渲染会把它冲掉）
   // 点击对象分流：富节点 → 展开（卡片内 header 处理，此处不响应）；旧节点 → 节点卡片；
@@ -499,7 +478,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleDeleteNodeById, handleDeleteNodeOrphanSink, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
-    handleDisbandIsland, handleIslandContextMenu,
+    handleDisbandIsland, handleIslandContextMenu, pushUndoAfterRenameCluster,
   });
 
   // 数据 → RF 边 + 锚点解析 + 翻边（nodeCenterById/resolveHandles/rfEdges/flipEdgeAnchors）见 useCanvasEdges
