@@ -151,8 +151,10 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
   }
 
   // ─── 守门观察 ───────────────────────────────────────────────────────────────
-  const ledgerEIds = new Set(tc.ledger.evidence.map(e => e.id));
-  const gateSignals = detectGateSignals(emitted, ledgerEIds, false, tc.toolState.didSearch);
+  // BEV-329：E/W 独立编号——按 source 拆两个集合，W 混进 E 集合会让编造的 [E n] 借 W 同号蒙混
+  const ledgerEIds = new Set(tc.ledger.evidence.filter(e => e.source !== 'web').map(e => e.id));
+  const ledgerWIds = new Set(tc.ledger.evidence.filter(e => e.source === 'web').map(e => e.id));
+  const gateSignals = detectGateSignals(emitted, ledgerEIds, false, tc.toolState.didSearch, ledgerWIds);
   trace.traceGate(gateSignals, 'answer', tc.turnType);  // BEV-326 S8：增加 turnType
   if (gateSignals.wouldIntercept) {
     trace.traceExit(`[守门观察] 检测到拦截条件：无有效背书 / 编造编号 / 裸答风险`);

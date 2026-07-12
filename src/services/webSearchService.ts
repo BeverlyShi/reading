@@ -4,7 +4,7 @@
  */
 
 import { appFetch } from './httpClient';
-import { detectQueryLang, getRerankThresholds } from './rerankService';
+import { detectQueryLang, getWebRerankThresholds } from './rerankService';
 import { isTauri } from './env';
 import { getKeychainKey } from './apiKeyStore';
 
@@ -186,8 +186,8 @@ async function rerankWebResults(query: string, results: WebSearchResult[]): Prom
     const withScores = results.map((r, i) => ({ result: r, score: scores[i] }));
     withScores.sort((a, b) => b.score - a.score);
 
-    const thresholds = await getRerankThresholds();
-    // Web 复用 book 的阈值（计划 D 说暂沿用）
+    const thresholds = await getWebRerankThresholds();
+    // Web 侧独立阈值键（默认值暂沿用 book 的 0.25/0.15，待 snippet 两组题标定后单独调）
     const t_low = thresholds.tLow;
 
     // 过滤低分（< t_low）

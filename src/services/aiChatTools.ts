@@ -392,8 +392,9 @@ export async function executeToolCalls(
       // BEV-311 D6b：指定书名对不上而被路由退回时，把退回去向明确前置告知模型（不再悄悄退回）
       if (route.redirectNote) resultText = route.redirectNote + '\n\n' + resultText;
 
-      // BEV-329 升级链：book 连续弱 2 圈 → 注入升级指令
-      if (state.consecutiveWeakRounds >= 2) {
+      // BEV-329 升级链：book 连续弱 2 圈 → 注入升级指令（web 已确认不可用时不注入——
+      // 否则指令要求「必须 web_search 且不得判 no_coverage」与防死锁放行互相矛盾，白耗轮次）
+      if (state.consecutiveWeakRounds >= 2 && !state.webUnavailable) {
         resultText += '\n\n【升级提示】书内检索连续未获得高质量结果。如存在未覆盖的子问题，请调用 web_search 进行联网检索（务必包含 q_ids 参数以标记升级的子问题），不得直接判定 no_coverage。';
         // 落盘升级事件
         trace.traceEscalation({

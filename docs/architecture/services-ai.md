@@ -22,19 +22,20 @@
 | **工具集成** | `aiChatTools.ts`：web_search/read_webpage 工具 + 预算计数（search ≤3/read ≤2）+ 缓存 + q_ids 标记升级 | ✅ 已完成 |
 | **W 账本** | `aiChatLedger.ts`：EvidenceEntry 加 source='web' + web 锚点 + LedgerState.nextWebEvidenceId；`aiChatLedgerOps.ts` W 登记校验 | ✅ 已完成 |
 | **出口守门** | `answerGate.ts`：W 标记检测 + 编造拦截；`aiChatAnswerVerify.ts`：W 悬空检测 + 蕴含校验 | ✅ 已完成 |
-| **升级链** | 书内连续弱 2 圈 → 升级指令注入；Q 级守门（no_coverage 需先尝试 web）；防死锁（web 不可用放行）；trace 落盘 | ✅ 已完成 |
+| **升级链** | 书内连续弱 2 圈 → 升级指令注入（web 已知不可用时不注入）+ 原「弱 2 圈认怂出口」让位为升级窗口，须 web 也枯竭（连续弱 2 圈或不可用）才认怂退出，模型不响应升级时由 5 圈硬终止兜底；Q 级守门（no_coverage 需先尝试 web）；防死锁（web 不可用放行）；trace 落盘 | ✅ 已完成 |
 | **前端渲染** | [W n] 标记渲染 | ⏳ PR2 |
 
 **客户端直连与密钥管理**：
 - **Tavily**（`api.tavily.com`）：英文优先，新闻源丰富，客户端直连
 - **博查**（`api.bochaai.com`）：中文优先，跨语言检索词消解，客户端直连
 - **应用密钥**：Tavily/博查 两个供应商 key 由用户在**设置页面输入框**配置，存储到 macOS Keychain（提供名 `tavily` / `bocha`），`apiKeyStore` 统一读写；缺 key 时对应供应商不可用、触发 fallback（中文缺博查→试 Tavily；英文缺 Tavily→试博查）
-- **Rerank & Fetch**：SiliconFlow rerank 和兜底原生抓取（appFetch）仍为代理服务器侧（历史设计，未部署未启用；`proxy/server.js` 留作将来分发迁移参考）
+- **Rerank & 兜底抓取**：rerank 直连硅基流动官方 API（`VITE_EMBEDDING_PROXY_URL=https://api.siliconflow.cn`，名字有历史包袱、实为直连）；read_webpage 的降级兜底是客户端 `appFetch` 直接 GET 目标页。`proxy/server.js` 从未部署、当前架构不使用，留作将来分发迁代理的参考
 
 **账本数据结构**：
 - `EvidenceEntry.source: 'book' | 'web'`：区分来源
 - 书籍证据：sourceIndex + chunkId + cfiStart/cfiEnd + bookId 等（E 编号）
 - 网页证据：无 sourceIndex；web 字段含 { url, pageTitle, publishedAt, fetchedAt }（W 编号，独立序列从 1 起）
+- **W 证据不持久化**（账本即缓存，当轮有效）：`chat_evidence` 表无 source 列且主键 (conversation_book_id, e_id) 与 E 同号会撞键——`appendEvidence` 显式跳过 W 条目、`loadPersistedLedger` 恢复的恒为书内证据；将来若需跨会话恢复 W 须新增迁移（独立表），禁止在 SQL 里引用不存在的 source 列（会整条查询报错、账本清空）
 - `LedgerState.nextWebEvidenceId`：W 编号计数器
 
 **工具定义**（研究环可用）：
