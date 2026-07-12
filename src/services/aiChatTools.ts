@@ -148,7 +148,7 @@ export async function executeToolCalls(
       state.withCitation = true;
       state.didSearch = true; // BEV-313 D2：本轮有检索尝试
       if (searchableIds.length === 0) {
-        trace.traceRetrieval(query, [], route.crossBook, round);
+        trace.traceRetrieval(query, [], route.crossBook, round, detectQueryLang(query));
         resultText = formatNoIndexResult(unindexedBookStates, route.crossBook);
         // BEV-313 D2：无索引也算弱命中，计数 +1
         state.consecutiveWeakRounds++;
@@ -184,7 +184,8 @@ export async function executeToolCalls(
           route.crossBook,
           round,
           detectQueryLang(query),
-          rerankDegraded
+          rerankDegraded,
+          filteredCount
         );
 
         // 三态：有精排分→判定；无精排但有命中→不动计数；零命中→判定
@@ -204,7 +205,9 @@ export async function executeToolCalls(
         }
         // 降级轮（无精排分但有命中）：什么都不做，计数保持不变
 
-        if (hits.length > 0 && filteredFresh.length === 0) {
+        // BEV-328 低分过滤走零命中口径：情况 a（fresh.length===0）用"已给出"，
+        // 情况 b（fresh.length>0 但 filteredFresh.length===0）用零命中格式，防诱导编造
+        if (hits.length > 0 && filteredFresh.length === 0 && fresh.length === 0) {
           resultText = '本次检索命中的段落已在前面的检索结果中给出，请直接引用对应的 [段落 N]。';
         } else {
           const startIndex = state.sources.length;
@@ -339,7 +342,7 @@ function capCrossHits(hits: SemanticSearchHit[]): SemanticSearchHit[] {
  * @param tLow 低分阈值
  * @returns 过滤后的段落与被过滤数量
  */
-function filterLowRerank(
+export function filterLowRerank(
   hits: SemanticSearchHit[],
   tLow: number,
 ): { filtered: SemanticSearchHit[]; removedCount: number } {

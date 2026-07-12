@@ -4,10 +4,12 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { routeSearch } from '../aiChatTools';
+import { routeSearch, filterLowRerank } from '../aiChatTools';
+import { formatToolResult, formatCrossBookResult } from '../prompts/chat';
 import { fetchChunksById } from '../semanticSearchService';
 import { getDb } from '../db';
 import type { BookContext, ResearchScope } from '../aiChatService';
+import type { SemanticSearchHit } from '../semanticSearchService';
 
 vi.mock('../db');
 
@@ -277,6 +279,100 @@ describe('routeSearch 与 fetchChunksById', () => {
         expect.stringContaining('LEFT JOIN chapter_chunks'),
         ['p1', 'p2', 'p3'],
       );
+    });
+  });
+
+  // ── filterLowRerank 单元测试（BEV-328） ──
+
+  describe('filterLowRerank', () => {
+    const mockHit = (rerankScore?: number, id: string = 'chunk1'): SemanticSearchHit => ({
+      chunk: {
+        id,
+        bookId: 'book-A',
+        chapterChunkId: 'ch1',
+        text: '测试段落',
+        charCount: 10,
+        cfiStart: 'cfi1',
+        cfiEnd: 'cfi2',
+        seq: 0,
+      },
+      score: 0.8,
+      ...(rerankScore !== undefined ? { rerankScore } : {}),
+    });
+
+    it('无 rerankScore（降级轮）：返回完整列表，removedCount=0', () => {
+      const hits = [mockHit(undefined, 'c1'), mockHit(undefined, 'c2')];
+      const result = filterLowRerank(hits, 0.15);
+      expect(result.filtered.length).toBe(2);
+      expect(result.removedCount).toBe(0);
+    });
+
+    it('混合分数：过滤低于 tLow 的段落', () => {
+      const hits = [
+        mockHit(0.25, 'c1'), // >= 0.15，保留
+        mockHit(0.10, 'c2'), // < 0.15，过滤
+        mockHit(0.20, 'c3'), // >= 0.15，保留
+        mockHit(0.05, 'c4'), // < 0.15，过滤
+      ];
+      const result = filterLowRerank(hits, 0.15);
+      expect(result.filtered.length).toBe(2);
+      expect(result.filtered.map(h => h.chunk.id)).toEqual(['c1', 'c3']);
+      expect(result.removedCount).toBe(2);
+    });
+
+    it('全部低分：返回空列表', () => {
+      const hits = [
+        mockHit(0.10, 'c1'),
+        mockHit(0.08, 'c2'),
+        mockHit(0.12, 'c3'),
+      ];
+      const result = filterLowRerank(hits, 0.15);
+      expect(result.filtered.length).toBe(0);
+      expect(result.removedCount).toBe(3);
+    });
+
+    it('全部高分：返回完整列表', () => {
+      const hits = [
+        mockHit(0.25, 'c1'),
+        mockHit(0.30, 'c2'),
+        mockHit(0.20, 'c3'),
+      ];
+      const result = filterLowRerank(hits, 0.15);
+      expect(result.filtered.length).toBe(3);
+      expect(result.removedCount).toBe(0);
+    });
+
+    it('边界：恰好等于 tLow 的分数保留', () => {
+      const hits = [
+        mockHit(0.15, 'c1'), // 恰好等于 tLow
+        mockHit(0.149, 'c2'), // 略低于 tLow
+      ];
+      const result = filterLowRerank(hits, 0.15);
+      expect(result.filtered.length).toBe(1);
+      expect(result.filtered[0].chunk.id).toBe('c1');
+      expect(result.removedCount).toBe(1);
+    });
+  });
+
+  // ── BEV-328 集成回归测试：全低分过滤走零命中口径 ──
+
+  describe('BEV-328 低分过滤集成回归', () => {
+    it('全低分过滤后的 resultText 不含「请直接引用」字样', () => {
+      // 全低分过滤的结果是空数组，传给 formatToolResult 应返回零命中文案
+      const emptyHits: SemanticSearchHit[] = [];
+      const resultText = formatToolResult(emptyHits, '《测试书》');
+
+      // 验证零命中文案包含"禁止使用 [段落 N]"，不应包含"请直接引用"
+      expect(resultText).toContain('禁止使用 [段落 N]');
+      expect(resultText).not.toContain('请直接引用');
+    });
+
+    it('跨书全低分过滤后的 resultText 不含「请直接引用」字样', () => {
+      const emptyHits: SemanticSearchHit[] = [];
+      const resultText = formatCrossBookResult(emptyHits, () => '《书》');
+
+      expect(resultText).toContain('禁止使用 [段落 N]');
+      expect(resultText).not.toContain('请直接引用');
     });
   });
 });

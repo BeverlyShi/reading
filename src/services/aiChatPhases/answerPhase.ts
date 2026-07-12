@@ -181,7 +181,7 @@ export function stripLeadingTitleEcho(text: string, title: string): string {
 
   // 规范化标题：去粗体、去标题标记、去空白、去末尾标点
   const normalize = (s: string): string =>
-    s.replace(/\*\*/g, '').replace(/^#+\s*/g, '').trim().replace(/[？?。，、；:）)]*$/, '');
+    s.replace(/\*\*/g, '').replace(/^#+\s*/g, '').trim().replace(/[？?。，、；：:）)]*$/, '');
 
   const normalizedTitle = normalize(title);
   const lines = text.split('\n');

@@ -142,14 +142,15 @@ export function traceRoute(
 }
 
 /** 一次检索的 query / 命中数 / 每段相似度分数 + chunk + 来源书。BEV-328：支持精排分数和语言检测。零命中显式警示。BEV-317 D2-②：支持 round 参数 */
-export function traceRetrieval(query: string, hits: SemanticSearchHit[], crossBook: boolean, round?: number, queryLang?: string, rerankDegraded?: boolean): void {
+export function traceRetrieval(query: string, hits: SemanticSearchHit[], crossBook: boolean, round?: number, queryLang?: string, rerankDegraded?: boolean, filteredCount?: number): void {
   if (!enabled()) return;
   const scoreLabel = hits.some(h => h.rerankScore !== undefined) ? '精排' : '相似度';
-  console.log(`[检索] query「${preview(query, 120)}」· ${crossBook ? '跨书' : '单书'} · 命中 ${hits.length} 段`);
+  const filterStr = filteredCount !== undefined && filteredCount > 0 ? ` · 低分过滤 ${filteredCount} 段` : '';
+  console.log(`[检索] query「${preview(query, 120)}」· ${crossBook ? '跨书' : '单书'} · 命中 ${hits.length} 段${filterStr}`);
   if (hits.length === 0) {
     console.log('[检索]   ⚠ 零命中——没检索到 / 书未建向量索引 / 无 siliconflow key（此时 agent 只能空答）');
     // fire-and-forget sink（即使零命中也记录）
-    void sinkRetrieval(query, hits, crossBook, round, queryLang, rerankDegraded);
+    void sinkRetrieval(query, hits, crossBook, round, queryLang, rerankDegraded, filteredCount);
     return;
   }
   const textLen = isFull() ? 200 : 50;
@@ -158,7 +159,7 @@ export function traceRetrieval(query: string, hits: SemanticSearchHit[], crossBo
     console.log(`[检索]   #${i + 1} ${scoreLabel}=${score.toFixed(4)} · chunk=${h.chunk.id} · book=${h.chunk.bookId} · ${preview(h.chunk.text, textLen)}`);
   });
   // fire-and-forget sink（不阻塞主循环）
-  void sinkRetrieval(query, hits, crossBook, round, queryLang, rerankDegraded);
+  void sinkRetrieval(query, hits, crossBook, round, queryLang, rerankDegraded, filteredCount);
 }
 
 /** 工具返回给模型的内容（前 200 字）。 */
