@@ -152,18 +152,18 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
         ) : (
           <span
             onDoubleClick={() => data.editable && setEditing(true)}
-            title={data.editable ? '双击改岛名' : undefined}
+            title={data.editable ? '双击改簇名' : undefined}
             className={
               'rounded-md px-1.5 py-0.5 text-[13px] font-semibold text-[var(--canvas-title)] ' +
               (data.editable ? 'cursor-text hover:bg-[var(--canvas-accent-tint)]' : 'cursor-default opacity-70')
             }
           >
-            {data.title || '未命名岛'}
+            {data.title || '未命名簇'}
           </span>
         )}
-        {/* 「N 簇 · N 卡」文案（tabular-nums 对齐数字） */}
+        {/* 「N 节点 · N 卡」文案（tabular-nums 对齐数字） */}
         <span className="shrink-0 rounded-full bg-transparent text-[11px] font-medium text-[var(--canvas-sum)]" style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {data.clusterCount} 簇 · {data.cardCount ?? 0} 卡
+          {data.clusterCount} 节点 · {data.cardCount ?? 0} 卡
         </span>
         {data.editable && (
           <>
@@ -175,7 +175,7 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
                   ? 'bg-[var(--canvas-accent)] text-white'
                   : 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]')
               }
-              title={data.pinned ? '已固定：点按取消固定（重新分组时可被重排）' : '固定此岛位置（拖动 / 重新分组时不被移动）'}
+              title={data.pinned ? '已固定：点按取消固定（重新分组时可被重排）' : '固定此簇位置（拖动 / 重新分组时不被移动）'}
               onClick={e => { e.stopPropagation(); data.onTogglePin?.(data.islandId); }}
             >
               <Pin className="h-3.5 w-3.5" strokeWidth={1.75} fill={data.pinned ? 'currentColor' : 'none'} />
@@ -190,7 +190,7 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
                   ? 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]'
                   : 'text-[var(--canvas-sum)] opacity-40 cursor-not-allowed')
               }
-              title={data.canDisband ? '解散簇：拆分为独立小簇' : '只有一个顶层节点，无可解散'}
+              title={data.canDisband ? '解散簇：拆分为独立小节点' : '只有一个顶层节点，无可解散'}
               onClick={e => { e.stopPropagation(); data.onDisband?.(data.islandId); }}
             >
               <Split className="h-3.5 w-3.5" strokeWidth={1.75} />

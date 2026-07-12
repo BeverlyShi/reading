@@ -48,11 +48,13 @@ export class CanvasUndoManager {
   private busy = false; // BEV-333 / F5：并发防护，undo/redo 互斥
 
   /**
-   * 压入新操作（清空 redo 栈，上限 100 FIFO）
+   * 压入新操作（user 来源清空 redo 栈，auto 预留不影响用户重做历史；上限 100 FIFO）
    */
   push(entry: CanvasUndoEntry): void {
-    // 清空 redo 栈：有新操作进来就失效了
-    this.redoStack = [];
+    // G3：仅 user 来源清 redo——auto 栈预留不影响用户重做历史
+    if (entry.source === 'user') {
+      this.redoStack = [];
+    }
 
     // 按来源分栈
     const targetStack = entry.source === 'auto' ? this.autoStack : this.userStack;

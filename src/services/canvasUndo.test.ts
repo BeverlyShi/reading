@@ -205,6 +205,41 @@ describe('CanvasUndoManager', () => {
     expect(state.autoStack.length).toBe(1);
   });
 
+  it('G3：auto 源不清 redo 栈（预留栈不影响用户重做历史）', async () => {
+    const manager = new CanvasUndoManager();
+    const userEntry: CanvasUndoEntry = {
+      id: '1',
+      label: '用户操作',
+      source: 'user',
+      undo: async () => {},
+      redo: async () => {},
+    };
+    const autoEntry: CanvasUndoEntry = {
+      id: '2',
+      label: 'auto 操作',
+      source: 'auto',
+      undo: async () => {},
+      redo: async () => {},
+    };
+
+    // 1. push user 操作
+    manager.push(userEntry);
+    expect(manager.canRedo()).toBe(false);
+
+    // 2. undo user 操作，redo 栈有内容
+    await manager.undo();
+    expect(manager.canRedo()).toBe(true);
+
+    // 3. push auto 操作，不应清空 redo 栈
+    manager.push(autoEntry);
+    expect(manager.canRedo()).toBe(true); // redo 栈应保留
+
+    // 验证可以重做 user 操作
+    const redoResult = await manager.redo();
+    expect(redoResult.error).toBeUndefined();
+    expect(redoResult.label).toBe('用户操作');
+  });
+
   it('BEV-333 / F5：并发防护——busy 期间第二次 undo 被拒', async () => {
     const manager = new CanvasUndoManager();
     let undoExecuting = false;

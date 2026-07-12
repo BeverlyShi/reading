@@ -274,7 +274,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
               type="button"
               disabled={regrouping}
               onClick={() => { setPaneMenu(null); handleRegroup(); }}
-              title="重新按语义分组并重排（已固定/pin 的岛保持不动）"
+              title="重新按语义分组并重排（已固定/pin 的簇保持不动）"
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent disabled:opacity-50"
             >
               {regrouping

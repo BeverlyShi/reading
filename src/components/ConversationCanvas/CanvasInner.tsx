@@ -300,15 +300,15 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     finishMarquee,
   });
 
-  // BEV-338 W1：旧的 selectedFreeIds 已删除，useCanvasNodes 不再需要（待成簇框改由菜单承载）
-  const emptySet = new Set<string>();
-
   // 手动连线 + 关系判定 + 边操作（onConnect/onConnectEnd/删改边 + pendingEdge/editRelEdgeId）见 useConnectLogic
   const {
     onConnect, onConnectEnd,
     handleDeleteEdge, handleSaveEdgeLabel, handleEditRelSelect,
     pendingEdge, editRelEdgeId, setEditRelEdgeId,
   } = useConnectLogic({ scope, anchor, nodeById, clusterById, createNodeAt, setSelectedCard });
+
+  // BEV-338 W1：旧的 selectedFreeIds 已删除，useCanvasNodes 不再需要（待成簇框改由菜单承载）
+  const emptySet = new Set<string>();
 
   // BEV-305：树形岛血缘高亮（悬停站点/卡片时亮整条祖先链）
   const handleNodeMouseEnter: NodeMouseHandler = useCallback((_, node) => {

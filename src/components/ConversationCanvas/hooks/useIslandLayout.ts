@@ -217,10 +217,30 @@ export function useIslandLayout(opts: {
       .map(c => [c.id, c.islandId]);
     try {
       await regroupIslands();
+
+      // G2：推撤销栈入 user 栈（undo=恢复快照，redo=重放整理）
+      const scope = st.scope;
+      if (scope) {
+        const entry = createUndoEntry(
+          '整理',
+          async () => {
+            // undo：恢复快照
+            await restoreIslandSnapshot(snapIslands, snapAssign);
+          },
+          async () => {
+            // redo：重放整理 + 重读
+            const s = useCanvasStore.getState();
+            await regroupIslands();
+            await s.loadScope(scope);
+          },
+        );
+        st.pushUndo(entry);
+      }
+
       if (!silent) {
-        toast('已按语义重新分组（固定的岛未动）', {
+        toast('已按语义重新分组（固定的簇未动）', {
           duration: 8000,
-          action: { label: '撤销', onClick: () => { void restoreIslandSnapshot(snapIslands, snapAssign); } },
+          action: { label: '撤销', onClick: () => { void useCanvasStore.getState().undoLast(); } },
         });
       }
     } catch (e) {

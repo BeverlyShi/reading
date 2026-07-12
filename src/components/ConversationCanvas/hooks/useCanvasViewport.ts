@@ -62,7 +62,7 @@ export function useCanvasViewport(opts: {
       const { x, y } = node.position;
       void updateIslandPosition(islandId, x, y, true);
       if (!wasPinned) {
-        const title = islandById.get(islandId)?.title || '未命名岛';
+        const title = islandById.get(islandId)?.title || '未命名簇';
         toast(`「${title}」已固定，整理时不再重排`, {
           action: { label: '撤销固定', onClick: () => { void updateIslandPosition(islandId, x, y, false); } },
         });

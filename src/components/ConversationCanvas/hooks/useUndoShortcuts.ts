@@ -16,7 +16,10 @@ export function useUndoShortcuts() {
   const handleUndo = useCallback(async () => {
     const result = await undoLast();
     if (result.error) {
-      // 静默失败（无可撤销操作、或执行失败）
+      // G4：统一失败文案（执行失败=目标已变化，已跳过；无可撤销=无提示）
+      if (!result.error.includes('没有可撤销')) {
+        toast.error('撤销失败：目标已变化，已跳过');
+      }
       return;
     }
     if (result.label) {
@@ -27,7 +30,10 @@ export function useUndoShortcuts() {
   const handleRedo = useCallback(async () => {
     const result = await redoLast();
     if (result.error) {
-      // 静默失败（无可重做操作、或执行失败）
+      // G4：统一失败文案（执行失败=目标已变化，已跳过；无可重做=无提示）
+      if (!result.error.includes('没有可重做')) {
+        toast.error('撤销失败：目标已变化，已跳过');
+      }
       return;
     }
     if (result.label) {
