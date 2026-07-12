@@ -34,6 +34,13 @@ export function useDisbandIsland() {
           return;
         }
 
+        // G1 退化保护：该岛只有单个顶层节点，解散不会改变结构
+        const topLevelClusters = clusters.filter(c => c.islandId === islandId && !c.parentClusterId);
+        if (topLevelClusters.length <= 1) {
+          toast.info('该簇只有一个顶层节点，解散不会改变结构');
+          return;
+        }
+
         // 执行解散（顶层簇各成新岛 + 删原岛 + 捕获备份用于撤销）
         const { newIslands, origSnapshot, clusterIslandIdBackup } = await disbandIsland(
           scope,
