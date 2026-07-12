@@ -470,7 +470,7 @@ describe('sendMessage — tool_calls 路径', () => {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
     expect(mockSearchSimilarChunks).toHaveBeenCalledWith(
-      'book-001', '焦油坑 软件工程', 5,
+      'book-001', '焦油坑 软件工程', 5, { rerank: true },
     );
   });
 
@@ -851,8 +851,8 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
     });
 
     // 多查时每查取 3 段
-    expect(mockSearchSimilarChunks).toHaveBeenNthCalledWith(1, 'book-001', 'week 1', 3);
-    expect(mockSearchSimilarChunks).toHaveBeenNthCalledWith(2, 'book-001', 'week 2', 3);
+    expect(mockSearchSimilarChunks).toHaveBeenNthCalledWith(1, 'book-001', 'week 1', 3, { rerank: true });
+    expect(mockSearchSimilarChunks).toHaveBeenNthCalledWith(2, 'book-001', 'week 2', 3, { rerank: true });
     // 段落编号跨调用连续（index 1、2），与 [段落 N] 对齐
     const sources = onSources.mock.calls[onSources.mock.calls.length - 1][0];
     expect(sources.map((s: { index: number }) => s.index)).toEqual([1, 2]);
@@ -1094,7 +1094,7 @@ describe('二期 · 跨书检索路由', () => {
     await sendMessage(MULTI_CTX, [], '这个主题讲了什么', {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
-    expect(mockSearchAcrossBooks).toHaveBeenCalledWith(['book-A', 'book-B'], '主题概要', 2);
+    expect(mockSearchAcrossBooks).toHaveBeenCalledWith(['book-A', 'book-B'], '主题概要', 2, { rerank: true });
     expect(mockSearchSimilarChunks).not.toHaveBeenCalled();
   });
 
@@ -1105,7 +1105,7 @@ describe('二期 · 跨书检索路由', () => {
     await sendMessage(MULTI_CTX, [], '书B讲了什么', {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
-    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', '书B 内容', 5);
+    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', '书B 内容', 5, { rerank: true });
     expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
   });
 
@@ -1121,7 +1121,7 @@ describe('二期 · 跨书检索路由', () => {
     await sendMessage(focusCtx, [], 'x', {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
-    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', 'q', 5);
+    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', 'q', 5, { rerank: true });
     expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
   });
 
@@ -1142,7 +1142,7 @@ describe('二期 · 跨书检索路由', () => {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
     // 仍退回锚点书 book-B 检索，不跨书
-    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', 'q', 5);
+    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', 'q', 5, { rerank: true });
     expect(mockSearchAcrossBooks).not.toHaveBeenCalled();
     // 研究轮（calls[2]）body 里的 tool message 带明确退回提示
     const researchBody = JSON.parse(mockFetch.mock.calls[2][1].body);
@@ -1186,7 +1186,7 @@ describe('二期 · 跨书检索路由', () => {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
     // 无 book_ids 参数时，多书无 focus → 跨书检索
-    expect(mockSearchAcrossBooks).toHaveBeenCalledWith(['b1', 'b2'], '工作 方法', 2);
+    expect(mockSearchAcrossBooks).toHaveBeenCalledWith(['b1', 'b2'], '工作 方法', 2, { rerank: true });
     expect(mockSearchSimilarChunks).not.toHaveBeenCalled();
   });
 
@@ -1218,7 +1218,7 @@ describe('二期 · 跨书检索路由', () => {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(), onSources,
     });
     // 虽在多书主题里，但这轮只搜了一本（route.crossBook=false）→ 不加角标，避免 CitationList 每条冒出同一个《书B》
-    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', '书B 内容', 5);
+    expect(mockSearchSimilarChunks).toHaveBeenCalledWith('book-B', '书B 内容', 5, { rerank: true });
     const sources = onSources.mock.calls[onSources.mock.calls.length - 1][0];
     expect(sources[0].bookTitle).toBeUndefined();
     expect(sources[0].bookId).toBeUndefined();
@@ -1330,7 +1330,7 @@ describe('BEV-300 · 检索端无索引显式化', () => {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
     // 只对有索引的 book-A 发起跨书检索
-    expect(mockSearchAcrossBooks).toHaveBeenCalledWith(['book-A'], '主题概要', 2);
+    expect(mockSearchAcrossBooks).toHaveBeenCalledWith(['book-A'], '主题概要', 2, { rerank: true });
     // 回灌结果末尾按 none 状态附注《书B》（含"尚未建立"）在研究轮（calls[2]）中
     const researchBody = JSON.parse((mockFetch.mock.calls[2][1] as { body: string }).body);
     const toolMsg = researchBody.messages.find((m: { role: string }) => m.role === 'tool');

@@ -23,12 +23,14 @@ const {
   mockExecute,
   mockFetch,
   mockSearchSimilarChunks,
+  mockRerankDocuments,
 } = vi.hoisted(() => ({
   mockGetApiKey: vi.fn().mockResolvedValue('sk-test'),
   mockSelect: vi.fn().mockResolvedValue([]),
   mockExecute: vi.fn().mockResolvedValue(undefined),
   mockFetch: vi.fn(),
   mockSearchSimilarChunks: vi.fn().mockResolvedValue([]),
+  mockRerankDocuments: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock('@/services/env', () => ({ isTauri: () => true }));
@@ -47,6 +49,18 @@ vi.mock('@/services/bookAnalysisService', () => ({
 }));
 vi.mock('@/services/canvasService', () => ({
   getCanvas: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@/services/rerankService', () => ({
+  rerankDocuments: mockRerankDocuments,
+  getRerankThresholds: vi.fn().mockResolvedValue({ tHigh: 0.25, tLow: 0.15 }),
+  judgeWeakHit: (scores: number[], t: any) => {
+    if (scores.length === 0) return true;
+    if (scores.length < 3) return scores[0] < t.tHigh;
+    const top1 = scores[0];
+    const top3Avg = (scores[0] + scores[1] + scores[2]) / 3;
+    return top1 < t.tHigh && top3Avg < t.tLow;
+  },
+  detectQueryLang: vi.fn().mockReturnValue('zh'),
 }));
 
 function makeJsonResponse(obj: any) {
@@ -316,26 +330,28 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
     expect(mockFetch.mock.calls.length).toBe(12);
   });
 
-  it('⑥ 弱终止：连续 2 轮弱命中（score≤0.45）→ 提前退出，onDone 完成', async () => {
-    // 两轮都返回低分结果（≤0.45）→ weak
-    // 公式：探测(1) + 登记(1) + 研究(2，都弱） + 收尾登记(1) + 作答(1) = 6 次
-    // BEV-325：作答轮改为 chatComplete（非流式）
+  it('⑥ 弱终止：连续 2 轮弱命中（rerank top1<0.25 AND 均值<0.15）→ 提前退出，onDone 完成', async () => {
+    // BEV-328：两轮都返回低分精排结果 → 双条件判定弱命中 → weak
+    // 公式：探测(1) + 登记(1) + 研究(2，都弱） + 作答段生成(1) = 5 次（无收尾登记）
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('q1'))              // 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())                  // 第1轮登记
       .mockResolvedValueOnce(makeToolCallResponse('q2'))              // 第1轮研究（弱）
       .mockResolvedValueOnce(makeRegisterResponse())                  // 第2轮登记
-      .mockResolvedValueOnce(makeToolCallResponse('q3'))              // 第2轮研究（弱，连续 2 轮弱）
+      .mockResolvedValueOnce(makeToolCallResponse('q3'))              // 第2轮研究（弱，连续 2 轮弱，触发弱终止）
       .mockResolvedValueOnce(makeJsonResponse({
         choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'weak answer' } }],
         usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
-      }));                                                             // 作答轮·段生成（弱终止直接 break，无收尾登记）
+      }));                                                             // 作答轮·段生成
     mockSearchSimilarChunks.mockResolvedValue([
       {
         chunk: { id: 'ch1', bookId: 'book-001', chapterChunkId: 'cc', text: 'tangential', charCount: 5, cfiStart: 'cfi1', cfiEnd: null, seq: 0 },
-        score: 0.3,  // < 0.45，弱命中
+        score: 0.3,
+        rerankScore: 0.2,  // top1=0.2 < 0.25，均值=(0.2)/3≈0.067 < 0.15 → weak
       },
     ]);
+    // mock rerankDocuments 返回该分数
+    mockRerankDocuments.mockResolvedValue([0.2]);
 
     const onError = vi.fn();
     const onDone = vi.fn();
@@ -349,7 +365,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
     // 弱命中提前退出，流程仍正常完成
     expect(onError).not.toHaveBeenCalled();
     expect(onDone).toHaveBeenCalled();
-    // mockFetch：探测 1 + (登记+研究)×2 + 作答段生成 1 = 6 次（intro 段已退役）
+    // mockFetch：探测 1 + (登记+研究)×2 + 作答段生成 1 = 6 次
     expect(mockFetch.mock.calls.length).toBe(6);
   });
 

@@ -186,6 +186,7 @@ export function formatToolResult(
     .join('\n\n');
   let result = `以下是从《${bookTitle}》原文中检索到的相关段落，请基于这些内容回答用户问题。若段落中没有足够信息，请如实告知。\n\n${segments}`;
   if (scores && scores.length > 0) {
+    // BEV-328：分数可能是 rerank 分数或 cosine 分数
     const scoreStr = scores.map((s, i) => `段落${startIndex + i + 1} ${s.toFixed(2)}`).join(' · ');
     result += `\n\n（相关度参考分：${scoreStr}；仅供判断参考）`;
   }
@@ -211,6 +212,7 @@ export function formatCrossBookResult(
     .join('\n\n');
   let result = `以下是从本主题多本书中检索到的相关段落（每段已标注出自哪本书），请基于这些内容综合回答，并对每条结论标明它出自哪本书。若段落中信息不足，请如实告知。\n\n${segments}`;
   if (scores && scores.length > 0) {
+    // BEV-328：分数可能是 rerank 分数或 cosine 分数
     const scoreStr = scores.map((s, i) => `段落${startIndex + i + 1} ${s.toFixed(2)}`).join(' · ');
     result += `\n\n（相关度参考分：${scoreStr}；仅供判断参考）`;
   }
@@ -307,7 +309,9 @@ export const RESEARCH_PROMPT_SUFFIX = `
 
 【无索引/零命中处理】：当某本书返回「尚未建立索引」或「未检索到相关内容」时，不要对同一本书换关键词反复重试；接受该书在本轮无法查证，改用其他书的材料或如实告知用户。
 
-【禁止臆造】：不要编造未检索到的引文；若某观点在检索结果中找不到，就说明缺乏依据。`;
+【禁止臆造】：不要编造未检索到的引文；若某观点在检索结果中找不到，就说明缺乏依据。
+
+【检索词语言策略】（BEV-328）：检索词的语言跟随目标书的语言——目标书是英文书（书名/已见正文为英文）时，search_books 的 query 用英文书写；中文书用中文。用户问题本身保持原语言，只有检索词换语言。`;
 
 /**
  * BEV-322 S5-⑤：研究环账本化后的引用格式（E 编号系）。
@@ -320,7 +324,10 @@ export const E_CITATION_PROMPT_SUFFIX = `
 - 当你某句转述了书中内容时，在句末标注该证据的 E 编号，格式：[E编号]（只能用下方账本里已有的编号，禁止编造）。
 - 一句可标多条证据（如 [E1][E3]），或引用对比多个观点时各挂各自编号。
 - 引用逐字原文时，从账本条目的 quote 中选取片段；综合/背景补充不挂编号。
-- 若账本里已标注冲突（如 E1 ↔ E3），在回答中并列两方观点、各挂各编号，不要调和。`;
+- 若账本里已标注冲突（如 E1 ↔ E3），在回答中并列两方观点、各挂各编号，不要调和。
+
+## 作答语言（BEV-328）
+始终使用与用户提问相同的语言作答（逐字引用原文时除外）。`;
 
 /**
  * BEV-325 S7-②：无证据时的作答口径（替代 CITATION_PROMPT_SUFFIX_NO_SOURCES + CONCEDE_PROMPT_SUFFIX）。
@@ -333,7 +340,10 @@ export const NO_EVIDENCE_PROMPT_SUFFIX = `
 - 禁止使用 [E编号]、[段落 N] 等任何引用格式，禁止写「（出自 …）」包壳，禁止伪造带引号的「原文」；
 - 禁止编造或凭记忆补全书中具体事实（数字、清单、原文表述）；
 - 若某事实未在本轮查证到，如实告知「书中未查证到」；若确要补充背景，必须明示「这不是书里的内容」；
-- 用户追问书内细节时建议换个问法或指定章节重新查证。`;
+- 用户追问书内细节时建议换个问法或指定章节重新查证。
+
+## 作答语言（BEV-328）
+始终使用与用户提问相同的语言作答（逐字引用原文时除外）。`;
 
 /**
  * BEV-324 S6-②：组装探测轮的完整 system prompt（基础 + PROBE_PROMPT_SUFFIX + 可选账本块）。
