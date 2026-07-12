@@ -58,6 +58,7 @@ function ClusterTitleNodeInner({ data }: NodeProps<ClusterTitleRFNode>) {
   const placing = !!data.isPlacing;
   return (
     <div
+      data-cluster-id={data.clusterId}
       className={
         'group relative flex h-full w-full cursor-pointer items-center gap-2 rounded-xl border bg-[var(--canvas-node)] px-3 shadow-sm transition-shadow hover:shadow-md ' +
         (data.selected ? 'ring-2 ring-[var(--canvas-accent)]/50' : placing ? 'ring-2 ring-[var(--canvas-accent)]/40' : '')

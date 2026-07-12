@@ -59,6 +59,7 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
 
   return (
     <div
+      data-island-id={data.islandId}
       className={'relative h-full w-full rounded-[24px] border ' + (data.editable ? 'cursor-move' : '')}
       style={{
         // 整个岛体即拖拽面（移动该岛）；pill 在更高 z 层覆于其上仍可点，岛外空白仍可平移。

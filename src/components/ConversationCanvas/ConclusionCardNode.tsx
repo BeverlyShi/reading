@@ -941,6 +941,7 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
   if (data.capsule) {
     return (
       <div
+        data-cluster-id={data.clusterId}
         className={
           // pill 样式：白底、淡边、圆角、单行 flex items-center、定高 40px
           'flex items-center gap-2 h-10 w-full overflow-hidden cursor-pointer rounded-xl border bg-[var(--canvas-node)] px-3 shadow-sm transition-shadow hover:shadow-md ' +
@@ -966,6 +967,7 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
 
   return (
     <div
+      data-cluster-id={data.clusterId}
       className={
         'w-full overflow-hidden rounded-2xl border bg-[var(--canvas-node)] shadow-md transition-shadow ' +
         (data.isSelected ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
