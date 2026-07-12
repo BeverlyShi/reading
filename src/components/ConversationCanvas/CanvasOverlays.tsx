@@ -43,11 +43,12 @@ interface CanvasOverlaysProps {
   curate?: { bookTitle: string; onConfirm: (picks: CuratePicks) => void; onCancel: () => void };
   curateCount: number;
   curatePicks: CuratePicks;
-  // 右键菜单（新建节点 · 整理 · 回到全览）
+  // 右键菜单（新建节点 · 新建簇 · 整理 · 回到全览）
   paneMenu: { x: number; y: number } | null;
   setPaneMenu: (v: { x: number; y: number } | null) => void;
   wrapperRef: RefObject<HTMLDivElement | null>;
   handleCreateFromMenu: () => void;
+  handleCreateCluster: () => void;
   // 边信息卡
   selectedCard: CanvasCardSelection | null;
   clusters: CanvasCluster[];
@@ -75,7 +76,7 @@ interface CanvasOverlaysProps {
   // BEV-335 彻底删除岛二次确认
   pendingHardDeleteIslandId: string | null;
   setPendingHardDeleteIslandId: (v: string | null) => void;
-  pendingHardDeleteIslandTitle?: string;
+  pendingHardDeleteIslandTitle?: string | null;
   handleConfirmHardDeleteIsland: () => Promise<void>;
   // BEV-335 T3：岛右键菜单
   islandMenu: { islandId: string; x: number; y: number } | null;
@@ -94,7 +95,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
     shortcutsOpen, setShortcutsOpen,
     selectedFreeCount, handleFormCluster,
     dedupRunning, curate, curateCount, curatePicks,
-    paneMenu, setPaneMenu, wrapperRef, handleCreateFromMenu,
+    paneMenu, setPaneMenu, wrapperRef, handleCreateFromMenu, handleCreateCluster,
     selectedCard, clusters, nodes, edges, setSelectedCard, handleDeleteEdge, setEditRelEdgeId, handleSaveEdgeLabel,
     editRelEdgeId, handleEditRelSelect,
     pendingDeleteId, setPendingDeleteId, pendingNodeCount, pendingCluster,
@@ -243,6 +244,13 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent"
             >
               <Plus className="h-4 w-4 text-[var(--canvas-accent)]" /> 新建节点
+            </button>
+            <button
+              type="button"
+              onClick={handleCreateCluster}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent"
+            >
+              <Plus className="h-4 w-4 text-[var(--canvas-accent)]" /> 新建簇
             </button>
             <button
               type="button"

@@ -112,6 +112,8 @@ interface CanvasStore {
   updateIslandPosition: (islandId: string, x: number, y: number, locked?: boolean) => Promise<void>;
   /** 簇换岛（BEV-275 拖簇入岛）：改顶层簇 island_id（null=移出/未分组）落库 + 同步内存 */
   assignClusterToIsland: (clusterId: string, islandId: string | null) => Promise<void>;
+  /** BEV-337：添加新岛（右键新建簇）：落库 + 同步内存 */
+  addIsland: (island: CanvasIsland) => Promise<void>;
   /** 删一个岛（BEV-277 撤销 independent 落位时清空岛）：解绑成员簇 island_id + 删岛行。落库 + 同步内存 */
   deleteIsland: (islandId: string) => Promise<void>;
   /** 框选成簇（BEV-153）：插入新簇 + 把选中游离节点改挂进来（换算簇内相对坐标）。落库 + 同步内存 */
@@ -372,6 +374,14 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     await svc.assignClusterToIsland(clusterId, islandId);
     set(state => ({
       clusters: state.clusters.map(c => c.id === clusterId ? { ...c, islandId } : c),
+    }));
+  },
+
+  // BEV-337：添加新岛（右键新建簇）
+  addIsland: async (island) => {
+    await svc.insertIsland(island);
+    set(state => ({
+      islands: [...state.islands, island],
     }));
   },
 

@@ -13,7 +13,7 @@ import {
 interface HardDeleteIslandDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  islandTitle?: string;
+  islandTitle?: string | null;
   onConfirm: () => Promise<void>;
 }
 

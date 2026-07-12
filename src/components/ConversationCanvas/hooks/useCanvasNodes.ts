@@ -59,6 +59,9 @@ export function useCanvasNodes(opts: {
   setSelectedNodeId: Dispatch<SetStateAction<string | null>>;
   sourceColor: (key: string) => string;
   dimOpacity: (sourceKey: string) => number;
+  // BEV-337：新建簇待命名的岛 id
+  pendingRenameIslandId: string | null;
+  setPendingRenameIslandId: Dispatch<SetStateAction<string | null>>;
   handleSaveIslandTitle: (islandId: string, title: string) => void;
   handleTogglePin: (islandId: string) => void;
   handleToggleCardExpand: (clusterId: string) => void;
@@ -90,7 +93,7 @@ export function useCanvasNodes(opts: {
     focusLayout, focusClusterId, inFocus, islandMode, curateMode, scope, onReadSource,
     selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
-    sourceColor, dimOpacity, handleIslandContextMenu,
+    sourceColor, dimOpacity, pendingRenameIslandId, setPendingRenameIslandId, handleIslandContextMenu,
     handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleDeleteNodeById, handleDeleteNodeOrphanSink, handleSaveClusterTitle, handleExitFocus,
@@ -126,7 +129,15 @@ export function useCanvasNodes(opts: {
             editable: realIsland,
             pinned: islandById.get(ib.id)?.positionLocked ?? false,
             canDisband: (topCountByIsland.get(ib.id) ?? 0) > 1,
-            onSaveTitle: handleSaveIslandTitle,
+            autoRename: pendingRenameIslandId === ib.id,
+            onSaveTitle: (islandId: string, title: string) => {
+              handleSaveIslandTitle(islandId, title);
+              setPendingRenameIslandId(null);
+            },
+            onDeleteIsland: (islandId: string) => {
+              void useCanvasStore.getState().deleteIsland(islandId);
+              setPendingRenameIslandId(null);
+            },
             onTogglePin: handleTogglePin,
             onDisband: realIsland ? handleDisbandIsland : undefined,
             onContextMenu: realIsland ? handleIslandContextMenu : undefined,
@@ -384,7 +395,7 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...stationNodes, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleDeleteNodeOrphanSink, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, islandMode, islandLayout, topCountByIsland, cardCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisbandIsland, handleIslandContextMenu, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleDeleteNodeOrphanSink, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, islandMode, islandLayout, topCountByIsland, cardCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisbandIsland, handleIslandContextMenu, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds, pendingRenameIslandId, setPendingRenameIslandId]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构

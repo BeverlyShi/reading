@@ -34,7 +34,7 @@ const EMPTY_ISLAND = { w: 160, h: 40 };
 
 export interface IslandInput {
   id: string;
-  title: string;
+  title: string | null; // BEV-337：null = 未命名新岛
   /** pin 或用户手动定位 → 固定不动；为 true 时必须给 x/y。 */
   fixed?: boolean;
   x?: number;
@@ -43,7 +43,7 @@ export interface IslandInput {
 
 export interface IslandBox extends PlacedBox {
   id: string;
-  title: string;
+  title: string | null; // BEV-337：null = 未命名新岛
 }
 
 export interface IslandLayout {

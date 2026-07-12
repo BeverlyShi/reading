@@ -178,7 +178,7 @@ export interface CanvasIsland {
   id: string;
   bookId: string | null;
   projectId: string | null;
-  title: string;
+  title: string | null; // BEV-337：null = 未命名新岛，待用户命名
   /** 标题是否用户手改（BEV-277 / T1）：true → 自动命名逻辑永不覆盖；false → 自动名，可被并列升级。 */
   titleLocked: boolean;
   positionX: number;
@@ -1242,6 +1242,7 @@ export async function deleteEmptyIslands(scope: CanvasScope): Promise<void> {
     db,
     `DELETE FROM canvas_islands
       WHERE ${col} = ?
+        AND title_locked = 0
         AND id NOT IN (
           SELECT island_id FROM canvas_clusters
            WHERE island_id IS NOT NULL AND is_deleted = 0

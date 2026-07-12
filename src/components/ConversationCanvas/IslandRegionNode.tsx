@@ -15,7 +15,7 @@ import { Pin, Split } from 'lucide-react';
 
 export interface IslandRegionData {
   islandId: string;
-  title: string;
+  title: string | null;
   clusterCount: number;
   /** BEV-305：岛内全部簇的成员节点总数（用于「N 卡」文案） */
   cardCount?: number;
@@ -23,7 +23,10 @@ export interface IslandRegionData {
   editable: boolean;
   /** BEV-275 已 pin（手动定位 / 固定）：buildIslandLayout 视为固定不参与装箱 */
   pinned?: boolean;
+  /** BEV-337：新建簇立即进编辑态 */
+  autoRename?: boolean;
   onSaveTitle?: (islandId: string, title: string) => void;
+  onDeleteIsland?: (islandId: string) => void;
   onTogglePin?: (islandId: string) => void;
   /** BEV-335 解散簇：拆容器不删内容 */
   onDisband?: (islandId: string) => void;
@@ -36,18 +39,28 @@ export interface IslandRegionData {
 export type IslandRegionRFNode = Node<IslandRegionData, 'islandRegion'>;
 
 function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
-  const [editing, setEditing] = useState(false);
-  const [val, setVal] = useState(data.title);
+  const [editing, setEditing] = useState(data.autoRename ?? false);
+  const [val, setVal] = useState(data.title ?? '');
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { if (editing) inputRef.current?.select(); }, [editing]);
-  useEffect(() => { if (!editing) setVal(data.title); }, [data.title, editing]);
+  useEffect(() => { if (!editing) setVal(data.title ?? ''); }, [data.title, editing]);
+  // BEV-337：autoRename 标记触发进编辑态（新建簇立即命名）
+  useEffect(() => { if (data.autoRename && !editing) setEditing(true); }, [data.autoRename, editing]);
 
   const commit = () => {
     setEditing(false);
     const t = val.trim();
-    if (t && t !== data.title) data.onSaveTitle?.(data.islandId, t);
-    else setVal(data.title);
+    // BEV-337：未命名空岛 → 静默删除；已命名 → 保存
+    if (t) {
+      if (t !== data.title) data.onSaveTitle?.(data.islandId, t);
+    } else if (!data.title) {
+      // 从未有过名字（新建）→ 删除
+      data.onDeleteIsland?.(data.islandId);
+    } else {
+      // 有过名字，现在清空 → 保留并重置（不允许清空已命名岛）
+      setVal(data.title);
+    }
   };
 
   const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -79,7 +92,7 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
             onBlur={commit}
             onKeyDown={e => {
               if (e.key === 'Enter') commit();
-              else if (e.key === 'Escape') { setVal(data.title); setEditing(false); }
+              else if (e.key === 'Escape') { setVal(data.title ?? ''); setEditing(false); }
             }}
             className="nodrag nopan w-40 rounded-md border border-[var(--canvas-accent)] bg-[var(--canvas-node)] px-2 py-0.5 text-sm font-semibold text-[var(--canvas-title)] outline-none"
           />

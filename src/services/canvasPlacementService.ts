@@ -38,7 +38,7 @@ export interface PlacementCluster {
 /** 现有岛（仅需 id + 岛名供 prompt 展示与落位引用）。 */
 export interface PlacementIsland {
   id: string;
-  title: string;
+  title: string | null; // BEV-337：null = 未命名新岛
 }
 
 export type PlacementVerdict =
