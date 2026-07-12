@@ -285,12 +285,12 @@ const negTop3Mean = results
   .map((r) => r.rerankTop3Mean);
 
 const posStats = {
-  top1: stats('正例 top1', posTop1),
-  top3Mean: stats('正例 top3均值', posTop3Mean),
+  top1: stats(posTop1, '正例 top1'),
+  top3Mean: stats(posTop3Mean, '正例 top3均值'),
 };
 const negStats = {
-  top1: stats('负例 top1', negTop1),
-  top3Mean: stats('负例 top3均值', negTop3Mean),
+  top1: stats(negTop1, '负例 top1'),
+  top3Mean: stats(negTop3Mean, '负例 top3均值'),
 };
 
 // ── 建议阈值 ────────────────────────────────────────────────────────────────

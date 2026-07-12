@@ -100,7 +100,7 @@
 5. **文案分流**（第 207 行）：区分情况 a（fresh.length === 0，已见段落）vs 情况 b（fresh > 0 但过滤后为空）→ 情况 b 走零命中口径防诱导。
 6. **Trace 落盘**：`traceRetrieval()` 透传 `filteredCount` 参数，记录 `filteredLowCount` 字段到 TraceRecord，供生产观测低分过滤真实效果。
 
-**降级保护**：无精排分时（如成本压减或服务故障）不过滤，低分过滤仅在有精排分数时激活（`hasRerankScores && fresh.length > 0` 时调用 filterLowRerank）。T 值（T_high=0.25, T_low=0.15）缓存进程级别，修改 settings 的 `rerank_thresholds` 后需重启 App 生效。长期降级期间（rerank 服务完全不可用）弱命中仅剩零命中一条触发路径（旧 cosine 判据本就近乎失效，已在评审中权衡取舍不回退）。
+**降级保护**：无精排分时（如成本压减或服务故障）不过滤，低分过滤仅在有精排分数时激活（`hasRerankScores && fresh.length > 0` 时调用 filterLowRerank）。T 值（T_high=0.25, T_low=0.15）缓存进程级别，修改 settings 的 `rerank_thresholds` 后需重启 App 生效。**web 侧独立阈值（BEV-329 已标定）**：`getWebRerankThresholds` 默认 T_high=0.60/T_low=0.45（settings 键 `web_rerank_thresholds` 可覆盖）——web snippet 分数系统性偏高（搜索引擎已先筛过相关性），40 题两组标定正例零误伤/负例召回 15-16/20，「主题沾边答非所问」型逃逸由 NLI 兜底；标定脚本 `scripts/web-rerank-calibration.mjs`。长期降级期间（rerank 服务完全不可用）弱命中仅剩零命中一条触发路径（旧 cosine 判据本就近乎失效，已在评审中权衡取舍不回退）。
 
 **修改范围**：`aiChatTools.ts`（filterLowRerank 纯函数导出、parseToolCalls 整合逻辑、traceRetrieval 调用）、`aiChatTrace.ts`（filteredCount 参数透传）、`aiChatTraceSink.ts`（TraceRecord.filteredLowCount 字段、sinkRetrieval 签名）、`rerankService.ts`（部分返回检查、jsdoc）。
 

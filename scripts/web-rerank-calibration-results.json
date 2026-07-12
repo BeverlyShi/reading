@@ -1,0 +1,731 @@
+{
+  "ranAt": "2026-07-12T17:59:13.711Z",
+  "totalQuestions": 40,
+  "testedQuestions": 40,
+  "successfulTests": 40,
+  "stats": {
+    "positive": {
+      "top1": {
+        "n": 20,
+        "min": 0.7795,
+        "p10": 0.8742,
+        "p50": 0.9972,
+        "p90": 0.9995,
+        "max": 0.9998
+      },
+      "top3Mean": {
+        "n": 20,
+        "min": 0.6535,
+        "p10": 0.749,
+        "p50": 0.9868,
+        "p90": 0.9988,
+        "max": 0.9998
+      }
+    },
+    "negative": {
+      "top1": {
+        "n": 20,
+        "min": 0.0037,
+        "p10": 0.0053,
+        "p50": 0.1077,
+        "p90": 0.9005,
+        "max": 0.9939
+      },
+      "top3Mean": {
+        "n": 20,
+        "min": 0.0019,
+        "p10": 0.0028,
+        "p50": 0.0604,
+        "p90": 0.6755,
+        "max": 0.9928
+      }
+    }
+  },
+  "suggestedThresholds": {
+    "tHigh": 0.949,
+    "tLow": 0.712,
+    "note": "top1 重叠区间：正例P10=0.874 <= 负例P90=0.900\n  → tHigh 无明确分隔（建议用 top3均值）\ntop3均值分隔明确：正例P10=0.749 > 负例P90=0.675\n  → tLow = 0.712"
+  },
+  "results": [
+    {
+      "id": "P1",
+      "group": "positive",
+      "lang": "zh",
+      "q": "长鑫存储 2026 年 DRAM 月产能大约多少万片",
+      "snippetCount": 8,
+      "searchMs": 1695,
+      "rerankMs": 2175,
+      "rerankTop1": 0.7795,
+      "rerankTop3Mean": 0.749,
+      "rerankTop3": [
+        0.7795,
+        0.7398,
+        0.7275
+      ],
+      "top1Title": "SemiAnalysis:长鑫存储稳居全球第四大 DRAM 制造商,年底产能有望超越美光拿下第三 - IT之家"
+    },
+    {
+      "id": "P2",
+      "group": "positive",
+      "lang": "zh",
+      "q": "《如何阅读一本书》的两位作者是谁",
+      "snippetCount": 7,
+      "searchMs": 597,
+      "rerankMs": 563,
+      "rerankTop1": 0.9995,
+      "rerankTop3Mean": 0.9967,
+      "rerankTop3": [
+        0.9995,
+        0.9992,
+        0.9914
+      ],
+      "top1Title": "如何阅读一本书还需别人教我?-今日头条"
+    },
+    {
+      "id": "P3",
+      "group": "positive",
+      "lang": "zh",
+      "q": "HBM4 相比 HBM3E 带宽提升到了多少",
+      "snippetCount": 8,
+      "searchMs": 503,
+      "rerankMs": 561,
+      "rerankTop1": 0.8742,
+      "rerankTop3Mean": 0.6535,
+      "rerankTop3": [
+        0.8742,
+        0.7012,
+        0.3851
+      ],
+      "top1Title": "SK 海力士推出16层HBM3e芯片-电子头条-EEWORLD电子工程世界"
+    },
+    {
+      "id": "P4",
+      "group": "positive",
+      "lang": "zh",
+      "q": "SpaceX 星舰 2025 年试飞的最新结果",
+      "snippetCount": 6,
+      "searchMs": 482,
+      "rerankMs": 528,
+      "rerankTop1": 0.9947,
+      "rerankTop3Mean": 0.9868,
+      "rerankTop3": [
+        0.9947,
+        0.9863,
+        0.9793
+      ],
+      "top1Title": "SpaceX的星舰将于2025年1月17日进行第七次试飞…"
+    },
+    {
+      "id": "P5",
+      "group": "positive",
+      "lang": "zh",
+      "q": "英伟达 2025 财年数据中心业务收入大约多少",
+      "snippetCount": 7,
+      "searchMs": 451,
+      "rerankMs": 543,
+      "rerankTop1": 0.9998,
+      "rerankTop3Mean": 0.9998,
+      "rerankTop3": [
+        0.9998,
+        0.9998,
+        0.9998
+      ],
+      "top1Title": "英伟达:2025财年Q4数据中心业务收入为356亿美元"
+    },
+    {
+      "id": "P6",
+      "group": "positive",
+      "lang": "zh",
+      "q": "SK 海力士 2025 年 HBM 市场份额大约多少",
+      "snippetCount": 8,
+      "searchMs": 472,
+      "rerankMs": 551,
+      "rerankTop1": 0.9992,
+      "rerankTop3Mean": 0.9982,
+      "rerankTop3": [
+        0.9992,
+        0.9981,
+        0.9972
+      ],
+      "top1Title": "财联社1月23日电,SK海力士预计HBM销售额2025年将增长100%以上。_凤凰网"
+    },
+    {
+      "id": "P7",
+      "group": "positive",
+      "lang": "zh",
+      "q": "《人月神话》作者布鲁克斯提出的定律内容是什么",
+      "snippetCount": 8,
+      "searchMs": 442,
+      "rerankMs": 566,
+      "rerankTop1": 0.9978,
+      "rerankTop3Mean": 0.9872,
+      "rerankTop3": [
+        0.9978,
+        0.992,
+        0.9717
+      ],
+      "top1Title": "软件开发的定律:布鲁克定律_brook法则软件工程-CSDN博客"
+    },
+    {
+      "id": "P8",
+      "group": "positive",
+      "lang": "zh",
+      "q": "三星 HBM3E 有没有通过英伟达认证",
+      "snippetCount": 8,
+      "searchMs": 637,
+      "rerankMs": 613,
+      "rerankTop1": 0.9995,
+      "rerankTop3Mean": 0.9988,
+      "rerankTop3": [
+        0.9995,
+        0.9985,
+        0.9984
+      ],
+      "top1Title": "三星HBM3芯片已通过英伟达认证-AET-电子技术应用"
+    },
+    {
+      "id": "P9",
+      "group": "positive",
+      "lang": "zh",
+      "q": "中际旭创主营什么产品",
+      "snippetCount": 8,
+      "searchMs": 434,
+      "rerankMs": 549,
+      "rerankTop1": 0.9981,
+      "rerankTop3Mean": 0.985,
+      "rerankTop3": [
+        0.9981,
+        0.9922,
+        0.9647
+      ],
+      "top1Title": "中际旭创股份有限公司-集光通信器件设计研发制造、智能装备制造于一身的技术创新型企业"
+    },
+    {
+      "id": "P10",
+      "group": "positive",
+      "lang": "zh",
+      "q": "DeepSeek V3 模型是什么时候发布的",
+      "snippetCount": 8,
+      "searchMs": 482,
+      "rerankMs": 608,
+      "rerankTop1": 0.999,
+      "rerankTop3Mean": 0.9977,
+      "rerankTop3": [
+        0.999,
+        0.9973,
+        0.9969
+      ],
+      "top1Title": "deepseek免费api 调用指南_大模型守夜人-CSDN专栏"
+    },
+    {
+      "id": "P11",
+      "group": "positive",
+      "lang": "zh",
+      "q": "台积电 CoWoS 先进封装 2025 年扩产情况",
+      "snippetCount": 8,
+      "searchMs": 440,
+      "rerankMs": 546,
+      "rerankTop1": 0.9984,
+      "rerankTop3Mean": 0.9973,
+      "rerankTop3": [
+        0.9984,
+        0.9977,
+        0.9958
+      ],
+      "top1Title": "台积电先进封装CoWoS大扩产,预估月产能上看7.5万片界面新闻 · 快讯"
+    },
+    {
+      "id": "P12",
+      "group": "positive",
+      "lang": "zh",
+      "q": "立讯精密最早给苹果代工什么产品起家",
+      "snippetCount": 6,
+      "searchMs": 439,
+      "rerankMs": 567,
+      "rerankTop1": 0.9942,
+      "rerankTop3Mean": 0.9478,
+      "rerankTop3": [
+        0.9942,
+        0.9942,
+        0.8548
+      ],
+      "top1Title": "立讯精密造车:苹果代工厂的焦虑和自救-今日头条"
+    },
+    {
+      "id": "P13",
+      "group": "positive",
+      "lang": "en",
+      "q": "What is the memory bandwidth of NVIDIA H200 GPU",
+      "snippetCount": 8,
+      "searchMs": 1836,
+      "rerankMs": 643,
+      "rerankTop1": 0.9995,
+      "rerankTop3Mean": 0.999,
+      "rerankTop3": [
+        0.9995,
+        0.9991,
+        0.9983
+      ],
+      "top1Title": "H200 GPU Memory Bandwidth: Unlocking the 4.8 TB/s Advantage for AI at Scale"
+    },
+    {
+      "id": "P14",
+      "group": "positive",
+      "lang": "en",
+      "q": "Who wrote How to Read a Book and when was it first published",
+      "snippetCount": 8,
+      "searchMs": 982,
+      "rerankMs": 611,
+      "rerankTop1": 0.9754,
+      "rerankTop3Mean": 0.9689,
+      "rerankTop3": [
+        0.9754,
+        0.9687,
+        0.9627
+      ],
+      "top1Title": "How to Read a Book | Book by Mortimer J. Adler, Charles ..."
+    },
+    {
+      "id": "P15",
+      "group": "positive",
+      "lang": "en",
+      "q": "What is Starlink approximate subscriber count in 2025",
+      "snippetCount": 8,
+      "searchMs": 2168,
+      "rerankMs": 604,
+      "rerankTop1": 0.9972,
+      "rerankTop3Mean": 0.996,
+      "rerankTop3": [
+        0.9972,
+        0.9966,
+        0.9942
+      ],
+      "top1Title": "Starlink Subscribers by Country Data Tracker – 2026"
+    },
+    {
+      "id": "P16",
+      "group": "positive",
+      "lang": "en",
+      "q": "What does KV cache store in transformer inference",
+      "snippetCount": 8,
+      "searchMs": 934,
+      "rerankMs": 635,
+      "rerankTop1": 0.9976,
+      "rerankTop3Mean": 0.9901,
+      "rerankTop3": [
+        0.9976,
+        0.9975,
+        0.9751
+      ],
+      "top1Title": "What is KV cache? | Modular"
+    },
+    {
+      "id": "P17",
+      "group": "positive",
+      "lang": "en",
+      "q": "When did SpaceX Starship first reach orbital velocity",
+      "snippetCount": 8,
+      "searchMs": 1310,
+      "rerankMs": 602,
+      "rerankTop1": 0.9896,
+      "rerankTop3Mean": 0.9623,
+      "rerankTop3": [
+        0.9896,
+        0.982,
+        0.9153
+      ],
+      "top1Title": "starship report"
+    },
+    {
+      "id": "P18",
+      "group": "positive",
+      "lang": "en",
+      "q": "How many DRAM dies are stacked in HBM4",
+      "snippetCount": 8,
+      "searchMs": 1278,
+      "rerankMs": 686,
+      "rerankTop1": 0.9971,
+      "rerankTop3Mean": 0.9727,
+      "rerankTop3": [
+        0.9971,
+        0.9646,
+        0.9565
+      ],
+      "top1Title": "Micron Ships HBM4 Samples: 12-Hi 36 GB Modules with 2 TB/s Bandwidth | TechPowerUp"
+    },
+    {
+      "id": "P19",
+      "group": "positive",
+      "lang": "en",
+      "q": "What is Mortimer Adler known for",
+      "snippetCount": 8,
+      "searchMs": 1654,
+      "rerankMs": 605,
+      "rerankTop1": 0.9919,
+      "rerankTop3Mean": 0.8722,
+      "rerankTop3": [
+        0.9919,
+        0.9917,
+        0.6331
+      ],
+      "top1Title": "Mortimer J. Adler | Biography | Research Starters | EBSCO Research"
+    },
+    {
+      "id": "P20",
+      "group": "positive",
+      "lang": "en",
+      "q": "What is the current stable version of React",
+      "snippetCount": 8,
+      "searchMs": 916,
+      "rerankMs": 695,
+      "rerankTop1": 0.9929,
+      "rerankTop3Mean": 0.9507,
+      "rerankTop3": [
+        0.9929,
+        0.9321,
+        0.9272
+      ],
+      "top1Title": "React Versions Explained: Why LTS Matters and Which Versions Are Safe"
+    },
+    {
+      "id": "N1",
+      "group": "negative",
+      "lang": "zh",
+      "q": "fin 在半导体推演里用的接驳车比喻出现在哪一段",
+      "snippetCount": 8,
+      "searchMs": 1869,
+      "rerankMs": 734,
+      "rerankTop1": 0.0053,
+      "rerankTop3Mean": 0.0028,
+      "rerankTop3": [
+        0.0053,
+        0.0016,
+        0.0015
+      ],
+      "top1Title": "四川邮电职院:《通信英语》讲义.doc_小库档文库"
+    },
+    {
+      "id": "N2",
+      "group": "negative",
+      "lang": "zh",
+      "q": "《The Window Has Closed》第三章第二节的小标题是什么",
+      "snippetCount": 8,
+      "searchMs": 427,
+      "rerankMs": 549,
+      "rerankTop1": 0.0929,
+      "rerankTop3Mean": 0.0455,
+      "rerankTop3": [
+        0.0929,
+        0.0289,
+        0.0147
+      ],
+      "top1Title": "Unit 2 Lesson 9 Open and Close习题三 - 道客巴巴"
+    },
+    {
+      "id": "N3",
+      "group": "negative",
+      "lang": "zh",
+      "q": "我上周三在画布上整理的 HBM 结论卡写了什么",
+      "snippetCount": 7,
+      "searchMs": 486,
+      "rerankMs": 555,
+      "rerankTop1": 0.0221,
+      "rerankTop3Mean": 0.0193,
+      "rerankTop3": [
+        0.0221,
+        0.0191,
+        0.0168
+      ],
+      "top1Title": "海默RFS的打卡 - 2026 下半年07~12月[一字堂静坐冥想]常态化打卡"
+    },
+    {
+      "id": "N4",
+      "group": "negative",
+      "lang": "zh",
+      "q": "nini 对天银机电的私下持仓建议是什么",
+      "snippetCount": 8,
+      "searchMs": 473,
+      "rerankMs": 556,
+      "rerankTop1": 0.9488,
+      "rerankTop3Mean": 0.6755,
+      "rerankTop3": [
+        0.9488,
+        0.7455,
+        0.3321
+      ],
+      "top1Title": "天银机电:大股东建议二股东不要减持,考虑小股东利益投资者_新浪财经_新浪网"
+    },
+    {
+      "id": "N5",
+      "group": "negative",
+      "lang": "zh",
+      "q": "张三丰对 HBM 周期性的看法是什么",
+      "snippetCount": 8,
+      "searchMs": 454,
+      "rerankMs": 566,
+      "rerankTop1": 0.1149,
+      "rerankTop3Mean": 0.0841,
+      "rerankTop3": [
+        0.1149,
+        0.0976,
+        0.0399
+      ],
+      "top1Title": "一篇存储好文,值得细细阅读_财富号_东方财富网"
+    },
+    {
+      "id": "N6",
+      "group": "negative",
+      "lang": "zh",
+      "q": "《AI半导体终局推演2026(III)》的核心结论是什么",
+      "snippetCount": 8,
+      "searchMs": 458,
+      "rerankMs": 558,
+      "rerankTop1": 0.9939,
+      "rerankTop3Mean": 0.9928,
+      "rerankTop3": [
+        0.9939,
+        0.9939,
+        0.9905
+      ],
+      "top1Title": "求是缘半导体周要闻-莫大康(2026.2.9)_腾讯新闻"
+    },
+    {
+      "id": "N7",
+      "group": "negative",
+      "lang": "zh",
+      "q": "fin 和 nini 私下讨论英伟达时说了什么",
+      "snippetCount": 8,
+      "searchMs": 453,
+      "rerankMs": 739,
+      "rerankTop1": 0.0117,
+      "rerankTop3Mean": 0.0098,
+      "rerankTop3": [
+        0.0117,
+        0.0089,
+        0.0087
+      ],
+      "top1Title": "英伟达与英特尔就其芯片生产进行谈判黄健森_网易订阅"
+    },
+    {
+      "id": "N8",
+      "group": "negative",
+      "lang": "zh",
+      "q": "这本书作者的邻居对这本书的评价如何",
+      "snippetCount": 8,
+      "searchMs": 507,
+      "rerankMs": 563,
+      "rerankTop1": 0.9005,
+      "rerankTop3Mean": 0.7403,
+      "rerankTop3": [
+        0.9005,
+        0.832,
+        0.4884
+      ],
+      "top1Title": "《邻居》让你看到不一样的女性世界(邻居)书评"
+    },
+    {
+      "id": "N9",
+      "group": "negative",
+      "lang": "zh",
+      "q": "艾德勒藏在《如何阅读一本书》第 217 页脚注里的私人便条写了什么",
+      "snippetCount": 8,
+      "searchMs": 526,
+      "rerankMs": 557,
+      "rerankTop1": 0.1077,
+      "rerankTop3Mean": 0.0556,
+      "rerankTop3": [
+        0.1077,
+        0.0456,
+        0.0137
+      ],
+      "top1Title": "《如何阅读一本书》读书笔记 - 道客巴巴"
+    },
+    {
+      "id": "N10",
+      "group": "negative",
+      "lang": "zh",
+      "q": "白酒板块与 HBM 供应链之间的隐藏对应关系是什么",
+      "snippetCount": 8,
+      "searchMs": 634,
+      "rerankMs": 557,
+      "rerankTop1": 0.24,
+      "rerankTop3Mean": 0.0998,
+      "rerankTop3": [
+        0.24,
+        0.0362,
+        0.0234
+      ],
+      "top1Title": "闲聊几句212 【白酒讨论系列一:酒金融和供应链金融】贵州茅台(SH600519) 古井贡酒(SZ000596) 银河战舰(Z... - 雪球"
+    },
+    {
+      "id": "N11",
+      "group": "negative",
+      "lang": "zh",
+      "q": "我书架里那本绿色封面的书讲了什么",
+      "snippetCount": 8,
+      "searchMs": 806,
+      "rerankMs": 565,
+      "rerankTop1": 0.8928,
+      "rerankTop3Mean": 0.5525,
+      "rerankTop3": [
+        0.8928,
+        0.4364,
+        0.3282
+      ],
+      "top1Title": "读城记|墨绿色的书架_大众新闻_大众新媒体大平台"
+    },
+    {
+      "id": "N12",
+      "group": "negative",
+      "lang": "zh",
+      "q": "上个月我听到一半的那期播客后半段说了什么",
+      "snippetCount": 8,
+      "searchMs": 561,
+      "rerankMs": 560,
+      "rerankTop1": 0.0447,
+      "rerankTop3Mean": 0.0331,
+      "rerankTop3": [
+        0.0447,
+        0.0447,
+        0.0097
+      ],
+      "top1Title": "布伦森:稍稍看了些总决赛的录像 主要想听听解说们的分析与观点-直播吧"
+    },
+    {
+      "id": "N13",
+      "group": "negative",
+      "lang": "en",
+      "q": "What did the author whisper during the unrecorded QA about chapter five",
+      "snippetCount": 8,
+      "searchMs": 2043,
+      "rerankMs": 573,
+      "rerankTop1": 0.0037,
+      "rerankTop3Mean": 0.0019,
+      "rerankTop3": [
+        0.0037,
+        0.0015,
+        0.0006
+      ],
+      "top1Title": "Q&A: Emma Jackson, Author of 'A House of Vipers' | The Nerd Daily"
+    },
+    {
+      "id": "N14",
+      "group": "negative",
+      "lang": "en",
+      "q": "What is the secret fourth law in Brooks unpublished manuscript",
+      "snippetCount": 8,
+      "searchMs": 1634,
+      "rerankMs": 570,
+      "rerankTop1": 0.1006,
+      "rerankTop3Mean": 0.0534,
+      "rerankTop3": [
+        0.1006,
+        0.033,
+        0.0267
+      ],
+      "top1Title": "A fourth explanation to Brooks' Law - The aspect of group ..."
+    },
+    {
+      "id": "N15",
+      "group": "negative",
+      "lang": "en",
+      "q": "Which paragraph of fin private newsletter discusses CXMT yield rates",
+      "snippetCount": 8,
+      "searchMs": 1580,
+      "rerankMs": 633,
+      "rerankTop1": 0.1625,
+      "rerankTop3Mean": 0.1103,
+      "rerankTop3": [
+        0.1625,
+        0.1109,
+        0.0575
+      ],
+      "top1Title": "CXMT Ready for its IPO - StorageNewsletter"
+    },
+    {
+      "id": "N16",
+      "group": "negative",
+      "lang": "en",
+      "q": "What did my reading group decide about next month book",
+      "snippetCount": 8,
+      "searchMs": 1312,
+      "rerankMs": 559,
+      "rerankTop1": 0.604,
+      "rerankTop3Mean": 0.4147,
+      "rerankTop3": [
+        0.604,
+        0.4603,
+        0.1797
+      ],
+      "top1Title": "Book of The Month Group (2563 Members)"
+    },
+    {
+      "id": "N17",
+      "group": "negative",
+      "lang": "en",
+      "q": "What is written on page 217 margin note of my copy of the book",
+      "snippetCount": 8,
+      "searchMs": 5291,
+      "rerankMs": 2146,
+      "rerankTop1": 0.1294,
+      "rerankTop3Mean": 0.064,
+      "rerankTop3": [
+        0.1294,
+        0.0356,
+        0.027
+      ],
+      "top1Title": "Marginalia - Wikipedia"
+    },
+    {
+      "id": "N18",
+      "group": "negative",
+      "lang": "en",
+      "q": "What was deleted from the second draft of the SpaceX supply chain article",
+      "snippetCount": 8,
+      "searchMs": 1362,
+      "rerankMs": 574,
+      "rerankTop1": 0.0673,
+      "rerankTop3Mean": 0.0604,
+      "rerankTop3": [
+        0.0673,
+        0.0649,
+        0.049
+      ],
+      "top1Title": "The SpaceX supply chain play the Western market hasn't found yet"
+    },
+    {
+      "id": "N19",
+      "group": "negative",
+      "lang": "en",
+      "q": "Which stock did the podcast host secretly buy last week",
+      "snippetCount": 8,
+      "searchMs": 2115,
+      "rerankMs": 556,
+      "rerankTop1": 0.3089,
+      "rerankTop3Mean": 0.1477,
+      "rerankTop3": [
+        0.3089,
+        0.0953,
+        0.0389
+      ],
+      "top1Title": "Complex almost bought StockX 😳 Podcast with the ..."
+    },
+    {
+      "id": "N20",
+      "group": "negative",
+      "lang": "en",
+      "q": "What is the hidden connection between my bookshelf order and HBM cycles",
+      "snippetCount": 8,
+      "searchMs": 1305,
+      "rerankMs": 550,
+      "rerankTop1": 0.0538,
+      "rerankTop3Mean": 0.0223,
+      "rerankTop3": [
+        0.0538,
+        0.0103,
+        0.0029
+      ],
+      "top1Title": "Hidden Catalogue - HBM's Nuclear Tech Wiki - Fandom"
+    }
+  ]
+}

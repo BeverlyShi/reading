@@ -75,10 +75,14 @@ export async function getRerankThresholds(): Promise<RerankThresholds> {
 }
 
 /**
- * 读取 web rerank 阈值配置（从 settings 表）。
- * 暂沿用 book 阈值 (0.25/0.15)；后续标定后可独立调整。
- * TODO: BEV-329 D5 - 联网阈值标定
+ * 读取 web rerank 阈值配置（从 settings 表，无配置用 web 侧标定默认值）。
+ * 2026-07-12 标定（scripts/web-rerank-calibration.mjs，40 题两组）：web snippet 分数
+ * 系统性偏【高】（搜索引擎已做过一层相关性筛选）——正例 top1 全体 ≥0.779、负例主体 <0.31。
+ * 取 tHigh=0.60/tLow=0.45：正例 20/20 零误伤、负例召回 15-16/20；逃逸的「主题沾边但
+ * 答非所问」型（虚构续作/私有信息搜出同主题真实页面）rerank 原理性抓不住，由 NLI 蕴含校验兜底。
  */
+const WEB_DEFAULT_THRESHOLDS: RerankThresholds = { tHigh: 0.6, tLow: 0.45 };
+
 export async function getWebRerankThresholds(): Promise<RerankThresholds> {
   if (cachedWebThresholds !== null) return cachedWebThresholds;
 
@@ -89,11 +93,10 @@ export async function getWebRerankThresholds(): Promise<RerankThresholds> {
       [],
     );
     const value = rows.length > 0 ? rows[0].value : null;
-    cachedWebThresholds = parseRerankThresholds(value);
+    cachedWebThresholds = value ? parseRerankThresholds(value) : WEB_DEFAULT_THRESHOLDS;
   } catch (e) {
-    console.warn('[rerank] 读取 web 阈值配置失败，使用默认值:', e);
-    // 暂沿用 book 默认值
-    cachedWebThresholds = { tHigh: 0.25, tLow: 0.15 };
+    console.warn('[rerank] 读取 web 阈值配置失败，使用 web 默认值:', e);
+    cachedWebThresholds = WEB_DEFAULT_THRESHOLDS;
   }
 
   return cachedWebThresholds;
