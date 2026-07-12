@@ -49,6 +49,7 @@ export function parseRerankThresholds(raw: string | null | undefined): RerankThr
 
 /** 模块级缓存（一次进程内只查一次数据库） */
 let cachedThresholds: RerankThresholds | null = null;
+let cachedWebThresholds: RerankThresholds | null = null;
 
 /**
  * 读取 rerank 阈值配置（从 settings 表）。
@@ -71,6 +72,31 @@ export async function getRerankThresholds(): Promise<RerankThresholds> {
   }
 
   return cachedThresholds;
+}
+
+/**
+ * 读取 web rerank 阈值配置（从 settings 表）。
+ * 暂沿用 book 阈值 (0.25/0.15)；后续标定后可独立调整。
+ * TODO: BEV-329 D5 - 联网阈值标定
+ */
+export async function getWebRerankThresholds(): Promise<RerankThresholds> {
+  if (cachedWebThresholds !== null) return cachedWebThresholds;
+
+  try {
+    const db = await getDb();
+    const rows = await db.select<Array<{ value: string | null }>>(
+      "SELECT value FROM settings WHERE key = 'web_rerank_thresholds'",
+      [],
+    );
+    const value = rows.length > 0 ? rows[0].value : null;
+    cachedWebThresholds = parseRerankThresholds(value);
+  } catch (e) {
+    console.warn('[rerank] 读取 web 阈值配置失败，使用默认值:', e);
+    // 暂沿用 book 默认值
+    cachedWebThresholds = { tHigh: 0.25, tLow: 0.15 };
+  }
+
+  return cachedWebThresholds;
 }
 
 /**
