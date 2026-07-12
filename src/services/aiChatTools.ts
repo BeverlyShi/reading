@@ -147,7 +147,23 @@ export async function executeToolCalls(
             resultText = '搜索词不能为空。';
           } else {
             // 调用搜索
-            const results = await webSearch(query, { freshness });
+            const searchResult = await webSearch(query, { freshness });
+            const { results, isWeakHit, unavailable } = searchResult;
+
+            // 标记已尝试 web（升级链守门）——无论是否有结果，只要调用了 web_search
+            q_ids.forEach((qid) => state.webAttemptedQIds?.add(qid));
+
+            // 防死锁：若不可用，也当作「已尝试」
+            if (unavailable) {
+              state.consecutiveWeakWebRounds = 0; // 重置 web 弱命中计数（链路不可用不算弱）
+            } else {
+              // 更新 web 弱命中计数
+              if (isWeakHit) {
+                state.consecutiveWeakWebRounds = (state.consecutiveWeakWebRounds ?? 0) + 1;
+              } else {
+                state.consecutiveWeakWebRounds = 0;
+              }
+            }
 
             // 更新缓存
             results.forEach((r) => {
@@ -160,11 +176,10 @@ export async function executeToolCalls(
               });
             });
 
-            // 标记已尝试 web（升级链守门）
-            q_ids.forEach((qid) => state.webAttemptedQIds?.add(qid));
-
             // 格式化结果
-            if (results.length === 0) {
+            if (unavailable) {
+              resultText = '联网检索暂不可用，请稍候或依赖书内检索。';
+            } else if (results.length === 0) {
               resultText = '网上未找到相关内容。';
             } else {
               resultText = results
@@ -186,6 +201,7 @@ export async function executeToolCalls(
                 afterRerankCount: trace_data.afterRerankCount,
                 filteredCount: trace_data.filteredCount,
                 isWeakHit: trace_data.isWeakHit,
+                unavailable: trace_data.unavailable,
                 round,
               });
             }
@@ -366,6 +382,11 @@ export async function executeToolCalls(
       }
       // BEV-311 D6b：指定书名对不上而被路由退回时，把退回去向明确前置告知模型（不再悄悄退回）
       if (route.redirectNote) resultText = route.redirectNote + '\n\n' + resultText;
+
+      // BEV-329 升级链：book 连续弱 2 圈 → 注入升级指令
+      if (state.consecutiveWeakRounds >= 2) {
+        resultText += '\n\n【升级提示】书内检索连续未获得高质量结果。如存在未覆盖的子问题，请调用 web_search 进行联网检索（务必包含 q_ids 参数以标记升级的子问题），不得直接判定 no_coverage。';
+      }
     }
     trace.traceToolReturn(tc.function?.name ?? '', resultText);
     toolMsgs.push({ role: 'tool', tool_call_id: tc.id, content: resultText });

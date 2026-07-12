@@ -23,10 +23,11 @@ export function applyRegisterSubmission(
   ledger: LedgerState,
   submission: RegisterSubmission,
   sources: CitationCandidate[],
-  webCache?: Map<string, any>,  // BEV-329：web 缓存
+  webCache?: Map<string, any> | undefined,  // BEV-329：web 缓存
+  webAttemptedQIds?: Set<string> | undefined,  // BEV-329：已尝试 web 的子问题 id
 ): ApplyResult {
   const { accepted, duplicates, rejected } = processEvidenceList(submission.newEvidence, ledger, sources, webCache);
-  const demoted = processQuestions(submission.questions, ledger);
+  const demoted = processQuestions(submission.questions, ledger, webAttemptedQIds);
   ledger.conflicts = applyConflicts(submission.conflicts || [], ledger.evidence);
   return { accepted, duplicates, rejected, demoted };
 }
@@ -193,7 +194,7 @@ function processEvidenceList(
   return { accepted, duplicates, rejected };
 }
 
-function processQuestions(questions: SubQuestion[], ledger: LedgerState): string[] {
+function processQuestions(questions: SubQuestion[], ledger: LedgerState, webAttemptedQIds?: Set<string>): string[] {
   const demoted: string[] = [];
   const qMap = new Map<string, SubQuestion>();
   for (const q of questions) {
@@ -217,6 +218,11 @@ function processQuestions(questions: SubQuestion[], ledger: LedgerState): string
         q.status = 'open';
         demoted.push(q.id);
       }
+    }
+    // BEV-329 Q 级守门：no_coverage 需先尝试 web
+    if (q.status === 'no_coverage' && webAttemptedQIds && !webAttemptedQIds.has(q.id)) {
+      q.status = 'open';
+      demoted.push(q.id);
     }
   }
   ledger.questions = questionList;

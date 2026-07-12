@@ -477,6 +477,81 @@ export async function sinkAction(
 }
 
 /**
+ * BEV-329：联网搜索事件落盘
+ */
+export async function sinkWebSearch(
+  query: string,
+  provider: string,
+  resultCount: number,
+  isWeakHit: boolean,
+  round?: number,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: any = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'web_search',
+    query: truncate(query, 99999),
+    provider,
+    resultCount,
+    isWeakHit,
+    ...(round !== undefined ? { round } : {}),
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-329：网页读取事件落盘
+ */
+export async function sinkWebRead(
+  url: string,
+  contentLength: number,
+  truncated: boolean,
+  round?: number,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: any = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'web_read',
+    url: truncate(url, 99999),
+    contentLength,
+    truncated,
+    ...(round !== undefined ? { round } : {}),
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * BEV-329：升级链事件落盘（升级指令/防死锁/认怂闭合）
+ */
+export async function sinkEscalation(
+  eventType: 'book_to_web' | 'web_unavailable' | 'both_no_coverage',
+  detail?: string,
+  round?: number,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: any = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'escalation',
+    eventType,
+    ...(detail ? { detail: truncate(detail, 500) } : {}),
+    ...(round !== undefined ? { round } : {}),
+  };
+
+  await appendLine(record);
+}
+
+/**
  * 重置 sink 状态（用于测试或手动清理）
  */
 export function resetSink(): void {

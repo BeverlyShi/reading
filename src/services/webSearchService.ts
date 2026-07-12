@@ -196,19 +196,32 @@ async function rerankWebResults(query: string, results: WebSearchResult[]): Prom
  * 执行 web 搜索（支持语言路由、fallback、去重、rerank）。
  * @param query 查询文本
  * @param opts 选项
- * @returns 搜索结果数组；全失败返回 []
+ * @returns { results, isWeakHit, unavailable }；unavailable 时 results 为空、isWeakHit=true
  */
-export async function webSearch(query: string, opts?: { freshness?: 'day' | 'week' | 'month' | 'year' }): Promise<WebSearchResult[]> {
-  if (!query.trim()) return [];
+export async function webSearch(query: string, opts?: { freshness?: 'day' | 'week' | 'month' | 'year' }): Promise<{
+  results: WebSearchResult[];
+  isWeakHit: boolean;
+  unavailable: boolean;
+}> {
+  if (!query.trim()) return { results: [], isWeakHit: true, unavailable: false };
 
   const lang = detectQueryLang(query);
   let results: WebSearchResult[] = [];
   let fallbackTriggered = false;
+  let unavailable = false;
 
   if (lang === 'zh') {
     // 中文：博查主 + Tavily fallback
     results = await searchBocha(query, opts?.freshness);
-    if (results.length < 3) {
+    if (results.length === 0) {
+      // 博查返回空，尝试 fallback
+      fallbackTriggered = true;
+      const tavilyResults = await searchTavily(query, opts?.freshness);
+      results = tavilyResults;
+      if (results.length === 0) {
+        unavailable = true; // 两家都空
+      }
+    } else if (results.length < 3) {
       fallbackTriggered = true;
       const tavilyResults = await searchTavily(query, opts?.freshness);
       results = results.concat(tavilyResults);
@@ -216,7 +229,14 @@ export async function webSearch(query: string, opts?: { freshness?: 'day' | 'wee
   } else {
     // 英文/其他：Tavily 主 + 博查 fallback
     results = await searchTavily(query, opts?.freshness);
-    if (results.length < 3) {
+    if (results.length === 0) {
+      fallbackTriggered = true;
+      const bochaResults = await searchBocha(query, opts?.freshness);
+      results = bochaResults;
+      if (results.length === 0) {
+        unavailable = true;
+      }
+    } else if (results.length < 3) {
       fallbackTriggered = true;
       const bochaResults = await searchBocha(query, opts?.freshness);
       results = results.concat(bochaResults);
@@ -237,9 +257,10 @@ export async function webSearch(query: string, opts?: { freshness?: 'day' | 'wee
     afterRerankCount: ranked.length,
     filteredCount,
     isWeakHit,
+    unavailable,
   };
 
-  return ranked;
+  return { results: ranked, isWeakHit, unavailable };
 }
 
 export type WebRerankResult = {

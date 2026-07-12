@@ -20,7 +20,7 @@ import type { BookContext } from './aiChatService';
 import type { ChatResult, LlmMessage, LlmUsage } from './llm/types';
 import type { SemanticSearchHit } from './semanticSearchService';
 import type { GateSignals } from './answerGate';
-import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate, sinkVerify, sinkAnswerSummary, sinkExitBounce, sinkContext, sinkPlan, sinkAction } from './aiChatTraceSink';
+import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate, sinkVerify, sinkAnswerSummary, sinkExitBounce, sinkContext, sinkPlan, sinkAction, sinkWebSearch, sinkWebRead } from './aiChatTraceSink';
 
 declare global {
   interface Window {
@@ -340,6 +340,7 @@ export function traceWebSearch(opts: {
   afterRerankCount: number;
   filteredCount: number;
   isWeakHit: boolean;
+  unavailable?: boolean;
   round?: number;
 }): void {
   if (!enabled()) return;
@@ -350,7 +351,8 @@ export function traceWebSearch(opts: {
     `[联网第${opts.round ?? '?'}] ${opts.provider}${fallbackLabel} · query「${preview(opts.query, 80)}」` +
     ` · 命中${opts.afterRerankCount}条${filterStr} ${weakLabel}`,
   );
-  // TODO: 落盘到 sink
+  // 落盘到 sink
+  void sinkWebSearch(opts.query, opts.provider, opts.afterRerankCount, opts.isWeakHit, opts.round);
 }
 
 /** BEV-329：网页读取 trace */
@@ -358,5 +360,6 @@ export function traceWebRead(opts: { url: string; contentLength: number; truncat
   if (!enabled()) return;
   const truncLabel = opts.truncated ? '(已截断)' : '';
   console.log(`[网页第${opts.round ?? '?'}] ${preview(opts.url, 80)} · ${opts.contentLength}字${truncLabel}`);
-  // TODO: 落盘到 sink
+  // 落盘到 sink
+  void sinkWebRead(opts.url, opts.contentLength, opts.truncated, opts.round);
 }
