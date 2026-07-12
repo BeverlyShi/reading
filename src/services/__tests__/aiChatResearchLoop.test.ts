@@ -63,10 +63,13 @@ vi.mock('@/services/rerankService', () => ({
   detectQueryLang: vi.fn().mockReturnValue('zh'),
 }));
 vi.mock('@/services/webSearchService', () => ({
-  searchWeb: vi.fn().mockResolvedValue({ results: [], isWeakHit: false, unavailable: true }),
+  webSearch: vi.fn().mockResolvedValue({ results: [], isWeakHit: false, unavailable: true }),
 }));
 vi.mock('@/services/webReadService', () => ({
-  readWebPage: vi.fn().mockResolvedValue({ text: '', success: false }),
+  readWebpage: vi.fn().mockResolvedValue(null),
+}));
+vi.mock('@/services/apiKeyStore', () => ({
+  getKeychainKey: vi.fn().mockResolvedValue(''),
 }));
 
 function makeJsonResponse(obj: any) {
@@ -274,18 +277,18 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
 
   it('④ 软终止：登记回 questions 全 no_coverage → 循环退出', async () => {
     // 登记响应中 Q 全是 'no_coverage' → 软终止
-    // BEV-329：由于 Q 级守门的引入，改为测"登记 supported（保证闭合）后流程继续"的变体
-    // 原本意"全 no_coverage 软终止"需要通过 web_search 路径，该路径将在单测 5.4 中单独验证
-    const supportedQ = [
-      { id: 'Q1', text: '子问题1', status: 'supported' },
-      { id: 'Q2', text: '子问题2', status: 'supported' },
+    // BEV-329 新契约：Q 级守门要求 no_coverage 前尝试 web；剧本序列为：
+    // 探测→登记(no_coverage被拒)→研究→web_search()→登记(no_coverage放行)→作答
+    const noContextQ = [
+      { id: 'Q1', text: '子问题1', status: 'no_coverage' },
+      { id: 'Q2', text: '子问题2', status: 'no_coverage' },
     ];
 
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('q'))                      // 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse(supportedQ))               // 登记调用，Q 全 supported
-      .mockResolvedValueOnce(makeResearchNoteResponse('研究结果'))          // 研究轮
-      .mockResolvedValueOnce(makeRegisterResponse(supportedQ))               // 收尾登记，Q 仍 supported
+      .mockResolvedValueOnce(makeRegisterResponse(noContextQ))               // 登记调用，Q 全 no_coverage（被守门拒）
+      .mockResolvedValueOnce(makeWebSearchToolCallResponse('search q', ['Q1', 'Q2'])) // 研究轮，模型调 web_search
+      .mockResolvedValueOnce(makeRegisterResponse(noContextQ))               // 登记调用，Q 仍 no_coverage（守门放行，已尝试 web）
       .mockResolvedValueOnce(makeStreamResponse(['final']));                 // 作答流式
 
     mockSearchSimilarChunks.mockResolvedValue([]);
@@ -301,7 +304,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
       },
     });
 
-    // 研究环流程完成，onLedger 被调用
+    // 研究环软终止完成，onLedger 被调用
     expect(ledgerCalled).toBe(true);
   });
 
@@ -412,9 +415,9 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
 
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('q'))                      // 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}], evidenceWithQuote)) // 登记，Q 有覆盖，带证据
-      .mockResolvedValueOnce(makeResearchNoteResponse('note'))               // 研究调用
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}], evidenceWithQuote)) // 收尾登记，Q 仍有覆盖
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}], evidenceWithQuote)) // 登记，Q 无覆盖，带证据（被守门拒）
+      .mockResolvedValueOnce(makeWebSearchToolCallResponse('search q', ['Q1'])) // 研究轮，模型调 web_search
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}], evidenceWithQuote)) // 登记，Q 无覆盖（守门放行）
       .mockResolvedValueOnce(makeStreamResponse(['answer']));                // 作答流式
     mockSearchSimilarChunks.mockResolvedValue([
       {

@@ -1,12 +1,12 @@
 /**
  * webSearchService.ts — 联网搜索服务（BEV-329）
- * 支持 Tavily（英文主）和博查（中文主）两家供应商，带 fallback 和 rerank 弱命中判定。
+ * 支持 Tavily（英文主）和博查（中文主）两家供应商，直连官方 API，带 fallback 和 rerank 弱命中判定。
  */
 
 import { appFetch } from './httpClient';
-import { getSiliconflowKey } from './embeddingService';
 import { detectQueryLang, getRerankThresholds } from './rerankService';
 import { isTauri } from './env';
+import { getKeychainKey } from './apiKeyStore';
 
 export interface WebSearchResult {
   title: string;
@@ -15,6 +15,16 @@ export interface WebSearchResult {
   siteName?: string;
   publishedAt?: string;
   provider: 'tavily' | 'bocha';
+}
+
+export interface WebSearchTraceMeta {
+  provider: 'tavily' | 'bocha' | 'unavailable';
+  fallbackTriggered: boolean;
+  preRerankCount: number;
+  afterRerankCount: number;
+  filteredCount: number;
+  isWeakHit: boolean;
+  unavailable: boolean;
 }
 
 /** URL 标准化：去 fragment、去常见 tracking 参数 */
@@ -70,18 +80,20 @@ function normalizeBochaResult(item: any): WebSearchResult {
   };
 }
 
-/** 使用 Tavily 进行搜索 */
+/** 使用 Tavily 进行搜索（直连 https://api.tavily.com） */
 async function searchTavily(query: string, freshness?: string): Promise<WebSearchResult[]> {
   try {
-    const key = await getSiliconflowKey();
+    const key = await getKeychainKey('tavily', 'tavily_api_key');
     if (!key) {
-      console.warn('[web] 无代理 token，跳过 Tavily 搜索');
+      console.warn('[web] 无 Tavily API key，跳过搜索');
       return [];
     }
 
-    const url = `${import.meta.env.VITE_EMBEDDING_PROXY_URL}/v1/tavily/search`;
-    const body: any = { query, include_answer: false, max_results: 10 };
-    if (freshness) body.days = freshness === 'day' ? 1 : freshness === 'week' ? 7 : freshness === 'month' ? 30 : 365;
+    const url = 'https://api.tavily.com/search';
+    const body: any = { query, max_results: 8 };
+    if (freshness) {
+      body.time_range = freshness === 'day' ? '1d' : freshness === 'week' ? '1w' : freshness === 'month' ? '1m' : '1y';
+    }
 
     const res = await appFetch(url, {
       method: 'POST',
@@ -105,18 +117,18 @@ async function searchTavily(query: string, freshness?: string): Promise<WebSearc
   }
 }
 
-/** 使用博查进行搜索 */
+/** 使用博查进行搜索（直连 https://api.bochaai.com） */
 async function searchBocha(query: string, freshness?: string): Promise<WebSearchResult[]> {
   try {
-    const key = await getSiliconflowKey();
+    const key = await getKeychainKey('bocha', 'bocha_api_key');
     if (!key) {
-      console.warn('[web] 无代理 token，跳过博查搜索');
+      console.warn('[web] 无博查 API key，跳过搜索');
       return [];
     }
 
-    const url = `${import.meta.env.VITE_EMBEDDING_PROXY_URL}/v1/bocha/search`;
-    const body: any = { query, max_results: 10 };
-    if (freshness) body.time_range = freshness || 'month';
+    const url = 'https://api.bochaai.com/v1/web-search';
+    const body: any = { query, count: 8 };
+    if (freshness) body.freshness = freshness;
 
     const res = await appFetch(url, {
       method: 'POST',
@@ -196,12 +208,16 @@ async function rerankWebResults(query: string, results: WebSearchResult[]): Prom
  * 执行 web 搜索（支持语言路由、fallback、去重、rerank）。
  * @param query 查询文本
  * @param opts 选项
- * @returns { results, isWeakHit, unavailable }；unavailable 时 results 为空、isWeakHit=true
+ * @returns { results, isWeakHit, unavailable, traceMeta }；unavailable 时 results 为空、isWeakHit=true
  */
-export async function webSearch(query: string, opts?: { freshness?: 'day' | 'week' | 'month' | 'year' }): Promise<{
+export async function webSearch(
+  query: string,
+  opts?: { freshness?: 'day' | 'week' | 'month' | 'year' },
+): Promise<{
   results: WebSearchResult[];
   isWeakHit: boolean;
   unavailable: boolean;
+  traceMeta?: WebSearchTraceMeta;
 }> {
   if (!query.trim()) return { results: [], isWeakHit: true, unavailable: false };
 
@@ -209,6 +225,7 @@ export async function webSearch(query: string, opts?: { freshness?: 'day' | 'wee
   let results: WebSearchResult[] = [];
   let fallbackTriggered = false;
   let unavailable = false;
+  let primaryProvider: 'tavily' | 'bocha' | 'unavailable' = lang === 'zh' ? 'bocha' : 'tavily';
 
   if (lang === 'zh') {
     // 中文：博查主 + Tavily fallback
@@ -219,7 +236,8 @@ export async function webSearch(query: string, opts?: { freshness?: 'day' | 'wee
       const tavilyResults = await searchTavily(query, opts?.freshness);
       results = tavilyResults;
       if (results.length === 0) {
-        unavailable = true; // 两家都空
+        unavailable = true;
+        primaryProvider = 'unavailable';
       }
     } else if (results.length < 3) {
       fallbackTriggered = true;
@@ -235,6 +253,7 @@ export async function webSearch(query: string, opts?: { freshness?: 'day' | 'wee
       results = bochaResults;
       if (results.length === 0) {
         unavailable = true;
+        primaryProvider = 'unavailable';
       }
     } else if (results.length < 3) {
       fallbackTriggered = true;
@@ -245,22 +264,22 @@ export async function webSearch(query: string, opts?: { freshness?: 'day' | 'wee
 
   // 去重
   results = dedupeUrls(results);
+  const preRerankCount = results.length;
 
   // rerank 并判弱命中
   const { ranked, isWeakHit, filteredCount } = await rerankWebResults(query, results);
 
-  // 返回前记 trace（在 aiChatTools 里处理）
-  (window as any).__webSearchTrace = {
-    provider: lang === 'zh' ? 'bocha' : 'tavily',
+  const traceMeta: WebSearchTraceMeta = {
+    provider: primaryProvider,
     fallbackTriggered,
-    preRerankCount: results.length,
+    preRerankCount,
     afterRerankCount: ranked.length,
     filteredCount,
     isWeakHit,
     unavailable,
   };
 
-  return { results: ranked, isWeakHit, unavailable };
+  return { results: ranked, isWeakHit, unavailable, traceMeta };
 }
 
 export type WebRerankResult = {

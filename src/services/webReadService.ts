@@ -1,10 +1,10 @@
 /**
  * webReadService.ts — 网页内容读取服务（BEV-329）
- * 优先使用 Tavily extract，失败降级 /v1/fetch。
+ * 优先使用 Tavily extract（直连），失败降级客户端原生 HTTP 抓取。
  */
 
 import { appFetch } from './httpClient';
-import { getSiliconflowKey } from './embeddingService';
+import { getKeychainKey } from './apiKeyStore';
 
 const MAX_CONTENT_LENGTH = 8000; // 截断上限
 
@@ -14,16 +14,16 @@ export interface ReadWebpageResult {
   truncated: boolean;
 }
 
-/** 尝试使用 Tavily extract 读取网页 */
+/** 尝试使用 Tavily extract 读取网页（直连 https://api.tavily.com） */
 async function readPageWithTavily(url: string): Promise<ReadWebpageResult | null> {
   try {
-    const key = await getSiliconflowKey();
+    const key = await getKeychainKey('tavily', 'tavily_api_key');
     if (!key) {
-      console.warn('[webpage] 无代理 token，跳过 Tavily extract');
+      console.warn('[webpage] 无 Tavily API key，跳过 extract');
       return null;
     }
 
-    const apiUrl = `${import.meta.env.VITE_EMBEDDING_PROXY_URL}/v1/tavily/extract`;
+    const apiUrl = 'https://api.tavily.com/extract';
     const res = await appFetch(apiUrl, {
       method: 'POST',
       headers: {
@@ -61,32 +61,22 @@ async function readPageWithTavily(url: string): Promise<ReadWebpageResult | null
   }
 }
 
-/** 降级：使用通用 /v1/fetch 抓取并粗剥 HTML */
+/** 降级：客户端原生 HTTP 抓取并粗剥 HTML */
 async function readPageWithFetch(url: string): Promise<ReadWebpageResult | null> {
   try {
-    const key = await getSiliconflowKey();
-    if (!key) {
-      console.warn('[webpage] 无代理 token，跳过通用 fetch');
-      return null;
-    }
-
-    const apiUrl = `${import.meta.env.VITE_EMBEDDING_PROXY_URL}/v1/fetch`;
-    const res = await appFetch(apiUrl, {
-      method: 'POST',
+    const res = await appFetch(url, {
+      method: 'GET',
       headers: {
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
       },
-      body: JSON.stringify({ url }),
     });
 
     if (!res.ok) {
-      console.warn(`[webpage] fetch failed: ${res.status}`);
+      console.warn(`[webpage] native fetch failed: ${res.status}`);
       return null;
     }
 
-    const data = await res.json() as any;
-    let html = data.content || '';
+    const html = await res.text();
 
     // 粗剥 HTML 标签
     let content = html
@@ -111,7 +101,7 @@ async function readPageWithFetch(url: string): Promise<ReadWebpageResult | null>
       truncated,
     };
   } catch (err) {
-    console.warn('[webpage] fetch error:', err);
+    console.warn('[webpage] native fetch error:', err);
     return null;
   }
 }

@@ -267,7 +267,7 @@ async function registerRound(
       trace.traceExit(`[登记] ${label}：模型未提交可解析的状态，本轮无登记`);
       return null;
     }
-    const result = applyRegisterSubmission(tc.ledger, submission, tc.toolState.sources, tc.toolState.webCache, tc.toolState.webAttemptedQIds);
+    const result = applyRegisterSubmission(tc.ledger, submission, tc.toolState.sources, tc.toolState.webCache, tc.toolState.webAttemptedQIds, tc.toolState.webUnavailable);
     trace.traceRegister(tc.researchRounds, result.accepted.length, result.duplicates.length, result.rejected.length, result.demoted, tc.ledger.questions);
     return result;
   } catch (err) {

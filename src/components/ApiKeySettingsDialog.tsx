@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { getApiKey } from '@/services/translationService';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
 import { getDashscopeKey, saveDashscopeKey } from '@/services/transcriptionService';
+import { getKeychainKey, saveKeychainKey } from '@/services/apiKeyStore';
 import { useTranslationStore } from '@/stores/translationStore';
 
 interface ApiKeySettingsDialogProps {
@@ -25,6 +26,8 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
   const [deepseekDraft, setDeepseekDraft] = useState('');
   const [embeddingDraft, setEmbeddingDraft] = useState('');
   const [dashscopeDraft, setDashscopeDraft] = useState('');
+  const [tavilyDraft, setTavilyDraft] = useState('');
+  const [bochaDraft, setBochaDraft] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -32,15 +35,19 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
     let cancelled = false;
 
     const loadKeys = async () => {
-      const [deepseek, embedding, dashscope] = await Promise.all([
+      const [deepseek, embedding, dashscope, tavily, bocha] = await Promise.all([
         getApiKey().catch(() => ''),
         getSiliconflowKey().catch(() => ''),
         getDashscopeKey().catch(() => ''),
+        getKeychainKey('tavily', 'tavily_api_key').catch(() => ''),
+        getKeychainKey('bocha', 'bocha_api_key').catch(() => ''),
       ]);
       if (cancelled) return;
       setDeepseekDraft(deepseek);
       setEmbeddingDraft(embedding);
       setDashscopeDraft(dashscope);
+      setTavilyDraft(tavily);
+      setBochaDraft(bocha);
     };
 
     void loadKeys();
@@ -54,6 +61,8 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
         setApiKey(deepseekDraft.trim()),
         saveSiliconflowKey(embeddingDraft.trim()),
         saveDashscopeKey(dashscopeDraft.trim()),
+        saveKeychainKey('tavily', tavilyDraft.trim(), 'tavily_api_key'),
+        saveKeychainKey('bocha', bochaDraft.trim(), 'bocha_api_key'),
       ]);
       toast.success('API Key 已保存');
       onOpenChange(false);
@@ -112,6 +121,32 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
               value={dashscopeDraft}
               onChange={e => setDashscopeDraft(e.target.value)}
               placeholder="sk-...（Paraformer 语音转写用）"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-xs font-medium text-muted-foreground" htmlFor="tavily-api-key">
+              Tavily API Key（联网搜索）
+            </label>
+            <Input
+              id="tavily-api-key"
+              type="password"
+              value={tavilyDraft}
+              onChange={e => setTavilyDraft(e.target.value)}
+              placeholder="tvly-..."
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-xs font-medium text-muted-foreground" htmlFor="bocha-api-key">
+              博查 API Key（联网搜索）
+            </label>
+            <Input
+              id="bocha-api-key"
+              type="password"
+              value={bochaDraft}
+              onChange={e => setBochaDraft(e.target.value)}
+              placeholder="bocha-..."
             />
           </div>
         </div>

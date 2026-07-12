@@ -49,6 +49,8 @@ export interface ToolRunState {
   webCache?: Map<string, any>;
   /** BEV-329：已尝试 web 搜索的子问题 id 集合（用于升级链守门） */
   webAttemptedQIds?: Set<string>;
+  /** BEV-329：web 服务不可用标志（防死锁：no_coverage 放行不再需尝试 web） */
+  webUnavailable?: boolean;
 }
 
 export function newToolRunState(): ToolRunState {
@@ -64,6 +66,7 @@ export function newToolRunState(): ToolRunState {
     readWebpageCalls: 0,
     webCache: new Map(),
     webAttemptedQIds: new Set(),
+    webUnavailable: false,
   };
 }
 
@@ -148,7 +151,7 @@ export async function executeToolCalls(
           } else {
             // 调用搜索
             const searchResult = await webSearch(query, { freshness });
-            const { results, isWeakHit, unavailable } = searchResult;
+            const { results, isWeakHit, unavailable, traceMeta } = searchResult;
 
             // 标记已尝试 web（升级链守门）——无论是否有结果，只要调用了 web_search
             q_ids.forEach((qid) => state.webAttemptedQIds?.add(qid));
@@ -156,6 +159,7 @@ export async function executeToolCalls(
             // 防死锁：若不可用，也当作「已尝试」
             if (unavailable) {
               state.consecutiveWeakWebRounds = 0; // 重置 web 弱命中计数（链路不可用不算弱）
+              state.webUnavailable = true; // 标记 web 不可用，守门放行 no_coverage
             } else {
               // 更新 web 弱命中计数
               if (isWeakHit) {
@@ -191,17 +195,16 @@ export async function executeToolCalls(
             }
 
             // trace
-            if (round !== undefined && (window as any).__webSearchTrace) {
-              const trace_data = (window as any).__webSearchTrace;
+            if (round !== undefined && traceMeta && traceMeta.provider !== 'unavailable') {
               trace.traceWebSearch({
                 query,
-                provider: trace_data.provider,
-                fallbackTriggered: trace_data.fallbackTriggered,
-                preRerankCount: trace_data.preRerankCount,
-                afterRerankCount: trace_data.afterRerankCount,
-                filteredCount: trace_data.filteredCount,
-                isWeakHit: trace_data.isWeakHit,
-                unavailable: trace_data.unavailable,
+                provider: traceMeta.provider,
+                fallbackTriggered: traceMeta.fallbackTriggered,
+                preRerankCount: traceMeta.preRerankCount,
+                afterRerankCount: traceMeta.afterRerankCount,
+                filteredCount: traceMeta.filteredCount,
+                isWeakHit: traceMeta.isWeakHit,
+                unavailable: traceMeta.unavailable,
                 round,
               });
             }

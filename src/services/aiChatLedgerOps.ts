@@ -25,9 +25,10 @@ export function applyRegisterSubmission(
   sources: CitationCandidate[],
   webCache?: Map<string, any> | undefined,  // BEV-329：web 缓存
   webAttemptedQIds?: Set<string> | undefined,  // BEV-329：已尝试 web 的子问题 id
+  webUnavailable?: boolean | undefined,  // BEV-329：web 服务不可用标志（防死锁）
 ): ApplyResult {
   const { accepted, duplicates, rejected } = processEvidenceList(submission.newEvidence, ledger, sources, webCache);
-  const demoted = processQuestions(submission.questions, ledger, webAttemptedQIds);
+  const demoted = processQuestions(submission.questions, ledger, webAttemptedQIds, webUnavailable);
   ledger.conflicts = applyConflicts(submission.conflicts || [], ledger.evidence);
   return { accepted, duplicates, rejected, demoted };
 }
@@ -194,7 +195,12 @@ function processEvidenceList(
   return { accepted, duplicates, rejected };
 }
 
-function processQuestions(questions: SubQuestion[], ledger: LedgerState, webAttemptedQIds?: Set<string>): string[] {
+function processQuestions(
+  questions: SubQuestion[],
+  ledger: LedgerState,
+  webAttemptedQIds?: Set<string>,
+  webUnavailable?: boolean,
+): string[] {
   const demoted: string[] = [];
   const qMap = new Map<string, SubQuestion>();
   for (const q of questions) {
@@ -219,8 +225,13 @@ function processQuestions(questions: SubQuestion[], ledger: LedgerState, webAtte
         demoted.push(q.id);
       }
     }
-    // BEV-329 Q 级守门：no_coverage 需先尝试 web
-    if (q.status === 'no_coverage' && webAttemptedQIds && !webAttemptedQIds.has(q.id)) {
+    // BEV-329 Q 级守门：no_coverage 需先尝试 web（防死锁：web 不可用时放行）
+    if (
+      q.status === 'no_coverage'
+      && !webUnavailable  // 防死锁：web 不可用时放行，无需再打回
+      && webAttemptedQIds
+      && !webAttemptedQIds.has(q.id)
+    ) {
       q.status = 'open';
       demoted.push(q.id);
     }
