@@ -1895,7 +1895,7 @@ export async function calculateSortKeyForInsertion(
 export async function updateClusterParentAndSortKey(
   clusterId: string,
   newParentId: string | null,
-  newSortKey: number,
+  newSortKey: number | null,   // X5：null=清空 sort_key（撤销精确还原原值）
 ): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
