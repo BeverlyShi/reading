@@ -136,7 +136,8 @@ export function useIslandLayout(opts: {
   // 岛 → 顶层主题簇数（角标用）
   const topCountByIsland = useMemo(() => {
     const m = new Map<string, number>();
-    for (const [iid, cs] of clustersByIsland.map) m.set(iid, cs.filter(c => c.parentClusterId == null).length);
+    // 全层级 cluster 计数（用于 BEV-335 解散判定）：岛内所有深度的 cluster 总数
+    for (const [iid, cs] of clustersByIsland.map) m.set(iid, cs.length);
     return m;
   }, [clustersByIsland.map]);
 

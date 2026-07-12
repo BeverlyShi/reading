@@ -192,7 +192,7 @@ describe('canvasDeleteService', () => {
   });
 
   describe('disbandIsland', () => {
-    it('应为顶层簇各成新岛、改 islandId、删原岛', async () => {
+    it('应为全层级簇各成新岛、拍平所有 parent_cluster_id、改 islandId、删原岛', async () => {
       const island: CanvasIsland = {
         id: 'isl-1',
         title: '原岛',
@@ -232,7 +232,7 @@ describe('canvasDeleteService', () => {
         id: 'clu-child',
         title: '子簇',
         parentClusterId: 'clu-1',
-        sortKey: null,
+        sortKey: 100,
         archetype: null,
         islandId: 'isl-1',
         createdAt: Date.now(),
@@ -244,28 +244,36 @@ describe('canvasDeleteService', () => {
 
       const result = await disbandIsland(scope, 'isl-1', island, clusters);
 
-      // 应生成新岛
-      expect(result.newIslands).toHaveLength(2);
-      expect(result.newIslands[0].title).toBe('顶层1');
-      expect(result.newIslands[1].title).toBe('顶层2');
+      // 应生成新岛（全层级：顶层1、子簇、顶层2，按深度优先递归顺序）
+      expect(result.newIslands).toHaveLength(3);
+      const titles = result.newIslands.map(i => i.title);
+      expect(titles).toContain('顶层1');
+      expect(titles).toContain('顶层2');
+      expect(titles).toContain('子簇');
 
-      // 应 insertIsland 两次
-      expect(vi.mocked(canvasService.insertIsland)).toHaveBeenCalledTimes(2);
+      // 应 insertIsland 三次（每个簇一个新岛）
+      expect(vi.mocked(canvasService.insertIsland)).toHaveBeenCalledTimes(3);
 
-      // 应 assignClusterToIsland 三次（顶层2+子树）
-      expect(vi.mocked(canvasService.assignClusterToIsland)).toHaveBeenCalled();
+      // 应 assignClusterToIsland 三次（每个簇各一次）
+      expect(vi.mocked(canvasService.assignClusterToIsland)).toHaveBeenCalledTimes(3);
+
+      // 应 updateClusterParent 一次（清空子簇的 parent）
+      expect(vi.mocked(canvasService.updateClusterParent)).toHaveBeenCalledWith('clu-child', null);
 
       // 应 deleteIsland 原岛
       expect(vi.mocked(canvasService.deleteIsland)).toHaveBeenCalledWith('isl-1');
 
-      // 备份应完整
+      // 备份应完整，含 parentClusterId 和 sortKey
       expect(result.clusterIslandIdBackup).toHaveLength(3);
-      expect(result.clusterIslandIdBackup[0]).toEqual({ id: 'clu-1', islandId: 'isl-1' });
+      const backupById = new Map(result.clusterIslandIdBackup.map(b => [b.id, b]));
+      expect(backupById.get('clu-1')).toEqual({ id: 'clu-1', islandId: 'isl-1', parentClusterId: null, sortKey: 1 });
+      expect(backupById.get('clu-2')).toEqual({ id: 'clu-2', islandId: 'isl-1', parentClusterId: null, sortKey: 2 });
+      expect(backupById.get('clu-child')).toEqual({ id: 'clu-child', islandId: 'isl-1', parentClusterId: 'clu-1', sortKey: 100 });
     });
   });
 
   describe('undoDisbandIsland（T2 改造）', () => {
-    it('应恢复原岛、复原簇归属、删新岛', async () => {
+    it('应恢复原岛、复原簇归属/层级/排序、删新岛', async () => {
       const island: CanvasIsland = {
         id: 'isl-1',
         title: '原岛',
@@ -279,11 +287,12 @@ describe('canvasDeleteService', () => {
       };
 
       const backup = [
-        { id: 'clu-1', islandId: 'isl-1' },
-        { id: 'clu-2', islandId: 'isl-1' },
+        { id: 'clu-1', islandId: 'isl-1', parentClusterId: null, sortKey: 1 },
+        { id: 'clu-2', islandId: 'isl-1', parentClusterId: null, sortKey: 2 },
+        { id: 'clu-child', islandId: 'isl-1', parentClusterId: 'clu-1', sortKey: 100 },
       ];
 
-      const newIslandIds = ['isl-new-1', 'isl-new-2'];
+      const newIslandIds = ['isl-new-1', 'isl-new-2', 'isl-new-3'];
 
       await undoDisbandIsland(island, backup, newIslandIds);
 
@@ -293,10 +302,20 @@ describe('canvasDeleteService', () => {
       // 应复原簇 islandId
       expect(vi.mocked(canvasService.assignClusterToIsland)).toHaveBeenCalledWith('clu-1', 'isl-1');
       expect(vi.mocked(canvasService.assignClusterToIsland)).toHaveBeenCalledWith('clu-2', 'isl-1');
+      expect(vi.mocked(canvasService.assignClusterToIsland)).toHaveBeenCalledWith('clu-child', 'isl-1');
+
+      // 应复原 parentClusterId
+      expect(vi.mocked(canvasService.updateClusterParent)).toHaveBeenCalledWith('clu-child', 'clu-1');
+
+      // 应复原 sortKey
+      expect(vi.mocked(canvasService.updateClusterSortKey)).toHaveBeenCalledWith('clu-1', 1);
+      expect(vi.mocked(canvasService.updateClusterSortKey)).toHaveBeenCalledWith('clu-2', 2);
+      expect(vi.mocked(canvasService.updateClusterSortKey)).toHaveBeenCalledWith('clu-child', 100);
 
       // 应删新岛
       expect(vi.mocked(canvasService.deleteIsland)).toHaveBeenCalledWith('isl-new-1');
       expect(vi.mocked(canvasService.deleteIsland)).toHaveBeenCalledWith('isl-new-2');
+      expect(vi.mocked(canvasService.deleteIsland)).toHaveBeenCalledWith('isl-new-3');
     });
   });
 

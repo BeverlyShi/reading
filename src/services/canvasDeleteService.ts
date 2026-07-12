@@ -100,27 +100,31 @@ export async function disbandIsland(
   islandId: string,
   origIsland: CanvasIsland,
   clusters: CanvasCluster[],
-): Promise<{ newIslands: CanvasIsland[]; origSnapshot: CanvasIsland; clusterIslandIdBackup: Array<{ id: string; islandId: string | null }> }> {
+): Promise<{ newIslands: CanvasIsland[]; origSnapshot: CanvasIsland; clusterIslandIdBackup: Array<{ id: string; islandId: string | null; parentClusterId: string | null; sortKey: number | null | undefined }> }> {
   if (!isTauri()) return { newIslands: [], origSnapshot: origIsland, clusterIslandIdBackup: [] };
 
-  // 1. 找该岛的所有顶层 cluster
-  const topClusters = clusters.filter(c => c.islandId === islandId && !c.parentClusterId);
-  if (topClusters.length === 0) return { newIslands: [], origSnapshot: origIsland, clusterIslandIdBackup: [] };
-
-  // 备份所有簇的 islandId（用于 undo）
+  // 1. 找该岛的全部 cluster（所有深度）——全层级拍平
   const allClustersInIsland = collectAllClustersRecursive(islandId, clusters);
-  const clusterIslandIdBackup = allClustersInIsland.map(c => ({ id: c.id, islandId: c.islandId }));
+  if (allClustersInIsland.length === 0) return { newIslands: [], origSnapshot: origIsland, clusterIslandIdBackup: [] };
 
-  // 2. 为每个顶层 cluster 建新岛
+  // 备份所有簇的 islandId、parentClusterId、sortKey（用于 undo 完整复原）
+  const clusterIslandIdBackup = allClustersInIsland.map(c => ({
+    id: c.id,
+    islandId: c.islandId,
+    parentClusterId: c.parentClusterId,
+    sortKey: c.sortKey,
+  }));
+
+  // 2. 每个 cluster 各自成新岛，parent_cluster_id 置 null
   const newIslands: CanvasIsland[] = [];
   const now = Date.now();
-  for (let i = 0; i < topClusters.length; i++) {
-    const topCluster = topClusters[i];
+  for (let i = 0; i < allClustersInIsland.length; i++) {
+    const cluster = allClustersInIsland[i];
     const newIsland: CanvasIsland = {
       id: crypto.randomUUID(),
       bookId: scope.kind === 'book' ? scope.id : null,
       projectId: scope.kind === 'project' ? scope.id : null,
-      title: (topCluster.title?.trim() || `簇 ${i + 1}`),
+      title: (cluster.title?.trim() || `簇 ${i + 1}`),
       titleLocked: false,
       positionX: 0, // 待 packIslands 重排
       positionY: 0,
@@ -129,8 +133,11 @@ export async function disbandIsland(
     };
     await insertIsland(newIsland);
 
-    // 该顶层 cluster 及其整个子树改 island_id
-    await updateClusterAndChildrenIslandId(topCluster.id, newIsland.id, clusters);
+    // 该 cluster 改 island_id + 清 parent_cluster_id
+    await assignClusterToIsland(cluster.id, newIsland.id);
+    if (cluster.parentClusterId) {
+      await updateClusterParent(cluster.id, null);
+    }
     newIslands.push(newIsland);
   }
 
@@ -238,15 +245,3 @@ function collectClusterAndChildren(clusterId: string, clusters: CanvasCluster[],
 }
 
 /** 递归给 cluster 及其全部后代改 island_id */
-async function updateClusterAndChildrenIslandId(
-  clusterId: string,
-  islandId: string,
-  clusters: CanvasCluster[],
-): Promise<void> {
-  await assignClusterToIsland(clusterId, islandId);
-
-  const children = clusters.filter(c => c.parentClusterId === clusterId);
-  for (const child of children) {
-    await updateClusterAndChildrenIslandId(child.id, islandId, clusters);
-  }
-}
