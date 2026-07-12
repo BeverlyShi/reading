@@ -10,6 +10,10 @@ import * as svc from '@/services/canvasService';
 import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, MergeSuggestion } from '@/services/canvasService';
 import { regroupIslands as svcRegroupIslands } from '@/services/islandGroupingService';
 import type { Citation } from '@/services/aiChatService';
+import { CanvasUndoManager, type CanvasUndoEntry } from '@/services/canvasUndo';
+
+/** 单例撤销管理器（store 外部），生命周期与 app 同。 */
+const undoManager = new CanvasUndoManager();
 
 interface CanvasStore {
   /** 当前画布范围（BEV-157 / A-3）：book 镜头=单书，project 镜头=项目全景。null=未载入 */
@@ -141,6 +145,19 @@ interface CanvasStore {
   markPlacing: (clusterId: string) => void;
   unmarkPlacing: (clusterId: string) => void;
 
+  /** BEV-333：推入撤销栈。成功入栈后自动清空重做栈。 */
+  pushUndo: (entry: CanvasUndoEntry) => void;
+  /** BEV-333：执行撤销并推入重做栈。失败时返回错误信息。 */
+  undoLast: () => Promise<{ error?: string; label?: string }>;
+  /** BEV-333：执行重做并推回撤销栈。失败时返回错误信息。 */
+  redoLast: () => Promise<{ error?: string; label?: string }>;
+  /** BEV-333：清空撤销/重做栈（镜头切换时调）。 */
+  clearUndo: () => void;
+  /** BEV-333：是否有可撤销的操作（UI 用） */
+  canUndo: () => boolean;
+  /** BEV-333：是否有可重做的操作（UI 用） */
+  canRedo: () => boolean;
+
   /** 清空内存（切书时用） */
   reset: () => void;
 }
@@ -168,6 +185,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
 
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
+    // BEV-333：切换范围时清空撤销栈
+    undoManager.clear();
     set({ loading: true, scope });
     // 加载前自愈：清掉本镜头存量「0 簇」空岛孤儿（删簇路径已就地回收，这里兜底老图 / 早期竞态遗留），
     // 使其不被 loadIslands 读出来渲染。失败不阻断加载（顶多空岛照旧显示，非致命）。
@@ -549,5 +568,32 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     return { pendingPlacementIds: next };
   }),
 
-  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null }),
+  pushUndo: (entry) => {
+    undoManager.push(entry);
+  },
+
+  undoLast: async () => {
+    return undoManager.undo();
+  },
+
+  redoLast: async () => {
+    return undoManager.redo();
+  },
+
+  clearUndo: () => {
+    undoManager.clear();
+  },
+
+  canUndo: () => {
+    return undoManager.canUndo();
+  },
+
+  canRedo: () => {
+    return undoManager.canRedo();
+  },
+
+  reset: () => {
+    undoManager.clear();
+    set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null });
+  },
 }));

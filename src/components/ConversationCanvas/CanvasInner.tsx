@@ -75,6 +75,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // BEV-174：刚提炼落地的新簇 id（持续「新」标 + 虚线发光框，由 store 在用户编辑/撤销/切书时清）
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
   const dedupRunning = useCanvasStore(s => s.dedupRunning);
+  // BEV-333：统一撤销栈
+  const undoLast = useCanvasStore(s => s.undoLast);
+  const redoLast = useCanvasStore(s => s.redoLast);
   const { fitView, zoomIn, zoomOut } = useReactFlow();
 
   // 统一范围（BEV-176 / B-2）：优先 scope，否则回退 book 镜头（向后兼容现有 bookId 调用方）。
@@ -331,6 +334,30 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     return () => clearTimeout(t);
   }, [autoFocusNodeId]);
 
+  // BEV-333：撤销（Cmd+Z）
+  const handleUndo = useCallback(async () => {
+    const result = await undoLast();
+    if (result.error) {
+      // 静默失败（无可撤销操作、或执行失败）
+      return;
+    }
+    if (result.label) {
+      toast.success(`已撤销：${result.label}`);
+    }
+  }, [undoLast]);
+
+  // BEV-333：重做（Shift+Cmd+Z）
+  const handleRedo = useCallback(async () => {
+    const result = await redoLast();
+    if (result.error) {
+      // 静默失败（无可重做操作、或执行失败）
+      return;
+    }
+    if (result.label) {
+      toast.success(`已重做：${result.label}`);
+    }
+  }, [redoLast]);
+
   // Esc 逐级退出（关闭一致性）：一次 Esc 只退一级——浮层（右键菜单/改关系/边信息卡）→ 框选选中集 → 节点/簇选中。
   // 删簇确认 Dialog 开着时让 Radix 自己处理（防连退）；主题下拉/大纲浮层在 capture 阶段 preventDefault 自行消费。
   const handleEscape = useCallback(() => {
@@ -351,12 +378,14 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     // setEditRelEdgeId 穿 hook 边界（useConnectLogic 的稳定 setter），按目录约定显式列入依赖
   }, [pendingDeleteId, shortcutsOpen, paneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedFreeIds, selectedNodeId, selectedClusterId]);
 
-  // 画布键盘快捷键（删簇 / 删节点 / Enter 成簇 / Esc 逐级退出）见 useCanvasKeyboard
+  // 画布键盘快捷键（删簇 / 删节点 / Enter 成簇 / Esc 逐级退出 / Cmd+Z 撤销 / Shift+Cmd+Z 重做）见 useCanvasKeyboard
   useCanvasKeyboard({
     selectedClusterId, requestDeleteCluster,
     selectedNodeId, handleDeleteNode,
     selectedFreeIds, handleFormCluster,
     handleEscape,
+    handleUndo,
+    handleRedo,
   });
 
   // 每簇的包围盒（含 offsetX/Y），渲染与拖拽落库共用

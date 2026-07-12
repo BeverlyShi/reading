@@ -18,12 +18,16 @@ export function useCanvasKeyboard(opts: {
   selectedFreeIds: Set<string>;
   handleFormCluster: () => void;
   handleEscape: () => void;
+  handleUndo?: () => Promise<void>;
+  handleRedo?: () => Promise<void>;
 }) {
   const {
     selectedClusterId, requestDeleteCluster,
     selectedNodeId, handleDeleteNode,
     selectedFreeIds, handleFormCluster,
     handleEscape,
+    handleUndo,
+    handleRedo,
   } = opts;
 
   // 选中簇后按 Delete / Backspace → 走统一删除入口（按偏好决定是否弹确认框）
@@ -81,4 +85,32 @@ export function useCanvasKeyboard(opts: {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [handleEscape]);
+
+  // BEV-333：Cmd+Z / Ctrl+Z → 撤销；Shift+Cmd+Z / Shift+Ctrl+Z → 重做
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const isMeta = e.metaKey || e.ctrlKey;
+      if (!isMeta) return;
+
+      // 输入/编辑态不拦截（让浏览器原生撤销工作）
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+
+      // Cmd+Z 撤销
+      if (e.key === 'z' && !e.shiftKey && handleUndo) {
+        e.preventDefault();
+        void handleUndo();
+        return;
+      }
+
+      // Shift+Cmd+Z 重做
+      if (e.key === 'z' && e.shiftKey && handleRedo) {
+        e.preventDefault();
+        void handleRedo();
+        return;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [handleUndo, handleRedo]);
 }

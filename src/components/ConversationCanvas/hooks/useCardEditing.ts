@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import type { CanvasCardSelection } from '../CanvasInfoCard';
 import type { CanvasNode, NodeDetail, NodeSubCard } from '@/services/canvasService';
+import type { CanvasUndoEntry } from '@/services/canvasUndo';
 
 export function useCardEditing(opts: {
   anchor: { bookId: string | null; projectId: string | null };
@@ -180,12 +181,37 @@ export function useCardEditing(opts: {
     setExpandedIds(prev => { if (prev.has(id)) return prev; const next = new Set(prev); next.add(id); return next; });
   }, [setExpandedIds]);
 
-  // 双击簇标题手改落库（BEV-153 簇主题）
+  // 双击簇标题手改落库（BEV-153 簇主题）。BEV-333：改名成功后推入撤销栈。
   const handleSaveClusterTitle = useCallback((clusterId: string, title: string) => {
-    updateClusterTitle(clusterId, title).catch(err => {
-      console.error('[canvas] 保存簇标题失败:', err);
-      toast('保存失败，请重试');
-    });
+    const st = useCanvasStore.getState();
+    const cluster = st.clusters.find(c => c.id === clusterId);
+    const oldTitle = cluster?.title ?? null;
+    const newTitle = title.trim() || null;
+
+    updateClusterTitle(clusterId, title)
+      .then(() => {
+        // 改名成功后推入撤销条目
+        const undoEntry: CanvasUndoEntry = {
+          id: crypto.randomUUID(),
+          label: `重命名节点为「${newTitle || '（无标题）'}」`,
+          source: 'user',
+          undo: async () => {
+            if (oldTitle === null) {
+              await st.updateClusterTitle(clusterId, '');
+            } else {
+              await st.updateClusterTitle(clusterId, oldTitle);
+            }
+          },
+          redo: async () => {
+            await st.updateClusterTitle(clusterId, title);
+          },
+        };
+        st.pushUndo(undoEntry);
+      })
+      .catch(err => {
+        console.error('[canvas] 保存簇标题失败:', err);
+        toast('保存失败，请重试');
+      });
   }, [updateClusterTitle]);
 
   return {

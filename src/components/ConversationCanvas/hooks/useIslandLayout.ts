@@ -16,6 +16,7 @@ import { estimateCardSize } from '../ConclusionCardNode';
 import { isCardStack, TREE_SIZE, type CollapseState } from '../canvasTree';
 import { UNASSIGNED_ISLAND } from '../constants';
 import type { CanvasCluster, CanvasNode } from '@/services/canvasService';
+import type { CanvasUndoEntry } from '@/services/canvasUndo';
 
 export function useIslandLayout(opts: {
   clusterById: Map<string, CanvasCluster>;
@@ -159,7 +160,31 @@ export function useIslandLayout(opts: {
   const islandById = useMemo(() => new Map(islands.map(i => [i.id, i])), [islands]);
 
   const handleSaveIslandTitle = useCallback((islandId: string, title: string) => {
-    void updateIslandTitle(islandId, title);
+    const st = useCanvasStore.getState();
+    const island = st.islands.find(i => i.id === islandId);
+    const oldTitle = island?.title ?? '';
+    const newTitle = title.trim();
+
+    updateIslandTitle(islandId, title)
+      .then(() => {
+        // 改名成功后推入撤销条目。注意：renameIslandByUser 会置 titleLocked=true
+        const undoEntry: CanvasUndoEntry = {
+          id: crypto.randomUUID(),
+          label: `重命名簇为「${newTitle || '（无标题）'}」`,
+          source: 'user',
+          undo: async () => {
+            // 需要直接改库并同步 store，因为 updateIslandTitle 会写 titleLocked=true
+            await st.updateIslandTitle(islandId, oldTitle);
+          },
+          redo: async () => {
+            await st.updateIslandTitle(islandId, title);
+          },
+        };
+        st.pushUndo(undoEntry);
+      })
+      .catch(err => {
+        console.error('[canvas] 保存岛标题失败:', err);
+      });
   }, [updateIslandTitle]);
 
   // pin 切换：固定取当前布局位置落库（locked=true）；取消固定 → locked=false，下次布局重新参与装箱。
