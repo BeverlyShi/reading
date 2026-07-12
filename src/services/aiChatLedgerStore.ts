@@ -45,17 +45,17 @@ export async function loadPersistedLedger(
       }>
     >(
       `SELECT e_id, chunk_id, source_index, quote, supports, evidence_book_id,
-              book_title, chapter_title, cfi_start, cfi_end
+              book_title, chapter_title, cfi_start, cfi_end, COALESCE(source, 'book') as source
          FROM chat_evidence
         WHERE conversation_book_id = ?
         ORDER BY e_id ASC`,
       [bookId],
     );
 
-    const evidence: EvidenceEntry[] = evidenceRows.map(r => ({
+    const evidence: EvidenceEntry[] = evidenceRows.map((r: any) => ({
       id: r.e_id,
       quote: r.quote,
-      source: 'book',
+      source: (r.source || 'book') as 'book' | 'web',  // SQL COALESCE 保证非 null
       sourceIndex: r.source_index,
       chunkId: r.chunk_id,
       bookId: r.evidence_book_id || undefined,
