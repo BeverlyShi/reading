@@ -155,7 +155,10 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
     );
 
     // ② 登记调用（仅对检索工具发起；summarize_to_canvas 无可登记证据）
-    const isSearchCall = toolCalls.some((c) => c.function?.name === 'search_books' || c.function?.name === 'read_section');
+    // BEV-329：web_search/read_webpage 同为检索工具——web 轮也走登记调用，W 证据才有登记机会
+    const isSearchCall = toolCalls.some((c) =>
+      ['search_books', 'read_section', 'web_search', 'read_webpage'].includes(c.function?.name ?? ''),
+    );
     if (isSearchCall) {
       const toolResultsText = toolMsgs
         .map(m => (typeof m.content === 'string' ? m.content : ''))
@@ -200,8 +203,9 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
 
     // 构建研究工具列表（仅保留检索工具）
     const allTools = defineTools(tc.ctx.title, tc.multiBook);
-    const researchTools = allTools.filter(
-      (t: any) => t.function?.name === 'search_books' || t.function?.name === 'read_section',
+    // BEV-329：研究轮放出 web 工具，升级链才可能发生（纪律靠 prompt + 升级提示约束）
+    const researchTools = allTools.filter((t: any) =>
+      ['search_books', 'read_section', 'web_search', 'read_webpage'].includes(t.function?.name),
     );
 
     tc.round = await chatComplete('research', researchMessages, {
