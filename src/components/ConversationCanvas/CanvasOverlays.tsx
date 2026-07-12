@@ -12,9 +12,11 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
-import { Trash2, Plus, Minus, Maximize, Loader2, Shuffle, CircleHelp, Split } from 'lucide-react';
+import { Trash2, Plus, Minus, Maximize, Loader2, Shuffle, CircleHelp } from 'lucide-react';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import { RelationPicker } from './RelationPicker';
+import { IslandContextMenu } from './IslandContextMenu';
+import { HardDeleteIslandDialog } from './HardDeleteIslandDialog';
 import type { CuratePicks } from './types';
 import type { CanvasCluster, CanvasEdge, CanvasNode, RelationshipType } from '@/services/canvasService';
 
@@ -260,34 +262,14 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
         );
       })()}
 
-      {/* BEV-335 T3：岛右键菜单（解散 / 删除） */}
-      {islandMenu && (() => {
-        const rect = wrapperRef.current?.getBoundingClientRect();
-        const left = islandMenu.x - (rect?.left ?? 0);
-        const top = islandMenu.y - (rect?.top ?? 0);
-        return (
-          <div
-            className="absolute z-20 min-w-[190px] rounded-xl border border-border bg-popover p-1.5 shadow-lg"
-            style={{ left, top }}
-            onContextMenu={e => e.preventDefault()}
-          >
-            <button
-              type="button"
-              onClick={() => { setIslandMenu(null); handleDisbandIsland?.(islandMenu.islandId); }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent"
-            >
-              <Split className="h-4 w-4 text-[var(--canvas-sum)]" strokeWidth={1.75} /> 解散簇
-            </button>
-            <button
-              type="button"
-              onClick={() => { setIslandMenu(null); setPendingHardDeleteIslandId(islandMenu.islandId); }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-destructive hover:bg-destructive/10"
-            >
-              <Trash2 className="h-4 w-4" /> 删除簇及全部节点
-            </button>
-          </div>
-        );
-      })()}
+      {/* F9：岛右键菜单拆出为独立组件 */}
+      <IslandContextMenu
+        islandMenu={islandMenu}
+        setIslandMenu={setIslandMenu}
+        wrapperRef={wrapperRef}
+        handleDisbandIsland={handleDisbandIsland}
+        handleHardDelete={(id) => setPendingHardDeleteIslandId(id)}
+      />
 
       {/* 点击边的信息卡片（点空白处 onPaneClick 清空关闭） */}
       {selectedCard && (
@@ -373,48 +355,13 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
         </DialogContent>
       </Dialog>
 
-      {/* BEV-335：彻底删除岛二次确认弹窗（红色 danger 样式） */}
-      <Dialog
+      {/* F9：硬删对话框拆出为独立组件 */}
+      <HardDeleteIslandDialog
         open={pendingHardDeleteIslandId !== null}
         onOpenChange={open => { if (!open) setPendingHardDeleteIslandId(null); }}
-      >
-        <DialogContent showCloseButton={false} className="gap-0 rounded-2xl p-6 sm:max-w-[400px]">
-          <DialogHeader className="items-center gap-3 text-center">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
-                <Trash2 className="h-[18px] w-[18px]" />
-              </span>
-              <DialogTitle className="text-base font-semibold">删除簇及全部内容？</DialogTitle>
-            </div>
-            <DialogDescription className="text-center leading-relaxed">
-              将永久删除簇「{pendingHardDeleteIslandTitle || '未命名'}」及其所有节点、连线。
-              此操作不可撤销。
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="mt-5 flex justify-center gap-3">
-            <Button
-              variant="outline"
-              size="lg"
-              className="min-w-[96px] rounded-xl"
-              onClick={() => setPendingHardDeleteIslandId(null)}
-            >
-              取消
-            </Button>
-            <Button
-              variant="destructive"
-              size="lg"
-              className="min-w-[96px] rounded-xl bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90"
-              onClick={async () => {
-                await handleConfirmHardDeleteIsland();
-                setPendingHardDeleteIslandId(null);
-              }}
-            >
-              删除
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+        islandTitle={pendingHardDeleteIslandTitle}
+        onConfirm={handleConfirmHardDeleteIsland}
+      />
     </>
   );
 }

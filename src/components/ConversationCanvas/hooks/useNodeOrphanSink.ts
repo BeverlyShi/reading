@@ -8,12 +8,14 @@ import { useCallback } from 'react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { createUndoEntry } from '@/services/canvasUndo';
-import { deleteNodeOrphanSink, undoDeleteNodeOrphanSink } from '@/services/canvasDeleteService';
+import { deleteNodeOrphanSink } from '@/services/canvasDeleteService';
+import { undoDeleteNodeOrphanSink } from '@/services/canvasDeleteUndo';
 
 export function useNodeOrphanSink(setVisiblePulseClusterId: (id: string | null) => void) {
   const clusters = useCanvasStore(s => s.clusters);
   const nodes = useCanvasStore(s => s.nodes);
   const edges = useCanvasStore(s => s.edges);
+  const islands = useCanvasStore(s => s.islands);
   const scope = useCanvasStore(s => s.scope);
   const pushUndo = useCanvasStore(s => s.pushUndo);
 
@@ -28,8 +30,8 @@ export function useNodeOrphanSink(setVisiblePulseClusterId: (id: string | null) 
           return;
         }
 
-        // 执行删除（子级沉底 + 硬删 + 捕获快照用于撤销）
-        const { snapshot, orphanIds } = await deleteNodeOrphanSink(clusterId, clusters, nodes, edges);
+        // 执行删除（子级沉底 + 硬删 + 捕获快照用于撤销），F3：传 islands 避免岛丢失
+        const { snapshot, orphanIds } = await deleteNodeOrphanSink(clusterId, clusters, nodes, edges, islands);
 
         // 重新加载画布（确保内存同步）
         await useCanvasStore.getState().loadScope(scope);
@@ -46,12 +48,13 @@ export function useNodeOrphanSink(setVisiblePulseClusterId: (id: string | null) 
         const entry = createUndoEntry(
           `删除节点「${deletedCluster.title}」`,
           async () => {
-            await undoDeleteNodeOrphanSink(snapshot);
+            const updated = useCanvasStore.getState();
+            await undoDeleteNodeOrphanSink(snapshot, updated.islands);
             await useCanvasStore.getState().loadScope(scope);
           },
           async () => {
             const updated = useCanvasStore.getState();
-            await deleteNodeOrphanSink(clusterId, updated.clusters, updated.nodes, updated.edges);
+            await deleteNodeOrphanSink(clusterId, updated.clusters, updated.nodes, updated.edges, updated.islands);
             await useCanvasStore.getState().loadScope(scope);
           },
         );
@@ -68,7 +71,7 @@ export function useNodeOrphanSink(setVisiblePulseClusterId: (id: string | null) 
         toast.error(err instanceof Error ? err.message : '删除失败，请重试');
       }
     },
-    [clusters, nodes, edges, scope, setVisiblePulseClusterId, pushUndo],
+    [clusters, nodes, edges, islands, scope, setVisiblePulseClusterId, pushUndo],
   );
 
   return { handleDeleteNodeOrphanSink };

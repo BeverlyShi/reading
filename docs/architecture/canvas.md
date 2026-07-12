@@ -127,6 +127,8 @@
 3. **硬删岛**（`hardDeleteIsland`）
    - 行为：彻底删岛及全部内容（簇+节点+边），无软删余地
    - 快照：岛行 + 岛内全部 cluster 行（及各簇的节点/边快照）
+   - 删除顺序（F4 S2 收尾）：子先父后（`allClusters.reverse()`），缩小悬空父指针窗口；任何 deleteCluster 失败直接抛给 hook（无 try/catch），toast 报错、撤销条目不入栈
+   - 异常处理注意：多步删除无数据库事务保护，中途失败可能部分完成。undo 恢复也无原子性保证，中断后进度丢失（产品需求暂无完整回滚方案）
    - Undo 恢复：`undoHardDeleteIsland` → `insertIsland` → 逐簇 `insertCluster` 重建（包括所有子级和边，父先于子）
    - UX 入口：①二次确认弹窗（`useHardDeleteIsland` hook）；②右键岛菜单红色「删除簇及全部节点」（T3，触发 setPendingHardDeleteIslandId）
    - 代码位置：`src/components/ConversationCanvas/hooks/useHardDeleteIsland.ts`（81 行）
@@ -136,6 +138,7 @@
 - `nodes: CanvasNode[]` —— 该簇全部成员节点
 - `edges: CanvasEdge[]` —— 端点涉及该簇的全部边（含跨簇边）
 - `orphanMetadata: Array<{id, parentClusterId, sortKey}>` —— 直接子级的原属性（仅删节点时填）
+- `island?: CanvasIsland` —— F3 单簇岛撤销：删节点时捕获所属岛，undo 时若岛已消失则复活
 
 **Undo 闭包约定**：每个操作创建 UndoEntry（`createUndoEntry(label, undoFn, redoFn)`），其中 undoFn 是闭包捕获删前快照 → 调 Db 恢复函数 → 最后 `loadScope` 刷新 store；redoFn 重放删除。闭包内部可 `useCanvasStore.getState()` 延迟读最新 store（应对「撤销此次删除后又撤销上一步改名」的多操作场景）。
 

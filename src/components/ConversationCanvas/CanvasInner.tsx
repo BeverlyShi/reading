@@ -62,6 +62,7 @@ import { useCanvasEdges } from './hooks/useCanvasEdges';
 import { useConnectLogic } from './hooks/useConnectLogic';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useCanvasNodes } from './hooks/useCanvasNodes';
+import { useIslandMenu } from './hooks/useIslandMenu';
 
 export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null, onOpenAgent }: ConversationCanvasProps) {
   const curateMode = !!curate;
@@ -99,8 +100,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   // BEV-153：右键空白处的「新建节点」菜单（屏幕坐标）
   const [paneMenu, setPaneMenu] = useState<{ x: number; y: number } | null>(null);
-  // BEV-335 T3：右键岛菜单（岛 id + 屏幕坐标）
-  const [islandMenu, setIslandMenu] = useState<{ islandId: string; x: number; y: number } | null>(null);
+  // F9：岛菜单状态拆入 useIslandMenu hook
+  const { islandMenu, setIslandMenu, handleIslandContextMenu: _dummy } = useIslandMenu();
   // BEV-153：刚新建、需挂载即聚焦标题的节点 id（右键新建 / 把手拖出建点的即时命名）
   const [autoFocusNodeId, setAutoFocusNodeId] = useState<string | null>(null);
   // BEV-153 框选成簇：被框中的游离节点 id 集、刚成簇待命名的簇 id。
@@ -245,17 +246,17 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     setSelectedClusterId(null);
     setSelectedNodeId(null);
   }, []);
-  // 点空白 → 关闭卡片 + 清簇/节点选中 + 关右键菜单
+  // 点空白 → 关闭卡片 + 清簇/节点选中 + 关右键菜单（F6：互斥管理 paneMenu/islandMenu）
   const handlePaneClick = useCallback(() => {
     setSelectedClusterId(null);
     setSelectedNodeId(null);
     setSelectedCard(null);
-    setPaneMenu(null);
-    setIslandMenu(null);
+    setPaneMenu(null); // F6：右键菜单关闭
+    setIslandMenu(null); // F6：岛菜单同步关闭
     setShortcutsOpen(false);
     boxSelectionRef.current = new Set();
     setSelectedFreeIds(prev => (prev.size ? new Set() : prev));
-  }, []);
+  }, [setIslandMenu]);
 
   // 右键空白 → 弹「新建节点」菜单（方案 B），记录屏幕坐标
   const handlePaneContextMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
@@ -263,11 +264,11 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     setPaneMenu({ x: event.clientX, y: event.clientY });
   }, []);
 
-  // BEV-335 T3：右键岛 → 弹岛菜单（解散/删除）
+  // BEV-335 T3：右键岛 → 弹岛菜单（解散/删除），F6：互斥管理菜单；F9：从 useIslandMenu 获取
   const handleIslandContextMenu = useCallback((islandId: string, x: number, y: number) => {
-    setPaneMenu(null);
+    setPaneMenu(null); // F6：关闭右键菜单
     setIslandMenu({ islandId, x, y });
-  }, []);
+  }, [setIslandMenu]);
 
   // 手动连线 + 关系判定 + 边操作（onConnect/onConnectEnd/删改边 + pendingEdge/editRelEdgeId）见 useConnectLogic
   const {
@@ -367,11 +368,13 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // BEV-333 / F6：撤销/重做快捷键逻辑拆入 useUndoShortcuts hook，瘦身 CanvasInner
   const { handleUndo, handleRedo } = useUndoShortcuts();
 
-  // Esc 逐级退出（关闭一致性）：一次 Esc 只退一级——浮层（右键菜单/改关系/边信息卡）→ 框选选中集 → 节点/簇选中。
-  // 删簇确认 Dialog 开着时让 Radix 自己处理（防连退）；主题下拉/大纲浮层在 capture 阶段 preventDefault 自行消费。
+  // Esc 逐级退出（关闭一致性）：一次 Esc 只退一级——浮层（岛菜单/右键菜单/改关系/边信息卡）→ 框选选中集 → 节点/簇选中。
+  // F6：islandMenu 首先级优先，与 paneMenu 互斥。删簇确认 Dialog 开着时让 Radix 自己处理（防连退）；
+  // 主题下拉/大纲浮层在 capture 阶段 preventDefault 自行消费。
   const handleEscape = useCallback(() => {
     if (pendingDeleteId) return;
     if (shortcutsOpen) { setShortcutsOpen(false); return; }
+    if (islandMenu) { setIslandMenu(null); return; } // F6：优先关闭岛菜单
     if (paneMenu) { setPaneMenu(null); return; }
     if (editRelEdgeId) { setEditRelEdgeId(null); return; }
     if (selectedCard) { setSelectedCard(null); return; }
@@ -385,7 +388,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       setSelectedClusterId(null);
     }
     // setEditRelEdgeId 穿 hook 边界（useConnectLogic 的稳定 setter），按目录约定显式列入依赖
-  }, [pendingDeleteId, shortcutsOpen, paneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedFreeIds, selectedNodeId, selectedClusterId]);
+  }, [pendingDeleteId, shortcutsOpen, islandMenu, setIslandMenu, paneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedFreeIds, selectedNodeId, selectedClusterId]);
 
   // 画布键盘快捷键（删簇 / 删节点 / Enter 成簇 / Esc 逐级退出 / Cmd+Z 撤销 / Shift+Cmd+Z 重做）见 useCanvasKeyboard
   useCanvasKeyboard({

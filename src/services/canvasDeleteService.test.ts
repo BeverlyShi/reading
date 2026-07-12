@@ -8,10 +8,15 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { CanvasCluster, CanvasEdge, CanvasIsland, CanvasNode } from './canvasService';
 import {
-  deleteNodeOrphanSink, undoDeleteNodeOrphanSink,
-  disbandIsland, undoDisbandIsland,
-  hardDeleteIsland, undoHardDeleteIsland,
+  deleteNodeOrphanSink,
+  disbandIsland,
+  hardDeleteIsland,
 } from './canvasDeleteService';
+import {
+  undoDeleteNodeOrphanSink,
+  undoDisbandIsland,
+  undoHardDeleteIsland,
+} from './canvasDeleteUndo';
 
 // ── Mock canvasService ──────────────────────────────────────────────────────────
 vi.mock('./canvasService', () => ({

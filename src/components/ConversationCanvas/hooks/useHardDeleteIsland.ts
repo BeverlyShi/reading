@@ -9,7 +9,8 @@ import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { createUndoEntry } from '@/services/canvasUndo';
-import { hardDeleteIsland, undoHardDeleteIsland } from '@/services/canvasDeleteService';
+import { hardDeleteIsland } from '@/services/canvasDeleteService';
+import { undoHardDeleteIsland } from '@/services/canvasDeleteUndo';
 import type { CanvasIsland } from '@/services/canvasService';
 
 export interface HardDeleteIslandState {

@@ -51,6 +51,7 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
   const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!data.editable) return;
     e.preventDefault();
+    e.stopPropagation(); // F6：阻止冒泡到画布的 handlePaneContextMenu
     data.onContextMenu?.(data.islandId, e.clientX, e.clientY);
   };
 

@@ -4,14 +4,15 @@
  * 行为：岛头按钮 → 解散（拆容器不删内容）→ 顶层簇各成新岛，原岛删除。
  * 撤销恢复：硬删前捕获原岛/簇 islandId，undo 重建原岛 + 复原归属 + 删新岛，redo 再解散一次。
  *
- * T2 改造：undo 显式删新岛（via runRef.newIslandIds）；redo 更新 runRef；undo 按 runRef 删除。
+ * F1 修复：局部 run 对象避免串岛（连续解散 A 再 B 撤销 A 会按 B 的新岛列表删错）。
  */
 
-import { useCallback, useRef } from 'react';
+import { useCallback } from 'react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { createUndoEntry } from '@/services/canvasUndo';
-import { disbandIsland, undoDisbandIsland } from '@/services/canvasDeleteService';
+import { disbandIsland } from '@/services/canvasDeleteService';
+import { undoDisbandIsland } from '@/services/canvasDeleteUndo';
 import { packIslands, type PackItem, ISLAND_PAD, ISLAND_HEADER } from '../canvasIslands';
 import { updateIslandPosition } from '@/services/canvasService';
 import { isTauri } from '@/services/env';
@@ -21,9 +22,6 @@ export function useDisbandIsland() {
   const islands = useCanvasStore(s => s.islands);
   const scope = useCanvasStore(s => s.scope);
   const pushUndo = useCanvasStore(s => s.pushUndo);
-
-  // T2：undo 闭包共享可变引用，追踪本次 redo 生成的新岛 id
-  const runRef = useRef<{ newIslandIds: string[] }>({ newIslandIds: [] });
 
   const handleDisbandIsland = useCallback(
     async (islandId: string) => {
@@ -98,8 +96,8 @@ export function useDisbandIsland() {
           }
         }
 
-        // T2：保存本次生成的新岛 id，用于 undo 删除
-        runRef.current.newIslandIds = newIslands.map(isl => isl.id);
+        // F1 修复：局部 run 对象（闭包捕获），避免 useRef 跨操作污染
+        const run = { newIslandIds: newIslands.map(isl => isl.id) };
 
         // 重新加载画布
         await useCanvasStore.getState().loadScope(scope);
@@ -108,7 +106,7 @@ export function useDisbandIsland() {
         const entry = createUndoEntry(
           `解散簇「${origIsland.title}」`,
           async () => {
-            await undoDisbandIsland(origSnapshot, clusterIslandIdBackup, runRef.current.newIslandIds);
+            await undoDisbandIsland(origSnapshot, clusterIslandIdBackup, run.newIslandIds);
             await useCanvasStore.getState().loadScope(scope);
           },
           async () => {
@@ -119,8 +117,8 @@ export function useDisbandIsland() {
               origIsland,
               updated.clusters,
             );
-            // T2：redo 执行后更新 runRef，以便后续 undo 能删对
-            runRef.current.newIslandIds = redoNewIslands.map(isl => isl.id);
+            // redo 执行后更新 run，以便后续 undo 能删对
+            run.newIslandIds = redoNewIslands.map(isl => isl.id);
             await useCanvasStore.getState().loadScope(scope);
           },
         );

@@ -1,28 +1,30 @@
 /**
  * canvasDeleteService.ts — BEV-335 删除体系服务层
  *
- * 三个删除行为（含硬删数据恢复）：
+ * 三个删除行为：
  * 1. deleteNodeOrphanSink — 删节点，子级沉底到岛顶层
  * 2. disbandIsland — 解散簇（岛拆顶层簇各成新岛）
  * 3. hardDeleteIsland — 彻底删除岛+全内容
  *
- * 撤销策略（硬删前捕获）：deleteCluster 是硬删，需删前快照完整行数据（cluster+nodes+edges+子级原属性），
+ * 撤销恢复函数已拆出到 canvasDeleteUndo.ts（F9）
+ * deleteCluster 是硬删，需删前快照完整行数据（cluster+nodes+edges+子级原属性），
  * undo 用 insert/update 函数重建，redo 重放删除，loadScope 收尾刷新。
  */
 
 import { isTauri } from './env';
 import type { CanvasCluster, CanvasEdge, CanvasIsland, CanvasNode, CanvasScope } from './canvasService';
 import {
-  deleteCluster, insertCluster, updateClusterParent, updateClusterSortKey,
+  deleteCluster, updateClusterParent, updateClusterSortKey,
   deleteIsland, insertIsland, assignClusterToIsland,
 } from './canvasService';
 
-/** 快照：单个簇及其全部内容 + 受影响子级的原属性 */
+/** 快照：单个簇及其全部内容 + 受影响子级的原属性 + 所属岛（F3 单簇岛撤销） */
 export interface ClusterSnapshot {
   cluster: CanvasCluster;
   nodes: CanvasNode[];
   edges: CanvasEdge[]; // 该簇及其节点端点的全部边（含跨簇边）
   orphanMetadata: Array<{ id: string; parentClusterId: string | null; sortKey: number | null | undefined }>;
+  island?: CanvasIsland; // F3：单簇岛删除撤销时需复活岛
 }
 
 /**
@@ -30,6 +32,7 @@ export interface ClusterSnapshot {
  * 1. 找该 cluster 的所有直接子级 cluster（parentClusterId == clusterId）
  * 2. 先捕获孤儿的原 parent/sortKey → UPDATE 改 parent=NULL、sortKey 排到岛顶层最后
  * 3. 再硬删该 cluster（级联清理）
+ * F3：删前捕获所属岛，undo 时若岛已消失则复活岛
  *
  * @returns {snapshot, orphanIds} 撤销快照 + 孤儿 id 列表（高亮用）
  */
@@ -38,25 +41,21 @@ export async function deleteNodeOrphanSink(
   clusters: CanvasCluster[],
   nodes: CanvasNode[],
   edges: CanvasEdge[],
+  islands?: CanvasIsland[],
 ): Promise<{ snapshot: ClusterSnapshot; orphanIds: string[] }> {
   if (!isTauri()) return { snapshot: { cluster: null as any, nodes: [], edges: [], orphanMetadata: [] }, orphanIds: [] };
 
   const cluster = clusters.find(c => c.id === clusterId);
   if (!cluster) throw new Error(`Cluster ${clusterId} not found`);
 
-  // 1. 捕获完整快照（用于 undo）
-  const clusterNodes = nodes.filter(n => n.clusterId === clusterId);
-  const clusterEdges = edges.filter(e =>
-    (e.sourceKind === 'node' && clusterNodes.some(n => n.id === e.sourceNodeId)) ||
-    (e.targetKind === 'node' && clusterNodes.some(n => n.id === e.targetNodeId)) ||
-    (e.sourceKind === 'cluster' && e.sourceNodeId === clusterId) ||
-    (e.targetKind === 'cluster' && e.targetNodeId === clusterId),
-  );
+  // 1. 捕获完整快照（用于 undo），包括所属岛（F3）；F7：复用 captureClusterSnapshot
+  const { clusterNodes, clusterEdges } = captureClusterSnapshot(cluster, nodes, edges);
   const snapshot: ClusterSnapshot = {
     cluster: { ...cluster },
     nodes: clusterNodes.map(n => ({ ...n })),
     edges: clusterEdges.map(e => ({ ...e })),
     orphanMetadata: [],
+    island: cluster.islandId && islands ? islands.find(i => i.id === cluster.islandId) : undefined,
   };
 
   // 2. 找直接子级，捕获原值并 UPDATE parent/sortKey
@@ -148,8 +147,9 @@ export async function disbandIsland(
 /**
  * R4 彻底删除岛及全部节点：
  * 1. 快照该岛的全部 cluster + nodes + edges
- * 2. 硬删全部 cluster（级联删 nodes/edges）
+ * 2. 硬删全部 cluster（子先父后，反向迭代缩小悬空父指针窗口）
  * 3. 删岛
+ * F4：删除顺序改子先父后；任何 deleteCluster 失败直接抛给 hook
  *
  * @returns 快照（用于 undo）
  */
@@ -162,18 +162,12 @@ export async function hardDeleteIsland(
 ): Promise<{ island: CanvasIsland; clusterSnapshots: ClusterSnapshot[] }> {
   if (!isTauri()) return { island, clusterSnapshots: [] };
 
-  // 1. 找该岛的全部 cluster + 快照
+  // 1. 找该岛的全部 cluster + 快照；F7：复用 captureClusterSnapshot
   const allClusters = collectAllClustersRecursive(islandId, clusters);
   const clusterSnapshots: ClusterSnapshot[] = [];
 
   for (const cluster of allClusters) {
-    const clusterNodes = nodes.filter(n => n.clusterId === cluster.id);
-    const clusterEdges = edges.filter(e =>
-      (e.sourceKind === 'node' && clusterNodes.some(n => n.id === e.sourceNodeId)) ||
-      (e.targetKind === 'node' && clusterNodes.some(n => n.id === e.targetNodeId)) ||
-      (e.sourceKind === 'cluster' && e.sourceNodeId === cluster.id) ||
-      (e.targetKind === 'cluster' && e.targetNodeId === cluster.id),
-    );
+    const { clusterNodes, clusterEdges } = captureClusterSnapshot(cluster, nodes, edges);
 
     clusterSnapshots.push({
       cluster: { ...cluster },
@@ -183,13 +177,9 @@ export async function hardDeleteIsland(
     });
   }
 
-  // 2. 硬删全部 cluster（deleteCluster 级联删 nodes/edges）
-  for (const cluster of allClusters) {
-    try {
-      await deleteCluster(cluster.id);
-    } catch (e) {
-      console.warn(`[canvas] 删除簇 ${cluster.id} 失败，继续:`, e);
-    }
+  // 2. F4：硬删全部 cluster（反向迭代，子先父后，缩小悬空父指针窗口；任何失败直接抛给 hook）
+  for (const cluster of allClusters.reverse()) {
+    await deleteCluster(cluster.id);
   }
 
   // 3. 删岛（此时应该已无成员了）
@@ -198,82 +188,29 @@ export async function hardDeleteIsland(
   return { island, clusterSnapshots };
 }
 
-// ── 撤销恢复函数 ────────────────────────────────────────────────────────
-
-/**
- * 撤销删节点：重建被删 cluster + nodes + edges，恢复孤儿 parent/sortKey
- */
-export async function undoDeleteNodeOrphanSink(snapshot: ClusterSnapshot): Promise<void> {
-  if (!isTauri()) return;
-
-  // 1. 重建 cluster + nodes + edges（insertCluster 一次性搞定）
-  await insertCluster(snapshot.cluster, snapshot.nodes, snapshot.edges);
-
-  // 2. 恢复孤儿的 parent_cluster_id 和 sort_key
-  for (const orphan of snapshot.orphanMetadata) {
-    await updateClusterParent(orphan.id, snapshot.cluster.id);
-    if (orphan.sortKey !== null && orphan.sortKey !== undefined) {
-      await updateClusterSortKey(orphan.id, orphan.sortKey);
-    }
-  }
-
-  // 3. 刷新（调用方负责）
-}
-
-/**
- * 撤销解散岛：删新岛，恢复原岛，复原簇 islandId（BEV-335 T2 改造）
- * @param newIslandIds 解散时生成的新岛 id，需逐个删除
- */
-export async function undoDisbandIsland(
-  origIsland: CanvasIsland,
-  clusterIslandIdBackup: Array<{ id: string; islandId: string | null }>,
-  newIslandIds: string[] = [],
-): Promise<void> {
-  if (!isTauri()) return;
-
-  // 1. 恢复原岛（先于复原归属，保证原岛存在）
-  await insertIsland(origIsland);
-
-  // 2. 复原所有簇的 islandId（恢复归属到原岛）
-  for (const backup of clusterIslandIdBackup) {
-    if (backup.islandId) {
-      await assignClusterToIsland(backup.id, backup.islandId);
-    }
-  }
-
-  // 3. 删除解散时生成的新岛（显式清理，避免幽灵岛）
-  for (const newIslandId of newIslandIds) {
-    try {
-      await deleteIsland(newIslandId);
-    } catch (e) {
-      console.warn(`[canvas] 删新岛 ${newIslandId} 失败，继续:`, e);
-    }
-  }
-
-  // 4. 刷新（调用方负责）
-}
-
-/**
- * 撤销彻底删除岛：重建所有 cluster + nodes + edges，恢复岛
- */
-export async function undoHardDeleteIsland(
-  island: CanvasIsland,
-  clusterSnapshots: ClusterSnapshot[],
-): Promise<void> {
-  if (!isTauri()) return;
-
-  // 1. 恢复岛
-  await insertIsland(island);
-
-  // 2. 按原顺序重建 clusters（保持树结构）
-  for (const snapshot of clusterSnapshots) {
-    await insertCluster(snapshot.cluster, snapshot.nodes, snapshot.edges);
-  }
-
-  // 3. 刷新（调用方负责）
-}
+// 撤销恢复函数已拆出至 canvasDeleteUndo.ts（F9）：
+// export { undoDeleteNodeOrphanSink, undoDisbandIsland, undoHardDeleteIsland } from './canvasDeleteUndo';
 
 // ── 内部辅助 ────────────────────────────────────────────────────────────
+
+/**
+ * F7：快照捕获去重 —— 提取单个簇的节点/边过滤逻辑，供 deleteNodeOrphanSink/hardDeleteIsland 复用
+ * @returns 该簇对应的节点和边列表
+ */
+function captureClusterSnapshot(
+  cluster: CanvasCluster,
+  nodes: CanvasNode[],
+  edges: CanvasEdge[],
+): { clusterNodes: CanvasNode[]; clusterEdges: CanvasEdge[] } {
+  const clusterNodes = nodes.filter(n => n.clusterId === cluster.id);
+  const clusterEdges = edges.filter(e =>
+    (e.sourceKind === 'node' && clusterNodes.some(n => n.id === e.sourceNodeId)) ||
+    (e.targetKind === 'node' && clusterNodes.some(n => n.id === e.targetNodeId)) ||
+    (e.sourceKind === 'cluster' && e.sourceNodeId === cluster.id) ||
+    (e.targetKind === 'cluster' && e.targetNodeId === cluster.id),
+  );
+  return { clusterNodes, clusterEdges };
+}
 
 /** 递归收集岛内全部簇（包括子树） */
 function collectAllClustersRecursive(islandId: string, clusters: CanvasCluster[]): CanvasCluster[] {
