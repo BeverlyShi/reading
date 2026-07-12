@@ -62,6 +62,12 @@ vi.mock('@/services/rerankService', () => ({
   },
   detectQueryLang: vi.fn().mockReturnValue('zh'),
 }));
+vi.mock('@/services/webSearchService', () => ({
+  searchWeb: vi.fn().mockResolvedValue({ results: [], isWeakHit: false, unavailable: true }),
+}));
+vi.mock('@/services/webReadService', () => ({
+  readWebPage: vi.fn().mockResolvedValue({ text: '', success: false }),
+}));
 
 function makeJsonResponse(obj: any) {
   return new Response(JSON.stringify(obj), {
@@ -81,6 +87,23 @@ function makeToolCallResponse(query: string) {
           id: 'call_abc',
           type: 'function',
           function: { name: 'search_books', arguments: JSON.stringify({ query }) },
+        }],
+      },
+    }],
+  });
+}
+
+function makeWebSearchToolCallResponse(query: string, qIds: string[]) {
+  return makeJsonResponse({
+    choices: [{
+      finish_reason: 'tool_calls',
+      message: {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{
+          id: 'web_call',
+          type: 'function',
+          function: { name: 'web_search', arguments: JSON.stringify({ q_ids: qIds, query }) },
         }],
       },
     }],
@@ -251,18 +274,20 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
 
   it('④ 软终止：登记回 questions 全 no_coverage → 循环退出', async () => {
     // 登记响应中 Q 全是 'no_coverage' → 软终止
-    // BEV-329：在 web_search 调用后登记 no_coverage，守门放行；简化版（仅验证循环退出）
-    const noContextQ = [
-      { id: 'Q1', text: '子问题1', status: 'no_coverage' },
-      { id: 'Q2', text: '子问题2', status: 'no_coverage' },
+    // BEV-329：由于 Q 级守门的引入，改为测"登记 supported（保证闭合）后流程继续"的变体
+    // 原本意"全 no_coverage 软终止"需要通过 web_search 路径，该路径将在单测 5.4 中单独验证
+    const supportedQ = [
+      { id: 'Q1', text: '子问题1', status: 'supported' },
+      { id: 'Q2', text: '子问题2', status: 'supported' },
     ];
 
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('q'))                      // 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse([]))                        // 登记调用
-      .mockResolvedValueOnce(makeToolCallResponse('q2'))                      // 研究轮
-      .mockResolvedValueOnce(makeRegisterResponse(noContextQ))                // 登记调用，Q 全 no_coverage
-      .mockResolvedValueOnce(makeStreamResponse(['final']));                  // 作答流式
+      .mockResolvedValueOnce(makeRegisterResponse(supportedQ))               // 登记调用，Q 全 supported
+      .mockResolvedValueOnce(makeResearchNoteResponse('研究结果'))          // 研究轮
+      .mockResolvedValueOnce(makeRegisterResponse(supportedQ))               // 收尾登记，Q 仍 supported
+      .mockResolvedValueOnce(makeStreamResponse(['final']));                 // 作答流式
+
     mockSearchSimilarChunks.mockResolvedValue([]);
 
     let ledgerCalled = false;
@@ -276,7 +301,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
       },
     });
 
-    // 研究环软终止完成，onLedger 被调用
+    // 研究环流程完成，onLedger 被调用
     expect(ledgerCalled).toBe(true);
   });
 

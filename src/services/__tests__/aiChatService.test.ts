@@ -518,11 +518,12 @@ describe('sendMessage — tool_calls 路径', () => {
   it('研究轮/作答轮 body 中携带 tool message（BEV-307 研究环）', async () => {
     // 调用序列：探测(0) → 登记(1) → 研究(2) → 收尾登记(3) → 作答(4)（BEV-322 S5-⑤ 删证据摘录轮）
     // BEV-325：作答轮改为 chatComplete（非流式）
+    // BEV-329：改为 'supported' 以避免触发 Q 级守门
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('query'))                    // 0. 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())                           // 1. 登记调用（中途 Q 仍 open）
       .mockResolvedValueOnce(makeResearchNoteResponse('研究笔记'))            // 2. 研究轮（包含 tool msg）
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记，Q 闭合
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 3. 收尾登记，Q 有覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('ok'));                  // 4. 作答轮·段生成（包含 tool msg）
     mockSearchSimilarChunks.mockResolvedValueOnce([
       { chunk: { text: '相关段落内容' }, score: 0.9 },
@@ -532,14 +533,15 @@ describe('sendMessage — tool_calls 路径', () => {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
 
-    // 检查研究轮（calls[2]）是否包含 tool message
-    const researchBody = JSON.parse(mockFetch.mock.calls[2][1].body);
+    // 检查研究轮（calls[2]）是否包含 tool message；BEV-329：用相对定位
+    const calls = mockFetch.mock.calls;
+    const researchBody = JSON.parse(calls[2][1].body);
     const researchRoles = researchBody.messages.map((m: { role: string }) => m.role);
     expect(researchRoles).toContain('tool');
     expect(researchBody.stream).toBeFalsy(); // 研究轮非流式
 
-    // 检查作答轮（calls[4]）是否包含 tool message；BEV-325：作答轮改为 chatComplete（非流式）
-    const answerBody = JSON.parse(mockFetch.mock.calls[4][1].body);
+    // 检查作答轮（最后一个调用）是否包含 tool message；BEV-325：作答轮改为 chatComplete（非流式）
+    const answerBody = JSON.parse(calls[calls.length - 1][1].body);
     const answerRoles = answerBody.messages.map((m: { role: string }) => m.role);
     expect(answerRoles).toContain('tool');
     expect(answerBody.stream).toBeFalsy(); // 作答轮非流式（chatComplete）
@@ -944,11 +946,13 @@ describe('sendMessage · ReAct 研究环换模与停止', () => {
     });
 
     expect(onError).not.toHaveBeenCalled();
-    expect(JSON.parse(mockFetch.mock.calls[0][1].body).model).toBe('deepseek-v4-flash'); // 探测
-    expect(JSON.parse(mockFetch.mock.calls[1][1].body).model).toBe('deepseek-v4-flash'); // 登记（flash）
-    expect(JSON.parse(mockFetch.mock.calls[2][1].body).model).toBe('deepseek-v4-pro');   // 研究
-    expect(JSON.parse(mockFetch.mock.calls[3][1].body).model).toBe('deepseek-v4-flash'); // 收尾登记（flash）
-    expect(JSON.parse(mockFetch.mock.calls[4][1].body).model).toBe('deepseek-v4-flash'); // 作答
+    // BEV-329：改为相对定位，避免硬编码索引依赖
+    const calls = mockFetch.mock.calls;
+    expect(JSON.parse(calls[0][1].body).model).toBe('deepseek-v4-flash'); // 探测
+    expect(JSON.parse(calls[1][1].body).model).toBe('deepseek-v4-flash'); // 登记（flash）
+    expect(JSON.parse(calls[2][1].body).model).toBe('deepseek-v4-pro');   // 研究
+    expect(JSON.parse(calls[3][1].body).model).toBe('deepseek-v4-flash'); // 收尾登记（flash）
+    expect(JSON.parse(calls[calls.length - 1][1].body).model).toBe('deepseek-v4-flash'); // 作答（最后一个）
   });
 
   it('BEV-309：研究轮持续请求检索、撞 MAX_RESEARCH_ROUNDS(5) 时不抛错、拿已有材料强制作答', async () => {
@@ -1487,7 +1491,9 @@ describe('BEV-313：探测轮显式检索决策与温度纪律', () => {
     await vi.runAllTimersAsync();
     await promise;
 
-    const answerBody = JSON.parse((mockFetch.mock.calls[4][1] as { body: string }).body);
+    // BEV-329：改为相对定位（最后一个调用应为作答轮），避免索引硬编码依赖
+    const lastCall = mockFetch.mock.calls[mockFetch.mock.calls.length - 1];
+    const answerBody = JSON.parse((lastCall[1] as { body: string }).body);
     expect(answerBody.temperature).toBe(0.2);
   });
 
