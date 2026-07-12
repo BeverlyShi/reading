@@ -478,11 +478,12 @@ describe('sendMessage — tool_calls 路径', () => {
     // dsmlGuard 流式过滤器有暂扣窗（防标记跨 token 漏出），token 边界可能合并——
     // 契约是「拼接结果完整且顺序不变」，不再承诺逐 token 边界一致。
     // BEV-325：作答轮改为 chatComplete（非流式），需为段生成提供 JSON 响应
+    // BEV-329：改为 'supported' 以避免触发 Q 级守门
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))                          // 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 登记，Q 无覆盖
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 登记，Q 有覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('Brooks 定律的关键'))               // 研究轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 无覆盖
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 收尾登记，Q 有覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('向落后项目增加人手'));              // 作答轮·段生成
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 
@@ -498,11 +499,12 @@ describe('sendMessage — tool_calls 路径', () => {
 
   it('流式结束后 onDone 携带完整内容', async () => {
     // BEV-325：作答轮改为 chatComplete（非流式）
+    // BEV-329：改为 'supported' 以避免触发 Q 级守门
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))           // 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 登记，Q 无覆盖
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 登记，Q 有覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('Brooks 定律'))       // 研究轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 无覆盖
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 收尾登记，Q 有覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('Brooks 定律'));      // 作答轮·段生成
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 
@@ -563,11 +565,12 @@ describe('sendMessage — tool_calls 路径', () => {
     // 4. 作答轮：160 tokens
     // 预期累计：70 + 110 + 150 + 110 + 160 = 600 tokens
     // BEV-325：作答轮改为 chatComplete（非流式）
+    // BEV-329：改为 'supported' 以避免触发 Q 级守门
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponseWithUsage('query'))      // 0. 探测轮（70）
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 1. 登记（110，Q 无覆盖）
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 1. 登记（110，Q 有覆盖）
       .mockResolvedValueOnce(makeResearchNoteResponse('研究笔记'))        // 2. 研究轮（150）
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记（110，Q 无覆盖）
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 3. 收尾登记（110，Q 有覆盖）
       .mockResolvedValueOnce(makeJsonResponse({
         choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '答案' } }],
         usage: { prompt_tokens: 100, completion_tokens: 60, total_tokens: 160 },
@@ -834,11 +837,12 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
   it('并行多查：每个调用都执行检索，候选段落全局连续编号', async () => {
     // 调用序列：探测(0) → 登记(1) → 研究(2) → 收尾登记(3) → 作答(4)（BEV-322 S5-⑤ 删证据摘录轮）
     // BEV-325：作答轮改为 chatComplete（非流式）
+    // BEV-329：改为 'supported' 以避免触发 Q 级守门
     mockFetch
       .mockResolvedValueOnce(makeParallelToolCallResponse(['week 1', 'week 2']))    // 0. 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 1. 登记，Q 无覆盖
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 1. 登记，Q 有覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('两周要点'))                 // 2. 研究轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记，Q 无覆盖
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 3. 收尾登记，Q 有覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('第一周微习惯，第二周睡眠挑战。')); // 4. 作答轮·段生成
     mockSearchSimilarChunks
       .mockResolvedValueOnce([{ chunk: chunkOf('c1', '第一周建立微习惯'), score: 0.9 }])
@@ -863,13 +867,14 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
   it('作答段生成泄漏 DSML（可抢救形态）→ 乱码被剥、产出兜底文案', async () => {
     // BEV-325：作答改 chatComplete 非流式，DSML 由 llm 层 guardResult 剥除；
     // 剥空后全篇为空 → BEV-317 产出兜底文案 → onDone，乱码绝不上屏
+    // BEV-329：改为 'supported' 以避免触发 Q 级守门
     const leaked = '<｜DSML｜tool_calls><｜DSML｜invoke name="search_books">'
       + '<｜DSML｜parameter name="query">week 2 sleep</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>';
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('week 1'))                    // 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())                            // 登记（中途 Q open）
       .mockResolvedValueOnce(makeResearchNoteResponse('第一周要点'))           // 研究轮（收尾）
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记（sufficiency='none'）
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 收尾登记（Q 有覆盖）
       .mockResolvedValueOnce(makeResearchNoteResponse(leaked));                 // 作答段生成泄漏 DSML
     mockSearchSimilarChunks.mockResolvedValue([]);
 
@@ -888,11 +893,12 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
   });
 
   it('作答段泄漏且无法解析 → 产出兜底文案而非报错', async () => {
+    // BEV-329：改为 'supported' 以避免触发 Q 级守门
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('week 1'))                    // 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())                            // 登记调用（中途 Q 仍 open）
       .mockResolvedValueOnce(makeResearchNoteResponse('第一周要点'))           // 研究轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 闭合（no_coverage → sufficiency='none'）
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 收尾登记，Q 有覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('</｜DSML｜tool_calls>')); // 作答段无效乱码（被剥除 → emitted 为空 → 兜底）
     mockSearchSimilarChunks.mockResolvedValue([]);
 
@@ -923,11 +929,12 @@ describe('sendMessage · ReAct 研究环换模与停止', () => {
 
   it('BEV-308：探测轮用 flash、研究轮升 pro、作答轮回 flash', async () => {
     // 调用序列：探测(0) → 登记(1) → 研究(2) → 收尾登记(3) → 作答(4)
+    // BEV-329：改为 'supported' 以避免触发 Q 级守门
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('week 1'))        // 0. 探测轮（flash）
       .mockResolvedValueOnce(makeRegisterResponse())                // 1. 登记调用（flash，中途 Q 仍 open）
       .mockResolvedValueOnce(makeResearchNoteResponse('一周要点'))  // 2. 研究轮（pro）
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记（flash），Q 闭合
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 3. 收尾登记（flash），Q 有覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('答案'));     // 4. 作答段生成（flash 非流式）
     mockSearchSimilarChunks.mockResolvedValue([]);
 
@@ -1465,11 +1472,12 @@ describe('BEV-313：探测轮显式检索决策与温度纪律', () => {
 
   it('作答轮温度为 0.2', async () => {
     // 调用序列：探测(0) → 登记(1) → 研究(2) → 收尾登记(3) → 作答(4)
+    // BEV-329：改为 'supported' 以避免触发 Q 级守门
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('query'))         // 0. 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 1. 登记
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 1. 登记
       .mockResolvedValueOnce(makeResearchNoteResponse('笔记'))      // 2. 研究轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}])) // 3. 收尾登记
       .mockResolvedValueOnce(makeStreamResponse(['答案']));         // 4. 作答轮
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 

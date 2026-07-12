@@ -251,6 +251,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
 
   it('④ 软终止：登记回 questions 全 no_coverage → 循环退出', async () => {
     // 登记响应中 Q 全是 'no_coverage' → 软终止
+    // BEV-329：在 web_search 调用后登记 no_coverage，守门放行；简化版（仅验证循环退出）
     const noContextQ = [
       { id: 'Q1', text: '子问题1', status: 'no_coverage' },
       { id: 'Q2', text: '子问题2', status: 'no_coverage' },
@@ -258,10 +259,11 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
 
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('q'))                      // 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse(noContextQ))               // 登记调用，Q 全 no_coverage
-      .mockResolvedValueOnce(makeRegisterResponse(noContextQ))               // 收尾登记（模型判定无 tool_calls）
-      .mockResolvedValueOnce(makeStreamResponse(['final']));                 // 作答流式
-    mockSearchSimilarChunks.mockResolvedValueOnce([]);
+      .mockResolvedValueOnce(makeRegisterResponse([]))                        // 登记调用
+      .mockResolvedValueOnce(makeToolCallResponse('q2'))                      // 研究轮
+      .mockResolvedValueOnce(makeRegisterResponse(noContextQ))                // 登记调用，Q 全 no_coverage
+      .mockResolvedValueOnce(makeStreamResponse(['final']));                  // 作答流式
+    mockSearchSimilarChunks.mockResolvedValue([]);
 
     let ledgerCalled = false;
     await sendMessage(BASE_CTX, [], 'Q', {
@@ -371,6 +373,7 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
 
   it('⑦ 出口 onLedger 被调用，证据来自账本（source_para+quote 合法）', async () => {
     // 登记返回合法证据：source_para=0（对应 sources[0]），quote 是 text 的逐字子串
+    // BEV-329：两轮都以 'supported' 闭合，避免触发 Q 级守门，测试 onLedger 被调用
     const evidenceWithQuote = [
       {
         id: 'E1',
@@ -384,11 +387,11 @@ describe('BEV-322 S5-④ 研究环双调用节奏', () => {
 
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('q'))                      // 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}], evidenceWithQuote)) // 登记，Q 无覆盖，带证据
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}], evidenceWithQuote)) // 登记，Q 有覆盖，带证据
       .mockResolvedValueOnce(makeResearchNoteResponse('note'))               // 研究调用
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}], evidenceWithQuote)) // 收尾登记，Q 无覆盖
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}], evidenceWithQuote)) // 收尾登记，Q 仍有覆盖
       .mockResolvedValueOnce(makeStreamResponse(['answer']));                // 作答流式
-    mockSearchSimilarChunks.mockResolvedValueOnce([
+    mockSearchSimilarChunks.mockResolvedValue([
       {
         chunk: { id: 'ch1', bookId: 'book-001', chapterChunkId: 'cc', text: 'evidence text', charCount: 13, cfiStart: 'cfi1', cfiEnd: null, seq: 0 },
         score: 0.9,
