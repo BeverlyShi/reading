@@ -1857,7 +1857,7 @@ export async function calculateSortKeyForInsertion(
   allClusters: CanvasCluster[],
 ): Promise<number> {
   const siblings = allClusters
-    .filter(c => c.parentClusterId === parentId && !c.isDeleted)
+    .filter(c => c.parentClusterId === parentId)
     .sort((a, b) => (a.sortKey ?? a.createdAt) - (b.sortKey ?? b.createdAt));
 
   const targetIdx = siblings.findIndex(c => c.id === targetId);
@@ -1917,7 +1917,6 @@ export async function moveClusterToNewParent(
   descendants: string[],
 ): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
   await updateClusterParentAndSortKey(draggedClusterId, newParentId, newSortKey);
   const allToMove = [draggedClusterId, ...descendants];
   for (const clusterId of allToMove) {
