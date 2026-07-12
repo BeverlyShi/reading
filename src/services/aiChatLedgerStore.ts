@@ -55,6 +55,7 @@ export async function loadPersistedLedger(
     const evidence: EvidenceEntry[] = evidenceRows.map(r => ({
       id: r.e_id,
       quote: r.quote,
+      source: 'book',
       sourceIndex: r.source_index,
       chunkId: r.chunk_id,
       bookId: r.evidence_book_id || undefined,

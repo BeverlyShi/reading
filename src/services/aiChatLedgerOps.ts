@@ -23,8 +23,9 @@ export function applyRegisterSubmission(
   ledger: LedgerState,
   submission: RegisterSubmission,
   sources: CitationCandidate[],
+  webCache?: Map<string, any>,  // BEV-329：web 缓存
 ): ApplyResult {
-  const { accepted, duplicates, rejected } = processEvidenceList(submission.newEvidence, ledger, sources);
+  const { accepted, duplicates, rejected } = processEvidenceList(submission.newEvidence, ledger, sources, webCache);
   const demoted = processQuestions(submission.questions, ledger);
   ledger.conflicts = applyConflicts(submission.conflicts || [], ledger.evidence);
   return { accepted, duplicates, rejected, demoted };
@@ -82,14 +83,75 @@ function processEvidenceList(
   newEvidence: RegisterSubmission['newEvidence'],
   ledger: LedgerState,
   sources: CitationCandidate[],
+  webCache?: Map<string, any>,  // BEV-329：web 缓存，用于 W 证据校验
 ): Pick<ApplyResult, 'accepted' | 'duplicates' | 'rejected'> {
   const accepted: EvidenceEntry[] = [];
   const duplicates: EvidenceEntry[] = [];
   const rejected: Array<{ quote: string; reason: string }> = [];
   for (const ev of newEvidence) {
-    const { source_para: sourcePara, quote, supports } = ev;
+    const { quote, supports, source, url } = ev as any;
+    const sourcePara = (ev as any).source_para;
+
     if (!quote || !quote.trim()) {
       rejected.push({ quote: quote || '(empty)', reason: '证据 quote 为空' });
+      ledger.rejectedCount++;
+      continue;
+    }
+
+    // BEV-329：W 证据处理
+    if (source === 'web') {
+      if (!url || !url.trim()) {
+        rejected.push({ quote, reason: '网页证据缺少 url' });
+        ledger.rejectedCount++;
+        continue;
+      }
+      const cached = webCache?.get(url);
+      if (!cached) {
+        rejected.push({ quote, reason: `URL 未在缓存中: ${url}` });
+        ledger.rejectedCount++;
+        continue;
+      }
+      // 校验 quote 是 snippet 或 extractContent 的子串
+      const fullContent = cached.extractContent || cached.snippet || '';
+      if (!fullContent.includes(quote)) {
+        rejected.push({ quote, reason: '网页内容校验失败（非原文子串）' });
+        ledger.rejectedCount++;
+        continue;
+      }
+      // 去重
+      const normalizedQuote = normalizeQuoteForDedup(quote);
+      const existing = ledger.evidence.find(
+        e => e.web?.url === url && normalizeQuoteForDedup(e.quote) === normalizedQuote,
+      );
+      if (existing) {
+        duplicates.push(existing);
+        continue;
+      }
+      // 创建 W 证据条目（source='web' 时，book 侧字段填默认值）
+      const wEntry: EvidenceEntry = {
+        id: ledger.nextWebEvidenceId++,  // W 编号独立递增
+        quote,
+        source: 'web',
+        sourceIndex: 0,             // web 侧无意义，填 0
+        chunkId: '',                // web 侧无意义，填空
+        cfiStart: '',               // web 侧无意义，填空
+        cfiEnd: '',                 // web 侧无意义，填空
+        web: {
+          url,
+          pageTitle: cached.title,
+          publishedAt: cached.publishedAt,
+          fetchedAt: cached.fetchedAt,
+        },
+        supports: Array.isArray(supports) ? supports : [],
+      };
+      accepted.push(wEntry);
+      ledger.evidence.push(wEntry);
+      continue;
+    }
+
+    // 书籍证据（原有逻辑）
+    if (!sourcePara && sourcePara !== 0) {
+      rejected.push({ quote, reason: '书籍证据缺少 source_para' });
       ledger.rejectedCount++;
       continue;
     }
@@ -115,13 +177,14 @@ function processEvidenceList(
     const entry: EvidenceEntry = {
       id: ledger.nextEvidenceId++,
       quote,
+      source: 'book',
       sourceIndex: sourcePara,
-      chunkId: candidate.chunkId,
+      chunkId: candidate.chunkId || '',
       bookId: candidate.bookId,
       bookTitle: candidate.bookTitle,
       chapterTitle: candidate.chapterTitle || '',
-      cfiStart: candidate.cfiStart,
-      cfiEnd: candidate.cfiEnd,
+      cfiStart: candidate.cfiStart || '',
+      cfiEnd: candidate.cfiEnd || '',
       supports: Array.isArray(supports) ? supports : [],
     };
     accepted.push(entry);
