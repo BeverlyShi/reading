@@ -52,7 +52,7 @@ interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: 'probe' | 'answer' | null; // 当前阶段（暂时都填 null）
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action'; // 打点类型
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation'; // 打点类型
   turnType?: 'first' | 'followup'; // BEV-326 S8：首轮 vs 追问分类（verify/answer_summary/gate/exit_bounce 时填）
   userMsg?: string; // kind=turn_start
   query?: string; // kind=retrieval：模型检索词（不截断）
@@ -99,6 +99,19 @@ interface TraceRecord {
   actionArgs?: string; // 工具参数摘要
   actionResultChars?: number; // 结果字符数
   actionResultPreview?: string; // 结果前 120 字预览
+  // kind=web_search 的字段（BEV-329）
+  provider?: string; // kind=web_search：服务商（tavily/bocha）
+  resultCount?: number; // kind=web_search：返回结果数
+  isWeakHit?: boolean; // kind=web_search：是否弱命中
+  // kind=web_read 的字段（BEV-329）
+  url?: string; // kind=web_read：网页 URL
+  contentLength?: number; // kind=web_read：内容字符数
+  truncated?: boolean; // kind=web_read：是否截断
+  // kind=web_search/web_read/escalation 的共用字段（BEV-329）
+  round?: number; // 轮次编号
+  // kind=escalation 的字段（BEV-329）
+  escalationTrigger?: 'book_weak_escalate' | 'web_unavailable' | 'web_weak_exhausted'; // 升级触发类型
+  escalationQIds?: string[]; // 相关子问题 ID 列表
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -532,8 +545,8 @@ export async function sinkWebRead(
  * BEV-329：升级链事件落盘（升级指令/防死锁/认怂闭合）
  */
 export async function sinkEscalation(
-  eventType: 'book_to_web' | 'web_unavailable' | 'both_no_coverage',
-  detail?: string,
+  trigger: 'book_weak_escalate' | 'web_unavailable' | 'web_weak_exhausted',
+  qIds?: string[],
   round?: number,
 ): Promise<void> {
   if (!sinkEnabled()) return;
@@ -543,8 +556,8 @@ export async function sinkEscalation(
     turn: turnCounter,
     phase: null,
     kind: 'escalation',
-    eventType,
-    ...(detail ? { detail: truncate(detail, 500) } : {}),
+    escalationTrigger: trigger,
+    ...(qIds && qIds.length > 0 ? { escalationQIds: qIds } : {}),
     ...(round !== undefined ? { round } : {}),
   };
 

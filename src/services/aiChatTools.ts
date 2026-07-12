@@ -160,6 +160,12 @@ export async function executeToolCalls(
             if (unavailable) {
               state.consecutiveWeakWebRounds = 0; // 重置 web 弱命中计数（链路不可用不算弱）
               state.webUnavailable = true; // 标记 web 不可用，守门放行 no_coverage
+              // 落盘升级事件
+              trace.traceEscalation({
+                trigger: 'web_unavailable',
+                qIds: q_ids,
+                round,
+              });
             } else {
               // 更新 web 弱命中计数
               if (isWeakHit) {
@@ -389,6 +395,12 @@ export async function executeToolCalls(
       // BEV-329 升级链：book 连续弱 2 圈 → 注入升级指令
       if (state.consecutiveWeakRounds >= 2) {
         resultText += '\n\n【升级提示】书内检索连续未获得高质量结果。如存在未覆盖的子问题，请调用 web_search 进行联网检索（务必包含 q_ids 参数以标记升级的子问题），不得直接判定 no_coverage。';
+        // 落盘升级事件
+        trace.traceEscalation({
+          trigger: 'book_weak_escalate',
+          qIds: ledger?.questions?.map((q: any) => q.id) || [],
+          round,
+        });
       }
     }
     trace.traceToolReturn(tc.function?.name ?? '', resultText);

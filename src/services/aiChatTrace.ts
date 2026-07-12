@@ -20,7 +20,7 @@ import type { BookContext } from './aiChatService';
 import type { ChatResult, LlmMessage, LlmUsage } from './llm/types';
 import type { SemanticSearchHit } from './semanticSearchService';
 import type { GateSignals } from './answerGate';
-import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate, sinkVerify, sinkAnswerSummary, sinkExitBounce, sinkContext, sinkPlan, sinkAction, sinkWebSearch, sinkWebRead } from './aiChatTraceSink';
+import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate, sinkVerify, sinkAnswerSummary, sinkExitBounce, sinkContext, sinkPlan, sinkAction, sinkWebSearch, sinkWebRead, sinkEscalation } from './aiChatTraceSink';
 
 declare global {
   interface Window {
@@ -362,4 +362,23 @@ export function traceWebRead(opts: { url: string; contentLength: number; truncat
   console.log(`[网页第${opts.round ?? '?'}] ${preview(opts.url, 80)} · ${opts.contentLength}字${truncLabel}`);
   // 落盘到 sink
   void sinkWebRead(opts.url, opts.contentLength, opts.truncated, opts.round);
+}
+
+/** BEV-329：升级链 trace */
+export function traceEscalation(opts: {
+  trigger: 'book_weak_escalate' | 'web_unavailable' | 'web_weak_exhausted';
+  qIds?: string[];
+  round?: number;
+}): void {
+  if (!enabled()) return;
+  const triggerLabel =
+    opts.trigger === 'book_weak_escalate'
+      ? '📚→🌐'
+      : opts.trigger === 'web_unavailable'
+        ? '⚠️web不可用'
+        : '🌐连续无结果';
+  const qLabel = opts.qIds?.length ? ` · q_ids=${opts.qIds.join(',')}` : '';
+  console.log(`[升级${opts.round ?? '?'}] ${triggerLabel}${qLabel}`);
+  // 落盘到 sink
+  void sinkEscalation(opts.trigger, opts.qIds, opts.round);
 }
