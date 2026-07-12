@@ -72,10 +72,12 @@ export function useCanvasNodes(opts: {
   handleEditSaveTitle: (clusterId: string, title: string) => void;
   handleAddSection: (clusterId: string, afterNodeId: string | null, label: string) => void;
   handleDeleteNodeById: (id: string) => void;
+  handleDeleteNodeOrphanSink: (id: string) => void | Promise<void>;
   requestDeleteCluster: (id: string) => void;
   handleSaveClusterTitle: (clusterId: string, title: string) => void;
   handleExitFocus: (cid: string) => void;
   handleToggleExpand: (nodeId: string) => void;
+  handleDisbandIsland?: (islandId: string) => void | Promise<void>;
   handleJumpToSource: (nodeId: string) => void;
   handleReadOrigin: (nodeId: string) => void | Promise<void>;
   handleSaveNodeInline: (id: string, label: string, detail: NodeDetail) => void;
@@ -90,8 +92,9 @@ export function useCanvasNodes(opts: {
     sourceColor, dimOpacity,
     handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
-    handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
+    handleAddSection, handleDeleteNodeById, handleDeleteNodeOrphanSink, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
+    handleDisbandIsland,
   } = opts;
   const clusters = useCanvasStore(s => s.clusters);
   const nodes = useCanvasStore(s => s.nodes);
@@ -123,6 +126,7 @@ export function useCanvasNodes(opts: {
             pinned: islandById.get(ib.id)?.positionLocked ?? false,
             onSaveTitle: handleSaveIslandTitle,
             onTogglePin: handleTogglePin,
+            onDisband: realIsland ? handleDisbandIsland : undefined,
           },
         });
       }
@@ -245,7 +249,7 @@ export function useCanvasNodes(opts: {
           id: F, type: 'clusterGroup', draggable: false,
           position: { x: focusLayout.box.x, y: focusLayout.box.y },
           data: {
-            onRequestDelete: requestDeleteCluster,
+            onRequestDelete: handleDeleteNodeOrphanSink,
             isSelected: false, // 由第二层 memo 根据状态覆盖
             isHighlighted: false, // 由第二层 memo 根据状态覆盖
             isNew: recentClusterId === F && dismissedNewId !== F,
@@ -377,7 +381,7 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...stationNodes, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, cardCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleDeleteNodeOrphanSink, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, cardCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisbandIsland, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构
