@@ -18,3 +18,8 @@ export function citationMarkerRegExp(): RegExp {
 export function evidenceMarkerRegExp(): RegExp {
   return /\[\s*E\s*(\d+)\s*\]/g;
 }
+
+/** BEV-329：W 编号（网页证据）标记正则。 */
+export function webEvidenceMarkerRegExp(): RegExp {
+  return /\[\s*W\s*(\d+)\s*\]/g;
+}

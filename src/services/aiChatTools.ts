@@ -10,6 +10,8 @@ import { formatToolResult, formatCrossBookResult, formatNoIndexResult, formatUni
 import { isBookSearchable, getBookIndexState, type BookIndexState } from './bookAnalysisService';
 import { executeReadSection } from './aiChatReadSection';
 import { judgeWeakHit, getRerankThresholds, detectQueryLang } from './rerankService';
+import { webSearch } from './webSearchService';
+import { readWebpage } from './webReadService';
 import type { BookContext, CitationCandidate, SendMessageCallbacks } from './aiChatService';
 import * as trace from './aiChatTrace';
 
@@ -31,12 +33,22 @@ export interface ToolRunState {
   summarizeResult: string | null;
   /** BEV-313 D2：连续弱命中轮数（用于认怂出口触发）。弱命中 +1，强命中清零 */
   consecutiveWeakRounds: number;
+  /** BEV-329：web 侧连续弱命中轮数（独立于 book 计数） */
+  consecutiveWeakWebRounds?: number;
   /** BEV-313 D2：本轮是否发生过检索（用于守门观察的 searchedThisTurn 参数） */
   didSearch: boolean;
   /** BEV-313 D3：守门打回标志（同一用户消息最多打回 1 次） */
   bounced?: boolean;
   /** BEV-324 S6-③：研究环退出闸门打回标志（防止无限循环，最多打回 1 次） */
   exitBounced?: boolean;
+  /** BEV-329：web 搜索调用计数（每轮上限 3） */
+  webSearchCalls?: number;
+  /** BEV-329：网页读取调用计数（每轮上限 2） */
+  readWebpageCalls?: number;
+  /** BEV-329：web 缓存（URL → { title, snippet, extractContent?, publishedAt?, fetchedAt }) */
+  webCache?: Map<string, any>;
+  /** BEV-329：已尝试 web 搜索的子问题 id 集合（用于升级链守门） */
+  webAttemptedQIds?: Set<string>;
 }
 
 export function newToolRunState(): ToolRunState {
@@ -46,7 +58,12 @@ export function newToolRunState(): ToolRunState {
     withCitation: false,
     summarizeResult: null,
     consecutiveWeakRounds: 0,
+    consecutiveWeakWebRounds: 0,
     didSearch: false,
+    webSearchCalls: 0,
+    readWebpageCalls: 0,
+    webCache: new Map(),
+    webAttemptedQIds: new Set(),
   };
 }
 
@@ -113,6 +130,118 @@ export async function executeToolCalls(
           argsSummary = '参数解析失败';
         }
         trace.traceAction('read_section', round, argsSummary, resultText);
+      }
+    } else if (tc.function?.name === 'web_search') {
+      // BEV-329：联网搜索（薄钩子，实现在 webSearchService）
+      const MAX_WEB_SEARCH = 3;
+      if ((state.webSearchCalls ?? 0) >= MAX_WEB_SEARCH) {
+        resultText = `本轮联网搜索已达上限（${MAX_WEB_SEARCH} 次），请基于已有结果回答。`;
+      } else {
+        try {
+          const args = JSON.parse(tc.function?.arguments ?? '{}');
+          const query = args.query ?? '';
+          const freshness = args.freshness;
+          const q_ids: string[] = args.q_ids || [];
+
+          if (!query.trim()) {
+            resultText = '搜索词不能为空。';
+          } else {
+            // 调用搜索
+            const results = await webSearch(query, { freshness });
+
+            // 更新缓存
+            results.forEach((r) => {
+              state.webCache?.set(r.url, {
+                title: r.title,
+                snippet: r.snippet,
+                siteName: r.siteName,
+                publishedAt: r.publishedAt,
+                fetchedAt: new Date().toISOString(),
+              });
+            });
+
+            // 标记已尝试 web（升级链守门）
+            q_ids.forEach((qid) => state.webAttemptedQIds?.add(qid));
+
+            // 格式化结果
+            if (results.length === 0) {
+              resultText = '网上未找到相关内容。';
+            } else {
+              resultText = results
+                .map(
+                  (r, i) =>
+                    `[网页 ${i + 1}] ${r.title}\n站点: ${r.siteName || '未知'}\n摘录: ${r.snippet}\nURL: ${r.url}`,
+                )
+                .join('\n\n');
+            }
+
+            // trace
+            if (round !== undefined && (window as any).__webSearchTrace) {
+              const trace_data = (window as any).__webSearchTrace;
+              trace.traceWebSearch({
+                query,
+                provider: trace_data.provider,
+                fallbackTriggered: trace_data.fallbackTriggered,
+                preRerankCount: trace_data.preRerankCount,
+                afterRerankCount: trace_data.afterRerankCount,
+                filteredCount: trace_data.filteredCount,
+                isWeakHit: trace_data.isWeakHit,
+                round,
+              });
+            }
+
+            state.webSearchCalls = (state.webSearchCalls ?? 0) + 1;
+          }
+        } catch (err) {
+          resultText = `搜索失败: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      }
+    } else if (tc.function?.name === 'read_webpage') {
+      // BEV-329：网页内容读取（薄钩子）
+      const MAX_READ_PAGE = 2;
+      if ((state.readWebpageCalls ?? 0) >= MAX_READ_PAGE) {
+        resultText = `本轮网页读取已达上限（${MAX_READ_PAGE} 次），请基于已有结果回答。`;
+      } else {
+        try {
+          const args = JSON.parse(tc.function?.arguments ?? '{}');
+          const url = args.url ?? '';
+
+          if (!url.trim()) {
+            resultText = '网址不能为空。';
+          } else {
+            // 调用读取
+            const result = await readWebpage(url);
+
+            if (!result) {
+              resultText = '无法读取该网页。';
+            } else {
+              // 更新缓存
+              state.webCache?.set(url, {
+                title: result.title,
+                extractContent: result.content,
+                fetchedAt: new Date().toISOString(),
+              });
+
+              // 格式化结果
+              const truncatedNote = result.truncated ? '【内容已截断】' : '';
+              resultText = `网页标题: ${result.title || '未知'}\n\n${result.content}${truncatedNote}`;
+
+              // trace
+              if (round !== undefined) {
+                trace.traceWebRead({
+                  url,
+                  contentLength: result.content.length,
+                  truncated: result.truncated,
+                  round,
+                });
+              }
+            }
+
+            state.readWebpageCalls = (state.readWebpageCalls ?? 0) + 1;
+          }
+        } catch (err) {
+          resultText = `读取失败: ${err instanceof Error ? err.message : String(err)}`;
+        }
       }
     } else {
       // search_books：解析 query + 可选 book_ids；检索模式（单书锚点 / 指定书 / 跨书）由
