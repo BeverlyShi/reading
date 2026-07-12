@@ -20,6 +20,23 @@ export interface CanvasUndoEntry {
 }
 
 /**
+ * BEV-333 / F2：工厂函数，消除样板。S2-S5 接入撤销一律用这个入口。
+ */
+export function createUndoEntry(
+  label: string,
+  undo: () => Promise<void>,
+  redo: () => Promise<void>,
+): CanvasUndoEntry {
+  return {
+    id: crypto.randomUUID(),
+    label,
+    source: 'user',
+    undo,
+    redo,
+  };
+}
+
+/**
  * 双栈管理（user 栈入门、auto 栈预留）。
  * 纯函数 + 轻量，无 React 依赖、便于单测。
  */
@@ -28,6 +45,7 @@ export class CanvasUndoManager {
   private autoStack: CanvasUndoEntry[] = [];
   private redoStack: CanvasUndoEntry[] = [];
   private readonly MAX_STACK_SIZE = 100;
+  private busy = false; // BEV-333 / F5：并发防护，undo/redo 互斥
 
   /**
    * 压入新操作（清空 redo 栈，上限 100 FIFO）
@@ -52,11 +70,17 @@ export class CanvasUndoManager {
    * @returns { error, label } 成功返回 label，失败返回错误信息
    */
   async undo(): Promise<{ error?: string; label?: string }> {
+    // BEV-333 / F5：并发防护
+    if (this.busy) {
+      return { error: '上一步撤销还在执行' };
+    }
+
     const entry = this.userStack.pop();
     if (!entry) {
       return { error: '没有可撤销的操作' };
     }
 
+    this.busy = true;
     try {
       await entry.undo();
       this.redoStack.push(entry);
@@ -65,6 +89,8 @@ export class CanvasUndoManager {
       // 撤销失败：条目丢弃不留在栈里
       const msg = err instanceof Error ? err.message : String(err);
       return { error: `撤销失败：${msg}` };
+    } finally {
+      this.busy = false;
     }
   }
 
@@ -73,11 +99,17 @@ export class CanvasUndoManager {
    * @returns { error, label } 成功返回 label，失败返回错误信息
    */
   async redo(): Promise<{ error?: string; label?: string }> {
+    // BEV-333 / F5：并发防护
+    if (this.busy) {
+      return { error: '上一步重做还在执行' };
+    }
+
     const entry = this.redoStack.pop();
     if (!entry) {
       return { error: '没有可重做的操作' };
     }
 
+    this.busy = true;
     try {
       await entry.redo();
       this.userStack.push(entry);
@@ -86,6 +118,8 @@ export class CanvasUndoManager {
       // 重做失败：条目丢弃
       const msg = err instanceof Error ? err.message : String(err);
       return { error: `重做失败：${msg}` };
+    } finally {
+      this.busy = false;
     }
   }
 

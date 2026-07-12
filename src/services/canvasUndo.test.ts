@@ -204,4 +204,37 @@ describe('CanvasUndoManager', () => {
     expect(state.userStack.length).toBe(1);
     expect(state.autoStack.length).toBe(1);
   });
+
+  it('BEV-333 / F5：并发防护——busy 期间第二次 undo 被拒', async () => {
+    const manager = new CanvasUndoManager();
+    let undoExecuting = false;
+    const entry: CanvasUndoEntry = {
+      id: '1',
+      label: '慢速操作',
+      source: 'user',
+      undo: async () => {
+        undoExecuting = true;
+        await new Promise(resolve => setTimeout(resolve, 50));
+        undoExecuting = false;
+      },
+      redo: async () => {},
+    };
+
+    manager.push(entry);
+
+    // 第一个 undo 启动
+    const promise1 = manager.undo();
+    // 给它一点时间进入 busy 状态
+    await new Promise(resolve => setTimeout(resolve, 10));
+    // 在 busy 期间尝试第二个 undo，应被拒
+    const promise2 = manager.undo();
+
+    const result1 = await promise1;
+    const result2 = await promise2;
+
+    expect(result1.error).toBeUndefined(); // 第一个成功
+    expect(result1.label).toBe('慢速操作');
+    expect(result2.error).toContain('还在执行'); // 第二个被拒
+    expect(undoExecuting).toBe(false); // 最终没有执行状态了
+  });
 });

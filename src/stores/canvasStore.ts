@@ -18,6 +18,8 @@ const undoManager = new CanvasUndoManager();
 interface CanvasStore {
   /** 当前画布范围（BEV-157 / A-3）：book 镜头=单书，project 镜头=项目全景。null=未载入 */
   scope: CanvasScope | null;
+  /** BEV-333 / F1：上次 loadScope 的 scopeKey（防止同镜头内部刷新清栈） */
+  lastScopeKey: string | null;
   clusters: CanvasCluster[];
   /** 岛（BEV-271 群岛模型）：随 loadScope 一并载入，islandMode 渲染软轮廓用 */
   islands: CanvasIsland[];
@@ -164,6 +166,7 @@ interface CanvasStore {
 
 export const useCanvasStore = create<CanvasStore>((set, get) => ({
   scope: null,
+  lastScopeKey: null,
   clusters: [],
   islands: [],
   nodes: [],
@@ -185,9 +188,12 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
 
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
-    // BEV-333：切换范围时清空撤销栈
-    undoManager.clear();
-    set({ loading: true, scope });
+    // BEV-333 / F1：仅当镜头切换时清撤销栈（同镜头内部刷新如落卡、删簇等不清）
+    const prevKey = get().lastScopeKey;
+    if (key !== prevKey) {
+      undoManager.clear();
+    }
+    set({ loading: true, scope, lastScopeKey: key });
     // 加载前自愈：清掉本镜头存量「0 簇」空岛孤儿（删簇路径已就地回收，这里兜底老图 / 早期竞态遗留），
     // 使其不被 loadIslands 读出来渲染。失败不阻断加载（顶多空岛照旧显示，非致命）。
     // 有簇正在落位判定（pendingPlacementIds 非空）时让路：落位链正 insert 岛 / assign 簇，此刻清空岛
@@ -594,6 +600,6 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
 
   reset: () => {
     undoManager.clear();
-    set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null });
+    set({ scope: null, lastScopeKey: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null });
   },
 }));

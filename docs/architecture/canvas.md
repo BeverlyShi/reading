@@ -76,12 +76,12 @@
 
 ## 撤销栈（BEV-333 统一基础设施）
 
-**架构**：纯逻辑管理器 `CanvasUndoManager`（`src/services/canvasUndo.ts`，纯函数+轻量class无React）+ Zustand store 薄封装 + 键盘快捷键/业务操作集成。
+**架构**：纯逻辑管理器 `CanvasUndoManager`（`src/services/canvasUndo.ts`，纯函数+轻量class无React，busy 标志防并发）+ Zustand store 薄封装（记录 lastScopeKey）+ 键盘快捷键/业务操作集成。
 - **双栈分离**：`userStack`（公开API/UI用）/ `autoStack`（Agent 操作预留）/ `redoStack`；按来源分栈，本期仅 user 栈实装。
 - **不阻断命令**：每次操作 `undo()`/`redo()` 调用方异步闭包 = undo/redo 逆操作（回写 DB + 更新 store）。执行失败条目丢弃并返回错误（悬空引用安全），成功推对栈。
 - **容量约束**：上限 100 条，超出从底部 FIFO 弹出（防内存爆炸）；新操作自动清空 redo 栈。
-- **镜头隔离**：`loadScope` 时调 `clearUndo()` 清两栈（切书/切项目后回到干净态）。
-- **首期接入**：改名操作（`updateClusterTitle` / `updateIslandTitle`）捕获旧值，成功后 `pushUndo(entry)`；undo/redo 闭包重写新/旧标题并回写 DB + store 同步。后续删除/拖动/新建/框选等各体系逐期接入。
+- **镜头隔离**（BEV-333 / F1）：`loadScope` 仅当 scopeKey 变化时才清栈（避免同镜头内部刷新如落卡/删簇时误清）；`reset()` 仍无条件清。
+- **首期接入**：改名操作（`updateClusterTitle` / `updateIslandTitle`）捕获旧值，成功后 `pushUndo(entry)`；undo/redo 闭包延迟取 store 再执行操作。后续删除/拖动/新建/框选等各体系逐期接入一律用 `createUndoEntry()` 工厂（BEV-333 / F2）。
 
 **快捷键**：
 - `Cmd+Z`（或 `Ctrl+Z` 兼容）→ `undoLast()`；失败静默（无可撤销），成功 toast 操作标签。
@@ -90,10 +90,10 @@
 - 仅画布页面生效（挂在 `useCanvasKeyboard` 内）。
 
 **代码位置**：
-- 栈管理：`src/services/canvasUndo.ts` + 单测 `canvasUndo.test.ts`
-- Store 集成：`src/stores/canvasStore.ts` → `pushUndo/undoLast/redoLast/clearUndo/canUndo/canRedo` actions
-- 改名接入：`src/components/ConversationCanvas/hooks/useCardEditing.ts`（簇改名）+ `useIslandLayout.ts`（岛改名）
-- 键盘绑定：`src/components/ConversationCanvas/hooks/useCanvasKeyboard.ts` + `CanvasInner.tsx` 的 `handleUndo/handleRedo` 回调
+- 栈管理：`src/services/canvasUndo.ts`（CanvasUndoManager 类 + `createUndoEntry()` 工厂 F2）+ 单测 `canvasUndo.test.ts`（含 F5 busy 测试）
+- Store 集成：`src/stores/canvasStore.ts` → `lastScopeKey` state + `pushUndo/undoLast/redoLast/clearUndo/canUndo/canRedo` actions（F1 镜头隔离逻辑）
+- 改名接入：`src/components/ConversationCanvas/hooks/useCardEditing.ts`（簇改名，F2 工厂/F3 闭包优化）+ `useIslandLayout.ts`（岛改名，F2/F3/F4 null 语义/F7 toast）
+- 键盘绑定：`src/components/ConversationCanvas/hooks/useCanvasKeyboard.ts`（快捷键判定）+ `hooks/useUndoShortcuts.ts`（F6 拆分回调 + toast 逻辑）
 
 ## 关键数据流
 

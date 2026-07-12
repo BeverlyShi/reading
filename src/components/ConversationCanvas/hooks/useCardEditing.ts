@@ -14,7 +14,7 @@ import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import type { CanvasCardSelection } from '../CanvasInfoCard';
 import type { CanvasNode, NodeDetail, NodeSubCard } from '@/services/canvasService';
-import type { CanvasUndoEntry } from '@/services/canvasUndo';
+import { createUndoEntry } from '@/services/canvasUndo';
 
 export function useCardEditing(opts: {
   anchor: { bookId: string | null; projectId: string | null };
@@ -190,23 +190,21 @@ export function useCardEditing(opts: {
 
     updateClusterTitle(clusterId, title)
       .then(() => {
-        // 改名成功后推入撤销条目
-        const undoEntry: CanvasUndoEntry = {
-          id: crypto.randomUUID(),
-          label: `重命名节点为「${newTitle || '（无标题）'}」`,
-          source: 'user',
-          undo: async () => {
+        // 改名成功后推入撤销条目。F2：用工厂函数；F3：闭包只保活标量
+        const undoEntry = createUndoEntry(
+          `重命名节点为「${newTitle || '（无标题）'}」`,
+          async () => {
             if (oldTitle === null) {
-              await st.updateClusterTitle(clusterId, '');
+              await useCanvasStore.getState().updateClusterTitle(clusterId, '');
             } else {
-              await st.updateClusterTitle(clusterId, oldTitle);
+              await useCanvasStore.getState().updateClusterTitle(clusterId, oldTitle);
             }
           },
-          redo: async () => {
-            await st.updateClusterTitle(clusterId, title);
+          async () => {
+            await useCanvasStore.getState().updateClusterTitle(clusterId, title);
           },
-        };
-        st.pushUndo(undoEntry);
+        );
+        useCanvasStore.getState().pushUndo(undoEntry);
       })
       .catch(err => {
         console.error('[canvas] 保存簇标题失败:', err);
