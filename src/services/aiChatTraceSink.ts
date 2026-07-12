@@ -58,8 +58,11 @@ interface TraceRecord {
   query?: string; // kind=retrieval：模型检索词（不截断）
   crossBook?: boolean; // kind=retrieval/route
   targetBookId?: string; // kind=route
-  hits?: Array<{ chunkId: string; score: number; bookId: string; preview: string }>; // kind=retrieval
+  hits?: Array<{ chunkId: string; score: number; rerank?: number; bookId: string; bookLang?: string; preview: string }>; // kind=retrieval; BEV-328：增 rerank/bookLang
   retrievalRound?: number; // kind=retrieval：研究环轮次编号（BEV-317 D2-②）
+  queryLang?: string; // kind=retrieval：查询语言（BEV-328）
+  rerankDegraded?: boolean; // kind=retrieval：精排降级标记（BEV-328）
+  filteredLowCount?: number; // kind=retrieval：低分过滤数量（BEV-328，生产观测用）
   content?: string; // kind=final：前 500 字
   reason?: string; // kind=exit：退出原因
   // kind=context 的字段（探测轮上下文体积，BEV-317 D1）
@@ -220,13 +223,16 @@ export async function sinkRoute(crossBook: boolean, targetBookId: string): Promi
 }
 
 /**
- * 语义检索：query + hits。BEV-317 D2-②：支持 round 参数
+ * 语义检索：query + hits。BEV-317 D2-②：支持 round 参数。BEV-328：支持精排分数和语言。
  */
 export async function sinkRetrieval(
   query: string,
   hits: SemanticSearchHit[],
   crossBook: boolean,
   round?: number,
+  queryLang?: string,
+  rerankDegraded?: boolean,
+  filteredCount?: number,
 ): Promise<void> {
   if (!sinkEnabled()) return;
 
@@ -238,10 +244,15 @@ export async function sinkRetrieval(
     query: truncate(query, 99999), // query 不截断（诊断核心）
     crossBook,
     ...(round !== undefined ? { retrievalRound: round } : {}),
+    ...(queryLang ? { queryLang } : {}),
+    ...(rerankDegraded ? { rerankDegraded } : {}),
+    ...(filteredCount !== undefined ? { filteredLowCount: filteredCount } : {}),
     hits: hits.map((h) => ({
       chunkId: h.chunk.id,
       score: h.score,
+      ...(h.rerankScore !== undefined ? { rerank: h.rerankScore } : {}),
       bookId: h.chunk.bookId,
+      ...(h.bookLang ? { bookLang: h.bookLang } : {}),
       preview: truncate(h.chunk.text, 300),
     })),
   };

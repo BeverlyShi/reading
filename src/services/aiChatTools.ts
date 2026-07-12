@@ -9,6 +9,7 @@ import { searchSimilarChunks, searchAcrossBooks, type SemanticSearchHit } from '
 import { formatToolResult, formatCrossBookResult, formatNoIndexResult, formatUnindexedNote } from './prompts/chat';
 import { isBookSearchable, getBookIndexState, type BookIndexState } from './bookAnalysisService';
 import { executeReadSection } from './aiChatReadSection';
+import { judgeWeakHit, getRerankThresholds, detectQueryLang } from './rerankService';
 import type { BookContext, CitationCandidate, SendMessageCallbacks } from './aiChatService';
 import * as trace from './aiChatTrace';
 
@@ -16,13 +17,7 @@ const MAX_CALLS_PER_ROUND = 5; // 单轮最多执行 5 个工具调用（防模�
 const CROSS_K_PER_BOOK = 2;    // 二期跨书：每本书取的段数（成本预算）
 const CROSS_TOTAL_CAP = 10;    // 二期跨书：合并后回灌的段落总数上限（成本封顶）
 
-/**
- * BEV-313 D2：相关度分数阈值（标定中）。来自 4 个 trace 会话的初步分界：
- * - 正确命中（能直接回答问题）：0.52~0.67
- * - 无关或弱相关：0.31~0.41
- * 本阈值仅用于认怂触发计数与 trace 标定，不做检索过滤；调整时需重新标定。
- */
-const WEAK_HIT_FLOOR = 0.45;
+// BEV-328：弱命中判定已移到 rerankService 的 judgeWeakHit 函数（支持精排分数）
 
 /** 一次提问内、跨工具轮共享的可变状态（原 sendMessage 里的闭包变量）。 */
 export interface ToolRunState {
@@ -153,39 +148,79 @@ export async function executeToolCalls(
       state.withCitation = true;
       state.didSearch = true; // BEV-313 D2：本轮有检索尝试
       if (searchableIds.length === 0) {
-        trace.traceRetrieval(query, [], route.crossBook, round);
+        trace.traceRetrieval(query, [], route.crossBook, round, detectQueryLang(query));
         resultText = formatNoIndexResult(unindexedBookStates, route.crossBook);
         // BEV-313 D2：无索引也算弱命中，计数 +1
         state.consecutiveWeakRounds++;
       } else {
+        // BEV-328：精排：传递 {rerank: true}
         const hits = route.crossBook
-          ? capCrossHits(await searchAcrossBooks(searchableIds, query, CROSS_K_PER_BOOK))
-          : await searchSimilarChunks(route.targetBookIds[0], query, kPerQuery);
-        trace.traceRetrieval(query, hits, route.crossBook, round);
+          ? capCrossHits(await searchAcrossBooks(searchableIds, query, CROSS_K_PER_BOOK, { rerank: true }))
+          : await searchSimilarChunks(route.targetBookIds[0], query, kPerQuery, { rerank: true });
         const fresh = hits.filter(h => !state.seenChunkIds.has(h.chunk.id));
         fresh.forEach(h => state.seenChunkIds.add(h.chunk.id));
 
-        // BEV-313 D2：判定本轮是否弱命中（0 命中 或 top 命中分数 < WEAK_HIT_FLOOR）
-        const isWeakHit = hits.length === 0 || (hits.length > 0 && hits[0].score < WEAK_HIT_FLOOR);
-        if (isWeakHit) {
-          state.consecutiveWeakRounds++;
-        } else {
-          state.consecutiveWeakRounds = 0;
+        // BEV-328：判定本轮是否弱命中（基于 rerank 分数，若无则降级不判）
+        const hasRerankScores = hits.some(h => h.rerankScore !== undefined);
+        const rerankDegraded = hits.length > 0 && !hasRerankScores;
+
+        // 传递 trace 信息（附上 query 语言和精排降级标记）
+        // BEV-328 低分过滤：移除 rerankScore < tLow 的段落
+        let filteredFresh = fresh;
+        let filteredCount = 0;
+        if (hasRerankScores && fresh.length > 0) {
+          const thresholds = await getRerankThresholds();
+          const filterResult = filterLowRerank(fresh, thresholds.tLow);
+          filteredFresh = filterResult.filtered;
+          filteredCount = filterResult.removedCount;
+          if (filteredCount > 0) {
+            console.info(`[aiChatTools] 过滤低分段 ${filteredCount} 段（rerank < ${thresholds.tLow}）`);
+          }
         }
 
-        if (hits.length > 0 && fresh.length === 0) {
+        trace.traceRetrieval(
+          query,
+          hits,
+          route.crossBook,
+          round,
+          detectQueryLang(query),
+          rerankDegraded,
+          filteredCount
+        );
+
+        // 三态：有精排分→判定；无精排但有命中→不动计数；零命中→判定
+        if (hits.length === 0) {
+          // 零命中：算弱命中
+          state.consecutiveWeakRounds++;
+        } else if (hasRerankScores) {
+          // 有精排分数：使用 judgeWeakHit 双条件判定（用过滤前的 hits）
+          const rerankScores = hits.map(h => h.rerankScore ?? 0).sort((a, b) => b - a);
+          const thresholds = await getRerankThresholds();
+          const isWeakHit = judgeWeakHit(rerankScores, thresholds);
+          if (isWeakHit) {
+            state.consecutiveWeakRounds++;
+          } else {
+            state.consecutiveWeakRounds = 0;
+          }
+        }
+        // 降级轮（无精排分但有命中）：什么都不做，计数保持不变
+
+        // BEV-328 低分过滤走零命中口径：情况 a（fresh.length===0）用"已给出"，
+        // 情况 b（fresh.length>0 但 filteredFresh.length===0）用零命中格式，防诱导编造
+        if (hits.length > 0 && filteredFresh.length === 0 && fresh.length === 0) {
           resultText = '本次检索命中的段落已在前面的检索结果中给出，请直接引用对应的 [段落 N]。';
         } else {
           const startIndex = state.sources.length;
-          // BEV-313 D2：传递分数给 format 函数用于回灌相关度参考分
-          const scores = fresh.map(h => h.score);
+          // BEV-328：参考分：优先使用 rerankScore，无则用 cosine score；只含过滤后的段落
+          const scores = filteredFresh.map(h => h.rerankScore ?? h.score);
           resultText = route.crossBook
-            ? formatCrossBookResult(fresh, id => titleOf(ctx, id), startIndex, scores)
-            : formatToolResult(fresh, titleOf(ctx, route.targetBookIds[0]), startIndex, scores);
+            ? formatCrossBookResult(filteredFresh, id => titleOf(ctx, id), startIndex, scores)
+            : formatToolResult(filteredFresh, titleOf(ctx, route.targetBookIds[0]), startIndex, scores);
           // 溯源角标（bookId/bookTitle）跟随 route.crossBook——与回灌格式同一判据：只有【真跨书】这轮
           // 才逐段带书名；单本结果（单书 / 指定书 / 有 focus / 多书主题恰好只搜一本）不加，
           // 避免 CitationList 每条冒出同一个冗余「《书名》」角标。
-          fresh.forEach((h, i) => state.sources.push({
+          // BEV-328 低分过滤：只注册过滤后的段落（被过滤段落不占用编号）
+          filteredFresh.forEach((h, i) => state.sources.push({
             index: startIndex + i + 1,
             chunkId: h.chunk.id,
             text: h.chunk.text,
@@ -282,11 +317,42 @@ export function routeSearch(
   return { crossBook: true, targetBookIds: scope!.books.map(b => b.id) };
 }
 
-/** 跨书结果已按 score 降序；超总数上限按 score 砍尾（成本封顶），并打日志（不静默截断）。 */
+/** BEV-328：跨书结果按 rerankScore（有）或 cosine score（无）降序；超总数上限截断（成本封顶），并打日志（不静默截断）。 */
 function capCrossHits(hits: SemanticSearchHit[]): SemanticSearchHit[] {
+  if (hits.length === 0) return hits;
+
+  // 有精排分数时按精排分数排序，无则按 cosine 分数（兼容降级轮）
+  const hasRerank = hits.some(h => h.rerankScore !== undefined);
+  if (hasRerank) {
+    hits.sort((a, b) => (b.rerankScore ?? 0) - (a.rerankScore ?? 0));
+  } else {
+    hits.sort((a, b) => b.score - a.score);
+  }
+
   if (hits.length > CROSS_TOTAL_CAP) {
-    console.info(`[aiChatTools] 跨书检索命中 ${hits.length} 段，按 score 取前 ${CROSS_TOTAL_CAP} 段（成本封顶）`);
+    console.info(`[aiChatTools] 跨书检索命中 ${hits.length} 段，按${hasRerank ? '精排' : '相似度'}分数取前 ${CROSS_TOTAL_CAP} 段（成本封顶）`);
     return hits.slice(0, CROSS_TOTAL_CAP);
   }
   return hits;
+}
+
+/**
+ * BEV-328 低分段落过滤：移除 rerankScore < tLow 的段落。
+ * @param hits 完整检索结果（含 rerankScore）
+ * @param tLow 低分阈值
+ * @returns 过滤后的段落与被过滤数量
+ */
+export function filterLowRerank(
+  hits: SemanticSearchHit[],
+  tLow: number,
+): { filtered: SemanticSearchHit[]; removedCount: number } {
+  const hasRerankScores = hits.some(h => h.rerankScore !== undefined);
+  if (!hasRerankScores) {
+    // 降级轮：无 rerankScore 不过滤
+    return { filtered: hits, removedCount: 0 };
+  }
+
+  const filtered = hits.filter(h => h.rerankScore === undefined || h.rerankScore >= tLow);
+  const removedCount = hits.length - filtered.length;
+  return { filtered, removedCount };
 }

@@ -53,11 +53,16 @@ export function deriveSufficiency(
     if (supportedQs.length === 0 && noCoverageQs.length > 0) {
       return { level: 'none', gaps: ['全部子问题书中无覆盖'] };
     }
-    return { level: hardExit ? 'partial' : 'sufficient', gaps: [] };
+    // 混合场景（有 supported，也有 no_coverage）：级别不变，但在 gaps 里披露未覆盖问题
+    const gaps: string[] = [];
+    for (const q of noCoverageQs) gaps.push(q.text);
+    return { level: hardExit ? 'partial' : 'sufficient', gaps };
   }
   const gaps: string[] = [];
   for (const q of openQs) gaps.push(q.text);
   for (const q of partialQs) gaps.push(`${q.text}（缺：${q.missing || '待补充'}）`);
+  // partial 分支：同时收集 open + partial + no_coverage 的缺口
+  for (const q of noCoverageQs) gaps.push(q.text);
   return { level: 'partial', gaps };
 }
 

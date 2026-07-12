@@ -70,7 +70,9 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
 
         // 如果有 title（多 Q 场景 && answerable >= 2 时），在段开头拼接
         if (plan.title) {
-          displaySegment = `**${plan.title}**\n\n${displaySegment}`;
+          // BEV-317 修复：段首标题与装配标题重复时去重（真机实证的存量 bug）
+          const dedupedSegment = stripLeadingTitleEcho(displaySegment, plan.title);
+          displaySegment = `**${plan.title}**\n\n${dedupedSegment}`;
         }
 
         // 模拟流式 token 回调（同步调用）
@@ -165,4 +167,38 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
 
   // ─── 回调 ─────────────────────────────────────────────────────────────────────
   tc.cb.onDone(emitted);
+}
+
+/**
+ * BEV-317 存量修复：去重段首标题与装配标题的重复。
+ * 真机实证：模型有时在段首自我复述装配的标题，导致重复。
+ * @param text 段文本（已 scrub 内部术语）
+ * @param title 将要装配的标题
+ * @returns 去重后的文本（若首行与 title 重复则剥掉该行及紧邻空行）
+ */
+export function stripLeadingTitleEcho(text: string, title: string): string {
+  if (!title || !text) return text;
+
+  // 规范化标题：去粗体、去标题标记、去空白、去末尾标点
+  const normalize = (s: string): string =>
+    s.replace(/\*\*/g, '').replace(/^#+\s*/g, '').trim().replace(/[？?。，、；：:）)]*$/, '');
+
+  const normalizedTitle = normalize(title);
+  // 规范化后标题为空（纯标点/空白）→ 防止与空首行误匹配，直接返回原文本
+  if (!normalizedTitle) return text;
+
+  const lines = text.split('\n');
+  if (lines.length === 0) return text;
+
+  const firstLineNormalized = normalize(lines[0]);
+  if (firstLineNormalized === normalizedTitle) {
+    // 首行与 title 重复：剥掉首行 + 紧邻空行
+    let idx = 1;
+    while (idx < lines.length && lines[idx].trim() === '') {
+      idx++;
+    }
+    return lines.slice(idx).join('\n');
+  }
+
+  return text;
 }
