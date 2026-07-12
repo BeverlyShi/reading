@@ -39,6 +39,19 @@ export function findClusterIdFromElement(el: HTMLElement | null): string | null 
 }
 
 /**
+ * 根据 DOM 元素找到最近的带 data-island-id 的祖先（岛区域）
+ */
+export function findIslandIdFromElement(el: HTMLElement | null): string | null {
+  let curr = el;
+  while (curr && curr !== document.body) {
+    const islandId = curr.getAttribute('data-island-id');
+    if (islandId) return islandId;
+    curr = curr.parentElement;
+  }
+  return null;
+}
+
+/**
  * 计算鼠标在元素上的相对位置（0~1）
  */
 export function getRelativeYInElement(el: HTMLElement, screenY: number): number {

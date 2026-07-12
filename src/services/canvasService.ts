@@ -1908,16 +1908,17 @@ export async function updateClusterParentAndSortKey(
 
 /**
  * BEV-336：移动簇到新 parent，含子树 island_id 批量更新
+ * X5 修复：sortKey 允许 null，精确恢复原值（含 null）
  */
 export async function moveClusterToNewParent(
   draggedClusterId: string,
   newParentId: string | null,
-  newSortKey: number,
+  newSortKey: number | null,
   newIslandId: string | null,
   descendants: string[],
 ): Promise<void> {
   if (!isTauri()) return;
-  await updateClusterParentAndSortKey(draggedClusterId, newParentId, newSortKey);
+  await updateClusterParentAndSortKey(draggedClusterId, newParentId, newSortKey ?? null);
   const allToMove = [draggedClusterId, ...descendants];
   for (const clusterId of allToMove) {
     await assignClusterToIsland(clusterId, newIslandId);

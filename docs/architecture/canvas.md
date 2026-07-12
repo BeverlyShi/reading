@@ -168,9 +168,14 @@
 - 防循环判定（6 题）：含直接子级、孙级、平级、反向、自循环边界
 - 三区命中计算（4 题）：边界值精确性
 
-**编排层接线**（BEV-336 B-2）：
-- `useCanvasDrag` hook（299 行）：RF 三事件挂载 + 8px 阈值防误触 + elementFromPoint 命中检测 + DOM 祖先遍历 + 四种落点执行 + 撤销栈集成
-- `canvasDragLogic` 模块（68 行）：纯逻辑函数集（后代收集、命中检测、坐标计算）
+**编排层接线**（BEV-336 B-2 review 修复五项）：
+- `useCanvasDrag` hook（~310 行）：RF 三事件挂载 + 8px 阈值防误触 + elementFromPoint + 岛 ID 检测 + DOM 祖先遍历 + 四种落点执行 + 跨岛 promotion + 实时 ref 同步 + 撤销栈集成 + null sortKey 精确还原
+  - **X1**：任何层级都可拖（深层→顶层并排）；draggable: true；8px 护栏防误触点击/双击
+  - **X2**：底板空白落点捕获目标岛 ID（跨岛提顶层）；calculateSortKeyForInsertion targetIdx=-1 支持末尾
+  - **X3**：ref 实时同步落点（targetClusterId/targetIslandId/position），避免 React state 滞后
+  - **X4**：become-child sortKey 计算验证通过（targetIdx=-1→末尾）；单测已补（X2/X4）
+  - **X5**：null sortKey 允许在参数类型中；精确恢复（moveClusterToNewParent 参数调整）
+- `canvasDragLogic` 模块（~90 行）：纯逻辑函数集（后代收集、命中检测、岛 ID 检测、坐标计算）
 - `CanvasInner` 接线（净增 ~10 行）：`handleNodeDragStart/onNodeDrag/onNodeDragStop` 三事件挂 RF + 包装回调链式调用两个系统
 - `CanvasOverlays` 接线（净增 ~7 行）：渲 `<DragInsertLineOverlay>` + `<DragGhostBadge>`
 

@@ -227,8 +227,8 @@ export function useCanvasNodes(opts: {
           continue;
         }
         pills.push({
-          // 仅顶层主题簇 pill 可拖动换岛（子簇随父簇所属岛，不单独换岛）
-          id: cluNodeId(c.id), type: 'clusterTitleNode', draggable: c.parentClusterId == null, selectable: false,
+          // BEV-336：任何层级都可拖（深层节点拖上来与顶层并排；8px 阈值防误触点击/双击）
+          id: cluNodeId(c.id), type: 'clusterTitleNode', draggable: true, selectable: false,
           position: { x: cr.x, y: cr.y }, style: { width: cr.w, height: cr.h, opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: 3,
           data: {
             label: c.title ?? '', color: sourceColor(sourceKeyOf(c)),
@@ -295,7 +295,7 @@ export function useCanvasNodes(opts: {
         const p = focusLayout.childPos.get(cid);
         if (!cc || !p) continue;
         pills.push({
-          id: cluNodeId(cid), type: 'clusterTitleNode', draggable: false, selectable: false,
+          id: cluNodeId(cid), type: 'clusterTitleNode', draggable: true, selectable: false,
           position: { x: p.x, y: p.y }, style: { width: TREE_SIZE.cluster.w, height: TREE_SIZE.cluster.h }, zIndex: 3,
           data: {
             label: cc.title ?? '', color: sourceColor(sourceKeyOf(cc)),
