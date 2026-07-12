@@ -34,8 +34,12 @@ export interface IslandRegionData {
   canDisband?: boolean;
   /** BEV-335 T3：右键岛菜单（屏幕坐标 + 岛 id） */
   onContextMenu?: (islandId: string, x: number, y: number) => void;
-  /** BEV-337：新建簇命名完成后推撤销栈 */
+  /** BEV-337：新建簇命名完成后推撤销栈（空岛无簇） */
   onPushUndoAfterRename?: (islandId: string, title: string) => Promise<void>;
+  /** BEV-337：新建节点命名完成后推撤销栈（岛+单簇+节点） */
+  onPushUndoAfterRenameNode?: (islandId: string, title: string) => Promise<void>;
+  /** BEV-337 T1：空岛按钮 → 在该岛创建单簇并进编辑态 */
+  onCreateClusterInIsland?: (islandId: string) => void | Promise<void>;
   [key: string]: unknown;
 }
 export type IslandRegionRFNode = Node<IslandRegionData, 'islandRegion'>;
@@ -57,9 +61,15 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
     if (t) {
       if (t !== data.title) {
         data.onSaveTitle?.(data.islandId, t);
-        // Z1：新建簇命名完成后推撤销栈
-        if (data.autoRename && data.onPushUndoAfterRename) {
-          await data.onPushUndoAfterRename(data.islandId, t);
+        // Z1：新建簇/节点命名完成后推撤销栈（根据 clusterCount 区分）
+        if (data.autoRename) {
+          if (data.clusterCount > 0 && data.onPushUndoAfterRenameNode) {
+            // 新建节点：岛+单簇，undo = 删簇级联删岛
+            await data.onPushUndoAfterRenameNode(data.islandId, t);
+          } else if (data.clusterCount === 0 && data.onPushUndoAfterRename) {
+            // 新建簇：空岛，undo = 删岛
+            await data.onPushUndoAfterRename(data.islandId, t);
+          }
         }
       }
     } else if (!data.title) {
@@ -97,7 +107,10 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
             type="button"
             className="nodrag nopan pointer-events-auto rounded-lg border border-dashed border-[var(--canvas-accent)] bg-transparent px-3 py-1.5 text-xs font-medium text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
             title="新建节点"
-            disabled
+            onClick={e => {
+              e.stopPropagation();
+              data.onCreateClusterInIsland?.(data.islandId);
+            }}
           >
             ＋ 新建节点（或拖卡片进来）
           </button>

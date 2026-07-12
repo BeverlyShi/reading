@@ -41,7 +41,7 @@
 
 ## 新建体系（BEV-337）
 
-> 最后核实：2026-07-12 · 撤销栈集成(Z1) + 空岛按钮(Z2)
+> 最后核实：2026-07-12 · 撤销栈集成(Z1) + 空岛按钮接线(T1) + 右键「新建节点」改造(T2) + 单测(T3)
 
 右键画布空白菜单新增「新建簇」项，允许用户在右键坐标处立即创建空岛并进入命名态。整体设计秉承「零后悔」原则：
 
@@ -61,20 +61,60 @@
 
 ### 工程架构
 
+**T1：空岛按钮接线**（IslandRegionNode → handleCreateClusterInIsland）
+
+- useCreateFlow 新增 `handleCreateClusterInIsland(islandId)` 函数：接收岛 id → 在该岛内创建单簇（title=null、archetype=null）→ 不产生节点 → 进编辑态（setPendingRenameIslandId）
+- CanvasInner 提取 handleCreateClusterInIsland 并穿线给 useCanvasNodes
+- useCanvasNodes：新参数 `handleCreateClusterInIsland?` 穿线给 IslandRegionData.onCreateClusterInIsland
+- IslandRegionNode：
+  - IslandRegionData 接口新增 `onCreateClusterInIsland?` 可选回调
+  - clusterCount===0 && !editing 时渲「＋ 新建节点（或拖卡片进来）」按钮（虚线淡描边）
+  - 按钮 onClick → `data.onCreateClusterInIsland?.(data.islandId)` → 在该岛创建簇并进编辑态
+
+**T2：右键「新建节点」改造**（handleCreateFromMenu → handleCreateNode）
+
+旧行为（createNodeAt）：产生游离节点，无岛无簇，命名不落撤销栈。
+新行为（handleCreateNode，取代 handleCreateFromMenu）：
+- 创建位置 = 右键点的画布坐标（screenToFlowPosition）✓
+- 产物 = 岛 + 单 cluster（archetype='card'）+ 节点 ✓
+- 立即进编辑态（autoRename=true）✓
+- 命名成功后推撤销栈（pushUndoAfterRenameNode）✓
+
+实现：CanvasInner 的 useCreateFlow 提取 handleCreateNode 改为有效名，CanvasOverlays 右键菜单的「新建节点」项改为调 handleCreateNode（取代旧的 handleCreateFromMenu）。
+
+IslandRegionNode commit 流程改动：根据 clusterCount 区分撤销函数——
+- clusterCount > 0（新建节点）：调 onPushUndoAfterRenameNode（undo=删簇级联删岛，redo=重建岛+簇+节点+改名）
+- clusterCount === 0（新建簇）：调 onPushUndoAfterRename（undo=删岛，redo=重建岛+改名）
+
+**T3：单测**（canvasStore.emptyIsland.test.ts）
+
+T3.1：deleteEmptyIslands SQL 豁免验证
+- SQL 条件 `title_locked = 0` 确保 title_locked=1 的空岛保留（用户手动命名的容器）
+- 单测验证逻辑：空岛被清 ⟺ title_locked=0 且无簇成员
+
+T3.2：新建撤销序列
+- 新建簇命名 → undo 删岛 → redo 重建岛+改名
+- 新建节点命名 → undo 删簇（级联删岛）→ redo 重建岛+簇+节点+改名
+- 单测验证：内存状态一致性（addIsland/deleteIsland/removeCluster 的还原）
+
+### 工程架构
+
 CanvasInner：
-- useCreateFlow hook（新，225 行）返回 `handleCreateCluster`/`handleCreateNode`/`pushUndoAfterRenameCluster`/`pushUndoAfterRenameNode`
+- useCreateFlow hook（新，275 行）返回 `handleCreateCluster`/`handleCreateNode`/`handleCreateClusterInIsland`/`pushUndoAfterRenameCluster`/`pushUndoAfterRenameNode`
 - pendingRenameIslandId state（来自 useCreateFlow）通过 useCanvasNodes 传给 IslandRegionNode 作 autoRename 信号
 
 useCanvasNodes：
 - 新参数 `pushUndoAfterRenameCluster?` 穿线给 IslandRegionData.onPushUndoAfterRename
-- IslandRegionNode data 对象新增该回调属性
+- 新参数 `pushUndoAfterRenameNode?` 穿线给 IslandRegionData.onPushUndoAfterRenameNode（含岛 id、簇 id 自动查询）
+- 新参数 `handleCreateClusterInIsland?` 穿线给 IslandRegionData.onCreateClusterInIsland
+- IslandRegionNode data 对象新增上述回调属性
 
 IslandRegionNode：
-- IslandRegionData 接口新增 `onPushUndoAfterRename` 可选属性
-- commit() 变异 async，命名成功后检查 autoRename 标记、若有则 await onPushUndoAfterRename 推栈
-- 新增「＋ 新建节点」按钮 JSX（clusterCount===0 时，虚线样式，disable 状态）
+- IslandRegionData 接口新增三个可选属性：`onPushUndoAfterRenameNode?`、`onCreateClusterInIsland?`
+- commit() 变异 async，命名成功后根据 clusterCount 选择调用不同撤销函数
+- 新增「＋ 新建节点」按钮 JSX（clusterCount===0 时，虚线样式，关联 onCreateClusterInIsland）
 - onBlur/onKeyDown 调用改为异步 `.catch()` 接错
-- **IslandRegionNode 编辑流**：`data.autoRename` 真时进编辑态；commit 时判 `val.trim()` ——有内容则保存，无内容且从未命名则删岛，否则保留原名（已命名岛不允许清空）。
+- **IslandRegionNode 编辑流**：`data.autoRename` 真时进编辑态；commit 时判 `val.trim()` ——有内容则保存+推撤销，无内容且从未命名则删岛，否则保留原名（已命名岛不允许清空）。
 
 ### hooks/ 子 hook（CanvasInner 布线，改画布逻辑先定位到对应 hook）
 

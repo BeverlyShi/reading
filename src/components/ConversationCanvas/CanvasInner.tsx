@@ -203,7 +203,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // 结论卡/节点编辑落库 + 新建（编辑保存 / createNodeAt / 卡内保存 / 删节点 / 改簇名）见 useCardEditing
   const {
     handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection,
-    createNodeAt, handleAddNode, handleCreateFromMenu,
+    createNodeAt, handleAddNode,
     handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle,
   } = useCardEditing({
     anchor, wrapperRef, paneMenu, setPaneMenu,
@@ -213,8 +213,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // BEV-337：新建流程（簇/节点命名）、撤销栈集成
   const {
     pendingRenameIslandId, setPendingRenameIslandId,
-    handleCreateCluster, handleCreateNode: _handleCreateNode,
-    pushUndoAfterRenameCluster, pushUndoAfterRenameNode: _pushUndoAfterRenameNode,
+    handleCreateCluster, handleCreateNode, handleCreateClusterInIsland,
+    pushUndoAfterRenameCluster, pushUndoAfterRenameNode,
   } = useCreateFlow({ paneMenu, setPaneMenu, anchor, scope });
 
   // 选中态完全由本组件 state 驱动（不用 RF 内部选中，否则受控 nodes 重渲染会把它冲掉）
@@ -478,7 +478,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleDeleteNodeById, handleDeleteNodeOrphanSink, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
-    handleDisbandIsland, handleIslandContextMenu, pushUndoAfterRenameCluster,
+    handleDisbandIsland, handleIslandContextMenu, pushUndoAfterRenameCluster, pushUndoAfterRenameNode,
+    handleCreateClusterInIsland,
   });
 
   // 数据 → RF 边 + 锚点解析 + 翻边（nodeCenterById/resolveHandles/rfEdges/flipEdgeAnchors）见 useCanvasEdges
@@ -640,7 +641,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         selectedFreeCount={selectedFreeIds.size} handleFormCluster={handleFormCluster}
         dedupRunning={dedupRunning}
         curate={curate} curateCount={curateCount} curatePicks={curatePicks}
-        paneMenu={paneMenu} setPaneMenu={setPaneMenu} wrapperRef={wrapperRef} handleCreateFromMenu={handleCreateFromMenu} handleCreateCluster={handleCreateCluster}
+        paneMenu={paneMenu} setPaneMenu={setPaneMenu} wrapperRef={wrapperRef} handleCreateFromMenu={handleCreateNode} handleCreateCluster={handleCreateCluster}
         selectedCard={selectedCard} clusters={clusters} nodes={nodes} edges={edges}
         setSelectedCard={setSelectedCard} handleDeleteEdge={handleDeleteEdge}
         setEditRelEdgeId={setEditRelEdgeId} handleSaveEdgeLabel={handleSaveEdgeLabel}

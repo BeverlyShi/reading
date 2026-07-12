@@ -214,11 +214,66 @@ export function useCreateFlow(opts: CreateFlowOpts) {
     [scope],
   );
 
+  // 在指定岛内创建单簇（空岛按钮）
+  const handleCreateClusterInIsland = useCallback(
+    async (islandId: string) => {
+      if (!scope) return;
+
+      try {
+        const state = useCanvasStore.getState();
+        const island = state.islands.find(i => i.id === islandId);
+        if (!island) {
+          console.error('[canvas] 岛不存在:', islandId);
+          return;
+        }
+
+        // 在岛内创建单簇（初始标题为 null，待命名）
+        const clusterId = crypto.randomUUID();
+        const cluster: CanvasCluster = {
+          id: clusterId,
+          bookId: anchor.bookId,
+          projectId: anchor.projectId,
+          islandId,
+          parentClusterId: null,
+          title: null,
+          headline: null,
+          archetype: null,
+          sourceMessageId: null,
+          loopNote: null,
+          sourceBookId: null,
+          sourceQuote: null,
+          clusterSource: 'user',
+          cardExpanded: false,
+          collapsed: false,
+          positionX: 0,
+          positionY: 0,
+          positionLocked: true,
+          sortKey: 0,
+          createdAt: Date.now(),
+        };
+
+        // 落库（无节点）
+        await svc.insertCluster(cluster, [], []);
+
+        // 同步内存
+        state.clusters.push(cluster);
+
+        // 进编辑态
+        setPendingRenameIslandId(islandId);
+      } catch (err) {
+        console.error('[canvas] 在岛内新建簇失败:', err);
+        toast.error('新建簇失败，请重试');
+      }
+    },
+    [anchor, scope],
+  );
+
   return {
     pendingRenameIslandId,
     setPendingRenameIslandId,
     handleCreateCluster,
     handleCreateNode,
+    handleCreateClusterInIsland,
     pushUndoAfterRenameCluster,
     pushUndoAfterRenameNode,
   };
