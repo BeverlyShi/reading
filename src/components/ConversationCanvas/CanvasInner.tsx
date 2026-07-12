@@ -62,6 +62,7 @@ import { useCanvasEdges } from './hooks/useCanvasEdges';
 import { useConnectLogic } from './hooks/useConnectLogic';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useCanvasNodes } from './hooks/useCanvasNodes';
+// BEV-336: import { useDragState } from './hooks/useDragState'; // 待完整接线
 import { useIslandMenu } from './hooks/useIslandMenu';
 
 export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null, onOpenAgent }: ConversationCanvasProps) {

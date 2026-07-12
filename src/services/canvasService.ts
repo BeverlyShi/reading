@@ -1843,3 +1843,84 @@ export async function restoreExcludedNode(projectId: string, nodeId: string): Pr
     [projectId, nodeId],
   );
 }
+
+// ── BEV-336 拖动体系 ──────────────────────────────────────────────────────
+
+/**
+ * BEV-336：计算簇应该插入的 sort_key
+ * 中点插值；间隙过密时触发 rekey（等差步长）
+ */
+export async function calculateSortKeyForInsertion(
+  parentId: string | null,
+  position: 'before' | 'after',
+  targetId: string,
+  allClusters: CanvasCluster[],
+): Promise<number> {
+  const siblings = allClusters
+    .filter(c => c.parentClusterId === parentId && !c.isDeleted)
+    .sort((a, b) => (a.sortKey ?? a.createdAt) - (b.sortKey ?? b.createdAt));
+
+  const targetIdx = siblings.findIndex(c => c.id === targetId);
+  if (targetIdx === -1) {
+    const last = siblings[siblings.length - 1];
+    return (last?.sortKey ?? last?.createdAt ?? 0) + 256;
+  }
+
+  const insertIdx = position === 'before' ? targetIdx : targetIdx + 1;
+  const prev = siblings[insertIdx - 1];
+  const next = siblings[insertIdx];
+
+  let newKey: number;
+  if (!prev && !next) newKey = 1000;
+  else if (!prev) newKey = (next?.sortKey ?? next?.createdAt ?? 0) - 256;
+  else if (!next) newKey = (prev?.sortKey ?? prev?.createdAt ?? 0) + 256;
+  else {
+    const prevKey = prev.sortKey ?? prev.createdAt;
+    const nextKey = next.sortKey ?? next.createdAt;
+    newKey = (prevKey + nextKey) / 2;
+    if (nextKey - prevKey < 1e-6) {
+      const step = 256;
+      for (let i = 0; i < siblings.length; i++) {
+        await updateClusterSortKey(siblings[i].id, (i + 1) * step);
+      }
+      newKey = (insertIdx + 1) * step - 128;
+    }
+  }
+  return newKey;
+}
+
+/**
+ * BEV-336：改簇的 parent 和 sort_key
+ */
+export async function updateClusterParentAndSortKey(
+  clusterId: string,
+  newParentId: string | null,
+  newSortKey: number,
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_clusters SET parent_cluster_id = ?, sort_key = ? WHERE id = ?`,
+    [newParentId, newSortKey, clusterId],
+  );
+}
+
+/**
+ * BEV-336：移动簇到新 parent，含子树 island_id 批量更新
+ */
+export async function moveClusterToNewParent(
+  draggedClusterId: string,
+  newParentId: string | null,
+  newSortKey: number,
+  newIslandId: string | null,
+  descendants: string[],
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await updateClusterParentAndSortKey(draggedClusterId, newParentId, newSortKey);
+  const allToMove = [draggedClusterId, ...descendants];
+  for (const clusterId of allToMove) {
+    await assignClusterToIsland(clusterId, newIslandId);
+  }
+}
