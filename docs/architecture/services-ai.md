@@ -1,6 +1,6 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-12 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④，真机修复：混合场景 no_coverage 进 gaps 披露）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 作答流水线三题修复（退役 intro 段治复读+标题装配+内部术语防泄漏+空响应兜底+标题去重，BEV-317 S7-①）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）+ answerPhase 拆分为编排层与 segmentRunner 单段处理模块（BEV-317 遗留）+ 检索链路插入 rerank 精排与弱命中双条件、低分段过滤防诱导编造（BEV-328）等历次改动
+> 最后核实：2026-07-12 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④，真机修复：混合场景 no_coverage 进 gaps 披露）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 作答流水线三题修复（退役 intro 段治复读+标题装配+内部术语防泄漏+空响应兜底+标题去重，BEV-317 S7-①）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）+ answerPhase 拆分为编排层与 segmentRunner 单段处理模块（BEV-317 遗留）+ 检索链路插入 rerank 精排与弱命中双条件、低分段过滤防诱导编造（BEV-328）+ 联网搜索·双供应商路由·W 证据账本·升级链·出口守门（BEV-329 PR1：工具层+账本+守门）等历次改动
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -12,6 +12,41 @@
 
 - **Key 存取统一走 `apiKeyStore.ts`（BEV-298 P0）**：保存只写 Keychain（dev 构建保留 SQLite settings 兜底）；读取时对历史明文行做一次性懒迁移（回写 Keychain 成功后删行）。`translationService.getApiKey` 保留为兼容薄封装（部分服务仍用它预检 Key 后经 `opts.apiKey` 透传），**禁止再直接读写 settings 表存 Key**。
 - 容错哲学：无 Key 静默跳过（llm 层抛 `NoApiKeyError`，调用方识别后走各自的静默/兜底口径）；向量化失败退回全文检索；LLM 分组/落位失败用词面兜底；对话/落卡失败经重试后明确报错（不静默）。
+
+## 联网检索链路（BEV-329 一期，工具层 + 账本 + 出口守门）
+
+| 组件 | 职责 | 建设状态 |
+|---|---|---|
+| **代理网关** | `proxy/server.js`：6 条路由（/v1/rerank / /v1/tavily/* / /v1/bocha/search / /v1/fetch）；缺 key 返回 503 不 exit；SSRF 防护 | ✅ 已完成 |
+| **搜索服务** | `webSearchService.ts`：双供应商路由（中文→博查 / 英文→Tavily）+ fallback 触发 + rerank 弱命中判定 + URL 去重 | ✅ 已完成 |
+| **读取服务** | `webReadService.ts`：Tavily extract 主 + /v1/fetch 降级 + HTML 剥离 + 截断标记 | ✅ 已完成 |
+| **工具集成** | `aiChatTools.ts`：web_search/read_webpage 工具 + 预算计数（search ≤3/read ≤2）+ 缓存 + 尝试标记 | ✅ 已完成 |
+| **W 账本** | `aiChatLedger.ts`：EvidenceEntry 加 source='web' + web 锚点 + LedgerState.nextWebEvidenceId；`aiChatLedgerOps.ts` W 登记校验 | ✅ 已完成 |
+| **出口守门** | `answerGate.ts`：W 标记检测 + 编造拦截；`aiChatAnswerVerify.ts`：W 悬空检测 + 蕴含校验 | ✅ 已完成 |
+| **升级链** | 书内连续弱 2 圈 → 升级指令注入；Q 守门；防死锁；三态认怂文案 | ⏳ 二期待完成 |
+| **前端渲染** | [W n] 标记渲染 | ⏳ PR2 |
+
+**代理供应商和路由**：
+- **Tavily**（`tavily.com`）→ `/v1/tavily/search` + `/v1/tavily/extract`：英文优先，新闻源丰富
+- **博查**（`bochaai.com`）→ `/v1/bocha/search`：中文优先，跨语言检索词消解
+- **SiliconFlow rerank**（复用现有）→ `/v1/rerank`：精排用于弱命中判定
+- **兜底 fetch**（代理端 GET）→ `/v1/fetch`：简单抓取（剥 HTML、截断、SSRF 防护）
+
+**应用密钥管理**：Tavily/博查/SiliconFlow/Tavily extract 四个供应商 key 皆为代理服务器环境变量（非客户端），无需客户端持有；缺 key 时对应路由返回 503。
+
+**账本数据结构**：
+- `EvidenceEntry.source: 'book' | 'web'`：区分来源
+- 书籍证据：sourceIndex + chunkId + cfiStart/cfiEnd + bookId 等（E 编号）
+- 网页证据：无 sourceIndex；web 字段含 { url, pageTitle, publishedAt, fetchedAt }（W 编号，独立序列从 1 起）
+- `LedgerState.nextWebEvidenceId`：W 编号计数器
+
+**工具定义**（研究环可用）：
+- `web_search { query, freshness?, q_ids? }` → 返回 WebSearchResult[]（title/url/snippet/siteName/publishedAt）
+- `read_webpage { url }` → 返回 { content, title?, truncated }
+
+**预算与上限**：单轮最多 web_search 3 次、read_webpage 2 次；超限返回「已达上限」兜底文案。
+
+**缓存与登记**：web_search/read_webpage 结果写入 ToolRunState.webCache（URL → snippet/extractContent/meta）；登记时校验 quote 必须是缓存内容子串；通过校验分配 W 编号、补齐锚点字段。
 
 ## LLM 统一适配层（`src/services/llm/`，业务调 LLM 的唯一入口）
 
