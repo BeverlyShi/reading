@@ -96,15 +96,17 @@ export function useCanvasKeyboard(opts: {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
 
+      const key = e.key.toLowerCase();
+
       // Cmd+Z 撤销
-      if (e.key === 'z' && !e.shiftKey && handleUndo) {
+      if (key === 'z' && !e.shiftKey && handleUndo) {
         e.preventDefault();
         void handleUndo();
         return;
       }
 
       // Shift+Cmd+Z 重做
-      if (e.key === 'z' && e.shiftKey && handleRedo) {
+      if (key === 'z' && e.shiftKey && handleRedo) {
         e.preventDefault();
         void handleRedo();
         return;
