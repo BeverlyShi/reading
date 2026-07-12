@@ -231,6 +231,51 @@ describe('aiChatLedgerOps 渲染和工具', () => {
     expect(suf.gaps).toContain('连续弱命中，书中无相关内容');
   });
 
+  // BEV-322 混合场景缺口披露（deriveSufficiency 修复）
+  it('deriveSufficiency 混合 supported+no_coverage：级别 sufficient，gaps 含未覆盖', () => {
+    ledger.questions = [
+      { id: 'Q1', text: 'HBM周期性分析', status: 'supported' },
+      { id: 'Q2', text: 'SpaceX参与度', status: 'supported' },
+      { id: 'Q3', text: '台积电前景', status: 'no_coverage' },
+    ];
+    const suf = deriveSufficiency(ledger, { hardExit: false, weakNoContent: false });
+    expect(suf.level).toBe('sufficient');
+    expect(suf.gaps).toContain('台积电前景');
+    expect(suf.gaps.length).toBe(1);
+  });
+
+  it('deriveSufficiency 全 supported：gaps 空不误伤', () => {
+    ledger.questions = [
+      { id: 'Q1', text: '第一问', status: 'supported' },
+      { id: 'Q2', text: '第二问', status: 'supported' },
+    ];
+    const suf = deriveSufficiency(ledger, { hardExit: false, weakNoContent: false });
+    expect(suf.level).toBe('sufficient');
+    expect(suf.gaps).toHaveLength(0);
+  });
+
+  it('deriveSufficiency 全 no_coverage：level none，现状不变', () => {
+    ledger.questions = [
+      { id: 'Q1', text: '问题1', status: 'no_coverage' },
+      { id: 'Q2', text: '问题2', status: 'no_coverage' },
+    ];
+    const suf = deriveSufficiency(ledger, { hardExit: false, weakNoContent: false });
+    expect(suf.level).toBe('none');
+    expect(suf.gaps).toContain('全部子问题书中无覆盖');
+  });
+
+  it('deriveSufficiency open+no_coverage 混合：partial，gaps 同时含两类', () => {
+    ledger.questions = [
+      { id: 'Q1', text: '待解决问题', status: 'open' },
+      { id: 'Q2', text: '书中未覆盖问题', status: 'no_coverage' },
+    ];
+    const suf = deriveSufficiency(ledger, { hardExit: false, weakNoContent: false });
+    expect(suf.level).toBe('partial');
+    expect(suf.gaps).toContain('待解决问题');
+    expect(suf.gaps).toContain('书中未覆盖问题');
+    expect(suf.gaps.length).toBe(2);
+  });
+
   it('renderLedgerForAnswer quote 截断处理', () => {
     const longQuote = '这是一个非常长的引用片段'.repeat(20);
     const submission: RegisterSubmission = {

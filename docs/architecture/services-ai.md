@@ -1,6 +1,6 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-12 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 作答流水线三题修复（退役 intro 段治复读+标题装配+内部术语防泄漏+空响应兜底+标题去重，BEV-317 S7-①）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）+ answerPhase 拆分为编排层与 segmentRunner 单段处理模块（BEV-317 遗留）+ 检索链路插入 rerank 精排与弱命中双条件、低分段过滤防诱导编造（BEV-328）等历次改动
+> 最后核实：2026-07-12 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④，真机修复：混合场景 no_coverage 进 gaps 披露）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 作答流水线三题修复（退役 intro 段治复读+标题装配+内部术语防泄漏+空响应兜底+标题去重，BEV-317 S7-①）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）+ answerPhase 拆分为编排层与 segmentRunner 单段处理模块（BEV-317 遗留）+ 检索链路插入 rerank 精排与弱命中双条件、低分段过滤防诱导编造（BEV-328）等历次改动
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -103,9 +103,9 @@
 **上下文裁剪**：登记成功且有新证据时，将该轮 convo 中的工具消息 content 替换为紧凑摘要（renderRegisterDigest），原始检索结果不再进后续轮，防止上下文膨胀与重复。
 
 **终止条件四择一**（按序判定）：
-- **软终止**（充分）：全部子问题 status ∈ {supported, no_coverage} → sufficiency='sufficient'
+- **软终止**（充分）：全部子问题 status ∈ {supported, no_coverage} → sufficiency='sufficient'；若有 no_coverage 问题则 gaps 列表包含这些问题文本，用于尾注披露「以下方面书中未找到相关内容——」
 - **弱终止**（放弃）：连续 2 轮弱命中 → sufficiency='none'
-- **硬终止**（资源）：轮数达 5 或 token 用量达 80K → sufficiency='partial'
+- **硬终止**（资源）：轮数达 5 或 token 用量达 80K → sufficiency='partial'；此时若有 open/partial/no_coverage 问题，gaps 均收集用于尾注
 - **收尾登记**：模型判定信息充分（无工具调用）→ 强制一轮登记再退出
 
 **BEV-324 S6-③ 研究环退出闸门**：收尾登记完成后、即将退出前检查账本未闭合子问题（Q.status ∈ {open, partial} 且尚未打回过）——未闭合存在 → 拒绝退出，打回一轮：① 追加打回文案列出缺口清单 ② 发起一次额外研究调用强制模型继续查证这些缺口 ③ 确认书中确实无覆盖的 Q 才标记 no_coverage 后再结束。防过早认怂（软终止看似充分但实际冗余/缺角）。每个 session 最多打回 1 次（`toolState.exitBounced` 防循环）；打回后仍收尾 → 正常退出、sufficiency 如实反映 partial。示意：S6-③ 把原「模型靠自觉、信息不足」升级为「代码强制对账、漏洞必查」。
