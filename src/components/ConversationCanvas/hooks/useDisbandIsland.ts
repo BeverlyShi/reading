@@ -1,8 +1,8 @@
 /**
  * useDisbandIsland — 解散簇 hook（BEV-335 S3）
  *
- * 行为：岛头按钮 → 解散（拆容器不删内容）→ 顶层簇各成新岛，原岛删除。
- * 撤销恢复：硬删前捕获原岛/簇 islandId，undo 重建原岛 + 复原归属 + 删新岛，redo 再解散一次。
+ * 行为：岛头按钮 → 解散（全层级拍平）→ 岛内每个 cluster（所有深度）各自成新岛，parentClusterId 全置 null，原岛删除。
+ * 撤销恢复：硬删前捕获原岛/簇 islandId/parentClusterId/sortKey，undo 重建原岛 + 复原归属+层级 + 删新岛，redo 再解散一次。
  *
  * F1 修复：局部 run 对象避免串岛（连续解散 A 再 B 撤销 A 会按 B 的新岛列表删错）。
  */
@@ -34,14 +34,14 @@ export function useDisbandIsland() {
           return;
         }
 
-        // G1 退化保护：该岛只有单个顶层节点，解散不会改变结构
-        const topLevelClusters = clusters.filter(c => c.islandId === islandId && !c.parentClusterId);
-        if (topLevelClusters.length <= 1) {
-          toast.info('该簇只有一个顶层节点，解散不会改变结构');
+        // G1 退化保护：该岛只有单个节点（全层级），解散不会改变结构
+        const allClustersInIsland = clusters.filter(c => c.islandId === islandId);
+        if (allClustersInIsland.length <= 1) {
+          toast.info('该簇只有一个节点，无可解散');
           return;
         }
 
-        // 执行解散（顶层簇各成新岛 + 删原岛 + 捕获备份用于撤销）
+        // 执行解散（全层级拍平：每个 cluster 各成新岛 + parent_cluster_id 置 null + 删原岛 + 捕获备份用于撤销）
         const { newIslands, origSnapshot, clusterIslandIdBackup } = await disbandIsland(
           scope,
           islandId,
@@ -134,7 +134,7 @@ export function useDisbandIsland() {
 
         // 通知用户
         toast.success(
-          `已解散簇「${origIsland.title}」，${newIslands.length} 个节点保留为独立小簇`,
+          `已解散簇「${origIsland.title}」，${newIslands.length} 个节点全部独立`,
         );
       } catch (err) {
         console.error('[canvas] 解散簇失败:', err);

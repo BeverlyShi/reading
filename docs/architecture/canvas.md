@@ -117,14 +117,15 @@
    - 代码位置：`src/components/ConversationCanvas/hooks/useNodeOrphanSink.ts`（78 行）
 
 2. **解散岛**（`disbandIsland`）
-   - 行为：岛顶层簇各成新岛，原岛删除，新岛内部树结构保留（子簇仍属原树根）
-   - 快照：原岛数据 + 全部簇的 islandId 备份（用于 undo）
-   - 退化保护（G1）：岛内顶层簇数 ≤1 时，解散无意义（新岛与原岛一模一样）→ toast 提示「该簇只有一个顶层节点，解散不会改变结构」、return 不执行操作、不入撤销栈
-   - 按钮禁用（G2）：`IslandRegionData.canDisband = topCountByIsland.get(ib.id) > 1`，解散按钮在单顶层节点岛上置灰禁用、title 文案改为「只有一个顶层节点，无可解散」
-   - 新岛落位（T1 修复）：既有岛作 fixed 障碍、新岛 fixed=false 初锚原岛位置，调 `packIslands` 避免叠到既有岛 → `updateIslandPosition` 写回坐标。尺寸估算复用 buildIslandLayout 口径（内容 300×240 + padding + header）；runRef 跟踪新岛 id（redo 更新）→ undo 显式删新岛（T2 改造）
-   - Undo 恢复（T2 改造）：`undoDisbandIsland(snapshot, backup, newIslandIds)` → `insertIsland` 恢复原岛 → `assignClusterToIsland` 逐簇恢复 → `deleteIsland` 删 newIslandIds 新岛（避免幽灵岛）
+   - **新语义（2026-07-12 产品验收拍板）**：全层级拍平——岛内**每一个 cluster（所有深度）**各自独立成单卡新岛，parent_cluster_id 全部置 null，父子关系彻底解除（覆盖此前仅拆顶层）
+   - 行为：遍历对象从 topClusters → collectAllClustersRecursive 全部 cluster；每个 cluster 建新岛并 assignClusterToIsland + updateClusterParent(id, null)；原岛删除
+   - 快照扩充：clusterIslandIdBackup 从 `{id, islandId}` 改为 `{id, islandId, parentClusterId, sortKey}`（撤销需完整复原层级与排序）
+   - 退化保护（G1）：岛内 cluster 总数 ≤1 时，解散无意义 → toast 提示「该簇只有一个节点，无可解散」、return 不执行操作、不入撤销栈
+   - 按钮禁用（G2）：`IslandRegionData.canDisband = (allClusterCount > 1)`，解散按钮在单节点岛上置灰禁用、title 同步改文案
+   - 新岛落位（T1 修复）：既有岛作 fixed 障碍、新岛 fixed=false 初锚原岛位置，调 `packIslands` 避免叠到既有岛 → `updateIslandPosition` 写回坐标。尺寸估算复用 buildIslandLayout 口径（内容 300×240 + padding + header）；runRef 跟踪新岛 id（redo 更新）→ undo 显式删新岛（T2 改造）；新岛数=全部簇数（拍平后不再是树结构）
+   - Undo 恢复（T2 改造）：`undoDisbandIsland(snapshot, backup, newIslandIds)` → `insertIsland` 恢复原岛 → 逐项 `assignClusterToIsland` + `updateClusterParent` 复原 islandId/parentClusterId + `updateClusterSortKey` 复原排序 + `deleteIsland` 删 newIslandIds 新岛（避免幽灵岛）
    - UX 入口：①岛头「±」解散按钮（`IslandRegionNode` button；`useDisbandIsland`）；②右键岛菜单「解散簇」（T3）
-   - 代码位置：`src/components/ConversationCanvas/hooks/useDisbandIsland.ts`（141 行）+ `IslandRegionNode.tsx`（115-127 行）+ `useCanvasNodes.ts`（127 行）
+   - 代码位置：`src/services/canvasDeleteService.ts`（98-145 行）+ `src/services/canvasDeleteUndo.ts`（54-83 行）+ `useDisbandIsland.ts`（1-149 行）+ `IslandRegionNode.tsx`（28-30 行、115-127 行）+ `useIslandLayout.ts`（137-142 行）
 
 3. **硬删岛**（`hardDeleteIsland`）
    - 行为：彻底删岛及全部内容（簇+节点+边），无软删余地

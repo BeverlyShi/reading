@@ -53,7 +53,7 @@ export async function undoDeleteNodeOrphanSink(snapshot: ClusterSnapshot, island
  */
 export async function undoDisbandIsland(
   origIsland: CanvasIsland,
-  clusterIslandIdBackup: Array<{ id: string; islandId: string | null }>,
+  clusterIslandIdBackup: Array<{ id: string; islandId: string | null; parentClusterId: string | null; sortKey: number | null | undefined }>,
   newIslandIds: string[] = [],
 ): Promise<void> {
   if (!isTauri()) return;
@@ -61,10 +61,16 @@ export async function undoDisbandIsland(
   // 1. 恢复原岛（先于复原归属，保证原岛存在）
   await insertIsland(origIsland);
 
-  // 2. 复原所有簇的 islandId（恢复归属到原岛）
+  // 2. 逐项复原所有簇的 islandId、parentClusterId、sortKey
   for (const backup of clusterIslandIdBackup) {
     if (backup.islandId) {
       await assignClusterToIsland(backup.id, backup.islandId);
+    }
+    if (backup.parentClusterId) {
+      await updateClusterParent(backup.id, backup.parentClusterId);
+    }
+    if (backup.sortKey !== undefined && backup.sortKey !== null) {
+      await updateClusterSortKey(backup.id, backup.sortKey);
     }
   }
 
