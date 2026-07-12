@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
-import { Trash2, Plus, Minus, Maximize, Loader2, Shuffle, CircleHelp } from 'lucide-react';
+import { Trash2, Plus, Minus, Maximize, Loader2, Shuffle, CircleHelp, SquareMousePointer } from 'lucide-react';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import { RelationPicker } from './RelationPicker';
 import { IslandContextMenu } from './IslandContextMenu';
@@ -27,6 +27,9 @@ interface CanvasOverlaysProps {
   zoomIn: (o?: { duration?: number }) => void;
   zoomOut: (o?: { duration?: number }) => void;
   fitView: (o?: { padding?: number; duration?: number }) => void;
+  // BEV-338：框选按钮与状态
+  marqueeMode: boolean;
+  enterMarqueeMode: () => void;
   // 整理（右键菜单入口）
   curateMode: boolean;
   handleRegroup: () => void;
@@ -91,6 +94,7 @@ interface CanvasOverlaysProps {
 export function CanvasOverlays(props: CanvasOverlaysProps) {
   const {
     zoomIn, zoomOut, fitView,
+    marqueeMode, enterMarqueeMode,
     curateMode, handleRegroup, regrouping,
     shortcutsOpen, setShortcutsOpen,
     selectedFreeCount, handleFormCluster,
@@ -143,6 +147,21 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
         <div className="mx-2 h-px bg-[var(--canvas-node-bd)]" />
         <button
           type="button"
+          onClick={() => enterMarqueeMode()}
+          title="框选（点击进入，或 Shift+拖拽）"
+          aria-label="框选"
+          className={
+            'flex h-9 w-9 items-center justify-center transition-colors ' +
+            (marqueeMode
+              ? 'bg-[var(--canvas-accent-tint)] text-[var(--canvas-accent-title)]'
+              : 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]')
+          }
+        >
+          <SquareMousePointer className="h-[17px] w-[17px]" strokeWidth={1.75} />
+        </button>
+        <div className="mx-2 h-px bg-[var(--canvas-node-bd)]" />
+        <button
+          type="button"
           onClick={() => setShortcutsOpen(!shortcutsOpen)}
           title="快捷键"
           aria-label="快捷键"
@@ -162,7 +181,8 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
         <div className="absolute bottom-4 left-[52px] z-20 w-[236px] rounded-xl border border-[var(--canvas-node-bd)] bg-popover p-3.5 shadow-lg">
           <div className="mb-2 text-[11px] font-bold tracking-wide text-muted-foreground">快捷键</div>
           {([
-            ['框选要点', 'Shift + 拖拽'],
+            ['框选要点（一次性）', '点按钮或拖框'],
+            ['框选快捷', 'Shift + 拖拽'],
             ['选中成簇', '⏎'],
             ['删除选中', 'Del / ⌫'],
             ['逐级退出', 'Esc'],

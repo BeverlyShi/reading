@@ -65,6 +65,8 @@ import { useCanvasNodes } from './hooks/useCanvasNodes';
 import { useCanvasDrag } from './hooks/useCanvasDrag';
 import { useIslandMenu } from './hooks/useIslandMenu';
 import { useCreateFlow } from './hooks/useCreateFlow';
+import { useMarqueeSelect } from './hooks/useMarqueeSelect';
+import { MarqueeOverlay } from './MarqueeOverlay';
 
 export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null, onOpenAgent }: ConversationCanvasProps) {
   const curateMode = !!curate;
@@ -217,6 +219,20 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     pushUndoAfterRenameCluster, pushUndoAfterRenameNode,
   } = useCreateFlow({ paneMenu, setPaneMenu, anchor, scope });
 
+  // BEV-338：框选系统（一次性框选模式、选中判定、成簇、批量删除、菜单）
+  const {
+    marqueeMode, enterMarqueeMode, exitMarqueeMode,
+    marqueeBox, updateMarqueeBox, finishMarquee, selectedItems, menuPos, setMenuPos,
+    handleFormCluster: handleMarqueeFormCluster, handleBatchDelete,
+    newClusteredIslandId,
+  } = useMarqueeSelect();
+
+  // 框选成簇后进编辑态（命名新簇）
+  useEffect(() => {
+    if (!newClusteredIslandId) return;
+    setPendingRenameIslandId(newClusteredIslandId);
+  }, [newClusteredIslandId]);
+
   // 选中态完全由本组件 state 驱动（不用 RF 内部选中，否则受控 nodes 重渲染会把它冲掉）
   // 点击对象分流：富节点 → 展开（卡片内 header 处理，此处不响应）；旧节点 → 节点卡片；
   // 簇背景 → 选中簇（删整簇）；各态互斥清空对方（决策 E）。
@@ -278,6 +294,67 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     setPaneMenu(null); // F6：关闭右键菜单
     setIslandMenu({ islandId, x, y });
   }, [setIslandMenu]);
+
+  // BEV-338：框选鼠标处理（光标 crosshair、记录起点、拖拽更新框、松手弹菜单）
+  const marqueeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const handleCanvasPaneMouseDown = useCallback((e: ReactMouseEvent | MouseEvent) => {
+    if (!marqueeMode || e.button !== 0) return; // 仅左键框选
+
+    const clientRect = wrapperRef.current?.getBoundingClientRect();
+    if (!clientRect) return;
+
+    marqueeStartRef.current = {
+      x: e.clientX - clientRect.left,
+      y: e.clientY - clientRect.top,
+    };
+  }, [marqueeMode]);
+
+  const handleCanvasPaneMouseMove = useCallback((e: MouseEvent) => {
+    if (!marqueeMode || !marqueeStartRef.current) return;
+
+    const clientRect = wrapperRef.current?.getBoundingClientRect();
+    if (!clientRect) return;
+
+    const currentX = e.clientX - clientRect.left;
+    const currentY = e.clientY - clientRect.top;
+    const startX = marqueeStartRef.current.x;
+    const startY = marqueeStartRef.current.y;
+
+    const x = Math.min(startX, currentX);
+    const y = Math.min(startY, currentY);
+    const width = Math.abs(currentX - startX);
+    const height = Math.abs(currentY - startY);
+
+    updateMarqueeBox({ x, y, width, height });
+  }, [marqueeMode, updateMarqueeBox]);
+
+  const handleCanvasPaneMouseUp = useCallback((e: MouseEvent) => {
+    if (!marqueeMode || !marqueeStartRef.current) return;
+
+    const clientRect = wrapperRef.current?.getBoundingClientRect();
+    if (!clientRect) return;
+
+    // 弹菜单在松手位置
+    const x = e.clientX;
+    const y = e.clientY;
+
+    finishMarquee(x, y);
+    marqueeStartRef.current = null;
+  }, [marqueeMode, finishMarquee]);
+
+  // 绑定全局鼠标事件（框选模式下）
+  useEffect(() => {
+    if (!marqueeMode) return;
+
+    document.addEventListener('mousemove', handleCanvasPaneMouseMove, true);
+    document.addEventListener('mouseup', handleCanvasPaneMouseUp, true);
+
+    return () => {
+      document.removeEventListener('mousemove', handleCanvasPaneMouseMove, true);
+      document.removeEventListener('mouseup', handleCanvasPaneMouseUp, true);
+    };
+  }, [marqueeMode, handleCanvasPaneMouseMove, handleCanvasPaneMouseUp]);
 
   // 手动连线 + 关系判定 + 边操作（onConnect/onConnectEnd/删改边 + pendingEdge/editRelEdgeId）见 useConnectLogic
   const {
@@ -377,11 +454,13 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // BEV-333 / F6：撤销/重做快捷键逻辑拆入 useUndoShortcuts hook，瘦身 CanvasInner
   const { handleUndo, handleRedo } = useUndoShortcuts();
 
-  // Esc 逐级退出（关闭一致性）：一次 Esc 只退一级——浮层（岛菜单/右键菜单/改关系/边信息卡）→ 框选选中集 → 节点/簇选中。
+  // Esc 逐级退出（关闭一致性）：一次 Esc 只退一级——框选菜单 → 框选模式 → 浮层（岛菜单/右键菜单/改关系/边信息卡）→ 框选选中集 → 节点/簇选中。
   // F6：islandMenu 首先级优先，与 paneMenu 互斥。删簇确认 Dialog 开着时让 Radix 自己处理（防连退）；
-  // 主题下拉/大纲浮层在 capture 阶段 preventDefault 自行消费。
+  // 主题下拉/大纲浮层在 capture 阶段 preventDefault 自行消费。BEV-338：框选菜单和模式优先。
   const handleEscape = useCallback(() => {
     if (pendingDeleteId) return;
+    if (menuPos) { setMenuPos(null); return; } // BEV-338：先关框选菜单
+    if (marqueeMode) { exitMarqueeMode(); return; } // BEV-338：再退框选模式
     if (shortcutsOpen) { setShortcutsOpen(false); return; }
     if (islandMenu) { setIslandMenu(null); return; } // F6：优先关闭岛菜单
     if (paneMenu) { setPaneMenu(null); return; }
@@ -397,7 +476,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       setSelectedClusterId(null);
     }
     // setEditRelEdgeId 穿 hook 边界（useConnectLogic 的稳定 setter），按目录约定显式列入依赖
-  }, [pendingDeleteId, shortcutsOpen, islandMenu, setIslandMenu, paneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedFreeIds, selectedNodeId, selectedClusterId]);
+  }, [pendingDeleteId, menuPos, setMenuPos, marqueeMode, exitMarqueeMode, shortcutsOpen, islandMenu, setIslandMenu, paneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedFreeIds, selectedNodeId, selectedClusterId]);
 
   // 画布键盘快捷键（删簇 / 删节点 / Enter 成簇 / Esc 逐级退出 / Cmd+Z 撤销 / Shift+Cmd+Z 重做）见 useCanvasKeyboard
   // M1 修复：删簇改统一到 handleDeleteNodeOrphanSink（删+沉底+撤销），参数改名
@@ -544,7 +623,12 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   }
 
   return (
-    <div ref={wrapperRef} className="relative w-full h-full">
+    <div
+      ref={wrapperRef}
+      className="relative w-full h-full"
+      onMouseDown={!curateMode ? handleCanvasPaneMouseDown : undefined}
+      style={marqueeMode ? { cursor: 'crosshair' } : undefined}
+    >
       {/* 详情页（覆盖画布区）——进出进回归（2026-07-07 产品拍板）：就地展开经真机验证不适合文档级内容、
           浮动阅读面板方案亦被否，阅读收敛回本页。入口：卡头 chevron / 子簇胶囊 / 大纲点击 → setDetailClusterId。 */}
       {detailClusterId && detailView && (
@@ -601,25 +685,25 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         onNodeMouseEnter={curateMode ? undefined : handleNodeMouseEnter}
         onNodeMouseLeave={curateMode ? undefined : handleNodeMouseLeave}
         onEdgeClick={curateMode ? undefined : handleEdgeClick}
-        onPaneClick={curateMode ? undefined : handlePaneClick}
-        onPaneContextMenu={curateMode ? undefined : handlePaneContextMenu}
+        onPaneClick={curateMode || marqueeMode ? undefined : handlePaneClick}
+        onPaneContextMenu={curateMode || marqueeMode ? undefined : handlePaneContextMenu}
         onConnect={curateMode ? undefined : onConnect}
         onConnectEnd={curateMode ? undefined : onConnectEnd}
         onSelectionChange={curateMode ? handleCurateSelectionChange : handleSelectionChange}
         onSelectionEnd={curateMode ? undefined : handleSelectionEnd}
         fitView
         fitViewOptions={{ padding: 0.2 }}
-        nodesConnectable={!curateMode}
-        nodesDraggable={!curateMode}
+        nodesConnectable={!curateMode && !marqueeMode}
+        nodesDraggable={!curateMode && !marqueeMode}
         // BEV-213：四边任意方向连线——单把手即可收发，任一边连任一边（不强制 source→target）
         connectionMode={ConnectionMode.Loose}
         // 选中显示走自管 data.selected；开启 RF 选择仅为「框选成簇」读取（只有游离节点 selectable=true）
         elementsSelectable
         selectionMode={SelectionMode.Partial}
         // 框选：Shift+拖拽（RF 默认 selectionKeyCode），平拖平移；「框选模式」按钮已退场。
-        // 框选加入态恒为框选优先：左键拖选、中/右键平移。
+        // 框选加入态恒为框选优先：左键拖选、中/右键平移。BEV-338：框选模式下禁用平移和拖动。
         selectionOnDrag={curateMode}
-        panOnDrag={curateMode ? [1, 2] : true}
+        panOnDrag={marqueeMode ? false : (curateMode ? [1, 2] : true)}
         // 删除走自定义二次确认弹窗，禁用 React Flow 自带删除键（避免删了画布却没删库）
         deleteKeyCode={null}
         minZoom={0.2}
@@ -633,8 +717,20 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       >
       </ReactFlow>
 
+      {/* BEV-338：框选 overlay（矩形 + 松手菜单） */}
+      <MarqueeOverlay
+        marqueeBox={marqueeBox}
+        menuPos={menuPos}
+        selectedItems={selectedItems}
+        onFormCluster={handleMarqueeFormCluster}
+        onBatchDelete={handleBatchDelete}
+        onClearMenu={() => setMenuPos(null)}
+        wrapperRef={wrapperRef}
+      />
+
       <CanvasOverlays
         zoomIn={zoomIn} zoomOut={zoomOut} fitView={fitView}
+        marqueeMode={marqueeMode} enterMarqueeMode={enterMarqueeMode}
         curateMode={curateMode}
         handleRegroup={handleRegroup} regrouping={regrouping}
         shortcutsOpen={shortcutsOpen} setShortcutsOpen={setShortcutsOpen}
