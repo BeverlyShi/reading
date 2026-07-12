@@ -165,6 +165,19 @@ export async function executeToolCalls(
         const rerankDegraded = hits.length > 0 && !hasRerankScores;
 
         // 传递 trace 信息（附上 query 语言和精排降级标记）
+        // BEV-328 低分过滤：移除 rerankScore < tLow 的段落
+        let filteredFresh = fresh;
+        let filteredCount = 0;
+        if (hasRerankScores && fresh.length > 0) {
+          const thresholds = await getRerankThresholds();
+          const filterResult = filterLowRerank(fresh, thresholds.tLow);
+          filteredFresh = filterResult.filtered;
+          filteredCount = filterResult.removedCount;
+          if (filteredCount > 0) {
+            console.info(`[aiChatTools] 过滤低分段 ${filteredCount} 段（rerank < ${thresholds.tLow}）`);
+          }
+        }
+
         trace.traceRetrieval(
           query,
           hits,
@@ -179,7 +192,7 @@ export async function executeToolCalls(
           // 零命中：算弱命中
           state.consecutiveWeakRounds++;
         } else if (hasRerankScores) {
-          // 有精排分数：使用 judgeWeakHit 双条件判定
+          // 有精排分数：使用 judgeWeakHit 双条件判定（用过滤前的 hits）
           const rerankScores = hits.map(h => h.rerankScore ?? 0).sort((a, b) => b - a);
           const thresholds = await getRerankThresholds();
           const isWeakHit = judgeWeakHit(rerankScores, thresholds);
@@ -191,19 +204,20 @@ export async function executeToolCalls(
         }
         // 降级轮（无精排分但有命中）：什么都不做，计数保持不变
 
-        if (hits.length > 0 && fresh.length === 0) {
+        if (hits.length > 0 && filteredFresh.length === 0) {
           resultText = '本次检索命中的段落已在前面的检索结果中给出，请直接引用对应的 [段落 N]。';
         } else {
           const startIndex = state.sources.length;
-          // BEV-328：参考分：优先使用 rerankScore，无则用 cosine score
-          const scores = fresh.map(h => h.rerankScore ?? h.score);
+          // BEV-328：参考分：优先使用 rerankScore，无则用 cosine score；只含过滤后的段落
+          const scores = filteredFresh.map(h => h.rerankScore ?? h.score);
           resultText = route.crossBook
-            ? formatCrossBookResult(fresh, id => titleOf(ctx, id), startIndex, scores)
-            : formatToolResult(fresh, titleOf(ctx, route.targetBookIds[0]), startIndex, scores);
+            ? formatCrossBookResult(filteredFresh, id => titleOf(ctx, id), startIndex, scores)
+            : formatToolResult(filteredFresh, titleOf(ctx, route.targetBookIds[0]), startIndex, scores);
           // 溯源角标（bookId/bookTitle）跟随 route.crossBook——与回灌格式同一判据：只有【真跨书】这轮
           // 才逐段带书名；单本结果（单书 / 指定书 / 有 focus / 多书主题恰好只搜一本）不加，
           // 避免 CitationList 每条冒出同一个冗余「《书名》」角标。
-          fresh.forEach((h, i) => state.sources.push({
+          // BEV-328 低分过滤：只注册过滤后的段落（被过滤段落不占用编号）
+          filteredFresh.forEach((h, i) => state.sources.push({
             index: startIndex + i + 1,
             chunkId: h.chunk.id,
             text: h.chunk.text,
@@ -317,4 +331,25 @@ function capCrossHits(hits: SemanticSearchHit[]): SemanticSearchHit[] {
     return hits.slice(0, CROSS_TOTAL_CAP);
   }
   return hits;
+}
+
+/**
+ * BEV-328 低分段落过滤：移除 rerankScore < tLow 的段落。
+ * @param hits 完整检索结果（含 rerankScore）
+ * @param tLow 低分阈值
+ * @returns 过滤后的段落与被过滤数量
+ */
+function filterLowRerank(
+  hits: SemanticSearchHit[],
+  tLow: number,
+): { filtered: SemanticSearchHit[]; removedCount: number } {
+  const hasRerankScores = hits.some(h => h.rerankScore !== undefined);
+  if (!hasRerankScores) {
+    // 降级轮：无 rerankScore 不过滤
+    return { filtered: hits, removedCount: 0 };
+  }
+
+  const filtered = hits.filter(h => h.rerankScore === undefined || h.rerankScore >= tLow);
+  const removedCount = hits.length - filtered.length;
+  return { filtered, removedCount };
 }
