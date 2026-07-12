@@ -73,7 +73,6 @@ export function useCanvasNodes(opts: {
   handleAddSection: (clusterId: string, afterNodeId: string | null, label: string) => void;
   handleDeleteNodeById: (id: string) => void;
   handleDeleteNodeOrphanSink: (id: string) => void | Promise<void>;
-  requestDeleteCluster: (id: string) => void;
   handleSaveClusterTitle: (clusterId: string, title: string) => void;
   handleExitFocus: (cid: string) => void;
   handleToggleExpand: (nodeId: string) => void;
@@ -94,7 +93,7 @@ export function useCanvasNodes(opts: {
     sourceColor, dimOpacity, handleIslandContextMenu,
     handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
-    handleAddSection, handleDeleteNodeById, handleDeleteNodeOrphanSink, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
+    handleAddSection, handleDeleteNodeById, handleDeleteNodeOrphanSink, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
     handleDisbandIsland,
   } = opts;
@@ -174,9 +173,9 @@ export function useCanvasNodes(opts: {
                 onAskFollowup: handleAskFollowup,
                 onReadOrigin: handleReadOrigin,
                 onSaveNode: handleSaveNodeInline,
-                // 单节点卡删节点 = 删卡（走删簇确认）；多节点（整合保留板块）只删该节点
+                // M1 修复：单节点卡删卡改统一到 handleDeleteNodeOrphanSink（删+沉底+撤销）
                 onDeleteNode: members.length === 1
-                  ? () => requestDeleteCluster(c.id)
+                  ? () => handleDeleteNodeOrphanSink(c.id)
                   : handleDeleteNodeById,
                 onSelect: setSelectedNodeId,
                 merge: metaByPrimary.get(n.id),
@@ -384,7 +383,7 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...stationNodes, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleDeleteNodeOrphanSink, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, cardCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisbandIsland, handleIslandContextMenu, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleDeleteNodeOrphanSink, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, islandMode, islandLayout, topCountByIsland, cardCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisbandIsland, handleIslandContextMenu, pendingPlacementIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构

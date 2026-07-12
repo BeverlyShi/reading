@@ -12,7 +12,7 @@ import { useEffect } from 'react';
 
 export function useCanvasKeyboard(opts: {
   selectedClusterId: string | null;
-  requestDeleteCluster: (id: string) => void;
+  handleDeleteNodeOrphanSink: (id: string) => void | Promise<void>;
   selectedNodeId: string | null;
   handleDeleteNode: () => void;
   selectedFreeIds: Set<string>;
@@ -22,7 +22,7 @@ export function useCanvasKeyboard(opts: {
   handleRedo?: () => Promise<void>;
 }) {
   const {
-    selectedClusterId, requestDeleteCluster,
+    selectedClusterId, handleDeleteNodeOrphanSink,
     selectedNodeId, handleDeleteNode,
     selectedFreeIds, handleFormCluster,
     handleEscape,
@@ -30,7 +30,7 @@ export function useCanvasKeyboard(opts: {
     handleRedo,
   } = opts;
 
-  // 选中簇后按 Delete / Backspace → 走统一删除入口（按偏好决定是否弹确认框）
+  // M1 修复：删簇统一到 handleDeleteNodeOrphanSink（删+沉底+撤销）
   useEffect(() => {
     if (!selectedClusterId) return;
     const onKey = (e: KeyboardEvent) => {
@@ -38,11 +38,11 @@ export function useCanvasKeyboard(opts: {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       e.preventDefault();
-      requestDeleteCluster(selectedClusterId);
+      void handleDeleteNodeOrphanSink(selectedClusterId);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedClusterId, requestDeleteCluster]);
+  }, [selectedClusterId, handleDeleteNodeOrphanSink]);
 
   // BEV-153：选中节点后按 Delete / Backspace → 删节点（输入态不误触）
   useEffect(() => {

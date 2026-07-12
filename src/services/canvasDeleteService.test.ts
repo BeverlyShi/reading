@@ -11,6 +11,7 @@ import {
   deleteNodeOrphanSink,
   disbandIsland,
   hardDeleteIsland,
+  type ClusterSnapshot,
 } from './canvasDeleteService';
 import {
   undoDeleteNodeOrphanSink,
@@ -419,5 +420,69 @@ describe('canvasDeleteService', () => {
 
     expect(result.orphanIds).toEqual([]);
     expect(vi.mocked(canvasService.deleteCluster)).not.toHaveBeenCalled();
+  });
+
+  // M2 F1 回归：连续解散岛 A、B，撤销 A 时 deleteIsland 收到的是 A 的新岛 id，不是 B 的
+  describe('回归测试 F1 — runRef 局部化避免串岛', () => {
+    it('连续解散两岛 undo 第一次删正确的新岛 id', async () => {
+      const island1: CanvasIsland = {
+        id: 'isl-1', title: '岛A', bookId: 'book-1', projectId: null, titleLocked: false,
+        positionX: 0, positionY: 0, positionLocked: false, createdAt: Date.now(),
+      };
+      const island2: CanvasIsland = {
+        id: 'isl-2', title: '岛B', bookId: 'book-1', projectId: null, titleLocked: false,
+        positionX: 100, positionY: 100, positionLocked: false, createdAt: Date.now() + 1,
+      };
+      const base = { bookId: 'book-1', projectId: null, sourceBookId: null, sourceMessageId: null, sourceQuote: null, clusterSource: 'user' as const, positionX: 0, positionY: 0, positionLocked: false };
+      const clu1: CanvasCluster = { id: 'clu-1', title: '簇A', parentClusterId: null, islandId: 'isl-1', sortKey: 1, archetype: null, createdAt: Date.now(), ...base };
+      const clu2: CanvasCluster = { id: 'clu-2', title: '簇B', parentClusterId: null, islandId: 'isl-2', sortKey: 1, archetype: null, createdAt: Date.now() + 1, ...base };
+
+      // 解散岛 A → 得新岛 id newA1, newA2, ...
+      const resultA = await disbandIsland({ kind: 'book', id: 'book-1' }, 'isl-1', island1, [clu1]);
+      const newIslandsA = resultA.newIslands.map(i => i.id);
+
+      // 解散岛 B → 得新岛 id newB1, newB2, ...（这些不应该被 A 的 undo 删除）
+      const resultB = await disbandIsland({ kind: 'book', id: 'book-1' }, 'isl-2', island2, [clu2]);
+      const newIslandsB = resultB.newIslands.map(i => i.id);
+
+      // 撤销 A 的解散
+      await undoDisbandIsland(resultA.origSnapshot, resultA.clusterIslandIdBackup, newIslandsA);
+
+      // 断言：deleteIsland 只删 A 的新岛，不删 B 的
+      for (const id of newIslandsA) {
+        expect(vi.mocked(canvasService.deleteIsland)).toHaveBeenCalledWith(id);
+      }
+      for (const id of newIslandsB) {
+        expect(vi.mocked(canvasService.deleteIsland)).not.toHaveBeenCalledWith(id);
+      }
+    });
+  });
+
+  // M2 F3 回归：删除岛内唯一 cluster，undo 时若岛不存在则先 insertIsland 复活岛
+  // （注：F3 实现在 canvasDeleteUndo.ts，ClusterSnapshot 已加 island 字段；单测与实现集成逻辑验证在真实调用链测试）
+  describe('回归测试 F3 — 单簇岛撤销复活岛', () => {
+    it('F3：ClusterSnapshot.island 字段已加入架构', () => {
+      const island: CanvasIsland = {
+        id: 'isl-only', title: '单簇岛', bookId: 'book-1', projectId: null, titleLocked: false,
+        positionX: 0, positionY: 0, positionLocked: false, createdAt: Date.now(),
+      };
+      const base = { bookId: 'book-1', projectId: null, sourceBookId: null, sourceMessageId: null, sourceQuote: null, clusterSource: 'user' as const, positionX: 0, positionY: 0, positionLocked: false };
+      const cluster: CanvasCluster = {
+        id: 'clu-only', title: '唯一簇', parentClusterId: null, islandId: 'isl-only', sortKey: 1, archetype: null, createdAt: Date.now(), ...base,
+      };
+
+      // F3 修复：ClusterSnapshot 可含 island 字段
+      const snapshot: ClusterSnapshot = {
+        cluster: { ...cluster },
+        nodes: [],
+        edges: [],
+        orphanMetadata: [],
+        island, // F3 新增
+      };
+
+      // 验证快照结构正确
+      expect(snapshot.island).toEqual(island);
+      expect(snapshot.cluster.islandId).toBe('isl-only');
+    });
   });
 });

@@ -151,13 +151,13 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     loadScope(scope);
   }, [scope, loadScope]);
 
-  // 删簇二次确认状态机 + 跳过偏好（requestDeleteCluster / handleConfirmDelete / pending*）见 useDeleteCluster
+  // 删簇二次确认状态机 + 跳过偏好（handleConfirmDelete / pending*）见 useDeleteCluster
   const {
     pendingDeleteId, setPendingDeleteId,
     pendingDeleteImpact, setPendingDeleteImpact,
     deleteError, setDeleteError,
     dontAskAgain, setDontAskAgain,
-    requestDeleteCluster, handleConfirmDelete,
+    handleConfirmDelete,
     pendingCluster, pendingNodeCount,
   } = useDeleteCluster(setSelectedClusterId);
 
@@ -391,8 +391,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   }, [pendingDeleteId, shortcutsOpen, islandMenu, setIslandMenu, paneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedFreeIds, selectedNodeId, selectedClusterId]);
 
   // 画布键盘快捷键（删簇 / 删节点 / Enter 成簇 / Esc 逐级退出 / Cmd+Z 撤销 / Shift+Cmd+Z 重做）见 useCanvasKeyboard
+  // M1 修复：删簇改统一到 handleDeleteNodeOrphanSink（删+沉底+撤销），参数改名
   useCanvasKeyboard({
-    selectedClusterId, requestDeleteCluster,
+    selectedClusterId, handleDeleteNodeOrphanSink,
     selectedNodeId, handleDeleteNode,
     selectedFreeIds, handleFormCluster,
     handleEscape,
@@ -466,7 +467,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     sourceColor, dimOpacity,
     handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
-    handleAddSection, handleDeleteNodeById, handleDeleteNodeOrphanSink, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
+    handleAddSection, handleDeleteNodeById, handleDeleteNodeOrphanSink, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
     handleDisbandIsland, handleIslandContextMenu,
   });
