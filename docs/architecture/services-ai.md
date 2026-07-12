@@ -67,9 +67,9 @@
 5. **文案分流**（第 207 行）：区分情况 a（fresh.length === 0，已见段落）vs 情况 b（fresh > 0 但过滤后为空）→ 情况 b 走零命中口径防诱导。
 6. **Trace 落盘**：`traceRetrieval()` 透传 `filteredCount` 参数，记录 `filteredLowCount` 字段到 TraceRecord，供生产观测低分过滤真实效果。
 
-**降级保护**：无精排分时（如成本压减或服务故障）不过滤，低分过滤仅在有精排分数时激活（`hasRerankScores && fresh.length > 0` 时调用 filterLowRerank）。
+**降级保护**：无精排分时（如成本压减或服务故障）不过滤，低分过滤仅在有精排分数时激活（`hasRerankScores && fresh.length > 0` 时调用 filterLowRerank）。T 值（T_high=0.25, T_low=0.15）缓存进程级别，修改 settings 的 `rerank_thresholds` 后需重启 App 生效。长期降级期间（rerank 服务完全不可用）弱命中仅剩零命中一条触发路径（旧 cosine 判据本就近乎失效，已在评审中权衡取舍不回退）。
 
-**修改范围**：`aiChatTools.ts`（filterLowRerank 纯函数导出、parseToolCalls 整合逻辑、traceRetrieval 调用）、`aiChatTrace.ts`（filteredCount 参数透传）、`aiChatTraceSink.ts`（TraceRecord.filteredLowCount 字段、sinkRetrieval 签名）。
+**修改范围**：`aiChatTools.ts`（filterLowRerank 纯函数导出、parseToolCalls 整合逻辑、traceRetrieval 调用）、`aiChatTrace.ts`（filteredCount 参数透传）、`aiChatTraceSink.ts`（TraceRecord.filteredLowCount 字段、sinkRetrieval 签名）、`rerankService.ts`（部分返回检查、jsdoc）。
 
 **BEV-325 S7-②：旧防线退役**（2026-07-09 已删除）。真机实证的答案污染三类已在新流水线中被替代：① **伪引号删壳** → NLI 蕴含校验 + 逐字片段验真 ② **（出自 ）空壳** → 分段校验时删除 ③ **截断标记泄漏** → 新 NO_EVIDENCE_PROMPT_SUFFIX 口径防泄漏。原三正则函数 `stripUnverifiedQuotes / stripEmptySourceShells / stripTruncationLeak` 及双 suffix `CITATION_PROMPT_SUFFIX_NO_SOURCES + CONCEDE_PROMPT_SUFFIX` 已删除，统一改为 `NO_EVIDENCE_PROMPT_SUFFIX`（无可引用证据时作答口径）。
 

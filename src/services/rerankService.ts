@@ -119,7 +119,7 @@ export function detectQueryLang(text: string): 'zh' | 'en' | 'other' {
  * 批量精排文档。
  * @param query 查询文本
  * @param documents 待排序文档文本列表
- * @returns 与 documents 下标对齐的 rerank 分数数组；降级时返回空数组
+ * @returns 与 documents 下标对齐的 rerank 分数数组；部分返回或任何失败时返回空数组（防低分误触发过滤）
  */
 export async function rerankDocuments(query: string, documents: string[]): Promise<number[]> {
   if (documents.length === 0) return [];
@@ -178,8 +178,14 @@ export async function rerankDocuments(query: string, documents: string[]): Promi
       const data = await res.json();
       const results: Array<{ index: number; relevance_score: number }> = data.results ?? [];
 
+      // 部分返回（缺失下标）→ 按失败处理，返回 [] 走降级路径（补 0 会被误当真实低分）
+      if (results.length !== documents.length) {
+        console.warn(`[rerank] 部分返回：期望 ${documents.length} 个，得到 ${results.length} 个，降级回纯 cosine`);
+        return [];
+      }
+
       // 返回与 documents 下标对齐的分数数组
-      const scores = new Array(documents.length).fill(0);
+      const scores = new Array(documents.length);
       for (const { index, relevance_score } of results) {
         if (index >= 0 && index < documents.length) {
           scores[index] = relevance_score;

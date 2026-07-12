@@ -212,8 +212,8 @@ describe('routeSearch 与 fetchChunksById', () => {
   // ── fetchChunksById 单元测试 ──
 
   describe('fetchChunksById', () => {
-    it('6. fetchChunksById 带回 chapterTitle（LEFT JOIN chapter_chunks）', async () => {
-      // Mock select 返回包含 chapter_title 的数据
+    it('6. fetchChunksById 带回 chapterTitle 和 bookLang（LEFT JOIN chapter_chunks + books）', async () => {
+      // Mock select 返回包含 chapter_title 和 language 的数据
       mockSelect.mockResolvedValueOnce([
         {
           id: 'p1',
@@ -225,6 +225,7 @@ describe('routeSearch 与 fetchChunksById', () => {
           cfi_end: null,
           seq: 0,
           chapter_title: '第一章 简介',
+          language: 'zh',
         },
         {
           id: 'p2',
@@ -236,6 +237,7 @@ describe('routeSearch 与 fetchChunksById', () => {
           cfi_end: null,
           seq: 1,
           chapter_title: '第二章 进阶',
+          language: 'zh',
         },
         {
           id: 'p3',
@@ -247,10 +249,11 @@ describe('routeSearch 与 fetchChunksById', () => {
           cfi_end: null,
           seq: 2,
           chapter_title: null, // 测试 null 处理
+          language: 'zh',
         },
       ]);
 
-      const { chunks, chapterTitles } = await fetchChunksById(['p1', 'p2', 'p3']);
+      const { chunks, chapterTitles, bookLangs } = await fetchChunksById(['p1', 'p2', 'p3']);
 
       // 验证返回的是 Map
       expect(chunks).toBeInstanceOf(Map);
@@ -274,9 +277,18 @@ describe('routeSearch 与 fetchChunksById', () => {
       expect(chapterTitles.get('p2')).toBe('第二章 进阶');
       expect(chapterTitles.get('p3')).toBeUndefined(); // null 不存入
 
-      // 验证 SQL 调用了正确的 SELECT
+      // 验证 bookLangs 被正确提取
+      expect(bookLangs.get('p1')).toBe('zh');
+      expect(bookLangs.get('p2')).toBe('zh');
+      expect(bookLangs.get('p3')).toBe('zh');
+
+      // 验证 SQL 调用了正确的 SELECT（包含两个 JOIN）
       expect(mockSelect).toHaveBeenCalledWith(
         expect.stringContaining('LEFT JOIN chapter_chunks'),
+        ['p1', 'p2', 'p3'],
+      );
+      expect(mockSelect).toHaveBeenCalledWith(
+        expect.stringContaining('LEFT JOIN books'),
         ['p1', 'p2', 'p3'],
       );
     });

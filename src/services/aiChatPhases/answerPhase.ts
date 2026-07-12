@@ -184,6 +184,9 @@ export function stripLeadingTitleEcho(text: string, title: string): string {
     s.replace(/\*\*/g, '').replace(/^#+\s*/g, '').trim().replace(/[？?。，、；：:）)]*$/, '');
 
   const normalizedTitle = normalize(title);
+  // 规范化后标题为空（纯标点/空白）→ 防止与空首行误匹配，直接返回原文本
+  if (!normalizedTitle) return text;
+
   const lines = text.split('\n');
   if (lines.length === 0) return text;
 

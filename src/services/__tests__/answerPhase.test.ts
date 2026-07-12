@@ -85,4 +85,10 @@ describe('stripLeadingTitleEcho', () => {
     const result = stripLeadingTitleEcho(text, 'Chapter One: Introduction');
     expect(result).toBe('Content here');
   });
+
+  it('纯标点标题（空规范化）：原样返回防误匹配', () => {
+    const text = '，\nContent';
+    const result = stripLeadingTitleEcho(text, '，');
+    expect(result).toBe('，\nContent');
+  });
 });
