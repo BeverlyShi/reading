@@ -27,6 +27,8 @@ export interface IslandRegionData {
   onTogglePin?: (islandId: string) => void;
   /** BEV-335 解散簇：拆容器不删内容 */
   onDisband?: (islandId: string) => void;
+  /** BEV-335 解散按钮是否可用（多于 1 个顶层节点） */
+  canDisband?: boolean;
   /** BEV-335 T3：右键岛菜单（屏幕坐标 + 岛 id） */
   onContextMenu?: (islandId: string, x: number, y: number) => void;
   [key: string]: unknown;
@@ -114,8 +116,14 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
             {/* BEV-335：解散按钮（虚线方框、中性色调） */}
             <button
               type="button"
-              className="nodrag nopan flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
-              title="解散簇：拆分为独立小簇"
+              disabled={!data.canDisband}
+              className={
+                'nodrag nopan flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors ' +
+                (data.canDisband
+                  ? 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]'
+                  : 'text-[var(--canvas-sum)] opacity-40 cursor-not-allowed')
+              }
+              title={data.canDisband ? '解散簇：拆分为独立小簇' : '只有一个顶层节点，无可解散'}
               onClick={e => { e.stopPropagation(); data.onDisband?.(data.islandId); }}
             >
               <Split className="h-3.5 w-3.5" strokeWidth={1.75} />

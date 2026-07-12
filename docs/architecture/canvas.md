@@ -119,10 +119,12 @@
 2. **解散岛**（`disbandIsland`）
    - 行为：岛顶层簇各成新岛，原岛删除，新岛内部树结构保留（子簇仍属原树根）
    - 快照：原岛数据 + 全部簇的 islandId 备份（用于 undo）
+   - 退化保护（G1）：岛内顶层簇数 ≤1 时，解散无意义（新岛与原岛一模一样）→ toast 提示「该簇只有一个顶层节点，解散不会改变结构」、return 不执行操作、不入撤销栈
+   - 按钮禁用（G2）：`IslandRegionData.canDisband = topCountByIsland.get(ib.id) > 1`，解散按钮在单顶层节点岛上置灰禁用、title 文案改为「只有一个顶层节点，无可解散」
    - 新岛落位（T1 修复）：既有岛作 fixed 障碍、新岛 fixed=false 初锚原岛位置，调 `packIslands` 避免叠到既有岛 → `updateIslandPosition` 写回坐标。尺寸估算复用 buildIslandLayout 口径（内容 300×240 + padding + header）；runRef 跟踪新岛 id（redo 更新）→ undo 显式删新岛（T2 改造）
    - Undo 恢复（T2 改造）：`undoDisbandIsland(snapshot, backup, newIslandIds)` → `insertIsland` 恢复原岛 → `assignClusterToIsland` 逐簇恢复 → `deleteIsland` 删 newIslandIds 新岛（避免幽灵岛）
    - UX 入口：①岛头「±」解散按钮（`IslandRegionNode` button；`useDisbandIsland`）；②右键岛菜单「解散簇」（T3）
-   - 代码位置：`src/components/ConversationCanvas/hooks/useDisbandIsland.ts`（128 行）
+   - 代码位置：`src/components/ConversationCanvas/hooks/useDisbandIsland.ts`（141 行）+ `IslandRegionNode.tsx`（115-127 行）+ `useCanvasNodes.ts`（127 行）
 
 3. **硬删岛**（`hardDeleteIsland`）
    - 行为：彻底删岛及全部内容（簇+节点+边），无软删余地

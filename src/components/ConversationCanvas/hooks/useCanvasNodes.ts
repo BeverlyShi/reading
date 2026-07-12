@@ -125,6 +125,7 @@ export function useCanvasNodes(opts: {
             cardCount: cardCountByIsland.get(ib.id) ?? 0,
             editable: realIsland,
             pinned: islandById.get(ib.id)?.positionLocked ?? false,
+            canDisband: (topCountByIsland.get(ib.id) ?? 0) > 1,
             onSaveTitle: handleSaveIslandTitle,
             onTogglePin: handleTogglePin,
             onDisband: realIsland ? handleDisbandIsland : undefined,
