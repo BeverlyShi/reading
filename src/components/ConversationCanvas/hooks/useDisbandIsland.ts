@@ -2,15 +2,14 @@
  * useDisbandIsland — 解散簇 hook（BEV-335 S3）
  *
  * 行为：岛头按钮 → 解散（拆容器不删内容）→ 顶层簇各成新岛，原岛删除。
- * 新岛落位由 packIslands 负责（在 useIslandLayout handleRegroup）。
- * 撤销恢复：重建原岛，簇 island_id 复原。
+ * 撤销恢复：硬删前捕获原岛/簇 islandId，undo 重建原岛 + 复原归属。
  */
 
 import { useCallback } from 'react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { createUndoEntry } from '@/services/canvasUndo';
-import { disbandIsland } from '@/services/canvasDeleteService';
+import { disbandIsland, undoDisbandIsland } from '@/services/canvasDeleteService';
 
 export function useDisbandIsland() {
   const clusters = useCanvasStore(s => s.clusters);
@@ -23,40 +22,42 @@ export function useDisbandIsland() {
       if (!scope) return;
 
       try {
-        // 1. 捕获原岛信息（用于撤销恢复和 toast）
         const origIsland = islands.find(i => i.id === islandId);
         if (!origIsland) {
           toast.error('簇不存在');
           return;
         }
 
-        // 2. 执行解散（顶层簇各成新岛）
-        const newIslandIds = await disbandIsland(scope, islandId, clusters);
+        // 执行解散（顶层簇各成新岛 + 删原岛 + 捕获备份用于撤销）
+        const { newIslands, origSnapshot, clusterIslandIdBackup } = await disbandIsland(
+          scope,
+          islandId,
+          origIsland,
+          clusters,
+        );
 
-        // 3. 重新加载画布（确保内存同步）
+        // 重新加载画布
         await useCanvasStore.getState().loadScope(scope);
 
-        // 4. 撤销栈
+        // 撤销栈：undo 恢复原岛 + 复原簇归属，redo 再解散一次
         const entry = createUndoEntry(
           `解散簇「${origIsland.title}」`,
-          // undo: 重新加载（从 DB 恢复被分解的原岛 + 簇归属）
           async () => {
+            await undoDisbandIsland(origSnapshot, clusterIslandIdBackup);
             await useCanvasStore.getState().loadScope(scope);
           },
-          // redo: 再解散一次
           async () => {
-            const updated = useCanvasStore.getState().clusters;
-            await disbandIsland(scope, islandId, updated);
+            const updated = useCanvasStore.getState();
+            await disbandIsland(scope, islandId, origIsland, updated.clusters);
             await useCanvasStore.getState().loadScope(scope);
           },
         );
 
         pushUndo(entry);
 
-        // 5. 通知用户
-        const count = newIslandIds.length;
+        // 通知用户
         toast.success(
-          `已解散簇「${origIsland.title}」，${count} 个节点保留为独立小簇`,
+          `已解散簇「${origIsland.title}」，${newIslands.length} 个节点保留为独立小簇`,
         );
       } catch (err) {
         console.error('[canvas] 解散簇失败:', err);

@@ -1,16 +1,15 @@
 /**
  * useHardDeleteIsland — 彻底删除岛 hook（BEV-335 S4）
  *
- * 行为：右键岛 → 「删除簇及全部节点」→ 二次确认弹窗 → 删岛+全内容。
- * 交互：保留二次确认弹窗（重操作双保险）。
- * 撤销恢复：重建岛、簇、节点、边。
+ * 行为：右键岛 → 二次确认 → 删岛+全内容。
+ * 撤销恢复：硬删前捕获岛+簇+节点+边，undo 重建全部。
  */
 
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { createUndoEntry } from '@/services/canvasUndo';
-import { hardDeleteIsland } from '@/services/canvasDeleteService';
+import { hardDeleteIsland, undoHardDeleteIsland } from '@/services/canvasDeleteService';
 import type { CanvasIsland } from '@/services/canvasService';
 
 export interface HardDeleteIslandState {
@@ -22,6 +21,8 @@ export interface HardDeleteIslandState {
 export function useHardDeleteIsland(): HardDeleteIslandState & { handleConfirmHardDelete: () => Promise<void> } {
   const islands = useCanvasStore(s => s.islands);
   const clusters = useCanvasStore(s => s.clusters);
+  const nodes = useCanvasStore(s => s.nodes);
+  const edges = useCanvasStore(s => s.edges);
   const scope = useCanvasStore(s => s.scope);
   const pushUndo = useCanvasStore(s => s.pushUndo);
 
@@ -30,43 +31,54 @@ export function useHardDeleteIsland(): HardDeleteIslandState & { handleConfirmHa
   const pendingIsland = pendingIslandId ? (islands.find(i => i.id === pendingIslandId) ?? null) : null;
 
   const handleConfirmHardDelete = useCallback(async () => {
-    if (!pendingIslandId || !scope) return;
+    if (!pendingIslandId || !scope || !pendingIsland) return;
 
     try {
-      // 1. 执行删除
-      const deleteCount = await hardDeleteIsland(pendingIslandId, clusters);
+      // 执行彻底删除（硬删前捕获全部数据用于撤销）
+      const { island, clusterSnapshots } = await hardDeleteIsland(
+        pendingIslandId,
+        clusters,
+        nodes,
+        edges,
+        pendingIsland,
+      );
 
-      // 2. 重新加载画布
+      // 重新加载画布
       await useCanvasStore.getState().loadScope(scope);
 
-      // 3. 撤销栈
-      const islandTitle = pendingIsland?.title || '未命名簇';
+      // 撤销栈：undo 重建岛+簇+节点+边，redo 再删一次
+      const islandTitle = pendingIsland.title || '未命名簇';
       const entry = createUndoEntry(
         `删除簇「${islandTitle}」及其全部内容`,
-        // undo: 重新加载（从 DB 恢复被删岛 + 簇 + 节点 + 边）
         async () => {
+          await undoHardDeleteIsland(island, clusterSnapshots);
           await useCanvasStore.getState().loadScope(scope);
         },
-        // redo: 再删一次
         async () => {
-          const updated = useCanvasStore.getState().clusters;
-          await hardDeleteIsland(pendingIslandId, updated);
+          const updated = useCanvasStore.getState();
+          await hardDeleteIsland(
+            pendingIslandId,
+            updated.clusters,
+            updated.nodes,
+            updated.edges,
+            island,
+          );
           await useCanvasStore.getState().loadScope(scope);
         },
       );
 
       pushUndo(entry);
 
-      // 4. 关闭二次确认弹窗
+      // 关闭二次确认弹窗
       setPendingIslandId(null);
 
-      // 5. 通知用户
-      toast.success(`已删除簇「${islandTitle}」及其 ${deleteCount} 个节点`);
+      // 通知用户
+      toast.success(`已删除簇「${islandTitle}」及其 ${clusterSnapshots.length} 个成员簇`);
     } catch (err) {
       console.error('[canvas] 彻底删除簇失败:', err);
       toast.error(err instanceof Error ? err.message : '删除失败，请重试');
     }
-  }, [pendingIslandId, scope, pendingIsland, clusters, pushUndo]);
+  }, [pendingIslandId, scope, pendingIsland, clusters, nodes, edges, pushUndo]);
 
   return {
     pendingIslandId,
