@@ -40,6 +40,7 @@ const INITIAL_DIM_FALLBACK: Record<string, { w: number; h: number }> = {
   clusterGroup: { w: 320, h: 200 },
   islandRegion: { w: 400, h: 280 },
   pendingClusterBox: { w: 320, h: 200 },
+  emptyCluster: { w: 340, h: 56 },
 };
 
 /** 给一批装配完的节点补 initialWidth/initialHeight（已带的不动） */
@@ -96,6 +97,10 @@ export function useCanvasNodes(opts: {
   handleTogglePin: (islandId: string) => void;
   /** BEV-333：解散岛（全层级拍平） */
   handleDisband: (islandId: string) => void;
+  /** BEV-333 右键新建簇：空簇（0 卡岛）删除 */
+  handleDeleteEmptyIsland: (islandId: string) => void;
+  /** BEV-333 右键新建簇：新建瞬间岛名自动进入编辑 */
+  autoEditIslandId: string | null;
   handleToggleCardExpand: (clusterId: string) => void;
   /** 进出进回归：卡头 chevron / 子簇胶囊 / 遗留子簇胶囊点击 → 打开详情页（setDetailClusterId） */
   handleOpenDetail: (clusterId: string) => void;
@@ -106,6 +111,8 @@ export function useCanvasNodes(opts: {
   handleEditSaveHeadline: (clusterId: string, headline: string) => void;
   handleEditSaveTitle: (clusterId: string, title: string) => void;
   handleAddSection: (clusterId: string, afterNodeId: string | null, label: string) => void;
+  /** BEV-333 右键新建簇：空簇 CTA 建首个成员节点并进入命名 */
+  handleAddFirstNode: (clusterId: string) => void;
   handleDeleteNodeById: (id: string) => void;
   requestDeleteCluster: (id: string) => void;
   handleDeleteNodeRow: (clusterId: string) => void;
@@ -132,9 +139,9 @@ export function useCanvasNodes(opts: {
     selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
     sourceColor, dimOpacity,
-    handleSaveIslandTitle, handleTogglePin, handleDisband, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
+    handleSaveIslandTitle, handleTogglePin, handleDisband, handleDeleteEmptyIsland, autoEditIslandId, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
-    handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleDeleteNodeRow, handleSaveClusterTitle, handleExitFocus,
+    handleAddSection, handleAddFirstNode, handleDeleteNodeById, requestDeleteCluster, handleDeleteNodeRow, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
     onCardDragPointerDown,
     dragSrcSubtreeIds = new Set(),
@@ -160,8 +167,9 @@ export function useCanvasNodes(opts: {
       for (const ib of islandLayout.islands) {
         const realIsland = ib.id !== UNASSIGNED_ISLAND;
         groups.push({
-          // BEV-333：岛体不再 RF 拖动（旧「拖岛移动+隐式固定」退役），结构/位置改动统一走 useCardDrag 状态机
-          id: 'island:' + ib.id, type: 'islandRegion', draggable: false, selectable: false,
+          // BEV-333 返工二轮：岛体恢复 RF 拖动（簇和节点一样可整体拖动，落点隐式固定）；
+          // 卡片的结构改动（换簇/换岛）仍走 useCardDrag，两者作用对象不同（岛体 vs 卡）不冲突
+          id: 'island:' + ib.id, type: 'islandRegion', draggable: realIsland, selectable: false,
           position: { x: ib.x, y: ib.y },
           // pill 在更高 z 层仍可点，岛外空白仍可平移
           style: { width: ib.w, height: ib.h }, zIndex: 0,
@@ -172,9 +180,12 @@ export function useCanvasNodes(opts: {
             totalClusterCount: totalClusterCountByIsland.get(ib.id) ?? 0,
             editable: realIsland,
             pinned: islandById.get(ib.id)?.positionLocked ?? false,
+            // BEV-333 右键新建簇：新建瞬间岛名自动进入编辑
+            autoEditTitle: autoEditIslandId === ib.id,
             onSaveTitle: handleSaveIslandTitle,
             onTogglePin: handleTogglePin,
             onDisband: handleDisband,
+            onDeleteEmpty: handleDeleteEmptyIsland,
           },
         });
       }
@@ -188,6 +199,20 @@ export function useCanvasNodes(opts: {
           const members = foldedNodes
             .filter(n => n.clusterId === c.id)
             .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+          // BEV-333 右键新建簇：0 成员空簇渲 EmptyClusterNode 底板（标题双击改名 + 虚线 CTA 建首节点）。
+          // 空簇合法存在（新建逻辑定稿：回收只在删除动作后触发），不渲会导致刚建的簇凭空消失。
+          if (members.length === 0) {
+            pills.push({
+              id: cluNodeId(c.id), type: 'emptyCluster', draggable: false, selectable: false,
+              position: { x: cr.x, y: cr.y },
+              style: { width: cr.w, height: cr.h, opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: 3,
+              data: {
+                clusterId: c.id,
+                onAddFirstNode: handleAddFirstNode,
+              },
+            });
+            continue;
+          }
           // 进出进回归：就地展开退役——卡恒折叠（阅读/编辑进详情页），存量 cardExpanded=true 不再生效
           const expanded = false;
           let dy = 0;
@@ -389,6 +414,8 @@ export function useCanvasNodes(opts: {
           label: n.label,
           detail: n.detail,
           expanded: isExpanded,
+          // BEV-333 三态统一：游离节点渲同款白 pill（折叠单行标题，与卡头/解散产物无差别）
+          freePill: true,
           hasSource: false,
           selected: false, // 由第二层 memo 根据状态覆盖
           editable: true,
@@ -447,7 +474,7 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return withInitialDims([...pills, ...stationNodes, ...groups, ...pendingBoxNodes, ...children, ...freeNodes]);
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, handleDeleteNodeRow, islandMode, islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisband, pendingPlacementIds, flashClusterIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds, onCardDragPointerDown]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, handleDeleteNodeRow, islandMode, islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisband, handleDeleteEmptyIsland, autoEditIslandId, pendingPlacementIds, flashClusterIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, handleAddFirstNode, selectedFreeIds, onCardDragPointerDown]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构

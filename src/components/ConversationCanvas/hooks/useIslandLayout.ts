@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { buildIslandLayout, type IslandInput } from '../canvasIslands';
-import { estimateCanvasNodeSize, CARD_NODE_W, CARD_HEAD_PILL } from '../canvasLayout';
+import { estimateCanvasNodeSize, CARD_NODE_W, CARD_HEAD_PILL, EMPTY_CLUSTER_H } from '../canvasLayout';
 import { estimateCardSize } from '../ConclusionCardNode';
 import { isCardStack, TREE_SIZE, type CollapseState } from '../canvasTree';
 import { UNASSIGNED_ISLAND } from '../constants';
@@ -93,6 +93,8 @@ export function useIslandLayout(opts: {
       const nodesOf = foldedNodes
         .filter(n => n.clusterId === cid)
         .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+      // BEV-333 右键新建簇：0 成员空簇渲 EmptyClusterNode 底板（标题行 + 虚线 CTA），给定高
+      if (nodesOf.length === 0) return { w: CARD_NODE_W, h: EMPTY_CLUSTER_H };
       const GAP = 12;
       let h = 0;
       // 卡头（nodesOf[0]，orderIndex 最小）按话题标题估高；非卡头维持旧估高（结论+摘要+积木）。
@@ -182,7 +184,28 @@ export function useIslandLayout(opts: {
 
   const handleSaveIslandTitle = useCallback((islandId: string, title: string) => {
     void updateIslandTitle(islandId, title);
+    // BEV-333 右键新建簇：空的单簇岛「岛名即簇名」——同步写簇 title，首个节点建成后卡头显示同名
+    const st = useCanvasStore.getState();
+    const cs = st.clusters.filter(c => c.islandId === islandId);
+    if (cs.length === 1 && !st.nodes.some(n => n.clusterId === cs[0].id)) {
+      void st.updateClusterTitle(cs[0].id, title);
+    }
   }, [updateIslandTitle]);
+
+  // BEV-333 右键新建簇：空簇（岛内 0 卡）的删除按钮——逐簇删行；
+  // 最后一簇删除时 canvasService.deleteCluster 的空岛回收会连岛一起清掉。
+  const handleDeleteEmptyIsland = useCallback(async (islandId: string) => {
+    const st = useCanvasStore.getState();
+    const cs = st.clusters.filter(c => c.islandId === islandId);
+    if (cs.some(c => st.nodes.some(n => n.clusterId === c.id))) return; // 兜底：有卡的岛不走删除路（走解散）
+    try {
+      for (const c of cs) await st.removeCluster(c.id);
+      toast('已删除空簇');
+    } catch (e) {
+      console.error('[canvas] 删除空簇失败:', e);
+      toast('删除失败，请重试');
+    }
+  }, []);
 
   // pin 切换：固定取当前布局位置落库（locked=true）；取消固定 → locked=false，下次布局重新参与装箱。
   const handleTogglePin = useCallback((islandId: string) => {
@@ -291,6 +314,6 @@ export function useIslandLayout(opts: {
 
   return {
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
-    handleSaveIslandTitle, handleTogglePin, handleRegroup, handleDisband, regrouping,
+    handleSaveIslandTitle, handleTogglePin, handleDeleteEmptyIsland, handleRegroup, handleDisband, regrouping,
   };
 }

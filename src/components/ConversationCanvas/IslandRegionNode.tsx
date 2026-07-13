@@ -11,7 +11,7 @@
 
 import { memo, useEffect, useRef, useState } from 'react';
 import type { Node, NodeProps } from '@xyflow/react';
-import { Pin } from 'lucide-react';
+import { Pin, Trash2 } from 'lucide-react';
 
 export interface IslandRegionData {
   islandId: string;
@@ -27,8 +27,12 @@ export interface IslandRegionData {
   pinned?: boolean;
   onSaveTitle?: (islandId: string, title: string) => void;
   onTogglePin?: (islandId: string) => void;
-  /** BEV-333：解散岛（全层级拍平） */
+  /** BEV-333：解散岛（全层级拍平）——有卡时显示 */
   onDisband?: (islandId: string) => void;
+  /** BEV-333 右键新建簇：空簇（0 卡）时解散位换成删除按钮 */
+  onDeleteEmpty?: (islandId: string) => void;
+  /** BEV-333 右键新建簇：新建瞬间岛名自动进入编辑 */
+  autoEditTitle?: boolean;
   /** BEV-333：拖动目标岛显形高亮 */
   isDropTarget?: boolean;
   [key: string]: unknown;
@@ -43,6 +47,8 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
 
   useEffect(() => { if (editing) inputRef.current?.select(); }, [editing]);
   useEffect(() => { if (!editing) setVal(data.title); }, [data.title, editing]);
+  // BEV-333 右键新建簇：新建瞬间自动进入命名（与新建节点的 autoFocus 同口径）
+  useEffect(() => { if (data.autoEditTitle) setEditing(true); }, [data.autoEditTitle]);
 
   const commit = () => {
     setEditing(false);
@@ -53,7 +59,9 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
 
   // 单簇岛底板隐形化：totalClusterCount===1 时底板/岛头默认不可见，hover 淡入虚线框
   // BEV-333：拖动目标岛强制显形高亮（即使单簇岛也显示）
-  const isSingleCluster = data.totalClusterCount === 1;
+  // BEV-333 右键新建簇：空岛（0 卡）恒显形——底板就是空簇的可视本体，隐形等于消失
+  const isEmpty = (data.cardCount ?? 0) === 0;
+  const isSingleCluster = data.totalClusterCount === 1 && !isEmpty;
   const isDropTarget = data.isDropTarget ?? false;
 
   return (
@@ -132,6 +140,17 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
             onClick={e => { e.stopPropagation(); data.onTogglePin?.(data.islandId); }}
           >
             <Pin className="h-3.5 w-3.5" strokeWidth={1.75} fill={data.pinned ? 'currentColor' : 'none'} />
+          </button>
+        )}
+        {/* BEV-333 右键新建簇：空簇（0 卡）解散位换删除按钮——没内容没什么可解散，直接删 */}
+        {data.editable && hovered && isEmpty && (
+          <button
+            type="button"
+            className="nodrag nopan flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--canvas-sum)] transition-colors hover:bg-destructive/10 hover:text-destructive"
+            title="删除这个空簇"
+            onClick={e => { e.stopPropagation(); data.onDeleteEmpty?.(data.islandId); }}
+          >
+            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
         )}
         {/* BEV-333 解散按钮：全层级拍平，仅多簇岛显示 */}

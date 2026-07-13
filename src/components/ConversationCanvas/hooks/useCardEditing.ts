@@ -104,6 +104,26 @@ export function useCardEditing(opts: {
       .catch(err => console.error('[Canvas] 插入板块失败:', err));
   }, []);
 
+  // BEV-333 右键新建簇：空簇 CTA「＋ 新建节点」——原地建首个成员节点（orderIndex 0，即卡头）。
+  // 统一卡片模型下卡头渲的是簇标题（建簇时已命名），故不进节点命名、不走草稿丢弃——
+  // 建成即从空底板实体化为 40px 卡头 pill，内容后续在详情页填。
+  const handleAddFirstNode = useCallback((clusterId: string) => {
+    const st = useCanvasStore.getState();
+    const c = st.clusters.find(x => x.id === clusterId);
+    if (!c) return;
+    const id = crypto.randomUUID();
+    const node: CanvasNode = {
+      id, bookId: c.bookId, projectId: c.projectId, clusterId,
+      label: '', detail: { role: 'point', summary: '', sections: [], origin: 'user' },
+      slot: c.archetype === 'chain' ? 'step' : 'point', orderIndex: 0,
+      nodeSource: 'user', derivedFromNodeId: null,
+      positionX: 0, positionY: 0, positionLocked: false, createdAt: Date.now(),
+    };
+    st.insertCardSection(node, [])
+      .then(() => { setSelectedNodeId(id); setSelectedClusterId(clusterId); })
+      .catch(err => { console.error('[Canvas] 空簇建首节点失败:', err); toast('新建节点失败，请重试'); });
+  }, [setSelectedNodeId, setSelectedClusterId]);
+
   // ── BEV-153：节点新建（右键 / 把手拖出 / 空态按钮）/ 卡内编辑 / 删除 ──────────────
   // 在指定画布坐标落一个游离论点节点；opts.fromNodeId 时连带建一条线（把手拖出建点）。
   // 建好即选中 + 标记 autoFocus，让卡片挂载后自动聚焦标题命名。
@@ -191,6 +211,7 @@ export function useCardEditing(opts: {
 
   return {
     handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection,
+    handleAddFirstNode,
     createNodeAt, handleAddNode, handleCreateFromMenu,
     handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle,
   };

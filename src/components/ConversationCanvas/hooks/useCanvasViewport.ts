@@ -41,10 +41,16 @@ export function useCanvasViewport(opts: {
   const clusters = useCanvasStore(s => s.clusters);
   const updateClusterPosition = useCanvasStore(s => s.updateClusterPosition);
   const updateNodePosition = useCanvasStore(s => s.updateNodePosition);
+  const updateIslandPosition = useCanvasStore(s => s.updateIslandPosition);
   const prevContainerWidthRef = useRef(0);
   const panelResizingRef = useRef(false);
 
   const onNodeDragStop: OnNodeDrag = useCallback((_e, node) => {
+    if (node.type === 'islandRegion') {
+      // BEV-333 返工二轮：岛体恢复 RF 拖动——落点落库并隐式固定（locked=true，重新分组不再打散）
+      updateIslandPosition(node.id.replace(/^island:/, ''), node.position.x, node.position.y, true);
+      return;
+    }
     if (node.type === 'clusterGroup') {
       const box = clusterBoxes.get(node.id);
       if (!box) return;
@@ -61,7 +67,7 @@ export function useCanvasViewport(opts: {
     }
     // BEV-213 翻边：移动后把牵涉本节点（或本簇）的连线锚点翻正——线绕到背面时贴到朝向对方的边。
     flipEdgeAnchors(node.id);
-  }, [clusterBoxes, updateClusterPosition, updateNodePosition, flipEdgeAnchors]);
+  }, [clusterBoxes, updateClusterPosition, updateNodePosition, updateIslandPosition, flipEdgeAnchors]);
 
   // 数据异步载入后（首帧可能为空）重新适配视图。
   // 聚焦进行中（pendingFocusRef）跳过全局 fitView，让聚焦 effect 独占镜头，避免两次跳动。

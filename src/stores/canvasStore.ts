@@ -115,6 +115,8 @@ interface CanvasStore {
   deleteIsland: (islandId: string) => Promise<void>;
   /** 框选成簇（BEV-153）：插入新簇 + 把选中游离节点改挂进来（换算簇内相对坐标）。落库 + 同步内存 */
   formCluster: (cluster: CanvasCluster, moves: { id: string; x: number; y: number }[]) => Promise<void>;
+  /** 右键新建空簇（BEV-333）：插入 0 成员簇 + 在指定画布坐标为它建单簇岛（建了就在，不命名不消失）。落库 + 同步内存，返回新岛（供进入命名） */
+  createEmptyCluster: (cluster: CanvasCluster, pos: { x: number; y: number }) => Promise<CanvasIsland>;
   /** 更新节点相对位置（拖单节点）：落库 + 同步内存 */
   updateNodePosition: (nodeId: string, x: number, y: number, locked?: boolean) => Promise<void>;
   /** 新建单个节点（BEV-153 工具栏「+节点」）：落库 + 同步内存 */
@@ -392,6 +394,21 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         return m ? { ...n, clusterId: cluster.id, positionX: m.x, positionY: m.y, positionLocked: true } : n;
       }),
     }));
+  },
+
+  createEmptyCluster: async (cluster, pos) => {
+    const scope = get().scope;
+    if (!scope) throw new Error('画布范围未就绪，无法新建簇');
+    // 空簇行 + 专属单簇岛一次落库；岛按用户落点钉住（不被下次整理打散）
+    await svc.insertCluster(cluster, [], []);
+    const island = await svc.createIslandForCluster(scope, cluster.id, cluster.title || '未命名', {
+      x: pos.x, y: pos.y, positionLocked: true,
+    });
+    set(state => ({
+      clusters: [...state.clusters, { ...cluster, islandId: island.id }],
+      islands: [...state.islands, island],
+    }));
+    return island;
   },
 
   updateNodePosition: async (nodeId, x, y, locked = true) => {

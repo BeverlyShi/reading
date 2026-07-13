@@ -56,6 +56,7 @@ import { useDeleteCluster } from './hooks/useDeleteCluster';
 import { useDetailPanel } from './hooks/useDetailPanel';
 import { CanvasOverlays } from './CanvasOverlays';
 import { useCardEditing } from './hooks/useCardEditing';
+import { useClusterCreation } from './hooks/useClusterCreation';
 import { useIslandLayout } from './hooks/useIslandLayout';
 import { useCanvasEdges } from './hooks/useCanvasEdges';
 import { useConnectLogic } from './hooks/useConnectLogic';
@@ -111,6 +112,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // （原「框选模式」按钮已退场：Shift+拖拽即框选（RF 默认），入口提示见右键菜单与快捷键小抄。）
   const [selectedFreeIds, setSelectedFreeIds] = useState<Set<string>>(new Set());
   const [autoEditClusterId, setAutoEditClusterId] = useState<string | null>(null);
+  // BEV-333 右键新建簇：新建瞬间岛名自动进入编辑（空簇可视本体=岛底板）
+  const [autoEditIslandId, setAutoEditIslandId] = useState<string | null>(null);
   // 框选拖拽中只更新 ref（不触发渲染，避免每帧重算 rfNodes 导致闪烁）；松手才提交到 state
   const boxSelectionRef = useRef<Set<string>>(new Set());
   // 卡片选中态：与簇删除选中态（selectedClusterId）相互独立，不混用
@@ -235,12 +238,25 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // 结论卡/节点编辑落库 + 新建（编辑保存 / createNodeAt / 卡内保存 / 删节点 / 改簇名）见 useCardEditing
   const {
     handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection,
+    handleAddFirstNode,
     createNodeAt, handleAddNode, handleCreateFromMenu,
     handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle,
   } = useCardEditing({
     anchor, wrapperRef, paneMenu, setPaneMenu,
     setSelectedNodeId, setSelectedClusterId, setSelectedCard, setAutoFocusNodeId, setExpandedIds,
   });
+
+  // BEV-333 右键新建簇：建了就在（与新建节点同口径），落库后岛名自动进入命名。见 useClusterCreation
+  const { handleCreateClusterFromMenu } = useClusterCreation({
+    anchor, paneMenu, setPaneMenu, setSelectedClusterId, setAutoEditIslandId,
+  });
+
+  // 岛名自动命名标记用后即清（与 autoEditClusterId 同口径）
+  useEffect(() => {
+    if (!autoEditIslandId) return;
+    const t = setTimeout(() => setAutoEditIslandId(null), 600);
+    return () => clearTimeout(t);
+  }, [autoEditIslandId]);
 
   // 选中态完全由本组件 state 驱动（不用 RF 内部选中，否则受控 nodes 重渲染会把它冲掉）
   // 点击对象分流：富节点 → 展开（卡片内 header 处理，此处不响应）；旧节点 → 节点卡片；
@@ -484,7 +500,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // BEV-274 群岛模式布局（clustersByIsland/装箱/pin/落位/整理）见 useIslandLayout
   const {
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
-    handleSaveIslandTitle, handleTogglePin, handleRegroup, handleDisband, regrouping,
+    handleSaveIslandTitle, handleTogglePin, handleDeleteEmptyIsland, handleRegroup, handleDisband, regrouping,
   } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode });
 
   // BEV-333：卡片拖动落子回调——toast 文案按落点意图区分（排序≠归属，不能都说「移到 X 下」）
@@ -545,9 +561,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
     sourceColor, dimOpacity,
-    handleSaveIslandTitle, handleTogglePin, handleDisband, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
+    handleSaveIslandTitle, handleTogglePin, handleDisband, handleDeleteEmptyIsland, autoEditIslandId, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
-    handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleDeleteNodeRow, handleSaveClusterTitle, handleExitFocus,
+    handleAddSection, handleAddFirstNode, handleDeleteNodeById, requestDeleteCluster, handleDeleteNodeRow, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
     onCardDragPointerDown,
     dragSrcSubtreeIds: dragInfo.dragSrcSubtreeIds,
@@ -732,6 +748,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         dedupRunning={dedupRunning}
         curate={curate} curateCount={curateCount} curatePicks={curatePicks}
         paneMenu={paneMenu} setPaneMenu={setPaneMenu} wrapperRef={wrapperRef} handleCreateFromMenu={handleCreateFromMenu}
+        handleCreateClusterFromMenu={handleCreateClusterFromMenu}
         selectedCard={selectedCard} clusters={clusters} nodes={nodes} edges={edges}
         setSelectedCard={setSelectedCard} handleDeleteEdge={handleDeleteEdge}
         setEditRelEdgeId={setEditRelEdgeId} handleSaveEdgeLabel={handleSaveEdgeLabel}

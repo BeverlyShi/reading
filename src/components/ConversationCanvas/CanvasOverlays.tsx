@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
-import { Trash2, Plus, Minus, Maximize, Loader2, Shuffle, CircleHelp } from 'lucide-react';
+import { Trash2, Plus, Minus, Maximize, Loader2, Shuffle, CircleHelp, FolderPlus } from 'lucide-react';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import { RelationPicker } from './RelationPicker';
 import type { CuratePicks } from './types';
@@ -101,6 +101,8 @@ interface CanvasOverlaysProps {
   setPaneMenu: (v: { x: number; y: number } | null) => void;
   wrapperRef: RefObject<HTMLDivElement | null>;
   handleCreateFromMenu: () => void;
+  /** BEV-333 右键新建簇：落草稿底板进入命名（命名即创建） */
+  handleCreateClusterFromMenu: () => void;
   // 边信息卡
   selectedCard: CanvasCardSelection | null;
   clusters: CanvasCluster[];
@@ -144,7 +146,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
     shortcutsOpen, setShortcutsOpen,
     selectedFreeCount, handleFormCluster,
     dedupRunning, curate, curateCount, curatePicks,
-    paneMenu, setPaneMenu, wrapperRef, handleCreateFromMenu,
+    paneMenu, setPaneMenu, wrapperRef, handleCreateFromMenu, handleCreateClusterFromMenu,
     selectedCard, clusters, nodes, edges, setSelectedCard, handleDeleteEdge, setEditRelEdgeId, handleSaveEdgeLabel,
     editRelEdgeId, handleEditRelSelect,
     pendingDeleteId, setPendingDeleteId, pendingNodeCount, pendingCluster,
@@ -318,6 +320,14 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent"
             >
               <Plus className="h-4 w-4 text-[var(--canvas-accent)]" /> 新建节点
+            </button>
+            <button
+              type="button"
+              onClick={handleCreateClusterFromMenu}
+              title="原地落一个空簇，可先命名再填内容（或直接拖卡片进来）"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent"
+            >
+              <FolderPlus className="h-4 w-4 text-[var(--canvas-accent)]" /> 新建簇
             </button>
             <button
               type="button"
