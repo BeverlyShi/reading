@@ -664,6 +664,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           onConnectEnd={curateMode ? undefined : onConnectEnd}
           onSelectionChange={curateMode ? handleCurateSelectionChange : handleSelectionChange}
           onSelectionEnd={curateMode ? undefined : handleSelectionEnd}
+          // 【临时排查】白屏/镜头滚走：记录每一次镜头变化（含 NaN 非法值——JSON 里显示为 null）与触发事件类型
+          onMove={(e, vp) => { console.warn('[白屏排查] 镜头移动', JSON.stringify(vp), e?.type ?? 'programmatic'); }}
           fitView
           fitViewOptions={{ padding: 0.2 }}
           nodesConnectable={!curateMode}
