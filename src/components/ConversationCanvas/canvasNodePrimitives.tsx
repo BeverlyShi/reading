@@ -7,8 +7,37 @@
  */
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Handle, Position, type Node } from '@xyflow/react';
+import { BookOpen, CornerDownRight, Trash2 } from 'lucide-react';
 import type { NodeDetail } from '@/services/canvasService';
 import type { MergeMember, FusedSection } from './canvasMergeView';
+
+// hover 工具条：看原文 + 深入追问 + 删除（浮于节点上方）。CanvasNode（成员行/卡头）与
+// ConclusionCardNode（子簇胶囊）共用——两处按钮集合与语义必须一致，故从 CanvasNode.tsx 搬来共享文件。
+// 依赖外层容器带 `group relative`：group-hover 显形、absolute bottom-full 定位。
+export function NodeTools({ id, onReadOrigin, onAsk, onDelete }: { id: string; onReadOrigin?: (id: string) => void; onAsk?: (id: string) => void; onDelete?: (id: string) => void }) {
+  if (!onReadOrigin && !onAsk && !onDelete) return null;
+  return (
+    <div className="nodrag absolute bottom-full right-0 z-10 pb-1.5 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto">
+      <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-md">
+        {onReadOrigin && (
+          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onReadOrigin(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--canvas-accent-title)] hover:bg-[var(--canvas-accent-tint)]">
+            <BookOpen className="h-3 w-3" /> 看原文
+          </button>
+        )}
+        {onAsk && (
+          <button type="button" onClick={e => { e.stopPropagation(); onAsk(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-anchor hover:bg-anchor/10">
+            <CornerDownRight className="h-3 w-3" /> 深入追问
+          </button>
+        )}
+        {onDelete && (
+          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onDelete(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10">
+            <Trash2 className="h-3 w-3" /> 删除
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export interface CanvasNodeData {
   label: string;

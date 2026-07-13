@@ -17,6 +17,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } fr
 import { Handle, Position } from '@xyflow/react';
 import { ChevronDown, BookOpen, MessageCirclePlus, Pencil, Plus, X } from 'lucide-react';
 import type { CanvasArchetype, NodeOrigin, NodeSubCard, SubCardItem } from '@/services/canvasService';
+import { NodeTools } from './canvasNodePrimitives';
 
 // BEV-295：结论卡也承载「归属树枝」edge（子簇右挂连线），补四向隐形把手（与 HierarchyNodes 同契约）
 const HANDLE_CLS = '!w-1.5 !h-1.5 !min-w-0 !min-h-0 !border-0 !bg-transparent !opacity-0';
@@ -944,44 +945,42 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
   // 点击=打开详情页：onToggleExpand 在 useCanvasNodes 已接 handleOpenDetail（prop 名沿用旧名，行为已核实）
   if (data.capsule) {
     return (
-      <div
-        className={
-          // pill 样式：白底、淡边、圆角、单行 flex items-center、定高 40px
-          'group flex items-center gap-2 h-10 w-full overflow-hidden cursor-pointer rounded-xl border bg-[var(--canvas-node)] px-3 shadow-sm transition-shadow hover:shadow-md ' +
-          (data.isSelected || data.isLineage ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
-          (data.isPlacing ? ' opacity-60' : '')
-        }
-        role="button"
-        title={`展开/收起子话题「${data.title || '未命名'}」`}
-        onPointerDown={(e) => {
-          // BEV-333：胶囊拖动（跳过 .nodrag=删除按钮）
-          if ((e.target as HTMLElement).closest('.nodrag')) return;
-          data.onDragPointerDown?.(e);
-        }}
-        onClick={e => { e.stopPropagation(); data.onToggleExpand(data.clusterId); }}
-      >
-        <TreeHandles />
-        {/* 单行 pill：标题 + 「+N」徽章（margin-left auto 右对齐）。删掉归属行与右向箭头。 */}
-        <span className="flex-1 truncate text-xs font-medium text-[var(--canvas-body)]">{data.title || '未命名'}</span>
-        {(data.hiddenDescendants ?? 0) > 0 && (
-          <span
-            className="ml-auto flex-none rounded-full px-2 py-0.5 text-[10px] font-semibold text-[var(--canvas-accent)]"
-            style={{ background: 'color-mix(in srgb, var(--canvas-accent) 12%, transparent)' }}
-          >+{data.hiddenDescendants}</span>
-        )}
-        {/* 删除按钮：hover 出现，nodrag nopan 禁止交互传递 */}
-        {data.onDeleteNodeRow && (
-          <button
-            type="button"
-            aria-label="删除节点"
-            title="删除这个节点"
-            className="nodrag nopan flex-none rounded-md p-0.5 text-[var(--canvas-sum)] opacity-0 transition-all group-hover:opacity-100 hover:bg-destructive/10 hover:text-destructive"
-            onPointerDown={e => e.stopPropagation()}
-            onClick={e => { e.stopPropagation(); data.onDeleteNodeRow!(data.clusterId); }}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        )}
+      // 外层 group relative：给 hover 工具条当锚点（pill 自身 overflow-hidden 会裁掉 bottom-full 浮层）
+      <div className="group relative h-10 w-full">
+        {/* hover 工具条（与成员行/卡头同款 NodeTools）：看原文=簇级出处、深入追问=锚到首个成员节点、
+            删除=onDeleteNodeRow（原 hover ✕ 收编至此，删除入口唯一化） */}
+        <NodeTools
+          id={data.clusterId}
+          onReadOrigin={data.onReadOrigin}
+          onAsk={data.onAskFollowup && data.items.length > 0 ? () => data.onAskFollowup!(data.items[0].id) : undefined}
+          onDelete={data.onDeleteNodeRow}
+        />
+        <div
+          className={
+            // pill 样式：白底、淡边、圆角、单行 flex items-center、定高 40px
+            'flex items-center gap-2 h-10 w-full overflow-hidden cursor-pointer rounded-xl border bg-[var(--canvas-node)] px-3 shadow-sm transition-shadow hover:shadow-md ' +
+            (data.isSelected || data.isLineage ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
+            (data.isPlacing ? ' opacity-60' : '')
+          }
+          role="button"
+          title={`展开/收起子话题「${data.title || '未命名'}」`}
+          onPointerDown={(e) => {
+            // BEV-333：胶囊拖动（跳过 .nodrag=工具条按钮）
+            if ((e.target as HTMLElement).closest('.nodrag')) return;
+            data.onDragPointerDown?.(e);
+          }}
+          onClick={e => { e.stopPropagation(); data.onToggleExpand(data.clusterId); }}
+        >
+          <TreeHandles />
+          {/* 单行 pill：标题 + 「+N」徽章（margin-left auto 右对齐）。删掉归属行与右向箭头。 */}
+          <span className="flex-1 truncate text-xs font-medium text-[var(--canvas-body)]">{data.title || '未命名'}</span>
+          {(data.hiddenDescendants ?? 0) > 0 && (
+            <span
+              className="ml-auto flex-none rounded-full px-2 py-0.5 text-[10px] font-semibold text-[var(--canvas-accent)]"
+              style={{ background: 'color-mix(in srgb, var(--canvas-accent) 12%, transparent)' }}
+            >+{data.hiddenDescendants}</span>
+          )}
+        </div>
       </div>
     );
   }

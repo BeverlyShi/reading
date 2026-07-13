@@ -21,46 +21,22 @@
 import { memo, Fragment, useRef, useEffect } from 'react';
 import { type NodeProps } from '@xyflow/react';
 import {
-  BookOpen, ChevronRight, CornerDownRight, Layers, MessageSquareText, Trash2,
+  ChevronRight, Layers, MessageSquareText,
 } from 'lucide-react';
 import type { NodeDetail, Section } from '@/services/canvasService';
 import type { MergeMember, FusedSection } from './canvasMergeView';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { EditableText, EdgeHandles, type CanvasRFNode } from './canvasNodePrimitives';
+import { EditableText, EdgeHandles, NodeTools, type CanvasRFNode } from './canvasNodePrimitives';
 import { AddSection, SectionBlock, SectionEditor, defaultSection } from './canvasNodeSections';
 
 // 对外接口保持不变：把拆到子文件的公共符号在本模块原样再导出（import 站点零改动）。
-export { EditableText, EdgeHandles, EDGE_HANDLE_SIDES } from './canvasNodePrimitives';
+export { EditableText, EdgeHandles, EDGE_HANDLE_SIDES, NodeTools } from './canvasNodePrimitives';
 export type { CanvasNodeData, CanvasRFNode, EdgeHandleSide } from './canvasNodePrimitives';
 export { CanvasNodeReadContent } from './canvasNodeSections';
 
 // 卡内「＋ 添加内容」（AddSection）已搬入 canvasNodeSections（画布卡与详情页共用），此处仅导入。
 
-// hover 工具条：看原文 + 深入追问 + 删除（浮于节点上方）
-function NodeTools({ id, onReadOrigin, onAsk, onDelete }: { id: string; onReadOrigin?: (id: string) => void; onAsk?: (id: string) => void; onDelete?: (id: string) => void }) {
-  if (!onReadOrigin && !onAsk && !onDelete) return null;
-  return (
-    <div className="nodrag absolute bottom-full right-0 z-10 pb-1.5 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto">
-      <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-md">
-        {onReadOrigin && (
-          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onReadOrigin(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--canvas-accent-title)] hover:bg-[var(--canvas-accent-tint)]">
-            <BookOpen className="h-3 w-3" /> 看原文
-          </button>
-        )}
-        {onAsk && (
-          <button type="button" onClick={e => { e.stopPropagation(); onAsk(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-anchor hover:bg-anchor/10">
-            <CornerDownRight className="h-3 w-3" /> 深入追问
-          </button>
-        )}
-        {onDelete && (
-          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onDelete(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10">
-            <Trash2 className="h-3 w-3" /> 删除
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
+// hover 工具条 NodeTools 已下沉 canvasNodePrimitives（BEV-333：子簇胶囊复用），本文件顶部原样再导出。
 
 // ×N 角标 + 来源列表浮层（BEV-204）：点角标展开成员（主标记 / 来自第几次 / 设为主 / 拆出）
 // 浮层走 Base UI Popover（Portal 渲染），避免被卡片内层 overflow-hidden 容器裁切（BEV-207）。
