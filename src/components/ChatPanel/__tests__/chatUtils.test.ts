@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { injectCitationMarkers } from '../chatUtils';
+import { injectCitationMarkers, safeHostname, isOpenableUrl } from '../chatUtils';
 import type { Citation } from '@/services/aiChatService';
 import type { WebCitation } from '@/services/citationLocator';
 
@@ -81,5 +81,39 @@ describe('injectCitationMarkers (BEV-329 PR2)', () => {
     expect(result).toContain('1. ');
     expect(result).toContain('<sup data-cite-w="1">W1</sup>');
     expect(result).toContain('3. ');
+  });
+});
+
+describe('URL 安全工具 (BEV-329 PR2)', () => {
+  describe('safeHostname', () => {
+    it('正常 URL 应返回域名', () => {
+      expect(safeHostname('https://example.com/path?q=1')).toBe('example.com');
+    });
+
+    it('畸形 URL 不应抛异常，返回原串截断', () => {
+      expect(safeHostname('不是url')).toBe('不是url');
+      expect(safeHostname('')).toBe('');
+      const long = 'x'.repeat(100);
+      expect(safeHostname(long)).toBe('x'.repeat(50));
+    });
+  });
+
+  describe('isOpenableUrl', () => {
+    it('http/https 应放行', () => {
+      expect(isOpenableUrl('https://example.com')).toBe(true);
+      expect(isOpenableUrl('http://example.com/a')).toBe(true);
+    });
+
+    it('危险协议应拒绝', () => {
+      expect(isOpenableUrl('javascript:alert(1)')).toBe(false);
+      // eslint-disable-next-line no-script-url
+      expect(isOpenableUrl('data:text/html,<script>alert(1)</script>')).toBe(false);
+      expect(isOpenableUrl('file:///etc/passwd')).toBe(false);
+    });
+
+    it('畸形 URL 应拒绝且不抛异常', () => {
+      expect(isOpenableUrl('不是url')).toBe(false);
+      expect(isOpenableUrl('')).toBe(false);
+    });
   });
 });
