@@ -59,8 +59,8 @@ describe('buildDropPlan', () => {
         expect(plan.sortKeys).toContainEqual(expect.objectContaining({ clusterId: 'src-1', sortKey: 101 }));
         // 目标未折叠 → 不带展开指令
         expect(plan.expandClusterId).toBeUndefined();
-        // 同岛不重新指定
-        expect(plan.reassignIsland).toHaveLength(0);
+        // 岛归属铁律：成为子级后 island_id 一律清空（同岛也不例外——否则留下「既是子簇又是顶层」的双重身份）
+        expect(plan.reassignIsland).toEqual([{ clusterId: 'src-1', islandId: null }]);
       }
     });
 
@@ -94,8 +94,8 @@ describe('buildDropPlan', () => {
 
       expect(plan).not.toBeNull();
       if (plan) {
-        // 源子树重新指定岛
-        expect(plan.reassignIsland).toContainEqual({ clusterId: 'src-1', islandId: 'island-target' });
+        // 岛归属铁律：子簇不持岛——落为子级即清空（不再盖目标岛）
+        expect(plan.reassignIsland).toContainEqual({ clusterId: 'src-1', islandId: null });
         // 删源岛
         expect(plan.deleteSourceIslandId).toBe('island-src');
       }
@@ -123,9 +123,10 @@ describe('buildDropPlan', () => {
         expect(reparentIds).toContain('src-1');
         expect(reparentIds).not.toContain('src-child-1');
         expect(reparentIds).not.toContain('src-grandchild-1');
-        // 但 reassignIsland 要全覆盖
-        const reassignIds = plan.reassignIsland.map(r => r.clusterId);
-        expect(reassignIds).toHaveLength(0); // 同岛
+        // 岛归属铁律：源清空 + 后代残留 island_id（本 fixture 的双重身份态）一并治愈为 null
+        expect(plan.reassignIsland).toContainEqual({ clusterId: 'src-1', islandId: null });
+        expect(plan.reassignIsland).toContainEqual({ clusterId: 'src-child-1', islandId: null });
+        expect(plan.reassignIsland).toContainEqual({ clusterId: 'src-grandchild-1', islandId: null });
       }
     });
   });

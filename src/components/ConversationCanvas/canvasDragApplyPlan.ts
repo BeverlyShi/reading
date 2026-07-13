@@ -124,15 +124,20 @@ export function buildDropPlan(
         plan.expandClusterId = target.targetClusterId;
       }
 
-      // 跨岛：源子树全部重新指定岛
-      if (srcCluster.islandId !== targetCluster.islandId) {
-        for (const id of subtreeIds) {
-          plan.reassignIsland.push({ clusterId: id, islandId: targetCluster.islandId });
-        }
-        // 源是单簇岛且落进别的簇 → 删源岛
-        if (srcIsSoloIsland && srcIslandId) {
-          plan.deleteSourceIslandId = srcIslandId;
-        }
+      // 岛归属铁律：island_id 只有顶层簇持有——成为子级后源簇 island_id 一律清空（同岛/跨岛皆然），
+      // 后代残留 island_id（历史双重身份）顺手治愈。原实现同岛跳过+跨岛盖目标岛，两条路都会制造
+      // 「既是子簇又是某岛顶层」的双重身份 → 幽灵跨岛树枝边（存量由 v49 迁移洗净）。
+      if (srcCluster.islandId != null) {
+        plan.reassignIsland.push({ clusterId: srcClusterId, islandId: null });
+      }
+      for (const id of subtreeIds) {
+        if (id === srcClusterId) continue;
+        const desc = clusters.find(c => c.id === id);
+        if (desc?.islandId != null) plan.reassignIsland.push({ clusterId: id, islandId: null });
+      }
+      // 源是单簇岛且落进别的簇 → 删源岛
+      if (srcIsSoloIsland && srcIslandId) {
+        plan.deleteSourceIslandId = srcIslandId;
       }
 
       // 新 sortKey：目标现有子级最大 orderKey + 1（排除源簇自己）
@@ -157,14 +162,18 @@ export function buildDropPlan(
       // 仅源簇重设父簇为目标的父簇（与目标兄弟）
       plan.reparent.push({ clusterId: srcClusterId, parentClusterId: targetCluster.parentClusterId });
 
-      // 跨岛：源子树全部重新指定岛（与目标同岛）
-      if (srcCluster.islandId !== targetCluster.islandId) {
-        for (const id of subtreeIds) {
-          plan.reassignIsland.push({ clusterId: id, islandId: targetCluster.islandId });
-        }
-        if (srcIsSoloIsland && srcIslandId) {
-          plan.deleteSourceIslandId = srcIslandId;
-        }
+      // 岛归属铁律（同 child 分支注释）：与目标同父——父为 null（顶层兄弟）时才随目标岛，否则清空
+      const newIslandId = targetCluster.parentClusterId == null ? (targetCluster.islandId ?? null) : null;
+      if ((srcCluster.islandId ?? null) !== newIslandId) {
+        plan.reassignIsland.push({ clusterId: srcClusterId, islandId: newIslandId });
+      }
+      for (const id of subtreeIds) {
+        if (id === srcClusterId) continue;
+        const desc = clusters.find(c => c.id === id);
+        if (desc?.islandId != null) plan.reassignIsland.push({ clusterId: id, islandId: null });
+      }
+      if (srcIsSoloIsland && srcIslandId && srcIslandId !== newIslandId) {
+        plan.deleteSourceIslandId = srcIslandId;
       }
 
       // 计算新 sortKey（中值法）
@@ -212,14 +221,17 @@ export function buildDropPlan(
       // 仅源簇重设父簇为 null（顶层）
       plan.reparent.push({ clusterId: srcClusterId, parentClusterId: null });
 
-      // 跨岛：源子树全部重新指定岛
-      if (srcCluster.islandId !== targetIsland) {
-        for (const id of subtreeIds) {
-          plan.reassignIsland.push({ clusterId: id, islandId: targetIsland });
-        }
-        if (srcIsSoloIsland && srcIslandId) {
-          plan.deleteSourceIslandId = srcIslandId;
-        }
+      // 岛归属铁律（同 child 分支注释）：提为顶层——源簇挂目标岛，后代恒不持岛（残留顺手治愈）
+      if ((srcCluster.islandId ?? null) !== targetIsland) {
+        plan.reassignIsland.push({ clusterId: srcClusterId, islandId: targetIsland });
+      }
+      for (const id of subtreeIds) {
+        if (id === srcClusterId) continue;
+        const desc = clusters.find(c => c.id === id);
+        if (desc?.islandId != null) plan.reassignIsland.push({ clusterId: id, islandId: null });
+      }
+      if (srcIsSoloIsland && srcIslandId && srcIslandId !== targetIsland) {
+        plan.deleteSourceIslandId = srcIslandId;
       }
 
       // 新 sortKey：岛内顶层（parentClusterId=null）最大 orderKey + 1（排除源簇自己）

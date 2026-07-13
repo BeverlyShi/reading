@@ -1307,6 +1307,18 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       DROP TABLE _free_wrap;
     `,
   },
+  {
+    // v49: 岛归属铁律治愈（BEV-333）：island_id 只有顶层簇（parent_cluster_id IS NULL）持有。
+    //  拖拽落子旧实现在「成为子级/同岛插入」时不清 island_id，造成「既是子簇又是某岛顶层」的
+    //  双重身份行 → 渲染层画出幽灵跨岛树枝边。计划生成已修（canvasDragApplyPlan 三分支），
+    //  本迁移一次性洗净存量；随之出现的 0 簇空壳岛由 loadScope 的 deleteEmptyIslands 自愈。
+    version: 49,
+    sql: `
+      UPDATE canvas_clusters
+         SET island_id = NULL
+       WHERE parent_cluster_id IS NOT NULL AND island_id IS NOT NULL;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
