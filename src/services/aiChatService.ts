@@ -10,7 +10,8 @@
  *      流式输出最终回答。
  */
 
-import { citationMarkerRegExp, evidenceMarkerRegExp } from './aiChatHistory';
+import { citationMarkerRegExp, evidenceMarkerRegExp, webEvidenceMarkerRegExp } from './aiChatHistory';
+import type { WebCitation } from './citationLocator';
 import * as trace from './aiChatTrace';
 // BEV-320：相位模块
 import { buildTurnContext } from './aiChatPhases/turnContext';
@@ -97,6 +98,8 @@ export interface AIChatMessage {
   createdAt: number;
   /** BEV-155：仅 assistant 消息可能有；基于原文的回答携带引用来源 */
   citations?: Citation[];
+  /** BEV-329 PR2：网页引用（不持久化，当轮有效） */
+  webCitations?: WebCitation[];
 }
 
 /**
@@ -199,6 +202,22 @@ export function parseEvidenceMarkers(content: string): number[] {
     if (seen.has(eId)) continue;
     seen.add(eId);
     result.push(eId);
+  }
+  return result;
+}
+
+/** BEV-329 PR2：从回答正文提取 [W n] 标记（网页证据编号），去重按出现顺序。 */
+export function parseWebMarkers(content: string): number[] {
+  if (!content) return [];
+  const seen = new Set<number>();
+  const result: number[] = [];
+  const re = webEvidenceMarkerRegExp();
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    const wId = parseInt(m[1], 10);
+    if (seen.has(wId)) continue;
+    seen.add(wId);
+    result.push(wId);
   }
   return result;
 }

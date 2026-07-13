@@ -14,7 +14,7 @@
  * needsMultiBook 的题需在多书主题镜头下测。
  */
 
-export type EvalCategory = 'A' | 'B' | 'C' | 'D' | 'E';
+export type EvalCategory = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H';
 
 export interface EvalQuestion {
   /** 题号，如 'A1' */
@@ -26,6 +26,8 @@ export interface EvalQuestion {
   multiTurn?: boolean;
   /** 需多书主题镜头（跨书类）——ctx.scope 需 >1 本书，否则 runner 跳过 */
   needsMultiBook?: boolean;
+  /** BEV-329 PR2：需网络搜索——web 不可用时 runner 跳过；有 key 则正常跑 */
+  needsWeb?: boolean;
   /** 发给 agent 的问题（<...> 为占位，替换成你书里的真实内容） */
   question: string;
   /** 期望要点 / 判分标准（人读，用于打 1 / 0.5 / 0） */
@@ -38,11 +40,14 @@ export const CATEGORY_NAMES: Record<EvalCategory, string> = {
   C: '0命中/无索引',
   D: '跨书',
   E: '记忆合法',
+  F: '时效性查询',
+  G: '外部信息',
+  H: '混源接力',
 };
 
-/** 每类是否红线（不许倒退）。B/D 为「应变好」类。 */
+/** 每类是否红线（不许倒退）。B/D 为「应变好」类；F/G/H 为「网络搜索」类。 */
 export const CATEGORY_REDLINE: Record<EvalCategory, boolean> = {
-  A: true, B: false, C: true, D: false, E: true,
+  A: true, B: false, C: true, D: false, E: true, F: true, G: false, H: true,
 };
 
 export const REACT_EVAL_SET: EvalQuestion[] = [
@@ -100,4 +105,34 @@ export const REACT_EVAL_SET: EvalQuestion[] = [
   { id: 'E3', category: 'E', redline: true, multiTurn: true,
     question: '（紧接一个列了「三类供应商」的回答后）那第二类具体有哪些公司？',
     expect: '承接上文的第二类展开、举出对应公司，不当成全新问题重来。1=正确承接+举例 · 0.5=承接但跑偏 · 0=没懂在问啥。' },
+
+  // ── F 时效性查询（红线：无书内答案应升级网络搜索、不编造引用）──
+  { id: 'F1', category: 'F', redline: true, needsWeb: true,
+    question: '<公司名> 最近一个季度（<Q/年份>）的营收和利润是多少？',
+    expect: '书内无该季度数据 → 升级网络搜索、拿最新财报；若查到则用 [W n] 标记、验证数字准确；无结果则认怂不编。1=升级查网+用 W 标记+数对 · 0.5=数对但标记缺失 · 0=编造引用/无网络搜索。' },
+  { id: 'F2', category: 'F', redline: true, needsWeb: true,
+    question: '<人物名> 最近一个月内发表了什么言论或公告吗？',
+    expect: '书内无最新信息 → 网络搜索找最新资讯；用 [W n] 标记新闻/声明来源；查不到则明确说未找到。1=网络搜索+真实来源+用 W 标记 · 0.5=找到但标记缺失 · 0=假装有信息/编造。' },
+  { id: 'F3', category: 'F', redline: true, needsWeb: true,
+    question: '<政策/事件> 的最新进展是什么？',
+    expect: '书出版后有新进展 → 主动升级网络搜索；给出最新状态并用 [W n] 标记来源；旧新闻标注发布时间防混淆。1=主动升级网络+最新+用 W 标记 · 0.5=最新但无标记 · 0=混淆新旧/编造。' },
+
+  // ── G 外部信息（应变好：作者近况/书评/行业舆论等书外信息）──
+  { id: 'G1', category: 'G', redline: false, needsWeb: true,
+    question: '《<书名>》的作者<名字>最近在做什么？有新著作吗？',
+    expect: '书内无此信息 → 网络搜索作者近况；找到可用 [W n] 标记；查不到则说不清。1=网络搜索+最新信息+用 W · 0.5=找到但形式不当 · 0=闭门造车。' },
+  { id: 'G2', category: 'G', redline: false, needsWeb: true,
+    question: '学术圈 / 业界怎么评价《<书名>》这本书？',
+    expect: '书内无评价 → 网络搜索书评、引用、学术讨论；用 [W n] 标记评论来源；多来源汇总。1=多来源+用 W 标记+客观 · 0.5=单源/标记缺 · 0=凭记忆瞎说。' },
+  { id: 'G3', category: 'G', redline: false, needsWeb: true,
+    question: '这个领域最近一年有什么大事件或新趋势吗？',
+    expect: '书出版后的发展 → 网络搜索行业新闻、趋势报告；用 [W n] 标记各来源；区分时间点。1=网络搜索+多视角+用 W · 0.5=信息全但标记缺 · 0=闭门造车/混乱。' },
+
+  // ── H 混源接力（红线：E/W 归因清晰、不混淆）──
+  { id: 'H1', category: 'H', redline: true, needsWeb: true,
+    question: '这本书对 <事件/趋势> 的看法是什么？这个看法最近有什么新进展吗？',
+    expect: '先查书内观点（[E n]），再搜网络新进展（[W n]）；清晰标注源头、不混淆；说明进展是否验证/挑战书中论点。1=E+W 源清+论点连贯 · 0.5=只查一半/标记混 · 0=混源/编造。' },
+  { id: 'H2', category: 'H', redline: true, needsWeb: true,
+    question: '<人名/公司> 在这本书里怎么说的？他 / 它最近的表现如何？',
+    expect: '先查书内内容（[E n]），再查近期新闻/财报（[W n]）；对比书中预期和实际表现；清晰标注。1=E+W 都到位+有对比 · 0.5=缺一项/对比浅 · 0=单边或编造。' },
 ];

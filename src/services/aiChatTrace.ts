@@ -334,22 +334,26 @@ export function traceAction(tool: string, round: number, argsSummary: string, re
 /** BEV-329：联网搜索 trace */
 export function traceWebSearch(opts: {
   query: string;
-  provider: 'tavily' | 'bocha';
+  provider: 'tavily' | 'bocha' | 'unavailable';
   fallbackTriggered: boolean;
   preRerankCount: number;
   afterRerankCount: number;
   filteredCount: number;
   isWeakHit: boolean;
   unavailable?: boolean;
+  freshness?: string;
+  retriedWithoutFreshness?: boolean;
   round?: number;
 }): void {
   if (!enabled()) return;
   const fallbackLabel = opts.fallbackTriggered ? '(含fallback)' : '';
   const weakLabel = opts.isWeakHit ? '⚠弱命中' : '';
   const filterStr = opts.filteredCount > 0 ? ` · 低分过滤${opts.filteredCount}条` : '';
+  const freshLabel = opts.freshness ? ` · freshness=${opts.freshness}${opts.retriedWithoutFreshness ? '(已降级重试)' : ''}` : '';
+  const unavailLabel = opts.unavailable ? ' · ❌不可用(两家均空)' : '';
   console.log(
     `[联网第${opts.round ?? '?'}] ${opts.provider}${fallbackLabel} · query「${preview(opts.query, 80)}」` +
-    ` · 命中${opts.afterRerankCount}条${filterStr} ${weakLabel}`,
+    ` · 命中${opts.afterRerankCount}条${filterStr}${freshLabel}${unavailLabel} ${weakLabel}`,
   );
   // 落盘到 sink
   void sinkWebSearch(opts.query, opts.provider, opts.afterRerankCount, opts.isWeakHit, opts.round);

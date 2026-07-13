@@ -25,6 +25,8 @@ export interface WebSearchTraceMeta {
   filteredCount: number;
   isWeakHit: boolean;
   unavailable: boolean;
+  freshness?: string;
+  retriedWithoutFreshness?: boolean;
 }
 
 /** URL 标准化：去 fragment、去常见 tracking 参数 */
@@ -91,9 +93,8 @@ async function searchTavily(query: string, freshness?: string): Promise<WebSearc
 
     const url = 'https://api.tavily.com/search';
     const body: any = { query, max_results: 8 };
-    if (freshness) {
-      body.time_range = freshness === 'day' ? '1d' : freshness === 'week' ? '1w' : freshness === 'month' ? '1m' : '1y';
-    }
+    // Tavily time_range 合法值就是 day/week/month/year，直接透传（'1d' 等写法会被 400 拒绝）
+    if (freshness) body.time_range = freshness;
 
     const res = await appFetch(url, {
       method: 'POST',
@@ -128,7 +129,11 @@ async function searchBocha(query: string, freshness?: string): Promise<WebSearch
 
     const url = 'https://api.bochaai.com/v1/web-search';
     const body: any = { query, count: 8 };
-    if (freshness) body.freshness = freshness;
+    // 博查 freshness 合法值为 oneDay/oneWeek/oneMonth/oneYear/noLimit，需从工具枚举映射（裸传 'week' 会被拒）
+    if (freshness) {
+      const bochaFreshness: Record<string, string> = { day: 'oneDay', week: 'oneWeek', month: 'oneMonth', year: 'oneYear' };
+      body.freshness = bochaFreshness[freshness] ?? 'noLimit';
+    }
 
     const res = await appFetch(url, {
       method: 'POST',
@@ -222,44 +227,37 @@ export async function webSearch(
   if (!query.trim()) return { results: [], isWeakHit: true, unavailable: false };
 
   const lang = detectQueryLang(query);
-  let results: WebSearchResult[] = [];
-  let fallbackTriggered = false;
+  // 语言路由：中文→博查主 + Tavily fallback；英文/其他→Tavily 主 + 博查 fallback
+  const runChain = async (freshness?: string): Promise<{ results: WebSearchResult[]; fallbackTriggered: boolean }> => {
+    const primary = lang === 'zh' ? searchBocha : searchTavily;
+    const secondary = lang === 'zh' ? searchTavily : searchBocha;
+    let chainResults = await primary(query, freshness);
+    let fb = false;
+    if (chainResults.length === 0) {
+      fb = true;
+      chainResults = await secondary(query, freshness);
+    } else if (chainResults.length < 3) {
+      fb = true;
+      chainResults = chainResults.concat(await secondary(query, freshness));
+    }
+    return { results: chainResults, fallbackTriggered: fb };
+  };
+
+  let { results, fallbackTriggered } = await runChain(opts?.freshness);
+
+  // 带 freshness 全空 → 去掉 freshness 重试一次：时效过滤可能过窄或参数被供应商拒绝，
+  // 宁可给出不带时效约束的结果，也不把整条联网链路判死
+  let retriedWithoutFreshness = false;
+  if (results.length === 0 && opts?.freshness) {
+    retriedWithoutFreshness = true;
+    ({ results, fallbackTriggered } = await runChain(undefined));
+  }
+
   let unavailable = false;
   let primaryProvider: 'tavily' | 'bocha' | 'unavailable' = lang === 'zh' ? 'bocha' : 'tavily';
-
-  if (lang === 'zh') {
-    // 中文：博查主 + Tavily fallback
-    results = await searchBocha(query, opts?.freshness);
-    if (results.length === 0) {
-      // 博查返回空，尝试 fallback
-      fallbackTriggered = true;
-      const tavilyResults = await searchTavily(query, opts?.freshness);
-      results = tavilyResults;
-      if (results.length === 0) {
-        unavailable = true;
-        primaryProvider = 'unavailable';
-      }
-    } else if (results.length < 3) {
-      fallbackTriggered = true;
-      const tavilyResults = await searchTavily(query, opts?.freshness);
-      results = results.concat(tavilyResults);
-    }
-  } else {
-    // 英文/其他：Tavily 主 + 博查 fallback
-    results = await searchTavily(query, opts?.freshness);
-    if (results.length === 0) {
-      fallbackTriggered = true;
-      const bochaResults = await searchBocha(query, opts?.freshness);
-      results = bochaResults;
-      if (results.length === 0) {
-        unavailable = true;
-        primaryProvider = 'unavailable';
-      }
-    } else if (results.length < 3) {
-      fallbackTriggered = true;
-      const bochaResults = await searchBocha(query, opts?.freshness);
-      results = results.concat(bochaResults);
-    }
+  if (results.length === 0) {
+    unavailable = true;
+    primaryProvider = 'unavailable';
   }
 
   // 去重
@@ -277,6 +275,8 @@ export async function webSearch(
     filteredCount,
     isWeakHit,
     unavailable,
+    freshness: opts?.freshness,
+    retriedWithoutFreshness: retriedWithoutFreshness || undefined,
   };
 
   return { results: ranked, isWeakHit, unavailable, traceMeta };
