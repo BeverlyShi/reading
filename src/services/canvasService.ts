@@ -1181,17 +1181,24 @@ export async function assignClusterToIsland(clusterId: string, islandId: string 
  * 锚点取**镜头**（与 regroupIslands 同口径）——簇恒锚来源书（BEV-229），项目镜头下若按簇锚会建出
  * 书锚的岛、被 loadIslands(project) 漏掉而掉「未分组」。簇与岛靠 island_id 关联，锚点可不同。
  * 顺序写入（建岛 → 挂簇），同 deleteIsland 风格、非单事务。返回新岛。
+ *
+ * @param opts 可选参数：x/y（坐标），positionLocked（是否锁定）。若坐标无效(NaN/Infinity) 回退为 0
  */
-export async function createIslandForCluster(scope: CanvasScope, clusterId: string, name: string): Promise<CanvasIsland> {
+export async function createIslandForCluster(scope: CanvasScope, clusterId: string, name: string, opts?: { x?: number; y?: number; positionLocked?: boolean }): Promise<CanvasIsland> {
+  const x = opts?.x ?? 0;
+  const y = opts?.y ?? 0;
+  const validX = Number.isFinite(x) ? x : 0;
+  const validY = Number.isFinite(y) ? y : 0;
+
   const island: CanvasIsland = {
     id: crypto.randomUUID(),
     bookId: scope.kind === 'book' ? scope.id : null,
     projectId: scope.kind === 'project' ? scope.id : null,
     title: name.trim(),
     titleLocked: false,
-    positionX: 0,
-    positionY: 0,
-    positionLocked: false,
+    positionX: validX,
+    positionY: validY,
+    positionLocked: opts?.positionLocked ?? false,
     createdAt: Date.now(),
   };
   await insertIsland(island);

@@ -41,3 +41,27 @@
 .detail-panel-scroll::-webkit-scrollbar-thumb:hover {
   background-color: var(--canvas-sum);
 }
+
+/* BEV-333 解散脉冲：1.4s 单次 box-shadow 脉冲（accent 色） */
+@keyframes canvas-orphan-in {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--canvas-accent) 40%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--canvas-accent) 0%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--canvas-accent) 0%, transparent);
+  }
+}
+
+.canvas-orphan-flash {
+  animation: canvas-orphan-in 1.4s ease-out;
+  border-radius: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canvas-orphan-flash {
+    animation: none;
+  }
+}

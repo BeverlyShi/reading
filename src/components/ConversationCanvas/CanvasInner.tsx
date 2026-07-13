@@ -35,6 +35,7 @@ import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { Button } from '@/components/ui/button';
 import { Plus, Sparkles } from 'lucide-react';
+import { CanvasErrorBoundary } from './CanvasErrorBoundary';
 import { SubtopicDetailPanel, collapseAllExceptPath } from './SubtopicDetailPanel';
 import { buildClusterForest } from './canvasTree';
 import { collectLineage } from './canvasSpineAssembly';
@@ -390,7 +391,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // BEV-274 群岛模式布局（clustersByIsland/装箱/pin/落位/整理）见 useIslandLayout
   const {
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
-    handleSaveIslandTitle, handleTogglePin, handleRegroup, regrouping,
+    handleSaveIslandTitle, handleTogglePin, handleRegroup, handleDisband, regrouping,
   } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode });
 
   // ── 自动摆放：新簇（仍在原点且未锁定）竖向堆叠到空位并落库 ──────────────
@@ -423,7 +424,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
     sourceColor, dimOpacity,
-    handleSaveIslandTitle, handleTogglePin, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
+    handleSaveIslandTitle, handleTogglePin, handleDisband, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
@@ -524,46 +525,48 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           })()}
         </div>
       )}
-      <ReactFlow
-        nodes={rfNodes}
-        edges={rfEdges}
-        nodeTypes={NODE_TYPES}
-        onNodeDragStop={curateMode ? undefined : onNodeDragStop}
-        onNodeClick={curateMode ? undefined : handleNodeClick}
-        onNodeMouseEnter={curateMode ? undefined : handleNodeMouseEnter}
-        onNodeMouseLeave={curateMode ? undefined : handleNodeMouseLeave}
-        onEdgeClick={curateMode ? undefined : handleEdgeClick}
-        onPaneClick={curateMode ? undefined : handlePaneClick}
-        onPaneContextMenu={curateMode ? undefined : handlePaneContextMenu}
-        onConnect={curateMode ? undefined : onConnect}
-        onConnectEnd={curateMode ? undefined : onConnectEnd}
-        onSelectionChange={curateMode ? handleCurateSelectionChange : handleSelectionChange}
-        onSelectionEnd={curateMode ? undefined : handleSelectionEnd}
-        fitView
-        fitViewOptions={{ padding: 0.2 }}
-        nodesConnectable={!curateMode}
-        nodesDraggable={!curateMode}
-        // BEV-213：四边任意方向连线——单把手即可收发，任一边连任一边（不强制 source→target）
-        connectionMode={ConnectionMode.Loose}
-        // 选中显示走自管 data.selected；开启 RF 选择仅为「框选成簇」读取（只有游离节点 selectable=true）
-        elementsSelectable
-        selectionMode={SelectionMode.Partial}
-        // 框选：Shift+拖拽（RF 默认 selectionKeyCode），平拖平移；「框选模式」按钮已退场。
-        // 框选加入态恒为框选优先：左键拖选、中/右键平移。
-        selectionOnDrag={curateMode}
-        panOnDrag={curateMode ? [1, 2] : true}
-        // 删除走自定义二次确认弹窗，禁用 React Flow 自带删除键（避免删了画布却没删库）
-        deleteKeyCode={null}
-        minZoom={0.2}
-        maxZoom={2}
-        // 关掉「双击缩放」：画布双击手势全部让位给节点/卡片的「双击进编辑」（EditableText）——
-        // 否则双击卡片标题会被 React Flow 的 zoomOnDoubleClick 抢去放大，编辑触发不了。缩放仍可用滚轮/按钮。
-        zoomOnDoubleClick={false}
-        proOptions={proOptions}
-        // 手动分层：簇底(0) < 连线(1) < 节点卡(2) < 展开卡(1000)，连线永不被抬到节点之上
-        zIndexMode="manual"
-      >
-      </ReactFlow>
+      <CanvasErrorBoundary label="inner">
+        <ReactFlow
+          nodes={rfNodes}
+          edges={rfEdges}
+          nodeTypes={NODE_TYPES}
+          onNodeDragStop={curateMode ? undefined : onNodeDragStop}
+          onNodeClick={curateMode ? undefined : handleNodeClick}
+          onNodeMouseEnter={curateMode ? undefined : handleNodeMouseEnter}
+          onNodeMouseLeave={curateMode ? undefined : handleNodeMouseLeave}
+          onEdgeClick={curateMode ? undefined : handleEdgeClick}
+          onPaneClick={curateMode ? undefined : handlePaneClick}
+          onPaneContextMenu={curateMode ? undefined : handlePaneContextMenu}
+          onConnect={curateMode ? undefined : onConnect}
+          onConnectEnd={curateMode ? undefined : onConnectEnd}
+          onSelectionChange={curateMode ? handleCurateSelectionChange : handleSelectionChange}
+          onSelectionEnd={curateMode ? undefined : handleSelectionEnd}
+          fitView
+          fitViewOptions={{ padding: 0.2 }}
+          nodesConnectable={!curateMode}
+          nodesDraggable={!curateMode}
+          // BEV-213：四边任意方向连线——单把手即可收发，任一边连任一边（不强制 source→target）
+          connectionMode={ConnectionMode.Loose}
+          // 选中显示走自管 data.selected；开启 RF 选择仅为「框选成簇」读取（只有游离节点 selectable=true）
+          elementsSelectable
+          selectionMode={SelectionMode.Partial}
+          // 框选：Shift+拖拽（RF 默认 selectionKeyCode），平拖平移；「框选模式」按钮已退场。
+          // 框选加入态恒为框选优先：左键拖选、中/右键平移。
+          selectionOnDrag={curateMode}
+          panOnDrag={curateMode ? [1, 2] : true}
+          // 删除走自定义二次确认弹窗，禁用 React Flow 自带删除键（避免删了画布却没删库）
+          deleteKeyCode={null}
+          minZoom={0.2}
+          maxZoom={2}
+          // 关掉「双击缩放」：画布双击手势全部让位给节点/卡片的「双击进编辑」（EditableText）——
+          // 否则双击卡片标题会被 React Flow 的 zoomOnDoubleClick 抢去放大，编辑触发不了。缩放仍可用滚轮/按钮。
+          zoomOnDoubleClick={false}
+          proOptions={proOptions}
+          // 手动分层：簇底(0) < 连线(1) < 节点卡(2) < 展开卡(1000)，连线永不被抬到节点之上
+          zIndexMode="manual"
+        >
+        </ReactFlow>
+      </CanvasErrorBoundary>
 
       <CanvasOverlays
         zoomIn={zoomIn} zoomOut={zoomOut} fitView={fitView}

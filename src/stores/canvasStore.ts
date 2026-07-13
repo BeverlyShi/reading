@@ -10,6 +10,7 @@ import * as svc from '@/services/canvasService';
 import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, MergeSuggestion } from '@/services/canvasService';
 import { regroupIslands as svcRegroupIslands } from '@/services/islandGroupingService';
 import type { Citation } from '@/services/aiChatService';
+import { orderIslandClusters, buildScatterPositions, buildDisbandSnapshot, planRestore } from './canvasDisband';
 
 interface CanvasStore {
   /** 当前画布范围（BEV-157 / A-3）：book 镜头=单书，project 镜头=项目全景。null=未载入 */
@@ -49,6 +50,8 @@ interface CanvasStore {
    *  由画布层用 effect 同步（detailClusterId ?? selectedClusterId）。 */
   activeClusterId: string | null;
   setActiveClusterId: (clusterId: string | null) => void;
+  /** BEV-333：解散后需要脉冲高亮的 cluster id 集合（1600ms 后自动清空）。useCanvasNodes 装配卡头时附加 flash class */
+  flashClusterIds: Set<string>;
 
   /** 载入某个范围（book|project）的画布数据 */
   loadScope: (scope: CanvasScope) => Promise<void>;
@@ -141,6 +144,11 @@ interface CanvasStore {
   markPlacing: (clusterId: string) => void;
   unmarkPlacing: (clusterId: string) => void;
 
+  /** 解散岛（BEV-333）：全层级拍平簇 → 散落为单簇岛。返回 { snapshot, movedCount, newIslandIds, error? } 供 toast/撤销 */
+  disbandIsland: (islandId: string) => Promise<{ snapshot?: any; movedCount?: number; newIslandIds?: string[]; error?: Error } | null>;
+  /** 撤销解散（BEV-333）：按快照恢复源岛及其簇层级关系。返回 { skippedCount } */
+  undoDisband: (snapshot: any, newIslandIds: string[]) => Promise<{ skippedCount: number }>;
+
   /** 清空内存（切书时用） */
   reset: () => void;
 }
@@ -165,6 +173,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   setDetailClusterId: (clusterId) => set({ detailClusterId: clusterId }),
   activeClusterId: null,
   setActiveClusterId: (clusterId) => set({ activeClusterId: clusterId }),
+  flashClusterIds: new Set(),
 
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
@@ -549,5 +558,133 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     return { pendingPlacementIds: next };
   }),
 
-  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null }),
+  disbandIsland: async (islandId) => {
+    const state = get();
+    const scope = state.scope;
+    if (!scope) return {};
+
+    const island = state.islands.find(i => i.id === islandId);
+    if (!island) return {}; // 岛不存在
+
+    const islandClusters = state.clusters.filter(c => c.islandId === islandId);
+    if (islandClusters.length < 2) return null; // 簇总数<2 不拆
+
+    // 声明在 try 外，以在 catch 中也能返回已建的新岛 id
+    const newIslandIds: string[] = [];
+    try {
+      // 快照源岛及其簇状态
+      const snapshot = buildDisbandSnapshot(island, state.clusters);
+
+      // 树序拍平
+      const ordered = orderIslandClusters(state.clusters, islandId);
+
+      // 生成散落坐标（基于源岛位置）
+      const positions = buildScatterPositions(island.positionX, island.positionY, ordered.length);
+
+      // 树序逐 cluster：建新岛 → 搬簇 → 拍平层级
+      for (let i = 0; i < ordered.length; i++) {
+        const cluster = ordered[i];
+        const pos = positions[i];
+
+        // 建新岛（散落坐标、positionLocked=false、title=cluster.title）
+        const newIsland = await svc.createIslandForCluster(scope, cluster.id, cluster.title || '未命名', {
+          x: pos.x,
+          y: pos.y,
+          positionLocked: false,
+        });
+        newIslandIds.push(newIsland.id);
+
+        // 清空 parent_cluster_id（拍平）
+        await svc.updateClusterParent(cluster.id, null);
+
+        // 设 sort_key=遍历序
+        await svc.updateClusterSortKey(cluster.id, i);
+      }
+
+      // 删源岛
+      await svc.deleteIsland(islandId);
+
+      // 重读对齐
+      await get().loadScope(scope);
+
+      // 置 flash 集合（1600ms 脉冲）
+      set(s => {
+        const next = new Set(s.flashClusterIds ?? new Set());
+        for (const cid of ordered.map(c => c.id)) next.add(cid);
+        return { flashClusterIds: next };
+      });
+      setTimeout(() => {
+        set(s => {
+          const next = new Set(s.flashClusterIds ?? new Set());
+          for (const cid of ordered.map(c => c.id)) next.delete(cid);
+          return { flashClusterIds: next };
+        });
+      }, 1600);
+
+      return { snapshot, movedCount: ordered.length, newIslandIds };
+    } catch (e) {
+      const error = e instanceof Error ? e : new Error(String(e));
+      console.error('[canvas] 解散岛失败:', error);
+      // Best-effort 重读对齐，避免 DB 已部分变更而内存镜像停留在旧状态
+      try {
+        if (scope) await get().loadScope(scope);
+      } catch (loadErr) {
+        console.warn('[canvas] 失败恢复时重读对齐失败:', loadErr);
+      }
+      // 失败也返回快照与新建岛 id，供撤销恢复
+      return { snapshot: buildDisbandSnapshot(island, state.clusters), newIslandIds, error };
+    }
+  },
+
+  undoDisband: async (snapshot, newIslandIds) => {
+    const state = get();
+    const scope = state.scope;
+    if (!scope) return { skippedCount: 0 };
+
+    try {
+      const plan = planRestore(snapshot, state.clusters);
+      const newIds = new Set(newIslandIds);
+
+      // 新建岛里若混进了快照外的 cluster，先置其 island_id=NULL
+      for (const cluster of state.clusters) {
+        if (newIds.has(cluster.islandId ?? '')) {
+          const isInSnapshot = plan.restorable.some(s => s.id === cluster.id);
+          if (!isInSnapshot) {
+            await svc.assignClusterToIsland(cluster.id, null);
+          }
+        }
+      }
+
+      // 删全部新建岛
+      for (const iid of newIslandIds) {
+        await svc.deleteIsland(iid);
+      }
+
+      // 重建源岛整行（id/坐标/锁/名原样）
+      await svc.insertIsland(snapshot.island);
+
+      // 逐 cluster 恢复 island_id / parent_cluster_id / sort_key / collapsed
+      for (const clusterState of plan.restorable) {
+        await svc.assignClusterToIsland(clusterState.id, clusterState.islandId);
+        await svc.updateClusterParent(clusterState.id, clusterState.parentClusterId);
+        if (clusterState.sortKey != null) {
+          await svc.updateClusterSortKey(clusterState.id, clusterState.sortKey);
+        }
+        // collapsed 在 setClusterCollapsed 里处理
+        if (clusterState.collapsed) {
+          await svc.updateClusterCollapsed(clusterState.id, true);
+        }
+      }
+
+      // 重读对齐
+      await get().loadScope(scope);
+
+      return { skippedCount: plan.skippedIds.size };
+    } catch (e) {
+      console.error('[canvas] 撤销解散失败:', e);
+      return { skippedCount: 0 };
+    }
+  },
+
+  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null, flashClusterIds: new Set() }),
 }));

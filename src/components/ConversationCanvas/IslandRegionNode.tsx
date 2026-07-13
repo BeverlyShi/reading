@@ -27,6 +27,8 @@ export interface IslandRegionData {
   pinned?: boolean;
   onSaveTitle?: (islandId: string, title: string) => void;
   onTogglePin?: (islandId: string) => void;
+  /** BEV-333：解散岛（全层级拍平） */
+  onDisband?: (islandId: string) => void;
   [key: string]: unknown;
 }
 export type IslandRegionRFNode = Node<IslandRegionData, 'islandRegion'>;
@@ -118,6 +120,20 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
             onClick={e => { e.stopPropagation(); data.onTogglePin?.(data.islandId); }}
           >
             <Pin className="h-3.5 w-3.5" strokeWidth={1.75} fill={data.pinned ? 'currentColor' : 'none'} />
+          </button>
+        )}
+        {/* BEV-333 解散按钮：全层级拍平，仅多簇岛显示 */}
+        {data.editable && hovered && (data.totalClusterCount ?? 0) >= 2 && (
+          <button
+            type="button"
+            className="nodrag nopan flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"
+            title="解散簇（节点保留）"
+            onClick={e => { e.stopPropagation(); data.onDisband?.(data.islandId); }}
+          >
+            {/* 虚线方框 SVG icon （12px viewBox） */}
+            <svg viewBox="0 0 12 12" className="h-3 w-3" strokeWidth={0.75} stroke="currentColor" fill="none">
+              <rect x="2" y="2" width="8" height="8" strokeDasharray="1.5" rx="0.5" />
+            </svg>
           </button>
         )}
       </div>

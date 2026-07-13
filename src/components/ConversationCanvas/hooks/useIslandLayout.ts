@@ -208,6 +208,44 @@ export function useIslandLayout(opts: {
     }
   }, [regrouping, regroupIslands, restoreIslandSnapshot]);
 
+  /** BEV-333：解散岛（全层级拍平） */
+  const handleDisband = useCallback(async (islandId: string) => {
+    const st = useCanvasStore.getState();
+    const island = st.islands.find(i => i.id === islandId);
+    if (!island) return;
+
+    const disbandResult = await st.disbandIsland(islandId);
+    if (!disbandResult || disbandResult.error) {
+      const message = disbandResult?.error?.message || '解散未完成，可尝试撤销恢复';
+      toast(message, {
+        duration: 8000,
+        action: (disbandResult?.snapshot && disbandResult?.newIslandIds) ? {
+          label: '撤销',
+          onClick: () => {
+            if (disbandResult.snapshot && disbandResult.newIslandIds) {
+              void st.undoDisband(disbandResult.snapshot, disbandResult.newIslandIds);
+            }
+          },
+        } : undefined,
+      });
+      return;
+    }
+
+    // 成功
+    const clusterCount = disbandResult.movedCount ?? 0;
+    toast(`已解散簇「${island.title || '未命名'}」，${clusterCount} 个节点保留在原地`, {
+      duration: 8000,
+      action: (disbandResult.snapshot && disbandResult.newIslandIds) ? {
+        label: '撤销',
+        onClick: () => {
+          if (disbandResult.snapshot && disbandResult.newIslandIds) {
+            void st.undoDisband(disbandResult.snapshot, disbandResult.newIslandIds);
+          }
+        },
+      } : undefined,
+    });
+  }, []);
+
   // 引导（BEV-277/T5 后）：进入群岛模式时若画布已有顶层簇却一个岛都没有（老的平铺画布首次进群岛），
   // 自动批量分组一次把它们装进岛。新提炼的簇已在提炼链按四态落岛，不靠这里——此 effect 只兜底冷启动。
   // 竞态防护：落卡瞬间「岛数仍为 0、但已冒出顶层簇」也满足下方条件，会与落位链（placeCandidateCluster
@@ -240,6 +278,6 @@ export function useIslandLayout(opts: {
 
   return {
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
-    handleSaveIslandTitle, handleTogglePin, handleRegroup, regrouping,
+    handleSaveIslandTitle, handleTogglePin, handleRegroup, handleDisband, regrouping,
   };
 }
