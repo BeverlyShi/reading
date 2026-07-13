@@ -99,7 +99,9 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
           pointerEvents: isSingleCluster && !hovered ? 'none' : 'auto',
         }}
       >
-        {editing ? (
+        {/* BEV-333 公民统一：单簇岛（hover 显形态）不渲标题/计数——岛名与卡标题必然重复（单卡簇=「节点」），
+            显形只为暴露操作按钮（pin 等）；多簇岛与空簇岛照旧完整岛头 */}
+        {!isSingleCluster && (editing ? (
           <input
             ref={inputRef}
             value={val}
@@ -122,11 +124,13 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
           >
             {data.title || '未命名岛'}
           </span>
-        )}
+        ))}
         {/* 「N 簇 · N 卡」文案（tabular-nums 对齐数字） */}
-        <span className="shrink-0 rounded-full bg-transparent text-[11px] font-medium text-[var(--canvas-sum)]" style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {data.clusterCount} 簇 · {data.cardCount ?? 0} 卡
-        </span>
+        {!isSingleCluster && (
+          <span className="shrink-0 rounded-full bg-transparent text-[11px] font-medium text-[var(--canvas-sum)]" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            {data.clusterCount} 簇 · {data.cardCount ?? 0} 卡
+          </span>
+        )}
         {data.editable && (
           <button
             type="button"

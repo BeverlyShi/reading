@@ -154,9 +154,14 @@ describe('迁移 v20 · 锚点多态化 + 软删 + 成员层', () => {
       project_id: null, is_deleted: 0, derived_from_node_id: null,
     });
 
-    // 游离节点 n2（cluster_id 为 NULL）也无损
+    // 游离节点 n2：v48 公民统一后被包进单卡簇+单簇岛（游离退役），内容无损、原坐标转移到岛上
     const [n2] = await db.select<Array<Record<string, unknown>>>('SELECT * FROM canvas_nodes WHERE id=?', ['n2']);
-    expect(n2).toMatchObject({ id: 'n2', cluster_id: null, position_x: 33, position_y: 44, position_locked: 0, detail_json: null });
+    expect(n2).toMatchObject({ id: 'n2', position_x: 0, position_y: 0, position_locked: 0, detail_json: null, order_index: 0 });
+    expect(n2.cluster_id).toBeTruthy();
+    const [wrapC] = await db.select<Array<Record<string, unknown>>>('SELECT * FROM canvas_clusters WHERE id=?', [n2.cluster_id as string]);
+    expect(wrapC).toMatchObject({ archetype: 'card', cluster_source: 'user', parent_cluster_id: null });
+    const [wrapI] = await db.select<Array<Record<string, unknown>>>('SELECT * FROM canvas_islands WHERE id=?', [wrapC.island_id as string]);
+    expect(wrapI).toMatchObject({ position_x: 33, position_y: 44, position_locked: 0 });
 
     // 边无损 + 端点 kind 保留 + 新列默认
     const [e1] = await db.select<Array<Record<string, unknown>>>('SELECT * FROM canvas_edges WHERE id=?', ['e1']);

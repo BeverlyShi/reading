@@ -4,7 +4,7 @@
  * 复用 canvasService.insertNode + canvasStore.loadScope（提炼后刷新画布）。
  */
 import { isTauri } from './env';
-import { insertNode, setNodeSources, type CanvasScope, type CanvasNode } from './canvasService';
+import { insertCluster, createIslandForCluster, setNodeSources, type CanvasScope, type CanvasNode, type CanvasCluster } from './canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { formatTimecode, type TranscriptBlock } from './transcriptReadService';
 
@@ -50,7 +50,7 @@ export function buildExtractNode(
   };
 }
 
-/** 把时间块落到画布：建概念节点（锚来源视频书；来源/时间点已在节点内）→ 按当前 scope 刷新画布。 */
+/** 把时间块落到画布：建概念卡（BEV-333 公民统一：单卡簇+隐形单簇岛，游离节点退役）→ 按当前 scope 刷新画布。 */
 export async function extractBlockToCanvas(
   scope: CanvasScope,
   sourceBookId: string,
@@ -58,8 +58,22 @@ export async function extractBlockToCanvas(
   block: TranscriptBlock,
 ): Promise<void> {
   if (!isTauri()) return;
-  const node = buildExtractNode(sourceBookId, videoTitle, block);
-  await insertNode(node);
+  const base = buildExtractNode(sourceBookId, videoTitle, block);
+  const cluster: CanvasCluster = {
+    id: crypto.randomUUID(),
+    bookId: sourceBookId, projectId: null,
+    sourceBookId, sourceMessageId: null, sourceQuote: null,
+    title: base.label, headline: null, archetype: 'card', clusterSource: 'user',
+    parentClusterId: null, islandId: null, // 由 createIslandForCluster 回填
+    positionX: 0, positionY: 0, positionLocked: false,
+    createdAt: base.createdAt,
+  };
+  // 卡位随岛走：岛坐标取 buildExtractNode 的错位摆放坐标，卡自身归零
+  const node: CanvasNode = { ...base, clusterId: cluster.id, orderIndex: 0, positionX: 0, positionY: 0 };
+  await insertCluster(cluster, [node], []);
+  await createIslandForCluster(scope, cluster.id, cluster.title || '未命名', {
+    x: base.positionX, y: base.positionY, positionLocked: false,
+  });
   // BEV-250：落「看原文·进原书这一处」来源——转写无 CFI，用时间码哨兵 t:<ms>（与 AI 引用同一套跳转桥）。
   await setNodeSources(node.id, [
     { bookId: sourceBookId, quote: block.text, cfi: `t:${Math.round(block.startMs)}` },

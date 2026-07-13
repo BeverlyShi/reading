@@ -126,17 +126,18 @@ describe('迁移 v26 · 节点去重数据层（出生批次 + 软合并字段�
     const [n2] = await db.select<Array<{ birth_batch_id: string | null }>>('SELECT birth_batch_id FROM canvas_nodes WHERE id=?', ['n2']);
     expect(n2.birth_batch_id).toBe('c1');
 
-    // 游离节点（cluster_id 为 NULL）→ 出生批次仍为 NULL
+    // 游离节点 → 出生批次仍为 NULL；v48 公民统一后被包进单卡簇（cluster_id 非空、birth_batch_id 不回填）
     const [n3] = await db.select<Array<{ cluster_id: string | null; birth_batch_id: string | null }>>(
       'SELECT cluster_id, birth_batch_id FROM canvas_nodes WHERE id=?', ['n3'],
     );
-    expect(n3).toMatchObject({ cluster_id: null, birth_batch_id: null });
+    expect(n3.cluster_id).toBeTruthy();
+    expect(n3.birth_batch_id).toBeNull();
 
-    // 簇盒子与连线都在
+    // 簇盒子与连线都在（v48 给游离节点 n3 补了 1 个包壳簇 → 簇数 1+1）
     const [{ nc }] = await db.select<Array<{ nc: number }>>('SELECT COUNT(*) AS nc FROM canvas_clusters');
     const [{ nn }] = await db.select<Array<{ nn: number }>>('SELECT COUNT(*) AS nn FROM canvas_nodes');
     const [{ ne }] = await db.select<Array<{ ne: number }>>('SELECT COUNT(*) AS ne FROM canvas_edges');
-    expect([nc, nn, ne]).toEqual([1, 3, 1]);
+    expect([nc, nn, ne]).toEqual([2, 3, 1]);
     const [e1] = await db.select<Array<Record<string, unknown>>>('SELECT * FROM canvas_edges WHERE id=?', ['e1']);
     expect(e1).toMatchObject({ id: 'e1', source_node_id: 'n1', target_node_id: 'n2', relationship_type: 'caused_by' });
   });

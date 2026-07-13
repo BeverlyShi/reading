@@ -246,6 +246,8 @@ export function useCanvasNodes(opts: {
                 clusterId: c.id, // 供第二层 memo 做「选簇 → 成员联动亮」比对
                 selected: false, // 由第二层 memo 根据状态覆盖
                 editable: !curateMode,
+                // BEV-333 公民统一：新建笔记卡（单卡簇）挂载即聚焦卡头命名（命名写簇 title）
+                autoFocusTitle: autoFocusNodeId === n.id,
                 // 进出进回归：折叠卡点 chevron → 打开详情页阅读（就地展开退役）
                 onToggleExpand: () => handleOpenDetail(c.id),
                 onJumpToSource: handleJumpToSource,

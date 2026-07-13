@@ -13,7 +13,7 @@ import { useReactFlow } from '@xyflow/react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import type { CanvasCardSelection } from '../CanvasInfoCard';
-import type { CanvasNode, NodeDetail, NodeSubCard } from '@/services/canvasService';
+import type { CanvasCluster, CanvasNode, NodeDetail, NodeSubCard } from '@/services/canvasService';
 
 export function useCardEditing(opts: {
   anchor: { bookId: string | null; projectId: string | null };
@@ -31,8 +31,8 @@ export function useCardEditing(opts: {
     setSelectedNodeId, setSelectedClusterId, setSelectedCard, setAutoFocusNodeId, setExpandedIds,
   } = opts;
   const { screenToFlowPosition } = useReactFlow();
-  const addNode = useCanvasStore(s => s.addNode);
   const addEdge = useCanvasStore(s => s.addEdge);
+  const createNoteIsland = useCanvasStore(s => s.createNoteIsland);
   const updateNodeContent = useCanvasStore(s => s.updateNodeContent);
   const removeNode = useCanvasStore(s => s.removeNode);
   const updateClusterTitle = useCanvasStore(s => s.updateClusterTitle);
@@ -124,21 +124,33 @@ export function useCardEditing(opts: {
       .catch(err => { console.error('[Canvas] 空簇建首节点失败:', err); toast('新建节点失败，请重试'); });
   }, [setSelectedNodeId, setSelectedClusterId]);
 
-  // ── BEV-153：节点新建（右键 / 把手拖出 / 空态按钮）/ 卡内编辑 / 删除 ──────────────
-  // 在指定画布坐标落一个游离论点节点；opts.fromNodeId 时连带建一条线（把手拖出建点）。
-  // 建好即选中 + 标记 autoFocus，让卡片挂载后自动聚焦标题命名。
+  // ── 节点新建（右键 / 把手拖出 / 空态按钮）/ 卡内编辑 / 删除 ──────────────
+  // BEV-333 公民统一：「节点」= 单卡簇 + 隐形单簇岛（游离节点退役，与解散产物同构）。
+  // 在指定画布坐标落一张笔记卡；opts.fromNodeId 时连带建一条线（把手拖出建点，边仍节点↔节点）。
+  // 建好即选中 + 标记 autoFocus，卡头挂载后自动聚焦命名（命名写簇 title）。
   const createNodeAt = useCallback((flowPos: { x: number; y: number }, opts?: { fromNodeId?: string; fromKind?: 'node' | 'cluster'; fromHandle?: string | null; toHandle?: string | null }) => {
     console.error('[白屏排查] 新建节点坐标', JSON.stringify(flowPos));
     const id = crypto.randomUUID();
-    const node: CanvasNode = {
-      id, ...anchor, clusterId: null, label: '',
-      detail: { role: 'point', summary: '', sections: [] },
-      nodeSource: 'user',
-      derivedFromNodeId: null, // 用户手建游离节点，非派生副本
-      positionX: flowPos.x, positionY: flowPos.y, positionLocked: true,
+    const clusterId = crypto.randomUUID();
+    const cluster: CanvasCluster = {
+      id: clusterId, ...anchor,
+      sourceBookId: null, // 用户手建卡无单一来源书
+      sourceMessageId: null, sourceQuote: null,
+      title: null, headline: null, archetype: 'card', clusterSource: 'user',
+      parentClusterId: null, islandId: null, // islandId 由 createNoteIsland 建岛后回填
+      positionX: 0, positionY: 0, positionLocked: false,
       createdAt: Date.now(),
     };
-    addNode(node)
+    const node: CanvasNode = {
+      id, ...anchor, clusterId, label: '',
+      detail: { role: 'point', summary: '', sections: [], origin: 'user' },
+      slot: 'point', orderIndex: 0,
+      nodeSource: 'user',
+      derivedFromNodeId: null, // 用户手建卡，非派生副本
+      positionX: 0, positionY: 0, positionLocked: false, // 卡位随岛走（岛坐标=落点）
+      createdAt: Date.now(),
+    };
+    createNoteIsland(cluster, node, flowPos)
       .then(async () => {
         if (opts?.fromNodeId) {
           // BEV-213：拖出建点——原节点恒作 source（拉出端），线贴在被抓的那条边（fromHandle）；
@@ -161,7 +173,7 @@ export function useCardEditing(opts: {
       })
       .catch(err => { console.error('[canvas] 新建节点失败:', err); toast('新建节点失败，请重试'); });
     return id;
-  }, [anchor, addNode, addEdge, setSelectedNodeId, setSelectedClusterId, setSelectedCard, setAutoFocusNodeId]);
+  }, [anchor, createNoteIsland, addEdge, setSelectedNodeId, setSelectedClusterId, setSelectedCard, setAutoFocusNodeId]);
 
   // 空态按钮：落到视口中心
   const handleAddNode = useCallback(() => {
