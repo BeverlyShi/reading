@@ -369,7 +369,10 @@ export function resolveWebCitations(
   const byWid = new Map(webEvidence.map(e => [e.id, e]));
 
   const result: WebCitation[] = [];
+  const seen = new Set<number>();
   for (const wId of wIds) {
+    if (seen.has(wId)) continue; // 正文重复引用同一 W 编号只出一条
+    seen.add(wId);
     const entry = byWid.get(wId);
     if (!entry || !entry.web) continue; // 编号无效或缺 web 字段
 

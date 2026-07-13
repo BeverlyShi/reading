@@ -6,6 +6,7 @@ import type { WebCitation } from '@/services/citationLocator';
 describe('injectCitationMarkers (BEV-329 PR2)', () => {
   const mockCitation: Citation = {
     no: 1,
+    evidenceId: 1,
     chunkIndex: 5,
     quote: '引文片段',
     text: '引文片段',
