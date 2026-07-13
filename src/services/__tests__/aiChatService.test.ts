@@ -25,6 +25,9 @@ const {
   mockSearchAcrossBooks,
   mockIsBookSearchable,
   mockGetBookIndexState,
+  mockWebSearch,
+  mockReadWebpage,
+  mockGetKeychainKey,
 } = vi.hoisted(() => ({
   mockGetApiKey: vi.fn().mockResolvedValue('sk-test'),
   mockSelect: vi.fn().mockResolvedValue([]),
@@ -36,6 +39,11 @@ const {
   mockIsBookSearchable: vi.fn().mockResolvedValue(true),
   // BEV-301 索引状态：默认未建，个别用例按需改
   mockGetBookIndexState: vi.fn().mockResolvedValue('none'),
+  // BEV-329：web 搜索和网页读取
+  mockWebSearch: vi.fn().mockResolvedValue({ results: [], isWeakHit: false, unavailable: false }),
+  mockReadWebpage: vi.fn().mockResolvedValue(null),
+  // BEV-329：Keychain key 获取
+  mockGetKeychainKey: vi.fn().mockResolvedValue(''),
 }));
 
 // ── 2. 模块 mock ──────────────────────────────────────────────────────────────
@@ -54,6 +62,15 @@ vi.mock('@/services/bookAnalysisService', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   isBookSearchable: mockIsBookSearchable,
   getBookIndexState: mockGetBookIndexState,
+}));
+vi.mock('@/services/webSearchService', () => ({
+  webSearch: mockWebSearch,
+}));
+vi.mock('@/services/webReadService', () => ({
+  readWebpage: mockReadWebpage,
+}));
+vi.mock('@/services/apiKeyStore', () => ({
+  getKeychainKey: mockGetKeychainKey,
 }));
 
 // ── 3. 测试目标导入（mock 注册之后） ──────────────────────────────────────────
@@ -215,6 +232,25 @@ function makeRegisterResponse(
   });
 }
 
+/** 构造 web_search 工具调用响应（BEV-329） */
+function makeWebSearchToolCallResponse(query: string, qIds: string[]): Response {
+  return makeJsonResponse({
+    choices: [{
+      finish_reason: 'tool_calls',
+      message: {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{
+          id: 'web_call',
+          type: 'function',
+          function: { name: 'web_search', arguments: JSON.stringify({ q_ids: qIds, query }) },
+        }],
+      },
+    }],
+    usage: { prompt_tokens: 60, completion_tokens: 20, total_tokens: 80 },
+  });
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('buildSystemPrompt', () => {
@@ -248,11 +284,11 @@ describe('buildSystemPrompt', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('defineTools', () => {
-  it('返回 search_books、summarize_to_canvas、read_section 三个工具（BEV-285 + BEV-321）', async () => {
+  it('返回 search_books、summarize_to_canvas、web_search、read_webpage、read_section 五个工具（BEV-285 + BEV-321 + BEV-329）', async () => {
     const { defineTools } = await getPureFns();
     const tools = defineTools('人月神话') as { function: { name: string } }[];
-    expect(tools).toHaveLength(3);
-    expect(tools.map(t => t.function.name)).toEqual(['search_books', 'summarize_to_canvas', 'read_section']);
+    expect(tools).toHaveLength(5);
+    expect(tools.map(t => t.function.name)).toEqual(['search_books', 'summarize_to_canvas', 'web_search', 'read_webpage', 'read_section']);
   });
 
   it('tool name 为 search_books', async () => {
@@ -478,11 +514,14 @@ describe('sendMessage — tool_calls 路径', () => {
     // dsmlGuard 流式过滤器有暂扣窗（防标记跨 token 漏出），token 边界可能合并——
     // 契约是「拼接结果完整且顺序不变」，不再承诺逐 token 边界一致。
     // BEV-325：作答轮改为 chatComplete（非流式），需为段生成提供 JSON 响应
+    // BEV-329：改为 'supported' 以避免触发 Q 级守门
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))                          // 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 登记，Q 无覆盖
-      .mockResolvedValueOnce(makeResearchNoteResponse('Brooks 定律的关键'))               // 研究轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 无覆盖
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 登记①，Q no_coverage（被守门拒回 open）
+      .mockResolvedValueOnce(makeWebSearchToolCallResponse('query', ['Q1']))              // 研究轮，模型调 web_search（标记 Q1 已试 web）
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 登记②，Q no_coverage（守门放行）
+      .mockResolvedValueOnce(makeResearchNoteResponse('研究结论：书内与联网均无'))          // 研究轮 note（stop）
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记
       .mockResolvedValueOnce(makeResearchNoteResponse('向落后项目增加人手'));              // 作答轮·段生成
     mockSearchSimilarChunks.mockResolvedValueOnce([]);
 
@@ -498,13 +537,17 @@ describe('sendMessage — tool_calls 路径', () => {
 
   it('流式结束后 onDone 携带完整内容', async () => {
     // BEV-325：作答轮改为 chatComplete（非流式）
+    // BEV-329：改为 supported + 提交格式证据（quote 为检索段落逐字子串）以合法闭合 Q
+    const evidence = [{ source_para: 1, quote: 'Brooks 定律', supports: ['Q1'] }];
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('Brooks 定律'))           // 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 登记，Q 无覆盖
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'open'}])) // 登记，Q 初始 open
       .mockResolvedValueOnce(makeResearchNoteResponse('Brooks 定律'))       // 研究轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 无覆盖
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}], evidence)) // 收尾登记，Q supported 有证据
       .mockResolvedValueOnce(makeResearchNoteResponse('Brooks 定律'));      // 作答轮·段生成
-    mockSearchSimilarChunks.mockResolvedValueOnce([]);
+    mockSearchSimilarChunks.mockResolvedValueOnce([
+      { chunk: { id: 'ch1', bookId: 'book-001', chapterChunkId: 'cc', text: 'Brooks 定律：向落后的项目增加人手只会让它更落后。', charCount: 24, cfiStart: 'cfi1', cfiEnd: null, seq: 0 }, score: 0.9 },
+    ]);
 
     const onDone = vi.fn();
     await sendMessage(BASE_CTX, [], '...', {
@@ -516,11 +559,13 @@ describe('sendMessage — tool_calls 路径', () => {
   it('研究轮/作答轮 body 中携带 tool message（BEV-307 研究环）', async () => {
     // 调用序列：探测(0) → 登记(1) → 研究(2) → 收尾登记(3) → 作答(4)（BEV-322 S5-⑤ 删证据摘录轮）
     // BEV-325：作答轮改为 chatComplete（非流式）
+    // BEV-329：改为 supported 加证据以避免触发 Q 级守门
+    const evidence = [{ id: 1, quote: '相关段落', supports: ['Q1'], source: 'book', bookId: 'book-001', bookTitle: 'Sample Book' }];
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('query'))                    // 0. 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())                           // 1. 登记调用（中途 Q 仍 open）
       .mockResolvedValueOnce(makeResearchNoteResponse('研究笔记'))            // 2. 研究轮（包含 tool msg）
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记，Q 闭合
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}], evidence)) // 3. 收尾登记，Q supported 有证据
       .mockResolvedValueOnce(makeResearchNoteResponse('ok'));                  // 4. 作答轮·段生成（包含 tool msg）
     mockSearchSimilarChunks.mockResolvedValueOnce([
       { chunk: { text: '相关段落内容' }, score: 0.9 },
@@ -530,14 +575,15 @@ describe('sendMessage — tool_calls 路径', () => {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     });
 
-    // 检查研究轮（calls[2]）是否包含 tool message
-    const researchBody = JSON.parse(mockFetch.mock.calls[2][1].body);
+    // 检查研究轮（calls[2]）是否包含 tool message；BEV-329：用相对定位
+    const calls = mockFetch.mock.calls;
+    const researchBody = JSON.parse(calls[2][1].body);
     const researchRoles = researchBody.messages.map((m: { role: string }) => m.role);
     expect(researchRoles).toContain('tool');
     expect(researchBody.stream).toBeFalsy(); // 研究轮非流式
 
-    // 检查作答轮（calls[4]）是否包含 tool message；BEV-325：作答轮改为 chatComplete（非流式）
-    const answerBody = JSON.parse(mockFetch.mock.calls[4][1].body);
+    // 检查作答轮（最后一个调用）是否包含 tool message；BEV-325：作答轮改为 chatComplete（非流式）
+    const answerBody = JSON.parse(calls[calls.length - 1][1].body);
     const answerRoles = answerBody.messages.map((m: { role: string }) => m.role);
     expect(answerRoles).toContain('tool');
     expect(answerBody.stream).toBeFalsy(); // 作答轮非流式（chatComplete）
@@ -563,11 +609,13 @@ describe('sendMessage — tool_calls 路径', () => {
     // 4. 作答轮：160 tokens
     // 预期累计：70 + 110 + 150 + 110 + 160 = 600 tokens
     // BEV-325：作答轮改为 chatComplete（非流式）
+    // BEV-329：改为 supported + 提交格式证据（quote 为检索段落逐字子串）以合法闭合 Q
+    const evidence = [{ source_para: 1, quote: '相关段落', supports: ['Q1'] }];
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponseWithUsage('query'))      // 0. 探测轮（70）
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 1. 登记（110，Q 无覆盖）
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'open'}])) // 1. 登记（110，Q 尚 open）
       .mockResolvedValueOnce(makeResearchNoteResponse('研究笔记'))        // 2. 研究轮（150）
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记（110，Q 无覆盖）
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}], evidence)) // 3. 收尾登记（110，Q supported 有证据）
       .mockResolvedValueOnce(makeJsonResponse({
         choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '答案' } }],
         usage: { prompt_tokens: 100, completion_tokens: 60, total_tokens: 160 },
@@ -834,11 +882,16 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
   it('并行多查：每个调用都执行检索，候选段落全局连续编号', async () => {
     // 调用序列：探测(0) → 登记(1) → 研究(2) → 收尾登记(3) → 作答(4)（BEV-322 S5-⑤ 删证据摘录轮）
     // BEV-325：作答轮改为 chatComplete（非流式）
+    // BEV-329：改为 'supported' + 提交格式证据（source_para 对齐全局编号 1/2，quote 逐字）合法闭合 Q
+    const evidence = [
+      { source_para: 1, quote: '第一周建立微习惯', supports: ['Q1'] },
+      { source_para: 2, quote: '第二周七天睡眠挑战', supports: ['Q1'] },
+    ];
     mockFetch
       .mockResolvedValueOnce(makeParallelToolCallResponse(['week 1', 'week 2']))    // 0. 探测轮
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 1. 登记，Q 无覆盖
       .mockResolvedValueOnce(makeResearchNoteResponse('两周要点'))                 // 2. 研究轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记，Q 无覆盖
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}], evidence)) // 3. 收尾登记，Q supported 有证据
       .mockResolvedValueOnce(makeResearchNoteResponse('第一周微习惯，第二周睡眠挑战。')); // 4. 作答轮·段生成
     mockSearchSimilarChunks
       .mockResolvedValueOnce([{ chunk: chunkOf('c1', '第一周建立微习惯'), score: 0.9 }])
@@ -863,11 +916,14 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
   it('作答段生成泄漏 DSML（可抢救形态）→ 乱码被剥、产出兜底文案', async () => {
     // BEV-325：作答改 chatComplete 非流式，DSML 由 llm 层 guardResult 剥除；
     // 剥空后全篇为空 → BEV-317 产出兜底文案 → onDone，乱码绝不上屏
+    // BEV-329：原意保留（no_coverage 认怂出口）——经 web 升级使 no_coverage 合法闭合
     const leaked = '<｜DSML｜tool_calls><｜DSML｜invoke name="search_books">'
       + '<｜DSML｜parameter name="query">week 2 sleep</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>';
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('week 1'))                    // 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())                            // 登记（中途 Q open）
+      .mockResolvedValueOnce(makeWebSearchToolCallResponse('week 1', ['Q1']))   // 研究轮，模型升级 web（标记 Q1 已试）
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 登记，no_coverage 守门放行
       .mockResolvedValueOnce(makeResearchNoteResponse('第一周要点'))           // 研究轮（收尾）
       .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记（sufficiency='none'）
       .mockResolvedValueOnce(makeResearchNoteResponse(leaked));                 // 作答段生成泄漏 DSML
@@ -888,11 +944,14 @@ describe('sendMessage · 多次查书与 DSML 抢救', () => {
   });
 
   it('作答段泄漏且无法解析 → 产出兜底文案而非报错', async () => {
+    // BEV-329：原意保留（no_coverage 认怂出口）——经 web 升级使 no_coverage 合法闭合
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('week 1'))                    // 探测轮
       .mockResolvedValueOnce(makeRegisterResponse())                            // 登记调用（中途 Q 仍 open）
+      .mockResolvedValueOnce(makeWebSearchToolCallResponse('week 1', ['Q1']))   // 研究轮，模型升级 web（标记 Q1 已试）
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 登记，no_coverage 守门放行
       .mockResolvedValueOnce(makeResearchNoteResponse('第一周要点'))           // 研究轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记，Q 闭合（no_coverage → sufficiency='none'）
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 收尾登记
       .mockResolvedValueOnce(makeResearchNoteResponse('</｜DSML｜tool_calls>')); // 作答段无效乱码（被剥除 → emitted 为空 → 兜底）
     mockSearchSimilarChunks.mockResolvedValue([]);
 
@@ -922,13 +981,16 @@ describe('sendMessage · ReAct 研究环换模与停止', () => {
   });
 
   it('BEV-308：探测轮用 flash、研究轮升 pro、作答轮回 flash', async () => {
-    // 调用序列：探测(0) → 登记(1) → 研究(2) → 收尾登记(3) → 作答(4)
+    // 调用序列：探测(0) → 登记(1) → 研究/web(2) → 登记(3) → 研究(4) → 收尾登记(5) → 作答(6)
+    // BEV-329：no_coverage 经 web 升级合法闭合（守门新契约）；换模断言按角色不变
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('week 1'))        // 0. 探测轮（flash）
       .mockResolvedValueOnce(makeRegisterResponse())                // 1. 登记调用（flash，中途 Q 仍 open）
-      .mockResolvedValueOnce(makeResearchNoteResponse('一周要点'))  // 2. 研究轮（pro）
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记（flash），Q 闭合
-      .mockResolvedValueOnce(makeResearchNoteResponse('答案'));     // 4. 作答段生成（flash 非流式）
+      .mockResolvedValueOnce(makeWebSearchToolCallResponse('week 1', ['Q1'])) // 2. 研究轮（pro），升级 web
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 登记（flash），守门放行
+      .mockResolvedValueOnce(makeResearchNoteResponse('一周要点'))  // 4. 研究轮（pro）
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 5. 收尾登记（flash）
+      .mockResolvedValueOnce(makeResearchNoteResponse('答案'));     // 6. 作答段生成（flash 非流式）
     mockSearchSimilarChunks.mockResolvedValue([]);
 
     const onError = vi.fn();
@@ -937,11 +999,13 @@ describe('sendMessage · ReAct 研究环换模与停止', () => {
     });
 
     expect(onError).not.toHaveBeenCalled();
-    expect(JSON.parse(mockFetch.mock.calls[0][1].body).model).toBe('deepseek-v4-flash'); // 探测
-    expect(JSON.parse(mockFetch.mock.calls[1][1].body).model).toBe('deepseek-v4-flash'); // 登记（flash）
-    expect(JSON.parse(mockFetch.mock.calls[2][1].body).model).toBe('deepseek-v4-pro');   // 研究
-    expect(JSON.parse(mockFetch.mock.calls[3][1].body).model).toBe('deepseek-v4-flash'); // 收尾登记（flash）
-    expect(JSON.parse(mockFetch.mock.calls[4][1].body).model).toBe('deepseek-v4-flash'); // 作答
+    // BEV-329：改为相对定位，避免硬编码索引依赖
+    const calls = mockFetch.mock.calls;
+    expect(JSON.parse(calls[0][1].body).model).toBe('deepseek-v4-flash'); // 探测
+    expect(JSON.parse(calls[1][1].body).model).toBe('deepseek-v4-flash'); // 登记（flash）
+    expect(JSON.parse(calls[2][1].body).model).toBe('deepseek-v4-pro');   // 研究
+    expect(JSON.parse(calls[3][1].body).model).toBe('deepseek-v4-flash'); // 收尾登记（flash）
+    expect(JSON.parse(calls[calls.length - 1][1].body).model).toBe('deepseek-v4-flash'); // 作答（最后一个）
   });
 
   it('BEV-309：研究轮持续请求检索、撞 MAX_RESEARCH_ROUNDS(5) 时不抛错、拿已有材料强制作答', async () => {
@@ -1366,6 +1430,8 @@ describe('BEV-313：探测轮显式检索决策与温度纪律', () => {
   beforeEach(() => {
     mockGetApiKey.mockResolvedValue('sk-test');
     mockFetch.mockReset();
+    mockSearchSimilarChunks.mockReset(); // 防前序测试遗留的 Once 队列项污染本块检索结果
+    mockIsBookSearchable.mockReset().mockResolvedValue(true); // 防 BEV-300 块遗留的"不可检索"状态污染
     vi.useFakeTimers();
   });
 
@@ -1465,13 +1531,17 @@ describe('BEV-313：探测轮显式检索决策与温度纪律', () => {
 
   it('作答轮温度为 0.2', async () => {
     // 调用序列：探测(0) → 登记(1) → 研究(2) → 收尾登记(3) → 作答(4)
+    // BEV-329：改为 supported + 提交格式证据（quote 为检索段落逐字子串）以合法闭合 Q
+    const evidence = [{ source_para: 1, quote: '研究笔记要点', supports: ['Q1'] }];
     mockFetch
       .mockResolvedValueOnce(makeToolCallResponse('query'))         // 0. 探测轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 1. 登记
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'open'}])) // 1. 登记，Q 尚 open
       .mockResolvedValueOnce(makeResearchNoteResponse('笔记'))      // 2. 研究轮
-      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'no_coverage'}])) // 3. 收尾登记
+      .mockResolvedValueOnce(makeRegisterResponse([{id:'Q1',text:'子问题',status:'supported'}], evidence)) // 3. 收尾登记，Q supported 有证据
       .mockResolvedValueOnce(makeStreamResponse(['答案']));         // 4. 作答轮
-    mockSearchSimilarChunks.mockResolvedValueOnce([]);
+    mockSearchSimilarChunks.mockResolvedValueOnce([
+      { chunk: { id: 'ch1', bookId: 'book-001', chapterChunkId: 'cc', text: '研究笔记要点：温度纪律相关内容。', charCount: 16, cfiStart: 'cfi1', cfiEnd: null, seq: 0 }, score: 0.9 },
+    ]);
 
     const promise = sendMessage(BASE_CTX, [], '问题', {
       onToolCall: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
@@ -1479,7 +1549,9 @@ describe('BEV-313：探测轮显式检索决策与温度纪律', () => {
     await vi.runAllTimersAsync();
     await promise;
 
-    const answerBody = JSON.parse((mockFetch.mock.calls[4][1] as { body: string }).body);
+    // BEV-329：改为相对定位（最后一个调用应为作答轮），避免索引硬编码依赖
+    const lastCall = mockFetch.mock.calls[mockFetch.mock.calls.length - 1];
+    const answerBody = JSON.parse((lastCall[1] as { body: string }).body);
     expect(answerBody.temperature).toBe(0.2);
   });
 

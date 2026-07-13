@@ -14,10 +14,15 @@ export const REGISTER_PROMPT = `你是研究登记员。唯一任务是把本轮
 【首轮初始化】
 当子问题清单为空时（首次登记），先把用户问题拆解为 ≤4 个子问题（简单事实定位题允许不拆——单条子问题即可），再登记本轮证据。
 
-【证据登记纪律】
+【书籍证据登记纪律】
 - quote 必须逐字复制自 [段落 N] 里的原文，禁止改写、翻译、概括、删节或加省略号
 - 程序会逐字校验，不逐字会被丢弃；只登记对回答用户问题有支撑价值的片段
 - 无可登记证据也要提交 questions 状态（填 open/supported/no_coverage）
+
+【网页证据登记方式】(BEV-329)
+- source 字段填 'web'、url 字段填完整网址
+- quote 必须是网页摘录原文的子串，程序会校验
+- 网页证据分配 [W n] 编号、与书籍 [E n] 独立
 
 【清单修订】
 子问题清单是可修订的草稿：
@@ -43,12 +48,12 @@ export function defineRegisterTool(): object {
               properties: {
                 source_para: {
                   type: 'integer',
-                  description: '【段落 N】的 N（此前工具结果里的段落编号）',
+                  description: '【段落 N】的 N（此前工具结果里的段落编号）；书籍证据必填，网页证据留空',
                 },
                 quote: {
                   type: 'string',
                   description:
-                    '逐字复制自该段落原文的片段（禁止改写/概括）。' +
+                    '逐字复制自原文的片段（禁止改写/概括）。' +
                     '规范化后必须是原文的子串，否则被校验拒绝并计入拒绝统计。',
                 },
                 supports: {
@@ -56,10 +61,19 @@ export function defineRegisterTool(): object {
                   items: { type: 'string' },
                   description: '该证据支撑的子问题 id 列表（如 ["Q1", "Q2"]）',
                 },
+                source: {
+                  type: 'string',
+                  enum: ['book', 'web'],
+                  description: '证据来源（可选，缺省为 book）；网页证据填 web',
+                },
+                url: {
+                  type: 'string',
+                  description: '网页证据的 URL（source=web 时必填）',
+                },
               },
-              required: ['source_para', 'quote', 'supports'],
+              required: ['quote', 'supports'],
             },
-            description: '本轮新增证据',
+            description: '本轮新增证据（书籍/网页）',
           },
           questions: {
             type: 'array',

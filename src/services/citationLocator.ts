@@ -272,12 +272,17 @@ export async function resolveCitations(
  */
 export async function resolveEvidenceCitations(
   eIds: number[],
-  evidence: Array<{ id: number; quote: string; sourceIndex: number; chunkId: string; bookId?: string; bookTitle?: string; cfiStart: string; cfiEnd: string }>,
+  evidence: Array<{ id: number; quote: string; sourceIndex: number; chunkId: string; bookId?: string; bookTitle?: string; cfiStart: string; cfiEnd: string; source?: 'book' | 'web' }>,
   candidates: CitationCandidate[],
 ): Promise<Citation[]> {
   if (eIds.length === 0 || evidence.length === 0) return [];
 
-  const byEid = new Map(evidence.map(e => [e.id, e]));
+  // BEV-329：E/W 编号各自独立序列，本函数只解析书内 [E n]。W 条目混进来会按数字 id
+  // 顶替同号 E 条目（sourceIndex=0 → 垃圾定位），必须先剔除；W 引用渲染归 PR2。
+  const bookEvidence = evidence.filter(e => e.source !== 'web');
+  if (bookEvidence.length === 0) return [];
+
+  const byEid = new Map(bookEvidence.map(e => [e.id, e]));
   const byIndex = new Map(candidates.map(c => [c.index, c]));
   const sentenceCache = new Map<string, ChunkSentence[]>();
   const result: Citation[] = [];

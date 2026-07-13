@@ -54,8 +54,10 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
   }
 
   // BEV-324 S6-③ / BEV-326 S8：结构守门——从 ledger 提 E IDs
-  const ledgerEIds = new Set(tc.ledger.evidence.map(e => e.id));
-  const gateSignals = detectGateSignals(content, ledgerEIds, judgment !== '', tc.toolState.didSearch);
+  // BEV-329：E/W 独立编号——按 source 拆两个集合，W 混进 E 集合会让编造的 [E n] 借 W 同号蒙混
+  const ledgerEIds = new Set(tc.ledger.evidence.filter(e => e.source !== 'web').map(e => e.id));
+  const ledgerWIds = new Set(tc.ledger.evidence.filter(e => e.source === 'web').map(e => e.id));
+  const gateSignals = detectGateSignals(content, ledgerEIds, judgment !== '', tc.toolState.didSearch, ledgerWIds);
   trace.traceGate(gateSignals, 'direct', tc.turnType);
 
   if (gateSignals.wouldIntercept && !tc.toolState.bounced) {

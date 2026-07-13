@@ -28,15 +28,24 @@ export interface SubQuestion {
 }
 
 export interface EvidenceEntry {
-  id: number;                    // E 编号，代码分配全局递增（1 起）
+  id: number;                    // E 编号（book）或 W 编号（web）
   quote: string;                 // 逐字原文片段（已通过 includes 校验）
-  sourceIndex: number;           // 出处段落编号（对应 ToolRunState.sources 的 index）
-  chunkId: string;
+  source: 'book' | 'web';        // 来源标记（BEV-329）
+  // 书籍侧字段（source='book' 时存在）
+  sourceIndex: number;           // 出处段落编号（book 侧必填；web 侧填 0）
+  chunkId: string;               // book 侧必填；web 侧填空字符串
   bookId?: string;
   bookTitle?: string;
   chapterTitle?: string;
-  cfiStart: string;
-  cfiEnd: string;
+  cfiStart: string;              // book 侧必填；web 侧填空字符串
+  cfiEnd: string;                // book 侧必填；web 侧填空字符串
+  // 网页侧字段（source='web' 时存在）
+  web?: {
+    url: string;
+    pageTitle?: string;
+    publishedAt?: string;
+    fetchedAt?: string;
+  };
   supports: string[];            // 支撑哪些 Q id
 }
 
@@ -51,6 +60,7 @@ export interface LedgerState {
   evidence: EvidenceEntry[];
   conflicts: ConflictPair[];
   nextEvidenceId: number;        // 下一个待分配 E 编号（从 1 起）
+  nextWebEvidenceId: number;     // 下一个待分配 W 编号（从 1 起）；BEV-329
   rejectedCount: number;         // quote 校验不过被丢弃的累计条数
 }
 
@@ -60,6 +70,7 @@ export function newLedger(): LedgerState {
     evidence: [],
     conflicts: [],
     nextEvidenceId: 1,
+    nextWebEvidenceId: 1,         // W 编号独立序列；BEV-329
     rejectedCount: 0,
   };
 }

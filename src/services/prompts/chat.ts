@@ -138,6 +138,51 @@ export function defineTools(bookTitle: string, multiBook = false): object[] {
     {
       type: 'function',
       function: {
+        name: 'web_search',
+        description:
+          '联网搜索公开信息。默认优先书内检索（search_books）；仅在收到【升级提示】、或问题明显超出书内范围（时效性信息、书的外部评价/近况、最新版本等）时调用。查询词应拼上书名与作者、消解指代，不要直接用子问题原文。',
+        parameters: {
+          type: 'object',
+          properties: {
+            query: {
+              type: 'string',
+              description: '联网检索查询词。拼上书名+作者+消解后的指代，例如「《书名》 作者名 出版年份」而非「这本书什么时候出的」。',
+            },
+            freshness: {
+              type: 'string',
+              enum: ['day', 'week', 'month', 'year'],
+              description: '可选。时效性要求：需要最新信息时传 day/week，一般背景信息不传。',
+            },
+            q_ids: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '本次联网搜索服务的子问题 id 列表（如 ["Q1","Q3"]）。升级检索时务必传，用于标记这些子问题已尝试联网。',
+            },
+          },
+          required: ['query'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'read_webpage',
+        description: '抓取某个网页的正文内容。当 web_search 返回的摘要不足以判断、需要看该页更完整内容时，传入结果中的 URL 调用。中文站点（知乎/微信等）经常抓取失败，失败时依赖搜索摘要即可。',
+        parameters: {
+          type: 'object',
+          properties: {
+            url: {
+              type: 'string',
+              description: '要抓取的网页 URL（从 web_search 结果中取）',
+            },
+          },
+          required: ['url'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
         name: 'read_section',
         description: '按段落编号或证据 E 编号精读连续原文。当语义检索的碎片段落不足以回答（如需要看作者的连续论证、某概念的完整上下文）时，传入检索结果中某个 [段落 N] 的编号 N，或已核实证据的 [E编号]，取回该段落在书中前后相邻的连续原文。',
         parameters: {
@@ -311,7 +356,11 @@ export const RESEARCH_PROMPT_SUFFIX = `
 
 【禁止臆造】：不要编造未检索到的引文；若某观点在检索结果中找不到，就说明缺乏依据。
 
-【检索词语言策略】（BEV-328）：检索词的语言跟随目标书的语言——目标书是英文书（书名/已见正文为英文）时，search_books 的 query 用英文书写；中文书用中文。用户问题本身保持原语言，只有检索词换语言。`;
+【检索词语言策略】（BEV-328）：检索词的语言跟随目标书的语言——目标书是英文书（书名/已见正文为英文）时，search_books 的 query 用英文书写；中文书用中文。用户问题本身保持原语言，只有检索词换语言。
+
+【联网检索 query 改写】（BEV-329）：调用 web_search 时，查询词必须拼上书名与作者、把「这本书」「作者」「它」等指代消解为具体名称；禁止直接照抄子问题原文。示例：子问题「这本书对 X 的定义是什么」→ web_search query 改为「《书名》作者名 对 X 的定义」，增加搜索精准度。
+
+【网页证据引用规则】（BEV-329）：作答正文引用网页证据时用 [W n] 角标标注（与 [E n] 书证并列），n 为网页证据的独立编号。当书网信息存在冲突时，须明确标注「书中说 X，而公开信息显示 Y」，不得调和。`;
 
 /**
  * BEV-322 S5-⑤：研究环账本化后的引用格式（E 编号系）。

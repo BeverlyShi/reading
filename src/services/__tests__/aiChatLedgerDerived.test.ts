@@ -21,6 +21,7 @@ describe('aiChatLedger 派生函数和解析', () => {
     ledger.evidence.push({
       id: 1,
       quote: 'test',
+      source: 'book',
       sourceIndex: 0,
       chunkId: 'chunk-001',
       cfiStart: 'start',

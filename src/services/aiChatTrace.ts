@@ -20,7 +20,7 @@ import type { BookContext } from './aiChatService';
 import type { ChatResult, LlmMessage, LlmUsage } from './llm/types';
 import type { SemanticSearchHit } from './semanticSearchService';
 import type { GateSignals } from './answerGate';
-import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate, sinkVerify, sinkAnswerSummary, sinkExitBounce, sinkContext, sinkPlan, sinkAction } from './aiChatTraceSink';
+import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate, sinkVerify, sinkAnswerSummary, sinkExitBounce, sinkContext, sinkPlan, sinkAction, sinkWebSearch, sinkWebRead, sinkEscalation } from './aiChatTraceSink';
 
 declare global {
   interface Window {
@@ -329,4 +329,56 @@ export function traceAction(tool: string, round: number, argsSummary: string, re
   if (!enabled()) return;
   console.log(`[行动第 ${round} 圈] ${tool} · 参数=${argsSummary} · 结果 ${resultText.length} 字`);
   void sinkAction(tool, round, argsSummary, resultText);
+}
+
+/** BEV-329：联网搜索 trace */
+export function traceWebSearch(opts: {
+  query: string;
+  provider: 'tavily' | 'bocha';
+  fallbackTriggered: boolean;
+  preRerankCount: number;
+  afterRerankCount: number;
+  filteredCount: number;
+  isWeakHit: boolean;
+  unavailable?: boolean;
+  round?: number;
+}): void {
+  if (!enabled()) return;
+  const fallbackLabel = opts.fallbackTriggered ? '(含fallback)' : '';
+  const weakLabel = opts.isWeakHit ? '⚠弱命中' : '';
+  const filterStr = opts.filteredCount > 0 ? ` · 低分过滤${opts.filteredCount}条` : '';
+  console.log(
+    `[联网第${opts.round ?? '?'}] ${opts.provider}${fallbackLabel} · query「${preview(opts.query, 80)}」` +
+    ` · 命中${opts.afterRerankCount}条${filterStr} ${weakLabel}`,
+  );
+  // 落盘到 sink
+  void sinkWebSearch(opts.query, opts.provider, opts.afterRerankCount, opts.isWeakHit, opts.round);
+}
+
+/** BEV-329：网页读取 trace */
+export function traceWebRead(opts: { url: string; contentLength: number; truncated: boolean; round?: number }): void {
+  if (!enabled()) return;
+  const truncLabel = opts.truncated ? '(已截断)' : '';
+  console.log(`[网页第${opts.round ?? '?'}] ${preview(opts.url, 80)} · ${opts.contentLength}字${truncLabel}`);
+  // 落盘到 sink
+  void sinkWebRead(opts.url, opts.contentLength, opts.truncated, opts.round);
+}
+
+/** BEV-329：升级链 trace */
+export function traceEscalation(opts: {
+  trigger: 'book_weak_escalate' | 'web_unavailable' | 'web_weak_exhausted';
+  qIds?: string[];
+  round?: number;
+}): void {
+  if (!enabled()) return;
+  const triggerLabel =
+    opts.trigger === 'book_weak_escalate'
+      ? '📚→🌐'
+      : opts.trigger === 'web_unavailable'
+        ? '⚠️web不可用'
+        : '🌐连续无结果';
+  const qLabel = opts.qIds?.length ? ` · q_ids=${opts.qIds.join(',')}` : '';
+  console.log(`[升级${opts.round ?? '?'}] ${triggerLabel}${qLabel}`);
+  // 落盘到 sink
+  void sinkEscalation(opts.trigger, opts.qIds, opts.round);
 }

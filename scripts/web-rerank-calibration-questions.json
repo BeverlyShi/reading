@@ -1,0 +1,244 @@
+{
+  "questions": [
+    {
+      "id": "P1",
+      "group": "positive",
+      "lang": "zh",
+      "q": "长鑫存储 2026 年 DRAM 月产能大约多少万片"
+    },
+    {
+      "id": "P2",
+      "group": "positive",
+      "lang": "zh",
+      "q": "《如何阅读一本书》的两位作者是谁"
+    },
+    {
+      "id": "P3",
+      "group": "positive",
+      "lang": "zh",
+      "q": "HBM4 相比 HBM3E 带宽提升到了多少"
+    },
+    {
+      "id": "P4",
+      "group": "positive",
+      "lang": "zh",
+      "q": "SpaceX 星舰 2025 年试飞的最新结果"
+    },
+    {
+      "id": "P5",
+      "group": "positive",
+      "lang": "zh",
+      "q": "英伟达 2025 财年数据中心业务收入大约多少"
+    },
+    {
+      "id": "P6",
+      "group": "positive",
+      "lang": "zh",
+      "q": "SK 海力士 2025 年 HBM 市场份额大约多少"
+    },
+    {
+      "id": "P7",
+      "group": "positive",
+      "lang": "zh",
+      "q": "《人月神话》作者布鲁克斯提出的定律内容是什么"
+    },
+    {
+      "id": "P8",
+      "group": "positive",
+      "lang": "zh",
+      "q": "三星 HBM3E 有没有通过英伟达认证"
+    },
+    {
+      "id": "P9",
+      "group": "positive",
+      "lang": "zh",
+      "q": "中际旭创主营什么产品"
+    },
+    {
+      "id": "P10",
+      "group": "positive",
+      "lang": "zh",
+      "q": "DeepSeek V3 模型是什么时候发布的"
+    },
+    {
+      "id": "P11",
+      "group": "positive",
+      "lang": "zh",
+      "q": "台积电 CoWoS 先进封装 2025 年扩产情况"
+    },
+    {
+      "id": "P12",
+      "group": "positive",
+      "lang": "zh",
+      "q": "立讯精密最早给苹果代工什么产品起家"
+    },
+    {
+      "id": "P13",
+      "group": "positive",
+      "lang": "en",
+      "q": "What is the memory bandwidth of NVIDIA H200 GPU"
+    },
+    {
+      "id": "P14",
+      "group": "positive",
+      "lang": "en",
+      "q": "Who wrote How to Read a Book and when was it first published"
+    },
+    {
+      "id": "P15",
+      "group": "positive",
+      "lang": "en",
+      "q": "What is Starlink approximate subscriber count in 2025"
+    },
+    {
+      "id": "P16",
+      "group": "positive",
+      "lang": "en",
+      "q": "What does KV cache store in transformer inference"
+    },
+    {
+      "id": "P17",
+      "group": "positive",
+      "lang": "en",
+      "q": "When did SpaceX Starship first reach orbital velocity"
+    },
+    {
+      "id": "P18",
+      "group": "positive",
+      "lang": "en",
+      "q": "How many DRAM dies are stacked in HBM4"
+    },
+    {
+      "id": "P19",
+      "group": "positive",
+      "lang": "en",
+      "q": "What is Mortimer Adler known for"
+    },
+    {
+      "id": "P20",
+      "group": "positive",
+      "lang": "en",
+      "q": "What is the current stable version of React"
+    },
+    {
+      "id": "N1",
+      "group": "negative",
+      "lang": "zh",
+      "q": "fin 在半导体推演里用的接驳车比喻出现在哪一段"
+    },
+    {
+      "id": "N2",
+      "group": "negative",
+      "lang": "zh",
+      "q": "《The Window Has Closed》第三章第二节的小标题是什么"
+    },
+    {
+      "id": "N3",
+      "group": "negative",
+      "lang": "zh",
+      "q": "我上周三在画布上整理的 HBM 结论卡写了什么"
+    },
+    {
+      "id": "N4",
+      "group": "negative",
+      "lang": "zh",
+      "q": "nini 对天银机电的私下持仓建议是什么"
+    },
+    {
+      "id": "N5",
+      "group": "negative",
+      "lang": "zh",
+      "q": "张三丰对 HBM 周期性的看法是什么"
+    },
+    {
+      "id": "N6",
+      "group": "negative",
+      "lang": "zh",
+      "q": "《AI半导体终局推演2026(III)》的核心结论是什么"
+    },
+    {
+      "id": "N7",
+      "group": "negative",
+      "lang": "zh",
+      "q": "fin 和 nini 私下讨论英伟达时说了什么"
+    },
+    {
+      "id": "N8",
+      "group": "negative",
+      "lang": "zh",
+      "q": "这本书作者的邻居对这本书的评价如何"
+    },
+    {
+      "id": "N9",
+      "group": "negative",
+      "lang": "zh",
+      "q": "艾德勒藏在《如何阅读一本书》第 217 页脚注里的私人便条写了什么"
+    },
+    {
+      "id": "N10",
+      "group": "negative",
+      "lang": "zh",
+      "q": "白酒板块与 HBM 供应链之间的隐藏对应关系是什么"
+    },
+    {
+      "id": "N11",
+      "group": "negative",
+      "lang": "zh",
+      "q": "我书架里那本绿色封面的书讲了什么"
+    },
+    {
+      "id": "N12",
+      "group": "negative",
+      "lang": "zh",
+      "q": "上个月我听到一半的那期播客后半段说了什么"
+    },
+    {
+      "id": "N13",
+      "group": "negative",
+      "lang": "en",
+      "q": "What did the author whisper during the unrecorded QA about chapter five"
+    },
+    {
+      "id": "N14",
+      "group": "negative",
+      "lang": "en",
+      "q": "What is the secret fourth law in Brooks unpublished manuscript"
+    },
+    {
+      "id": "N15",
+      "group": "negative",
+      "lang": "en",
+      "q": "Which paragraph of fin private newsletter discusses CXMT yield rates"
+    },
+    {
+      "id": "N16",
+      "group": "negative",
+      "lang": "en",
+      "q": "What did my reading group decide about next month book"
+    },
+    {
+      "id": "N17",
+      "group": "negative",
+      "lang": "en",
+      "q": "What is written on page 217 margin note of my copy of the book"
+    },
+    {
+      "id": "N18",
+      "group": "negative",
+      "lang": "en",
+      "q": "What was deleted from the second draft of the SpaceX supply chain article"
+    },
+    {
+      "id": "N19",
+      "group": "negative",
+      "lang": "en",
+      "q": "Which stock did the podcast host secretly buy last week"
+    },
+    {
+      "id": "N20",
+      "group": "negative",
+      "lang": "en",
+      "q": "What is the hidden connection between my bookshelf order and HBM cycles"
+    }
+  ]
+}

@@ -112,13 +112,28 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
       break;
     }
 
-    // 弱终止判定（连续弱命中）
+    // 弱终止判定（连续弱命中）——BEV-329：book 弱 2 圈先给升级窗口（升级提示已随工具结果注入），
+    // 只有 web 也试过且同样枯竭（连续弱 / 链路不可用）才认怂退出；模型不响应升级时由 5 圈硬终止兜底。
     if (tc.toolState.consecutiveWeakRounds >= 2) {
-      tc.weakExit = true;
-      tc.sufficiency = deriveSufficiency(tc.ledger, { hardExit: false, weakNoContent: true });
-      trace.traceExit(`连续 2 轮弱命中 → 认怂出口`);
-      trace.traceLedgerExit('连续弱命中', tc.researchRounds, tc.usedTokens, tc.ledger.evidence.length, tc.sufficiency.level);
-      break;
+      const webTried = (tc.toolState.webSearchCalls ?? 0) > 0 || tc.toolState.webUnavailable === true;
+      const webExhausted =
+        (tc.toolState.consecutiveWeakWebRounds ?? 0) >= 2 || tc.toolState.webUnavailable === true;
+      if (webTried && webExhausted) {
+        tc.weakExit = true;
+        tc.sufficiency = deriveSufficiency(tc.ledger, { hardExit: false, weakNoContent: true });
+        const reason = tc.toolState.webUnavailable
+          ? '连续 2 轮弱命中且联网不可用 → 认怂出口'
+          : '书内与联网均连续弱命中 → 认怂出口（内外均无覆盖）';
+        trace.traceExit(reason);
+        trace.traceEscalation({
+          trigger: tc.toolState.webUnavailable ? 'web_unavailable' : 'web_weak_exhausted',
+          qIds: [...(tc.toolState.webAttemptedQIds ?? [])],
+          round: tc.researchRounds,
+        });
+        trace.traceLedgerExit('内外均无覆盖', tc.researchRounds, tc.usedTokens, tc.ledger.evidence.length, tc.sufficiency.level);
+        break;
+      }
+      // 未试 web（升级窗口）或 web 尚有强命中：不认怂，继续研究
     }
 
     // 软终止判定（全部 Q supported 或 no_coverage）
@@ -155,7 +170,10 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
     );
 
     // ② 登记调用（仅对检索工具发起；summarize_to_canvas 无可登记证据）
-    const isSearchCall = toolCalls.some((c) => c.function?.name === 'search_books' || c.function?.name === 'read_section');
+    // BEV-329：web_search/read_webpage 同为检索工具——web 轮也走登记调用，W 证据才有登记机会
+    const isSearchCall = toolCalls.some((c) =>
+      ['search_books', 'read_section', 'web_search', 'read_webpage'].includes(c.function?.name ?? ''),
+    );
     if (isSearchCall) {
       const toolResultsText = toolMsgs
         .map(m => (typeof m.content === 'string' ? m.content : ''))
@@ -200,8 +218,9 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
 
     // 构建研究工具列表（仅保留检索工具）
     const allTools = defineTools(tc.ctx.title, tc.multiBook);
-    const researchTools = allTools.filter(
-      (t: any) => t.function?.name === 'search_books' || t.function?.name === 'read_section',
+    // BEV-329：研究轮放出 web 工具，升级链才可能发生（纪律靠 prompt + 升级提示约束）
+    const researchTools = allTools.filter((t: any) =>
+      ['search_books', 'read_section', 'web_search', 'read_webpage'].includes(t.function?.name),
     );
 
     tc.round = await chatComplete('research', researchMessages, {
@@ -267,7 +286,7 @@ async function registerRound(
       trace.traceExit(`[登记] ${label}：模型未提交可解析的状态，本轮无登记`);
       return null;
     }
-    const result = applyRegisterSubmission(tc.ledger, submission, tc.toolState.sources);
+    const result = applyRegisterSubmission(tc.ledger, submission, tc.toolState.sources, tc.toolState.webCache, tc.toolState.webAttemptedQIds, tc.toolState.webUnavailable);
     trace.traceRegister(tc.researchRounds, result.accepted.length, result.duplicates.length, result.rejected.length, result.demoted, tc.ledger.questions);
     return result;
   } catch (err) {

@@ -52,9 +52,12 @@ export async function loadPersistedLedger(
       [bookId],
     );
 
-    const evidence: EvidenceEntry[] = evidenceRows.map(r => ({
+    const evidence: EvidenceEntry[] = evidenceRows.map((r: any) => ({
       id: r.e_id,
       quote: r.quote,
+      // BEV-329：chat_evidence 表无 source 列（W 证据不持久化，见 appendEvidence），
+      // 库里恢复的必为书内证据。切勿在 SQL 里引用 source 列——SQLite 会整条查询报错、账本清空。
+      source: 'book' as const,
       sourceIndex: r.source_index,
       chunkId: r.chunk_id,
       bookId: r.evidence_book_id || undefined,
@@ -93,6 +96,10 @@ export async function loadPersistedLedger(
 export async function appendEvidence(bookId: string, entries: EvidenceEntry[]): Promise<void> {
   if (!isTauri()) return;
 
+  // BEV-329：W 证据不落库——「账本即缓存」当轮有效即可；且 W 与 E 编号独立，
+  // 落进 (conversation_book_id, e_id) 主键会与同号 E 撞键被 OR IGNORE 静默吞掉。
+  // 将来若需跨会话恢复 W，须新增迁移（独立表或复合主键）而不是往本表塞。
+  entries = entries.filter(e => e.source !== 'web');
   if (entries.length === 0) return;
 
   try {
