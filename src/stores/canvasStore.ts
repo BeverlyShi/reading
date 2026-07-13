@@ -13,6 +13,7 @@ import type { Citation } from '@/services/aiChatService';
 import { orderIslandClusters, buildScatterPositions, buildDisbandSnapshot, planRestore } from './canvasDisband';
 import { buildNodeDeleteSnapshot, planChildPromotion, planDeleteRestore, type NodeDeleteSnapshot } from './canvasNodeDelete';
 import type { DropPlan } from '@/components/ConversationCanvas/canvasDragApplyPlan';
+import { collectBatchDeleteSnapshot, type BatchDeleteSnapshot } from '@/components/ConversationCanvas/canvasBatchDelete';
 
 interface CanvasStore {
   /** 当前画布范围（BEV-157 / A-3）：book 镜头=单书，project 镜头=项目全景。null=未载入 */
@@ -117,6 +118,9 @@ interface CanvasStore {
   createEmptyCluster: (cluster: CanvasCluster, pos: { x: number; y: number }) => Promise<CanvasIsland>;
   /** 新建笔记卡（BEV-333 公民统一）：节点=单卡簇+隐形单簇岛（游离节点退役）。落库 + 同步内存 */
   createNoteIsland: (cluster: CanvasCluster, node: CanvasNode, pos: { x: number; y: number }) => Promise<void>;
+  /** 框选成簇（BEV-333 框选 PR1）：把 N 个「节点」（单簇岛）收编进一个新命名岛（默认「新分组」），
+   *  卡保持同级并列（sortKey 按框选时空间顺序）；旧空岛随后清理。落库 + 重读，返回新岛 id（供进入命名） */
+  formIslandFromNotes: (noteClusterIds: string[], pos: { x: number; y: number }) => Promise<string | null>;
   /** 更新节点相对位置（拖单节点）：落库 + 同步内存 */
   updateNodePosition: (nodeId: string, x: number, y: number, locked?: boolean) => Promise<void>;
   /** 改节点内容（BEV-153 属性面板：标签/类型/摘要）：落库（置 node_source=user）+ 同步内存 */
@@ -155,6 +159,11 @@ interface CanvasStore {
   deleteNodeRow: (clusterId: string) => Promise<{ snapshot?: any; childCount?: number; error?: Error } | null>;
   /** 撤销删除节点行：恢复被删簇及其子簇关系。返回 { skippedCount } */
   undoNodeDelete: (snapshot: any) => Promise<{ skippedCount: number }>;
+
+  /** 框选批量删除（BEV-333）：删除全部选中岛及其内容（簇/子簇/卡/边），8s 可撤销。返回 { snapshot, deletedCount, error? } */
+  batchDeleteIslands: (islandIds: string[]) => Promise<{ snapshot?: any; deletedCount?: number; error?: Error } | null>;
+  /** 撤销批量删除：恢复被删岛/簇/卡/边。返回 { skippedCount } */
+  restoreBatchDelete: (snapshot: any) => Promise<{ skippedCount: number }>;
 
   /** 卡片拖动落子（BEV-333）：执行 DropPlan（reparent/reassignIsland/sortKeys/deleteSourceIslandId）。
    *  返回 { targetTitle? } 供 toast 文案（失败返回 null）。 */
@@ -409,6 +418,36 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       nodes: [...state.nodes, node],
       islands: [...state.islands, island],
     }));
+  },
+
+  formIslandFromNotes: async (noteClusterIds, pos) => {
+    const scope = get().scope;
+    if (!scope || noteClusterIds.length < 2) return null;
+    const island: CanvasIsland = {
+      id: crypto.randomUUID(),
+      bookId: scope.kind === 'book' ? scope.id : null,
+      projectId: scope.kind === 'project' ? scope.id : null,
+      title: '新分组', // 空名兜底（框选定稿：有内容的簇不能蒸发）；命名由调用方 autoEditIslandId 触发
+      titleLocked: false,
+      positionX: pos.x, positionY: pos.y,
+      positionLocked: true, // 用户手动动作产生的岛按落点钉住
+      createdAt: Date.now(),
+    };
+    try {
+      await svc.insertIsland(island);
+      for (let i = 0; i < noteClusterIds.length; i++) {
+        await svc.assignClusterToIsland(noteClusterIds[i], island.id);
+        await svc.updateClusterSortKey(noteClusterIds[i], i + 1);
+      }
+      // 收编后旧单簇岛全空 → 清理（与拖动落子同一套口径）
+      await svc.deleteEmptyIslands(scope).catch(e => console.warn('[canvas] 清理空岛失败:', e));
+      await get().loadScope(scope);
+      return island.id;
+    } catch (e) {
+      console.error('[canvas] 框选成簇失败:', e);
+      try { await get().loadScope(scope); } catch { /* 重读对齐失败不吞主错误 */ }
+      return null;
+    }
   },
 
   updateNodePosition: async (nodeId, x, y, locked = true) => {
@@ -809,6 +848,90 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       return { skippedCount: plan.skippedIds.size };
     } catch (e) {
       console.error('[canvas] 撤销删除节点行失败:', e);
+      return { skippedCount: 0 };
+    }
+  },
+
+  batchDeleteIslands: async (islandIds: string[]) => {
+    const state = get();
+    const scope = state.scope;
+    if (!scope || islandIds.length === 0) return null;
+
+    try {
+      // 快照被删内容（岛/簇/子簇/卡/边）
+      const snapshot = collectBatchDeleteSnapshot(islandIds, {
+        islands: state.islands,
+        clusters: state.clusters,
+        nodes: state.nodes,
+        edges: state.edges,
+      });
+
+      // deleteCluster 不级联删子簇 → 必须逐个删掉快照里的**全部**簇（含子簇），
+      // 否则子簇成孤儿留库、重启后以容错顶层身份还魂。快照序为父在前子在后，
+      // 倒序遍历=自下而上（先子后父），父簇删除时其岛回收判定才看得到干净现场。
+      for (const cluster of [...snapshot.clusters].reverse()) {
+        await svc.deleteCluster(cluster.id);
+      }
+
+      // 重读对齐（空岛回收由 deleteCluster 内自动处理）
+      await get().loadScope(scope);
+
+      return { snapshot, deletedCount: snapshot.islands.length, error: undefined };
+    } catch (e) {
+      const error = e instanceof Error ? e : new Error(String(e));
+      console.error('[canvas] 批量删除岛失败:', error);
+      // Best-effort 重读对齐
+      try {
+        if (scope) await get().loadScope(scope);
+      } catch (loadErr) {
+        console.warn('[canvas] 失败恢复时重读对齐失败:', loadErr);
+      }
+      return { snapshot: collectBatchDeleteSnapshot(islandIds, state), error };
+    }
+  },
+
+  restoreBatchDelete: async (snapshot: BatchDeleteSnapshot) => {
+    const state = get();
+    const scope = state.scope;
+    if (!scope) return { skippedCount: 0 };
+
+    try {
+      // 1) 逐岛插入（若同 id 已存在需容错）
+      for (const island of snapshot.islands) {
+        const exists = state.islands.some(i => i.id === island.id);
+        if (!exists) {
+          await svc.insertIsland(island);
+        }
+      }
+
+      // 2) 按快照顺序逐簇插入（父在前子在后），每簇带自己的成员节点与相关边。
+      // 注意 insertCluster 是裸 INSERT（非幂等）——两端都在删除范围内的边会被两个簇同时匹配到，
+      // 必须去重：每条边只随第一个匹配到的簇插入一次，否则主键冲突炸掉整个恢复流程。
+      const nodeIdToCluster = new Map(snapshot.nodes.map(n => [n.id, n.clusterId]));
+      const insertedEdgeIds = new Set<string>();
+
+      for (const cluster of snapshot.clusters) {
+        const clusterNodes = snapshot.nodes.filter(n => n.clusterId === cluster.id);
+        // 收集该簇成员端点的所有边（包括跨界边的一端），跳过已随前面簇插入的
+        const clusterEdges = snapshot.edges.filter(e => {
+          if (insertedEdgeIds.has(e.id)) return false;
+          const sourceInCluster = e.sourceKind === 'node' && nodeIdToCluster.get(e.sourceNodeId) === cluster.id;
+          const targetInCluster = e.targetKind === 'node' && nodeIdToCluster.get(e.targetNodeId) === cluster.id;
+          const sourceIsCluster = e.sourceKind === 'cluster' && e.sourceNodeId === cluster.id;
+          const targetIsCluster = e.targetKind === 'cluster' && e.targetNodeId === cluster.id;
+          return sourceInCluster || targetInCluster || sourceIsCluster || targetIsCluster;
+        });
+        for (const e of clusterEdges) insertedEdgeIds.add(e.id);
+
+        await svc.insertCluster(cluster, clusterNodes, clusterEdges);
+      }
+
+      // 3) 重读对齐（确保内存与 DB 一致，包括跨界边）
+      await get().loadScope(scope);
+
+      return { skippedCount: 0 };
+    } catch (e) {
+      console.error('[canvas] 撤销批量删除失败:', e);
       return { skippedCount: 0 };
     }
   },

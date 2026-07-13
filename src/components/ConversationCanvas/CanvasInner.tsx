@@ -57,6 +57,8 @@ import { useDetailPanel } from './hooks/useDetailPanel';
 import { CanvasOverlays } from './CanvasOverlays';
 import { useCardEditing } from './hooks/useCardEditing';
 import { useClusterCreation } from './hooks/useClusterCreation';
+import { useBoxSelect } from './hooks/useBoxSelect';
+import { BoxSelectOverlay } from './BoxSelectOverlay';
 import { useIslandLayout } from './hooks/useIslandLayout';
 import { useCanvasEdges } from './hooks/useCanvasEdges';
 import { useConnectLogic } from './hooks/useConnectLogic';
@@ -289,7 +291,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     setSelectedCard({ kind: 'edge', id: edge.id });
     setSelectedClusterId(null);
     setSelectedNodeId(null);
-  }, []);
+  }, [setPaneMenu]);
   // 点空白 → 关闭卡片 + 清簇/节点选中 + 关右键菜单
   const handlePaneClick = useCallback(() => {
     setSelectedClusterId(null);
@@ -297,13 +299,13 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     setSelectedCard(null);
     setPaneMenu(null);
     setShortcutsOpen(false);
-  }, []);
+  }, [setPaneMenu]);
 
   // 右键空白 → 弹「新建节点」菜单（方案 B），记录屏幕坐标
   const handlePaneContextMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
     event.preventDefault();
     setPaneMenu({ x: event.clientX, y: event.clientY });
-  }, []);
+  }, [setPaneMenu]);
 
   // 手动连线 + 关系判定 + 边操作（onConnect/onConnectEnd/删改边 + pendingEdge/editRelEdgeId）见 useConnectLogic
   const {
@@ -409,7 +411,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       setSelectedClusterId(null);
     }
     // setEditRelEdgeId 穿 hook 边界（useConnectLogic 的稳定 setter），按目录约定显式列入依赖
-  }, [pendingDeleteId, dragInfo.dragging, shortcutsOpen, paneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedNodeId, selectedClusterId]);
+  }, [pendingDeleteId, dragInfo.dragging, shortcutsOpen, paneMenu, setPaneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedNodeId, selectedClusterId]);
 
   // 画布键盘快捷键（删簇 / 删节点 / Esc 逐级退出）见 useCanvasKeyboard
   useCanvasKeyboard({
@@ -469,6 +471,14 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     // blank 类型（游离卡移动）无提示
   }, [applyCardDrop, clusterById, islandById]);
 
+  // BEV-333 框选 PR1：一次性框选（按钮/Shift 起框 → 圈选判定 → 跟手菜单 → 成簇）
+  const boxSelect = useBoxSelect({
+    wrapperRef,
+    enabled: islandMode && !inFocus && !curateMode,
+    islandLayout, totalClusterCountByIsland, cardCountByIsland,
+    setAutoEditIslandId,
+  });
+
   // BEV-333：卡片拖动状态机 + 幽灵徽章
   const { beginPress: beginCardDrag } = useCardDrag({
     islandLayout,
@@ -518,6 +528,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     dragSrcSubtreeIds: dragInfo.dragSrcSubtreeIds,
     droptargetClusterId: dragInfo.droptargetClusterId,
     droptargetIslandId: dragInfo.droptargetIslandId,
+    boxSelectedIslandIds: boxSelect.result?.islandIds ?? null,
   });
 
   // BEV-333 白屏根修·看门狗：节点存在却迟迟未完成尺寸测量（测量通知丢失，真机复现过
@@ -534,19 +545,6 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     }, 500);
     return () => clearTimeout(t);
   }, [nodesInitialized, rfNodes, updateNodeInternals]);
-
-  // 【临时排查】内容消失侦测：RF 节点增删明细（id/类型/坐标），比对上一帧
-  const prevRfIdsRef = useRef<Map<string, string>>(new Map());
-  useEffect(() => {
-    const cur = new Map(rfNodes.map(n => [n.id, `${n.type}@${Math.round(n.position.x)},${Math.round(n.position.y)}`]));
-    const prev = prevRfIdsRef.current;
-    const added = [...cur.entries()].filter(([id]) => !prev.has(id)).map(([id, v]) => `${id.slice(0, 8)}(${v})`);
-    const removed = [...prev.entries()].filter(([id]) => !cur.has(id)).map(([id, v]) => `${id.slice(0, 8)}(${v})`);
-    if (added.length || removed.length) {
-      console.error('[白屏排查] rfNodes 增删', JSON.stringify({ total: cur.size, added, removed }));
-    }
-    prevRfIdsRef.current = cur;
-  });
 
   // 数据 → RF 边 + 锚点解析 + 翻边（nodeCenterById/resolveHandles/rfEdges/flipEdgeAnchors）见 useCanvasEdges
   const { rfEdges, flipEdgeAnchors } = useCanvasEdges({
@@ -658,8 +656,6 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           onConnect={curateMode ? undefined : onConnect}
           onConnectEnd={curateMode ? undefined : onConnectEnd}
           onSelectionChange={curateMode ? handleCurateSelectionChange : undefined}
-          // 【临时排查】白屏/镜头滚走：记录每一次镜头变化（含 NaN 非法值——JSON 里显示为 null）与触发事件类型
-          onMove={(e, vp) => { console.error('[白屏排查] 镜头移动', JSON.stringify(vp), e?.type ?? 'programmatic'); }}
           fitView
           fitViewOptions={{ padding: 0.2 }}
           nodesConnectable={!curateMode}
@@ -669,8 +665,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           // 选中显示走自管 data.selected；开启 RF 选择仅为「框选成簇」读取（只有游离节点 selectable=true）
           elementsSelectable
           selectionMode={SelectionMode.Partial}
-          // 框选：Shift+拖拽（RF 默认 selectionKeyCode），平拖平移；「框选模式」按钮已退场。
-          // 框选加入态恒为框选优先：左键拖选、中/右键平移。
+          // BEV-333 框选 PR1：Shift/按钮框选由 useBoxSelect 在 wrapper 捕获阶段自管，
+          // 禁用 RF 原生 Shift 框选防两套并跑；策展加入态仍用 RF 框选（selectionOnDrag）。
+          selectionKeyCode={null}
           selectionOnDrag={curateMode}
           panOnDrag={curateMode ? [1, 2] : true}
           // 删除走自定义二次确认弹窗，禁用 React Flow 自带删除键（避免删了画布却没删库）
@@ -686,6 +683,15 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         >
         </ReactFlow>
       </CanvasErrorBoundary>
+
+      {/* BEV-333 框选 PR1：按钮 / 选框 / 跟手菜单 */}
+      <BoxSelectOverlay
+        enabled={islandMode && !inFocus && !curateMode}
+        armed={boxSelect.armed} setArmed={boxSelect.setArmed}
+        marquee={boxSelect.marquee} result={boxSelect.result}
+        clearResult={boxSelect.clearResult} confirmFormCluster={boxSelect.confirmFormCluster}
+        confirmBatchDelete={boxSelect.confirmBatchDelete}
+      />
 
       <CanvasOverlays
         zoomIn={zoomIn} zoomOut={zoomOut} fitView={fitView}

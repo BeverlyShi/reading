@@ -35,6 +35,8 @@ export interface IslandRegionData {
   autoEditTitle?: boolean;
   /** BEV-333：拖动目标岛显形高亮 */
   isDropTarget?: boolean;
+  /** BEV-333 框选 PR1：圈选命中——蓝描边显形（与 isDropTarget 同款视觉） */
+  isBoxSelected?: boolean;
   [key: string]: unknown;
 }
 export type IslandRegionRFNode = Node<IslandRegionData, 'islandRegion'>;
@@ -62,7 +64,8 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
   // BEV-333 右键新建簇：空岛（0 卡）恒显形——底板就是空簇的可视本体，隐形等于消失
   const isEmpty = (data.cardCount ?? 0) === 0;
   const isSingleCluster = data.totalClusterCount === 1 && !isEmpty;
-  const isDropTarget = data.isDropTarget ?? false;
+  // 框选命中与拖动目标同一套「强制显形+蓝描边」视觉
+  const isDropTarget = (data.isDropTarget ?? false) || (data.isBoxSelected ?? false);
 
   return (
     <div

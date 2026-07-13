@@ -99,6 +99,8 @@ export function useCanvasNodes(opts: {
   handleDeleteEmptyIsland: (islandId: string) => void;
   /** BEV-333 右键新建簇：新建瞬间岛名自动进入编辑 */
   autoEditIslandId: string | null;
+  /** BEV-333 框选 PR1：圈选命中的岛（收尾菜单开着期间的选中高亮）；null=无框选 */
+  boxSelectedIslandIds: Set<string> | null;
   handleToggleCardExpand: (clusterId: string) => void;
   /** 进出进回归：卡头 chevron / 子簇胶囊 / 遗留子簇胶囊点击 → 打开详情页（setDetailClusterId） */
   handleOpenDetail: (clusterId: string) => void;
@@ -145,6 +147,7 @@ export function useCanvasNodes(opts: {
     dragSrcSubtreeIds = new Set(),
     droptargetClusterId,
     droptargetIslandId,
+    boxSelectedIslandIds,
   } = opts;
   const clusters = useCanvasStore(s => s.clusters);
   const pendingPlacementIds = useCanvasStore(s => s.pendingPlacementIds);
@@ -471,12 +474,23 @@ export function useCanvasNodes(opts: {
         // BEV-333：隐形岛显形高亮
         // 岛节点 id 带 'island:' 前缀，落点给的是裸岛 id——比对必须补前缀，否则高亮/隐形岛显形永不生效
         (updated.data as any).isDropTarget = droptargetIslandId != null && node.id === 'island:' + droptargetIslandId;
+        // BEV-333 框选 PR1：圈选命中的岛蓝描边显形（收尾菜单开着期间）
+        (updated.data as any).isBoxSelected = boxSelectedIslandIds != null && boxSelectedIslandIds.has(node.id.slice('island:'.length));
+      }
+      // BEV-333 框选 PR1：命中岛内的卡联动亮选中环（节点岛的可视本体是卡）
+      if (boxSelectedIslandIds && (node.type === 'canvasNode' || node.type === 'conclusionCard')) {
+        const cid = (node.data as any).clusterId;
+        const iid = cid != null ? clusterById.get(cid)?.islandId : null;
+        if (iid && boxSelectedIslandIds.has(iid)) {
+          if (node.type === 'canvasNode') (updated.data as any).selected = true;
+          else (updated.data as any).isSelected = true;
+        }
       }
 
       result.push(updated);
     }
     return result;
-  }, [baseNodes, selectedClusterId, selectedNodeId, highlightClusterId, lineageIds, dragSrcSubtreeIds, droptargetClusterId, droptargetIslandId]);
+  }, [baseNodes, selectedClusterId, selectedNodeId, highlightClusterId, lineageIds, dragSrcSubtreeIds, droptargetClusterId, droptargetIslandId, boxSelectedIslandIds, clusterById]);
 
   return rfNodes;
 }
