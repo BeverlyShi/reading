@@ -12,11 +12,68 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
-import { Trash2, Plus, Minus, Maximize, Loader2, Shuffle, CircleHelp } from 'lucide-react';
+import { Trash2, Plus, Minus, Maximize, Loader2, Shuffle, CircleHelp, FolderPlus } from 'lucide-react';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import { RelationPicker } from './RelationPicker';
 import type { CuratePicks } from './types';
 import type { CanvasCluster, CanvasEdge, CanvasNode, RelationshipType } from '@/services/canvasService';
+import { ghostBadgeText, ghostSubtreeText, type DropTarget } from './canvasDragResolve';
+
+/**
+ * DragGhost — 拖动中的卡片幽灵徽章（fixed 定位，跟手指针）。
+ * 显示卡标题截断、后果文案、子级数目。
+ */
+function DragGhost(props: {
+  screenX: number;
+  screenY: number;
+  cardTitle: string;
+  badgeText: string;
+  subtreeText: string;
+}) {
+  const { screenX, screenY, cardTitle, badgeText, subtreeText } = props;
+  return (
+    <div
+      className="pointer-events-none fixed z-50 rounded-lg bg-background/95 px-3 py-2 shadow-lg border border-[var(--canvas-accent)] backdrop-blur"
+      style={{ left: `${screenX + 8}px`, top: `${screenY + 8}px` }}
+    >
+      <div className="line-clamp-1 text-sm font-medium text-foreground">{cardTitle}</div>
+      {(badgeText || subtreeText) && (
+        <div className="flex items-center gap-1.5 mt-1">
+          {badgeText && <span className="text-xs px-2 py-0.5 rounded-md bg-[var(--canvas-accent)] text-[var(--canvas-accent-title)]">{badgeText}</span>}
+          {subtreeText && <span className="text-xs text-muted-foreground">{subtreeText}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * InsertLine — 插入线（fixed 定位，代表即将插入的位置）。
+ */
+function InsertLine(props: {
+  screenX: number;
+  screenY: number;
+  screenW: number;
+}) {
+  const { screenX, screenY, screenW } = props;
+  return (
+    <div
+      className="pointer-events-none fixed z-40 bg-[var(--canvas-accent)]"
+      style={{
+        left: `${screenX}px`,
+        top: `${screenY}px`,
+        width: `${screenW}px`,
+        height: '3px',
+        borderRadius: '1.5px',
+      }}
+    >
+      <div
+        className="absolute left-0 top-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-[var(--canvas-accent)]"
+        style={{ left: '-8px', top: '50%' }}
+      />
+    </div>
+  );
+}
 
 interface CanvasOverlaysProps {
   // 缩放药丸（宽松结构类型，避免引入 @xyflow/react 的具体函数签名）
@@ -24,15 +81,12 @@ interface CanvasOverlaysProps {
   zoomOut: (o?: { duration?: number }) => void;
   fitView: (o?: { padding?: number; duration?: number }) => void;
   // 整理（右键菜单入口）
-  curateMode: boolean;
   handleRegroup: () => void;
   regrouping: boolean;
   // 快捷键小抄（缩放药丸 ? 开关；状态归 CanvasInner，Esc/点空白统一收口）
   shortcutsOpen: boolean;
   setShortcutsOpen: (v: boolean) => void;
   // 成簇 chip（框选 ≥2 游离节点时浮现，Enter 之外的可见入口）
-  selectedFreeCount: number;
-  handleFormCluster: () => void;
   // 去重指示
   dedupRunning: number;
   // 框选加入（curate）
@@ -44,6 +98,8 @@ interface CanvasOverlaysProps {
   setPaneMenu: (v: { x: number; y: number } | null) => void;
   wrapperRef: RefObject<HTMLDivElement | null>;
   handleCreateFromMenu: () => void;
+  /** BEV-333 右键新建簇：落草稿底板进入命名（命名即创建） */
+  handleCreateClusterFromMenu: () => void;
   // 边信息卡
   selectedCard: CanvasCardSelection | null;
   clusters: CanvasCluster[];
@@ -68,25 +124,62 @@ interface CanvasOverlaysProps {
   dontAskAgain: boolean;
   setDontAskAgain: (v: boolean) => void;
   handleConfirmDelete: () => void;
+  // 卡片拖动幽灵视觉
+  dragging?: boolean;
+  dropTarget?: DropTarget | null;
+  ghostScreenPos?: { x: number; y: number } | null;
+  /** 后代总数（不含自身，直接用于「含 N 子级」文案） */
+  dragSrcSubtreeCount?: number;
+  /** 被拖卡的标题（幽灵徽章主文案） */
+  dragSrcTitle?: string;
+  /** 插入线屏幕坐标（useCardDrag 已按 viewport 换算好；null=不画） */
+  insertLineScreen?: { x: number; y: number; w: number } | null;
 }
 
 export function CanvasOverlays(props: CanvasOverlaysProps) {
   const {
     zoomIn, zoomOut, fitView,
-    curateMode, handleRegroup, regrouping,
+    handleRegroup, regrouping,
     shortcutsOpen, setShortcutsOpen,
-    selectedFreeCount, handleFormCluster,
     dedupRunning, curate, curateCount, curatePicks,
-    paneMenu, setPaneMenu, wrapperRef, handleCreateFromMenu,
+    paneMenu, setPaneMenu, wrapperRef, handleCreateFromMenu, handleCreateClusterFromMenu,
     selectedCard, clusters, nodes, edges, setSelectedCard, handleDeleteEdge, setEditRelEdgeId, handleSaveEdgeLabel,
     editRelEdgeId, handleEditRelSelect,
     pendingDeleteId, setPendingDeleteId, pendingNodeCount, pendingCluster,
     pendingDeleteImpact, setPendingDeleteImpact, deleteError, setDeleteError, dontAskAgain, setDontAskAgain,
     handleConfirmDelete,
+    dragging = false,
+    dropTarget = null,
+    ghostScreenPos = null,
+    dragSrcSubtreeCount = 0,
+    dragSrcTitle = '',
+    insertLineScreen = null,
   } = props;
 
   return (
     <>
+      {/* BEV-333：卡片拖动幽灵视觉 */}
+      {dragging && ghostScreenPos && dropTarget && (
+        <>
+          {/* 幽灵徽章（跟手卡标题 + 后果文案 + 子级数） */}
+          <DragGhost
+            screenX={ghostScreenPos.x}
+            screenY={ghostScreenPos.y}
+            cardTitle={dragSrcTitle}
+            badgeText={ghostBadgeText(dropTarget)}
+            subtreeText={ghostSubtreeText(dragSrcSubtreeCount)}
+          />
+          {/* 插入线（仅 insert 落点且换算出合法屏幕几何时显示） */}
+          {dropTarget.kind === 'insert' && insertLineScreen && insertLineScreen.w > 0 && (
+            <InsertLine
+              screenX={insertLineScreen.x}
+              screenY={insertLineScreen.y}
+              screenW={insertLineScreen.w}
+            />
+          )}
+        </>
+      )}
+
       {/* BEV-226：视图控件（左下竖向药丸）——替换 react-flow 自带粗描边 Controls，统一为 lucide 细描边图标。
           放大 / 缩小 / 适应屏幕，与底部其它浮层同一套圆角 + 阴影语言。 */}
       <div className="absolute bottom-4 left-3 z-10 flex flex-col overflow-hidden rounded-xl border border-[var(--canvas-node-bd)] bg-background/90 shadow-[var(--canvas-shadow)] backdrop-blur">
@@ -156,16 +249,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
         </div>
       )}
 
-      {/* BEV-178 可见入口补齐：框选 ≥2 游离节点 → 底部中央成簇 chip（与 ⏎ 快捷键同一动作）。
-          原顶部「框选/整理」工具条已退场：框选=Shift+拖拽（RF 默认），整理下沉右键菜单。 */}
-      {!curateMode && selectedFreeCount >= 2 && (
-        <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-[var(--canvas-node-bd)] bg-background/95 py-1.5 pl-3 pr-1.5 shadow-[var(--canvas-shadow)] backdrop-blur">
-          <span className="text-xs text-muted-foreground tabular-nums">已选 {selectedFreeCount} 个要点</span>
-          <Button size="sm" className="h-7 rounded-lg" onClick={handleFormCluster}>
-            成簇 ⏎
-          </Button>
-        </div>
-      )}
+      {/* BEV-333 公民统一：旧「框选成簇」chip（BEV-178，只作用于游离节点）已随游离节点退役拆除 */}
 
       {/* BEV-207：去重进行中——画布顶部居中状态条「正在识别重复…」。自动提炼后台跑去重 / 手动「整理重复」共用，
           让「合并」从静默变可见；结束（含失败）由 endDedup 计数归零后自动消失。 */}
@@ -226,6 +310,14 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
             </button>
             <button
               type="button"
+              onClick={handleCreateClusterFromMenu}
+              title="原地落一个空簇，可先命名再填内容（或直接拖卡片进来）"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent"
+            >
+              <FolderPlus className="h-4 w-4 text-[var(--canvas-accent)]" /> 新建簇
+            </button>
+            <button
+              type="button"
               disabled={regrouping}
               onClick={() => { setPaneMenu(null); handleRegroup(); }}
               title="重新按语义分组并重排（已固定/pin 的岛保持不动）"
@@ -244,7 +336,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
               <Maximize className="h-4 w-4 text-[var(--canvas-sum)]" strokeWidth={1.75} /> 回到全览
             </button>
             <div className="mx-1 my-1 h-px bg-border" />
-            <div className="px-2.5 py-1 text-[11px] text-muted-foreground">Shift+拖拽 框选 · ⏎ 成簇</div>
+            <div className="px-2.5 py-1 text-[11px] text-muted-foreground">双击标题改名 · 拖卡片可归组</div>
           </div>
         );
       })()}

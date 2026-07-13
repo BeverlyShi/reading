@@ -7,8 +7,37 @@
  */
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Handle, Position, type Node } from '@xyflow/react';
+import { BookOpen, CornerDownRight, Trash2 } from 'lucide-react';
 import type { NodeDetail } from '@/services/canvasService';
 import type { MergeMember, FusedSection } from './canvasMergeView';
+
+// hover 工具条：看原文 + 深入追问 + 删除（浮于节点上方）。CanvasNode（成员行/卡头）与
+// ConclusionCardNode（子簇胶囊）共用——两处按钮集合与语义必须一致，故从 CanvasNode.tsx 搬来共享文件。
+// 依赖外层容器带 `group relative`：group-hover 显形、absolute bottom-full 定位。
+export function NodeTools({ id, onReadOrigin, onAsk, onDelete }: { id: string; onReadOrigin?: (id: string) => void; onAsk?: (id: string) => void; onDelete?: (id: string) => void }) {
+  if (!onReadOrigin && !onAsk && !onDelete) return null;
+  return (
+    <div className="nodrag absolute bottom-full right-0 z-10 pb-1.5 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto">
+      <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-md">
+        {onReadOrigin && (
+          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onReadOrigin(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--canvas-accent-title)] hover:bg-[var(--canvas-accent-tint)]">
+            <BookOpen className="h-3 w-3" /> 看原文
+          </button>
+        )}
+        {onAsk && (
+          <button type="button" onClick={e => { e.stopPropagation(); onAsk(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-anchor hover:bg-anchor/10">
+            <CornerDownRight className="h-3 w-3" /> 深入追问
+          </button>
+        )}
+        {onDelete && (
+          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onDelete(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10">
+            <Trash2 className="h-3 w-3" /> 删除
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export interface CanvasNodeData {
   label: string;
@@ -42,8 +71,12 @@ export interface CanvasNodeData {
   onReadOrigin?: (id: string) => void;
   /** 编辑落库：写回整节点 label + detail（node_source 置 user） */
   onSaveNode?: (id: string, label: string, detail: NodeDetail) => void;
+  /** 所属簇的 id（卡头时需要删整簇） */
+  clusterId?: string;
   /** 删除整节点 */
   onDeleteNode?: (id: string) => void;
+  /** 删除整个簇（节点行）——卡头与胶囊触发 */
+  onDeleteNodeRow?: (clusterId: string) => void;
   /** 进入编辑时选中本节点（驱动选中环） */
   onSelect?: (id: string) => void;
   /** 加入第一个积木后，确保本节点展开 */
@@ -56,6 +89,8 @@ export interface CanvasNodeData {
   onSetMergePrimary?: (id: string) => void;
   /** 侧面标记数（BEV-204-B facet）：本卡被几条「同一实体不同侧面」建议牵涉 → 卡上标「另N处也讲到」 */
   crossRef?: number;
+  /** BEV-333：卡片拖动 pointerdown 回调（卡头绑定） */
+  onDragPointerDown?: (e: React.PointerEvent) => void;
   [key: string]: unknown;
 }
 export type CanvasRFNode = Node<CanvasNodeData, 'canvasNode'>;
@@ -123,12 +158,29 @@ export function EditableText({
     const el = ref.current;
     if (!el) return;
     el.textContent = value;
-    el.focus();
+    // 聚焦滚动劫持防御（一期白屏同型病根）：focus/选区都会让浏览器悄悄滚动 overflow:hidden 的祖先容器
+    // （含 RF 各层与页面布局容器），RF 的 transform 体系不感知原生滚动 → 内容整体滚出可视区。
+    // preventScroll 只管 focus 本身，WebKit 对 addRange 选区仍可能异步滚动——故快照全部祖先滚动位，
+    // 同步恢复一次 + rAF 再补一拍。
+    const snapshot: Array<[Element, number, number]> = [];
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      snapshot.push([p, p.scrollLeft, p.scrollTop]);
+    }
+    const restore = () => {
+      for (const [p, left, top] of snapshot) {
+        if (p.scrollLeft !== left) p.scrollLeft = left;
+        if (p.scrollTop !== top) p.scrollTop = top;
+      }
+    };
+    el.focus({ preventScroll: true });
     const range = document.createRange();
     range.selectNodeContents(el);
     const sel = window.getSelection();
     sel?.removeAllRanges();
     sel?.addRange(range);
+    restore();
+    const raf = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing]);
 

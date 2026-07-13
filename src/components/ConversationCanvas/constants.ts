@@ -8,21 +8,22 @@ import { ClusterGroupNodeComp } from './ClusterGroupNode';
 import { ConclusionCardNodeComp } from './ConclusionCardNode';
 import { ClusterTitleNodeComp } from './HierarchyNodes';
 import { IslandRegionNodeComp } from './IslandRegionNode';
-import { PendingClusterBoxComp } from './PendingClusterBox';
 import { TreeStationNode } from './TreeStationNode';
+import { EmptyClusterNodeComp } from './EmptyClusterNode';
 import type { HandleSide } from './canvasLayout';
 
 export const NODE_TYPES: NodeTypes = {
   clusterGroup: ClusterGroupNodeComp as NodeTypes[string],
   canvasNode: CanvasNodeComp as NodeTypes[string],
   conclusionCard: ConclusionCardNodeComp as NodeTypes[string],
-  pendingClusterBox: PendingClusterBoxComp as NodeTypes[string],
   // BEV-260 簇标题 pill（钻入聚焦的直接子簇入口）
   clusterTitleNode: ClusterTitleNodeComp as NodeTypes[string],
   // BEV-274 群岛软轮廓区
   islandRegion: IslandRegionNodeComp as NodeTypes[string],
   // BEV-305 树形干支脉络站点
   treeStation: TreeStationNode as NodeTypes[string],
+  // BEV-333 空簇底板（右键新建簇：草稿命名态 + 0 成员空态）
+  emptyCluster: EmptyClusterNodeComp as NodeTypes[string],
 };
 
 /** 合成「未分组」岛的 id（容纳尚未分到任何岛的顶层主题簇，保证 islandMode 下不丢簇） */

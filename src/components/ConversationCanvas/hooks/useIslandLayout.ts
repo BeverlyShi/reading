@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { buildIslandLayout, type IslandInput } from '../canvasIslands';
-import { estimateCanvasNodeSize, CARD_NODE_W, CARD_HEAD_PILL } from '../canvasLayout';
+import { estimateCanvasNodeSize, CARD_NODE_W, CARD_HEAD_PILL, EMPTY_CLUSTER_H } from '../canvasLayout';
 import { estimateCardSize } from '../ConclusionCardNode';
 import { isCardStack, TREE_SIZE, type CollapseState } from '../canvasTree';
 import { UNASSIGNED_ISLAND } from '../constants';
@@ -93,6 +93,8 @@ export function useIslandLayout(opts: {
       const nodesOf = foldedNodes
         .filter(n => n.clusterId === cid)
         .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+      // BEV-333 右键新建簇：0 成员空簇渲 EmptyClusterNode 底板（标题行 + 虚线 CTA），给定高
+      if (nodesOf.length === 0) return { w: CARD_NODE_W, h: EMPTY_CLUSTER_H };
       const GAP = 12;
       let h = 0;
       // 卡头（nodesOf[0]，orderIndex 最小）按话题标题估高；非卡头维持旧估高（结论+摘要+积木）。
@@ -156,11 +158,41 @@ export function useIslandLayout(opts: {
     return m;
   }, [clustersByIsland.map, foldedNodes]);
 
+  // 岛 → 全部簇总数（含子簇）。单簇岛底板隐形化用（totalClusterCount===1 时不可见）。
+  const totalClusterCountByIsland = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const [iid, cs] of clustersByIsland.map) {
+      m.set(iid, cs.length);
+    }
+    return m;
+  }, [clustersByIsland.map]);
+
   const islandById = useMemo(() => new Map(islands.map(i => [i.id, i])), [islands]);
 
   const handleSaveIslandTitle = useCallback((islandId: string, title: string) => {
     void updateIslandTitle(islandId, title);
+    // BEV-333 右键新建簇：空的单簇岛「岛名即簇名」——同步写簇 title，首个节点建成后卡头显示同名
+    const st = useCanvasStore.getState();
+    const cs = st.clusters.filter(c => c.islandId === islandId);
+    if (cs.length === 1 && !st.nodes.some(n => n.clusterId === cs[0].id)) {
+      void st.updateClusterTitle(cs[0].id, title);
+    }
   }, [updateIslandTitle]);
+
+  // BEV-333 右键新建簇：空簇（岛内 0 卡）的删除按钮——逐簇删行；
+  // 最后一簇删除时 canvasService.deleteCluster 的空岛回收会连岛一起清掉。
+  const handleDeleteEmptyIsland = useCallback(async (islandId: string) => {
+    const st = useCanvasStore.getState();
+    const cs = st.clusters.filter(c => c.islandId === islandId);
+    if (cs.some(c => st.nodes.some(n => n.clusterId === c.id))) return; // 兜底：有卡的岛不走删除路（走解散）
+    try {
+      for (const c of cs) await st.removeCluster(c.id);
+      toast('已删除空簇');
+    } catch (e) {
+      console.error('[canvas] 删除空簇失败:', e);
+      toast('删除失败，请重试');
+    }
+  }, []);
 
   // pin 切换：固定取当前布局位置落库（locked=true）；取消固定 → locked=false，下次布局重新参与装箱。
   const handleTogglePin = useCallback((islandId: string) => {
@@ -199,6 +231,44 @@ export function useIslandLayout(opts: {
     }
   }, [regrouping, regroupIslands, restoreIslandSnapshot]);
 
+  /** BEV-333：解散岛（全层级拍平） */
+  const handleDisband = useCallback(async (islandId: string) => {
+    const st = useCanvasStore.getState();
+    const island = st.islands.find(i => i.id === islandId);
+    if (!island) return;
+
+    const disbandResult = await st.disbandIsland(islandId);
+    if (!disbandResult || disbandResult.error) {
+      const message = disbandResult?.error?.message || '解散未完成，可尝试撤销恢复';
+      toast(message, {
+        duration: 8000,
+        action: (disbandResult?.snapshot && disbandResult?.newIslandIds) ? {
+          label: '撤销',
+          onClick: () => {
+            if (disbandResult.snapshot && disbandResult.newIslandIds) {
+              void st.undoDisband(disbandResult.snapshot, disbandResult.newIslandIds);
+            }
+          },
+        } : undefined,
+      });
+      return;
+    }
+
+    // 成功
+    const clusterCount = disbandResult.movedCount ?? 0;
+    toast(`已解散簇「${island.title || '未命名'}」，${clusterCount} 个节点保留在原地`, {
+      duration: 8000,
+      action: (disbandResult.snapshot && disbandResult.newIslandIds) ? {
+        label: '撤销',
+        onClick: () => {
+          if (disbandResult.snapshot && disbandResult.newIslandIds) {
+            void st.undoDisband(disbandResult.snapshot, disbandResult.newIslandIds);
+          }
+        },
+      } : undefined,
+    });
+  }, []);
+
   // 引导（BEV-277/T5 后）：进入群岛模式时若画布已有顶层簇却一个岛都没有（老的平铺画布首次进群岛），
   // 自动批量分组一次把它们装进岛。新提炼的簇已在提炼链按四态落岛，不靠这里——此 effect 只兜底冷启动。
   // 竞态防护：落卡瞬间「岛数仍为 0、但已冒出顶层簇」也满足下方条件，会与落位链（placeCandidateCluster
@@ -230,7 +300,7 @@ export function useIslandLayout(opts: {
   }, [islandMode, islandLayout, regrouping, islandById, updateIslandPosition]);
 
   return {
-    islandLayout, topCountByIsland, cardCountByIsland, islandById,
-    handleSaveIslandTitle, handleTogglePin, handleRegroup, regrouping,
+    islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
+    handleSaveIslandTitle, handleTogglePin, handleDeleteEmptyIsland, handleRegroup, handleDisband, regrouping,
   };
 }

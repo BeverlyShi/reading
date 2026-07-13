@@ -21,46 +21,22 @@
 import { memo, Fragment, useRef, useEffect } from 'react';
 import { type NodeProps } from '@xyflow/react';
 import {
-  BookOpen, ChevronRight, CornerDownRight, Layers, MessageSquareText, Trash2,
+  ChevronRight, Layers, MessageSquareText,
 } from 'lucide-react';
 import type { NodeDetail, Section } from '@/services/canvasService';
 import type { MergeMember, FusedSection } from './canvasMergeView';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { EditableText, EdgeHandles, type CanvasRFNode } from './canvasNodePrimitives';
+import { EditableText, EdgeHandles, NodeTools, type CanvasRFNode } from './canvasNodePrimitives';
 import { AddSection, SectionBlock, SectionEditor, defaultSection } from './canvasNodeSections';
 
 // 对外接口保持不变：把拆到子文件的公共符号在本模块原样再导出（import 站点零改动）。
-export { EditableText, EdgeHandles, EDGE_HANDLE_SIDES } from './canvasNodePrimitives';
+export { EditableText, EdgeHandles, EDGE_HANDLE_SIDES, NodeTools } from './canvasNodePrimitives';
 export type { CanvasNodeData, CanvasRFNode, EdgeHandleSide } from './canvasNodePrimitives';
 export { CanvasNodeReadContent } from './canvasNodeSections';
 
 // 卡内「＋ 添加内容」（AddSection）已搬入 canvasNodeSections（画布卡与详情页共用），此处仅导入。
 
-// hover 工具条：看原文 + 深入追问 + 删除（浮于节点上方）
-function NodeTools({ id, onReadOrigin, onAsk, onDelete }: { id: string; onReadOrigin?: (id: string) => void; onAsk?: (id: string) => void; onDelete?: (id: string) => void }) {
-  if (!onReadOrigin && !onAsk && !onDelete) return null;
-  return (
-    <div className="nodrag absolute bottom-full right-0 z-10 pb-1.5 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto">
-      <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-md">
-        {onReadOrigin && (
-          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onReadOrigin(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--canvas-accent-title)] hover:bg-[var(--canvas-accent-tint)]">
-            <BookOpen className="h-3 w-3" /> 看原文
-          </button>
-        )}
-        {onAsk && (
-          <button type="button" onClick={e => { e.stopPropagation(); onAsk(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-anchor hover:bg-anchor/10">
-            <CornerDownRight className="h-3 w-3" /> 深入追问
-          </button>
-        )}
-        {onDelete && (
-          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onDelete(id); }} className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10">
-            <Trash2 className="h-3 w-3" /> 删除
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
+// hover 工具条 NodeTools 已下沉 canvasNodePrimitives（BEV-333：子簇胶囊复用），本文件顶部原样再导出。
 
 // ×N 角标 + 来源列表浮层（BEV-204）：点角标展开成员（主标记 / 来自第几次 / 设为主 / 拆出）
 // 浮层走 Base UI Popover（Portal 渲染），避免被卡片内层 overflow-hidden 容器裁切（BEV-207）。
@@ -153,11 +129,14 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
   // BEV-297+：统一卡片簇（'card'）卡头——渲「话题标题」(cardTitle=cluster.title) 而非结论(label)，
   // 折叠态只剩标题、隐藏摘要；展开态才显示「摘要 + 积木」（结论不再上卡，仅详情面板可见）。
   const isCard = data.cardTitle != null;
+  // BEV-333 公民统一：节点必属簇（游离节点已退役），卡头恒 pill 壳。
+  // 折叠=40px 单行标题；展开=标题行 + 摘要 + 积木（与卡片展开同层级）。标题存 label（非簇 title）。
+  const isPill = isCard; // 公民统一后节点必属簇，freePill 兼容层已随游离节点拆除
   // 卡片可展开的判据：card 有摘要或积木即可展开；存量节点沿用「有积木」。
   const showChevron = isCard ? (!!detail.summary || hasSections) : hasSections;
   // 标题栏下边线：其下有内容才画（card 折叠态标题栏即卡底，不画分隔线）。
-  const showSummary = !isCard || expanded;
-  const headBorder = isCard ? expanded : true;
+  const showSummary = !isPill || expanded;
+  const headBorder = isPill ? expanded : true;
 
   // 落库辅助：所有编辑最终汇成一次 onSaveNode(id, label, detail)
   const saveLabel = (label: string) => data.onSaveNode?.(id, label.trim() || data.label, detail);
@@ -179,24 +158,36 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
   const radiusCls = 'rounded-xl';
 
   return (
-    <div className={'group relative transition-shadow ' + radiusCls + ' ' + (isCard ? 'w-[340px] ' : (expanded ? 'w-[272px] ' : 'w-[248px] ')) + `${stateCls} ${selectedCls}`}>
-      <NodeTools id={id} onReadOrigin={data.hasSource ? data.onReadOrigin : undefined} onAsk={data.onAskFollowup} onDelete={effEditable ? data.onDeleteNode : undefined} />
+    <div className={'group relative transition-shadow ' + radiusCls + ' ' + (isPill ? 'w-[340px] ' : (expanded ? 'w-[272px] ' : 'w-[248px] ')) + `${stateCls} ${selectedCls}`}>
+      <NodeTools
+        id={id}
+        onReadOrigin={data.hasSource ? data.onReadOrigin : undefined}
+        onAsk={data.onAskFollowup}
+        onDelete={effEditable ? (isCard && data.onDeleteNodeRow && data.clusterId ? (_id: string) => data.onDeleteNodeRow!(data.clusterId!) : data.onDeleteNode) : undefined}
+      />
       <EdgeHandles />
 
       {/* 内层容器：card 用白底淡边 pill（无左色轴）；存量保留钴蓝左色条。圆角靠子块自身控制。
           折叠态 pill 锁 40px 定高（h-10，含边框）——与子簇胶囊同一套壳，圆角观感才一致。 */}
       <div
-        className={'overflow-hidden border bg-[var(--canvas-node)] ' + radiusCls + ' ' + (isCard && !expanded ? 'h-10 ' : '') + (isCard ? 'border-[var(--canvas-rule)]' : 'border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)]')}
+        className={'overflow-hidden border bg-[var(--canvas-node)] ' + radiusCls + ' ' + (isPill && !expanded ? 'h-10 ' : '') + (isPill ? 'border-[var(--canvas-rule)]' : 'border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)]')}
       >
         {/* card 卡头：单行 pill，整个行单击打开详情页；标题双击改名（EditableText 支持）。
             延迟法：onClick 里 setTimeout ~220ms 后触发打开，onDoubleClick 进编辑时 clearTimeout 取消。
             行内：标题(单行 truncate) + 徽章(margin-left auto)。
             样式：白底 --canvas-node、1px 淡边 --canvas-rule、padding 9px 12px、字 13px/600。 */}
-        {isCard ? (
+        {isPill ? (
           <div
-            className={'flex items-center gap-2 px-3 ' + (expanded ? 'py-2' : 'h-full')}
+            // nopan：本行是自定义拖动（useCardDrag）的抓取面——不加会被 React Flow 的画布平移
+            // 抢走手势（两套系统同时听 pointerdown，平移赢 → 拖卡变成拖画布）
+            className={'nopan flex items-center gap-2 px-3 ' + (expanded ? 'py-2' : 'h-full')}
             role="button"
             tabIndex={0}
+            onPointerDown={(e) => {
+              // BEV-333：卡片拖动（不 preventDefault，保住 220ms 单击与双击）
+              if ((e.target as HTMLElement).closest('.nodrag, input, button, [contenteditable]')) return;
+              data.onDragPointerDown?.(e);
+            }}
             onClick={() => {
               if (clickTimerRef.current) return; // 编辑中，容器 onClick 不触发
               clickTimerRef.current = setTimeout(() => {
@@ -211,14 +202,16 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
             <div className="min-w-0 flex-1">
               {effEditable ? (
                 <EditableText
-                  value={data.cardTitle ?? ''} placeholder="未命名话题" singleLine idleClamp
+                  value={isCard ? (data.cardTitle ?? '') : data.label}
+                  placeholder={isCard ? '未命名话题' : '未命名'} singleLine idleClamp
                   autoEdit={!!data.autoFocusTitle}
                   onEditStart={() => data.onSelect?.(id)}
-                  onCommit={t => data.onSaveCardTitle?.(t)}
+                  // 卡头标题存簇 title；游离 pill 标题存节点 label
+                  onCommit={isCard ? (t => data.onSaveCardTitle?.(t)) : saveLabel}
                   className="truncate text-[13px] font-semibold leading-snug text-[var(--canvas-body)]"
                 />
               ) : (
-                <span className="truncate text-[13px] font-semibold leading-snug text-[var(--canvas-body)]">{data.cardTitle}</span>
+                <span className="truncate text-[13px] font-semibold leading-snug text-[var(--canvas-body)]">{isCard ? data.cardTitle : data.label}</span>
               )
               }
             </div>

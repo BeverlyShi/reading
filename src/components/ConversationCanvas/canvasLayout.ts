@@ -34,6 +34,7 @@ const CARD_W_POINT = 248;
 const CARD_HEAD = 38;      // 结论标题行（单行）高度：py-2 + 一行 13px + 分隔线
 const CARD_HEAD_LINE = 20; // BEV-297 修：结论标题每多换一行的增高（13px semibold leading-snug，略高留缝）
 export const CARD_HEAD_PILL = 40; // BEV-305：簇行单行 pill 定高（h-10 含边框；卡头/子簇胶囊/槽位估算三处同口径）
+export const EMPTY_CLUSTER_H = 56; // BEV-333：0 成员空簇的虚线 CTA 占位定高（标题/计数在岛头，EmptyClusterNode 同口径）
 const CARD_LINE = 18;      // 摘要每行高度
 const CARD_PAD = 16;       // 卡片上下留白
 const CARD_CHAR_PX = 13;   // 中文字宽估值

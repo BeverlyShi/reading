@@ -17,6 +17,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } fr
 import { Handle, Position } from '@xyflow/react';
 import { ChevronDown, BookOpen, MessageCirclePlus, Pencil, Plus, X } from 'lucide-react';
 import type { CanvasArchetype, NodeOrigin, NodeSubCard, SubCardItem } from '@/services/canvasService';
+import { NodeTools } from './canvasNodePrimitives';
 
 // BEV-295：结论卡也承载「归属树枝」edge（子簇右挂连线），补四向隐形把手（与 HierarchyNodes 同契约）
 const HANDLE_CLS = '!w-1.5 !h-1.5 !min-w-0 !min-h-0 !border-0 !bg-transparent !opacity-0';
@@ -107,6 +108,10 @@ export interface ConclusionCardData {
   onAddSection?: (clusterId: string, afterNodeId: string | null, label: string) => void;
   /** 删除板块（连其子卡）。 */
   onDeleteSection?: (nodeId: string) => void;
+  /** 删除整个簇（节点行）——仅卡头与胶囊可触发。 */
+  onDeleteNodeRow?: (clusterId: string) => void;
+  /** BEV-333：卡片拖动 pointerdown（胶囊点击拖动触发）。 */
+  onDragPointerDown?: (e: React.PointerEvent) => void;
 }
 
 export const ARCH_LABEL: Record<CanvasArchetype, string> = {
@@ -940,26 +945,43 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
   // 点击=打开详情页：onToggleExpand 在 useCanvasNodes 已接 handleOpenDetail（prop 名沿用旧名，行为已核实）
   if (data.capsule) {
     return (
-      <div
-        className={
-          // pill 样式：白底、淡边、圆角、单行 flex items-center、定高 40px
-          'flex items-center gap-2 h-10 w-full overflow-hidden cursor-pointer rounded-xl border bg-[var(--canvas-node)] px-3 shadow-sm transition-shadow hover:shadow-md ' +
-          (data.isSelected || data.isLineage ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
-          (data.isPlacing ? ' opacity-60' : '')
-        }
-        role="button"
-        title={`展开/收起子话题「${data.title || '未命名'}」`}
-        onClick={e => { e.stopPropagation(); data.onToggleExpand(data.clusterId); }}
-      >
-        <TreeHandles />
-        {/* 单行 pill：标题 + 「+N」徽章（margin-left auto 右对齐）。删掉归属行与右向箭头。 */}
-        <span className="flex-1 truncate text-xs font-medium text-[var(--canvas-body)]">{data.title || '未命名'}</span>
-        {(data.hiddenDescendants ?? 0) > 0 && (
-          <span
-            className="ml-auto flex-none rounded-full px-2 py-0.5 text-[10px] font-semibold text-[var(--canvas-accent)]"
-            style={{ background: 'color-mix(in srgb, var(--canvas-accent) 12%, transparent)' }}
-          >+{data.hiddenDescendants}</span>
-        )}
+      // 外层 group relative：给 hover 工具条当锚点（pill 自身 overflow-hidden 会裁掉 bottom-full 浮层）
+      <div className="group relative h-10 w-full">
+        {/* hover 工具条（与成员行/卡头同款 NodeTools）：看原文=簇级出处、深入追问=锚到首个成员节点、
+            删除=onDeleteNodeRow（原 hover ✕ 收编至此，删除入口唯一化） */}
+        <NodeTools
+          id={data.clusterId}
+          onReadOrigin={data.onReadOrigin}
+          onAsk={data.onAskFollowup && data.items.length > 0 ? () => data.onAskFollowup!(data.items[0].id) : undefined}
+          onDelete={data.onDeleteNodeRow}
+        />
+        <div
+          className={
+            // pill 样式：白底、淡边、圆角、单行 flex items-center、定高 40px
+            // nopan：胶囊整行是自定义拖动（useCardDrag）的抓取面，防画布平移抢手势
+            'nopan flex items-center gap-2 h-10 w-full overflow-hidden cursor-pointer rounded-xl border bg-[var(--canvas-node)] px-3 shadow-sm transition-shadow hover:shadow-md ' +
+            (data.isSelected || data.isLineage ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
+            (data.isPlacing ? ' opacity-60' : '')
+          }
+          role="button"
+          title={`展开/收起子话题「${data.title || '未命名'}」`}
+          onPointerDown={(e) => {
+            // BEV-333：胶囊拖动（跳过 .nodrag=工具条按钮）
+            if ((e.target as HTMLElement).closest('.nodrag')) return;
+            data.onDragPointerDown?.(e);
+          }}
+          onClick={e => { e.stopPropagation(); data.onToggleExpand(data.clusterId); }}
+        >
+          <TreeHandles />
+          {/* 单行 pill：标题 + 「+N」徽章（margin-left auto 右对齐）。删掉归属行与右向箭头。 */}
+          <span className="flex-1 truncate text-xs font-medium text-[var(--canvas-body)]">{data.title || '未命名'}</span>
+          {(data.hiddenDescendants ?? 0) > 0 && (
+            <span
+              className="ml-auto flex-none rounded-full px-2 py-0.5 text-[10px] font-semibold text-[var(--canvas-accent)]"
+              style={{ background: 'color-mix(in srgb, var(--canvas-accent) 12%, transparent)' }}
+            >+{data.hiddenDescendants}</span>
+          )}
+        </div>
       </div>
     );
   }

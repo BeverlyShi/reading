@@ -1269,6 +1269,56 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX idx_chat_evidence_conv ON chat_evidence(conversation_book_id, e_id);
     `,
   },
+  {
+    // v48: 画布公民统一（BEV-333）：游离节点退役——存量「无簇概念节点」原位包一层
+    //  单卡簇（archetype='card'）+ 隐形单簇岛（位置=节点原坐标，未锁定、整理可收编）。
+    //  从此画布只有一种结构公民：岛 > 簇 > 卡；「节点」只是单卡簇的观感（隐形底板）。
+    //  排除：content 内容节点（设计上不属簇、画布不渲染）；已软删节点。
+    //  project 镜头下游离节点的真实坐标在 canvas_layout（难点2），岛坐标优先取该表。
+    //  id 用 randomblob hex（无连字符），与 uuid 同为唯一 TEXT 主键，不影响任何引用。
+    version: 48,
+    sql: `
+      CREATE TEMP TABLE _free_wrap AS
+      SELECT n.id AS node_id, n.book_id, n.project_id, n.label, n.created_at,
+             COALESCE((SELECT l.x FROM canvas_layout l WHERE l.target_kind = 'node' AND l.target_id = n.id LIMIT 1), n.position_x) AS pos_x,
+             COALESCE((SELECT l.y FROM canvas_layout l WHERE l.target_kind = 'node' AND l.target_id = n.id LIMIT 1), n.position_y) AS pos_y,
+             lower(hex(randomblob(16))) AS cid,
+             lower(hex(randomblob(16))) AS iid
+        FROM canvas_nodes n
+       WHERE n.cluster_id IS NULL AND n.is_deleted = 0 AND n.node_type != 'content';
+
+      INSERT INTO canvas_islands (id, book_id, project_id, title, position_x, position_y, position_locked, created_at, title_locked)
+      SELECT iid, book_id, project_id, COALESCE(NULLIF(TRIM(label), ''), '未命名'), pos_x, pos_y, 0, created_at, 0
+        FROM _free_wrap;
+
+      INSERT INTO canvas_clusters (id, book_id, project_id, source_book_id, source_message_id, source_quote,
+                                   title, headline, archetype, cluster_source, parent_cluster_id, island_id,
+                                   position_x, position_y, position_locked, created_at)
+      SELECT cid, book_id, project_id, NULL, NULL, NULL,
+             NULLIF(TRIM(label), ''), NULL, 'card', 'user', NULL, iid,
+             0, 0, 0, created_at
+        FROM _free_wrap;
+
+      UPDATE canvas_nodes
+         SET cluster_id = (SELECT cid FROM _free_wrap w WHERE w.node_id = canvas_nodes.id),
+             order_index = 0, position_x = 0, position_y = 0, position_locked = 0
+       WHERE id IN (SELECT node_id FROM _free_wrap);
+
+      DROP TABLE _free_wrap;
+    `,
+  },
+  {
+    // v49: 岛归属铁律治愈（BEV-333）：island_id 只有顶层簇（parent_cluster_id IS NULL）持有。
+    //  拖拽落子旧实现在「成为子级/同岛插入」时不清 island_id，造成「既是子簇又是某岛顶层」的
+    //  双重身份行 → 渲染层画出幽灵跨岛树枝边。计划生成已修（canvasDragApplyPlan 三分支），
+    //  本迁移一次性洗净存量；随之出现的 0 簇空壳岛由 loadScope 的 deleteEmptyIslands 自愈。
+    version: 49,
+    sql: `
+      UPDATE canvas_clusters
+         SET island_id = NULL
+       WHERE parent_cluster_id IS NOT NULL AND island_id IS NOT NULL;
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {
