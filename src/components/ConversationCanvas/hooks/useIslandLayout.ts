@@ -156,6 +156,15 @@ export function useIslandLayout(opts: {
     return m;
   }, [clustersByIsland.map, foldedNodes]);
 
+  // 岛 → 全部簇总数（含子簇）。单簇岛底板隐形化用（totalClusterCount===1 时不可见）。
+  const totalClusterCountByIsland = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const [iid, cs] of clustersByIsland.map) {
+      m.set(iid, cs.length);
+    }
+    return m;
+  }, [clustersByIsland.map]);
+
   const islandById = useMemo(() => new Map(islands.map(i => [i.id, i])), [islands]);
 
   const handleSaveIslandTitle = useCallback((islandId: string, title: string) => {
@@ -230,7 +239,7 @@ export function useIslandLayout(opts: {
   }, [islandMode, islandLayout, regrouping, islandById, updateIslandPosition]);
 
   return {
-    islandLayout, topCountByIsland, cardCountByIsland, islandById,
+    islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
     handleSaveIslandTitle, handleTogglePin, handleRegroup, regrouping,
   };
 }

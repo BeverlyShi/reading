@@ -389,7 +389,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   });
   // BEV-274 群岛模式布局（clustersByIsland/装箱/pin/落位/整理）见 useIslandLayout
   const {
-    islandLayout, topCountByIsland, cardCountByIsland, islandById,
+    islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
     handleSaveIslandTitle, handleTogglePin, handleRegroup, regrouping,
   } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode });
 
@@ -418,7 +418,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // 数据 → React Flow 节点（群岛概览 / 钻入聚焦 / 游离节点；父子顺序契约在组装处集中保证）见 useCanvasNodes
   const rfNodes = useCanvasNodes({
     foldedNodes, metaByPrimary, clusterBoxes, clusterById,
-    islandLayout, topCountByIsland, cardCountByIsland, islandById,
+    islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
     focusLayout, focusClusterId, inFocus, islandMode, curateMode, scope, onReadSource,
     selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,

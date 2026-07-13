@@ -19,6 +19,8 @@ export interface IslandRegionData {
   clusterCount: number;
   /** BEV-305：岛内全部簇的成员节点总数（用于「N 卡」文案） */
   cardCount?: number;
+  /** 岛内全部簇总数（含子簇）；=1 时底板隐形化 */
+  totalClusterCount?: number;
   /** 合成的「未分组」区不可改名 / 不可 pin */
   editable: boolean;
   /** BEV-275 已 pin（手动定位 / 固定）：buildIslandLayout 视为固定不参与装箱 */
@@ -32,6 +34,7 @@ export type IslandRegionRFNode = Node<IslandRegionData, 'islandRegion'>;
 function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
   const [editing, setEditing] = useState(false);
   const [val, setVal] = useState(data.title);
+  const [hovered, setHovered] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { if (editing) inputRef.current?.select(); }, [editing]);
@@ -44,18 +47,36 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
     else setVal(data.title);
   };
 
+  // 单簇岛底板隐形化：totalClusterCount===1 时底板/岛头默认不可见，hover 淡入虚线框
+  const isSingleCluster = data.totalClusterCount === 1;
+
   return (
     <div
-      className={'relative h-full w-full rounded-[24px] border ' + (data.editable ? 'cursor-move' : '')}
+      className={'relative h-full w-full rounded-[24px] border transition-colors duration-150 ' + (data.editable ? 'cursor-move' : '')}
       style={{
         // 整个岛体即拖拽面（移动该岛）；pill 在更高 z 层覆于其上仍可点，岛外空白仍可平移。
-        // 视觉对齐：1px 实线淡描边（accent 16% 混入）+ 10% 钴蓝底（接近原型深度）。
-        borderColor: 'color-mix(in srgb, var(--canvas-accent) 16%, var(--canvas-node-bd))',
-        background: 'color-mix(in srgb, var(--canvas-accent) 10%, transparent)',
+        // 视觉对齐：
+        // - 多簇岛（default）：1px 实线淡描边（accent 16% 混入）+ 10% 钴蓝底
+        // - 单簇岛（isSingleCluster）：default 不可见、hover 淡入虚线框（accent 8% 描边无底）
+        borderStyle: isSingleCluster && hovered ? 'dashed' : 'solid',
+        borderColor: isSingleCluster && !hovered
+          ? 'transparent'
+          : isSingleCluster && hovered
+            ? 'color-mix(in srgb, var(--canvas-accent) 8%, var(--canvas-node-bd))'
+            : 'color-mix(in srgb, var(--canvas-accent) 16%, var(--canvas-node-bd))',
+        background: isSingleCluster ? 'transparent' : 'color-mix(in srgb, var(--canvas-accent) 10%, transparent)',
       }}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
     >
-      {/* header：岛名双击改名、pin 按钮（nodrag 防止触发拖动） */}
-      <div className="absolute left-4 top-2.5 flex items-center gap-2">
+      {/* header：岛名双击改名、pin 按钮（nodrag 防止触发拖动）；单簇岛时默认隐形、hover 淡入 */}
+      <div
+        className="absolute left-4 top-2.5 flex items-center gap-2 transition-opacity duration-150"
+        style={{
+          opacity: isSingleCluster && !hovered ? 0 : 1,
+          pointerEvents: isSingleCluster && !hovered ? 'none' : 'auto',
+        }}
+      >
         {editing ? (
           <input
             ref={inputRef}
