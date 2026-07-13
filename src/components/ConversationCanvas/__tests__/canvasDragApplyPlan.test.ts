@@ -57,9 +57,26 @@ describe('buildDropPlan', () => {
         expect(plan.reparent).toContainEqual({ clusterId: 'src-1', parentClusterId: 'target-1' });
         // 排序键应为目标子级最大 + 1 = 100 + 1 = 101
         expect(plan.sortKeys).toContainEqual(expect.objectContaining({ clusterId: 'src-1', sortKey: 101 }));
+        // 目标未折叠 → 不带展开指令
+        expect(plan.expandClusterId).toBeUndefined();
         // 同岛不重新指定
         expect(plan.reassignIsland).toHaveLength(0);
       }
+    });
+
+    it('目标折叠时计划带 expandClusterId（落进去的卡不许消失进折叠子树）', () => {
+      const src = buildCluster({ id: 'src-1', islandId: 'island-1' });
+      const target = buildCluster({ id: 'target-1', islandId: 'island-1', collapsed: true });
+
+      const plan = buildDropPlan(
+        { kind: 'child', targetClusterId: 'target-1' },
+        [src, target],
+        'src-1',
+        'island-1',
+        false,
+      );
+
+      expect(plan?.expandClusterId).toBe('target-1');
     });
 
     it('跨岛落成目标的子级，源是单簇岛', () => {

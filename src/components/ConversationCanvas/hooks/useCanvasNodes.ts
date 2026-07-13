@@ -476,7 +476,8 @@ export function useCanvasNodes(opts: {
         (updated.data as any).isHighlighted = highlightClusterId === node.id;
       } else if (node.type === 'islandRegion') {
         // BEV-333：隐形岛显形高亮
-        (updated.data as any).isDropTarget = droptargetIslandId === node.id;
+        // 岛节点 id 带 'island:' 前缀，落点给的是裸岛 id——比对必须补前缀，否则高亮/隐形岛显形永不生效
+        (updated.data as any).isDropTarget = droptargetIslandId != null && node.id === 'island:' + droptargetIslandId;
       }
 
       result.push(updated);

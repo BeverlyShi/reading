@@ -17,6 +17,7 @@ import { useCanvasStore } from '@/stores/canvasStore';
 import { resolveDropTarget, type DropTarget, type DragContext, type DragGeometry } from '../canvasDragResolve';
 import { buildDropPlan, isPlanValid, type DropPlan } from '../canvasDragApplyPlan';
 import { cluNodeId } from '../canvasTree';
+import { UNASSIGNED_ISLAND } from '../constants';
 import type { buildIslandLayout } from '../canvasIslands';
 
 const DRAG_THRESHOLD = 8; // px
@@ -33,6 +34,9 @@ interface DragState {
   dropTarget: DropTarget | null;
   subtreeIds: Set<string>;
   rafId: number | null;
+  /** 游离卡按压点相对岛原点的偏移（flow 坐标）——落空白时按此落位，不让卡左上角跳到指针处 */
+  grabOffX: number;
+  grabOffY: number;
 }
 
 export interface CardDragInfo {
@@ -112,7 +116,8 @@ function buildDragGeometry(
   }
 
   return {
-    islands: islandLayout.islands,
+    // 合成「未分组」区必须排除：它不是真实岛，promote 到它会把 '__unassigned__' 假 id 写进库
+    islands: islandLayout.islands.filter(i => i.id !== UNASSIGNED_ISLAND),
     cardRects,
     subtreeRects,
   };
@@ -131,7 +136,7 @@ function screenToFlow(
 
 export function useCardDrag(opts: {
   islandLayout: ReturnType<typeof buildIslandLayout> | null;
-  onApplyDrop?: (plan: DropPlan, srcClusterId: string, targetTitle?: string) => void;
+  onApplyDrop?: (plan: DropPlan, srcClusterId: string, dropTarget: DropTarget) => void;
   setDragInfo?: Dispatch<SetStateAction<CardDragInfo>>;
 }) {
   const { islandLayout, onApplyDrop, setDragInfo } = opts;
@@ -155,6 +160,8 @@ export function useCardDrag(opts: {
     dropTarget: null,
     subtreeIds: new Set(),
     rafId: null,
+    grabOffX: 0,
+    grabOffY: 0,
   });
 
   const cancelClickRef = useRef(false);
@@ -199,6 +206,20 @@ export function useCardDrag(opts: {
       state.currentY = e.clientY;
       state.subtreeIds = new Set([clusterId]);
 
+      // 游离卡：记录按压点相对岛原点的偏移（flow 坐标），落空白时按抓取偏移落位（原型行为）
+      state.grabOffX = 0;
+      state.grabOffY = 0;
+      if (isSoloIsland && srcIslandId && islandLayout) {
+        const island = islandLayout.islands.find(i => i.id === srcIslandId);
+        if (island) {
+          const pressFlow = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+          if (Number.isFinite(pressFlow.x) && Number.isFinite(pressFlow.y)) {
+            state.grabOffX = pressFlow.x - island.x;
+            state.grabOffY = pressFlow.y - island.y;
+          }
+        }
+      }
+
       // 收集子树（若非游离卡）
       if (!isSoloIsland && clusterById.has(clusterId)) {
         const queue = [clusterId];
@@ -217,7 +238,7 @@ export function useCardDrag(opts: {
       // 注意：此处不发布任何视觉状态——半透明/高亮只在真正进入 dragging（阈值达成）后发布，
       // 否则每次单击按下都会闪一下 drag-src 半透明。
     },
-    [clusters, clusterById],
+    [clusters, clusterById, islandLayout, screenToFlowPosition],
   );
 
   /**
@@ -324,6 +345,13 @@ export function useCardDrag(opts: {
       if (state.status === 'dragging' && state.dropTarget && onApplyDrop) {
         const { dropTarget } = state;
 
+        // blank 落位扣掉抓取偏移：卡按抓取时的手点相对位置落地，不让左上角跳到指针处
+        let dropPos: { x: number; y: number } | undefined;
+        if (dropTarget.kind === 'blank') {
+          const p = screenToFlow(state.currentX, state.currentY, screenToFlowPosition);
+          dropPos = { x: p.x - state.grabOffX, y: p.y - state.grabOffY };
+        }
+
         // 构建并验证计划
         const plan = buildDropPlan(
           dropTarget,
@@ -331,14 +359,11 @@ export function useCardDrag(opts: {
           state.srcClusterId!,
           state.srcIslandId,
           state.srcIsSoloIsland,
-          // dropPos for blank
-          dropTarget.kind === 'blank'
-            ? screenToFlow(state.currentX, state.currentY, screenToFlowPosition)
-            : undefined,
+          dropPos,
         );
 
         if (plan && isPlanValid(plan)) {
-          onApplyDrop(plan, state.srcClusterId!, undefined);
+          onApplyDrop(plan, state.srcClusterId!, dropTarget);
         }
       }
 

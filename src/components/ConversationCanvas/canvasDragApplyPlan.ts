@@ -24,6 +24,8 @@ export interface DropPlan {
   deleteSourceIslandId: string | null;
   /** 游离卡落空白时的移动目标位置 */
   moveIslandTo: { islandId: string; x: number; y: number } | null;
+  /** 落为子级且目标簇处于折叠态时自动展开（原型行为：卡不许「消失」进折叠子树） */
+  expandClusterId?: string | null;
 }
 
 /**
@@ -116,6 +118,11 @@ export function buildDropPlan(
 
       // 仅源簇重设父簇为目标簇（后代不变，树挂在根上自动跟随）
       plan.reparent.push({ clusterId: srcClusterId, parentClusterId: target.targetClusterId });
+
+      // 目标折叠时自动展开，否则落进去的卡直接不可见
+      if (targetCluster.collapsed) {
+        plan.expandClusterId = target.targetClusterId;
+      }
 
       // 跨岛：源子树全部重新指定岛
       if (srcCluster.islandId !== targetCluster.islandId) {

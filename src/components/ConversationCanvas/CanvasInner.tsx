@@ -61,6 +61,7 @@ import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useCanvasNodes } from './hooks/useCanvasNodes';
 import { useCardDrag, type CardDragInfo } from './hooks/useCardDrag';
 import type { DropPlan } from './canvasDragApplyPlan';
+import type { DropTarget } from './canvasDragResolve';
 
 export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null, onOpenAgent }: ConversationCanvasProps) {
   const curateMode = !!curate;
@@ -453,19 +454,22 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     handleSaveIslandTitle, handleTogglePin, handleRegroup, handleDisband, regrouping,
   } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode });
 
-  // BEV-333：卡片拖动落子回调
-  const onApplyCardDrop = useCallback(async (plan: DropPlan, srcClusterId: string) => {
+  // BEV-333：卡片拖动落子回调——toast 文案按落点意图区分（排序≠归属，不能都说「移到 X 下」）
+  const onApplyCardDrop = useCallback(async (plan: DropPlan, srcClusterId: string, dropTarget: DropTarget) => {
     const result = await applyCardDrop(plan, srcClusterId);
-    if (result) {
-      if (plan.reparent.length > 0 && plan.reparent[0].parentClusterId) {
-        const parent = clusters.find(c => c.id === plan.reparent[0].parentClusterId);
-        toast.success(`已移到「${parent?.title || '目标'}」下`);
-      } else if (plan.reparent.length > 0) {
-        toast.success(`已提为顶层`);
-      }
-      // blank 类型（游离卡移动）无提示
+    if (!result) return;
+    if (dropTarget.kind === 'child') {
+      const target = clusterById.get(dropTarget.targetClusterId);
+      toast.success(`已成为「${target?.title || '目标'}」的子级`);
+    } else if (dropTarget.kind === 'insert') {
+      const target = clusterById.get(dropTarget.targetClusterId);
+      toast.success(`已排到「${target?.title || '目标'}」${dropTarget.position === 'before' ? '之前' : '之后'}`);
+    } else if (dropTarget.kind === 'promote') {
+      const island = islandById.get(dropTarget.targetIslandId);
+      toast.success(island?.title ? `已提为「${island.title}」的顶层` : '已提为顶层');
     }
-  }, [clusters, applyCardDrop]);
+    // blank 类型（游离卡移动）无提示
+  }, [applyCardDrop, clusterById, islandById]);
 
   // BEV-333：卡片拖动状态机 + 幽灵徽章
   const { beginPress: beginCardDrag } = useCardDrag({

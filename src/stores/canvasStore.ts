@@ -826,21 +826,25 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         await svc.updateClusterSortKey(clusterId, sortKey);
       }
 
-      // 4. Delete source island（若源是单簇岛）
+      // 4. 落为子级且目标折叠 → 自动展开（原型行为：卡不许「消失」进折叠子树）
+      if (plan.expandClusterId) {
+        await svc.updateClusterCollapsed(plan.expandClusterId, false);
+      }
+
+      // 5. Delete source island（若源是单簇岛）
       if (plan.deleteSourceIslandId) {
         await svc.deleteIsland(plan.deleteSourceIslandId);
       }
 
-      // 5. Move island（游离卡落空白时）——拖动落位=隐式固定（与「拖岛=隐式 pin」同口径），
-      // 防后续自动装箱把用户手放的卡挪走
+      // 6. Move island（游离卡落空白时）——拖动落位=隐式固定，防后续自动装箱把用户手放的卡挪走
       if (plan.moveIslandTo) {
         await svc.updateIslandPosition(plan.moveIslandTo.islandId, plan.moveIslandTo.x, plan.moveIslandTo.y, true);
       }
 
-      // 6. 清理空岛
+      // 7. 清理空岛
       await svc.deleteEmptyIslands(scope).catch(e => console.warn('[canvas] 清理空岛失败:', e));
 
-      // 7. 重读对齐
+      // 8. 重读对齐
       await get().loadScope(scope);
 
       // 返回目标标题供 toast 文案
