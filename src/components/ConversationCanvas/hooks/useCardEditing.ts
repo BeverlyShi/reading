@@ -108,7 +108,7 @@ export function useCardEditing(opts: {
   // 在指定画布坐标落一个游离论点节点；opts.fromNodeId 时连带建一条线（把手拖出建点）。
   // 建好即选中 + 标记 autoFocus，让卡片挂载后自动聚焦标题命名。
   const createNodeAt = useCallback((flowPos: { x: number; y: number }, opts?: { fromNodeId?: string; fromKind?: 'node' | 'cluster'; fromHandle?: string | null; toHandle?: string | null }) => {
-    console.warn('[白屏排查] 新建节点坐标', JSON.stringify(flowPos));
+    console.error('[白屏排查] 新建节点坐标', JSON.stringify(flowPos));
     const id = crypto.randomUUID();
     const node: CanvasNode = {
       id, ...anchor, clusterId: null, label: '',

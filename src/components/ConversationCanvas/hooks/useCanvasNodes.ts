@@ -23,6 +23,37 @@ import { buildStationNodes } from '../canvasSpineAssembly';
 import type { CanvasCluster, CanvasNode, CanvasScope, NodeDetail, NodeSubCard } from '@/services/canvasService';
 
 type FoldResult = ReturnType<typeof foldMergeGroups>;
+
+/**
+ * BEV-333 白屏根修：节点初始尺寸兜底表（按 type）。
+ * React Flow 对「无尺寸信息」的节点渲染为 visibility:hidden，等 ResizeObserver 测量后才显形；
+ * 我们受控模式下每轮重建节点对象都会清掉内部测量值 → 全画布反复经历「隐身→补测→显形」，
+ * 一旦补测通知丢失（真机已复现：ResizeObserver loop 报错同帧），全部节点永久卡在隐身态=画布空白。
+ * 给每个节点填 initialWidth/initialHeight 后 nodeHasDimensions 恒为真，隐身态从机制上消失；
+ * 估算值只影响未测量的首帧，真实尺寸测量后自动覆盖。优先取节点已声明的 style 数值尺寸。
+ */
+const INITIAL_DIM_FALLBACK: Record<string, { w: number; h: number }> = {
+  canvasNode: { w: 240, h: 72 },
+  conclusionCard: { w: 300, h: 160 },
+  clusterTitleNode: { w: 200, h: 40 },
+  treeStation: { w: 16, h: 16 },
+  clusterGroup: { w: 320, h: 200 },
+  islandRegion: { w: 400, h: 280 },
+  pendingClusterBox: { w: 320, h: 200 },
+};
+
+/** 给一批装配完的节点补 initialWidth/initialHeight（已带的不动） */
+function withInitialDims(list: Node[]): Node[] {
+  return list.map(n => {
+    if (n.initialWidth != null && n.initialHeight != null) return n;
+    const fb = INITIAL_DIM_FALLBACK[n.type ?? ''] ?? { w: 220, h: 64 };
+    return {
+      ...n,
+      initialWidth: typeof n.style?.width === 'number' ? n.style.width : fb.w,
+      initialHeight: typeof n.style?.height === 'number' ? n.style.height : fb.h,
+    };
+  });
+}
 type FocusLayout = {
   box: { x: number; y: number; w: number; h: number };
   childIds: string[];
@@ -415,7 +446,7 @@ export function useCanvasNodes(opts: {
       : [];
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
-    return [...pills, ...stationNodes, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
+    return withInitialDims([...pills, ...stationNodes, ...groups, ...pendingBoxNodes, ...children, ...freeNodes]);
   }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, handleDeleteNodeRow, islandMode, islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisband, pendingPlacementIds, flashClusterIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds, onCardDragPointerDown]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点

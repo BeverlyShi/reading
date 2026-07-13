@@ -103,11 +103,11 @@ export function useCanvasViewport(opts: {
         const cx = pos.x + box.width / 2;
         const cy = pos.y + box.height / 2;
         const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        console.warn('[白屏排查] 聚焦 setCenter', { cx, cy, zoom, pendingFocus });
+        console.error('[白屏排查] 聚焦 setCenter', { cx, cy, zoom, pendingFocus });
         setCenter(cx, cy, { zoom, duration: reduceMotion ? 0 : 600 });
       } else {
         // 兜底：拿不到坐标/尺寸/视口时退回原「框住整簇」行为
-        console.warn('[白屏排查] 聚焦兜底 fitView', { pendingFocus });
+        console.error('[白屏排查] 聚焦兜底 fitView', { pendingFocus });
         fitView({ nodes: [{ id: pendingFocus }], padding: 0.3, duration: 300 });
       }
       setHighlightClusterId(pendingFocus);
@@ -147,7 +147,7 @@ export function useCanvasViewport(opts: {
         clearTimeout(t); // 取消可能已排上的 fitView，避免和补偿打架
         if (prev > 0 && w !== prev && !pendingFocusRef.current) {
           const vp = getViewport();
-          console.warn('[白屏排查] 面板改宽补偿平移', { prev, w, vp: JSON.stringify(vp) });
+          console.error('[白屏排查] 面板改宽补偿平移', { prev, w, vp: JSON.stringify(vp) });
           setViewport({ x: vp.x + (w - prev), y: vp.y, zoom: vp.zoom });
         }
         return;
@@ -155,7 +155,7 @@ export function useCanvasViewport(opts: {
       if (pendingFocusRef.current) return;
       clearTimeout(t);
       t = setTimeout(() => {
-        console.warn('[白屏排查] 容器 resize → fitView', { prev, w });
+        console.error('[白屏排查] 容器 resize → fitView', { prev, w });
         fitView({ padding: 0.2, duration: 150 });
       }, 120);
     });

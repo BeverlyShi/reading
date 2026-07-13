@@ -24,6 +24,8 @@ import {
   ConnectionMode,
   SelectionMode,
   useReactFlow,
+  useNodesInitialized,
+  useUpdateNodeInternals,
   type NodeMouseHandler,
   type EdgeMouseHandler,
   type OnSelectionChangeFunc,
@@ -403,7 +405,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       const t = e.target;
       if (t instanceof Document) {
         if (window.scrollX !== 0 || window.scrollY !== 0) {
-          console.warn('[白屏排查] 页面级滚动被归零', window.scrollX, window.scrollY);
+          console.error('[白屏排查] 页面级滚动被归零', window.scrollX, window.scrollY);
           window.scrollTo(0, 0);
         }
         return;
@@ -412,7 +414,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       const isRfLayer = RF_LAYERS.some(c => t.classList.contains(c));
       const isCanvasAncestor = t.contains(el);
       if ((isRfLayer || isCanvasAncestor) && (t.scrollLeft !== 0 || t.scrollTop !== 0)) {
-        console.warn('[白屏排查] 容器滚动被归零', t.tagName, t.className, t.scrollLeft, t.scrollTop);
+        console.error('[白屏排查] 容器滚动被归零', t.tagName, t.className, t.scrollLeft, t.scrollTop);
         t.scrollLeft = 0;
         t.scrollTop = 0;
       }
@@ -553,10 +555,33 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     droptargetIslandId: dragInfo.droptargetIslandId,
   });
 
-  // 【临时排查】内容消失侦测：RF 节点数量变化
+  // BEV-333 白屏根修·看门狗：节点存在却迟迟未完成尺寸测量（测量通知丢失，真机复现过
+  // ResizeObserver loop 报错同帧全员卡隐身）→ 500ms 后用官方 API 强制补测一轮自愈。
+  // initialWidth 兜底（useCanvasNodes）已保证此期间节点可见，看门狗只负责把内部测量值修回来，
+  // 使连线锚点/fitView 恢复精确。正常渲染下 nodesInitialized 一帧内翻真，定时器随即取消，零成本。
+  const nodesInitialized = useNodesInitialized();
+  const updateNodeInternals = useUpdateNodeInternals();
   useEffect(() => {
-    console.warn('[白屏排查] rfNodes 数量', rfNodes.length);
-  }, [rfNodes.length]);
+    if (nodesInitialized || rfNodes.length === 0) return;
+    const t = setTimeout(() => {
+      console.error('[画布自愈] 节点测量停滞，强制补测', rfNodes.length);
+      updateNodeInternals(rfNodes.map(n => n.id));
+    }, 500);
+    return () => clearTimeout(t);
+  }, [nodesInitialized, rfNodes, updateNodeInternals]);
+
+  // 【临时排查】内容消失侦测：RF 节点增删明细（id/类型/坐标），比对上一帧
+  const prevRfIdsRef = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    const cur = new Map(rfNodes.map(n => [n.id, `${n.type}@${Math.round(n.position.x)},${Math.round(n.position.y)}`]));
+    const prev = prevRfIdsRef.current;
+    const added = [...cur.entries()].filter(([id]) => !prev.has(id)).map(([id, v]) => `${id.slice(0, 8)}(${v})`);
+    const removed = [...prev.entries()].filter(([id]) => !cur.has(id)).map(([id, v]) => `${id.slice(0, 8)}(${v})`);
+    if (added.length || removed.length) {
+      console.error('[白屏排查] rfNodes 增删', JSON.stringify({ total: cur.size, added, removed }));
+    }
+    prevRfIdsRef.current = cur;
+  });
 
   // 数据 → RF 边 + 锚点解析 + 翻边（nodeCenterById/resolveHandles/rfEdges/flipEdgeAnchors）见 useCanvasEdges
   const { rfEdges, flipEdgeAnchors } = useCanvasEdges({
@@ -670,7 +695,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           onSelectionChange={curateMode ? handleCurateSelectionChange : handleSelectionChange}
           onSelectionEnd={curateMode ? undefined : handleSelectionEnd}
           // 【临时排查】白屏/镜头滚走：记录每一次镜头变化（含 NaN 非法值——JSON 里显示为 null）与触发事件类型
-          onMove={(e, vp) => { console.warn('[白屏排查] 镜头移动', JSON.stringify(vp), e?.type ?? 'programmatic'); }}
+          onMove={(e, vp) => { console.error('[白屏排查] 镜头移动', JSON.stringify(vp), e?.type ?? 'programmatic'); }}
           fitView
           fitViewOptions={{ padding: 0.2 }}
           nodesConnectable={!curateMode}
