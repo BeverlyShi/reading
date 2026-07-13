@@ -14,7 +14,7 @@ import type { Node } from '@xyflow/react';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { type CanvasRFNode } from '../CanvasNode';
 import { sourceKeyOf, cluNodeId, isCardStack, TREE_SIZE } from '../canvasTree';
-import { estimateCollapsedSize, estimateCanvasNodeSize, CLUSTER_PADDING, type ClusterBox } from '../canvasLayout';
+import { estimateCanvasNodeSize, type ClusterBox } from '../canvasLayout';
 import { UNASSIGNED_ISLAND } from '../constants';
 import { foldMergeGroups } from '../canvasMergeView';
 import { type ConclusionCardData } from '../ConclusionCardNode';
@@ -39,7 +39,6 @@ const INITIAL_DIM_FALLBACK: Record<string, { w: number; h: number }> = {
   treeStation: { w: 16, h: 16 },
   clusterGroup: { w: 320, h: 200 },
   islandRegion: { w: 400, h: 280 },
-  pendingClusterBox: { w: 320, h: 200 },
   emptyCluster: { w: 340, h: 56 },
 };
 
@@ -82,7 +81,6 @@ export function useCanvasNodes(opts: {
   onReadSource?: (bookId: string, seekMs?: number) => void;
   selectedClusterId: string | null;
   selectedNodeId: string | null;
-  selectedFreeIds: Set<string>;
   highlightClusterId: string | null;
   lineageIds?: Set<string> | null; // BEV-305：血缘高亮
   recentClusterId: string | null;
@@ -136,7 +134,7 @@ export function useCanvasNodes(opts: {
     foldedNodes, metaByPrimary, clusterBoxes, clusterById,
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
     focusLayout, focusClusterId, inFocus, islandMode, curateMode, scope, onReadSource,
-    selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds, recentClusterId,
+    selectedClusterId, selectedNodeId, highlightClusterId, lineageIds, recentClusterId,
     dismissedNewId, autoFocusNodeId, autoEditClusterId, expandedIds, setSelectedNodeId,
     sourceColor, dimOpacity,
     handleSaveIslandTitle, handleTogglePin, handleDisband, handleDeleteEmptyIsland, autoEditIslandId, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
@@ -149,7 +147,6 @@ export function useCanvasNodes(opts: {
     droptargetIslandId,
   } = opts;
   const clusters = useCanvasStore(s => s.clusters);
-  const nodes = useCanvasStore(s => s.nodes);
   const pendingPlacementIds = useCanvasStore(s => s.pendingPlacementIds);
   const flashClusterIds = useCanvasStore(s => s.flashClusterIds);
   const unmergeMember = useCanvasStore(s => s.unmergeMember);
@@ -402,72 +399,8 @@ export function useCanvasNodes(opts: {
 
     // 书卡职责已并入顶部范围切换器（点卡进单书画布 / 悬停「阅读·并入画布」），
     // 画布不再渲染书的内容节点——主题画布只剩概念节点与连线（更干净，且书卡不参与连线）。
-
-    // BEV-153：游离节点（不属任何簇）→ 顶层节点，按绝对坐标渲染
-    const freeNodes: CanvasRFNode[] = [];
-    for (const n of foldedNodes) {
-      if (n.clusterId !== null || n.nodeType === 'content') continue;
-      const isExpanded = expandedIds.has(n.id);
-      freeNodes.push({
-        id: n.id,
-        type: 'canvasNode',
-        position: { x: n.positionX, y: n.positionY },
-        data: {
-          label: n.label,
-          detail: n.detail,
-          expanded: isExpanded,
-          // BEV-333 三态统一：游离节点渲同款白 pill（折叠单行标题，与卡头/解散产物无差别）
-          freePill: true,
-          hasSource: false,
-          selected: false, // 由第二层 memo 根据状态覆盖
-          editable: true,
-          autoFocusTitle: autoFocusNodeId === n.id,
-          onToggleExpand: handleToggleExpand,
-          onJumpToSource: handleJumpToSource,
-          onAskFollowup: handleAskFollowup,
-          onSaveNode: handleSaveNodeInline,
-          onDeleteNode: handleDeleteNodeById,
-          onSelect: setSelectedNodeId,
-          onEnsureExpanded: handleEnsureExpanded,
-          merge: metaByPrimary.get(n.id),
-          onUnmergeMember: unmergeMember,
-          onSetMergePrimary: setMergePrimary
-        },
-        zIndex: isExpanded ? 1000 : 2, // 节点卡恒高于连线(1)，连线永不遮挡节点
-        selectable: true, // 仅游离节点可被框选成簇（簇/簇内子节点保持 false）
-        deletable: false,
-      });
-    }
-
-    // BEV-178：框选 ≥2 个游离节点松手后，留一个「刚好包住选中节点」的待成簇框（呼吸态 + 按 ⏎ 提示）。
-    // 纯展示节点：低层、不可选/不可拖、pointer-events:none（组件内），按 Enter 才成簇。
-    const pendingBoxNodes: Node[] = [];
-    if (selectedFreeIds.size >= 2) {
-      const picked = nodes.filter(n => n.clusterId === null && selectedFreeIds.has(n.id));
-      if (picked.length >= 2) {
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        for (const n of picked) {
-          const { w, h } = estimateCollapsedSize(n);
-          minX = Math.min(minX, n.positionX);
-          minY = Math.min(minY, n.positionY);
-          maxX = Math.max(maxX, n.positionX + w);
-          maxY = Math.max(maxY, n.positionY + h);
-        }
-        pendingBoxNodes.push({
-          id: '__pending_cluster_box__',
-          type: 'pendingClusterBox',
-          position: { x: minX - CLUSTER_PADDING, y: minY - CLUSTER_PADDING },
-          data: { count: picked.length },
-          zIndex: 1, // 簇底(0) < 待成簇框(1) ≈ 连线，恒低于节点卡(2)，不遮挡节点内容
-          // pointer-events:none 让框不拦截鼠标——下方节点照常可点、可框选
-          style: { width: maxX - minX + CLUSTER_PADDING * 2, height: maxY - minY + CLUSTER_PADDING * 2, pointerEvents: 'none' },
-          selectable: false,
-          draggable: false,
-          deletable: false,
-          focusable: false,
-        });
-      }
-    }
+    // BEV-333 公民统一：游离节点已退役（v48 迁移包壳 + 生产入口断供），渲染分支与
+    // 框选待成簇框（BEV-178）一并拆除；框选按新模型（合并单卡簇）另行实施。
 
     // BEV-305：树形岛的站点节点
     const stationNodes = islandMode && islandLayout?.stations
@@ -475,8 +408,8 @@ export function useCanvasNodes(opts: {
       : [];
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
-    return withInitialDims([...pills, ...stationNodes, ...groups, ...pendingBoxNodes, ...children, ...freeNodes]);
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, handleDeleteNodeRow, islandMode, islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisband, handleDeleteEmptyIsland, autoEditIslandId, pendingPlacementIds, flashClusterIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, handleAddFirstNode, selectedFreeIds, onCardDragPointerDown]);
+    return withInitialDims([...pills, ...stationNodes, ...groups, ...children]);
+  }, [clusters, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, handleDeleteNodeRow, islandMode, islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisband, handleDeleteEmptyIsland, autoEditIslandId, pendingPlacementIds, flashClusterIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, handleAddFirstNode, onCardDragPointerDown]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构
@@ -491,7 +424,7 @@ export function useCanvasNodes(opts: {
       // clusterId 可能为 null（游离节点），必须判非空，否则 selectedClusterId 为 null 时 null === null 全亮。
       if (node.type === 'canvasNode') {
         const cid = (node.data as any).clusterId;
-        (updated.data as any).selected = selectedNodeId === node.id || (cid != null && selectedClusterId === cid) || selectedFreeIds.has(node.id);
+        (updated.data as any).selected = selectedNodeId === node.id || (cid != null && selectedClusterId === cid);
         (updated.data as any).isLineage = cid != null && lineageIds?.has(cid); // BEV-305
         // BEV-333：拖动视觉——drag-src 半透明 + drop-target 高亮
         if (dragSrcSubtreeIds.size > 0 && cid != null && dragSrcSubtreeIds.has(cid)) {
@@ -543,7 +476,7 @@ export function useCanvasNodes(opts: {
       result.push(updated);
     }
     return result;
-  }, [baseNodes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds, dragSrcSubtreeIds, droptargetClusterId, droptargetIslandId]);
+  }, [baseNodes, selectedClusterId, selectedNodeId, highlightClusterId, lineageIds, dragSrcSubtreeIds, droptargetClusterId, droptargetIslandId]);
 
   return rfNodes;
 }

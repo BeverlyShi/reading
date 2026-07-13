@@ -81,15 +81,12 @@ interface CanvasOverlaysProps {
   zoomOut: (o?: { duration?: number }) => void;
   fitView: (o?: { padding?: number; duration?: number }) => void;
   // 整理（右键菜单入口）
-  curateMode: boolean;
   handleRegroup: () => void;
   regrouping: boolean;
   // 快捷键小抄（缩放药丸 ? 开关；状态归 CanvasInner，Esc/点空白统一收口）
   shortcutsOpen: boolean;
   setShortcutsOpen: (v: boolean) => void;
   // 成簇 chip（框选 ≥2 游离节点时浮现，Enter 之外的可见入口）
-  selectedFreeCount: number;
-  handleFormCluster: () => void;
   // 去重指示
   dedupRunning: number;
   // 框选加入（curate）
@@ -142,9 +139,8 @@ interface CanvasOverlaysProps {
 export function CanvasOverlays(props: CanvasOverlaysProps) {
   const {
     zoomIn, zoomOut, fitView,
-    curateMode, handleRegroup, regrouping,
+    handleRegroup, regrouping,
     shortcutsOpen, setShortcutsOpen,
-    selectedFreeCount, handleFormCluster,
     dedupRunning, curate, curateCount, curatePicks,
     paneMenu, setPaneMenu, wrapperRef, handleCreateFromMenu, handleCreateClusterFromMenu,
     selectedCard, clusters, nodes, edges, setSelectedCard, handleDeleteEdge, setEditRelEdgeId, handleSaveEdgeLabel,
@@ -253,16 +249,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
         </div>
       )}
 
-      {/* BEV-178 可见入口补齐：框选 ≥2 游离节点 → 底部中央成簇 chip（与 ⏎ 快捷键同一动作）。
-          原顶部「框选/整理」工具条已退场：框选=Shift+拖拽（RF 默认），整理下沉右键菜单。 */}
-      {!curateMode && selectedFreeCount >= 2 && (
-        <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-[var(--canvas-node-bd)] bg-background/95 py-1.5 pl-3 pr-1.5 shadow-[var(--canvas-shadow)] backdrop-blur">
-          <span className="text-xs text-muted-foreground tabular-nums">已选 {selectedFreeCount} 个要点</span>
-          <Button size="sm" className="h-7 rounded-lg" onClick={handleFormCluster}>
-            成簇 ⏎
-          </Button>
-        </div>
-      )}
+      {/* BEV-333 公民统一：旧「框选成簇」chip（BEV-178，只作用于游离节点）已随游离节点退役拆除 */}
 
       {/* BEV-207：去重进行中——画布顶部居中状态条「正在识别重复…」。自动提炼后台跑去重 / 手动「整理重复」共用，
           让「合并」从静默变可见；结束（含失败）由 endDedup 计数归零后自动消失。 */}
@@ -349,7 +336,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
               <Maximize className="h-4 w-4 text-[var(--canvas-sum)]" strokeWidth={1.75} /> 回到全览
             </button>
             <div className="mx-1 my-1 h-px bg-border" />
-            <div className="px-2.5 py-1 text-[11px] text-muted-foreground">Shift+拖拽 框选 · ⏎ 成簇</div>
+            <div className="px-2.5 py-1 text-[11px] text-muted-foreground">双击标题改名 · 拖卡片可归组</div>
           </div>
         );
       })()}

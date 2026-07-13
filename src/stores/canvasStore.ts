@@ -113,16 +113,12 @@ interface CanvasStore {
   assignClusterToIsland: (clusterId: string, islandId: string | null) => Promise<void>;
   /** 删一个岛（BEV-277 撤销 independent 落位时清空岛）：解绑成员簇 island_id + 删岛行。落库 + 同步内存 */
   deleteIsland: (islandId: string) => Promise<void>;
-  /** 框选成簇（BEV-153）：插入新簇 + 把选中游离节点改挂进来（换算簇内相对坐标）。落库 + 同步内存 */
-  formCluster: (cluster: CanvasCluster, moves: { id: string; x: number; y: number }[]) => Promise<void>;
   /** 右键新建空簇（BEV-333）：插入 0 成员簇 + 在指定画布坐标为它建单簇岛（建了就在，不命名不消失）。落库 + 同步内存，返回新岛（供进入命名） */
   createEmptyCluster: (cluster: CanvasCluster, pos: { x: number; y: number }) => Promise<CanvasIsland>;
   /** 新建笔记卡（BEV-333 公民统一）：节点=单卡簇+隐形单簇岛（游离节点退役）。落库 + 同步内存 */
   createNoteIsland: (cluster: CanvasCluster, node: CanvasNode, pos: { x: number; y: number }) => Promise<void>;
   /** 更新节点相对位置（拖单节点）：落库 + 同步内存 */
   updateNodePosition: (nodeId: string, x: number, y: number, locked?: boolean) => Promise<void>;
-  /** 新建单个节点（BEV-153 工具栏「+节点」）：落库 + 同步内存 */
-  addNode: (node: CanvasNode) => Promise<void>;
   /** 改节点内容（BEV-153 属性面板：标签/类型/摘要）：落库（置 node_source=user）+ 同步内存 */
   updateNodeContent: (nodeId: string, label: string, detail: CanvasNode['detail']) => Promise<void>;
   /** 删单个节点（BEV-153）：连带删其端点边，落库 + 同步内存。项目镜头删引用节点=exclude 隐藏（BEV-172） */
@@ -382,21 +378,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     }));
   },
 
-  formCluster: async (cluster, moves) => {
-    // 先插空簇行，再把每个游离节点改挂进来（与 insertCluster 同款逐条 execute）
-    await svc.insertCluster(cluster, [], []);
-    for (const m of moves) {
-      await svc.updateNodeCluster(m.id, cluster.id, m.x, m.y, true);
-    }
-    const moveMap = new Map(moves.map(m => [m.id, m]));
-    set(state => ({
-      clusters: [...state.clusters, cluster],
-      nodes: state.nodes.map(n => {
-        const m = moveMap.get(n.id);
-        return m ? { ...n, clusterId: cluster.id, positionX: m.x, positionY: m.y, positionLocked: true } : n;
-      }),
-    }));
-  },
+  // 旧 formCluster（BEV-153 框选成簇，作用于游离节点）已随公民统一退役——
+  // 框选按新模型（合并单卡簇）另行实施。
 
   createEmptyCluster: async (cluster, pos) => {
     const scope = get().scope;
@@ -445,13 +428,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     });
   },
 
-  addNode: async (node) => {
-    await svc.insertNode(node);
-    set(state => ({
-      nodes: [...state.nodes, node],
-      ...(state.recentClusterId && node.clusterId === state.recentClusterId ? { recentClusterId: null } : {}),
-    }));
-  },
+  // 旧 addNode（BEV-153 建游离节点）已随公民统一退役——新建一律走 createNoteIsland。
 
   updateNodeContent: async (nodeId, label, detail) => {
     const scope = get().scope;

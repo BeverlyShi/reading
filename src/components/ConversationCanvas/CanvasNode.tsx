@@ -129,9 +129,9 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
   // BEV-297+：统一卡片簇（'card'）卡头——渲「话题标题」(cardTitle=cluster.title) 而非结论(label)，
   // 折叠态只剩标题、隐藏摘要；展开态才显示「摘要 + 积木」（结论不再上卡，仅详情面板可见）。
   const isCard = data.cardTitle != null;
-  // BEV-333 三态统一：游离节点与「簇内卡头 / 解散产物」同款白 pill 壳（freePill 由游离分支装配）。
+  // BEV-333 公民统一：节点必属簇（游离节点已退役），卡头恒 pill 壳。
   // 折叠=40px 单行标题；展开=标题行 + 摘要 + 积木（与卡片展开同层级）。标题存 label（非簇 title）。
-  const isPill = isCard || !!data.freePill;
+  const isPill = isCard; // 公民统一后节点必属簇，freePill 兼容层已随游离节点拆除
   // 卡片可展开的判据：card 有摘要或积木即可展开；存量节点沿用「有积木」。
   const showChevron = isCard ? (!!detail.summary || hasSections) : hasSections;
   // 标题栏下边线：其下有内容才画（card 折叠态标题栏即卡底，不画分隔线）。

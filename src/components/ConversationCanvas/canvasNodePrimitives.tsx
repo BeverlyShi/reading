@@ -53,8 +53,6 @@ export interface CanvasNodeData {
   onSaveCardTitle?: (title: string) => void;
   /** BEV-305：折叠簇的隐藏后代数（卡头「+N」徽章），仅卡头装配；0/缺省不显示 */
   hiddenDescendants?: number;
-  /** BEV-333 三态统一：游离节点渲同款白 pill（折叠=40px 单行 label，展开=标题行+摘要+积木）；仅游离分支装配 */
-  freePill?: boolean;
   /** 展开态（由上层组件 state 驱动，不落库） */
   expanded?: boolean;
   /** 所属簇是否有对话来源（source_message_id 非空），决定「来自对话」入口是否显示 */
