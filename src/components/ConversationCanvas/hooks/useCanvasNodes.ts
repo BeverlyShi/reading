@@ -77,6 +77,7 @@ export function useCanvasNodes(opts: {
   handleAddSection: (clusterId: string, afterNodeId: string | null, label: string) => void;
   handleDeleteNodeById: (id: string) => void;
   requestDeleteCluster: (id: string) => void;
+  handleDeleteNodeRow: (clusterId: string) => void;
   handleSaveClusterTitle: (clusterId: string, title: string) => void;
   handleExitFocus: (cid: string) => void;
   handleToggleExpand: (nodeId: string) => void;
@@ -94,7 +95,7 @@ export function useCanvasNodes(opts: {
     sourceColor, dimOpacity,
     handleSaveIslandTitle, handleTogglePin, handleDisband, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
-    handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
+    handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleDeleteNodeRow, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
   } = opts;
   const clusters = useCanvasStore(s => s.clusters);
@@ -161,10 +162,12 @@ export function useCanvasNodes(opts: {
                 label: n.label, detail: n.detail, expanded,
                 // BEV-297+：卡头渲话题标题(cluster.title)而非结论；改标题落到簇 title（不写结论 label）
                 // BEV-305：折叠簇的隐藏后代数（卡头「+N」徽章）只装给卡头
+                // BEV-333：卡头删除按钮删整簇（单节点卡）或单节点（多节点卡保留板块）
                 ...(isHead ? {
                   cardTitle: headTitle,
                   onSaveCardTitle: (t: string) => handleEditSaveTitle(c.id, t),
                   hiddenDescendants: islandLayout?.hiddenCounts?.get(cluNodeId(c.id)) ?? 0,
+                  onDeleteNodeRow: members.length === 1 ? handleDeleteNodeRow : undefined,
                 } : {}),
                 hasSource: !!c.sourceMessageId,
                 clusterId: c.id, // 供第二层 memo 做「选簇 → 成员联动亮」比对
@@ -212,6 +215,7 @@ export function useCanvasNodes(opts: {
             onAskFollowup: handleAskFollowup, // BEV-294 / PR4：复用 BEV-132 锚点追问（要点级 + 卡级）
             hiddenDescendants, // BEV-305：折叠簇的隐藏后代数（用于「+N」徽章）
             // BEV-294 / PR6：编辑模式（策展模式下关闭，避免与合并/审阅操作打架）
+            onDeleteNodeRow: handleDeleteNodeRow,
             ...(curateMode ? {} : {
               onEditSaveText: handleEditSaveText, onEditSaveSubCard: handleEditSaveSubCard,
               onEditSaveHeadline: handleEditSaveHeadline, onEditSaveTitle: handleEditSaveTitle,
@@ -390,7 +394,7 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...stationNodes, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, islandMode, islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisband, pendingPlacementIds, flashClusterIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, handleDeleteNodeRow, islandMode, islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisband, pendingPlacementIds, flashClusterIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构

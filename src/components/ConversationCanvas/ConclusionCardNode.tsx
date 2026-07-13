@@ -107,6 +107,8 @@ export interface ConclusionCardData {
   onAddSection?: (clusterId: string, afterNodeId: string | null, label: string) => void;
   /** 删除板块（连其子卡）。 */
   onDeleteSection?: (nodeId: string) => void;
+  /** 删除整个簇（节点行）——仅卡头与胶囊可触发。 */
+  onDeleteNodeRow?: (clusterId: string) => void;
 }
 
 export const ARCH_LABEL: Record<CanvasArchetype, string> = {
@@ -943,7 +945,7 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
       <div
         className={
           // pill 样式：白底、淡边、圆角、单行 flex items-center、定高 40px
-          'flex items-center gap-2 h-10 w-full overflow-hidden cursor-pointer rounded-xl border bg-[var(--canvas-node)] px-3 shadow-sm transition-shadow hover:shadow-md ' +
+          'group flex items-center gap-2 h-10 w-full overflow-hidden cursor-pointer rounded-xl border bg-[var(--canvas-node)] px-3 shadow-sm transition-shadow hover:shadow-md ' +
           (data.isSelected || data.isLineage ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
           (data.isPlacing ? ' opacity-60' : '')
         }
@@ -959,6 +961,19 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
             className="ml-auto flex-none rounded-full px-2 py-0.5 text-[10px] font-semibold text-[var(--canvas-accent)]"
             style={{ background: 'color-mix(in srgb, var(--canvas-accent) 12%, transparent)' }}
           >+{data.hiddenDescendants}</span>
+        )}
+        {/* 删除按钮：hover 出现，nodrag nopan 禁止交互传递 */}
+        {data.onDeleteNodeRow && (
+          <button
+            type="button"
+            aria-label="删除节点"
+            title="删除这个节点"
+            className="nodrag nopan flex-none rounded-md p-0.5 text-[var(--canvas-sum)] opacity-0 transition-all group-hover:opacity-100 hover:bg-destructive/10 hover:text-destructive"
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => { e.stopPropagation(); data.onDeleteNodeRow!(data.clusterId); }}
+          >
+            <X className="h-4 w-4" />
+          </button>
         )}
       </div>
     );

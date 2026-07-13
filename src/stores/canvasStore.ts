@@ -11,6 +11,7 @@ import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, 
 import { regroupIslands as svcRegroupIslands } from '@/services/islandGroupingService';
 import type { Citation } from '@/services/aiChatService';
 import { orderIslandClusters, buildScatterPositions, buildDisbandSnapshot, planRestore } from './canvasDisband';
+import { buildNodeDeleteSnapshot, planChildPromotion, planDeleteRestore, type NodeDeleteSnapshot } from './canvasNodeDelete';
 
 interface CanvasStore {
   /** 当前画布范围（BEV-157 / A-3）：book 镜头=单书，project 镜头=项目全景。null=未载入 */
@@ -148,6 +149,11 @@ interface CanvasStore {
   disbandIsland: (islandId: string) => Promise<{ snapshot?: any; movedCount?: number; newIslandIds?: string[]; error?: Error } | null>;
   /** 撤销解散（BEV-333）：按快照恢复源岛及其簇层级关系。返回 { skippedCount } */
   undoDisband: (snapshot: any, newIslandIds: string[]) => Promise<{ skippedCount: number }>;
+
+  /** 删除节点行（簇本身）：删前先提升直接子簇，置岛内顶层/沉底待归位，8s 可撤销。返回 { snapshot, childCount, error? } */
+  deleteNodeRow: (clusterId: string) => Promise<{ snapshot?: any; childCount?: number; error?: Error } | null>;
+  /** 撤销删除节点行：恢复被删簇及其子簇关系。返回 { skippedCount } */
+  undoNodeDelete: (snapshot: any) => Promise<{ skippedCount: number }>;
 
   /** 清空内存（切书时用） */
   reset: () => void;
@@ -682,6 +688,111 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       return { skippedCount: plan.skippedIds.size };
     } catch (e) {
       console.error('[canvas] 撤销解散失败:', e);
+      return { skippedCount: 0 };
+    }
+  },
+
+  deleteNodeRow: async (clusterId) => {
+    const state = get();
+    const scope = state.scope;
+    if (!scope) return null;
+
+    const cluster = state.clusters.find(c => c.id === clusterId);
+    if (!cluster) return null; // 簇不存在
+
+    // 获取该簇所属岛（authoritative islandId：沿 parent 链求解）
+    const effectiveIslandId = (() => {
+      let c: CanvasCluster | undefined = cluster;
+      while (c) {
+        if (c.islandId) return c.islandId;
+        const parentId: string | null = c.parentClusterId;
+        c = parentId ? state.clusters.find(x => x.id === parentId) : undefined;
+      }
+      return null;
+    })();
+
+    try {
+      // 快照
+      const snapshot = buildNodeDeleteSnapshot(cluster, state.nodes, state.edges, state.clusters);
+      const childCount = snapshot.childStates.length;
+
+      // 直接子簇提升计划
+      const promotionPlan = planChildPromotion(state.clusters, clusterId, effectiveIslandId || '');
+
+      // 逐个子簇：提升到岛顶层、沉底待归位
+      for (const {id, newSortKey} of promotionPlan) {
+        await svc.updateClusterParent(id, null);
+        if (effectiveIslandId) {
+          await svc.assignClusterToIsland(id, effectiveIslandId);
+        }
+        await svc.updateClusterSortKey(id, newSortKey);
+      }
+
+      // 删簇
+      await svc.deleteCluster(clusterId);
+
+      // 重读对齐
+      await get().loadScope(scope);
+
+      // 置 flash 集合（1600ms 脉冲）— 提升的子簇 id
+      set(s => {
+        const next = new Set(s.flashClusterIds ?? new Set());
+        for (const {id} of promotionPlan) next.add(id);
+        return { flashClusterIds: next };
+      });
+      setTimeout(() => {
+        set(s => {
+          const next = new Set(s.flashClusterIds ?? new Set());
+          for (const {id} of promotionPlan) next.delete(id);
+          return { flashClusterIds: next };
+        });
+      }, 1600);
+
+      return { snapshot, childCount, error: undefined };
+    } catch (e) {
+      const error = e instanceof Error ? e : new Error(String(e));
+      console.error('[canvas] 删除节点行失败:', error);
+      // Best-effort 重读对齐
+      try {
+        if (scope) await get().loadScope(scope);
+      } catch (loadErr) {
+        console.warn('[canvas] 失败恢复时重读对齐失败:', loadErr);
+      }
+      return { snapshot: buildNodeDeleteSnapshot(cluster, state.nodes, state.edges, state.clusters), error };
+    }
+  },
+
+  undoNodeDelete: async (snapshot: NodeDeleteSnapshot) => {
+    const state = get();
+    const scope = state.scope;
+    if (!scope) return { skippedCount: 0 };
+
+    try {
+      const plan = planDeleteRestore(snapshot, state.clusters);
+
+      // 恢复被删簇及其成员节点、边
+      // 先插入簇、节点、边
+      await svc.insertCluster(snapshot.cluster, snapshot.memberNodes, snapshot.touchingEdges);
+
+      // 恢复直接子簇的父级关系与排序（缺失则跳过）
+      for (const childState of snapshot.childStates) {
+        if (!plan.skippedIds.has(childState.id)) {
+          await svc.updateClusterParent(childState.id, childState.parentClusterId);
+          if (childState.islandId != null) {
+            await svc.assignClusterToIsland(childState.id, childState.islandId);
+          }
+          if (childState.sortKey != null) {
+            await svc.updateClusterSortKey(childState.id, childState.sortKey);
+          }
+        }
+      }
+
+      // 重读对齐
+      await get().loadScope(scope);
+
+      return { skippedCount: plan.skippedIds.size };
+    } catch (e) {
+      console.error('[canvas] 撤销删除节点行失败:', e);
       return { skippedCount: 0 };
     }
   },

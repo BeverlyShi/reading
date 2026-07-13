@@ -42,8 +42,12 @@ export interface CanvasNodeData {
   onReadOrigin?: (id: string) => void;
   /** 编辑落库：写回整节点 label + detail（node_source 置 user） */
   onSaveNode?: (id: string, label: string, detail: NodeDetail) => void;
+  /** 所属簇的 id（卡头时需要删整簇） */
+  clusterId?: string;
   /** 删除整节点 */
   onDeleteNode?: (id: string) => void;
+  /** 删除整个簇（节点行）——卡头与胶囊触发 */
+  onDeleteNodeRow?: (clusterId: string) => void;
   /** 进入编辑时选中本节点（驱动选中环） */
   onSelect?: (id: string) => void;
   /** 加入第一个积木后，确保本节点展开 */

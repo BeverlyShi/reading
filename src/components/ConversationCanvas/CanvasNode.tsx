@@ -180,7 +180,12 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
 
   return (
     <div className={'group relative transition-shadow ' + radiusCls + ' ' + (isCard ? 'w-[340px] ' : (expanded ? 'w-[272px] ' : 'w-[248px] ')) + `${stateCls} ${selectedCls}`}>
-      <NodeTools id={id} onReadOrigin={data.hasSource ? data.onReadOrigin : undefined} onAsk={data.onAskFollowup} onDelete={effEditable ? data.onDeleteNode : undefined} />
+      <NodeTools
+        id={id}
+        onReadOrigin={data.hasSource ? data.onReadOrigin : undefined}
+        onAsk={data.onAskFollowup}
+        onDelete={effEditable ? (isCard && data.onDeleteNodeRow && data.clusterId ? (_id: string) => data.onDeleteNodeRow!(data.clusterId!) : data.onDeleteNode) : undefined}
+      />
       <EdgeHandles />
 
       {/* 内层容器：card 用白底淡边 pill（无左色轴）；存量保留钴蓝左色条。圆角靠子块自身控制。

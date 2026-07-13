@@ -72,6 +72,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const updateClusterPosition = useCanvasStore(s => s.updateClusterPosition);
   const setClusterExpanded = useCanvasStore(s => s.setClusterExpanded);
   const formCluster = useCanvasStore(s => s.formCluster);
+  const deleteNodeRow = useCanvasStore(s => s.deleteNodeRow);
+  const undoNodeDelete = useCanvasStore(s => s.undoNodeDelete);
   const pendingFocus = useCanvasStore(s => s.pendingFocusClusterId);
   // BEV-174：刚提炼落地的新簇 id（持续「新」标 + 虚线发光框，由 store 在用户编辑/撤销/切书时清）
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
@@ -171,6 +173,45 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // 溯源/看原文/追问回调（handleJumpToSource / handleAskFollowup / handleReadOrigin / handleCardReadOrigin）见 useSourceNavigation
   const { handleJumpToSource, handleAskFollowup, handleReadOrigin, handleCardReadOrigin } =
     useSourceNavigation({ nodeById, clusterById, onReadSource });
+
+  // 删除节点行（簇本身）——直接执行 + 8s 可撤销（BEV-333）
+  const handleDeleteNodeRow = useCallback((clusterId: string) => {
+    (async () => {
+      try {
+        const cluster = clusters.find(c => c.id === clusterId);
+        if (!cluster) return;
+        const result = await deleteNodeRow(clusterId);
+        if (result?.error) {
+          toast.error(`删除失败: ${result.error.message}`, { duration: 5000 });
+          return;
+        }
+        if (!result) return;
+
+        const clusterTitle = cluster.title || '（未命名）';
+        const message = result.childCount && result.childCount > 0
+          ? `已删除节点「${clusterTitle}」，${result.childCount} 个子级已移到簇底部待归位`
+          : `已删除节点「${clusterTitle}」`;
+
+        toast.success(message, {
+          duration: 8000,
+          action: {
+            label: '撤销',
+            onClick: async () => {
+              try {
+                const undoResult = await undoNodeDelete(result.snapshot);
+                toast.success(`已恢复节点「${clusterTitle}」${undoResult.skippedCount > 0 ? `（${undoResult.skippedCount} 个子级因变更已跳过）` : ''}`);
+              } catch (e) {
+                toast.error(`撤销失败: ${e instanceof Error ? e.message : String(e)}`);
+              }
+            },
+          },
+        });
+      } catch (e) {
+        console.error('[canvas] 删除节点行失败:', e);
+        toast.error(`删除失败: ${e instanceof Error ? e.message : String(e)}`, { duration: 5000 });
+      }
+    })();
+  }, [clusters, deleteNodeRow, undoNodeDelete]);
 
   // 结论卡/节点编辑落库 + 新建（编辑保存 / createNodeAt / 卡内保存 / 删节点 / 改簇名）见 useCardEditing
   const {
@@ -426,7 +467,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     sourceColor, dimOpacity,
     handleSaveIslandTitle, handleTogglePin, handleDisband, handleToggleCardExpand, handleOpenDetail, handleCardReadOrigin,
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
-    handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleSaveClusterTitle, handleExitFocus,
+    handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleDeleteNodeRow, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
   });
 
