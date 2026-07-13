@@ -25,12 +25,19 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import App from "./App";
+import { installGlobalErrorHandlers } from "@/services/errorLogSink";
+import AppErrorBoundary from "@/components/AppErrorBoundary";
+
+// 安装全局错误处理器（开发态激活）
+installGlobalErrorHandlers();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <TooltipProvider>
-      <App />
-    </TooltipProvider>
+    <AppErrorBoundary>
+      <TooltipProvider>
+        <App />
+      </TooltipProvider>
+    </AppErrorBoundary>
   </React.StrictMode>
 );
 
