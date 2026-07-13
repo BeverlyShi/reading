@@ -17,6 +17,63 @@ import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import { RelationPicker } from './RelationPicker';
 import type { CuratePicks } from './types';
 import type { CanvasCluster, CanvasEdge, CanvasNode, RelationshipType } from '@/services/canvasService';
+import { ghostBadgeText, ghostSubtreeText, type DropTarget } from './canvasDragResolve';
+
+/**
+ * DragGhost — 拖动中的卡片幽灵徽章（fixed 定位，跟手指针）。
+ * 显示卡标题截断、后果文案、子级数目。
+ */
+function DragGhost(props: {
+  screenX: number;
+  screenY: number;
+  cardTitle: string;
+  badgeText: string;
+  subtreeText: string;
+}) {
+  const { screenX, screenY, cardTitle, badgeText, subtreeText } = props;
+  return (
+    <div
+      className="pointer-events-none fixed z-50 rounded-lg bg-background/95 px-3 py-2 shadow-lg border border-[var(--canvas-accent)] backdrop-blur"
+      style={{ left: `${screenX + 8}px`, top: `${screenY + 8}px` }}
+    >
+      <div className="line-clamp-1 text-sm font-medium text-foreground">{cardTitle}</div>
+      {(badgeText || subtreeText) && (
+        <div className="flex items-center gap-1.5 mt-1">
+          {badgeText && <span className="text-xs px-2 py-0.5 rounded-md bg-[var(--canvas-accent)] text-[var(--canvas-accent-title)]">{badgeText}</span>}
+          {subtreeText && <span className="text-xs text-muted-foreground">{subtreeText}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * InsertLine — 插入线（fixed 定位，代表即将插入的位置）。
+ */
+function InsertLine(props: {
+  screenX: number;
+  screenY: number;
+  screenW: number;
+}) {
+  const { screenX, screenY, screenW } = props;
+  return (
+    <div
+      className="pointer-events-none fixed z-40 bg-[var(--canvas-accent)]"
+      style={{
+        left: `${screenX}px`,
+        top: `${screenY}px`,
+        width: `${screenW}px`,
+        height: '3px',
+        borderRadius: '1.5px',
+      }}
+    >
+      <div
+        className="absolute left-0 top-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-[var(--canvas-accent)]"
+        style={{ left: '-8px', top: '50%' }}
+      />
+    </div>
+  );
+}
 
 interface CanvasOverlaysProps {
   // 缩放药丸（宽松结构类型，避免引入 @xyflow/react 的具体函数签名）
@@ -68,6 +125,16 @@ interface CanvasOverlaysProps {
   dontAskAgain: boolean;
   setDontAskAgain: (v: boolean) => void;
   handleConfirmDelete: () => void;
+  // 卡片拖动幽灵视觉
+  dragging?: boolean;
+  dropTarget?: DropTarget | null;
+  ghostScreenPos?: { x: number; y: number } | null;
+  /** 后代总数（不含自身，直接用于「含 N 子级」文案） */
+  dragSrcSubtreeCount?: number;
+  /** 被拖卡的标题（幽灵徽章主文案） */
+  dragSrcTitle?: string;
+  /** 插入线屏幕坐标（useCardDrag 已按 viewport 换算好；null=不画） */
+  insertLineScreen?: { x: number; y: number; w: number } | null;
 }
 
 export function CanvasOverlays(props: CanvasOverlaysProps) {
@@ -83,10 +150,38 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
     pendingDeleteId, setPendingDeleteId, pendingNodeCount, pendingCluster,
     pendingDeleteImpact, setPendingDeleteImpact, deleteError, setDeleteError, dontAskAgain, setDontAskAgain,
     handleConfirmDelete,
+    dragging = false,
+    dropTarget = null,
+    ghostScreenPos = null,
+    dragSrcSubtreeCount = 0,
+    dragSrcTitle = '',
+    insertLineScreen = null,
   } = props;
 
   return (
     <>
+      {/* BEV-333：卡片拖动幽灵视觉 */}
+      {dragging && ghostScreenPos && dropTarget && (
+        <>
+          {/* 幽灵徽章（跟手卡标题 + 后果文案 + 子级数） */}
+          <DragGhost
+            screenX={ghostScreenPos.x}
+            screenY={ghostScreenPos.y}
+            cardTitle={dragSrcTitle}
+            badgeText={ghostBadgeText(dropTarget)}
+            subtreeText={ghostSubtreeText(dragSrcSubtreeCount)}
+          />
+          {/* 插入线（仅 insert 落点且换算出合法屏幕几何时显示） */}
+          {dropTarget.kind === 'insert' && insertLineScreen && insertLineScreen.w > 0 && (
+            <InsertLine
+              screenX={insertLineScreen.x}
+              screenY={insertLineScreen.y}
+              screenW={insertLineScreen.w}
+            />
+          )}
+        </>
+      )}
+
       {/* BEV-226：视图控件（左下竖向药丸）——替换 react-flow 自带粗描边 Controls，统一为 lucide 细描边图标。
           放大 / 缩小 / 适应屏幕，与底部其它浮层同一套圆角 + 阴影语言。 */}
       <div className="absolute bottom-4 left-3 z-10 flex flex-col overflow-hidden rounded-xl border border-[var(--canvas-node-bd)] bg-background/90 shadow-[var(--canvas-shadow)] backdrop-blur">

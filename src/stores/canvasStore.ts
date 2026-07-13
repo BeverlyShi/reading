@@ -12,6 +12,7 @@ import { regroupIslands as svcRegroupIslands } from '@/services/islandGroupingSe
 import type { Citation } from '@/services/aiChatService';
 import { orderIslandClusters, buildScatterPositions, buildDisbandSnapshot, planRestore } from './canvasDisband';
 import { buildNodeDeleteSnapshot, planChildPromotion, planDeleteRestore, type NodeDeleteSnapshot } from './canvasNodeDelete';
+import type { DropPlan } from '@/components/ConversationCanvas/canvasDragApplyPlan';
 
 interface CanvasStore {
   /** 当前画布范围（BEV-157 / A-3）：book 镜头=单书，project 镜头=项目全景。null=未载入 */
@@ -154,6 +155,10 @@ interface CanvasStore {
   deleteNodeRow: (clusterId: string) => Promise<{ snapshot?: any; childCount?: number; error?: Error } | null>;
   /** 撤销删除节点行：恢复被删簇及其子簇关系。返回 { skippedCount } */
   undoNodeDelete: (snapshot: any) => Promise<{ skippedCount: number }>;
+
+  /** 卡片拖动落子（BEV-333）：执行 DropPlan（reparent/reassignIsland/sortKeys/deleteSourceIslandId）。
+   *  返回 { targetTitle? } 供 toast 文案（失败返回 null）。 */
+  applyCardDrop: (plan: any, srcClusterId: string) => Promise<{ targetTitle?: string } | null>;
 
   /** 清空内存（切书时用） */
   reset: () => void;
@@ -794,6 +799,69 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     } catch (e) {
       console.error('[canvas] 撤销删除节点行失败:', e);
       return { skippedCount: 0 };
+    }
+  },
+
+  applyCardDrop: async (plan: DropPlan, srcClusterId: string) => {
+    const state = get();
+    const scope = state.scope;
+    if (!scope) return null;
+
+    const srcCluster = state.clusters.find(c => c.id === srcClusterId);
+    if (!srcCluster) return null;
+
+    try {
+      // 1. Reparent（仅源簇）
+      for (const { clusterId, parentClusterId } of plan.reparent) {
+        await svc.updateClusterParent(clusterId, parentClusterId);
+      }
+
+      // 2. Reassign island（逐个簇）
+      for (const { clusterId, islandId } of plan.reassignIsland) {
+        await svc.assignClusterToIsland(clusterId, islandId);
+      }
+
+      // 3. Update sort keys
+      for (const { clusterId, sortKey } of plan.sortKeys) {
+        await svc.updateClusterSortKey(clusterId, sortKey);
+      }
+
+      // 4. Delete source island（若源是单簇岛）
+      if (plan.deleteSourceIslandId) {
+        await svc.deleteIsland(plan.deleteSourceIslandId);
+      }
+
+      // 5. Move island（游离卡落空白时）——拖动落位=隐式固定（与「拖岛=隐式 pin」同口径），
+      // 防后续自动装箱把用户手放的卡挪走
+      if (plan.moveIslandTo) {
+        await svc.updateIslandPosition(plan.moveIslandTo.islandId, plan.moveIslandTo.x, plan.moveIslandTo.y, true);
+      }
+
+      // 6. 清理空岛
+      await svc.deleteEmptyIslands(scope).catch(e => console.warn('[canvas] 清理空岛失败:', e));
+
+      // 7. 重读对齐
+      await get().loadScope(scope);
+
+      // 返回目标标题供 toast 文案
+      let targetTitle: string | undefined;
+      const firstReparent = plan.reparent[0];
+      if (firstReparent && typeof firstReparent.parentClusterId === 'string') {
+        const targetCluster = state.clusters.find(c => c.id === firstReparent.parentClusterId);
+        targetTitle = targetCluster?.title || undefined;
+      }
+
+      return { targetTitle };
+    } catch (e) {
+      const error = e instanceof Error ? e : new Error(String(e));
+      console.error('[canvas] 卡片拖动落子失败:', error);
+      // Best-effort 重读对齐
+      try {
+        if (scope) await get().loadScope(scope);
+      } catch (loadErr) {
+        console.warn('[canvas] 拖动落子失败恢复时重读对齐失败:', loadErr);
+      }
+      return null;
     }
   },
 

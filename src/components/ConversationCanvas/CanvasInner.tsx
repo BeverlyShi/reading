@@ -59,6 +59,8 @@ import { useCanvasEdges } from './hooks/useCanvasEdges';
 import { useConnectLogic } from './hooks/useConnectLogic';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useCanvasNodes } from './hooks/useCanvasNodes';
+import { useCardDrag, type CardDragInfo } from './hooks/useCardDrag';
+import type { DropPlan } from './canvasDragApplyPlan';
 
 export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null, onOpenAgent }: ConversationCanvasProps) {
   const curateMode = !!curate;
@@ -78,6 +80,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // BEV-174：刚提炼落地的新簇 id（持续「新」标 + 虚线发光框，由 store 在用户编辑/撤销/切书时清）
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
   const dedupRunning = useCanvasStore(s => s.dedupRunning);
+  // BEV-333：卡片拖动落子
+  const applyCardDrop = useCanvasStore(s => s.applyCardDrop);
   const { fitView, zoomIn, zoomOut } = useReactFlow();
 
   // 统一范围（BEV-176 / B-2）：优先 scope，否则回退 book 镜头（向后兼容现有 bookId 调用方）。
@@ -119,6 +123,18 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const [dismissedNewId, setDismissedNewId] = useState<string | null>(null);
   // S3：展开的富节点 id 集合（纯前端视图态、不落库；支持多开，展开浮起不参与布局位移）
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  // BEV-333：卡片拖动信息（拖动中状态、落点、幽灵位置等；供视觉层与状态机）——类型以 useCardDrag 的 CardDragInfo 为单一事实源
+  const [dragInfo, setDragInfo] = useState<CardDragInfo>({
+    dragging: false,
+    srcClusterId: null,
+    dropTarget: null,
+    ghostScreenPos: null,
+    subtreeCount: 0,
+    dragSrcSubtreeIds: new Set(),
+    droptargetClusterId: null,
+    droptargetIslandId: null,
+    insertLineScreen: null,
+  });
   // BEV-294 / PR1：下钻抽屉（drillNodeId / ConclusionDrillDrawer）退役——溯源收敛为卡底统一「看原文」。
   // 结论卡折叠/展开（持久化，与上面节点级 handleToggleExpand 的临时态无关）：
   // 读 store 当前 cardExpanded 取反 → 落库 + 触发岛重排。
@@ -373,10 +389,12 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     return () => clearTimeout(t);
   }, [autoFocusNodeId]);
 
-  // Esc 逐级退出（关闭一致性）：一次 Esc 只退一级——浮层（右键菜单/改关系/边信息卡）→ 框选选中集 → 节点/簇选中。
+  // Esc 逐级退出（关闭一致性）：一次 Esc 只退一级——拖动→浮层（右键菜单/改关系/边信息卡）→ 框选选中集 → 节点/簇选中。
   // 删簇确认 Dialog 开着时让 Radix 自己处理（防连退）；主题下拉/大纲浮层在 capture 阶段 preventDefault 自行消费。
+  // BEV-333：拖动由 useCardDrag hook 内的 keydown capture 监听器自行处理，这里只需防御重复取消
   const handleEscape = useCallback(() => {
     if (pendingDeleteId) return;
+    if (dragInfo.dragging) return; // 拖动中让 useCardDrag 的 keydown 处理
     if (shortcutsOpen) { setShortcutsOpen(false); return; }
     if (paneMenu) { setPaneMenu(null); return; }
     if (editRelEdgeId) { setEditRelEdgeId(null); return; }
@@ -391,7 +409,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       setSelectedClusterId(null);
     }
     // setEditRelEdgeId 穿 hook 边界（useConnectLogic 的稳定 setter），按目录约定显式列入依赖
-  }, [pendingDeleteId, shortcutsOpen, paneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedFreeIds, selectedNodeId, selectedClusterId]);
+  }, [pendingDeleteId, dragInfo.dragging, shortcutsOpen, paneMenu, editRelEdgeId, setEditRelEdgeId, selectedCard, selectedFreeIds, selectedNodeId, selectedClusterId]);
 
   // 画布键盘快捷键（删簇 / 删节点 / Enter 成簇 / Esc 逐级退出）见 useCanvasKeyboard
   useCanvasKeyboard({
@@ -435,6 +453,31 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     handleSaveIslandTitle, handleTogglePin, handleRegroup, handleDisband, regrouping,
   } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode });
 
+  // BEV-333：卡片拖动落子回调
+  const onApplyCardDrop = useCallback(async (plan: DropPlan, srcClusterId: string) => {
+    const result = await applyCardDrop(plan, srcClusterId);
+    if (result) {
+      if (plan.reparent.length > 0 && plan.reparent[0].parentClusterId) {
+        const parent = clusters.find(c => c.id === plan.reparent[0].parentClusterId);
+        toast.success(`已移到「${parent?.title || '目标'}」下`);
+      } else if (plan.reparent.length > 0) {
+        toast.success(`已提为顶层`);
+      }
+      // blank 类型（游离卡移动）无提示
+    }
+  }, [clusters, applyCardDrop]);
+
+  // BEV-333：卡片拖动状态机 + 幽灵徽章
+  const { beginPress: beginCardDrag } = useCardDrag({
+    islandLayout,
+    onApplyDrop: onApplyCardDrop,
+    setDragInfo,
+  });
+
+  const onCardDragPointerDown = useCallback((clusterId: string, isSoloIsland: boolean, islandId: string | undefined, e: React.PointerEvent) => {
+    beginCardDrag(clusterId, isSoloIsland, islandId, e);
+  }, [beginCardDrag]);
+
   // ── 自动摆放：新簇（仍在原点且未锁定）竖向堆叠到空位并落库 ──────────────
   // BEV-251：project 镜头改由层级树自动布局，跳过此处的绝对坐标摆放。
   const placingRef = useRef(false);
@@ -469,6 +512,10 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleDeleteNodeRow, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
+    onCardDragPointerDown,
+    dragSrcSubtreeIds: dragInfo.dragSrcSubtreeIds,
+    droptargetClusterId: dragInfo.droptargetClusterId,
+    droptargetIslandId: dragInfo.droptargetIslandId,
   });
 
   // 数据 → RF 边 + 锚点解析 + 翻边（nodeCenterById/resolveHandles/rfEdges/flipEdgeAnchors）见 useCanvasEdges
@@ -628,6 +675,12 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         deleteError={deleteError} setDeleteError={setDeleteError}
         dontAskAgain={dontAskAgain} setDontAskAgain={setDontAskAgain}
         handleConfirmDelete={handleConfirmDelete}
+        dragging={dragInfo.dragging}
+        dropTarget={dragInfo.dropTarget}
+        ghostScreenPos={dragInfo.ghostScreenPos}
+        dragSrcSubtreeCount={dragInfo.subtreeCount}
+        dragSrcTitle={dragInfo.srcClusterId ? (clusterById.get(dragInfo.srcClusterId)?.title ?? '') : ''}
+        insertLineScreen={dragInfo.insertLineScreen}
       />
     </div>
   );

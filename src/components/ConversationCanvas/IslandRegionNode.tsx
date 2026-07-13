@@ -29,6 +29,8 @@ export interface IslandRegionData {
   onTogglePin?: (islandId: string) => void;
   /** BEV-333：解散岛（全层级拍平） */
   onDisband?: (islandId: string) => void;
+  /** BEV-333：拖动目标岛显形高亮 */
+  isDropTarget?: boolean;
   [key: string]: unknown;
 }
 export type IslandRegionRFNode = Node<IslandRegionData, 'islandRegion'>;
@@ -50,7 +52,9 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
   };
 
   // 单簇岛底板隐形化：totalClusterCount===1 时底板/岛头默认不可见，hover 淡入虚线框
+  // BEV-333：拖动目标岛强制显形高亮（即使单簇岛也显示）
   const isSingleCluster = data.totalClusterCount === 1;
+  const isDropTarget = data.isDropTarget ?? false;
 
   return (
     <div
@@ -60,13 +64,21 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
         // 视觉对齐：
         // - 多簇岛（default）：1px 实线淡描边（accent 16% 混入）+ 10% 钴蓝底
         // - 单簇岛（isSingleCluster）：default 不可见、hover 淡入虚线框（accent 8% 描边无底）
-        borderStyle: isSingleCluster && hovered ? 'dashed' : 'solid',
-        borderColor: isSingleCluster && !hovered
-          ? 'transparent'
-          : isSingleCluster && hovered
-            ? 'color-mix(in srgb, var(--canvas-accent) 8%, var(--canvas-node-bd))'
-            : 'color-mix(in srgb, var(--canvas-accent) 16%, var(--canvas-node-bd))',
-        background: isSingleCluster ? 'transparent' : 'color-mix(in srgb, var(--canvas-accent) 10%, transparent)',
+        // - 拖动目标（isDropTarget）：强制显形 + 高亮描边 + 外圈 ring
+        borderStyle: (isSingleCluster && hovered) || (isDropTarget && isSingleCluster) ? 'dashed' : 'solid',
+        borderColor: isDropTarget
+          ? 'var(--canvas-accent)'
+          : isSingleCluster && !hovered
+            ? 'transparent'
+            : isSingleCluster && hovered
+              ? 'color-mix(in srgb, var(--canvas-accent) 8%, var(--canvas-node-bd))'
+              : 'color-mix(in srgb, var(--canvas-accent) 16%, var(--canvas-node-bd))',
+        background: isDropTarget
+          ? 'color-mix(in srgb, var(--canvas-accent) 14%, transparent)'
+          : isSingleCluster ? 'transparent' : 'color-mix(in srgb, var(--canvas-accent) 10%, transparent)',
+        boxShadow: isDropTarget
+          ? '0 0 0 3px color-mix(in srgb, var(--canvas-accent) 14%, transparent)'
+          : undefined,
       }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}

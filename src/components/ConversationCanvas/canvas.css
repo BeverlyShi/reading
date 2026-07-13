@@ -65,3 +65,13 @@
     animation: none;
   }
 }
+
+/* BEV-333 卡片拖动：原卡半透明（drag-src）+ 目标高亮（drop-target） */
+.canvas-drag-src {
+  opacity: 0.35;
+}
+
+.canvas-drop-target {
+  border-color: var(--canvas-accent) !important;
+  box-shadow: 0 0 0 1px var(--canvas-accent), 0 0 0 2px color-mix(in srgb, var(--canvas-accent) 30%, transparent) !important;
+}

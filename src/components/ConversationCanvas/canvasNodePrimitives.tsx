@@ -60,6 +60,8 @@ export interface CanvasNodeData {
   onSetMergePrimary?: (id: string) => void;
   /** 侧面标记数（BEV-204-B facet）：本卡被几条「同一实体不同侧面」建议牵涉 → 卡上标「另N处也讲到」 */
   crossRef?: number;
+  /** BEV-333：卡片拖动 pointerdown 回调（卡头绑定） */
+  onDragPointerDown?: (e: React.PointerEvent) => void;
   [key: string]: unknown;
 }
 export type CanvasRFNode = Node<CanvasNodeData, 'canvasNode'>;

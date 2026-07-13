@@ -85,6 +85,14 @@ export function useCanvasNodes(opts: {
   handleReadOrigin: (nodeId: string) => void | Promise<void>;
   handleSaveNodeInline: (id: string, label: string, detail: NodeDetail) => void;
   handleEnsureExpanded: (id: string) => void;
+  /** BEV-333：卡片拖动 pointerdown 回调（卡头/胶囊上接） */
+  onCardDragPointerDown?: (clusterId: string, isSoloIsland: boolean, islandId: string | undefined, e: React.PointerEvent) => void;
+  /** BEV-333：拖动中的源子树 id 集（包括自身）；用于视觉半透明 */
+  dragSrcSubtreeIds?: Set<string>;
+  /** BEV-333：拖动中的目标卡 id；用于视觉高亮 */
+  droptargetClusterId?: string | null;
+  /** BEV-333：拖动中的目标岛 id；用于岛显形高亮 */
+  droptargetIslandId?: string | null;
 }) {
   const {
     foldedNodes, metaByPrimary, clusterBoxes, clusterById,
@@ -97,6 +105,10 @@ export function useCanvasNodes(opts: {
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleDeleteNodeById, requestDeleteCluster, handleDeleteNodeRow, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
+    onCardDragPointerDown,
+    dragSrcSubtreeIds = new Set(),
+    droptargetClusterId,
+    droptargetIslandId,
   } = opts;
   const clusters = useCanvasStore(s => s.clusters);
   const nodes = useCanvasStore(s => s.nodes);
@@ -116,8 +128,10 @@ export function useCanvasNodes(opts: {
       // ── 群岛概览：软轮廓区 + 簇 pill（无中心主题节点、无放射边；主题降为 header chip）──
       for (const ib of islandLayout.islands) {
         const realIsland = ib.id !== UNASSIGNED_ISLAND;
+        // BEV-333：单簇岛（游离卡）不允许 RF 拖动，统一走新状态机
+        const totalCount = totalClusterCountByIsland.get(ib.id) ?? 0;
         groups.push({
-          id: 'island:' + ib.id, type: 'islandRegion', draggable: realIsland, selectable: false,
+          id: 'island:' + ib.id, type: 'islandRegion', draggable: realIsland && totalCount > 1, selectable: false,
           position: { x: ib.x, y: ib.y },
           // 整个岛体可拖（移动该岛）；pill 在更高 z 层仍可点，岛外空白仍可平移
           style: { width: ib.w, height: ib.h }, zIndex: 0,
@@ -162,12 +176,16 @@ export function useCanvasNodes(opts: {
                 label: n.label, detail: n.detail, expanded,
                 // BEV-297+：卡头渲话题标题(cluster.title)而非结论；改标题落到簇 title（不写结论 label）
                 // BEV-305：折叠簇的隐藏后代数（卡头「+N」徽章）只装给卡头
-                // BEV-333：卡头删除按钮删整簇（单节点卡）或单节点（多节点卡保留板块）
+                // BEV-333：卡头删除按钮删整簇（单节点卡）或单节点（多节点卡保留板块）；卡头 pointerdown 触发拖动
                 ...(isHead ? {
                   cardTitle: headTitle,
                   onSaveCardTitle: (t: string) => handleEditSaveTitle(c.id, t),
                   hiddenDescendants: islandLayout?.hiddenCounts?.get(cluNodeId(c.id)) ?? 0,
                   onDeleteNodeRow: members.length === 1 ? handleDeleteNodeRow : undefined,
+                  onDragPointerDown: (e: React.PointerEvent) => {
+                    const isSoloIsland = (totalClusterCountByIsland.get(c.islandId || '') ?? 0) === 1;
+                    onCardDragPointerDown?.(c.id, isSoloIsland, c.islandId || undefined, e);
+                  },
                 } : {}),
                 hasSource: !!c.sourceMessageId,
                 clusterId: c.id, // 供第二层 memo 做「选簇 → 成员联动亮」比对
@@ -216,6 +234,11 @@ export function useCanvasNodes(opts: {
             hiddenDescendants, // BEV-305：折叠簇的隐藏后代数（用于「+N」徽章）
             // BEV-294 / PR6：编辑模式（策展模式下关闭，避免与合并/审阅操作打架）
             onDeleteNodeRow: handleDeleteNodeRow,
+            // BEV-333：胶囊点击拖动（判断是否单簇岛）
+            onDragPointerDown: (e: React.PointerEvent) => {
+              const isSoloIsland = (totalClusterCountByIsland.get(c.islandId || '') ?? 0) === 1;
+              onCardDragPointerDown?.(c.id, isSoloIsland, c.islandId || undefined, e);
+            },
             ...(curateMode ? {} : {
               onEditSaveText: handleEditSaveText, onEditSaveSubCard: handleEditSaveSubCard,
               onEditSaveHeadline: handleEditSaveHeadline, onEditSaveTitle: handleEditSaveTitle,
@@ -394,7 +417,7 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return [...pills, ...stationNodes, ...groups, ...pendingBoxNodes, ...children, ...freeNodes];
-  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, handleDeleteNodeRow, islandMode, islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisband, pendingPlacementIds, flashClusterIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds]);
+  }, [clusters, nodes, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, handleDeleteNodeRow, islandMode, islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisband, pendingPlacementIds, flashClusterIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, selectedFreeIds, onCardDragPointerDown]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构
@@ -403,7 +426,7 @@ export function useCanvasNodes(opts: {
     for (const node of baseNodes) {
       const updated = { ...node, data: { ...node.data } };
 
-      // 应用易变状态：selected / isSelected / isHighlighted / isLineage
+      // 应用易变状态：selected / isSelected / isHighlighted / isLineage + BEV-333 拖动视觉
       // 「选簇 → 联动亮」只对第一层显式装配了 data.clusterId 的节点生效（card 簇成员、群岛簇 pill）；
       // 聚焦子节点/子簇 pill/游离节点不装配该字段（与拆分前语义一致，不因选簇而亮）。
       // clusterId 可能为 null（游离节点），必须判非空，否则 selectedClusterId 为 null 时 null === null 全亮。
@@ -411,26 +434,56 @@ export function useCanvasNodes(opts: {
         const cid = (node.data as any).clusterId;
         (updated.data as any).selected = selectedNodeId === node.id || (cid != null && selectedClusterId === cid) || selectedFreeIds.has(node.id);
         (updated.data as any).isLineage = cid != null && lineageIds?.has(cid); // BEV-305
+        // BEV-333：拖动视觉——drag-src 半透明 + drop-target 高亮
+        if (dragSrcSubtreeIds.size > 0 && cid != null && dragSrcSubtreeIds.has(cid)) {
+          const baseCls = (updated.className as string) || '';
+          updated.className = (baseCls + ' canvas-drag-src').trim();
+        }
+        if (droptargetClusterId && cid === droptargetClusterId) {
+          const baseCls = (updated.className as string) || '';
+          updated.className = (baseCls + ' canvas-drop-target').trim();
+        }
       } else if (node.type === 'conclusionCard') {
         const cid = (node.data as any).clusterId;
         (updated.data as any).isSelected = selectedClusterId === cid;
         (updated.data as any).isLineage = cid != null && lineageIds?.has(cid); // BEV-305
+        // BEV-333：拖动视觉
+        if (dragSrcSubtreeIds.size > 0 && dragSrcSubtreeIds.has(cid)) {
+          const baseCls = (updated.className as string) || '';
+          updated.className = (baseCls + ' canvas-drag-src').trim();
+        }
+        if (droptargetClusterId === cid) {
+          const baseCls = (updated.className as string) || '';
+          updated.className = (baseCls + ' canvas-drop-target').trim();
+        }
       } else if (node.type === 'clusterTitleNode') {
         const cid = (node.data as any).clusterId;
         (updated.data as any).selected = cid != null && selectedClusterId === cid;
         (updated.data as any).isLineage = cid != null && lineageIds?.has(cid); // BEV-305
+        // BEV-333：拖动视觉
+        if (dragSrcSubtreeIds.size > 0 && cid != null && dragSrcSubtreeIds.has(cid)) {
+          const baseCls = (updated.className as string) || '';
+          updated.className = (baseCls + ' canvas-drag-src').trim();
+        }
+        if (droptargetClusterId && cid === droptargetClusterId) {
+          const baseCls = (updated.className as string) || '';
+          updated.className = (baseCls + ' canvas-drop-target').trim();
+        }
       } else if (node.type === 'treeStation') {
         const cid = (node.data as any).clusterId;
         (updated.data as any).isLineage = cid != null && lineageIds?.has(cid); // BEV-305
       } else if (node.type === 'clusterGroup') {
         (updated.data as any).isSelected = selectedClusterId === node.id;
         (updated.data as any).isHighlighted = highlightClusterId === node.id;
+      } else if (node.type === 'islandRegion') {
+        // BEV-333：隐形岛显形高亮
+        (updated.data as any).isDropTarget = droptargetIslandId === node.id;
       }
 
       result.push(updated);
     }
     return result;
-  }, [baseNodes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds]);
+  }, [baseNodes, selectedClusterId, selectedNodeId, selectedFreeIds, highlightClusterId, lineageIds, dragSrcSubtreeIds, droptargetClusterId, droptargetIslandId]);
 
   return rfNodes;
 }

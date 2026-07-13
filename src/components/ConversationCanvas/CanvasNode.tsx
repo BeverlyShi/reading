@@ -202,6 +202,11 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
             className={'flex items-center gap-2 px-3 ' + (expanded ? 'py-2' : 'h-full')}
             role="button"
             tabIndex={0}
+            onPointerDown={(e) => {
+              // BEV-333：卡片拖动（不 preventDefault，保住 220ms 单击与双击）
+              if ((e.target as HTMLElement).closest('.nodrag, input, button, [contenteditable]')) return;
+              data.onDragPointerDown?.(e);
+            }}
             onClick={() => {
               if (clickTimerRef.current) return; // 编辑中，容器 onClick 不触发
               clickTimerRef.current = setTimeout(() => {

@@ -109,6 +109,8 @@ export interface ConclusionCardData {
   onDeleteSection?: (nodeId: string) => void;
   /** 删除整个簇（节点行）——仅卡头与胶囊可触发。 */
   onDeleteNodeRow?: (clusterId: string) => void;
+  /** BEV-333：卡片拖动 pointerdown（胶囊点击拖动触发）。 */
+  onDragPointerDown?: (e: React.PointerEvent) => void;
 }
 
 export const ARCH_LABEL: Record<CanvasArchetype, string> = {
@@ -951,6 +953,11 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
         }
         role="button"
         title={`展开/收起子话题「${data.title || '未命名'}」`}
+        onPointerDown={(e) => {
+          // BEV-333：胶囊拖动（跳过 .nodrag=删除按钮）
+          if ((e.target as HTMLElement).closest('.nodrag')) return;
+          data.onDragPointerDown?.(e);
+        }}
         onClick={e => { e.stopPropagation(); data.onToggleExpand(data.clusterId); }}
       >
         <TreeHandles />
