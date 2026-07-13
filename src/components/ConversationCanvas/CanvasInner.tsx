@@ -390,23 +390,35 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     return () => clearTimeout(t);
   }, [autoFocusNodeId]);
 
-  // 白屏防线（一期同型事故）：RF 全靠 transform 定位，.react-flow 各层永远不该有原生滚动；
-  // 聚焦/选区会让浏览器悄悄滚动 overflow:hidden 容器（无任何 JS 报错）→ 内容整体滚出可视区=「画布空白」。
-  // 捕获阶段监听子孙 scroll，只对 RF 自身层归零——卡片内部 overflow-auto 的合法滚动不受影响。
+  // 白屏防线（一期同型事故）：RF 全靠 transform 定位，.react-flow 各层与画布的祖先布局容器
+  // 永远不该有原生滚动；聚焦/选区会让浏览器悄悄滚动 overflow:hidden 容器（无任何 JS 报错）
+  // → 内容整体滚出可视区=「画布空白」。document 捕获阶段监听：
+  // ① RF 自身各层滚动 → 归零；② wrapper 的祖先容器滚动 → 归零；③ 页面级滚动 → 归零。
+  // 卡片内部 / 聊天面板等合法滚动区（既非 RF 层也非画布祖先）不受影响。
   useEffect(() => {
     const el = wrapperRef.current;
     if (!el) return;
     const RF_LAYERS = ['react-flow', 'react-flow__renderer', 'react-flow__pane', 'react-flow__viewport'];
     const onScroll = (e: Event) => {
-      const t = e.target as HTMLElement | null;
-      if (!t || !t.classList) return;
-      if (RF_LAYERS.some(c => t.classList.contains(c)) && (t.scrollLeft !== 0 || t.scrollTop !== 0)) {
+      const t = e.target;
+      if (t instanceof Document) {
+        if (window.scrollX !== 0 || window.scrollY !== 0) {
+          console.warn('[白屏排查] 页面级滚动被归零', window.scrollX, window.scrollY);
+          window.scrollTo(0, 0);
+        }
+        return;
+      }
+      if (!(t instanceof HTMLElement)) return;
+      const isRfLayer = RF_LAYERS.some(c => t.classList.contains(c));
+      const isCanvasAncestor = t.contains(el);
+      if ((isRfLayer || isCanvasAncestor) && (t.scrollLeft !== 0 || t.scrollTop !== 0)) {
+        console.warn('[白屏排查] 容器滚动被归零', t.tagName, t.className, t.scrollLeft, t.scrollTop);
         t.scrollLeft = 0;
         t.scrollTop = 0;
       }
     };
-    el.addEventListener('scroll', onScroll, true);
-    return () => el.removeEventListener('scroll', onScroll, true);
+    document.addEventListener('scroll', onScroll, { capture: true });
+    return () => document.removeEventListener('scroll', onScroll, { capture: true });
   }, []);
 
   // Esc 逐级退出（关闭一致性）：一次 Esc 只退一级——拖动→浮层（右键菜单/改关系/边信息卡）→ 框选选中集 → 节点/簇选中。

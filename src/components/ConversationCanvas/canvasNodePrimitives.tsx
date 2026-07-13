@@ -129,14 +129,29 @@ export function EditableText({
     const el = ref.current;
     if (!el) return;
     el.textContent = value;
-    // preventScroll 必带：RF 容器 overflow:hidden 仍会被浏览器聚焦滚动（scrollLeft/Top 悄悄改），
-    // RF 的 transform 体系不感知原生滚动 → 整片内容滚出可视区=「画布白屏」（一期白屏同型病根）
+    // 聚焦滚动劫持防御（一期白屏同型病根）：focus/选区都会让浏览器悄悄滚动 overflow:hidden 的祖先容器
+    // （含 RF 各层与页面布局容器），RF 的 transform 体系不感知原生滚动 → 内容整体滚出可视区。
+    // preventScroll 只管 focus 本身，WebKit 对 addRange 选区仍可能异步滚动——故快照全部祖先滚动位，
+    // 同步恢复一次 + rAF 再补一拍。
+    const snapshot: Array<[Element, number, number]> = [];
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      snapshot.push([p, p.scrollLeft, p.scrollTop]);
+    }
+    const restore = () => {
+      for (const [p, left, top] of snapshot) {
+        if (p.scrollLeft !== left) p.scrollLeft = left;
+        if (p.scrollTop !== top) p.scrollTop = top;
+      }
+    };
     el.focus({ preventScroll: true });
     const range = document.createRange();
     range.selectNodeContents(el);
     const sel = window.getSelection();
     sel?.removeAllRanges();
     sel?.addRange(range);
+    restore();
+    const raf = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing]);
 
