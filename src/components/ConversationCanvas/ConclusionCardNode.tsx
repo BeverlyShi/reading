@@ -958,7 +958,8 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
         <div
           className={
             // pill 样式：白底、淡边、圆角、单行 flex items-center、定高 40px
-            'flex items-center gap-2 h-10 w-full overflow-hidden cursor-pointer rounded-xl border bg-[var(--canvas-node)] px-3 shadow-sm transition-shadow hover:shadow-md ' +
+            // nopan：胶囊整行是自定义拖动（useCardDrag）的抓取面，防画布平移抢手势
+            'nopan flex items-center gap-2 h-10 w-full overflow-hidden cursor-pointer rounded-xl border bg-[var(--canvas-node)] px-3 shadow-sm transition-shadow hover:shadow-md ' +
             (data.isSelected || data.isLineage ? 'border-[var(--canvas-accent)] ring-1 ring-[var(--canvas-accent)]' : 'border-[var(--canvas-rule)]') +
             (data.isPlacing ? ' opacity-60' : '')
           }

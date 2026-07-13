@@ -178,7 +178,9 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
             样式：白底 --canvas-node、1px 淡边 --canvas-rule、padding 9px 12px、字 13px/600。 */}
         {isPill ? (
           <div
-            className={'flex items-center gap-2 px-3 ' + (expanded ? 'py-2' : 'h-full')}
+            // nopan：本行是自定义拖动（useCardDrag）的抓取面——不加会被 React Flow 的画布平移
+            // 抢走手势（两套系统同时听 pointerdown，平移赢 → 拖卡变成拖画布）
+            className={'nopan flex items-center gap-2 px-3 ' + (expanded ? 'py-2' : 'h-full')}
             role="button"
             tabIndex={0}
             onPointerDown={(e) => {
