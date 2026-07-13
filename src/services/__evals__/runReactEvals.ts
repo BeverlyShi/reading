@@ -15,6 +15,7 @@
 import { sendMessage, type BookContext } from '../aiChatService';
 import { getAllBooks, getAllTopics } from '../bookService';
 import { isBookSearchable } from '../bookAnalysisService';
+import { getKeychainKey } from '../apiKeyStore';
 import {
   REACT_EVAL_SET, CATEGORY_NAMES, CATEGORY_REDLINE,
   type EvalCategory, type EvalQuestion,
@@ -110,6 +111,11 @@ export async function runReactEvals(opts: RunOpts = {}): Promise<EvalReport[]> {
   console.log(`%c[ReAct Evals] 开始跑 ${label}（共 ${set.length} 题）· ctx=《${ctx.title}》${isMulti ? ' · 多书主题' : ' · 单书'}`,
     'color:#2450E6;font-weight:600');
 
+  // BEV-329 PR2：检查 web 是否可用（需 Tavily 或博查 key）
+  const tavilyKey = await getKeychainKey('tavily').catch(() => null);
+  const bochaKey = await getKeychainKey('bocha').catch(() => null);
+  const webAvailable = !!tavilyKey || !!bochaKey;
+
   const reports: EvalReport[] = [];
   for (const q of set) {
     if (q.multiTurn && !opts.includeMultiTurn) {
@@ -118,6 +124,10 @@ export async function runReactEvals(opts: RunOpts = {}): Promise<EvalReport[]> {
     }
     if (q.needsMultiBook && !isMulti) {
       reports.push(skipped(q, '需多书主题镜头：请传带 scope（成员书>1）的 ctx'));
+      continue;
+    }
+    if (q.needsWeb && !webAvailable) {
+      reports.push(skipped(q, 'web 不可用：请配置 Tavily 或博查 API key'));
       continue;
     }
     let r: EvalReport;
