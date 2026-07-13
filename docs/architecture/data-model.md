@@ -1,6 +1,6 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-07-10 · 依据：空岛回收（deleteCluster 级联清空岛 + deleteEmptyIslands 加载自愈）；前序：证据账本 session 级持久化迁移（v47）+ 树折叠态迁移（v46）
+> 最后核实：2026-07-13 · 依据：**v48 画布公民统一迁移**（BEV-333：存量游离概念节点〔cluster_id IS NULL、非 content、未软删〕原位包壳为单卡簇 archetype='card' + 隐形单簇岛；坐标转移到岛行、project 镜头坐标优先取 canvas_layout；节点 position 归零、order_index=0；id 用 lower(hex(randomblob(16)))）+ **v49 岛归属铁律治愈**（island_id 只有顶层簇〔parent_cluster_id IS NULL〕持有——拖拽落子旧实现造成的「既有父又有岛」双重身份行一次洗净 island_id=NULL，空壳岛由 loadScope 的 deleteEmptyIslands 自愈；计划生成侧同步修正见 canvas.md ③）。**数据不变量新增**：canvas_clusters 满足 `island_id IS NOT NULL ⟹ parent_cluster_id IS NULL`（写侧由 canvasDragApplyPlan/formIslandFromNotes/createNoteIsland/createEmptyCluster 共同维护）。前序：空岛回收（deleteCluster 级联清空岛 + deleteEmptyIslands 加载自愈）；证据账本 session 级持久化迁移（v47）+ 树折叠态迁移（v46）
 
 ## 迁移
 

@@ -129,7 +129,6 @@ export function useCardEditing(opts: {
   // 在指定画布坐标落一张笔记卡；opts.fromNodeId 时连带建一条线（把手拖出建点，边仍节点↔节点）。
   // 建好即选中 + 标记 autoFocus，卡头挂载后自动聚焦命名（命名写簇 title）。
   const createNodeAt = useCallback((flowPos: { x: number; y: number }, opts?: { fromNodeId?: string; fromKind?: 'node' | 'cluster'; fromHandle?: string | null; toHandle?: string | null }) => {
-    console.error('[白屏排查] 新建节点坐标', JSON.stringify(flowPos));
     const id = crypto.randomUUID();
     const clusterId = crypto.randomUUID();
     const cluster: CanvasCluster = {

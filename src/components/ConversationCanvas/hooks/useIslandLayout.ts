@@ -129,22 +129,9 @@ export function useIslandLayout(opts: {
     collapsedClusters: new Set(),
   }), []);
   const islandLayout = useMemo(
-    () => {
-      const layout = islandMode && !inFocus
-        ? buildIslandLayout(islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf)
-        : null;
-      // 【临时排查】内容消失/挪走侦测：岛数、簇位置表大小、前 3 个岛坐标
-      if (layout) {
-        console.error('[白屏排查] 岛布局重算', {
-          islands: layout.islands.length,
-          posSize: layout.pos.size,
-          coords: layout.islands.slice(0, 3).map(i => `${i.id.slice(0, 6)}@${Math.round(i.x)},${Math.round(i.y)} ${Math.round(i.w)}x${Math.round(i.h)}`).join(' | '),
-        });
-      } else {
-        console.error('[白屏排查] 岛布局为 null', { islandMode, inFocus });
-      }
-      return layout;
-    },
+    () => (islandMode && !inFocus
+      ? buildIslandLayout(islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf)
+      : null),
     [islandMode, inFocus, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf],
   );
   // 岛 → 顶层主题簇数（角标用）
