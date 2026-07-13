@@ -1,6 +1,23 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-07-08 · 依据：子话题详情页改版（feat/canvas-detail-toc-dock）：删 CanvasWorkspacePage 自动弹浮层 effect，大纲改由详情页内 DetailOutlineRail 三档停靠提供
+> 最后核实：2026-07-13 · 依据：增补应用外壳错误捕获机制（BEV-349）；子话题详情页改版（feat/canvas-detail-toc-dock）
+
+## 应用外壳与错误捕获（BEV-349）
+
+**入口**：`src/main.tsx` 在应用初始化时：
+1. 调用 `installGlobalErrorHandlers()`（开发态激活，生产构建 tree-shake）
+2. 用 `<AppErrorBoundary>` 包根组件，兼容生产环境
+
+**错误落盘（开发态）**：`src/services/errorLogSink.ts` 落盘至 `$APPDATA/dev-logs/error-log/error-log-{ISO时间戳}.ndjson`，捕获五类错误：
+- `error`：window `error` 事件（JS 异常，capture 阶段，ErrorEvent 区分）
+- `resource`：资源加载失败（img/link/script 等，capture 阶段非 ErrorEvent 的 error 事件，target 记录 src/href）
+- `unhandledrejection`：Promise rejection
+- `console.error`：开发者主动 `console.error` 调用（拦截后仍保留原始行为）
+- `react-boundary`：React ErrorBoundary 捕获的渲染异常（含 componentStack）
+
+激活条件：`DEV && isTauri() && window.__errorLogSink !== false`。可在浏览器控制台敲 `window.__errorLogSink = false` 禁用。
+
+**兜底 UI**：`src/components/AppErrorBoundary.tsx` 轻量级 class 组件，生产态仍保留（无成本）；展示居中错误提示 + 重新加载按钮。开发态额外展示错误详情（message/stack）。
 
 ## Stores（Zustand，src/stores/）
 

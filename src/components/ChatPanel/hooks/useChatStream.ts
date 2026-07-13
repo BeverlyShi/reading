@@ -5,12 +5,13 @@ import {
   sendMessage,
   parseCitationMarkers,
   parseEvidenceMarkers,
+  parseWebMarkers,
   type AIChatMessage,
   type BookContext,
   type Citation,
   type CitationCandidate,
 } from '@/services/aiChatService';
-import { resolveCitations, resolveEvidenceCitations } from '@/services/citationLocator';
+import { resolveCitations, resolveEvidenceCitations, resolveWebCitations, type WebCitation } from '@/services/citationLocator';
 import type { EvidenceEntry } from '@/services/aiChatLedger';
 import type { Book } from '@/types/book';
 import type { Anchor } from '../types';
@@ -50,6 +51,8 @@ export function useChatStream(deps: {
   const pendingSourcesRef = useRef<CitationCandidate[]>([]);
   // BEV-322 S5-③：暂存本轮证据账本（onLedger 给来，onDone 时用于 E 标记解析）
   const pendingLedgerRef = useRef<EvidenceEntry[]>([]);
+  // BEV-329 PR2：暂存本轮网页证据引用（从 onLedger 过滤出的 web 条目）
+  const pendingWebCitationsRef = useRef<WebCitation[]>([]);
   // 软停止：指向「截停当前这一轮」的闭包；无进行中轮次时为 null
   const stopRef = useRef<(() => void) | null>(null);
 
@@ -68,6 +71,8 @@ export function useChatStream(deps: {
     pendingSourcesRef.current = [];
     // BEV-322：清空上一轮证据账本
     pendingLedgerRef.current = [];
+    // BEV-329 PR2：清空上一轮网页证据引用
+    pendingWebCitationsRef.current = [];
 
     let partial = '';   // 已上屏的半截内容（软停止时以此为准落库）
     let stopped = false;
@@ -133,9 +138,18 @@ export function useChatStream(deps: {
           citations = await resolveCitations(markers, sources);
         }
 
+        // BEV-329 PR2：解析 [W n] 标记（网页证据）→ webCitations
+        // W 不持久化，每轮重新解析；重启后标记被 injectCitationMarkers 清除
+        const wIds = parseWebMarkers(full);
+        let webCitations: WebCitation[] = [];
+        if (wIds.length > 0 && ledger.length > 0) {
+          webCitations = resolveWebCitations(wIds, ledger);
+          pendingWebCitationsRef.current = webCitations;
+        }
+
         // 用最终完整内容更新（防止流式 race condition）
         setMessages(prev =>
-          prev.map(m => m.id === assistantId ? { ...m, content: full, citations: citations.length ? citations : undefined } : m),
+          prev.map(m => m.id === assistantId ? { ...m, content: full, citations: citations.length ? citations : undefined, webCitations: webCitations.length ? webCitations : undefined } : m),
         );
         await saveMessage(book.id, 'assistant', full, assistantId, citations);
       },

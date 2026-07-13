@@ -9,12 +9,23 @@
 import { getDb } from './db';
 import { isTauri } from './env';
 import type { Citation, CitationCandidate, CitationMarker } from './aiChatService';
+import type { EvidenceEntry } from './aiChatLedger';
 import * as trace from './aiChatTrace';
 
 export interface ChunkSentence {
   text: string;
   cfiRange: string;
   seqInChunk: number;
+}
+
+/** BEV-329 PR2：网页证据引用类型（不涉及 CFI，纯网址和元数据） */
+export interface WebCitation {
+  id: number;          // W 编号
+  url: string;
+  pageTitle?: string;
+  publishedAt?: string;
+  fetchedAt?: string;
+  quote: string;       // 原文片段
 }
 
 /** 取某段落 chunk 下的句子（按 chunk 内顺序），每句带自己的 CFI。 */
@@ -329,6 +340,50 @@ export async function resolveEvidenceCitations(
       });
     }
     // 若 unverified（quote 不是子串），亦从正文删除（不构造 Citation）
+  }
+
+  return result;
+}
+
+/**
+ * BEV-329 PR2：W 编号（网页引用）→ WebCitation 解析。
+ * 过滤 source='web' 的账本条目，映射为可展示的 WebCitation 列表（不涉及 CFI）。
+ *
+ * 特性：
+ * - W 编号序列与 E 独立
+ * - 不做逐字校验（网页内容已在检索时校验过）
+ * - 无 CFI 字段（外链直接打开）
+ * - 不持久化（当轮有效，重启后标记被 injectCitationMarkers 清除）
+ */
+export function resolveWebCitations(
+  wIds: number[],
+  evidence: EvidenceEntry[],
+): WebCitation[] {
+  if (wIds.length === 0 || evidence.length === 0) return [];
+
+  // 仅提取 source='web' 的条目
+  const webEvidence = evidence.filter(e => e.source === 'web');
+  if (webEvidence.length === 0) return [];
+
+  // 构建 W id → entry 映射（W 编号独立序列）
+  const byWid = new Map(webEvidence.map(e => [e.id, e]));
+
+  const result: WebCitation[] = [];
+  const seen = new Set<number>();
+  for (const wId of wIds) {
+    if (seen.has(wId)) continue; // 正文重复引用同一 W 编号只出一条
+    seen.add(wId);
+    const entry = byWid.get(wId);
+    if (!entry || !entry.web) continue; // 编号无效或缺 web 字段
+
+    result.push({
+      id: wId,
+      url: entry.web.url,
+      pageTitle: entry.web.pageTitle,
+      publishedAt: entry.web.publishedAt,
+      fetchedAt: entry.web.fetchedAt,
+      quote: entry.quote,
+    });
   }
 
   return result;

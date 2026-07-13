@@ -11,6 +11,7 @@ import { isMessageExtracted } from '@/services/canvasService';
 import { injectCitationMarkers, CITATION_SANITIZE_SCHEMA } from '../chatUtils';
 import type { Anchor } from '../types';
 import { CitationList } from './CitationList';
+import { WebCitationPopover } from './WebCitationPopover';
 
 /* ── Message bubble ── */
 
@@ -48,8 +49,9 @@ export function MessageBubble({
   const isUser = message.role === 'user';
   const truncate = (t: string, max = 50) => t.length > max ? t.slice(0, max) + '...' : t;
 
-  // BEV-155：引用归因（仅 assistant）。citations 为空 → 不渲染任何引用 UI。
+  // BEV-155/BEV-329 PR2：引用归因（仅 assistant）。citations/webCitations 为空 → 不渲染任何引用 UI。
   const citations = message.citations;
+  const webCitations = message.webCitations;
   const citeByNo = useMemo(
     () => new Map((citations ?? []).map(c => [c.no, c])),
     [citations],
@@ -68,6 +70,12 @@ export function MessageBubble({
 
   // 用户引文 chip 展开态（点击在截断/全文间切换）
   const [quoteExpanded, setQuoteExpanded] = useState(false);
+
+  // BEV-329 PR2：网页引用 popover 状态（受控，含锚点位置）
+  const [popoverState, setPopoverState] = useState<{ id: number; anchorRect: DOMRect } | null>(null);
+  const openWebCitation = popoverState
+    ? webCitations?.find(w => w.id === popoverState.id)
+    : undefined;
 
   // 历史提炼状态：该消息此前是否已入库（挂载时查一次）
   const [historyExtracted, setHistoryExtracted] = useState(false);
@@ -155,29 +163,57 @@ export function MessageBubble({
                     {children}
                   </pre>
                 ),
-                // BEV-155：原文引用角标。data-cite 携带展示序号 no；可点则跳转，无 cfi 时仅展示
+                // BEV-155/BEV-329 PR2：引用角标。data-cite（书内）携带序号 no，data-cite-w（网页）携带 W id
                 sup: ({ node, children }) => {
-                  const raw = (node?.properties as { dataCite?: unknown } | undefined)?.dataCite;
-                  const n = raw == null ? NaN : Number(raw);
-                  const cite = Number.isNaN(n) ? undefined : citeByNo.get(n);
-                  if (!cite) return <sup>{children}</sup>;
-                  const jumpable = !!cite.jumpCfi && !!onJumpToCitation;
-                  return (
-                    <sup
-                      onClick={jumpable ? () => onJumpToCitation!(cite) : undefined}
-                      title={jumpable ? '跳转到原文' : undefined}
-                      className={cn(
-                        // 命中区 ≥20px（桌面指针目标下限）；圆角走规范 sm 档
-                        'mx-0.5 inline-flex items-center justify-center min-w-[20px] h-[20px] px-1',
-                        'rounded-sm text-[10px] font-semibold align-super leading-none',
-                        jumpable
-                          ? 'cursor-pointer bg-[var(--canvas-accent-tint)] text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/15 transition-colors'
-                          : 'bg-muted text-muted-foreground',
-                      )}
-                    >
-                      {children}
-                    </sup>
-                  );
+                  const props = (node?.properties as { dataCite?: unknown; dataCiteW?: unknown } | undefined);
+
+                  // 处理书内引用 [E N]
+                  if (props?.dataCite != null) {
+                    const n = Number(props.dataCite);
+                    const cite = Number.isNaN(n) ? undefined : citeByNo.get(n);
+                    if (!cite) return <sup>{children}</sup>;
+                    const jumpable = !!cite.jumpCfi && !!onJumpToCitation;
+                    return (
+                      <sup
+                        onClick={jumpable ? () => onJumpToCitation!(cite) : undefined}
+                        title={jumpable ? '跳转到原文' : undefined}
+                        className={cn(
+                          'mx-0.5 inline-flex items-center justify-center min-w-[20px] h-[20px] px-1',
+                          'rounded-sm text-[10px] font-semibold align-super leading-none',
+                          jumpable
+                            ? 'cursor-pointer bg-[var(--canvas-accent-tint)] text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/15 transition-colors'
+                            : 'bg-muted text-muted-foreground',
+                        )}
+                      >
+                        {children}
+                      </sup>
+                    );
+                  }
+
+                  // 处理网页引用 [W N]
+                  if (props?.dataCiteW != null) {
+                    const wId = Number(props.dataCiteW);
+                    if (Number.isNaN(wId)) return <sup>{children}</sup>;
+                    return (
+                      <sup
+                        onClick={(e) => {
+                          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          setPopoverState({ id: wId, anchorRect: rect });
+                        }}
+                        title="查看网页引用"
+                        className={cn(
+                          'mx-0.5 inline-flex items-center justify-center min-w-[20px] h-[20px] px-1',
+                          'rounded-sm text-[10px] font-semibold align-super leading-none',
+                          'cursor-pointer bg-[var(--type-article)]/12 text-[var(--type-article)]',
+                          'hover:bg-[var(--type-article)]/20 transition-colors',
+                        )}
+                      >
+                        {children}
+                      </sup>
+                    );
+                  }
+
+                  return <sup>{children}</sup>;
                 },
                 // 分隔不画线：把 --- 渲染成一段加大的留白，靠间距 + 标题层级组织结构
                 hr: () => <div aria-hidden className="h-3" />,
@@ -200,13 +236,13 @@ export function MessageBubble({
                 ),
               }}
             >
-              {injectCitationMarkers(bodyText, citations)}
+              {injectCitationMarkers(bodyText, citations, webCitations)}
             </ReactMarkdown>
 
-            {/* BEV-155：底部原文来源列表（仅基于原文的回答） */}
-            {citations && citations.length > 0 && (
-              <CitationList citations={citations} onJump={onJumpToCitation} />
-            )}
+            {/* BEV-155/BEV-329 PR2：底部引用列表（书内引用和网页引用） */}
+            {(citations && citations.length > 0) || (webCitations && webCitations.length > 0) ? (
+              <CitationList citations={citations} webCitations={webCitations} onJump={onJumpToCitation} />
+            ) : null}
           </div>
         )}
       </div>
@@ -303,6 +339,16 @@ export function MessageBubble({
       {/* 提示（无结构 / 提炼失败） */}
       {notice && (
         <div className="text-[11px] text-destructive/80 mt-0.5">{notice}</div>
+      )}
+
+      {/* BEV-329 PR2：网页引用浮层 */}
+      {openWebCitation && popoverState && (
+        <WebCitationPopover
+          citation={openWebCitation}
+          anchorRect={popoverState.anchorRect}
+          open={true}
+          onClose={() => setPopoverState(null)}
+        />
       )}
     </div>
   );

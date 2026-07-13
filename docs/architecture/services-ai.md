@@ -1,6 +1,6 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-12 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④，真机修复：混合场景 no_coverage 进 gaps 披露）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 作答流水线三题修复（退役 intro 段治复读+标题装配+内部术语防泄漏+空响应兜底+标题去重，BEV-317 S7-①）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）+ answerPhase 拆分为编排层与 segmentRunner 单段处理模块（BEV-317 遗留）+ 检索链路插入 rerank 精排与弱命中双条件、低分段过滤防诱导编造（BEV-328）+ 联网搜索直连·双供应商语言路由·客户端 Keychain 存密钥·W 证据账本·升级链（书弱2圈指令+Q守门+防死锁）·出口守门·trace 落盘（BEV-329 PR1）等历次改动
+> 最后核实：2026-07-12 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④，真机修复：混合场景 no_coverage 进 gaps 披露）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 作答流水线三题修复（退役 intro 段治复读+标题装配+内部术语防泄漏+空响应兜底+标题去重，BEV-317 S7-①）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）+ answerPhase 拆分为编排层与 segmentRunner 单段处理模块（BEV-317 遗留）+ 检索链路插入 rerank 精排与弱命中双条件、低分段过滤防诱导编造（BEV-328）+ 联网搜索直连·双供应商语言路由·客户端 Keychain 存密钥·W 证据账本·升级链（书弱2圈指令+Q守门+防死锁）·出口守门·trace 落盘（BEV-329 PR1）+ W 引用渲染前端链路（BEV-329 PR2）等历次改动
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -17,13 +17,13 @@
 
 | 组件 | 职责 | 建设状态 |
 |---|---|---|
-| **搜索服务** | `webSearchService.ts`：客户端直连双供应商（中文→博查 / 英文→Tavily）+ 语言路由 + fallback 兜可用性 + rerank 弱命中判定 + URL 去重 | ✅ 已完成 |
+| **搜索服务** | `webSearchService.ts`：客户端直连双供应商（中文→博查 / 英文→Tavily）+ 语言路由 + fallback 兜可用性 + rerank 弱命中判定 + URL 去重。freshness 按供应商映射（Tavily `time_range` 透传 day/week/…；博查须映射 oneDay/oneWeek/…，裸传会被拒）；带 freshness 两家全空时自动去时效重试一次再判不可用（traceMeta.retriedWithoutFreshness） | ✅ 已完成 |
 | **读取服务** | `webReadService.ts`：Tavily Extract 主 + 降级原生 appFetch 抓取 + HTML 剥离 + 截断标记 | ✅ 已完成 |
 | **工具集成** | `aiChatTools.ts`：web_search/read_webpage 工具 + 预算计数（search ≤3/read ≤2）+ 缓存 + q_ids 标记升级 | ✅ 已完成 |
 | **W 账本** | `aiChatLedger.ts`：EvidenceEntry 加 source='web' + web 锚点 + LedgerState.nextWebEvidenceId；`aiChatLedgerOps.ts` W 登记校验 | ✅ 已完成 |
 | **出口守门** | `answerGate.ts`：W 标记检测 + 编造拦截；`aiChatAnswerVerify.ts`：W 悬空检测 + 蕴含校验 | ✅ 已完成 |
 | **升级链** | 书内连续弱 2 圈 → 升级指令注入（web 已知不可用时不注入）+ 原「弱 2 圈认怂出口」让位为升级窗口，须 web 也枯竭（连续弱 2 圈或不可用）才认怂退出，模型不响应升级时由 5 圈硬终止兜底；Q 级守门（no_coverage 需先尝试 web）；防死锁（web 不可用放行）；trace 落盘 | ✅ 已完成 |
-| **前端渲染** | [W n] 标记渲染 | ⏳ PR2 |
+| **前端渲染** | [W n] 标记渲染 + WebCitationPopover + CitationList 分组 | ✅ PR2 |
 
 **客户端直连与密钥管理**：
 - **Tavily**（`api.tavily.com`）：英文优先，新闻源丰富，客户端直连
@@ -45,6 +45,13 @@
 **预算与上限**：单轮最多 web_search 3 次、read_webpage 2 次；超限返回「已达上限」兜底文案。
 
 **缓存与登记**：web_search/read_webpage 结果写入 ToolRunState.webCache（URL → snippet/extractContent/meta）；登记时校验 quote 必须是缓存内容子串；通过校验分配 W 编号、补齐锚点字段。
+
+**W 引用渲染（BEV-329 PR2）**：
+- **解析阶段**（`citationLocator.resolveWebCitations`）：从账本过滤 source='web' 条目，按 W id 映射为 WebCitation 对象（含 url/pageTitle/publishedAt/quote，无 CFI）。
+- **标记注入**（`chatUtils.injectCitationMarkers`）：`[W n]` 标记转 `<sup data-cite-w="N">WN</sup>`；同 E 标记一样，非法 W id 被剥除；保持换行与 Markdown 结构。
+- **交互层**（`MessageBubble`）：`sup[data-cite-w]` 点击弹出 `WebCitationPopover`（显示标题/域名/发布时间/引文、「打开原文」按钮）；样式用 `--type-article` 或 warning 同族色以区别 E 引用。
+- **底部引用列表**（`CitationList`）：分组显示「书内引用」和「网络引用」；网络行显示页面标题（无则域名）、域名、发布时间，行点击直接打开外链（`isTauri()` 用 opener，否则 `window.open`）。
+- **持久化**：W 引用不入库（非持久），当轮有效；重启后标记被 injectCitationMarkers 删除（预期降级行为）。
 
 ## LLM 统一适配层（`src/services/llm/`，业务调 LLM 的唯一入口）
 
