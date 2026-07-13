@@ -201,7 +201,8 @@ export async function executeToolCalls(
             }
 
             // trace
-            if (round !== undefined && traceMeta && traceMeta.provider !== 'unavailable') {
+            // 不可用也要落 trace（否则排障只能靠 escalation 事件旁敲侧击）
+            if (round !== undefined && traceMeta) {
               trace.traceWebSearch({
                 query,
                 provider: traceMeta.provider,
@@ -211,6 +212,8 @@ export async function executeToolCalls(
                 filteredCount: traceMeta.filteredCount,
                 isWeakHit: traceMeta.isWeakHit,
                 unavailable: traceMeta.unavailable,
+                freshness: traceMeta.freshness,
+                retriedWithoutFreshness: traceMeta.retriedWithoutFreshness,
                 round,
               });
             }

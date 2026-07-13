@@ -17,7 +17,7 @@
 
 | 组件 | 职责 | 建设状态 |
 |---|---|---|
-| **搜索服务** | `webSearchService.ts`：客户端直连双供应商（中文→博查 / 英文→Tavily）+ 语言路由 + fallback 兜可用性 + rerank 弱命中判定 + URL 去重 | ✅ 已完成 |
+| **搜索服务** | `webSearchService.ts`：客户端直连双供应商（中文→博查 / 英文→Tavily）+ 语言路由 + fallback 兜可用性 + rerank 弱命中判定 + URL 去重。freshness 按供应商映射（Tavily `time_range` 透传 day/week/…；博查须映射 oneDay/oneWeek/…，裸传会被拒）；带 freshness 两家全空时自动去时效重试一次再判不可用（traceMeta.retriedWithoutFreshness） | ✅ 已完成 |
 | **读取服务** | `webReadService.ts`：Tavily Extract 主 + 降级原生 appFetch 抓取 + HTML 剥离 + 截断标记 | ✅ 已完成 |
 | **工具集成** | `aiChatTools.ts`：web_search/read_webpage 工具 + 预算计数（search ≤3/read ≤2）+ 缓存 + q_ids 标记升级 | ✅ 已完成 |
 | **W 账本** | `aiChatLedger.ts`：EvidenceEntry 加 source='web' + web 锚点 + LedgerState.nextWebEvidenceId；`aiChatLedgerOps.ts` W 登记校验 | ✅ 已完成 |
