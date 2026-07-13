@@ -7,6 +7,8 @@ import {
   type Citation,
   type ResearchScope,
 } from '@/services/aiChatService';
+import { webEvidenceMarkerRegExp } from '@/services/aiChatHistory';
+import type { WebCitation } from '@/services/citationLocator';
 
 // S5 BEV-132：追问回答提炼时，新簇落在锚点节点正下方的竖向间距
 export const ANCHOR_CHILD_GAP_Y = 220;
@@ -29,48 +31,57 @@ export function precedingQuestion(list: AIChatMessage[], aiMessageId: string): s
   return prev.role === 'user' ? prev.content : '';
 }
 
-// BEV-155：在默认安全白名单基础上放行引用角标 <sup data-cite="N">
+// BEV-155/BEV-329 PR2：在默认安全白名单基础上放行引用角标 <sup data-cite="N"> 和网页引用 <sup data-cite-w="N">
 export const CITATION_SANITIZE_SCHEMA = {
   ...defaultSchema,
   tagNames: [...(defaultSchema.tagNames ?? []), 'sup'],
   attributes: {
     ...defaultSchema.attributes,
-    sup: [...(defaultSchema.attributes?.sup ?? []), 'dataCite', 'className'],
+    sup: [...(defaultSchema.attributes?.sup ?? []), 'dataCite', 'dataCiteW', 'className'],
   },
 };
 
 /**
- * BEV-155/BEV-304/BEV-322：把回答正文里的引用角标转成可点 <sup>。
- * 支持两种标记形式：
+ * BEV-155/BEV-304/BEV-322/BEV-329 PR2：把回答正文里的引用角标转成可点 <sup>。
+ * 支持三种标记形式：
  *   1. [段落 N："片段"] - 传统路径（[段落 N] 的 N 与 quote 组合映射）
  *   2. [E N] - E 编号路径（BEV-322，evidenceId 映射）
- * 角标上显示 no（传统）或 E id（E 路径）；data-cite 保留映射值供点击查回引用。
- * - 有 citations 时：仅可信和段落级进映射；invalid/unverified 的标记被删除。
+ *   3. [W N] - W 编号路径（BEV-329 PR2，网页引用映射）
+ * 角标上显示 no（传统）或 E id（E 路径）或 W N（W 路径）；data-cite/data-cite-w 保留映射值供点击查回引用。
+ * - 有 citations/webCitations 时：仅可信的进映射；invalid/unverified 的标记被删除。
  * - 无 citations 时：删掉所有引用形状的残留方括号，防止裸露格式。
  */
-export function injectCitationMarkers(body: string, citations: Citation[] | undefined): string {
-  if (!citations || citations.length === 0) {
-    // 无 citations：删掉所有引用形状的残留方括号（残缺/无效的），防止裸显
+export function injectCitationMarkers(body: string, citations: Citation[] | undefined, webCitations: WebCitation[] | undefined = undefined): string {
+  if ((!citations || citations.length === 0) && (!webCitations || webCitations.length === 0)) {
+    // 无 citations 也无 webCitations：删掉所有引用形状的残留方括号（残缺/无效的），防止裸显
     return body
       .replace(citationMarkerRegExp(), '')
       .replace(/\[段落[^\]]*\]/g, '')
       .replace(evidenceMarkerRegExp(), '')
-      .replace(/\[\s*E[^\]]*\]/g, '');
+      .replace(/\[\s*E[^\]]*\]/g, '')
+      .replace(webEvidenceMarkerRegExp(), '')
+      .replace(/\[\s*W[^\]]*\]/g, '');
   }
 
   // 仅可信和段落级引用进映射表
   const trustableByKey = new Map(
-    citations
+    (citations || [])
       .filter(c => c.trust === 'trusted' || c.trust === 'paragraph')
       .map(c => [citationKey(c.chunkIndex, c.quote), c])
   );
 
   // E 编号映射（evidenceId 存在则来自 E 路径）
   const trustableByEid = new Map(
-    citations
+    (citations || [])
       .filter(c => c.trust === 'trusted' || c.trust === 'paragraph')
       .filter(c => c.evidenceId !== undefined)
       .map(c => [c.evidenceId, c])
+  );
+
+  // W 编号映射（网页引用）
+  const trustableByWid = new Map(
+    (webCitations || [])
+      .map(w => [w.id, w])
   );
 
   // 处理 [段落 N] 标记
@@ -86,8 +97,17 @@ export function injectCitationMarkers(body: string, citations: Citation[] | unde
     return cite ? `<sup data-cite="${cite.no}">E${eId}</sup>` : '';
   });
 
-  // 兜底：清除任何遗留的方括号形状（[段落...] 和 [E...]）
-  out = out.replace(/\[段落[^\]]*\]/g, '').replace(/\[\s*E[^\]]*\]/g, '');
+  // 处理 [W N] 标记（网页引用，显示文本为 W N）
+  out = out.replace(webEvidenceMarkerRegExp(), (_full, wStr: string) => {
+    const wId = parseInt(wStr, 10);
+    const web = trustableByWid.get(wId);
+    return web ? `<sup data-cite-w="${wId}">W${wId}</sup>` : '';
+  });
+
+  // 兜底：清除任何遗留的方括号形状（[段落...] / [E...] / [W...]）
+  out = out.replace(/\[段落[^\]]*\]/g, '')
+    .replace(/\[\s*E[^\]]*\]/g, '')
+    .replace(/\[\s*W[^\]]*\]/g, '');
 
   return out;
 }
