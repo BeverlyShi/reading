@@ -1,7 +1,8 @@
 /**
  * useCanvasViewport —— 镜头自适应 + 拖拽落库（从 index.tsx 抽出，结构重构，零行为改动）。
  *
- * - onNodeDragStop：拖岛/拖簇换岛/拖簇/拖节点落库 + BEV-213 翻边（复用 flipEdgeAnchors）
+ * - onNodeDragStop：拖簇/拖节点落库 + BEV-213 翻边（复用 flipEdgeAnchors）。
+ *   旧「拖岛移动 + 隐式固定」「拖 pill 换岛」两条 RF 拖动路径已随 BEV-333 卡片拖动退役（结构改动统一走 useCardDrag）。
  * - 首帧 fitView：数据首次就绪时自动适配一次（聚焦进行中跳过）
  * - S3b 可读聚焦：pendingFocus → 平移到新簇中心 + min(READABLE, fitZoom) 缩放 + 高亮，随后 consumeFocus
  * - 高亮自动清除；BEV-211 面板改宽不晃：useLayoutEffect 立标志 + ResizeObserver 补偿平移 / debounce fitView
@@ -12,13 +13,10 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { useReactFlow, type OnNodeDrag } from '@xyflow/react';
-import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
-import { TREE_SIZE, cluNodeId } from '../canvasTree';
-import { UNASSIGNED_ISLAND } from '../constants';
+import { cluNodeId } from '../canvasTree';
 import type { ClusterBox } from '../canvasLayout';
 import type { buildIslandLayout } from '../canvasIslands';
-import type { CanvasCluster, CanvasIsland } from '@/services/canvasService';
 
 export function useCanvasViewport(opts: {
   wrapperRef: RefObject<HTMLDivElement | null>;
@@ -29,16 +27,13 @@ export function useCanvasViewport(opts: {
   highlightClusterId: string | null;
   setHighlightClusterId: Dispatch<SetStateAction<string | null>>;
   clusterBoxes: Map<string, ClusterBox>;
-  clusterById: Map<string, CanvasCluster>;
   islandLayout: ReturnType<typeof buildIslandLayout> | null;
-  islandById: Map<string, CanvasIsland>;
   flipEdgeAnchors: (movedId: string) => void;
-  islandMode: boolean;
 }) {
   const {
     wrapperRef, pendingFocusRef, didInitialFitRef, rfNodeCount, readingPanelWidth,
     highlightClusterId, setHighlightClusterId,
-    clusterBoxes, clusterById, islandLayout, islandById, flipEdgeAnchors, islandMode,
+    clusterBoxes, islandLayout, flipEdgeAnchors,
   } = opts;
   const { fitView, setCenter, getNode, getViewport, setViewport } = useReactFlow();
   const pendingFocus = useCanvasStore(s => s.pendingFocusClusterId);
@@ -46,44 +41,10 @@ export function useCanvasViewport(opts: {
   const clusters = useCanvasStore(s => s.clusters);
   const updateClusterPosition = useCanvasStore(s => s.updateClusterPosition);
   const updateNodePosition = useCanvasStore(s => s.updateNodePosition);
-  const updateIslandPosition = useCanvasStore(s => s.updateIslandPosition);
-  const assignClusterToIsland = useCanvasStore(s => s.assignClusterToIsland);
   const prevContainerWidthRef = useRef(0);
   const panelResizingRef = useRef(false);
 
   const onNodeDragStop: OnNodeDrag = useCallback((_e, node) => {
-    // BEV-275 群岛交互落库
-    if (node.type === 'islandRegion') {
-      const islandId = node.id.slice('island:'.length);
-      if (islandId === UNASSIGNED_ISLAND) return; // 合成「未分组」区不落库
-      // 拖动 = 布局意图 → 隐式固定（原「拖动≠钉住」会让下次「整理」打散用户手工布局）。
-      // 首次固定弹带「撤销固定」的 toast，误拖可即时回退。
-      const wasPinned = islandById.get(islandId)?.positionLocked ?? false;
-      const { x, y } = node.position;
-      void updateIslandPosition(islandId, x, y, true);
-      if (!wasPinned) {
-        const title = islandById.get(islandId)?.title || '未命名岛';
-        toast(`「${title}」已固定，整理时不再重排`, {
-          action: { label: '撤销固定', onClick: () => { void updateIslandPosition(islandId, x, y, false); } },
-        });
-      }
-      return;
-    }
-    if (node.type === 'clusterTitleNode' && islandMode) {
-      const clusterId = node.id.slice(cluNodeId('').length);
-      // island_id 只落顶层主题簇：拖任一簇 → 重挂其顶层根（拖父簇带上整棵子树）
-      let root = clusterById.get(clusterId) ?? null;
-      while (root?.parentClusterId && clusterById.has(root.parentClusterId)) root = clusterById.get(root.parentClusterId)!;
-      if (!root) return;
-      // 用 pill 中心命中哪个岛（含合成「未分组」区）；落到任何真实岛外 → 移出（island_id=null）
-      const w = node.measured?.width ?? TREE_SIZE.cluster.w;
-      const h = node.measured?.height ?? TREE_SIZE.cluster.h;
-      const cx = node.position.x + w / 2, cy = node.position.y + h / 2;
-      const hit = islandLayout?.islands.find(b => cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h);
-      const targetIslandId = hit && hit.id !== UNASSIGNED_ISLAND ? hit.id : null;
-      if (root.islandId !== targetIslandId) void assignClusterToIsland(root.id, targetIslandId);
-      return;
-    }
     if (node.type === 'clusterGroup') {
       const box = clusterBoxes.get(node.id);
       if (!box) return;
@@ -100,7 +61,7 @@ export function useCanvasViewport(opts: {
     }
     // BEV-213 翻边：移动后把牵涉本节点（或本簇）的连线锚点翻正——线绕到背面时贴到朝向对方的边。
     flipEdgeAnchors(node.id);
-  }, [clusterBoxes, updateClusterPosition, updateNodePosition, flipEdgeAnchors, islandMode, islandLayout, clusterById, islandById, assignClusterToIsland, updateIslandPosition]);
+  }, [clusterBoxes, updateClusterPosition, updateNodePosition, flipEdgeAnchors]);
 
   // 数据异步载入后（首帧可能为空）重新适配视图。
   // 聚焦进行中（pendingFocusRef）跳过全局 fitView，让聚焦 effect 独占镜头，避免两次跳动。

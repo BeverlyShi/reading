@@ -128,12 +128,11 @@ export function useCanvasNodes(opts: {
       // ── 群岛概览：软轮廓区 + 簇 pill（无中心主题节点、无放射边；主题降为 header chip）──
       for (const ib of islandLayout.islands) {
         const realIsland = ib.id !== UNASSIGNED_ISLAND;
-        // BEV-333：单簇岛（游离卡）不允许 RF 拖动，统一走新状态机
-        const totalCount = totalClusterCountByIsland.get(ib.id) ?? 0;
         groups.push({
-          id: 'island:' + ib.id, type: 'islandRegion', draggable: realIsland && totalCount > 1, selectable: false,
+          // BEV-333：岛体不再 RF 拖动（旧「拖岛移动+隐式固定」退役），结构/位置改动统一走 useCardDrag 状态机
+          id: 'island:' + ib.id, type: 'islandRegion', draggable: false, selectable: false,
           position: { x: ib.x, y: ib.y },
-          // 整个岛体可拖（移动该岛）；pill 在更高 z 层仍可点，岛外空白仍可平移
+          // pill 在更高 z 层仍可点，岛外空白仍可平移
           style: { width: ib.w, height: ib.h }, zIndex: 0,
           data: {
             islandId: ib.id, title: ib.title,
@@ -259,8 +258,8 @@ export function useCanvasNodes(opts: {
           continue;
         }
         pills.push({
-          // 仅顶层主题簇 pill 可拖动换岛（子簇随父簇所属岛，不单独换岛）
-          id: cluNodeId(c.id), type: 'clusterTitleNode', draggable: c.parentClusterId == null, selectable: false,
+          // BEV-333：遗留版式 pill 不再 RF 拖动换岛（旧路径退役；遗留卡暂不参与新拖动，存量不迁移口径）
+          id: cluNodeId(c.id), type: 'clusterTitleNode', draggable: false, selectable: false,
           position: { x: cr.x, y: cr.y }, style: { width: cr.w, height: cr.h, opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: 3,
           // BEV-333：解散脉冲
           className: flashClusterIds.has(c.id) ? 'canvas-orphan-flash' : undefined,

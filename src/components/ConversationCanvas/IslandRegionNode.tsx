@@ -58,9 +58,9 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
 
   return (
     <div
-      className={'relative h-full w-full rounded-[24px] border transition-colors duration-150 ' + (data.editable ? 'cursor-move' : '')}
+      className="relative h-full w-full rounded-[24px] border transition-colors duration-150"
       style={{
-        // 整个岛体即拖拽面（移动该岛）；pill 在更高 z 层覆于其上仍可点，岛外空白仍可平移。
+        // BEV-333：岛体不再是拖拽面（旧「拖岛移动」退役）；pill 在更高 z 层覆于其上仍可点，岛外空白仍可平移。
         // 视觉对齐：
         // - 多簇岛（default）：1px 实线淡描边（accent 16% 混入）+ 10% 钴蓝底
         // - 单簇岛（isSingleCluster）：default 不可见、hover 淡入虚线框（accent 8% 描边无底）
@@ -128,7 +128,7 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
                 ? 'bg-[var(--canvas-accent)] text-white'
                 : 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]')
             }
-            title={data.pinned ? '已固定：点按取消固定（重新分组时可被重排）' : '固定此岛位置（拖动 / 重新分组时不被移动）'}
+            title={data.pinned ? '已固定：点按取消固定（重新分组时可被重排）' : '固定此岛位置（重新分组时不被移动）'}
             onClick={e => { e.stopPropagation(); data.onTogglePin?.(data.islandId); }}
           >
             <Pin className="h-3.5 w-3.5" strokeWidth={1.75} fill={data.pinned ? 'currentColor' : 'none'} />

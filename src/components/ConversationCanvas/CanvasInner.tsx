@@ -530,7 +530,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     wrapperRef, pendingFocusRef, didInitialFitRef,
     rfNodeCount: rfNodes.length, readingPanelWidth,
     highlightClusterId, setHighlightClusterId,
-    clusterBoxes, clusterById, islandLayout, islandById, flipEdgeAnchors, islandMode,
+    clusterBoxes, islandLayout, flipEdgeAnchors,
   });
 
   const proOptions = useMemo(() => ({ hideAttribution: true }), []);
