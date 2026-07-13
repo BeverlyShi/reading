@@ -3,7 +3,7 @@
  *
  * 设计约束：
  *  - 只在 dev + Tauri 环境下激活；pnpm dev（纯浏览器）下 no-op；生产构建 tree-shake。
- *  - 捕获四类错误：window.error、unhandledrejection、console.error 拦截、React ErrorBoundary。
+ *  - 捕获五类错误：window.error (JS 异常)、resource error (资源加载)、unhandledrejection、console.error 拦截、React ErrorBoundary。
  *  - 落点：$APPDATA/dev-logs/error-log/，一个会话一个文件（会话启动时戳时间）。
  *  - 格式：NDJSON（每行一个 JSON 记录）。
  *  - 队列串行化 append，保证行记录完整性（无交错/半行）。
@@ -45,11 +45,7 @@ declare global {
 
 /** 总开关：DEV && Tauri && 未被运行时关闭 */
 function sinkEnabled(): boolean {
-  return (
-    import.meta.env.DEV &&
-    isTauri() &&
-    (typeof window === 'undefined' || window.__errorLogSink !== false)
-  );
+  return import.meta.env.DEV && isTauri() && window.__errorLogSink !== false;
 }
 
 // ── 记录类型 ──
@@ -84,7 +80,6 @@ async function ensureSessionFile(): Promise<string> {
       await mkdir(logDir, { baseDir: BaseDirectory.AppData, recursive: true });
     } catch (e) {
       // 目录可能已存在，忽略错误
-      if (isInSinkOperation) return '';
       console.warn(`[errorLogSink] mkdir 失败（可能已存在）:`, e);
     }
 
@@ -216,23 +211,35 @@ export function installGlobalErrorHandlers(): void {
   // 保存原始 console.error
   originalConsoleError = console.error;
 
-  // ── 1. 捕获未捕获的 JS 异常 ──
+  // ── 1. 捕获未捕获的 JS 异常与资源加载错误 ──
   if (typeof window !== 'undefined') {
-    window.addEventListener('error', (event: ErrorEvent) => {
-      isInSinkOperation = true;
-      try {
-        const isResourceError = event.filename && /\.(js|css|png|jpg|gif|svg|woff|woff2)$/.test(event.filename);
-
-        void logError({
-          kind: isResourceError ? 'resource' : 'error',
-          message: event.message || 'Unknown error',
-          stack: event.error?.stack || undefined,
-          ...(isResourceError && event.filename ? { target: event.filename } : {}),
-        });
-      } finally {
-        isInSinkOperation = false;
-      }
-    });
+    window.addEventListener(
+      'error',
+      (event: Event) => {
+        isInSinkOperation = true;
+        try {
+          if (event instanceof ErrorEvent) {
+            // 脚本错误（JS 异常）
+            void logError({
+              kind: 'error',
+              message: event.message || 'Unknown error',
+              stack: event.error?.stack || undefined,
+            });
+          } else {
+            // 资源加载错误（img/link/script 等）
+            const target = (event.target as HTMLElement & { src?: string; href?: string });
+            void logError({
+              kind: 'resource',
+              message: '资源加载失败',
+              target: target?.src || target?.href || undefined,
+            });
+          }
+        } finally {
+          isInSinkOperation = false;
+        }
+      },
+      true
+    );
 
     // ── 2. 捕获未处理的 Promise rejection ──
     window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {

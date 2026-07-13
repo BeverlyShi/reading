@@ -176,32 +176,19 @@ describe('errorLogSink', () => {
       expect(true).toBe(true);
     });
 
-    it('should distinguish resource errors from script errors', async () => {
-      const { writeTextFile } = await import('@tauri-apps/plugin-fs');
+    it('should install error handler with capture=true', async () => {
+      const addEventListenerSpy = vi.spyOn(window, 'addEventListener');
 
       installGlobalErrorHandlers();
 
-      // 模拟资源加载错误
-      const event = new ErrorEvent('error', {
-        message: 'Failed to load resource',
-        filename: 'https://example.com/style.css',
-      });
+      // 检查 addEventListener 是否以 capture=true 安装 error 监听
+      const errorListenerCall = addEventListenerSpy.mock.calls.find(
+        (call) => call[0] === 'error'
+      );
+      expect(errorListenerCall).toBeDefined();
+      expect(errorListenerCall?.[2]).toBe(true); // 第三参应为 true
 
-      window.dispatchEvent(event);
-
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      const calls = (writeTextFile as any).mock.calls;
-      const hasResource = calls.some((call: any) => {
-        try {
-          const record = JSON.parse(call[1]);
-          return record.kind === 'resource';
-        } catch {
-          return false;
-        }
-      });
-
-      expect(hasResource).toBe(true);
+      addEventListenerSpy.mockRestore();
     });
   });
 
