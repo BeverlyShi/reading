@@ -3,6 +3,8 @@ import { BookOpen, ChevronRight, Globe } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatTimecode } from '@/services/transcriptReadService';
 import { isTauri } from '@/services/env';
+import { openUrl as tauriOpenUrl } from '@tauri-apps/plugin-opener';
+import { safeHostname, isOpenableUrl } from '../chatUtils';
 import type { Citation } from '@/services/aiChatService';
 import type { WebCitation } from '@/services/citationLocator';
 
@@ -36,9 +38,12 @@ export function CitationList({
   }, [citations]);
 
   // 打开外链的函数
-  const openUrl = (url: string) => {
+  const openExternal = (url: string) => {
+    if (!isOpenableUrl(url)) {
+      console.warn('[CitationList] 非法 URL 协议，拒绝打开:', url);
+      return;
+    }
     if (isTauri()) {
-      const { openUrl: tauriOpenUrl } = require('@tauri-apps/plugin-opener');
       void tauriOpenUrl(url);
     } else {
       window.open(url, '_blank');
@@ -122,15 +127,14 @@ export function CitationList({
           })}
           {/* 网络引用列表 */}
           {hasWebCitations && webCitations?.map((w) => {
-            const urlObj = new URL(w.url);
-            const hostname = urlObj.hostname || w.url;
+            const hostname = safeHostname(w.url);
             const title = w.pageTitle || hostname;
             return (
               <li key={`w-${w.id}`} className="flex gap-1.5 text-xs leading-snug">
                 <span className="shrink-0 text-muted-foreground/70 tabular-nums">W{w.id}.</span>
                 <button
                   type="button"
-                  onClick={() => openUrl(w.url)}
+                  onClick={() => openExternal(w.url)}
                   title="打开网页"
                   className="min-w-0 flex-1 text-left line-clamp-2 text-foreground/80 hover:text-primary transition-colors cursor-pointer"
                 >

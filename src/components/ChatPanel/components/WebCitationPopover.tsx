@@ -1,30 +1,67 @@
+import { useEffect } from 'react';
 import { X, ExternalLink } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { isTauri } from '@/services/env';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { safeHostname, isOpenableUrl } from '../chatUtils';
 import type { WebCitation } from '@/services/citationLocator';
 
 /**
  * BEV-329 PR2：网页引用浮层。
  * 点击 W 角标弹出，显示页面元数据和引文片段，支持打开原文。
- * 纯受控（开关状态由调用方管理）。
+ * 纯受控（开关状态由调用方管理）。锚定在角标附近。
  */
 export function WebCitationPopover({
   citation,
+  anchorRect,
   open,
   onClose,
   onOpenUrl,
 }: {
   citation: WebCitation;
+  anchorRect: DOMRect;
   open: boolean;
   onClose: () => void;
   onOpenUrl?: () => void;
 }) {
   if (!open) return null;
 
+  // Esc 键关闭
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
+  // 计算 popover 位置（锚定在角标正下方 6px，水平居中，clamp 进视口）
+  const popoverWidth = 320;
+  const popoverHeight = 280; // 估算高度
+  const gap = 6;
+  let top = anchorRect.bottom + gap;
+  let left = anchorRect.left + anchorRect.width / 2 - popoverWidth / 2;
+
+  // 水平 clamp（左右各 8px 边距）
+  if (left < 8) left = 8;
+  if (left + popoverWidth > window.innerWidth - 8) {
+    left = window.innerWidth - popoverWidth - 8;
+  }
+
+  // 垂直 clamp（下方放不下时翻到上方）
+  if (top + popoverHeight > window.innerHeight - 8) {
+    top = anchorRect.top - popoverHeight - gap;
+  }
+
   const handleOpenUrl = () => {
+    if (!isOpenableUrl(citation.url)) {
+      console.warn('[WebCitation] 非法 URL 协议，拒绝打开:', citation.url);
+      return;
+    }
     onOpenUrl?.();
     if (isTauri()) {
-      const { openUrl } = require('@tauri-apps/plugin-opener');
       void openUrl(citation.url);
     } else {
       window.open(citation.url, '_blank');
@@ -32,8 +69,7 @@ export function WebCitationPopover({
   };
 
   // 提取域名（用于显示和后备标题）
-  const urlObj = new URL(citation.url);
-  const hostname = urlObj.hostname || citation.url;
+  const hostname = safeHostname(citation.url);
 
   // 标题：优先用 pageTitle，无则用域名
   const title = citation.pageTitle || hostname;
@@ -63,16 +99,16 @@ export function WebCitationPopover({
       {/* 浮层容器 */}
       <div
         className={cn(
-          'absolute bg-card border border-border rounded-xl shadow-lg p-3',
-          'w-80 max-h-96 overflow-y-auto',
+          'fixed bg-card border border-border rounded-xl shadow-lg p-3',
+          'max-h-96 overflow-y-auto',
           'text-foreground text-[13px]',
         )}
         onClick={e => e.stopPropagation()}
         style={{
-          // 定位在视口中央（实际使用时应由调用方用 portal + 定位元素位置）
-          top: '50%',
-          left: '50%',
-          transform: 'translate(-50%, -50%)',
+          top: `${top}px`,
+          left: `${left}px`,
+          width: `${popoverWidth}px`,
+          zIndex: 9999,
         }}
       >
         {/* 关闭按钮 */}
@@ -85,7 +121,7 @@ export function WebCitationPopover({
         </button>
 
         {/* 标题 */}
-        <h3 className="font-semibold text-[14px] pr-6 mb-2 line-clamp-2 break-words">{title}</h3>
+        <h3 className="font-semibold text-sm pr-6 mb-2 line-clamp-2 break-words">{title}</h3>
 
         {/* 域名 */}
         <div className="text-muted-foreground text-[11px] mb-2 truncate">{hostname}</div>

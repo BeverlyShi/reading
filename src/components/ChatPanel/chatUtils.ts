@@ -142,3 +142,23 @@ export function buildSuggestedPrompts(scope?: ResearchScope): string[] {
     '这本书的方法有什么局限？',
   ];
 }
+
+/** BEV-329 PR2：安全地提取 URL 的域名，失败时返回原串截断。 */
+export function safeHostname(url: string): string {
+  try {
+    const urlObj = new URL(url);
+    return urlObj.hostname || url.slice(0, 50);
+  } catch {
+    return url.slice(0, 50);
+  }
+}
+
+/** BEV-329 PR2：检查 URL 是否为可打开（http/https 协议）。防止 javascript:/data: 注入。 */
+export function isOpenableUrl(url: string): boolean {
+  try {
+    const urlObj = new URL(url);
+    return urlObj.protocol === 'http:' || urlObj.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}

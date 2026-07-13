@@ -71,10 +71,10 @@ export function MessageBubble({
   // 用户引文 chip 展开态（点击在截断/全文间切换）
   const [quoteExpanded, setQuoteExpanded] = useState(false);
 
-  // BEV-329 PR2：网页引用 popover 状态（受控）
-  const [openWebCitationId, setOpenWebCitationId] = useState<number | null>(null);
-  const openWebCitation = openWebCitationId !== null
-    ? webCitations?.find(w => w.id === openWebCitationId)
+  // BEV-329 PR2：网页引用 popover 状态（受控，含锚点位置）
+  const [popoverState, setPopoverState] = useState<{ id: number; anchorRect: DOMRect } | null>(null);
+  const openWebCitation = popoverState
+    ? webCitations?.find(w => w.id === popoverState.id)
     : undefined;
 
   // 历史提炼状态：该消息此前是否已入库（挂载时查一次）
@@ -196,13 +196,16 @@ export function MessageBubble({
                     if (Number.isNaN(wId)) return <sup>{children}</sup>;
                     return (
                       <sup
-                        onClick={() => setOpenWebCitationId(wId)}
+                        onClick={(e) => {
+                          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          setPopoverState({ id: wId, anchorRect: rect });
+                        }}
                         title="查看网页引用"
                         className={cn(
                           'mx-0.5 inline-flex items-center justify-center min-w-[20px] h-[20px] px-1',
                           'rounded-sm text-[10px] font-semibold align-super leading-none',
-                          'cursor-pointer bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300',
-                          'hover:bg-amber-200 dark:hover:bg-amber-900/50 transition-colors',
+                          'cursor-pointer bg-[var(--type-article)]/12 text-[var(--type-article)]',
+                          'hover:bg-[var(--type-article)]/20 transition-colors',
                         )}
                       >
                         {children}
@@ -339,11 +342,12 @@ export function MessageBubble({
       )}
 
       {/* BEV-329 PR2：网页引用浮层 */}
-      {openWebCitation && (
+      {openWebCitation && popoverState && (
         <WebCitationPopover
           citation={openWebCitation}
+          anchorRect={popoverState.anchorRect}
           open={true}
-          onClose={() => setOpenWebCitationId(null)}
+          onClose={() => setPopoverState(null)}
         />
       )}
     </div>
