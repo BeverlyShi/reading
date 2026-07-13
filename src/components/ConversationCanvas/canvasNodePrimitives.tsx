@@ -129,7 +129,9 @@ export function EditableText({
     const el = ref.current;
     if (!el) return;
     el.textContent = value;
-    el.focus();
+    // preventScroll 必带：RF 容器 overflow:hidden 仍会被浏览器聚焦滚动（scrollLeft/Top 悄悄改），
+    // RF 的 transform 体系不感知原生滚动 → 整片内容滚出可视区=「画布白屏」（一期白屏同型病根）
+    el.focus({ preventScroll: true });
     const range = document.createRange();
     range.selectNodeContents(el);
     const sel = window.getSelection();

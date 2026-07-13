@@ -390,6 +390,25 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     return () => clearTimeout(t);
   }, [autoFocusNodeId]);
 
+  // 白屏防线（一期同型事故）：RF 全靠 transform 定位，.react-flow 各层永远不该有原生滚动；
+  // 聚焦/选区会让浏览器悄悄滚动 overflow:hidden 容器（无任何 JS 报错）→ 内容整体滚出可视区=「画布空白」。
+  // 捕获阶段监听子孙 scroll，只对 RF 自身层归零——卡片内部 overflow-auto 的合法滚动不受影响。
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    const RF_LAYERS = ['react-flow', 'react-flow__renderer', 'react-flow__pane', 'react-flow__viewport'];
+    const onScroll = (e: Event) => {
+      const t = e.target as HTMLElement | null;
+      if (!t || !t.classList) return;
+      if (RF_LAYERS.some(c => t.classList.contains(c)) && (t.scrollLeft !== 0 || t.scrollTop !== 0)) {
+        t.scrollLeft = 0;
+        t.scrollTop = 0;
+      }
+    };
+    el.addEventListener('scroll', onScroll, true);
+    return () => el.removeEventListener('scroll', onScroll, true);
+  }, []);
+
   // Esc 逐级退出（关闭一致性）：一次 Esc 只退一级——拖动→浮层（右键菜单/改关系/边信息卡）→ 框选选中集 → 节点/簇选中。
   // 删簇确认 Dialog 开着时让 Radix 自己处理（防连退）；主题下拉/大纲浮层在 capture 阶段 preventDefault 自行消费。
   // BEV-333：拖动由 useCardDrag hook 内的 keydown capture 监听器自行处理，这里只需防御重复取消
