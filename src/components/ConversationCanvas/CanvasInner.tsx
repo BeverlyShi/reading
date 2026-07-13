@@ -553,6 +553,11 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     droptargetIslandId: dragInfo.droptargetIslandId,
   });
 
+  // 【临时排查】内容消失侦测：RF 节点数量变化
+  useEffect(() => {
+    console.warn('[白屏排查] rfNodes 数量', rfNodes.length);
+  }, [rfNodes.length]);
+
   // 数据 → RF 边 + 锚点解析 + 翻边（nodeCenterById/resolveHandles/rfEdges/flipEdgeAnchors）见 useCanvasEdges
   const { rfEdges, flipEdgeAnchors } = useCanvasEdges({
     foldedNodes, clusterBoxes, nodeById, primaryByMember,
