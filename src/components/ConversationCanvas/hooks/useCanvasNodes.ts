@@ -224,7 +224,7 @@ export function useCanvasNodes(opts: {
               id: n.id, type: 'canvasNode', draggable: false, selectable: false,
               position: { x: cr.x, y: cr.y + dy },
               // 展开卡抬到 1000（与聚焦/游离分支同约定）：岛间重叠时邻岛胶囊不得盖在展开内容上
-              style: { opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: expanded ? 1000 : 3,
+              style: { width: cr.w, opacity: dimOpacity(sourceKeyOf(c)) }, zIndex: expanded ? 1000 : 3,
               // BEV-333：解散脉冲（仅卡头节点）
               className: isHead && flashClusterIds.has(c.id) ? 'canvas-orphan-flash' : undefined,
               data: {
