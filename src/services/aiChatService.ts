@@ -12,6 +12,7 @@
 
 import { citationMarkerRegExp, evidenceMarkerRegExp, webEvidenceMarkerRegExp } from './aiChatHistory';
 import type { WebCitation } from './citationLocator';
+import { isAbortError } from './llm/types';
 import * as trace from './aiChatTrace';
 // BEV-320：相位模块
 import { buildTurnContext } from './aiChatPhases/turnContext';
@@ -233,10 +234,11 @@ export async function sendMessage(
   history: AIChatMessage[],
   userMsg: string,
   cb: SendMessageCallbacks,
+  opts?: { signal?: AbortSignal },
 ): Promise<void> {
   try {
     // 构建轮次上下文（吸收阶段①②：工具状态初始化等）
-    const { context: tc } = await buildTurnContext(ctx, history, userMsg, cb);
+    const { context: tc } = await buildTurnContext(ctx, history, userMsg, cb, opts?.signal ?? new AbortController().signal);
 
     trace.traceTurnStart(userMsg, tc.multiBook, tc.turnType);
 
@@ -254,6 +256,11 @@ export async function sendMessage(
     // 阶段⑥：作答环（真流式）
     await runAnswerPhase(tc);
   } catch (e) {
+    // BEV-343：用户中止（以 signal 状态为准）静默结束，不触发 onError
+    if (opts?.signal?.aborted || isAbortError(e)) {
+      trace.traceExit('[中止] 用户取消，轮次终止');
+      return;
+    }
     cb.onError(e instanceof Error ? e : new Error(String(e)));
   }
 }

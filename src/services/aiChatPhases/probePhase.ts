@@ -27,6 +27,7 @@ export async function runProbePhase(tc: SendTurnContext): Promise<void> {
     temperature: 0.2, // BEV-313 件⑤：探测轮降温以降噪
     timeoutMs: 90_000,
     apiKey: tc.apiKey,
+    signal: tc.signal,  // BEV-343：中止信号透传
   });
 
   trace.traceModelDecision(tc.round);

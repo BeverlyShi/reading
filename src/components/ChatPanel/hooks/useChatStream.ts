@@ -22,8 +22,8 @@ import type { Anchor } from '../types';
  *
  * Agent 面板重设计新增：
  * - runTurn：sendChat / regenerateLast 共用的「占位回答 → 流式回调 → 落库」一轮执行体。
- * - stopGenerating（软停止）：底层 llm 链路暂无 AbortSignal，截停发生在 UI 层——
- *   冻结上屏、解锁输入、半截回答非空则落库（空则移除占位）；底层请求返回后按截停标记丢弃。
+ * - stopGenerating（物理中止 + 软停止）：BEV-343 真中止基建——AbortController 透传链路物理掐断 LLM；
+ *   同时保留软停止逻辑（冻结上屏、解锁输入、半截回答非空则落库、空则移除占位）。
  * - regenerateLast：仅最后一条 assistant 可重出——就地清空内容，复用同一消息 id 重跑一轮，
  *   落库靠 saveMessage 按 id upsert 覆盖旧回答。
  */
@@ -53,6 +53,8 @@ export function useChatStream(deps: {
   const pendingLedgerRef = useRef<EvidenceEntry[]>([]);
   // BEV-329 PR2：暂存本轮网页证据引用（从 onLedger 过滤出的 web 条目）
   const pendingWebCitationsRef = useRef<WebCitation[]>([]);
+  // BEV-343：中止控制器（每轮新建，物理掐断 LLM 请求）
+  const controllerRef = useRef<AbortController | null>(null);
   // 软停止：指向「截停当前这一轮」的闭包；无进行中轮次时为 null
   const stopRef = useRef<(() => void) | null>(null);
 
@@ -74,6 +76,10 @@ export function useChatStream(deps: {
     // BEV-329 PR2：清空上一轮网页证据引用
     pendingWebCitationsRef.current = [];
 
+    // BEV-343：创建本轮中止控制器（闭包捕获本轮实例，防旧轮 stop 误杀新轮）
+    const controller = new AbortController();
+    controllerRef.current = controller;
+
     let partial = '';   // 已上屏的半截内容（软停止时以此为准落库）
     let stopped = false;
 
@@ -84,6 +90,8 @@ export function useChatStream(deps: {
       setIsLoading(false);
       setIsSearching(false);
       isSendingRef.current = false;
+      // BEV-343：物理中止 LLM 请求（捕获本轮 controller 实例）
+      controller.abort();
       if (partial.trim()) {
         // 半截回答保留：用户可基于它继续追问；upsert 按 id 覆盖占位
         void saveMessage(book.id, 'assistant', partial, assistantId);
@@ -167,13 +175,16 @@ export function useChatStream(deps: {
       // BEV-285 阶段4：模型调用 summarize_to_canvas → 交回这里执行真正的多卡提炼
       // 已截停的轮次不再执行（防止「停止」后模型工具回调仍在后台默默落卡）
       onSummarize: async ({ scope }) => (!stopped && runSummarizeRef.current ? runSummarizeRef.current(scope) : null),
-    });
+    }, { signal: controller.signal });
   }, [book.id, bookCtx, setMessages, runSummarizeRef, stickToBottomNow]);
 
   // ── 正常问答发送 ──────────────────────────────────────────────────────────
   const sendChat = useCallback(async (text: string) => {
     if (isSendingRef.current) return;
     isSendingRef.current = true;
+
+    // BEV-343：清理旧控制器防泄漏
+    controllerRef.current = null;
 
     const ctx = contextText;
     setContextText(null);

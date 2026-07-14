@@ -12,6 +12,7 @@
  */
 
 import { chatComplete } from '../llm/llmClient';
+import { rethrowIfAborted } from '../llm/types';
 import { buildSystemPrompt, defineTools, RESEARCH_PROMPT_SUFFIX } from '../prompts/chat';
 import {
   applyRegisterSubmission,
@@ -33,6 +34,11 @@ const RESEARCH_TOKEN_BUDGET = 80_000;   // 研究链路 token 硬预算（标定
 
 export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
   for (;;) {
+    // BEV-343：轮间中止检查
+    if (tc.signal.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
     const hasToolCalls = tc.round.finishReason === 'tool_calls' && !!tc.round.toolCalls?.length;
     if (!hasToolCalls) {
       // 模型判定信息充分，不再请求工具 → 收尾登记（最后一段思考可能包含终局对账）
@@ -87,6 +93,7 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
           maxTokens: 2000,
           timeoutMs: 120_000,
           apiKey: tc.apiKey,
+          signal: tc.signal,  // BEV-343：中止信号透传
         });
         trace.traceModelDecision(tc.round);
         trace.traceUsage(`研究第 ${tc.researchRounds} 圈（退出打回）`, tc.round.usage);
@@ -232,6 +239,7 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
       // ⚠️ thinking:true 时不传 temperature（DeepSeek 限制）
       timeoutMs: 120_000,
       apiKey: tc.apiKey,
+      signal: tc.signal,  // BEV-343：中止信号透传
     });
     trace.traceModelDecision(tc.round);
     trace.traceUsage(`研究第 ${tc.researchRounds} 圈`, tc.round.usage);
@@ -276,6 +284,7 @@ async function registerRound(
       temperature: 0.2,
       timeoutMs: 60_000,
       apiKey: tc.apiKey,
+      signal: tc.signal,  // BEV-343：中止信号透传
     });
     trace.traceUsage(`登记·${label}`, regRound.usage);
     tc.usedTokens += regRound.usage?.totalTokens ?? 0;
@@ -290,6 +299,8 @@ async function registerRound(
     trace.traceRegister(tc.researchRounds, result.accepted.length, result.duplicates.length, result.rejected.length, result.demoted, tc.ledger.questions);
     return result;
   } catch (err) {
+    // BEV-343：中止异常必须穿透，不能被容错吞掉
+    rethrowIfAborted(err, tc.signal);
     // 登记失败不阻断主研究环（容错哲学：降级继续）
     trace.traceExit(`[登记] ${label} 调用异常：${err instanceof Error ? err.message : '未知错误'}，继续研究`);
     return null;

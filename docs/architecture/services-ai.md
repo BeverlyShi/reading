@@ -1,6 +1,6 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-12 · 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④，真机修复：混合场景 no_coverage 进 gaps 披露）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 作答流水线三题修复（退役 intro 段治复读+标题装配+内部术语防泄漏+空响应兜底+标题去重，BEV-317 S7-①）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）+ answerPhase 拆分为编排层与 segmentRunner 单段处理模块（BEV-317 遗留）+ 检索链路插入 rerank 精排与弱命中双条件、低分段过滤防诱导编造（BEV-328）+ 联网搜索直连·双供应商语言路由·客户端 Keychain 存密钥·W 证据账本·升级链（书弱2圈指令+Q守门+防死锁）·出口守门·trace 落盘（BEV-329 PR1）+ W 引用渲染前端链路（BEV-329 PR2）等历次改动
+> 最后核实：2026-07-14（流式正文掐断修复补充）· 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④，真机修复：混合场景 no_coverage 进 gaps 披露）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 作答流水线三题修复（退役 intro 段治复读+标题装配+内部术语防泄漏+空响应兜底+标题去重，BEV-317 S7-①）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）+ answerPhase 拆分为编排层与 segmentRunner 单段处理模块（BEV-317 遗留）+ 检索链路插入 rerank 精排与弱命中双条件、低分段过滤防诱导编造（BEV-328）+ 联网搜索直连·双供应商语言路由·客户端 Keychain 存密钥·W 证据账本·升级链（书弱2圈指令+Q守门+防死锁）·出口守门·trace 落盘（BEV-329 PR1）+ W 引用渲染前端链路（BEV-329 PR2）+ 真中断基建·AbortSignal 全链路透传（BEV-343）等历次改动
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -57,14 +57,25 @@
 
 ```
 业务服务（11 个调用点）
-  → llmClient.chatComplete / chatStream（唯一入口；Key、报错口径、流式降级都在这层）
+  → llmClient.chatComplete / chatStream（唯一入口；Key、报错口径、流式降级都在这层；BEV-343：signal 透传）
   → dsmlGuard.ts（DSML 泄漏总闸门：模型把工具标记写进正文时——非流式抢救转正为
     toolCalls / 流式逐 token 暂扣截留（24 字符窗），乱码绝不透出业务层；线上多次复现的根治点）
   → models.ts（任务名 → 服务商+模型 单一来源；原 deepseekModels.ts 已删除并入此处）
   → providers/*（每服务商一个适配器，现仅 deepseek.ts：拼请求体 / 解析响应 / 解析流增量 / 解析 usage——流式请求带 stream_options.include_usage，末帧 usage 映射为 ChatResult.usage，P0/T2）
-  → aiFetch（aiHttp.ts，BEV-298 P1：429/5xx/网络错指数退避重试 + AbortController 超时）
+  → aiFetch（aiHttp.ts，BEV-298 P1：429/5xx/网络错指数退避重试 + AbortController 超时；BEV-343：外部 signal 联动、abort 立即停止不重试）
   → sse.ts（通用 SSE 逐行解析；readChunkIdleGuarded 空闲超时兜底，治「不回 [DONE] 死等」）
 ```
+
+**BEV-343 真中断基建**：
+- **AbortSignal 透传链路**：UI 层（`useChatStream`）创建 AbortController，signal 经 `sendMessage(…, {signal})` → `TurnContext.signal` → 各相位的 `chatComplete/chatStream` opts 逐级透传。
+- **中止语义与错误分离**：
+  - `aiFetch` 内部超时 → AbortController 超时、抛「超时」错误（重试机制继续）
+  - 外部 signal abort → 立即停止、抛 `DOMException('Aborted', 'AbortError')`、**不重试**
+  - 区分工具 `isAbortError(e)`（`llm/types.ts`）：DOMException name==='AbortError' 为 abort，其他为超时/网络
+- **相位轮间检查**：`researchPhase`（L35）与 `answerPhase`（L35）循环开头各检查 `tc.signal.aborted` 为真则即刻抛 AbortError 退出，无需轮间等待。
+- **流式正文掐断**：`readSseStream`（`sse.ts`）支持 signal 参数，abort 时通过 `reader.cancel()` 中断流读取，物理掐断流式吐字期间的 LLM 请求（核心问题：aiFetch 的 signal 监听器在返回 Response 时移除，SSE 正文读取发生在此后，不感知 signal——现由 readSseStream 兜住）。进入读循环前、每轮读前、完流后各检查 `signal.aborted`，为真抛 AbortError；abort 监听器在 finally 移除防泄漏。chatStream 在 body 阶段和完流后各补一次 abort 检查（防伪装成正常完流返回半截）。
+- **顶层 catch 处理**：`sendMessage`（L256 catch 块）识别 `DOMException && name==='AbortError'` 直接 return，不触发 `cb.onError`（静默结束，对标现有软停止行为——不给用户报错弹窗）。
+- **UI 收尾**：`useChatStream` 停止按钮 → `stopRef.current()` 设 `stopped=true` + 调 `controller.abort()` → 底层 LLM 请求立即中止（包括流式正文期），onToken/onError 按 `stopped` 标志丢弃或不调，最后 onDone 补半截落库逻辑不变。runTurn 内本地 const controller 让闭包捕获本轮实例，防旧轮 stop 误杀新轮（关键：若 ref 持有，旧轮 stop 迟到触发会误 abort 新轮的 controller）。
 
 - **接新服务商 = 写 1 个 `providers/xxx.ts` 适配器 + 改 `models.ts` 映射，业务服务零改动**；按功能混搭服务商（如对话 A 家、提炼 B 家）也只改 models.ts。
 - 任务→模型现状：`chat` / `translate` / `transcriptClean` → v4-flash；`research` → v4-pro（BEV-308 D1：研究环多跳需更强判断）；`canvasExtract` / `cardExtract` / `relation` / `placement` / `dedup` / `clusterDedup` / `island` → v4-pro；`category` → v4-pro（BEV-189：flash 语义判断过松）。

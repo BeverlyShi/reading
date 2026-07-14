@@ -29,6 +29,7 @@ export interface SendTurnContext {
   cb: SendMessageCallbacks;
   apiKey: string;
   turnType: 'first' | 'followup';  // BEV-326 S8：首轮 vs 追问分类
+  signal: AbortSignal;          // BEV-343：中止信号（顶层创建，各相位透传）
 
   // 消息队列
   messages: LlmMessage[];       // 历史消息 + 当前用户消息（工作副本，不改）
@@ -57,12 +58,14 @@ export interface SendTurnContext {
 /**
  * 根据输入构建 SendTurnContext，吸收阶段①②的初始化逻辑。
  * BEV-324 S6-②：历史原样保留（指代消解需要完整历史与 E 标记）；复用纪律由 prompt 层接管。
+ * BEV-343：signal 从上游 sendMessage 传入，各阶段透传。
  */
 export async function buildTurnContext(
   ctx: BookContext,
   history: AIChatMessage[],
   userMsg: string,
   cb: SendMessageCallbacks,
+  signal: AbortSignal,
 ): Promise<{ context: SendTurnContext }> {
   const apiKey = await getApiKey();
   if (!apiKey) {
@@ -98,6 +101,7 @@ export async function buildTurnContext(
     userMsg,
     cb,
     apiKey,
+    signal,                   // BEV-343：中止信号
     turnType: history.length === 0 ? 'first' : 'followup',  // BEV-326 S8：首轮判定
     messages,
     convo: [...messages],

@@ -9,6 +9,7 @@
  */
 
 import { chatComplete } from '../llm/llmClient';
+import { rethrowIfAborted } from '../llm/types';
 import { defineTools, buildProbeSystem } from '../prompts/chat';
 import { detectGateSignals, buildGateBounceFeedback } from '../answerGate';
 import * as trace from '../aiChatTrace';
@@ -93,12 +94,15 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
         temperature: 0.2,
         timeoutMs: 90_000,
         apiKey: tc.apiKey,
+        signal: tc.signal,  // BEV-343：中止信号透传
       });
       trace.traceModelDecision(bounceRound);
       trace.traceUsage('打回轮', bounceRound.usage);
       // BEV-322：累计 token 用量
       tc.usedTokens += bounceRound.usage?.totalTokens ?? 0;
     } catch (bounceErr) {
+      // BEV-343：中止异常必须穿透
+      rethrowIfAborted(bounceErr, tc.signal);
       // 回退：toolChoice:'required' 失败，改用 'auto'
       if (bounceErr instanceof Error && bounceErr.message.includes('tool_choice')) {
         trace.traceExit(`[守门打回] toolChoice:required 失败（400/tool_choice） → 回退用 auto`);
@@ -120,12 +124,15 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
             temperature: 0.2,
             timeoutMs: 90_000,
             apiKey: tc.apiKey,
+            signal: tc.signal,  // BEV-343：中止信号透传
           });
           trace.traceModelDecision(bounceRound);
           trace.traceUsage('打回轮·回退', bounceRound.usage);
           // BEV-322：累计 token 用量
           tc.usedTokens += bounceRound.usage?.totalTokens ?? 0;
         } catch (fallbackErr) {
+          // BEV-343：中止异常必须穿透
+          rethrowIfAborted(fallbackErr, tc.signal);
           trace.traceExit(`[守门打回] 回退失败 → 放行原答案`);
           bounceRound = null;
         }

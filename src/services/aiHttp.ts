@@ -1,4 +1,5 @@
 import { appFetch } from './httpClient';
+export { isAbortError } from './llm/types';
 
 /**
  * AI 请求容错层（BEV-298 P1）：把 embeddingService 里验证过的重试纪律抽为公共层，
@@ -21,14 +22,28 @@ export interface AiFetchOpts {
   timeoutMs?: number;
   /** 网络错 / 429 / 5xx / 超时的最大重试次数，默认 2 */
   retries?: number;
+  /** 外部中止信号：abort 时立即停止并抛出 AbortError，不重试 */
+  signal?: AbortSignal;
 }
 
 export async function aiFetch(url: string, init: RequestInit, opts: AiFetchOpts = {}): Promise<Response> {
-  const { timeoutMs = 60_000, retries = DEFAULT_RETRIES } = opts;
+  const { timeoutMs = 60_000, retries = DEFAULT_RETRIES, signal: externalSignal } = opts;
   for (let attempt = 0; ; attempt++) {
     const ac = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; ac.abort(); }, timeoutMs);
+
+    // 联动外部 signal：abort 时立即 abort 内部 controller（不重试）
+    let externalAbortListener: (() => void) | undefined;
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        clearTimeout(timer);
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      externalAbortListener = () => ac.abort();
+      externalSignal.addEventListener('abort', externalAbortListener);
+    }
+
     try {
       const res = await appFetch(url, { ...init, signal: ac.signal });
       if (!res.ok && (res.status === 429 || res.status >= 500) && attempt < retries) {
@@ -37,6 +52,10 @@ export async function aiFetch(url: string, init: RequestInit, opts: AiFetchOpts 
       }
       return res;
     } catch (e) {
+      // 外部 abort → 立即抛出，不重试
+      if (externalSignal?.aborted) {
+        throw e;
+      }
       if (attempt < retries) {
         await sleep(backoffMs(attempt));
         continue;
@@ -47,6 +66,9 @@ export async function aiFetch(url: string, init: RequestInit, opts: AiFetchOpts 
       throw e;
     } finally {
       clearTimeout(timer);
+      if (externalSignal && externalAbortListener) {
+        externalSignal.removeEventListener('abort', externalAbortListener);
+      }
     }
   }
 }
