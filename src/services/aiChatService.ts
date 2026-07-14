@@ -12,6 +12,7 @@
 
 import { citationMarkerRegExp, evidenceMarkerRegExp, webEvidenceMarkerRegExp } from './aiChatHistory';
 import type { WebCitation } from './citationLocator';
+import { isAbortError } from './llm/types';
 import * as trace from './aiChatTrace';
 // BEV-320：相位模块
 import { buildTurnContext } from './aiChatPhases/turnContext';
@@ -255,8 +256,8 @@ export async function sendMessage(
     // 阶段⑥：作答环（真流式）
     await runAnswerPhase(tc);
   } catch (e) {
-    // BEV-343：用户中止错误不作为业务错误处理
-    if (e instanceof DOMException && e.name === 'AbortError') {
+    // BEV-343：用户中止（以 signal 状态为准）静默结束，不触发 onError
+    if (opts?.signal?.aborted || isAbortError(e)) {
       return;
     }
     cb.onError(e instanceof Error ? e : new Error(String(e)));

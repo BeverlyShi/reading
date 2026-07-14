@@ -10,6 +10,7 @@
 
 import { planSegments, scrubInternalTerms } from '../aiChatAnswerPipeline';
 import { detectGateSignals } from '../answerGate';
+import { rethrowIfAborted } from '../llm/types';
 import * as trace from '../aiChatTrace';
 import type { SendTurnContext } from './turnContext';
 import { processSegment, extractClaims, type SegmentResult } from './segmentRunner';
@@ -95,6 +96,8 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
         trace.traceExit(`[段 ${plan.key}] 经校验后为空，丢弃`);
       }
     } catch (err) {
+      // BEV-343：中止异常必须穿透
+      rethrowIfAborted(err, tc.signal);
       trace.traceExit(`[段 ${plan.key}] 异常：${err instanceof Error ? err.message : String(err)}`);
       action = 'delete';
       segmentText = '';

@@ -9,7 +9,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { aiFetch, isAbortError } from '../aiHttp';
-import { isAbortError as isAbortErrorFromTypes } from '../llm/types';
+import { isAbortError as isAbortErrorFromTypes, rethrowIfAborted } from '../llm/types';
 
 describe('aiFetch abort signal', () => {
   beforeEach(() => {
@@ -160,5 +160,46 @@ describe('abort signal edge cases', () => {
 
     // 预期不报错
     await expect(fetchPromise).rejects.toThrow();
+  });
+});
+
+describe('rethrowIfAborted helper (BEV-343 容错 catch 守卫)', () => {
+  it('signal aborted 时抛异常，不管错误形状', () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    // 测试字符串异常
+    expect(() => rethrowIfAborted('network error', controller.signal))
+      .toThrow(DOMException);
+
+    // 测试普通 Error
+    expect(() => rethrowIfAborted(new Error('timeout'), controller.signal))
+      .toThrow();
+
+    // 测试 DOMException
+    expect(() => rethrowIfAborted(new DOMException('abort', 'AbortError'), controller.signal))
+      .toThrow();
+  });
+
+  it('signal 未 abort 且错误不是 abort 时不抛', () => {
+    const controller = new AbortController();
+
+    // 应该正常返回（不抛）
+    expect(() => rethrowIfAborted(new Error('timeout'), controller.signal))
+      .not.toThrow();
+  });
+
+  it('signal 未 abort 但错误是 abort 形状时抛', () => {
+    const controller = new AbortController();
+
+    // DOMException AbortError
+    expect(() => rethrowIfAborted(new DOMException('abort', 'AbortError'), controller.signal))
+      .toThrow(DOMException);
+
+    // 普通 Error 但 name==='AbortError'
+    const abortErr = new Error('aborted');
+    abortErr.name = 'AbortError';
+    expect(() => rethrowIfAborted(abortErr, controller.signal))
+      .toThrow();
   });
 });

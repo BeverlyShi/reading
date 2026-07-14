@@ -12,6 +12,7 @@
  */
 
 import { chatComplete } from '../llm/llmClient';
+import { rethrowIfAborted } from '../llm/types';
 import { buildSystemPrompt, defineTools, RESEARCH_PROMPT_SUFFIX } from '../prompts/chat';
 import {
   applyRegisterSubmission,
@@ -298,6 +299,8 @@ async function registerRound(
     trace.traceRegister(tc.researchRounds, result.accepted.length, result.duplicates.length, result.rejected.length, result.demoted, tc.ledger.questions);
     return result;
   } catch (err) {
+    // BEV-343：中止异常必须穿透，不能被容错吞掉
+    rethrowIfAborted(err, tc.signal);
     // 登记失败不阻断主研究环（容错哲学：降级继续）
     trace.traceExit(`[登记] ${label} 调用异常：${err instanceof Error ? err.message : '未知错误'}，继续研究`);
     return null;

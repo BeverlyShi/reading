@@ -114,11 +114,28 @@ export class NoApiKeyError extends Error {
 }
 
 /**
- * 识别 abort 错误：DOMException name==='AbortError'（用户主动中止）。
+ * 识别 abort 错误：DOMException name==='AbortError'（用户主动中止）或普通 Error 的 name==='AbortError'。
+ * 兼容不同运行时（浏览器 DOMException、Tauri fetch 可能返回普通 Error）。
  * 区别于超时错误（error message 含'超时'）。
- * 用于在相位层 catch 时区分是否应重试。
  */
 export function isAbortError(e: unknown): boolean {
   if (e instanceof DOMException && e.name === 'AbortError') return true;
+  // 兼容普通 Error 的 abort 异常（Tauri fetch 等运行时）
+  if (e instanceof Error && e.name === 'AbortError') return true;
   return false;
+}
+
+/**
+ * 相位层容错 catch 守卫：检查是否用户中止，若为真立即上抛归一化后的 AbortError。
+ * BEV-343：保证中止异常穿透所有容错逻辑，不被降级 catch 吞掉。
+ *
+ * @param err 捕获的异常（可能是任意形状：Error / DOMException / 字符串等）
+ * @param signal 中止信号（以信号状态为准，优先于错误形状）
+ * @throws 若 signal.aborted 或 isAbortError(err) 为真，抛 DOMException('Aborted', 'AbortError')
+ */
+export function rethrowIfAborted(err: unknown, signal: AbortSignal): void {
+  if (signal.aborted || isAbortError(err)) {
+    // 归一化为标准 AbortError 确保顶层能识别
+    throw err instanceof Error ? err : new DOMException('Aborted', 'AbortError');
+  }
 }
