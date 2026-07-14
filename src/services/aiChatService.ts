@@ -233,10 +233,11 @@ export async function sendMessage(
   history: AIChatMessage[],
   userMsg: string,
   cb: SendMessageCallbacks,
+  opts?: { signal?: AbortSignal },
 ): Promise<void> {
   try {
     // 构建轮次上下文（吸收阶段①②：工具状态初始化等）
-    const { context: tc } = await buildTurnContext(ctx, history, userMsg, cb);
+    const { context: tc } = await buildTurnContext(ctx, history, userMsg, cb, opts?.signal ?? new AbortController().signal);
 
     trace.traceTurnStart(userMsg, tc.multiBook, tc.turnType);
 
@@ -254,6 +255,10 @@ export async function sendMessage(
     // 阶段⑥：作答环（真流式）
     await runAnswerPhase(tc);
   } catch (e) {
+    // BEV-343：用户中止错误不作为业务错误处理
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      return;
+    }
     cb.onError(e instanceof Error ? e : new Error(String(e)));
   }
 }

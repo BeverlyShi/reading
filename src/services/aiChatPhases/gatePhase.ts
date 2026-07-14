@@ -93,6 +93,7 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
         temperature: 0.2,
         timeoutMs: 90_000,
         apiKey: tc.apiKey,
+        signal: tc.signal,  // BEV-343：中止信号透传
       });
       trace.traceModelDecision(bounceRound);
       trace.traceUsage('打回轮', bounceRound.usage);
@@ -120,6 +121,7 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
             temperature: 0.2,
             timeoutMs: 90_000,
             apiKey: tc.apiKey,
+            signal: tc.signal,  // BEV-343：中止信号透传
           });
           trace.traceModelDecision(bounceRound);
           trace.traceUsage('打回轮·回退', bounceRound.usage);

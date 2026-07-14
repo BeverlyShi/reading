@@ -122,6 +122,7 @@ async function generateSegment(
       thinking: false,
       // 禁止工具调用（证据冻结）
       toolChoice: 'none',
+      signal: tc.signal,  // BEV-343：中止信号透传
     },
   );
 
@@ -176,6 +177,7 @@ async function rewriteSegment(
       temperature: 0.2,
       thinking: false,
       toolChoice: 'none',
+      signal: tc.signal,  // BEV-343：中止信号透传
     },
   );
 

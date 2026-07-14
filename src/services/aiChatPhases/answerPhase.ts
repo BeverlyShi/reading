@@ -29,6 +29,11 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
 
   // ─── 逐段处理 ───────────────────────────────────────────────────────────────
   for (const plan of segments) {
+    // BEV-343：段间中止检查
+    if (tc.signal.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
     let action: SegmentResult['action'] = 'pass';
     let segmentText = '';
     let segmentDeletedClaims = 0;
