@@ -127,7 +127,7 @@ export function buildSpineEdges(
   const SPINE_STROKE = 'color-mix(in srgb, var(--canvas-accent) 28%, transparent)';
 
   // 父→子树枝边。islandLayout.links 只含「已布局（可见）」的父子对，折叠子树天然不在其中。
-  // type 不写 = RF 默认 bezier（注意：'bezier' 不是合法 type 名，未知 type 的边会被丢弃）。
+  // type: 'spineElbow' = 电梯井 elbow 曲线（垂直干道 → 水平拐入，替换 bezier 扇形）。
   // target 现已改为子站点，不再重定向到卡头。
   for (const [parentNodeId, childNodeId] of islandLayout.links) {
     const parentClusterId = parentNodeId.replace(/^clu:/, '');
@@ -139,6 +139,7 @@ export function buildSpineEdges(
       sourceHandle: 's-bottom',
       target: `station:${childClusterId}`,
       targetHandle: 't-left',
+      type: 'spineElbow',
       selectable: false, focusable: false, deletable: false,
       style: { stroke: SPINE_STROKE, strokeWidth: 2 },
       zIndex: 0,

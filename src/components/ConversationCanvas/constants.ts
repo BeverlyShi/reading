@@ -1,8 +1,8 @@
 /**
  * ConversationCanvas 模块级常量与纯工具 —— 从 index.tsx 抽出（结构重构，零行为改动）。
- * React Flow 节点类型表、合成岛 id、连线翻边判定。
+ * React Flow 节点类型表、边类型表、合成岛 id、连线翻边判定。
  */
-import type { NodeTypes } from '@xyflow/react';
+import type { NodeTypes, EdgeTypes } from '@xyflow/react';
 import { CanvasNodeComp } from './CanvasNode';
 import { ClusterGroupNodeComp } from './ClusterGroupNode';
 import { ConclusionCardNodeComp } from './ConclusionCardNode';
@@ -10,6 +10,7 @@ import { ClusterTitleNodeComp } from './HierarchyNodes';
 import { IslandRegionNodeComp } from './IslandRegionNode';
 import { TreeStationNode } from './TreeStationNode';
 import { EmptyClusterNodeComp } from './EmptyClusterNode';
+import { SpineElbowEdge } from './SpineElbowEdge';
 import type { HandleSide } from './canvasLayout';
 
 export const NODE_TYPES: NodeTypes = {
@@ -24,6 +25,11 @@ export const NODE_TYPES: NodeTypes = {
   treeStation: TreeStationNode as NodeTypes[string],
   // BEV-333 空簇底板（右键新建簇：草稿命名态 + 0 成员空态）
   emptyCluster: EmptyClusterNodeComp as NodeTypes[string],
+};
+
+export const EDGE_TYPES: EdgeTypes = {
+  // BEV-305 树形支线：电梯井 elbow 曲线（垂直干道 → 水平拐入）
+  spineElbow: SpineElbowEdge as EdgeTypes[string],
 };
 
 /** 合成「未分组」岛的 id（容纳尚未分到任何岛的顶层主题簇，保证 islandMode 下不丢簇） */

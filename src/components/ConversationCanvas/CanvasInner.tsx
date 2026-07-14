@@ -46,7 +46,7 @@ import {
   computeClusterBox, computeAutoPlacement, type ClusterBox,
 } from './canvasLayout';
 import { type CanvasNode, type CanvasScope } from '@/services/canvasService';
-import { NODE_TYPES } from './constants';
+import { NODE_TYPES, EDGE_TYPES } from './constants';
 import type { ConversationCanvasProps, CuratePicks } from './types';
 import { useCanvasData } from './hooks/useCanvasData';
 import { useFocusCluster } from './hooks/useFocusCluster';
@@ -646,6 +646,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           nodes={rfNodes}
           edges={rfEdges}
           nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
           onNodeDragStop={curateMode ? undefined : onNodeDragStop}
           onNodeClick={curateMode ? undefined : handleNodeClick}
           onNodeMouseEnter={curateMode ? undefined : handleNodeMouseEnter}
