@@ -1,6 +1,6 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-14（流式正文掐断修复补充）· 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④，真机修复：混合场景 no_coverage 进 gaps 披露）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 作答流水线三题修复（退役 intro 段治复读+标题装配+内部术语防泄漏+空响应兜底+标题去重，BEV-317 S7-①）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）+ answerPhase 拆分为编排层与 segmentRunner 单段处理模块（BEV-317 遗留）+ 检索链路插入 rerank 精排与弱命中双条件、低分段过滤防诱导编造（BEV-328）+ 联网搜索直连·双供应商语言路由·客户端 Keychain 存密钥·W 证据账本·升级链（书弱2圈指令+Q守门+防死锁）·出口守门·trace 落盘（BEV-329 PR1）+ W 引用渲染前端链路（BEV-329 PR2）+ 真中断基建·AbortSignal 全链路透传（BEV-343）等历次改动
+> 最后核实：2026-07-14（BEV-343 真中断 + BEV-342 引用防线补漏）· 依据：EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④，真机修复：混合场景 no_coverage 进 gaps 披露）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 作答流水线三题修复（退役 intro 段治复读+标题装配+内部术语防泄漏+空响应兜底+标题去重，BEV-317 S7-①）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）+ answerPhase 拆分为编排层与 segmentRunner 单段处理模块（BEV-317 遗留）+ 检索链路插入 rerank 精排与弱命中双条件、低分段过滤防诱导编造（BEV-328）+ 联网搜索直连·双供应商语言路由·客户端 Keychain 存密钥·W 证据账本·升级链（书弱2圈指令+Q守门+防死锁）·出口守门·trace 落盘（BEV-329 PR1）+ W 引用渲染前端链路（BEV-329 PR2）+ 真中断基建·AbortSignal 全链路透传（BEV-343）+ 引用防线补漏三缺口修复与兜底剥离（BEV-342：缺口1 E/W 一视同仁段级检测、缺口2 守门放行前剥离、缺口3 末尾兜底剥离）等历次改动
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -135,6 +135,25 @@
 **修法**（`aiChatTrace.ts` + `aiChatTraceSink.ts`）：新增 `traceGate(signals: GateSignals, where: 'direct' | 'answer')` 函数——放行/拦截都无条件调用。console 输出简摘（拦截/放行、位置、五个信号字段）；sink 落 `kind:'gate'` NDJSON 事件（`gateWhere` + `gateWouldIntercept` + 五个 GateSignals 全字段）。
 
 **两个调用点**（`aiChatService.ts`）：① 直接作答路径探测轮末（251 行附近）`traceGate(gateSignals, 'direct')`；② 作答环 onDone 前（589 行附近）`traceGate(gateSignals, 'answer')`。既有拦截时的 exit 文案保留不动。
+
+## 引用防线补漏：E/W 角标悬空修复（BEV-342 过渡期兜底）
+
+**问题**：三个缺口导致编造角标（无有效编号的 `[E n]`/`[W n]`）直达用户。
+
+**缺口与修法**：
+1. **缺口1 · 段级校验不认 W**（`segmentRunner.ts:217-240`）：`verifySegmentStructure` 已返回 `danglingWIds`，但校验只判 E，重写反馈/删句匹配均忽视 W → 改为 E 或 W 任一悬空即进重写路径，反馈文案和删句匹配同步覆盖 W。
+2. **缺口2 · 守门放行未过滤**（`gatePhase.ts:147、156`）：打回失败/合法直答时原样放行带编造角标的 content → 改为在 `emitDirectAnswer` 前调用 `stripDanglingMarkers(content, tc.ledger)` 过滤（防御性，理论应无编造）。
+3. **缺口3 · 末尾守门无动作**（`answerPhase.ts:157-171`）：`detectGateSignals` 检到 invalidEIds/invalidWIds 仅 trace 不动手 → 改为若检到编造编号，在 onDone 前对 emitted 执行 stripDanglingMarkers，确保持久化与回调的文本已剥离。
+
+**兜底剥离函数** `stripDanglingMarkers.ts`（新文件，<80 行）：
+- 参数：文本 + ledger，内部提取有效编号集合（E：`source !== 'web'`，W：`source === 'web'`）。
+- 逐行扫描，对 `[E n]`/`[W n]` 角标进行有效性判定：有效保留，无效摘除。
+- **仅摘角标、保留句子、同行清理残余空格**（角标前多余空格、连续角标的双空格），禁止跨行改动——吸取 BEV-313 「删壳吞换行压平 Markdown」的教训。
+
+**影响**：
+- 流式已吐给用户的字追不回（接受），但持久化消息文本与 onDone 回调保证已剥离。
+- trace 新增 `[兜底剥离]` 打点，记录摘除的角标数量。
+- 单测：`stripDanglingMarkers.test.ts`，覆盖格式变体、E/W 混合、连续角标、Markdown 换行保持、全有效全等等。
 
 ## 约束
 

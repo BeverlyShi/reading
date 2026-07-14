@@ -12,6 +12,7 @@ import { chatComplete } from '../llm/llmClient';
 import { rethrowIfAborted } from '../llm/types';
 import { defineTools, buildProbeSystem } from '../prompts/chat';
 import { detectGateSignals, buildGateBounceFeedback } from '../answerGate';
+import { stripDanglingMarkers } from '../stripDanglingMarkers';
 import * as trace from '../aiChatTrace';
 import type { SendTurnContext } from './turnContext';
 import type { ChatResult, LlmMessage } from '../llm/types';
@@ -151,7 +152,9 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
     } else {
       // 打回失败或模型不调工具，放行原始内容
       trace.traceExit(`[守门打回] 放行原答案（未拿到工具调用）`);
-      await emitDirectAnswer(tc, content);
+      // BEV-342：兜底剥离悬空角标（防御性，理论应无编造）
+      const cleanedContent = stripDanglingMarkers(content, tc.ledger);
+      await emitDirectAnswer(tc, cleanedContent);
       return true; // 直接作答完毕
     }
   } else if (!gateSignals.wouldIntercept) {
@@ -160,7 +163,9 @@ export async function runGatePhase(tc: SendTurnContext): Promise<boolean> {
       ? `无工具调用 → 直接作答（检索判断：${judgment}）`
       : '无工具调用 → 直接作答（⚠ 模型未输出检索判断标记）';
     trace.traceExit(exitMsg);
-    await emitDirectAnswer(tc, content);
+    // BEV-342：兜底剥离悬空角标（防御性，理论应无编造）
+    const cleanedContent = stripDanglingMarkers(content, tc.ledger);
+    await emitDirectAnswer(tc, cleanedContent);
     return true; // 直接作答完毕
   }
 

@@ -11,6 +11,7 @@
 import { planSegments, scrubInternalTerms } from '../aiChatAnswerPipeline';
 import { detectGateSignals } from '../answerGate';
 import { rethrowIfAborted } from '../llm/types';
+import { stripDanglingMarkers } from '../stripDanglingMarkers';
 import * as trace from '../aiChatTrace';
 import type { SendTurnContext } from './turnContext';
 import { processSegment, extractClaims, type SegmentResult } from './segmentRunner';
@@ -168,15 +169,25 @@ export async function runAnswerPhase(tc: SendTurnContext): Promise<void> {
     trace.traceExit(`[守门观察] 检测到拦截条件：无有效背书 / 编造编号 / 裸答风险`);
   }
 
+  // BEV-342：兜底剥离（末尾守门强化）——若检测到编造编号，剥离悬空角标
+  let finalEmitted = emitted;
+  const hasInvalidE = gateSignals.invalidEIds.length > 0;
+  const hasInvalidW = gateSignals.invalidWIds && gateSignals.invalidWIds.length > 0;
+  if (hasInvalidE || hasInvalidW) {
+    const strippedCount = (gateSignals.invalidEIds.length ?? 0) + (gateSignals.invalidWIds?.length ?? 0);
+    finalEmitted = stripDanglingMarkers(emitted, tc.ledger);
+    trace.traceExit(`[兜底剥离] 摘除 ${strippedCount} 个无效角标（E${gateSignals.invalidEIds.length}、W${gateSignals.invalidWIds?.length ?? 0}）`);
+  }
+
   // ─── trace 汇总 ───────────────────────────────────────────────────────────────
-  trace.traceFinalOutput(emitted);
+  trace.traceFinalOutput(finalEmitted);
   trace.traceExit(`[作答管道] 分段: ${segments.length}, 重写: ${rewrittenSegs}, 删除claim: ${deletedClaims}/${totalClaims}`);
   // BEV-326 S8：作答汇总打点
   trace.traceAnswerSummary(tc.turnType, totalClaims, deletedClaims, rewrittenSegs, segments.length);
   trace.traceTiming('总耗时', performance.now() - tc.t0);
 
   // ─── 回调 ─────────────────────────────────────────────────────────────────────
-  tc.cb.onDone(emitted);
+  tc.cb.onDone(finalEmitted);
 }
 
 /**
