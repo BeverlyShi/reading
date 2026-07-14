@@ -258,6 +258,7 @@ export async function sendMessage(
   } catch (e) {
     // BEV-343：用户中止（以 signal 状态为准）静默结束，不触发 onError
     if (opts?.signal?.aborted || isAbortError(e)) {
+      trace.traceExit('[中止] 用户取消，轮次终止');
       return;
     }
     cb.onError(e instanceof Error ? e : new Error(String(e)));
