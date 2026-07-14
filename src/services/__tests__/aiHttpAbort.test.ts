@@ -76,6 +76,72 @@ describe('aiFetch abort signal', () => {
   });
 });
 
+describe('readSseStream abort signal (BEV-343 流式中止)', () => {
+  it('流式读取中途 abort 通过 reader.cancel() 掐断', async () => {
+    const { readSseStream } = await import('../llm/sse');
+
+    // 模拟分块吐 chunk 的 ReadableStream
+    let cancelCalled = false;
+    const mockStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        // 第一块数据
+        controller.enqueue(new TextEncoder().encode('data: {"id":"test1"}\n'));
+        // 暂不关闭，模拟读取未完
+      },
+      cancel() {
+        cancelCalled = true;
+      },
+    });
+
+    const abortController = new AbortController();
+    const chunks: string[] = [];
+
+    // 50ms 后 abort（模拟用户中途点停止）
+    setTimeout(() => abortController.abort(), 50);
+
+    // 预期抛 AbortError，且 reader.cancel 被调用
+    await expect(
+      readSseStream(
+        mockStream,
+        (data) => chunks.push(data),
+        { signal: abortController.signal },
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+
+    // 验证 cancel 被触发
+    expect(cancelCalled).toBe(true);
+    // 验证不返回半截数据伪装完流
+    expect(chunks.length).toBeLessThanOrEqual(1);
+  });
+
+  it('完流后才 abort 不影响已返回结果', async () => {
+    const { readSseStream } = await import('../llm/sse');
+
+    const receivedData: string[] = [];
+    const mockStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: [DONE]\n'));
+        controller.close();
+      },
+    });
+
+    const abortController = new AbortController();
+
+    // 流已正常完，不会再读
+    const promise = readSseStream(
+      mockStream,
+      (data) => receivedData.push(data),
+      { signal: abortController.signal },
+    );
+
+    // 等待流完成
+    await promise;
+
+    // 此时再 abort 不影响已返回的结果
+    abortController.abort();
+  });
+});
+
 describe('abort signal edge cases', () => {
   it('多次 remove listener 不报错', async () => {
     // 演示内部正确清理 addEventListener / removeEventListener

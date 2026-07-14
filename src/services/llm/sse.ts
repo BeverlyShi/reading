@@ -13,6 +13,8 @@ export interface ReadSseOpts {
   idleMs?: number;
   /** 每处理完一个网络批次调一次（供调用方对累积正文做增量扫描） */
   onBatchEnd?: () => void;
+  /** 外部中止信号：abort 时通过 reader.cancel() 中断流读取（BEV-343）*/
+  signal?: AbortSignal;
 }
 
 export async function readSseStream(
@@ -24,18 +26,47 @@ export async function readSseStream(
   const decoder = new TextDecoder();
   let buffer = '';
 
-  while (true) {
-    const { done, value } = await readChunkIdleGuarded(reader, opts.idleMs);
-    if (done) return;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue;
-      const data = line.slice(6).trim();
-      if (data === '[DONE]') return;
-      onData(data);
+  // BEV-343：外部 signal 联动——abort 时通过 reader.cancel() 掐断流
+  let abortListener: (() => void) | undefined;
+  if (opts.signal) {
+    if (opts.signal.aborted) {
+      reader.cancel().catch(() => {});
+      throw new DOMException('Aborted', 'AbortError');
     }
-    opts.onBatchEnd?.();
+    abortListener = () => {
+      reader.cancel().catch(() => {});
+    };
+    opts.signal.addEventListener('abort', abortListener);
+  }
+
+  try {
+    while (true) {
+      // 每轮读前检查 abort
+      if (opts.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+
+      const { done, value } = await readChunkIdleGuarded(reader, opts.idleMs);
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const data = line.slice(6).trim();
+        if (data === '[DONE]') return;
+        onData(data);
+      }
+      opts.onBatchEnd?.();
+    }
+
+    // 完流后再检查一次 abort（防 reader.cancel 伪装成正常完流）
+    if (opts.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+  } finally {
+    if (opts.signal && abortListener) {
+      opts.signal.removeEventListener('abort', abortListener);
+    }
   }
 }

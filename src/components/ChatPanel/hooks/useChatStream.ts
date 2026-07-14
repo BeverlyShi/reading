@@ -76,8 +76,9 @@ export function useChatStream(deps: {
     // BEV-329 PR2：清空上一轮网页证据引用
     pendingWebCitationsRef.current = [];
 
-    // BEV-343：创建本轮中止控制器
-    controllerRef.current = new AbortController();
+    // BEV-343：创建本轮中止控制器（闭包捕获本轮实例，防旧轮 stop 误杀新轮）
+    const controller = new AbortController();
+    controllerRef.current = controller;
 
     let partial = '';   // 已上屏的半截内容（软停止时以此为准落库）
     let stopped = false;
@@ -89,8 +90,8 @@ export function useChatStream(deps: {
       setIsLoading(false);
       setIsSearching(false);
       isSendingRef.current = false;
-      // BEV-343：物理中止 LLM 请求
-      controllerRef.current?.abort();
+      // BEV-343：物理中止 LLM 请求（捕获本轮 controller 实例）
+      controller.abort();
       if (partial.trim()) {
         // 半截回答保留：用户可基于它继续追问；upsert 按 id 覆盖占位
         void saveMessage(book.id, 'assistant', partial, assistantId);
@@ -174,7 +175,7 @@ export function useChatStream(deps: {
       // BEV-285 阶段4：模型调用 summarize_to_canvas → 交回这里执行真正的多卡提炼
       // 已截停的轮次不再执行（防止「停止」后模型工具回调仍在后台默默落卡）
       onSummarize: async ({ scope }) => (!stopped && runSummarizeRef.current ? runSummarizeRef.current(scope) : null),
-    }, { signal: controllerRef.current!.signal });
+    }, { signal: controller.signal });
   }, [book.id, bookCtx, setMessages, runSummarizeRef, stickToBottomNow]);
 
   // ── 正常问答发送 ──────────────────────────────────────────────────────────

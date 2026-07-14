@@ -101,6 +101,11 @@ export async function chatStream(
   );
   if (!res.ok) await throwHttpError(adapter, res);
 
+  // BEV-343：body 阶段的 abort 检查
+  if (opts.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
   if (!res.body) {
     // 降级：环境拿不到 ReadableStream 时退回一次性整包（沿自 aiChat/canvasExtract 原行为）
     const result = guardResult(adapter.parseResponse(await res.json()));
@@ -129,8 +134,13 @@ export async function chatStream(
       if (delta.usage) usage = delta.usage;
       if (delta.contentDelta) emit(dsmlFilter.push(delta.contentDelta));
     },
-    { onBatchEnd: handlers.onBatch ? () => handlers.onBatch?.(full) : undefined },
+    { onBatchEnd: handlers.onBatch ? () => handlers.onBatch?.(full) : undefined, signal: opts.signal },
   );
+
+  // BEV-343：完流后再检查 abort（防伪装成正常完流返回半截）
+  if (opts.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
   const { safeTail, suppressed } = dsmlFilter.finalize();
   emit(safeTail);
   if (!suppressed) return { content: full, finishReason, usage };
