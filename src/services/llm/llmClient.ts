@@ -79,7 +79,7 @@ export async function chatComplete(
   const res = await aiFetch(
     req.url,
     { method: 'POST', headers: req.headers, body: req.body },
-    { timeoutMs: opts.timeoutMs },
+    { timeoutMs: opts.timeoutMs, signal: opts.signal },
   );
   if (!res.ok) await throwHttpError(adapter, res);
   return guardResult(adapter.parseResponse(await res.json()));
@@ -97,7 +97,7 @@ export async function chatStream(
   const res = await aiFetch(
     req.url,
     { method: 'POST', headers: req.headers, body: req.body },
-    { timeoutMs: opts.timeoutMs },
+    { timeoutMs: opts.timeoutMs, signal: opts.signal },
   );
   if (!res.ok) await throwHttpError(adapter, res);
 

@@ -45,6 +45,8 @@ export interface ChatOptions {
   timeoutMs?: number;
   /** 调用方已取好的 Key（如 translate 由上游传入）；缺省时 llmClient 自行从 Keychain 读 */
   apiKey?: string;
+  /** 外部中止信号：user abort 时抛出 AbortError（不重试）。区别于超时错误。 */
+  signal?: AbortSignal;
 }
 
 /** token 用量：provider 响应里的 usage，映射为统一字段（缺省 = provider 未返回）。 */
@@ -109,4 +111,14 @@ export class NoApiKeyError extends Error {
     super(`未配置 ${providerLabel} API Key，请在设置中填写。`);
     this.name = 'NoApiKeyError';
   }
+}
+
+/**
+ * 识别 abort 错误：DOMException name==='AbortError'（用户主动中止）。
+ * 区别于超时错误（error message 含'超时'）。
+ * 用于在相位层 catch 时区分是否应重试。
+ */
+export function isAbortError(e: unknown): boolean {
+  if (e instanceof DOMException && e.name === 'AbortError') return true;
+  return false;
 }
