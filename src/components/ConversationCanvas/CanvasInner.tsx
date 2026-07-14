@@ -29,6 +29,7 @@ import {
   type NodeMouseHandler,
   type EdgeMouseHandler,
   type OnSelectionChangeFunc,
+  type OnNodeDrag,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './canvas.css';
@@ -561,6 +562,18 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     clusterBoxes, islandLayout, flipEdgeAnchors,
   });
 
+  // 拖动期间关闭节点位移过渡：拖岛/簇时成员卡与站点由 RF 每帧重算位置但身上没有 .dragging，
+  // 每帧都吃 300ms 缓动 → 内容追手滞后。拖动进行中给容器挂 canvas-dragging 标记类，
+  // CSS 全局关过渡（.canvas-dragging .react-flow__node { transition: none; }），跟手优先。
+  const handleNodeDragStart: OnNodeDrag = useCallback((_e, _node, _nodes) => {
+    wrapperRef.current?.classList.add('canvas-dragging');
+  }, []);
+
+  const handleNodeDragStopWrapped: OnNodeDrag = useCallback((_e, node, nodes) => {
+    wrapperRef.current?.classList.remove('canvas-dragging');
+    onNodeDragStop(_e, node, nodes);
+  }, [onNodeDragStop]);
+
   const proOptions = useMemo(() => ({ hideAttribution: true }), []);
 
   // 空画布：主 CTA 直接打开右侧研究助手（把路铺到底——原文案指向的 Agent 面板可能是收起的，
@@ -647,7 +660,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           edges={rfEdges}
           nodeTypes={NODE_TYPES}
           edgeTypes={EDGE_TYPES}
-          onNodeDragStop={curateMode ? undefined : onNodeDragStop}
+          onNodeDragStart={curateMode ? undefined : handleNodeDragStart}
+          onNodeDragStop={curateMode ? undefined : handleNodeDragStopWrapped}
           onNodeClick={curateMode ? undefined : handleNodeClick}
           onNodeMouseEnter={curateMode ? undefined : handleNodeMouseEnter}
           onNodeMouseLeave={curateMode ? undefined : handleNodeMouseLeave}
