@@ -90,20 +90,37 @@ describe('stripDanglingMarkers', () => {
     expect(result).toBe('文本[E1][E2]后续');
   });
 
-  it('应保留正常文本中的多空格排版', () => {
-    const ledger = createTestLedger([1], []);
-    const text = '文本[E1]  [E999]  后续';
+  it('摘除后应清理标点前的残余空格', () => {
+    const ledger = createTestLedger([], []);
+    const text = '结论 [E3]。';
     const result = stripDanglingMarkers(text, ledger);
-    // 摘除无效角标，中间多空格保留（作者排版）
-    expect(result).toBe('文本[E1]    后续');
+    // E3 无效被摘除，标点前空格清理
+    expect(result).toBe('结论。');
   });
 
-  it('应保留角标前的多空格排版', () => {
-    const ledger = createTestLedger([1], []);
-    const text = '结论   [E1]。';
+  it('连续无效角标应折叠为单空格', () => {
+    const ledger = createTestLedger([], []);
+    const text = '甲 [E8] [E9] 乙';
     const result = stripDanglingMarkers(text, ledger);
-    // 保留多空格排版
-    expect(result).toBe('结论   [E1]。');
+    // 摘除后连续空格折叠
+    expect(result).toBe('甲 乙');
+  });
+
+  it('未发生摘除的行即使含双空格也保持全等', () => {
+    const ledger = createTestLedger([1, 2], []);
+    const text = '文本  [E1]  [E2]  后续';
+    const result = stripDanglingMarkers(text, ledger);
+    // 全部有效无摘除，原排版保留
+    expect(result).toBe('文本  [E1]  [E2]  后续');
+  });
+
+  it('表格行发生摘除时保留列间距不折叠', () => {
+    const ledger = createTestLedger([1], []);
+    const text = '| 内容 [E1] | 下一列  [E999]  | 结尾 |';
+    const result = stripDanglingMarkers(text, ledger);
+    // 发生摘除但含表格符，只做标点前清理不折叠空格（保护对齐）
+    // 摘除后保留原间距，不做全行空格折叠
+    expect(result).toBe('| 内容 [E1] | 下一列    | 结尾 |');
   });
 
   it('应摘除句末角标后的多余空格', () => {
