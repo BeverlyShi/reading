@@ -215,12 +215,18 @@ export async function processSegment(
     };
   }
 
-  // ② 结构校验：悬空 E 编号
+  // ② 结构校验：悬空 E/W 编号
   const structResult = verifySegmentStructure(segmentText, tc.ledger);
-  if (structResult.danglingEIds.length > 0) {
-    // 有悬空编号，进入重写路径
-    const feedback = `以下编号在账本中不存在，请删除或替换为有效编号：E${structResult.danglingEIds.join(', E')}`;
-    trace.traceExit(`[段 ${plan.key}] 结构校验失败，悬空编号：${structResult.danglingEIds.join(', ')}`);
+  const hasDanglingE = structResult.danglingEIds.length > 0;
+  const hasDanglingW = (structResult.danglingWIds?.length ?? 0) > 0;
+
+  if (hasDanglingE || hasDanglingW) {
+    // 有悬空编号（E 或 W），进入重写路径
+    const eMsg = hasDanglingE ? `E${structResult.danglingEIds.join(', E')}` : '';
+    const wMsg = hasDanglingW ? `W${structResult.danglingWIds!.join(', W')}` : '';
+    const bulletList = [eMsg, wMsg].filter(Boolean).join('、');
+    const feedback = `以下编号在账本中不存在，请删除或替换为有效编号：${bulletList}`;
+    trace.traceExit(`[段 ${plan.key}] 结构校验失败，悬空编号：${bulletList}`);
 
     // 局部重写（一次）
     segmentText = await rewriteSegment(feedback, emitted, plan, tc);
@@ -228,11 +234,16 @@ export async function processSegment(
 
     // 重写后再次结构校验
     const recheck = verifySegmentStructure(segmentText, tc.ledger);
-    if (recheck.danglingEIds.length > 0) {
+    const recheckDanglingE = recheck.danglingEIds.length > 0;
+    const recheckDanglingW = (recheck.danglingWIds?.length ?? 0) > 0;
+
+    if (recheckDanglingE || recheckDanglingW) {
       // 重写后仍有悬空，强制删除这些句子
       const claimsToDelete = new Set<string>();
       extractClaims(segmentText).forEach(claim => {
-        if (recheck.danglingEIds.some(id => claim.includes(`[E${id}]`) || claim.includes(`[E ${id}]`))) {
+        const hasInvalidE = recheckDanglingE && recheck.danglingEIds.some(id => claim.includes(`[E${id}]`) || claim.includes(`[E ${id}]`));
+        const hasInvalidW = recheckDanglingW && recheck.danglingWIds!.some(id => claim.includes(`[W${id}]`) || claim.includes(`[W ${id}]`));
+        if (hasInvalidE || hasInvalidW) {
           claimsToDelete.add(claim);
         }
       });
