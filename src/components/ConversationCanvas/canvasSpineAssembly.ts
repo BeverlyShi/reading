@@ -149,25 +149,33 @@ export function buildSpineEdges(
 
   // 一级主干边：按与布局同一排序（sortKey ?? createdAt）连接相邻顶层站点。
   // 折叠的顶层簇站点仍然在画布上 → 主干不断链（折叠只影响子树，不影响干线）。
+  // 注意：clusters 是全局簇列表（跨岛），主干必须按岛分组后组内相连，否则会画出跨岛长线。
   const orderKey = (c: CanvasCluster) => c.sortKey ?? c.createdAt;
-  const topLevel = clusters
-    .filter(c => c.parentClusterId == null)
-    .sort((a, b) => orderKey(a) - orderKey(b) || a.createdAt - b.createdAt);
-  for (let i = 0; i < topLevel.length - 1; i++) {
-    const cur = topLevel[i].id;
-    const next = topLevel[i + 1].id;
-    edges.push({
-      id: `spine-trunk:${cur}→${next}`,
-      source: `station:${cur}`,
-      sourceHandle: 's-bottom',
-      target: `station:${next}`,
-      targetHandle: 't-top',
-      type: 'straight',
-      selectable: false, focusable: false, deletable: false,
-      style: { stroke: SPINE_STROKE, strokeWidth: 2 },
-      zIndex: 0,
-      data: { isSpineTrunk: true },
-    });
+  const topByIsland = new Map<string, CanvasCluster[]>();
+  for (const c of clusters) {
+    if (c.parentClusterId != null) continue;
+    const key = c.islandId ?? '__none__';
+    const arr = topByIsland.get(key);
+    if (arr) arr.push(c); else topByIsland.set(key, [c]);
+  }
+  for (const topLevel of topByIsland.values()) {
+    topLevel.sort((a, b) => orderKey(a) - orderKey(b) || a.createdAt - b.createdAt);
+    for (let i = 0; i < topLevel.length - 1; i++) {
+      const cur = topLevel[i].id;
+      const next = topLevel[i + 1].id;
+      edges.push({
+        id: `spine-trunk:${cur}→${next}`,
+        source: `station:${cur}`,
+        sourceHandle: 's-bottom',
+        target: `station:${next}`,
+        targetHandle: 't-top',
+        type: 'straight',
+        selectable: false, focusable: false, deletable: false,
+        style: { stroke: SPINE_STROKE, strokeWidth: 2 },
+        zIndex: 0,
+        data: { isSpineTrunk: true },
+      });
+    }
   }
 
   return edges;
