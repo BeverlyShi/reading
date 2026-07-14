@@ -69,7 +69,7 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
 
   return (
     <div
-      className="relative h-full w-full rounded-[24px] border transition-colors duration-150"
+      className="relative h-full w-full rounded-[28px] border transition-colors duration-150"
       style={{
         // BEV-333：岛体不再是拖拽面（旧「拖岛移动」退役）；pill 在更高 z 层覆于其上仍可点，岛外空白仍可平移。
         // 视觉对齐：

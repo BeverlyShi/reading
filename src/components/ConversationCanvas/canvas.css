@@ -21,6 +21,10 @@
 .react-flow__node.dragging {
   transition: none;
 }
+/* 拖动进行中：所有节点过渡关闭（拖岛/簇时成员节点无 .dragging，靠容器标记豁免），跟手优先 */
+.canvas-dragging .react-flow__node {
+  transition: none;
+}
 @media (prefers-reduced-motion: reduce) {
   .react-flow__node {
     transition: none;

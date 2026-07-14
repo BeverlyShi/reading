@@ -127,7 +127,7 @@ export function buildSpineEdges(
   const SPINE_STROKE = 'color-mix(in srgb, var(--canvas-accent) 28%, transparent)';
 
   // 父→子树枝边。islandLayout.links 只含「已布局（可见）」的父子对，折叠子树天然不在其中。
-  // type 不写 = RF 默认 bezier（注意：'bezier' 不是合法 type 名，未知 type 的边会被丢弃）。
+  // type: 'spineElbow' = 电梯井 elbow 曲线（垂直干道 → 水平拐入，替换 bezier 扇形）。
   // target 现已改为子站点，不再重定向到卡头。
   for (const [parentNodeId, childNodeId] of islandLayout.links) {
     const parentClusterId = parentNodeId.replace(/^clu:/, '');
@@ -139,6 +139,7 @@ export function buildSpineEdges(
       sourceHandle: 's-bottom',
       target: `station:${childClusterId}`,
       targetHandle: 't-left',
+      type: 'spineElbow',
       selectable: false, focusable: false, deletable: false,
       style: { stroke: SPINE_STROKE, strokeWidth: 2 },
       zIndex: 0,
@@ -148,25 +149,33 @@ export function buildSpineEdges(
 
   // 一级主干边：按与布局同一排序（sortKey ?? createdAt）连接相邻顶层站点。
   // 折叠的顶层簇站点仍然在画布上 → 主干不断链（折叠只影响子树，不影响干线）。
+  // 注意：clusters 是全局簇列表（跨岛），主干必须按岛分组后组内相连，否则会画出跨岛长线。
   const orderKey = (c: CanvasCluster) => c.sortKey ?? c.createdAt;
-  const topLevel = clusters
-    .filter(c => c.parentClusterId == null)
-    .sort((a, b) => orderKey(a) - orderKey(b) || a.createdAt - b.createdAt);
-  for (let i = 0; i < topLevel.length - 1; i++) {
-    const cur = topLevel[i].id;
-    const next = topLevel[i + 1].id;
-    edges.push({
-      id: `spine-trunk:${cur}→${next}`,
-      source: `station:${cur}`,
-      sourceHandle: 's-bottom',
-      target: `station:${next}`,
-      targetHandle: 't-top',
-      type: 'straight',
-      selectable: false, focusable: false, deletable: false,
-      style: { stroke: SPINE_STROKE, strokeWidth: 2 },
-      zIndex: 0,
-      data: { isSpineTrunk: true },
-    });
+  const topByIsland = new Map<string, CanvasCluster[]>();
+  for (const c of clusters) {
+    if (c.parentClusterId != null) continue;
+    const key = c.islandId ?? '__none__';
+    const arr = topByIsland.get(key);
+    if (arr) arr.push(c); else topByIsland.set(key, [c]);
+  }
+  for (const topLevel of topByIsland.values()) {
+    topLevel.sort((a, b) => orderKey(a) - orderKey(b) || a.createdAt - b.createdAt);
+    for (let i = 0; i < topLevel.length - 1; i++) {
+      const cur = topLevel[i].id;
+      const next = topLevel[i + 1].id;
+      edges.push({
+        id: `spine-trunk:${cur}→${next}`,
+        source: `station:${cur}`,
+        sourceHandle: 's-bottom',
+        target: `station:${next}`,
+        targetHandle: 't-top',
+        type: 'straight',
+        selectable: false, focusable: false, deletable: false,
+        style: { stroke: SPINE_STROKE, strokeWidth: 2 },
+        zIndex: 0,
+        data: { isSpineTrunk: true },
+      });
+    }
   }
 
   return edges;

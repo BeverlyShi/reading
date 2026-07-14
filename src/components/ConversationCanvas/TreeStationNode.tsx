@@ -80,7 +80,7 @@ export function TreeStationNode({ data }: NodeProps) {
   const isParent = depth === 0;
   const circleStyle = isParent
     ? { backgroundColor: 'var(--canvas-accent)', borderColor: 'transparent', border: 'none' }
-    : { backgroundColor: 'var(--canvas-node)', borderColor: 'var(--canvas-accent)', border: '2px solid' };
+    : { backgroundColor: 'var(--canvas-node)', border: '2px solid var(--canvas-accent)' };
   const chevronColor = isParent ? 'white' : 'var(--canvas-accent)';
   const glowOpacity = isLineage ? 30 : 14;
   const glowRadius = isLineage ? '5px' : '3px';

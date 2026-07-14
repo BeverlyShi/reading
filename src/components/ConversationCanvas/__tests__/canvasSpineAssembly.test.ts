@@ -107,8 +107,8 @@ describe('canvasSpineAssembly', () => {
   it('树枝边不得使用非法 type（未知 type 会被 RF 静默丢弃）', () => {
     const edges = buildSpineEdges(islandLayout, clusters);
     for (const e of edges) {
-      // 只允许缺省（default bezier）或 RF 内置 'straight'
-      expect(e.type === undefined || e.type === 'straight').toBe(true);
+      // 只允许 RF 内置 'straight' 或已在 EDGE_TYPES 注册的 'spineElbow'（电梯井树枝边）
+      expect(e.type === 'spineElbow' || e.type === 'straight').toBe(true);
     }
     // 边的 source 一律是 station 节点；station 节点集合必须能覆盖
     const stationIds = new Set(buildStationNodes(islandLayout, clusters, clusterById).map(n => n.id));
