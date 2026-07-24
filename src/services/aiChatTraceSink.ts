@@ -11,6 +11,7 @@
  */
 
 import type { SemanticSearchHit } from './semanticSearchService';
+import type { AgentRuntimeEvent } from './agentV2/protocol';
 import { isTauri } from './env';
 
 // ── 全局状态 ──
@@ -75,7 +76,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -147,6 +148,7 @@ export interface TraceRecord {
   toolNames?: string[];
   evidenceCount?: number;
   sufficiencyLevel?: string;
+  runtimeEvent?: AgentRuntimeEvent;
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -198,7 +200,7 @@ async function ensureSessionFile(): Promise<string> {
 /** 追加一行 JSON 到日志文件（通过队列保证串行） */
 async function appendLine(record: TraceRecord): Promise<void> {
   const enriched: TraceRecord = traceCorrelation
-    ? { ...record, ...traceCorrelation }
+    ? { ...traceCorrelation, ...record }
     : record;
   traceObserver?.(enriched);
   if (!sinkEnabled()) return;
@@ -252,6 +254,20 @@ export async function sinkTurnStart(userMsg: string, turnType?: 'first' | 'follo
   };
 
   await appendLine(record);
+}
+
+/** Agent V2 统一运行事件；沿用 BEV-365 的 runId/questionId/agentVersion 关联字段。 */
+export async function sinkAgentRuntimeEvent(event: AgentRuntimeEvent): Promise<void> {
+  await appendLine({
+    ts: event.timestamp,
+    turn: turnCounter,
+    phase: 'phase' in event ? event.phase : null,
+    kind: 'agent_runtime',
+    runId: event.runId,
+    questionId: event.taskId,
+    agentVersion: 'v2',
+    runtimeEvent: event,
+  });
 }
 
 export async function sinkDecision(

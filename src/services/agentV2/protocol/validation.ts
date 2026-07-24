@@ -1,0 +1,338 @@
+import type { AnswerDraft, AnswerValidation, FinalAnswer } from './answer';
+import type { PendingDecision, ProbeDecision } from './probe';
+import type { ResearchPhaseResult } from './research';
+import { AGENT_V2_SCHEMA_VERSION } from './shared';
+
+export class ProtocolValidationError extends Error {
+  constructor(public readonly protocol: string, detail: string) {
+    super(`Invalid ${protocol}: ${detail}`);
+    this.name = 'ProtocolValidationError';
+  }
+}
+
+type JsonRecord = Record<string, unknown>;
+
+function record(value: unknown, protocol: string): JsonRecord {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new ProtocolValidationError(protocol, 'expected an object');
+  }
+  return value as JsonRecord;
+}
+
+function schema(value: JsonRecord, protocol: string): void {
+  if (value.schemaVersion !== AGENT_V2_SCHEMA_VERSION) {
+    throw new ProtocolValidationError(protocol, 'unsupported schemaVersion');
+  }
+}
+
+function string(value: unknown, protocol: string, field: string): asserts value is string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new ProtocolValidationError(protocol, `${field} must be a non-empty string`);
+  }
+}
+
+function stringArray(value: unknown, protocol: string, field: string): asserts value is string[] {
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
+    throw new ProtocolValidationError(protocol, `${field} must be a string array`);
+  }
+}
+
+function optionalString(value: unknown, protocol: string, field: string): void {
+  if (value !== undefined) string(value, protocol, field);
+}
+
+function objectArray(
+  value: unknown,
+  protocol: string,
+  field: string,
+  validate: (item: unknown) => void,
+): void {
+  if (!Array.isArray(value)) {
+    throw new ProtocolValidationError(protocol, `${field} must be an array`);
+  }
+  value.forEach(validate);
+}
+
+function scopeTarget(value: unknown, protocol: string): void {
+  const target = record(value, protocol);
+  if (![
+    'selected_text',
+    'current_book',
+    'prior_turn',
+    'named_book',
+    'current_topic',
+  ].includes(String(target.type))) {
+    throw new ProtocolValidationError(protocol, 'invalid scope target type');
+  }
+  string(target.ref, protocol, 'scopeTarget.ref');
+  string(target.label, protocol, 'scopeTarget.label');
+}
+
+function sourceConstraint(value: unknown, protocol: string): void {
+  const source = record(value, protocol);
+  if (!['none', 'book_only', 'web_required', 'no_retrieval'].includes(String(source.mode))) {
+    throw new ProtocolValidationError(protocol, 'invalid sourceConstraint');
+  }
+}
+
+function resolvedScope(value: unknown, protocol: string, ambiguousAllowed: boolean): void {
+  const scope = record(value, protocol);
+  if (!['none', 'resolved', 'ambiguous'].includes(String(scope.status))) {
+    throw new ProtocolValidationError(protocol, 'invalid resolvedScope status');
+  }
+  if (!ambiguousAllowed && scope.status === 'ambiguous') {
+    throw new ProtocolValidationError(protocol, 'ambiguous scope cannot advance');
+  }
+  const targets = scope.status === 'ambiguous' ? scope.candidates : scope.targets;
+  if (scope.status !== 'none' && !Array.isArray(targets)) {
+    throw new ProtocolValidationError(protocol, 'resolvedScope targets are required');
+  }
+  if (Array.isArray(targets)) targets.forEach(item => scopeTarget(item, protocol));
+  if (
+    scope.status === 'resolved'
+    && !['high', 'low'].includes(String(scope.confidence))
+  ) {
+    throw new ProtocolValidationError(protocol, 'invalid scope confidence');
+  }
+}
+
+export function assertProbeDecision(value: unknown): asserts value is ProbeDecision {
+  const protocol = 'ProbeDecision';
+  const decision = record(value, protocol);
+  schema(decision, protocol);
+  if (!['direct', 'investigate', 'restricted', 'clarify'].includes(String(decision.kind))) {
+    throw new ProtocolValidationError(protocol, 'invalid kind');
+  }
+  sourceConstraint(decision.sourceConstraint, protocol);
+  if (decision.kind === 'clarify') {
+    if (decision.resolvedQuestion !== null) {
+      throw new ProtocolValidationError(protocol, 'clarify must not resolve the question');
+    }
+    resolvedScope(decision.resolvedScope, protocol, true);
+    string(decision.clarificationQuestion, protocol, 'clarificationQuestion');
+    return;
+  }
+  string(decision.resolvedQuestion, protocol, 'resolvedQuestion');
+  resolvedScope(decision.resolvedScope, protocol, false);
+  if (
+    decision.kind === 'direct'
+    && !['conversation', 'transformation', 'provided_text', 'creative', 'system_context']
+      .includes(String(decision.basis))
+  ) {
+    throw new ProtocolValidationError(protocol, 'invalid direct basis');
+  }
+  if (decision.kind === 'restricted') {
+    const constraint = record(decision.sourceConstraint, protocol);
+    if (constraint.mode !== 'no_retrieval') {
+      throw new ProtocolValidationError(protocol, 'restricted requires no_retrieval');
+    }
+    if (decision.reason !== 'evidence_required_but_retrieval_forbidden') {
+      throw new ProtocolValidationError(protocol, 'invalid restricted reason');
+    }
+  }
+}
+
+function evidence(value: unknown, evidenceIds: Set<string>): void {
+  const protocol = 'ResearchOutput';
+  const item = record(value, protocol);
+  string(item.id, protocol, 'evidence.id');
+  string(item.questionId, protocol, 'evidence.questionId');
+  string(item.claim, protocol, 'evidence.claim');
+  if (!['supports', 'contradicts'].includes(String(item.relation))) {
+    throw new ProtocolValidationError(protocol, 'invalid evidence relation');
+  }
+  if (item.sourceType === 'book') {
+    string(item.bookRef, protocol, 'bookEvidence.bookRef');
+    string(item.bookTitle, protocol, 'bookEvidence.bookTitle');
+    optionalString(item.chapterTitle, protocol, 'bookEvidence.chapterTitle');
+    string(item.quote, protocol, 'bookEvidence.quote');
+    const locator = record(item.locator, protocol);
+    string(locator.cfiStart, protocol, 'bookEvidence.locator.cfiStart');
+    optionalString(locator.cfiEnd, protocol, 'bookEvidence.locator.cfiEnd');
+  } else if (item.sourceType === 'web') {
+    string(item.url, protocol, 'webEvidence.url');
+    string(item.title, protocol, 'webEvidence.title');
+    string(item.accessedAt, protocol, 'webEvidence.accessedAt');
+    optionalString(item.publisher, protocol, 'webEvidence.publisher');
+    optionalString(item.publishedAt, protocol, 'webEvidence.publishedAt');
+    optionalString(item.excerpt, protocol, 'webEvidence.excerpt');
+  } else {
+    throw new ProtocolValidationError(protocol, 'invalid evidence sourceType');
+  }
+  if (evidenceIds.has(item.id)) {
+    throw new ProtocolValidationError(protocol, `duplicate evidence id ${item.id}`);
+  }
+  evidenceIds.add(item.id);
+}
+
+function researchOutput(value: unknown): void {
+  const protocol = 'ResearchOutput';
+  const output = record(value, protocol);
+  schema(output, protocol);
+  const task = record(output.task, protocol);
+  string(task.resolvedQuestion, protocol, 'task.resolvedQuestion');
+  sourceConstraint(task.sourceConstraint, protocol);
+  objectArray(task.resolvedScope, protocol, 'task.resolvedScope', item =>
+    scopeTarget(item, protocol));
+  objectArray(task.answerRequirements, protocol, 'task.answerRequirements', value => {
+    const requirement = record(value, protocol);
+    if (!['language', 'format', 'length', 'depth'].includes(String(requirement.type))) {
+      throw new ProtocolValidationError(protocol, 'invalid answer requirement type');
+    }
+    string(requirement.value, protocol, 'answerRequirement.value');
+  });
+  if (!Array.isArray(output.evidenceLedger) || !Array.isArray(output.findings)) {
+    throw new ProtocolValidationError(protocol, 'findings and evidenceLedger are required');
+  }
+  const evidenceIds = new Set<string>();
+  output.evidenceLedger.forEach(item => evidence(item, evidenceIds));
+  output.findings.forEach(value => {
+    const finding = record(value, protocol);
+    string(finding.questionId, protocol, 'finding.questionId');
+    string(finding.researchQuestion, protocol, 'finding.researchQuestion');
+    string(finding.conclusion, protocol, 'finding.conclusion');
+    stringArray(finding.evidenceIds, protocol, 'finding.evidenceIds');
+    if (!['supported', 'contradicted', 'inconclusive'].includes(String(finding.status))) {
+      throw new ProtocolValidationError(protocol, 'invalid finding status');
+    }
+    if (finding.evidenceIds.some(id => !evidenceIds.has(id))) {
+      throw new ProtocolValidationError(protocol, 'finding references unknown evidence');
+    }
+  });
+  const coverage = record(output.coverage, protocol);
+  if (!['complete', 'partial'].includes(String(coverage.status))) {
+    throw new ProtocolValidationError(protocol, 'invalid coverage status');
+  }
+  stringArray(coverage.unresolvedQuestionIds, protocol, 'coverage.unresolvedQuestionIds');
+  stringArray(coverage.gaps, protocol, 'coverage.gaps');
+  stringArray(coverage.limitations, protocol, 'coverage.limitations');
+  objectArray(coverage.conflicts, protocol, 'coverage.conflicts', value => {
+    const conflict = record(value, protocol);
+    string(conflict.description, protocol, 'coverage.conflict.description');
+    stringArray(conflict.evidenceIds, protocol, 'coverage.conflict.evidenceIds');
+    if (conflict.evidenceIds.some(id => !evidenceIds.has(id))) {
+      throw new ProtocolValidationError(protocol, 'conflict references unknown evidence');
+    }
+  });
+}
+
+export function assertResearchPhaseResult(value: unknown): asserts value is ResearchPhaseResult {
+  const protocol = 'ResearchPhaseResult';
+  const result = record(value, protocol);
+  schema(result, protocol);
+  if (result.kind === 'completed') {
+    researchOutput(result.output);
+    return;
+  }
+  if (result.kind === 'needs_clarification') {
+    string(result.clarificationQuestion, protocol, 'clarificationQuestion');
+    string(result.stateRef, protocol, 'stateRef');
+    return;
+  }
+  if (result.kind === 'blocked') {
+    if (![
+      'source_unavailable',
+      'tool_unavailable',
+      'budget_exhausted',
+      'required_material_missing',
+      'research_failed',
+    ].includes(String(result.reasonCode))) {
+      throw new ProtocolValidationError(protocol, 'invalid blocked reasonCode');
+    }
+    string(result.message, protocol, 'message');
+    if (typeof result.retryable !== 'boolean') {
+      throw new ProtocolValidationError(protocol, 'retryable must be boolean');
+    }
+    return;
+  }
+  throw new ProtocolValidationError(protocol, 'invalid kind');
+}
+
+export function assertAnswerDraft(value: unknown): asserts value is AnswerDraft {
+  const protocol = 'AnswerDraft';
+  const draft = record(value, protocol);
+  schema(draft, protocol);
+  string(draft.body, protocol, 'body');
+}
+
+export function assertAnswerValidation(value: unknown): asserts value is AnswerValidation {
+  const protocol = 'AnswerValidation';
+  const validation = record(value, protocol);
+  schema(validation, protocol);
+  if (typeof validation.passed !== 'boolean' || !Array.isArray(validation.issues)) {
+    throw new ProtocolValidationError(protocol, 'passed and issues are required');
+  }
+  if (validation.passed && validation.issues.length > 0) {
+    throw new ProtocolValidationError(protocol, 'passed validation cannot contain issues');
+  }
+  if (!validation.passed && validation.issues.length === 0) {
+    throw new ProtocolValidationError(protocol, 'failed validation must contain issues');
+  }
+  validation.issues.forEach(value => {
+    const issue = record(value, protocol);
+    if (![
+      'missing_citation',
+      'unsupported_claim',
+      'misused_evidence',
+      'missing_finding',
+      'scope_expansion',
+      'overstated_coverage',
+      'requirement_violation',
+    ].includes(String(issue.code))) {
+      throw new ProtocolValidationError(protocol, 'invalid issue code');
+    }
+    string(issue.message, protocol, 'issue.message');
+    optionalString(issue.claimText, protocol, 'issue.claimText');
+    if (issue.evidenceIds !== undefined) {
+      stringArray(issue.evidenceIds, protocol, 'issue.evidenceIds');
+    }
+  });
+}
+
+export function assertFinalAnswer(value: unknown): asserts value is FinalAnswer {
+  const protocol = 'FinalAnswer';
+  const answer = record(value, protocol);
+  schema(answer, protocol);
+  string(answer.body, protocol, 'body');
+  stringArray(answer.evidenceIds, protocol, 'evidenceIds');
+  if (!['complete', 'partial'].includes(String(answer.coverage))) {
+    throw new ProtocolValidationError(protocol, 'invalid coverage');
+  }
+}
+
+export function assertPendingDecision(value: unknown): asserts value is PendingDecision {
+  const protocol = 'PendingDecision';
+  const decision = record(value, protocol);
+  schema(decision, protocol);
+  string(decision.id, protocol, 'id');
+  string(decision.taskId, protocol, 'taskId');
+  string(decision.taskRef, protocol, 'taskRef');
+  string(decision.question, protocol, 'question');
+  string(decision.sourceOperationId, protocol, 'sourceOperationId');
+  string(decision.createdAt, protocol, 'createdAt');
+  if (!['clarify', 'restricted'].includes(String(decision.kind))) {
+    throw new ProtocolValidationError(protocol, 'invalid kind');
+  }
+  if (!Number.isInteger(decision.nextProbeAttempt) || Number(decision.nextProbeAttempt) < 1) {
+    throw new ProtocolValidationError(protocol, 'nextProbeAttempt must be positive');
+  }
+  objectArray(decision.options, protocol, 'options', value => {
+    const option = record(value, protocol);
+    string(option.id, protocol, 'option.id');
+    string(option.label, protocol, 'option.label');
+    optionalString(option.description, protocol, 'option.description');
+    if (option.targetRefs !== undefined) {
+      stringArray(option.targetRefs, protocol, 'option.targetRefs');
+    }
+  });
+  if (decision.resolvedAt !== undefined) {
+    string(decision.resolvedAt, protocol, 'resolvedAt');
+    string(decision.resolutionIdempotencyKey, protocol, 'resolutionIdempotencyKey');
+    const resolution = record(decision.resolution, protocol);
+    optionalString(resolution.optionId, protocol, 'resolution.optionId');
+    optionalString(resolution.freeText, protocol, 'resolution.freeText');
+    if (resolution.optionId === undefined && resolution.freeText === undefined) {
+      throw new ProtocolValidationError(protocol, 'resolution must contain a value');
+    }
+  }
+}
