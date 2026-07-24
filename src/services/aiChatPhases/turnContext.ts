@@ -19,6 +19,18 @@ import { loadPersistedLedger } from '../aiChatLedgerStore';
 import { getApiKey } from '../translationService';
 import { HISTORY_ROUNDS } from '../aiChatStore';
 
+type PersistedLedger = Awaited<ReturnType<typeof loadPersistedLedger>>;
+
+export async function loadTurnLedger(
+  bookId: string,
+  persistLedger: boolean,
+  load: (id: string) => Promise<PersistedLedger> = loadPersistedLedger,
+): Promise<PersistedLedger> {
+  return persistLedger
+    ? load(bookId)
+    : { evidence: [], conflicts: [], nextEvidenceId: 1 };
+}
+
 /**
  * 单轮对话的可变上下文容器。各阶段通过读写此对象交接状态。
  */
@@ -30,6 +42,7 @@ export interface SendTurnContext {
   apiKey: string;
   turnType: 'first' | 'followup';  // BEV-326 S8：首轮 vs 追问分类
   signal: AbortSignal;          // BEV-343：中止信号（顶层创建，各相位透传）
+  persistLedger: boolean;       // eval 可关闭，避免污染用户真实会话账本
 
   // 消息队列
   messages: LlmMessage[];       // 历史消息 + 当前用户消息（工作副本，不改）
@@ -66,6 +79,7 @@ export async function buildTurnContext(
   userMsg: string,
   cb: SendMessageCallbacks,
   signal: AbortSignal,
+  persistLedger = true,
 ): Promise<{ context: SendTurnContext }> {
   const apiKey = await getApiKey();
   if (!apiKey) {
@@ -87,7 +101,7 @@ export async function buildTurnContext(
   const multiBook = !!ctx.scope && ctx.scope.books.length > 1;
 
   // BEV-324 S6-①：加载 session 级持久账本（evidence/conflicts/nextEvidenceId 跨提问累积）
-  const persistedLedger = await loadPersistedLedger(ctx.bookId);
+  const persistedLedger = await loadTurnLedger(ctx.bookId, persistLedger);
   const ledger = {
     ...newLedger(),
     evidence: persistedLedger.evidence,
@@ -102,6 +116,7 @@ export async function buildTurnContext(
     cb,
     apiKey,
     signal,                   // BEV-343：中止信号
+    persistLedger,
     turnType: history.length === 0 ? 'first' : 'followup',  // BEV-326 S8：首轮判定
     messages,
     convo: [...messages],

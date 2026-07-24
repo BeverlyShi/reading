@@ -190,10 +190,10 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
 
       // BEV-324 S6-①：登记成功后追加持久化本轮新证据与冲突关系
       if (reg) {
-        if (reg.accepted.length > 0) {
+        if (tc.persistLedger && reg.accepted.length > 0) {
           await appendEvidence(tc.ctx.bookId, reg.accepted);
         }
-        if (tc.ledger.conflicts.length > 0) {
+        if (tc.persistLedger && tc.ledger.conflicts.length > 0) {
           await appendConflicts(tc.ctx.bookId, tc.ledger.conflicts);
         }
       }

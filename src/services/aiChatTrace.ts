@@ -20,7 +20,30 @@ import type { BookContext } from './aiChatService';
 import type { ChatResult, LlmMessage, LlmUsage } from './llm/types';
 import type { SemanticSearchHit } from './semanticSearchService';
 import type { GateSignals } from './answerGate';
-import { sinkTurnStart, sinkRoute, sinkRetrieval, sinkFinal, sinkExit, sinkGate, sinkVerify, sinkAnswerSummary, sinkExitBounce, sinkContext, sinkPlan, sinkAction, sinkWebSearch, sinkWebRead, sinkEscalation } from './aiChatTraceSink';
+import {
+  isTraceCaptureActive,
+  sinkAction,
+  sinkAnswerSummary,
+  sinkContext,
+  sinkDecision,
+  sinkEscalation,
+  sinkEvidenceSummary,
+  sinkExit,
+  sinkExitBounce,
+  sinkFinal,
+  sinkGate,
+  sinkPlan,
+  sinkResearchRound,
+  sinkRetrieval,
+  sinkRoute,
+  sinkTiming,
+  sinkTurnStart,
+  sinkUsage,
+  sinkVerify,
+  sinkWebRead,
+  sinkWebSearch,
+  type TracePhase,
+} from './aiChatTraceSink';
 
 declare global {
   interface Window {
@@ -33,7 +56,16 @@ declare global {
 
 /** 总开关：DEV 且未被运行时强制关闭。生产构建下 import.meta.env.DEV 为 false → 恒 false。 */
 function enabled(): boolean {
-  return import.meta.env.DEV && (typeof window === 'undefined' || window.__chatTrace !== false);
+  return import.meta.env.DEV
+    && (isTraceCaptureActive() || typeof window === 'undefined' || window.__chatTrace !== false);
+}
+
+function phaseForLabel(label: string): TracePhase {
+  if (label === 'Probe' || label.includes('探测') || label.includes('打回')) return 'probe';
+  if (label === 'Research' || label.includes('研究') || label.includes('登记')) return 'research';
+  if (label === 'Review' || label.includes('校验')) return 'review';
+  if (label === 'Answer' || label.includes('作答') || label.includes('总耗时')) return 'answer';
+  return null;
 }
 
 /** 当前详细度（调用时读，支持运行时即时切）。 */
@@ -107,6 +139,14 @@ export function traceContext(label: string, messages: LlmMessage[], turnType?: '
 /** 模型这一步的决策：调工具（名+参数，含抢救标记）/ 结束直接作答。 */
 export function traceModelDecision(round: ChatResult): void {
   if (!enabled()) return;
+  const toolNames = round.toolCalls?.map(call => call.function?.name ?? 'unknown') ?? [];
+  void sinkDecision(
+    toolNames.some(name => ['search_books', 'read_section', 'web_search', 'read_webpage'].includes(name))
+      ? 'research'
+      : 'probe',
+    round.finishReason || 'unknown',
+    toolNames,
+  );
   if (round.finishReason === 'tool_calls' && round.toolCalls?.length) {
     if (isSalvaged(round)) {
       console.log(`[抢救] 检测到 DSML 泄漏已被抢救为工具调用（id=dsml-salvaged-*）——模型本想调工具却写成了乱码标记`);
@@ -172,6 +212,7 @@ export function traceToolReturn(name: string, text: string): void {
 export function traceRoundSep(n: number): void {
   if (!enabled()) return;
   console.log(`──────── 工具环 · 第 ${n} 圈 ────────`);
+  void sinkResearchRound(n);
 }
 
 /** 循环退出原因（答完满意 / 已上屏正文 / 撞上限报错 / 无工具直接作答）——诊断「浅答」最直接的信号。 */
@@ -194,12 +235,14 @@ export function traceFinalOutput(content: string): void {
 export function traceUsage(label: string, usage: LlmUsage | undefined): void {
   if (!enabled() || !usage) return;
   console.log(`[token] ${label}: prompt=${usage.promptTokens} · completion=${usage.completionTokens} · total=${usage.totalTokens}`);
+  void sinkUsage(phaseForLabel(label), label, usage);
 }
 
 /** 某阶段耗时（毫秒）。 */
 export function traceTiming(label: string, ms: number): void {
   if (!enabled()) return;
   console.log(`[耗时] ${label}: ${Math.round(ms)}ms`);
+  void sinkTiming(phaseForLabel(label), label, ms);
 }
 
 /** BEV-304 引用逐字校验门：验真结果统计（已验证/未验证/无效编号）。 */
@@ -311,6 +354,7 @@ export function traceLedgerExit(
   console.log(
     `[账本出口] 原因=${reason} · 研究轮=${rounds} · token=${usedTokens} · 证据数=${evidenceCount} · 充分性=${sufficiencyLevel}`,
   );
+  void sinkEvidenceSummary(reason, rounds, usedTokens, evidenceCount, sufficiencyLevel);
 }
 
 /** BEV-317 D2-②：拆解清单落盘 */

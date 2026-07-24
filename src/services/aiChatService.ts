@@ -32,6 +32,7 @@ export { loadHistory, saveMessage, clearConversation } from './aiChatStore';
 if (import.meta.env.DEV) {
   void import('./__evals__/runReactEvals').then(m => m.registerEvalRunner()).catch(() => { /* dev-only，忽略 */ });
   void import('./__evals__/structSpike/runStructSpike').then(m => m.registerStructSpike()).catch(() => { /* dev-only，忽略 */ });
+  void import('./__evals__/runInvestmentCoverageEvals').then(m => m.registerInvestmentCoverageEvalRunner()).catch(() => { /* dev-only，忽略 */ });
 }
 
 // ── 对外类型 ────────────────────────────────────────────────────────────────
@@ -234,27 +235,43 @@ export async function sendMessage(
   history: AIChatMessage[],
   userMsg: string,
   cb: SendMessageCallbacks,
-  opts?: { signal?: AbortSignal },
+  opts?: { signal?: AbortSignal; persistLedger?: boolean },
 ): Promise<void> {
   try {
     // 构建轮次上下文（吸收阶段①②：工具状态初始化等）
-    const { context: tc } = await buildTurnContext(ctx, history, userMsg, cb, opts?.signal ?? new AbortController().signal);
+    const { context: tc } = await buildTurnContext(
+      ctx,
+      history,
+      userMsg,
+      cb,
+      opts?.signal ?? new AbortController().signal,
+      opts?.persistLedger ?? true,
+    );
 
     trace.traceTurnStart(userMsg, tc.multiBook, tc.turnType);
 
     // 阶段③：探测轮（非流式）
+    const probeStarted = performance.now();
     await runProbePhase(tc);
+    trace.traceTiming('Probe', performance.now() - probeStarted);
 
     // 阶段④：守门打回 + 直接作答（返回 true 表示已完毕）
-    if (await runGatePhase(tc)) {
+    const gateStarted = performance.now();
+    const directAnswer = await runGatePhase(tc);
+    trace.traceTiming(directAnswer ? 'Answer' : 'Probe', performance.now() - gateStarted);
+    if (directAnswer) {
       return;
     }
 
     // 阶段⑤：研究环（多轮循环）
+    const researchStarted = performance.now();
     await runResearchPhase(tc);
+    trace.traceTiming('Research', performance.now() - researchStarted);
 
     // 阶段⑥：作答环（真流式）
+    const answerStarted = performance.now();
     await runAnswerPhase(tc);
+    trace.traceTiming('Answer', performance.now() - answerStarted);
   } catch (e) {
     // BEV-343：用户中止（以 signal 状态为准）静默结束，不触发 onError
     if (opts?.signal?.aborted || isAbortError(e)) {
