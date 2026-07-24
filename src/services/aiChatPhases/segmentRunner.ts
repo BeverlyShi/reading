@@ -254,7 +254,9 @@ export async function processSegment(
   } else {
     // ③ 蕴含校验
     tc.cb.onVerifying?.();
+    const reviewStarted = performance.now();
     const entailResult = await verifySegmentEntailment(segmentText, tc.ledger, tc.apiKey);
+    trace.traceTiming('Review', performance.now() - reviewStarted);
 
     if (entailResult.callFailed) {
       // 校验不可用，直接放行并打点
@@ -287,7 +289,9 @@ export async function processSegment(
         action = 'rewrite';
 
         // 重写后再校验，删除仍失败的 claim
+        const recheckStarted = performance.now();
         const recheck = await verifySegmentEntailment(segmentText, tc.ledger, tc.apiKey);
+        trace.traceTiming('Review', performance.now() - recheckStarted);
         if (!recheck.callFailed) {
           const stillFailed = recheck.verdicts.filter(v => v.verdict !== 'supported');
           if (stillFailed.length > 0) {

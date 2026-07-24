@@ -24,6 +24,29 @@ let turnCounter = 0;
 /** append 队列：Promise 链保证串行写入 */
 let appendQueue: Promise<void> = Promise.resolve();
 
+export type TracePhase = 'probe' | 'research' | 'answer' | 'review' | null;
+
+export interface TraceCorrelation {
+  runId: string;
+  questionId: string;
+  agentVersion: string;
+}
+
+let traceCorrelation: TraceCorrelation | null = null;
+let traceObserver: ((record: TraceRecord) => void) | null = null;
+
+export function setTraceCorrelation(correlation: TraceCorrelation | null): void {
+  traceCorrelation = correlation;
+}
+
+export function setTraceObserver(observer: ((record: TraceRecord) => void) | null): void {
+  traceObserver = observer;
+}
+
+export function isTraceCaptureActive(): boolean {
+  return traceCorrelation !== null;
+}
+
 // ── Window 全局挂载 ──
 
 declare global {
@@ -48,11 +71,14 @@ function sinkEnabled(): boolean {
 
 // ── 记录类型 ──
 
-interface TraceRecord {
+export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
-  phase: 'probe' | 'answer' | null; // 当前阶段（暂时都填 null）
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation'; // 打点类型
+  phase: TracePhase;
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary';
+  runId?: string;
+  questionId?: string;
+  agentVersion?: string;
   turnType?: 'first' | 'followup'; // BEV-326 S8：首轮 vs 追问分类（verify/answer_summary/gate/exit_bounce 时填）
   userMsg?: string; // kind=turn_start
   query?: string; // kind=retrieval：模型检索词（不截断）
@@ -112,6 +138,15 @@ interface TraceRecord {
   // kind=escalation 的字段（BEV-329）
   escalationTrigger?: 'book_weak_escalate' | 'web_unavailable' | 'web_weak_exhausted'; // 升级触发类型
   escalationQIds?: string[]; // 相关子问题 ID 列表
+  label?: string;
+  elapsedMs?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  finishReason?: string;
+  toolNames?: string[];
+  evidenceCount?: number;
+  sufficiencyLevel?: string;
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -162,13 +197,17 @@ async function ensureSessionFile(): Promise<string> {
 
 /** 追加一行 JSON 到日志文件（通过队列保证串行） */
 async function appendLine(record: TraceRecord): Promise<void> {
+  const enriched: TraceRecord = traceCorrelation
+    ? { ...record, ...traceCorrelation }
+    : record;
+  traceObserver?.(enriched);
   if (!sinkEnabled()) return;
 
   appendQueue = appendQueue.then(async () => {
     try {
       const { writeTextFile, BaseDirectory } = await import('@tauri-apps/plugin-fs');
       const filepath = await ensureSessionFile();
-      const line = JSON.stringify(record) + '\n';
+      const line = JSON.stringify(enriched) + '\n';
 
       await writeTextFile(filepath, line, {
         baseDir: BaseDirectory.AppData,
@@ -201,8 +240,6 @@ function truncate(text: string | null | undefined, maxLen: number): string {
  * 一次提问开始：turn 计数 +1
  */
 export async function sinkTurnStart(userMsg: string, turnType?: 'first' | 'followup'): Promise<void> {
-  if (!sinkEnabled()) return;
-
   turnCounter += 1;
 
   const record: TraceRecord = {
@@ -215,6 +252,79 @@ export async function sinkTurnStart(userMsg: string, turnType?: 'first' | 'follo
   };
 
   await appendLine(record);
+}
+
+export async function sinkDecision(
+  phase: TracePhase,
+  finishReason: string,
+  toolNames: string[],
+): Promise<void> {
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase,
+    kind: 'decision',
+    finishReason,
+    toolNames,
+  });
+}
+
+export async function sinkTiming(phase: TracePhase, label: string, elapsedMs: number): Promise<void> {
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase,
+    kind: 'timing',
+    label,
+    elapsedMs: Math.round(elapsedMs),
+  });
+}
+
+export async function sinkUsage(
+  phase: TracePhase,
+  label: string,
+  usage: { promptTokens: number; completionTokens: number; totalTokens: number },
+): Promise<void> {
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase,
+    kind: 'usage',
+    label,
+    promptTokens: usage.promptTokens,
+    completionTokens: usage.completionTokens,
+    totalTokens: usage.totalTokens,
+  });
+}
+
+export async function sinkResearchRound(round: number): Promise<void> {
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'research_round',
+    round,
+  });
+}
+
+export async function sinkEvidenceSummary(
+  reason: string,
+  rounds: number,
+  totalTokens: number,
+  evidenceCount: number,
+  sufficiencyLevel: string,
+): Promise<void> {
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'evidence_summary',
+    reason,
+    round: rounds,
+    totalTokens,
+    evidenceCount,
+    sufficiencyLevel,
+  });
 }
 
 /**
@@ -294,8 +404,6 @@ export async function sinkFinal(content: string): Promise<void> {
  * 循环退出原因
  */
 export async function sinkExit(reason: string): Promise<void> {
-  if (!sinkEnabled()) return;
-
   const record: TraceRecord = {
     ts: new Date().toISOString(),
     turn: turnCounter,

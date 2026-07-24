@@ -1,0 +1,383 @@
+import { sendMessage, type BookContext, type CitationCandidate } from '../aiChatService';
+import type { EvidenceEntry } from '../aiChatLedger';
+import { getAllBooks, getAllTopics } from '../bookService';
+import { getKeychainKey } from '../apiKeyStore';
+import { TASK_MODELS } from '../llm/models';
+import {
+  INVESTMENT_COVERAGE_SET,
+  INVESTMENT_TOPIC_NAME,
+  type InvestmentCoverageQuestion,
+} from './investmentCoverageEvalSet';
+import { judgeInvestmentAnswer, type InvestmentJudgeResult } from './investmentCoverageJudge';
+import { resetInvestmentCoverageSink, writeInvestmentCoverageRun } from './investmentCoverageFileSink';
+import {
+  createInvestmentTraceCollector,
+  type InvestmentTraceMetrics,
+} from './investmentCoverageTrace';
+import {
+  INVESTMENT_EVAL_ISOLATION,
+  runSequentiallyWithoutStopping,
+  summarizeInvestmentCoverage,
+} from './investmentCoverageMetrics';
+
+export type InvestmentAgentVersion = 'legacy' | 'v2';
+
+export interface InvestmentCoverageRunOpts {
+  only?: string;
+  skipJudge?: boolean;
+  agent?: InvestmentAgentVersion;
+}
+
+export interface InvestmentCoverageQuestionResult {
+  id: string;
+  testPoint: string;
+  question: string;
+  gradingFocus: string;
+  status: 'ok' | 'skipped' | 'answer_error' | 'judge_error';
+  answer: string;
+  elapsedMs: number;
+  phaseElapsedMs: InvestmentTraceMetrics['phaseElapsedMs'];
+  toolCalls: number;
+  researchRounds: number;
+  sourceCount: number;
+  tokenUsage: InvestmentTraceMetrics['tokenUsage'];
+  exitStatus: 'completed' | 'partial' | 'blocked' | 'error' | 'skipped';
+  exitReason: string;
+  traceEventCount: number;
+  evidence: EvidenceEntry[];
+  score?: InvestmentJudgeResult;
+  error?: string;
+}
+
+export interface InvestmentCoverageRunFile {
+  meta: {
+    topicName: string;
+    runId: string;
+    startedAt: string;
+    finishedAt?: string;
+    codeVersion: string;
+    agentVersion: InvestmentAgentVersion;
+    models: {
+      probe: string;
+      research: string;
+      answer: string;
+      review: string;
+      judge: string;
+    };
+    promptVersion: string;
+    protocolVersion: string;
+    thinking: {
+      probe: boolean;
+      research: boolean;
+      answer: boolean;
+      review: boolean;
+    };
+    isolation: {
+      history: 'empty';
+      persistentLedger: false;
+      userSessionWrites: false;
+    };
+    requestedQuestions: number;
+    completedQuestions: number;
+    reportPath?: string;
+  };
+  results: InvestmentCoverageQuestionResult[];
+  summary?: ReturnType<typeof summarizeInvestmentCoverage>;
+}
+
+declare global {
+  interface Window {
+    __runInvestmentCoverageEvals?: (
+      opts?: InvestmentCoverageRunOpts,
+    ) => Promise<InvestmentCoverageQuestionResult[]>;
+  }
+}
+
+interface TopicContext {
+  books: Awaited<ReturnType<typeof getAllBooks>>;
+  base: BookContext;
+}
+
+async function resolveTopicContext(): Promise<TopicContext> {
+  const [topics, allBooks] = await Promise.all([getAllTopics(), getAllBooks()]);
+  const topic = topics.find(item => item.name === INVESTMENT_TOPIC_NAME);
+  if (!topic) throw new Error(`未找到主题“${INVESTMENT_TOPIC_NAME}”`);
+
+  const books = allBooks.filter(book => book.topicId === topic.id);
+  if (books.length < 2) throw new Error(`主题“${INVESTMENT_TOPIC_NAME}”成员书不足`);
+  const first = books[0];
+  return {
+    books,
+    base: {
+      bookId: first.id,
+      title: first.title,
+      author: first.author || '',
+      currentChapter: '',
+      scope: {
+        topicName: topic.name,
+        books: books.map(book => ({
+          id: book.id,
+          title: book.title,
+          author: book.author || '',
+        })),
+        focusBookId: null,
+      },
+    },
+  };
+}
+
+function contextForQuestion(topic: TopicContext, question: InvestmentCoverageQuestion): BookContext {
+  const focus = question.focusTitle
+    ? topic.books.find(book => book.title === question.focusTitle)
+    : undefined;
+  if (question.focusTitle && !focus) {
+    throw new Error(`题目 ${question.id} 所需书籍不存在：${question.focusTitle}`);
+  }
+  const anchor = focus ?? topic.books[0];
+  return {
+    ...topic.base,
+    bookId: anchor.id,
+    title: anchor.title,
+    author: anchor.author || '',
+    scope: {
+      ...topic.base.scope!,
+      focusBookId: focus?.id ?? null,
+    },
+  };
+}
+
+async function runQuestion(
+  runId: string,
+  agentVersion: InvestmentAgentVersion,
+  topic: TopicContext,
+  question: InvestmentCoverageQuestion,
+  webAvailable: boolean,
+  skipJudge: boolean,
+): Promise<InvestmentCoverageQuestionResult> {
+  const testPoint = [
+    question.sourceMode,
+    question.operation,
+    question.trap ?? '正常',
+  ].join('·');
+
+  if (question.needsWeb && !webAvailable) {
+    return {
+      id: question.id,
+      testPoint,
+      question: question.question,
+      gradingFocus: question.gradingFocus,
+      status: 'skipped',
+      answer: '',
+      elapsedMs: 0,
+      phaseElapsedMs: { probe: 0, research: 0, answer: 0, review: 0 },
+      toolCalls: 0,
+      researchRounds: 0,
+      sourceCount: 0,
+      tokenUsage: { prompt: 0, completion: 0, total: 0 },
+      exitStatus: 'skipped',
+      exitReason: '未配置 Tavily 或博查 API Key',
+      traceEventCount: 0,
+      evidence: [],
+      error: '未配置 Tavily 或博查 API Key',
+    };
+  }
+
+  if (agentVersion === 'v2') {
+    throw new Error('Agent V2 adapter 尚未注册；BEV-367 完成后接入同一 Runner');
+  }
+
+  const started = performance.now();
+  let answer = '';
+  let error: string | undefined;
+  let toolCalls = 0;
+  let sources: CitationCandidate[] = [];
+  let evidence: EvidenceEntry[] = [];
+  const traceCollector = createInvestmentTraceCollector(runId, question.id, agentVersion);
+  traceCollector.start();
+
+  let traceMetrics: InvestmentTraceMetrics;
+  try {
+    await sendMessage(contextForQuestion(topic, question), [], question.question, {
+      onToolCall: () => { toolCalls++; },
+      onToken: () => {},
+      onDone: full => { answer = full; },
+      onError: err => { error = err.message; },
+      onSources: value => { sources = value; },
+      onLedger: value => { evidence = value; },
+    }, {
+      // 评测必须隔离用户真实会话账本；不读取、不写入 chat_evidence。
+      persistLedger: false,
+    });
+  } catch (runError) {
+    error = runError instanceof Error ? runError.message : String(runError);
+  } finally {
+    traceMetrics = traceCollector.stop();
+  }
+
+  const base: InvestmentCoverageQuestionResult = {
+    id: question.id,
+    testPoint,
+    question: question.question,
+    gradingFocus: question.gradingFocus,
+    status: error || !answer.trim() ? 'answer_error' : 'ok',
+    answer,
+    elapsedMs: Math.round(performance.now() - started),
+    phaseElapsedMs: traceMetrics.phaseElapsedMs,
+    toolCalls: Math.max(toolCalls, traceMetrics.toolCalls),
+    researchRounds: traceMetrics.researchRounds,
+    sourceCount: new Set([
+      ...sources.map(source => source.bookTitle || source.chunkId),
+      ...evidence.map(item => item.web?.url || item.bookTitle || item.chunkId),
+    ].filter(Boolean)).size,
+    tokenUsage: traceMetrics.tokenUsage,
+    exitStatus: error || !answer.trim()
+      ? 'error'
+      : traceMetrics.sufficiencyLevel === 'none'
+        ? 'blocked'
+        : traceMetrics.sufficiencyLevel === 'partial'
+          ? 'partial'
+          : 'completed',
+    exitReason: error || traceMetrics.exitReason || '回答链路正常结束',
+    traceEventCount: traceMetrics.traceEventCount,
+    evidence,
+    ...(error ? { error } : {}),
+  };
+  if (base.status !== 'ok' || skipJudge) return base;
+
+  try {
+    base.score = await judgeInvestmentAnswer(question, answer, evidence, sources);
+    return base;
+  } catch (judgeError) {
+    return {
+      ...base,
+      status: 'judge_error',
+      error: judgeError instanceof Error ? judgeError.message : String(judgeError),
+    };
+  }
+}
+
+export async function runInvestmentCoverageEvals(
+  opts: InvestmentCoverageRunOpts = {},
+): Promise<InvestmentCoverageQuestionResult[]> {
+  resetInvestmentCoverageSink();
+  const runId = crypto.randomUUID();
+  const startedAt = new Date().toISOString();
+  const agentVersion = opts.agent ?? 'legacy';
+  const only = opts.only?.toUpperCase();
+  const questions = only
+    ? INVESTMENT_COVERAGE_SET.filter(question => question.id === only)
+    : INVESTMENT_COVERAGE_SET;
+  if (questions.length === 0) throw new Error(`未知题号：${opts.only}`);
+
+  const topic = await resolveTopicContext();
+  const [tavilyKey, bochaKey] = await Promise.all([
+    getKeychainKey('tavily').catch(() => null),
+    getKeychainKey('bocha').catch(() => null),
+  ]);
+  const webAvailable = !!tavilyKey || !!bochaKey;
+  const results: InvestmentCoverageQuestionResult[] = [];
+  const runFile: InvestmentCoverageRunFile = {
+    meta: {
+      topicName: INVESTMENT_TOPIC_NAME,
+      runId,
+      startedAt,
+      codeVersion: import.meta.env.VITE_EVAL_CODE_VERSION || 'unknown',
+      agentVersion,
+      models: {
+        probe: `${TASK_MODELS.chat.provider}/${TASK_MODELS.chat.model}`,
+        research: `${TASK_MODELS.research.provider}/${TASK_MODELS.research.model}`,
+        answer: `${TASK_MODELS.chat.provider}/${TASK_MODELS.chat.model}`,
+        review: `${TASK_MODELS.chat.provider}/${TASK_MODELS.chat.model}`,
+        judge: `${TASK_MODELS.research.provider}/${TASK_MODELS.research.model}`,
+      },
+      promptVersion: 'legacy-current',
+      protocolVersion: 'bev-365-v1',
+      thinking: {
+        probe: false,
+        research: true,
+        answer: false,
+        review: false,
+      },
+      isolation: INVESTMENT_EVAL_ISOLATION,
+      requestedQuestions: questions.length,
+      completedQuestions: 0,
+    },
+    results,
+  };
+
+  console.log(`[Investment Coverage] 开始：${questions.length}题 · agent=${agentVersion} · runId=${runId}`);
+  await runSequentiallyWithoutStopping<InvestmentCoverageQuestion, InvestmentCoverageQuestionResult>(
+    questions,
+    async question => {
+      console.log(`[Investment Coverage] ${question.id} ${question.sourceMode}·${question.operation}`);
+      return runQuestion(
+        runId,
+        agentVersion,
+        topic,
+        question,
+        webAvailable,
+        opts.skipJudge === true,
+      );
+    },
+    (question, questionError) => {
+      const message = questionError instanceof Error ? questionError.message : String(questionError);
+      return {
+        id: question.id,
+        testPoint: [question.sourceMode, question.operation, question.trap ?? '正常'].join('·'),
+        question: question.question,
+        gradingFocus: question.gradingFocus,
+        status: 'answer_error',
+        answer: '',
+        elapsedMs: 0,
+        phaseElapsedMs: { probe: 0, research: 0, answer: 0, review: 0 },
+        toolCalls: 0,
+        researchRounds: 0,
+        sourceCount: 0,
+        tokenUsage: { prompt: 0, completion: 0, total: 0 },
+        exitStatus: 'error',
+        exitReason: message,
+        traceEventCount: 0,
+        evidence: [],
+        error: message,
+      };
+    },
+    async result => {
+      results.push(result);
+      runFile.meta.completedQuestions = results.length;
+      runFile.summary = summarizeInvestmentCoverage(results);
+      runFile.meta.reportPath = await writeInvestmentCoverageRun(runFile) ?? undefined;
+      console.table([{
+        题号: result.id,
+        状态: result.status,
+        得分: result.score?.qualityScore ?? '—',
+        通过: result.score ? (result.score.passed ? '是' : '否') : '—',
+        耗时秒: (result.elapsedMs / 1000).toFixed(1),
+      }]);
+    },
+  );
+
+  runFile.meta.finishedAt = new Date().toISOString();
+  runFile.summary = summarizeInvestmentCoverage(results);
+  runFile.meta.reportPath = await writeInvestmentCoverageRun(runFile) ?? runFile.meta.reportPath;
+  console.log('[Investment Coverage] 完成', runFile.summary);
+  if (runFile.meta.reportPath) console.log(`[Investment Coverage] 报告：${runFile.meta.reportPath}`);
+  return results;
+}
+
+export function registerInvestmentCoverageEvalRunner(): void {
+  if (typeof window === 'undefined') return;
+  window.__runInvestmentCoverageEvals = runInvestmentCoverageEvals;
+  console.log('%c[Investment Coverage] 已就绪：await window.__runInvestmentCoverageEvals()', 'color:#79818F');
+
+  if (import.meta.env.VITE_INVESTMENT_COVERAGE_EVALS === '1') {
+    setTimeout(() => {
+      void runInvestmentCoverageEvals({
+        only: import.meta.env.VITE_EVAL_ONLY || undefined,
+        skipJudge: import.meta.env.VITE_EVAL_SKIP_JUDGE === '1',
+        agent: (import.meta.env.VITE_EVAL_AGENT || 'legacy') as InvestmentAgentVersion,
+      }).catch(error => {
+        console.error('[Investment Coverage] 自动运行失败:', error);
+      });
+    }, 15_000);
+  }
+}
