@@ -42,10 +42,10 @@ BEV-361 = **把探测环的模型层做出来**：`ProbeContext → 调模型 �
 - 协议补一个运行时事件：`probe_ref_rejected`（模型编造 ref 必须可观测，见 §3.4 / §4.6）。
 - 探测重试上限 `MAX_PROBE_ATTEMPTS`（见 §5.2，补 BEV-367 骨架的活性缺口）。
 - 单测 + 现有 workflow 路由测试接真实 `ProbeService`（LLM 调用注入桩）。
+- **§6 DecisionCard 内联决策卡**（见 §11。原计划拆到第 5 阶段子 issue，
+  后按需求方要求并入本 issue，不另建子 issue）。
 
 ### ❌ 本 issue 不做
-- **§6 DecisionCard UI**：按需求「开发顺序」属第 5 阶段子 issue（Linear 上尚未创建）。
-  本 issue 只保证代码侧 `PendingDecision` 生成 / 恢复 / 幂等语义正确，不碰 React 组件。
 - **谁来冻结 Task**：`request.focus` 的填充方（选区/当前书/章/主题的读取）在 UI 接线层，
   归 BEV-366。本 issue 只定义字段 + 消费路径 + 单测，不写 `createFrozenTask` 之类
   预测性工厂（AGENTS.md §2）。
@@ -442,6 +442,7 @@ export async function loadRecalledTurns(refs: string[]): Promise<RecalledTurn[]>
 3. 无**退役代码**被物理删除（退役一律注释保留）；`grep -rn "\[BEV-361 停用\]" src` 的结果
    与贴到 Linear 的清单**逐条对齐**。存活行的修改（扩枚举值、改 import）与整体移动
    （§4.7）不算删除，但须在 Linear 清单里作为备注列明。
+   `workflowMachine.ts` 相对 BEV-367 应为纯增行（`git diff HEAD~1 -- 该文件` 无 `-` 行）。
 4. `find src -name '*.ts' | xargs wc -l | awk '$1>400'` 对本次新增/改动文件无输出。
 5. 探测环可在测试中端到端跑通：冻结含 focus 的 Task → `loadProbeContext`（含召回）→
    `ProbeService`（桩）→ 四种 `kind` 各自落到正确终态；进程重启后 `deriveRecoveryPlan`
@@ -450,3 +451,39 @@ export async function loadRecalledTurns(refs: string[]): Promise<RecalledTurn[]>
    `book_only` 不被降级为全域（②）、`keep_restricted` 与连续 clarify 都能收敛到终态（③④）。
 7. `grep -rn "ref: '" src/services/agentV2` 无裸拼 ref（全部经 `protocol/refs.ts`）。
 8. V1 链路零改动（`aiChatPhases/*`、`prompts/chat.ts` 无 diff）。
+
+---
+
+## 11. DecisionCard 内联决策卡（需求 §6）
+
+原计划拆到第 5 阶段子 issue，后按需求方要求并入本 issue 直接开发（不另建子 issue）。
+
+### 涉及文件
+
+| 文件 | 职责 | 行数 |
+|---|---|---|
+| `src/stores/agentDecisionStore.ts`（新增） | 当前卡片状态 + 用户动作转发给 `AgentController` | 96 |
+| `src/components/ChatPanel/components/DecisionCard.tsx`（新增） | clarify / restricted 两态渲染 + 折叠记录 | 116 |
+| `src/components/ChatPanel/ChatPanel.tsx` | 在主输入框上方挂载卡片；有卡片时输入内容改走补充回答 | +15 |
+
+### 需求 §6 的规则如何落地
+
+| 需求条目 | 落地方式 |
+|---|---|
+| 内联卡片，不用阻塞式模态 | 挂在滚动区与 `ChatInput` 之间（沿用 `suggestSummary` 提示条的既有位置与样式） |
+| 同一时间只允许一张未解决卡片 | `present()` 直接覆盖旧 `pending`，不排队 |
+| 卡片出现时主输入框仍可用，输入默认作为补充回答 | `ChatPanel.handleSubmit`：`pending` 非空 → `answerWithText`，否则原 `handleSend` |
+| 点击候选项立即重探，不要求再点发送 | `choose(optionId)` 直接调 `controller.resolveDecision` |
+| 选择动作必须幂等 | `resolving` 闸门挡连点 + `idempotencyKey = 决策id:选项id` + 仓库层已解决即 `applied:false`（三层） |
+| 解决后折叠成一条简短记录，保留所选方向 | `ResolvedRecord` 一行式（问题 + 所选 label） |
+| 「暂不处理」结束挂起任务 | `dismiss()` 调 `controller.cancel()`，不留折叠记录——留着任务空转会让下一张卡片与它并列等待 |
+| 补充材料流程上线前不展示该选项 | `HIDDEN_OPTION_IDS` 过滤 `provide_material` |
+| 不默认替用户开放检索 | 两个动作都需显式点击，无默认高亮/自动选中 |
+
+### 已知边界（不是缺陷，是接线未到）
+
+`agentV2` 目前没有任何生产装配点，因此**没有代码会调用 `present()`**——卡片在真实应用里
+暂时不会出现。喂数据的一端（创建 `AgentController`、订阅 `decision_required` 事件、
+把 `PendingDecision` 推给本 store）属 BEV-366 的 V2 接线，届时只需在装配处加
+`bind(controller)` + 事件订阅两行。故本节的验证全部靠单测（store 8 例 + 组件 9 例），
+**未在运行中的应用里做过视觉确认**。
