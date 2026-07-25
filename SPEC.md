@@ -293,12 +293,12 @@ export async function loadRecalledTurns(refs: string[]): Promise<RecalledTurn[]>
 - 若后续再有改动越线，把 `probe` / `persistDecision` / `resolveDecision` 三个 actor
   拆到 `workflowActors.probe.ts`，主文件 re-export。
 
-### 4.7 `workflowContext.ts`（新增，从 `workflowMachine.ts` 拆出）
-加上探测上限守卫后 `workflowMachine.ts` 越过 400 行，故把「机器持有什么状态、对外收什么
-事件、怎么派生 actor 入参」整体移到新文件：`AgentWorkflowContext` / `AgentWorkflowEvent` /
-`AgentWorkflowInput` / `actorInput` / `MAX_PROBE_ATTEMPTS` / `exhaustedProbe` /
-`validationFailure`。`workflowMachine.ts` 原样 re-export 这些名字，既有 import 不变。
-这是**移动**不是停用：代码逐字保留在新文件，不留注释残骸（见 §9 备注）。
+### 4.7 `probeAttempts.ts`（新增，只装本 issue 新增的守卫常量）
+`workflowMachine.ts` 已 384 行，守卫常量写进去会越过 400 行上限。
+一度改成「把机器的上下文/事件/派生入参整体搬到新文件腾地方」，但那样 BEV-367 的既有代码
+被移动 70 行，既要按 §0 注释保留（注释回去又超 400），又违反「不重构没坏的代码」。
+最终取最小方案：新文件只放 `MAX_PROBE_ATTEMPTS` 与 `EXHAUSTED_PROBE`，
+`workflowMachine.ts` 相对 BEV-367 **纯增 7 行、零删除、零移动**。
 
 ### 4.6 `protocol/runtime.ts`（新增运行时事件）
 ```ts
@@ -422,13 +422,14 @@ export async function loadRecalledTurns(refs: string[]): Promise<RecalledTurn[]>
 | `protocol/context.ts` | `RefLabel` / `RefPreview` / `ProbeContextFocus` 三处声明（17 行） | 上移到 `shared.ts`（`AgentRequest` 要引用焦点类型），此处改 re-export（§4.1） |
 | `context/probeContext.ts` | `activeConstraints` 旧取值行（3 行） | 旧取值只看契约，而契约里的 `answerRequirements` 至今无写入方，会话级约束永远传不到模型；改为「契约 + 摘要派生」合并（§4.2） |
 
-清单还须附三条**非停用的备注**（都不是删代码，但要可追溯）：
+清单还须附两条**非停用的备注**（都不是删代码，但要可追溯）：
 
-1. `workflowMachine.ts` → `workflowContext.ts` 是**整体移动**（62 行逐字保留在新文件，
-   原文件 re-export），为守 400 行上限，不留注释残骸。
-2. `protocol/probe.ts:17` 与 `protocol/validation.ts:119` 的 basis 白名单是**扩值**
+1. `protocol/probe.ts:17` 与 `protocol/validation.ts:119` 的 basis 白名单是**扩值**
    （加 `evidence_boundary`），属存活行的修改，不是退役。
-3. 测试夹具里的 `book:42` / `book-1` 统一到 `protocol/refs.ts` 约定。
+2. 测试夹具里的 `book:42` / `book-1` 统一到 `protocol/refs.ts` 约定。
+
+`workflowMachine.ts` 无停用也无移动：相对 BEV-367 纯增 7 行（守卫分支 + import），
+常量另置 `probeAttempts.ts`（见 §4.7）。
 
 （`aiChatPhases/probePhase.ts` 等 V1 探测链路**本次不碰**，退役归 BEV-366。）
 
