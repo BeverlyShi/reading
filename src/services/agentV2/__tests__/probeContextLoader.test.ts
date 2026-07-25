@@ -1,0 +1,95 @@
+/**
+ * probeContextLoader.test.ts — 挂起决策 → ProbeContext 的还原（BEV-362 评审修正）
+ * 重点：选项的 label / targetRefs 必须回到模型手里，否则重探测拼不出合法 ScopeTarget。
+ */
+import { describe, it, expect } from 'vitest';
+import { toContextDecision, resolvedDecisionFor, loadProbeContext } from '../context';
+import { InMemoryAgentRepository, frozenTask } from '../testing';
+import { AGENT_V2_SCHEMA_VERSION, type PendingDecision } from '../protocol';
+
+const ISO = '2026-07-24T00:00:00.000Z';
+
+function pending(over: Partial<PendingDecision> = {}): PendingDecision {
+  return {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    id: 'd1', taskId: 'task-1', taskRef: 'task-1', kind: 'clarify',
+    question: '《活着》指哪一本？',
+    options: [
+      { id: 'book:42', label: '余华《活着》', targetRefs: ['book:42'] },
+      { id: 'book:77', label: '另一本《活着》', targetRefs: ['book:77'] },
+    ],
+    sourceOperationId: 'op', nextProbeAttempt: 1, createdAt: ISO,
+    ...over,
+  };
+}
+
+describe('toContextDecision', () => {
+  it('按 optionId 还原出 label 与 targetRefs', () => {
+    const d = toContextDecision(pending({ resolution: { optionId: 'book:42' }, resolvedAt: ISO }));
+    expect(d.selectedOption).toEqual({
+      id: 'book:42', label: '余华《活着》', targetRefs: ['book:42'],
+    });
+    expect(d.originalQuestion).toBe('《活着》指哪一本？');
+  });
+
+  it('freeText 与 optionId 并存时两者都保留（不再被 ?? 吞掉其一）', () => {
+    const d = toContextDecision(pending({
+      resolution: { optionId: 'book:42', freeText: '就是那本讲福贵的' }, resolvedAt: ISO,
+    }));
+    expect(d.freeText).toBe('就是那本讲福贵的');
+    expect(d.selectedOption?.id).toBe('book:42');
+  });
+
+  it('空 freeText 归一为 undefined，不产生"存在但为空"的决议', () => {
+    const d = toContextDecision(pending({
+      resolution: { optionId: 'book:42', freeText: '   ' }, resolvedAt: ISO,
+    }));
+    expect(d.freeText).toBeUndefined();
+    expect(d.selectedOption?.id).toBe('book:42'); // 选择本身不丢
+  });
+
+  it('选项已不在列表中时至少保留 id，不静默丢掉用户选择', () => {
+    const d = toContextDecision(pending({ resolution: { optionId: 'gone' }, resolvedAt: ISO }));
+    expect(d.selectedOption).toEqual({ id: 'gone', label: 'gone' });
+  });
+
+  it('纯自由文本作答时无 selectedOption', () => {
+    const d = toContextDecision(pending({ resolution: { freeText: '第二本' }, resolvedAt: ISO }));
+    expect(d.selectedOption).toBeUndefined();
+    expect(d.freeText).toBe('第二本');
+  });
+});
+
+describe('resolvedDecisionFor', () => {
+  it('仅在决策正是驱动本轮重探时才带上', () => {
+    const p = pending({ resolvedAt: ISO, nextProbeAttempt: 1 });
+    expect(resolvedDecisionFor(p, 1)).toBe(p);
+    expect(resolvedDecisionFor(p, 0)).toBeUndefined();
+  });
+  it('未解决的决策不带上', () => {
+    expect(resolvedDecisionFor(pending(), 1)).toBeUndefined();
+  });
+  it('无挂起决策时为 undefined', () => {
+    expect(resolvedDecisionFor(null, 0)).toBeUndefined();
+  });
+});
+
+describe('loadProbeContext', () => {
+  it('从仓库取记忆并组装终态上下文', async () => {
+    const repo = new InMemoryAgentRepository();
+    repo.seedRecentTurns('conversation-1', [
+      { messageId: 'm1', role: 'user', content: '第一句', createdAt: ISO },
+    ]);
+    const ctx = await loadProbeContext(repo, frozenTask());
+    expect(ctx.memory.recentTurns.map(t => t.messageId)).toEqual(['m1']);
+    expect(ctx.task.userMessage).toBe('test question');
+  });
+
+  it('带上已解决决策时，label 出现在上下文中', async () => {
+    const repo = new InMemoryAgentRepository();
+    const ctx = await loadProbeContext(
+      repo, frozenTask(), pending({ resolution: { optionId: 'book:42' }, resolvedAt: ISO }),
+    );
+    expect(ctx.task.pendingDecision?.selectedOption?.label).toBe('余华《活着》');
+  });
+});

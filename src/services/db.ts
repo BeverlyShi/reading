@@ -1319,6 +1319,136 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
        WHERE parent_cluster_id IS NOT NULL AND island_id IS NOT NULL;
     `,
   },
+  {
+    // v50: Agent V2 上下文与持久化基础（BEV-362）。10 张 agent_ 前缀新表，构成上下文层持久化。
+    //  与 V1（ai_conversations 以 bookId 为界 + chat_evidence）完全隔离并存：本迁移不迁移、
+    //  不双写、不读取 V1 数据；V1 退役由 BEV-366 决定。设计原则见 Linear BEV-362：
+    //   - 会话用独立 conversationId（agent_conversations），不再用 bookId 当会话边界；
+    //   - 每次研究用独立 researchSessionId（agent_research_sessions），Q ID 不跨研究复用；
+    //   - 原始数据（messages/evidence）与派生数据（rolling_summaries）分表；
+    //   - 指代索引内嵌 rolling_summaries.state(JSON)，本阶段不单独建表。
+    //  全部纯 CREATE TABLE（无 ALTER 重建），migrate() 自动包单条事务，无需手写 BEGIN。
+    //  删会话级联：agent_messages / agent_rolling_summaries / agent_research_sessions 等
+    //  经 FK ON DELETE CASCADE 随 agent_conversations 清空；画布提炼产物（canvas_*）不在此表、不受影响。
+    version: 50,
+    sql: `
+      -- 会话边界（独立 conversationId；scope 锚 book/topic/project 可空，仅记录来源，非会话主键）
+      CREATE TABLE IF NOT EXISTS agent_conversations (
+        id         TEXT    PRIMARY KEY,
+        scope_kind TEXT,                      -- 'book' | 'topic' | 'project' | NULL
+        scope_id   TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      -- 原始会话消息（键 conversation_id，非 bookId）
+      CREATE TABLE IF NOT EXISTS agent_messages (
+        id              TEXT    PRIMARY KEY,
+        conversation_id TEXT    NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        role            TEXT    NOT NULL CHECK(role IN ('user','assistant')),
+        content         TEXT    NOT NULL,
+        created_at      INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_messages_conv
+        ON agent_messages(conversation_id, created_at);
+
+      -- 滚动摘要与指代索引（模型派生；state 含 referents，一行原子更新）
+      CREATE TABLE IF NOT EXISTS agent_rolling_summaries (
+        conversation_id           TEXT    PRIMARY KEY REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        version                   INTEGER NOT NULL DEFAULT 0,
+        summary_schema_version    INTEGER NOT NULL,
+        summarizer_version        TEXT    NOT NULL,
+        status                    TEXT    NOT NULL DEFAULT 'current'
+                                          CHECK(status IN ('current','stale','rebuilding','failed')),
+        covered_through_message_id TEXT   NOT NULL DEFAULT '',
+        source_hash               TEXT    NOT NULL DEFAULT '',
+        state                     TEXT    NOT NULL DEFAULT '{}',   -- JSON RollingSummaryState
+        updated_at                INTEGER NOT NULL
+      );
+
+      -- 当前任务（FrozenTask：request/contract 存 JSON）
+      CREATE TABLE IF NOT EXISTS agent_tasks (
+        task_id         TEXT    PRIMARY KEY,
+        run_id          TEXT    NOT NULL,
+        conversation_id TEXT    NOT NULL,
+        request         TEXT    NOT NULL,     -- JSON AgentRequest
+        contract        TEXT    NOT NULL,     -- JSON TaskContract
+        created_at      INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_tasks_conv ON agent_tasks(conversation_id);
+
+      -- 幂等 operation log（recovery.ts 靠此重放；result 存 JSON）
+      CREATE TABLE IF NOT EXISTS agent_operations (
+        operation_id    TEXT    PRIMARY KEY,
+        idempotency_key TEXT    NOT NULL,
+        task_id         TEXT    NOT NULL,
+        run_id          TEXT    NOT NULL,
+        phase           TEXT    NOT NULL,
+        status          TEXT    NOT NULL CHECK(status IN ('running','completed')),
+        attempt         INTEGER NOT NULL DEFAULT 0,
+        result          TEXT,                 -- JSON，completed 时有值
+        updated_at      INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_operations_task ON agent_operations(task_id);
+
+      -- 挂起决策（clarify / restricted）
+      CREATE TABLE IF NOT EXISTS agent_pending_decisions (
+        id          TEXT    PRIMARY KEY,
+        task_id     TEXT    NOT NULL,
+        payload     TEXT    NOT NULL,          -- JSON PendingDecision
+        resolved_at INTEGER,
+        created_at  INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_pending_task ON agent_pending_decisions(task_id, created_at);
+
+      -- 研究会话（独立 researchSessionId）
+      CREATE TABLE IF NOT EXISTS agent_research_sessions (
+        research_session_id TEXT    PRIMARY KEY,
+        task_id             TEXT    NOT NULL,
+        conversation_id     TEXT    NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        status              TEXT    NOT NULL DEFAULT 'active'
+                                    CHECK(status IN ('active','complete','blocked','cancelled')),
+        created_at          INTEGER NOT NULL,
+        updated_at          INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_research_sessions_task
+        ON agent_research_sessions(task_id);
+
+      -- 研究状态与工具结果（per-question；attempt_history / normalized_result 存 JSON）
+      CREATE TABLE IF NOT EXISTS agent_research_state (
+        research_session_id TEXT    NOT NULL REFERENCES agent_research_sessions(research_session_id) ON DELETE CASCADE,
+        question_id         TEXT    NOT NULL,
+        status              TEXT    NOT NULL DEFAULT 'pending'
+                                    CHECK(status IN ('pending','in_progress','resolved','blocked')),
+        attempt_history     TEXT    NOT NULL DEFAULT '[]',
+        normalized_result   TEXT,
+        evidence_ids        TEXT    NOT NULL DEFAULT '[]',
+        updated_at          INTEGER NOT NULL,
+        PRIMARY KEY (research_session_id, question_id)
+      );
+
+      -- Evidence Ledger（研究已接受并登记的证据；book/web 两型，payload 存 JSON）
+      CREATE TABLE IF NOT EXISTS agent_evidence (
+        id                  TEXT    PRIMARY KEY,
+        research_session_id TEXT    REFERENCES agent_research_sessions(research_session_id) ON DELETE CASCADE,
+        conversation_id     TEXT    REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        question_id         TEXT    NOT NULL,
+        source_type         TEXT    NOT NULL CHECK(source_type IN ('book','web')),
+        relation            TEXT    NOT NULL CHECK(relation IN ('supports','contradicts')),
+        payload             TEXT    NOT NULL,   -- JSON Evidence
+        created_at          INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_evidence_session ON agent_evidence(research_session_id);
+      CREATE INDEX IF NOT EXISTS idx_agent_evidence_question ON agent_evidence(question_id);
+
+      -- 冻结终态
+      CREATE TABLE IF NOT EXISTS agent_terminal_states (
+        task_id      TEXT    PRIMARY KEY,
+        payload      TEXT    NOT NULL,          -- JSON AgentTerminalState
+        completed_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export function getDb(): Promise<Database> {

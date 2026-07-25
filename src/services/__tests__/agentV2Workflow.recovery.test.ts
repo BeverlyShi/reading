@@ -52,7 +52,9 @@ function workflow(repository = new InMemoryAgentRepository()) {
     sourceConstraint: { mode: 'none' },
     clarificationQuestion: 'Which one?',
   };
-  const probe = vi.fn(async input => input.resolution ? directDecision : clarify);
+  // [BEV-362 停用] ProbeService 改收 ProbeContext：resolution 现表达为 context.task.pendingDecision
+  // const probe = vi.fn(async input => input.resolution ? directDecision : clarify);
+  const probe = vi.fn(async input => input.context.task.pendingDecision ? directDecision : clarify);
   const answerDirect = vi.fn(async () => finalAnswer());
   const services: AgentWorkflowServices = {
     repository,
