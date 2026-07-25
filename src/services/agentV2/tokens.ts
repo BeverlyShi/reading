@@ -1,0 +1,104 @@
+/**
+ * tokens.ts — Agent V2 集中式确定性 token 估算（BEV-362）
+ *
+ * 决策（BEV-362）：本阶段不接 tokenizer，用确定性字符估算做「稳定裁剪」。
+ * 需求用的是「约 2400」「约 1600~2000」「软上限」——Context Builder 需要的是稳定裁剪、
+ * 不是计费级精确。禁止业务代码散落 text.length / 4；一切阈值判断走本模块，
+ * 未来换 tokenizer 只改这一处。
+ *
+ * 估算法：CJK 字符≈1 token/字；其余（英文/数字/标点/空白）按 ~4 字符/token。
+ * 用码点区间判定 CJK，源码保持纯 ASCII，避免编码歧义。
+ */
+
+import type { ConversationTurn, RollingSummary } from './protocol';
+
+/** 非 CJK 字符每 token 约占的字符数（英文/数字/标点的经验值） */
+const CHARS_PER_TOKEN_NON_CJK = 4;
+
+/** 每轮对话的 role 前缀固定开销（估算口径，改这里即可同步全部裁剪逻辑） */
+const ROLE_OVERHEAD_TOKENS = 4;
+
+/**
+ * 判定码点是否按「每字约 1 token」计（CJK/中日韩相关区段）。
+ * 含增补平面：CJK 扩展 B~F、兼容表意补充、以及 emoji —— 这些字符每个至少 1 token，
+ * 若按非 CJK 的 4 字符/token 计会低估 4 倍，导致裁剪后真实 prompt 溢出上下文。
+ */
+function isCjkCodePoint(code: number): boolean {
+  return (
+    (code >= 0x3000 && code <= 0x303f) ||   // CJK 符号与标点
+    (code >= 0x3040 && code <= 0x30ff) ||   // 平假名 + 片假名
+    (code >= 0x3400 && code <= 0x4dbf) ||   // CJK 扩展 A
+    (code >= 0x4e00 && code <= 0x9fff) ||   // CJK 统一表意
+    (code >= 0xac00 && code <= 0xd7af) ||   // 韩文音节
+    (code >= 0xf900 && code <= 0xfaff) ||   // CJK 兼容表意
+    (code >= 0xff00 && code <= 0xffef) ||   // 全角/半角形式
+    (code >= 0x1f000 && code <= 0x1ffff) || // emoji 与符号增补
+    (code >= 0x20000 && code <= 0x3ffff)    // CJK 扩展 B~F + 兼容表意补充
+  );
+}
+
+/** 估算一段文本的 token 数（确定性、可替换）。空串返回 0 */
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  let cjk = 0;
+  let total = 0;
+  for (const ch of text) {
+    total += 1;
+    if (isCjkCodePoint(ch.codePointAt(0)!)) cjk += 1;
+  }
+  return cjk + Math.ceil((total - cjk) / CHARS_PER_TOKEN_NON_CJK);
+}
+
+/** 单轮对话的 token 成本（内容 + role 前缀固定开销）——所有裁剪逻辑共用此口径 */
+export function estimateTurnTokens(turn: ConversationTurn): number {
+  return estimateTokens(turn.content) + ROLE_OVERHEAD_TOKENS;
+}
+
+/** 估算若干对话轮的 token 总量 */
+export function estimateConversationTokens(turns: ConversationTurn[]): number {
+  return turns.reduce((sum, turn) => sum + estimateTurnTokens(turn), 0);
+}
+
+/** 估算摘要 state 的 token 量（按序列化 JSON 的文本规模）——裁剪逻辑直接用这个 */
+export function estimateStateTokens(state: RollingSummary['state']): number {
+  return estimateTokens(JSON.stringify(state));
+}
+
+/** 估算滚动摘要的 token 量 */
+export function estimateRollingSummaryTokens(summary: RollingSummary): number {
+  return estimateStateTokens(summary.state);
+}
+
+/**
+ * 估算误差记录：用模型真实 promptTokens 校准估算，仅供后续评测，不影响正确性。
+ * differenceRatio = (actual - estimated) / actual，actual<=0 时为 0。
+ */
+export interface TokenEstimateSample {
+  estimatedTokens: number;
+  actualPromptTokens: number;
+  differenceRatio: number;
+}
+
+export function tokenEstimateSample(
+  estimatedTokens: number,
+  actualPromptTokens: number,
+): TokenEstimateSample {
+  const differenceRatio = actualPromptTokens > 0
+    ? (actualPromptTokens - estimatedTokens) / actualPromptTokens
+    : 0;
+  return { estimatedTokens, actualPromptTokens, differenceRatio };
+}
+
+/**
+ * 阈值（估算口径，非精确 token）。精确 tokenizer 与阈值校准放到后续 Token 预算/评测阶段。
+ */
+export const TOKEN_BUDGET = {
+  /** 近期逐字上下文超过此值 → 触发滚动摘要 */
+  summaryTrigger: 2400,
+  /** 移出旧轮后近期原文回落目标（不卡死在上下界） */
+  recentTarget: 1800,
+  /** 探测上下文中近期原文软上限 */
+  recentMax: 2000,
+  /** 滚动摘要软上限，超限执行确定性裁剪 */
+  summaryMax: 1000,
+} as const;

@@ -1,0 +1,104 @@
+/**
+ * probeContext.test.ts — 探测上下文纯函数组装（BEV-362 §4）
+ */
+import { describe, it, expect } from 'vitest';
+import { buildProbeContext, trimRecentTurns } from '../context';
+import { frozenTask } from '../testing';
+import {
+  SUMMARY_SCHEMA_VERSION,
+  type ConversationTurn,
+  type RecalledTurn,
+  type RollingSummary,
+} from '../protocol';
+
+function turn(id: string, content: string): ConversationTurn {
+  return { messageId: id, role: 'user', content, createdAt: '2026-07-24T00:00:00.000Z' };
+}
+
+function summary(status: RollingSummary['status']): RollingSummary {
+  return {
+    conversationId: 'conversation-1', version: 1, schemaVersion: SUMMARY_SCHEMA_VERSION,
+    summarizerVersion: 'v', status, coveredThroughMessageId: 'm', sourceHash: 'h',
+    state: {
+      userProvidedContext: [], constraints: [], decisions: [], referents: [],
+      priorAnswers: [], openThreads: [], corrections: [],
+    },
+  };
+}
+
+describe('trimRecentTurns', () => {
+  it('从最新往回保留、不超预算，返回时间升序', () => {
+    const turns = [turn('a', 'x'.repeat(4000)), turn('b', 'hi'), turn('c', 'yo')];
+    const kept = trimRecentTurns(turns, 50);
+    expect(kept.map(t => t.messageId)).toEqual(['b', 'c']);
+  });
+
+  it('至少保留最新一条（即便超预算）', () => {
+    const kept = trimRecentTurns([turn('a', 'x'.repeat(4000))], 10);
+    expect(kept.map(t => t.messageId)).toEqual(['a']);
+  });
+});
+
+describe('buildProbeContext', () => {
+  it('task 取原始问题 + 会话级约束', () => {
+    const task = frozenTask();
+    task.contract.answerRequirements = [{ type: 'language', value: 'zh' }];
+    const ctx = buildProbeContext({ task, recentTurns: [] });
+    expect(ctx.task.userMessage).toBe('test question');
+    expect(ctx.task.activeConstraints).toEqual([{ type: 'language', value: 'zh' }]);
+  });
+
+  it('滚动摘要仅在 current 时注入，stale/failed 降级为不注入', () => {
+    const task = frozenTask();
+    expect(buildProbeContext({ task, recentTurns: [], rollingSummary: summary('current') })
+      .memory.rollingSummary).toBeDefined();
+    expect(buildProbeContext({ task, recentTurns: [], rollingSummary: summary('stale') })
+      .memory.rollingSummary).toBeUndefined();
+    expect(buildProbeContext({ task, recentTurns: [], rollingSummary: summary('failed') })
+      .memory.rollingSummary).toBeUndefined();
+  });
+
+  it('recalledTurns 最多 3 条', () => {
+    const recalled: RecalledTurn[] = Array.from({ length: 5 }, (_, i) => ({
+      ref: `r${i}`, role: 'user', excerpt: 'e',
+    }));
+    const ctx = buildProbeContext({ task: frozenTask(), recentTurns: [], recalledTurns: recalled });
+    expect(ctx.memory.recalledTurns).toHaveLength(3);
+  });
+
+  it('未提供 focus 时为空对象；pendingDecision 透传（含候选 label）', () => {
+    const ctx = buildProbeContext({
+      task: frozenTask(), recentTurns: [],
+      pendingDecision: {
+        originalQuestion: 'Q?',
+        selectedOption: { id: 'turn-1', label: '余华《活着》', targetRefs: ['turn-1'] },
+      },
+    });
+    expect(ctx.focus).toEqual({});
+    // label 必须可达：只给 id 时模型拼不出合法 ScopeTarget（label 必填）
+    expect(ctx.task.pendingDecision?.selectedOption?.label).toBe('余华《活着》');
+  });
+
+  it('冻结任务的 sourceConstraint 必须可达（否则会把 book_only 降级成 none）', () => {
+    const task = frozenTask();
+    task.contract.sourceConstraint = { mode: 'book_only' };
+    const ctx = buildProbeContext({ task, recentTurns: [] });
+    expect(ctx.task.sourceConstraint).toEqual({ mode: 'book_only' });
+  });
+
+  it('schema 版本不匹配或 state 结构残缺的摘要不注入', () => {
+    const task = frozenTask();
+    const oldSchema = { ...summary('current'), schemaVersion: 999 };
+    expect(buildProbeContext({ task, recentTurns: [], rollingSummary: oldSchema })
+      .memory.rollingSummary).toBeUndefined();
+    // DB 列默认值 '{}' 反序列化后各数组为 undefined —— 不能当成可用摘要注入
+    const brokenState = { ...summary('current'), state: {} as never };
+    expect(buildProbeContext({ task, recentTurns: [], rollingSummary: brokenState })
+      .memory.rollingSummary).toBeUndefined();
+  });
+
+  it('不注入 Evidence/ResearchState 等（结构上只含 task/focus/memory）', () => {
+    const ctx = buildProbeContext({ task: frozenTask(), recentTurns: [] });
+    expect(Object.keys(ctx).sort()).toEqual(['focus', 'memory', 'schemaVersion', 'task']);
+  });
+});

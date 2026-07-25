@@ -22,6 +22,7 @@ export type LlmTaskName =
   | 'island'          // 分岛聚类（islandGroupingService）
   | 'category'        // 主题分类（lightweightAiService）
   | 'translate'       // 选区翻译（translationService）
+  | 'summary'         // Agent V2 滚动摘要（agentV2/summary，BEV-362：套 Schema，flash 足够）
   | 'transcriptClean'; // 转写清洗：补标点+分段（transcriptionService）
 
 export interface TaskModel {
@@ -44,6 +45,7 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   island:          { provider: 'deepseek', model: PRO },
   category:        { provider: 'deepseek', model: PRO },
   translate:       { provider: 'deepseek', model: FLASH },
+  summary:         { provider: 'deepseek', model: FLASH },
   transcriptClean: { provider: 'deepseek', model: FLASH },
 };
 

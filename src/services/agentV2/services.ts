@@ -4,14 +4,22 @@ import type {
   AgentTerminalState,
   AnswerDraft,
   AnswerValidation,
+  ConversationTurn,
   DecisionResolution,
   FinalAnswer,
   FrozenTask,
   PendingDecision,
   PersistedOperation,
+  PlannerContext,
+  ProbeContext,
   ProbeDecision,
+  ResearchBaseContext,
   ResearchOutput,
   ResearchPhaseResult,
+  ResearchPlan,
+  ResearchSupervisorDecision,
+  RollingSummary,
+  SupervisorContext,
 } from './protocol';
 
 export interface PhaseCall {
@@ -20,14 +28,42 @@ export interface PhaseCall {
   signal: AbortSignal;
 }
 
+// [BEV-362 停用] Probe/Research 改为「接收调用层组装好的终态上下文」，不再让 Service 自查库/读历史/解析焦点。
+//   旧 ProbeInput（task + resolution）由 workflow actor 用 buildProbeContext 组装成 ProbeContext 替代；
+//   旧 ResearchInput（task + decision）由 ResearchService 循环内用 buildResearchBaseContext 替代。
+//   保留注释以备回溯（不物理删除，见 BEV-362 §0 工作约束）。
+// export interface ProbeInput extends PhaseCall {
+//   task: FrozenTask;
+//   resolution?: DecisionResolution;
+// }
+//
+// export interface ResearchInput extends PhaseCall {
+//   task: FrozenTask;
+//   decision: Extract<ProbeDecision, { kind: 'investigate' }>;
+// }
+
+/** 探测阶段入参：完全接收调用层用纯 Builder 组装好的 ProbeContext（BEV-362 §3） */
 export interface ProbeInput extends PhaseCall {
-  task: FrozenTask;
-  resolution?: DecisionResolution;
+  context: ProbeContext;
 }
 
+/**
+ * 研究阶段入参：ResearchService 作为研究循环编排器，接收冻结任务 + 共享基础上下文；
+ * Planner/Supervisor 的终态上下文由 ResearchService 内部每轮用纯 Builder 生成（BEV-362 §3）。
+ * ResearchState/迭代细节不上浮到 Controller/状态机（守 BEV-367 边界）。
+ */
 export interface ResearchInput extends PhaseCall {
   task: FrozenTask;
-  decision: Extract<ProbeDecision, { kind: 'investigate' }>;
+  baseContext: ResearchBaseContext;
+}
+
+/** Planner/Supervisor 阶段入参：完全接收终态上下文（本阶段定义接口，实现归 BEV-363） */
+export interface PlannerInput extends PhaseCall {
+  context: PlannerContext;
+}
+
+export interface SupervisorInput extends PhaseCall {
+  context: SupervisorContext;
 }
 
 export interface DirectAnswerInput extends PhaseCall {
@@ -60,6 +96,15 @@ export interface ProbeService {
 
 export interface ResearchService {
   research(input: ResearchInput): Promise<ResearchPhaseResult>;
+}
+
+/** Planner/Supervisor 服务：只接收终态上下文，实现（模型逻辑）归 BEV-363 研究环 */
+export interface PlannerService {
+  plan(input: PlannerInput): Promise<ResearchPlan>;
+}
+
+export interface SupervisorService {
+  supervise(input: SupervisorInput): Promise<ResearchSupervisorDecision>;
 }
 
 export interface AnswerService {
@@ -96,6 +141,10 @@ export interface AgentRepository {
   ): Promise<ResolveDecisionResult>;
   loadTerminalState(taskId: string): Promise<AgentTerminalState | null>;
   saveTerminalState(terminal: AgentTerminalState): Promise<void>;
+  // BEV-362：探测阶段组装 ProbeContext 所需的会话记忆读取。写入由会话/摘要层负责，
+  // 仓库只暴露读；无历史时返回空数组 / null（合法的「无记忆」态）。
+  loadRecentTurns(conversationId: string, limit?: number): Promise<ConversationTurn[]>;
+  loadRollingSummary(conversationId: string): Promise<RollingSummary | null>;
 }
 
 export interface AgentEventSink {

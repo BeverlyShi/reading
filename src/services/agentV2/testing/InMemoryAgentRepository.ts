@@ -1,9 +1,11 @@
 import type {
   AgentTerminalState,
+  ConversationTurn,
   DecisionResolution,
   FrozenTask,
   PendingDecision,
   PersistedOperation,
+  RollingSummary,
 } from '../protocol';
 import type {
   AgentRepository,
@@ -98,5 +100,26 @@ export class InMemoryAgentRepository implements AgentRepository {
     if (!this.terminals.has(terminal.taskId)) {
       this.terminals.set(terminal.taskId, terminal);
     }
+  }
+
+  // BEV-362：内存版默认无会话记忆——可注入 turns/summary 供 Context Builder 测试。
+  private readonly turnsByConversation = new Map<string, ConversationTurn[]>();
+  private readonly summaryByConversation = new Map<string, RollingSummary>();
+
+  seedRecentTurns(conversationId: string, turns: ConversationTurn[]): void {
+    this.turnsByConversation.set(conversationId, turns);
+  }
+
+  seedRollingSummary(summary: RollingSummary): void {
+    this.summaryByConversation.set(summary.conversationId, summary);
+  }
+
+  async loadRecentTurns(conversationId: string, limit = 20): Promise<ConversationTurn[]> {
+    const turns = this.turnsByConversation.get(conversationId) ?? [];
+    return turns.slice(-limit);
+  }
+
+  async loadRollingSummary(conversationId: string): Promise<RollingSummary | null> {
+    return this.summaryByConversation.get(conversationId) ?? null;
   }
 }

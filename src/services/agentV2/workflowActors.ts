@@ -22,6 +22,7 @@ import {
 import { operationId, runIdempotentOperation } from './operation';
 import { emitRuntimeEvent } from './runtimeEvents';
 import type { AgentWorkflowServices } from './services';
+import { buildResearchBaseContext, loadProbeContext, resolvedDecisionFor } from './context';
 import { persistTerminalState } from './terminalActor';
 
 export interface WorkflowActorInput {
@@ -81,6 +82,7 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
       const task = await taskFor(services, input.taskId);
       const id = operationId(task.taskId, 'probe', input.probeAttempt);
       const pending = await services.repository.loadPendingDecision(task.taskId);
+      const resolved = resolvedDecisionFor(pending, input.probeAttempt);
       emitRuntimeEvent(services.eventSink, task, { type: 'phase_started', phase: 'probe' }, now);
       const result = await runIdempotentOperation({
         repository: services.repository,
@@ -91,13 +93,18 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
         recover: input.recover,
         now,
         validate: assertProbeDecision,
-        execute: () => services.probe.probe({
+        // [BEV-362 停用] 旧调用直接把 task + resolution 丢给 ProbeService 自行处理：
+        // execute: () => services.probe.probe({
+        //   ...call(id, signal),
+        //   task,
+        //   resolution: pending?.resolvedAt && pending.nextProbeAttempt === input.probeAttempt
+        //     ? pending.resolution : undefined,
+        // }),
+        // BEV-362：上下文在 execute 内部组装 —— 幂等重放命中已完成结果时 execute 不会被调用，
+        // 提前预取等于白跑两次查询，且读失败会在认领前抛错、让本可恢复的任务硬失败。
+        execute: async () => services.probe.probe({
           ...call(id, signal),
-          task,
-          resolution: pending?.resolvedAt
-            && pending.nextProbeAttempt === input.probeAttempt
-            ? pending.resolution
-            : undefined,
+          context: await loadProbeContext(services.repository, task, resolved),
         }),
       });
       emitRuntimeEvent(services.eventSink, task, { type: 'phase_completed', phase: 'probe' }, now);
@@ -183,6 +190,9 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
       );
       if (probe.kind !== 'investigate') throw new Error('Research requires investigate decision');
       const id = operationId(task.taskId, 'research', input.probeAttempt);
+      // BEV-362：研究环只接收探测冻结的独立任务 → 共享基础上下文。Planner/Supervisor 的每轮上下文
+      // 由 ResearchService 内部用纯 Builder 生成，不上浮到本 actor / 状态机。
+      const baseContext = buildResearchBaseContext({ task, decision: probe });
       emitRuntimeEvent(services.eventSink, task, { type: 'phase_started', phase: 'research' }, now);
       const result = await runIdempotentOperation({
         repository: services.repository,
@@ -193,7 +203,9 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
         recover: input.recover,
         now,
         validate: assertResearchPhaseResult,
-        execute: () => services.research.research({ ...call(id, signal), task, decision: probe }),
+        // [BEV-362 停用] 旧调用把 investigate 决策直接透传给 ResearchService：
+        // execute: () => services.research.research({ ...call(id, signal), task, decision: probe }),
+        execute: () => services.research.research({ ...call(id, signal), task, baseContext }),
       });
       emitRuntimeEvent(services.eventSink, task, { type: 'phase_completed', phase: 'research' }, now);
       return result;
