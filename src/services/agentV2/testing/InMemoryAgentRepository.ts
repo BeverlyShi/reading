@@ -6,6 +6,7 @@ import type {
   PendingDecision,
   PersistedOperation,
   RollingSummary,
+  TaskContract,
 } from '../protocol';
 import type {
   AgentRepository,
@@ -26,6 +27,12 @@ export class InMemoryAgentRepository implements AgentRepository {
 
   async saveTask(task: FrozenTask): Promise<void> {
     this.tasks.set(task.taskId, task);
+  }
+
+  async updateTaskContract(taskId: string, contract: TaskContract): Promise<void> {
+    const task = this.tasks.get(taskId);
+    if (!task) throw new Error(`Agent task not found: ${taskId}`);
+    this.tasks.set(taskId, { ...task, contract });
   }
 
   async loadOperation(operationId: string): Promise<PersistedOperation | null> {
@@ -121,5 +128,14 @@ export class InMemoryAgentRepository implements AgentRepository {
 
   async loadRollingSummary(conversationId: string): Promise<RollingSummary | null> {
     return this.summaryByConversation.get(conversationId) ?? null;
+  }
+
+  // BEV-361：召回按 message id 跨会话取片段，故在全部已 seed 的轮次里查找
+  async loadTurnsByIds(ids: string[]): Promise<ConversationTurn[]> {
+    const all = new Map<string, ConversationTurn>();
+    for (const turns of this.turnsByConversation.values()) {
+      turns.forEach(turn => all.set(turn.messageId, turn));
+    }
+    return ids.map(id => all.get(id)).filter((t): t is ConversationTurn => t !== undefined);
   }
 }

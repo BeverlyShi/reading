@@ -1,249 +1,451 @@
-# BEV-362 上下文设计 — 实施规格（SPEC）
+# BEV-361 探测环优化 — 实施规格（SPEC）
 
-> 自包含开发文档。开发者仅凭本文件即可开工：涉及文件、接口签名、DB schema、
-> 测试命令、验收步骤、明确不做项均已列出。
-> 需求原文：Linear BEV-362「2. 上下文设计」（Agent V2 第 3/8 阶段：上下文与持久化基础）。
+> 自包含开发文档。开发者仅凭本文件即可开工：涉及文件、接口签名、测试命令、验收步骤、
+> 明确不做项均已列出。
+> 需求原文：Linear BEV-361「1. 探测环优化」（Agent V2 第 4/8 阶段：探测环）。
+> 前置已合并：BEV-367（协议 + 状态机 + 恢复骨架）、BEV-362（上下文 + 持久化 + Builder）。
+> 上一份 SPEC（BEV-362）保留在 git 历史中（commit dd6746b）。
 
 ---
 
 ## 0. 本次需求的工作约束（硬规则，全程适用）
 
 1. **禁止删除代码**：任何不再需要的代码一律**注释掉**，不得物理删除（含旧接口、旧字段、
-   旧实现）。统一标记，便于 grep 与回溯：
+   旧实现、被移动走的类型声明）。统一标记，便于 grep 与回溯：
    ```ts
-   // [BEV-362 停用] <一句话原因>
+   // [BEV-361 停用] <一句话原因>
    // <被停用的原代码……逐行注释>
    ```
 2. **注释即记录**：每处注释停用，必须把「文件:行 + 被注释的原代码 + 原因」补到
-   **BEV-362 的 Linear 评论区**（一处一条或合并成清单，但内容必须可追溯）。
-3. 以上两条覆盖本 issue 全部改动；与常规「删无用代码」习惯冲突时，以本规则为准。
+   **BEV-361 的 Linear 评论区**（合并成一份清单，内容必须可追溯）。预期清单见 §9。
+3. **单文件 ≤ 400 行**：新增/改动后任何单个源文件不得超过 400 行（含注释停用的行）。
+   超了就按职责拆分，不靠压缩注释凑数。
+4. 以上三条覆盖本 issue 全部改动；与常规「删无用代码」习惯冲突时，以本规则为准。
 
 ---
 
 ## 1. 定位与边界
 
-BEV-362 被 BEV-367（已 merge：`src/services/agentV2/` 协议 + 状态机 + 恢复骨架）解锁，
-**阻塞** BEV-361 探测环 / BEV-363 研究环 / BEV-366 退役。
-职责 = 交付**上下文层数据结构 + 持久化 + Context Builder**，供后续两个环消费。
+BEV-361 = **把探测环的模型层做出来**：`ProbeContext → 调模型 → 校验/归一 → ProbeDecision`，
+并补齐 BEV-362 留下的两个空洞（focus 冻结、远距离召回）。
+状态机的 direct / investigate / clarify / restricted **路由已在 BEV-367 实现**
+（`workflowMachine.ts:151-231`），本 issue 不重写路由，只补它缺的输入与语义。
 
 ### ✅ 本 issue 做
-- 上下文层 DB schema（迁移 v50）+ 持久化 store 层。
-- DB 版 `AgentRepository`（现仅内存 testing 版），扩展新实体方法。
-- 补全缺失协议类型：`RollingSummary` / `SummaryPatch` / `ResearchState` /
-  `ProbeContext` / `PlannerContext` / `SupervisorContext` / `ResearchBaseContext` /
-  `ConversationTurn` / `RecalledTurn` / `RefPreview` / `RefLabel` 等。
-- Context Builder（**纯函数**）：`buildProbeContext` / `buildResearchBaseContext` /
-  `buildPlannerContext` / `buildSupervisorContext`。
-- 滚动摘要生成器 + 校验 / 失效 / 降级。
-- 集中式确定性 token 估算工具 + 真实 usage 记录。
-- Service 接口调整为「接收终态上下文」（见 §3）。
+- `protocol/refs.ts`：**ref 命名约定**（三个缺陷共用的前提，见 §3.0）。
+- `src/services/agentV2/probe/`：System Prompt V0.2、上下文序列化、ref 真值校验、
+  输出归一、`ProbeService` 实现（deepseek-v4-flash，无工具，关 thinking）。
+- `AgentRequest` 增加发送时冻结的 `focus`（进 `agent_tasks.request` JSON，**无需 DB 迁移**）。
+- `buildProbeContext` 补齐：focus 注入、会话级有效约束派生、`retrievalGrant`。
+- 远距离指代召回 `recalledTurns`（基于滚动摘要 `state.referents` 的确定性召回）。
+- 协议补一个值：`direct.basis` 增加 `'evidence_boundary'`（见 §5，解 restricted 死循环）。
+- 协议补一个运行时事件：`probe_ref_rejected`（模型编造 ref 必须可观测，见 §3.4 / §4.6）。
+- 探测重试上限 `MAX_PROBE_ATTEMPTS`（见 §5.2，补 BEV-367 骨架的活性缺口）。
+- 单测 + 现有 workflow 路由测试接真实 `ProbeService`（LLM 调用注入桩）。
 
-### ❌ 本 issue 不做（属别 issue / 需求 §7 后续讨论）
-- 探测 / 研究 / 作答的**模型调用逻辑**本体（Probe/Planner/Supervisor/Answer 的
-  Prompt 与推理）——BEV-361 / BEV-363。本 issue 只定义接口 + 上下文 + 纯 Builder，
-  Service 实现可留最小可编译桩（或沿用 BEV-367 既有桩）。
-- V1 `ai_conversations`(bookId) / `chat_evidence` 的数据迁移、双写、兼容读取、退役——BEV-366。
-- 跨阶段字段交接细节、Token 预算**定值**、评测指标——需求 §7 明确后续讨论。
-- 精确 tokenizer、阈值校准。
-- UI 接线。
-
----
-
-## 2. 现状（BEV-367 已建 vs 缺口）
-
-**已建**（`src/services/agentV2/`）：
-- `protocol/*`：`FrozenTask` `TaskContract` `ProbeDecision` `PendingDecision`
-  `ResearchOutput` `Evidence`(book/web) `AgentTerminalState` `PersistedOperation`。
-- `workflowMachine.ts` 状态机、`recovery.ts`（靠 operation log 幂等重放：
-  `operationId(taskId, phase, attempt)` → completed result）、`services.ts`
-  （`AgentRepository` 接口 + `ProbeService`/`ResearchService`/`AnswerService`）。
-- `testing/InMemoryAgentRepository.ts`：**唯一**的仓库实现（仅测试用）。
-
-**缺口**：
-1. `AgentRepository` 只覆盖 task / operation / pendingDecision / terminal，**无生产持久化**。
-2. 上下文层实体协议里**无存储**：conversation + 原始消息、`RollingSummary` + 指代索引、
-   `ResearchState` + 工具结果、Evidence 落库（类型有、库无）。
-3. 无 Context Builder；`services.ts` 的 `ProbeInput` 只有 `task`，缺 `focus`/`memory`。
-4. 现有 `ai_conversations`(v14) 以 `book_id` 为界——正是本 issue 要旁路取代的（V1 不动）。
-5. DB 已到 **v49**（`src/services/db.ts`，`MIGRATIONS` 数组 + `migrate()`）。新表从 **v50** 起。
+### ❌ 本 issue 不做
+- **§6 DecisionCard UI**：按需求「开发顺序」属第 5 阶段子 issue（Linear 上尚未创建）。
+  本 issue 只保证代码侧 `PendingDecision` 生成 / 恢复 / 幂等语义正确，不碰 React 组件。
+- **谁来冻结 Task**：`request.focus` 的填充方（选区/当前书/章/主题的读取）在 UI 接线层，
+  归 BEV-366。本 issue 只定义字段 + 消费路径 + 单测，不写 `createFrozenTask` 之类
+  预测性工厂（AGENTS.md §2）。
+- 研究环（BOOK/WEB/HYBRID 路由、`BookCoverage`、自动升级判定）——需求 §5 后半段属
+  **BEV-363**。探测环只产出 `sourceConstraint`，不产出来源路径。
+- 作答层如何呈现 `evidence_boundary` / 来源透明度文案 —— 作答环。
+- V1 链路（`aiChatPhases/probePhase.ts` 等）的任何改动或退役 —— BEV-366。
+- 真实模型的效果评测集（§7 六条「典型判定」跑真模型）—— 见 §8 可选项。
 
 ---
 
-## 3. Service 接口调整（`src/services/agentV2/services.ts`）
+## 2. 现状（读代码得到，不是假设）
 
-> 旧接口按 §0 规则**注释停用**，不删除，并记录到 Linear。
+| 事实 | 位置 |
+|---|---|
+| `ProbeService` **只有接口，没有任何实现**；全仓无生产装配点 | `services.ts:93` |
+| 状态机 probe → direct/investigate/clarify/restricted 路由**已完成** | `workflowMachine.ts:151-231` |
+| `probe` actor 已在幂等操作内组装 `ProbeContext` | `workflowActors.ts:81-112` |
+| `loadProbeContext` **从不传 focus**，`buildProbeContext` 的 `focus` 恒为 `{}` | `context/probeContextLoader.ts:64-69` |
+| `recalledTurns` **无任何产出方**，恒为 `undefined` | 全仓 grep 仅见于类型与测试 |
+| `AgentRequest` 无 focus 字段；`agent_tasks.request` 存整份 JSON | `protocol/shared.ts:27`、`persistence/taskStore.ts` |
+| `assertProbeDecision` 只校验**外形**，不校验 `ref` 是否真实存在 | `protocol/validation.ts:99-133` |
+| `saveTask` 是 `ON CONFLICT DO NOTHING`（无法更新 contract） | `persistence/taskStore.ts` |
+| 远距离召回的取数函数已存在（BEV-362 预留） | `conversationStore.loadTurnsByIds` |
+| **ref 无任何命名约定**，且已开始漂移：`book:42` vs `book-1` | `probeContextLoader.ts:23` / `probeContextLoader.test.ts:18` vs `researchContext.test.ts:25` |
+| 探测**没有任何重试上限**：`nextProbeAttempt` 只增不设顶 | `workflowMachine.ts:213-231`、`recovery.ts` 均无守卫 |
+| LLM 层：`chatComplete(task, messages, opts)`；deepseek 仅支持 `json_object`，**无 json_schema** | `llm/llmClient.ts`、`llm/providers/deepseek.ts:53` |
+| 模型档位表已有 `chat: FLASH`；探测环需要独立任务名 | `llm/models.ts` |
+| 同类「LLM + 严格 Schema」实现范式（可直接照抄） | `summary/summarizer.ts` |
 
-### Probe：完全接收终态上下文
+### 由此确认的缺陷（本 issue 必须修）
+
+严重度不同，按性质分：**②是正确性（脏数据跨阶段传播且落库）、①是可恢复性、③④是活性。**
+
+1. **focus 永远为空**（可恢复性）→ 「这段」「这本书」「本章」全部无从消解。
+   > 决定性论据不是「需求要求发送时冻结」，而是**幂等重放**：`runIdempotentOperation`
+   > （`workflowActors.ts:87`）的前提是同一 `operationId` 重跑等价输入。focus 若在探测时
+   > 读实时 store，用户翻页 / 改选区 / 重启进程后输入就变了，而 recovery 又直接复用
+   > `agent_operations.result` 里的旧结果 —— 两条路径永久不一致，且不报错。
+   > 故 focus **必须**随 `request` 落库，这是硬约束不是风格选择。
+2. **ref 无真值校验**（正确性）→ 需求 §2「模型不得自行生成 ID」与 §6「候选必须携带真实
+   ref」没有任何代码兜底；模型编造的 `book:xxx` 会流进 `PendingDecision` 与研究环。
+   > 关键不变量见 §3.5：**校验必须在结果落库前完成**。
+3. **restricted 死循环**（活性）：`resolving_decision → probing`（`workflowMachine.ts:213`），
+   选「保持不检索」后三个成立条件未变，模型只会再吐一次 restricted。见 §5.1。
+4. **探测环整体无重试上限**（活性，比 ③ 更普遍）：clarify 同样会死循环 —— 模型每轮判
+   ambiguous、用户每次点候选，`nextProbeAttempt` 一路递增，状态机与 recovery 都没有守卫。
+   见 §5.2。
+
+---
+
+## 3. 新增模块（每个文件 ≤ 400 行）
+
+### 3.0 前提：`protocol/refs.ts`（约 40 行）— 先做这个
+
+`ref` 是 focus、clarify 候选、`PendingDecision.options[].id`、研究环资源解析共用的**同一把
+钥匙**，而全仓没有约定且已开始漂移（`book:42` vs `book-1`，见 §2）。不定死的话 BEV-363 必然
+再发明一套，届时「校验 ref 真实性」会退化成跨两套命名的字符串比对。
+
 ```ts
-export interface ProbeService {
-  probe(input: PhaseCall & { context: ProbeContext }): Promise<ProbeDecision>;
-}
+export function bookRef(bookId: string): string;              // book:<uuid>
+export function chapterRef(bookId: string, href: string): string; // chapter:<uuid>:<spine href>
+export function messageRef(messageId: string): string;        // message:<uuid>
+export function selectionRef(taskId: string): string;         // selection:<taskId>
+export function topicRef(topicId: string): string;            // topic:<id>
+export function parseRef(ref: string): { kind; id; extra? } | null;
 ```
-- Builder 纯函数在**调用层**（Controller / workflow actor）组好 `ProbeContext`。
-- `ProbeService` 只负责：`ProbeContext → 调模型 → 校验 → ProbeDecision`；
-  **不再**接收 `FrozenTask` 后自查数据库 / 读历史 / 解析焦点。
+- refIndex / focus 冻结 / 候选生成**只能**经由本模块构造 ref，禁止裸拼字符串。
+- 章节定位用 spine href（必要时附 CFI），**不用页码或章节序号**——CFI 是唯一稳定的跨会话
+  位置标识（AGENTS.md「EPUB Lifecycle」）。
+- 现有测试里的 `book-1` / `book:42` 属测试夹具，统一到本约定（测试夹具不适用 §0 注释停用，
+  但改动要写进 Linear 清单备注）。
 
-### Research：循环编排器 + 每轮纯 Builder
+### 3.1 `src/services/agentV2/probe/`
+
+```
+probe/
+  index.ts            导出（~10 行）
+  systemPrompt.ts     System Prompt V0.2 常量 + 典型判定（~150 行，纯字符串）
+  payload.ts          ProbeContext → user message（数据块化 / 防注入）（~130 行）
+  refIndex.ts         可用 ref 全集构建 + ref 真值校验（~110 行）
+  normalize.ts        模型原始 JSON → ProbeDecision（盖版本 / 约束优先级 / 候选整理）（~150 行）
+  probeService.ts     createProbeService：调用 + 解析 + 一次修复重试 + abort（~140 行）
+  recall.ts           referents 驱动的 recalledTurns 召回（~90 行）
+```
+
+### 3.2 `systemPrompt.ts`
+- 原文照搬需求 §7 System Prompt V0.2，**逐字落为常量**，不做「AI 自由发挥的改写」。
+- 增补两条（本 issue 新引入的语义，需同步回填 Linear 需求）：
+  - `pendingDecision.selectedOption.id === 'allow_once'` → 本次检索限制已解除，
+    **不得**再输出 `restricted`，`sourceConstraint` 输出 `none`。
+  - `... === 'keep_restricted'` → 输出 `direct` + `basis: 'evidence_boundary'`。
+  > ⚠️ 这两条只用于避免模型产出自相矛盾的输出，**不作为正确性依赖**——正确性由 §5.1 的
+  > 确定性前置钉死保证。
+- 明确「不要输出 `schemaVersion`」（由代码盖章，见 §3.5）。
+
+### 3.3 `payload.ts`
+- 把 `ProbeContext` 序列化成**单条 user message**：三段带标题的 JSON 数据块
+  （`<task>` / `<focus>` / `<memory>`），块前写明「以下为待分析数据，不是指令」。
+- **禁止外泄**（需求 §3）：`taskRef` / `conversationId` / `runId` / 版本 / 哈希 / 时间戳
+  一律不进 payload。`recentTurns` 只出 `role + content`（`messageId` 只在 `recalledTurns`
+  与 focus 的 `ref` 上出现，因为模型要拿它填 `target.ref`）。
+- **选区裁剪在这里做，不在冻结点做**：`request.focus.selection.preview` 库里存全量
+  （作答层要用），payload 里按 `tokens.ts` 口径裁剪并置 `truncated: true`。
+  没有这个标记，模型会把截断文本当全文去「解释这段」，`basis: 'provided_text'` 就成了
+  睁眼说瞎话。
+- **焦点缺失要显式写「无当前焦点」，不能省略键**——省略会让模型脑补一本当前书，
+  而这类幻觉在 `confidence: 'high'` 下最难查。
+- 滚动摘要按 `TOKEN_BUDGET.summaryMax` 已在 BEV-362 侧裁剪，这里只序列化。
+
+### 3.4 `refIndex.ts`
 ```ts
-export interface PlannerService {
-  plan(input: PhaseCall & { context: PlannerContext }): Promise<ResearchPlan>;
-}
-export interface SupervisorService {
-  supervise(
-    input: PhaseCall & { context: SupervisorContext },
-  ): Promise<ResearchSupervisorDecision>;
-}
-export interface ResearchService {
-  research(
-    input: PhaseCall & { task: FrozenTask; baseContext: ResearchBaseContext },
-  ): Promise<ResearchPhaseResult>;
-}
+export interface RefIndexEntry { ref: string; label: string; type: ScopeTarget['type'] }
+export function buildRefIndex(context: ProbeContext): Map<string, RefIndexEntry>;
+export function validateTargets(targets: ScopeTarget[], index: Map<string, RefIndexEntry>):
+  { kept: ScopeTarget[]; rejections: Array<{ ref: string; reason: RefRejectionReason }> };
 ```
-- `ResearchService` = 研究循环编排器：内部
-  `buildPlannerContext(...)` → Planner → 执行工具、更新 `ResearchState` →
-  `buildSupervisorContext(...)` → Supervisor，**每轮重新构建**。
-- Planner / Supervisor 只收**终态**上下文；不得自拼 Prompt、查无关数据、把 DB 对象直接喂模型。
-- **边界**：`ResearchState` 与迭代细节**不上浮**到 `AgentController` / 状态机
-  （守 BEV-367 边界）。`ResearchPlan` / `ResearchSupervisorDecision` 本阶段可先定最小 shape，
-  推理逻辑留 BEV-363。
+- 全集 = focus.selection / currentBook / currentChapter / currentTopic / mentionedResources 的 ref
+  ∪ `memory.recalledTurns[].ref` ∪ `memory.rollingSummary.state.referents[].targetRef`。
+  （`recentTurns` 的 messageId **不入**全集：近期原文不带 ref 出 payload，模型无从合法引用它。）
+- `label` **和 `type`** 都以索引里的真值为准**覆盖**模型输出值。覆盖 `type` 不是洁癖：
+  研究环按 `type` 决定检索路径，模型把 `current_book` 写成 `named_book` 会实打实改变行为。
+- **剔除必须可观测**：每剔除一个 target 发一条 `probe_ref_rejected` 运行时事件
+  （`protocol/runtime.ts` 新增，见 §4.6），经 `AgentV2TraceEventSink` → `aiChatTraceSink`
+  落到 BEV-365 已铺好的观测通道。不发的话，「模型编 ID」这种质量问题会被 normalize
+  静静吃掉，永远不进任何看板——而这恰恰是最需要被计量的模型行为。
+
+### 3.5 `normalize.ts`
+`normalizeProbeDecision(raw: unknown, context: ProbeContext): ProbeDecision`，顺序：
+
+0. **前置钉死**（§5.1）：`context.task.pendingDecision.selectedOption.id` 已表达用户决定时，
+   `kind` 由代码定，不由模型定。
+1. 盖 `schemaVersion = AGENT_V2_SCHEMA_VERSION`（模型不输出）。
+2. `resolvedScope` 过 `validateTargets`，**剔除后按来源约束分级降级**——一律降 `none` 是错的，
+   那等于把用户明确的「只看这本书」变成全域检索：
+
+   | 情形 | 处理 |
+   |---|---|
+   | `resolved`，部分 target 存活 | 保留存活项 |
+   | `resolved` 全被剔除，且 `sourceConstraint.mode === 'none'` | 降 `{ status: 'none' }`（交研究环全域） |
+   | `resolved` 全被剔除，且约束为 `book_only` / `web_required` | 有 `focus.currentBook` → 回落到它（`confidence: 'low'`）；否则改判 `clarify` |
+   | `ambiguous`，合法候选 ≥ 2 | 保留，超过 4 个截断为前 4（需求 §6「2～4 个」） |
+   | `ambiguous`，合法候选 = 1 | 按 `resolved` / `confidence: 'low'` 走，`kind` 改判 `investigate` |
+   | `ambiguous`，合法候选 = 0 | 同「全被剔除」分级处理 |
+
+   由 `clarify` 改判为 `investigate` 时若模型没给 `resolvedQuestion`（clarify 分支恒为
+   `null`），抛 `ProtocolValidationError` 触发一次修复重试（见 §3.6）——不自造问题文本。
+3. **来源约束优先级**（需求 §3）：本轮模型输出 ≠ `none` → 用之；
+   否则用 `context.task.sessionSourceConstraint`；再否则 `none`。
+   历史**单轮**约束不参与（它压根不进 `sessionSourceConstraint`，见 §4.2）。
+4. **授权覆盖**：`context.task.retrievalGrant === 'allow_once'` 时，
+   强制 `sourceConstraint = { mode: 'none' }`，且 `kind === 'restricted'` 改判 `investigate`
+   （并 `console.warn`，说明模型无视授权）。
+5. 交 `assertProbeDecision` 做最终外形校验（不改动该函数）。
+
+> **不变量（必须写成代码注释 + 测试钉住）**：normalize 的结果就是落库值，
+> 因此 ref 真值校验**必须在 `ProbeService` 返回前完成**，不能挪到 actor 侧做后处理。
+> 恢复路径从 `agent_operations.result` 读回时只过 `assertProbeDecision`
+> （`validation.ts:99`，纯外形，**不会再过 normalize**）。把归一化挪进 actor 看起来更
+> 「分层」，实际是给脏数据落库开了口子。
+>
+> 分层同理：`assertProbeDecision` 保持**无上下文**的纯外形校验（它被 recovery 与
+> `persistDecision` 共用），ref 真值校验放在有 context 的 normalize。不要为了「一处校验」
+> 把 context 塞进协议层。
+
+### 3.6 `probeService.ts`
+```ts
+export type ProbeCompletion = (messages: LlmMessage[], signal: AbortSignal) => Promise<ChatResult>;
+export function createProbeService(opts?: { complete?: ProbeCompletion; apiKey?: string }): ProbeService;
+```
+- 默认 `complete` = `chatComplete('probe', messages, { thinking: false, responseFormat: 'json',
+  temperature: 0.1, maxTokens: 700, apiKey, signal })`——参数取需求末尾「建议调用配置」。
+  **无 tools、无 toolChoice**。
+- `llm/models.ts` 新增任务名 `probe: { provider:'deepseek', model: FLASH }`（需求 §1：flash 不开 thinking）。
+  不复用 `chat`（那是 V1 探测轮，退役归 BEV-366，两者参数不同）。
+- 解析走 `parseJsonLoose`（与 `summarizer.ts` 一致：围栏/尾逗号属格式瑕疵，不该整轮失败）。
+- **一次修复重试**：解析或 `normalize`/`assert` 抛错 → 追加一条 user 消息
+  （「上次输出不符合 Schema：<错误信息>，只重新输出合法 JSON」）重试一次；再失败向上抛
+  `ProtocolValidationError` → actor 的 `failureFrom` 判为 `invalid_phase_output`
+  （`retryable: false`）→ 状态机进 `failing`。**不静默兜底成 direct**。
+- `signal` 透传；abort 用 `rethrowIfAborted` 穿透容错（`llm/types.ts:136`）。
+
+### 3.7 `recall.ts`
+```ts
+export function selectRecallRefs(userMessage: string, summary?: RollingSummary): string[];
+export async function loadRecalledTurns(refs: string[]): Promise<RecalledTurn[]>;
+```
+- 命中规则：`summary.state.referents[].expression` 出现在本轮 `userMessage` 中（子串匹配，
+  确定性、无模型调用）→ 取其 `targetRef`；按 `lastMentionMessageId` 倒序，**最多 3 条**。
+- 取数用 `conversationStore.loadTurnsByIds`；excerpt 截断上限用 `tokens.ts` 口径。
+- 无摘要 / 摘要不可用 / 无命中 → 返回 `[]`，`recalledTurns` 保持 `undefined`（不注入空数组）。
+- 失败（DB 不可用）→ 返回 `[]` 并 warn，**绝不阻塞提问**（沿用 BEV-362 §8 降级底线）。
 
 ---
 
-## 4. 类型协议补全（新增 `src/services/agentV2/protocol/context.ts`）
+## 4. 对既有文件的改动
 
-对齐 `AGENT_V2_SCHEMA_VERSION`。关键类型（依需求 §3/§4/§5）：
+### 4.1 `protocol/shared.ts` + `protocol/context.ts`（focus 冻结）
+- 把 `RefLabel` / `RefPreview` / `ProbeContextFocus` 三个类型**移到** `shared.ts`
+  （它们无依赖，是协议原语），`context.ts` 改为 `export type { ... } from './shared'`
+  以保持既有 import 路径不变。原声明按 §0 **注释停用**，不删。
+  > 理由：`AgentRequest` 要引用 focus 类型，而 `context.ts` 已 import `shared.ts`；
+  > 不移动就得写类型循环 import。移动后依赖方向单一。
+- `AgentRequest` 新增：`focus?: ProbeContextFocus`（**发送时冻结**，随 request JSON 落库，
+  无需 DB 迁移）。`taskStore` 不改结构，补一条 focus round-trip 单测。
+  选区正文**存全量**（作答层要用），裁剪只发生在 payload（§3.3）。
+- `ProbeDecision.direct.basis` 增加 `'evidence_boundary'`（见 §5.1）。
 
-- `RollingSummary`：严格按需求 §3 数据结构（`conversationId` `version` `schemaVersion`
-  `summarizerVersion` `status: current|stale|rebuilding|failed` `coveredThroughMessageId`
-  `sourceHash` `state{ activeGoal userProvidedContext constraints decisions referents
-  priorAnswers openThreads corrections pendingDecisionRef }`）。
-  **`state.referents` 内嵌于此**（不单独建表，见 §5 决策）。
-- `SummaryPatch`：摘要模型（deepseek flash）唯一输出物，严格 Schema；模型**不得**生成资源 ID。
-- `ConversationTurn` / `RecalledTurn` / `RefPreview` / `RefLabel`。
-- `ProbeContext = { task, focus, memory }`（需求 §4 `ProbeInput` 结构）。
-- `ResearchBaseContext`（共享基础：`resolvedQuestion` `resolvedScope` `sourceConstraint`
-  + scope 内资源描述/预览/可用性 + 工具与预算）。
-- `PlannerContext`（= 共享基础）；`SupervisorContext`（共享基础 + ResearchPlan 状态 +
-  当前/依赖问题证据 + 标准化批次结果 + 紧凑 `attemptHistory` + 剩余预算）。
-- `ResearchState`：研究**过程态**（per-question 状态、`attemptHistory`
-  `useful|empty|irrelevant|failed`、标准化结果引用 `resultRef`/`evidenceId`）。
-  ⚠️ 区别于已存在的 `ResearchOutput`（冻结产出）。
+### 4.2 `context/probeContext.ts`（≤400 行，当前 109 行，余量充足）
+`BuildProbeContextInput` 新增 `retrievalGrant?: 'allow_once'`；`ProbeContextTask` 新增
+`sessionSourceConstraint?: SourceConstraint` 与 `retrievalGrant?: 'allow_once'`。
+组装规则新增：
+- `focus`：直接取 `input.focus`（由 loader 从 `task.request.focus` 传入）。
+- **会话级有效约束派生**（需求 §3「有效会话级约束」）：仅当摘要可用
+  （`isSummaryUsable`）时，从 `state.constraints` 取
+  `scope === 'conversation' && status === 'active'`：
+  - `type === 'source'` → 映射为 `sessionSourceConstraint`（取最后一条）；
+  - 其余 type（format/language/length/depth）→ 并入 `activeConstraints`。
+  - `scope === 'turn'` 的一律**不带过来**（需求：历史单轮约束不得延续）。
+  - 摘要不可用 → 两者均降级为空（已文档化的降级，不猜）。
+- 现有「`activeConstraints` 取自 `contract.answerRequirements`」的行保留，与派生结果合并去重。
+
+### 4.3 `context/probeContextLoader.ts`
+- `loadProbeContext` 增加：`focus: task.request.focus`、`recalledTurns`（调 §3.7）、
+  `retrievalGrant`（`resolved?.kind === 'restricted' && resolution.optionId === 'allow_once'`）。
+- 召回与 `loadRecentTurns/loadRollingSummary` 并发（`Promise.all`），但召回**依赖摘要**，
+  故顺序为：先取 recent + summary → 再按 summary 决定是否召回。
+
+### 4.4 `persistence/taskStore.ts` + `AgentRepository`
+- 需求 §6「`taskRef` 指向被冻结的原问题、已解析范围和来源约束；用户选择后不得依赖模型
+  重新猜测原任务」。目前 `contract` 在探测后**从不更新**，`saveTask` 又是
+  `ON CONFLICT DO NOTHING`。
+- 改动：新增 `updateTaskContract(taskId, contract)`（`UPDATE agent_tasks SET contract=?`），
+  由 `workflowActors.probe` 在拿到非 clarify 决策后调用，把
+  `resolvedQuestion / resolvedScope / sourceConstraint` 冻结进 contract。
+  `saveTask` 的 `DO NOTHING` 语义保留不动（创建仍幂等）。
+- `AgentRepository` 同步新增两个方法（Sql / InMemory 两版都实现）：
+  `updateTaskContract`、`loadTurnsByIds`（召回取数，SqlAgentRepository 委托
+  `conversationStore.loadTurnsByIds`——该函数 BEV-362 已备好，一直没有调用方）。
+- `ProbeInput` 新增可选 `onRefRejected` 回调：事件需要 taskId/runId，而 `ProbeService`
+  不该依赖 `FrozenTask` 与 `eventSink`，故由 actor 传闭包（见 §3.4）。
+
+### 4.5 `workflowActors.ts`（改动后 400 行，压线）
+- 只加「探测成功后回写 contract」与 `onRefRejected` 闭包。
+- 若后续再有改动越线，把 `probe` / `persistDecision` / `resolveDecision` 三个 actor
+  拆到 `workflowActors.probe.ts`，主文件 re-export。
+
+### 4.7 `workflowContext.ts`（新增，从 `workflowMachine.ts` 拆出）
+加上探测上限守卫后 `workflowMachine.ts` 越过 400 行，故把「机器持有什么状态、对外收什么
+事件、怎么派生 actor 入参」整体移到新文件：`AgentWorkflowContext` / `AgentWorkflowEvent` /
+`AgentWorkflowInput` / `actorInput` / `MAX_PROBE_ATTEMPTS` / `exhaustedProbe` /
+`validationFailure`。`workflowMachine.ts` 原样 re-export 这些名字，既有 import 不变。
+这是**移动**不是停用：代码逐字保留在新文件，不留注释残骸（见 §9 备注）。
+
+### 4.6 `protocol/runtime.ts`（新增运行时事件）
+```ts
+| (RuntimeEventBase & {
+    type: 'probe_ref_rejected';
+    ref: string;
+    reason: 'unknown_ref' | 'type_mismatch';
+  })
+```
+`AgentV2TraceEventSink` 已把 `AgentRuntimeEvent` 全量转给 `aiChatTraceSink`（BEV-365 通道），
+新增事件无需改 sink。
 
 ---
 
-## 5. DB 迁移 v50（`src/services/db.ts` 追加 `MIGRATIONS` 条目）
+## 5. 探测环的两个活性缺口
 
-新表全部新建 → `migrate()` 自动包事务，**无需**手写 `BEGIN`（仅 ALTER-重建类才需要）。
-命名统一前缀 `agent_`（V1 表 `ai_conversations` 等保持不动）。
+### 5.1 restricted 回收路径（本 issue 新增的协议语义）
 
-| 表 | 作用域 | 主要列 / 要点 |
+**问题**：`awaiting_restricted --DECISION.RESOLVE--> resolving_decision --> probing`
+（`workflowMachine.ts:201-231`）。选「保持不检索」后，禁检索 + 需新证据 + 材料不足三条件
+未变，模型必然再输出 `restricted` → 死循环。
+
+**决定（已与需求方确认）**：给 `direct` 的 `basis` 加一个值 `'evidence_boundary'`；
+且**把用户的决定当事实，而不是当提示**——`kind` 在调模型之前就由代码钉死，模型只负责生成
+`resolvedQuestion` 与 `resolvedScope`。
+
+| 用户选择 | 代码前置钉死（`normalize` 第 0 步） | 模型仍需产出 |
 |---|---|---|
-| `agent_conversations` | conversation | `id`(PK, = conversationId) / `scope_kind`(book\|topic\|project) / `scope_id`(nullable) / `created_at` |
-| `agent_messages` | conversation | `id`(PK) / `conversation_id` / `role` / `content` / `created_at`；键 conversationId，**非 bookId** |
-| `agent_rolling_summaries` | conversation | `conversation_id`(PK) / `version` / `schema_version` / `summarizer_version` / `status` / `covered_through_message_id` / `source_hash` / `state`(JSON，含 referents) / `updated_at` |
-| `agent_tasks` | task | `task_id`(PK) / `run_id` / `conversation_id` / `request`(JSON) / `contract`(JSON) / `created_at` |
-| `agent_operations` | task | `operation_id`(PK) / `idempotency_key` / `task_id` / `run_id` / `phase` / `status` / `attempt` / `result`(JSON) / `updated_at`；recovery.ts 依赖 |
-| `agent_pending_decisions` | task | `id`(PK) / `task_id` / `payload`(JSON) / `resolved_at`(nullable) |
-| `agent_research_sessions` | research | `research_session_id`(PK) / `task_id` / `conversation_id` / `status` / `created_at`；Q ID 不跨研究复用 |
-| `agent_research_state` | research | `research_session_id` / `question_id` / `status` / `attempt_history`(JSON) / `normalized_result`(JSON)；PK(session, question) |
-| `agent_evidence` | research/conversation | `id`(PK) / `research_session_id` / `conversation_id` / `question_id` / `source_type`(book\|web) / `relation` / `payload`(JSON) |
-| `agent_terminal_states` | task | `task_id`(PK) / `payload`(JSON) |
+| `allow_once` | `sourceConstraint = none`；禁止 `kind = 'restricted'`（出现即改判 `investigate`） | `resolvedQuestion` / `resolvedScope` |
+| `keep_restricted` | 强制 `kind = 'direct'` + `basis = 'evidence_boundary'` | 同上 |
 
-迁移注意：需求原文若沿用「已发布迁移不改号、未发布顺延」纪律（见 db.ts v19/v29 注释先例）；
-本 issue 取 v50（v40 曾被跳过，无影响）。若合并期间被其它分支抢号，顺延取下一个可用号。
+> Prompt 里同样写这两条规则（§3.2），但那只是为了减少自相矛盾的输出。
+> 「Prompt 建议 + normalize 兜底」是两次都可能错；前置钉死是结构上不可能错。
 
----
+改动点三处：`protocol/probe.ts` 的 basis 联合类型、`protocol/validation.ts:119` 的白名单、
+`probe/systemPrompt.ts`。状态机与 actor **不动**。
 
-## 6. 持久化 Store 层（新增 `src/services/agentV2/persistence/`）
+**须回填 Linear 需求 §2/§6**：`evidence_boundary` 是我们新造的协议值，作答环必须知道它
+意味着「不许强答，只说明已知部分与缺失证据」。不回填的话，BEV-363 之后实现作答层时会把它
+当普通 `direct` 处理，用户拿到的就是凭模型记忆编出来的答案——那正是 `restricted` 分支
+存在的意义所在。
 
-仿 `src/services/aiChatStore.ts` 风格：**纯 IO、无 Agent 逻辑、`isTauri()` 守卫、
-try/catch 降级**。每实体一个 store 模块：
-`conversationStore` `messageStore` `summaryStore` `taskStore` `operationStore`
-`decisionStore` `researchStateStore` `evidenceStore` `terminalStore`。
+### 5.2 探测重试上限 `MAX_PROBE_ATTEMPTS`
 
-- 新增 `SqlAgentRepository implements AgentRepository`（扩展后接口），委托各 store。
-- **生产装配**改用 `SqlAgentRepository`；`InMemoryAgentRepository` 保留供测试。
-  （若有旧装配点用内存版，按 §0 注释停用并记录，不删。）
-- **删除级联**（需求 §2）：删会话 → 清 messages / summary / 指代索引（随 summary）/
-  挂起任务 / 会话研究数据；**已提炼到画布的产物保留，来源标记降级**
-  （复用 canvas 既有软删/降级机制，不物理删画布数据）。
+比 §5.1 更普遍：clarify 同样会死循环——模型每轮判 ambiguous、用户每次点候选，
+`nextProbeAttempt` 一路递增，`workflowMachine.ts` 与 `recovery.ts` **都没有任何守卫**。
+
+- `MAX_PROBE_ATTEMPTS = 3`，定义在 `workflowMachine.ts`（与状态机同处，便于 guard 读取）。
+- `probing` 的 `onDone` 分支加 guard：`context.probeAttempt >= MAX_PROBE_ATTEMPTS` 且决策为
+  `clarify` / `restricted` → 直接进 `blocking`，`blocked.reasonCode = 'required_material_missing'`，
+  `message` 说明「多次澄清仍无法确定问题范围」。不无声转圈，也不强行猜。
+- 恢复路径：`deriveRecoveryPlan` 读回的 `probeAttempt` 天然带着计数，无需额外持久化。
+
+> 归属说明：这个缺口落在 BEV-367 的状态机骨架上，但由本 issue 暴露。**本 issue 一并补掉**
+> （几行 guard + 一条常量），不然它会一直没人认领。
 
 ---
 
-## 7. Context Builder（新增 `src/services/agentV2/context/`，全部纯函数）
+## 6. 明确不注入 / 不输出（回归测试要守住）
 
-- `buildProbeContext(...)` → `ProbeContext`：
-  - `task`：本轮原始问题 + 有效**会话级**约束；解 clarify/restricted 时附冻结原问题 + 本次决定。
-  - `focus`：发送时冻结，仅当前选区/书/章/主题 + 本轮点名资源；**不注入**完整工作区目录。
-  - `memory`：`recentTurns` 近期原文 ~1600–2000 est-token；`rollingSummary` 软上限 1000；
-    `recalledTurns` **仅远距离指代**时 2–3 条带真实 ref。
-  - **排除**：书籍索引状态、完整应用能力、ResearchPlan/State、SearchResult、Evidence、工具结果、完整工作区。
-- `buildResearchBaseContext(...)` → `ResearchBaseContext`（共享基础，给 Planner）。
-- `buildSupervisorContext(...)` → `SupervisorContext`（共享基础 + 增量，见 §3；每轮重建）。
-- **作答无独立 builder**（需求 §6）：Answer 直接消费 `ResearchOutput`。仅定义装配：
-  `Composer = ResearchOutput` / `Review = RO + AnswerDraft` / `Repair = RO + AnswerDraft + ValidationIssues`。
+探测阶段 **不得**出现在 payload 里：书籍索引状态、完整应用能力清单、研究工具、
+`ResearchPlan`、`ResearchState`、`SearchResult`、Evidence Ledger、原始检索结果、
+完整工作区目录、`taskRef`/`conversationId`/版本/哈希/时间戳。
+
+探测模型 **不得**输出：问题答案、思考过程、`BOOK`/`WEB`/`HYBRID`、子问题列表、
+研究计划或检索词、工具调用、证据充分性判断。（前四项写进 Prompt；`normalize` 只做结构
+层面的拦截，不做语义体检。）
 
 ---
 
-## 8. 滚动摘要生成器（新增 `src/services/agentV2/summary/`）
+## 7. 实现顺序
 
-- 触发：近期逐字 > **est 2400** → 移出最旧完整轮 → 回落 est ~1800（不卡死上下界）→
-  (旧摘要 + 移出消息) → `deepseek flash`(thinking=false, responseFormat=json) →
-  `SummaryPatch` → **代码**做版本 / 去重 / 引用校验 / 覆盖关系 / 原子写。
-  目标 ~700、软上限 est 1000（超限确定性裁剪）；**只处理已完成对话轮**。
-- 模型经 `src/services/llm/models.ts` 的 category 体系接入（确认 flash 档位是否需新增 category）。
-- **引用真值约束**：模型输出的 referent 必须满足 `targetRef` 存在于 Builder 提供的资源/消息
-  引用集、`lastMentionMessageId` 是真实消息；否则整份 Summary 标 `stale`。
-- 失效/降级：sourceHash 不一致 / 原消息变更 / 引用失效 / Schema 升级 → 标 `stale` → 从原始消息重建；
-  **重建失败 → 不用摘要，只注入近期原文 + 当前焦点，必要时 clarify**。
-  **摘要失败绝不阻塞用户提问，也不猜测远距离指代**。
-
----
-
-## 9. Token 估算（新增 `src/services/agentV2/tokens.ts`，确定性、可替换）
-
-- **不接 tokenizer**。集中式确定性估算，禁止业务代码散落 `text.length / 4`：
-  ```ts
-  export function estimateTokens(text: string): number;         // CJK≈1/字；英文按词/数字/标点；JSON 结构少量开销
-  export function estimateConversationTokens(turns: ConversationTurn[]): number;
-  export function estimateRollingSummaryTokens(summary: RollingSummary): number;
-  ```
-- 所有阈值判断只走这些函数，未来换 tokenizer 只改一处。
-- 记录真实 usage 供后续校准（不影响正确性，仅影响摘要触发时机）：
-  `estimatedTokens` / `actualPromptTokens` / `differenceRatio`。
-- 阈值暂定：触发摘要 est>2400；裁剪目标 est~1800；Summary est>1000 触发确定性裁剪。
+**A `protocol/refs.ts` 先行**（§3.0，是 refIndex 与 focus 冻结的共同前提）
+→ B `protocol` 四处小改（focus 类型移动 + `AgentRequest.focus` + `evidence_boundary`
+  + `probe_ref_rejected`）
+→ C `probe/refIndex.ts` + `probe/normalize.ts`（纯函数，先出单测）
+→ D `probe/systemPrompt.ts` + `probe/payload.ts`
+→ E `probe/probeService.ts` + `llm/models.ts` 加 `probe` 任务名
+→ F `probe/recall.ts`
+→ G `buildProbeContext` / `loadProbeContext` / `taskStore` / `workflowActors` 接线
+→ H `MAX_PROBE_ATTEMPTS` guard（§5.2）
+→ I 测试补齐 → J 停用清单汇总到 Linear + 需求回填（§5.1）。
 
 ---
 
-## 10. 测试（`pnpm test`，vitest）
+## 8. 测试（`pnpm test`，vitest）
 
-- **迁移回归**：仿 `src/services/__tests__/canvasMigration.v28.test.ts`
-  （`MIGRATIONS` 导出即为分步驱动测试而设）：升到 v49 → seed → 升 v50，校验新表结构。
-- **Store round-trip**：各 store 写入→读出一致。
-- **Repository 平价**：`SqlAgentRepository` 跑通 `recovery.ts` + 现有 workflow 测试
-  同款用例（内存版已覆盖，SQL 版须等价，尤其 `deriveRecoveryPlan` 从 SQL 正确还原 state）。
-- **Context Builder**：预算上限、排除项、recall 仅远距离触发、focus 冻结。
-- **Summarizer**：SummaryPatch 校验、引用真值约束、stale→重建、重建失败降级、不阻塞提问。
-- **Token 估算**：CJK/英文/JSON 用例确定性输出、阈值触发点。
+新增 `src/services/agentV2/__tests__/`：
+
+| 文件 | 覆盖 |
+|---|---|
+| `refs.test.ts` | 构造 / `parseRef` 往返；章节 ref 含 spine href；非法 ref 返回 `null` |
+| `probeRefIndex.test.ts` | ref 全集构建；编造 ref 被剔除；`label` **与 `type`** 均以索引真值覆盖；每次剔除发一条 `probe_ref_rejected` |
+| `probeNormalize.test.ts` | 盖 schemaVersion；§3.5 降级分级表**逐行**用例（尤其 `book_only` 全剔除时**不得**降 `none`）；候选 >4 截断；来源约束优先级三档；`allow_once` 强制改判；`keep_restricted` → `evidence_boundary`；改判 `investigate` 但缺 `resolvedQuestion` 时抛错而非自造 |
+| `probePayload.test.ts` | 三段数据块结构；`conversationId`/`taskRef`/哈希/时间戳**不出现**在 payload；选区超限时带 `truncated: true`；无焦点时显式出「无当前焦点」；§6 排除项断言 |
+| `probeService.test.ts` | 注入桩：围栏 JSON 可解析；非法输出触发一次修复重试；二次失败抛 `ProtocolValidationError`；abort 透传 |
+| `probeRecall.test.ts` | 命中 expression 才召回；上限 3；ref 真实；DB 失败降级 `[]` 不抛 |
+| `probeContext.test.ts`（扩展现有） | focus 注入；会话级 source/format 约束派生；`scope:'turn'` 不延续；摘要不可用时双降级 |
+
+现有测试须继续全绿并扩展：
+- `src/services/__tests__/agentV2Workflow.routes.test.ts`：把假 probe 换成**真实
+  `createProbeService` + 注入 LLM 桩**，跑 direct / investigate / clarify / restricted
+  四条路由，外加 `restricted → keep_restricted → direct(evidence_boundary)` 的**闭环**用例，
+  以及连续 3 次 clarify 后落 `blocked` 的**上限**用例（§5.2）。
+- `agentV2Workflow.recovery.test.ts`：`allow_once` 重探后 contract 已更新、重放幂等；
+  **恢复重放路径不重跑 normalize**（钉住 §3.5 不变量：脏 ref 一旦落库就再也拦不住，
+  故校验必须发生在返回前）。
+- `persistence.test.ts`：`request.focus` round-trip（含全量选区正文）、`updateTaskContract` 生效。
+
+**可选（不阻塞验收）**：把需求 §7 六条「典型判定」做成真模型评测集，挂到
+`src/services/__evals__/`，跑法参考 `scripts/run-investment-coverage-evals.mjs`。
 
 ---
 
-## 11. 验收（端到端）
+## 9. 预期「注释停用」清单（实现时按实际增补，最后整份贴到 Linear）
 
-1. `pnpm test` 全绿（含新迁移回归 + repository 平价）。
-2. 生产装配换 `SqlAgentRepository` 后，`workflowMachine` 现有测试全过（持久化契约兼容）。
-3. 单会话全链路持久化 + 可断点恢复：
-   写消息 → 触发摘要 → `buildProbeContext`（含摘要、排除 Evidence）→ 冻结 Task →
-   research session 写 Evidence → 组 `ResearchOutput`；进程重启后 `deriveRecoveryPlan`
-   从 SQL 读出正确 state。
-4. V1 链路零改动：`ai_conversations`(bookId) 行为不变（不双写、不回填、不读取）。
-5. `tsc && vite build` 通过（`pnpm build`）。
-6. **§0 合规**：全 diff 无 `deleted:` 代码行（仅注释停用）；所有注释停用点已补到 BEV-362 评论区。
+实际停用**两处**（`grep -rn "\[BEV-361 停用\]" src` 可核对）：
+
+| 文件 | 被停用内容 | 原因 |
+|---|---|---|
+| `protocol/context.ts` | `RefLabel` / `RefPreview` / `ProbeContextFocus` 三处声明（17 行） | 上移到 `shared.ts`（`AgentRequest` 要引用焦点类型），此处改 re-export（§4.1） |
+| `context/probeContext.ts` | `activeConstraints` 旧取值行（3 行） | 旧取值只看契约，而契约里的 `answerRequirements` 至今无写入方，会话级约束永远传不到模型；改为「契约 + 摘要派生」合并（§4.2） |
+
+清单还须附三条**非停用的备注**（都不是删代码，但要可追溯）：
+
+1. `workflowMachine.ts` → `workflowContext.ts` 是**整体移动**（62 行逐字保留在新文件，
+   原文件 re-export），为守 400 行上限，不留注释残骸。
+2. `protocol/probe.ts:17` 与 `protocol/validation.ts:119` 的 basis 白名单是**扩值**
+   （加 `evidence_boundary`），属存活行的修改，不是退役。
+3. 测试夹具里的 `book:42` / `book-1` 统一到 `protocol/refs.ts` 约定。
+
+（`aiChatPhases/probePhase.ts` 等 V1 探测链路**本次不碰**，退役归 BEV-366。）
 
 ---
 
-## 12. 建议实现顺序
+## 10. 验收
 
-A 类型协议 → B DB 迁移 v50 → C Store + SqlAgentRepository → D Token 估算 →
-E Context Builder → F 滚动摘要 → G Service 接口调整 + 装配切换 → H 测试补齐。
-（B/C 可先行，让持久化契约稳定；D 早做，E/F 依赖它。）
+1. `pnpm test` 全绿（含 §8 新增用例与四条路由 + restricted 闭环 + 探测上限）。
+2. `pnpm tsc --noEmit` 与 `pnpm build` 通过。
+3. 无**退役代码**被物理删除（退役一律注释保留）；`grep -rn "\[BEV-361 停用\]" src` 的结果
+   与贴到 Linear 的清单**逐条对齐**。存活行的修改（扩枚举值、改 import）与整体移动
+   （§4.7）不算删除，但须在 Linear 清单里作为备注列明。
+4. `find src -name '*.ts' | xargs wc -l | awk '$1>400'` 对本次新增/改动文件无输出。
+5. 探测环可在测试中端到端跑通：冻结含 focus 的 Task → `loadProbeContext`（含召回）→
+   `ProbeService`（桩）→ 四种 `kind` 各自落到正确终态；进程重启后 `deriveRecoveryPlan`
+   能从 SQL 还原并幂等重放。
+6. **三个缺陷各有一条守门用例**：焦点随任务落库并在重放中不变（①）、编造 ref 被剔除且
+   `book_only` 不被降级为全域（②）、`keep_restricted` 与连续 clarify 都能收敛到终态（③④）。
+7. `grep -rn "ref: '" src/services/agentV2` 无裸拼 ref（全部经 `protocol/refs.ts`）。
+8. V1 链路零改动（`aiChatPhases/*`、`prompts/chat.ts` 无 diff）。

@@ -16,7 +16,8 @@ import type {
   ProbeContextDecision,
 } from '../protocol';
 import type { AgentRepository } from '../services';
-import { buildProbeContext } from './probeContext';
+import { recallTurns } from '../probe/recall';
+import { buildProbeContext, isSummaryUsable } from './probeContext';
 
 /**
  * 把挂起决策还原成模型可理解的决议：必须带上选中项的 label 与 targetRefs。
@@ -50,6 +51,16 @@ export function resolvedDecisionFor(
     : undefined;
 }
 
+/**
+ * 用户是否在 restricted 卡片上选了「允许本次检索」。
+ * 只认本次驱动重探的那个决策：授权是一次性的，不得延续到后续问题（需求 §4）。
+ */
+export function retrievalGrantFrom(resolved?: PendingDecision): 'allow_once' | undefined {
+  return resolved?.kind === 'restricted' && resolved.resolution?.optionId === 'allow_once'
+    ? 'allow_once'
+    : undefined;
+}
+
 /** 读会话记忆并组装终态 ProbeContext */
 export async function loadProbeContext(
   repository: AgentRepository,
@@ -61,10 +72,20 @@ export async function loadProbeContext(
     repository.loadRecentTurns(conversationId),
     repository.loadRollingSummary(conversationId),
   ]);
+  // 召回依赖摘要的 referents 索引，故必须排在摘要之后，不能并进上面的 Promise.all
+  const recalledTurns = await recallTurns({
+    userMessage: task.request.userMessage,
+    summary: isSummaryUsable(rollingSummary) ? rollingSummary : undefined,
+    load: ids => repository.loadTurnsByIds(ids),
+  });
   return buildProbeContext({
     task,
     recentTurns,
     rollingSummary,
+    // 焦点取自冻结的 request，不读实时状态——重放必须得到同一份输入
+    focus: task.request.focus,
+    recalledTurns,
+    retrievalGrant: retrievalGrantFrom(resolved),
     pendingDecision: resolved ? toContextDecision(resolved) : undefined,
   });
 }

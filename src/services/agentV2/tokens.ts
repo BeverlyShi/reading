@@ -101,4 +101,9 @@ export const TOKEN_BUDGET = {
   recentMax: 2000,
   /** 滚动摘要软上限，超限执行确定性裁剪 */
   summaryMax: 1000,
+  /**
+   * BEV-361：探测 payload 中选区正文的上限。库里存全量（作答层要用），
+   * 只在组装探测 payload 时裁剪——探测只需要认出指代对象，不需要读完整段。
+   */
+  selectionMax: 600,
 } as const;

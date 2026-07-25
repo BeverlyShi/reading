@@ -1,74 +1,27 @@
 import { assign, fromPromise, setup } from 'xstate';
-import {
-  AGENT_V2_SCHEMA_VERSION,
-  type AgentBlocked,
-  type AgentFailure,
-  type DecisionResolution,
-} from './protocol';
 import { operationId } from './operation';
-import type { WorkflowRecoveryPlan } from './recovery';
 import type { AgentWorkflowServices } from './services';
 import {
   createWorkflowActors,
   failureFrom,
   type WorkflowActorInput,
 } from './workflowActors';
+import {
+  MAX_PROBE_ATTEMPTS,
+  actorInput,
+  exhaustedProbe,
+  validationFailure,
+  type AgentWorkflowContext,
+  type AgentWorkflowEvent,
+  type AgentWorkflowInput,
+} from './workflowContext';
 
-export interface AgentWorkflowInput {
-  taskId: string;
-  recovery: WorkflowRecoveryPlan;
-  recover: boolean;
-}
-
-interface AgentWorkflowContext {
-  taskId: string;
-  recoveryState: WorkflowRecoveryPlan['state'];
-  probeAttempt: number;
-  repairCount: number;
-  recover: boolean;
-  coverage?: 'complete' | 'partial';
-  sourceOperationId?: string;
-  pendingDecisionId?: string;
-  resolution?: DecisionResolution;
-  resolutionIdempotencyKey?: string;
-  failure?: AgentFailure;
-  outputRef?: string;
-  blocked?: AgentBlocked;
-}
-
-export type AgentWorkflowEvent =
-  | {
-      type: 'DECISION.RESOLVE';
-      resolution: DecisionResolution;
-      idempotencyKey: string;
-    }
-  | { type: 'CANCEL' };
-
-function actorInput(context: AgentWorkflowContext): WorkflowActorInput {
-  return {
-    taskId: context.taskId,
-    probeAttempt: context.probeAttempt,
-    repairCount: context.repairCount,
-    recover: context.recover,
-    sourceOperationId: context.sourceOperationId,
-    resolution: context.resolution,
-    resolutionIdempotencyKey: context.resolutionIdempotencyKey,
-    failure: context.failure,
-    outputRef: context.outputRef,
-    coverage: context.coverage,
-    blocked: context.blocked,
-  };
-}
-
-function validationFailure(): AgentFailure {
-  return {
-    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    code: 'validation_failed',
-    message: 'Answer validation failed after the single allowed repair',
-    phase: 'review',
-    retryable: true,
-  };
-}
+export type {
+  AgentWorkflowContext,
+  AgentWorkflowEvent,
+  AgentWorkflowInput,
+} from './workflowContext';
+export { MAX_PROBE_ATTEMPTS } from './workflowContext';
 
 export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
   const actors = createWorkflowActors(services);
@@ -155,6 +108,12 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           onDone: [
             { guard: ({ event }) => event.output.kind === 'direct', target: 'answering_direct' },
             { guard: ({ event }) => event.output.kind === 'investigate', target: 'researching' },
+            // 还要再问一次，但已经问到上限 → 收在 blocked，不无声转圈
+            {
+              guard: ({ context }) => context.probeAttempt + 1 >= MAX_PROBE_ATTEMPTS,
+              target: 'blocking',
+              actions: assign({ blocked: exhaustedProbe() }),
+            },
             {
               target: 'persisting_decision',
               actions: assign({

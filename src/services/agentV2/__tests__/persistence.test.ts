@@ -34,7 +34,13 @@ import {
 } from '../persistence';
 import { deriveRecoveryPlan } from '../recovery';
 import { operationId } from '../operation';
-import { AGENT_V2_SCHEMA_VERSION, type PersistedOperation } from '../protocol';
+import {
+  AGENT_V2_SCHEMA_VERSION,
+  bookRef,
+  chapterRef,
+  selectionRef,
+  type PersistedOperation,
+} from '../protocol';
 import { frozenTask, directDecision, finalAnswer } from '../testing';
 
 function makeDb() {
@@ -77,6 +83,35 @@ describe('SqlAgentRepository round-trip', () => {
     const task = frozenTask('t1');
     await repo.saveTask(task);
     expect(await repo.loadTask('t1')).toEqual(task);
+  });
+
+  // BEV-361：焦点随 request 落库——重放必须拿到同一份输入，不能回读实时状态
+  it('task 的冻结焦点（含全量选区正文）存取一致', async () => {
+    const repo = new SqlAgentRepository();
+    const task = frozenTask('t-focus');
+    task.request.focus = {
+      selection: { ref: selectionRef('t-focus'), label: '选区', preview: '正文'.repeat(500) },
+      currentBook: { ref: bookRef('b-1'), label: '《活着》' },
+      currentChapter: { ref: chapterRef('b-1', 'chap01.xhtml'), label: '第一章' },
+    };
+    await repo.saveTask(task);
+    expect((await repo.loadTask('t-focus'))?.request.focus).toEqual(task.request.focus);
+  });
+
+  // BEV-361：saveTask 是 DO NOTHING，探测结果只能经 updateTaskContract 回写
+  it('updateTaskContract 冻结探测结果，saveTask 不覆盖既有任务', async () => {
+    const repo = new SqlAgentRepository();
+    const task = frozenTask('t-contract');
+    await repo.saveTask(task);
+    await repo.updateTaskContract('t-contract', {
+      ...task.contract,
+      resolvedQuestion: '《活着》的作者为什么反对经验主义？',
+      sourceConstraint: { mode: 'book_only' },
+    });
+    await repo.saveTask(task);
+    const loaded = await repo.loadTask('t-contract');
+    expect(loaded?.contract.resolvedQuestion).toBe('《活着》的作者为什么反对经验主义？');
+    expect(loaded?.contract.sourceConstraint).toEqual({ mode: 'book_only' });
   });
 
   it('operation 幂等：claim→complete→再 claim 命中已完成结果', async () => {

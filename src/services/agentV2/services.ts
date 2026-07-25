@@ -20,6 +20,7 @@ import type {
   ResearchSupervisorDecision,
   RollingSummary,
   SupervisorContext,
+  TaskContract,
 } from './protocol';
 
 export interface PhaseCall {
@@ -45,6 +46,14 @@ export interface PhaseCall {
 /** 探测阶段入参：完全接收调用层用纯 Builder 组装好的 ProbeContext（BEV-362 §3） */
 export interface ProbeInput extends PhaseCall {
   context: ProbeContext;
+  /**
+   * BEV-361：模型编造的 ref 被剔除时回调。由 actor 传入闭包转成 probe_ref_rejected
+   * 运行时事件——事件需要 taskId/runId，而 ProbeService 不该依赖 FrozenTask 与 eventSink。
+   */
+  onRefRejected?: (rejection: {
+    ref: string;
+    reason: 'unknown_ref' | 'type_mismatch';
+  }) => void;
 }
 
 /**
@@ -128,6 +137,8 @@ export interface ResolveDecisionResult {
 export interface AgentRepository {
   loadTask(taskId: string): Promise<FrozenTask | null>;
   saveTask(task: FrozenTask): Promise<void>;
+  /** BEV-361：探测完成后把 resolvedQuestion/scope/来源约束冻结进契约（saveTask 只负责创建） */
+  updateTaskContract(taskId: string, contract: TaskContract): Promise<void>;
   loadOperation(operationId: string): Promise<PersistedOperation | null>;
   claimOperation(operation: PersistedOperation, recover: boolean): Promise<OperationClaim>;
   completeOperation(operationId: string, result: unknown, completedAt: string): Promise<void>;
@@ -145,6 +156,8 @@ export interface AgentRepository {
   // 仓库只暴露读；无历史时返回空数组 / null（合法的「无记忆」态）。
   loadRecentTurns(conversationId: string, limit?: number): Promise<ConversationTurn[]>;
   loadRollingSummary(conversationId: string): Promise<RollingSummary | null>;
+  /** BEV-361：远距离指代召回按 message id 取原始片段 */
+  loadTurnsByIds(ids: string[]): Promise<ConversationTurn[]>;
 }
 
 export interface AgentEventSink {

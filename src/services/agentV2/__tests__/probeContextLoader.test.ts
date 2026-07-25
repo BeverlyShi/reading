@@ -5,7 +5,13 @@
 import { describe, it, expect } from 'vitest';
 import { toContextDecision, resolvedDecisionFor, loadProbeContext } from '../context';
 import { InMemoryAgentRepository, frozenTask } from '../testing';
-import { AGENT_V2_SCHEMA_VERSION, type PendingDecision } from '../protocol';
+import {
+  AGENT_V2_SCHEMA_VERSION,
+  SUMMARY_SCHEMA_VERSION,
+  bookRef,
+  messageRef,
+  type PendingDecision,
+} from '../protocol';
 
 const ISO = '2026-07-24T00:00:00.000Z';
 
@@ -91,5 +97,60 @@ describe('loadProbeContext', () => {
       repo, frozenTask(), pending({ resolution: { optionId: 'book:42' }, resolvedAt: ISO }),
     );
     expect(ctx.task.pendingDecision?.selectedOption?.label).toBe('余华《活着》');
+  });
+
+  // ── BEV-361 ───────────────────────────────────────────────────────────────
+
+  it('焦点取自冻结的 request（重放必须得到同一份输入）', async () => {
+    const repo = new InMemoryAgentRepository();
+    const task = frozenTask();
+    task.request.focus = { currentBook: { ref: bookRef('b-1'), label: '《活着》' } };
+    const ctx = await loadProbeContext(repo, task);
+    expect(ctx.focus.currentBook?.ref).toBe(bookRef('b-1'));
+  });
+
+  it('本轮命中远距离指代时召回原始片段', async () => {
+    const repo = new InMemoryAgentRepository();
+    const task = frozenTask();
+    task.request.userMessage = '展开说说第二个观点';
+    repo.seedRecentTurns('conversation-1', [
+      { messageId: 'm-2', role: 'assistant', content: '规模扩张会降低成本', createdAt: ISO },
+    ]);
+    repo.seedRollingSummary({
+      conversationId: 'conversation-1', version: 1, schemaVersion: SUMMARY_SCHEMA_VERSION,
+      summarizerVersion: 'v', status: 'current', coveredThroughMessageId: 'm-2', sourceHash: 'h',
+      state: {
+        userProvidedContext: [], constraints: [], decisions: [], priorAnswers: [],
+        openThreads: [], corrections: [],
+        referents: [{
+          expression: '第二个观点', targetRef: messageRef('m-2'),
+          label: '规模扩张会降低成本', lastMentionMessageId: 'm-2',
+        }],
+      },
+    });
+    const ctx = await loadProbeContext(repo, task);
+    expect(ctx.memory.recalledTurns).toEqual([
+      { ref: messageRef('m-2'), role: 'assistant', excerpt: '规模扩张会降低成本' },
+    ]);
+  });
+
+  it('restricted 选「允许本次检索」→ 本任务带 retrievalGrant', async () => {
+    const repo = new InMemoryAgentRepository();
+    const ctx = await loadProbeContext(repo, frozenTask(), pending({
+      kind: 'restricted',
+      resolution: { optionId: 'allow_once' },
+      resolvedAt: ISO,
+    }));
+    expect(ctx.task.retrievalGrant).toBe('allow_once');
+  });
+
+  it('选「保持不检索」不构成授权', async () => {
+    const repo = new InMemoryAgentRepository();
+    const ctx = await loadProbeContext(repo, frozenTask(), pending({
+      kind: 'restricted',
+      resolution: { optionId: 'keep_restricted' },
+      resolvedAt: ISO,
+    }));
+    expect(ctx.task.retrievalGrant).toBeUndefined();
   });
 });

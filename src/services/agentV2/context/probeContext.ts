@@ -12,6 +12,7 @@
 import {
   AGENT_V2_SCHEMA_VERSION,
   SUMMARY_SCHEMA_VERSION,
+  type AnswerRequirement,
   type ConversationTurn,
   type FrozenTask,
   type ProbeContext,
@@ -19,6 +20,7 @@ import {
   type ProbeContextFocus,
   type RecalledTurn,
   type RollingSummary,
+  type SourceConstraint,
 } from '../protocol';
 import { TOKEN_BUDGET, estimateTurnTokens } from '../tokens';
 
@@ -30,8 +32,63 @@ export interface BuildProbeContextInput {
   recalledTurns?: RecalledTurn[];
   /** 解除 clarify/restricted 时附带的冻结原问题 + 用户本次决定（含候选 label） */
   pendingDecision?: ProbeContextDecision;
+  /** BEV-361：用户在 restricted 卡片上「允许本次检索」，仅对本任务有效 */
+  retrievalGrant?: 'allow_once';
   /** 近期原文软上限（估算口径），默认 TOKEN_BUDGET.recentMax */
   recentMaxTokens?: number;
+}
+
+interface SessionConstraints {
+  sourceConstraint?: SourceConstraint;
+  answerRequirements: AnswerRequirement[];
+}
+
+const SOURCE_MODES: SourceConstraint['mode'][] = [
+  'none',
+  'book_only',
+  'web_required',
+  'no_retrieval',
+];
+
+const REQUIREMENT_TYPES: AnswerRequirement['type'][] = ['language', 'format', 'length', 'depth'];
+
+/**
+ * BEV-361：从滚动摘要派生「有效会话级约束」。
+ * 只取 scope='conversation' 且 status='active' 的——历史**单轮**约束不得延续（需求 §3）。
+ * 摘要不可用时返回空：这是已文档化的降级，不猜。
+ */
+export function deriveSessionConstraints(
+  summary: RollingSummary | undefined,
+): SessionConstraints {
+  const result: SessionConstraints = { answerRequirements: [] };
+  if (!summary) return result;
+  for (const constraint of summary.state.constraints) {
+    if (constraint.scope !== 'conversation' || constraint.status !== 'active') continue;
+    if (constraint.type === 'source') {
+      const mode = SOURCE_MODES.find(m => m === constraint.value);
+      // 摘要里的来源约束是模型写的自由文本，只认写成合法 mode 的；
+      // 认不出就丢弃，不猜——猜错方向会让用户「只看本书」变成联网检索。
+      if (mode && mode !== 'none') result.sourceConstraint = { mode };
+      continue;
+    }
+    const type = REQUIREMENT_TYPES.find(t => t === constraint.type);
+    if (type) result.answerRequirements.push({ type, value: constraint.value });
+  }
+  return result;
+}
+
+/** 按 type+value 去重合并（任务契约里的约束优先保留原顺序） */
+function mergeRequirements(
+  contract: AnswerRequirement[],
+  session: AnswerRequirement[],
+): AnswerRequirement[] {
+  const merged = [...contract];
+  for (const requirement of session) {
+    if (!merged.some(m => m.type === requirement.type && m.value === requirement.value)) {
+      merged.push(requirement);
+    }
+  }
+  return merged;
 }
 
 /** 从最新往回保留近期原文，累计估算不超上限；返回按时间升序 */
@@ -75,15 +132,23 @@ export function buildProbeContext(input: BuildProbeContextInput): ProbeContext {
   const { task } = input;
   const recentMax = input.recentMaxTokens ?? TOKEN_BUDGET.recentMax;
 
-  const activeConstraints = task.contract.answerRequirements.length > 0
-    ? task.contract.answerRequirements
-    : undefined;
-
   // 滚动摘要仅在 current 且 schema 匹配、结构完整时注入；
   // stale/rebuilding/failed/旧 schema/结构残缺 → 降级为仅近期原文（不猜远距离指代）。
   const rollingSummary = isSummaryUsable(input.rollingSummary)
     ? input.rollingSummary
     : undefined;
+
+  // [BEV-361 停用] 旧取值只看任务契约，而契约里的 answerRequirements 至今没有写入方，
+  // 会话级约束（「以后都用中文回答」）因此永远传不到模型。改为「契约 + 摘要派生」合并。
+  // const activeConstraints = task.contract.answerRequirements.length > 0
+  //   ? task.contract.answerRequirements
+  //   : undefined;
+  const session = deriveSessionConstraints(rollingSummary);
+  const requirements = mergeRequirements(
+    task.contract.answerRequirements,
+    session.answerRequirements,
+  );
+  const activeConstraints = requirements.length > 0 ? requirements : undefined;
 
   const recalledTurns = input.recalledTurns && input.recalledTurns.length > 0
     ? input.recalledTurns.slice(0, 3)
@@ -97,6 +162,10 @@ export function buildProbeContext(input: BuildProbeContextInput): ProbeContext {
       // 冻结任务的检索约束必须可达：模型每次都要产出 sourceConstraint，
       // 看不到既有约束就会把 book_only 降级成 none，做用户明确禁止的联网检索。
       sourceConstraint: task.contract.sourceConstraint,
+      // 会话级有效约束单独给一格：合并优先级「本轮 > 会话级 > none」由 probe/normalize 执行，
+      // 混成一个字段就分不清模型这轮到底有没有提出新要求。
+      sessionSourceConstraint: session.sourceConstraint,
+      retrievalGrant: input.retrievalGrant,
       pendingDecision: input.pendingDecision,
     },
     focus: input.focus ?? {},

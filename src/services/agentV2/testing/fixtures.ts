@@ -1,9 +1,11 @@
 import {
   AGENT_V2_SCHEMA_VERSION,
+  bookRef,
   type AnswerDraft,
   type AnswerValidation,
   type FinalAnswer,
   type FrozenTask,
+  type ProbeContext,
   type ProbeDecision,
   type ResearchOutput,
   type ResearchPhaseResult,
@@ -30,6 +32,22 @@ export function frozenTask(taskId = 'task-1'): FrozenTask {
       sourceConstraint: { mode: 'none' },
       answerRequirements: [],
     },
+  };
+}
+
+/** BEV-361：探测上下文夹具。默认「当前书 + 无记忆」，各用例按需覆盖三段之一 */
+export function probeContext(overrides: {
+  task?: Partial<ProbeContext['task']>;
+  focus?: ProbeContext['focus'];
+  memory?: Partial<ProbeContext['memory']>;
+} = {}): ProbeContext {
+  return {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    task: { userMessage: '作者为什么反对经验主义？', ...overrides.task },
+    focus: overrides.focus ?? {
+      currentBook: { ref: bookRef('b-1'), label: '《活着》' },
+    },
+    memory: { recentTurns: [], ...overrides.memory },
   };
 }
 

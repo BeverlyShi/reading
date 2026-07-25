@@ -24,6 +24,34 @@ export interface AnswerRequirement {
   value: string;
 }
 
+// ── 焦点原语（BEV-361 从 protocol/context.ts 上移）──────────────────────────
+// 上移原因：AgentRequest 要引用焦点类型，而 context.ts 已 import shared.ts；
+// 不上移就得写类型循环 import。这三个类型无依赖，本就属于协议原语层。
+// context.ts 保留同名 re-export，既有 import 路径不变。
+
+export interface RefLabel {
+  ref: string;
+  label: string;
+}
+
+export interface RefPreview {
+  ref: string;
+  label: string;
+  preview: string;
+}
+
+/**
+ * 发送时冻结的焦点。ref 一律经 protocol/refs.ts 构造。
+ * selection.preview 存全量正文（作答层要用）；裁剪只发生在探测 payload 组装时。
+ */
+export interface ProbeContextFocus {
+  selection?: RefPreview;
+  currentBook?: RefLabel;
+  currentChapter?: RefLabel;
+  currentTopic?: RefLabel;
+  mentionedResources?: RefLabel[];
+}
+
 export interface AgentRequest {
   schemaVersion: AgentSchemaVersion;
   requestId: string;
@@ -31,6 +59,13 @@ export interface AgentRequest {
   userMessage: string;
   runId: string;
   createdAt: string;
+  /**
+   * BEV-361：用户发送时冻结的焦点，随 request JSON 落库（无需 DB 迁移）。
+   * 必须冻结而非在探测时读实时状态——runIdempotentOperation 的前提是同一 operationId
+   * 重跑等价输入；焦点若来自实时 store，用户翻页/改选区/重启后重放就会用不同输入，
+   * 而 recovery 又直接复用已完成的 operation result，两条路径将永久不一致且不报错。
+   */
+  focus?: ProbeContextFocus;
 }
 
 export interface TaskContract {
