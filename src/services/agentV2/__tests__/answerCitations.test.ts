@@ -1,0 +1,155 @@
+/**
+ * answerCitations.test.ts — 引用标记语法真值层（BEV-364 P0）
+ *
+ * 覆盖：别名表的确定性重建、含逗号 URL 的真实 Evidence ID 不影响解析、
+ * 嵌套/残缺标记不被误判为合法引用、未知别名与空标记的识别、标记替换。
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  buildCitationAliasMap,
+  findMalformedMarkerPositions,
+  parseCitationMarkers,
+  replaceCitationMarkers,
+  resolveCitations,
+} from '../answer/citations';
+import { CITATION_ALIAS_PREFIX } from '../answer/limits';
+import { AGENT_V2_SCHEMA_VERSION, type Evidence, type ResearchOutput } from '../protocol';
+
+function webEvidence(id: string, url: string): Evidence {
+  return {
+    id,
+    questionId: 'q1',
+    sourceType: 'web',
+    claim: 'claim',
+    relation: 'supports',
+    url,
+    title: 'title',
+    accessedAt: '2026-07-24T00:00:00.000Z',
+  };
+}
+
+function bookEvidence(id: string): Evidence {
+  return {
+    id,
+    questionId: 'q1',
+    sourceType: 'book',
+    claim: 'claim',
+    relation: 'supports',
+    bookRef: 'book:b-1',
+    bookTitle: '《活着》',
+    quote: 'quote',
+    locator: { cfiStart: 'epubcfi(/6/4!/4/2)' },
+  };
+}
+
+function researchOutputWith(evidenceLedger: Evidence[]): ResearchOutput {
+  return {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    task: {
+      resolvedQuestion: 'q',
+      resolvedScope: [],
+      sourceConstraint: { mode: 'none' },
+      answerRequirements: [],
+    },
+    findings: [],
+    evidenceLedger,
+    coverage: { status: 'complete', unresolvedQuestionIds: [], gaps: [], conflicts: [], limitations: [] },
+  };
+}
+
+describe('buildCitationAliasMap', () => {
+  it('按 evidenceLedger 顺序确定性派发别名，含逗号/冒号的真实 ID 不影响映射', () => {
+    const e1 = webEvidence('ev:q1:res:web:https://example.com/a,b', 'https://example.com/a,b');
+    const e2 = bookEvidence('ev:q1:res:book:chunk-1');
+    const output = researchOutputWith([e1, e2]);
+
+    const map = buildCitationAliasMap(output);
+    expect(map.aliasToEvidenceId.get(`${CITATION_ALIAS_PREFIX}1`)).toBe(e1.id);
+    expect(map.aliasToEvidenceId.get(`${CITATION_ALIAS_PREFIX}2`)).toBe(e2.id);
+    expect(map.evidenceIdToAlias.get(e1.id)).toBe(`${CITATION_ALIAS_PREFIX}1`);
+
+    // 同一份 ResearchOutput 重新构建，映射不变——compose/review/repair/finalize 各自重算也一致
+    const rebuilt = buildCitationAliasMap(output);
+    expect(rebuilt.aliasToEvidenceId).toEqual(map.aliasToEvidenceId);
+  });
+});
+
+describe('parseCitationMarkers / findMalformedMarkerPositions', () => {
+  it('解析合法标记，识别多别名与去空白', () => {
+    const markers = parseCitationMarkers('前段 [[cite:ev_1, ev_2]] 中段 [[cite:ev_3]] 后段');
+    expect(markers).toHaveLength(2);
+    expect(markers[0].aliases).toEqual(['ev_1', 'ev_2']);
+    expect(markers[1].aliases).toEqual(['ev_3']);
+  });
+
+  it('空标记被解析为空别名数组，而不是被当成残缺', () => {
+    const markers = parseCitationMarkers('文本 [[cite:]] 文本');
+    expect(markers).toHaveLength(1);
+    expect(markers[0].aliases).toEqual([]);
+    expect(findMalformedMarkerPositions('文本 [[cite:]] 文本', markers)).toEqual([]);
+  });
+
+  it('残缺标记（缺右括号）不算合法标记，被 findMalformedMarkerPositions 抓到', () => {
+    const body = '文本 [[cite:ev_1] 后面还有文字';
+    const markers = parseCitationMarkers(body);
+    expect(markers).toHaveLength(0);
+    expect(findMalformedMarkerPositions(body, markers)).toEqual([body.indexOf('[[cite:')]);
+  });
+
+  it('嵌套标记不被识别为一个合法标记', () => {
+    const body = '文本 [[cite:[[cite:ev_1]]]] 文本';
+    const markers = parseCitationMarkers(body);
+    // 内层 "[[cite:ev_1]]" 会被解析出来，外层因别名段含方括号而不构成合法标记
+    expect(markers.map(m => m.raw)).toEqual(['[[cite:ev_1]]']);
+    expect(findMalformedMarkerPositions(body, markers)).toEqual([body.indexOf('[[cite:[[')]);
+  });
+});
+
+describe('resolveCitations', () => {
+  it('解析出真实 Evidence ID，按首次出现去重排序；未知别名与空/残缺标记分别计入', () => {
+    const e1 = webEvidence('ev:q1:res:web:https://a', 'https://a');
+    const e2 = webEvidence('ev:q1:res:web:https://b', 'https://b');
+    const map = buildCitationAliasMap(researchOutputWith([e1, e2]));
+
+    const body = [
+      '开头 [[cite:ev_2]] 中间',
+      '[[cite:ev_1,ev_2,ev_99]]',
+      '[[cite:]]',
+      '结尾 [[cite:ev_1',
+    ].join(' ');
+
+    const resolved = resolveCitations(body, map);
+    expect(resolved.usedEvidenceIds).toEqual([e2.id, e1.id]);
+    expect(resolved.unknownAliases).toEqual(['ev_99']);
+    expect(resolved.emptyMarkerCount).toBe(1);
+    expect(resolved.malformedMarkerPositions).toHaveLength(1);
+  });
+
+  it('没有引用标记时返回全空结果', () => {
+    const map = buildCitationAliasMap(researchOutputWith([]));
+    const resolved = resolveCitations('纯文本，没有任何引用', map);
+    expect(resolved).toEqual({
+      usedEvidenceIds: [],
+      unknownAliases: [],
+      malformedMarkerPositions: [],
+      emptyMarkerCount: 0,
+    });
+  });
+});
+
+describe('replaceCitationMarkers', () => {
+  it('按标记出现顺序替换，保留标记之外的原文', () => {
+    const body = '前 [[cite:ev_1]] 中 [[cite:ev_2,ev_3]] 后';
+    const seen: string[][] = [];
+    const result = replaceCitationMarkers(body, marker => {
+      seen.push(marker.aliases);
+      return `【${marker.aliases.join('+')}】`;
+    });
+    expect(result).toBe('前 【ev_1】 中 【ev_2+ev_3】 后');
+    expect(seen).toEqual([['ev_1'], ['ev_2', 'ev_3']]);
+  });
+
+  it('没有标记时原样返回', () => {
+    expect(replaceCitationMarkers('纯文本', () => '不应被调用')).toBe('纯文本');
+  });
+});

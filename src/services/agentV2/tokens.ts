@@ -137,4 +137,11 @@ export const TOKEN_BUDGET = {
    * 书名由用户自己命名，长度不可控。
    */
   resourceLabelMax: 40,
+  /**
+   * BEV-364：作答环 Compose/Repair payload 中单条证据引文（BookEvidence.quote /
+   * WebEvidence.excerpt）的上限。ledger 条数本身不裁（决策四）——这里裁的是单条引文的
+   * 篇幅，模型只需判断证据支持什么，逐字原文由 renderAnswer.ts 在 finalize 时从
+   * ledger 取全文渲染，不经过这次截断。
+   */
+  answerQuoteMax: 400,
 } as const;

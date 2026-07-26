@@ -1,0 +1,19 @@
+/**
+ * answer/limits.ts — 作答环上限常量（BEV-364）
+ *
+ * 同 research/limits.ts 的取舍：跨 citations / codeValidation / fallbackSummary 都要读的
+ * 共享口径，单独成文件避免互相反向依赖。
+ */
+
+/**
+ * 引用标记别名前缀。别名由代码按 evidenceLedger 顺序派发（ev_1…ev_n），模型只见别名、
+ * 只输出别名，真实 Evidence ID（含冒号、URL）从不进 [[cite:...]] 语法（BEV-364 决策一）。
+ */
+export const CITATION_ALIAS_PREFIX = 'ev_';
+
+/**
+ * 兜底证据摘要（summarizing_evidence，纯代码渲染）最多展示的 finding 条数。
+ * 研究环单次最多 MAX_RESEARCH_QUESTIONS=5 个问题，此处留一点余量而非直接复用该常量——
+ * 兜底展示的是 supported/contradicted 子集，理论上不会超过问题总数。
+ */
+export const FALLBACK_SUMMARY_MAX_FINDINGS = 8;

@@ -23,6 +23,7 @@ export type RecoverableWorkflowState =
   | 'reviewing'
   | 'repairing'
   | 'finalizing'
+  | 'summarizing_evidence'
   | 'completing'
   | 'blocking'
   | 'failing'
@@ -188,9 +189,33 @@ async function recoverAnswer(
   }
   assertAnswerValidation(secondReview);
   if (!secondReview.passed) {
-    return { state: 'failing', probeAttempt, repairCount: 1, coverage };
+    // BEV-364 决策三：第二次 review 仍未通过不再直接判失败，转确定性证据摘要兜底。
+    // [BEV-364 停用] 原分支：
+    // return { state: 'failing', probeAttempt, repairCount: 1, coverage };
+    return recoverFallback(repository, taskId, probeAttempt, coverage);
   }
   return recoverFinal(repository, taskId, probeAttempt, 1, coverage);
+}
+
+async function recoverFallback(
+  repository: AgentRepository,
+  taskId: string,
+  probeAttempt: number,
+  coverage: 'complete' | 'partial',
+): Promise<WorkflowRecoveryPlan> {
+  const fallbackId = operationId(taskId, 'fallback', probeAttempt);
+  const fallback = await completedResult(repository, fallbackId);
+  if (fallback === undefined) {
+    return { state: 'summarizing_evidence', probeAttempt, repairCount: 1, coverage };
+  }
+  assertFinalAnswer(fallback);
+  return {
+    state: 'completing',
+    probeAttempt,
+    repairCount: 1,
+    coverage: fallback.coverage,
+    outputRef: fallbackId,
+  };
 }
 
 async function recoverFinal(

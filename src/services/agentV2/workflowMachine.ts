@@ -1,10 +1,5 @@
 import { assign, fromPromise, setup } from 'xstate';
-import {
-  AGENT_V2_SCHEMA_VERSION,
-  type AgentBlocked,
-  type AgentFailure,
-  type DecisionResolution,
-} from './protocol';
+import { type DecisionResolution } from './protocol';
 import { operationId } from './operation';
 import { EXHAUSTED_PROBE, MAX_PROBE_ATTEMPTS } from './probeAttempts';
 import type { WorkflowRecoveryPlan } from './recovery';
@@ -14,27 +9,12 @@ import {
   failureFrom,
   type WorkflowActorInput,
 } from './workflowActors';
+import { actorInput, validationFailure, type AgentWorkflowContext } from './workflowMachineHelpers';
 
 export interface AgentWorkflowInput {
   taskId: string;
   recovery: WorkflowRecoveryPlan;
   recover: boolean;
-}
-
-interface AgentWorkflowContext {
-  taskId: string;
-  recoveryState: WorkflowRecoveryPlan['state'];
-  probeAttempt: number;
-  repairCount: number;
-  recover: boolean;
-  coverage?: 'complete' | 'partial';
-  sourceOperationId?: string;
-  pendingDecisionId?: string;
-  resolution?: DecisionResolution;
-  resolutionIdempotencyKey?: string;
-  failure?: AgentFailure;
-  outputRef?: string;
-  blocked?: AgentBlocked;
 }
 
 export type AgentWorkflowEvent =
@@ -44,32 +24,6 @@ export type AgentWorkflowEvent =
       idempotencyKey: string;
     }
   | { type: 'CANCEL' };
-
-function actorInput(context: AgentWorkflowContext): WorkflowActorInput {
-  return {
-    taskId: context.taskId,
-    probeAttempt: context.probeAttempt,
-    repairCount: context.repairCount,
-    recover: context.recover,
-    sourceOperationId: context.sourceOperationId,
-    resolution: context.resolution,
-    resolutionIdempotencyKey: context.resolutionIdempotencyKey,
-    failure: context.failure,
-    outputRef: context.outputRef,
-    coverage: context.coverage,
-    blocked: context.blocked,
-  };
-}
-
-function validationFailure(): AgentFailure {
-  return {
-    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    code: 'validation_failed',
-    message: 'Answer validation failed after the single allowed repair',
-    phase: 'review',
-    retryable: true,
-  };
-}
 
 export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
   const actors = createWorkflowActors(services);
@@ -102,6 +56,8 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
         actors.repair(input, signal)),
       finalize: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
         actors.finalize(input, signal)),
+      summarizeEvidence: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
+        actors.summarizeEvidence(input, signal)),
       persistTerminal: fromPromise(({ input }: { input: WorkflowActorInput }) =>
         actors.persistTerminal(input)),
     },
@@ -139,6 +95,7 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           { guard: ({ context }) => context.recoveryState === 'reviewing', target: 'reviewing' },
           { guard: ({ context }) => context.recoveryState === 'repairing', target: 'repairing' },
           { guard: ({ context }) => context.recoveryState === 'finalizing', target: 'finalizing' },
+          { guard: ({ context }) => context.recoveryState === 'summarizing_evidence', target: 'summarizing_evidence' },
           { guard: ({ context }) => context.recoveryState === 'completing', target: 'completing' },
           { guard: ({ context }) => context.recoveryState === 'blocking', target: 'blocking' },
           { guard: ({ context }) => context.recoveryState === 'failing', target: 'failing' },
@@ -308,10 +265,11 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           onDone: [
             { guard: ({ event }) => event.output.passed, target: 'finalizing' },
             { guard: ({ context }) => context.repairCount < 1, target: 'repairing' },
-            {
-              target: 'failing',
-              actions: assign({ failure: validationFailure() }),
-            },
+            // BEV-364 决策三：Repair 后第二次 review 仍未通过，不再直接判失败——
+            // 转入 summarizing_evidence 走确定性证据摘要兜底。
+            // [BEV-364 停用] 原分支：
+            // { target: 'failing', actions: assign({ failure: validationFailure() }) },
+            { target: 'summarizing_evidence' },
           ],
           onError: { target: 'failing', actions: 'captureFailure' },
         },
@@ -342,6 +300,26 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
             }),
           },
           onError: { target: 'failing', actions: 'captureFailure' },
+        },
+        on: cancel,
+      },
+      summarizing_evidence: {
+        invoke: {
+          src: 'summarizeEvidence',
+          input: ({ context }) => actorInput(context),
+          onDone: {
+            target: 'completing',
+            actions: assign({
+              // fallbackSummary 恒交付 coverage: 'partial'（决策三），completing 据此落 terminalKind 'partial'
+              coverage: ({ event }) => event.output.coverage,
+              outputRef: ({ context }) =>
+                operationId(context.taskId, 'fallback', context.probeAttempt),
+            }),
+          },
+          // 没有可展示的 finding 时 actor 抛 NoFallbackEvidenceError；其余错误（如库读取失败）
+          // 同样落这里——summarizing_evidence 的失败口径统一沿用 validationFailure()
+          // （retryable: true，即需求的"展示生成失败并提供重试"），不按错误类型再细分。
+          onError: { target: 'failing', actions: assign({ failure: validationFailure() }) },
         },
         on: cancel,
       },
