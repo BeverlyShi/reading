@@ -6,6 +6,7 @@
  */
 
 import { chatComplete } from '../../llm/llmClient';
+import { withLlmTrace } from '../traceLlm';
 import { parseJsonLoose } from '../../jsonParse';
 import { rethrowIfAborted, type ChatResult, type LlmMessage } from '../../llm/types';
 import { ProtocolValidationError } from '../protocol';
@@ -39,14 +40,14 @@ export interface ResearchSupervisorService {
 }
 
 function defaultCompletion(apiKey?: string): SupervisorCompletion {
-  return (messages, signal) => chatComplete('researchSupervisor', messages, {
+  return (messages, signal) => withLlmTrace('研究督导', messages, () => chatComplete('researchSupervisor', messages, {
     thinking: false,
     responseFormat: 'json',
     temperature: 0.1,
     maxTokens: 1500,
     apiKey,
     signal,
-  });
+  }));
 }
 
 function repairMessage(error: unknown): LlmMessage {

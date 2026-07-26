@@ -1,0 +1,39 @@
+/**
+ * traceLlm.ts — Agent V2 模型调用级 trace（BEV-366）
+ *
+ * V1 的细粒度打点（上下文逐条、token、耗时）散在各 phase 里；V2 的模型调用全部
+ * 收敛在各 Service 的 defaultCompletion，所以只需在这一个缝上包一层。
+ *
+ * 只包默认（真实网络）路径：测试传入的桩 completion 不经过这里，单测不吃 console 噪音。
+ * console / 落盘复用 aiChatTrace 的同名函数——开关（window.__chatTrace /
+ * __chatTraceDetail）、console 格式、NDJSON kind（context/usage/timing）与 V1 完全一致，
+ * 评测采集器无需分链路适配。
+ */
+
+import type { ChatResult, LlmMessage } from '../llm/types';
+import { traceContext, traceTiming, traceUsage } from '../aiChatTrace';
+
+type Run = () => Promise<ChatResult>;
+
+/**
+ * 包一次模型调用：上下文逐条 → 执行 → 耗时 + token。
+ * label 关键词决定落盘 phase（aiChatTrace.phaseForLabel：探测/研究/校验/作答）。
+ * 失败也记耗时——超时和报错的调用不留痕，评测里就成了凭空消失的时间。
+ */
+export async function withLlmTrace(
+  label: string,
+  messages: LlmMessage[],
+  run: Run,
+): Promise<ChatResult> {
+  traceContext(label, messages);
+  const started = performance.now();
+  try {
+    const result = await run();
+    traceTiming(label, performance.now() - started);
+    traceUsage(label, result.usage);
+    return result;
+  } catch (error) {
+    traceTiming(`${label}（失败）`, performance.now() - started);
+    throw error;
+  }
+}

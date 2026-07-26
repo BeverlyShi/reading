@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# 常驻预览：固定一个 _preview worktree 跑 Tauri dev，app 窗口一直开着；
+# 之后 pnpm view <分支> 只切换代码，Vite HMR 自动刷新界面，不重启 app。
+# （src-tauri 有改动时 tauri dev 会自动重编译并重启窗口，稍慢但同样无需手动操作）
+#
+# 用法：pnpm view <分支名>   例：pnpm view canvas-dev
+#
+# 注意事项：
+# - 预览 app 独占 1420 端口，跑着它时别再在别处 pnpm tauri dev
+# - node_modules 软链主仓库共享，分支依赖不一致时脚本会提醒（去主仓库 pnpm install）
+# - 各分支共用同一个开发数据库：从迁移版本高的分支切回低版本分支，schema 不会回退
+# - 界面里的 VITE_GIT_BRANCH 是 dev server 启动时取的，常驻期间切分支不会更新
+set -euo pipefail
+
+BRANCH="${1:-}"
+if [ -z "$BRANCH" ]; then
+  echo "用法: pnpm view <分支名>   例如: pnpm view canvas-dev" >&2
+  exit 1
+fi
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WT_DIR="$ROOT/.claude/worktrees/_preview"
+
+# 固定的预览 worktree：detached HEAD，不占用任何分支
+if [ ! -d "$WT_DIR" ]; then
+  echo "▶ 新建预览 worktree: $WT_DIR"
+  git -C "$ROOT" worktree add --detach "$WT_DIR"
+fi
+if [ ! -e "$WT_DIR/node_modules" ]; then
+  ln -s "$ROOT/node_modules" "$WT_DIR/node_modules"
+fi
+
+# 切到目标分支顶端（detach 方式，分支被主仓库/其他 worktree 占用也不冲突）
+if git -C "$ROOT" show-ref --verify -q "refs/heads/$BRANCH"; then
+  git -C "$WT_DIR" checkout --detach "$BRANCH"
+elif git -C "$ROOT" show-ref --verify -q "refs/remotes/origin/$BRANCH"; then
+  git -C "$WT_DIR" checkout --detach "origin/$BRANCH"
+else
+  echo "✗ 找不到分支 $BRANCH（本地和 origin 都没有）" >&2
+  exit 1
+fi
+
+# node_modules 与主仓库共享，分支依赖有差异时提醒
+if ! cmp -s "$ROOT/pnpm-lock.yaml" "$WT_DIR/pnpm-lock.yaml"; then
+  echo "⚠ 该分支的 pnpm-lock.yaml 与主仓库不同：若报缺依赖，先在主仓库 pnpm install 再重试"
+fi
+
+# 预览 app 已在跑（1420 被占）→ 代码已切好，HMR 会自动刷新，直接结束
+if lsof -nP -iTCP:1420 -sTCP:LISTEN >/dev/null 2>&1; then
+  echo "✓ 已切到 $BRANCH，预览 app 会自动热更新，无需重启"
+  exit 0
+fi
+
+echo "▶ 预览 app 未在运行，启动 Tauri dev（之后保持窗口常开即可）"
+cd "$WT_DIR"
+exec pnpm tauri dev

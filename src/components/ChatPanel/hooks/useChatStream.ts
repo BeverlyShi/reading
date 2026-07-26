@@ -12,6 +12,7 @@ import {
   type CitationCandidate,
 } from '@/services/aiChatService';
 import { resolveCitations, resolveEvidenceCitations, resolveWebCitations, type WebCitation } from '@/services/citationLocator';
+import { activeAgentChain, sendMessageV2 } from '@/services/agentV2/appEntry';
 import type { EvidenceEntry } from '@/services/aiChatLedger';
 import type { Book } from '@/types/book';
 import type { Anchor } from '../types';
@@ -53,6 +54,8 @@ export function useChatStream(deps: {
   const pendingLedgerRef = useRef<EvidenceEntry[]>([]);
   // BEV-329 PR2：暂存本轮网页证据引用（从 onLedger 过滤出的 web 条目）
   const pendingWebCitationsRef = useRef<WebCitation[]>([]);
+  // BEV-366：Agent V2 结构化引用（onCitations 给来，onDone 直接采用，跳过 V1 标记解析）
+  const pendingV2CitationsRef = useRef<{ citations: Citation[]; webCitations: WebCitation[] } | null>(null);
   // BEV-343：中止控制器（每轮新建，物理掐断 LLM 请求）
   const controllerRef = useRef<AbortController | null>(null);
   // 软停止：指向「截停当前这一轮」的闭包；无进行中轮次时为 null
@@ -75,6 +78,8 @@ export function useChatStream(deps: {
     pendingLedgerRef.current = [];
     // BEV-329 PR2：清空上一轮网页证据引用
     pendingWebCitationsRef.current = [];
+    // BEV-366：清空上一轮 V2 结构化引用
+    pendingV2CitationsRef.current = null;
 
     // BEV-343：创建本轮中止控制器（闭包捕获本轮实例，防旧轮 stop 误杀新轮）
     const controller = new AbortController();
@@ -101,7 +106,9 @@ export function useChatStream(deps: {
       }
     };
 
-    await sendMessage(bookCtx, history, userContent, {
+    // BEV-366：默认走 Agent V2；localStorage['agent.chain']='v1' 或 window.__agentChain='v1' 回退旧链路
+    const send = activeAgentChain() === 'v2' ? sendMessageV2 : sendMessage;
+    await send(bookCtx, history, userContent, {
       onToolCall: () => {
         if (!stopped) setIsSearching(true);
       },
@@ -110,6 +117,9 @@ export function useChatStream(deps: {
       },
       onLedger: (evidence) => {
         pendingLedgerRef.current = evidence;
+      },
+      onCitations: (citations, webCitations) => {
+        pendingV2CitationsRef.current = { citations, webCitations };
       },
       onToken: (token) => {
         if (stopped) return;
@@ -126,33 +136,42 @@ export function useChatStream(deps: {
         setIsLoading(false);
         setIsSearching(false);
         isSendingRef.current = false;
-        // BEV-322 S5-③：双路径解析——先试 E 标记，无命中回退 [段落 N] 路径
+        // BEV-366：V2 结构化引用直取（编号已与正文 [C n] 对齐），跳过 V1 标记解析
+        // BEV-322 S5-③：V1 双路径解析——先试 E 标记，无命中回退 [段落 N] 路径
         // sources 只读取/清空一次，防止 E 路径解析为空后回退路径拿到已清空的数组
+        const v2Citations = pendingV2CitationsRef.current;
+        pendingV2CitationsRef.current = null;
         let citations: Citation[] = [];
-        const eIds = parseEvidenceMarkers(full);
+        let webCitations: WebCitation[] = [];
         const ledger = pendingLedgerRef.current;
         pendingLedgerRef.current = [];
         const sources = pendingSourcesRef.current;
         pendingSourcesRef.current = [];
 
-        if (eIds.length > 0 && ledger.length > 0) {
-          // E 路径：[E N] 标记存在且已收到账本 → 用 E 编号解析
-          citations = await resolveEvidenceCitations(eIds, ledger, sources);
-        }
-
-        // E 路径无命中或无标记 → 回退 [段落 N] 路径
-        if (citations.length === 0) {
-          const markers = parseCitationMarkers(full);
-          citations = await resolveCitations(markers, sources);
-        }
-
-        // BEV-329 PR2：解析 [W n] 标记（网页证据）→ webCitations
-        // W 不持久化，每轮重新解析；重启后标记被 injectCitationMarkers 清除
-        const wIds = parseWebMarkers(full);
-        let webCitations: WebCitation[] = [];
-        if (wIds.length > 0 && ledger.length > 0) {
-          webCitations = resolveWebCitations(wIds, ledger);
+        if (v2Citations) {
+          citations = v2Citations.citations;
+          webCitations = v2Citations.webCitations;
           pendingWebCitationsRef.current = webCitations;
+        } else {
+          const eIds = parseEvidenceMarkers(full);
+          if (eIds.length > 0 && ledger.length > 0) {
+            // E 路径：[E N] 标记存在且已收到账本 → 用 E 编号解析
+            citations = await resolveEvidenceCitations(eIds, ledger, sources);
+          }
+
+          // E 路径无命中或无标记 → 回退 [段落 N] 路径
+          if (citations.length === 0) {
+            const markers = parseCitationMarkers(full);
+            citations = await resolveCitations(markers, sources);
+          }
+
+          // BEV-329 PR2：解析 [W n] 标记（网页证据）→ webCitations
+          // W 不持久化，每轮重新解析；重启后标记被 injectCitationMarkers 清除
+          const wIds = parseWebMarkers(full);
+          if (wIds.length > 0 && ledger.length > 0) {
+            webCitations = resolveWebCitations(wIds, ledger);
+            pendingWebCitationsRef.current = webCitations;
+          }
         }
 
         // 用最终完整内容更新（防止流式 race condition）

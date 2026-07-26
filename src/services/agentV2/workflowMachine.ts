@@ -1,10 +1,5 @@
 import { assign, fromPromise, setup } from 'xstate';
-import {
-  AGENT_V2_SCHEMA_VERSION,
-  type AgentBlocked,
-  type AgentFailure,
-  type DecisionResolution,
-} from './protocol';
+import { type DecisionResolution } from './protocol';
 import { operationId } from './operation';
 import { EXHAUSTED_PROBE, MAX_PROBE_ATTEMPTS } from './probeAttempts';
 import type { WorkflowRecoveryPlan } from './recovery';
@@ -14,27 +9,13 @@ import {
   failureFrom,
   type WorkflowActorInput,
 } from './workflowActors';
+import { actorInput, fallbackFailure, type AgentWorkflowContext } from './workflowMachineHelpers';
+import { hasBlockingIssue } from './answer/issueSeverity';
 
 export interface AgentWorkflowInput {
   taskId: string;
   recovery: WorkflowRecoveryPlan;
   recover: boolean;
-}
-
-interface AgentWorkflowContext {
-  taskId: string;
-  recoveryState: WorkflowRecoveryPlan['state'];
-  probeAttempt: number;
-  repairCount: number;
-  recover: boolean;
-  coverage?: 'complete' | 'partial';
-  sourceOperationId?: string;
-  pendingDecisionId?: string;
-  resolution?: DecisionResolution;
-  resolutionIdempotencyKey?: string;
-  failure?: AgentFailure;
-  outputRef?: string;
-  blocked?: AgentBlocked;
 }
 
 export type AgentWorkflowEvent =
@@ -44,32 +25,6 @@ export type AgentWorkflowEvent =
       idempotencyKey: string;
     }
   | { type: 'CANCEL' };
-
-function actorInput(context: AgentWorkflowContext): WorkflowActorInput {
-  return {
-    taskId: context.taskId,
-    probeAttempt: context.probeAttempt,
-    repairCount: context.repairCount,
-    recover: context.recover,
-    sourceOperationId: context.sourceOperationId,
-    resolution: context.resolution,
-    resolutionIdempotencyKey: context.resolutionIdempotencyKey,
-    failure: context.failure,
-    outputRef: context.outputRef,
-    coverage: context.coverage,
-    blocked: context.blocked,
-  };
-}
-
-function validationFailure(): AgentFailure {
-  return {
-    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    code: 'validation_failed',
-    message: 'Answer validation failed after the single allowed repair',
-    phase: 'review',
-    retryable: true,
-  };
-}
 
 export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
   const actors = createWorkflowActors(services);
@@ -102,6 +57,8 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
         actors.repair(input, signal)),
       finalize: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
         actors.finalize(input, signal)),
+      summarizeEvidence: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
+        actors.summarizeEvidence(input, signal)),
       persistTerminal: fromPromise(({ input }: { input: WorkflowActorInput }) =>
         actors.persistTerminal(input)),
     },
@@ -139,6 +96,7 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           { guard: ({ context }) => context.recoveryState === 'reviewing', target: 'reviewing' },
           { guard: ({ context }) => context.recoveryState === 'repairing', target: 'repairing' },
           { guard: ({ context }) => context.recoveryState === 'finalizing', target: 'finalizing' },
+          { guard: ({ context }) => context.recoveryState === 'summarizing_evidence', target: 'summarizing_evidence' },
           { guard: ({ context }) => context.recoveryState === 'completing', target: 'completing' },
           { guard: ({ context }) => context.recoveryState === 'blocking', target: 'blocking' },
           { guard: ({ context }) => context.recoveryState === 'failing', target: 'failing' },
@@ -306,12 +264,15 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           src: 'review',
           input: ({ context }) => actorInput(context),
           onDone: [
-            { guard: ({ event }) => event.output.passed, target: 'finalizing' },
+            // BEV-366：按 blocking / advisory 分流，不再"任何 issue 都失败"。
+            // 无 blocking issue（无 issue，或只剩 advisory 质量问题）→ 照常交付，
+            // advisory 随 review operation 落库供观测，不消耗 repair、不进兜底。
+            { guard: ({ event }) => !hasBlockingIssue(event.output.issues), target: 'finalizing' },
+            // 有 blocking issue，仍有 repair 额度 → 修一次再审。
             { guard: ({ context }) => context.repairCount < 1, target: 'repairing' },
-            {
-              target: 'failing',
-              actions: assign({ failure: validationFailure() }),
-            },
+            // BEV-364 决策三：blocking issue 撑过唯一一次 repair → 不直接判失败，
+            // 转 summarizing_evidence 走确定性证据摘要兜底。
+            { target: 'summarizing_evidence' },
           ],
           onError: { target: 'failing', actions: 'captureFailure' },
         },
@@ -342,6 +303,26 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
             }),
           },
           onError: { target: 'failing', actions: 'captureFailure' },
+        },
+        on: cancel,
+      },
+      summarizing_evidence: {
+        invoke: {
+          src: 'summarizeEvidence',
+          input: ({ context }) => actorInput(context),
+          onDone: {
+            target: 'completing',
+            actions: assign({
+              // fallbackSummary 恒交付 coverage: 'partial'（决策三），completing 据此落 terminalKind 'partial'
+              coverage: ({ event }) => event.output.coverage,
+              outputRef: ({ context }) =>
+                operationId(context.taskId, 'fallback', context.probeAttempt),
+            }),
+          },
+          // 没有任何可摘证据时 actor 抛 NoFallbackEvidenceError；其余错误（如库读取失败）
+          // 同样落这里——fallbackFailure() 按错误类型给出如实的 message（UI 直接展示它），
+          // 不再一律套用 review 未通过的文案。两者都 retryable: true（需求的"提供重试"）。
+          onError: { target: 'failing', actions: assign({ failure: ({ event }) => fallbackFailure('error' in event ? event.error : event) }) },
         },
         on: cancel,
       },

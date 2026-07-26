@@ -8,6 +8,8 @@
  */
 
 import { chatComplete } from '../../llm/llmClient';
+import type { LlmMessage } from '../../llm/types';
+import { withLlmTrace } from '../traceLlm';
 import { parseJsonLoose } from '../../jsonParse';
 import type { ConversationTurn, RollingSummary, SummaryPatch } from '../protocol';
 import { estimateConversationTokens, TOKEN_BUDGET } from '../tokens';
@@ -70,11 +72,12 @@ function buildPrompt(prev: RollingSummary | null, evictedTurns: ConversationTurn
 /** 默认生成器：走 flash（thinking=false, json）。apiKey 由调用方经 opts 传入或 keychain 解析 */
 export function createDefaultGenerator(apiKey?: string): SummaryPatchGenerator {
   return async ({ prev, evictedTurns }) => {
-    const result = await chatComplete(
+    const messages: LlmMessage[] = [{ role: 'user', content: buildPrompt(prev, evictedTurns) }];
+    const result = await withLlmTrace('滚动摘要', messages, () => chatComplete(
       'summary',
-      [{ role: 'user', content: buildPrompt(prev, evictedTurns) }],
+      messages,
       { thinking: false, responseFormat: 'json', temperature: 0, apiKey },
-    );
+    ));
     // 用 parseJsonLoose 而非裸 JSON.parse：模型常包 ``` 围栏或尾随说明，
     // 这类纯格式瑕疵不该让整份摘要降级（与仓库其余 LLM-JSON 调用点一致）。
     return parseJsonLoose<unknown>(result.content);

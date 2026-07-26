@@ -378,4 +378,15 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       );
     `,
   },
+  {
+    // v51: 补救 v50 版本号冲突（BEV-366）——共享开发库曾把 schema_version 跳到 50 却没真正
+    //  建表，agent_ 表缺失。重放 v50 的 DDL（全 CREATE TABLE/INDEX IF NOT EXISTS，幂等）补齐；
+    //  正常升级过的库跑到这里全是空操作。sql 用 getter 惰性取本段 v50，避免复制 DDL 日后漂移。
+    version: 51,
+    get sql(): string {
+      const v50 = SCHEMA_V36_V50.find(m => m.version === 50);
+      if (!v50) throw new Error('v51 需要重放 v50 的 DDL，但 SCHEMA_V36_V50 里找不到 v50');
+      return v50.sql;
+    },
+  },
 ];

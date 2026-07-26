@@ -33,6 +33,14 @@ describe('normalizeProbeDecision 基础', () => {
     expect(decision.schemaVersion).toBe(1);
   });
 
+  it('sourceConstraint 字符串简写按 { mode } 等价处理（BEV-366：DeepSeek 实测输出形态）', () => {
+    const decision = normalize({
+      kind: 'direct', resolvedQuestion: '你好', basis: 'conversation',
+      resolvedScope: { status: 'none' }, sourceConstraint: 'book_only',
+    });
+    expect(decision.sourceConstraint).toEqual({ mode: 'book_only' });
+  });
+
   it('非法 basis 抛错（交一次修复重试，不静默改判）', () => {
     expect(() => normalize({
       kind: 'direct', resolvedQuestion: '你好', basis: 'i_just_know',

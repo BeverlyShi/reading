@@ -140,9 +140,7 @@ export function buildProbeContext(input: BuildProbeContextInput): ProbeContext {
 
   // [BEV-361 停用] 旧取值只看任务契约，而契约里的 answerRequirements 至今没有写入方，
   // 会话级约束（「以后都用中文回答」）因此永远传不到模型。改为「契约 + 摘要派生」合并。
-  // const activeConstraints = task.contract.answerRequirements.length > 0
-  //   ? task.contract.answerRequirements
-  //   : undefined;
+  // 原文已归档至 BEV-361 评论区（BEV-366 清理）。
   const session = deriveSessionConstraints(rollingSummary);
   const requirements = mergeRequirements(
     task.contract.answerRequirements,

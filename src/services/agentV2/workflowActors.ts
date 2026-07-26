@@ -1,19 +1,10 @@
 import {
   AGENT_V2_SCHEMA_VERSION,
   ProtocolValidationError,
-  assertAnswerDraft,
-  assertAnswerValidation,
-  assertFinalAnswer,
   assertProbeDecision,
   assertResearchPhaseResult,
   type AgentFailure,
-  type AgentPhase,
-  type AgentBlocked,
   type AgentTerminalKind,
-  type AnswerDraft,
-  type AnswerValidation,
-  type DecisionResolution,
-  type FinalAnswer,
   type FrozenTask,
   type PendingDecision,
   type ProbeDecision,
@@ -24,42 +15,10 @@ import { emitRuntimeEvent } from './runtimeEvents';
 import type { AgentWorkflowServices } from './services';
 import { loadProbeContext, resolvedDecisionFor } from './context';
 import { persistTerminalState } from './terminalActor';
+import { createAnswerActors } from './answerActors';
+import { call, completed, taskFor, type WorkflowActorInput } from './workflowActorShared';
 
-export interface WorkflowActorInput {
-  taskId: string;
-  probeAttempt: number;
-  repairCount: number;
-  recover: boolean;
-  sourceOperationId?: string;
-  resolution?: DecisionResolution;
-  resolutionIdempotencyKey?: string;
-  failure?: AgentFailure;
-  terminalKind?: AgentTerminalKind;
-  outputRef?: string;
-  coverage?: 'complete' | 'partial';
-  blocked?: AgentBlocked;
-}
-
-async function taskFor(services: AgentWorkflowServices, taskId: string): Promise<FrozenTask> {
-  const task = await services.repository.loadTask(taskId);
-  if (!task) throw new Error(`Agent task not found: ${taskId}`);
-  return task;
-}
-
-async function completed<T>(
-  services: AgentWorkflowServices,
-  id: string,
-  validate: (value: unknown) => asserts value is T,
-): Promise<T> {
-  const operation = await services.repository.loadOperation(id);
-  if (operation?.status !== 'completed') throw new Error(`Operation not completed: ${id}`);
-  validate(operation.result);
-  return operation.result;
-}
-
-function call(id: string, signal: AbortSignal) {
-  return { operationId: id, idempotencyKey: id, signal };
-}
+export type { WorkflowActorInput } from './workflowActorShared';
 
 /**
  * BEV-361：把探测解析出的问题/范围/来源约束冻结进任务契约。
@@ -82,21 +41,13 @@ async function freezeContract(
   });
 }
 
-async function withPhaseEvents<T>(
-  services: AgentWorkflowServices,
-  task: FrozenTask,
-  phase: AgentPhase,
-  now: () => string,
-  execute: () => Promise<T>,
-): Promise<T> {
-  emitRuntimeEvent(services.eventSink, task, { type: 'phase_started', phase }, now);
-  const result = await execute();
-  emitRuntimeEvent(services.eventSink, task, { type: 'phase_completed', phase }, now);
-  return result;
-}
-
+/**
+ * BEV-364：answerDirect/compose/review/repair/finalize/summarizeEvidence 拆到
+ * answerActors.ts（本文件原已超 400 行约束），此处只装配。
+ */
 export function createWorkflowActors(services: AgentWorkflowServices) {
   const now = services.now ?? (() => new Date().toISOString());
+  const answerActors = createAnswerActors(services);
 
   return {
     probe: async (input: WorkflowActorInput, signal: AbortSignal): Promise<ProbeDecision> => {
@@ -114,13 +65,8 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
         recover: input.recover,
         now,
         validate: assertProbeDecision,
-        // [BEV-362 停用] 旧调用直接把 task + resolution 丢给 ProbeService 自行处理：
-        // execute: () => services.probe.probe({
-        //   ...call(id, signal),
-        //   task,
-        //   resolution: pending?.resolvedAt && pending.nextProbeAttempt === input.probeAttempt
-        //     ? pending.resolution : undefined,
-        // }),
+        // [BEV-362 停用] 旧调用直接把 task + resolution 丢给 ProbeService 自行处理，
+        // 原文已归档至 BEV-362 评论区（BEV-366 清理）。
         // BEV-362：上下文在 execute 内部组装 —— 幂等重放命中已完成结果时 execute 不会被调用，
         // 提前预取等于白跑两次查询，且读失败会在认领前抛错、让本可恢复的任务硬失败。
         execute: async () => services.probe.probe({
@@ -249,148 +195,7 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
       return result;
     },
 
-    answerDirect: async (input: WorkflowActorInput, signal: AbortSignal): Promise<FinalAnswer> => {
-      const task = await taskFor(services, input.taskId);
-      const probe = await completed(
-        services,
-        operationId(task.taskId, 'probe', input.probeAttempt),
-        assertProbeDecision,
-      );
-      if (probe.kind !== 'direct') throw new Error('Direct answer requires direct decision');
-      const id = operationId(task.taskId, 'direct', input.probeAttempt);
-      return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
-        repository: services.repository,
-        task,
-        phase: 'answer',
-        operationId: id,
-        attempt: input.probeAttempt,
-        recover: input.recover,
-        now,
-        validate: assertFinalAnswer,
-        execute: () => services.answer.answerDirect({ ...call(id, signal), task, decision: probe }),
-      }));
-    },
-
-    compose: async (input: WorkflowActorInput, signal: AbortSignal): Promise<AnswerDraft> => {
-      const task = await taskFor(services, input.taskId);
-      const research = await completed(
-        services,
-        operationId(task.taskId, 'research', input.probeAttempt),
-        assertResearchPhaseResult,
-      );
-      if (research.kind !== 'completed') throw new Error('Answer requires completed research');
-      const id = operationId(task.taskId, 'compose', input.probeAttempt);
-      return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
-        repository: services.repository,
-        task,
-        phase: 'answer',
-        operationId: id,
-        attempt: input.probeAttempt,
-        recover: input.recover,
-        now,
-        validate: assertAnswerDraft,
-        execute: () => services.answer.compose({ ...call(id, signal), task, researchOutput: research.output }),
-      }));
-    },
-
-    review: async (input: WorkflowActorInput, signal: AbortSignal): Promise<AnswerValidation> => {
-      const task = await taskFor(services, input.taskId);
-      const research = await completed(
-        services,
-        operationId(task.taskId, 'research', input.probeAttempt),
-        assertResearchPhaseResult,
-      );
-      if (research.kind !== 'completed') throw new Error('Review requires completed research');
-      const draftId = input.repairCount === 0 ? 'compose' : 'repair';
-      const draft = await completed(
-        services,
-        operationId(task.taskId, draftId, input.probeAttempt),
-        assertAnswerDraft,
-      );
-      const reviewAttempt = input.probeAttempt * 2 + input.repairCount;
-      const id = operationId(task.taskId, 'review', reviewAttempt);
-      return withPhaseEvents(services, task, 'review', now, () => runIdempotentOperation({
-        repository: services.repository,
-        task,
-        phase: 'review',
-        operationId: id,
-        attempt: reviewAttempt,
-        recover: input.recover,
-        now,
-        validate: assertAnswerValidation,
-        execute: () => services.answer.review({ ...call(id, signal), task, researchOutput: research.output, draft }),
-      }));
-    },
-
-    repair: async (input: WorkflowActorInput, signal: AbortSignal): Promise<AnswerDraft> => {
-      const task = await taskFor(services, input.taskId);
-      const research = await completed(
-        services,
-        operationId(task.taskId, 'research', input.probeAttempt),
-        assertResearchPhaseResult,
-      );
-      const draft = await completed(
-        services,
-        operationId(task.taskId, 'compose', input.probeAttempt),
-        assertAnswerDraft,
-      );
-      const validation = await completed(
-        services,
-        operationId(task.taskId, 'review', input.probeAttempt * 2),
-        assertAnswerValidation,
-      );
-      if (research.kind !== 'completed') throw new Error('Repair requires completed research');
-      const id = operationId(task.taskId, 'repair', input.probeAttempt);
-      return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
-        repository: services.repository,
-        task,
-        phase: 'answer',
-        operationId: id,
-        attempt: 0,
-        recover: input.recover,
-        now,
-        validate: assertAnswerDraft,
-        execute: () => services.answer.repair({
-          ...call(id, signal),
-          task,
-          researchOutput: research.output,
-          draft,
-          validation,
-        }),
-      }));
-    },
-
-    finalize: async (input: WorkflowActorInput, signal: AbortSignal): Promise<FinalAnswer> => {
-      const task = await taskFor(services, input.taskId);
-      const research = await completed(
-        services,
-        operationId(task.taskId, 'research', input.probeAttempt),
-        assertResearchPhaseResult,
-      );
-      const draft = await completed(
-        services,
-        operationId(task.taskId, input.repairCount === 0 ? 'compose' : 'repair', input.probeAttempt),
-        assertAnswerDraft,
-      );
-      if (research.kind !== 'completed') throw new Error('Finalize requires completed research');
-      const id = operationId(task.taskId, 'finalize', input.probeAttempt);
-      return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
-        repository: services.repository,
-        task,
-        phase: 'answer',
-        operationId: id,
-        attempt: input.repairCount,
-        recover: input.recover,
-        now,
-        validate: assertFinalAnswer,
-        execute: () => services.answer.finalize({
-          ...call(id, signal),
-          task,
-          researchOutput: research.output,
-          draft,
-        }),
-      }));
-    },
+    ...answerActors,
 
     persistTerminal: (input: WorkflowActorInput): Promise<AgentTerminalKind> =>
       persistTerminalState(services, input, now),

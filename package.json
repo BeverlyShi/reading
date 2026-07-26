@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "dev:branch": "bash scripts/dev-branch.sh",
+    "view": "bash scripts/dev-view.sh",
     "test": "vitest run",
     "test:watch": "vitest",
     "eval:investment": "node scripts/run-investment-coverage-evals.mjs",

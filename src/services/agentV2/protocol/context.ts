@@ -40,17 +40,7 @@ export interface RecalledTurn {
 
 // [BEV-361 停用] RefLabel / RefPreview 上移到 protocol/shared.ts —— AgentRequest 需要引用
 // 焦点类型（发送时冻结），而 context.ts 已 import shared.ts，不上移就得写类型循环 import。
-// 此处改为 re-export，既有 import 路径不变。
-// export interface RefLabel {
-//   ref: string;
-//   label: string;
-// }
-//
-// export interface RefPreview {
-//   ref: string;
-//   label: string;
-//   preview: string;
-// }
+// 此处改为 re-export，既有 import 路径不变。原文已归档至 BEV-361 评论区（BEV-366 清理）。
 export type { RefLabel, RefPreview, ProbeContextFocus } from './shared';
 
 // ───────────────────────── 滚动摘要（需求 §3）─────────────────────────
@@ -179,14 +169,7 @@ export interface ProbeContextTask {
 }
 
 // [BEV-361 停用] ProbeContextFocus 上移到 protocol/shared.ts（同 RefLabel/RefPreview，
-// 原因见上）。此处已在文件顶部 re-export。
-// export interface ProbeContextFocus {
-//   selection?: RefPreview;
-//   currentBook?: RefLabel;
-//   currentChapter?: RefLabel;
-//   currentTopic?: RefLabel;
-//   mentionedResources?: RefLabel[];
-// }
+// 原因见上）。此处已在文件顶部 re-export。原文已归档至 BEV-361 评论区（BEV-366 清理）。
 
 export interface ProbeContextMemory {
   recentTurns: ConversationTurn[];

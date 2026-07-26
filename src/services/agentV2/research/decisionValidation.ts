@@ -10,6 +10,7 @@
 
 import {
   AGENT_V2_SCHEMA_VERSION,
+  ProtocolValidationError,
   type EvidenceRegistration,
   type ResearchPlanQuestion,
   type ResearchQuestionEvaluation,
@@ -27,6 +28,22 @@ const parser = parserFor('ResearchSupervisorDecision');
 // 显式标注不是啰嗦：解构出来的 fail 会丢掉 never 的控制流收窄（见 parse.ts）
 const fail: (detail: string) => never = parser.fail;
 const { record, str, optionalStr } = parser;
+
+/**
+ * planValidation 里借用的 parseSearchActions / validateResearchPlanPatch 抛的是
+ * 'ResearchPlan' 前缀的错。这里发生的校验失败属于督导决策，重新打标——
+ * 否则 task_failed 落盘写着 Invalid ResearchPlan，排查时会追到错误的环节。
+ */
+function relabel<T>(run: () => T): T {
+  try {
+    return run();
+  } catch (e) {
+    if (e instanceof ProtocolValidationError && e.protocol !== 'ResearchSupervisorDecision') {
+      fail(e.detail);
+    }
+    throw e;
+  }
+}
 
 export interface SupervisorValidationContext {
   plan: PlanValidationContext;
@@ -130,7 +147,7 @@ export function validateSupervisorDecision(
 
   const patch = decision.planPatch === undefined || decision.planPatch === null
     ? undefined
-    : validateResearchPlanPatch(decision.planPatch, ctx.plan, ctx.questions);
+    : relabel(() => validateResearchPlanPatch(decision.planPatch, ctx.plan, ctx.questions));
   const questions = patch ? [...ctx.questions, ...patch.addQuestions] : ctx.questions;
 
   const resolved = new Set(ctx.resolvedQuestionIds);
@@ -142,13 +159,13 @@ export function validateSupervisorDecision(
   const ready = new Set(
     [...readyQuestionIds(questions, resolved)].filter(id => !resolved.has(id) && !blocked.has(id)),
   );
-  const nextActions = parseSearchActions(
+  const nextActions = relabel(() => parseSearchActions(
     decision.nextActions,
     ctx.plan,
     questions,
     ready,
     'nextActions',
-  );
+  ));
 
   const blockedReason = optionalStr(decision.blockedReason, 'blockedReason');
   const message = optionalStr(decision.message, 'message');

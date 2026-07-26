@@ -27,6 +27,11 @@ export interface ResearchAttempt {
    * 「同一方向已经搜过且没收获」，而不是换个措辞把同一次空搜再烧一遍预算。
    */
   queryFingerprint?: string;
+  /**
+   * BEV-366：书内检索的限定范围。进 actionDedup 的判重 key，区分「同一个 query 换一本书搜」——
+   * 缺了它同 query 不同 targetRefs 会被误判为重复。缺省兼容旧记录。
+   */
+  targetRefs?: string[];
 }
 
 export type ResearchQuestionStatus = 'pending' | 'in_progress' | 'resolved' | 'blocked';
@@ -221,6 +226,8 @@ export interface ResearchRoundMetrics {
   newEvidenceCount: number;
   decision: 'continue' | 'complete' | 'blocked' | 'needs_clarification';
   remainingSearchCalls: number;
+  /** BEV-366：本轮督导排出的下一批动作里，被 actionDedup 判为重复劳动丢弃的条数。空转被拦下的可观测信号。 */
+  droppedRepeatActions: number;
   elapsedMs: number;
 }
 

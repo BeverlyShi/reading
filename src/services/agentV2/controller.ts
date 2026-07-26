@@ -24,6 +24,7 @@ export type AgentWorkflowState =
   | 'reviewing'
   | 'repairing'
   | 'finalizing'
+  | 'summarizing_evidence'
   | 'completing'
   | 'blocking'
   | 'failing'

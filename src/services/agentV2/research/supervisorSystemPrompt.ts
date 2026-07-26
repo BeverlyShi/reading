@@ -46,7 +46,7 @@ evidenceRegistrations 只登记真正支撑或反驳某个结论的结果：
 
 kind 四选一：
 
-- continue：还有问题没收口且值得继续搜。nextActions 至少一条；只能打在依赖已满足、且尚未 resolved / blocked 的问题上。同一个方向已经搜过且没收获时，换方向或换问题，不要换个措辞重搜。
+- continue：还有问题没收口且值得继续搜。nextActions 至少一条；只能打在依赖已满足、且尚未 resolved / blocked 的问题上。同一个方向已经搜过且没收获时，换方向或换问题，不要换个措辞重搜。已试过的方向再排会被程序直接丢弃、白费一轮；排不出任何新方向时就直接 complete。
 - complete：所有问题都已 resolved 或 blocked，可以进入作答。不要再给 nextActions。
 - blocked：范围内确实没有能回答这个问题的材料。blockedReason 取 required_material_missing（材料不存在）或 source_unavailable（能用的来源里没有这类内容），并在 message 里说明。
 - needs_clarification：检索后发现问题本身有实质歧义，不问清楚就只能猜。message 写要问用户的那一个问题。这是代价很高的出口，只在确实无法推进时使用。
@@ -59,7 +59,25 @@ kind 四选一：
 
 ### 输出要求
 
-只输出符合 ResearchSupervisorDecision Schema 的 JSON，不要输出 schemaVersion（由程序补齐）。
+只输出一个 JSON 对象，形状如下（不要输出 schemaVersion，由程序补齐）：
+
+{
+  "kind": "continue | complete | blocked | needs_clarification",
+  "questionEvaluations": [
+    { "questionId": "q1", "status": "resolved | in_progress | blocked", "outcome": "useful | empty | irrelevant | failed", "findingSummary": "status=resolved 时必填", "remainingGap": "status 非 resolved 时说明还缺什么" }
+  ],
+  "evidenceRegistrations": [
+    { "questionId": "q1", "resultRef": "逐字复制 batch 中的 resultRef", "claim": "这条材料支撑的论断", "relation": "supports | contradicts" }
+  ],
+  "nextActions": [
+    { "actionId": "a1", "questionId": "q1", "source": "book | web", "query": "投给检索引擎的检索词", "targetRefs": ["可选，只能复制真实 ref"], "freshness": "可选，仅 web：day | week | month | year" }
+  ],
+  "planPatch": { "addQuestions": [ ... ] },
+  "blockedReason": "仅 kind=blocked：source_unavailable | required_material_missing",
+  "message": "仅 kind=blocked / needs_clarification"
+}
+
+nextActions 每条 actionId 用 a1、a2……在本批内唯一；source 必须是该问题 requiredSources 里的一种；kind 非 continue 时 nextActions 为空数组。planPatch 不追加问题时整个字段省略。
 
 禁止输出：
 

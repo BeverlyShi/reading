@@ -6,14 +6,20 @@
  * 取 excerpt 挪到证据登记时按需进行（见 research/evidenceFactory.ts）。
  */
 
-import { webSearch, type WebSearchResult } from '../../../webSearchService';
+import { webSearch, type WebSearchResult, type WebSearchTraceMeta } from '../../../webSearchService';
+import { traceWebSearch } from '../../../aiChatTrace';
 import type { NormalizedSearchResult, SearchAction } from '../../protocol';
 import { webResultRef } from './resultRef';
 
 export interface WebSearchDeps {
   webSearch: (
     query: string, opts?: { freshness?: SearchAction['freshness'] },
-  ) => Promise<{ results: WebSearchResult[]; isWeakHit: boolean; unavailable: boolean }>;
+  ) => Promise<{
+    results: WebSearchResult[];
+    isWeakHit: boolean;
+    unavailable: boolean;
+    traceMeta?: WebSearchTraceMeta;
+  }>;
 }
 
 export interface WebSearchOutcome {
@@ -55,10 +61,25 @@ export async function searchWeb(
   deps: Partial<WebSearchDeps> = {},
 ): Promise<WebSearchOutcome> {
   const run = deps.webSearch ?? webSearch;
-  const { results, unavailable } = await run(
+  const { results, unavailable, isWeakHit, traceMeta } = await run(
     action.query,
     action.freshness ? { freshness: action.freshness } : undefined,
   );
+  // BEV-366：细粒度联网检索 trace，口径与 V1 aiChatTools 一致
+  if (traceMeta) {
+    traceWebSearch({ query: action.query, ...traceMeta });
+  } else {
+    traceWebSearch({
+      query: action.query,
+      provider: unavailable ? 'unavailable' : 'tavily',
+      fallbackTriggered: false,
+      preRerankCount: results.length,
+      afterRerankCount: results.length,
+      filteredCount: 0,
+      isWeakHit: isWeakHit ?? false,
+      unavailable,
+    });
+  }
   const seen = new Set<string>();
   const normalized: NormalizedSearchResult[] = [];
   for (const hit of results) {

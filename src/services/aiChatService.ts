@@ -144,6 +144,11 @@ export interface SendMessageCallbacks {
    */
   onLedger?: (evidence: import('./aiChatLedger').EvidenceEntry[]) => void;
   /**
+   * BEV-366：Agent V2 交付结构化引用（书内 Citation + 网页 WebCitation），在 onDone 前触发。
+   * V2 的引用由代码从证据账本直译（编号与正文 [C n] 对齐），不走 V1 的标记解析/定位链路。
+   */
+  onCitations?: (citations: Citation[], webCitations: import('./citationLocator').WebCitation[]) => void;
+  /**
    * BEV-285 阶段4：模型调用 summarize_to_canvas 时触发，由 ChatPanel/useCanvasExtract.runSummarize 执行真正的多卡提炼并落画布。
    * 返回 {count, titles} 供模型给出自然确认；返回 null / count=0 表示无可总结内容。
    */

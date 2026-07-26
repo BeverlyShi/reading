@@ -16,6 +16,9 @@ export type LlmTaskName =
   | 'probe'           // Agent V2 探测环（agentV2/probe，BEV-361：不开 thinking，flash 足够）
   | 'researchPlanner' // Agent V2 研究规划（agentV2/research，BEV-363：拆题要推理，用 pro）
   | 'researchSupervisor' // Agent V2 研究督导（BEV-363：判证据是否足够，flash 判得过松，用 pro）
+  | 'answerComposer'  // Agent V2 作答环 Compose/Repair（agentV2/answer，BEV-364：长文综合生成，用 pro）
+  | 'answerReviewer'  // Agent V2 作答环语义审查（BEV-364：判"证据是否真正支持主张"，同 researchSupervisor 理由，用 pro）
+  | 'answerDirect'    // Agent V2 作答环 direct 路径（BEV-364：探测已判定无需查证的简单转述/对话，flash 足够）
 
   | 'canvasExtract'   // 回复→节点图（canvasExtractService）
   | 'cardExtract'     // 回复→树形结论卡（cardExtractService）
@@ -43,6 +46,9 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   probe:           { provider: 'deepseek', model: FLASH },
   researchPlanner:    { provider: 'deepseek', model: PRO },
   researchSupervisor: { provider: 'deepseek', model: PRO },
+  answerComposer:  { provider: 'deepseek', model: PRO },
+  answerReviewer:  { provider: 'deepseek', model: PRO },
+  answerDirect:    { provider: 'deepseek', model: FLASH },
   canvasExtract:   { provider: 'deepseek', model: PRO },
   cardExtract:     { provider: 'deepseek', model: PRO },
   relation:        { provider: 'deepseek', model: PRO },
