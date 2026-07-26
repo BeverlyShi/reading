@@ -78,14 +78,19 @@ function conversationIdFor(bookCtx: BookContext): string {
 }
 
 function focusFor(bookCtx: BookContext, quotedText: string | null): ProbeContextFocus {
-  const focus: ProbeContextFocus = {
-    currentBook: { ref: bookRef(bookCtx.bookId), label: `《${bookCtx.title}》` },
-  };
-  if (bookCtx.currentChapter) {
-    focus.currentChapter = {
-      ref: chapterRef(bookCtx.bookId, bookCtx.currentChapter),
-      label: bookCtx.currentChapter,
-    };
+  const focus: ProbeContextFocus = {};
+  // 主题工作台入口（有 scope）下，bookCtx.bookId 是代码兜底选出的锚点书（chatBook =
+  // openBookId ?? memberBooks[0]），不代表用户真的在读这本书——不冻结 currentBook/
+  // currentChapter，让模型如实看到「本轮没有当前书」，需要时走 clarify 问用户。
+  // 单书阅读器入口（无 scope）下这本书是真信号，照旧冻结。
+  if (!bookCtx.scope) {
+    focus.currentBook = { ref: bookRef(bookCtx.bookId), label: `《${bookCtx.title}》` };
+    if (bookCtx.currentChapter) {
+      focus.currentChapter = {
+        ref: chapterRef(bookCtx.bookId, bookCtx.currentChapter),
+        label: bookCtx.currentChapter,
+      };
+    }
   }
   if (bookCtx.scope) {
     focus.currentTopic = {
@@ -98,8 +103,15 @@ function focusFor(bookCtx: BookContext, quotedText: string | null): ProbeContext
     }));
   }
   if (quotedText) {
-    // 选区焦点：preview 存全量正文，裁剪发生在探测 payload 组装（protocol/shared.ts）
-    focus.selection = { ref: `selection:${crypto.randomUUID()}`, label: '引用选区', preview: quotedText };
+    // 选区焦点：preview 存全量正文，裁剪发生在探测 payload 组装（protocol/shared.ts）。
+    // sourceBook 用 bookCtx.bookId：选区产生的前提是 readerOpen && openBookId 指向这本书，
+    // 当前唯一能产出 quotedText 的入口（单书阅读器）里 bookCtx.bookId 本就是那本书。
+    focus.selection = {
+      ref: `selection:${crypto.randomUUID()}`,
+      label: '引用选区',
+      preview: quotedText,
+      sourceBook: { ref: bookRef(bookCtx.bookId), label: `《${bookCtx.title}》` },
+    };
   }
   return focus;
 }

@@ -61,8 +61,10 @@ export interface ResolveResourcesInput {
   targets: ScopeTarget[];
   /**
    * 发送时冻结的焦点。selection / prior_turn 这类范围指向的是对话材料而非可检索资源，
-   * 但它们总是发生在某本书里——回落到冻结的 currentBook，才不会把「选中这段话追问」
-   * 变成一次零资源的研究。
+   * 但它们总是发生在某本书里——需要回落到「这段话出自哪本书」，才不会把「选中这段话追问」
+   * 变成一次零资源的研究。优先用选区自带的来源书（选区发生时的确凿事实，不随全局状态漂移），
+   * 其次才是单书入口冻结的 currentBook；主题工作台入口下 currentBook 缺席且无选区时，
+   * 不再兜底出一本书——没有真信号就不造假信号。
    */
   focus?: ProbeContextFocus;
 }
@@ -96,10 +98,11 @@ export async function resolveResources(
     }
   }
 
-  if (needsFocusFallback && input.focus?.currentBook) {
-    const parsed = parseRef(input.focus.currentBook.ref);
+  if (needsFocusFallback) {
+    const fallbackBook = input.focus?.selection?.sourceBook ?? input.focus?.currentBook;
+    const parsed = fallbackBook ? parseRef(fallbackBook.ref) : null;
     if (parsed?.kind === 'book' && !bookLabels.has(parsed.id)) {
-      bookLabels.set(parsed.id, input.focus.currentBook.label);
+      bookLabels.set(parsed.id, fallbackBook!.label);
     }
   }
 

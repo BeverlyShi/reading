@@ -41,11 +41,19 @@ export interface RefPreview {
 }
 
 /**
+ * 选区焦点。sourceBook 是选区发生时的真实来源书——选区冻结时 `readerOpen && openBookId`
+ * 必然指向正确的书,这个信号不依赖、也不会随全局「当前书」状态漂移。
+ */
+export interface SelectionFocus extends RefPreview {
+  sourceBook?: RefLabel;
+}
+
+/**
  * 发送时冻结的焦点。ref 一律经 protocol/refs.ts 构造。
  * selection.preview 存全量正文（作答层要用）；裁剪只发生在探测 payload 组装时。
  */
 export interface ProbeContextFocus {
-  selection?: RefPreview;
+  selection?: SelectionFocus;
   currentBook?: RefLabel;
   currentChapter?: RefLabel;
   currentTopic?: RefLabel;
