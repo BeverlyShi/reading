@@ -249,7 +249,9 @@ describe('createResearchService', () => {
         kind: 'continue',
         questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'empty' }],
         evidenceRegistrations: [],
-        nextActions: PLAN.initialActions,
+        // 排一个「没搜过的新方向」，好让预算闸门（而非重复判重）成为退出原因——
+        // 若原样重排 initialActions，会先被 actionDedup 判为 stalled，测不到预算路径。
+        nextActions: [{ actionId: 'a2', questionId: 'q1', source: 'book', query: '尺度效应 论证' }],
       })),
     };
     const result = await service({
@@ -260,6 +262,45 @@ describe('createResearchService', () => {
     expect(result).toMatchObject({ kind: 'blocked', reasonCode: 'budget_exhausted', retryable: true });
     // 预算只够一批：第一轮打出去，第二轮进不去
     expect(supervisor.superviseDecision).toHaveBeenCalledTimes(1);
+  });
+
+  it('stalled：督导只会重排已搜过的方向时提前收口，不空转到轮次上限', async () => {
+    const onRound = vi.fn();
+    const supervisor = {
+      superviseDecision: vi.fn().mockResolvedValue(decision({
+        kind: 'continue',
+        questionEvaluations: [{
+          questionId: 'q1', status: 'in_progress', outcome: 'useful', remainingGap: '还缺作者的正面论证',
+        }],
+        // 与首轮逐字相同 —— 重复劳动，过滤后为空 → stalled
+        nextActions: PLAN.initialActions,
+      })),
+    };
+    const result = await service({ supervisor }).research({ ...call(), onRound });
+    if (result.kind !== 'completed') throw new Error('expected completed');
+    // 第 1 轮后过滤即空即收口，绝不进第 2 轮（不空转到 MAX_SUPERVISOR_ROUNDS）
+    expect(supervisor.superviseDecision).toHaveBeenCalledTimes(1);
+    // 有证据但问题没收口 → partial，缺口原样保留给用户
+    expect(result.output.coverage.status).toBe('partial');
+    expect(result.output.coverage.gaps).toEqual(['还缺作者的正面论证']);
+    // 拦下的重复动作可观测
+    expect(onRound.mock.calls[0][0].droppedRepeatActions).toBe(1);
+  });
+
+  it('正常慢收敛不受影响：每轮换新方向时照常进入下一轮', async () => {
+    const supervisor = {
+      superviseDecision: vi.fn()
+        .mockResolvedValueOnce(decision({
+          kind: 'continue',
+          questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'useful', remainingGap: '还差一层' }],
+          nextActions: [{ actionId: 'a2', questionId: 'q1', source: 'book', query: '尺度效应 跨量级' }],
+        }))
+        .mockResolvedValueOnce(decision()), // 第二轮收口
+    };
+    const result = await service({ supervisor }).research(call());
+    // 换了新方向，判重是空操作，照常进第 2 轮
+    expect(supervisor.superviseDecision).toHaveBeenCalledTimes(2);
+    expect(result.kind).toBe('completed');
   });
 
   it('检索预算不足时截断本批动作，searchCalls 不会被打成负数', async () => {

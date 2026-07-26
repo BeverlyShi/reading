@@ -46,7 +46,7 @@ evidenceRegistrations 只登记真正支撑或反驳某个结论的结果：
 
 kind 四选一：
 
-- continue：还有问题没收口且值得继续搜。nextActions 至少一条；只能打在依赖已满足、且尚未 resolved / blocked 的问题上。同一个方向已经搜过且没收获时，换方向或换问题，不要换个措辞重搜。
+- continue：还有问题没收口且值得继续搜。nextActions 至少一条；只能打在依赖已满足、且尚未 resolved / blocked 的问题上。同一个方向已经搜过且没收获时，换方向或换问题，不要换个措辞重搜。已试过的方向再排会被程序直接丢弃、白费一轮；排不出任何新方向时就直接 complete。
 - complete：所有问题都已 resolved 或 blocked，可以进入作答。不要再给 nextActions。
 - blocked：范围内确实没有能回答这个问题的材料。blockedReason 取 required_material_missing（材料不存在）或 source_unavailable（能用的来源里没有这类内容），并在 message 里说明。
 - needs_clarification：检索后发现问题本身有实质歧义，不问清楚就只能猜。message 写要问用户的那一个问题。这是代价很高的出口，只在确实无法推进时使用。

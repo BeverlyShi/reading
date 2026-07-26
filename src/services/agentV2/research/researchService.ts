@@ -44,6 +44,7 @@ import { buildEvidence } from './evidenceFactory';
 import { DEFAULT_RESEARCH_BUDGET, MAX_SUPERVISOR_ROUNDS } from './limits';
 import type { PlanValidationContext } from './planValidation';
 import { fingerprintQuery } from './queryFingerprint';
+import { filterRepeatActions } from './actionDedup';
 import { resolveResources, searchableBookIds, type ResolveResourcesInput } from './resourceResolver';
 import { buildResearchOutput } from './researchOutput';
 import { hydrateSession, newQuestionState, reconstructPlan } from './sessionState';
@@ -128,6 +129,9 @@ function attemptFor(
     outcome: resolved,
     source: outcome.action.source,
     queryFingerprint: fingerprintQuery(outcome.action.query),
+    ...(outcome.action.targetRefs && outcome.action.targetRefs.length > 0
+      ? { targetRefs: outcome.action.targetRefs }
+      : {}),
   };
 }
 
@@ -293,7 +297,8 @@ export function createResearchService(
       const outOfBudget = (): boolean =>
         budget.searchCalls <= 0 || Date.now() - startedAt >= budget.timeMs;
 
-      let exit: 'complete' | 'budget' | 'rounds' = 'rounds';
+      // 'stalled'：督导排不出任何新方向（过滤重复后为空）——已到证据边界，与 'rounds' 走同一条 partial 收口路径。
+      let exit: 'complete' | 'budget' | 'rounds' | 'stalled' = 'rounds';
 
       for (let round = 0; round < MAX_SUPERVISOR_ROUNDS; round += 1) {
         if (pendingActions.length > 0 && outOfBudget()) {
@@ -439,6 +444,15 @@ export function createResearchService(
 
         await Promise.all([...dirty].map(persist));
 
+        // 过滤重复劳动：督导排出的下一批里，凡这个问题已搜过、结果也看过的方向，
+        // 再搜信息增量恒为零，丢弃。本批尝试史已在上方 push 进 attemptHistory，故能拦下
+        // 「刚搜完又原样重排」。放在 onRound 之前算，让 droppedRepeatActions 进本轮快照。
+        // 非 continue 的决策 nextActions 恒为空（校验保证），此处 fresh/dropped 均为空，无副作用。
+        const { fresh: freshActions, dropped: droppedActions } = filterRepeatActions(
+          supervised.nextActions,
+          qid => states.get(qid)?.attemptHistory ?? [],
+        );
+
         input.onRound?.({
           // 1 基：评测层用 Math.max(..., round) 统计轮数，0 基会永远少算一轮
           round: round + 1,
@@ -451,6 +465,7 @@ export function createResearchService(
           newEvidenceCount: built.length,
           decision: supervised.kind,
           remainingSearchCalls: budget.searchCalls,
+          droppedRepeatActions: droppedActions.length,
           elapsedMs: Date.now() - startedAt,
         });
         if (built.length > 0) input.onProgress?.(`已找到 ${built.length} 条可引用的材料。`);
@@ -477,7 +492,13 @@ export function createResearchService(
           exit = 'complete';
           break;
         }
-        pendingActions = supervised.nextActions;
+        // continue，但过滤后一条新方向都不剩：督导已排不出任何未搜过的方向，
+        // 等于到了证据边界，强制收口——按现有证据走 partial，别空转到轮次上限。
+        if (freshActions.length === 0) {
+          exit = 'stalled';
+          break;
+        }
+        pendingActions = freshActions;
       }
 
       // 一条证据都没有、也没有任何问题收口：交给作答环只会得到一段空洞的「查不到」，
