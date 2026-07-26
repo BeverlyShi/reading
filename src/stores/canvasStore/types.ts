@@ -160,6 +160,12 @@ export interface CanvasStore {
    *  返回 { targetTitle? } 供 toast 文案（失败返回 null）。 */
   applyCardDrop: (plan: any, srcClusterId: string) => Promise<{ targetTitle?: string } | null>;
 
+  /** 节点弹出成独立岛：岛内簇拖出岛盒子 → 建新岛（落点钉住）把源簇挂过去，子树自动跟随；
+   *  源岛清空即回收。8s 可撤销。返回 { snapshot, error? }（失败返回 null）。 */
+  ejectClusterToNewIsland: (clusterId: string, pos: { x: number; y: number }) => Promise<{ snapshot?: any; error?: Error } | null>;
+  /** 撤销弹出：删新岛、必要时重建源岛、还原源簇父簇/岛/排序。返回 { skipped }（源簇已消失=true）。 */
+  undoEject: (snapshot: any) => Promise<{ skipped: boolean }>;
+
   /** 清空内存（切书时用） */
   reset: () => void;
 }

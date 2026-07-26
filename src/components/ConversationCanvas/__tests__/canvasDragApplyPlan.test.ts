@@ -289,6 +289,60 @@ describe('buildDropPlan', () => {
     });
   });
 
+  describe('eject 落点（拖出岛盒子 → 弹出成独立岛）', () => {
+    it('岛内普通簇 → ejectToNewIsland 带落点坐标', () => {
+      const src = buildCluster({ id: 'src-1', islandId: 'island-1', sortKey: 5 });
+      const plan = buildDropPlan(
+        { kind: 'eject' },
+        [src],
+        'src-1',
+        'island-1',
+        false,
+        { x: 300, y: 400 },
+      );
+
+      expect(plan).not.toBeNull();
+      if (plan) {
+        expect(plan.ejectToNewIsland).toEqual({ clusterId: 'src-1', x: 300, y: 400 });
+        expect(isPlanValid(plan)).toBe(true);
+      }
+    });
+
+    it('有子树的簇弹出 → 计划只标源簇（后代由 parent 链自动跟随，不入计划）', () => {
+      const src = buildCluster({ id: 'src-1', islandId: 'island-1' });
+      const child = buildCluster({ id: 'child-1', parentClusterId: 'src-1' });
+      const grand = buildCluster({ id: 'grand-1', parentClusterId: 'child-1' });
+      const plan = buildDropPlan(
+        { kind: 'eject' },
+        [src, child, grand],
+        'src-1',
+        'island-1',
+        false,
+        { x: 10, y: 20 },
+      );
+
+      expect(plan).not.toBeNull();
+      if (plan) {
+        expect(plan.ejectToNewIsland).toEqual({ clusterId: 'src-1', x: 10, y: 20 });
+        // 后代不进 reparent/reassign：执行侧只动源簇，子树靠 parentClusterId 不变跟随
+        expect(plan.reparent).toHaveLength(0);
+        expect(plan.reassignIsland).toHaveLength(0);
+      }
+    });
+
+    it('无落点坐标 → 返回 null（放弃弹出）', () => {
+      const src = buildCluster({ id: 'src-1', islandId: 'island-1' });
+      const plan = buildDropPlan({ kind: 'eject' }, [src], 'src-1', 'island-1', false, undefined);
+      expect(plan).toBeNull();
+    });
+
+    it('非法落点坐标（NaN）→ 返回 null', () => {
+      const src = buildCluster({ id: 'src-1', islandId: 'island-1' });
+      const plan = buildDropPlan({ kind: 'eject' }, [src], 'src-1', 'island-1', false, { x: NaN, y: 10 });
+      expect(plan).toBeNull();
+    });
+  });
+
   describe('forbidden / none 落点', () => {
     it('forbidden 无操作', () => {
       const src = buildCluster({ id: 'src-1' });

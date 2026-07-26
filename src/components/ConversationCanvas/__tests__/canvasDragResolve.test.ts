@@ -209,14 +209,24 @@ describe('resolveDropTarget', () => {
       expect(result.kind).toBe('blank');
     });
 
-    it('普通簇落画布空白 → none', () => {
+    it('岛内普通簇拖出岛盒子落画布空白 → eject', () => {
       const geom = buildGeometry(
         [{ id: 'island-1', x: 0, y: 0, w: 500, h: 500 }],
         [['card-1', { x: 100, y: 100, w: 100, h: 100 }]],
       );
       const ctx = buildContext('src-1', false, ['src-1']);
+      const result = resolveDropTarget({ x: 2000, y: 2000 }, geom, ctx); // 岛盒子外
+      expect(result.kind).toBe('eject');
+    });
+
+    it('岛内普通簇带子树拖出（subtreeIds 含后代）→ eject（后代由 parent 链自动跟随）', () => {
+      const geom = buildGeometry(
+        [{ id: 'island-1', x: 0, y: 0, w: 500, h: 500 }],
+        [['card-1', { x: 100, y: 100, w: 100, h: 100 }]],
+      );
+      const ctx = buildContext('src-1', false, ['src-1', 'child-1', 'child-2']);
       const result = resolveDropTarget({ x: 2000, y: 2000 }, geom, ctx);
-      expect(result.kind).toBe('none');
+      expect(result.kind).toBe('eject');
     });
   });
 
@@ -235,11 +245,18 @@ describe('resolveDropTarget', () => {
       expect(result.kind).toBe('none');
     });
 
-    it('空几何正常工作 → none', () => {
+    it('空几何 + 非游离源 → eject（落画布空白）', () => {
       const geom = buildGeometry([], [], []);
       const ctx = buildContext();
       const result = resolveDropTarget({ x: 100, y: 100 }, geom, ctx);
-      expect(result.kind).toBe('none');
+      expect(result.kind).toBe('eject');
+    });
+
+    it('空几何 + 游离源 → blank', () => {
+      const geom = buildGeometry([], [], []);
+      const ctx = buildContext('src-1', true, ['src-1']);
+      const result = resolveDropTarget({ x: 100, y: 100 }, geom, ctx);
+      expect(result.kind).toBe('blank');
     });
   });
 
@@ -254,11 +271,12 @@ describe('resolveDropTarget', () => {
       }
     });
 
-    it('卡矩形外 → 不匹配', () => {
+    it('卡矩形外 → 未命中卡（非游离源 → eject）', () => {
       const geom = buildGeometry([], [['card-1', { x: 0, y: 0, w: 100, h: 100 }]]);
       const ctx = buildContext();
       const result = resolveDropTarget({ x: 101, y: 50 }, geom, ctx);
-      expect(result.kind).toBe('none'); // 没有岛，画布空白且非游离卡
+      // 未命中卡也未命中岛：非游离源落画布空白 = eject（若命中卡则应是 insert/child）
+      expect(result.kind).toBe('eject');
     });
   });
 });
@@ -291,6 +309,11 @@ describe('ghostBadgeText', () => {
   it('blank', () => {
     const text = ghostBadgeText({ kind: 'blank' });
     expect(text).toBe('移动');
+  });
+
+  it('eject', () => {
+    const text = ghostBadgeText({ kind: 'eject' });
+    expect(text).toBe('移出分组');
   });
 
   it('forbidden 无反馈', () => {

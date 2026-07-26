@@ -3,13 +3,15 @@ import * as svc from '@/services/canvasService';
 import type { CanvasCluster } from '@/services/canvasService';
 import { orderIslandClusters, buildScatterPositions, buildDisbandSnapshot, planRestore } from '../canvasDisband';
 import { buildNodeDeleteSnapshot, planChildPromotion, planDeleteRestore, type NodeDeleteSnapshot } from '../canvasNodeDelete';
+import { buildEjectSnapshot, collectSubtreeIds, type EjectSnapshot } from '../canvasEject';
 import type { DropPlan } from '@/components/ConversationCanvas/canvasDragApplyPlan';
 import { collectBatchDeleteSnapshot, type BatchDeleteSnapshot } from '@/components/ConversationCanvas/canvasBatchDelete';
 import type { CanvasSlice, CanvasStore } from './types';
 
 type StructureSlice = Pick<CanvasStore,
   | 'disbandIsland' | 'undoDisband' | 'deleteNodeRow' | 'undoNodeDelete'
-  | 'batchDeleteIslands' | 'restoreBatchDelete' | 'applyCardDrop'>;
+  | 'batchDeleteIslands' | 'restoreBatchDelete' | 'applyCardDrop'
+  | 'ejectClusterToNewIsland' | 'undoEject'>;
 
 export const createStructureSlice: CanvasSlice<StructureSlice> = (set, get) => ({
   disbandIsland: async (islandId) => {
@@ -393,6 +395,114 @@ export const createStructureSlice: CanvasSlice<StructureSlice> = (set, get) => (
         console.warn('[canvas] 拖动落子失败恢复时重读对齐失败:', loadErr);
       }
       return null;
+    }
+  },
+
+  ejectClusterToNewIsland: async (clusterId, pos) => {
+    const state = get();
+    const scope = state.scope;
+    if (!scope) return null;
+
+    const cluster = state.clusters.find(c => c.id === clusterId);
+    if (!cluster) return null;
+
+    try {
+      // 1. 源簇脱离父簇成为顶层（后代 parentClusterId 不变 → 整棵子树自动跟随）
+      await svc.updateClusterParent(clusterId, null);
+
+      // 2. 建新岛（落点钉住，不被下次自动整理挪走）；内部把源簇挂到新岛
+      const newIsland = await svc.createIslandForCluster(scope, clusterId, cluster.title || '未命名', {
+        x: pos.x, y: pos.y, positionLocked: true,
+      });
+
+      // 3. 快照（原挂载态从写库前的 cluster 读；源岛整行 + 新岛 id 供撤销）
+      const snapshot = buildEjectSnapshot(cluster, state.islands, newIsland.id);
+
+      // 4. 新岛内唯一顶层，sortKey 归零
+      await svc.updateClusterSortKey(clusterId, 0);
+
+      // 5. 铁律：后代 island_id 恒为 null（顺手治愈历史残留）
+      const subtreeIds = collectSubtreeIds(clusterId, state.clusters);
+      for (const id of subtreeIds) {
+        if (id === clusterId) continue;
+        const desc = state.clusters.find(c => c.id === id);
+        if (desc?.islandId != null) await svc.assignClusterToIsland(id, null);
+      }
+
+      // 6. 源岛若因此清空 → 回收
+      await svc.deleteEmptyIslands(scope).catch(e => console.warn('[canvas] 清理空岛失败:', e));
+
+      // 7. 重读对齐
+      await get().loadScope(scope);
+
+      // 8. flash 脉冲（1600ms）— 弹出的源簇
+      set(s => {
+        const next = new Set(s.flashClusterIds ?? new Set());
+        next.add(clusterId);
+        return { flashClusterIds: next };
+      });
+      setTimeout(() => {
+        set(s => {
+          const next = new Set(s.flashClusterIds ?? new Set());
+          next.delete(clusterId);
+          return { flashClusterIds: next };
+        });
+      }, 1600);
+
+      return { snapshot };
+    } catch (e) {
+      const error = e instanceof Error ? e : new Error(String(e));
+      console.error('[canvas] 弹出为独立节点失败:', error);
+      // Best-effort 重读对齐，避免 DB 已部分变更而内存镜像停留在旧状态
+      try {
+        if (scope) await get().loadScope(scope);
+      } catch (loadErr) {
+        console.warn('[canvas] 失败恢复时重读对齐失败:', loadErr);
+      }
+      return { error };
+    }
+  },
+
+  undoEject: async (snapshot: EjectSnapshot) => {
+    const state = get();
+    const scope = state.scope;
+    if (!scope) return { skipped: false };
+
+    // 源簇已消失（被删等）→ 无从恢复，跳过
+    if (!state.clusters.some(c => c.id === snapshot.clusterId)) {
+      return { skipped: true };
+    }
+
+    try {
+      // 1. 删弹出新建的岛（其成员簇 island_id 随之解绑）
+      await svc.deleteIsland(snapshot.newIslandId);
+
+      // 2. 源岛若已被空岛回收 → 原样重建（仅原顶层簇场景 prevIslandId 非空）
+      if (snapshot.prevIslandId && snapshot.sourceIsland) {
+        const stillThere = state.islands.some(i => i.id === snapshot.prevIslandId);
+        if (!stillThere) await svc.insertIsland(snapshot.sourceIsland);
+      }
+
+      // 3. 还原源簇原挂载：父簇 + 岛 + 排序（后代 parentClusterId 全程未动，自动跟回）
+      await svc.updateClusterParent(snapshot.clusterId, snapshot.prevParentClusterId);
+      await svc.assignClusterToIsland(snapshot.clusterId, snapshot.prevIslandId);
+      if (snapshot.prevSortKey != null) {
+        await svc.updateClusterSortKey(snapshot.clusterId, snapshot.prevSortKey);
+      }
+
+      // 4. 清理可能残留的空岛 + 重读对齐
+      await svc.deleteEmptyIslands(scope).catch(e => console.warn('[canvas] 清理空岛失败:', e));
+      await get().loadScope(scope);
+
+      return { skipped: false };
+    } catch (e) {
+      console.error('[canvas] 撤销弹出失败:', e);
+      try {
+        if (scope) await get().loadScope(scope);
+      } catch (loadErr) {
+        console.warn('[canvas] 撤销弹出失败恢复时重读对齐失败:', loadErr);
+      }
+      return { skipped: false };
     }
   },
 

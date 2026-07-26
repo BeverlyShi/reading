@@ -345,9 +345,9 @@ export function useCardDrag(opts: {
       if (state.status === 'dragging' && state.dropTarget && onApplyDrop) {
         const { dropTarget } = state;
 
-        // blank 落位扣掉抓取偏移：卡按抓取时的手点相对位置落地，不让左上角跳到指针处
+        // blank/eject 落位扣掉抓取偏移：卡按抓取时的手点相对位置落地，不让左上角跳到指针处
         let dropPos: { x: number; y: number } | undefined;
-        if (dropTarget.kind === 'blank') {
+        if (dropTarget.kind === 'blank' || dropTarget.kind === 'eject') {
           const p = screenToFlow(state.currentX, state.currentY, screenToFlowPosition);
           dropPos = { x: p.x - state.grabOffX, y: p.y - state.grabOffY };
         }

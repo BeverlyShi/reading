@@ -24,6 +24,9 @@ export interface DropPlan {
   deleteSourceIslandId: string | null;
   /** 游离卡落空白时的移动目标位置 */
   moveIslandTo: { islandId: string; x: number; y: number } | null;
+  /** 岛内普通簇拖出岛盒子 → 弹出成独立岛（落点坐标）。执行侧据此建新岛并把源簇挂过去；
+   *  子树自动跟随（后代 parentClusterId 不变）。撤销/源岛清空重建等落在 store action。 */
+  ejectToNewIsland?: { clusterId: string; x: number; y: number } | null;
   /** 落为子级且目标簇处于折叠态时自动展开（原型行为：卡不许「消失」进折叠子树） */
   expandClusterId?: string | null;
 }
@@ -257,6 +260,16 @@ export function buildDropPlan(
       break;
     }
 
+    case 'eject': {
+      // 岛内普通簇拖出岛盒子 → 弹出成独立岛。仅带落点坐标，建岛/挂簇/快照撤销全在 store action。
+      // 落点非法则放弃（返回 null，调用方 isPlanValid 之外的兜底）。
+      if (!dropPos || !Number.isFinite(dropPos.x) || !Number.isFinite(dropPos.y)) {
+        return null;
+      }
+      plan.ejectToNewIsland = { clusterId: srcClusterId, x: dropPos.x, y: dropPos.y };
+      break;
+    }
+
     case 'forbidden':
     case 'none':
       // 无操作
@@ -284,6 +297,12 @@ export function isPlanValid(plan: DropPlan): boolean {
   if (plan.moveIslandTo) {
     if (!plan.moveIslandTo.islandId || typeof plan.moveIslandTo.islandId !== 'string') return false;
     if (!Number.isFinite(plan.moveIslandTo.x) || !Number.isFinite(plan.moveIslandTo.y)) {
+      return false;
+    }
+  }
+  if (plan.ejectToNewIsland) {
+    if (!plan.ejectToNewIsland.clusterId || typeof plan.ejectToNewIsland.clusterId !== 'string') return false;
+    if (!Number.isFinite(plan.ejectToNewIsland.x) || !Number.isFinite(plan.ejectToNewIsland.y)) {
       return false;
     }
   }

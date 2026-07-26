@@ -46,8 +46,9 @@ export type DropTarget =
     }
   | { kind: 'promote'; targetIslandId: string }
   | { kind: 'blank' }                  // 仅 srcIsSoloIsland 时有效
+  | { kind: 'eject' }                  // 岛内普通簇拖出岛盒子落画布空白 → 弹出成独立岛（子树跟随）
   | { kind: 'forbidden' }              // 目标是拖动簇自身或其子树成员
-  | { kind: 'none' };                  // 簇内卡落画布空白（无事发生）
+  | { kind: 'none' };                  // 指针非法等无事发生
 
 /**
  * 判定指针落在卡片的哪一区间（上 25% / 中 50% / 下 25%）。
@@ -206,13 +207,9 @@ export function resolveDropTarget(
     return { kind: 'promote', targetIslandId: islandId };
   }
 
-  // 3. 空白判定
-  // 仅游离卡可移动到画布空白；普通簇落到画布空白无事发生
-  if (ctx.srcIsSoloIsland) {
-    return { kind: 'blank' };
-  }
-
-  return { kind: 'none' };
+  // 3. 空白判定（指针在所有卡/岛之外 = 拖出了岛盒子）
+  // 游离卡 → blank（等价移动）；岛内普通簇 → eject（弹出成独立岛，子树跟随）
+  return ctx.srcIsSoloIsland ? { kind: 'blank' } : { kind: 'eject' };
 }
 
 /**
@@ -239,6 +236,8 @@ export function ghostBadgeText(target: DropTarget): string {
       return '提为顶层';
     case 'blank':
       return '移动';
+    case 'eject':
+      return '移出分组';
     case 'forbidden':
     case 'none':
       return '';

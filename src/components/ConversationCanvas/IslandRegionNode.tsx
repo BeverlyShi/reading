@@ -63,9 +63,13 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
   // BEV-333：拖动目标岛强制显形高亮（即使单簇岛也显示）
   // BEV-333 右键新建簇：空岛（0 卡）恒显形——底板就是空簇的可视本体，隐形等于消失
   const isEmpty = (data.cardCount ?? 0) === 0;
-  const isSingleCluster = data.totalClusterCount === 1 && !isEmpty;
-  // 框选命中与拖动目标同一套「强制显形+蓝描边」视觉
-  const isDropTarget = (data.isDropTarget ?? false) || (data.isBoxSelected ?? false);
+  // 游离节点（单簇岛）不再隐形化：与多簇岛同样渲染淡紫底板 + 完整岛头（用户要求「游离节点统一带容器」）。
+  // 框选命中：强高亮（14% 填充 + 光圈）。拖动落点：软化为**仅蓝描边**——不填充蓝底、不加光圈。
+  // 否则拖节点出岛时鼠标划过的每个岛都会闪一块蓝（promote 落点反馈过重）；只留「可落入」的边框提示即可。
+  const isBoxSelected = data.isBoxSelected ?? false;
+  const isDragTarget = data.isDropTarget ?? false;
+  const accentBorder = isBoxSelected || isDragTarget; // 蓝描边：框选 + 拖动落点都要
+  const strongFill = isBoxSelected;                   // 填充 + 光圈：仅框选
 
   return (
     <div
@@ -74,37 +78,29 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
         // BEV-333：岛体不再是拖拽面（旧「拖岛移动」退役）；pill 在更高 z 层覆于其上仍可点，岛外空白仍可平移。
         // 视觉对齐：
         // - 多簇岛（default）：1px 实线淡描边（accent 16% 混入）+ 10% 钴蓝底
-        // - 单簇岛（isSingleCluster）：default 不可见、hover 淡入虚线框（accent 8% 描边无底）
-        // - 拖动目标（isDropTarget）：强制显形 + 高亮描边 + 外圈 ring
-        borderStyle: (isSingleCluster && hovered) || (isDropTarget && isSingleCluster) ? 'dashed' : 'solid',
-        borderColor: isDropTarget
+        // - 岛（单簇/多簇一视同仁）：1px 实线淡描边（accent 16% 混入）+ 10% 钴蓝底
+        // - 拖动落点（isDragTarget）：仅 accent 蓝描边显形（不填充、不加光圈——避免出岛时划过的岛闪蓝块）
+        // - 框选命中（isBoxSelected）：强高亮 = accent 蓝描边 + 14% 填充 + 外圈 ring
+        borderStyle: 'solid',
+        borderColor: accentBorder
           ? 'var(--canvas-accent)'
-          : isSingleCluster && !hovered
-            ? 'transparent'
-            : isSingleCluster && hovered
-              ? 'color-mix(in srgb, var(--canvas-accent) 8%, var(--canvas-node-bd))'
-              : 'color-mix(in srgb, var(--canvas-accent) 16%, var(--canvas-node-bd))',
-        background: isDropTarget
+          : 'color-mix(in srgb, var(--canvas-accent) 16%, var(--canvas-node-bd))',
+        background: strongFill
           ? 'color-mix(in srgb, var(--canvas-accent) 14%, transparent)'
-          : isSingleCluster ? 'transparent' : 'color-mix(in srgb, var(--canvas-accent) 10%, transparent)',
-        boxShadow: isDropTarget
+          : 'color-mix(in srgb, var(--canvas-accent) 10%, transparent)',
+        boxShadow: strongFill
           ? '0 0 0 3px color-mix(in srgb, var(--canvas-accent) 14%, transparent)'
           : undefined,
       }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      {/* header：岛名双击改名、pin 按钮（nodrag 防止触发拖动）；单簇岛时默认隐形、hover 淡入 */}
+      {/* header：岛名双击改名、pin 按钮（nodrag 防止触发拖动）。游离节点（单簇岛）与多簇岛一致，恒显完整岛头 */}
       <div
         className="absolute left-4 top-2.5 flex items-center gap-2 transition-opacity duration-150"
-        style={{
-          opacity: isSingleCluster && !hovered ? 0 : 1,
-          pointerEvents: isSingleCluster && !hovered ? 'none' : 'auto',
-        }}
       >
-        {/* BEV-333 公民统一：单簇岛（hover 显形态）不渲标题/计数——岛名与卡标题必然重复（单卡簇=「节点」），
-            显形只为暴露操作按钮（pin 等）；多簇岛与空簇岛照旧完整岛头 */}
-        {!isSingleCluster && (editing ? (
+        {/* 岛名（单簇岛=游离节点时，岛名与卡标题一致，作为容器标签一并显示） */}
+        {editing ? (
           <input
             ref={inputRef}
             value={val}
@@ -127,13 +123,11 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
           >
             {data.title || '未命名岛'}
           </span>
-        ))}
-        {/* 「N 簇 · N 卡」文案（tabular-nums 对齐数字） */}
-        {!isSingleCluster && (
-          <span className="shrink-0 rounded-full bg-transparent text-[11px] font-medium text-[var(--canvas-sum)]" style={{ fontVariantNumeric: 'tabular-nums' }}>
-            {data.clusterCount} 簇 · {data.cardCount ?? 0} 卡
-          </span>
         )}
+        {/* 「N 簇 · N 卡」文案（tabular-nums 对齐数字） */}
+        <span className="shrink-0 rounded-full bg-transparent text-[11px] font-medium text-[var(--canvas-sum)]" style={{ fontVariantNumeric: 'tabular-nums' }}>
+          {data.clusterCount} 簇 · {data.cardCount ?? 0} 卡
+        </span>
         {data.editable && (
           <button
             type="button"

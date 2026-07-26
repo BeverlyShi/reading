@@ -88,6 +88,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const dedupRunning = useCanvasStore(s => s.dedupRunning);
   // BEV-333：卡片拖动落子
   const applyCardDrop = useCanvasStore(s => s.applyCardDrop);
+  // 节点弹出成独立岛（拖出岛盒子）+ 撤销
+  const ejectClusterToNewIsland = useCanvasStore(s => s.ejectClusterToNewIsland);
+  const undoEject = useCanvasStore(s => s.undoEject);
   const { fitView, zoomIn, zoomOut } = useReactFlow();
 
   // 统一范围（BEV-176 / B-2）：优先 scope，否则回退 book 镜头（向后兼容现有 bookId 调用方）。
@@ -457,6 +460,38 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
 
   // BEV-333：卡片拖动落子回调——toast 文案按落点意图区分（排序≠归属，不能都说「移到 X 下」）
   const onApplyCardDrop = useCallback(async (plan: DropPlan, srcClusterId: string, dropTarget: DropTarget) => {
+    // 弹出成独立岛（拖出岛盒子）：走独立 action + 8s 可撤销，不经通用落子执行器
+    if (dropTarget.kind === 'eject' && plan.ejectToNewIsland) {
+      const cluster = clusterById.get(srcClusterId);
+      const clusterTitle = cluster?.title || '（未命名）';
+      const { x, y } = plan.ejectToNewIsland;
+      const result = await ejectClusterToNewIsland(srcClusterId, { x, y });
+      if (!result) return;
+      if (result.error) {
+        toast.error(`移出失败: ${result.error.message}`, { duration: 5000 });
+        return;
+      }
+      toast.success(`已把「${clusterTitle}」移出分组`, {
+        duration: 8000,
+        action: {
+          label: '撤销',
+          onClick: async () => {
+            try {
+              const undoResult = await undoEject(result.snapshot);
+              if (undoResult.skipped) {
+                toast.error('无法撤销：节点已变更');
+              } else {
+                toast.success(`已把「${clusterTitle}」移回分组`);
+              }
+            } catch (e) {
+              toast.error(`撤销失败: ${e instanceof Error ? e.message : String(e)}`);
+            }
+          },
+        },
+      });
+      return;
+    }
+
     const result = await applyCardDrop(plan, srcClusterId);
     if (!result) return;
     if (dropTarget.kind === 'child') {
@@ -470,7 +505,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       toast.success(island?.title ? `已提为「${island.title}」的顶层` : '已提为顶层');
     }
     // blank 类型（游离卡移动）无提示
-  }, [applyCardDrop, clusterById, islandById]);
+  }, [applyCardDrop, ejectClusterToNewIsland, undoEject, clusterById, islandById]);
 
   // BEV-333 框选 PR1：一次性框选（按钮/Shift 起框 → 圈选判定 → 跟手菜单 → 成簇）
   const boxSelect = useBoxSelect({
