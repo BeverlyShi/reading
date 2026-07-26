@@ -12,6 +12,7 @@
  */
 
 import { chatComplete } from '../../llm/llmClient';
+import { withLlmTrace } from '../traceLlm';
 import { parseJsonLoose } from '../../jsonParse';
 import { rethrowIfAborted, type ChatResult, type LlmMessage } from '../../llm/types';
 import { AGENT_V2_SCHEMA_VERSION, ProtocolValidationError, type AnswerValidation } from '../protocol';
@@ -38,14 +39,14 @@ export interface CreateReviewServiceOptions {
 }
 
 function defaultCompletion(apiKey?: string): ReviewCompletion {
-  return (messages, signal) => chatComplete('answerReviewer', messages, {
+  return (messages, signal) => withLlmTrace('作答校验', messages, () => chatComplete('answerReviewer', messages, {
     thinking: false,
     responseFormat: 'json',
     temperature: 0.1,
     maxTokens: 1200,
     apiKey,
     signal,
-  });
+  }));
 }
 
 function repairMessage(error: unknown): LlmMessage {

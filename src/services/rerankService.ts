@@ -5,7 +5,7 @@
  */
 
 import { appFetch } from './httpClient';
-import { getSiliconflowKey } from './embeddingService';
+import { getSiliconflowKey, requireEmbeddingProxyUrl } from './embeddingService';
 import { getDb } from './db';
 import { isTauri } from './env';
 
@@ -164,7 +164,7 @@ export async function rerankDocuments(query: string, documents: string[]): Promi
     return [];
   }
 
-  const url = `${import.meta.env.VITE_EMBEDDING_PROXY_URL}/v1/rerank`;
+  const url = `${requireEmbeddingProxyUrl()}/v1/rerank`;
 
   for (let attempt = 0; ; attempt++) {
     let res: Response;

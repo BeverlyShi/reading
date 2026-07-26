@@ -11,6 +11,7 @@
 import { chatComplete } from '../../llm/llmClient';
 import { parseJsonLoose } from '../../jsonParse';
 import { rethrowIfAborted, type ChatResult, type LlmMessage } from '../../llm/types';
+import { withLlmTrace } from '../traceLlm';
 import { ProtocolValidationError, type ProbeDecision } from '../protocol';
 import type { ProbeInput, ProbeService } from '../services';
 import { normalizeProbeDecision } from './normalize';
@@ -30,14 +31,15 @@ export interface CreateProbeServiceOptions {
 }
 
 function defaultCompletion(apiKey?: string): ProbeCompletion {
-  return (messages, signal) => chatComplete('probe', messages, {
+  // 「探测轮」label：console/落盘沿用 V1 口径（含探测轮上下文体积打点）
+  return (messages, signal) => withLlmTrace('探测轮', messages, () => chatComplete('probe', messages, {
     thinking: false,
     responseFormat: 'json',
     temperature: 0.1,
     maxTokens: 700,
     apiKey,
     signal,
-  });
+  }));
 }
 
 function repairMessage(error: unknown): LlmMessage {

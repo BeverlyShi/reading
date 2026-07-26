@@ -12,6 +12,7 @@
  */
 
 import { chatComplete } from '../../llm/llmClient';
+import { withLlmTrace } from '../traceLlm';
 import { rethrowIfAborted, type ChatResult, type LlmMessage } from '../../llm/types';
 import { AGENT_V2_SCHEMA_VERSION, ProtocolValidationError, type AnswerDraft } from '../protocol';
 import type { ComposeAnswerInput, RepairAnswerInput } from '../services';
@@ -35,13 +36,13 @@ export interface CreateComposerServiceOptions {
 }
 
 function defaultCompletion(apiKey?: string): ComposerCompletion {
-  return (messages, signal) => chatComplete('answerComposer', messages, {
+  return (messages, signal) => withLlmTrace('作答生成', messages, () => chatComplete('answerComposer', messages, {
     thinking: false,
     temperature: 0.3,
     maxTokens: 2000,
     apiKey,
     signal,
-  });
+  }));
 }
 
 function emptyOutputRepairMessage(): LlmMessage {

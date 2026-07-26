@@ -5,7 +5,7 @@ import type { ResearchPhaseResult } from './research';
 import { AGENT_V2_SCHEMA_VERSION } from './shared';
 
 export class ProtocolValidationError extends Error {
-  constructor(public readonly protocol: string, detail: string) {
+  constructor(public readonly protocol: string, public readonly detail: string) {
     super(`Invalid ${protocol}: ${detail}`);
     this.name = 'ProtocolValidationError';
   }

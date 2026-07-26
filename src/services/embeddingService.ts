@@ -13,7 +13,21 @@ import { getDb } from './db';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
 import type { ParagraphChunk } from '../types/mindmap';
 
-const SILICONFLOW_EMBEDDINGS_URL = `${import.meta.env.VITE_EMBEDDING_PROXY_URL}/v1/embeddings`;
+/**
+ * .env 是 gitignore 的，git worktree（如 .claude/worktrees/_preview）里天然没有，
+ * 此时 URL 会拼成 "undefined/v1/embeddings" 被 fetch scope 拦下，报错完全看不出根因。
+ * 这里显式导出守卫，把「环境变量没配」直接说出来。
+ */
+export const EMBEDDING_PROXY_URL: string | undefined = import.meta.env.VITE_EMBEDDING_PROXY_URL;
+
+export function requireEmbeddingProxyUrl(): string {
+  if (!EMBEDDING_PROXY_URL) {
+    throw new Error(
+      'VITE_EMBEDDING_PROXY_URL 未配置：检查运行目录下的 .env（worktree 需从主仓库复制一份并重启 dev server）',
+    );
+  }
+  return EMBEDDING_PROXY_URL;
+}
 
 export const EMBEDDING_MODEL = 'BAAI/bge-m3';
 export const EMBEDDING_DIM = 1024;
@@ -105,7 +119,7 @@ export async function embedBatch(texts: string[], apiKey: string): Promise<numbe
   for (let attempt = 0; ; attempt++) {
     let res: Response;
     try {
-      res = await appFetch(SILICONFLOW_EMBEDDINGS_URL, {
+      res = await appFetch(`${requireEmbeddingProxyUrl()}/v1/embeddings`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,

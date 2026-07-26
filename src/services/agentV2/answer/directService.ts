@@ -12,6 +12,7 @@
  */
 
 import { chatComplete } from '../../llm/llmClient';
+import { withLlmTrace } from '../traceLlm';
 import { rethrowIfAborted, type ChatResult, type LlmMessage } from '../../llm/types';
 import {
   AGENT_V2_SCHEMA_VERSION,
@@ -57,13 +58,13 @@ export interface CreateDirectAnswerServiceOptions {
 }
 
 function defaultCompletion(apiKey?: string): DirectCompletion {
-  return (messages, signal) => chatComplete('answerDirect', messages, {
+  return (messages, signal) => withLlmTrace('直接作答', messages, () => chatComplete('answerDirect', messages, {
     thinking: false,
     temperature: 0.4,
     maxTokens: 1200,
     apiKey,
     signal,
-  });
+  }));
 }
 
 export function createDirectAnswerService(

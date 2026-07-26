@@ -59,7 +59,25 @@ kind 四选一：
 
 ### 输出要求
 
-只输出符合 ResearchSupervisorDecision Schema 的 JSON，不要输出 schemaVersion（由程序补齐）。
+只输出一个 JSON 对象，形状如下（不要输出 schemaVersion，由程序补齐）：
+
+{
+  "kind": "continue | complete | blocked | needs_clarification",
+  "questionEvaluations": [
+    { "questionId": "q1", "status": "resolved | in_progress | blocked", "outcome": "useful | empty | irrelevant | failed", "findingSummary": "status=resolved 时必填", "remainingGap": "status 非 resolved 时说明还缺什么" }
+  ],
+  "evidenceRegistrations": [
+    { "questionId": "q1", "resultRef": "逐字复制 batch 中的 resultRef", "claim": "这条材料支撑的论断", "relation": "supports | contradicts" }
+  ],
+  "nextActions": [
+    { "actionId": "a1", "questionId": "q1", "source": "book | web", "query": "投给检索引擎的检索词", "targetRefs": ["可选，只能复制真实 ref"], "freshness": "可选，仅 web：day | week | month | year" }
+  ],
+  "planPatch": { "addQuestions": [ ... ] },
+  "blockedReason": "仅 kind=blocked：source_unavailable | required_material_missing",
+  "message": "仅 kind=blocked / needs_clarification"
+}
+
+nextActions 每条 actionId 用 a1、a2……在本批内唯一；source 必须是该问题 requiredSources 里的一种；kind 非 continue 时 nextActions 为空数组。planPatch 不追加问题时整个字段省略。
 
 禁止输出：
 

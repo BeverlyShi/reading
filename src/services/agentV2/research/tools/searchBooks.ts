@@ -15,6 +15,7 @@ import {
   type SemanticSearchHit,
 } from '../../../semanticSearchService';
 import { bookRef, parseRef, type NormalizedSearchResult, type SearchAction } from '../../protocol';
+import { traceRetrieval } from '../../../aiChatTrace';
 import { BOOK_SEARCH_TOP_K } from '../limits';
 import { bookResultRef } from './resultRef';
 
@@ -96,6 +97,8 @@ export async function searchBooks(
   const hits = bookIds.length === 1
     ? await single(bookIds[0], input.action.query, BOOK_SEARCH_TOP_K, { rerank: true })
     : await across(bookIds, input.action.query, BOOK_SEARCH_TOP_K, { rerank: true });
+  // BEV-366：细粒度检索 trace（逐条命中 console + 落盘），口径与 V1 aiChatTools 一致
+  traceRetrieval(input.action.query, hits, bookIds.length > 1);
 
   // 同一 chunk 可能被跨书合并重复带回，按 resultRef 去重
   const seen = new Set<string>();
