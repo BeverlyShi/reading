@@ -22,3 +22,12 @@ export const DEFAULT_RESEARCH_BUDGET: ResearchBudget = {
   readCalls: 6,
   timeMs: 120_000,
 };
+
+/** 一批检索的并发上限。再高只会同时压向量库与联网供应商，换不来更快的收敛 */
+export const MAX_BATCH_CONCURRENCY = 3;
+
+/** 单条检索动作的超时。超时按失败记一次尝试，不拖垮整批 */
+export const ACTION_TIMEOUT_MS = 20_000;
+
+/** 单条书内检索取回的段数上限 */
+export const BOOK_SEARCH_TOP_K = 6;

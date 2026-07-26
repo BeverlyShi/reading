@@ -1,0 +1,110 @@
+/**
+ * research/tools/searchBooks.ts — 书内语义检索适配（BEV-363）
+ *
+ * 薄适配层：semanticSearchService 的命中 → NormalizedSearchResult。刻意不复用 V1 的
+ * aiChatTools.executeToolCalls——那条路径与 BookContext / 认怂账本 / 画布深度耦合，
+ * 套进 V2 等于把旧链路的状态一起拖进来。
+ *
+ * 命中的 chunk 自带整段原文与 CFI，代码在这里就把它们收下（BEV-363 决策一/二）：
+ * 模型全程只看到 snippet 与 resultRef，没有机会撰写或篡改引文。
+ */
+
+import {
+  searchAcrossBooks,
+  searchSimilarChunks,
+  type SemanticSearchHit,
+} from '../../../semanticSearchService';
+import { bookRef, parseRef, type NormalizedSearchResult, type SearchAction } from '../../protocol';
+import { BOOK_SEARCH_TOP_K } from '../limits';
+import { bookResultRef } from './resultRef';
+
+export interface BookSearchDeps {
+  searchSimilarChunks: (
+    bookId: string, query: string, topK: number, opts?: { rerank?: boolean },
+  ) => Promise<SemanticSearchHit[]>;
+  searchAcrossBooks: (
+    bookIds: string[], query: string, kPerBook: number, opts?: { rerank?: boolean },
+  ) => Promise<SemanticSearchHit[]>;
+}
+
+export interface BookSearchInput {
+  action: SearchAction;
+  /** 本次可检索的书 id 全集（来自 resourceResolver.searchableBookIds） */
+  searchableBookIds: string[];
+  /** bookId → 书名。SemanticSearchHit 只带 bookId，而 BookEvidence 要书名 */
+  bookTitles: Map<string, string>;
+}
+
+/** 摘要用的片段长度：够 Supervisor 判断相关性，又不至于把整段原文灌进模型上下文 */
+const SNIPPET_CHARS = 200;
+
+/**
+ * action.targetRefs 把检索收窄到指定资源。章节 ref 归到所属书——语义检索的粒度是书，
+ * 章节级过滤留给作答层按 CFI 定位，这里不假装能做到。
+ */
+function targetBookIds(input: BookSearchInput): string[] {
+  const refs = input.action.targetRefs ?? [];
+  if (refs.length === 0) return input.searchableBookIds;
+  const wanted = new Set<string>();
+  for (const ref of refs) {
+    const parsed = parseRef(ref);
+    if (parsed && (parsed.kind === 'book' || parsed.kind === 'chapter')) wanted.add(parsed.id);
+  }
+  const narrowed = input.searchableBookIds.filter(id => wanted.has(id));
+  // 收窄后为空说明指定资源都不可检索：返回空而非退回全集，
+  // 悄悄扩大范围比搜不到更糟——那会拿别的书的内容去回答一个限定了书的问题。
+  return narrowed;
+}
+
+function toResult(
+  hit: SemanticSearchHit,
+  action: SearchAction,
+  bookTitles: Map<string, string>,
+): NormalizedSearchResult {
+  const { chunk } = hit;
+  const bookTitle = bookTitles.get(chunk.bookId) ?? chunk.bookId;
+  return {
+    resultRef: bookResultRef(chunk.bookId, chunk.id),
+    actionId: action.actionId,
+    questionId: action.questionId,
+    source: 'book',
+    title: hit.chapterTitle ? `${bookTitle} · ${hit.chapterTitle}` : bookTitle,
+    snippet: chunk.text.slice(0, SNIPPET_CHARS),
+    // 缺 cfiStart 的 chunk 拼不出合法 BookEvidence.locator，只能供判断不能当证据
+    citable: Boolean(chunk.cfiStart),
+    book: {
+      bookRef: bookRef(chunk.bookId),
+      bookTitle,
+      ...(hit.chapterTitle ? { chapterTitle: hit.chapterTitle } : {}),
+      chunkId: chunk.id,
+      text: chunk.text,
+      ...(chunk.cfiStart ? { cfiStart: chunk.cfiStart } : {}),
+      ...(chunk.cfiEnd ? { cfiEnd: chunk.cfiEnd } : {}),
+    },
+  };
+}
+
+export async function searchBooks(
+  input: BookSearchInput,
+  deps: Partial<BookSearchDeps> = {},
+): Promise<NormalizedSearchResult[]> {
+  const single = deps.searchSimilarChunks ?? searchSimilarChunks;
+  const across = deps.searchAcrossBooks ?? searchAcrossBooks;
+  const bookIds = targetBookIds(input);
+  if (bookIds.length === 0) return [];
+
+  const hits = bookIds.length === 1
+    ? await single(bookIds[0], input.action.query, BOOK_SEARCH_TOP_K, { rerank: true })
+    : await across(bookIds, input.action.query, BOOK_SEARCH_TOP_K, { rerank: true });
+
+  // 同一 chunk 可能被跨书合并重复带回，按 resultRef 去重
+  const seen = new Set<string>();
+  const results: NormalizedSearchResult[] = [];
+  for (const hit of hits) {
+    const result = toResult(hit, input.action, input.bookTitles);
+    if (seen.has(result.resultRef)) continue;
+    seen.add(result.resultRef);
+    results.push(result);
+  }
+  return results;
+}
