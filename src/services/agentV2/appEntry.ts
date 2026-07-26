@@ -36,7 +36,7 @@ import { createProbeService } from './probe';
 import { createResearchService } from './research';
 import { createAnswerService } from './answer/answerService';
 import { startAgentTask, type AgentController } from './controller';
-import { AgentV2TraceEventSink } from './traceAdapter';
+import { AgentV2TraceEventSink, traceV2TurnStart } from './traceAdapter';
 import type { AgentEventSink, AgentWorkflowServices } from './services';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 import type { BookContext, SendMessageCallbacks } from '../aiChatService';
@@ -167,6 +167,8 @@ export async function sendMessageV2(
 ): Promise<void> {
   const persistTurns = opts.persistTurns !== false;
   const task = buildFrozenTask(bookCtx, userContent);
+  // console 横幅 + turn_start 落盘（推进 turn 计数，后续事件都归属本 turn）
+  traceV2TurnStart(task.request.userMessage);
   const repository = new SqlAgentRepository();
   const decisionStore = useAgentDecisionStore.getState();
 
