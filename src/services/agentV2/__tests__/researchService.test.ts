@@ -256,6 +256,30 @@ describe('createResearchService', () => {
     expect(supervisor.superviseDecision).toHaveBeenCalledTimes(1);
   });
 
+  it('外发进度文案与每轮计量，供 UI 与 BEV-365 看板各取所需', async () => {
+    const onProgress = vi.fn();
+    const onRound = vi.fn();
+    await service().research({ ...call(), onProgress, onRound });
+    expect(onProgress.mock.calls.map(c => c[0])).toEqual([
+      '开始查证。',
+      '正在检索：经验主义 批判',
+      '已找到 1 条可引用的材料。',
+    ]);
+    expect(onRound).toHaveBeenCalledTimes(1);
+    expect(onRound.mock.calls[0][0]).toMatchObject({
+      round: 0,
+      planType: 'single',
+      questionCount: 1,
+      actionCount: 1,
+      failedActions: 0,
+      emptyActions: 0,
+      resultCount: 1,
+      newEvidenceCount: 1,
+      decision: 'complete',
+      remainingSearchCalls: 11,
+    });
+  });
+
   it('重启续跑：已 resolved 的问题不重搜、不重跑 Planner、证据不重复登记', async () => {
     const store = memoryStore();
     await service({}, store).research(call());

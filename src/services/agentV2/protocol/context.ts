@@ -391,6 +391,25 @@ export interface NormalizedSearchResult {
   web?: NormalizedWebResult;
 }
 
+/**
+ * 每轮督导结束时的计量（BEV-363 / BEV-365）。
+ * 单独成型而不是塞进 research_progress 的文本里：进度文案是给用户看的，
+ * 而这些数字要进看板做趋势，拼成字符串等于让下游再解析一次自己的日志。
+ */
+export interface ResearchRoundMetrics {
+  round: number;
+  planType: 'single' | 'decomposed';
+  questionCount: number;
+  actionCount: number;
+  failedActions: number;
+  emptyActions: number;
+  resultCount: number;
+  newEvidenceCount: number;
+  decision: 'continue' | 'complete' | 'blocked' | 'needs_clarification';
+  remainingSearchCalls: number;
+  elapsedMs: number;
+}
+
 export type SearchActionStatus = 'ok' | 'empty' | 'failed';
 
 /** 一条检索动作的执行结果。有没有用是 Supervisor 的判断，这里只记「失败/空/有命中」 */

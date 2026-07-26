@@ -233,7 +233,17 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
         recover: input.recover,
         now,
         validate: assertResearchPhaseResult,
-        execute: () => services.research.research({ ...call(id, signal), task, decision: probe }),
+        execute: () => services.research.research({
+          ...call(id, signal),
+          task,
+          decision: probe,
+          onProgress: message => emitRuntimeEvent(
+            services.eventSink, task, { type: 'research_progress', message }, now,
+          ),
+          onRound: metrics => emitRuntimeEvent(
+            services.eventSink, task, { type: 'research_round', ...metrics }, now,
+          ),
+        }),
       });
       emitRuntimeEvent(services.eventSink, task, { type: 'phase_completed', phase: 'research' }, now);
       return result;

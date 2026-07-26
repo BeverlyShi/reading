@@ -5,6 +5,7 @@ import type {
   AgentSchemaVersion,
   AgentTerminalKind,
 } from './shared';
+import type { ResearchRoundMetrics } from './context';
 
 interface RuntimeEventBase {
   schemaVersion: AgentSchemaVersion;
@@ -33,6 +34,11 @@ export type AgentRuntimeEvent =
       reason: 'unknown_ref' | 'type_mismatch';
     })
   | (RuntimeEventBase & { type: 'research_progress'; message: string })
+  /**
+   * BEV-363：每轮督导的计量。经 sinkAgentRuntimeEvent 落盘时自带 runId/taskId/phase，
+   * 与 BEV-365 的口径天然对齐，不必再起一套 V2 专用的埋点通道。
+   */
+  | (RuntimeEventBase & { type: 'research_round' } & ResearchRoundMetrics)
   | (RuntimeEventBase & { type: 'answer_stream'; chunk: string })
   | (RuntimeEventBase & {
       type: 'task_completed' | 'task_partial' | 'task_cancelled';

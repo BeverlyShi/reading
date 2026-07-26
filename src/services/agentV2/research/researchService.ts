@@ -194,6 +194,9 @@ export function createResearchService(
         questions = plan.questions;
         pendingActions = plan.initialActions;
         for (const question of questions) states.set(question.questionId, newQuestionState(question.questionId));
+        input.onProgress?.(questions.length > 1
+          ? `已把问题拆成 ${questions.length} 个方向，开始查证。`
+          : '开始查证。');
       }
 
       const evidence: Evidence[] = questions.length > 0 && persistedState
@@ -242,6 +245,9 @@ export function createResearchService(
           break;
         }
 
+        if (pendingActions.length > 0) {
+          input.onProgress?.(`正在检索：${pendingActions.map(a => a.query).join('、')}`);
+        }
         const batch = pendingActions.length > 0
           ? await executeSearchBatch(pendingActions, runAction, { signal: input.signal })
           : [];
@@ -327,6 +333,21 @@ export function createResearchService(
         }
 
         await Promise.all([...states.keys()].map(persist));
+
+        input.onRound?.({
+          round,
+          planType: plan.planType,
+          questionCount: questions.length,
+          actionCount: batch.length,
+          failedActions: batch.filter(o => o.status === 'failed').length,
+          emptyActions: batch.filter(o => o.status === 'empty').length,
+          resultCount: batch.reduce((sum, o) => sum + o.results.length, 0),
+          newEvidenceCount: built.length,
+          decision: supervised.kind,
+          remainingSearchCalls: budget.searchCalls,
+          elapsedMs: Date.now() - startedAt,
+        });
+        if (built.length > 0) input.onProgress?.(`已找到 ${built.length} 条可引用的材料。`);
 
         if (supervised.kind === 'blocked') {
           await deps.store.setResearchSessionStatus(researchSessionId, 'blocked');

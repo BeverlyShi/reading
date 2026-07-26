@@ -16,6 +16,7 @@ import type {
   ResearchOutput,
   ResearchPhaseResult,
   ResearchPlan,
+  ResearchRoundMetrics,
   ResearchSource,
   ResearchSupervisorDecision,
   RollingSummary,
@@ -69,6 +70,12 @@ export interface ProbeInput extends PhaseCall {
 export interface ResearchInput extends PhaseCall {
   task: FrozenTask;
   decision: Extract<ProbeDecision, { kind: 'investigate' }>;
+  /**
+   * BEV-363：研究进展与每轮计量外发。同 ProbeInput.onRefRejected 的理由——
+   * 运行时事件需要 taskId/runId，而 ResearchService 不该依赖 FrozenTask 与 eventSink。
+   */
+  onProgress?: (message: string) => void;
+  onRound?: (metrics: ResearchRoundMetrics) => void;
 }
 
 /**
