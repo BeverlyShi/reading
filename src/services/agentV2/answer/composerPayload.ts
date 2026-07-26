@@ -59,8 +59,16 @@ function evidenceEntry(evidence: Evidence, alias: string): unknown {
 }
 
 export function evidenceBlock(researchOutput: ResearchOutput, aliasMap: CitationAliasMap): unknown {
-  return researchOutput.evidenceLedger.map(evidence =>
-    evidenceEntry(evidence, aliasMap.evidenceIdToAlias.get(evidence.id)!));
+  return researchOutput.evidenceLedger.map(evidence => {
+    const alias = aliasMap.evidenceIdToAlias.get(evidence.id);
+    // aliasMap 必须由同一个 researchOutput 现算（见文件头注释）；查不到说明调用方传了
+    // 不匹配的一对，静默用 undefined 会被 JSON.stringify 丢字段，模型收到一条无 alias
+    // 的证据却毫无感知——宁可在这里报错，也不要把契约违反悄悄传给模型。
+    if (!alias) {
+      throw new Error(`[agentV2] evidenceBlock: no alias found for evidence ${evidence.id}`);
+    }
+    return evidenceEntry(evidence, alias);
+  });
 }
 
 export function coverageBlock(researchOutput: ResearchOutput, aliasMap: CitationAliasMap): unknown {

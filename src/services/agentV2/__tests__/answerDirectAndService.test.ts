@@ -34,7 +34,28 @@ describe('createDirectAnswerService', () => {
     });
   });
 
-  it('空输出触发一次修复重试，两次都空则抛 ProtocolValidationError', async () => {
+  it('第一次空输出、第二次成功 → 重试后返回成功结果', async () => {
+    const complete = vi.fn()
+      .mockResolvedValueOnce(chatResult('   '))
+      .mockResolvedValueOnce(chatResult('修复后的回答'));
+    const service = createDirectAnswerService({ complete });
+    const answer = await service.answerDirect({
+      operationId: 'op',
+      idempotencyKey: 'op',
+      signal: new AbortController().signal,
+      task: frozenTask(),
+      decision: directOnlyDecision,
+    });
+    expect(answer).toEqual({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      body: '修复后的回答',
+      evidenceIds: [],
+      coverage: 'complete',
+    });
+    expect(complete).toHaveBeenCalledTimes(2);
+  });
+
+  it('两次都空则抛 ProtocolValidationError', async () => {
     const complete = vi.fn().mockResolvedValue(chatResult(''));
     const service = createDirectAnswerService({ complete });
     await expect(service.answerDirect({

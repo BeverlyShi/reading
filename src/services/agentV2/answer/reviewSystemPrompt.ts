@@ -43,4 +43,4 @@ export const REVIEW_SYSTEM_PROMPT = `你是 Reading 应用的作答审查模型�
 { "issues": [ { "code": "六项检查之一", "claimText": "可选，引发问题的原句片段", "evidenceIds": ["可选，涉及的证据别名"], "message": "问题说明" } ] }
 \`\`\`
 
-evidenceIds 只能填 evidence 块中出现过的 alias，不得自创。正文完全合格时输出 \`{ "issues": [] }\`。不要输出 passed 字段、不要输出解释性文字、不要输出 schemaVersion。`;
+code 只能是六项检查里的一个，不得输出 misused_evidence——那是代码校验的职责，不属于你判断的范围。evidenceIds 只能填 evidence 块中出现过的 alias，不得自创。正文完全合格时输出 \`{ "issues": [] }\`。不要输出 passed 字段、不要输出解释性文字、不要输出 schemaVersion。`;

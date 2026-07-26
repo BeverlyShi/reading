@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderFinalAnswer } from '../answer/renderAnswer';
 import { buildFallbackSummary } from '../answer/fallbackSummary';
+import { FALLBACK_SUMMARY_MAX_FINDINGS } from '../answer/limits';
 import { AGENT_V2_SCHEMA_VERSION, type AnswerDraft, type Evidence, type ResearchOutput } from '../protocol';
 
 function bookEvidence(id: string, questionId = 'q1'): Evidence {
@@ -106,6 +107,15 @@ describe('renderFinalAnswer', () => {
     expect(result.body).not.toContain('**引用来源**');
     expect(result.evidenceIds).toEqual([]);
   });
+
+  it('单个标记内重复别名去重，不渲染重复角标', () => {
+    const book = bookEvidence('ev-book');
+    const output = baseOutput({ evidenceLedger: [book] });
+    const result = renderFinalAnswer(output, draft('结论 [[cite:ev_1,ev_1]]。'));
+    expect(result.body).toContain('结论 [1]。');
+    expect(result.body).not.toContain('[1][1]');
+    expect(result.evidenceIds).toEqual([book.id]);
+  });
 });
 
 describe('buildFallbackSummary', () => {
@@ -137,5 +147,26 @@ describe('buildFallbackSummary', () => {
 
   it('没有 findings 时返回 null', () => {
     expect(buildFallbackSummary(baseOutput())).toBeNull();
+  });
+
+  it('超过 FALLBACK_SUMMARY_MAX_FINDINGS 条时截断，并提示未展示条数', () => {
+    const total = FALLBACK_SUMMARY_MAX_FINDINGS + 2;
+    const findings = Array.from({ length: total }, (_, i) => ({
+      questionId: `q${i}`,
+      researchQuestion: `问题${i}？`,
+      status: 'supported' as const,
+      conclusion: `结论${i}`,
+      evidenceIds: [],
+    }));
+    const output = baseOutput({ findings });
+    const summary = buildFallbackSummary(output);
+    expect(summary).not.toBeNull();
+    for (let i = 0; i < FALLBACK_SUMMARY_MAX_FINDINGS; i += 1) {
+      expect(summary!.body).toContain(`问题${i}？`);
+    }
+    for (let i = FALLBACK_SUMMARY_MAX_FINDINGS; i < total; i += 1) {
+      expect(summary!.body).not.toContain(`问题${i}？`);
+    }
+    expect(summary!.body).toContain('（还有 2 条已查证结论因篇幅未展示）');
   });
 });

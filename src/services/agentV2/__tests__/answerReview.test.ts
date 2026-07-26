@@ -27,7 +27,7 @@ function bookEvidence(id: string): Evidence {
     claim: 'claim',
     relation: 'supports',
     bookRef: 'book:b-1',
-    bookTitle: '《活着》',
+    bookTitle: '活着',
     quote: 'quote',
     locator: { cfiStart: 'epubcfi(/6/4!/4/2)' },
   };
@@ -84,6 +84,20 @@ describe('parseSemanticReviewIssues', () => {
       { issues: [{ code: 'not_a_real_code', message: 'm' }] },
       { aliasMap },
     )).toThrow(ProtocolValidationError);
+  });
+
+  it('misused_evidence 是合法 code 但不归语义审查管，丢弃该条而不抛错', () => {
+    const aliasMap = buildCitationAliasMap(baseOutput());
+    const issues = parseSemanticReviewIssues(
+      {
+        issues: [
+          { code: 'misused_evidence', message: '不该由我判断' },
+          { code: 'missing_citation', message: '真正的语义问题' },
+        ],
+      },
+      { aliasMap },
+    );
+    expect(issues).toEqual([{ code: 'missing_citation', message: '真正的语义问题' }]);
   });
 
   it('空 issues 数组合法', () => {
@@ -157,6 +171,25 @@ describe('createReviewService.review', () => {
     });
     expect(result.passed).toBe(true);
     expect(complete).toHaveBeenCalledTimes(2);
+  });
+
+  it('语义审查模型输出 misused_evidence 被丢弃，不会让 review 不可重试地失败', async () => {
+    const complete = vi.fn().mockResolvedValue(chatResult(JSON.stringify({
+      issues: [{ code: 'misused_evidence', message: '模型误判的分类' }],
+    })));
+    const service = createReviewService({ complete });
+    const result = await service.review({
+      operationId: 'op',
+      idempotencyKey: 'op',
+      signal: new AbortController().signal,
+      task: frozenTask(),
+      researchOutput: baseOutput(),
+      draft: draft('结论 [[cite:ev_1]]'),
+    });
+    // misused_evidence 被丢弃、代码校验也没查出问题 → 干净通过，而不是抛 ProtocolValidationError
+    expect(result.passed).toBe(true);
+    expect(result.issues).toEqual([]);
+    expect(complete).toHaveBeenCalledTimes(1);
   });
 
   it('两次都非法则抛 ProtocolValidationError', async () => {

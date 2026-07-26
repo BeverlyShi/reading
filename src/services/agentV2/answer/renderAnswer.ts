@@ -84,7 +84,7 @@ export function renderFinalAnswer(researchOutput: ResearchOutput, draft: AnswerD
     const alias = aliasMap.evidenceIdToAlias.get(evidenceId);
     if (alias) aliasToDisplayNumber.set(alias, index + 1);
   });
-  const numberedBody = replaceCitationMarkers(draft.body, marker => marker.aliases
+  const numberedBody = replaceCitationMarkers(draft.body, marker => [...new Set(marker.aliases)]
     .map(alias => aliasToDisplayNumber.get(alias))
     .filter((n): n is number => n !== undefined)
     .map(n => `[${n}]`)

@@ -36,7 +36,7 @@ function bookEvidence(id: string): Evidence {
     claim: 'claim',
     relation: 'supports',
     bookRef: 'book:b-1',
-    bookTitle: '《活着》',
+    bookTitle: '活着',
     quote: 'quote',
     locator: { cfiStart: 'epubcfi(/6/4!/4/2)' },
   };

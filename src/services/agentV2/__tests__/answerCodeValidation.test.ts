@@ -29,7 +29,7 @@ function bookEvidence(id: string): Evidence {
     claim: 'claim',
     relation: 'supports',
     bookRef: 'book:b-1',
-    bookTitle: '《活着》',
+    bookTitle: '活着',
     quote: 'quote',
     locator: { cfiStart: 'epubcfi(/6/4!/4/2)' },
   };
@@ -68,6 +68,22 @@ describe('validateAnswerDraftAgainstCode', () => {
     const issues = validateAnswerDraftAgainstCode(draft('结论 [[cite:ev_99]]。'), output);
     expect(issues).toEqual([
       expect.objectContaining({ code: 'misused_evidence', message: expect.stringContaining('ev_99') }),
+    ]);
+  });
+
+  it('残缺标记（未闭合）→ misused_evidence', () => {
+    const output = baseOutput({ evidenceLedger: [bookEvidence('ev:q1:res:book:c1')] });
+    const issues = validateAnswerDraftAgainstCode(draft('结论 [[cite:ev_1 还没写完'), output);
+    expect(issues).toEqual([
+      expect.objectContaining({ code: 'misused_evidence', message: expect.stringContaining('未正确闭合') }),
+    ]);
+  });
+
+  it('空标记 [[cite:]] → misused_evidence', () => {
+    const output = baseOutput({ evidenceLedger: [bookEvidence('ev:q1:res:book:c1')] });
+    const issues = validateAnswerDraftAgainstCode(draft('结论 [[cite:]]。'), output);
+    expect(issues).toEqual([
+      expect.objectContaining({ code: 'misused_evidence', message: expect.stringContaining('空引用标记') }),
     ]);
   });
 
