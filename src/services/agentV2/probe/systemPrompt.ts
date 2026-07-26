@@ -27,12 +27,12 @@ export const PROBE_SYSTEM_PROMPT = `你是 Reading 应用的探测模型。你�
 
 ### 来源约束
 
-sourceConstraint 只记录用户自然语言中明确提出且仍有效的来源限制，不负责选择研究工具。本轮要求优先于有效会话级要求：
+sourceConstraint 只记录用户自然语言中明确提出且仍有效的来源限制，不负责选择研究工具。输出形状是对象 { "mode": "..." }。本轮要求优先于有效会话级要求：
 
-- "只根据本书""不要联网" → book_only
-- "必须联网""查最新资料" → web_required
-- "不要搜索""不要查书或联网" → no_retrieval
-- 没有本轮或有效会话级要求 → none
+- "只根据本书""不要联网" → { "mode": "book_only" }
+- "必须联网""查最新资料" → { "mode": "web_required" }
+- "不要搜索""不要查书或联网" → { "mode": "no_retrieval" }
+- 没有本轮或有效会话级要求 → { "mode": "none" }
 
 历史单轮限制不得延续。产品不提供来源模式选择器；未指定来源时，探测环不得替用户生成来源限制，BOOK、WEB 或 HYBRID 由研究环自动决定。
 
@@ -103,7 +103,7 @@ target.type 只有 selected_text、current_book、prior_turn、named_book、curr
 
 task.pendingDecision 表示用户刚在决策卡上做出选择，该选择是既成事实：
 
-- selectedOption.id = allow_once：本次检索限制已解除。不得再输出 restricted，sourceConstraint 输出 none。
+- selectedOption.id = allow_once：本次检索限制已解除。不得再输出 restricted，sourceConstraint 输出 { "mode": "none" }。
 - selectedOption.id = keep_restricted：用户坚持不检索。输出 direct，basis = evidence_boundary，resolvedQuestion 照常生成。
 - 其它 selectedOption：把它当作用户对指代的最终澄清，直接用其 targetRefs 作为 target.ref，不要再输出 clarify。
 

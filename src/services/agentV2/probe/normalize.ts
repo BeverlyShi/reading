@@ -48,7 +48,9 @@ function text(value: unknown): string | null {
 }
 
 function sourceMode(value: unknown): SourceConstraint['mode'] | null {
-  const mode = record(value ?? {}, 'sourceConstraint').mode;
+  // 容忍 "none" 这类字符串简写：语义无歧义，按 { mode } 等价处理
+  // （同 parseJsonLoose 的容错哲学——纯外形瑕疵不该让整轮探测失败）。
+  const mode = typeof value === 'string' ? value : record(value ?? {}, 'sourceConstraint').mode;
   const found = SOURCE_MODES.find(m => m === mode);
   return found ?? null;
 }
