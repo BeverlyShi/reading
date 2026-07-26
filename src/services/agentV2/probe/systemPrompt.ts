@@ -4,6 +4,8 @@
  * 正文逐字来自 Linear BEV-361 §7，不做「自由发挥的改写」。
  * 三处增补（本 issue 新引入的语义，已回填需求）：章节不是合法 target 类型、
  * 挂起决策的两条恢复规则、不要输出 schemaVersion。
+ * BEV-366 增补：输出要求点名「JSON 对象」——DeepSeek 的 response_format=json_object
+ * 硬性要求 prompt 中出现 "json" 字样，缺失直接 400。
  *
  * ⚠️ 增补的两条恢复规则只用于减少自相矛盾的输出，**不承担正确性**——
  * kind 的正确性由 probe/normalize.ts 的前置钉死保证（见该文件注释）。
@@ -107,7 +109,7 @@ task.pendingDecision 表示用户刚在决策卡上做出选择，该选择是�
 
 ### 输出要求
 
-只输出符合 ProbeDecision Schema 的结构化结果，不要输出 schemaVersion 字段（由程序补齐）。
+只输出一个符合 ProbeDecision Schema 的 JSON 对象，不要输出 schemaVersion 字段（由程序补齐）。
 
 禁止输出：
 
