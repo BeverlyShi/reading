@@ -1,0 +1,383 @@
+/**
+ * v1_v12 — schema 迁移分段（从 db.ts 拆出，仅数据，无运行时逻辑）。
+ * 迁移为 append-only 历史记录，顺序即版本推进顺序；由 db/migrations.ts 汇总。
+ */
+export const SCHEMA_V1_V12: Array<{ version: number; sql: string }> = [
+  {
+    version: 1,
+    sql: `
+      CREATE TABLE IF NOT EXISTS books (
+        id           TEXT    PRIMARY KEY,
+        file_path    TEXT    NOT NULL UNIQUE,
+        title        TEXT    NOT NULL,
+        author       TEXT    NOT NULL DEFAULT '',
+        language     TEXT    NOT NULL DEFAULT 'en',
+        cover_data   TEXT,
+        format       TEXT    NOT NULL DEFAULT 'epub',
+        total_chars  INTEGER,
+        toc          TEXT,
+        created_at   INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS reading_progress (
+        book_id          TEXT    PRIMARY KEY,
+        cfi_position     TEXT,
+        progress_percent REAL    NOT NULL DEFAULT 0,
+        current_chapter  TEXT,
+        last_read_at     INTEGER,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS translations (
+        id               TEXT    PRIMARY KEY,
+        book_id          TEXT    NOT NULL,
+        source_text      TEXT    NOT NULL,
+        target_text      TEXT    NOT NULL,
+        context_sentence TEXT,
+        cfi_position     TEXT,
+        highlight_type   TEXT    NOT NULL DEFAULT 'translated',
+        provider         TEXT,
+        created_at       INTEGER NOT NULL,
+        is_flashcard     INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    version: 2,
+    sql: `
+      CREATE TABLE IF NOT EXISTS mind_map_nodes (
+        id           TEXT    PRIMARY KEY,
+        book_id      TEXT    NOT NULL,
+        parent_id    TEXT,
+        label        TEXT    NOT NULL,
+        detail       TEXT,
+        source_quote TEXT,
+        cfi_hint     TEXT,
+        node_type    TEXT    NOT NULL,
+        node_source  TEXT    NOT NULL DEFAULT 'ai',
+        chapter_ref  TEXT,
+        is_locked    INTEGER NOT NULL DEFAULT 0,
+        is_deleted   INTEGER NOT NULL DEFAULT 0,
+        sort_order   INTEGER NOT NULL DEFAULT 0,
+        position_x   REAL,
+        position_y   REAL,
+        created_at   INTEGER NOT NULL,
+        updated_at   INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS mind_map_meta (
+        book_id               TEXT    PRIMARY KEY,
+        book_type             TEXT,
+        root_locked           INTEGER NOT NULL DEFAULT 0,
+        last_generated_at     INTEGER,
+        generated_chapters    TEXT,
+        update_interval_pages INTEGER NOT NULL DEFAULT 5,
+        created_at            INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS mind_map_pending_batches (
+        id           TEXT    PRIMARY KEY,
+        book_id      TEXT    NOT NULL,
+        chapter_href TEXT    NOT NULL,
+        text_content TEXT    NOT NULL,
+        cfi_start    TEXT,
+        cfi_end      TEXT,
+        status       TEXT    NOT NULL DEFAULT 'pending',
+        retry_count  INTEGER NOT NULL DEFAULT 0,
+        error_msg    TEXT,
+        created_at   INTEGER NOT NULL,
+        updated_at   INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+    `,
+  },
+  {
+    version: 3,
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_mmn_book_deleted_sort
+        ON mind_map_nodes(book_id, is_deleted, sort_order);
+      CREATE INDEX IF NOT EXISTS idx_mmpb_book_status_created
+        ON mind_map_pending_batches(book_id, status, created_at);
+    `,
+  },
+  {
+    version: 4,
+    sql: `DELETE FROM settings WHERE key = 'deepseek_api_key';`,
+  },
+  {
+    // v5: 新脑图系统（句子预标注 + 论点节点 + 已读追踪）
+    // 旧 mind_map_* 表软废弃：不删除，停止写入
+    version: 5,
+    sql: `
+      -- 句子预标注表（阶段一产出）
+      CREATE TABLE IF NOT EXISTS sentences (
+        id           TEXT    PRIMARY KEY,
+        book_id      TEXT    NOT NULL,
+        chapter_href TEXT    NOT NULL,
+        ordinal      INTEGER NOT NULL,
+        text         TEXT    NOT NULL,
+        cfi_range    TEXT    NOT NULL,
+        created_at   INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_sentences_book_chapter
+        ON sentences(book_id, chapter_href, ordinal);
+
+      -- 新论点节点表
+      CREATE TABLE IF NOT EXISTS mm_nodes (
+        id          TEXT    PRIMARY KEY,
+        book_id     TEXT    NOT NULL,
+        parent_id   TEXT,
+        label       TEXT    NOT NULL,
+        detail      TEXT,
+        node_type   TEXT    NOT NULL,
+        node_source TEXT    NOT NULL DEFAULT 'ai',
+        chapter_ref TEXT,
+        sort_order  INTEGER NOT NULL DEFAULT 0,
+        is_locked   INTEGER NOT NULL DEFAULT 0,
+        is_deleted  INTEGER NOT NULL DEFAULT 0,
+        created_at  INTEGER NOT NULL,
+        updated_at  INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_mm_nodes_book_deleted
+        ON mm_nodes(book_id, is_deleted, sort_order);
+      CREATE INDEX IF NOT EXISTS idx_mm_nodes_chapter
+        ON mm_nodes(book_id, chapter_ref);
+
+      -- 节点与句子多对多关联
+      CREATE TABLE IF NOT EXISTS node_sentences (
+        node_id     TEXT    NOT NULL,
+        sentence_id TEXT    NOT NULL,
+        seq         INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (node_id, sentence_id),
+        FOREIGN KEY (node_id)     REFERENCES mm_nodes(id) ON DELETE CASCADE,
+        FOREIGN KEY (sentence_id) REFERENCES sentences(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_node_sentences_node
+        ON node_sentences(node_id, seq);
+
+      -- 已读章节状态（防剧透）
+      CREATE TABLE IF NOT EXISTS chapter_read_status (
+        book_id       TEXT    NOT NULL,
+        chapter_href  TEXT    NOT NULL,
+        read_seconds  INTEGER NOT NULL DEFAULT 0,
+        is_read       INTEGER NOT NULL DEFAULT 0,
+        last_active_at INTEGER NOT NULL,
+        PRIMARY KEY (book_id, chapter_href),
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_chapter_read_status_book
+        ON chapter_read_status(book_id, is_read);
+
+      -- 全书处理状态（记录两阶段进度，支持断点续跑）
+      CREATE TABLE IF NOT EXISTS mm_book_status (
+        book_id         TEXT    PRIMARY KEY,
+        phase1_done     INTEGER NOT NULL DEFAULT 0,
+        phase2_done     INTEGER NOT NULL DEFAULT 0,
+        phase2_progress TEXT,
+        last_error      TEXT,
+        created_at      INTEGER NOT NULL,
+        updated_at      INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+    `,
+  },
+  {
+    // v6: 语义分块层（chapter_chunks + paragraph_chunks）
+    // sentences 表新增 chunk 关联字段，支持 chunk-level 定位
+    version: 6,
+    sql: `
+      -- 章节块（每章一条，超大章节 >20000 字时内部拆分为多条）
+      CREATE TABLE IF NOT EXISTS chapter_chunks (
+        id                TEXT    PRIMARY KEY,
+        book_id           TEXT    NOT NULL,
+        chapter_href      TEXT    NOT NULL,
+        chapter_title     TEXT,
+        char_count        INTEGER NOT NULL DEFAULT 0,
+        cfi_start         TEXT,
+        cfi_end           TEXT,
+        summary_order     INTEGER NOT NULL DEFAULT 0,
+        extraction_status TEXT    NOT NULL DEFAULT 'pending',
+        created_at        INTEGER NOT NULL,
+        updated_at        INTEGER NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_chapter_chunks_book
+        ON chapter_chunks(book_id, chapter_href);
+      CREATE INDEX IF NOT EXISTS idx_chapter_chunks_status
+        ON chapter_chunks(book_id, extraction_status);
+
+      -- 段落组块（章节内按 h2/h3 硬边界 + 1500 字长度边界分割）
+      CREATE TABLE IF NOT EXISTS paragraph_chunks (
+        id               TEXT    PRIMARY KEY,
+        book_id          TEXT    NOT NULL,
+        chapter_chunk_id TEXT    NOT NULL,
+        text             TEXT    NOT NULL,
+        char_count       INTEGER NOT NULL DEFAULT 0,
+        cfi_start        TEXT,
+        cfi_end          TEXT,
+        seq              INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+        FOREIGN KEY (chapter_chunk_id) REFERENCES chapter_chunks(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_paragraph_chunks_chapter
+        ON paragraph_chunks(chapter_chunk_id, seq);
+
+      -- sentences 表追加 chunk 关联字段（nullable，向后兼容旧数据）
+      ALTER TABLE sentences ADD COLUMN chunk_id TEXT;
+      ALTER TABLE sentences ADD COLUMN seq_in_chunk INTEGER;
+      CREATE INDEX IF NOT EXISTS idx_sentences_chunk
+        ON sentences(chunk_id, seq_in_chunk);
+    `,
+  },
+  {
+    // v7: 清理 V1 脑图残留表（mind_map_nodes / mind_map_meta / mind_map_pending_batches）
+    // 这三张表自 v5 起已停止写入，现在彻底删除，释放存储空间
+    version: 7,
+    sql: `
+      DROP INDEX IF EXISTS idx_mmn_book_deleted_sort;
+      DROP INDEX IF EXISTS idx_mmpb_book_status_created;
+      DROP TABLE IF EXISTS mind_map_pending_batches;
+      DROP TABLE IF EXISTS mind_map_nodes;
+      DROP TABLE IF EXISTS mind_map_meta;
+    `,
+  },
+  {
+    // v8: 向量存储层（chunk_embeddings）
+    // 每个 paragraph_chunk 一条向量，embedding 存小端 float32 BLOB（读写/cosine 全在 Rust）
+    version: 8,
+    sql: `
+      CREATE TABLE IF NOT EXISTS chunk_embeddings (
+        chunk_id   TEXT    PRIMARY KEY,   -- 1:1 关联 paragraph_chunks.id
+        book_id    TEXT    NOT NULL,      -- 反范式，检索时只扫一本书的向量
+        embedding  BLOB    NOT NULL,      -- 小端 float32，1024 维 = 4096 字节
+        dim        INTEGER NOT NULL,      -- 1024，校验 + 未来换模型
+        model      TEXT    NOT NULL,      -- 'BAAI/bge-m3'
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (chunk_id) REFERENCES paragraph_chunks(id) ON DELETE CASCADE,
+        FOREIGN KEY (book_id)  REFERENCES books(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_chunk_embeddings_book
+        ON chunk_embeddings(book_id);
+    `,
+  },
+  {
+    // v9: embedding 完成状态（用于区分完成、部分失败、无 key 跳过）
+    version: 9,
+    sql: `
+      ALTER TABLE mm_book_status ADD COLUMN embedding_status TEXT DEFAULT 'pending';
+      ALTER TABLE mm_book_status ADD COLUMN embedding_model TEXT;
+    `,
+  },
+  {
+    // v10: 内容统一层 + 主题系统
+    // 新建 topics / content_raw；扩展 books / mm_book_status（全部 ALTER TABLE，零迁移成本）
+    version: 10,
+    sql: `
+      CREATE TABLE IF NOT EXISTS topics (
+        id         TEXT    PRIMARY KEY,
+        name       TEXT    NOT NULL UNIQUE,
+        summary    TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS content_raw (
+        book_id  TEXT PRIMARY KEY,
+        raw_text TEXT NOT NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+
+      ALTER TABLE books ADD COLUMN source_url  TEXT;
+      ALTER TABLE books ADD COLUMN tags        TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE books ADD COLUMN topic_id    TEXT REFERENCES topics(id);
+      ALTER TABLE books ADD COLUMN ai_summary  TEXT;
+
+      ALTER TABLE mm_book_status ADD COLUMN lightweight_ai_done INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE mm_book_status ADD COLUMN kg_done             INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE mm_book_status ADD COLUMN kg_progress         TEXT    NOT NULL DEFAULT '{}';
+
+      CREATE INDEX IF NOT EXISTS idx_books_format   ON books(format);
+      CREATE INDEX IF NOT EXISTS idx_books_topic_id ON books(topic_id);
+      CREATE INDEX IF NOT EXISTS idx_topics_name    ON topics(name);
+    `,
+  },
+  {
+    // v11: 知识图谱层
+    // 新建 kg_nodes / kg_node_sources / kg_relations / kg_relation_sources
+    version: 11,
+    sql: `
+      CREATE TABLE IF NOT EXISTS kg_nodes (
+        id           TEXT    PRIMARY KEY,
+        topic_id     TEXT    NOT NULL REFERENCES topics(id),
+        name         TEXT    NOT NULL,
+        type         TEXT    NOT NULL CHECK(type IN ('concept','claim','evidence','action','theme')),
+        summary      TEXT    NOT NULL DEFAULT '',
+        confidence   REAL    NOT NULL DEFAULT 1.0,
+        created_by   TEXT    NOT NULL DEFAULT 'ai',
+        is_confirmed INTEGER NOT NULL DEFAULT 0,
+        is_deleted   INTEGER NOT NULL DEFAULT 0,
+        created_at   INTEGER NOT NULL,
+        updated_at   INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS kg_node_sources (
+        node_id  TEXT NOT NULL REFERENCES kg_nodes(id)         ON DELETE CASCADE,
+        book_id  TEXT NOT NULL REFERENCES books(id)            ON DELETE CASCADE,
+        chunk_id TEXT          REFERENCES paragraph_chunks(id) ON DELETE SET NULL,
+        excerpt  TEXT,
+        PRIMARY KEY (node_id, book_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS kg_relations (
+        id           TEXT    PRIMARY KEY,
+        topic_id     TEXT    NOT NULL REFERENCES topics(id),
+        from_node_id TEXT    NOT NULL REFERENCES kg_nodes(id),
+        to_node_id   TEXT    NOT NULL REFERENCES kg_nodes(id),
+        type         TEXT    NOT NULL CHECK(type IN ('contains','supports','similar','tension','applies_to')),
+        explanation  TEXT    NOT NULL DEFAULT '',
+        confidence   REAL    NOT NULL DEFAULT 1.0,
+        created_by   TEXT    NOT NULL DEFAULT 'ai',
+        is_confirmed INTEGER NOT NULL DEFAULT 0,
+        is_deleted   INTEGER NOT NULL DEFAULT 0,
+        created_at   INTEGER NOT NULL,
+        updated_at   INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS kg_relation_sources (
+        relation_id TEXT NOT NULL REFERENCES kg_relations(id) ON DELETE CASCADE,
+        book_id     TEXT NOT NULL REFERENCES books(id)        ON DELETE CASCADE,
+        PRIMARY KEY (relation_id, book_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_kg_nodes_topic    ON kg_nodes(topic_id, type)   WHERE is_deleted = 0;
+      CREATE INDEX IF NOT EXISTS idx_kg_relations_from ON kg_relations(from_node_id) WHERE is_deleted = 0;
+      CREATE INDEX IF NOT EXISTS idx_kg_relations_to   ON kg_relations(to_node_id)   WHERE is_deleted = 0;
+      CREATE INDEX IF NOT EXISTS idx_kg_node_src_book  ON kg_node_sources(book_id);
+    `,
+  },
+  {
+    // v12: KG 节点向量（格式与 chunk_embeddings 一致，用于 Layer 2 跨书去重）
+    version: 12,
+    sql: `
+      CREATE TABLE IF NOT EXISTS kg_node_embeddings (
+        node_id    TEXT    PRIMARY KEY,
+        embedding  BLOB    NOT NULL,
+        dim        INTEGER NOT NULL,
+        model      TEXT    NOT NULL DEFAULT 'BAAI/bge-m3',
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (node_id) REFERENCES kg_nodes(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_kg_node_emb_node ON kg_node_embeddings(node_id);
+    `,
+  },
+];

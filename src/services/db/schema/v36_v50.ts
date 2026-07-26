@@ -1,0 +1,381 @@
+/**
+ * v36_v50 — schema 迁移分段（从 db.ts 拆出，仅数据，无运行时逻辑）。
+ * 迁移为 append-only 历史记录，顺序即版本推进顺序；由 db/migrations.ts 汇总。
+ */
+export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
+  {
+    // v36: 群岛模型地基（BEV-271 / BEV-272 · P1）。岛 = 主题簇之上的分组层（单层、不嵌套）。
+    //  新建 canvas_islands：双锚 book_id/project_id（与 canvas_clusters 同口径，CHECK 恰一个非空），
+    //  复用 position_x/y/position_locked（拖岛 / pin 落库由 P4 用）。
+    //  canvas_clusters 追加 island_id TEXT（可空：未分组簇为 NULL；自动分配、可拖改）+ 索引。
+    //  plain TEXT 不加 FK（沿用 v34 口径：pool 连接下 FK 未必生效；岛删除后簇悬空 island_id 由应用层兜底）。
+    //  追加式 DDL（CREATE TABLE/INDEX + ALTER ADD COLUMN），零破坏，无需重建表 / 显式事务。
+    version: 36,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_islands (
+        id              TEXT    PRIMARY KEY,
+        book_id         TEXT,
+        project_id      TEXT,
+        title           TEXT    NOT NULL DEFAULT '',
+        position_x      REAL    NOT NULL DEFAULT 0,
+        position_y      REAL    NOT NULL DEFAULT 0,
+        position_locked INTEGER NOT NULL DEFAULT 0,
+        created_at      INTEGER NOT NULL,
+        CHECK ( ((book_id IS NOT NULL) + (project_id IS NOT NULL)) = 1 )
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_islands_book    ON canvas_islands(book_id);
+      CREATE INDEX IF NOT EXISTS idx_canvas_islands_project ON canvas_islands(project_id);
+
+      ALTER TABLE canvas_clusters ADD COLUMN island_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_canvas_clusters_island ON canvas_clusters(island_id);
+    `,
+  },
+  {
+    // v37: 群岛落岛重构地基（BEV-277 / T1 · BEV-278）。给 canvas_islands 追加 title_locked：
+    //  0 = 自动名（单簇兜底名 / 并列加入时可被自动升级为上位主题）；1 = 用户手改名，自动逻辑永不覆盖。
+    //  纯 ALTER ADD COLUMN（沿用 v34 口径）：零重建/回填，存量岛默认 0（都还是自动名）。
+    version: 37,
+    sql: `
+      ALTER TABLE canvas_islands ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    // BEV-285 阶段0：结论卡数据字段。纯追加式 ALTER —— 旧行新列为 null，不改变任何现有行为。
+    //  canvas_clusters：headline（一句话结论）、archetype（版式；null = 旧图簇，渲染层据此分流）
+    //  canvas_nodes：slot（要点在版式中的槽位）、order_index（卡内阅读顺序）
+    version: 38,
+    sql: `
+      ALTER TABLE canvas_clusters ADD COLUMN headline TEXT;
+      ALTER TABLE canvas_clusters ADD COLUMN archetype TEXT;
+      ALTER TABLE canvas_nodes ADD COLUMN slot TEXT;
+      ALTER TABLE canvas_nodes ADD COLUMN order_index INTEGER;
+    `,
+  },
+  {
+    // 岛模式结论卡折叠态：card_expanded（0=折叠，仅显示结论；1=展开，铺开全部要点）。
+    // 纯追加式 ALTER，默认 0 → 新簇及所有旧簇落地即折叠，由用户原地展开。
+    version: 39,
+    sql: `
+      ALTER TABLE canvas_clusters ADD COLUMN card_expanded INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    // BEV-294：结论卡 Node 树契约。loop_note = 整卡 chain 版式的回环说明（循环因果），
+    // 仅 archetype='chain' 的卡可能非空。纯追加式 ALTER，旧行为 null 不受影响。
+    // 注意：跳过 40 直接用 41——BEV-293 曾把 schema_version 推到 40 后回滚表结构而未回退版本号，
+    // 开发库里 version=40 已被占用，复用会被迁移器跳过（发生过一次线下事故，2026-07-01）。
+    version: 41,
+    sql: `
+      ALTER TABLE canvas_clusters ADD COLUMN loop_note TEXT;
+    `,
+  },
+  {
+    // BEV-295：落位两阶段「召回 → 精判」+ same_as 整合重写 的数据层前置。
+    //  cluster_embeddings：簇向量表（仿 chunk_embeddings/kg_node_embeddings 口径，小端 float32 BLOB），
+    //    cluster_id 1:1 canvas_clusters，簇删除级联清理；无锚定过滤列——检索按调用方给定的簇 id 池过滤。
+    //  canvas_clusters.user_edited：headline/title 被用户编辑过（节点级已有 node_source/origin，这里补簇级）；
+    //    same_as 整合重写据此保护用户改动。
+    //  canvas_clusters.sort_key：岛内显式排序（parallel 插目标簇下方用）；null = 回退 created_at 旧序。
+    version: 42,
+    sql: `
+      CREATE TABLE IF NOT EXISTS cluster_embeddings (
+        cluster_id TEXT PRIMARY KEY,
+        embedding  BLOB    NOT NULL,
+        dim        INTEGER NOT NULL,
+        model      TEXT    NOT NULL,
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (cluster_id) REFERENCES canvas_clusters(id) ON DELETE CASCADE
+      );
+
+      ALTER TABLE canvas_clusters ADD COLUMN user_edited INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE canvas_clusters ADD COLUMN sort_key REAL;
+    `,
+  },
+  {
+    // BEV-295：same_as 整合重写的「总结边界」保护。候选簇被并入目标簇后随即删壳，
+    // 其 source_message_id 会从 canvas_clusters 消失 → since_last 边界回退、同段讨论被重复总结。
+    // 本表把被合并候选的来源消息转记到目标簇名下；loadSummarizedMessageIds 联合两处查询。
+    version: 43,
+    sql: `
+      CREATE TABLE IF NOT EXISTS cluster_merged_sources (
+        cluster_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (cluster_id, message_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_cluster_merged_sources_msg ON cluster_merged_sources(message_id);
+    `,
+  },
+  {
+    // v44: 历史孤儿清理——存量数据可能含：
+    //  1. canvas_node_sources 关联已删除书籍的行（book_id 外键无约束，软删维护）
+    //  2. cluster_merged_sources 关联已删除簇的行（无 FK，需手工清理）
+    //  一次性修复，后续靠迁移 runner 的事务化 + 应用层级联清理防新孤儿。
+    version: 44,
+    sql: `
+      DELETE FROM canvas_node_sources WHERE book_id IS NOT NULL AND book_id NOT IN (SELECT id FROM books);
+      DELETE FROM cluster_merged_sources WHERE cluster_id NOT IN (SELECT id FROM canvas_clusters);
+    `,
+  },
+  {
+    // v45: title 污染修复（BEV-300 problem 4、BEV-303）
+    //  X/推文导入时正文被塞进 title（存量 2 本 title 长 1 万字）。
+    //  修解析后，清存量：title 含换行或超长的书，title 取首行 trim。幂等。
+    version: 45,
+    sql: `
+      UPDATE books
+         SET title = TRIM(CASE WHEN instr(title, char(10)) > 0
+                               THEN substr(title, 1, instr(title, char(10)) - 1)
+                               ELSE title END)
+       WHERE instr(title, char(10)) > 0 OR length(title) > 120;
+    `,
+  },
+  {
+    // v46: 树折叠态（BEV-305）：canvas_clusters 加 collapsed 列，支撑岛内簇树形干支脉络的展开/折叠。
+    //  collapsed=1 时子树隐藏；持久化到库。
+    //  回填策略：对每个岛统计簇总数（含全部后代），总数 >4 的岛把「有子簇的顶层簇」置 collapsed=1。
+    version: 46,
+    sql: `
+      ALTER TABLE canvas_clusters ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0;
+
+      -- 按「岛」（island_id，仅顶层簇持有；后代归属其顶层祖先的岛）统计簇总数（含后代）；
+      -- 岛内总数 >4 → 该岛「有子簇的顶层簇」置 collapsed=1（拍板：>4 簇的岛默认收纳到一级）。
+      -- 注意不能按 book_id/project_id 分组——那是整个画布镜头，一个画布可有多个岛。
+      WITH RECURSIVE cluster_descendants AS (
+        SELECT id, island_id FROM canvas_clusters
+        WHERE parent_cluster_id IS NULL AND is_deleted = 0 AND island_id IS NOT NULL
+        UNION ALL
+        SELECT c.id, cd.island_id
+        FROM canvas_clusters c
+        INNER JOIN cluster_descendants cd ON c.parent_cluster_id = cd.id
+        WHERE c.is_deleted = 0
+      ),
+      big_islands AS (
+        SELECT island_id FROM cluster_descendants GROUP BY island_id HAVING COUNT(*) > 4
+      )
+      UPDATE canvas_clusters
+      SET collapsed = 1
+      WHERE parent_cluster_id IS NULL
+        AND is_deleted = 0
+        AND island_id IN (SELECT island_id FROM big_islands)
+        AND EXISTS(
+          SELECT 1 FROM canvas_clusters c2
+          WHERE c2.parent_cluster_id = canvas_clusters.id AND c2.is_deleted = 0
+        );
+    `,
+  },
+  {
+    // v47: 证据账本 session 级持久化（BEV-324 S6-①）：evidence/conflicts/nextEvidenceId 跨提问累积。
+    // session 边界 = 单书会话（以 book_id 为 key），clearConversation 清空即会话终结。
+    // App 重启后账本从 DB 恢复，旧 E 编号可继续引用与复用。
+    // questions 保持 per-query 重建，不入库。
+    version: 47,
+    sql: `
+      CREATE TABLE chat_evidence (
+        conversation_book_id TEXT NOT NULL,
+        e_id INTEGER NOT NULL,
+        chunk_id TEXT NOT NULL,
+        source_index INTEGER NOT NULL,
+        quote TEXT NOT NULL,
+        supports TEXT NOT NULL,
+        evidence_book_id TEXT,
+        book_title TEXT,
+        chapter_title TEXT,
+        cfi_start TEXT NOT NULL DEFAULT '',
+        cfi_end TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (conversation_book_id, e_id)
+      );
+
+      CREATE TABLE chat_evidence_conflicts (
+        conversation_book_id TEXT NOT NULL,
+        a INTEGER NOT NULL,
+        b INTEGER NOT NULL,
+        note TEXT,
+        PRIMARY KEY (conversation_book_id, a, b)
+      );
+
+      CREATE INDEX idx_chat_evidence_conv ON chat_evidence(conversation_book_id, e_id);
+    `,
+  },
+  {
+    // v48: 画布公民统一（BEV-333）：游离节点退役——存量「无簇概念节点」原位包一层
+    //  单卡簇（archetype='card'）+ 隐形单簇岛（位置=节点原坐标，未锁定、整理可收编）。
+    //  从此画布只有一种结构公民：岛 > 簇 > 卡；「节点」只是单卡簇的观感（隐形底板）。
+    //  排除：content 内容节点（设计上不属簇、画布不渲染）；已软删节点。
+    //  project 镜头下游离节点的真实坐标在 canvas_layout（难点2），岛坐标优先取该表。
+    //  id 用 randomblob hex（无连字符），与 uuid 同为唯一 TEXT 主键，不影响任何引用。
+    version: 48,
+    sql: `
+      CREATE TEMP TABLE _free_wrap AS
+      SELECT n.id AS node_id, n.book_id, n.project_id, n.label, n.created_at,
+             COALESCE((SELECT l.x FROM canvas_layout l WHERE l.target_kind = 'node' AND l.target_id = n.id LIMIT 1), n.position_x) AS pos_x,
+             COALESCE((SELECT l.y FROM canvas_layout l WHERE l.target_kind = 'node' AND l.target_id = n.id LIMIT 1), n.position_y) AS pos_y,
+             lower(hex(randomblob(16))) AS cid,
+             lower(hex(randomblob(16))) AS iid
+        FROM canvas_nodes n
+       WHERE n.cluster_id IS NULL AND n.is_deleted = 0 AND n.node_type != 'content';
+
+      INSERT INTO canvas_islands (id, book_id, project_id, title, position_x, position_y, position_locked, created_at, title_locked)
+      SELECT iid, book_id, project_id, COALESCE(NULLIF(TRIM(label), ''), '未命名'), pos_x, pos_y, 0, created_at, 0
+        FROM _free_wrap;
+
+      INSERT INTO canvas_clusters (id, book_id, project_id, source_book_id, source_message_id, source_quote,
+                                   title, headline, archetype, cluster_source, parent_cluster_id, island_id,
+                                   position_x, position_y, position_locked, created_at)
+      SELECT cid, book_id, project_id, NULL, NULL, NULL,
+             NULLIF(TRIM(label), ''), NULL, 'card', 'user', NULL, iid,
+             0, 0, 0, created_at
+        FROM _free_wrap;
+
+      UPDATE canvas_nodes
+         SET cluster_id = (SELECT cid FROM _free_wrap w WHERE w.node_id = canvas_nodes.id),
+             order_index = 0, position_x = 0, position_y = 0, position_locked = 0
+       WHERE id IN (SELECT node_id FROM _free_wrap);
+
+      DROP TABLE _free_wrap;
+    `,
+  },
+  {
+    // v49: 岛归属铁律治愈（BEV-333）：island_id 只有顶层簇（parent_cluster_id IS NULL）持有。
+    //  拖拽落子旧实现在「成为子级/同岛插入」时不清 island_id，造成「既是子簇又是某岛顶层」的
+    //  双重身份行 → 渲染层画出幽灵跨岛树枝边。计划生成已修（canvasDragApplyPlan 三分支），
+    //  本迁移一次性洗净存量；随之出现的 0 簇空壳岛由 loadScope 的 deleteEmptyIslands 自愈。
+    version: 49,
+    sql: `
+      UPDATE canvas_clusters
+         SET island_id = NULL
+       WHERE parent_cluster_id IS NOT NULL AND island_id IS NOT NULL;
+    `,
+  },
+  {
+    // v50: Agent V2 上下文与持久化基础（BEV-362）。10 张 agent_ 前缀新表，构成上下文层持久化。
+    //  与 V1（ai_conversations 以 bookId 为界 + chat_evidence）完全隔离并存：本迁移不迁移、
+    //  不双写、不读取 V1 数据；V1 退役由 BEV-366 决定。设计原则见 Linear BEV-362：
+    //   - 会话用独立 conversationId（agent_conversations），不再用 bookId 当会话边界；
+    //   - 每次研究用独立 researchSessionId（agent_research_sessions），Q ID 不跨研究复用；
+    //   - 原始数据（messages/evidence）与派生数据（rolling_summaries）分表；
+    //   - 指代索引内嵌 rolling_summaries.state(JSON)，本阶段不单独建表。
+    //  全部纯 CREATE TABLE（无 ALTER 重建），migrate() 自动包单条事务，无需手写 BEGIN。
+    //  删会话级联：agent_messages / agent_rolling_summaries / agent_research_sessions 等
+    //  经 FK ON DELETE CASCADE 随 agent_conversations 清空；画布提炼产物（canvas_*）不在此表、不受影响。
+    version: 50,
+    sql: `
+      -- 会话边界（独立 conversationId；scope 锚 book/topic/project 可空，仅记录来源，非会话主键）
+      CREATE TABLE IF NOT EXISTS agent_conversations (
+        id         TEXT    PRIMARY KEY,
+        scope_kind TEXT,                      -- 'book' | 'topic' | 'project' | NULL
+        scope_id   TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      -- 原始会话消息（键 conversation_id，非 bookId）
+      CREATE TABLE IF NOT EXISTS agent_messages (
+        id              TEXT    PRIMARY KEY,
+        conversation_id TEXT    NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        role            TEXT    NOT NULL CHECK(role IN ('user','assistant')),
+        content         TEXT    NOT NULL,
+        created_at      INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_messages_conv
+        ON agent_messages(conversation_id, created_at);
+
+      -- 滚动摘要与指代索引（模型派生；state 含 referents，一行原子更新）
+      CREATE TABLE IF NOT EXISTS agent_rolling_summaries (
+        conversation_id           TEXT    PRIMARY KEY REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        version                   INTEGER NOT NULL DEFAULT 0,
+        summary_schema_version    INTEGER NOT NULL,
+        summarizer_version        TEXT    NOT NULL,
+        status                    TEXT    NOT NULL DEFAULT 'current'
+                                          CHECK(status IN ('current','stale','rebuilding','failed')),
+        covered_through_message_id TEXT   NOT NULL DEFAULT '',
+        source_hash               TEXT    NOT NULL DEFAULT '',
+        state                     TEXT    NOT NULL DEFAULT '{}',   -- JSON RollingSummaryState
+        updated_at                INTEGER NOT NULL
+      );
+
+      -- 当前任务（FrozenTask：request/contract 存 JSON）
+      CREATE TABLE IF NOT EXISTS agent_tasks (
+        task_id         TEXT    PRIMARY KEY,
+        run_id          TEXT    NOT NULL,
+        conversation_id TEXT    NOT NULL,
+        request         TEXT    NOT NULL,     -- JSON AgentRequest
+        contract        TEXT    NOT NULL,     -- JSON TaskContract
+        created_at      INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_tasks_conv ON agent_tasks(conversation_id);
+
+      -- 幂等 operation log（recovery.ts 靠此重放；result 存 JSON）
+      CREATE TABLE IF NOT EXISTS agent_operations (
+        operation_id    TEXT    PRIMARY KEY,
+        idempotency_key TEXT    NOT NULL,
+        task_id         TEXT    NOT NULL,
+        run_id          TEXT    NOT NULL,
+        phase           TEXT    NOT NULL,
+        status          TEXT    NOT NULL CHECK(status IN ('running','completed')),
+        attempt         INTEGER NOT NULL DEFAULT 0,
+        result          TEXT,                 -- JSON，completed 时有值
+        updated_at      INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_operations_task ON agent_operations(task_id);
+
+      -- 挂起决策（clarify / restricted）
+      CREATE TABLE IF NOT EXISTS agent_pending_decisions (
+        id          TEXT    PRIMARY KEY,
+        task_id     TEXT    NOT NULL,
+        payload     TEXT    NOT NULL,          -- JSON PendingDecision
+        resolved_at INTEGER,
+        created_at  INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_pending_task ON agent_pending_decisions(task_id, created_at);
+
+      -- 研究会话（独立 researchSessionId）
+      CREATE TABLE IF NOT EXISTS agent_research_sessions (
+        research_session_id TEXT    PRIMARY KEY,
+        task_id             TEXT    NOT NULL,
+        conversation_id     TEXT    NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        status              TEXT    NOT NULL DEFAULT 'active'
+                                    CHECK(status IN ('active','complete','blocked','cancelled')),
+        created_at          INTEGER NOT NULL,
+        updated_at          INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_research_sessions_task
+        ON agent_research_sessions(task_id);
+
+      -- 研究状态与工具结果（per-question；attempt_history / normalized_result 存 JSON）
+      CREATE TABLE IF NOT EXISTS agent_research_state (
+        research_session_id TEXT    NOT NULL REFERENCES agent_research_sessions(research_session_id) ON DELETE CASCADE,
+        question_id         TEXT    NOT NULL,
+        status              TEXT    NOT NULL DEFAULT 'pending'
+                                    CHECK(status IN ('pending','in_progress','resolved','blocked')),
+        attempt_history     TEXT    NOT NULL DEFAULT '[]',
+        normalized_result   TEXT,
+        evidence_ids        TEXT    NOT NULL DEFAULT '[]',
+        updated_at          INTEGER NOT NULL,
+        PRIMARY KEY (research_session_id, question_id)
+      );
+
+      -- Evidence Ledger（研究已接受并登记的证据；book/web 两型，payload 存 JSON）
+      CREATE TABLE IF NOT EXISTS agent_evidence (
+        id                  TEXT    PRIMARY KEY,
+        research_session_id TEXT    REFERENCES agent_research_sessions(research_session_id) ON DELETE CASCADE,
+        conversation_id     TEXT    REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        question_id         TEXT    NOT NULL,
+        source_type         TEXT    NOT NULL CHECK(source_type IN ('book','web')),
+        relation            TEXT    NOT NULL CHECK(relation IN ('supports','contradicts')),
+        payload             TEXT    NOT NULL,   -- JSON Evidence
+        created_at          INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_evidence_session ON agent_evidence(research_session_id);
+      CREATE INDEX IF NOT EXISTS idx_agent_evidence_question ON agent_evidence(question_id);
+
+      -- 冻结终态
+      CREATE TABLE IF NOT EXISTS agent_terminal_states (
+        task_id      TEXT    PRIMARY KEY,
+        payload      TEXT    NOT NULL,          -- JSON AgentTerminalState
+        completed_at INTEGER NOT NULL
+      );
+    `,
+  },
+];
