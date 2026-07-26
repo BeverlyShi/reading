@@ -65,13 +65,8 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
         recover: input.recover,
         now,
         validate: assertProbeDecision,
-        // [BEV-362 停用] 旧调用直接把 task + resolution 丢给 ProbeService 自行处理：
-        // execute: () => services.probe.probe({
-        //   ...call(id, signal),
-        //   task,
-        //   resolution: pending?.resolvedAt && pending.nextProbeAttempt === input.probeAttempt
-        //     ? pending.resolution : undefined,
-        // }),
+        // [BEV-362 停用] 旧调用直接把 task + resolution 丢给 ProbeService 自行处理，
+        // 原文已归档至 BEV-362 评论区（BEV-366 清理）。
         // BEV-362：上下文在 execute 内部组装 —— 幂等重放命中已完成结果时 execute 不会被调用，
         // 提前预取等于白跑两次查询，且读失败会在认领前抛错、让本可恢复的任务硬失败。
         execute: async () => services.probe.probe({

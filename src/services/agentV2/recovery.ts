@@ -190,8 +190,7 @@ async function recoverAnswer(
   assertAnswerValidation(secondReview);
   if (!secondReview.passed) {
     // BEV-364 决策三：第二次 review 仍未通过不再直接判失败，转确定性证据摘要兜底。
-    // [BEV-364 停用] 原分支：
-    // return { state: 'failing', probeAttempt, repairCount: 1, coverage };
+    // [BEV-364 停用] 原 failing 分支已归档至 BEV-364 评论区（BEV-366 清理）。
     return recoverFallback(repository, taskId, probeAttempt, coverage);
   }
   return recoverFinal(repository, taskId, probeAttempt, 1, coverage);

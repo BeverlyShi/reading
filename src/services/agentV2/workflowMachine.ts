@@ -267,8 +267,7 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
             { guard: ({ context }) => context.repairCount < 1, target: 'repairing' },
             // BEV-364 决策三：Repair 后第二次 review 仍未通过，不再直接判失败——
             // 转入 summarizing_evidence 走确定性证据摘要兜底。
-            // [BEV-364 停用] 原分支：
-            // { target: 'failing', actions: assign({ failure: validationFailure() }) },
+            // [BEV-364 停用] 原 failing 分支已归档至 BEV-364 评论区（BEV-366 清理）。
             { target: 'summarizing_evidence' },
           ],
           onError: { target: 'failing', actions: 'captureFailure' },

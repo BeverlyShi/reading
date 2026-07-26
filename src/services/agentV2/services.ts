@@ -32,11 +32,7 @@ export interface PhaseCall {
 
 // [BEV-362 停用] Probe 改为「接收调用层组装好的终态上下文」，不再让 Service 自查库/读历史/解析焦点。
 //   旧 ProbeInput（task + resolution）由 workflow actor 用 buildProbeContext 组装成 ProbeContext 替代。
-//   保留注释以备回溯（不物理删除，见 BEV-362 §0 工作约束）。
-// export interface ProbeInput extends PhaseCall {
-//   task: FrozenTask;
-//   resolution?: DecisionResolution;
-// }
+//   原文已归档至 BEV-362 评论区（BEV-366 清理）。
 //
 // [BEV-363 更正] 本注释原先还归档了「旧 ResearchInput（task + decision）」，称其由
 // buildResearchBaseContext 替代。该改动已被 BEV-363 回退——actor 里查不到资源/工具/预算，

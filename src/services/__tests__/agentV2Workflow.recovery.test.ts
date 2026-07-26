@@ -53,7 +53,7 @@ function workflow(repository = new InMemoryAgentRepository()) {
     clarificationQuestion: 'Which one?',
   };
   // [BEV-362 停用] ProbeService 改收 ProbeContext：resolution 现表达为 context.task.pendingDecision
-  // const probe = vi.fn(async input => input.resolution ? directDecision : clarify);
+  // 原文已归档至 BEV-362 评论区（BEV-366 清理）。
   const probe = vi.fn(async input => input.context.task.pendingDecision ? directDecision : clarify);
   const answerDirect = vi.fn(async () => finalAnswer());
   const services: AgentWorkflowServices = {

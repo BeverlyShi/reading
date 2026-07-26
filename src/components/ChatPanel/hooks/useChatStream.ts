@@ -12,6 +12,7 @@ import {
   type CitationCandidate,
 } from '@/services/aiChatService';
 import { resolveCitations, resolveEvidenceCitations, resolveWebCitations, type WebCitation } from '@/services/citationLocator';
+import { activeAgentChain, sendMessageV2 } from '@/services/agentV2/appEntry';
 import type { EvidenceEntry } from '@/services/aiChatLedger';
 import type { Book } from '@/types/book';
 import type { Anchor } from '../types';
@@ -101,7 +102,9 @@ export function useChatStream(deps: {
       }
     };
 
-    await sendMessage(bookCtx, history, userContent, {
+    // BEV-366：默认走 Agent V2；localStorage['agent.chain']='v1' 或 window.__agentChain='v1' 回退旧链路
+    const send = activeAgentChain() === 'v2' ? sendMessageV2 : sendMessage;
+    await send(bookCtx, history, userContent, {
       onToolCall: () => {
         if (!stopped) setIsSearching(true);
       },

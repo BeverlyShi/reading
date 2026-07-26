@@ -1,4 +1,5 @@
 import { sendMessage, type BookContext, type CitationCandidate } from '../aiChatService';
+import { sendMessageV2 } from '../agentV2/appEntry';
 import type { EvidenceEntry } from '../aiChatLedger';
 import { getAllBooks, getAllTopics } from '../bookService';
 import { getKeychainKey } from '../apiKeyStore';
@@ -182,10 +183,6 @@ async function runQuestion(
     };
   }
 
-  if (agentVersion === 'v2') {
-    throw new Error('Agent V2 adapter 尚未注册；BEV-367 完成后接入同一 Runner');
-  }
-
   const started = performance.now();
   let answer = '';
   let error: string | undefined;
@@ -197,17 +194,27 @@ async function runQuestion(
 
   let traceMetrics: InvestmentTraceMetrics;
   try {
-    await sendMessage(contextForQuestion(topic, question), [], question.question, {
+    const callbacks = {
       onToolCall: () => { toolCalls++; },
       onToken: () => {},
-      onDone: full => { answer = full; },
-      onError: err => { error = err.message; },
-      onSources: value => { sources = value; },
-      onLedger: value => { evidence = value; },
-    }, {
-      // 评测必须隔离用户真实会话账本；不读取、不写入 chat_evidence。
-      persistLedger: false,
-    });
+      onDone: (full: string) => { answer = full; },
+      onError: (err: Error) => { error = err.message; },
+      onSources: (value: CitationCandidate[]) => { sources = value; },
+      onLedger: (value: EvidenceEntry[]) => { evidence = value; },
+    };
+    if (agentVersion === 'v2') {
+      // BEV-366：V2 走同一 Runner 同一口径。persistTurns: false 隔离用户会话记忆，
+      // 与 V1 的 persistLedger: false 同责——评测不读写用户真实数据。
+      await sendMessageV2(contextForQuestion(topic, question), [], question.question, callbacks, {
+        persistTurns: false,
+        decisionMode: 'cancel',
+      });
+    } else {
+      await sendMessage(contextForQuestion(topic, question), [], question.question, callbacks, {
+        // 评测必须隔离用户真实会话账本；不读取、不写入 chat_evidence。
+        persistLedger: false,
+      });
+    }
   } catch (runError) {
     error = runError instanceof Error ? runError.message : String(runError);
   } finally {
