@@ -7,7 +7,7 @@ import {
   type Citation,
   type ResearchScope,
 } from '@/services/aiChatService';
-import { webEvidenceMarkerRegExp } from '@/services/aiChatHistory';
+import { v2CitationMarkerRegExp, webEvidenceMarkerRegExp } from '@/services/aiChatHistory';
 import type { WebCitation } from '@/services/citationLocator';
 
 // S5 BEV-132：追问回答提炼时，新簇落在锚点节点正下方的竖向间距
@@ -43,10 +43,11 @@ export const CITATION_SANITIZE_SCHEMA = {
 
 /**
  * BEV-155/BEV-304/BEV-322/BEV-329 PR2：把回答正文里的引用角标转成可点 <sup>。
- * 支持三种标记形式：
+ * 支持四种标记形式：
  *   1. [段落 N："片段"] - 传统路径（[段落 N] 的 N 与 quote 组合映射）
  *   2. [E N] - E 编号路径（BEV-322，evidenceId 映射）
  *   3. [W N] - W 编号路径（BEV-329 PR2，网页引用映射）
+ *   4. [C N] - Agent V2 路径（BEV-366，书/网页统一编号：N 先按 Citation.no 匹配书内，再按 WebCitation.id 匹配网页）
  * 角标上显示 no（传统）或 E id（E 路径）或 W N（W 路径）；data-cite/data-cite-w 保留映射值供点击查回引用。
  * - 有 citations/webCitations 时：仅可信的进映射；invalid/unverified 的标记被删除。
  * - 无 citations 时：删掉所有引用形状的残留方括号，防止裸露格式。
@@ -60,7 +61,8 @@ export function injectCitationMarkers(body: string, citations: Citation[] | unde
       .replace(evidenceMarkerRegExp(), '')
       .replace(/\[\s*E[^\]]*\]/g, '')
       .replace(webEvidenceMarkerRegExp(), '')
-      .replace(/\[\s*W[^\]]*\]/g, '');
+      .replace(/\[\s*W[^\]]*\]/g, '')
+      .replace(v2CitationMarkerRegExp(), '');
   }
 
   // 仅可信和段落级引用进映射表
@@ -102,6 +104,19 @@ export function injectCitationMarkers(body: string, citations: Citation[] | unde
     const wId = parseInt(wStr, 10);
     const web = trustableByWid.get(wId);
     return web ? `<sup data-cite-w="${wId}">W${wId}</sup>` : '';
+  });
+
+  // 处理 [C N] 标记（Agent V2 统一编号：书内按 no，网页按 id，显示文本都是纯数字 N）
+  const trustableByNo = new Map(
+    (citations || [])
+      .filter(c => c.trust === 'trusted' || c.trust === 'paragraph')
+      .map(c => [c.no, c])
+  );
+  out = out.replace(v2CitationMarkerRegExp(), (_full, nStr: string) => {
+    const n = parseInt(nStr, 10);
+    if (trustableByNo.has(n)) return `<sup data-cite="${n}">${n}</sup>`;
+    if (trustableByWid.has(n)) return `<sup data-cite-w="${n}">${n}</sup>`;
+    return '';
   });
 
   // 兜底：清除任何遗留的方括号形状（[段落...] / [E...] / [W...]）

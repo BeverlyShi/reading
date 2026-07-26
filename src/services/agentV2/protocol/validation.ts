@@ -304,6 +304,10 @@ export function assertFinalAnswer(value: unknown): asserts value is FinalAnswer 
   if (!['complete', 'partial'].includes(String(answer.coverage))) {
     throw new ProtocolValidationError(protocol, 'invalid coverage');
   }
+  // BEV-366：evidence 为代码从 ledger 复制的已用子集，只做外形检查
+  if (answer.evidence !== undefined && !Array.isArray(answer.evidence)) {
+    throw new ProtocolValidationError(protocol, 'evidence must be an array when present');
+  }
 }
 
 export function assertPendingDecision(value: unknown): asserts value is PendingDecision {

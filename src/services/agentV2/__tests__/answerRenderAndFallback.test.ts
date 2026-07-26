@@ -1,7 +1,8 @@
 /**
  * answerRenderAndFallback.test.ts — finalize 渲染与兜底摘要（BEV-364 P4）
  *
- * 覆盖：书/网页引用渲染、别名→编号引用、partial 追加证据边界区块、complete 不追加、
+ * 覆盖：书/网页引用渲染、别名→编号引用（[C n] 角标 + 结构化 evidence，BEV-366）、
+ * partial 追加证据边界区块、complete 不追加、
  * fallback 有/无可展示 finding 两态、fallback 恒 coverage='partial'。
  */
 import { describe, expect, it } from 'vitest';
@@ -60,16 +61,16 @@ function baseOutput(overrides: Partial<ResearchOutput> = {}): ResearchOutput {
 }
 
 describe('renderFinalAnswer', () => {
-  it('把引用标记换成按首次出现顺序编号的角标，并渲染书/网页来源区块', () => {
+  it('把引用标记换成按首次出现顺序编号的 [C n] 角标，证据结构化进 evidence（BEV-366）', () => {
     const book = bookEvidence('ev-book');
     const web = webEvidence('ev-web');
     const output = baseOutput({ evidenceLedger: [book, web] });
     const result = renderFinalAnswer(output, draft('结论一 [[cite:ev_2]]，结论二 [[cite:ev_1]]。'));
 
-    expect(result.body).toContain('结论一 [1]，结论二 [2]。');
-    expect(result.body).toContain('**引用来源**');
-    expect(result.body).toContain('1. [网页标题](https://example.com/a) · 示例出版社');
-    expect(result.body).toContain('2. 《活着》 · 第一章 — "原文引用内容"（定位：epubcfi(/6/4!/4/2) – epubcfi(/6/4!/4/4)）');
+    expect(result.body).toContain('结论一 [C1]，结论二 [C2]。');
+    // 引用列表不再拼进正文——UI 用 evidence 结构化渲染（角标 + CitationList + 跳转）
+    expect(result.body).not.toContain('**引用来源**');
+    expect(result.evidence).toEqual([web, book]);
     expect(result.evidenceIds).toEqual([web.id, book.id]);
     expect(result.coverage).toBe('complete');
   });
@@ -101,10 +102,10 @@ describe('renderFinalAnswer', () => {
     expect(result.coverage).toBe('partial');
   });
 
-  it('没有任何引用标记时不渲染引用来源区块', () => {
+  it('没有任何引用标记时不带 evidence', () => {
     const output = baseOutput({ evidenceLedger: [bookEvidence('ev-book')] });
     const result = renderFinalAnswer(output, draft('纯文本回答，没有引用任何证据。'));
-    expect(result.body).not.toContain('**引用来源**');
+    expect(result.evidence).toBeUndefined();
     expect(result.evidenceIds).toEqual([]);
   });
 
@@ -112,8 +113,8 @@ describe('renderFinalAnswer', () => {
     const book = bookEvidence('ev-book');
     const output = baseOutput({ evidenceLedger: [book] });
     const result = renderFinalAnswer(output, draft('结论 [[cite:ev_1,ev_1]]。'));
-    expect(result.body).toContain('结论 [1]。');
-    expect(result.body).not.toContain('[1][1]');
+    expect(result.body).toContain('结论 [C1]。');
+    expect(result.body).not.toContain('[C1][C1]');
     expect(result.evidenceIds).toEqual([book.id]);
   });
 });

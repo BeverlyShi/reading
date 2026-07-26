@@ -122,7 +122,7 @@ describe('createAnswerService', () => {
     expect(repaired.body).toBe('正文 [[cite:ev_1]]');
 
     const final = await service.finalize({ ...call('finalize'), task, researchOutput, draft });
-    expect(final.body).toContain('[1]');
+    expect(final.body).toContain('[C1]');
     expect(final.evidenceIds).toEqual(['ev-1']);
 
     const directAnswer = await service.answerDirect({ ...call('direct'), task, decision: directOnlyDecision });

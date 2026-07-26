@@ -3,9 +3,10 @@
  *
  * 纯代码，不调模型。Review 通过后草稿已经语义合格，finalize 只做机械转换：
  *
- *  1. 把 [[cite:alias,...]] 换成按正文首次出现顺序编号的角标 [1][2]；
- *  2. 追加"引用来源"区块——书籍给逐字原文 + CFI，网页给标题 + 链接，
- *     引文原文与出处只在这里出现一次，Composer 不得在正文中重复（见 composerSystemPrompt）；
+ *  1. 把 [[cite:alias,...]] 换成按正文首次出现顺序编号的角标 [C1][C2]
+ *     （[C n] 是前端可渲染的标记形态，见 chatUtils.injectCitationMarkers）；
+ *  2. 把已引用的证据按角标顺序复制进 FinalAnswer.evidence——引用列表由 UI 结构化渲染
+ *     （CitationList + 可点角标 + CFI 跳转），不再拼进正文文本（BEV-366）；
  *  3. coverage.status = 'partial' 时追加"证据边界"区块，列出未解决问题、空白与局限性。
  *
  * FinalAnswer.evidenceIds 就是这里解析出的角标顺序（决策一：模型只输出别名，
@@ -59,17 +60,6 @@ export function renderEvidenceBoundaryLines(researchOutput: ResearchOutput): str
   return lines;
 }
 
-function renderSourcesSection(evidenceIds: string[], evidenceById: Map<string, Evidence>): string {
-  if (evidenceIds.length === 0) return '';
-  const lines = evidenceIds
-    .map((id, index) => {
-      const evidence = evidenceById.get(id);
-      return evidence ? renderEvidenceLine(evidence, index + 1) : undefined;
-    })
-    .filter((line): line is string => line !== undefined);
-  return lines.length === 0 ? '' : ['**引用来源**', ...lines].join('\n');
-}
-
 function renderBoundarySection(researchOutput: ResearchOutput): string {
   const lines = renderEvidenceBoundaryLines(researchOutput);
   return lines.length === 0 ? '' : ['**证据边界**', ...lines].join('\n');
@@ -87,13 +77,15 @@ export function renderFinalAnswer(researchOutput: ResearchOutput, draft: AnswerD
   const numberedBody = replaceCitationMarkers(draft.body, marker => [...new Set(marker.aliases)]
     .map(alias => aliasToDisplayNumber.get(alias))
     .filter((n): n is number => n !== undefined)
-    .map(n => `[${n}]`)
+    .map(n => `[C${n}]`)
     .join(''));
 
   const evidenceById = new Map(researchOutput.evidenceLedger.map(e => [e.id, e]));
+  const usedEvidence = resolved.usedEvidenceIds
+    .map(id => evidenceById.get(id))
+    .filter((e): e is Evidence => e !== undefined);
   const sections = [
     numberedBody,
-    renderSourcesSection(resolved.usedEvidenceIds, evidenceById),
     ...(researchOutput.coverage.status === 'partial' ? [renderBoundarySection(researchOutput)] : []),
   ].filter(Boolean);
 
@@ -102,5 +94,6 @@ export function renderFinalAnswer(researchOutput: ResearchOutput, draft: AnswerD
     body: sections.join('\n\n'),
     evidenceIds: resolved.usedEvidenceIds,
     coverage: researchOutput.coverage.status,
+    ...(usedEvidence.length > 0 ? { evidence: usedEvidence } : {}),
   };
 }

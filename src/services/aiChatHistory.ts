@@ -23,3 +23,8 @@ export function evidenceMarkerRegExp(): RegExp {
 export function webEvidenceMarkerRegExp(): RegExp {
   return /\[\s*W\s*(\d+)\s*\]/g;
 }
+
+/** BEV-366：Agent V2 编号标记正则（[C n]，书/网页统一按正文首次出现顺序编号）。 */
+export function v2CitationMarkerRegExp(): RegExp {
+  return /\[\s*C\s*(\d+)\s*\]/g;
+}

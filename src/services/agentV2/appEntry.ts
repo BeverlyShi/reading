@@ -15,17 +15,21 @@
  *  - window.__agentChain = 'v1' | 'v2' 运行时临时覆盖（开发调试用，优先级最高）。
  *
  * 已知差距（记录在 BEV-366，不在本文件内解决）：
- *  - Composer 尚无逐 token 流式（协议已留 answer_stream 事件），最终答案一次性交付；
- *  - FinalAnswer 的引用是渲染后的「引用来源」文本区块，暂不产出 V1 Citation 对象，
- *    书籍引用跳转（CFI 点击定位）待接。
+ *  - Composer 尚无逐 token 流式（协议已留 answer_stream 事件），最终答案一次性交付。
+ *
+ * 引用交付（BEV-366）：FinalAnswer.evidence（按角标顺序的已用证据）在 deliverFinal 里
+ * 翻译成 V1 Citation / WebCitation，经 callbacks.onCitations 交给 UI——正文 [C n] 角标、
+ * 底部 CitationList、CFI 跳转全部复用 V1 渲染链路。
  */
 
 import {
   AGENT_V2_SCHEMA_VERSION,
   bookRef,
   chapterRef,
+  parseRef,
   topicRef,
   type AgentRuntimeEvent,
+  type Evidence,
   type FinalAnswer,
   type FrozenTask,
   type ProbeContextFocus,
@@ -39,7 +43,8 @@ import { startAgentTask, type AgentController } from './controller';
 import { AgentV2TraceEventSink, traceV2TurnStart } from './traceAdapter';
 import type { AgentEventSink, AgentWorkflowServices } from './services';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
-import type { BookContext, SendMessageCallbacks } from '../aiChatService';
+import type { BookContext, Citation, SendMessageCallbacks } from '../aiChatService';
+import type { WebCitation } from '../citationLocator';
 
 // ── V1 / V2 开发开关 ─────────────────────────────────────────────────────────
 
@@ -137,6 +142,43 @@ function buildFrozenTask(bookCtx: BookContext, userContent: string): FrozenTask 
 
 // ── 事件 → V1 回调翻译 ───────────────────────────────────────────────────────
 
+/**
+ * FinalAnswer.evidence → V1 引用对象。编号 = 数组下标 + 1，与正文 [C n] 角标对齐
+ * （renderAnswer 按同一顺序编号）。书籍证据的 CFI 直接来自检索命中，恒 trusted；
+ * 网页证据进 WebCitation（点击开外链）。
+ */
+function buildV1Citations(evidence: Evidence[]): { citations: Citation[]; webCitations: WebCitation[] } {
+  const citations: Citation[] = [];
+  const webCitations: WebCitation[] = [];
+  evidence.forEach((item, index) => {
+    const no = index + 1;
+    if (item.sourceType === 'book') {
+      citations.push({
+        no,
+        chunkIndex: no,
+        quote: item.quote,
+        text: item.quote,
+        jumpCfi: item.locator.cfiStart,
+        // 句级高亮需要句子表数据（V1 由 citationLocator 归因）；V2 先只跳不亮，避免无效 CFI 高亮报错
+        highlightCfis: [],
+        bookId: parseRef(item.bookRef)?.id,
+        bookTitle: item.bookTitle,
+        trust: 'trusted',
+      });
+    } else {
+      webCitations.push({
+        id: no,
+        url: item.url,
+        pageTitle: item.title,
+        publishedAt: item.publishedAt,
+        fetchedAt: item.accessedAt,
+        quote: item.excerpt ?? '',
+      });
+    }
+  });
+  return { citations, webCitations };
+}
+
 function blockedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_blocked' }>): string {
   const retry = event.blocked.retryable ? '\n\n可点击「重新回答」重试。' : '';
   return `本次研究受阻，无法交付可靠回答。\n\n原因：${event.blocked.message}${retry}`;
@@ -202,7 +244,14 @@ export async function sendMessageV2(
           // 记忆落库失败不阻断交付；探测环把「无记忆」当合法状态
         });
       }
-      settle(() => callbacks.onDone(final.body));
+      const { citations, webCitations } = buildV1Citations(final.evidence ?? []);
+      settle(() => {
+        // 引用先于 onDone 交付：onDone 一到 UI 就装配消息，引用晚到会掉在装配之后
+        if (citations.length > 0 || webCitations.length > 0) {
+          callbacks.onCitations?.(citations, webCitations);
+        }
+        callbacks.onDone(final.body);
+      });
     };
 
     const uiSink: AgentEventSink = {
