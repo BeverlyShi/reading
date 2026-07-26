@@ -76,7 +76,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -149,6 +149,10 @@ export interface TraceRecord {
   evidenceCount?: number;
   sufficiencyLevel?: string;
   runtimeEvent?: AgentRuntimeEvent;
+  // kind=probe_io 的字段（Agent V2 探测环输入/输出）
+  probeUserMessage?: string; // 本轮用户消息
+  probeFocus?: unknown; // 冻结的焦点（selection.preview 已截断）
+  probeDecision?: unknown; // 归一化后的 ProbeDecision 全量
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -254,6 +258,29 @@ export async function sinkTurnStart(userMsg: string, turnType?: 'first' | 'follo
   };
 
   await appendLine(record);
+}
+
+/**
+ * Agent V2 探测环输入/输出落盘。输入取「焦点 + 用户消息」这份结构化视角
+ * （LLM 原文上下文已有 kind=context 的体积打点，全文进 console）；输出是归一化后的
+ * ProbeDecision 全量——resolvedScope 消解到哪本书、confidence 高低，此前只能翻
+ * SQLite agent_tasks 才看得到。
+ */
+export async function sinkProbeIO(
+  focus: unknown,
+  userMessage: string,
+  decision: unknown,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'probe',
+    kind: 'probe_io',
+    probeUserMessage: truncate(userMessage, 500),
+    probeFocus: focus,
+    probeDecision: decision,
+  });
 }
 
 /** Agent V2 统一运行事件；沿用 BEV-365 的 runId/questionId/agentVersion 关联字段。 */

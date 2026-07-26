@@ -7,9 +7,9 @@
  * （token 级噪音），事件本身照常落盘。
  */
 
-import type { AgentRuntimeEvent } from './protocol';
+import type { AgentRuntimeEvent, ProbeContext, ProbeDecision, RefLabel } from './protocol';
 import type { AgentEventSink } from './services';
-import { sinkAgentRuntimeEvent, sinkTurnStart } from '../aiChatTraceSink';
+import { sinkAgentRuntimeEvent, sinkProbeIO, sinkTurnStart } from '../aiChatTraceSink';
 
 function consoleEnabled(): boolean {
   return import.meta.env.DEV
@@ -23,6 +23,53 @@ export function traceV2TurnStart(userMessage: string): void {
     console.log(`[提问] ${userMessage.length > 200 ? `${userMessage.slice(0, 200)}…` : userMessage}`);
   }
   void sinkTurnStart(userMessage);
+}
+
+const SELECTION_PREVIEW_MAX = 300;
+
+function fmtRef(item?: RefLabel): string {
+  return item ? item.label : '无';
+}
+
+function fmtScope(scope: ProbeDecision['resolvedScope']): string {
+  if (scope.status === 'none') return 'none';
+  if (scope.status === 'ambiguous') {
+    return `ambiguous[${scope.candidates.map(c => `${c.type}:${c.label}`).join('、')}]`;
+  }
+  return `resolved/${scope.confidence}[${scope.targets.map(t => `${t.type}:${t.label}`).join('、')}]`;
+}
+
+/**
+ * 探测环输入/输出打点（研究环自我迭代 §3.7 trace 补盲的探测环部分）。
+ * console 打人读摘要，NDJSON 落全量——「消解到哪本书、confidence 高低」此前
+ * 只能翻 SQLite agent_tasks 才看得到。
+ */
+export function traceV2ProbeIO(context: ProbeContext, decision: ProbeDecision): void {
+  const focus = context.focus ?? {};
+  if (consoleEnabled()) {
+    const selection = focus.selection
+      ? `${focus.selection.preview.length}字${focus.selection.sourceBook ? `（来源 ${focus.selection.sourceBook.label}）` : ''}`
+      : '无';
+    console.log(
+      `[探测输入] currentBook=${fmtRef(focus.currentBook)} · currentChapter=${fmtRef(focus.currentChapter)}`
+      + ` · currentTopic=${fmtRef(focus.currentTopic)} · 点名资源=${focus.mentionedResources?.length ?? 0}项 · 选区=${selection}`,
+    );
+    console.log(
+      `[探测输出] ${decision.kind} · scope=${fmtScope(decision.resolvedScope)} · constraint=${decision.sourceConstraint.mode}`,
+    );
+    if (decision.resolvedQuestion) console.log(`[探测输出] resolvedQuestion: ${decision.resolvedQuestion}`);
+    if (decision.kind === 'clarify') console.log(`[探测输出] clarificationQuestion: ${decision.clarificationQuestion}`);
+  }
+  const focusForSink = focus.selection && focus.selection.preview.length > SELECTION_PREVIEW_MAX
+    ? {
+        ...focus,
+        selection: {
+          ...focus.selection,
+          preview: `${focus.selection.preview.slice(0, SELECTION_PREVIEW_MAX)}…`,
+        },
+      }
+    : focus;
+  void sinkProbeIO(focusForSink, context.task.userMessage, decision);
 }
 
 function describe(event: AgentRuntimeEvent): string | null {

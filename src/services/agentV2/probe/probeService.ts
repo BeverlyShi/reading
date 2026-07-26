@@ -12,6 +12,7 @@ import { chatComplete } from '../../llm/llmClient';
 import { parseJsonLoose } from '../../jsonParse';
 import { rethrowIfAborted, type ChatResult, type LlmMessage } from '../../llm/types';
 import { withLlmTrace } from '../traceLlm';
+import { traceV2ProbeIO } from '../traceAdapter';
 import { ProtocolValidationError, type ProbeDecision } from '../protocol';
 import type { ProbeInput, ProbeService } from '../services';
 import { normalizeProbeDecision } from './normalize';
@@ -55,6 +56,8 @@ function repairMessage(error: unknown): LlmMessage {
 
 export function createProbeService(opts: CreateProbeServiceOptions = {}): ProbeService {
   const complete = opts.complete ?? defaultCompletion(opts.apiKey);
+  // 输入/输出打点只跟默认（真实网络）路径走，与 withLlmTrace 同一约定：测试桩不吃 console 噪音
+  const traceIO = opts.complete ? undefined : traceV2ProbeIO;
 
   return {
     async probe(input: ProbeInput): Promise<ProbeDecision> {
@@ -76,7 +79,9 @@ export function createProbeService(opts: CreateProbeServiceOptions = {}): ProbeS
       };
 
       try {
-        return await attempt();
+        const decision = await attempt();
+        traceIO?.(input.context, decision);
+        return decision;
       } catch (error) {
         rethrowIfAborted(error, input.signal);
         // 一次修复重试。再失败就上抛：ProtocolValidationError 会被 failureFrom 判为
@@ -85,7 +90,9 @@ export function createProbeService(opts: CreateProbeServiceOptions = {}): ProbeS
         console.warn('[agentV2] 探测输出非法，触发一次修复重试:', error);
         messages.push(repairMessage(error));
         try {
-          return await attempt();
+          const decision = await attempt();
+          traceIO?.(input.context, decision);
+          return decision;
         } catch (retryError) {
           rethrowIfAborted(retryError, input.signal);
           if (retryError instanceof ProtocolValidationError) throw retryError;
