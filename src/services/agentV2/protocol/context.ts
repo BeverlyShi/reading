@@ -279,13 +279,23 @@ export interface ResearchBaseContext {
 
 export type PlannerContext = ResearchBaseContext;
 
-/** Supervisor 增量：共享基础 + 计划/状态/当前问题证据/尝试史/剩余预算，每轮重建 */
+/**
+ * Supervisor 增量：共享基础 + 计划/状态/本批结果/相关证据/尝试史/剩余预算，每轮重建。
+ *
+ * [BEV-363] BEV-362 定的是单问题形状（currentQuestionId）。改批次形状的原因：
+ * Supervisor 要决定的 complete / blocked / needs_clarification 是整轮研究的出口，
+ * 单问题视野下根本判不了；而一批本就可能同时覆盖 Ready Set 里的多个问题，
+ * 逐问题各调一次模型只是把同一份判断拆开重复付费。
+ */
 export interface SupervisorContext {
   schemaVersion: AgentSchemaVersion;
   base: ResearchBaseContext;
   plan: ResearchPlan;
   researchState: ResearchState;
-  currentQuestionId: string;
+  /** 本批覆盖的问题 */
+  currentQuestionIds: string[];
+  /** 本批检索的执行结果。模型只看到 snippet 与 resultRef，看不到整段原文 */
+  batch: SearchActionOutcome[];
   relevantEvidence: Evidence[];
   attemptHistory: ResearchAttempt[];
   remainingBudget: ResearchBudget;
@@ -379,6 +389,17 @@ export interface NormalizedSearchResult {
   citable: boolean;
   book?: NormalizedBookResult;
   web?: NormalizedWebResult;
+}
+
+export type SearchActionStatus = 'ok' | 'empty' | 'failed';
+
+/** 一条检索动作的执行结果。有没有用是 Supervisor 的判断，这里只记「失败/空/有命中」 */
+export interface SearchActionOutcome {
+  action: SearchAction;
+  status: SearchActionStatus;
+  /** status='failed' 时的原因，进 attemptHistory 供追溯 */
+  error?: string;
+  results: NormalizedSearchResult[];
 }
 
 // ── Supervisor 决策 ──

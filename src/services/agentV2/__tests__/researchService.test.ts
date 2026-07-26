@@ -1,0 +1,338 @@
+/**
+ * researchService.test.ts — 研究环主循环闭环（BEV-363 P4）
+ *
+ * 六条出口各一：complete / partial / blocked / needs_clarification / 预算耗尽 / 重启续跑。
+ * 模型、检索、持久化全部走内存桩，不打网络、不碰真实库。
+ */
+import { describe, it, expect, vi } from 'vitest';
+import { createResearchService } from '../research/researchService';
+import { buildEvidence, evidenceId } from '../research/evidenceFactory';
+import { frozenTask } from '../testing';
+import { assertResearchPhaseResult, bookRef, AGENT_V2_SCHEMA_VERSION } from '../protocol';
+import type {
+  Evidence,
+  NormalizedSearchResult,
+  ProbeDecision,
+  ResearchQuestionState,
+  ResearchSupervisorDecision,
+} from '../protocol';
+import type { ResearchInput } from '../services';
+import type { ValidatedSupervisorDecision } from '../research/decisionValidation';
+
+const BOOK = bookRef('b1');
+
+const investigate: Extract<ProbeDecision, { kind: 'investigate' }> = {
+  schemaVersion: AGENT_V2_SCHEMA_VERSION,
+  kind: 'investigate',
+  resolvedQuestion: '《规模》的作者为什么反对经验主义？',
+  resolvedScope: { status: 'resolved', confidence: 'high', targets: [{ type: 'named_book', ref: BOOK, label: '规模' }] },
+  sourceConstraint: { mode: 'book_only' },
+};
+
+const QUESTION = {
+  questionId: 'q1',
+  question: '作者反对经验主义的理由',
+  dependsOn: [] as string[],
+  targetRefs: [BOOK],
+  requiredSources: ['book' as const],
+};
+
+const PLAN = {
+  schemaVersion: AGENT_V2_SCHEMA_VERSION,
+  researchSessionId: 'task-1:research:0',
+  planType: 'single' as const,
+  reasonCodes: ['single_factual_lookup'],
+  questions: [QUESTION],
+  initialActions: [{ actionId: 'a1', questionId: 'q1', source: 'book' as const, query: '经验主义 批判' }],
+};
+
+function hit(over: Partial<NormalizedSearchResult> = {}): NormalizedSearchResult {
+  return {
+    resultRef: 'res:book:b1:c1',
+    actionId: 'a1',
+    questionId: 'q1',
+    source: 'book',
+    title: '规模 · 第三章',
+    snippet: '作者认为经验主义忽略了尺度效应',
+    citable: true,
+    book: {
+      bookRef: BOOK, bookTitle: '规模', chapterTitle: '第三章', chunkId: 'c1',
+      text: '作者认为经验主义忽略了尺度效应，因此在跨量级推断时会系统性失真。',
+      cfiStart: 'epubcfi(/6/4!/4/2)', cfiEnd: 'epubcfi(/6/4!/4/6)',
+    },
+    ...over,
+  };
+}
+
+function decision(over: Partial<ResearchSupervisorDecision> = {}): ValidatedSupervisorDecision {
+  return {
+    decision: {
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      kind: 'complete',
+      questionEvaluations: [{
+        questionId: 'q1', status: 'resolved', outcome: 'useful', findingSummary: '作者认为尺度效应被忽略了',
+      }],
+      evidenceRegistrations: [{
+        questionId: 'q1', resultRef: 'res:book:b1:c1', claim: '经验主义忽略尺度效应', relation: 'supports',
+      }],
+      nextActions: [],
+      ...over,
+    },
+    questions: [QUESTION],
+  };
+}
+
+/** 内存持久化：只保留研究环真正用到的读写，语义与 researchStore 一致 */
+function memoryStore() {
+  const questions = new Map<string, ResearchQuestionState>();
+  const payloads = new Map<string, unknown>();
+  const evidence = new Map<string, Evidence>();
+  let sessionStatus = 'active';
+  let created = 0;
+  return {
+    created: () => created,
+    sessionStatus: () => sessionStatus,
+    evidenceCount: () => evidence.size,
+    seed(state: ResearchQuestionState, payload: unknown) {
+      questions.set(state.questionId, state);
+      payloads.set(state.questionId, payload);
+    },
+    api: {
+      createResearchSession: async () => { created += 1; },
+      setResearchSessionStatus: async (_id: string, status: string) => { sessionStatus = status; },
+      upsertQuestionState: async (_id: string, q: ResearchQuestionState, payload?: unknown) => {
+        questions.set(q.questionId, structuredClone(q));
+        if (payload !== undefined) payloads.set(q.questionId, structuredClone(payload));
+      },
+      loadResearchState: async () => (questions.size === 0 ? null : {
+        schemaVersion: AGENT_V2_SCHEMA_VERSION,
+        researchSessionId: 'task-1:research:0',
+        status: 'active' as const,
+        questions: structuredClone([...questions.values()]),
+      }),
+      loadNormalizedResults: async () => new Map(structuredClone([...payloads.entries()])),
+      registerEvidence: async (_s: string, _c: string, item: Evidence) => {
+        if (!evidence.has(item.id)) evidence.set(item.id, item);
+      },
+      loadEvidence: async () => structuredClone([...evidence.values()]),
+    },
+  };
+}
+
+function service(over: Record<string, unknown> = {}, store = memoryStore()) {
+  return createResearchService({
+    planner: { plan: async () => PLAN },
+    supervisor: {
+      supervise: async () => decision().decision,
+      superviseDecision: async () => decision(),
+    },
+    resolveResources: async () => [
+      { ref: BOOK, label: '规模', kind: 'book', availability: 'available' },
+    ],
+    resolveCapabilities: async () => ({ allowedSources: ['book'] }),
+    searchBooks: async () => [hit()],
+    searchWeb: async () => ({ results: [], unavailable: false }),
+    store: store.api,
+    readWebpage: async () => null,
+    now: () => '2026-07-25T00:00:00.000Z',
+    ...over,
+  } as never);
+}
+
+function call(): ResearchInput {
+  return {
+    operationId: 'task-1:research:0',
+    idempotencyKey: 'task-1:research:0',
+    signal: new AbortController().signal,
+    task: frozenTask(),
+    decision: investigate,
+  };
+}
+
+describe('createResearchService', () => {
+  it('complete：证据由代码从命中结果生成，产出通过协议硬校验', async () => {
+    const store = memoryStore();
+    const result = await service({}, store).research(call());
+    expect(() => assertResearchPhaseResult(result)).not.toThrow();
+    if (result.kind !== 'completed') throw new Error('expected completed');
+    expect(result.output.coverage.status).toBe('complete');
+    expect(result.output.findings[0]).toMatchObject({ status: 'supported', questionId: 'q1' });
+    // 引文是整段 chunk 原文，定位是该 chunk 的 CFI —— 模型全程没碰过这两样
+    const evidence = result.output.evidenceLedger[0];
+    expect(evidence.sourceType).toBe('book');
+    if (evidence.sourceType !== 'book') throw new Error('expected book evidence');
+    expect(evidence.quote).toBe(hit().book?.text);
+    expect(evidence.locator.cfiStart).toBe('epubcfi(/6/4!/4/2)');
+    expect(result.output.findings[0].evidenceIds).toEqual([evidence.id]);
+    expect(store.sessionStatus()).toBe('complete');
+  });
+
+  it('partial：问题没收口但有证据时如实标 partial，并带上缺口', async () => {
+    const supervisor = {
+      supervise: vi.fn(),
+      superviseDecision: vi.fn().mockResolvedValue(decision({
+        kind: 'complete',
+        questionEvaluations: [{
+          questionId: 'q1', status: 'in_progress', outcome: 'useful', remainingGap: '还缺作者的正面论证',
+        }],
+      })),
+    };
+    const result = await service({ supervisor }).research(call());
+    if (result.kind !== 'completed') throw new Error('expected completed');
+    expect(result.output.coverage.status).toBe('partial');
+    expect(result.output.coverage.unresolvedQuestionIds).toEqual(['q1']);
+    expect(result.output.coverage.gaps).toEqual(['还缺作者的正面论证']);
+    expect(result.output.findings[0].status).toBe('inconclusive');
+  });
+
+  it('前置检查不通过时直接 blocked，一次模型都不调', async () => {
+    const planner = { plan: vi.fn() };
+    const result = await service({
+      planner,
+      resolveCapabilities: async () => ({
+        allowedSources: [],
+        blocked: { reasonCode: 'source_unavailable', message: '书还没建索引', retryable: false },
+      }),
+    }).research(call());
+    expect(result).toMatchObject({ kind: 'blocked', reasonCode: 'source_unavailable' });
+    expect(planner.plan).not.toHaveBeenCalled();
+  });
+
+  it('Supervisor 判 blocked 时按其原因码收口', async () => {
+    const supervisor = {
+      supervise: vi.fn(),
+      superviseDecision: vi.fn().mockResolvedValue(decision({
+        kind: 'blocked',
+        questionEvaluations: [{ questionId: 'q1', status: 'blocked', outcome: 'irrelevant' }],
+        evidenceRegistrations: [],
+        blockedReason: 'required_material_missing',
+        message: '这本书里没有相关章节',
+      })),
+    };
+    const store = memoryStore();
+    const result = await service({ supervisor }, store).research(call());
+    expect(result).toMatchObject({
+      kind: 'blocked', reasonCode: 'required_material_missing', message: '这本书里没有相关章节',
+    });
+    expect(store.sessionStatus()).toBe('blocked');
+  });
+
+  it('needs_clarification 的 stateRef 指向本次研究会话，已登记证据不丢', async () => {
+    const supervisor = {
+      supervise: vi.fn(),
+      superviseDecision: vi.fn().mockResolvedValue(decision({
+        kind: 'needs_clarification',
+        questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'useful' }],
+        message: '你指的是第几版？',
+      })),
+    };
+    const store = memoryStore();
+    const result = await service({ supervisor }, store).research(call());
+    expect(result).toMatchObject({
+      kind: 'needs_clarification',
+      clarificationQuestion: '你指的是第几版？',
+      stateRef: 'task-1:research:0',
+    });
+    expect(store.evidenceCount()).toBe(1);
+  });
+
+  it('预算耗尽且一条证据都没拿到 → blocked(budget_exhausted) 且可重试', async () => {
+    const supervisor = {
+      supervise: vi.fn(),
+      superviseDecision: vi.fn().mockResolvedValue(decision({
+        kind: 'continue',
+        questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'empty' }],
+        evidenceRegistrations: [],
+        nextActions: PLAN.initialActions,
+      })),
+    };
+    const result = await service({
+      supervisor,
+      searchBooks: async () => [],
+      budget: { searchCalls: 1, readCalls: 0, timeMs: 60_000 },
+    }).research(call());
+    expect(result).toMatchObject({ kind: 'blocked', reasonCode: 'budget_exhausted', retryable: true });
+    // 预算只够一批：第一轮打出去，第二轮进不去
+    expect(supervisor.superviseDecision).toHaveBeenCalledTimes(1);
+  });
+
+  it('重启续跑：已 resolved 的问题不重搜、不重跑 Planner、证据不重复登记', async () => {
+    const store = memoryStore();
+    await service({}, store).research(call());
+    const evidenceAfterFirst = store.evidenceCount();
+
+    const planner = { plan: vi.fn() };
+    const searchBooks = vi.fn();
+    const supervisor = {
+      supervise: vi.fn(),
+      superviseDecision: vi.fn().mockResolvedValue(decision()),
+    };
+    const result = await service({ planner, searchBooks, supervisor }, store).research(call());
+
+    expect(planner.plan).not.toHaveBeenCalled();
+    // 续跑首轮是空批次：没有检索被重放
+    expect(searchBooks).not.toHaveBeenCalled();
+    expect(supervisor.superviseDecision.mock.calls[0][0].context.batch).toEqual([]);
+    expect(store.evidenceCount()).toBe(evidenceAfterFirst);
+    expect(result.kind).toBe('completed');
+  });
+});
+
+describe('buildEvidence', () => {
+  const registration = {
+    questionId: 'q1', resultRef: 'res:book:b1:c1', claim: '论断', relation: 'supports' as const,
+  };
+  const deps = { readWebpage: vi.fn(), now: () => '2026-07-25T00:00:00.000Z' };
+
+  it('证据 id 由 questionId + resultRef 确定性派生，续跑时算得出同一个', () => {
+    expect(evidenceId('q1', 'res:book:b1:c1')).toBe('ev:q1:res:book:b1:c1');
+  });
+
+  it('缺 CFI 的命中拼不出合法 locator，直接丢弃而不是写一条会在校验时炸的证据', async () => {
+    const broken = hit({ citable: false, book: { ...hit().book!, cfiStart: undefined } });
+    const evidence = await buildEvidence(
+      { registrations: [registration], results: new Map([[broken.resultRef, broken]]), budget: { readCalls: 0 } },
+      deps,
+    );
+    expect(evidence).toEqual([]);
+  });
+
+  it('web 摘要过短时补一次正文，并扣减 readCalls', async () => {
+    const web: NormalizedSearchResult = {
+      resultRef: 'res:web:https://example.com/a', actionId: 'a1', questionId: 'q1',
+      source: 'web', title: '标题', snippet: '太短', citable: true,
+      web: { url: 'https://example.com/a', publisher: '示例站' },
+    };
+    const readWebpage = vi.fn().mockResolvedValue({ content: '很长的正文'.repeat(50) });
+    const budget = { readCalls: 1 };
+    const [evidence] = await buildEvidence(
+      { registrations: [{ ...registration, resultRef: web.resultRef }], results: new Map([[web.resultRef, web]]), budget },
+      { ...deps, readWebpage },
+    );
+    expect(readWebpage).toHaveBeenCalledWith('https://example.com/a');
+    expect(budget.readCalls).toBe(0);
+    if (evidence.sourceType !== 'web') throw new Error('expected web evidence');
+    expect(evidence.excerpt?.length).toBeGreaterThan(100);
+    expect(evidence.accessedAt).toBe('2026-07-25T00:00:00.000Z');
+  });
+
+  it('readCalls 见底时不再补正文，沿用摘要', async () => {
+    const web: NormalizedSearchResult = {
+      resultRef: 'res:web:https://example.com/b', actionId: 'a1', questionId: 'q1',
+      source: 'web', title: '标题', snippet: '短摘要', citable: true,
+      web: { url: 'https://example.com/b' },
+    };
+    const readWebpage = vi.fn();
+    const [evidence] = await buildEvidence(
+      {
+        registrations: [{ ...registration, resultRef: web.resultRef }],
+        results: new Map([[web.resultRef, web]]),
+        budget: { readCalls: 0 },
+      },
+      { ...deps, readWebpage },
+    );
+    expect(readWebpage).not.toHaveBeenCalled();
+    if (evidence.sourceType !== 'web') throw new Error('expected web evidence');
+    expect(evidence.excerpt).toBe('短摘要');
+  });
+});

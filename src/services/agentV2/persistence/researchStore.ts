@@ -121,6 +121,32 @@ export async function loadResearchState(
   }
 }
 
+/**
+ * 读回每个问题的 normalized_result（BEV-363）。loadResearchState 只还原「进展」，
+ * 而重启续跑还需要「问题本身长什么样、上一轮搜回了什么」——那些都存在这一列里。
+ */
+export async function loadNormalizedResults(
+  researchSessionId: string,
+): Promise<Map<string, unknown>> {
+  const db = await agentDb();
+  const payloads = new Map<string, unknown>();
+  if (!db) return payloads;
+  try {
+    const rows = await db.select<Array<{ question_id: string; normalized_result: string | null }>>(
+      'SELECT question_id, normalized_result FROM agent_research_state WHERE research_session_id = ?',
+      [researchSessionId],
+    );
+    for (const row of rows) {
+      if (row.normalized_result === null) continue;
+      const parsed = safeParse<unknown>(row.normalized_result, null);
+      if (parsed !== null) payloads.set(row.question_id, parsed);
+    }
+  } catch (e) {
+    console.warn('[agentV2] loadNormalizedResults 失败:', e);
+  }
+  return payloads;
+}
+
 // ── Evidence Ledger ──
 
 export async function registerEvidence(

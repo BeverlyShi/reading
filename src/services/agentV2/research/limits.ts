@@ -23,6 +23,12 @@ export const DEFAULT_RESEARCH_BUDGET: ResearchBudget = {
   timeMs: 120_000,
 };
 
+/**
+ * Supervisor 最多督导几轮。触顶不算失败——已有证据就按 partial 收口交给作答环，
+ * 让用户看到「查到了这些、还差这些」，比空转到预算见底有用得多。
+ */
+export const MAX_SUPERVISOR_ROUNDS = 6;
+
 /** 一批检索的并发上限。再高只会同时压向量库与联网供应商，换不来更快的收敛 */
 export const MAX_BATCH_CONCURRENCY = 3;
 

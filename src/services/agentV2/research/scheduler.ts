@@ -9,18 +9,8 @@
  * 执行层只知道「失败 / 空 / 有命中」三态。混在一起会让代码替模型下结论。
  */
 
-import type { NormalizedSearchResult, SearchAction } from '../protocol';
+import type { NormalizedSearchResult, SearchAction, SearchActionOutcome } from '../protocol';
 import { ACTION_TIMEOUT_MS, MAX_BATCH_CONCURRENCY } from './limits';
-
-export type ActionStatus = 'ok' | 'empty' | 'failed';
-
-export interface ActionExecution {
-  action: SearchAction;
-  results: NormalizedSearchResult[];
-  status: ActionStatus;
-  /** status='failed' 时的原因，进 attemptHistory 供追溯 */
-  error?: string;
-}
 
 export type RunAction = (
   action: SearchAction,
@@ -75,10 +65,10 @@ export async function executeSearchBatch(
   actions: SearchAction[],
   run: RunAction,
   opts: BatchOptions = {},
-): Promise<ActionExecution[]> {
+): Promise<SearchActionOutcome[]> {
   const concurrency = Math.max(1, opts.concurrency ?? MAX_BATCH_CONCURRENCY);
   const timeoutMs = opts.timeoutMs ?? ACTION_TIMEOUT_MS;
-  const executions = new Array<ActionExecution>(actions.length);
+  const executions = new Array<SearchActionOutcome>(actions.length);
   let cursor = 0;
 
   const worker = async (): Promise<void> => {

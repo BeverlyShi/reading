@@ -108,21 +108,21 @@ describe('buildSupervisorContext', () => {
     ],
   };
 
-  it('attemptHistory 取自当前问题的研究状态', () => {
+  it('attemptHistory 取自本批问题的研究状态', () => {
     const base = buildResearchBaseContext({ task: frozenTask(), decision: investigate });
     const sup = buildSupervisorContext({
-      base, plan, researchState: state, currentQuestionId: 'q1',
+      base, plan, researchState: state, currentQuestionIds: ['q1'], batch: [],
       relevantEvidence: [], remainingBudget: { searchCalls: 3, readCalls: 3, timeMs: 1000 },
     });
     expect(sup.attemptHistory).toEqual([{ direction: 'search A', outcome: 'empty' }]);
-    expect(sup.currentQuestionId).toBe('q1');
+    expect(sup.currentQuestionIds).toEqual(['q1']);
     expect(sup.base).toBe(base);
   });
 
   it('未知问题 → attemptHistory 空', () => {
     const base = buildResearchBaseContext({ task: frozenTask(), decision: investigate });
     const sup = buildSupervisorContext({
-      base, plan, researchState: state, currentQuestionId: 'nope',
+      base, plan, researchState: state, currentQuestionIds: ['nope'], batch: [],
       relevantEvidence: [], remainingBudget: { searchCalls: 0, readCalls: 0, timeMs: 0 },
     });
     expect(sup.attemptHistory).toEqual([]);

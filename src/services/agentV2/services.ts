@@ -22,6 +22,7 @@ import type {
   SupervisorContext,
   TaskContract,
 } from './protocol';
+import type { SupervisorValidationContext } from './research/decisionValidation';
 
 export interface PhaseCall {
   operationId: string;
@@ -82,8 +83,14 @@ export interface PlannerInput extends PhaseCall {
   allowedSources: ResearchSource[];
 }
 
+/**
+ * validation 与 PlannerInput 的 researchSessionId / allowedSources 同理：真值边界
+ * （问题全集、本轮真实取回的 resultRef、可用来源）不进模型上下文，但校验要用。
+ * 类型由 research/decisionValidation 定义，避免协议层反向依赖实现层。
+ */
 export interface SupervisorInput extends PhaseCall {
   context: SupervisorContext;
+  validation: SupervisorValidationContext;
 }
 
 export interface DirectAnswerInput extends PhaseCall {

@@ -20,6 +20,7 @@ import {
   type ResearchState,
   type ResourceDescriptor,
   type ScopeTarget,
+  type SearchActionOutcome,
   type SupervisorContext,
 } from '../protocol';
 import type { Evidence } from '../protocol';
@@ -71,14 +72,19 @@ export interface BuildSupervisorContextInput {
   base: ResearchBaseContext;
   plan: ResearchPlan;
   researchState: ResearchState;
-  currentQuestionId: string;
-  /** 只加载与当前问题相关的证据，而非完整 Evidence Ledger */
+  /** 本批覆盖的问题（BEV-363 由单问题改为批次，理由见 SupervisorContext 注释） */
+  currentQuestionIds: string[];
+  batch: SearchActionOutcome[];
+  /** 只加载与本批问题相关的证据，而非完整 Evidence Ledger */
   relevantEvidence: Evidence[];
   remainingBudget: ResearchBudget;
 }
 
-function attemptHistoryFor(state: ResearchState, questionId: string): ResearchAttempt[] {
-  return state.questions.find(q => q.questionId === questionId)?.attemptHistory ?? [];
+function attemptHistoryFor(state: ResearchState, questionIds: string[]): ResearchAttempt[] {
+  const wanted = new Set(questionIds);
+  return state.questions
+    .filter(q => wanted.has(q.questionId))
+    .flatMap(q => q.attemptHistory);
 }
 
 export function buildSupervisorContext(
@@ -89,9 +95,10 @@ export function buildSupervisorContext(
     base: input.base,
     plan: input.plan,
     researchState: input.researchState,
-    currentQuestionId: input.currentQuestionId,
+    currentQuestionIds: input.currentQuestionIds,
+    batch: input.batch,
     relevantEvidence: input.relevantEvidence,
-    attemptHistory: attemptHistoryFor(input.researchState, input.currentQuestionId),
+    attemptHistory: attemptHistoryFor(input.researchState, input.currentQuestionIds),
     remainingBudget: input.remainingBudget,
   };
 }

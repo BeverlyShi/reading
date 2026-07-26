@@ -15,6 +15,7 @@ export type LlmTaskName =
   | 'research'        // 书籍问答 Agent（aiChatService 研究环）
   | 'probe'           // Agent V2 探测环（agentV2/probe，BEV-361：不开 thinking，flash 足够）
   | 'researchPlanner' // Agent V2 研究规划（agentV2/research，BEV-363：拆题要推理，用 pro）
+  | 'researchSupervisor' // Agent V2 研究督导（BEV-363：判证据是否足够，flash 判得过松，用 pro）
 
   | 'canvasExtract'   // 回复→节点图（canvasExtractService）
   | 'cardExtract'     // 回复→树形结论卡（cardExtractService）
@@ -40,7 +41,8 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   chat:            { provider: 'deepseek', model: FLASH },
   research:        { provider: 'deepseek', model: PRO },
   probe:           { provider: 'deepseek', model: FLASH },
-  researchPlanner: { provider: 'deepseek', model: PRO },
+  researchPlanner:    { provider: 'deepseek', model: PRO },
+  researchSupervisor: { provider: 'deepseek', model: PRO },
   canvasExtract:   { provider: 'deepseek', model: PRO },
   cardExtract:     { provider: 'deepseek', model: PRO },
   relation:        { provider: 'deepseek', model: PRO },
