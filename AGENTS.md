@@ -68,6 +68,8 @@ This file provides guidance to AI coding agents (Claude Code, Codex, …) when w
 - 先用 Grep 定位，再用 Read 的 `offset`/`limit` 读那一段。不要为了看一个函数而读完 800 行。
 - 只有在确实需要通读时（比如要改的就是整个文件）才整读。
 - 严禁用 `cat` / `head` / `tail` 代替 Read 工具去看文件。
+- **严禁整读 `src/services/db.ts`**（2000+ 行 append-only 迁移数组，整读一次 ≈ 1.5 万 token）。查 schema 读 `docs/architecture/data-model.md`；查某张表用 Grep 定位到那个迁移再读片段；写新迁移只需读文件尾部最后一个版本。
+- 动 `src/services/agentV2/` 之前先读 `docs/architecture/agent-v2.md`（目录地图 + 状态机流转 + 按任务的阅读指引），再按指引精准读源码，不要靠通读源码重建认知。
 
 **跑命令**
 - 测试：`pnpm test 2>&1 | tail -40`。要看某个文件就限定路径：`pnpm test src/services/agentV2 2>&1 | tail -40`。
@@ -84,6 +86,9 @@ This file provides guidance to AI coding agents (Claude Code, Codex, …) when w
 - 多阶段任务先出计划并落到 `docs/` 下的文档，再分会话执行。不要靠上下文记着上一阶段的细节。
 - 需要长期生效的结论，写进本文件或 `docs/architecture/`，而不是留在对话里。
 
+**收尾自检（文档同步）**
+开发收尾时，用本次改动的文件清单（`git diff --name-only`）对照 `docs/architecture/` 的分区映射（reader / canvas / bookshelf-import / services-ai / agent-v2 / data-model / state-navigation / build-release）。判断标准只有一条：**这次改动是否让对应文档里的某句陈述变成了错的**（模块职责变了、流程/状态机变了、契约或 schema 变了、「未实现/未接线」变成了「已实现」）。是 → 更新那份文档并刷新「最后核实」头；只是修 bug、文档陈述依然成立 → 不动文档。这些文档是后续会话替代源码通读的依据，过期文档比没有文档更糟——它会让后续会话带着错误的地图干活。
+
 ## Project Overview
 
 A macOS depth-reading application (深度阅读器) combining language acquisition and knowledge internalization. Developed and built on macOS.
@@ -99,7 +104,7 @@ A macOS depth-reading application (深度阅读器) combining language acquisiti
 | Vocabulary flip cards | `src/pages/VocabularyPage.tsx` | Done |
 | Research canvas + knowledge graph | `src/pages/CanvasWorkspacePage.tsx` + `src/components/ConversationCanvas/` | Done |
 | AI chat (V1 phase chain) | `src/services/aiChatService.ts` + `src/components/ChatPanel/` | Done |
-| Agent V2 (probe / research loops) | `src/services/agentV2/` | In progress |
+| Agent V2 (probe / research loops) | `src/services/agentV2/` — 地图见 `docs/architecture/agent-v2.md` | In progress |
 | Chunking + embeddings + retrieval | `src/services/{chunkingService,embeddingService,indexingService}.ts` | Done |
 | Media transcription (百炼 ASR + diarization) | `src/services/transcriptionService.ts` + Rust `transcribe_media` | Done |
 | Projects / topics (multi-book) | `src/services/projectService.ts` + `src/components/TopicsView.tsx` | Done |
@@ -217,4 +222,4 @@ API keys are stored in **macOS Keychain** (Rust `keyring` crate with `apple-nati
 
 The original MVP (EPUB import, bookshelf, paginated reader, CFI progress, settings, translation bubble, highlight persistence, keyboard shortcuts) all shipped. For what exists today and what is still open, see **Project Overview** above — it is the only roadmap list in this file; don't reintroduce a second one here.
 
-Per-area detail lives in `docs/architecture/` (`reader.md`, `canvas.md`, `bookshelf-import.md`, `services-ai.md`, `data-model.md`, `state-navigation.md`, `build-release.md`); each carries its own "最后核实" date.
+Per-area detail lives in `docs/architecture/` (`reader.md`, `canvas.md`, `bookshelf-import.md`, `services-ai.md`, `agent-v2.md`, `data-model.md`, `state-navigation.md`, `build-release.md`); each carries its own "最后核实" date.
