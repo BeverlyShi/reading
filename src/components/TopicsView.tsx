@@ -27,23 +27,21 @@ import {
   type ProjectSummary,
 } from '@/services/projectService';
 import {
-  renameTopic, createTopic,
+  renameTopic,
   getLibraryCollapsedTopics, saveLibraryCollapsedTopics,
 } from '@/services/bookService';
 import { getPlaceholderColor } from '@/lib/cover';
 import { cn } from '@/lib/utils';
 import type { Book, Topic } from '@/types/book';
 import {
-  Sparkles, FolderKanban, Trash2, Pencil, User, FolderInput, Check, X, ChevronRight,
+  Sparkles, FolderKanban, Trash2, Pencil, FolderInput, ChevronRight,
 } from 'lucide-react';
+import { EASE_OUT, prefersReducedMotion } from './topics/motion';
+import { SourceChip } from './topics/SourceChip';
+import { NewTopicInlineCard } from './topics/NewTopicInlineCard';
+import { TopicRenameEditor } from './topics/TopicRenameEditor';
 
-const EASE_OUT = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const UNCLASSIFIED = '__none__';
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 interface TopicsViewProps {
   /** 原始全集：用于「每组未筛选总数」与「空组判定」，不受筛选影响 */
@@ -69,170 +67,6 @@ interface TopicsViewProps {
   onCreatingChange: (v: boolean) => void;
   /** 改名/新建等主题写操作后通知父级刷新 topics */
   onTopicsChanged: () => void;
-}
-
-/** 来源标识 chip（AC9）：声明的是保护状态而非出处——'user' = 手动管理（AI 不覆盖） */
-function SourceChip({ source }: { source: Topic['source'] }) {
-  return source === 'user' ? (
-    <span data-source-chip className="inline-flex items-center gap-1 text-[10px] font-semibold text-brand bg-brand/10 rounded-full px-2 py-0.5">
-      <User className="h-2.5 w-2.5" /> 手动管理
-    </span>
-  ) : (
-    <span data-source-chip className="inline-flex items-center gap-1 text-[10px] font-semibold text-muted-foreground bg-muted rounded-full px-2 py-0.5">
-      <Sparkles className="h-2.5 w-2.5" /> AI 自动归类
-    </span>
-  );
-}
-
-/** 方案A · 新建主题行内出生卡：高度 0 生长进场，Enter 创建 / Esc 取消 / 空内容失焦自动消失 */
-function NewTopicInlineCard({
-  topics, onCancel, onCreated,
-}: {
-  topics: Topic[];
-  onCancel: () => void;
-  onCreated: (topic: Topic) => void;
-}) {
-  const cardRef = useRef<HTMLDivElement>(null);
-  const [name, setName] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  useLayoutEffect(() => {
-    const el = cardRef.current;
-    if (!el || prefersReducedMotion()) return;
-    const h = el.offsetHeight;
-    el.style.overflow = 'hidden';
-    const anim = el.animate(
-      [{ height: '0px', opacity: 0 }, { height: `${h}px`, opacity: 1 }],
-      { duration: 260, easing: EASE_OUT },
-    );
-    anim.onfinish = () => { el.style.overflow = ''; };
-    return () => anim.cancel();
-  }, []);
-
-  const trimmed = name.trim();
-  const dup = !!trimmed && topics.some(t => t.name.toLowerCase() === trimmed.toLowerCase());
-
-  const submit = async () => {
-    if (!trimmed) { onCancel(); return; }
-    if (dup || busy) return;
-    setBusy(true);
-    try {
-      const topic = await createTopic(trimmed);
-      onCreated(topic);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : '新建主题失败，请重试');
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div ref={cardRef} className="rounded-2xl border border-primary ring-[3px] ring-primary/10 bg-card p-4">
-      <div className="flex items-center gap-2.5">
-        <span className="w-2 h-2 rounded-full bg-primary/30 shrink-0" />
-        <input
-          autoFocus
-          value={name}
-          onChange={e => setName(e.target.value)}
-          maxLength={20}
-          placeholder="输入主题名，如：注意力与睡眠"
-          className="flex-1 min-w-0 text-sm font-semibold tracking-[-0.01em] bg-transparent outline-none placeholder:text-muted-foreground/50 placeholder:font-medium"
-          onKeyDown={e => {
-            if (e.key === 'Enter') void submit();
-            if (e.key === 'Escape') onCancel();
-          }}
-          onBlur={() => setTimeout(() => { if (!name.trim()) onCancel(); }, 120)}
-        />
-        <SourceChip source="user" />
-      </div>
-      <p className={cn(
-        'text-[11px] mt-2 pl-5',
-        dup ? 'text-destructive font-medium' : 'text-muted-foreground/70',
-      )}>
-        {dup
-          ? `已有同名主题「${trimmed}」，换个名字吧`
-          : 'Enter 创建 · Esc 取消，新建主题由你手动管理，AI 不会解散或改名'}
-      </p>
-    </div>
-  );
-}
-
-/** 方案A · 主题改名行内编辑器：下划线从左展开 + 重名校验 + 副作用前置告知 */
-function TopicRenameEditor({
-  topic, topics, onCancel, onSave,
-}: {
-  topic: Topic;
-  topics: Topic[];
-  onCancel: () => void;
-  onSave: (name: string) => void;
-}) {
-  const [value, setValue] = useState(topic.name);
-  const [lineOn, setLineOn] = useState(false);
-
-  useEffect(() => {
-    const id = requestAnimationFrame(() => setLineOn(true));
-    return () => cancelAnimationFrame(id);
-  }, []);
-
-  const trimmed = value.trim();
-  const dup = !!trimmed && topics.some(o => o.id !== topic.id && o.name.toLowerCase() === trimmed.toLowerCase());
-  const noop = !trimmed || trimmed === topic.name;
-
-  const commit = () => {
-    if (noop) { onCancel(); return; }
-    if (dup) return;
-    onSave(trimmed);
-  };
-
-  return (
-    <div className="flex-1 min-w-0 max-w-[340px] animate-in fade-in-0 slide-in-from-bottom-1 duration-150">
-      <div className="flex items-center gap-2">
-        <div className="flex-1 min-w-0">
-          <input
-            autoFocus
-            value={value}
-            onChange={e => setValue(e.target.value)}
-            maxLength={20}
-            className="w-full text-sm font-semibold tracking-[-0.01em] bg-transparent outline-none pb-1"
-            onKeyDown={e => {
-              if (e.key === 'Enter') commit();
-              if (e.key === 'Escape') onCancel();
-            }}
-            onBlur={() => setTimeout(() => { if (noop || dup) onCancel(); else commit(); }, 120)}
-          />
-          <div className={cn(
-            'h-[1.5px] bg-primary origin-left transition-transform duration-300 ease-out',
-            lineOn ? 'scale-x-100' : 'scale-x-0',
-          )} />
-        </div>
-        <button
-          title="保存（Enter）"
-          disabled={dup}
-          onMouseDown={e => { e.preventDefault(); commit(); }}
-          className="w-6 h-6 flex items-center justify-center rounded-md bg-primary text-primary-foreground disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
-        >
-          <Check className="h-3.5 w-3.5" />
-        </button>
-        <button
-          title="取消（Esc）"
-          onMouseDown={e => { e.preventDefault(); onCancel(); }}
-          className="w-6 h-6 flex items-center justify-center rounded-md bg-muted text-muted-foreground shrink-0"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
-      {/* 副作用前置告知（方案A）：状态变化要在动作发生前看见，而不是事后 toast 惊讶 */}
-      <p className={cn(
-        'text-[11px] mt-1',
-        dup ? 'text-destructive font-medium' : 'text-muted-foreground/70',
-      )}>
-        {dup
-          ? `已有同名主题「${trimmed}」`
-          : topic.source === 'ai'
-            ? '保存后此主题转为手动管理，AI 不再自动调整它'
-            : '此主题已是手动管理'}
-      </p>
-    </div>
-  );
 }
 
 export function TopicsView({
