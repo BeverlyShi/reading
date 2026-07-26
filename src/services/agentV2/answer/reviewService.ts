@@ -17,11 +17,33 @@ import { parseJsonLoose } from '../../jsonParse';
 import { rethrowIfAborted, type ChatResult, type LlmMessage } from '../../llm/types';
 import { AGENT_V2_SCHEMA_VERSION, ProtocolValidationError, type AnswerValidation } from '../protocol';
 import type { ReviewAnswerInput } from '../services';
+import type { ResearchOutput } from '../protocol';
 import { buildCitationAliasMap } from './citations';
 import { validateAnswerDraftAgainstCode } from './codeValidation';
 import { buildReviewPayload } from './reviewPayload';
 import { parseSemanticReviewIssues } from './reviewParse';
 import { REVIEW_SYSTEM_PROMPT } from './reviewSystemPrompt';
+
+/**
+ * 规则 3 的机械收口（BEV-366）：inconclusive 的 finding 只要正文如实说"未找到/未得出结论"
+ * 即视为已覆盖，不得记 missing_finding。没有 findingId（Phase 3 才加）时无法逐条对号，
+ * 但当研究环一条 supported/contradicted 都没有时，任何 missing_finding 都必然违规——直接丢弃。
+ * 高发误判（研究稀薄、findings 全 inconclusive 的 run）正落在这个特例里。
+ */
+function dropIllegitimateMissingFinding(
+  issues: AnswerValidation['issues'],
+  researchOutput: ResearchOutput,
+): AnswerValidation['issues'] {
+  const hasConclusiveFinding = researchOutput.findings.some(
+    f => f.status === 'supported' || f.status === 'contradicted',
+  );
+  if (hasConclusiveFinding) return issues;
+  return issues.filter(issue => {
+    if (issue.code !== 'missing_finding') return true;
+    console.warn('[agentV2] 语义审查在无 supported/contradicted finding 时记了 missing_finding，违反规则 3，已丢弃');
+    return false;
+  });
+}
 
 export interface ReviewService {
   review(input: ReviewAnswerInput): Promise<AnswerValidation>;
@@ -43,7 +65,8 @@ function defaultCompletion(apiKey?: string): ReviewCompletion {
     thinking: false,
     responseFormat: 'json',
     temperature: 0.1,
-    maxTokens: 1200,
+    // verdict-first：六项 check 各带 analysis + 结论，1200 偏紧，放大避免推理被截断
+    maxTokens: 2000,
     apiKey,
     signal,
   }));
@@ -55,7 +78,7 @@ function repairMessage(error: unknown): LlmMessage {
     role: 'user',
     content: [
       `上一次输出不符合审查结果约定：${detail}`,
-      '只重新输出一个合法的 JSON 对象，不要解释。',
+      '只重新输出一个合法的 JSON 对象 `{ "checks": [ { "code", "verdict", "analysis", ... } ] }`，不要解释。',
     ].join('\n'),
   };
 }
@@ -96,7 +119,10 @@ export function createReviewService(opts: CreateReviewServiceOptions = {}): Revi
         }
       }
 
-      const issues = [...codeIssues, ...semanticIssues];
+      const issues = [
+        ...codeIssues,
+        ...dropIllegitimateMissingFinding(semanticIssues, input.researchOutput),
+      ];
       return { schemaVersion: AGENT_V2_SCHEMA_VERSION, passed: issues.length === 0, issues };
     },
   };

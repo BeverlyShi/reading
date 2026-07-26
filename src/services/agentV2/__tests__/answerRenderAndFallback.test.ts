@@ -3,7 +3,8 @@
  *
  * 覆盖：书/网页引用渲染、别名→编号引用（[C n] 角标 + 结构化 evidence，BEV-366）、
  * partial 追加证据边界区块、complete 不追加、
- * fallback 有/无可展示 finding 两态、fallback 恒 coverage='partial'。
+ * fallback 可展示 finding（含 inconclusive）/ 只有证据 / 什么都没有三态、
+ * fallback 恒 coverage='partial'。
  */
 import { describe, expect, it } from 'vitest';
 import { renderFinalAnswer } from '../answer/renderAnswer';
@@ -139,7 +140,46 @@ describe('buildFallbackSummary', () => {
     expect(summary!.evidenceIds).toEqual([book.id]);
   });
 
-  it('没有 supported/contradicted 的 finding 时返回 null', () => {
+  it('单条 inconclusive finding 带结论与证据时也展示（线上失败形态）', () => {
+    const book = bookEvidence('ev-1');
+    const output = baseOutput({
+      evidenceLedger: [book],
+      findings: [{
+        questionId: 'q1',
+        researchQuestion: '书里有"接驳车"比喻吗？',
+        status: 'inconclusive',
+        conclusion: '未找到"接驳车"比喻，但找到了相近的表述',
+        evidenceIds: [book.id],
+      }],
+    });
+    const summary = buildFallbackSummary(output);
+    expect(summary).not.toBeNull();
+    expect(summary!.body).toContain('未得出明确结论');
+    expect(summary!.body).toContain('未找到"接驳车"比喻，但找到了相近的表述');
+    // 角标挂在证据自己的 claim 上，不挂在"未得出明确结论"那句话后面
+    expect(summary!.body).toContain('已查到的相关证据：');
+    expect(summary!.body).toContain(`- ${book.claim}[C1]`);
+    expect(summary!.body).not.toContain('相近的表述[C1]');
+    expect(summary!.evidenceIds).toEqual([book.id]);
+    expect(summary!.evidence).toHaveLength(1);
+    expect(summary!.coverage).toBe('partial');
+  });
+
+  it('没有可展示的 finding 但 evidenceLedger 非空时，渲染已查到的证据清单', () => {
+    const book = { ...bookEvidence('ev-1'), claim: '书中提到接驳的概念' };
+    const output = baseOutput({
+      evidenceLedger: [book],
+      findings: [{ questionId: 'q1', researchQuestion: '问题？', status: 'inconclusive', conclusion: '', evidenceIds: [] }],
+    });
+    const summary = buildFallbackSummary(output);
+    expect(summary).not.toBeNull();
+    expect(summary!.body).toContain('研究环也未得出明确结论，以下是已查到的相关证据：');
+    expect(summary!.body).toContain('- 书中提到接驳的概念[C1]');
+    expect(summary!.evidenceIds).toEqual([book.id]);
+    expect(summary!.evidence).toEqual([book]);
+  });
+
+  it('finding 无结论无证据且 ledger 为空 → 返回 null', () => {
     const output = baseOutput({
       findings: [{ questionId: 'q1', researchQuestion: '问题？', status: 'inconclusive', conclusion: '', evidenceIds: [] }],
     });
@@ -168,6 +208,6 @@ describe('buildFallbackSummary', () => {
     for (let i = FALLBACK_SUMMARY_MAX_FINDINGS; i < total; i += 1) {
       expect(summary!.body).not.toContain(`问题${i}？`);
     }
-    expect(summary!.body).toContain('（还有 2 条已查证结论因篇幅未展示）');
+    expect(summary!.body).toContain('（还有 2 条结论因篇幅未展示）');
   });
 });

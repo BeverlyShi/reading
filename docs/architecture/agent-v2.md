@@ -1,6 +1,6 @@
 # Agent V2（探测 / 研究环）
 
-> 最后核实：2026-07-26（BEV-364 作答环落地后） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
+> 最后核实：2026-07-26（BEV-366 兜底摘要放宽 + 失败口径如实上报后） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
 
 ## 定位与接线状态
 
@@ -30,7 +30,7 @@ routing（按恢复计划路由）
 ```
 
 - probe 最多 `MAX_PROBE_ATTEMPTS` 次（`probeAttempts.ts`），问到上限收 `blocked`（EXHAUSTED_PROBE），不无声转圈。
-- review 失败只允许一次 repair（`repairCount < 1`）；Repair 后第二次 review 仍未通过 → 不直接判失败，转 `summarizing_evidence` 走纯代码确定性证据摘要兜底（BEV-364，`answer/fallbackSummary.ts`，不调模型）：有 supported/contradicted finding 可展示 → 恒 `coverage: 'partial'` 交付，进 `completing`；一条都没有 → 以 `validation_failed`（retryable）进 failed。
+- review 按 issue 严重度分流（BEV-366，`answer/issueSeverity.ts`），不再"任何 issue 都失败"：**blocking**（忠实性：`unsupported_claim`/`missing_citation`/`scope_expansion`/`misused_evidence`）才挡；**advisory**（质量：`missing_finding`/`overstated_coverage`/`requirement_violation`）永不致命，只随 review operation 落库供观测。`reviewing.onDone`：无 blocking issue（无 issue 或只剩 advisory）→ 照常 `finalizing` 交付；有 blocking issue 且还有额度（`repairCount < 1`）→ 一次 repair；blocking issue 撑过 repair → 转 `summarizing_evidence` 走纯代码确定性证据摘要兜底（BEV-364，`answer/fallbackSummary.ts`，不调模型）：有可展示的 finding（含带结论或带证据的 inconclusive）→ 恒 `coverage: 'partial'` 交付，进 `completing`；findings 全不可展示但 evidenceLedger 非空 → 退一步交付"已查到的证据"清单，同样 `partial`；两者都拿不出东西 → 经 `fallbackFailure()` 以 `validation_failed`（retryable，message 如实说明没有可摘证据）进 failed。
 - CANCEL 事件在所有执行态可达，经 `cancelling` 落终态。
 
 ## 目录地图
@@ -39,7 +39,7 @@ routing（按恢复计划路由）
 |---|---|
 | `controller.ts` | 对外入口：`startAgentTask` / `resumeAgentTask` → 建 xstate actor，暴露 `getState/subscribe/resolveDecision/cancel` |
 | `workflowMachine.ts` | 状态机本体（上图）；context 只放路由要用的最小字段 |
-| `workflowMachineHelpers.ts` | BEV-364：从 workflowMachine.ts 拆出的 context 类型与 `actorInput`/`validationFailure` 小工具（400 行约束逼近后的纯搬运） |
+| `workflowMachineHelpers.ts` | BEV-364：从 workflowMachine.ts 拆出的 context 类型与 `actorInput`/`fallbackFailure` 小工具（400 行约束逼近后的纯搬运） |
 | `workflowActors.ts` | probe/persistDecision/resolveDecision/research/persistTerminal 五个 actor + `freezeContract`（探测后把 resolvedQuestion/scope/来源约束冻进任务契约）；作答相关 actor 见 `answerActors.ts` |
 | `answerActors.ts` | BEV-364：作答阶段 actor——answerDirect/compose/review/repair/finalize（从 workflowActors.ts 拆出）+ 新增 `summarizeEvidence`（调 `answer/fallbackSummary.ts` 纯代码兜底，不经 AnswerService） |
 | `workflowActorShared.ts` | BEV-364：`workflowActors.ts`/`answerActors.ts` 共用的 `WorkflowActorInput` 类型与 `taskFor`/`completed`/`call`/`withPhaseEvents` |
@@ -76,10 +76,10 @@ Planner/Supervisor 各有独立 service + systemPrompt + payload builder，模�
 `Compose → Review(代码校验+一次语义审查) → (至多一次 Repair) → Review → Finalize`，Repair 后仍不通过转纯代码兜底（见上图 `summarizing_evidence`）。`answer/answerService.ts` 的 `createAnswerService` 装配出 `AnswerService` 五方法：
 
 - **引用标记走别名，不走真实 Evidence ID**：真实 ID 形如 `ev:<questionId>:<resultRef>`（含冒号/URL，逗号分隔语法解析不了）。`citations.ts` 按 `ResearchOutput.evidenceLedger` 数组顺序确定性派发别名 `ev_1…ev_n`；模型只见别名、只输出 `[[cite:alias,...]]`，finalize 时才由代码把别名换回真实 ID 写入 `FinalAnswer.evidenceIds`。
-- **Review = 代码校验 + 一次整篇语义审查，合并一份 AnswerValidation**：`codeValidation.ts` 判标记语法/别名存在性/sourceConstraint/冲突双方引用齐全（纯代码，六项协议 issue code 里的 `misused_evidence`/`requirement_violation`/`overstated_coverage` 部分）；`reviewService.ts` 再跑一次语义审查模型调用（另外六项检查，见 `reviewSystemPrompt.ts`），两边 issues 合并、`passed = issues.length === 0`。代码校验发现问题时语义审查照跑不省。
+- **Review = 代码校验 + 一次整篇语义审查，合并一份 AnswerValidation**：`codeValidation.ts` 判标记语法/别名存在性/sourceConstraint/冲突双方引用齐全（纯代码，六项协议 issue code 里的 `misused_evidence`/`requirement_violation`/`overstated_coverage` 部分）；`reviewService.ts` 再跑一次语义审查模型调用（另外六项检查，见 `reviewSystemPrompt.ts`），两边 issues 合并、`passed = issues.length === 0`。代码校验发现问题时语义审查照跑不省。语义输出走 **verdict-first**（BEV-366）：模型对六项检查各输出一条 `{ code, verdict: ok|violation, analysis, ... }`，逐项推理写进 `analysis`，`reviewParse.ts` 只收 `verdict=violation` 的项、`ok` 项连同 analysis 丢弃——把"检查过程漏进 issues"从脏字符串启发式变成结构上不可能。语义 issues 再过一道规则 3 机械收口：研究环无 supported/contradicted finding 时，任何 `missing_finding` 都必然违规（inconclusive 如实说"未找到"即算覆盖），直接丢弃并 warn。`passed` 仍表示"零 issue"，但状态机分流改看 blocking/advisory（见流转段）。
 - **服务内「一次修复重试」只管输出形态**：compose/repair 输出空文本、review 输出 JSON 非法时重试一次，再失败抛 `ProtocolValidationError`；引用语义是否站得住不在这里重试，那是 Review→Repair 编排层的事。
-- **兜底摘要不调模型**：`fallbackSummary.ts` 从 `findings` 里取 `supported`/`contradicted` 的条目 + 对应 Evidence 纯代码渲染，恒交付 `coverage: 'partial'`（即使研究覆盖是 complete——两次没过审的降级摘要不能冒充完整回答）。一条可展示的 finding 都没有则返回 `null`，由 `answerActors.ts` 的 `summarizeEvidence` 转成失败信号。
-- **finalize 不调模型**：`renderAnswer.ts` 是机械转换——别名换成按正文首次出现顺序编号的角标、追加"引用来源"区块（书籍给逐字原文+CFI，网页给标题+链接）、`coverage='partial'` 时追加"证据边界"区块（未解决问题/空白/局限性）。
+- **兜底摘要不调模型**：`fallbackSummary.ts` 把可展示的 finding（`supported`/`contradicted`，以及带结论或带证据的 `inconclusive`）纯代码渲染成摘要，引用口径与 finalize 一致（结论行尾 `[C n]` 角标 + 结构化 `evidence`），恒交付 `coverage: 'partial'`（即使研究覆盖是 complete——两次没过审的降级摘要不能冒充完整回答）。findings 全不可展示时退一步列 evidenceLedger；连证据都没有才返回 `null`，由 `answerActors.ts` 的 `summarizeEvidence` 抛 `NoFallbackEvidenceError` 转成失败信号。
+- **finalize 不调模型**：`renderAnswer.ts` 是机械转换——别名换成按正文首次出现顺序编号的 `[C n]` 角标、已引用证据结构化进 `FinalAnswer.evidence` 交 UI 渲染（BEV-366，正文不再拼来源区块）、`coverage='partial'` 时追加"证据边界"区块（未解决问题/空白/局限性）。
 - **answerDirect 是最小实现**（决策五）：单次模型调用（`directService.ts`），不共享 compose/review 的 prompt 或引用管线，产出 `evidenceIds: []`、`coverage: 'complete'`。
 - **模型路由**：`answerComposer`/`answerReviewer` 用 PRO（长文综合、判断"证据是否真正支持主张"），Repair 复用 `answerComposer`；`answerDirect` 用 FLASH。
 

@@ -6,7 +6,9 @@
  */
 
 import { AGENT_V2_SCHEMA_VERSION, type AgentBlocked, type AgentFailure, type DecisionResolution } from './protocol';
+import { NoFallbackEvidenceError } from './answer/fallbackSummary';
 import type { WorkflowRecoveryPlan } from './recovery';
+import { failureFrom } from './workflowActors';
 import type { WorkflowActorInput } from './workflowActorShared';
 
 export interface AgentWorkflowContext {
@@ -41,13 +43,16 @@ export function actorInput(context: AgentWorkflowContext): WorkflowActorInput {
   };
 }
 
-/** Review→Repair→Review 两轮都不通过时的失败态；summarizing_evidence 兜底失败也复用同一口径 */
-export function validationFailure(): AgentFailure {
-  return {
-    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    code: 'validation_failed',
-    message: 'Answer validation failed after the single allowed repair',
-    phase: 'review',
-    retryable: true,
-  };
+/** summarizing_evidence 的失败收口：区分"没有可摘证据"与其它错误，message 如实反映真实失败点 */
+export function fallbackFailure(error: unknown): AgentFailure {
+  if (error instanceof NoFallbackEvidenceError) {
+    return {
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      code: 'validation_failed',
+      message: '回答两轮审查未通过，且研究结果里没有可用于降级摘要的证据',
+      phase: 'answer',
+      retryable: true,
+    };
+  }
+  return { ...failureFrom(error), phase: 'answer' };
 }

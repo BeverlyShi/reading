@@ -101,7 +101,7 @@ function baseOutput(): ResearchOutput {
 describe('createAnswerService', () => {
   it('装配出的五方法各自路由到对应子服务；finalize 不调模型、直接渲染', async () => {
     const compose = vi.fn().mockResolvedValue(chatResult('正文 [[cite:ev_1]]'));
-    const review = vi.fn().mockResolvedValue(chatResult(JSON.stringify({ issues: [] })));
+    const review = vi.fn().mockResolvedValue(chatResult(JSON.stringify({ checks: [] })));
     const direct = vi.fn().mockResolvedValue(chatResult('直接回答'));
     const service = createAnswerService({ compose, review, direct });
 

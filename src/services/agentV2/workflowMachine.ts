@@ -9,7 +9,8 @@ import {
   failureFrom,
   type WorkflowActorInput,
 } from './workflowActors';
-import { actorInput, validationFailure, type AgentWorkflowContext } from './workflowMachineHelpers';
+import { actorInput, fallbackFailure, type AgentWorkflowContext } from './workflowMachineHelpers';
+import { hasBlockingIssue } from './answer/issueSeverity';
 
 export interface AgentWorkflowInput {
   taskId: string;
@@ -263,11 +264,14 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           src: 'review',
           input: ({ context }) => actorInput(context),
           onDone: [
-            { guard: ({ event }) => event.output.passed, target: 'finalizing' },
+            // BEV-366：按 blocking / advisory 分流，不再"任何 issue 都失败"。
+            // 无 blocking issue（无 issue，或只剩 advisory 质量问题）→ 照常交付，
+            // advisory 随 review operation 落库供观测，不消耗 repair、不进兜底。
+            { guard: ({ event }) => !hasBlockingIssue(event.output.issues), target: 'finalizing' },
+            // 有 blocking issue，仍有 repair 额度 → 修一次再审。
             { guard: ({ context }) => context.repairCount < 1, target: 'repairing' },
-            // BEV-364 决策三：Repair 后第二次 review 仍未通过，不再直接判失败——
-            // 转入 summarizing_evidence 走确定性证据摘要兜底。
-            // [BEV-364 停用] 原 failing 分支已归档至 BEV-364 评论区（BEV-366 清理）。
+            // BEV-364 决策三：blocking issue 撑过唯一一次 repair → 不直接判失败，
+            // 转 summarizing_evidence 走确定性证据摘要兜底。
             { target: 'summarizing_evidence' },
           ],
           onError: { target: 'failing', actions: 'captureFailure' },
@@ -315,10 +319,10 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
                 operationId(context.taskId, 'fallback', context.probeAttempt),
             }),
           },
-          // 没有可展示的 finding 时 actor 抛 NoFallbackEvidenceError；其余错误（如库读取失败）
-          // 同样落这里——summarizing_evidence 的失败口径统一沿用 validationFailure()
-          // （retryable: true，即需求的"展示生成失败并提供重试"），不按错误类型再细分。
-          onError: { target: 'failing', actions: assign({ failure: validationFailure() }) },
+          // 没有任何可摘证据时 actor 抛 NoFallbackEvidenceError；其余错误（如库读取失败）
+          // 同样落这里——fallbackFailure() 按错误类型给出如实的 message（UI 直接展示它），
+          // 不再一律套用 review 未通过的文案。两者都 retryable: true（需求的"提供重试"）。
+          onError: { target: 'failing', actions: assign({ failure: ({ event }) => fallbackFailure('error' in event ? event.error : event) }) },
         },
         on: cancel,
       },

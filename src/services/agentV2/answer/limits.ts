@@ -14,6 +14,12 @@ export const CITATION_ALIAS_PREFIX = 'ev_';
 /**
  * 兜底证据摘要（summarizing_evidence，纯代码渲染）最多展示的 finding 条数。
  * 研究环单次最多 MAX_RESEARCH_QUESTIONS=5 个问题，此处留一点余量而非直接复用该常量——
- * 兜底展示的是 supported/contradicted 子集，理论上不会超过问题总数。
+ * 兜底展示的是 findings 的可展示子集，理论上不会超过问题总数。
  */
 export const FALLBACK_SUMMARY_MAX_FINDINGS = 8;
+
+/**
+ * 兜底证据摘要里"已查到的证据"清单最多展示的条数——一条 finding 都不可展示、
+ * 只能退一步列 evidenceLedger 时用（evidenceLedger 没有条数上限，正文不能无限长）。
+ */
+export const FALLBACK_SUMMARY_MAX_EVIDENCE = 8;

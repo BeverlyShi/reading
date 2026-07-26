@@ -5,8 +5,8 @@
  * 前五个从 workflowActors.ts 纯搬运（BEV-364：原文件已超 400 行约束，拆分不改行为）。
  * summarizeEvidence 是本期新增的兜底 actor（决策三）：Repair 后第二次 review 仍未通过时，
  * 不再进 failing，改调 AnswerService 之外的纯代码渲染（answer/fallbackSummary.ts，不走
- * 模型）。没有任何 supported/contradicted finding 可展示时抛 NoFallbackEvidenceError，
- * 状态机的 summarizing_evidence.onError 统一按 validationFailure() 收口进 failing
+ * 模型）。findings 与 evidenceLedger 都拿不出可摘内容时抛 NoFallbackEvidenceError，
+ * 状态机的 summarizing_evidence.onError 交给 fallbackFailure() 收口进 failing
  * （retryable: true，即需求的"展示生成失败并提供重试"）。
  */
 
@@ -22,15 +22,12 @@ import {
 } from './protocol';
 import { operationId, runIdempotentOperation } from './operation';
 import type { AgentWorkflowServices } from './services';
-import { buildFallbackSummary } from './answer/fallbackSummary';
+import { buildFallbackSummary, NoFallbackEvidenceError } from './answer/fallbackSummary';
 import { call, completed, taskFor, withPhaseEvents, type WorkflowActorInput } from './workflowActorShared';
 
-export class NoFallbackEvidenceError extends Error {
-  constructor(taskId: string) {
-    super(`No supported/contradicted finding to summarize for task: ${taskId}`);
-    this.name = 'NoFallbackEvidenceError';
-  }
-}
+// 类定义搬到 answer/fallbackSummary.ts（叶子模块，避免 workflowMachineHelpers 反向依赖本文件）；
+// 这里 re-export 保住既有 import 路径
+export { NoFallbackEvidenceError } from './answer/fallbackSummary';
 
 export function createAnswerActors(services: AgentWorkflowServices) {
   const now = services.now ?? (() => new Date().toISOString());

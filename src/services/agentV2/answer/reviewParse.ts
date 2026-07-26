@@ -1,20 +1,22 @@
 /**
- * answer/reviewParse.ts — 语义审查模型输出解析（BEV-364）
+ * answer/reviewParse.ts — 语义审查模型输出解析（BEV-364 / BEV-366 verdict-first）
  *
  * 与 research/planValidation.ts 同规矩：`parserFor` 惯例，fail 带显式类型标注
  * （解构出来的 fail 会丢掉 never 的控制流收窄，见 research/parse.ts）。
  *
- * 模型只见别名（decision 一），issues[].evidenceIds 里的值是别名而非真实 Evidence ID；
- * 本模块负责把别名换回真实 ID——查不到的别名（模型编造）直接丢弃，不抛错也不采信，
- * 与 codeValidation 的 misused_evidence 检查是两件事：那边判"标记语法/别名是否存在"，
- * 这里只负责把语义审查模型给出的、已经通过存在性检查的别名换算成真实 ID。
+ * BEV-366 输出结构改为 verdict-first：模型对六项检查各输出一条 `{ code, verdict, analysis, ... }`，
+ * 逐项核对的推理写进 `analysis`（模型思考的合法出口）。本模块只从 `verdict === "violation"`
+ * 的项收 issue，`ok` 项连同 analysis 一律丢弃。这样"检查过程混进 issues"从需要脏字符串
+ * 启发式过滤，变成结构上不可能——旧结构只给一个 issues 数组，模型逐项推理无处可写就会
+ * 漏进 issues（见 BEV-366 根因分析：review 把"此项不构成问题"塞进 issue 判死正确答案）。
  *
- * `misused_evidence` 是合法的 AnswerValidationIssueCode（protocol/answer.ts），但属于
- * codeValidation.ts 的职责，不在语义审查的六项检查里（见 reviewSystemPrompt.ts）。
- * prompt 只是软约束——若模型仍然吐出这个 code，按「非法输出」处理会让整次 review
- * 因为一次分类误判就不可重试地失败（`fail()` 抛出的 ProtocolValidationError 一路
- * 传导到 `failureFrom` 判 `retryable: false`）。故遇到它只丢弃这条 issue 并 warn，
- * 不影响本次审查里其它合法 issue；真正形状非法（code 不是任何已知值）才继续 fail。
+ * 模型只见别名（decision 一），evidenceIds 里的值是别名而非真实 Evidence ID；本模块负责
+ * 把别名换回真实 ID——查不到的别名（模型编造）直接丢弃，不抛错也不采信。
+ *
+ * `misused_evidence` 是合法的 AnswerValidationIssueCode，但属于 codeValidation.ts 的职责，
+ * 不在语义审查的六项检查里。若模型仍吐出这个 code，按「非法输出」处理会让整次 review 因一次
+ * 分类误判就不可重试地失败，故遇到它只丢弃这条并 warn；真正形状非法（code/verdict 不是已知值）
+ * 才继续 fail（触发服务内一次修复重试）。
  */
 
 import type { AnswerValidation, AnswerValidationIssueCode } from '../protocol';
@@ -41,12 +43,15 @@ export interface ReviewParseContext {
   aliasMap: CitationAliasMap;
 }
 
-function parseIssue(
+const VERDICTS = new Set(['ok', 'violation']);
+
+/** 一条 check → issue；verdict=ok 或 misused_evidence 返回 null（不采纳） */
+function parseCheck(
   value: unknown,
   ctx: ReviewParseContext,
 ): AnswerValidation['issues'][number] | null {
-  const issue = record(value, 'issue');
-  const code = str(issue.code, 'issue.code');
+  const check = record(value, 'check');
+  const code = str(check.code, 'check.code');
   if (CODE_ONLY_ISSUE_CODES.has(code as AnswerValidationIssueCode)) {
     console.warn(`[agentV2] 语义审查输出了代码校验专属的 issue code，已丢弃: ${code}`);
     return null;
@@ -54,9 +59,16 @@ function parseIssue(
   if (!SEMANTIC_ISSUE_CODES.has(code as AnswerValidationIssueCode)) {
     fail(`invalid issue code: ${code}`);
   }
-  const message = str(issue.message, 'issue.message');
-  const claimText = optionalStr(issue.claimText, 'issue.claimText');
-  const aliases = issue.evidenceIds !== undefined ? strArray(issue.evidenceIds, 'issue.evidenceIds') : [];
+  const verdict = str(check.verdict, 'check.verdict');
+  if (!VERDICTS.has(verdict)) fail(`invalid verdict: ${verdict}`);
+  if (verdict === 'ok') return null; // ok 项连同 analysis 丢弃——推理不进 issues
+
+  // violation：message 说明问题；模型偶尔只写 analysis 不写 message，用 analysis 兜底
+  const message = optionalStr(check.message, 'check.message')
+    ?? optionalStr(check.analysis, 'check.analysis');
+  if (!message) fail('violation check requires message or analysis');
+  const claimText = optionalStr(check.claimText, 'check.claimText');
+  const aliases = check.evidenceIds !== undefined ? strArray(check.evidenceIds, 'check.evidenceIds') : [];
   const evidenceIds = aliases
     .map(alias => ctx.aliasMap.aliasToEvidenceId.get(alias))
     .filter((id): id is string => id !== undefined);
@@ -69,14 +81,17 @@ function parseIssue(
   };
 }
 
-/** 模型输出约定 `{ issues: [...] }`（不含 passed——由 reviewService 按 issues 是否为空推导） */
+/**
+ * 模型输出约定 `{ checks: [ { code, verdict, analysis, ... } ] }`（不含 passed——由
+ * reviewService 按最终 issues 是否为空推导）。只从 verdict=violation 的项收 issue。
+ */
 export function parseSemanticReviewIssues(
   raw: unknown,
   ctx: ReviewParseContext,
 ): AnswerValidation['issues'] {
   const root = record(raw, 'root');
-  if (!Array.isArray(root.issues)) fail('issues must be an array');
-  return root.issues
-    .map(item => parseIssue(item, ctx))
+  if (!Array.isArray(root.checks)) fail('checks must be an array');
+  return root.checks
+    .map(item => parseCheck(item, ctx))
     .filter((issue): issue is AnswerValidation['issues'][number] => issue !== null);
 }

@@ -14,8 +14,8 @@
  * researchOutput.coverage.status——draft 已过 review 的 overstated_coverage 检查，
  * 不需要在这里再判一次。
  *
- * renderEvidenceLine / renderEvidenceBoundaryLines 导出供 fallbackSummary.ts 复用：
- * 两处都要把 Evidence 渲染成同样格式的一行来源、把 coverage 渲染成同样格式的边界说明。
+ * renderEvidenceBoundaryLines 导出供 fallbackSummary.ts 复用：两处都要把 coverage
+ * 渲染成同样格式的边界说明。
  */
 
 import {
@@ -26,19 +26,6 @@ import {
   type ResearchOutput,
 } from '../protocol';
 import { buildCitationAliasMap, replaceCitationMarkers, resolveCitations } from './citations';
-
-export function renderEvidenceLine(evidence: Evidence, displayIndex: number): string {
-  if (evidence.sourceType === 'book') {
-    const locator = evidence.locator.cfiEnd
-      ? `${evidence.locator.cfiStart} – ${evidence.locator.cfiEnd}`
-      : evidence.locator.cfiStart;
-    const chapter = evidence.chapterTitle ? ` · ${evidence.chapterTitle}` : '';
-    return `${displayIndex}. 《${evidence.bookTitle}》${chapter} — "${evidence.quote}"（定位：${locator}）`;
-  }
-  const publisher = evidence.publisher ? ` · ${evidence.publisher}` : '';
-  const publishedAt = evidence.publishedAt ? `，${evidence.publishedAt}` : '';
-  return `${displayIndex}. [${evidence.title}](${evidence.url})${publisher}${publishedAt}`;
-}
 
 /** coverage 的边界说明行（不含标题，调用方按各自场景加标题） */
 export function renderEvidenceBoundaryLines(researchOutput: ResearchOutput): string[] {
