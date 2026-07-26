@@ -1449,6 +1449,19 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       );
     `,
   },
+  {
+    // v51: v50 版本号冲突补救（BEV-366）。历史上存在两个 v50：BEV-344 的 chat_evidence_v2
+    // 重建（dc4d517）先把共享开发库推到 50，BEV-362 的 agent_ 十表（dd6746b）同样编号 50，
+    // 在跑过旧 v50 的库上被跳过——version=50 却一张 agent_ 表都没有。
+    // v50 的 DDL 全部 IF NOT EXISTS，原样重放即幂等：跑过新 v50 的库无操作，
+    // 跑过旧 v50 的库补齐 agent_ 表。禁止再复用已发布的版本号。
+    version: 51,
+    get sql() {
+      const v50 = MIGRATIONS.find(m => m.version === 50);
+      if (!v50) throw new Error('v51 需要重放 v50 的 DDL，但 MIGRATIONS 里找不到 v50');
+      return v50.sql;
+    },
+  },
 ];
 
 export function getDb(): Promise<Database> {
