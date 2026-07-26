@@ -5,6 +5,7 @@ export * from './persistence';
 export * from './probeAttempts';
 export * from './protocol';
 export * from './recovery';
+export * from './research';
 export * from './services';
 export * from './summary';
 export * from './tokens';
