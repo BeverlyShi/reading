@@ -91,7 +91,12 @@ describe('buildSupervisorContext', () => {
   const plan: ResearchPlan = {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
     researchSessionId: 'rs-1',
-    questions: [{ questionId: 'q1', question: 'q1?', dependsOn: [] }],
+    planType: 'single',
+    reasonCodes: ['single_question'],
+    questions: [{
+      questionId: 'q1', question: 'q1?', dependsOn: [], targetRefs: [], requiredSources: ['book'],
+    }],
+    initialActions: [{ actionId: 'a1', questionId: 'q1', source: 'book', query: 'q1?' }],
   };
   const state: ResearchState = {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,

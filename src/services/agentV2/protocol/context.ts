@@ -19,7 +19,7 @@ import type {
   ScopeTarget,
   SourceConstraint,
 } from './shared';
-import type { Evidence } from './research';
+import type { Evidence, ResearchBlockedReason } from './research';
 
 /** 滚动摘要自身的 schema 版本（独立于协议 AGENT_V2_SCHEMA_VERSION，随摘要结构演进） */
 export const SUMMARY_SCHEMA_VERSION = 1 as const;
@@ -211,6 +211,13 @@ export type ResearchAttemptOutcome = 'useful' | 'empty' | 'irrelevant' | 'failed
 export interface ResearchAttempt {
   direction: string;
   outcome: ResearchAttemptOutcome;
+  /** BEV-363：走的哪条检索路径。缺省兼容 BEV-362 写下的旧记录 */
+  source?: ResearchSource;
+  /**
+   * BEV-363：归一化后的 query 指纹（小写 + 折叠空白）。Supervisor 据此看出
+   * 「同一方向已经搜过且没收获」，而不是换个措辞把同一次空搜再烧一遍预算。
+   */
+  queryFingerprint?: string;
 }
 
 export type ResearchQuestionStatus = 'pending' | 'in_progress' | 'resolved' | 'blocked';
@@ -220,6 +227,10 @@ export interface ResearchQuestionState {
   status: ResearchQuestionStatus;
   attemptHistory: ResearchAttempt[];
   evidenceIds: string[];
+  /** BEV-363：Supervisor 对本问题的阶段结论，供 ResearchOutput.findings 汇总 */
+  findingSummary?: string;
+  /** BEV-363：仍缺什么。问题最终未 resolved 时进 coverage.gaps */
+  remainingGap?: string;
 }
 
 /** 研究「过程态」——ResearchState 是研究过程的唯一事实来源（区别于冻结产出 ResearchOutput） */
@@ -280,21 +291,131 @@ export interface SupervisorContext {
   remainingBudget: ResearchBudget;
 }
 
-// ── 研究计划 / Supervisor 决策：本阶段先定最小 shape，推理逻辑归 BEV-363 ──
+// ── 研究计划 / 检索动作 / Supervisor 决策（BEV-362 留最小 shape，BEV-363 定形）──
+
+/** 检索路径。研究环只有这两条腿：书内语义检索 与 联网检索 */
+export type ResearchSource = 'book' | 'web';
+
+/**
+ * 检索动作 —— 模型唯一能发出的「动作」。
+ * 刻意不提供「读原文」动作：引文与 CFI 一律由代码从命中结果直接取（BEV-363 决策一），
+ * 模型既不写引文也不给定位，从根上断掉「看起来像原文的编造」。
+ */
+export interface SearchAction {
+  actionId: string;
+  questionId: string;
+  source: ResearchSource;
+  query: string;
+  /** 书内检索的限定范围；留空表示在 resolvedScope 全集内搜。必须是真实资源 ref */
+  targetRefs?: string[];
+  /** 仅 web：时效窗口 */
+  freshness?: 'day' | 'week' | 'month' | 'year';
+}
 
 export interface ResearchPlanQuestion {
   questionId: string;
   question: string;
+  /** 依赖的前序问题；空数组即 Ready Set 成员，可立即开搜 */
   dependsOn: string[];
+  targetRefs: string[];
+  requiredSources: ResearchSource[];
+  rationale?: string;
 }
 
 export interface ResearchPlan {
   schemaVersion: AgentSchemaVersion;
   researchSessionId: string;
+  /** single = 一个问题直接搜；decomposed = 拆成有依赖关系的子问题 */
+  planType: 'single' | 'decomposed';
+  /** 为什么这么拆（或为什么不拆），供追溯与评测，不参与控制流 */
+  reasonCodes: string[];
   questions: ResearchPlanQuestion[];
+  /** 首批要执行的动作，只能落在 Ready Set 上 */
+  initialActions: SearchAction[];
 }
 
-export type ResearchSupervisorDecision =
-  | { schemaVersion: AgentSchemaVersion; kind: 'continue'; nextQuestionId: string }
-  | { schemaVersion: AgentSchemaVersion; kind: 'complete' }
-  | { schemaVersion: AgentSchemaVersion; kind: 'blocked'; reason: string };
+/**
+ * 计划增量 —— 只允许追加问题。
+ * 不给「改写/删除既有问题」的口子：已产生证据的问题被就地改写后，
+ * 证据与问题的对应关系会静默失真，而重新提一个问题的代价本来就很低。
+ */
+export interface ResearchPlanPatch {
+  addQuestions: ResearchPlanQuestion[];
+}
+
+// ── 归一化检索结果：工具层产出，代码持有原文，模型只见摘要与 resultRef ──
+
+export interface NormalizedBookResult {
+  bookRef: string;
+  bookTitle: string;
+  chapterTitle?: string;
+  chunkId: string;
+  /** 整段 chunk 原文，将原样成为 BookEvidence.quote（BEV-363 决策二） */
+  text: string;
+  cfiStart?: string;
+  cfiEnd?: string;
+}
+
+export interface NormalizedWebResult {
+  url: string;
+  publisher?: string;
+  publishedAt?: string;
+  excerpt?: string;
+}
+
+export interface NormalizedSearchResult {
+  /** 稳定可复算的结果标识；Supervisor 登记证据时只能引用它 */
+  resultRef: string;
+  actionId: string;
+  questionId: string;
+  source: ResearchSource;
+  title: string;
+  snippet: string;
+  /**
+   * 能否作为证据登记。BookEvidence.locator.cfiStart 是必填项，而 ParagraphChunk.cfiStart
+   * 允许为 null——这类命中标 false，仍进 Supervisor 视野供判断，但不得进 Evidence Ledger，
+   * 否则要到写库时才被 assertResearchPhaseResult 拦下。
+   */
+  citable: boolean;
+  book?: NormalizedBookResult;
+  web?: NormalizedWebResult;
+}
+
+// ── Supervisor 决策 ──
+
+export interface ResearchQuestionEvaluation {
+  questionId: string;
+  /** 只写 ResearchState 认识的三个可推进态；pending 由代码初始化，模型不该回退 */
+  status: Extract<ResearchQuestionStatus, 'in_progress' | 'resolved' | 'blocked'>;
+  outcome: ResearchAttemptOutcome;
+  findingSummary?: string;
+  remainingGap?: string;
+}
+
+/** 证据登记意图：模型只给「引用哪条结果 + 支持什么论断」，实体由代码生成 */
+export interface EvidenceRegistration {
+  questionId: string;
+  resultRef: string;
+  claim: string;
+  relation: 'supports' | 'contradicts';
+}
+
+/**
+ * Supervisor 每批一次的决策。
+ * blockedReason 只开放模型真能判断的两种；budget_exhausted / tool_unavailable /
+ * research_failed 由代码判定，不交给模型自述。
+ */
+export interface ResearchSupervisorDecision {
+  schemaVersion: AgentSchemaVersion;
+  kind: 'continue' | 'complete' | 'blocked' | 'needs_clarification';
+  questionEvaluations: ResearchQuestionEvaluation[];
+  evidenceRegistrations: EvidenceRegistration[];
+  nextActions: SearchAction[];
+  planPatch?: ResearchPlanPatch;
+  blockedReason?: Extract<
+    ResearchBlockedReason,
+    'source_unavailable' | 'required_material_missing'
+  >;
+  /** kind='blocked' 的说明；kind='needs_clarification' 时是要问用户的问题 */
+  message?: string;
+}
