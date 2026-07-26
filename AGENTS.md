@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
+This file provides guidance to AI coding agents (Claude Code, Codex, …) when working with code in this repository.
 
 ## Engineering Principles
 
@@ -60,43 +60,77 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 **评估指标：** 如果代码差异（Diff）中减少了不必要的改动、减少了因过度工程而导致的重写，且澄清问题的提问都发生在动手编码之前（而不是在犯错之后），说明这些准则正在发挥作用。
 
+### 5. 上下文经济 (Context Economy)
+
+工具输出会永久占据上下文窗口——读进来的每一行，直到会话结束都在那里。窗口被无关内容填满时，你会开始遗忘早期的约束和决定。**把工具当成漏斗用：输入可以大，回显必须小。**
+
+**读文件**
+- 先用 Grep 定位，再用 Read 的 `offset`/`limit` 读那一段。不要为了看一个函数而读完 800 行。
+- 只有在确实需要通读时（比如要改的就是整个文件）才整读。
+- 严禁用 `cat` / `head` / `tail` 代替 Read 工具去看文件。
+
+**跑命令**
+- 测试：`pnpm test 2>&1 | tail -40`。要看某个文件就限定路径：`pnpm test src/services/agentV2 2>&1 | tail -40`。
+- 类型检查：`pnpm tsc --noEmit 2>&1 | tail -30`。
+- `git diff` / `git log` 必须带路径或 `-n` 限定，禁止全量。
+- Grep 优先用 `-l`（只列文件）或 `-c`（只计数）确认范围，再针对性看内容。
+
+**外包给子 agent**
+判据是「输入大、输出小」：
+- 全库搜索定位、代码审查、跑测试查失败原因 → 派子 agent（`Explore` / `code-review` / `test-runner`），只让它回结论。
+- 明确目标文件的编辑、需要来回迭代的调试 → 自己做。交接成本高于收益。
+
+**长任务**
+- 多阶段任务先出计划并落到 `docs/` 下的文档，再分会话执行。不要靠上下文记着上一阶段的细节。
+- 需要长期生效的结论，写进本文件或 `docs/architecture/`，而不是留在对话里。
+
 ## Project Overview
 
-A macOS depth-reading application (深度阅读器) combining language acquisition and knowledge internalization. Developed on Windows, targeting macOS.
+A macOS depth-reading application (深度阅读器) combining language acquisition and knowledge internalization. Developed and built on macOS.
 
-**Current status:** Active development. Core MVP features are implemented. Mind map feature is in architecture/planning stage.
+**Current status:** Active development, well past MVP. Reading, translation, AI chat and the research canvas (knowledge graph) all ship. Current work is Agent V2 (probe / research loops, BEV-36x). SQLite schema is at migration v50 (`src/services/db.ts`).
 
 ### Implemented modules
 | Module | Entry point | Status |
 |--------|-------------|--------|
-| Bookshelf + EPUB import | `src/pages/BookshelfPage.tsx` | Done |
-| Reader (paginated, epubjs) | `src/pages/ReaderPage.tsx` + `src/hooks/useEpub.ts` | Done |
+| Bookshelf + import (EPUB / PDF / media / URL) | `src/pages/BookshelfPage.tsx` + `src/services/parsers/` | Done |
+| Reader (epubjs paginated; PDF / plain-text / transcript views) | `src/pages/ReaderPage/index.tsx` + `src/hooks/useEpub.ts` | Done |
 | Translation bubble (DeepSeek) | `src/components/TranslationBubble.tsx` + `src/services/translationService.ts` | Done |
-| SQLite schema (v1) | `src/services/db.ts` | Done |
+| Vocabulary flip cards | `src/pages/VocabularyPage.tsx` | Done |
+| Research canvas + knowledge graph | `src/pages/CanvasWorkspacePage.tsx` + `src/components/ConversationCanvas/` | Done |
+| AI chat (V1 phase chain) | `src/services/aiChatService.ts` + `src/components/ChatPanel/` | Done |
+| Agent V2 (probe / research loops) | `src/services/agentV2/` | In progress |
+| Chunking + embeddings + retrieval | `src/services/{chunkingService,embeddingService,indexingService}.ts` | Done |
+| Media transcription (百炼 ASR + diarization) | `src/services/transcriptionService.ts` + Rust `transcribe_media` | Done |
+| Projects / topics (multi-book) | `src/services/projectService.ts` + `src/components/TopicsView.tsx` | Done |
+| SQLite schema (migrations v1–v50) | `src/services/db.ts` | Done |
 | Settings (font/size/theme) | `src/stores/settingsStore.ts` | Done |
 | Reading progress (CFI) | `src/stores/bookStore.ts` | Done |
 
 ### Not yet implemented (roadmap)
-- **Mind map** (`需求/脑图.md` + `需求/脑图架构设计.md`) — v1.1
-- Flashcard review — v1.1
-- PDF/TXT support — v1.1
-- iCloud sync — v1.2
+- TXT import — supported formats today are EPUB, PDF, `mp4/mov/m4a/mp3/wav`, and URL articles/podcasts
+- iCloud sync, annotations/notes, auto-update (tauri-updater)
+- Signed `.dmg` release pipeline — see `docs/architecture/build-release.md`
 
 ### Known technical debt
-- API key stored in SQLite `settings` table instead of macOS Keychain (tracked in `需求/脑图架构设计.md` P0-B)
-- `allowScriptedContent: true` in `useEpub.ts` needs to be disabled (tracked as P0-A)
+- Legacy mind-map schema (`mind_map_nodes`, `mind_map_meta`, `mind_map_pending_batches`, `mm_nodes`, `node_sentences`) is still created by `db.ts` migrations but no live code reads it — superseded by the `canvas_*` / `kg_*` tables
+- V1 AI chat chain (`src/services/aiChatPhases/`) coexists with `agentV2`; retirement is tracked as BEV-366
+- `src/pages/__DevSearchPage.tsx` and the `devsearch` view are a temporary BEV-41 acceptance entry, to be deleted
 
 ## Tech Stack
 
 | Layer | Choice |
 |---|---|
 | Framework | Tauri 2.x (Rust backend + WebView frontend) |
-| Frontend | React 18 + TypeScript + Tailwind CSS |
+| Frontend | React 19 + TypeScript + Tailwind CSS v4 |
 | State | Zustand |
 | EPUB rendering | epubjs (metadata parsing + rendering) |
-| Database | SQLite via `tauri-plugin-sql` |
-| AI requests | `tauri-plugin-http` (direct device→provider, no proxy) |
-| Build/Release | GitHub Actions (macOS runner for signing + .dmg) |
+| PDF rendering | pdfjs-dist |
+| Canvas rendering | `@xyflow/react` (React Flow) |
+| Database | SQLite via `tauri-plugin-sql` (frontend opens the DB directly) |
+| AI requests | `tauri-plugin-http` via `appFetch` (direct device→provider, no proxy) |
+| AI providers | DeepSeek (chat), SiliconFlow (`BAAI/bge-m3` embeddings), 百炼 DashScope (ASR) |
+| CI | GitHub Actions, ubuntu runner: `tsc --noEmit` + ESLint + vitest. No Rust/Tauri packaging |
 
 ## Build Commands
 
@@ -104,7 +138,10 @@ A macOS depth-reading application (深度阅读器) combining language acquisiti
 # Development (hot-reload)
 pnpm tauri dev
 
-# Production build (must run via GitHub Actions — macOS signing not possible on Windows)
+# Development on another branch's worktree (shared cargo target)
+pnpm dev:branch <branch>
+
+# Local production build (unsigned)
 pnpm tauri build
 
 # Frontend only
@@ -117,12 +154,18 @@ pnpm tsc --noEmit
 pnpm test
 ```
 
-macOS `.dmg` builds **must** go through GitHub Actions (Apple signing constraints prevent local Windows builds). Push to GitHub and download the artifact.
+There is **no signed-release pipeline yet** — `.dmg` builds are local and unsigned. CI (`.github/workflows/ci.yml`) only runs type check + ESLint + vitest on an ubuntu runner and never touches Rust/Tauri packaging. Details and the local build-speed setup are in `docs/architecture/build-release.md`.
 
 ## Architecture
 
-### Tauri Command Pattern
-Rust backend exposes commands via `#[tauri::command]`; the frontend calls them with `invoke()`. All SQLite access, file system operations, and keychain reads happen in Rust commands. The frontend is a pure React app that communicates only through `invoke()` and Tauri events.
+### Frontend / Rust split
+The frontend owns most of the logic: it opens SQLite **directly** through `tauri-plugin-sql` (`src/services/db.ts`) and makes AI calls through `tauri-plugin-http`. Rust commands (`#[tauri::command]`, see `src-tauri/src/lib.rs` and `transcribe.rs`) are reserved for what the WebView cannot do or would do too slowly:
+- Keychain reads/writes — `get_api_key` / `set_api_key`
+- Media transcription — `transcribe_media` / `transcribe_remote` (audio extraction + DashScope ASR + diarization)
+- Bulk embedding writes and vector similarity search — `write_chunk_embeddings_batch`, `search_similar_chunks`, `search_similar_clusters`
+- Multi-table transactional operations — `fork_canvas_node`, `delete_book_with_degrade`, `move_book_to_topic`, …
+
+Progress and streaming state come back as Tauri events (e.g. `transcribe-progress`).
 
 ### EPUB Lifecycle
 All EPUB work happens in the frontend via **epubjs**:
@@ -131,30 +174,34 @@ All EPUB work happens in the frontend via **epubjs**:
 - Position is always tracked as a **CFI string** (e.g., `epubcfi(/6/4[chap01]!/4/2/1:0)`). CFI is the only stable cross-session position identifier; never use page numbers or character offsets.
 - Highlight persistence: `rendition.annotations.add('highlight', cfi, ...)`. Re-inject all highlights from the `translations` table on each `rendition.on('rendered', ...)` event.
 
-### ReaderManager (Required Pattern)
-Encapsulate `Book` and `Rendition` instances in a single `ReaderManager` class — do not manage them directly inside React components. This class must handle:
-- `switchLayout(mode: 'single' | 'dual')` — destroy and re-instantiate rendition, then restore CFI
-- `applySettings(settings)` — font, size, spacing, theme changes that trigger re-render
-- `jumpToChapter(href)` — call `rendition.display(href)`
+### useEpub (the one owner of Book/Rendition)
+`Book` and `Rendition` live in refs inside the `useEpub` hook (`src/hooks/useEpub.ts`) — never instantiate or hold them in a component. The hook exposes the whole reader surface: `display` / `displayToAnchor` / `displayToCfi`, `prev` / `next`, `setFontFamily` / `setFontSize` / `setTheme`, `addHighlight` / `removeHighlight`, plus ResizeObserver pause/resume for layout animations. Selection handling is split out into `src/hooks/epub/selection/`.
+
+- `spread: 'none'` is forced (BEV-23) — there is no dual-page/two-column mode; don't reintroduce one casually.
+- `allowScriptedContent: false` — the EPUB iframe is sandboxed without `allow-scripts`; selection code must not assume scripts run inside it.
 - Position must survive every re-render; always restore from CFI after any rendition re-instantiation.
 
 ### SQLite Schema
+`src/services/db.ts` holds the single source of truth: an append-only `MIGRATIONS` array (currently **50** versions, ~55 tables) applied against `schema_version`. Never edit an existing migration — append a new one. Roughly grouped:
 
-```sql
-books(id UUID PK, file_path, title, author, language, cover_data, format, total_chars, created_at)
-reading_progress(book_id FK, cfi_position, progress_percent, current_chapter, last_read_at)
-translations(book_id FK, source_text, target_text, context_sentence, cfi_position, highlight_type, provider, created_at, is_flashcard)
-settings(key, value JSON)
-```
+| Group | Tables |
+|---|---|
+| Content | `books`, `reading_progress`, `translations`, `content_raw`, `transcript_segments`, `settings` |
+| Indexing | `sentences`, `chapter_chunks`, `paragraph_chunks`, `chunk_embeddings`, `cluster_embeddings` |
+| Canvas / KG | `canvas_nodes/edges/clusters/islands/layout/...`, `kg_nodes`, `kg_relations`, `book_kg_*` |
+| Projects | `projects`, `project_books`, `project_node_overrides`, `topics`, `synthesis_sources` |
+| AI chat V1 | `ai_conversations`, `chat_evidence`, `chat_evidence_conflicts` |
+| Agent V2 | `agent_conversations`, `agent_messages`, `agent_tasks`, `agent_research_*`, `agent_evidence`, … (v50, BEV-362; fully isolated from V1 — no migration, no dual-write) |
+| Legacy (dead) | `mind_map_*`, `mm_nodes`, `node_sentences` |
 
-API keys are stored in **macOS Keychain** (via Tauri keychain plugin), never in SQLite.
+API keys are stored in **macOS Keychain** (Rust `keyring` crate with `apple-native`), never in SQLite — go through `src/services/apiKeyStore.ts`, which also lazily migrates historical plaintext rows out of `settings`.
 
 ### EPUB Parsing (Two-Phase)
 - **Phase 1 (sync, <100ms):** title, author, language, cover → write to SQLite immediately → bookshelf card renders
 - **Phase 2 (async background):** traverse all spine xhtml → count characters → update `total_chars` → UI refreshes
 
 ### Translation Bubble
-- Trigger: `mouseup` on selection + 150ms delay
+- Trigger: two mechanisms arbitrated in `src/hooks/epub/selection/` — `mouseup` (Chrome/browser preview) and `selectionchange` (WKWebView, where `mouseup` may not fire). The selection **snapshot must be taken synchronously inside the event**; WKWebView clears `getSelection()` asynchronously afterwards. The 150ms `setTimeout` only defers coordinate conversion, which needs the iframe laid out.
 - Position: `window.getSelection().getRangeAt(0).getBoundingClientRect()` — bubble above selection, flips below near top edge
 - Bubble `mousedown` must call `event.preventDefault()` to preserve selection when clicking buttons
 - Prompt includes book title, author, source/target language, and selected text
@@ -166,13 +213,8 @@ API keys are stored in **macOS Keychain** (via Tauri keychain plugin), never in 
 - epubjs `resize()` short-circuits when dimensions are unchanged — use `rendition.display(currentCfi)` to force reflow when needed (see memory: `feedback_epubjs_reflow.md`)
 - Disable translation bubble during page-turn animation; re-enable on animation end
 
-## MVP Scope
+## Scope
 
-**In:** EPUB import, bookshelf, reading interface (paginated, single/dual column), reading progress (CFI), settings (font/size/spacing/theme), translation bubble (AI), highlight persistence (yellow = translated, blue = flashcard), keyboard shortcuts.
+The original MVP (EPUB import, bookshelf, paginated reader, CFI progress, settings, translation bubble, highlight persistence, keyboard shortcuts) all shipped. For what exists today and what is still open, see **Project Overview** above — it is the only roadmap list in this file; don't reintroduce a second one here.
 
-**Out of MVP (v1.0):** Mind maps, flashcard review, iCloud sync, PDF/TXT support, AI cover generation.
-
-## Post-MVP Roadmap
-
-- **v1.1:** Mind maps (mind-elixir or AntV G6 TBD), flashcard review, PDF (pdfjs), TXT
-- **v1.2:** iCloud sync, annotations/notes, auto-update (tauri-updater), more AI providers
+Per-area detail lives in `docs/architecture/` (`reader.md`, `canvas.md`, `bookshelf-import.md`, `services-ai.md`, `data-model.md`, `state-navigation.md`, `build-release.md`); each carries its own "最后核实" date.
