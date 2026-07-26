@@ -89,6 +89,7 @@ const validation: SupervisorValidationContext = {
     allowedSources: ['book'],
   },
   questions: [question],
+  batchQuestionIds: ['q1'],
   resolvedQuestionIds: new Set(),
   blockedQuestionIds: new Set(),
   knownResultRefs: new Set(['res:book:b1:c1']),

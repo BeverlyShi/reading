@@ -258,11 +258,17 @@ export async function sinkTurnStart(userMsg: string, turnType?: 'first' | 'follo
 
 /** Agent V2 统一运行事件；沿用 BEV-365 的 runId/questionId/agentVersion 关联字段。 */
 export async function sinkAgentRuntimeEvent(event: AgentRuntimeEvent): Promise<void> {
+  // BEV-363：研究轮次额外按 V1 的 research_round 口径落一份顶层字段。
+  // 只塞进 runtimeEvent 的话，评测采集器（__evals__/investmentCoverageTrace）匹配的是
+  // record.kind === 'research_round' 与顶层 record.round，V2 的轮数会被静默统计成 0 ——
+  // 那正是 BEV-365 要拿来和 V1 对比的指标，报错还不如报缺失。
+  const isResearchRound = event.type === 'research_round';
   await appendLine({
     ts: event.timestamp,
     turn: turnCounter,
-    phase: 'phase' in event ? event.phase : null,
-    kind: 'agent_runtime',
+    phase: isResearchRound ? 'research' : ('phase' in event ? event.phase : null),
+    kind: isResearchRound ? 'research_round' : 'agent_runtime',
+    ...(isResearchRound ? { round: event.round } : {}),
     runId: event.runId,
     questionId: event.taskId,
     agentVersion: 'v2',

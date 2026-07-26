@@ -65,7 +65,9 @@ async function webEvidence(
   budget: { readCalls: number },
 ): Promise<WebEvidence | null> {
   const web = result.web;
-  if (!web) return null;
+  // 与书籍侧的 cfiStart 同理：url / title 是 WebEvidence 的协议必填项，
+  // 检索适配层已挡过一次，这里再挡一次——漏一条要等写库时才炸，那时研究已白跑
+  if (!web?.url || !result.title) return null;
   let excerpt = result.snippet;
   if (excerpt.length < MIN_WEB_EXCERPT_CHARS && budget.readCalls > 0) {
     budget.readCalls -= 1;

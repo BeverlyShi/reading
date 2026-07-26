@@ -15,6 +15,9 @@ dist-ssr
 # Claude Code local settings (machine-specific permissions, never commit)
 .claude/settings.local.json
 
+# Code review reports (本地产物，不入库)
+.claude/reviews/
+
 # Local env overrides (contain secrets, never commit)
 .env
 .env.development

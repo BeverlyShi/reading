@@ -11,6 +11,7 @@
  */
 
 import { buildResearchBaseContext, buildSupervisorContext } from '../context/researchContext';
+import { createConversation } from '../persistence/conversationStore';
 import {
   createResearchSession,
   loadEvidence,
@@ -23,6 +24,7 @@ import {
 import { readWebpage } from '../../webReadService';
 import {
   AGENT_V2_SCHEMA_VERSION,
+  parseRef,
   type AgentBlocked,
   type Evidence,
   type NormalizedSearchResult,
@@ -60,6 +62,8 @@ export interface ResearchServiceDeps {
   searchBooks: (input: BookSearchInput) => Promise<NormalizedSearchResult[]>;
   searchWeb: (action: SearchAction) => Promise<WebSearchOutcome>;
   store: {
+    /** 补齐 agent_research_sessions.conversation_id 的 FK 父行（幂等） */
+    ensureConversation: typeof createConversation;
     createResearchSession: typeof createResearchSession;
     setResearchSessionStatus: typeof setResearchSessionStatus;
     upsertQuestionState: typeof upsertQuestionState;
@@ -82,6 +86,7 @@ function defaults(apiKey?: string): ResearchServiceDeps {
     searchBooks: input => searchBooks(input),
     searchWeb: action => searchWeb(action),
     store: {
+      ensureConversation: createConversation,
       createResearchSession,
       setResearchSessionStatus,
       upsertQuestionState,
@@ -110,12 +115,14 @@ function attemptFor(
   outcome: SearchActionOutcome,
   supervisorOutcome: ResearchAttempt['outcome'] | undefined,
 ): ResearchAttempt {
-  // 执行层只认失败与空；有命中时到底有没有用，取 Supervisor 的判断
+  // 执行层只认失败与空；有命中时到底有没有用，取 Supervisor 的判断。
+  // 兜底取 'irrelevant' 而非 'useful'：decisionValidation 已要求本批每个问题都被评估，
+  // 真走到兜底说明判断缺失，此时谎称「这个方向有收获」会让模型不再重试它。
   const resolved: ResearchAttempt['outcome'] = outcome.status === 'failed'
     ? 'failed'
     : outcome.status === 'empty'
       ? 'empty'
-      : supervisorOutcome ?? 'useful';
+      : supervisorOutcome ?? 'irrelevant';
   return {
     direction: outcome.action.query,
     outcome: resolved,
@@ -154,13 +161,20 @@ export function createResearchService(
         tools: capabilities.allowedSources,
         budget,
       });
-      const planCtx: PlanValidationContext = {
+      // let 而非 const：联网中途挂掉时要把 web 从可用来源里摘掉（见循环内）
+      let planCtx: PlanValidationContext = {
         researchSessionId,
         allowedRefs: new Set(resources.map(r => r.ref)),
         scopeStatus: base.task.scopeStatus,
         allowedSources: capabilities.allowedSources,
       };
 
+      // agent_research_sessions.conversation_id 有指向 agent_conversations 的 FK，而
+      // getDb() 在返回的连接上开了 PRAGMA foreign_keys=ON。目前没有任何生产路径建会话行，
+      // 不先补上这一步，createResearchSession 会以 FOREIGN KEY constraint failed 抛错，
+      // 且每次重试都一样死。建会话是幂等的（ON CONFLICT 只更新 updated_at）。
+      // TODO(BEV-366)：接线时把建会话上移到任务创建处，研究环不该负责创建会话。
+      await deps.store.ensureConversation({ id: conversationId });
       await deps.store.createResearchSession({
         researchSessionId,
         taskId: task.taskId,
@@ -203,17 +217,28 @@ export function createResearchService(
         ? await deps.store.loadEvidence(researchSessionId)
         : [];
 
-      const bookTitles = new Map(
-        resources
-          .filter(r => r.kind === 'book')
-          .map(r => [r.ref.slice('book:'.length), r.label] as const),
-      );
+      // 走 parseRef 而不是裸切前缀（protocol/refs.ts：构造与解析一律走本模块）。
+      // 同时把 chapter: 资源也纳进来——searchableBookIds 会从章节 ref 推出书 id，
+      // 两处口径不一致时命中就会拿不到书名，BookEvidence.bookTitle 退化成裸 UUID。
+      const bookTitles = new Map<string, string>();
+      for (const resource of resources) {
+        const parsed = parseRef(resource.ref);
+        if (!parsed || (parsed.kind !== 'book' && parsed.kind !== 'chapter')) continue;
+        if (parsed.kind === 'book' || !bookTitles.has(parsed.id)) {
+          bookTitles.set(parsed.id, resource.label);
+        }
+      }
       const bookIds = searchableBookIds(resources);
+      // 联网供应商可能在规划之后才挂掉。resolveCapabilities 只在飞行前查一次，
+      // 不把 unavailable 接回来，断腿就会被记成一次普通的「搜了没有」。
+      let webUnavailable = false;
       const runAction = async (action: SearchAction): Promise<NormalizedSearchResult[]> => {
         if (action.source === 'book') {
           return deps.searchBooks({ action, searchableBookIds: bookIds, bookTitles });
         }
-        return (await deps.searchWeb(action)).results;
+        const outcome = await deps.searchWeb(action);
+        if (outcome.unavailable) webUnavailable = true;
+        return outcome.results;
       };
 
       const persist = async (questionId: string): Promise<void> => {
@@ -221,7 +246,14 @@ export function createResearchService(
         const spec = questions.find(q => q.questionId === questionId);
         if (!state || !spec) return;
         const results = [...resultCache.values()].filter(r => r.questionId === questionId);
-        await deps.store.upsertQuestionState(researchSessionId, state, { spec, results });
+        await deps.store.upsertQuestionState(researchSessionId, state, {
+          spec,
+          results,
+          // findingSummary / remainingGap 在 ResearchQuestionState 上却没有 DB 列，
+          // 不随载荷落库就会在重启后丢失（见 sessionState.hydrateSession）
+          ...(state.findingSummary ? { findingSummary: state.findingSummary } : {}),
+          ...(state.remainingGap ? { remainingGap: state.remainingGap } : {}),
+        });
       };
       await Promise.all([...states.keys()].map(persist));
 
@@ -245,15 +277,40 @@ export function createResearchService(
           break;
         }
 
-        if (pendingActions.length > 0) {
-          input.onProgress?.(`正在检索：${pendingActions.map(a => a.query).join('、')}`);
+        // 按剩余预算截断，而不是「还剩 >0 次就整批放行」：一批的动作数没有上限
+        // （Planner 可以为 5 个问题各排 4 条 = 20 个动作），不截就会超支且把 searchCalls 打成负数。
+        const actions = pendingActions.slice(0, Math.max(0, budget.searchCalls));
+        if (actions.length < pendingActions.length) {
+          console.warn(
+            `[agentV2] 检索预算不足，本批 ${pendingActions.length} 个动作截断为 ${actions.length} 个`,
+          );
         }
-        const batch = pendingActions.length > 0
-          ? await executeSearchBatch(pendingActions, runAction, { signal: input.signal })
+        if (actions.length > 0) {
+          input.onProgress?.(`正在检索：${actions.map(a => a.query).join('、')}`);
+        }
+        const batch = actions.length > 0
+          ? await executeSearchBatch(actions, runAction, { signal: input.signal })
           : [];
-        budget.searchCalls -= pendingActions.length;
+        budget.searchCalls -= actions.length;
         for (const outcome of batch) {
           for (const result of outcome.results) resultCache.set(result.resultRef, result);
+        }
+
+        // 联网在本轮断了：把 web 从可用来源里摘掉，Supervisor 之后排不出联网动作。
+        // 两条腿都没了就直接以 tool_unavailable 收口，而不是继续空转到预算见底、
+        // 最后报一句「范围内没有材料」——那是把一次工具故障说成了检索结论。
+        if (webUnavailable && planCtx.allowedSources.includes('web')) {
+          const remaining = planCtx.allowedSources.filter(s => s !== 'web');
+          planCtx = { ...planCtx, allowedSources: remaining };
+          if (remaining.length === 0) {
+            await deps.store.setResearchSessionStatus(researchSessionId, 'blocked');
+            return blockedResult({
+              reasonCode: 'tool_unavailable',
+              message: '联网检索在查证过程中不可用，无法继续。',
+              retryable: true,
+            });
+          }
+          input.onProgress?.('联网检索不可用，改为只在书内查证。');
         }
 
         const currentQuestionIds = batch.length > 0
@@ -284,6 +341,7 @@ export function createResearchService(
             validation: {
               plan: planCtx,
               questions,
+              batchQuestionIds: currentQuestionIds,
               resolvedQuestionIds: idsWith('resolved'),
               blockedQuestionIds: idsWith('blocked'),
               knownResultRefs: new Set(resultCache.keys()),
@@ -335,7 +393,8 @@ export function createResearchService(
         await Promise.all([...states.keys()].map(persist));
 
         input.onRound?.({
-          round,
+          // 1 基：评测层用 Math.max(..., round) 统计轮数，0 基会永远少算一轮
+          round: round + 1,
           planType: plan.planType,
           questionCount: questions.length,
           actionCount: batch.length,

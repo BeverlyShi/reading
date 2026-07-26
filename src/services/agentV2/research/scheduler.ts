@@ -31,15 +31,29 @@ class ActionTimeoutError extends Error {
   }
 }
 
+export class BatchCancelledError extends Error {
+  constructor() {
+    super('检索批次已取消');
+    this.name = 'BatchCancelledError';
+  }
+}
+
+/**
+ * 超时与取消都必须让 race 落地，而不只是 abort 一个没人听的信号。
+ *
+ * 注意能力边界：底层的 searchSimilarChunks / webSearch 都不接收 AbortSignal，
+ * 所以这里只能停止「等待」，停不掉已经发出去的请求——那一条请求仍会跑完并计费。
+ * 要真正掐断，得让 V1 的检索服务先支持 signal，超出本期范围（见 BEV-366）。
+ */
 async function runWithTimeout(
   action: SearchAction,
   run: RunAction,
   timeoutMs: number,
   outer?: AbortSignal,
 ): Promise<NormalizedSearchResult[]> {
+  if (outer?.aborted) throw new BatchCancelledError();
   const controller = new AbortController();
-  const onAbort = () => controller.abort();
-  outer?.addEventListener('abort', onAbort);
+  let onAbort: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -49,11 +63,16 @@ async function runWithTimeout(
           controller.abort();
           reject(new ActionTimeoutError(timeoutMs));
         }, timeoutMs);
+        onAbort = () => {
+          controller.abort();
+          reject(new BatchCancelledError());
+        };
+        outer?.addEventListener('abort', onAbort);
       }),
     ]);
   } finally {
     if (timer) clearTimeout(timer);
-    outer?.removeEventListener('abort', onAbort);
+    if (onAbort) outer?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -76,6 +95,12 @@ export async function executeSearchBatch(
       const index = cursor++;
       if (index >= actions.length) return;
       const action = actions[index];
+      // 已取消就不再派发新动作。少了这一步，用户取消后剩下的每一条检索仍会照常
+      // 发出去并计费，取消要等整批各自超时才真正生效。
+      if (opts.signal?.aborted) {
+        executions[index] = { action, results: [], status: 'failed', error: '检索批次已取消' };
+        continue;
+      }
       try {
         const results = await runWithTimeout(action, run, timeoutMs, opts.signal);
         executions[index] = {

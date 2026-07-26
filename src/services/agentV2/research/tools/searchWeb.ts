@@ -22,18 +22,28 @@ export interface WebSearchOutcome {
   unavailable: boolean;
 }
 
-function toResult(hit: WebSearchResult, action: SearchAction): NormalizedSearchResult {
+/**
+ * 供应商缺字段时 webSearchService 归一成空串（`item.title || ''`、`item.url || ''`），
+ * 而 WebEvidence.url / .title 都是协议必填的非空串。不在这里挡住，空串会一路流进
+ * Evidence Ledger，直到整轮研究跑完、预算烧光，才被 assertResearchPhaseResult 拦下。
+ *
+ * url 为空的命中直接丢弃：它既拼不出可复算的 resultRef，也无法被引用，留着只会占
+ * Supervisor 的上下文。title 为空则退回用 url 当显示名——出处仍然是真的，不算编造。
+ */
+function toResult(hit: WebSearchResult, action: SearchAction): NormalizedSearchResult | null {
+  const url = hit.url.trim();
+  if (!url) return null;
   return {
-    resultRef: webResultRef(hit.url),
+    resultRef: webResultRef(url),
     actionId: action.actionId,
     questionId: action.questionId,
     source: 'web',
-    title: hit.title,
+    title: hit.title.trim() || url,
     snippet: hit.snippet,
-    // web 结果拼 WebEvidence 只需 url/title/accessedAt，恒可引用
+    // url 已确保非空、title 已有兜底，此时才真的恒可引用
     citable: true,
     web: {
-      url: hit.url,
+      url,
       ...(hit.siteName ? { publisher: hit.siteName } : {}),
       ...(hit.publishedAt ? { publishedAt: hit.publishedAt } : {}),
     },
@@ -53,6 +63,7 @@ export async function searchWeb(
   const normalized: NormalizedSearchResult[] = [];
   for (const hit of results) {
     const result = toResult(hit, action);
+    if (!result) continue;
     if (seen.has(result.resultRef)) continue;
     seen.add(result.resultRef);
     normalized.push(result);

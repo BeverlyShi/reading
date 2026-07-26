@@ -80,6 +80,35 @@ describe('executeSearchBatch', () => {
     expect(aborted).toBe(true);
   });
 
+  it('取消后不再派发新动作，剩余动作直接记为已取消', async () => {
+    const controller = new AbortController();
+    const dispatched: string[] = [];
+    const executions = await executeSearchBatch(
+      ['a1', 'a2', 'a3'].map(id => action({ actionId: id })),
+      async a => {
+        dispatched.push(a.actionId);
+        controller.abort();
+        return [];
+      },
+      { concurrency: 1, signal: controller.signal },
+    );
+    // 第一条派发后就取消：后两条一次都没打出去
+    expect(dispatched).toEqual(['a1']);
+    expect(executions.map(e => e.status)).toEqual(['empty', 'failed', 'failed']);
+    expect(executions[1].error).toBe('检索批次已取消');
+  });
+
+  it('执行中途取消时立刻收口，不必等到超时', async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 10);
+    const executions = await executeSearchBatch(
+      [action()],
+      () => new Promise(resolve => setTimeout(() => resolve([]), 5000)),
+      { timeoutMs: 5000, signal: controller.signal },
+    );
+    expect(executions[0]).toMatchObject({ status: 'failed', error: '检索批次已取消' });
+  });
+
   it('空批次直接返回空数组', async () => {
     const run = vi.fn();
     expect(await executeSearchBatch([], run)).toEqual([]);
@@ -178,6 +207,27 @@ describe('searchWeb', () => {
     expect(run).toHaveBeenCalledWith('规模效应', undefined);
     await searchWeb(action({ source: 'web', freshness: 'week' }), { webSearch: run });
     expect(run).toHaveBeenCalledWith('规模效应', { freshness: 'week' });
+  });
+
+  it('丢弃无 url 的命中，title 为空时退回用 url 当显示名', async () => {
+    // webSearchService 对缺字段的供应商响应归一成空串（item.title || ''），
+    // 而 WebEvidence.url / .title 都是协议必填非空——不在这里挡住，整轮产出会在写库时被拒
+    const outcome = await searchWeb(action({ source: 'web' }), {
+      webSearch: async () => ({
+        results: [
+          { ...webHit, url: '', title: '有标题没链接' },
+          { ...webHit, url: 'https://example.com/b', title: '' },
+        ],
+        isWeakHit: false,
+        unavailable: false,
+      }),
+    });
+    expect(outcome.results).toHaveLength(1);
+    expect(outcome.results[0]).toMatchObject({
+      title: 'https://example.com/b',
+      citable: true,
+      web: { url: 'https://example.com/b' },
+    });
   });
 
   it('同一 url 去重', async () => {

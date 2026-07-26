@@ -98,10 +98,19 @@ function memoryStore() {
       payloads.set(state.questionId, payload);
     },
     api: {
+      ensureConversation: async () => {},
       createResearchSession: async () => { created += 1; },
       setResearchSessionStatus: async (_id: string, status: string) => { sessionStatus = status; },
+      // 只保留 agent_research_state 真有列的四个字段。此前这里 structuredClone 整个对象，
+      // 把真实 loadResearchState 会丢掉的 findingSummary / remainingGap 也带了回来，
+      // 于是「重启续跑」用例全绿，而生产上结论其实丢了（审查发现的第 2 条）。
       upsertQuestionState: async (_id: string, q: ResearchQuestionState, payload?: unknown) => {
-        questions.set(q.questionId, structuredClone(q));
+        questions.set(q.questionId, {
+          questionId: q.questionId,
+          status: q.status,
+          attemptHistory: structuredClone(q.attemptHistory),
+          evidenceIds: [...q.evidenceIds],
+        });
         if (payload !== undefined) payloads.set(q.questionId, structuredClone(payload));
       },
       loadResearchState: async () => (questions.size === 0 ? null : {
@@ -256,6 +265,87 @@ describe('createResearchService', () => {
     expect(supervisor.superviseDecision).toHaveBeenCalledTimes(1);
   });
 
+  it('检索预算不足时截断本批动作，searchCalls 不会被打成负数', async () => {
+    const supervisor = {
+      supervise: vi.fn(),
+      superviseDecision: vi.fn().mockResolvedValue(decision()),
+    };
+    const searchBooks = vi.fn().mockResolvedValue([hit()]);
+    const onRound = vi.fn();
+    // 计划排了 3 条动作，预算只剩 2 次
+    const plan = {
+      ...PLAN,
+      initialActions: ['a1', 'a2', 'a3'].map(id => ({
+        actionId: id, questionId: 'q1', source: 'book' as const, query: `查询 ${id}`,
+      })),
+    };
+    await service({
+      planner: { plan: async () => plan },
+      supervisor,
+      searchBooks,
+      budget: { searchCalls: 2, readCalls: 6, timeMs: 60_000 },
+    }).research({ ...call(), onRound });
+    expect(searchBooks).toHaveBeenCalledTimes(2);
+    expect(onRound.mock.calls[0][0]).toMatchObject({ actionCount: 2, remainingSearchCalls: 0 });
+  });
+
+  it('联网中途断腿且书内不可用 → tool_unavailable 且可重试，而不是「没有材料」', async () => {
+    const webPlan = {
+      ...PLAN,
+      questions: [{ ...QUESTION, targetRefs: [], requiredSources: ['web' as const] }],
+      initialActions: [{ actionId: 'a1', questionId: 'q1', source: 'web' as const, query: '最新进展' }],
+    };
+    const supervisor = { supervise: vi.fn(), superviseDecision: vi.fn() };
+    const result = await service({
+      planner: { plan: async () => webPlan },
+      supervisor,
+      resolveCapabilities: async () => ({ allowedSources: ['web'] }),
+      searchWeb: async () => ({ results: [], unavailable: true }),
+    }).research(call());
+    expect(result).toMatchObject({
+      kind: 'blocked', reasonCode: 'tool_unavailable', retryable: true,
+    });
+    // 断腿当轮就收口，不再多烧一次督导调用
+    expect(supervisor.superviseDecision).not.toHaveBeenCalled();
+  });
+
+  it('续跑保住上一轮的阶段结论——它没有 DB 列，只能随载荷往返', async () => {
+    const store = memoryStore();
+    await service({}, store).research(call());
+
+    // 第二次：q1 已 resolved，不再进入本批，Supervisor 也不会重新给结论
+    const supervisor = {
+      supervise: vi.fn(),
+      superviseDecision: vi.fn().mockResolvedValue({
+        decision: {
+          schemaVersion: AGENT_V2_SCHEMA_VERSION,
+          kind: 'complete',
+          questionEvaluations: [],
+          evidenceRegistrations: [],
+          nextActions: [],
+        },
+        questions: [QUESTION],
+      }),
+    };
+    const result = await service({ supervisor }, store).research(call());
+    if (result.kind !== 'completed') throw new Error('expected completed');
+    expect(result.output.findings[0].conclusion).toBe('作者认为尺度效应被忽略了');
+    expect(result.output.coverage.status).toBe('complete');
+  });
+
+  it('持久化载荷形状不合时整体放弃续跑、重新规划，绝不带着残缺计划报 complete', async () => {
+    const store = memoryStore();
+    // 旧版本写下的 spec：还没有 targetRefs / requiredSources
+    store.seed(
+      { questionId: 'q1', status: 'in_progress', attemptHistory: [], evidenceIds: [] },
+      { spec: { questionId: 'q1', question: '旧题面', dependsOn: [] }, results: [] },
+    );
+    const planner = { plan: vi.fn().mockResolvedValue(PLAN) };
+    const result = await service({ planner }, store).research(call());
+    expect(planner.plan).toHaveBeenCalledTimes(1);
+    expect(result.kind).toBe('completed');
+  });
+
   it('外发进度文案与每轮计量，供 UI 与 BEV-365 看板各取所需', async () => {
     const onProgress = vi.fn();
     const onRound = vi.fn();
@@ -267,7 +357,8 @@ describe('createResearchService', () => {
     ]);
     expect(onRound).toHaveBeenCalledTimes(1);
     expect(onRound.mock.calls[0][0]).toMatchObject({
-      round: 0,
+      // 1 基：评测层用 Math.max 统计轮数，0 基会永远少算一轮
+      round: 1,
       planType: 'single',
       questionCount: 1,
       actionCount: 1,

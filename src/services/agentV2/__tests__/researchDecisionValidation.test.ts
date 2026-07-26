@@ -26,6 +26,7 @@ const questions: ResearchPlanQuestion[] = [
 const ctx: SupervisorValidationContext = {
   plan: planCtx,
   questions,
+  batchQuestionIds: ['q1'],
   resolvedQuestionIds: new Set(),
   blockedQuestionIds: new Set(),
   knownResultRefs: new Set(['r-1', 'r-2']),
@@ -91,6 +92,22 @@ describe('validateSupervisorDecision', () => {
     rejects(
       decision({ evidenceRegistrations: [{ questionId: 'q9', resultRef: 'r-1', claim: 'c', relation: 'supports' }] }),
       'unknown question q9',
+    );
+  });
+
+  it('拒绝漏评本批中的问题——漏评会让主循环替模型猜一个 outcome 写进历史', () => {
+    rejects(
+      decision({ questionEvaluations: [] }),
+      'missing evaluation for questions in this batch: q1',
+      { batchQuestionIds: ['q1'] },
+    );
+    rejects(
+      decision({
+        questionEvaluations: [{ questionId: 'q1', status: 'resolved', outcome: 'useful', findingSummary: 'x' }],
+        nextActions: [{ actionId: 'a1', questionId: 'q2', source: 'book', query: '搜 q2' }],
+      }),
+      'missing evaluation for questions in this batch: q2',
+      { batchQuestionIds: ['q1', 'q2'] },
     );
   });
 

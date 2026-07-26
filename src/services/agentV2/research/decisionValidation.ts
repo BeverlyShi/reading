@@ -28,6 +28,11 @@ const PROTOCOL = 'ResearchSupervisorDecision';
 export interface SupervisorValidationContext {
   plan: PlanValidationContext;
   questions: ResearchPlanQuestion[];
+  /**
+   * 本批要求给出评估的问题。漏评不是「没意见」——主循环拿不到判断就只能替模型
+   * 猜一个 outcome 写进 attemptHistory，而那条历史下一轮又会被当成事实回喂给模型。
+   */
+  batchQuestionIds: string[];
   resolvedQuestionIds: ReadonlySet<string>;
   blockedQuestionIds: ReadonlySet<string>;
   /** 本次研究已缓存的全部归一结果 ref */
@@ -133,6 +138,11 @@ export function validateSupervisorDecision(
 
   const knownIds = new Set(ctx.questions.map(q => q.questionId));
   const evaluations = parseEvaluations(decision.questionEvaluations, knownIds);
+  const evaluated = new Set(evaluations.map(e => e.questionId));
+  const unevaluated = ctx.batchQuestionIds.filter(id => !evaluated.has(id));
+  if (unevaluated.length > 0) {
+    fail(`missing evaluation for questions in this batch: ${unevaluated.join(', ')}`);
+  }
   const registrations = parseRegistrations(decision.evidenceRegistrations, knownIds, ctx);
 
   const patch = decision.planPatch === undefined || decision.planPatch === null
