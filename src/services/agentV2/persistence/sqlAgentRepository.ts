@@ -13,6 +13,7 @@ import type {
   PendingDecision,
   PersistedOperation,
   RollingSummary,
+  TaskContract,
 } from '../protocol';
 import type { AgentRepository, OperationClaim, ResolveDecisionResult } from '../services';
 import * as taskStore from './taskStore';
@@ -28,6 +29,9 @@ export class SqlAgentRepository implements AgentRepository {
   }
   saveTask(task: FrozenTask): Promise<void> {
     return taskStore.saveTask(task);
+  }
+  updateTaskContract(taskId: string, contract: TaskContract): Promise<void> {
+    return taskStore.updateTaskContract(taskId, contract);
   }
   loadOperation(operationId: string): Promise<PersistedOperation | null> {
     return operationStore.loadOperation(operationId);
@@ -63,5 +67,8 @@ export class SqlAgentRepository implements AgentRepository {
   }
   loadRollingSummary(conversationId: string): Promise<RollingSummary | null> {
     return summaryStore.loadRollingSummary(conversationId);
+  }
+  loadTurnsByIds(ids: string[]): Promise<ConversationTurn[]> {
+    return conversationStore.loadTurnsByIds(ids);
   }
 }

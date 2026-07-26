@@ -6,6 +6,7 @@ import {
   type DecisionResolution,
 } from './protocol';
 import { operationId } from './operation';
+import { EXHAUSTED_PROBE, MAX_PROBE_ATTEMPTS } from './probeAttempts';
 import type { WorkflowRecoveryPlan } from './recovery';
 import type { AgentWorkflowServices } from './services';
 import {
@@ -155,6 +156,12 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           onDone: [
             { guard: ({ event }) => event.output.kind === 'direct', target: 'answering_direct' },
             { guard: ({ event }) => event.output.kind === 'investigate', target: 'researching' },
+            // BEV-361：还要再问一次，但已问到上限 → 收在 blocked，不无声转圈
+            {
+              guard: ({ context }) => context.probeAttempt + 1 >= MAX_PROBE_ATTEMPTS,
+              target: 'blocking',
+              actions: assign({ blocked: EXHAUSTED_PROBE }),
+            },
             {
               target: 'persisting_decision',
               actions: assign({

@@ -15,6 +15,7 @@
 import type {
   AgentSchemaVersion,
   AnswerRequirement,
+  ProbeContextFocus,
   ScopeTarget,
   SourceConstraint,
 } from './shared';
@@ -39,16 +40,20 @@ export interface RecalledTurn {
   excerpt: string;
 }
 
-export interface RefLabel {
-  ref: string;
-  label: string;
-}
-
-export interface RefPreview {
-  ref: string;
-  label: string;
-  preview: string;
-}
+// [BEV-361 停用] RefLabel / RefPreview 上移到 protocol/shared.ts —— AgentRequest 需要引用
+// 焦点类型（发送时冻结），而 context.ts 已 import shared.ts，不上移就得写类型循环 import。
+// 此处改为 re-export，既有 import 路径不变。
+// export interface RefLabel {
+//   ref: string;
+//   label: string;
+// }
+//
+// export interface RefPreview {
+//   ref: string;
+//   label: string;
+//   preview: string;
+// }
+export type { RefLabel, RefPreview, ProbeContextFocus } from './shared';
 
 // ───────────────────────── 滚动摘要（需求 §3）─────────────────────────
 
@@ -165,16 +170,25 @@ export interface ProbeContextTask {
   activeConstraints?: AnswerRequirement[];
   /** 冻结任务的检索约束（book_only / web_required / no_retrieval），模型据此决定分流 */
   sourceConstraint?: SourceConstraint;
+  /**
+   * BEV-361：从滚动摘要派生的「有效会话级来源约束」。与上面 per-task 的 sourceConstraint
+   * 分开：优先级为「本轮明确要求 > 有效会话级 > none」，合并由 probe/normalize 执行。
+   */
+  sessionSourceConstraint?: SourceConstraint;
+  /** BEV-361：用户在 restricted 卡片上「允许本次检索」。仅对本任务有效，不改全局设置 */
+  retrievalGrant?: 'allow_once';
   pendingDecision?: ProbeContextDecision;
 }
 
-export interface ProbeContextFocus {
-  selection?: RefPreview;
-  currentBook?: RefLabel;
-  currentChapter?: RefLabel;
-  currentTopic?: RefLabel;
-  mentionedResources?: RefLabel[];
-}
+// [BEV-361 停用] ProbeContextFocus 上移到 protocol/shared.ts（同 RefLabel/RefPreview，
+// 原因见上）。此处已在文件顶部 re-export。
+// export interface ProbeContextFocus {
+//   selection?: RefPreview;
+//   currentBook?: RefLabel;
+//   currentChapter?: RefLabel;
+//   currentTopic?: RefLabel;
+//   mentionedResources?: RefLabel[];
+// }
 
 export interface ProbeContextMemory {
   recentTurns: ConversationTurn[];

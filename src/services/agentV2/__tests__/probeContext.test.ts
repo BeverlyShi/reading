@@ -6,6 +6,7 @@ import { buildProbeContext, trimRecentTurns } from '../context';
 import { frozenTask } from '../testing';
 import {
   SUMMARY_SCHEMA_VERSION,
+  bookRef,
   type ConversationTurn,
   type RecalledTurn,
   type RollingSummary,
@@ -100,5 +101,92 @@ describe('buildProbeContext', () => {
   it('不注入 Evidence/ResearchState 等（结构上只含 task/focus/memory）', () => {
     const ctx = buildProbeContext({ task: frozenTask(), recentTurns: [] });
     expect(Object.keys(ctx).sort()).toEqual(['focus', 'memory', 'schemaVersion', 'task']);
+  });
+});
+
+// ── BEV-361 ─────────────────────────────────────────────────────────────────
+
+function summaryWithConstraints(
+  constraints: RollingSummary['state']['constraints'],
+): RollingSummary {
+  const base = summary('current');
+  return { ...base, state: { ...base.state, constraints } };
+}
+
+describe('buildProbeContext：焦点与会话级约束（BEV-361）', () => {
+  it('焦点注入（发送时冻结，探测时不读实时状态）', () => {
+    const focus = { currentBook: { ref: bookRef('b-1'), label: '《活着》' } };
+    const ctx = buildProbeContext({ task: frozenTask(), recentTurns: [], focus });
+    expect(ctx.focus).toEqual(focus);
+  });
+
+  it('派生会话级来源约束与作答要求', () => {
+    const ctx = buildProbeContext({
+      task: frozenTask(),
+      recentTurns: [],
+      rollingSummary: summaryWithConstraints([
+        { type: 'source', value: 'book_only', scope: 'conversation', status: 'active', sourceMessageId: 'm-1' },
+        { type: 'language', value: '中文', scope: 'conversation', status: 'active', sourceMessageId: 'm-2' },
+      ]),
+    });
+    expect(ctx.task.sessionSourceConstraint).toEqual({ mode: 'book_only' });
+    expect(ctx.task.activeConstraints).toEqual([{ type: 'language', value: '中文' }]);
+  });
+
+  it('单轮约束与已失效约束都不延续', () => {
+    const ctx = buildProbeContext({
+      task: frozenTask(),
+      recentTurns: [],
+      rollingSummary: summaryWithConstraints([
+        { type: 'source', value: 'no_retrieval', scope: 'turn', status: 'active', sourceMessageId: 'm-1' },
+        { type: 'source', value: 'web_required', scope: 'conversation', status: 'superseded', sourceMessageId: 'm-2' },
+        { type: 'format', value: '列表', scope: 'turn', status: 'active', sourceMessageId: 'm-3' },
+      ]),
+    });
+    expect(ctx.task.sessionSourceConstraint).toBeUndefined();
+    expect(ctx.task.activeConstraints).toBeUndefined();
+  });
+
+  it('摘要里认不出的来源值直接丢弃，不猜（猜错方向会违背用户明确约束）', () => {
+    const ctx = buildProbeContext({
+      task: frozenTask(),
+      recentTurns: [],
+      rollingSummary: summaryWithConstraints([
+        { type: 'source', value: '只看这本书', scope: 'conversation', status: 'active', sourceMessageId: 'm-1' },
+      ]),
+    });
+    expect(ctx.task.sessionSourceConstraint).toBeUndefined();
+  });
+
+  it('摘要不可用时会话级约束一并降级为空', () => {
+    const stale = { ...summaryWithConstraints([
+      { type: 'source', value: 'book_only', scope: 'conversation', status: 'active', sourceMessageId: 'm-1' },
+    ] as RollingSummary['state']['constraints']), status: 'stale' as const };
+    const ctx = buildProbeContext({ task: frozenTask(), recentTurns: [], rollingSummary: stale });
+    expect(ctx.task.sessionSourceConstraint).toBeUndefined();
+  });
+
+  it('契约约束与会话级约束合并去重', () => {
+    const task = frozenTask();
+    task.contract.answerRequirements = [{ type: 'language', value: '中文' }];
+    const ctx = buildProbeContext({
+      task,
+      recentTurns: [],
+      rollingSummary: summaryWithConstraints([
+        { type: 'language', value: '中文', scope: 'conversation', status: 'active', sourceMessageId: 'm-1' },
+        { type: 'depth', value: '详细', scope: 'conversation', status: 'active', sourceMessageId: 'm-2' },
+      ]),
+    });
+    expect(ctx.task.activeConstraints).toEqual([
+      { type: 'language', value: '中文' },
+      { type: 'depth', value: '详细' },
+    ]);
+  });
+
+  it('retrievalGrant 透传（仅本任务有效）', () => {
+    const ctx = buildProbeContext({
+      task: frozenTask(), recentTurns: [], retrievalGrant: 'allow_once',
+    });
+    expect(ctx.task.retrievalGrant).toBe('allow_once');
   });
 });

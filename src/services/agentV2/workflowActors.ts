@@ -61,6 +61,27 @@ function call(id: string, signal: AbortSignal) {
   return { operationId: id, idempotencyKey: id, signal };
 }
 
+/**
+ * BEV-361：把探测解析出的问题/范围/来源约束冻结进任务契约。
+ * 需求 §6：用户在决策卡上选择后不得依赖模型重新猜测原任务——原任务必须在库里，
+ * 而 saveTask 是 `ON CONFLICT DO NOTHING`，创建之后再没人更新过 contract。
+ * clarify 没有 resolvedQuestion（恒为 null），此时不写：还没解析出来的东西不该冒充已冻结。
+ * 幂等：重放拿到同一个决策，写回的是同样的值。
+ */
+async function freezeContract(
+  services: AgentWorkflowServices,
+  task: FrozenTask,
+  decision: ProbeDecision,
+): Promise<void> {
+  if (decision.kind === 'clarify') return;
+  await services.repository.updateTaskContract(task.taskId, {
+    ...task.contract,
+    resolvedQuestion: decision.resolvedQuestion,
+    resolvedScope: decision.resolvedScope,
+    sourceConstraint: decision.sourceConstraint,
+  });
+}
+
 async function withPhaseEvents<T>(
   services: AgentWorkflowServices,
   task: FrozenTask,
@@ -105,8 +126,17 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
         execute: async () => services.probe.probe({
           ...call(id, signal),
           context: await loadProbeContext(services.repository, task, resolved),
+          // 事件需要 taskId/runId，而 ProbeService 不该依赖 FrozenTask 与 eventSink，
+          // 故由本 actor 传闭包（见 services.ts ProbeInput.onRefRejected）
+          onRefRejected: ({ ref, reason }) => emitRuntimeEvent(
+            services.eventSink,
+            task,
+            { type: 'probe_ref_rejected', ref, reason },
+            now,
+          ),
         }),
       });
+      await freezeContract(services, task, result);
       emitRuntimeEvent(services.eventSink, task, { type: 'phase_completed', phase: 'probe' }, now);
       return result;
     },

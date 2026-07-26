@@ -9,8 +9,10 @@ import { ChatInput } from './ChatInput';
 import { MessageBubble } from './components/MessageBubble';
 import { GeneratingIndicator } from './components/AuroraPill';
 import { ChatEmptyState } from './components/ChatEmptyState';
+import { DecisionCard } from './components/DecisionCard';
 import { chatPlaceholder } from './chatUtils';
 import { useChatPanel } from './useChatPanel';
+import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 
 interface ChatPanelProps {
   initialContext: string | null;
@@ -44,6 +46,14 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
   // 软停止移除空占位后末尾是用户提问，此时不亮重答入口）；流式中它就是正在生成的那条（动作条随之隐藏）
   const lastMsg = messages[messages.length - 1];
   const lastAssistantId = lastMsg?.role === 'assistant' ? lastMsg.id : null;
+
+  // BEV-361 §6：有未解决的决策卡时，输入框内容默认作为对这张卡片的补充回答，
+  // 而不是新提一个问题——否则用户「就是第二本」会被当成新问题，原任务永远解不开。
+  const decision = useAgentDecisionStore();
+  const handleSubmit = (text: string) => {
+    if (decision.pending) decision.answerWithText(text);
+    else handleSend(text);
+  };
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -165,11 +175,20 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
         </div>
       )}
 
+      {/* BEV-361 §6：clarify / restricted 的内联决策卡，固定在输入框上方，不遮挡阅读内容 */}
+      <DecisionCard
+        pending={decision.pending}
+        resolved={decision.resolved}
+        resolving={decision.resolving}
+        onChoose={decision.choose}
+        onDismiss={decision.dismiss}
+      />
+
       <ChatInput
         contextText={contextText}
         onRemoveContext={handleRemoveContext}
-        onSend={handleSend}
-        placeholder={chatPlaceholder(researchScope)}
+        onSend={handleSubmit}
+        placeholder={decision.pending ? '补充说明，或点击上方选项' : chatPlaceholder(researchScope)}
         anchor={followAnchor}
         onRemoveAnchor={() => setFollowAnchor(null)}
       />

@@ -116,8 +116,15 @@ export function assertProbeDecision(value: unknown): asserts value is ProbeDecis
   resolvedScope(decision.resolvedScope, protocol, false);
   if (
     decision.kind === 'direct'
-    && !['conversation', 'transformation', 'provided_text', 'creative', 'system_context']
-      .includes(String(decision.basis))
+    // evidence_boundary：BEV-361 新增，restricted 保持不检索后的回收形态（见 probe.ts）
+    && ![
+      'conversation',
+      'transformation',
+      'provided_text',
+      'creative',
+      'system_context',
+      'evidence_boundary',
+    ].includes(String(decision.basis))
   ) {
     throw new ProtocolValidationError(protocol, 'invalid direct basis');
   }
