@@ -10,12 +10,12 @@
 
 import {
   AGENT_V2_SCHEMA_VERSION,
-  ProtocolValidationError,
   type EvidenceRegistration,
   type ResearchPlanQuestion,
   type ResearchQuestionEvaluation,
   type ResearchSupervisorDecision,
 } from '../protocol';
+import { parserFor } from './parse';
 import {
   parseSearchActions,
   readyQuestionIds,
@@ -23,7 +23,10 @@ import {
   type PlanValidationContext,
 } from './planValidation';
 
-const PROTOCOL = 'ResearchSupervisorDecision';
+const parser = parserFor('ResearchSupervisorDecision');
+// 显式标注不是啰嗦：解构出来的 fail 会丢掉 never 的控制流收窄（见 parse.ts）
+const fail: (detail: string) => never = parser.fail;
+const { record, str, optionalStr } = parser;
 
 export interface SupervisorValidationContext {
   plan: PlanValidationContext;
@@ -39,26 +42,6 @@ export interface SupervisorValidationContext {
   knownResultRefs: ReadonlySet<string>;
   /** 其中可作为证据引用的子集（有 CFI 的书籍 chunk / 全部 web 结果） */
   citableResultRefs: ReadonlySet<string>;
-}
-
-function fail(detail: string): never {
-  throw new ProtocolValidationError(PROTOCOL, detail);
-}
-
-function record(value: unknown, field: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    fail(`${field} must be an object`);
-  }
-  return value as Record<string, unknown>;
-}
-
-function str(value: unknown, field: string): string {
-  if (typeof value !== 'string' || value.trim() === '') fail(`${field} must be a non-empty string`);
-  return (value as string).trim();
-}
-
-function optionalStr(value: unknown, field: string): string | undefined {
-  return value === undefined || value === null ? undefined : str(value, field);
 }
 
 function parseEvaluations(

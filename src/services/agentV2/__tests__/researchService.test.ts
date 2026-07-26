@@ -87,12 +87,15 @@ function memoryStore() {
   const questions = new Map<string, ResearchQuestionState>();
   const payloads = new Map<string, unknown>();
   const evidence = new Map<string, Evidence>();
+  const upserts = new Map<string, number>();
   let sessionStatus = 'active';
   let created = 0;
   return {
     created: () => created,
     sessionStatus: () => sessionStatus,
     evidenceCount: () => evidence.size,
+    upsertsFor: (questionId: string) => upserts.get(questionId) ?? 0,
+    resetUpserts: () => upserts.clear(),
     seed(state: ResearchQuestionState, payload: unknown) {
       questions.set(state.questionId, state);
       payloads.set(state.questionId, payload);
@@ -105,6 +108,7 @@ function memoryStore() {
       // 把真实 loadResearchState 会丢掉的 findingSummary / remainingGap 也带了回来，
       // 于是「重启续跑」用例全绿，而生产上结论其实丢了（审查发现的第 2 条）。
       upsertQuestionState: async (_id: string, q: ResearchQuestionState, payload?: unknown) => {
+        upserts.set(q.questionId, (upserts.get(q.questionId) ?? 0) + 1);
         questions.set(q.questionId, {
           questionId: q.questionId,
           status: q.status,
@@ -131,10 +135,7 @@ function memoryStore() {
 function service(over: Record<string, unknown> = {}, store = memoryStore()) {
   return createResearchService({
     planner: { plan: async () => PLAN },
-    supervisor: {
-      supervise: async () => decision().decision,
-      superviseDecision: async () => decision(),
-    },
+    supervisor: { superviseDecision: async () => decision() },
     resolveResources: async () => [
       { ref: BOOK, label: '规模', kind: 'book', availability: 'available' },
     ],
@@ -178,7 +179,6 @@ describe('createResearchService', () => {
 
   it('partial：问题没收口但有证据时如实标 partial，并带上缺口', async () => {
     const supervisor = {
-      supervise: vi.fn(),
       superviseDecision: vi.fn().mockResolvedValue(decision({
         kind: 'complete',
         questionEvaluations: [{
@@ -209,7 +209,6 @@ describe('createResearchService', () => {
 
   it('Supervisor 判 blocked 时按其原因码收口', async () => {
     const supervisor = {
-      supervise: vi.fn(),
       superviseDecision: vi.fn().mockResolvedValue(decision({
         kind: 'blocked',
         questionEvaluations: [{ questionId: 'q1', status: 'blocked', outcome: 'irrelevant' }],
@@ -228,7 +227,6 @@ describe('createResearchService', () => {
 
   it('needs_clarification 的 stateRef 指向本次研究会话，已登记证据不丢', async () => {
     const supervisor = {
-      supervise: vi.fn(),
       superviseDecision: vi.fn().mockResolvedValue(decision({
         kind: 'needs_clarification',
         questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'useful' }],
@@ -247,7 +245,6 @@ describe('createResearchService', () => {
 
   it('预算耗尽且一条证据都没拿到 → blocked(budget_exhausted) 且可重试', async () => {
     const supervisor = {
-      supervise: vi.fn(),
       superviseDecision: vi.fn().mockResolvedValue(decision({
         kind: 'continue',
         questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'empty' }],
@@ -267,7 +264,6 @@ describe('createResearchService', () => {
 
   it('检索预算不足时截断本批动作，searchCalls 不会被打成负数', async () => {
     const supervisor = {
-      supervise: vi.fn(),
       superviseDecision: vi.fn().mockResolvedValue(decision()),
     };
     const searchBooks = vi.fn().mockResolvedValue([hit()]);
@@ -295,7 +291,7 @@ describe('createResearchService', () => {
       questions: [{ ...QUESTION, targetRefs: [], requiredSources: ['web' as const] }],
       initialActions: [{ actionId: 'a1', questionId: 'q1', source: 'web' as const, query: '最新进展' }],
     };
-    const supervisor = { supervise: vi.fn(), superviseDecision: vi.fn() };
+    const supervisor = { superviseDecision: vi.fn() };
     const result = await service({
       planner: { plan: async () => webPlan },
       supervisor,
@@ -315,7 +311,6 @@ describe('createResearchService', () => {
 
     // 第二次：q1 已 resolved，不再进入本批，Supervisor 也不会重新给结论
     const supervisor = {
-      supervise: vi.fn(),
       superviseDecision: vi.fn().mockResolvedValue({
         decision: {
           schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -371,6 +366,46 @@ describe('createResearchService', () => {
     });
   });
 
+  it('每轮只落盘本轮变动过的问题，不整表重写', async () => {
+    const store = memoryStore();
+    const q2 = { ...QUESTION, questionId: 'q2', question: '第二个方向' };
+    // 两个问题，但只给 q1 排了检索动作，Supervisor 也只评估 q1
+    const plan = { ...PLAN, planType: 'decomposed' as const, questions: [QUESTION, q2] };
+    const supervisor = {
+      superviseDecision: vi.fn().mockResolvedValue({
+        decision: decision().decision,
+        questions: [QUESTION, q2],
+      }),
+    };
+    await service({ planner: { plan: async () => plan }, supervisor }, store).research(call());
+
+    // q1：建会话时一次 + 本轮变动一次。q2 本轮一个字都没变，只该有建会话那一次
+    expect(store.upsertsFor('q1')).toBe(2);
+    expect(store.upsertsFor('q2')).toBe(1);
+  });
+
+  it('续跑不把刚读出来的行原样写回去', async () => {
+    const store = memoryStore();
+    await service({}, store).research(call());
+    store.resetUpserts();
+
+    // 续跑首轮空批次，q1 已 resolved 不再进本批；只有督导重新评估它才该落盘
+    const supervisor = {
+      superviseDecision: vi.fn().mockResolvedValue({
+        decision: {
+          schemaVersion: AGENT_V2_SCHEMA_VERSION,
+          kind: 'complete',
+          questionEvaluations: [],
+          evidenceRegistrations: [],
+          nextActions: [],
+        },
+        questions: [QUESTION],
+      }),
+    };
+    await service({ supervisor }, store).research(call());
+    expect(store.upsertsFor('q1')).toBe(0);
+  });
+
   it('重启续跑：已 resolved 的问题不重搜、不重跑 Planner、证据不重复登记', async () => {
     const store = memoryStore();
     await service({}, store).research(call());
@@ -379,7 +414,6 @@ describe('createResearchService', () => {
     const planner = { plan: vi.fn() };
     const searchBooks = vi.fn();
     const supervisor = {
-      supervise: vi.fn(),
       superviseDecision: vi.fn().mockResolvedValue(decision()),
     };
     const result = await service({ planner, searchBooks, supervisor }, store).research(call());
@@ -449,5 +483,30 @@ describe('buildEvidence', () => {
     expect(readWebpage).not.toHaveBeenCalled();
     if (evidence.sourceType !== 'web') throw new Error('expected web evidence');
     expect(evidence.excerpt).toBe('短摘要');
+  });
+
+  it('并发构建也不超支 readCalls——预算在第一个 await 之前就扣完了', async () => {
+    const results = new Map<string, NormalizedSearchResult>();
+    const registrations = Array.from({ length: 5 }, (_, i) => {
+      const resultRef = `res:web:https://example.com/p${i}`;
+      results.set(resultRef, {
+        resultRef, actionId: 'a1', questionId: 'q1', source: 'web',
+        title: `标题 ${i}`, snippet: '太短', citable: true,
+        web: { url: `https://example.com/p${i}` },
+      });
+      return { ...registration, resultRef };
+    });
+    // 五条都想补正文，但只有两次 readCalls
+    const readWebpage = vi.fn().mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return { content: '正文'.repeat(200) };
+    });
+    const budget = { readCalls: 2 };
+    const evidence = await buildEvidence({ registrations, results, budget }, { ...deps, readWebpage });
+
+    expect(readWebpage).toHaveBeenCalledTimes(2);
+    expect(budget.readCalls).toBe(0);
+    // 没补到正文的三条仍是合法证据，只是沿用短摘要
+    expect(evidence).toHaveLength(5);
   });
 });

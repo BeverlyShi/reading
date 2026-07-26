@@ -5,11 +5,13 @@ import { describe, it, expect, vi } from 'vitest';
 import { createSupervisorService } from '../research/supervisorService';
 import { buildSupervisorPayload } from '../research/supervisorPayload';
 import type { SupervisorValidationContext } from '../research/decisionValidation';
+import { PAYLOAD_ATTEMPTS_PER_QUESTION, PAYLOAD_RESULTS_PER_ACTION } from '../research/limits';
 import {
   AGENT_V2_SCHEMA_VERSION,
   ProtocolValidationError,
   bookRef,
   type NormalizedSearchResult,
+  type ResearchAttempt,
   type SupervisorContext,
 } from '../protocol';
 import type { SupervisorInput } from '../services';
@@ -77,7 +79,6 @@ const context: SupervisorContext = {
     results: [result],
   }],
   relevantEvidence: [],
-  attemptHistory: [{ direction: '经验主义 批判', outcome: 'empty', source: 'book' }],
   remainingBudget: { searchCalls: 11, readCalls: 6, timeMs: 120_000 },
 };
 
@@ -119,6 +120,17 @@ function call(): SupervisorInput {
   };
 }
 
+/** 换一份只改了 q1 尝试史的上下文 */
+function withAttempts(attemptHistory: ResearchAttempt[]): SupervisorContext {
+  return {
+    ...context,
+    researchState: {
+      ...context.researchState,
+      questions: [{ ...context.researchState.questions[0], attemptHistory }],
+    },
+  };
+}
+
 describe('buildSupervisorPayload', () => {
   it('只给 snippet 与 resultRef，整段原文绝不进模型上下文', () => {
     const payload = buildSupervisorPayload(context);
@@ -134,6 +146,55 @@ describe('buildSupervisorPayload', () => {
 
   it('空批次时给出明确说明，而不是一个让人误解的空数组', () => {
     expect(buildSupervisorPayload({ ...context, batch: [] })).toContain('本轮没有新的检索结果');
+  });
+
+  it('snippet 超预算时裁剪并标记——每轮重建 × 6 轮，不裁会把上下文撑爆', () => {
+    const long = { ...result, snippet: '尺'.repeat(600) };
+    const payload = buildSupervisorPayload({
+      ...context,
+      batch: [{ ...context.batch[0], results: [long] }],
+    });
+    expect(payload).not.toContain('尺'.repeat(600));
+    expect(payload).toContain('snippetTruncated');
+  });
+
+  it('单条动作的命中数封顶，被截掉的条数显式出', () => {
+    const many = Array.from({ length: PAYLOAD_RESULTS_PER_ACTION + 3 }, (_, i) => ({
+      ...result, resultRef: `res:book:b1:c${i}`,
+    }));
+    const payload = buildSupervisorPayload({
+      ...context,
+      batch: [{ ...context.batch[0], results: many }],
+    });
+    expect(payload).toContain(`res:book:b1:c${PAYLOAD_RESULTS_PER_ACTION - 1}`);
+    expect(payload).not.toContain(`res:book:b1:c${PAYLOAD_RESULTS_PER_ACTION}"`);
+    expect(payload).toContain('"omittedResults":3');
+  });
+
+  it('同一方向只出一次：queryFingerprint 相同就是同一次搜索，重复列出纯属浪费', () => {
+    const payload = buildSupervisorPayload(withAttempts([
+      { direction: '经验主义 批判', outcome: 'empty', source: 'book', queryFingerprint: 'fp-1' },
+      { direction: '经验主义　批判', outcome: 'useful', source: 'book', queryFingerprint: 'fp-1' },
+    ]));
+    expect(payload.match(/"direction"/g)).toHaveLength(1);
+    // 结论以最新一次为准，否则模型会以为这个方向依然是空的
+    expect(payload).toContain('"outcome":"useful"');
+  });
+
+  it('尝试史超上限时留最近的几条并标注省略量', () => {
+    const payload = buildSupervisorPayload(withAttempts(
+      Array.from({ length: PAYLOAD_ATTEMPTS_PER_QUESTION + 2 }, (_, i) => ({
+        direction: `方向 ${i}`, outcome: 'empty' as const, source: 'book' as const,
+        queryFingerprint: `fp-${i}`,
+      })),
+    ));
+    expect(payload).toContain('"omittedEarlierAttempts":2');
+    expect(payload).toContain(`方向 ${PAYLOAD_ATTEMPTS_PER_QUESTION + 1}`);
+    expect(payload).not.toContain('方向 0');
+  });
+
+  it('不带缩进：pretty-print 的空白在这种嵌套上要多耗约三成 token', () => {
+    expect(buildSupervisorPayload(context)).not.toContain('\n  "');
   });
 });
 

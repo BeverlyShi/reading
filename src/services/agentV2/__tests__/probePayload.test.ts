@@ -2,7 +2,8 @@
  * probePayload.test.ts — 探测 payload 组装（BEV-361 §3.3、§6 排除项）
  */
 import { describe, it, expect } from 'vitest';
-import { buildProbePayload, clampText } from '../probe';
+import { buildProbePayload } from '../probe';
+import { clampText } from '../tokens';
 import { probeContext } from '../testing';
 import {
   SUMMARY_SCHEMA_VERSION,

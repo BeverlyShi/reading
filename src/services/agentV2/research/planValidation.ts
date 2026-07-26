@@ -13,7 +13,6 @@
 
 import {
   AGENT_V2_SCHEMA_VERSION,
-  ProtocolValidationError,
   type ResearchPlan,
   type ResearchPlanPatch,
   type ResearchPlanQuestion,
@@ -21,9 +20,13 @@ import {
   type SearchAction,
 } from '../protocol';
 import { MAX_RESEARCH_QUESTIONS } from './limits';
+import { parserFor } from './parse';
 import { fingerprintQuery } from './queryFingerprint';
 
-const PROTOCOL = 'ResearchPlan';
+const parser = parserFor('ResearchPlan');
+// 显式标注不是啰嗦：解构出来的 fail 会丢掉 never 的控制流收窄（见 parse.ts）
+const fail: (detail: string) => never = parser.fail;
+const { record, str, strArray } = parser;
 
 export interface PlanValidationContext {
   researchSessionId: string;
@@ -33,29 +36,6 @@ export interface PlanValidationContext {
   scopeStatus: 'none' | 'resolved';
   /** sourceConstraint 与工具可用性取交后的结果，由 capabilities 算出 */
   allowedSources: ResearchSource[];
-}
-
-function fail(detail: string): never {
-  throw new ProtocolValidationError(PROTOCOL, detail);
-}
-
-function record(value: unknown, field: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    fail(`${field} must be an object`);
-  }
-  return value as Record<string, unknown>;
-}
-
-function str(value: unknown, field: string): string {
-  if (typeof value !== 'string' || value.trim() === '') fail(`${field} must be a non-empty string`);
-  return (value as string).trim();
-}
-
-function strArray(value: unknown, field: string): string[] {
-  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
-    fail(`${field} must be a string array`);
-  }
-  return value as string[];
 }
 
 function checkRefs(refs: string[], ctx: PlanValidationContext, field: string): void {

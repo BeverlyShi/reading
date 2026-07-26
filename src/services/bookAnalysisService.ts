@@ -80,22 +80,50 @@ export async function isBookSearchable(bookId: string): Promise<boolean> {
  */
 export type BookIndexState = 'ready' | 'indexing' | 'none' | 'no_key';
 
+/** 处理状态 → 索引态的唯一映射，单查与批量查共用 */
+function toIndexState(s: MmBookStatus | null): BookIndexState {
+  if (s?.phase1Done && (s.embeddingStatus === 'done' || s.embeddingStatus === 'partial')) {
+    return 'ready';
+  }
+  if (s?.embeddingStatus === 'pending') return 'indexing';
+  if (s?.embeddingStatus === 'skipped') return 'no_key';
+  return 'none';
+}
+
 export async function getBookIndexState(bookId: string): Promise<BookIndexState> {
   try {
-    const s = await getMmBookStatus(bookId);
-    if (s?.phase1Done && (s.embeddingStatus === 'done' || s.embeddingStatus === 'partial')) {
-      return 'ready';
-    }
-    if (s?.embeddingStatus === 'pending') {
-      return 'indexing';
-    }
-    if (s?.embeddingStatus === 'skipped') {
-      return 'no_key';
-    }
-    return 'none';
+    return toIndexState(await getMmBookStatus(bookId));
   } catch {
     return 'none'; // 状态读取失败默认未建
   }
+}
+
+/**
+ * 批量读索引态（BEV-363）。一次 IN 查询取代每本一次往返——研究环规划前要把范围内
+ * 每本书的索引态都查清，逐本查在主题展开出十几本书时就是十几次往返。
+ * 语义与 getBookIndexState 逐本调用一致：查不到或读失败一律 'none'。
+ */
+export async function getBookIndexStates(
+  bookIds: string[],
+): Promise<Map<string, BookIndexState>> {
+  const states = new Map<string, BookIndexState>();
+  if (bookIds.length > 0 && isTauri()) {
+    try {
+      const db = await getDb();
+      const rows = await db.select<Record<string, unknown>[]>(
+        `SELECT * FROM mm_book_status WHERE book_id IN (${bookIds.map(() => '?').join(',')})`,
+        bookIds,
+      );
+      for (const row of rows) {
+        const status = rowToMmBookStatus(row);
+        states.set(status.bookId, toIndexState(status));
+      }
+    } catch {
+      // 读取失败默认未建，与单本查询同口径
+    }
+  }
+  for (const id of bookIds) if (!states.has(id)) states.set(id, 'none');
+  return states;
 }
 
 /** 标记阶段一（分块）完成 */

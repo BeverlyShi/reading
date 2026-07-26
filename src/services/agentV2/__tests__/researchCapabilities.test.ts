@@ -23,10 +23,12 @@ const BOOKS = [
   { id: 'b3', title: '无关的书', topicId: null },
 ];
 
+/** 内存书库：语义与真实查询一致——按 id 精确取，查不到就是不存在 */
 function deps(states: Record<string, BookIndexState>) {
   return {
-    loadBooks: async () => BOOKS,
-    indexState: async (id: string) => states[id] ?? 'none',
+    loadBooks: async (ids: string[]) => BOOKS.filter(b => ids.includes(b.id)),
+    loadTopicBooks: async (topicId: string) => BOOKS.filter(b => b.topicId === topicId),
+    indexStates: async (ids: string[]) => new Map(ids.map(id => [id, states[id] ?? 'none'])),
   };
 }
 
@@ -96,10 +98,41 @@ describe('resolveResources', () => {
     let loaded = 0;
     const resources = await resolveResources({ targets: [] }, {
       loadBooks: async () => { loaded += 1; return BOOKS; },
-      indexState: async () => 'ready',
+      loadTopicBooks: async () => { loaded += 1; return BOOKS; },
+      indexStates: async () => new Map(),
     });
     expect(resources).toEqual([]);
     expect(loaded).toBe(0);
+  });
+
+  it('只按 id 精确查书目，不整库拉一遍（封面是 base64，整库很贵）', async () => {
+    const queried: string[][] = [];
+    await resolveResources(
+      { targets: [target(bookRef('b1'), 'A'), target(chapterRef('b2', 'ch1.xhtml'), '第一章')] },
+      {
+        ...deps({ b1: 'ready', b2: 'ready' }),
+        loadBooks: async (ids: string[]) => {
+          queried.push(ids);
+          return BOOKS.filter(b => ids.includes(b.id));
+        },
+      },
+    );
+    expect(queried).toEqual([['b1', 'b2']]);
+  });
+
+  it('索引态一次批量查完，不是每本一次往返', async () => {
+    const calls: string[][] = [];
+    await resolveResources(
+      { targets: [target(topicRef('t1'), '主题', 'current_topic')] },
+      {
+        ...deps({}),
+        indexStates: async (ids: string[]) => {
+          calls.push(ids);
+          return new Map(ids.map(id => [id, 'ready' as BookIndexState]));
+        },
+      },
+    );
+    expect(calls).toEqual([['b1', 'b2']]);
   });
 
   it('searchableBookIds 只取就绪的书，章节归到所属书并去重', async () => {

@@ -18,7 +18,6 @@ import type {
   ResearchPlan,
   ResearchRoundMetrics,
   ResearchSource,
-  ResearchSupervisorDecision,
   RollingSummary,
   SupervisorContext,
   TaskContract,
@@ -136,9 +135,10 @@ export interface PlannerService {
   plan(input: PlannerInput): Promise<ResearchPlan>;
 }
 
-export interface SupervisorService {
-  supervise(input: SupervisorInput): Promise<ResearchSupervisorDecision>;
-}
+// [BEV-363 停用] SupervisorService.supervise(input): Promise<ResearchSupervisorDecision>
+//   取用方还需要「应用 planPatch 后的问题列表」，只回 decision 会把新增问题静默丢掉，
+//   于是全仓只有 superviseDecision 有调用点。接口收敛到 research/supervisorService.ts 的
+//   ResearchSupervisorService 单一方法，这里不再留一个没人实现得对的窄签名。
 
 export interface AnswerService {
   answerDirect(input: DirectAnswerInput): Promise<FinalAnswer>;

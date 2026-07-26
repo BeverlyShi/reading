@@ -188,6 +188,23 @@ export function createResearchService(
         await deps.store.loadNormalizedResults(researchSessionId),
       );
       let questions = resumed;
+      const isResume = resumed.length > 0;
+
+      // resultCache 的 questionId 二级索引：persist 的载荷是按问题切的，没有它每次落盘
+      // 都要把整个命中缓存扫一遍（问题数 × 全部命中）。两者必须同增同减，故统一走 cacheResult。
+      const resultsByQuestion = new Map<string, NormalizedSearchResult[]>();
+      const index = (result: NormalizedSearchResult): void => {
+        const bucket = resultsByQuestion.get(result.questionId);
+        if (bucket) bucket.push(result);
+        else resultsByQuestion.set(result.questionId, [result]);
+      };
+      const cacheResult = (result: NormalizedSearchResult): void => {
+        // 已缓存则不重复入索引：resultRef 是确定性派生的，同一 ref 再来一次就是同一条命中
+        if (resultCache.has(result.resultRef)) return;
+        resultCache.set(result.resultRef, result);
+        index(result);
+      };
+      for (const result of resultCache.values()) index(result);
 
       let plan: ResearchPlan;
       let pendingActions: SearchAction[];
@@ -216,6 +233,8 @@ export function createResearchService(
       const evidence: Evidence[] = questions.length > 0 && persistedState
         ? await deps.store.loadEvidence(researchSessionId)
         : [];
+      // 与 evidence 同增：id 是确定性派生的，去重不必线性扫整个 Ledger
+      const evidenceIds = new Set(evidence.map(e => e.id));
 
       // 走 parseRef 而不是裸切前缀（protocol/refs.ts：构造与解析一律走本模块）。
       // 同时把 chapter: 资源也纳进来——searchableBookIds 会从章节 ref 推出书 id，
@@ -241,21 +260,26 @@ export function createResearchService(
         return outcome.results;
       };
 
+      /**
+       * 落盘一个问题的全量状态。载荷里带整段 chunk 原文，一次 upsert 并不便宜——
+       * 调用方只该传本轮真的变过的问题（见循环末尾的 dirty），别整表重写。
+       */
       const persist = async (questionId: string): Promise<void> => {
         const state = states.get(questionId);
         const spec = questions.find(q => q.questionId === questionId);
         if (!state || !spec) return;
-        const results = [...resultCache.values()].filter(r => r.questionId === questionId);
         await deps.store.upsertQuestionState(researchSessionId, state, {
           spec,
-          results,
+          results: resultsByQuestion.get(questionId) ?? [],
           // findingSummary / remainingGap 在 ResearchQuestionState 上却没有 DB 列，
           // 不随载荷落库就会在重启后丢失（见 sessionState.hydrateSession）
           ...(state.findingSummary ? { findingSummary: state.findingSummary } : {}),
           ...(state.remainingGap ? { remainingGap: state.remainingGap } : {}),
         });
       };
-      await Promise.all([...states.keys()].map(persist));
+      // 续跑时这些行刚从库里读出来，原样写回去没有意义；新计划的问题则必须先落盘，
+      // 否则第一轮跑到一半重启，会话里一个问题都没有，等于从头再规划一次。
+      if (!isResume) await Promise.all([...states.keys()].map(persist));
 
       const researchState = (): ResearchState => ({
         schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -276,6 +300,9 @@ export function createResearchService(
           exit = 'budget';
           break;
         }
+        // 本轮真的变过的问题。每轮整表重写要把每个问题的全量载荷（含整段原文）
+        // 重新序列化一遍，6 轮 × 5 问题就是 30 次无谓的全量 upsert。
+        const dirty = new Set<string>();
 
         // 按剩余预算截断，而不是「还剩 >0 次就整批放行」：一批的动作数没有上限
         // （Planner 可以为 5 个问题各排 4 条 = 20 个动作），不截就会超支且把 searchCalls 打成负数。
@@ -293,7 +320,9 @@ export function createResearchService(
           : [];
         budget.searchCalls -= actions.length;
         for (const outcome of batch) {
-          for (const result of outcome.results) resultCache.set(result.resultRef, result);
+          for (const result of outcome.results) cacheResult(result);
+          // 命中进了缓存就改变了这个问题的落库载荷，哪怕它的状态还没被评估过
+          if (outcome.results.length > 0) dirty.add(outcome.action.questionId);
         }
 
         // 联网在本轮断了：把 web 从可用来源里摘掉，Supervisor 之后排不出联网动作。
@@ -321,7 +350,10 @@ export function createResearchService(
             .map(q => q.questionId);
         for (const questionId of currentQuestionIds) {
           const state = states.get(questionId);
-          if (state && state.status === 'pending') state.status = 'in_progress';
+          if (state && state.status === 'pending') {
+            state.status = 'in_progress';
+            dirty.add(questionId);
+          }
         }
 
         const { decision: supervised, questions: nextQuestions } = await deps.supervisor
@@ -361,12 +393,15 @@ export function createResearchService(
           if (evaluation.findingSummary) state.findingSummary = evaluation.findingSummary;
           if (evaluation.remainingGap) state.remainingGap = evaluation.remainingGap;
           states.set(evaluation.questionId, state);
+          dirty.add(evaluation.questionId);
         }
         for (const outcome of batch) {
           const state = states.get(outcome.action.questionId);
-          state?.attemptHistory.push(
+          if (!state) continue;
+          state.attemptHistory.push(
             attemptFor(outcome, outcomeByQuestion.get(outcome.action.questionId)),
           );
+          dirty.add(outcome.action.questionId);
         }
 
         // ── 登记证据 ──
@@ -374,23 +409,35 @@ export function createResearchService(
           { registrations: supervised.evidenceRegistrations, results: resultCache, budget },
           { readWebpage: deps.readWebpage, now: deps.now },
         );
+        // 写库并发：每条都是一次独立的 ON CONFLICT DO NOTHING，彼此无序也无依赖
+        await Promise.all(
+          built.map(item => deps.store.registerEvidence(researchSessionId, conversationId, item)),
+        );
         for (const item of built) {
-          await deps.store.registerEvidence(researchSessionId, conversationId, item);
-          if (!evidence.some(e => e.id === item.id)) evidence.push(item);
+          if (!evidenceIds.has(item.id)) {
+            evidenceIds.add(item.id);
+            evidence.push(item);
+          }
           const state = states.get(item.questionId);
-          if (state && !state.evidenceIds.includes(item.id)) state.evidenceIds.push(item.id);
+          if (state && !state.evidenceIds.includes(item.id)) {
+            state.evidenceIds.push(item.id);
+            dirty.add(item.questionId);
+          }
         }
 
         // ── 应用计划增量 ──
         if (nextQuestions.length > questions.length) {
           for (const question of nextQuestions.slice(questions.length)) {
             states.set(question.questionId, newQuestionState(question.questionId));
+            // 新问题一行都还没有，必须落盘：中途重启时它若不在库里，
+            // hydrateSession 就还原不出它，一个没查过的问题会从 coverage 里整个消失
+            dirty.add(question.questionId);
           }
           questions = nextQuestions;
           plan = { ...plan, questions };
         }
 
-        await Promise.all([...states.keys()].map(persist));
+        await Promise.all([...dirty].map(persist));
 
         input.onRound?.({
           // 1 基：评测层用 Math.max(..., round) 统计轮数，0 基会永远少算一轮

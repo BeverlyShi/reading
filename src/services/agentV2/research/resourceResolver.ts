@@ -8,7 +8,10 @@
  * ref 一律经 protocol/refs.ts 解析，禁止裸切字符串。
  */
 
-import { getBookIndexState, type BookIndexState } from '../../bookAnalysisService';
+import { getBookIndexStates, type BookIndexState } from '../../bookAnalysisService';
+// 只借类型：`import type` 会被完全擦除，不会把 bookService 连同 pdfjs 静态拖进来
+// （真正取值仍走下面的 await import）。书目投影的定义只该有一份。
+import type { BookDigest } from '../../bookService';
 import {
   bookRef,
   chapterRef,
@@ -20,8 +23,11 @@ import {
 
 /** 结构化最小依赖：测试传内存桩，生产走真实 service */
 export interface ResourceResolverDeps {
-  loadBooks: () => Promise<Array<{ id: string; title: string; topicId?: string | null }>>;
-  indexState: (bookId: string) => Promise<BookIndexState>;
+  /** 按 id 精确查。全量拉书库会连 base64 封面一起搬进内存 */
+  loadBooks: (ids: string[]) => Promise<BookDigest[]>;
+  loadTopicBooks: (topicId: string) => Promise<BookDigest[]>;
+  /** 批量查索引态：逐本一次往返，主题展开出十几本书就是十几次 */
+  indexStates: (bookIds: string[]) => Promise<Map<string, BookIndexState>>;
 }
 
 /**
@@ -29,9 +35,14 @@ export interface ResourceResolverDeps {
  * 后者在 jsdom 下取不到 DOMMatrix 会直接把整个测试文件炸掉。同 webSearchService
  * 惰性引 rerankService 的做法。
  */
-async function loadBooksFromLibrary(): ReturnType<ResourceResolverDeps['loadBooks']> {
-  const { getAllBooks } = await import('../../bookService');
-  return getAllBooks();
+async function loadBooksFromLibrary(ids: string[]): Promise<BookDigest[]> {
+  const { getBookDigests } = await import('../../bookService');
+  return getBookDigests(ids);
+}
+
+async function loadTopicBooksFromLibrary(topicId: string): Promise<BookDigest[]> {
+  const { getTopicBookDigests } = await import('../../bookService');
+  return getTopicBookDigests(topicId);
 }
 
 /**
@@ -61,7 +72,8 @@ export async function resolveResources(
   deps: Partial<ResourceResolverDeps> = {},
 ): Promise<ResourceDescriptor[]> {
   const loadBooks = deps.loadBooks ?? loadBooksFromLibrary;
-  const indexState = deps.indexState ?? getBookIndexState;
+  const loadTopicBooks = deps.loadTopicBooks ?? loadTopicBooksFromLibrary;
+  const indexStates = deps.indexStates ?? getBookIndexStates;
 
   // 先把 ref 摊平成「书 / 章节 / 主题」三类意图，再一次性查书目
   const bookLabels = new Map<string, string>();
@@ -93,21 +105,20 @@ export async function resolveResources(
 
   if (bookLabels.size === 0 && chapters.length === 0 && topics.length === 0) return [];
 
-  const books = await loadBooks();
+  const titles = new Map<string, string>();
   // 主题成员书走 books.topic_id（已有列），不必新建关系表
-  for (const topic of topics) {
-    for (const book of books) {
-      if (book.topicId === topic.topicId && !bookLabels.has(book.id)) {
-        bookLabels.set(book.id, book.title);
-      }
+  for (const members of await Promise.all(topics.map(t => loadTopicBooks(t.topicId)))) {
+    for (const book of members) {
+      titles.set(book.id, book.title);
+      if (!bookLabels.has(book.id)) bookLabels.set(book.id, book.title);
     }
   }
+  // 只补主题展开没覆盖到的那些 id
+  for (const book of await loadBooks([...bookLabels.keys()].filter(id => !titles.has(id)))) {
+    titles.set(book.id, book.title);
+  }
 
-  const titles = new Map(books.map(b => [b.id, b.title]));
-  const states = new Map<string, BookIndexState>();
-  await Promise.all(
-    [...bookLabels.keys()].map(async id => { states.set(id, await indexState(id)); }),
-  );
+  const states = await indexStates([...bookLabels.keys()]);
 
   const resources: ResourceDescriptor[] = [];
   for (const [bookId, label] of bookLabels) {

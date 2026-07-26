@@ -10,24 +10,8 @@
  */
 
 import type { ProbeContext, RollingSummary } from '../protocol';
-import { TOKEN_BUDGET, estimateTokens } from '../tokens';
+import { TOKEN_BUDGET, clampText } from '../tokens';
 import { buildRefIndex } from './refIndex';
-
-interface TruncatedText {
-  text: string;
-  truncated?: true;
-}
-
-/** 按估算口径裁剪；截断必须显式标记，否则模型会把残段当全文去「解释这段」 */
-export function clampText(text: string, maxTokens: number): TruncatedText {
-  if (estimateTokens(text) <= maxTokens) return { text };
-  // 估算对前缀单调，按当前字符/token 比例先裁一刀，再逐步收紧
-  let chars = Math.max(1, Math.floor(text.length * (maxTokens / estimateTokens(text))));
-  while (chars > 1 && estimateTokens(text.slice(0, chars)) > maxTokens) {
-    chars = Math.floor(chars * 0.9);
-  }
-  return { text: `${text.slice(0, chars)}…`, truncated: true };
-}
 
 function focusBlock(context: ProbeContext): unknown {
   const focus = context.focus ?? {};

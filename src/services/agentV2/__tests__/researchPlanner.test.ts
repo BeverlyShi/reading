@@ -5,8 +5,10 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { createPlannerService } from '../research/plannerService';
+import { buildPlannerPayload } from '../research/plannerPayload';
+import { PAYLOAD_RESOURCES_MAX } from '../research/limits';
 import { AGENT_V2_SCHEMA_VERSION, ProtocolValidationError, bookRef } from '../protocol';
-import type { PlannerContext } from '../protocol';
+import type { PlannerContext, ResourceDescriptor } from '../protocol';
 import type { PlannerInput } from '../services';
 import type { ChatResult } from '../../llm/types';
 
@@ -116,5 +118,50 @@ describe('createPlannerService', () => {
     await expect(createPlannerService({ complete }).plan(call()))
       .rejects.toBeInstanceOf(ProtocolValidationError);
     expect(complete).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('buildPlannerPayload', () => {
+  function resources(count: number, availability: ResourceDescriptor['availability'] = 'available') {
+    return Array.from({ length: count }, (_, i): ResourceDescriptor => ({
+      ref: bookRef(`b${i}`), label: `书 ${i}`, kind: 'book', availability,
+    }));
+  }
+
+  it('资源不超限时原样按序列出', () => {
+    const payload = buildPlannerPayload(
+      { ...context, resources: resources(PAYLOAD_RESOURCES_MAX) }, ['book'],
+    );
+    expect(payload).toContain(bookRef('b0'));
+    expect(payload).toContain(bookRef(`b${PAYLOAD_RESOURCES_MAX - 1}`));
+    expect(payload).not.toContain('只列出其中');
+  });
+
+  it('资源超限时截断并说明——不说，模型会把「没列出来」当成「书库里没有」', () => {
+    const payload = buildPlannerPayload(
+      { ...context, resources: resources(PAYLOAD_RESOURCES_MAX + 5) }, ['book'],
+    );
+    expect(payload).toContain(`范围内共 ${PAYLOAD_RESOURCES_MAX + 5} 个资源`);
+    expect(payload).toContain(`只列出其中 ${PAYLOAD_RESOURCES_MAX} 个`);
+  });
+
+  it('截断时可检索的留下：选中一本搜不了的书等于白烧一次动作', () => {
+    const payload = buildPlannerPayload({
+      ...context,
+      resources: [
+        ...resources(PAYLOAD_RESOURCES_MAX, 'unindexed'),
+        { ref: bookRef('hit'), label: '唯一建好索引的书', kind: 'book', availability: 'available' },
+      ],
+    }, ['book']);
+    expect(payload).toContain(bookRef('hit'));
+  });
+
+  it('label 过长时按 token 口径裁剪，不让一个书名吃掉整个清单', () => {
+    const payload = buildPlannerPayload({
+      ...context,
+      resources: [{ ref: BOOK, label: '长'.repeat(400), kind: 'book', availability: 'available' }],
+    }, ['book']);
+    expect(payload).toContain('…');
+    expect(payload).not.toContain('长'.repeat(400));
   });
 });

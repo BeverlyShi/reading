@@ -9,7 +9,7 @@ import { chatComplete } from '../../llm/llmClient';
 import { parseJsonLoose } from '../../jsonParse';
 import { rethrowIfAborted, type ChatResult, type LlmMessage } from '../../llm/types';
 import { ProtocolValidationError } from '../protocol';
-import type { SupervisorInput, SupervisorService } from '../services';
+import type { SupervisorInput } from '../services';
 import { buildSupervisorPayload } from './supervisorPayload';
 import { SUPERVISOR_SYSTEM_PROMPT } from './supervisorSystemPrompt';
 import {
@@ -29,8 +29,12 @@ export interface CreateSupervisorServiceOptions {
   apiKey?: string;
 }
 
-/** 决策的取用方还需要「应用 planPatch 后的问题列表」，故服务返回校验后的完整结果 */
-export interface ResearchSupervisorService extends SupervisorService {
+/**
+ * 决策的取用方还需要「应用 planPatch 后的问题列表」，故服务返回校验后的完整结果。
+ * 只有这一个方法：曾经并存的 supervise() 只回 decision，会把 planPatch 新增的问题
+ * 静默丢掉，没有任何调用点，已随 services.ts 的 SupervisorService 一起删除。
+ */
+export interface ResearchSupervisorService {
   superviseDecision(input: SupervisorInput): Promise<ValidatedSupervisorDecision>;
 }
 
@@ -95,9 +99,6 @@ export function createSupervisorService(
   };
 
   return {
-    async supervise(input: SupervisorInput) {
-      return (await run(input, input.validation)).decision;
-    },
     async superviseDecision(input: SupervisorInput) {
       return run(input, input.validation);
     },

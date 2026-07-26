@@ -5,7 +5,7 @@ import type {
   AgentSchemaVersion,
   AgentTerminalKind,
 } from './shared';
-import type { ResearchRoundMetrics } from './context';
+import type { ResearchRoundMetrics } from './researchProcess';
 
 interface RuntimeEventBase {
   schemaVersion: AgentSchemaVersion;

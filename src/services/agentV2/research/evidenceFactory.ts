@@ -102,23 +102,42 @@ export interface BuildEvidenceInput {
   budget: { readCalls: number };
 }
 
+/**
+ * 单条登记 → 证据实体。
+ *
+ * 不得在 `webEvidence(...)` 之前出现任何 await：readCalls 的检查与扣减是 webEvidence
+ * 同步前缀的一部分，靠「调起顺序 = 扣减顺序」保证并发下不超支（见 buildEvidence）。
+ */
+async function buildOne(
+  registration: EvidenceRegistration,
+  input: BuildEvidenceInput,
+  deps: EvidenceFactoryDeps,
+): Promise<Evidence | null> {
+  const result = input.results.get(registration.resultRef);
+  if (!result) {
+    // decisionValidation 已挡过一次，走到这里说明缓存与校验上下文不同源
+    console.warn('[agentV2] 证据登记引用了未知结果，已丢弃:', registration.resultRef);
+    return null;
+  }
+  const built = result.source === 'book'
+    ? bookEvidence(registration, result)
+    : await webEvidence(registration, result, deps, input.budget);
+  if (!built) console.warn('[agentV2] 结果不足以构成证据，已丢弃:', registration.resultRef);
+  return built;
+}
+
+/**
+ * 并发构建一批证据。web 证据可能各要一次取正文的 HTTP，逐条 await 会把一批的耗时叠成串行。
+ *
+ * readCalls 的记账仍然精确：`map` 同步逐条调起 buildOne，而每条在第一个 await 之前就
+ * 已经扣减完预算，第 n 条看到的一定是前 n−1 条扣完后的余额。
+ */
 export async function buildEvidence(
   input: BuildEvidenceInput,
   deps: EvidenceFactoryDeps,
 ): Promise<Evidence[]> {
-  const evidence: Evidence[] = [];
-  for (const registration of input.registrations) {
-    const result = input.results.get(registration.resultRef);
-    if (!result) {
-      // decisionValidation 已挡过一次，走到这里说明缓存与校验上下文不同源
-      console.warn('[agentV2] 证据登记引用了未知结果，已丢弃:', registration.resultRef);
-      continue;
-    }
-    const built = result.source === 'book'
-      ? bookEvidence(registration, result)
-      : await webEvidence(registration, result, deps, input.budget);
-    if (built) evidence.push(built);
-    else console.warn('[agentV2] 结果不足以构成证据，已丢弃:', registration.resultRef);
-  }
-  return evidence;
+  const built = await Promise.all(
+    input.registrations.map(registration => buildOne(registration, input, deps)),
+  );
+  return built.filter((item): item is Evidence => item !== null);
 }

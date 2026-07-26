@@ -69,6 +69,27 @@ export function estimateRollingSummaryTokens(summary: RollingSummary): number {
   return estimateStateTokens(summary.state);
 }
 
+export interface TruncatedText {
+  text: string;
+  truncated?: true;
+}
+
+/**
+ * 按估算口径裁剪；截断必须显式标记，否则模型会把残段当全文去「解释这段」。
+ *
+ * [BEV-363] 原在 probe/payload.ts。研究 payload 也要裁剪，而 research → probe 的依赖
+ * 是错的方向：裁剪本就属于本模块（「一切阈值判断走本模块」）。
+ */
+export function clampText(text: string, maxTokens: number): TruncatedText {
+  if (estimateTokens(text) <= maxTokens) return { text };
+  // 估算对前缀单调，按当前字符/token 比例先裁一刀，再逐步收紧
+  let chars = Math.max(1, Math.floor(text.length * (maxTokens / estimateTokens(text))));
+  while (chars > 1 && estimateTokens(text.slice(0, chars)) > maxTokens) {
+    chars = Math.floor(chars * 0.9);
+  }
+  return { text: `${text.slice(0, chars)}…`, truncated: true };
+}
+
 /**
  * 估算误差记录：用模型真实 promptTokens 校准估算，仅供后续评测，不影响正确性。
  * differenceRatio = (actual - estimated) / actual，actual<=0 时为 0。
@@ -106,4 +127,14 @@ export const TOKEN_BUDGET = {
    * 只在组装探测 payload 时裁剪——探测只需要认出指代对象，不需要读完整段。
    */
   selectionMax: 600,
+  /**
+   * BEV-363：研究 payload 中单条检索命中的 snippet 上限。Supervisor 只需要据此判断
+   * 这条命中值不值得登记成证据，不需要读完；整段原文本来也不进 payload（见 supervisorPayload）。
+   */
+  researchSnippetMax: 160,
+  /**
+   * BEV-363：Planner payload 中单个资源 label 的上限。书名多数很短，但 topic 展开出的
+   * 书名由用户自己命名，长度不可控。
+   */
+  resourceLabelMax: 40,
 } as const;

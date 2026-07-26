@@ -1,4 +1,5 @@
 import type { AnswerDraft, AnswerValidation, FinalAnswer } from './answer';
+import { isJsonRecord, isNonEmptyString, isStringArray, type JsonRecord } from './primitives';
 import type { PendingDecision, ProbeDecision } from './probe';
 import type { ResearchPhaseResult } from './research';
 import { AGENT_V2_SCHEMA_VERSION } from './shared';
@@ -10,13 +11,11 @@ export class ProtocolValidationError extends Error {
   }
 }
 
-type JsonRecord = Record<string, unknown>;
-
 function record(value: unknown, protocol: string): JsonRecord {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (!isJsonRecord(value)) {
     throw new ProtocolValidationError(protocol, 'expected an object');
   }
-  return value as JsonRecord;
+  return value;
 }
 
 function schema(value: JsonRecord, protocol: string): void {
@@ -26,13 +25,13 @@ function schema(value: JsonRecord, protocol: string): void {
 }
 
 function string(value: unknown, protocol: string, field: string): asserts value is string {
-  if (typeof value !== 'string' || value.trim() === '') {
+  if (!isNonEmptyString(value)) {
     throw new ProtocolValidationError(protocol, `${field} must be a non-empty string`);
   }
 }
 
 function stringArray(value: unknown, protocol: string, field: string): asserts value is string[] {
-  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
+  if (!isStringArray(value)) {
     throw new ProtocolValidationError(protocol, `${field} must be a string array`);
   }
 }

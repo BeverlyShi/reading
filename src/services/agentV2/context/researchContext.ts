@@ -3,7 +3,8 @@
  *
  * 研究环不接收原始对话和滚动摘要，只接收探测环冻结的独立任务。见 Linear BEV-362 §5：
  *  - buildResearchBaseContext：共享基础（任务边界 + 范围内资源 + 工具与预算），给 Planner。
- *  - buildSupervisorContext：共享基础 + 计划/状态/当前问题证据/尝试史/剩余预算，每轮重建。
+ *  - buildSupervisorContext：共享基础 + 计划/过程态（各问题的尝试史在其中）/当前问题证据/
+ *    剩余预算，每轮重建。
  * 纯函数，无副作用；资源/工具/预算由调用层（ResearchService，BEV-363）传入，本文件不查库。
  * 任务边界（resolvedQuestion/resolvedScope/sourceConstraint）来自 investigate 决策，研究环不得改写。
  */
@@ -13,7 +14,6 @@ import {
   type FrozenTask,
   type PlannerContext,
   type ProbeDecision,
-  type ResearchAttempt,
   type ResearchBaseContext,
   type ResearchBudget,
   type ResearchPlan,
@@ -80,13 +80,6 @@ export interface BuildSupervisorContextInput {
   remainingBudget: ResearchBudget;
 }
 
-function attemptHistoryFor(state: ResearchState, questionIds: string[]): ResearchAttempt[] {
-  const wanted = new Set(questionIds);
-  return state.questions
-    .filter(q => wanted.has(q.questionId))
-    .flatMap(q => q.attemptHistory);
-}
-
 export function buildSupervisorContext(
   input: BuildSupervisorContextInput,
 ): SupervisorContext {
@@ -98,7 +91,6 @@ export function buildSupervisorContext(
     currentQuestionIds: input.currentQuestionIds,
     batch: input.batch,
     relevantEvidence: input.relevantEvidence,
-    attemptHistory: attemptHistoryFor(input.researchState, input.currentQuestionIds),
     remainingBudget: input.remainingBudget,
   };
 }
