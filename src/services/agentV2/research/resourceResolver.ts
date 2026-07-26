@@ -1,0 +1,144 @@
+/**
+ * research/resourceResolver.ts — 范围 ref → 可检索资源（BEV-363）
+ *
+ * 探测环冻结的 resolvedScope 只有 ref 与 label，研究环要知道的是「这些 ref 背后
+ * 到底有没有能搜的东西」。索引态必须在规划前查清：让 Planner 在一本还没向量化的书上
+ * 排三轮检索，烧掉的预算换不回一条证据。
+ *
+ * ref 一律经 protocol/refs.ts 解析，禁止裸切字符串。
+ */
+
+import { getBookIndexState, type BookIndexState } from '../../bookAnalysisService';
+import {
+  bookRef,
+  chapterRef,
+  parseRef,
+  type ProbeContextFocus,
+  type ResourceDescriptor,
+  type ScopeTarget,
+} from '../protocol';
+
+/** 结构化最小依赖：测试传内存桩，生产走真实 service */
+export interface ResourceResolverDeps {
+  loadBooks: () => Promise<Array<{ id: string; title: string; topicId?: string | null }>>;
+  indexState: (bookId: string) => Promise<BookIndexState>;
+}
+
+/**
+ * 动态 import 而非顶层引入：bookService 静态依赖 parsers/pdf → pdfjs-dist，
+ * 后者在 jsdom 下取不到 DOMMatrix 会直接把整个测试文件炸掉。同 webSearchService
+ * 惰性引 rerankService 的做法。
+ */
+async function loadBooksFromLibrary(): ReturnType<ResourceResolverDeps['loadBooks']> {
+  const { getAllBooks } = await import('../../bookService');
+  return getAllBooks();
+}
+
+/**
+ * indexing / none 都归 unindexed：对研究环而言二者行为一致（现在搜不到），
+ * 区别只在于「等等就好」还是「从没建过」，那是 UI 文案的事。
+ * no_key 归 unavailable：缺 key 时索引根本建不起来，不是等待问题。
+ */
+const AVAILABILITY: Record<BookIndexState, ResourceDescriptor['availability']> = {
+  ready: 'available',
+  indexing: 'unindexed',
+  none: 'unindexed',
+  no_key: 'unavailable',
+};
+
+export interface ResolveResourcesInput {
+  targets: ScopeTarget[];
+  /**
+   * 发送时冻结的焦点。selection / prior_turn 这类范围指向的是对话材料而非可检索资源，
+   * 但它们总是发生在某本书里——回落到冻结的 currentBook，才不会把「选中这段话追问」
+   * 变成一次零资源的研究。
+   */
+  focus?: ProbeContextFocus;
+}
+
+export async function resolveResources(
+  input: ResolveResourcesInput,
+  deps: Partial<ResourceResolverDeps> = {},
+): Promise<ResourceDescriptor[]> {
+  const loadBooks = deps.loadBooks ?? loadBooksFromLibrary;
+  const indexState = deps.indexState ?? getBookIndexState;
+
+  // 先把 ref 摊平成「书 / 章节 / 主题」三类意图，再一次性查书目
+  const bookLabels = new Map<string, string>();
+  const chapters: Array<{ bookId: string; href: string; label: string }> = [];
+  const topics: Array<{ topicId: string; label: string }> = [];
+  let needsFocusFallback = false;
+
+  for (const target of input.targets) {
+    const parsed = parseRef(target.ref);
+    if (!parsed) continue;
+    if (parsed.kind === 'book') {
+      bookLabels.set(parsed.id, target.label);
+    } else if (parsed.kind === 'chapter' && parsed.extra) {
+      chapters.push({ bookId: parsed.id, href: parsed.extra, label: target.label });
+      if (!bookLabels.has(parsed.id)) bookLabels.set(parsed.id, target.label);
+    } else if (parsed.kind === 'topic') {
+      topics.push({ topicId: parsed.id, label: target.label });
+    } else {
+      needsFocusFallback = true;
+    }
+  }
+
+  if (needsFocusFallback && input.focus?.currentBook) {
+    const parsed = parseRef(input.focus.currentBook.ref);
+    if (parsed?.kind === 'book' && !bookLabels.has(parsed.id)) {
+      bookLabels.set(parsed.id, input.focus.currentBook.label);
+    }
+  }
+
+  if (bookLabels.size === 0 && chapters.length === 0 && topics.length === 0) return [];
+
+  const books = await loadBooks();
+  // 主题成员书走 books.topic_id（已有列），不必新建关系表
+  for (const topic of topics) {
+    for (const book of books) {
+      if (book.topicId === topic.topicId && !bookLabels.has(book.id)) {
+        bookLabels.set(book.id, book.title);
+      }
+    }
+  }
+
+  const titles = new Map(books.map(b => [b.id, b.title]));
+  const states = new Map<string, BookIndexState>();
+  await Promise.all(
+    [...bookLabels.keys()].map(async id => { states.set(id, await indexState(id)); }),
+  );
+
+  const resources: ResourceDescriptor[] = [];
+  for (const [bookId, label] of bookLabels) {
+    // 书目里查不到 = 书已被删除；范围指向一本不存在的书，如实记为 unavailable
+    const known = titles.has(bookId);
+    resources.push({
+      ref: bookRef(bookId),
+      label: titles.get(bookId) ?? label,
+      kind: 'book',
+      availability: known ? AVAILABILITY[states.get(bookId) ?? 'none'] : 'unavailable',
+    });
+  }
+  for (const chapter of chapters) {
+    const known = titles.has(chapter.bookId);
+    resources.push({
+      ref: chapterRef(chapter.bookId, chapter.href),
+      label: chapter.label,
+      kind: 'chapter',
+      availability: known ? AVAILABILITY[states.get(chapter.bookId) ?? 'none'] : 'unavailable',
+    });
+  }
+  return resources;
+}
+
+/** 可实际投入检索的书 id（章节 ref 归到所属书——语义检索的粒度是书） */
+export function searchableBookIds(resources: ResourceDescriptor[]): string[] {
+  const ids = new Set<string>();
+  for (const resource of resources) {
+    if (resource.availability !== 'available') continue;
+    const parsed = parseRef(resource.ref);
+    if (parsed && (parsed.kind === 'book' || parsed.kind === 'chapter')) ids.add(parsed.id);
+  }
+  return [...ids];
+}

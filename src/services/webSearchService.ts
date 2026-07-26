@@ -210,6 +210,20 @@ async function rerankWebResults(query: string, results: WebSearchResult[]): Prom
 }
 
 /**
+ * 联网检索是否可用（BEV-363）：两家供应商任一有 key 即可用。
+ * webSearch 的 unavailable 要搜完才知道，而研究环需要在「排计划之前」就判定 ——
+ * 让 Planner 排一批注定打不出去的联网检索，等于白烧一次模型调用。
+ * 与上面两处 getKeychainKey 同文件，key 名不会各写一份而漂移。
+ */
+export async function isWebSearchAvailable(): Promise<boolean> {
+  const [tavily, bocha] = await Promise.all([
+    getKeychainKey('tavily', 'tavily_api_key'),
+    getKeychainKey('bocha', 'bocha_api_key'),
+  ]);
+  return Boolean(tavily || bocha);
+}
+
+/**
  * 执行 web 搜索（支持语言路由、fallback、去重、rerank）。
  * @param query 查询文本
  * @param opts 选项

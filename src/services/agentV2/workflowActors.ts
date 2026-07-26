@@ -22,7 +22,7 @@ import {
 import { operationId, runIdempotentOperation } from './operation';
 import { emitRuntimeEvent } from './runtimeEvents';
 import type { AgentWorkflowServices } from './services';
-import { buildResearchBaseContext, loadProbeContext, resolvedDecisionFor } from './context';
+import { loadProbeContext, resolvedDecisionFor } from './context';
 import { persistTerminalState } from './terminalActor';
 
 export interface WorkflowActorInput {
@@ -220,9 +220,9 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
       );
       if (probe.kind !== 'investigate') throw new Error('Research requires investigate decision');
       const id = operationId(task.taskId, 'research', input.probeAttempt);
-      // BEV-362：研究环只接收探测冻结的独立任务 → 共享基础上下文。Planner/Supervisor 的每轮上下文
-      // 由 ResearchService 内部用纯 Builder 生成，不上浮到本 actor / 状态机。
-      const baseContext = buildResearchBaseContext({ task, decision: probe });
+      // BEV-363：研究环只接收探测冻结的独立任务。资源/工具/预算要查库才知道，本 actor 拿不到，
+      // 故共享基础上下文与 Planner/Supervisor 的每轮上下文都由 ResearchService 内部组装，
+      // 不上浮到本 actor / 状态机。
       emitRuntimeEvent(services.eventSink, task, { type: 'phase_started', phase: 'research' }, now);
       const result = await runIdempotentOperation({
         repository: services.repository,
@@ -233,9 +233,7 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
         recover: input.recover,
         now,
         validate: assertResearchPhaseResult,
-        // [BEV-362 停用] 旧调用把 investigate 决策直接透传给 ResearchService：
-        // execute: () => services.research.research({ ...call(id, signal), task, decision: probe }),
-        execute: () => services.research.research({ ...call(id, signal), task, baseContext }),
+        execute: () => services.research.research({ ...call(id, signal), task, decision: probe }),
       });
       emitRuntimeEvent(services.eventSink, task, { type: 'phase_completed', phase: 'research' }, now);
       return result;

@@ -13,7 +13,6 @@ import type {
   PlannerContext,
   ProbeContext,
   ProbeDecision,
-  ResearchBaseContext,
   ResearchOutput,
   ResearchPhaseResult,
   ResearchPlan,
@@ -57,13 +56,17 @@ export interface ProbeInput extends PhaseCall {
 }
 
 /**
- * 研究阶段入参：ResearchService 作为研究循环编排器，接收冻结任务 + 共享基础上下文；
- * Planner/Supervisor 的终态上下文由 ResearchService 内部每轮用纯 Builder 生成（BEV-362 §3）。
+ * 研究阶段入参：ResearchService 作为研究循环编排器，接收冻结任务 + investigate 决策。
  * ResearchState/迭代细节不上浮到 Controller/状态机（守 BEV-367 边界）。
+ *
+ * [BEV-363 修正] BEV-362 一度改为传 baseContext，由 actor 用 buildResearchBaseContext 组装。
+ * 但资源/工具/预算要查库才知道，actor 里拿不到，实际传出去的是一份 resources/tools/budget
+ * 全空的上下文——Planner 会在「零资源、零工具、零预算」下规划。故收回由 Service 组装：
+ * 库读取全发生在 execute() 内，幂等重放命中 completed 时一次库都不查。
  */
 export interface ResearchInput extends PhaseCall {
   task: FrozenTask;
-  baseContext: ResearchBaseContext;
+  decision: Extract<ProbeDecision, { kind: 'investigate' }>;
 }
 
 /** Planner/Supervisor 阶段入参：完全接收终态上下文（本阶段定义接口，实现归 BEV-363） */
