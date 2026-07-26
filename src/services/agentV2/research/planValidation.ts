@@ -184,7 +184,6 @@ export function readyQuestionIds(
 
 export function validateResearchPlan(raw: unknown, ctx: PlanValidationContext): ResearchPlan {
   const plan = record(raw, 'plan');
-  if (plan.schemaVersion !== AGENT_V2_SCHEMA_VERSION) fail('unsupported schemaVersion');
   if (!['single', 'decomposed'].includes(String(plan.planType))) fail('invalid planType');
   const planType = plan.planType as ResearchPlan['planType'];
   const questions = parseQuestions(plan.questions, ctx, [], 'questions');
@@ -206,8 +205,9 @@ export function validateResearchPlan(raw: unknown, ctx: PlanValidationContext): 
   );
   if (initialActions.length === 0) fail('initialActions must not be empty');
   return {
+    // schemaVersion 与 researchSessionId 都由代码持有（后者由 operationId 派生），
+    // 模型给什么都不采信——prompt 里也明确要求它不要输出这两个字段
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    // researchSessionId 由代码持有（operationId 派生），模型给什么都不采信
     researchSessionId: ctx.researchSessionId,
     planType,
     reasonCodes: strArray(plan.reasonCodes, 'reasonCodes'),

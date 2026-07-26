@@ -145,8 +145,9 @@ describe('validateSupervisorDecision', () => {
     expect(result.message).toBe('你指的是第几版？');
   });
 
-  it('拒绝非法 kind 与版本不符', () => {
+  it('拒绝非法 kind；schemaVersion 由代码持有，模型输出的版本不采信', () => {
     rejects(decision({ kind: 'retry' }), 'invalid kind');
-    rejects(decision({ schemaVersion: 999 }), 'unsupported schemaVersion');
+    expect(validateSupervisorDecision(decision({ schemaVersion: 999 }), ctx).decision.schemaVersion)
+      .toBe(AGENT_V2_SCHEMA_VERSION);
   });
 });

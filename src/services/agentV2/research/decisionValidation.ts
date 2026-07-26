@@ -126,7 +126,6 @@ export function validateSupervisorDecision(
   ctx: SupervisorValidationContext,
 ): ValidatedSupervisorDecision {
   const decision = record(raw, 'decision');
-  if (decision.schemaVersion !== AGENT_V2_SCHEMA_VERSION) fail('unsupported schemaVersion');
   const kind = String(decision.kind);
   if (!['continue', 'complete', 'blocked', 'needs_clarification'].includes(kind)) {
     fail('invalid kind');
@@ -176,6 +175,7 @@ export function validateSupervisorDecision(
 
   return {
     decision: {
+      // 同 ResearchPlan：schemaVersion 由代码持有，模型不必也不该输出
       schemaVersion: AGENT_V2_SCHEMA_VERSION,
       kind: kind as ResearchSupervisorDecision['kind'],
       questionEvaluations: evaluations,

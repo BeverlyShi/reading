@@ -153,8 +153,9 @@ describe('validateResearchPlan', () => {
     rejects(plan({ initialActions: [] }), 'initialActions must not be empty');
   });
 
-  it('拒绝版本不符', () => {
-    rejects(plan({ schemaVersion: 999 }), 'unsupported schemaVersion');
+  it('schemaVersion 由代码持有，模型输出的版本一律不采信', () => {
+    expect(validateResearchPlan(plan({ schemaVersion: 999 }), ctx).schemaVersion)
+      .toBe(AGENT_V2_SCHEMA_VERSION);
   });
 });
 

@@ -16,6 +16,7 @@ import type {
   ResearchOutput,
   ResearchPhaseResult,
   ResearchPlan,
+  ResearchSource,
   ResearchSupervisorDecision,
   RollingSummary,
   SupervisorContext,
@@ -69,9 +70,16 @@ export interface ResearchInput extends PhaseCall {
   decision: Extract<ProbeDecision, { kind: 'investigate' }>;
 }
 
-/** Planner/Supervisor 阶段入参：完全接收终态上下文（本阶段定义接口，实现归 BEV-363） */
+/**
+ * Planner/Supervisor 阶段入参：完全接收终态上下文（BEV-362 定义接口，BEV-363 实现）。
+ *
+ * researchSessionId / allowedSources 不进模型上下文，但真值校验要用：前者是代码持有的
+ * 会话身份（模型给什么都不采信），后者是来源约束与工具可用性取交的结果。
+ */
 export interface PlannerInput extends PhaseCall {
   context: PlannerContext;
+  researchSessionId: string;
+  allowedSources: ResearchSource[];
 }
 
 export interface SupervisorInput extends PhaseCall {
