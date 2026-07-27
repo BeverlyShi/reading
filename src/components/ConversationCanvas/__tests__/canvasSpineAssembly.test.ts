@@ -12,7 +12,7 @@
 import { describe, it, expect } from 'vitest';
 import type { CanvasCluster } from '../../../services/canvasService';
 import type { IslandLayout } from '../canvasIslands';
-import { buildStationNodes, buildSpineEdges } from '../canvasSpineAssembly';
+import { buildStationNodes, buildSpineEdges, computeClusterIslandMap } from '../canvasSpineAssembly';
 
 function clu(id: string, extra: Partial<CanvasCluster> = {}): CanvasCluster {
   return {
@@ -63,7 +63,32 @@ const islandLayout: IslandLayout = {
   hiddenCounts: new Map([['clu:A', 1]]),
 };
 
+describe('computeClusterIslandMap', () => {
+  it('顶层簇按 islandId 归属（不在已知岛集合内则归 UNASSIGNED_ISLAND），子簇继承顶层祖先', () => {
+    const cs = [
+      clu('A', { islandId: 'isl1' }),
+      clu('a1', { parentClusterId: 'A' }),
+      clu('B', { islandId: 'bogus' }), // 不在 known 集合 → 归 UNASSIGNED_ISLAND
+      clu('b1', { parentClusterId: 'B' }),
+    ];
+    const map = computeClusterIslandMap(cs, new Set(['isl1']));
+    expect(map.get('A')).toBe('isl1');
+    expect(map.get('a1')).toBe('isl1');
+    expect(map.get('B')).toBe('__unassigned__');
+    expect(map.get('b1')).toBe('__unassigned__');
+  });
+});
+
 describe('canvasSpineAssembly', () => {
+  it('buildStationNodes 传入 clusterIslandMap 时把 islandId 写进 station data（拖岛扇出比对用）', () => {
+    const map = computeClusterIslandMap(clusters, new Set(['isl1']));
+    const stationNodes = buildStationNodes(islandLayout, clusters, clusterById, map);
+    const a = stationNodes.find(n => n.id === 'station:A')!;
+    const b1 = stationNodes.find(n => n.id === 'station:b1')!;
+    expect(a.data.islandId).toBe(map.get('A'));
+    expect(b1.data.islandId).toBe(map.get('b1'));
+  });
+
   it('station 节点覆盖全部可见簇，且叶簇/容器簇尺寸口径与 TreeStationNode 一致', () => {
     const stationNodes = buildStationNodes(islandLayout, clusters, clusterById);
     const ids = new Set(stationNodes.map(n => n.id));

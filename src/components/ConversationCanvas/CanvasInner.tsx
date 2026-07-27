@@ -27,10 +27,13 @@ import {
   useNodesInitialized,
   useUpdateNodeInternals,
   useStoreApi,
+  applyNodeChanges,
+  type Node,
   type NodeMouseHandler,
   type EdgeMouseHandler,
   type OnSelectionChangeFunc,
   type OnNodeDrag,
+  type OnNodesChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './canvas.css';
@@ -69,6 +72,7 @@ import { useCanvasNodes } from './hooks/useCanvasNodes';
 import { useCardDrag, type CardDragInfo } from './hooks/useCardDrag';
 import type { DropPlan } from './canvasDragApplyPlan';
 import type { DropTarget } from './canvasDragResolve';
+import { expandIslandDragChanges } from './canvasDragSync';
 
 export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, readingPanelWidth = 0, focusBookId = null, onOpenAgent }: ConversationCanvasProps) {
   const curateMode = !!curate;
@@ -568,6 +572,26 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     boxSelectedIslandIds: boxSelect.result?.islandIds ?? null,
   });
 
+  // 拖动跟手（受控模式必须接 onNodesChange，否则每帧 position change 被 xyflow 静默丢弃，
+  // 直到松手落库、rfNodes 重建后才一次性补 300ms 缓动飘过去——详见
+  // docs/画布拖岛滞后-根因与跟手修复.md）：本地节点态 liveNodes 是 ReactFlow 的受控源，
+  // rfNodes 变化经下方 effect 同步；拖动进行中（draggingRef）暂缓同步，防止拖动划过节点触发
+  // 血缘高亮重渲染 → rfNodes 换身份 → 把正被拖的岛弹回原位。
+  const [liveNodes, setLiveNodes] = useState<Node[]>(() => rfNodes);
+  const draggingRef = useRef(false);
+  const pendingSyncRef = useRef(false);
+  const rfNodesRef = useRef(rfNodes);
+  rfNodesRef.current = rfNodes;
+
+  useEffect(() => {
+    if (draggingRef.current) { pendingSyncRef.current = true; return; }
+    setLiveNodes(rfNodes);
+  }, [rfNodes]);
+
+  const onNodesChange: OnNodesChange = useCallback(changes => {
+    setLiveNodes(nds => applyNodeChanges(expandIslandDragChanges(changes, nds), nds));
+  }, []);
+
   // BEV-333 白屏根修·看门狗：节点存在却迟迟未完成尺寸测量（测量通知丢失，真机复现过
   // ResizeObserver loop 报错同帧全员卡隐身）→ 500ms 后用官方 API 强制补测一轮自愈。
   // initialWidth 兜底（useCanvasNodes）已保证此期间节点可见，看门狗只负责把内部测量值修回来，
@@ -627,11 +651,18 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // CSS 全局关过渡（.canvas-dragging .react-flow__node { transition: none; }），跟手优先。
   const handleNodeDragStart: OnNodeDrag = useCallback((_e, _node, _nodes) => {
     wrapperRef.current?.classList.add('canvas-dragging');
+    draggingRef.current = true;
   }, []);
 
   const handleNodeDragStopWrapped: OnNodeDrag = useCallback((_e, node, nodes) => {
     wrapperRef.current?.classList.remove('canvas-dragging');
+    draggingRef.current = false;
     onNodeDragStop(_e, node, nodes);
+    // 正常路径松手落库 → store 更新 → rfNodes 重建 → 上面的同步 effect 接管；这里兜底防漏同步。
+    if (pendingSyncRef.current) {
+      pendingSyncRef.current = false;
+      setLiveNodes(rfNodesRef.current);
+    }
   }, [onNodeDragStop]);
 
   const proOptions = useMemo(() => ({ hideAttribution: true }), []);
@@ -716,10 +747,11 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       )}
       <CanvasErrorBoundary label="inner">
         <ReactFlow
-          nodes={rfNodes}
+          nodes={liveNodes}
           edges={rfEdges}
           nodeTypes={NODE_TYPES}
           edgeTypes={EDGE_TYPES}
+          onNodesChange={onNodesChange}
           onNodeDragStart={curateMode ? undefined : handleNodeDragStart}
           onNodeDragStop={curateMode ? undefined : handleNodeDragStopWrapped}
           onNodeClick={curateMode ? undefined : handleNodeClick}
