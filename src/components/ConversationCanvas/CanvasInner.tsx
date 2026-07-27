@@ -165,6 +165,11 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const islandMode = true;
 
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const [wrapperElement, setWrapperElement] = useState<HTMLDivElement | null>(null);
+  const bindWrapperRef = useCallback((element: HTMLDivElement | null) => {
+    wrapperRef.current = element;
+    setWrapperElement(element);
+  }, []);
   // 给 length 全局 fitView 与 ResizeObserver 守卫用：聚焦进行中不抢镜头
   const pendingFocusRef = useRef<string | null>(null);
   pendingFocusRef.current = pendingFocus;
@@ -514,7 +519,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
 
   // BEV-333 框选 PR1：一次性框选（按钮/Shift 起框 → 圈选判定 → 跟手菜单 → 成簇）
   const boxSelect = useBoxSelect({
-    wrapperRef,
+    wrapperElement,
     enabled: islandMode && !inFocus && !curateMode,
     islandLayout, totalClusterCountByIsland, cardCountByIsland,
     setAutoEditIslandId,
@@ -569,7 +574,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     dragSrcSubtreeIds: dragInfo.dragSrcSubtreeIds,
     droptargetClusterId: dragInfo.droptargetClusterId,
     droptargetIslandId: dragInfo.droptargetIslandId,
-    boxSelectedIslandIds: boxSelect.result?.islandIds ?? null,
+    boxSelectedIslandIds: boxSelect.result?.islandIds ?? boxSelect.previewIslandIds,
   });
 
   // 拖动跟手（受控模式必须接 onNodesChange，否则每帧 position change 被 xyflow 静默丢弃，
@@ -699,7 +704,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   }
 
   return (
-    <div ref={wrapperRef} className="relative w-full h-full">
+    <div ref={bindWrapperRef} className="relative w-full h-full">
       {/* 详情页（覆盖画布区）——进出进回归（2026-07-07 产品拍板）：就地展开经真机验证不适合文档级内容、
           浮动阅读面板方案亦被否，阅读收敛回本页。入口：卡头 chevron / 子簇胶囊 / 大纲点击 → setDetailClusterId。 */}
       {detailClusterId && detailView && (
@@ -776,7 +781,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           // 禁用 RF 原生 Shift 框选防两套并跑；策展加入态仍用 RF 框选（selectionOnDrag）。
           selectionKeyCode={null}
           selectionOnDrag={curateMode}
-          panOnDrag={curateMode ? [1, 2] : true}
+          // d3-zoom 使用 mousedown 驱动画布平移；框选按钮武装时从源头关闭左键平移。
+          // Shift 临时框选由 useBoxSelect 的 mousedown capture 防线处理。
+          panOnDrag={curateMode ? [1, 2] : (boxSelect.armed ? false : true)}
           // 删除走自定义二次确认弹窗，禁用 React Flow 自带删除键（避免删了画布却没删库）
           deleteKeyCode={null}
           minZoom={0.2}

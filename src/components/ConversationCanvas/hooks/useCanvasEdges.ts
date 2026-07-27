@@ -23,6 +23,17 @@ import type { CanvasNode } from '@/services/canvasService';
 
 type IslandLayout = ReturnType<typeof buildIslandLayout> | null;
 
+export function resolveVisibleRelationEndpoint(
+  kind: 'node' | 'cluster',
+  id: string,
+  clusterEndpointById: Map<string, string>,
+  visibleNodeIds: Set<string>,
+) {
+  return kind === 'cluster'
+    ? (clusterEndpointById.get(id) ?? null)
+    : (visibleNodeIds.has(id) ? id : null);
+}
+
 export function useCanvasEdges(opts: {
   foldedNodes: CanvasNode[];
   clusterBoxes: Map<string, ClusterBox>;
@@ -124,6 +135,16 @@ export function useCanvasEdges(opts: {
     return new Set(foldedNodes.filter(n => n.clusterId && cardClusters.has(n.clusterId)).map(n => n.id));
   }, [clusters, foldedNodes]);
 
+  // 遗留版式簇与折叠的 card 子簇在群岛概览中渲成 `clu:` 胶囊；
+  // 数据库边保存原始簇 id，渲染前必须映射回当前可见的 RF 节点 id。
+  const clusterEndpointById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const c of clusters) {
+      if (c.archetype && !isCardStack(c)) m.set(c.id, cluNodeId(c.id));
+    }
+    return m;
+  }, [clusters]);
+
   const rfEdges: Edge[] = useMemo(() => {
     // BEV-224：连线随合并走——指向已折叠副卡的边重定向到主卡 + 去自环/去重复线 + 合并标签
     let redirected = redirectEdgesToPrimary(edges, primaryByMember);
@@ -132,7 +153,9 @@ export function useCanvasEdges(opts: {
     // 聚焦只画 F 簇内（两端都在 F）的节点关系边（真实节点 id）。
     if (isTreeScope) {
       if (!inFocus) {
-        redirected = redirected.filter(r => cardMemberIds.has(r.source) && cardMemberIds.has(r.target));
+        redirected = redirected.filter(({ edge, source, target }) =>
+          resolveVisibleRelationEndpoint(edge.sourceKind, source, clusterEndpointById, cardMemberIds) != null &&
+          resolveVisibleRelationEndpoint(edge.targetKind, target, clusterEndpointById, cardMemberIds) != null);
       } else {
         redirected = redirected.filter(r =>
           nodeById.get(r.source)?.clusterId === focusClusterId &&
@@ -140,15 +163,17 @@ export function useCanvasEdges(opts: {
       }
     }
     const list: Edge[] = redirected.map(({ edge: e, source, target, showLabel }) => {
+      const visibleSource = resolveVisibleRelationEndpoint(e.sourceKind, source, clusterEndpointById, cardMemberIds) ?? source;
+      const visibleTarget = resolveVisibleRelationEndpoint(e.targetKind, target, clusterEndpointById, cardMemberIds) ?? target;
       // BEV-154：簇连线（任一端 kind=cluster）→ 中性「朴素线」：虚线、无箭头、无关系色，
       // label 仅在用户手填后显示。须先于 anchor 判定（簇线 relationshipType 也为 null）。
       if (e.sourceKind === 'cluster' || e.targetKind === 'cluster') {
         return {
           id: e.id,
-          source,
-          target,
+          source: visibleSource,
+          target: visibleTarget,
           // BEV-213：有锚点忠实贴该边；空锚点（提炼/追问/旧边）按当前位置实时算相邻边
-          ...resolveHandles(e, source, target),
+          ...resolveHandles(e, visibleSource, visibleTarget),
           label: showLabel ? (e.relationshipLabel?.trim() || undefined) : undefined,
           labelStyle: { fontSize: 10, fill: 'var(--canvas-edge)' },
           // 标签底用卡片底色（node）+ 卡片描边：缩小后仍与画布底分得开（原画布同色底看不清）
@@ -166,9 +191,9 @@ export function useCanvasEdges(opts: {
       const color = isAnchor ? 'var(--anchor)' : 'var(--canvas-edge)';
       return {
         id: e.id,
-        source,
-        target,
-        ...resolveHandles(e, source, target),
+        source: visibleSource,
+        target: visibleTarget,
+        ...resolveHandles(e, visibleSource, visibleTarget),
         label: showLabel ? (e.relationshipLabel ?? undefined) : undefined,
         labelStyle: { fontSize: 10, fill: color },
         // 标签底用卡片底色（node）+ 卡片描边（token 深浅色都有值，暗色不残留白底块）
@@ -244,7 +269,7 @@ export function useCanvasEdges(opts: {
       }
     }
     return list;
-  }, [edges, pendingEdge, primaryByMember, resolveHandles, isTreeScope, inFocus, focusLayout, focusClusterId, nodeById, islandMode, islandLayout, cardHeadByCluKey, cardMemberIds, clusters, lineageIds]);
+  }, [edges, pendingEdge, primaryByMember, resolveHandles, isTreeScope, inFocus, focusLayout, focusClusterId, nodeById, islandMode, islandLayout, cardHeadByCluKey, cardMemberIds, clusterEndpointById, clusters, lineageIds]);
 
   // ── 拖拽落库翻边 ──
   // BEV-213 翻边：取节点/簇的绝对中心（含簇内子节点），把背向对方的连线锚点翻到朝向边。

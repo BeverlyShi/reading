@@ -2,11 +2,11 @@
  * BoxSelectOverlay —— 框选的全部浮层 chrome（BEV-333 · 框选定稿 PR1）
  *
  * ① 右上「框选」按钮（一次性模式开关，武装态高亮 + 顶部提示条）；
- * ② 拖框中的选框矩形（虚线 accent 描边 + 淡底）；
- * ③ 收尾跟手菜单（松手位置）：纯节点 → 「成簇」；删除类操作二期上线（置灰占位）。
+ * ② 拖框中的选框矩形（accent 描边 + 淡底）；
+ * ③ 方案 A 贴边工具条（选区上沿居中）：已选计数 + 「成簇 / 删除 / 取消」。
  * 纯展示组件：状态与回调全部来自 useBoxSelect，经 CanvasInner 注入。
  */
-import { BoxSelect } from 'lucide-react';
+import { BoxSelect, FolderPlus, Trash2, X } from 'lucide-react';
 import type { BoxSelectResult } from './hooks/useBoxSelect';
 
 export function BoxSelectOverlay(props: {
@@ -50,7 +50,7 @@ export function BoxSelectOverlay(props: {
       {/* 拖框中的选框 */}
       {marquee && (
         <div
-          className="pointer-events-none absolute z-30 rounded-sm border border-dashed border-[var(--canvas-accent)]"
+          className="pointer-events-none absolute z-30 rounded-sm border border-[var(--canvas-accent)]"
           style={{
             left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h,
             background: 'color-mix(in srgb, var(--canvas-accent) 8%, transparent)',
@@ -58,41 +58,44 @@ export function BoxSelectOverlay(props: {
         />
       )}
 
-      {/* 收尾跟手菜单（松手位置）。点外/Esc 关闭并清选中 */}
+      {/* 方案 A：工具条贴住选中项包围盒上沿，点外 / Esc 关闭并清选中。 */}
       {result && (
         <>
           <div className="absolute inset-0 z-30" onPointerDown={clearResult} />
           <div
-            className="absolute z-40 min-w-[180px] rounded-xl border border-border bg-popover p-1.5 shadow-lg"
+            role="toolbar"
+            aria-label="选中项操作"
+            className="absolute z-40 flex min-h-10 w-max -translate-x-1/2 -translate-y-full flex-nowrap items-center gap-1 whitespace-nowrap rounded-xl border border-border bg-popover p-1.5 shadow-lg"
             style={{ left: result.menuX, top: result.menuY }}
           >
+            <span className="whitespace-nowrap px-2 text-xs font-medium text-foreground">
+              已选 {result.islandIds.size} 项
+            </span>
+            <span className="mx-0.5 h-5 w-px shrink-0 bg-border" />
             {!result.hasClusterIsland ? (
-              <>
-                <button
-                  type="button"
-                  disabled={noteCount < 2}
-                  onClick={confirmFormCluster}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent disabled:opacity-40"
-                >
-                  成簇（{noteCount} 张卡 · 同级排列）
-                </button>
-                <button
-                  type="button"
-                  onClick={confirmBatchDelete}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-destructive hover:bg-destructive/10"
-                >
-                  删除 {noteCount} 个节点
-                </button>
-              </>
-            ) : (
               <button
                 type="button"
-                onClick={confirmBatchDelete}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-destructive hover:bg-destructive/10"
+                disabled={noteCount < 2}
+                onClick={confirmFormCluster}
+                className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--canvas-accent)] px-2.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-40"
               >
-                批量删除
+                <FolderPlus className="h-3.5 w-3.5" /> 成簇
               </button>
-            )}
+            ) : null}
+            <button
+              type="button"
+              onClick={confirmBatchDelete}
+              className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium text-destructive hover:bg-destructive/10"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> 删除
+            </button>
+            <button
+              type="button"
+              onClick={clearResult}
+              className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" /> 取消
+            </button>
           </div>
         </>
       )}

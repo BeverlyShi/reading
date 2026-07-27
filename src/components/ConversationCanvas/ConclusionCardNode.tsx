@@ -20,7 +20,7 @@
 import { memo, useState } from 'react';
 import { Handle, Position } from '@xyflow/react';
 import { ChevronDown, BookOpen, MessageCirclePlus, Pencil } from 'lucide-react';
-import { NodeTools } from './canvasNodePrimitives';
+import { EdgeHandles, NodeTools } from './canvasNodePrimitives';
 import { EditableText } from './conclusionCard/editPrimitives';
 import { CardBody } from './conclusionCard/cardBody';
 import { ARCH_LABEL } from './conclusionCard/meta';
@@ -146,6 +146,7 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
           onClick={e => { e.stopPropagation(); data.onToggleExpand(data.clusterId); }}
         >
           <TreeHandles />
+          <EdgeHandles />
           {/* 单行 pill：标题 + 「+N」徽章（margin-left auto 右对齐）。删掉归属行与右向箭头。 */}
           <span className="flex-1 truncate text-xs font-medium text-[var(--canvas-body)]">{data.title || '未命名'}</span>
           {(data.hiddenDescendants ?? 0) > 0 && (
@@ -169,6 +170,7 @@ export const ConclusionCardNodeComp = memo(function ConclusionCardNode({ data }:
       }
     >
       <TreeHandles />
+      <EdgeHandles />
       <div className="flex items-center gap-2 px-3.5 pt-3">
         <span className="h-[7px] w-[7px] flex-none rounded-full bg-[var(--canvas-accent)]" />
         {/* 卡头标题提到 body-s（13px）：标题不小于正文（原 11px 层级倒挂） */}

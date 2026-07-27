@@ -24,6 +24,19 @@ type CreateNodeAt = (
   opts?: { fromNodeId?: string; fromKind?: 'node' | 'cluster'; fromHandle?: string | null; toHandle?: string | null },
 ) => string;
 
+export function resolveConnectionEndpoint(
+  rfId: string,
+  clusterById: Map<string, CanvasCluster>,
+  nodeById: Map<string, CanvasNode>,
+) {
+  const clusterId = rfId.startsWith('clu:') ? rfId.slice(4) : rfId;
+  if (clusterById.has(clusterId)) {
+    return { id: clusterId, kind: 'cluster' as const, node: undefined };
+  }
+  const node = nodeById.get(rfId);
+  return node ? { id: rfId, kind: 'node' as const, node } : null;
+}
+
 export function useConnectLogic(opts: {
   scope: CanvasScope;
   anchor: { bookId: string | null; projectId: string | null };
@@ -75,22 +88,23 @@ export function useConnectLogic(opts: {
   const onConnect: OnConnect = useCallback(async (conn) => {
     const { source, target } = conn;
     if (!source || !target || source === target) return;
+    const sourceEndpoint = resolveConnectionEndpoint(source, clusterById, nodeById);
+    const targetEndpoint = resolveConnectionEndpoint(target, clusterById, nodeById);
+    if (!sourceEndpoint || !targetEndpoint || sourceEndpoint.id === targetEndpoint.id) return;
     // BEV-213：把手 id = 拉出 / 落下的那条边（'top'|'right'|'bottom'|'left'）；老路径可能为空
     const sHandle = conn.sourceHandle ?? null;
     const tHandle = conn.targetHandle ?? null;
-    const sIsCluster = clusterById.has(source);
-    const tIsCluster = clusterById.has(target);
-    const sNode = nodeById.get(source);
-    const tNode = nodeById.get(target);
-    // 端点必须都能解析为「簇」或「节点」，否则忽略
-    if ((!sIsCluster && !sNode) || (!tIsCluster && !tNode)) return;
+    const sIsCluster = sourceEndpoint.kind === 'cluster';
+    const tIsCluster = targetEndpoint.kind === 'cluster';
+    const sNode = sourceEndpoint.node;
+    const tNode = targetEndpoint.node;
     // BEV-190 P0-1 决策：内容节点不参与连线（组件无 Handle，此处双保险）
     if (sNode?.nodeType === 'content' || tNode?.nodeType === 'content') return;
 
     // 无向去重（端点 id 比对；簇 id / 节点 id 均为 UUID 不冲突）
     const dup = edges.some(e =>
-      (e.sourceNodeId === source && e.targetNodeId === target) ||
-      (e.sourceNodeId === target && e.targetNodeId === source));
+      (e.sourceNodeId === sourceEndpoint.id && e.targetNodeId === targetEndpoint.id) ||
+      (e.sourceNodeId === targetEndpoint.id && e.targetNodeId === sourceEndpoint.id));
     if (dup) { toast('这两者之间已有连线'); return; }
 
     // BEV-154：任一端是簇 → 朴素线（不调 AI 判关系），直接落 user 边、relationship_type=null
@@ -99,8 +113,8 @@ export function useConnectLogic(opts: {
         await addEdge({
           id: crypto.randomUUID(),
           ...anchor,
-          sourceNodeId: source,
-          targetNodeId: target,
+          sourceNodeId: sourceEndpoint.id,
+          targetNodeId: targetEndpoint.id,
           sourceKind: sIsCluster ? 'cluster' : 'node',
           targetKind: tIsCluster ? 'cluster' : 'node',
           sourceHandle: sHandle,
@@ -193,9 +207,10 @@ export function useConnectLogic(opts: {
     if (connectionState.isValid) return;
     const from = connectionState.fromNode;
     if (!from) return;
+    const fromEndpoint = resolveConnectionEndpoint(from.id, clusterById, nodeById);
+    if (!fromEndpoint) return;
     const p = 'changedTouches' in event ? event.changedTouches[0] : event;
     const flowPos = screenToFlowPosition({ x: p.clientX, y: p.clientY });
-    const fromKind = clusterById.has(from.id) ? 'cluster' : 'node';
     // BEV-213：原节点恒作 source，线贴在被抓的那条边（fromHandle）；
     // 新节点落点锚在「朝向来源」的那条边（从落点看向来源中心）。
     const fromHandle = connectionState.fromHandle?.id ?? null;
@@ -203,8 +218,13 @@ export function useConnectLogic(opts: {
     const fh = from.measured?.height ?? 0;
     const fpos = from.internals?.positionAbsolute ?? from.position;
     const toHandle = facingSide(flowPos, { x: fpos.x + fw / 2, y: fpos.y + fh / 2 });
-    createNodeAt(flowPos, { fromNodeId: from.id, fromKind, fromHandle, toHandle });
-  }, [screenToFlowPosition, clusterById, createNodeAt]);
+    createNodeAt(flowPos, {
+      fromNodeId: fromEndpoint.id,
+      fromKind: fromEndpoint.kind,
+      fromHandle,
+      toHandle,
+    });
+  }, [screenToFlowPosition, clusterById, nodeById, createNodeAt]);
 
   return {
     onConnect, onConnectEnd,

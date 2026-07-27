@@ -387,6 +387,21 @@ describe('ConclusionCardNode / 编辑模式（BEV-294 PR6）', () => {
 
 // ── BEV-295：子簇胶囊 + 「子话题」徽章 ────────────────────────────────────────
 describe('ConclusionCardNode / 子簇（BEV-295）', () => {
+  it.each([
+    ['胶囊态', { capsule: true, expanded: false }],
+    ['展开态', { capsule: false, expanded: true }],
+  ])('%s 同时保留树枝把手与四向用户连线把手', (_label, partial) => {
+    const { container } = render(<ConclusionCardNodeComp data={data(partial)} />);
+    const handleIds = Array.from(container.querySelectorAll('.react-flow__handle'))
+      .map(handle => handle.getAttribute('data-handleid'));
+
+    expect(handleIds).toEqual(expect.arrayContaining([
+      't-top', 's-top', 't-right', 's-right', 't-bottom', 's-bottom', 't-left', 's-left',
+      'top', 'right', 'bottom', 'left',
+    ]));
+    expect(handleIds).toHaveLength(12);
+  });
+
   it('胶囊态：只出主题（方案A 去「子话题」徽章），点击回传 clusterId（逐层下钻）；不渲染结论与正文', () => {
     const onToggle = vi.fn();
     render(<ConclusionCardNodeComp data={data({
