@@ -55,6 +55,7 @@ const READ_PAGE_DESCRIPTION = [
   '过的网页段落）不需要、也不能再次调用本工具。',
   '已经读取过的页面会直接返回此前抽取好的段落，不会重复下载。',
   '消耗读页预算（budgetRemaining.pageReads），额度耗尽后无法再调用。',
+  '与 search_books / search_web 共享每轮最多 3 个调用的上限，三者合计计数。',
 ].join('');
 
 const SUBMIT_ANSWER_DESCRIPTION = [
@@ -63,6 +64,8 @@ const SUBMIT_ANSWER_DESCRIPTION = [
   'citable=false 的别名不可引用，只能作为线索、不得作为结论依据标注出处。',
   'coverage=complete 表示已能完整回答；coverage=partial 时必须填 limitations，',
   '如实说明还有哪些没查到、为什么——不得用足够充分的措辞掩盖未覆盖的部分。',
+  'answerDraft 正文必须至少包含一条合法 [[cite:src_N]] 引用，complete 与 partial 都不例外；',
+  '完全没有可引用证据时不要零引用提交，改用 coverage=partial 并在 limitations 里如实说明。',
   '不得与其他工具同轮调用；若同轮出现其他调用，其余调用一律被丢弃。',
 ].join('');
 

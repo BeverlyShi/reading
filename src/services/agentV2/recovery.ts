@@ -25,15 +25,14 @@ export type RecoverableWorkflowState =
   | 'researching'
   | 'answering_direct'
   // BEV-375：v1 answering（compose）/reviewing/repairing 三个字面量已删除——
-  // recoverAnswer() 不再回放这三个已下线阶段的中间进度（见下方注释）。finalizing 保留：
-  // 语义仍合法（v1 数据历史上确实可能走完整链路交付过），只是 recoverAnswer() 现在直接
-  // 检查 finalize/fallback 两个终点 operation，不会再"半路"产出 finalizing。
-  | 'finalizing'
+  // recoverAnswer() 不再回放这三个已下线阶段的中间进度。'finalizing' 同样已删除
+  // （BEV-368 review 确认）：recoverAnswer() 现在直接检查 finalize/fallback 两个终点
+  // operation，永远不会产出 'finalizing' 这个中间态，留着只是不可达的死代码。
   | 'summarizing_evidence'
   // BEV-376：v2 终端作答闸门链路——只有 research operation result 落的是
   // ResearcherLoopOutcome 形状（services.researcherLoop 装配过的任务）才可能恢复到这几个状态；
-  // v1 旧数据（ResearchPhaseResult 形状）走上面 finalizing/summarizing_evidence 两个 v1
-  // 状态，两条链路互斥、不会同时命中。
+  // v1 旧数据（ResearchPhaseResult 形状）走上面 summarizing_evidence 这一个 v1 状态，
+  // 两条链路互斥、不会同时命中。
   | 'validating_answer'
   | 'reviewing_answer'
   | 'repairing_answer'

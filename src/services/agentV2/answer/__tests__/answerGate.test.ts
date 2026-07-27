@@ -97,6 +97,25 @@ function makeDeps(candidates: SearchCandidateRecord[]): AnswerGateRegistryDeps {
   };
 }
 
+/** 包一层 insertEvidenceV2 调用计数，用来断言"结构性校验失败时绝不写 Evidence" */
+function makeDepsWithInsertSpy(candidates: SearchCandidateRecord[]): {
+  deps: AnswerGateRegistryDeps;
+  insertCallCount: () => number;
+} {
+  const inner = makeDeps(candidates);
+  let calls = 0;
+  return {
+    deps: {
+      ...inner,
+      insertEvidenceV2: async input => {
+        calls += 1;
+        return inner.insertEvidenceV2(input);
+      },
+    },
+    insertCallCount: () => calls,
+  };
+}
+
 function baseInput(overrides: Partial<AnswerGateInput> = {}): AnswerGateInput {
   return {
     session: makeSession(),
@@ -164,8 +183,8 @@ describe('answerGate — 机械层', () => {
     }
   });
 
-  it('session 非 answer_pending → mechanical_fail: invalid_session_state', async () => {
-    const deps = makeDeps([bookCandidate(1)]);
+  it('session 非 answer_pending → mechanical_fail: invalid_session_state，且绝不写入 Evidence', async () => {
+    const { deps, insertCallCount } = makeDepsWithInsertSpy([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       session: makeSession({ status: 'blocked' }),
     }), deps);
@@ -173,6 +192,20 @@ describe('answerGate — 机械层', () => {
     if (outcome.verdict === 'mechanical_fail') {
       expect(outcome.issues.some(i => i.code === 'invalid_session_state')).toBe(true);
     }
+    // 结构性校验失败必须先于 Evidence 晋升短路——即使引用本身合法，也不该真实写库
+    expect(insertCallCount()).toBe(0);
+  });
+
+  it('其他结构性失败（partial 无 limitations）同样短路，不触发 Evidence 晋升', async () => {
+    const { deps, insertCallCount } = makeDepsWithInsertSpy([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_1]]。' },
+    }), deps);
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict === 'mechanical_fail') {
+      expect(outcome.issues.some(i => i.code === 'missing_limitations')).toBe(true);
+    }
+    expect(insertCallCount()).toBe(0);
   });
 
   it('未知别名 → mechanical_fail: unknown_alias（引用合法性校验，不晋升证据）', async () => {

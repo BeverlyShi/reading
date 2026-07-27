@@ -5,7 +5,8 @@
  * 拆分理由）：会话创建/查询/终态迁移是一类关注点，检索认领/候选证据/预算派生是另一类
  * （见 registryAttemptStore.ts）。两者都从 registryStore.ts 桶导出，import 路径不受影响。
  *
- * 与 persistence/researchStore.ts（v1，agent_research_state/agent_evidence 旧路径）并存不改。
+ * v1 研究环的 researchStore.ts（agent_research_state/agent_evidence 旧路径）已随 BEV-368
+ * review 一并删除（无消费者）；agent_research_sessions 表本身与本模块共用，不受影响。
  */
 
 import {

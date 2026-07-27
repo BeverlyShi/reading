@@ -1,7 +1,6 @@
 import type {
   AnswerDraft,
   AnswerRepairOutput,
-  AnswerValidation,
   FinalAnswer,
   SemanticReviewCheckCode,
   SemanticReviewResult,
@@ -292,40 +291,6 @@ export function assertAnswerDraft(value: unknown): asserts value is AnswerDraft 
   const draft = record(value, protocol);
   schema(draft, protocol);
   string(draft.body, protocol, 'body');
-}
-
-export function assertAnswerValidation(value: unknown): asserts value is AnswerValidation {
-  const protocol = 'AnswerValidation';
-  const validation = record(value, protocol);
-  schema(validation, protocol);
-  if (typeof validation.passed !== 'boolean' || !Array.isArray(validation.issues)) {
-    throw new ProtocolValidationError(protocol, 'passed and issues are required');
-  }
-  if (validation.passed && validation.issues.length > 0) {
-    throw new ProtocolValidationError(protocol, 'passed validation cannot contain issues');
-  }
-  if (!validation.passed && validation.issues.length === 0) {
-    throw new ProtocolValidationError(protocol, 'failed validation must contain issues');
-  }
-  validation.issues.forEach(value => {
-    const issue = record(value, protocol);
-    if (![
-      'missing_citation',
-      'unsupported_claim',
-      'misused_evidence',
-      'missing_finding',
-      'scope_expansion',
-      'overstated_coverage',
-      'requirement_violation',
-    ].includes(String(issue.code))) {
-      throw new ProtocolValidationError(protocol, 'invalid issue code');
-    }
-    string(issue.message, protocol, 'issue.message');
-    optionalString(issue.claimText, protocol, 'issue.claimText');
-    if (issue.evidenceIds !== undefined) {
-      stringArray(issue.evidenceIds, protocol, 'issue.evidenceIds');
-    }
-  });
 }
 
 export function assertFinalAnswer(value: unknown): asserts value is FinalAnswer {

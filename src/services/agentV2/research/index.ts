@@ -1,5 +1,4 @@
 export { resolveResources, searchableBookIds } from './resourceResolver';
-export { resolveCapabilities } from './capabilities';
 export {
   ACTION_TIMEOUT_MS,
   BOOK_SEARCH_TOP_K,

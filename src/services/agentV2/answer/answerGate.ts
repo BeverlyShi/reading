@@ -53,7 +53,8 @@ export interface AnswerGateInput {
   stats: {
     turnCount: number;
     rejectedCallCount: number;
-    /** BEV-375 的钩子；本期恒 false（研究环还没有真的强制收口信号可读），由调用方传入 */
+    /** BEV-375 起由调用方（answerActorsV2.ts）从 session.termination_reason 的
+     *  `forced_closure:` 前缀读出真值传入，不再是恒 false 的占位钩子 */
     forcedClosure: boolean;
   };
   repairCount: number;
@@ -132,52 +133,67 @@ export async function runAnswerGate(
   input: AnswerGateInput,
   deps: AnswerGateRegistryDeps,
 ): Promise<AnswerGateOutcome> {
-  const { session, submission, stats, repairCount } = input;
+  const { session, submission, repairCount } = input;
   const issues: MechanicalIssue[] = structuralIssues(input);
 
-  const promotion = await validateAndPromoteCitations(
-    {
-      sessionId: session.researchSessionId,
-      conversationId: session.conversationId,
-      contract: session.contract,
-      answerDraft: submission.answerDraft,
-    },
-    deps,
-  );
+  // 结构性校验（含 session 非 answer_pending）先短路，绝不能带着这些问题继续往下跑
+  // validateAndPromoteCitations——那一步会真实写入 agent_evidence，若会话已是终态（如
+  // 恢复重放场景），这是一次不该发生的副作用写入。机械失败注定要走 Repair 重验，本次晋升
+  // 是白写，直接按下面的 repairCount 分支收口即可。
+  if (issues.length === 0) {
+    const promotion = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: session.conversationId,
+        contract: session.contract,
+        answerDraft: submission.answerDraft,
+      },
+      deps,
+    );
 
-  if (!promotion.ok) {
-    promotion.issues.forEach(issue => issues.push({ code: issue.code, message: issue.message }));
-  } else if (promotion.citations.length === 0) {
-    // 最少引用规则：语法上一条合法标记都没有（否则会落进上面 promotion.ok=false 的分支）
-    issues.push({
-      code: 'no_citations',
-      message: '答案正文至少需要一条合法引用（[[cite:src_N]]），不得零引用发布',
-    });
-  } else if (session.contract.sourceConstraint.mode === 'web_required') {
-    const sourceTypes = await sourceTypesOf(deps, promotion.citations);
-    if (!sourceTypes.includes('web')) {
+    if (!promotion.ok) {
+      promotion.issues.forEach(issue => issues.push({ code: issue.code, message: issue.message }));
+    } else if (promotion.citations.length === 0) {
+      // 最少引用规则：语法上一条合法标记都没有（否则会落进上面 promotion.ok=false 的分支）
       issues.push({
-        code: 'web_required_missing',
-        message: '本次研究要求至少引用一条网页来源证据，当前答案没有引用任何网页证据',
+        code: 'no_citations',
+        message: '答案正文至少需要一条合法引用（[[cite:src_N]]），不得零引用发布',
       });
+    } else if (session.contract.sourceConstraint.mode === 'web_required') {
+      const sourceTypes = await sourceTypesOf(deps, promotion.citations);
+      if (!sourceTypes.includes('web')) {
+        issues.push({
+          code: 'web_required_missing',
+          message: '本次研究要求至少引用一条网页来源证据，当前答案没有引用任何网页证据',
+        });
+      }
+    }
+
+    if (issues.length === 0) {
+      // 机械层全过，进入 Risk Gate（纯代码信号，全部满足才判 low_risk）
+      return riskGateVerdict(input, deps, promotion);
     }
   }
 
-  if (issues.length > 0) {
-    if (repairCount < 1) {
-      return { verdict: 'mechanical_fail', issues };
-    }
-    const evidence = await deps.evidenceForSession(session.researchSessionId);
-    if (evidence.length > 0) {
-      return { verdict: 'fallback', reason: issues.map(i => i.message).join('；') };
-    }
-    return {
-      verdict: 'no_evidence_blocked',
-      message: '回答未能通过作答闸门校验，且研究结果里没有可用于降级摘要的证据',
-    };
+  if (repairCount < 1) {
+    return { verdict: 'mechanical_fail', issues };
   }
+  const evidence = await deps.evidenceForSession(session.researchSessionId);
+  if (evidence.length > 0) {
+    return { verdict: 'fallback', reason: issues.map(i => i.message).join('；') };
+  }
+  return {
+    verdict: 'no_evidence_blocked',
+    message: '回答未能通过作答闸门校验，且研究结果里没有可用于降级摘要的证据',
+  };
+}
 
-  // 机械层全过，进入 Risk Gate（纯代码信号，全部满足才判 low_risk）
+async function riskGateVerdict(
+  input: AnswerGateInput,
+  deps: AnswerGateRegistryDeps,
+  promotion: PromotionOutcome,
+): Promise<AnswerGateOutcome> {
+  const { submission, stats } = input;
   const sourceTypes = await sourceTypesOf(deps, promotion.citations);
   const singleBookSource = sourceTypes.length > 0 && sourceTypes.every(t => t === 'book');
   const citationCountInRange = promotion.citations.length >= ANSWER_GATE_LOW_RISK_MIN_CITATIONS

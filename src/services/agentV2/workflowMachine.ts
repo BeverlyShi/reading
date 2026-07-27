@@ -50,10 +50,8 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
       answerDirect: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
         actors.answerDirect(input, signal)),
       // BEV-375：v1 compose/review/repair 三个 actor（对应 answering/reviewing/repairing
-      // 三个状态）随固定阶段链下线一并删除。finalize 保留——纯代码渲染，且 finalizing 状态
-      // 原样保留（现为遗留 machine 状态，recovery.ts 不再路由进它，见 recovery.ts 头注释）。
-      finalize: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
-        actors.finalize(input, signal)),
+      // 三个状态）随固定阶段链下线一并删除。finalize/finalizing 状态本身在 BEV-368 review 中
+      // 确认 recovery.ts 永不再产出该 state（不可达 dead code），随本次 review 修复一并删除。
       summarizeEvidence: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
         actors.summarizeEvidence(input, signal)),
       // BEV-376：v2 终端作答闸门链路，只在 services.researcherLoop 装配、状态机路由到
@@ -102,9 +100,7 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           { guard: ({ context }) => context.recoveryState === 'researching', target: 'researching' },
           { guard: ({ context }) => context.recoveryState === 'answering_direct', target: 'answering_direct' },
           // BEV-375：v1 answering（compose）/reviewing/repairing 三个状态已删除；finalizing
-          // 状态原样保留（见下方 states.finalizing 注释），路由表照旧留一条守卫——recovery.ts
-          // 目前不会再产出这个 state，但状态本身仍是合法落点，不因此撤掉路由。
-          { guard: ({ context }) => context.recoveryState === 'finalizing', target: 'finalizing' },
+          // 状态在 BEV-368 review 中确认 recovery.ts 永不再产出该 state，随本次修复一并删除。
           { guard: ({ context }) => context.recoveryState === 'summarizing_evidence', target: 'summarizing_evidence' },
           // BEV-376：v2 终端作答闸门链路的五个新状态
           { guard: ({ context }) => context.recoveryState === 'validating_answer', target: 'validating_answer' },
@@ -259,25 +255,9 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
       },
       // BEV-375：v1 answering（compose）/reviewing/repairing 三个状态随固定阶段链下线一并
       // 删除——research actor 只走 researcherLoop，不再有第二条经 Composer/Reviewer 编排
-      // 答案草稿的路径。finalizing 状态原样保留：finalize 是纯代码渲染（不调模型），且
-      // recovery.ts 不再路由进它（遗留恢复统一收口到 summarizing_evidence），但状态定义
-      // 本身无害，删除三个而非四个是刻意的范围收窄（见 recovery.ts 头注释）。
-      finalizing: {
-        invoke: {
-          src: 'finalize',
-          input: ({ context }) => actorInput(context),
-          onDone: {
-            target: 'completing',
-            actions: assign({
-              coverage: ({ event }) => event.output.coverage,
-              outputRef: ({ context }) =>
-                operationId(context.taskId, 'finalize', context.probeAttempt),
-            }),
-          },
-          onError: { target: 'failing', actions: 'captureFailure' },
-        },
-        on: cancel,
-      },
+      // 答案草稿的路径。BEV-368 review 确认 finalizing 状态（连同 finalize actor）恢复链路
+      // 永不可达（recovery.ts 不再产出该 state、snapshot 不恢复），随本次修复一并删除；
+      // 遗留 v1 研究结果恢复统一收口到下面的 summarizing_evidence。
       summarizing_evidence: {
         invoke: {
           src: 'summarizeEvidence',
@@ -300,7 +280,7 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
       },
 
       // ── BEV-376：v2 终端作答闸门链路（services.researcherLoop 恒装配后，researching 状态
-      // 唯一的收口目标；上方保留的 finalizing/summarizing_evidence 只服务遗留 v1 数据恢复，
+      // 唯一的收口目标；上方保留的 summarizing_evidence 只服务遗留 v1 数据恢复，
       // 两条链路的 operation 命名空间互不相交，互不干扰）──────────────────────────────
       validating_answer: {
         invoke: {

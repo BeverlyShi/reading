@@ -92,4 +92,39 @@ describe('buildProbePayload', () => {
     const payload = buildProbePayload(probeContext({ focus: {} }));
     expect(payload).toContain('本轮没有任何当前焦点');
   });
+
+  it('recentTurns 末尾与 task.userMessage 内容相同的一轮被剔除，不双份进 prompt', () => {
+    const payload = buildProbePayload(probeContext({
+      task: { userMessage: '作者为什么反对经验主义？' },
+      memory: {
+        recentTurns: [
+          { messageId: 'm-1', role: 'assistant', content: '上一轮的回答', createdAt: '2026-07-24T00:00:00.000Z' },
+          { messageId: 'm-2', role: 'user', content: '作者为什么反对经验主义？', createdAt: '2026-07-25T00:00:00.000Z' },
+        ],
+      },
+    }));
+    const memoryBlockText = payload.slice(payload.indexOf('<memory>'), payload.indexOf('</memory>'));
+    // 末尾的重复轮（m-2）被剔除，但同一轮之前的历史轮（m-1）不受影响，原样保留
+    expect(memoryBlockText).toContain('上一轮的回答');
+    // task 块本身仍出现一次（这是唯一真值来源），memory 块不再重复
+    const occurrences = payload.split('作者为什么反对经验主义？').length - 1;
+    expect(occurrences).toBe(1);
+  });
+
+  it('历史里中间轮与当前问题内容相同（用户重复问过同一句）不受影响，原样保留', () => {
+    const payload = buildProbePayload(probeContext({
+      task: { userMessage: '作者为什么反对经验主义？' },
+      memory: {
+        recentTurns: [
+          { messageId: 'm-1', role: 'user', content: '作者为什么反对经验主义？', createdAt: '2026-07-20T00:00:00.000Z' },
+          { messageId: 'm-2', role: 'assistant', content: '因为……', createdAt: '2026-07-20T00:01:00.000Z' },
+          { messageId: 'm-3', role: 'user', content: '再展开讲讲', createdAt: '2026-07-25T00:00:00.000Z' },
+        ],
+      },
+    }));
+    // 中间轮（非末尾）与当前问题同文不受剔除规则影响，task 块 1 次 + memory 里这条历史轮 1 次 = 2 次
+    const occurrences = payload.split('作者为什么反对经验主义？').length - 1;
+    expect(occurrences).toBe(2);
+    expect(payload).toContain('再展开讲讲');
+  });
 });

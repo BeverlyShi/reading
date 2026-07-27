@@ -7,8 +7,8 @@
  * 即可幂等，不需要再处理 candidate_ref 冲突（v53 的部分唯一索引 idx_agent_evidence_candidate
  * 只是兜底，防御万一 id 派生逻辑今后改动导致的不一致）。
  *
- * 与 persistence/researchStore.ts（v1 agent_evidence 旧路径，question_id/relation 必填）
- * 并存不改：两条路径共用同一张表，字段可空性差异已在 v53 迁移里处理好。
+ * v1 研究环的 researchStore.ts（question_id/relation 必填的旧写入路径）已随 BEV-368
+ * review 一并删除（无消费者）；agent_evidence 表本身保留，字段可空性差异沿用 v53 迁移。
  */
 
 import type { EvidenceV2Payload, EvidenceV2Record } from '../protocol';
