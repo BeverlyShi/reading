@@ -1,12 +1,11 @@
 /**
- * research/toolDefinitions.ts — 首轮工具集（BEV-369）+ 研究阶段工具集（BEV-372）
+ * research/toolDefinitions.ts — 首轮工具集（BEV-369）+ 研究阶段工具集（BEV-372/373）
  *
  * 唯一真值：模型经原生 function-calling 注册这些工具，路由规则与使用约束一律写在
  * description 里，system prompt 不得重复罗列（见 probe/systemPrompt.ts / research/researcherPrompt.ts
  * 顶部注释）。search_books/search_web 的工具对象在首轮与研究阶段两处复用同一份定义
- * （同一个对象引用，不重复声明），submit_answer 是研究环收口的唯一出口。
- *
- * BEV-373 起 research/read_page 落地后，只需把该工具对象加进 researchPhaseTools() 的返回数组。
+ * （同一个对象引用，不重复声明），read_page（BEV-373）只在研究阶段出现，submit_answer
+ * 是研究环收口的唯一出口。
  */
 
 import type { SourceConstraint } from '../protocol';
@@ -48,6 +47,14 @@ const SEARCH_BOOKS_DESCRIPTION = [
 const SEARCH_WEB_DESCRIPTION = [
   '联网检索，取回与查询相关的网页结果。',
   '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
+].join('');
+
+const READ_PAGE_DESCRIPTION = [
+  '读取一条网页摘要候选的正文，抽取与研究问题相关的少量段落，产出新的可引用别名。',
+  '只接受 search_web 结果里 citable=false 的别名——citable=true 的别名（书内片段或已读取',
+  '过的网页段落）不需要、也不能再次调用本工具。',
+  '已经读取过的页面会直接返回此前抽取好的段落，不会重复下载。',
+  '消耗读页预算（budgetRemaining.pageReads），额度耗尽后无法再调用。',
 ].join('');
 
 const SUBMIT_ANSWER_DESCRIPTION = [
@@ -95,6 +102,24 @@ const SEARCH_WEB_TOOL: object = {
         },
       },
       required: ['query'],
+    },
+  },
+};
+
+const READ_PAGE_TOOL: object = {
+  type: 'function',
+  function: {
+    name: 'read_page',
+    description: READ_PAGE_DESCRIPTION,
+    parameters: {
+      type: 'object',
+      properties: {
+        alias: {
+          type: 'string',
+          description: '要读取的网页摘要别名（citable=false 的 src_N），取自此前工具结果',
+        },
+      },
+      required: ['alias'],
     },
   },
 };
@@ -240,11 +265,11 @@ export const FIRST_TURN_TOOLS: object[] = [
 ];
 
 /**
- * 研究中工具集（BEV-372）：search_books/search_web/submit_answer。BEV-373 起加 read_page
- * 只需在这里追加一项。每次调用返回新数组，调用方不会意外修改到共享的工具对象引用。
+ * 研究中工具集：search_books/search_web/read_page/submit_answer（BEV-372 起 + BEV-373 加
+ * read_page）。每次调用返回新数组，调用方不会意外修改到共享的工具对象引用。
  */
 export function researchPhaseTools(): object[] {
-  return [SEARCH_BOOKS_TOOL, SEARCH_WEB_TOOL, SUBMIT_ANSWER_TOOL];
+  return [SEARCH_BOOKS_TOOL, SEARCH_WEB_TOOL, READ_PAGE_TOOL, SUBMIT_ANSWER_TOOL];
 }
 
 /** 强制收口工具集（guard 判定 force_closure 时使用）：只剩 submit_answer，配合 named toolChoice */

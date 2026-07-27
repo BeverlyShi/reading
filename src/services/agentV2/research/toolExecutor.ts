@@ -1,15 +1,19 @@
 /**
  * research/toolExecutor.ts — 检索工具执行器（BEV-371）
  *
- * v2 自由工具循环单轮内 search_books / search_web 调用的唯一执行入口：过闸（toolGate）→
- * 认领预算（registryStore.insertAttempt）→ 并行执行 → 登记候选证据 → settle → 聚合成
- * 模型可见的 SearchToolResult。自包含模块，本 issue 无生产接线（researchService/
- * workflowMachine/scheduler/planner/supervisor 零改动），供 BEV-372 驱动器接入。
+ * v2 自由工具循环单轮内 search_books / search_web / read_page 调用的唯一执行入口：过闸
+ * （toolGate；read_page 走 tools/readPage.ts 自己的门禁）→ 认领预算（registryStore.
+ * insertAttempt）→ 并行执行 → 登记候选证据 → settle → 聚合成模型可见的 SearchToolResult。
+ * 自包含模块，供 BEV-372 驱动器接入；read_page 分派（BEV-373）只在本文件加了调度分支，
+ * 读页本身的门禁/抓取/提取/登记逻辑全在 tools/readPage.ts。
  *
  * 三阶段：
  *  1. 串行门禁 + claim——按 calls 顺序逐个过闸并 insertAttempt，预算在本批内递减，
  *     防止并行调用各自过闸后总量超支；本批第 4 个及以后直接 concurrency_limit。
- *  2. 并行执行——对已认领的调用 Promise.allSettled，每条独立超时，互不连累。
+ *     read_page 调用不在这一阶段过闸（它的门禁需要异步解析 alias 才能拿到 canonical URL），
+ *     只做并发上限判定，真正的门禁+claim 挪进阶段 2 与抓取一起做（tools/readPage.ts 自成一体）。
+ *  2. 并行执行——对已认领的检索调用与已过并发上限的 read_page 调用一起 Promise.allSettled，
+ *     每条独立超时，互不连累。
  *  3. 登记 + settle + 聚合——命中写入候选证据登记簿，attempt 收口，组装结果。
  *
  * 幂等恢复：actionId 由 (sessionId, turnIndex, tool, args, ordinal) 确定性派生
@@ -18,11 +22,12 @@
  *  - 命中 running：技术重试，沿用同一 actionId 继续执行，不重复扣费；
  *  - 命中终态：执行早已跑完（含证据登记），直接从登记簿重放结果，不重新检索。
  * 这一步是必要的，不是可选优化——若每次都重新过闸，dedupe 闸会看到「这次调用自己」
- * 上一轮留下的 fingerprint，把它误判成 duplicate_query，重放永远无法收敛。
+ * 上一轮留下的 fingerprint，把它误判成 duplicate_query，重放永远无法收敛。read_page 的
+ * 幂等恢复由 tools/readPage.ts 自行处理（它的 actionId 基于 canonical URL 而非原始 alias
+ * 输入，需要先解析 alias 才能算出，故不能复用本文件这套「先算 actionId 再查」的顺序）。
  */
 
 import {
-  aliasFor,
   bookRef,
   parseRef,
   type NormalizedSearchResult,
@@ -41,6 +46,14 @@ import { ACTION_TIMEOUT_MS, MAX_BATCH_CONCURRENCY, TRANSCRIPT_RESULT_MAX_CHARS, 
 import { attemptFingerprint } from './queryFingerprint';
 import { resolveResources as resolveResourcesReal, searchableBookIds, type ResolveResourcesInput } from './resourceResolver';
 import { GENERIC_REJECTION_MESSAGES, gateSearchCall, type GateContext } from './tools/toolGate';
+import { executeReadPage, type ReadPageCall, type ReadPageDeps, type ReadPageRegistryDeps } from './tools/readPage';
+import {
+  currentBudgetRemaining as sharedCurrentBudgetRemaining,
+  toModelCandidate,
+  ToolAbortedError,
+  ToolTimeoutError,
+  runWithTimeout,
+} from './tools/toolResultView';
 import type { BookSearchInput } from './tools/searchBooks';
 import type { WebSearchOutcome } from './tools/searchWeb';
 
@@ -48,7 +61,7 @@ export type { ResolveResourcesInput };
 
 // ── 依赖注入 ─────────────────────────────────────────────────────────────
 
-export interface ToolExecutorRegistryDeps {
+export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
   insertAttempt: (record: SearchAttemptRecord) => Promise<boolean>;
   attemptById: (actionId: string) => Promise<SearchAttemptRecord | null>;
   settleAttempt: (
@@ -69,7 +82,7 @@ export interface ToolExecutorRegistryDeps {
   deriveBudgetState: (researchSessionId: string) => Promise<ResearchBudgetState>;
 }
 
-export interface ToolExecutorDeps {
+export interface ToolExecutorDeps extends Pick<ReadPageDeps, 'readWebpage'> {
   registry: ToolExecutorRegistryDeps;
   resolveResources: (input: ResolveResourcesInput) => Promise<ResourceDescriptor[]>;
   webAvailable: () => Promise<boolean>;
@@ -79,7 +92,7 @@ export interface ToolExecutorDeps {
 
 export interface ExecuteTurnCall {
   toolUseId: string;
-  tool: 'search_books' | 'search_web';
+  tool: 'search_books' | 'search_web' | 'read_page';
   input: Record<string, unknown>;
   /** 该轮 assistant 消息内 1-based 位置，与 registryRecovery/actionId 的约定一致 */
   ordinal: number;
@@ -96,55 +109,8 @@ export interface ExecuteTurnInput {
 /** 生产默认 resolveResources 绑定，供 BEV-372 组装 ToolExecutorDeps 时直接复用 */
 export const defaultResolveResources = resolveResourcesReal;
 
-// ── 超时 / 取消（自实现，同 research/scheduler.ts 的 runWithTimeout 手法）────
-
-class ToolTimeoutError extends Error {
-  constructor(ms: number) {
-    super(`检索超时（${ms}ms）`);
-    this.name = 'ToolTimeoutError';
-  }
-}
-
-class ToolAbortedError extends Error {
-  constructor() {
-    super('检索已取消');
-    this.name = 'ToolAbortedError';
-  }
-}
-
-/**
- * 注意能力边界：底层的 searchBooks/searchWeb 不接收 AbortSignal，这里只能停止「等待」，
- * 停不掉已经发出去的请求（同 scheduler.ts 头注释）。取消/超时都必须让 race 落地。
- */
-async function runWithTimeout<T>(
-  run: (signal: AbortSignal) => Promise<T>,
-  timeoutMs: number,
-  outer?: AbortSignal,
-): Promise<T> {
-  if (outer?.aborted) throw new ToolAbortedError();
-  const controller = new AbortController();
-  let onAbort: (() => void) | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      run(controller.signal),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          controller.abort();
-          reject(new ToolTimeoutError(timeoutMs));
-        }, timeoutMs);
-        onAbort = () => {
-          controller.abort();
-          reject(new ToolAbortedError());
-        };
-        outer?.addEventListener('abort', onAbort);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-    if (onAbort) outer?.removeEventListener('abort', onAbort);
-  }
-}
+// ── 超时 / 取消：ToolTimeoutError/ToolAbortedError/runWithTimeout 均从 tools/toolResultView.ts
+// 导入（BEV-373 抽出，供 tools/readPage.ts 共用同一套超时/取消语义与错误类型）。
 
 // ── 小工具 ───────────────────────────────────────────────────────────────
 
@@ -179,46 +145,12 @@ function validFreshness(value: unknown): SearchAction['freshness'] {
     : undefined;
 }
 
+/** 薄包装：保留旧调用点签名（deps, sessionId），委托给 tools/toolResultView.ts 的共享实现 */
 async function currentBudgetRemaining(
   deps: ToolExecutorDeps,
   researchSessionId: string,
 ): Promise<{ searchCalls: number; pageReads: number }> {
-  const state = await deps.registry.deriveBudgetState(researchSessionId);
-  return {
-    searchCalls: Math.max(0, state.limits.searchCalls - state.spentSearchCalls),
-    pageReads: Math.max(0, state.limits.pageReads - state.spentPageReads),
-  };
-}
-
-function domainOf(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return url || '未知来源';
-  }
-}
-
-/** SearchCandidateRecord → 模型可见候选。candidateRef/actionId/resultId/CFI 一律不进这里 */
-function toModelCandidate(record: SearchCandidateRecord): SearchToolResult['candidates'][number] {
-  if (record.sourceType === 'book') {
-    const facts = record.sourceFacts as { bookTitle?: string; chapterTitle?: string };
-    const title = facts.bookTitle ?? '未知书籍';
-    return {
-      alias: aliasFor(record.aliasOrdinal),
-      snippet: record.snippet,
-      citable: record.citable,
-      source: facts.chapterTitle ? `《${title}》· ${facts.chapterTitle}` : `《${title}》`,
-      ...(facts.chapterTitle ? { locatorHint: facts.chapterTitle } : {}),
-    };
-  }
-  const facts = record.sourceFacts as { url?: string; title?: string };
-  const domain = domainOf(facts.url ?? '');
-  return {
-    alias: aliasFor(record.aliasOrdinal),
-    snippet: record.snippet,
-    citable: record.citable,
-    source: facts.title ? `${domain} · ${facts.title}` : domain,
-  };
+  return sharedCurrentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId);
 }
 
 // ── research_not_started 独立拒绝（无 session 陪伴的驱动器分支专用）────────
@@ -276,6 +208,26 @@ interface ExecuteEntry {
   query: string;
   freshness?: SearchAction['freshness'];
   resolvedTargetIds: string[];
+}
+
+/** read_page 通过并发上限判定后待执行的调用；门禁/claim/抓取全在 executeReadPage 内部完成 */
+interface ReadPageEntry {
+  index: number;
+  toolUseId: string;
+  input: Record<string, unknown>;
+  ordinal: number;
+}
+
+async function runReadPageEntry(
+  entry: ReadPageEntry,
+  deps: ReadPageDeps,
+  session: ResearchSessionV2,
+  turnIndex: number,
+  results: SearchToolResult[],
+  signal?: AbortSignal,
+): Promise<void> {
+  const call: ReadPageCall = { toolUseId: entry.toolUseId, input: entry.input, ordinal: entry.ordinal };
+  results[entry.index] = await executeReadPage({ session, turnIndex, call }, deps, signal);
 }
 
 async function runExecuteEntry(
@@ -450,10 +402,48 @@ export async function executeSearchTurn(
 
   const results: SearchToolResult[] = new Array(calls.length);
   const toExecute: ExecuteEntry[] = [];
+  const toExecuteReadPage: ReadPageEntry[] = [];
 
   // ── 阶段 1：串行门禁 + claim ──
   for (let i = 0; i < calls.length; i += 1) {
     const call = calls[i];
+
+    // read_page 不走检索五道闸——它的门禁需要先异步解析 alias 才能拿到 canonical URL，
+    // 与 tool='read_page' 分派共享同一份并发上限计数（同一个 i），真正的门禁/claim/抓取
+    // 全部挪到 tools/readPage.ts（阶段 2 一并执行，见文件头注释）。
+    if (call.tool === 'read_page') {
+      if (i >= MAX_BATCH_CONCURRENCY) {
+        const alias = typeof call.input.alias === 'string' ? call.input.alias : '';
+        const actionId = actionIdFor(researchSessionId, turnIndex, 'read_page', call.input, call.ordinal);
+        await deps.registry.insertAttempt({
+          actionId,
+          researchSessionId,
+          turnIndex,
+          tool: 'read_page',
+          query: alias,
+          queryFingerprint: `alias:${alias}`,
+          targetRefs: [],
+          status: 'rejected',
+          errorCode: 'concurrency_limit',
+        });
+        results[i] = {
+          toolUseId: call.toolUseId,
+          status: 'rejected',
+          rejection: { code: 'concurrency_limit', message: GENERIC_REJECTION_MESSAGES.concurrency_limit },
+          candidates: [],
+          budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
+        };
+        continue;
+      }
+      toExecuteReadPage.push({
+        index: i,
+        toolUseId: call.toolUseId,
+        input: call.input,
+        ordinal: call.ordinal,
+      });
+      continue;
+    }
+
     const query = typeof call.input.query === 'string' ? call.input.query : '';
     const actionId = actionIdFor(researchSessionId, turnIndex, call.tool, call.input, call.ordinal);
 
@@ -553,12 +543,14 @@ export async function executeSearchTurn(
     });
   }
 
-  // ── 阶段 2 + 3：并行执行 → 登记 → settle → 聚合。runExecuteEntry 内部吞掉自己的异常
-  // （落 failed 结果），allSettled 因而恒为 fulfilled——真正起隔离作用的是这个内部 try/catch，
-  // allSettled 只是与本文件头注释「失败隔离」的措辞对齐，不代表还需要再读一次 rejected 分支。
-  await Promise.allSettled(
-    toExecute.map(entry => runExecuteEntry(entry, deps, researchSessionId, bookTitles, results, signal)),
-  );
+  // ── 阶段 2 + 3：并行执行 → 登记 → settle → 聚合。runExecuteEntry/executeReadPage 内部
+  // 均吞掉自己的异常（落 failed 结果），allSettled 因而恒为 fulfilled——真正起隔离作用的是
+  // 各自的内部 try/catch，allSettled 只是与本文件头注释「失败隔离」的措辞对齐。
+  // read_page 与检索调用共享同一次 allSettled，互不连累、互不等待。
+  await Promise.allSettled([
+    ...toExecute.map(entry => runExecuteEntry(entry, deps, researchSessionId, bookTitles, results, signal)),
+    ...toExecuteReadPage.map(entry => runReadPageEntry(entry, deps, session, turnIndex, results, signal)),
+  ]);
 
   enforceTurnBudget(results);
   return results;

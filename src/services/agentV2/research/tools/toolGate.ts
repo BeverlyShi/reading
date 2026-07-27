@@ -182,4 +182,10 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   // 不经过 gateSearchCall（不属于检索边界闸的判定结果）。
   unknown_tool: '未识别的工具调用，本次调用未执行。',
   research_ended: '本轮已通过 submit_answer 结束研究，本次调用未执行。',
+  // BEV-373：read_page 专属，由 research/tools/readPage.ts 产出。
+  not_readable: '该别名不可读取——只有引用资格待定的网页摘要（citable=false）才能调用 read_page。',
+  duplicate_url: '这个网页已经读取过，以下是已提取的既有段落。',
+  fetch_failed: '网页读取失败。',
+  empty_content: '网页正文为空，无法提取。',
+  no_relevant_passage: '页面正文中没有找到与研究问题相关的段落。',
 };

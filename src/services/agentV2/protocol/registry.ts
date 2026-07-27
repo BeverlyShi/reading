@@ -156,6 +156,11 @@ export function parseAlias(alias: string): number | null {
  * BEV-372 追加两个：unknown_tool（模型调用了未注册的工具名，或已注册工具的参数无法解析）、
  * research_ended（submit_answer 与其他工具同轮调用时，其余调用一律以此拒绝）。二者只出现在
  * research/loopDriver.ts 直接写入 transcript 的结构化拒绝里，不会进入 SearchToolResult。
+ *
+ * BEV-373 追加五个，均由 research/tools/readPage.ts 产出：not_readable（alias 不存在/非本
+ * session/不是 citable=false 的网页摘要）、duplicate_url（canonical URL 已读过，随之返回
+ * 既有段落而非真的拒绝——见 SearchToolResult 头注释）、fetch_failed（抓取失败或返回 null）、
+ * empty_content（抓到的正文 trim 后为空）、no_relevant_passage（抽取不出与研究问题相关的段落）。
  */
 export type RejectionCode =
   | 'scope_violation'
@@ -168,7 +173,12 @@ export type RejectionCode =
   | 'timeout'
   | 'search_failed'
   | 'unknown_tool'
-  | 'research_ended';
+  | 'research_ended'
+  | 'not_readable'
+  | 'duplicate_url'
+  | 'fetch_failed'
+  | 'empty_content'
+  | 'no_relevant_passage';
 
 /**
  * search_books / search_web 单次调用的模型可见结果。模型可见面只有 alias/snippet/
@@ -225,3 +235,25 @@ export type ResearcherLoopOutcome =
       researchSessionId: string;
     }
   | { kind: 'cancelled'; researchSessionId: string };
+
+// ── 引用即晋升（BEV-373）───────────────────────────────────────────────────
+
+/**
+ * 引用即晋升写入 agent_evidence（v2 路径，question_id/relation 留空）的 payload：
+ * 全部字段来自 SearchCandidateRecord 真值复制，模型输入不参与任何一个字段
+ * （research/citationPromotion.ts 的核心不变量——模型只提供 alias，其余一律代码现取）。
+ */
+export interface EvidenceV2Payload {
+  quote: string;
+  sourceFacts: Record<string, unknown>;
+  aliasOrdinal: number;
+}
+
+export interface EvidenceV2Record {
+  id: string;
+  researchSessionId: string;
+  conversationId: string;
+  sourceType: 'book' | 'web';
+  candidateRef: string;
+  payload: EvidenceV2Payload;
+}

@@ -182,11 +182,14 @@ function makeDeps(opts: {
       candidatesByAction: registryStore.candidatesByAction,
       seenEffectiveFingerprints: registryStore.seenEffectiveFingerprints,
       deriveBudgetState: registryStore.deriveBudgetState,
+      candidateByAlias: registryStore.candidateByAlias,
+      completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
     },
     resolveResources: async () => resources,
     webAvailable: async () => opts.webAvailable ?? true,
     searchBooks: searchBooksMock,
     searchWeb: searchWebMock,
+    readWebpage: async () => null,
     searchBooksMock,
     searchWebMock,
   };
@@ -368,6 +371,78 @@ describe('executeSearchTurn · 候选复用与不可引用规则', () => {
     expect(serialized).not.toMatch(/cand_/);
     expect(serialized).not.toMatch(/cfi/i);
     expect(serialized).not.toContain('actionId');
+  });
+});
+
+describe('executeSearchTurn · read_page 分派（BEV-373）', () => {
+  function readPageCall(toolUseId: string, alias: string, ordinal: number): ExecuteTurnCall {
+    return { toolUseId, tool: 'read_page', input: { alias }, ordinal };
+  }
+
+  it('read_page 结果写入正确 index，产出 citable=true 段落', async () => {
+    const session = await seedSession('rs-10', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ webResultsByQuery: { 光合作用: [webHit('http://a.com')] } });
+
+    const searchResults = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_web', { query: '光合作用' }, 1)] },
+      deps,
+    );
+    const summaryAlias = searchResults[0].candidates[0].alias;
+    expect(searchResults[0].candidates[0].citable).toBe(false);
+
+    deps.readWebpage = async () => ({
+      content: [
+        '光合作用是植物利用光能将二氧化碳和水转化为有机物并释放氧气的过程，'
+          + '这一过程主要发生在叶绿体中，光合作用效率受光照强度和温度影响很大。',
+        '这道菜的做法并不复杂，先将食材切块焯水，再下锅翻炒调味即可，关键是掌握好火候。',
+      ].join('\n\n'),
+      truncated: false,
+    });
+
+    const results = await executeSearchTurn(
+      {
+        session, turnIndex: 1,
+        calls: [
+          call('tu-2', 'search_books', { query: 'q2' }, 1),
+          readPageCall('tu-3', summaryAlias, 2),
+        ],
+      },
+      deps,
+    );
+
+    expect(results.map(r => r.toolUseId)).toEqual(['tu-2', 'tu-3']);
+    expect(results[1].status).toBe('ok');
+    expect(results[1].candidates[0].citable).toBe(true);
+
+    const budget = await registryStore.deriveBudgetState('rs-10');
+    expect(budget.spentPageReads).toBe(1);
+  });
+
+  it('并发上限在检索与 read_page 之间共享：混合批次第 4 个仍是 concurrency_limit', async () => {
+    const session = await seedSession('rs-11', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
+      webResultsByQuery: { q3: [webHit('http://b.com')] },
+    });
+
+    const seedTurn = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-seed', 'search_web', { query: 'q3' }, 1)] },
+      deps,
+    );
+    const alias = seedTurn[0].candidates[0].alias;
+
+    const calls: ExecuteTurnCall[] = [
+      call('tu-1', 'search_books', { query: 'q1' }, 1),
+      call('tu-2', 'search_books', { query: 'q2' }, 2),
+      readPageCall('tu-3', alias, 3),
+      readPageCall('tu-4', alias, 4),
+    ];
+    const results = await executeSearchTurn({ session, turnIndex: 1, calls }, deps);
+
+    expect(results[0].status).toBe('ok');
+    expect(results[1].status).toBe('ok');
+    expect(results[2].status).not.toBe('rejected');
+    expect(results[3]).toMatchObject({ status: 'rejected', rejection: { code: 'concurrency_limit' } });
   });
 });
 

@@ -26,7 +26,7 @@ import { executeSearchTurn } from './toolExecutor';
 import { GENERIC_REJECTION_MESSAGES } from './tools/toolGate';
 import type { LoopCtx, ResearcherLoopDeps } from './loopTypes';
 
-const KNOWN_RESEARCH_TOOLS = new Set(['search_books', 'search_web', 'submit_answer', 'begin_research']);
+const KNOWN_RESEARCH_TOOLS = new Set(['search_books', 'search_web', 'read_page', 'submit_answer', 'begin_research']);
 
 export interface LandTurnInput {
   ctx: LoopCtx;
@@ -53,8 +53,11 @@ export function scopeLabelsOf(scope: ResolvedScope): string[] {
   return targets.map(t => t.label);
 }
 
-function summaryOf(input: Record<string, unknown>): string {
-  return typeof input.query === 'string' ? input.query : '';
+function summaryOf(call: OrdinalCall): string {
+  if (call.tool === 'read_page') {
+    return typeof call.input.alias === 'string' ? call.input.alias : '';
+  }
+  return typeof call.input.query === 'string' ? call.input.query : '';
 }
 
 async function writeRejection(
@@ -144,15 +147,19 @@ async function landResearchCalls(
     });
   }
 
+  // search_books/search_web/read_page 共用同一批 executeSearchTurn 调用：并发上限计数
+  // 三者共享（见 toolExecutor.ts 文件头注释），read_page 走它自己的门禁（tools/readPage.ts），
+  // 不经检索五道闸。
   const pendingSearchCalls = withOrdinal.filter(
-    c => (c.tool === 'search_books' || c.tool === 'search_web') && workToolUseIds.has(c.toolUseId),
+    c => (c.tool === 'search_books' || c.tool === 'search_web' || c.tool === 'read_page')
+      && workToolUseIds.has(c.toolUseId),
   );
   if (pendingSearchCalls.length > 0) {
     for (const call of pendingSearchCalls) {
       emitRuntimeEvent(deps.eventSink, task, {
         type: 'research_tool_started',
         tool: call.tool,
-        summary: summaryOf(call.input),
+        summary: summaryOf(call),
       }, deps.now);
     }
     const results = await executeSearchTurn(
@@ -161,7 +168,7 @@ async function landResearchCalls(
         turnIndex,
         calls: pendingSearchCalls.map(c => ({
           toolUseId: c.toolUseId,
-          tool: c.tool as 'search_books' | 'search_web',
+          tool: c.tool as 'search_books' | 'search_web' | 'read_page',
           input: c.input,
           ordinal: c.ordinal,
         })),
@@ -186,7 +193,7 @@ async function landResearchCalls(
         type: 'research_tool_finished',
         tool: call.tool,
         status: result.status,
-        summary: summaryOf(call.input),
+        summary: summaryOf(call),
       }, deps.now);
     }
   }

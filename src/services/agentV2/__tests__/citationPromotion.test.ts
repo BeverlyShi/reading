@@ -1,0 +1,369 @@
+/**
+ * citationPromotion.test.ts — research/citationPromotion.ts（BEV-373）
+ *
+ * mock 手法同 readPage.test.ts：agentDb() 换 node:sqlite 后端跑真实迁移，registry/evidence
+ * 依赖走真实 registryStore 函数，验证「解析 → 校验 → 幂等晋升」链路本身。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { migrate } from '../../db';
+
+const holder = vi.hoisted(() => ({ db: null as unknown }));
+
+vi.mock('../persistence/agentDb', async (orig) => {
+  const actual = await orig<typeof import('../persistence/agentDb')>();
+  return {
+    ...actual,
+    agentDb: async () => holder.db,
+    requireAgentDb: async (operation: string) => {
+      if (!holder.db) throw new actual.AgentPersistenceUnavailableError(operation);
+      return holder.db;
+    },
+  };
+});
+
+import { registryStore, conversationStore } from '../persistence';
+import { validateAndPromoteCitations, type CitationPromotionRegistryDeps } from '../research/citationPromotion';
+import { executeReadPage, type ReadPageDeps } from '../research/tools/readPage';
+import { AGENT_V2_SCHEMA_VERSION, type ResearchSessionV2, type SearchCandidateRecord } from '../protocol';
+
+function makeDb() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  return {
+    async execute(sql: string, params?: unknown[]) {
+      if (params && params.length) {
+        const r = sqlite.prepare(sql).run(...(params as never[]));
+        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
+      }
+      sqlite.exec(sql);
+      return { rowsAffected: 0, lastInsertId: 0 };
+    },
+    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
+      return sqlite.prepare(sql).all(...(params as never[])) as T;
+    },
+  };
+}
+
+beforeEach(async () => {
+  const db = makeDb();
+  await migrate(db as unknown as Parameters<typeof migrate>[0]);
+  holder.db = db;
+});
+
+const CONVERSATION_ID = 'conv-1';
+
+async function seedSession(
+  sessionId: string,
+  opts: { sourceConstraintMode?: 'none' | 'book_only' } = {},
+): Promise<ResearchSessionV2> {
+  await conversationStore.createConversation({ id: CONVERSATION_ID });
+  const contract = {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    resolvedQuestion: 'q',
+    resolvedScope: { status: 'none' as const },
+    sourceConstraint: { mode: opts.sourceConstraintMode ?? 'none' },
+    answerRequirements: [],
+  };
+  const budgetLimits = { searchCalls: 10, pageReads: 5 };
+  await registryStore.createResearchSessionV2({
+    researchSessionId: sessionId,
+    taskId: `task-${sessionId}`,
+    conversationId: CONVERSATION_ID,
+    contract,
+    budgetLimits,
+  });
+  return {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    researchSessionId: sessionId,
+    taskId: `task-${sessionId}`,
+    conversationId: CONVERSATION_ID,
+    status: 'active',
+    contract,
+    budgetLimits,
+    elapsedMs: 0,
+  };
+}
+
+async function seedCandidate(
+  sessionId: string,
+  opts: { actionId: string; sourceType?: 'book' | 'web'; citable?: boolean },
+): Promise<SearchCandidateRecord> {
+  await registryStore.insertAttempt({
+    actionId: opts.actionId,
+    researchSessionId: sessionId,
+    turnIndex: 0,
+    tool: opts.sourceType === 'book' ? 'search_books' : 'search_web',
+    query: 'q',
+    queryFingerprint: `fp:${opts.actionId}`,
+    targetRefs: [],
+    status: 'completed',
+  });
+  const sourceType = opts.sourceType ?? 'web';
+  return registryStore.registerCandidate({
+    candidateRef: `cand-${opts.actionId}`,
+    actionId: opts.actionId,
+    researchSessionId: sessionId,
+    sourceType,
+    citable: opts.citable ?? true,
+    resultId: `res:${sourceType}:${opts.actionId}`,
+    snippet: `候选正文-${opts.actionId}`,
+    sourceFacts: sourceType === 'book'
+      ? { bookTitle: '测试书籍' }
+      : { url: `https://example.com/${opts.actionId}`, title: '示例标题' },
+  });
+}
+
+function makeDeps(): CitationPromotionRegistryDeps {
+  return {
+    candidateByAlias: registryStore.candidateByAlias,
+    evidenceByCandidateRef: registryStore.evidenceByCandidateRef,
+    insertEvidenceV2: registryStore.insertEvidenceV2,
+  };
+}
+
+describe('validateAndPromoteCitations · 合法引用晋升', () => {
+  it('单个合法引用：Evidence 落库，payload 与 candidate 真值逐字段一致', async () => {
+    const session = await seedSession('cp-1');
+    const candidate = await seedCandidate('cp-1', { actionId: 'a-1' });
+    const alias = `src_${candidate.aliasOrdinal}`;
+    const deps = makeDeps();
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: `结论如此。[[cite:${alias}]]`,
+      },
+      deps,
+    );
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.issues).toEqual([]);
+    expect(outcome.citations).toHaveLength(1);
+    expect(outcome.citations[0].alias).toBe(alias);
+    expect(outcome.citations[0].candidateRef).toBe(candidate.candidateRef);
+
+    const evidence = await registryStore.evidenceByCandidateRef(candidate.candidateRef);
+    expect(evidence).not.toBeNull();
+    expect(evidence?.payload.quote).toBe(candidate.snippet);
+    expect(evidence?.payload.sourceFacts).toEqual(candidate.sourceFacts);
+    expect(evidence?.payload.aliasOrdinal).toBe(candidate.aliasOrdinal);
+    expect(evidence?.id).toBe(outcome.citations[0].evidenceId);
+  });
+
+  it('重放同一 answerDraft：不重复创建 Evidence，已晋升 alias 复用同一 evidenceId', async () => {
+    const session = await seedSession('cp-2');
+    const candidate = await seedCandidate('cp-2', { actionId: 'a-1' });
+    const alias = `src_${candidate.aliasOrdinal}`;
+    const deps = makeDeps();
+    const input = {
+      sessionId: session.researchSessionId,
+      conversationId: CONVERSATION_ID,
+      contract: session.contract,
+      answerDraft: `结论如此。[[cite:${alias}]]`,
+    };
+
+    const first = await validateAndPromoteCitations(input, deps);
+    const second = await validateAndPromoteCitations(input, deps);
+
+    expect(first.citations[0].evidenceId).toBe(second.citations[0].evidenceId);
+    const all = await registryStore.evidenceForSession(session.researchSessionId);
+    expect(all).toHaveLength(1);
+  });
+
+  it('正文多次引用同一 alias：citations 去重，按首次出现顺序', async () => {
+    const session = await seedSession('cp-3');
+    const candidate = await seedCandidate('cp-3', { actionId: 'a-1' });
+    const alias = `src_${candidate.aliasOrdinal}`;
+    const deps = makeDeps();
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: `第一句。[[cite:${alias}]] 第二句也引用同一处。[[cite:${alias}]]`,
+      },
+      deps,
+    );
+    expect(outcome.ok).toBe(true);
+    expect(outcome.citations).toHaveLength(1);
+  });
+});
+
+describe('validateAndPromoteCitations · 非法引用：零晋升副作用', () => {
+  it('引用不存在的别名 → unknown_alias，不晋升任何证据', async () => {
+    const session = await seedSession('cp-4');
+    const deps = makeDeps();
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: '结论如此。[[cite:src_999]]',
+      },
+      deps,
+    );
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.citations).toEqual([]);
+    expect(outcome.issues).toEqual([
+      { alias: 'src_999', code: 'unknown_alias', message: expect.any(String) },
+    ]);
+    expect(await registryStore.evidenceForSession(session.researchSessionId)).toEqual([]);
+  });
+
+  it('引用 citable=false 的别名 → not_citable，不晋升', async () => {
+    const session = await seedSession('cp-5');
+    const candidate = await seedCandidate('cp-5', { actionId: 'a-1', citable: false });
+    const alias = `src_${candidate.aliasOrdinal}`;
+    const deps = makeDeps();
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: `结论如此。[[cite:${alias}]]`,
+      },
+      deps,
+    );
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.issues[0].code).toBe('not_citable');
+    expect(await registryStore.evidenceForSession(session.researchSessionId)).toEqual([]);
+  });
+
+  it('book_only 约束下引用网页来源 → source_forbidden，不晋升', async () => {
+    const session = await seedSession('cp-6', { sourceConstraintMode: 'book_only' });
+    const candidate = await seedCandidate('cp-6', { actionId: 'a-1', sourceType: 'web', citable: true });
+    const alias = `src_${candidate.aliasOrdinal}`;
+    const deps = makeDeps();
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: `结论如此。[[cite:${alias}]]`,
+      },
+      deps,
+    );
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.issues[0].code).toBe('source_forbidden');
+    expect(await registryStore.evidenceForSession(session.researchSessionId)).toEqual([]);
+  });
+
+  it('残缺引用标记 → malformed，不晋升', async () => {
+    const session = await seedSession('cp-7');
+    const deps = makeDeps();
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: '结论如此。[[cite:src_1',
+      },
+      deps,
+    );
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.issues[0].code).toBe('malformed');
+    expect(await registryStore.evidenceForSession(session.researchSessionId)).toEqual([]);
+  });
+
+  it('一个合法一个非法混合引用：整体失败，合法的那个也不被晋升', async () => {
+    const session = await seedSession('cp-8');
+    const candidate = await seedCandidate('cp-8', { actionId: 'a-1' });
+    const alias = `src_${candidate.aliasOrdinal}`;
+    const deps = makeDeps();
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: `合法引用[[cite:${alias}]]，非法引用[[cite:src_999]]。`,
+      },
+      deps,
+    );
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.citations).toEqual([]);
+    expect(await registryStore.evidenceByCandidateRef(candidate.candidateRef)).toBeNull();
+  });
+});
+
+describe('集成：摘要 → read_page → passage → 引用晋升', () => {
+  it('citable=false 摘要经 read_page 产出 citable=true passage，引用后成功晋升', async () => {
+    const session = await seedSession('cp-9', {});
+    session.contract.resolvedQuestion = '光合作用的过程是什么？';
+    await registryStore.insertAttempt({
+      actionId: 'search-1',
+      researchSessionId: session.researchSessionId,
+      turnIndex: 0,
+      tool: 'search_web',
+      query: '光合作用',
+      queryFingerprint: 'fp-search-1',
+      targetRefs: [],
+      status: 'completed',
+    });
+    const summaryCandidate = await registryStore.registerCandidate({
+      candidateRef: 'cand-summary',
+      actionId: 'search-1',
+      researchSessionId: session.researchSessionId,
+      sourceType: 'web',
+      citable: false,
+      resultId: 'res:web:https://example.com/photosynthesis',
+      snippet: '摘要正文',
+      sourceFacts: { url: 'https://example.com/photosynthesis', title: '光合作用简介' },
+    });
+    const summaryAlias = `src_${summaryCandidate.aliasOrdinal}`;
+
+    const readPageDeps: ReadPageDeps = {
+      registry: {
+        candidateByAlias: registryStore.candidateByAlias,
+        attemptById: registryStore.attemptById,
+        insertAttempt: registryStore.insertAttempt,
+        settleAttempt: registryStore.settleAttempt,
+        registerCandidate: registryStore.registerCandidate,
+        candidatesByAction: registryStore.candidatesByAction,
+        completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
+        deriveBudgetState: registryStore.deriveBudgetState,
+      },
+      readWebpage: async () => ({
+        content: [
+          '光合作用是植物利用光能将二氧化碳和水转化为有机物并释放氧气的过程，'
+            + '这一过程主要发生在叶绿体中，光合作用效率受光照强度和温度影响很大。',
+          '这道菜的做法并不复杂，先将食材切块焯水，再下锅翻炒调味即可，关键是掌握好火候。',
+        ].join('\n\n'),
+        truncated: false,
+      }),
+    };
+    const readResult = await executeReadPage(
+      { session, turnIndex: 1, call: { toolUseId: 'tu-1', input: { alias: summaryAlias }, ordinal: 1 } },
+      readPageDeps,
+    );
+    expect(readResult.status).toBe('ok');
+    expect(readResult.candidates[0].citable).toBe(true);
+    const passageAlias = readResult.candidates[0].alias;
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: `光合作用发生在叶绿体中。[[cite:${passageAlias}]]`,
+      },
+      makeDeps(),
+    );
+    expect(outcome.ok).toBe(true);
+    expect(outcome.citations).toHaveLength(1);
+    expect(outcome.citations[0].alias).toBe(passageAlias);
+  });
+});

@@ -185,6 +185,33 @@ export async function seenEffectiveFingerprints(researchSessionId: string): Prom
   }
 }
 
+/**
+ * BEV-373：read_page 判重的定点查询——同会话内已成功读取（status='completed'）过同一
+ * canonical URL 的 attempt。查不到（含 rejected/failed/empty/running）都算「没读过」，
+ * 让模型能对同一 URL 重试——只有真正拿到过段落的一次 attempt 才值得复用。
+ */
+export async function completedReadPageAttemptByUrl(
+  researchSessionId: string,
+  canonicalUrl: string,
+): Promise<SearchAttemptRecord | null> {
+  const db = await agentDb();
+  if (!db) return null;
+  try {
+    const rows = await db.select<AttemptRow[]>(
+      `SELECT action_id, research_session_id, turn_index, tool, query, query_fingerprint,
+              target_refs, status, error_code
+         FROM agent_search_attempts
+        WHERE research_session_id = ? AND tool = 'read_page' AND query_fingerprint = ? AND status = 'completed'
+        ORDER BY created_at ASC LIMIT 1`,
+      [researchSessionId, canonicalUrl],
+    );
+    return rows[0] ? rowToAttempt(rows[0]) : null;
+  } catch (e) {
+    console.warn('[agentV2] completedReadPageAttemptByUrl 失败:', e);
+    return null;
+  }
+}
+
 // ── 候选证据别名登记 ──────────────────────────────────────────────────────
 
 interface CandidateRow {

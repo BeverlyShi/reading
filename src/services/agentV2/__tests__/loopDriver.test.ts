@@ -179,6 +179,8 @@ async function setup(opts: SetupOptions = {}) {
       candidatesByAction: registryStore.candidatesByAction,
       seenEffectiveFingerprints: registryStore.seenEffectiveFingerprints,
       deriveBudgetState: registryStore.deriveBudgetState,
+      candidateByAlias: registryStore.candidateByAlias,
+      completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
     },
     resolveResources: async () => resources,
     webAvailable: async () => true,
@@ -187,6 +189,7 @@ async function setup(opts: SetupOptions = {}) {
       results: opts.webResultsByQuery?.[action.query] ?? [],
       unavailable: false,
     }),
+    readWebpage: async () => null,
   };
 
   const deps: ResearcherLoopDeps = {
@@ -311,7 +314,7 @@ describe('run · 多轮', () => {
 // ── 3. 工具注册状态机 ────────────────────────────────────────────────────
 
 describe('run · 工具注册状态机', () => {
-  it('正常轮：tools 含 search_books/search_web/submit_answer，无强制 toolChoice', async () => {
+  it('正常轮：tools 含 search_books/search_web/read_page/submit_answer，无强制 toolChoice', async () => {
     const { deps, capturedCalls } = await setup({
       scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
     });
@@ -319,7 +322,7 @@ describe('run · 工具注册状态机', () => {
     await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
 
     const names = (capturedCalls[0].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
-    expect(names).toEqual(['search_books', 'search_web', 'submit_answer']);
+    expect(names).toEqual(['read_page', 'search_books', 'search_web', 'submit_answer']);
     expect(capturedCalls[0].toolChoice).toBeUndefined();
   });
 
