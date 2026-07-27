@@ -316,8 +316,17 @@ export function createResearchService(
 
       // 'stalled'：督导排不出任何新方向（过滤重复后为空）——已到证据边界，与 'rounds' 走同一条 partial 收口路径。
       let exit: 'complete' | 'budget' | 'rounds' | 'stalled' = 'rounds';
+      // 连续零增量轮计数（见下方 A：本批命中全部已在 resultCache 中时 +1，否则清零）。
+      let zeroIncrementRounds = 0;
 
-      for (let round = 0; round < MAX_SUPERVISOR_ROUNDS; round += 1) {
+      // 上限按当前问题数收缩（Math.min 与 MAX_SUPERVISOR_ROUNDS 二者取小）：单问题场景不该
+      // 陪 5 问题计划一起空转到 6 轮。questions 可能被下方「应用计划增量」中途拉长，
+      // 故不能提前算好存成常量，让 for 循环条件每轮用当前 questions.length 重新求值。
+      for (
+        let round = 0;
+        round < Math.min(MAX_SUPERVISOR_ROUNDS, questions.length * 2 + 1);
+        round += 1
+      ) {
         if (pendingActions.length > 0 && outOfBudget()) {
           exit = 'budget';
           break;
@@ -342,11 +351,20 @@ export function createResearchService(
           : [];
         if (traceReal && batch.length > 0) traceV2SearchBatch(round + 1, batch);
         budget.searchCalls -= actions.length;
+        // 本批新增命中数：在 cacheResult 落入缓存之前统计，否则「是否已见过」的判断就没了依据。
+        let newHitCount = 0;
         for (const outcome of batch) {
-          for (const result of outcome.results) cacheResult(result);
+          for (const result of outcome.results) {
+            if (!resultCache.has(result.resultRef)) newHitCount += 1;
+            cacheResult(result);
+          }
           // 命中进了缓存就改变了这个问题的落库载荷，哪怕它的状态还没被评估过
           if (outcome.results.length > 0) dirty.add(outcome.action.questionId);
         }
+        // 零增量强制收口（方案 A）：真执行了检索（batch 非空）但一条新命中都没有，计一次；
+        // 只要有新命中或本轮压根没检索（续跑起势的空批次），清零——查询措辞怎么变，
+        // 「结果全部见过」是代码能直接裁决的硬信号，绕不过。
+        zeroIncrementRounds = batch.length > 0 && newHitCount === 0 ? zeroIncrementRounds + 1 : 0;
 
         // 联网在本轮断了：把 web 从可用来源里摘掉，Supervisor 之后排不出联网动作。
         // 两条腿都没了就直接以 tool_unavailable 收口，而不是继续空转到预算见底、
@@ -515,6 +533,13 @@ export function createResearchService(
         // continue，但过滤后一条新方向都不剩：督导已排不出任何未搜过的方向，
         // 等于到了证据边界，强制收口——按现有证据走 partial，别空转到轮次上限。
         if (freshActions.length === 0) {
+          exit = 'stalled';
+          break;
+        }
+        // 第二个零增量轮：督导仍判 continue、还排得出「没搜过」的新方向，但连续两轮
+        // 实际检索都没带来新命中——说明它在同一批材料上换措辞空转，代码接管收口，
+        // 不再给第三次机会（第一个零增量轮已经放行过一次基于现有材料判断的机会）。
+        if (zeroIncrementRounds >= 2) {
           exit = 'stalled';
           break;
         }

@@ -149,12 +149,12 @@ describe('buildSupervisorPayload', () => {
   });
 
   it('snippet 超预算时裁剪并标记——每轮重建 × 6 轮，不裁会把上下文撑爆', () => {
-    const long = { ...result, snippet: '尺'.repeat(600) };
+    const long = { ...result, snippet: '尺'.repeat(1000) };
     const payload = buildSupervisorPayload({
       ...context,
       batch: [{ ...context.batch[0], results: [long] }],
     });
-    expect(payload).not.toContain('尺'.repeat(600));
+    expect(payload).not.toContain('尺'.repeat(1000));
     expect(payload).toContain('snippetTruncated');
   });
 

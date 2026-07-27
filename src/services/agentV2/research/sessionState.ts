@@ -60,11 +60,15 @@ export interface HydratedSession {
   resultCache: Map<string, NormalizedSearchResult>;
 }
 
-const EMPTY_SESSION: HydratedSession = {
-  states: new Map(),
-  questions: [],
-  resultCache: new Map(),
-};
+/**
+ * 必须每次新建，不能用模块级常量：researchService 拿到返回值后直接往 states 与
+ * resultCache 里写。共享同一份 Map 会让每个新会话继承此前所有会话的命中缓存与问题
+ * 状态——decisionValidation 的 knownResultRefs 据此把陈旧 ref 当合法，零增量判定也
+ * 会把首轮命中误记为「已见过」。
+ */
+function emptySession(): HydratedSession {
+  return { states: new Map(), questions: [], resultCache: new Map() };
+}
 
 /**
  * 把持久化的进展与载荷合成回内存态。
@@ -80,7 +84,7 @@ export function hydrateSession(
   payloads: Map<string, unknown>,
 ): HydratedSession {
   const rows = persisted?.questions ?? [];
-  if (rows.length === 0) return EMPTY_SESSION;
+  if (rows.length === 0) return emptySession();
 
   const states = new Map<string, ResearchQuestionState>();
   const questions: ResearchPlanQuestion[] = [];
@@ -91,7 +95,7 @@ export function hydrateSession(
       console.warn(
         `[agentV2] 研究会话载荷不可用（questionId=${state.questionId}），放弃续跑并重新规划`,
       );
-      return EMPTY_SESSION;
+      return emptySession();
     }
     states.set(state.questionId, {
       ...state,

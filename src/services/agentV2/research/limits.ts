@@ -26,6 +26,8 @@ export const DEFAULT_RESEARCH_BUDGET: ResearchBudget = {
 /**
  * Supervisor 最多督导几轮。触顶不算失败——已有证据就按 partial 收口交给作答环，
  * 让用户看到「查到了这些、还差这些」，比空转到预算见底有用得多。
+ * 实际生效的轮次上限按问题数收缩，见 researchService.ts 主循环（单问题计划不该陪多
+ * 问题计划一起跑满这个上限）。
  */
 export const MAX_SUPERVISOR_ROUNDS = 6;
 
