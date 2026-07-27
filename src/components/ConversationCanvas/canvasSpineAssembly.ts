@@ -9,6 +9,7 @@ import type { Node, Edge } from '@xyflow/react';
 import type { CanvasCluster } from '../../services/canvasService';
 import type { IslandLayout } from './canvasIslands';
 import { cluNodeId } from './canvasTree';
+import { UNASSIGNED_ISLAND } from './constants';
 
 /**
  * 收集簇的祖先链（沿 parentClusterId 上溯到根）。
@@ -32,17 +33,56 @@ export function collectLineage(
 }
 
 /**
+ * 计算每个簇的「有效」所属岛（裸岛 id，无 'island:' 前缀）。
+ *
+ * 顶层簇取自身 islandId（为空或不在 knownIslandIds 内则归 UNASSIGNED_ISLAND，
+ * 与 useIslandLayout.clustersByIsland 同口径）；子簇沿 parentClusterId 继承顶层祖先的归属。
+ * 用于拖岛时把位移扇出给同岛成员节点（canvasDragSync.ts）。
+ *
+ * @param clusters 全量簇（跨岛）
+ * @param knownIslandIds 当前范围内真实存在的岛 id 集合（store 的 islands 列表）
+ */
+export function computeClusterIslandMap(
+  clusters: CanvasCluster[],
+  knownIslandIds: Set<string>,
+): Map<string, string> {
+  const childrenOf = new Map<string, CanvasCluster[]>();
+  for (const c of clusters) {
+    if (c.parentClusterId == null) continue;
+    const arr = childrenOf.get(c.parentClusterId);
+    if (arr) arr.push(c); else childrenOf.set(c.parentClusterId, [c]);
+  }
+  const result = new Map<string, string>();
+  for (const top of clusters) {
+    if (top.parentClusterId != null) continue;
+    const islandId = top.islandId && knownIslandIds.has(top.islandId) ? top.islandId : UNASSIGNED_ISLAND;
+    const stack: CanvasCluster[] = [top];
+    const seen = new Set<string>(); // 防环（父子链正常应为树，防御异常数据成环）
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      if (seen.has(cur.id)) continue;
+      seen.add(cur.id);
+      result.set(cur.id, islandId);
+      for (const ch of childrenOf.get(cur.id) ?? []) stack.push(ch);
+    }
+  }
+  return result;
+}
+
+/**
  * 为树形岛的可见簇生成 treeStation 节点对象。
  *
  * @param islandLayout 岛布局数据（含 stations、hiddenCounts）
  * @param clusters 该岛全部簇（含后代）
  * @param clusterById 簇 id → CanvasCluster 映射（算真实深度用）
+ * @param clusterIslandMap 簇 id → 裸岛 id（computeClusterIslandMap 预算好的 Map；拖岛扇出用，可选）
  * @returns RF 节点对象数组
  */
 export function buildStationNodes(
   islandLayout: IslandLayout | null,
   clusters: CanvasCluster[],
   clusterById: Map<string, CanvasCluster>,
+  clusterIslandMap?: Map<string, string>,
 ): Node[] {
   if (!islandLayout?.stations) return [];
 
@@ -100,6 +140,7 @@ export function buildStationNodes(
         cluster,
         hasChildren,
         depth,
+        islandId: clusterIslandMap?.get(cluster.id),
       },
     });
   }
