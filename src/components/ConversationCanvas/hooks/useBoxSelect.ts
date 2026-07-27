@@ -8,11 +8,11 @@
  * 选中判定（公民统一后语义）：「节点」=单簇岛（含卡）与选框**相交**即选中；
  * 「簇」=多簇岛/空簇岛须**整块被圈进**才选中（防圈节点时误伤旁边的底板）。
  *
- * 收尾菜单跟手（松手位置弹出）：纯节点 → 「成簇」（+ 二期批量删除占位）；含簇 → 二期批量删除占位。
+ * 方案 A 收尾工具条贴住选中项包围盒上沿：纯节点 → 「成簇 / 删除 / 取消」；含簇 → 「删除 / 取消」。
  * 成簇 = store.formIslandFromNotes（新岛「新分组」收编 N 个单卡簇，同级并列、按空间顺序排序），
  * 完成后岛名自动进入命名（autoEditIslandId）。
  */
-import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
@@ -20,6 +20,42 @@ import { UNASSIGNED_ISLAND } from '../constants';
 import type { buildIslandLayout } from '../canvasIslands';
 
 const MIN_BOX = 8; // 小于此像素的框视为误触（不弹菜单不选中）
+
+export interface BoxSelectionCandidate {
+  id: string;
+  clusterId: string | null;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  isNote: boolean;
+}
+
+export function selectBoxCandidates(
+  box: { x1: number; y1: number; x2: number; y2: number },
+  candidates: BoxSelectionCandidate[],
+) {
+  const selected = candidates.filter(candidate => {
+    const intersects = candidate.x < box.x2
+      && candidate.x + candidate.w > box.x1
+      && candidate.y < box.y2
+      && candidate.y + candidate.h > box.y1;
+    const contained = candidate.x >= box.x1
+      && candidate.y >= box.y1
+      && candidate.x + candidate.w <= box.x2
+      && candidate.y + candidate.h <= box.y2;
+    return candidate.isNote ? intersects : contained;
+  });
+  const notes = selected
+    .filter(candidate => candidate.isNote && candidate.clusterId)
+    .sort((a, b) => (a.y - b.y) || (a.x - b.x));
+
+  return {
+    selected,
+    noteClusterIds: notes.map(candidate => candidate.clusterId!),
+    hasClusterIsland: selected.some(candidate => !candidate.isNote),
+  };
+}
 
 export interface BoxSelectResult {
   /** 命中的「节点」的簇 id（已按空间顺序 y→x 排好，成簇的同级次序） */
@@ -37,7 +73,7 @@ export interface BoxSelectResult {
 }
 
 export function useBoxSelect(opts: {
-  wrapperRef: RefObject<HTMLDivElement | null>;
+  wrapperElement: HTMLDivElement | null;
   /** islandMode 全览且非策展时才可用 */
   enabled: boolean;
   islandLayout: ReturnType<typeof buildIslandLayout> | null;
@@ -45,13 +81,14 @@ export function useBoxSelect(opts: {
   cardCountByIsland: Map<string, number>;
   setAutoEditIslandId: Dispatch<SetStateAction<string | null>>;
 }) {
-  const { wrapperRef, enabled, islandLayout, totalClusterCountByIsland, cardCountByIsland, setAutoEditIslandId } = opts;
-  const { screenToFlowPosition } = useReactFlow();
+  const { wrapperElement, enabled, islandLayout, totalClusterCountByIsland, cardCountByIsland, setAutoEditIslandId } = opts;
+  const { screenToFlowPosition, flowToScreenPosition } = useReactFlow();
   const formIslandFromNotes = useCanvasStore(s => s.formIslandFromNotes);
 
   const [armed, setArmed] = useState(false);
   /** 拖框中的选框（wrapper 内坐标，仅视觉） */
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [previewIslandIds, setPreviewIslandIds] = useState<Set<string> | null>(null);
   const [result, setResult] = useState<BoxSelectResult | null>(null);
 
   // 拖框过程量（screen 坐标）；listener 内自取，避免依赖闭包
@@ -67,68 +104,87 @@ export function useBoxSelect(opts: {
 
   // 武装态光标
   useEffect(() => {
-    const el = wrapperRef.current;
+    const el = wrapperElement;
     if (!el) return;
     el.style.cursor = armed ? 'crosshair' : '';
     return () => { el.style.cursor = ''; };
-  }, [armed, wrapperRef]);
+  }, [armed, wrapperElement]);
 
-  // 圈选判定：松手时按 flow 坐标对全部岛做几何裁决
-  const finalize = useCallback((upClientX: number, upClientY: number, box: { x: number; y: number; w: number; h: number }) => {
-    const el = wrapperRef.current;
+  // 拖框预览与松手结果共用同一套几何裁决，避免预选反馈和最终选择不一致。
+  const resolveSelection = useCallback((box: { x: number; y: number; w: number; h: number }) => {
+    const el = wrapperElement;
     const layout = layoutRef.current;
-    if (!el || !layout) return;
+    if (!el || !layout) return null;
     const rect = el.getBoundingClientRect();
-    // 选框两角 → flow 坐标（screenToFlowPosition 吃 client 坐标）
     const p1 = screenToFlowPosition({ x: rect.left + box.x, y: rect.top + box.y });
     const p2 = screenToFlowPosition({ x: rect.left + box.x + box.w, y: rect.top + box.y + box.h });
     const fx1 = Math.min(p1.x, p2.x), fy1 = Math.min(p1.y, p2.y);
     const fx2 = Math.max(p1.x, p2.x), fy2 = Math.max(p1.y, p2.y);
 
     const clusters = useCanvasStore.getState().clusters;
-    const notes: Array<{ clusterId: string; x: number; y: number }> = [];
-    const islandIds = new Set<string>();
-    let hasClusterIsland = false;
-    let originX = Infinity, originY = Infinity;
-
-    for (const ib of layout.islands) {
-      if (ib.id === UNASSIGNED_ISLAND) continue;
+    const rootClusterByIsland = new Map(
+      clusters
+        .filter(cluster => cluster.parentClusterId == null && cluster.islandId)
+        .map(cluster => [cluster.islandId!, cluster]),
+    );
+    const candidates = layout.islands.flatMap<BoxSelectionCandidate>(ib => {
+      if (ib.id === UNASSIGNED_ISLAND) return [];
       const total = countsRef.current.total.get(ib.id) ?? 0;
       const cards = countsRef.current.cards.get(ib.id) ?? 0;
-      const isNote = total === 1 && cards >= 1; // 单簇有卡岛=「节点」；空簇岛/多簇岛=「簇」
-      const intersects = ib.x < fx2 && ib.x + ib.w > fx1 && ib.y < fy2 && ib.y + ib.h > fy1;
-      const contained = ib.x >= fx1 && ib.y >= fy1 && ib.x + ib.w <= fx2 && ib.y + ib.h <= fy2;
-      if (isNote ? intersects : contained) {
-        islandIds.add(ib.id);
-        if (isNote) {
-          const c = clusters.find(cl => cl.islandId === ib.id && cl.parentClusterId == null);
-          if (c) notes.push({ clusterId: c.id, x: ib.x, y: ib.y });
-          originX = Math.min(originX, ib.x);
-          originY = Math.min(originY, ib.y);
-        } else {
-          hasClusterIsland = true;
-        }
-      }
-    }
-
-    if (islandIds.size === 0) return; // 空框静默退出
-    // 同级次序 = 框选时的空间顺序（y 优先、x 次之——阅读序）
-    notes.sort((a, b) => (a.y - b.y) || (a.x - b.x));
-    setResult({
-      noteClusterIds: notes.map(n => n.clusterId),
-      islandIds,
-      hasClusterIsland,
-      menuX: upClientX - rect.left,
-      menuY: upClientY - rect.top,
-      originX: Number.isFinite(originX) ? originX : 0,
-      originY: Number.isFinite(originY) ? originY : 0,
+      const cluster = total === 1 && cards >= 1
+        ? rootClusterByIsland.get(ib.id)
+        : null;
+      return [{
+        id: ib.id,
+        clusterId: cluster?.id ?? null,
+        x: ib.x,
+        y: ib.y,
+        w: ib.w,
+        h: ib.h,
+        isNote: total === 1 && cards >= 1,
+      }];
     });
-  }, [wrapperRef, screenToFlowPosition]);
+    const selection = selectBoxCandidates({ x1: fx1, y1: fy1, x2: fx2, y2: fy2 }, candidates);
+    if (selection.selected.length === 0) return null;
+    return selection;
+  }, [wrapperElement, screenToFlowPosition]);
+
+  // 圈选判定：松手时固化选中集，并把工具条锚到选区上沿中点。
+  const finalize = useCallback((box: { x: number; y: number; w: number; h: number }) => {
+    const el = wrapperElement;
+    const selection = resolveSelection(box);
+    if (!el || !selection) return;
+    const islandIds = new Set(selection.selected.map(candidate => candidate.id));
+    const minX = Math.min(...selection.selected.map(candidate => candidate.x));
+    const minY = Math.min(...selection.selected.map(candidate => candidate.y));
+    const maxX = Math.max(...selection.selected.map(candidate => candidate.x + candidate.w));
+    const anchor = flowToScreenPosition({ x: (minX + maxX) / 2, y: minY });
+    const rect = el.getBoundingClientRect();
+
+    setResult({
+      noteClusterIds: selection.noteClusterIds,
+      islandIds,
+      hasClusterIsland: selection.hasClusterIsland,
+      menuX: Math.max(140, Math.min(el.clientWidth - 140, anchor.x - rect.left)),
+      menuY: Math.max(56, anchor.y - rect.top - 8),
+      originX: minX,
+      originY: minY,
+    });
+  }, [wrapperElement, resolveSelection, flowToScreenPosition]);
 
   // 起框：wrapper 捕获阶段拦 pointerdown（armed 或 Shift），卡片交互整体让位
   useEffect(() => {
-    const el = wrapperRef.current;
+    const el = wrapperElement;
     if (!el || !enabled) return;
+
+    // React Flow 的 d3-zoom 监听 mousedown；WKWebView 不保证 pointerdown.preventDefault()
+    // 会抑制后续兼容鼠标事件。武装 / Shift 框选时须额外拦住 mousedown，否则两套手势会同时启动，
+    // 最终表现为选框不出现、画布仍被拖动。
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0 || !(armedRef.current || e.shiftKey)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
 
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
@@ -136,6 +192,7 @@ export function useBoxSelect(opts: {
       e.preventDefault();
       e.stopPropagation();
       setResult(null);
+      setPreviewIslandIds(null);
       const rect = el.getBoundingClientRect();
       dragRef.current = { sx: e.clientX, sy: e.clientY };
       setMarquee({ x: e.clientX - rect.left, y: e.clientY - rect.top, w: 0, h: 0 });
@@ -145,31 +202,50 @@ export function useBoxSelect(opts: {
         if (!d) return;
         const x = Math.min(d.sx, ev.clientX) - rect.left;
         const y = Math.min(d.sy, ev.clientY) - rect.top;
-        setMarquee({ x, y, w: Math.abs(ev.clientX - d.sx), h: Math.abs(ev.clientY - d.sy) });
+        const nextMarquee = { x, y, w: Math.abs(ev.clientX - d.sx), h: Math.abs(ev.clientY - d.sy) };
+        setMarquee(nextMarquee);
+        const preview = resolveSelection(nextMarquee);
+        setPreviewIslandIds(preview ? new Set(preview.selected.map(candidate => candidate.id)) : null);
       };
       const onUp = (ev: PointerEvent) => {
         document.removeEventListener('pointermove', onMove);
         document.removeEventListener('pointerup', onUp);
+        document.removeEventListener('pointercancel', onCancel);
         const d = dragRef.current;
         dragRef.current = null;
         setMarquee(null);
+        setPreviewIslandIds(null);
         setArmed(false); // 一次性模式：框完自动退出
         if (!d) return;
         const w = Math.abs(ev.clientX - d.sx), h = Math.abs(ev.clientY - d.sy);
         if (w < MIN_BOX && h < MIN_BOX) return; // 误触
-        finalize(ev.clientX, ev.clientY, {
+        finalize({
           x: Math.min(d.sx, ev.clientX) - rect.left,
           y: Math.min(d.sy, ev.clientY) - rect.top,
           w, h,
         });
       };
+      const onCancel = () => {
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onUp);
+        document.removeEventListener('pointercancel', onCancel);
+        dragRef.current = null;
+        setMarquee(null);
+        setPreviewIslandIds(null);
+        setArmed(false);
+      };
       document.addEventListener('pointermove', onMove);
       document.addEventListener('pointerup', onUp);
+      document.addEventListener('pointercancel', onCancel);
     };
 
+    el.addEventListener('mousedown', onMouseDown, { capture: true });
     el.addEventListener('pointerdown', onDown, { capture: true });
-    return () => el.removeEventListener('pointerdown', onDown, { capture: true });
-  }, [enabled, wrapperRef, finalize]);
+    return () => {
+      el.removeEventListener('mousedown', onMouseDown, { capture: true });
+      el.removeEventListener('pointerdown', onDown, { capture: true });
+    };
+  }, [enabled, wrapperElement, finalize, resolveSelection]);
 
   // Esc：武装/拖框/菜单三态随时退（capture + preventDefault，画布 Esc 级联按 defaultPrevented 让行）
   useEffect(() => {
@@ -179,6 +255,7 @@ export function useBoxSelect(opts: {
       e.preventDefault();
       dragRef.current = null;
       setMarquee(null);
+      setPreviewIslandIds(null);
       setArmed(false);
       setResult(null);
     };
@@ -238,5 +315,5 @@ export function useBoxSelect(opts: {
     });
   }, [result]);
 
-  return { armed, setArmed, marquee, result, clearResult, confirmFormCluster, confirmBatchDelete };
+  return { armed, setArmed, marquee, previewIslandIds, result, clearResult, confirmFormCluster, confirmBatchDelete };
 }
