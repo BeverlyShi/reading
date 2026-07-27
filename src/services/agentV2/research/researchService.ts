@@ -54,6 +54,7 @@ import { searchWeb, type WebSearchOutcome } from './tools/searchWeb';
 import { createPlannerService } from './plannerService';
 import { createSupervisorService, type ResearchSupervisorService } from './supervisorService';
 import type { PlannerService } from '../services';
+import { traceV2PlannerIO, traceV2SearchBatch, traceV2SupervisorIO } from '../traceAdapter';
 
 export interface ResearchServiceDeps {
   planner: PlannerService;
@@ -139,6 +140,11 @@ export function createResearchService(
   overrides: Partial<ResearchServiceDeps> & { apiKey?: string } = {},
 ): ResearchService {
   const deps = { ...defaults(overrides.apiKey), ...overrides };
+
+  // 只在默认真实路径打点：单测注入 planner/supervisor/search 桩，不吃 console 噪音与落盘
+  // （与 probeService 的 opts.complete ? undefined 同约定）
+  const traceReal = !overrides.planner && !overrides.supervisor
+    && !overrides.searchBooks && !overrides.searchWeb;
 
   return {
     async research(input: ResearchInput): Promise<ResearchPhaseResult> {
@@ -226,6 +232,17 @@ export function createResearchService(
           researchSessionId,
           allowedSources: capabilities.allowedSources,
         });
+        if (traceReal) {
+          traceV2PlannerIO(
+            {
+              resolvedQuestion: decision.resolvedQuestion,
+              resourceLabels: resources.map(r => r.label),
+              allowedSources: capabilities.allowedSources,
+              budget: { searchCalls: budget.searchCalls, timeMs: budget.timeMs },
+            },
+            plan,
+          );
+        }
         questions = plan.questions;
         pendingActions = plan.initialActions;
         for (const question of questions) states.set(question.questionId, newQuestionState(question.questionId));
@@ -323,6 +340,7 @@ export function createResearchService(
         const batch = actions.length > 0
           ? await executeSearchBatch(actions, runAction, { signal: input.signal })
           : [];
+        if (traceReal && batch.length > 0) traceV2SearchBatch(round + 1, batch);
         budget.searchCalls -= actions.length;
         for (const outcome of batch) {
           for (const result of outcome.results) cacheResult(result);
@@ -387,6 +405,8 @@ export function createResearchService(
               ),
             },
           });
+
+        if (traceReal) traceV2SupervisorIO(round + 1, supervised);
 
         // ── 应用评估 ──
         const outcomeByQuestion = new Map(

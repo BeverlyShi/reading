@@ -7,9 +7,15 @@
  * （token 级噪音），事件本身照常落盘。
  */
 
-import type { AgentRuntimeEvent, ProbeContext, ProbeDecision, RefLabel } from './protocol';
+import type {
+  AgentRuntimeEvent, ProbeContext, ProbeDecision, RefLabel,
+  ResearchPlan, ResearchSupervisorDecision, SearchActionOutcome,
+} from './protocol';
 import type { AgentEventSink } from './services';
-import { sinkAgentRuntimeEvent, sinkProbeIO, sinkTurnStart } from '../aiChatTraceSink';
+import {
+  sinkAgentRuntimeEvent, sinkProbeIO, sinkTurnStart,
+  sinkResearchPlannerIO, sinkResearchSearchBatch, sinkResearchSupervisorIO,
+} from '../aiChatTraceSink';
 
 function consoleEnabled(): boolean {
   return import.meta.env.DEV
@@ -70,6 +76,80 @@ export function traceV2ProbeIO(context: ProbeContext, decision: ProbeDecision): 
       }
     : focus;
   void sinkProbeIO(focusForSink, context.task.userMessage, decision);
+}
+
+export interface PlannerTraceInput {
+  resolvedQuestion?: string;
+  resourceLabels: string[];
+  allowedSources: readonly string[];
+  budget: { searchCalls: number; timeMs: number };
+}
+
+/** 研究环 Planner 输入/输出打点。console 打摘要，NDJSON 落全量 plan。 */
+export function traceV2PlannerIO(input: PlannerTraceInput, plan: ResearchPlan): void {
+  if (consoleEnabled()) {
+    console.log(
+      `[规划输入] resolvedQuestion=${input.resolvedQuestion ?? '无'}`
+      + ` · 资源=${input.resourceLabels.length}项${input.resourceLabels.length > 0 ? `（${input.resourceLabels.join('、')}）` : ''}`
+      + ` · 来源=${input.allowedSources.join('/') || '无'} · 预算=${input.budget.searchCalls}次/${Math.round(input.budget.timeMs / 1000)}s`,
+    );
+    console.log(
+      `[规划输出] ${plan.planType} · ${plan.questions.length}问题 · 初始动作 ${plan.initialActions.length}个`,
+    );
+    plan.questions.forEach((q, i) => {
+      console.log(`[规划] q${i + 1}: ${q.question.length > 120 ? `${q.question.slice(0, 120)}…` : q.question}`);
+    });
+    plan.initialActions.forEach(a => {
+      console.log(`[规划] → ${a.source} "${a.query}"`);
+    });
+  }
+  void sinkResearchPlannerIO(input, plan);
+}
+
+/** 每轮检索批打点。console 打 query→命中数，NDJSON 落 outcome（原文截 300 字）。 */
+export function traceV2SearchBatch(round: number, batch: SearchActionOutcome[]): void {
+  if (consoleEnabled()) {
+    console.log(`[检索批] 第 ${round} 轮 · ${batch.length} 个动作`);
+    batch.forEach(o => {
+      const tag = o.status === 'ok' ? `${o.results.length}命中` : o.status; // empty / failed
+      console.log(`[检索] ${o.action.source} "${o.action.query}" → ${tag}`);
+    });
+  }
+  const trimmed = batch.map(o => ({
+    action: o.action,
+    status: o.status,
+    ...(o.error ? { error: o.error } : {}),
+    results: o.results.map(r => ({
+      resultRef: r.resultRef,
+      questionId: r.questionId,
+      source: r.source,
+      title: r.title,
+      snippet: r.snippet,
+      citable: r.citable,
+      ...(r.book ? { book: { ...r.book, text: r.book.text.length > SELECTION_PREVIEW_MAX ? `${r.book.text.slice(0, SELECTION_PREVIEW_MAX)}…` : r.book.text } } : {}),
+      ...(r.web ? { web: { ...r.web, excerpt: r.web.excerpt && r.web.excerpt.length > SELECTION_PREVIEW_MAX ? `${r.web.excerpt.slice(0, SELECTION_PREVIEW_MAX)}…` : r.web.excerpt } } : {}),
+    })),
+  }));
+  void sinkResearchSearchBatch(round, trimmed);
+}
+
+/** 研究环 Supervisor 输入/输出打点。输入（本批命中）已由 traceV2SearchBatch 打过，此处只打决策。 */
+export function traceV2SupervisorIO(round: number, decision: ResearchSupervisorDecision): void {
+  if (consoleEnabled()) {
+    console.log(
+      `[督导] 第 ${round} 轮 · ${decision.kind} · 评估 ${decision.questionEvaluations.length}`
+      + ` · 新证据 ${decision.evidenceRegistrations.length} · nextActions ${decision.nextActions.length}`
+      + `${decision.planPatch ? ` · 追加问题 ${decision.planPatch.addQuestions.length}` : ''}`,
+    );
+    decision.questionEvaluations.forEach(e => {
+      console.log(`[督导] ${e.questionId} → ${e.status}/${e.outcome}${e.findingSummary ? ` · ${e.findingSummary.slice(0, 80)}` : ''}`);
+    });
+    decision.evidenceRegistrations.forEach(r => {
+      console.log(`[督导证据] ${r.resultRef} ${r.relation}: ${r.claim.length > 80 ? `${r.claim.slice(0, 80)}…` : r.claim}`);
+    });
+    if (decision.message) console.log(`[督导] message: ${decision.message}`);
+  }
+  void sinkResearchSupervisorIO(round, decision);
 }
 
 function describe(event: AgentRuntimeEvent): string | null {

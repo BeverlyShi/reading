@@ -76,7 +76,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'research_planner_io' | 'research_search_batch' | 'research_supervisor_io';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -153,6 +153,13 @@ export interface TraceRecord {
   probeUserMessage?: string; // 本轮用户消息
   probeFocus?: unknown; // 冻结的焦点（selection.preview 已截断）
   probeDecision?: unknown; // 归一化后的 ProbeDecision 全量
+  // kind=research_planner_io 的字段（研究环 Planner 输入/输出）
+  researchPlannerInput?: unknown; // { resolvedQuestion, resourceLabels, allowedSources, budget }
+  researchPlan?: unknown;         // ResearchPlan 全量
+  // kind=research_search_batch 的字段（每轮检索批，命中原文已截 300 字）
+  researchSearchBatch?: unknown;  // 归一化后的 outcome 数组
+  // kind=research_supervisor_io 的字段（研究环 Supervisor 决策全量）
+  researchSupervisorDecision?: unknown; // ResearchSupervisorDecision 全量
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -280,6 +287,48 @@ export async function sinkProbeIO(
     probeUserMessage: truncate(userMessage, 500),
     probeFocus: focus,
     probeDecision: decision,
+  });
+}
+
+/** 研究环 Planner 输入/输出落盘（研究环自我迭代 §3.7 trace 补盲的规划部分）。 */
+export async function sinkResearchPlannerIO(input: unknown, plan: unknown): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'research_planner_io',
+    researchPlannerInput: input,
+    researchPlan: plan,
+  });
+}
+
+/**
+ * 每轮检索批落盘。命中原文（book.text / web.excerpt）截前 300 字——与 probe 的
+ * selection.preview 同口径，否则一轮 20 个动作的整段 chunk 会把 NDJSON 撑爆。
+ */
+export async function sinkResearchSearchBatch(round: number, batch: unknown): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'research_search_batch',
+    round,
+    researchSearchBatch: batch, // 调用方（traceAdapter）已做 300 字截断
+  });
+}
+
+/** 研究环 Supervisor 决策全量落盘。 */
+export async function sinkResearchSupervisorIO(round: number, decision: unknown): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'research_supervisor_io',
+    round,
+    researchSupervisorDecision: decision,
   });
 }
 
