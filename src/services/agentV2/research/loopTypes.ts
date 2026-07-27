@@ -20,23 +20,33 @@ import type {
 } from '../services';
 import type { ToolExecutorDeps, ToolExecutorRegistryDeps } from './toolExecutor';
 
-/** guard.check 的裁决：'continue' 正常；'force_closure' 换收口工具集；blocked 直接终止研究 */
+/**
+ * guard.check 的裁决：'continue' 正常；{ forceClosure } 换收口工具集（dimension 是触发维度，
+ * 供持久化标记 termination_reason 用，见 research/loopGuard.ts）；{ blocked } 直接终止研究。
+ *
+ * BEV-375：forceClosure 从 BEV-372 的字面量 'force_closure' 改为携带 dimension 的对象——
+ * 真正会触发的实现（research/loopGuard.ts）需要把「轮次耗尽」「检索耗尽」「连续无进展」等
+ * 触发原因持久化进 termination_reason，字面量没有余地携带这个信息。LoopGuard 是 BEV-372
+ * 引入的内部契约，只有默认实现（neverStopGuard）与测试用到，这里同步改。
+ */
 export type LoopGuardVerdict =
   | 'continue'
-  | 'force_closure'
+  | { forceClosure: { dimension: string } }
   | { blocked: { reasonCode: string; message: string } };
 
 /**
- * BEV-375 的钩子：本 issue 只定义接口 + 默认永续实现（见 loopDriver.ts 的 neverStopGuard）。
- * turnCount/budget 取自 deriveBudgetState；lastTurnNewCandidates 是上一轮新登记候选数，
- * 供未来的停滞检测使用，本 issue 的默认实现不读它。
+ * BEV-375：turnCount/budget 取自 deriveBudgetState；lastTurnNewCandidates 是上一轮新登记
+ * 候选数（内存传递，供实现方便直接判断"刚跑完这一轮"，但真正的连续无进展判定不能只靠这一个
+ * 内存值——见 loopGuard.ts 头注释，从持久化事实派生）；researchSessionId 供实现方查询
+ * 登记簿（连续无进展、citable 候选是否为空）。
  */
 export interface LoopGuard {
   check(stats: {
+    researchSessionId: string;
     turnCount: number;
     budget: ResearchBudgetState;
     lastTurnNewCandidates: number;
-  }): LoopGuardVerdict;
+  }): LoopGuardVerdict | Promise<LoopGuardVerdict>;
 }
 
 export interface RunLoopInput {
@@ -62,6 +72,19 @@ export interface ResearcherLoopRegistryDeps extends ToolExecutorRegistryDeps {
   loadResearchSessionV2(researchSessionId: string): Promise<ResearchSessionV2 | null>;
   setSessionStatusV2(researchSessionId: string, status: ResearchSessionStatus): Promise<boolean>;
   addElapsedMs(researchSessionId: string, deltaMs: number): Promise<void>;
+  /**
+   * BEV-375：真正的终态迁移（blocked/completed/partial/cancelled）附带落 termination_reason。
+   * completed/partial 目前无写入点（研究环只产出 blocked/cancelled/answer_submitted），
+   * 保留在签名里是与 persistence 层 setSessionTermination 的完整状态域对齐，不为本 issue
+   * 强行收窄。
+   */
+  setSessionTermination(
+    researchSessionId: string,
+    status: Extract<ResearchSessionStatus, 'blocked' | 'completed' | 'partial' | 'cancelled'>,
+    reason: string,
+  ): Promise<boolean>;
+  /** BEV-375：强制收口曾发生的持久化标记——session 仍 active，只写 termination_reason */
+  markForcedClosure(researchSessionId: string, dimension: string): Promise<void>;
 }
 
 export interface ResearcherLoopDeps {

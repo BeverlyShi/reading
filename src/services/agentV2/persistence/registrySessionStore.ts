@@ -137,3 +137,40 @@ export async function addElapsedMs(researchSessionId: string, deltaMs: number): 
     [deltaMs, Date.now(), researchSessionId],
   );
 }
+
+/**
+ * BEV-375：终态迁移 + 终止原因持久化。status 限定为真正的终态——'active'/'answer_pending'
+ * 之间的中转仍走 setSessionStatusV2，不是"终止"。WHERE 守卫同 setSessionStatusV2：终态只读，
+ * 只从 active/answer_pending 迁移。
+ *
+ * reason 是不透明字符串，调用方自行决定编码（loopDriver.ts 对 blocked 用 JSON
+ * `{reasonCode,message}`，供 resume() 还原成 ResearcherLoopOutcome.blocked 的完整原因）。
+ */
+export async function setSessionTermination(
+  researchSessionId: string,
+  status: Extract<ResearchSessionStatus, 'blocked' | 'completed' | 'partial' | 'cancelled'>,
+  reason: string,
+): Promise<boolean> {
+  const db = await requireAgentDb('setSessionTermination');
+  const result = await db.execute(
+    `UPDATE agent_research_sessions SET status = ?, termination_reason = ?, updated_at = ?
+      WHERE research_session_id = ? AND status IN ('active','answer_pending')`,
+    [status, reason, Date.now(), researchSessionId],
+  );
+  return result.rowsAffected > 0;
+}
+
+/**
+ * BEV-375：Loop Guard 强制收口时的持久化标记——与 setSessionTermination 的区别是 session
+ * 状态不变（still active，模型仍要在收口轮尝试 submit_answer），只把「本次研究曾被强制收口」
+ * 这一事实钉进 termination_reason，供 answerGate.stats.forcedClosure 读真值、跨恢复不丢失。
+ * 格式 `forced_closure:<dimension>`，dimension 见 research/loopGuard.ts 的触发维度取值。
+ */
+export async function markForcedClosure(researchSessionId: string, dimension: string): Promise<void> {
+  const db = await requireAgentDb('markForcedClosure');
+  await db.execute(
+    `UPDATE agent_research_sessions SET termination_reason = ?, updated_at = ?
+      WHERE research_session_id = ? AND status = 'active'`,
+    [`forced_closure:${dimension}`, Date.now(), researchSessionId],
+  );
+}

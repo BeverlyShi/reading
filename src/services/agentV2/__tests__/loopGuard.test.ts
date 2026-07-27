@@ -1,0 +1,244 @@
+/**
+ * loopGuard.test.ts — research/loopGuard.ts 单测（BEV-375）
+ *
+ * 前半段用纯内存桩（不打库）直测五项触发条件与 blocked 直判、continue 放行；
+ * 后半段换真实 SQLite 后端（同 loopDriver.test.ts 的手法）证明「连续无进展」判定从持久化
+ * 事实派生——两个各自独立构造的 LoopGuard 实例读同一份库数据，裁决完全一致，不依赖任何
+ * 内存态（模拟跨进程重建）。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { migrate } from '../../db';
+
+const holder = vi.hoisted(() => ({ db: null as unknown }));
+
+vi.mock('../persistence/agentDb', async (orig) => {
+  const actual = await orig<typeof import('../persistence/agentDb')>();
+  return {
+    ...actual,
+    agentDb: async () => holder.db,
+    requireAgentDb: async (operation: string) => {
+      if (!holder.db) throw new actual.AgentPersistenceUnavailableError(operation);
+      return holder.db;
+    },
+  };
+});
+
+import { registryStore } from '../persistence';
+import { createLoopGuard, DEFAULT_LOOP_LIMITS, type ResearchLoopLimits } from '../research/loopGuard';
+import type { ResearchBudgetState, SearchCandidateRecord } from '../protocol';
+
+function makeDb() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  return {
+    async execute(sql: string, params?: unknown[]) {
+      if (params && params.length) {
+        const r = sqlite.prepare(sql).run(...(params as never[]));
+        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
+      }
+      sqlite.exec(sql);
+      return { rowsAffected: 0, lastInsertId: 0 };
+    },
+    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
+      return sqlite.prepare(sql).all(...(params as never[])) as T;
+    },
+  };
+}
+
+beforeEach(async () => {
+  const db = makeDb();
+  await migrate(db as unknown as Parameters<typeof migrate>[0]);
+  holder.db = db;
+});
+
+const SESSION_ID = 'research:t1';
+
+function budget(overrides: Partial<ResearchBudgetState> = {}): ResearchBudgetState {
+  return {
+    limits: { searchCalls: 12, pageReads: 6 },
+    spentSearchCalls: 0,
+    spentPageReads: 0,
+    turnCount: 1,
+    elapsedMs: 0,
+    ...overrides,
+  };
+}
+
+function candidate(citable: boolean): SearchCandidateRecord {
+  return {
+    candidateRef: `cand_${citable ? 'y' : 'n'}`,
+    actionId: 'a1',
+    researchSessionId: SESSION_ID,
+    sourceType: 'book',
+    citable,
+    snippet: 's',
+    sourceFacts: {},
+    aliasOrdinal: 1,
+  };
+}
+
+describe('createLoopGuard · 纯逻辑（内存桩）', () => {
+  it('未触发任何维度 → continue', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map([[0, 3]]),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID, turnCount: 1, budget: budget(), lastTurnNewCandidates: 3,
+    });
+    expect(verdict).toBe('continue');
+  });
+
+  it('轮次耗尽 → force_closure，dimension=max_turns', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map(),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID,
+      turnCount: DEFAULT_LOOP_LIMITS.maxTurns,
+      budget: budget({ turnCount: DEFAULT_LOOP_LIMITS.maxTurns }),
+      lastTurnNewCandidates: 1,
+    });
+    expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_turns' } });
+  });
+
+  it('检索预算耗尽 → force_closure，dimension=max_search_calls', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map(),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID,
+      turnCount: 1,
+      budget: budget({ spentSearchCalls: DEFAULT_LOOP_LIMITS.maxSearchCalls }),
+      lastTurnNewCandidates: 1,
+    });
+    expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_search_calls' } });
+  });
+
+  it('翻页预算耗尽 → force_closure，dimension=max_page_reads', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map(),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID,
+      turnCount: 1,
+      budget: budget({ spentPageReads: DEFAULT_LOOP_LIMITS.maxPageReads }),
+      lastTurnNewCandidates: 1,
+    });
+    expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_page_reads' } });
+  });
+
+  it('墙钟耗尽 → force_closure，dimension=max_elapsed_ms', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map(),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID,
+      turnCount: 1,
+      budget: budget({ elapsedMs: DEFAULT_LOOP_LIMITS.maxElapsedMs }),
+      lastTurnNewCandidates: 1,
+    });
+    expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_elapsed_ms' } });
+  });
+
+  it('连续 N 轮零新增候选（含整轮全被拒）→ force_closure，dimension=no_progress', async () => {
+    const limits: ResearchLoopLimits = { ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 2 };
+    const guard = createLoopGuard(limits, {
+      // turnCount=3：检查 turn 2、turn 1；turn 2 干脆不在 map 里（整轮全被拒，无任何候选关联）
+      newCandidateCountsByTurn: async () => new Map([[0, 5], [1, 0]]),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID, turnCount: 3, budget: budget({ turnCount: 3 }), lastTurnNewCandidates: 0,
+    });
+    expect(verdict).toMatchObject({ forceClosure: { dimension: 'no_progress' } });
+  });
+
+  it('历史轮数不足 N 轮 → 不判无进展（即使已有轮次全零）', async () => {
+    const limits: ResearchLoopLimits = { ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 3 };
+    const guard = createLoopGuard(limits, {
+      newCandidateCountsByTurn: async () => new Map(),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID, turnCount: 2, budget: budget({ turnCount: 2 }), lastTurnNewCandidates: 0,
+    });
+    expect(verdict).toBe('continue');
+  });
+
+  it('触发即 blocked 直判：force_closure 命中但会话内无 citable 候选 → blocked no_usable_evidence', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map(),
+      citableCandidatesForSession: async () => [],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID,
+      turnCount: DEFAULT_LOOP_LIMITS.maxTurns,
+      budget: budget({ turnCount: DEFAULT_LOOP_LIMITS.maxTurns }),
+      lastTurnNewCandidates: 0,
+    });
+    expect(verdict).toMatchObject({ blocked: { reasonCode: 'no_usable_evidence' } });
+  });
+});
+
+// ── 跨"进程"不归零：真实 SQLite 后端（同一份持久化数据，两个独立 guard 实例）─────
+
+describe('createLoopGuard · 连续无进展跨"进程"不归零（真实 SQLite）', () => {
+  it('两个各自独立构造的 guard 实例读同一份库数据，裁决完全一致', async () => {
+    const now = Date.now();
+    const db = holder.db as { execute: (sql: string, params?: unknown[]) => Promise<unknown> };
+    await db.execute(
+      `INSERT INTO agent_conversations (id, created_at, updated_at) VALUES (?, ?, ?)`,
+      ['conv-guard', now, now],
+    );
+    await db.execute(
+      `INSERT INTO agent_research_sessions
+         (research_session_id, task_id, conversation_id, status, created_at, updated_at, contract, budget_limits, elapsed_ms)
+       VALUES (?, ?, ?, 'active', ?, ?, ?, ?, 0)`,
+      [SESSION_ID, 't1', 'conv-guard', now, now, '{}', '{"searchCalls":12,"pageReads":6}'],
+    );
+    // turn 0：一条命中并登记出一个 citable 候选（会话里"有过"可引用材料——不该走 blocked
+    // 直判分支）；turn 1、2：检索认领了但零命中，newCandidateCountsByTurn 两轮皆为 0。
+    await db.execute(
+      `INSERT INTO agent_search_attempts
+         (action_id, research_session_id, turn_index, tool, query, query_fingerprint, target_refs, status, created_at, updated_at)
+       VALUES ('action-0', ?, 0, 'search_books', 'q', 'fp0', '[]', 'completed', ?, ?)`,
+      [SESSION_ID, now, now],
+    );
+    await db.execute(
+      `INSERT INTO agent_search_candidates
+         (candidate_ref, action_id, research_session_id, source_type, citable, result_id, snippet, source_facts, alias_ordinal, created_at)
+       VALUES ('cand-0', 'action-0', ?, 'book', 1, 'res-0', 's', '{}', 1, ?)`,
+      [SESSION_ID, now],
+    );
+    for (const turn of [1, 2]) {
+      await db.execute(
+        `INSERT INTO agent_search_attempts
+           (action_id, research_session_id, turn_index, tool, query, query_fingerprint, target_refs, status, created_at, updated_at)
+         VALUES (?, ?, ?, 'search_books', 'q', 'fp', '[]', 'empty', ?, ?)`,
+        [`action-${turn}`, SESSION_ID, turn, now, now],
+      );
+    }
+
+    const limits: ResearchLoopLimits = { ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 2 };
+    const deps = {
+      newCandidateCountsByTurn: registryStore.newCandidateCountsByTurn,
+      citableCandidatesForSession: registryStore.citableCandidatesForSession,
+    };
+    const guardA = createLoopGuard(limits, deps);
+    const guardB = createLoopGuard(limits, deps); // 模拟"另一个进程"重建的独立实例——无共享内存
+    const stats = {
+      researchSessionId: SESSION_ID, turnCount: 3, budget: budget({ turnCount: 3 }), lastTurnNewCandidates: 0,
+    };
+    const verdictA = await guardA.check(stats);
+    const verdictB = await guardB.check(stats);
+
+    expect(verdictA).toEqual(verdictB);
+    expect(verdictA).toMatchObject({ forceClosure: { dimension: 'no_progress' } });
+  });
+});

@@ -39,6 +39,7 @@ import { createConversation, saveMessage as saveAgentTurn } from './persistence/
 import { createProbeService } from './probe';
 import { createResearchService } from './research';
 import { createAnswerService } from './answer/answerService';
+import { createProductionAnswerV2, createProductionResearcherLoop } from './appEntryV2Assembly';
 import { startAgentTask, type AgentController } from './controller';
 import { AgentV2TraceEventSink, traceV2TurnStart } from './traceAdapter';
 import type { AgentEventSink, AgentWorkflowServices } from './services';
@@ -318,17 +319,24 @@ export async function sendMessageV2(
     };
 
     const traceSink = new AgentV2TraceEventSink();
+    const eventSink: AgentEventSink = {
+      emit: event => {
+        traceSink.emit(event);
+        uiSink.emit(event);
+      },
+    };
+    // BEV-375：生产翻闸——researcherLoop/answerV2 装配后，workflowActors.ts 的 research
+    // actor 全部走 v2 自由工具循环 + 终端作答闸门链路（见 workflowActors.ts/workflowMachine.ts
+    // 头注释）。v1 probe/research/answer 三件套原样保留：probe 仍走 v1（v2 未替换探测阶段），
+    // recovery.ts 的双链路由（v1/v2 research 结果形状二选一）与 direct 分支仍依赖它们。
     const services: AgentWorkflowServices = {
       probe: createProbeService(),
       research: createResearchService(),
       answer: createAnswerService(),
       repository,
-      eventSink: {
-        emit: event => {
-          traceSink.emit(event);
-          uiSink.emit(event);
-        },
-      },
+      eventSink,
+      researcherLoop: createProductionResearcherLoop({ repository, eventSink }),
+      answerV2: createProductionAnswerV2(),
     };
 
     void (async () => {

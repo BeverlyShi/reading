@@ -112,6 +112,15 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
     return session;
   }
 
+  /**
+   * BEV-375：research/loopDriver.ts 的 markForcedClosure 把「强制收口曾发生」写成
+   * `forced_closure:<dimension>` 前缀（session 仍 active，不是终态），此处只判定前缀，
+   * 不解析 dimension——Gate 只需要知道"发生过"，不需要知道具体维度。
+   */
+  function forcedClosureOf(session: ResearchSessionV2): boolean {
+    return (session.terminationReason ?? '').startsWith('forced_closure:');
+  }
+
   async function loadRepairedIfAny(
     task: FrozenTask,
     input: WorkflowActorInput,
@@ -151,7 +160,7 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
           return runAnswerGate({
             session,
             submission,
-            stats: { turnCount: budget.turnCount, rejectedCallCount, forcedClosure: false },
+            stats: { turnCount: budget.turnCount, rejectedCallCount, forcedClosure: forcedClosureOf(session) },
             repairCount: input.repairCount,
           }, gateDeps);
         },

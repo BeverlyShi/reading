@@ -1,0 +1,97 @@
+/**
+ * appEntryV2Assembly.ts — 生产环境 researcherLoop / answerV2 服务装配（BEV-375）
+ *
+ * appEntry.ts 只调用本文件导出的工厂，自身不再直接拼装这棵依赖树——registry/transcript
+ * 持久层端口 + toolExecutor 的检索四件套（resolveResources/searchBooks/searchWeb/
+ * readWebpage）+ Loop Guard，比 v1 probe/research/answer 三件套的装配复杂得多，独立成文件
+ * 守 appEntry.ts 的可读性（appEntry.ts 头注释的职责边界只谈「组装生产 services」，具体怎么
+ * 拼不该占满整个文件）。
+ *
+ * 生产默认资源绑定与 research/researchService.ts 的 defaults() 同款：resolveResources/
+ * searchBooks/searchWeb 走各自模块的真实实现，readWebpage 走 webReadService，webAvailable
+ * 走 webSearchService.isWebSearchAvailable——两处装配读的是同一批底层资源，只是 v1/v2 各自
+ * 包一层符合自己 Deps 形状的薄适配。
+ */
+
+import { readWebpage } from '../webReadService';
+import { isWebSearchAvailable } from '../webSearchService';
+import { registryStore, transcriptStore } from './persistence';
+import { resolveResources } from './research/resourceResolver';
+import { searchBooks } from './research/tools/searchBooks';
+import { searchWeb } from './research/tools/searchWeb';
+import { createResearcherCallService } from './research/researcherCall';
+import { createLoopGuard, DEFAULT_LOOP_LIMITS } from './research/loopGuard';
+import { createResearcherLoopService, type ResearcherLoopService } from './research/loopDriver';
+import type { ResearcherLoopRegistryDeps } from './research/loopTypes';
+import type { ToolExecutorDeps } from './research/toolExecutor';
+import { createReviewServiceV2 } from './answer/reviewServiceV2';
+import { createRepairServiceV2 } from './answer/repairServiceV2';
+import type { AgentEventSink, AgentRepository, AnswerServiceV2 } from './services';
+
+/** ResearcherLoopRegistryDeps 全量来自 persistence/registryStore.ts 的桶导出，字段名与函数名一一对应 */
+function productionRegistry(): ResearcherLoopRegistryDeps {
+  return {
+    createResearchSessionV2: registryStore.createResearchSessionV2,
+    loadResearchSessionV2: registryStore.loadResearchSessionV2,
+    setSessionStatusV2: registryStore.setSessionStatusV2,
+    addElapsedMs: registryStore.addElapsedMs,
+    setSessionTermination: registryStore.setSessionTermination,
+    markForcedClosure: registryStore.markForcedClosure,
+    insertAttempt: registryStore.insertAttempt,
+    attemptById: registryStore.attemptById,
+    settleAttempt: registryStore.settleAttempt,
+    registerCandidate: registryStore.registerCandidate,
+    candidateByResultId: registryStore.candidateByResultId,
+    candidatesByAction: registryStore.candidatesByAction,
+    seenEffectiveFingerprints: registryStore.seenEffectiveFingerprints,
+    deriveBudgetState: registryStore.deriveBudgetState,
+    candidateByAlias: registryStore.candidateByAlias,
+    completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
+  };
+}
+
+export interface CreateProductionResearcherLoopInput {
+  repository: AgentRepository;
+  eventSink: AgentEventSink;
+  now?: () => string;
+}
+
+export function createProductionResearcherLoop(
+  input: CreateProductionResearcherLoopInput,
+): ResearcherLoopService {
+  const registry = productionRegistry();
+  const toolExecutor: ToolExecutorDeps = {
+    registry,
+    resolveResources: params => resolveResources(params),
+    webAvailable: isWebSearchAvailable,
+    searchBooks: params => searchBooks(params),
+    searchWeb: action => searchWeb(action),
+    readWebpage,
+  };
+  return createResearcherLoopService({
+    repository: input.repository,
+    registry,
+    transcript: {
+      upsertTranscriptEntry: transcriptStore.upsertTranscriptEntry,
+      loadTranscript: transcriptStore.loadTranscript,
+    },
+    toolExecutor,
+    call: createResearcherCallService(),
+    eventSink: input.eventSink,
+    guard: createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: registryStore.newCandidateCountsByTurn,
+      citableCandidatesForSession: registryStore.citableCandidatesForSession,
+    }),
+    now: input.now ?? (() => new Date().toISOString()),
+  });
+}
+
+/** review/repair 各自走 answer/reviewServiceV2.ts、answer/repairServiceV2.ts 的默认 chatComplete 实现 */
+export function createProductionAnswerV2(): AnswerServiceV2 {
+  const reviewer = createReviewServiceV2();
+  const repairer = createRepairServiceV2();
+  return {
+    review: (params, signal) => reviewer.review(params, signal),
+    repair: (params, signal) => repairer.repair(params, signal),
+  };
+}

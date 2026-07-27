@@ -233,6 +233,31 @@ export async function completedReadPageAttemptByUrl(
   }
 }
 
+/**
+ * BEV-375：Loop Guard 的「连续无进展」判据来源——按 turn_index 聚合本会话每轮登记出的
+ * 候选证据数（含整轮全被拒/技术失败：那些轮次不会在 agent_search_attempts 里留下任何
+ * 关联候选，join 后天然不出现在结果里，调用方按 `map.get(turn) ?? 0` 处理即为零）。
+ * 现算不落表，同 deriveBudgetState 的取舍——计数表本身又是一份要保持同步的状态。
+ */
+export async function newCandidateCountsByTurn(researchSessionId: string): Promise<Map<number, number>> {
+  const db = await agentDb();
+  if (!db) return new Map();
+  try {
+    const rows = await db.select<Array<{ turn_index: number; n: number }>>(
+      `SELECT a.turn_index AS turn_index, COUNT(c.candidate_ref) AS n
+         FROM agent_search_attempts a
+         LEFT JOIN agent_search_candidates c ON c.action_id = a.action_id
+        WHERE a.research_session_id = ?
+        GROUP BY a.turn_index`,
+      [researchSessionId],
+    );
+    return new Map(rows.map(r => [r.turn_index, r.n]));
+  } catch (e) {
+    console.warn('[agentV2] newCandidateCountsByTurn 失败:', e);
+    return new Map();
+  }
+}
+
 // ── 候选证据别名登记 ──────────────────────────────────────────────────────
 
 interface CandidateRow {

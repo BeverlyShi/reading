@@ -71,8 +71,26 @@ export interface ResearcherLoopService {
   findSession(taskId: string): Promise<{ researchSessionId: string } | null>;
 }
 
-/** BEV-375 的钩子；本 issue 只提供默认永续实现——guard 恒放行，收口只能靠模型自己 submit_answer */
+/** 默认永续实现——guard 恒放行，收口只能靠模型自己 submit_answer。生产装配用 research/loopGuard.ts 的 createLoopGuard */
 export const neverStopGuard: LoopGuard = { check: () => 'continue' };
+
+/** blocked 落库的 termination_reason 编码：JSON，供 resume() 还原完整 reasonCode/message（BEV-375） */
+function encodeBlockedReason(reasonCode: string, message: string): string {
+  return JSON.stringify({ reasonCode, message });
+}
+
+function decodeBlockedReason(reason: string | undefined): { reasonCode: string; message: string } | null {
+  if (!reason) return null;
+  try {
+    const parsed = JSON.parse(reason) as { reasonCode?: unknown; message?: unknown };
+    if (typeof parsed.reasonCode === 'string' && typeof parsed.message === 'string') {
+      return { reasonCode: parsed.reasonCode, message: parsed.message };
+    }
+  } catch {
+    // 非 JSON（如从未真正走过 setSessionTermination 的旧数据）——调用方回退通用文案
+  }
+  return null;
+}
 
 const BEGIN_RESEARCH_TOOL_USE_ID = 'tu-begin-research';
 const SUBMIT_ANSWER_TOOL_CHOICE = { type: 'function' as const, function: { name: 'submit_answer' } };
@@ -132,13 +150,18 @@ async function mainLoop(
     if (signal.aborted) return cancelDueToAbort(deps, researchSessionId);
 
     const budget = await deps.registry.deriveBudgetState(researchSessionId);
-    const verdict = deps.guard.check({
+    const verdict = await deps.guard.check({
+      researchSessionId,
       turnCount: budget.turnCount,
       budget,
       lastTurnNewCandidates,
     });
-    if (typeof verdict === 'object') {
-      await deps.registry.setSessionStatusV2(researchSessionId, 'blocked');
+    if (typeof verdict === 'object' && 'blocked' in verdict) {
+      await deps.registry.setSessionTermination(
+        researchSessionId,
+        'blocked',
+        encodeBlockedReason(verdict.blocked.reasonCode, verdict.blocked.message),
+      );
       return {
         kind: 'blocked',
         reasonCode: verdict.blocked.reasonCode,
@@ -147,8 +170,9 @@ async function mainLoop(
         researchSessionId,
       };
     }
-    const forced = verdict === 'force_closure';
+    const forced = typeof verdict === 'object' && 'forceClosure' in verdict;
     if (forced) {
+      await deps.registry.markForcedClosure(researchSessionId, verdict.forceClosure.dimension);
       emitRuntimeEvent(deps.eventSink, task, { type: 'research_forced_closure' }, deps.now);
     }
 
@@ -178,7 +202,11 @@ async function mainLoop(
     } catch (error) {
       if (signal.aborted || isAbortError(error)) return cancelDueToAbort(deps, researchSessionId);
       if (error instanceof ProtocolValidationError) {
-        await deps.registry.setSessionStatusV2(researchSessionId, 'blocked');
+        await deps.registry.setSessionTermination(
+          researchSessionId,
+          'blocked',
+          encodeBlockedReason('invalid_researcher_output', error.message),
+        );
         return {
           kind: 'blocked',
           reasonCode: 'invalid_researcher_output',
@@ -274,13 +302,14 @@ function outcomeForTerminal(session: ResearchSessionV2): ResearcherLoopOutcome {
     return { kind: 'cancelled', researchSessionId: session.researchSessionId };
   }
   if (session.status === 'blocked') {
-    // 简化重建：不还原原始 reasonCode/message（避免为此新增 registrySessionStore 的
-    // terminationReason 写入函数，超出本 issue 的改动文件清单）——首次 blocked 时 mainLoop
-    // 已经把完整原因交付给调用方，这里只是「重启后确认它已终止」。
+    // BEV-375：termination_reason 还原真实 reasonCode/message（loopDriver 写入的 blocked
+    // 分支恒是 JSON 编码，见 encodeBlockedReason）；解不出时（理论上不该发生，防御性兜底）
+    // 才退回通用文案。
+    const decoded = decodeBlockedReason(session.terminationReason);
     return {
       kind: 'blocked',
-      reasonCode: 'research_failed',
-      message: '本次研究此前已被判定为阻塞，详情见首次发生时的运行事件。',
+      reasonCode: decoded?.reasonCode ?? 'research_failed',
+      message: decoded?.message ?? '本次研究此前已被判定为阻塞，详情见首次发生时的运行事件。',
       retryable: false,
       researchSessionId: session.researchSessionId,
     };

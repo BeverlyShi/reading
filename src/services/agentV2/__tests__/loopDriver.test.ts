@@ -200,6 +200,8 @@ async function setup(opts: SetupOptions = {}) {
       loadResearchSessionV2: registryStore.loadResearchSessionV2,
       setSessionStatusV2: registryStore.setSessionStatusV2,
       addElapsedMs: registryStore.addElapsedMs,
+      setSessionTermination: registryStore.setSessionTermination,
+      markForcedClosure: registryStore.markForcedClosure,
     },
     transcript: {
       upsertTranscriptEntry: transcriptStore.upsertTranscriptEntry,
@@ -329,7 +331,7 @@ describe('run · 工具注册状态机', () => {
   it('guard 返回 force_closure：tools 仅 submit_answer，toolChoice 为 named submit_answer', async () => {
     let calls = 0;
     const guard: LoopGuard = {
-      check: () => { calls += 1; return calls >= 1 ? 'force_closure' : 'continue'; },
+      check: () => { calls += 1; return calls >= 1 ? { forceClosure: { dimension: 'max_turns' } } : 'continue'; },
     };
     const { deps, capturedCalls } = await setup({
       guard,

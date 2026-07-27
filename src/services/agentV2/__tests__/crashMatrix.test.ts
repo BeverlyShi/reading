@@ -1,0 +1,642 @@
+/**
+ * crashMatrix.test.ts — 端到端崩溃矩阵：八个注入点 × 恢复后零重复副作用（BEV-375）
+ *
+ * 前四点（研究环内部）复用 loopDriver.test.ts 的手法：真实 SQLite 登记簿/Transcript +
+ * InMemoryAgentRepository + scripted 模型桩，中断点通过「只手工落地部分状态、不跑完整
+ * landTurn」模拟，随后调用 resume() 断言零重复副作用。
+ * 后三点（终端作答闸门）+ 取消点复用 answerPipelineV2.test.ts 的手法：真实状态机 +
+ * researcherLoop/answerV2 桩，中断点通过「预置 operations 表到崩溃前一刻、缺终态」模拟，
+ * 随后从对应 recovery state 起一个新 actor 断言零重复副作用。
+ *
+ * 与既有测试的收编关系：点 3/4 分别对应 loopDriver.test.ts 的
+ * 「resume · 三条恢复定位 (b)」「resume · 幂等重放」，本文件在同一夹具下补上崩溃矩阵
+ * 明确要求的不变量断言（模型调用数/attempt 行数/证据行数/事件计数），不是简单复制。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { createActor, waitFor } from 'xstate';
+import { migrate } from '../../db';
+
+const holder = vi.hoisted(() => ({ db: null as unknown }));
+
+vi.mock('../persistence/agentDb', async (orig) => {
+  const actual = await orig<typeof import('../persistence/agentDb')>();
+  return {
+    ...actual,
+    agentDb: async () => holder.db,
+    requireAgentDb: async (operation: string) => {
+      if (!holder.db) throw new actual.AgentPersistenceUnavailableError(operation);
+      return holder.db;
+    },
+  };
+});
+
+import { registryStore, transcriptStore, conversationStore } from '../persistence';
+import { InMemoryAgentRepository, frozenTask } from '../testing';
+import { createResearcherLoopService, neverStopGuard } from '../research/loopDriver';
+import type { ResearcherLoopDeps } from '../research/loopDriver';
+import { landTurn } from '../research/loopLand';
+import type { LoopCtx } from '../research/loopTypes';
+import { actionIdFor } from '../research/actionId';
+import type { ToolExecutorDeps } from '../research/toolExecutor';
+import { createAgentWorkflowMachine } from '../workflowMachine';
+import { operationId } from '../operation';
+import {
+  AGENT_V2_SCHEMA_VERSION,
+  type AgentRuntimeEvent,
+  type NormalizedBookResult,
+  type NormalizedSearchResult,
+  type ResearcherLoopOutcome,
+  type ResourceDescriptor,
+  type SearchCandidateRecord,
+  type TaskContract,
+} from '../protocol';
+import type { AgentEventSink, AgentWorkflowServices, AnswerServiceV2 } from '../services';
+import type { ResearcherLoopService } from '../research/loopDriver';
+import type { ResearcherCallInput, ResearcherCallService } from '../services';
+
+function makeDb() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  return {
+    async execute(sql: string, params?: unknown[]) {
+      if (params && params.length) {
+        const r = sqlite.prepare(sql).run(...(params as never[]));
+        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
+      }
+      sqlite.exec(sql);
+      return { rowsAffected: 0, lastInsertId: 0 };
+    },
+    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
+      return sqlite.prepare(sql).all(...(params as never[])) as T;
+    },
+  };
+}
+
+beforeEach(async () => {
+  const db = makeDb();
+  await migrate(db as unknown as Parameters<typeof migrate>[0]);
+  holder.db = db;
+});
+
+// ═══════════════════════════ 点 1-4：研究环内部（loopDriver） ═══════════════════════════
+
+const TASK_ID = 'task-crash';
+const CONVERSATION_ID = 'conv-crash';
+const SESSION_ID = `research:${TASK_ID}`;
+
+const MIN_CONTRACT: TaskContract = {
+  schemaVersion: AGENT_V2_SCHEMA_VERSION,
+  resolvedQuestion: 'q',
+  resolvedScope: { status: 'none' },
+  sourceConstraint: { mode: 'none' },
+  answerRequirements: [],
+};
+
+function bookHit(id: string, overrides: Partial<NormalizedBookResult> = {}): NormalizedSearchResult {
+  const book = {
+    bookRef: 'book:b1',
+    bookTitle: '《活着》',
+    chunkId: id,
+    text: `原文-${id}`,
+    cfiStart: `epubcfi(/6/4!/${id})`,
+    ...overrides,
+  };
+  return {
+    resultRef: `res:book:b1:${id}`,
+    actionId: 'n/a',
+    questionId: 'loop',
+    source: 'book',
+    title: '《活着》',
+    snippet: `snippet-${id}`,
+    citable: Boolean(book.cfiStart),
+    book,
+  };
+}
+
+function scriptedCallService(scripts: Array<{ id: string; name: string; args: Record<string, unknown> }[]>) {
+  let index = 0;
+  const service: ResearcherCallService = {
+    async call(_input: ResearcherCallInput) {
+      const script = scripts[index];
+      if (!script) throw new Error(`scriptedCallService: 第 ${index} 次调用没有预置脚本`);
+      index += 1;
+      return {
+        content: '',
+        finishReason: 'tool_calls',
+        toolCalls: script.map(t => ({ id: t.id, type: 'function' as const, function: { name: t.name, arguments: JSON.stringify(t.args) } })),
+      };
+    },
+  };
+  return { service, callCount: () => index };
+}
+
+interface LoopSetupOptions {
+  scripts?: Array<{ id: string; name: string; args: Record<string, unknown> }[]>;
+  bookResultsByQuery?: Record<string, NormalizedSearchResult[]>;
+  resources?: ResourceDescriptor[];
+}
+
+async function setupLoop(opts: LoopSetupOptions = {}) {
+  await conversationStore.createConversation({ id: CONVERSATION_ID });
+  const repository = new InMemoryAgentRepository();
+  await repository.saveTask(frozenTask(TASK_ID));
+
+  const { service: call, callCount } = scriptedCallService(opts.scripts ?? []);
+  const events: AgentRuntimeEvent[] = [];
+  const eventSink: AgentEventSink = { emit: e => { events.push(e); } };
+  const resources = opts.resources ?? [
+    { ref: 'book:b1', label: '《活着》', kind: 'book' as const, availability: 'available' as const },
+  ];
+  const toolExecutor: ToolExecutorDeps = {
+    registry: {
+      insertAttempt: registryStore.insertAttempt,
+      attemptById: registryStore.attemptById,
+      settleAttempt: registryStore.settleAttempt,
+      registerCandidate: registryStore.registerCandidate,
+      candidateByResultId: registryStore.candidateByResultId,
+      candidatesByAction: registryStore.candidatesByAction,
+      seenEffectiveFingerprints: registryStore.seenEffectiveFingerprints,
+      deriveBudgetState: registryStore.deriveBudgetState,
+      candidateByAlias: registryStore.candidateByAlias,
+      completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
+    },
+    resolveResources: async () => resources,
+    webAvailable: async () => true,
+    searchBooks: async input => opts.bookResultsByQuery?.[input.action.query] ?? [],
+    searchWeb: async () => ({ results: [], unavailable: false }),
+    readWebpage: async () => null,
+  };
+  const deps: ResearcherLoopDeps = {
+    repository,
+    registry: {
+      ...toolExecutor.registry,
+      createResearchSessionV2: registryStore.createResearchSessionV2,
+      loadResearchSessionV2: registryStore.loadResearchSessionV2,
+      setSessionStatusV2: registryStore.setSessionStatusV2,
+      addElapsedMs: registryStore.addElapsedMs,
+      setSessionTermination: registryStore.setSessionTermination,
+      markForcedClosure: registryStore.markForcedClosure,
+    },
+    transcript: {
+      upsertTranscriptEntry: transcriptStore.upsertTranscriptEntry,
+      loadTranscript: transcriptStore.loadTranscript,
+    },
+    toolExecutor,
+    call,
+    eventSink,
+    guard: neverStopGuard,
+    now: () => new Date().toISOString(),
+  };
+  return { deps, events, callCount, repository };
+}
+
+async function createSession(): Promise<void> {
+  await registryStore.createResearchSessionV2({
+    researchSessionId: SESSION_ID,
+    taskId: TASK_ID,
+    conversationId: CONVERSATION_ID,
+    contract: MIN_CONTRACT,
+    budgetLimits: { searchCalls: 10, pageReads: 5 },
+  });
+}
+
+describe('崩溃矩阵 1 · begin_research 后、首个工具执行前', () => {
+  it('恢复后只补执行未落地的检索，不重复调用模型/不重复扣预算', async () => {
+    const { deps, callCount } = await setupLoop({
+      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }]],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    await createSession();
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!session) throw new Error('会话创建失败');
+    const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+
+    // 崩溃点：assistant 消息（begin_research + 一条检索）已落 transcript，begin_research
+    // 的 tool_result 已写，检索调用完全没碰（无 attempt、无 tool_result）——模拟进程在
+    // 「landTurn 处理完 begin_research、还没跑到检索的 executeSearchTurn」这一刻死掉。
+    const calls = [
+      { toolUseId: 'seed-begin', tool: 'begin_research', input: {} },
+      { toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } },
+    ];
+    await landTurn({ ctx, session, turnIndex: 0, fullToolCalls: calls, workToolUseIds: new Set(['seed-begin']) });
+
+    const attemptsBefore = await registryStore.deriveBudgetState(SESSION_ID);
+    expect(attemptsBefore.spentSearchCalls).toBe(0);
+
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+    expect(callCount()).toBe(1); // 只有 submit_answer 那一次真正的模型调用
+    const budget = await registryStore.deriveBudgetState(SESSION_ID);
+    expect(budget.spentSearchCalls).toBe(1); // 检索只真正执行了一次，没有重复扣预算
+    const candidates = await registryStore.candidatesByAction(
+      actionIdFor(SESSION_ID, 0, 'search_books', { query: 'q1' }, 2),
+    );
+    expect(candidates).toHaveLength(1);
+  });
+});
+
+describe('崩溃矩阵 2 · 工具执行中（一个 settled 一个未 settle）', () => {
+  it('恢复后只重试未 settle 的那条，已 settle 的不重复执行/不重复登记候选', async () => {
+    const { deps, callCount } = await setupLoop({
+      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1,src_2]]' } }]],
+      bookResultsByQuery: { qa: [bookHit('ca')], qb: [bookHit('cb')] },
+    });
+    await createSession();
+
+    const turnIndex = 0;
+    const callA = { toolUseId: 'c-a', tool: 'search_books', input: { query: 'qa' } };
+    const callB = { toolUseId: 'c-b', tool: 'search_books', input: { query: 'qb' } };
+    await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+      kind: 'assistant', turnIndex, ordinal: 0, toolCalls: [callA, callB],
+    });
+    // A：已 settle（完整落地 attempt+candidate+tool_result）
+    const actionIdA = actionIdFor(SESSION_ID, turnIndex, 'search_books', callA.input, 1);
+    await registryStore.insertAttempt({
+      actionId: actionIdA, researchSessionId: SESSION_ID, turnIndex, tool: 'search_books',
+      query: 'qa', queryFingerprint: 'fp:qa', targetRefs: ['book:b1'], status: 'running',
+    });
+    const registeredA = await registryStore.registerCandidate({
+      candidateRef: 'cand_a', actionId: actionIdA, researchSessionId: SESSION_ID,
+      sourceType: 'book', citable: true, resultId: 'res:book:b1:ca', snippet: 'snippet-ca', sourceFacts: {},
+    });
+    await registryStore.settleAttempt(actionIdA, 'completed');
+    await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+      kind: 'tool_result', turnIndex, ordinal: 1, toolUseId: 'c-a', content: `status: ok\n${registeredA.candidateRef}`,
+    });
+    // B：running，未 settle（无 tool_result）——模拟 Promise.allSettled 里这一条还没跑完就崩了
+    const actionIdB = actionIdFor(SESSION_ID, turnIndex, 'search_books', callB.input, 2);
+    await registryStore.insertAttempt({
+      actionId: actionIdB, researchSessionId: SESSION_ID, turnIndex, tool: 'search_books',
+      query: 'qb', queryFingerprint: 'fp:qb', targetRefs: ['book:b1'], status: 'running',
+    });
+
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+    expect(callCount()).toBe(1);
+    const candidatesA = await registryStore.candidatesByAction(actionIdA);
+    expect(candidatesA).toHaveLength(1); // A 未被重新执行，候选数不变
+    const candidatesB = await registryStore.candidatesByAction(actionIdB);
+    expect(candidatesB).toHaveLength(1); // B 恢复后补跑一次，恰好登记一条
+    const attemptA = await registryStore.attemptById(actionIdA);
+    expect(attemptA?.status).toBe('completed');
+    const attemptB = await registryStore.attemptById(actionIdB);
+    expect(attemptB?.status).toBe('completed');
+  });
+});
+
+describe('崩溃矩阵 3 · 整轮 settled、下一轮模型调用前', () => {
+  it('恢复后直接进入下一轮模型调用，已完成轮次的事件/attempt 不重发不重复', async () => {
+    const { deps, callCount, events } = await setupLoop({
+      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }]],
+    });
+    await createSession();
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!session) throw new Error('会话创建失败');
+    const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+    await landTurn({
+      ctx, session, turnIndex: 0,
+      fullToolCalls: [{ toolUseId: 'seed-begin', tool: 'begin_research', input: {} }],
+      workToolUseIds: new Set(['seed-begin']),
+    });
+    await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+      kind: 'assistant', turnIndex: 1, ordinal: 0,
+      toolCalls: [{ toolUseId: 'tu-2', tool: 'search_books', input: { query: 'q2' } }],
+    });
+    await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+      kind: 'tool_result', turnIndex: 1, ordinal: 1, toolUseId: 'tu-2', content: 'status: empty',
+    });
+
+    events.length = 0;
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+    expect(callCount()).toBe(1); // 只补第 2 轮那一次模型调用，不重放第 1 轮
+    expect(events.some(e => e.type === 'research_tool_started')).toBe(false); // 已完成轮次不重发事件
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    expect(transcript.filter(e => e.turnIndex === 1)).toHaveLength(2); // assistant+tool_result 各一条，没有重复
+  });
+});
+
+describe('崩溃矩阵 4 · 模型调用 operation completed、assistant transcript 落库前', () => {
+  it('重放命中已完成 operation，不再调模型；transcript 只落一次', async () => {
+    const { deps, repository, callCount } = await setupLoop({ scripts: [] });
+    await createSession();
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!session) throw new Error('会话创建失败');
+    const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+    await landTurn({
+      ctx, session, turnIndex: 0,
+      fullToolCalls: [{ toolUseId: 'seed-begin', tool: 'begin_research', input: {} }],
+      workToolUseIds: new Set(['seed-begin']),
+    });
+
+    // operation 已 claim+complete（模型真的返回了 submit_answer），但崩溃发生在
+    // runIdempotentOperation 返回之后、landTurn 落 transcript 之前。
+    const now = new Date().toISOString();
+    const opId = `researcher:${SESSION_ID}:1`;
+    await repository.claimOperation({
+      schemaVersion: 1, operationId: opId, idempotencyKey: opId, taskId: TASK_ID,
+      runId: `run-${TASK_ID}`, phase: 'research', status: 'running', attempt: 0, updatedAt: now,
+    }, true);
+    await repository.completeOperation(opId, {
+      toolCalls: [{ toolUseId: 'tu-submit', tool: 'submit_answer', input: { coverage: 'complete', answerDraft: 'cached' } }],
+    }, now);
+
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', answerDraft: 'cached' });
+    expect(callCount()).toBe(0); // 幂等重放：不调模型
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    expect(transcript.filter(e => e.kind === 'assistant' && e.turnIndex === 1)).toHaveLength(1);
+  });
+});
+
+describe('崩溃矩阵 8 · 取消处理中崩溃（abort 已发、session 未置 cancelled）', () => {
+  it('恢复后走 cancel() 收敛 cancelled，不触发任何模型调用（不重启研究）', async () => {
+    const { deps, callCount } = await setupLoop({
+      scripts: [[{ id: 'tu-2', name: 'search_books', args: { query: 'q1' } }]],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    await createSession();
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!session) throw new Error('会话创建失败');
+    const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+    await landTurn({
+      ctx, session, turnIndex: 0,
+      fullToolCalls: [{ toolUseId: 'seed-begin', tool: 'begin_research', input: {} }],
+      workToolUseIds: new Set(['seed-begin']),
+    });
+
+    // 崩溃模拟：abort 已经发出（signal.aborted=true），但 setSessionStatusV2('cancelled')
+    // 的落库还没提交——用一个会抛错的 registry.setSessionStatusV2 模拟"写到一半进程死掉"，
+    // 断言写后 session 仍是 active（未真正终止）。
+    const crashingDeps: ResearcherLoopDeps = {
+      ...deps,
+      registry: {
+        ...deps.registry,
+        setSessionStatusV2: async (id, status) => {
+          if (status === 'cancelled') throw new Error('模拟进程崩溃：状态未落库');
+          return deps.registry.setSessionStatusV2(id, status);
+        },
+      },
+    };
+    const crashingSvc = createResearcherLoopService(crashingDeps);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(crashingSvc.resume({ researchSessionId: SESSION_ID, signal: controller.signal }))
+      .rejects.toThrow('模拟进程崩溃');
+    const midCrash = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(midCrash?.status).toBe('active'); // 崩溃点确认：abort 已发，但 session 未置 cancelled
+
+    // 恢复层的正确选择：调用 cancel()（不是 resume()）收敛终态，不重启研究——
+    // 全程不应有任何模型调用发生。
+    const freshSvc = createResearcherLoopService(deps);
+    await freshSvc.cancel(SESSION_ID);
+    const after = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(after?.status).toBe('cancelled');
+    expect(callCount()).toBe(0);
+  });
+});
+
+// ═══════════════════ 点 5-7：终端作答闸门（workflowMachine + researcherLoop 桩） ═══════════════
+
+const TASK2_ID = 'task-crash-2';
+const CONVERSATION2_ID = 'conversation-crash-2';
+const RESEARCH_SESSION2_ID = `research:${TASK2_ID}`;
+
+const CONTRACT2: TaskContract = {
+  schemaVersion: AGENT_V2_SCHEMA_VERSION,
+  resolvedQuestion: '作者为什么反对经验主义？',
+  resolvedScope: { status: 'none' },
+  sourceConstraint: { mode: 'none' },
+  answerRequirements: [],
+};
+
+function bookCandidate(ordinal: number): Omit<SearchCandidateRecord, 'aliasOrdinal'> {
+  return {
+    candidateRef: `cand_book_${ordinal}`,
+    actionId: `action-${ordinal}`,
+    researchSessionId: RESEARCH_SESSION2_ID,
+    sourceType: 'book',
+    citable: true,
+    snippet: `snippet-${ordinal}`,
+    sourceFacts: { bookRef: 'book:b1', bookTitle: '活着', cfiStart: 'epubcfi(/6/4)' },
+  };
+}
+
+function makeLoopStub(outcome: ResearcherLoopOutcome): ResearcherLoopService {
+  let seeded = false;
+  async function seed() {
+    if (seeded) return;
+    seeded = true;
+    await conversationStore.createConversation({ id: CONVERSATION2_ID });
+    await registryStore.createResearchSessionV2({
+      researchSessionId: RESEARCH_SESSION2_ID, taskId: TASK2_ID, conversationId: CONVERSATION2_ID,
+      contract: CONTRACT2, budgetLimits: { searchCalls: 8, pageReads: 4 },
+    });
+    const candidate = bookCandidate(1);
+    await registryStore.insertAttempt({
+      actionId: candidate.actionId, researchSessionId: RESEARCH_SESSION2_ID, turnIndex: 0,
+      tool: 'search_books', query: 'q', queryFingerprint: 'fp:action-1', targetRefs: [], status: 'completed',
+    });
+    await registryStore.registerCandidate(candidate);
+    if (outcome.kind === 'answer_submitted') {
+      await registryStore.setSessionStatusV2(RESEARCH_SESSION2_ID, 'answer_pending');
+    }
+  }
+  return {
+    async run() { await seed(); return outcome; },
+    async resume() { await seed(); return outcome; },
+    async cancel() { await registryStore.setSessionStatusV2(RESEARCH_SESSION2_ID, 'cancelled'); },
+    async findSession() { return seeded ? { researchSessionId: RESEARCH_SESSION2_ID } : null; },
+  };
+}
+
+function notImplementedAnswerV2(): AnswerServiceV2 {
+  return {
+    review: () => { throw new Error('unexpected call: review'); },
+    repair: () => { throw new Error('unexpected call: repair'); },
+  };
+}
+
+async function seedTaskAndProbe(repo: InMemoryAgentRepository) {
+  await repo.saveTask(frozenTask(TASK2_ID));
+  await repo.claimOperation({
+    schemaVersion: AGENT_V2_SCHEMA_VERSION, operationId: operationId(TASK2_ID, 'probe', 0),
+    idempotencyKey: operationId(TASK2_ID, 'probe', 0), taskId: TASK2_ID, runId: `run-${TASK2_ID}`,
+    phase: 'probe', status: 'running', attempt: 0, updatedAt: 'now',
+  }, false);
+  await repo.completeOperation(operationId(TASK2_ID, 'probe', 0), {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION, kind: 'investigate',
+    resolvedQuestion: CONTRACT2.resolvedQuestion, resolvedScope: { status: 'none' }, sourceConstraint: { mode: 'none' },
+  }, 'now');
+}
+
+function buildServices(repo: InMemoryAgentRepository, researcherLoop: ResearcherLoopService, answerV2: AnswerServiceV2): AgentWorkflowServices {
+  return {
+    probe: { probe: () => { throw new Error('unexpected call: probe'); } },
+    research: { research: () => { throw new Error('unexpected call: research'); } },
+    answer: {
+      answerDirect: () => { throw new Error('unexpected call: answerDirect'); },
+      compose: () => { throw new Error('unexpected call: compose'); },
+      review: () => { throw new Error('unexpected call: review(v1)'); },
+      repair: () => { throw new Error('unexpected call: repair(v1)'); },
+      finalize: () => { throw new Error('unexpected call: finalize(v1)'); },
+    },
+    repository: repo,
+    eventSink: { emit: () => {} },
+    now: () => 'now',
+    researcherLoop,
+    answerV2,
+  };
+}
+
+async function runFromRecovery(
+  services: AgentWorkflowServices,
+  recovery: { state: string; probeAttempt: number; repairCount: number; coverage?: 'complete' | 'partial'; outputRef?: string },
+  targetValues: string[],
+) {
+  const machine = createAgentWorkflowMachine(services);
+  const actor = createActor(machine, {
+    input: { taskId: TASK2_ID, recovery: recovery as never, recover: true },
+  });
+  actor.start();
+  return waitFor(actor, s => targetValues.includes(s.value as string), { timeout: 2000 });
+}
+
+const answerSubmittedOutcome: ResearcherLoopOutcome = {
+  kind: 'answer_submitted', coverage: 'complete', answerDraft: '这是回答 [[cite:src_1]]。',
+  researchSessionId: RESEARCH_SESSION2_ID,
+};
+
+describe('崩溃矩阵 5 · submit_answer 已持久化、晋升未完成', () => {
+  it('恢复进 validating_answer；晋升幂等——重复恢复不产生重复 Evidence', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    await repo.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION, operationId: operationId(TASK2_ID, 'research', 0),
+      idempotencyKey: operationId(TASK2_ID, 'research', 0), taskId: TASK2_ID, runId: `run-${TASK2_ID}`,
+      phase: 'research', status: 'running', attempt: 0, updatedAt: 'now',
+    }, false);
+    await repo.completeOperation(operationId(TASK2_ID, 'research', 0), answerSubmittedOutcome, 'now');
+    const loop = makeLoopStub(answerSubmittedOutcome);
+    await loop.resume({ researchSessionId: RESEARCH_SESSION2_ID, signal: new AbortController().signal }); // 补种候选（同 makeLoopStub 的 seed）
+
+    const services = buildServices(repo, loop, notImplementedAnswerV2());
+    const first = await runFromRecovery(
+      services, { state: 'validating_answer', probeAttempt: 0, repairCount: 0 }, ['completed', 'blocked', 'failed'],
+    );
+    expect(first.value).toBe('completed');
+    const evidenceAfterFirst = await registryStore.evidenceForSession(RESEARCH_SESSION2_ID);
+    expect(evidenceAfterFirst).toHaveLength(1);
+
+    // 模拟恢复：新 actor 从同一断点重进——gate/review/finalize 全部命中已完成 operation，
+    // 不重新执行 execute()，晋升不重复。
+    const secondServices = buildServices(repo, loop, notImplementedAnswerV2());
+    const second = await runFromRecovery(
+      secondServices, { state: 'validating_answer', probeAttempt: 0, repairCount: 0 }, ['completed', 'blocked', 'failed'],
+    );
+    expect(second.value).toBe('completed');
+    const evidenceAfterSecond = await registryStore.evidenceForSession(RESEARCH_SESSION2_ID);
+    expect(evidenceAfterSecond).toHaveLength(1); // 不重复晋升
+  });
+});
+
+describe('崩溃矩阵 6 · Evidence 已晋升、finalize 未完成', () => {
+  it('恢复进 finalizing_answer，finalize 完成后交付且只交付一次', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    await repo.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION, operationId: operationId(TASK2_ID, 'research', 0),
+      idempotencyKey: operationId(TASK2_ID, 'research', 0), taskId: TASK2_ID, runId: `run-${TASK2_ID}`,
+      phase: 'research', status: 'running', attempt: 0, updatedAt: 'now',
+    }, false);
+    await repo.completeOperation(operationId(TASK2_ID, 'research', 0), answerSubmittedOutcome, 'now');
+    const loop = makeLoopStub(answerSubmittedOutcome);
+    await loop.resume({ researchSessionId: RESEARCH_SESSION2_ID, signal: new AbortController().signal });
+
+    let completedEvents = 0;
+    const services: AgentWorkflowServices = {
+      ...buildServices(repo, loop, notImplementedAnswerV2()),
+      eventSink: { emit: e => { if (e.type === 'task_completed') completedEvents += 1; } },
+    };
+    // gate 已完成（low_risk）→ finalize 未完成：直接从 finalizing_answer 起
+    await repo.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION, operationId: operationId(TASK2_ID, 'answer_gate', 0),
+      idempotencyKey: operationId(TASK2_ID, 'answer_gate', 0), taskId: TASK2_ID, runId: `run-${TASK2_ID}`,
+      phase: 'answer', status: 'running', attempt: 0, updatedAt: 'now',
+    }, false);
+    await repo.completeOperation(operationId(TASK2_ID, 'answer_gate', 0), {
+      verdict: 'low_risk',
+      promotion: { ok: true, citations: [{ alias: 'src_1', candidateRef: 'cand_book_1', evidenceId: 'ev2_1' }], issues: [] },
+    }, 'now');
+
+    const snapshot = await runFromRecovery(
+      services, { state: 'finalizing_answer', probeAttempt: 0, repairCount: 0 }, ['completed', 'blocked', 'failed'],
+    );
+    expect(snapshot.value).toBe('completed');
+    expect(completedEvents).toBe(1); // 最终消息只发一次
+
+    const terminal = await repo.loadTerminalState(TASK2_ID);
+    expect(terminal?.kind).toBe('completed');
+  });
+});
+
+describe('崩溃矩阵 7 · finalize operation completed、terminal 未提交', () => {
+  it('恢复直接 completing，不重复渲染发布——finalize 结果原样复用', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    await repo.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION, operationId: operationId(TASK2_ID, 'research', 0),
+      idempotencyKey: operationId(TASK2_ID, 'research', 0), taskId: TASK2_ID, runId: `run-${TASK2_ID}`,
+      phase: 'research', status: 'running', attempt: 0, updatedAt: 'now',
+    }, false);
+    await repo.completeOperation(operationId(TASK2_ID, 'research', 0), answerSubmittedOutcome, 'now');
+    const loop = makeLoopStub(answerSubmittedOutcome);
+    await loop.resume({ researchSessionId: RESEARCH_SESSION2_ID, signal: new AbortController().signal });
+
+    await repo.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION, operationId: operationId(TASK2_ID, 'answer_gate', 0),
+      idempotencyKey: operationId(TASK2_ID, 'answer_gate', 0), taskId: TASK2_ID, runId: `run-${TASK2_ID}`,
+      phase: 'answer', status: 'running', attempt: 0, updatedAt: 'now',
+    }, false);
+    await repo.completeOperation(operationId(TASK2_ID, 'answer_gate', 0), {
+      verdict: 'low_risk',
+      promotion: { ok: true, citations: [{ alias: 'src_1', candidateRef: 'cand_book_1', evidenceId: 'ev2_1' }], issues: [] },
+    }, 'now');
+    const finalizeId = operationId(TASK2_ID, 'finalize', 0);
+    await repo.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION, operationId: finalizeId, idempotencyKey: finalizeId,
+      taskId: TASK2_ID, runId: `run-${TASK2_ID}`, phase: 'answer', status: 'running', attempt: 0, updatedAt: 'now',
+    }, false);
+    const finalResult = {
+      schemaVersion: AGENT_V2_SCHEMA_VERSION, body: '最终回答', evidence: [], coverage: 'complete' as const,
+    };
+    await repo.completeOperation(finalizeId, finalResult, 'now');
+
+    let completedEvents = 0;
+    const services: AgentWorkflowServices = {
+      ...buildServices(repo, loop, notImplementedAnswerV2()),
+      eventSink: { emit: e => { if (e.type === 'task_completed') completedEvents += 1; } },
+    };
+    const snapshot = await runFromRecovery(
+      services,
+      { state: 'completing', probeAttempt: 0, repairCount: 0, coverage: 'complete', outputRef: finalizeId },
+      ['completed', 'blocked', 'failed'],
+    );
+    expect(snapshot.value).toBe('completed');
+    expect(completedEvents).toBe(1);
+
+    const finalizeOp = await repo.loadOperation(finalizeId);
+    expect(finalizeOp?.result).toEqual(finalResult); // finalize 结果没有被重新渲染/覆盖
+    const terminal = await repo.loadTerminalState(TASK2_ID);
+    expect(terminal?.outputRef).toBe(finalizeId);
+  });
+});
