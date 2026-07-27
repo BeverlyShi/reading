@@ -270,6 +270,12 @@ export function useCardDrag(opts: {
       }
 
       if (state.status === 'dragging') {
+        // 自定义拖拽不走浏览器原生 drag API；必须在整个 pointermove 生命周期阻止默认文本选择。
+        // 仅给抓取面 select-none 不够：指针离开卡片后，WebKit 仍可能继续扩展已开始的 DOM 选区。
+        e.preventDefault();
+        const selection = window.getSelection();
+        if (selection?.rangeCount) selection.removeAllRanges();
+
         state.currentX = e.clientX;
         state.currentY = e.clientY;
 
@@ -336,6 +342,11 @@ export function useCardDrag(opts: {
       const state = dragStateRef.current;
       if (state.status === 'idle') return; // 与拖动无关的 pointerup 不触发任何 setState
       const wasDragging = state.status === 'dragging';
+
+      if (wasDragging) {
+        const selection = window.getSelection();
+        if (selection?.rangeCount) selection.removeAllRanges();
+      }
 
       if (state.rafId !== null) {
         cancelAnimationFrame(state.rafId);

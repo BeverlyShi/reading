@@ -33,7 +33,7 @@ function DragGhost(props: {
   const { screenX, screenY, cardTitle, badgeText, subtreeText } = props;
   return (
     <div
-      className="pointer-events-none fixed z-50 rounded-lg bg-background/95 px-3 py-2 shadow-lg border border-[var(--canvas-accent)] backdrop-blur"
+      className="pointer-events-none select-none fixed z-50 rounded-lg bg-background/95 px-3 py-2 shadow-lg border border-[var(--canvas-accent)] backdrop-blur"
       style={{ left: `${screenX + 8}px`, top: `${screenY + 8}px` }}
     >
       <div className="line-clamp-1 text-sm font-medium text-foreground">{cardTitle}</div>
