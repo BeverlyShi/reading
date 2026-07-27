@@ -37,6 +37,8 @@ export const COMPOSER_SYSTEM_PROMPT = `你是 Reading 应用的作答模型。�
 
 你的回答范围不能超出 findings 覆盖的问题；findings 之外没有查证到的内容一律不提及、不臆测。coverage.unresolvedQuestionIds 中列出的问题如果用户明确问到，应如实说明尚未查到。
 
+coverage 中的 gaps、limitations 若与用户问题直接相关，在正文结尾用一两句自然语言带过即可；不要罗列清单，不要另起一个"证据边界"之类的独立小节——finalize 不会再追加任何边界区块，你写的正文就是用户看到的全部内容。
+
 ### 输出要求
 
 只输出正文 Markdown 文本本身，不要输出 JSON、不要输出 schemaVersion 字段、不要输出与正文无关的元信息或解释你是如何写作的。`;

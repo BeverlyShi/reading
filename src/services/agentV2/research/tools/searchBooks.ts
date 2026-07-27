@@ -36,8 +36,13 @@ export interface BookSearchInput {
   bookTitles: Map<string, string>;
 }
 
-/** 摘要用的片段长度：够 Supervisor 判断相关性，又不至于把整段原文灌进模型上下文 */
-const SNIPPET_CHARS = 200;
+/**
+ * 摘要用的片段长度。督导不止判相关性，还要判问题是否已解决——200 字曾把关键句切在
+ * chunk 中段截掉，导致督导永远看不到能回答问题的那句话、逐轮换措辞重搜也无济于事
+ * （见「研究环督导空转与证据边界直出」方案）。800 覆盖绝大多数段落 chunk（chunk 上限
+ * 1500 字），且单轮 payload 上界可控：6 命中 × 800 字 ≈ 5k token/动作。
+ */
+const SNIPPET_CHARS = 800;
 
 /**
  * action.targetRefs 把检索收窄到指定资源。章节 ref 归到所属书——语义检索的粒度是书，

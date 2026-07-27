@@ -2,8 +2,10 @@
  * answerRenderAndFallback.test.ts — finalize 渲染与兜底摘要（BEV-364 P4）
  *
  * 覆盖：书/网页引用渲染、别名→编号引用（[C n] 角标 + 结构化 evidence，BEV-366）、
- * partial 追加证据边界区块、complete 不追加、
+ * finalize 不再追加"证据边界"区块（无论 partial 还是 complete，见「研究环督导空转与
+ * 证据边界直出」方案 D）、
  * fallback 可展示 finding（含 inconclusive）/ 只有证据 / 什么都没有三态、
+ * fallback 仍带"证据边界"区块（无 composer 的降级路径，边界直出是唯一诚实渠道）、
  * fallback 恒 coverage='partial'。
  */
 import { describe, expect, it } from 'vitest';
@@ -76,7 +78,7 @@ describe('renderFinalAnswer', () => {
     expect(result.coverage).toBe('complete');
   });
 
-  it('coverage=complete 时不追加证据边界区块', () => {
+  it('coverage=complete 时 body 就是正文，没有任何区块', () => {
     const output = baseOutput({
       coverage: { status: 'complete', unresolvedQuestionIds: [], gaps: ['一个空白'], conflicts: [], limitations: [] },
     });
@@ -84,7 +86,7 @@ describe('renderFinalAnswer', () => {
     expect(result.body).not.toContain('**证据边界**');
   });
 
-  it('coverage=partial 时追加证据边界区块（未解决问题/空白/局限性）', () => {
+  it('coverage=partial 时 body 不再追加"证据边界"区块——finalize 不下机械拼接，覆盖范围的取舍交 composer 在正文里消化（方案 D）', () => {
     const output = baseOutput({
       findings: [{ questionId: 'q1', researchQuestion: '未解决的问题？', status: 'inconclusive', conclusion: '', evidenceIds: [] }],
       coverage: {
@@ -95,11 +97,10 @@ describe('renderFinalAnswer', () => {
         limitations: ['样本有限'],
       },
     });
-    const result = renderFinalAnswer(output, draft('正文，无引用。'));
-    expect(result.body).toContain('**证据边界**');
-    expect(result.body).toContain('未解决的问题？');
-    expect(result.body).toContain('缺少某方面资料');
-    expect(result.body).toContain('样本有限');
+    const result = renderFinalAnswer(output, draft('正文，已在结尾说明范围有限。'));
+    expect(result.body).toBe('正文，已在结尾说明范围有限。');
+    expect(result.body).not.toContain('**证据边界**');
+    expect(result.body).not.toContain('未解决的问题？');
     expect(result.coverage).toBe('partial');
   });
 

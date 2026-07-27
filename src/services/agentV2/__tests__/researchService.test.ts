@@ -303,6 +303,109 @@ describe('createResearchService', () => {
     expect(result.kind).toBe('completed');
   });
 
+  it('零增量强制收口：连续两轮换措辞重搜但结果全是已见过的 resultRef 时，第二个零增量轮后不再进下一轮', async () => {
+    // 用两个问题把轮次上限撑到 5（避免与 C 的单问题 3 轮上限混在一起，测的就是 A 单独的效果）；
+    // q2 全程没有动作，只是为了把 questions.length 撑大，不参与本用例的断言。
+    const q2 = { ...QUESTION, questionId: 'q2', question: '第二个方向' };
+    const plan = { ...PLAN, planType: 'decomposed' as const, questions: [QUESTION, q2] };
+    const supervisor = {
+      superviseDecision: vi.fn()
+        // 第 1 轮：拿到真实新命中（首次搜到 c1），零增量计数不动
+        .mockResolvedValueOnce(decision({
+          kind: 'continue',
+          questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'useful', remainingGap: '还差一层' }],
+          nextActions: [{ actionId: 'a2', questionId: 'q1', source: 'book', query: '尺度效应 论证' }],
+        }))
+        // 第 2 轮：换了措辞，但 searchBooks 桩固定返回同一条 c1——第一个零增量轮，仍给一次机会
+        .mockResolvedValueOnce(decision({
+          kind: 'continue',
+          questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'irrelevant', remainingGap: '还差一层' }],
+          nextActions: [{ actionId: 'a3', questionId: 'q1', source: 'book', query: '尺度效应 应用' }],
+        }))
+        // 第 3 轮：又换了措辞，命中仍是同一条 c1——第二个零增量轮，代码接管收口
+        .mockResolvedValueOnce(decision({
+          kind: 'continue',
+          questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'irrelevant', remainingGap: '还差一层' }],
+          nextActions: [{ actionId: 'a4', questionId: 'q1', source: 'book', query: '尺度效应 意义' }],
+        })),
+    };
+    const result = await service({ planner: { plan: async () => plan }, supervisor }).research(call());
+    if (result.kind !== 'completed') throw new Error('expected completed');
+    // 第二个零增量轮处理完就 break，不会有第 4 次督导调用
+    expect(supervisor.superviseDecision).toHaveBeenCalledTimes(3);
+    expect(result.output.coverage.status).toBe('partial');
+  });
+
+  it('轮次上限随问题数收缩：单问题计划最多 3 轮督导，不陪多问题计划一起跑满 6 轮', async () => {
+    // searchBooks 按 actionId 返回不同 resultRef，避免真实新命中触发 A 的零增量收口，
+    // 单独测 C 的轮次上限。
+    const searchBooks = vi.fn(async ({ action }: { action: { actionId: string } }) => [
+      hit({ resultRef: `res:book:b1:${action.actionId}` }),
+    ]);
+    const supervisor = {
+      superviseDecision: vi.fn()
+        .mockResolvedValueOnce(decision({
+          kind: 'continue',
+          questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'useful', remainingGap: '还差一层' }],
+          // 登记的 ref 要与本用例 searchBooks 桩的产出一致（res:book:b1:a1），
+          // decision() 默认登记的 c1 在这里不存在，证据会建不出来、结果退化成 blocked
+          evidenceRegistrations: [{ questionId: 'q1', resultRef: 'res:book:b1:a1', claim: '尺度效应被忽略', relation: 'supports' }],
+          nextActions: [{ actionId: 'a2', questionId: 'q1', source: 'book', query: '方向二' }],
+        }))
+        .mockResolvedValueOnce(decision({
+          kind: 'continue',
+          questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'useful', remainingGap: '还差一层' }],
+          evidenceRegistrations: [],
+          nextActions: [{ actionId: 'a3', questionId: 'q1', source: 'book', query: '方向三' }],
+        }))
+        .mockResolvedValueOnce(decision({
+          kind: 'continue',
+          questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'useful', remainingGap: '还差一层' }],
+          evidenceRegistrations: [],
+          nextActions: [{ actionId: 'a4', questionId: 'q1', source: 'book', query: '方向四' }],
+        })),
+    };
+    const result = await service({ supervisor, searchBooks }).research(call());
+    if (result.kind !== 'completed') throw new Error('expected completed');
+    // 单问题：Math.min(6, 1*2+1) = 3 轮封顶，第 3 轮处理完就退出循环，不会有第 4 次督导调用
+    expect(supervisor.superviseDecision).toHaveBeenCalledTimes(3);
+    expect(result.output.coverage.status).toBe('partial');
+  });
+
+  it('planPatch 中途加问题后轮次上限相应放宽：不卡在旧问题数算出的上限', async () => {
+    const q2 = { ...QUESTION, questionId: 'q2', question: '第二个方向' };
+    const searchBooks = vi.fn(async ({ action }: { action: { actionId: string } }) => [
+      hit({ resultRef: `res:book:b1:${action.actionId}` }),
+    ]);
+    const supervisor = {
+      superviseDecision: vi.fn()
+        // 第 1 轮：单问题计划本该 3 轮封顶，但这一轮把问题数追加到 2，上限随之放宽到 5
+        .mockResolvedValueOnce({
+          decision: decision({
+            kind: 'continue',
+            questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'useful', remainingGap: 'x' }],
+            nextActions: [{ actionId: 'a2', questionId: 'q1', source: 'book', query: '方向二' }],
+          }).decision,
+          questions: [QUESTION, q2],
+        })
+        .mockResolvedValueOnce(decision({
+          kind: 'continue',
+          questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'useful', remainingGap: 'x' }],
+          nextActions: [{ actionId: 'a3', questionId: 'q1', source: 'book', query: '方向三' }],
+        }))
+        .mockResolvedValueOnce(decision({
+          kind: 'continue',
+          questionEvaluations: [{ questionId: 'q1', status: 'in_progress', outcome: 'useful', remainingGap: 'x' }],
+          nextActions: [{ actionId: 'a4', questionId: 'q1', source: 'book', query: '方向四' }],
+        }))
+        // 第 4 轮才收口——若上限仍按最初的单问题算成 3，压根轮不到这一次调用
+        .mockResolvedValueOnce(decision()),
+    };
+    const result = await service({ supervisor, searchBooks }).research(call());
+    expect(supervisor.superviseDecision).toHaveBeenCalledTimes(4);
+    expect(result.kind).toBe('completed');
+  });
+
   it('检索预算不足时截断本批动作，searchCalls 不会被打成负数', async () => {
     const supervisor = {
       superviseDecision: vi.fn().mockResolvedValue(decision()),

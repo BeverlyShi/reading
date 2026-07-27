@@ -128,10 +128,13 @@ export const TOKEN_BUDGET = {
    */
   selectionMax: 600,
   /**
-   * BEV-363：研究 payload 中单条检索命中的 snippet 上限。Supervisor 只需要据此判断
-   * 这条命中值不值得登记成证据，不需要读完；整段原文本来也不进 payload（见 supervisorPayload）。
+   * BEV-363：研究 payload 中单条检索命中的 snippet 上限。Supervisor 不止判相关性，
+   * 还要判问题是否已解决，snippet 太短会把回答问题的那句话切掉、导致误判 in_progress
+   * 逐轮空转（见「研究环督导空转与证据边界直出」方案）。书内命中的 snippet 需要能承载
+   * 整段原文才够支撑 resolved 判断，故与 searchBooks.ts 的 SNIPPET_CHARS 同步提到 800；
+   * web 命中的 snippet 由供应商生成，本来就短，不受此值影响。
    */
-  researchSnippetMax: 160,
+  researchSnippetMax: 800,
   /**
    * BEV-363：Planner payload 中单个资源 label 的上限。书名多数很短，但 topic 展开出的
    * 书名由用户自己命名，长度不可控。

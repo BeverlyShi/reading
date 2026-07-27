@@ -18,8 +18,9 @@ function action(over: Partial<SearchAction> = {}): SearchAction {
 function hit(over: Record<string, unknown> = {}): SemanticSearchHit {
   return {
     chunk: {
-      id: 'c1', bookId: 'b1', chapterChunkId: 'cc1', text: '整段原文'.repeat(60),
-      charCount: 300, cfiStart: 'epubcfi(/6/4!/4/2)', cfiEnd: 'epubcfi(/6/4!/4/6)', seq: 3,
+      // 1000 字 > SNIPPET_CHARS(800)：截断路径才被真正测到（snippet 上限提高见 searchBooks.ts）
+      id: 'c1', bookId: 'b1', chapterChunkId: 'cc1', text: '整段原文'.repeat(250),
+      charCount: 1000, cfiStart: 'epubcfi(/6/4!/4/2)', cfiEnd: 'epubcfi(/6/4!/4/6)', seq: 3,
     },
     score: 0.8,
     chapterTitle: '第三章',
