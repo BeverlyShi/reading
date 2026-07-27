@@ -26,6 +26,12 @@ export type ProbeDecision =
         | 'creative'
         | 'system_context'
         | 'evidence_boundary';
+      /**
+       * BEV-369：首轮改路由工具后，answer_direct 工具调用自带完整答案草稿。
+       * 可选字段（旧落库数据没有，恢复重放仍需通过 assertProbeDecision）；
+       * 在 BEV-376 把作答链路接上之前，不作为作答依据使用，仅落库保留。
+       */
+      answerDraft?: string;
     }
   | {
       schemaVersion: AgentSchemaVersion;
@@ -33,6 +39,15 @@ export type ProbeDecision =
       resolvedQuestion: string;
       resolvedScope: UnambiguousScope;
       sourceConstraint: SourceConstraint;
+      /**
+       * BEV-369：begin_research 同轮可携带的首批检索调用（经 §2.2 裁决后最多 3 个）。
+       * 本 issue 只登记进 operation result，真正执行归 BEV-371/372。
+       */
+      initialSearchCalls?: {
+        toolUseId: string;
+        tool: 'search_books' | 'search_web';
+        input: Record<string, unknown>;
+      }[];
     }
   | {
       schemaVersion: AgentSchemaVersion;

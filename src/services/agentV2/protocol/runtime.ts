@@ -33,6 +33,15 @@ export type AgentRuntimeEvent =
       ref: string;
       reason: 'unknown_ref' | 'type_mismatch';
     })
+  /**
+   * BEV-369：首轮工具调用违反 §2.2 裁决规则时外发——同 probe_ref_rejected 的理由，
+   * 「路由工具附带检索被丢弃」「检索调用超额被截断」都是需要被计量的模型行为。
+   */
+  | (RuntimeEventBase & {
+      type: 'first_turn_violation';
+      violation: 'routing_with_search_dropped' | 'search_calls_truncated';
+      dropped: number;
+    })
   | (RuntimeEventBase & { type: 'research_progress'; message: string })
   /**
    * BEV-363：每轮督导的计量。经 sinkAgentRuntimeEvent 落盘时自带 runId/taskId/phase，

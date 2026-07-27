@@ -162,6 +162,8 @@ function describe(event: AgentRuntimeEvent): string | null {
       return `[阶段] ${event.phase} 完成`;
     case 'probe_ref_rejected':
       return `[探测] 模型编造的 ref 已剔除：${event.ref}（${event.reason}）`;
+    case 'first_turn_violation':
+      return `[探测] 首轮工具调用违规：${event.violation}（丢弃 ${event.dropped} 个）`;
     case 'decision_required':
       return `[决策] 等待用户（${event.decisionKind}）· decisionId=${event.decisionId}`;
     case 'decision_resolved':

@@ -136,6 +136,21 @@ export function assertProbeDecision(value: unknown): asserts value is ProbeDecis
       throw new ProtocolValidationError(protocol, 'invalid restricted reason');
     }
   }
+  // BEV-369：首轮改路由工具后新增的可选字段——旧落库数据没有这两个字段，
+  // 恢复重放（只过外形校验）必须继续通过，故只在字段存在时才校验形状。
+  if (decision.kind === 'direct' && decision.answerDraft !== undefined) {
+    string(decision.answerDraft, protocol, 'answerDraft');
+  }
+  if (decision.kind === 'investigate' && decision.initialSearchCalls !== undefined) {
+    objectArray(decision.initialSearchCalls, protocol, 'initialSearchCalls', value => {
+      const call = record(value, protocol);
+      string(call.toolUseId, protocol, 'initialSearchCalls.toolUseId');
+      if (!['search_books', 'search_web'].includes(String(call.tool))) {
+        throw new ProtocolValidationError(protocol, 'invalid initialSearchCalls.tool');
+      }
+      record(call.input, protocol);
+    });
+  }
 }
 
 function evidence(value: unknown, evidenceIds: Set<string>): void {

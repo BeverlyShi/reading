@@ -1,12 +1,16 @@
 /**
- * probe/normalize.ts — 模型原始 JSON → ProbeDecision（BEV-361）
+ * probe/normalize.ts — 首轮工具调用 → ProbeDecision（BEV-369）
  *
- * ⚠️ 不变量：normalize 的结果就是**落库值**（operation.result）。恢复重放从
+ * ⚠️ 不变量（沿自 BEV-361）：normalize 的结果就是**落库值**（operation.result）。恢复重放从
  * agent_operations.result 读回时只过 assertProbeDecision（纯外形），**不会再过 normalize**，
- * 因此 ref 真值校验与各项改判必须在 ProbeService 返回前完成。把归一化挪到 actor 侧看起来
- * 更「分层」，实际是给脏数据落库开了口子。
+ * 因此 ref 真值校验与各项改判必须在 ProbeService 返回前完成。
  *
- * 顺序：前置钉死 → 来源约束合并 → scope 真值校验与分级降级 → 组装 → assertProbeDecision。
+ * BEV-369：首轮从「模型输出自定义 JSON」改为「原生 function-calling」——模型必须恰好调用
+ * 一个路由工具（answer_direct / request_clarification / report_restricted / begin_research），
+ * begin_research 可同轮附带 ≤3 个检索调用（search_books / search_web）。
+ *
+ * 顺序：路由工具数量裁决（§2.2-1）→ 前置钉死 → 检索同轮裁决（§2.2-2/3/4）→ 来源约束合并
+ * → scope 真值校验 → 组装 → assertProbeDecision。
  */
 
 import {
@@ -29,12 +33,46 @@ import {
 
 const PROTOCOL = 'ProbeDecision';
 const MAX_CANDIDATES = 4;
+const MAX_INITIAL_SEARCH_CALLS = 3;
 const SOURCE_MODES = ['none', 'book_only', 'web_required', 'no_retrieval'] as const;
+const ROUTING_TOOLS = ['answer_direct', 'request_clarification', 'report_restricted', 'begin_research'] as const;
+const SEARCH_TOOLS = ['search_books', 'search_web'] as const;
+/** 模型可自报的 direct basis：evidence_boundary 只由代码在 keep_restricted 钉死时设置 */
+const MODEL_DIRECT_BASIS = ['conversation', 'transformation', 'provided_text', 'creative', 'system_context'] as const;
 
 type Raw = Record<string, unknown>;
 type DirectBasis = Extract<ProbeDecision, { kind: 'direct' }>['basis'];
+type RoutingTool = typeof ROUTING_TOOLS[number];
+type SearchTool = typeof SEARCH_TOOLS[number];
 
 export type RefRejectionListener = (rejection: RefRejection) => void;
+
+/** 首轮模型的一次工具调用；arguments 已由调用方（probeService）经 parseJsonLoose 解析为对象 */
+export interface ParsedToolCall {
+  toolUseId: string;
+  name: string;
+  input: Raw;
+}
+
+interface RoutingCall extends ParsedToolCall {
+  name: RoutingTool;
+}
+
+interface SearchCall extends ParsedToolCall {
+  name: SearchTool;
+}
+
+/** §2.2 裁决 3/4：需要外发计量的两种「取交集/截断」违规 */
+export type FirstTurnViolation =
+  | { kind: 'routing_with_search_dropped'; dropped: number }
+  | { kind: 'search_calls_truncated'; dropped: number };
+
+export interface NormalizeFirstTurnInput {
+  toolCalls: ParsedToolCall[];
+  context: ProbeContext;
+  onRefRejected?: RefRejectionListener;
+  onViolation?: (violation: FirstTurnViolation) => void;
+}
 
 function record(value: unknown, field: string): Raw {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -55,22 +93,6 @@ function sourceMode(value: unknown): SourceConstraint['mode'] | null {
   return found ?? null;
 }
 
-/** 只取外形合法的 target；缺 ref 的条目直接丢弃（没有 ref 就无从校验真值，也无从报告） */
-function rawTargets(value: unknown): ScopeTarget[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap(item => {
-    if (typeof item !== 'object' || item === null) return [];
-    const t = item as Raw;
-    const ref = text(t.ref);
-    if (!ref) return [];
-    return [{
-      type: String(t.type) as ScopeTarget['type'],
-      ref,
-      label: text(t.label) ?? ref,
-    }];
-  });
-}
-
 /**
  * 用户在决策卡上的选择是**事实**，不是给模型的提示：kind 在调模型前就由代码钉死。
  * 「Prompt 建议 + 兜底改判」是两次都可能错；前置钉死是结构上不可能错。
@@ -84,31 +106,38 @@ function pinnedBy(context: ProbeContext): 'allow_once' | 'keep_restricted' | und
 
 /**
  * 来源约束优先级（需求 §3）：本轮明确要求 > 有效会话级约束 > none。
- * 历史单轮约束不参与（它压根不进 sessionSourceConstraint，见 context/probeContext.ts）。
+ * 只有 begin_research 工具携带 sourceConstraint 参数；其余路由工具没有该参数，
+ * turnMode 恒为 null，直接落到会话级/none。
  */
-function mergeSourceConstraint(raw: unknown, context: ProbeContext): SourceConstraint {
-  const turn = sourceMode(raw);
-  if (turn && turn !== 'none') return { mode: turn };
+function mergeSourceConstraint(turnMode: SourceConstraint['mode'] | null, context: ProbeContext): SourceConstraint {
+  if (turnMode && turnMode !== 'none') return { mode: turnMode };
   const session = context.task.sessionSourceConstraint;
   if (session && session.mode !== 'none') return session;
   return { mode: 'none' };
 }
 
-interface ScopeOutcome {
-  scope: ResolvedScope;
-  /** 因范围降级而必须改判的 kind（例如候选不足以澄清） */
-  forcedKind?: 'investigate';
+/**
+ * ref 字符串 → ScopeTarget：type 直接取索引真值（v2 工具参数只传 ref 字符串，不传 type），
+ * 避免因为不知道「模型认为的 type」而制造出虚假的 type_mismatch 计量。
+ */
+function targetsFromRefs(refs: string[], index: Map<string, RefIndexEntry>): ScopeTarget[] {
+  return refs.map(ref => {
+    const entry = index.get(ref);
+    return { type: entry?.type ?? 'named_book', ref, label: entry?.label ?? ref };
+  });
 }
 
 /**
- * scope 全部失效后的降级——一律降 none 是错的：那等于把用户明确的「只看这本书」
- * 变成全域检索，正好违背用户的显式约束。
+ * scope 没有可用 ref（或分支本身不携带 ref 参数）时的兜底——一律降 none 是错的：
+ * 那等于把用户明确的「只看这本书」变成全域检索，正好违背用户的显式约束。
  */
+type UnambiguousScope = Exclude<ResolvedScope, { status: 'ambiguous' }>;
+
 function fallbackScope(
   context: ProbeContext,
   constraint: SourceConstraint,
   index: Map<string, RefIndexEntry>,
-): ResolvedScope {
+): UnambiguousScope {
   if (constraint.mode === 'none') return { status: 'none' };
   const book = context.focus?.currentBook;
   if (book) {
@@ -125,150 +154,235 @@ function fallbackScope(
   );
 }
 
-function resolveScope(
-  raw: unknown,
-  context: ProbeContext,
-  constraint: SourceConstraint,
-  index: Map<string, RefIndexEntry>,
-  onRefRejected?: RefRejectionListener,
-): ScopeOutcome {
-  const scope = record(raw ?? { status: 'none' }, 'resolvedScope');
-  const status = String(scope.status);
-  if (status === 'none') return { scope: { status: 'none' } };
+function isRoutingCall(call: ParsedToolCall): call is RoutingCall {
+  return (ROUTING_TOOLS as readonly string[]).includes(call.name);
+}
 
-  const ambiguous = status === 'ambiguous';
-  const { kept, rejections } = validateTargets(
-    rawTargets(ambiguous ? scope.candidates : scope.targets),
-    index,
-  );
-  rejections.forEach(rejection => onRefRejected?.(rejection));
+function isSearchCall(call: ParsedToolCall): call is SearchCall {
+  return (SEARCH_TOOLS as readonly string[]).includes(call.name);
+}
 
-  if (ambiguous) {
-    // 候选 ≥2 才谈得上澄清；超过 4 个截断（需求 §6「2～4 个」）
-    if (kept.length >= 2) {
-      return { scope: { status: 'ambiguous', candidates: kept.slice(0, MAX_CANDIDATES) } };
-    }
-    if (kept.length === 1) {
-      // 只剩一个合法候选 → 没有歧义可澄清，直接按低置信度范围继续
-      return {
-        scope: { status: 'resolved', confidence: 'low', targets: kept },
-        forcedKind: 'investigate',
-      };
-    }
-    return { scope: fallbackScope(context, constraint, index), forcedKind: 'investigate' };
+function describeCombination(toolCalls: ParsedToolCall[]): string {
+  if (toolCalls.length === 0) {
+    return '首轮必须恰好调用一个路由工具（answer_direct/request_clarification/report_restricted/'
+      + 'begin_research 之一），实际未调用任何工具';
   }
-
-  if (kept.length === 0) return { scope: fallbackScope(context, constraint, index) };
-  const confidence = scope.confidence === 'high' ? 'high' : 'low';
-  return { scope: { status: 'resolved', confidence, targets: kept } };
+  const names = toolCalls.map(c => c.name).join('、');
+  return '首轮必须恰好调用一个路由工具（answer_direct/request_clarification/report_restricted/'
+    + `begin_research 之一），实际调用：${names}`;
 }
 
-function requireQuestion(raw: unknown, hint: string): string {
-  const question = text(raw);
-  if (!question) throw new ProtocolValidationError(PROTOCOL, `${hint}缺少 resolvedQuestion`);
-  return question;
-}
-
-export interface NormalizeProbeDecisionInput {
-  raw: unknown;
-  context: ProbeContext;
-  onRefRejected?: RefRejectionListener;
-}
-
-export function normalizeProbeDecision(input: NormalizeProbeDecisionInput): ProbeDecision {
-  const { context } = input;
-  const raw = record(input.raw, '模型输出');
+export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecision {
+  const { context, toolCalls, onRefRejected, onViolation } = input;
   const index = buildRefIndex(context);
   const pinned = pinnedBy(context);
 
-  // 保持不检索：约束仍在，形态钉死为「说明证据边界」，不再回到 restricted 死循环
+  const routingCalls = toolCalls.filter(isRoutingCall);
+  const searchCalls = toolCalls.filter(isSearchCall);
+
+  // §2.2-1：零个或 ≥2 个路由工具同轮 → 打回，错误消息列出实际调用组合
+  if (routingCalls.length !== 1) {
+    throw new ProtocolValidationError(PROTOCOL, describeCombination(toolCalls));
+  }
+  const routing = routingCalls[0];
+  const raw = routing.input;
+
+  // 钉死：用户已选择保持不检索，仅 answer_direct 合法
+  if (pinned === 'keep_restricted' && routing.name !== 'answer_direct') {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      `用户已在决策卡选择保持不检索，本轮只能调用 answer_direct，实际调用：${routing.name}`,
+    );
+  }
+  // 钉死：用户已授权本次检索，report_restricted 不再合法。
+  // v1 会把这种情况改判 investigate，但 v2 的 report_restricted 不携带 question/scope 参数，
+  // 无法诚实改判出一个 investigate 决策——只能打回重试，让模型重新给出完整消解。
+  if (pinned === 'allow_once' && routing.name === 'report_restricted') {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      '用户已授权本次检索，不得调用 report_restricted，请改用 begin_research 或 answer_direct',
+    );
+  }
+
+  // §2.2-2/3/4：检索同轮裁决
+  let effectiveSearchCalls: SearchCall[] = searchCalls;
+  if (routing.name === 'answer_direct' && searchCalls.length > 0) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      `answer_direct 不得与检索工具同轮调用，实际同轮调用：${searchCalls.map(c => c.name).join('、')}`,
+    );
+  }
+  if (
+    (routing.name === 'request_clarification' || routing.name === 'report_restricted')
+    && searchCalls.length > 0
+  ) {
+    onViolation?.({ kind: 'routing_with_search_dropped', dropped: searchCalls.length });
+    effectiveSearchCalls = [];
+  }
+  if (routing.name === 'begin_research' && searchCalls.length > MAX_INITIAL_SEARCH_CALLS) {
+    onViolation?.({ kind: 'search_calls_truncated', dropped: searchCalls.length - MAX_INITIAL_SEARCH_CALLS });
+    effectiveSearchCalls = searchCalls.slice(0, MAX_INITIAL_SEARCH_CALLS);
+  }
+
+  // 只有 begin_research 携带显式 sourceConstraint 参数；report_restricted 没有参数，
+  // 但调用它这个动作本身就是「本轮判定为 no_retrieval」——不需要（也无处）再让模型自报一遍。
+  // answer_direct / request_clarification 不表达本轮来源限制，落到会话级/none。
+  const turnMode: SourceConstraint['mode'] | null = routing.name === 'begin_research'
+    ? sourceMode(raw.sourceConstraint)
+    : routing.name === 'report_restricted'
+      ? 'no_retrieval'
+      : null;
+
   const constraint: SourceConstraint = pinned === 'keep_restricted'
     ? { mode: 'no_retrieval' }
     : pinned === 'allow_once'
       ? { mode: 'none' }
-      : mergeSourceConstraint(raw.sourceConstraint, context);
+      : mergeSourceConstraint(turnMode, context);
 
-  const outcome = resolveScope(raw.resolvedScope, context, constraint, index, input.onRefRejected);
-
-  let kind = String(raw.kind);
-  if (pinned === 'keep_restricted') kind = 'direct';
-  if (pinned === 'allow_once' && kind === 'restricted') {
-    console.warn('[agentV2] 用户已授权本次检索，模型仍输出 restricted，已改判 investigate');
-    kind = 'investigate';
-  }
-  if (outcome.forcedKind && kind === 'clarify') kind = outcome.forcedKind;
-  if (kind === 'clarify' && outcome.scope.status !== 'ambiguous') kind = 'investigate';
-
-  const decision = buildDecision(kind, raw, constraint, outcome.scope, pinned);
+  const decision = (() => {
+    switch (routing.name) {
+      case 'answer_direct':
+        return buildDirect(raw, context, constraint, index, pinned);
+      case 'request_clarification':
+        return buildClarify(raw, constraint, index, onRefRejected);
+      case 'report_restricted':
+        return buildRestricted(context, constraint, index);
+      case 'begin_research':
+        return buildInvestigate(raw, context, constraint, index, effectiveSearchCalls, onRefRejected);
+      default:
+        // 穷尽 RoutingTool 的四个字面量，理论不可达
+        throw new ProtocolValidationError(PROTOCOL, `未知路由工具：${String(routing.name)}`);
+    }
+  })();
   assertProbeDecision(decision);
   return decision;
 }
 
-function buildDecision(
-  kind: string,
+function buildDirect(
   raw: Raw,
-  sourceConstraint: SourceConstraint,
-  scope: ResolvedScope,
-  pinned?: 'allow_once' | 'keep_restricted',
+  context: ProbeContext,
+  constraint: SourceConstraint,
+  index: Map<string, RefIndexEntry>,
+  pinned: 'allow_once' | 'keep_restricted' | undefined,
 ): ProbeDecision {
-  const schemaVersion = AGENT_V2_SCHEMA_VERSION;
-  if (kind === 'clarify') {
-    if (scope.status !== 'ambiguous') {
-      throw new ProtocolValidationError(PROTOCOL, 'clarify 需要 ambiguous 范围');
+  const answerDraft = text(raw.answerDraft);
+  if (!answerDraft) throw new ProtocolValidationError(PROTOCOL, 'answer_direct 缺少 answerDraft');
+
+  let basis: DirectBasis;
+  if (pinned === 'keep_restricted') {
+    basis = 'evidence_boundary';
+  } else {
+    const value = String(raw.basis);
+    if (!(MODEL_DIRECT_BASIS as readonly string[]).includes(value)) {
+      throw new ProtocolValidationError(PROTOCOL, `answer_direct 的 basis 不合法：${value}`);
     }
-    const question = text(raw.clarificationQuestion);
-    if (!question) throw new ProtocolValidationError(PROTOCOL, 'clarify 缺少 clarificationQuestion');
-    return {
-      schemaVersion,
-      kind: 'clarify',
-      resolvedQuestion: null,
-      resolvedScope: scope,
-      sourceConstraint,
-      clarificationQuestion: question,
-    };
-  }
-
-  if (scope.status === 'ambiguous') {
-    throw new ProtocolValidationError(PROTOCOL, '非 clarify 分支不得携带 ambiguous 范围');
-  }
-
-  if (kind === 'restricted') {
-    // 不替用户「补」一条禁检索约束：restricted 的前提是用户明确禁止检索，
-    // 合并后的约束不是 no_retrieval 说明模型判断与约束自相矛盾 → 交修复重试。
-    if (sourceConstraint.mode !== 'no_retrieval') {
-      throw new ProtocolValidationError(PROTOCOL, 'restricted 要求 sourceConstraint 为 no_retrieval');
-    }
-    return {
-      schemaVersion,
-      kind: 'restricted',
-      resolvedQuestion: requireQuestion(raw.resolvedQuestion, 'restricted '),
-      resolvedScope: scope,
-      sourceConstraint: { mode: 'no_retrieval' },
-      reason: 'evidence_required_but_retrieval_forbidden',
-    };
-  }
-
-  if (kind === 'direct') {
-    const basis: DirectBasis = pinned === 'keep_restricted'
-      ? 'evidence_boundary'
-      : (raw.basis as DirectBasis);
-    return {
-      schemaVersion,
-      kind: 'direct',
-      // 由 clarify 改判而来时模型没给问题（clarify 分支恒为 null）→ 抛错走一次修复重试，
-      // 不自造问题文本：自造等于替用户决定他问的是什么。
-      resolvedQuestion: requireQuestion(raw.resolvedQuestion, 'direct '),
-      resolvedScope: scope,
-      sourceConstraint,
-      basis,
-    };
+    basis = value as DirectBasis;
   }
 
   return {
-    schemaVersion,
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    kind: 'direct',
+    // v2 的 answer_direct 工具不再单独输出 resolvedQuestion 参数（旧 JSON 协议才有）：
+    // direct 分支的实际答案由 answerDraft 承载，resolvedQuestion 只作记录，取用户原始问题。
+    resolvedQuestion: context.task.userMessage,
+    resolvedScope: fallbackScope(context, constraint, index),
+    sourceConstraint: constraint,
+    basis,
+    answerDraft,
+  };
+}
+
+function buildClarify(
+  raw: Raw,
+  constraint: SourceConstraint,
+  index: Map<string, RefIndexEntry>,
+  onRefRejected?: RefRejectionListener,
+): ProbeDecision {
+  const question = text(raw.question);
+  if (!question) throw new ProtocolValidationError(PROTOCOL, 'request_clarification 缺少 question');
+
+  const candidateRefs = Array.isArray(raw.candidateRefs)
+    ? raw.candidateRefs.filter((r): r is string => typeof r === 'string')
+    : [];
+  const { kept, rejections } = validateTargets(targetsFromRefs(candidateRefs, index), index);
+  rejections.forEach(rejection => onRefRejected?.(rejection));
+
+  // 候选 <2 说明没有实质歧义可澄清 → 打回重试，附上可引用清单让模型重新给出合法候选
+  if (kept.length < 2) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      `request_clarification 的 candidateRefs 至少需要 2 个合法候选；可引用的资源只有：${describeRefIndex(index)}`,
+    );
+  }
+
+  return {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    kind: 'clarify',
+    resolvedQuestion: null,
+    resolvedScope: { status: 'ambiguous', candidates: kept.slice(0, MAX_CANDIDATES) },
+    sourceConstraint: constraint,
+    clarificationQuestion: question,
+  };
+}
+
+function buildRestricted(
+  context: ProbeContext,
+  constraint: SourceConstraint,
+  index: Map<string, RefIndexEntry>,
+): ProbeDecision {
+  // 防御性检查：report_restricted 分支的 constraint 恒为 no_retrieval（调用它这个动作本身
+  // 就隐含 turnMode='no_retrieval'，见上方 turnMode 推导），这里保留判断只为防将来改动破坏该前提。
+  if (constraint.mode !== 'no_retrieval') {
+    throw new ProtocolValidationError(PROTOCOL, 'report_restricted 要求合并后的 sourceConstraint 为 no_retrieval');
+  }
+  return {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    kind: 'restricted',
+    // v2 的 report_restricted 工具无参数：resolvedQuestion 取用户原始问题；
+    // 恢复语义不受影响——授权后（allow_once）重进首轮由模型在 begin_research/answer_direct 重新消解。
+    resolvedQuestion: context.task.userMessage,
+    resolvedScope: fallbackScope(context, constraint, index),
+    sourceConstraint: { mode: 'no_retrieval' },
+    reason: 'evidence_required_but_retrieval_forbidden',
+  };
+}
+
+function buildInvestigate(
+  raw: Raw,
+  context: ProbeContext,
+  constraint: SourceConstraint,
+  index: Map<string, RefIndexEntry>,
+  searchCalls: SearchCall[],
+  onRefRejected?: RefRejectionListener,
+): ProbeDecision {
+  const resolvedQuestion = text(raw.resolvedQuestion);
+  if (!resolvedQuestion) throw new ProtocolValidationError(PROTOCOL, 'begin_research 缺少 resolvedQuestion');
+
+  const scopeRaw = record(raw.resolvedScope ?? { refs: [] }, 'resolvedScope');
+  const refs = Array.isArray(scopeRaw.refs)
+    ? scopeRaw.refs.filter((r): r is string => typeof r === 'string')
+    : [];
+  const { kept, rejections } = validateTargets(targetsFromRefs(refs, index), index);
+  rejections.forEach(rejection => onRefRejected?.(rejection));
+
+  // 合法 refs → resolved/high；refs 本就为空（不限定范围）→ none；
+  // refs 非空但全部非法 → 沿用 fallbackScope（有约束时回落 current_book，否则抛错重试）。
+  const scope: UnambiguousScope = kept.length > 0
+    ? { status: 'resolved', confidence: 'high', targets: kept }
+    : refs.length === 0
+      ? { status: 'none' }
+      : fallbackScope(context, constraint, index);
+
+  const initialSearchCalls = searchCalls.length > 0
+    ? searchCalls.map(call => ({ toolUseId: call.toolUseId, tool: call.name, input: call.input }))
+    : undefined;
+
+  return {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
     kind: 'investigate',
-    resolvedQuestion: requireQuestion(raw.resolvedQuestion, 'investigate '),
+    resolvedQuestion,
     resolvedScope: scope,
-    sourceConstraint,
+    sourceConstraint: constraint,
+    ...(initialSearchCalls ? { initialSearchCalls } : {}),
   };
 }

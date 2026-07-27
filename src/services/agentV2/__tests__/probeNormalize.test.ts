@@ -1,12 +1,12 @@
 /**
- * probeNormalize.test.ts — 模型输出归一（BEV-361 §3.5）
+ * probeNormalize.test.ts — 首轮工具调用归一（BEV-369）
  *
- * 重点守三件事：ref 真值、来源约束优先级、用户决定的前置钉死。
+ * 重点守四件事：路由工具数量裁决、检索同轮裁决（§2.2）、ref 真值、用户决定的前置钉死。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { normalizeProbeDecision } from '../probe';
+import { normalizeFirstTurn, type ParsedToolCall } from '../probe';
 import { probeContext } from '../testing';
-import { ProtocolValidationError, bookRef, type ProbeContext } from '../protocol';
+import { AGENT_V2_SCHEMA_VERSION, ProtocolValidationError, assertProbeDecision, bookRef, type ProbeContext } from '../protocol';
 
 const book = bookRef('b-1');
 const other = bookRef('b-2');
@@ -20,57 +20,137 @@ function ctxWithTwoBooks(): ProbeContext {
   });
 }
 
-function normalize(raw: unknown, context = probeContext()) {
-  return normalizeProbeDecision({ raw, context });
+function call(name: string, input: Record<string, unknown> = {}, toolUseId = `t-${name}`): ParsedToolCall {
+  return { toolUseId, name, input };
 }
 
-describe('normalizeProbeDecision 基础', () => {
-  it('由代码盖 schemaVersion（模型不输出）', () => {
-    const decision = normalize({
-      kind: 'direct', resolvedQuestion: '你好', basis: 'conversation',
-      resolvedScope: { status: 'none' }, sourceConstraint: { mode: 'none' },
-    });
-    expect(decision.schemaVersion).toBe(1);
+function normalize(
+  toolCalls: ParsedToolCall[],
+  context = probeContext(),
+  extra: { onRefRejected?: (r: unknown) => void; onViolation?: (v: unknown) => void } = {},
+) {
+  return normalizeFirstTurn({ toolCalls, context, ...extra });
+}
+
+describe('四个路由工具各自归一为正确 kind', () => {
+  it('answer_direct → direct', () => {
+    const decision = normalize([call('answer_direct', { answerDraft: '你好呀', basis: 'conversation' })]);
+    expect(decision.kind).toBe('direct');
+    if (decision.kind === 'direct') {
+      expect(decision.answerDraft).toBe('你好呀');
+      expect(decision.basis).toBe('conversation');
+    }
   });
 
-  it('sourceConstraint 字符串简写按 { mode } 等价处理（BEV-366：DeepSeek 实测输出形态）', () => {
-    const decision = normalize({
-      kind: 'direct', resolvedQuestion: '你好', basis: 'conversation',
-      resolvedScope: { status: 'none' }, sourceConstraint: 'book_only',
-    });
-    expect(decision.sourceConstraint).toEqual({ mode: 'book_only' });
+  it('request_clarification → clarify', () => {
+    const decision = normalize([
+      call('request_clarification', { question: '哪一本？', candidateRefs: [book, other] }),
+    ], ctxWithTwoBooks());
+    expect(decision.kind).toBe('clarify');
+    if (decision.kind === 'clarify') expect(decision.clarificationQuestion).toBe('哪一本？');
   });
 
-  it('非法 basis 抛错（交一次修复重试，不静默改判）', () => {
-    expect(() => normalize({
-      kind: 'direct', resolvedQuestion: '你好', basis: 'i_just_know',
-      resolvedScope: { status: 'none' }, sourceConstraint: { mode: 'none' },
-    })).toThrow(ProtocolValidationError);
+  it('report_restricted → restricted（会话级约束为 no_retrieval 时合法）', () => {
+    const context = probeContext({ task: { sessionSourceConstraint: { mode: 'no_retrieval' } } });
+    const decision = normalize([call('report_restricted', {})], context);
+    expect(decision.kind).toBe('restricted');
+  });
+
+  it('begin_research + 1 个 search_books（HBM 判例）：initialSearchCalls 恰好 1 条', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: '作者为什么反对经验主义？',
+        resolvedScope: { refs: [] },
+        sourceConstraint: { mode: 'none' },
+      }),
+      call('search_books', { query: '经验主义' }),
+    ]);
+    expect(decision.kind).toBe('investigate');
+    if (decision.kind === 'investigate') {
+      expect(decision.initialSearchCalls).toHaveLength(1);
+      expect(decision.initialSearchCalls?.[0].tool).toBe('search_books');
+    }
   });
 });
 
-describe('scope 真值校验与分级降级', () => {
+describe('§2.2 违规裁决', () => {
+  it('零个路由工具 → 打回', () => {
+    expect(() => normalize([call('search_books', { query: 'x' })]))
+      .toThrow(ProtocolValidationError);
+  });
+
+  it('两个路由工具同轮 → 打回，错误消息列出实际调用组合', () => {
+    expect(() => normalize([
+      call('answer_direct', { answerDraft: 'x', basis: 'conversation' }),
+      call('report_restricted', {}),
+    ])).toThrow(/answer_direct、report_restricted/);
+  });
+
+  it('answer_direct + 检索调用同轮 → 打回（自相矛盾）', () => {
+    expect(() => normalize([
+      call('answer_direct', { answerDraft: 'x', basis: 'conversation' }),
+      call('search_books', { query: 'x' }),
+    ])).toThrow(ProtocolValidationError);
+  });
+
+  it('request_clarification + 检索同轮 → 取交集丢弃检索，onViolation 触发', () => {
+    const onViolation = vi.fn();
+    const decision = normalize([
+      call('request_clarification', { question: '哪一本？', candidateRefs: [book, other] }),
+      call('search_books', { query: 'x' }),
+    ], ctxWithTwoBooks(), { onViolation });
+    expect(decision.kind).toBe('clarify');
+    expect(onViolation).toHaveBeenCalledWith({ kind: 'routing_with_search_dropped', dropped: 1 });
+  });
+
+  it('report_restricted + 检索同轮 → 取交集丢弃检索，onViolation 触发', () => {
+    const onViolation = vi.fn();
+    const context = probeContext({ task: { sessionSourceConstraint: { mode: 'no_retrieval' } } });
+    const decision = normalize([
+      call('report_restricted', {}),
+      call('search_web', { query: 'x' }),
+    ], context, { onViolation });
+    expect(decision.kind).toBe('restricted');
+    expect(onViolation).toHaveBeenCalledWith({ kind: 'routing_with_search_dropped', dropped: 1 });
+  });
+
+  it('begin_research + 4 个检索 → 截断为 3，onViolation 触发', () => {
+    const onViolation = vi.fn();
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: 'q', resolvedScope: { refs: [] }, sourceConstraint: { mode: 'none' },
+      }),
+      call('search_books', { query: 'a' }, 'c1'),
+      call('search_books', { query: 'b' }, 'c2'),
+      call('search_web', { query: 'c' }, 'c3'),
+      call('search_web', { query: 'd' }, 'c4'),
+    ], probeContext(), { onViolation });
+    expect(decision.kind).toBe('investigate');
+    if (decision.kind === 'investigate') expect(decision.initialSearchCalls).toHaveLength(3);
+    expect(onViolation).toHaveBeenCalledWith({ kind: 'search_calls_truncated', dropped: 1 });
+  });
+});
+
+describe('scope 真值校验与分级降级（begin_research）', () => {
   it('无约束时全部 ref 失效 → 降为 none（交研究环全域）', () => {
-    const decision = normalize({
-      kind: 'investigate', resolvedQuestion: 'q',
-      resolvedScope: {
-        status: 'resolved', confidence: 'high',
-        targets: [{ type: 'named_book', ref: bookRef('nope'), label: '编的' }],
-      },
-      sourceConstraint: { mode: 'none' },
-    });
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: 'q',
+        resolvedScope: { refs: [bookRef('nope')] },
+        sourceConstraint: { mode: 'none' },
+      }),
+    ]);
     expect(decision.resolvedScope).toEqual({ status: 'none' });
   });
 
   it('book_only 下全部 ref 失效 → 回落当前书，绝不降成全域检索', () => {
-    const decision = normalize({
-      kind: 'investigate', resolvedQuestion: 'q',
-      resolvedScope: {
-        status: 'resolved', confidence: 'high',
-        targets: [{ type: 'named_book', ref: bookRef('nope'), label: '编的' }],
-      },
-      sourceConstraint: { mode: 'book_only' },
-    });
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: 'q',
+        resolvedScope: { refs: [bookRef('nope')] },
+        sourceConstraint: { mode: 'book_only' },
+      }),
+    ]);
     expect(decision.resolvedScope).toEqual({
       status: 'resolved',
       confidence: 'low',
@@ -80,45 +160,25 @@ describe('scope 真值校验与分级降级', () => {
 
   it('有来源约束又无任何可回落范围 → 抛错走修复重试，不自造范围', () => {
     const context = probeContext({ focus: {} });
-    expect(() => normalize({
-      kind: 'investigate', resolvedQuestion: 'q',
-      resolvedScope: {
-        status: 'resolved', confidence: 'high',
-        targets: [{ type: 'named_book', ref: bookRef('nope'), label: '编的' }],
-      },
-      sourceConstraint: { mode: 'book_only' },
-    }, context)).toThrow(/没有一个合法 ref/);
+    expect(() => normalize([
+      call('begin_research', {
+        resolvedQuestion: 'q',
+        resolvedScope: { refs: [bookRef('nope')] },
+        sourceConstraint: { mode: 'book_only' },
+      }),
+    ], context)).toThrow(/没有一个合法 ref/);
   });
 
-  it('候选只剩 1 个 → 无歧义可澄清，改判 investigate；缺 resolvedQuestion 则抛错交修复重试', () => {
-    // clarify 分支的 resolvedQuestion 恒为 null，改判后不得自造问题文本——
-    // 自造等于替用户决定他问的是什么
-    expect(() => normalize({
-      kind: 'clarify', resolvedQuestion: null, clarificationQuestion: '哪一本？',
-      resolvedScope: {
-        status: 'ambiguous',
-        candidates: [
-          { type: 'current_book', ref: book, label: '《活着》' },
-          { type: 'named_book', ref: bookRef('nope'), label: '编的' },
-        ],
-      },
-      sourceConstraint: { mode: 'none' },
-    }, ctxWithTwoBooks())).toThrow(/resolvedQuestion/);
-  });
-
-  it('候选 2 个都合法时保持 clarify', () => {
-    const decision = normalize({
-      kind: 'clarify', resolvedQuestion: null, clarificationQuestion: '哪一本？',
-      resolvedScope: {
-        status: 'ambiguous',
-        candidates: [
-          { type: 'current_book', ref: book, label: '《活着》' },
-          { type: 'named_book', ref: other, label: '《反脆弱》' },
-        ],
-      },
-      sourceConstraint: { mode: 'none' },
-    }, ctxWithTwoBooks());
-    expect(decision.kind).toBe('clarify');
+  it('剔除事件外发给调用方（模型编 ID 必须可计量）', () => {
+    const onRefRejected = vi.fn();
+    normalize([
+      call('begin_research', {
+        resolvedQuestion: 'q',
+        resolvedScope: { refs: [bookRef('nope')] },
+        sourceConstraint: { mode: 'none' },
+      }),
+    ], probeContext(), { onRefRejected });
+    expect(onRefRejected).toHaveBeenCalledWith({ ref: bookRef('nope'), reason: 'unknown_ref' });
   });
 
   it('候选超过 4 个 → 截断为前 4', () => {
@@ -128,55 +188,58 @@ describe('scope 真值校验与分级降级', () => {
         mentionedResources: [2, 3, 4, 5].map(i => ({ ref: bookRef(`b-${i}`), label: `B${i}` })),
       },
     });
-    const decision = normalize({
-      kind: 'clarify', resolvedQuestion: null, clarificationQuestion: '哪一本？',
-      resolvedScope: {
-        status: 'ambiguous',
-        candidates: [book, ...[2, 3, 4, 5].map(i => bookRef(`b-${i}`))]
-          .map(ref => ({ type: 'named_book', ref, label: 'x' })),
-      },
-      sourceConstraint: { mode: 'none' },
-    }, context);
+    const decision = normalize([
+      call('request_clarification', {
+        question: '哪一本？',
+        candidateRefs: [book, ...[2, 3, 4, 5].map(i => bookRef(`b-${i}`))],
+      }),
+    ], context);
     expect(decision.kind).toBe('clarify');
     if (decision.kind === 'clarify') expect(decision.resolvedScope.candidates).toHaveLength(4);
   });
 
-  it('剔除事件外发给调用方（模型编 ID 必须可计量）', () => {
-    const onRefRejected = vi.fn();
-    normalizeProbeDecision({
-      raw: {
-        kind: 'investigate', resolvedQuestion: 'q',
-        resolvedScope: {
-          status: 'resolved', confidence: 'high',
-          targets: [{ type: 'named_book', ref: bookRef('nope'), label: '编的' }],
-        },
-        sourceConstraint: { mode: 'none' },
-      },
-      context: probeContext(),
-      onRefRejected,
-    });
-    expect(onRefRejected).toHaveBeenCalledWith({ ref: bookRef('nope'), reason: 'unknown_ref' });
+  it('candidateRefs 合法候选 <2 → 打回重试', () => {
+    expect(() => normalize([
+      call('request_clarification', { question: '哪一本？', candidateRefs: [bookRef('nope')] }),
+    ])).toThrow(/candidateRefs/);
   });
 });
 
 describe('来源约束优先级：本轮 > 会话级 > none', () => {
-  const scope = { status: 'none' };
-  const base = { kind: 'investigate', resolvedQuestion: 'q', resolvedScope: scope };
   const session = probeContext({ task: { userMessage: 'q', sessionSourceConstraint: { mode: 'book_only' } } });
 
-  it('本轮明确要求胜出', () => {
-    const decision = normalize({ ...base, sourceConstraint: { mode: 'web_required' } }, session);
+  it('本轮明确要求（begin_research 的 sourceConstraint）胜出', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: 'q', resolvedScope: { refs: [] }, sourceConstraint: { mode: 'web_required' },
+      }),
+    ], session);
     expect(decision.sourceConstraint).toEqual({ mode: 'web_required' });
   });
 
-  it('本轮未提出 → 沿用有效会话级约束', () => {
-    const decision = normalize({ ...base, sourceConstraint: { mode: 'none' } }, session);
+  it('本轮未提出（none）→ 沿用有效会话级约束', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: 'q', resolvedScope: { refs: [] }, sourceConstraint: { mode: 'none' },
+      }),
+    ], session);
     expect(decision.sourceConstraint).toEqual({ mode: 'book_only' });
   });
 
   it('两者都没有 → none', () => {
-    const decision = normalize({ ...base, sourceConstraint: { mode: 'none' } });
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: 'q', resolvedScope: { refs: [] }, sourceConstraint: { mode: 'none' },
+      }),
+    ]);
     expect(decision.sourceConstraint).toEqual({ mode: 'none' });
+  });
+
+  it('非 begin_research 工具没有 sourceConstraint 参数，仍沿用会话级约束', () => {
+    const decision = normalize([
+      call('answer_direct', { answerDraft: 'x', basis: 'conversation' }),
+    ], session);
+    expect(decision.sourceConstraint).toEqual({ mode: 'book_only' });
   });
 });
 
@@ -185,7 +248,7 @@ describe('挂起决定的前置钉死', () => {
     return probeContext({
       task: {
         userMessage: '作者为什么反对经验主义？',
-        sourceConstraint: { mode: 'no_retrieval' },
+        sessionSourceConstraint: { mode: 'no_retrieval' },
         retrievalGrant: optionId === 'allow_once' ? 'allow_once' : undefined,
         pendingDecision: {
           originalQuestion: '现有内容不足以可靠回答，是否允许本次检索？',
@@ -195,29 +258,78 @@ describe('挂起决定的前置钉死', () => {
     });
   }
 
-  it('allow_once：模型仍吐 restricted 也强制改判 investigate + none', () => {
-    const decision = normalize({
-      kind: 'restricted', resolvedQuestion: 'q', reason: 'evidence_required_but_retrieval_forbidden',
-      resolvedScope: { status: 'none' }, sourceConstraint: { mode: 'no_retrieval' },
-    }, afterDecision('allow_once'));
-    expect(decision.kind).toBe('investigate');
-    expect(decision.sourceConstraint).toEqual({ mode: 'none' });
-  });
-
-  it('keep_restricted：钉死为 direct + evidence_boundary（否则回到 restricted 死循环）', () => {
-    const decision = normalize({
-      kind: 'restricted', resolvedQuestion: 'q', reason: 'evidence_required_but_retrieval_forbidden',
-      resolvedScope: { status: 'none' }, sourceConstraint: { mode: 'no_retrieval' },
-    }, afterDecision('keep_restricted'));
+  it('keep_restricted：answer_direct → direct + evidence_boundary + no_retrieval', () => {
+    const decision = normalize([
+      call('answer_direct', { answerDraft: '目前只能说明证据边界', basis: 'conversation' }),
+    ], afterDecision('keep_restricted'));
     expect(decision.kind).toBe('direct');
     if (decision.kind === 'direct') expect(decision.basis).toBe('evidence_boundary');
     expect(decision.sourceConstraint).toEqual({ mode: 'no_retrieval' });
   });
 
-  it('restricted 与来源约束自相矛盾时抛错，不替用户补一条禁检索约束', () => {
-    expect(() => normalize({
-      kind: 'restricted', resolvedQuestion: 'q', reason: 'evidence_required_but_retrieval_forbidden',
-      resolvedScope: { status: 'none' }, sourceConstraint: { mode: 'none' },
-    })).toThrow(/no_retrieval/);
+  it('keep_restricted：调用 begin_research 等其它路由工具 → 打回', () => {
+    expect(() => normalize([
+      call('begin_research', {
+        resolvedQuestion: 'q', resolvedScope: { refs: [] }, sourceConstraint: { mode: 'none' },
+      }),
+    ], afterDecision('keep_restricted'))).toThrow(/保持不检索/);
+  });
+
+  it('allow_once：调用 report_restricted → 打回（v2 无法诚实改判 investigate）', () => {
+    expect(() => normalize([call('report_restricted', {})], afterDecision('allow_once')))
+      .toThrow(/report_restricted/);
+  });
+});
+
+describe('assertProbeDecision：新字段可选，恢复重放兼容旧落库数据', () => {
+  it('带 answerDraft / initialSearchCalls 的新数据通过', () => {
+    expect(() => assertProbeDecision({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      kind: 'direct',
+      resolvedQuestion: 'q',
+      resolvedScope: { status: 'none' },
+      sourceConstraint: { mode: 'none' },
+      basis: 'conversation',
+      answerDraft: '答案草稿',
+    })).not.toThrow();
+
+    expect(() => assertProbeDecision({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      kind: 'investigate',
+      resolvedQuestion: 'q',
+      resolvedScope: { status: 'none' },
+      sourceConstraint: { mode: 'none' },
+      initialSearchCalls: [{ toolUseId: 't1', tool: 'search_books', input: { query: 'x' } }],
+    })).not.toThrow();
+  });
+
+  it('不带新字段的旧落库数据通过（BEV-361 起的历史数据没有 answerDraft/initialSearchCalls）', () => {
+    expect(() => assertProbeDecision({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      kind: 'direct',
+      resolvedQuestion: 'q',
+      resolvedScope: { status: 'none' },
+      sourceConstraint: { mode: 'none' },
+      basis: 'conversation',
+    })).not.toThrow();
+
+    expect(() => assertProbeDecision({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      kind: 'investigate',
+      resolvedQuestion: 'q',
+      resolvedScope: { status: 'none' },
+      sourceConstraint: { mode: 'none' },
+    })).not.toThrow();
+  });
+
+  it('initialSearchCalls 形状非法时拒绝', () => {
+    expect(() => assertProbeDecision({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      kind: 'investigate',
+      resolvedQuestion: 'q',
+      resolvedScope: { status: 'none' },
+      sourceConstraint: { mode: 'none' },
+      initialSearchCalls: [{ toolUseId: 't1', tool: 'not_a_tool', input: {} }],
+    })).toThrow(ProtocolValidationError);
   });
 });

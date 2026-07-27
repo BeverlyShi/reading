@@ -82,6 +82,8 @@ export function buildProbePayload(context: ProbeContext): string {
     block('focus', focusBlock(context)),
     block('memory', memoryBlock(context)),
     block('available_refs', refs),
-    'target.ref 只能取自 available_refs；没有合适的 ref 时用 resolvedScope.status = "none"。',
+    '用工具调用给出路由结果，不要输出 JSON 正文；工具参数里所有 ref'
+      + '（resolvedScope.refs / candidateRefs / targetRefs）只能取自 available_refs，'
+      + '不限定范围时给空数组。',
   ].join('\n\n');
 }
