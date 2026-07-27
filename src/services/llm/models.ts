@@ -14,12 +14,11 @@ export type LlmTaskName =
   | 'chat'            // 书籍问答 Agent（aiChatService 探测轮）
   | 'research'        // 书籍问答 Agent（aiChatService 研究环）
   | 'probe'           // Agent V2 探测环（agentV2/probe，BEV-361：不开 thinking，flash 足够）
-  | 'researchPlanner' // Agent V2 研究规划（agentV2/research，BEV-363：拆题要推理，用 pro）
-  | 'researchSupervisor' // Agent V2 研究督导（BEV-363：判证据是否足够，flash 判得过松，用 pro）
   | 'researcher'      // Agent V2 Researcher Loop（agentV2/research/loopDriver，BEV-372：研究决策+
-                       // 最终综合作答草稿同轮产出，与 supervisor/composer 同档，用 pro）
-  | 'answerComposer'  // Agent V2 作答环 Compose/Repair（agentV2/answer，BEV-364：长文综合生成，用 pro）
-  | 'answerReviewer'  // Agent V2 作答环语义审查（BEV-364：判"证据是否真正支持主张"，同 researchSupervisor 理由，用 pro）
+                       // 最终综合作答草稿同轮产出，用 pro；BEV-375 起是 investigate 分支唯一路径）
+  | 'answerComposer'  // Agent V2 作答环定向修复（agentV2/answer/repairServiceV2，BEV-364/376：长文生成，用 pro；
+                       // v1 Compose/Repair 已随固定阶段链下线，现仅 repairServiceV2 在用）
+  | 'answerReviewer'  // Agent V2 作答环语义审查（BEV-364/376：判"证据是否真正支持主张"，flash 判得过松，用 pro）
   | 'answerDirect'    // Agent V2 作答环 direct 路径（BEV-364：探测已判定无需查证的简单转述/对话，flash 足够）
 
   | 'canvasExtract'   // 回复→节点图（canvasExtractService）
@@ -46,9 +45,7 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   chat:            { provider: 'deepseek', model: FLASH },
   research:        { provider: 'deepseek', model: PRO },
   probe:           { provider: 'deepseek', model: FLASH },
-  researchPlanner:    { provider: 'deepseek', model: PRO },
-  researchSupervisor: { provider: 'deepseek', model: PRO },
-  researcher:         { provider: 'deepseek', model: PRO },
+  researcher:      { provider: 'deepseek', model: PRO },
   answerComposer:  { provider: 'deepseek', model: PRO },
   answerReviewer:  { provider: 'deepseek', model: PRO },
   answerDirect:    { provider: 'deepseek', model: FLASH },

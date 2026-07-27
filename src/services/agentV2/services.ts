@@ -4,36 +4,28 @@ import type {
   AgentTerminalState,
   AnswerDraft,
   AnswerRepairOutput,
-  AnswerValidation,
   ConversationTurn,
   DecisionResolution,
   FinalAnswer,
   FrozenTask,
   PendingDecision,
   PersistedOperation,
-  PlannerContext,
   ProbeContext,
   ProbeDecision,
   ResearchBudgetState,
   ResearchOutput,
-  ResearchPhaseResult,
-  ResearchPlan,
-  ResearchRoundMetrics,
   ResearchSessionStatus,
   ResearchSessionV2,
   ResearchSessionV2Init,
-  ResearchSource,
   RollingSummary,
   SearchAttemptRecord,
   SearchAttemptStatus,
   SearchCandidateRecord,
   SemanticReviewResult,
-  SupervisorContext,
   TaskContract,
   TranscriptEntry,
 } from './protocol';
 import type { ChatOptions, ChatResult, LlmMessage } from '../llm/types';
-import type { SupervisorValidationContext } from './research/decisionValidation';
 import type { ResearcherLoopService } from './research/loopDriver';
 import type { ReviewV2Input } from './answer/reviewPayloadV2';
 import type { RepairV2Input } from './answer/repairServiceV2';
@@ -48,10 +40,10 @@ export interface PhaseCall {
 //   旧 ProbeInput（task + resolution）由 workflow actor 用 buildProbeContext 组装成 ProbeContext 替代。
 //   原文已归档至 BEV-362 评论区（BEV-366 清理）。
 //
-// [BEV-363 更正] 本注释原先还归档了「旧 ResearchInput（task + decision）」，称其由
-// buildResearchBaseContext 替代。该改动已被 BEV-363 回退——actor 里查不到资源/工具/预算，
-// 传出去的是一份三者全空的上下文（理由见下方 ResearchInput）。task + decision 现为在用形态，
-// 归档副本会与真身重复且自相矛盾，故移除；完整原文见 BEV-363 评论区。
+// [BEV-375 停用] ResearchInput / ResearchService / PlannerInput / PlannerService / SupervisorInput
+//   随「研究环 v1 固定阶段链下线」一并删除——research actor 现在只走 researcherLoop（BEV-372/376），
+//   不再有第二条经 ResearchService 编排 Planner/Supervisor 的路径。原文（含 BEV-363 关于
+//   baseContext 回退的说明）见 BEV-363/BEV-375 评论区。
 
 /** 探测阶段入参：完全接收调用层用纯 Builder 组装好的 ProbeContext（BEV-362 §3） */
 export interface ProbeInput extends PhaseCall {
@@ -74,66 +66,19 @@ export interface ProbeInput extends PhaseCall {
   }) => void;
 }
 
-/**
- * 研究阶段入参：ResearchService 作为研究循环编排器，接收冻结任务 + investigate 决策。
- * ResearchState/迭代细节不上浮到 Controller/状态机（守 BEV-367 边界）。
- *
- * [BEV-363 修正] BEV-362 一度改为传 baseContext，由 actor 用 buildResearchBaseContext 组装。
- * 但资源/工具/预算要查库才知道，actor 里拿不到，实际传出去的是一份 resources/tools/budget
- * 全空的上下文——Planner 会在「零资源、零工具、零预算」下规划。故收回由 Service 组装：
- * 库读取全发生在 execute() 内，幂等重放命中 completed 时一次库都不查。
- */
-export interface ResearchInput extends PhaseCall {
-  task: FrozenTask;
-  decision: Extract<ProbeDecision, { kind: 'investigate' }>;
-  /**
-   * BEV-363：研究进展与每轮计量外发。同 ProbeInput.onRefRejected 的理由——
-   * 运行时事件需要 taskId/runId，而 ResearchService 不该依赖 FrozenTask 与 eventSink。
-   */
-  onProgress?: (message: string) => void;
-  onRound?: (metrics: ResearchRoundMetrics) => void;
-}
-
-/**
- * Planner/Supervisor 阶段入参：完全接收终态上下文（BEV-362 定义接口，BEV-363 实现）。
- *
- * researchSessionId / allowedSources 不进模型上下文，但真值校验要用：前者是代码持有的
- * 会话身份（模型给什么都不采信），后者是来源约束与工具可用性取交的结果。
- */
-export interface PlannerInput extends PhaseCall {
-  context: PlannerContext;
-  researchSessionId: string;
-  allowedSources: ResearchSource[];
-}
-
-/**
- * validation 与 PlannerInput 的 researchSessionId / allowedSources 同理：真值边界
- * （问题全集、本轮真实取回的 resultRef、可用来源）不进模型上下文，但校验要用。
- * 类型由 research/decisionValidation 定义，避免协议层反向依赖实现层。
- */
-export interface SupervisorInput extends PhaseCall {
-  context: SupervisorContext;
-  validation: SupervisorValidationContext;
-}
-
 export interface DirectAnswerInput extends PhaseCall {
   task: FrozenTask;
   decision: Extract<ProbeDecision, { kind: 'direct' }>;
 }
 
+/**
+ * BEV-375：compose 阶段的模型生成产物本是 ComposeAnswerInput 的返回值，随 v1 Composer
+ * 下线一并移除；ComposeAnswerInput 本身保留——finalize（唯一还在用的渲染步骤）沿用它做
+ * 「任务 + 研究产出」的基础入参形状，见下方 FinalizeAnswerInput。
+ */
 export interface ComposeAnswerInput extends PhaseCall {
   task: FrozenTask;
   researchOutput: ResearchOutput;
-}
-
-export interface ReviewAnswerInput extends PhaseCall {
-  task: FrozenTask;
-  researchOutput: ResearchOutput;
-  draft: AnswerDraft;
-}
-
-export interface RepairAnswerInput extends ReviewAnswerInput {
-  validation: AnswerValidation;
 }
 
 export interface FinalizeAnswerInput extends ComposeAnswerInput {
@@ -142,10 +87,6 @@ export interface FinalizeAnswerInput extends ComposeAnswerInput {
 
 export interface ProbeService {
   probe(input: ProbeInput): Promise<ProbeDecision>;
-}
-
-export interface ResearchService {
-  research(input: ResearchInput): Promise<ResearchPhaseResult>;
 }
 
 /**
@@ -164,21 +105,18 @@ export interface ResearcherCallService {
   call(input: ResearcherCallInput): Promise<ChatResult>;
 }
 
-/** Planner/Supervisor 服务：只接收终态上下文，实现（模型逻辑）归 BEV-363 研究环 */
-export interface PlannerService {
-  plan(input: PlannerInput): Promise<ResearchPlan>;
-}
+// [BEV-375 停用] PlannerService.plan(input: PlannerInput): Promise<ResearchPlan> 与
+//   SupervisorService（BEV-363 停用记录见上一版本）随研究环 v1 固定阶段链一并删除——
+//   research actor 只走 researcherLoop，不再有 Planner/Supervisor 编排路径。
 
-// [BEV-363 停用] SupervisorService.supervise(input): Promise<ResearchSupervisorDecision>
-//   取用方还需要「应用 planPatch 后的问题列表」，只回 decision 会把新增问题静默丢掉，
-//   于是全仓只有 superviseDecision 有调用点。接口收敛到 research/supervisorService.ts 的
-//   ResearchSupervisorService 单一方法，这里不再留一个没人实现得对的窄签名。
-
+/**
+ * BEV-375：作答环 v1 固定阶段链（compose/review/repair）下线，AnswerService 收窄为
+ * answerDirect（探测判定 direct 时的直答路径）+ finalize（纯代码渲染，非 v1 专属）。
+ * v2 终端作答闸门链路（Gate/Review/Repair/Finalize/Fallback）走独立的 AnswerServiceV2
+ * + answerActorsV2.ts，不经过本接口。
+ */
 export interface AnswerService {
   answerDirect(input: DirectAnswerInput): Promise<FinalAnswer>;
-  compose(input: ComposeAnswerInput): Promise<AnswerDraft>;
-  review(input: ReviewAnswerInput): Promise<AnswerValidation>;
-  repair(input: RepairAnswerInput): Promise<AnswerDraft>;
   finalize(input: FinalizeAnswerInput): Promise<FinalAnswer>;
 }
 
@@ -276,26 +214,22 @@ export interface ResearchTranscriptPort {
 
 export interface AgentWorkflowServices {
   probe: ProbeService;
-  research: ResearchService;
   answer: AnswerService;
   repository: AgentRepository;
   eventSink: AgentEventSink;
   now?: () => string;
-  /**
-   * BEV-370：v2 自由工具循环装配点，可选字段——BEV-371/372 接线前恒为 undefined，
-   * 不改变现有 AgentWorkflowServices 构造点（workflowMachine/actors/测试桩）的既有行为。
-   */
   researchRegistry?: ResearchRegistryPort;
   researchTranscript?: ResearchTranscriptPort;
   /**
-   * BEV-372：Researcher Loop 驱动器装配点，同上——本 issue 只交付实现与测试，
-   * 生产装配（workflowMachine/actors 接线）与 recovery 路由归 BEV-375/376，此处恒为 undefined。
+   * BEV-372：Researcher Loop 驱动器装配点。BEV-375 生产翻闸后 investigate 分支唯一的
+   * research 编排路径——appEntry.ts 恒装配；可选类型只是为了让测试桩显式声明依赖，
+   * workflowActors.ts 的 research actor 在其缺失时抛出明确错误（不再退回 v1 ResearchService，
+   * 该服务已随固定阶段链下线）。
    */
   researcherLoop?: ResearcherLoopService;
   /**
    * BEV-376：v2 终端作答闸门的模型调用注入点，可选——answerActorsV2.ts 缺省时用各自文件的
-   * 默认 chatComplete 实现（同 researcherLoop 之于生产装配的取舍：本 issue 不改变
-   * appEntry.ts 的生产服务组装，只在 researcherLoop 已装配的测试/未来生产场景下生效）。
+   * 默认 chatComplete 实现（同 researcherLoop 之于生产装配的取舍）。
    */
   answerV2?: AnswerServiceV2;
 }

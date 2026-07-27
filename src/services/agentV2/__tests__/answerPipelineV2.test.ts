@@ -206,12 +206,8 @@ function buildServices(
 ): AgentWorkflowServices {
   return {
     probe: { probe: () => { throw new Error('unexpected call: probe'); } },
-    research: { research: () => { throw new Error('unexpected call: research'); } },
     answer: {
       answerDirect: () => { throw new Error('unexpected call: answerDirect'); },
-      compose: () => { throw new Error('unexpected call: compose'); },
-      review: () => { throw new Error('unexpected call: review(v1)'); },
-      repair: () => { throw new Error('unexpected call: repair(v1)'); },
       finalize: () => { throw new Error('unexpected call: finalize(v1)'); },
     },
     repository: repo,

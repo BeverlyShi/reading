@@ -99,28 +99,16 @@ function baseOutput(): ResearchOutput {
 }
 
 describe('createAnswerService', () => {
-  it('装配出的五方法各自路由到对应子服务；finalize 不调模型、直接渲染', async () => {
-    const compose = vi.fn().mockResolvedValue(chatResult('正文 [[cite:ev_1]]'));
-    const review = vi.fn().mockResolvedValue(chatResult(JSON.stringify({ checks: [] })));
+  it('装配出的两方法（BEV-375 收窄：compose/review/repair 已随 v1 下线）各自路由；finalize 不调模型、直接渲染', async () => {
     const direct = vi.fn().mockResolvedValue(chatResult('直接回答'));
-    const service = createAnswerService({ compose, review, direct });
+    const service = createAnswerService({ direct });
 
     const task = frozenTask();
     const researchOutput = baseOutput();
     const signal = new AbortController().signal;
     const call = (operationId: string) => ({ operationId, idempotencyKey: operationId, signal });
 
-    const draft = await service.compose({ ...call('compose'), task, researchOutput });
-    expect(draft.body).toBe('正文 [[cite:ev_1]]');
-
-    const validation = await service.review({ ...call('review'), task, researchOutput, draft });
-    expect(validation.passed).toBe(true);
-
-    const repaired = await service.repair({ ...call('repair'), task, researchOutput, draft, validation });
-    // repair 与 compose 共用同一个注入的 complete（同一份 System Prompt，决策六）
-    expect(compose).toHaveBeenCalledTimes(2);
-    expect(repaired.body).toBe('正文 [[cite:ev_1]]');
-
+    const draft = { schemaVersion: AGENT_V2_SCHEMA_VERSION, body: '正文 [[cite:ev_1]]' };
     const final = await service.finalize({ ...call('finalize'), task, researchOutput, draft });
     expect(final.body).toContain('[C1]');
     expect(final.evidenceIds).toEqual(['ev-1']);

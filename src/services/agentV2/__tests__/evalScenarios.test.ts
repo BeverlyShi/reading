@@ -277,12 +277,8 @@ async function runPipeline(opts: PipelineOptions) {
 
   const services: AgentWorkflowServices = {
     probe,
-    research: { research: () => { throw new Error('v1 research 不应被触达'); } },
     answer: {
       answerDirect: () => { throw new Error('v1 answer 不应被触达'); },
-      compose: () => { throw new Error('v1 answer 不应被触达'); },
-      review: () => { throw new Error('v1 answer 不应被触达'); },
-      repair: () => { throw new Error('v1 answer 不应被触达'); },
       finalize: () => { throw new Error('v1 answer 不应被触达'); },
     },
     repository,

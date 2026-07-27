@@ -1,23 +1,27 @@
 /**
- * answerActors.ts — 作答环 actor：answerDirect/compose/review/repair/finalize/
- * summarizeEvidence（BEV-364）
+ * answerActors.ts — 作答环 actor：answerDirect/finalize/summarizeEvidence（BEV-364；BEV-375 收窄）
  *
- * 前五个从 workflowActors.ts 纯搬运（BEV-364：原文件已超 400 行约束，拆分不改行为）。
- * summarizeEvidence 是本期新增的兜底 actor（决策三）：Repair 后第二次 review 仍未通过时，
- * 不再进 failing，改调 AnswerService 之外的纯代码渲染（answer/fallbackSummary.ts，不走
- * 模型）。findings 与 evidenceLedger 都拿不出可摘内容时抛 NoFallbackEvidenceError，
- * 状态机的 summarizing_evidence.onError 交给 fallbackFailure() 收口进 failing
- * （retryable: true，即需求的"展示生成失败并提供重试"）。
+ * BEV-375：v1 固定阶段链下线，compose/review/repair 三个 actor（连同 workflowMachine.ts 的
+ * answering/reviewing/repairing 三个状态）一并删除——研究环只走 researcherLoop
+ * （services.researcherLoop 恒装配），不再有第二条经 AnswerService.compose/review/repair
+ * 编排答案草稿的路径。finalize 保留：它是纯代码渲染（不调模型），且 workflowMachine.ts
+ * 的 finalizing 状态原样保留（现只作为遗留 machine 状态存在，recovery.ts 不再路由进它，
+ * 遗留恢复统一收口到 summarizing_evidence，见 recovery.ts 头注释）。
+ *
+ * summarizeEvidence 是 BEV-364 新增的兜底 actor（决策三）：research 结果无法交付通过审查
+ * 的完整回答时，调 AnswerService 之外的纯代码渲染（answer/fallbackSummary.ts，不走模型）。
+ * findings 与 evidenceLedger 都拿不出可摘内容时抛 NoFallbackEvidenceError，状态机的
+ * summarizing_evidence.onError 交给 fallbackFailure() 收口进 failing
+ * （retryable: true，即需求的"展示生成失败并提供重试"）。BEV-375 起，这是遗留 v1 研究结果
+ * （ResearchPhaseResult 形状）恢复时唯一的作答收口路径——recovery.ts 不再回放已删除的
+ * compose/review/repair 中间态。
  */
 
 import {
   assertAnswerDraft,
-  assertAnswerValidation,
   assertFinalAnswer,
   assertProbeDecision,
   assertResearchPhaseResult,
-  type AnswerDraft,
-  type AnswerValidation,
   type FinalAnswer,
 } from './protocol';
 import { operationId, runIdempotentOperation } from './operation';
@@ -52,95 +56,6 @@ export function createAnswerActors(services: AgentWorkflowServices) {
         now,
         validate: assertFinalAnswer,
         execute: () => services.answer.answerDirect({ ...call(id, signal), task, decision: probe }),
-      }));
-    },
-
-    compose: async (input: WorkflowActorInput, signal: AbortSignal): Promise<AnswerDraft> => {
-      const task = await taskFor(services, input.taskId);
-      const research = await completed(
-        services,
-        operationId(task.taskId, 'research', input.probeAttempt),
-        assertResearchPhaseResult,
-      );
-      if (research.kind !== 'completed') throw new Error('Answer requires completed research');
-      const id = operationId(task.taskId, 'compose', input.probeAttempt);
-      return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
-        repository: services.repository,
-        task,
-        phase: 'answer',
-        operationId: id,
-        attempt: input.probeAttempt,
-        recover: input.recover,
-        now,
-        validate: assertAnswerDraft,
-        execute: () => services.answer.compose({ ...call(id, signal), task, researchOutput: research.output }),
-      }));
-    },
-
-    review: async (input: WorkflowActorInput, signal: AbortSignal): Promise<AnswerValidation> => {
-      const task = await taskFor(services, input.taskId);
-      const research = await completed(
-        services,
-        operationId(task.taskId, 'research', input.probeAttempt),
-        assertResearchPhaseResult,
-      );
-      if (research.kind !== 'completed') throw new Error('Review requires completed research');
-      const draftId = input.repairCount === 0 ? 'compose' : 'repair';
-      const draft = await completed(
-        services,
-        operationId(task.taskId, draftId, input.probeAttempt),
-        assertAnswerDraft,
-      );
-      const reviewAttempt = input.probeAttempt * 2 + input.repairCount;
-      const id = operationId(task.taskId, 'review', reviewAttempt);
-      return withPhaseEvents(services, task, 'review', now, () => runIdempotentOperation({
-        repository: services.repository,
-        task,
-        phase: 'review',
-        operationId: id,
-        attempt: reviewAttempt,
-        recover: input.recover,
-        now,
-        validate: assertAnswerValidation,
-        execute: () => services.answer.review({ ...call(id, signal), task, researchOutput: research.output, draft }),
-      }));
-    },
-
-    repair: async (input: WorkflowActorInput, signal: AbortSignal): Promise<AnswerDraft> => {
-      const task = await taskFor(services, input.taskId);
-      const research = await completed(
-        services,
-        operationId(task.taskId, 'research', input.probeAttempt),
-        assertResearchPhaseResult,
-      );
-      const draft = await completed(
-        services,
-        operationId(task.taskId, 'compose', input.probeAttempt),
-        assertAnswerDraft,
-      );
-      const validation = await completed(
-        services,
-        operationId(task.taskId, 'review', input.probeAttempt * 2),
-        assertAnswerValidation,
-      );
-      if (research.kind !== 'completed') throw new Error('Repair requires completed research');
-      const id = operationId(task.taskId, 'repair', input.probeAttempt);
-      return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
-        repository: services.repository,
-        task,
-        phase: 'answer',
-        operationId: id,
-        attempt: 0,
-        recover: input.recover,
-        now,
-        validate: assertAnswerDraft,
-        execute: () => services.answer.repair({
-          ...call(id, signal),
-          task,
-          researchOutput: research.output,
-          draft,
-          validation,
-        }),
       }));
     },
 

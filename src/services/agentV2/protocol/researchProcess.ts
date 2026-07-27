@@ -10,8 +10,8 @@
  * 一个类型都没改；两边都从 protocol/index.ts 桶导出，import 点不受影响。
  */
 
-import type { AgentSchemaVersion, AnswerRequirement, ScopeTarget, SourceConstraint } from './shared';
-import type { Evidence, ResearchBlockedReason } from './research';
+import type { AgentSchemaVersion } from './shared';
+import type { ResearchBlockedReason } from './research';
 
 // ── 研究过程态：尝试史 / 每问题状态 / 会话过程态（需求 §5）──
 
@@ -69,56 +69,11 @@ export interface ResearchBudget {
   timeMs: number;
 }
 
-/** 研究共享基础：任务边界 + 范围内资源 + 工具与预算。Planner 只收这个 */
-export interface ResearchBaseContext {
-  schemaVersion: AgentSchemaVersion;
-  task: {
-    resolvedQuestion: string;
-    resolvedScope: ScopeTarget[];
-    /**
-     * scope 语义，不能只看 resolvedScope 是否为空：
-     *  'none'     = 未限定范围（全域检索）
-     *  'resolved' = 已限定；confidence='low' 表示是推测，研究环应在 limitations 中说明
-     * 两者若都压成空数组，Planner 无法区分「全域搜」与「范围内无资源」。
-     */
-    scopeStatus: 'none' | 'resolved';
-    scopeConfidence?: 'high' | 'low';
-    sourceConstraint: SourceConstraint;
-    answerRequirements: AnswerRequirement[];
-  };
-  resources: ResourceDescriptor[];
-  tools: string[];
-  budget: ResearchBudget;
-}
-
-export type PlannerContext = ResearchBaseContext;
-
-/**
- * Supervisor 增量：共享基础 + 计划/过程态/本批结果/相关证据/剩余预算，每轮重建。
- * 各问题的尝试史在 researchState.questions[].attemptHistory 里，按问题归属，不再摊平。
- *
- * [BEV-363] BEV-362 定的是单问题形状（currentQuestionId）。改批次形状的原因：
- * Supervisor 要决定的 complete / blocked / needs_clarification 是整轮研究的出口，
- * 单问题视野下根本判不了；而一批本就可能同时覆盖 Ready Set 里的多个问题，
- * 逐问题各调一次模型只是把同一份判断拆开重复付费。
- */
-export interface SupervisorContext {
-  schemaVersion: AgentSchemaVersion;
-  base: ResearchBaseContext;
-  plan: ResearchPlan;
-  researchState: ResearchState;
-  /** 本批覆盖的问题 */
-  currentQuestionIds: string[];
-  /** 本批检索的执行结果。模型只看到 snippet 与 resultRef，看不到整段原文 */
-  batch: SearchActionOutcome[];
-  relevantEvidence: Evidence[];
-  /**
-   * [BEV-363] 这里曾有一个把本批问题尝试史摊平的 attemptHistory。改批次形状后它丢掉了
-   * 问题归属（哪条尝试属于哪个问题），supervisorPayload 因此一直自行从
-   * researchState.questions[] 逐问题取，字段写了没人读。已删。
-   */
-  remainingBudget: ResearchBudget;
-}
+// [BEV-375 停用] ResearchBaseContext / PlannerContext / SupervisorContext 是 Planner/Supervisor
+// 终态上下文的运行时中间形状，只供已下线的 research/plannerService.ts、supervisorService.ts、
+// context/researchContext.ts 消费，不落库、不是"读旧数据所需"的协议形状，故随 v1 固定阶段链
+// 一并删除。ResourceDescriptor/ResearchBudget（上方两个类型）仍被 v2 toolExecutor 等实打实
+// 使用，保留。
 
 // ── 研究计划 / 检索动作 / Supervisor 决策（BEV-362 留最小 shape，BEV-363 定形）──
 

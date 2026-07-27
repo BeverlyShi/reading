@@ -12,6 +12,9 @@ import {
   type ResearchPhaseResult,
   type ResearcherLoopOutcome,
 } from './protocol';
+// assertResearchPhaseResult 仍在用：persistDecision 需要区分「决策来源是 probe 还是研究阶段」
+// （见下方 isProbe 判定），research operation 的合法产物落库形状之一仍是 v1 ResearchPhaseResult
+// （遗留任务恢复读旧数据）。
 import { operationId, runIdempotentOperation } from './operation';
 import { emitRuntimeEvent } from './runtimeEvents';
 import type { AgentWorkflowServices } from './services';
@@ -172,7 +175,7 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
     research: async (
       input: WorkflowActorInput,
       signal: AbortSignal,
-    ): Promise<ResearchPhaseResult | ResearcherLoopOutcome> => {
+    ): Promise<ResearcherLoopOutcome> => {
       const task = await taskFor(services, input.taskId);
       const probe = await completed(
         services,
@@ -180,18 +183,17 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
         assertProbeDecision,
       );
       if (probe.kind !== 'investigate') throw new Error('Research requires investigate decision');
+      // BEV-375：v1 ResearchService（Planner/Supervisor 固定阶段链）已下线，research actor
+      // 只走 services.researcherLoop 这一条路径——生产装配（appEntry.ts）恒装配它，缺失
+      // 只可能是测试桩没传，直接报错而不是静默退回已删除的 v1 服务。
+      const loop = services.researcherLoop;
+      if (!loop) {
+        throw new Error('researcherLoop service is not configured for investigate tasks');
+      }
       const id = operationId(task.taskId, 'research', input.probeAttempt);
-      // BEV-363：研究环只接收探测冻结的独立任务。资源/工具/预算要查库才知道，本 actor 拿不到，
-      // 故共享基础上下文与 Planner/Supervisor 的每轮上下文都由 ResearchService 内部组装，
-      // 不上浮到本 actor / 状态机。
-      //
-      // BEV-376：services.researcherLoop 装配时改走 v2 自由工具循环——同一个 operationId
-      // 命名空间（taskId:research:probeAttempt），validate 二选一区分新旧数据形状，
-      // 与 recovery.ts 的双链并存判定同一套规则（先试 v2 assert，形状不对再退回 v1）。
       // run-or-resume：run() 虽"天然可重放"（见 loopDriver.ts 头注释），但它不检查会话
       // 当前状态就从 turn 0 语义继续，遇到已存在会话（含终态/answer_pending）会误判，
       // 故存在会话时改走 resume（其 locateResumePoint 正确处理这些分支）。
-      const loop = services.researcherLoop;
       emitRuntimeEvent(services.eventSink, task, { type: 'phase_started', phase: 'research' }, now);
       const result = await runIdempotentOperation({
         repository: services.repository,
@@ -201,33 +203,17 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
         attempt: input.probeAttempt,
         recover: input.recover,
         now,
-        validate: (value: unknown): asserts value is ResearchPhaseResult | ResearcherLoopOutcome => {
-          if (loop) assertResearcherLoopOutcome(value);
-          else assertResearchPhaseResult(value);
-        },
+        validate: assertResearcherLoopOutcome,
         execute: async () => {
-          if (loop) {
-            const existing = await loop.findSession(task.taskId);
-            return existing
-              ? loop.resume({ researchSessionId: existing.researchSessionId, signal })
-              : loop.run({
-                  taskId: task.taskId,
-                  conversationId: task.request.conversationId,
-                  decision: probe,
-                  signal,
-                });
-          }
-          return services.research.research({
-            ...call(id, signal),
-            task,
-            decision: probe,
-            onProgress: message => emitRuntimeEvent(
-              services.eventSink, task, { type: 'research_progress', message }, now,
-            ),
-            onRound: metrics => emitRuntimeEvent(
-              services.eventSink, task, { type: 'research_round', ...metrics }, now,
-            ),
-          });
+          const existing = await loop.findSession(task.taskId);
+          return existing
+            ? loop.resume({ researchSessionId: existing.researchSessionId, signal })
+            : loop.run({
+                taskId: task.taskId,
+                conversationId: task.request.conversationId,
+                decision: probe,
+                signal,
+              });
         },
       });
       emitRuntimeEvent(services.eventSink, task, { type: 'phase_completed', phase: 'research' }, now);

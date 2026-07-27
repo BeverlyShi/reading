@@ -10,12 +10,9 @@ import {
 } from '../agentV2';
 import {
   InMemoryAgentRepository,
-  answerDraft,
-  completedResearch,
   directDecision,
   finalAnswer,
   frozenTask,
-  passedValidation,
 } from '../agentV2/testing';
 
 async function waitForState(
@@ -56,15 +53,13 @@ function workflow(repository = new InMemoryAgentRepository()) {
   // 原文已归档至 BEV-362 评论区（BEV-366 清理）。
   const probe = vi.fn(async input => input.context.task.pendingDecision ? directDecision : clarify);
   const answerDirect = vi.fn(async () => finalAnswer());
+  // BEV-375：本文件全部用例都在 clarify → direct 路由内打转，从不触达 investigate/research，
+  // 故不需要 researcherLoop 桩（v1 ResearchService/compose/review/repair 已随固定阶段链下线）。
   const services: AgentWorkflowServices = {
     repository,
     probe: { probe },
-    research: { research: vi.fn(async () => completedResearch()) },
     answer: {
       answerDirect,
-      compose: vi.fn(async () => answerDraft),
-      review: vi.fn(async () => passedValidation),
-      repair: vi.fn(async () => answerDraft),
       finalize: vi.fn(async () => finalAnswer()),
     },
     eventSink: { emit: vi.fn() },

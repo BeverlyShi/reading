@@ -294,7 +294,8 @@ describe('deriveRecoveryPlan — v2 链路（BEV-376）', () => {
       },
     });
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
-    // v1 链路：research 完成（completed）之后下一步是 answering（compose 尚未完成）
-    expect(plan.state).toBe('answering');
+    // v1 链路：research 完成（completed）之后，compose/review/repair 已随固定阶段链下线，
+    // finalize/fallback 均未完成 → 统一收口到 summarizing_evidence（BEV-375）
+    expect(plan.state).toBe('summarizing_evidence');
   });
 });

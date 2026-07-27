@@ -14,13 +14,11 @@ import {
   type FrozenTask,
 } from '../agentV2';
 import { createProbeService } from '../agentV2/probe';
+import type { ResearcherLoopService } from '../agentV2/research/loopDriver';
 import {
   InMemoryAgentRepository,
-  answerDraft,
-  completedResearch,
   finalAnswer,
   frozenTask,
-  passedValidation,
 } from '../agentV2/testing';
 import type { ChatResult, LlmToolCall } from '../llm/types';
 
@@ -60,23 +58,31 @@ function investigate(resolvedQuestion: string, sourceMode: string, refs: string[
   });
 }
 
+// BEV-375：本文件只测「真实 ProbeService」的路由/契约冻结/重放行为，investigate 决策后
+// 不需要真的跑完研究——research 桩挂起不返回（researcherLoop.run 是 v1 ResearchService 下线后
+// investigate 分支唯一的路径，但终端作答闸门需要真实 registryStore DB，不在本文件覆盖范围，
+// 见 agentV2/__tests__/answerPipelineV2.test.ts）。investigate 相关用例改为等到 'researching'
+// 即断言，不再等到 'completed'。
 function services(completions: ChatResult[]) {
   const repository = new InMemoryAgentRepository();
   repository.seedRecentTurns('conversation-1', []);
   const complete = vi.fn(async () => completions.shift() ?? reply(RESTRICTED));
+  const researcherLoop: ResearcherLoopService = {
+    run: () => new Promise(() => {}),
+    resume: () => new Promise(() => {}),
+    cancel: async () => {},
+    findSession: async () => null,
+  };
   const value: AgentWorkflowServices = {
     repository,
     probe: createProbeService({ complete }),
-    research: { research: vi.fn(async () => completedResearch()) },
     answer: {
       answerDirect: vi.fn(async () => finalAnswer()),
-      compose: vi.fn(async () => answerDraft),
-      review: vi.fn(async () => passedValidation),
-      repair: vi.fn(async () => answerDraft),
       finalize: vi.fn(async () => finalAnswer()),
     },
     eventSink: { emit: vi.fn() },
     now: () => '2026-07-24T00:00:00.000Z',
+    researcherLoop,
   };
   return { value, repository, complete, emit: value.eventSink.emit as ReturnType<typeof vi.fn> };
 }
@@ -105,7 +111,8 @@ describe('真实探测环 · 四条路由', () => {
     const setup = services([reply(investigate('《活着》的作者为什么反对经验主义？', 'book_only'))]);
     const controller = await startAgentTask(setup.value, taskWithFocus('investigate'));
 
-    await waitForState(controller, 'completed');
+    // BEV-375：契约冻结发生在探测环内部，进入 'researching' 时已完成，不需要跑完研究
+    await waitForState(controller, 'researching');
 
     const task = await setup.repository.loadTask('investigate');
     expect(task?.contract.resolvedQuestion).toBe('《活着》的作者为什么反对经验主义？');
@@ -128,7 +135,7 @@ describe('真实探测环 · 四条路由', () => {
     expect(pending?.options.map(o => o.id)).toEqual([BOOK, bookRef('b-2')]);
 
     controller.resolveDecision({ optionId: BOOK }, 'key-1');
-    await waitForState(controller, 'completed');
+    await waitForState(controller, 'researching');
     expect(setup.complete).toHaveBeenCalledTimes(2);
   });
 
@@ -136,7 +143,7 @@ describe('真实探测环 · 四条路由', () => {
     const setup = services([reply(investigate('q', 'none', [bookRef('made-up')]))]);
     const controller = await startAgentTask(setup.value, taskWithFocus('bad-ref'));
 
-    await waitForState(controller, 'completed');
+    await waitForState(controller, 'researching');
 
     expect(setup.emit).toHaveBeenCalledWith(expect.objectContaining({
       type: 'probe_ref_rejected',
@@ -178,7 +185,7 @@ describe('真实探测环 · restricted 闭环（BEV-361 §5.1）', () => {
     await waitForState(controller, 'awaiting_restricted');
 
     controller.resolveDecision({ optionId: 'allow_once' }, 'key-1');
-    await waitForState(controller, 'completed');
+    await waitForState(controller, 'researching');
 
     const decision = (await setup.repository.loadOperation('allow:probe:1'))?.result as {
       kind: string; sourceConstraint: { mode: string };
@@ -208,11 +215,11 @@ describe('真实探测环 · 恢复重放', () => {
   it('已完成的探测结果直接复用，不重跑模型也不重跑归一', async () => {
     const setup = services([reply(investigate('q', 'none', []))]);
     const first = await startAgentTask(setup.value, taskWithFocus('replay'));
-    await waitForState(first, 'completed');
+    await waitForState(first, 'researching');
     expect(setup.complete).toHaveBeenCalledTimes(1);
 
     const resumed = await resumeAgentTask(setup.value, 'replay');
-    await waitForState(resumed, 'completed');
+    await waitForState(resumed, 'researching');
     // 重放读的是 agent_operations.result，只过 assertProbeDecision（纯外形）——
     // 这正是「ref 真值校验必须在落库前完成」的原因
     expect(setup.complete).toHaveBeenCalledTimes(1);

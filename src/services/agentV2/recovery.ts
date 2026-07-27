@@ -1,8 +1,6 @@
 import {
   ProtocolValidationError,
-  assertAnswerDraft,
   assertAnswerRepairOutput,
-  assertAnswerValidation,
   assertFinalAnswer,
   assertPendingDecision,
   assertProbeDecision,
@@ -26,14 +24,16 @@ export type RecoverableWorkflowState =
   | 'awaiting_restricted'
   | 'researching'
   | 'answering_direct'
-  | 'answering'
-  | 'reviewing'
-  | 'repairing'
+  // BEV-375：v1 answering（compose）/reviewing/repairing 三个字面量已删除——
+  // recoverAnswer() 不再回放这三个已下线阶段的中间进度（见下方注释）。finalizing 保留：
+  // 语义仍合法（v1 数据历史上确实可能走完整链路交付过），只是 recoverAnswer() 现在直接
+  // 检查 finalize/fallback 两个终点 operation，不会再"半路"产出 finalizing。
   | 'finalizing'
   | 'summarizing_evidence'
   // BEV-376：v2 终端作答闸门链路——只有 research operation result 落的是
   // ResearcherLoopOutcome 形状（services.researcherLoop 装配过的任务）才可能恢复到这几个状态；
-  // v1 旧数据（ResearchPhaseResult 形状）走上面五个 v1 状态，两条链路互斥、不会同时命中。
+  // v1 旧数据（ResearchPhaseResult 形状）走上面 finalizing/summarizing_evidence 两个 v1
+  // 状态，两条链路互斥、不会同时命中。
   | 'validating_answer'
   | 'reviewing_answer'
   | 'repairing_answer'
@@ -163,6 +163,11 @@ async function recoverAfterResearch(
   const researchId = operationId(taskId, 'research', probeAttempt);
   const research = await completedResult(repository, researchId);
   if (research === undefined) {
+    // BEV-375：research operation 未完成 → 恢复到 'researching'，workflowActors.ts 的
+    // research actor 现在只有 researcherLoop 一条路径（v1 ResearchService 已下线）——
+    // 不管这个任务升级前是打算走 v1 还是已经在跑 v1 研究，重跑都会以 v2 自由工具循环
+    // 从头开始（loop.run，无既有会话）。这是刻意决策：旧研究进度（若有）随 v1 ResearchService
+    // 一起作废，按新链路重新研究，不尝试续接一个已经无法解释的过程态。
     return { state: 'researching', probeAttempt, repairCount: 0 };
   }
   // BEV-376：research operation 落的结果可能是 v2 ResearcherLoopOutcome（services.researcherLoop
@@ -199,90 +204,51 @@ async function recoverAfterResearch(
   return recoverAnswer(repository, taskId, probeAttempt, research.output.coverage.status);
 }
 
+/**
+ * BEV-375：v1 固定阶段链的 compose/review/repair 三个阶段已从代码中删除——升级前卡在
+ * 这三步之一（或还没开始作答）的任务，其中间进度（草稿/审查结论）不再有对应的 actor
+ * 能读懂或续跑。收敛策略：只看两个终点 operation 是否已完成——
+ *  - finalize 已完成：说明升级前这个任务确实走完整条 v1 链路交付过，直接照旧收口；
+ *  - fallback 已完成：说明升级前已经进入过确定性证据摘要兜底，同样照旧收口；
+ *  - 两者都未完成：不管当年卡在 compose / review 第几次 / repair 哪一步，这段进度
+ *    全部作废，统一收口到 summarizing_evidence——用同一份 v1 ResearchOutput（未被
+ *    这次下线触碰）重新走确定性证据摘要兜底，coverage 恒为 'partial'。
+ * 这是刻意的"旧作答进度作废、按新收口方式重新交付"决策，不是遗漏——被删除的三个阶段
+ * 没有可恢复的等价物。
+ */
 async function recoverAnswer(
   repository: AgentRepository,
   taskId: string,
   probeAttempt: number,
   coverage: 'complete' | 'partial',
 ): Promise<WorkflowRecoveryPlan> {
-  const composeId = operationId(taskId, 'compose', probeAttempt);
-  const draft = await completedResult(repository, composeId);
-  if (draft === undefined) {
-    return { state: 'answering', probeAttempt, repairCount: 0, coverage };
-  }
-  assertAnswerDraft(draft);
-
-  const firstReviewId = operationId(taskId, 'review', probeAttempt * 2);
-  const firstReview = await completedResult(repository, firstReviewId);
-  if (firstReview === undefined) {
-    return { state: 'reviewing', probeAttempt, repairCount: 0, coverage };
-  }
-  assertAnswerValidation(firstReview);
-  if (firstReview.passed) {
-    return recoverFinal(repository, taskId, probeAttempt, 0, coverage);
-  }
-
-  const repairId = operationId(taskId, 'repair', probeAttempt);
-  const repaired = await completedResult(repository, repairId);
-  if (repaired === undefined) {
-    return { state: 'repairing', probeAttempt, repairCount: 0, coverage };
-  }
-  assertAnswerDraft(repaired);
-  const secondReviewId = operationId(taskId, 'review', probeAttempt * 2 + 1);
-  const secondReview = await completedResult(repository, secondReviewId);
-  if (secondReview === undefined) {
-    return { state: 'reviewing', probeAttempt, repairCount: 1, coverage };
-  }
-  assertAnswerValidation(secondReview);
-  if (!secondReview.passed) {
-    // BEV-364 决策三：第二次 review 仍未通过不再直接判失败，转确定性证据摘要兜底。
-    // [BEV-364 停用] 原 failing 分支已归档至 BEV-364 评论区（BEV-366 清理）。
-    return recoverFallback(repository, taskId, probeAttempt, coverage);
-  }
-  return recoverFinal(repository, taskId, probeAttempt, 1, coverage);
-}
-
-async function recoverFallback(
-  repository: AgentRepository,
-  taskId: string,
-  probeAttempt: number,
-  coverage: 'complete' | 'partial',
-): Promise<WorkflowRecoveryPlan> {
-  const fallbackId = operationId(taskId, 'fallback', probeAttempt);
-  const fallback = await completedResult(repository, fallbackId);
-  if (fallback === undefined) {
-    return { state: 'summarizing_evidence', probeAttempt, repairCount: 1, coverage };
-  }
-  assertFinalAnswer(fallback);
-  return {
-    state: 'completing',
-    probeAttempt,
-    repairCount: 1,
-    coverage: fallback.coverage,
-    outputRef: fallbackId,
-  };
-}
-
-async function recoverFinal(
-  repository: AgentRepository,
-  taskId: string,
-  probeAttempt: number,
-  repairCount: number,
-  coverage: 'complete' | 'partial',
-): Promise<WorkflowRecoveryPlan> {
   const finalId = operationId(taskId, 'finalize', probeAttempt);
   const final = await completedResult(repository, finalId);
-  if (final === undefined) {
-    return { state: 'finalizing', probeAttempt, repairCount, coverage };
+  if (final !== undefined) {
+    assertFinalAnswer(final);
+    return {
+      state: 'completing',
+      probeAttempt,
+      repairCount: 1,
+      coverage: final.coverage,
+      outputRef: finalId,
+    };
   }
-  assertFinalAnswer(final);
-  return {
-    state: 'completing',
-    probeAttempt,
-    repairCount,
-    coverage: final.coverage,
-    outputRef: finalId,
-  };
+
+  const fallbackId = operationId(taskId, 'fallback', probeAttempt);
+  const fallback = await completedResult(repository, fallbackId);
+  if (fallback !== undefined) {
+    assertFinalAnswer(fallback);
+    return {
+      state: 'completing',
+      probeAttempt,
+      repairCount: 1,
+      coverage: fallback.coverage,
+      outputRef: fallbackId,
+    };
+  }
+
+  return { state: 'summarizing_evidence', probeAttempt, repairCount: 1, coverage };
 }
 
 // ── BEV-376：v2 终端作答闸门链路回溯 ─────────────────────────────────────────
