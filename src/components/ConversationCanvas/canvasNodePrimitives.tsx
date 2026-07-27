@@ -211,7 +211,7 @@ export function EditableText({
       ref={ref}
       contentEditable
       suppressContentEditableWarning
-      className={'nodrag cursor-text whitespace-pre-wrap break-words rounded-sm px-1 -mx-1 outline-none bg-[var(--canvas-accent-soft)] ring-1 ring-[var(--canvas-accent)] ' + className}
+      className={'nodrag select-text cursor-text whitespace-pre-wrap break-words rounded-sm px-1 -mx-1 outline-none bg-[var(--canvas-accent-soft)] ring-1 ring-[var(--canvas-accent)] ' + className}
       onPointerDown={e => e.stopPropagation()}
       onKeyDown={e => {
         if (singleLine && e.key === 'Enter') { e.preventDefault(); commit(); }

@@ -180,11 +180,11 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
           <div
             // nopan：本行是自定义拖动（useCardDrag）的抓取面——不加会被 React Flow 的画布平移
             // 抢走手势（两套系统同时听 pointerdown，平移赢 → 拖卡变成拖画布）
-            className={'nopan flex items-center gap-2 px-3 ' + (expanded ? 'py-2' : 'h-full')}
+            className={'nopan select-none flex items-center gap-2 px-3 ' + (expanded ? 'py-2' : 'h-full')}
             role="button"
             tabIndex={0}
             onPointerDown={(e) => {
-              // BEV-333：卡片拖动（不 preventDefault，保住 220ms 单击与双击）
+              // BEV-333：卡片拖动；抓取面用 select-none 阻止浏览器原生文本选区，保住单击与双击
               if ((e.target as HTMLElement).closest('.nodrag, input, button, [contenteditable]')) return;
               data.onDragPointerDown?.(e);
             }}
