@@ -578,23 +578,31 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   useEffect(() => {
     if (nodesInitialized || rfNodes.length === 0) return;
     const t = setTimeout(() => {
-      // 诊断分型：列出未测量节点及其 DOM 实际尺寸——
+      // nodesInitialized 是陈旧标志，只能当「值得核查」的信号，不能当停滞证据：
+      // 受控模式下它仅在 setNodes（adoptUserNodes）时重算，而本组件每轮重建节点对象都会
+      // 清掉内部 measured → 标志被定格为 false；随后 RO 完成测量只写回 nodeLookup、
+      // 不回写该标志（xyflow 设计如此）。据此以 nodeLookup 实况裁决：
+      // 全部已测 → 假警报，静默退出（此前无差别强制补测 21 节点正是 RO loop 报错噪音的来源）；
+      // 真有未测量节点 → 分型告警 + 只对停滞节点定向补测：
       //  dom=0x0：节点渲染出零尺寸，updateNodeInternals 也救不回（doUpdate 要求宽高非 0），需修该节点组件；
       //  dom=缺DOM：节点没挂进 DOM（不该发生，指向渲染/裁剪问题）；
-      //  dom=正常尺寸：ResizeObserver 通知丢失（WebKit loop 报错同帧），强制补测可修复。
+      //  dom=正常尺寸：RO 通知丢失（WebKit loop 报错同帧），定向补测可修复。
       const { nodeLookup } = rfStoreApi.getState();
-      const stuck: string[] = [];
+      const stuckIds: string[] = [];
+      const stuckDesc: string[] = [];
       for (const [id, n] of nodeLookup) {
         if (n.measured?.width != null && n.measured?.height != null) continue;
         const el = document.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`) as HTMLElement | null;
-        stuck.push(`${id}[${n.type}] dom=${el ? `${el.offsetWidth}x${el.offsetHeight}` : '缺DOM'}`);
+        stuckIds.push(id);
+        stuckDesc.push(`${id}[${n.type}] dom=${el ? `${el.offsetWidth}x${el.offsetHeight}` : '缺DOM'}`);
       }
+      if (stuckIds.length === 0) return;
       console.error(
-        '[画布自愈] 节点测量停滞，强制补测',
-        `总数=${rfNodes.length} 未测量=${stuck.length}`,
-        stuck.slice(0, 8).join(' | ') + (stuck.length > 8 ? ` …等${stuck.length}个` : ''),
+        '[画布自愈] 节点测量停滞，定向补测',
+        `总数=${rfNodes.length} 未测量=${stuckIds.length}`,
+        stuckDesc.slice(0, 8).join(' | ') + (stuckDesc.length > 8 ? ` …等${stuckDesc.length}个` : ''),
       );
-      updateNodeInternals(rfNodes.map(n => n.id));
+      updateNodeInternals(stuckIds);
     }, 500);
     return () => clearTimeout(t);
   }, [nodesInitialized, rfNodes, updateNodeInternals, rfStoreApi]);
