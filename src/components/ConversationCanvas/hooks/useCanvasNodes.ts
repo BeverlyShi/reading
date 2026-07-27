@@ -9,7 +9,7 @@
  * clusters/nodes/合并动作/落位态内部自取；其余派生数据/视图态/回调经 opts 显式传入以保 useMemo 闭包身份稳定。
  * 依赖数组与原实现一致（剔除原本就未使用的 allBooks/clusterForest/isTreeScope/scopeTitle；补入经参数传入的稳定 setSelectedNodeId）。
  */
-import { useMemo, type Dispatch, type SetStateAction } from 'react';
+import { useMemo, useRef, type Dispatch, type SetStateAction } from 'react';
 import type { Node } from '@xyflow/react';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { type CanvasRFNode } from '../CanvasNode';
@@ -154,6 +154,10 @@ export function useCanvasNodes(opts: {
   const flashClusterIds = useCanvasStore(s => s.flashClusterIds);
   const unmergeMember = useCanvasStore(s => s.unmergeMember);
   const setMergePrimary = useCanvasStore(s => s.setMergePrimary);
+
+  // 跨渲染身份稳定缓存（第二层 useMemo 用）：node.id → 上一轮命中的 base 节点对象 + 装饰签名 + 成品节点。
+  // 不放进 useMemo 依赖数组——它本身就是「记住上一轮」的容器，若随依赖重建则失去缓存意义。
+  const decorCacheRef = useRef(new Map<string, { base: Node; sig: string; node: Node }>());
 
   // 第一层 useMemo：稳定的结构装配（clusters/nodes/foldedNodes → 基础节点数组）
   // 仅依赖结构数据，不依赖易变的选中/高亮状态；避免每次选择都重算布局
@@ -416,79 +420,93 @@ export function useCanvasNodes(opts: {
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构
+  //
+  // 跨渲染身份稳定：xyflow 受控模式下 adoptUserNodes 的 checkEquality 按节点对象恒等判断是否清空内部
+  // 测量值（measured），若每轮都无条件给每个节点新建对象，则任意一项易变状态变化都会让**全部**节点换新
+  // 身份、触发全画布一轮重测。这里两阶段处理：① 先按 node.type 把本轮全部易变写入算成一个 decoration
+  // 对象（字段与原实现逐一对应，语义不变，含下方 boxSelectedIslandIds 的后置覆写），再由这同一份
+  // decoration 拼出签名 sig；② 查 decorCacheRef——若该 id 对应的 base 节点对象和 sig 均与上一轮相同，
+  // 直接复用上一轮成品对象（身份不变，measured 不清空），否则才新建。
+  // 契约：① sig 必须覆盖 decoration 里全部字段（含 className 追加），漏一个就会出现「外观变了但对象
+  // 复用、UI 没刷新」；② decoration 必须与 sig 同源（同一个对象，boxSelectedIslandIds 覆写也直接改
+  // 这个对象），不允许分两处各写一遍，否则两边不同步。
   const rfNodes: Node[] = useMemo(() => {
+    const cache = decorCacheRef.current;
+    const nextCache = new Map<string, { base: Node; sig: string; node: Node }>();
     const result: Node[] = [];
     for (const node of baseNodes) {
-      const updated = { ...node, data: { ...node.data } };
-
-      // 应用易变状态：selected / isSelected / isHighlighted / isLineage + BEV-333 拖动视觉
+      // 阶段一：按 node.type 算出本轮 decoration（data 补丁字段 + className 追加片段）
       // 「选簇 → 联动亮」只对第一层显式装配了 data.clusterId 的节点生效（card 簇成员、群岛簇 pill）；
       // 聚焦子节点/子簇 pill/游离节点不装配该字段（与拆分前语义一致，不因选簇而亮）。
       // clusterId 可能为 null（游离节点），必须判非空，否则 selectedClusterId 为 null 时 null === null 全亮。
+      const decoration: Record<string, unknown> = {};
+      let clsExtra = '';
       if (node.type === 'canvasNode') {
         const cid = (node.data as any).clusterId;
-        (updated.data as any).selected = selectedNodeId === node.id || (cid != null && selectedClusterId === cid);
-        (updated.data as any).isLineage = cid != null && lineageIds?.has(cid); // BEV-305
+        decoration.selected = selectedNodeId === node.id || (cid != null && selectedClusterId === cid);
+        decoration.isLineage = cid != null && lineageIds?.has(cid); // BEV-305
         // BEV-333：拖动视觉——drag-src 半透明 + drop-target 高亮
-        if (dragSrcSubtreeIds.size > 0 && cid != null && dragSrcSubtreeIds.has(cid)) {
-          const baseCls = (updated.className as string) || '';
-          updated.className = (baseCls + ' canvas-drag-src').trim();
-        }
-        if (droptargetClusterId && cid === droptargetClusterId) {
-          const baseCls = (updated.className as string) || '';
-          updated.className = (baseCls + ' canvas-drop-target').trim();
-        }
+        if (dragSrcSubtreeIds.size > 0 && cid != null && dragSrcSubtreeIds.has(cid)) clsExtra += ' canvas-drag-src';
+        if (droptargetClusterId && cid === droptargetClusterId) clsExtra += ' canvas-drop-target';
       } else if (node.type === 'conclusionCard') {
         const cid = (node.data as any).clusterId;
-        (updated.data as any).isSelected = selectedClusterId === cid;
-        (updated.data as any).isLineage = cid != null && lineageIds?.has(cid); // BEV-305
+        decoration.isSelected = selectedClusterId === cid;
+        decoration.isLineage = cid != null && lineageIds?.has(cid); // BEV-305
         // BEV-333：拖动视觉
-        if (dragSrcSubtreeIds.size > 0 && dragSrcSubtreeIds.has(cid)) {
-          const baseCls = (updated.className as string) || '';
-          updated.className = (baseCls + ' canvas-drag-src').trim();
-        }
-        if (droptargetClusterId === cid) {
-          const baseCls = (updated.className as string) || '';
-          updated.className = (baseCls + ' canvas-drop-target').trim();
-        }
+        if (dragSrcSubtreeIds.size > 0 && dragSrcSubtreeIds.has(cid)) clsExtra += ' canvas-drag-src';
+        if (droptargetClusterId === cid) clsExtra += ' canvas-drop-target';
       } else if (node.type === 'clusterTitleNode') {
         const cid = (node.data as any).clusterId;
-        (updated.data as any).selected = cid != null && selectedClusterId === cid;
-        (updated.data as any).isLineage = cid != null && lineageIds?.has(cid); // BEV-305
+        decoration.selected = cid != null && selectedClusterId === cid;
+        decoration.isLineage = cid != null && lineageIds?.has(cid); // BEV-305
         // BEV-333：拖动视觉
-        if (dragSrcSubtreeIds.size > 0 && cid != null && dragSrcSubtreeIds.has(cid)) {
-          const baseCls = (updated.className as string) || '';
-          updated.className = (baseCls + ' canvas-drag-src').trim();
-        }
-        if (droptargetClusterId && cid === droptargetClusterId) {
-          const baseCls = (updated.className as string) || '';
-          updated.className = (baseCls + ' canvas-drop-target').trim();
-        }
+        if (dragSrcSubtreeIds.size > 0 && cid != null && dragSrcSubtreeIds.has(cid)) clsExtra += ' canvas-drag-src';
+        if (droptargetClusterId && cid === droptargetClusterId) clsExtra += ' canvas-drop-target';
       } else if (node.type === 'treeStation') {
         const cid = (node.data as any).clusterId;
-        (updated.data as any).isLineage = cid != null && lineageIds?.has(cid); // BEV-305
+        decoration.isLineage = cid != null && lineageIds?.has(cid); // BEV-305
       } else if (node.type === 'clusterGroup') {
-        (updated.data as any).isSelected = selectedClusterId === node.id;
-        (updated.data as any).isHighlighted = highlightClusterId === node.id;
+        decoration.isSelected = selectedClusterId === node.id;
+        decoration.isHighlighted = highlightClusterId === node.id;
       } else if (node.type === 'islandRegion') {
         // BEV-333：隐形岛显形高亮
         // 岛节点 id 带 'island:' 前缀，落点给的是裸岛 id——比对必须补前缀，否则高亮/隐形岛显形永不生效
-        (updated.data as any).isDropTarget = droptargetIslandId != null && node.id === 'island:' + droptargetIslandId;
+        decoration.isDropTarget = droptargetIslandId != null && node.id === 'island:' + droptargetIslandId;
         // BEV-333 框选 PR1：圈选命中的岛蓝描边显形（收尾菜单开着期间）
-        (updated.data as any).isBoxSelected = boxSelectedIslandIds != null && boxSelectedIslandIds.has(node.id.slice('island:'.length));
+        decoration.isBoxSelected = boxSelectedIslandIds != null && boxSelectedIslandIds.has(node.id.slice('island:'.length));
       }
-      // BEV-333 框选 PR1：命中岛内的卡联动亮选中环（节点岛的可视本体是卡）
+      // BEV-333 框选 PR1：命中岛内的卡联动亮选中环（节点岛的可视本体是卡）——直接覆写 decoration，
+      // 必须在这里完成（签名从最终 decoration 生成），漏掉会导致框选时卡片选中环不亮却复用旧对象。
       if (boxSelectedIslandIds && (node.type === 'canvasNode' || node.type === 'conclusionCard')) {
         const cid = (node.data as any).clusterId;
         const iid = cid != null ? clusterById.get(cid)?.islandId : null;
         if (iid && boxSelectedIslandIds.has(iid)) {
-          if (node.type === 'canvasNode') (updated.data as any).selected = true;
-          else (updated.data as any).isSelected = true;
+          if (node.type === 'canvasNode') decoration.selected = true;
+          else decoration.isSelected = true;
         }
       }
 
+      // decoration → 签名：布尔值按 truthy 归一（'1'/'0'），className 追加片段原样拼入
+      const sig = Object.keys(decoration).sort()
+        .map(k => `${k}:${decoration[k] ? '1' : '0'}`)
+        .join('|') + '#' + clsExtra;
+
+      // 阶段二：base 对象未变 + 签名未变 → 复用上一轮成品（身份不变，measured 不清空）
+      const hit = cache.get(node.id);
+      if (hit && hit.base === node && hit.sig === sig) {
+        nextCache.set(node.id, hit);
+        result.push(hit.node);
+        continue;
+      }
+      const updated: Node = { ...node, data: { ...node.data, ...decoration } };
+      if (clsExtra) {
+        const baseCls = (updated.className as string) || '';
+        updated.className = (baseCls + clsExtra).trim();
+      }
+      nextCache.set(node.id, { base: node, sig, node: updated });
       result.push(updated);
     }
+    decorCacheRef.current = nextCache;
     return result;
   }, [baseNodes, selectedClusterId, selectedNodeId, highlightClusterId, lineageIds, dragSrcSubtreeIds, droptargetClusterId, droptargetIslandId, boxSelectedIslandIds, clusterById]);
 
