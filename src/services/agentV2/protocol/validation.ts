@@ -1,6 +1,12 @@
 import type { AnswerDraft, AnswerValidation, FinalAnswer } from './answer';
 import { isJsonRecord, isNonEmptyString, isStringArray, type JsonRecord } from './primitives';
 import type { PendingDecision, ProbeDecision } from './probe';
+import type {
+  ResearchSessionV2,
+  SearchAttemptRecord,
+  SearchCandidateRecord,
+  TranscriptEntry,
+} from './registry';
 import type { ResearchPhaseResult } from './research';
 import { AGENT_V2_SCHEMA_VERSION } from './shared';
 
@@ -359,5 +365,105 @@ export function assertPendingDecision(value: unknown): asserts value is PendingD
     if (resolution.optionId === undefined && resolution.freeText === undefined) {
       throw new ProtocolValidationError(protocol, 'resolution must contain a value');
     }
+  }
+}
+
+// ── 证据登记簿 / Transcript（BEV-370）─────────────────────────────────────
+
+export function assertResearchSessionV2(value: unknown): asserts value is ResearchSessionV2 {
+  const protocol = 'ResearchSessionV2';
+  const session = record(value, protocol);
+  schema(session, protocol);
+  string(session.researchSessionId, protocol, 'researchSessionId');
+  string(session.taskId, protocol, 'taskId');
+  string(session.conversationId, protocol, 'conversationId');
+  if (![
+    'active', 'answer_pending', 'completed', 'partial', 'blocked', 'cancelled',
+  ].includes(String(session.status))) {
+    throw new ProtocolValidationError(protocol, 'invalid status');
+  }
+  record(session.contract, protocol);
+  const limits = record(session.budgetLimits, protocol);
+  if (typeof limits.searchCalls !== 'number' || typeof limits.pageReads !== 'number') {
+    throw new ProtocolValidationError(protocol, 'invalid budgetLimits');
+  }
+  if (typeof session.elapsedMs !== 'number') {
+    throw new ProtocolValidationError(protocol, 'elapsedMs must be a number');
+  }
+  optionalString(session.terminationReason, protocol, 'terminationReason');
+  optionalString(session.pendingDecisionRef, protocol, 'pendingDecisionRef');
+}
+
+function transcriptToolCall(value: unknown, protocol: string): void {
+  const call = record(value, protocol);
+  string(call.toolUseId, protocol, 'toolCall.toolUseId');
+  string(call.tool, protocol, 'toolCall.tool');
+  record(call.input, protocol);
+}
+
+export function assertTranscriptEntry(value: unknown): asserts value is TranscriptEntry {
+  const protocol = 'TranscriptEntry';
+  const entry = record(value, protocol);
+  if (!['assistant', 'tool_result'].includes(String(entry.kind))) {
+    throw new ProtocolValidationError(protocol, 'invalid kind');
+  }
+  if (!Number.isInteger(entry.turnIndex) || Number(entry.turnIndex) < 0) {
+    throw new ProtocolValidationError(protocol, 'turnIndex must be a non-negative integer');
+  }
+  if (!Number.isInteger(entry.ordinal) || Number(entry.ordinal) < 0) {
+    throw new ProtocolValidationError(protocol, 'ordinal must be a non-negative integer');
+  }
+  if (entry.kind === 'assistant') {
+    if (entry.ordinal !== 0) {
+      throw new ProtocolValidationError(protocol, 'assistant entry ordinal must be 0');
+    }
+    optionalString(entry.text, protocol, 'text');
+    objectArray(entry.toolCalls, protocol, 'toolCalls', v => transcriptToolCall(v, protocol));
+    return;
+  }
+  string(entry.toolUseId, protocol, 'toolUseId');
+  string(entry.content, protocol, 'content');
+  if (entry.isError !== undefined && typeof entry.isError !== 'boolean') {
+    throw new ProtocolValidationError(protocol, 'isError must be boolean');
+  }
+  optionalString(entry.errorCode, protocol, 'errorCode');
+  optionalString(entry.rawResultRef, protocol, 'rawResultRef');
+}
+
+export function assertSearchAttemptRecord(value: unknown): asserts value is SearchAttemptRecord {
+  const protocol = 'SearchAttemptRecord';
+  const attempt = record(value, protocol);
+  string(attempt.actionId, protocol, 'actionId');
+  string(attempt.researchSessionId, protocol, 'researchSessionId');
+  if (!Number.isInteger(attempt.turnIndex) || Number(attempt.turnIndex) < 0) {
+    throw new ProtocolValidationError(protocol, 'turnIndex must be a non-negative integer');
+  }
+  string(attempt.tool, protocol, 'tool');
+  string(attempt.query, protocol, 'query');
+  string(attempt.queryFingerprint, protocol, 'queryFingerprint');
+  stringArray(attempt.targetRefs, protocol, 'targetRefs');
+  if (!['running', 'completed', 'empty', 'failed', 'rejected'].includes(String(attempt.status))) {
+    throw new ProtocolValidationError(protocol, 'invalid status');
+  }
+  optionalString(attempt.errorCode, protocol, 'errorCode');
+}
+
+export function assertSearchCandidateRecord(value: unknown): asserts value is SearchCandidateRecord {
+  const protocol = 'SearchCandidateRecord';
+  const candidate = record(value, protocol);
+  string(candidate.candidateRef, protocol, 'candidateRef');
+  string(candidate.actionId, protocol, 'actionId');
+  string(candidate.researchSessionId, protocol, 'researchSessionId');
+  if (!['book', 'web'].includes(String(candidate.sourceType))) {
+    throw new ProtocolValidationError(protocol, 'invalid sourceType');
+  }
+  if (typeof candidate.citable !== 'boolean') {
+    throw new ProtocolValidationError(protocol, 'citable must be boolean');
+  }
+  optionalString(candidate.resultId, protocol, 'resultId');
+  string(candidate.snippet, protocol, 'snippet');
+  record(candidate.sourceFacts, protocol);
+  if (!Number.isInteger(candidate.aliasOrdinal) || Number(candidate.aliasOrdinal) < 1) {
+    throw new ProtocolValidationError(protocol, 'aliasOrdinal must be a positive integer');
   }
 }

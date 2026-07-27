@@ -1,0 +1,146 @@
+/**
+ * protocol/registry.ts — 证据登记簿 + Transcript 持久化协议（BEV-370）
+ *
+ * v1 研究环（protocol/researchProcess.ts：ResearchState/ResearchBudget/Evidence 的过程态）
+ * 继续原样使用，本文件不动它，也不与它复用形状——v2 自由工具循环（BEV-371/372 起接线）
+ * 的会话/预算/证据登记走独立的一套：登记簿全部字段代码独占，模型无写入路径。持久层
+ * （persistence/registryStore.ts、persistence/transcriptStore.ts）不暴露给任何 prompt/模型模块。
+ */
+
+import type { AgentSchemaVersion, TaskContract } from './shared';
+
+// ── 研究会话（v2）──────────────────────────────────────────────────────────
+
+/**
+ * v2 会话状态。'completed' 是 v2 终态命名；'complete' 只为兼容 v1 遗留写入路径保留，
+ * v2 代码不写这个旧值（见 db/schema/v36_v50.ts 的 v53 CHECK 注释）。
+ */
+export type ResearchSessionStatus =
+  | 'active'
+  | 'answer_pending'
+  | 'completed'
+  | 'partial'
+  | 'blocked'
+  | 'cancelled';
+
+/**
+ * 一次研究会话的检索/翻页预算上限。刻意与 v1 ResearchBudget（searchCalls/readCalls/timeMs）
+ * 不同形——v2 时间维度改由 elapsedMs（跨进程累计墙钟，落库）单独记账，不混进「上限」里。
+ */
+export interface ResearchBudgetLimits {
+  searchCalls: number;
+  pageReads: number;
+}
+
+export interface ResearchSessionV2 {
+  schemaVersion: AgentSchemaVersion;
+  researchSessionId: string;
+  taskId: string;
+  conversationId: string;
+  status: ResearchSessionStatus;
+  /** 创建时刻的冻结快照；task.contract 仍是权威来源，这里只是研究会话自己的一份副本 */
+  contract: TaskContract;
+  budgetLimits: ResearchBudgetLimits;
+  /** 跨进程累计墙钟（ms）。重启续跑只累加，不归零 */
+  elapsedMs: number;
+  terminationReason?: string;
+  /** 预留：会话结束时挂起的决策引用 */
+  pendingDecisionRef?: string;
+}
+
+/** 创建 v2 研究会话的入参：只给状态机/预算的初始快照，其余字段由代码在创建时钉死 */
+export interface ResearchSessionV2Init {
+  researchSessionId: string;
+  taskId: string;
+  conversationId: string;
+  contract: TaskContract;
+  budgetLimits: ResearchBudgetLimits;
+}
+
+// ── Transcript（逐轮持久化）───────────────────────────────────────────────
+
+export interface TranscriptToolCall {
+  toolUseId: string;
+  tool: string;
+  input: Record<string, unknown>;
+}
+
+/**
+ * 一轮的两类记录：ordinal=0 是该轮唯一的 assistant 消息；ordinal 1..n 是它发出的各工具调用
+ * 依次对应的执行结果。与 agent_research_transcript 的复合主键 (session, turn, ordinal) 同构。
+ */
+export type TranscriptEntry =
+  | {
+      kind: 'assistant';
+      turnIndex: number;
+      ordinal: 0;
+      text?: string;
+      toolCalls: TranscriptToolCall[];
+    }
+  | {
+      kind: 'tool_result';
+      turnIndex: number;
+      ordinal: number;
+      toolUseId: string;
+      content: string;
+      isError?: boolean;
+      errorCode?: string;
+      /** 原始大结果的落库引用（= 对应 SearchAttemptRecord.actionId），transcript 只留 ref */
+      rawResultRef?: string;
+    };
+
+// ── 检索认领（预算 claim）与候选证据登记 ────────────────────────────────────
+
+export type SearchAttemptStatus = 'running' | 'completed' | 'empty' | 'failed' | 'rejected';
+
+export interface SearchAttemptRecord {
+  actionId: string;
+  researchSessionId: string;
+  turnIndex: number;
+  tool: string;
+  query: string;
+  queryFingerprint: string;
+  targetRefs: string[];
+  status: SearchAttemptStatus;
+  errorCode?: string;
+}
+
+export interface SearchCandidateRecord {
+  candidateRef: string;
+  actionId: string;
+  researchSessionId: string;
+  sourceType: 'book' | 'web';
+  citable: boolean;
+  resultId?: string;
+  snippet: string;
+  /** book: bookRef/chapterTitle/locator；web: url/title/domain 等 */
+  sourceFacts: Record<string, unknown>;
+  aliasOrdinal: number;
+}
+
+/** 派生结果，不落库（elapsedMs 取自 session 行，其余均按需 COUNT 现算） */
+export interface ResearchBudgetState {
+  limits: ResearchBudgetLimits;
+  spentSearchCalls: number;
+  spentPageReads: number;
+  turnCount: number;
+  elapsedMs: number;
+}
+
+// ── alias（模型可见的 src_N 引用）──────────────────────────────────────────
+
+const ALIAS_PREFIX = 'src_';
+
+/** aliasOrdinal（从 1 起）→ 模型可见别名 */
+export function aliasFor(ordinal: number): string {
+  return `${ALIAS_PREFIX}${ordinal}`;
+}
+
+/** src_N → aliasOrdinal；形状不对（模型编造的别名）返回 null，调用方按未知 ref 处理 */
+export function parseAlias(alias: string): number | null {
+  if (!alias.startsWith(ALIAS_PREFIX)) return null;
+  const rest = alias.slice(ALIAS_PREFIX.length);
+  if (!/^\d+$/.test(rest)) return null;
+  const n = Number(rest);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}

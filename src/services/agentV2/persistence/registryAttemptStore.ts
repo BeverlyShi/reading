@@ -1,0 +1,356 @@
+/**
+ * persistence/registryAttemptStore.ts — 检索认领（预算 claim）/ 候选证据别名登记 / 预算派生（BEV-370）
+ *
+ * 从 registryStore.ts 按话题拆出（守 400 行/文件惯例）；会话生命周期见 registrySessionStore.ts。
+ *
+ * 「预算 claim」即 insertAttempt：action_id 是确定性哈希（research/actionId.ts），同一动作
+ * 重放只会命中 ON CONFLICT DO NOTHING，插入幂等就是扣费幂等，不需要额外的 claim/release
+ * 状态机。登记簿全部字段代码独占，不暴露给任何 prompt/模型模块。
+ */
+
+import {
+  type ResearchBudgetLimits,
+  type ResearchBudgetState,
+  type SearchAttemptRecord,
+  type SearchAttemptStatus,
+  type SearchCandidateRecord,
+} from '../protocol';
+import { agentDb, requireAgentDb, safeParse } from './agentDb';
+
+// ── 检索认领（预算 claim）─────────────────────────────────────────────────
+
+interface AttemptRow {
+  action_id: string;
+  research_session_id: string;
+  turn_index: number;
+  tool: string;
+  query: string;
+  query_fingerprint: string;
+  target_refs: string;
+  status: SearchAttemptStatus;
+  error_code: string | null;
+}
+
+function rowToAttempt(row: AttemptRow): SearchAttemptRecord {
+  return {
+    actionId: row.action_id,
+    researchSessionId: row.research_session_id,
+    turnIndex: row.turn_index,
+    tool: row.tool,
+    query: row.query,
+    queryFingerprint: row.query_fingerprint,
+    targetRefs: safeParse<string[]>(row.target_refs, []),
+    status: row.status,
+    errorCode: row.error_code ?? undefined,
+  };
+}
+
+/**
+ * 插入即认领，这就是预算 claim 的全部机制：同 actionId 重放命中 ON CONFLICT DO NOTHING，
+ * 返回是否为本次新插入——调用方据此判断这次调用要不要真的计入预算/触发执行。
+ */
+export async function insertAttempt(record: SearchAttemptRecord): Promise<boolean> {
+  const db = await requireAgentDb('insertAttempt');
+  const now = Date.now();
+  const result = await db.execute(
+    `INSERT INTO agent_search_attempts
+       (action_id, research_session_id, turn_index, tool, query, query_fingerprint,
+        target_refs, status, error_code, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(action_id) DO NOTHING`,
+    [
+      record.actionId,
+      record.researchSessionId,
+      record.turnIndex,
+      record.tool,
+      record.query,
+      record.queryFingerprint,
+      JSON.stringify(record.targetRefs),
+      record.status,
+      record.errorCode ?? null,
+      now,
+      now,
+    ],
+  );
+  return result.rowsAffected > 0;
+}
+
+/** running → 终态；WHERE 守卫防止已终态的 attempt 被二次覆盖（同守 setSessionStatusV2 口径） */
+export async function settleAttempt(
+  actionId: string,
+  status: Exclude<SearchAttemptStatus, 'running'>,
+  errorCode?: string,
+  rawResult?: unknown,
+): Promise<boolean> {
+  const db = await requireAgentDb('settleAttempt');
+  const result = await db.execute(
+    `UPDATE agent_search_attempts
+        SET status = ?, error_code = ?, raw_result = ?, updated_at = ?
+      WHERE action_id = ? AND status = 'running'`,
+    [
+      status,
+      errorCode ?? null,
+      rawResult === undefined ? null : JSON.stringify(rawResult),
+      Date.now(),
+      actionId,
+    ],
+  );
+  return result.rowsAffected > 0;
+}
+
+export async function attemptById(actionId: string): Promise<SearchAttemptRecord | null> {
+  const db = await agentDb();
+  if (!db) return null;
+  try {
+    const rows = await db.select<AttemptRow[]>(
+      `SELECT action_id, research_session_id, turn_index, tool, query, query_fingerprint,
+              target_refs, status, error_code
+         FROM agent_search_attempts WHERE action_id = ?`,
+      [actionId],
+    );
+    return rows[0] ? rowToAttempt(rows[0]) : null;
+  } catch (e) {
+    console.warn('[agentV2] attemptById 失败:', e);
+    return null;
+  }
+}
+
+export async function rawResultOf(actionId: string): Promise<unknown | null> {
+  const db = await agentDb();
+  if (!db) return null;
+  try {
+    const rows = await db.select<Array<{ raw_result: string | null }>>(
+      'SELECT raw_result FROM agent_search_attempts WHERE action_id = ?',
+      [actionId],
+    );
+    return rows[0] ? safeParse<unknown>(rows[0].raw_result, null) : null;
+  } catch (e) {
+    console.warn('[agentV2] rawResultOf 失败:', e);
+    return null;
+  }
+}
+
+/** 同会话已搜过的 query 指纹集合，供工具实现判重（Set 而非整表加载，只取需要的列） */
+export async function seenFingerprints(researchSessionId: string): Promise<Set<string>> {
+  const db = await agentDb();
+  if (!db) return new Set();
+  try {
+    const rows = await db.select<Array<{ query_fingerprint: string }>>(
+      'SELECT DISTINCT query_fingerprint FROM agent_search_attempts WHERE research_session_id = ?',
+      [researchSessionId],
+    );
+    return new Set(rows.map(r => r.query_fingerprint));
+  } catch (e) {
+    console.warn('[agentV2] seenFingerprints 失败:', e);
+    return new Set();
+  }
+}
+
+/** 同会话已登记候选覆盖过的 result_id 集合，供工具实现判重 */
+export async function seenResultIds(researchSessionId: string): Promise<Set<string>> {
+  const db = await agentDb();
+  if (!db) return new Set();
+  try {
+    const rows = await db.select<Array<{ result_id: string | null }>>(
+      `SELECT DISTINCT result_id FROM agent_search_candidates
+        WHERE research_session_id = ? AND result_id IS NOT NULL`,
+      [researchSessionId],
+    );
+    return new Set(rows.map(r => r.result_id).filter((id): id is string => id !== null));
+  } catch (e) {
+    console.warn('[agentV2] seenResultIds 失败:', e);
+    return new Set();
+  }
+}
+
+// ── 候选证据别名登记 ──────────────────────────────────────────────────────
+
+interface CandidateRow {
+  candidate_ref: string;
+  action_id: string;
+  research_session_id: string;
+  source_type: 'book' | 'web';
+  citable: number;
+  result_id: string | null;
+  snippet: string;
+  source_facts: string;
+  alias_ordinal: number;
+}
+
+const CANDIDATE_COLUMNS = `candidate_ref, action_id, research_session_id, source_type, citable,
+       result_id, snippet, source_facts, alias_ordinal`;
+
+function rowToCandidate(row: CandidateRow): SearchCandidateRecord {
+  return {
+    candidateRef: row.candidate_ref,
+    actionId: row.action_id,
+    researchSessionId: row.research_session_id,
+    sourceType: row.source_type,
+    citable: row.citable === 1,
+    resultId: row.result_id ?? undefined,
+    snippet: row.snippet,
+    sourceFacts: safeParse<Record<string, unknown>>(row.source_facts, {}),
+    aliasOrdinal: row.alias_ordinal,
+  };
+}
+
+export async function candidateByRef(candidateRef: string): Promise<SearchCandidateRecord | null> {
+  const db = await agentDb();
+  if (!db) return null;
+  try {
+    const rows = await db.select<CandidateRow[]>(
+      `SELECT ${CANDIDATE_COLUMNS} FROM agent_search_candidates WHERE candidate_ref = ?`,
+      [candidateRef],
+    );
+    return rows[0] ? rowToCandidate(rows[0]) : null;
+  } catch (e) {
+    console.warn('[agentV2] candidateByRef 失败:', e);
+    return null;
+  }
+}
+
+export async function candidateByAlias(
+  researchSessionId: string,
+  aliasOrdinal: number,
+): Promise<SearchCandidateRecord | null> {
+  const db = await agentDb();
+  if (!db) return null;
+  try {
+    const rows = await db.select<CandidateRow[]>(
+      `SELECT ${CANDIDATE_COLUMNS} FROM agent_search_candidates
+        WHERE research_session_id = ? AND alias_ordinal = ?`,
+      [researchSessionId, aliasOrdinal],
+    );
+    return rows[0] ? rowToCandidate(rows[0]) : null;
+  } catch (e) {
+    console.warn('[agentV2] candidateByAlias 失败:', e);
+    return null;
+  }
+}
+
+export async function candidatesByAction(actionId: string): Promise<SearchCandidateRecord[]> {
+  const db = await agentDb();
+  if (!db) return [];
+  try {
+    const rows = await db.select<CandidateRow[]>(
+      `SELECT ${CANDIDATE_COLUMNS} FROM agent_search_candidates
+        WHERE action_id = ? ORDER BY alias_ordinal ASC`,
+      [actionId],
+    );
+    return rows.map(rowToCandidate);
+  } catch (e) {
+    console.warn('[agentV2] candidatesByAction 失败:', e);
+    return [];
+  }
+}
+
+/**
+ * alias 分配的实现取舍（评审已知的两条路都不理想，选相对最稳的一条）：
+ *  - 「先占位插入再回填 alias_ordinal」需要一个哨兵值站住 UNIQUE(session, alias_ordinal)，
+ *    多一次 UPDATE、且哨兵值本身要占一个真实 ordinal，反而更复杂；
+ *  - 真正的显式事务（BEGIN IMMEDIATE...COMMIT）在 tauri-plugin-sql 的连接池模型下
+ *    不保证同一逻辑事务落在同一物理连接上（v13_v20.ts 的 v19 注释已踩过这个坑）；
+ *  - 故取「重试式插入」：SELECT MAX+1 → INSERT，撞 UNIQUE(session, alias_ordinal) 就重取
+ *    MAX 再插，有限次退避重试。candidate_ref 是稳定业务键，重放先查一次直接短路，
+ *    真正进入重试循环的只有并发首次登记这一种情况。
+ */
+export async function registerCandidate(
+  record: Omit<SearchCandidateRecord, 'aliasOrdinal'>,
+): Promise<SearchCandidateRecord> {
+  const db = await requireAgentDb('registerCandidate');
+
+  // 幂等重放：candidate_ref 已登记过，直接回原 alias，不重新分配（跨恢复稳定）
+  const existing = await candidateByRef(record.candidateRef);
+  if (existing) return existing;
+
+  const MAX_ATTEMPTS = 5;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const rows = await db.select<Array<{ next: number }>>(
+      `SELECT COALESCE(MAX(alias_ordinal), 0) + 1 AS next
+         FROM agent_search_candidates WHERE research_session_id = ?`,
+      [record.researchSessionId],
+    );
+    const next = rows[0]?.next ?? 1;
+    try {
+      await db.execute(
+        `INSERT INTO agent_search_candidates
+           (candidate_ref, action_id, research_session_id, source_type, citable, result_id,
+            snippet, source_facts, alias_ordinal, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(candidate_ref) DO NOTHING`,
+        [
+          record.candidateRef,
+          record.actionId,
+          record.researchSessionId,
+          record.sourceType,
+          record.citable ? 1 : 0,
+          record.resultId ?? null,
+          record.snippet,
+          JSON.stringify(record.sourceFacts),
+          next,
+          Date.now(),
+        ],
+      );
+      const after = await candidateByRef(record.candidateRef);
+      if (after) return after;
+      // ON CONFLICT(candidate_ref) 没触发（这个 ref 本就不存在）却也没查到行——
+      // 说明真正撞车的是 UNIQUE(session, alias_ordinal)，但这条路径下 SQLite 会直接抛错，
+      // 走不到这里；留这个分支只是防御性收尾，不静默吞掉异常。
+      throw new Error(`registerCandidate: insert 后未查到候选 ${record.candidateRef}`);
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`registerCandidate: alias 分配重试耗尽 (${record.candidateRef})`);
+}
+
+// ── 预算派生 ──────────────────────────────────────────────────────────────
+
+/**
+ * elapsedMs 之外全部现算：spentSearchCalls/spentPageReads 数 agent_search_attempts 里
+ * 非 rejected 的行，turnCount 取 agent_research_transcript 的 MAX(turn_index)+1。
+ * 不落独立计数表——计数表本身就是又一份要保持同步的状态，COUNT 现算才是唯一真值。
+ */
+export async function deriveBudgetState(researchSessionId: string): Promise<ResearchBudgetState> {
+  const db = await requireAgentDb('deriveBudgetState');
+  const sessionRows = await db.select<Array<{
+    budget_limits: string | null;
+    elapsed_ms: number | null;
+  }>>(
+    'SELECT budget_limits, elapsed_ms FROM agent_research_sessions WHERE research_session_id = ?',
+    [researchSessionId],
+  );
+  const sessionRow = sessionRows[0];
+  const limits = sessionRow
+    ? safeParse<ResearchBudgetLimits | null>(sessionRow.budget_limits, null)
+    : null;
+  if (!sessionRow || !limits) {
+    throw new Error(`deriveBudgetState: 找不到 v2 研究会话 ${researchSessionId}`);
+  }
+
+  const searchRows = await db.select<Array<{ n: number }>>(
+    `SELECT COUNT(*) AS n FROM agent_search_attempts
+      WHERE research_session_id = ? AND tool IN ('search_books', 'search_web') AND status != 'rejected'`,
+    [researchSessionId],
+  );
+  const pageRows = await db.select<Array<{ n: number }>>(
+    `SELECT COUNT(*) AS n FROM agent_search_attempts
+      WHERE research_session_id = ? AND tool = 'read_page' AND status != 'rejected'`,
+    [researchSessionId],
+  );
+  const turnRows = await db.select<Array<{ maxTurn: number | null }>>(
+    'SELECT MAX(turn_index) AS maxTurn FROM agent_research_transcript WHERE research_session_id = ?',
+    [researchSessionId],
+  );
+
+  return {
+    limits,
+    spentSearchCalls: searchRows[0]?.n ?? 0,
+    spentPageReads: pageRows[0]?.n ?? 0,
+    turnCount: turnRows[0]?.maxTurn == null ? 0 : turnRows[0].maxTurn + 1,
+    elapsedMs: sessionRow.elapsed_ms ?? 0,
+  };
+}

@@ -3,6 +3,7 @@ export * from './context';
 export * from './primitives';
 export * from './probe';
 export * from './refs';
+export * from './registry';
 export * from './research';
 export * from './researchProcess';
 export * from './runtime';

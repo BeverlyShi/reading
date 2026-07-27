@@ -1,0 +1,279 @@
+/**
+ * registryStore.test.ts — v2 证据登记簿 / transcript 持久化 round-trip + 幂等（BEV-370）
+ *
+ * mock 手法同 persistence.test.ts：把 agentDb() 换成 node:sqlite 后端跑真实迁移，
+ * 覆盖 registryStore（会话生命周期 + 检索认领 + 候选证据别名）与 transcriptStore
+ * （逐轮 upsert 幂等）。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { migrate } from '../../db';
+
+const holder = vi.hoisted(() => ({ db: null as unknown }));
+
+vi.mock('../persistence/agentDb', async (orig) => {
+  const actual = await orig<typeof import('../persistence/agentDb')>();
+  return {
+    ...actual,
+    agentDb: async () => holder.db,
+    requireAgentDb: async (operation: string) => {
+      if (!holder.db) throw new actual.AgentPersistenceUnavailableError(operation);
+      return holder.db;
+    },
+  };
+});
+
+import { registryStore, transcriptStore, conversationStore } from '../persistence';
+import type {
+  SearchAttemptRecord,
+  SearchCandidateRecord,
+  TranscriptEntry,
+  TranscriptToolCall,
+} from '../protocol';
+import { frozenTask } from '../testing';
+
+function makeDb() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  return {
+    async execute(sql: string, params?: unknown[]) {
+      if (params && params.length) {
+        const r = sqlite.prepare(sql).run(...(params as never[]));
+        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
+      }
+      sqlite.exec(sql);
+      return { rowsAffected: 0, lastInsertId: 0 };
+    },
+    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
+      return sqlite.prepare(sql).all(...(params as never[])) as T;
+    },
+  };
+}
+
+const BUDGET_LIMITS = { searchCalls: 10, pageReads: 5 };
+
+beforeEach(async () => {
+  const db = makeDb();
+  await migrate(db as unknown as Parameters<typeof migrate>[0]);
+  holder.db = db;
+});
+
+async function seedSession(sessionId = 'rs-1', taskId = 'task-1') {
+  await conversationStore.createConversation({ id: 'conv-1' });
+  await registryStore.createResearchSessionV2({
+    researchSessionId: sessionId,
+    taskId,
+    conversationId: 'conv-1',
+    contract: frozenTask(taskId).contract,
+    budgetLimits: BUDGET_LIMITS,
+  });
+}
+
+const assistantEntry = (turnIndex: number, toolCalls: TranscriptToolCall[] = []): TranscriptEntry => ({
+  kind: 'assistant', turnIndex, ordinal: 0, text: 'thinking', toolCalls,
+});
+
+describe('registryStore · 会话生命周期', () => {
+  it('创建 round-trip：contract/budgetLimits/elapsedMs 存取一致', async () => {
+    await seedSession();
+    const loaded = await registryStore.loadResearchSessionV2('rs-1');
+    expect(loaded?.status).toBe('active');
+    expect(loaded?.budgetLimits).toEqual(BUDGET_LIMITS);
+    expect(loaded?.elapsedMs).toBe(0);
+    expect(loaded?.contract.resolvedQuestion).toBeNull();
+  });
+
+  it('单活动 session：同 task 第二个 active 会话被部分唯一索引拒绝', async () => {
+    await seedSession('rs-1', 'task-x');
+    await expect(registryStore.createResearchSessionV2({
+      researchSessionId: 'rs-2',
+      taskId: 'task-x',
+      conversationId: 'conv-1',
+      contract: frozenTask('task-x').contract,
+      budgetLimits: BUDGET_LIMITS,
+    })).rejects.toThrow();
+  });
+
+  it('终态只读：completed 后 setSessionStatusV2 返回 false，状态不变', async () => {
+    await seedSession();
+    expect(await registryStore.setSessionStatusV2('rs-1', 'answer_pending')).toBe(true);
+    expect(await registryStore.setSessionStatusV2('rs-1', 'completed')).toBe(true);
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.status).toBe('completed');
+
+    expect(await registryStore.setSessionStatusV2('rs-1', 'blocked')).toBe(false);
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.status).toBe('completed');
+  });
+
+  it('active → answer_pending → completed 合法链路通过', async () => {
+    await seedSession();
+    expect(await registryStore.setSessionStatusV2('rs-1', 'answer_pending')).toBe(true);
+    expect(await registryStore.setSessionStatusV2('rs-1', 'completed')).toBe(true);
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.status).toBe('completed');
+  });
+
+  it('elapsed 累计：两次 addElapsedMs 累加，不归零', async () => {
+    await seedSession();
+    await registryStore.addElapsedMs('rs-1', 1000);
+    await registryStore.addElapsedMs('rs-1', 500);
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.elapsedMs).toBe(1500);
+  });
+});
+
+describe('registryStore · 检索认领（预算 claim）', () => {
+  function attempt(actionId: string, overrides: Partial<SearchAttemptRecord> = {}): SearchAttemptRecord {
+    return {
+      actionId,
+      researchSessionId: 'rs-1',
+      turnIndex: 0,
+      tool: 'search_books',
+      query: 'q',
+      queryFingerprint: 'q',
+      targetRefs: [],
+      status: 'running',
+      ...overrides,
+    };
+  }
+
+  it('同 actionId 插两次，第二次返回未插入；deriveBudgetState 只计 1', async () => {
+    await seedSession();
+    expect(await registryStore.insertAttempt(attempt('act-1'))).toBe(true);
+    expect(await registryStore.insertAttempt(attempt('act-1'))).toBe(false);
+
+    await registryStore.settleAttempt('act-1', 'completed', undefined, { hits: 3 });
+    const state = await registryStore.deriveBudgetState('rs-1');
+    expect(state.spentSearchCalls).toBe(1);
+    expect(state.limits).toEqual(BUDGET_LIMITS);
+    expect(await registryStore.rawResultOf('act-1')).toEqual({ hits: 3 });
+  });
+
+  it('rejected attempt 不计入预算', async () => {
+    await seedSession();
+    await registryStore.insertAttempt(attempt('act-1', { status: 'rejected' }));
+    const state = await registryStore.deriveBudgetState('rs-1');
+    expect(state.spentSearchCalls).toBe(0);
+  });
+
+  it('read_page 计入 spentPageReads，与 spentSearchCalls 分账', async () => {
+    await seedSession();
+    await registryStore.insertAttempt(attempt('act-1', { tool: 'search_web' }));
+    await registryStore.insertAttempt(attempt('act-2', { tool: 'read_page', query: 'p' }));
+    const state = await registryStore.deriveBudgetState('rs-1');
+    expect(state.spentSearchCalls).toBe(1);
+    expect(state.spentPageReads).toBe(1);
+  });
+
+  it('settleAttempt 只对 running 生效，重复 settle 返回 false', async () => {
+    await seedSession();
+    await registryStore.insertAttempt(attempt('act-1'));
+    expect(await registryStore.settleAttempt('act-1', 'empty')).toBe(true);
+    expect(await registryStore.settleAttempt('act-1', 'completed')).toBe(false);
+    expect((await registryStore.attemptById('act-1'))?.status).toBe('empty');
+  });
+
+  it('seenFingerprints 派生正确', async () => {
+    await seedSession();
+    await registryStore.insertAttempt(attempt('act-1', { queryFingerprint: 'fp-a' }));
+    await registryStore.insertAttempt(attempt('act-2', { queryFingerprint: 'fp-b' }));
+    const seen = await registryStore.seenFingerprints('rs-1');
+    expect(seen).toEqual(new Set(['fp-a', 'fp-b']));
+  });
+});
+
+describe('registryStore · 候选证据别名登记', () => {
+  function candidate(
+    candidateRef: string,
+    actionId: string,
+    overrides: Partial<Omit<SearchCandidateRecord, 'aliasOrdinal'>> = {},
+  ): Omit<SearchCandidateRecord, 'aliasOrdinal'> {
+    return {
+      candidateRef,
+      actionId,
+      researchSessionId: 'rs-1',
+      sourceType: 'book',
+      citable: true,
+      resultId: 'result-1',
+      snippet: 'snippet',
+      sourceFacts: { bookRef: 'book:1' },
+      ...overrides,
+    };
+  }
+
+  async function seedAttempt(actionId = 'act-1') {
+    await registryStore.insertAttempt({
+      actionId, researchSessionId: 'rs-1', turnIndex: 0, tool: 'search_books',
+      query: 'q', queryFingerprint: 'q', targetRefs: [], status: 'running',
+    });
+  }
+
+  it('顺序登记得 1,2,3…', async () => {
+    await seedSession();
+    await seedAttempt();
+    const c1 = await registryStore.registerCandidate(candidate('cand-1', 'act-1', { resultId: 'r1' }));
+    const c2 = await registryStore.registerCandidate(candidate('cand-2', 'act-1', { resultId: 'r2' }));
+    const c3 = await registryStore.registerCandidate(candidate('cand-3', 'act-1', { resultId: 'r3' }));
+    expect([c1.aliasOrdinal, c2.aliasOrdinal, c3.aliasOrdinal]).toEqual([1, 2, 3]);
+  });
+
+  it('同 candidate_ref 重放不新增、alias 不变（跨恢复稳定）', async () => {
+    await seedSession();
+    await seedAttempt();
+    const first = await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
+    const second = await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
+    expect(second.aliasOrdinal).toBe(first.aliasOrdinal);
+    expect(await registryStore.candidatesByAction('act-1')).toHaveLength(1);
+  });
+
+  it('candidateByAlias / candidateByRef 定点查询一致', async () => {
+    await seedSession();
+    await seedAttempt();
+    const created = await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
+    expect((await registryStore.candidateByAlias('rs-1', created.aliasOrdinal))?.candidateRef).toBe('cand-1');
+    expect((await registryStore.candidateByRef('cand-1'))?.aliasOrdinal).toBe(created.aliasOrdinal);
+  });
+
+  it('seenResultIds 派生正确', async () => {
+    await seedSession();
+    await seedAttempt();
+    await registryStore.registerCandidate(candidate('cand-1', 'act-1', { resultId: 'r1' }));
+    await registryStore.registerCandidate(candidate('cand-2', 'act-1', { resultId: 'r2' }));
+    expect(await registryStore.seenResultIds('rs-1')).toEqual(new Set(['r1', 'r2']));
+  });
+});
+
+describe('transcriptStore · 逐轮 upsert 幂等', () => {
+  it('同 (session, turn, ordinal) 重放不产生重复行，payload 以后写为准', async () => {
+    await seedSession();
+    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(0, [
+      { toolUseId: 'tu-1', tool: 'search_books', input: { query: 'a' } },
+    ]));
+    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(0, [
+      { toolUseId: 'tu-1', tool: 'search_books', input: { query: 'b' } },
+    ]));
+    const transcript = await transcriptStore.loadTranscript('rs-1');
+    expect(transcript).toHaveLength(1);
+    const entry = transcript[0];
+    if (entry.kind !== 'assistant') throw new Error('expected assistant entry');
+    expect(entry.toolCalls[0].input.query).toBe('b');
+  });
+
+  it('loadTranscript 按 (turn_index, ordinal) 排序', async () => {
+    await seedSession();
+    await transcriptStore.upsertTranscriptEntry('rs-1', {
+      kind: 'tool_result', turnIndex: 0, ordinal: 1, toolUseId: 'tu-1', content: 'r1',
+    });
+    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(1, []));
+    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(0, [
+      { toolUseId: 'tu-1', tool: 'search_books', input: {} },
+    ]));
+    const transcript = await transcriptStore.loadTranscript('rs-1');
+    expect(transcript.map(e => [e.turnIndex, e.ordinal])).toEqual([[0, 0], [0, 1], [1, 0]]);
+  });
+
+  it('turnCount 随 transcript 落库正确派生（deriveBudgetState）', async () => {
+    await seedSession();
+    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(0, []));
+    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(2, []));
+    const state = await registryStore.deriveBudgetState('rs-1');
+    expect(state.turnCount).toBe(3);
+  });
+});

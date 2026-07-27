@@ -13,14 +13,22 @@ import type {
   PlannerContext,
   ProbeContext,
   ProbeDecision,
+  ResearchBudgetState,
   ResearchOutput,
   ResearchPhaseResult,
   ResearchPlan,
   ResearchRoundMetrics,
+  ResearchSessionStatus,
+  ResearchSessionV2,
+  ResearchSessionV2Init,
   ResearchSource,
   RollingSummary,
+  SearchAttemptRecord,
+  SearchAttemptStatus,
+  SearchCandidateRecord,
   SupervisorContext,
   TaskContract,
+  TranscriptEntry,
 } from './protocol';
 import type { SupervisorValidationContext } from './research/decisionValidation';
 
@@ -192,6 +200,47 @@ export interface AgentEventSink {
   emit(event: AgentRuntimeEvent): void | Promise<void>;
 }
 
+/**
+ * BEV-370：v2 证据登记簿端口——供未来的自由工具循环驱动器（BEV-372）注入。
+ * 只是 persistence/registryStore.ts 函数签名的接口化（同 AgentRepository 之于
+ * SqlAgentRepository 的关系），让驱动器不必直接依赖持久层实现，也便于测试注入替身。
+ * 本 issue 不接线：没有任何生产代码构造实现此接口的对象。
+ */
+export interface ResearchRegistryPort {
+  createResearchSessionV2(init: ResearchSessionV2Init): Promise<void>;
+  loadResearchSessionV2(researchSessionId: string): Promise<ResearchSessionV2 | null>;
+  findActiveSessionByTask(taskId: string): Promise<ResearchSessionV2 | null>;
+  setSessionStatusV2(researchSessionId: string, status: ResearchSessionStatus): Promise<boolean>;
+  addElapsedMs(researchSessionId: string, deltaMs: number): Promise<void>;
+  insertAttempt(record: SearchAttemptRecord): Promise<boolean>;
+  settleAttempt(
+    actionId: string,
+    status: Exclude<SearchAttemptStatus, 'running'>,
+    errorCode?: string,
+    rawResult?: unknown,
+  ): Promise<boolean>;
+  attemptById(actionId: string): Promise<SearchAttemptRecord | null>;
+  rawResultOf(actionId: string): Promise<unknown | null>;
+  seenFingerprints(researchSessionId: string): Promise<Set<string>>;
+  seenResultIds(researchSessionId: string): Promise<Set<string>>;
+  registerCandidate(
+    record: Omit<SearchCandidateRecord, 'aliasOrdinal'>,
+  ): Promise<SearchCandidateRecord>;
+  candidateByRef(candidateRef: string): Promise<SearchCandidateRecord | null>;
+  candidateByAlias(
+    researchSessionId: string,
+    aliasOrdinal: number,
+  ): Promise<SearchCandidateRecord | null>;
+  candidatesByAction(actionId: string): Promise<SearchCandidateRecord[]>;
+  deriveBudgetState(researchSessionId: string): Promise<ResearchBudgetState>;
+}
+
+/** BEV-370：transcript 逐轮持久化端口，同 ResearchRegistryPort 的取舍——本 issue 不接线 */
+export interface ResearchTranscriptPort {
+  upsertTranscriptEntry(researchSessionId: string, entry: TranscriptEntry): Promise<void>;
+  loadTranscript(researchSessionId: string): Promise<TranscriptEntry[]>;
+}
+
 export interface AgentWorkflowServices {
   probe: ProbeService;
   research: ResearchService;
@@ -199,6 +248,12 @@ export interface AgentWorkflowServices {
   repository: AgentRepository;
   eventSink: AgentEventSink;
   now?: () => string;
+  /**
+   * BEV-370：v2 自由工具循环装配点，可选字段——BEV-371/372 接线前恒为 undefined，
+   * 不改变现有 AgentWorkflowServices 构造点（workflowMachine/actors/测试桩）的既有行为。
+   */
+  researchRegistry?: ResearchRegistryPort;
+  researchTranscript?: ResearchTranscriptPort;
 }
 
 export const noopAgentEventSink: AgentEventSink = {
