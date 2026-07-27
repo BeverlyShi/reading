@@ -1,9 +1,12 @@
 /**
- * research/toolDefinitions.ts — 首轮工具集（BEV-369）
+ * research/toolDefinitions.ts — 首轮工具集（BEV-369）+ 研究阶段工具集（BEV-372）
  *
- * 唯一真值：模型经原生 function-calling 注册这 6 个工具，路由规则与使用约束一律写在
- * description 里，system prompt 不得重复罗列（见 probe/systemPrompt.ts 顶部注释）。
- * 后续 BEV-371/372 的研究环检索调用（search_books/search_web 的真正执行）复用同一份定义。
+ * 唯一真值：模型经原生 function-calling 注册这些工具，路由规则与使用约束一律写在
+ * description 里，system prompt 不得重复罗列（见 probe/systemPrompt.ts / research/researcherPrompt.ts
+ * 顶部注释）。search_books/search_web 的工具对象在首轮与研究阶段两处复用同一份定义
+ * （同一个对象引用，不重复声明），submit_answer 是研究环收口的唯一出口。
+ *
+ * BEV-373 起 research/read_page 落地后，只需把该工具对象加进 researchPhaseTools() 的返回数组。
  */
 
 import type { SourceConstraint } from '../protocol';
@@ -46,6 +49,83 @@ const SEARCH_WEB_DESCRIPTION = [
   '联网检索，取回与查询相关的网页结果。',
   '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
 ].join('');
+
+const SUBMIT_ANSWER_DESCRIPTION = [
+  '研究到此结束的唯一出口：不再检索，直接提交答案草稿并终止研究环。',
+  'answerDraft 内联引用一律用 [[cite:src_N]] 标注，src_N 只能取自本轮之前工具结果中出现过的别名；',
+  'citable=false 的别名不可引用，只能作为线索、不得作为结论依据标注出处。',
+  'coverage=complete 表示已能完整回答；coverage=partial 时必须填 limitations，',
+  '如实说明还有哪些没查到、为什么——不得用足够充分的措辞掩盖未覆盖的部分。',
+  '不得与其他工具同轮调用；若同轮出现其他调用，其余调用一律被丢弃。',
+].join('');
+
+const SEARCH_BOOKS_TOOL: object = {
+  type: 'function',
+  function: {
+    name: 'search_books',
+    description: SEARCH_BOOKS_DESCRIPTION,
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '检索用的查询语句' },
+        targetRefs: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '限定检索范围的书籍 ref（可选，取自 available_refs）',
+        },
+      },
+      required: ['query'],
+    },
+  },
+};
+
+const SEARCH_WEB_TOOL: object = {
+  type: 'function',
+  function: {
+    name: 'search_web',
+    description: SEARCH_WEB_DESCRIPTION,
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '检索用的查询语句' },
+        freshness: {
+          type: 'string',
+          enum: ['day', 'week', 'month', 'year'],
+          description: '时效性过滤（可选）',
+        },
+      },
+      required: ['query'],
+    },
+  },
+};
+
+const SUBMIT_ANSWER_TOOL: object = {
+  type: 'function',
+  function: {
+    name: 'submit_answer',
+    description: SUBMIT_ANSWER_DESCRIPTION,
+    parameters: {
+      type: 'object',
+      properties: {
+        coverage: {
+          type: 'string',
+          enum: ['complete', 'partial'],
+          description: 'complete=已完整回答；partial=仅部分覆盖，须同时给出 limitations',
+        },
+        answerDraft: {
+          type: 'string',
+          description: '完整答案草稿，内联 [[cite:src_N]] 引用',
+        },
+        limitations: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'coverage=partial 时必填：未覆盖到什么、为什么',
+        },
+      },
+      required: ['coverage', 'answerDraft'],
+    },
+  },
+};
 
 export const FIRST_TURN_TOOLS: object[] = [
   {
@@ -155,45 +235,22 @@ export const FIRST_TURN_TOOLS: object[] = [
       },
     },
   },
-  {
-    type: 'function',
-    function: {
-      name: 'search_books',
-      description: SEARCH_BOOKS_DESCRIPTION,
-      parameters: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: '检索用的查询语句' },
-          targetRefs: {
-            type: 'array',
-            items: { type: 'string' },
-            description: '限定检索范围的书籍 ref（可选，取自 available_refs）',
-          },
-        },
-        required: ['query'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'search_web',
-      description: SEARCH_WEB_DESCRIPTION,
-      parameters: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: '检索用的查询语句' },
-          freshness: {
-            type: 'string',
-            enum: ['day', 'week', 'month', 'year'],
-            description: '时效性过滤（可选）',
-          },
-        },
-        required: ['query'],
-      },
-    },
-  },
+  SEARCH_BOOKS_TOOL,
+  SEARCH_WEB_TOOL,
 ];
+
+/**
+ * 研究中工具集（BEV-372）：search_books/search_web/submit_answer。BEV-373 起加 read_page
+ * 只需在这里追加一项。每次调用返回新数组，调用方不会意外修改到共享的工具对象引用。
+ */
+export function researchPhaseTools(): object[] {
+  return [SEARCH_BOOKS_TOOL, SEARCH_WEB_TOOL, SUBMIT_ANSWER_TOOL];
+}
+
+/** 强制收口工具集（guard 判定 force_closure 时使用）：只剩 submit_answer，配合 named toolChoice */
+export function forcedClosureTools(): object[] {
+  return [SUBMIT_ANSWER_TOOL];
+}
 
 const SOURCE_CONSTRAINT_LABELS: Record<SourceConstraint['mode'], string> = {
   none: '无',
@@ -202,9 +259,14 @@ const SOURCE_CONSTRAINT_LABELS: Record<SourceConstraint['mode'], string> = {
   no_retrieval: '不检索',
 };
 
+/** SourceConstraint.mode → 中文展示文案；research/researcherPrompt.ts 复用避免重复维护映射表 */
+export function sourceConstraintLabel(mode: SourceConstraint['mode']): string {
+  return SOURCE_CONSTRAINT_LABELS[mode];
+}
+
 /**
  * begin_research 的 tool_result 文本：冻结确认 + 预算首次披露。
- * 真正接进 transcript 是 BEV-372；本 issue 只实现并单测这个纯函数。
+ * BEV-372 接进 transcript（research/loopDriver.ts 的 run() 起步阶段）。
  */
 export function buildBeginResearchToolResult(args: {
   scopeLabels: string[];

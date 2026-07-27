@@ -1,0 +1,70 @@
+/**
+ * research/loopMessages.ts — Researcher Loop 消息组装 + 结果渲染（BEV-372）
+ *
+ * 纯函数，不查库：assembleMessages 只把「已冻结的 session.contract」与「已加载的 transcript」
+ * 映射成 LlmMessage[]。这一点是硬性实现约束——DeepSeek 的 prompt cache 是服务端自动前缀缓存，
+ * 没有显式断点 API，「cache 随轮次推进」只能靠「消息前缀逐字节稳定」达成：system prompt 固定、
+ * 契约摘要固定、transcript 序列化确定、每轮只在尾部追加，绝不改写/重排已生成的历史消息。
+ * __tests__/loopDriver.test.ts 的前缀稳定性用例直接断言这一点。
+ */
+
+import type { LlmMessage } from '../../llm/types';
+import type { ResearchSessionV2, SearchToolResult, TranscriptEntry } from '../protocol';
+import { RESEARCHER_SYSTEM_PROMPT, buildContractSummary } from './researcherPrompt';
+
+/** transcript → 模型可见消息序列。system + 冻结契约摘要 + 逐轮 assistant/tool 消息 */
+export function assembleMessages(
+  session: ResearchSessionV2,
+  transcript: TranscriptEntry[],
+): LlmMessage[] {
+  const messages: LlmMessage[] = [
+    { role: 'system', content: RESEARCHER_SYSTEM_PROMPT },
+    { role: 'user', content: buildContractSummary(session) },
+  ];
+  for (const entry of transcript) {
+    if (entry.kind === 'assistant') {
+      messages.push({
+        role: 'assistant',
+        content: entry.text ?? null,
+        tool_calls: entry.toolCalls.map(call => ({
+          id: call.toolUseId,
+          type: 'function',
+          function: { name: call.tool, arguments: JSON.stringify(call.input) },
+        })),
+      });
+    } else {
+      messages.push({ role: 'tool', tool_call_id: entry.toolUseId, content: entry.content });
+    }
+  }
+  return messages;
+}
+
+/**
+ * SearchToolResult → tool_result 的模型可见文本。状态 + 候选列表（alias/source/citable/snippet）
+ * + budgetRemaining + 拒绝说明。确定性渲染：同一 SearchToolResult 恒产出同一段文本
+ * （前缀稳定性依赖这一点——重放同一轮不会因渲染顺序/格式漂移而改变已发出的历史消息）。
+ */
+export function renderSearchToolResult(result: SearchToolResult): string {
+  const lines: string[] = [`status: ${result.status}`];
+  if (result.rejection) {
+    lines.push(`rejection: ${result.rejection.code} — ${result.rejection.message}`);
+  }
+  if (result.candidates.length > 0) {
+    lines.push('candidates:');
+    for (const c of result.candidates) {
+      const citable = c.citable ? 'citable' : 'not-citable';
+      const locator = c.locatorHint ? ` · ${c.locatorHint}` : '';
+      lines.push(`- ${c.alias} [${citable}] ${c.source}${locator}: ${c.snippet}`);
+    }
+  }
+  lines.push(
+    `budgetRemaining: searchCalls=${result.budgetRemaining.searchCalls}, `
+    + `pageReads=${result.budgetRemaining.pageReads}`,
+  );
+  return lines.join('\n');
+}
+
+/** unknown_tool / research_ended 结构化拒绝的 tool_result 文本，渲染形状与 renderSearchToolResult 对齐 */
+export function renderStructuredRejection(code: string, message: string): string {
+  return `status: rejected\nrejection: ${code} — ${message}`;
+}

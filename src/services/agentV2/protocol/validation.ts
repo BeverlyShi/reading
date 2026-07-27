@@ -4,9 +4,11 @@ import type { PendingDecision, ProbeDecision } from './probe';
 import type {
   RejectionCode,
   ResearchSessionV2,
+  ResearcherAssistantTurn,
   SearchAttemptRecord,
   SearchCandidateRecord,
   SearchToolResult,
+  SubmitAnswerArgs,
   TranscriptEntry,
 } from './registry';
 import type { ResearchPhaseResult } from './research';
@@ -516,5 +518,39 @@ export function assertSearchToolResult(value: unknown): asserts value is SearchT
     || typeof budgetRemaining.pageReads !== 'number'
   ) {
     throw new ProtocolValidationError(protocol, 'invalid budgetRemaining');
+  }
+}
+
+// ── Researcher Loop 驱动器（BEV-372）───────────────────────────────────────
+
+/**
+ * submit_answer 工具调用参数校验。partial ⇒ limitations 必须是非空数组——
+ * 「部分覆盖」却不说明缺什么，等于没交代研究边界，和不给 limitations 一样不可接受。
+ */
+export function assertSubmitAnswerArgs(value: unknown): asserts value is SubmitAnswerArgs {
+  const protocol = 'SubmitAnswerArgs';
+  const args = record(value, protocol);
+  if (!['complete', 'partial'].includes(String(args.coverage))) {
+    throw new ProtocolValidationError(protocol, 'invalid coverage');
+  }
+  string(args.answerDraft, protocol, 'answerDraft');
+  if (args.coverage === 'partial') {
+    if (!isStringArray(args.limitations) || args.limitations.length === 0) {
+      throw new ProtocolValidationError(protocol, 'partial coverage requires non-empty limitations');
+    }
+  } else if (args.limitations !== undefined) {
+    stringArray(args.limitations, protocol, 'limitations');
+  }
+}
+
+export function assertResearcherAssistantTurn(
+  value: unknown,
+): asserts value is ResearcherAssistantTurn {
+  const protocol = 'ResearcherAssistantTurn';
+  const turn = record(value, protocol);
+  optionalString(turn.text, protocol, 'text');
+  objectArray(turn.toolCalls, protocol, 'toolCalls', v => transcriptToolCall(v, protocol));
+  if ((turn.toolCalls as unknown[]).length === 0) {
+    throw new ProtocolValidationError(protocol, 'toolCalls must not be empty');
   }
 }

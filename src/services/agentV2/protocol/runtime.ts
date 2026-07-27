@@ -48,6 +48,26 @@ export type AgentRuntimeEvent =
    * 与 BEV-365 的口径天然对齐，不必再起一套 V2 专用的埋点通道。
    */
   | (RuntimeEventBase & { type: 'research_round' } & ResearchRoundMetrics)
+  /**
+   * BEV-372：Researcher Loop 驱动器（research/loopDriver.ts）的进度事件。全部只含展示级信息，
+   * candidateRef/actionId/toolUseId 等内部 ID 禁止出现在这里——事件面向计量/UI，不是调试内部状态。
+   */
+  | (RuntimeEventBase & { type: 'research_loop_started'; scopeSummary: string })
+  | (RuntimeEventBase & { type: 'research_turn_started'; turnIndex: number })
+  | (RuntimeEventBase & { type: 'research_tool_started'; tool: string; summary: string })
+  | (RuntimeEventBase & {
+      type: 'research_tool_finished';
+      tool: string;
+      status: string;
+      summary: string;
+    })
+  | (RuntimeEventBase & { type: 'research_forced_closure' })
+  | (RuntimeEventBase & { type: 'research_answer_pending'; coverage: string })
+  | (RuntimeEventBase & {
+      type: 'research_turn_violation';
+      violation: string;
+      dropped: number;
+    })
   | (RuntimeEventBase & { type: 'answer_stream'; chunk: string })
   | (RuntimeEventBase & {
       type: 'task_completed' | 'task_partial' | 'task_cancelled';

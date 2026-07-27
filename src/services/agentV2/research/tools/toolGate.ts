@@ -178,4 +178,8 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   research_not_started: '研究尚未开始，无法执行检索。',
   timeout: '检索超时。',
   search_failed: '检索执行失败。',
+  // BEV-372：这两个由 research/loopDriver.ts 在写结构化拒绝 tool_result 时直接引用，
+  // 不经过 gateSearchCall（不属于检索边界闸的判定结果）。
+  unknown_tool: '未识别的工具调用，本次调用未执行。',
+  research_ended: '本轮已通过 submit_answer 结束研究，本次调用未执行。',
 };

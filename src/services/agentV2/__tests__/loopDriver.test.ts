@@ -1,0 +1,676 @@
+/**
+ * loopDriver.test.ts — Researcher Loop 驱动器（BEV-372）
+ *
+ * mock 手法同 toolExecutor.test.ts/registryStore.test.ts：agentDb() 换 node:sqlite 后端跑真实
+ * 迁移，registry/transcript 走真实持久层；AgentRepository（task/operation）用
+ * InMemoryAgentRepository；模型调用用按调用顺序出牌的 scripted 桩，不打网络。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { migrate } from '../../db';
+
+const holder = vi.hoisted(() => ({ db: null as unknown }));
+
+vi.mock('../persistence/agentDb', async (orig) => {
+  const actual = await orig<typeof import('../persistence/agentDb')>();
+  return {
+    ...actual,
+    agentDb: async () => holder.db,
+    requireAgentDb: async (operation: string) => {
+      if (!holder.db) throw new actual.AgentPersistenceUnavailableError(operation);
+      return holder.db;
+    },
+  };
+});
+
+import { registryStore, transcriptStore, conversationStore } from '../persistence';
+import { InMemoryAgentRepository, frozenTask } from '../testing';
+import {
+  AGENT_V2_SCHEMA_VERSION,
+  type AgentRuntimeEvent,
+  type NormalizedBookResult,
+  type NormalizedSearchResult,
+  type ProbeDecision,
+  type ResourceDescriptor,
+  type TaskContract,
+  type TranscriptEntry,
+} from '../protocol';
+import type { AgentEventSink } from '../services';
+import type { ToolExecutorDeps } from '../research/toolExecutor';
+import { createResearcherLoopService, neverStopGuard } from '../research/loopDriver';
+import type { LoopGuard, ResearcherLoopDeps } from '../research/loopDriver';
+import { landTurn } from '../research/loopLand';
+import type { LoopCtx } from '../research/loopTypes';
+import { assembleMessages } from '../research/loopMessages';
+import type { LlmMessage } from '../../llm/types';
+import type { ResearcherCallInput, ResearcherCallService } from '../services';
+
+function makeDb() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  return {
+    async execute(sql: string, params?: unknown[]) {
+      if (params && params.length) {
+        const r = sqlite.prepare(sql).run(...(params as never[]));
+        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
+      }
+      sqlite.exec(sql);
+      return { rowsAffected: 0, lastInsertId: 0 };
+    },
+    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
+      return sqlite.prepare(sql).all(...(params as never[])) as T;
+    },
+  };
+}
+
+beforeEach(async () => {
+  const db = makeDb();
+  await migrate(db as unknown as Parameters<typeof migrate>[0]);
+  holder.db = db;
+});
+
+// ── 夹具 ─────────────────────────────────────────────────────────────────
+
+const TASK_ID = 'task-1';
+const CONVERSATION_ID = 'conv-1';
+const SESSION_ID = `research:${TASK_ID}`;
+
+const MIN_CONTRACT: TaskContract = {
+  schemaVersion: AGENT_V2_SCHEMA_VERSION,
+  resolvedQuestion: 'q',
+  resolvedScope: { status: 'none' },
+  sourceConstraint: { mode: 'none' },
+  answerRequirements: [],
+};
+
+function investigateDecision(opts: {
+  initialSearchCalls?: Array<{ toolUseId: string; tool: 'search_books' | 'search_web'; input: Record<string, unknown> }>;
+} = {}): Extract<ProbeDecision, { kind: 'investigate' }> {
+  return {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    kind: 'investigate',
+    resolvedQuestion: '作者为什么反对经验主义？',
+    resolvedScope: {
+      status: 'resolved',
+      confidence: 'high',
+      targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
+    },
+    sourceConstraint: { mode: 'none' },
+    ...(opts.initialSearchCalls ? { initialSearchCalls: opts.initialSearchCalls } : {}),
+  };
+}
+
+function bookHit(id: string, overrides: Partial<NormalizedBookResult> = {}): NormalizedSearchResult {
+  const book = {
+    bookRef: 'book:b1',
+    bookTitle: '《活着》',
+    chunkId: id,
+    text: `原文-${id}`,
+    cfiStart: `epubcfi(/6/4!/${id})`,
+    ...overrides,
+  };
+  return {
+    resultRef: `res:book:b1:${id}`,
+    actionId: 'n/a',
+    questionId: 'loop',
+    source: 'book',
+    title: '《活着》',
+    snippet: `snippet-${id}`,
+    citable: Boolean(book.cfiStart),
+    book,
+  };
+}
+
+interface ScriptTurn {
+  content?: string;
+  toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>;
+}
+
+function scriptedCallService(scripts: ScriptTurn[]) {
+  const capturedCalls: ResearcherCallInput[] = [];
+  let index = 0;
+  const service: ResearcherCallService = {
+    async call(input) {
+      capturedCalls.push(input);
+      const script = scripts[index];
+      if (!script) throw new Error(`scriptedCallService: 第 ${index} 次调用没有预置脚本`);
+      index += 1;
+      return {
+        content: script.content ?? '',
+        finishReason: 'tool_calls',
+        toolCalls: script.toolCalls.map(t => ({
+          id: t.id,
+          type: 'function',
+          function: { name: t.name, arguments: JSON.stringify(t.args) },
+        })),
+      };
+    },
+  };
+  return { service, capturedCalls, callCount: () => index };
+}
+
+interface SetupOptions {
+  scripts?: ScriptTurn[];
+  guard?: LoopGuard;
+  bookResultsByQuery?: Record<string, NormalizedSearchResult[]>;
+  webResultsByQuery?: Record<string, NormalizedSearchResult[]>;
+  resources?: ResourceDescriptor[];
+}
+
+async function setup(opts: SetupOptions = {}) {
+  await conversationStore.createConversation({ id: CONVERSATION_ID });
+  const repository = new InMemoryAgentRepository();
+  await repository.saveTask(frozenTask(TASK_ID));
+
+  const { service: call, capturedCalls, callCount } = scriptedCallService(opts.scripts ?? []);
+  const events: AgentRuntimeEvent[] = [];
+  const eventSink: AgentEventSink = { emit: e => { events.push(e); } };
+
+  const resources = opts.resources ?? [
+    { ref: 'book:b1', label: '《活着》', kind: 'book' as const, availability: 'available' as const },
+  ];
+  const toolExecutor: ToolExecutorDeps = {
+    registry: {
+      insertAttempt: registryStore.insertAttempt,
+      attemptById: registryStore.attemptById,
+      settleAttempt: registryStore.settleAttempt,
+      registerCandidate: registryStore.registerCandidate,
+      candidateByResultId: registryStore.candidateByResultId,
+      candidatesByAction: registryStore.candidatesByAction,
+      seenEffectiveFingerprints: registryStore.seenEffectiveFingerprints,
+      deriveBudgetState: registryStore.deriveBudgetState,
+    },
+    resolveResources: async () => resources,
+    webAvailable: async () => true,
+    searchBooks: async input => opts.bookResultsByQuery?.[input.action.query] ?? [],
+    searchWeb: async action => ({
+      results: opts.webResultsByQuery?.[action.query] ?? [],
+      unavailable: false,
+    }),
+  };
+
+  const deps: ResearcherLoopDeps = {
+    repository,
+    registry: {
+      ...toolExecutor.registry,
+      createResearchSessionV2: registryStore.createResearchSessionV2,
+      loadResearchSessionV2: registryStore.loadResearchSessionV2,
+      setSessionStatusV2: registryStore.setSessionStatusV2,
+      addElapsedMs: registryStore.addElapsedMs,
+    },
+    transcript: {
+      upsertTranscriptEntry: transcriptStore.upsertTranscriptEntry,
+      loadTranscript: transcriptStore.loadTranscript,
+    },
+    toolExecutor,
+    call,
+    eventSink,
+    guard: opts.guard ?? neverStopGuard,
+    now: () => new Date().toISOString(),
+  };
+
+  return { deps, events, capturedCalls, callCount, repository };
+}
+
+async function seedTurnZero(deps: ResearcherLoopDeps, toolCalls: LoopCtxToolCall[] = []): Promise<void> {
+  await registryStore.createResearchSessionV2({
+    researchSessionId: SESSION_ID,
+    taskId: TASK_ID,
+    conversationId: CONVERSATION_ID,
+    contract: MIN_CONTRACT,
+    budgetLimits: { searchCalls: 10, pageReads: 5 },
+  });
+  const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+  if (!session) throw new Error('seedTurnZero: 会话创建失败');
+  const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+  const calls = toolCalls.length > 0
+    ? toolCalls
+    : [{ toolUseId: 'seed-begin', tool: 'begin_research', input: {} }];
+  await landTurn({
+    ctx,
+    session,
+    turnIndex: 0,
+    fullToolCalls: calls,
+    workToolUseIds: new Set(calls.map(c => c.toolUseId)),
+  });
+}
+
+type LoopCtxToolCall = { toolUseId: string; tool: string; input: Record<string, unknown> };
+
+// ── 1. 单跳快速路径 ─────────────────────────────────────────────────────
+
+describe('run · 单跳快速路径', () => {
+  it('种子检索 + 1 次模型调用返回 submit_answer(complete) → answer_pending，模型调用数=1', async () => {
+    const { deps, callCount } = await setup({
+      scripts: [{
+        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete', researchSessionId: SESSION_ID });
+    expect(callCount()).toBe(1);
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.status).toBe('answer_pending');
+  });
+});
+
+// ── 2. 多轮 + 前缀稳定性（集成层面附带断言）──────────────────────────────
+
+describe('run · 多轮', () => {
+  it('首批结果 → 再发 2 个检索 → submit_answer(partial) 带 limitations；transcript 轮次递增；messages 前缀稳定', async () => {
+    const { deps, callCount, capturedCalls } = await setup({
+      scripts: [
+        {
+          toolCalls: [
+            { id: 'tu-2', name: 'search_books', args: { query: 'q2' } },
+            { id: 'tu-3', name: 'search_web', args: { query: 'q3' } },
+          ],
+        },
+        {
+          toolCalls: [{
+            id: 'tu-submit',
+            name: 'submit_answer',
+            args: { coverage: 'partial', answerDraft: '部分答案', limitations: ['未查到最新数据'] },
+          }],
+        },
+      ],
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
+      webResultsByQuery: { q3: [{ resultRef: 'res:web:1', actionId: 'n/a', questionId: 'loop', source: 'web', title: 'T', snippet: 'S', citable: true, web: { url: 'http://a.com' } }] },
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial', limitations: ['未查到最新数据'] });
+    expect(callCount()).toBe(2);
+
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const turnIndexes = new Set(transcript.map(e => e.turnIndex));
+    expect(turnIndexes).toEqual(new Set([0, 1, 2]));
+
+    // 前缀稳定性：第 2 次模型调用看到的 messages 是第 1 次的严格前缀 + 尾部追加
+    const first = capturedCalls[0].messages;
+    const second = capturedCalls[1].messages;
+    expect(second.slice(0, first.length)).toEqual(first);
+    expect(second.length).toBeGreaterThan(first.length);
+  });
+});
+
+// ── 3. 工具注册状态机 ────────────────────────────────────────────────────
+
+describe('run · 工具注册状态机', () => {
+  it('正常轮：tools 含 search_books/search_web/submit_answer，无强制 toolChoice', async () => {
+    const { deps, capturedCalls } = await setup({
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
+
+    const names = (capturedCalls[0].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
+    expect(names).toEqual(['search_books', 'search_web', 'submit_answer']);
+    expect(capturedCalls[0].toolChoice).toBeUndefined();
+  });
+
+  it('guard 返回 force_closure：tools 仅 submit_answer，toolChoice 为 named submit_answer', async () => {
+    let calls = 0;
+    const guard: LoopGuard = {
+      check: () => { calls += 1; return calls >= 1 ? 'force_closure' : 'continue'; },
+    };
+    const { deps, capturedCalls } = await setup({
+      guard,
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
+
+    const names = (capturedCalls[0].tools as Array<{ function: { name: string } }>).map(t => t.function.name);
+    expect(names).toEqual(['submit_answer']);
+    expect(capturedCalls[0].toolChoice).toEqual({ type: 'function', function: { name: 'submit_answer' } });
+  });
+
+  it('guard 返回 blocked：session → blocked，outcome blocked', async () => {
+    const guard: LoopGuard = { check: () => ({ blocked: { reasonCode: 'budget_exhausted', message: '预算耗尽' } }) };
+    const { deps } = await setup({ guard, scripts: [] });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'blocked', reasonCode: 'budget_exhausted', message: '预算耗尽' });
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.status).toBe('blocked');
+  });
+});
+
+// ── 4. 协议错误 ──────────────────────────────────────────────────────────
+
+describe('run · 协议错误', () => {
+  it('零工具调用 → 一次修复重试成功', async () => {
+    const { deps, callCount } = await setup({
+      scripts: [
+        { toolCalls: [] },
+        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] },
+      ],
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+    expect(callCount()).toBe(2);
+  });
+
+  it('零工具调用重试仍零 → blocked invalid_researcher_output', async () => {
+    const { deps, callCount } = await setup({ scripts: [{ toolCalls: [] }, { toolCalls: [] }] });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'blocked', reasonCode: 'invalid_researcher_output' });
+    expect(callCount()).toBe(2);
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.status).toBe('blocked');
+  });
+
+  it('未知工具名 → 结构化拒绝 tool_result（unknown_tool），兄弟合法调用正常执行', async () => {
+    const { deps, events } = await setup({
+      scripts: [
+        {
+          toolCalls: [
+            { id: 'tu-unknown', name: 'search_wikipedia', args: { query: 'q1' } },
+            { id: 'tu-books', name: 'search_books', args: { query: 'q1' } },
+          ],
+        },
+        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] },
+      ],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
+
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    type ToolResultEntry = Extract<TranscriptEntry, { kind: 'tool_result' }>;
+    const unknownResult = transcript.find(
+      (e): e is ToolResultEntry => e.kind === 'tool_result' && e.toolUseId === 'tu-unknown',
+    );
+    const booksResult = transcript.find(
+      (e): e is ToolResultEntry => e.kind === 'tool_result' && e.toolUseId === 'tu-books',
+    );
+    expect(unknownResult).toMatchObject({ errorCode: 'unknown_tool', isError: true });
+    expect(booksResult?.isError).toBeFalsy();
+    expect(events.some(e => e.type === 'research_turn_violation' && e.violation === 'unknown_tool')).toBe(true);
+  });
+
+  it('submit_answer 与其他工具同轮 → 其余调用以 research_ended 拒绝 + 违规事件', async () => {
+    const { deps, events } = await setup({
+      scripts: [{
+        toolCalls: [
+          { id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } },
+          { id: 'tu-books', name: 'search_books', args: { query: 'q1' } },
+        ],
+      }],
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const rejected = transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-books');
+    expect(rejected).toMatchObject({ errorCode: 'research_ended', isError: true });
+    expect(events.some(e => e.type === 'research_turn_violation' && e.violation === 'research_ended')).toBe(true);
+  });
+
+  it('submit_answer 参数非法（partial 无 limitations）→ 一次修复重试', async () => {
+    const { deps, callCount } = await setup({
+      scripts: [
+        { toolCalls: [{ id: 'tu-1', name: 'submit_answer', args: { coverage: 'partial', answerDraft: 'x' } }] },
+        { toolCalls: [{ id: 'tu-2', name: 'submit_answer', args: { coverage: 'partial', answerDraft: 'x', limitations: ['缺A'] } }] },
+      ],
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial', limitations: ['缺A'] });
+    expect(callCount()).toBe(2);
+  });
+});
+
+// ── 6. 三条恢复定位 ──────────────────────────────────────────────────────
+
+describe('resume · 三条恢复定位', () => {
+  it('(a) assistant 已持久化、工具未完成 → resume 不新调模型、只补执行', async () => {
+    const { deps, callCount } = await setup({
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
+      bookResultsByQuery: { q2: [bookHit('c2')] },
+    });
+    await seedTurnZero(deps);
+    await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+      kind: 'assistant', turnIndex: 1, ordinal: 0,
+      toolCalls: [{ toolUseId: 'tu-2', tool: 'search_books', input: { query: 'q2' } }],
+    });
+
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+    expect(callCount()).toBe(1);
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    expect(transcript.some(e => e.kind === 'tool_result' && e.toolUseId === 'tu-2')).toBe(true);
+  });
+
+  it('(b) 整轮结果已持久化 → resume 直接下一轮模型调用', async () => {
+    const { deps, callCount, events } = await setup({
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
+    });
+    await seedTurnZero(deps);
+    await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+      kind: 'assistant', turnIndex: 1, ordinal: 0,
+      toolCalls: [{ toolUseId: 'tu-2', tool: 'search_books', input: { query: 'q2' } }],
+    });
+    await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+      kind: 'tool_result', turnIndex: 1, ordinal: 1, toolUseId: 'tu-2', content: 'status: empty',
+    });
+
+    const svc = createResearcherLoopService(deps);
+    events.length = 0;
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+    expect(callCount()).toBe(1);
+    // 已完成的第 1 轮不应再触发它的 tool_started/finished
+    expect(events.some(e => e.type === 'research_tool_started')).toBe(false);
+  });
+
+  it('(c) answer_pending → resume 不调模型、直接返回 answer_submitted', async () => {
+    const { deps, callCount } = await setup({ scripts: [] });
+    await seedTurnZero(deps, [{ toolUseId: 'tu-submit', tool: 'submit_answer', input: { coverage: 'complete', answerDraft: '已完成' } }]);
+
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete', answerDraft: '已完成' });
+    expect(callCount()).toBe(0);
+  });
+});
+
+// ── 7. 幂等重放 ──────────────────────────────────────────────────────────
+
+describe('resume · 幂等重放', () => {
+  it('completed 的 researcher operation 重放不调模型，不产生重复 transcript 行', async () => {
+    const { deps, repository, callCount } = await setup({ scripts: [] });
+    await seedTurnZero(deps);
+
+    const now = new Date().toISOString();
+    const operationId = `researcher:${SESSION_ID}:1`;
+    await repository.claimOperation({
+      schemaVersion: 1, operationId, idempotencyKey: operationId, taskId: TASK_ID,
+      runId: `run-${TASK_ID}`, phase: 'research', status: 'running', attempt: 0, updatedAt: now,
+    }, true);
+    await repository.completeOperation(operationId, {
+      toolCalls: [{ toolUseId: 'tu-submit', tool: 'submit_answer', input: { coverage: 'complete', answerDraft: 'cached' } }],
+    }, now);
+
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', answerDraft: 'cached' });
+    expect(callCount()).toBe(0);
+
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const turn1Assistant = transcript.filter(e => e.kind === 'assistant' && e.turnIndex === 1);
+    expect(turn1Assistant).toHaveLength(1);
+  });
+});
+
+// ── 8. 事件 ──────────────────────────────────────────────────────────────
+
+describe('事件', () => {
+  it('完整跑一遍：事件序列覆盖全点位，且不含内部 ID 前缀', async () => {
+    const { deps, events } = await setup({
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID, conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
+      signal: new AbortController().signal,
+    });
+
+    const types = events.map(e => e.type);
+    expect(types).toContain('research_loop_started');
+    expect(types).toContain('research_tool_started');
+    expect(types).toContain('research_tool_finished');
+    expect(types).toContain('research_turn_started');
+    expect(types).toContain('research_answer_pending');
+
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toMatch(/cand_/);
+    expect(serialized).not.toMatch(/action/i);
+    expect(serialized).not.toMatch(/toolu/i);
+  });
+
+  it('resume 不重发已完成部分的事件（只为新处理的调用发 tool_started）', async () => {
+    const { deps, events } = await setup({
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
+      bookResultsByQuery: { qa: [bookHit('ca')], qb: [bookHit('cb')] },
+    });
+    await registryStore.createResearchSessionV2({
+      researchSessionId: SESSION_ID, taskId: TASK_ID, conversationId: CONVERSATION_ID,
+      contract: MIN_CONTRACT, budgetLimits: { searchCalls: 10, pageReads: 5 },
+    });
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!session) throw new Error('会话创建失败');
+    const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+    const calls = [
+      { toolUseId: 'c-a', tool: 'search_books', input: { query: 'qa' } },
+      { toolUseId: 'c-b', tool: 'search_books', input: { query: 'qb' } },
+    ];
+    await landTurn({ ctx, session, turnIndex: 0, fullToolCalls: calls, workToolUseIds: new Set(['c-a']) });
+    events.length = 0;
+
+    const svc = createResearcherLoopService(deps);
+    await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    const started = events.filter(e => e.type === 'research_tool_started');
+    expect(started).toHaveLength(1);
+  });
+});
+
+// ── 9. 取消 ──────────────────────────────────────────────────────────────
+
+describe('取消', () => {
+  it('多轮中途 abort → session cancelled、outcome cancelled、已扣预算不回退', async () => {
+    const controller = new AbortController();
+    let guardCalls = 0;
+    const guard: LoopGuard = {
+      check: () => {
+        guardCalls += 1;
+        if (guardCalls === 1) controller.abort();
+        return 'continue';
+      },
+    };
+    const { deps } = await setup({
+      guard,
+      scripts: [{ toolCalls: [{ id: 'tu-2', name: 'search_books', args: { query: 'q2' } }] }],
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({
+      taskId: TASK_ID, conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
+      signal: controller.signal,
+    });
+
+    expect(outcome).toMatchObject({ kind: 'cancelled', researchSessionId: SESSION_ID });
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.status).toBe('cancelled');
+    const budget = await registryStore.deriveBudgetState(SESSION_ID);
+    expect(budget.spentSearchCalls).toBe(2);
+  });
+
+  it('cancel() 幂等：对已 cancelled 会话再调不报错、状态不变', async () => {
+    const { deps } = await setup({ scripts: [] });
+    await seedTurnZero(deps);
+    await registryStore.setSessionStatusV2(SESSION_ID, 'cancelled');
+
+    const svc = createResearcherLoopService(deps);
+    await expect(svc.cancel(SESSION_ID)).resolves.toBeUndefined();
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.status).toBe('cancelled');
+  });
+
+  it('answer_pending 后 cancel() → cancelled', async () => {
+    const { deps } = await setup({ scripts: [] });
+    await seedTurnZero(deps, [{ toolUseId: 'tu-submit', tool: 'submit_answer', input: { coverage: 'complete', answerDraft: 'x' } }]);
+    const before = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(before?.status).toBe('answer_pending');
+
+    const svc = createResearcherLoopService(deps);
+    await svc.cancel(SESSION_ID);
+    const after = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(after?.status).toBe('cancelled');
+  });
+});
+
+// ── 10. 前缀稳定性（纯函数直测）───────────────────────────────────────────
+
+describe('assembleMessages · 前缀稳定性', () => {
+  it('第 N 轮 messages 是第 N+1 轮 messages 的严格前缀', () => {
+    const session = {
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      researchSessionId: SESSION_ID,
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      status: 'active' as const,
+      contract: MIN_CONTRACT,
+      budgetLimits: { searchCalls: 10, pageReads: 5 },
+      elapsedMs: 0,
+    };
+    const turn0: TranscriptEntry[] = [
+      { kind: 'assistant', turnIndex: 0, ordinal: 0, toolCalls: [{ toolUseId: 'tu-1', tool: 'search_books', input: { query: 'q1' } }] },
+      { kind: 'tool_result', turnIndex: 0, ordinal: 1, toolUseId: 'tu-1', content: 'status: ok' },
+    ];
+    const turn1: TranscriptEntry[] = [
+      { kind: 'assistant', turnIndex: 1, ordinal: 0, toolCalls: [{ toolUseId: 'tu-2', tool: 'search_web', input: { query: 'q2' } }] },
+      { kind: 'tool_result', turnIndex: 1, ordinal: 1, toolUseId: 'tu-2', content: 'status: empty' },
+    ];
+
+    const messagesN = assembleMessages(session, turn0);
+    const messagesN1 = assembleMessages(session, [...turn0, ...turn1]);
+
+    expect(messagesN1.slice(0, messagesN.length)).toEqual(messagesN);
+    expect(messagesN1.length).toBeGreaterThan(messagesN.length);
+    // system prompt / 契约摘要本身也逐字节不变
+    const asSystemUser = (msgs: LlmMessage[]) => msgs.slice(0, 2);
+    expect(asSystemUser(messagesN1)).toEqual(asSystemUser(messagesN));
+  });
+});

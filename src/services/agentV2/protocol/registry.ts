@@ -152,6 +152,10 @@ export function parseAlias(alias: string): number | null {
  * 的五道闸产出；research_not_started 是驱动器在没有 begin_research 陪伴时的独立拒绝；
  * timeout/search_failed 用于 status='failed' 时说明技术性失败原因（同一个 RejectionCode
  * 字段承载「模型可读的拒因」与「模型可读的失败原因」，二者共享同一种展示形状）。
+ *
+ * BEV-372 追加两个：unknown_tool（模型调用了未注册的工具名，或已注册工具的参数无法解析）、
+ * research_ended（submit_answer 与其他工具同轮调用时，其余调用一律以此拒绝）。二者只出现在
+ * research/loopDriver.ts 直接写入 transcript 的结构化拒绝里，不会进入 SearchToolResult。
  */
 export type RejectionCode =
   | 'scope_violation'
@@ -162,7 +166,9 @@ export type RejectionCode =
   | 'concurrency_limit'
   | 'research_not_started'
   | 'timeout'
-  | 'search_failed';
+  | 'search_failed'
+  | 'unknown_tool'
+  | 'research_ended';
 
 /**
  * search_books / search_web 单次调用的模型可见结果。模型可见面只有 alias/snippet/
@@ -182,3 +188,40 @@ export interface SearchToolResult {
   }>;
   budgetRemaining: { searchCalls: number; pageReads: number };
 }
+
+// ── Researcher Loop 驱动器（BEV-372）───────────────────────────────────────
+
+/** submit_answer 工具调用参数：研究环收口的唯一出口，见 research/toolDefinitions.ts */
+export interface SubmitAnswerArgs {
+  coverage: 'complete' | 'partial';
+  answerDraft: string;
+  limitations?: string[];
+}
+
+/**
+ * 一轮模型调用归一后的产物：runIdempotentOperation 的 result 类型。
+ * text 是模型随工具调用附带的自由文本（scratchpad，落 transcript 但不外发到事件/outcome）；
+ * toolCalls 复用 TranscriptToolCall——归一后即是这一轮 assistant transcript entry 的内容。
+ */
+export interface ResearcherAssistantTurn {
+  text?: string;
+  toolCalls: TranscriptToolCall[];
+}
+
+/** research/loopDriver.ts 的 run()/resume() 终态返回值 */
+export type ResearcherLoopOutcome =
+  | {
+      kind: 'answer_submitted';
+      coverage: 'complete' | 'partial';
+      answerDraft: string;
+      limitations?: string[];
+      researchSessionId: string;
+    }
+  | {
+      kind: 'blocked';
+      reasonCode: string;
+      message: string;
+      retryable: boolean;
+      researchSessionId: string;
+    }
+  | { kind: 'cancelled'; researchSessionId: string };

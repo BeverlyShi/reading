@@ -30,7 +30,9 @@ import type {
   TaskContract,
   TranscriptEntry,
 } from './protocol';
+import type { ChatOptions, ChatResult, LlmMessage } from '../llm/types';
 import type { SupervisorValidationContext } from './research/decisionValidation';
+import type { ResearcherLoopService } from './research/loopDriver';
 
 export interface PhaseCall {
   operationId: string;
@@ -140,6 +142,22 @@ export interface ProbeService {
 
 export interface ResearchService {
   research(input: ResearchInput): Promise<ResearchPhaseResult>;
+}
+
+/**
+ * BEV-372：Researcher Loop 驱动器的模型调用端口。与 ProbeCompletion/PlannerCompletion
+ * 同款取舍（research/probeService.ts、research/plannerService.ts）——业务只声明
+ * messages/tools/toolChoice，服务商/任务名映射由 research/researcherCall.ts 的默认实现处理。
+ */
+export interface ResearcherCallInput {
+  messages: LlmMessage[];
+  tools: object[];
+  toolChoice?: ChatOptions['toolChoice'];
+  signal: AbortSignal;
+}
+
+export interface ResearcherCallService {
+  call(input: ResearcherCallInput): Promise<ChatResult>;
 }
 
 /** Planner/Supervisor 服务：只接收终态上下文，实现（模型逻辑）归 BEV-363 研究环 */
@@ -254,6 +272,11 @@ export interface AgentWorkflowServices {
    */
   researchRegistry?: ResearchRegistryPort;
   researchTranscript?: ResearchTranscriptPort;
+  /**
+   * BEV-372：Researcher Loop 驱动器装配点，同上——本 issue 只交付实现与测试，
+   * 生产装配（workflowMachine/actors 接线）与 recovery 路由归 BEV-375/376，此处恒为 undefined。
+   */
+  researcherLoop?: ResearcherLoopService;
 }
 
 export const noopAgentEventSink: AgentEventSink = {
