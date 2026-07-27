@@ -4,6 +4,7 @@ use sqlx::{Acquire, Row};
 use tauri::State;
 use tauri_plugin_sql::{DbInstances, DbPool};
 
+mod preview;
 mod transcribe;
 mod vector;
 
@@ -1238,7 +1239,9 @@ pub fn run() {
             transcribe::transcribe_media,
             transcribe::transcribe_remote,
             transcribe::write_transcript_cleanup,
-            transcribe::allow_media_file
+            transcribe::allow_media_file,
+            preview::preview_git_state,
+            preview::preview_switch
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
