@@ -26,6 +26,7 @@ import {
   useReactFlow,
   useNodesInitialized,
   useUpdateNodeInternals,
+  useStoreApi,
   type NodeMouseHandler,
   type EdgeMouseHandler,
   type OnSelectionChangeFunc,
@@ -573,14 +574,30 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // 使连线锚点/fitView 恢复精确。正常渲染下 nodesInitialized 一帧内翻真，定时器随即取消，零成本。
   const nodesInitialized = useNodesInitialized();
   const updateNodeInternals = useUpdateNodeInternals();
+  const rfStoreApi = useStoreApi();
   useEffect(() => {
     if (nodesInitialized || rfNodes.length === 0) return;
     const t = setTimeout(() => {
-      console.error('[画布自愈] 节点测量停滞，强制补测', rfNodes.length);
+      // 诊断分型：列出未测量节点及其 DOM 实际尺寸——
+      //  dom=0x0：节点渲染出零尺寸，updateNodeInternals 也救不回（doUpdate 要求宽高非 0），需修该节点组件；
+      //  dom=缺DOM：节点没挂进 DOM（不该发生，指向渲染/裁剪问题）；
+      //  dom=正常尺寸：ResizeObserver 通知丢失（WebKit loop 报错同帧），强制补测可修复。
+      const { nodeLookup } = rfStoreApi.getState();
+      const stuck: string[] = [];
+      for (const [id, n] of nodeLookup) {
+        if (n.measured?.width != null && n.measured?.height != null) continue;
+        const el = document.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`) as HTMLElement | null;
+        stuck.push(`${id}[${n.type}] dom=${el ? `${el.offsetWidth}x${el.offsetHeight}` : '缺DOM'}`);
+      }
+      console.error(
+        '[画布自愈] 节点测量停滞，强制补测',
+        `总数=${rfNodes.length} 未测量=${stuck.length}`,
+        stuck.slice(0, 8).join(' | ') + (stuck.length > 8 ? ` …等${stuck.length}个` : ''),
+      );
       updateNodeInternals(rfNodes.map(n => n.id));
     }, 500);
     return () => clearTimeout(t);
-  }, [nodesInitialized, rfNodes, updateNodeInternals]);
+  }, [nodesInitialized, rfNodes, updateNodeInternals, rfStoreApi]);
 
   // 数据 → RF 边 + 锚点解析 + 翻边（nodeCenterById/resolveHandles/rfEdges/flipEdgeAnchors）见 useCanvasEdges
   const { rfEdges, flipEdgeAnchors } = useCanvasEdges({
