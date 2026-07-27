@@ -1,10 +1,18 @@
-import type { AnswerDraft, AnswerValidation, FinalAnswer } from './answer';
+import type {
+  AnswerDraft,
+  AnswerRepairOutput,
+  AnswerValidation,
+  FinalAnswer,
+  SemanticReviewCheckCode,
+  SemanticReviewResult,
+} from './answer';
 import { isJsonRecord, isNonEmptyString, isStringArray, type JsonRecord } from './primitives';
 import type { PendingDecision, ProbeDecision } from './probe';
 import type {
   RejectionCode,
   ResearchSessionV2,
   ResearcherAssistantTurn,
+  ResearcherLoopOutcome,
   SearchAttemptRecord,
   SearchCandidateRecord,
   SearchToolResult,
@@ -541,6 +549,94 @@ export function assertSubmitAnswerArgs(value: unknown): asserts value is SubmitA
   } else if (args.limitations !== undefined) {
     stringArray(args.limitations, protocol, 'limitations');
   }
+}
+
+/**
+ * research/loopDriver.ts 的 run()/resume() 终态返回值校验。无 schemaVersion 字段
+ * （ResearcherLoopOutcome 类型本身没有），与 assertResearchPhaseResult 校验的旧协议
+ * 产物共用同一个 operation 命名空间（operationId(taskId,'research',attempt)）——
+ * workflowActors.ts 的 research actor 按 services.researcherLoop 是否装配二选一校验，
+ * recovery.ts 按同一操作 result 先后尝试两个 assert 区分新旧数据形状（BEV-376）。
+ */
+export function assertResearcherLoopOutcome(
+  value: unknown,
+): asserts value is ResearcherLoopOutcome {
+  const protocol = 'ResearcherLoopOutcome';
+  const outcome = record(value, protocol);
+  if (!['answer_submitted', 'blocked', 'cancelled'].includes(String(outcome.kind))) {
+    throw new ProtocolValidationError(protocol, 'invalid kind');
+  }
+  string(outcome.researchSessionId, protocol, 'researchSessionId');
+  if (outcome.kind === 'answer_submitted') {
+    if (!['complete', 'partial'].includes(String(outcome.coverage))) {
+      throw new ProtocolValidationError(protocol, 'invalid coverage');
+    }
+    string(outcome.answerDraft, protocol, 'answerDraft');
+    if (outcome.limitations !== undefined) {
+      stringArray(outcome.limitations, protocol, 'limitations');
+    }
+    return;
+  }
+  if (outcome.kind === 'blocked') {
+    string(outcome.reasonCode, protocol, 'reasonCode');
+    string(outcome.message, protocol, 'message');
+    if (typeof outcome.retryable !== 'boolean') {
+      throw new ProtocolValidationError(protocol, 'retryable must be boolean');
+    }
+  }
+}
+
+/** answer/repairServiceV2.ts 的输出校验（BEV-376） */
+export function assertAnswerRepairOutput(value: unknown): asserts value is AnswerRepairOutput {
+  const protocol = 'AnswerRepairOutput';
+  const output = record(value, protocol);
+  schema(output, protocol);
+  string(output.answerDraft, protocol, 'answerDraft');
+  if (!['complete', 'partial'].includes(String(output.coverage))) {
+    throw new ProtocolValidationError(protocol, 'invalid coverage');
+  }
+  if (output.limitations !== undefined) {
+    stringArray(output.limitations, protocol, 'limitations');
+  }
+}
+
+const SEMANTIC_REVIEW_V2_CODES: SemanticReviewCheckCode[] = [
+  'unsupported_claim',
+  'missing_citation',
+  'misused_evidence',
+  'scope_expansion',
+  'unresolved_conflict',
+  'misleading_completeness',
+];
+
+/** answer/reviewServiceV2.ts 的输出校验（BEV-376），沿用 verdict-first 结构（BEV-366 决策） */
+export function assertSemanticReviewResult(value: unknown): asserts value is SemanticReviewResult {
+  const protocol = 'SemanticReviewResult';
+  const result = record(value, protocol);
+  schema(result, protocol);
+  if (!Array.isArray(result.checks)) {
+    throw new ProtocolValidationError(protocol, 'checks must be an array');
+  }
+  result.checks.forEach(value => {
+    const check = record(value, protocol);
+    if (!SEMANTIC_REVIEW_V2_CODES.includes(check.code as SemanticReviewCheckCode)) {
+      throw new ProtocolValidationError(protocol, 'invalid check code');
+    }
+    if (!['ok', 'violation'].includes(String(check.verdict))) {
+      throw new ProtocolValidationError(protocol, 'invalid check verdict');
+    }
+    string(check.analysis, protocol, 'check.analysis');
+    optionalString(check.claimExcerpt, protocol, 'check.claimExcerpt');
+    if (check.materialAliases !== undefined) {
+      stringArray(check.materialAliases, protocol, 'check.materialAliases');
+    }
+    if (
+      check.fixability !== undefined
+      && !['fixable', 'unfixable'].includes(String(check.fixability))
+    ) {
+      throw new ProtocolValidationError(protocol, 'invalid check.fixability');
+    }
+  });
 }
 
 export function assertResearcherAssistantTurn(

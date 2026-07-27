@@ -186,6 +186,27 @@ export async function seenEffectiveFingerprints(researchSessionId: string): Prom
 }
 
 /**
+ * BEV-376：作答闸门 Risk Gate 的信号来源之一——同会话内被结构化闸门/预算/技术失败
+ * 拒绝过的检索调用数。rejected 单独统计（不含 failed/empty）：那两种是"搜了但没料"，
+ * 不代表模型的检索行为本身有问题，只有 rejected 才是真正"越界/超预算/重复"的信号。
+ */
+export async function rejectedAttemptCount(researchSessionId: string): Promise<number> {
+  const db = await agentDb();
+  if (!db) return 0;
+  try {
+    const rows = await db.select<Array<{ n: number }>>(
+      `SELECT COUNT(*) AS n FROM agent_search_attempts
+        WHERE research_session_id = ? AND status = 'rejected'`,
+      [researchSessionId],
+    );
+    return rows[0]?.n ?? 0;
+  } catch (e) {
+    console.warn('[agentV2] rejectedAttemptCount 失败:', e);
+    return 0;
+  }
+}
+
+/**
  * BEV-373：read_page 判重的定点查询——同会话内已成功读取（status='completed'）过同一
  * canonical URL 的 attempt。查不到（含 rejected/failed/empty/running）都算「没读过」，
  * 让模型能对同一 URL 重试——只有真正拿到过段落的一次 attempt 才值得复用。
@@ -294,6 +315,29 @@ export async function candidateByResultId(
   } catch (e) {
     console.warn('[agentV2] candidateByResultId 失败:', e);
     return null;
+  }
+}
+
+/**
+ * BEV-376：Repair v2 的 allowlist 来源——同会话内全部 citable=true 的候选（不问是否已
+ * 被引用/晋升）。Repair 只允许从"研究环真的检索到过、且获得引用资格"的材料里补引用，
+ * 不能凭空造一个新别名；未获资格（citable=false，如未读原文的网页摘要）的候选不进 allowlist。
+ */
+export async function citableCandidatesForSession(
+  researchSessionId: string,
+): Promise<SearchCandidateRecord[]> {
+  const db = await agentDb();
+  if (!db) return [];
+  try {
+    const rows = await db.select<CandidateRow[]>(
+      `SELECT ${CANDIDATE_COLUMNS} FROM agent_search_candidates
+        WHERE research_session_id = ? AND citable = 1 ORDER BY alias_ordinal ASC`,
+      [researchSessionId],
+    );
+    return rows.map(rowToCandidate);
+  } catch (e) {
+    console.warn('[agentV2] citableCandidatesForSession 失败:', e);
+    return [];
   }
 }
 

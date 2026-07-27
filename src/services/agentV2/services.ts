@@ -3,6 +3,7 @@ import type {
   AgentRuntimeEvent,
   AgentTerminalState,
   AnswerDraft,
+  AnswerRepairOutput,
   AnswerValidation,
   ConversationTurn,
   DecisionResolution,
@@ -26,6 +27,7 @@ import type {
   SearchAttemptRecord,
   SearchAttemptStatus,
   SearchCandidateRecord,
+  SemanticReviewResult,
   SupervisorContext,
   TaskContract,
   TranscriptEntry,
@@ -33,6 +35,8 @@ import type {
 import type { ChatOptions, ChatResult, LlmMessage } from '../llm/types';
 import type { SupervisorValidationContext } from './research/decisionValidation';
 import type { ResearcherLoopService } from './research/loopDriver';
+import type { ReviewV2Input } from './answer/reviewPayloadV2';
+import type { RepairV2Input } from './answer/repairServiceV2';
 
 export interface PhaseCall {
   operationId: string;
@@ -178,6 +182,17 @@ export interface AnswerService {
   finalize(input: FinalizeAnswerInput): Promise<FinalAnswer>;
 }
 
+/**
+ * BEV-376：v2 终端作答闸门的模型调用面——只有 Reviewer v2 / Repair v2 两步真的调模型
+ * （Gate/Finalize/Fallback 全纯代码，不需要注入点）。同 AnswerService 之于 v1 的取舍：
+ * 生产默认走各自文件的 chatComplete(...) 实现（answerActorsV2.ts 未装配时的兜底），
+ * 测试可整体替换掉，不必落到每个 chatComplete 调用点分别打桩。
+ */
+export interface AnswerServiceV2 {
+  review(input: ReviewV2Input, signal: AbortSignal): Promise<SemanticReviewResult>;
+  repair(input: RepairV2Input, signal: AbortSignal): Promise<AnswerRepairOutput>;
+}
+
 export interface OperationClaim {
   status: 'claimed' | 'running' | 'completed';
   result?: unknown;
@@ -277,6 +292,12 @@ export interface AgentWorkflowServices {
    * 生产装配（workflowMachine/actors 接线）与 recovery 路由归 BEV-375/376，此处恒为 undefined。
    */
   researcherLoop?: ResearcherLoopService;
+  /**
+   * BEV-376：v2 终端作答闸门的模型调用注入点，可选——answerActorsV2.ts 缺省时用各自文件的
+   * 默认 chatComplete 实现（同 researcherLoop 之于生产装配的取舍：本 issue 不改变
+   * appEntry.ts 的生产服务组装，只在 researcherLoop 已装配的测试/未来生产场景下生效）。
+   */
+  answerV2?: AnswerServiceV2;
 }
 
 export const noopAgentEventSink: AgentEventSink = {

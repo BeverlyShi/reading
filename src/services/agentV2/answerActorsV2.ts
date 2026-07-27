@@ -1,0 +1,329 @@
+/**
+ * answerActorsV2.ts — v2 终端作答闸门 actor：validateAnswer/reviewAnswer/repairAnswer/
+ * finalizeAnswer/fallbackAnswerV2（BEV-376）
+ *
+ * 只在 services.researcherLoop 装配时被状态机触达（workflowMachine.ts 新增的
+ * validating_answer/reviewing_answer/repairing_answer/finalizing_answer/
+ * summarizing_evidence_v2 五个状态）。v1 answerActors.ts 的 answering/reviewing/
+ * repairing/finalizing/summarizing_evidence 链路完全不动、不受影响。
+ *
+ * 每个 actor 都先从「research」operation 结果（services.researcherLoop 装配时它落的是
+ * ResearcherLoopOutcome）重建 answer_submitted 语义，需要修复稿时再叠一层「answer_repair」
+ * operation 结果——同 v1 answerActors.ts 按 repairCount 决定读 compose 还是 repair 草稿的
+ * 手法。registry 侧数据（会话/候选/证据）直接读 persistence/registryStore.ts，不经过
+ * AgentWorkflowServices 的可选端口（ResearchRegistryPort 目前只服务 loopDriver 自己，
+ * 且未接线；这里直接对接持久层是与 loopDriver.ts 一致的现实选择，见 BEV-376 实现报告）。
+ */
+
+import {
+  assertAnswerRepairOutput,
+  assertFinalAnswer,
+  assertResearcherLoopOutcome,
+  assertSemanticReviewResult,
+  aliasFor,
+  type AnswerRepairOutput,
+  type EvidenceV2Record,
+  type FrozenTask,
+  type ResearchSessionV2,
+  type ResearcherLoopOutcome,
+  type SearchCandidateRecord,
+  type SemanticReviewCheckCode,
+  type SemanticReviewResult,
+} from './protocol';
+import { operationId, runIdempotentOperation } from './operation';
+import { registryStore } from './persistence';
+import type { AgentWorkflowServices } from './services';
+import {
+  assertAnswerGateOutcome,
+  runAnswerGate,
+  type AnswerGateOutcome,
+  type AnswerGateRegistryDeps,
+} from './answer/answerGate';
+import { blockingChecksV2 } from './answer/issueSeverity';
+import { createReviewServiceV2 } from './answer/reviewServiceV2';
+import { createRepairServiceV2, type RepairAllowlistEntry, type RepairV2Issue } from './answer/repairServiceV2';
+import { buildFallbackSummaryV2 } from './answer/fallbackSummaryV2';
+import { renderFinalAnswerV2 } from './answer/renderAnswerV2';
+import { NoFallbackEvidenceError } from './answer/fallbackSummary';
+import { completed, taskFor, withPhaseEvents, type WorkflowActorInput } from './workflowActorShared';
+
+interface SubmissionV2 {
+  coverage: 'complete' | 'partial';
+  answerDraft: string;
+  limitations?: string[];
+}
+
+function submissionFrom(
+  outcome: Extract<ResearcherLoopOutcome, { kind: 'answer_submitted' }>,
+  repaired?: AnswerRepairOutput,
+): SubmissionV2 {
+  const source = repaired ?? outcome;
+  return {
+    coverage: source.coverage,
+    answerDraft: source.answerDraft,
+    ...(source.limitations ? { limitations: source.limitations } : {}),
+  };
+}
+
+function summaryOfCandidate(candidate: SearchCandidateRecord): string {
+  const facts = candidate.sourceFacts as {
+    bookTitle?: string;
+    chapterTitle?: string;
+    title?: string;
+    url?: string;
+  };
+  if (candidate.sourceType === 'book') {
+    return facts.chapterTitle ? `${facts.bookTitle ?? ''} · ${facts.chapterTitle}` : (facts.bookTitle ?? '');
+  }
+  return facts.title ?? facts.url ?? '';
+}
+
+export function createAnswerActorsV2(services: AgentWorkflowServices) {
+  const now = services.now ?? (() => new Date().toISOString());
+  const gateDeps: AnswerGateRegistryDeps = {
+    candidateByAlias: registryStore.candidateByAlias,
+    insertEvidenceV2: registryStore.insertEvidenceV2,
+    evidenceByCandidateRef: registryStore.evidenceByCandidateRef,
+    evidenceForSession: registryStore.evidenceForSession,
+  };
+  // services.answerV2 是测试/未来生产的注入点；缺省时各自走 chatComplete(...) 默认实现
+  // （同 createAnswerService 之于 v1 answerActors.ts 的取舍）。
+  const reviewer = services.answerV2 ?? createReviewServiceV2();
+  const repairer = services.answerV2 ?? createRepairServiceV2();
+
+  async function loadOutcome(
+    task: FrozenTask,
+    probeAttempt: number,
+  ): Promise<Extract<ResearcherLoopOutcome, { kind: 'answer_submitted' }>> {
+    const outcome = await completed(
+      services,
+      operationId(task.taskId, 'research', probeAttempt),
+      assertResearcherLoopOutcome,
+    );
+    if (outcome.kind !== 'answer_submitted') {
+      throw new Error(`answerActorsV2: research operation is not answer_submitted (got ${outcome.kind})`);
+    }
+    return outcome;
+  }
+
+  async function requireSession(researchSessionId: string): Promise<ResearchSessionV2> {
+    const session = await registryStore.loadResearchSessionV2(researchSessionId);
+    if (!session) throw new Error(`answerActorsV2: 找不到研究会话 ${researchSessionId}`);
+    return session;
+  }
+
+  async function loadRepairedIfAny(
+    task: FrozenTask,
+    input: WorkflowActorInput,
+  ): Promise<AnswerRepairOutput | undefined> {
+    if (input.repairCount === 0) return undefined;
+    return completed(
+      services,
+      operationId(task.taskId, 'answer_repair', input.probeAttempt),
+      assertAnswerRepairOutput,
+    );
+  }
+
+  return {
+    validateAnswer: async (input: WorkflowActorInput, signal: AbortSignal): Promise<AnswerGateOutcome> => {
+      void signal;
+      const task = await taskFor(services, input.taskId);
+      const outcome = await loadOutcome(task, input.probeAttempt);
+      const session = await requireSession(outcome.researchSessionId);
+      const repaired = await loadRepairedIfAny(task, input);
+      const submission = submissionFrom(outcome, repaired);
+
+      const id = operationId(task.taskId, 'answer_gate', input.repairCount);
+      return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
+        repository: services.repository,
+        task,
+        phase: 'answer',
+        operationId: id,
+        attempt: input.repairCount,
+        recover: input.recover,
+        now,
+        validate: assertAnswerGateOutcome,
+        execute: async () => {
+          const [budget, rejectedCallCount] = await Promise.all([
+            registryStore.deriveBudgetState(session.researchSessionId),
+            registryStore.rejectedAttemptCount(session.researchSessionId),
+          ]);
+          return runAnswerGate({
+            session,
+            submission,
+            stats: { turnCount: budget.turnCount, rejectedCallCount, forcedClosure: false },
+            repairCount: input.repairCount,
+          }, gateDeps);
+        },
+      }));
+    },
+
+    reviewAnswer: async (input: WorkflowActorInput, signal: AbortSignal): Promise<SemanticReviewResult> => {
+      const task = await taskFor(services, input.taskId);
+      const outcome = await loadOutcome(task, input.probeAttempt);
+      const session = await requireSession(outcome.researchSessionId);
+      const repaired = await loadRepairedIfAny(task, input);
+      const submission = submissionFrom(outcome, repaired);
+      const gate = await completed(
+        services,
+        operationId(task.taskId, 'answer_gate', input.repairCount),
+        assertAnswerGateOutcome,
+      );
+      if (gate.verdict !== 'needs_review') {
+        throw new Error(`answerActorsV2: review requires needs_review gate verdict, got ${gate.verdict}`);
+      }
+
+      const citations = await Promise.all(gate.promotion.citations.map(async citation => {
+        const evidence = await registryStore.evidenceByCandidateRef(citation.candidateRef);
+        if (!evidence) {
+          throw new Error(`answerActorsV2: evidence missing for candidate ${citation.candidateRef}`);
+        }
+        return {
+          alias: citation.alias,
+          sourceType: evidence.sourceType,
+          quote: evidence.payload.quote,
+          sourceFacts: evidence.payload.sourceFacts,
+        };
+      }));
+
+      const targetedCodes = input.reviewBlockingCodes as SemanticReviewCheckCode[] | undefined;
+      const id = operationId(task.taskId, 'answer_review', input.repairCount);
+      return withPhaseEvents(services, task, 'review', now, () => runIdempotentOperation({
+        repository: services.repository,
+        task,
+        phase: 'review',
+        operationId: id,
+        attempt: input.repairCount,
+        recover: input.recover,
+        now,
+        validate: assertSemanticReviewResult,
+        execute: () => reviewer.review({
+          contract: session.contract,
+          answerDraft: submission.answerDraft,
+          coverage: submission.coverage,
+          limitations: submission.limitations,
+          citations,
+          ...(targetedCodes && targetedCodes.length > 0 ? { targetedCodes } : {}),
+        }, signal),
+      }));
+    },
+
+    repairAnswer: async (input: WorkflowActorInput, signal: AbortSignal): Promise<AnswerRepairOutput> => {
+      const task = await taskFor(services, input.taskId);
+      const outcome = await loadOutcome(task, input.probeAttempt);
+      const session = await requireSession(outcome.researchSessionId);
+      const submission = submissionFrom(outcome);
+
+      const gate = await completed(
+        services,
+        operationId(task.taskId, 'answer_gate', 0),
+        assertAnswerGateOutcome,
+      );
+      let issues: RepairV2Issue[];
+      if (gate.verdict === 'mechanical_fail') {
+        issues = gate.issues.map(issue => ({ code: issue.code, message: issue.message }));
+      } else {
+        const review = await completed(
+          services,
+          operationId(task.taskId, 'answer_review', 0),
+          assertSemanticReviewResult,
+        );
+        issues = blockingChecksV2(review.checks).map(check => ({ code: check.code, message: check.analysis }));
+      }
+
+      const citableCandidates = await registryStore.citableCandidatesForSession(session.researchSessionId);
+      const allowlist: RepairAllowlistEntry[] = citableCandidates.map(candidate => ({
+        alias: aliasFor(candidate.aliasOrdinal),
+        sourceType: candidate.sourceType,
+        summary: summaryOfCandidate(candidate),
+      }));
+
+      const id = operationId(task.taskId, 'answer_repair', input.probeAttempt);
+      return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
+        repository: services.repository,
+        task,
+        phase: 'answer',
+        operationId: id,
+        attempt: input.probeAttempt,
+        recover: input.recover,
+        now,
+        validate: assertAnswerRepairOutput,
+        execute: () => repairer.repair({
+          answerDraft: submission.answerDraft,
+          coverage: submission.coverage,
+          limitations: submission.limitations,
+          contract: session.contract,
+          issues,
+          allowlist,
+        }, signal),
+      }));
+    },
+
+    finalizeAnswer: async (input: WorkflowActorInput, signal: AbortSignal) => {
+      void signal;
+      const task = await taskFor(services, input.taskId);
+      const outcome = await loadOutcome(task, input.probeAttempt);
+      const repaired = await loadRepairedIfAny(task, input);
+      const submission = submissionFrom(outcome, repaired);
+      const gate = await completed(
+        services,
+        operationId(task.taskId, 'answer_gate', input.repairCount),
+        assertAnswerGateOutcome,
+      );
+      if (gate.verdict !== 'low_risk' && gate.verdict !== 'needs_review') {
+        throw new Error(`answerActorsV2: finalize requires a passing gate verdict, got ${gate.verdict}`);
+      }
+
+      const evidenceByCandidateRef = new Map<string, EvidenceV2Record>();
+      for (const citation of gate.promotion.citations) {
+        const evidence = await registryStore.evidenceByCandidateRef(citation.candidateRef);
+        if (evidence) evidenceByCandidateRef.set(citation.candidateRef, evidence);
+      }
+
+      const id = operationId(task.taskId, 'finalize', input.probeAttempt);
+      return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
+        repository: services.repository,
+        task,
+        phase: 'answer',
+        operationId: id,
+        attempt: input.repairCount,
+        recover: input.recover,
+        now,
+        validate: assertFinalAnswer,
+        execute: async () => renderFinalAnswerV2({
+          answerDraft: submission.answerDraft,
+          coverage: submission.coverage,
+          limitations: submission.limitations,
+          citations: gate.promotion.citations,
+          evidenceByCandidateRef,
+        }),
+      }));
+    },
+
+    fallbackAnswerV2: async (input: WorkflowActorInput, signal: AbortSignal) => {
+      void signal;
+      const task = await taskFor(services, input.taskId);
+      const outcome = await loadOutcome(task, input.probeAttempt);
+      const repaired = await loadRepairedIfAny(task, input);
+      const submission = submissionFrom(outcome, repaired);
+      const evidence = await registryStore.evidenceForSession(outcome.researchSessionId);
+
+      const id = operationId(task.taskId, 'fallback', input.probeAttempt);
+      return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
+        repository: services.repository,
+        task,
+        phase: 'answer',
+        operationId: id,
+        attempt: input.repairCount,
+        recover: input.recover,
+        now,
+        validate: assertFinalAnswer,
+        execute: async () => {
+          const summary = buildFallbackSummaryV2({ evidence, limitations: submission.limitations });
+          if (!summary) throw new NoFallbackEvidenceError(task.taskId);
+          return summary;
+        },
+      }));
+    },
+  };
+}

@@ -12,7 +12,7 @@
  * 同属忠实性，归 blocking。
  */
 
-import type { AnswerValidation, AnswerValidationIssueCode } from '../protocol';
+import type { AnswerValidation, AnswerValidationIssueCode, SemanticReviewCheck } from '../protocol';
 
 const BLOCKING_ISSUE_CODES = new Set<AnswerValidationIssueCode>([
   'unsupported_claim',
@@ -24,4 +24,13 @@ const BLOCKING_ISSUE_CODES = new Set<AnswerValidationIssueCode>([
 /** 是否命中忠实性问题——命中即该挡（有 repair 额度先修，用尽则进兜底） */
 export function hasBlockingIssue(issues: AnswerValidation['issues']): boolean {
   return issues.some(issue => BLOCKING_ISSUE_CODES.has(issue.code));
+}
+
+/**
+ * BEV-376：Reviewer v2 的六项检查（SemanticReviewCheckCode）本身就是"即将发布的答案是否
+ * 站得住"的忠实性判定，不像 v1 那样还混了 missing_finding/overstated_coverage 之类的
+ * 质量组——v2 没有 advisory 概念，任一 verdict=violation 都算 blocking。
+ */
+export function blockingChecksV2(checks: SemanticReviewCheck[]): SemanticReviewCheck[] {
+  return checks.filter(check => check.verdict === 'violation');
 }

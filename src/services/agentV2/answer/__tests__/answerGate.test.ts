@@ -1,0 +1,297 @@
+/**
+ * answer/__tests__/answerGate.test.ts — Code Answer Gate + Risk Gate（BEV-376）
+ *
+ * 纯代码单测：registry 依赖用内存 Map 桩替身（AnswerGateRegistryDeps 本身就是一份
+ * 窄接口，不需要真实 SQLite 就能覆盖机械校验 + Risk Gate 的全部分支）。
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  runAnswerGate,
+  type AnswerGateInput,
+  type AnswerGateRegistryDeps,
+} from '../answerGate';
+import { ANSWER_GATE_LOW_RISK_MAX_ANSWER_LENGTH } from '../limits';
+import {
+  AGENT_V2_SCHEMA_VERSION,
+  type EvidenceV2Record,
+  type ResearchSessionV2,
+  type SearchCandidateRecord,
+  type SourceConstraint,
+} from '../../protocol';
+
+const SESSION_ID = 'research:task-1';
+
+function makeSession(overrides: {
+  status?: ResearchSessionV2['status'];
+  sourceConstraint?: SourceConstraint;
+} = {}): ResearchSessionV2 {
+  return {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    researchSessionId: SESSION_ID,
+    taskId: 'task-1',
+    conversationId: 'conv-1',
+    status: overrides.status ?? 'answer_pending',
+    contract: {
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      resolvedQuestion: 'q',
+      resolvedScope: { status: 'none' },
+      sourceConstraint: overrides.sourceConstraint ?? { mode: 'none' },
+      answerRequirements: [],
+    },
+    budgetLimits: { searchCalls: 8, pageReads: 4 },
+    elapsedMs: 0,
+  };
+}
+
+function bookCandidate(ordinal: number, overrides: Partial<SearchCandidateRecord> = {}): SearchCandidateRecord {
+  return {
+    candidateRef: `cand_book_${ordinal}`,
+    actionId: 'action-1',
+    researchSessionId: SESSION_ID,
+    sourceType: 'book',
+    citable: true,
+    snippet: `snippet-${ordinal}`,
+    sourceFacts: { bookRef: 'book:b1', bookTitle: '活着', cfiStart: 'epubcfi(/6/4)' },
+    aliasOrdinal: ordinal,
+    ...overrides,
+  };
+}
+
+function webCandidate(ordinal: number, overrides: Partial<SearchCandidateRecord> = {}): SearchCandidateRecord {
+  return {
+    candidateRef: `cand_web_${ordinal}`,
+    actionId: 'action-2',
+    researchSessionId: SESSION_ID,
+    sourceType: 'web',
+    citable: true,
+    snippet: `web-snippet-${ordinal}`,
+    sourceFacts: { url: 'https://example.com/a', title: 'Example' },
+    aliasOrdinal: ordinal,
+    ...overrides,
+  };
+}
+
+function makeDeps(candidates: SearchCandidateRecord[]): AnswerGateRegistryDeps {
+  const byAlias = new Map<string, SearchCandidateRecord>();
+  candidates.forEach(c => byAlias.set(`${c.researchSessionId}:${c.aliasOrdinal}`, c));
+  const evidenceByRef = new Map<string, EvidenceV2Record>();
+
+  return {
+    candidateByAlias: async (researchSessionId, aliasOrdinal) =>
+      byAlias.get(`${researchSessionId}:${aliasOrdinal}`) ?? null,
+    insertEvidenceV2: async input => {
+      if (evidenceByRef.has(input.candidateRef)) return false;
+      evidenceByRef.set(input.candidateRef, {
+        id: input.id,
+        researchSessionId: input.researchSessionId,
+        conversationId: input.conversationId,
+        sourceType: input.sourceType,
+        candidateRef: input.candidateRef,
+        payload: input.payload,
+      });
+      return true;
+    },
+    evidenceByCandidateRef: async candidateRef => evidenceByRef.get(candidateRef) ?? null,
+    evidenceForSession: async researchSessionId =>
+      [...evidenceByRef.values()].filter(e => e.researchSessionId === researchSessionId),
+  };
+}
+
+function baseInput(overrides: Partial<AnswerGateInput> = {}): AnswerGateInput {
+  return {
+    session: makeSession(),
+    submission: { coverage: 'complete', answerDraft: '这是回答 [[cite:src_1]]。' },
+    stats: { turnCount: 1, rejectedCallCount: 0, forcedClosure: false },
+    repairCount: 0,
+    ...overrides,
+  };
+}
+
+describe('answerGate — 机械层', () => {
+  it('零引用（complete）→ mechanical_fail: no_citations', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '这是回答，没有引用。' },
+    }), deps);
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict === 'mechanical_fail') {
+      expect(outcome.issues.some(i => i.code === 'no_citations')).toBe(true);
+    }
+  });
+
+  it('零引用（partial，且带 limitations）→ mechanical_fail: no_citations', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'partial', answerDraft: '没有引用。', limitations: ['缺材料'] },
+    }), deps);
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict === 'mechanical_fail') {
+      expect(outcome.issues.some(i => i.code === 'no_citations')).toBe(true);
+    }
+  });
+
+  it('partial 无 limitations → mechanical_fail: missing_limitations', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_1]]。' },
+    }), deps);
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict === 'mechanical_fail') {
+      expect(outcome.issues.some(i => i.code === 'missing_limitations')).toBe(true);
+    }
+  });
+
+  it('complete 带 limitations → mechanical_fail: unexpected_limitations', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。', limitations: ['不该有'] },
+    }), deps);
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict === 'mechanical_fail') {
+      expect(outcome.issues.some(i => i.code === 'unexpected_limitations')).toBe(true);
+    }
+  });
+
+  it('complete + forcedClosure → mechanical_fail: forced_closure_complete', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
+      stats: { turnCount: 1, rejectedCallCount: 0, forcedClosure: true },
+    }), deps);
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict === 'mechanical_fail') {
+      expect(outcome.issues.some(i => i.code === 'forced_closure_complete')).toBe(true);
+    }
+  });
+
+  it('session 非 answer_pending → mechanical_fail: invalid_session_state', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      session: makeSession({ status: 'blocked' }),
+    }), deps);
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict === 'mechanical_fail') {
+      expect(outcome.issues.some(i => i.code === 'invalid_session_state')).toBe(true);
+    }
+  });
+
+  it('未知别名 → mechanical_fail: unknown_alias（引用合法性校验，不晋升证据）', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_9]]。' },
+    }), deps);
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict === 'mechanical_fail') {
+      expect(outcome.issues.some(i => i.code === 'unknown_alias')).toBe(true);
+    }
+  });
+});
+
+describe('answerGate — 最少引用 + low_risk 快速通道', () => {
+  it('1 条合法引用、单一书籍来源、complete、≤2 轮 → low_risk', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput(), deps);
+    expect(outcome.verdict).toBe('low_risk');
+    if (outcome.verdict === 'low_risk') {
+      expect(outcome.promotion.citations).toHaveLength(1);
+    }
+  });
+});
+
+describe('answerGate — web_required 约束', () => {
+  it('web_required 且无 web 引用 → mechanical_fail: web_required_missing', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      session: makeSession({ sourceConstraint: { mode: 'web_required' } }),
+    }), deps);
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict === 'mechanical_fail') {
+      expect(outcome.issues.some(i => i.code === 'web_required_missing')).toBe(true);
+    }
+  });
+
+  it('web_required 且有 web 引用 → 机械层通过（多来源信号使其非 low_risk）', async () => {
+    const deps = makeDeps([webCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      session: makeSession({ sourceConstraint: { mode: 'web_required' } }),
+    }), deps);
+    expect(outcome.verdict).toBe('needs_review');
+  });
+});
+
+describe('answerGate — Risk Gate 触发条件', () => {
+  it('多来源（书+网）→ needs_review', async () => {
+    const deps = makeDeps([bookCandidate(1), webCandidate(2)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1,src_2]]。' },
+    }), deps);
+    expect(outcome.verdict).toBe('needs_review');
+  });
+
+  it('partial coverage → needs_review', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_1]]。', limitations: ['缺材料'] },
+    }), deps);
+    expect(outcome.verdict).toBe('needs_review');
+  });
+
+  it('引用数超过 3 → needs_review', async () => {
+    const candidates = [1, 2, 3, 4].map(n => bookCandidate(n));
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1,src_2,src_3,src_4]]。' },
+    }), deps);
+    expect(outcome.verdict).toBe('needs_review');
+  });
+
+  it('正文过长 → needs_review', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const longDraft = `${'长'.repeat(ANSWER_GATE_LOW_RISK_MAX_ANSWER_LENGTH + 1)} [[cite:src_1]]`;
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: longDraft },
+    }), deps);
+    expect(outcome.verdict).toBe('needs_review');
+  });
+
+  it('rejectedCallCount > 0 → needs_review', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      stats: { turnCount: 1, rejectedCallCount: 1, forcedClosure: false },
+    }), deps);
+    expect(outcome.verdict).toBe('needs_review');
+  });
+
+  it('turnCount > 2 → needs_review', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      stats: { turnCount: 3, rejectedCallCount: 0, forcedClosure: false },
+    }), deps);
+    expect(outcome.verdict).toBe('needs_review');
+  });
+});
+
+describe('answerGate — repairCount ≥ 1 的特殊出口', () => {
+  it('修过一次仍机械失败，但会话已有可摘 Evidence → fallback', async () => {
+    const deps = makeDeps([bookCandidate(1), bookCandidate(2)]);
+    // 先用一次合法提交把 candidate 1 的 Evidence 晋升好（模拟"此前已有证据"）
+    await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
+    }), deps);
+
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '没有引用了。' },
+      repairCount: 1,
+    }), deps);
+    expect(outcome.verdict).toBe('fallback');
+  });
+
+  it('修过一次仍机械失败，且完全没有 Evidence → no_evidence_blocked', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '没有引用。' },
+      repairCount: 1,
+    }), deps);
+    expect(outcome.verdict).toBe('no_evidence_blocked');
+  });
+});

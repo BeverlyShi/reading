@@ -61,6 +61,14 @@ export interface ResearcherLoopService {
   resume(input: ResumeLoopInput): Promise<ResearcherLoopOutcome>;
   /** 幂等：active/answer_pending → cancelled；已终态不动 */
   cancel(researchSessionId: string): Promise<void>;
+  /**
+   * BEV-376：该任务是否已存在 v2 研究会话（任意状态，含终态）。供 workflowActors.ts 的
+   * research actor 决定 run（首次）还是 resume（续跑）——run() 内部虽然"天然可重放"
+   * （见头注释），但它不检查会话当前状态就直接从 turn 0 语义继续，遇到已终态/已进入
+   * answer_pending 的会话会误判；resume() 靠 locateResumePoint 正确处理这些分支，
+   * 存在会话时必须走 resume，不能无脑复用 run。
+   */
+  findSession(taskId: string): Promise<{ researchSessionId: string } | null>;
 }
 
 /** BEV-375 的钩子；本 issue 只提供默认永续实现——guard 恒放行，收口只能靠模型自己 submit_answer */
@@ -69,7 +77,8 @@ export const neverStopGuard: LoopGuard = { check: () => 'continue' };
 const BEGIN_RESEARCH_TOOL_USE_ID = 'tu-begin-research';
 const SUBMIT_ANSWER_TOOL_CHOICE = { type: 'function' as const, function: { name: 'submit_answer' } };
 
-function researchSessionIdFor(taskId: string): string {
+/** BEV-376：导出供 workflowActors.ts 的 research actor 在没有会话时按同一规则拼出会话 id */
+export function researchSessionIdFor(taskId: string): string {
   return `research:${taskId}`;
 }
 
@@ -354,6 +363,11 @@ export function createResearcherLoopService(deps: ResearcherLoopDeps): Researche
     resume: input => resume(input, deps),
     cancel: async researchSessionId => {
       await deps.registry.setSessionStatusV2(researchSessionId, 'cancelled');
+    },
+    findSession: async taskId => {
+      const researchSessionId = researchSessionIdFor(taskId);
+      const session = await deps.registry.loadResearchSessionV2(researchSessionId);
+      return session ? { researchSessionId } : null;
     },
   };
 }

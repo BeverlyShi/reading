@@ -19,7 +19,7 @@
  * 才继续 fail（触发服务内一次修复重试）。
  */
 
-import type { AnswerValidation, AnswerValidationIssueCode } from '../protocol';
+import type { AnswerValidation, AnswerValidationIssueCode, SemanticReviewCheck, SemanticReviewCheckCode } from '../protocol';
 import { parserFor } from '../research/parse';
 import type { CitationAliasMap } from './citations';
 
@@ -94,4 +94,62 @@ export function parseSemanticReviewIssues(
   return root.checks
     .map(item => parseCheck(item, ctx))
     .filter((issue): issue is AnswerValidation['issues'][number] => issue !== null);
+}
+
+// ── Reviewer v2（BEV-376）───────────────────────────────────────────────────
+//
+// 独立的解析函数，不复用上面的 parseCheck/SEMANTIC_ISSUE_CODES——v2 的六项检查码
+// （unresolved_conflict / misleading_completeness 等）与 v1 AnswerValidationIssueCode
+// 是两套不同的封闭集合（见 protocol/answer.ts SemanticReviewCheckCode 头注释），
+// 解析层不能把两套语义混进同一个函数。沿用的只是 parserFor 这套解析原语本身。
+
+const SEMANTIC_REVIEW_V2_CODES = new Set<SemanticReviewCheckCode>([
+  'unsupported_claim',
+  'missing_citation',
+  'misused_evidence',
+  'scope_expansion',
+  'unresolved_conflict',
+  'misleading_completeness',
+]);
+
+const parserV2 = parserFor('SemanticReviewResult');
+const failV2: (detail: string) => never = parserV2.fail;
+const { record: recordV2, str: strV2, strArray: strArrayV2, optionalStr: optionalStrV2 } = parserV2;
+
+function parseCheckV2(value: unknown): SemanticReviewCheck {
+  const check = recordV2(value, 'check');
+  const code = strV2(check.code, 'check.code');
+  if (!SEMANTIC_REVIEW_V2_CODES.has(code as SemanticReviewCheckCode)) {
+    failV2(`invalid check code: ${code}`);
+  }
+  const verdict = strV2(check.verdict, 'check.verdict');
+  if (verdict !== 'ok' && verdict !== 'violation') failV2(`invalid verdict: ${verdict}`);
+  const analysis = strV2(check.analysis, 'check.analysis');
+  const claimExcerpt = optionalStrV2(check.claimExcerpt, 'check.claimExcerpt');
+  const materialAliases = check.materialAliases !== undefined
+    ? strArrayV2(check.materialAliases, 'check.materialAliases')
+    : undefined;
+  const fixabilityRaw = optionalStrV2(check.fixability, 'check.fixability');
+  if (fixabilityRaw !== undefined && fixabilityRaw !== 'fixable' && fixabilityRaw !== 'unfixable') {
+    failV2(`invalid fixability: ${fixabilityRaw}`);
+  }
+  return {
+    code: code as SemanticReviewCheckCode,
+    verdict,
+    analysis,
+    ...(claimExcerpt ? { claimExcerpt } : {}),
+    ...(materialAliases ? { materialAliases } : {}),
+    ...(fixabilityRaw ? { fixability: fixabilityRaw } : {}),
+  };
+}
+
+/**
+ * 模型输出约定 `{ checks: [ { code, verdict, analysis, ... } ] }`——六项检查各一条，
+ * 全部保留（不像 v1 只收 violation）：调用方（reviewServiceV2）自己决定 ok 项要不要丢弃，
+ * targeted re-review 需要知道"这一项模型确实复核过"而不只是"没提"。
+ */
+export function parseSemanticReviewResultV2(raw: unknown): SemanticReviewCheck[] {
+  const root = recordV2(raw, 'root');
+  if (!Array.isArray(root.checks)) failV2('checks must be an array');
+  return root.checks.map(item => parseCheckV2(item));
 }
