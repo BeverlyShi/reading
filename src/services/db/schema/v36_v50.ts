@@ -389,4 +389,21 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       return v50.sql;
     },
   },
+  {
+    // v52: 补救 chat_evidence 表结构漂移——本地/共享开发库曾被已丢弃的
+    //  Agent-V2 实验代码重建为 conversation_id+source 主键结构，而
+    //  schema_version 停在 51，迁移器无从察觉。无差别 DROP + 重放 v47 DDL。
+    //  代价：正常库丢失账本缓存（重启后 E 编号从头累积）——账本即缓存，可接受；
+    //  漂移库丢失的本就是当前代码读不懂的实验数据。
+    version: 52,
+    get sql(): string {
+      const v47 = SCHEMA_V36_V50.find(m => m.version === 47);
+      if (!v47) throw new Error('v52 需要重放 v47 的 DDL，但找不到 v47');
+      return `
+        DROP TABLE IF EXISTS chat_evidence;
+        DROP TABLE IF EXISTS chat_evidence_conflicts;
+        ${v47.sql}
+      `;
+    },
+  },
 ];

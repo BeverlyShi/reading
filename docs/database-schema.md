@@ -5,7 +5,7 @@
 /Users/shiboyang/Library/Application Support/com.tauri-app.reading-sby/reading-sby.db
 ```
 
-**数据库版本：** v50（共 50 次迁移，累加式演进，向后兼容）
+**数据库版本：** v52（共 52 次迁移，累加式演进，向后兼容）
 
 > 本文档按 [src/services/db.ts](../src/services/db.ts) 的 `MIGRATIONS` 数组重新生成，反映的是**迁移全部执行完毕后的最终表结构**（而非某一次迁移单独新增的内容）。字段说明尽量结合迁移注释中的产品背景。如果本文档与 `db.ts` 不一致，以 `db.ts` 为准，并请更新本文档。
 
