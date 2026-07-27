@@ -11,3 +11,12 @@
 export function fingerprintQuery(query: string): string {
   return query.trim().replace(/\s+/g, ' ').toLowerCase();
 }
+
+/**
+ * BEV-371：v2 工具闸组合指纹——query + 工具 + 收窄后的目标范围。同 query 换工具、
+ * 或同 query/工具换 targetRefs 都算不同方向，不该被判重（v1 的 fingerprintQuery 只管
+ * query 本身，无法区分「同一句话搜不同书」）。targetIds 排序后拼接，保证顺序无关。
+ */
+export function attemptFingerprint(tool: string, query: string, targetIds: string[]): string {
+  return `${fingerprintQuery(query)}|${tool}|${[...targetIds].sort().join(',')}`;
+}

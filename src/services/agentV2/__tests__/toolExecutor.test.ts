@@ -1,0 +1,408 @@
+/**
+ * toolExecutor.test.ts — 检索工具执行器（BEV-371）
+ *
+ * mock 手法同 registryStore.test.ts：agentDb() 换成 node:sqlite 后端跑真实迁移，
+ * registry 依赖走真实 registryStore 函数；检索深度（searchBooks/searchWeb）用桩，
+ * 隔离出「过闸 → claim → 执行 → 登记 → settle → 聚合」这条链路本身的正确性。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { migrate } from '../../db';
+
+const holder = vi.hoisted(() => ({ db: null as unknown }));
+
+vi.mock('../persistence/agentDb', async (orig) => {
+  const actual = await orig<typeof import('../persistence/agentDb')>();
+  return {
+    ...actual,
+    agentDb: async () => holder.db,
+    requireAgentDb: async (operation: string) => {
+      if (!holder.db) throw new actual.AgentPersistenceUnavailableError(operation);
+      return holder.db;
+    },
+  };
+});
+
+import { registryStore, conversationStore } from '../persistence';
+import {
+  executeSearchTurn,
+  rejectNotStarted,
+  type ExecuteTurnCall,
+  type ToolExecutorDeps,
+} from '../research/toolExecutor';
+import { actionIdFor } from '../research/actionId';
+import { MAX_BATCH_CONCURRENCY } from '../research/limits';
+import {
+  AGENT_V2_SCHEMA_VERSION,
+  type NormalizedBookResult,
+  type NormalizedSearchResult,
+  type ResearchBudgetLimits,
+  type ResearchSessionV2,
+  type ResolvedScope,
+  type ResourceDescriptor,
+  type SourceConstraint,
+  type TaskContract,
+} from '../protocol';
+
+function makeDb() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  return {
+    async execute(sql: string, params?: unknown[]) {
+      if (params && params.length) {
+        const r = sqlite.prepare(sql).run(...(params as never[]));
+        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
+      }
+      sqlite.exec(sql);
+      return { rowsAffected: 0, lastInsertId: 0 };
+    },
+    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
+      return sqlite.prepare(sql).all(...(params as never[])) as T;
+    },
+  };
+}
+
+beforeEach(async () => {
+  const db = makeDb();
+  await migrate(db as unknown as Parameters<typeof migrate>[0]);
+  holder.db = db;
+});
+
+const DEFAULT_SCOPE: ResolvedScope = {
+  status: 'resolved',
+  confidence: 'high',
+  targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
+};
+
+async function seedSession(
+  sessionId: string,
+  opts: {
+    budgetLimits?: ResearchBudgetLimits;
+    scope?: ResolvedScope;
+    sourceConstraint?: SourceConstraint;
+  } = {},
+): Promise<ResearchSessionV2> {
+  await conversationStore.createConversation({ id: 'conv-1' });
+  const contract: TaskContract = {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    resolvedQuestion: 'test question',
+    resolvedScope: opts.scope ?? DEFAULT_SCOPE,
+    sourceConstraint: opts.sourceConstraint ?? { mode: 'none' },
+    answerRequirements: [],
+  };
+  const budgetLimits = opts.budgetLimits ?? { searchCalls: 10, pageReads: 5 };
+  await registryStore.createResearchSessionV2({
+    researchSessionId: sessionId,
+    taskId: `task-${sessionId}`,
+    conversationId: 'conv-1',
+    contract,
+    budgetLimits,
+  });
+  return {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    researchSessionId: sessionId,
+    taskId: `task-${sessionId}`,
+    conversationId: 'conv-1',
+    status: 'active',
+    contract,
+    budgetLimits,
+    elapsedMs: 0,
+  };
+}
+
+function bookHit(id: string, overrides: Partial<NormalizedBookResult> = {}): NormalizedSearchResult {
+  const book = {
+    bookRef: 'book:b1',
+    bookTitle: '《活着》',
+    chunkId: id,
+    text: `原文-${id}`,
+    cfiStart: `epubcfi(/6/4!/${id})`,
+    ...overrides,
+  };
+  return {
+    resultRef: `res:book:b1:${id}`,
+    actionId: 'n/a',
+    questionId: 'loop',
+    source: 'book',
+    title: '《活着》',
+    snippet: `snippet-${id}`,
+    // 与底层 searchBooks 适配层同一口径：有 cfiStart 才可引用（BEV-363 决策）
+    citable: Boolean(book.cfiStart),
+    book,
+  };
+}
+
+function webHit(url: string): NormalizedSearchResult {
+  return {
+    resultRef: `res:web:${url}`,
+    actionId: 'n/a',
+    questionId: 'loop',
+    source: 'web',
+    title: 'Some Title',
+    snippet: 'web snippet',
+    citable: true,
+    web: { url },
+  };
+}
+
+interface Deps extends ToolExecutorDeps {
+  searchBooksMock: ReturnType<typeof vi.fn>;
+  searchWebMock: ReturnType<typeof vi.fn>;
+}
+
+function makeDeps(opts: {
+  resources?: ResourceDescriptor[];
+  webAvailable?: boolean;
+  bookResultsByQuery?: Record<string, NormalizedSearchResult[]>;
+  webResultsByQuery?: Record<string, NormalizedSearchResult[]>;
+  webUnavailableFor?: Set<string>;
+  throwFor?: Set<string>;
+} = {}): Deps {
+  const resources = opts.resources ?? [
+    { ref: 'book:b1', label: '《活着》', kind: 'book' as const, availability: 'available' as const },
+  ];
+  const searchBooksMock = vi.fn(async (input: { action: { query: string } }) => {
+    if (opts.throwFor?.has(input.action.query)) throw new Error('boom');
+    return opts.bookResultsByQuery?.[input.action.query] ?? [];
+  });
+  const searchWebMock = vi.fn(async (action: { query: string }) => {
+    if (opts.throwFor?.has(action.query)) throw new Error('boom');
+    return {
+      results: opts.webResultsByQuery?.[action.query] ?? [],
+      unavailable: opts.webUnavailableFor?.has(action.query) ?? false,
+    };
+  });
+  return {
+    registry: {
+      insertAttempt: registryStore.insertAttempt,
+      attemptById: registryStore.attemptById,
+      settleAttempt: registryStore.settleAttempt,
+      registerCandidate: registryStore.registerCandidate,
+      candidateByResultId: registryStore.candidateByResultId,
+      candidatesByAction: registryStore.candidatesByAction,
+      seenEffectiveFingerprints: registryStore.seenEffectiveFingerprints,
+      deriveBudgetState: registryStore.deriveBudgetState,
+    },
+    resolveResources: async () => resources,
+    webAvailable: async () => opts.webAvailable ?? true,
+    searchBooks: searchBooksMock,
+    searchWeb: searchWebMock,
+    searchBooksMock,
+    searchWebMock,
+  };
+}
+
+function call(toolUseId: string, tool: 'search_books' | 'search_web', input: Record<string, unknown>, ordinal: number): ExecuteTurnCall {
+  return { toolUseId, tool, input, ordinal };
+}
+
+describe('executeSearchTurn · 并行执行与预算', () => {
+  it('2 个合法调用并行执行、结果同序返回，budgetRemaining 反映两条都已扣费', async () => {
+    const session = await seedSession('rs-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+      webResultsByQuery: { q2: [webHit('http://a.com')] },
+    });
+    const calls = [
+      call('tu-1', 'search_books', { query: 'q1' }, 1),
+      call('tu-2', 'search_web', { query: 'q2' }, 2),
+    ];
+    const results = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    expect(results.map(r => r.toolUseId)).toEqual(['tu-1', 'tu-2']);
+    expect(results[0].status).toBe('ok');
+    expect(results[1].status).toBe('ok');
+    expect(results[0].budgetRemaining.searchCalls).toBe(8);
+    expect(results[1].budgetRemaining.searchCalls).toBe(8);
+
+    const state = await registryStore.deriveBudgetState('rs-1');
+    expect(state.spentSearchCalls).toBe(2);
+  });
+
+  it('第 4 个调用 → concurrency_limit，前 3 个不受影响', async () => {
+    const session = await seedSession('rs-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')], q3: [bookHit('c3')] },
+    });
+    expect(MAX_BATCH_CONCURRENCY).toBe(3);
+    const calls = [
+      call('tu-1', 'search_books', { query: 'q1' }, 1),
+      call('tu-2', 'search_books', { query: 'q2' }, 2),
+      call('tu-3', 'search_books', { query: 'q3' }, 3),
+      call('tu-4', 'search_books', { query: 'q4' }, 4),
+    ];
+    const results = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    expect(results[0].status).toBe('ok');
+    expect(results[1].status).toBe('ok');
+    expect(results[2].status).toBe('ok');
+    expect(results[3]).toMatchObject({ status: 'rejected', rejection: { code: 'concurrency_limit' } });
+
+    const state = await registryStore.deriveBudgetState('rs-2');
+    expect(state.spentSearchCalls).toBe(3);
+  });
+
+  it('单项抛错，兄弟调用不受影响；attempt 落 failed + error_code', async () => {
+    const session = await seedSession('rs-3', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+      throwFor: new Set(['q2']),
+    });
+    const calls = [
+      call('tu-1', 'search_books', { query: 'q1' }, 1),
+      call('tu-2', 'search_books', { query: 'q2' }, 2),
+    ];
+    const results = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    expect(results[0].status).toBe('ok');
+    expect(results[1]).toMatchObject({ status: 'failed', rejection: { code: 'search_failed' } });
+
+    const actionId2 = actionIdFor('rs-3', 0, 'search_books', { query: 'q2' }, 2);
+    const attempt = await registryStore.attemptById(actionId2);
+    expect(attempt?.status).toBe('failed');
+    expect(attempt?.errorCode).toBe('search_failed');
+  });
+
+  it('零命中 → empty，候选为空，budgetRemaining 照带', async () => {
+    const session = await seedSession('rs-4', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [] } });
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+    expect(results[0]).toMatchObject({ status: 'empty', candidates: [] });
+    expect(results[0].budgetRemaining.searchCalls).toBe(9);
+  });
+});
+
+describe('executeSearchTurn · 拒绝不扣预算', () => {
+  it('scope 违规拒绝：写 rejected attempt，budgetRemaining 不变', async () => {
+    const session = await seedSession('rs-5', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const before = await registryStore.deriveBudgetState('rs-5');
+    const deps = makeDeps();
+    const results = await executeSearchTurn(
+      {
+        session, turnIndex: 0,
+        calls: [call('tu-1', 'search_books', { query: 'q1', targetRefs: ['book:zzz'] }, 1)],
+      },
+      deps,
+    );
+    expect(results[0]).toMatchObject({ status: 'rejected', rejection: { code: 'scope_violation' } });
+    const after = await registryStore.deriveBudgetState('rs-5');
+    expect(after.spentSearchCalls).toBe(before.spentSearchCalls);
+    expect(results[0].budgetRemaining.searchCalls).toBe(10);
+
+    const actionId = actionIdFor('rs-5', 0, 'search_books', { query: 'q1', targetRefs: ['book:zzz'] }, 1);
+    const attempt = await registryStore.attemptById(actionId);
+    expect(attempt?.status).toBe('rejected');
+    expect(attempt?.errorCode).toBe('scope_violation');
+  });
+});
+
+describe('executeSearchTurn · 幂等恢复', () => {
+  it('同 turnIndex/同 calls 重跑：相同 actionId、不重复扣预算、不重复登记 candidate、直接重放', async () => {
+    const session = await seedSession('rs-6', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+    const calls = [call('tu-1', 'search_books', { query: 'q1' }, 1)];
+
+    const first = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    expect(first[0].status).toBe('ok');
+    const alias1 = first[0].candidates[0].alias;
+    expect(deps.searchBooksMock).toHaveBeenCalledTimes(1);
+
+    const stateAfterFirst = await registryStore.deriveBudgetState('rs-6');
+
+    const second = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    expect(second[0].status).toBe('ok');
+    expect(second[0].candidates[0].alias).toBe(alias1);
+    // 重放不重新检索，也不重新登记候选
+    expect(deps.searchBooksMock).toHaveBeenCalledTimes(1);
+
+    const stateAfterSecond = await registryStore.deriveBudgetState('rs-6');
+    expect(stateAfterSecond.spentSearchCalls).toBe(stateAfterFirst.spentSearchCalls);
+
+    const actionId = actionIdFor('rs-6', 0, 'search_books', { query: 'q1' }, 1);
+    expect(await registryStore.candidatesByAction(actionId)).toHaveLength(1);
+  });
+});
+
+describe('executeSearchTurn · 候选复用与不可引用规则', () => {
+  it('同 session 内重复 resultId 复用既有 alias，不新建 candidate', async () => {
+    const session = await seedSession('rs-7', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c1')] } });
+
+    const first = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+    const second = await executeSearchTurn(
+      { session, turnIndex: 1, calls: [call('tu-2', 'search_books', { query: 'q2' }, 1)] },
+      deps,
+    );
+
+    expect(first[0].candidates).toHaveLength(1);
+    expect(second[0].candidates).toHaveLength(1);
+    expect(second[0].candidates[0].alias).toBe(first[0].candidates[0].alias);
+  });
+
+  it('web 摘要 citable=false；book 无 CFI citable=false；结果里无任何内部 ID', async () => {
+    const session = await seedSession('rs-8', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1', { cfiStart: undefined })] },
+      webResultsByQuery: { q2: [webHit('http://a.com')] },
+    });
+    const results = await executeSearchTurn(
+      {
+        session, turnIndex: 0,
+        calls: [
+          call('tu-1', 'search_books', { query: 'q1' }, 1),
+          call('tu-2', 'search_web', { query: 'q2' }, 2),
+        ],
+      },
+      deps,
+    );
+    expect(results[0].candidates[0].citable).toBe(false);
+    expect(results[1].candidates[0].citable).toBe(false);
+
+    const serialized = JSON.stringify(results);
+    expect(serialized).not.toMatch(/cand_/);
+    expect(serialized).not.toMatch(/cfi/i);
+    expect(serialized).not.toContain('actionId');
+  });
+});
+
+describe('executeSearchTurn · 取消', () => {
+  it('signal 已中止：未完成项落库为 failed，函数正常返回（不抛出）', async () => {
+    const session = await seedSession('rs-9', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+    const controller = new AbortController();
+    controller.abort();
+
+    const results = await executeSearchTurn(
+      {
+        session, turnIndex: 0,
+        calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)],
+        signal: controller.signal,
+      },
+      deps,
+    );
+
+    expect(results[0]).toMatchObject({ status: 'failed', rejection: { code: 'timeout' } });
+    const actionId = actionIdFor('rs-9', 0, 'search_books', { query: 'q1' }, 1);
+    const attempt = await registryStore.attemptById(actionId);
+    expect(attempt?.status).toBe('failed');
+  });
+});
+
+describe('rejectNotStarted', () => {
+  it('无 session 时的独立拒绝：research_not_started，预算为 0/0', () => {
+    const result = rejectNotStarted('tu-1');
+    expect(result).toMatchObject({
+      toolUseId: 'tu-1',
+      status: 'rejected',
+      rejection: { code: 'research_not_started' },
+      candidates: [],
+      budgetRemaining: { searchCalls: 0, pageReads: 0 },
+    });
+  });
+});

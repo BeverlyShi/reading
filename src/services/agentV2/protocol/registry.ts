@@ -144,3 +144,41 @@ export function parseAlias(alias: string): number | null {
   const n = Number(rest);
   return Number.isInteger(n) && n > 0 ? n : null;
 }
+
+// ── 检索工具边界闸 / 执行结果（BEV-371）───────────────────────────────────
+
+/**
+ * 结构化拒绝码。前五个（scope_violation..concurrency_limit）由 research/tools/toolGate.ts
+ * 的五道闸产出；research_not_started 是驱动器在没有 begin_research 陪伴时的独立拒绝；
+ * timeout/search_failed 用于 status='failed' 时说明技术性失败原因（同一个 RejectionCode
+ * 字段承载「模型可读的拒因」与「模型可读的失败原因」，二者共享同一种展示形状）。
+ */
+export type RejectionCode =
+  | 'scope_violation'
+  | 'source_forbidden'
+  | 'source_unavailable'
+  | 'duplicate_query'
+  | 'budget_exhausted'
+  | 'concurrency_limit'
+  | 'research_not_started'
+  | 'timeout'
+  | 'search_failed';
+
+/**
+ * search_books / search_web 单次调用的模型可见结果。模型可见面只有 alias/snippet/
+ * citable/source/locatorHint/budgetRemaining——candidateRef、actionId、resultId、chunkId、
+ * CFI 一律不出现在这里，那些字段只存在于登记簿（SearchCandidateRecord.sourceFacts）。
+ */
+export interface SearchToolResult {
+  toolUseId: string;
+  status: 'ok' | 'empty' | 'rejected' | 'failed';
+  rejection?: { code: RejectionCode; message: string };
+  candidates: Array<{
+    alias: string;
+    snippet: string;
+    citable: boolean;
+    source: string;
+    locatorHint?: string;
+  }>;
+  budgetRemaining: { searchCalls: number; pageReads: number };
+}

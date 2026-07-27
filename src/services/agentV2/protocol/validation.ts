@@ -2,9 +2,11 @@ import type { AnswerDraft, AnswerValidation, FinalAnswer } from './answer';
 import { isJsonRecord, isNonEmptyString, isStringArray, type JsonRecord } from './primitives';
 import type { PendingDecision, ProbeDecision } from './probe';
 import type {
+  RejectionCode,
   ResearchSessionV2,
   SearchAttemptRecord,
   SearchCandidateRecord,
+  SearchToolResult,
   TranscriptEntry,
 } from './registry';
 import type { ResearchPhaseResult } from './research';
@@ -465,5 +467,54 @@ export function assertSearchCandidateRecord(value: unknown): asserts value is Se
   record(candidate.sourceFacts, protocol);
   if (!Number.isInteger(candidate.aliasOrdinal) || Number(candidate.aliasOrdinal) < 1) {
     throw new ProtocolValidationError(protocol, 'aliasOrdinal must be a positive integer');
+  }
+}
+
+const REJECTION_CODES: RejectionCode[] = [
+  'scope_violation',
+  'source_forbidden',
+  'source_unavailable',
+  'duplicate_query',
+  'budget_exhausted',
+  'concurrency_limit',
+  'research_not_started',
+  'timeout',
+  'search_failed',
+];
+
+export function assertSearchToolResult(value: unknown): asserts value is SearchToolResult {
+  const protocol = 'SearchToolResult';
+  const result = record(value, protocol);
+  string(result.toolUseId, protocol, 'toolUseId');
+  if (!['ok', 'empty', 'rejected', 'failed'].includes(String(result.status))) {
+    throw new ProtocolValidationError(protocol, 'invalid status');
+  }
+  if (result.rejection !== undefined) {
+    const rejection = record(result.rejection, protocol);
+    if (!REJECTION_CODES.includes(rejection.code as RejectionCode)) {
+      throw new ProtocolValidationError(protocol, 'invalid rejection code');
+    }
+    string(rejection.message, protocol, 'rejection.message');
+  }
+  objectArray(result.candidates, protocol, 'candidates', value => {
+    const candidate = record(value, protocol);
+    string(candidate.alias, protocol, 'candidates.alias');
+    // snippet 允许空串：单轮聚合超出 TRANSCRIPT_TURN_MAX_CHARS 时，toolExecutor 会把低位
+    // candidate 的 snippet 裁成空串（保留 alias/source），不能用非空校验拦下这个合法状态。
+    if (typeof candidate.snippet !== 'string') {
+      throw new ProtocolValidationError(protocol, 'candidates.snippet must be a string');
+    }
+    if (typeof candidate.citable !== 'boolean') {
+      throw new ProtocolValidationError(protocol, 'candidates.citable must be boolean');
+    }
+    string(candidate.source, protocol, 'candidates.source');
+    optionalString(candidate.locatorHint, protocol, 'candidates.locatorHint');
+  });
+  const budgetRemaining = record(result.budgetRemaining, protocol);
+  if (
+    typeof budgetRemaining.searchCalls !== 'number'
+    || typeof budgetRemaining.pageReads !== 'number'
+  ) {
+    throw new ProtocolValidationError(protocol, 'invalid budgetRemaining');
   }
 }

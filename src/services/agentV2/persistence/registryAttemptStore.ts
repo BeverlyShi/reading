@@ -163,6 +163,28 @@ export async function seenResultIds(researchSessionId: string): Promise<Set<stri
   }
 }
 
+/**
+ * BEV-371：seenFingerprints 的「有效」口径——排除 rejected/failed 的尝试。被拒绝或技术
+ * 失败的查询必须允许模型换轮重试，否则一次预算/边界拒绝会把这个方向永久锁死。新增
+ * 独立函数而不改 seenFingerprints（全量口径）：后者已有测试与潜在调用点覆盖，
+ * 换口径会让「同 query 只要试过就不再算重复」这类既有语义静默改变。
+ */
+export async function seenEffectiveFingerprints(researchSessionId: string): Promise<Set<string>> {
+  const db = await agentDb();
+  if (!db) return new Set();
+  try {
+    const rows = await db.select<Array<{ query_fingerprint: string }>>(
+      `SELECT DISTINCT query_fingerprint FROM agent_search_attempts
+        WHERE research_session_id = ? AND status NOT IN ('rejected', 'failed')`,
+      [researchSessionId],
+    );
+    return new Set(rows.map(r => r.query_fingerprint));
+  } catch (e) {
+    console.warn('[agentV2] seenEffectiveFingerprints 失败:', e);
+    return new Set();
+  }
+}
+
 // ── 候选证据别名登记 ──────────────────────────────────────────────────────
 
 interface CandidateRow {
@@ -224,6 +246,26 @@ export async function candidateByAlias(
     return rows[0] ? rowToCandidate(rows[0]) : null;
   } catch (e) {
     console.warn('[agentV2] candidateByAlias 失败:', e);
+    return null;
+  }
+}
+
+/** BEV-371：同会话内按 result_id 定点查——检索结果复用判定（同一 chunk/url 被不同 query 搜回） */
+export async function candidateByResultId(
+  researchSessionId: string,
+  resultId: string,
+): Promise<SearchCandidateRecord | null> {
+  const db = await agentDb();
+  if (!db) return null;
+  try {
+    const rows = await db.select<CandidateRow[]>(
+      `SELECT ${CANDIDATE_COLUMNS} FROM agent_search_candidates
+        WHERE research_session_id = ? AND result_id = ? LIMIT 1`,
+      [researchSessionId, resultId],
+    );
+    return rows[0] ? rowToCandidate(rows[0]) : null;
+  } catch (e) {
+    console.warn('[agentV2] candidateByResultId 失败:', e);
     return null;
   }
 }

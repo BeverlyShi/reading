@@ -18,7 +18,8 @@ function stableStringify(value: unknown): string {
   return `{${keys.map(k => `${JSON.stringify(k)}:${stableStringify(record[k])}`).join(',')}}`;
 }
 
-function fnv1a(input: string): string {
+/** 导出供 research/toolExecutor.ts（BEV-371）派生 candidateRef 复用同一套哈希 */
+export function fnv1a(input: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < input.length; i++) {
     h ^= input.charCodeAt(i);
