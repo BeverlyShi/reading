@@ -30,7 +30,7 @@ description: 需求验收通过后的收尾流程：commit → push → 合入 m
    - 分支绑着 worktree（`git worktree list` 里出现）时不能直接删，先报告。
 6. **预览 app 切回 main**（app 跑在 `.claude/worktrees/_preview`，验收时往往停在刚被删的分支的 detached HEAD 上）：
    - 先查 `git -C .claude/worktrees/_preview status`；有未提交 WIP 就先 `git -C .claude/worktrees/_preview stash` 并告知用户。
-   - 然后 `pnpm run view main`（**必须带 `run`**，`pnpm view` 是 pnpm 的查包命令）。
+   - 然后 `pnpm sw main`。
    - src-tauri 没变动时 Vite HMR 会自动刷新，不用重启窗口；src-tauri 有变动则 tauri dev 自动重编译重启，提醒用户稍等即可。app 里分支切换器的列表下次展开时自然不再有已删分支。
 
 ## 收尾报告

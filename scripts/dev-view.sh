@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # 常驻预览：固定一个 _preview worktree 跑 Tauri dev，app 窗口一直开着；
-# 之后 pnpm view <分支> 只切换代码，Vite HMR 自动刷新界面，不重启 app。
+# 之后 pnpm sw <分支> 只切换代码，Vite HMR 自动刷新界面，不重启 app。
 # （src-tauri 有改动时 tauri dev 会自动重编译并重启窗口，稍慢但同样无需手动操作）
 #
-# 用法：pnpm view <分支名>   例：pnpm view canvas-dev
+# 用法：pnpm sw <分支名>   例：pnpm sw canvas-dev
+#（曾叫 pnpm run view：pre+view 撞名 preview 脚本被当作 pre 钩子劫持挂起，故改名，见 .npmrc）
 #
 # 注意事项：
 # - 预览 app 独占 1420 端口，跑着它时别再在别处 pnpm tauri dev
@@ -14,7 +15,7 @@ set -euo pipefail
 
 BRANCH="${1:-}"
 if [ -z "$BRANCH" ]; then
-  echo "用法: pnpm view <分支名>   例如: pnpm view canvas-dev" >&2
+  echo "用法: pnpm sw <分支名>   例如: pnpm sw canvas-dev" >&2
   exit 1
 fi
 

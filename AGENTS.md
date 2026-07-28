@@ -149,7 +149,7 @@ pnpm dev:branch <branch>
 # 常驻预览：想看某分支的运行效果时用这个，不要新起 dev 实例。
 # 固定 _preview worktree 常驻跑 app，重复执行只切代码（detached、不占分支），
 # HMR 秒级刷新、app 不重启。注意事项见 scripts/dev-view.sh 头注释。
-pnpm view <branch>
+pnpm sw <branch>
 
 # Local production build (unsigned)
 pnpm tauri build
