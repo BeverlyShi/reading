@@ -1,0 +1,154 @@
+/**
+ * semanticSearchService.test.ts — BEV-377 第二步：混合检索（RRF）+ 短文档直读
+ *
+ * 覆盖：
+ *   - rrfMerge 纯函数：交叠融合、互斥合并、空列表、同 chunkId 跨列表去重累加。
+ *   - 直读分流：短书（已索引字数 < 阈值）不调用 invoke('search_similar_chunks')，
+ *     直接返回全书 paragraph_chunks；长书正常走向量 + BM25 混合召回。
+ *   - 降级：search_chunks_fts 失败时降级为纯向量结果，不抛错。
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const { invokeMock, selectMock, embedQueryMock, getSiliconflowKeyMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  selectMock: vi.fn(),
+  embedQueryMock: vi.fn().mockResolvedValue([0.1, 0.2, 0.3]),
+  getSiliconflowKeyMock: vi.fn().mockResolvedValue('sk-test'),
+}));
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
+vi.mock('../db', () => ({ getDb: vi.fn().mockResolvedValue({ select: selectMock }) }));
+vi.mock('../embeddingService', () => ({
+  embedQuery: (...args: unknown[]) => embedQueryMock(...args),
+  getSiliconflowKey: (...args: unknown[]) => getSiliconflowKeyMock(...args),
+}));
+
+vi.mock('../rerankService', () => ({ rerankDocuments: vi.fn().mockResolvedValue([]) }));
+
+import { rrfMerge, searchSimilarChunks } from '../semanticSearchService';
+
+function paragraphRow(id: string, bookId: string, seq = 0) {
+  return {
+    id, book_id: bookId, chapter_chunk_id: `cc_${bookId}_000`, text: `text-${id}`,
+    char_count: 100, cfi_start: null, cfi_end: null, seq, chapter_title: '第一章', language: 'zh',
+  };
+}
+
+describe('rrfMerge', () => {
+  it('交叠融合：同一 chunkId 出现在两个列表时累加分数并排前', () => {
+    const vector = [{ chunkId: 'a' }, { chunkId: 'b' }, { chunkId: 'c' }];
+    const fts = [{ chunkId: 'b' }, { chunkId: 'd' }];
+    const merged = rrfMerge([vector, fts], 60);
+    expect(merged[0].chunkId).toBe('b'); // 两路都命中，分数最高
+    expect(merged.map(m => m.chunkId)).toEqual(expect.arrayContaining(['a', 'b', 'c', 'd']));
+    expect(merged).toHaveLength(4);
+  });
+
+  it('互斥合并：两个不相交列表合并后去重按各自 rank 排序', () => {
+    const vector = [{ chunkId: 'a' }, { chunkId: 'b' }];
+    const fts = [{ chunkId: 'x' }, { chunkId: 'y' }];
+    const merged = rrfMerge([vector, fts]);
+    expect(merged).toHaveLength(4);
+    // 各自 rank=0 的两个（a、x）分数相同且高于 rank=1 的（b、y）
+    expect(merged[0].rrfScore).toBe(merged[1].rrfScore);
+    expect(merged[2].rrfScore).toBe(merged[3].rrfScore);
+  });
+
+  it('空列表返回空数组', () => {
+    expect(rrfMerge([[], []])).toEqual([]);
+    expect(rrfMerge([])).toEqual([]);
+  });
+
+  it('去重：同一 chunkId 在同一列表内不会重复计分多次以外的异常（仅按出现位置计一次）', () => {
+    const vector = [{ chunkId: 'a' }];
+    const fts = [{ chunkId: 'a' }];
+    const merged = rrfMerge([vector, fts], 60);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].rrfScore).toBeCloseTo(1 / 61 + 1 / 61, 10);
+  });
+});
+
+describe('searchSimilarChunks · 直读分流与混合召回', () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    selectMock.mockReset();
+    embedQueryMock.mockClear();
+    getSiliconflowKeyMock.mockClear();
+  });
+
+  it('短书（已索引字数 < 阈值）直接全文直读，不调用 search_similar_chunks', async () => {
+    selectMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('SUM(char_count)')) return [{ total: 3000 }];
+      if (sql.includes('FROM paragraph_chunks p')) {
+        return [paragraphRow('p1', 'bShort', 0), paragraphRow('p2', 'bShort', 1)];
+      }
+      return [];
+    });
+
+    const hits = await searchSimilarChunks('bShort', '查询词', 5);
+
+    expect(hits).toHaveLength(2);
+    expect(hits.every(h => h.directRead)).toBe(true);
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(getSiliconflowKeyMock).not.toHaveBeenCalled();
+  });
+
+  it('长书（已索引字数 ≥ 阈值）并发调用向量 + BM25 两路，融合排序', async () => {
+    selectMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('SUM(char_count)')) return [{ total: 50_000 }];
+      if (sql.includes('FROM paragraph_chunks p')) {
+        return [paragraphRow('v1', 'bLong'), paragraphRow('f1', 'bLong')];
+      }
+      return [];
+    });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'search_similar_chunks') {
+        return { results: [{ chunkId: 'v1', score: 0.9 }], skipped: 0 };
+      }
+      if (cmd === 'search_chunks_fts') {
+        return { results: [{ chunkId: 'f1', score: 2.5 }] };
+      }
+      throw new Error(`unexpected invoke ${cmd}`);
+    });
+
+    const hits = await searchSimilarChunks('bLong', '查询词', 5);
+
+    expect(invokeMock).toHaveBeenCalledWith('search_similar_chunks', expect.objectContaining({ bookId: 'bLong' }));
+    expect(invokeMock).toHaveBeenCalledWith('search_chunks_fts', expect.objectContaining({ bookId: 'bLong', query: '查询词' }));
+    const ids = hits.map(h => h.chunk.id);
+    expect(ids).toEqual(expect.arrayContaining(['v1', 'f1']));
+    // 向量命中保留 cosine 分
+    expect(hits.find(h => h.chunk.id === 'v1')?.score).toBe(0.9);
+    // 纯 BM25 命中用 rrfScore 且标了 ftsRank
+    const ftsHit = hits.find(h => h.chunk.id === 'f1');
+    expect(ftsHit?.ftsRank).toBeGreaterThan(0);
+  });
+
+  it('search_chunks_fts 失败时降级为纯向量结果', async () => {
+    selectMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('SUM(char_count)')) return [{ total: 50_000 }];
+      if (sql.includes('FROM paragraph_chunks p')) {
+        return [paragraphRow('v1', 'bLong')];
+      }
+      return [];
+    });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'search_similar_chunks') {
+        return { results: [{ chunkId: 'v1', score: 0.9 }], skipped: 0 };
+      }
+      if (cmd === 'search_chunks_fts') {
+        throw new Error('fts backend down');
+      }
+      throw new Error(`unexpected invoke ${cmd}`);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const hits = await searchSimilarChunks('bLong', '查询词', 5);
+
+    expect(hits).toHaveLength(1);
+    expect(hits[0].chunk.id).toBe('v1');
+    expect(hits[0].score).toBe(0.9);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('BM25 检索失败'), expect.anything());
+    warn.mockRestore();
+  });
+});

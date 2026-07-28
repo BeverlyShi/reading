@@ -12,9 +12,13 @@
  * 2. 主题工作台入口补齐（useScopeIndexBackfill）— 补齐缺向量
  * 3. 阅读器打开兜底（useBookImportPipeline）— PDF/Article 无需，EPUB 低成本兜底
  *
+ * BEV-377 第二步：runBackfill 在补跑 embedding 之后，顺带补齐该书 chunk_fts（BM25 索引），
+ * 覆盖「分块写入时 chunk_fts 表尚未迁移到位」的老库场景；失败静默降级，不影响向量补跑结果。
+ *
  * 历史：原 useBookImportPipeline.ts 的核心逻辑纯搬家提取而来（BEV-300 向量化时机改造）。
  */
 
+import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { isTauri } from './env';
 import { annotateAllChapters, annotateChapterUnits } from './sentenceExtractor';
@@ -146,14 +150,22 @@ export async function runBackfill(bookId: string): Promise<void> {
     if (r === null) return; // 无 key，跳过
     const embeddingStatus = resolveEmbeddingStatus(key, r.fail);
     await updateEmbeddingStatus(bookId, embeddingStatus.status, embeddingStatus.model);
-    if (r.ok === 0 && r.fail === 0) return; // 无缺失，静默
-    if (r.fail > 0) {
+    if (r.ok === 0 && r.fail === 0) {
+      // 无缺失 embedding，静默；仍需继续走下方 BM25 补齐（两者互不依赖）
+    } else if (r.fail > 0) {
       console.warn(`[embedding] 补跑完成：成功 ${r.ok} / 失败 ${r.fail} 个 chunk`);
     } else {
       console.info(`[embedding] 补跑完成：补齐 ${r.ok} 个 chunk`);
     }
   } catch (e) {
     console.warn('[embedding] 补跑异常:', e);
+  }
+
+  // BEV-377 第二步：BM25（chunk_fts）幂等补齐，失败静默不影响向量补跑结果
+  try {
+    await invoke('backfill_chunk_fts', { bookId });
+  } catch (e) {
+    console.warn('[fts] chunk_fts 补跑异常:', e);
   }
 }
 

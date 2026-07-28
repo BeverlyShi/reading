@@ -570,4 +570,17 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       PRAGMA foreign_keys = ON;
     `,
   },
+  {
+    // v54: BEV-377 第二步——BM25 通路的 FTS5 虚表。tokens 为 jieba 预分词（写入/查询
+    // 共用 Rust fts::fts_tokenize，空格连接，见 write_chapter_phase1 / search_chunks_fts）。
+    // chunk_id/book_id 均设 UNINDEXED（只做过滤/回填键，不参与全文匹配）。
+    // 行的增删由 write_chapter_phase1 事务内同步维护（先删后插，幂等）；本迁移只建表，
+    // 不回填存量数据——存量补齐走 indexingService.runBackfill → backfill_chunk_fts 命令。
+    // IF NOT EXISTS（同 v50/v53 口径）：版本被回退重放时（见 migration.v52.test.ts 的漂移
+    // 修复场景）必须能安全重跑不报错。
+    version: 54,
+    sql: `
+      CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(tokens, chunk_id UNINDEXED, book_id UNINDEXED);
+    `,
+  },
 ];

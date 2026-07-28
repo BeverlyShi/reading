@@ -4,6 +4,7 @@ use sqlx::{Acquire, Row};
 use tauri::State;
 use tauri_plugin_sql::{DbInstances, DbPool};
 
+mod fts;
 mod preview;
 mod transcribe;
 mod vector;
@@ -92,6 +93,21 @@ struct ChunkEmbeddingInput {
 }
 
 
+/// chunk_fts（BEV-377 第二步 FTS5 虚表）是否已就绪。迁移由前端 db.ts 在 getDb 时
+/// 驱动，与 Rust 写入命令的调用时序解耦（正常时序迁移先行，但仍需防御老库场景）。
+async fn chunk_fts_table_exists(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+) -> Result<bool, String> {
+    let row = sqlx::query("SELECT name FROM sqlite_master WHERE type='table' AND name='chunk_fts'")
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    if row.is_none() {
+        eprintln!("[fts] chunk_fts 表不存在，跳过本次 FTS 写入（等待迁移完成）");
+    }
+    Ok(row.is_some())
+}
+
 /// 原子写入一章的语义分块数据（chapter_chunk + paragraph_chunks + sentences）
 /// 替代旧的 write_sentences_batch，支持三层数据结构
 #[tauri::command]
@@ -110,8 +126,26 @@ async fn write_chapter_phase1(
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let now = chrono_millis();
 
+    // BEV-377 第二步：chunk_fts（FTS5 虚表）可能尚未迁移到位（老库 v54 迁移在前端
+    // getDb 时才跑）。护栏：表不存在则本次跳过全部 FTS 读写，不让分块写入回滚。
+    let fts_available = chunk_fts_table_exists(&mut tx).await?;
+
     // 1. 删除该章旧数据（幂等，支持重跑）
-    //    先删 sentences（引用 paragraph_chunks），再删 paragraph_chunks，再删 chapter_chunks
+    //    先删 chunk_fts（依赖 paragraph_chunks 行还在，须在删 paragraph_chunks 之前）、
+    //    再删 sentences（引用 paragraph_chunks）、paragraph_chunks，最后 chapter_chunks
+    if fts_available {
+        sqlx::query(
+            "DELETE FROM chunk_fts WHERE chunk_id IN \
+             (SELECT id FROM paragraph_chunks WHERE chapter_chunk_id IN \
+              (SELECT id FROM chapter_chunks WHERE book_id = ? AND chapter_href = ?))"
+        )
+        .bind(&chapter_chunk.book_id)
+        .bind(&chapter_chunk.chapter_href)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+
     sqlx::query(
         "DELETE FROM sentences WHERE book_id = ? AND chapter_href = ?"
     )
@@ -183,6 +217,18 @@ async fn write_chapter_phase1(
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
+
+        if fts_available {
+            sqlx::query(
+                "INSERT INTO chunk_fts (tokens, chunk_id, book_id) VALUES (?, ?, ?)"
+            )
+            .bind(fts::fts_tokenize(&pc.text))
+            .bind(&pc.id)
+            .bind(&pc.book_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
     }
 
     // 4. 插入 sentences（带 chunk_id / seq_in_chunk）
@@ -365,6 +411,129 @@ async fn search_similar_chunks(
 
     let DbPool::Sqlite(pool) = db;
     search_similar_in_pool(pool, &book_id, &query_embedding, top_k).await
+}
+
+// ── BEV-377 第二步：BM25（FTS5）检索通路 ─────────────────────────────────────
+// 与向量检索并列的第二路召回，二者经 RRF 在前端融合。分词/建表见 fts 模块 +
+// v54 迁移；这里只管查询与存量补齐，静默降级风格与向量检索一致（表/语法异常
+// 不算连接级故障，返回空结果而非 Err）。
+
+/// FTS 检索结果：命中 + score（bm25 排名转正，越大越相关，与 cosine 口径一致）。
+#[derive(Serialize)]
+struct FtsSearchResult {
+    results: Vec<ChunkScore>,
+}
+
+/// BM25 全文检索：query 经 fts_tokenize 分词后按 OR 拼 MATCH 表达式检索该书的 chunk_fts。
+/// 空 tokens / 表不存在 / MATCH 语法出错均返回空结果（不视为连接级故障，不 Err）。
+#[tauri::command]
+async fn search_chunks_fts(
+    db_instances: State<'_, DbInstances>,
+    book_id: String,
+    query: String,
+    top_k: i64,
+) -> Result<FtsSearchResult, String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+    let DbPool::Sqlite(pool) = db;
+
+    let tokens = fts::fts_tokenize(&query);
+    if tokens.is_empty() || top_k <= 0 {
+        return Ok(FtsSearchResult { results: Vec::new() });
+    }
+
+    // 各 token 用双引号包裹（FTS5 短语语法），OR 连接——防查询词里混入 FTS5
+    // 语法保留字符（如 "-"、"*"）时整条 MATCH 表达式解析失败。
+    let match_expr = tokens
+        .split(' ')
+        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+
+    let rows = match sqlx::query(
+        "SELECT chunk_id, bm25(chunk_fts) AS rank FROM chunk_fts \
+         WHERE book_id = ?1 AND chunk_fts MATCH ?2 ORDER BY rank LIMIT ?3",
+    )
+    .bind(&book_id)
+    .bind(&match_expr)
+    .bind(top_k)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(e) => {
+            eprintln!("[fts] search_chunks_fts 降级为空（表未就绪或 MATCH 语法异常）: {e}");
+            return Ok(FtsSearchResult { results: Vec::new() });
+        }
+    };
+
+    let results = rows
+        .into_iter()
+        .map(|row| {
+            let chunk_id: String = row.get("chunk_id");
+            let rank: f64 = row.get("rank");
+            ChunkScore {
+                chunk_id,
+                score: -rank as f32, // bm25 越小越相关，取负让越大越相关（对齐 cosine 口径）
+            }
+        })
+        .collect();
+
+    Ok(FtsSearchResult { results })
+}
+
+/// 存量补齐：为已建库但尚未有 chunk_fts 行的 paragraph_chunks 补插分词记录。
+/// 幂等（`NOT IN` 已有 chunk_id）；表不存在返回 0（等待迁移，不报错）。
+#[tauri::command]
+async fn backfill_chunk_fts(
+    db_instances: State<'_, DbInstances>,
+    book_id: String,
+) -> Result<usize, String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+    let DbPool::Sqlite(pool) = db;
+
+    let table_exists = sqlx::query(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='chunk_fts'"
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?
+    .is_some();
+    if !table_exists {
+        return Ok(0);
+    }
+
+    let rows = sqlx::query(
+        "SELECT id, text FROM paragraph_chunks \
+         WHERE book_id = ?1 AND id NOT IN (SELECT chunk_id FROM chunk_fts WHERE book_id = ?1)",
+    )
+    .bind(&book_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let mut inserted = 0usize;
+    for row in &rows {
+        let chunk_id: String = row.get("id");
+        let text: String = row.get("text");
+        sqlx::query("INSERT INTO chunk_fts (tokens, chunk_id, book_id) VALUES (?, ?, ?)")
+            .bind(fts::fts_tokenize(&text))
+            .bind(&chunk_id)
+            .bind(&book_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        inserted += 1;
+    }
+    tx.commit().await.map_err(|e| e.to_string())?;
+
+    Ok(inserted)
 }
 
 // ── BEV-295：簇向量（cluster_embeddings）写入与检索 ──────────────────────────
@@ -1227,6 +1396,8 @@ pub fn run() {
             write_chapter_phase1,
             write_chunk_embeddings_batch,
             search_similar_chunks,
+            search_chunks_fts,
+            backfill_chunk_fts,
             write_cluster_embeddings_batch,
             search_similar_clusters,
             fork_canvas_node,
