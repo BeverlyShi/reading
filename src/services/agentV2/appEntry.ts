@@ -51,7 +51,7 @@ import { createProductionAnswerV2, createProductionResearcherLoop } from './appE
 import { startAgentTask, type AgentController } from './controller';
 import { createDefaultGenerator, maintainRollingSummary } from './summary';
 import { AgentV2TraceEventSink, traceV2TurnStart } from './traceAdapter';
-import type { AgentEventSink, AgentWorkflowServices } from './services';
+import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from './services';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 import type { BookContext, Citation, SendMessageCallbacks } from '../aiChatService';
 import type { WebCitation } from '../citationLocator';
@@ -202,24 +202,26 @@ function buildV1Citations(evidence: Evidence[]): { citations: Citation[]; webCit
   return { citations, webCitations };
 }
 
-function blockedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_blocked' }>): string {
+/** 供 appResume.ts（P2-7 断点恢复编排）复用，落库文案须与交付给 UI 的同源，不重复定义 */
+export function blockedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_blocked' }>): string {
   const retry = event.blocked.retryable ? '\n\n可点击「重新回答」重试。' : '';
   return `本次研究受阻，无法交付可靠回答。\n\n原因：${event.blocked.message}${retry}`;
 }
 
-function failedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_failed' }>): string {
+export function failedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_failed' }>): string {
   return `本次回答失败：${event.failure.message}`;
 }
 
-const CANCELLED_MESSAGE = '本次任务已取消。';
+export const CANCELLED_MESSAGE = '本次任务已取消。';
 
 /**
  * fire-and-forget 触发一次滚动摘要维护（P1-6）：只在 assistant turn 真正落库成功后调用——
  * 落库失败时近期原文未包含本轮回答，此时维护没有意义。绝不 await：`maintainRollingSummary`
  * 内部已捕获全部失败并落 failed 状态，不会抛出，但仍保留摘要维护绝不阻塞交付的底线。
  * blocked/failed/cancelled 三个终态不触发——失败轮不值得再花一次模型调用去摘要。
+ * 供 appResume.ts 复用——恢复路径同样在 completed/partial 落库后触发摘要维护。
  */
-function triggerSummaryMaintenance(conversationId: string): void {
+export function triggerSummaryMaintenance(conversationId: string): void {
   void maintainRollingSummary(conversationId, {
     loadRecentTurns,
     loadRollingSummary,
@@ -227,6 +229,25 @@ function triggerSummaryMaintenance(conversationId: string): void {
     markSummaryFailed: (id) => markRollingSummaryStatus(id, 'failed'),
     generate: createDefaultGenerator(),
   });
+}
+
+/**
+ * 生产 services 装配（BEV-375：probe 仍走 v1；research/answer 收窄为 researcherLoop + answerV2，
+ * v1 研究环/作答固定阶段链已下线）。抽成独立函数供 appResume.ts（P2-7 断点恢复编排）复用——
+ * 恢复路径与 sendMessageV2 需要同款生产装配，两处各写一份会漂移。
+ */
+export function buildProductionServices(
+  repository: AgentRepository,
+  eventSink: AgentEventSink,
+): AgentWorkflowServices {
+  return {
+    probe: createProbeService(),
+    answer: createAnswerService(),
+    repository,
+    eventSink,
+    researcherLoop: createProductionResearcherLoop({ repository, eventSink }),
+    answerV2: createProductionAnswerV2(),
+  };
 }
 
 export interface SendMessageV2Options {
@@ -399,14 +420,7 @@ export async function sendMessageV2(
     // 是 investigate 分支唯一的路径（workflowActors.ts 的 research actor 在其缺失时抛出
     // 明确错误）。probe 仍走 v1（探测阶段未受影响）；answer 收窄为 direct + finalize
     // （finalize 是纯代码渲染，非 v1 专属，见 answer/answerService.ts 头注释）。
-    const services: AgentWorkflowServices = {
-      probe: createProbeService(),
-      answer: createAnswerService(),
-      repository,
-      eventSink,
-      researcherLoop: createProductionResearcherLoop({ repository, eventSink }),
-      answerV2: createProductionAnswerV2(),
-    };
+    const services: AgentWorkflowServices = buildProductionServices(repository, eventSink);
 
     void (async () => {
       try {

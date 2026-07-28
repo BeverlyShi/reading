@@ -138,4 +138,13 @@ export class InMemoryAgentRepository implements AgentRepository {
     }
     return ids.map(id => all.get(id)).filter((t): t is ConversationTurn => t !== undefined);
   }
+
+  /** P2-7：appResume.ts 测试用——未落终态的任务，按 createdAt 升序，与 SqlAgentRepository 同款语义 */
+  async listUnfinishedTasks(opts?: { createdAfter?: string }): Promise<FrozenTask[]> {
+    const cutoffMs = opts?.createdAfter ? Date.parse(opts.createdAfter) : undefined;
+    return [...this.tasks.values()]
+      .filter(task => !this.terminals.has(task.taskId))
+      .filter(task => cutoffMs === undefined || Date.parse(task.createdAt) >= cutoffMs)
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  }
 }
