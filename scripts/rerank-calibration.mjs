@@ -145,6 +145,10 @@ for (let i = 0; i < questions.length; i++) {
     .map((r) => ({ score: r.relevance_score, chunk: candidates[r.index] }));
 
   const top3 = ranked.slice(0, 3);
+  // BEV-377 判据相对化实验：记录候选池分数分布（中位数），
+  // 用于区分「整池低但 top1 突出」（比喻/别名正例）与「整池均匀地低」（真负例）
+  const allScores = ranked.map((r) => r.score).sort((a, b) => a - b);
+  const median = allScores[Math.floor(allScores.length / 2)];
   const rec = {
     id: q.id,
     group: q.group,
@@ -152,13 +156,15 @@ for (let i = 0; i < questions.length; i++) {
     rerankTop1: ranked[0].score,
     rerankTop3Mean: top3.reduce((s, r) => s + r.score, 0) / top3.length,
     rerankTop3: top3.map((r) => Number(r.score.toFixed(4))),
+    rerankMedian: Number(median.toFixed(6)),
+    top1OverMedian: median > 0 ? Number((ranked[0].score / median).toFixed(1)) : null,
     cosineTop1: candidates[0].cos,
     top1Book: ranked[0].chunk.book,
     top1Preview: ranked[0].chunk.text.slice(0, 60).replace(/\n/g, ' '),
   };
   results.push(rec);
   console.log(
-    `${q.id} [${q.group}] rerank_top1=${rec.rerankTop1.toFixed(3)} top3均值=${rec.rerankTop3Mean.toFixed(3)} cos_top1=${rec.cosineTop1.toFixed(3)}  ${q.q.slice(0, 24)}`,
+    `${q.id} [${q.group}] rerank_top1=${rec.rerankTop1.toFixed(3)} top3均值=${rec.rerankTop3Mean.toFixed(3)} 中位=${rec.rerankMedian.toFixed(4)} top1/中位=${rec.top1OverMedian ?? '∞'}  ${q.q.slice(0, 22)}`,
   );
 }
 
