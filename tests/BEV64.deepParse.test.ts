@@ -60,7 +60,7 @@ vi.mock('../src/services/env', () => ({
 
 import { buildParagraphChunksFromText, CHUNK_CONFIG } from '../src/services/chunkingService';
 import { extractChapters } from '../src/services/deepParse/chapterExtractor';
-import { annotateChapterUnits } from '../src/services/sentenceExtractor';
+import { annotateChapterUnits, extractSentencesFromText } from '../src/services/sentenceExtractor';
 import type { Sentence } from '../src/types/mindmap';
 import type { Book } from '../src/types/book';
 import type { ChapterUnit } from '../src/services/deepParse/chapterExtractor';
@@ -136,65 +136,59 @@ describe('buildParagraphChunksFromText', () => {
     expect(paragraphChunks.length).toBeGreaterThanOrEqual(2);
   });
 
+  // BEV-377：分节边界改由 extractSentencesFromText 在提取阶段精确记录
+  // （sectionIndex），buildParagraphChunksFromText 不再接受 rawText 做事后标题探测。
   it('含 Markdown 标题时按标题产生 chunk 边界', () => {
-    const sentences = [
-      makeSentence(0, '长期压力会让身体保持警觉。'),
-      makeSentence(1, '这会影响睡眠质量。'),
-      makeSentence(2, '第一步是建立稳定的睡前流程。'),
-      makeSentence(3, '第二步是减少睡前刺激。'),
-    ];
+    const sectionOneSentence = '甲'.repeat(200) + '。';
+    const sectionTwoSentence = '乙'.repeat(200) + '。';
     const rawText = [
       '## 压力与睡眠',
-      sentences[0].text,
-      sentences[1].text,
+      sectionOneSentence,
+      sectionOneSentence,
       '',
       '## 行为改变策略',
-      sentences[2].text,
-      sentences[3].text,
+      sectionTwoSentence,
+      sectionTwoSentence,
     ].join('\n');
 
-    const { paragraphChunks } =
-      buildParagraphChunksFromText(sentences, 'book-1', 'cc_book1_001', rawText);
+    const sentences = extractSentencesFromText(rawText, 'book-1', 'ch1.xhtml', 'article');
+    const { paragraphChunks } = buildParagraphChunksFromText(sentences, 'book-1', 'cc_book1_001');
 
     expect(paragraphChunks).toHaveLength(2);
-    expect(paragraphChunks[0].text).toContain(sentences[0].text);
-    expect(paragraphChunks[0].text).not.toContain(sentences[2].text);
-    expect(paragraphChunks[1].text).toContain(sentences[2].text);
+    expect(paragraphChunks[0].text).toContain('甲');
+    expect(paragraphChunks[0].text).not.toContain('乙');
+    expect(paragraphChunks[1].text).toContain('乙');
   });
 
-  it('含短标题和全大写标题时按标题产生 chunk 边界', () => {
-    const sentences = [
-      makeSentence(0, '压力会改变注意力分配。'),
-      makeSentence(1, '睡眠不足会进一步放大压力。'),
-      makeSentence(2, '最后需要回到可执行的日常节律。'),
-    ];
+  it('含中文编号标题和全大写标题时按标题产生 chunk 边界', () => {
+    const sectionOneSentence = '甲'.repeat(200) + '。';
+    const sectionTwoSentence = '乙'.repeat(200) + '。';
     const rawText = [
-      '压力如何影响身体',
-      sentences[0].text,
+      '第一节 压力如何影响身体',
+      sectionOneSentence,
+      sectionOneSentence,
       '',
       'CONCLUSION',
-      sentences[1].text,
-      sentences[2].text,
+      sectionTwoSentence,
+      sectionTwoSentence,
     ].join('\n');
 
-    const { paragraphChunks } =
-      buildParagraphChunksFromText(sentences, 'book-1', 'cc_book1_001', rawText);
+    const sentences = extractSentencesFromText(rawText, 'book-1', 'ch1.xhtml', 'article');
+    const { paragraphChunks } = buildParagraphChunksFromText(sentences, 'book-1', 'cc_book1_001');
 
     expect(paragraphChunks).toHaveLength(2);
-    expect(paragraphChunks[0].text).toContain(sentences[0].text);
-    expect(paragraphChunks[0].text).not.toContain(sentences[1].text);
-    expect(paragraphChunks[1].text).toContain(sentences[1].text);
+    expect(paragraphChunks[0].text).toContain('甲');
+    expect(paragraphChunks[0].text).not.toContain('乙');
+    expect(paragraphChunks[1].text).toContain('乙');
   });
 
-  it('传入无标题原文时保持长度 fallback 行为', () => {
+  it('无分节信息（sectionIndex 缺省）时保持长度 fallback 行为', () => {
     const sentences = [
       makeSentence(0, '这是第一句话。'),
       makeSentence(1, '这是第二句话。'),
       makeSentence(2, '这是第三句话。'),
     ];
-    const rawText = sentences.map((s) => s.text).join('\n');
-    const { paragraphChunks } =
-      buildParagraphChunksFromText(sentences, 'book-1', 'cc_book1_001', rawText);
+    const { paragraphChunks } = buildParagraphChunksFromText(sentences, 'book-1', 'cc_book1_001');
 
     expect(paragraphChunks).toHaveLength(1);
   });

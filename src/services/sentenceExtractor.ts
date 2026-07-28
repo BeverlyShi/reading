@@ -18,6 +18,7 @@ import {
   buildParagraphChunksFromText,
   estimateCharCount,
   isChapterTooShort,
+  isTextHeadingLine,
   makeChapterChunkId,
 } from './chunkingService';
 import type { ChapterUnit } from './deepParse/chapterExtractor';
@@ -81,6 +82,55 @@ interface DomMatch {
   endNode: Text;
   endOffset: number;
   text: string;
+  /** 该句所属的分节序号（由标题边界元素递增得到） */
+  sectionIndex: number;
+}
+
+// ── 分节边界探测（h1–h4）────────────────────────────────────────────────────
+
+const SECTION_HEADING_TAGS = ['h1', 'h2', 'h3', 'h4'];
+
+/**
+ * 预扫描章节 DOM，判定哪些标题级别（h1–h4）应作为分节硬边界。
+ *
+ * 规则：某级标题若整章只出现 1 次，且是文档中首个含非空文本的元素
+ * （典型的孤立章标题，例如 `<h1>第三章</h1>` 后紧跟正文），则该级不计入边界；
+ * 其余在章节中出现过的 h1–h4 级别均计入边界集合。全无 h1–h4 时返回空集。
+ */
+export function resolveSectionHeadingLevels(doc: Document): Set<string> {
+  const body = doc.body;
+  if (!body) return new Set();
+
+  const counts: Record<string, number> = { h1: 0, h2: 0, h3: 0, h4: 0 };
+  let firstContentTag: string | null = null;
+  let firstContentSeen = false;
+
+  const walker = doc.createTreeWalker(body, NodeFilter.SHOW_ELEMENT, null);
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    const el = node as Element;
+    const tag = el.tagName.toLowerCase();
+    if (SECTION_HEADING_TAGS.includes(tag)) {
+      counts[tag]++;
+    }
+    if (!firstContentSeen) {
+      const hasOwnText = Array.from(el.childNodes).some(
+        (n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim().length > 0,
+      );
+      if (hasOwnText) {
+        firstContentSeen = true;
+        firstContentTag = tag;
+      }
+    }
+  }
+
+  const result = new Set<string>();
+  for (const tag of SECTION_HEADING_TAGS) {
+    if (counts[tag] === 0) continue;
+    if (counts[tag] === 1 && tag === firstContentTag) continue; // 孤立章标题，不作为分节边界
+    result.add(tag);
+  }
+  return result;
 }
 
 // 导出供单测直接调用（不依赖 Tauri / 真实 epub 环境）
@@ -92,16 +142,26 @@ export function extractSentencesFromItem(
   const doc: Document | null = item.document ?? null;
   if (!doc || !doc.body) return [];
 
+  const boundaryLevels = resolveSectionHeadingLevels(doc);
+
   const walker = doc.createTreeWalker(
     doc.body,
-    NodeFilter.SHOW_TEXT,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
     null,
   );
 
   const rawMatches: DomMatch[] = [];
+  let currentSection = 0;
 
-  let textNode: Text | null;
-  while ((textNode = walker.nextNode() as Text | null)) {
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const tag = (node as Element).tagName.toLowerCase();
+      if (boundaryLevels.has(tag)) currentSection++;
+      continue;
+    }
+
+    const textNode = node as Text;
     const text = textNode.textContent ?? '';
     if (!text.trim()) continue;
 
@@ -124,6 +184,7 @@ export function extractSentencesFromItem(
         endNode: textNode,
         endOffset: end,
         text: sentenceText,
+        sectionIndex: currentSection,
       });
     }
   }
@@ -135,6 +196,7 @@ export function extractSentencesFromItem(
     endNode: next.endNode,
     endOffset: next.endOffset,
     text: prev.text + next.text,
+    sectionIndex: prev.sectionIndex,
   }));
 
   const sentences: Sentence[] = [];
@@ -161,6 +223,7 @@ export function extractSentencesFromItem(
         createdAt: now,
         chunkId: null,    // 由 buildParagraphChunks 回填
         seqInChunk: null, // 由 buildParagraphChunks 回填
+        sectionIndex: m.sectionIndex,
       });
     } catch {
       // cfiFromRange 失败（跨节点边界等情况）→ 静默跳过
@@ -377,6 +440,8 @@ export async function annotateChapterWithChunks(
 interface TextMatch {
   ref: string;
   text: string;
+  /** 该句所属的分节序号（由标题行递增得到） */
+  sectionIndex: number;
 }
 
 export function extractSentencesFromText(
@@ -396,25 +461,36 @@ export function extractSentencesFromText(
       ? text.split(/\n\n+/).map((t, i) => ({ text: t, ref: `para:${i}` }))
       : [{ text, ref: positionRef }];
 
+  // 分节边界跨 segment（page/para）持续累计，用标题行判定（白名单版 isTextHeadingLine）递增
+  let currentSection = 0;
+
   for (const { text: segText, ref } of segments) {
-    const protectedText = protectDecimalPoints(segText);
     const rawMatches: TextMatch[] = [];
 
-    SENTENCE_PATTERN.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = SENTENCE_PATTERN.exec(protectedText)) !== null) {
-      const start = match.index;
-      const end = match.index + match[0].length;
-      // 从原始文本（未做占位替换）取子串，保留真实小数点
-      const sentenceText = segText.slice(start, end).trim();
-      if (!sentenceText) continue;
-      rawMatches.push({ ref, text: sentenceText });
+    // 断句正则不跨行匹配（字符类排除 \n\r），逐行处理不影响切句结果，
+    // 只是额外在行粒度上判定标题行来维护 currentSection。
+    const lines = segText.split(/\r?\n/);
+    for (const line of lines) {
+      if (isTextHeadingLine(line)) currentSection++;
+
+      const protectedLine = protectDecimalPoints(line);
+      SENTENCE_PATTERN.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = SENTENCE_PATTERN.exec(protectedLine)) !== null) {
+        const start = match.index;
+        const end = match.index + match[0].length;
+        // 从原始文本（未做占位替换）取子串，保留真实小数点
+        const sentenceText = line.slice(start, end).trim();
+        if (!sentenceText) continue;
+        rawMatches.push({ ref, text: sentenceText, sectionIndex: currentSection });
+      }
     }
 
     // 短句并入相邻句（与 DOM 路径共用同一合并逻辑）
     const merged = mergeShortMatches<TextMatch>(rawMatches, (prev, next) => ({
       ref: prev.ref,
       text: prev.text + next.text,
+      sectionIndex: prev.sectionIndex,
     }));
 
     for (const m of merged) {
@@ -428,6 +504,7 @@ export function extractSentencesFromText(
         createdAt: now,
         chunkId: null,
         seqInChunk: null,
+        sectionIndex: m.sectionIndex,
       });
     }
   }
@@ -471,7 +548,6 @@ export async function annotateChapterUnits(
       rawSentences,
       bookId,
       chapterChunkId,
-      text,
     );
 
     try {

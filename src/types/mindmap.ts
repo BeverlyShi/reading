@@ -48,6 +48,8 @@ export interface Sentence {
   chunkId: string | null;
   /** 句子在所属 chunk 内的顺序序号（v6 新增，旧数据为 null） */
   seqInChunk: number | null;
+  /** 句子所属的分节序号（提取时精确记录，仅内存传递（分块用），不落库） */
+  sectionIndex?: number;
 }
 
 export interface ChapterReadStatus {
