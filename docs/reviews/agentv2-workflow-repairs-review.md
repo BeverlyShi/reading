@@ -144,3 +144,65 @@ if (state === 'failed') {
 ## 总结
 
 Blocker 2 处（appResume 缺失终态兜底可致整批恢复队列挂死；滚动摘要增量判据方向性错误导致长期记忆持续被重建丢弃），Major 4 处（P0-2 兜底路径未落记忆的回归、decisionStore 单卡位冲突、P0-1 文档被本分支自己的后续提交打脸、P0-2 验收测试未完整覆盖），Minor 1 处（saveMessage stale 标记范围过宽，P3-9 结论存疑）。P1-3/4/5 记忆写入面三修与 P3-9 死代码清理这两块实现质量扎实，未发现问题；P1-6 摘要接线与 P2-7 恢复编排两块**方案本身合理但实现存在会直接抵消预期收益的缺陷**，建议在合并前修复发现 1、2，其余可作为后续小修跟进。
+
+---
+
+## 复审 fd85849
+
+`git show fd85849`（12 files, +617/-46）针对上述 7 条发现的修复轮。逐条判定如下；判定前均已对照当前 HEAD 源码重新精读，并跑过受影响测试（`vitest run` 相关 6 个文件 41/41 通过，全量 `agentV2` 目录 484/484 通过）与 `tsc --noEmit`（无新增类型错误）。
+
+### 逐条判定
+
+**发现 1（appResume 缺失终态事件缺失兜底）—— `FIXED`**
+
+新增 `terminalFallback.ts` 把 `controller.subscribe` + `setTimeout` 兜底抽成 `attachTerminalFallback(controller, handlers)` 共用实现，`appResume.ts:249-253` 在“非 awaiting、进入串行等待终态”分支接入。`appResume.test.ts` 新增的 `LoadTaskThrowsInPersistTerminalRepository` 用例是**真实端到端**验证：真实 `workflowMachine`/真实 `resumeAgentTask`/真实 `persistTerminalState`，第二次 `loadTask` 命中残余错误路径抛错、事件从未发出，断言 `resumeOneTask` 仍靠兜底 resolve、`nextTask` 不被拖死（`result` 为 `{resumed:2, expired:0, failed:0}`，`answerDirect` 确实为 `nextTask` 调用过一次）。这是我上一轮点名要求的确切场景，测试质量达标。
+
+**发现 2（`isSummaryStale` 判据范围错误，增量路径不可达）—— `FIXED`**
+
+`maintenance.ts:86-99` 改为先用 `existing.coveredThroughMessageId` 把 `olderTurns` 切成「已覆盖段 `coveredSegment`」与「新移出段 `evictedTurns`」，`isSummaryStale` 只拿 `coveredSegment` 比对（101 行），不再拿会随会话增长而持续变化的全量 `olderTurns`。手工推导两轮维护的数值流验证：第二轮 `coveredSegment` 恰好等于第一轮落库时用于算 `sourceHash` 的那份 `olderTurns`（内容未变 → hash 相同 → 不 stale），增量分支正确触发，`evictedTurns` 只含新增部分。新增回归测试「既有摘要 + 会话自然增长（无编辑）→ 增量路径」直接断言 `prev` 非 null、`evictedTurns.length === olderGrown.length - olderTurns.length`，测试本身能在旧代码上失败（旧逻辑下这个场景会被判 stale 走重建、`prev` 会是 `null`）——是有效回归用例，非同义反复。
+
+Off-by-one 检查：`idx = olderTurns.findIndex(coveredThroughMessageId)`，`coveredSegment = slice(0, idx+1)`（含该消息本身，正确——它是「已覆盖到」的边界，含义是闭区间）、`evictedTurns = slice(idx+1)`（不重不漏）。`idx < 0`（`coveredThroughMessageId` 已滑出本次 60 条加载窗口）时的选择是保守方向：`coveredSegment` 留空 → 因 `coveredSegment.length > 0` 的守卫而跳过 stale 判断（不重建），`evictedTurns` 退化为全量 `olderTurns`（可能把已覆盖过的部分重新喂给生成器，浪费一点 token，但 `applySummaryPatch` 各数组字段都做了去重 upsert，不会因此损坏摘要状态）——是「精度 vs 安全」的合理取舍，且原有 stale-重建测试（篡改已覆盖消息内容）核对过仍然通过，未被这次改动破坏。
+
+**发现 3（P0-2 兜底路径未落记忆）—— `FIXED`**
+
+已随发现 1/6 的 `terminalFallback.ts` 统一实现一并解决：`appEntry.ts:448-455` 的 `onFailed`/`onCancelled` 均改为调用 `persistThenSettle(...)`（先落一条同口径的 assistant 说明再 settle），不再是裸 `settle(...)`；`appResume.ts:251-252` 同理接入本文件自己的 `persistThenSettle`（局部版本，签名少一个 UI 回调参数，但同样先落库再 settle）。`appEntryTerminalFallback.test.ts` 与 `appResume.test.ts` 的新增用例都断言了「落库文案 === 兜底交付文案」，覆盖到位。
+
+**发现 4（decisionStore 单卡位клобber）—— `PARTIAL`**
+
+`appResume.ts` 侧：新增 `decisionPresented` 标志 + `resumeOneTask` 第四参数 `allowPresentDecision`，本轮恢复扫描内多个 `awaiting_*` 任务只有第一个会 `bind`+`present`，其余保持后台运行、不碰 decisionStore（新增测试验证 taskB 仍在 `awaiting_clarification`、未被取消、只是没弹卡）——**这个子场景（同一次恢复扫描内的相互顶卡）已经解决**，且方式合理：跳过而非静默丢弃或强行排队，任务本身不受影响，下次启动扫描会重新有机会弹卡。
+
+但发现 4 原文还点出了第二个子场景：`resumeUnfinishedAgentTasks()` 是 `App.tsx` 里 `void` 掉的 fire-and-forget，扫描/续跑期间用户完全可能对**另一本书**发一条新消息，`sendMessageV2`（appEntry.ts:444）的 `decisionStore.bind(controller)` 依然是无条件执行——如果此刻某个恢复任务的决策卡正显示着，会被新消息的 `bind()` 顶掉，行为未变，只是 `agentDecisionStore.ts` 新增的 `bind()` 顶卡逻辑现在会 `console.warn` 记一笔（可观测性提升，不改变结果）。这正是提交信息里坦率写的「TODO」，也是复审要求里点名要判断的「appResume 只 present 首个 awaiting」——按其字面只解决了 appResume 内部的多任务竞争，跨模块（恢复中 vs 新消息）的竞争仍是已知、已记录的遗留项，不构成新问题，但不能算 `FIXED`，判 `PARTIAL`。
+
+**发现 5（文档自我打脸）—— `FIXED`**
+
+`agent-v2.md:132-141` 按预期改写：删除已失实的第 1/2 条，保留仍属实的 `answer_stream` 一条，标题与正文都加了「resume/滚动摘要已于本分支接线」的说明并指回计划文档。核对当前 HEAD 状态，三条里唯一还成立的确实只剩 `answer_stream`，改写准确。
+
+**发现 6（P0-2 验收测试覆盖不全）—— `FIXED`（appResume 端到端）+ 一处已知取舍需裁决**
+
+`appResume.test.ts` 的新增用例是真实端到端（见发现 1 判定），完整覆盖了「`loadTask` 在 `persistTerminal` 内抛错 → 事件缺失 → 兜底 resolve」这条此前全仓库零覆盖的路径。
+
+`appEntry` 侧（`appEntryTerminalFallback.test.ts`）确认了协调者披露的偏离：桩掉 `../controller`（`startAgentTask`），让 `subscribe` 直接推送 `'failed'`/`'cancelled'` 状态、全程不调用 `eventSink.emit`，验证 `sendMessageV2` 走 `attachTerminalFallback` → `persistThenSettle` 的口径正确。**这个取舍可以接受**，理由：
+
+1. `sendMessageV2` 内部硬编码 `new SqlAgentRepository()`（appEntry.ts:295），没有像 `resumeUnfinishedAgentTasks` 那样的 `overrides.repository` 注入口——要在 appEntry 侧复刻 appResume 那种「真实状态机 + 造一个第二次调用抛错的仓库」的端到端测试，需要先给 `sendMessageV2` 加一个当前不存在、也未被计划要求的仓库注入参数，属于范围外的架构改动，不应为了测试而顺手加。
+2. 真正「事件缺失」的**触发根因**（`persistTerminalState` 内 `loadTask` 残余错误路径 → `workflowMachine` `onError` 到达 final 但不发事件）是 `terminalActor.ts`/`workflowMachine.ts` 的共享机制，与调用方是 appEntry 还是 appResume 无关，且已经被 `appResume.test.ts` 用真实组件端到端验证过一次——不需要在两个调用点各验证一次「根因触发」，appEntry 侧只需验证「收到不含事件的终态通知后，wiring 是否正确」，这正是它测的东西。
+3. `attachTerminalFallback` 是**同一个共享实现**（`terminalFallback.ts`），不是 appEntry/appResume 各自维护一份逻辑——appResume 那侧的真实验证已经覆盖了这个共享实现本身在真实 xstate/repository 交互下的正确性；appEntry 侧的桩测试补的是「调用方接线对不对」这个正交问题，两者合起来测试面是完整的，没有交叉盲区。
+
+综合来看这不是偷工减料，是在一个有明确架构约束（无注入口）的调用点选择了语义等价、风险可控的替代验证方式。**判定 `FIXED`，取舍可接受**；如果后续要做得更彻底，可以给 `sendMessageV2` 加一个非必需的 `overrides.repository` 参数（对齐 appResume 的模式），但这是锦上添花，不是本次必须。
+
+**发现 7（`saveMessage` stale 标记范围过宽）—— `FIXED`（主要场景）**
+
+`conversationStore.ts:58-66` 现在读出既有内容比对 `contentChanged`，只有内容确实变化才标全会话摘要 stale；同 id 同内容的幂等重写（「重新回答」路径最常触发的那种）不再连带失效。新增 `persistence.test.ts` 用例直接验证「同 id 同内容→不 stale；同 id 异内容→stale」，边界覆盖清楚。
+
+上一轮指出的更宽泛的点——「即使内容确实变了，只要那条消息本身从未被摘要覆盖过（比如常规重新回答改写的是最新一轮助手消息，几乎总在逐字保留窗口内、根本没进过摘要），依然会把整个会话摘要标 stale，直到下一次成功维护把 status 重置回 current」——这次修复**没有**处理（需要在 `saveMessage` 里知道摘要的 `coveredThroughMessageId` 边界才能做精确判断，成本明显更高）。但这部分本来就是「自愈」性质：只要 `triggerSummaryMaintenance` 在同一轮结束后成功跑过一次（增量或重建），`saveRollingSummary` 落库时 `status` 恒被置回 `'current'`（`patch.ts:172`），影响窗口很短且不产生数据损坏，原始严重级别定的也是 minor。**判定 `FIXED`**（覆盖了实际发生频率最高、代价最不合理的那个场景），残留的窄化空间记为已知、可接受的范围收敛，不追加为新发现。
+
+### 修复本身是否引入新问题
+
+- **`attachTerminalFallback` 的 settle 幂等与退订时序**：`fired`（订阅层）与调用方的 `settled`（业务层）双闸门，`setTimeout(0)` 把最终决定权留到宏任务、让同一 tick 内所有微任务（含正常事件路径的 `persistThenSettle` 内部 `await saveAgentTurn` → `settle()`）先跑完，复核过时序不会与正常事件路径产生重复落库或重复 settle——`settle()`/局部 `settle()` 本身也都有 `if (settled) return`，三层防护，未发现竞态。退订：`unsubscribe()` 只在兜底真正触发时调用（与改动前行为一致），任务正常走事件路径完成时订阅靠 `controller.stop()`（`actor.stop()`）自然终止，不是本次改动引入的新行为。
+- **maintenance 切分逻辑 off-by-one**：见发现 2 判定内的详细验算，`slice(0, idx+1)`/`slice(idx+1)` 边界正确，`idx<0` 分支选择保守（增量优先于精确重建），不产生数据损坏。
+- **appResume 新签名对既有调用/测试的影响**：`resumeOneTask` 从 `Promise<void>` 变 `Promise<boolean>`、新增第四参数 `allowPresentDecision`，是模块内 `function`（未导出），唯一调用方 `resumeUnfinishedAgentTasks` 已同步更新；`vitest run` 全量通过，未发现遗漏的调用点。有一处极窄的行为细节：`allowPresentDecision=true` 分支里，即使 `repository.loadPendingDecision(task.taskId)` 返回 `null`（数据不一致：状态是 `awaiting_*` 但库里没有对应 `PendingDecision`），函数仍 `return true`，会把单卡位「占用标记」计给一个实际没有弹出任何卡片的任务——这是修复前就有的既有行为（`bind()` 本就无条件执行），不是本次改动新引入的问题，且触发条件（数据不一致）本身概率极低，仅作记录，不算新发现。
+
+### 结论
+
+7 条发现：**5 条 FIXED（1/2/3/5/7），2 条 PARTIAL（4/6 中 appEntry 测试取舍已裁定为可接受，故 6 视为 FIXED；4 仍为 PARTIAL）**。修正后合计：**FIXED 6 条（1/2/3/5/6/7），PARTIAL 1 条（4）**。未发现修复引入的新 blocker/major 级问题。两个原 blocker（发现 1、2）均已用真实端到端测试验证修复有效，可以认为本轮修复已经把上一轮报告里最严重的两处风险清除。
+
+剩余的 PARTIAL 项（发现 4 的跨模块顶卡场景）已被实现者明确标注为 TODO 且不改变现有行为下限（不会静默丢任务、只是决策卡可能被顶掉），可以作为后续小修跟进，不建议作为本次合并的阻塞项。
