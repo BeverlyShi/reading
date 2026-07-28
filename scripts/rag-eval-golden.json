@@ -1,0 +1,76 @@
+{
+  "topic": "投资与产业链分析",
+  "note": "BEV-377 第零步检索评测集。判定不锚 chunk ID，锚原文独特短语（空白归一化后子串匹配），golden set 跨分块配置复用。类型切片：精确词↔BM25 主攻；概念换述↔contextual embedding 主攻；综合↔检索广度（多锚点，题级通过=全锚点进 top5）。",
+  "questions": [
+    {
+      "id": "A1",
+      "type": "精确词",
+      "q": "Filtronic 和 SpaceX 是什么合作关系？",
+      "answer": "给星链卫星做毫米波信号放大器；2024 年签 4730 万英镑合同，SpaceX 占其营收 83%，另拿最高 10% 认购权；宇航级认证壁垒使 SpaceX 不会轻易换供应商。",
+      "anchors": ["4730万英镑"]
+    },
+    {
+      "id": "A2",
+      "type": "精确词",
+      "q": "长鑫的扩产对 DRAM 行业冲击有多大？",
+      "answer": "2025 年 20 万片/月 → 2028 年 50 万片/月；密度折半打折后，对全行业 DRAM bit 产能 CAGR 影响仅约 1.5%；DDR6 时代受光刻机限制会进一步受限。",
+      "anchors": ["长鑫对DRAM bit产能CAGR的影响大概只有1.5%"]
+    },
+    {
+      "id": "A3",
+      "type": "精确词",
+      "q": "Anthropic 的 Series C pitch deck 预言了什么？",
+      "answer": "2023 年泄露的融资材料预言训练出最好的 2025/26 模型的公司会领先到后续周期无人能追上；兼测中文 query 命中英文文档。",
+      "anchors": ["Series C pitch deck"]
+    },
+    {
+      "id": "B1",
+      "type": "概念换述",
+      "q": "为什么内存降价之后需求反而会大量回来？",
+      "answer": "涨价消灭的需求只是延迟不是消失——蓄水池：低价值 AI task、端侧 AI（24→128GB）、常规消费电子，构成极厚的需求缓冲垫，支撑 DRAM 超级周期至少五年。",
+      "anchors": ["蓄水池"]
+    },
+    {
+      "id": "B2",
+      "type": "概念换述",
+      "q": "文章用了什么生活化类比来解释显存的容量和带宽各自决定什么？",
+      "answer": "接驳车——车厢大小=HBM 容量（一次装多少请求的 KV Cache/batch），车门宽度=HBM 带宽（decode 出 token 的速度）；维持吞吐代代翻倍要求 size×带宽之积代代翻倍。",
+      "anchors": ["接驳车"]
+    },
+    {
+      "id": "B3",
+      "type": "概念换述",
+      "q": "三星有批高端内存没通过英伟达的认证，后来怎么处理的？这说明什么？",
+      "answer": "HBM3E 认证未过、份额从约 60% 跌到 20%，产能未报废而是转供 Google TPU 和 AMD；说明 HBM 定制化不强（真定制只有封装/base die），产能部分可自由转移。",
+      "anchors": ["份额从大约 60% 一路跌到 20%"]
+    },
+    {
+      "id": "B4",
+      "type": "概念换述",
+      "q": "为什么说其他国家现在再想建立自己的前沿模型已经来不及了？",
+      "answer": "窗口期 2023.2–2026.2 已关闭；前沿已成自加速系统（领先模型帮助训练下一代）；最先进算力将像铀一样被许可、追踪、锁在美国境内；开源也将遭全球监管收紧。",
+      "anchors": ["February 2023 to February 2026"]
+    },
+    {
+      "id": "C1",
+      "type": "综合",
+      "q": "英伟达在这几篇文章里分别扮演什么角色？",
+      "answer": "SpaceX 篇——Colossus 超算 22 万颗 GPU 供应商，护城河是 CUDA 生态；半导体推演篇——HBM 指数需求锁定者，老黄必须逼御三家代代翻倍 HBM 否则 GPU 天花板被钉死。",
+      "anchors": [
+        "英伟达真正的护城河不是硬件，是CUDA",
+        "老黄一定会亲自到御三家逼着他们技术升级"
+      ]
+    },
+    {
+      "id": "C2",
+      "type": "综合",
+      "q": "KV cache 的增长分别拉动了哪些硬件的需求？",
+      "answer": "HBM——size 增长根因即 KV cache（token throughput = size×带宽）；NAND SSD——溢出的 warm/cold KV cache 卸载；DRAM——agent 时代有状态、context window 32K→1M 推高每核内存配比。",
+      "anchors": [
+        "HBM size的增长原因正是KV cache的增长",
+        "卸载到 NAND SSD",
+        "context window 从 32K → 256K → 1M"
+      ]
+    }
+  ]
+}

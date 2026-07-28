@@ -466,6 +466,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const {
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
     handleSaveIslandTitle, handleTogglePin, handleDeleteEmptyIsland, handleRegroup, handleDisband, regrouping,
+    handleArrange, arranging,
   } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode });
 
   // BEV-333：卡片拖动落子回调——toast 文案按落点意图区分（排序≠归属，不能都说「移到 X 下」）
@@ -643,6 +644,24 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     islandMode, islandLayout, pendingEdge, lineageIds,
   });
 
+  // 排列后补翻边：排列不走拖拽路径（onNodeDragStop → flipEdgeAnchors），带显式锚点的手动边
+  // 可能背面绕线。等两帧 rAF 让 RF 应用新位置量测后，对显式锚点边的端点补一次翻正——
+  // 判定只翻「贴在正背面」的锚点，幂等无害；空锚点边每帧自动贴边，无需处理。
+  const handleArrangeWithFlip = useCallback(async (): Promise<boolean> => {
+    const ok = await handleArrange();
+    if (!ok) return false;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const seen = new Set<string>();
+      for (const e of edges) {
+        if (e.sourceHandle == null && e.targetHandle == null) continue;
+        if (seen.has(e.sourceNodeId)) continue;
+        seen.add(e.sourceNodeId);
+        flipEdgeAnchors(e.sourceNodeId);
+      }
+    }));
+    return true;
+  }, [handleArrange, edges, flipEdgeAnchors]);
+
   // 镜头自适应 + 拖拽落库（onNodeDragStop + 首帧 fitView + 可读聚焦 + 面板改宽补偿）见 useCanvasViewport
   const { onNodeDragStop } = useCanvasViewport({
     wrapperRef, pendingFocusRef, didInitialFitRef,
@@ -810,6 +829,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       <CanvasOverlays
         zoomIn={zoomIn} zoomOut={zoomOut} fitView={fitView}
         handleRegroup={handleRegroup} regrouping={regrouping}
+        handleArrange={handleArrangeWithFlip} arranging={arranging}
         shortcutsOpen={shortcutsOpen} setShortcutsOpen={setShortcutsOpen}
         dedupRunning={dedupRunning}
         curate={curate} curateCount={curateCount} curatePicks={curatePicks}

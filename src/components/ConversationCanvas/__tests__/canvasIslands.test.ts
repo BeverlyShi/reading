@@ -7,7 +7,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  buildIslandLayout, islandBoxesOverlap,
+  buildIslandLayout, islandBoxesOverlap, orderIslandsByLinks,
   ISLAND_PAD, ISLAND_HEADER,
   type IslandInput,
 } from '../canvasIslands';
@@ -149,5 +149,54 @@ describe('buildIslandLayout · 岛间装箱', () => {
     const b = buildIslandLayout(islands, map, collapse(), boxSizeOf);
     expect(b.islands).toEqual(a.islands);
     expect([...b.pos.entries()]).toEqual([...a.pos.entries()]);
+  });
+});
+
+describe('orderIslandsByLinks · 连线感知装箱顺序', () => {
+  const isl = (id: string): IslandInput => ({ id, title: id });
+  const ids = (arr: IslandInput[]) => arr.map(i => i.id);
+
+  it('空 weights → 顺序不变', () => {
+    const inputs = [isl('A'), isl('B'), isl('C')];
+    const out = orderIslandsByLinks(inputs, new Map());
+    expect(ids(out)).toEqual(['A', 'B', 'C']);
+  });
+
+  it('仅 B–D 有边 → 输出中 B 与 D 相邻', () => {
+    const inputs = [isl('A'), isl('B'), isl('C'), isl('D')];
+    const weights = new Map([['B|D', 1]]);
+    const out = ids(orderIslandsByLinks(inputs, weights));
+    const bi = out.indexOf('B');
+    const di = out.indexOf('D');
+    expect(Math.abs(bi - di)).toBe(1);
+  });
+
+  it('权重优先：A–B 权重 1、A–C 权重 2 → C 比 B 更早跟在 A 侧', () => {
+    const inputs = [isl('A'), isl('B'), isl('C')];
+    const weights = new Map([
+      ['A|B', 1],
+      ['A|C', 2],
+    ]);
+    const out = ids(orderIslandsByLinks(inputs, weights));
+    expect(out).toEqual(['A', 'C', 'B']);
+  });
+
+  it('孤立岛保持相对顺序：仅 A–C 有边 → [A, C, B]', () => {
+    const inputs = [isl('A'), isl('B'), isl('C')];
+    const weights = new Map([['A|C', 1]]);
+    const out = ids(orderIslandsByLinks(inputs, weights));
+    expect(out).toEqual(['A', 'C', 'B']);
+  });
+
+  it('确定性：同输入调两次结果逐项相等', () => {
+    const inputs = [isl('A'), isl('B'), isl('C'), isl('D')];
+    const weights = new Map([
+      ['A|B', 1],
+      ['A|C', 2],
+      ['B|D', 1],
+    ]);
+    const out1 = orderIslandsByLinks(inputs, weights);
+    const out2 = orderIslandsByLinks(inputs, weights);
+    expect(ids(out1)).toEqual(ids(out2));
   });
 });
