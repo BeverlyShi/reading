@@ -16,6 +16,7 @@
  */
 
 import {
+  AGENT_V2_SCHEMA_VERSION,
   assertAnswerRepairOutput,
   assertFinalAnswer,
   assertResearcherLoopOutcome,
@@ -42,6 +43,9 @@ import { blockingChecksV2 } from './answer/issueSeverity';
 import { createReviewServiceV2 } from './answer/reviewServiceV2';
 import type { ReviewV2PriorViolation } from './answer/reviewPayloadV2';
 import { createRepairServiceV2, type RepairAllowlistEntry, type RepairV2Issue } from './answer/repairServiceV2';
+import { createComposeServiceV2, type ComposeV2Input } from './answer/composeServiceV2';
+import { salvageDraftByExcerpts } from './answer/salvageDraftV2';
+import { validateAndPromoteCitations } from './research/citationPromotion';
 import { buildFallbackSummaryV2, buildFallbackSummaryV2FromCandidates } from './answer/fallbackSummaryV2';
 import { renderFinalAnswerV2 } from './answer/renderAnswerV2';
 import { normalizeCitationMarkers } from './answer/citations';
@@ -61,12 +65,16 @@ interface SubmissionV2 {
  * BEV-368 事故修复（E1）：这里是 gate/review/repair/finalize/fallback 每个 actor 重建
  * submission 的唯一共同上游，归一化 [cite:src_N] 等常见变体后再往下传，保证「解析出来
  * 判定的引用」与「终稿正文里实际展示的标记」是同一份文本——不是只在校验时临时改一下。
+ *
+ * BEV-360：优先级 repaired > composed > 研究环原始草稿——净室 compose（validateAnswer
+ * 内一次性执行）产物取代环内草稿作为整条作答链的基准文本，repair 修的也是它。
  */
 function submissionFrom(
   outcome: Extract<ResearcherLoopOutcome, { kind: 'answer_submitted' }>,
+  composed?: AnswerRepairOutput,
   repaired?: AnswerRepairOutput,
 ): SubmissionV2 {
-  const source = repaired ?? outcome;
+  const source = repaired ?? composed ?? outcome;
   return {
     coverage: source.coverage,
     answerDraft: normalizeCitationMarkers(source.answerDraft),
@@ -117,6 +125,13 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
   // （同 createAnswerService 之于 v1 answerActors.ts 的取舍）。
   const reviewer = services.answerV2 ?? createReviewServiceV2();
   const repairer = services.answerV2 ?? createRepairServiceV2();
+  // BEV-360 净室 compose：注入了 answerV2 但没给 compose（既有测试桩）→ undefined，
+  // validateAnswer 跳过净室成文（旧行为）；未注入 answerV2 → 默认 chatComplete 实现。
+  const injectedCompose = services.answerV2?.compose?.bind(services.answerV2);
+  const composeFn: ((input: ComposeV2Input, signal: AbortSignal) => Promise<AnswerRepairOutput>) | undefined =
+    services.answerV2
+      ? injectedCompose
+      : (input, signal) => createComposeServiceV2().compose(input, signal);
 
   async function loadOutcome(
     task: FrozenTask,
@@ -148,26 +163,69 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
     return (session.terminationReason ?? '').startsWith('forced_closure:');
   }
 
+  /**
+   * BEV-360：repair 额度提到 2 次后，repair operation 按 repairCount 分 key（第 N 次修复
+   * 落 'answer_repair':N-1，与 gate/review 按 repairCount 分 key 的既有约定对齐；probeAttempt=0
+   * 的常规任务上第一次修复的 id 与旧 keying 相同，旧数据恢复不受影响）。
+   * 当前生效的修复稿 = 最近一次，即 attempt = repairCount - 1。
+   */
   async function loadRepairedIfAny(
     task: FrozenTask,
-    input: WorkflowActorInput,
+    repairCount: number,
   ): Promise<AnswerRepairOutput | undefined> {
-    if (input.repairCount === 0) return undefined;
+    if (repairCount === 0) return undefined;
     return completed(
       services,
-      operationId(task.taskId, 'answer_repair', input.probeAttempt),
+      operationId(task.taskId, 'answer_repair', repairCount - 1),
       assertAnswerRepairOutput,
     );
   }
 
+  /** BEV-360：净室 compose 产物（validateAnswer 内一次性生成）；未生成过 → undefined */
+  async function loadComposedIfAny(
+    task: FrozenTask,
+    probeAttempt: number,
+  ): Promise<AnswerRepairOutput | undefined> {
+    const op = await services.repository.loadOperation(operationId(task.taskId, 'answer_compose', probeAttempt));
+    if (op?.status !== 'completed') return undefined;
+    assertAnswerRepairOutput(op.result);
+    return op.result;
+  }
+
+  /** 从 fromAttempt 向 0 回溯，取最近一次已完成的语义审查结果；一次都没有 → undefined */
+  async function latestReviewResult(
+    taskId: string,
+    fromAttempt: number,
+  ): Promise<SemanticReviewResult | undefined> {
+    for (let attempt = fromAttempt; attempt >= 0; attempt -= 1) {
+      const op = await services.repository.loadOperation(operationId(taskId, 'answer_review', attempt));
+      if (op?.status === 'completed') {
+        assertSemanticReviewResult(op.result);
+        return op.result;
+      }
+    }
+    return undefined;
+  }
+
+  /** citable 候选 → compose 的证据输入（别名 + 来源摘要 + 引文原文，与 Reviewer 的 quote 同源） */
+  function composeEvidenceOf(candidates: SearchCandidateRecord[]): ComposeV2Input['evidence'] {
+    return [...candidates]
+      .sort((a, b) => a.aliasOrdinal - b.aliasOrdinal)
+      .map(candidate => ({
+        alias: aliasFor(candidate.aliasOrdinal),
+        sourceType: candidate.sourceType,
+        summary: summaryOfCandidate(candidate),
+        quote: candidate.snippet,
+      }));
+  }
+
   return {
     validateAnswer: async (input: WorkflowActorInput, signal: AbortSignal): Promise<AnswerGateOutcome> => {
-      void signal;
       const task = await taskFor(services, input.taskId);
       const outcome = await loadOutcome(task, input.probeAttempt);
       const session = await requireSession(outcome.researchSessionId);
-      const repaired = await loadRepairedIfAny(task, input);
-      const submission = submissionFrom(outcome, repaired);
+      const composedPrior = await loadComposedIfAny(task, input.probeAttempt);
+      const repaired = await loadRepairedIfAny(task, input.repairCount);
 
       const id = operationId(task.taskId, 'answer_gate', input.repairCount);
       const gateOutcome = await withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
@@ -184,12 +242,68 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
             registryStore.deriveBudgetState(session.researchSessionId),
             registryStore.rejectedAttemptCount(session.researchSessionId),
           ]);
-          return runAnswerGate({
-            session,
-            submission,
-            stats: { turnCount: budget.turnCount, rejectedCallCount, forcedClosure: forcedClosureOf(session) },
-            repairCount: input.repairCount,
+          const stats = {
+            turnCount: budget.turnCount,
+            rejectedCallCount,
+            forcedClosure: forcedClosureOf(session),
+          };
+          let submission = submissionFrom(outcome, composedPrior, repaired);
+          let verdict = await runAnswerGate({
+            session, submission, stats, repairCount: input.repairCount,
           }, gateDeps);
+
+          // BEV-360 净室 compose：首次过闸且非 low_risk（机械失败/需复核）时，用「冻结契约 +
+          // 环内草稿笔记 + 仅 citable 证据引文」一次性重构终稿，再过一遍闸——非法别名不在
+          // compose 输入里，not_citable/unknown_alias 类机械失败在构造上不可能复发；引文
+          // 摆在眼前也从源头压低编造/错配率。low_risk 快速路径完全不付这次模型调用。
+          // 嵌套幂等 op：崩溃重放时 compose 结果从 operations 表回放，不重复调模型。
+          const shouldCompose = composeFn !== undefined
+            && input.repairCount === 0
+            && composedPrior === undefined
+            && (verdict.verdict === 'mechanical_fail' || verdict.verdict === 'needs_review');
+          if (shouldCompose) {
+            const notes = submission;
+            const composed = await runIdempotentOperation({
+              repository: services.repository,
+              task,
+              phase: 'answer',
+              operationId: operationId(task.taskId, 'answer_compose', input.probeAttempt),
+              attempt: input.probeAttempt,
+              recover: input.recover,
+              now,
+              validate: assertAnswerRepairOutput,
+              execute: async () => {
+                const citable = await registryStore.citableCandidatesForSession(session.researchSessionId);
+                try {
+                  return await composeFn({
+                    contract: session.contract,
+                    notes: {
+                      answerDraft: notes.answerDraft,
+                      coverage: notes.coverage,
+                      ...(notes.limitations ? { limitations: notes.limitations } : {}),
+                    },
+                    evidence: composeEvidenceOf(citable),
+                    forcedClosure: forcedClosureOf(session),
+                  }, signal);
+                } catch (error) {
+                  if (signal.aborted) throw error;
+                  // 净室成文失败降级：沿用研究环草稿（等价旧行为），不让 compose 成为新的失败点
+                  console.warn('[agentV2] 净室终稿撰写失败，降级沿用研究环草稿:', error);
+                  return {
+                    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+                    answerDraft: notes.answerDraft,
+                    coverage: notes.coverage,
+                    ...(notes.limitations ? { limitations: notes.limitations } : {}),
+                  };
+                }
+              },
+            });
+            submission = submissionFrom(outcome, composed);
+            verdict = await runAnswerGate({
+              session, submission, stats, repairCount: input.repairCount,
+            }, gateDeps);
+          }
+          return verdict;
         },
       }));
       traceV2AnswerGate(session.researchSessionId, gateOutcome);
@@ -200,8 +314,9 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       const task = await taskFor(services, input.taskId);
       const outcome = await loadOutcome(task, input.probeAttempt);
       const session = await requireSession(outcome.researchSessionId);
-      const repaired = await loadRepairedIfAny(task, input);
-      const submission = submissionFrom(outcome, repaired);
+      const composed = await loadComposedIfAny(task, input.probeAttempt);
+      const repaired = await loadRepairedIfAny(task, input.repairCount);
+      const submission = submissionFrom(outcome, composed, repaired);
       const gate = await completed(
         services,
         operationId(task.taskId, 'answer_gate', input.repairCount),
@@ -227,20 +342,22 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       // BEV-368 R3：repairCount>=1 且此前记录过 blocking codes → 封闭复审，携带原
       // material violation 的完整记录（code + analysis/claimExcerpt），不只是 code 清单，
       // 任务收窄为逐条判断"是否已修复"（reviewServiceV2.ts / REVIEW_SYSTEM_PROMPT_V2）。
+      // BEV-360：repair 额度提到 2 次后，priorViolations 取「触发本次修复的那次审查」
+      // （attempt = repairCount - 1），不再硬编码首审。
       const isClosedReReview = input.repairCount >= 1
         && !!input.reviewBlockingCodes && input.reviewBlockingCodes.length > 0;
       let priorViolations: ReviewV2PriorViolation[] | undefined;
       if (isClosedReReview) {
-        const firstReview = await completed(
-          services,
-          operationId(task.taskId, 'answer_review', 0),
-          assertSemanticReviewResult,
-        );
-        priorViolations = blockingChecksV2(firstReview.checks).map(check => ({
-          code: check.code,
-          analysis: check.analysis,
-          ...(check.claimExcerpt ? { claimExcerpt: check.claimExcerpt } : {}),
-        }));
+        // 混合路径（语义修复之后又发生机械修复）下 repairCount-1 位置可能没有审查记录，
+        // 从 repairCount-1 向 0 回溯取最近一次已完成的审查作为 prior。
+        const priorReview = await latestReviewResult(task.taskId, input.repairCount - 1);
+        priorViolations = priorReview
+          ? blockingChecksV2(priorReview.checks).map(check => ({
+              code: check.code,
+              analysis: check.analysis,
+              ...(check.claimExcerpt ? { claimExcerpt: check.claimExcerpt } : {}),
+            }))
+          : undefined;
       }
 
       const id = operationId(task.taskId, 'answer_review', input.repairCount);
@@ -270,11 +387,16 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       const task = await taskFor(services, input.taskId);
       const outcome = await loadOutcome(task, input.probeAttempt);
       const session = await requireSession(outcome.researchSessionId);
-      const submission = submissionFrom(outcome);
+      // BEV-360：修复基线 = 上一次修复稿 > 净室 compose 产物 > 环内草稿——第二次修复
+      // 修的是第一次的产物，不是从头再修原稿。
+      const composed = await loadComposedIfAny(task, input.probeAttempt);
+      const priorRepaired = await loadRepairedIfAny(task, input.repairCount);
+      const submission = submissionFrom(outcome, composed, priorRepaired);
 
+      // 触发本次修复的裁决在 attempt = 当前 repairCount 上（gate/review 均按 repairCount 分 key）
       const gate = await completed(
         services,
-        operationId(task.taskId, 'answer_gate', 0),
+        operationId(task.taskId, 'answer_gate', input.repairCount),
         assertAnswerGateOutcome,
       );
       let issues: RepairV2Issue[];
@@ -286,7 +408,7 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         trigger = 'review_blocking';
         const review = await completed(
           services,
-          operationId(task.taskId, 'answer_review', 0),
+          operationId(task.taskId, 'answer_review', input.repairCount),
           assertSemanticReviewResult,
         );
         issues = blockingChecksV2(review.checks).map(check => ({ code: check.code, message: check.analysis }));
@@ -303,13 +425,15 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         excerpt: candidate.snippet.slice(0, 200),
       }));
 
-      const id = operationId(task.taskId, 'answer_repair', input.probeAttempt);
+      // 第 N 次修复（N = 当前 repairCount，0 起）落 'answer_repair':N——probeAttempt=0 的
+      // 常规任务上首次修复与旧 keying（probeAttempt）同 id，旧数据恢复不受影响。
+      const id = operationId(task.taskId, 'answer_repair', input.repairCount);
       return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
         repository: services.repository,
         task,
         phase: 'answer',
         operationId: id,
-        attempt: input.probeAttempt,
+        attempt: input.repairCount,
         recover: input.recover,
         now,
         validate: assertAnswerRepairOutput,
@@ -328,8 +452,9 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       void signal;
       const task = await taskFor(services, input.taskId);
       const outcome = await loadOutcome(task, input.probeAttempt);
-      const repaired = await loadRepairedIfAny(task, input);
-      const submission = submissionFrom(outcome, repaired);
+      const composed = await loadComposedIfAny(task, input.probeAttempt);
+      const repaired = await loadRepairedIfAny(task, input.repairCount);
+      const submission = submissionFrom(outcome, composed, repaired);
       const gate = await completed(
         services,
         operationId(task.taskId, 'answer_gate', input.repairCount),
@@ -373,9 +498,11 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       void signal;
       const task = await taskFor(services, input.taskId);
       const outcome = await loadOutcome(task, input.probeAttempt);
-      const repaired = await loadRepairedIfAny(task, input);
-      const submission = submissionFrom(outcome, repaired);
+      const composed = await loadComposedIfAny(task, input.probeAttempt);
+      const repaired = await loadRepairedIfAny(task, input.repairCount);
+      const submission = submissionFrom(outcome, composed, repaired);
       const evidence = await registryStore.evidenceForSession(outcome.researchSessionId);
+      const session = await requireSession(outcome.researchSessionId);
 
       const id = operationId(task.taskId, 'fallback', input.probeAttempt);
       return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
@@ -392,6 +519,49 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
           const limitations = degradedNote
             ? [...(submission.limitations ?? []), degradedNote]
             : submission.limitations;
+
+          // BEV-360 草稿抢救：兜底若由语义审查 blocking 触发（material violation 撑过全部
+          // repair 额度），先尝试按 claimExcerpt 删掉争议句、其余部分降级 partial 交付——
+          // 一句有争议的论断不再毁掉整份成形的框架/时间线。任何一步条件不满足（审查器
+          // degraded、excerpt 定位不到、删后引用归零等）→ 落回原证据罗列，行为不变。
+          if (!degradedNote) {
+            const lastReview = await latestReviewResult(task.taskId, input.repairCount);
+            const materialChecks = lastReview && lastReview.degraded !== true
+              ? blockingChecksV2(lastReview.checks)
+              : [];
+            if (materialChecks.length > 0) {
+              const salvaged = salvageDraftByExcerpts({
+                answerDraft: submission.answerDraft,
+                limitations,
+                materialChecks,
+              });
+              if (salvaged) {
+                const promotion = await validateAndPromoteCitations({
+                  sessionId: session.researchSessionId,
+                  conversationId: session.conversationId,
+                  contract: session.contract,
+                  answerDraft: salvaged.answerDraft,
+                }, gateDeps);
+                if (promotion.ok && promotion.citations.length > 0) {
+                  const evidenceByCandidateRef = new Map<string, EvidenceV2Record>();
+                  for (const citation of promotion.citations) {
+                    const record = await registryStore.evidenceByCandidateRef(citation.candidateRef);
+                    if (record) evidenceByCandidateRef.set(citation.candidateRef, record);
+                  }
+                  const salvagedFinal = renderFinalAnswerV2({
+                    answerDraft: salvaged.answerDraft,
+                    coverage: 'partial',
+                    limitations: salvaged.limitations,
+                    citations: promotion.citations,
+                    evidenceByCandidateRef,
+                  });
+                  traceV2AnswerFinalize(outcome.researchSessionId, { destination: 'salvage', coverage: 'partial' });
+                  return salvagedFinal;
+                }
+              }
+            }
+          }
+
           const summary = buildFallbackSummaryV2({ evidence, limitations });
           if (summary) {
             traceV2AnswerFinalize(outcome.researchSessionId, { destination: 'fallback', coverage: summary.coverage });

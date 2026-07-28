@@ -203,7 +203,7 @@ describe('deriveRecoveryPlan — v2 链路（BEV-376）', () => {
     expect(plan.repairCount).toBe(1);
   });
 
-  it('targeted re-review 仍 blocking → summarizing_evidence_v2', async () => {
+  it('targeted re-review 仍 blocking 且额度未满 → 第二次 repairing_answer（BEV-360：额度 2 次）', async () => {
     const repo = new InMemoryAgentRepository();
     await seedBase(repo, TASK_ID);
     await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
@@ -213,8 +213,25 @@ describe('deriveRecoveryPlan — v2 链路（BEV-376）', () => {
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), needsReviewGate);
     await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 1), blockingReview);
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
-    expect(plan.state).toBe('summarizing_evidence_v2');
+    expect(plan.state).toBe('repairing_answer');
     expect(plan.repairCount).toBe(1);
+  });
+
+  it('两次 repair 后复审仍 blocking → summarizing_evidence_v2', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedBase(repo, TASK_ID);
+    await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), needsReviewGate);
+    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 0), blockingReview);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 0), repairedDraft);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), needsReviewGate);
+    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 1), blockingReview);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 1), repairedDraft);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 2), needsReviewGate);
+    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 2), blockingReview);
+    const plan = await deriveRecoveryPlan(repo, TASK_ID);
+    expect(plan.state).toBe('summarizing_evidence_v2');
+    expect(plan.repairCount).toBe(2);
   });
 
   it('BEV-368 R4：review 落库 degraded:true → 直接 summarizing_evidence_v2（不判 blocking/不进 repair）', async () => {
@@ -237,13 +254,16 @@ describe('deriveRecoveryPlan — v2 链路（BEV-376）', () => {
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 0), repairedDraft);
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), needsReviewGate);
     await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 1), blockingReview);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 1), repairedDraft);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 2), needsReviewGate);
+    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 2), blockingReview);
     const fallbackId = operationId(TASK_ID, 'fallback', 0);
     await seed(repo, TASK_ID, 'answer', fallbackId, finalAnswerV2('partial'));
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
     expect(plan).toEqual({
       state: 'completing',
       probeAttempt: 0,
-      repairCount: 1,
+      repairCount: 2,
       coverage: 'partial',
       outputRef: fallbackId,
     });

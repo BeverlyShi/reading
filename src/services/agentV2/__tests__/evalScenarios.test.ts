@@ -492,17 +492,25 @@ describe('评测场景 8 · 全部检索失败 → guard blocked no_usable_evide
 });
 
 describe('评测场景 9 · 虚构 alias 引用 → Gate 拦截 → Repair 仍非法 → blocked', () => {
-  it('答案引用不存在的别名，机械校验两次都不过且无可摘证据 → blocked', async () => {
+  it('答案引用不存在的别名，机械校验三次（含两次修复）都不过且无可摘证据 → blocked', async () => {
     const taskId = nextTaskId();
     const { snapshot, repository } = await runPipeline({
       taskId, conversationId: `conv-${taskId}`,
       decision: investigateDecision({ initialSearchCalls: [] }),
       scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '编造引用 [[cite:src_1]]' } }] }],
-      repairs: [{
-        schemaVersion: AGENT_V2_SCHEMA_VERSION,
-        answerDraft: '仍然编造引用 [[cite:src_1]]',
-        coverage: 'complete',
-      }],
+      // BEV-360：repair 额度 1→2，第二次修复仍编造 → 才落 no_evidence_blocked
+      repairs: [
+        {
+          schemaVersion: AGENT_V2_SCHEMA_VERSION,
+          answerDraft: '仍然编造引用 [[cite:src_1]]',
+          coverage: 'complete',
+        },
+        {
+          schemaVersion: AGENT_V2_SCHEMA_VERSION,
+          answerDraft: '第二次修复还是编造引用 [[cite:src_1]]',
+          coverage: 'complete',
+        },
+      ],
     });
     expect(snapshot.value).toBe('blocked');
     const terminal = await repository.loadTerminalState(taskId);

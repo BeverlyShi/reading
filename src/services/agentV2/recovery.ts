@@ -311,7 +311,7 @@ async function recoverAnswerV2(
     return recoverFallbackV2(repository, taskId, probeAttempt, repairCount);
   }
   if (gate.verdict === 'mechanical_fail') {
-    return recoverRepairV2(repository, taskId, probeAttempt, reviewBlockingCodes);
+    return recoverRepairV2(repository, taskId, probeAttempt, repairCount, reviewBlockingCodes);
   }
   // low_risk / needs_review：修复后（repairCount ≥ 1）若此前存在语义 blocking，
   // 强制 targeted re-review，Risk Gate 的代码信号不作数（同 workflowMachine.ts validating_answer 的路由）
@@ -344,10 +344,11 @@ async function recoverReviewV2(
   if (blocking.length === 0) {
     return recoverFinalV2(repository, taskId, probeAttempt, repairCount);
   }
-  if (repairCount < 1) {
-    return recoverRepairV2(repository, taskId, probeAttempt, blocking.map(check => check.code));
+  // BEV-360：repair 总额度 1→2（与 workflowMachine.ts reviewing_answer 守卫同步）
+  if (repairCount < 2) {
+    return recoverRepairV2(repository, taskId, probeAttempt, repairCount, blocking.map(check => check.code));
   }
-  // blocking 撑过唯一一次 repair（含 targeted re-review 仍不过）→ 确定性证据摘要兜底
+  // blocking 撑过全部 repair 额度（含 targeted re-review 仍不过）→ 草稿抢救/证据摘要兜底
   return recoverFallbackV2(repository, taskId, probeAttempt, repairCount);
 }
 
@@ -355,15 +356,19 @@ async function recoverRepairV2(
   repository: AgentRepository,
   taskId: string,
   probeAttempt: number,
+  repairCount: number,
   reviewBlockingCodes: string[] | undefined,
 ): Promise<WorkflowRecoveryPlan> {
-  const repairId = operationId(taskId, 'answer_repair', probeAttempt);
+  // BEV-360：repair operation 按 repairCount 分 key（第 N 次修复落 'answer_repair':N，
+  // 与 answerActorsV2.ts repairAnswer 的写入口径一致；probeAttempt=0 的常规任务上首次
+  // 修复与旧 keying 同 id，旧数据恢复不受影响）。
+  const repairId = operationId(taskId, 'answer_repair', repairCount);
   const repaired = await completedResult(repository, repairId);
   if (repaired === undefined) {
-    return { state: 'repairing_answer', probeAttempt, repairCount: 0, reviewBlockingCodes };
+    return { state: 'repairing_answer', probeAttempt, repairCount, reviewBlockingCodes };
   }
   assertAnswerRepairOutput(repaired);
-  return recoverAnswerV2(repository, taskId, probeAttempt, 1, reviewBlockingCodes);
+  return recoverAnswerV2(repository, taskId, probeAttempt, repairCount + 1, reviewBlockingCodes);
 }
 
 async function recoverFinalV2(

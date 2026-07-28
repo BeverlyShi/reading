@@ -108,7 +108,8 @@ function contractFromDecision(decision: RunLoopInput['decision']): TaskContract 
     resolvedQuestion: decision.resolvedQuestion,
     resolvedScope: decision.resolvedScope,
     sourceConstraint: decision.sourceConstraint,
-    answerRequirements: [],
+    // BEV-360：probe 提取的题面作答要求进入冻结契约（此前恒空数组）
+    answerRequirements: decision.answerRequirements ?? [],
   };
 }
 

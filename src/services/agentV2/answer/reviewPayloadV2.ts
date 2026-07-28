@@ -29,7 +29,9 @@ export interface ReviewV2PriorViolation {
 }
 
 export interface ReviewV2Input {
-  contract: Pick<TaskContract, 'resolvedQuestion' | 'resolvedScope' | 'sourceConstraint'>;
+  /** answerRequirements 可选：BEV-360 起随契约携带，测试桩沿用三字段 Pick 也合法 */
+  contract: Pick<TaskContract, 'resolvedQuestion' | 'resolvedScope' | 'sourceConstraint'>
+    & Partial<Pick<TaskContract, 'answerRequirements'>>;
   answerDraft: string;
   coverage: 'complete' | 'partial';
   limitations?: string[];
@@ -47,6 +49,9 @@ function taskBlockV2(contract: ReviewV2Input['contract']): unknown {
     resolvedQuestion: contract.resolvedQuestion,
     scopeLabels: scopeLabelsOf(contract.resolvedScope),
     sourceConstraint: contract.sourceConstraint.mode as SourceConstraint['mode'],
+    ...(contract.answerRequirements && contract.answerRequirements.length > 0
+      ? { answerRequirements: contract.answerRequirements }
+      : {}),
   };
 }
 

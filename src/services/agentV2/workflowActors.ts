@@ -44,6 +44,10 @@ async function freezeContract(
     resolvedQuestion: decision.resolvedQuestion,
     resolvedScope: decision.resolvedScope,
     sourceConstraint: decision.sourceConstraint,
+    // BEV-360：investigate 决策带出的题面作答要求一并冻结；其余分支保持既有（恒空）
+    ...(decision.kind === 'investigate' && decision.answerRequirements
+      ? { answerRequirements: decision.answerRequirements }
+      : {}),
   });
 }
 

@@ -190,7 +190,8 @@ export async function runAnswerGate(
     }
   }
 
-  if (repairCount < 1) {
+  // BEV-360：repair 总额度 1→2（与 workflowMachine.ts reviewing_answer 的守卫同步）
+  if (repairCount < 2) {
     return { verdict: 'mechanical_fail', issues };
   }
   const evidence = await deps.evidenceForSession(session.researchSessionId);

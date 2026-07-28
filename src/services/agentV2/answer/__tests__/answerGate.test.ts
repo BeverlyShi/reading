@@ -366,8 +366,9 @@ describe('answerGate — Risk Gate 触发条件', () => {
   });
 });
 
-describe('answerGate — repairCount ≥ 1 的特殊出口', () => {
-  it('修过一次仍机械失败，但会话已有可摘 Evidence → fallback', async () => {
+// BEV-360：repair 总额度 1→2，特殊出口在 repairCount ≥ 2 时才触发
+describe('answerGate — repairCount ≥ 2 的特殊出口', () => {
+  it('修满两次仍机械失败，但会话已有可摘 Evidence → fallback', async () => {
     const deps = makeDeps([bookCandidate(1), bookCandidate(2)]);
     // 先用一次合法提交把 candidate 1 的 Evidence 晋升好（模拟"此前已有证据"）
     await runAnswerGate(baseInput({
@@ -376,16 +377,16 @@ describe('answerGate — repairCount ≥ 1 的特殊出口', () => {
 
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '没有引用了。' },
-      repairCount: 1,
+      repairCount: 2,
     }), deps);
     expect(outcome.verdict).toBe('fallback');
   });
 
-  it('修过一次仍机械失败，且完全没有 Evidence、也没有 citable 候选 → no_evidence_blocked', async () => {
+  it('修满两次仍机械失败，且完全没有 Evidence、也没有 citable 候选 → no_evidence_blocked', async () => {
     const deps = makeDeps([]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '没有引用。' },
-      repairCount: 1,
+      repairCount: 2,
     }), deps);
     expect(outcome.verdict).toBe('no_evidence_blocked');
   });
@@ -394,17 +395,17 @@ describe('answerGate — repairCount ≥ 1 的特殊出口', () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '没有合法引用。' },
-      repairCount: 1,
+      repairCount: 2,
     }), deps);
     expect(outcome.verdict).toBe('fallback');
   });
 
-  it('code review 修复 3：forcedClosure + complete（structuralIssues 非空）叠加 repairCount=1 → dryRun 路径不写 Evidence', async () => {
+  it('code review 修复 3：forcedClosure + complete（structuralIssues 非空）叠加 repairCount=2 → dryRun 路径不写 Evidence', async () => {
     const { deps, insertCallCount, lookupCallCount } = makeDepsWithEvidenceSpy([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
       stats: { turnCount: 1, rejectedCallCount: 0, forcedClosure: true },
-      repairCount: 1,
+      repairCount: 2,
     }), deps);
     // 会话里已有 citable 候选（bookCandidate(1)），故走 fallback 而非 no_evidence_blocked
     expect(['fallback', 'no_evidence_blocked']).toContain(outcome.verdict);

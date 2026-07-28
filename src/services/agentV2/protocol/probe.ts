@@ -1,5 +1,6 @@
 import type {
   AgentSchemaVersion,
+  AnswerRequirement,
   ResolvedScope,
   SourceConstraint,
 } from './shared';
@@ -48,6 +49,12 @@ export type ProbeDecision =
         tool: 'search_books' | 'search_web';
         input: Record<string, unknown>;
       }[];
+      /**
+       * BEV-360：题面明确提出的结构化作答要求（比较维度/来源等级/时间口径等），由 probe
+       * 从题面提取——只提取明确写出的要求，不发明。冻结进 TaskContract.answerRequirements，
+       * 供研究环契约摘要与净室 compose 逐项核对（见 answer/composeServiceV2.ts）。
+       */
+      answerRequirements?: AnswerRequirement[];
     }
   | {
       schemaVersion: AgentSchemaVersion;
