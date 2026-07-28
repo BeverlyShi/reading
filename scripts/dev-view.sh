@@ -20,6 +20,17 @@ if [ -z "$BRANCH" ]; then
 fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# 防嵌套：从 worktree 内部的脚本副本执行时，ROOT 会定位到该 worktree，进而在它内部
+# 再建一个假 _preview——真预览 app 毫无感知，切了个寂寞（2026-07-28 实际发生过三处）。
+case "$ROOT" in
+  */.claude/worktrees/*)
+    echo "✗ 检测到从 worktree 内部执行（ROOT=$ROOT）" >&2
+    echo "  请从主仓库根目录执行：cd \"${ROOT%%/.claude/worktrees/*}\" && pnpm sw $BRANCH" >&2
+    exit 1
+    ;;
+esac
+
 WT_DIR="$ROOT/.claude/worktrees/_preview"
 
 # 固定的预览 worktree：detached HEAD，不占用任何分支
