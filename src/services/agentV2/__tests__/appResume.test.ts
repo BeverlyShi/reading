@@ -64,6 +64,27 @@ class GhostTaskRepository extends InMemoryAgentRepository {
   }
 }
 
+/**
+ * 模拟发现1/3/6描述的残余错误路径：`persistTerminalState`（terminalActor.ts）在
+ * `saveTerminalState` 之前先 `loadTask`，这里让指定 taskId 的第二次及以后 loadTask 调用
+ * 抛错——第一次（resumeAgentTask 内的存在性检查）放行，后续（persistTerminal invoke 内）
+ * 抛错，模拟「事件永不发出，但状态机仍到达 failed/cancelled」。
+ */
+class LoadTaskThrowsInPersistTerminalRepository extends InMemoryAgentRepository {
+  private readonly callCounts = new Map<string, number>();
+  constructor(private readonly targetTaskId: string) {
+    super();
+  }
+  async loadTask(taskId: string): Promise<FrozenTask | null> {
+    if (taskId === this.targetTaskId) {
+      const count = (this.callCounts.get(taskId) ?? 0) + 1;
+      this.callCounts.set(taskId, count);
+      if (count > 1) throw new Error('模拟 persistTerminal 内 loadTask 残余错误路径');
+    }
+    return super.loadTask(taskId);
+  }
+}
+
 describe('resumeUnfinishedAgentTasks（P2-7）', () => {
   it('无终态任务 + 挂起 clarify 决策：present 被调，controller 状态 awaiting_clarification', async () => {
     const { resumeUnfinishedAgentTasks } = await import('../appResume');
@@ -206,5 +227,130 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
     });
 
     expect(result).toEqual({ resumed: 1, expired: 0, failed: 1 });
+  });
+
+  it('终态事件缺失残余错误路径（loadTask 在 persistTerminal 内抛错）：resumeOneTask 兜底 resolve，队列继续处理下一个任务（发现1/3/6）', async () => {
+    const { resumeUnfinishedAgentTasks } = await import('../appResume');
+    const { TERMINAL_FALLBACK_FAILED_MESSAGE } = await import('../appEntry');
+
+    const failingTask = frozenTask('t-fallback-failing');
+    const repository = new LoadTaskThrowsInPersistTerminalRepository(failingTask.taskId);
+    await repository.saveTask(failingTask);
+    const failingProbeId = operationId(failingTask.taskId, 'probe', 0);
+    await repository.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      operationId: failingProbeId,
+      idempotencyKey: failingProbeId,
+      taskId: failingTask.taskId,
+      runId: failingTask.runId,
+      phase: 'probe',
+      status: 'running',
+      attempt: 0,
+      updatedAt: failingTask.createdAt,
+    }, false);
+    // direct 决策已完成，answering_direct 内 taskFor() 会再次 loadTask——第二次调用即触发
+    // 本仓库桩的抛错，先于任何 answerDirect 调用；'failing' 状态的 persistTerminal invoke
+    // 内 loadTask 同样抛错，事件永不发出，正是发现1/3/6描述的残余错误路径。
+    await repository.completeOperation(failingProbeId, directDecision, failingTask.createdAt);
+
+    const nextTask = frozenTask('t-fallback-next');
+    await repository.saveTask(nextTask);
+    const nextProbeId = operationId(nextTask.taskId, 'probe', 0);
+    await repository.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      operationId: nextProbeId,
+      idempotencyKey: nextProbeId,
+      taskId: nextTask.taskId,
+      runId: nextTask.runId,
+      phase: 'probe',
+      status: 'running',
+      attempt: 0,
+      updatedAt: nextTask.createdAt,
+    }, false);
+    await repository.completeOperation(nextProbeId, directDecision, nextTask.createdAt);
+
+    const answerDirect = vi.fn(async () => finalAnswer('complete'));
+
+    const result = await resumeUnfinishedAgentTasks({
+      repository: repository as ResumableAgentRepository,
+      buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({
+        probe: { probe: vi.fn() },
+        answer: { answerDirect, finalize: vi.fn() },
+        repository: repo,
+        eventSink,
+        now: () => '2026-07-24T01:00:00.000Z',
+      }),
+      now: () => '2026-07-24T01:00:00.000Z',
+    });
+
+    // 两个任务都被算作 resumed——命中残余错误路径的那个靠兜底 resolve，不计入 failed，
+    // 也没有拖死后面 nextTask 的处理（answerDirect 确实被为 nextTask 调用过）。
+    expect(result).toEqual({ resumed: 2, expired: 0, failed: 0 });
+    expect(answerDirect).toHaveBeenCalledTimes(1);
+
+    const assistantCalls = assistantMessages();
+    const fallbackTurn = assistantCalls.find(c => c[2] === TERMINAL_FALLBACK_FAILED_MESSAGE);
+    expect(fallbackTurn).toBeDefined();
+    const nextTurn = assistantCalls.find(c => c[2] === 'final');
+    expect(nextTurn).toBeDefined();
+  });
+
+  it('多个 awaiting 决策任务：只有第一个被 present，第二个仍在后台运行且未被取消（发现4）', async () => {
+    const { resumeUnfinishedAgentTasks } = await import('../appResume');
+    const { useAgentDecisionStore } = await import('@/stores/agentDecisionStore');
+
+    const repository = new InMemoryAgentRepository();
+    const taskA = frozenTask('t-decision-a');
+    await repository.saveTask(taskA);
+    await repository.savePendingDecision({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      id: 'decision-a',
+      taskId: taskA.taskId,
+      taskRef: taskA.taskId,
+      kind: 'clarify',
+      question: 'A?',
+      options: [{ id: 'opt-1', label: 'first' }],
+      sourceOperationId: operationId(taskA.taskId, 'probe', 0),
+      nextProbeAttempt: 1,
+      createdAt: taskA.createdAt,
+    });
+
+    const taskB = frozenTask('t-decision-b');
+    await repository.saveTask(taskB);
+    await repository.savePendingDecision({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      id: 'decision-b',
+      taskId: taskB.taskId,
+      taskRef: taskB.taskId,
+      kind: 'clarify',
+      question: 'B?',
+      options: [{ id: 'opt-1', label: 'first' }],
+      sourceOperationId: operationId(taskB.taskId, 'probe', 0),
+      nextProbeAttempt: 1,
+      createdAt: taskB.createdAt,
+    });
+
+    const services: AgentWorkflowServices = {
+      probe: { probe: vi.fn() },
+      answer: { answerDirect: vi.fn(), finalize: vi.fn() },
+      repository,
+      eventSink: { emit: vi.fn() },
+    };
+
+    const result = await resumeUnfinishedAgentTasks({
+      repository: repository as ResumableAgentRepository,
+      buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({ ...services, repository: repo, eventSink }),
+      now: () => '2026-07-24T01:00:00.000Z',
+    });
+
+    // 两个任务都被恢复（controller 都在跑），但决策卡单卡位只展示第一个
+    expect(result).toEqual({ resumed: 2, expired: 0, failed: 0 });
+    const state = useAgentDecisionStore.getState();
+    expect(state.pending?.id).toBe('decision-a');
+    expect(state.controller?.taskId).toBe(taskA.taskId);
+
+    // taskB 仍停在 awaiting_clarification（未被取消、未落终态），只是没有卡片展示出来
+    const terminalB = await repository.loadTerminalState(taskB.taskId);
+    expect(terminalB).toBeNull();
   });
 });

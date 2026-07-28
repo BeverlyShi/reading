@@ -129,15 +129,16 @@ Planner/Supervisor 各有独立 service + systemPrompt + payload builder，模�
 - **模型路由**：`src/services/llm/models.ts` 按角色配置（如 `probe` → DeepSeek flash、关 thinking、maxTokens 700）。
 - 历史决策的「为什么改成这样/为什么改回来」以 `[BEV-36x]` 注释形式留在 `services.ts` 与各调用点，属工作约束（不物理删除），查历史先看那里。
 
-## 已知未接线能力（2026-07-28 核实）
+## 已知未接线能力（2026-07-28 核实；resume/滚动摘要已于本分支接线，见下方说明）
 
-V2 已是生产默认链路（见「定位与接线状态」），但下面三处仍是半成品或未接线，不要凭直觉假设它们在跑：
+V2 已是生产默认链路（见「定位与接线状态」）。本节 2026-07-28 首次核实时记录了三处半成品/
+未接线能力；同一分支的后续提交（`appResume.ts` / `summary/maintenance.ts` 接线）已经把其中
+两条（断点恢复编排、滚动摘要生产接线）接上生产——原文对应记录已随之删除，不要再据其判断
+现状，接线细节与验收标准见 `docs/agentV2-问题修复计划.md` P2-7 / P1-6。下面这条仍属实：
 
-1. **`resumeAgentTask` 仅测试调用，无启动恢复编排**：`controller.ts` 导出的 `resumeAgentTask(services, taskId)` 全代码库唯一调用点在 `__tests__/`（跑恢复场景单测）——生产没有任何地方在 App 启动/重连时调它。当前"恢复"只发生在同一次 `sendMessageV2` 内（`startAgentTask` 首次创建任务，中途失败不会有人再调 `resumeAgentTask` 续跑）；App 重启后半途而废的任务不会被自动捡回来继续跑，只会停在库里等下一次同 conversationId 提问时被冷启动逻辑（如果有）发现，否则永久停滞在中间状态。
-2. **滚动摘要 summary/ 模块生产零调用，记忆退化为最近 20 条**：`summary/summarizer.ts` 导出的 `updateRollingSummary`/`rebuildRollingSummary` 全代码库唯一调用点在 `__tests__/summary.test.ts`——没有任何生产代码触发摘要生成或更新。`context/probeContextLoader.ts` 确实会 `repository.loadRollingSummary(conversationId)` 读摘要，但既然从未写入，读到的恒是 `null`；探测环上下文实际只有 `persistence/conversationStore.ts` 的最近 `limit = 20` 条原始轮次（见 `loadRecentTurns`），超出这个窗口的更早对话内容对模型不可见——远距离召回（"我们上周聊过的那个……"类问题）在长会话里会死链，不是探测/召回逻辑的 bug，是滚动摘要这条链路整个没有被触发过。
-3. **`answer_stream` 无发射方，非流式**：`protocol/runtime.ts` 定义了 `answer_stream` 事件类型，`appEntry.ts`/`traceAdapter.ts` 也都有消费它的 `case`，但全代码库搜不到任何 `emit({ type: 'answer_stream', ... })` 的生产发射点——`answerActors.ts`/`answerActorsV2.ts` 里的 finalize/direct 等 actor 都是一次性拿到完整 `FinalAnswer` 后返回，UI 侧的"流式打字机"效果是不存在的，最终答案一次性交付（`appEntry.ts` 头注释里也写了这点）。
+1. **`answer_stream` 无发射方，非流式**：`protocol/runtime.ts` 定义了 `answer_stream` 事件类型，`appEntry.ts`/`traceAdapter.ts` 也都有消费它的 `case`，但全代码库搜不到任何 `emit({ type: 'answer_stream', ... })` 的生产发射点——`answerActors.ts`/`answerActorsV2.ts` 里的 finalize/direct 等 actor 都是一次性拿到完整 `FinalAnswer` 后返回，UI 侧的"流式打字机"效果是不存在的，最终答案一次性交付（`appEntry.ts` 头注释里也写了这点）。
 
-三处的修复路径与优先级见 `docs/agentV2-问题修复计划.md`，本文件只如实记录现状，不代为规划修复。
+修复路径与优先级见 `docs/agentV2-问题修复计划.md`，本文件只如实记录现状，不代为规划修复。
 
 ## 阅读指引（按任务定位，别通读）
 

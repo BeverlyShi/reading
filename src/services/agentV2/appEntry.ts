@@ -51,6 +51,7 @@ import { createProductionAnswerV2, createProductionResearcherLoop } from './appE
 import { startAgentTask, type AgentController } from './controller';
 import { createDefaultGenerator, maintainRollingSummary } from './summary';
 import { AgentV2TraceEventSink, traceV2TurnStart } from './traceAdapter';
+import { attachTerminalFallback } from './terminalFallback';
 import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from './services';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 import type { BookContext, Citation, SendMessageCallbacks } from '../aiChatService';
@@ -213,6 +214,13 @@ export function failedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_fa
 }
 
 export const CANCELLED_MESSAGE = '本次任务已取消。';
+
+/**
+ * 终态事件缺失兜底（发现1/3/6）专用文案：这条路径触发时事件本身从未到达，拿不到真实
+ * 失败原因，但仍要给 UI 与记忆一个明确的终态说明——避免下一轮 probe 看到悬空对话。
+ * 与 CANCELLED_MESSAGE 同款处理：appResume.ts 复用同一份文案，两条兜底路径措辞一致。
+ */
+export const TERMINAL_FALLBACK_FAILED_MESSAGE = '任务已失败（终态事件缺失）';
 
 /**
  * fire-and-forget 触发一次滚动摘要维护（P1-6）：只在 assistant turn 真正落库成功后调用——
@@ -434,24 +442,16 @@ export async function sendMessageV2(
         }
         controller = await startAgentTask(services, task);
         decisionStore.bind(controller);
-        // 终态事件缺失兜底：persistTerminalState 在 failing/cancelling 里 loadTask 等残余
-        // 错误路径下会跳过 emitRuntimeEvent，状态机仍会走到 'failed'/'cancelled'（workflowMachine
-        // onError 兜底），但 uiSink 永远收不到 task_failed/task_cancelled——Promise 会永久挂起。
-        // 用 setTimeout 排一个宏任务，给正常事件路径（微任务级）先跑完，仍未 settled 才兜底。
-        const unsubscribeTerminalFallback = controller.subscribe((state) => {
-          if (settled || (state !== 'failed' && state !== 'cancelled')) return;
-          setTimeout(() => {
-            if (settled) {
-              unsubscribeTerminalFallback();
-              return;
-            }
-            unsubscribeTerminalFallback();
-            if (state === 'failed') {
-              settle(() => callbacks.onError(new Error('任务已失败（终态事件缺失）')));
-            } else {
-              settle(() => callbacks.onDone(CANCELLED_MESSAGE));
-            }
-          }, 0);
+        // 终态事件缺失兜底（发现1/3/6，见 terminalFallback.ts 头注释）：兜底触发时与正常
+        // task_failed/task_cancelled 事件路径同口径——先落一条 assistant 说明再 settle，
+        // 避免下一轮 probe 看到「用户问了、无人应答」的悬空对话。
+        attachTerminalFallback(controller, {
+          isSettled: () => settled,
+          onFailed: () => persistThenSettle(
+            TERMINAL_FALLBACK_FAILED_MESSAGE,
+            () => callbacks.onError(new Error(TERMINAL_FALLBACK_FAILED_MESSAGE)),
+          ),
+          onCancelled: () => persistThenSettle(CANCELLED_MESSAGE, () => callbacks.onDone(CANCELLED_MESSAGE)),
         });
         if (opts.signal) {
           if (opts.signal.aborted) controller.cancel();

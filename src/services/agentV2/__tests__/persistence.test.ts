@@ -192,6 +192,28 @@ describe('SqlAgentRepository round-trip', () => {
     expect((await repo.loadRollingSummary('conv-1'))?.status).toBe('stale');
   });
 
+  // 发现7（saveMessage stale 标记范围过宽）：同 id 幂等重写完全相同的内容是空操作
+  // （「重新回答」路径会这样重写 user 消息），不该连带触发全会话摘要失效。
+  it('同 id 同内容重写（幂等）不标记摘要 stale；同 id 异内容才标记', async () => {
+    const repo = new SqlAgentRepository();
+    await conversationStore.createConversation({ id: 'conv-1' });
+    await conversationStore.saveMessage('conv-1', 'user', '原文', 'm1', ISO);
+    await summaryStore.saveRollingSummary({
+      conversationId: 'conv-1', version: 1, schemaVersion: 1, summarizerVersion: 'v',
+      status: 'current', coveredThroughMessageId: 'm1', sourceHash: 'h',
+      state: { userProvidedContext: [], constraints: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [] },
+    });
+
+    // 同 id 同内容重写：空操作，不应标 stale
+    await conversationStore.saveMessage('conv-1', 'user', '原文', 'm1', ISO);
+    expect((await repo.loadRollingSummary('conv-1'))?.status).toBe('current');
+
+    // 同 id 异内容重写：内容确实变化，才标 stale
+    await conversationStore.saveMessage('conv-1', 'user', '改过的内容', 'm1', ISO);
+    expect((await repo.loadRollingSummary('conv-1'))?.status).toBe('stale');
+  });
+
   // 问题5（重新回答污染记忆）：appEntry「重新回答」复用同一对 user/assistant id 重出，
   // 靠 saveMessage 的按 id upsert 覆盖，不应在 agent_messages 里累积新消息。
   it('同一对 turnIds 落两次 user/assistant 后，会话内仍只有一对消息且内容为最新', async () => {

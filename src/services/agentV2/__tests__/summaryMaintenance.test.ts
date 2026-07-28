@@ -93,6 +93,63 @@ describe('maintainRollingSummary', () => {
     expect(saved.status).toBe('current');
   });
 
+  it('既有摘要 + 会话自然增长（无编辑）→ 增量路径，prev 非 null，evictedTurns 只含新移出段（发现2回归用例）', async () => {
+    const turns = fillerTurns(40);
+    const kept = trimRecentTurns(turns, TOKEN_BUDGET.recentMax);
+    const keptIds = new Set(kept.map(t => t.messageId));
+    const olderTurns = turns.filter(t => !keptIds.has(t.messageId));
+    expect(olderTurns.length).toBeGreaterThan(0);
+
+    const existing: RollingSummary = {
+      conversationId: 'c1', version: 1, schemaVersion: SUMMARY_SCHEMA_VERSION,
+      summarizerVersion: SUMMARIZER_VERSION, status: 'current',
+      coveredThroughMessageId: olderTurns[olderTurns.length - 1].messageId,
+      sourceHash: computeSourceHash(olderTurns),
+      state: {
+        userProvidedContext: [], constraints: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [],
+      },
+    };
+
+    // 会话继续、无任何编辑：追加新消息，让保留窗口向前滑动，把此前「保得住」的一些消息
+    // 也挤出窗口——这正是发现2要修的场景：olderTurns 本身随会话增长而变化，但内容未变，
+    // 不该被误判 stale。
+    const grown = [...turns, ...fillerTurns(15, 40)];
+    const keptGrown = trimRecentTurns(grown, TOKEN_BUDGET.recentMax);
+    const keptGrownIds = new Set(keptGrown.map(t => t.messageId));
+    const olderGrown = grown.filter(t => !keptGrownIds.has(t.messageId));
+    // 断言前提：olderGrown 确实比 olderTurns 多（窗口滑动纳入了新的历史段）——否则测的
+    // 就不是回归场景本身
+    expect(olderGrown.length).toBeGreaterThan(olderTurns.length);
+
+    let seenPrev: RollingSummary | null | undefined;
+    let seenEvicted: ConversationTurn[] = [];
+    const generate = vi.fn(async ({ prev, evictedTurns }: { prev: RollingSummary | null; evictedTurns: ConversationTurn[] }) => {
+      seenPrev = prev;
+      seenEvicted = evictedTurns;
+      return {
+        summarizerVersion: SUMMARIZER_VERSION,
+        coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
+      } satisfies SummaryPatch;
+    });
+    const saveRollingSummary = vi.fn(async (_summary: RollingSummary) => {});
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: async () => grown,
+      loadRollingSummary: async () => existing,
+      generate,
+      saveRollingSummary,
+    }));
+
+    expect(result).toBe('updated');
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(seenPrev).toBe(existing); // 增量：在旧摘要上打补丁，不是从零重建
+    // evictedTurns 只含「新」移出的一段——不含已被上一份摘要覆盖过的那段
+    const coveredIds = new Set(olderTurns.map(t => t.messageId));
+    expect(seenEvicted.every(t => !coveredIds.has(t.messageId))).toBe(true);
+    expect(seenEvicted.length).toBe(olderGrown.length - olderTurns.length);
+    expect(saveRollingSummary).toHaveBeenCalledTimes(1);
+  });
+
   it('既有摘要 stale（篡改已覆盖消息内容）→ 重建路径', async () => {
     const turns = fillerTurns(40);
     const kept = trimRecentTurns(turns, TOKEN_BUDGET.recentMax);

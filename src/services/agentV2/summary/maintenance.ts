@@ -59,8 +59,14 @@ async function markFailedBestEffort(
  *
  * 移出轮口径：与 probeContext.trimRecentTurns 的保留逻辑呈镜像——它从最新往回按
  * TOKEN_BUDGET.recentMax 保留逐字窗口；本函数把「保不住」的最旧段作为待覆盖历史
- * （coveredTurns），已有摘要时再从中排除 coveredThroughMessageId 之前的部分，只把
- * 新移出的那截喂给生成器。
+ * （olderTurns），已有摘要时再从中按 coveredThroughMessageId 切出「已覆盖段」（用于
+ * stale 判据）与「新移出段」（增量路径的 evictedTurns）——两处共用同一次切分，
+ * 不重复计算。
+ *
+ * stale 判据范围（发现2 修复）：isSummaryStale 只能比对「已覆盖段」，不能拿当前
+ * 全量 olderTurns 去比——随会话增长，olderTurns 本身会持续纳入新被挤出保留窗口的
+ * 消息，若拿全量比对，没有任何编辑/删除的正常场景下也会被判定 stale，导致增量路径
+ * 恒不可达（每次都退化成重建，丢弃更早已归纳进摘要的累积状态）。
  */
 async function runMaintenance(
   conversationId: string,
@@ -77,7 +83,22 @@ async function runMaintenance(
   // 已加载消息中「保不住」的最旧段——摘要该覆盖的全部历史（受限于本次加载窗口）
   const olderTurns = allTurns.filter(t => !keptIds.has(t.messageId));
 
-  if (existing && isSummaryStale(existing, olderTurns)) {
+  // 已覆盖段 vs 新移出段的切分：stale 判据（下方）与增量路径（96 行起）共用这份结果。
+  let coveredSegment: ConversationTurn[] = [];
+  let evictedTurns = olderTurns;
+  if (existing) {
+    const idx = olderTurns.findIndex(t => t.messageId === existing.coveredThroughMessageId);
+    if (idx >= 0) {
+      coveredSegment = olderTurns.slice(0, idx + 1);
+      evictedTurns = olderTurns.slice(idx + 1);
+    }
+    // idx < 0：coveredThroughMessageId 已经滑出本次 60 条加载窗口（已覆盖消息全部滑出
+    // MAINTENANCE_LOAD_LIMIT）——无法验证其内容是否被编辑，coveredSegment 留空，下面的
+    // stale 判断因此恒为 false（宁可继续增量叠加，不可无据重建丢弃已有摘要状态）；
+    // evictedTurns 维持 olderTurns 全量，即本次加载窗口内的全部历史都视为待移出。
+  }
+
+  if (existing && coveredSegment.length > 0 && isSummaryStale(existing, coveredSegment)) {
     try {
       const { summary } = await rebuildRollingSummary({
         conversationId,
@@ -94,13 +115,6 @@ async function runMaintenance(
   }
 
   if (!shouldTriggerSummary(allTurns)) return 'skipped';
-  if (olderTurns.length === 0) return 'skipped';
-
-  let evictedTurns = olderTurns;
-  if (existing) {
-    const idx = olderTurns.findIndex(t => t.messageId === existing.coveredThroughMessageId);
-    evictedTurns = idx >= 0 ? olderTurns.slice(idx + 1) : olderTurns;
-  }
   if (evictedTurns.length === 0) return 'skipped';
 
   try {

@@ -27,11 +27,13 @@ import { SqlAgentRepository } from './persistence';
 import { saveMessage as saveAgentTurn } from './persistence/conversationStore';
 import { resumeAgentTask, type AgentController } from './controller';
 import { AgentV2TraceEventSink } from './traceAdapter';
+import { attachTerminalFallback } from './terminalFallback';
 import {
   buildProductionServices,
   blockedMessage,
   failedMessage,
   CANCELLED_MESSAGE,
+  TERMINAL_FALLBACK_FAILED_MESSAGE,
   triggerSummaryMaintenance,
 } from './appEntry';
 import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from './services';
@@ -82,6 +84,10 @@ export async function resumeUnfinishedAgentTasks(
     const cutoffMs = Date.parse(now()) - RESUME_MAX_AGE_MS;
     const result: ResumeUnfinishedAgentTasksResult = { resumed: 0, expired: 0, failed: 0 };
 
+    // 决策卡单卡位止损（发现4）：agentDecisionStore 全局只有一张卡位，多个 awaiting 任务
+    // 同时 bind+present 会互相顶掉——只让本轮恢复扫描到的第一个 awaiting 任务弹卡，其余
+    // 保持后台运行、不 bind 不 present（留库，下次应用启动再被扫到时重新尝试弹出）。
+    let decisionPresented = false;
     for (const task of tasks) {
       const createdMs = Date.parse(task.createdAt);
       if (Number.isFinite(createdMs) && createdMs < cutoffMs) {
@@ -90,7 +96,8 @@ export async function resumeUnfinishedAgentTasks(
         continue;
       }
       try {
-        await resumeOneTask(repository, buildServices, task);
+        const presented = await resumeOneTask(repository, buildServices, task, !decisionPresented);
+        if (presented) decisionPresented = true;
         result.resumed += 1;
       } catch (error) {
         console.warn(`[agentV2] resumeUnfinishedAgentTasks: 恢复任务失败（taskId=${task.taskId}）`, error);
@@ -127,16 +134,21 @@ async function expireTask(
 
 /**
  * 组装与 sendMessageV2 同款生产 services + eventSink，续跑一个未终结任务：
- *  - awaiting_clarification/awaiting_restricted：重新弹出决策卡（decisionStore 单卡位——见
- *    agentDecisionStore.ts，present/bind 各自只覆盖当前一张，不销毁任务，只是不再阻塞本轮
- *    编排，允许下一个任务立即处理）；controller 保持运行，等用户续跑。
+ *  - awaiting_clarification/awaiting_restricted：`allowPresentDecision` 为 true 时重新弹出
+ *    决策卡（decisionStore 单卡位——见 agentDecisionStore.ts，present/bind 各自只覆盖当前
+ *    一张，不销毁任务，只是不再阻塞本轮编排，允许下一个任务立即处理）；为 false 时跳过
+ *    bind/present（发现4止损，见调用方 resumeUnfinishedAgentTasks 的 decisionPresented），
+ *    controller 仍保持运行，等下次应用启动的恢复扫描重新捞到它。
  *  - 其余进行中状态：串行等到终态事件落库 + 摘要维护触发后才返回（避免并发模型调用洪峰）。
+ *
+ * @returns 本次是否弹出了决策卡（供调用方追踪单卡位占用状态）
  */
 async function resumeOneTask(
   repository: AgentRepository,
   buildServices: (repository: AgentRepository, eventSink: AgentEventSink) => AgentWorkflowServices,
   task: FrozenTask,
-): Promise<void> {
+  allowPresentDecision: boolean,
+): Promise<boolean> {
   let controller: AgentController | null = null;
   let settled = false;
   let onSettled: (() => void) | null = null;
@@ -218,12 +230,27 @@ async function resumeOneTask(
   controller = await resumeAgentTask(services, task.taskId);
   const initialState = controller.getState();
   if (initialState === 'awaiting_clarification' || initialState === 'awaiting_restricted') {
+    if (!allowPresentDecision) {
+      // 单卡位已被本轮先发现的任务占用（发现4）：不 bind、不 present，任务保持后台运行、
+      // 留库，等下次应用启动重新扫描到它再弹卡——不静默丢弃、不取消。
+      console.warn(`[agentV2] resumeUnfinishedAgentTasks: 决策卡单卡位已占用，跳过弹出（taskId=${task.taskId}），下次启动再尝试`);
+      return false;
+    }
     // bind() 必须先于 present()：bind 会把 pending 复位为 null（换任务时连同旧卡片一起换掉，
     // 见 agentDecisionStore.ts），反过来调用会让刚 present 的卡片被立即清空。
     useAgentDecisionStore.getState().bind(controller);
     const pending = await repository.loadPendingDecision(task.taskId);
     if (pending) useAgentDecisionStore.getState().present(pending);
-    return;
+    return true;
   }
+  // 终态事件缺失兜底（发现1/3/6，见 terminalFallback.ts 头注释）：没有这条，命中残余错误
+  // 路径的任务会让 terminalPromise 永久不 resolve——resumeUnfinishedAgentTasks 是串行
+  // for...of，会拖死整批恢复队列。落库口径与本文件其余终态一致（persistThenSettle）。
+  attachTerminalFallback(controller, {
+    isSettled: () => settled,
+    onFailed: () => persistThenSettle(TERMINAL_FALLBACK_FAILED_MESSAGE),
+    onCancelled: () => persistThenSettle(CANCELLED_MESSAGE),
+  });
   await terminalPromise;
+  return false;
 }

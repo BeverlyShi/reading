@@ -35,8 +35,10 @@ export async function createConversation(conv: AgentConversationRow): Promise<vo
 
 /**
  * 落库一条原始消息（按 id upsert：撞 id 覆盖内容）。失败抛错，调用方须处理。
- * 覆盖既有消息时同步把该会话摘要标为 stale —— 编辑已被摘要覆盖的消息是设计内路径，
- * 若不失效，后续探测会一直注入描述已被推翻内容的摘要。
+ * 覆盖既有消息且内容确实变化时同步把该会话摘要标为 stale —— 编辑已被摘要覆盖的消息是
+ * 设计内路径，若不失效，后续探测会一直注入描述已被推翻内容的摘要（发现7修正判据：
+ * 只按「id 撞库」判定过宽——「重新回答」等路径会用同一 id 幂等重写完全相同的内容，
+ * 这本质是空操作，不该连带触发全会话摘要失效）。
  */
 export async function saveMessage(
   conversationId: string,
@@ -46,8 +48,8 @@ export async function saveMessage(
   createdAt: string = new Date().toISOString(),
 ): Promise<string> {
   const db = await requireAgentDb('saveMessage');
-  const existing = await db.select<Array<{ id: string }>>(
-    'SELECT id FROM agent_messages WHERE id = ?',
+  const existing = await db.select<Array<{ id: string; content: string }>>(
+    'SELECT id, content FROM agent_messages WHERE id = ?',
     [id],
   );
   await db.execute(
@@ -56,7 +58,8 @@ export async function saveMessage(
      ON CONFLICT(id) DO UPDATE SET content = excluded.content`,
     [id, conversationId, role, content, isoToMs(createdAt)],
   );
-  if (existing.length > 0) {
+  const contentChanged = existing.length > 0 && existing[0].content !== content;
+  if (contentChanged) {
     await db.execute(
       `UPDATE agent_rolling_summaries SET status = 'stale', updated_at = ?
         WHERE conversation_id = ?`,
