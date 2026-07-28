@@ -163,6 +163,12 @@ export interface NormalizedSearchResult {
   citable: boolean;
   book?: NormalizedBookResult;
   web?: NormalizedWebResult;
+  /**
+   * BEV-377 短文档直读命中：整书全部 chunk 已一次性返回，非按相关性排序的检索结果。
+   * 供 toolExecutor 判断"本次命中是否全部来自直读"，据此决定要不要提示模型
+   * 「继续检索不会有新结果，直接提交答案」（见 research/toolExecutor.ts）。
+   */
+  directRead?: boolean;
 }
 
 /**

@@ -34,4 +34,14 @@ describe('REVIEW_SYSTEM_PROMPT_V2', () => {
     expect(REVIEW_SYSTEM_PROMPT_V2).toContain('checks": []');
     expect(REVIEW_SYSTEM_PROMPT_V2).toContain('80 字');
   });
+
+  it('BEV-377 P1-4：前提陷阱豁免——指出前提与证据不符是正确行为，不是编造', () => {
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('问题前提与证据原文不符');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('这是正确行为，不是编造');
+  });
+
+  it('BEV-377 P1-4：fabricated_fact 定义补充"问题前提与材料不符"时的判定与 fixability', () => {
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('问题前提与材料不符');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('fixability 标 "fixable"');
+  });
 });

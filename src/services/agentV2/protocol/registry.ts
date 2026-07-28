@@ -207,6 +207,13 @@ export interface SearchToolResult {
    * 只在 search_books 且有命中时可能出现；search_web / 拒绝 / 失败恒为 undefined。
    */
   contextText?: string;
+  /**
+   * BEV-377 P0-1：本次 search_books 命中全部来自短文档直读（全书已一次性返回）时附加的
+   * 断言性提示——继续对该书检索不会得到任何新结果，引导模型直接提交答案，从根上避免
+   * no_progress 强制收口。混合命中（部分直读部分检索）不附带，只在断言站得住时才下。
+   * 见 research/toolExecutor.ts。
+   */
+  notice?: string;
 }
 
 // ── Researcher Loop 驱动器（BEV-372）───────────────────────────────────────

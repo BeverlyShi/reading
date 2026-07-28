@@ -469,6 +469,65 @@ describe('executeSearchTurn · 取消', () => {
   });
 });
 
+function directReadBookHit(id: string): NormalizedSearchResult {
+  return { ...bookHit(id), directRead: true };
+}
+
+function directReadWebHit(url: string): NormalizedSearchResult {
+  return { ...webHit(url), directRead: true };
+}
+
+describe('executeSearchTurn · 直读命中 notice（BEV-377 P0-1）', () => {
+  it('全部命中都 directRead=true → 附加 notice', async () => {
+    const session = await seedSession('rs-12', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [directReadBookHit('c1'), directReadBookHit('c2')] },
+    });
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+    expect(results[0].status).toBe('ok');
+    expect(results[0].notice).toBeDefined();
+    expect(results[0].notice).toContain('submit_answer');
+  });
+
+  it('混合命中（部分直读部分检索）→ 不附加 notice', async () => {
+    const session = await seedSession('rs-13', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1'), directReadBookHit('c2')] },
+    });
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+    expect(results[0].status).toBe('ok');
+    expect(results[0].notice).toBeUndefined();
+  });
+
+  it('非直读命中 → 不附加 notice', async () => {
+    const session = await seedSession('rs-14', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+    expect(results[0].status).toBe('ok');
+    expect(results[0].notice).toBeUndefined();
+  });
+
+  it('code review 修复 4：search_web 命中 directRead=true → 仍不附加 notice（守卫仅认 search_books）', async () => {
+    const session = await seedSession('rs-15', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ webResultsByQuery: { q1: [directReadWebHit('http://a.com')] } });
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_web', { query: 'q1' }, 1)] },
+      deps,
+    );
+    expect(results[0].status).toBe('ok');
+    expect(results[0].notice).toBeUndefined();
+  });
+});
+
 describe('rejectNotStarted', () => {
   it('无 session 时的独立拒绝：research_not_started，预算为 0/0', () => {
     const result = rejectNotStarted('tu-1');

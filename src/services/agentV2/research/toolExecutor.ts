@@ -61,6 +61,16 @@ import { buildBookDeliveryContext } from './tools/deliveryContext';
 
 export type { ResolveResourcesInput };
 
+/**
+ * BEV-377 P0-1：search_books 命中全部来自短文档直读时附加的断言性提示——直读命中意味着
+ * 继续搜同一本书不会得到任何新结果，是 no_progress 强制收口死亡螺旋的根因之一（连续两轮
+ * 零新增候选 → loopGuard 强制收口 → 模型如实 complete → answerGate 拒绝 → 白付一轮
+ * repair）。文案抽成常量，混合命中（部分直读部分检索）不下这个断言。
+ */
+export const DIRECT_READ_NOTICE =
+  '本次命中的书为短文档，已一次性返回其全部内容；继续对该书检索不会得到任何新结果。'
+  + '请立即基于已有材料调用 submit_answer 提交答案。';
+
 // ── 依赖注入 ─────────────────────────────────────────────────────────────
 
 export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
@@ -172,7 +182,16 @@ export function rejectNotStarted(toolUseId: string): SearchToolResult {
 }
 
 // ── 单条调用：终态重放（跳过闸门与执行，直接从登记簿重建结果）──────────────
-
+//
+// 已知缺口（BEV-377 P0-1，暂不修）：这条重放路径专门覆盖「settleAttempt 已落库、但
+// tool_result 消息还没写进 transcript 就崩溃」的窗口——重启后从 candidatesByAction 直接
+// 重建 candidates，不重新执行、不重新登记。但它只重建 candidates，不重建 contextText 与
+// notice（allDirectRead 断言）：SearchCandidateRecord.sourceFacts 目前不落 directRead 字段，
+// rawResultOf（settleAttempt 落的 rawResult）也没有消费方能在这条纯读路径里把它捞回来
+// 重新判定「是否全部命中都来自直读」。触发窗口极窄（需要精确卡在 settle 之后、消息落库
+// 之前的一瞬间崩溃 + 下一轮恰好重放到这个 actionId），故先记为已知缺口而非阻断修复；
+// 彻底解决需要二选一：① 把 directRead 落进 SearchCandidateRecord.sourceFacts，重放时据此
+// 重算 notice；② 让这条路径消费 rawResultOf 里保留的原始 NormalizedSearchResult。
 async function buildTerminalReplayResult(
   deps: ToolExecutorDeps,
   researchSessionId: string,
@@ -333,12 +352,18 @@ async function runExecuteEntry(
     const contextText = entry.tool === 'search_books'
       ? await buildBookDeliveryContext(outcome.results)
       : undefined;
+    // BEV-377 P0-1：全部命中都来自直读才下断言——混合命中（部分直读部分检索）说明这本书
+    // 还有别的段落没被这次 query 覆盖到，"再搜没有新结果"不成立，不能附加这句提示。
+    const allDirectRead = entry.tool === 'search_books'
+      && outcome.results.length > 0
+      && outcome.results.every(result => result.directRead === true);
     results[entry.index] = {
       toolUseId: entry.toolUseId,
       status: 'ok',
       candidates: candidateRecords.map(toModelCandidate),
       budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
       ...(contextText ? { contextText } : {}),
+      ...(allDirectRead ? { notice: DIRECT_READ_NOTICE } : {}),
     };
   } catch (error) {
     // 超时与取消都归 'timeout'：对模型而言二者都是「这条检索没跑完」，取消不是一种

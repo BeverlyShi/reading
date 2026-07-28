@@ -155,6 +155,21 @@ const SUBMIT_ANSWER_TOOL: object = {
   },
 };
 
+// BEV-377 P0-2：强制收口轮专用 description——普通 SUBMIT_ANSWER_DESCRIPTION 允许 complete/
+// partial 二选一，但强制收口时闸门规则（answerGate.ts forced_closure_complete）只认 partial，
+// 若沿用同一份 description 模型会照常规文案选 complete，一提交必被拒绝、白付一轮 repair。
+const FORCED_SUBMIT_ANSWER_DESCRIPTION = SUBMIT_ANSWER_DESCRIPTION
+  + '（本轮为强制收口：coverage 必须取 \'partial\'，并在 limitations 里如实说明研究被截断的原因与未覆盖部分；声称 complete 会被系统拒绝。）';
+
+const FORCED_SUBMIT_ANSWER_TOOL: object = {
+  type: 'function',
+  function: {
+    name: 'submit_answer',
+    description: FORCED_SUBMIT_ANSWER_DESCRIPTION,
+    parameters: (SUBMIT_ANSWER_TOOL as { function: { parameters: object } }).function.parameters,
+  },
+};
+
 export const FIRST_TURN_TOOLS: object[] = [
   {
     type: 'function',
@@ -280,9 +295,13 @@ export function researchPhaseTools(mode: SourceConstraint['mode']): object[] {
   return [SEARCH_BOOKS_TOOL, SEARCH_WEB_TOOL, READ_PAGE_TOOL, SUBMIT_ANSWER_TOOL];
 }
 
-/** 强制收口工具集（guard 判定 force_closure 时使用）：只剩 submit_answer，配合 named toolChoice */
+/**
+ * 强制收口工具集（guard 判定 force_closure 时使用）：只剩 submit_answer，配合 named toolChoice。
+ * BEV-377 P0-2：用 FORCED_SUBMIT_ANSWER_TOOL 而非普通 SUBMIT_ANSWER_TOOL——收口指令与闸门
+ * 规则必须一致（必须 partial），否则模型照常规提示选 complete 必被 answerGate 拒绝。
+ */
 export function forcedClosureTools(): object[] {
-  return [SUBMIT_ANSWER_TOOL];
+  return [FORCED_SUBMIT_ANSWER_TOOL];
 }
 
 const SOURCE_CONSTRAINT_LABELS: Record<SourceConstraint['mode'], string> = {
