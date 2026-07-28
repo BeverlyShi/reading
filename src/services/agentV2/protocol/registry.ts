@@ -201,6 +201,12 @@ export interface SearchToolResult {
     locatorHint?: string;
   }>;
   budgetRemaining: { searchCalls: number; pageReads: number };
+  /**
+   * BEV-368 方案 D：交付层上下文增强（短书全文 / 长书邻接 chunk）。仅展示层内容——
+   * 不进登记簿、不参与 Evidence 晋升，引用锚点仍是 candidates 里的 chunk 级 snippet。
+   * 只在 search_books 且有命中时可能出现；search_web / 拒绝 / 失败恒为 undefined。
+   */
+  contextText?: string;
 }
 
 // ── Researcher Loop 驱动器（BEV-372）───────────────────────────────────────

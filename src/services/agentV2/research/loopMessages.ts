@@ -61,6 +61,11 @@ export function renderSearchToolResult(result: SearchToolResult): string {
     `budgetRemaining: searchCalls=${result.budgetRemaining.searchCalls}, `
     + `pageReads=${result.budgetRemaining.pageReads}`,
   );
+  // BEV-368 方案 D：交付层上下文（短书全文 / 长书邻接 chunk）单独成段，附在候选列表之后——
+  // 展示层内容，不是引用锚点，模型引用仍只能用 candidates 里的 alias。
+  if (result.contextText) {
+    lines.push('', result.contextText);
+  }
   return lines.join('\n');
 }
 

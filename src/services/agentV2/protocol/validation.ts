@@ -492,6 +492,7 @@ export function assertSearchToolResult(value: unknown): asserts value is SearchT
   ) {
     throw new ProtocolValidationError(protocol, 'invalid budgetRemaining');
   }
+  optionalString(result.contextText, protocol, 'contextText');
 }
 
 // ── Researcher Loop 驱动器（BEV-372）───────────────────────────────────────

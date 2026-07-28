@@ -27,11 +27,64 @@ import type { ParagraphChunk, Sentence } from '../types/mindmap';
 // ── 断句正则 ─────────────────────────────────────────────────────────────────
 // 匹配以中英文句末标点结尾的句子，或以两个换行符分隔的段落
 const SENTENCE_PATTERN = /[^。！？.!?\n\r]+[。！？.!?]+/g;
-const MIN_SENTENCE_LEN = 10;  // 少于此字符数的片段跳过
+const MIN_SENTENCE_LEN = 10;  // 少于此字符数的片段并入相邻句（不再丢弃）
+
+// 小数点保护占位符：Unicode 私有使用区字符，正文中几乎不可能出现，
+// 且长度为 1，替换前后字符串长度不变，保证正则匹配的 index/length 在原文中仍然有效
+const DECIMAL_PLACEHOLDER = '';
+
+/**
+ * 把形如 `10.5`、`3.2` 的小数点替换为占位符，避免断句正则把小数点当句子终止符。
+ * 覆盖 `->3.2TB/s`、`12.5%` 等同型（只要求「数字.数字」，不关心前后其他字符）。
+ */
+function protectDecimalPoints(text: string): string {
+  return text.replace(/(\d)\.(\d)/g, `$1${DECIMAL_PLACEHOLDER}$2`);
+}
+
+// ── 短句合并 ─────────────────────────────────────────────────────────────────
+
+/**
+ * 短于 MIN_SENTENCE_LEN 的片段并入相邻句，而不是丢弃：
+ * - 优先并入前一句（在同一序列内向后扩展前一句）
+ * - 若开头就是短句（没有前一句可并），则并入后一句
+ * DOM 路径与纯文本路径共用此逻辑，保证行为一致。
+ */
+function mergeShortMatches<T extends { text: string }>(
+  matches: T[],
+  concat: (prev: T, next: T) => T,
+): T[] {
+  if (matches.length === 0) return matches;
+
+  const result: T[] = [];
+  for (const m of matches) {
+    if (m.text.length < MIN_SENTENCE_LEN && result.length > 0) {
+      result[result.length - 1] = concat(result[result.length - 1], m);
+    } else {
+      result.push(m);
+    }
+  }
+
+  // 开头连续短句：没有前一句可并，向后并入
+  while (result.length > 1 && result[0].text.length < MIN_SENTENCE_LEN) {
+    const merged = concat(result[0], result[1]);
+    result.splice(0, 2, merged);
+  }
+
+  return result;
+}
 
 // ── 核心：从单个已 load 的 spine item 提取句子 ─────────────────────────────
 
-function extractSentencesFromItem(
+interface DomMatch {
+  startNode: Text;
+  startOffset: number;
+  endNode: Text;
+  endOffset: number;
+  text: string;
+}
+
+// 导出供单测直接调用（不依赖 Tauri / 真实 epub 环境）
+export function extractSentencesFromItem(
   item: any,   // epubjs Section（已 load）
   bookId: string,
   chapterHref: string,
@@ -39,61 +92,80 @@ function extractSentencesFromItem(
   const doc: Document | null = item.document ?? null;
   if (!doc || !doc.body) return [];
 
-  const sentences: Sentence[] = [];
-  const now = Date.now();
-
   const walker = doc.createTreeWalker(
     doc.body,
     NodeFilter.SHOW_TEXT,
     null,
   );
 
-  let textNode: Text | null;
-  let globalOffset = 0;
+  const rawMatches: DomMatch[] = [];
 
+  let textNode: Text | null;
   while ((textNode = walker.nextNode() as Text | null)) {
     const text = textNode.textContent ?? '';
-    if (!text.trim()) {
-      globalOffset += text.length;
-      continue;
-    }
+    if (!text.trim()) continue;
+
+    const protectedText = protectDecimalPoints(text);
 
     // 重置正则状态
     SENTENCE_PATTERN.lastIndex = 0;
     let match: RegExpExecArray | null;
 
-    while ((match = SENTENCE_PATTERN.exec(text)) !== null) {
-      const sentenceText = match[0].trim();
-      if (sentenceText.length < MIN_SENTENCE_LEN) continue;
+    while ((match = SENTENCE_PATTERN.exec(protectedText)) !== null) {
+      const start = match.index;
+      const end = match.index + match[0].length;
+      // 从原始文本（未做占位替换）取子串，保留真实小数点
+      const sentenceText = text.slice(start, end).trim();
+      if (!sentenceText) continue;
 
-      try {
-        const range = doc.createRange();
-        range.setStart(textNode, match.index);
-        range.setEnd(textNode, match.index + match[0].length);
-
-        // Section.cfiFromRange(range) 返回 range CFI 字符串
-        // 格式: epubcfi(/6/4[ch001]!/4/2/1:0,/4/2/1:42)
-        const cfiRange: string = item.cfiFromRange(range);
-        if (!cfiRange) continue;
-
-        sentences.push({
-          id: `${bookId.slice(0, 8)}_${normalizeHref(chapterHref)}_s${sentences.length + 1}`,
-          bookId,
-          chapterHref,
-          ordinal: sentences.length,
-          text: sentenceText,
-          cfiRange,
-          createdAt: now,
-          chunkId: null,    // 由 buildParagraphChunks 回填
-          seqInChunk: null, // 由 buildParagraphChunks 回填
-        });
-      } catch {
-        // cfiFromRange 失败（跨节点边界等情况）→ 静默跳过
-        continue;
-      }
+      rawMatches.push({
+        startNode: textNode,
+        startOffset: start,
+        endNode: textNode,
+        endOffset: end,
+        text: sentenceText,
+      });
     }
+  }
 
-    globalOffset += text.length;
+  // 短句并入相邻句（可能跨文本节点边界）
+  const merged = mergeShortMatches<DomMatch>(rawMatches, (prev, next) => ({
+    startNode: prev.startNode,
+    startOffset: prev.startOffset,
+    endNode: next.endNode,
+    endOffset: next.endOffset,
+    text: prev.text + next.text,
+  }));
+
+  const sentences: Sentence[] = [];
+  const now = Date.now();
+
+  for (const m of merged) {
+    try {
+      const range = doc.createRange();
+      range.setStart(m.startNode, m.startOffset);
+      range.setEnd(m.endNode, m.endOffset);
+
+      // Section.cfiFromRange(range) 返回 range CFI 字符串
+      // 格式: epubcfi(/6/4[ch001]!/4/2/1:0,/4/2/1:42)
+      const cfiRange: string = item.cfiFromRange(range);
+      if (!cfiRange) continue;
+
+      sentences.push({
+        id: `${bookId.slice(0, 8)}_${normalizeHref(chapterHref)}_s${sentences.length + 1}`,
+        bookId,
+        chapterHref,
+        ordinal: sentences.length,
+        text: m.text,
+        cfiRange,
+        createdAt: now,
+        chunkId: null,    // 由 buildParagraphChunks 回填
+        seqInChunk: null, // 由 buildParagraphChunks 回填
+      });
+    } catch {
+      // cfiFromRange 失败（跨节点边界等情况）→ 静默跳过
+      continue;
+    }
   }
 
   return sentences;
@@ -302,7 +374,12 @@ export async function annotateChapterWithChunks(
  * - Article（positionRef === 'article'）：按段落（\n\n）拆分，每句 cfiRange = "para:N"
  * - PDF：优先按 pageTexts 逐页拆分，每句 cfiRange = "page:N"
  */
-function extractSentencesFromText(
+interface TextMatch {
+  ref: string;
+  text: string;
+}
+
+export function extractSentencesFromText(
   text: string,
   bookId: string,
   chapterHref: string,
@@ -320,18 +397,34 @@ function extractSentencesFromText(
       : [{ text, ref: positionRef }];
 
   for (const { text: segText, ref } of segments) {
+    const protectedText = protectDecimalPoints(segText);
+    const rawMatches: TextMatch[] = [];
+
     SENTENCE_PATTERN.lastIndex = 0;
     let match: RegExpExecArray | null;
-    while ((match = SENTENCE_PATTERN.exec(segText)) !== null) {
-      const sentenceText = match[0].trim();
-      if (sentenceText.length < MIN_SENTENCE_LEN) continue;
+    while ((match = SENTENCE_PATTERN.exec(protectedText)) !== null) {
+      const start = match.index;
+      const end = match.index + match[0].length;
+      // 从原始文本（未做占位替换）取子串，保留真实小数点
+      const sentenceText = segText.slice(start, end).trim();
+      if (!sentenceText) continue;
+      rawMatches.push({ ref, text: sentenceText });
+    }
+
+    // 短句并入相邻句（与 DOM 路径共用同一合并逻辑）
+    const merged = mergeShortMatches<TextMatch>(rawMatches, (prev, next) => ({
+      ref: prev.ref,
+      text: prev.text + next.text,
+    }));
+
+    for (const m of merged) {
       sentences.push({
         id: `${bookId.slice(0, 8)}_${chapterHref}_s${sentences.length + 1}`,
         bookId,
         chapterHref,
         ordinal: sentences.length,
-        text: sentenceText,
-        cfiRange: ref,
+        text: m.text,
+        cfiRange: m.ref,
         createdAt: now,
         chunkId: null,
         seqInChunk: null,

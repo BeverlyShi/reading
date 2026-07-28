@@ -57,6 +57,7 @@ import {
 } from './tools/toolResultView';
 import type { BookSearchInput } from './tools/searchBooks';
 import type { WebSearchOutcome } from './tools/searchWeb';
+import { buildBookDeliveryContext } from './tools/deliveryContext';
 
 export type { ResolveResourcesInput };
 
@@ -328,11 +329,16 @@ async function runExecuteEntry(
     }
 
     await deps.registry.settleAttempt(entry.actionId, 'completed', undefined, outcome.results);
+    // BEV-368 方案 D：交付层上下文增强，只在 search_books 命中时算，不影响候选/登记簿。
+    const contextText = entry.tool === 'search_books'
+      ? await buildBookDeliveryContext(outcome.results)
+      : undefined;
     results[entry.index] = {
       toolUseId: entry.toolUseId,
       status: 'ok',
       candidates: candidateRecords.map(toModelCandidate),
       budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
+      ...(contextText ? { contextText } : {}),
     };
   } catch (error) {
     // 超时与取消都归 'timeout'：对模型而言二者都是「这条检索没跑完」，取消不是一种
