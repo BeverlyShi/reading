@@ -9,12 +9,13 @@
 
 import type {
   AgentRuntimeEvent, ProbeContext, ProbeDecision, RefLabel,
-  ResearchPlan, ResearchSupervisorDecision, SearchActionOutcome,
+  RejectionCode, SemanticReviewResult, TranscriptEntry,
 } from './protocol';
+import type { AnswerGateOutcome } from './answer/answerGate';
 import type { AgentEventSink } from './services';
 import {
-  sinkAgentRuntimeEvent, sinkProbeIO, sinkTurnStart,
-  sinkResearchPlannerIO, sinkResearchSearchBatch, sinkResearchSupervisorIO,
+  sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO, sinkAnswerReviewIO,
+  sinkProbeIO, sinkResearchToolGate, sinkResearchTranscript, sinkTurnStart,
 } from '../aiChatTraceSink';
 
 function consoleEnabled(): boolean {
@@ -78,78 +79,137 @@ export function traceV2ProbeIO(context: ProbeContext, decision: ProbeDecision): 
   void sinkProbeIO(focusForSink, context.task.userMessage, decision);
 }
 
-export interface PlannerTraceInput {
-  resolvedQuestion?: string;
-  resourceLabels: string[];
-  allowedSources: readonly string[];
-  budget: { searchCalls: number; timeMs: number };
+/** 归一空白后截前 max 字，超长补「…」——与 SELECTION_PREVIEW_MAX 同口径的通用预览工具 */
+function preview(text: string, max: number): string {
+  const t = (text ?? '').replace(/\s+/g, ' ').trim();
+  return t.length <= max ? t : `${t.slice(0, max)}…`;
 }
 
-/** 研究环 Planner 输入/输出打点。console 打摘要，NDJSON 落全量 plan。 */
-export function traceV2PlannerIO(input: PlannerTraceInput, plan: ResearchPlan): void {
-  if (consoleEnabled()) {
-    console.log(
-      `[规划输入] resolvedQuestion=${input.resolvedQuestion ?? '无'}`
-      + ` · 资源=${input.resourceLabels.length}项${input.resourceLabels.length > 0 ? `（${input.resourceLabels.join('、')}）` : ''}`
-      + ` · 来源=${input.allowedSources.join('/') || '无'} · 预算=${input.budget.searchCalls}次/${Math.round(input.budget.timeMs / 1000)}s`,
-    );
-    console.log(
-      `[规划输出] ${plan.planType} · ${plan.questions.length}问题 · 初始动作 ${plan.initialActions.length}个`,
-    );
-    plan.questions.forEach((q, i) => {
-      console.log(`[规划] q${i + 1}: ${q.question.length > 120 ? `${q.question.slice(0, 120)}…` : q.question}`);
-    });
-    plan.initialActions.forEach(a => {
-      console.log(`[规划] → ${a.source} "${a.query}"`);
-    });
-  }
-  void sinkResearchPlannerIO(input, plan);
+/** toolUseId 取尾 6 位，供 tool_result entry 在拿不到工具名时兜底展示 */
+function toolUseIdTail(toolUseId: string): string {
+  return toolUseId.length > 6 ? toolUseId.slice(-6) : toolUseId;
 }
 
-/** 每轮检索批打点。console 打 query→命中数，NDJSON 落 outcome（原文截 300 字）。 */
-export function traceV2SearchBatch(round: number, batch: SearchActionOutcome[]): void {
+/**
+ * research/loopLand.ts 每条新写入 transcript entry 的打点（BEV-368：researcher loop 逐轮
+ * trace 补盲）。只挂在 upsertTranscriptEntry 的写入缝上——loopMessages.assembleMessages
+ * 重放整个 transcript 给模型时不会再经过这里，resume 因而不会重复打历史。
+ */
+export function traceV2Transcript(researchSessionId: string, entry: TranscriptEntry): void {
   if (consoleEnabled()) {
-    console.log(`[检索批] 第 ${round} 轮 · ${batch.length} 个动作`);
-    batch.forEach(o => {
-      const tag = o.status === 'ok' ? `${o.results.length}命中` : o.status; // empty / failed
-      console.log(`[检索] ${o.action.source} "${o.action.query}" → ${tag}`);
-    });
+    if (entry.kind === 'assistant') {
+      const toolsSummary = entry.toolCalls.length > 0
+        ? entry.toolCalls.map(c => `${c.tool}(${preview(JSON.stringify(c.input), 120)})`).join('、')
+        : '';
+      console.log(
+        `[轮记录] 第${entry.turnIndex}轮 assistant`
+        + ` · ${entry.text ? preview(entry.text, SELECTION_PREVIEW_MAX) : '无正文'}`
+        + (toolsSummary ? ` · 工具调用: ${toolsSummary}` : ''),
+      );
+    } else {
+      console.log(
+        `[轮记录] 第${entry.turnIndex}轮 结果#${entry.ordinal} · toolUseId尾=${toolUseIdTail(entry.toolUseId)}`
+        + ` · ${preview(entry.content, SELECTION_PREVIEW_MAX)}`
+        + (entry.isError ? ' · isError' : '')
+        + (entry.errorCode ? ` · errorCode=${entry.errorCode}` : ''),
+      );
+    }
   }
-  const trimmed = batch.map(o => ({
-    action: o.action,
-    status: o.status,
-    ...(o.error ? { error: o.error } : {}),
-    results: o.results.map(r => ({
-      resultRef: r.resultRef,
-      questionId: r.questionId,
-      source: r.source,
-      title: r.title,
-      snippet: r.snippet,
-      citable: r.citable,
-      ...(r.book ? { book: { ...r.book, text: r.book.text.length > SELECTION_PREVIEW_MAX ? `${r.book.text.slice(0, SELECTION_PREVIEW_MAX)}…` : r.book.text } } : {}),
-      ...(r.web ? { web: { ...r.web, excerpt: r.web.excerpt && r.web.excerpt.length > SELECTION_PREVIEW_MAX ? `${r.web.excerpt.slice(0, SELECTION_PREVIEW_MAX)}…` : r.web.excerpt } } : {}),
-    })),
-  }));
-  void sinkResearchSearchBatch(round, trimmed);
+  void sinkResearchTranscript(
+    researchSessionId,
+    entry.turnIndex,
+    entry.ordinal,
+    entry,
+    entry.kind === 'tool_result' ? entry.rawResultRef : undefined,
+  );
 }
 
-/** 研究环 Supervisor 输入/输出打点。输入（本批命中）已由 traceV2SearchBatch 打过，此处只打决策。 */
-export function traceV2SupervisorIO(round: number, decision: ResearchSupervisorDecision): void {
+/** research/toolExecutor.ts / research/tools/readPage.ts 的检索工具边界闸裁决打点（BEV-368）。 */
+export interface ToolGateTraceInfo {
+  tool: string;
+  /** search_books/search_web 的 query，read_page 的 alias 或 canonical URL */
+  query: string;
+  verdict: 'pass' | RejectionCode;
+  budgetConsumed: boolean;
+  /** 该处若已顺带算出剩余预算就带上；不为了打点单独多查一次库（见 toolExecutor.ts 接线） */
+  remainingBudget?: { searchCalls: number; pageReads: number };
+  actionId?: string;
+}
+
+export function traceV2ToolGate(researchSessionId: string, turnIndex: number, info: ToolGateTraceInfo): void {
   if (consoleEnabled()) {
+    const budgetLabel = info.remainingBudget
+      ? ` · 剩余预算 searchCalls=${info.remainingBudget.searchCalls}/pageReads=${info.remainingBudget.pageReads}`
+      : '';
     console.log(
-      `[督导] 第 ${round} 轮 · ${decision.kind} · 评估 ${decision.questionEvaluations.length}`
-      + ` · 新证据 ${decision.evidenceRegistrations.length} · nextActions ${decision.nextActions.length}`
-      + `${decision.planPatch ? ` · 追加问题 ${decision.planPatch.addQuestions.length}` : ''}`,
+      info.verdict === 'pass'
+        ? `[闸门] ${info.tool} "${info.query}" 放行${budgetLabel}`
+        : `[闸门] ${info.tool} "${info.query}" 拒绝(${info.verdict}) · ${info.budgetConsumed ? '扣预算' : '不扣预算'}${budgetLabel}`,
     );
-    decision.questionEvaluations.forEach(e => {
-      console.log(`[督导] ${e.questionId} → ${e.status}/${e.outcome}${e.findingSummary ? ` · ${e.findingSummary.slice(0, 80)}` : ''}`);
-    });
-    decision.evidenceRegistrations.forEach(r => {
-      console.log(`[督导证据] ${r.resultRef} ${r.relation}: ${r.claim.length > 80 ? `${r.claim.slice(0, 80)}…` : r.claim}`);
-    });
-    if (decision.message) console.log(`[督导] message: ${decision.message}`);
   }
-  void sinkResearchSupervisorIO(round, decision);
+  void sinkResearchToolGate(researchSessionId, turnIndex, info);
+}
+
+/** answerActorsV2.ts validateAnswer 的 Answer Gate 裁决打点（BEV-368）。 */
+export function traceV2AnswerGate(researchSessionId: string, outcome: AnswerGateOutcome): void {
+  if (consoleEnabled()) {
+    const detail = outcome.verdict === 'low_risk' || outcome.verdict === 'needs_review'
+      ? `引用 ${outcome.promotion.citations.length} 条 · 引用校验问题 ${outcome.promotion.issues.length} 个`
+      : outcome.verdict === 'mechanical_fail'
+      ? `机械问题 ${outcome.issues.length} 个`
+      : outcome.verdict === 'fallback'
+      ? `原因：${outcome.reason}`
+      : outcome.message;
+    console.log(`[作答闸门] ${outcome.verdict} · ${detail}`);
+  }
+  void sinkAnswerGateIO(researchSessionId, outcome);
+}
+
+/**
+ * answerActorsV2.ts reviewAnswer 的语义审查结果打点（BEV-368 R1/R2/R4）。checks 只含
+ * violation 条目（空数组=通过），degraded=true 表示审查器本身不可用（走既有 fallback）。
+ */
+export function traceV2AnswerReview(researchSessionId: string, result: SemanticReviewResult): void {
+  if (consoleEnabled()) {
+    if (result.degraded) {
+      console.log('[作答审查] 审查器降级（截断/解析失败两次尝试均未成功）→ 走 fallback 证据摘要');
+    } else {
+      const material = result.checks.filter(c => c.severity === 'material');
+      const minor = result.checks.filter(c => c.severity === 'minor');
+      console.log(
+        `[作答审查] 违规 ${result.checks.length} 项 · material ${material.length} · minor ${minor.length}`
+        + (result.checks.length > 0 ? `（${result.checks.map(v => v.code).join('、')}）` : ''),
+      );
+    }
+  }
+  void sinkAnswerReviewIO(researchSessionId, result);
+}
+
+/** answerActorsV2.ts repairAnswer 的编排决策打点：触发原因 + repairCount（模型 I/O 见 llm_output，BEV-368）。 */
+export interface AnswerRepairTraceInfo {
+  trigger: 'gate_mechanical_fail' | 'review_blocking';
+  repairCount: number;
+  issueCount: number;
+}
+
+export function traceV2AnswerRepair(researchSessionId: string, info: AnswerRepairTraceInfo): void {
+  if (consoleEnabled()) {
+    console.log(`[作答修复] 触发=${info.trigger} · repairCount=${info.repairCount} · 问题数=${info.issueCount}`);
+  }
+  void sinkAnswerRepairIO(researchSessionId, info);
+}
+
+/** answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿打点（BEV-368）。 */
+export interface AnswerFinalizeTraceInfo {
+  destination: 'finalize' | 'fallback' | 'no_evidence_blocked';
+  coverage?: 'complete' | 'partial';
+}
+
+export function traceV2AnswerFinalize(researchSessionId: string, info: AnswerFinalizeTraceInfo): void {
+  if (consoleEnabled()) {
+    console.log(`[作答终局] ${info.destination}${info.coverage ? ` · coverage=${info.coverage}` : ''}`);
+  }
+  void sinkAnswerFinalize(researchSessionId, info);
 }
 
 function describe(event: AgentRuntimeEvent): string | null {
@@ -162,17 +222,31 @@ function describe(event: AgentRuntimeEvent): string | null {
       return `[阶段] ${event.phase} 完成`;
     case 'probe_ref_rejected':
       return `[探测] 模型编造的 ref 已剔除：${event.ref}（${event.reason}）`;
+    case 'first_turn_violation':
+      return `[探测] 首轮工具调用违规：${event.violation}（丢弃 ${event.dropped} 个）`;
     case 'decision_required':
       return `[决策] 等待用户（${event.decisionKind}）· decisionId=${event.decisionId}`;
     case 'decision_resolved':
       return `[决策] 已解决 · decisionId=${event.decisionId}`;
     case 'research_progress':
       return `[研究] ${event.message}`;
-    case 'research_round':
-      return `[研究轮] 第 ${event.round} 轮 · ${event.planType} · 问题 ${event.questionCount} · `
-        + `行动 ${event.actionCount}（失败 ${event.failedActions}/空 ${event.emptyActions}）· `
-        + `新证据 ${event.newEvidenceCount} · 决策 ${event.decision} · `
-        + `剩余检索 ${event.remainingSearchCalls} · ${Math.round(event.elapsedMs)}ms`;
+    // research_round 是 v1 固定阶段链遗留事件类型，BEV-372 起无发射点——保留分支会读到永远
+    // 走不到的 event 字段（TypeScript 仍可窄化，但运行时不会出现），故不再翻译，NDJSON 落盘
+    // 兼容旧数据的口径不受影响（sinkAgentRuntimeEvent 仍按 kind='research_round' 落盘）。
+    case 'research_loop_started':
+      return `[研究环] 启动 · ${event.scopeSummary}`;
+    case 'research_turn_started':
+      return `[研究轮] 第 ${event.turnIndex} 轮开始`;
+    case 'research_tool_started':
+      return `[工具] ${event.tool} 开始 · ${event.summary}`;
+    case 'research_tool_finished':
+      return `[工具] ${event.tool} ${event.status} · ${event.summary}`;
+    case 'research_forced_closure':
+      return '[研究环] 强制收口（换收口工具集）';
+    case 'research_answer_pending':
+      return `[研究环] submit_answer 已受理 · coverage=${event.coverage}`;
+    case 'research_turn_violation':
+      return `[研究环] 轮内违规 ${event.violation} · 丢弃 ${event.dropped} 个调用`;
     case 'task_completed':
       return '[终态] completed';
     case 'task_partial':

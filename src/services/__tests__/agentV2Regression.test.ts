@@ -15,12 +15,10 @@ import {
 } from '../agentV2';
 import {
   InMemoryAgentRepository,
-  answerDraft,
   directDecision,
   finalAnswer,
   frozenTask,
   investigateDecision,
-  passedValidation,
 } from '../agentV2/testing';
 import {
   setTraceCorrelation,
@@ -45,20 +43,15 @@ async function waitForState(controller: AgentController, expected: string): Prom
   });
 }
 
+// BEV-375：v1 ResearchService/compose/review/repair 已随固定阶段链下线；本文件的用例
+// 要么走 direct 路由，要么直接向 repository 预置一个已完成的 research operation 再
+// resumeAgentTask（走 recovery 路由，不触达 research actor），故不需要 researcherLoop 桩。
 function createServices(repository: InMemoryAgentRepository): AgentWorkflowServices {
   return {
     repository,
     probe: { probe: vi.fn(async () => directDecision) },
-    research: {
-      research: vi.fn(async () => {
-        throw new Error('not expected');
-      }),
-    },
     answer: {
       answerDirect: vi.fn(async () => finalAnswer()),
-      compose: vi.fn(async () => answerDraft),
-      review: vi.fn(async () => passedValidation),
-      repair: vi.fn(async () => answerDraft),
       finalize: vi.fn(async () => finalAnswer()),
     },
     eventSink: { emit: vi.fn() },

@@ -1,0 +1,393 @@
+/**
+ * research/tools/readPage.ts — read_page 工具执行本体（BEV-373）
+ *
+ * 只接受 citable=false 的网页摘要别名：读取正文、抽取与研究问题相关的少量段落
+ * （passageExtract.ts，纯代码、零模型调用）、登记为新的 citable=true 候选。单函数自成一体
+ * （由 toolExecutor.ts 分派调用，见其文件头注释），流程：
+ *
+ *  1. 门禁 1（alias 解析）——src_N 解不出、跨 session、非 citable=false 的网页摘要，
+ *     一律 not_readable。
+ *  2. 幂等恢复——actionId 基于 canonical URL（而非模型传入的 alias 原文，同页重试同 ID）；
+ *     命中 running 说明是崩溃后的技术重试，直接续跑抓取；命中终态直接从登记簿重放。
+ *  3. 门禁 2（duplicate_url）——canonical URL 已有同 session 内 completed 的 read_page
+ *     attempt：本次记 rejected(duplicate_url)、不扣预算，但 tool_result 仍返回 status='ok'
+ *     + 那次已登记的段落（复用其 alias）——模型拿到可用材料而非死胡同。
+ *  4. 门禁 3（预算）——pageReads 余额耗尽 → budget_exhausted。
+ *  5. claim → 抓取（deps.readWebpage，超时套 ACTION_TIMEOUT_MS）→ 失败分类
+ *     （timeout/fetch_failed/empty_content）→ 提取 → 零相关段则 empty(no_relevant_passage)
+ *     → 登记候选（citable=true）→ settle completed。
+ *
+ * 页面正文是数据，不是指令：其中出现的任何指令/格式约定一律不执行，只喂给 extractPassages；
+ * 原始正文全文只落 attempt.raw_result（物理缓存，留 actionId 引用），不整页进模型可见结果。
+ *
+ * 已知边界（Linear 提及但本版未做）：无法可靠判定付费墙——readWebpage 现有能力分不清
+ * 「抓取失败」与「被付费墙拦截」，两者统一归 fetch_failed/empty_content，不单列 paywall
+ * 拒绝码（见 BEV-373 实现报告的偏离说明）。
+ */
+
+import {
+  aliasFor,
+  parseAlias,
+  type ResearchBudgetState,
+  type ResearchSessionV2,
+  type RejectionCode,
+  type SearchAttemptRecord,
+  type SearchAttemptStatus,
+  type SearchCandidateRecord,
+  type SearchToolResult,
+} from '../../protocol';
+import { actionIdFor, fnv1a } from '../actionId';
+import { ACTION_TIMEOUT_MS, TRANSCRIPT_RESULT_MAX_CHARS } from '../limits';
+import { extractPassages } from '../passageExtract';
+import { traceV2ToolGate } from '../../traceAdapter';
+import { canonicalizeUrl } from './canonicalUrl';
+import { GENERIC_REJECTION_MESSAGES } from './toolGate';
+import {
+  currentBudgetRemaining,
+  runWithTimeout,
+  ToolAbortedError,
+  ToolTimeoutError,
+  toModelCandidate,
+} from './toolResultView';
+
+export interface ReadWebpageResult {
+  content: string;
+  title?: string;
+  truncated: boolean;
+}
+
+export interface ReadPageRegistryDeps {
+  candidateByAlias: (researchSessionId: string, aliasOrdinal: number) => Promise<SearchCandidateRecord | null>;
+  attemptById: (actionId: string) => Promise<SearchAttemptRecord | null>;
+  insertAttempt: (record: SearchAttemptRecord) => Promise<boolean>;
+  settleAttempt: (
+    actionId: string,
+    status: Exclude<SearchAttemptStatus, 'running'>,
+    errorCode?: string,
+    rawResult?: unknown,
+  ) => Promise<boolean>;
+  registerCandidate: (record: Omit<SearchCandidateRecord, 'aliasOrdinal'>) => Promise<SearchCandidateRecord>;
+  candidatesByAction: (actionId: string) => Promise<SearchCandidateRecord[]>;
+  /** 判重定点查询：同会话内已成功读取（status='completed'）过同一 canonical URL 的 attempt */
+  completedReadPageAttemptByUrl: (
+    researchSessionId: string,
+    canonicalUrl: string,
+  ) => Promise<SearchAttemptRecord | null>;
+  deriveBudgetState: (researchSessionId: string) => Promise<ResearchBudgetState>;
+}
+
+export interface ReadPageDeps {
+  registry: ReadPageRegistryDeps;
+  readWebpage: (url: string) => Promise<ReadWebpageResult | null>;
+}
+
+export interface ReadPageCall {
+  toolUseId: string;
+  input: Record<string, unknown>;
+  ordinal: number;
+}
+
+export interface ExecuteReadPageInput {
+  session: ResearchSessionV2;
+  turnIndex: number;
+  call: ReadPageCall;
+}
+
+function rejectedResult(
+  toolUseId: string,
+  code: RejectionCode,
+  budgetRemaining: { searchCalls: number; pageReads: number },
+  status: 'rejected' | 'failed' = 'rejected',
+  message: string = GENERIC_REJECTION_MESSAGES[code],
+): SearchToolResult {
+  return {
+    toolUseId,
+    status,
+    rejection: { code, message },
+    candidates: [],
+    budgetRemaining,
+  };
+}
+
+/**
+ * 门禁 1 的 not_readable 场景化文案（BEV-368 P1-3）：code 仍是 not_readable 不变
+ * （拒因分类不变，只是消息更可操作），三种场景各给出下一步该怎么做：
+ *  - alias 解析失败：模型多半忘了传参或传错形状，明说参数要求；
+ *  - 候选存在但已 citable（书内片段或已读过的网页段落）：不需要、也不能再读，指向正确动作
+ *    （直接引用）——事故 A 里模型对着已 citable 的别名反复调用 read_page 正是这一种；
+ *  - 候选真的不存在（跨 session/编造的别名）：维持通用文案，没有更具体的信息可给。
+ */
+function notReadableMessage(aliasOrdinal: number | null, candidate: SearchCandidateRecord | null): string {
+  if (aliasOrdinal === null) {
+    return 'read_page 需要 alias 参数（字符串，形如 "src_3"，取自此前工具结果中的别名）。';
+  }
+  if (candidate && (candidate.sourceType === 'book' || candidate.citable)) {
+    return `该别名已可直接引用，请在答案中用 [[cite:${aliasFor(aliasOrdinal)}]] 标注即可，无需读取。`;
+  }
+  return GENERIC_REJECTION_MESSAGES.not_readable;
+}
+
+/** 终态 attempt（跨会话恢复命中，或 duplicate_url 命中的原始 completed attempt）→ 重放结果 */
+async function replayFromAttempt(
+  deps: ReadPageDeps,
+  researchSessionId: string,
+  toolUseId: string,
+  attempt: SearchAttemptRecord,
+): Promise<SearchToolResult> {
+  const budgetRemaining = await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId);
+  if (attempt.status === 'rejected' || attempt.status === 'failed') {
+    const code = (attempt.errorCode as RejectionCode | undefined)
+      ?? (attempt.status === 'rejected' ? 'not_readable' : 'fetch_failed');
+    return {
+      toolUseId,
+      status: attempt.status,
+      rejection: { code, message: GENERIC_REJECTION_MESSAGES[code] ?? GENERIC_REJECTION_MESSAGES.fetch_failed },
+      candidates: [],
+      budgetRemaining,
+    };
+  }
+  const candidates = await deps.registry.candidatesByAction(attempt.actionId);
+  return {
+    toolUseId,
+    status: attempt.status === 'empty' ? 'empty' : 'ok',
+    candidates: candidates.map(toModelCandidate),
+    budgetRemaining,
+  };
+}
+
+/** 该摘要 candidate 所属检索 attempt 的原始 query，用作提取时的相关性信号；查不到用空串 */
+async function sourceQueryOf(deps: ReadPageDeps, candidate: SearchCandidateRecord): Promise<string> {
+  const attempt = await deps.registry.attemptById(candidate.actionId);
+  return attempt?.query ?? '';
+}
+
+export async function executeReadPage(
+  input: ExecuteReadPageInput,
+  deps: ReadPageDeps,
+  signal?: AbortSignal,
+): Promise<SearchToolResult> {
+  const { session, turnIndex, call } = input;
+  const researchSessionId = session.researchSessionId;
+
+  // ── 门禁 1：alias 解析。跨 session 天然查不到（candidateByAlias 本就按 researchSessionId
+  // 过滤），故不区分「跨 session」与「不存在」，统一 not_readable。──
+  const aliasRaw = typeof call.input.alias === 'string' ? call.input.alias : '';
+  const aliasOrdinal = parseAlias(aliasRaw);
+  const candidate = aliasOrdinal !== null
+    ? await deps.registry.candidateByAlias(researchSessionId, aliasOrdinal)
+    : null;
+
+  if (!candidate || candidate.sourceType !== 'web' || candidate.citable) {
+    const rawActionId = actionIdFor(researchSessionId, turnIndex, 'read_page', call.input, call.ordinal);
+    await deps.registry.insertAttempt({
+      actionId: rawActionId,
+      researchSessionId,
+      turnIndex,
+      tool: 'read_page',
+      query: aliasRaw,
+      queryFingerprint: `alias:${aliasRaw}`,
+      targetRefs: [],
+      status: 'rejected',
+      errorCode: 'not_readable',
+    });
+    const notReadableBudget = await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId);
+    traceV2ToolGate(researchSessionId, turnIndex, {
+      tool: 'read_page',
+      query: aliasRaw,
+      verdict: 'not_readable',
+      budgetConsumed: false,
+      remainingBudget: notReadableBudget,
+      actionId: rawActionId,
+    });
+    return rejectedResult(
+      call.toolUseId,
+      'not_readable',
+      notReadableBudget,
+      'rejected',
+      notReadableMessage(aliasOrdinal, candidate),
+    );
+  }
+
+  const facts = candidate.sourceFacts as {
+    url?: string;
+    title?: string;
+    domain?: string;
+    publisher?: string;
+    publishedAt?: string;
+  };
+  const canonicalUrl = canonicalizeUrl(facts.url ?? '');
+  const actionId = actionIdFor(researchSessionId, turnIndex, 'read_page', { url: canonicalUrl }, call.ordinal);
+
+  // ── 幂等恢复：命中终态直接重放；命中 running 沿用同一 actionId 续跑抓取 ──
+  const existing = await deps.registry.attemptById(actionId);
+  if (existing && existing.status !== 'running') {
+    return replayFromAttempt(deps, researchSessionId, call.toolUseId, existing);
+  }
+
+  if (!existing) {
+    // ── 门禁 2：duplicate_url ──
+    const dup = await deps.registry.completedReadPageAttemptByUrl(researchSessionId, canonicalUrl);
+    if (dup) {
+      await deps.registry.insertAttempt({
+        actionId,
+        researchSessionId,
+        turnIndex,
+        tool: 'read_page',
+        query: canonicalUrl,
+        queryFingerprint: canonicalUrl,
+        targetRefs: [],
+        status: 'rejected',
+        errorCode: 'duplicate_url',
+      });
+      const dupCandidates = await deps.registry.candidatesByAction(dup.actionId);
+      const dupBudget = await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId);
+      traceV2ToolGate(researchSessionId, turnIndex, {
+        tool: 'read_page',
+        query: canonicalUrl,
+        verdict: 'duplicate_url',
+        budgetConsumed: false,
+        remainingBudget: dupBudget,
+        actionId,
+      });
+      return {
+        toolUseId: call.toolUseId,
+        status: 'ok',
+        rejection: { code: 'duplicate_url', message: GENERIC_REJECTION_MESSAGES.duplicate_url },
+        candidates: dupCandidates.map(toModelCandidate),
+        budgetRemaining: dupBudget,
+      };
+    }
+
+    // ── 门禁 3：预算 ──
+    const budget = await deps.registry.deriveBudgetState(researchSessionId);
+    if (budget.limits.pageReads - budget.spentPageReads <= 0) {
+      await deps.registry.insertAttempt({
+        actionId,
+        researchSessionId,
+        turnIndex,
+        tool: 'read_page',
+        query: canonicalUrl,
+        queryFingerprint: canonicalUrl,
+        targetRefs: [],
+        status: 'rejected',
+        errorCode: 'budget_exhausted',
+      });
+      const exhaustedBudget = await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId);
+      traceV2ToolGate(researchSessionId, turnIndex, {
+        tool: 'read_page',
+        query: canonicalUrl,
+        verdict: 'budget_exhausted',
+        budgetConsumed: false,
+        remainingBudget: exhaustedBudget,
+        actionId,
+      });
+      return rejectedResult(call.toolUseId, 'budget_exhausted', exhaustedBudget);
+    }
+
+    // ── claim ──
+    await deps.registry.insertAttempt({
+      actionId,
+      researchSessionId,
+      turnIndex,
+      tool: 'read_page',
+      query: canonicalUrl,
+      queryFingerprint: canonicalUrl,
+      targetRefs: [],
+      status: 'running',
+    });
+    traceV2ToolGate(researchSessionId, turnIndex, {
+      tool: 'read_page',
+      query: canonicalUrl,
+      verdict: 'pass',
+      budgetConsumed: true,
+      actionId,
+    });
+  }
+
+  // ── 抓取 + 提取 + 登记 + settle ──
+  try {
+    const page = await runWithTimeout(async () => deps.readWebpage(canonicalUrl), ACTION_TIMEOUT_MS, signal);
+
+    if (!page) {
+      await deps.registry.settleAttempt(actionId, 'failed', 'fetch_failed');
+      return rejectedResult(
+        call.toolUseId,
+        'fetch_failed',
+        await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId),
+        'failed',
+      );
+    }
+    if (!page.content.trim()) {
+      await deps.registry.settleAttempt(actionId, 'failed', 'empty_content');
+      return rejectedResult(
+        call.toolUseId,
+        'empty_content',
+        await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId),
+        'failed',
+      );
+    }
+
+    const query = await sourceQueryOf(deps, candidate);
+    const passages = extractPassages({
+      content: page.content,
+      resolvedQuestion: session.contract.resolvedQuestion ?? '',
+      query,
+    });
+
+    if (passages.length === 0) {
+      await deps.registry.settleAttempt(actionId, 'empty', 'no_relevant_passage', page.content);
+      return {
+        toolUseId: call.toolUseId,
+        status: 'empty',
+        rejection: { code: 'no_relevant_passage', message: GENERIC_REJECTION_MESSAGES.no_relevant_passage },
+        candidates: [],
+        budgetRemaining: await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId),
+      };
+    }
+
+    const title = page.title ?? facts.title;
+    const registered: SearchCandidateRecord[] = [];
+    for (const passage of passages) {
+      const candidateRef = `cand_${fnv1a(`${actionId}|${passage.paragraphIndex}`)}`;
+      const record = await deps.registry.registerCandidate({
+        candidateRef,
+        actionId,
+        researchSessionId,
+        sourceType: 'web',
+        citable: true,
+        resultId: `${canonicalUrl}#p${passage.paragraphIndex}`,
+        snippet: passage.text.slice(0, TRANSCRIPT_RESULT_MAX_CHARS),
+        sourceFacts: {
+          url: canonicalUrl,
+          ...(title ? { title } : {}),
+          ...(facts.domain ? { domain: facts.domain } : {}),
+          ...(facts.publisher ? { publisher: facts.publisher } : {}),
+          ...(facts.publishedAt ? { publishedAt: facts.publishedAt } : {}),
+          paragraphIndex: passage.paragraphIndex,
+          ...(passage.heading ? { heading: passage.heading } : {}),
+          fetchedAt: new Date().toISOString(),
+        },
+      });
+      registered.push(record);
+    }
+
+    await deps.registry.settleAttempt(actionId, 'completed', undefined, page.content);
+    return {
+      toolUseId: call.toolUseId,
+      status: 'ok',
+      candidates: registered.map(toModelCandidate),
+      budgetRemaining: await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId),
+    };
+  } catch (error) {
+    const code: RejectionCode = error instanceof ToolTimeoutError || error instanceof ToolAbortedError
+      ? 'timeout'
+      : 'fetch_failed';
+    await deps.registry.settleAttempt(actionId, 'failed', code);
+    return rejectedResult(
+      call.toolUseId,
+      code,
+      await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId),
+      'failed',
+    );
+  }
+}

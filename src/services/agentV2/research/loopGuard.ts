@@ -1,0 +1,104 @@
+/**
+ * research/loopGuard.ts — Researcher Loop 兜底终止闸（BEV-375）
+ *
+ * loopDriver.ts 的 mainLoop 每轮工具结果落地后、下一轮模型调用前都会 `await guard.check(...)`
+ * （见 loopTypes.ts LoopGuard 头注释）。BEV-372 只留了默认永续实现（neverStopGuard，见
+ * loopDriver.ts），本文件补上真正会触发的实现：轮次/检索/翻页/墙钟任一耗尽 → 强制收口；
+ * 连续多轮零新增候选（含整轮全被拒）→ 同样强制收口，防止模型在无效方向上空转到预算见底。
+ *
+ * 触发即 blocked 的例外：force_closure 条件已命中，但会话内一条 citable 候选都没有——
+ * 没有任何可引用材料时，再花一次模型调用去争取 partial 答案没有意义（作答闸门的
+ * no_citations 机械检查最终也会拒它），不如直接如实阻塞。
+ *
+ * 连续无进展判定从持久化事实派生（newCandidateCountsByTurn 现算，不在内存记状态）：
+ * loopDriver 每次调用都是新的 LoopGuard 实例读同一个 deps，跨进程重建后这个判定天然不归零，
+ * 与「已完成的工作不重做」同一套幂等哲学（BEV-367 边界）——如果改成内存计数器，重启一次
+ * 计数器就清零，等于放过了本该在上一进程里就该收口的一次空转。
+ */
+
+import type { ResearchBudgetState, SearchCandidateRecord } from '../protocol';
+import type { LoopGuard, LoopGuardVerdict } from './loopTypes';
+
+export interface ResearchLoopLimits {
+  /** 轮次上限（含种子轮 turn 0） */
+  maxTurns: number;
+  /** = 会话 budgetLimits.searchCalls，guard 侧独立配置一份，不反查 session（deriveBudgetState 已带 limits，但 guard 只信自己的固定上限，不受任务级配置漂移影响） */
+  maxSearchCalls: number;
+  maxPageReads: number;
+  /** 跨进程累计墙钟（ms），对应 session.elapsedMs */
+  maxElapsedMs: number;
+  /** 连续多少轮零新增候选（含全被拒）即判定空转 */
+  maxConsecutiveNoNewCandidateTurns: number;
+}
+
+/**
+ * 8 轮、12 次检索、6 次翻页、3 分钟墙钟——分别对齐 DEFAULT_RESEARCH_BUDGET
+ * （research/limits.ts）与「单问题计划不该陪多问题计划跑满」的既有口径；
+ * maxTurns=8 比 MAX_SUPERVISOR_ROUNDS(6) 略宽，因为 v2 自由工具循环一轮可以是多个并行
+ * 检索，不是 v1 那种「一轮=一次 Supervisor 决策」的单位。
+ */
+export const DEFAULT_LOOP_LIMITS: ResearchLoopLimits = {
+  maxTurns: 8,
+  maxSearchCalls: 12,
+  maxPageReads: 6,
+  maxElapsedMs: 180_000,
+  maxConsecutiveNoNewCandidateTurns: 2,
+};
+
+export interface LoopGuardDeps {
+  /** 按 turn_index 聚合的新增候选数（persistence/registryAttemptStore.ts） */
+  newCandidateCountsByTurn: (researchSessionId: string) => Promise<Map<number, number>>;
+  /** citable 候选是否为空，决定 force_closure 命中时是直接 blocked 还是放行收口轮 */
+  citableCandidatesForSession: (researchSessionId: string) => Promise<SearchCandidateRecord[]>;
+}
+
+function budgetExceeded(limits: ResearchLoopLimits, turnCount: number, budget: ResearchBudgetState): string | null {
+  if (turnCount >= limits.maxTurns) return 'max_turns';
+  if (budget.spentSearchCalls >= limits.maxSearchCalls) return 'max_search_calls';
+  if (budget.spentPageReads >= limits.maxPageReads) return 'max_page_reads';
+  if (budget.elapsedMs >= limits.maxElapsedMs) return 'max_elapsed_ms';
+  return null;
+}
+
+/**
+ * 最近 N 轮（turnCount-1 .. turnCount-N）是否连续零新增候选。turnCount 是「已经跑完的轮数」
+ * （见 loopTypes.ts LoopGuardStats 注释），故最近一轮的 turnIndex = turnCount-1。
+ * 历史轮数不足 N 时（研究刚起步）一律判 false——不能拿「还没攒够 N 轮」当「连续 N 轮无进展」。
+ */
+async function noProgressExceeded(
+  researchSessionId: string,
+  turnCount: number,
+  limits: ResearchLoopLimits,
+  deps: LoopGuardDeps,
+): Promise<boolean> {
+  if (turnCount < limits.maxConsecutiveNoNewCandidateTurns) return false;
+  const counts = await deps.newCandidateCountsByTurn(researchSessionId);
+  for (let i = 1; i <= limits.maxConsecutiveNoNewCandidateTurns; i += 1) {
+    const turnIndex = turnCount - i;
+    if ((counts.get(turnIndex) ?? 0) > 0) return false;
+  }
+  return true;
+}
+
+export function createLoopGuard(limits: ResearchLoopLimits, deps: LoopGuardDeps): LoopGuard {
+  return {
+    async check(stats): Promise<LoopGuardVerdict> {
+      const { researchSessionId, turnCount, budget } = stats;
+      const exceededDimension = budgetExceeded(limits, turnCount, budget);
+      const dimension = exceededDimension
+        ?? (await noProgressExceeded(researchSessionId, turnCount, limits, deps) ? 'no_progress' : null);
+      if (!dimension) return 'continue';
+
+      const citable = await deps.citableCandidatesForSession(researchSessionId);
+      if (citable.length === 0) {
+        return {
+          blocked: {
+            reasonCode: 'no_usable_evidence',
+            message: '本次研究未能取回任何可引用的材料（书内命中或已读网页），继续检索也不会有更好的结果，如实终止。',
+          },
+        };
+      }
+      return { forceClosure: { dimension } };
+    },
+  };
+}

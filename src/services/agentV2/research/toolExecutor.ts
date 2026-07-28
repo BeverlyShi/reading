@@ -1,0 +1,596 @@
+/**
+ * research/toolExecutor.ts — 检索工具执行器（BEV-371）
+ *
+ * v2 自由工具循环单轮内 search_books / search_web / read_page 调用的唯一执行入口：过闸
+ * （toolGate；read_page 走 tools/readPage.ts 自己的门禁）→ 认领预算（registryStore.
+ * insertAttempt）→ 并行执行 → 登记候选证据 → settle → 聚合成模型可见的 SearchToolResult。
+ * 自包含模块，供 BEV-372 驱动器接入；read_page 分派（BEV-373）只在本文件加了调度分支，
+ * 读页本身的门禁/抓取/提取/登记逻辑全在 tools/readPage.ts。
+ *
+ * 三阶段：
+ *  1. 串行门禁 + claim——按 calls 顺序逐个过闸并 insertAttempt，预算在本批内递减，
+ *     防止并行调用各自过闸后总量超支；本批第 4 个及以后直接 concurrency_limit。
+ *     read_page 调用不在这一阶段过闸（它的门禁需要异步解析 alias 才能拿到 canonical URL），
+ *     只做并发上限判定，真正的门禁+claim 挪进阶段 2 与抓取一起做（tools/readPage.ts 自成一体）。
+ *  2. 并行执行——对已认领的检索调用与已过并发上限的 read_page 调用一起 Promise.allSettled，
+ *     每条独立超时，互不连累。
+ *  3. 登记 + settle + 聚合——命中写入候选证据登记簿，attempt 收口，组装结果。
+ *
+ * 幂等恢复：actionId 由 (sessionId, turnIndex, tool, args, ordinal) 确定性派生
+ * （research/actionId.ts）。处理每条调用前先查 attemptById——命中即说明这条调用在
+ * 本会话已经认领过（崩溃重放或本函数自身的重复调用），直接跳过闸门重新判定：
+ *  - 命中 running：技术重试，沿用同一 actionId 继续执行，不重复扣费；
+ *  - 命中终态：执行早已跑完（含证据登记），直接从登记簿重放结果，不重新检索。
+ * 这一步是必要的，不是可选优化——若每次都重新过闸，dedupe 闸会看到「这次调用自己」
+ * 上一轮留下的 fingerprint，把它误判成 duplicate_query，重放永远无法收敛。read_page 的
+ * 幂等恢复由 tools/readPage.ts 自行处理（它的 actionId 基于 canonical URL 而非原始 alias
+ * 输入，需要先解析 alias 才能算出，故不能复用本文件这套「先算 actionId 再查」的顺序）。
+ */
+
+import {
+  bookRef,
+  parseRef,
+  type NormalizedSearchResult,
+  type RejectionCode,
+  type ResearchBudgetState,
+  type ResearchSessionV2,
+  type ResourceDescriptor,
+  type SearchAction,
+  type SearchAttemptRecord,
+  type SearchAttemptStatus,
+  type SearchCandidateRecord,
+  type SearchToolResult,
+} from '../protocol';
+import { actionIdFor, fnv1a } from './actionId';
+import { ACTION_TIMEOUT_MS, MAX_BATCH_CONCURRENCY, TRANSCRIPT_RESULT_MAX_CHARS, TRANSCRIPT_TURN_MAX_CHARS } from './limits';
+import { attemptFingerprint } from './queryFingerprint';
+import { resolveResources as resolveResourcesReal, searchableBookIds, type ResolveResourcesInput } from './resourceResolver';
+import { traceV2ToolGate } from '../traceAdapter';
+import { GENERIC_REJECTION_MESSAGES, gateSearchCall, type GateContext } from './tools/toolGate';
+import { executeReadPage, type ReadPageCall, type ReadPageDeps, type ReadPageRegistryDeps } from './tools/readPage';
+import {
+  currentBudgetRemaining as sharedCurrentBudgetRemaining,
+  toModelCandidate,
+  ToolAbortedError,
+  ToolTimeoutError,
+  runWithTimeout,
+} from './tools/toolResultView';
+import type { BookSearchInput } from './tools/searchBooks';
+import type { WebSearchOutcome } from './tools/searchWeb';
+import { buildBookDeliveryContext } from './tools/deliveryContext';
+
+export type { ResolveResourcesInput };
+
+// ── 依赖注入 ─────────────────────────────────────────────────────────────
+
+export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
+  insertAttempt: (record: SearchAttemptRecord) => Promise<boolean>;
+  attemptById: (actionId: string) => Promise<SearchAttemptRecord | null>;
+  settleAttempt: (
+    actionId: string,
+    status: Exclude<SearchAttemptStatus, 'running'>,
+    errorCode?: string,
+    rawResult?: unknown,
+  ) => Promise<boolean>;
+  registerCandidate: (
+    record: Omit<SearchCandidateRecord, 'aliasOrdinal'>,
+  ) => Promise<SearchCandidateRecord>;
+  candidateByResultId: (
+    researchSessionId: string,
+    resultId: string,
+  ) => Promise<SearchCandidateRecord | null>;
+  candidatesByAction: (actionId: string) => Promise<SearchCandidateRecord[]>;
+  seenEffectiveFingerprints: (researchSessionId: string) => Promise<Set<string>>;
+  deriveBudgetState: (researchSessionId: string) => Promise<ResearchBudgetState>;
+}
+
+export interface ToolExecutorDeps extends Pick<ReadPageDeps, 'readWebpage'> {
+  registry: ToolExecutorRegistryDeps;
+  resolveResources: (input: ResolveResourcesInput) => Promise<ResourceDescriptor[]>;
+  webAvailable: () => Promise<boolean>;
+  searchBooks: (input: BookSearchInput) => Promise<NormalizedSearchResult[]>;
+  searchWeb: (action: SearchAction) => Promise<WebSearchOutcome>;
+}
+
+export interface ExecuteTurnCall {
+  toolUseId: string;
+  tool: 'search_books' | 'search_web' | 'read_page';
+  input: Record<string, unknown>;
+  /** 该轮 assistant 消息内 1-based 位置，与 registryRecovery/actionId 的约定一致 */
+  ordinal: number;
+}
+
+export interface ExecuteTurnInput {
+  session: ResearchSessionV2;
+  turnIndex: number;
+  calls: ExecuteTurnCall[];
+  /** 整轮研究的取消信号。可选——纯函数式测试无需构造一个恒不触发的 AbortController */
+  signal?: AbortSignal;
+}
+
+/** 生产默认 resolveResources 绑定，供 BEV-372 组装 ToolExecutorDeps 时直接复用 */
+export const defaultResolveResources = resolveResourcesReal;
+
+// ── 超时 / 取消：ToolTimeoutError/ToolAbortedError/runWithTimeout 均从 tools/toolResultView.ts
+// 导入（BEV-373 抽出，供 tools/readPage.ts 共用同一套超时/取消语义与错误类型）。
+
+// ── 小工具 ───────────────────────────────────────────────────────────────
+
+/** 模型给的 targetRefs（未经 scope 校验）解析成 book id 集合，仅用于拒绝记录的落库字段 */
+function idsFromRawTargetRefs(input: Record<string, unknown>): string[] {
+  const refs = Array.isArray(input.targetRefs)
+    ? input.targetRefs.filter((v): v is string => typeof v === 'string')
+    : [];
+  const ids = new Set<string>();
+  for (const ref of refs) {
+    const parsed = parseRef(ref);
+    if (parsed && (parsed.kind === 'book' || parsed.kind === 'chapter')) ids.add(parsed.id);
+  }
+  return [...ids];
+}
+
+/** attempt.targetRefs（落库时是 bookRef(id) 形式）反解回 book id，供 running 重试复用 */
+function idsFromStoredRefs(refs: string[]): string[] {
+  const ids = new Set<string>();
+  for (const ref of refs) {
+    const parsed = parseRef(ref);
+    if (parsed && (parsed.kind === 'book' || parsed.kind === 'chapter')) ids.add(parsed.id);
+  }
+  return [...ids];
+}
+
+const FRESHNESS_VALUES = new Set(['day', 'week', 'month', 'year']);
+
+function validFreshness(value: unknown): SearchAction['freshness'] {
+  return typeof value === 'string' && FRESHNESS_VALUES.has(value)
+    ? (value as SearchAction['freshness'])
+    : undefined;
+}
+
+/** 薄包装：保留旧调用点签名（deps, sessionId），委托给 tools/toolResultView.ts 的共享实现 */
+async function currentBudgetRemaining(
+  deps: ToolExecutorDeps,
+  researchSessionId: string,
+): Promise<{ searchCalls: number; pageReads: number }> {
+  return sharedCurrentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId);
+}
+
+// ── research_not_started 独立拒绝（无 session 陪伴的驱动器分支专用）────────
+
+/** 无 session 即无预算真值：填 0/0 而非留空，调用方不必再对 budgetRemaining 做存在性判断 */
+export function rejectNotStarted(toolUseId: string): SearchToolResult {
+  return {
+    toolUseId,
+    status: 'rejected',
+    rejection: {
+      code: 'research_not_started',
+      message: GENERIC_REJECTION_MESSAGES.research_not_started,
+    },
+    candidates: [],
+    budgetRemaining: { searchCalls: 0, pageReads: 0 },
+  };
+}
+
+// ── 单条调用：终态重放（跳过闸门与执行，直接从登记簿重建结果）──────────────
+
+async function buildTerminalReplayResult(
+  deps: ToolExecutorDeps,
+  researchSessionId: string,
+  toolUseId: string,
+  attempt: SearchAttemptRecord,
+): Promise<SearchToolResult> {
+  const budgetRemaining = await currentBudgetRemaining(deps, researchSessionId);
+  if (attempt.status === 'rejected' || attempt.status === 'failed') {
+    const code = (attempt.errorCode as RejectionCode | undefined)
+      ?? (attempt.status === 'rejected' ? 'source_unavailable' : 'search_failed');
+    return {
+      toolUseId,
+      status: attempt.status,
+      rejection: { code, message: GENERIC_REJECTION_MESSAGES[code] ?? GENERIC_REJECTION_MESSAGES.search_failed },
+      candidates: [],
+      budgetRemaining,
+    };
+  }
+  const candidates = await deps.registry.candidatesByAction(attempt.actionId);
+  return {
+    toolUseId,
+    status: attempt.status === 'empty' ? 'empty' : 'ok',
+    candidates: candidates.map(toModelCandidate),
+    budgetRemaining,
+  };
+}
+
+// ── 单条调用：真正执行（阶段 2 + 3）─────────────────────────────────────────
+
+interface ExecuteEntry {
+  index: number;
+  toolUseId: string;
+  actionId: string;
+  tool: 'search_books' | 'search_web';
+  query: string;
+  freshness?: SearchAction['freshness'];
+  resolvedTargetIds: string[];
+}
+
+/** read_page 通过并发上限判定后待执行的调用；门禁/claim/抓取全在 executeReadPage 内部完成 */
+interface ReadPageEntry {
+  index: number;
+  toolUseId: string;
+  input: Record<string, unknown>;
+  ordinal: number;
+}
+
+async function runReadPageEntry(
+  entry: ReadPageEntry,
+  deps: ReadPageDeps,
+  session: ResearchSessionV2,
+  turnIndex: number,
+  results: SearchToolResult[],
+  signal?: AbortSignal,
+): Promise<void> {
+  const call: ReadPageCall = { toolUseId: entry.toolUseId, input: entry.input, ordinal: entry.ordinal };
+  results[entry.index] = await executeReadPage({ session, turnIndex, call }, deps, signal);
+}
+
+async function runExecuteEntry(
+  entry: ExecuteEntry,
+  deps: ToolExecutorDeps,
+  researchSessionId: string,
+  bookTitles: Map<string, string>,
+  results: SearchToolResult[],
+  signal?: AbortSignal,
+): Promise<void> {
+  try {
+    const outcome = await runWithTimeout<{ results: NormalizedSearchResult[]; unavailable: boolean }>(
+      async () => {
+        if (entry.tool === 'search_books') {
+          const action: SearchAction = {
+            actionId: entry.actionId,
+            // v2 自由工具循环没有 v1 的「问题」概念，questionId 只是满足 SearchAction 形状要求
+            // 的占位值——searchBooks/searchWeb 内部都不读取它。
+            questionId: 'loop',
+            source: 'book',
+            query: entry.query,
+            targetRefs: entry.resolvedTargetIds.map(bookRef),
+          };
+          const bookResults = await deps.searchBooks({
+            action,
+            searchableBookIds: entry.resolvedTargetIds,
+            bookTitles,
+          });
+          return { results: bookResults, unavailable: false };
+        }
+        const action: SearchAction = {
+          actionId: entry.actionId,
+          questionId: 'loop',
+          source: 'web',
+          query: entry.query,
+          ...(entry.freshness ? { freshness: entry.freshness } : {}),
+        };
+        return deps.searchWeb(action);
+      },
+      ACTION_TIMEOUT_MS,
+      signal,
+    );
+
+    if (outcome.unavailable) {
+      await deps.registry.settleAttempt(entry.actionId, 'failed', 'source_unavailable');
+      results[entry.index] = {
+        toolUseId: entry.toolUseId,
+        status: 'failed',
+        rejection: { code: 'source_unavailable', message: GENERIC_REJECTION_MESSAGES.source_unavailable },
+        candidates: [],
+        budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
+      };
+      return;
+    }
+
+    if (outcome.results.length === 0) {
+      await deps.registry.settleAttempt(entry.actionId, 'empty', undefined, outcome.results);
+      results[entry.index] = {
+        toolUseId: entry.toolUseId,
+        status: 'empty',
+        candidates: [],
+        budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
+      };
+      return;
+    }
+
+    const candidateRecords: SearchCandidateRecord[] = [];
+    for (const result of outcome.results) {
+      // 同 session 内已有同 resultId 的候选（别的 query 搜回同一 chunk/url）：复用其 alias，
+      // 不新建一条重复的候选行——alias 与已有引用保持一致，模型才不会看到同一段材料
+      // 挂了两个不同编号。
+      const existing = await deps.registry.candidateByResultId(researchSessionId, result.resultRef);
+      if (existing) {
+        candidateRecords.push(existing);
+        continue;
+      }
+      const candidateRef = `cand_${fnv1a(`${entry.actionId}|${result.resultRef}`)}`;
+      // web 摘要强制 citable=false：摘要没读原文，引用资格留给 read_page 晋升后再谈
+      // （BEV-373/后续）。book 侧沿用底层判定——有 CFI 才 true，不再覆盖。
+      const citable = result.source === 'web' ? false : result.citable;
+      const sourceFacts = result.source === 'book'
+        ? (result.book as unknown as Record<string, unknown>)
+        // NormalizedWebResult 本身不带 title（title 在 NormalizedSearchResult 顶层）；
+        // 补进 sourceFacts，否则复用/重放路径（只读 sourceFacts）拼不出 source 标签。
+        : { ...(result.web as unknown as Record<string, unknown>), title: result.title };
+      const registered = await deps.registry.registerCandidate({
+        candidateRef,
+        actionId: entry.actionId,
+        researchSessionId,
+        sourceType: result.source,
+        citable,
+        resultId: result.resultRef,
+        snippet: result.snippet.slice(0, TRANSCRIPT_RESULT_MAX_CHARS),
+        sourceFacts,
+      });
+      candidateRecords.push(registered);
+    }
+
+    await deps.registry.settleAttempt(entry.actionId, 'completed', undefined, outcome.results);
+    // BEV-368 方案 D：交付层上下文增强，只在 search_books 命中时算，不影响候选/登记簿。
+    const contextText = entry.tool === 'search_books'
+      ? await buildBookDeliveryContext(outcome.results)
+      : undefined;
+    results[entry.index] = {
+      toolUseId: entry.toolUseId,
+      status: 'ok',
+      candidates: candidateRecords.map(toModelCandidate),
+      budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
+      ...(contextText ? { contextText } : {}),
+    };
+  } catch (error) {
+    // 超时与取消都归 'timeout'：对模型而言二者都是「这条检索没跑完」，取消不是一种
+    // 独立的拒绝语义（见 RejectionCode 头注释，两者共用同一套 status='failed' 展示形状）。
+    const code: RejectionCode = error instanceof ToolTimeoutError || error instanceof ToolAbortedError
+      ? 'timeout'
+      : 'search_failed';
+    await deps.registry.settleAttempt(entry.actionId, 'failed', code);
+    results[entry.index] = {
+      toolUseId: entry.toolUseId,
+      status: 'failed',
+      rejection: { code, message: GENERIC_REJECTION_MESSAGES[code] },
+      candidates: [],
+      budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
+    };
+  }
+}
+
+/**
+ * 单轮聚合总量守 TRANSCRIPT_TURN_MAX_CHARS：超出时从后往前裁掉低位 candidate 的 snippet
+ * （保留 alias 与 source），不整体截断——模型仍知道「这里有一条候选」，需要细节时
+ * 换个更聚焦的 query 重搜即可，比让整轮结果因超限被上游拦下要有用。
+ */
+function enforceTurnBudget(results: SearchToolResult[]): void {
+  const flattened = results.flatMap(r => r.candidates);
+  let total = flattened.reduce((sum, c) => sum + c.snippet.length, 0);
+  if (total <= TRANSCRIPT_TURN_MAX_CHARS) return;
+  for (let i = flattened.length - 1; i >= 0 && total > TRANSCRIPT_TURN_MAX_CHARS; i--) {
+    total -= flattened[i].snippet.length;
+    flattened[i].snippet = '';
+  }
+}
+
+// ── 主入口 ───────────────────────────────────────────────────────────────
+
+export async function executeSearchTurn(
+  input: ExecuteTurnInput,
+  deps: ToolExecutorDeps,
+): Promise<SearchToolResult[]> {
+  const { session, turnIndex, calls, signal } = input;
+  const researchSessionId = session.researchSessionId;
+
+  // GateContext 每轮组装一次，轮内共享：resolveResources → searchableBookIds → webAvailable
+  // → seenEffectiveFingerprints → deriveBudgetState。
+  const scopeTargets = session.contract.resolvedScope.status === 'resolved'
+    ? session.contract.resolvedScope.targets
+    : [];
+  const resources = await deps.resolveResources({ targets: scopeTargets });
+  const searchableIds = searchableBookIds(resources);
+  const webAvailable = await deps.webAvailable();
+  const seenFingerprintsLocal = new Set(await deps.registry.seenEffectiveFingerprints(researchSessionId));
+  const initialBudget = await deps.registry.deriveBudgetState(researchSessionId);
+  let remainingSearchCalls = Math.max(
+    0,
+    initialBudget.limits.searchCalls - initialBudget.spentSearchCalls,
+  );
+  const remainingPageReads = Math.max(
+    0,
+    initialBudget.limits.pageReads - initialBudget.spentPageReads,
+  );
+
+  const bookTitles = new Map<string, string>();
+  for (const resource of resources) {
+    const parsed = parseRef(resource.ref);
+    if (!parsed || (parsed.kind !== 'book' && parsed.kind !== 'chapter')) continue;
+    if (parsed.kind === 'book' || !bookTitles.has(parsed.id)) bookTitles.set(parsed.id, resource.label);
+  }
+
+  const results: SearchToolResult[] = new Array(calls.length);
+  const toExecute: ExecuteEntry[] = [];
+  const toExecuteReadPage: ReadPageEntry[] = [];
+
+  // ── 阶段 1：串行门禁 + claim ──
+  for (let i = 0; i < calls.length; i += 1) {
+    const call = calls[i];
+
+    // read_page 不走检索五道闸——它的门禁需要先异步解析 alias 才能拿到 canonical URL，
+    // 与 tool='read_page' 分派共享同一份并发上限计数（同一个 i），真正的门禁/claim/抓取
+    // 全部挪到 tools/readPage.ts（阶段 2 一并执行，见文件头注释）。
+    if (call.tool === 'read_page') {
+      if (i >= MAX_BATCH_CONCURRENCY) {
+        const alias = typeof call.input.alias === 'string' ? call.input.alias : '';
+        const actionId = actionIdFor(researchSessionId, turnIndex, 'read_page', call.input, call.ordinal);
+        await deps.registry.insertAttempt({
+          actionId,
+          researchSessionId,
+          turnIndex,
+          tool: 'read_page',
+          query: alias,
+          queryFingerprint: `alias:${alias}`,
+          targetRefs: [],
+          status: 'rejected',
+          errorCode: 'concurrency_limit',
+        });
+        results[i] = {
+          toolUseId: call.toolUseId,
+          status: 'rejected',
+          rejection: { code: 'concurrency_limit', message: GENERIC_REJECTION_MESSAGES.concurrency_limit },
+          candidates: [],
+          budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
+        };
+        traceV2ToolGate(researchSessionId, turnIndex, {
+          tool: 'read_page',
+          query: alias,
+          verdict: 'concurrency_limit',
+          budgetConsumed: false,
+          remainingBudget: results[i].budgetRemaining,
+          actionId,
+        });
+        continue;
+      }
+      toExecuteReadPage.push({
+        index: i,
+        toolUseId: call.toolUseId,
+        input: call.input,
+        ordinal: call.ordinal,
+      });
+      continue;
+    }
+
+    const query = typeof call.input.query === 'string' ? call.input.query : '';
+    const actionId = actionIdFor(researchSessionId, turnIndex, call.tool, call.input, call.ordinal);
+
+    if (i >= MAX_BATCH_CONCURRENCY) {
+      const rawIds = idsFromRawTargetRefs(call.input);
+      await deps.registry.insertAttempt({
+        actionId,
+        researchSessionId,
+        turnIndex,
+        tool: call.tool,
+        query,
+        queryFingerprint: attemptFingerprint(call.tool, query, rawIds),
+        targetRefs: rawIds.map(bookRef),
+        status: 'rejected',
+        errorCode: 'concurrency_limit',
+      });
+      results[i] = {
+        toolUseId: call.toolUseId,
+        status: 'rejected',
+        rejection: { code: 'concurrency_limit', message: GENERIC_REJECTION_MESSAGES.concurrency_limit },
+        candidates: [],
+        budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
+      };
+      traceV2ToolGate(researchSessionId, turnIndex, {
+        tool: call.tool,
+        query,
+        verdict: 'concurrency_limit',
+        budgetConsumed: false,
+        remainingBudget: results[i].budgetRemaining,
+        actionId,
+      });
+      continue;
+    }
+
+    const existing = await deps.registry.attemptById(actionId);
+    if (existing) {
+      if (existing.status === 'running') {
+        toExecute.push({
+          index: i,
+          toolUseId: call.toolUseId,
+          actionId,
+          tool: call.tool,
+          query,
+          freshness: validFreshness(call.input.freshness),
+          resolvedTargetIds: idsFromStoredRefs(existing.targetRefs),
+        });
+      } else {
+        results[i] = await buildTerminalReplayResult(deps, researchSessionId, call.toolUseId, existing);
+      }
+      continue;
+    }
+
+    const ctx: GateContext = {
+      contract: session.contract,
+      resources,
+      searchableIds,
+      webAvailable,
+      seenFingerprints: seenFingerprintsLocal,
+      budgetRemaining: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
+    };
+    const verdict = gateSearchCall(call.tool, call.input, ctx);
+    if (!verdict.ok) {
+      const rawIds = idsFromRawTargetRefs(call.input);
+      await deps.registry.insertAttempt({
+        actionId,
+        researchSessionId,
+        turnIndex,
+        tool: call.tool,
+        query,
+        queryFingerprint: attemptFingerprint(call.tool, query, rawIds),
+        targetRefs: rawIds.map(bookRef),
+        status: 'rejected',
+        errorCode: verdict.code,
+      });
+      results[i] = {
+        toolUseId: call.toolUseId,
+        status: 'rejected',
+        rejection: { code: verdict.code, message: verdict.message },
+        candidates: [],
+        budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
+      };
+      traceV2ToolGate(researchSessionId, turnIndex, {
+        tool: call.tool,
+        query,
+        verdict: verdict.code,
+        budgetConsumed: false,
+        remainingBudget: results[i].budgetRemaining,
+        actionId,
+      });
+      continue;
+    }
+
+    seenFingerprintsLocal.add(verdict.fingerprint);
+    remainingSearchCalls -= 1;
+    await deps.registry.insertAttempt({
+      actionId,
+      researchSessionId,
+      turnIndex,
+      tool: call.tool,
+      query,
+      queryFingerprint: verdict.fingerprint,
+      targetRefs: verdict.resolvedTargetIds.map(bookRef),
+      status: 'running',
+    });
+    traceV2ToolGate(researchSessionId, turnIndex, {
+      tool: call.tool,
+      query,
+      verdict: 'pass',
+      budgetConsumed: true,
+      remainingBudget: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
+      actionId,
+    });
+    toExecute.push({
+      index: i,
+      toolUseId: call.toolUseId,
+      actionId,
+      tool: call.tool,
+      query,
+      freshness: validFreshness(call.input.freshness),
+      resolvedTargetIds: verdict.resolvedTargetIds,
+    });
+  }
+
+  // ── 阶段 2 + 3：并行执行 → 登记 → settle → 聚合。runExecuteEntry/executeReadPage 内部
+  // 均吞掉自己的异常（落 failed 结果），allSettled 因而恒为 fulfilled——真正起隔离作用的是
+  // 各自的内部 try/catch，allSettled 只是与本文件头注释「失败隔离」的措辞对齐。
+  // read_page 与检索调用共享同一次 allSettled，互不连累、互不等待。
+  await Promise.allSettled([
+    ...toExecute.map(entry => runExecuteEntry(entry, deps, researchSessionId, bookTitles, results, signal)),
+    ...toExecuteReadPage.map(entry => runReadPageEntry(entry, deps, session, turnIndex, results, signal)),
+  ]);
+
+  enforceTurnBudget(results);
+  return results;
+}

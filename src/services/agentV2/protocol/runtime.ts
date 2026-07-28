@@ -33,12 +33,45 @@ export type AgentRuntimeEvent =
       ref: string;
       reason: 'unknown_ref' | 'type_mismatch';
     })
+  /**
+   * BEV-369：首轮工具调用违反 §2.2 裁决规则时外发——同 probe_ref_rejected 的理由，
+   * 「路由工具附带检索被丢弃」「检索调用超额被截断」都是需要被计量的模型行为。
+   */
+  | (RuntimeEventBase & {
+      type: 'first_turn_violation';
+      violation: 'routing_with_search_dropped' | 'search_calls_truncated';
+      dropped: number;
+    })
   | (RuntimeEventBase & { type: 'research_progress'; message: string })
   /**
    * BEV-363：每轮督导的计量。经 sinkAgentRuntimeEvent 落盘时自带 runId/taskId/phase，
    * 与 BEV-365 的口径天然对齐，不必再起一套 V2 专用的埋点通道。
+   *
+   * BEV-368：v1 固定阶段链遗留事件类型，随 BEV-372 起的自由 function-calling loop 已无
+   * 发射点（研究轮进度改由下方 research_turn_started/research_tool_started 等承载）。
+   * 类型本身保留不删——NDJSON 落盘/评测采集器仍可能读到历史数据里的 kind='research_round'。
    */
   | (RuntimeEventBase & { type: 'research_round' } & ResearchRoundMetrics)
+  /**
+   * BEV-372：Researcher Loop 驱动器（research/loopDriver.ts）的进度事件。全部只含展示级信息，
+   * candidateRef/actionId/toolUseId 等内部 ID 禁止出现在这里——事件面向计量/UI，不是调试内部状态。
+   */
+  | (RuntimeEventBase & { type: 'research_loop_started'; scopeSummary: string })
+  | (RuntimeEventBase & { type: 'research_turn_started'; turnIndex: number })
+  | (RuntimeEventBase & { type: 'research_tool_started'; tool: string; summary: string })
+  | (RuntimeEventBase & {
+      type: 'research_tool_finished';
+      tool: string;
+      status: string;
+      summary: string;
+    })
+  | (RuntimeEventBase & { type: 'research_forced_closure' })
+  | (RuntimeEventBase & { type: 'research_answer_pending'; coverage: string })
+  | (RuntimeEventBase & {
+      type: 'research_turn_violation';
+      violation: string;
+      dropped: number;
+    })
   | (RuntimeEventBase & { type: 'answer_stream'; chunk: string })
   | (RuntimeEventBase & {
       type: 'task_completed' | 'task_partial' | 'task_cancelled';

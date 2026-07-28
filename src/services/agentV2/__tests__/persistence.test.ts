@@ -30,7 +30,6 @@ import {
   AgentPersistenceUnavailableError,
   conversationStore,
   summaryStore,
-  researchStore,
 } from '../persistence';
 import { deriveRecoveryPlan } from '../recovery';
 import { operationId } from '../operation';
@@ -221,9 +220,6 @@ describe('SqlAgentRepository round-trip', () => {
       schemaVersion: AGENT_V2_SCHEMA_VERSION, taskId: 't-del', runId: 'r',
       kind: 'completed', completedAt: ISO,
     });
-    await researchStore.createResearchSession({
-      researchSessionId: 'rs-del', taskId: 't-del', conversationId: 'conv-1',
-    });
 
     await conversationStore.deleteConversation('conv-1');
 
@@ -231,7 +227,6 @@ describe('SqlAgentRepository round-trip', () => {
     expect(await repo.loadRecentTurns('conv-1')).toEqual([]);
     expect(await repo.loadPendingDecision('t-del')).toBeNull();
     expect(await repo.loadTerminalState('t-del')).toBeNull();
-    expect(await researchStore.loadResearchState('rs-del')).toBeNull();
   });
 
   it('滚动摘要 round-trip', async () => {
@@ -247,23 +242,6 @@ describe('SqlAgentRepository round-trip', () => {
     const loaded = await repo.loadRollingSummary('conv-1');
     expect(loaded?.version).toBe(2);
     expect(loaded?.state.referents[0].expression).toBe('它');
-  });
-
-  it('研究会话/状态/证据 round-trip', async () => {
-    await conversationStore.createConversation({ id: 'conv-1' });
-    await researchStore.createResearchSession({ researchSessionId: 'rs-1', taskId: 't1', conversationId: 'conv-1' });
-    await researchStore.upsertQuestionState('rs-1', {
-      questionId: 'q1', status: 'resolved', evidenceIds: ['e1'],
-      attemptHistory: [{ direction: 'A', outcome: 'useful' }],
-    });
-    await researchStore.registerEvidence('rs-1', 'conv-1', {
-      id: 'e1', questionId: 'q1', sourceType: 'web', relation: 'supports',
-      claim: 'c', url: 'https://x', title: 't', accessedAt: ISO,
-    });
-    const state = await researchStore.loadResearchState('rs-1');
-    expect(state?.status).toBe('active');
-    expect(state?.questions[0].attemptHistory[0].outcome).toBe('useful');
-    expect(await researchStore.loadEvidence('rs-1', 'q1')).toHaveLength(1);
   });
 });
 

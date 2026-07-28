@@ -406,4 +406,168 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       `;
     },
   },
+  {
+    // v53: 证据登记簿与 Transcript 持久化地基（BEV-370）。只建地基，不接线——
+    //  v1 研究环（planner/supervisor/researchService，读写 v50 定义的 agent_research_state/
+    //  agent_evidence 旧路径）全程不受影响：status 旧值 'active'/'complete' 仍可写入，
+    //  agent_evidence 的 question_id/relation 仍可照旧非空写入。
+    //
+    //  两处重建（SQLite 不支持放松 NOT NULL / 改 CHECK / 加约束，沿用 v20/v35 套路）：
+    //   1. agent_research_sessions：status CHECK 并入新枚举（'complete' 仅为 v1 兼容保留，
+    //      v2 代码只写新值）；新增 contract/budget_limits/elapsed_ms/termination_reason/
+    //      pending_decision_ref（均可空——v1 建的旧行留空）；新增部分唯一索引
+    //      idx_agent_research_sessions_active，同 task 下 active/answer_pending 至多一行。
+    //   2. agent_evidence：question_id/relation 放宽可空（v2 的 candidate_ref 落地晋升前，
+    //      证据不必先绑定某个问题）；新增 candidate_ref + 部分唯一索引，是「引用即晋升」
+    //      的幂等落点（晋升逻辑本身归 BEV-373，这里只占位）。
+    //
+    //  三张新表：
+    //   - agent_research_transcript：v2 自由工具循环逐轮持久化，PK (session, turn, ordinal)
+    //     天然支撑重放幂等 upsert；ordinal=0 固定是该轮 assistant 消息，1..n 是各工具结果。
+    //   - agent_search_attempts：检索「认领」记录——action_id 是确定性哈希
+    //     （hash(session, turn, tool, argsFingerprint, ordinal)，见 research/actionId.ts），
+    //     插入本身就是预算 claim；raw_result 落大结果原文，transcript 只留 actionId 引用。
+    //   - agent_search_candidates：候选证据别名登记（src_N），alias_ordinal 按会话自增，
+    //     UNIQUE(session, alias_ordinal) 保证同一会话内别名不重号。
+    //
+    //  外键处理沿用 v20 口径：PRAGMA foreign_keys=OFF（事务外、同连接）→ BEGIN → 两处重建
+    //  + 三张新建表/索引 + 版本推进 → COMMIT → PRAGMA foreign_keys=ON，防重建瞬间旧表
+    //  暂不存在时误触发级联。
+    version: 53,
+    sql: `
+      PRAGMA foreign_keys = OFF;
+      BEGIN;
+
+      -- 1) 重建 agent_research_sessions：CHECK 并入新枚举 + 新增可空列
+      ALTER TABLE agent_research_sessions RENAME TO agent_research_sessions_old;
+
+      CREATE TABLE agent_research_sessions (
+        research_session_id  TEXT    PRIMARY KEY,
+        task_id               TEXT    NOT NULL,
+        conversation_id        TEXT    NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        status                 TEXT    NOT NULL DEFAULT 'active'
+                                       CHECK(status IN ('active','complete','completed','answer_pending','partial','blocked','cancelled')),
+        created_at             INTEGER NOT NULL,
+        updated_at             INTEGER NOT NULL,
+        contract               TEXT,
+        budget_limits          TEXT,
+        elapsed_ms             INTEGER,
+        termination_reason     TEXT,
+        pending_decision_ref   TEXT
+      );
+
+      INSERT INTO agent_research_sessions
+        (research_session_id, task_id, conversation_id, status, created_at, updated_at)
+        SELECT research_session_id, task_id, conversation_id, status, created_at, updated_at
+          FROM agent_research_sessions_old;
+
+      DROP TABLE agent_research_sessions_old;
+
+      CREATE INDEX idx_agent_research_sessions_task ON agent_research_sessions(task_id);
+      CREATE UNIQUE INDEX idx_agent_research_sessions_active
+        ON agent_research_sessions(task_id) WHERE status IN ('active','answer_pending');
+
+      -- 1.5) 修复 agent_research_state 的悬空 FK：SQLite 的 ALTER TABLE RENAME 会自动把
+      --  「其他表指向被重命名表」的外键定义文本原地改写为新名字（这里是
+      --  agent_research_sessions_old），而 agent_research_state 结构本身不在本次改动范围内，
+      --  不会随之被删表重建——RENAME→DROP 之后它的 FK 文本就指向一个已经不存在的表名。
+      --  结构原样重建一遍（列/约束与 v50 完全一致）即可让 FK 文本重新绑定回正确的表名。
+      ALTER TABLE agent_research_state RENAME TO agent_research_state_old;
+
+      CREATE TABLE agent_research_state (
+        research_session_id TEXT    NOT NULL REFERENCES agent_research_sessions(research_session_id) ON DELETE CASCADE,
+        question_id         TEXT    NOT NULL,
+        status               TEXT    NOT NULL DEFAULT 'pending'
+                                     CHECK(status IN ('pending','in_progress','resolved','blocked')),
+        attempt_history      TEXT    NOT NULL DEFAULT '[]',
+        normalized_result    TEXT,
+        evidence_ids         TEXT    NOT NULL DEFAULT '[]',
+        updated_at           INTEGER NOT NULL,
+        PRIMARY KEY (research_session_id, question_id)
+      );
+
+      INSERT INTO agent_research_state
+        (research_session_id, question_id, status, attempt_history, normalized_result, evidence_ids, updated_at)
+        SELECT research_session_id, question_id, status, attempt_history, normalized_result, evidence_ids, updated_at
+          FROM agent_research_state_old;
+
+      DROP TABLE agent_research_state_old;
+
+      -- 2) 重建 agent_evidence：question_id/relation 放宽可空 + candidate_ref
+      ALTER TABLE agent_evidence RENAME TO agent_evidence_old;
+
+      CREATE TABLE agent_evidence (
+        id                   TEXT    PRIMARY KEY,
+        research_session_id TEXT    REFERENCES agent_research_sessions(research_session_id) ON DELETE CASCADE,
+        conversation_id      TEXT    REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        question_id          TEXT,
+        source_type          TEXT    NOT NULL CHECK(source_type IN ('book','web')),
+        relation              TEXT    CHECK(relation IS NULL OR relation IN ('supports','contradicts')),
+        payload               TEXT    NOT NULL,
+        created_at            INTEGER NOT NULL,
+        candidate_ref         TEXT
+      );
+
+      INSERT INTO agent_evidence
+        (id, research_session_id, conversation_id, question_id, source_type, relation, payload, created_at)
+        SELECT id, research_session_id, conversation_id, question_id, source_type, relation, payload, created_at
+          FROM agent_evidence_old;
+
+      DROP TABLE agent_evidence_old;
+
+      CREATE INDEX idx_agent_evidence_session ON agent_evidence(research_session_id);
+      CREATE INDEX idx_agent_evidence_question ON agent_evidence(question_id);
+      CREATE UNIQUE INDEX idx_agent_evidence_candidate
+        ON agent_evidence(candidate_ref) WHERE candidate_ref IS NOT NULL;
+
+      -- 3) 新增三张表：逐轮 transcript + 检索认领 + 候选证据别名登记
+      -- IF NOT EXISTS（同 v50 口径）：这三张是全新表，不像上面两处走 RENAME/DROP 重建，
+      -- 版本被回退重放时（见 migration.v52.test.ts 的漂移修复场景）必须能安全重跑不报错。
+      CREATE TABLE IF NOT EXISTS agent_research_transcript (
+        research_session_id TEXT NOT NULL REFERENCES agent_research_sessions(research_session_id) ON DELETE CASCADE,
+        turn_index          INTEGER NOT NULL,
+        ordinal             INTEGER NOT NULL,
+        kind                TEXT NOT NULL CHECK(kind IN ('assistant','tool_result')),
+        payload             TEXT NOT NULL,
+        created_at          INTEGER NOT NULL,
+        PRIMARY KEY (research_session_id, turn_index, ordinal)
+      );
+
+      CREATE TABLE IF NOT EXISTS agent_search_attempts (
+        action_id           TEXT PRIMARY KEY,
+        research_session_id TEXT NOT NULL REFERENCES agent_research_sessions(research_session_id) ON DELETE CASCADE,
+        turn_index          INTEGER NOT NULL,
+        tool                TEXT NOT NULL,
+        query               TEXT NOT NULL,
+        query_fingerprint   TEXT NOT NULL,
+        target_refs         TEXT NOT NULL DEFAULT '[]',
+        status              TEXT NOT NULL CHECK(status IN ('running','completed','empty','failed','rejected')),
+        error_code          TEXT,
+        raw_result          TEXT,
+        created_at          INTEGER NOT NULL,
+        updated_at          INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_search_attempts_session ON agent_search_attempts(research_session_id, query_fingerprint);
+
+      CREATE TABLE IF NOT EXISTS agent_search_candidates (
+        candidate_ref       TEXT PRIMARY KEY,
+        action_id           TEXT NOT NULL REFERENCES agent_search_attempts(action_id) ON DELETE CASCADE,
+        research_session_id TEXT NOT NULL REFERENCES agent_research_sessions(research_session_id) ON DELETE CASCADE,
+        source_type         TEXT NOT NULL CHECK(source_type IN ('book','web')),
+        citable             INTEGER NOT NULL DEFAULT 1,
+        result_id           TEXT,
+        snippet             TEXT NOT NULL,
+        source_facts        TEXT NOT NULL,
+        alias_ordinal       INTEGER NOT NULL,
+        created_at          INTEGER NOT NULL,
+        UNIQUE(research_session_id, alias_ordinal)
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_search_candidates_result ON agent_search_candidates(research_session_id, result_id);
+
+      UPDATE schema_version SET version = 53;
+
+      COMMIT;
+      PRAGMA foreign_keys = ON;
+    `,
+  },
 ];

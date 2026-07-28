@@ -1,0 +1,299 @@
+/**
+ * research/loopLand.ts — 单轮工具调用「落地」（BEV-372）
+ *
+ * landTurn 是 loopDriver.ts 主循环与 resume() 共用的核心：把「这一轮完整决定了哪些工具调用」
+ * 与「这些调用里哪些还没写 tool_result（workToolUseIds）」分开——fresh 落地传全量 toolUseId
+ * 集合，resume 落地只传 registryRecovery.locateResumePoint 给出的缺失集合，函数体完全一致。
+ * upsertTranscriptEntry 天然幂等（同 PK 覆盖为同值），workToolUseIds 只是避免对已落地的
+ * 调用重复触发事件/重复调用检索，不是正确性所需——这也是「resume 不重发已完成部分事件」
+ * 的实现手段。
+ *
+ * submit_answer 同轮出现即终止研究：其余调用（无论合法检索还是未知工具）一律以 research_ended
+ * 结构化拒绝收场，不再区分类型——「已经收口」这个事实优先于其余调用本身是否合法。
+ *
+ * forced 轮的执行层设防（BEV-368 事故 A）：guard 判定强制收口后，loopDriver 只换了工具集
+ * 与 named toolChoice，但模型（尤其不服从 named toolChoice 的模型）仍可能返回非 submit_answer
+ * 的调用；不设防的话这些调用会照常走 landResearchCalls 被真正执行，收口失去意义。forced=true
+ * 且本轮无 submit_answer 时，本文件一律不执行任何工具，直接把每个调用拒绝为
+ * research_closure_only，不消耗预算、不触发检索。
+ */
+
+import {
+  assertSubmitAnswerArgs,
+  type ResearchSessionV2,
+  type ResearcherLoopOutcome,
+  type ResolvedScope,
+  type TranscriptEntry,
+  type TranscriptToolCall,
+} from '../protocol';
+import { emitRuntimeEvent } from '../runtimeEvents';
+import { traceV2Transcript } from '../traceAdapter';
+import { renderSearchToolResult, renderStructuredRejection } from './loopMessages';
+import { buildBeginResearchToolResult } from './toolDefinitions';
+import { executeSearchTurn } from './toolExecutor';
+import { GENERIC_REJECTION_MESSAGES } from './tools/toolGate';
+import type { LoopCtx, ResearcherLoopDeps } from './loopTypes';
+
+/**
+ * upsertTranscriptEntry + 同缝打点（BEV-368）：landTurn 写入的每条 transcript entry 都是
+ * 「新写入」（即便 resume 重放同一轮，upsert 本身幂等覆盖为同值），只在这一个函数落点即可
+ * 覆盖 assistant/tool_result 两类记录，不必在四个调用点分别插入。
+ */
+async function upsertAndTrace(
+  deps: ResearcherLoopDeps,
+  sessionId: string,
+  entry: TranscriptEntry,
+): Promise<void> {
+  await deps.transcript.upsertTranscriptEntry(sessionId, entry);
+  traceV2Transcript(sessionId, entry);
+}
+
+const KNOWN_RESEARCH_TOOLS = new Set(['search_books', 'search_web', 'read_page', 'submit_answer', 'begin_research']);
+
+export interface LandTurnInput {
+  ctx: LoopCtx;
+  session: ResearchSessionV2;
+  turnIndex: number;
+  text?: string;
+  /** 这一轮完整决定的工具调用集合（fresh：模型刚返回的；resume：assistant transcript 里已落的） */
+  fullToolCalls: TranscriptToolCall[];
+  /** 仍需要处理（写 tool_result / 触发事件）的 toolUseId 子集；fresh 落地传全量 */
+  workToolUseIds: Set<string>;
+  /** 本轮是否处于 guard 判定的强制收口状态（BEV-368）；缺省 false，只有 loopDriver 的 mainLoop
+   * 在 forced 时显式传 true——resume() 的补执行分支不重新判定，见 loopDriver.ts 的偏离说明 */
+  forced?: boolean;
+}
+
+export type LandResult = { kind: 'continue'; newCandidates: number } | ResearcherLoopOutcome;
+
+type OrdinalCall = TranscriptToolCall & { ordinal: number };
+
+function withOrdinals(calls: TranscriptToolCall[]): OrdinalCall[] {
+  return calls.map((call, i) => ({ ...call, ordinal: i + 1 }));
+}
+
+export function scopeLabelsOf(scope: ResolvedScope): string[] {
+  if (scope.status === 'none') return [];
+  const targets = scope.status === 'resolved' ? scope.targets : scope.candidates;
+  return targets.map(t => t.label);
+}
+
+function summaryOf(call: OrdinalCall): string {
+  if (call.tool === 'read_page') {
+    return typeof call.input.alias === 'string' ? call.input.alias : '';
+  }
+  return typeof call.input.query === 'string' ? call.input.query : '';
+}
+
+async function writeRejection(
+  deps: ResearcherLoopDeps,
+  sessionId: string,
+  turnIndex: number,
+  call: OrdinalCall,
+  code: 'unknown_tool' | 'research_ended' | 'research_closure_only',
+): Promise<void> {
+  await upsertAndTrace(deps, sessionId, {
+    kind: 'tool_result',
+    turnIndex,
+    ordinal: call.ordinal,
+    toolUseId: call.toolUseId,
+    content: renderStructuredRejection(code, GENERIC_REJECTION_MESSAGES[code]),
+    isError: true,
+    errorCode: code,
+  });
+}
+
+/** submit_answer 同轮出现：其余调用全部 research_ended，随后收口研究（answer_pending） */
+async function landSubmitAnswer(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  turnIndex: number,
+  submitCall: OrdinalCall,
+  siblings: OrdinalCall[],
+  workToolUseIds: Set<string>,
+): Promise<ResearcherLoopOutcome> {
+  const { deps, task } = ctx;
+  const sessionId = session.researchSessionId;
+
+  const newlyRejected = siblings.filter(c => workToolUseIds.has(c.toolUseId));
+  for (const sibling of newlyRejected) {
+    await writeRejection(deps, sessionId, turnIndex, sibling, 'research_ended');
+  }
+  if (newlyRejected.length > 0) {
+    emitRuntimeEvent(deps.eventSink, task, {
+      type: 'research_turn_violation',
+      violation: 'research_ended',
+      dropped: newlyRejected.length,
+    }, deps.now);
+  }
+
+  assertSubmitAnswerArgs(submitCall.input);
+  const args = submitCall.input;
+  await deps.registry.setSessionStatusV2(sessionId, 'answer_pending');
+  emitRuntimeEvent(deps.eventSink, task, {
+    type: 'research_answer_pending',
+    coverage: args.coverage,
+  }, deps.now);
+
+  return {
+    kind: 'answer_submitted',
+    coverage: args.coverage,
+    answerDraft: args.answerDraft,
+    ...(args.limitations ? { limitations: args.limitations } : {}),
+    researchSessionId: sessionId,
+  };
+}
+
+/**
+ * forced 轮、无 submit_answer：一律不执行，全部拒绝为 research_closure_only（BEV-368 事故 A）。
+ * 与 landSubmitAnswer 的兄弟拒绝同构，只是拒因不同、且没有"幸存的 submit_answer"。
+ */
+async function landForcedClosureOnly(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  turnIndex: number,
+  withOrdinal: OrdinalCall[],
+  workToolUseIds: Set<string>,
+): Promise<number> {
+  const { deps, task } = ctx;
+  const sessionId = session.researchSessionId;
+
+  const dropped = withOrdinal.filter(c => workToolUseIds.has(c.toolUseId));
+  for (const call of dropped) {
+    await writeRejection(deps, sessionId, turnIndex, call, 'research_closure_only');
+  }
+  if (dropped.length > 0) {
+    emitRuntimeEvent(deps.eventSink, task, {
+      type: 'research_turn_violation',
+      violation: 'closure_only_tool_dropped',
+      dropped: dropped.length,
+    }, deps.now);
+  }
+  return 0;
+}
+
+/** 无 submit_answer：落地 begin_research 确认 / 执行检索 / 拒绝未知工具，循环继续 */
+async function landResearchCalls(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  turnIndex: number,
+  withOrdinal: OrdinalCall[],
+  workToolUseIds: Set<string>,
+): Promise<number> {
+  const { deps, task, signal } = ctx;
+  const sessionId = session.researchSessionId;
+  let newCandidates = 0;
+
+  const beginResearchCall = withOrdinal.find(c => c.tool === 'begin_research');
+  if (beginResearchCall && workToolUseIds.has(beginResearchCall.toolUseId)) {
+    const content = buildBeginResearchToolResult({
+      scopeLabels: scopeLabelsOf(session.contract.resolvedScope),
+      sourceConstraint: session.contract.sourceConstraint,
+      budget: session.budgetLimits,
+    });
+    await upsertAndTrace(deps, sessionId, {
+      kind: 'tool_result',
+      turnIndex,
+      ordinal: beginResearchCall.ordinal,
+      toolUseId: beginResearchCall.toolUseId,
+      content,
+    });
+  }
+
+  // search_books/search_web/read_page 共用同一批 executeSearchTurn 调用：并发上限计数
+  // 三者共享（见 toolExecutor.ts 文件头注释），read_page 走它自己的门禁（tools/readPage.ts），
+  // 不经检索五道闸。
+  const pendingSearchCalls = withOrdinal.filter(
+    c => (c.tool === 'search_books' || c.tool === 'search_web' || c.tool === 'read_page')
+      && workToolUseIds.has(c.toolUseId),
+  );
+  if (pendingSearchCalls.length > 0) {
+    for (const call of pendingSearchCalls) {
+      emitRuntimeEvent(deps.eventSink, task, {
+        type: 'research_tool_started',
+        tool: call.tool,
+        summary: summaryOf(call),
+      }, deps.now);
+    }
+    const results = await executeSearchTurn(
+      {
+        session,
+        turnIndex,
+        calls: pendingSearchCalls.map(c => ({
+          toolUseId: c.toolUseId,
+          tool: c.tool as 'search_books' | 'search_web' | 'read_page',
+          input: c.input,
+          ordinal: c.ordinal,
+        })),
+        signal,
+      },
+      deps.toolExecutor,
+    );
+    for (let i = 0; i < pendingSearchCalls.length; i += 1) {
+      const call = pendingSearchCalls[i];
+      const result = results[i];
+      newCandidates += result.candidates.length;
+      await upsertAndTrace(deps, sessionId, {
+        kind: 'tool_result',
+        turnIndex,
+        ordinal: call.ordinal,
+        toolUseId: call.toolUseId,
+        content: renderSearchToolResult(result),
+        ...(result.status === 'failed' || result.status === 'rejected' ? { isError: true } : {}),
+        ...(result.rejection ? { errorCode: result.rejection.code } : {}),
+      });
+      emitRuntimeEvent(deps.eventSink, task, {
+        type: 'research_tool_finished',
+        tool: call.tool,
+        status: result.status,
+        summary: summaryOf(call),
+      }, deps.now);
+    }
+  }
+
+  const unknownCalls = withOrdinal.filter(
+    c => !KNOWN_RESEARCH_TOOLS.has(c.tool) && workToolUseIds.has(c.toolUseId),
+  );
+  for (const call of unknownCalls) {
+    await writeRejection(deps, sessionId, turnIndex, call, 'unknown_tool');
+  }
+  if (unknownCalls.length > 0) {
+    emitRuntimeEvent(deps.eventSink, task, {
+      type: 'research_turn_violation',
+      violation: 'unknown_tool',
+      dropped: unknownCalls.length,
+    }, deps.now);
+  }
+
+  return newCandidates;
+}
+
+export async function landTurn(input: LandTurnInput): Promise<LandResult> {
+  const { ctx, session, turnIndex, text, fullToolCalls, workToolUseIds, forced = false } = input;
+  const sessionId = session.researchSessionId;
+
+  await upsertAndTrace(ctx.deps, sessionId, {
+    kind: 'assistant',
+    turnIndex,
+    ordinal: 0,
+    ...(text ? { text } : {}),
+    toolCalls: fullToolCalls,
+  });
+
+  const withOrdinal = withOrdinals(fullToolCalls);
+  const submitCall = withOrdinal.find(c => c.tool === 'submit_answer');
+
+  if (submitCall) {
+    const siblings = withOrdinal.filter(c => c.toolUseId !== submitCall.toolUseId);
+    const outcome = await landSubmitAnswer(ctx, session, turnIndex, submitCall, siblings, workToolUseIds);
+    return outcome;
+  }
+
+  if (forced) {
+    const newCandidates = await landForcedClosureOnly(ctx, session, turnIndex, withOrdinal, workToolUseIds);
+    return { kind: 'continue', newCandidates };
+  }
+
+  const newCandidates = await landResearchCalls(ctx, session, turnIndex, withOrdinal, workToolUseIds);
+  return { kind: 'continue', newCandidates };
+}

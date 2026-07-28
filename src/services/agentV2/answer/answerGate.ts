@@ -1,0 +1,260 @@
+/**
+ * answer/answerGate.ts — Code Answer Gate + Risk Gate（BEV-376）
+ *
+ * 纯代码、零模型调用。终端作答闸门的第一道关口：机械校验（session 状态、coverage/
+ * limitations 互斥必填、最少引用、引用合法性、web_required 约束）全过后，再用一组
+ * 纯代码信号判定这份答案要不要过语义复核（Risk Gate）。
+ *
+ * 校验顺序与「任一失败即 mechanical_fail」的语义见类型定义与 runAnswerGate 头注释。
+ * 引用合法性校验本身就会做「全合法才晋升」（research/citationPromotion.ts），本模块
+ * 不重复这套逻辑，只在其基础上叠加"零引用""web_required"两条它管不到的规则，并把结果
+ * 转成 Repair v2 能消费的结构化 issue。
+ *
+ * repairCount ≥ 1 时的特殊出口：修过一次仍机械失败，不再判 mechanical_fail（状态机没有
+ * 第二次 repair 额度），而是看会话里有没有可用于降级摘要的 Evidence，转 fallback 或
+ * no_evidence_blocked——这个判断需要额外查一次登记簿，故独立于"全部机械检查"之外。
+ */
+
+import type { EvidenceV2Record, ResearchSessionV2, SearchCandidateRecord } from '../protocol';
+import {
+  validateAndPromoteCitations,
+  type CitationPromotionRegistryDeps,
+  type CitationValidationIssue,
+  type PromotionOutcome,
+} from '../research/citationPromotion';
+import {
+  ANSWER_GATE_LOW_RISK_MAX_ANSWER_LENGTH,
+  ANSWER_GATE_LOW_RISK_MAX_CITATIONS,
+  ANSWER_GATE_LOW_RISK_MAX_TURNS,
+  ANSWER_GATE_LOW_RISK_MIN_CITATIONS,
+} from './limits';
+
+export type MechanicalIssueCode =
+  | 'invalid_session_state'
+  | 'missing_limitations'
+  | 'unexpected_limitations'
+  | 'forced_closure_complete'
+  | 'no_citations'
+  | 'web_required_missing'
+  | CitationValidationIssue['code'];
+
+export interface MechanicalIssue {
+  code: MechanicalIssueCode;
+  message: string;
+}
+
+export interface AnswerGateInput {
+  session: ResearchSessionV2;
+  submission: {
+    coverage: 'complete' | 'partial';
+    answerDraft: string;
+    limitations?: string[];
+  };
+  stats: {
+    turnCount: number;
+    rejectedCallCount: number;
+    /** BEV-375 起由调用方（answerActorsV2.ts）从 session.termination_reason 的
+     *  `forced_closure:` 前缀读出真值传入，不再是恒 false 的占位钩子 */
+    forcedClosure: boolean;
+  };
+  repairCount: number;
+}
+
+export type AnswerGateOutcome =
+  | { verdict: 'low_risk'; promotion: PromotionOutcome }
+  | { verdict: 'needs_review'; promotion: PromotionOutcome }
+  | { verdict: 'mechanical_fail'; issues: MechanicalIssue[] }
+  /** repairCount ≥ 1 再次机械失败，但会话里已有可摘 Evidence（含本次晋升的） → 转兜底摘要 */
+  | { verdict: 'fallback'; reason: string }
+  /** repairCount ≥ 1 再次机械失败，且完全没有可摘 Evidence → 如实阻塞 */
+  | { verdict: 'no_evidence_blocked'; message: string };
+
+/**
+ * evidenceByCandidateRef 直接声明返回完整 EvidenceV2Record（含 sourceType）——比
+ * CitationPromotionRegistryDeps 里那个只保证 { id } 的窄签名更宽，函数返回类型协变，
+ * 传给 validateAndPromoteCitations 时结构仍然兼容，本模块自己另需要 sourceType 做
+ * Risk Gate / web_required 判定，不必为此再打一次查询。
+ */
+export interface AnswerGateRegistryDeps extends Omit<CitationPromotionRegistryDeps, 'evidenceByCandidateRef'> {
+  evidenceByCandidateRef: (candidateRef: string) => Promise<EvidenceV2Record | null>;
+  evidenceForSession: (researchSessionId: string) => Promise<EvidenceV2Record[]>;
+  /**
+   * BEV-368 E3：Evidence 表为空不等于「没有可摘材料」——零合法引用（如格式错误未晋升）
+   * 时 Evidence 表恒空，但登记簿里可能已有 citable=true 候选（同 research/loopDriver.ts
+   * systemForcedSubmit 的证据源）。repairCount ≥ 1 再次机械失败时退查一次，避免把
+   * "引用没写对格式"误判成"研究结果里没有可用证据"。
+   */
+  citableCandidatesForSession: (researchSessionId: string) => Promise<SearchCandidateRecord[]>;
+}
+
+async function sourceTypesOf(
+  deps: AnswerGateRegistryDeps,
+  citations: PromotionOutcome['citations'],
+): Promise<Array<'book' | 'web'>> {
+  const types: Array<'book' | 'web'> = [];
+  for (const citation of citations) {
+    const evidence = await deps.evidenceByCandidateRef(citation.candidateRef);
+    if (evidence) types.push(evidence.sourceType);
+  }
+  return types;
+}
+
+/** 机械层：session 状态、coverage/limitations 互斥必填。不含引用相关规则（见 runAnswerGate） */
+function structuralIssues(input: AnswerGateInput): MechanicalIssue[] {
+  const issues: MechanicalIssue[] = [];
+  const { session, submission, stats } = input;
+
+  if (session.status !== 'answer_pending') {
+    issues.push({
+      code: 'invalid_session_state',
+      message: `会话状态为 ${session.status}，无法进入作答闸门校验`,
+    });
+  }
+
+  if (submission.coverage === 'partial') {
+    if (!submission.limitations || submission.limitations.length === 0) {
+      issues.push({
+        code: 'missing_limitations',
+        message: 'coverage=partial 必须附带非空 limitations，说明未覆盖到的部分',
+      });
+    }
+  } else {
+    if (submission.limitations && submission.limitations.length > 0) {
+      issues.push({
+        code: 'unexpected_limitations',
+        message: 'coverage=complete 不得附带 limitations',
+      });
+    }
+    if (stats.forcedClosure) {
+      issues.push({
+        code: 'forced_closure_complete',
+        message: '强制收口产生的答案只能标记为 partial，不得声称 complete',
+      });
+    }
+  }
+
+  return issues;
+}
+
+export async function runAnswerGate(
+  input: AnswerGateInput,
+  deps: AnswerGateRegistryDeps,
+): Promise<AnswerGateOutcome> {
+  const { session, submission, repairCount } = input;
+  const issues: MechanicalIssue[] = structuralIssues(input);
+
+  // 结构性校验（含 session 非 answer_pending）先短路，绝不能带着这些问题继续往下跑
+  // validateAndPromoteCitations——那一步会真实写入 agent_evidence，若会话已是终态（如
+  // 恢复重放场景），这是一次不该发生的副作用写入。机械失败注定要走 Repair 重验，本次晋升
+  // 是白写，直接按下面的 repairCount 分支收口即可。
+  if (issues.length === 0) {
+    const promotion = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: session.conversationId,
+        contract: session.contract,
+        answerDraft: submission.answerDraft,
+      },
+      deps,
+    );
+
+    if (!promotion.ok) {
+      promotion.issues.forEach(issue => issues.push({ code: issue.code, message: issue.message }));
+    } else if (promotion.citations.length === 0) {
+      // 最少引用规则：语法上一条合法标记都没有（否则会落进上面 promotion.ok=false 的分支）
+      issues.push({
+        code: 'no_citations',
+        message: '答案正文至少需要一条合法引用（[[cite:src_N]]），不得零引用发布',
+      });
+    } else if (session.contract.sourceConstraint.mode === 'web_required') {
+      const sourceTypes = await sourceTypesOf(deps, promotion.citations);
+      if (!sourceTypes.includes('web')) {
+        issues.push({
+          code: 'web_required_missing',
+          message: '本次研究要求至少引用一条网页来源证据，当前答案没有引用任何网页证据',
+        });
+      }
+    }
+
+    if (issues.length === 0) {
+      // 机械层全过，进入 Risk Gate（纯代码信号，全部满足才判 low_risk）
+      return riskGateVerdict(input, deps, promotion);
+    }
+  }
+
+  if (repairCount < 1) {
+    return { verdict: 'mechanical_fail', issues };
+  }
+  const evidence = await deps.evidenceForSession(session.researchSessionId);
+  if (evidence.length > 0) {
+    return { verdict: 'fallback', reason: issues.map(i => i.message).join('；') };
+  }
+  // Evidence 表空不代表无可摘材料，退查一次 citable 候选（见本文件类型定义头注释）
+  const citableCandidates = await deps.citableCandidatesForSession(session.researchSessionId);
+  if (citableCandidates.length > 0) {
+    return { verdict: 'fallback', reason: issues.map(i => i.message).join('；') };
+  }
+  return {
+    verdict: 'no_evidence_blocked',
+    message: '回答未能通过作答闸门校验，且研究结果里没有可用于降级摘要的证据',
+  };
+}
+
+async function riskGateVerdict(
+  input: AnswerGateInput,
+  deps: AnswerGateRegistryDeps,
+  promotion: PromotionOutcome,
+): Promise<AnswerGateOutcome> {
+  const { submission, stats } = input;
+  const sourceTypes = await sourceTypesOf(deps, promotion.citations);
+  const singleBookSource = sourceTypes.length > 0 && sourceTypes.every(t => t === 'book');
+  const citationCountInRange = promotion.citations.length >= ANSWER_GATE_LOW_RISK_MIN_CITATIONS
+    && promotion.citations.length <= ANSWER_GATE_LOW_RISK_MAX_CITATIONS;
+  const completeNoLimitations = submission.coverage === 'complete'
+    && (!submission.limitations || submission.limitations.length === 0);
+  const noRejectedNoForced = stats.rejectedCallCount === 0 && !stats.forcedClosure;
+  const turnCountOk = stats.turnCount <= ANSWER_GATE_LOW_RISK_MAX_TURNS;
+  const lengthOk = submission.answerDraft.length <= ANSWER_GATE_LOW_RISK_MAX_ANSWER_LENGTH;
+
+  const lowRisk = singleBookSource
+    && citationCountInRange
+    && completeNoLimitations
+    && noRejectedNoForced
+    && turnCountOk
+    && lengthOk;
+
+  return { verdict: lowRisk ? 'low_risk' : 'needs_review', promotion };
+}
+
+/**
+ * AnswerGateOutcome 的落库校验：与 protocol/validation.ts 的 assertXXX 同规矩（判不改），
+ * 只是留在本文件而非 protocol/ 下——这不是模型 I/O 契约，是纯代码计算结果的落库形状，
+ * 校验目的是防御 JSON 往返（SqlAgentRepository 落库再读回）导致的形状漂移，不是校验模型输出。
+ */
+export function assertAnswerGateOutcome(value: unknown): asserts value is AnswerGateOutcome {
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('AnswerGateOutcome must be an object');
+  }
+  const outcome = value as Record<string, unknown>;
+  const verdict = outcome.verdict;
+  if (verdict === 'low_risk' || verdict === 'needs_review') {
+    const promotion = outcome.promotion as Record<string, unknown> | undefined;
+    if (!promotion || typeof promotion.ok !== 'boolean' || !Array.isArray(promotion.citations)) {
+      throw new Error('AnswerGateOutcome.promotion is malformed');
+    }
+    return;
+  }
+  if (verdict === 'mechanical_fail') {
+    if (!Array.isArray(outcome.issues)) throw new Error('AnswerGateOutcome.issues must be an array');
+    return;
+  }
+  if (verdict === 'fallback') {
+    if (typeof outcome.reason !== 'string') throw new Error('AnswerGateOutcome.reason must be a string');
+    return;
+  }
+  if (verdict === 'no_evidence_blocked') {
+    if (typeof outcome.message !== 'string') throw new Error('AnswerGateOutcome.message must be a string');
+    return;
+  }
+  throw new Error(`invalid AnswerGateOutcome.verdict: ${String(verdict)}`);
+}

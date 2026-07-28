@@ -1,0 +1,123 @@
+/**
+ * research/tools/toolResultView.ts — 检索/读页共用的结果渲染 + 超时封装（BEV-371/373）
+ *
+ * 从 toolExecutor.ts 抽出（BEV-373）：read_page（tools/readPage.ts）与检索工具共用同一套
+ * 「登记记录 → 模型可见候选」映射、预算余量计算、超时/取消封装。抽到独立文件是为了避免
+ * toolExecutor.ts（分派调用 readPage.ts）与 readPage.ts 相互 import 成环——两边都从这里
+ * 单向导入，谁也不依赖谁。
+ */
+
+import { aliasFor, type ResearchBudgetState, type SearchCandidateRecord } from '../../protocol';
+
+export function domainOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url || '未知来源';
+  }
+}
+
+export interface ModelCandidate {
+  alias: string;
+  snippet: string;
+  citable: boolean;
+  source: string;
+  locatorHint?: string;
+}
+
+/**
+ * SearchCandidateRecord → 模型可见候选。candidateRef/actionId/resultId/CFI 一律不进这里。
+ * web 分支额外识别 read_page 登记的 heading/paragraphIndex（sourceFacts 里有则展示为
+ * locatorHint，没有 heading 时退回「第 N 段」；search_web 摘要候选没有这两个字段，行为
+ * 与 BEV-371 时期完全一致，不受影响）。
+ */
+export function toModelCandidate(record: SearchCandidateRecord): ModelCandidate {
+  if (record.sourceType === 'book') {
+    const facts = record.sourceFacts as { bookTitle?: string; chapterTitle?: string };
+    const title = facts.bookTitle ?? '未知书籍';
+    return {
+      alias: aliasFor(record.aliasOrdinal),
+      snippet: record.snippet,
+      citable: record.citable,
+      source: facts.chapterTitle ? `《${title}》· ${facts.chapterTitle}` : `《${title}》`,
+      ...(facts.chapterTitle ? { locatorHint: facts.chapterTitle } : {}),
+    };
+  }
+  const facts = record.sourceFacts as {
+    url?: string;
+    title?: string;
+    heading?: string;
+    paragraphIndex?: number;
+  };
+  const domain = domainOf(facts.url ?? '');
+  const locatorHint = facts.heading
+    ?? (typeof facts.paragraphIndex === 'number' ? `第${facts.paragraphIndex + 1}段` : undefined);
+  return {
+    alias: aliasFor(record.aliasOrdinal),
+    snippet: record.snippet,
+    citable: record.citable,
+    source: facts.title ? `${domain} · ${facts.title}` : domain,
+    ...(locatorHint ? { locatorHint } : {}),
+  };
+}
+
+export async function currentBudgetRemaining(
+  deriveBudgetState: (researchSessionId: string) => Promise<ResearchBudgetState>,
+  researchSessionId: string,
+): Promise<{ searchCalls: number; pageReads: number }> {
+  const state = await deriveBudgetState(researchSessionId);
+  return {
+    searchCalls: Math.max(0, state.limits.searchCalls - state.spentSearchCalls),
+    pageReads: Math.max(0, state.limits.pageReads - state.spentPageReads),
+  };
+}
+
+// ── 超时 / 取消（同 research/scheduler.ts 的 runWithTimeout 手法）──────────
+
+export class ToolTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`操作超时（${ms}ms）`);
+    this.name = 'ToolTimeoutError';
+  }
+}
+
+export class ToolAbortedError extends Error {
+  constructor() {
+    super('操作已取消');
+    this.name = 'ToolAbortedError';
+  }
+}
+
+/**
+ * 注意能力边界：底层调用（searchBooks/searchWeb/readWebpage）不接收 AbortSignal，这里只能
+ * 停止「等待」，停不掉已经发出去的请求。取消/超时都必须让 race 落地。
+ */
+export async function runWithTimeout<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  outer?: AbortSignal,
+): Promise<T> {
+  if (outer?.aborted) throw new ToolAbortedError();
+  const controller = new AbortController();
+  let onAbort: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      run(controller.signal),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new ToolTimeoutError(timeoutMs));
+        }, timeoutMs);
+        onAbort = () => {
+          controller.abort();
+          reject(new ToolAbortedError());
+        };
+        outer?.addEventListener('abort', onAbort);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (onAbort) outer?.removeEventListener('abort', onAbort);
+  }
+}

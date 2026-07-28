@@ -76,7 +76,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'research_planner_io' | 'research_search_batch' | 'research_supervisor_io';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -153,13 +153,28 @@ export interface TraceRecord {
   probeUserMessage?: string; // 本轮用户消息
   probeFocus?: unknown; // 冻结的焦点（selection.preview 已截断）
   probeDecision?: unknown; // 归一化后的 ProbeDecision 全量
-  // kind=research_planner_io 的字段（研究环 Planner 输入/输出）
-  researchPlannerInput?: unknown; // { resolvedQuestion, resourceLabels, allowedSources, budget }
-  researchPlan?: unknown;         // ResearchPlan 全量
-  // kind=research_search_batch 的字段（每轮检索批，命中原文已截 300 字）
-  researchSearchBatch?: unknown;  // 归一化后的 outcome 数组
-  // kind=research_supervisor_io 的字段（研究环 Supervisor 决策全量）
-  researchSupervisorDecision?: unknown; // ResearchSupervisorDecision 全量
+  // kind=llm_output 的字段（BEV-368：模型调用输出侧，与 context/usage/timing 同源同调用）
+  llmOutputContent?: string; // 正文全量
+  llmOutputToolCalls?: Array<{ name: string; arguments: string }>; // toolCalls 全量
+  // kind=research_transcript / research_tool_gate / answer_gate_io / answer_review_io /
+  // answer_repair_io / answer_finalize 共用（BEV-368：researcher loop 逐轮 trace 补盲）
+  researchSessionId?: string;
+  // kind=research_transcript 的字段（loopLand.ts 新写入的每条 transcript entry）
+  transcriptTurnIndex?: number;
+  transcriptOrdinal?: number;
+  transcriptEntry?: unknown; // TranscriptEntry 全量（content 不截断）
+  transcriptRawResultRef?: string;
+  // kind=research_tool_gate 的字段（toolExecutor.ts/readPage.ts 的闸门裁决）
+  toolGateTurnIndex?: number;
+  toolGateInfo?: unknown;
+  // kind=answer_gate_io 的字段（answerActorsV2.ts validateAnswer 的 Gate 裁决全量）
+  answerGateOutcome?: unknown;
+  // kind=answer_review_io 的字段（answerActorsV2.ts reviewAnswer 的语义审查结果全量）
+  answerReviewResult?: unknown;
+  // kind=answer_repair_io 的字段（answerActorsV2.ts repairAnswer 的编排决策，不含模型 I/O）
+  answerRepairInfo?: unknown;
+  // kind=answer_finalize 的字段（answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿）
+  answerFinalizeInfo?: unknown;
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -290,45 +305,119 @@ export async function sinkProbeIO(
   });
 }
 
-/** 研究环 Planner 输入/输出落盘（研究环自我迭代 §3.7 trace 补盲的规划部分）。 */
-export async function sinkResearchPlannerIO(input: unknown, plan: unknown): Promise<void> {
+/** BEV-368：模型调用输出侧落盘。phase/label 与同一次调用的 timing/usage 记录同口径。 */
+export async function sinkLlmOutput(
+  phase: TracePhase,
+  label: string,
+  content: string,
+  toolCalls: Array<{ name: string; arguments: string }> | undefined,
+  finishReason: string,
+): Promise<void> {
   if (!sinkEnabled()) return;
   await appendLine({
     ts: new Date().toISOString(),
     turn: turnCounter,
-    phase: 'research',
-    kind: 'research_planner_io',
-    researchPlannerInput: input,
-    researchPlan: plan,
+    phase,
+    kind: 'llm_output',
+    label,
+    llmOutputContent: content,
+    ...(toolCalls && toolCalls.length > 0 ? { llmOutputToolCalls: toolCalls } : {}),
+    finishReason,
   });
 }
 
 /**
- * 每轮检索批落盘。命中原文（book.text / web.excerpt）截前 300 字——与 probe 的
- * selection.preview 同口径，否则一轮 20 个动作的整段 chunk 会把 NDJSON 撑爆。
+ * research/loopLand.ts 每条新写入的 transcript entry 落盘（BEV-368）。只挂在写入缝上，
+ * 不挂在 assembleMessages 的读取/重放路径——见 traceAdapter.ts 的 traceV2Transcript 头注释。
  */
-export async function sinkResearchSearchBatch(round: number, batch: unknown): Promise<void> {
+export async function sinkResearchTranscript(
+  researchSessionId: string,
+  turnIndex: number,
+  ordinal: number,
+  entry: unknown,
+  rawResultRef?: string,
+): Promise<void> {
   if (!sinkEnabled()) return;
   await appendLine({
     ts: new Date().toISOString(),
     turn: turnCounter,
     phase: 'research',
-    kind: 'research_search_batch',
-    round,
-    researchSearchBatch: batch, // 调用方（traceAdapter）已做 300 字截断
+    kind: 'research_transcript',
+    researchSessionId,
+    transcriptTurnIndex: turnIndex,
+    transcriptOrdinal: ordinal,
+    transcriptEntry: entry,
+    ...(rawResultRef ? { transcriptRawResultRef: rawResultRef } : {}),
   });
 }
 
-/** 研究环 Supervisor 决策全量落盘。 */
-export async function sinkResearchSupervisorIO(round: number, decision: unknown): Promise<void> {
+/** research/toolExecutor.ts / research/tools/readPage.ts 的检索工具边界闸裁决落盘（BEV-368）。 */
+export async function sinkResearchToolGate(
+  researchSessionId: string,
+  turnIndex: number,
+  info: unknown,
+): Promise<void> {
   if (!sinkEnabled()) return;
   await appendLine({
     ts: new Date().toISOString(),
     turn: turnCounter,
     phase: 'research',
-    kind: 'research_supervisor_io',
-    round,
-    researchSupervisorDecision: decision,
+    kind: 'research_tool_gate',
+    researchSessionId,
+    toolGateTurnIndex: turnIndex,
+    toolGateInfo: info,
+  });
+}
+
+/** answerActorsV2.ts validateAnswer 的 Answer Gate 裁决全量落盘（BEV-368）。 */
+export async function sinkAnswerGateIO(researchSessionId: string, outcome: unknown): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'answer',
+    kind: 'answer_gate_io',
+    researchSessionId,
+    answerGateOutcome: outcome,
+  });
+}
+
+/** answerActorsV2.ts reviewAnswer 的语义审查结果全量落盘（BEV-368）。 */
+export async function sinkAnswerReviewIO(researchSessionId: string, result: unknown): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'review',
+    kind: 'answer_review_io',
+    researchSessionId,
+    answerReviewResult: result,
+  });
+}
+
+/** answerActorsV2.ts repairAnswer 的编排决策落盘（模型 I/O 已由 llm_output 覆盖，BEV-368）。 */
+export async function sinkAnswerRepairIO(researchSessionId: string, info: unknown): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'answer',
+    kind: 'answer_repair_io',
+    researchSessionId,
+    answerRepairInfo: info,
+  });
+}
+
+/** answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿落盘（BEV-368）。 */
+export async function sinkAnswerFinalize(researchSessionId: string, info: unknown): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'answer',
+    kind: 'answer_finalize',
+    researchSessionId,
+    answerFinalizeInfo: info,
   });
 }
 

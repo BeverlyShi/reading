@@ -75,6 +75,76 @@ export function findMalformedMarkerPositions(body: string, markers: CitationMark
   return positions;
 }
 
+// ── BEV-368 事故修复：引用标记归一化 + 疑似标记探测 ─────────────────────────
+//
+// 线上事故：模型写了引用但用了 [cite:src_1]（单方括号），MARKER_RE 只认 [[cite:src_N]]，
+// 判 no_citations，repair 回喂又说不清是括号问题，模型原样重发再死。归一化把「模型明显
+// 想引用、只是括号/空格/全角写错了」的几种常见变体在解析之前改写成标准形，解析器不用
+// 再猜；改不动的（如漏写冒号、裸括号不成对）留给 findSuspectedMalformedCitations 给出
+// 带原文片段的具体提示，交 repair 模型自己去修。
+
+/** 单方括号 [cite:src_N] → 标准形（排除已是 [[cite:src_N]] 内层的同名子串，见下方 lookaround） */
+const SINGLE_BRACKET_CITE_RE = /(?<!\[)\[\s*cite\s*[:：]\s*(src_\d+)\s*\](?!\])/g;
+/** 双方括号内多余空白 / 全角冒号 → 标准形（已是标准形时原样替换，幂等） */
+const DOUBLE_BRACKET_CITE_RE = /\[\[\s*cite\s*[:：]\s*(src_\d+)\s*\]\]/g;
+/** 全角双括号 → 标准形 */
+const FULLWIDTH_DOUBLE_BRACKET_CITE_RE = /【【\s*cite\s*[:：]\s*(src_\d+)\s*】】/g;
+/** 全角单括号 → 标准形（排除已是 【【...】】 内层的同名子串） */
+const FULLWIDTH_SINGLE_BRACKET_CITE_RE = /(?<!【)【\s*cite\s*[:：]\s*(src_\d+)\s*】(?!】)/g;
+
+/**
+ * 把常见的「疑似引用但括号/空格写错」的变体改写为标准 [[cite:src_N]]。已是标准形的
+ * 不动；普通方括号文本（markdown 链接等）不含 "cite" 关键字，不会被误伤。
+ *
+ * 这是解析路径最上游的归一化——调用方（answerActorsV2.ts submissionFrom）在 gate/review/
+ * repair/finalize 每次重建 submission 时都跑一次，归一化结果即是后续晋升、Evidence 写入、
+ * 终稿渲染实际消费的文本，不是只在校验时临时用一次。
+ */
+export function normalizeCitationMarkers(text: string): string {
+  let result = text;
+  result = result.replace(FULLWIDTH_DOUBLE_BRACKET_CITE_RE, '[[cite:$1]]');
+  result = result.replace(FULLWIDTH_SINGLE_BRACKET_CITE_RE, '[[cite:$1]]');
+  result = result.replace(DOUBLE_BRACKET_CITE_RE, '[[cite:$1]]');
+  result = result.replace(SINGLE_BRACKET_CITE_RE, '[[cite:$1]]');
+  return result;
+}
+
+export interface SuspectedMalformedCitation {
+  /** 检测到的原文片段（trim 后） */
+  raw: string;
+  /** 片段里解析出的 src_N，用于拼"正确格式应为 [[cite:src_N]]"提示 */
+  alias: string;
+}
+
+/** 任意括号（含不匹配）或无括号包裹的 cite(:|：)?src_N，宽口径信号，配合排除规则防误报 */
+const SUSPECTED_CITATION_RE = /([[({【])?\s*cite\s*[:：]?\s*(src_\d+)\s*([\]})】])?/g;
+
+/**
+ * normalizeCitationMarkers 处理不了的残留"疑似引用"（漏冒号、括号不成对、裸文本等），
+ * 用于给 Repair 一条能定位到原文片段的具体提示（BEV-368 E2）。跳过：已被
+ * parseCitationMarkers 识别为合法标记的区间；紧邻同类括号的位置（那是双括号标记的
+ * 第二个括号，已由 findMalformedMarkerPositions 的 'malformed' 覆盖，不重复上报）。
+ */
+export function findSuspectedMalformedCitations(
+  body: string,
+  markers: CitationMarker[],
+): SuspectedMalformedCitation[] {
+  const found: SuspectedMalformedCitation[] = [];
+  SUSPECTED_CITATION_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SUSPECTED_CITATION_RE.exec(body))) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (markers.some(marker => start < marker.end && end > marker.start)) continue;
+    const openBracket = match[1];
+    if (openBracket && body[start - 1] === openBracket) continue;
+    const closeBracket = match[3];
+    if (closeBracket && body[end] === closeBracket) continue;
+    found.push({ raw: match[0].trim(), alias: match[2] });
+  }
+  return found;
+}
+
 export interface ResolvedCitations {
   /** 解析出的真实 Evidence ID，去重，按首次出现顺序（finalize 写入 FinalAnswer.evidenceIds 用） */
   usedEvidenceIds: string[];

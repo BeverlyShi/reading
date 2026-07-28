@@ -1,0 +1,114 @@
+/**
+ * research/loopTypes.ts — Researcher Loop 驱动器依赖类型（BEV-372）
+ *
+ * 从 loopDriver.ts 拆出：loopDriver.ts（编排）与 loopLand.ts（单轮落地）互相需要对方的
+ * 依赖形状，共用类型放这里可避免两个实现文件产生循环 import。
+ */
+import type {
+  FrozenTask,
+  ProbeDecision,
+  ResearchBudgetState,
+  ResearchSessionStatus,
+  ResearchSessionV2,
+  ResearchSessionV2Init,
+  SearchCandidateRecord,
+} from '../protocol';
+import type {
+  AgentEventSink,
+  AgentRepository,
+  ResearchTranscriptPort,
+  ResearcherCallService,
+} from '../services';
+import type { ToolExecutorDeps, ToolExecutorRegistryDeps } from './toolExecutor';
+
+/**
+ * guard.check 的裁决：'continue' 正常；{ forceClosure } 换收口工具集（dimension 是触发维度，
+ * 供持久化标记 termination_reason 用，见 research/loopGuard.ts）；{ blocked } 直接终止研究。
+ *
+ * BEV-375：forceClosure 从 BEV-372 的字面量 'force_closure' 改为携带 dimension 的对象——
+ * 真正会触发的实现（research/loopGuard.ts）需要把「轮次耗尽」「检索耗尽」「连续无进展」等
+ * 触发原因持久化进 termination_reason，字面量没有余地携带这个信息。LoopGuard 是 BEV-372
+ * 引入的内部契约，只有默认实现（neverStopGuard）与测试用到，这里同步改。
+ */
+export type LoopGuardVerdict =
+  | 'continue'
+  | { forceClosure: { dimension: string } }
+  | { blocked: { reasonCode: string; message: string } };
+
+/**
+ * BEV-375：turnCount/budget 取自 deriveBudgetState；lastTurnNewCandidates 是上一轮新登记
+ * 候选数（内存传递，供实现方便直接判断"刚跑完这一轮"，但真正的连续无进展判定不能只靠这一个
+ * 内存值——见 loopGuard.ts 头注释，从持久化事实派生）；researchSessionId 供实现方查询
+ * 登记簿（连续无进展、citable 候选是否为空）。
+ */
+export interface LoopGuard {
+  check(stats: {
+    researchSessionId: string;
+    turnCount: number;
+    budget: ResearchBudgetState;
+    lastTurnNewCandidates: number;
+  }): LoopGuardVerdict | Promise<LoopGuardVerdict>;
+}
+
+export interface RunLoopInput {
+  taskId: string;
+  conversationId: string;
+  decision: Extract<ProbeDecision, { kind: 'investigate' }>;
+  signal: AbortSignal;
+}
+
+export interface ResumeLoopInput {
+  researchSessionId: string;
+  signal: AbortSignal;
+}
+
+/**
+ * research/toolExecutor.ts 的 ToolExecutorRegistryDeps 之外，驱动器自己还要管会话生命周期。
+ * 同 BEV-371 的取舍——toolExecutor 定义自己的窄接口，不强套 services.ts 里为未来准备的
+ * ResearchRegistryPort（缺 BEV-371 新增的 seenEffectiveFingerprints/candidateByResultId），
+ * 避免为了对齐一个尚未接线的端口而牵连改动 services.ts。
+ */
+export interface ResearcherLoopRegistryDeps extends ToolExecutorRegistryDeps {
+  createResearchSessionV2(init: ResearchSessionV2Init): Promise<void>;
+  loadResearchSessionV2(researchSessionId: string): Promise<ResearchSessionV2 | null>;
+  setSessionStatusV2(researchSessionId: string, status: ResearchSessionStatus): Promise<boolean>;
+  addElapsedMs(researchSessionId: string, deltaMs: number): Promise<void>;
+  /**
+   * BEV-375：真正的终态迁移（blocked/completed/partial/cancelled）附带落 termination_reason。
+   * completed/partial 目前无写入点（研究环只产出 blocked/cancelled/answer_submitted），
+   * 保留在签名里是与 persistence 层 setSessionTermination 的完整状态域对齐，不为本 issue
+   * 强行收窄。
+   */
+  setSessionTermination(
+    researchSessionId: string,
+    status: Extract<ResearchSessionStatus, 'blocked' | 'completed' | 'partial' | 'cancelled'>,
+    reason: string,
+  ): Promise<boolean>;
+  /** BEV-375：强制收口曾发生的持久化标记——session 仍 active，只写 termination_reason */
+  markForcedClosure(researchSessionId: string, dimension: string): Promise<void>;
+  /**
+   * BEV-368 P0-1：系统代提交（连续收口失败升级 / ProtocolValidationError 带证据降级）拼
+   * answerDraft 时取全部 citable 候选（按 aliasOrdinal 升序，见 persistence/registryAttemptStore.ts
+   * citableCandidatesForSession 的 ORDER BY），与 loopGuard 判定 no_usable_evidence 复用同一
+   * 查询，避免两处各写一份"何为可用证据"。
+   */
+  citableCandidatesForSession(researchSessionId: string): Promise<SearchCandidateRecord[]>;
+}
+
+export interface ResearcherLoopDeps {
+  repository: AgentRepository;
+  registry: ResearcherLoopRegistryDeps;
+  transcript: ResearchTranscriptPort;
+  toolExecutor: ToolExecutorDeps;
+  call: ResearcherCallService;
+  eventSink: AgentEventSink;
+  guard: LoopGuard;
+  now: () => string;
+}
+
+/** landTurn/mainLoop 共用的最小上下文：一次 run()/resume() 调用内恒定 */
+export interface LoopCtx {
+  deps: ResearcherLoopDeps;
+  signal: AbortSignal;
+  task: FrozenTask;
+}

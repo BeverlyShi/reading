@@ -32,6 +32,7 @@ import {
   sinkExitBounce,
   sinkFinal,
   sinkGate,
+  sinkLlmOutput,
   sinkPlan,
   sinkResearchRound,
   sinkRetrieval,
@@ -243,6 +244,29 @@ export function traceTiming(label: string, ms: number): void {
   if (!enabled()) return;
   console.log(`[耗时] ${label}: ${Math.round(ms)}ms`);
   void sinkTiming(phaseForLabel(label), label, ms);
+}
+
+/**
+ * BEV-368：模型调用输出侧打点（正文 + toolCalls），与 traceContext 的输入侧对称——
+ * traceContext 只打了"喂给模型什么"，这里补"模型吐回了什么"，V2 研究环/作答链每次
+ * withLlmTrace 包裹的调用都会经过，不限于某一个 phase。
+ */
+export function traceLlmOutput(label: string, result: ChatResult): void {
+  if (!enabled()) return;
+  const bodySegment = result.content
+    ? `正文 ${result.content.length}字「${preview(result.content, 300)}」`
+    : '无正文';
+  const toolsSegment = result.toolCalls && result.toolCalls.length > 0
+    ? ` · toolCalls: ${result.toolCalls.map(tc => `${tc.function.name}(${preview(tc.function.arguments, 120)})`).join(', ')}`
+    : '';
+  console.log(`[模型输出] ${label} · ${bodySegment}${toolsSegment}`);
+  void sinkLlmOutput(
+    phaseForLabel(label),
+    label,
+    result.content,
+    result.toolCalls?.map(tc => ({ name: tc.function.name, arguments: tc.function.arguments })),
+    result.finishReason,
+  );
 }
 
 /** BEV-304 引用逐字校验门：验真结果统计（已验证/未验证/无效编号）。 */

@@ -1,6 +1,23 @@
-import type { AnswerDraft, AnswerValidation, FinalAnswer } from './answer';
+import type {
+  AnswerDraft,
+  AnswerRepairOutput,
+  FinalAnswer,
+  SemanticReviewCheckCode,
+  SemanticReviewResult,
+} from './answer';
 import { isJsonRecord, isNonEmptyString, isStringArray, type JsonRecord } from './primitives';
 import type { PendingDecision, ProbeDecision } from './probe';
+import type {
+  RejectionCode,
+  ResearchSessionV2,
+  ResearcherAssistantTurn,
+  ResearcherLoopOutcome,
+  SearchAttemptRecord,
+  SearchCandidateRecord,
+  SearchToolResult,
+  SubmitAnswerArgs,
+  TranscriptEntry,
+} from './registry';
 import type { ResearchPhaseResult } from './research';
 import { AGENT_V2_SCHEMA_VERSION } from './shared';
 
@@ -136,6 +153,21 @@ export function assertProbeDecision(value: unknown): asserts value is ProbeDecis
       throw new ProtocolValidationError(protocol, 'invalid restricted reason');
     }
   }
+  // BEV-369：首轮改路由工具后新增的可选字段——旧落库数据没有这两个字段，
+  // 恢复重放（只过外形校验）必须继续通过，故只在字段存在时才校验形状。
+  if (decision.kind === 'direct' && decision.answerDraft !== undefined) {
+    string(decision.answerDraft, protocol, 'answerDraft');
+  }
+  if (decision.kind === 'investigate' && decision.initialSearchCalls !== undefined) {
+    objectArray(decision.initialSearchCalls, protocol, 'initialSearchCalls', value => {
+      const call = record(value, protocol);
+      string(call.toolUseId, protocol, 'initialSearchCalls.toolUseId');
+      if (!['search_books', 'search_web'].includes(String(call.tool))) {
+        throw new ProtocolValidationError(protocol, 'invalid initialSearchCalls.tool');
+      }
+      record(call.input, protocol);
+    });
+  }
 }
 
 function evidence(value: unknown, evidenceIds: Set<string>): void {
@@ -261,40 +293,6 @@ export function assertAnswerDraft(value: unknown): asserts value is AnswerDraft 
   string(draft.body, protocol, 'body');
 }
 
-export function assertAnswerValidation(value: unknown): asserts value is AnswerValidation {
-  const protocol = 'AnswerValidation';
-  const validation = record(value, protocol);
-  schema(validation, protocol);
-  if (typeof validation.passed !== 'boolean' || !Array.isArray(validation.issues)) {
-    throw new ProtocolValidationError(protocol, 'passed and issues are required');
-  }
-  if (validation.passed && validation.issues.length > 0) {
-    throw new ProtocolValidationError(protocol, 'passed validation cannot contain issues');
-  }
-  if (!validation.passed && validation.issues.length === 0) {
-    throw new ProtocolValidationError(protocol, 'failed validation must contain issues');
-  }
-  validation.issues.forEach(value => {
-    const issue = record(value, protocol);
-    if (![
-      'missing_citation',
-      'unsupported_claim',
-      'misused_evidence',
-      'missing_finding',
-      'scope_expansion',
-      'overstated_coverage',
-      'requirement_violation',
-    ].includes(String(issue.code))) {
-      throw new ProtocolValidationError(protocol, 'invalid issue code');
-    }
-    string(issue.message, protocol, 'issue.message');
-    optionalString(issue.claimText, protocol, 'issue.claimText');
-    if (issue.evidenceIds !== undefined) {
-      stringArray(issue.evidenceIds, protocol, 'issue.evidenceIds');
-    }
-  });
-}
-
 export function assertFinalAnswer(value: unknown): asserts value is FinalAnswer {
   const protocol = 'FinalAnswer';
   const answer = record(value, protocol);
@@ -344,5 +342,279 @@ export function assertPendingDecision(value: unknown): asserts value is PendingD
     if (resolution.optionId === undefined && resolution.freeText === undefined) {
       throw new ProtocolValidationError(protocol, 'resolution must contain a value');
     }
+  }
+}
+
+// ── 证据登记簿 / Transcript（BEV-370）─────────────────────────────────────
+
+export function assertResearchSessionV2(value: unknown): asserts value is ResearchSessionV2 {
+  const protocol = 'ResearchSessionV2';
+  const session = record(value, protocol);
+  schema(session, protocol);
+  string(session.researchSessionId, protocol, 'researchSessionId');
+  string(session.taskId, protocol, 'taskId');
+  string(session.conversationId, protocol, 'conversationId');
+  if (![
+    'active', 'answer_pending', 'completed', 'partial', 'blocked', 'cancelled',
+  ].includes(String(session.status))) {
+    throw new ProtocolValidationError(protocol, 'invalid status');
+  }
+  record(session.contract, protocol);
+  const limits = record(session.budgetLimits, protocol);
+  if (typeof limits.searchCalls !== 'number' || typeof limits.pageReads !== 'number') {
+    throw new ProtocolValidationError(protocol, 'invalid budgetLimits');
+  }
+  if (typeof session.elapsedMs !== 'number') {
+    throw new ProtocolValidationError(protocol, 'elapsedMs must be a number');
+  }
+  optionalString(session.terminationReason, protocol, 'terminationReason');
+  optionalString(session.pendingDecisionRef, protocol, 'pendingDecisionRef');
+}
+
+function transcriptToolCall(value: unknown, protocol: string): void {
+  const call = record(value, protocol);
+  string(call.toolUseId, protocol, 'toolCall.toolUseId');
+  string(call.tool, protocol, 'toolCall.tool');
+  record(call.input, protocol);
+}
+
+export function assertTranscriptEntry(value: unknown): asserts value is TranscriptEntry {
+  const protocol = 'TranscriptEntry';
+  const entry = record(value, protocol);
+  if (!['assistant', 'tool_result'].includes(String(entry.kind))) {
+    throw new ProtocolValidationError(protocol, 'invalid kind');
+  }
+  if (!Number.isInteger(entry.turnIndex) || Number(entry.turnIndex) < 0) {
+    throw new ProtocolValidationError(protocol, 'turnIndex must be a non-negative integer');
+  }
+  if (!Number.isInteger(entry.ordinal) || Number(entry.ordinal) < 0) {
+    throw new ProtocolValidationError(protocol, 'ordinal must be a non-negative integer');
+  }
+  if (entry.kind === 'assistant') {
+    if (entry.ordinal !== 0) {
+      throw new ProtocolValidationError(protocol, 'assistant entry ordinal must be 0');
+    }
+    optionalString(entry.text, protocol, 'text');
+    objectArray(entry.toolCalls, protocol, 'toolCalls', v => transcriptToolCall(v, protocol));
+    return;
+  }
+  string(entry.toolUseId, protocol, 'toolUseId');
+  string(entry.content, protocol, 'content');
+  if (entry.isError !== undefined && typeof entry.isError !== 'boolean') {
+    throw new ProtocolValidationError(protocol, 'isError must be boolean');
+  }
+  optionalString(entry.errorCode, protocol, 'errorCode');
+  optionalString(entry.rawResultRef, protocol, 'rawResultRef');
+}
+
+export function assertSearchAttemptRecord(value: unknown): asserts value is SearchAttemptRecord {
+  const protocol = 'SearchAttemptRecord';
+  const attempt = record(value, protocol);
+  string(attempt.actionId, protocol, 'actionId');
+  string(attempt.researchSessionId, protocol, 'researchSessionId');
+  if (!Number.isInteger(attempt.turnIndex) || Number(attempt.turnIndex) < 0) {
+    throw new ProtocolValidationError(protocol, 'turnIndex must be a non-negative integer');
+  }
+  string(attempt.tool, protocol, 'tool');
+  string(attempt.query, protocol, 'query');
+  string(attempt.queryFingerprint, protocol, 'queryFingerprint');
+  stringArray(attempt.targetRefs, protocol, 'targetRefs');
+  if (!['running', 'completed', 'empty', 'failed', 'rejected'].includes(String(attempt.status))) {
+    throw new ProtocolValidationError(protocol, 'invalid status');
+  }
+  optionalString(attempt.errorCode, protocol, 'errorCode');
+}
+
+export function assertSearchCandidateRecord(value: unknown): asserts value is SearchCandidateRecord {
+  const protocol = 'SearchCandidateRecord';
+  const candidate = record(value, protocol);
+  string(candidate.candidateRef, protocol, 'candidateRef');
+  string(candidate.actionId, protocol, 'actionId');
+  string(candidate.researchSessionId, protocol, 'researchSessionId');
+  if (!['book', 'web'].includes(String(candidate.sourceType))) {
+    throw new ProtocolValidationError(protocol, 'invalid sourceType');
+  }
+  if (typeof candidate.citable !== 'boolean') {
+    throw new ProtocolValidationError(protocol, 'citable must be boolean');
+  }
+  optionalString(candidate.resultId, protocol, 'resultId');
+  string(candidate.snippet, protocol, 'snippet');
+  record(candidate.sourceFacts, protocol);
+  if (!Number.isInteger(candidate.aliasOrdinal) || Number(candidate.aliasOrdinal) < 1) {
+    throw new ProtocolValidationError(protocol, 'aliasOrdinal must be a positive integer');
+  }
+}
+
+const REJECTION_CODES: RejectionCode[] = [
+  'scope_violation',
+  'source_forbidden',
+  'source_unavailable',
+  'duplicate_query',
+  'budget_exhausted',
+  'concurrency_limit',
+  'research_not_started',
+  'timeout',
+  'search_failed',
+];
+
+export function assertSearchToolResult(value: unknown): asserts value is SearchToolResult {
+  const protocol = 'SearchToolResult';
+  const result = record(value, protocol);
+  string(result.toolUseId, protocol, 'toolUseId');
+  if (!['ok', 'empty', 'rejected', 'failed'].includes(String(result.status))) {
+    throw new ProtocolValidationError(protocol, 'invalid status');
+  }
+  if (result.rejection !== undefined) {
+    const rejection = record(result.rejection, protocol);
+    if (!REJECTION_CODES.includes(rejection.code as RejectionCode)) {
+      throw new ProtocolValidationError(protocol, 'invalid rejection code');
+    }
+    string(rejection.message, protocol, 'rejection.message');
+  }
+  objectArray(result.candidates, protocol, 'candidates', value => {
+    const candidate = record(value, protocol);
+    string(candidate.alias, protocol, 'candidates.alias');
+    // snippet 允许空串：单轮聚合超出 TRANSCRIPT_TURN_MAX_CHARS 时，toolExecutor 会把低位
+    // candidate 的 snippet 裁成空串（保留 alias/source），不能用非空校验拦下这个合法状态。
+    if (typeof candidate.snippet !== 'string') {
+      throw new ProtocolValidationError(protocol, 'candidates.snippet must be a string');
+    }
+    if (typeof candidate.citable !== 'boolean') {
+      throw new ProtocolValidationError(protocol, 'candidates.citable must be boolean');
+    }
+    string(candidate.source, protocol, 'candidates.source');
+    optionalString(candidate.locatorHint, protocol, 'candidates.locatorHint');
+  });
+  const budgetRemaining = record(result.budgetRemaining, protocol);
+  if (
+    typeof budgetRemaining.searchCalls !== 'number'
+    || typeof budgetRemaining.pageReads !== 'number'
+  ) {
+    throw new ProtocolValidationError(protocol, 'invalid budgetRemaining');
+  }
+  optionalString(result.contextText, protocol, 'contextText');
+}
+
+// ── Researcher Loop 驱动器（BEV-372）───────────────────────────────────────
+
+/**
+ * submit_answer 工具调用参数校验。partial ⇒ limitations 必须是非空数组——
+ * 「部分覆盖」却不说明缺什么，等于没交代研究边界，和不给 limitations 一样不可接受。
+ */
+export function assertSubmitAnswerArgs(value: unknown): asserts value is SubmitAnswerArgs {
+  const protocol = 'SubmitAnswerArgs';
+  const args = record(value, protocol);
+  if (!['complete', 'partial'].includes(String(args.coverage))) {
+    throw new ProtocolValidationError(protocol, 'invalid coverage');
+  }
+  string(args.answerDraft, protocol, 'answerDraft');
+  if (args.coverage === 'partial') {
+    if (!isStringArray(args.limitations) || args.limitations.length === 0) {
+      throw new ProtocolValidationError(protocol, 'partial coverage requires non-empty limitations');
+    }
+  } else if (args.limitations !== undefined) {
+    stringArray(args.limitations, protocol, 'limitations');
+  }
+}
+
+/**
+ * research/loopDriver.ts 的 run()/resume() 终态返回值校验。无 schemaVersion 字段
+ * （ResearcherLoopOutcome 类型本身没有），与 assertResearchPhaseResult 校验的旧协议
+ * 产物共用同一个 operation 命名空间（operationId(taskId,'research',attempt)）——
+ * workflowActors.ts 的 research actor 按 services.researcherLoop 是否装配二选一校验，
+ * recovery.ts 按同一操作 result 先后尝试两个 assert 区分新旧数据形状（BEV-376）。
+ */
+export function assertResearcherLoopOutcome(
+  value: unknown,
+): asserts value is ResearcherLoopOutcome {
+  const protocol = 'ResearcherLoopOutcome';
+  const outcome = record(value, protocol);
+  if (!['answer_submitted', 'blocked', 'cancelled'].includes(String(outcome.kind))) {
+    throw new ProtocolValidationError(protocol, 'invalid kind');
+  }
+  string(outcome.researchSessionId, protocol, 'researchSessionId');
+  if (outcome.kind === 'answer_submitted') {
+    if (!['complete', 'partial'].includes(String(outcome.coverage))) {
+      throw new ProtocolValidationError(protocol, 'invalid coverage');
+    }
+    string(outcome.answerDraft, protocol, 'answerDraft');
+    if (outcome.limitations !== undefined) {
+      stringArray(outcome.limitations, protocol, 'limitations');
+    }
+    return;
+  }
+  if (outcome.kind === 'blocked') {
+    string(outcome.reasonCode, protocol, 'reasonCode');
+    string(outcome.message, protocol, 'message');
+    if (typeof outcome.retryable !== 'boolean') {
+      throw new ProtocolValidationError(protocol, 'retryable must be boolean');
+    }
+  }
+}
+
+/** answer/repairServiceV2.ts 的输出校验（BEV-376） */
+export function assertAnswerRepairOutput(value: unknown): asserts value is AnswerRepairOutput {
+  const protocol = 'AnswerRepairOutput';
+  const output = record(value, protocol);
+  schema(output, protocol);
+  string(output.answerDraft, protocol, 'answerDraft');
+  if (!['complete', 'partial'].includes(String(output.coverage))) {
+    throw new ProtocolValidationError(protocol, 'invalid coverage');
+  }
+  if (output.limitations !== undefined) {
+    stringArray(output.limitations, protocol, 'limitations');
+  }
+}
+
+const SEMANTIC_REVIEW_V2_CODES: SemanticReviewCheckCode[] = [
+  'fabricated_fact',
+  'citation_mismatch',
+  'reversed_conclusion',
+  'number_unit_error',
+  'misleading_completeness',
+];
+
+/** answer/reviewServiceV2.ts 的输出校验（BEV-368 R1/R2：四类实质性错误 + coverage 连锁项，severity 门控） */
+export function assertSemanticReviewResult(value: unknown): asserts value is SemanticReviewResult {
+  const protocol = 'SemanticReviewResult';
+  const result = record(value, protocol);
+  schema(result, protocol);
+  if (!Array.isArray(result.checks)) {
+    throw new ProtocolValidationError(protocol, 'checks must be an array');
+  }
+  if (result.degraded !== undefined && typeof result.degraded !== 'boolean') {
+    throw new ProtocolValidationError(protocol, 'invalid degraded');
+  }
+  result.checks.forEach(value => {
+    const check = record(value, protocol);
+    if (!SEMANTIC_REVIEW_V2_CODES.includes(check.code as SemanticReviewCheckCode)) {
+      throw new ProtocolValidationError(protocol, 'invalid check code');
+    }
+    if (!['material', 'minor'].includes(String(check.severity))) {
+      throw new ProtocolValidationError(protocol, 'invalid check severity');
+    }
+    string(check.analysis, protocol, 'check.analysis');
+    optionalString(check.claimExcerpt, protocol, 'check.claimExcerpt');
+    if (check.materialAliases !== undefined) {
+      stringArray(check.materialAliases, protocol, 'check.materialAliases');
+    }
+    if (
+      check.fixability !== undefined
+      && !['fixable', 'unfixable'].includes(String(check.fixability))
+    ) {
+      throw new ProtocolValidationError(protocol, 'invalid check.fixability');
+    }
+  });
+}
+
+export function assertResearcherAssistantTurn(
+  value: unknown,
+): asserts value is ResearcherAssistantTurn {
+  const protocol = 'ResearcherAssistantTurn';
+  const turn = record(value, protocol);
+  optionalString(turn.text, protocol, 'text');
+  objectArray(turn.toolCalls, protocol, 'toolCalls', v => transcriptToolCall(v, protocol));
+  if ((turn.toolCalls as unknown[]).length === 0) {
+    throw new ProtocolValidationError(protocol, 'toolCalls must not be empty');
   }
 }

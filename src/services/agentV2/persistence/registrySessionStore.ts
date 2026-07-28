@@ -1,0 +1,177 @@
+/**
+ * persistence/registrySessionStore.ts — v2 研究会话生命周期持久化（BEV-370）
+ *
+ * 从 registryStore.ts 按话题拆出（守 400 行/文件惯例，同 protocol/researchProcess.ts
+ * 拆分理由）：会话创建/查询/终态迁移是一类关注点，检索认领/候选证据/预算派生是另一类
+ * （见 registryAttemptStore.ts）。两者都从 registryStore.ts 桶导出，import 路径不受影响。
+ *
+ * v1 研究环的 researchStore.ts（agent_research_state/agent_evidence 旧路径）已随 BEV-368
+ * review 一并删除（无消费者）；agent_research_sessions 表本身与本模块共用，不受影响。
+ */
+
+import {
+  AGENT_V2_SCHEMA_VERSION,
+  type ResearchBudgetLimits,
+  type ResearchSessionStatus,
+  type ResearchSessionV2,
+  type ResearchSessionV2Init,
+  type TaskContract,
+} from '../protocol';
+import { agentDb, requireAgentDb, safeParse } from './agentDb';
+
+export type { ResearchSessionV2Init };
+
+interface SessionRow {
+  research_session_id: string;
+  task_id: string;
+  conversation_id: string;
+  status: string;
+  contract: string | null;
+  budget_limits: string | null;
+  elapsed_ms: number | null;
+  termination_reason: string | null;
+  pending_decision_ref: string | null;
+}
+
+const SESSION_COLUMNS = `research_session_id, task_id, conversation_id, status, contract,
+       budget_limits, elapsed_ms, termination_reason, pending_decision_ref`;
+
+/** 旧（v1）建的行没有 contract/budget_limits，二者任一缺失就不是一个可用的 v2 会话 */
+function rowToSession(row: SessionRow): ResearchSessionV2 | null {
+  const contract = safeParse<TaskContract | null>(row.contract, null);
+  const budgetLimits = safeParse<ResearchBudgetLimits | null>(row.budget_limits, null);
+  if (!contract || !budgetLimits) return null;
+  return {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    researchSessionId: row.research_session_id,
+    taskId: row.task_id,
+    conversationId: row.conversation_id,
+    status: row.status as ResearchSessionStatus,
+    contract,
+    budgetLimits,
+    elapsedMs: row.elapsed_ms ?? 0,
+    terminationReason: row.termination_reason ?? undefined,
+    pendingDecisionRef: row.pending_decision_ref ?? undefined,
+  };
+}
+
+/** 创建幂等：撞 id 不覆盖，与 researchStore.createResearchSession 同款 ON CONFLICT DO NOTHING */
+export async function createResearchSessionV2(init: ResearchSessionV2Init): Promise<void> {
+  const db = await requireAgentDb('createResearchSessionV2');
+  const now = Date.now();
+  await db.execute(
+    `INSERT INTO agent_research_sessions
+       (research_session_id, task_id, conversation_id, status, created_at, updated_at,
+        contract, budget_limits, elapsed_ms)
+     VALUES (?, ?, ?, 'active', ?, ?, ?, ?, 0)
+     ON CONFLICT(research_session_id) DO NOTHING`,
+    [
+      init.researchSessionId,
+      init.taskId,
+      init.conversationId,
+      now,
+      now,
+      JSON.stringify(init.contract),
+      JSON.stringify(init.budgetLimits),
+    ],
+  );
+}
+
+export async function loadResearchSessionV2(
+  researchSessionId: string,
+): Promise<ResearchSessionV2 | null> {
+  const db = await agentDb();
+  if (!db) return null;
+  try {
+    const rows = await db.select<SessionRow[]>(
+      `SELECT ${SESSION_COLUMNS} FROM agent_research_sessions WHERE research_session_id = ?`,
+      [researchSessionId],
+    );
+    return rows[0] ? rowToSession(rows[0]) : null;
+  } catch (e) {
+    console.warn('[agentV2] loadResearchSessionV2 失败:', e);
+    return null;
+  }
+}
+
+/** 部分唯一索引 idx_agent_research_sessions_active 保证同一 task 至多一条 active/answer_pending 行 */
+export async function findActiveSessionByTask(taskId: string): Promise<ResearchSessionV2 | null> {
+  const db = await agentDb();
+  if (!db) return null;
+  try {
+    const rows = await db.select<SessionRow[]>(
+      `SELECT ${SESSION_COLUMNS} FROM agent_research_sessions
+        WHERE task_id = ? AND status IN ('active','answer_pending') LIMIT 1`,
+      [taskId],
+    );
+    return rows[0] ? rowToSession(rows[0]) : null;
+  } catch (e) {
+    console.warn('[agentV2] findActiveSessionByTask 失败:', e);
+    return null;
+  }
+}
+
+/**
+ * 终态只读：WHERE 守卫只放行 active/answer_pending → *，终态行更新影响 0 行时返回 false
+ * （不抛，由调用方决定如何处理——多数情况下这只是「已经收口了」的正常重放）。
+ */
+export async function setSessionStatusV2(
+  researchSessionId: string,
+  status: ResearchSessionStatus,
+): Promise<boolean> {
+  const db = await requireAgentDb('setSessionStatusV2');
+  const result = await db.execute(
+    `UPDATE agent_research_sessions SET status = ?, updated_at = ?
+      WHERE research_session_id = ? AND status IN ('active','answer_pending')`,
+    [status, Date.now(), researchSessionId],
+  );
+  return result.rowsAffected > 0;
+}
+
+/** 跨进程累计墙钟：只加不归零，重启续跑不会让计时器重新起跳 */
+export async function addElapsedMs(researchSessionId: string, deltaMs: number): Promise<void> {
+  const db = await requireAgentDb('addElapsedMs');
+  await db.execute(
+    `UPDATE agent_research_sessions
+        SET elapsed_ms = COALESCE(elapsed_ms, 0) + ?, updated_at = ?
+      WHERE research_session_id = ?`,
+    [deltaMs, Date.now(), researchSessionId],
+  );
+}
+
+/**
+ * BEV-375：终态迁移 + 终止原因持久化。status 限定为真正的终态——'active'/'answer_pending'
+ * 之间的中转仍走 setSessionStatusV2，不是"终止"。WHERE 守卫同 setSessionStatusV2：终态只读，
+ * 只从 active/answer_pending 迁移。
+ *
+ * reason 是不透明字符串，调用方自行决定编码（loopDriver.ts 对 blocked 用 JSON
+ * `{reasonCode,message}`，供 resume() 还原成 ResearcherLoopOutcome.blocked 的完整原因）。
+ */
+export async function setSessionTermination(
+  researchSessionId: string,
+  status: Extract<ResearchSessionStatus, 'blocked' | 'completed' | 'partial' | 'cancelled'>,
+  reason: string,
+): Promise<boolean> {
+  const db = await requireAgentDb('setSessionTermination');
+  const result = await db.execute(
+    `UPDATE agent_research_sessions SET status = ?, termination_reason = ?, updated_at = ?
+      WHERE research_session_id = ? AND status IN ('active','answer_pending')`,
+    [status, reason, Date.now(), researchSessionId],
+  );
+  return result.rowsAffected > 0;
+}
+
+/**
+ * BEV-375：Loop Guard 强制收口时的持久化标记——与 setSessionTermination 的区别是 session
+ * 状态不变（still active，模型仍要在收口轮尝试 submit_answer），只把「本次研究曾被强制收口」
+ * 这一事实钉进 termination_reason，供 answerGate.stats.forcedClosure 读真值、跨恢复不丢失。
+ * 格式 `forced_closure:<dimension>`，dimension 见 research/loopGuard.ts 的触发维度取值。
+ */
+export async function markForcedClosure(researchSessionId: string, dimension: string): Promise<void> {
+  const db = await requireAgentDb('markForcedClosure');
+  await db.execute(
+    `UPDATE agent_research_sessions SET termination_reason = ?, updated_at = ?
+      WHERE research_session_id = ? AND status = 'active'`,
+    [`forced_closure:${dimension}`, Date.now(), researchSessionId],
+  );
+}

@@ -1,0 +1,313 @@
+/**
+ * research/toolDefinitions.ts — 首轮工具集（BEV-369）+ 研究阶段工具集（BEV-372/373）
+ *
+ * 唯一真值：模型经原生 function-calling 注册这些工具，路由规则与使用约束一律写在
+ * description 里，system prompt 不得重复罗列（见 probe/systemPrompt.ts / research/researcherPrompt.ts
+ * 顶部注释）。search_books/search_web 的工具对象在首轮与研究阶段两处复用同一份定义
+ * （同一个对象引用，不重复声明），read_page（BEV-373）只在研究阶段出现，submit_answer
+ * 是研究环收口的唯一出口。
+ */
+
+import type { SourceConstraint } from '../protocol';
+
+const ANSWER_DIRECT_DESCRIPTION = [
+  '直接作答，不检索新证据。仅用于无需获得新证据即可完整回答的任务：寒暄、感谢、告别、',
+  '改写/压缩/翻译/调整格式、只解释或整理用户已提供或选中的文本、头脑风暴与非事实性创作、',
+  '或答案明确来自应用固定能力说明的问题。',
+  '不得仅因为你"记得"或"认为自己知道"答案就调用本工具——只要问题依赖需要验证的事实、',
+  '书籍具体内容或最新信息，就不属于此类，应改用 begin_research 或 report_restricted。',
+  '不得与 search_books / search_web 同轮调用。',
+].join('');
+
+const REQUEST_CLARIFICATION_DESCRIPTION = [
+  '当用户问题指代的对象或范围存在实质歧义、且不同理解会导致回答内容或检索范围不同时调用。',
+  '只询问当前必须澄清的一件事，不得罗列多个问题。',
+  '不得与 search_books / search_web 同轮调用。',
+].join('');
+
+const REPORT_RESTRICTED_DESCRIPTION = [
+  '当问题需要获得新证据、但用户已明确要求不检索（例如"不要搜索""不要查书或联网"）且该限制仍有效时调用。',
+  '本工具不携带任何参数。不得与 search_books / search_web 同轮调用。',
+].join('');
+
+const BEGIN_RESEARCH_DESCRIPTION = [
+  '当问题需要获得新证据、且检索未被用户禁止时调用，启动研究。',
+  '鼓励在同一轮附带 1～3 个最关键的检索调用（search_books / search_web）：',
+  '按"当前缺什么独立证据"组织检索，不要把问题句子里的每个名词都机械拆成一次检索；',
+  '简单的单跳问题默认只发起 1 个检索调用。',
+  '首轮只发起首批最关键的证据缺口，不要预测总共需要几轮、也不要穷举所有可能的子问题——',
+  '后续缺口留给研究环在下一轮再发起。',
+].join('');
+
+const SEARCH_BOOKS_DESCRIPTION = [
+  '在书籍正文中做语义检索，取回与查询相关的原文片段。',
+  '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
+].join('');
+
+const SEARCH_WEB_DESCRIPTION = [
+  '联网检索，取回与查询相关的网页结果。',
+  '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
+].join('');
+
+const READ_PAGE_DESCRIPTION = [
+  '读取一条网页摘要候选的正文，抽取与研究问题相关的少量段落，产出新的可引用别名。',
+  '只接受 search_web 结果里 citable=false 的别名——citable=true 的别名（书内片段或已读取',
+  '过的网页段落）不需要、也不能再次调用本工具。',
+  '已经读取过的页面会直接返回此前抽取好的段落，不会重复下载。',
+  '消耗读页预算（budgetRemaining.pageReads），额度耗尽后无法再调用。',
+  '与 search_books / search_web 共享每轮最多 3 个调用的上限，三者合计计数。',
+].join('');
+
+const SUBMIT_ANSWER_DESCRIPTION = [
+  '研究到此结束的唯一出口：不再检索，直接提交答案草稿并终止研究环。',
+  'answerDraft 内联引用一律用 [[cite:src_N]] 标注，src_N 只能取自本轮之前工具结果中出现过的别名；',
+  'citable=false 的别名不可引用，只能作为线索、不得作为结论依据标注出处。',
+  'coverage=complete 表示已能完整回答；coverage=partial 时必须填 limitations，',
+  '如实说明还有哪些没查到、为什么——不得用足够充分的措辞掩盖未覆盖的部分。',
+  'answerDraft 正文必须至少包含一条合法 [[cite:src_N]] 引用，complete 与 partial 都不例外；',
+  '完全没有可引用证据时不要零引用提交，改用 coverage=partial 并在 limitations 里如实说明。',
+  '不得与其他工具同轮调用；若同轮出现其他调用，其余调用一律被丢弃。',
+].join('');
+
+const SEARCH_BOOKS_TOOL: object = {
+  type: 'function',
+  function: {
+    name: 'search_books',
+    description: SEARCH_BOOKS_DESCRIPTION,
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '检索用的查询语句' },
+        targetRefs: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '限定检索范围的书籍 ref（可选，取自 available_refs）',
+        },
+      },
+      required: ['query'],
+    },
+  },
+};
+
+const SEARCH_WEB_TOOL: object = {
+  type: 'function',
+  function: {
+    name: 'search_web',
+    description: SEARCH_WEB_DESCRIPTION,
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '检索用的查询语句' },
+        freshness: {
+          type: 'string',
+          enum: ['day', 'week', 'month', 'year'],
+          description: '时效性过滤（可选）',
+        },
+      },
+      required: ['query'],
+    },
+  },
+};
+
+const READ_PAGE_TOOL: object = {
+  type: 'function',
+  function: {
+    name: 'read_page',
+    description: READ_PAGE_DESCRIPTION,
+    parameters: {
+      type: 'object',
+      properties: {
+        alias: {
+          type: 'string',
+          description: '要读取的网页摘要别名（citable=false 的 src_N），取自此前工具结果，例如 "src_3"',
+        },
+      },
+      required: ['alias'],
+    },
+  },
+};
+
+const SUBMIT_ANSWER_TOOL: object = {
+  type: 'function',
+  function: {
+    name: 'submit_answer',
+    description: SUBMIT_ANSWER_DESCRIPTION,
+    parameters: {
+      type: 'object',
+      properties: {
+        coverage: {
+          type: 'string',
+          enum: ['complete', 'partial'],
+          description: 'complete=已完整回答；partial=仅部分覆盖，须同时给出 limitations',
+        },
+        answerDraft: {
+          type: 'string',
+          description: '完整答案草稿，内联 [[cite:src_N]] 引用',
+        },
+        limitations: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'coverage=partial 时必填：未覆盖到什么、为什么',
+        },
+      },
+      required: ['coverage', 'answerDraft'],
+    },
+  },
+};
+
+export const FIRST_TURN_TOOLS: object[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'answer_direct',
+      description: ANSWER_DIRECT_DESCRIPTION,
+      parameters: {
+        type: 'object',
+        properties: {
+          answerDraft: {
+            type: 'string',
+            description: '基于现有上下文给出的完整答案草稿',
+          },
+          basis: {
+            type: 'string',
+            enum: ['conversation', 'transformation', 'provided_text', 'creative', 'system_context'],
+            description: [
+              'conversation=寒暄/感谢/告别或谈论对话本身；',
+              'transformation=改写/压缩/翻译/调整现有内容格式；',
+              'provided_text=仅解释或整理用户已提供或选中的文本；',
+              'creative=头脑风暴/创作/生成问题或非事实性推理；',
+              'system_context=答案明确存在于应用固定能力说明中',
+            ].join(''),
+          },
+        },
+        required: ['answerDraft', 'basis'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'request_clarification',
+      description: REQUEST_CLARIFICATION_DESCRIPTION,
+      parameters: {
+        type: 'object',
+        properties: {
+          question: {
+            type: 'string',
+            description: '向用户提出的单个澄清问题',
+          },
+          candidateRefs: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'available_refs 中至少两个可能的指代候选 ref，供用户选择',
+          },
+        },
+        required: ['question', 'candidateRefs'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'report_restricted',
+      description: REPORT_RESTRICTED_DESCRIPTION,
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'begin_research',
+      description: BEGIN_RESEARCH_DESCRIPTION,
+      parameters: {
+        type: 'object',
+        properties: {
+          resolvedQuestion: {
+            type: 'string',
+            description: [
+              '完成指代消解后的独立问题：把"它/这本书/上面提到的"等指代替换为明确对象，',
+              '写清用户明确提出的来源限制，使问题脱离聊天记录也能独立理解；',
+              '不得补充用户未提出的分析维度、前提或子问题。',
+            ].join(''),
+          },
+          resolvedScope: {
+            type: 'object',
+            properties: {
+              refs: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '问题涉及的资源 ref，只能取自 available_refs；不限定范围时给空数组',
+              },
+            },
+            required: ['refs'],
+          },
+          sourceConstraint: {
+            type: 'object',
+            properties: {
+              mode: {
+                type: 'string',
+                enum: ['none', 'book_only', 'web_required', 'no_retrieval'],
+                description: [
+                  'none=无限制；book_only=只根据书内内容；web_required=必须联网；',
+                  'no_retrieval=不得检索（本工具下应极少出现——需要证据却被禁止检索时应调用 report_restricted）',
+                ].join(''),
+              },
+            },
+            required: ['mode'],
+          },
+        },
+        required: ['resolvedQuestion', 'resolvedScope', 'sourceConstraint'],
+      },
+    },
+  },
+  SEARCH_BOOKS_TOOL,
+  SEARCH_WEB_TOOL,
+];
+
+/**
+ * 研究中工具集：search_books/search_web/read_page/submit_answer（BEV-372 起 + BEV-373 加
+ * read_page）。每次调用返回新数组，调用方不会意外修改到共享的工具对象引用。
+ *
+ * BEV-368 P1-2：mode='book_only' 时不注册 search_web/read_page——事故 A 里模型在纯书内研究
+ * 中反复误调 read_page（网页专属工具），根源之一是工具集本就不该按来源约束收窄却没收窄；
+ * 其余 mode 全集不变。
+ */
+export function researchPhaseTools(mode: SourceConstraint['mode']): object[] {
+  if (mode === 'book_only') return [SEARCH_BOOKS_TOOL, SUBMIT_ANSWER_TOOL];
+  return [SEARCH_BOOKS_TOOL, SEARCH_WEB_TOOL, READ_PAGE_TOOL, SUBMIT_ANSWER_TOOL];
+}
+
+/** 强制收口工具集（guard 判定 force_closure 时使用）：只剩 submit_answer，配合 named toolChoice */
+export function forcedClosureTools(): object[] {
+  return [SUBMIT_ANSWER_TOOL];
+}
+
+const SOURCE_CONSTRAINT_LABELS: Record<SourceConstraint['mode'], string> = {
+  none: '无',
+  book_only: '仅书内',
+  web_required: '必须联网',
+  no_retrieval: '不检索',
+};
+
+/** SourceConstraint.mode → 中文展示文案；research/researcherPrompt.ts 复用避免重复维护映射表 */
+export function sourceConstraintLabel(mode: SourceConstraint['mode']): string {
+  return SOURCE_CONSTRAINT_LABELS[mode];
+}
+
+/**
+ * begin_research 的 tool_result 文本：冻结确认 + 预算首次披露。
+ * BEV-372 接进 transcript（research/loopDriver.ts 的 run() 起步阶段）。
+ */
+export function buildBeginResearchToolResult(args: {
+  scopeLabels: string[];
+  sourceConstraint: SourceConstraint;
+  budget: { searchCalls: number; pageReads: number };
+}): string {
+  const scope = args.scopeLabels.length > 0 ? args.scopeLabels.join('、') : '不限定';
+  const constraint = SOURCE_CONSTRAINT_LABELS[args.sourceConstraint.mode];
+  return `研究已开始。范围：${scope}。来源约束：${constraint}。`
+    + `剩余预算：搜索 ${args.budget.searchCalls} 次，读页 ${args.budget.pageReads} 次。`;
+}

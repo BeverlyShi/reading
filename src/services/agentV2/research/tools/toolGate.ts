@@ -1,0 +1,193 @@
+/**
+ * research/tools/toolGate.ts — 检索工具边界硬闸（BEV-371）
+ *
+ * 纯函数，不查库：GateContext 的每一个字段都由调用方（research/toolExecutor.ts）显式
+ * 组装好再传入，本文件只负责按序判定。五道闸依次是 scope → source constraint →
+ * capability → dedupe → budget，第一道失败即短路返回，不再往下判——即便预算已耗尽，
+ * scope 违规也只报 scope_violation，不会把两种拒因混在一起让模型误判该往哪个方向改。
+ *
+ * 拒绝码的中文措辞面向模型：说明拒因，并尽量给出可调整的出路（换范围/换工具/换问法）。
+ */
+
+import { parseRef, type ResourceDescriptor, type SourceConstraint, type TaskContract } from '../../protocol';
+import type { RejectionCode } from '../../protocol';
+import { attemptFingerprint } from '../queryFingerprint';
+
+export interface GateContext {
+  /** 冻结契约：resolvedScope/sourceConstraint 全程不变，取自 session.contract */
+  contract: Pick<TaskContract, 'resolvedScope' | 'sourceConstraint'>;
+  /** resourceResolver 对冻结 scope 的解析结果（每轮解析一次，轮内共享） */
+  resources: ResourceDescriptor[];
+  /** 可实际投入检索的书 id 全集（searchableBookIds(resources)） */
+  searchableIds: string[];
+  webAvailable: boolean;
+  /** 排除 rejected/failed 后的有效指纹集合（registryStore.seenEffectiveFingerprints） */
+  seenFingerprints: Set<string>;
+  /** 本批已扣除前序 claim 后的剩余预算 */
+  budgetRemaining: { searchCalls: number; pageReads: number };
+}
+
+export type GateVerdict =
+  | { ok: true; resolvedTargetIds: string[]; fingerprint: string }
+  | { ok: false; code: RejectionCode; message: string };
+
+function reject(code: RejectionCode, message: string): GateVerdict {
+  return { ok: false, code, message };
+}
+
+/** resources 展开出的合法 book id 集合（章节归到所属书）——scope 判定的唯一依据 */
+function legalBookIds(resources: ResourceDescriptor[]): Set<string> {
+  const ids = new Set<string>();
+  for (const resource of resources) {
+    const parsed = parseRef(resource.ref);
+    if (parsed && (parsed.kind === 'book' || parsed.kind === 'chapter')) ids.add(parsed.id);
+  }
+  return ids;
+}
+
+function stringArrayOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+/**
+ * 第 1 道闸：scope。只对 search_books 生效——search_web 没有 scope 概念。
+ * targetRefs 缺省或 scope 为 {status:'none'} 时不限定，直接取 searchableIds
+ * （已解析的可检索全集）；否则每个 ref 必须落在 resources 展开出的合法 id 集内。
+ */
+function checkScope(
+  tool: 'search_books' | 'search_web',
+  input: Record<string, unknown>,
+  ctx: GateContext,
+): { ok: true; resolvedTargetIds: string[] } | { ok: false; verdict: GateVerdict } {
+  if (tool === 'search_web') return { ok: true, resolvedTargetIds: [] };
+
+  const rawTargetRefs = stringArrayOf(input.targetRefs);
+  if (ctx.contract.resolvedScope.status === 'none' || rawTargetRefs.length === 0) {
+    return { ok: true, resolvedTargetIds: [...ctx.searchableIds] };
+  }
+
+  const legal = legalBookIds(ctx.resources);
+  const ids = new Set<string>();
+  for (const ref of rawTargetRefs) {
+    const parsed = parseRef(ref);
+    if (!parsed || (parsed.kind !== 'book' && parsed.kind !== 'chapter') || !legal.has(parsed.id)) {
+      return {
+        ok: false,
+        verdict: reject(
+          'scope_violation',
+          `"${ref}" 不在本次研究已冻结的范围内，只能检索范围内的资源。`,
+        ),
+      };
+    }
+    ids.add(parsed.id);
+  }
+  return { ok: true, resolvedTargetIds: [...ids] };
+}
+
+/** 第 2 道闸：来源约束。book_only 挡 search_web；no_retrieval 理论上进不来，兜底仍挡两者 */
+function checkSourceConstraint(
+  tool: 'search_books' | 'search_web',
+  sourceConstraint: SourceConstraint,
+): GateVerdict | null {
+  if (sourceConstraint.mode === 'no_retrieval') {
+    return reject('source_forbidden', '本次研究要求不检索，不能调用检索工具。');
+  }
+  if (sourceConstraint.mode === 'book_only' && tool === 'search_web') {
+    return reject('source_forbidden', '本次研究限定只用书内内容，不能联网检索。');
+  }
+  return null;
+}
+
+/**
+ * 第 3 道闸：capability。search_books 收窄到可检索交集（部分未索引则继续用交集，
+ * 不静默换源）；全不可检索 / search_web 不可用则拒绝。
+ */
+function checkCapability(
+  tool: 'search_books' | 'search_web',
+  resolvedTargetIds: string[],
+  ctx: GateContext,
+): { ok: true; resolvedTargetIds: string[] } | { ok: false; verdict: GateVerdict } {
+  if (tool === 'search_web') {
+    if (!ctx.webAvailable) {
+      return { ok: false, verdict: reject('source_unavailable', '联网检索当前不可用。') };
+    }
+    return { ok: true, resolvedTargetIds };
+  }
+  const searchable = new Set(ctx.searchableIds);
+  const intersection = resolvedTargetIds.filter(id => searchable.has(id));
+  if (intersection.length === 0) {
+    return {
+      ok: false,
+      verdict: reject(
+        'source_unavailable',
+        '目标书籍尚未建好检索索引或不可用，暂时无法在其中查证。',
+      ),
+    };
+  }
+  return { ok: true, resolvedTargetIds: intersection };
+}
+
+/**
+ * 按序执行五道闸。tool/input 是模型的原始调用；只在 search_books 分支读 targetRefs，
+ * search_web 分支读 freshness 之外的字段一律忽略（freshness 不参与判定，执行时才用）。
+ */
+export function gateSearchCall(
+  tool: 'search_books' | 'search_web',
+  input: Record<string, unknown>,
+  ctx: GateContext,
+): GateVerdict {
+  // 1) scope
+  const scoped = checkScope(tool, input, ctx);
+  if (!scoped.ok) return scoped.verdict;
+
+  // 2) source constraint
+  const sourceVerdict = checkSourceConstraint(tool, ctx.contract.sourceConstraint);
+  if (sourceVerdict) return sourceVerdict;
+
+  // 3) capability
+  const capable = checkCapability(tool, scoped.resolvedTargetIds, ctx);
+  if (!capable.ok) return capable.verdict;
+
+  // 4) dedupe
+  const query = typeof input.query === 'string' ? input.query : '';
+  const fingerprint = attemptFingerprint(tool, query, capable.resolvedTargetIds);
+  if (ctx.seenFingerprints.has(fingerprint)) {
+    return reject('duplicate_query', '这个方向已经搜索过，换一个角度或缩小/扩大范围再试。');
+  }
+
+  // 5) budget
+  if (ctx.budgetRemaining.searchCalls <= 0) {
+    return reject('budget_exhausted', '检索预算已用完，无法再发起新的检索。');
+  }
+
+  return { ok: true, resolvedTargetIds: capable.resolvedTargetIds, fingerprint };
+}
+
+/**
+ * 拒绝码 → 通用中文说明。gate 现场生成的拒绝消息更具体（带哪本书/哪个 ref）；这里是
+ * toolExecutor 在崩溃恢复重放一条已终态的 rejected/failed attempt 时的兜底文案——
+ * 具体细节（哪个 ref、哪本书）只在现场判定时才知道，不落库、也就无法在重放时还原。
+ */
+export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
+  scope_violation: '检索范围超出本次研究已冻结的范围。',
+  source_forbidden: '来源约束不允许使用该检索工具。',
+  source_unavailable: '所选来源当前不可检索。',
+  duplicate_query: '这个方向已经搜索过，换一个角度再试。',
+  budget_exhausted: '检索预算已用完。',
+  concurrency_limit: '本轮并发检索数量已达上限，请在下一轮再发起。',
+  research_not_started: '研究尚未开始，无法执行检索。',
+  timeout: '检索超时。',
+  search_failed: '检索执行失败。',
+  // BEV-372：这两个由 research/loopDriver.ts 在写结构化拒绝 tool_result 时直接引用，
+  // 不经过 gateSearchCall（不属于检索边界闸的判定结果）。
+  unknown_tool: '未识别的工具调用，本次调用未执行。',
+  research_ended: '本轮已通过 submit_answer 结束研究，本次调用未执行。',
+  // BEV-373：read_page 专属，由 research/tools/readPage.ts 产出。
+  not_readable: '该别名不可读取——只有引用资格待定的网页摘要（citable=false）才能调用 read_page。',
+  duplicate_url: '这个网页已经读取过，以下是已提取的既有段落。',
+  fetch_failed: '网页读取失败。',
+  empty_content: '网页正文为空，无法提取。',
+  no_relevant_passage: '页面正文中没有找到与研究问题相关的段落。',
+  // BEV-368：强制收口轮里 submit_answer 之外的调用一律以此码拒绝，由 research/loopLand.ts 直接引用。
+  research_closure_only: '研究已结束，本轮只能调用 submit_answer 提交答案（coverage 取 complete 或 partial；partial 需附 limitations）。',
+};

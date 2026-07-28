@@ -12,7 +12,7 @@
  * 同属忠实性，归 blocking。
  */
 
-import type { AnswerValidation, AnswerValidationIssueCode } from '../protocol';
+import type { AnswerValidation, AnswerValidationIssueCode, SemanticReviewCheck } from '../protocol';
 
 const BLOCKING_ISSUE_CODES = new Set<AnswerValidationIssueCode>([
   'unsupported_claim',
@@ -24,4 +24,18 @@ const BLOCKING_ISSUE_CODES = new Set<AnswerValidationIssueCode>([
 /** 是否命中忠实性问题——命中即该挡（有 repair 额度先修，用尽则进兜底） */
 export function hasBlockingIssue(issues: AnswerValidation['issues']): boolean {
   return issues.some(issue => BLOCKING_ISSUE_CODES.has(issue.code));
+}
+
+/**
+ * BEV-368 R1：Reviewer v2 收窄为四类实质性错误 + coverage 连锁项后，每条 violation 自带
+ * severity（'material' | 'minor'）——只有 material 才撑得起"挡下这份答案、触发 repair"，
+ * minor（如轻微措辞瑕疵）只进 trace 记录，不阻断放行、不消耗唯一一次 repair 额度。
+ */
+export function blockingChecksV2(checks: SemanticReviewCheck[]): SemanticReviewCheck[] {
+  return checks.filter(check => check.severity === 'material');
+}
+
+/** minor violation：不阻断，仅供 trace 记录观测（answerActorsV2.ts/traceAdapter.ts 使用） */
+export function advisoryChecksV2(checks: SemanticReviewCheck[]): SemanticReviewCheck[] {
+  return checks.filter(check => check.severity === 'minor');
 }

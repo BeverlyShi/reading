@@ -41,10 +41,28 @@ function summaryBlock(summary?: RollingSummary): unknown {
   return summary ? summary.state : undefined;
 }
 
+/**
+ * recentTurns 是 loader 语义下的「近期原文」，本就该含当前这轮——去重是 payload 渲染层
+ * 关心的事（同一内容不该在 task 块和 memory 块里各出现一次，双份进 prompt 白占 token），
+ * 不改 loader 的加载语义。只剔末尾一条、且内容与 task.userMessage trim 后全等才剔；
+ * 历史里用户重复问过同一句话的中间轮不受影响——那是真实的历史事实，不是本次重复注入。
+ */
+function dedupeCurrentUserTurn<T extends { role: string; content: string }>(
+  recentTurns: T[],
+  currentUserMessage: string,
+): T[] {
+  const last = recentTurns[recentTurns.length - 1];
+  if (!last || last.role !== 'user' || last.content.trim() !== currentUserMessage.trim()) {
+    return recentTurns;
+  }
+  return recentTurns.slice(0, -1);
+}
+
 function memoryBlock(context: ProbeContext): unknown {
   const memory = context.memory;
+  const recentTurns = dedupeCurrentUserTurn(memory.recentTurns, context.task.userMessage);
   return {
-    recentTurns: memory.recentTurns.map(turn => ({ role: turn.role, content: turn.content })),
+    recentTurns: recentTurns.map(turn => ({ role: turn.role, content: turn.content })),
     rollingSummary: summaryBlock(memory.rollingSummary),
     recalledTurns: memory.recalledTurns?.map(turn => ({
       ref: turn.ref,
@@ -82,6 +100,8 @@ export function buildProbePayload(context: ProbeContext): string {
     block('focus', focusBlock(context)),
     block('memory', memoryBlock(context)),
     block('available_refs', refs),
-    'target.ref 只能取自 available_refs；没有合适的 ref 时用 resolvedScope.status = "none"。',
+    '用工具调用给出路由结果，不要输出 JSON 正文；工具参数里所有 ref'
+      + '（resolvedScope.refs / candidateRefs / targetRefs）只能取自 available_refs，'
+      + '不限定范围时给空数组。',
   ].join('\n\n');
 }

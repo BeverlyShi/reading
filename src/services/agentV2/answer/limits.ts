@@ -23,3 +23,22 @@ export const FALLBACK_SUMMARY_MAX_FINDINGS = 8;
  * 只能退一步列 evidenceLedger 时用（evidenceLedger 没有条数上限，正文不能无限长）。
  */
 export const FALLBACK_SUMMARY_MAX_EVIDENCE = 8;
+
+/**
+ * v2 兜底摘要从登记簿 citable 候选直接渲染时（Evidence 表为空，见 answer/fallbackSummaryV2.ts
+ * buildFallbackSummaryV2FromCandidates，BEV-368 E3）每条候选摘取的正文长度上限，同
+ * research/loopDriver.ts systemForcedSubmit 的 SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS 取值。
+ */
+export const FALLBACK_SUMMARY_CANDIDATE_SNIPPET_MAX_CHARS = 200;
+
+// ── v2 作答闸门（BEV-376）───────────────────────────────────────────────────
+
+/** Risk Gate 判 low_risk 允许的最少/最多引用条数（含端点） */
+export const ANSWER_GATE_LOW_RISK_MIN_CITATIONS = 1;
+export const ANSWER_GATE_LOW_RISK_MAX_CITATIONS = 3;
+
+/** Risk Gate 判 low_risk 允许的最大轮次（研究环 turnCount，含端点） */
+export const ANSWER_GATE_LOW_RISK_MAX_TURNS = 2;
+
+/** Risk Gate 判 low_risk 允许的正文最大字符数——超过则转语义复核，不假设"越短越对" */
+export const ANSWER_GATE_LOW_RISK_MAX_ANSWER_LENGTH = 2400;

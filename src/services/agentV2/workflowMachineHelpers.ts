@@ -25,6 +25,8 @@ export interface AgentWorkflowContext {
   failure?: AgentFailure;
   outputRef?: string;
   blocked?: AgentBlocked;
+  /** BEV-376：v2 终端作答闸门——见 workflowActorShared.ts WorkflowActorInput 同名字段注释 */
+  reviewBlockingCodes?: string[];
 }
 
 export function actorInput(context: AgentWorkflowContext): WorkflowActorInput {
@@ -40,6 +42,7 @@ export function actorInput(context: AgentWorkflowContext): WorkflowActorInput {
     outputRef: context.outputRef,
     coverage: context.coverage,
     blocked: context.blocked,
+    reviewBlockingCodes: context.reviewBlockingCodes,
   };
 }
 

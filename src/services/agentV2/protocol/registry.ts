@@ -1,0 +1,269 @@
+/**
+ * protocol/registry.ts — 证据登记簿 + Transcript 持久化协议（BEV-370）
+ *
+ * v1 研究环（protocol/researchProcess.ts：ResearchState/ResearchBudget/Evidence 的过程态）
+ * 继续原样使用，本文件不动它，也不与它复用形状——v2 自由工具循环（BEV-371/372 起接线）
+ * 的会话/预算/证据登记走独立的一套：登记簿全部字段代码独占，模型无写入路径。持久层
+ * （persistence/registryStore.ts、persistence/transcriptStore.ts）不暴露给任何 prompt/模型模块。
+ */
+
+import type { AgentSchemaVersion, TaskContract } from './shared';
+
+// ── 研究会话（v2）──────────────────────────────────────────────────────────
+
+/**
+ * v2 会话状态。'completed' 是 v2 终态命名；'complete' 只为兼容 v1 遗留写入路径保留，
+ * v2 代码不写这个旧值（见 db/schema/v36_v50.ts 的 v53 CHECK 注释）。
+ */
+export type ResearchSessionStatus =
+  | 'active'
+  | 'answer_pending'
+  | 'completed'
+  | 'partial'
+  | 'blocked'
+  | 'cancelled';
+
+/**
+ * 一次研究会话的检索/翻页预算上限。刻意与 v1 ResearchBudget（searchCalls/readCalls/timeMs）
+ * 不同形——v2 时间维度改由 elapsedMs（跨进程累计墙钟，落库）单独记账，不混进「上限」里。
+ */
+export interface ResearchBudgetLimits {
+  searchCalls: number;
+  pageReads: number;
+}
+
+export interface ResearchSessionV2 {
+  schemaVersion: AgentSchemaVersion;
+  researchSessionId: string;
+  taskId: string;
+  conversationId: string;
+  status: ResearchSessionStatus;
+  /** 创建时刻的冻结快照；task.contract 仍是权威来源，这里只是研究会话自己的一份副本 */
+  contract: TaskContract;
+  budgetLimits: ResearchBudgetLimits;
+  /** 跨进程累计墙钟（ms）。重启续跑只累加，不归零 */
+  elapsedMs: number;
+  terminationReason?: string;
+  /** 预留：会话结束时挂起的决策引用 */
+  pendingDecisionRef?: string;
+}
+
+/** 创建 v2 研究会话的入参：只给状态机/预算的初始快照，其余字段由代码在创建时钉死 */
+export interface ResearchSessionV2Init {
+  researchSessionId: string;
+  taskId: string;
+  conversationId: string;
+  contract: TaskContract;
+  budgetLimits: ResearchBudgetLimits;
+}
+
+// ── Transcript（逐轮持久化）───────────────────────────────────────────────
+
+export interface TranscriptToolCall {
+  toolUseId: string;
+  tool: string;
+  input: Record<string, unknown>;
+}
+
+/**
+ * 一轮的两类记录：ordinal=0 是该轮唯一的 assistant 消息；ordinal 1..n 是它发出的各工具调用
+ * 依次对应的执行结果。与 agent_research_transcript 的复合主键 (session, turn, ordinal) 同构。
+ */
+export type TranscriptEntry =
+  | {
+      kind: 'assistant';
+      turnIndex: number;
+      ordinal: 0;
+      text?: string;
+      toolCalls: TranscriptToolCall[];
+    }
+  | {
+      kind: 'tool_result';
+      turnIndex: number;
+      ordinal: number;
+      toolUseId: string;
+      content: string;
+      isError?: boolean;
+      errorCode?: string;
+      /** 原始大结果的落库引用（= 对应 SearchAttemptRecord.actionId），transcript 只留 ref */
+      rawResultRef?: string;
+    };
+
+// ── 检索认领（预算 claim）与候选证据登记 ────────────────────────────────────
+
+export type SearchAttemptStatus = 'running' | 'completed' | 'empty' | 'failed' | 'rejected';
+
+export interface SearchAttemptRecord {
+  actionId: string;
+  researchSessionId: string;
+  turnIndex: number;
+  tool: string;
+  query: string;
+  queryFingerprint: string;
+  targetRefs: string[];
+  status: SearchAttemptStatus;
+  errorCode?: string;
+}
+
+export interface SearchCandidateRecord {
+  candidateRef: string;
+  actionId: string;
+  researchSessionId: string;
+  sourceType: 'book' | 'web';
+  citable: boolean;
+  resultId?: string;
+  snippet: string;
+  /** book: bookRef/chapterTitle/locator；web: url/title/domain 等 */
+  sourceFacts: Record<string, unknown>;
+  aliasOrdinal: number;
+}
+
+/** 派生结果，不落库（elapsedMs 取自 session 行，其余均按需 COUNT 现算） */
+export interface ResearchBudgetState {
+  limits: ResearchBudgetLimits;
+  spentSearchCalls: number;
+  spentPageReads: number;
+  turnCount: number;
+  elapsedMs: number;
+}
+
+// ── alias（模型可见的 src_N 引用）──────────────────────────────────────────
+
+const ALIAS_PREFIX = 'src_';
+
+/** aliasOrdinal（从 1 起）→ 模型可见别名 */
+export function aliasFor(ordinal: number): string {
+  return `${ALIAS_PREFIX}${ordinal}`;
+}
+
+/** src_N → aliasOrdinal；形状不对（模型编造的别名）返回 null，调用方按未知 ref 处理 */
+export function parseAlias(alias: string): number | null {
+  if (!alias.startsWith(ALIAS_PREFIX)) return null;
+  const rest = alias.slice(ALIAS_PREFIX.length);
+  if (!/^\d+$/.test(rest)) return null;
+  const n = Number(rest);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+// ── 检索工具边界闸 / 执行结果（BEV-371）───────────────────────────────────
+
+/**
+ * 结构化拒绝码。前五个（scope_violation..concurrency_limit）由 research/tools/toolGate.ts
+ * 的五道闸产出；research_not_started 是驱动器在没有 begin_research 陪伴时的独立拒绝；
+ * timeout/search_failed 用于 status='failed' 时说明技术性失败原因（同一个 RejectionCode
+ * 字段承载「模型可读的拒因」与「模型可读的失败原因」，二者共享同一种展示形状）。
+ *
+ * BEV-372 追加两个：unknown_tool（模型调用了未注册的工具名，或已注册工具的参数无法解析）、
+ * research_ended（submit_answer 与其他工具同轮调用时，其余调用一律以此拒绝）。二者只出现在
+ * research/loopDriver.ts 直接写入 transcript 的结构化拒绝里，不会进入 SearchToolResult。
+ *
+ * BEV-373 追加五个，均由 research/tools/readPage.ts 产出：not_readable（alias 不存在/非本
+ * session/不是 citable=false 的网页摘要）、duplicate_url（canonical URL 已读过，随之返回
+ * 既有段落而非真的拒绝——见 SearchToolResult 头注释）、fetch_failed（抓取失败或返回 null）、
+ * empty_content（抓到的正文 trim 后为空）、no_relevant_passage（抽取不出与研究问题相关的段落）。
+ *
+ * BEV-368 追加一个：research_closure_only——强制收口轮（forced closure）里模型仍调用了
+ * submit_answer 之外的工具，本轮一律不执行，直接以此码拒绝（见 research/loopLand.ts）。
+ */
+export type RejectionCode =
+  | 'scope_violation'
+  | 'source_forbidden'
+  | 'source_unavailable'
+  | 'duplicate_query'
+  | 'budget_exhausted'
+  | 'concurrency_limit'
+  | 'research_not_started'
+  | 'timeout'
+  | 'search_failed'
+  | 'unknown_tool'
+  | 'research_ended'
+  | 'not_readable'
+  | 'duplicate_url'
+  | 'fetch_failed'
+  | 'empty_content'
+  | 'no_relevant_passage'
+  | 'research_closure_only';
+
+/**
+ * search_books / search_web 单次调用的模型可见结果。模型可见面只有 alias/snippet/
+ * citable/source/locatorHint/budgetRemaining——candidateRef、actionId、resultId、chunkId、
+ * CFI 一律不出现在这里，那些字段只存在于登记簿（SearchCandidateRecord.sourceFacts）。
+ */
+export interface SearchToolResult {
+  toolUseId: string;
+  status: 'ok' | 'empty' | 'rejected' | 'failed';
+  rejection?: { code: RejectionCode; message: string };
+  candidates: Array<{
+    alias: string;
+    snippet: string;
+    citable: boolean;
+    source: string;
+    locatorHint?: string;
+  }>;
+  budgetRemaining: { searchCalls: number; pageReads: number };
+  /**
+   * BEV-368 方案 D：交付层上下文增强（短书全文 / 长书邻接 chunk）。仅展示层内容——
+   * 不进登记簿、不参与 Evidence 晋升，引用锚点仍是 candidates 里的 chunk 级 snippet。
+   * 只在 search_books 且有命中时可能出现；search_web / 拒绝 / 失败恒为 undefined。
+   */
+  contextText?: string;
+}
+
+// ── Researcher Loop 驱动器（BEV-372）───────────────────────────────────────
+
+/** submit_answer 工具调用参数：研究环收口的唯一出口，见 research/toolDefinitions.ts */
+export interface SubmitAnswerArgs {
+  coverage: 'complete' | 'partial';
+  answerDraft: string;
+  limitations?: string[];
+}
+
+/**
+ * 一轮模型调用归一后的产物：runIdempotentOperation 的 result 类型。
+ * text 是模型随工具调用附带的自由文本（scratchpad，落 transcript 但不外发到事件/outcome）；
+ * toolCalls 复用 TranscriptToolCall——归一后即是这一轮 assistant transcript entry 的内容。
+ */
+export interface ResearcherAssistantTurn {
+  text?: string;
+  toolCalls: TranscriptToolCall[];
+}
+
+/** research/loopDriver.ts 的 run()/resume() 终态返回值 */
+export type ResearcherLoopOutcome =
+  | {
+      kind: 'answer_submitted';
+      coverage: 'complete' | 'partial';
+      answerDraft: string;
+      limitations?: string[];
+      researchSessionId: string;
+    }
+  | {
+      kind: 'blocked';
+      reasonCode: string;
+      message: string;
+      retryable: boolean;
+      researchSessionId: string;
+    }
+  | { kind: 'cancelled'; researchSessionId: string };
+
+// ── 引用即晋升（BEV-373）───────────────────────────────────────────────────
+
+/**
+ * 引用即晋升写入 agent_evidence（v2 路径，question_id/relation 留空）的 payload：
+ * 全部字段来自 SearchCandidateRecord 真值复制，模型输入不参与任何一个字段
+ * （research/citationPromotion.ts 的核心不变量——模型只提供 alias，其余一律代码现取）。
+ */
+export interface EvidenceV2Payload {
+  quote: string;
+  sourceFacts: Record<string, unknown>;
+  aliasOrdinal: number;
+}
+
+export interface EvidenceV2Record {
+  id: string;
+  researchSessionId: string;
+  conversationId: string;
+  sourceType: 'book' | 'web';
+  candidateRef: string;
+  payload: EvidenceV2Payload;
+}
