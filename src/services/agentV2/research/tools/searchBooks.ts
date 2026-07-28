@@ -87,6 +87,7 @@ function toResult(
       ...(chunk.cfiStart ? { cfiStart: chunk.cfiStart } : {}),
       ...(chunk.cfiEnd ? { cfiEnd: chunk.cfiEnd } : {}),
     },
+    ...(hit.directRead ? { directRead: true } : {}),
   };
 }
 

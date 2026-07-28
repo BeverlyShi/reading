@@ -324,6 +324,73 @@ describe('validateAndPromoteCitations · 非法引用：零晋升副作用', () 
   });
 });
 
+describe('validateAndPromoteCitations · dryRun（BEV-377 P1-3）', () => {
+  it('合法引用 + dryRun：校验通过、citations 照常返回，但不落库', async () => {
+    const session = await seedSession('cp-10');
+    const candidate = await seedCandidate('cp-10', { actionId: 'a-1' });
+    const alias = `src_${candidate.aliasOrdinal}`;
+    const deps = makeDeps();
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: `结论如此。[[cite:${alias}]]`,
+      },
+      deps,
+      { dryRun: true },
+    );
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.citations).toHaveLength(1);
+    expect(outcome.citations[0].alias).toBe(alias);
+    expect(await registryStore.evidenceForSession(session.researchSessionId)).toEqual([]);
+  });
+
+  it('非法引用 + dryRun：报错形状与非 dryRun 完全一致', async () => {
+    const session = await seedSession('cp-11');
+    const deps = makeDeps();
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: '结论如此。[[cite:src_999]]',
+      },
+      deps,
+      { dryRun: true },
+    );
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.issues).toEqual([
+      { alias: 'src_999', code: 'unknown_alias', message: expect.any(String) },
+    ]);
+  });
+
+  it('dryRun 下 insertEvidenceV2 未被调用', async () => {
+    const session = await seedSession('cp-12');
+    const candidate = await seedCandidate('cp-12', { actionId: 'a-1' });
+    const alias = `src_${candidate.aliasOrdinal}`;
+    const insertEvidenceV2 = vi.fn(registryStore.insertEvidenceV2);
+    const deps: CitationPromotionRegistryDeps = { ...makeDeps(), insertEvidenceV2 };
+
+    await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: `结论如此。[[cite:${alias}]]`,
+      },
+      deps,
+      { dryRun: true },
+    );
+
+    expect(insertEvidenceV2).not.toHaveBeenCalled();
+  });
+});
+
 describe('集成：摘要 → read_page → passage → 引用晋升', () => {
   it('citable=false 摘要经 read_page 产出 citable=true passage，引用后成功晋升', async () => {
     const session = await seedSession('cp-9', {});

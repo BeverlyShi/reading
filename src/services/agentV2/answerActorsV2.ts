@@ -298,6 +298,9 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         alias: aliasFor(candidate.aliasOrdinal),
         sourceType: candidate.sourceType,
         summary: summaryOfCandidate(candidate),
+        // BEV-377 P1-3：供模型判断这条材料是否支持某个论断，从而把非法引用改挂到合法
+        // 别名，而不是只能删除（见 repairServiceV2.ts RepairAllowlistEntry 头注释）。
+        excerpt: candidate.snippet.slice(0, 200),
       }));
 
       const id = operationId(task.taskId, 'answer_repair', input.probeAttempt);

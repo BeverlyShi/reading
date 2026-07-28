@@ -120,6 +120,36 @@ function makeDepsWithInsertSpy(candidates: SearchCandidateRecord[]): {
   };
 }
 
+/**
+ * 同时包 insertEvidenceV2 与 evidenceByCandidateRef 的调用计数——dryRun 下
+ * validateAndPromoteCitations 应完全跳过这两步副作用（见 citationPromotion.ts
+ * options.dryRun 分支），只监控 insertCallCount 不足以证明"查询也没跑"。
+ */
+function makeDepsWithEvidenceSpy(candidates: SearchCandidateRecord[]): {
+  deps: AnswerGateRegistryDeps;
+  insertCallCount: () => number;
+  lookupCallCount: () => number;
+} {
+  const inner = makeDeps(candidates);
+  let inserts = 0;
+  let lookups = 0;
+  return {
+    deps: {
+      ...inner,
+      insertEvidenceV2: async input => {
+        inserts += 1;
+        return inner.insertEvidenceV2(input);
+      },
+      evidenceByCandidateRef: async candidateRef => {
+        lookups += 1;
+        return inner.evidenceByCandidateRef(candidateRef);
+      },
+    },
+    insertCallCount: () => inserts,
+    lookupCallCount: () => lookups,
+  };
+}
+
 function baseInput(overrides: Partial<AnswerGateInput> = {}): AnswerGateInput {
   return {
     session: makeSession(),
@@ -221,6 +251,34 @@ describe('answerGate — 机械层', () => {
     if (outcome.verdict === 'mechanical_fail') {
       expect(outcome.issues.some(i => i.code === 'unknown_alias')).toBe(true);
     }
+  });
+
+  it('BEV-377 P1-3：forced_closure_complete + 未知别名同时存在 → 一次 mechanical_fail 合并两类 code，且不写 Evidence（dryRun）', async () => {
+    const { deps, insertCallCount } = makeDepsWithInsertSpy([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_9]]。' },
+      stats: { turnCount: 1, rejectedCallCount: 0, forcedClosure: true },
+    }), deps);
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict === 'mechanical_fail') {
+      expect(outcome.issues.some(i => i.code === 'forced_closure_complete')).toBe(true);
+      expect(outcome.issues.some(i => i.code === 'unknown_alias')).toBe(true);
+    }
+    // dryRun：引用校验跑了但没有真实写库
+    expect(insertCallCount()).toBe(0);
+  });
+
+  it('BEV-377 P1-3：missing_limitations + 合法引用零条 → 合并出 no_citations，且不写 Evidence（dryRun）', async () => {
+    const { deps, insertCallCount } = makeDepsWithInsertSpy([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'partial', answerDraft: '回答，没有引用。' },
+    }), deps);
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict === 'mechanical_fail') {
+      expect(outcome.issues.some(i => i.code === 'missing_limitations')).toBe(true);
+      expect(outcome.issues.some(i => i.code === 'no_citations')).toBe(true);
+    }
+    expect(insertCallCount()).toBe(0);
   });
 });
 
@@ -339,6 +397,19 @@ describe('answerGate — repairCount ≥ 1 的特殊出口', () => {
       repairCount: 1,
     }), deps);
     expect(outcome.verdict).toBe('fallback');
+  });
+
+  it('code review 修复 3：forcedClosure + complete（structuralIssues 非空）叠加 repairCount=1 → dryRun 路径不写 Evidence', async () => {
+    const { deps, insertCallCount, lookupCallCount } = makeDepsWithEvidenceSpy([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
+      stats: { turnCount: 1, rejectedCallCount: 0, forcedClosure: true },
+      repairCount: 1,
+    }), deps);
+    // 会话里已有 citable 候选（bookCandidate(1)），故走 fallback 而非 no_evidence_blocked
+    expect(['fallback', 'no_evidence_blocked']).toContain(outcome.verdict);
+    expect(insertCallCount()).toBe(0);
+    expect(lookupCallCount()).toBe(0);
   });
 });
 

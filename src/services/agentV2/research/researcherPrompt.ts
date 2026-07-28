@@ -29,6 +29,10 @@ export const RESEARCHER_SYSTEM_PROMPT = [
   '认为已经可以回答（或已无法再有效推进）时调用 submit_answer 结束研究：能完整回答用 ',
   'coverage="complete"；只能部分回答用 coverage="partial" 并如实列出 limitations——',
   '说明具体还缺什么、为什么，不得用模糊措辞掩盖未覆盖的部分。',
+  '若问题中预设的前提与工具结果不符（例如问题断言作者持有某观点，但原文表述明显更弱或不同），',
+  '不要顺着前提作答：在答案开头用一两句指出原文的实际表述与问题前提的差异（挂上支持这一判断',
+  '的引用），再回答问题真正想了解的内容。这类纠偏后的完整回答可以用 coverage="complete"。',
+  '但若系统已提示本轮为强制收口，coverage 仍必须取 "partial"。',
 ].join('');
 
 const SCOPE_UNBOUNDED_LABEL = '不限定';

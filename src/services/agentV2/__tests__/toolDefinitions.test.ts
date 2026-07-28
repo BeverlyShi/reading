@@ -2,11 +2,21 @@
  * toolDefinitions.test.ts — 首轮工具集定义（BEV-369）+ 研究阶段工具集按来源约束过滤（BEV-368 P1-2）
  */
 import { describe, it, expect } from 'vitest';
-import { FIRST_TURN_TOOLS, buildBeginResearchToolResult, researchPhaseTools } from '../research/toolDefinitions';
+import {
+  FIRST_TURN_TOOLS,
+  buildBeginResearchToolResult,
+  forcedClosureTools,
+  researchPhaseTools,
+} from '../research/toolDefinitions';
 import { DEFAULT_RESEARCH_BUDGET } from '../research/limits';
 
 function toolNames(tools: object[]): string[] {
   return tools.map(t => (t as { function: { name: string } }).function.name).sort();
+}
+
+function descriptionOf(tools: object[], name: string): string {
+  const tool = tools.find(t => (t as { function: { name: string } }).function.name === name);
+  return (tool as { function: { description: string } }).function.description;
 }
 
 describe('FIRST_TURN_TOOLS', () => {
@@ -55,5 +65,23 @@ describe('researchPhaseTools · 按来源约束过滤（BEV-368 P1-2）', () => 
     expect(toolNames(researchPhaseTools(mode))).toEqual([
       'read_page', 'search_books', 'search_web', 'submit_answer',
     ]);
+  });
+});
+
+describe('forcedClosureTools · 强制收口指令与闸门对齐（BEV-377 P0-2）', () => {
+  it('只剩 submit_answer 一个工具', () => {
+    expect(toolNames(forcedClosureTools())).toEqual(['submit_answer']);
+  });
+
+  it('submit_answer description 含"必须取 \'partial\'"', () => {
+    const description = descriptionOf(forcedClosureTools(), 'submit_answer');
+    expect(description).toContain("必须取 'partial'");
+    expect(description).toContain('声称 complete 会被系统拒绝');
+  });
+
+  it('researchPhaseTools 返回的 submit_answer description 不含强制收口段落', () => {
+    const description = descriptionOf(researchPhaseTools('none'), 'submit_answer');
+    expect(description).not.toContain("必须取 'partial'");
+    expect(description).not.toContain('声称 complete 会被系统拒绝');
   });
 });

@@ -143,11 +143,16 @@ export async function runAnswerGate(
   const { session, submission, repairCount } = input;
   const issues: MechanicalIssue[] = structuralIssues(input);
 
-  // 结构性校验（含 session 非 answer_pending）先短路，绝不能带着这些问题继续往下跑
-  // validateAndPromoteCitations——那一步会真实写入 agent_evidence，若会话已是终态（如
-  // 恢复重放场景），这是一次不该发生的副作用写入。机械失败注定要走 Repair 重验，本次晋升
-  // 是白写，直接按下面的 repairCount 分支收口即可。
-  if (issues.length === 0) {
+  // invalid_session_state 是唯一必须完全短路的结构性问题：会话已是终态（如恢复重放场景），
+  // 绝不能带着它继续往下跑 validateAndPromoteCitations 真实写库。
+  //
+  // 其余结构性 issue（missing_limitations / unexpected_limitations / forced_closure_complete）
+  // 存在时不再短路——仍执行引用校验，但以 dryRun 模式跳过写库，把引用类 issue 合并进同一次
+  // mechanical_fail.issues，让 repair 一次看到全部问题（BEV-377 P1-3：修复前逐轮只报一类
+  // 问题，第一次修完 coverage、第二次才暴露引用问题时 repairCount 已耗尽，直接 fallback）。
+  const hasInvalidSessionState = issues.some(issue => issue.code === 'invalid_session_state');
+  if (!hasInvalidSessionState) {
+    const dryRun = issues.length > 0;
     const promotion = await validateAndPromoteCitations(
       {
         sessionId: session.researchSessionId,
@@ -156,6 +161,7 @@ export async function runAnswerGate(
         answerDraft: submission.answerDraft,
       },
       deps,
+      { dryRun },
     );
 
     if (!promotion.ok) {
@@ -166,7 +172,9 @@ export async function runAnswerGate(
         code: 'no_citations',
         message: '答案正文至少需要一条合法引用（[[cite:src_N]]），不得零引用发布',
       });
-    } else if (session.contract.sourceConstraint.mode === 'web_required') {
+    } else if (!dryRun && session.contract.sourceConstraint.mode === 'web_required') {
+      // dryRun 下未晋升 Evidence，sourceTypesOf 查不到刚引用的候选来源类型，会误判缺网页
+      // 引用——这条检查依赖本次晋升写库，留到结构性 issue 修复后的下一轮真实校验再判。
       const sourceTypes = await sourceTypesOf(deps, promotion.citations);
       if (!sourceTypes.includes('web')) {
         issues.push({

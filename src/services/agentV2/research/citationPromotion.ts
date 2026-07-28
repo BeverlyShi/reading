@@ -15,6 +15,10 @@
  * 跨几轮重放，只会晋升出同一条 Evidence（persistence/registryEvidenceStore.ts 的
  * insertEvidenceV2 本身也是 ON CONFLICT(id) DO NOTHING）。payload 全部字段从 candidate
  * 真值复制，模型输入（answerDraft 正文）只提供 alias，不参与 payload 任何一个字段。
+ *
+ * BEV-377 P1-3：options.dryRun 供 answer/answerGate.ts 在已有其余结构性 issue（非
+ * invalid_session_state）时仍校验引用、但不写库——校验逻辑与报错形状完全不变，只是
+ * 跳过 evidenceByCandidateRef 查询与 insertEvidenceV2 落库这两步副作用。
  */
 
 import { parseAlias, type SearchCandidateRecord, type TaskContract } from '../protocol';
@@ -74,9 +78,19 @@ function orderedAliasesOf(answerDraft: string): string[] {
   return ordered;
 }
 
+export interface ValidateAndPromoteCitationsOptions {
+  /**
+   * BEV-377 P1-3：闸门合并报告——结构性 issue（如 forced_closure_complete）已注定本次提交
+   * 要走 Repair，但仍想在同一轮暴露引用问题，让 repair 一次看全。dryRun 下跳过一切写入
+   * （evidenceByCandidateRef 查询 + insertEvidenceV2 落库），校验逻辑与报错形状不变。
+   */
+  dryRun?: boolean;
+}
+
 export async function validateAndPromoteCitations(
   input: ValidateAndPromoteCitationsInput,
   deps: CitationPromotionRegistryDeps,
+  options: ValidateAndPromoteCitationsOptions = {},
 ): Promise<PromotionOutcome> {
   const markers = parseCitationMarkers(input.answerDraft);
   const malformedPositions = findMalformedMarkerPositions(input.answerDraft, markers);
@@ -129,6 +143,11 @@ export async function validateAndPromoteCitations(
   const citations: PromotionOutcome['citations'] = [];
   for (const { alias, candidate } of resolved) {
     const evidenceId = `ev2_${fnv1a(candidate.candidateRef)}`;
+    if (options.dryRun) {
+      // dryRun：只报出会晋升出的 alias/candidateRef/evidenceId，不查、不写库。
+      citations.push({ alias, candidateRef: candidate.candidateRef, evidenceId });
+      continue;
+    }
     const existing = await deps.evidenceByCandidateRef(candidate.candidateRef);
     if (!existing) {
       await deps.insertEvidenceV2({

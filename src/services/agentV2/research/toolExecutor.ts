@@ -61,11 +61,23 @@ import { buildBookDeliveryContext } from './tools/deliveryContext';
 
 export type { ResolveResourcesInput };
 
+/**
+ * BEV-377 P0-1：search_books 命中全部来自短文档直读时附加的断言性提示——直读命中意味着
+ * 继续搜同一本书不会得到任何新结果，是 no_progress 强制收口死亡螺旋的根因之一（连续两轮
+ * 零新增候选 → loopGuard 强制收口 → 模型如实 complete → answerGate 拒绝 → 白付一轮
+ * repair）。文案抽成常量，混合命中（部分直读部分检索）不下这个断言。
+ */
+export const DIRECT_READ_NOTICE =
+  '本次命中的书为短文档，已一次性返回其全部内容；继续对该书检索不会得到任何新结果。'
+  + '请立即基于已有材料调用 submit_answer 提交答案。';
+
 // ── 依赖注入 ─────────────────────────────────────────────────────────────
 
 export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
   insertAttempt: (record: SearchAttemptRecord) => Promise<boolean>;
   attemptById: (actionId: string) => Promise<SearchAttemptRecord | null>;
+  /** settleAttempt 落库的原始 NormalizedSearchResult[]；终态重放据此重建 contextText/notice */
+  rawResultOf: (actionId: string) => Promise<unknown | null>;
   settleAttempt: (
     actionId: string,
     status: Exclude<SearchAttemptStatus, 'running'>,
@@ -172,6 +184,39 @@ export function rejectNotStarted(toolUseId: string): SearchToolResult {
 }
 
 // ── 单条调用：终态重放（跳过闸门与执行，直接从登记簿重建结果）──────────────
+//
+// 这条重放路径专门覆盖「settleAttempt 已落库、但 tool_result 消息还没写进 transcript
+// 就崩溃」的窗口——重启后从 candidatesByAction 直接重建 candidates，不重新执行、不重新
+// 登记。contextText（BEV-368 方案 D）与 notice（BEV-377 P0-1 直读断言）从 rawResultOf
+// （settleAttempt 落库的原始 NormalizedSearchResult[]）重建：candidates 走登记簿是因为
+// alias 必须与已登记的一致，而这两个交付层字段不进登记簿，只能回到原始检索结果重算，
+// 判定口径与 runExecuteEntry 首次执行完全同源（allDirectReadHits/buildBookDeliveryContext）。
+// rawResult 缺失或形状不符（如旧数据）时退化为只重建 candidates，不阻塞重放。
+
+/**
+ * rawResultOf 反序列化守卫：只做结构性最小校验（数组 + 每项带 resultRef/source），
+ * 不逐字段复刻 NormalizedSearchResult——这里的消费方（buildBookDeliveryContext 与
+ * directRead 判定）都对缺字段免疫，过度校验反而让旧格式数据整批作废。
+ */
+function asNormalizedResults(raw: unknown): NormalizedSearchResult[] | null {
+  if (!Array.isArray(raw)) return null;
+  const ok = raw.every(
+    (item) => typeof item === 'object' && item !== null
+      && typeof (item as { resultRef?: unknown }).resultRef === 'string'
+      && typeof (item as { source?: unknown }).source === 'string',
+  );
+  return ok ? (raw as NormalizedSearchResult[]) : null;
+}
+
+/**
+ * BEV-377 P0-1：全部命中都来自直读才下断言——混合命中（部分直读部分检索）说明这本书
+ * 还有别的段落没被这次 query 覆盖到，"再搜没有新结果"不成立，不能附加这句提示。
+ * 首次执行（runExecuteEntry）与终态重放（buildTerminalReplayResult）共用，保证两条
+ * 路径对同一批结果给出同一个 notice。
+ */
+function allDirectReadHits(results: NormalizedSearchResult[]): boolean {
+  return results.length > 0 && results.every(result => result.directRead === true);
+}
 
 async function buildTerminalReplayResult(
   deps: ToolExecutorDeps,
@@ -192,11 +237,24 @@ async function buildTerminalReplayResult(
     };
   }
   const candidates = await deps.registry.candidatesByAction(attempt.actionId);
+  const status = attempt.status === 'empty' ? 'empty' : 'ok';
+  // contextText/notice 只在 search_books 命中（status ok）时才可能存在，别的形状不用捞 rawResult
+  let contextText: string | undefined;
+  let notice: string | undefined;
+  if (status === 'ok' && attempt.tool === 'search_books') {
+    const rawResults = asNormalizedResults(await deps.registry.rawResultOf(attempt.actionId));
+    if (rawResults) {
+      contextText = await buildBookDeliveryContext(rawResults);
+      if (allDirectReadHits(rawResults)) notice = DIRECT_READ_NOTICE;
+    }
+  }
   return {
     toolUseId,
-    status: attempt.status === 'empty' ? 'empty' : 'ok',
+    status,
     candidates: candidates.map(toModelCandidate),
     budgetRemaining,
+    ...(contextText ? { contextText } : {}),
+    ...(notice ? { notice } : {}),
   };
 }
 
@@ -333,12 +391,14 @@ async function runExecuteEntry(
     const contextText = entry.tool === 'search_books'
       ? await buildBookDeliveryContext(outcome.results)
       : undefined;
+    const allDirectRead = entry.tool === 'search_books' && allDirectReadHits(outcome.results);
     results[entry.index] = {
       toolUseId: entry.toolUseId,
       status: 'ok',
       candidates: candidateRecords.map(toModelCandidate),
       budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
       ...(contextText ? { contextText } : {}),
+      ...(allDirectRead ? { notice: DIRECT_READ_NOTICE } : {}),
     };
   } catch (error) {
     // 超时与取消都归 'timeout'：对模型而言二者都是「这条检索没跑完」，取消不是一种

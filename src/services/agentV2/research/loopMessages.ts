@@ -57,6 +57,11 @@ export function renderSearchToolResult(result: SearchToolResult): string {
       lines.push(`- ${c.alias} [${citable}] ${c.source}${locator}: ${c.snippet}`);
     }
   }
+  // BEV-377 P0-1：直读命中的断言性提示，渲染在候选列表之后、budgetRemaining 之前——只在
+  // toolExecutor 判定"全部命中都来自直读"时才存在，渲染逻辑本身不做任何额外判断。
+  if (result.notice) {
+    lines.push(`notice: ${result.notice}`);
+  }
   lines.push(
     `budgetRemaining: searchCalls=${result.budgetRemaining.searchCalls}, `
     + `pageReads=${result.budgetRemaining.pageReads}`,

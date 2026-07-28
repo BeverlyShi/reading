@@ -189,5 +189,7 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   empty_content: '网页正文为空，无法提取。',
   no_relevant_passage: '页面正文中没有找到与研究问题相关的段落。',
   // BEV-368：强制收口轮里 submit_answer 之外的调用一律以此码拒绝，由 research/loopLand.ts 直接引用。
-  research_closure_only: '研究已结束，本轮只能调用 submit_answer 提交答案（coverage 取 complete 或 partial；partial 需附 limitations）。',
+  // BEV-377 P0-2：文案改为与闸门规则对齐——强制收口必须 partial，不再暗示 complete 也合法
+  // （闸门 forced_closure_complete 规则不动，只是不再让提示与规则自相矛盾）。
+  research_closure_only: '研究已结束，本轮只能调用 submit_answer 提交答案。本轮为强制收口：coverage 必须取 partial 并填写 limitations，声称 complete 会被系统拒绝。',
 };
