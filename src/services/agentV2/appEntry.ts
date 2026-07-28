@@ -241,29 +241,35 @@ export async function sendMessageV2(
     };
 
     const deliverFinal = async () => {
-      // 终止事件由 persistTerminalState 在 saveTerminalState 之后发出，此时 outputRef 已落库
-      const terminal = await repository.loadTerminalState(task.taskId);
-      const operation = terminal?.outputRef
-        ? await repository.loadOperation(terminal.outputRef)
-        : null;
-      const final = operation?.result as FinalAnswer | undefined;
-      if (!final?.body) {
-        settle(() => callbacks.onError(new Error('任务已完成但未找到最终回答（terminal.outputRef 缺失）')));
-        return;
-      }
-      if (persistTurns) {
-        await saveAgentTurn(task.request.conversationId, 'assistant', final.body).catch(() => {
-          // 记忆落库失败不阻断交付；探测环把「无记忆」当合法状态
-        });
-      }
-      const { citations, webCitations } = buildV1Citations(final.evidence ?? []);
-      settle(() => {
-        // 引用先于 onDone 交付：onDone 一到 UI 就装配消息，引用晚到会掉在装配之后
-        if (citations.length > 0 || webCitations.length > 0) {
-          callbacks.onCitations?.(citations, webCitations);
+      try {
+        // 终止事件由 persistTerminalState 在 saveTerminalState 之后发出，此时 outputRef 已落库
+        const terminal = await repository.loadTerminalState(task.taskId);
+        const operation = terminal?.outputRef
+          ? await repository.loadOperation(terminal.outputRef)
+          : null;
+        const final = operation?.result as FinalAnswer | undefined;
+        if (!final?.body) {
+          settle(() => callbacks.onError(new Error('任务已完成但未找到最终回答（terminal.outputRef 缺失）')));
+          return;
         }
-        callbacks.onDone(final.body);
-      });
+        if (persistTurns) {
+          await saveAgentTurn(task.request.conversationId, 'assistant', final.body).catch(() => {
+            // 记忆落库失败不阻断交付；探测环把「无记忆」当合法状态
+          });
+        }
+        const { citations, webCitations } = buildV1Citations(final.evidence ?? []);
+        settle(() => {
+          // 引用先于 onDone 交付：onDone 一到 UI 就装配消息，引用晚到会掉在装配之后
+          if (citations.length > 0 || webCitations.length > 0) {
+            callbacks.onCitations?.(citations, webCitations);
+          }
+          callbacks.onDone(final.body);
+        });
+      } catch (error) {
+        // deliverFinal 由 `void deliverFinal()` 触发，任何未捕获的 rejection 都会变成孤儿
+        // Promise（UI 收不到、也不会 resolve）——必须在这里兜住，否则任务永久挂起。
+        settle(() => callbacks.onError(error instanceof Error ? error : new Error(String(error))));
+      }
     };
 
     const uiSink: AgentEventSink = {
@@ -350,6 +356,25 @@ export async function sendMessageV2(
         }
         controller = await startAgentTask(services, task);
         decisionStore.bind(controller);
+        // 终态事件缺失兜底：persistTerminalState 在 failing/cancelling 里 loadTask 等残余
+        // 错误路径下会跳过 emitRuntimeEvent，状态机仍会走到 'failed'/'cancelled'（workflowMachine
+        // onError 兜底），但 uiSink 永远收不到 task_failed/task_cancelled——Promise 会永久挂起。
+        // 用 setTimeout 排一个宏任务，给正常事件路径（微任务级）先跑完，仍未 settled 才兜底。
+        const unsubscribeTerminalFallback = controller.subscribe((state) => {
+          if (settled || (state !== 'failed' && state !== 'cancelled')) return;
+          setTimeout(() => {
+            if (settled) {
+              unsubscribeTerminalFallback();
+              return;
+            }
+            unsubscribeTerminalFallback();
+            if (state === 'failed') {
+              settle(() => callbacks.onError(new Error('任务已失败（终态事件缺失）')));
+            } else {
+              settle(() => callbacks.onDone('本次任务已取消。'));
+            }
+          }, 0);
+        });
         if (opts.signal) {
           if (opts.signal.aborted) controller.cancel();
           else opts.signal.addEventListener('abort', () => controller?.cancel(), { once: true });

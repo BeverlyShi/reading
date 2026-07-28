@@ -1,37 +1,75 @@
 # Agent V2（探测 / 研究环）
 
-> 最后核实：2026-07-26（BEV-366 兜底摘要放宽 + 失败口径如实上报后） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
+> 最后核实：2026-07-28（对照代码逐一核实接线状态与状态机图后） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
 
 ## 定位与接线状态
 
-V1 阶段链（`src/services/aiChatService.ts` + `aiChatPhases/`）的替代者，V1 退役跟踪 BEV-366。数据层完全隔离：`agent_*` 表（migration v50，BEV-362），与 V1 无迁移、无双写。
+V1 阶段链（`src/services/aiChatService.ts` + `aiChatPhases/`）的替代者。**V2 已是生产默认链路**（BEV-366，`src/services/agentV2/appEntry.ts`）：`useChatStream.ts` 按 `activeAgentChain()` 二选一，缺省即 V2；回退开关——`localStorage['agent.chain'] = 'v1'` 或 `window.__agentChain = 'v1'`（运行时临时覆盖，优先级最高）——两者都不设时恒走 V2。`appEntry.sendMessageV2` 内部调用 `startAgentTask` 建 xstate actor、把 `AgentRuntimeEvent` 翻译成 V1 回调（onToken/onDone/onError/onCitations）；`DecisionCard` 经 `agentDecisionStore.bind(controller)` 已实际接线（clarify/restricted 决策卡片走它弹出、`resolveDecision` 回填）。数据层完全隔离：`agent_*` 表（migration v50，BEV-362），与 V1 无迁移、无双写，V1 保留仅作退役前的回退兜底。
 
-**当前尚未接入生产 UI**：`startAgentTask` / `resumeAgentTask` 在 agentV2 之外没有任何调用点；`DecisionCard.tsx` 只 import 了 `PendingDecision` 类型。**AnswerService（作答环）已有完整实现**（`answer/`，BEV-364：`createAnswerService` 装配 answerDirect/compose/review/repair/finalize 五方法）——但同样没有接入生产：没有任何调用点把它注入真实 `AgentWorkflowServices` 并接到 `AgentRepository`/UI，`answering`/`reviewing` 等状态机分支目前只在测试里用桩或内存仓库跑通。接线与建会话上移是 BEV-366 的活。
+作答环（`answer/`，BEV-364：`createAnswerService` 装配 answerDirect/compose/review/repair/finalize 五方法）中 answerDirect/finalize 两个方法接入生产（`answering_direct`/`finalizing_answer` 状态）；compose/review/repair 三个方法本身仍在（供 v1 遗留恢复路径读老 operation 用），但生产路由不再经它们编排答案草稿——现行研究收口统一走 BEV-376 v2 终端作答闸门（见下节状态机图），不存在"answering/reviewing 分支只在测试里跑通"的情况。
 
 ## 总体结构
 
-xstate 状态机编排的多阶段工作流。每个阶段 = 一次幂等 operation（落 `agent_operations`）+ 一个纯 LLM 服务（不查库、只吃组装好的上下文）：
+xstate 状态机编排的多阶段工作流。每个阶段 = 一次幂等 operation（落 `agent_operations`）+ 一个纯 LLM 服务（不查库、只吃组装好的上下文）。以下按 `workflowMachine.ts` 现行状态如实重画（`routing` 的路由目标覆盖全部可恢复状态，图中只画主干转移；`summarizing_evidence`——不带 v2 后缀——只服务遗留 v1 研究结果的恢复，`researcherLoop` 装配后的新任务不会路由到它）：
 
 ```
-routing（按恢复计划路由）
-  └─ probing ──(direct)──────────→ answering_direct ─→ completing
-       │ (investigate)                                      │
-       │    └→ researching ──(completed)→ answering         │
-       │            │ (needs_clarification)   ↓             │
-       │            │ (blocked)→ blocking  reviewing ─(passed)→ finalizing ─→ completing
-       │            │                         │(failed,repairCount<1)          │
-       │ (clarify/restricted)                 ├→ repairing ─→ reviewing        │
-       └→ persisting_decision                 │(failed,repairCount≥1)          │
-             └→ awaiting_clarification/       └→ summarizing_evidence ─→ completing
-                 awaiting_restricted                │(无可展示证据)             │
-                   └─(DECISION.RESOLVE)             └→ failing                 ↓
-                         → resolving_decision → probing（attempt+1）  completed / partial
-终态：completed / partial / blocked / failed / cancelled（先经 completing/blocking/failing/cancelling 落终态行）
+routing（按 recovery.ts 推出的 recoveryState 路由到任意下方状态）
+  │
+  └─ probing
+       │
+       ├─(direct)────────────────────────→ answering_direct ──→ completing
+       │
+       ├─(investigate)→ researching
+       │        ├─(answer_submitted)→ validating_answer  ←── v2 终端作答闸门，见下 ──┐
+       │        ├─(cancelled)       → cancelling                                    │
+       │        └─(blocked/error)   → blocking                                      │
+       │                                                                            │
+       ├─(还要再问一次，attempt+1 < MAX_PROBE_ATTEMPTS)→ persisting_decision         │
+       │        ├─(clarify)   → awaiting_clarification ─┐                           │
+       │        └─(restricted)→ awaiting_restricted    ─┤(DECISION.RESOLVE)         │
+       │                          resolving_decision ←───┘                          │
+       │                            └→ probing（probeAttempt + 1）                   │
+       │                                                                            │
+       └─(attempt+1 >= MAX_PROBE_ATTEMPTS)→ blocking（EXHAUSTED_PROBE）              │
+                                                                                     │
+  ┌──────────────────────────────────────────────────────────────────────────────────┘
+  │  BEV-376 v2 终端作答闸门（researching 收口的唯一目标；同名不带 v2 后缀的
+  │  summarizing_evidence 只服务遗留 v1 数据恢复，两条链路 operation 命名空间互不相交）
+  │
+  validating_answer
+       ├─(no_evidence_blocked)                          → blocking
+       ├─(fallback)                                      → summarizing_evidence_v2
+       ├─(mechanical_fail)                                → repairing_answer
+       ├─(repairCount≥1 且残留 blocking codes，强制复审)   → reviewing_answer
+       ├─(low_risk)                                       → finalizing_answer
+       └─(needs_review，首次)                              → reviewing_answer
+              │
+              reviewing_answer
+                ├─(degraded，两次尝试仍不可用)             → summarizing_evidence_v2
+                ├─(无 blocking issue)                     → finalizing_answer
+                ├─(repairCount < 1)                       → repairing_answer
+                │        └→ validating_answer（repairCount=1，回到上面重验）
+                └─(blocking 撑过唯一一次 repair)           → summarizing_evidence_v2
+
+  finalizing_answer ──────────────────────→ completing
+  summarizing_evidence_v2 ────────────────→ completing
+  summarizing_evidence（遗留 v1 研究结果恢复专用）─→ completing
+
+completing ──(coverage='partial')──→ partial
+          └─(其余)──────────────→ completed
+blocking   → blocked
+failing    → failed
+cancelling → cancelled
+
+终态（xstate final）：completed / partial / blocked / failed / cancelled
+（先经 completing/blocking/failing/cancelling 落 agent_terminal_states 行、再发终态事件，见下）
+CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均可达，直接切到 cancelling。
 ```
 
 - probe 最多 `MAX_PROBE_ATTEMPTS` 次（`probeAttempts.ts`），问到上限收 `blocked`（EXHAUSTED_PROBE），不无声转圈。
-- review 按 issue 严重度分流（BEV-366，`answer/issueSeverity.ts`），不再"任何 issue 都失败"：**blocking**（忠实性：`unsupported_claim`/`missing_citation`/`scope_expansion`/`misused_evidence`）才挡；**advisory**（质量：`missing_finding`/`overstated_coverage`/`requirement_violation`）永不致命，只随 review operation 落库供观测。`reviewing.onDone`：无 blocking issue（无 issue 或只剩 advisory）→ 照常 `finalizing` 交付；有 blocking issue 且还有额度（`repairCount < 1`）→ 一次 repair；blocking issue 撑过 repair → 转 `summarizing_evidence` 走纯代码确定性证据摘要兜底（BEV-364，`answer/fallbackSummary.ts`，不调模型）：有可展示的 finding（含带结论或带证据的 inconclusive）→ 恒 `coverage: 'partial'` 交付，进 `completing`；findings 全不可展示但 evidenceLedger 非空 → 退一步交付"已查到的证据"清单，同样 `partial`；两者都拿不出东西 → 经 `fallbackFailure()` 以 `validation_failed`（retryable，message 如实说明没有可摘证据）进 failed。
+- review 按 issue 严重度分流（BEV-366，`answer/issueSeverity.ts`），不再"任何 issue 都失败"：**blocking**（忠实性：`unsupported_claim`/`missing_citation`/`scope_expansion`/`misused_evidence`）才挡；**advisory**（质量：`missing_finding`/`overstated_coverage`/`requirement_violation`）永不致命，只随 review operation 落库供观测。`reviewing_answer.onDone`：无 blocking issue（无 issue 或只剩 advisory）→ 照常 `finalizing_answer` 交付；有 blocking issue 且还有额度（`repairCount < 1`）→ 一次 `repairing_answer`；blocking issue 撑过 repair、或两次尝试后仍解析失败（degraded）→ 转 `summarizing_evidence_v2` 走纯代码确定性证据摘要兜底（BEV-364，`answer/fallbackSummary.ts`，不调模型）：有可展示的 finding（含带结论或带证据的 inconclusive）→ 恒 `coverage: 'partial'` 交付，进 `completing`；findings 全不可展示但 evidenceLedger 非空 → 退一步交付"已查到的证据"清单，同样 `partial`；两者都拿不出东西 → 经 `fallbackFailure()` 以 `validation_failed`（retryable，message 如实说明没有可摘证据）进 failed。
 - CANCEL 事件在所有执行态可达，经 `cancelling` 落终态。
+- 终态持久化失败兜底（agentV2-问题修复计划批次A）：`terminalActor.ts persistTerminalState` 对 `failed`/`cancelled` 两种 kind 把 `saveTerminalState` 包 try/catch——写库失败也照常发终态事件（message 追加"终态落库失败"提示），不让 UI 因为等不到事件而永久挂起；`completed`/`partial`/`blocked` 三种终态仍保留抛错（outputRef 是读取回答内容的唯一路标，落库失败必须硬失败）。`failing`/`cancelling` 两个状态的 invoke 也各补了 `onError`，兜 `loadTask` 等残余抛错路径，保证状态机总能到达 final。
 
 ## 目录地图
 
@@ -90,6 +128,16 @@ Planner/Supervisor 各有独立 service + systemPrompt + payload builder，模�
 - **纯服务边界**：LLM 服务不依赖 `FrozenTask`/eventSink/仓库；需要发事件的（ref 被剔、研究进度）由 actor 传闭包（`onRefRejected`/`onProgress`/`onRound`）。
 - **模型路由**：`src/services/llm/models.ts` 按角色配置（如 `probe` → DeepSeek flash、关 thinking、maxTokens 700）。
 - 历史决策的「为什么改成这样/为什么改回来」以 `[BEV-36x]` 注释形式留在 `services.ts` 与各调用点，属工作约束（不物理删除），查历史先看那里。
+
+## 已知未接线能力（2026-07-28 核实）
+
+V2 已是生产默认链路（见「定位与接线状态」），但下面三处仍是半成品或未接线，不要凭直觉假设它们在跑：
+
+1. **`resumeAgentTask` 仅测试调用，无启动恢复编排**：`controller.ts` 导出的 `resumeAgentTask(services, taskId)` 全代码库唯一调用点在 `__tests__/`（跑恢复场景单测）——生产没有任何地方在 App 启动/重连时调它。当前"恢复"只发生在同一次 `sendMessageV2` 内（`startAgentTask` 首次创建任务，中途失败不会有人再调 `resumeAgentTask` 续跑）；App 重启后半途而废的任务不会被自动捡回来继续跑，只会停在库里等下一次同 conversationId 提问时被冷启动逻辑（如果有）发现，否则永久停滞在中间状态。
+2. **滚动摘要 summary/ 模块生产零调用，记忆退化为最近 20 条**：`summary/summarizer.ts` 导出的 `updateRollingSummary`/`rebuildRollingSummary` 全代码库唯一调用点在 `__tests__/summary.test.ts`——没有任何生产代码触发摘要生成或更新。`context/probeContextLoader.ts` 确实会 `repository.loadRollingSummary(conversationId)` 读摘要，但既然从未写入，读到的恒是 `null`；探测环上下文实际只有 `persistence/conversationStore.ts` 的最近 `limit = 20` 条原始轮次（见 `loadRecentTurns`），超出这个窗口的更早对话内容对模型不可见——远距离召回（"我们上周聊过的那个……"类问题）在长会话里会死链，不是探测/召回逻辑的 bug，是滚动摘要这条链路整个没有被触发过。
+3. **`answer_stream` 无发射方，非流式**：`protocol/runtime.ts` 定义了 `answer_stream` 事件类型，`appEntry.ts`/`traceAdapter.ts` 也都有消费它的 `case`，但全代码库搜不到任何 `emit({ type: 'answer_stream', ... })` 的生产发射点——`answerActors.ts`/`answerActorsV2.ts` 里的 finalize/direct 等 actor 都是一次性拿到完整 `FinalAnswer` 后返回，UI 侧的"流式打字机"效果是不存在的，最终答案一次性交付（`appEntry.ts` 头注释里也写了这点）。
+
+三处的修复路径与优先级见 `docs/agentV2-问题修复计划.md`，本文件只如实记录现状，不代为规划修复。
 
 ## 阅读指引（按任务定位，别通读）
 
