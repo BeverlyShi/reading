@@ -230,6 +230,8 @@ async function resolveTopicCtx(topicName: string): Promise<BookContext | null> {
       currentChapter: '',
       scope: {
         topicName: topic.name,
+        // BEV-368：evals 走内容库「主题」而非研究项目，无真实 projectId，借用 topic.id 占位。
+        projectId: topic.id,
         books: memberBooks.map(b => ({
           id: b.id,
           title: b.title,

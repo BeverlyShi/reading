@@ -113,6 +113,8 @@ export interface AIChatMessage {
 export interface ResearchScope {
   /** 当前研究主题名（散书兜底为书名） */
   topicName: string;
+  /** BEV-368：所属研究项目 id——会话键（conversationKeyFor）派生的唯一事实来源 */
+  projectId: string;
   /** 主题下全部成员书 */
   books: { id: string; title: string; author: string }[];
   /** 用户此刻打开在读的书 id；null = 纯画布、未打开任何书 */

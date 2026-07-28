@@ -116,6 +116,9 @@ async function resolveTopicContext(): Promise<TopicContext> {
       currentChapter: '',
       scope: {
         topicName: topic.name,
+        // BEV-368：evals 走内容库「主题」而非研究项目，无真实 projectId，借用 topic.id 占位——
+        // 仅供本地 evals 跑通用，不接生产会话键归并逻辑。
+        projectId: topic.id,
         books: books.map(book => ({
           id: book.id,
           title: book.title,

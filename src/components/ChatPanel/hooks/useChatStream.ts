@@ -13,8 +13,8 @@ import {
 } from '@/services/aiChatService';
 import { resolveCitations, resolveEvidenceCitations, resolveWebCitations, type WebCitation } from '@/services/citationLocator';
 import { activeAgentChain, sendMessageV2 } from '@/services/agentV2/appEntry';
+import { conversationKeyFor } from '@/services/conversationKey';
 import type { EvidenceEntry } from '@/services/aiChatLedger';
-import type { Book } from '@/types/book';
 import type { Anchor } from '../types';
 
 /**
@@ -30,7 +30,6 @@ import type { Anchor } from '../types';
  */
 export function useChatStream(deps: {
   initialContext: string | null;
-  book: Book;
   bookCtx: BookContext;
   followAnchor: Anchor | null;
   setFollowAnchor: Dispatch<SetStateAction<Anchor | null>>;
@@ -42,7 +41,10 @@ export function useChatStream(deps: {
   /** 发送新消息时强制贴底跟随（来自 useChatScroll） */
   stickToBottomNow: () => void;
 }) {
-  const { initialContext, book, bookCtx, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, messagesRef, runSummarizeRef, stickToBottomNow } = deps;
+  const { initialContext, bookCtx, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, messagesRef, runSummarizeRef, stickToBottomNow } = deps;
+
+  // BEV-368：统一会话键——历史落库/回灌按会话键，不再按 book.id
+  const convKey = conversationKeyFor(bookCtx);
 
   const [contextText, setContextText] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -99,7 +101,7 @@ export function useChatStream(deps: {
       controller.abort();
       if (partial.trim()) {
         // 半截回答保留：用户可基于它继续追问；upsert 按 id 覆盖占位
-        void saveMessage(book.id, 'assistant', partial, assistantId);
+        void saveMessage(convKey, 'assistant', partial, assistantId);
       } else {
         // 一字未出就停：移除空占位，不留空气泡
         setMessages(prev => prev.filter(m => m.id !== assistantId));
@@ -178,7 +180,7 @@ export function useChatStream(deps: {
         setMessages(prev =>
           prev.map(m => m.id === assistantId ? { ...m, content: full, citations: citations.length ? citations : undefined, webCitations: webCitations.length ? webCitations : undefined } : m),
         );
-        await saveMessage(book.id, 'assistant', full, assistantId, citations);
+        await saveMessage(convKey, 'assistant', full, assistantId, citations);
       },
       onError: (err) => {
         if (stopped) return;
@@ -195,7 +197,7 @@ export function useChatStream(deps: {
       // 已截停的轮次不再执行（防止「停止」后模型工具回调仍在后台默默落卡）
       onSummarize: async ({ scope }) => (!stopped && runSummarizeRef.current ? runSummarizeRef.current(scope) : null),
     }, { signal: controller.signal });
-  }, [book.id, bookCtx, setMessages, runSummarizeRef, stickToBottomNow]);
+  }, [convKey, bookCtx, setMessages, runSummarizeRef, stickToBottomNow]);
 
   // ── 正常问答发送 ──────────────────────────────────────────────────────────
   const sendChat = useCallback(async (text: string) => {
@@ -220,7 +222,7 @@ export function useChatStream(deps: {
       createdAt: Date.now(),
     };
     setMessages(prev => [...prev, userMsg]);
-    await saveMessage(book.id, 'user', userMsg.content, userMsg.id);
+    await saveMessage(convKey, 'user', userMsg.content, userMsg.id);
 
     // AI 回复占位（流式逐字填入）
     const assistantId = crypto.randomUUID();
@@ -233,9 +235,9 @@ export function useChatStream(deps: {
     stickToBottomNow();
 
     // 发送前的 history 不含刚加的 userMsg（sendMessage 内部会拼入）
-    const historySnapshot = await loadHistory(book.id);
+    const historySnapshot = await loadHistory(convKey);
     await runTurn(assistantId, historySnapshot, userMsg.content);
-  }, [contextText, book.id, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, stickToBottomNow, runTurn]);
+  }, [contextText, convKey, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, stickToBottomNow, runTurn]);
 
   // ── 软停止：截停当前进行中的一轮 ─────────────────────────────────────────
   const stopGenerating = useCallback(() => {

@@ -45,6 +45,7 @@ import type { AgentEventSink, AgentWorkflowServices } from './services';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 import type { BookContext, Citation, SendMessageCallbacks } from '../aiChatService';
 import type { WebCitation } from '../citationLocator';
+import { conversationKeyFor } from '../conversationKey';
 
 // ── V1 / V2 开发开关 ─────────────────────────────────────────────────────────
 
@@ -71,11 +72,9 @@ export function activeAgentChain(): AgentChain {
 
 // ── FrozenTask 组装 ──────────────────────────────────────────────────────────
 
-function conversationIdFor(bookCtx: BookContext): string {
-  // 主题情境按主题聚会话（跨书记忆共享），单书情境按书聚——与 V1 history 按 book.id 的
-  // 粒度对齐（scope 缺省时二者等价）。
-  return bookCtx.scope ? `topic:${bookCtx.scope.topicName}` : `book:${bookCtx.bookId}`;
-}
+// BEV-368：会话键改用 conversationKeyFor（project:项目id 取代 topic:主题名）——与 ChatPanel
+// 历史层（ai_conversations）共用同一份键，两入口（深入研究 / 单书卡片）看到同一份会话。
+const conversationIdFor = conversationKeyFor;
 
 function focusFor(bookCtx: BookContext, quotedText: string | null): ProbeContextFocus {
   const focus: ProbeContextFocus = {};
@@ -342,8 +341,8 @@ export async function sendMessageV2(
       try {
         await createConversation({
           id: task.request.conversationId,
-          scopeKind: bookCtx.scope ? 'topic' : 'book',
-          scopeId: bookCtx.scope ? bookCtx.scope.topicName : bookCtx.bookId,
+          scopeKind: bookCtx.scope ? 'project' : 'book',
+          scopeId: bookCtx.scope ? bookCtx.scope.projectId : bookCtx.bookId,
         });
         if (persistTurns) {
           await saveAgentTurn(task.request.conversationId, 'user', userContent);

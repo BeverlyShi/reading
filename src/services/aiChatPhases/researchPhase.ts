@@ -25,6 +25,7 @@ import { REGISTER_PROMPT } from '../aiChatRegisterToolDef';
 import { renderLedgerForResearch, renderRegisterDigest } from '../aiChatLedgerRender';
 import { executeToolCalls } from '../aiChatTools';
 import { appendEvidence, appendConflicts } from '../aiChatLedgerStore';
+import { conversationKeyFor } from '../conversationKey';
 import * as trace from '../aiChatTrace';
 import type { SendTurnContext } from './turnContext';
 import type { LlmMessage } from '../llm/types';
@@ -189,12 +190,14 @@ export async function runResearchPhase(tc: SendTurnContext): Promise<void> {
       const reg = await registerRound(tc, `第 ${tc.researchRounds} 圈`, toolResultsText);
 
       // BEV-324 S6-①：登记成功后追加持久化本轮新证据与冲突关系
+      // BEV-368：账本 session 边界随会话键统一（book: 单书 / project: 项目研究会话）
       if (reg) {
+        const conversationKey = conversationKeyFor(tc.ctx);
         if (tc.persistLedger && reg.accepted.length > 0) {
-          await appendEvidence(tc.ctx.bookId, reg.accepted);
+          await appendEvidence(conversationKey, reg.accepted);
         }
         if (tc.persistLedger && tc.ledger.conflicts.length > 0) {
-          await appendConflicts(tc.ctx.bookId, tc.ledger.conflicts);
+          await appendConflicts(conversationKey, tc.ledger.conflicts);
         }
       }
 
