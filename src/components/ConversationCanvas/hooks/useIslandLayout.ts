@@ -231,6 +231,51 @@ export function useIslandLayout(opts: {
     }
   }, [regrouping, regroupIslands, restoreIslandSnapshot]);
 
+  /**
+   * 排列（一键对齐）：所有岛（含 pin）重新装箱写回位置。纯几何、不调模型、不改簇归属。
+   * pin 标记保留（只更新坐标）；快照 (x,y,locked) 供 8s 撤销。返回是否成功（成功后调用方 fitView）。
+   */
+  const [arranging, setArranging] = useState(false);
+  const handleArrange = useCallback(async (): Promise<boolean> => {
+    if (arranging) return false;
+    const st = useCanvasStore.getState();
+    if (st.islands.length === 0) return false;
+    setArranging(true);
+    try {
+      // 快照：撤销时原样写回
+      const snap = st.islands.map(i => ({ id: i.id, x: i.positionX, y: i.positionY, locked: i.positionLocked }));
+      // 全岛参与装箱：一律不带 fixed/x/y（pin 岛也重排——用户主动动作优先于 pin 的「别自动动我」）
+      const inputs: IslandInput[] = islandInputs.map(i => ({ id: i.id, title: i.title }));
+      const layout = buildIslandLayout(inputs, clustersByIsland.map, islandCollapse, cardSizeOf);
+      const byId = new Map(st.islands.map(i => [i.id, i]));
+      let moved = 0;
+      for (const b of layout.islands) {
+        if (b.id === UNASSIGNED_ISLAND) continue; // 暂存桶无 DB 行，不落库
+        const isl = byId.get(b.id);
+        if (!isl) continue;
+        // +40 避开 (0,0) 未落位哨兵（与下方初始落位 effect 同款）；locked 显式传原值——
+        // updateIslandPosition 默认 locked=true，漏传会把所有岛顺手 pin 上
+        await updateIslandPosition(b.id, b.x + 40, b.y + 40, isl.positionLocked);
+        moved++;
+      }
+      toast(`已重新排列 ${moved} 个分组`, {
+        duration: 8000,
+        action: { label: '撤销', onClick: () => {
+          void (async () => {
+            for (const s of snap) await updateIslandPosition(s.id, s.x, s.y, s.locked);
+          })();
+        } },
+      });
+      return true;
+    } catch (e) {
+      console.error('[canvas] 排列失败:', e);
+      toast('排列失败');
+      return false;
+    } finally {
+      setArranging(false);
+    }
+  }, [arranging, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf, updateIslandPosition]);
+
   /** BEV-333：解散岛（全层级拍平） */
   const handleDisband = useCallback(async (islandId: string) => {
     const st = useCanvasStore.getState();
@@ -302,5 +347,6 @@ export function useIslandLayout(opts: {
   return {
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
     handleSaveIslandTitle, handleTogglePin, handleDeleteEmptyIsland, handleRegroup, handleDisband, regrouping,
+    handleArrange, arranging,
   };
 }

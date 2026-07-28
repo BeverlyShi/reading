@@ -466,6 +466,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const {
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
     handleSaveIslandTitle, handleTogglePin, handleDeleteEmptyIsland, handleRegroup, handleDisband, regrouping,
+    handleArrange, arranging,
   } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode });
 
   // BEV-333：卡片拖动落子回调——toast 文案按落点意图区分（排序≠归属，不能都说「移到 X 下」）
@@ -810,6 +811,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       <CanvasOverlays
         zoomIn={zoomIn} zoomOut={zoomOut} fitView={fitView}
         handleRegroup={handleRegroup} regrouping={regrouping}
+        handleArrange={handleArrange} arranging={arranging}
         shortcutsOpen={shortcutsOpen} setShortcutsOpen={setShortcutsOpen}
         dedupRunning={dedupRunning}
         curate={curate} curateCount={curateCount} curatePicks={curatePicks}
