@@ -18,16 +18,17 @@ import { newLedger } from '../aiChatLedger';
 import { loadPersistedLedger } from '../aiChatLedgerStore';
 import { getApiKey } from '../translationService';
 import { HISTORY_ROUNDS } from '../aiChatStore';
+import { conversationKeyFor } from '../conversationKey';
 
 type PersistedLedger = Awaited<ReturnType<typeof loadPersistedLedger>>;
 
 export async function loadTurnLedger(
-  bookId: string,
+  conversationKey: string,
   persistLedger: boolean,
   load: (id: string) => Promise<PersistedLedger> = loadPersistedLedger,
 ): Promise<PersistedLedger> {
   return persistLedger
-    ? load(bookId)
+    ? load(conversationKey)
     : { evidence: [], conflicts: [], nextEvidenceId: 1 };
 }
 
@@ -101,7 +102,8 @@ export async function buildTurnContext(
   const multiBook = !!ctx.scope && ctx.scope.books.length > 1;
 
   // BEV-324 S6-①：加载 session 级持久账本（evidence/conflicts/nextEvidenceId 跨提问累积）
-  const persistedLedger = await loadTurnLedger(ctx.bookId, persistLedger);
+  // BEV-368：账本 session 边界随会话键统一（book: 单书 / project: 项目研究会话）
+  const persistedLedger = await loadTurnLedger(conversationKeyFor(ctx), persistLedger);
   const ledger = {
     ...newLedger(),
     evidence: persistedLedger.evidence,

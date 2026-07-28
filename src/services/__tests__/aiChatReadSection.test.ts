@@ -305,6 +305,7 @@ describe('aiChatReadSection', () => {
   it('多书模式下新段落带 bookId 和 bookTitle', async () => {
     mockCtx.scope = {
       topicName: '测试主题',
+      projectId: 'proj-x',
       focusBookId: 'book1',
       books: [
         { id: 'book1', title: '书1', author: '作者1' },
