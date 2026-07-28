@@ -45,6 +45,9 @@ import { createRepairServiceV2, type RepairAllowlistEntry, type RepairV2Issue } 
 import { buildFallbackSummaryV2 } from './answer/fallbackSummaryV2';
 import { renderFinalAnswerV2 } from './answer/renderAnswerV2';
 import { NoFallbackEvidenceError } from './answer/fallbackSummary';
+import {
+  traceV2AnswerFinalize, traceV2AnswerGate, traceV2AnswerRepair, traceV2AnswerReview,
+} from './traceAdapter';
 import { completed, taskFor, withPhaseEvents, type WorkflowActorInput } from './workflowActorShared';
 
 interface SubmissionV2 {
@@ -143,7 +146,7 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       const submission = submissionFrom(outcome, repaired);
 
       const id = operationId(task.taskId, 'answer_gate', input.repairCount);
-      return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
+      const gateOutcome = await withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
         repository: services.repository,
         task,
         phase: 'answer',
@@ -165,6 +168,8 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
           }, gateDeps);
         },
       }));
+      traceV2AnswerGate(session.researchSessionId, gateOutcome);
+      return gateOutcome;
     },
 
     reviewAnswer: async (input: WorkflowActorInput, signal: AbortSignal): Promise<SemanticReviewResult> => {
@@ -197,7 +202,7 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
 
       const targetedCodes = input.reviewBlockingCodes as SemanticReviewCheckCode[] | undefined;
       const id = operationId(task.taskId, 'answer_review', input.repairCount);
-      return withPhaseEvents(services, task, 'review', now, () => runIdempotentOperation({
+      const result = await withPhaseEvents(services, task, 'review', now, () => runIdempotentOperation({
         repository: services.repository,
         task,
         phase: 'review',
@@ -215,6 +220,8 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
           ...(targetedCodes && targetedCodes.length > 0 ? { targetedCodes } : {}),
         }, signal),
       }));
+      traceV2AnswerReview(session.researchSessionId, result);
+      return result;
     },
 
     repairAnswer: async (input: WorkflowActorInput, signal: AbortSignal): Promise<AnswerRepairOutput> => {
@@ -229,9 +236,12 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         assertAnswerGateOutcome,
       );
       let issues: RepairV2Issue[];
+      let trigger: 'gate_mechanical_fail' | 'review_blocking';
       if (gate.verdict === 'mechanical_fail') {
+        trigger = 'gate_mechanical_fail';
         issues = gate.issues.map(issue => ({ code: issue.code, message: issue.message }));
       } else {
+        trigger = 'review_blocking';
         const review = await completed(
           services,
           operationId(task.taskId, 'answer_review', 0),
@@ -239,6 +249,7 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         );
         issues = blockingChecksV2(review.checks).map(check => ({ code: check.code, message: check.analysis }));
       }
+      traceV2AnswerRepair(session.researchSessionId, { trigger, repairCount: input.repairCount, issueCount: issues.length });
 
       const citableCandidates = await registryStore.citableCandidatesForSession(session.researchSessionId);
       const allowlist: RepairAllowlistEntry[] = citableCandidates.map(candidate => ({
@@ -299,13 +310,17 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         recover: input.recover,
         now,
         validate: assertFinalAnswer,
-        execute: async () => renderFinalAnswerV2({
-          answerDraft: submission.answerDraft,
-          coverage: submission.coverage,
-          limitations: submission.limitations,
-          citations: gate.promotion.citations,
-          evidenceByCandidateRef,
-        }),
+        execute: async () => {
+          const finalAnswer = renderFinalAnswerV2({
+            answerDraft: submission.answerDraft,
+            coverage: submission.coverage,
+            limitations: submission.limitations,
+            citations: gate.promotion.citations,
+            evidenceByCandidateRef,
+          });
+          traceV2AnswerFinalize(outcome.researchSessionId, { destination: 'finalize', coverage: finalAnswer.coverage });
+          return finalAnswer;
+        },
       }));
     },
 
@@ -329,7 +344,11 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         validate: assertFinalAnswer,
         execute: async () => {
           const summary = buildFallbackSummaryV2({ evidence, limitations: submission.limitations });
-          if (!summary) throw new NoFallbackEvidenceError(task.taskId);
+          if (!summary) {
+            traceV2AnswerFinalize(outcome.researchSessionId, { destination: 'no_evidence_blocked' });
+            throw new NoFallbackEvidenceError(task.taskId);
+          }
+          traceV2AnswerFinalize(outcome.researchSessionId, { destination: 'fallback', coverage: summary.coverage });
           return summary;
         },
       }));

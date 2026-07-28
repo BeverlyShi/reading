@@ -45,6 +45,7 @@ import { actionIdFor, fnv1a } from './actionId';
 import { ACTION_TIMEOUT_MS, MAX_BATCH_CONCURRENCY, TRANSCRIPT_RESULT_MAX_CHARS, TRANSCRIPT_TURN_MAX_CHARS } from './limits';
 import { attemptFingerprint } from './queryFingerprint';
 import { resolveResources as resolveResourcesReal, searchableBookIds, type ResolveResourcesInput } from './resourceResolver';
+import { traceV2ToolGate } from '../traceAdapter';
 import { GENERIC_REJECTION_MESSAGES, gateSearchCall, type GateContext } from './tools/toolGate';
 import { executeReadPage, type ReadPageCall, type ReadPageDeps, type ReadPageRegistryDeps } from './tools/readPage';
 import {
@@ -433,6 +434,14 @@ export async function executeSearchTurn(
           candidates: [],
           budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
         };
+        traceV2ToolGate(researchSessionId, turnIndex, {
+          tool: 'read_page',
+          query: alias,
+          verdict: 'concurrency_limit',
+          budgetConsumed: false,
+          remainingBudget: results[i].budgetRemaining,
+          actionId,
+        });
         continue;
       }
       toExecuteReadPage.push({
@@ -467,6 +476,14 @@ export async function executeSearchTurn(
         candidates: [],
         budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
       };
+      traceV2ToolGate(researchSessionId, turnIndex, {
+        tool: call.tool,
+        query,
+        verdict: 'concurrency_limit',
+        budgetConsumed: false,
+        remainingBudget: results[i].budgetRemaining,
+        actionId,
+      });
       continue;
     }
 
@@ -517,6 +534,14 @@ export async function executeSearchTurn(
         candidates: [],
         budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
       };
+      traceV2ToolGate(researchSessionId, turnIndex, {
+        tool: call.tool,
+        query,
+        verdict: verdict.code,
+        budgetConsumed: false,
+        remainingBudget: results[i].budgetRemaining,
+        actionId,
+      });
       continue;
     }
 
@@ -531,6 +556,14 @@ export async function executeSearchTurn(
       queryFingerprint: verdict.fingerprint,
       targetRefs: verdict.resolvedTargetIds.map(bookRef),
       status: 'running',
+    });
+    traceV2ToolGate(researchSessionId, turnIndex, {
+      tool: call.tool,
+      query,
+      verdict: 'pass',
+      budgetConsumed: true,
+      remainingBudget: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
+      actionId,
     });
     toExecute.push({
       index: i,

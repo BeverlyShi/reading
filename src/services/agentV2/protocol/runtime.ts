@@ -46,6 +46,10 @@ export type AgentRuntimeEvent =
   /**
    * BEV-363：每轮督导的计量。经 sinkAgentRuntimeEvent 落盘时自带 runId/taskId/phase，
    * 与 BEV-365 的口径天然对齐，不必再起一套 V2 专用的埋点通道。
+   *
+   * BEV-368：v1 固定阶段链遗留事件类型，随 BEV-372 起的自由 function-calling loop 已无
+   * 发射点（研究轮进度改由下方 research_turn_started/research_tool_started 等承载）。
+   * 类型本身保留不删——NDJSON 落盘/评测采集器仍可能读到历史数据里的 kind='research_round'。
    */
   | (RuntimeEventBase & { type: 'research_round' } & ResearchRoundMetrics)
   /**

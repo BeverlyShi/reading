@@ -38,6 +38,7 @@ import {
 import { actionIdFor, fnv1a } from '../actionId';
 import { ACTION_TIMEOUT_MS, TRANSCRIPT_RESULT_MAX_CHARS } from '../limits';
 import { extractPassages } from '../passageExtract';
+import { traceV2ToolGate } from '../../traceAdapter';
 import { canonicalizeUrl } from './canonicalUrl';
 import { GENERIC_REJECTION_MESSAGES } from './toolGate';
 import {
@@ -169,11 +170,16 @@ export async function executeReadPage(
       status: 'rejected',
       errorCode: 'not_readable',
     });
-    return rejectedResult(
-      call.toolUseId,
-      'not_readable',
-      await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId),
-    );
+    const notReadableBudget = await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId);
+    traceV2ToolGate(researchSessionId, turnIndex, {
+      tool: 'read_page',
+      query: aliasRaw,
+      verdict: 'not_readable',
+      budgetConsumed: false,
+      remainingBudget: notReadableBudget,
+      actionId: rawActionId,
+    });
+    return rejectedResult(call.toolUseId, 'not_readable', notReadableBudget);
   }
 
   const facts = candidate.sourceFacts as {
@@ -208,12 +214,21 @@ export async function executeReadPage(
         errorCode: 'duplicate_url',
       });
       const dupCandidates = await deps.registry.candidatesByAction(dup.actionId);
+      const dupBudget = await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId);
+      traceV2ToolGate(researchSessionId, turnIndex, {
+        tool: 'read_page',
+        query: canonicalUrl,
+        verdict: 'duplicate_url',
+        budgetConsumed: false,
+        remainingBudget: dupBudget,
+        actionId,
+      });
       return {
         toolUseId: call.toolUseId,
         status: 'ok',
         rejection: { code: 'duplicate_url', message: GENERIC_REJECTION_MESSAGES.duplicate_url },
         candidates: dupCandidates.map(toModelCandidate),
-        budgetRemaining: await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId),
+        budgetRemaining: dupBudget,
       };
     }
 
@@ -231,11 +246,16 @@ export async function executeReadPage(
         status: 'rejected',
         errorCode: 'budget_exhausted',
       });
-      return rejectedResult(
-        call.toolUseId,
-        'budget_exhausted',
-        await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId),
-      );
+      const exhaustedBudget = await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId);
+      traceV2ToolGate(researchSessionId, turnIndex, {
+        tool: 'read_page',
+        query: canonicalUrl,
+        verdict: 'budget_exhausted',
+        budgetConsumed: false,
+        remainingBudget: exhaustedBudget,
+        actionId,
+      });
+      return rejectedResult(call.toolUseId, 'budget_exhausted', exhaustedBudget);
     }
 
     // ── claim ──
@@ -248,6 +268,13 @@ export async function executeReadPage(
       queryFingerprint: canonicalUrl,
       targetRefs: [],
       status: 'running',
+    });
+    traceV2ToolGate(researchSessionId, turnIndex, {
+      tool: 'read_page',
+      query: canonicalUrl,
+      verdict: 'pass',
+      budgetConsumed: true,
+      actionId,
     });
   }
 

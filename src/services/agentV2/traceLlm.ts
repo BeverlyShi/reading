@@ -6,12 +6,12 @@
  *
  * 只包默认（真实网络）路径：测试传入的桩 completion 不经过这里，单测不吃 console 噪音。
  * console / 落盘复用 aiChatTrace 的同名函数——开关（window.__chatTrace /
- * __chatTraceDetail）、console 格式、NDJSON kind（context/usage/timing）与 V1 完全一致，
- * 评测采集器无需分链路适配。
+ * __chatTraceDetail）、console 格式、NDJSON kind（context/usage/timing/llm_output）与 V1
+ * 完全一致，评测采集器无需分链路适配。
  */
 
 import type { ChatResult, LlmMessage } from '../llm/types';
-import { traceContext, traceTiming, traceUsage } from '../aiChatTrace';
+import { traceContext, traceLlmOutput, traceTiming, traceUsage } from '../aiChatTrace';
 
 type Run = () => Promise<ChatResult>;
 
@@ -31,6 +31,7 @@ export async function withLlmTrace(
     const result = await run();
     traceTiming(label, performance.now() - started);
     traceUsage(label, result.usage);
+    traceLlmOutput(label, result);
     return result;
   } catch (error) {
     traceTiming(`${label}（失败）`, performance.now() - started);

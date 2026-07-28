@@ -17,14 +17,30 @@ import {
   type ResearchSessionV2,
   type ResearcherLoopOutcome,
   type ResolvedScope,
+  type TranscriptEntry,
   type TranscriptToolCall,
 } from '../protocol';
 import { emitRuntimeEvent } from '../runtimeEvents';
+import { traceV2Transcript } from '../traceAdapter';
 import { renderSearchToolResult, renderStructuredRejection } from './loopMessages';
 import { buildBeginResearchToolResult } from './toolDefinitions';
 import { executeSearchTurn } from './toolExecutor';
 import { GENERIC_REJECTION_MESSAGES } from './tools/toolGate';
 import type { LoopCtx, ResearcherLoopDeps } from './loopTypes';
+
+/**
+ * upsertTranscriptEntry + 同缝打点（BEV-368）：landTurn 写入的每条 transcript entry 都是
+ * 「新写入」（即便 resume 重放同一轮，upsert 本身幂等覆盖为同值），只在这一个函数落点即可
+ * 覆盖 assistant/tool_result 两类记录，不必在四个调用点分别插入。
+ */
+async function upsertAndTrace(
+  deps: ResearcherLoopDeps,
+  sessionId: string,
+  entry: TranscriptEntry,
+): Promise<void> {
+  await deps.transcript.upsertTranscriptEntry(sessionId, entry);
+  traceV2Transcript(sessionId, entry);
+}
 
 const KNOWN_RESEARCH_TOOLS = new Set(['search_books', 'search_web', 'read_page', 'submit_answer', 'begin_research']);
 
@@ -67,7 +83,7 @@ async function writeRejection(
   call: OrdinalCall,
   code: 'unknown_tool' | 'research_ended',
 ): Promise<void> {
-  await deps.transcript.upsertTranscriptEntry(sessionId, {
+  await upsertAndTrace(deps, sessionId, {
     kind: 'tool_result',
     turnIndex,
     ordinal: call.ordinal,
@@ -138,7 +154,7 @@ async function landResearchCalls(
       sourceConstraint: session.contract.sourceConstraint,
       budget: session.budgetLimits,
     });
-    await deps.transcript.upsertTranscriptEntry(sessionId, {
+    await upsertAndTrace(deps, sessionId, {
       kind: 'tool_result',
       turnIndex,
       ordinal: beginResearchCall.ordinal,
@@ -180,7 +196,7 @@ async function landResearchCalls(
       const call = pendingSearchCalls[i];
       const result = results[i];
       newCandidates += result.candidates.length;
-      await deps.transcript.upsertTranscriptEntry(sessionId, {
+      await upsertAndTrace(deps, sessionId, {
         kind: 'tool_result',
         turnIndex,
         ordinal: call.ordinal,
@@ -219,7 +235,7 @@ export async function landTurn(input: LandTurnInput): Promise<LandResult> {
   const { ctx, session, turnIndex, text, fullToolCalls, workToolUseIds } = input;
   const sessionId = session.researchSessionId;
 
-  await ctx.deps.transcript.upsertTranscriptEntry(sessionId, {
+  await upsertAndTrace(ctx.deps, sessionId, {
     kind: 'assistant',
     turnIndex,
     ordinal: 0,
