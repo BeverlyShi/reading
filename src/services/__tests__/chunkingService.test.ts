@@ -189,6 +189,25 @@ describe('buildChunksFromSectionedSentences', () => {
     assertChunkInvariants(sentences, result);
   });
 
+  it('code review #11：连续 3 个过短前置 section + 正文 → 不产出低于阈值的碎块', () => {
+    // 正文用多句 200 字组成（现实中的正文本就是多句拼接，而非单句超长文本——
+    // 单句本身超过 maxChunkChars 时，长度切分会在句子粒度上强制断开，与本条
+    // 回归测试要验证的"section 合并"逻辑无关，是另一回事）
+    const sentences = [
+      makeSentence(0, repeatChars('a', 50), 0), // 扉页
+      makeSentence(1, repeatChars('b', 50), 1), // 献词
+      makeSentence(2, repeatChars('c', 50), 2), // 题记
+      ...Array.from({ length: 10 }, (_, i) => makeSentence(3 + i, repeatChars('d', 200), 3)), // 正文 2000 字
+    ];
+    const result = buildChunksFromSectionedSentences(sentences, 'book1', 'cc_book1_000');
+
+    // 前三个过短 section 应被正文首块吸收（而非合并出一个 150 字的碎块）
+    const shortChunk = result.paragraphChunks.find((c) => c.charCount < 300);
+    expect(shortChunk).toBeUndefined();
+    expect(result.paragraphChunks[0].text.startsWith('a'.repeat(50))).toBe(true);
+    assertChunkInvariants(sentences, result);
+  });
+
   it('全部 sectionIndex 为 undefined → 视为单一 section（防御分组）', () => {
     const sentences = [
       makeSentence(0, repeatChars('a', 200)),
@@ -249,7 +268,9 @@ describe('isTextHeadingLine 白名单', () => {
     '# 标题',
     '第三章 巨变',
     '1.2 方法',
+    '1.准备',
     '一、背景',
+    '三、总结',
     '（三）总结',
     'Chapter 12',
     'CHAPTER TWELVE',
@@ -261,6 +282,10 @@ describe('isTextHeadingLine 白名单', () => {
     '好的谢谢你',
     '嗯。',
     '第三章。',
+    // code review #9：数字开头 + 空格间隔的普通陈述句/步骤说明，不应误判为编号标题
+    '1 准备材料',
+    '12 月的销售额上涨了不少',
+    '5 分钟后取出',
   ];
 
   it.each(positives)('命中: %s', (line) => {

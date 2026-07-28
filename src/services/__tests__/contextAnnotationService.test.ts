@@ -140,6 +140,43 @@ describe('annotateBookChunks', () => {
     expect(invokeMock).not.toHaveBeenCalled();
   });
 
+  it('embedKey 为空时打印明确日志（不与"注释完成"混在一起），不调用重嵌入', async () => {
+    routeSelect(
+      [{ id: 'p1', chapter_chunk_id: CHAPTER_ID, text: '第一段', seq: 0 }],
+      ['第一段'],
+    );
+    chatCompleteMock.mockResolvedValue(chatResult('本段出自《测试书》第一章，讨论……'));
+    getSiliconflowKeyMock.mockResolvedValue('');
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+
+    const result = await annotateBookChunks(BOOK_ID);
+
+    expect(result).toEqual({ ok: 1, fail: 0 });
+    expect(embedChapterChunksMock).not.toHaveBeenCalled();
+    expect(infoSpy.mock.calls.some((args) => String(args[0]).includes('无 siliconflow key，本次仅写注释不重嵌入'))).toBe(true);
+    infoSpy.mockRestore();
+  });
+
+  it('章级重嵌入返回 fail>0 时计入 embedFail 并 warn，不再被完全吞掉', async () => {
+    routeSelect(
+      [{ id: 'p1', chapter_chunk_id: CHAPTER_ID, text: '第一段', seq: 0 }],
+      ['第一段'],
+    );
+    chatCompleteMock.mockResolvedValue(chatResult('本段出自《测试书》第一章，讨论……'));
+    getSiliconflowKeyMock.mockResolvedValue('sk-test');
+    embedChapterChunksMock.mockResolvedValue({ ok: 0, fail: 1 });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const result = await annotateBookChunks(BOOK_ID);
+
+    // 注释本身成功，embed 失败不影响 annotate 计数，但需在日志中体现
+    expect(result).toEqual({ ok: 1, fail: 0 });
+    expect(embedChapterChunksMock).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls.some((args) => String(args[0]).includes('重嵌入部分失败'))).toBe(true);
+    expect(warnSpy.mock.calls.some((args) => String(args[0]).includes('重嵌入完成：成功 0 / 失败 1'))).toBe(true);
+    warnSpy.mockRestore();
+  });
+
   it('混合状态：章全文含全部 chunk，仅对 context_text IS NULL 的 chunk 调用 LLM', async () => {
     // 章内 3 个 chunk：seq1 已注释（不在 pending 里），seq0/seq2 待注释
     routeSelect(

@@ -120,17 +120,17 @@ export function buildChunksFromSectionedSentences(
   const isShortSection = (group: Sentence[]): boolean =>
     sectionChars(group) < CHUNK_CONFIG.minChunkChars;
 
-  // 2. section 合并：首个 section 过短且无前可并 → 并入下一个
-  const workingGroups = groups.slice();
-  if (workingGroups.length > 1 && isShortSection(workingGroups[0])) {
-    workingGroups[1] = workingGroups[0].concat(workingGroups[1]);
-    workingGroups.shift();
-  }
-  // 其余过短 section 并入前一个
+  // 2. section 合并：短 section（<minChunkChars）向前并入已累积的上一个 mergedGroup；
+  //  若合并后累计仍然过短，继续吸收下一个 section，而不是合并一次就停止判断——否则
+  //  连续 3+ 个过短的前置 section（EPUB 扉页/献词/题记各自成节的常见场景）会产出一个
+  //  明显低于阈值的碎块（code review #11）。首个 section 过短且无前可并的情况也统一
+  //  由这个循环覆盖：mergedGroups 为空时当前 group 直接入列，下一个 group 一来就会
+  //  因「上一个已入列的 group 过短」而被并入，等价于原来的"并入下一个"特殊分支。
   const mergedGroups: Sentence[][] = [];
-  for (const group of workingGroups) {
-    if (isShortSection(group) && mergedGroups.length > 0) {
-      mergedGroups[mergedGroups.length - 1] = mergedGroups[mergedGroups.length - 1].concat(group);
+  for (const group of groups) {
+    const last = mergedGroups[mergedGroups.length - 1];
+    if (last && (isShortSection(last) || isShortSection(group))) {
+      mergedGroups[mergedGroups.length - 1] = last.concat(group);
     } else {
       mergedGroups.push(group);
     }
@@ -263,7 +263,11 @@ export function isTextHeadingLine(line: string): boolean {
   // ② 中文章节序号：第X章/节/回/部/篇/讲
   if (/^第[一二三四五六七八九十百千0-9]+[章节回部篇讲]/.test(text)) return true;
   // ③ 编号标题：1. / 1.2 / 一、 / （三） / Chapter 12 等
-  if (/^\d+(\.\d+)*[.、\s]/.test(text)) return true;
+  // code review #9：原正则用 [.、\s] 收尾，"数字+任意空白"即命中，把 "1 准备材料"
+  // "12 月的销售额上涨了不少" "5 分钟后取出" 这类数字开头的普通陈述句误判为标题。
+  // 收紧为"点/顿号紧跟数字"（不含空格分隔）；"1.2 方法"这类多级编号仍可匹配——
+  // 正则回溯会在 "1.2" 内部找到 "1." 这个合法前缀（即便后面跟空格），无需额外分支。
+  if (/^\d+(\.\d+)*[.、]/.test(text)) return true;
   if (/^[一二三四五六七八九十]+、/.test(text)) return true;
   if (/^[（(][一二三四五六七八九十0-9]+[）)]/.test(text)) return true;
   if (/^(chapter|part|section)\s+\d+/i.test(text)) return true;

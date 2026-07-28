@@ -49,8 +49,13 @@ function protectDecimalPoints(text: string): string {
  * - 优先并入前一句（在同一序列内向后扩展前一句）
  * - 若开头就是短句（没有前一句可并），则并入后一句
  * DOM 路径与纯文本路径共用此逻辑，保证行为一致。
+ *
+ * code review #8：合并双方 sectionIndex 不同时不合并——新章节标题后紧跟的短句
+ * （如「是的。」）不能被吞并进上一节最后一句，否则下游按 sectionIndex 分组时会把
+ * 新章节内容错误划进上一章节的 chunk，污染边界。短句宁可单独成句，交给后续
+ * minChunkChars 层面的合并处理。
  */
-function mergeShortMatches<T extends { text: string }>(
+function mergeShortMatches<T extends { text: string; sectionIndex: number }>(
   matches: T[],
   concat: (prev: T, next: T) => T,
 ): T[] {
@@ -58,15 +63,20 @@ function mergeShortMatches<T extends { text: string }>(
 
   const result: T[] = [];
   for (const m of matches) {
-    if (m.text.length < MIN_SENTENCE_LEN && result.length > 0) {
-      result[result.length - 1] = concat(result[result.length - 1], m);
+    const prev = result[result.length - 1];
+    if (m.text.length < MIN_SENTENCE_LEN && prev && prev.sectionIndex === m.sectionIndex) {
+      result[result.length - 1] = concat(prev, m);
     } else {
       result.push(m);
     }
   }
 
-  // 开头连续短句：没有前一句可并，向后并入
-  while (result.length > 1 && result[0].text.length < MIN_SENTENCE_LEN) {
+  // 开头连续短句：没有前一句可并，向后并入（同样要求同 sectionIndex）
+  while (
+    result.length > 1 &&
+    result[0].text.length < MIN_SENTENCE_LEN &&
+    result[0].sectionIndex === result[1].sectionIndex
+  ) {
     const merged = concat(result[0], result[1]);
     result.splice(0, 2, merged);
   }

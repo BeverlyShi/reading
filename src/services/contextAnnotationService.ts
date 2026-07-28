@@ -124,8 +124,13 @@ export async function annotateBookChunks(bookId: string): Promise<{ ok: number; 
     }
 
     const embedKey = await getSiliconflowKey();
+    if (!embedKey) {
+      console.info(`[annotate] book=${bookId} 无 siliconflow key，本次仅写注释不重嵌入`);
+    }
     let totalOk = 0;
     let totalFail = 0;
+    let embedOk = 0;
+    let embedFail = 0;
 
     // 章间串行
     for (const [chapterChunkId, chunksToAnnotate] of groups) {
@@ -180,7 +185,12 @@ export async function annotateBookChunks(bookId: string): Promise<{ ok: number; 
             [chapterChunkId],
           );
           try {
-            await embedChapterChunks(freshRows.map(rowToParagraphChunk), embedKey);
+            const embedCounters = await embedChapterChunks(freshRows.map(rowToParagraphChunk), embedKey);
+            embedOk += embedCounters.ok;
+            embedFail += embedCounters.fail;
+            if (embedCounters.fail > 0) {
+              console.warn(`[annotate] 章 ${chapterChunkId} 重嵌入部分失败：成功 ${embedCounters.ok} / 失败 ${embedCounters.fail} 个 chunk`);
+            }
           } catch (e) {
             console.warn(`[annotate] 章 ${chapterChunkId} 重嵌入异常（后续可由 backfill 补齐）:`, e);
           }
@@ -195,6 +205,11 @@ export async function annotateBookChunks(bookId: string): Promise<{ ok: number; 
       console.warn(`[annotate] book=${bookId} 注释完成：成功 ${totalOk} / 失败 ${totalFail} 个 chunk`);
     } else {
       console.info(`[annotate] book=${bookId} 注释完成：成功 ${totalOk} 个 chunk`);
+    }
+    if (embedFail > 0) {
+      console.warn(`[annotate] book=${bookId} 重嵌入完成：成功 ${embedOk} / 失败 ${embedFail} 个 chunk`);
+    } else if (embedOk > 0) {
+      console.info(`[annotate] book=${bookId} 重嵌入完成：成功 ${embedOk} 个 chunk`);
     }
     return { ok: totalOk, fail: totalFail };
   } catch (e) {

@@ -25,7 +25,7 @@ vi.mock('../embeddingService', () => ({
 
 vi.mock('../rerankService', () => ({ rerankDocuments: vi.fn().mockResolvedValue([]) }));
 
-import { rrfMerge, searchSimilarChunks } from '../semanticSearchService';
+import { rrfMerge, searchSimilarChunks, searchAcrossBooks } from '../semanticSearchService';
 
 function paragraphRow(id: string, bookId: string, seq = 0) {
   return {
@@ -124,6 +124,94 @@ describe('searchSimilarChunks · 直读分流与混合召回', () => {
     expect(ftsHit?.ftsRank).toBeGreaterThan(0);
   });
 
+  it('code review #5：getBookIndexedChars 查询抛错时不影响正常检索（按未知处理，不直读）', async () => {
+    selectMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('SUM(char_count)')) throw new Error('table not ready');
+      if (sql.includes('FROM paragraph_chunks p')) {
+        return [paragraphRow('v1', 'bCharsErr'), paragraphRow('f1', 'bCharsErr')];
+      }
+      return [];
+    });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'search_similar_chunks') {
+        return { results: [{ chunkId: 'v1', score: 0.9 }], skipped: 0 };
+      }
+      if (cmd === 'search_chunks_fts') {
+        return { results: [{ chunkId: 'f1', score: 2.5 }] };
+      }
+      throw new Error(`unexpected invoke ${cmd}`);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const hits = await searchSimilarChunks('bCharsErr', '查询词', 5);
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('查询已索引字数失败'), expect.anything());
+    // 未被误判为直读，走了正常检索路径（调用了 search_similar_chunks）
+    expect(invokeMock).toHaveBeenCalledWith('search_similar_chunks', expect.objectContaining({ bookId: 'bCharsErr' }));
+    expect(hits.map(h => h.chunk.id)).toEqual(expect.arrayContaining(['v1', 'f1']));
+    warn.mockRestore();
+  });
+
+  it('code review #6：精排时向量候选数取 RERANK_CANDIDATES（30），BM25 仍是 HYBRID_CAND_K（20）', async () => {
+    selectMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('SUM(char_count)')) return [{ total: 50_000 }];
+      if (sql.includes('FROM paragraph_chunks p')) return [paragraphRow('v1', 'bRerankCand')];
+      return [];
+    });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'search_similar_chunks') return { results: [{ chunkId: 'v1', score: 0.9 }], skipped: 0 };
+      if (cmd === 'search_chunks_fts') return { results: [] };
+      throw new Error(`unexpected invoke ${cmd}`);
+    });
+
+    await searchSimilarChunks('bRerankCand', '查询词', 5, { rerank: true });
+
+    expect(invokeMock).toHaveBeenCalledWith('search_similar_chunks', expect.objectContaining({ topK: 30 }));
+    expect(invokeMock).toHaveBeenCalledWith('search_chunks_fts', expect.objectContaining({ topK: 20 }));
+  });
+
+  it('code review #6：非精排时向量候选数至少覆盖 topK（topK 大于 HYBRID_CAND_K 时不缩水）', async () => {
+    selectMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('SUM(char_count)')) return [{ total: 50_000 }];
+      if (sql.includes('FROM paragraph_chunks p')) return [paragraphRow('v1', 'bBigTopK')];
+      return [];
+    });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'search_similar_chunks') return { results: [{ chunkId: 'v1', score: 0.9 }], skipped: 0 };
+      if (cmd === 'search_chunks_fts') return { results: [] };
+      throw new Error(`unexpected invoke ${cmd}`);
+    });
+
+    await searchSimilarChunks('bBigTopK', '查询词', 25);
+
+    expect(invokeMock).toHaveBeenCalledWith('search_similar_chunks', expect.objectContaining({ topK: 25 }));
+  });
+
+  it('code review #7：BM25-only 命中 score 置 0（不冒充 cosine），fusedRank 按融合序记录', async () => {
+    selectMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('SUM(char_count)')) return [{ total: 50_000 }];
+      if (sql.includes('FROM paragraph_chunks p')) {
+        return [paragraphRow('v1', 'bFusedRank'), paragraphRow('f1', 'bFusedRank')];
+      }
+      return [];
+    });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'search_similar_chunks') return { results: [{ chunkId: 'v1', score: 0.9 }], skipped: 0 };
+      if (cmd === 'search_chunks_fts') return { results: [{ chunkId: 'f1', score: 2.5 }] };
+      throw new Error(`unexpected invoke ${cmd}`);
+    });
+
+    const hits = await searchSimilarChunks('bFusedRank', '查询词', 5);
+
+    const vHit = hits.find(h => h.chunk.id === 'v1');
+    const fHit = hits.find(h => h.chunk.id === 'f1');
+    expect(vHit?.score).toBe(0.9);
+    expect(fHit?.score).toBe(0); // 不再冒充 cosine
+    expect(fHit?.ftsRank).toBeGreaterThan(0);
+    expect(vHit?.fusedRank).toBeTypeOf('number');
+    expect(fHit?.fusedRank).toBeTypeOf('number');
+  });
+
   it('search_chunks_fts 失败时降级为纯向量结果', async () => {
     selectMock.mockImplementation(async (sql: string) => {
       if (sql.includes('SUM(char_count)')) return [{ total: 50_000 }];
@@ -149,6 +237,69 @@ describe('searchSimilarChunks · 直读分流与混合召回', () => {
     expect(hits[0].chunk.id).toBe('v1');
     expect(hits[0].score).toBe(0.9);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('BM25 检索失败'), expect.anything());
+    warn.mockRestore();
+  });
+});
+
+describe('searchAcrossBooks · 跨书 fusedRank 排序与容错', () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    selectMock.mockReset();
+    embedQueryMock.mockClear();
+    getSiliconflowKeyMock.mockClear();
+  });
+
+  it('code review #7：跨书按 fusedRank 升序排列，同名次按 score 降序兜底（向量命中排 BM25-only 命中之前）', async () => {
+    selectMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('SUM(char_count)')) return [{ total: 50_000 }];
+      if (sql.includes('FROM paragraph_chunks p')) {
+        return [paragraphRow('vA', 'bookA'), paragraphRow('fB', 'bookB')];
+      }
+      return [];
+    });
+    invokeMock.mockImplementation(async (cmd: string, args: any) => {
+      if (cmd === 'search_similar_chunks') {
+        if (args.bookId === 'bookA') return { results: [{ chunkId: 'vA', score: 0.9 }], skipped: 0 };
+        return { results: [], skipped: 0 }; // bookB 向量无命中
+      }
+      if (cmd === 'search_chunks_fts') {
+        if (args.bookId === 'bookB') return { results: [{ chunkId: 'fB', score: 3.0 }] };
+        return { results: [] }; // bookA BM25 无命中
+      }
+      throw new Error(`unexpected invoke ${cmd}`);
+    });
+
+    const hits = await searchAcrossBooks(['bookA', 'bookB'], '查询词', 8);
+
+    // vA（bookA 内 fusedRank=0，唯一候选）与 fB（bookB 内 fusedRank=0，唯一候选）同名次，
+    // 按 score 降序兜底：vA（cosine 0.9）应排在 fB（BM25-only，score 置 0）之前。
+    expect(hits.map(h => h.chunk.id)).toEqual(['vA', 'fB']);
+    const vHit = hits.find(h => h.chunk.id === 'vA');
+    const fHit = hits.find(h => h.chunk.id === 'fB');
+    expect(vHit?.fusedRank).toBe(0);
+    expect(fHit?.fusedRank).toBe(0);
+    expect(fHit?.score).toBe(0);
+    expect(fHit?.ftsRank).toBeGreaterThan(0);
+  });
+
+  it('code review #5：某本书已索引字数查询失败不拖累整体跨书检索（按未知处理，不算短书直读）', async () => {
+    selectMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('SUM(char_count)')) throw new Error('table not ready');
+      if (sql.includes('FROM paragraph_chunks p')) {
+        return [paragraphRow('vA', 'bookErrA')];
+      }
+      return [];
+    });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'search_similar_chunks') return { results: [{ chunkId: 'vA', score: 0.8 }], skipped: 0 };
+      if (cmd === 'search_chunks_fts') return { results: [] };
+      throw new Error(`unexpected invoke ${cmd}`);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const hits = await searchAcrossBooks(['bookErrA'], '查询词', 8);
+
+    expect(hits.map(h => h.chunk.id)).toEqual(['vA']);
     warn.mockRestore();
   });
 });
