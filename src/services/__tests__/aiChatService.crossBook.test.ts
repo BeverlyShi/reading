@@ -277,7 +277,7 @@ describe('二期 · defineTools 跨书 & formatCrossBookResult', () => {
 
   it('formatCrossBookResult：每段带各自书名', () => {
     const mk = (id: string, bookId: string, text: string) => ({
-      chunk: { id, bookId, chapterChunkId: 'cc', text, charCount: text.length, cfiStart: null, cfiEnd: null, seq: 0 },
+      chunk: { id, bookId, chapterChunkId: 'cc', text, charCount: text.length, cfiStart: null, cfiEnd: null, seq: 0, contextText: null },
       score: 0.9,
     });
     const out = formatCrossBookResult(

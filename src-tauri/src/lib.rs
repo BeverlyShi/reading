@@ -536,6 +536,75 @@ async fn backfill_chunk_fts(
     Ok(inserted)
 }
 
+// ── BEV-377 第三步：上下文注释（Contextual Retrieval）落库 ───────────────────
+// context_text 由前端 contextAnnotationService 逐章调 LLM 生成，这里只管落库：
+// 写 paragraph_chunks.context_text，并同步刷新 chunk_fts.tokens（若表已就绪）——
+// 三路索引（embedding/FTS/rerank）统一以 context_text + 原 text 参与检索。
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChunkContextInput {
+    chunk_id: String,
+    book_id: String,
+    context_text: String,
+}
+
+/// 批量写入 chunk 的上下文注释（单事务逐条），命令与测试共用（避免逻辑漂移，同
+/// search_similar_in_pool 口径）：
+/// 1. UPDATE paragraph_chunks.context_text
+/// 2. chunk_fts 已就绪时，取该行原 text 与新 context_text 拼接重新分词，UPDATE tokens
+async fn update_chunk_contexts_in_pool(
+    pool: &sqlx::SqlitePool,
+    items: &[ChunkContextInput],
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+
+    let fts_available = chunk_fts_table_exists(&mut tx).await?;
+
+    for item in items {
+        sqlx::query("UPDATE paragraph_chunks SET context_text = ?1 WHERE id = ?2")
+            .bind(&item.context_text)
+            .bind(&item.chunk_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        if fts_available {
+            let row = sqlx::query("SELECT text FROM paragraph_chunks WHERE id = ?1")
+                .bind(&item.chunk_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Some(row) = row {
+                let text: String = row.get("text");
+                let tokens = fts::fts_tokenize(&format!("{}\n{}", item.context_text, text));
+                sqlx::query("UPDATE chunk_fts SET tokens = ?1 WHERE chunk_id = ?2")
+                    .bind(tokens)
+                    .bind(&item.chunk_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn update_chunk_contexts_batch(
+    db_instances: State<'_, DbInstances>,
+    items: Vec<ChunkContextInput>,
+) -> Result<(), String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+
+    let DbPool::Sqlite(pool) = db;
+    update_chunk_contexts_in_pool(pool, &items).await
+}
+
 // ── BEV-295：簇向量（cluster_embeddings）写入与检索 ──────────────────────────
 // 落位两阶段「召回 → 精判」的阶段一。与 chunk_embeddings 同一套 vector:: 编解码，
 // 但表访问独立（每种实体一张向量表的既有模式，参照 kg_node_embeddings）。
@@ -1398,6 +1467,7 @@ pub fn run() {
             search_similar_chunks,
             search_chunks_fts,
             backfill_chunk_fts,
+            update_chunk_contexts_batch,
             write_cluster_embeddings_batch,
             search_similar_clusters,
             fork_canvas_node,
@@ -1676,6 +1746,96 @@ mod storage_tests {
         let q = vec![1.0f32, 0.0, 0.0];
         let r = search_similar_in_pool(&pool, "b1", &q, 0).await.unwrap();
         assert_eq!(r.results.len(), 0);
+    }
+}
+
+/// BEV-377 第三步：update_chunk_contexts_batch 落库 + chunk_fts 同步刷新。
+#[cfg(test)]
+mod chunk_context_tests {
+    use super::*;
+    use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+    use sqlx::Row;
+
+    const SCHEMA: &str = r#"
+        CREATE TABLE books (id TEXT PRIMARY KEY);
+        CREATE TABLE chapter_chunks (
+            id TEXT PRIMARY KEY,
+            book_id TEXT NOT NULL,
+            FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+        );
+        CREATE TABLE paragraph_chunks (
+            id TEXT PRIMARY KEY,
+            book_id TEXT NOT NULL,
+            chapter_chunk_id TEXT NOT NULL,
+            text TEXT NOT NULL,
+            context_text TEXT,
+            FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+            FOREIGN KEY (chapter_chunk_id) REFERENCES chapter_chunks(id) ON DELETE CASCADE
+        );
+        CREATE VIRTUAL TABLE chunk_fts USING fts5(tokens, chunk_id UNINDEXED, book_id UNINDEXED);
+    "#;
+
+    async fn setup() -> SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql(SCHEMA).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO books (id) VALUES ('b1')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO chapter_chunks (id, book_id) VALUES ('c1', 'b1')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO paragraph_chunks (id, book_id, chapter_chunk_id, text) VALUES ('p1', 'b1', 'c1', '英伟达的CUDA生态很强')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO chunk_fts (tokens, chunk_id, book_id) VALUES (?, 'p1', 'b1')")
+            .bind(fts::fts_tokenize("英伟达的CUDA生态很强"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn writes_context_text_and_refreshes_fts_tokens() {
+        let pool = setup().await;
+
+        update_chunk_contexts_in_pool(
+            &pool,
+            &[ChunkContextInput {
+                chunk_id: "p1".to_string(),
+                book_id: "b1".to_string(),
+                context_text: "本段出自《测试书》第一章，讨论英伟达在人工智能领域的布局".to_string(),
+            }],
+        )
+        .await
+        .unwrap();
+
+        let row = sqlx::query("SELECT context_text FROM paragraph_chunks WHERE id = 'p1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let context_text: String = row.get("context_text");
+        assert_eq!(
+            context_text,
+            "本段出自《测试书》第一章，讨论英伟达在人工智能领域的布局"
+        );
+
+        let fts_row = sqlx::query("SELECT tokens FROM chunk_fts WHERE chunk_id = 'p1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let tokens: String = fts_row.get("tokens");
+        assert!(tokens.contains("人工智能"), "tokens={tokens:?}");
+        assert!(tokens.contains("cuda"), "tokens={tokens:?}");
     }
 }
 

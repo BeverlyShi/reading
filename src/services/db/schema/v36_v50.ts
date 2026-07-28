@@ -583,4 +583,16 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(tokens, chunk_id UNINDEXED, book_id UNINDEXED);
     `,
   },
+  {
+    // v55: BEV-377 第三步——上下文注释（Contextual Retrieval）本体。paragraph_chunks
+    // 追加 context_text：LLM 逐 chunk 生成的 50~100 字定位上下文（章节位置 + 指代消解），
+    // embedding/FTS/rerank 三路索引一律拼 `context_text + text` 参与，展示/引用仍只用原 text。
+    // 纯 ALTER ADD COLUMN（沿用 v34 口径）：存量行 context_text 为 NULL，由主题工作台入口
+    // （ensureBooksIndexed → contextAnnotationService.annotateBookChunks）后台渐进补齐，
+    // 不阻塞任何现有读写路径。
+    version: 55,
+    sql: `
+      ALTER TABLE paragraph_chunks ADD COLUMN context_text TEXT;
+    `,
+  },
 ];

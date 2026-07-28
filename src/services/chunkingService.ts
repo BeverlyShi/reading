@@ -226,6 +226,7 @@ function buildChunkRecord(
     cfiStart: chunkSentences[0]?.cfiRange ?? null,
     cfiEnd: chunkSentences[chunkSentences.length - 1]?.cfiRange ?? null,
     seq,
+    contextText: null, // 新分块尚未注释；由主题工作台入口后台补齐（BEV-377 第三步）
   };
 }
 

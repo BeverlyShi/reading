@@ -15,7 +15,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from './env';
 import {
-  embedBatch, embedQuery, getSiliconflowKey, EMBEDDING_MODEL, EMBEDDING_DIM,
+  embedBatch, embedQuery, getSiliconflowKey, EMBEDDING_API_MODEL, EMBEDDING_DIM,
 } from './embeddingService';
 
 /** 召回候选数（精判 prompt 只喂这么多簇） */
@@ -58,7 +58,9 @@ async function writeEmbeddings(pairs: Array<{ id: string; vec: number[] }>): Pro
       clusterId: p.id,
       embedding: p.vec,
       dim: EMBEDDING_DIM,
-      model: EMBEDDING_MODEL,
+      // BEV-377 第三步：簇向量文本（clusterEmbedText）不含 chunk 级上下文注释，
+      // 落库模型标记用真实 API 模型名，不随 chunk_embeddings 的 EMBEDDING_MODEL 版本号走。
+      model: EMBEDDING_API_MODEL,
       createdAt: now,
     })),
   });

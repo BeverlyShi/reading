@@ -31,7 +31,9 @@ export type LlmTaskName =
   | 'category'        // 主题分类（lightweightAiService）
   | 'translate'       // 选区翻译（translationService）
   | 'summary'         // Agent V2 滚动摘要（agentV2/summary，BEV-362：套 Schema，flash 足够）
-  | 'transcriptClean'; // 转写清洗：补标点+分段（transcriptionService）
+  | 'transcriptClean' // 转写清洗：补标点+分段（transcriptionService）
+  | 'chunkContext';   // Contextual Retrieval 定位上下文生成（contextAnnotationService，BEV-377
+                       // 第三步：套模板短输出，flash 足够，靠 DeepSeek 前缀缓存控成本）
 
 export interface TaskModel {
   provider: 'deepseek';
@@ -60,6 +62,7 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   translate:       { provider: 'deepseek', model: FLASH },
   summary:         { provider: 'deepseek', model: FLASH },
   transcriptClean: { provider: 'deepseek', model: FLASH },
+  chunkContext:    { provider: 'deepseek', model: FLASH },
 };
 
 /** 抽取层 max_tokens：富节点 sections 更长，由 4096 上调留足空间（沿自原 deepseekModels） */

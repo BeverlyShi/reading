@@ -82,6 +82,7 @@ function rowToParagraphChunk(r: Record<string, unknown>): ParagraphChunk {
     cfiStart: (r.cfi_start as string | null) ?? null,
     cfiEnd: (r.cfi_end as string | null) ?? null,
     seq: (r.seq as number) ?? 0,
+    contextText: (r.context_text as string | null) ?? null,
   };
 }
 
@@ -92,7 +93,7 @@ function rowToParagraphChunk(r: Record<string, unknown>): ParagraphChunk {
 export async function fetchAllChunksOfBook(bookId: string): Promise<SemanticSearchHit[]> {
   const db = await getDb();
   const rows = await db.select<Record<string, unknown>[]>(
-    `SELECT p.id, p.book_id, p.chapter_chunk_id, p.text, p.char_count, p.cfi_start, p.cfi_end, p.seq, c.chapter_title, b.language
+    `SELECT p.id, p.book_id, p.chapter_chunk_id, p.text, p.char_count, p.cfi_start, p.cfi_end, p.seq, p.context_text, c.chapter_title, b.language
        FROM paragraph_chunks p
        LEFT JOIN chapter_chunks c ON p.chapter_chunk_id = c.id
        LEFT JOIN books b ON p.book_id = b.id
@@ -215,7 +216,7 @@ export async function searchSimilarChunks(
     // BEV-328：精排逻辑
     if (opts?.rerank && hits.length > 0) {
       try {
-        const texts = hits.map(h => h.chunk.text);
+        const texts = hits.map(h => h.chunk.contextText ? h.chunk.contextText + '\n' + h.chunk.text : h.chunk.text);
         const rerankScores = await rerankDocuments(text, texts);
 
         // 如果精排返回结果，附加分数并重新排序
@@ -348,7 +349,7 @@ export async function searchAcrossBooks(
     // BEV-328：精排逻辑
     if (opts?.rerank && hits.length > 0) {
       try {
-        const texts = hits.map(h => h.chunk.text);
+        const texts = hits.map(h => h.chunk.contextText ? h.chunk.contextText + '\n' + h.chunk.text : h.chunk.text);
         const rerankScores = await rerankDocuments(text, texts);
 
         // 如果精排返回结果
@@ -380,7 +381,7 @@ export async function fetchChunksById(
   const db = await getDb();
   const placeholders = ids.map((_, i) => `$${i + 1}`).join(', ');
   const rows = await db.select<Record<string, unknown>[]>(
-    `SELECT p.id, p.book_id, p.chapter_chunk_id, p.text, p.char_count, p.cfi_start, p.cfi_end, p.seq, c.chapter_title, b.language
+    `SELECT p.id, p.book_id, p.chapter_chunk_id, p.text, p.char_count, p.cfi_start, p.cfi_end, p.seq, p.context_text, c.chapter_title, b.language
        FROM paragraph_chunks p
        LEFT JOIN chapter_chunks c ON p.chapter_chunk_id = c.id
        LEFT JOIN books b ON p.book_id = b.id

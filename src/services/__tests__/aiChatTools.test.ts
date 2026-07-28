@@ -270,6 +270,7 @@ describe('routeSearch 与 fetchChunksById', () => {
         cfiStart: 'cfi1',
         cfiEnd: null,
         seq: 0,
+        contextText: null,
       });
 
       // 验证 chapterTitle 被正确提取
@@ -307,6 +308,7 @@ describe('routeSearch 与 fetchChunksById', () => {
         cfiStart: 'cfi1',
         cfiEnd: 'cfi2',
         seq: 0,
+        contextText: null,
       },
       score: 0.8,
       ...(rerankScore !== undefined ? { rerankScore } : {}),

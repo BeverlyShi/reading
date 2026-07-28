@@ -66,6 +66,17 @@ export async function migrate(db: Database): Promise<void> {
           }
           const message =
             error instanceof Error ? error.message : String(error);
+          // BEV-377 第三步：SQLite 的 ALTER TABLE ADD COLUMN 无 IF NOT EXISTS 语法。
+          // 版本被回退重放场景（见 migration.v52.test.ts：漂移修复测试人为把
+          // schema_version 拨回 51 后重跑 migrate()，51 之后的迁移全部重放一次）下，
+          // 若该列物理上已存在（前一次正常迁移已加过），会报 "duplicate column name"——
+          // 这是幂等冲突而非真实故障，视为该迁移已生效，推进版本号后继续，不中断迁移链。
+          if (/duplicate column name/i.test(message)) {
+            console.warn(`[migrate] v${m.version} 列已存在（重放场景），视为已应用: ${message}`);
+            await db.execute('UPDATE schema_version SET version = ?', [m.version]);
+            current = m.version;
+            continue;
+          }
           throw new Error(
             `Migration v${m.version} failed: ${message}`
           );

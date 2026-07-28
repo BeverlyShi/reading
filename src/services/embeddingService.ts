@@ -29,7 +29,15 @@ export function requireEmbeddingProxyUrl(): string {
   return EMBEDDING_PROXY_URL;
 }
 
-export const EMBEDDING_MODEL = 'BAAI/bge-m3';
+/** 硅基流动 API 实际接受的模型名（embedBatch 请求体用）。 */
+export const EMBEDDING_API_MODEL = 'BAAI/bge-m3';
+/**
+ * 落库/状态比对用的模型版本标记（BEV-377 第三步）：chunk 向量化文本已拼入
+ * context_text，语义与纯 bge-m3 向量不同，需可区分——`@ctx1` 后缀非真实 API
+ * 模型名，只用于 chunk_embeddings.model 落库与 indexingService 的存量重建判据。
+ * 换分块/换上下文注释策略时递增后缀，驱动全存量书重分块+重嵌入。
+ */
+export const EMBEDDING_MODEL = 'BAAI/bge-m3@ctx1';
 export const EMBEDDING_DIM = 1024;
 
 /**
@@ -126,7 +134,7 @@ export async function embedBatch(texts: string[], apiKey: string): Promise<numbe
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: EMBEDDING_MODEL,
+          model: EMBEDDING_API_MODEL,
           input: texts,
           encoding_format: 'float',
         }),
@@ -227,17 +235,20 @@ export async function embedChapterChunks(
   const payloads: ChunkEmbeddingPayload[] = [];
   let fail = 0;
 
+  // BEV-377 第三步：向量化文本 = context_text（若已注释）+ 原 text，检索索引统一口径
+  const embedTextOf = (c: ParagraphChunk) => (c.contextText ? `${c.contextText}\n${c.text}` : c.text);
+
   // 按字数预算分批，避免一次塞太多触发接口 400/413 导致整批失败
   const batches = batchByCharBudget(
     chunks,
-    (c) => c.text.length,
+    (c) => embedTextOf(c).length,
     EMBED_MAX_BATCH_CHARS,
     EMBED_MAX_BATCH_COUNT,
   );
 
   for (const slice of batches) {
     try {
-      const vectors = await embedBatch(slice.map((c) => c.text), apiKey);
+      const vectors = await embedBatch(slice.map(embedTextOf), apiKey);
       const now = Date.now();
       slice.forEach((c, idx) => {
         payloads.push({
@@ -320,12 +331,12 @@ export function createEmbeddingMounter(
 export async function findChunksMissingEmbedding(bookId: string): Promise<ParagraphChunk[]> {
   const db = await getDb();
   const rows = await db.select<Record<string, unknown>[]>(
-    `SELECT pc.id, pc.book_id, pc.chapter_chunk_id, pc.text, pc.char_count, pc.cfi_start, pc.cfi_end, pc.seq
+    `SELECT pc.id, pc.book_id, pc.chapter_chunk_id, pc.text, pc.char_count, pc.cfi_start, pc.cfi_end, pc.seq, pc.context_text
        FROM paragraph_chunks pc
        LEFT JOIN chunk_embeddings ce ON ce.chunk_id = pc.id
-      WHERE pc.book_id = $1 AND ce.chunk_id IS NULL
+      WHERE pc.book_id = $1 AND (ce.chunk_id IS NULL OR ce.model != $2)
       ORDER BY pc.chapter_chunk_id, pc.seq`,
-    [bookId],
+    [bookId, EMBEDDING_MODEL],
   );
   return rows.map((r) => ({
     id: r.id as string,
@@ -336,6 +347,7 @@ export async function findChunksMissingEmbedding(bookId: string): Promise<Paragr
     cfiStart: (r.cfi_start as string | null) ?? null,
     cfiEnd: (r.cfi_end as string | null) ?? null,
     seq: (r.seq as number) ?? 0,
+    contextText: (r.context_text as string | null) ?? null,
   }));
 }
 

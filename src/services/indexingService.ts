@@ -15,6 +15,12 @@
  * BEV-377 第二步：runBackfill 在补跑 embedding 之后，顺带补齐该书 chunk_fts（BM25 索引），
  * 覆盖「分块写入时 chunk_fts 表尚未迁移到位」的老库场景；失败静默降级，不影响向量补跑结果。
  *
+ * BEV-377 第三步：EMBEDDING_MODEL 现带版本号（如 @ctx1），标记「向量是否已拼上下文注释」。
+ * ensureBooksIndexed 据此驱动两类动作：① 存量书 embeddingModel 落后于当前版本 → 视为
+ * 需要重分块+重嵌入的全量重建（runPhase1，安全可重跑）；② 任何 phase1Done 的书后台渐进
+ * 触发 annotateBookChunks 补齐缺失的 context_text（内部含章级重嵌入，不阻塞、失败静默）。
+ * 注释补齐只挂在主题工作台批量入口，导入/阅读器单书路径（ensureBookIndexed）不触发。
+ *
  * 历史：原 useBookImportPipeline.ts 的核心逻辑纯搬家提取而来（BEV-300 向量化时机改造）。
  */
 
@@ -30,6 +36,7 @@ import {
   backfillBookEmbeddings,
   EMBEDDING_MODEL,
 } from './embeddingService';
+import { annotateBookChunks } from './contextAnnotationService';
 import {
   getMmBookStatus,
   markPhase1Done,
@@ -227,9 +234,20 @@ export async function ensureBooksIndexed(books: Book[]): Promise<void> {
           // transcript：正文由转写流程负责索引，跳过
           console.debug(`[ensureBooksIndexed] ${book.format}《${book.title}》缺 phase1，跳过（transcript 走转写流程）`);
         }
-      } else if (status.phase1Done && (status.embeddingStatus !== 'done' || status.embeddingModel !== EMBEDDING_MODEL)) {
+      } else if (status.embeddingModel && status.embeddingModel !== EMBEDDING_MODEL) {
+        // BEV-377 第三步：模型版本号落后——存量书全量重建（重分块+重嵌入），runPhase1 对
+        // 已索引书安全可重跑（按章先删后插）
+        await runPhase1(book);
+      } else if (status.embeddingStatus !== 'done' || status.embeddingModel !== EMBEDDING_MODEL) {
         // phase1 已完成但缺 embedding → 补跑
         await runBackfill(book.id);
+      }
+
+      // BEV-377 第三步：phase1 完成的书后台渐进补齐上下文注释（不 await，不阻塞遍历；
+      // annotateBookChunks 内部已含章级重嵌入，完成后无需额外触发）
+      const finalStatus = await getMmBookStatus(book.id);
+      if (finalStatus?.phase1Done) {
+        void annotateBookChunks(book.id);
       }
     } catch (e) {
       console.warn(`[ensureBooksIndexed] 处理 ${book.id} 异常:`, e);
