@@ -28,6 +28,7 @@ import {
   type ResearchSessionV2,
   type ResearcherLoopOutcome,
   type SearchCandidateRecord,
+  type SemanticReviewCheck,
   type SemanticReviewResult,
 } from './protocol';
 import { operationId, runIdempotentOperation } from './operation';
@@ -48,7 +49,7 @@ import { salvageDraftByExcerpts } from './answer/salvageDraftV2';
 import { validateAndPromoteCitations } from './research/citationPromotion';
 import { buildFallbackSummaryV2, buildFallbackSummaryV2FromCandidates } from './answer/fallbackSummaryV2';
 import { renderFinalAnswerV2 } from './answer/renderAnswerV2';
-import { normalizeCitationMarkers } from './answer/citations';
+import { normalizeCitationMarkers, replaceCitationMarkers } from './answer/citations';
 import { NoFallbackEvidenceError } from './answer/fallbackSummary';
 import {
   traceV2AnswerFinalize, traceV2AnswerGate, traceV2AnswerRepair, traceV2AnswerReview,
@@ -207,6 +208,35 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
     return undefined;
   }
 
+  /**
+   * BEV-360 复测修复：封闭复审（提示词已要求、但模型可能仍漏）不回带 claimExcerpt 时，
+   * 从更早的审查记录里按 code 借用——封闭复审只能重判 priorViolations 里的旧问题，
+   * 每个"仍未解决"项都对应某条带 excerpt 的原始 violation，借用在语义上是成立的。
+   * 借不到的项保持无 excerpt，由 salvage 的严格规则兜底（定位不全则不抢救）。
+   */
+  async function enrichChecksWithPriorExcerpts(
+    taskId: string,
+    fromAttempt: number,
+    checks: SemanticReviewCheck[],
+  ): Promise<SemanticReviewCheck[]> {
+    if (checks.every(check => check.claimExcerpt)) return checks;
+    const pool: SemanticReviewCheck[] = [];
+    for (let attempt = fromAttempt; attempt >= 0; attempt -= 1) {
+      const op = await services.repository.loadOperation(operationId(taskId, 'answer_review', attempt));
+      if (op?.status !== 'completed') continue;
+      assertSemanticReviewResult(op.result);
+      pool.push(...blockingChecksV2(op.result.checks).filter(check => check.claimExcerpt));
+    }
+    const used = new Set<string>();
+    return checks.map(check => {
+      if (check.claimExcerpt) return check;
+      const donor = pool.find(c => c.code === check.code && c.claimExcerpt && !used.has(c.claimExcerpt));
+      if (!donor?.claimExcerpt) return check;
+      used.add(donor.claimExcerpt);
+      return { ...check, claimExcerpt: donor.claimExcerpt };
+    });
+  }
+
   /** citable 候选 → compose 的证据输入（别名 + 来源摘要 + 引文原文，与 Reviewer 的 quote 同源） */
   function composeEvidenceOf(candidates: SearchCandidateRecord[]): ComposeV2Input['evidence'] {
     return [...candidates]
@@ -217,6 +247,19 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         summary: summaryOfCandidate(candidate),
         quote: candidate.snippet,
       }));
+  }
+
+  /**
+   * BEV-360 复测发现：compose 会从笔记原文里把非法（not_citable）的 [[cite:src_N]] 标记
+   * 原样抄进终稿——"非法别名不在 evidence 清单里"挡不住"藏在笔记正文里"。进 compose 前
+   * 把笔记里的引用标记净化：合法别名保留（正确的锚点没必要丢），非法别名从标记中剔除，
+   * 整个标记只剩非法别名时连标记一起删。
+   */
+  function sanitizeNotesCitations(text: string, legalAliases: ReadonlySet<string>): string {
+    return replaceCitationMarkers(text, marker => {
+      const kept = marker.aliases.filter(alias => legalAliases.has(alias));
+      return kept.length > 0 ? `[[cite:${kept.join(',')}]]` : '';
+    });
   }
 
   return {
@@ -274,11 +317,12 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
               validate: assertAnswerRepairOutput,
               execute: async () => {
                 const citable = await registryStore.citableCandidatesForSession(session.researchSessionId);
+                const legalAliases = new Set(citable.map(c => aliasFor(c.aliasOrdinal)));
                 try {
                   return await composeFn({
                     contract: session.contract,
                     notes: {
-                      answerDraft: notes.answerDraft,
+                      answerDraft: sanitizeNotesCitations(notes.answerDraft, legalAliases),
                       coverage: notes.coverage,
                       ...(notes.limitations ? { limitations: notes.limitations } : {}),
                     },
@@ -527,7 +571,11 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
           if (!degradedNote) {
             const lastReview = await latestReviewResult(task.taskId, input.repairCount);
             const materialChecks = lastReview && lastReview.degraded !== true
-              ? blockingChecksV2(lastReview.checks)
+              ? await enrichChecksWithPriorExcerpts(
+                  task.taskId,
+                  input.repairCount,
+                  blockingChecksV2(lastReview.checks),
+                )
               : [];
             if (materialChecks.length > 0) {
               const salvaged = salvageDraftByExcerpts({

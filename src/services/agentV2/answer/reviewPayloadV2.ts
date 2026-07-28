@@ -71,8 +71,9 @@ export function buildReviewPayloadV2(input: ReviewV2Input): string {
     blocks.push(
       '本次为封闭复核：修复稿已重新提交。你的唯一任务是逐条判断上面 priorViolations 清单里的'
       + '每一项是否已经解决——已解决的不要输出；仍未解决的原样保留其 code，analysis 简短说明为什么'
-      + '仍未修复（不超过 80 字）。不得提出清单之外的新检查项，不得引入新的 code，不得评审这份稿子'
-      + '里 priorViolations 未提及的其它内容。',
+      + '仍未修复（不超过 80 字），并且必须带上 claimExcerpt——取修复稿中仍然成立该问题的当前原句'
+      + '片段（修复稿若改写过措辞，用改写后的句子，不要照抄旧片段）。不得提出清单之外的新检查项，'
+      + '不得引入新的 code，不得评审这份稿子里 priorViolations 未提及的其它内容。',
     );
   }
   return blocks.join('\n\n');
