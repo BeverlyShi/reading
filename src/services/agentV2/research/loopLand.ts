@@ -10,6 +10,12 @@
  *
  * submit_answer 同轮出现即终止研究：其余调用（无论合法检索还是未知工具）一律以 research_ended
  * 结构化拒绝收场，不再区分类型——「已经收口」这个事实优先于其余调用本身是否合法。
+ *
+ * forced 轮的执行层设防（BEV-368 事故 A）：guard 判定强制收口后，loopDriver 只换了工具集
+ * 与 named toolChoice，但模型（尤其不服从 named toolChoice 的模型）仍可能返回非 submit_answer
+ * 的调用；不设防的话这些调用会照常走 landResearchCalls 被真正执行，收口失去意义。forced=true
+ * 且本轮无 submit_answer 时，本文件一律不执行任何工具，直接把每个调用拒绝为
+ * research_closure_only，不消耗预算、不触发检索。
  */
 
 import {
@@ -53,6 +59,9 @@ export interface LandTurnInput {
   fullToolCalls: TranscriptToolCall[];
   /** 仍需要处理（写 tool_result / 触发事件）的 toolUseId 子集；fresh 落地传全量 */
   workToolUseIds: Set<string>;
+  /** 本轮是否处于 guard 判定的强制收口状态（BEV-368）；缺省 false，只有 loopDriver 的 mainLoop
+   * 在 forced 时显式传 true——resume() 的补执行分支不重新判定，见 loopDriver.ts 的偏离说明 */
+  forced?: boolean;
 }
 
 export type LandResult = { kind: 'continue'; newCandidates: number } | ResearcherLoopOutcome;
@@ -81,7 +90,7 @@ async function writeRejection(
   sessionId: string,
   turnIndex: number,
   call: OrdinalCall,
-  code: 'unknown_tool' | 'research_ended',
+  code: 'unknown_tool' | 'research_ended' | 'research_closure_only',
 ): Promise<void> {
   await upsertAndTrace(deps, sessionId, {
     kind: 'tool_result',
@@ -133,6 +142,34 @@ async function landSubmitAnswer(
     ...(args.limitations ? { limitations: args.limitations } : {}),
     researchSessionId: sessionId,
   };
+}
+
+/**
+ * forced 轮、无 submit_answer：一律不执行，全部拒绝为 research_closure_only（BEV-368 事故 A）。
+ * 与 landSubmitAnswer 的兄弟拒绝同构，只是拒因不同、且没有"幸存的 submit_answer"。
+ */
+async function landForcedClosureOnly(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  turnIndex: number,
+  withOrdinal: OrdinalCall[],
+  workToolUseIds: Set<string>,
+): Promise<number> {
+  const { deps, task } = ctx;
+  const sessionId = session.researchSessionId;
+
+  const dropped = withOrdinal.filter(c => workToolUseIds.has(c.toolUseId));
+  for (const call of dropped) {
+    await writeRejection(deps, sessionId, turnIndex, call, 'research_closure_only');
+  }
+  if (dropped.length > 0) {
+    emitRuntimeEvent(deps.eventSink, task, {
+      type: 'research_turn_violation',
+      violation: 'closure_only_tool_dropped',
+      dropped: dropped.length,
+    }, deps.now);
+  }
+  return 0;
 }
 
 /** 无 submit_answer：落地 begin_research 确认 / 执行检索 / 拒绝未知工具，循环继续 */
@@ -232,7 +269,7 @@ async function landResearchCalls(
 }
 
 export async function landTurn(input: LandTurnInput): Promise<LandResult> {
-  const { ctx, session, turnIndex, text, fullToolCalls, workToolUseIds } = input;
+  const { ctx, session, turnIndex, text, fullToolCalls, workToolUseIds, forced = false } = input;
   const sessionId = session.researchSessionId;
 
   await upsertAndTrace(ctx.deps, sessionId, {
@@ -250,6 +287,11 @@ export async function landTurn(input: LandTurnInput): Promise<LandResult> {
     const siblings = withOrdinal.filter(c => c.toolUseId !== submitCall.toolUseId);
     const outcome = await landSubmitAnswer(ctx, session, turnIndex, submitCall, siblings, workToolUseIds);
     return outcome;
+  }
+
+  if (forced) {
+    const newCandidates = await landForcedClosureOnly(ctx, session, turnIndex, withOrdinal, workToolUseIds);
+    return { kind: 'continue', newCandidates };
   }
 
   const newCandidates = await landResearchCalls(ctx, session, turnIndex, withOrdinal, workToolUseIds);

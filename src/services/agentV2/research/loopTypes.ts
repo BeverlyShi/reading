@@ -11,6 +11,7 @@ import type {
   ResearchSessionStatus,
   ResearchSessionV2,
   ResearchSessionV2Init,
+  SearchCandidateRecord,
 } from '../protocol';
 import type {
   AgentEventSink,
@@ -85,6 +86,13 @@ export interface ResearcherLoopRegistryDeps extends ToolExecutorRegistryDeps {
   ): Promise<boolean>;
   /** BEV-375：强制收口曾发生的持久化标记——session 仍 active，只写 termination_reason */
   markForcedClosure(researchSessionId: string, dimension: string): Promise<void>;
+  /**
+   * BEV-368 P0-1：系统代提交（连续收口失败升级 / ProtocolValidationError 带证据降级）拼
+   * answerDraft 时取全部 citable 候选（按 aliasOrdinal 升序，见 persistence/registryAttemptStore.ts
+   * citableCandidatesForSession 的 ORDER BY），与 loopGuard 判定 no_usable_evidence 复用同一
+   * 查询，避免两处各写一份"何为可用证据"。
+   */
+  citableCandidatesForSession(researchSessionId: string): Promise<SearchCandidateRecord[]>;
 }
 
 export interface ResearcherLoopDeps {

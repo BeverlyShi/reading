@@ -161,6 +161,9 @@ export function parseAlias(alias: string): number | null {
  * session/不是 citable=false 的网页摘要）、duplicate_url（canonical URL 已读过，随之返回
  * 既有段落而非真的拒绝——见 SearchToolResult 头注释）、fetch_failed（抓取失败或返回 null）、
  * empty_content（抓到的正文 trim 后为空）、no_relevant_passage（抽取不出与研究问题相关的段落）。
+ *
+ * BEV-368 追加一个：research_closure_only——强制收口轮（forced closure）里模型仍调用了
+ * submit_answer 之外的工具，本轮一律不执行，直接以此码拒绝（见 research/loopLand.ts）。
  */
 export type RejectionCode =
   | 'scope_violation'
@@ -178,7 +181,8 @@ export type RejectionCode =
   | 'duplicate_url'
   | 'fetch_failed'
   | 'empty_content'
-  | 'no_relevant_passage';
+  | 'no_relevant_passage'
+  | 'research_closure_only';
 
 /**
  * search_books / search_web 单次调用的模型可见结果。模型可见面只有 alias/snippet/

@@ -20,10 +20,12 @@
 import {
   AGENT_V2_SCHEMA_VERSION,
   ProtocolValidationError,
+  aliasFor,
   assertResearcherAssistantTurn,
   assertSubmitAnswerArgs,
   type ResearchSessionV2,
   type ResearcherLoopOutcome,
+  type SearchCandidateRecord,
   type TaskContract,
   type TranscriptEntry,
   type TranscriptToolCall,
@@ -135,6 +137,101 @@ async function cancelDueToAbort(
   return { kind: 'cancelled', researchSessionId };
 }
 
+// ── P0-1：收口失败升级为系统代提交（BEV-368 事故 A）───────────────────────────
+//
+// forced 轮换了工具集+named toolChoice 仍拦不住模型（P0-2 已经保证不服从的调用不会被执行），
+// 但如果模型持续不配合，研究会永远卡在 forced 轮，直到 loopGuard 自身的维度耗尽——那仍然是
+// 「烧到底才停」。这里在连续 2 次收口失败后，第 3 次不再问模型，代码自己拼一个 partial 答案
+// 提交，让已检索到的 citable 证据不被无谓丢弃，走正常的 answerGate→review 收口链路。
+
+/** 连续收口失败次数达到此值即升级为系统代提交（第 3 次尝试时触发，即索引 0/1 已失败） */
+const CONSECUTIVE_CLOSURE_FAILURE_ESCALATION_THRESHOLD = 2;
+const SYSTEM_FORCED_SUBMIT_TOOL_USE_ID = 'system_forced_submit';
+const SYSTEM_FORCED_SUBMIT_CANDIDATE_LIMIT = 8;
+const SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS = 200;
+const SYSTEM_FORCED_SUBMIT_PREAMBLE = '研究环未能正常收口，以下为已检索到的相关证据要点：';
+const SYSTEM_FORCED_SUBMIT_LIMITATION =
+  '研究环多次强制收口未获模型配合，本回答由系统基于已检索证据自动汇总，未经模型综合';
+
+type AssistantTranscriptEntry = Extract<TranscriptEntry, { kind: 'assistant' }>;
+type ToolResultTranscriptEntry = Extract<TranscriptEntry, { kind: 'tool_result' }>;
+
+/**
+ * 某一轮是否是「收口失败轮」：assistant 有工具调用、且这一轮全部工具调用都已落
+ * research_closure_only 拒绝（P0-2 落地的唯一路径）。转译请求尚未写完 tool_result 时
+ * （resultCount 不全）判 false——不能把「还没写完」误判成「失败」。
+ */
+function isClosureFailureTurn(transcript: TranscriptEntry[], turnIndex: number): boolean {
+  const assistant = transcript.find(
+    (e): e is AssistantTranscriptEntry => e.kind === 'assistant' && e.turnIndex === turnIndex,
+  );
+  if (!assistant || assistant.toolCalls.length === 0) return false;
+  const results = transcript.filter(
+    (e): e is ToolResultTranscriptEntry => e.kind === 'tool_result' && e.turnIndex === turnIndex,
+  );
+  if (results.length !== assistant.toolCalls.length) return false;
+  return results.every(r => r.errorCode === 'research_closure_only');
+}
+
+/**
+ * 从持久化 transcript 派生「当前连续收口失败轮数」（不用内存计数器——与 loopGuard.ts 头注释
+ * 同一条幂等哲学：跨进程重启后这个判定天然不归零）。turnCount 是「已经跑完的轮数」，故最近
+ * 一轮的 turnIndex = turnCount-1，往前数直到遇到第一个不是收口失败的轮次。
+ */
+function consecutiveClosureFailures(transcript: TranscriptEntry[], turnCount: number): number {
+  let n = 0;
+  for (let t = turnCount - 1; t >= 0; t -= 1) {
+    if (!isClosureFailureTurn(transcript, t)) break;
+    n += 1;
+  }
+  return n;
+}
+
+function buildSystemForcedAnswerDraft(candidates: SearchCandidateRecord[]): string {
+  const lines = [SYSTEM_FORCED_SUBMIT_PREAMBLE];
+  for (const candidate of candidates) {
+    const snippet = candidate.snippet.slice(0, SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS);
+    lines.push(`- ${snippet} [[cite:${aliasFor(candidate.aliasOrdinal)}]]`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * 系统代提交：纯代码拼 submit_answer 参数，复用 landTurn 的 landSubmitAnswer 落地路径
+ * （置 answer_pending、emit research_answer_pending），答案走正常的 answerGate→review 链，
+ * 不破坏引用晋升/终态迁移的既有不变量。toolUseId 用确定性常量——同一轮崩溃重放时
+ * upsertTranscriptEntry 按 (session, turn, ordinal) 覆盖为同值，天然幂等。
+ */
+async function systemForcedSubmit(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  turnIndex: number,
+): Promise<ResearcherLoopOutcome> {
+  const candidates = (await ctx.deps.registry.citableCandidatesForSession(session.researchSessionId))
+    .slice(0, SYSTEM_FORCED_SUBMIT_CANDIDATE_LIMIT);
+  const submitCall: TranscriptToolCall = {
+    toolUseId: SYSTEM_FORCED_SUBMIT_TOOL_USE_ID,
+    tool: 'submit_answer',
+    input: {
+      coverage: 'partial',
+      answerDraft: buildSystemForcedAnswerDraft(candidates),
+      limitations: [SYSTEM_FORCED_SUBMIT_LIMITATION],
+    },
+  };
+  const land = await landTurn({
+    ctx,
+    session,
+    turnIndex,
+    fullToolCalls: [submitCall],
+    workToolUseIds: new Set([submitCall.toolUseId]),
+  });
+  if (land.kind === 'continue') {
+    // 不应发生：submitCall 恒被 landTurn 识别为 submit_answer 并走 landSubmitAnswer 分支。
+    throw new Error('systemForcedSubmit: landTurn 未能收口（不应发生）');
+  }
+  return land;
+}
+
 // ── 主循环：guard → 组装 messages → 幂等模型调用 → landTurn ─────────────────
 
 async function mainLoop(
@@ -177,6 +274,15 @@ async function mainLoop(
     }
 
     const turnIndex = budget.turnCount;
+
+    // P0-1：forced 且已连续收口失败达到阈值——不再问模型，系统代提交（见上方常量/函数注释）。
+    if (forced) {
+      const priorTranscript = await deps.transcript.loadTranscript(researchSessionId);
+      if (consecutiveClosureFailures(priorTranscript, turnIndex) >= CONSECUTIVE_CLOSURE_FAILURE_ESCALATION_THRESHOLD) {
+        return systemForcedSubmit(ctx, session, turnIndex);
+      }
+    }
+
     emitRuntimeEvent(deps.eventSink, task, { type: 'research_turn_started', turnIndex }, deps.now);
     const turnStartedAt = Date.now();
 
@@ -193,7 +299,7 @@ async function mainLoop(
         execute: async () => {
           const transcript = await deps.transcript.loadTranscript(researchSessionId);
           const messages = assembleMessages(session, transcript);
-          const tools = forced ? forcedClosureTools() : researchPhaseTools();
+          const tools = forced ? forcedClosureTools() : researchPhaseTools(session.contract.sourceConstraint.mode);
           const toolChoice = forced ? SUBMIT_ANSWER_TOOL_CHOICE : undefined;
           return callResearcherTurn(deps.call, messages, tools, toolChoice, signal);
         },
@@ -202,6 +308,12 @@ async function mainLoop(
     } catch (error) {
       if (signal.aborted || isAbortError(error)) return cancelDueToAbort(deps, researchSessionId);
       if (error instanceof ProtocolValidationError) {
+        // P0-1：ProtocolValidationError 带证据降级——已有 citable 候选时不白白 blocked，
+        // 系统代提交把已检索到的材料交给正常收口链路；仍为空时维持原有 blocked 行为。
+        const citable = await deps.registry.citableCandidatesForSession(researchSessionId);
+        if (citable.length > 0) {
+          return systemForcedSubmit(ctx, session, turnIndex);
+        }
         await deps.registry.setSessionTermination(
           researchSessionId,
           'blocked',
@@ -225,6 +337,7 @@ async function mainLoop(
       text: assistantTurn.text,
       fullToolCalls: assistantTurn.toolCalls,
       workToolUseIds: new Set(assistantTurn.toolCalls.map(c => c.toolUseId)),
+      forced,
     });
     await deps.registry.addElapsedMs(researchSessionId, Date.now() - turnStartedAt);
     if (land.kind !== 'continue') return land;

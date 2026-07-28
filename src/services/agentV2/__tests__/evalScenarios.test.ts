@@ -207,6 +207,7 @@ async function setupLoop(opts: LoopSetupOptions) {
       addElapsedMs: registryStore.addElapsedMs,
       setSessionTermination: registryStore.setSessionTermination,
       markForcedClosure: registryStore.markForcedClosure,
+      citableCandidatesForSession: registryStore.citableCandidatesForSession,
     },
     transcript: {
       upsertTranscriptEntry: transcriptStore.upsertTranscriptEntry,

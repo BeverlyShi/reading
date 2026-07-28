@@ -119,7 +119,7 @@ const READ_PAGE_TOOL: object = {
       properties: {
         alias: {
           type: 'string',
-          description: '要读取的网页摘要别名（citable=false 的 src_N），取自此前工具结果',
+          description: '要读取的网页摘要别名（citable=false 的 src_N），取自此前工具结果，例如 "src_3"',
         },
       },
       required: ['alias'],
@@ -270,8 +270,13 @@ export const FIRST_TURN_TOOLS: object[] = [
 /**
  * 研究中工具集：search_books/search_web/read_page/submit_answer（BEV-372 起 + BEV-373 加
  * read_page）。每次调用返回新数组，调用方不会意外修改到共享的工具对象引用。
+ *
+ * BEV-368 P1-2：mode='book_only' 时不注册 search_web/read_page——事故 A 里模型在纯书内研究
+ * 中反复误调 read_page（网页专属工具），根源之一是工具集本就不该按来源约束收窄却没收窄；
+ * 其余 mode 全集不变。
  */
-export function researchPhaseTools(): object[] {
+export function researchPhaseTools(mode: SourceConstraint['mode']): object[] {
+  if (mode === 'book_only') return [SEARCH_BOOKS_TOOL, SUBMIT_ANSWER_TOOL];
   return [SEARCH_BOOKS_TOOL, SEARCH_WEB_TOOL, READ_PAGE_TOOL, SUBMIT_ANSWER_TOOL];
 }
 

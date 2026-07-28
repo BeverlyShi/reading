@@ -188,4 +188,6 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   fetch_failed: '网页读取失败。',
   empty_content: '网页正文为空，无法提取。',
   no_relevant_passage: '页面正文中没有找到与研究问题相关的段落。',
+  // BEV-368：强制收口轮里 submit_answer 之外的调用一律以此码拒绝，由 research/loopLand.ts 直接引用。
+  research_closure_only: '研究已结束，本轮只能调用 submit_answer 提交答案（coverage 取 complete 或 partial；partial 需附 limitations）。',
 };

@@ -37,12 +37,23 @@ function normalize(toolCalls: LlmToolCall[]): ResearcherAssistantTurn['toolCalls
   }));
 }
 
+/**
+ * submit_answer 参数的唯一归一化折叠（BEV-368 事故 B）：coverage 大小写/首尾空白不一致
+ * （如 'Complete '）本应是合法值却因严格相等被判非法，模型据此重试仍可能不改，白烧一轮。
+ * 只做这一种折叠，不做中文/同义词映射——那超出"归一容忍度"的边界（见文件头注释）。
+ */
+function normalizeSubmitAnswerInput(input: Record<string, unknown>): Record<string, unknown> {
+  if (typeof input.coverage !== 'string') return input;
+  return { ...input, coverage: input.coverage.trim().toLowerCase() };
+}
+
 function normalizeResearcherTurn(result: { content: string; toolCalls?: LlmToolCall[] }): ResearcherAssistantTurn {
   const rawToolCalls = result.toolCalls ?? [];
   if (rawToolCalls.length === 0) {
     throw new ProtocolValidationError(PROTOCOL, '本轮未调用任何工具，至少需要调用一个工具');
   }
-  const toolCalls = normalize(rawToolCalls);
+  const toolCalls = normalize(rawToolCalls).map(call =>
+    call.tool === 'submit_answer' ? { ...call, input: normalizeSubmitAnswerInput(call.input) } : call);
   for (const call of toolCalls) {
     if (call.tool === 'submit_answer') assertSubmitAnswerArgs(call.input);
   }
@@ -54,11 +65,24 @@ function normalizeResearcherTurn(result: { content: string; toolCalls?: LlmToolC
   return turn;
 }
 
+/**
+ * BEV-368 事故 B：coverage 校验失败的回喂文案原先只复述错误 message，没有说明合法取值，
+ * 模型重试时无从得知该改成什么，第二次大概率仍败。SubmitAnswerArgs 相关违规额外补一段
+ * 明确格式说明；通用违规（工具名/参数解析等）仍用原有措辞。
+ */
+function isSubmitAnswerRelated(error: unknown): boolean {
+  return error instanceof ProtocolValidationError && error.protocol === 'SubmitAnswerArgs';
+}
+
 function repairMessage(error: unknown): LlmMessage {
   const detail = error instanceof Error ? error.message : String(error);
+  const guidance = isSubmitAnswerRelated(error)
+    ? '（submit_answer 参数格式：coverage 只能取 \'complete\' 或 \'partial\'；'
+      + 'coverage=\'partial\' 时 limitations 必须是非空的字符串数组。）'
+    : '';
   return {
     role: 'user',
-    content: `上一次输出违反研究环协议：${detail}。请重新给出这一轮的工具调用。`,
+    content: `上一次输出违反研究环协议：${detail}。${guidance}请重新给出这一轮的工具调用。`,
   };
 }
 

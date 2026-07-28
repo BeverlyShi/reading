@@ -47,6 +47,7 @@ function productionRegistry(): ResearcherLoopRegistryDeps {
     deriveBudgetState: registryStore.deriveBudgetState,
     candidateByAlias: registryStore.candidateByAlias,
     completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
+    citableCandidatesForSession: registryStore.citableCandidatesForSession,
   };
 }
 

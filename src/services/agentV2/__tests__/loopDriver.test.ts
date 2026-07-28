@@ -202,6 +202,7 @@ async function setup(opts: SetupOptions = {}) {
       addElapsedMs: registryStore.addElapsedMs,
       setSessionTermination: registryStore.setSessionTermination,
       markForcedClosure: registryStore.markForcedClosure,
+      citableCandidatesForSession: registryStore.citableCandidatesForSession,
     },
     transcript: {
       upsertTranscriptEntry: transcriptStore.upsertTranscriptEntry,
@@ -445,6 +446,42 @@ describe('run · 协议错误', () => {
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial', limitations: ['缺A'] });
     expect(callCount()).toBe(2);
+  });
+});
+
+// ── 5. forced 轮执行层设防（BEV-368 P0-2）─────────────────────────────────
+
+describe('forced 轮设防', () => {
+  it('模型在 forced 轮仍调用非 submit_answer 工具 → 不执行任何工具，全部拒绝为 research_closure_only', async () => {
+    const guard: LoopGuard = { check: () => ({ forceClosure: { dimension: 'max_turns' } }) };
+    const { deps, events, callCount } = await setup({
+      guard,
+      scripts: [
+        { toolCalls: [{ id: 'tu-bad', name: 'search_books', args: { query: 'q2' } }] },
+        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] },
+      ],
+      bookResultsByQuery: { q2: [bookHit('c2')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({
+      taskId: TASK_ID, conversationId: CONVERSATION_ID,
+      decision: investigateDecision(), signal: new AbortController().signal,
+    });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+    expect(callCount()).toBe(2); // 第一次被拒绝，第二次才真正收口
+
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const rejected = transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-bad');
+    expect(rejected).toMatchObject({ errorCode: 'research_closure_only', isError: true });
+
+    // 未被执行：search_books 本该扣一次检索预算，forced 轮设防后不应扣费
+    const budget = await registryStore.deriveBudgetState(SESSION_ID);
+    expect(budget.spentSearchCalls).toBe(0);
+
+    expect(events.some(
+      e => e.type === 'research_turn_violation' && e.violation === 'closure_only_tool_dropped' && e.dropped === 1,
+    )).toBe(true);
   });
 });
 

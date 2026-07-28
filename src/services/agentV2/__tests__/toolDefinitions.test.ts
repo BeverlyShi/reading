@@ -1,9 +1,13 @@
 /**
- * toolDefinitions.test.ts — 首轮工具集定义（BEV-369）
+ * toolDefinitions.test.ts — 首轮工具集定义（BEV-369）+ 研究阶段工具集按来源约束过滤（BEV-368 P1-2）
  */
 import { describe, it, expect } from 'vitest';
-import { FIRST_TURN_TOOLS, buildBeginResearchToolResult } from '../research/toolDefinitions';
+import { FIRST_TURN_TOOLS, buildBeginResearchToolResult, researchPhaseTools } from '../research/toolDefinitions';
 import { DEFAULT_RESEARCH_BUDGET } from '../research/limits';
+
+function toolNames(tools: object[]): string[] {
+  return tools.map(t => (t as { function: { name: string } }).function.name).sort();
+}
 
 describe('FIRST_TURN_TOOLS', () => {
   it('恰好注册 6 个工具，函数名齐全', () => {
@@ -39,5 +43,17 @@ describe('buildBeginResearchToolResult', () => {
       budget: { searchCalls: 12, pageReads: 6 },
     });
     expect(text).toContain('范围：不限定');
+  });
+});
+
+describe('researchPhaseTools · 按来源约束过滤（BEV-368 P1-2）', () => {
+  it("mode='book_only' → 不含 search_web/read_page，只剩 search_books/submit_answer", () => {
+    expect(toolNames(researchPhaseTools('book_only'))).toEqual(['search_books', 'submit_answer']);
+  });
+
+  it.each(['none', 'web_required', 'no_retrieval'] as const)("mode=%s → 全集不变", mode => {
+    expect(toolNames(researchPhaseTools(mode))).toEqual([
+      'read_page', 'search_books', 'search_web', 'submit_answer',
+    ]);
   });
 });

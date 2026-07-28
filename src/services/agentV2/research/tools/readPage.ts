@@ -26,6 +26,7 @@
  */
 
 import {
+  aliasFor,
   parseAlias,
   type ResearchBudgetState,
   type ResearchSessionV2,
@@ -97,14 +98,33 @@ function rejectedResult(
   code: RejectionCode,
   budgetRemaining: { searchCalls: number; pageReads: number },
   status: 'rejected' | 'failed' = 'rejected',
+  message: string = GENERIC_REJECTION_MESSAGES[code],
 ): SearchToolResult {
   return {
     toolUseId,
     status,
-    rejection: { code, message: GENERIC_REJECTION_MESSAGES[code] },
+    rejection: { code, message },
     candidates: [],
     budgetRemaining,
   };
+}
+
+/**
+ * 门禁 1 的 not_readable 场景化文案（BEV-368 P1-3）：code 仍是 not_readable 不变
+ * （拒因分类不变，只是消息更可操作），三种场景各给出下一步该怎么做：
+ *  - alias 解析失败：模型多半忘了传参或传错形状，明说参数要求；
+ *  - 候选存在但已 citable（书内片段或已读过的网页段落）：不需要、也不能再读，指向正确动作
+ *    （直接引用）——事故 A 里模型对着已 citable 的别名反复调用 read_page 正是这一种；
+ *  - 候选真的不存在（跨 session/编造的别名）：维持通用文案，没有更具体的信息可给。
+ */
+function notReadableMessage(aliasOrdinal: number | null, candidate: SearchCandidateRecord | null): string {
+  if (aliasOrdinal === null) {
+    return 'read_page 需要 alias 参数（字符串，形如 "src_3"，取自此前工具结果中的别名）。';
+  }
+  if (candidate && (candidate.sourceType === 'book' || candidate.citable)) {
+    return `该别名已可直接引用，请在答案中用 [[cite:${aliasFor(aliasOrdinal)}]] 标注即可，无需读取。`;
+  }
+  return GENERIC_REJECTION_MESSAGES.not_readable;
 }
 
 /** 终态 attempt（跨会话恢复命中，或 duplicate_url 命中的原始 completed attempt）→ 重放结果 */
@@ -179,7 +199,13 @@ export async function executeReadPage(
       remainingBudget: notReadableBudget,
       actionId: rawActionId,
     });
-    return rejectedResult(call.toolUseId, 'not_readable', notReadableBudget);
+    return rejectedResult(
+      call.toolUseId,
+      'not_readable',
+      notReadableBudget,
+      'rejected',
+      notReadableMessage(aliasOrdinal, candidate),
+    );
   }
 
   const facts = candidate.sourceFacts as {

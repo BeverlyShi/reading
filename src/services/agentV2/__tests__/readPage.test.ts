@@ -160,6 +160,8 @@ describe('executeReadPage · 门禁', () => {
       deps,
     );
     expect(result).toMatchObject({ status: 'rejected', rejection: { code: 'not_readable' } });
+    // BEV-368 P1-3：候选真的不存在（跨 session/编造别名）→ 维持通用文案
+    expect(result.rejection?.message).toBe('该别名不可读取——只有引用资格待定的网页摘要（citable=false）才能调用 read_page。');
 
     const actionId = actionIdFor('rp-1', 1, 'read_page', { alias: 'src_99' }, 1);
     const attempt = await registryStore.attemptById(actionId);
@@ -167,7 +169,19 @@ describe('executeReadPage · 门禁', () => {
     expect(attempt?.errorCode).toBe('not_readable');
   });
 
-  it('别名指向 book 候选 → not_readable', async () => {
+  it('alias 参数缺失/解析失败 → not_readable，消息说明参数格式要求（BEV-368 P1-3）', async () => {
+    const session = await seedSession('rp-1b');
+    const deps = makeDeps();
+    const result = await executeReadPage(
+      { session, turnIndex: 1, call: { toolUseId: 'tu-1', input: {}, ordinal: 1 } },
+      deps,
+    );
+    expect(result).toMatchObject({ status: 'rejected', rejection: { code: 'not_readable' } });
+    expect(result.rejection?.message).toContain('read_page 需要 alias 参数');
+    expect(result.rejection?.message).toContain('src_3');
+  });
+
+  it('别名指向 book 候选 → not_readable，消息指向直接引用（BEV-368 P1-3）', async () => {
     const session = await seedSession('rp-2');
     const candidate = await seedCandidate('rp-2', { actionId: 'a-book', sourceType: 'book', citable: true });
     const alias = `src_${candidate.aliasOrdinal}`;
@@ -177,9 +191,10 @@ describe('executeReadPage · 门禁', () => {
       deps,
     );
     expect(result).toMatchObject({ status: 'rejected', rejection: { code: 'not_readable' } });
+    expect(result.rejection?.message).toBe(`该别名已可直接引用，请在答案中用 [[cite:${alias}]] 标注即可，无需读取。`);
   });
 
-  it('别名指向已 citable=true 的网页段落 → not_readable', async () => {
+  it('别名指向已 citable=true 的网页段落 → not_readable，消息指向直接引用（BEV-368 P1-3）', async () => {
     const session = await seedSession('rp-3');
     const candidate = await seedCandidate('rp-3', { actionId: 'a-web-citable', citable: true });
     const alias = `src_${candidate.aliasOrdinal}`;
@@ -189,6 +204,7 @@ describe('executeReadPage · 门禁', () => {
       deps,
     );
     expect(result).toMatchObject({ status: 'rejected', rejection: { code: 'not_readable' } });
+    expect(result.rejection?.message).toBe(`该别名已可直接引用，请在答案中用 [[cite:${alias}]] 标注即可，无需读取。`);
   });
 
   it('预算耗尽 → budget_exhausted，且不扣预算', async () => {
