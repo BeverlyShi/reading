@@ -362,3 +362,96 @@ export function buildIslandLayout(
 export function islandBoxesOverlap(a: PlacedBox, b: PlacedBox): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
+
+// ── 连线感知装箱顺序（排列功能用）──────────────────────────────────────────────
+
+/**
+ * 连线感知的装箱顺序（排列功能用）：把有连线的岛在 shelf 输入序中排相邻 →
+ * 装箱后大概率落在同邻域。best-effort：换行仍可能拆散一对；一岛连多岛时只保证权重高的更近。
+ * 确定性：全部平手按输入下标定序。整体保持「首次出现序」——岛的既有相对顺序尽量不动（稳定 > 最优）。
+ * @param weights 岛对连线权重（跨岛边数），key 为 pairKey(a,b)（id 字典序小者在前，'a|b'）
+ */
+export function orderIslandsByLinks(inputs: IslandInput[], weights: Map<string, number>): IslandInput[] {
+  if (inputs.length === 0 || weights.size === 0) return inputs;
+
+  const idx = new Map<string, number>();
+  inputs.forEach((it, i) => idx.set(it.id, i));
+
+  // 邻接表：id → Map(neighborId → weight)，两个方向都挂。
+  const adjacency = new Map<string, Map<string, number>>();
+  const addEdge = (a: string, b: string, w: number) => {
+    if (!idx.has(a) || !idx.has(b)) return;
+    let m = adjacency.get(a);
+    if (!m) { m = new Map(); adjacency.set(a, m); }
+    m.set(b, (m.get(b) ?? 0) + w);
+  };
+  for (const [key, w] of weights) {
+    const sep = key.indexOf('|');
+    if (sep < 0) continue;
+    const a = key.slice(0, sep);
+    const b = key.slice(sep + 1);
+    addEdge(a, b, w);
+    addEdge(b, a, w);
+  }
+
+  const byId = new Map(inputs.map(it => [it.id, it]));
+  const visited = new Set<string>();
+  const out: IslandInput[] = [];
+
+  const weightSum = (id: string) => {
+    const m = adjacency.get(id);
+    if (!m) return 0;
+    let s = 0;
+    for (const w of m.values()) s += w;
+    return s;
+  };
+
+  for (const start of inputs) {
+    if (visited.has(start.id)) continue;
+    const neighbors = adjacency.get(start.id);
+    if (!neighbors || neighbors.size === 0) {
+      visited.add(start.id);
+      out.push(start);
+      continue;
+    }
+
+    // 找出整个连通分量（不管权重，只找成员）。
+    const compIds: string[] = [];
+    const compSeen = new Set<string>([start.id]);
+    const stack = [start.id];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      compIds.push(cur);
+      const m = adjacency.get(cur);
+      if (m) for (const nb of m.keys()) {
+        if (!compSeen.has(nb)) { compSeen.add(nb); stack.push(nb); }
+      }
+    }
+
+    // 分量内起步点：度权和最大，平手取 idx 小者。
+    let root = compIds[0];
+    let rootW = weightSum(root);
+    for (const id of compIds) {
+      const w = weightSum(id);
+      if (w > rootW || (w === rootW && idx.get(id)! < idx.get(root)!)) { root = id; rootW = w; }
+    }
+
+    // 加权 BFS：出队 append，未访问邻居按（边权降序，idx 升序）入队。
+    const queue: string[] = [root];
+    const queued = new Set<string>([root]);
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      if (visited.has(cur)) continue;
+      visited.add(cur);
+      out.push(byId.get(cur)!);
+      const m = adjacency.get(cur);
+      if (m) {
+        const nbs = [...m.entries()].filter(([nid]) => !visited.has(nid) && !queued.has(nid));
+        nbs.sort((a, b) => (b[1] - a[1]) || (idx.get(a[0])! - idx.get(b[0])!));
+        for (const [nid] of nbs) { queue.push(nid); queued.add(nid); }
+      }
+    }
+  }
+
+  return out;
+}

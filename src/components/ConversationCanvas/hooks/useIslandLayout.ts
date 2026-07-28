@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
-import { buildIslandLayout, type IslandInput } from '../canvasIslands';
+import { buildIslandLayout, orderIslandsByLinks, type IslandInput } from '../canvasIslands';
 import { estimateCanvasNodeSize, CARD_NODE_W, CARD_HEAD_PILL, EMPTY_CLUSTER_H } from '../canvasLayout';
 import { estimateCardSize } from '../ConclusionCardNode';
 import { isCardStack, TREE_SIZE, type CollapseState } from '../canvasTree';
@@ -246,7 +246,23 @@ export function useIslandLayout(opts: {
       const snap = st.islands.map(i => ({ id: i.id, x: i.positionX, y: i.positionY, locked: i.positionLocked }));
       // 全岛参与装箱：一律不带 fixed/x/y（pin 岛也重排——用户主动动作优先于 pin 的「别自动动我」）
       const inputs: IslandInput[] = islandInputs.map(i => ({ id: i.id, title: i.title }));
-      const layout = buildIslandLayout(inputs, clustersByIsland.map, islandCollapse, cardSizeOf);
+      // 岛级连线权重：跨岛边按岛对累计边数（两根线 → 权重 2，排得更近）。
+      // 边端点通常是节点 id（查节点所属簇），簇连线端点是簇 id（直接查岛）→ 兜底把端点当簇 id 再查一次。
+      const clusterToIsland = new Map<string, string>();
+      for (const [iid, cs] of clustersByIsland.map) for (const c of cs) clusterToIsland.set(c.id, iid);
+      const nodeCluster = new Map<string, string | null>();
+      for (const n of st.nodes) nodeCluster.set(n.id, n.clusterId);
+      const weights = new Map<string, number>();
+      for (const e of st.edges) {
+        const islandOf = (endpointId: string) => clusterToIsland.get(nodeCluster.get(endpointId) ?? endpointId) ?? clusterToIsland.get(endpointId);
+        const ia = islandOf(e.sourceNodeId);
+        const ib = islandOf(e.targetNodeId);
+        if (!ia || !ib || ia === ib) continue;
+        const k = ia < ib ? `${ia}|${ib}` : `${ib}|${ia}`;
+        weights.set(k, (weights.get(k) ?? 0) + 1);
+      }
+      const ordered = orderIslandsByLinks(inputs, weights);
+      const layout = buildIslandLayout(ordered, clustersByIsland.map, islandCollapse, cardSizeOf);
       const byId = new Map(st.islands.map(i => [i.id, i]));
       let moved = 0;
       for (const b of layout.islands) {
