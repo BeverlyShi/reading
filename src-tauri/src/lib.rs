@@ -2197,6 +2197,11 @@ mod delete_book_tests {
         CREATE TABLE project_books (
             project_id TEXT NOT NULL, book_id TEXT NOT NULL, PRIMARY KEY (project_id, book_id)
         );
+        CREATE TABLE canvas_node_sources (
+            node_id TEXT NOT NULL, book_id TEXT NOT NULL, quote TEXT NOT NULL DEFAULT '',
+            cfi TEXT, seq INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (node_id, seq)
+        );
     "#;
 
     async fn setup() -> SqlitePool {
@@ -2278,6 +2283,10 @@ mod delete_topic_tests {
             PRIMARY KEY (scope_kind, scope_id, target_kind, target_id));
         CREATE TABLE synthesis_sources (synth_node_id TEXT NOT NULL, book_id TEXT NOT NULL,
             PRIMARY KEY (synth_node_id, book_id));
+        CREATE TABLE cluster_merged_sources (cluster_id TEXT NOT NULL, message_id TEXT NOT NULL,
+            created_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (cluster_id, message_id));
+        CREATE TABLE cluster_embeddings (cluster_id TEXT PRIMARY KEY, embedding BLOB,
+            dim INTEGER NOT NULL DEFAULT 0, model TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0);
     "#;
 
     async fn setup() -> SqlitePool {
