@@ -267,7 +267,8 @@ describe('answerPipelineV2 — needs_review 无 blocking 直接 finalize', () =>
       },
     });
     const answerV2 = scriptedAnswerV2({
-      reviews: [reviewResult([{ code: 'unsupported_claim', verdict: 'ok', analysis: '没问题' }])],
+      // BEV-368 R2：空数组=通过（不再逐项输出 ok）
+      reviews: [reviewResult([])],
     });
     const services = buildServices(repo, loop, answerV2);
 
@@ -291,8 +292,8 @@ describe('answerPipelineV2 — needs_review blocking → repair → targeted re-
     });
     const answerV2 = scriptedAnswerV2({
       reviews: [
-        reviewResult([{ code: 'unsupported_claim', verdict: 'violation', analysis: '论断没有证据支持' }]),
-        reviewResult([{ code: 'unsupported_claim', verdict: 'ok', analysis: '已修好' }]),
+        reviewResult([{ code: 'citation_mismatch', severity: 'material', analysis: '论断没有证据支持' }]),
+        reviewResult([]), // BEV-368 R3：封闭复审全部 resolved → 空数组
       ],
       repairs: [{
         schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -361,8 +362,8 @@ describe('answerPipelineV2 — repair 后仍 blocking → summarizing_evidence_v
     });
     const answerV2 = scriptedAnswerV2({
       reviews: [
-        reviewResult([{ code: 'unsupported_claim', verdict: 'violation', analysis: '仍不支持' }]),
-        reviewResult([{ code: 'unsupported_claim', verdict: 'violation', analysis: '还是不支持' }]),
+        reviewResult([{ code: 'citation_mismatch', severity: 'material', analysis: '仍不支持' }]),
+        reviewResult([{ code: 'citation_mismatch', severity: 'material', analysis: '还是不支持' }]), // 封闭复审仍未 resolved
       ],
       repairs: [{
         schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -377,6 +378,35 @@ describe('answerPipelineV2 — repair 后仍 blocking → summarizing_evidence_v
     expect(snapshot.value).toBe('partial');
     const terminal = await repo.loadTerminalState(TASK_ID);
     expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
+  });
+});
+
+describe('answerPipelineV2 — R4 审查器降级 → fallback partial（不再 task_failed）', () => {
+  it('reviewAnswer 返回 degraded:true（截断/解析两次尝试均失败）→ 直接兜底摘要，恒 partial', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1), { ...bookCandidate(2), sourceType: 'web', sourceFacts: { url: 'https://x.com', title: 'X' } }],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1,src_2]]。',
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
+    const answerV2 = scriptedAnswerV2({
+      reviews: [{ schemaVersion: AGENT_V2_SCHEMA_VERSION, checks: [], degraded: true }],
+    });
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('partial');
+    const terminal = await repo.loadTerminalState(TASK_ID);
+    expect(terminal?.kind).toBe('partial');
+    expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
+    // repair 从未被触达——审查器不可用不是"答案有问题"，不消耗 repair 额度
+    const repairOp = await repo.loadOperation(operationId(TASK_ID, 'answer_repair', 0));
+    expect(repairOp).toBeNull();
   });
 });
 

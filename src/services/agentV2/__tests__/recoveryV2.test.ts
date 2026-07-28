@@ -68,14 +68,22 @@ const noEvidenceBlockedGate: AnswerGateOutcome = {
   message: '没有可用于降级摘要的证据',
 };
 
+// BEV-368 R2：空数组=通过（不再逐项输出 ok）
 const okReview = {
   schemaVersion: AGENT_V2_SCHEMA_VERSION,
-  checks: [{ code: 'unsupported_claim' as const, verdict: 'ok' as const, analysis: '没问题' }],
+  checks: [] as const,
 };
 
 const blockingReview = {
   schemaVersion: AGENT_V2_SCHEMA_VERSION,
-  checks: [{ code: 'unsupported_claim' as const, verdict: 'violation' as const, analysis: '论断没有证据支持' }],
+  checks: [{ code: 'citation_mismatch' as const, severity: 'material' as const, analysis: '论断没有证据支持' }],
+};
+
+// BEV-368 R4：审查两次尝试仍不可用时落库的降级标记结果
+const degradedReview = {
+  schemaVersion: AGENT_V2_SCHEMA_VERSION,
+  checks: [] as const,
+  degraded: true,
 };
 
 const repairedDraft = {
@@ -166,7 +174,7 @@ describe('deriveRecoveryPlan — v2 链路（BEV-376）', () => {
     await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 0), blockingReview);
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
     expect(plan.state).toBe('repairing_answer');
-    expect(plan.reviewBlockingCodes).toEqual(['unsupported_claim']);
+    expect(plan.reviewBlockingCodes).toEqual(['citation_mismatch']);
   });
 
   it('repair 完成，二次 gate 未完成 → validating_answer（repairCount=1，携带 reviewBlockingCodes）', async () => {
@@ -179,7 +187,7 @@ describe('deriveRecoveryPlan — v2 链路（BEV-376）', () => {
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
     expect(plan.state).toBe('validating_answer');
     expect(plan.repairCount).toBe(1);
-    expect(plan.reviewBlockingCodes).toEqual(['unsupported_claim']);
+    expect(plan.reviewBlockingCodes).toEqual(['citation_mismatch']);
   });
 
   it('修复后二次 gate=low_risk，但此前存在语义 blocking → 强制 targeted re-review（reviewing_answer）', async () => {
@@ -207,6 +215,17 @@ describe('deriveRecoveryPlan — v2 链路（BEV-376）', () => {
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
     expect(plan.state).toBe('summarizing_evidence_v2');
     expect(plan.repairCount).toBe(1);
+  });
+
+  it('BEV-368 R4：review 落库 degraded:true → 直接 summarizing_evidence_v2（不判 blocking/不进 repair）', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedBase(repo, TASK_ID);
+    await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), needsReviewGate);
+    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 0), degradedReview);
+    const plan = await deriveRecoveryPlan(repo, TASK_ID);
+    expect(plan.state).toBe('summarizing_evidence_v2');
+    expect(plan.repairCount).toBe(0);
   });
 
   it('fallback 完成 → completing，coverage 恒 partial', async () => {

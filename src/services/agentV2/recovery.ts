@@ -335,6 +335,11 @@ async function recoverReviewV2(
     return { state: 'reviewing_answer', probeAttempt, repairCount, reviewBlockingCodes };
   }
   assertSemanticReviewResult(review);
+  // BEV-368 R4：审查两次尝试后仍不可用时落库的是 degraded 标记结果，重放时同状态机
+  // reviewing_answer.onDone 一样直接走 fallback，不走 blocking/repair 判定。
+  if (review.degraded === true) {
+    return recoverFallbackV2(repository, taskId, probeAttempt, repairCount);
+  }
   const blocking = blockingChecksV2(review.checks);
   if (blocking.length === 0) {
     return recoverFinalV2(repository, taskId, probeAttempt, repairCount);

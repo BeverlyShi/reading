@@ -186,13 +186,19 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
       const result: SemanticReviewResult = {
         schemaVersion: 1,
         checks: [
-          { code: 'unsupported_claim', verdict: 'violation', analysis: '无支撑' },
-          { code: 'missing_citation', verdict: 'ok', analysis: 'ok' },
+          { code: 'citation_mismatch', severity: 'material', analysis: '无支撑' },
         ],
       };
       traceV2AnswerReview('sess-1', result);
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('违规 1 项'));
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('unsupported_claim'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('citation_mismatch'));
+      expect(sinkSpies.sinkAnswerReviewIO).toHaveBeenCalledWith('sess-1', result);
+    });
+
+    it('degraded:true：console 提示审查器降级，不列违规码', () => {
+      const result: SemanticReviewResult = { schemaVersion: 1, checks: [], degraded: true };
+      traceV2AnswerReview('sess-1', result);
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('降级'));
       expect(sinkSpies.sinkAnswerReviewIO).toHaveBeenCalledWith('sess-1', result);
     });
   });

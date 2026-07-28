@@ -567,15 +567,14 @@ export function assertAnswerRepairOutput(value: unknown): asserts value is Answe
 }
 
 const SEMANTIC_REVIEW_V2_CODES: SemanticReviewCheckCode[] = [
-  'unsupported_claim',
-  'missing_citation',
-  'misused_evidence',
-  'scope_expansion',
-  'unresolved_conflict',
+  'fabricated_fact',
+  'citation_mismatch',
+  'reversed_conclusion',
+  'number_unit_error',
   'misleading_completeness',
 ];
 
-/** answer/reviewServiceV2.ts 的输出校验（BEV-376），沿用 verdict-first 结构（BEV-366 决策） */
+/** answer/reviewServiceV2.ts 的输出校验（BEV-368 R1/R2：四类实质性错误 + coverage 连锁项，severity 门控） */
 export function assertSemanticReviewResult(value: unknown): asserts value is SemanticReviewResult {
   const protocol = 'SemanticReviewResult';
   const result = record(value, protocol);
@@ -583,13 +582,16 @@ export function assertSemanticReviewResult(value: unknown): asserts value is Sem
   if (!Array.isArray(result.checks)) {
     throw new ProtocolValidationError(protocol, 'checks must be an array');
   }
+  if (result.degraded !== undefined && typeof result.degraded !== 'boolean') {
+    throw new ProtocolValidationError(protocol, 'invalid degraded');
+  }
   result.checks.forEach(value => {
     const check = record(value, protocol);
     if (!SEMANTIC_REVIEW_V2_CODES.includes(check.code as SemanticReviewCheckCode)) {
       throw new ProtocolValidationError(protocol, 'invalid check code');
     }
-    if (!['ok', 'violation'].includes(String(check.verdict))) {
-      throw new ProtocolValidationError(protocol, 'invalid check verdict');
+    if (!['material', 'minor'].includes(String(check.severity))) {
+      throw new ProtocolValidationError(protocol, 'invalid check severity');
     }
     string(check.analysis, protocol, 'check.analysis');
     optionalString(check.claimExcerpt, protocol, 'check.claimExcerpt');

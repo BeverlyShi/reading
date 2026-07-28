@@ -27,7 +27,6 @@ import {
   type ResearchSessionV2,
   type ResearcherLoopOutcome,
   type SearchCandidateRecord,
-  type SemanticReviewCheckCode,
   type SemanticReviewResult,
 } from './protocol';
 import { operationId, runIdempotentOperation } from './operation';
@@ -41,6 +40,7 @@ import {
 } from './answer/answerGate';
 import { blockingChecksV2 } from './answer/issueSeverity';
 import { createReviewServiceV2 } from './answer/reviewServiceV2';
+import type { ReviewV2PriorViolation } from './answer/reviewPayloadV2';
 import { createRepairServiceV2, type RepairAllowlistEntry, type RepairV2Issue } from './answer/repairServiceV2';
 import { buildFallbackSummaryV2, buildFallbackSummaryV2FromCandidates } from './answer/fallbackSummaryV2';
 import { renderFinalAnswerV2 } from './answer/renderAnswerV2';
@@ -72,6 +72,23 @@ function submissionFrom(
     answerDraft: normalizeCitationMarkers(source.answerDraft),
     ...(source.limitations ? { limitations: source.limitations } : {}),
   };
+}
+
+/**
+ * BEV-368 R4：审查（含复审）降级后走到这里时，limitations 需注明"降级交付"，让用户知道
+ * 这不是普通的证据不足兜底，而是审查器本身没能完成判定——按 repairCount 对应审查
+ * operation 一次性回查是否命中降级标记（不需要全量重扫，attempt 与 review actor 写入时一致）。
+ */
+const REVIEW_DEGRADED_LIMITATION = '语义审查未能完成，降级交付证据要点';
+
+async function reviewDegradedLimitation(
+  services: AgentWorkflowServices,
+  taskId: string,
+  repairCount: number,
+): Promise<string | undefined> {
+  const op = await services.repository.loadOperation(operationId(taskId, 'answer_review', repairCount));
+  const degraded = op?.status === 'completed' && (op.result as { degraded?: boolean } | undefined)?.degraded === true;
+  return degraded ? REVIEW_DEGRADED_LIMITATION : undefined;
 }
 
 function summaryOfCandidate(candidate: SearchCandidateRecord): string {
@@ -207,7 +224,25 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         };
       }));
 
-      const targetedCodes = input.reviewBlockingCodes as SemanticReviewCheckCode[] | undefined;
+      // BEV-368 R3：repairCount>=1 且此前记录过 blocking codes → 封闭复审，携带原
+      // material violation 的完整记录（code + analysis/claimExcerpt），不只是 code 清单，
+      // 任务收窄为逐条判断"是否已修复"（reviewServiceV2.ts / REVIEW_SYSTEM_PROMPT_V2）。
+      const isClosedReReview = input.repairCount >= 1
+        && !!input.reviewBlockingCodes && input.reviewBlockingCodes.length > 0;
+      let priorViolations: ReviewV2PriorViolation[] | undefined;
+      if (isClosedReReview) {
+        const firstReview = await completed(
+          services,
+          operationId(task.taskId, 'answer_review', 0),
+          assertSemanticReviewResult,
+        );
+        priorViolations = blockingChecksV2(firstReview.checks).map(check => ({
+          code: check.code,
+          analysis: check.analysis,
+          ...(check.claimExcerpt ? { claimExcerpt: check.claimExcerpt } : {}),
+        }));
+      }
+
       const id = operationId(task.taskId, 'answer_review', input.repairCount);
       const result = await withPhaseEvents(services, task, 'review', now, () => runIdempotentOperation({
         repository: services.repository,
@@ -224,7 +259,7 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
           coverage: submission.coverage,
           limitations: submission.limitations,
           citations,
-          ...(targetedCodes && targetedCodes.length > 0 ? { targetedCodes } : {}),
+          ...(priorViolations && priorViolations.length > 0 ? { priorViolations } : {}),
         }, signal),
       }));
       traceV2AnswerReview(session.researchSessionId, result);
@@ -350,7 +385,11 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         now,
         validate: assertFinalAnswer,
         execute: async () => {
-          const summary = buildFallbackSummaryV2({ evidence, limitations: submission.limitations });
+          const degradedNote = await reviewDegradedLimitation(services, task.taskId, input.repairCount);
+          const limitations = degradedNote
+            ? [...(submission.limitations ?? []), degradedNote]
+            : submission.limitations;
+          const summary = buildFallbackSummaryV2({ evidence, limitations });
           if (summary) {
             traceV2AnswerFinalize(outcome.researchSessionId, { destination: 'fallback', coverage: summary.coverage });
             return summary;
@@ -358,7 +397,7 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
           // BEV-368 E3：Evidence 表为空不代表没有可摘材料——退查登记簿 citable 候选
           // （见 answer/answerGate.ts 同一层判断、answer/fallbackSummaryV2.ts 头注释）。
           const citableCandidates = await registryStore.citableCandidatesForSession(outcome.researchSessionId);
-          const candidateSummary = buildFallbackSummaryV2FromCandidates({ candidates: citableCandidates });
+          const candidateSummary = buildFallbackSummaryV2FromCandidates({ candidates: citableCandidates, limitations });
           if (candidateSummary) {
             traceV2AnswerFinalize(
               outcome.researchSessionId,

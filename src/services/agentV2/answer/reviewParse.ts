@@ -96,19 +96,18 @@ export function parseSemanticReviewIssues(
     .filter((issue): issue is AnswerValidation['issues'][number] => issue !== null);
 }
 
-// ── Reviewer v2（BEV-376）───────────────────────────────────────────────────
+// ── Reviewer v2（BEV-368 R1/R2）─────────────────────────────────────────────
 //
-// 独立的解析函数，不复用上面的 parseCheck/SEMANTIC_ISSUE_CODES——v2 的六项检查码
-// （unresolved_conflict / misleading_completeness 等）与 v1 AnswerValidationIssueCode
-// 是两套不同的封闭集合（见 protocol/answer.ts SemanticReviewCheckCode 头注释），
-// 解析层不能把两套语义混进同一个函数。沿用的只是 parserFor 这套解析原语本身。
+// 独立的解析函数，不复用上面的 parseCheck/SEMANTIC_ISSUE_CODES——v2 的审查码与 v1
+// AnswerValidationIssueCode 是两套不同的封闭集合（见 protocol/answer.ts
+// SemanticReviewCheckCode 头注释），解析层不能把两套语义混进同一个函数。沿用的只是
+// parserFor 这套解析原语本身。
 
 const SEMANTIC_REVIEW_V2_CODES = new Set<SemanticReviewCheckCode>([
-  'unsupported_claim',
-  'missing_citation',
-  'misused_evidence',
-  'scope_expansion',
-  'unresolved_conflict',
+  'fabricated_fact',
+  'citation_mismatch',
+  'reversed_conclusion',
+  'number_unit_error',
   'misleading_completeness',
 ]);
 
@@ -122,8 +121,8 @@ function parseCheckV2(value: unknown): SemanticReviewCheck {
   if (!SEMANTIC_REVIEW_V2_CODES.has(code as SemanticReviewCheckCode)) {
     failV2(`invalid check code: ${code}`);
   }
-  const verdict = strV2(check.verdict, 'check.verdict');
-  if (verdict !== 'ok' && verdict !== 'violation') failV2(`invalid verdict: ${verdict}`);
+  const severity = strV2(check.severity, 'check.severity');
+  if (severity !== 'material' && severity !== 'minor') failV2(`invalid severity: ${severity}`);
   const analysis = strV2(check.analysis, 'check.analysis');
   const claimExcerpt = optionalStrV2(check.claimExcerpt, 'check.claimExcerpt');
   const materialAliases = check.materialAliases !== undefined
@@ -135,7 +134,7 @@ function parseCheckV2(value: unknown): SemanticReviewCheck {
   }
   return {
     code: code as SemanticReviewCheckCode,
-    verdict,
+    severity,
     analysis,
     ...(claimExcerpt ? { claimExcerpt } : {}),
     ...(materialAliases ? { materialAliases } : {}),
@@ -144,12 +143,41 @@ function parseCheckV2(value: unknown): SemanticReviewCheck {
 }
 
 /**
- * 模型输出约定 `{ checks: [ { code, verdict, analysis, ... } ] }`——六项检查各一条，
- * 全部保留（不像 v1 只收 violation）：调用方（reviewServiceV2）自己决定 ok 项要不要丢弃，
- * targeted re-review 需要知道"这一项模型确实复核过"而不只是"没提"。
+ * BEV-368 R1：misleading_completeness 只有在存在其它 material violation 时才允许连锁
+ * 判定为 material——模型偶尔仍会因单纯转述/详略差异误判 coverage 问题，这里兜底把
+ * "孤立的" misleading_completeness 降级为 minor（不阻断），不依赖 prompt 单独兜底。
  */
-export function parseSemanticReviewResultV2(raw: unknown): SemanticReviewCheck[] {
+function gateMisleadingCompleteness(checks: SemanticReviewCheck[]): SemanticReviewCheck[] {
+  const hasOtherMaterial = checks.some(
+    check => check.code !== 'misleading_completeness' && check.severity === 'material',
+  );
+  if (hasOtherMaterial) return checks;
+  return checks.map(check => (check.code === 'misleading_completeness' && check.severity === 'material'
+    ? { ...check, severity: 'minor' as const }
+    : check));
+}
+
+/**
+ * 模型输出约定 `{ checks: [ { code, severity, analysis, ... } ] }`——BEV-368 R2 起只含
+ * violation 条目，没有问题时为空数组（不再逐项输出六项 ok）。
+ *
+ * `opts.allowedCodes` 供 R3 封闭复审使用：复审 prompt 只携带原 blocking 清单的问题码，
+ * 模型若仍吐出清单之外的新检查项，按"不得新增检查项"的约定在解析层直接丢弃（warn），
+ * 不当非法输出处理——这样"复审又开卷挑刺"从需要模型自律，变成结构上不可能被采纳。
+ */
+export function parseSemanticReviewResultV2(
+  raw: unknown,
+  opts?: { allowedCodes?: ReadonlySet<SemanticReviewCheckCode> },
+): SemanticReviewCheck[] {
   const root = recordV2(raw, 'root');
   if (!Array.isArray(root.checks)) failV2('checks must be an array');
-  return root.checks.map(item => parseCheckV2(item));
+  let checks = root.checks.map(item => parseCheckV2(item));
+  if (opts?.allowedCodes) {
+    checks = checks.filter(check => {
+      if (opts.allowedCodes!.has(check.code)) return true;
+      console.warn(`[agentV2] 封闭复审输出了清单之外的新检查项，已丢弃: ${check.code}`);
+      return false;
+    });
+  }
+  return gateMisleadingCompleteness(checks);
 }

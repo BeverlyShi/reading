@@ -27,10 +27,15 @@ export function hasBlockingIssue(issues: AnswerValidation['issues']): boolean {
 }
 
 /**
- * BEV-376：Reviewer v2 的六项检查（SemanticReviewCheckCode）本身就是"即将发布的答案是否
- * 站得住"的忠实性判定，不像 v1 那样还混了 missing_finding/overstated_coverage 之类的
- * 质量组——v2 没有 advisory 概念，任一 verdict=violation 都算 blocking。
+ * BEV-368 R1：Reviewer v2 收窄为四类实质性错误 + coverage 连锁项后，每条 violation 自带
+ * severity（'material' | 'minor'）——只有 material 才撑得起"挡下这份答案、触发 repair"，
+ * minor（如轻微措辞瑕疵）只进 trace 记录，不阻断放行、不消耗唯一一次 repair 额度。
  */
 export function blockingChecksV2(checks: SemanticReviewCheck[]): SemanticReviewCheck[] {
-  return checks.filter(check => check.verdict === 'violation');
+  return checks.filter(check => check.severity === 'material');
+}
+
+/** minor violation：不阻断，仅供 trace 记录观测（answerActorsV2.ts/traceAdapter.ts 使用） */
+export function advisoryChecksV2(checks: SemanticReviewCheck[]): SemanticReviewCheck[] {
+  return checks.filter(check => check.severity === 'minor');
 }

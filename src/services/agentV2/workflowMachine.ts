@@ -317,6 +317,9 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           src: 'reviewAnswer',
           input: ({ context }) => actorInput(context),
           onDone: [
+            // BEV-368 R4：审查（含复审）两次尝试后仍不可用（截断/解析失败）→ 不再 task_failed，
+            // 直接走既有 fallback 证据摘要兜底（与 R3 未修复归宿相同的目标状态）。
+            { guard: ({ event }) => event.output.degraded === true, target: 'summarizing_evidence_v2' },
             { guard: ({ event }) => blockingChecksV2(event.output.checks).length === 0, target: 'finalizing_answer' },
             {
               guard: ({ context }) => context.repairCount < 1,

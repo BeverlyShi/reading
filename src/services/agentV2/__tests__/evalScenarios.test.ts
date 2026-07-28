@@ -391,7 +391,7 @@ describe('评测场景 4 · web 摘要 → read_page → passage → 引用 → 
       readWebpage: async () => ({ content: RELEVANT, truncated: false }),
       // 网页来源单条引用不满足 Risk Gate 的 singleBookSource 条件 → needs_review，
       // 需要一次真实的（脚本化）语义复核才能走到 finalize。
-      reviews: [{ schemaVersion: AGENT_V2_SCHEMA_VERSION, checks: [{ code: 'unsupported_claim', verdict: 'ok', analysis: '没问题' }] }],
+      reviews: [{ schemaVersion: AGENT_V2_SCHEMA_VERSION, checks: [] }], // BEV-368 R2：空数组=通过
     });
     expect(snapshot.value).toBe('completed');
     const evidence = await registryStore.evidenceForSession(`research:${taskId}`);
@@ -461,7 +461,7 @@ describe('评测场景 7 · 预算耗尽 → 强制收口 → 诚实 partial', (
       decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
       scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '仓促作答 [[cite:src_1]]' } }] }],
       bookResultsByQuery: { q1: [bookHit('c1')] },
-      reviews: [{ schemaVersion: AGENT_V2_SCHEMA_VERSION, checks: [{ code: 'unsupported_claim', verdict: 'ok', analysis: '没问题' }] }],
+      reviews: [{ schemaVersion: AGENT_V2_SCHEMA_VERSION, checks: [] }], // BEV-368 R2：空数组=通过
       repairs: [{
         schemaVersion: AGENT_V2_SCHEMA_VERSION,
         answerDraft: '如实收窄后的回答 [[cite:src_1]]',

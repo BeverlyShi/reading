@@ -165,14 +165,22 @@ export function traceV2AnswerGate(researchSessionId: string, outcome: AnswerGate
   void sinkAnswerGateIO(researchSessionId, outcome);
 }
 
-/** answerActorsV2.ts reviewAnswer 的语义审查结果打点（BEV-368）。 */
+/**
+ * answerActorsV2.ts reviewAnswer 的语义审查结果打点（BEV-368 R1/R2/R4）。checks 只含
+ * violation 条目（空数组=通过），degraded=true 表示审查器本身不可用（走既有 fallback）。
+ */
 export function traceV2AnswerReview(researchSessionId: string, result: SemanticReviewResult): void {
   if (consoleEnabled()) {
-    const violations = result.checks.filter(c => c.verdict === 'violation');
-    console.log(
-      `[作答审查] 共 ${result.checks.length} 项 · 违规 ${violations.length} 项`
-      + (violations.length > 0 ? `（${violations.map(v => v.code).join('、')}）` : ''),
-    );
+    if (result.degraded) {
+      console.log('[作答审查] 审查器降级（截断/解析失败两次尝试均未成功）→ 走 fallback 证据摘要');
+    } else {
+      const material = result.checks.filter(c => c.severity === 'material');
+      const minor = result.checks.filter(c => c.severity === 'minor');
+      console.log(
+        `[作答审查] 违规 ${result.checks.length} 项 · material ${material.length} · minor ${minor.length}`
+        + (result.checks.length > 0 ? `（${result.checks.map(v => v.code).join('、')}）` : ''),
+      );
+    }
   }
   void sinkAnswerReviewIO(researchSessionId, result);
 }
