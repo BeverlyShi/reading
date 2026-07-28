@@ -747,4 +747,33 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       PRAGMA foreign_keys = ON;
     `,
   },
+  {
+    // v56: BEV-377 第二步——BM25 通路的 FTS5 虚表。tokens 为 jieba 预分词（写入/查询
+    // 共用 Rust fts::fts_tokenize，空格连接，见 write_chapter_phase1 / search_chunks_fts）。
+    // chunk_id/book_id 均设 UNINDEXED（只做过滤/回填键，不参与全文匹配）。
+    // 行的增删由 write_chapter_phase1 事务内同步维护（先删后插，幂等）；本迁移只建表，
+    // 不回填存量数据——存量补齐走 indexingService.runBackfill → backfill_chunk_fts 命令。
+    // IF NOT EXISTS（同 v50/v53 口径）：版本被回退重放时（见 migration.v52.test.ts 的漂移
+    // 修复场景）必须能安全重跑不报错。
+    // 注：原编号 v54 与主线「统一研究会话」迁移撞号，重编号为 v56——已按旧编号跑过
+    // 本迁移的库（chunk_fts 已存在）靠 IF NOT EXISTS 幂等通过。
+    version: 56,
+    sql: `
+      CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(tokens, chunk_id UNINDEXED, book_id UNINDEXED);
+    `,
+  },
+  {
+    // v57: BEV-377 第三步——上下文注释（Contextual Retrieval）本体。paragraph_chunks
+    // 追加 context_text：LLM 逐 chunk 生成的 50~100 字定位上下文（章节位置 + 指代消解），
+    // embedding/FTS/rerank 三路索引一律拼 `context_text + text` 参与，展示/引用仍只用原 text。
+    // 纯 ALTER ADD COLUMN（沿用 v34 口径）：存量行 context_text 为 NULL，由主题工作台入口
+    // （ensureBooksIndexed → contextAnnotationService.annotateBookChunks）后台渐进补齐，
+    // 不阻塞任何现有读写路径。
+    // 注：原编号 v55 撞号重编号为 v57——已按旧编号加过该列的库（如版本停在 55 的混合库）
+    // 靠 migrate() 的 duplicate-column 逐列验证守卫幂等通过。
+    version: 57,
+    sql: `
+      ALTER TABLE paragraph_chunks ADD COLUMN context_text TEXT;
+    `,
+  },
 ];

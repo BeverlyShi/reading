@@ -153,7 +153,7 @@ describe('formatToolResult', () => {
     const { formatToolResult } = await getPureFns();
     const makeChunk = (text: string) => ({
       id: 'c1', bookId: 'b1', chapterChunkId: 'cc1',
-      text, charCount: text.length, cfiStart: null, cfiEnd: null, seq: 0,
+      text, charCount: text.length, cfiStart: null, cfiEnd: null, seq: 0, contextText: null,
     });
     const hits = [
       { chunk: makeChunk('焦油坑是软件工程的核心隐喻'), score: 0.95 },

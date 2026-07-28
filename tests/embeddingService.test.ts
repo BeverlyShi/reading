@@ -29,15 +29,18 @@ import {
   embedChapterChunks,
   createEmbeddingMounter,
   backfillBookEmbeddings,
+  findChunksMissingEmbedding,
   EMBEDDING_MODEL,
+  EMBEDDING_API_MODEL,
 } from '../src/services/embeddingService';
 import type { ParagraphChunk } from '../src/types/mindmap';
 
-function chunk(id: string, text: string, bookId = 'b1'): ParagraphChunk {
+function chunk(id: string, text: string, bookId = 'b1', contextText: string | null = null): ParagraphChunk {
   return {
     id, bookId, chapterChunkId: 'cc',
     text, charCount: text.length,
     cfiStart: null, cfiEnd: null, seq: 0,
+    contextText,
   };
 }
 
@@ -45,7 +48,7 @@ function chunk(id: string, text: string, bookId = 'b1'): ParagraphChunk {
 function missingRow(id: string, chapterChunkId: string) {
   return {
     id, book_id: 'b1', chapter_chunk_id: chapterChunkId,
-    text: 'x', char_count: 1, cfi_start: null, cfi_end: null, seq: 0,
+    text: 'x', char_count: 1, cfi_start: null, cfi_end: null, seq: 0, context_text: null,
   };
 }
 
@@ -99,7 +102,9 @@ describe('embedBatch', () => {
       Authorization: 'Bearer my-key',
     });
     const sent = JSON.parse((init as RequestInit).body as string);
-    expect(sent.model).toBe(EMBEDDING_MODEL);
+    // BEV-377 第三步：请求体 model 用真实 API 模型名（EMBEDDING_API_MODEL），
+    // 不带落库用的版本号后缀（EMBEDDING_MODEL，见 embedChapterChunks 落库测试）
+    expect(sent.model).toBe(EMBEDDING_API_MODEL);
     expect(sent.input).toEqual(['a', 'b']);
   });
 
@@ -250,6 +255,65 @@ describe('embedChapterChunks', () => {
     expect(res).toEqual({ ok: 0, fail: 0 });
     expect(appFetch).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  // BEV-377 第三步：向量化文本按 contextText 拼接，落库 model 带版本号
+  it('有 contextText 时向量化文本 = contextText + "\\n" + text', async () => {
+    appFetch.mockImplementation(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string);
+      return jsonResponse({ data: body.input.map((_: string, i: number) => ({ index: i, embedding: [i] })) });
+    });
+
+    await embedChapterChunks([chunk('c1', '原文', 'b1', '本段出自《书》第一章')], 'k');
+
+    const [, init] = appFetch.mock.calls[0];
+    const body = JSON.parse((init as RequestInit).body as string);
+    expect(body.input).toEqual(['本段出自《书》第一章\n原文']);
+  });
+
+  it('无 contextText 时向量化文本原样用 text', async () => {
+    echoEmbeddings();
+    await embedChapterChunks([chunk('c1', '纯原文')], 'k');
+    const [, init] = appFetch.mock.calls[0];
+    const body = JSON.parse((init as RequestInit).body as string);
+    expect(body.input).toEqual(['纯原文']);
+  });
+
+  it('落库 payload.model 用带版本号的 EMBEDDING_MODEL（非请求体的 EMBEDDING_API_MODEL）', async () => {
+    echoEmbeddings();
+    await embedChapterChunks([chunk('c1', 'aaa')], 'k');
+    const [, args] = invoke.mock.calls[0];
+    const embeddings = (args as { embeddings: Array<{ model: string }> }).embeddings;
+    expect(embeddings[0].model).toBe(EMBEDDING_MODEL);
+    expect(EMBEDDING_MODEL).not.toBe(EMBEDDING_API_MODEL);
+  });
+});
+
+describe('findChunksMissingEmbedding', () => {
+  it('SQL 用 (ce.chunk_id IS NULL OR ce.model != $2)，参数为 [bookId, EMBEDDING_MODEL]（覆盖缺行/model 旧两态判据）', async () => {
+    dbSelect.mockResolvedValueOnce([]);
+    await findChunksMissingEmbedding('b1');
+
+    expect(dbSelect).toHaveBeenCalledTimes(1);
+    const [sql, params] = dbSelect.mock.calls[0];
+    expect(sql).toContain('ce.chunk_id IS NULL OR ce.model != $2');
+    expect(params).toEqual(['b1', EMBEDDING_MODEL]);
+  });
+
+  it('model 新齐全（无缺失）→ mock 返回空行，结果为空数组', async () => {
+    dbSelect.mockResolvedValueOnce([]);
+    const chunks = await findChunksMissingEmbedding('b1');
+    expect(chunks).toEqual([]);
+  });
+
+  it('返回行映射到 ParagraphChunk，含 contextText', async () => {
+    dbSelect.mockResolvedValueOnce([
+      { id: 'p1', book_id: 'b1', chapter_chunk_id: 'cc1', text: '正文', char_count: 2, cfi_start: null, cfi_end: null, seq: 0, context_text: '定位说明' },
+    ]);
+    const chunks = await findChunksMissingEmbedding('b1');
+    expect(chunks).toEqual([
+      { id: 'p1', bookId: 'b1', chapterChunkId: 'cc1', text: '正文', charCount: 2, cfiStart: null, cfiEnd: null, seq: 0, contextText: '定位说明' },
+    ]);
   });
 });
 

@@ -34,6 +34,9 @@ export interface ParagraphChunk {
   cfiStart: string | null;
   cfiEnd: string | null;
   seq: number;
+  /** BEV-377 第三步：LLM 生成的 50~100 字定位上下文（未注释为 null）。
+   *  仅供检索索引（embedding/FTS/rerank）拼接使用，展示/引用一律用 text。 */
+  contextText: string | null;
 }
 
 export interface Sentence {
@@ -48,6 +51,8 @@ export interface Sentence {
   chunkId: string | null;
   /** 句子在所属 chunk 内的顺序序号（v6 新增，旧数据为 null） */
   seqInChunk: number | null;
+  /** 句子所属的分节序号（提取时精确记录，仅内存传递（分块用），不落库） */
+  sectionIndex?: number;
 }
 
 export interface ChapterReadStatus {

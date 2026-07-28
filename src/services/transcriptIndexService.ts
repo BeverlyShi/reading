@@ -78,6 +78,7 @@ export function buildTranscriptChunks(
         cfiStart: `${TIME_CFI_PREFIX}${s.startMs}`,
         cfiEnd: `${TIME_CFI_PREFIX}${s.endMs}`,
         seq,
+        contextText: null, // 转写正文尚未注释；转写流程当前不挂上下文注释（BEV-377 第三步门控）
       };
       paragraphChunks.push(chunk);
       cur = { key, chunk, parts: [], chars: 0, n: 0 };

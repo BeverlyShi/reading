@@ -4,6 +4,7 @@ use sqlx::{Acquire, Row};
 use tauri::State;
 use tauri_plugin_sql::{DbInstances, DbPool};
 
+mod fts;
 mod preview;
 mod transcribe;
 mod vector;
@@ -92,6 +93,21 @@ struct ChunkEmbeddingInput {
 }
 
 
+/// chunk_fts（BEV-377 第二步 FTS5 虚表）是否已就绪。迁移由前端 db.ts 在 getDb 时
+/// 驱动，与 Rust 写入命令的调用时序解耦（正常时序迁移先行，但仍需防御老库场景）。
+async fn chunk_fts_table_exists(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+) -> Result<bool, String> {
+    let row = sqlx::query("SELECT name FROM sqlite_master WHERE type='table' AND name='chunk_fts'")
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    if row.is_none() {
+        eprintln!("[fts] chunk_fts 表不存在，跳过本次 FTS 写入（等待迁移完成）");
+    }
+    Ok(row.is_some())
+}
+
 /// 原子写入一章的语义分块数据（chapter_chunk + paragraph_chunks + sentences）
 /// 替代旧的 write_sentences_batch，支持三层数据结构
 #[tauri::command]
@@ -110,8 +126,26 @@ async fn write_chapter_phase1(
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let now = chrono_millis();
 
+    // BEV-377 第二步：chunk_fts（FTS5 虚表）可能尚未迁移到位（老库 v54 迁移在前端
+    // getDb 时才跑）。护栏：表不存在则本次跳过全部 FTS 读写，不让分块写入回滚。
+    let fts_available = chunk_fts_table_exists(&mut tx).await?;
+
     // 1. 删除该章旧数据（幂等，支持重跑）
-    //    先删 sentences（引用 paragraph_chunks），再删 paragraph_chunks，再删 chapter_chunks
+    //    先删 chunk_fts（依赖 paragraph_chunks 行还在，须在删 paragraph_chunks 之前）、
+    //    再删 sentences（引用 paragraph_chunks）、paragraph_chunks，最后 chapter_chunks
+    if fts_available {
+        sqlx::query(
+            "DELETE FROM chunk_fts WHERE chunk_id IN \
+             (SELECT id FROM paragraph_chunks WHERE chapter_chunk_id IN \
+              (SELECT id FROM chapter_chunks WHERE book_id = ? AND chapter_href = ?))"
+        )
+        .bind(&chapter_chunk.book_id)
+        .bind(&chapter_chunk.chapter_href)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+
     sqlx::query(
         "DELETE FROM sentences WHERE book_id = ? AND chapter_href = ?"
     )
@@ -183,6 +217,18 @@ async fn write_chapter_phase1(
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
+
+        if fts_available {
+            sqlx::query(
+                "INSERT INTO chunk_fts (tokens, chunk_id, book_id) VALUES (?, ?, ?)"
+            )
+            .bind(fts::fts_tokenize(&pc.text))
+            .bind(&pc.id)
+            .bind(&pc.book_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
     }
 
     // 4. 插入 sentences（带 chunk_id / seq_in_chunk）
@@ -365,6 +411,234 @@ async fn search_similar_chunks(
 
     let DbPool::Sqlite(pool) = db;
     search_similar_in_pool(pool, &book_id, &query_embedding, top_k).await
+}
+
+// ── BEV-377 第二步：BM25（FTS5）检索通路 ─────────────────────────────────────
+// 与向量检索并列的第二路召回，二者经 RRF 在前端融合。分词/建表见 fts 模块 +
+// v54 迁移；这里只管查询与存量补齐，静默降级风格与向量检索一致（表/语法异常
+// 不算连接级故障，返回空结果而非 Err）。
+
+/// FTS 检索结果：命中 + score（bm25 排名转正，越大越相关，与 cosine 口径一致）。
+#[derive(Serialize)]
+struct FtsSearchResult {
+    results: Vec<ChunkScore>,
+}
+
+/// BM25 全文检索：query 经 fts_tokenize 分词后按 OR 拼 MATCH 表达式检索该书的 chunk_fts。
+/// 空 tokens / 表不存在 / MATCH 语法出错均返回空结果（不视为连接级故障，不 Err）。
+#[tauri::command]
+async fn search_chunks_fts(
+    db_instances: State<'_, DbInstances>,
+    book_id: String,
+    query: String,
+    top_k: i64,
+) -> Result<FtsSearchResult, String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+    let DbPool::Sqlite(pool) = db;
+
+    let tokens = fts::fts_tokenize(&query);
+    if tokens.is_empty() || top_k <= 0 {
+        return Ok(FtsSearchResult { results: Vec::new() });
+    }
+
+    // 各 token 用双引号包裹（FTS5 短语语法），OR 连接——防查询词里混入 FTS5
+    // 语法保留字符（如 "-"、"*"）时整条 MATCH 表达式解析失败。
+    let match_expr = tokens
+        .split(' ')
+        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+
+    let rows = match sqlx::query(
+        "SELECT chunk_id, bm25(chunk_fts) AS rank FROM chunk_fts \
+         WHERE book_id = ?1 AND chunk_fts MATCH ?2 ORDER BY rank LIMIT ?3",
+    )
+    .bind(&book_id)
+    .bind(&match_expr)
+    .bind(top_k)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(e) => {
+            eprintln!("[fts] search_chunks_fts 降级为空（表未就绪或 MATCH 语法异常）: {e}");
+            return Ok(FtsSearchResult { results: Vec::new() });
+        }
+    };
+
+    let results = rows
+        .into_iter()
+        .map(|row| {
+            let chunk_id: String = row.get("chunk_id");
+            let rank: f64 = row.get("rank");
+            ChunkScore {
+                chunk_id,
+                score: -rank as f32, // bm25 越小越相关，取负让越大越相关（对齐 cosine 口径）
+            }
+        })
+        .collect();
+
+    Ok(FtsSearchResult { results })
+}
+
+/// 存量补齐：为已建库但尚未有 chunk_fts 行的 paragraph_chunks 补插分词记录。
+/// 幂等（INSERT...WHERE NOT EXISTS）；表不存在返回 0（等待迁移，不报错）。
+/// 与命令入口拆开、直接吃 pool，供测试直接驱动（同 update_chunk_contexts_in_pool 口径）。
+async fn backfill_chunk_fts_in_pool(
+    pool: &sqlx::SqlitePool,
+    book_id: &str,
+) -> Result<usize, String> {
+    let table_exists = sqlx::query(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='chunk_fts'"
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?
+    .is_some();
+    if !table_exists {
+        return Ok(0);
+    }
+
+    // 取该书全部 chunk（含已在 chunk_fts 里的），缺失判定挪到事务内的 INSERT...WHERE
+    // NOT EXISTS 里做（见下），避免「先查缺失再插入」两步之间的竞态窗口。
+    // 一并取 context_text：若已被上下文注释流程提前写入，分词口径需与
+    // update_chunk_contexts_in_pool 一致（context + 原文），否则这批 chunk 的 BM25
+    // 召回会缺失上下文增强信号。
+    let rows = sqlx::query("SELECT id, text, context_text FROM paragraph_chunks WHERE book_id = ?1")
+        .bind(book_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let mut inserted = 0usize;
+    for row in &rows {
+        let chunk_id: String = row.get("id");
+        let text: String = row.get("text");
+        let context_text: Option<String> = row.get("context_text");
+        let tokenize_source = match context_text {
+            Some(ctx) if !ctx.is_empty() => format!("{}\n{}", ctx, text),
+            _ => text,
+        };
+        let tokens = fts::fts_tokenize(&tokenize_source);
+        // 存在性判定 + 插入合并为单条原子语句：同一 chunk 被并发调用两次时，
+        // 第二条语句的 NOT EXISTS 判定与写入在同一事务内一次性求值，不会各自读到
+        // 「缺失」而重复插入。
+        let result = sqlx::query(
+            "INSERT INTO chunk_fts (tokens, chunk_id, book_id) \
+             SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM chunk_fts WHERE chunk_id = ?2)",
+        )
+        .bind(tokens)
+        .bind(&chunk_id)
+        .bind(book_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+        if result.rows_affected() > 0 {
+            inserted += 1;
+        }
+    }
+    tx.commit().await.map_err(|e| e.to_string())?;
+
+    Ok(inserted)
+}
+
+#[tauri::command]
+async fn backfill_chunk_fts(
+    db_instances: State<'_, DbInstances>,
+    book_id: String,
+) -> Result<usize, String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+    let DbPool::Sqlite(pool) = db;
+    backfill_chunk_fts_in_pool(pool, &book_id).await
+}
+
+// ── BEV-377 第三步：上下文注释（Contextual Retrieval）落库 ───────────────────
+// context_text 由前端 contextAnnotationService 逐章调 LLM 生成，这里只管落库：
+// 写 paragraph_chunks.context_text，并同步刷新 chunk_fts.tokens（若表已就绪）——
+// 三路索引（embedding/FTS/rerank）统一以 context_text + 原 text 参与检索。
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChunkContextInput {
+    chunk_id: String,
+    book_id: String,
+    context_text: String,
+}
+
+/// 批量写入 chunk 的上下文注释（单事务逐条），命令与测试共用（避免逻辑漂移，同
+/// search_similar_in_pool 口径）：
+/// 1. UPDATE paragraph_chunks.context_text
+/// 2. chunk_fts 已就绪时，取该行原 text 与新 context_text 拼接重新分词，UPDATE tokens
+async fn update_chunk_contexts_in_pool(
+    pool: &sqlx::SqlitePool,
+    items: &[ChunkContextInput],
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+
+    let fts_available = chunk_fts_table_exists(&mut tx).await?;
+
+    for item in items {
+        sqlx::query("UPDATE paragraph_chunks SET context_text = ?1 WHERE id = ?2")
+            .bind(&item.context_text)
+            .bind(&item.chunk_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        if fts_available {
+            let row = sqlx::query("SELECT text FROM paragraph_chunks WHERE id = ?1")
+                .bind(&item.chunk_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Some(row) = row {
+                let text: String = row.get("text");
+                let tokens = fts::fts_tokenize(&format!("{}\n{}", item.context_text, text));
+                let result = sqlx::query("UPDATE chunk_fts SET tokens = ?1 WHERE chunk_id = ?2")
+                    .bind(tokens.clone())
+                    .bind(&item.chunk_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if result.rows_affected() == 0 {
+                    // 该 chunk 在 chunk_fts 里本来就没有行（老库从未跑过 backfill_chunk_fts）：
+                    // 裸 UPDATE 会静默丢失这次更新——改走 INSERT 兜底，避免 BM25 永远召回不到它。
+                    sqlx::query(
+                        "INSERT INTO chunk_fts (tokens, chunk_id, book_id) VALUES (?1, ?2, ?3)",
+                    )
+                    .bind(tokens)
+                    .bind(&item.chunk_id)
+                    .bind(&item.book_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+    }
+
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn update_chunk_contexts_batch(
+    db_instances: State<'_, DbInstances>,
+    items: Vec<ChunkContextInput>,
+) -> Result<(), String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+
+    let DbPool::Sqlite(pool) = db;
+    update_chunk_contexts_in_pool(pool, &items).await
 }
 
 // ── BEV-295：簇向量（cluster_embeddings）写入与检索 ──────────────────────────
@@ -1227,6 +1501,9 @@ pub fn run() {
             write_chapter_phase1,
             write_chunk_embeddings_batch,
             search_similar_chunks,
+            search_chunks_fts,
+            backfill_chunk_fts,
+            update_chunk_contexts_batch,
             write_cluster_embeddings_batch,
             search_similar_clusters,
             fork_canvas_node,
@@ -1508,6 +1785,233 @@ mod storage_tests {
     }
 }
 
+/// BEV-377 第三步：update_chunk_contexts_batch 落库 + chunk_fts 同步刷新。
+#[cfg(test)]
+mod chunk_context_tests {
+    use super::*;
+    use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+    use sqlx::Row;
+
+    const SCHEMA: &str = r#"
+        CREATE TABLE books (id TEXT PRIMARY KEY);
+        CREATE TABLE chapter_chunks (
+            id TEXT PRIMARY KEY,
+            book_id TEXT NOT NULL,
+            FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+        );
+        CREATE TABLE paragraph_chunks (
+            id TEXT PRIMARY KEY,
+            book_id TEXT NOT NULL,
+            chapter_chunk_id TEXT NOT NULL,
+            text TEXT NOT NULL,
+            context_text TEXT,
+            FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+            FOREIGN KEY (chapter_chunk_id) REFERENCES chapter_chunks(id) ON DELETE CASCADE
+        );
+        CREATE VIRTUAL TABLE chunk_fts USING fts5(tokens, chunk_id UNINDEXED, book_id UNINDEXED);
+    "#;
+
+    async fn setup() -> SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql(SCHEMA).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO books (id) VALUES ('b1')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO chapter_chunks (id, book_id) VALUES ('c1', 'b1')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO paragraph_chunks (id, book_id, chapter_chunk_id, text) VALUES ('p1', 'b1', 'c1', '英伟达的CUDA生态很强')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO chunk_fts (tokens, chunk_id, book_id) VALUES (?, 'p1', 'b1')")
+            .bind(fts::fts_tokenize("英伟达的CUDA生态很强"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn writes_context_text_and_refreshes_fts_tokens() {
+        let pool = setup().await;
+
+        update_chunk_contexts_in_pool(
+            &pool,
+            &[ChunkContextInput {
+                chunk_id: "p1".to_string(),
+                book_id: "b1".to_string(),
+                context_text: "本段出自《测试书》第一章，讨论英伟达在人工智能领域的布局".to_string(),
+            }],
+        )
+        .await
+        .unwrap();
+
+        let row = sqlx::query("SELECT context_text FROM paragraph_chunks WHERE id = 'p1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let context_text: String = row.get("context_text");
+        assert_eq!(
+            context_text,
+            "本段出自《测试书》第一章，讨论英伟达在人工智能领域的布局"
+        );
+
+        let fts_row = sqlx::query("SELECT tokens FROM chunk_fts WHERE chunk_id = 'p1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let tokens: String = fts_row.get("tokens");
+        assert!(tokens.contains("人工智能"), "tokens={tokens:?}");
+        assert!(tokens.contains("cuda"), "tokens={tokens:?}");
+    }
+
+    /// code review #4：chunk 在 chunk_fts 里本无行（老库从未跑过 backfill）时，
+    /// 裸 UPDATE 会静默丢失更新——改走 INSERT 兜底后应新增该行，tokens 含 context 词。
+    #[tokio::test]
+    async fn writes_context_text_inserts_fts_row_when_missing() {
+        let pool = setup().await;
+        // 模拟老库场景：该 chunk 在 chunk_fts 里没有任何行
+        sqlx::query("DELETE FROM chunk_fts WHERE chunk_id = 'p1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let before = sqlx::query("SELECT COUNT(*) AS n FROM chunk_fts WHERE chunk_id = 'p1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let before_n: i64 = before.get("n");
+        assert_eq!(before_n, 0);
+
+        update_chunk_contexts_in_pool(
+            &pool,
+            &[ChunkContextInput {
+                chunk_id: "p1".to_string(),
+                book_id: "b1".to_string(),
+                context_text: "本段出自《测试书》第一章，讨论英伟达在人工智能领域的布局".to_string(),
+            }],
+        )
+        .await
+        .unwrap();
+
+        let fts_row = sqlx::query("SELECT tokens, book_id FROM chunk_fts WHERE chunk_id = 'p1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let tokens: String = fts_row.get("tokens");
+        let book_id: String = fts_row.get("book_id");
+        assert_eq!(book_id, "b1");
+        assert!(tokens.contains("人工智能"), "tokens={tokens:?}");
+        assert!(tokens.contains("cuda"), "tokens={tokens:?}");
+    }
+}
+
+/// code review #12/#13：backfill_chunk_fts 幂等插入 + context_text 分词口径。
+#[cfg(test)]
+mod backfill_chunk_fts_tests {
+    use super::*;
+    use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+    use sqlx::Row;
+
+    const SCHEMA: &str = r#"
+        CREATE TABLE books (id TEXT PRIMARY KEY);
+        CREATE TABLE chapter_chunks (
+            id TEXT PRIMARY KEY,
+            book_id TEXT NOT NULL,
+            FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+        );
+        CREATE TABLE paragraph_chunks (
+            id TEXT PRIMARY KEY,
+            book_id TEXT NOT NULL,
+            chapter_chunk_id TEXT NOT NULL,
+            text TEXT NOT NULL,
+            context_text TEXT,
+            FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+            FOREIGN KEY (chapter_chunk_id) REFERENCES chapter_chunks(id) ON DELETE CASCADE
+        );
+        CREATE VIRTUAL TABLE chunk_fts USING fts5(tokens, chunk_id UNINDEXED, book_id UNINDEXED);
+    "#;
+
+    async fn setup() -> SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql(SCHEMA).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO books (id) VALUES ('b1')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO chapter_chunks (id, book_id) VALUES ('c1', 'b1')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn backfills_missing_rows_and_is_idempotent() {
+        let pool = setup().await;
+        sqlx::query(
+            "INSERT INTO paragraph_chunks (id, book_id, chapter_chunk_id, text) VALUES ('p1', 'b1', 'c1', '英伟达的CUDA生态很强')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let inserted = backfill_chunk_fts_in_pool(&pool, "b1").await.unwrap();
+        assert_eq!(inserted, 1);
+
+        let n: i64 = sqlx::query("SELECT COUNT(*) AS n FROM chunk_fts WHERE chunk_id = 'p1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+            .get("n");
+        assert_eq!(n, 1);
+
+        // 幂等：重跑不再新增、不产生重复行（code review #12）
+        let inserted_again = backfill_chunk_fts_in_pool(&pool, "b1").await.unwrap();
+        assert_eq!(inserted_again, 0);
+        let n_after: i64 = sqlx::query("SELECT COUNT(*) AS n FROM chunk_fts WHERE chunk_id = 'p1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+            .get("n");
+        assert_eq!(n_after, 1, "不应产生重复行");
+    }
+
+    #[tokio::test]
+    async fn tokens_include_context_text_when_present() {
+        let pool = setup().await;
+        sqlx::query(
+            "INSERT INTO paragraph_chunks (id, book_id, chapter_chunk_id, text, context_text) \
+             VALUES ('p1', 'b1', 'c1', '这是正文', '本段出自《测试书》第一章，讨论英伟达CUDA生态')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        backfill_chunk_fts_in_pool(&pool, "b1").await.unwrap();
+
+        let tokens: String = sqlx::query("SELECT tokens FROM chunk_fts WHERE chunk_id = 'p1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+            .get("tokens");
+        assert!(tokens.contains("cuda"), "tokens={tokens:?}（应含 context_text 分词）");
+    }
+}
+
 /// BEV-172 / A-4：fork / unfork 事务逻辑集成测试（真实内存 SQLite，复用生产 pool helper）。
 #[cfg(test)]
 mod fork_tests {
@@ -1693,6 +2197,11 @@ mod delete_book_tests {
         CREATE TABLE project_books (
             project_id TEXT NOT NULL, book_id TEXT NOT NULL, PRIMARY KEY (project_id, book_id)
         );
+        CREATE TABLE canvas_node_sources (
+            node_id TEXT NOT NULL, book_id TEXT NOT NULL, quote TEXT NOT NULL DEFAULT '',
+            cfi TEXT, seq INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (node_id, seq)
+        );
     "#;
 
     async fn setup() -> SqlitePool {
@@ -1774,6 +2283,10 @@ mod delete_topic_tests {
             PRIMARY KEY (scope_kind, scope_id, target_kind, target_id));
         CREATE TABLE synthesis_sources (synth_node_id TEXT NOT NULL, book_id TEXT NOT NULL,
             PRIMARY KEY (synth_node_id, book_id));
+        CREATE TABLE cluster_merged_sources (cluster_id TEXT NOT NULL, message_id TEXT NOT NULL,
+            created_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (cluster_id, message_id));
+        CREATE TABLE cluster_embeddings (cluster_id TEXT PRIMARY KEY, embedding BLOB,
+            dim INTEGER NOT NULL DEFAULT 0, model TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0);
     "#;
 
     async fn setup() -> SqlitePool {

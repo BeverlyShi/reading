@@ -1,11 +1,15 @@
 /**
  * chunkingService 单元测试
- * 覆盖：detectSections 边界检测 + buildParagraphChunks 分块逻辑
+ * 覆盖：buildParagraphChunks 分块逻辑
+ *
+ * BEV-377：分节边界探测（原 detectSections 的字数占比估算）已废弃，
+ * 改由 sentenceExtractor 在提取阶段精确记录 sectionIndex；
+ * 边界探测相关用例迁移至 src/services/__tests__/chunkingService.test.ts。
  */
 
 import { describe, it, expect } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { detectSections, buildParagraphChunks, CHUNK_CONFIG } from '../src/services/chunkingService';
+import { buildParagraphChunks, CHUNK_CONFIG } from '../src/services/chunkingService';
 import type { Sentence } from '../src/types/mindmap';
 
 // ── 测试辅助 ─────────────────────────────────────────────────────────────────
@@ -31,78 +35,6 @@ function makeSentence(ordinal: number, text: string): Sentence {
 function makeSentences(texts: string[]): Sentence[] {
   return texts.map((t, i) => makeSentence(i, t));
 }
-
-// ── detectSections ───────────────────────────────────────────────────────────
-
-describe('detectSections', () => {
-  it('空 body 返回单 section', () => {
-    const doc = makeDoc('');
-    const s = detectSections(doc, 10);
-    expect(s).toHaveLength(1);
-    expect(s[0].endOrdinal).toBe(Number.MAX_SAFE_INTEGER);
-  });
-
-  it('无 h2/h3 返回单 section', () => {
-    const doc = makeDoc('<p>段落一</p><p>段落二</p>');
-    const s = detectSections(doc, 10);
-    expect(s).toHaveLength(1);
-    expect(s[0].endOrdinal).toBe(Number.MAX_SAFE_INTEGER);
-  });
-
-  it('单个 h2 产生两个 section', () => {
-    const doc = makeDoc('<p>引言文字</p><h2>第一章</h2><p>正文内容在这里</p>');
-    const s = detectSections(doc, 100);
-    expect(s).toHaveLength(2);
-    expect(s[0].endOrdinal).toBeLessThan(Number.MAX_SAFE_INTEGER);
-    expect(s[1].endOrdinal).toBe(Number.MAX_SAFE_INTEGER);
-    expect(s[0].charCount).toBeGreaterThan(0);
-    expect(s[1].charCount).toBeGreaterThan(0);
-  });
-
-  it('多个 h2/h3 产生多个 section', () => {
-    const doc = makeDoc('<h2>A</h2><p>a</p><h3>B</h3><p>b</p><h2>C</h2><p>c</p>');
-    const s = detectSections(doc, 100);
-    expect(s.length).toBeGreaterThanOrEqual(3);
-    for (let i = 0; i < s.length - 1; i++) {
-      expect(s[i].endOrdinal).toBeLessThan(Number.MAX_SAFE_INTEGER);
-    }
-    expect(s[s.length - 1].endOrdinal).toBe(Number.MAX_SAFE_INTEGER);
-  });
-
-  it('嵌套 h2 在 div 内被识别', () => {
-    const doc = makeDoc('<div><p>前言</p><h2>嵌套标题</h2><p>正文</p></div>');
-    const s = detectSections(doc, 100);
-    expect(s).toHaveLength(2);
-    expect(s[0].endOrdinal).toBeLessThan(Number.MAX_SAFE_INTEGER);
-    expect(s[1].endOrdinal).toBe(Number.MAX_SAFE_INTEGER);
-  });
-
-  it('章节以 h2 开头不产生幽灵 section', () => {
-    const doc = makeDoc('<h2>开篇标题</h2><p>后续内容</p>');
-    const s = detectSections(doc, 100);
-    for (const sec of s) {
-      expect(sec.charCount).toBeGreaterThan(0);
-    }
-  });
-
-  it('endOrdinal 严格递增不碰撞', () => {
-    const doc = makeDoc('<h2>1</h2><p>a</p><h2>2</h2><p>b</p><h2>3</h2><p>c</p>');
-    const s = detectSections(doc, 10);
-    for (let i = 0; i < s.length - 1; i++) {
-      expect(s[i].endOrdinal).toBeLessThan(s[i + 1].endOrdinal);
-    }
-  });
-
-  it('endOrdinal 落在 0~totalSentences 范围', () => {
-    const N = 200;
-    const doc = makeDoc('<h2>A</h2><p>aaa</p><h2>B</h2><p>bbb</p>');
-    const s = detectSections(doc, N);
-    for (let i = 0; i < s.length - 1; i++) {
-      expect(s[i].endOrdinal).toBeGreaterThan(0);
-      expect(s[i].endOrdinal).toBeLessThanOrEqual(N);
-    }
-  });
-});
 
 // ── buildParagraphChunks ─────────────────────────────────────────────────────
 

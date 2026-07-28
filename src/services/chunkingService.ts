@@ -5,8 +5,9 @@
  * 两级分块策略（需求文档第六章）：
  * - 章节块（chapter_chunk）：每章一条，超大章节（>20000 字）内部再拆
  * - 段落组块（paragraph_chunk）：
- *   · 硬边界（最高优先级）：h2/h3 标签
+ *   · 硬边界（最高优先级）：句子提取阶段精确记录的分节边界（h1–h4，见 sentenceExtractor）
  *   · 长度边界（兜底）：累积字数超过 maxChunkChars
+ *   · 碎块合并：section 或尾块字数低于 minChunkChars 时并入相邻 chunk
  *
  * 关键约束：必须在主线程执行（需要 DOM），和句子提取在同一 spine 遍历中完成。
  */
@@ -22,6 +23,8 @@ export const CHUNK_CONFIG = {
   maxChapterChars: 20_000,
   /** 段落组最大字数（长度边界） */
   maxChunkChars: 1500,
+  /** 段落组最小字数：section 或尾块字数低于此值时并入相邻 chunk，避免碎块 */
+  minChunkChars: 300,
   /** 摘要链最多保留最近几章 */
   summaryWindowSize: 5,
   /** DeepSeek API 失败最大重试次数 */
@@ -76,118 +79,95 @@ export function isChapterTooLong(charCount: number): boolean {
 // ── 核心分块算法 ──────────────────────────────────────────────────────────────
 
 /**
- * 将章节 DOM 中已提取的句子分组为段落组块
+ * 依据句子精确携带的 sectionIndex（分节边界由提取阶段精确记录，见
+ * sentenceExtractor.resolveSectionHeadingLevels / isTextHeadingLine）构建段落组块。
  *
  * 算法：
- * 1. 遍历 doc.body 直接子元素
- * 2. 遇到 h2/h3 → 触发硬边界，结束当前 chunk，开始新 chunk
- * 3. 每个 chunk 内，把落在该 DOM 区间的句子累积进来
- * 4. 累积字数超过 maxChunkChars → 触发长度边界，切分新 chunk
+ * 1. 按 sectionIndex 连续分组（硬边界，undefined 视为同一组，即无分节信息时整章一组）
+ * 2. section 合并：某 section 总字数 < minChunkChars 时并入前一 section（无前则并入后一）
+ * 3. 组内按 maxChunkChars 累积切分（长度边界）
+ * 4. 尾块合并：section 内切出 ≥2 块且最后一块 < minChunkChars 时并入前一块（允许超 1500）
  * 5. 给每个句子回填 chunkId 和 seqInChunk
- *
- * @param doc           已加载的章节 Document
- * @param sentences     extractSentencesFromItem 产出的句子列表（顺序与 DOM 一致）
- * @param bookId        书籍 ID
- * @param chapterChunkId  所属 chapter_chunk 的 ID
- * @returns { paragraphChunks, annotatedSentences }
  */
-export function buildParagraphChunks(
-  doc: Document,
+export function buildChunksFromSectionedSentences(
   sentences: Sentence[],
   bookId: string,
   chapterChunkId: string,
 ): { paragraphChunks: ParagraphChunk[]; annotatedSentences: Sentence[] } {
   const paragraphChunks: ParagraphChunk[] = [];
-  // 深拷贝句子，避免修改原数组
   const annotatedSentences: Sentence[] = sentences.map((s) => ({ ...s }));
 
-  if (!doc.body || annotatedSentences.length === 0) {
-    // 无内容：整章作为一个 chunk
-    return buildFallbackChunk(annotatedSentences, bookId, chapterChunkId, paragraphChunks);
+  if (annotatedSentences.length === 0) {
+    return { paragraphChunks, annotatedSentences };
   }
 
-  // 按 DOM 树顺序确定每个句子所属的"段落区间"
-  // 策略：先遍历 body 的直接子元素，记录每个 h2/h3 的位置作为边界
-  // 然后把句子按 ordinal（提取顺序）划分到各区间
+  // 1. 按 sectionIndex 连续分组
+  const groups: Sentence[][] = [];
+  let currentGroup: Sentence[] = [];
+  let currentKey: number | undefined;
+  for (const sentence of annotatedSentences) {
+    if (currentGroup.length > 0 && sentence.sectionIndex !== currentKey) {
+      groups.push(currentGroup);
+      currentGroup = [];
+    }
+    currentKey = sentence.sectionIndex;
+    currentGroup.push(sentence);
+  }
+  if (currentGroup.length > 0) groups.push(currentGroup);
 
-  const sections = detectSections(doc, annotatedSentences.length);
+  const sectionChars = (group: Sentence[]): number =>
+    group.reduce((sum, s) => sum + s.text.length, 0);
+  const isShortSection = (group: Sentence[]): boolean =>
+    sectionChars(group) < CHUNK_CONFIG.minChunkChars;
 
-  // 把句子按 ordinal 顺序分配到 sections
-  let sentenceIndex = 0;
+  // 2. section 合并：短 section（<minChunkChars）向前并入已累积的上一个 mergedGroup；
+  //  若合并后累计仍然过短，继续吸收下一个 section，而不是合并一次就停止判断——否则
+  //  连续 3+ 个过短的前置 section（EPUB 扉页/献词/题记各自成节的常见场景）会产出一个
+  //  明显低于阈值的碎块（code review #11）。首个 section 过短且无前可并的情况也统一
+  //  由这个循环覆盖：mergedGroups 为空时当前 group 直接入列，下一个 group 一来就会
+  //  因「上一个已入列的 group 过短」而被并入，等价于原来的"并入下一个"特殊分支。
+  const mergedGroups: Sentence[][] = [];
+  for (const group of groups) {
+    const last = mergedGroups[mergedGroups.length - 1];
+    if (last && (isShortSection(last) || isShortSection(group))) {
+      mergedGroups[mergedGroups.length - 1] = last.concat(group);
+    } else {
+      mergedGroups.push(group);
+    }
+  }
+
+  // 3. & 4. 组内按 maxChunkChars 切分，尾块过短则并回前一块
   let chunkSeq = 0;
+  for (const group of mergedGroups) {
+    const batches: Sentence[][] = [];
+    let batch: Sentence[] = [];
+    let batchChars = 0;
 
-  for (let sectionIdx = 0; sectionIdx < sections.length; sectionIdx++) {
-    const section = sections[sectionIdx];
-    // 收集属于这个 section 的句子（按 ordinal 范围）
-    const sectionSentences: Sentence[] = [];
-
-    while (
-      sentenceIndex < annotatedSentences.length &&
-      annotatedSentences[sentenceIndex].ordinal < section.endOrdinal
-    ) {
-      sectionSentences.push(annotatedSentences[sentenceIndex]);
-      sentenceIndex++;
-    }
-
-    if (sectionSentences.length === 0) continue;
-
-    // 在 section 内按 maxChunkChars 切分
-    let chunkSentences: Sentence[] = [];
-    let chunkCharCount = 0;
-
-    for (const sentence of sectionSentences) {
-      const sentLen = sentence.text.length;
-
-      // 长度边界：当前 chunk 超限，先提交
-      if (chunkSentences.length > 0 && chunkCharCount + sentLen > CHUNK_CONFIG.maxChunkChars) {
-        paragraphChunks.push(
-          buildChunkRecord(chunkSentences, bookId, chapterChunkId, chunkSeq, annotatedSentences),
-        );
-        chunkSeq++;
-        chunkSentences = [];
-        chunkCharCount = 0;
+    for (const sentence of group) {
+      if (batch.length > 0 && batchChars + sentence.text.length > CHUNK_CONFIG.maxChunkChars) {
+        batches.push(batch);
+        batch = [];
+        batchChars = 0;
       }
+      batch.push(sentence);
+      batchChars += sentence.text.length;
+    }
+    if (batch.length > 0) batches.push(batch);
 
-      chunkSentences.push(sentence);
-      chunkCharCount += sentLen;
+    // 尾块合并：本 section 切出 ≥2 块且最后一块过短 → 并入前一块（允许超 maxChunkChars）
+    if (batches.length >= 2 && sectionChars(batches[batches.length - 1]) < CHUNK_CONFIG.minChunkChars) {
+      const last = batches.pop()!;
+      batches[batches.length - 1] = batches[batches.length - 1].concat(last);
     }
 
-    // 提交 section 最后的 chunk（硬边界结束时也提交）
-    if (chunkSentences.length > 0) {
+    for (const b of batches) {
       paragraphChunks.push(
-        buildChunkRecord(chunkSentences, bookId, chapterChunkId, chunkSeq, annotatedSentences),
+        buildChunkRecord(b, bookId, chapterChunkId, chunkSeq, annotatedSentences),
       );
       chunkSeq++;
     }
   }
 
-  // 处理漏掉的尾部句子（可能 DOM 遍历没覆盖到）
-  while (sentenceIndex < annotatedSentences.length) {
-    const remaining: Sentence[] = [];
-    let charCount = 0;
-    while (sentenceIndex < annotatedSentences.length) {
-      const s = annotatedSentences[sentenceIndex];
-      if (remaining.length > 0 && charCount + s.text.length > CHUNK_CONFIG.maxChunkChars) {
-        paragraphChunks.push(
-          buildChunkRecord(remaining, bookId, chapterChunkId, chunkSeq, annotatedSentences),
-        );
-        chunkSeq++;
-        remaining.length = 0;
-        charCount = 0;
-      }
-      remaining.push(s);
-      charCount += s.text.length;
-      sentenceIndex++;
-    }
-    if (remaining.length > 0) {
-      paragraphChunks.push(
-        buildChunkRecord(remaining, bookId, chapterChunkId, chunkSeq, annotatedSentences),
-      );
-      chunkSeq++;
-    }
-  }
-
-  // 如果最终没有产出任何 chunk（极端情况），fallback
   if (paragraphChunks.length === 0) {
     return buildFallbackChunk(annotatedSentences, bookId, chapterChunkId, paragraphChunks);
   }
@@ -195,88 +175,24 @@ export function buildParagraphChunks(
   return { paragraphChunks, annotatedSentences };
 }
 
-// ── 内部工具 ──────────────────────────────────────────────────────────────────
-
-export interface DomSection {
-  /** 该 section 结束时对应的句子 ordinal（不含），用于切分句子 */
-  endOrdinal: number;
-  /** section 的文本字数估算 */
-  charCount: number;
-}
-
-interface TextSection {
-  endOrdinal: number;
-}
-
 /**
- * 递归遍历 DOM 树检测 h2/h3 硬边界，
- * 返回各段的大致结束 ordinal（基于字符位置估算）。
- *
- * 策略：按文档顺序递归遍历所有节点，累计文本字数，
- * 遇到 h2/h3 即提交当前 section（支持任意嵌套层级）。
- * 最后按字数占比把总句子数分配给各 section。
+ * EPUB DOM 路径：句子已在提取阶段精确携带 sectionIndex，直接分块。
+ * doc 参数保留仅为签名兼容，不再用于边界探测（历史遗留的比例估算已废弃）。
  */
-export function detectSections(doc: Document, totalSentences: number): DomSection[] {
-  const body = doc.body;
-  if (!body) return [{ endOrdinal: Number.MAX_SAFE_INTEGER, charCount: 0 }];
-
-  let currentSectionChars = 0;
-  let totalChars = 0;
-
-  // 递归遍历，按文档顺序累计字数，h2/h3 触发 section 切分
-  const sectionCharCounts: number[] = [];
-
-  function walk(node: Node): void {
-    if (node.nodeType === Node.TEXT_NODE) {
-      currentSectionChars += (node.textContent ?? '').replace(/\s+/g, '').length;
-      return;
-    }
-    if (node.nodeType !== Node.ELEMENT_NODE) return;
-    const tag = (node as Element).tagName?.toLowerCase();
-    if (tag === 'h2' || tag === 'h3') {
-      // 硬边界：仅当有累积字数时才提交（避免首个元素即为标题时产生幽灵 section）
-      if (currentSectionChars > 0) {
-        sectionCharCounts.push(currentSectionChars);
-        totalChars += currentSectionChars;
-        currentSectionChars = 0;
-      }
-      // 标题文本计入新 section
-      currentSectionChars += (node.textContent ?? '').replace(/\s+/g, '').length;
-      return;
-    }
-    // 递归进入子元素（支持任意嵌套层级的 h2/h3）
-    for (const child of Array.from(node.childNodes)) {
-      walk(child);
-    }
+export function buildParagraphChunks(
+  _doc: Document,
+  sentences: Sentence[],
+  bookId: string,
+  chapterChunkId: string,
+): { paragraphChunks: ParagraphChunk[]; annotatedSentences: Sentence[] } {
+  const hasSectionInfo = sentences.some((s) => s.sectionIndex !== undefined);
+  if (sentences.length === 0 || !hasSectionInfo) {
+    return buildFallbackChunk(sentences.map((s) => ({ ...s })), bookId, chapterChunkId, []);
   }
-  walk(body);
-  // 最后一个 section
-  sectionCharCounts.push(currentSectionChars);
-  totalChars += currentSectionChars;
-
-  if (totalChars === 0 || sectionCharCounts.length === 0) {
-    return [{ endOrdinal: Number.MAX_SAFE_INTEGER, charCount: 0 }];
-  }
-
-  // 按字数比例推算每个 section 的 endOrdinal（这是近似值）
-  // 实际句子分配以 ordinal 为准，DOM 节点和句子的关系通过顺序推断
-  const sections: DomSection[] = [];
-  let cumulativeRatio = 0;
-  for (let i = 0; i < sectionCharCounts.length; i++) {
-    cumulativeRatio += sectionCharCounts[i] / totalChars;
-    const rawEnd = Math.round(cumulativeRatio * totalSentences);
-    // 确保 endOrdinal 严格递增，防止相邻 section 因舍入映射到同一 ordinal
-    const minEnd = i === 0 ? 1 : sections[i - 1].endOrdinal + 1;
-    sections.push({
-      endOrdinal: i === sectionCharCounts.length - 1
-        ? Number.MAX_SAFE_INTEGER
-        : Math.max(rawEnd, minEnd), // 按字数占比映射到句子 ordinal，防舍入吞句
-      charCount: sectionCharCounts[i],
-    });
-  }
-
-  return sections;
+  return buildChunksFromSectionedSentences(sentences, bookId, chapterChunkId);
 }
+
+// ── 内部工具 ──────────────────────────────────────────────────────────────────
 
 /**
  * 根据一组句子构建 ParagraphChunk，并回填 chunkId / seqInChunk 到 annotatedSentences
@@ -310,124 +226,55 @@ function buildChunkRecord(
     cfiStart: chunkSentences[0]?.cfiRange ?? null,
     cfiEnd: chunkSentences[chunkSentences.length - 1]?.cfiRange ?? null,
     seq,
+    contextText: null, // 新分块尚未注释；由主题工作台入口后台补齐（BEV-377 第三步）
   };
 }
 
 /**
- * 纯文本路径（PDF / Article）：无 DOM，优先识别标题行作为边界，再按长度切分。
- * 调用方传入 extractSentencesFromText 产出的句子列表即可。
+ * 纯文本路径（PDF / Article）：无 DOM，句子已在提取阶段由标题行判定
+ * （isTextHeadingLine）精确携带 sectionIndex，直接分块。
  */
 export function buildParagraphChunksFromText(
   sentences: Sentence[],
   bookId: string,
   chapterChunkId: string,
-  rawText?: string,
 ): { paragraphChunks: ParagraphChunk[]; annotatedSentences: Sentence[] } {
-  const annotated = sentences.map((s) => ({ ...s }));
-  const sections = rawText ? detectTextSections(rawText, annotated) : [];
-  if (sections.length === 0) {
-    return buildFallbackChunk(annotated, bookId, chapterChunkId, []);
+  const hasSectionInfo = sentences.some((s) => s.sectionIndex !== undefined);
+  if (sentences.length === 0 || !hasSectionInfo) {
+    return buildFallbackChunk(sentences.map((s) => ({ ...s })), bookId, chapterChunkId, []);
   }
-  return buildChunksFromSections(annotated, sections, bookId, chapterChunkId);
+  return buildChunksFromSectionedSentences(sentences, bookId, chapterChunkId);
 }
 
-function detectTextSections(rawText: string, sentences: Sentence[]): TextSection[] {
-  if (sentences.length === 0) return [];
-
-  const sentenceOffsets = mapSentenceOffsets(rawText, sentences);
-  const headingOffsets = rawText
-    .split(/\r?\n/)
-    .reduce<{ offset: number; line: string }[]>((acc, line, _idx, lines) => {
-      const offset = lines.slice(0, acc.length).join('\n').length + (acc.length > 0 ? 1 : 0);
-      acc.push({ offset, line });
-      return acc;
-    }, [])
-    .filter(({ line }) => isTextHeadingLine(line))
-    .map(({ offset }) => offset);
-
-  if (headingOffsets.length === 0) return [];
-
-  const endOrdinals: number[] = [];
-  for (const headingOffset of headingOffsets) {
-    const firstSentenceIdx = sentenceOffsets.findIndex((offset) => offset >= headingOffset);
-    if (firstSentenceIdx > 0) endOrdinals.push(firstSentenceIdx);
-  }
-
-  const uniqueEnds = [...new Set(endOrdinals)].sort((a, b) => a - b);
-  if (uniqueEnds.length === 0) return [];
-  return [
-    ...uniqueEnds.map((endOrdinal) => ({ endOrdinal })),
-    { endOrdinal: Number.MAX_SAFE_INTEGER },
-  ];
-}
-
-function mapSentenceOffsets(rawText: string, sentences: Sentence[]): number[] {
-  const offsets: number[] = [];
-  let cursor = 0;
-  for (const sentence of sentences) {
-    const found = rawText.indexOf(sentence.text, cursor);
-    const offset = found >= 0 ? found : cursor;
-    offsets.push(offset);
-    cursor = offset + sentence.text.length;
-  }
-  return offsets;
-}
-
-function isTextHeadingLine(line: string): boolean {
+/**
+ * 纯文本标题行判定（白名单）：仅认已知的标题惯用写法，避免短对话行等
+ * 正文被误判为标题。命中②③④时仍要求 trim 后长度 ≤40 且不以句末标点结尾。
+ */
+export function isTextHeadingLine(line: string): boolean {
   const text = line.trim();
   if (!text) return false;
+
+  // ① Markdown 风格标题：# / ## / ### + 非空内容
   if (/^\s{0,3}#{1,3}\s+\S/.test(line)) return true;
-  if (/[。！？!?；;,.，、：:]$/.test(text)) return false;
-  const plain = text.replace(/^#{1,3}\s+/, '').trim();
-  if (plain.length === 0 || plain.length > 40) return false;
-  if (/^[A-Z][A-Z0-9\s'’&:,-]{2,}$/.test(plain) && /[A-Z]/.test(plain)) return true;
-  return plain.length <= 24 && !/\s{2,}/.test(plain);
-}
 
-function buildChunksFromSections(
-  annotatedSentences: Sentence[],
-  sections: TextSection[],
-  bookId: string,
-  chapterChunkId: string,
-): { paragraphChunks: ParagraphChunk[]; annotatedSentences: Sentence[] } {
-  const paragraphChunks: ParagraphChunk[] = [];
-  let sentenceIndex = 0;
-  let chunkSeq = 0;
+  if (/[。！？!?；;，,.：:]$/.test(text)) return false;
+  if (text.length > 40) return false;
 
-  for (const section of sections) {
-    let batch: Sentence[] = [];
-    let batchChars = 0;
+  // ② 中文章节序号：第X章/节/回/部/篇/讲
+  if (/^第[一二三四五六七八九十百千0-9]+[章节回部篇讲]/.test(text)) return true;
+  // ③ 编号标题：1. / 1.2 / 一、 / （三） / Chapter 12 等
+  // code review #9：原正则用 [.、\s] 收尾，"数字+任意空白"即命中，把 "1 准备材料"
+  // "12 月的销售额上涨了不少" "5 分钟后取出" 这类数字开头的普通陈述句误判为标题。
+  // 收紧为"点/顿号紧跟数字"（不含空格分隔）；"1.2 方法"这类多级编号仍可匹配——
+  // 正则回溯会在 "1.2" 内部找到 "1." 这个合法前缀（即便后面跟空格），无需额外分支。
+  if (/^\d+(\.\d+)*[.、]/.test(text)) return true;
+  if (/^[一二三四五六七八九十]+、/.test(text)) return true;
+  if (/^[（(][一二三四五六七八九十0-9]+[）)]/.test(text)) return true;
+  if (/^(chapter|part|section)\s+\d+/i.test(text)) return true;
+  // ④ 全大写英文短行（含英文单词大写标题，如 CHAPTER TWELVE）
+  if (/^[A-Z][A-Z0-9\s'’&:,-]{2,}$/.test(text)) return true;
 
-    while (
-      sentenceIndex < annotatedSentences.length &&
-      annotatedSentences[sentenceIndex].ordinal < section.endOrdinal
-    ) {
-      const sentence = annotatedSentences[sentenceIndex];
-      if (batch.length > 0 && batchChars + sentence.text.length > CHUNK_CONFIG.maxChunkChars) {
-        paragraphChunks.push(
-          buildChunkRecord(batch, bookId, chapterChunkId, chunkSeq, annotatedSentences),
-        );
-        chunkSeq++;
-        batch = [];
-        batchChars = 0;
-      }
-      batch.push(sentence);
-      batchChars += sentence.text.length;
-      sentenceIndex++;
-    }
-
-    if (batch.length > 0) {
-      paragraphChunks.push(
-        buildChunkRecord(batch, bookId, chapterChunkId, chunkSeq, annotatedSentences),
-      );
-      chunkSeq++;
-    }
-  }
-
-  if (paragraphChunks.length === 0) {
-    return buildFallbackChunk(annotatedSentences, bookId, chapterChunkId, paragraphChunks);
-  }
-  return { paragraphChunks, annotatedSentences };
+  return false;
 }
 
 /**

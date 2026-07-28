@@ -12,9 +12,20 @@
  * 2. 主题工作台入口补齐（useScopeIndexBackfill）— 补齐缺向量
  * 3. 阅读器打开兜底（useBookImportPipeline）— PDF/Article 无需，EPUB 低成本兜底
  *
+ * BEV-377 第二步：runBackfill 一进入即先补齐该书 chunk_fts（BM25 索引，与 embedding 补齐
+ * 互不依赖、不受其提前 return 影响），覆盖「分块写入时 chunk_fts 表尚未迁移到位」的老库
+ * 场景；失败静默降级，不影响向量补跑结果。
+ *
+ * BEV-377 第三步：EMBEDDING_MODEL 现带版本号（如 @ctx1），标记「向量是否已拼上下文注释」。
+ * ensureBooksIndexed 据此驱动两类动作：① 存量书 embeddingModel 落后于当前版本 → 视为
+ * 需要重分块+重嵌入的全量重建（runPhase1，安全可重跑）；② 任何 phase1Done 的书后台渐进
+ * 触发 annotateBookChunks 补齐缺失的 context_text（内部含章级重嵌入，不阻塞、失败静默）。
+ * 注释补齐只挂在主题工作台批量入口，导入/阅读器单书路径（ensureBookIndexed）不触发。
+ *
  * 历史：原 useBookImportPipeline.ts 的核心逻辑纯搬家提取而来（BEV-300 向量化时机改造）。
  */
 
+import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { isTauri } from './env';
 import { annotateAllChapters, annotateChapterUnits } from './sentenceExtractor';
@@ -26,6 +37,7 @@ import {
   backfillBookEmbeddings,
   EMBEDDING_MODEL,
 } from './embeddingService';
+import { annotateBookChunks } from './contextAnnotationService';
 import {
   getMmBookStatus,
   markPhase1Done,
@@ -50,6 +62,16 @@ function resolveEmbeddingStatus(apiKey: string, fail: number): { status: Embeddi
     status: fail > 0 ? 'partial' : 'done',
     model: EMBEDDING_MODEL,
   };
+}
+
+/**
+ * BEV-377 第三步：判断 phase1Done 的书是否需要因 embeddingModel 版本落后而全量重建
+ * （重分块+重嵌入）。embeddingModel 为空（从未配置 key、skipped 书）不算落后——不能
+ * 无 key 也判定为"版本落后"从而反复触发 runPhase1。ensureBookIndexed（单书入口）与
+ * ensureBooksIndexed（批量入口）共用同一判据，避免逻辑分叉导致单书路径漏判。
+ */
+function needsCtxRebuild(status: { embeddingModel: string | null } | null | undefined): boolean {
+  return !!status?.embeddingModel && status.embeddingModel !== EMBEDDING_MODEL;
 }
 
 // ── 阶段一：句子预标注 + 语义分块 ───────────────────────────────────────
@@ -132,6 +154,16 @@ export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<vo
 export async function runBackfill(bookId: string): Promise<void> {
   if (!isTauri()) return;
 
+  // BEV-377 第二步：BM25（chunk_fts）幂等补齐。code review #10：挪到函数最前面、
+  // 所有提前 return 之前执行——原先放在末尾，"无 key"（embeddingStatus='skipped'）
+  // 或"已完成"的书命中前面的提前 return 后永远走不到这里，chunk_fts 永久补不齐。
+  // 与 embedding 补齐互不依赖，失败静默不影响向量补跑结果。
+  try {
+    await invoke('backfill_chunk_fts', { bookId });
+  } catch (e) {
+    console.warn('[fts] chunk_fts 补跑异常:', e);
+  }
+
   try {
     const status = await getMmBookStatus(bookId);
     if (status?.embeddingStatus === 'done' && status.embeddingModel === EMBEDDING_MODEL) return;
@@ -146,8 +178,9 @@ export async function runBackfill(bookId: string): Promise<void> {
     if (r === null) return; // 无 key，跳过
     const embeddingStatus = resolveEmbeddingStatus(key, r.fail);
     await updateEmbeddingStatus(bookId, embeddingStatus.status, embeddingStatus.model);
-    if (r.ok === 0 && r.fail === 0) return; // 无缺失，静默
-    if (r.fail > 0) {
+    if (r.ok === 0 && r.fail === 0) {
+      // 无缺失 embedding，静默
+    } else if (r.fail > 0) {
       console.warn(`[embedding] 补跑完成：成功 ${r.ok} / 失败 ${r.fail} 个 chunk`);
     } else {
       console.info(`[embedding] 补跑完成：补齐 ${r.ok} 个 chunk`);
@@ -182,6 +215,10 @@ export async function ensureBookIndexed(book: Book, opts?: { getEpubBook?: () =>
       );
     }
     await runPhase1(book, opts?.getEpubBook);
+  } else if (needsCtxRebuild(status)) {
+    // BEV-377 第三步：embeddingModel 落后于当前版本——存量书全量重建（重分块+重嵌入），
+    // 与 ensureBooksIndexed 保持一致判据，避免阅读器单书入口"假冒"完成上下文注释迁移。
+    await runPhase1(book, opts?.getEpubBook);
   }
 
   const updatedStatus = await getMmBookStatus(bookId);
@@ -215,9 +252,20 @@ export async function ensureBooksIndexed(books: Book[]): Promise<void> {
           // transcript：正文由转写流程负责索引，跳过
           console.debug(`[ensureBooksIndexed] ${book.format}《${book.title}》缺 phase1，跳过（transcript 走转写流程）`);
         }
-      } else if (status.phase1Done && (status.embeddingStatus !== 'done' || status.embeddingModel !== EMBEDDING_MODEL)) {
+      } else if (needsCtxRebuild(status)) {
+        // BEV-377 第三步：模型版本号落后——存量书全量重建（重分块+重嵌入），runPhase1 对
+        // 已索引书安全可重跑（按章先删后插）
+        await runPhase1(book);
+      } else if (status.embeddingStatus !== 'done' || status.embeddingModel !== EMBEDDING_MODEL) {
         // phase1 已完成但缺 embedding → 补跑
         await runBackfill(book.id);
+      }
+
+      // BEV-377 第三步：phase1 完成的书后台渐进补齐上下文注释（不 await，不阻塞遍历；
+      // annotateBookChunks 内部已含章级重嵌入，完成后无需额外触发）
+      const finalStatus = await getMmBookStatus(book.id);
+      if (finalStatus?.phase1Done) {
+        void annotateBookChunks(book.id);
       }
     } catch (e) {
       console.warn(`[ensureBooksIndexed] 处理 ${book.id} 异常:`, e);
