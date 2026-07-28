@@ -4,8 +4,9 @@
  * 书架内的所有对话作为一个「会话」，证据账本（evidence、conflicts、nextEvidenceId）
  * session 级跨提问累积持久化。子问题清单 questions per-query 重建，不入库。
  *
- * session 边界：ai_conversations 以 book_id 为 key（= conversation_book_id）。
- * App 重启后从 DB 恢复账本，旧 E 编号可继续引用与复用。clearConversation(bookId)
+ * session 边界：ai_conversations 以会话键 conversationKey 为 key（= conversation_id）。
+ * BEV-368：键从 book_id 换成 conversationKeyFor() 派生的会话键（book:xxx / project:xxx）。
+ * App 重启后从 DB 恢复账本，旧 E 编号可继续引用与复用。clearConversation(conversationKey)
  * 会同时清空对话历史与账本。
  *
  * 容错哲学：持久化失败时 console.warn 降级，不阻断当轮研究逻辑。
@@ -20,7 +21,7 @@ import type { EvidenceEntry, ConflictPair } from './aiChatLedger';
  * 表不存在 / DB 错 / 空表均降级返回默认值（不 throw）。
  */
 export async function loadPersistedLedger(
-  bookId: string,
+  conversationKey: string,
 ): Promise<{ evidence: EvidenceEntry[]; conflicts: ConflictPair[]; nextEvidenceId: number }> {
   if (!isTauri()) {
     return { evidence: [], conflicts: [], nextEvidenceId: 1 };
@@ -47,9 +48,9 @@ export async function loadPersistedLedger(
       `SELECT e_id, chunk_id, source_index, quote, supports, evidence_book_id,
               book_title, chapter_title, cfi_start, cfi_end
          FROM chat_evidence
-        WHERE conversation_book_id = ?
+        WHERE conversation_id = ?
         ORDER BY e_id ASC`,
-      [bookId],
+      [conversationKey],
     );
 
     const evidence: EvidenceEntry[] = evidenceRows.map((r: any) => ({
@@ -70,8 +71,8 @@ export async function loadPersistedLedger(
 
     // 加载冲突关系
     const conflictRows = await db.select<Array<{ a: number; b: number; note: string | null }>>(
-      `SELECT a, b, note FROM chat_evidence_conflicts WHERE conversation_book_id = ?`,
-      [bookId],
+      `SELECT a, b, note FROM chat_evidence_conflicts WHERE conversation_id = ?`,
+      [conversationKey],
     );
 
     const conflicts: ConflictPair[] = conflictRows.map(r => ({
@@ -93,11 +94,11 @@ export async function loadPersistedLedger(
 /**
  * 追加持久化本轮新接受的证据（INSERT OR IGNORE 容错重复）
  */
-export async function appendEvidence(bookId: string, entries: EvidenceEntry[]): Promise<void> {
+export async function appendEvidence(conversationKey: string, entries: EvidenceEntry[]): Promise<void> {
   if (!isTauri()) return;
 
   // BEV-329：W 证据不落库——「账本即缓存」当轮有效即可；且 W 与 E 编号独立，
-  // 落进 (conversation_book_id, e_id) 主键会与同号 E 撞键被 OR IGNORE 静默吞掉。
+  // 落进 (conversation_id, e_id) 主键会与同号 E 撞键被 OR IGNORE 静默吞掉。
   // 将来若需跨会话恢复 W，须新增迁移（独立表或复合主键）而不是往本表塞。
   entries = entries.filter(e => e.source !== 'web');
   if (entries.length === 0) return;
@@ -108,11 +109,11 @@ export async function appendEvidence(bookId: string, entries: EvidenceEntry[]): 
     for (const entry of entries) {
       await db.execute(
         `INSERT OR IGNORE INTO chat_evidence
-           (conversation_book_id, e_id, chunk_id, source_index, quote, supports,
+           (conversation_id, e_id, chunk_id, source_index, quote, supports,
             evidence_book_id, book_title, chapter_title, cfi_start, cfi_end, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          bookId,
+          conversationKey,
           entry.id,
           entry.chunkId,
           entry.sourceIndex,
@@ -135,7 +136,7 @@ export async function appendEvidence(bookId: string, entries: EvidenceEntry[]): 
 /**
  * 追加持久化新的冲突关系（INSERT OR IGNORE 容错重复）
  */
-export async function appendConflicts(bookId: string, conflicts: ConflictPair[]): Promise<void> {
+export async function appendConflicts(conversationKey: string, conflicts: ConflictPair[]): Promise<void> {
   if (!isTauri()) return;
 
   if (conflicts.length === 0) return;
@@ -146,9 +147,9 @@ export async function appendConflicts(bookId: string, conflicts: ConflictPair[])
     for (const conflict of conflicts) {
       await db.execute(
         `INSERT OR IGNORE INTO chat_evidence_conflicts
-           (conversation_book_id, a, b, note)
+           (conversation_id, a, b, note)
          VALUES (?, ?, ?, ?)`,
-        [bookId, conflict.a, conflict.b, conflict.note || null],
+        [conversationKey, conflict.a, conflict.b, conflict.note || null],
       );
     }
   } catch (e) {
@@ -159,13 +160,13 @@ export async function appendConflicts(bookId: string, conflicts: ConflictPair[])
 /**
  * 清空该会话账本（与 clearConversation 同生命周期）
  */
-export async function clearLedger(bookId: string): Promise<void> {
+export async function clearLedger(conversationKey: string): Promise<void> {
   if (!isTauri()) return;
 
   try {
     const db = await getDb();
-    await db.execute('DELETE FROM chat_evidence WHERE conversation_book_id = ?', [bookId]);
-    await db.execute('DELETE FROM chat_evidence_conflicts WHERE conversation_book_id = ?', [bookId]);
+    await db.execute('DELETE FROM chat_evidence WHERE conversation_id = ?', [conversationKey]);
+    await db.execute('DELETE FROM chat_evidence_conflicts WHERE conversation_id = ?', [conversationKey]);
   } catch (e) {
     console.warn('[aiChatLedger] 清空账本失败:', e);
   }

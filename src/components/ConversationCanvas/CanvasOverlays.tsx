@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
-import { Trash2, Plus, Minus, Maximize, Loader2, Shuffle, CircleHelp, FolderPlus } from 'lucide-react';
+import { Trash2, Plus, Minus, Maximize, Loader2, Shuffle, CircleHelp, FolderPlus, LayoutGrid } from 'lucide-react';
 import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import { RelationPicker } from './RelationPicker';
 import type { CuratePicks } from './types';
@@ -83,6 +83,9 @@ interface CanvasOverlaysProps {
   // 整理（右键菜单入口）
   handleRegroup: () => void;
   regrouping: boolean;
+  // 排列（右键菜单入口）：纯几何重装箱，成功后调用方内部 fitView
+  handleArrange: () => Promise<boolean>;
+  arranging: boolean;
   // 快捷键小抄（缩放药丸 ? 开关；状态归 CanvasInner，Esc/点空白统一收口）
   shortcutsOpen: boolean;
   setShortcutsOpen: (v: boolean) => void;
@@ -140,6 +143,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
   const {
     zoomIn, zoomOut, fitView,
     handleRegroup, regrouping,
+    handleArrange, arranging,
     shortcutsOpen, setShortcutsOpen,
     dedupRunning, curate, curateCount, curatePicks,
     paneMenu, setPaneMenu, wrapperRef, handleCreateFromMenu, handleCreateClusterFromMenu,
@@ -327,6 +331,18 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
                 ? <Loader2 className="h-4 w-4 animate-spin text-[var(--canvas-sum)]" />
                 : <Shuffle className="h-4 w-4 text-[var(--canvas-sum)]" strokeWidth={1.75} />}
               整理 · 重新分组
+            </button>
+            <button
+              type="button"
+              disabled={arranging}
+              onClick={() => { setPaneMenu(null); void handleArrange().then(ok => { if (ok) fitView({ padding: 0.2, duration: 200 }); }); }}
+              title="所有分组（含已固定/pin 的岛）重新对齐位置，不改分组归属"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent disabled:opacity-50"
+            >
+              {arranging
+                ? <Loader2 className="h-4 w-4 animate-spin text-[var(--canvas-sum)]" />
+                : <LayoutGrid className="h-4 w-4 text-[var(--canvas-sum)]" strokeWidth={1.75} />}
+              排列 · 对齐位置
             </button>
             <button
               type="button"

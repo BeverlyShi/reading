@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadHistory, clearConversation, type AIChatMessage, type BookContext, type ResearchScope } from '@/services/aiChatService';
+import { conversationKeyFor } from '@/services/conversationKey';
 import { loadSummarizedMessageIds } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import type { Book } from '@/types/book';
@@ -48,6 +49,9 @@ export function useChatPanel(props: {
     scope: researchScope,
   }), [book.id, book.title, book.author, currentChapter, researchScope]);
 
+  // BEV-368：统一会话键——ChatPanel 历史层与 agentV2 记忆层共用，不再各自按 book.id 拼键
+  const convKey = useMemo(() => conversationKeyFor(bookCtx), [bookCtx]);
+
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const loadScope = useCanvasStore(s => s.loadScope);
   const pendingFollowup = useCanvasStore(s => s.pendingFollowup);
@@ -57,7 +61,7 @@ export function useChatPanel(props: {
   const extract = useCanvasExtract({ book, bookCtx, canvasScope, messagesRef, anchorByMessageRef, runSummarizeRef });
 
   const stream = useChatStream({
-    initialContext, book, bookCtx,
+    initialContext, bookCtx,
     followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, messagesRef, runSummarizeRef,
     stickToBottomNow: () => stickRef.current(),
   });
@@ -71,10 +75,10 @@ export function useChatPanel(props: {
   stickRef.current = scroll.stickToBottomNow;
 
   // ── 挂载 / 镜头 effect ──
-  // 挂载时从 SQLite 加载历史
+  // 加载历史：按会话键（book: 或 project:），工作台内切换成员书不重载/不切换历史
   useEffect(() => {
-    loadHistory(book.id).then(setMessages);
-  }, [book.id]);
+    loadHistory(convKey).then(setMessages);
+  }, [convKey]);
 
   // 载入画布数据（提炼后入库的簇）。BEV-190：主壳传入 project 镜头时载项目范围，不劫持回 book
   useEffect(() => {
@@ -112,7 +116,7 @@ export function useChatPanel(props: {
   const handleClearConversation = useCallback(async () => {
     setShowClearConfirm(false);
     try {
-      await clearConversation(book.id);
+      await clearConversation(convKey);
     } catch (e) {
       console.error('[ChatPanel] 删除对话失败:', e);
       return;
@@ -120,7 +124,7 @@ export function useChatPanel(props: {
     setMessages([]);
     extract.resetForClear();
     setFollowAnchor(null);
-  }, [book.id, extract]);
+  }, [convKey, extract]);
 
   const handleSend = useCallback((text: string) => {
     void extract.detectTopicShift(text);

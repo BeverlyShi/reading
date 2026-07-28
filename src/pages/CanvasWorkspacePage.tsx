@@ -164,16 +164,18 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
     [openBookId, allBooks, memberBooks],
   );
   // 研究范围（喂给对话 Agent 做情境感知）：主题名 + 全部成员书 + 正在读哪本。
-  // memberBooks 为空（单书镜头 / 项目未就位）→ 不给 scope，Agent 走单书旧行为。
+  // 无 projectId 或 memberBooks 为空（单书镜头 / 项目未就位）→ 不给 scope，Agent 走单书旧行为。
   // 一期检索仍锁 chatBook 单本；scope 只影响 prompt 的情境感知与多书作答规矩。
+  // BEV-368：projectId 是会话键（conversationKeyFor）的派生依据——两入口共用同一会话全靠它。
   const researchScope = useMemo<ResearchScope | undefined>(() => {
-    if (memberBooks.length === 0) return undefined;
+    if (!projectId || memberBooks.length === 0) return undefined;
     return {
       topicName: project?.name ?? chatBook?.title ?? '',
+      projectId,
       books: memberBooks.map(b => ({ id: b.id, title: b.title, author: b.author ?? '' })),
       focusBookId: openBookId,
     };
-  }, [memberBooks, project?.name, chatBook?.title, openBookId]);
+  }, [projectId, memberBooks, project?.name, chatBook?.title, openBookId]);
 
   // AI 引用「进原书这一处」（BEV-244）：转写走时间码即时跳；EPUB/文章 → 召回左侧阅读面板
   // （锚当前对话书 chatBook）+ 经 store 信号驱动嵌入 ReaderPage 跳转高亮（reader 重挂后 ready 再消费，时序天然对齐）。

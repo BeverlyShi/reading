@@ -88,6 +88,7 @@ describe('二期 · 跨书检索路由', () => {
     currentChapter: '',
     scope: {
       topicName: '主题X',
+      projectId: 'proj-x',
       books: [
         { id: 'book-A', title: '书A', author: '' },
         { id: 'book-B', title: '书B', author: '' },
@@ -204,6 +205,7 @@ describe('二期 · 跨书检索路由', () => {
       bookId: 'b1', title: '深度工作', author: '', currentChapter: '',
       scope: {
         topicName: '专注',
+        projectId: 'proj-x',
         books: [
           { id: 'b1', title: '深度工作', author: '' },
           { id: 'b2', title: '工作的深度', author: '' },
@@ -302,6 +304,7 @@ describe('BEV-300 · 检索端无索引显式化', () => {
     currentChapter: '',
     scope: {
       topicName: '主题X',
+      projectId: 'proj-x',
       books: [
         { id: 'book-A', title: '书A', author: '' },
         { id: 'book-B', title: '书B', author: '' },

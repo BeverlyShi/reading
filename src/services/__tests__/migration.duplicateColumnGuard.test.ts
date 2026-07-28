@@ -6,7 +6,7 @@
  * PRAGMA table_info 验证目标列已存在」才放行，否则原样抛出。
  *
  * 覆盖：
- *  - AC-真幂等：v55（单条 ALTER）重放，版本拨回 54、列已存在 → 静默通过，不抛错。
+ *  - AC-真幂等：v57（单条 ALTER）重放，版本拨回 56、列已存在 → 静默通过，不抛错。
  *  - AC-假幂等：构造"多列 ALTER 批次中仅首列存在"的漂移场景（借用 v38 的 4 列 ALTER）
  *    → migrate 抛错而非吞掉。
  */
@@ -41,18 +41,18 @@ async function version(db: FakeDb): Promise<number> {
 }
 
 describe('迁移兜底窄验证 · duplicate column name', () => {
-  it('AC-真幂等：v55 重放（版本拨回 54、列已存在）→ 静默通过', async () => {
+  it('AC-真幂等：v57 重放（版本拨回 56、列已存在）→ 静默通过', async () => {
     const db = makeDb();
     await mig(db);
     expect(await version(db)).toBe(LATEST);
 
-    // 拨回 54（context_text 列此时物理上仍然存在，模拟"正常迁移后版本号被误拨回"）
-    await db.execute('UPDATE schema_version SET version = 54');
+    // 拨回 56（context_text 列此时物理上仍然存在，模拟"正常迁移后版本号被误拨回"）
+    await db.execute('UPDATE schema_version SET version = 56');
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(mig(db)).resolves.toBeUndefined();
     expect(await version(db)).toBe(LATEST);
-    expect(warn.mock.calls.some(args => String(args[0]).includes('v55'))).toBe(true);
+    expect(warn.mock.calls.some(args => String(args[0]).includes('v57'))).toBe(true);
     warn.mockRestore();
   });
 

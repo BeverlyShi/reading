@@ -43,6 +43,7 @@ describe('routeSearch 与 fetchChunksById', () => {
     it('2a. 有 scope + book_ids 全有效（单 id）：crossBook=false，不带 redirectNote', () => {
       const scope: ResearchScope = {
         topicName: '主题X',
+        projectId: 'proj-x',
         books: [
           { id: 'book-A', title: '书A', author: '作者A' },
           { id: 'book-B', title: '书B', author: '作者B' },
@@ -67,6 +68,7 @@ describe('routeSearch 与 fetchChunksById', () => {
     it('2b. 有 scope + book_ids 全有效（多 id）：crossBook=true', () => {
       const scope: ResearchScope = {
         topicName: '主题X',
+        projectId: 'proj-x',
         books: [
           { id: 'book-A', title: '书A', author: '作者A' },
           { id: 'book-B', title: '书B', author: '作者B' },
@@ -91,6 +93,7 @@ describe('routeSearch 与 fetchChunksById', () => {
     it('3. 有 scope + book_ids 部分无效：有效子集 + redirectNote 列出无效 id', () => {
       const scope: ResearchScope = {
         topicName: '主题X',
+        projectId: 'proj-x',
         books: [
           { id: 'book-A', title: '书A', author: '作者A' },
           { id: 'book-B', title: '书B', author: '作者B' },
@@ -113,6 +116,7 @@ describe('routeSearch 与 fetchChunksById', () => {
     it('4a. 有 scope + book_ids 全无效 + 有 focusBookId：落锚点书 + redirectNote', () => {
       const scope: ResearchScope = {
         topicName: '主题X',
+        projectId: 'proj-x',
         books: [
           { id: 'book-A', title: '书A', author: '作者A' },
           { id: 'book-B', title: '书B', author: '作者B' },
@@ -138,6 +142,7 @@ describe('routeSearch 与 fetchChunksById', () => {
     it('4b. 有 scope + book_ids 全无效 + 无 focusBookId：跨全主题 + redirectNote', () => {
       const scope: ResearchScope = {
         topicName: '主题X',
+        projectId: 'proj-x',
         books: [
           { id: 'book-A', title: '书A', author: '作者A' },
           { id: 'book-B', title: '书B', author: '作者B' },
@@ -163,6 +168,7 @@ describe('routeSearch 与 fetchChunksById', () => {
     it('5a. 有 scope 未传 book_ids + focusBookId 有：锚点书单书检索', () => {
       const scope: ResearchScope = {
         topicName: '主题X',
+        projectId: 'proj-x',
         books: [
           { id: 'book-A', title: '书A', author: '作者A' },
           { id: 'book-B', title: '书B', author: '作者B' },
@@ -187,6 +193,7 @@ describe('routeSearch 与 fetchChunksById', () => {
     it('5b. 有 scope 未传 book_ids + focusBookId 无：跨全主题检索', () => {
       const scope: ResearchScope = {
         topicName: '主题X',
+        projectId: 'proj-x',
         books: [
           { id: 'book-A', title: '书A', author: '作者A' },
           { id: 'book-B', title: '书B', author: '作者B' },

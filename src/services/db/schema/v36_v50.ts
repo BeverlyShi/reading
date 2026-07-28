@@ -571,26 +571,207 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
     `,
   },
   {
-    // v54: BEV-377 第二步——BM25 通路的 FTS5 虚表。tokens 为 jieba 预分词（写入/查询
+    // v54: 统一研究会话（BEV-368）——ChatPanel 历史层与 agentV2 记忆层的会话键统一从
+    //  book_id / topic:主题名 换成稳定 id：project:${projectId}（研究项目会话）/ book:${bookId}
+    //  （独立阅读页兜底）。同一主题下【深入研究】与【单书卡片】两入口从此共享一份历史 + 一份记忆。
+    //
+    //  三处改造：
+    //   a) ai_conversations：book_id 列改名 conversation_id，脱 books(id) 外键（值不再是纯
+    //      book id）；按 project_books 归并回填——书属于某项目 → project:项目id（多项目成员按
+    //      added_at 最早者，确定性即可）；不属于任何项目 → book:书id 兜底。同一项目下多本书的
+    //      旧对话按 created_at 自然交错成一条时间线。id 全局唯一 UUID，归并不会撞主键，直接
+    //      RENAME→CREATE→INSERT...SELECT→DROP 重建（沿用 v20 套路，摘掉旧 FK）。
+    //   b) 账本两表（chat_evidence / chat_evidence_conflicts）：conversation_book_id 列改名
+    //      conversation_id，同款归并回填。两表无外键，但主键含该列——同项目下多本书各自的
+    //      e_id / 冲突对编号独立从 1 起，归并后可能撞（conversation_id, e_id）主键，
+    //      INSERT OR IGNORE 丢弃后到的重号行（账本即缓存，可接受，同 v52 口径）。
+    //   c) agent_* 六表（agent_conversations.id 及 agent_messages/agent_tasks/agent_evidence/
+    //      agent_research_sessions/agent_rolling_summaries 的 conversation_id）：topic:主题名 →
+    //      project:项目id，按项目名精确且唯一匹配时迁移；agent_conversations 同步 scope_kind=
+    //      'project'/scope_id=项目id。匹配不到（项目已删/改名/重名）的旧 topic: 会话保持原键、
+    //      此后读不到，不做兜底，可接受损耗。book: 前缀既有会话键格式不变，零迁移。
+    //      agent_conversations.id 是其余五表 conversation_id 的外键父键：父键改名瞬间子表
+    //      旧值悬空，须与 a)/b) 共享同一个 foreign_keys=OFF 事务，否则开着 FK 立刻报错。
+    version: 54,
+    sql: `
+      PRAGMA foreign_keys = OFF;
+      BEGIN;
+
+      -- a) ai_conversations：book_id → conversation_id + 归并回填
+      ALTER TABLE ai_conversations RENAME TO ai_conversations_old;
+
+      CREATE TABLE ai_conversations (
+        id              TEXT    PRIMARY KEY,
+        conversation_id TEXT    NOT NULL,
+        role            TEXT    NOT NULL CHECK(role IN ('user','assistant')),
+        content         TEXT    NOT NULL,
+        created_at      INTEGER NOT NULL,
+        citations       TEXT
+      );
+
+      INSERT INTO ai_conversations (id, conversation_id, role, content, created_at, citations)
+      SELECT id,
+             COALESCE(
+               (SELECT 'project:' || pb.project_id FROM project_books pb
+                 WHERE pb.book_id = ai_conversations_old.book_id
+                 ORDER BY pb.added_at ASC LIMIT 1),
+               'book:' || book_id
+             ),
+             role, content, created_at, citations
+        FROM ai_conversations_old;
+
+      DROP TABLE ai_conversations_old;
+
+      CREATE INDEX idx_ai_conv_conv ON ai_conversations(conversation_id, created_at);
+
+      -- b) 账本两表：conversation_book_id → conversation_id + 归并回填（撞主键的重号行丢弃）
+      ALTER TABLE chat_evidence RENAME TO chat_evidence_old;
+
+      CREATE TABLE chat_evidence (
+        conversation_id TEXT NOT NULL,
+        e_id INTEGER NOT NULL,
+        chunk_id TEXT NOT NULL,
+        source_index INTEGER NOT NULL,
+        quote TEXT NOT NULL,
+        supports TEXT NOT NULL,
+        evidence_book_id TEXT,
+        book_title TEXT,
+        chapter_title TEXT,
+        cfi_start TEXT NOT NULL DEFAULT '',
+        cfi_end TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (conversation_id, e_id)
+      );
+
+      INSERT OR IGNORE INTO chat_evidence
+        (conversation_id, e_id, chunk_id, source_index, quote, supports,
+         evidence_book_id, book_title, chapter_title, cfi_start, cfi_end, created_at)
+      SELECT
+        COALESCE(
+          (SELECT 'project:' || pb.project_id FROM project_books pb
+            WHERE pb.book_id = chat_evidence_old.conversation_book_id
+            ORDER BY pb.added_at ASC LIMIT 1),
+          'book:' || conversation_book_id
+        ),
+        e_id, chunk_id, source_index, quote, supports,
+        evidence_book_id, book_title, chapter_title, cfi_start, cfi_end, created_at
+      FROM chat_evidence_old;
+
+      DROP TABLE chat_evidence_old;
+
+      CREATE INDEX idx_chat_evidence_conv ON chat_evidence(conversation_id, e_id);
+
+      ALTER TABLE chat_evidence_conflicts RENAME TO chat_evidence_conflicts_old;
+
+      CREATE TABLE chat_evidence_conflicts (
+        conversation_id TEXT NOT NULL,
+        a INTEGER NOT NULL,
+        b INTEGER NOT NULL,
+        note TEXT,
+        PRIMARY KEY (conversation_id, a, b)
+      );
+
+      INSERT OR IGNORE INTO chat_evidence_conflicts (conversation_id, a, b, note)
+      SELECT
+        COALESCE(
+          (SELECT 'project:' || pb.project_id FROM project_books pb
+            WHERE pb.book_id = chat_evidence_conflicts_old.conversation_book_id
+            ORDER BY pb.added_at ASC LIMIT 1),
+          'book:' || conversation_book_id
+        ),
+        a, b, note
+      FROM chat_evidence_conflicts_old;
+
+      DROP TABLE chat_evidence_conflicts_old;
+
+      -- c) agent_* 六表：topic:主题名 → project:项目id（按项目名唯一匹配），匹配不到不兜底
+      UPDATE agent_conversations
+         SET scope_kind = 'project',
+             scope_id = (
+               SELECT p.id FROM projects p
+                WHERE 'topic:' || p.name = agent_conversations.id
+                  AND (SELECT COUNT(*) FROM projects p2 WHERE p2.name = p.name) = 1
+             ),
+             id = (
+               SELECT 'project:' || p.id FROM projects p
+                WHERE 'topic:' || p.name = agent_conversations.id
+                  AND (SELECT COUNT(*) FROM projects p2 WHERE p2.name = p.name) = 1
+             )
+       WHERE id IN (
+         SELECT 'topic:' || p.name FROM projects p GROUP BY p.name HAVING COUNT(*) = 1
+       );
+
+      UPDATE agent_messages SET conversation_id = (
+        SELECT 'project:' || p.id FROM projects p
+         WHERE 'topic:' || p.name = agent_messages.conversation_id
+           AND (SELECT COUNT(*) FROM projects p2 WHERE p2.name = p.name) = 1
+      ) WHERE conversation_id IN (
+        SELECT 'topic:' || p.name FROM projects p GROUP BY p.name HAVING COUNT(*) = 1
+      );
+
+      UPDATE agent_tasks SET conversation_id = (
+        SELECT 'project:' || p.id FROM projects p
+         WHERE 'topic:' || p.name = agent_tasks.conversation_id
+           AND (SELECT COUNT(*) FROM projects p2 WHERE p2.name = p.name) = 1
+      ) WHERE conversation_id IN (
+        SELECT 'topic:' || p.name FROM projects p GROUP BY p.name HAVING COUNT(*) = 1
+      );
+
+      UPDATE agent_evidence SET conversation_id = (
+        SELECT 'project:' || p.id FROM projects p
+         WHERE 'topic:' || p.name = agent_evidence.conversation_id
+           AND (SELECT COUNT(*) FROM projects p2 WHERE p2.name = p.name) = 1
+      ) WHERE conversation_id IN (
+        SELECT 'topic:' || p.name FROM projects p GROUP BY p.name HAVING COUNT(*) = 1
+      );
+
+      UPDATE agent_research_sessions SET conversation_id = (
+        SELECT 'project:' || p.id FROM projects p
+         WHERE 'topic:' || p.name = agent_research_sessions.conversation_id
+           AND (SELECT COUNT(*) FROM projects p2 WHERE p2.name = p.name) = 1
+      ) WHERE conversation_id IN (
+        SELECT 'topic:' || p.name FROM projects p GROUP BY p.name HAVING COUNT(*) = 1
+      );
+
+      UPDATE agent_rolling_summaries SET conversation_id = (
+        SELECT 'project:' || p.id FROM projects p
+         WHERE 'topic:' || p.name = agent_rolling_summaries.conversation_id
+           AND (SELECT COUNT(*) FROM projects p2 WHERE p2.name = p.name) = 1
+      ) WHERE conversation_id IN (
+        SELECT 'topic:' || p.name FROM projects p GROUP BY p.name HAVING COUNT(*) = 1
+      );
+
+      UPDATE schema_version SET version = 54;
+
+      COMMIT;
+      PRAGMA foreign_keys = ON;
+    `,
+  },
+  {
+    // v56: BEV-377 第二步——BM25 通路的 FTS5 虚表。tokens 为 jieba 预分词（写入/查询
     // 共用 Rust fts::fts_tokenize，空格连接，见 write_chapter_phase1 / search_chunks_fts）。
     // chunk_id/book_id 均设 UNINDEXED（只做过滤/回填键，不参与全文匹配）。
     // 行的增删由 write_chapter_phase1 事务内同步维护（先删后插，幂等）；本迁移只建表，
     // 不回填存量数据——存量补齐走 indexingService.runBackfill → backfill_chunk_fts 命令。
     // IF NOT EXISTS（同 v50/v53 口径）：版本被回退重放时（见 migration.v52.test.ts 的漂移
     // 修复场景）必须能安全重跑不报错。
-    version: 54,
+    // 注：原编号 v54 与主线「统一研究会话」迁移撞号，重编号为 v56——已按旧编号跑过
+    // 本迁移的库（chunk_fts 已存在）靠 IF NOT EXISTS 幂等通过。
+    version: 56,
     sql: `
       CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(tokens, chunk_id UNINDEXED, book_id UNINDEXED);
     `,
   },
   {
-    // v55: BEV-377 第三步——上下文注释（Contextual Retrieval）本体。paragraph_chunks
+    // v57: BEV-377 第三步——上下文注释（Contextual Retrieval）本体。paragraph_chunks
     // 追加 context_text：LLM 逐 chunk 生成的 50~100 字定位上下文（章节位置 + 指代消解），
     // embedding/FTS/rerank 三路索引一律拼 `context_text + text` 参与，展示/引用仍只用原 text。
     // 纯 ALTER ADD COLUMN（沿用 v34 口径）：存量行 context_text 为 NULL，由主题工作台入口
     // （ensureBooksIndexed → contextAnnotationService.annotateBookChunks）后台渐进补齐，
     // 不阻塞任何现有读写路径。
-    version: 55,
+    // 注：原编号 v55 撞号重编号为 v57——已按旧编号加过该列的库（如版本停在 55 的混合库）
+    // 靠 migrate() 的 duplicate-column 逐列验证守卫幂等通过。
+    version: 57,
     sql: `
       ALTER TABLE paragraph_chunks ADD COLUMN context_text TEXT;
     `,

@@ -2,6 +2,9 @@
  * aiChatStore.ts — 对话历史的 SQLite 持久化（从 aiChatService 拆出，BEV-112/BEV-155）。
  * 「记忆」= ai_conversations 表：loadHistory 每轮回灌给模型、saveMessage 落库、
  * clearConversation 清空。纯 IO，无 Agent 逻辑。类型从 aiChatService 取（type-only，无运行时环）。
+ *
+ * BEV-368：键从 book_id 换成会话键 conversationKey（book:xxx 单书 / project:xxx 项目研究会话），
+ * 由 conversationKeyFor() 唯一派生，本模块只管按键存取，不关心键的构成。
  */
 
 import { getDb } from './db';
@@ -23,17 +26,17 @@ function parseCitationsColumn(raw: string | null): Citation[] | undefined {
   }
 }
 
-export async function loadHistory(bookId: string, limit = HISTORY_ROUNDS * 2): Promise<AIChatMessage[]> {
+export async function loadHistory(conversationKey: string, limit = HISTORY_ROUNDS * 2): Promise<AIChatMessage[]> {
   if (!isTauri()) return [];
   try {
     const db = await getDb();
     const rows = await db.select<{ id: string; role: string; content: string; citations: string | null; created_at: number }[]>(
       `SELECT id, role, content, citations, created_at
          FROM ai_conversations
-        WHERE book_id = ?
+        WHERE conversation_id = ?
         ORDER BY created_at DESC
         LIMIT ?`,
-      [bookId, limit],
+      [conversationKey, limit],
     );
     return rows
       .reverse()
@@ -51,7 +54,7 @@ export async function loadHistory(bookId: string, limit = HISTORY_ROUNDS * 2): P
 }
 
 export async function saveMessage(
-  bookId: string,
+  conversationKey: string,
   role: 'user' | 'assistant',
   content: string,
   id: string = crypto.randomUUID(),
@@ -64,9 +67,9 @@ export async function saveMessage(
     // 按 id upsert：撞 id 时只覆盖内容与引用、保留 created_at（消息顺序不变）——
     // 支撑「重新回答」就地覆盖旧回答与「停止生成」的半截落库；对现有新 id 调用幂等无害。
     await db.execute(
-      `INSERT INTO ai_conversations (id, book_id, role, content, citations, created_at) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO ai_conversations (id, conversation_id, role, content, citations, created_at) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET content = excluded.content, citations = excluded.citations`,
-      [id, bookId, role, content, citationsJson, Date.now()],
+      [id, conversationKey, role, content, citationsJson, Date.now()],
     );
   } catch (e) {
     console.warn('[aiChat] 写入消息失败:', e);
@@ -80,9 +83,9 @@ export async function saveMessage(
  * BEV-324 S6-①：同时清空会话账本（证据、冲突），会话终结。
  * 失败时抛出，让调用方据此决定是否清空 UI。
  */
-export async function clearConversation(bookId: string): Promise<void> {
+export async function clearConversation(conversationKey: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
-  await db.execute('DELETE FROM ai_conversations WHERE book_id = ?', [bookId]);
-  await clearLedger(bookId);  // BEV-324 S6-①：同步清空会话账本
+  await db.execute('DELETE FROM ai_conversations WHERE conversation_id = ?', [conversationKey]);
+  await clearLedger(conversationKey);  // BEV-324 S6-①：同步清空会话账本
 }

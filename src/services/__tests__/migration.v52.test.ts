@@ -73,7 +73,23 @@ async function indexExists(db: FakeDb, name: string): Promise<boolean> {
   return rows.length > 0;
 }
 
-/** 把已到最新版的库改造成生产环境观察到的漂移形态：实验表结构 + version=51 */
+/**
+ * 把库精确停在 v51 状态（而非「跑到最新版再把 schema_version 拨回 51」）——
+ * BEV-368 v54 会重建 ai_conversations/agent_* 等表，若先跑到 LATEST 再回拨版本号，
+ * 这些表已经是 v54 后的结构、与「真实 v51 状态」不符，injectDrift 的漂移模拟会失真。
+ */
+async function applyUpTo(db: FakeDb, target: number) {
+  await db.execute('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL DEFAULT 0)');
+  await db.execute('INSERT INTO schema_version VALUES (0)');
+  for (const m of MIGRATIONS) {
+    if (m.version <= target) {
+      await db.execute(m.sql);
+      await db.execute('UPDATE schema_version SET version = ?', [m.version]);
+    }
+  }
+}
+
+/** 把 v51 状态的库改造成生产环境观察到的漂移形态：chat_evidence 实验表结构 */
 async function injectDrift(db: FakeDb) {
   await db.execute(`
     DROP TABLE chat_evidence;
@@ -106,9 +122,9 @@ async function injectDrift(db: FakeDb) {
 }
 
 describe('迁移 v52 · 补救 chat_evidence 表结构漂移', () => {
-  it('AC-补救：漂移结构 + version=51 → 跑 v52 后回到 v47 定义', async () => {
+  it('AC-补救：漂移结构 + version=51 → 跑 v52 后回到 v47 定义（BEV-368 v54 续把该列改名 conversation_id）', async () => {
     const db = makeDb();
-    await mig(db);
+    await applyUpTo(db, 51);
     await injectDrift(db);
 
     await mig(db);
@@ -116,12 +132,13 @@ describe('迁移 v52 · 补救 chat_evidence 表结构漂移', () => {
     const rows = await db.select<Array<{ version: number }>>('SELECT version FROM schema_version LIMIT 1');
     expect(rows[0].version).toBe(LATEST);
 
-    // chat_evidence：conversation_book_id + e_id 复合主键，漂移列消失
+    // chat_evidence：v52 回到 v47 定义（conversation_book_id 主键）后，v54 统一会话键把该列
+    // 改名 conversation_id（漂移实验列 source/registered_by 早已随 v52 的 DROP 消失）
     const cols = await tableInfo(db, 'chat_evidence');
     const byName = new Map(cols.map(c => [c.name, c]));
-    expect(byName.get('conversation_book_id')?.pk).toBe(1);
+    expect(byName.get('conversation_id')?.pk).toBe(1);
     expect(byName.get('e_id')?.pk).toBe(2);
-    expect(byName.has('conversation_id')).toBe(false);
+    expect(byName.has('conversation_book_id')).toBe(false);
     expect(byName.has('source')).toBe(false);
     expect(byName.has('registered_by')).toBe(false);
     for (const c of ['chunk_id', 'source_index', 'quote', 'supports', 'evidence_book_id',
@@ -130,12 +147,12 @@ describe('迁移 v52 · 补救 chat_evidence 表结构漂移', () => {
     }
     expect(await indexExists(db, 'idx_chat_evidence_conv')).toBe(true);
 
-    // chat_evidence_conflicts：conversation_book_id + a + b 复合主键
+    // chat_evidence_conflicts：同款改名，conversation_id + a + b 复合主键
     const ccols = await tableInfo(db, 'chat_evidence_conflicts');
     const cByName = new Map(ccols.map(c => [c.name, c]));
-    expect(cByName.get('conversation_book_id')?.pk).toBe(1);
+    expect(cByName.get('conversation_id')?.pk).toBe(1);
     expect(cByName.has('note')).toBe(true);
-    expect(cByName.has('conversation_id')).toBe(false);
+    expect(cByName.has('conversation_book_id')).toBe(false);
     expect(cByName.has('found_by')).toBe(false);
 
     // 实验数据随 DROP 清空
@@ -145,7 +162,7 @@ describe('迁移 v52 · 补救 chat_evidence 表结构漂移', () => {
 
   it('AC-幂等：补救后再跑 migrate() 版本停在最新、v47 结构可写', async () => {
     const db = makeDb();
-    await mig(db);
+    await applyUpTo(db, 51);
     await injectDrift(db);
     await mig(db);
     await mig(db);
@@ -155,10 +172,10 @@ describe('迁移 v52 · 补救 chat_evidence 表结构漂移', () => {
 
     await db.execute(
       `INSERT INTO chat_evidence
-         (conversation_book_id, e_id, chunk_id, source_index, quote, supports,
+         (conversation_id, e_id, chunk_id, source_index, quote, supports,
           cfi_start, cfi_end, created_at)
        VALUES (?,?,?,?,?,?,?,?,?)`,
-      ['book-1', 1, 'ch-1', 0, '引文', '["q1"]', '', '', 1000],
+      ['book:book-1', 1, 'ch-1', 0, '引文', '["q1"]', '', '', 1000],
     );
     const [n] = await db.select<Array<{ n: number }>>('SELECT COUNT(*) AS n FROM chat_evidence');
     expect(n.n).toBe(1);
