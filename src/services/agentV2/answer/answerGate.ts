@@ -15,7 +15,7 @@
  * no_evidence_blocked——这个判断需要额外查一次登记簿，故独立于"全部机械检查"之外。
  */
 
-import type { EvidenceV2Record, ResearchSessionV2 } from '../protocol';
+import type { EvidenceV2Record, ResearchSessionV2, SearchCandidateRecord } from '../protocol';
 import {
   validateAndPromoteCitations,
   type CitationPromotionRegistryDeps,
@@ -78,6 +78,13 @@ export type AnswerGateOutcome =
 export interface AnswerGateRegistryDeps extends Omit<CitationPromotionRegistryDeps, 'evidenceByCandidateRef'> {
   evidenceByCandidateRef: (candidateRef: string) => Promise<EvidenceV2Record | null>;
   evidenceForSession: (researchSessionId: string) => Promise<EvidenceV2Record[]>;
+  /**
+   * BEV-368 E3：Evidence 表为空不等于「没有可摘材料」——零合法引用（如格式错误未晋升）
+   * 时 Evidence 表恒空，但登记簿里可能已有 citable=true 候选（同 research/loopDriver.ts
+   * systemForcedSubmit 的证据源）。repairCount ≥ 1 再次机械失败时退查一次，避免把
+   * "引用没写对格式"误判成"研究结果里没有可用证据"。
+   */
+  citableCandidatesForSession: (researchSessionId: string) => Promise<SearchCandidateRecord[]>;
 }
 
 async function sourceTypesOf(
@@ -180,6 +187,11 @@ export async function runAnswerGate(
   }
   const evidence = await deps.evidenceForSession(session.researchSessionId);
   if (evidence.length > 0) {
+    return { verdict: 'fallback', reason: issues.map(i => i.message).join('；') };
+  }
+  // Evidence 表空不代表无可摘材料，退查一次 citable 候选（见本文件类型定义头注释）
+  const citableCandidates = await deps.citableCandidatesForSession(session.researchSessionId);
+  if (citableCandidates.length > 0) {
     return { verdict: 'fallback', reason: issues.map(i => i.message).join('；') };
   }
   return {

@@ -42,8 +42,9 @@ import {
 import { blockingChecksV2 } from './answer/issueSeverity';
 import { createReviewServiceV2 } from './answer/reviewServiceV2';
 import { createRepairServiceV2, type RepairAllowlistEntry, type RepairV2Issue } from './answer/repairServiceV2';
-import { buildFallbackSummaryV2 } from './answer/fallbackSummaryV2';
+import { buildFallbackSummaryV2, buildFallbackSummaryV2FromCandidates } from './answer/fallbackSummaryV2';
 import { renderFinalAnswerV2 } from './answer/renderAnswerV2';
+import { normalizeCitationMarkers } from './answer/citations';
 import { NoFallbackEvidenceError } from './answer/fallbackSummary';
 import {
   traceV2AnswerFinalize, traceV2AnswerGate, traceV2AnswerRepair, traceV2AnswerReview,
@@ -56,6 +57,11 @@ interface SubmissionV2 {
   limitations?: string[];
 }
 
+/**
+ * BEV-368 事故修复（E1）：这里是 gate/review/repair/finalize/fallback 每个 actor 重建
+ * submission 的唯一共同上游，归一化 [cite:src_N] 等常见变体后再往下传，保证「解析出来
+ * 判定的引用」与「终稿正文里实际展示的标记」是同一份文本——不是只在校验时临时改一下。
+ */
 function submissionFrom(
   outcome: Extract<ResearcherLoopOutcome, { kind: 'answer_submitted' }>,
   repaired?: AnswerRepairOutput,
@@ -63,7 +69,7 @@ function submissionFrom(
   const source = repaired ?? outcome;
   return {
     coverage: source.coverage,
-    answerDraft: source.answerDraft,
+    answerDraft: normalizeCitationMarkers(source.answerDraft),
     ...(source.limitations ? { limitations: source.limitations } : {}),
   };
 }
@@ -88,6 +94,7 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
     insertEvidenceV2: registryStore.insertEvidenceV2,
     evidenceByCandidateRef: registryStore.evidenceByCandidateRef,
     evidenceForSession: registryStore.evidenceForSession,
+    citableCandidatesForSession: registryStore.citableCandidatesForSession,
   };
   // services.answerV2 是测试/未来生产的注入点；缺省时各自走 chatComplete(...) 默认实现
   // （同 createAnswerService 之于 v1 answerActors.ts 的取舍）。
@@ -344,12 +351,23 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         validate: assertFinalAnswer,
         execute: async () => {
           const summary = buildFallbackSummaryV2({ evidence, limitations: submission.limitations });
-          if (!summary) {
-            traceV2AnswerFinalize(outcome.researchSessionId, { destination: 'no_evidence_blocked' });
-            throw new NoFallbackEvidenceError(task.taskId);
+          if (summary) {
+            traceV2AnswerFinalize(outcome.researchSessionId, { destination: 'fallback', coverage: summary.coverage });
+            return summary;
           }
-          traceV2AnswerFinalize(outcome.researchSessionId, { destination: 'fallback', coverage: summary.coverage });
-          return summary;
+          // BEV-368 E3：Evidence 表为空不代表没有可摘材料——退查登记簿 citable 候选
+          // （见 answer/answerGate.ts 同一层判断、answer/fallbackSummaryV2.ts 头注释）。
+          const citableCandidates = await registryStore.citableCandidatesForSession(outcome.researchSessionId);
+          const candidateSummary = buildFallbackSummaryV2FromCandidates({ candidates: citableCandidates });
+          if (candidateSummary) {
+            traceV2AnswerFinalize(
+              outcome.researchSessionId,
+              { destination: 'fallback', coverage: candidateSummary.coverage },
+            );
+            return candidateSummary;
+          }
+          traceV2AnswerFinalize(outcome.researchSessionId, { destination: 'no_evidence_blocked' });
+          throw new NoFallbackEvidenceError(task.taskId);
         },
       }));
     },

@@ -11,8 +11,8 @@
  * 的 fallbackFailure() 统一识别，不需要为 v2 另开一条错误分类）。
  */
 
-import { AGENT_V2_SCHEMA_VERSION, type EvidenceV2Record, type FinalAnswer } from '../protocol';
-import { FALLBACK_SUMMARY_MAX_EVIDENCE } from './limits';
+import { AGENT_V2_SCHEMA_VERSION, type EvidenceV2Record, type FinalAnswer, type SearchCandidateRecord } from '../protocol';
+import { FALLBACK_SUMMARY_CANDIDATE_SNIPPET_MAX_CHARS, FALLBACK_SUMMARY_MAX_EVIDENCE } from './limits';
 import { evidenceV2ToDisplay, renderLimitationsSection } from './renderAnswerV2';
 
 export interface FallbackSummaryV2Input {
@@ -47,5 +47,66 @@ export function buildFallbackSummaryV2(input: FallbackSummaryV2Input): FinalAnsw
     evidenceIds: capped.map(e => e.id),
     coverage: 'partial',
     evidence: capped.map(evidenceV2ToDisplay),
+  };
+}
+
+/**
+ * BEV-368 E3：Evidence 表为空（如答案零合法引用、从未晋升过）时的降级摘要来源解耦——
+ * 退查登记簿 citable=true 候选直接渲染，不依赖「答案曾通过引用晋升」这个前提。候选
+ * 本身已是研究环真实检索、获得引用资格的材料，直接展示不额外写 Evidence（终态只读，
+ * 见 answerActorsV2.ts fallbackAnswerV2 调用处），只在渲染时转换成同一套 UI 展示形状。
+ *
+ * 与 research/loopDriver.ts systemForcedSubmit 同源取舍：aliasOrdinal 升序、snippet 截断、
+ * 数量上限（这里复用 FALLBACK_SUMMARY_MAX_EVIDENCE=8，与 loopDriver 的 8 条一致）。
+ */
+export interface FallbackSummaryV2FromCandidatesInput {
+  candidates: SearchCandidateRecord[];
+  limitations?: string[];
+}
+
+const FALLBACK_CANDIDATE_LIMITATION_MESSAGE = '答案未通过作答校验，以下为已检索证据要点';
+
+function evidenceRecordFromCandidate(candidate: SearchCandidateRecord): EvidenceV2Record {
+  return {
+    id: candidate.candidateRef,
+    researchSessionId: candidate.researchSessionId,
+    conversationId: '',
+    sourceType: candidate.sourceType,
+    candidateRef: candidate.candidateRef,
+    payload: {
+      quote: candidate.snippet.slice(0, FALLBACK_SUMMARY_CANDIDATE_SNIPPET_MAX_CHARS),
+      sourceFacts: candidate.sourceFacts,
+      aliasOrdinal: candidate.aliasOrdinal,
+    },
+  };
+}
+
+export function buildFallbackSummaryV2FromCandidates(
+  input: FallbackSummaryV2FromCandidatesInput,
+): FinalAnswer | null {
+  if (input.candidates.length === 0) return null;
+
+  const ordered = [...input.candidates]
+    .sort((a, b) => a.aliasOrdinal - b.aliasOrdinal)
+    .slice(0, FALLBACK_SUMMARY_MAX_EVIDENCE);
+  const records = ordered.map(evidenceRecordFromCandidate);
+  const lines = records.map((record, index) => summaryLine(record, index + 1));
+
+  const limitations = input.limitations && input.limitations.length > 0
+    ? input.limitations
+    : [FALLBACK_CANDIDATE_LIMITATION_MESSAGE];
+
+  const sections = [
+    `${FALLBACK_CANDIDATE_LIMITATION_MESSAGE}：`,
+    lines.join('\n'),
+    renderLimitationsSection(limitations),
+  ];
+
+  return {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    body: sections.join('\n\n'),
+    evidenceIds: records.map(r => r.id),
+    coverage: 'partial',
+    evidence: records.map(evidenceV2ToDisplay),
   };
 }

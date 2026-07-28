@@ -277,6 +277,31 @@ describe('validateAndPromoteCitations · 非法引用：零晋升副作用', () 
     expect(await registryStore.evidenceForSession(session.researchSessionId)).toEqual([]);
   });
 
+  it('BEV-368 E2：疑似引用标记（括号+空格无冒号）→ malformed_citation，message 含原文与正确格式', async () => {
+    const session = await seedSession('cp-7b');
+    const deps = makeDeps();
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: '结论如此。[cite src_1]',
+      },
+      deps,
+    );
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.issues).toEqual([
+      {
+        alias: 'src_1',
+        code: 'malformed_citation',
+        message: '检测到疑似引用标记 "[cite src_1]"，合法格式为 [[cite:src_1]]。',
+      },
+    ]);
+    expect(await registryStore.evidenceForSession(session.researchSessionId)).toEqual([]);
+  });
+
   it('一个合法一个非法混合引用：整体失败，合法的那个也不被晋升', async () => {
     const session = await seedSession('cp-8');
     const candidate = await seedCandidate('cp-8', { actionId: 'a-1' });

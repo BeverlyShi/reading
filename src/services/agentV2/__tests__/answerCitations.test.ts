@@ -8,6 +8,8 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCitationAliasMap,
   findMalformedMarkerPositions,
+  findSuspectedMalformedCitations,
+  normalizeCitationMarkers,
   parseCitationMarkers,
   replaceCitationMarkers,
   resolveCitations,
@@ -151,5 +153,84 @@ describe('replaceCitationMarkers', () => {
 
   it('没有标记时原样返回', () => {
     expect(replaceCitationMarkers('纯文本', () => '不应被调用')).toBe('纯文本');
+  });
+});
+
+// BEV-368：线上事故实锤——模型 answerDraft 引用写成单方括号 [cite:src_N]，闸门只认
+// [[cite:src_N]]，判 no_citations 后 repair 回喂说不清括号问题，模型原样重发再死。
+describe('normalizeCitationMarkers', () => {
+  it('单方括号 [cite:src_N] → 标准双方括号形', () => {
+    expect(normalizeCitationMarkers('结论如此。[cite:src_1]')).toBe('结论如此。[[cite:src_1]]');
+  });
+
+  it('双方括号内多余空格 → 去空格标准形', () => {
+    expect(normalizeCitationMarkers('结论。[[cite: src_1]]')).toBe('结论。[[cite:src_1]]');
+    expect(normalizeCitationMarkers('结论。[[ cite:src_1 ]]')).toBe('结论。[[cite:src_1]]');
+  });
+
+  it('全角括号 【cite:src_N】 / 【【cite:src_N】】 → 标准形', () => {
+    expect(normalizeCitationMarkers('结论。【cite:src_1】')).toBe('结论。[[cite:src_1]]');
+    expect(normalizeCitationMarkers('结论。【【cite:src_1】】')).toBe('结论。[[cite:src_1]]');
+  });
+
+  it('已是标准形的不受影响', () => {
+    expect(normalizeCitationMarkers('结论。[[cite:src_1]]')).toBe('结论。[[cite:src_1]]');
+  });
+
+  it('本次事故真实 draft：两处单括号引用，一轮归一后均转为标准形', () => {
+    const incidentDraft = '第一个结论。[cite:src_1] 第二个结论，同一处材料。[cite:src_1]';
+    expect(normalizeCitationMarkers(incidentDraft)).toBe(
+      '第一个结论。[[cite:src_1]] 第二个结论，同一处材料。[[cite:src_1]]',
+    );
+  });
+
+  it('不误伤普通 markdown 链接方括号', () => {
+    const draft = '参见[这篇文章](https://example.com/src_1) 了解详情。';
+    expect(normalizeCitationMarkers(draft)).toBe(draft);
+  });
+
+  it('不误伤普通方括号文本（不含 cite）', () => {
+    const draft = '注释 [见下文] 说明。';
+    expect(normalizeCitationMarkers(draft)).toBe(draft);
+  });
+});
+
+describe('findSuspectedMalformedCitations', () => {
+  it('括号+空格无冒号（"[cite src_N]"）被识别为疑似标记，携带原文与别名', () => {
+    const body = '结论如此。[cite src_1]';
+    const markers = parseCitationMarkers(body);
+    const found = findSuspectedMalformedCitations(body, markers);
+    expect(found).toEqual([{ raw: '[cite src_1]', alias: 'src_1' }]);
+  });
+
+  it('圆括号/花括号包裹的 cite:src_N 也被识别', () => {
+    const withParens = findSuspectedMalformedCitations('结论。(cite:src_2)', []);
+    expect(withParens).toEqual([{ raw: '(cite:src_2)', alias: 'src_2' }]);
+
+    const withBraces = findSuspectedMalformedCitations('结论。{cite:src_3}', []);
+    expect(withBraces).toEqual([{ raw: '{cite:src_3}', alias: 'src_3' }]);
+  });
+
+  it('裸文本无括号的 cite:src_N 也被识别', () => {
+    const found = findSuspectedMalformedCitations('结论。cite:src_4 补充说明。', []);
+    expect(found).toEqual([{ raw: 'cite:src_4', alias: 'src_4' }]);
+  });
+
+  it('已是合法标记的区间不被误判为疑似标记', () => {
+    const body = '结论如此。[[cite:src_1]]';
+    const markers = parseCitationMarkers(body);
+    expect(findSuspectedMalformedCitations(body, markers)).toEqual([]);
+  });
+
+  it('归一化后已修好的标记（原单括号）不再被判为疑似标记', () => {
+    const normalized = normalizeCitationMarkers('结论如此。[cite:src_1]');
+    const markers = parseCitationMarkers(normalized);
+    expect(findSuspectedMalformedCitations(normalized, markers)).toEqual([]);
+  });
+
+  it('未闭合的 [[cite: 残缺标记不被重复判为疑似标记（已由 malformed 覆盖）', () => {
+    const body = '结论如此。[[cite:src_1';
+    const markers = parseCitationMarkers(body);
+    expect(findSuspectedMalformedCitations(body, markers)).toEqual([]);
   });
 });

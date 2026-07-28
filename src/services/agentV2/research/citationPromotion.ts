@@ -18,7 +18,7 @@
  */
 
 import { parseAlias, type SearchCandidateRecord, type TaskContract } from '../protocol';
-import { findMalformedMarkerPositions, parseCitationMarkers } from '../answer/citations';
+import { findMalformedMarkerPositions, findSuspectedMalformedCitations, parseCitationMarkers } from '../answer/citations';
 import { fnv1a } from './actionId';
 
 export interface CitationValidationIssue {
@@ -29,7 +29,7 @@ export interface CitationValidationIssue {
    * 无法区分，统一归 unknown_alias（同 research/tools/readPage.ts 的 not_readable 门禁
    * 对「不存在/非本 session」的处理口径）。
    */
-  code: 'unknown_alias' | 'not_citable' | 'cross_session' | 'source_forbidden' | 'malformed';
+  code: 'unknown_alias' | 'not_citable' | 'cross_session' | 'source_forbidden' | 'malformed' | 'malformed_citation';
   message: string;
 }
 
@@ -86,6 +86,18 @@ export async function validateAndPromoteCitations(
     code: 'malformed' as const,
     message: `正文位置 ${pos} 附近的引用标记语法残缺（未闭合）。`,
   }));
+
+  // BEV-368 E2：normalizeCitationMarkers（answerActorsV2.ts submissionFrom）已经改写掉
+  // 常见的括号/空格变体，走到这里仍能被识别出「疑似引用」的，多半是漏冒号、括号不成对
+  // 之类归一化规则覆盖不到的写法——报专门的 issue，把原文片段和正确格式一起回喂给
+  // repair 模型，不能只说"至少需要一条合法引用"让它自己猜。
+  for (const suspected of findSuspectedMalformedCitations(input.answerDraft, markers)) {
+    issues.push({
+      alias: suspected.alias,
+      code: 'malformed_citation',
+      message: `检测到疑似引用标记 "${suspected.raw}"，合法格式为 [[cite:${suspected.alias}]]。`,
+    });
+  }
 
   const resolved: Array<{ alias: string; candidate: SearchCandidateRecord }> = [];
   for (const alias of orderedAliasesOf(input.answerDraft)) {

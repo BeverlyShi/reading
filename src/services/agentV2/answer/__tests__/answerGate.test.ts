@@ -10,6 +10,7 @@ import {
   type AnswerGateInput,
   type AnswerGateRegistryDeps,
 } from '../answerGate';
+import { normalizeCitationMarkers } from '../citations';
 import { ANSWER_GATE_LOW_RISK_MAX_ANSWER_LENGTH } from '../limits';
 import {
   AGENT_V2_SCHEMA_VERSION,
@@ -94,6 +95,9 @@ function makeDeps(candidates: SearchCandidateRecord[]): AnswerGateRegistryDeps {
     evidenceByCandidateRef: async candidateRef => evidenceByRef.get(candidateRef) ?? null,
     evidenceForSession: async researchSessionId =>
       [...evidenceByRef.values()].filter(e => e.researchSessionId === researchSessionId),
+    citableCandidatesForSession: async researchSessionId =>
+      candidates.filter(c => c.researchSessionId === researchSessionId && c.citable)
+        .sort((a, b) => a.aliasOrdinal - b.aliasOrdinal),
   };
 }
 
@@ -319,12 +323,41 @@ describe('answerGate — repairCount ≥ 1 的特殊出口', () => {
     expect(outcome.verdict).toBe('fallback');
   });
 
-  it('修过一次仍机械失败，且完全没有 Evidence → no_evidence_blocked', async () => {
-    const deps = makeDeps([bookCandidate(1)]);
+  it('修过一次仍机械失败，且完全没有 Evidence、也没有 citable 候选 → no_evidence_blocked', async () => {
+    const deps = makeDeps([]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '没有引用。' },
       repairCount: 1,
     }), deps);
     expect(outcome.verdict).toBe('no_evidence_blocked');
+  });
+
+  it('BEV-368 E3：Evidence 表空，但会话里有 citable 候选（如零合法引用从未晋升）→ fallback，不误报 no_evidence_blocked', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '没有合法引用。' },
+      repairCount: 1,
+    }), deps);
+    expect(outcome.verdict).toBe('fallback');
+  });
+});
+
+describe('BEV-368 端到端事故 fixture：单括号 [cite:src_1] 两处，归一化后一轮过闸', () => {
+  it('normalizeCitationMarkers（submissionFrom 的实际归一步骤）处理后，runAnswerGate 一轮通过，不再判 mechanical_fail', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    // 事故现场原文：模型两处都写成单方括号，闸门此前只认 [[cite:src_N]]，判 no_citations
+    const incidentDraft = '第一个结论。[cite:src_1] 第二个结论，引用同一处材料。[cite:src_1]';
+    const normalizedDraft = normalizeCitationMarkers(incidentDraft);
+    expect(normalizedDraft).toBe(
+      '第一个结论。[[cite:src_1]] 第二个结论，引用同一处材料。[[cite:src_1]]',
+    );
+
+    const outcome = await runAnswerGate(baseInput({ submission: { coverage: 'complete', answerDraft: normalizedDraft } }), deps);
+    expect(outcome.verdict).not.toBe('mechanical_fail');
+    expect(['low_risk', 'needs_review']).toContain(outcome.verdict);
+    if (outcome.verdict === 'low_risk' || outcome.verdict === 'needs_review') {
+      expect(outcome.promotion.citations).toHaveLength(1);
+      expect(outcome.promotion.citations[0].alias).toBe('src_1');
+    }
   });
 });
