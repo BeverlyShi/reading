@@ -16,6 +16,7 @@ import {
 } from '../summary';
 import {
   SUMMARY_SCHEMA_VERSION,
+  messageRef,
   type ConversationTurn,
   type RollingSummary,
   type SummaryPatch,
@@ -87,6 +88,31 @@ describe('applySummaryPatch', () => {
     const { summary, rejectedReferents } = applySummaryPatch(null, patch, 'c1', 'h', validator);
     expect(summary.state.referents.map(r => r.expression)).toEqual(['它']);
     expect(rejectedReferents).toEqual(['那个']);
+  });
+
+  it('referent.targetRef 落库形态归一化为 message:<id> 前缀（不论模型输出裸 id 还是已带前缀）', () => {
+    const validator = refValidatorFromTurns([turn('m1')]);
+    const patch = basePatch({
+      upsertReferents: [
+        { expression: '它', targetRef: 'm1', label: 'ok', lastMentionMessageId: 'm1' },
+        { expression: '那个', targetRef: messageRef('m1'), label: 'ok2', lastMentionMessageId: 'm1' },
+      ],
+    });
+    const { summary, rejectedReferents } = applySummaryPatch(null, patch, 'c1', 'h', validator);
+    // 两种输入形态都通过校验、都落库为同一种前缀形态——recall.ts 的 parseRef 消费时
+    // 无需再猜测两种写法（写侧归一，读侧不用改）。
+    expect(rejectedReferents).toEqual([]);
+    expect(summary.state.referents.map(r => r.targetRef)).toEqual([messageRef('m1'), messageRef('m1')]);
+  });
+
+  it('refValidatorFromTurns 同时接受裸 messageId 与 message:<id> 前缀', () => {
+    const validator = refValidatorFromTurns([turn('m1')]);
+    expect(validator('m1')).toBe(true);
+    expect(validator(messageRef('m1'))).toBe(true);
+    expect(validator('m-ghost')).toBe(false);
+    expect(validator(messageRef('m-ghost'))).toBe(false);
+    // 非消息类 ref 本就不在消息 id 集合里，校验失败是既有、预期行为
+    expect(validator('book:b1')).toBe(false);
   });
 
   it('不得改写调用方的 prev：patch 被丢弃后 prev 仍完好', () => {

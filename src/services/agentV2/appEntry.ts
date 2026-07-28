@@ -35,11 +35,21 @@ import {
   type ProbeContextFocus,
 } from './protocol';
 import { SqlAgentRepository } from './persistence';
-import { createConversation, saveMessage as saveAgentTurn } from './persistence/conversationStore';
+import {
+  createConversation,
+  loadRecentTurns,
+  saveMessage as saveAgentTurn,
+} from './persistence/conversationStore';
+import {
+  loadRollingSummary,
+  markRollingSummaryStatus,
+  saveRollingSummary,
+} from './persistence/summaryStore';
 import { createProbeService } from './probe';
 import { createAnswerService } from './answer/answerService';
 import { createProductionAnswerV2, createProductionResearcherLoop } from './appEntryV2Assembly';
 import { startAgentTask, type AgentController } from './controller';
+import { createDefaultGenerator, maintainRollingSummary } from './summary';
 import { AgentV2TraceEventSink, traceV2TurnStart } from './traceAdapter';
 import type { AgentEventSink, AgentWorkflowServices } from './services';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
@@ -203,6 +213,22 @@ function failedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_failed' }
 
 const CANCELLED_MESSAGE = '本次任务已取消。';
 
+/**
+ * fire-and-forget 触发一次滚动摘要维护（P1-6）：只在 assistant turn 真正落库成功后调用——
+ * 落库失败时近期原文未包含本轮回答，此时维护没有意义。绝不 await：`maintainRollingSummary`
+ * 内部已捕获全部失败并落 failed 状态，不会抛出，但仍保留摘要维护绝不阻塞交付的底线。
+ * blocked/failed/cancelled 三个终态不触发——失败轮不值得再花一次模型调用去摘要。
+ */
+function triggerSummaryMaintenance(conversationId: string): void {
+  void maintainRollingSummary(conversationId, {
+    loadRecentTurns,
+    loadRollingSummary,
+    saveRollingSummary,
+    markSummaryFailed: (id) => markRollingSummaryStatus(id, 'failed'),
+    generate: createDefaultGenerator(),
+  });
+}
+
 export interface SendMessageV2Options {
   signal?: AbortSignal;
   /** 评测隔离：不写入用户会话记忆（agent_messages）。缺省写入。 */
@@ -267,9 +293,14 @@ export async function sendMessageV2(
           return;
         }
         if (persistTurns) {
+          let assistantSaved = true;
           await saveAgentTurn(task.request.conversationId, 'assistant', final.body, turnIds.assistant).catch(() => {
             // 记忆落库失败不阻断交付；探测环把「无记忆」当合法状态
+            assistantSaved = false;
           });
+          // assistant turn 真正落库成功后才触发摘要维护（P1-6）；落库失败时近期原文
+          // 未含本轮回答，此时维护没有意义。blocked/failed/cancelled 终态不触发——见下方 persistThenSettle。
+          if (assistantSaved) triggerSummaryMaintenance(task.request.conversationId);
         }
         const { citations, webCitations } = buildV1Citations(final.evidence ?? []);
         settle(() => {

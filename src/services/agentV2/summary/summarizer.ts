@@ -11,7 +11,7 @@ import { chatComplete } from '../../llm/llmClient';
 import type { LlmMessage } from '../../llm/types';
 import { withLlmTrace } from '../traceLlm';
 import { parseJsonLoose } from '../../jsonParse';
-import type { ConversationTurn, RollingSummary, SummaryPatch } from '../protocol';
+import { parseRef, type ConversationTurn, type RollingSummary, type SummaryPatch } from '../protocol';
 import { estimateConversationTokens, TOKEN_BUDGET } from '../tokens';
 import { applySummaryPatch, assertSummaryPatch, type ApplyPatchResult } from './patch';
 
@@ -40,10 +40,22 @@ export function isSummaryStale(summary: RollingSummary, coveredTurns: Conversati
   return summary.sourceHash !== computeSourceHash(coveredTurns);
 }
 
-/** ref 真值校验器：ref 必须是本会话已知消息 id */
+/**
+ * 从 ref 中取出「本应表示消息」的裸 id：模型可能直接输出裸 messageId（旧约定，
+ * summary.test.ts 既有用例即此形态），也可能输出已按 protocol/refs.ts 加了
+ * `message:<id>` 前缀的 ref——两种输出都必须能通过校验，否则合法引用会被错杀。
+ * 只解 message kind：非消息类 ref（如 book:xxx）本就不在本会话消息 id 集合里，
+ * 校验失败是既有、预期行为，不受本次改动影响。
+ */
+function extractMessageId(ref: string): string {
+  const parsed = parseRef(ref);
+  return parsed?.kind === 'message' ? parsed.id : ref;
+}
+
+/** ref 真值校验器：ref（裸 messageId 或 message:<id> 前缀）必须是本会话已知消息 id */
 export function refValidatorFromTurns(turns: ConversationTurn[]): (ref: string) => boolean {
   const ids = new Set(turns.map(t => t.messageId));
-  return ref => ids.has(ref);
+  return ref => ids.has(extractMessageId(ref));
 }
 
 /** 注入式模型调用：给定提示，返回解析后的 SummaryPatch 候选（未校验外形） */
@@ -60,7 +72,8 @@ function buildPrompt(prev: RollingSummary | null, evictedTurns: ConversationTurn
   return [
     '你是对话状态摘要器。基于「旧摘要状态」与「移出的已完成对话轮」，输出严格 JSON 的 SummaryPatch。',
     '只记录：当前目标、用户约束/确认决定/纠正、长距离指代、未完成问题、旧回答摘要及其 E/W ID。',
-    '不要输出证据原文、工具结果、思考过程。所有 ref 必须来自给定消息的真实 messageId，禁止编造 ID。',
+    '不要输出证据原文、工具结果、思考过程。所有 ref 必须来自给定消息的真实 messageId，禁止编造 ID；',
+    '直接写消息 id 本身即可（如 upsertReferents[].targetRef 填给定消息前 [] 里的那串 id）。',
     `summarizerVersion 固定为 "${SUMMARIZER_VERSION}"，coveredThroughMessageId 取移出消息中最后一条的 id。`,
     '',
     `旧摘要状态：${prevJson}`,

@@ -7,6 +7,8 @@
 
 import {
   SUMMARY_SCHEMA_VERSION,
+  messageRef,
+  parseRef,
   type RollingSummary,
   type RollingSummaryState,
   type SummaryPatch,
@@ -141,7 +143,10 @@ export function applySummaryPatch(
       rejectedReferents.push(r.expression);
       continue;
     }
-    upsertReferent(state.referents, r);
+    // 落库形态恒为 message:<id> 前缀（约定，见 normalizeTargetRef）：模型可能直接输出裸
+    // messageId，也可能输出已加前缀的 ref；写侧在此统一归一，probe/recall.ts 的
+    // parseRef 消费时才有稳定的单一格式，无需读侧再猜测两种写法。
+    upsertReferent(state.referents, { ...r, targetRef: normalizeTargetRef(r.targetRef) });
   }
 
   for (const a of patch.addPriorAnswers ?? []) {
@@ -176,4 +181,14 @@ function upsertReferent(referents: SummaryReferent[], r: SummaryReferent): void 
   const idx = referents.findIndex(x => x.expression === r.expression);
   if (idx >= 0) referents[idx] = r;
   else referents.push(r);
+}
+
+/**
+ * referent.targetRef 落库形态归一化：约定恒为已知 ref 前缀形态（message:<id> / book:<id> / …）。
+ * 模型可能按 summarizer 提示词直接输出裸 messageId，也可能输出已带前缀的 ref——
+ * 已能被 parseRef 识别的（任意 kind）原样保留；否则视为「裸 messageId」，补 message: 前缀。
+ * 只在 refValidator 通过后调用，故此时 ref 已确认真实存在，归一化不改变其指向。
+ */
+function normalizeTargetRef(ref: string): string {
+  return parseRef(ref) ? ref : messageRef(ref);
 }
