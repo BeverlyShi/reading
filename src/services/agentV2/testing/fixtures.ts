@@ -2,7 +2,6 @@ import {
   AGENT_V2_SCHEMA_VERSION,
   bookRef,
   type AnswerDraft,
-  type AnswerValidation,
   type FinalAnswer,
   type FrozenTask,
   type ProbeContext,
@@ -103,18 +102,6 @@ export function completedResearch(
 export const answerDraft: AnswerDraft = {
   schemaVersion: AGENT_V2_SCHEMA_VERSION,
   body: 'draft',
-};
-
-export const passedValidation: AnswerValidation = {
-  schemaVersion: AGENT_V2_SCHEMA_VERSION,
-  passed: true,
-  issues: [],
-};
-
-export const failedValidation: AnswerValidation = {
-  schemaVersion: AGENT_V2_SCHEMA_VERSION,
-  passed: false,
-  issues: [{ code: 'unsupported_claim', message: 'unsupported' }],
 };
 
 export function finalAnswer(coverage: 'complete' | 'partial' = 'complete'): FinalAnswer {

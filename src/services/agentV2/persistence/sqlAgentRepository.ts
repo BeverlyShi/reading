@@ -71,4 +71,11 @@ export class SqlAgentRepository implements AgentRepository {
   loadTurnsByIds(ids: string[]): Promise<ConversationTurn[]> {
     return conversationStore.loadTurnsByIds(ids);
   }
+  /**
+   * P2-7：应用启动断点恢复编排（appResume.ts）专用查询——不进 AgentRepository 协议接口
+   * （恢复编排是应用层关注，不是状态机/actor 的依赖，见 appResume.ts 头注释）。
+   */
+  listUnfinishedTasks(opts?: { createdAfter?: string }): Promise<FrozenTask[]> {
+    return taskStore.listUnfinishedTasks(opts);
+  }
 }

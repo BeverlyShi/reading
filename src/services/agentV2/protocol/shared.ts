@@ -74,6 +74,13 @@ export interface AgentRequest {
    * 而 recovery 又直接复用已完成的 operation result，两条路径将永久不一致且不报错。
    */
   focus?: ProbeContextFocus;
+  /**
+   * 本轮用户消息落 `agent_messages` 时使用的 id（appEntry 生成，见 SendMessageV2Options.turnIds）。
+   * 用途：loadProbeContext 从 recentTurns 中过滤掉这一条——它由 task.userMessage 单独注入
+   * task 块，若不过滤会在 recentTurns 里重复出现一份。缺省（如任务恢复的旧数据）时不过滤，
+   * 兼容旧任务。
+   */
+  userMessageId?: string;
 }
 
 export interface TaskContract {

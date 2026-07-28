@@ -4,3 +4,4 @@
 
 export * from './patch';
 export * from './summarizer';
+export * from './maintenance';

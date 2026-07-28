@@ -35,13 +35,24 @@ import {
   type ProbeContextFocus,
 } from './protocol';
 import { SqlAgentRepository } from './persistence';
-import { createConversation, saveMessage as saveAgentTurn } from './persistence/conversationStore';
+import {
+  createConversation,
+  loadRecentTurns,
+  saveMessage as saveAgentTurn,
+} from './persistence/conversationStore';
+import {
+  loadRollingSummary,
+  markRollingSummaryStatus,
+  saveRollingSummary,
+} from './persistence/summaryStore';
 import { createProbeService } from './probe';
 import { createAnswerService } from './answer/answerService';
 import { createProductionAnswerV2, createProductionResearcherLoop } from './appEntryV2Assembly';
 import { startAgentTask, type AgentController } from './controller';
+import { createDefaultGenerator, maintainRollingSummary } from './summary';
 import { AgentV2TraceEventSink, traceV2TurnStart } from './traceAdapter';
-import type { AgentEventSink, AgentWorkflowServices } from './services';
+import { attachTerminalFallback } from './terminalFallback';
+import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from './services';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 import type { BookContext, Citation, SendMessageCallbacks } from '../aiChatService';
 import type { WebCitation } from '../citationLocator';
@@ -122,7 +133,7 @@ function splitQuoted(userContent: string): { question: string; quoted: string | 
   return { question: match[2], quoted: match[1] };
 }
 
-function buildFrozenTask(bookCtx: BookContext, userContent: string): FrozenTask {
+function buildFrozenTask(bookCtx: BookContext, userContent: string, userMessageId: string): FrozenTask {
   const taskId = crypto.randomUUID();
   const runId = crypto.randomUUID();
   const createdAt = new Date().toISOString();
@@ -140,6 +151,7 @@ function buildFrozenTask(bookCtx: BookContext, userContent: string): FrozenTask 
       runId,
       createdAt,
       focus: focusFor(bookCtx, quoted),
+      userMessageId,
     },
     contract: {
       schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -190,9 +202,59 @@ function buildV1Citations(evidence: Evidence[]): { citations: Citation[]; webCit
   return { citations, webCitations };
 }
 
-function blockedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_blocked' }>): string {
+/** 供 appResume.ts（P2-7 断点恢复编排）复用，落库文案须与交付给 UI 的同源，不重复定义 */
+export function blockedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_blocked' }>): string {
   const retry = event.blocked.retryable ? '\n\n可点击「重新回答」重试。' : '';
   return `本次研究受阻，无法交付可靠回答。\n\n原因：${event.blocked.message}${retry}`;
+}
+
+export function failedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_failed' }>): string {
+  return `本次回答失败：${event.failure.message}`;
+}
+
+export const CANCELLED_MESSAGE = '本次任务已取消。';
+
+/**
+ * 终态事件缺失兜底（发现1/3/6）专用文案：这条路径触发时事件本身从未到达，拿不到真实
+ * 失败原因，但仍要给 UI 与记忆一个明确的终态说明——避免下一轮 probe 看到悬空对话。
+ * 与 CANCELLED_MESSAGE 同款处理：appResume.ts 复用同一份文案，两条兜底路径措辞一致。
+ */
+export const TERMINAL_FALLBACK_FAILED_MESSAGE = '任务已失败（终态事件缺失）';
+
+/**
+ * fire-and-forget 触发一次滚动摘要维护（P1-6）：只在 assistant turn 真正落库成功后调用——
+ * 落库失败时近期原文未包含本轮回答，此时维护没有意义。绝不 await：`maintainRollingSummary`
+ * 内部已捕获全部失败并落 failed 状态，不会抛出，但仍保留摘要维护绝不阻塞交付的底线。
+ * blocked/failed/cancelled 三个终态不触发——失败轮不值得再花一次模型调用去摘要。
+ * 供 appResume.ts 复用——恢复路径同样在 completed/partial 落库后触发摘要维护。
+ */
+export function triggerSummaryMaintenance(conversationId: string): void {
+  void maintainRollingSummary(conversationId, {
+    loadRecentTurns,
+    loadRollingSummary,
+    saveRollingSummary,
+    markSummaryFailed: (id) => markRollingSummaryStatus(id, 'failed'),
+    generate: createDefaultGenerator(),
+  });
+}
+
+/**
+ * 生产 services 装配（BEV-375：probe 仍走 v1；research/answer 收窄为 researcherLoop + answerV2，
+ * v1 研究环/作答固定阶段链已下线）。抽成独立函数供 appResume.ts（P2-7 断点恢复编排）复用——
+ * 恢复路径与 sendMessageV2 需要同款生产装配，两处各写一份会漂移。
+ */
+export function buildProductionServices(
+  repository: AgentRepository,
+  eventSink: AgentEventSink,
+): AgentWorkflowServices {
+  return {
+    probe: createProbeService(),
+    answer: createAnswerService(),
+    repository,
+    eventSink,
+    researcherLoop: createProductionResearcherLoop({ repository, eventSink }),
+    answerV2: createProductionAnswerV2(),
+  };
 }
 
 export interface SendMessageV2Options {
@@ -204,6 +266,12 @@ export interface SendMessageV2Options {
    * 评测 Runner 传 'cancel'——无人值守批跑不能挂在等待用户上，取消并按失败计。
    */
   decisionMode?: 'present' | 'cancel';
+  /**
+   * 本轮问答落 `agent_messages` 时使用的 id 对。缺省各自随机生成一次性 id；
+   * useChatStream「重新回答」传上一轮的同一对 id——user 内容覆盖为同值（幂等），
+   * assistant 覆盖为新回答，避免 saveMessage 的按 id upsert 之外重复累积消息。
+   */
+  turnIds?: { user: string; assistant: string };
 }
 
 /**
@@ -219,7 +287,8 @@ export async function sendMessageV2(
   opts: SendMessageV2Options = {},
 ): Promise<void> {
   const persistTurns = opts.persistTurns !== false;
-  const task = buildFrozenTask(bookCtx, userContent);
+  const turnIds = opts.turnIds ?? { user: crypto.randomUUID(), assistant: crypto.randomUUID() };
+  const task = buildFrozenTask(bookCtx, userContent, turnIds.user);
   // console 横幅 + turn_start 落盘（推进 turn 计数，后续事件都归属本 turn）
   traceV2TurnStart(task.request.userMessage);
   const repository = new SqlAgentRepository();
@@ -240,29 +309,57 @@ export async function sendMessageV2(
     };
 
     const deliverFinal = async () => {
-      // 终止事件由 persistTerminalState 在 saveTerminalState 之后发出，此时 outputRef 已落库
-      const terminal = await repository.loadTerminalState(task.taskId);
-      const operation = terminal?.outputRef
-        ? await repository.loadOperation(terminal.outputRef)
-        : null;
-      const final = operation?.result as FinalAnswer | undefined;
-      if (!final?.body) {
-        settle(() => callbacks.onError(new Error('任务已完成但未找到最终回答（terminal.outputRef 缺失）')));
-        return;
-      }
-      if (persistTurns) {
-        await saveAgentTurn(task.request.conversationId, 'assistant', final.body).catch(() => {
-          // 记忆落库失败不阻断交付；探测环把「无记忆」当合法状态
-        });
-      }
-      const { citations, webCitations } = buildV1Citations(final.evidence ?? []);
-      settle(() => {
-        // 引用先于 onDone 交付：onDone 一到 UI 就装配消息，引用晚到会掉在装配之后
-        if (citations.length > 0 || webCitations.length > 0) {
-          callbacks.onCitations?.(citations, webCitations);
+      try {
+        // 终止事件由 persistTerminalState 在 saveTerminalState 之后发出，此时 outputRef 已落库
+        const terminal = await repository.loadTerminalState(task.taskId);
+        const operation = terminal?.outputRef
+          ? await repository.loadOperation(terminal.outputRef)
+          : null;
+        const final = operation?.result as FinalAnswer | undefined;
+        if (!final?.body) {
+          settle(() => callbacks.onError(new Error('任务已完成但未找到最终回答（terminal.outputRef 缺失）')));
+          return;
         }
-        callbacks.onDone(final.body);
-      });
+        if (persistTurns) {
+          let assistantSaved = true;
+          await saveAgentTurn(task.request.conversationId, 'assistant', final.body, turnIds.assistant).catch(() => {
+            // 记忆落库失败不阻断交付；探测环把「无记忆」当合法状态
+            assistantSaved = false;
+          });
+          // assistant turn 真正落库成功后才触发摘要维护（P1-6）；落库失败时近期原文
+          // 未含本轮回答，此时维护没有意义。blocked/failed/cancelled 终态不触发——见下方 persistThenSettle。
+          if (assistantSaved) triggerSummaryMaintenance(task.request.conversationId);
+        }
+        const { citations, webCitations } = buildV1Citations(final.evidence ?? []);
+        settle(() => {
+          // 引用先于 onDone 交付：onDone 一到 UI 就装配消息，引用晚到会掉在装配之后
+          if (citations.length > 0 || webCitations.length > 0) {
+            callbacks.onCitations?.(citations, webCitations);
+          }
+          callbacks.onDone(final.body);
+        });
+      } catch (error) {
+        // deliverFinal 由 `void deliverFinal()` 触发，任何未捕获的 rejection 都会变成孤儿
+        // Promise（UI 收不到、也不会 resolve）——必须在这里兜住，否则任务永久挂起。
+        settle(() => callbacks.onError(error instanceof Error ? error : new Error(String(error))));
+      }
+    };
+
+    /**
+     * blocked/cancelled/failed 三个终态：交付给 UI 的文案与落库的 assistant turn 同源
+     * （问题4）——否则下一轮 agent 看到「用户问了、没有任何回应」的悬空对话。
+     * 落库失败不阻断交付（同 deliverFinal 的 catch 口径）；assistant id 复用 turnIds.assistant，
+     * 与 deliverFinal 的写入位置一致，「重新回答」重出时按 id upsert 覆盖。
+     */
+    const persistThenSettle = (assistantContent: string, after: () => void) => {
+      void (async () => {
+        if (persistTurns) {
+          await saveAgentTurn(task.request.conversationId, 'assistant', assistantContent, turnIds.assistant).catch(() => {
+            // 记忆落库失败不阻断交付
+          });
+        }
+        settle(after);
+      })();
     };
 
     const uiSink: AgentEventSink = {
@@ -298,17 +395,19 @@ export async function sendMessageV2(
           case 'task_partial':
             void deliverFinal();
             break;
-          case 'task_blocked':
-            settle(() => callbacks.onDone(blockedMessage(event)));
+          case 'task_blocked': {
+            const message = blockedMessage(event);
+            persistThenSettle(message, () => callbacks.onDone(message));
             break;
+          }
           case 'task_failed':
-            settle(() => callbacks.onError(new Error(event.failure.message)));
+            persistThenSettle(failedMessage(event), () => callbacks.onError(new Error(event.failure.message)));
             break;
           case 'task_cancelled':
             // 用户主动取消。停止按钮路径：useChatStream 的 stop 闭包已置 stopped，
             // onDone 会被丢弃、占位由闭包清理；决策卡「暂不处理」路径：stopped 未置位，
             // 交付一句明确终态（需求 P2：不允许无交付的静默结束）。
-            settle(() => callbacks.onDone('本次任务已取消。'));
+            persistThenSettle(CANCELLED_MESSAGE, () => callbacks.onDone(CANCELLED_MESSAGE));
             break;
           default:
             break;
@@ -328,14 +427,7 @@ export async function sendMessageV2(
     // 是 investigate 分支唯一的路径（workflowActors.ts 的 research actor 在其缺失时抛出
     // 明确错误）。probe 仍走 v1（探测阶段未受影响）；answer 收窄为 direct + finalize
     // （finalize 是纯代码渲染，非 v1 专属，见 answer/answerService.ts 头注释）。
-    const services: AgentWorkflowServices = {
-      probe: createProbeService(),
-      answer: createAnswerService(),
-      repository,
-      eventSink,
-      researcherLoop: createProductionResearcherLoop({ repository, eventSink }),
-      answerV2: createProductionAnswerV2(),
-    };
+    const services: AgentWorkflowServices = buildProductionServices(repository, eventSink);
 
     void (async () => {
       try {
@@ -345,10 +437,21 @@ export async function sendMessageV2(
           scopeId: bookCtx.scope ? bookCtx.scope.projectId : bookCtx.bookId,
         });
         if (persistTurns) {
-          await saveAgentTurn(task.request.conversationId, 'user', userContent);
+          await saveAgentTurn(task.request.conversationId, 'user', userContent, turnIds.user);
         }
         controller = await startAgentTask(services, task);
         decisionStore.bind(controller);
+        // 终态事件缺失兜底（发现1/3/6，见 terminalFallback.ts 头注释）：兜底触发时与正常
+        // task_failed/task_cancelled 事件路径同口径——先落一条 assistant 说明再 settle，
+        // 避免下一轮 probe 看到「用户问了、无人应答」的悬空对话。
+        attachTerminalFallback(controller, {
+          isSettled: () => settled,
+          onFailed: () => persistThenSettle(
+            TERMINAL_FALLBACK_FAILED_MESSAGE,
+            () => callbacks.onError(new Error(TERMINAL_FALLBACK_FAILED_MESSAGE)),
+          ),
+          onCancelled: () => persistThenSettle(CANCELLED_MESSAGE, () => callbacks.onDone(CANCELLED_MESSAGE)),
+        });
         if (opts.signal) {
           if (opts.signal.aborted) controller.cancel();
           else opts.signal.addEventListener('abort', () => controller?.cancel(), { once: true });

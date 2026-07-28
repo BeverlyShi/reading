@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import './App.css';
 import { BookshelfPage } from './pages/BookshelfPage';
 import { CanvasWorkspacePage } from './pages/CanvasWorkspacePage';
@@ -14,6 +14,8 @@ import { Library, BookMarked, Search, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
+import { activeAgentChain } from '@/services/agentV2/appEntry';
+import { resumeUnfinishedAgentTasks } from '@/services/agentV2/appResume';
 
 // 临时：BEV-41 验收入口，仅开发环境显示，验收后连同 __DevSearchPage 一起删除
 const DEV_SEARCH = import.meta.env.DEV;
@@ -67,6 +69,15 @@ function App() {
   const nav = useNavigationStack<AppView>({ page: 'bookshelf' });
   const view = nav.current;
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
+
+  // P2-7 断点恢复编排：应用起来后跑一次（模块级布尔防重入，见 appResume.ts），扫未落终态的
+  // agent 任务续跑/弹回挂起决策卡。DB 就绪判断内置在 listUnfinishedTasks 的读降级语义里，
+  // 这里不需要额外等待信号。只在 V2 链路下执行——V1 无断点恢复概念。
+  useEffect(() => {
+    if (activeAgentChain() === 'v2') {
+      void resumeUnfinishedAgentTasks();
+    }
+  }, []);
 
   const isTabbed =
     view.page === 'bookshelf' ||

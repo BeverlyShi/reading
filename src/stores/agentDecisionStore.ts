@@ -54,7 +54,17 @@ export const useAgentDecisionStore = create<AgentDecisionStore>((set, get) => ({
   resolved: null,
   controller: null,
 
-  bind: (controller) => set({ controller, pending: null, resolved: null, resolving: false }),
+  bind: (controller) => {
+    // TODO(BEV，见 docs/reviews/agentv2-workflow-repairs-review.md 发现4)：单卡位是本
+    // store 的既有设计（同一时间最多一张卡片），完整的排队/多卡展示机制超出本分支范围。
+    // 这里只做最小止损：换绑前若已有未解决的 pending 被顶掉，记一条日志，不改变行为——
+    // 被顶掉的任务仍会停在 awaiting_* 状态，等下次应用启动的恢复扫描重新捞到它。
+    const { pending } = get();
+    if (pending) {
+      console.warn(`[agentV2] agentDecisionStore.bind: 顶掉未解决的决策卡（decisionId=${pending.id}）`);
+    }
+    set({ controller, pending: null, resolved: null, resolving: false });
+  },
 
   present: (decision) => set({ pending: decision, resolving: false, resolved: null }),
 

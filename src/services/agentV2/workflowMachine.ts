@@ -405,6 +405,9 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           src: 'persistTerminal',
           input: ({ context }) => ({ ...actorInput(context), terminalKind: 'failed' }),
           onDone: 'failed',
+          // persistTerminalState 内 saveTerminalState 已对 'failed' 自我兜底不抛错；这里的
+          // onError 只兜 loadTask 失败等残余抛错路径——状态机必须总能到达 final，不能卡在 failing。
+          onError: { target: 'failed' },
         },
       },
       cancelling: {
@@ -412,6 +415,8 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           src: 'persistTerminal',
           input: ({ context }) => ({ ...actorInput(context), terminalKind: 'cancelled' }),
           onDone: 'cancelled',
+          // 同上：saveTerminalState 已自我兜底，这里兜 loadTask 失败等残余抛错路径。
+          onError: { target: 'cancelled' },
         },
       },
       completed: { type: 'final' },
