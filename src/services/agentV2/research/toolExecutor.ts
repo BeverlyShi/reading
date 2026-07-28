@@ -76,6 +76,8 @@ export const DIRECT_READ_NOTICE =
 export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
   insertAttempt: (record: SearchAttemptRecord) => Promise<boolean>;
   attemptById: (actionId: string) => Promise<SearchAttemptRecord | null>;
+  /** settleAttempt 落库的原始 NormalizedSearchResult[]；终态重放据此重建 contextText/notice */
+  rawResultOf: (actionId: string) => Promise<unknown | null>;
   settleAttempt: (
     actionId: string,
     status: Exclude<SearchAttemptStatus, 'running'>,
@@ -183,15 +185,39 @@ export function rejectNotStarted(toolUseId: string): SearchToolResult {
 
 // ── 单条调用：终态重放（跳过闸门与执行，直接从登记簿重建结果）──────────────
 //
-// 已知缺口（BEV-377 P0-1，暂不修）：这条重放路径专门覆盖「settleAttempt 已落库、但
-// tool_result 消息还没写进 transcript 就崩溃」的窗口——重启后从 candidatesByAction 直接
-// 重建 candidates，不重新执行、不重新登记。但它只重建 candidates，不重建 contextText 与
-// notice（allDirectRead 断言）：SearchCandidateRecord.sourceFacts 目前不落 directRead 字段，
-// rawResultOf（settleAttempt 落的 rawResult）也没有消费方能在这条纯读路径里把它捞回来
-// 重新判定「是否全部命中都来自直读」。触发窗口极窄（需要精确卡在 settle 之后、消息落库
-// 之前的一瞬间崩溃 + 下一轮恰好重放到这个 actionId），故先记为已知缺口而非阻断修复；
-// 彻底解决需要二选一：① 把 directRead 落进 SearchCandidateRecord.sourceFacts，重放时据此
-// 重算 notice；② 让这条路径消费 rawResultOf 里保留的原始 NormalizedSearchResult。
+// 这条重放路径专门覆盖「settleAttempt 已落库、但 tool_result 消息还没写进 transcript
+// 就崩溃」的窗口——重启后从 candidatesByAction 直接重建 candidates，不重新执行、不重新
+// 登记。contextText（BEV-368 方案 D）与 notice（BEV-377 P0-1 直读断言）从 rawResultOf
+// （settleAttempt 落库的原始 NormalizedSearchResult[]）重建：candidates 走登记簿是因为
+// alias 必须与已登记的一致，而这两个交付层字段不进登记簿，只能回到原始检索结果重算，
+// 判定口径与 runExecuteEntry 首次执行完全同源（allDirectReadHits/buildBookDeliveryContext）。
+// rawResult 缺失或形状不符（如旧数据）时退化为只重建 candidates，不阻塞重放。
+
+/**
+ * rawResultOf 反序列化守卫：只做结构性最小校验（数组 + 每项带 resultRef/source），
+ * 不逐字段复刻 NormalizedSearchResult——这里的消费方（buildBookDeliveryContext 与
+ * directRead 判定）都对缺字段免疫，过度校验反而让旧格式数据整批作废。
+ */
+function asNormalizedResults(raw: unknown): NormalizedSearchResult[] | null {
+  if (!Array.isArray(raw)) return null;
+  const ok = raw.every(
+    (item) => typeof item === 'object' && item !== null
+      && typeof (item as { resultRef?: unknown }).resultRef === 'string'
+      && typeof (item as { source?: unknown }).source === 'string',
+  );
+  return ok ? (raw as NormalizedSearchResult[]) : null;
+}
+
+/**
+ * BEV-377 P0-1：全部命中都来自直读才下断言——混合命中（部分直读部分检索）说明这本书
+ * 还有别的段落没被这次 query 覆盖到，"再搜没有新结果"不成立，不能附加这句提示。
+ * 首次执行（runExecuteEntry）与终态重放（buildTerminalReplayResult）共用，保证两条
+ * 路径对同一批结果给出同一个 notice。
+ */
+function allDirectReadHits(results: NormalizedSearchResult[]): boolean {
+  return results.length > 0 && results.every(result => result.directRead === true);
+}
+
 async function buildTerminalReplayResult(
   deps: ToolExecutorDeps,
   researchSessionId: string,
@@ -211,11 +237,24 @@ async function buildTerminalReplayResult(
     };
   }
   const candidates = await deps.registry.candidatesByAction(attempt.actionId);
+  const status = attempt.status === 'empty' ? 'empty' : 'ok';
+  // contextText/notice 只在 search_books 命中（status ok）时才可能存在，别的形状不用捞 rawResult
+  let contextText: string | undefined;
+  let notice: string | undefined;
+  if (status === 'ok' && attempt.tool === 'search_books') {
+    const rawResults = asNormalizedResults(await deps.registry.rawResultOf(attempt.actionId));
+    if (rawResults) {
+      contextText = await buildBookDeliveryContext(rawResults);
+      if (allDirectReadHits(rawResults)) notice = DIRECT_READ_NOTICE;
+    }
+  }
   return {
     toolUseId,
-    status: attempt.status === 'empty' ? 'empty' : 'ok',
+    status,
     candidates: candidates.map(toModelCandidate),
     budgetRemaining,
+    ...(contextText ? { contextText } : {}),
+    ...(notice ? { notice } : {}),
   };
 }
 
@@ -352,11 +391,7 @@ async function runExecuteEntry(
     const contextText = entry.tool === 'search_books'
       ? await buildBookDeliveryContext(outcome.results)
       : undefined;
-    // BEV-377 P0-1：全部命中都来自直读才下断言——混合命中（部分直读部分检索）说明这本书
-    // 还有别的段落没被这次 query 覆盖到，"再搜没有新结果"不成立，不能附加这句提示。
-    const allDirectRead = entry.tool === 'search_books'
-      && outcome.results.length > 0
-      && outcome.results.every(result => result.directRead === true);
+    const allDirectRead = entry.tool === 'search_books' && allDirectReadHits(outcome.results);
     results[entry.index] = {
       toolUseId: entry.toolUseId,
       status: 'ok',

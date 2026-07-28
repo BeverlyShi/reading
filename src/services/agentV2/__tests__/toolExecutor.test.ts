@@ -34,6 +34,7 @@ import { actionIdFor } from '../research/actionId';
 import { MAX_BATCH_CONCURRENCY } from '../research/limits';
 import {
   AGENT_V2_SCHEMA_VERSION,
+  assertSearchToolResult,
   type NormalizedBookResult,
   type NormalizedSearchResult,
   type ResearchBudgetLimits,
@@ -176,6 +177,7 @@ function makeDeps(opts: {
     registry: {
       insertAttempt: registryStore.insertAttempt,
       attemptById: registryStore.attemptById,
+      rawResultOf: registryStore.rawResultOf,
       settleAttempt: registryStore.settleAttempt,
       registerCandidate: registryStore.registerCandidate,
       candidateByResultId: registryStore.candidateByResultId,
@@ -525,6 +527,69 @@ describe('executeSearchTurn · 直读命中 notice（BEV-377 P0-1）', () => {
     );
     expect(results[0].status).toBe('ok');
     expect(results[0].notice).toBeUndefined();
+  });
+});
+
+describe('executeSearchTurn · 终态重放重建 contextText/notice（BEV-377 P0-1 重放缺口）', () => {
+  it('崩溃窗口重放：completed attempt + 全直读命中 → 重放结果带 notice，且不重新检索', async () => {
+    const session = await seedSession('rs-20', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [directReadBookHit('c1'), directReadBookHit('c2')] },
+    });
+    const calls = [call('tu-1', 'search_books', { query: 'q1' }, 1)];
+
+    // 首次执行：settleAttempt 落库（含 rawResult）。此后进程崩溃、tool_result 未落
+    // transcript——重启后同 turnIndex/同 calls 重跑即走 buildTerminalReplayResult。
+    const first = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    expect(first[0].notice).toBeDefined();
+
+    const replayed = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    expect(deps.searchBooksMock).toHaveBeenCalledTimes(1);
+    expect(replayed[0].status).toBe('ok');
+    expect(replayed[0].candidates).toHaveLength(2);
+    // 缺口修复点：重放结果与首次执行同样带直读 notice
+    expect(replayed[0].notice).toBe(first[0].notice);
+    // 重建后的形状仍满足 SearchToolResult 契约
+    assertSearchToolResult(replayed[0]);
+  });
+
+  it('混合命中重放 → 与首次执行同口径，不附加 notice', async () => {
+    const session = await seedSession('rs-21', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1'), directReadBookHit('c2')] },
+    });
+    const calls = [call('tu-1', 'search_books', { query: 'q1' }, 1)];
+
+    await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    const replayed = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    expect(replayed[0].status).toBe('ok');
+    expect(replayed[0].notice).toBeUndefined();
+  });
+
+  it('rawResult 缺失（如旧数据）→ 退化为只重建 candidates，不阻塞重放', async () => {
+    const session = await seedSession('rs-22', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [directReadBookHit('c1')] } });
+    const calls = [call('tu-1', 'search_books', { query: 'q1' }, 1)];
+
+    await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    const db = holder.db as { execute: (sql: string, params?: unknown[]) => Promise<unknown> };
+    await db.execute('UPDATE agent_search_attempts SET raw_result = NULL');
+
+    const replayed = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    expect(replayed[0].status).toBe('ok');
+    expect(replayed[0].candidates).toHaveLength(1);
+    expect(replayed[0].notice).toBeUndefined();
+  });
+
+  it('search_web 的 completed attempt 重放 → 不捞 rawResult，不附加 notice', async () => {
+    const session = await seedSession('rs-23', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ webResultsByQuery: { q1: [directReadWebHit('http://a.com')] } });
+    const calls = [call('tu-1', 'search_web', { query: 'q1' }, 1)];
+
+    await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    const replayed = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    expect(replayed[0].status).toBe('ok');
+    expect(replayed[0].notice).toBeUndefined();
   });
 });
 

@@ -152,6 +152,7 @@ async function setupLoop(opts: LoopSetupOptions = {}) {
     registry: {
       insertAttempt: registryStore.insertAttempt,
       attemptById: registryStore.attemptById,
+      rawResultOf: registryStore.rawResultOf,
       settleAttempt: registryStore.settleAttempt,
       registerCandidate: registryStore.registerCandidate,
       candidateByResultId: registryStore.candidateByResultId,
