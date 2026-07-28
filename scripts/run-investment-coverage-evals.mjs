@@ -25,7 +25,8 @@ const only = readArg('--only')?.toUpperCase();
 const agent = readArg('--agent') ?? 'legacy';
 const skipJudge = process.argv.includes('--skip-judge');
 
-if (only && !/^Q(0[1-9]|1[0-5])$/.test(only)) {
+// 支持逗号分隔多题号：--only Q08,Q11,Q14,Q15
+if (only && !only.split(',').every(id => /^Q(0[1-9]|1[0-5])$/.test(id.trim()))) {
   console.error(`[Investment Coverage] 无效题号：${only}`);
   process.exit(1);
 }

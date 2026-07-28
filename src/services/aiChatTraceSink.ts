@@ -423,20 +423,25 @@ export async function sinkAnswerFinalize(researchSessionId: string, info: unknow
 
 /** Agent V2 统一运行事件；沿用 BEV-365 的 runId/questionId/agentVersion 关联字段。 */
 export async function sinkAgentRuntimeEvent(event: AgentRuntimeEvent): Promise<void> {
-  // BEV-363：研究轮次额外按 V1 的 research_round 口径落一份顶层字段。
-  // 只塞进 runtimeEvent 的话，评测采集器（__evals__/investmentCoverageTrace）匹配的是
-  // record.kind === 'research_round' 与顶层 record.round，V2 的轮数会被静默统计成 0 ——
-  // 那正是 BEV-365 要拿来和 V1 对比的指标，报错还不如报缺失。
+  // BEV-363：研究轮次额外按 V1 的 research_round 口径落一份顶层字段（下方 kind 判断，
+  // 供关注 V1/V2 对比口径的读者直接筛 kind='research_round'）。
   const isResearchRound = event.type === 'research_round';
+  // BEV-360 修复：appendLine 的 enriched 合并是 `{...traceCorrelation, ...record}`——record
+  // 字段总是覆盖 correlation。这里若无条件塞入 event 自己的 runId/taskId，会在评测采集器
+  // （__evals__/investmentCoverageTrace.ts 的 setTraceCorrelation+observe）激活时，把评测传入的
+  // runId/questionId 覆盖回 agent 内部随机生成的 taskId/runId——observe() 按 runId/questionId
+  // 过滤，永远匹配不上，这条 agent_runtime/research_round 记录对评测采集器天然不可见（BEV-360
+  // 验收报告发现 researchRounds/toolCalls 恒为 0/1 的根因）。isTraceCaptureActive() 为真时让
+  // correlation 的 runId/questionId/agentVersion 生效，不被这里覆盖；生产环境（无评测采集）
+  // 仍保留 event 自身的 runId/taskId，行为不变。
+  const correlated = isTraceCaptureActive();
   await appendLine({
     ts: event.timestamp,
     turn: turnCounter,
     phase: isResearchRound ? 'research' : ('phase' in event ? event.phase : null),
     kind: isResearchRound ? 'research_round' : 'agent_runtime',
     ...(isResearchRound ? { round: event.round } : {}),
-    runId: event.runId,
-    questionId: event.taskId,
-    agentVersion: 'v2',
+    ...(correlated ? {} : { runId: event.runId, questionId: event.taskId, agentVersion: 'v2' }),
     runtimeEvent: event,
   });
 }
