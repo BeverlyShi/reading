@@ -91,6 +91,28 @@ describe('loadProbeContext', () => {
     expect(ctx.task.userMessage).toBe('test question');
   });
 
+  it('recentTurns 含本轮 userMessageId 那条时被过滤（问题3：避免与 task 块的当前问题重复注入）', async () => {
+    const repo = new InMemoryAgentRepository();
+    repo.seedRecentTurns('conversation-1', [
+      { messageId: 'm1', role: 'user', content: '上一轮的问题', createdAt: ISO },
+      { messageId: 'm2', role: 'assistant', content: '上一轮的回答', createdAt: ISO },
+      { messageId: 'this-turn', role: 'user', content: 'test question', createdAt: ISO },
+    ]);
+    const task = frozenTask();
+    task.request.userMessageId = 'this-turn';
+    const ctx = await loadProbeContext(repo, task);
+    expect(ctx.memory.recentTurns.map(t => t.messageId)).toEqual(['m1', 'm2']);
+  });
+
+  it('userMessageId 缺省（旧任务恢复）时不过滤', async () => {
+    const repo = new InMemoryAgentRepository();
+    repo.seedRecentTurns('conversation-1', [
+      { messageId: 'm1', role: 'user', content: '第一句', createdAt: ISO },
+    ]);
+    const ctx = await loadProbeContext(repo, frozenTask());
+    expect(ctx.memory.recentTurns.map(t => t.messageId)).toEqual(['m1']);
+  });
+
   it('带上已解决决策时，label 出现在上下文中', async () => {
     const repo = new InMemoryAgentRepository();
     const ctx = await loadProbeContext(

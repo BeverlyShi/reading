@@ -68,10 +68,15 @@ export async function loadProbeContext(
   resolved?: PendingDecision,
 ): Promise<ProbeContext> {
   const conversationId = task.request.conversationId;
-  const [recentTurns, rollingSummary] = await Promise.all([
+  const [recentTurnsRaw, rollingSummary] = await Promise.all([
     repository.loadRecentTurns(conversationId),
     repository.loadRollingSummary(conversationId),
   ]);
+  // 当前问题已由 task.userMessage 单独注入 task 块；这条 userMessageId 若也在
+  // recentTurns 里，会造成双份注入。id 缺省（旧任务恢复等）时不过滤，保持兼容。
+  const recentTurns = task.request.userMessageId
+    ? recentTurnsRaw.filter(t => t.messageId !== task.request.userMessageId)
+    : recentTurnsRaw;
   // 召回依赖摘要的 referents 索引，故必须排在摘要之后，不能并进上面的 Promise.all
   const recalledTurns = await recallTurns({
     userMessage: task.request.userMessage,

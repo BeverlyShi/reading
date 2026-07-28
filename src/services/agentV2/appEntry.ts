@@ -123,7 +123,7 @@ function splitQuoted(userContent: string): { question: string; quoted: string | 
   return { question: match[2], quoted: match[1] };
 }
 
-function buildFrozenTask(bookCtx: BookContext, userContent: string): FrozenTask {
+function buildFrozenTask(bookCtx: BookContext, userContent: string, userMessageId: string): FrozenTask {
   const taskId = crypto.randomUUID();
   const runId = crypto.randomUUID();
   const createdAt = new Date().toISOString();
@@ -141,6 +141,7 @@ function buildFrozenTask(bookCtx: BookContext, userContent: string): FrozenTask 
       runId,
       createdAt,
       focus: focusFor(bookCtx, quoted),
+      userMessageId,
     },
     contract: {
       schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -196,6 +197,12 @@ function blockedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_blocked'
   return `本次研究受阻，无法交付可靠回答。\n\n原因：${event.blocked.message}${retry}`;
 }
 
+function failedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_failed' }>): string {
+  return `本次回答失败：${event.failure.message}`;
+}
+
+const CANCELLED_MESSAGE = '本次任务已取消。';
+
 export interface SendMessageV2Options {
   signal?: AbortSignal;
   /** 评测隔离：不写入用户会话记忆（agent_messages）。缺省写入。 */
@@ -205,6 +212,12 @@ export interface SendMessageV2Options {
    * 评测 Runner 传 'cancel'——无人值守批跑不能挂在等待用户上，取消并按失败计。
    */
   decisionMode?: 'present' | 'cancel';
+  /**
+   * 本轮问答落 `agent_messages` 时使用的 id 对。缺省各自随机生成一次性 id；
+   * useChatStream「重新回答」传上一轮的同一对 id——user 内容覆盖为同值（幂等），
+   * assistant 覆盖为新回答，避免 saveMessage 的按 id upsert 之外重复累积消息。
+   */
+  turnIds?: { user: string; assistant: string };
 }
 
 /**
@@ -220,7 +233,8 @@ export async function sendMessageV2(
   opts: SendMessageV2Options = {},
 ): Promise<void> {
   const persistTurns = opts.persistTurns !== false;
-  const task = buildFrozenTask(bookCtx, userContent);
+  const turnIds = opts.turnIds ?? { user: crypto.randomUUID(), assistant: crypto.randomUUID() };
+  const task = buildFrozenTask(bookCtx, userContent, turnIds.user);
   // console 横幅 + turn_start 落盘（推进 turn 计数，后续事件都归属本 turn）
   traceV2TurnStart(task.request.userMessage);
   const repository = new SqlAgentRepository();
@@ -253,7 +267,7 @@ export async function sendMessageV2(
           return;
         }
         if (persistTurns) {
-          await saveAgentTurn(task.request.conversationId, 'assistant', final.body).catch(() => {
+          await saveAgentTurn(task.request.conversationId, 'assistant', final.body, turnIds.assistant).catch(() => {
             // 记忆落库失败不阻断交付；探测环把「无记忆」当合法状态
           });
         }
@@ -270,6 +284,23 @@ export async function sendMessageV2(
         // Promise（UI 收不到、也不会 resolve）——必须在这里兜住，否则任务永久挂起。
         settle(() => callbacks.onError(error instanceof Error ? error : new Error(String(error))));
       }
+    };
+
+    /**
+     * blocked/cancelled/failed 三个终态：交付给 UI 的文案与落库的 assistant turn 同源
+     * （问题4）——否则下一轮 agent 看到「用户问了、没有任何回应」的悬空对话。
+     * 落库失败不阻断交付（同 deliverFinal 的 catch 口径）；assistant id 复用 turnIds.assistant，
+     * 与 deliverFinal 的写入位置一致，「重新回答」重出时按 id upsert 覆盖。
+     */
+    const persistThenSettle = (assistantContent: string, after: () => void) => {
+      void (async () => {
+        if (persistTurns) {
+          await saveAgentTurn(task.request.conversationId, 'assistant', assistantContent, turnIds.assistant).catch(() => {
+            // 记忆落库失败不阻断交付
+          });
+        }
+        settle(after);
+      })();
     };
 
     const uiSink: AgentEventSink = {
@@ -305,17 +336,19 @@ export async function sendMessageV2(
           case 'task_partial':
             void deliverFinal();
             break;
-          case 'task_blocked':
-            settle(() => callbacks.onDone(blockedMessage(event)));
+          case 'task_blocked': {
+            const message = blockedMessage(event);
+            persistThenSettle(message, () => callbacks.onDone(message));
             break;
+          }
           case 'task_failed':
-            settle(() => callbacks.onError(new Error(event.failure.message)));
+            persistThenSettle(failedMessage(event), () => callbacks.onError(new Error(event.failure.message)));
             break;
           case 'task_cancelled':
             // 用户主动取消。停止按钮路径：useChatStream 的 stop 闭包已置 stopped，
             // onDone 会被丢弃、占位由闭包清理；决策卡「暂不处理」路径：stopped 未置位，
             // 交付一句明确终态（需求 P2：不允许无交付的静默结束）。
-            settle(() => callbacks.onDone('本次任务已取消。'));
+            persistThenSettle(CANCELLED_MESSAGE, () => callbacks.onDone(CANCELLED_MESSAGE));
             break;
           default:
             break;
@@ -352,7 +385,7 @@ export async function sendMessageV2(
           scopeId: bookCtx.scope ? bookCtx.scope.topicName : bookCtx.bookId,
         });
         if (persistTurns) {
-          await saveAgentTurn(task.request.conversationId, 'user', userContent);
+          await saveAgentTurn(task.request.conversationId, 'user', userContent, turnIds.user);
         }
         controller = await startAgentTask(services, task);
         decisionStore.bind(controller);
@@ -371,7 +404,7 @@ export async function sendMessageV2(
             if (state === 'failed') {
               settle(() => callbacks.onError(new Error('任务已失败（终态事件缺失）')));
             } else {
-              settle(() => callbacks.onDone('本次任务已取消。'));
+              settle(() => callbacks.onDone(CANCELLED_MESSAGE));
             }
           }, 0);
         });

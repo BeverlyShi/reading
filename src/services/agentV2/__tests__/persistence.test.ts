@@ -192,6 +192,22 @@ describe('SqlAgentRepository round-trip', () => {
     expect((await repo.loadRollingSummary('conv-1'))?.status).toBe('stale');
   });
 
+  // 问题5（重新回答污染记忆）：appEntry「重新回答」复用同一对 user/assistant id 重出，
+  // 靠 saveMessage 的按 id upsert 覆盖，不应在 agent_messages 里累积新消息。
+  it('同一对 turnIds 落两次 user/assistant 后，会话内仍只有一对消息且内容为最新', async () => {
+    const repo = new SqlAgentRepository();
+    await conversationStore.createConversation({ id: 'conv-1' });
+    await conversationStore.saveMessage('conv-1', 'user', '问题', 'u1', ISO);
+    await conversationStore.saveMessage('conv-1', 'assistant', '第一次回答', 'a1', ISO);
+    // 「重新回答」：user 内容不变（幂等重写），assistant 覆盖为新结果
+    await conversationStore.saveMessage('conv-1', 'user', '问题', 'u1', ISO);
+    await conversationStore.saveMessage('conv-1', 'assistant', '重新生成的回答', 'a1', ISO);
+
+    const turns = await repo.loadRecentTurns('conv-1');
+    expect(turns.map(t => t.messageId)).toEqual(['u1', 'a1']);
+    expect(turns.map(t => t.content)).toEqual(['问题', '重新生成的回答']);
+  });
+
   it('旧 summary schema 的行读出即为 stale，不按当前语义注入', async () => {
     const repo = new SqlAgentRepository();
     await conversationStore.createConversation({ id: 'conv-1' });

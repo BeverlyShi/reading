@@ -10,6 +10,7 @@ import {
   type BookContext,
   type Citation,
   type CitationCandidate,
+  type SendMessageCallbacks,
 } from '@/services/aiChatService';
 import { resolveCitations, resolveEvidenceCitations, resolveWebCitations, type WebCitation } from '@/services/citationLocator';
 import { activeAgentChain, sendMessageV2 } from '@/services/agentV2/appEntry';
@@ -68,7 +69,11 @@ export function useChatStream(deps: {
 
   // ── 一轮问答执行体（sendChat / regenerateLast 共用）────────────────────────
   // 调用前提：assistantId 的空占位消息已在列表中，isSendingRef 已置位。
-  const runTurn = useCallback(async (assistantId: string, history: AIChatMessage[], userContent: string) => {
+  // userMessageId：本轮用户消息的稳定 id（UI 消息本身已有，直接复用）——V2 路径靠它
+  // 落库 user turn 并写进 request.userMessageId（探测环据此过滤 recentTurns 里的当前问题）；
+  // 「重新回答」复用上一轮的同一对 user/assistant id，配合 saveMessage 按 id upsert，
+  // 避免每次重出都在 agent_messages 里新增一对消息。
+  const runTurn = useCallback(async (assistantId: string, history: AIChatMessage[], userContent: string, userMessageId: string) => {
     setIsLoading(true);
     stickToBottomNow();
 
@@ -106,9 +111,7 @@ export function useChatStream(deps: {
       }
     };
 
-    // BEV-366：默认走 Agent V2；localStorage['agent.chain']='v1' 或 window.__agentChain='v1' 回退旧链路
-    const send = activeAgentChain() === 'v2' ? sendMessageV2 : sendMessage;
-    await send(bookCtx, history, userContent, {
+    const callbacks: SendMessageCallbacks = {
       onToolCall: () => {
         if (!stopped) setIsSearching(true);
       },
@@ -194,7 +197,18 @@ export function useChatStream(deps: {
       // BEV-285 阶段4：模型调用 summarize_to_canvas → 交回这里执行真正的多卡提炼
       // 已截停的轮次不再执行（防止「停止」后模型工具回调仍在后台默默落卡）
       onSummarize: async ({ scope }) => (!stopped && runSummarizeRef.current ? runSummarizeRef.current(scope) : null),
-    }, { signal: controller.signal });
+    };
+
+    // BEV-366：默认走 Agent V2；localStorage['agent.chain']='v1' 或 window.__agentChain='v1' 回退旧链路
+    // turnIds 只对 v2 有意义（问题 3/5：过滤当前问题重复注入 + 「重新回答」按 id upsert 覆盖）
+    if (activeAgentChain() === 'v2') {
+      await sendMessageV2(bookCtx, history, userContent, callbacks, {
+        signal: controller.signal,
+        turnIds: { user: userMessageId, assistant: assistantId },
+      });
+    } else {
+      await sendMessage(bookCtx, history, userContent, callbacks, { signal: controller.signal });
+    }
   }, [book.id, bookCtx, setMessages, runSummarizeRef, stickToBottomNow]);
 
   // ── 正常问答发送 ──────────────────────────────────────────────────────────
@@ -234,7 +248,7 @@ export function useChatStream(deps: {
 
     // 发送前的 history 不含刚加的 userMsg（sendMessage 内部会拼入）
     const historySnapshot = await loadHistory(book.id);
-    await runTurn(assistantId, historySnapshot, userMsg.content);
+    await runTurn(assistantId, historySnapshot, userMsg.content, userMsg.id);
   }, [contextText, book.id, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, stickToBottomNow, runTurn]);
 
   // ── 软停止：截停当前进行中的一轮 ─────────────────────────────────────────
@@ -259,7 +273,9 @@ export function useChatStream(deps: {
     setMessages(prev => prev.map(m => m.id === last.id ? { ...m, content: '', citations: undefined } : m));
     // history 用内存态干净切出「本轮之前」（提问由 sendMessage 内部拼入，不重复）
     const history = all.slice(0, ui);
-    await runTurn(last.id, history, all[ui].content);
+    // 复用上一轮的同一对 user/assistant id（问题 5）：user 内容不变、assistant 被覆盖为新结果，
+    // agent_messages 靠 saveMessage 的按 id upsert 不新增消息。
+    await runTurn(last.id, history, all[ui].content, all[ui].id);
   }, [messagesRef, setMessages, runTurn]);
 
   const handleRemoveContext = useCallback(() => setContextText(null), []);
