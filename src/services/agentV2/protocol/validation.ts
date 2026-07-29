@@ -91,6 +91,15 @@ function sourceConstraint(value: unknown, protocol: string): void {
   }
 }
 
+/** AnswerRequirement 形状校验：ResearchOutput（v1）与 ProbeDecision investigate（BEV-360）共用 */
+function answerRequirement(value: unknown, protocol: string): void {
+  const requirement = record(value, protocol);
+  if (!['language', 'format', 'length', 'depth', 'structure', 'source', 'time'].includes(String(requirement.type))) {
+    throw new ProtocolValidationError(protocol, 'invalid answer requirement type');
+  }
+  string(requirement.value, protocol, 'answerRequirement.value');
+}
+
 function resolvedScope(value: unknown, protocol: string, ambiguousAllowed: boolean): void {
   const scope = record(value, protocol);
   if (!['none', 'resolved', 'ambiguous'].includes(String(scope.status))) {
@@ -168,6 +177,10 @@ export function assertProbeDecision(value: unknown): asserts value is ProbeDecis
       record(call.input, protocol);
     });
   }
+  if (decision.kind === 'investigate' && decision.answerRequirements !== undefined) {
+    objectArray(decision.answerRequirements, protocol, 'answerRequirements', value =>
+      answerRequirement(value, protocol));
+  }
 }
 
 function evidence(value: unknown, evidenceIds: Set<string>): void {
@@ -212,13 +225,8 @@ function researchOutput(value: unknown): void {
   sourceConstraint(task.sourceConstraint, protocol);
   objectArray(task.resolvedScope, protocol, 'task.resolvedScope', item =>
     scopeTarget(item, protocol));
-  objectArray(task.answerRequirements, protocol, 'task.answerRequirements', value => {
-    const requirement = record(value, protocol);
-    if (!['language', 'format', 'length', 'depth'].includes(String(requirement.type))) {
-      throw new ProtocolValidationError(protocol, 'invalid answer requirement type');
-    }
-    string(requirement.value, protocol, 'answerRequirement.value');
-  });
+  objectArray(task.answerRequirements, protocol, 'task.answerRequirements', value =>
+    answerRequirement(value, protocol));
   if (!Array.isArray(output.evidenceLedger) || !Array.isArray(output.findings)) {
     throw new ProtocolValidationError(protocol, 'findings and evidenceLedger are required');
   }

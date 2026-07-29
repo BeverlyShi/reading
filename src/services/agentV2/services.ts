@@ -29,6 +29,7 @@ import type { ChatOptions, ChatResult, LlmMessage } from '../llm/types';
 import type { ResearcherLoopService } from './research/loopDriver';
 import type { ReviewV2Input } from './answer/reviewPayloadV2';
 import type { RepairV2Input } from './answer/repairServiceV2';
+import type { ComposeV2Input } from './answer/composeServiceV2';
 
 export interface PhaseCall {
   operationId: string;
@@ -129,6 +130,12 @@ export interface AnswerService {
 export interface AnswerServiceV2 {
   review(input: ReviewV2Input, signal: AbortSignal): Promise<SemanticReviewResult>;
   repair(input: RepairV2Input, signal: AbortSignal): Promise<AnswerRepairOutput>;
+  /**
+   * BEV-360：净室终稿撰写（answer/composeServiceV2.ts）。可选——注入了 answerV2 但未提供
+   * compose 的（既有测试桩），validateAnswer 跳过净室成文、直接用研究环草稿过闸（旧行为）；
+   * 生产装配（createProductionAnswerV2）恒提供。
+   */
+  compose?(input: ComposeV2Input, signal: AbortSignal): Promise<AnswerRepairOutput>;
 }
 
 export interface OperationClaim {

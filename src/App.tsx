@@ -73,8 +73,10 @@ function App() {
   // P2-7 断点恢复编排：应用起来后跑一次（模块级布尔防重入，见 appResume.ts），扫未落终态的
   // agent 任务续跑/弹回挂起决策卡。DB 就绪判断内置在 listUnfinishedTasks 的读降级语义里，
   // 这里不需要额外等待信号。只在 V2 链路下执行——V1 无断点恢复概念。
+  // BEV-360：评测模式跳过——库里陈年未终态任务会在评测 app 启动时被批量复活，与评测题
+  // 并发争抢模型调用、拉高单题耗时，其 trace 还会被记到当前评测题名下污染采集。
   useEffect(() => {
-    if (activeAgentChain() === 'v2') {
+    if (activeAgentChain() === 'v2' && import.meta.env.VITE_INVESTMENT_COVERAGE_EVALS !== '1') {
       void resumeUnfinishedAgentTasks();
     }
   }, []);

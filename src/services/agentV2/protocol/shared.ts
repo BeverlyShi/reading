@@ -20,7 +20,14 @@ export type ResolvedScope =
   | { status: 'ambiguous'; candidates: ScopeTarget[] };
 
 export interface AnswerRequirement {
-  type: 'language' | 'format' | 'length' | 'depth';
+  /**
+   * BEV-360：新增 structure（题面明确要求的比较维度/分项判断/框架/时间线）、
+   * source（来源等级限制，如"只使用公司公告/招股书/财报"）、time（时间口径/截止时间）。
+   * 此前该字段自 BEV-361 定义以来恒为空数组——probe 从不提取、下游从不核对，题面的
+   * 结构性要求在 resolvedQuestion 的自然语言之外没有任何结构化承载（BEV-360 评测
+   * Q14/Q15 失分根因之一）。
+   */
+  type: 'language' | 'format' | 'length' | 'depth' | 'structure' | 'source' | 'time';
   value: string;
 }
 

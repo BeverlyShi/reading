@@ -322,13 +322,15 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
             { guard: ({ event }) => event.output.degraded === true, target: 'summarizing_evidence_v2' },
             { guard: ({ event }) => blockingChecksV2(event.output.checks).length === 0, target: 'finalizing_answer' },
             {
-              guard: ({ context }) => context.repairCount < 1,
+              // BEV-360：repair 总额度 1→2——机械失败（引用格式类，复杂联网题几乎必然
+              // 先吃一次）与语义 blocking 不再争抢同一次额度，一条审查意见不再一击致命。
+              guard: ({ context }) => context.repairCount < 2,
               target: 'repairing_answer',
               actions: assign({
                 reviewBlockingCodes: ({ event }) => blockingChecksV2(event.output.checks).map(c => c.code),
               }),
             },
-            // blocking 撑过唯一一次 repair（含 targeted re-review 仍不过）→ 确定性证据摘要兜底
+            // blocking 撑过全部 repair 额度（含 targeted re-review 仍不过）→ 草稿抢救/证据摘要兜底
             { target: 'summarizing_evidence_v2' },
           ],
           onError: { target: 'failing', actions: 'captureFailure' },
@@ -341,7 +343,8 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           input: ({ context }) => actorInput(context),
           onDone: {
             target: 'validating_answer',
-            actions: assign({ repairCount: 1 }),
+            // BEV-360：额度 2 次后按次递增（此前硬编码 1）
+            actions: assign({ repairCount: ({ context }) => context.repairCount + 1 }),
           },
           onError: { target: 'failing', actions: 'captureFailure' },
         },

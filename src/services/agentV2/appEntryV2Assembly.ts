@@ -26,6 +26,7 @@ import type { ResearcherLoopRegistryDeps } from './research/loopTypes';
 import type { ToolExecutorDeps } from './research/toolExecutor';
 import { createReviewServiceV2 } from './answer/reviewServiceV2';
 import { createRepairServiceV2 } from './answer/repairServiceV2';
+import { createComposeServiceV2 } from './answer/composeServiceV2';
 import type { AgentEventSink, AgentRepository, AnswerServiceV2 } from './services';
 
 /** ResearcherLoopRegistryDeps 全量来自 persistence/registryStore.ts 的桶导出，字段名与函数名一一对应 */
@@ -88,12 +89,14 @@ export function createProductionResearcherLoop(
   });
 }
 
-/** review/repair 各自走 answer/reviewServiceV2.ts、answer/repairServiceV2.ts 的默认 chatComplete 实现 */
+/** review/repair/compose 各自走 answer/ 下同名文件的默认 chatComplete 实现 */
 export function createProductionAnswerV2(): AnswerServiceV2 {
   const reviewer = createReviewServiceV2();
   const repairer = createRepairServiceV2();
+  const composer = createComposeServiceV2();
   return {
     review: (params, signal) => reviewer.review(params, signal),
     repair: (params, signal) => repairer.repair(params, signal),
+    compose: (params, signal) => composer.compose(params, signal),
   };
 }

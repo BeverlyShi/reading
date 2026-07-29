@@ -47,9 +47,17 @@ function describeScope(contract: ResearchSessionV2['contract']): string {
 /** 每轮消息里紧跟 system prompt 之后的固定 user 消息：冻结确认，纯函数、逐轮内容不变 */
 export function buildContractSummary(session: ResearchSessionV2): string {
   const { contract } = session;
-  return [
+  const lines = [
     `研究问题：${contract.resolvedQuestion ?? '（未给出）'}`,
     `范围：${describeScope(contract)}`,
     `来源约束：${sourceConstraintLabel(contract.sourceConstraint.mode)}`,
-  ].join('\n');
+  ];
+  // BEV-360：题面作答要求进冻结摘要——contract 创建后不变，本段逐轮字节相同，前缀稳定性不受影响
+  if (contract.answerRequirements.length > 0) {
+    lines.push('作答要求（检索与作答时逐项核对）：');
+    for (const requirement of contract.answerRequirements) {
+      lines.push(`- [${requirement.type}] ${requirement.value}`);
+    }
+  }
+  return lines.join('\n');
 }

@@ -17,6 +17,7 @@ import {
   AGENT_V2_SCHEMA_VERSION,
   ProtocolValidationError,
   assertProbeDecision,
+  type AnswerRequirement,
   type ProbeContext,
   type ProbeDecision,
   type ResolvedScope,
@@ -35,6 +36,7 @@ const PROTOCOL = 'ProbeDecision';
 const MAX_CANDIDATES = 4;
 const MAX_INITIAL_SEARCH_CALLS = 3;
 const SOURCE_MODES = ['none', 'book_only', 'web_required', 'no_retrieval'] as const;
+const REQUIREMENT_TYPES = ['language', 'format', 'length', 'depth', 'structure', 'source', 'time'] as const;
 const ROUTING_TOOLS = ['answer_direct', 'request_clarification', 'report_restricted', 'begin_research'] as const;
 const SEARCH_TOOLS = ['search_books', 'search_web'] as const;
 /** 模型可自报的 direct basis：evidence_boundary 只由代码在 keep_restricted 钉死时设置 */
@@ -377,6 +379,8 @@ function buildInvestigate(
     ? searchCalls.map(call => ({ toolUseId: call.toolUseId, tool: call.name, input: call.input }))
     : undefined;
 
+  const answerRequirements = requirementsOf(raw.answerRequirements);
+
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
     kind: 'investigate',
@@ -384,5 +388,25 @@ function buildInvestigate(
     resolvedScope: scope,
     sourceConstraint: constraint,
     ...(initialSearchCalls ? { initialSearchCalls } : {}),
+    ...(answerRequirements.length > 0 ? { answerRequirements } : {}),
   };
+}
+
+/**
+ * BEV-360：begin_research 的 answerRequirements 参数宽容解析——形状不对的条目静默丢弃
+ * （同 parseJsonLoose 的容错哲学：可选增强字段的外形瑕疵不该让整轮探测失败），
+ * 合法条目按 REQUIREMENT_TYPES 过滤 type、trim 后非空 value 才保留。
+ */
+function requirementsOf(value: unknown): AnswerRequirement[] {
+  if (!Array.isArray(value)) return [];
+  const requirements: AnswerRequirement[] = [];
+  for (const item of value) {
+    if (typeof item !== 'object' || item === null) continue;
+    const raw = item as Raw;
+    const type = REQUIREMENT_TYPES.find(t => t === raw.type);
+    const requirementValue = typeof raw.value === 'string' ? raw.value.trim() : '';
+    if (!type || requirementValue === '') continue;
+    requirements.push({ type, value: requirementValue });
+  }
+  return requirements;
 }

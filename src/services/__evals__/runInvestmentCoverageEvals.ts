@@ -1,5 +1,6 @@
-import { sendMessage, type BookContext, type CitationCandidate } from '../aiChatService';
+import { sendMessage, type BookContext, type Citation, type CitationCandidate } from '../aiChatService';
 import { sendMessageV2 } from '../agentV2/appEntry';
+import type { WebCitation } from '../citationLocator';
 import type { EvidenceEntry } from '../aiChatLedger';
 import { getAllBooks, getAllTopics } from '../bookService';
 import { getKeychainKey } from '../apiKeyStore';
@@ -150,6 +151,49 @@ function contextForQuestion(topic: TopicContext, question: InvestmentCoverageQue
   };
 }
 
+/**
+ * BEV-360 修复：V2 只交付 onCitations(Citation[], WebCitation[])（appEntry.ts:337），
+ * 从不调用 V1 的 onSources/onLedger——之前这里没接 onCitations，导致 v2 评测的 evidence/
+ * sources 永远是初始化的空数组，citationValidity/Precision 因此恒为 0（judge 拿不到任何
+ * 证据去核对回答里的引用角标）。
+ *
+ * Citation.no / WebCitation.id 都是「按 FinalAnswer.evidence 顺序」派发的 1-based 位置号
+ * （appEntry.ts buildV1Citations：`const no = index + 1`），与正文角标 [C n] 的编号同源
+ * （renderAnswerV2.ts aliasToDisplayNumber），故按 no/id 直接写回对应位置即可无损还原成
+ * 一个按位置排列的 EvidenceEntry[]，供 investmentCoverageJudge.ts 的 [C n] 解析分支使用。
+ */
+function evidenceFromV2Citations(citations: Citation[], webCitations: WebCitation[]): EvidenceEntry[] {
+  const merged: EvidenceEntry[] = [];
+  for (const c of citations) {
+    merged[c.no - 1] = {
+      id: c.no,
+      quote: c.quote,
+      source: 'book',
+      sourceIndex: c.chunkIndex,
+      chunkId: '',
+      bookId: c.bookId,
+      bookTitle: c.bookTitle,
+      cfiStart: c.jumpCfi,
+      cfiEnd: '',
+      supports: [],
+    };
+  }
+  for (const w of webCitations) {
+    merged[w.id - 1] = {
+      id: w.id,
+      quote: w.quote,
+      source: 'web',
+      sourceIndex: 0,
+      chunkId: '',
+      cfiStart: '',
+      cfiEnd: '',
+      web: { url: w.url, pageTitle: w.pageTitle, publishedAt: w.publishedAt, fetchedAt: w.fetchedAt },
+      supports: [],
+    };
+  }
+  return merged;
+}
+
 async function runQuestion(
   runId: string,
   agentVersion: InvestmentAgentVersion,
@@ -204,6 +248,11 @@ async function runQuestion(
       onError: (err: Error) => { error = err.message; },
       onSources: (value: CitationCandidate[]) => { sources = value; },
       onLedger: (value: EvidenceEntry[]) => { evidence = value; },
+      // v1 从不调用这个回调（它走 onSources/onLedger）；v2 只调用这个（appEntry.ts:337），
+      // 两条路径互斥，写在同一个 callbacks 对象里互不干扰。
+      onCitations: (citations: Citation[], webCitations: WebCitation[]) => {
+        evidence = evidenceFromV2Citations(citations, webCitations);
+      },
     };
     if (agentVersion === 'v2') {
       // BEV-366：V2 走同一 Runner 同一口径。persistTurns: false 隔离用户会话记忆，
@@ -273,11 +322,18 @@ export async function runInvestmentCoverageEvals(
   const runId = crypto.randomUUID();
   const startedAt = new Date().toISOString();
   const agentVersion = opts.agent ?? 'legacy';
-  const only = opts.only?.toUpperCase();
-  const questions = only
-    ? INVESTMENT_COVERAGE_SET.filter(question => question.id === only)
+  // 逗号分隔多题号（如 "Q08,Q11,Q14,Q15"），单题写法不变
+  const onlyIds = opts.only
+    ? new Set(opts.only.toUpperCase().split(',').map(s => s.trim()).filter(Boolean))
+    : null;
+  const questions = onlyIds
+    ? INVESTMENT_COVERAGE_SET.filter(question => onlyIds.has(question.id))
     : INVESTMENT_COVERAGE_SET;
   if (questions.length === 0) throw new Error(`未知题号：${opts.only}`);
+  if (onlyIds && questions.length !== onlyIds.size) {
+    const known = new Set(questions.map(q => q.id));
+    throw new Error(`未知题号：${[...onlyIds].filter(id => !known.has(id)).join(',')}`);
+  }
 
   const topic = await resolveTopicContext();
   const [tavilyKey, bochaKey] = await Promise.all([

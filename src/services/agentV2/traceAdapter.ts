@@ -199,9 +199,9 @@ export function traceV2AnswerRepair(researchSessionId: string, info: AnswerRepai
   void sinkAnswerRepairIO(researchSessionId, info);
 }
 
-/** answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿打点（BEV-368）。 */
+/** answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿打点（BEV-368；BEV-360 增 salvage）。 */
 export interface AnswerFinalizeTraceInfo {
-  destination: 'finalize' | 'fallback' | 'no_evidence_blocked';
+  destination: 'finalize' | 'fallback' | 'salvage' | 'no_evidence_blocked';
   coverage?: 'complete' | 'partial';
 }
 

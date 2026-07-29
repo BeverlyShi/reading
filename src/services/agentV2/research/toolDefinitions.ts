@@ -273,6 +273,31 @@ export const FIRST_TURN_TOOLS: object[] = [
             },
             required: ['mode'],
           },
+          answerRequirements: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                type: {
+                  type: 'string',
+                  enum: ['language', 'format', 'length', 'depth', 'structure', 'source', 'time'],
+                  description: [
+                    'structure=题面明确要求的结构（比较维度/分项判断/框架/时间线，如"至少比较需求触发、锁定机制、供给反应和主要风险"）；',
+                    'source=来源等级限制（如"只使用公司公告、招股书和财报"）；',
+                    'time=时间口径/截止时间（如"以2026年7月23日为截止时间"）；',
+                    'language/format/length/depth=语言/格式/篇幅/深度要求',
+                  ].join(''),
+                },
+                value: { type: 'string', description: '该要求的原文表述，保留题面措辞' },
+              },
+              required: ['type', 'value'],
+            },
+            description: [
+              '题面明确提出的作答要求清单（可选）。只提取题面里明确写出的要求——比较维度、',
+              '分项判断、来源等级、截止时间等；不得发明题面没有的要求。这不是补充分析维度，',
+              '是把用户已经写明的要求结构化，供后续环节逐项核对。没有则省略。',
+            ].join(''),
+          },
         },
         required: ['resolvedQuestion', 'resolvedScope', 'sourceConstraint'],
       },
