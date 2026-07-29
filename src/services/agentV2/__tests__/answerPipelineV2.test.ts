@@ -562,6 +562,42 @@ describe('answerPipelineV2 — BEV-360 草稿抢救', () => {
   });
 });
 
+describe('answerPipelineV2 — BEV-360 修复模型输出非法 → 降级不杀任务', () => {
+  it('repair 两次都抛 ProtocolValidationError（截断/坏 JSON）→ 视同未修复走兜底，不 task_failed', async () => {
+    const { ProtocolValidationError } = await import('../protocol');
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1), { ...bookCandidate(2), sourceType: 'web', sourceFacts: { url: 'https://x.com', title: 'X' } }],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1,src_2]]。',
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
+    const blocking = reviewResult([{ code: 'citation_mismatch', severity: 'material', analysis: '不支持' }]);
+    const answerV2: AnswerServiceV2 = {
+      review: (() => {
+        let n = 0;
+        return async () => {
+          n += 1;
+          return blocking; // 首审与每次复审都 blocking（原稿未变，复审如实维持原判）
+        };
+      })(),
+      repair: async () => { throw new ProtocolValidationError('AnswerRepairOutput', 'JSON 解析失败'); },
+    };
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    // 修复模型彻底不可用 → 原稿两轮复审仍 blocking → 兜底交付 partial，绝不 task_failed
+    expect(snapshot.value).toBe('partial');
+    const terminal = await repo.loadTerminalState(TASK_ID);
+    expect(terminal?.kind).toBe('partial');
+    expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
+  });
+});
+
 describe('answerPipelineV2 — 研究环 blocked/cancelled 直接终止', () => {
   it('researcherLoop 返回 blocked → blocking → blocked', async () => {
     const repo = new InMemoryAgentRepository();

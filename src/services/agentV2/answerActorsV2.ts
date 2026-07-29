@@ -17,6 +17,7 @@
 
 import {
   AGENT_V2_SCHEMA_VERSION,
+  ProtocolValidationError,
   assertAnswerRepairOutput,
   assertFinalAnswer,
   assertResearcherLoopOutcome,
@@ -481,14 +482,32 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         recover: input.recover,
         now,
         validate: assertAnswerRepairOutput,
-        execute: () => repairer.repair({
-          answerDraft: submission.answerDraft,
-          coverage: submission.coverage,
-          limitations: submission.limitations,
-          contract: session.contract,
-          issues,
-          allowlist,
-        }, signal),
+        execute: async () => {
+          try {
+            return await repairer.repair({
+              answerDraft: submission.answerDraft,
+              coverage: submission.coverage,
+              limitations: submission.limitations,
+              contract: session.contract,
+              issues,
+              allowlist,
+            }, signal);
+          } catch (error) {
+            if (signal.aborted || !(error instanceof ProtocolValidationError)) throw error;
+            // BEV-360：修复模型输出非法（截断/坏 JSON，重试后仍失败）不再杀死整个任务——
+            // repair 是辅助改进步骤，它自身故障的正确归宿是"视同未修复"：原稿原样返回，
+            // 链路照常走 re-gate / targeted re-review，最终落 salvage/兜底交付（与 BEV-368 R4
+            // 审查器降级→fallback 同一哲学）。此前这里直接抛错 → failing → task_failed，
+            // 一次修复失手就没有任何交付（基线与最终验收轮的 Q08 均死于此）。
+            console.warn('[agentV2] 作答定向修复输出非法，降级为原稿原样返回:', error);
+            return {
+              schemaVersion: AGENT_V2_SCHEMA_VERSION,
+              answerDraft: submission.answerDraft,
+              coverage: submission.coverage,
+              ...(submission.limitations ? { limitations: submission.limitations } : {}),
+            };
+          }
+        },
       }));
     },
 

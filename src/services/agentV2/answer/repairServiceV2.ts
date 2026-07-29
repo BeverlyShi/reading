@@ -140,7 +140,10 @@ function defaultCompletionV2(apiKey?: string): RepairCompletionV2 {
     thinking: false,
     responseFormat: 'json',
     temperature: 0.2,
-    maxTokens: 3000,
+    // BEV-360：3000 → 4000，与 compose/review 对齐。修复输出是整份重写的 answerDraft，
+    // 长框架草稿（5000+ 字）在 3000 token 处被截断 → JSON 必然解析失败（finishReason=length，
+    // 最终验收轮 Q08 两次重试均如此），不是模型不会写 JSON。
+    maxTokens: 4000,
     apiKey,
     signal,
   }));
