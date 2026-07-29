@@ -14,6 +14,7 @@ import { Library, BookMarked, Search, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
+import { EvalPanel } from '@/components/dev/EvalPanel';
 import { activeAgentChain } from '@/services/agentV2/appEntry';
 import { resumeUnfinishedAgentTasks } from '@/services/agentV2/appResume';
 
@@ -178,6 +179,8 @@ function App() {
       <Toaster />
       {/* Dev-only 分支角标：多 worktree 并行开发时区分当前窗口属于哪个分支；预览 app 里可点击切分支；生产构建不渲染 */}
       {import.meta.env.DEV && <BranchSwitcher />}
+      {/* Dev-only 评测面板：应用内触发投资覆盖评测、实时进度；题目可经 AppData override 更换 */}
+      {import.meta.env.DEV && <EvalPanel />}
     </>
   );
 }
