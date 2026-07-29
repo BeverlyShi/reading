@@ -47,6 +47,13 @@ const SEARCH_BOOKS_DESCRIPTION = [
   '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
 ].join('');
 
+const SEARCH_BOOKS_QUERY_DESCRIPTION = [
+  '查名词、概念、数据的出处：用带主体的紧凑关键词串即可（如"检视阅读 类型 做法"）。',
+  '问原因、论证、观点、对比：用一个短自然句并保留疑问词（为什么/如何/是什么），',
+  '不要把疑问降格成"理由/原因"这类名词词尾（反例："开源模型毫无价值 理由"；',
+  '正例："作者为什么认为开源模型毫无价值"）。同一主题的多个侧面合并在一条 query 里，不要拆成多条检索。',
+].join('');
+
 const SEARCH_WEB_DESCRIPTION = [
   '联网检索，取回与查询相关的网页结果。',
   '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
@@ -83,7 +90,7 @@ const SEARCH_BOOKS_TOOL: object = {
     parameters: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: '检索用的查询语句' },
+        query: { type: 'string', description: SEARCH_BOOKS_QUERY_DESCRIPTION },
         targetRefs: {
           type: 'array',
           items: { type: 'string' },
