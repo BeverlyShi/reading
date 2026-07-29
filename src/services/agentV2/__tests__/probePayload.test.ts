@@ -101,6 +101,35 @@ describe('buildProbePayload', () => {
     expect(payload).toContain('本轮没有任何当前焦点');
   });
 
+  // ── BEV-380：available_refs 书目条目语言标注 ──────────────────────────────
+
+  it('book 条目按语言追加 [中文]/[英文] 标注，只影响 available_refs 渲染文本', () => {
+    const payload = buildProbePayload(probeContext({
+      focus: {
+        currentBook: { ref: bookRef('b-1'), label: '《The Window Has Closed》' },
+        mentionedResources: [{ ref: bookRef('b-2'), label: '《活着》' }],
+      },
+      bookLanguages: { 'b-1': 'en', 'b-2': 'zh' },
+    }));
+    const refsBlockText = payload.slice(payload.indexOf('<available_refs>'), payload.indexOf('</available_refs>'));
+    expect(refsBlockText).toContain('《The Window Has Closed》[英文]');
+    expect(refsBlockText).toContain('《活着》[中文]');
+    // focus 块里的原始 label 不被标注污染（只加在可引用清单的展示文本里）
+    const focusBlockText = payload.slice(payload.indexOf('<focus>'), payload.indexOf('</focus>'));
+    expect(focusBlockText).toContain('《The Window Has Closed》');
+    expect(focusBlockText).not.toContain('《The Window Has Closed》[英文]');
+  });
+
+  it('language 为 null/未知时不加标注', () => {
+    const payload = buildProbePayload(probeContext({
+      focus: { currentBook: { ref: bookRef('b-1'), label: '《活着》' } },
+    }));
+    const refsBlockText = payload.slice(payload.indexOf('<available_refs>'), payload.indexOf('</available_refs>'));
+    expect(refsBlockText).toContain('"label": "《活着》"');
+    expect(refsBlockText).not.toContain('[中文]');
+    expect(refsBlockText).not.toContain('[英文]');
+  });
+
   it('recentTurns 末尾与 task.userMessage 内容相同的一轮被剔除，不双份进 prompt', () => {
     const payload = buildProbePayload(probeContext({
       task: { userMessage: '作者为什么反对经验主义？' },

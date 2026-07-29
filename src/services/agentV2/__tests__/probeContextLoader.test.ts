@@ -175,4 +175,34 @@ describe('loadProbeContext', () => {
     }));
     expect(ctx.task.retrievalGrant).toBeUndefined();
   });
+
+  // ── BEV-380：焦点书目 ref → 正文语言批量查询 ──────────────────────────────
+
+  it('从焦点 currentBook/mentionedResources 收集 bookId，批量查语言并挂进上下文', async () => {
+    const repo = new InMemoryAgentRepository();
+    repo.seedBookLanguage('b-1', 'en');
+    repo.seedBookLanguage('b-2', 'zh');
+    const task = frozenTask();
+    task.request.focus = {
+      currentBook: { ref: bookRef('b-1'), label: '《The Window Has Closed》' },
+      mentionedResources: [{ ref: bookRef('b-2'), label: '《活着》' }],
+    };
+    const ctx = await loadProbeContext(repo, task);
+    expect(ctx.bookLanguages).toEqual({ 'b-1': 'en', 'b-2': 'zh' });
+  });
+
+  it('无焦点书目 ref 时不查语言，上下文不带 bookLanguages 键', async () => {
+    const repo = new InMemoryAgentRepository();
+    const ctx = await loadProbeContext(repo, frozenTask());
+    expect(ctx.bookLanguages).toBeUndefined();
+  });
+
+  it('未回填/判不准的书没有对应键（不是显式 null）', async () => {
+    const repo = new InMemoryAgentRepository();
+    // 不 seed b-1 的语言
+    const task = frozenTask();
+    task.request.focus = { currentBook: { ref: bookRef('b-1'), label: '《活着》' } };
+    const ctx = await loadProbeContext(repo, task);
+    expect(ctx.bookLanguages).toBeUndefined();
+  });
 });

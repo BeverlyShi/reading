@@ -33,6 +33,17 @@ describe('FIRST_TURN_TOOLS', () => {
   });
 });
 
+describe('search_books query 参数描述 · 语言对齐（BEV-380）', () => {
+  it('要求 query 语言与目标书籍正文语言一致，依 available_refs 的语言标注判断', () => {
+    const tool = FIRST_TURN_TOOLS.find(
+      t => (t as { function: { name: string } }).function.name === 'search_books',
+    ) as { function: { parameters: { properties: { query: { description: string } } } } };
+    const description = tool.function.parameters.properties.query.description;
+    expect(description).toContain('query 语言必须与目标书籍的正文语言一致');
+    expect(description).toContain('英文书用英文 query，中文书用中文 query');
+  });
+});
+
 describe('buildBeginResearchToolResult', () => {
   it('含范围 label、来源约束、两个预算数', () => {
     const text = buildBeginResearchToolResult({

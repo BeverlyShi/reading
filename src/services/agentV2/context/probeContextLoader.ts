@@ -15,9 +15,29 @@ import type {
   ProbeContext,
   ProbeContextDecision,
 } from '../protocol';
+import { parseRef } from '../protocol';
 import type { AgentRepository } from '../services';
 import { recallTurns } from '../probe/recall';
 import { buildProbeContext, isSummaryUsable } from './probeContext';
+
+/**
+ * BEV-380：从冻结焦点里收集书目类 ref（currentBook / mentionedResources）涉及的 bookId，
+ * 供批量查语言。只看这两处——摘要 referents/挂起决策候选里的书目 ref 是次要场景，
+ * 未覆盖时 available_refs 只是不带语言标注，不影响正确性。
+ */
+function bookIdsFromFocus(focus: FrozenTask['request']['focus']): string[] {
+  const refs = [
+    focus?.currentBook?.ref,
+    ...(focus?.mentionedResources?.map(r => r.ref) ?? []),
+  ];
+  const ids = new Set<string>();
+  for (const ref of refs) {
+    if (!ref) continue;
+    const parsed = parseRef(ref);
+    if (parsed?.kind === 'book') ids.add(parsed.id);
+  }
+  return [...ids];
+}
 
 /**
  * 把挂起决策还原成模型可理解的决议：必须带上选中项的 label 与 targetRefs。
@@ -68,9 +88,11 @@ export async function loadProbeContext(
   resolved?: PendingDecision,
 ): Promise<ProbeContext> {
   const conversationId = task.request.conversationId;
-  const [recentTurnsRaw, rollingSummary] = await Promise.all([
+  const bookIds = bookIdsFromFocus(task.request.focus);
+  const [recentTurnsRaw, rollingSummary, bookLanguages] = await Promise.all([
     repository.loadRecentTurns(conversationId),
     repository.loadRollingSummary(conversationId),
+    bookIds.length > 0 ? repository.loadBookLanguages(bookIds) : Promise.resolve({}),
   ]);
   // 当前问题已由 task.userMessage 单独注入 task 块；这条 userMessageId 若也在
   // recentTurns 里，会造成双份注入。id 缺省（旧任务恢复等）时不过滤，保持兼容。
@@ -92,5 +114,6 @@ export async function loadProbeContext(
     recalledTurns,
     retrievalGrant: retrievalGrantFrom(resolved),
     pendingDecision: resolved ? toContextDecision(resolved) : undefined,
+    bookLanguages,
   });
 }

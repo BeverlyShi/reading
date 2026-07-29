@@ -22,12 +22,18 @@
  * 触发 annotateBookChunks 补齐缺失的 context_text（内部含章级重嵌入，不阻塞、失败静默）。
  * 注释补齐只挂在主题工作台批量入口，导入/阅读器单书路径（ensureBookIndexed）不触发。
  *
+ * BEV-380：books.language 字段不可信（导入默认值，非正文真值）——backfillBookLanguage
+ * 从 paragraph_chunks 正文跑 CJK 启发式检测并回填。runPhase1 分块完成即触发（新书索引时
+ * 写入）；ensureBooksIndexed 对 mm_book_status.language_backfilled 仍为 0 的存量书补跑一次
+ * （持久标记，非会话级，只补一次）。
+ *
  * 历史：原 useBookImportPipeline.ts 的核心逻辑纯搬家提取而来（BEV-300 向量化时机改造）。
  */
 
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { isTauri } from './env';
+import { getDb } from './db';
 import { annotateAllChapters, annotateChapterUnits } from './sentenceExtractor';
 import { extractChapters } from './deepParse/chapterExtractor';
 import { loadHeadlessEpubBook } from './epub/headlessEpub';
@@ -41,11 +47,16 @@ import { annotateBookChunks } from './contextAnnotationService';
 import {
   getMmBookStatus,
   markPhase1Done,
+  markLanguageBackfilled,
   updateEmbeddingStatus,
   setBookStatusError,
 } from './bookAnalysisService';
+import { detectContentLanguage } from '../utils/languageDetect';
 import type { Book } from '../types/book';
 import type { EmbeddingStatus } from '../types/mindmap';
+
+// BEV-380：语言检测取正文样本的字数上限（books.language 字段不可信，需从正文推导）
+const LANGUAGE_SAMPLE_MAX_CHARS = 5000;
 
 // 超大书籍字数阈值
 const LARGE_BOOK_CHAR_THRESHOLD = 500_000;
@@ -128,6 +139,10 @@ export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<vo
     // 分块完成即标记 phase1，不等向量化（向量化失败不影响分块主流程）
     await markPhase1Done(bookId);
 
+    // BEV-380：索引时即写入正文语言（books.language 字段不可信，需从正文推导）。
+    // 不 await——语言判定不阻塞索引主流程，失败静默。
+    void backfillBookLanguage(bookId);
+
     // 仅为兜错 + 汇总日志：等后台向量化收尾（BEV-46：成功 info / 有失败 warn）
     const embedCounters = await embedMounter.finish();
     const embeddingStatus = resolveEmbeddingStatus(embedKey, embedCounters.fail);
@@ -146,6 +161,48 @@ export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<vo
     await setBookStatusError(bookId, String(err));
   } finally {
     phase1Running.delete(bookId);
+  }
+}
+
+// ── 正文语言回填（BEV-380）：books.language 字段不可信，须从正文推导 ──────────
+
+/**
+ * 从正文判定书籍语言并回填 books.language。取该书前若干段 paragraph_chunks 正文
+ * （按章节/段落顺序，合计 ≤5000 字）跑 CJK 占比启发式检测；判不准（null）时保持
+ * books.language 原值不动，不瞎猜。
+ * 无论检测结果如何都标记 mm_book_status.language_backfilled=1——这不是「检测成功」
+ * 的标记，是「已经跑过一次，不必再跑」的标记，避免存量回填反复重算同一本书。
+ * 失败静默，不影响索引主流程。
+ */
+export async function backfillBookLanguage(bookId: string): Promise<void> {
+  if (!isTauri()) return;
+  try {
+    const db = await getDb();
+    const rows = await db.select<Array<{ text: string }>>(
+      `SELECT p.text FROM paragraph_chunks p
+       JOIN chapter_chunks c ON c.id = p.chapter_chunk_id
+       WHERE p.book_id = $1
+       ORDER BY c.summary_order, p.seq
+       LIMIT 60`,
+      [bookId],
+    );
+    let sample = '';
+    for (const row of rows) {
+      if (sample.length >= LANGUAGE_SAMPLE_MAX_CHARS) break;
+      sample += row.text;
+    }
+    const detected = detectContentLanguage(sample.slice(0, LANGUAGE_SAMPLE_MAX_CHARS));
+    if (detected) {
+      await db.execute('UPDATE books SET language = $1 WHERE id = $2', [detected, bookId]);
+    }
+  } catch (e) {
+    console.warn('[indexingService] 语言回填异常:', e);
+  } finally {
+    try {
+      await markLanguageBackfilled(bookId);
+    } catch (e) {
+      console.warn('[indexingService] 语言回填状态标记异常:', e);
+    }
   }
 }
 
@@ -266,6 +323,13 @@ export async function ensureBooksIndexed(books: Book[]): Promise<void> {
       const finalStatus = await getMmBookStatus(book.id);
       if (finalStatus?.phase1Done) {
         void annotateBookChunks(book.id);
+
+        // BEV-380：存量回填——已建过索引、但从未跑过语言检测（老库/本特性上线前导入的书）
+        // 补跑一次。language_backfilled 是持久标记，不受会话内 sweptBooks 去重影响，
+        // 只补一次，不会话话都重算。
+        if (!finalStatus.languageBackfilled) {
+          void backfillBookLanguage(book.id);
+        }
       }
     } catch (e) {
       console.warn(`[ensureBooksIndexed] 处理 ${book.id} 异常:`, e);

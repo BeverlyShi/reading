@@ -36,6 +36,8 @@ export interface BuildProbeContextInput {
   retrievalGrant?: 'allow_once';
   /** 近期原文软上限（估算口径），默认 TOKEN_BUDGET.recentMax */
   recentMaxTokens?: number;
+  /** BEV-380：焦点里书目类 ref 涉及的书 → 正文语言（bookId 为键），供 available_refs 语言标注 */
+  bookLanguages?: Record<string, 'zh' | 'en'>;
 }
 
 interface SessionConstraints {
@@ -172,5 +174,9 @@ export function buildProbeContext(input: BuildProbeContextInput): ProbeContext {
       rollingSummary,
       recalledTurns,
     },
+    // 键都不存在时省略——保持「结构上只含 task/focus/memory」的既有形状不变
+    ...(input.bookLanguages && Object.keys(input.bookLanguages).length > 0
+      ? { bookLanguages: input.bookLanguages }
+      : {}),
   };
 }

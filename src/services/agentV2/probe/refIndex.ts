@@ -14,6 +14,12 @@ export interface RefIndexEntry {
   ref: string;
   label: string;
   type: ScopeTarget['type'];
+  /**
+   * BEV-380：书目类条目（current_book/named_book）的正文语言，仅供 payload 渲染时
+   * 加语言标注用；不参与真值校验，不会流入 validateTargets 产出的 ScopeTarget
+   * （那里只取 type/ref/label，见下方 validateTargets）。
+   */
+  language?: 'zh' | 'en';
 }
 
 export type RefRejectionReason = 'unknown_ref' | 'type_mismatch';
@@ -95,6 +101,19 @@ export function buildRefIndex(context: ProbeContext): Map<string, RefIndexEntry>
   // 否则用户刚点完「就是这本」，重探却把该 ref 当编造的剔掉。
   const selected = context.task.pendingDecision?.selectedOption;
   selected?.targetRefs?.forEach(ref => put(index, ref, selected.label, typeFromRef(ref) ?? 'named_book'));
+
+  // BEV-380：书目类条目（无论来自焦点/召回/摘要 referents/挂起决策）统一补语言标注，
+  // 数据源是 loader 批量查好的 bookLanguages（bookId → 语言）；未回填/判不准的书没有
+  // 对应键，entry.language 保持 undefined（不加标注）。
+  if (context.bookLanguages) {
+    for (const entry of index.values()) {
+      if (entry.type !== 'current_book' && entry.type !== 'named_book') continue;
+      const parsed = parseRef(entry.ref);
+      if (parsed?.kind !== 'book') continue;
+      const language = context.bookLanguages[parsed.id];
+      if (language) entry.language = language;
+    }
+  }
 
   return index;
 }

@@ -89,6 +89,48 @@ describe('buildRefIndex', () => {
     }));
     expect(index.get(bookRef('b-7'))?.label).toBe('余华《活着》');
   });
+
+  // ── BEV-380：书目类条目语言标注 ──────────────────────────────────────────
+
+  it('current_book/named_book 条目按 bookLanguages 打上 language（其余类型不打）', () => {
+    const index = buildRefIndex(probeContext({
+      focus: {
+        currentBook: { ref: bookRef('b-1'), label: '《The Window Has Closed》' },
+        currentTopic: { ref: topicRef('t-1'), label: '现实主义' },
+        mentionedResources: [{ ref: bookRef('b-2'), label: '《活着》' }],
+      },
+      bookLanguages: { 'b-1': 'en', 'b-2': 'zh' },
+    }));
+    expect(index.get(bookRef('b-1'))?.language).toBe('en');
+    expect(index.get(bookRef('b-2'))?.language).toBe('zh');
+    expect(index.get(topicRef('t-1'))?.language).toBeUndefined();
+  });
+
+  it('bookLanguages 未覆盖或缺省时 language 保持 undefined（判不准宁可不标）', () => {
+    const index = buildRefIndex(probeContext({
+      focus: { currentBook: { ref: bookRef('b-1'), label: '《活着》' } },
+    }));
+    expect(index.get(bookRef('b-1'))?.language).toBeUndefined();
+
+    const indexPartial = buildRefIndex(probeContext({
+      focus: { currentBook: { ref: bookRef('b-1'), label: '《活着》' } },
+      bookLanguages: { 'b-9': 'en' }, // 不含 b-1
+    }));
+    expect(indexPartial.get(bookRef('b-1'))?.language).toBeUndefined();
+  });
+
+  it('language 不流入 validateTargets 产出的 ScopeTarget（不能污染落库协议字段）', () => {
+    const index = buildRefIndex(probeContext({
+      focus: { currentBook: { ref: bookRef('b-1'), label: '《活着》' } },
+      bookLanguages: { 'b-1': 'zh' },
+    }));
+    const result = validateTargets(
+      [{ type: 'current_book', ref: bookRef('b-1'), label: '模型填的标签' }],
+      index,
+    );
+    expect(result.kept).toEqual([{ type: 'current_book', ref: bookRef('b-1'), label: '《活着》' }]);
+    expect(Object.keys(result.kept[0])).not.toContain('language');
+  });
 });
 
 describe('validateTargets', () => {
