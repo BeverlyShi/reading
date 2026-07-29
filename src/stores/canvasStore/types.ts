@@ -6,6 +6,13 @@ import type { StateCreator } from 'zustand';
 import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, MergeSuggestion } from '@/services/canvasService';
 import type { Citation } from '@/services/aiChatService';
 
+export interface CanvasNotice {
+  id: string;
+  text: string;
+  tone?: 'default' | 'error';
+  action?: { label: string; onClick: () => void | Promise<void> };
+}
+
 export interface CanvasStore {
   /** 当前画布范围（BEV-157 / A-3）：book 镜头=单书，project 镜头=项目全景。null=未载入 */
   scope: CanvasScope | null;
@@ -32,6 +39,8 @@ export interface CanvasStore {
   pendingCitationJump: Citation | null;
   /** BEV-207：正在跑去重的并发数（>0 时画布顶部出「正在识别重复…」状态条）。自动/手动两条流程共用，用计数避免并发误关。 */
   dedupRunning: number;
+  /** 画布操作反馈浮层（删除/撤销/解散等）；显示在画布顶部居中，替代原 sonner 右下角 toast。null=不显示。 */
+  canvasNotice: CanvasNotice | null;
   /** BEV-277/T7：正在落位判定的簇 id 集合（精确到簇）。群岛模式下这些簇卡片显示「识别中」loading，
    *  暂存分组标题相应显示「识别中」而非「未分组」。判定结束（落地或出错）即移除。 */
   pendingPlacementIds: Set<string>;
@@ -137,6 +146,9 @@ export interface CanvasStore {
   /** BEV-207：去重开始 / 结束（计数 ±1，驱动「正在识别重复…」状态条）。自动提炼与手动「整理重复」共用。 */
   beginDedup: () => void;
   endDedup: () => void;
+  /** 弹出画布操作反馈浮层；opts.duration 默认 8000ms 后自动消失（>0 才自动消），opts.tone='error' 为错误态。 */
+  showCanvasNotice: (text: string, opts?: { tone?: 'default' | 'error'; action?: { label: string; onClick: () => void | Promise<void> }; duration?: number }) => void;
+  dismissCanvasNotice: () => void;
   /** BEV-277/T7：标记 / 取消标记某簇「正在落位判定」（驱动簇卡片 + 暂存分组的「识别中」loading）。 */
   markPlacing: (clusterId: string) => void;
   unmarkPlacing: (clusterId: string) => void;

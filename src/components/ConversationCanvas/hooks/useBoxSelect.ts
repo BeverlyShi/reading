@@ -14,7 +14,6 @@
  */
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useReactFlow } from '@xyflow/react';
-import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { UNASSIGNED_ISLAND } from '../constants';
 import type { buildIslandLayout } from '../canvasIslands';
@@ -84,6 +83,7 @@ export function useBoxSelect(opts: {
   const { wrapperElement, enabled, islandLayout, totalClusterCountByIsland, cardCountByIsland, setAutoEditIslandId } = opts;
   const { screenToFlowPosition, flowToScreenPosition } = useReactFlow();
   const formIslandFromNotes = useCanvasStore(s => s.formIslandFromNotes);
+  const showCanvasNotice = useCanvasStore(s => s.showCanvasNotice);
 
   const [armed, setArmed] = useState(false);
   /** 拖框中的选框（wrapper 内坐标，仅视觉） */
@@ -271,11 +271,11 @@ export function useBoxSelect(opts: {
     const islandId = await formIslandFromNotes(r.noteClusterIds, { x: r.originX, y: r.originY });
     if (islandId) {
       setAutoEditIslandId(islandId); // 簇名立即进入编辑（空名以「新分组」兜底）
-      toast.success(`已把 ${r.noteClusterIds.length} 张卡收进新簇`);
+      showCanvasNotice(`已把 ${r.noteClusterIds.length} 张卡收进新簇`);
     } else {
-      toast('成簇失败，请重试');
+      showCanvasNotice('成簇失败，请重试', { tone: 'error' });
     }
-  }, [result, formIslandFromNotes, setAutoEditIslandId]);
+  }, [result, formIslandFromNotes, setAutoEditIslandId, showCanvasNotice]);
 
   // 批量删除（跟手菜单确认）
   const confirmBatchDelete = useCallback(async () => {
@@ -288,32 +288,31 @@ export function useBoxSelect(opts: {
 
     const res = await batchDeleteIslands(Array.from(r.islandIds));
     if (!res || !res.snapshot) {
-      toast.error('删除失败，请重试');
+      showCanvasNotice('删除失败，请重试', { tone: 'error' });
       return;
     }
 
-    // 8 秒 toast 带「撤销」action
+    // 8 秒浮层带「撤销」action
     const noteCount = r.noteClusterIds.length;
     const text = r.hasClusterIsland
       ? `已删除 ${r.islandIds.size} 项`
       : `已删除 ${noteCount} 张卡`;
 
-    toast(text, {
-      duration: 8000,
+    showCanvasNotice(text, {
       action: {
         label: '撤销',
         onClick: async () => {
           try {
             await restoreBatchDelete(res.snapshot);
-            toast.success('已恢复');
+            showCanvasNotice('已恢复');
           } catch (e) {
             console.error('[canvas] 撤销批量删除失败:', e);
-            toast.error('撤销失败，请重试');
+            showCanvasNotice('撤销失败，请重试', { tone: 'error' });
           }
         },
       },
     });
-  }, [result]);
+  }, [result, showCanvasNotice]);
 
   return { armed, setArmed, marquee, previewIslandIds, result, clearResult, confirmFormCluster, confirmBatchDelete };
 }

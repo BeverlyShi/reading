@@ -35,6 +35,7 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
   pendingFollowup: null,
   pendingCitationJump: null,
   dedupRunning: 0,
+  canvasNotice: null,
   pendingPlacementIds: new Set<string>(),
   detailClusterId: null,
   setDetailClusterId: (clusterId) => set({ detailClusterId: clusterId }),
@@ -88,5 +89,5 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
   ...createMergeSlice(set, get, api),
   ...createStructureSlice(set, get, api),
 
-  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null, flashClusterIds: new Set() }),
+  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, canvasNotice: null, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null, flashClusterIds: new Set() }),
 }));

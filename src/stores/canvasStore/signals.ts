@@ -6,7 +6,8 @@ type SignalsSlice = Pick<CanvasStore,
   | 'requestScrollToMessage' | 'consumeScrollToMessage'
   | 'requestFollowup' | 'consumeFollowup'
   | 'requestCitationJump' | 'consumeCitationJump'
-  | 'beginDedup' | 'endDedup' | 'markPlacing' | 'unmarkPlacing'>;
+  | 'beginDedup' | 'endDedup' | 'markPlacing' | 'unmarkPlacing'
+  | 'showCanvasNotice' | 'dismissCanvasNotice'>;
 
 export const createSignalsSlice: CanvasSlice<SignalsSlice> = (set) => ({
   consumeFocus: () => set({ pendingFocusClusterId: null }),
@@ -35,4 +36,14 @@ export const createSignalsSlice: CanvasSlice<SignalsSlice> = (set) => ({
     const next = new Set(s.pendingPlacementIds); next.delete(clusterId);
     return { pendingPlacementIds: next };
   }),
+
+  showCanvasNotice: (text, opts) => {
+    const id = crypto.randomUUID();
+    set({ canvasNotice: { id, text, tone: opts?.tone, action: opts?.action } });
+    const duration = opts?.duration ?? 8000;
+    if (duration > 0) {
+      setTimeout(() => set(s => (s.canvasNotice?.id === id ? { canvasNotice: null } : {})), duration);
+    }
+  },
+  dismissCanvasNotice: () => set({ canvasNotice: null }),
 });
