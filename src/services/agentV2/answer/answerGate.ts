@@ -216,7 +216,10 @@ async function riskGateVerdict(
 ): Promise<AnswerGateOutcome> {
   const { submission, stats } = input;
   const sourceTypes = await sourceTypesOf(deps, promotion.citations);
-  const singleBookSource = sourceTypes.length > 0 && sourceTypes.every(t => t === 'book');
+  // BEV-380：web 摘要现已逐字落库（BEV-379）+ 引用合法性有机械校验兜底（citationPromotion.ts），
+  // 单一 web 来源短答案不再比单一 book 来源风险更高——放宽为"来源类型单一即可"（全 book 或全
+  // web），混合来源（book+web）信号仍不单一，照旧转语义复核。
+  const singleSourceType = sourceTypes.length > 0 && sourceTypes.every(t => t === sourceTypes[0]);
   const citationCountInRange = promotion.citations.length >= ANSWER_GATE_LOW_RISK_MIN_CITATIONS
     && promotion.citations.length <= ANSWER_GATE_LOW_RISK_MAX_CITATIONS;
   const completeNoLimitations = submission.coverage === 'complete'
@@ -225,7 +228,7 @@ async function riskGateVerdict(
   const turnCountOk = stats.turnCount <= ANSWER_GATE_LOW_RISK_MAX_TURNS;
   const lengthOk = submission.answerDraft.length <= ANSWER_GATE_LOW_RISK_MAX_ANSWER_LENGTH;
 
-  const lowRisk = singleBookSource
+  const lowRisk = singleSourceType
     && citationCountInRange
     && completeNoLimitations
     && noRejectedNoForced
