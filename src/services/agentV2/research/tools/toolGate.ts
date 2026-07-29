@@ -183,7 +183,8 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   unknown_tool: '未识别的工具调用，本次调用未执行。',
   research_ended: '本轮已通过 submit_answer 结束研究，本次调用未执行。',
   // BEV-373：read_page 专属，由 research/tools/readPage.ts 产出。
-  not_readable: '该别名不可读取——只有引用资格待定的网页摘要（citable=false）才能调用 read_page。',
+  // BEV-378：门禁不再看 citable，改按「书内片段/已经读页产出」拒绝，文案同步更新。
+  not_readable: '该别名不可读取——只有尚未读取过正文的网页检索摘要才能调用 read_page（书内片段与已读页产出的别名无需、也不能再读）。',
   duplicate_url: '这个网页已经读取过，以下是已提取的既有段落。',
   fetch_failed: '网页读取失败。',
   empty_content: '网页正文为空，无法提取。',
@@ -192,4 +193,6 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   // BEV-377 P0-2：文案改为与闸门规则对齐——强制收口必须 partial，不再暗示 complete 也合法
   // （闸门 forced_closure_complete 规则不动，只是不再让提示与规则自相矛盾）。
   research_closure_only: '研究已结束，本轮只能调用 submit_answer 提交答案。本轮为强制收口：coverage 必须取 partial 并填写 limitations，声称 complete 会被系统拒绝。',
+  // BEV-378：read_page 抓到的正文未通过质量闸（疑似导航/壳页），不产出候选。
+  extraction_junk: '页面正文抽取失败（疑似导航/壳页），该来源只能引用其检索摘要。',
 };

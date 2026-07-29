@@ -97,7 +97,7 @@ async function seedSession(
   };
 }
 
-/** 造一条 search_web 的 completed attempt + 对应候选（默认 citable=false 的摘要） */
+/** 造一条 search_web 的 completed attempt + 对应候选（默认 citable=true 的检索摘要，origin=search） */
 async function seedCandidate(
   sessionId: string,
   opts: {
@@ -107,6 +107,7 @@ async function seedCandidate(
     query?: string;
     sourceType?: 'book' | 'web';
     citable?: boolean;
+    origin?: 'search' | 'read_page';
   },
 ): Promise<SearchCandidateRecord> {
   await registryStore.insertAttempt({
@@ -128,10 +129,11 @@ async function seedCandidate(
     actionId: opts.actionId,
     researchSessionId: sessionId,
     sourceType,
-    citable: opts.citable ?? false,
+    citable: opts.citable ?? true,
     resultId: sourceType === 'web' ? `res:web:${opts.url ?? 'https://example.com/a'}` : `res:book:b1:c1`,
     snippet: '候选摘要正文',
     sourceFacts,
+    ...(sourceType === 'web' ? { origin: opts.origin ?? 'search' } : {}),
   });
 }
 
@@ -161,7 +163,9 @@ describe('executeReadPage · 门禁', () => {
     );
     expect(result).toMatchObject({ status: 'rejected', rejection: { code: 'not_readable' } });
     // BEV-368 P1-3：候选真的不存在（跨 session/编造别名）→ 维持通用文案
-    expect(result.rejection?.message).toBe('该别名不可读取——只有引用资格待定的网页摘要（citable=false）才能调用 read_page。');
+    expect(result.rejection?.message).toBe(
+      '该别名不可读取——只有尚未读取过正文的网页检索摘要才能调用 read_page（书内片段与已读页产出的别名无需、也不能再读）。',
+    );
 
     const actionId = actionIdFor('rp-1', 1, 'read_page', { alias: 'src_99' }, 1);
     const attempt = await registryStore.attemptById(actionId);
@@ -191,12 +195,14 @@ describe('executeReadPage · 门禁', () => {
       deps,
     );
     expect(result).toMatchObject({ status: 'rejected', rejection: { code: 'not_readable' } });
-    expect(result.rejection?.message).toBe(`该别名已可直接引用，请在答案中用 [[cite:${alias}]] 标注即可，无需读取。`);
+    expect(result.rejection?.message).toBe(
+      `该别名是书内片段，直接引用即可，请在答案中用 [[cite:${alias}]] 标注，无需（也不能）再读取。`,
+    );
   });
 
-  it('别名指向已 citable=true 的网页段落 → not_readable，消息指向直接引用（BEV-368 P1-3）', async () => {
+  it('别名指向已是 read_page 产物（origin=read_page）的网页段落 → not_readable，消息指向直接引用（BEV-378）', async () => {
     const session = await seedSession('rp-3');
-    const candidate = await seedCandidate('rp-3', { actionId: 'a-web-citable', citable: true });
+    const candidate = await seedCandidate('rp-3', { actionId: 'a-web-citable', origin: 'read_page' });
     const alias = `src_${candidate.aliasOrdinal}`;
     const deps = makeDeps();
     const result = await executeReadPage(
@@ -204,7 +210,42 @@ describe('executeReadPage · 门禁', () => {
       deps,
     );
     expect(result).toMatchObject({ status: 'rejected', rejection: { code: 'not_readable' } });
-    expect(result.rejection?.message).toBe(`该别名已可直接引用，请在答案中用 [[cite:${alias}]] 标注即可，无需读取。`);
+    expect(result.rejection?.message).toBe(
+      `该别名已是读页产物，直接引用即可，请在答案中用 [[cite:${alias}]] 标注，无需（也不能）再读取。`,
+    );
+  });
+
+  it('别名 origin 缺省（历史数据/未落 origin）的网页摘要 → 可读（BEV-378：undefined 按 search 语义处理）', async () => {
+    const session = await seedSession('rp-3b');
+    await registryStore.insertAttempt({
+      actionId: 'a-legacy',
+      researchSessionId: 'rp-3b',
+      turnIndex: 0,
+      tool: 'search_web',
+      query: '光合作用',
+      queryFingerprint: 'fp:a-legacy',
+      targetRefs: [],
+      status: 'completed',
+    });
+    // 直接绕过 seedCandidate（它默认会填 origin），模拟历史落库数据没有 origin 列的情况
+    const candidate = await registryStore.registerCandidate({
+      candidateRef: 'cand-a-legacy',
+      actionId: 'a-legacy',
+      researchSessionId: 'rp-3b',
+      sourceType: 'web',
+      citable: true,
+      resultId: 'res:web:https://example.com/legacy',
+      snippet: '历史候选摘要正文',
+      sourceFacts: { url: 'https://example.com/legacy', title: '历史标题' },
+    });
+    expect(candidate.origin).toBeUndefined();
+    const alias = `src_${candidate.aliasOrdinal}`;
+    const deps = makeDeps();
+    const result = await executeReadPage(
+      { session, turnIndex: 1, call: { toolUseId: 'tu-1', input: { alias }, ordinal: 1 } },
+      deps,
+    );
+    expect(result.status).toBe('ok');
   });
 
   it('预算耗尽 → budget_exhausted，且不扣预算', async () => {
@@ -367,13 +408,68 @@ describe('executeReadPage · 成功路径', () => {
     expect(result.status).toBe('ok');
     expect(result.candidates.length).toBeGreaterThan(0);
     expect(result.candidates[0].citable).toBe(true);
+    expect(result.candidates[0].origin).toBe('read_page');
     expect(result.candidates[0].alias).not.toBe(alias);
 
     const original = await registryStore.candidateByAlias('rp-11', candidate.aliasOrdinal);
-    expect(original?.citable).toBe(false);
+    // BEV-378：检索摘要本身已恒 citable=true，原地不被修改的是 origin（仍是 'search'，
+    // 而不是 read_page 产出段落带的 'read_page'）
+    expect(original?.citable).toBe(true);
+    expect(original?.origin).toBe('search');
 
     const serialized = JSON.stringify(result);
     expect(serialized).not.toMatch(/cand_/);
     expect(serialized).not.toContain('actionId');
+  });
+});
+
+describe('executeReadPage · 质量闸（extraction_junk，BEV-378）', () => {
+  const NAV_MENU_CONTENT = [
+    '首页',
+    '新闻',
+    '财经',
+    '科技',
+    '体育',
+    '娱乐',
+    '关于我们',
+    '联系方式',
+    '隐私政策',
+    '用户协议',
+    '帮助中心',
+    '意见反馈',
+  ].join('\n');
+
+  it('导航菜单样文本 → settle failed(extraction_junk)，不登记候选', async () => {
+    const session = await seedSession('rp-12');
+    const candidate = await seedCandidate('rp-12', { actionId: 'a-1', url: 'https://example.com/nav' });
+    const alias = `src_${candidate.aliasOrdinal}`;
+    const deps = makeDeps(async () => ({ content: NAV_MENU_CONTENT, truncated: false }));
+
+    const result = await executeReadPage(
+      { session, turnIndex: 1, call: { toolUseId: 'tu-1', input: { alias }, ordinal: 1 } },
+      deps,
+    );
+    expect(result).toMatchObject({ status: 'failed', rejection: { code: 'extraction_junk' } });
+    expect(result.candidates).toHaveLength(0);
+
+    const actionId = actionIdFor('rp-12', 1, 'read_page', { url: 'https://example.com/nav' }, 1);
+    const attempt = await registryStore.attemptById(actionId);
+    expect(attempt?.status).toBe('failed');
+    expect(attempt?.errorCode).toBe('extraction_junk');
+    expect(await registryStore.candidatesByAction(actionId)).toHaveLength(0);
+  });
+
+  it('正常正文 → 照常登记候选（质量闸不误伤真实段落）', async () => {
+    const session = await seedSession('rp-13');
+    const candidate = await seedCandidate('rp-13', { actionId: 'a-1', url: 'https://example.com/normal' });
+    const alias = `src_${candidate.aliasOrdinal}`;
+    const deps = makeDeps(async () => ({ content: PAGE_WITH_RELEVANT_CONTENT, truncated: false }));
+
+    const result = await executeReadPage(
+      { session, turnIndex: 1, call: { toolUseId: 'tu-1', input: { alias }, ordinal: 1 } },
+      deps,
+    );
+    expect(result.status).toBe('ok');
+    expect(result.candidates.length).toBeGreaterThan(0);
   });
 });

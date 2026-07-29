@@ -451,6 +451,10 @@ export function assertSearchCandidateRecord(value: unknown): asserts value is Se
   if (!Number.isInteger(candidate.aliasOrdinal) || Number(candidate.aliasOrdinal) < 1) {
     throw new ProtocolValidationError(protocol, 'aliasOrdinal must be a positive integer');
   }
+  // BEV-378：origin 可选，历史数据缺省——放行 undefined，只在存在时校验取值合法
+  if (candidate.origin !== undefined && !['search', 'read_page'].includes(String(candidate.origin))) {
+    throw new ProtocolValidationError(protocol, 'invalid origin');
+  }
 }
 
 const REJECTION_CODES: RejectionCode[] = [
@@ -492,6 +496,9 @@ export function assertSearchToolResult(value: unknown): asserts value is SearchT
     }
     string(candidate.source, protocol, 'candidates.source');
     optionalString(candidate.locatorHint, protocol, 'candidates.locatorHint');
+    if (candidate.origin !== undefined && !['search', 'read_page'].includes(String(candidate.origin))) {
+      throw new ProtocolValidationError(protocol, 'candidates.origin invalid');
+    }
   });
   const budgetRemaining = record(result.budgetRemaining, protocol);
   if (

@@ -270,10 +270,12 @@ interface CandidateRow {
   snippet: string;
   source_facts: string;
   alias_ordinal: number;
+  /** BEV-378：'search'|'read_page'|NULL——存量行为 NULL，读出 undefined 按 'search' 语义处理 */
+  origin: string | null;
 }
 
 const CANDIDATE_COLUMNS = `candidate_ref, action_id, research_session_id, source_type, citable,
-       result_id, snippet, source_facts, alias_ordinal`;
+       result_id, snippet, source_facts, alias_ordinal, origin`;
 
 function rowToCandidate(row: CandidateRow): SearchCandidateRecord {
   return {
@@ -286,6 +288,7 @@ function rowToCandidate(row: CandidateRow): SearchCandidateRecord {
     snippet: row.snippet,
     sourceFacts: safeParse<Record<string, unknown>>(row.source_facts, {}),
     aliasOrdinal: row.alias_ordinal,
+    origin: row.origin === 'search' || row.origin === 'read_page' ? row.origin : undefined,
   };
 }
 
@@ -346,7 +349,8 @@ export async function candidateByResultId(
 /**
  * BEV-376：Repair v2 的 allowlist 来源——同会话内全部 citable=true 的候选（不问是否已
  * 被引用/晋升）。Repair 只允许从"研究环真的检索到过、且获得引用资格"的材料里补引用，
- * 不能凭空造一个新别名；未获资格（citable=false，如未读原文的网页摘要）的候选不进 allowlist。
+ * 不能凭空造一个新别名；未获资格（citable=false，如无 CFI 的书内候选——BEV-378 起 web
+ * 摘要恒 citable=true，不会再因"未读原文"落在这一档）的候选不进 allowlist。
  */
 export async function citableCandidatesForSession(
   researchSessionId: string,
@@ -414,8 +418,8 @@ export async function registerCandidate(
       await db.execute(
         `INSERT INTO agent_search_candidates
            (candidate_ref, action_id, research_session_id, source_type, citable, result_id,
-            snippet, source_facts, alias_ordinal, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            snippet, source_facts, alias_ordinal, created_at, origin)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(candidate_ref) DO NOTHING`,
         [
           record.candidateRef,
@@ -428,6 +432,7 @@ export async function registerCandidate(
           JSON.stringify(record.sourceFacts),
           next,
           Date.now(),
+          record.origin ?? null,
         ],
       );
       const after = await candidateByRef(record.candidateRef);

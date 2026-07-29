@@ -116,6 +116,12 @@ export interface SearchCandidateRecord {
   /** book: bookRef/chapterTitle/locator；web: url/title/domain 等 */
   sourceFacts: Record<string, unknown>;
   aliasOrdinal: number;
+  /**
+   * 候选来历（BEV-378：拆除 citable 出身闸后 read_page 门禁的新依据）：search=检索摘要
+   * （默认，含历史数据缺省——旧数据没有这一列，读出 undefined 按 'search' 语义处理）；
+   * read_page=读页抽取段落。只对 web 候选有意义，book 候选不设置该字段。
+   */
+  origin?: 'search' | 'read_page';
 }
 
 /** 派生结果，不落库（elapsedMs 取自 session 行，其余均按需 COUNT 现算） */
@@ -158,12 +164,17 @@ export function parseAlias(alias: string): number | null {
  * research/loopDriver.ts 直接写入 transcript 的结构化拒绝里，不会进入 SearchToolResult。
  *
  * BEV-373 追加五个，均由 research/tools/readPage.ts 产出：not_readable（alias 不存在/非本
- * session/不是 citable=false 的网页摘要）、duplicate_url（canonical URL 已读过，随之返回
- * 既有段落而非真的拒绝——见 SearchToolResult 头注释）、fetch_failed（抓取失败或返回 null）、
- * empty_content（抓到的正文 trim 后为空）、no_relevant_passage（抽取不出与研究问题相关的段落）。
+ * session/是书内片段或已经读页产出的别名，见 origin 门禁）、duplicate_url（canonical URL
+ * 已读过，随之返回既有段落而非真的拒绝——见 SearchToolResult 头注释）、fetch_failed
+ * （抓取失败或返回 null）、empty_content（抓到的正文 trim 后为空）、no_relevant_passage
+ * （抽取不出与研究问题相关的段落）。
  *
  * BEV-368 追加一个：research_closure_only——强制收口轮（forced closure）里模型仍调用了
  * submit_answer 之外的工具，本轮一律不执行，直接以此码拒绝（见 research/loopLand.ts）。
+ *
+ * BEV-378 追加一个：extraction_junk——read_page 抓到的正文质量闸判定不合格（疑似导航/
+ * 壳页，抽不出一段像样的正文），该次 read_page 直接失败、不登记候选（见 passageExtract.ts
+ * 的 hasSubstantivePassage）。
  */
 export type RejectionCode =
   | 'scope_violation'
@@ -182,12 +193,13 @@ export type RejectionCode =
   | 'fetch_failed'
   | 'empty_content'
   | 'no_relevant_passage'
-  | 'research_closure_only';
+  | 'research_closure_only'
+  | 'extraction_junk';
 
 /**
  * search_books / search_web 单次调用的模型可见结果。模型可见面只有 alias/snippet/
- * citable/source/locatorHint/budgetRemaining——candidateRef、actionId、resultId、chunkId、
- * CFI 一律不出现在这里，那些字段只存在于登记簿（SearchCandidateRecord.sourceFacts）。
+ * citable/source/locatorHint/origin/budgetRemaining——candidateRef、actionId、resultId、
+ * chunkId、CFI 一律不出现在这里，那些字段只存在于登记簿（SearchCandidateRecord.sourceFacts）。
  */
 export interface SearchToolResult {
   toolUseId: string;
@@ -199,6 +211,8 @@ export interface SearchToolResult {
     citable: boolean;
     source: string;
     locatorHint?: string;
+    /** BEV-378：候选来历，供 loopMessages 渲染 [snippet]/[page]/[book] 标记；book 候选不设置 */
+    origin?: 'search' | 'read_page';
   }>;
   budgetRemaining: { searchCalls: number; pageReads: number };
   /**

@@ -23,13 +23,15 @@ export interface ModelCandidate {
   citable: boolean;
   source: string;
   locatorHint?: string;
+  /** BEV-378：候选来历，只对 web 候选有意义；book 候选恒不设置，由渲染层落回 [book] */
+  origin?: 'search' | 'read_page';
 }
 
 /**
  * SearchCandidateRecord → 模型可见候选。candidateRef/actionId/resultId/CFI 一律不进这里。
  * web 分支额外识别 read_page 登记的 heading/paragraphIndex（sourceFacts 里有则展示为
  * locatorHint，没有 heading 时退回「第 N 段」；search_web 摘要候选没有这两个字段，行为
- * 与 BEV-371 时期完全一致，不受影响）。
+ * 与 BEV-371 时期完全一致，不受影响），以及 origin（供 loopMessages 渲染 [snippet]/[page]）。
  */
 export function toModelCandidate(record: SearchCandidateRecord): ModelCandidate {
   if (record.sourceType === 'book') {
@@ -58,6 +60,7 @@ export function toModelCandidate(record: SearchCandidateRecord): ModelCandidate 
     citable: record.citable,
     source: facts.title ? `${domain} · ${facts.title}` : domain,
     ...(locatorHint ? { locatorHint } : {}),
+    origin: record.origin ?? 'search',
   };
 }
 

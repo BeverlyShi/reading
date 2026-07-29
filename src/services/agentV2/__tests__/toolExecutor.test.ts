@@ -350,7 +350,7 @@ describe('executeSearchTurn · 候选复用与不可引用规则', () => {
     expect(second[0].candidates[0].alias).toBe(first[0].candidates[0].alias);
   });
 
-  it('web 摘要 citable=false；book 无 CFI citable=false；结果里无任何内部 ID', async () => {
+  it('book 无 CFI citable=false；web 摘要恒 citable=true（BEV-378）；结果里无任何内部 ID', async () => {
     const session = await seedSession('rs-8', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const deps = makeDeps({
       bookResultsByQuery: { q1: [bookHit('c1', { cfiStart: undefined })] },
@@ -367,12 +367,27 @@ describe('executeSearchTurn · 候选复用与不可引用规则', () => {
       deps,
     );
     expect(results[0].candidates[0].citable).toBe(false);
-    expect(results[1].candidates[0].citable).toBe(false);
+    expect(results[1].candidates[0].citable).toBe(true);
 
     const serialized = JSON.stringify(results);
     expect(serialized).not.toMatch(/cand_/);
     expect(serialized).not.toMatch(/cfi/i);
     expect(serialized).not.toContain('actionId');
+  });
+
+  it('web 摘要候选 origin=search（BEV-378：注册时的检索摘要来历标记）', async () => {
+    const session = await seedSession('rs-8b', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ webResultsByQuery: { q1: [webHit('http://a.com')] } });
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_web', { query: 'q1' }, 1)] },
+      deps,
+    );
+    expect(results[0].candidates[0].citable).toBe(true);
+    expect(results[0].candidates[0].origin).toBe('search');
+
+    const actionId = actionIdFor('rs-8b', 0, 'search_web', { query: 'q1' }, 1);
+    const stored = await registryStore.candidatesByAction(actionId);
+    expect(stored[0].origin).toBe('search');
   });
 });
 
@@ -381,7 +396,7 @@ describe('executeSearchTurn · read_page 分派（BEV-373）', () => {
     return { toolUseId, tool: 'read_page', input: { alias }, ordinal };
   }
 
-  it('read_page 结果写入正确 index，产出 citable=true 段落', async () => {
+  it('read_page 结果写入正确 index，产出 origin=read_page 的段落（BEV-378：检索摘要本就 citable=true）', async () => {
     const session = await seedSession('rs-10', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const deps = makeDeps({ webResultsByQuery: { 光合作用: [webHit('http://a.com')] } });
 
@@ -390,7 +405,8 @@ describe('executeSearchTurn · read_page 分派（BEV-373）', () => {
       deps,
     );
     const summaryAlias = searchResults[0].candidates[0].alias;
-    expect(searchResults[0].candidates[0].citable).toBe(false);
+    expect(searchResults[0].candidates[0].citable).toBe(true);
+    expect(searchResults[0].candidates[0].origin).toBe('search');
 
     deps.readWebpage = async () => ({
       content: [
@@ -415,6 +431,7 @@ describe('executeSearchTurn · read_page 分派（BEV-373）', () => {
     expect(results.map(r => r.toolUseId)).toEqual(['tu-2', 'tu-3']);
     expect(results[1].status).toBe('ok');
     expect(results[1].candidates[0].citable).toBe(true);
+    expect(results[1].candidates[0].origin).toBe('read_page');
 
     const budget = await registryStore.deriveBudgetState('rs-10');
     expect(budget.spentPageReads).toBe(1);

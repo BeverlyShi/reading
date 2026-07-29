@@ -35,6 +35,18 @@ interface WebSourceFacts {
   publisher?: string;
   publishedAt?: string;
   fetchedAt?: string;
+  /** BEV-378：候选来历，写入 sourceFacts 供渲染层判断是否要标注「(来源页摘要)」 */
+  origin?: 'search' | 'read_page';
+}
+
+/**
+ * BEV-378：web 摘要不再靠 citable 出身闸把关，语义核对交给审查——但渲染层仍要对用户
+ * 诚实：没读过原文、只是检索摘要的出处，标注出来，别让人误以为是逐字核对过原文的引用。
+ * origin 缺省（历史数据/未落 origin 的路径）按 'search' 语义处理，同样标注。
+ */
+function webTitleWithOriginSuffix(facts: WebSourceFacts): string {
+  const base = facts.title ?? facts.url ?? '';
+  return facts.origin === 'read_page' ? base : `${base}（来源页摘要）`;
 }
 
 /**
@@ -68,7 +80,7 @@ export function evidenceV2ToDisplay(record: EvidenceV2Record): Evidence {
     claim: '',
     relation: 'supports',
     url: facts.url ?? '',
-    title: facts.title ?? facts.url ?? '',
+    title: webTitleWithOriginSuffix(facts),
     ...(facts.publisher ? { publisher: facts.publisher } : {}),
     ...(facts.publishedAt ? { publishedAt: facts.publishedAt } : {}),
     accessedAt: facts.fetchedAt ?? new Date(0).toISOString(),

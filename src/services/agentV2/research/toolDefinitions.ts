@@ -56,9 +56,9 @@ const SEARCH_WEB_DESCRIPTION = [
 ].join('');
 
 const READ_PAGE_DESCRIPTION = [
-  '读取一条网页摘要候选的正文，抽取与研究问题相关的少量段落，产出新的可引用别名。',
-  '只接受 search_web 结果里 citable=false 的别名——citable=true 的别名（书内片段或已读取',
-  '过的网页段落）不需要、也不能再次调用本工具。',
+  '读取一条网页检索结果的正文，抽取与研究问题相关的少量段落，供需要更完整上下文时使用——',
+  'search_web 的检索摘要本身已可直接引用，只有摘要内容截断、或论断复杂需要完整上下文时',
+  '才需要调用本工具。书内片段与已经读页产出的别名不需要、也不能再次调用本工具。',
   '已经读取过的页面会直接返回此前抽取好的段落，不会重复下载。',
   '消耗读页预算（budgetRemaining.pageReads），额度耗尽后无法再调用。',
   '与 search_books / search_web 共享每轮最多 3 个调用的上限，三者合计计数。',
@@ -67,7 +67,6 @@ const READ_PAGE_DESCRIPTION = [
 const SUBMIT_ANSWER_DESCRIPTION = [
   '研究到此结束的唯一出口：不再检索，直接提交答案草稿并终止研究环。',
   'answerDraft 内联引用一律用 [[cite:src_N]] 标注，src_N 只能取自本轮之前工具结果中出现过的别名；',
-  'citable=false 的别名不可引用，只能作为线索、不得作为结论依据标注出处。',
   'coverage=complete 表示已能完整回答；coverage=partial 时必须填 limitations，',
   '如实说明还有哪些没查到、为什么——不得用足够充分的措辞掩盖未覆盖的部分。',
   'answerDraft 正文必须至少包含一条合法 [[cite:src_N]] 引用，complete 与 partial 都不例外；',
@@ -130,7 +129,7 @@ const READ_PAGE_TOOL: object = {
       properties: {
         alias: {
           type: 'string',
-          description: '要读取的网页摘要别名（citable=false 的 src_N），取自此前工具结果，例如 "src_3"',
+          description: '要读取的网页检索结果别名（src_N），取自此前工具结果，例如 "src_3"',
         },
       },
       required: ['alias'],

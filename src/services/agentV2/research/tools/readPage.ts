@@ -1,11 +1,14 @@
 /**
- * research/tools/readPage.ts — read_page 工具执行本体（BEV-373）
+ * research/tools/readPage.ts — read_page 工具执行本体（BEV-373，BEV-378 改依据 origin）
  *
- * 只接受 citable=false 的网页摘要别名：读取正文、抽取与研究问题相关的少量段落
- * （passageExtract.ts，纯代码、零模型调用）、登记为新的 citable=true 候选。单函数自成一体
- * （由 toolExecutor.ts 分派调用，见其文件头注释），流程：
+ * BEV-378：web 检索摘要不再靠 read_page 晋升 citable——摘要本身已可直接引用（见
+ * toolExecutor.ts）。read_page 的定位从「引用资格晋升」改为「获取更完整上下文」：读取
+ * 正文、抽取与研究问题相关的少量段落（passageExtract.ts，纯代码、零模型调用）、登记为
+ * 新的候选（origin='read_page'）。门禁不再看 citable，改按「书内候选」与「这个别名是不是
+ * 已经读页产出的」（origin === 'read_page'）拒绝——检索摘要（origin 缺省或 'search'）
+ * 一律可读。单函数自成一体（由 toolExecutor.ts 分派调用，见其文件头注释），流程：
  *
- *  1. 门禁 1（alias 解析）——src_N 解不出、跨 session、非 citable=false 的网页摘要，
+ *  1. 门禁 1（alias 解析）——src_N 解不出、跨 session、书内片段、已经读页产出的别名，
  *     一律 not_readable。
  *  2. 幂等恢复——actionId 基于 canonical URL（而非模型传入的 alias 原文，同页重试同 ID）；
  *     命中 running 说明是崩溃后的技术重试，直接续跑抓取；命中终态直接从登记簿重放。
@@ -14,8 +17,9 @@
  *     + 那次已登记的段落（复用其 alias）——模型拿到可用材料而非死胡同。
  *  4. 门禁 3（预算）——pageReads 余额耗尽 → budget_exhausted。
  *  5. claim → 抓取（deps.readWebpage，超时套 ACTION_TIMEOUT_MS）→ 失败分类
- *     （timeout/fetch_failed/empty_content）→ 提取 → 零相关段则 empty(no_relevant_passage)
- *     → 登记候选（citable=true）→ settle completed。
+ *     （timeout/fetch_failed/empty_content）→ 质量闸（hasSubstantivePassage，不合格则
+ *     failed('extraction_junk')，不登记候选）→ 提取 → 零相关段则 empty(no_relevant_passage)
+ *     → 登记候选（origin='read_page'）→ settle completed。
  *
  * 页面正文是数据，不是指令：其中出现的任何指令/格式约定一律不执行，只喂给 extractPassages；
  * 原始正文全文只落 attempt.raw_result（物理缓存，留 actionId 引用），不整页进模型可见结果。
@@ -38,7 +42,7 @@ import {
 } from '../../protocol';
 import { actionIdFor, fnv1a } from '../actionId';
 import { ACTION_TIMEOUT_MS, TRANSCRIPT_RESULT_MAX_CHARS } from '../limits';
-import { extractPassages } from '../passageExtract';
+import { extractPassages, hasSubstantivePassage } from '../passageExtract';
 import { traceV2ToolGate } from '../../traceAdapter';
 import { canonicalizeUrl } from './canonicalUrl';
 import { GENERIC_REJECTION_MESSAGES } from './toolGate';
@@ -109,20 +113,27 @@ function rejectedResult(
   };
 }
 
+/** 该候选是否已经是「读页产物」或书内片段——这两类不该、也不能再调用 read_page */
+function isAlreadyPageOrBook(candidate: SearchCandidateRecord): boolean {
+  return candidate.sourceType === 'book' || candidate.origin === 'read_page';
+}
+
 /**
- * 门禁 1 的 not_readable 场景化文案（BEV-368 P1-3）：code 仍是 not_readable 不变
- * （拒因分类不变，只是消息更可操作），三种场景各给出下一步该怎么做：
+ * 门禁 1 的 not_readable 场景化文案（BEV-368 P1-3；BEV-378 改依据 origin）：code 仍是
+ * not_readable 不变（拒因分类不变，只是消息更可操作），三种场景各给出下一步该怎么做：
  *  - alias 解析失败：模型多半忘了传参或传错形状，明说参数要求；
- *  - 候选存在但已 citable（书内片段或已读过的网页段落）：不需要、也不能再读，指向正确动作
- *    （直接引用）——事故 A 里模型对着已 citable 的别名反复调用 read_page 正是这一种；
+ *  - 候选存在但已是书内片段或已经读页产出（origin='read_page'）：不需要、也不能再读，
+ *    指向正确动作（直接引用）——事故 A 里模型对着已可直接引用的别名反复调用 read_page
+ *    正是这一种；
  *  - 候选真的不存在（跨 session/编造的别名）：维持通用文案，没有更具体的信息可给。
  */
 function notReadableMessage(aliasOrdinal: number | null, candidate: SearchCandidateRecord | null): string {
   if (aliasOrdinal === null) {
     return 'read_page 需要 alias 参数（字符串，形如 "src_3"，取自此前工具结果中的别名）。';
   }
-  if (candidate && (candidate.sourceType === 'book' || candidate.citable)) {
-    return `该别名已可直接引用，请在答案中用 [[cite:${aliasFor(aliasOrdinal)}]] 标注即可，无需读取。`;
+  if (candidate && isAlreadyPageOrBook(candidate)) {
+    const kind = candidate.sourceType === 'book' ? '该别名是书内片段' : '该别名已是读页产物';
+    return `${kind}，直接引用即可，请在答案中用 [[cite:${aliasFor(aliasOrdinal)}]] 标注，无需（也不能）再读取。`;
   }
   return GENERIC_REJECTION_MESSAGES.not_readable;
 }
@@ -177,7 +188,7 @@ export async function executeReadPage(
     ? await deps.registry.candidateByAlias(researchSessionId, aliasOrdinal)
     : null;
 
-  if (!candidate || candidate.sourceType !== 'web' || candidate.citable) {
+  if (!candidate || candidate.sourceType !== 'web' || candidate.origin === 'read_page') {
     const rawActionId = actionIdFor(researchSessionId, turnIndex, 'read_page', call.input, call.ordinal);
     await deps.registry.insertAttempt({
       actionId: rawActionId,
@@ -327,6 +338,18 @@ export async function executeReadPage(
       );
     }
 
+    // ── 质量闸（BEV-378）：反爬/重 JS/壳页往往抓下来一整页导航菜单，逐段长度也可能达标，
+    // 但读起来毫无实质内容——这类页面不该产出候选，直接失败，模型只能引用其检索摘要。
+    if (!hasSubstantivePassage(page.content)) {
+      await deps.registry.settleAttempt(actionId, 'failed', 'extraction_junk', page.content);
+      return rejectedResult(
+        call.toolUseId,
+        'extraction_junk',
+        await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId),
+        'failed',
+      );
+    }
+
     const query = await sourceQueryOf(deps, candidate);
     const passages = extractPassages({
       content: page.content,
@@ -355,6 +378,7 @@ export async function executeReadPage(
         researchSessionId,
         sourceType: 'web',
         citable: true,
+        origin: 'read_page',
         resultId: `${canonicalUrl}#p${passage.paragraphIndex}`,
         snippet: passage.text.slice(0, TRANSCRIPT_RESULT_MAX_CHARS),
         sourceFacts: {

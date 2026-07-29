@@ -75,7 +75,11 @@ function evidenceRecordFromCandidate(candidate: SearchCandidateRecord): Evidence
     candidateRef: candidate.candidateRef,
     payload: {
       quote: candidate.snippet.slice(0, FALLBACK_SUMMARY_CANDIDATE_SNIPPET_MAX_CHARS),
-      sourceFacts: candidate.sourceFacts,
+      // BEV-378：同 citationPromotion.ts 口径——web 候选把 origin 写进 sourceFacts，
+      // 供 renderAnswerV2.ts 标注「(来源页摘要)」。
+      sourceFacts: candidate.sourceType === 'web'
+        ? { ...candidate.sourceFacts, origin: candidate.origin ?? 'search' }
+        : candidate.sourceFacts,
       aliasOrdinal: candidate.aliasOrdinal,
     },
   };

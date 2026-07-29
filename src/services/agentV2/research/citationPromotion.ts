@@ -158,7 +158,13 @@ export async function validateAndPromoteCitations(
         candidateRef: candidate.candidateRef,
         payload: {
           quote: candidate.snippet,
-          sourceFacts: candidate.sourceFacts,
+          // BEV-378：web 候选把 origin 一并写进 sourceFacts——candidate.origin 本身不落
+          // Evidence（EvidenceV2Payload 没有独立字段），渲染层（renderAnswerV2.ts）靠
+          // sourceFacts.origin 判断这条出处是「检索摘要」还是「读页产物」。book 候选没有
+          // origin 概念，sourceFacts 原样透传。
+          sourceFacts: candidate.sourceType === 'web'
+            ? { ...candidate.sourceFacts, origin: candidate.origin ?? 'search' }
+            : candidate.sourceFacts,
           aliasOrdinal: candidate.aliasOrdinal,
         },
       });

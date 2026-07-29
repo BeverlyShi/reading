@@ -148,7 +148,9 @@ describe('validateAndPromoteCitations · 合法引用晋升', () => {
     const evidence = await registryStore.evidenceByCandidateRef(candidate.candidateRef);
     expect(evidence).not.toBeNull();
     expect(evidence?.payload.quote).toBe(candidate.snippet);
-    expect(evidence?.payload.sourceFacts).toEqual(candidate.sourceFacts);
+    // BEV-378：web 候选晋升时把 origin 一并写进 sourceFacts（渲染层判断出处诚实标注的依据）；
+    // seedCandidate 默认 sourceType 'web'，candidate.origin 未显式设置时按 'search' 语义处理。
+    expect(evidence?.payload.sourceFacts).toEqual({ ...candidate.sourceFacts, origin: candidate.origin ?? 'search' });
     expect(evidence?.payload.aliasOrdinal).toBe(candidate.aliasOrdinal);
     expect(evidence?.id).toBe(outcome.citations[0].evidenceId);
   });
