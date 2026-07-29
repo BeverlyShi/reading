@@ -316,6 +316,30 @@ async function runQuestion(
   }
 }
 
+// 题间停止：置位后当前题跑完即不再开下一题（不打断题中）。每次 run 开始时复位。
+let stopRequested = false;
+
+/**
+ * 真实代码版本：命令行跑批经 VITE_EVAL_CODE_VERSION 注入；应用内触发（面板/平台指令）
+ * 时该变量为空，从 preview_git_state 取 HEAD sha（dirty 时带后缀），都取不到才落 unknown。
+ */
+async function resolveCodeVersion(): Promise<string> {
+  const injected = import.meta.env.VITE_EVAL_CODE_VERSION;
+  if (injected) return injected;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const git = await invoke<{ headSha: string; dirty: boolean }>('preview_git_state');
+    if (git?.headSha) return git.headSha.slice(0, 12) + (git.dirty ? '-dirty' : '');
+  } catch {
+    // 非 Tauri 环境（单测等）
+  }
+  return 'unknown';
+}
+
+export function requestEvalStop(): void {
+  if (getEvalRunStatus().state === 'running') stopRequested = true;
+}
+
 export async function runInvestmentCoverageEvals(
   opts: InvestmentCoverageRunOpts = {},
 ): Promise<InvestmentCoverageQuestionResult[]> {
@@ -323,6 +347,7 @@ export async function runInvestmentCoverageEvals(
   if (getEvalRunStatus().state === 'running') {
     throw new Error('已有评测在运行中，请等当前批次结束');
   }
+  stopRequested = false;
   // 先占坑再做异步准备，堵住 resolveActiveQuestionSet 等待期间的二次触发。
   updateEvalRunStatus({ state: 'running', startedAt: new Date().toISOString(), rows: [] });
   try {
@@ -384,7 +409,7 @@ async function runInvestmentCoverageEvalsInner(
       topicName: INVESTMENT_TOPIC_NAME,
       runId,
       startedAt,
-      codeVersion: import.meta.env.VITE_EVAL_CODE_VERSION || 'unknown',
+      codeVersion: await resolveCodeVersion(),
       agentVersion,
       models: agentVersion === 'v2'
         ? {
@@ -420,6 +445,27 @@ async function runInvestmentCoverageEvalsInner(
   await runSequentiallyWithoutStopping<InvestmentCoverageQuestion, InvestmentCoverageQuestionResult>(
     questions,
     async question => {
+      if (stopRequested) {
+        patchEvalRunRow(question.id, { status: 'skipped', exitStatus: 'skipped' });
+        return {
+          id: question.id,
+          testPoint: [question.sourceMode, question.operation, question.trap ?? '正常'].join('·'),
+          question: question.question,
+          gradingFocus: question.gradingFocus,
+          status: 'skipped',
+          answer: '',
+          elapsedMs: 0,
+          phaseElapsedMs: { probe: 0, research: 0, answer: 0, review: 0 },
+          toolCalls: 0,
+          researchRounds: 0,
+          sourceCount: 0,
+          tokenUsage: { prompt: 0, completion: 0, total: 0 },
+          exitStatus: 'skipped',
+          exitReason: '手动停止：题间中止',
+          traceEventCount: 0,
+          evidence: [],
+        } satisfies InvestmentCoverageQuestionResult;
+      }
       console.log(`[Investment Coverage] ${question.id} ${question.sourceMode}·${question.operation}`);
       patchEvalRunRow(question.id, { status: 'running', startedAt: new Date().toISOString() });
       return runQuestion(

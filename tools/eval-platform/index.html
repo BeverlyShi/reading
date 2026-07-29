@@ -6,27 +6,41 @@
 <title>投资覆盖评测平台</title>
 <style>
   :root {
-    --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --border: #2a2f3a;
-    --fg: #d7dae0; --muted: #8b93a1; --accent: #4f8ef7;
-    --green: #3fb26f; --amber: #d9a13c; --red: #e05d5d;
+    --bg: #ffffff; --panel: #f6f7f9; --panel2: #eef0f3; --border: #e2e5ea;
+    --fg: #1f2430; --muted: #6b7280; --accent: #2563eb;
+    --green: #16a34a; --amber: #d97706; --red: #dc2626;
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 13px/1.5 -apple-system, "PingFang SC", sans-serif; background: var(--bg); color: var(--fg); }
-  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); z-index: 5; }
-  header h1 { font-size: 14px; margin: 0; }
-  #live { font-size: 12px; color: var(--muted); }
-  #live.running { color: var(--accent); }
+  header { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); z-index: 5; }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  #nav { display: flex; gap: 4px; }
+  .navbtn { background: none; color: var(--muted); border: 1px solid transparent; border-radius: 6px; padding: 5px 12px; cursor: pointer; font-size: 12px; }
+  .navbtn:hover { background: var(--panel); }
+  .navbtn.active { background: var(--panel2); color: var(--accent); border-color: var(--border); font-weight: 600; }
+  #envBadge { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--muted); }
+  .dot.on { background: var(--green); }
+  .dot.off { background: #c7ccd4; }
+  .dirty { color: var(--amber); border: 1px solid var(--amber); border-radius: 8px; padding: 0 6px; font-size: 11px; margin-left: 2px; }
+  #viewRoot { min-height: calc(100vh - 45px); }
   .layout { display: flex; min-height: calc(100vh - 45px); }
-  aside { width: 270px; flex: none; border-right: 1px solid var(--border); overflow-y: auto; max-height: calc(100vh - 45px); position: sticky; top: 45px; }
+  aside { width: 280px; flex: none; border-right: 1px solid var(--border); overflow-y: auto; max-height: calc(100vh - 45px); position: sticky; top: 45px; background: var(--bg); }
   .run-item { padding: 9px 12px; border-bottom: 1px solid var(--border); cursor: pointer; }
   .run-item:hover { background: var(--panel); }
-  .run-item.active { background: var(--panel2); border-left: 2px solid var(--accent); }
+  .run-item.active { background: var(--panel2); border-left: 3px solid var(--accent); }
   .run-item .t { font-family: ui-monospace, monospace; font-size: 12px; }
-  .run-item .s { color: var(--muted); font-size: 11px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .run-item .s { color: var(--muted); font-size: 11px; display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+  .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   main { flex: 1; min-width: 0; padding: 14px 18px 60px; }
+  #errBanner { padding: 0 18px; }
+  .eval-view { padding: 14px 18px 60px; max-width: 980px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
+  .cfg { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .cfg label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
   .tabs { display: flex; gap: 4px; margin: 10px 0; }
   .tabs button { background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 6px 6px 0 0; padding: 5px 14px; cursor: pointer; font-size: 12px; }
-  .tabs button.active { background: var(--panel2); border-bottom-color: var(--panel2); color: var(--accent); }
+  .tabs button.active { background: var(--bg); border-bottom-color: var(--bg); color: var(--accent); font-weight: 600; }
   .cards { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
   .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; min-width: 100px; }
   .card .v { font-size: 18px; font-weight: 600; }
@@ -47,35 +61,70 @@
   .dim .name { width: 120px; color: var(--muted); flex: none; }
   .bar { flex: 1; height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--accent); }
-  select, .btn { background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+  select, .btn { background: #fff; color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+  select:disabled, .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.danger { background: #fff; color: var(--red); border-color: var(--red); }
+  .btn.sm { padding: 3px 8px; font-size: 11px; }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
   .chip { border: 1px solid var(--border); border-radius: 12px; padding: 2px 10px; cursor: pointer; font-size: 11px; color: var(--muted); }
-  .chip.on { color: var(--accent); border-color: var(--accent); }
+  .chip.on { color: var(--accent); border-color: var(--accent); background: #eef2ff; }
   details.raw { margin-top: 2px; }
   details.raw pre { background: var(--panel2); padding: 6px; border-radius: 4px; overflow-x: auto; font-size: 11px; max-height: 260px; overflow-y: auto; }
   .empty { color: var(--muted); padding: 30px; text-align: center; }
   .delta-up { color: var(--green); } .delta-down { color: var(--red); }
   .quote { border-left: 2px solid var(--border); padding-left: 8px; margin: 4px 0; color: var(--muted); }
+  .banner { border-radius: 6px; padding: 8px 12px; margin: 8px 0; font-size: 12px; display: flex; align-items: center; gap: 8px; }
+  .banner.info { background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; }
+  .banner.warn { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+  .banner.err { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+  .banner.ok { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }
+  .prog-bar { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; margin: 8px 0 4px; }
+  .prog-fill { height: 100%; background: var(--accent); transition: width .3s; }
+  .q-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  .q-toolbar label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .q-list { display: flex; flex-direction: column; gap: 8px; }
+  .q-card { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: #fff; }
+  .q-card.editing { border-color: var(--accent); }
+  .q-head { display: flex; align-items: center; gap: 10px; }
+  .q-head .qid { flex: none; font-weight: 600; }
+  .q-head .tags { flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .q-head .q-preview { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  .q-edit { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 16px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
+  .q-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  .q-edit label.full { grid-column: 1 / -1; }
+  .q-edit input, .q-edit textarea, .q-edit select { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--fg); }
+  .q-edit textarea { resize: vertical; }
 </style>
 </head>
 <body>
 <header>
   <h1>投资覆盖评测平台</h1>
-  <span id="live">·</span>
+  <div id="nav"></div>
   <span style="flex:1"></span>
-  <span class="mut" id="dirHint"></span>
+  <span id="envBadge"></span>
 </header>
-<div class="layout">
-  <aside id="runList"><div class="empty">加载中…</div></aside>
-  <main id="main"><div class="empty">← 选择一个 run</div></main>
-</div>
+<div id="viewRoot"></div>
 <script>
 const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmtTs = iso => iso ? iso.replace('T', ' ').replace(/\.\d+Z$/, '').slice(5) : '—';
 const fmtS = ms => ms == null ? '—' : (ms / 1000).toFixed(1) + 's';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const SOURCE_MODES = ['单书', '跨书', '书网混合', '纯联网'];
+const OPERATIONS = ['事实定位', '概括归纳', '多跳推理', '比较对照', '论证评估', '综合建构'];
+const TRAPS = ['无答案', '来源矛盾', '错误前提', '强干扰', '时效失效', '概念假同义'];
 
 const state = {
+  view: 'eval',
+  agent: null, status: { state: 'idle', rows: [] },
+  questions: { missing: true, questions: [] },
+  selectedIds: new Set(), editingId: null, dirtyQuestions: false,
+  targetBranch: '', branchTouched: false, agentVersion: 'v2', skipJudge: false,
+  lastRunError: null,
+  // 结果视图（沿用原只读平台逻辑）
   runs: [], current: null, run: null, tab: 'overview',
   selQ: null, trace: null, traceQ: null, kinds: new Set(), compareFile: '',
 };
@@ -83,30 +132,412 @@ const state = {
 const DIM_MAX = { correctness: 25, completeness: 15, citationFaithfulness: 15, citationCoverage: 10,
   citationValidity: 5, citationPrecision: 5, answerability: 10, boundary: 5, sourceCompliance: 5, operationCompletion: 5 };
 
-async function api(path) { const r = await fetch(path); if (!r.ok) throw new Error((await r.json()).error || r.status); return r.json(); }
-
-// ── 运行中状态轮询 ──────────────────────────────────────────────
-async function pollStatus() {
-  try {
-    const s = await api('/api/status');
-    const el = $('#live');
-    if (s.state === 'running') {
-      const done = (s.rows || []).filter(r => !['pending', 'running'].includes(r.status)).length;
-      const cur = (s.rows || []).find(r => r.status === 'running');
-      el.textContent = `● 运行中 ${done}/${(s.rows || []).length}${cur ? ' · ' + cur.id : ''}`;
-      el.className = 'running';
-    } else {
-      el.textContent = s.state === 'error' ? '上次运行失败' : '空闲';
-      el.className = '';
-    }
-  } catch { $('#live').textContent = '·'; }
+async function api(path) { const r = await fetch(path); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || String(r.status)); return r.json(); }
+async function postJson(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
 }
-setInterval(pollStatus, 2000); pollStatus();
 
-// ── run 列表 ────────────────────────────────────────────────────
+// ── 顶栏：导航 + 执行环境徽标 ──────────────────────────────────────
+function renderNav() {
+  $('#nav').innerHTML = `
+    <button class="navbtn ${state.view === 'eval' ? 'active' : ''}" data-v="eval">评测</button>
+    <button class="navbtn ${state.view === 'results' ? 'active' : ''}" data-v="results">结果</button>`;
+  $$('#nav [data-v]').forEach(b => b.addEventListener('click', () => { state.view = b.dataset.v; renderApp(); }));
+}
+
+function renderEnvBadge() {
+  const el = $('#envBadge');
+  const agent = state.agent;
+  if (!agent || !agent.online) { el.innerHTML = `<span class="dot off"></span> app 未运行`; return; }
+  const h = agent.heartbeat || {};
+  el.innerHTML = `<span class="dot on"></span> ${esc(h.currentBranch || '(detached)')} @ ${esc((h.headSha || '').slice(0, 7))}${h.dirty ? '<span class="dirty">dirty</span>' : ''}`;
+}
+
+function renderApp() {
+  renderEnvBadge();
+  renderNav();
+  if (state.view === 'eval') renderEvalView();
+  else renderResultsView();
+}
+
+// ── 评测视图：运行配置 + 题目 + 进度 ────────────────────────────────
+function sortBranchesMainFirst(branches) {
+  return [...branches.filter(b => b.name === 'main'), ...branches.filter(b => b.name !== 'main')];
+}
+
+function computeStartDisabled() {
+  const agent = state.agent;
+  if (!agent || !agent.online) return true;
+  if (state.dirtyQuestions) return true;
+  if (state.questions.missing || state.questions.invalid) return true;
+  if (state.status?.state === 'running') return true;
+  const cmd = agent.command, ack = agent.ack;
+  if (cmd && cmd.action === 'start' && (!ack || ack.id !== cmd.id || ['received', 'switching', 'running'].includes(ack.state))) return true;
+  return false;
+}
+
+function renderEvalView() {
+  $('#viewRoot').innerHTML = `
+    <div class="eval-view">
+      <div id="configRow" class="panel"></div>
+      <div id="progressArea"></div>
+      <div id="questionsArea" class="panel"></div>
+    </div>`;
+  renderConfigRow();
+  renderProgress();
+  renderQuestionsArea();
+}
+
+function renderConfigRow() {
+  const el = $('#configRow');
+  if (!el) return;
+  const agent = state.agent;
+  const online = !!agent?.online;
+  const heartbeat = agent?.heartbeat;
+  const branches = heartbeat?.branches || [];
+  if (!state.branchTouched) {
+    const main = branches.find(b => b.name === 'main');
+    state.targetBranch = main ? 'main' : '';
+  }
+  const options = [`<option value="">保持当前（不切分支）${heartbeat?.currentBranch ? ' · 当前 ' + esc(heartbeat.currentBranch) : ''}</option>`]
+    .concat(sortBranchesMainFirst(branches).map(b =>
+      `<option value="${esc(b.name)}" ${state.targetBranch === b.name ? 'selected' : ''}>${esc(b.name)} — ${esc((b.subject || '').slice(0, 40))}</option>`));
+  const running = state.status?.state === 'running';
+  el.innerHTML = `
+    <div class="cfg">
+      <label>代码版本 <select id="branchSel" ${online ? '' : 'disabled'}>${options.join('')}</select></label>
+      <label>Agent <select id="agentSel">
+        <option value="v2" ${state.agentVersion === 'v2' ? 'selected' : ''}>v2</option>
+        <option value="legacy" ${state.agentVersion === 'legacy' ? 'selected' : ''}>legacy</option>
+      </select></label>
+      <label><input type="checkbox" id="skipJudgeCk" ${state.skipJudge ? 'checked' : ''}/> 免判官</label>
+      <button class="btn primary" id="startBtn" ${computeStartDisabled() ? 'disabled' : ''}>开始</button>
+      ${running ? '<button class="btn danger" id="stopBtn">停止</button>' : ''}
+    </div>`;
+  $('#branchSel').addEventListener('change', e => { state.branchTouched = true; state.targetBranch = e.target.value; });
+  $('#agentSel').addEventListener('change', e => { state.agentVersion = e.target.value; });
+  $('#skipJudgeCk').addEventListener('change', e => { state.skipJudge = e.target.checked; });
+  $('#startBtn').addEventListener('click', onStartClick);
+  $('#stopBtn')?.addEventListener('click', onStopClick);
+}
+
+function bannerHtml(kind, text) { return `<div class="banner ${kind}">${esc(text)}</div>`; }
+
+function computeCommandBanner() {
+  const agent = state.agent;
+  if (!agent) return '';
+  const cmd = agent.command, ack = agent.ack;
+  if (!cmd) return '';
+  if (!ack || ack.id !== cmd.id) {
+    const age = cmd.createdAt ? Date.now() - new Date(cmd.createdAt).getTime() : 0;
+    if (age > 8000) return bannerHtml('warn', 'app 未响应，请确认 app 正在运行');
+    return bannerHtml('info', '已下发，等待 app 响应…');
+  }
+  if (ack.state === 'switching') return bannerHtml('info', '切换代码中…（Rust 变更时需重编译，可能一两分钟）');
+  if (ack.state === 'error') return bannerHtml('err', ack.error || '执行失败');
+  if (cmd.action === 'stop' && ack.state === 'done' && state.status?.state === 'running') {
+    return bannerHtml('warn', '已请求停止：当前题跑完后停止');
+  }
+  return '';
+}
+
+function rowStatusCell(r) {
+  switch (r.status) {
+    case 'pending': return '<span class="mut">待跑</span>';
+    case 'running': return '<span class="warn">运行中</span>';
+    case 'ok': return r.passed === false ? '<span class="warn">未过</span>' : '<span class="ok">通过</span>';
+    case 'skipped': return '<span class="mut">跳过</span>';
+    default: return `<span class="err">${esc(r.status)}</span>`;
+  }
+}
+
+function renderProgress() {
+  const el = $('#progressArea');
+  if (!el) return;
+  const status = state.status || { state: 'idle', rows: [] };
+  let body = '';
+  if (status.state === 'running') {
+    const rows = status.rows || [];
+    const doneCount = rows.filter(r => !['pending', 'running'].includes(r.status)).length;
+    body = `
+      <div class="prog-bar"><div class="prog-fill" style="width:${rows.length ? (doneCount / rows.length * 100) : 0}%"></div></div>
+      <div class="mut">进度 ${doneCount}/${rows.length}</div>
+      <table><thead><tr><th>题号</th><th>测试点</th><th>状态</th><th>得分</th><th>耗时</th></tr></thead>
+      <tbody>${rows.map(r => `<tr><td class="mono">${esc(r.id)}</td><td>${esc(r.testPoint)}</td><td>${rowStatusCell(r)}</td>
+        <td class="mono">${r.score ?? '—'}</td><td class="mono">${fmtS(r.elapsedMs)}</td></tr>`).join('')}</tbody></table>`;
+  } else if (status.state === 'error' && status.error) {
+    body = bannerHtml('err', status.error);
+  }
+  el.innerHTML = computeCommandBanner() + body;
+}
+
+async function onStartClick() {
+  if (state.dirtyQuestions) { alert('题目集有未保存改动，请先保存或撤销。'); return; }
+  const questionIds = [...state.selectedIds];
+  if (!questionIds.length) { alert('请至少选择一题。'); return; }
+  const heartbeat = state.agent?.heartbeat;
+  const target = state.targetBranch || null;
+  if (target && target !== heartbeat?.currentBranch) {
+    if (!confirm(`将把 app 切到 ${target} 分支（会触发重载，Rust 变更需重编译）。继续？`)) return;
+  }
+  try {
+    await postJson('/api/command', {
+      action: 'start',
+      params: { questionIds, agent: state.agentVersion, skipJudge: state.skipJudge, targetBranch: target },
+    });
+    state.lastRunError = null;
+    await pollAgent();
+  } catch (e) {
+    alert(`下发失败：${e.message}`);
+  }
+}
+
+async function onStopClick() {
+  try {
+    await postJson('/api/command', { action: 'stop' });
+    await pollAgent();
+  } catch (e) {
+    alert(`下发失败：${e.message}`);
+  }
+}
+
+// ── 题目区：勾选 + 在线编辑 ─────────────────────────────────────────
+function allSelected(list) { return list.length > 0 && list.every(q => state.selectedIds.has(q.id)); }
+
+function updateSaveButtonHint() {
+  const badge = $('#dirtyBadge');
+  if (badge) badge.style.display = state.dirtyQuestions ? '' : 'none';
+  const startBtn = $('#startBtn');
+  if (startBtn) startBtn.disabled = computeStartDisabled();
+}
+
+function renderQuestionsArea() {
+  const el = $('#questionsArea');
+  if (!el) return;
+  const q = state.questions;
+  if (q.missing) {
+    el.innerHTML = `
+      <p>未找到题目集 override 文件（<span class="mono">question-set.override.json</span>），当前使用内置题目集。</p>
+      <button class="btn primary" id="exportQBtn">从 app 导出内置题目集</button>
+      <div id="exportHint" class="mut" style="margin-top:8px"></div>`;
+    $('#exportQBtn').addEventListener('click', onExportQuestions);
+    return;
+  }
+  if (q.invalid) {
+    el.innerHTML = `<div class="banner err">题目集非法：${esc(q.invalid)}</div>`;
+    return;
+  }
+  const list = q.questions;
+  el.innerHTML = `
+    <div class="q-toolbar">
+      <label><input type="checkbox" id="selAll" ${allSelected(list) ? 'checked' : ''}/> 全选</label>
+      <span class="mut">${state.selectedIds.size}/${list.length} 已选</span>
+      <span style="flex:1"></span>
+      <span class="warn" id="dirtyBadge" style="display:${state.dirtyQuestions ? '' : 'none'}">有未保存改动</span>
+      <button class="btn" id="addQBtn">新增题目</button>
+      <button class="btn primary" id="saveQBtn">保存题目集</button>
+    </div>
+    <div id="saveErr"></div>
+    <div class="q-list">${list.map(renderQuestionRow).join('') || '<div class="empty">暂无题目</div>'}</div>`;
+  wireQuestionsEvents();
+}
+
+function renderQuestionRow(qu) {
+  const editing = state.editingId === qu.id;
+  const checked = state.selectedIds.has(qu.id);
+  const tags = [qu.sourceMode, qu.operation, qu.trap].filter(Boolean).map(esc).join(' · ');
+  const preview = (qu.question || '').slice(0, 60) + ((qu.question || '').length > 60 ? '…' : '');
+  return `<div class="q-card ${editing ? 'editing' : ''}">
+    <div class="q-head">
+      <input type="checkbox" class="qsel" data-id="${esc(qu.id)}" ${checked ? 'checked' : ''}/>
+      <span class="mono qid">${esc(qu.id)}</span>
+      <span class="tags">${tags}</span>
+      <span class="q-preview">${esc(preview)}</span>
+      <button class="btn sm" data-edit="${esc(qu.id)}">${editing ? '收起' : '编辑'}</button>
+    </div>
+    ${editing ? renderQuestionEditForm(qu) : ''}
+  </div>`;
+}
+
+function renderQuestionEditForm(qu) {
+  return `<div class="q-edit">
+    <label class="full">题号 id<input data-f="id" value="${esc(qu.id)}"/></label>
+    <label class="full">题面 question<textarea data-f="question" rows="3">${esc(qu.question)}</textarea></label>
+    <label class="full">判分重点 gradingFocus<textarea data-f="gradingFocus" rows="2">${esc(qu.gradingFocus)}</textarea></label>
+    <label>来源模式 sourceMode<select data-f="sourceMode">${SOURCE_MODES.map(m => `<option value="${esc(m)}" ${qu.sourceMode === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+    <label>认知操作 operation<select data-f="operation">${OPERATIONS.map(m => `<option value="${esc(m)}" ${qu.operation === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+    <label>陷阱 trap<select data-f="trap"><option value="">（无）</option>${TRAPS.map(m => `<option value="${esc(m)}" ${qu.trap === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+    <label>锚定书籍 focusTitle<input data-f="focusTitle" value="${esc(qu.focusTitle || '')}"/></label>
+    <label>陷阱核查 trapCheck<input data-f="trapCheck" value="${esc(qu.trapCheck || '')}"/></label>
+    <label><input type="checkbox" data-f="needsWeb" ${qu.needsWeb ? 'checked' : ''}/> needsWeb（需要联网）</label>
+    <div class="full"><button class="btn danger sm" data-del="${esc(qu.id)}">删除本题</button></div>
+  </div>`;
+}
+
+function wireQuestionsEvents() {
+  const list = state.questions.questions;
+  $('#selAll')?.addEventListener('change', e => {
+    if (e.target.checked) list.forEach(item => state.selectedIds.add(item.id));
+    else state.selectedIds.clear();
+    renderQuestionsArea();
+  });
+  $('#addQBtn')?.addEventListener('click', () => {
+    const newId = `Q-NEW-${Date.now().toString(36).toUpperCase()}`;
+    list.push({ id: newId, question: '', gradingFocus: '', sourceMode: SOURCE_MODES[0], operation: OPERATIONS[0] });
+    state.selectedIds.add(newId);
+    state.editingId = newId;
+    state.dirtyQuestions = true;
+    renderQuestionsArea();
+  });
+  $('#saveQBtn')?.addEventListener('click', onSaveQuestions);
+  $$('.qsel').forEach(cb => cb.addEventListener('change', e => {
+    const id = e.target.dataset.id;
+    e.target.checked ? state.selectedIds.add(id) : state.selectedIds.delete(id);
+    renderQuestionsArea();
+  }));
+  $$('[data-edit]').forEach(btn => btn.addEventListener('click', e => {
+    const id = e.target.dataset.edit;
+    state.editingId = state.editingId === id ? null : id;
+    renderQuestionsArea();
+  }));
+  if (state.editingId) {
+    const qu = list.find(x => x.id === state.editingId);
+    if (qu) wireEditForm(qu);
+  }
+}
+
+function wireEditForm(qu) {
+  const card = $('.q-card.editing');
+  if (!card) return;
+  card.querySelectorAll('[data-f]').forEach(elField => {
+    const field = elField.dataset.f;
+    const isCheckbox = elField.type === 'checkbox';
+    const evt = (elField.tagName === 'SELECT' || isCheckbox) ? 'change' : 'input';
+    elField.addEventListener(evt, () => {
+      const val = isCheckbox ? elField.checked : elField.value;
+      if (field === 'id') {
+        const oldId = qu.id;
+        if (state.selectedIds.has(oldId)) { state.selectedIds.delete(oldId); state.selectedIds.add(val); }
+        qu.id = val;
+        state.editingId = val;
+      } else if (['trap', 'focusTitle', 'trapCheck'].includes(field) && (val === '' || val === false)) {
+        delete qu[field];
+      } else {
+        qu[field] = val;
+      }
+      state.dirtyQuestions = true;
+      if (evt === 'change') renderQuestionsArea();
+      else updateSaveButtonHint();
+    });
+  });
+  card.querySelector('[data-del]')?.addEventListener('click', () => {
+    const id = qu.id;
+    state.questions.questions = state.questions.questions.filter(x => x.id !== id);
+    state.selectedIds.delete(id);
+    if (state.editingId === id) state.editingId = null;
+    state.dirtyQuestions = true;
+    renderQuestionsArea();
+  });
+}
+
+async function onSaveQuestions() {
+  try {
+    const res = await postJson('/api/questions', { questions: state.questions.questions });
+    state.dirtyQuestions = false;
+    $('#saveErr').innerHTML = `<div class="banner ok">已保存 ${res.saved} 题</div>`;
+    updateSaveButtonHint();
+  } catch (e) {
+    $('#saveErr').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
+  }
+}
+
+async function waitForAck(id, timeoutMs) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const agent = await api('/api/agent');
+    if (agent.ack?.id === id) {
+      if (agent.ack.state === 'done') return;
+      if (agent.ack.state === 'error') throw new Error(agent.ack.error || '执行失败');
+    }
+    await sleep(500);
+  }
+  throw new Error('等待 app 响应超时（app 是否在运行？）');
+}
+
+async function onExportQuestions() {
+  const hint = $('#exportHint');
+  try {
+    hint.textContent = '已下发导出指令，等待 app 响应…';
+    const res = await postJson('/api/command', { action: 'export-questions' });
+    await waitForAck(res.id, 15000);
+    state.questions = await api('/api/questions');
+    state.selectedIds = new Set((state.questions.questions || []).map(q => q.id));
+    renderQuestionsArea();
+  } catch (e) {
+    hint.innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
+  }
+}
+
+// ── 轮询：心跳/指令回执 + 运行状态；完成后自动跳转结果视图 ────────────
+let prevStatusState = null;
+
+async function pollAgent() {
+  try { state.agent = await api('/api/agent'); } catch { state.agent = { online: false, heartbeat: null, ack: null, command: null }; }
+  renderEnvBadge();
+  if (state.view === 'eval') { renderConfigRow(); renderProgress(); }
+}
+
+async function onRunFinished(s) {
+  if (s.state === 'error') state.lastRunError = s.error || '运行失败';
+  let runs = [];
+  try { runs = await api('/api/runs'); } catch { /* 忽略，留在当前视图 */ }
+  state.runs = runs;
+  if (runs.length) {
+    state.view = 'results';
+    renderApp();
+    await selectRun(runs[0].file);
+  }
+}
+
+async function pollStatus() {
+  let s;
+  try { s = await api('/api/status'); } catch { s = { state: 'idle', rows: [] }; }
+  const transitioned = prevStatusState === 'running' && (s.state === 'done' || s.state === 'error');
+  state.status = s;
+  prevStatusState = s.state;
+  if (transitioned) {
+    await onRunFinished(s);
+  } else if (state.view === 'eval') {
+    renderProgress();
+  }
+}
+
+// ── 结果视图（沿用原只读平台：run 列表 / 总览 / Trace / 对比） ────────
+function renderResultsView() {
+  $('#viewRoot').innerHTML = `
+    <div class="layout">
+      <aside id="runList"><div class="empty">加载中…</div></aside>
+      <div class="main-col">
+        <div id="errBanner"></div>
+        <main id="main">${state.run ? '' : '<div class="empty">← 选择一个 run</div>'}</main>
+      </div>
+    </div>`;
+  if (state.lastRunError) {
+    $('#errBanner').innerHTML = `<div class="banner err">上次运行失败：${esc(state.lastRunError)}
+      <button class="btn sm" id="dismissErr" style="margin-left:auto">关闭</button></div>`;
+    $('#dismissErr').addEventListener('click', () => { state.lastRunError = null; $('#errBanner').innerHTML = ''; });
+  }
+  loadRuns();
+  if (state.run) render();
+}
+
 async function loadRuns() {
   state.runs = await api('/api/runs');
   const el = $('#runList');
+  if (!el) return;
   if (!state.runs.length) { el.innerHTML = '<div class="empty">还没有 run 文件</div>'; return; }
   el.innerHTML = state.runs.map(r => {
     const sm = r.summary;
@@ -115,7 +546,7 @@ async function loadRuns() {
       <div class="s">
         <span>${r.questionCount}题</span>
         ${sm ? `<span>均分 ${sm.normalAverage ?? '—'}</span><span>过 ${sm.normalPassed}/${sm.normalTotal}</span>` : '<span>未完成/无判分</span>'}
-        <span>${esc((r.meta?.codeVersion || '').slice(0, 8))}</span>
+        <span class="mono">${esc((r.meta?.codeVersion || '').slice(0, 8))}</span>
       </div></div>`;
   }).join('');
   el.querySelectorAll('.run-item').forEach(item =>
@@ -128,7 +559,6 @@ async function selectRun(file) {
   loadRuns(); render();
 }
 
-// ── 主区渲染 ────────────────────────────────────────────────────
 function render() {
   const run = state.run;
   if (!run) return;
@@ -301,7 +731,21 @@ async function renderCompare() {
     <table><thead><tr><th>题号</th><th>测试点</th><th>A 分</th><th>B 分</th><th>Δ</th><th>耗时</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-loadRuns();
+// ── 启动 ────────────────────────────────────────────────────────
+async function boot() {
+  try {
+    state.questions = await api('/api/questions');
+  } catch {
+    state.questions = { missing: true, questions: [] };
+  }
+  state.selectedIds = new Set((state.questions.questions || []).map(q => q.id));
+  await pollAgent();
+  try { state.status = await api('/api/status'); prevStatusState = state.status.state; } catch { /* idle 兜底 */ }
+  renderApp();
+  setInterval(() => { void pollAgent(); }, 2000);
+  setInterval(() => { void pollStatus(); }, 2000);
+}
+boot();
 </script>
 </body>
 </html>

@@ -1,18 +1,25 @@
 #!/usr/bin/env node
 /**
- * 投资覆盖评测平台——本地只读服务（零依赖）。
+ * 投资覆盖评测平台——本地主控服务（零依赖）。
  *
- * 定位：读 app 已落盘的评测数据做展示与分析，不写任何数据、不要求 app 改造上报。
- * 数据源（均在 AppData/dev-logs 下）：
+ * 定位：读 app 已落盘的评测数据做展示与分析；同时作为 app 的主控端——写指令文件
+ * 让 dev 态的 app（evalCommandWatcher.ts）执行跑批/停止/导出题目/在线编辑题目集，
+ * 不直接触碰 app 的运行时状态，全部通过文件通道联动。
+ * 数据源与指令通道（均在 AppData/dev-logs 下）：
  *  - investment-coverage-evals/investment-coverage-*.json  run 文件（每题结果+判分）
  *  - investment-coverage-evals/run-status.json             进行中批次的轻量进度
+ *  - investment-coverage-evals/question-set.override.json  题目集（存在即完整替换内置集）
+ *  - investment-coverage-evals/eval-command.json           平台→app 指令（start/stop/export-questions）
+ *  - investment-coverage-evals/eval-command-ack.json        app→平台 指令回执
+ *  - investment-coverage-evals/app-heartbeat.json           app 心跳（在线/当前分支/dirty/分支列表）
  *  - chat-trace/chat-trace-*.ndjson                        trace 事件（runId/questionId 关联）
  *
  * 启动：pnpm eval:platform（端口 1424，EVAL_PLATFORM_PORT 可覆盖；
  *       日志目录默认 macOS AppData，EVAL_LOGS_DIR 可覆盖）。
  */
 import { createServer } from 'node:http';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +33,44 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 /** run 文件名白名单：仅允许既定前缀+安全字符，杜绝路径穿越。 */
 const RUN_FILE_RE = /^investment-coverage-[\w.-]+\.json$/;
+
+const SOURCE_MODES = ['单书', '跨书', '书网混合', '纯联网'];
+const OPERATIONS = ['事实定位', '概括归纳', '多跳推理', '比较对照', '论证评估', '综合建构'];
+const TRAPS = ['无答案', '来源矛盾', '错误前提', '强干扰', '时效失效', '概念假同义'];
+
+/** 与 app 侧 investmentQuestionOverride.ts 同一套校验规则，双端各自把关。 */
+function validateQuestions(parsed) {
+  if (!Array.isArray(parsed) || parsed.length === 0) throw new Error('题目集须为非空数组');
+  parsed.forEach((q, i) => {
+    const at = `第 ${i + 1} 题`;
+    if (typeof q !== 'object' || q === null) throw new Error(`${at}不是对象`);
+    for (const key of ['id', 'question', 'gradingFocus']) {
+      if (typeof q[key] !== 'string' || !q[key].trim()) throw new Error(`${at}缺少字符串字段 ${key}`);
+    }
+    if (!SOURCE_MODES.includes(q.sourceMode)) throw new Error(`${at} sourceMode 非法`);
+    if (!OPERATIONS.includes(q.operation)) throw new Error(`${at} operation 非法`);
+    if (q.trap !== undefined && !TRAPS.includes(q.trap)) throw new Error(`${at} trap 非法`);
+    if (q.needsWeb !== undefined && typeof q.needsWeb !== 'boolean') throw new Error(`${at} needsWeb 须为布尔`);
+  });
+  if (new Set(parsed.map(q => q.id)).size !== parsed.length) throw new Error('存在重复题号 id');
+}
+
+async function readBody(req) {
+  let raw = '';
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > 2_000_000) throw new Error('请求体过大');
+  }
+  return raw ? JSON.parse(raw) : {};
+}
+
+async function readJsonFile(path) {
+  try {
+    return JSON.parse(await readFile(path, 'utf8'));
+  } catch {
+    return null;
+  }
+}
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -116,6 +161,65 @@ const server = createServer(async (req, res) => {
       }
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       res.end(text);
+      return;
+    }
+    if (url.pathname === '/api/agent') {
+      // 执行环境聚合：心跳（app 是否在线、当前分支）+ 指令回执 + 待处理指令。
+      const [heartbeat, ack, command] = await Promise.all([
+        readJsonFile(join(EVALS_DIR, 'app-heartbeat.json')),
+        readJsonFile(join(EVALS_DIR, 'eval-command-ack.json')),
+        readJsonFile(join(EVALS_DIR, 'eval-command.json')),
+      ]);
+      const online = !!heartbeat?.at && Date.now() - new Date(heartbeat.at).getTime() < 8000;
+      sendJson(res, 200, { online, heartbeat, ack, command });
+      return;
+    }
+    if (url.pathname === '/api/command' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!['start', 'stop', 'export-questions'].includes(body.action)) {
+        sendJson(res, 400, { error: '非法 action' });
+        return;
+      }
+      const command = {
+        id: randomUUID(),
+        action: body.action,
+        createdAt: new Date().toISOString(),
+        ...(body.params ? { params: body.params } : {}),
+      };
+      await mkdir(EVALS_DIR, { recursive: true }).catch(() => {});
+      await writeFile(join(EVALS_DIR, 'eval-command.json'), JSON.stringify(command, null, 2));
+      sendJson(res, 200, { id: command.id });
+      return;
+    }
+    if (url.pathname === '/api/questions' && req.method === 'GET') {
+      const text = await readFile(join(EVALS_DIR, 'question-set.override.json'), 'utf8').catch(() => null);
+      if (text === null) {
+        sendJson(res, 200, { missing: true, questions: [] });
+        return;
+      }
+      try {
+        const questions = JSON.parse(text);
+        validateQuestions(questions);
+        sendJson(res, 200, { missing: false, questions });
+      } catch (error) {
+        sendJson(res, 200, { missing: false, questions: [], invalid: error.message });
+      }
+      return;
+    }
+    if (url.pathname === '/api/questions' && req.method === 'POST') {
+      const body = await readBody(req);
+      try {
+        validateQuestions(body.questions);
+      } catch (error) {
+        sendJson(res, 400, { error: error.message });
+        return;
+      }
+      await mkdir(EVALS_DIR, { recursive: true }).catch(() => {});
+      await writeFile(
+        join(EVALS_DIR, 'question-set.override.json'),
+        JSON.stringify(body.questions, null, 2),
+      );
+      sendJson(res, 200, { saved: body.questions.length });
       return;
     }
     if (url.pathname === '/api/status') {
