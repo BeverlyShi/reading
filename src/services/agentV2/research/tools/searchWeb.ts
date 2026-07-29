@@ -13,7 +13,7 @@ import { webResultRef } from './resultRef';
 
 export interface WebSearchDeps {
   webSearch: (
-    query: string, opts?: { freshness?: SearchAction['freshness'] },
+    query: string, opts?: { freshness?: SearchAction['freshness']; topic?: SearchAction['topic'] },
   ) => Promise<{
     results: WebSearchResult[];
     isWeakHit: boolean;
@@ -61,10 +61,10 @@ export async function searchWeb(
   deps: Partial<WebSearchDeps> = {},
 ): Promise<WebSearchOutcome> {
   const run = deps.webSearch ?? webSearch;
-  const { results, unavailable, isWeakHit, traceMeta } = await run(
-    action.query,
-    action.freshness ? { freshness: action.freshness } : undefined,
-  );
+  const opts = (action.freshness || action.topic)
+    ? { ...(action.freshness ? { freshness: action.freshness } : {}), ...(action.topic ? { topic: action.topic } : {}) }
+    : undefined;
+  const { results, unavailable, isWeakHit, traceMeta } = await run(action.query, opts);
   // BEV-366：细粒度联网检索 trace，口径与 V1 aiChatTools 一致
   if (traceMeta) {
     traceWebSearch({ query: action.query, ...traceMeta });

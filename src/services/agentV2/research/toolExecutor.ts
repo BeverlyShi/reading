@@ -159,6 +159,14 @@ function validFreshness(value: unknown): SearchAction['freshness'] {
     : undefined;
 }
 
+const TOPIC_VALUES = new Set(['general', 'news', 'finance']);
+
+function validTopic(value: unknown): SearchAction['topic'] {
+  return typeof value === 'string' && TOPIC_VALUES.has(value)
+    ? (value as SearchAction['topic'])
+    : undefined;
+}
+
 /** 薄包装：保留旧调用点签名（deps, sessionId），委托给 tools/toolResultView.ts 的共享实现 */
 async function currentBudgetRemaining(
   deps: ToolExecutorDeps,
@@ -267,6 +275,7 @@ interface ExecuteEntry {
   tool: 'search_books' | 'search_web';
   query: string;
   freshness?: SearchAction['freshness'];
+  topic?: SearchAction['topic'];
   resolvedTargetIds: string[];
 }
 
@@ -324,6 +333,7 @@ async function runExecuteEntry(
           source: 'web',
           query: entry.query,
           ...(entry.freshness ? { freshness: entry.freshness } : {}),
+          ...(entry.topic ? { topic: entry.topic } : {}),
         };
         return deps.searchWeb(action);
       },
@@ -563,6 +573,7 @@ export async function executeSearchTurn(
           tool: call.tool,
           query,
           freshness: validFreshness(call.input.freshness),
+          topic: validTopic(call.input.topic),
           resolvedTargetIds: idsFromStoredRefs(existing.targetRefs),
         });
       } else {
@@ -638,6 +649,7 @@ export async function executeSearchTurn(
       tool: call.tool,
       query,
       freshness: validFreshness(call.input.freshness),
+      topic: validTopic(call.input.topic),
       resolvedTargetIds: verdict.resolvedTargetIds,
     });
   }

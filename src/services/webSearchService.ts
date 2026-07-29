@@ -27,6 +27,7 @@ export interface WebSearchTraceMeta {
   unavailable: boolean;
   freshness?: string;
   retriedWithoutFreshness?: boolean;
+  topic?: string;
 }
 
 /** URL 标准化：去 fragment、去常见 tracking 参数 */
@@ -83,7 +84,7 @@ function normalizeBochaResult(item: any): WebSearchResult {
 }
 
 /** 使用 Tavily 进行搜索（直连 https://api.tavily.com） */
-async function searchTavily(query: string, freshness?: string): Promise<WebSearchResult[]> {
+async function searchTavily(query: string, freshness?: string, topic?: string): Promise<WebSearchResult[]> {
   try {
     const key = await getKeychainKey('tavily', 'tavily_api_key');
     if (!key) {
@@ -95,6 +96,8 @@ async function searchTavily(query: string, freshness?: string): Promise<WebSearc
     const body: any = { query, max_results: 8 };
     // Tavily time_range 合法值就是 day/week/month/year，直接透传（'1d' 等写法会被 400 拒绝）
     if (freshness) body.time_range = freshness;
+    // Tavily topic: general/news/finance，finance 返回权威行情源
+    if (topic) body.topic = topic;
 
     const res = await appFetch(url, {
       method: 'POST',
@@ -231,7 +234,7 @@ export async function isWebSearchAvailable(): Promise<boolean> {
  */
 export async function webSearch(
   query: string,
-  opts?: { freshness?: 'day' | 'week' | 'month' | 'year' },
+  opts?: { freshness?: 'day' | 'week' | 'month' | 'year'; topic?: 'general' | 'news' | 'finance' },
 ): Promise<{
   results: WebSearchResult[];
   isWeakHit: boolean;
@@ -241,10 +244,15 @@ export async function webSearch(
   if (!query.trim()) return { results: [], isWeakHit: true, unavailable: false };
 
   const lang = detectQueryLang(query);
-  // 语言路由：中文→博查主 + Tavily fallback；英文/其他→Tavily 主 + 博查 fallback
+  // 语言路由：中文→博查主 + Tavily fallback；英文/其他→Tavily 主 + 博查 fallback。
+  // topic='finance' 覆盖该默认路由——博查没有行情领域参数，中文行情题走博查正是
+  // 矛盾行情数据的来源，finance 一律 Tavily 主。
+  const forceTavilyPrimary = opts?.topic === 'finance';
+  const tavilyPrimary = lang !== 'zh' || forceTavilyPrimary;
+  const callTavily = (q: string, freshness?: string) => searchTavily(q, freshness, opts?.topic);
   const runChain = async (freshness?: string): Promise<{ results: WebSearchResult[]; fallbackTriggered: boolean }> => {
-    const primary = lang === 'zh' ? searchBocha : searchTavily;
-    const secondary = lang === 'zh' ? searchTavily : searchBocha;
+    const primary = tavilyPrimary ? callTavily : searchBocha;
+    const secondary = tavilyPrimary ? searchBocha : callTavily;
     let chainResults = await primary(query, freshness);
     let fb = false;
     if (chainResults.length === 0) {
@@ -268,7 +276,7 @@ export async function webSearch(
   }
 
   let unavailable = false;
-  let primaryProvider: 'tavily' | 'bocha' | 'unavailable' = lang === 'zh' ? 'bocha' : 'tavily';
+  let primaryProvider: 'tavily' | 'bocha' | 'unavailable' = tavilyPrimary ? 'tavily' : 'bocha';
   if (results.length === 0) {
     unavailable = true;
     primaryProvider = 'unavailable';
@@ -291,6 +299,7 @@ export async function webSearch(
     unavailable,
     freshness: opts?.freshness,
     retriedWithoutFreshness: retriedWithoutFreshness || undefined,
+    topic: opts?.topic,
   };
 
   return { results: ranked, isWeakHit, unavailable, traceMeta };

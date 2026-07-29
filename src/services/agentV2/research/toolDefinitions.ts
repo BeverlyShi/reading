@@ -35,6 +35,8 @@ const BEGIN_RESEARCH_DESCRIPTION = [
   '鼓励在同一轮附带 1～3 个最关键的检索调用（search_books / search_web）：',
   '按"当前缺什么独立证据"组织检索，不要把问题句子里的每个名词都机械拆成一次检索；',
   '简单的单跳问题默认只发起 1 个检索调用。',
+  '只要首个证据缺口的检索方向已经明确——无论是书内还是联网——就应当在本轮同时附带首批',
+  '检索调用，不要留给研究环下一轮再发起。',
   '首轮只发起首批最关键的证据缺口，不要预测总共需要几轮、也不要穷举所有可能的子问题——',
   '后续缺口留给研究环在下一轮再发起。',
 ].join('');
@@ -47,6 +49,7 @@ const SEARCH_BOOKS_DESCRIPTION = [
 const SEARCH_WEB_DESCRIPTION = [
   '联网检索，取回与查询相关的网页结果。',
   '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
+  '行情/股价/财务数据类查询必须带 topic=finance，以获得权威行情源。',
 ].join('');
 
 const READ_PAGE_DESCRIPTION = [
@@ -102,6 +105,11 @@ const SEARCH_WEB_TOOL: object = {
           type: 'string',
           enum: ['day', 'week', 'month', 'year'],
           description: '时效性过滤（可选）',
+        },
+        topic: {
+          type: 'string',
+          enum: ['general', 'news', 'finance'],
+          description: '结果领域（可选）。股价/行情/财务数据类问题必须用 finance；时事新闻用 news；其余省略或 general',
         },
       },
       required: ['query'],

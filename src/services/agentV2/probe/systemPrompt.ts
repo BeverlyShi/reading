@@ -86,4 +86,5 @@ task.pendingDecision 表示用户刚在决策卡上做出选择，该选择是�
 - 歧义与"用户禁止检索"同时成立 → 先澄清，request_clarification 优先于 report_restricted
 - 单本书的概念性问题 → begin_research，同轮附带 1 个 search_books
 - 比较两本书的观点 → begin_research，同轮附带 2 个 search_books（每本书各一个查询）
-- 比较两本书，且用户还要求近期的外部批评意见 → 再追加 1 个 search_web`;
+- 比较两本书，且用户还要求近期的外部批评意见 → 再追加 1 个 search_web
+- 需要最新外部信息的事实型问题（股价、行情、新闻、近期数据）→ begin_research，同轮附带 1 个 search_web，无需 search_books`;
