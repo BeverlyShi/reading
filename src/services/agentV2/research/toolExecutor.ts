@@ -159,6 +159,14 @@ function validFreshness(value: unknown): SearchAction['freshness'] {
     : undefined;
 }
 
+const TOPIC_VALUES = new Set(['general', 'news', 'finance']);
+
+function validTopic(value: unknown): SearchAction['topic'] {
+  return typeof value === 'string' && TOPIC_VALUES.has(value)
+    ? (value as SearchAction['topic'])
+    : undefined;
+}
+
 /** 薄包装：保留旧调用点签名（deps, sessionId），委托给 tools/toolResultView.ts 的共享实现 */
 async function currentBudgetRemaining(
   deps: ToolExecutorDeps,
@@ -267,6 +275,7 @@ interface ExecuteEntry {
   tool: 'search_books' | 'search_web';
   query: string;
   freshness?: SearchAction['freshness'];
+  topic?: SearchAction['topic'];
   resolvedTargetIds: string[];
 }
 
@@ -324,6 +333,7 @@ async function runExecuteEntry(
           source: 'web',
           query: entry.query,
           ...(entry.freshness ? { freshness: entry.freshness } : {}),
+          ...(entry.topic ? { topic: entry.topic } : {}),
         };
         return deps.searchWeb(action);
       },
@@ -365,9 +375,12 @@ async function runExecuteEntry(
         continue;
       }
       const candidateRef = `cand_${fnv1a(`${entry.actionId}|${result.resultRef}`)}`;
-      // web 摘要强制 citable=false：摘要没读原文，引用资格留给 read_page 晋升后再谈
-      // （BEV-373/后续）。book 侧沿用底层判定——有 CFI 才 true，不再覆盖。
-      const citable = result.source === 'web' ? false : result.citable;
+      // BEV-378：web 摘要不再强制 citable=false——反爬/重 JS 行情页 read_page 必败，靠
+      // read_page 晋升引用资格会造成「答案在 snippet 里却永远凑不出合法引用」的死锁
+      // （见 tools/searchWeb.ts toResult：url 非空才 citable=true，摘要自带真实出处即可
+      // 直接引用）。语义把关（主张是否真的被引文原文支持）完全交给终端审查环节，不再
+      // 靠这道出身代理信号重复把关。book 侧沿用底层判定——有 CFI 才 true，不再覆盖。
+      const citable = result.citable;
       const sourceFacts = result.source === 'book'
         ? (result.book as unknown as Record<string, unknown>)
         // NormalizedWebResult 本身不带 title（title 在 NormalizedSearchResult 顶层）；
@@ -382,6 +395,9 @@ async function runExecuteEntry(
         resultId: result.resultRef,
         snippet: result.snippet.slice(0, TRANSCRIPT_RESULT_MAX_CHARS),
         sourceFacts,
+        // 检索摘要（无论书内还是联网）：origin 一律 'search'，与 read_page 抽取产物区分，
+        // 供 tools/readPage.ts 的门禁判定「这个别名是不是已经读页产出的」。
+        origin: 'search',
       });
       candidateRecords.push(registered);
     }
@@ -563,6 +579,7 @@ export async function executeSearchTurn(
           tool: call.tool,
           query,
           freshness: validFreshness(call.input.freshness),
+          topic: validTopic(call.input.topic),
           resolvedTargetIds: idsFromStoredRefs(existing.targetRefs),
         });
       } else {
@@ -638,6 +655,7 @@ export async function executeSearchTurn(
       tool: call.tool,
       query,
       freshness: validFreshness(call.input.freshness),
+      topic: validTopic(call.input.topic),
       resolvedTargetIds: verdict.resolvedTargetIds,
     });
   }

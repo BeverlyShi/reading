@@ -5,7 +5,8 @@
  * "前提与工具结果不符时应指出差异而非顺着前提作答"这条规则确实进了 prompt。
  */
 import { describe, expect, it } from 'vitest';
-import { RESEARCHER_SYSTEM_PROMPT } from '../research/researcherPrompt';
+import { RESEARCHER_SYSTEM_PROMPT, buildContractSummary } from '../research/researcherPrompt';
+import { AGENT_V2_SCHEMA_VERSION, type ResearchSessionV2, type TaskContract } from '../protocol';
 
 describe('RESEARCHER_SYSTEM_PROMPT · 前提陷阱开口（BEV-377 P1-4）', () => {
   it('含"前提与工具结果不符"规则，指示先指出差异再回答，且允许 coverage=complete', () => {
@@ -17,5 +18,31 @@ describe('RESEARCHER_SYSTEM_PROMPT · 前提陷阱开口（BEV-377 P1-4）', () 
   it('与强制收口规则不矛盾：紧跟其后声明强制收口时 coverage 仍必须取 partial（code review 修复 1）', () => {
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('系统已提示本轮为强制收口');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('coverage 仍必须取 "partial"');
+  });
+});
+
+const MIN_CONTRACT: TaskContract = {
+  schemaVersion: AGENT_V2_SCHEMA_VERSION,
+  resolvedQuestion: '特斯拉昨天收盘价是多少？',
+  resolvedScope: { status: 'none' },
+  sourceConstraint: { mode: 'none' },
+  answerRequirements: [],
+};
+
+const MIN_SESSION: ResearchSessionV2 = {
+  schemaVersion: AGENT_V2_SCHEMA_VERSION,
+  researchSessionId: 'research:task-1',
+  taskId: 'task-1',
+  conversationId: 'conv-1',
+  status: 'active',
+  contract: MIN_CONTRACT,
+  budgetLimits: { searchCalls: 10, pageReads: 5 },
+  elapsedMs: 0,
+};
+
+describe('buildContractSummary · 当前日期注入（BEV-368）', () => {
+  it('输出含"今天日期："行，给模型一个当前日期锚点', () => {
+    const summary = buildContractSummary(MIN_SESSION);
+    expect(summary).toMatch(/今天日期：\d{4}-\d{2}-\d{2}（周[一二三四五六日]）/);
   });
 });

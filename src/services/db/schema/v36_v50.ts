@@ -776,4 +776,14 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       ALTER TABLE paragraph_chunks ADD COLUMN context_text TEXT;
     `,
   },
+  {
+    // v58: BEV-378——拆除 web 摘要 citable 出身闸，read_page 门禁改依据候选来历。
+    // agent_search_candidates 追加可空列 origin：'search'（检索摘要，默认）/'read_page'
+    // （读页抽取产物）。纯 ALTER ADD COLUMN（沿用 v57 口径）：存量行 origin 为 NULL，
+    // 应用层读出 undefined 按 'search' 语义处理，不需要回填。
+    version: 58,
+    sql: `
+      ALTER TABLE agent_search_candidates ADD COLUMN origin TEXT;
+    `,
+  },
 ];

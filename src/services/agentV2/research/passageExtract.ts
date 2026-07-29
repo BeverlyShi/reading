@@ -8,6 +8,10 @@
  * 必须是确定性纯函数：同输入同输出（打分相同时按 paragraphIndex 升序 tie-break），这是
  * read_page 幂等重放（同一 actionId 的技术重试/崩溃恢复）不需要真的重新走一遍模型或落一份
  * 「提取结果」快照的前提——重放时只要重新喂同一份原始正文，就能确定性地重建同一组段落。
+ *
+ * hasSubstantivePassage（BEV-378）是抽取前置的质量闸：判断抓到的正文里是否存在至少一段
+ * 「像样的正文」，用于挡住反爬/壳页/导航菜单类页面——这类页面按长度阈值也能凑出「段落」，
+ * 但读起来毫无实质内容，不该产出候选。
  */
 
 import { TRANSCRIPT_RESULT_MAX_CHARS } from './limits';
@@ -90,6 +94,61 @@ function tokenize(text: string): string[] {
     for (let i = 0; i < run.length - 1; i += 1) tokens.push(run.slice(i, i + 2));
   }
   return tokens;
+}
+
+const LINK_LIST_LINE_MAX_LENGTH = 25;
+
+/**
+ * 判断一个由连续非空行构成的块是不是更像"链接列表"（导航菜单/侧边栏），而非正文段落：
+ * 块内多数非空行长度低于 LINK_LIST_LINE_MAX_LENGTH——正文段落一般不会呈现这种逐行短促的
+ * 规律，导航链接堆叠起来才会。
+ */
+function isLinkListBlock(lines: string[]): boolean {
+  const nonEmpty = lines.map(line => line.trim()).filter(line => line.length > 0);
+  if (nonEmpty.length === 0) return false;
+  const shortCount = nonEmpty.filter(line => line.length < LINK_LIST_LINE_MAX_LENGTH).length;
+  return shortCount / nonEmpty.length > 0.5;
+}
+
+/**
+ * read_page 抓取质量闸（BEV-378）：判断抓到的正文里是否存在至少一段「像样的正文」——
+ * 长度达标（≥ MIN_PARAGRAPH_LENGTH）且不是链接列表拼接。反爬/重 JS/壳页往往整页都是
+ * 导航菜单短行堆叠，segmentParagraphs 按拼接后总长度过滤会误判这类堆叠为合格段落；
+ * 必须回到分块阶段的逐行长度分布才能识别出「一堆短链接拼成一条长文本」这种情况。
+ *
+ * 不合格时 tools/readPage.ts 直接把该次 read_page settle 为 failed('extraction_junk')，
+ * 不调用 extractPassages、不登记候选——垃圾抽取不该产出候选，模型只能引用其检索摘要。
+ */
+export function hasSubstantivePassage(content: string): boolean {
+  const lines = content.split(/\r?\n/);
+  const blocks: string[][] = [];
+  let current: string[] = [];
+  for (const line of lines) {
+    if (line.trim() === '') {
+      if (current.length > 0) {
+        blocks.push(current);
+        current = [];
+      }
+    } else {
+      current.push(line);
+    }
+  }
+  if (current.length > 0) blocks.push(current);
+
+  for (const block of blocks) {
+    if (block.length === 1) {
+      const line = block[0].trim();
+      const looksLikeHeading = line.length > 0
+        && line.length <= MAX_HEADING_LENGTH
+        && !SENTENCE_PUNCTUATION_RE.test(line);
+      if (looksLikeHeading) continue;
+    }
+    const text = block.join(' ').replace(/\s+/g, ' ').trim();
+    if (text.length < MIN_PARAGRAPH_LENGTH) continue;
+    if (isLinkListBlock(block)) continue;
+    return true;
+  }
+  return false;
 }
 
 export function extractPassages(input: ExtractPassagesInput): ExtractedPassage[] {

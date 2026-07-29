@@ -35,6 +35,8 @@ const BEGIN_RESEARCH_DESCRIPTION = [
   '鼓励在同一轮附带 1～3 个最关键的检索调用（search_books / search_web）：',
   '按"当前缺什么独立证据"组织检索，不要把问题句子里的每个名词都机械拆成一次检索；',
   '简单的单跳问题默认只发起 1 个检索调用。',
+  '只要首个证据缺口的检索方向已经明确——无论是书内还是联网——就应当在本轮同时附带首批',
+  '检索调用，不要留给研究环下一轮再发起。',
   '首轮只发起首批最关键的证据缺口，不要预测总共需要几轮、也不要穷举所有可能的子问题——',
   '后续缺口留给研究环在下一轮再发起。',
 ].join('');
@@ -47,12 +49,16 @@ const SEARCH_BOOKS_DESCRIPTION = [
 const SEARCH_WEB_DESCRIPTION = [
   '联网检索，取回与查询相关的网页结果。',
   '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
+  '行情/股价/财务数据类查询必须带 topic=finance，以获得权威行情源。',
+  'query 中禁止使用"昨天/昨日/今天/最新/近期/yesterday/today/latest"等相对时间词——',
+  '搜索引擎无法解析它们；需要时效约束时，把相对时间换算成绝对日期写进 query，',
+  '或改用 freshness/topic 参数表达。',
 ].join('');
 
 const READ_PAGE_DESCRIPTION = [
-  '读取一条网页摘要候选的正文，抽取与研究问题相关的少量段落，产出新的可引用别名。',
-  '只接受 search_web 结果里 citable=false 的别名——citable=true 的别名（书内片段或已读取',
-  '过的网页段落）不需要、也不能再次调用本工具。',
+  '读取一条网页检索结果的正文，抽取与研究问题相关的少量段落，供需要更完整上下文时使用——',
+  'search_web 的检索摘要本身已可直接引用，只有摘要内容截断、或论断复杂需要完整上下文时',
+  '才需要调用本工具。书内片段与已经读页产出的别名不需要、也不能再次调用本工具。',
   '已经读取过的页面会直接返回此前抽取好的段落，不会重复下载。',
   '消耗读页预算（budgetRemaining.pageReads），额度耗尽后无法再调用。',
   '与 search_books / search_web 共享每轮最多 3 个调用的上限，三者合计计数。',
@@ -61,7 +67,6 @@ const READ_PAGE_DESCRIPTION = [
 const SUBMIT_ANSWER_DESCRIPTION = [
   '研究到此结束的唯一出口：不再检索，直接提交答案草稿并终止研究环。',
   'answerDraft 内联引用一律用 [[cite:src_N]] 标注，src_N 只能取自本轮之前工具结果中出现过的别名；',
-  'citable=false 的别名不可引用，只能作为线索、不得作为结论依据标注出处。',
   'coverage=complete 表示已能完整回答；coverage=partial 时必须填 limitations，',
   '如实说明还有哪些没查到、为什么——不得用足够充分的措辞掩盖未覆盖的部分。',
   'answerDraft 正文必须至少包含一条合法 [[cite:src_N]] 引用，complete 与 partial 都不例外；',
@@ -103,6 +108,11 @@ const SEARCH_WEB_TOOL: object = {
           enum: ['day', 'week', 'month', 'year'],
           description: '时效性过滤（可选）',
         },
+        topic: {
+          type: 'string',
+          enum: ['general', 'news', 'finance'],
+          description: '结果领域（可选）。股价/行情/财务数据类问题必须用 finance；时事新闻用 news；其余省略或 general',
+        },
       },
       required: ['query'],
     },
@@ -119,7 +129,7 @@ const READ_PAGE_TOOL: object = {
       properties: {
         alias: {
           type: 'string',
-          description: '要读取的网页摘要别名（citable=false 的 src_N），取自此前工具结果，例如 "src_3"',
+          description: '要读取的网页检索结果别名（src_N），取自此前工具结果，例如 "src_3"',
         },
       },
       required: ['alias'],

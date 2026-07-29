@@ -2,7 +2,7 @@
  * passageExtract.test.ts — research/passageExtract.ts（BEV-373）
  */
 import { describe, it, expect } from 'vitest';
-import { extractPassages } from '../research/passageExtract';
+import { extractPassages, hasSubstantivePassage } from '../research/passageExtract';
 
 const RELEVANT_PARAGRAPH = '光合作用是植物利用光能将二氧化碳和水转化为有机物并释放氧气的过程，'
   + '这一过程主要发生在叶绿体中，光合作用效率受光照强度和温度影响很大。';
@@ -107,5 +107,35 @@ describe('extractPassages', () => {
     });
     expect(result.length).toBe(1);
     expect(result[0].text.length).toBeLessThanOrEqual(2000);
+  });
+});
+
+describe('hasSubstantivePassage · read_page 质量闸（BEV-378）', () => {
+  it('导航菜单样文本（多短行堆叠）→ false', () => {
+    const navMenu = [
+      '首页', '新闻', '财经', '科技', '体育', '娱乐',
+      '关于我们', '联系方式', '隐私政策', '用户协议', '帮助中心', '意见反馈',
+    ].join('\n');
+    expect(hasSubstantivePassage(navMenu)).toBe(false);
+  });
+
+  it('正常正文段落（长度达标、非短行堆叠）→ true', () => {
+    expect(hasSubstantivePassage(RELEVANT_PARAGRAPH)).toBe(true);
+  });
+
+  it('正文段落夹杂导航短行块 → 仍判 true（只需存在一段像样的正文）', () => {
+    const content = buildContent([
+      ['首页', '新闻', '财经', '科技', '体育'].join('\n'),
+      RELEVANT_PARAGRAPH,
+    ]);
+    expect(hasSubstantivePassage(content)).toBe(true);
+  });
+
+  it('全空内容 → false', () => {
+    expect(hasSubstantivePassage('   \n\n  ')).toBe(false);
+  });
+
+  it('单行短标题/标语（不构成段落）→ false', () => {
+    expect(hasSubstantivePassage('欢迎访问')).toBe(false);
   });
 });

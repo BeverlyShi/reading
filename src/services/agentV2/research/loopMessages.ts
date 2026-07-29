@@ -40,9 +40,13 @@ export function assembleMessages(
 }
 
 /**
- * SearchToolResult → tool_result 的模型可见文本。状态 + 候选列表（alias/source/citable/snippet）
+ * SearchToolResult → tool_result 的模型可见文本。状态 + 候选列表（alias/source/origin/snippet）
  * + budgetRemaining + 拒绝说明。确定性渲染：同一 SearchToolResult 恒产出同一段文本
  * （前缀稳定性依赖这一点——重放同一轮不会因渲染顺序/格式漂移而改变已发出的历史消息）。
+ *
+ * BEV-378：web 摘要现在恒 citable，[citable]/[not-citable] 标记对模型的信息量下降——
+ * 改标候选来历：[snippet]=检索摘要（origin='search' 或缺省）、[page]=read_page 抽取产物
+ * （origin='read_page'）、[book]=书内片段（candidates 里 book 候选不带 origin 字段）。
  */
 export function renderSearchToolResult(result: SearchToolResult): string {
   const lines: string[] = [`status: ${result.status}`];
@@ -52,9 +56,9 @@ export function renderSearchToolResult(result: SearchToolResult): string {
   if (result.candidates.length > 0) {
     lines.push('candidates:');
     for (const c of result.candidates) {
-      const citable = c.citable ? 'citable' : 'not-citable';
+      const tag = c.origin === 'read_page' ? 'page' : (c.origin === 'search' ? 'snippet' : 'book');
       const locator = c.locatorHint ? ` · ${c.locatorHint}` : '';
-      lines.push(`- ${c.alias} [${citable}] ${c.source}${locator}: ${c.snippet}`);
+      lines.push(`- ${c.alias} [${tag}] ${c.source}${locator}: ${c.snippet}`);
     }
   }
   // BEV-377 P0-1：直读命中的断言性提示，渲染在候选列表之后、budgetRemaining 之前——只在

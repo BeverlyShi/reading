@@ -11,6 +11,7 @@
 
 import type { ProbeContext, RollingSummary } from '../protocol';
 import { TOKEN_BUDGET, clampText } from '../tokens';
+import { formatCurrentDateLine } from '../currentDate';
 import { buildRefIndex } from './refIndex';
 
 function focusBlock(context: ProbeContext): unknown {
@@ -76,6 +77,7 @@ function taskBlock(context: ProbeContext): unknown {
   const task = context.task;
   return {
     userMessage: task.userMessage,
+    currentDate: formatCurrentDateLine(),
     activeConstraints: task.activeConstraints,
     sessionSourceConstraint: task.sessionSourceConstraint,
     retrievalGrant: task.retrievalGrant,

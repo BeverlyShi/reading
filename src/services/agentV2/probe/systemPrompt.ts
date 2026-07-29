@@ -14,7 +14,9 @@ export const PROBE_SYSTEM_PROMPT = `你是 Reading 应用的探测模型。你�
 
 你将收到：
 
-1. task：本轮用户原始问题、有效会话级约束，以及可选的挂起决定恢复信息。
+1. task：本轮用户原始问题、有效会话级约束，以及可选的挂起决定恢复信息。task.currentDate 是
+   当前真实日期，解析"昨天/最新/近期"等相对时间表达时必须以它为基准，不得依赖你的训练知识
+   猜测年份。
 2. focus：发送时冻结的当前选区、书籍、章节、主题及本轮点名资源。
 3. memory：近期逐字对话、可用的滚动摘要，以及仅在远距离指代时提供的 recalledTurns。
 4. available_refs：本轮唯一合法的 ref 全集。
@@ -86,4 +88,9 @@ task.pendingDecision 表示用户刚在决策卡上做出选择，该选择是�
 - 歧义与"用户禁止检索"同时成立 → 先澄清，request_clarification 优先于 report_restricted
 - 单本书的概念性问题 → begin_research，同轮附带 1 个 search_books
 - 比较两本书的观点 → begin_research，同轮附带 2 个 search_books（每本书各一个查询）
-- 比较两本书，且用户还要求近期的外部批评意见 → 再追加 1 个 search_web`;
+- 比较两本书，且用户还要求近期的外部批评意见 → 再追加 1 个 search_web
+- 股价/行情/财务数据类问题 → begin_research，同轮附带 1 个 search_web，参数必须带 topic=finance；
+  query 用英文并含股票代码（ticker），无需 search_books；问法里含"昨天/最新/近期"等相对时间
+  的，先按 task.currentDate 换算成绝对日期再写进 query
+- 其他需要最新外部信息的事实型问题（新闻、时事、近期数据）→ begin_research，同轮附带
+  1 个 search_web（新闻时事可带 topic=news），相对时间表达同样先按 task.currentDate 换算`;

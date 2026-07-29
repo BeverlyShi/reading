@@ -350,7 +350,7 @@ describe('executeSearchTurn · 候选复用与不可引用规则', () => {
     expect(second[0].candidates[0].alias).toBe(first[0].candidates[0].alias);
   });
 
-  it('web 摘要 citable=false；book 无 CFI citable=false；结果里无任何内部 ID', async () => {
+  it('book 无 CFI citable=false；web 摘要恒 citable=true（BEV-378）；结果里无任何内部 ID', async () => {
     const session = await seedSession('rs-8', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const deps = makeDeps({
       bookResultsByQuery: { q1: [bookHit('c1', { cfiStart: undefined })] },
@@ -367,12 +367,27 @@ describe('executeSearchTurn · 候选复用与不可引用规则', () => {
       deps,
     );
     expect(results[0].candidates[0].citable).toBe(false);
-    expect(results[1].candidates[0].citable).toBe(false);
+    expect(results[1].candidates[0].citable).toBe(true);
 
     const serialized = JSON.stringify(results);
     expect(serialized).not.toMatch(/cand_/);
     expect(serialized).not.toMatch(/cfi/i);
     expect(serialized).not.toContain('actionId');
+  });
+
+  it('web 摘要候选 origin=search（BEV-378：注册时的检索摘要来历标记）', async () => {
+    const session = await seedSession('rs-8b', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ webResultsByQuery: { q1: [webHit('http://a.com')] } });
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_web', { query: 'q1' }, 1)] },
+      deps,
+    );
+    expect(results[0].candidates[0].citable).toBe(true);
+    expect(results[0].candidates[0].origin).toBe('search');
+
+    const actionId = actionIdFor('rs-8b', 0, 'search_web', { query: 'q1' }, 1);
+    const stored = await registryStore.candidatesByAction(actionId);
+    expect(stored[0].origin).toBe('search');
   });
 });
 
@@ -381,7 +396,7 @@ describe('executeSearchTurn · read_page 分派（BEV-373）', () => {
     return { toolUseId, tool: 'read_page', input: { alias }, ordinal };
   }
 
-  it('read_page 结果写入正确 index，产出 citable=true 段落', async () => {
+  it('read_page 结果写入正确 index，产出 origin=read_page 的段落（BEV-378：检索摘要本就 citable=true）', async () => {
     const session = await seedSession('rs-10', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const deps = makeDeps({ webResultsByQuery: { 光合作用: [webHit('http://a.com')] } });
 
@@ -390,7 +405,8 @@ describe('executeSearchTurn · read_page 分派（BEV-373）', () => {
       deps,
     );
     const summaryAlias = searchResults[0].candidates[0].alias;
-    expect(searchResults[0].candidates[0].citable).toBe(false);
+    expect(searchResults[0].candidates[0].citable).toBe(true);
+    expect(searchResults[0].candidates[0].origin).toBe('search');
 
     deps.readWebpage = async () => ({
       content: [
@@ -415,6 +431,7 @@ describe('executeSearchTurn · read_page 分派（BEV-373）', () => {
     expect(results.map(r => r.toolUseId)).toEqual(['tu-2', 'tu-3']);
     expect(results[1].status).toBe('ok');
     expect(results[1].candidates[0].citable).toBe(true);
+    expect(results[1].candidates[0].origin).toBe('read_page');
 
     const budget = await registryStore.deriveBudgetState('rs-10');
     expect(budget.spentPageReads).toBe(1);
@@ -590,6 +607,42 @@ describe('executeSearchTurn · 终态重放重建 contextText/notice（BEV-377 P
     const replayed = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
     expect(replayed[0].status).toBe('ok');
     expect(replayed[0].notice).toBeUndefined();
+  });
+});
+
+describe('executeSearchTurn · search_web topic 透传（validTopic）', () => {
+  it('合法 topic 值原样透传给 deps.searchWeb 的 action', async () => {
+    const session = await seedSession('rs-30', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ webResultsByQuery: { q1: [webHit('http://a.com')] } });
+    const calls = [call('tu-1', 'search_web', { query: 'q1', topic: 'finance' }, 1)];
+
+    await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    expect(deps.searchWebMock).toHaveBeenCalledTimes(1);
+    const action = deps.searchWebMock.mock.calls[0][0] as unknown as { topic?: string };
+    expect(action.topic).toBe('finance');
+  });
+
+  it('非法 topic 值 → action.topic 为 undefined', async () => {
+    const session = await seedSession('rs-31', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ webResultsByQuery: { q1: [webHit('http://a.com')] } });
+    const calls = [call('tu-1', 'search_web', { query: 'q1', topic: 'bogus' }, 1)];
+
+    await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    const action = deps.searchWebMock.mock.calls[0][0] as unknown as { topic?: string };
+    expect(action.topic).toBeUndefined();
+  });
+
+  it('缺省 topic → action.topic 为 undefined', async () => {
+    const session = await seedSession('rs-32', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ webResultsByQuery: { q1: [webHit('http://a.com')] } });
+    const calls = [call('tu-1', 'search_web', { query: 'q1' }, 1)];
+
+    await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    const action = deps.searchWebMock.mock.calls[0][0] as unknown as { topic?: string };
+    expect(action.topic).toBeUndefined();
   });
 });
 

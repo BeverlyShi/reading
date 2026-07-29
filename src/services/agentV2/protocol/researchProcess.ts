@@ -94,6 +94,8 @@ export interface SearchAction {
   targetRefs?: string[];
   /** 仅 web：时效窗口 */
   freshness?: 'day' | 'week' | 'month' | 'year';
+  /** 仅 web：结果领域，透传给支持该参数的供应商（Tavily） */
+  topic?: 'general' | 'news' | 'finance';
 }
 
 export interface ResearchPlanQuestion {

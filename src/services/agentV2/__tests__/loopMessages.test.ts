@@ -49,3 +49,35 @@ describe('renderSearchToolResult · notice（BEV-377 P0-1）', () => {
     expect(renderSearchToolResult(result)).toBe(renderSearchToolResult(result));
   });
 });
+
+describe('renderSearchToolResult · 候选来历标记（BEV-378：citable → origin）', () => {
+  it('web 检索摘要（origin=search）→ [snippet] 标记', () => {
+    const result = baseResult({
+      candidates: [
+        { alias: 'src_1', snippet: '摘要正文', citable: true, source: 'example.com', origin: 'search' },
+      ],
+    });
+    const text = renderSearchToolResult(result);
+    expect(text).toContain('- src_1 [snippet] example.com: 摘要正文');
+  });
+
+  it('read_page 抽取产物（origin=read_page）→ [page] 标记', () => {
+    const result = baseResult({
+      candidates: [
+        { alias: 'src_2', snippet: '正文段落', citable: true, source: 'example.com', origin: 'read_page' },
+      ],
+    });
+    const text = renderSearchToolResult(result);
+    expect(text).toContain('- src_2 [page] example.com: 正文段落');
+  });
+
+  it('book 候选（不带 origin）→ [book] 标记', () => {
+    const result = baseResult({
+      candidates: [
+        { alias: 'src_1', snippet: '原文片段', citable: true, source: 'book' },
+      ],
+    });
+    const text = renderSearchToolResult(result);
+    expect(text).toContain('- src_1 [book] book: 原文片段');
+  });
+});
