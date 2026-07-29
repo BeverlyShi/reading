@@ -146,7 +146,7 @@ export interface CanvasStore {
   /** BEV-207：去重开始 / 结束（计数 ±1，驱动「正在识别重复…」状态条）。自动提炼与手动「整理重复」共用。 */
   beginDedup: () => void;
   endDedup: () => void;
-  /** 弹出画布操作反馈浮层；opts.duration 默认 8000ms 后自动消失（>0 才自动消），opts.tone='error' 为错误态。 */
+  /** 弹出画布操作反馈浮层；opts.duration 默认 3000ms 后自动消失（>0 才自动消），opts.tone='error' 为错误态。 */
   showCanvasNotice: (text: string, opts?: { tone?: 'default' | 'error'; action?: { label: string; onClick: () => void | Promise<void> }; duration?: number }) => void;
   dismissCanvasNotice: () => void;
   /** BEV-277/T7：标记 / 取消标记某簇「正在落位判定」（驱动簇卡片 + 暂存分组的「识别中」loading）。 */

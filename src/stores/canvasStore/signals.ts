@@ -40,7 +40,7 @@ export const createSignalsSlice: CanvasSlice<SignalsSlice> = (set) => ({
   showCanvasNotice: (text, opts) => {
     const id = crypto.randomUUID();
     set({ canvasNotice: { id, text, tone: opts?.tone, action: opts?.action } });
-    const duration = opts?.duration ?? 8000;
+    const duration = opts?.duration ?? 3000;
     if (duration > 0) {
       setTimeout(() => set(s => (s.canvasNotice?.id === id ? { canvasNotice: null } : {})), duration);
     }
