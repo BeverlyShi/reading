@@ -7,10 +7,10 @@
  *
  * BEV-369：首轮从「模型输出自定义 JSON」改为「原生 function-calling」——模型必须恰好调用
  * 一个路由工具（answer_direct / request_clarification / report_restricted / begin_research），
- * begin_research 可同轮附带 ≤3 个检索调用（search_books / search_web）。
+ * begin_research 必须同轮附带 1~3 个检索调用（search_books / search_web）——0 个直接打回（BEV-380）。
  *
- * 顺序：路由工具数量裁决（§2.2-1）→ 前置钉死 → 检索同轮裁决（§2.2-2/3/4）→ 来源约束合并
- * → scope 真值校验 → 组装 → assertProbeDecision。
+ * 顺序：路由工具数量裁决（§2.2-1）→ 前置钉死 → 检索同轮裁决（§2.2-2/3/4，含 begin_research
+ * 零检索打回）→ 来源约束合并 → scope 真值校验 → 组装 → assertProbeDecision。
  */
 
 import {
@@ -224,6 +224,13 @@ export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecisio
   if (routing.name === 'begin_research' && searchCalls.length > MAX_INITIAL_SEARCH_CALLS) {
     onViolation?.({ kind: 'search_calls_truncated', dropped: searchCalls.length - MAX_INITIAL_SEARCH_CALLS });
     effectiveSearchCalls = searchCalls.slice(0, MAX_INITIAL_SEARCH_CALLS);
+  }
+  if (routing.name === 'begin_research' && searchCalls.length === 0) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      'begin_research 必须同轮附带 1~3 个检索调用（search_books / search_web）：'
+        + '判定需要研究就必然存在首个证据缺口，请把该缺口写成检索调用与 begin_research 一并发出',
+    );
   }
 
   // 只有 begin_research 携带显式 sourceConstraint 参数；report_restricted 没有参数，

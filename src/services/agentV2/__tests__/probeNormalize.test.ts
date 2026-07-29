@@ -114,6 +114,14 @@ describe('§2.2 违规裁决', () => {
     expect(onViolation).toHaveBeenCalledWith({ kind: 'routing_with_search_dropped', dropped: 1 });
   });
 
+  it('begin_research 同轮 0 个检索调用 → 打回', () => {
+    expect(() => normalize([
+      call('begin_research', {
+        resolvedQuestion: 'q', resolvedScope: { refs: [] }, sourceConstraint: { mode: 'none' },
+      }),
+    ])).toThrow(/必须同轮附带/);
+  });
+
   it('begin_research + 4 个检索 → 截断为 3，onViolation 触发', () => {
     const onViolation = vi.fn();
     const decision = normalize([
@@ -139,6 +147,7 @@ describe('scope 真值校验与分级降级（begin_research）', () => {
         resolvedScope: { refs: [bookRef('nope')] },
         sourceConstraint: { mode: 'none' },
       }),
+      call('search_books', { query: '占位查询' }),
     ]);
     expect(decision.resolvedScope).toEqual({ status: 'none' });
   });
@@ -150,6 +159,7 @@ describe('scope 真值校验与分级降级（begin_research）', () => {
         resolvedScope: { refs: [bookRef('nope')] },
         sourceConstraint: { mode: 'book_only' },
       }),
+      call('search_books', { query: '占位查询' }),
     ]);
     expect(decision.resolvedScope).toEqual({
       status: 'resolved',
@@ -166,6 +176,7 @@ describe('scope 真值校验与分级降级（begin_research）', () => {
         resolvedScope: { refs: [bookRef('nope')] },
         sourceConstraint: { mode: 'book_only' },
       }),
+      call('search_books', { query: '占位查询' }),
     ], context)).toThrow(/没有一个合法 ref/);
   });
 
@@ -177,6 +188,7 @@ describe('scope 真值校验与分级降级（begin_research）', () => {
         resolvedScope: { refs: [bookRef('nope')] },
         sourceConstraint: { mode: 'none' },
       }),
+      call('search_books', { query: '占位查询' }),
     ], probeContext(), { onRefRejected });
     expect(onRefRejected).toHaveBeenCalledWith({ ref: bookRef('nope'), reason: 'unknown_ref' });
   });
@@ -213,6 +225,7 @@ describe('来源约束优先级：本轮 > 会话级 > none', () => {
       call('begin_research', {
         resolvedQuestion: 'q', resolvedScope: { refs: [] }, sourceConstraint: { mode: 'web_required' },
       }),
+      call('search_books', { query: '占位查询' }),
     ], session);
     expect(decision.sourceConstraint).toEqual({ mode: 'web_required' });
   });
@@ -222,6 +235,7 @@ describe('来源约束优先级：本轮 > 会话级 > none', () => {
       call('begin_research', {
         resolvedQuestion: 'q', resolvedScope: { refs: [] }, sourceConstraint: { mode: 'none' },
       }),
+      call('search_books', { query: '占位查询' }),
     ], session);
     expect(decision.sourceConstraint).toEqual({ mode: 'book_only' });
   });
@@ -231,6 +245,7 @@ describe('来源约束优先级：本轮 > 会话级 > none', () => {
       call('begin_research', {
         resolvedQuestion: 'q', resolvedScope: { refs: [] }, sourceConstraint: { mode: 'none' },
       }),
+      call('search_books', { query: '占位查询' }),
     ]);
     expect(decision.sourceConstraint).toEqual({ mode: 'none' });
   });
