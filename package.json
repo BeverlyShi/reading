@@ -13,7 +13,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "eval:investment": "node scripts/run-investment-coverage-evals.mjs",
-    "prepare": "git config core.hooksPath .githooks || true"
+    "prepare": "git config core.hooksPath .githooks || true",
+    "eval:platform": "node tools/eval-platform/server.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",

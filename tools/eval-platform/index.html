@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>投资覆盖评测平台</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --border: #2a2f3a;
+    --fg: #d7dae0; --muted: #8b93a1; --accent: #4f8ef7;
+    --green: #3fb26f; --amber: #d9a13c; --red: #e05d5d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.5 -apple-system, "PingFang SC", sans-serif; background: var(--bg); color: var(--fg); }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); z-index: 5; }
+  header h1 { font-size: 14px; margin: 0; }
+  #live { font-size: 12px; color: var(--muted); }
+  #live.running { color: var(--accent); }
+  .layout { display: flex; min-height: calc(100vh - 45px); }
+  aside { width: 270px; flex: none; border-right: 1px solid var(--border); overflow-y: auto; max-height: calc(100vh - 45px); position: sticky; top: 45px; }
+  .run-item { padding: 9px 12px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .run-item:hover { background: var(--panel); }
+  .run-item.active { background: var(--panel2); border-left: 2px solid var(--accent); }
+  .run-item .t { font-family: ui-monospace, monospace; font-size: 12px; }
+  .run-item .s { color: var(--muted); font-size: 11px; display: flex; gap: 8px; flex-wrap: wrap; }
+  main { flex: 1; min-width: 0; padding: 14px 18px 60px; }
+  .tabs { display: flex; gap: 4px; margin: 10px 0; }
+  .tabs button { background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 6px 6px 0 0; padding: 5px 14px; cursor: pointer; font-size: 12px; }
+  .tabs button.active { background: var(--panel2); border-bottom-color: var(--panel2); color: var(--accent); }
+  .cards { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; min-width: 100px; }
+  .card .v { font-size: 18px; font-weight: 600; }
+  .card .k { font-size: 11px; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; white-space: nowrap; }
+  tr.q { cursor: pointer; }
+  tr.q:hover { background: var(--panel); }
+  tr.q.sel { background: var(--panel2); }
+  .mono { font-family: ui-monospace, monospace; }
+  .ok { color: var(--green); } .warn { color: var(--amber); } .err { color: var(--red); } .mut { color: var(--muted); }
+  .detail { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin: 12px 0; }
+  .detail h3 { margin: 12px 0 6px; font-size: 12px; color: var(--muted); }
+  .answer { white-space: pre-wrap; background: var(--panel2); border-radius: 6px; padding: 10px; max-height: 320px; overflow-y: auto; }
+  .dims { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px 16px; }
+  .dim { display: flex; align-items: center; gap: 8px; font-size: 11px; }
+  .dim .name { width: 120px; color: var(--muted); flex: none; }
+  .bar { flex: 1; height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  select, .btn { background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+  .chip { border: 1px solid var(--border); border-radius: 12px; padding: 2px 10px; cursor: pointer; font-size: 11px; color: var(--muted); }
+  .chip.on { color: var(--accent); border-color: var(--accent); }
+  details.raw { margin-top: 2px; }
+  details.raw pre { background: var(--panel2); padding: 6px; border-radius: 4px; overflow-x: auto; font-size: 11px; max-height: 260px; overflow-y: auto; }
+  .empty { color: var(--muted); padding: 30px; text-align: center; }
+  .delta-up { color: var(--green); } .delta-down { color: var(--red); }
+  .quote { border-left: 2px solid var(--border); padding-left: 8px; margin: 4px 0; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>投资覆盖评测平台</h1>
+  <span id="live">·</span>
+  <span style="flex:1"></span>
+  <span class="mut" id="dirHint"></span>
+</header>
+<div class="layout">
+  <aside id="runList"><div class="empty">加载中…</div></aside>
+  <main id="main"><div class="empty">← 选择一个 run</div></main>
+</div>
+<script>
+const $ = (sel, el = document) => el.querySelector(sel);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmtTs = iso => iso ? iso.replace('T', ' ').replace(/\.\d+Z$/, '').slice(5) : '—';
+const fmtS = ms => ms == null ? '—' : (ms / 1000).toFixed(1) + 's';
+
+const state = {
+  runs: [], current: null, run: null, tab: 'overview',
+  selQ: null, trace: null, traceQ: null, kinds: new Set(), compareFile: '',
+};
+
+const DIM_MAX = { correctness: 25, completeness: 15, citationFaithfulness: 15, citationCoverage: 10,
+  citationValidity: 5, citationPrecision: 5, answerability: 10, boundary: 5, sourceCompliance: 5, operationCompletion: 5 };
+
+async function api(path) { const r = await fetch(path); if (!r.ok) throw new Error((await r.json()).error || r.status); return r.json(); }
+
+// ── 运行中状态轮询 ──────────────────────────────────────────────
+async function pollStatus() {
+  try {
+    const s = await api('/api/status');
+    const el = $('#live');
+    if (s.state === 'running') {
+      const done = (s.rows || []).filter(r => !['pending', 'running'].includes(r.status)).length;
+      const cur = (s.rows || []).find(r => r.status === 'running');
+      el.textContent = `● 运行中 ${done}/${(s.rows || []).length}${cur ? ' · ' + cur.id : ''}`;
+      el.className = 'running';
+    } else {
+      el.textContent = s.state === 'error' ? '上次运行失败' : '空闲';
+      el.className = '';
+    }
+  } catch { $('#live').textContent = '·'; }
+}
+setInterval(pollStatus, 2000); pollStatus();
+
+// ── run 列表 ────────────────────────────────────────────────────
+async function loadRuns() {
+  state.runs = await api('/api/runs');
+  const el = $('#runList');
+  if (!state.runs.length) { el.innerHTML = '<div class="empty">还没有 run 文件</div>'; return; }
+  el.innerHTML = state.runs.map(r => {
+    const sm = r.summary;
+    return `<div class="run-item ${r.file === state.current ? 'active' : ''}" data-file="${esc(r.file)}">
+      <div class="t">${fmtTs(r.meta?.startedAt)} · ${esc(r.meta?.agentVersion)}</div>
+      <div class="s">
+        <span>${r.questionCount}题</span>
+        ${sm ? `<span>均分 ${sm.normalAverage ?? '—'}</span><span>过 ${sm.normalPassed}/${sm.normalTotal}</span>` : '<span>未完成/无判分</span>'}
+        <span>${esc((r.meta?.codeVersion || '').slice(0, 8))}</span>
+      </div></div>`;
+  }).join('');
+  el.querySelectorAll('.run-item').forEach(item =>
+    item.addEventListener('click', () => selectRun(item.dataset.file)));
+}
+
+async function selectRun(file) {
+  state.current = file; state.selQ = null; state.trace = null; state.traceQ = null; state.tab = 'overview';
+  state.run = await api('/api/run?file=' + encodeURIComponent(file));
+  loadRuns(); render();
+}
+
+// ── 主区渲染 ────────────────────────────────────────────────────
+function render() {
+  const run = state.run;
+  if (!run) return;
+  const tabs = [['overview', '总览'], ['trace', 'Trace'], ['compare', '对比']];
+  $('#main').innerHTML = `
+    <div class="mono mut">runId ${esc(run.meta.runId)} · ${esc(run.meta.agentVersion)} · ${esc(run.meta.codeVersion)}
+      · judge ${esc(run.meta.models?.judge || '—')} · ${fmtTs(run.meta.startedAt)} → ${fmtTs(run.meta.finishedAt)}</div>
+    <div class="tabs">${tabs.map(([k, label]) =>
+      `<button class="${state.tab === k ? 'active' : ''}" data-tab="${k}">${label}</button>`).join('')}</div>
+    <div id="tabBody"></div>`;
+  $('#main').querySelectorAll('[data-tab]').forEach(b =>
+    b.addEventListener('click', () => { state.tab = b.dataset.tab; render(); }));
+  if (state.tab === 'overview') renderOverview();
+  else if (state.tab === 'trace') renderTrace();
+  else renderCompare();
+}
+
+function statusCell(r) {
+  if (r.status === 'ok') return r.score
+    ? `<span class="${r.score.passed ? 'ok' : 'warn'}">${r.score.passed ? '通过' : '未过'}</span>`
+    : '<span class="ok">完成</span>';
+  if (r.status === 'skipped') return '<span class="mut">跳过</span>';
+  return `<span class="err">${esc(r.status)}</span>`;
+}
+
+function renderOverview() {
+  const run = state.run, sm = run.summary;
+  const cards = sm ? [
+    ['均分', sm.normalAverage ?? '—'], ['常规通过', `${sm.normalPassed}/${sm.normalTotal}`],
+    ['陷阱通过', `${sm.trapPassed}/${sm.trapTotal}`],
+    ['硬失败', Array.isArray(sm.hardFailureQuestions) ? sm.hardFailureQuestions.length : sm.hardFailureQuestions ?? '—'],
+    ['出错题', Array.isArray(sm.errorQuestions) ? sm.errorQuestions.length : sm.errorQuestions ?? '—'],
+    ['P50', fmtS(sm.p50Ms)], ['P90', fmtS(sm.p90Ms)],
+  ] : [];
+  $('#tabBody').innerHTML = `
+    <div class="cards">${cards.map(([k, v]) => `<div class="card"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('')}</div>
+    <table><thead><tr><th>题号</th><th>测试点</th><th>状态</th><th>得分</th><th>耗时</th><th>轮次</th><th>tokens</th><th>退出</th></tr></thead>
+    <tbody>${run.results.map(r => `
+      <tr class="q ${state.selQ === r.id ? 'sel' : ''}" data-q="${esc(r.id)}">
+        <td class="mono">${esc(r.id)}</td><td>${esc(r.testPoint)}</td>
+        <td>${statusCell(r)}</td>
+        <td class="mono">${r.score ? r.score.qualityScore : '—'}</td>
+        <td class="mono">${fmtS(r.elapsedMs)}</td>
+        <td class="mono">${r.researchRounds}</td>
+        <td class="mono">${(r.tokenUsage?.total || 0).toLocaleString()}</td>
+        <td class="mut">${esc(r.exitStatus)}</td>
+      </tr>`).join('')}</tbody></table>
+    <div id="qDetail"></div>`;
+  $('#tabBody').querySelectorAll('tr.q').forEach(tr =>
+    tr.addEventListener('click', () => { state.selQ = state.selQ === tr.dataset.q ? null : tr.dataset.q; renderOverview(); }));
+  if (state.selQ) renderQuestionDetail();
+}
+
+function renderQuestionDetail() {
+  const r = state.run.results.find(x => x.id === state.selQ);
+  if (!r) return;
+  const s = r.score;
+  const dims = s ? Object.entries(s.scores).map(([k, v]) => {
+    const max = DIM_MAX[k] || 10;
+    return `<div class="dim"><span class="name">${esc(k)}</span><span class="bar"><i style="width:${Math.min(100, v / max * 100)}%"></i></span><span class="mono">${v}/${max}</span></div>`;
+  }).join('') : '';
+  $('#qDetail').innerHTML = `<div class="detail">
+    <div><b class="mono">${esc(r.id)}</b> ${esc(r.question)}</div>
+    <div class="mut" style="margin-top:4px">判分重点：${esc(r.gradingFocus)}</div>
+    ${s ? `
+      <h3>判分明细（总分 ${s.qualityScore} · ${s.passed ? '通过' : '未通过'}${s.trapPass === false ? ' · 陷阱未过' : ''}）</h3>
+      <div class="dims">${dims}</div>
+      ${(s.hardFailures || []).length ? `<h3>硬失败</h3><div class="err">${s.hardFailures.map(esc).join('；')}</div>` : ''}
+      <h3>引用审计</h3><div class="mut">共 ${s.citationAudit?.total ?? '—'} 处，有效 ${s.citationAudit?.valid ?? '—'}${(s.citationAudit?.invalid || []).length ? `，无效：${esc(JSON.stringify(s.citationAudit.invalid))}` : ''}</div>
+      <h3>判官评语</h3><div>${esc(s.rationale || '—')}</div>
+      ${s.improvement ? `<h3>改进建议</h3><div>${esc(s.improvement)}</div>` : ''}` : '<div class="mut">无判分</div>'}
+    ${r.error ? `<h3>错误</h3><div class="err">${esc(r.error)}</div>` : ''}
+    <h3>阶段耗时 / 用量</h3>
+    <div class="mono mut">probe ${fmtS(r.phaseElapsedMs?.probe)} · research ${fmtS(r.phaseElapsedMs?.research)} · answer ${fmtS(r.phaseElapsedMs?.answer)} · review ${fmtS(r.phaseElapsedMs?.review)}
+      ｜ tokens ${(r.tokenUsage?.total || 0).toLocaleString()}（p ${(r.tokenUsage?.prompt || 0).toLocaleString()} / c ${(r.tokenUsage?.completion || 0).toLocaleString()}）
+      ｜ 工具调用 ${r.toolCalls} · 来源 ${r.sourceCount} · 退出：${esc(r.exitReason)}</div>
+    <h3>回答</h3><div class="answer">${esc(r.answer || '（空）')}</div>
+    <h3>证据（${(r.evidence || []).filter(Boolean).length}）</h3>
+    ${(r.evidence || []).filter(Boolean).map(e => `<div class="quote">[${e.id}] <b>${esc(e.web ? e.web.pageTitle || e.web.url : e.bookTitle)}</b>${e.web ? ` <span class="mut">${esc(e.web.url)}</span>` : ''}<br>${esc((e.quote || '').slice(0, 300))}</div>`).join('') || '<div class="mut">无</div>'}
+    <div style="margin-top:10px"><button class="btn" id="toTrace">查看该题 Trace →</button></div>
+  </div>`;
+  $('#toTrace').addEventListener('click', () => { state.tab = 'trace'; state.traceQ = r.id; state.trace = null; render(); });
+}
+
+// ── Trace ───────────────────────────────────────────────────────
+function traceSummary(ev) {
+  switch (ev.kind) {
+    case 'agent_runtime': {
+      const e = ev.runtimeEvent || {};
+      return `${e.type || ''}${e.phase ? ' · ' + e.phase : ''}${e.reason ? ' · ' + e.reason : ''}`;
+    }
+    case 'research_transcript': {
+      const t = ev.transcriptEntry || {};
+      if (t.toolCalls?.length) return t.toolCalls.map(c => `${c.tool}(${JSON.stringify(c.input?.query ?? c.input ?? '').slice(0, 80)})`).join('；');
+      return `${t.kind || ''} ${String(t.content || '').slice(0, 100)}`;
+    }
+    case 'web_search': return `${ev.provider || ''}「${ev.query || ''}」→ ${ev.resultCount ?? '?'} 条${ev.isWeakHit ? ' · 弱命中' : ''}`;
+    case 'timing': return `${ev.label || ''} ${fmtS(ev.elapsedMs)}`;
+    case 'usage': return `tokens ${ev.totalTokens ?? 0}（p ${ev.promptTokens ?? 0} / c ${ev.completionTokens ?? 0}）`;
+    case 'llm_output': return `${ev.finishReason || ''} ${String(ev.llmOutputContent || '').slice(0, 100)}`;
+    case 'research_tool_gate': return `turn ${ev.toolGateTurnIndex ?? '?'} ${JSON.stringify(ev.toolGateInfo || {}).slice(0, 100)}`;
+    default: {
+      const { runId, questionId, agentVersion, ts, turn, phase, kind, ...rest } = ev;
+      return JSON.stringify(rest).slice(0, 120);
+    }
+  }
+}
+
+async function renderTrace() {
+  const run = state.run;
+  const qids = run.results.map(r => r.id);
+  if (!state.traceQ) state.traceQ = state.selQ || qids[0];
+  $('#tabBody').innerHTML = `
+    <div class="chips">${qids.map(q => `<span class="chip ${q === state.traceQ ? 'on' : ''}" data-q="${esc(q)}">${esc(q)}</span>`).join('')}</div>
+    <div id="traceBody"><div class="empty">加载中…</div></div>`;
+  $('#tabBody').querySelectorAll('.chip[data-q]').forEach(c =>
+    c.addEventListener('click', () => { state.traceQ = c.dataset.q; state.trace = null; renderTrace(); }));
+  if (!state.trace || state.trace.q !== state.traceQ) {
+    try {
+      const data = await api(`/api/trace?runId=${encodeURIComponent(run.meta.runId)}&question=${encodeURIComponent(state.traceQ)}`);
+      state.trace = { q: state.traceQ, ...data };
+    } catch (e) { $('#traceBody').innerHTML = `<div class="empty">trace 加载失败：${esc(e.message)}</div>`; return; }
+  }
+  const { events, truncated } = state.trace;
+  if (!events.length) { $('#traceBody').innerHTML = '<div class="empty">该题没有 trace 事件（可能 trace 文件已清理）</div>'; return; }
+  const kinds = [...new Set(events.map(e => e.kind))];
+  if (!state.kinds.size) kinds.forEach(k => state.kinds.add(k));
+  const t0 = new Date(events[0].ts).getTime();
+  const shown = events.filter(e => state.kinds.has(e.kind));
+  $('#traceBody').innerHTML = `
+    <div class="chips">${kinds.map(k => `<span class="chip ${state.kinds.has(k) ? 'on' : ''}" data-k="${esc(k)}">${esc(k)} (${events.filter(e => e.kind === k).length})</span>`).join('')}</div>
+    ${truncated ? '<div class="warn">事件超上限已截断</div>' : ''}
+    <table><thead><tr><th>+时刻</th><th>phase</th><th>kind</th><th>摘要</th></tr></thead>
+    <tbody>${shown.map((e, i) => `
+      <tr><td class="mono mut">${((new Date(e.ts).getTime() - t0) / 1000).toFixed(1)}s</td>
+      <td class="mut">${esc(e.phase ?? '')}</td><td class="mono">${esc(e.kind)}</td>
+      <td>${esc(traceSummary(e))}<details class="raw"><summary class="mut">原始</summary><pre>${esc(JSON.stringify(e, null, 1))}</pre></details></td></tr>`).join('')}
+    </tbody></table>`;
+  $('#traceBody').querySelectorAll('.chip[data-k]').forEach(c =>
+    c.addEventListener('click', () => {
+      const k = c.dataset.k;
+      state.kinds.has(k) ? state.kinds.delete(k) : state.kinds.add(k);
+      renderTrace();
+    }));
+}
+
+// ── 对比 ────────────────────────────────────────────────────────
+async function renderCompare() {
+  const others = state.runs.filter(r => r.file !== state.current);
+  $('#tabBody').innerHTML = `
+    <div style="margin:8px 0">对比基准：<select id="cmpSel"><option value="">选择另一个 run…</option>
+      ${others.map(r => `<option value="${esc(r.file)}" ${r.file === state.compareFile ? 'selected' : ''}>${fmtTs(r.meta?.startedAt)} · ${esc(r.meta?.agentVersion)} · ${esc((r.meta?.codeVersion || '').slice(0, 8))}</option>`).join('')}
+    </select> <span class="mut">（当前 run 为 B，被选 run 为 A，Δ = B − A）</span></div>
+    <div id="cmpBody"></div>`;
+  $('#cmpSel').addEventListener('change', e => { state.compareFile = e.target.value; renderCompare(); });
+  if (!state.compareFile) return;
+  const other = await api('/api/run?file=' + encodeURIComponent(state.compareFile));
+  const aMap = new Map(other.results.map(r => [r.id, r]));
+  const rows = state.run.results.map(b => {
+    const a = aMap.get(b.id);
+    const as = a?.score?.qualityScore, bs = b.score?.qualityScore;
+    const d = (as != null && bs != null) ? bs - as : null;
+    return `<tr><td class="mono">${esc(b.id)}</td><td>${esc(b.testPoint)}</td>
+      <td class="mono">${as ?? '—'}</td><td class="mono">${bs ?? '—'}</td>
+      <td class="mono ${d > 0 ? 'delta-up' : d < 0 ? 'delta-down' : 'mut'}">${d == null ? '—' : (d > 0 ? '+' : '') + d}</td>
+      <td class="mono">${a ? fmtS(a.elapsedMs) : '—'} → ${fmtS(b.elapsedMs)}</td>
+      <td>${a ? statusCell(a) : '—'} → ${statusCell(b)}</td></tr>`;
+  }).join('');
+  $('#cmpBody').innerHTML = `<div class="mut" style="margin:6px 0">提醒：覆盖集用于定位能力缺口，总分不是跨版本 KPI，对比看单题变化而非均分高低。</div>
+    <table><thead><tr><th>题号</th><th>测试点</th><th>A 分</th><th>B 分</th><th>Δ</th><th>耗时</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+loadRuns();
+</script>
+</body>
+</html>
