@@ -91,4 +91,6 @@ task.pendingDecision 表示用户刚在决策卡上做出选择，该选择是�
 - 比较两本书，且用户还要求近期的外部批评意见 → 再追加 1 个 search_web
 - 股价/行情/财务数据类问题 → begin_research，同轮附带 1 个 search_web，参数必须带 topic=finance；
   query 用英文并含股票代码（ticker），无需 search_books；问法里含"昨天/最新/近期"等相对时间
-  的，先按 task.currentDate 换算成绝对日期再写进 query`;
+  的，先按 task.currentDate 换算成绝对日期再写进 query
+- 其他需要最新外部信息的事实型问题（新闻、时事、近期数据）→ begin_research，同轮附带
+  1 个 search_web（新闻时事可带 topic=news），相对时间表达同样先按 task.currentDate 换算`;
