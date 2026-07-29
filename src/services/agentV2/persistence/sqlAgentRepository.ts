@@ -22,6 +22,7 @@ import * as decisionStore from './decisionStore';
 import * as terminalStore from './terminalStore';
 import * as conversationStore from './conversationStore';
 import * as summaryStore from './summaryStore';
+import { agentDb } from './agentDb';
 
 export class SqlAgentRepository implements AgentRepository {
   loadTask(taskId: string): Promise<FrozenTask | null> {
@@ -70,6 +71,22 @@ export class SqlAgentRepository implements AgentRepository {
   }
   loadTurnsByIds(ids: string[]): Promise<ConversationTurn[]> {
     return conversationStore.loadTurnsByIds(ids);
+  }
+  /** BEV-380：直查 books.language——回填后可信；未回填/判不准的书不入结果 */
+  async loadBookLanguages(bookIds: string[]): Promise<Record<string, 'zh' | 'en'>> {
+    if (bookIds.length === 0) return {};
+    const db = await agentDb();
+    if (!db) return {};
+    const placeholders = bookIds.map(() => '?').join(',');
+    const rows = await db.select<Array<{ id: string; language: string | null }>>(
+      `SELECT id, language FROM books WHERE id IN (${placeholders})`,
+      bookIds,
+    );
+    const result: Record<string, 'zh' | 'en'> = {};
+    for (const row of rows) {
+      if (row.language === 'zh' || row.language === 'en') result[row.id] = row.language;
+    }
+    return result;
   }
   /**
    * P2-7：应用启动断点恢复编排（appResume.ts）专用查询——不进 AgentRepository 协议接口

@@ -291,6 +291,17 @@ describe('answerGate — 最少引用 + low_risk 快速通道', () => {
       expect(outcome.promotion.citations).toHaveLength(1);
     }
   });
+
+  it('BEV-380：1 条合法引用、单一网页来源、complete、≤2 轮 → low_risk（web 摘要逐字落库+机械校验兜底后不再一票否决）', async () => {
+    const deps = makeDeps([webCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '这是回答 [[cite:src_1]]。' },
+    }), deps);
+    expect(outcome.verdict).toBe('low_risk');
+    if (outcome.verdict === 'low_risk') {
+      expect(outcome.promotion.citations).toHaveLength(1);
+    }
+  });
 });
 
 describe('answerGate — web_required 约束', () => {
@@ -305,17 +316,17 @@ describe('answerGate — web_required 约束', () => {
     }
   });
 
-  it('web_required 且有 web 引用 → 机械层通过（多来源信号使其非 low_risk）', async () => {
+  it('BEV-380：web_required 且有单一 web 引用、其余条件满足 → low_risk（单一来源类型即可，不再要求必须是 book）', async () => {
     const deps = makeDeps([webCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       session: makeSession({ sourceConstraint: { mode: 'web_required' } }),
     }), deps);
-    expect(outcome.verdict).toBe('needs_review');
+    expect(outcome.verdict).toBe('low_risk');
   });
 });
 
 describe('answerGate — Risk Gate 触发条件', () => {
-  it('多来源（书+网）→ needs_review', async () => {
+  it('BEV-380：混合来源（书+网）→ needs_review（来源类型不单一，仍走复核）', async () => {
     const deps = makeDeps([bookCandidate(1), webCandidate(2)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1,src_2]]。' },

@@ -81,11 +81,14 @@ describe('createProbeService', () => {
 
   it('编造 ref 的剔除经 onRefRejected 上报', async () => {
     const onRefRejected = vi.fn();
-    const complete = vi.fn().mockResolvedValue(reply([toolCall('begin_research', {
-      resolvedQuestion: 'q',
-      resolvedScope: { refs: [bookRef('nope')] },
-      sourceConstraint: { mode: 'none' },
-    })]));
+    const complete = vi.fn().mockResolvedValue(reply([
+      toolCall('begin_research', {
+        resolvedQuestion: 'q',
+        resolvedScope: { refs: [bookRef('nope')] },
+        sourceConstraint: { mode: 'none' },
+      }, 'r1'),
+      toolCall('search_books', { query: '占位查询' }, 's1'),
+    ]));
     await createProbeService({ complete }).probe({ ...call(), onRefRejected });
     expect(onRefRejected).toHaveBeenCalledWith({ ref: bookRef('nope'), reason: 'unknown_ref' });
   });

@@ -10,6 +10,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { migrate } from '../../db';
 
 const holder = vi.hoisted(() => ({ db: null as unknown }));
+// BEV-380：短书全文交付分支需要 content_raw，真实实现在非 Tauri 环境恒返回 ''——
+// 桩掉整个模块，按需在个别用例里喂短文本触发短书分支，其余用例保持默认 ''（长书分支，
+// 与 mock 前行为一致，不影响既有断言）。
+const contentRawMock = vi.hoisted(() => ({ getContentRawText: vi.fn(async (_id: string) => '') }));
 
 vi.mock('../persistence/agentDb', async (orig) => {
   const actual = await orig<typeof import('../persistence/agentDb')>();
@@ -22,6 +26,7 @@ vi.mock('../persistence/agentDb', async (orig) => {
     },
   };
 });
+vi.mock('../../contentRawService', () => ({ getContentRawText: contentRawMock.getContentRawText }));
 
 import { registryStore, conversationStore } from '../persistence';
 import {
@@ -67,6 +72,8 @@ beforeEach(async () => {
   const db = makeDb();
   await migrate(db as unknown as Parameters<typeof migrate>[0]);
   holder.db = db;
+  contentRawMock.getContentRawText.mockReset();
+  contentRawMock.getContentRawText.mockResolvedValue('');
 });
 
 const DEFAULT_SCOPE: ResolvedScope = {
@@ -643,6 +650,56 @@ describe('executeSearchTurn · search_web topic 透传（validTopic）', () => {
 
     const action = deps.searchWebMock.mock.calls[0][0] as unknown as { topic?: string };
     expect(action.topic).toBeUndefined();
+  });
+});
+
+describe('executeSearchTurn · 同轮短文档交付去重（BEV-380）', () => {
+  it('同轮两个 search_books 调用命中同一短书（不同 chunk）→ 全文只附一次，另一个渲染短桩', async () => {
+    const session = await seedSession('rs-40', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    contentRawMock.getContentRawText.mockImplementation(async (id: string) =>
+      id === 'b1' ? '<p>' + '短文全文内容。'.repeat(50) + '</p>' : '',
+    );
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
+    });
+    const calls = [
+      call('tu-1', 'search_books', { query: 'q1' }, 1),
+      call('tu-2', 'search_books', { query: 'q2' }, 2),
+    ];
+    const results = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    expect(results[0].status).toBe('ok');
+    expect(results[1].status).toBe('ok');
+    const fullTextResult = results.find(r => r.contextText?.includes('以下为《'));
+    const stubResult = results.find(r => r.contextText?.includes('本次调用无新增内容'));
+    expect(fullTextResult).toBeDefined();
+    expect(stubResult).toBeDefined();
+    expect(fullTextResult).not.toBe(stubResult);
+    expect(fullTextResult!.contextText).toContain('短文全文内容');
+    // 短桩不再重复正文
+    expect(stubResult!.contextText).not.toContain('短文全文内容');
+    // 短桩引用了已交付全文的候选别名
+    const fullTextAlias = fullTextResult!.candidates[0].alias;
+    expect(stubResult!.contextText).toContain(fullTextAlias);
+  });
+
+  it('同轮同一 chunk 被两个调用各自命中：不产生两个不同别名（候选认领竞态修复）', async () => {
+    const session = await seedSession('rs-41', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c1')] },
+    });
+    const calls = [
+      call('tu-1', 'search_books', { query: 'q1' }, 1),
+      call('tu-2', 'search_books', { query: 'q2' }, 2),
+    ];
+    const results = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    expect(results[0].status).toBe('ok');
+    expect(results[1].status).toBe('ok');
+    expect(results[0].candidates).toHaveLength(1);
+    expect(results[1].candidates).toHaveLength(1);
+    // 同一 resultId（同一 chunk）在本轮内复用同一别名，不产生两个不同别名
+    expect(results[1].candidates[0].alias).toBe(results[0].candidates[0].alias);
   });
 });
 

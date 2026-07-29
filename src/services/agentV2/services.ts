@@ -174,6 +174,12 @@ export interface AgentRepository {
   loadRollingSummary(conversationId: string): Promise<RollingSummary | null>;
   /** BEV-361：远距离指代召回按 message id 取原始片段 */
   loadTurnsByIds(ids: string[]): Promise<ConversationTurn[]>;
+  /**
+   * BEV-380：取书籍正文语言（bookId 为键），供探测 payload 的可引用资源清单加语言标注。
+   * 只回传 books.language 已是可信值（'zh'/'en'）的书；未回填/判不准的书不入结果
+   * （调用方据此不加标注，不是显式 null——省一层「有键但值为空」的判空）。
+   */
+  loadBookLanguages(bookIds: string[]): Promise<Record<string, 'zh' | 'en'>>;
 }
 
 export interface AgentEventSink {

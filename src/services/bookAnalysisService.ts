@@ -19,6 +19,7 @@ function rowToMmBookStatus(r: Record<string, unknown>): MmBookStatus {
     lastError: (r.last_error as string | null) ?? null,
     embeddingStatus: (r.embedding_status as MmBookStatus['embeddingStatus'] | null) ?? 'pending',
     embeddingModel: (r.embedding_model as string | null) ?? null,
+    languageBackfilled: Boolean(r.language_backfilled),
   };
 }
 
@@ -156,6 +157,20 @@ export async function updateEmbeddingStatus(
        embedding_model  = excluded.embedding_model,
        updated_at       = excluded.updated_at`,
     [bookId, status, model, now, now],
+  );
+}
+
+/** BEV-380：标记该书已跑过一次正文语言检测（无论结果是否成功回填 books.language），
+ *  避免存量回填在 ensureBooksIndexed 每次遍历时对同一本书反复重算 */
+export async function markLanguageBackfilled(bookId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const now = Date.now();
+  await db.execute(
+    `INSERT INTO mm_book_status (book_id, language_backfilled, created_at, updated_at)
+     VALUES (?, 1, ?, ?)
+     ON CONFLICT(book_id) DO UPDATE SET language_backfilled = 1, updated_at = excluded.updated_at`,
+    [bookId, now, now],
   );
 }
 

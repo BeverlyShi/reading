@@ -69,4 +69,6 @@ export interface MmBookStatus {
   lastError: string | null;
   embeddingStatus: EmbeddingStatus;
   embeddingModel: string | null;
+  /** BEV-380：该书是否已跑过一次正文语言检测（books.language 回填） */
+  languageBackfilled: boolean;
 }

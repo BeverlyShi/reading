@@ -28,6 +28,7 @@
  */
 
 import {
+  aliasFor,
   bookRef,
   parseRef,
   type NormalizedSearchResult,
@@ -57,9 +58,29 @@ import {
 } from './tools/toolResultView';
 import type { BookSearchInput } from './tools/searchBooks';
 import type { WebSearchOutcome } from './tools/searchWeb';
-import { buildBookDeliveryContext } from './tools/deliveryContext';
+import { buildBookDeliveryContext, createTurnDeliveryState, type TurnDeliveryState } from './tools/deliveryContext';
 
 export type { ResolveResourcesInput };
+
+/**
+ * BEV-380：一次 executeSearchTurn 内跨并行调用共享的去重状态。
+ *  - delivery：短书全文交付去重（同轮至多附一次全文，见 tools/deliveryContext.ts）。
+ *  - candidateClaims：resultId → 候选登记 Promise。同轮两个 search_books 调用命中同一
+ *    paragraph_chunk/url 时，各自的登记逻辑都要 await deps.registry.candidateByResultId
+ *    才知道"有没有别人先登记过"——由于 Promise.allSettled 并行执行，两边都可能在对方落库
+ *    之前查到"没有"，各自 registerCandidate 出两个不同别名（同一段材料在模型看来变成
+ *    两条不同来源）。这里把"claim 这个 resultId"的过程本身缓存成 Promise：同一轮内第二个
+ *    到达的调用直接复用第一个调用的登记结果（无论那次登记是"新建"还是"复用了跨轮的旧候选"），
+ *    保证同一 resultId 在一轮内只对应一个别名。
+ */
+interface TurnExecutionState {
+  delivery: TurnDeliveryState;
+  candidateClaims: Map<string, Promise<SearchCandidateRecord>>;
+}
+
+function createTurnExecutionState(): TurnExecutionState {
+  return { delivery: createTurnDeliveryState(), candidateClaims: new Map() };
+}
 
 /**
  * BEV-377 P0-1：search_books 命中全部来自短文档直读时附加的断言性提示——直读命中意味着
@@ -231,6 +252,7 @@ async function buildTerminalReplayResult(
   researchSessionId: string,
   toolUseId: string,
   attempt: SearchAttemptRecord,
+  turnState: TurnExecutionState,
 ): Promise<SearchToolResult> {
   const budgetRemaining = await currentBudgetRemaining(deps, researchSessionId);
   if (attempt.status === 'rejected' || attempt.status === 'failed') {
@@ -252,7 +274,12 @@ async function buildTerminalReplayResult(
   if (status === 'ok' && attempt.tool === 'search_books') {
     const rawResults = asNormalizedResults(await deps.registry.rawResultOf(attempt.actionId));
     if (rawResults) {
-      contextText = await buildBookDeliveryContext(rawResults);
+      const resultAliases = new Map(
+        candidates
+          .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
+          .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
+      );
+      contextText = await buildBookDeliveryContext(rawResults, resultAliases, turnState.delivery);
       if (allDirectReadHits(rawResults)) notice = DIRECT_READ_NOTICE;
     }
   }
@@ -299,12 +326,72 @@ async function runReadPageEntry(
   results[entry.index] = await executeReadPage({ session, turnIndex, call }, deps, signal);
 }
 
+/**
+ * BEV-380：认领（登记或复用）一个 resultId 对应的候选，同一轮内对同一 resultId 的并发
+ * 认领请求共享同一个 Promise——见 TurnExecutionState.candidateClaims 头注释。
+ * claims.get/claims.set 之间不能有 await：两次调用若都命中「未认领」，必须让先同步执行到
+ * 这里的那次先把 Promise 塞进 map，另一次才能拿到同一个 Promise 而不是各自起一次注册。
+ */
+async function claimCandidateForResult(
+  result: NormalizedSearchResult,
+  actionId: string,
+  researchSessionId: string,
+  deps: ToolExecutorDeps,
+  claims: Map<string, Promise<SearchCandidateRecord>>,
+): Promise<SearchCandidateRecord> {
+  const resultId = result.resultRef;
+  const inFlight = claims.get(resultId);
+  if (inFlight) return inFlight;
+
+  const claim = (async (): Promise<SearchCandidateRecord> => {
+    // 同 session 内已有同 resultId 的候选（别的 query 搜回同一 chunk/url，可能来自更早的
+    // 轮次）：复用其 alias，不新建一条重复的候选行——alias 与已有引用保持一致，模型才不会
+    // 看到同一段材料挂了两个不同编号。
+    const existing = await deps.registry.candidateByResultId(researchSessionId, resultId);
+    if (existing) return existing;
+    const candidateRef = `cand_${fnv1a(`${actionId}|${resultId}`)}`;
+    // BEV-378：web 摘要不再强制 citable=false——反爬/重 JS 行情页 read_page 必败，靠
+    // read_page 晋升引用资格会造成「答案在 snippet 里却永远凑不出合法引用」的死锁
+    // （见 tools/searchWeb.ts toResult：url 非空才 citable=true，摘要自带真实出处即可
+    // 直接引用）。语义把关（主张是否真的被引文原文支持）完全交给终端审查环节，不再
+    // 靠这道出身代理信号重复把关。book 侧沿用底层判定——有 CFI 才 true，不再覆盖。
+    const citable = result.citable;
+    const sourceFacts = result.source === 'book'
+      ? (result.book as unknown as Record<string, unknown>)
+      // NormalizedWebResult 本身不带 title（title 在 NormalizedSearchResult 顶层）；
+      // 补进 sourceFacts，否则复用/重放路径（只读 sourceFacts）拼不出 source 标签。
+      : { ...(result.web as unknown as Record<string, unknown>), title: result.title };
+    return deps.registry.registerCandidate({
+      candidateRef,
+      actionId,
+      researchSessionId,
+      sourceType: result.source,
+      citable,
+      resultId,
+      snippet: result.snippet.slice(0, TRANSCRIPT_RESULT_MAX_CHARS),
+      sourceFacts,
+      // 检索摘要（无论书内还是联网）：origin 一律 'search'，与 read_page 抽取产物区分，
+      // 供 tools/readPage.ts 的门禁判定「这个别名是不是已经读页产出的」。
+      origin: 'search',
+    });
+  })();
+
+  claims.set(resultId, claim);
+  try {
+    return await claim;
+  } catch (error) {
+    claims.delete(resultId); // 失败不缓存，允许同轮内后续同 resultId 的认领重试
+    throw error;
+  }
+}
+
 async function runExecuteEntry(
   entry: ExecuteEntry,
   deps: ToolExecutorDeps,
   researchSessionId: string,
   bookTitles: Map<string, string>,
   results: SearchToolResult[],
+  turnState: TurnExecutionState,
   signal?: AbortSignal,
 ): Promise<void> {
   try {
@@ -366,46 +453,30 @@ async function runExecuteEntry(
 
     const candidateRecords: SearchCandidateRecord[] = [];
     for (const result of outcome.results) {
-      // 同 session 内已有同 resultId 的候选（别的 query 搜回同一 chunk/url）：复用其 alias，
-      // 不新建一条重复的候选行——alias 与已有引用保持一致，模型才不会看到同一段材料
-      // 挂了两个不同编号。
-      const existing = await deps.registry.candidateByResultId(researchSessionId, result.resultRef);
-      if (existing) {
-        candidateRecords.push(existing);
-        continue;
-      }
-      const candidateRef = `cand_${fnv1a(`${entry.actionId}|${result.resultRef}`)}`;
-      // BEV-378：web 摘要不再强制 citable=false——反爬/重 JS 行情页 read_page 必败，靠
-      // read_page 晋升引用资格会造成「答案在 snippet 里却永远凑不出合法引用」的死锁
-      // （见 tools/searchWeb.ts toResult：url 非空才 citable=true，摘要自带真实出处即可
-      // 直接引用）。语义把关（主张是否真的被引文原文支持）完全交给终端审查环节，不再
-      // 靠这道出身代理信号重复把关。book 侧沿用底层判定——有 CFI 才 true，不再覆盖。
-      const citable = result.citable;
-      const sourceFacts = result.source === 'book'
-        ? (result.book as unknown as Record<string, unknown>)
-        // NormalizedWebResult 本身不带 title（title 在 NormalizedSearchResult 顶层）；
-        // 补进 sourceFacts，否则复用/重放路径（只读 sourceFacts）拼不出 source 标签。
-        : { ...(result.web as unknown as Record<string, unknown>), title: result.title };
-      const registered = await deps.registry.registerCandidate({
-        candidateRef,
-        actionId: entry.actionId,
+      const record = await claimCandidateForResult(
+        result,
+        entry.actionId,
         researchSessionId,
-        sourceType: result.source,
-        citable,
-        resultId: result.resultRef,
-        snippet: result.snippet.slice(0, TRANSCRIPT_RESULT_MAX_CHARS),
-        sourceFacts,
-        // 检索摘要（无论书内还是联网）：origin 一律 'search'，与 read_page 抽取产物区分，
-        // 供 tools/readPage.ts 的门禁判定「这个别名是不是已经读页产出的」。
-        origin: 'search',
-      });
-      candidateRecords.push(registered);
+        deps,
+        turnState.candidateClaims,
+      );
+      candidateRecords.push(record);
     }
 
     await deps.registry.settleAttempt(entry.actionId, 'completed', undefined, outcome.results);
-    // BEV-368 方案 D：交付层上下文增强，只在 search_books 命中时算，不影响候选/登记簿。
+    // BEV-368 方案 D + BEV-380 同轮去重：交付层上下文增强，只在 search_books 命中时算，
+    // 不影响候选/登记簿。resultAliases 把本次刚认领出的候选别名带给短书全文去重判定，
+    // 供短桩提示引用「内容已经在哪个别名里」。
     const contextText = entry.tool === 'search_books'
-      ? await buildBookDeliveryContext(outcome.results)
+      ? await buildBookDeliveryContext(
+          outcome.results,
+          new Map(
+            candidateRecords
+              .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
+              .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
+          ),
+          turnState.delivery,
+        )
       : undefined;
     const allDirectRead = entry.tool === 'search_books' && allDirectReadHits(outcome.results);
     results[entry.index] = {
@@ -486,6 +557,8 @@ export async function executeSearchTurn(
   const results: SearchToolResult[] = new Array(calls.length);
   const toExecute: ExecuteEntry[] = [];
   const toExecuteReadPage: ReadPageEntry[] = [];
+  // BEV-380：本轮共享的短书全文去重 + 候选认领协调状态，见 TurnExecutionState 头注释。
+  const turnState = createTurnExecutionState();
 
   // ── 阶段 1：串行门禁 + claim ──
   for (let i = 0; i < calls.length; i += 1) {
@@ -583,7 +656,7 @@ export async function executeSearchTurn(
           resolvedTargetIds: idsFromStoredRefs(existing.targetRefs),
         });
       } else {
-        results[i] = await buildTerminalReplayResult(deps, researchSessionId, call.toolUseId, existing);
+        results[i] = await buildTerminalReplayResult(deps, researchSessionId, call.toolUseId, existing, turnState);
       }
       continue;
     }
@@ -665,7 +738,7 @@ export async function executeSearchTurn(
   // 各自的内部 try/catch，allSettled 只是与本文件头注释「失败隔离」的措辞对齐。
   // read_page 与检索调用共享同一次 allSettled，互不连累、互不等待。
   await Promise.allSettled([
-    ...toExecute.map(entry => runExecuteEntry(entry, deps, researchSessionId, bookTitles, results, signal)),
+    ...toExecute.map(entry => runExecuteEntry(entry, deps, researchSessionId, bookTitles, results, turnState, signal)),
     ...toExecuteReadPage.map(entry => runReadPageEntry(entry, deps, session, turnIndex, results, signal)),
   ]);
 

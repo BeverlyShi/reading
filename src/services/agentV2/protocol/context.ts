@@ -183,4 +183,12 @@ export interface ProbeContext {
   task: ProbeContextTask;
   focus: ProbeContextFocus;
   memory: ProbeContextMemory;
+  /**
+   * BEV-380：焦点里书目类 ref（bookRef 生成的 book:<id>）→ 正文语言，供可引用资源清单
+   * 渲染时加语言标注（如「《The Window Has Closed》[英文]」），引导 search_books 的 query
+   * 语言与书籍正文对齐。ProbeContext 每次探测都重新组装、不落库，故这里追加字段不触碰
+   * 任何冻结契约的形状/前缀稳定性——与 AgentRequest.focus 用的 RefLabel 类型无关，
+   * 键为 bookId 而非 ref，不会被 ScopeTarget/RefLabel 等落库协议字段透传出去。
+   */
+  bookLanguages?: Record<string, 'zh' | 'en'>;
 }

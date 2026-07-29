@@ -786,4 +786,17 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       ALTER TABLE agent_search_candidates ADD COLUMN origin TEXT;
     `,
   },
+  {
+    // v59: BEV-380——书内检索 query 语言与正文语言对齐。books.language 字段不可信
+    // （多本英文正文的书标着 zh，是导入默认值不是真值），语言判定必须落到正文本身：
+    // mm_book_status 追加 language_backfilled 标记（沿用 v1_v12 lightweight_ai_done/
+    // kg_done 的口径），标记该书是否已跑过一次正文语言检测（indexingService.
+    // backfillBookLanguage）。存量书由 ensureBooksIndexed 按此标记逐本补跑一次；
+    // 新索引的书在 runPhase1 完成时即写入，不落这条存量补跑路径。
+    // 纯 ALTER ADD COLUMN（沿用 v57/v58 口径）：存量行默认 0，视为「未检测」。
+    version: 59,
+    sql: `
+      ALTER TABLE mm_book_status ADD COLUMN language_backfilled INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];

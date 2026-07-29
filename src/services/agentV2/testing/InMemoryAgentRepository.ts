@@ -139,6 +139,22 @@ export class InMemoryAgentRepository implements AgentRepository {
     return ids.map(id => all.get(id)).filter((t): t is ConversationTurn => t !== undefined);
   }
 
+  // BEV-380：书籍正文语言，测试注入
+  private readonly languageByBook = new Map<string, 'zh' | 'en'>();
+
+  seedBookLanguage(bookId: string, language: 'zh' | 'en'): void {
+    this.languageByBook.set(bookId, language);
+  }
+
+  async loadBookLanguages(bookIds: string[]): Promise<Record<string, 'zh' | 'en'>> {
+    const result: Record<string, 'zh' | 'en'> = {};
+    for (const id of bookIds) {
+      const lang = this.languageByBook.get(id);
+      if (lang) result[id] = lang;
+    }
+    return result;
+  }
+
   /** P2-7：appResume.ts 测试用——未落终态的任务，按 createdAt 升序，与 SqlAgentRepository 同款语义 */
   async listUnfinishedTasks(opts?: { createdAfter?: string }): Promise<FrozenTask[]> {
     const cutoffMs = opts?.createdAfter ? Date.parse(opts.createdAfter) : undefined;

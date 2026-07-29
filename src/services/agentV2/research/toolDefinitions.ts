@@ -32,7 +32,8 @@ const REPORT_RESTRICTED_DESCRIPTION = [
 
 const BEGIN_RESEARCH_DESCRIPTION = [
   '当问题需要获得新证据、且检索未被用户禁止时调用，启动研究。',
-  '鼓励在同一轮附带 1～3 个最关键的检索调用（search_books / search_web）：',
+  '不附带任何检索调用的 begin_research 是协议违规，会被直接打回重试——必须至少附带 1 个检索调用。',
+  '必须在同一轮附带 1～3 个最关键的检索调用（search_books / search_web）：',
   '按"当前缺什么独立证据"组织检索，不要把问题句子里的每个名词都机械拆成一次检索；',
   '简单的单跳问题默认只发起 1 个检索调用。',
   '只要首个证据缺口的检索方向已经明确——无论是书内还是联网——就应当在本轮同时附带首批',
@@ -44,6 +45,15 @@ const BEGIN_RESEARCH_DESCRIPTION = [
 const SEARCH_BOOKS_DESCRIPTION = [
   '在书籍正文中做语义检索，取回与查询相关的原文片段。',
   '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
+].join('');
+
+const SEARCH_BOOKS_QUERY_DESCRIPTION = [
+  '查名词、概念、数据的出处：用带主体的紧凑关键词串即可（如"检视阅读 类型 做法"）。',
+  '问原因、论证、观点、对比：用一个短自然句并保留疑问词（为什么/如何/是什么），',
+  '不要把疑问降格成"理由/原因"这类名词词尾（反例："开源模型毫无价值 理由"；',
+  '正例："作者为什么认为开源模型毫无价值"）。同一主题的多个侧面合并在一条 query 里，不要拆成多条检索。',
+  'query 语言必须与目标书籍的正文语言一致（见可引用资源清单中的语言标注）——',
+  '英文书用英文 query，中文书用中文 query；清单未标注语言时依用户问题语言。',
 ].join('');
 
 const SEARCH_WEB_DESCRIPTION = [
@@ -82,7 +92,7 @@ const SEARCH_BOOKS_TOOL: object = {
     parameters: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: '检索用的查询语句' },
+        query: { type: 'string', description: SEARCH_BOOKS_QUERY_DESCRIPTION },
         targetRefs: {
           type: 'array',
           items: { type: 'string' },

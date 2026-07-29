@@ -39,6 +39,8 @@ export function probeContext(overrides: {
   task?: Partial<ProbeContext['task']>;
   focus?: ProbeContext['focus'];
   memory?: Partial<ProbeContext['memory']>;
+  /** BEV-380：书目类 ref 的正文语言（bookId 为键），供 available_refs 语言标注测试 */
+  bookLanguages?: ProbeContext['bookLanguages'];
 } = {}): ProbeContext {
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -47,6 +49,7 @@ export function probeContext(overrides: {
       currentBook: { ref: bookRef('b-1'), label: '《活着》' },
     },
     memory: { recentTurns: [], ...overrides.memory },
+    ...(overrides.bookLanguages ? { bookLanguages: overrides.bookLanguages } : {}),
   };
 }
 

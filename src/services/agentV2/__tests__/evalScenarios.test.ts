@@ -390,7 +390,9 @@ describe('评测场景 4 · web 摘要 → read_page → passage → 引用 → 
       ],
       webResultsByQuery: { photosynthesis: [webHit('w1', 'http://bio.example.com/photo')] },
       readWebpage: async () => ({ content: RELEVANT, truncated: false }),
-      // 网页来源单条引用不满足 Risk Gate 的 singleBookSource 条件 → needs_review，
+      // BEV-380：单一 web 来源本身已不再一票否决 low_risk（见 answerGate.ts riskGateVerdict），
+      // 但本场景 search_web + read_page + submit_answer 共 3 轮，超过 Risk Gate 的
+      // turnCount ≤ ANSWER_GATE_LOW_RISK_MAX_TURNS(2) 上限，仍判 needs_review，
       // 需要一次真实的（脚本化）语义复核才能走到 finalize。
       reviews: [{ schemaVersion: AGENT_V2_SCHEMA_VERSION, checks: [] }], // BEV-368 R2：空数组=通过
     });
