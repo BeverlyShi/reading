@@ -8,7 +8,6 @@
  * regrouping 进行态与 islandPlacedRef 落位守卫为本 hook 内部状态。依赖数组与原实现逐字一致。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { buildIslandLayout, orderIslandsByLinks, type IslandInput } from '../canvasIslands';
 import { estimateCanvasNodeSize, CARD_NODE_W, CARD_HEAD_PILL, EMPTY_CLUSTER_H } from '../canvasLayout';
@@ -31,6 +30,7 @@ export function useIslandLayout(opts: {
   const restoreIslandSnapshot = useCanvasStore(s => s.restoreIslandSnapshot);
   const updateIslandTitle = useCanvasStore(s => s.updateIslandTitle);
   const updateIslandPosition = useCanvasStore(s => s.updateIslandPosition);
+  const showCanvasNotice = useCanvasStore(s => s.showCanvasNotice);
   const [regrouping, setRegrouping] = useState(false);
 
   // ── 岛 → 该岛全部簇（顶层主题簇 + 后代子簇）──────────
@@ -187,12 +187,12 @@ export function useIslandLayout(opts: {
     if (cs.some(c => st.nodes.some(n => n.clusterId === c.id))) return; // 兜底：有卡的岛不走删除路（走解散）
     try {
       for (const c of cs) await st.removeCluster(c.id);
-      toast('已删除空簇');
+      showCanvasNotice('已删除空簇');
     } catch (e) {
       console.error('[canvas] 删除空簇失败:', e);
-      toast('删除失败，请重试');
+      showCanvasNotice('删除失败，请重试', { tone: 'error' });
     }
-  }, []);
+  }, [showCanvasNotice]);
 
   // pin 切换：固定取当前布局位置落库（locked=true）；取消固定 → locked=false，下次布局重新参与装箱。
   const handleTogglePin = useCallback((islandId: string) => {
@@ -218,18 +218,17 @@ export function useIslandLayout(opts: {
     try {
       await regroupIslands();
       if (!silent) {
-        toast('已按语义重新分组（固定的岛未动）', {
-          duration: 8000,
+        showCanvasNotice('已按语义重新分组（固定的岛未动）', {
           action: { label: '撤销', onClick: () => { void restoreIslandSnapshot(snapIslands, snapAssign); } },
         });
       }
     } catch (e) {
       console.error('[canvas] 群岛分组失败:', e);
-      toast('群岛分组失败');
+      showCanvasNotice('群岛分组失败', { tone: 'error' });
     } finally {
       setRegrouping(false);
     }
-  }, [regrouping, regroupIslands, restoreIslandSnapshot]);
+  }, [regrouping, regroupIslands, restoreIslandSnapshot, showCanvasNotice]);
 
   /**
    * 排列（一键对齐）：所有岛（含 pin）重新装箱写回位置。纯几何、不调模型、不改簇归属。
@@ -274,8 +273,7 @@ export function useIslandLayout(opts: {
         await updateIslandPosition(b.id, b.x + 40, b.y + 40, isl.positionLocked);
         moved++;
       }
-      toast(`已重新排列 ${moved} 个分组`, {
-        duration: 8000,
+      showCanvasNotice(`已重新排列 ${moved} 个分组`, {
         action: { label: '撤销', onClick: () => {
           void (async () => {
             for (const s of snap) await updateIslandPosition(s.id, s.x, s.y, s.locked);
@@ -285,12 +283,12 @@ export function useIslandLayout(opts: {
       return true;
     } catch (e) {
       console.error('[canvas] 排列失败:', e);
-      toast('排列失败');
+      showCanvasNotice('排列失败', { tone: 'error' });
       return false;
     } finally {
       setArranging(false);
     }
-  }, [arranging, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf, updateIslandPosition]);
+  }, [arranging, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf, updateIslandPosition, showCanvasNotice]);
 
   /** BEV-333：解散岛（全层级拍平） */
   const handleDisband = useCallback(async (islandId: string) => {
@@ -301,8 +299,8 @@ export function useIslandLayout(opts: {
     const disbandResult = await st.disbandIsland(islandId);
     if (!disbandResult || disbandResult.error) {
       const message = disbandResult?.error?.message || '解散未完成，可尝试撤销恢复';
-      toast(message, {
-        duration: 8000,
+      showCanvasNotice(message, {
+        tone: 'error',
         action: (disbandResult?.snapshot && disbandResult?.newIslandIds) ? {
           label: '撤销',
           onClick: () => {
@@ -317,8 +315,7 @@ export function useIslandLayout(opts: {
 
     // 成功
     const clusterCount = disbandResult.movedCount ?? 0;
-    toast(`已解散簇「${island.title || '未命名'}」，${clusterCount} 个节点保留在原地`, {
-      duration: 8000,
+    showCanvasNotice(`已解散簇「${island.title || '未命名'}」，${clusterCount} 个节点保留在原地`, {
       action: (disbandResult.snapshot && disbandResult.newIslandIds) ? {
         label: '撤销',
         onClick: () => {
@@ -328,7 +325,7 @@ export function useIslandLayout(opts: {
         },
       } : undefined,
     });
-  }, []);
+  }, [showCanvasNotice]);
 
   // 引导（BEV-277/T5 后）：进入群岛模式时若画布已有顶层簇却一个岛都没有（老的平铺画布首次进群岛），
   // 自动批量分组一次把它们装进岛。新提炼的簇已在提炼链按四态落岛，不靠这里——此 effect 只兜底冷启动。

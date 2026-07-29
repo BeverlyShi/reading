@@ -37,7 +37,6 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './canvas.css';
-import { toast } from 'sonner';
 
 import { useCanvasStore } from '@/stores/canvasStore';
 import { Button } from '@/components/ui/button';
@@ -91,6 +90,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // BEV-174：刚提炼落地的新簇 id（持续「新」标 + 虚线发光框，由 store 在用户编辑/撤销/切书时清）
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
   const dedupRunning = useCanvasStore(s => s.dedupRunning);
+  const canvasNotice = useCanvasStore(s => s.canvasNotice);
+  const showCanvasNotice = useCanvasStore(s => s.showCanvasNotice);
+  const dismissCanvasNotice = useCanvasStore(s => s.dismissCanvasNotice);
   // BEV-333：卡片拖动落子
   const applyCardDrop = useCanvasStore(s => s.applyCardDrop);
   // 节点弹出成独立岛（拖出岛盒子）+ 撤销
@@ -217,7 +219,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         if (!cluster) return;
         const result = await deleteNodeRow(clusterId);
         if (result?.error) {
-          toast.error(`删除失败: ${result.error.message}`, { duration: 5000 });
+          showCanvasNotice(`删除失败: ${result.error.message}`, { tone: 'error' });
           return;
         }
         if (!result) return;
@@ -227,26 +229,25 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           ? `已删除节点「${clusterTitle}」，${result.childCount} 个子级已移到簇底部待归位`
           : `已删除节点「${clusterTitle}」`;
 
-        toast.success(message, {
-          duration: 8000,
+        showCanvasNotice(message, {
           action: {
             label: '撤销',
             onClick: async () => {
               try {
                 const undoResult = await undoNodeDelete(result.snapshot);
-                toast.success(`已恢复节点「${clusterTitle}」${undoResult.skippedCount > 0 ? `（${undoResult.skippedCount} 个子级因变更已跳过）` : ''}`);
+                showCanvasNotice(`已恢复节点「${clusterTitle}」${undoResult.skippedCount > 0 ? `（${undoResult.skippedCount} 个子级因变更已跳过）` : ''}`);
               } catch (e) {
-                toast.error(`撤销失败: ${e instanceof Error ? e.message : String(e)}`);
+                showCanvasNotice(`撤销失败: ${e instanceof Error ? e.message : String(e)}`, { tone: 'error' });
               }
             },
           },
         });
       } catch (e) {
         console.error('[canvas] 删除节点行失败:', e);
-        toast.error(`删除失败: ${e instanceof Error ? e.message : String(e)}`, { duration: 5000 });
+        showCanvasNotice(`删除失败: ${e instanceof Error ? e.message : String(e)}`, { tone: 'error' });
       }
     })();
-  }, [clusters, deleteNodeRow, undoNodeDelete]);
+  }, [clusters, deleteNodeRow, undoNodeDelete, showCanvasNotice]);
 
   // 结论卡/节点编辑落库 + 新建（编辑保存 / createNodeAt / 卡内保存 / 删节点 / 改簇名）见 useCardEditing
   const {
@@ -479,23 +480,22 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       const result = await ejectClusterToNewIsland(srcClusterId, { x, y });
       if (!result) return;
       if (result.error) {
-        toast.error(`移出失败: ${result.error.message}`, { duration: 5000 });
+        showCanvasNotice(`移出失败: ${result.error.message}`, { tone: 'error' });
         return;
       }
-      toast.success(`已把「${clusterTitle}」移出分组`, {
-        duration: 8000,
+      showCanvasNotice(`已把「${clusterTitle}」移出分组`, {
         action: {
           label: '撤销',
           onClick: async () => {
             try {
               const undoResult = await undoEject(result.snapshot);
               if (undoResult.skipped) {
-                toast.error('无法撤销：节点已变更');
+                showCanvasNotice('无法撤销：节点已变更', { tone: 'error' });
               } else {
-                toast.success(`已把「${clusterTitle}」移回分组`);
+                showCanvasNotice(`已把「${clusterTitle}」移回分组`);
               }
             } catch (e) {
-              toast.error(`撤销失败: ${e instanceof Error ? e.message : String(e)}`);
+              showCanvasNotice(`撤销失败: ${e instanceof Error ? e.message : String(e)}`, { tone: 'error' });
             }
           },
         },
@@ -507,16 +507,16 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     if (!result) return;
     if (dropTarget.kind === 'child') {
       const target = clusterById.get(dropTarget.targetClusterId);
-      toast.success(`已成为「${target?.title || '目标'}」的子级`);
+      showCanvasNotice(`已成为「${target?.title || '目标'}」的子级`);
     } else if (dropTarget.kind === 'insert') {
       const target = clusterById.get(dropTarget.targetClusterId);
-      toast.success(`已排到「${target?.title || '目标'}」${dropTarget.position === 'before' ? '之前' : '之后'}`);
+      showCanvasNotice(`已排到「${target?.title || '目标'}」${dropTarget.position === 'before' ? '之前' : '之后'}`);
     } else if (dropTarget.kind === 'promote') {
       const island = islandById.get(dropTarget.targetIslandId);
-      toast.success(island?.title ? `已提为「${island.title}」的顶层` : '已提为顶层');
+      showCanvasNotice(island?.title ? `已提为「${island.title}」的顶层` : '已提为顶层');
     }
     // blank 类型（游离卡移动）无提示
-  }, [applyCardDrop, ejectClusterToNewIsland, undoEject, clusterById, islandById]);
+  }, [applyCardDrop, ejectClusterToNewIsland, undoEject, clusterById, islandById, showCanvasNotice]);
 
   // BEV-333 框选 PR1：一次性框选（按钮/Shift 起框 → 圈选判定 → 跟手菜单 → 成簇）
   const boxSelect = useBoxSelect({
@@ -832,6 +832,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         handleArrange={handleArrangeWithFlip} arranging={arranging}
         shortcutsOpen={shortcutsOpen} setShortcutsOpen={setShortcutsOpen}
         dedupRunning={dedupRunning}
+        canvasNotice={canvasNotice} onDismissNotice={dismissCanvasNotice}
         curate={curate} curateCount={curateCount} curatePicks={curatePicks}
         paneMenu={paneMenu} setPaneMenu={setPaneMenu} wrapperRef={wrapperRef} handleCreateFromMenu={handleCreateFromMenu}
         handleCreateClusterFromMenu={handleCreateClusterFromMenu}

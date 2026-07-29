@@ -17,6 +17,7 @@ import { CanvasInfoCard, type CanvasCardSelection } from './CanvasInfoCard';
 import { RelationPicker } from './RelationPicker';
 import type { CuratePicks } from './types';
 import type { CanvasCluster, CanvasEdge, CanvasNode, RelationshipType } from '@/services/canvasService';
+import type { CanvasNotice } from '@/stores/canvasStore/types';
 import { ghostBadgeText, ghostSubtreeText, type DropTarget } from './canvasDragResolve';
 
 /**
@@ -92,6 +93,9 @@ interface CanvasOverlaysProps {
   // 成簇 chip（框选 ≥2 游离节点时浮现，Enter 之外的可见入口）
   // 去重指示
   dedupRunning: number;
+  // 画布操作反馈浮层（删除/撤销/解散等），替代原 sonner 右下角 toast
+  canvasNotice: CanvasNotice | null;
+  onDismissNotice: () => void;
   // 框选加入（curate）
   curate?: { bookTitle: string; onConfirm: (picks: CuratePicks) => void; onCancel: () => void };
   curateCount: number;
@@ -145,7 +149,7 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
     handleRegroup, regrouping,
     handleArrange, arranging,
     shortcutsOpen, setShortcutsOpen,
-    dedupRunning, curate, curateCount, curatePicks,
+    dedupRunning, canvasNotice, onDismissNotice, curate, curateCount, curatePicks,
     paneMenu, setPaneMenu, wrapperRef, handleCreateFromMenu, handleCreateClusterFromMenu,
     selectedCard, clusters, nodes, edges, setSelectedCard, handleDeleteEdge, setEditRelEdgeId, handleSaveEdgeLabel,
     editRelEdgeId, handleEditRelSelect,
@@ -262,6 +266,32 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
           <div className="flex items-center gap-2 rounded-xl border border-[var(--canvas-node-bd)] bg-background/90 px-3.5 py-1.5 text-[13px] font-medium text-[var(--canvas-accent-title)] shadow-sm backdrop-blur">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--canvas-accent)]" />
             正在识别重复…
+          </div>
+        </div>
+      )}
+
+      {/* 画布操作反馈浮层（删除/撤销/解散等）：替代原 sonner 右下角 toast，显示在画布中心顶部，
+          与「正在识别重复…」状态条同一套位置/视觉；两者并存时下移避让不重叠。 */}
+      {canvasNotice && (
+        <div className={`absolute left-1/2 -translate-x-1/2 z-20 ${dedupRunning > 0 ? 'top-14' : 'top-3'}`}>
+          <div
+            className={
+              'flex items-center gap-2 rounded-xl border bg-background/90 px-3.5 py-1.5 text-[13px] shadow-sm backdrop-blur ' +
+              (canvasNotice.tone === 'error'
+                ? 'border-destructive/50 text-destructive'
+                : 'border-[var(--canvas-node-bd)] text-foreground')
+            }
+          >
+            <span>{canvasNotice.text}</span>
+            {canvasNotice.action && (
+              <button
+                type="button"
+                onClick={() => { onDismissNotice(); void canvasNotice.action!.onClick(); }}
+                className="rounded-md px-1.5 py-0.5 text-[13px] font-medium text-[var(--canvas-accent-title)] transition-colors hover:bg-[var(--canvas-accent-tint)]"
+              >
+                {canvasNotice.action.label}
+              </button>
+            )}
           </div>
         </div>
       )}
