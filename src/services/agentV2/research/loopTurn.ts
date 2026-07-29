@@ -96,9 +96,10 @@ export async function callResearcherTurn(
   tools: object[],
   toolChoice: ChatOptions['toolChoice'] | undefined,
   signal: AbortSignal,
+  researchSessionId?: string,
 ): Promise<ResearcherAssistantTurn> {
   const attempt = async (msgs: LlmMessage[]): Promise<ResearcherAssistantTurn> => {
-    const result = await call.call({ messages: msgs, tools, toolChoice, signal });
+    const result = await call.call({ messages: msgs, tools, toolChoice, signal, researchSessionId });
     return normalizeResearcherTurn(result);
   };
 

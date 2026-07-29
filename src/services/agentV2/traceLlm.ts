@@ -19,13 +19,18 @@ type Run = () => Promise<ChatResult>;
  * 包一次模型调用：上下文逐条 → 执行 → 耗时 + token。
  * label 关键词决定落盘 phase（aiChatTrace.phaseForLabel：探测/研究/校验/作答）。
  * 失败也记耗时——超时和报错的调用不留痕，评测里就成了凭空消失的时间。
+ *
+ * streamKey（BEV-368）：context 全文落盘的增量流标识——研究环每轮重放全部历史上下文，
+ * 传 researchSessionId 可让 aiChatTraceSink 只落新增尾部；调用点拿不到稳定标识时留空，
+ * 落盘退化为全量（见 aiChatTraceSink.ts sinkContext 头注释）。
  */
 export async function withLlmTrace(
   label: string,
   messages: LlmMessage[],
   run: Run,
+  streamKey?: string,
 ): Promise<ChatResult> {
-  traceContext(label, messages);
+  traceContext(label, messages, undefined, streamKey);
   const started = performance.now();
   try {
     const result = await run();

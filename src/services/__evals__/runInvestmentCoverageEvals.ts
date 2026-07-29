@@ -6,7 +6,6 @@ import { getAllBooks, getAllTopics } from '../bookService';
 import { getKeychainKey } from '../apiKeyStore';
 import { TASK_MODELS } from '../llm/models';
 import {
-  INVESTMENT_COVERAGE_SET,
   INVESTMENT_TOPIC_NAME,
   type InvestmentCoverageQuestion,
 } from './investmentCoverageEvalSet';
@@ -21,6 +20,8 @@ import {
   runSequentiallyWithoutStopping,
   summarizeInvestmentCoverage,
 } from './investmentCoverageMetrics';
+import { getEvalRunStatus, patchEvalRunRow, updateEvalRunStatus } from './evalRunStatus';
+import { resolveActiveQuestionSet } from './investmentQuestionOverride';
 
 export type InvestmentAgentVersion = 'legacy' | 'v2';
 
@@ -315,25 +316,86 @@ async function runQuestion(
   }
 }
 
+// 题间停止：置位后当前题跑完即不再开下一题（不打断题中）。每次 run 开始时复位。
+let stopRequested = false;
+
+/**
+ * 真实代码版本：命令行跑批经 VITE_EVAL_CODE_VERSION 注入；应用内触发（面板/平台指令）
+ * 时该变量为空，从 preview_git_state 取 HEAD sha（dirty 时带后缀），都取不到才落 unknown。
+ */
+async function resolveCodeVersion(): Promise<string> {
+  const injected = import.meta.env.VITE_EVAL_CODE_VERSION;
+  if (injected) return injected;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const git = await invoke<{ headSha: string; dirty: boolean }>('preview_git_state');
+    if (git?.headSha) return git.headSha.slice(0, 12) + (git.dirty ? '-dirty' : '');
+  } catch {
+    // 非 Tauri 环境（单测等）
+  }
+  return 'unknown';
+}
+
+export function requestEvalStop(): void {
+  if (getEvalRunStatus().state === 'running') stopRequested = true;
+}
+
 export async function runInvestmentCoverageEvals(
+  opts: InvestmentCoverageRunOpts = {},
+): Promise<InvestmentCoverageQuestionResult[]> {
+  // EvalPanel 与控制台可能并发触发；评测串行占模型额度，重入只会互相争抢并污染 trace 关联。
+  if (getEvalRunStatus().state === 'running') {
+    throw new Error('已有评测在运行中，请等当前批次结束');
+  }
+  stopRequested = false;
+  // 先占坑再做异步准备，堵住 resolveActiveQuestionSet 等待期间的二次触发。
+  updateEvalRunStatus({ state: 'running', startedAt: new Date().toISOString(), rows: [] });
+  try {
+    return await runInvestmentCoverageEvalsInner(opts);
+  } catch (error) {
+    updateEvalRunStatus(prev => ({
+      ...prev,
+      state: 'error',
+      finishedAt: new Date().toISOString(),
+      error: error instanceof Error ? error.message : String(error),
+    }));
+    throw error;
+  }
+}
+
+async function runInvestmentCoverageEvalsInner(
   opts: InvestmentCoverageRunOpts = {},
 ): Promise<InvestmentCoverageQuestionResult[]> {
   resetInvestmentCoverageSink();
   const runId = crypto.randomUUID();
   const startedAt = new Date().toISOString();
   const agentVersion = opts.agent ?? 'legacy';
+  const activeSet = await resolveActiveQuestionSet();
   // 逗号分隔多题号（如 "Q08,Q11,Q14,Q15"），单题写法不变
   const onlyIds = opts.only
     ? new Set(opts.only.toUpperCase().split(',').map(s => s.trim()).filter(Boolean))
     : null;
   const questions = onlyIds
-    ? INVESTMENT_COVERAGE_SET.filter(question => onlyIds.has(question.id))
-    : INVESTMENT_COVERAGE_SET;
+    ? activeSet.questions.filter(question => onlyIds.has(question.id))
+    : activeSet.questions;
   if (questions.length === 0) throw new Error(`未知题号：${opts.only}`);
   if (onlyIds && questions.length !== onlyIds.size) {
     const known = new Set(questions.map(q => q.id));
     throw new Error(`未知题号：${[...onlyIds].filter(id => !known.has(id)).join(',')}`);
   }
+
+  updateEvalRunStatus({
+    state: 'running',
+    runId,
+    agent: agentVersion,
+    questionSource: activeSet.source,
+    startedAt,
+    rows: questions.map(question => ({
+      id: question.id,
+      testPoint: [question.sourceMode, question.operation, question.trap ?? '正常'].join('·'),
+      status: 'pending',
+    })),
+  });
 
   const topic = await resolveTopicContext();
   const [tavilyKey, bochaKey] = await Promise.all([
@@ -347,7 +409,7 @@ export async function runInvestmentCoverageEvals(
       topicName: INVESTMENT_TOPIC_NAME,
       runId,
       startedAt,
-      codeVersion: import.meta.env.VITE_EVAL_CODE_VERSION || 'unknown',
+      codeVersion: await resolveCodeVersion(),
       agentVersion,
       models: agentVersion === 'v2'
         ? {
@@ -383,7 +445,29 @@ export async function runInvestmentCoverageEvals(
   await runSequentiallyWithoutStopping<InvestmentCoverageQuestion, InvestmentCoverageQuestionResult>(
     questions,
     async question => {
+      if (stopRequested) {
+        patchEvalRunRow(question.id, { status: 'skipped', exitStatus: 'skipped' });
+        return {
+          id: question.id,
+          testPoint: [question.sourceMode, question.operation, question.trap ?? '正常'].join('·'),
+          question: question.question,
+          gradingFocus: question.gradingFocus,
+          status: 'skipped',
+          answer: '',
+          elapsedMs: 0,
+          phaseElapsedMs: { probe: 0, research: 0, answer: 0, review: 0 },
+          toolCalls: 0,
+          researchRounds: 0,
+          sourceCount: 0,
+          tokenUsage: { prompt: 0, completion: 0, total: 0 },
+          exitStatus: 'skipped',
+          exitReason: '手动停止：题间中止',
+          traceEventCount: 0,
+          evidence: [],
+        } satisfies InvestmentCoverageQuestionResult;
+      }
       console.log(`[Investment Coverage] ${question.id} ${question.sourceMode}·${question.operation}`);
+      patchEvalRunRow(question.id, { status: 'running', startedAt: new Date().toISOString() });
       return runQuestion(
         runId,
         agentVersion,
@@ -420,6 +504,14 @@ export async function runInvestmentCoverageEvals(
       runFile.meta.completedQuestions = results.length;
       runFile.summary = summarizeInvestmentCoverage(results);
       runFile.meta.reportPath = await writeInvestmentCoverageRun(runFile) ?? undefined;
+      patchEvalRunRow(result.id, {
+        status: result.status,
+        score: result.score?.qualityScore,
+        passed: result.score?.passed,
+        elapsedMs: result.elapsedMs,
+        exitStatus: result.exitStatus,
+        error: result.error,
+      });
       console.table([{
         题号: result.id,
         状态: result.status,
@@ -435,6 +527,12 @@ export async function runInvestmentCoverageEvals(
   runFile.meta.reportPath = await writeInvestmentCoverageRun(runFile) ?? runFile.meta.reportPath;
   console.log('[Investment Coverage] 完成', runFile.summary);
   if (runFile.meta.reportPath) console.log(`[Investment Coverage] 报告：${runFile.meta.reportPath}`);
+  updateEvalRunStatus(prev => ({
+    ...prev,
+    state: 'done',
+    finishedAt: runFile.meta.finishedAt,
+    reportPath: runFile.meta.reportPath,
+  }));
   return results;
 }
 

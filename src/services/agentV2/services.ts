@@ -100,6 +100,8 @@ export interface ResearcherCallInput {
   tools: object[];
   toolChoice?: ChatOptions['toolChoice'];
   signal: AbortSignal;
+  /** BEV-368：研究会话 id，供 withLlmTrace 的 context 全文增量落盘按流去重（无则退化为全量落盘） */
+  researchSessionId?: string;
 }
 
 export interface ResearcherCallService {

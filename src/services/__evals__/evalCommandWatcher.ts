@@ -1,0 +1,205 @@
+/**
+ * 评测平台 → app 的指令通道（dev-only）。
+ *
+ * 平台服务端往 AppData/dev-logs/investment-coverage-evals/ 写 eval-command.json，
+ * 本模块每 2s 轮询：读到新指令就执行（跑评测/停止/导出题目集/切分支后跑），
+ * 执行状态写回 eval-command-ack.json 供平台展示；同时持续写 app-heartbeat.json
+ * （当前分支/sha/dirty/本地分支列表），平台以此显示"执行环境"并判断 app 是否在线。
+ *
+ * 切分支的两段式续接：start 指令带 targetBranch 且 ≠ 当前分支时，先写 ack=switching
+ * 再调 preview_switch——切换会触发前端重载（Rust 变更时整个进程重启），本模块随页面
+ * 重新加载后再次轮询，看到「ack=switching 且分支已就位」就续接进入跑批。指令文件在
+ * ack 落 done/error 前一直保留，重载不丢指令。
+ */
+import { isTauri } from '../env';
+import { getEvalRunStatus } from './evalRunStatus';
+
+const EVALS_DIR = 'dev-logs/investment-coverage-evals';
+const COMMAND_FILE = `${EVALS_DIR}/eval-command.json`;
+const ACK_FILE = `${EVALS_DIR}/eval-command-ack.json`;
+const HEARTBEAT_FILE = `${EVALS_DIR}/app-heartbeat.json`;
+
+interface EvalCommand {
+  id: string;
+  action: 'start' | 'stop' | 'export-questions';
+  createdAt: string;
+  params?: {
+    questionIds?: string[];
+    agent?: 'legacy' | 'v2';
+    skipJudge?: boolean;
+    targetBranch?: string | null;
+  };
+}
+
+interface EvalCommandAck {
+  id: string;
+  state: 'received' | 'switching' | 'running' | 'done' | 'error';
+  error?: string;
+  updatedAt: string;
+}
+
+interface PreviewGitState {
+  isPreview: boolean;
+  headSha: string;
+  currentBranch: string | null;
+  dirty: boolean;
+  branches: Array<{ name: string; sha: string; subject: string; committedAt: number }>;
+}
+
+declare global {
+  interface Window {
+    __evalCommandWatcher?: boolean;
+  }
+}
+
+async function fsApi() {
+  return import('@tauri-apps/plugin-fs');
+}
+
+async function readJson<T>(path: string): Promise<T | null> {
+  try {
+    const { readTextFile, BaseDirectory } = await fsApi();
+    return JSON.parse(await readTextFile(path, { baseDir: BaseDirectory.AppData })) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function writeJson(path: string, data: unknown): Promise<void> {
+  const { mkdir, writeTextFile, BaseDirectory } = await fsApi();
+  await mkdir(EVALS_DIR, { baseDir: BaseDirectory.AppData, recursive: true }).catch(() => {});
+  await writeTextFile(path, JSON.stringify(data, null, 2), {
+    baseDir: BaseDirectory.AppData,
+    create: true,
+  });
+}
+
+async function gitState(): Promise<PreviewGitState | null> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<PreviewGitState>('preview_git_state');
+  } catch {
+    return null;
+  }
+}
+
+async function writeAck(id: string, state: EvalCommandAck['state'], error?: string): Promise<void> {
+  await writeJson(ACK_FILE, {
+    id,
+    state,
+    ...(error ? { error } : {}),
+    updatedAt: new Date().toISOString(),
+  } satisfies EvalCommandAck).catch(() => {});
+}
+
+/** 单个指令的执行体。busy 由外层 tick 管理。 */
+async function handleCommand(cmd: EvalCommand, ack: EvalCommandAck | null): Promise<void> {
+  if (cmd.action === 'export-questions') {
+    const { exportQuestionOverrideTemplate } = await import('./investmentQuestionOverride');
+    await exportQuestionOverrideTemplate();
+    await writeAck(cmd.id, 'done');
+    return;
+  }
+
+  if (cmd.action === 'stop') {
+    const { requestEvalStop } = await import('./runInvestmentCoverageEvals');
+    requestEvalStop();
+    await writeAck(cmd.id, 'done');
+    return;
+  }
+
+  // start
+  const params = cmd.params ?? {};
+  if (getEvalRunStatus().state === 'running') {
+    // 重载后 ack 仍是 running 的孤儿态在 tick 里单独处理；这里是"新指令撞上进行中评测"。
+    await writeAck(cmd.id, 'error', '已有评测在运行中');
+    return;
+  }
+
+  const target = params.targetBranch || null;
+  if (target) {
+    const git = await gitState();
+    if (!git) {
+      await writeAck(cmd.id, 'error', '取不到 git 状态（非 Tauri 环境？），无法校验分支');
+      return;
+    }
+    if (git.currentBranch !== target) {
+      if (!git.isPreview) {
+        await writeAck(cmd.id, 'error', `当前 app 非预览 worktree（在 ${git.currentBranch ?? git.headSha.slice(0, 7)}），无法自动切到 ${target}，请手动切换后重试`);
+        return;
+      }
+      if (ack?.id === cmd.id && ack.state === 'switching') {
+        // 已发起过切换但分支还没就位：可能在重编译/重载途中，等下一轮 tick。
+        return;
+      }
+      await writeAck(cmd.id, 'switching');
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('preview_switch', { branch: target });
+        // 切换成功即将触发重载/重启；本轮不再继续，重载后由「ack=switching+分支就位」续接。
+      } catch (error) {
+        await writeAck(cmd.id, 'error', `切分支失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+      return;
+    }
+  }
+
+  await writeAck(cmd.id, 'running');
+  try {
+    const { runInvestmentCoverageEvals } = await import('./runInvestmentCoverageEvals');
+    await runInvestmentCoverageEvals({
+      only: params.questionIds?.length ? params.questionIds.join(',') : undefined,
+      agent: params.agent ?? 'v2',
+      skipJudge: params.skipJudge === true,
+    });
+    await writeAck(cmd.id, 'done');
+  } catch (error) {
+    await writeAck(cmd.id, 'error', error instanceof Error ? error.message : String(error));
+  }
+}
+
+let busy = false;
+
+async function tick(): Promise<void> {
+  if (busy) return;
+  busy = true;
+  try {
+    const git = await gitState();
+    await writeJson(HEARTBEAT_FILE, {
+      at: new Date().toISOString(),
+      isPreview: git?.isPreview ?? false,
+      headSha: git?.headSha ?? null,
+      currentBranch: git?.currentBranch ?? null,
+      dirty: git?.dirty ?? false,
+      branches: git?.branches ?? [],
+      evalState: getEvalRunStatus().state,
+    }).catch(() => {});
+
+    const cmd = await readJson<EvalCommand>(COMMAND_FILE);
+    if (!cmd?.id || !cmd.action) return;
+    const ack = await readJson<EvalCommandAck>(ACK_FILE);
+
+    if (ack?.id === cmd.id) {
+      if (ack.state === 'done' || ack.state === 'error') return; // 已消费
+      if (ack.state === 'running' || ack.state === 'received') {
+        // 孤儿 running：ack 说在跑但本进程没有在跑 → 上一次执行被重载打断。
+        if (getEvalRunStatus().state !== 'running') {
+          await writeAck(cmd.id, 'error', '评测执行中应用发生重载，本批次中断（已跑完的题保留在 run 文件里）');
+        }
+        return;
+      }
+      // switching → 交给 handleCommand 续接判断分支是否就位。
+    }
+    await handleCommand(cmd, ack);
+  } finally {
+    busy = false;
+  }
+}
+
+export function registerEvalCommandWatcher(): void {
+  if (!import.meta.env.DEV || typeof window === 'undefined' || !isTauri()) return;
+  if (window.__evalCommandWatcher) return; // HMR/重复挂载防护
+  window.__evalCommandWatcher = true;
+  setInterval(() => { void tick(); }, 2000);
+  console.log('%c[Eval Command] 平台指令通道已就绪（2s 轮询）', 'color:#79818F');
+}

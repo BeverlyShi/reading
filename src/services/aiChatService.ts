@@ -33,6 +33,8 @@ if (import.meta.env.DEV) {
   void import('./__evals__/runReactEvals').then(m => m.registerEvalRunner()).catch(() => { /* dev-only，忽略 */ });
   void import('./__evals__/structSpike/runStructSpike').then(m => m.registerStructSpike()).catch(() => { /* dev-only，忽略 */ });
   void import('./__evals__/runInvestmentCoverageEvals').then(m => m.registerInvestmentCoverageEvalRunner()).catch(() => { /* dev-only，忽略 */ });
+  // BEV 评测平台指令通道：轮询平台写入的指令文件（跑评测/停止/切分支），并上报心跳。
+  void import('./__evals__/evalCommandWatcher').then(m => m.registerEvalCommandWatcher()).catch(() => { /* dev-only，忽略 */ });
 }
 
 // ── 对外类型 ────────────────────────────────────────────────────────────────

@@ -29,7 +29,7 @@ function defaultCall(apiKey?: string): ResearcherCallService['call'] {
     maxTokens: 4000,
     apiKey,
     signal: input.signal,
-  }));
+  }), input.researchSessionId);
 }
 
 export function createResearcherCallService(
