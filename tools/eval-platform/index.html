@@ -95,6 +95,26 @@
   .q-edit label.full { grid-column: 1 / -1; }
   .q-edit input, .q-edit textarea, .q-edit select { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--fg); }
   .q-edit textarea { resize: vertical; }
+  /* BEV-368：Trace 环节视图 */
+  .section-block { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; }
+  .section-head { background: var(--panel); padding: 8px 12px; font-weight: 600; font-size: 12px; border-bottom: 1px solid var(--border); border-radius: 8px 8px 0 0; }
+  .section-body { padding: 10px 12px; }
+  .round-block { border-left: 2px solid var(--border); padding-left: 10px; margin: 10px 0; }
+  .round-head { color: var(--muted); font-size: 11px; margin-bottom: 4px; font-weight: 600; }
+  .event-row { padding: 6px 0; border-bottom: 1px dashed var(--border); }
+  .event-row:last-child { border-bottom: none; }
+  .io-block { margin: 4px 0; }
+  .io-label { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+  .ctx-msg { border-bottom: 1px dashed var(--border); padding: 4px 0; }
+  .ctx-msg:last-child { border-bottom: none; }
+  .ctx-msg .role { font-weight: 600; margin-right: 6px; }
+  .transcript-entry { margin: 6px 0; padding: 6px 8px; background: #fff; border: 1px solid var(--border); border-radius: 6px; }
+  .transcript-entry .te-head { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  .tool-call { margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--panel2); }
+  .ltext { white-space: pre-wrap; }
+  .ltext-details summary { cursor: pointer; }
+  .ltext-details summary .ltext-toggle { color: var(--accent); margin-left: 4px; }
+  .ltext-full { white-space: pre-wrap; max-height: 360px; overflow-y: auto; background: var(--panel2); padding: 8px; border-radius: 6px; margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -127,6 +147,7 @@ const state = {
   // 结果视图（沿用原只读平台逻辑）
   runs: [], current: null, run: null, tab: 'overview',
   selQ: null, trace: null, traceQ: null, kinds: new Set(), compareFile: '',
+  traceView: 'sections', // BEV-368：Trace 页默认「环节」视图，可切「时间线」
 };
 
 const DIM_MAX = { correctness: 25, completeness: 15, citationFaithfulness: 15, citationCoverage: 10,
@@ -667,42 +688,279 @@ function traceSummary(ev) {
   }
 }
 
+// ── BEV-368：环节视图——按 phase/kind/label 把该题事件归组为「探测/研究/作答/审查/
+// 修复/终局」六个环节，外加兜不住的「其它事件」。归组规则对照真实 run 数据核对过
+// （runId=c8e09224-ec08-42c5-9bd7-76389b4868e5&question=Q11）：timing/usage/llm_output
+// 的顶层 phase 字段只对 探测/研究 可靠，审查（终端作答审查）/修复（作答定向修复）/
+// 作答净室撰写（净室终稿撰写）三者在 phase 上要么都落在 'answer' 要么是 null，
+// 必须靠 label 原文兜底区分；agent_runtime 的多数研究态事件（research_turn_started 等）
+// 自身不带 phase 字段，顶层 phase 恒为 null，要按 runtimeEvent.type 归类。
+const SECTION_ORDER = ['probe', 'research', 'answer', 'review', 'repair', 'finalize', 'other'];
+const SECTION_LABEL = { probe: '探测', research: '研究', answer: '作答', review: '审查', repair: '修复', finalize: '终局', other: '其它事件' };
+const LABEL_SECTION = {
+  '探测轮': 'probe',
+  '研究循环': 'research',
+  '直接作答': 'answer',
+  '净室终稿撰写': 'answer',
+  '终端作答审查': 'review',
+  '作答定向修复': 'repair',
+};
+const RUNTIME_TERMINAL_TYPES = new Set(['task_completed', 'task_partial', 'task_cancelled', 'task_blocked', 'task_failed']);
+const RUNTIME_RESEARCH_TYPES = new Set([
+  'research_loop_started', 'research_turn_started', 'research_tool_started', 'research_tool_finished',
+  'research_forced_closure', 'research_turn_violation', 'research_answer_pending', 'research_progress', 'research_round',
+]);
+const RUNTIME_PROBE_TYPES = new Set(['task_started', 'decision_required', 'decision_resolved', 'probe_ref_rejected', 'first_turn_violation']);
+const RESEARCH_KINDS = new Set(['research_transcript', 'research_tool_gate', 'retrieval', 'web_search', 'web_read', 'action', 'plan', 'research_round', 'escalation']);
+/** kind=timing/usage/llm_output/decision（V1 遗留）的顶层 phase 字段兜底映射——V2 三个
+ * answer 系子调用（净室终稿撰写/终端作答审查/作答定向修复）靠 label 已经区分开
+ * （LABEL_SECTION 优先命中），这里只兜没被 LABEL_SECTION 认出的 label（V1 legacy 走这条）。 */
+const PHASE_TO_SECTION = { probe: 'probe', research: 'research', answer: 'answer', review: 'review' };
+
+function sectionOfEvent(ev) {
+  if (RESEARCH_KINDS.has(ev.kind)) return 'research';
+  switch (ev.kind) {
+    // turn_start 独立渲染成顶部"提问"横幅（见 renderSectionsView），不进任何环节分组。
+    case 'turn_start': return null;
+    case 'probe_io': return 'probe';
+    case 'answer_gate_io': return 'answer';
+    case 'answer_review_io': return 'review';
+    case 'answer_repair_io': return 'repair';
+    case 'answer_finalize': return 'finalize';
+    // 旧数据（BEV-368 前落盘）没有 contextLabel，那时 kind=context 只可能来自探测轮体积打点。
+    case 'context': return LABEL_SECTION[ev.contextLabel] || 'probe';
+    case 'timing': case 'usage': case 'llm_output':
+      return LABEL_SECTION[ev.label] || PHASE_TO_SECTION[ev.phase] || 'other';
+    // V1 legacy：decision 事件的顶层 phase 字段可靠（probe/research），直接借用。
+    case 'decision': return PHASE_TO_SECTION[ev.phase] || 'other';
+    case 'agent_runtime': {
+      const t = ev.runtimeEvent?.type;
+      if (!t) return 'other';
+      if (RUNTIME_TERMINAL_TYPES.has(t)) return 'finalize';
+      if (t === 'phase_started' || t === 'phase_completed') {
+        return PHASE_TO_SECTION[ev.phase] || 'other';
+      }
+      if (RUNTIME_RESEARCH_TYPES.has(t)) return 'research';
+      if (RUNTIME_PROBE_TYPES.has(t)) return 'probe';
+      if (t === 'answer_stream') return 'answer';
+      return 'other';
+    }
+    // route/plan/exit/verify/gate/final/answer_summary（V1 legacy）落盘时 phase 恒为 null，
+    // 没有可靠信息归到某一环节——留在「其它事件」，时间线视图仍能看到完整记录。
+    default: return 'other';
+  }
+}
+
+/**
+ * kind=context 记录拼回完整消息视图：按 contextStreamKey 累积——full 整体替换，
+ * incremental 接在「同流已积累消息的前 contextBaseCount 条」之后。无 contextMode
+ * （旧版数据/非全文模式）→ _fullMessages 置 null，渲染层显示"未落全文"提示。
+ */
+function attachFullMessages(events) {
+  const streamAccum = new Map();
+  events.forEach((ev, idx) => {
+    if (ev.kind !== 'context') return;
+    if (!ev.contextMode) { ev._fullMessages = null; return; }
+    const key = ev.contextStreamKey || `__nokey__${idx}`;
+    if (ev.contextMode === 'full') {
+      streamAccum.set(key, (ev.contextNewMessages || []).slice());
+    } else {
+      const base = (streamAccum.get(key) || []).slice(0, ev.contextBaseCount || 0);
+      streamAccum.set(key, base.concat(ev.contextNewMessages || []));
+    }
+    ev._fullMessages = streamAccum.get(key);
+  });
+}
+
+/**
+ * 研究环节内按轮次（transcriptTurnIndex）分小节：research_transcript/research_tool_gate
+ * 自带 turnIndex，agent_runtime 的 research_turn_started 也带；其余研究态事件
+ * （timing/usage/llm_output(label=研究循环)/retrieval/web_search/web_read/escalation）
+ * 不带 turnIndex，按事件到达顺序归到「最近一次出现的轮次」——events 已按 ts 排序，
+ * research_turn_started 恒先于该轮模型调用发出，这个归属对绝大多数轮次是准的
+ * （唯一例外：种子轮 turn 0 的 begin_research 无 research_turn_started，用初始值 0 兜底）。
+ */
+function attachResearchRounds(events) {
+  let currentRound = 0;
+  events.forEach(ev => {
+    if (ev._section !== 'research') return;
+    if (ev.kind === 'research_transcript') currentRound = ev.transcriptTurnIndex;
+    else if (ev.kind === 'research_tool_gate') currentRound = ev.toolGateTurnIndex;
+    else if (ev.kind === 'agent_runtime' && ev.runtimeEvent?.type === 'research_turn_started') currentRound = ev.runtimeEvent.turnIndex;
+    ev._round = currentRound;
+  });
+}
+
+/** 长文本统一组件：≤200 字直接显示；超长收起显示前 200 字，<details> 原生展开/收起，
+ * 展开后 pre-wrap + 最大高度内滚动。 */
+function longTextHtml(text) {
+  const full = String(text ?? '').trim();
+  if (!full) return '<span class="mut">（空）</span>';
+  if (full.length <= 200) return `<div class="ltext">${esc(full)}</div>`;
+  return `<details class="ltext-details"><summary>${esc(full.slice(0, 200))}… <span class="ltext-toggle">展开全文（共 ${full.length} 字）</span></summary><pre class="ltext-full">${esc(full)}</pre></details>`;
+}
+
+function rawJsonHtml(ev) {
+  // _section/_round/_fullMessages 是环节视图预处理时挂的内部字段，原始 JSON 只展示落盘原文。
+  const { _section, _round, _fullMessages, ...raw } = ev;
+  return `<details class="raw"><summary class="mut">原始 JSON</summary><pre>${esc(JSON.stringify(raw, null, 1))}</pre></details>`;
+}
+
+function messagesHtml(messages) {
+  if (messages == null) return '<div class="mut">（未落全文——旧版数据）</div>';
+  if (!messages.length) return '<div class="mut">（空上下文）</div>';
+  return messages.map(m => {
+    const calls = (m.tool_calls || []).length
+      ? `<div class="mut" style="margin-top:2px">→ tool_calls: ${esc(m.tool_calls.map(tc => tc.function?.name).join(', '))}</div>` : '';
+    return `<div class="ctx-msg"><span class="role mono">${esc(m.role)}</span>${longTextHtml(m.content)}${calls}</div>`;
+  }).join('');
+}
+
+function transcriptEntryHtml(entry) {
+  if (!entry) return '';
+  if (entry.kind === 'assistant') {
+    const text = entry.text ? longTextHtml(entry.text) : '<span class="mut">（无正文）</span>';
+    const calls = (entry.toolCalls || []).map(tc =>
+      `<div class="tool-call"><span class="mono">${esc(tc.tool)}</span>${longTextHtml(JSON.stringify(tc.input ?? {}, null, 1))}</div>`).join('');
+    return `<div class="transcript-entry assistant"><div class="te-head">assistant · 第${entry.turnIndex}轮</div>${text}${calls}</div>`;
+  }
+  if (entry.kind === 'tool_result') {
+    return `<div class="transcript-entry tool-result"><div class="te-head">tool_result${entry.errorCode ? ' · ' + esc(entry.errorCode) : ''}</div>${longTextHtml(entry.content ?? '')}</div>`;
+  }
+  return `<div class="transcript-entry"><div class="te-head">${esc(entry.kind || '')}</div>${longTextHtml(JSON.stringify(entry))}</div>`;
+}
+
+/** 每种 kind 的「输出」渲染——结构化字段全文展示，不再把长文本唯一入口丢给原始 JSON。 */
+function eventDetailHtml(ev) {
+  switch (ev.kind) {
+    case 'context':
+      return `<div class="io-block"><div class="io-label">输入（${esc(ev.contextMode || '仅体积')}${ev.contextTotalCount != null ? ' · 共 ' + ev.contextTotalCount + ' 条' : ''}）</div>${messagesHtml(ev._fullMessages)}</div>`;
+    case 'probe_io':
+      return `<div class="io-block"><div class="io-label">探测决策</div>${longTextHtml(JSON.stringify(ev.probeDecision, null, 1))}</div>`;
+    case 'llm_output':
+      return `<div class="io-block"><div class="io-label">模型输出（${esc(ev.finishReason || '')}）</div>${longTextHtml(ev.llmOutputContent)}${(ev.llmOutputToolCalls || []).map(tc => `<div class="tool-call mono">${esc(tc.name)}${longTextHtml(tc.arguments)}</div>`).join('')}</div>`;
+    case 'answer_gate_io':
+      return `<div class="io-block"><div class="io-label">Gate 裁决</div>${longTextHtml(JSON.stringify(ev.answerGateOutcome, null, 1))}</div>`;
+    case 'answer_review_io':
+      return `<div class="io-block"><div class="io-label">语义审查</div>${longTextHtml(JSON.stringify(ev.answerReviewResult, null, 1))}</div>`;
+    case 'answer_repair_io':
+      return `<div class="io-block"><div class="io-label">修复决策</div>${longTextHtml(JSON.stringify(ev.answerRepairInfo, null, 1))}</div>`;
+    case 'answer_finalize':
+      return `<div class="io-block"><div class="io-label">终局归宿</div>${longTextHtml(JSON.stringify(ev.answerFinalizeInfo, null, 1))}</div>`;
+    case 'research_transcript':
+      return transcriptEntryHtml(ev.transcriptEntry);
+    case 'research_tool_gate':
+      return `<div class="io-block mut">工具闸：${esc(ev.toolGateInfo?.tool || '')} · ${esc(ev.toolGateInfo?.verdict || '')} · 剩余预算 ${esc(JSON.stringify(ev.toolGateInfo?.remainingBudget || {}))}</div>`;
+    case 'retrieval':
+      return `<div class="io-block mut">query「${esc(ev.query || '')}」· 命中 ${(ev.hits || []).length} 段</div>`;
+    case 'web_search':
+      return `<div class="io-block mut">${esc(ev.provider || '')}「${esc(ev.query || '')}」→ ${ev.resultCount ?? '?'} 条${ev.isWeakHit ? ' · 弱命中' : ''}</div>`;
+    case 'web_read':
+      return `<div class="io-block mut">${esc(ev.url || '')} · ${ev.contentLength ?? '?'} 字${ev.truncated ? '（已截断）' : ''}</div>`;
+    case 'timing':
+      return `<div class="io-block mut">${esc(ev.label || '')} 耗时 ${fmtS(ev.elapsedMs)}</div>`;
+    case 'usage':
+      return `<div class="io-block mut">${esc(ev.label || '')} tokens ${ev.totalTokens ?? 0}（p ${ev.promptTokens ?? 0} / c ${ev.completionTokens ?? 0}）</div>`;
+    case 'agent_runtime': {
+      const e = ev.runtimeEvent || {};
+      return `<div class="io-block mut">${esc(e.type || '')}${e.tool ? ' · ' + esc(e.tool) : ''}${e.summary ? ' · ' + esc(e.summary) : ''}${e.terminalKind ? ' · ' + esc(e.terminalKind) : ''}</div>`;
+    }
+    default:
+      return `<div class="io-block mut">${esc(JSON.stringify(ev).slice(0, 200))}</div>`;
+  }
+}
+
+function plainEventHtml(ev) {
+  return `<div class="event-row"><div class="mono mut" style="font-size:11px">${esc(ev.kind)}${ev.label ? ' · ' + esc(ev.label) : ''}</div>${eventDetailHtml(ev)}${rawJsonHtml(ev)}</div>`;
+}
+
+function researchSectionBodyHtml(evs) {
+  const rounds = new Map();
+  evs.forEach(ev => {
+    const r = ev._round ?? 0;
+    if (!rounds.has(r)) rounds.set(r, []);
+    rounds.get(r).push(ev);
+  });
+  return [...rounds.keys()].sort((a, b) => a - b).map(r => {
+    const list = rounds.get(r);
+    const transcripts = list.filter(e => e.kind === 'research_transcript').sort((a, b) => a.transcriptOrdinal - b.transcriptOrdinal);
+    const rest = list.filter(e => e.kind !== 'research_transcript');
+    return `<div class="round-block">
+      <div class="round-head">第 ${r} 轮</div>
+      ${transcripts.map(e => transcriptEntryHtml(e.transcriptEntry)).join('')}
+      ${rest.map(e => plainEventHtml(e)).join('')}
+    </div>`;
+  }).join('');
+}
+
+function sectionBlockHtml(section, evs) {
+  const body = section === 'research' ? researchSectionBodyHtml(evs) : evs.map(plainEventHtml).join('');
+  return `<div class="section-block"><div class="section-head">${SECTION_LABEL[section]}（${evs.length}）</div><div class="section-body">${body}</div></div>`;
+}
+
+function renderSectionsView(events) {
+  const bySection = {};
+  events.forEach(ev => { if (ev._section) (bySection[ev._section] ||= []).push(ev); });
+  const turnStart = events.find(e => e.kind === 'turn_start');
+  const intro = turnStart ? bannerHtml('info', `提问：${turnStart.userMsg || ''}`) : '';
+  const blocks = SECTION_ORDER.filter(s => bySection[s]?.length).map(s => sectionBlockHtml(s, bySection[s])).join('');
+  return intro + (blocks || '<div class="empty">无可归组事件</div>');
+}
+
+function renderTraceTimeline(events, truncNote) {
+  const kinds = [...new Set(events.map(e => e.kind))];
+  if (!state.kinds.size) kinds.forEach(k => state.kinds.add(k));
+  const t0 = new Date(events[0].ts).getTime();
+  const shown = events.filter(e => state.kinds.has(e.kind));
+  $('#traceBody').innerHTML = `
+    ${truncNote || ''}
+    <div class="chips">${kinds.map(k => `<span class="chip ${state.kinds.has(k) ? 'on' : ''}" data-k="${esc(k)}">${esc(k)} (${events.filter(e => e.kind === k).length})</span>`).join('')}</div>
+    <table><thead><tr><th>+时刻</th><th>phase</th><th>kind</th><th>摘要</th></tr></thead>
+    <tbody>${shown.map((e, i) => `
+      <tr><td class="mono mut">${((new Date(e.ts).getTime() - t0) / 1000).toFixed(1)}s</td>
+      <td class="mut">${esc(e.phase ?? '')}</td><td class="mono">${esc(e.kind)}</td>
+      <td>${esc(traceSummary(e))}${rawJsonHtml(e)}</td></tr>`).join('')}
+    </tbody></table>`;
+  $('#traceBody').querySelectorAll('.chip[data-k]').forEach(c =>
+    c.addEventListener('click', () => {
+      const k = c.dataset.k;
+      state.kinds.has(k) ? state.kinds.delete(k) : state.kinds.add(k);
+      renderTraceTimeline(events, truncNote);
+    }));
+}
+
 async function renderTrace() {
   const run = state.run;
   const qids = run.results.map(r => r.id);
   if (!state.traceQ) state.traceQ = state.selQ || qids[0];
   $('#tabBody').innerHTML = `
     <div class="chips">${qids.map(q => `<span class="chip ${q === state.traceQ ? 'on' : ''}" data-q="${esc(q)}">${esc(q)}</span>`).join('')}</div>
+    <div class="tabs">
+      <button class="${state.traceView === 'sections' ? 'active' : ''}" data-tv="sections">环节</button>
+      <button class="${state.traceView === 'timeline' ? 'active' : ''}" data-tv="timeline">时间线</button>
+    </div>
     <div id="traceBody"><div class="empty">加载中…</div></div>`;
   $('#tabBody').querySelectorAll('.chip[data-q]').forEach(c =>
     c.addEventListener('click', () => { state.traceQ = c.dataset.q; state.trace = null; renderTrace(); }));
+  $('#tabBody').querySelectorAll('[data-tv]').forEach(b =>
+    b.addEventListener('click', () => { state.traceView = b.dataset.tv; renderTrace(); }));
   if (!state.trace || state.trace.q !== state.traceQ) {
     try {
       const data = await api(`/api/trace?runId=${encodeURIComponent(run.meta.runId)}&question=${encodeURIComponent(state.traceQ)}`);
+      data.events.forEach(ev => { ev._section = sectionOfEvent(ev); });
+      attachFullMessages(data.events);
+      attachResearchRounds(data.events);
       state.trace = { q: state.traceQ, ...data };
     } catch (e) { $('#traceBody').innerHTML = `<div class="empty">trace 加载失败：${esc(e.message)}</div>`; return; }
   }
   const { events, truncated } = state.trace;
   if (!events.length) { $('#traceBody').innerHTML = '<div class="empty">该题没有 trace 事件（可能 trace 文件已清理）</div>'; return; }
-  const kinds = [...new Set(events.map(e => e.kind))];
-  if (!state.kinds.size) kinds.forEach(k => state.kinds.add(k));
-  const t0 = new Date(events[0].ts).getTime();
-  const shown = events.filter(e => state.kinds.has(e.kind));
-  $('#traceBody').innerHTML = `
-    <div class="chips">${kinds.map(k => `<span class="chip ${state.kinds.has(k) ? 'on' : ''}" data-k="${esc(k)}">${esc(k)} (${events.filter(e => e.kind === k).length})</span>`).join('')}</div>
-    ${truncated ? '<div class="warn">事件超上限已截断</div>' : ''}
-    <table><thead><tr><th>+时刻</th><th>phase</th><th>kind</th><th>摘要</th></tr></thead>
-    <tbody>${shown.map((e, i) => `
-      <tr><td class="mono mut">${((new Date(e.ts).getTime() - t0) / 1000).toFixed(1)}s</td>
-      <td class="mut">${esc(e.phase ?? '')}</td><td class="mono">${esc(e.kind)}</td>
-      <td>${esc(traceSummary(e))}<details class="raw"><summary class="mut">原始</summary><pre>${esc(JSON.stringify(e, null, 1))}</pre></details></td></tr>`).join('')}
-    </tbody></table>`;
-  $('#traceBody').querySelectorAll('.chip[data-k]').forEach(c =>
-    c.addEventListener('click', () => {
-      const k = c.dataset.k;
-      state.kinds.has(k) ? state.kinds.delete(k) : state.kinds.add(k);
-      renderTrace();
-    }));
+  const truncNote = truncated ? '<div class="warn">事件超上限已截断</div>' : '';
+  if (state.traceView === 'sections') {
+    $('#traceBody').innerHTML = truncNote + renderSectionsView(events);
+    return;
+  }
+  renderTraceTimeline(events, truncNote);
 }
 
 // ── 对比 ────────────────────────────────────────────────────────

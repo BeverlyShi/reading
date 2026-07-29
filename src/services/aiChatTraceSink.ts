@@ -12,6 +12,7 @@
 
 import type { SemanticSearchHit } from './semanticSearchService';
 import type { AgentRuntimeEvent } from './agentV2/protocol';
+import type { LlmMessage } from './llm/types';
 import { isTauri } from './env';
 
 // ── 全局状态 ──
@@ -56,6 +57,13 @@ declare global {
     __chatTraceSink?: boolean;
     /** 当前文件绝对路径（只读，方便复制）*/
     __chatTraceFile?: string;
+    /**
+     * BEV-368 手动后门：不经评测关联也能强制打开「全文模式」——探测/研究/作答各环节的
+     * context 全文、probe/turn_start 的用户消息全文等会落盘（否则维持原有截断/仅体积）。
+     * 控制台敲 `window.__chatTraceFullContext = true` 开启，`= false` 或删除关闭。
+     * 与评测采集器的自动全文模式（见 fullTraceEnabled()）二选一即可满足。
+     */
+    __chatTraceFullContext?: boolean;
   }
 }
 
@@ -68,6 +76,18 @@ function sinkEnabled(): boolean {
     isTauri() &&
     (typeof window === 'undefined' || window.__chatTraceSink !== false)
   );
+}
+
+/**
+ * BEV-368：全文模式门控——满足其一即开：
+ *  (a) 评测关联激活（setTraceCorrelation 设置了非空 runId/questionId，见 isTraceCaptureActive）；
+ *  (b) 手动后门 `window.__chatTraceFullContext === true`（见上方 Window 声明）。
+ * 开启后：context 记录落完整消息（增量去重，见 planContextDump）、probe/turn_start 的用户
+ * 消息与 sinkFinal 的正文不再截断——用 tf() 替代 truncate() 的字段统一遵守这个门控。
+ * 关闭时（日常对话）行为与开发这套全文能力之前完全一致，不额外占用磁盘。
+ */
+export function fullTraceEnabled(): boolean {
+  return isTraceCaptureActive() || (typeof window !== 'undefined' && window.__chatTraceFullContext === true);
 }
 
 // ── 记录类型 ──
@@ -98,6 +118,13 @@ export interface TraceRecord {
   ctxHistoryChars?: number; // 历史消息字符数
   ctxUserChars?: number; // 当前 user 消息字符数
   ctxTotalChars?: number; // 总字符数
+  // kind=context 的全文字段（BEV-368：仅 fullTraceEnabled() 时填充，见 sinkContext/planContextDump）
+  contextLabel?: string; // 调用点 label 原文（如"探测轮·上下文"/"研究轮·上下文（第 2 圈）"）
+  contextStreamKey?: string; // 增量去重用的流标识（有则来自调用点，如 researchSessionId；无则不落此字段，恒为 full）
+  contextMode?: 'full' | 'incremental'; // 本条是全量落盘还是只落新增尾部
+  contextBaseCount?: number; // contextMode=incremental 时：前 N 条见同流上一条记录（N=本字段）
+  contextNewMessages?: Array<{ role: string; content: string | null; tool_calls?: unknown }>; // 全量时为全部消息；增量时为新增尾部
+  contextTotalCount?: number; // 本次调用的消息总数（不管 full/incremental 恒填）
   // kind=gate 的字段（BEV-324 S6-③ 结构判据）
   gateWhere?: 'direct' | 'answer'; // 守门发生位置（直接作答/作答环）
   gateWouldIntercept?: boolean; // 若守门开启会拦此条
@@ -262,6 +289,14 @@ function truncate(text: string | null | undefined, maxLen: number): string {
   return t.length <= maxLen ? t : t.slice(0, maxLen) + '…';
 }
 
+/**
+ * BEV-368：条件截断——fullTraceEnabled() 时原样返回全文，否则退化为既有 truncate()。
+ * 全文模式关闭时的行为与 truncate(text, maxLen) 逐字节一致，不改变日常对话的落盘体积。
+ */
+function tf(text: string | null | undefined, maxLen: number): string {
+  return fullTraceEnabled() ? (text ?? '') : truncate(text, maxLen);
+}
+
 // ── Sink 打点函数 ──
 
 /**
@@ -275,7 +310,7 @@ export async function sinkTurnStart(userMsg: string, turnType?: 'first' | 'follo
     turn: turnCounter,
     phase: null,
     kind: 'turn_start',
-    userMsg: truncate(userMsg, 500),
+    userMsg: tf(userMsg, 500),
     ...(turnType ? { turnType } : {}),
   };
 
@@ -299,7 +334,7 @@ export async function sinkProbeIO(
     turn: turnCounter,
     phase: 'probe',
     kind: 'probe_io',
-    probeUserMessage: truncate(userMessage, 500),
+    probeUserMessage: tf(userMessage, 500),
     probeFocus: focus,
     probeDecision: decision,
   });
@@ -586,7 +621,7 @@ export async function sinkFinal(content: string): Promise<void> {
     turn: turnCounter,
     phase: null,
     kind: 'final',
-    content: truncate(content, 500),
+    content: tf(content, 500),
   };
 
   await appendLine(record);
@@ -713,18 +748,103 @@ export async function sinkExitBounce(
   await appendLine(record);
 }
 
+// ── BEV-368：context 全文落盘的增量判定（纯逻辑，可独立单测，不依赖 sinkEnabled/appendLine）──
+
+/** 增量流落盘用的最小消息形状——只取 role/content 参与前缀比对与落盘，不携带其余协议字段 */
+export interface ContextDumpMessage {
+  role: string;
+  content: string | null;
+  tool_calls?: unknown;
+}
+
+/** 某个流上一次落盘后留下的「指纹」：条数 + 首尾消息的 role + 内容前 100 字 */
+export interface ContextStreamState {
+  count: number;
+  firstRole: string;
+  firstContentPrefix: string;
+  lastRole: string;
+  lastContentPrefix: string;
+}
+
+export type ContextDumpPlan =
+  | { mode: 'full'; newMessages: ContextDumpMessage[] }
+  | { mode: 'incremental'; baseCount: number; newMessages: ContextDumpMessage[] };
+
+/** 前缀判定只看首尾消息内容的前 N 字（够用且避免整段大文本逐字比较） */
+const CONTEXT_PREFIX_CHECK_CHARS = 100;
+
+function contentPrefix(content: string | null): string {
+  return (content ?? '').slice(0, CONTEXT_PREFIX_CHECK_CHARS);
+}
+
+/** 由本次消息数组派生「指纹」，供下次调用比对（空数组无指纹可言） */
+export function contextStateFromMessages(messages: ContextDumpMessage[]): ContextStreamState | undefined {
+  if (messages.length === 0) return undefined;
+  const first = messages[0];
+  const last = messages[messages.length - 1];
+  return {
+    count: messages.length,
+    firstRole: first.role,
+    firstContentPrefix: contentPrefix(first.content),
+    lastRole: last.role,
+    lastContentPrefix: contentPrefix(last.content),
+  };
+}
+
 /**
- * BEV-317 D1：探测轮上下文体积打点
+ * 研究环每轮重放全部历史上下文，直接全存会重复几十遍——这里判定本次消息数组是否
+ * 「以上次落盘的指纹为前缀」：长度不小于上次、且首条/上次末条位置的 role+内容前缀均一致。
+ * 成立 → 只落新增尾部（incremental）；不成立（含 prior 缺失，即该流首次落盘或上下文被
+ * 重构）→ 全量落盘（full）。纯函数，不读写模块状态，真正的状态由调用方（sinkContext）维护。
+ */
+export function planContextDump(
+  prior: ContextStreamState | undefined,
+  messages: ContextDumpMessage[],
+): ContextDumpPlan {
+  if (prior && prior.count > 0 && messages.length >= prior.count) {
+    const first = messages[0];
+    const priorLastPos = messages[prior.count - 1];
+    const prefixHolds =
+      first.role === prior.firstRole
+      && contentPrefix(first.content) === prior.firstContentPrefix
+      && priorLastPos.role === prior.lastRole
+      && contentPrefix(priorLastPos.content) === prior.lastContentPrefix;
+    if (prefixHolds) {
+      return { mode: 'incremental', baseCount: prior.count, newMessages: messages.slice(prior.count) };
+    }
+  }
+  return { mode: 'full', newMessages: messages };
+}
+
+/** 每个流（streamKey）上一次落盘后的指纹；resetSink() 清空，供测试隔离 */
+const contextStreamStates = new Map<string, ContextStreamState>();
+
+function toContextDumpMessages(messages: LlmMessage[]): ContextDumpMessage[] {
+  return messages.map(m => ({
+    role: m.role,
+    content: m.content,
+    ...(m.tool_calls && m.tool_calls.length > 0 ? { tool_calls: m.tool_calls } : {}),
+  }));
+}
+
+/**
+ * BEV-317 D1：探测轮上下文体积打点（非全文模式下的现状，逐字节保持不变）。
+ * BEV-368：fullTraceEnabled() 时对任意调用点（不限于探测轮）额外落 context 全文，
+ * 按 streamKey 增量去重（见 planContextDump）；无 streamKey 的调用点每次都落全量，
+ * 记录里 contextMode 恒为 'full'（不参与去重，也不占用 contextStreamStates）。
+ * 非全文模式下无 streamKey/无 label 含"探测轮" → 不落盘，与改造前完全一致。
  */
 export async function sinkContext(
-  msgCount: number,
-  systemChars: number,
-  historyChars: number,
-  userChars: number,
-  totalChars: number,
+  label: string,
+  messages: LlmMessage[],
   turnType?: 'first' | 'followup',
+  streamKey?: string,
 ): Promise<void> {
   if (!sinkEnabled()) return;
+
+  const isProbeRound = label.includes('探测轮');
+  const full = fullTraceEnabled();
+  if (!isProbeRound && !full) return;
 
   const record: TraceRecord = {
     ts: new Date().toISOString(),
@@ -732,12 +852,38 @@ export async function sinkContext(
     phase: null,
     kind: 'context',
     ...(turnType ? { turnType } : {}),
-    ctxMsgCount: msgCount,
-    ctxSystemChars: systemChars,
-    ctxHistoryChars: historyChars,
-    ctxUserChars: userChars,
-    ctxTotalChars: totalChars,
   };
+
+  if (isProbeRound) {
+    const systemChars = (messages[0]?.content ?? '').length;
+    const userChars = (messages[messages.length - 1]?.content ?? '').length;
+    let historyChars = 0;
+    for (let i = 1; i < messages.length - 1; i++) {
+      historyChars += (messages[i]?.content ?? '').length;
+    }
+    record.ctxMsgCount = messages.length;
+    record.ctxSystemChars = systemChars;
+    record.ctxHistoryChars = historyChars;
+    record.ctxUserChars = userChars;
+    record.ctxTotalChars = systemChars + historyChars + userChars;
+  }
+
+  if (full) {
+    const dumpMessages = toContextDumpMessages(messages);
+    const prior = streamKey ? contextStreamStates.get(streamKey) : undefined;
+    const plan = planContextDump(prior, dumpMessages);
+    if (streamKey) {
+      const nextState = contextStateFromMessages(dumpMessages);
+      if (nextState) contextStreamStates.set(streamKey, nextState);
+      else contextStreamStates.delete(streamKey);
+      record.contextStreamKey = streamKey;
+    }
+    record.contextLabel = label;
+    record.contextMode = plan.mode;
+    record.contextTotalCount = messages.length;
+    record.contextNewMessages = plan.newMessages;
+    if (plan.mode === 'incremental') record.contextBaseCount = plan.baseCount;
+  }
 
   await appendLine(record);
 }
@@ -871,4 +1017,5 @@ export function resetSink(): void {
   currentSessionFile = null;
   turnCounter = 0;
   appendQueue = Promise.resolve();
+  contextStreamStates.clear();
 }

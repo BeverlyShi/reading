@@ -107,8 +107,14 @@ export function traceTurnStart(userMsg: string, multiBook: boolean, turnType?: '
   void sinkTurnStart(userMsg, turnType);
 }
 
-/** 完整上下文 messages 逐条：role + 字数 + 前 80 字（summary）/ 完整（full）。BEV-317 D1：探测轮上下文体积打点 */
-export function traceContext(label: string, messages: LlmMessage[], turnType?: 'first' | 'followup'): void {
+/**
+ * 完整上下文 messages 逐条：role + 字数 + 前 80 字（summary）/ 完整（full）。
+ * BEV-317 D1：探测轮上下文体积打点；BEV-368：全文模式下（sinkContext 内部判定
+ * fullTraceEnabled()）对任意调用点补落全文（含增量去重），不再局限于探测轮。
+ * streamKey：研究环等有稳定会话标识的调用点透传下去，供增量去重按流归并
+ * （见 withLlmTrace/aiChatTraceSink.ts sinkContext 头注释）。
+ */
+export function traceContext(label: string, messages: LlmMessage[], turnType?: 'first' | 'followup', streamKey?: string): void {
   if (!enabled()) return;
   const full = isFull();
   console.log(`[上下文] ${label} · 共 ${messages.length} 条`);
@@ -124,17 +130,7 @@ export function traceContext(label: string, messages: LlmMessage[], turnType?: '
     console.log(`[上下文]   ${i + 1}. ${tag} · ${c.length}字 · ${full ? c : preview(c, 80)}`);
   });
 
-  // BEV-317 D1：探测轮上下文体积打点（仅在 label 含"探测轮"时落盘）
-  if (label.includes('探测轮')) {
-    const systemChars = (messages[0]?.content ?? '').length;
-    const userChars = (messages[messages.length - 1]?.content ?? '').length;
-    let historyChars = 0;
-    for (let i = 1; i < messages.length - 1; i++) {
-      historyChars += (messages[i]?.content ?? '').length;
-    }
-    const totalChars = systemChars + historyChars + userChars;
-    void sinkContext(messages.length, systemChars, historyChars, userChars, totalChars, turnType);
-  }
+  void sinkContext(label, messages, turnType, streamKey);
 }
 
 /** 模型这一步的决策：调工具（名+参数，含抢救标记）/ 结束直接作答。 */
