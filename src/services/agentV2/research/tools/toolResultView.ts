@@ -37,12 +37,14 @@ export function toModelCandidate(record: SearchCandidateRecord): ModelCandidate 
   if (record.sourceType === 'book') {
     const facts = record.sourceFacts as { bookTitle?: string; chapterTitle?: string };
     const title = facts.bookTitle ?? '未知书籍';
+    // BEV-380：chapterTitle 已经拼进 source（"《书名》· 章节"），不再重复写进 locatorHint——
+    // 否则渲染出 "《书名》· 章节 · 章节: ..."（章节标签重复），单章节短文档尤其明显
+    // （chapterExtractor.ts 无章节结构时兜底 chapterTitle='全文'，渲染出 "· 全文 · 全文:"）。
     return {
       alias: aliasFor(record.aliasOrdinal),
       snippet: record.snippet,
       citable: record.citable,
       source: facts.chapterTitle ? `《${title}》· ${facts.chapterTitle}` : `《${title}》`,
-      ...(facts.chapterTitle ? { locatorHint: facts.chapterTitle } : {}),
     };
   }
   const facts = record.sourceFacts as {

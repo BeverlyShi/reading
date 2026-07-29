@@ -1,8 +1,9 @@
 /**
- * deliveryContext.test.ts — research/tools/deliveryContext.ts（BEV-368 方案 D）
+ * deliveryContext.test.ts — research/tools/deliveryContext.ts（BEV-368 方案 D，BEV-380 同轮去重）
  *
  * 覆盖：短书全文附加 + 同批次去重、长书邻接 chunk + 截断、候选/登记簿字段不受影响
- * （buildBookDeliveryContext 只读 NormalizedSearchResult，不做任何 mutation）。
+ * （buildBookDeliveryContext 只读 NormalizedSearchResult，不做任何 mutation），以及 BEV-380
+ * 跨调用共享 TurnDeliveryState 的整轮去重 + 短桩渲染。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -18,7 +19,12 @@ vi.mock('../../contentRawService', () => ({
 vi.mock('../../env', () => ({ isTauri: envMock.isTauri }));
 vi.mock('../../db', () => ({ getDb: async () => dbMock }));
 
-import { buildBookDeliveryContext, SHORT_BOOK_CHAR_THRESHOLD, ADJACENT_CONTEXT_MAX_CHARS } from '../research/tools/deliveryContext';
+import {
+  buildBookDeliveryContext,
+  createTurnDeliveryState,
+  SHORT_BOOK_CHAR_THRESHOLD,
+  ADJACENT_CONTEXT_MAX_CHARS,
+} from '../research/tools/deliveryContext';
 import { bookRef, type NormalizedSearchResult } from '../protocol';
 
 function makeBookResult(opts: {
@@ -141,5 +147,72 @@ describe('buildBookDeliveryContext：不影响候选/登记簿字段', () => {
     const snapshot = JSON.parse(JSON.stringify(results));
     await buildBookDeliveryContext(results);
     expect(results).toEqual(snapshot);
+  });
+});
+
+describe('buildBookDeliveryContext：整轮共享去重（BEV-380）', () => {
+  it('同轮两次调用命中同一短书：第一次附全文，第二次渲染短桩而非再附一次全文', async () => {
+    const shortText = '<p>' + '短书全文内容。'.repeat(50) + '</p>';
+    contentRawMock.getContentRawText.mockImplementation(async (id: string) =>
+      id === 'bookA' ? shortText : '',
+    );
+    const turnState = createTurnDeliveryState();
+
+    // 第一次调用：命中 bookA 的 chunk c1，候选别名 src_1
+    const firstCallResults = [makeBookResult({ resultRef: 'r1', bookId: 'bookA', bookTitle: '短书甲', chunkId: 'c1' })];
+    const firstContext = await buildBookDeliveryContext(
+      firstCallResults,
+      new Map([['r1', 'src_1']]),
+      turnState,
+    );
+    expect(firstContext).toContain('短书甲》全文');
+    expect(firstContext).toContain('短书全文内容');
+
+    // 第二次调用（同轮）：命中 bookA 的另一个 chunk c2，候选别名 src_2
+    const secondCallResults = [makeBookResult({ resultRef: 'r2', bookId: 'bookA', bookTitle: '短书甲', chunkId: 'c2' })];
+    const secondContext = await buildBookDeliveryContext(
+      secondCallResults,
+      new Map([['r2', 'src_2']]),
+      turnState,
+    );
+    expect(secondContext).toBeDefined();
+    // 短桩不再重复全文正文
+    expect(secondContext).not.toContain('短书全文内容');
+    expect(secondContext).not.toContain('以下为《短书甲》全文');
+    // 短桩引用本轮已交付全文的别名，且指明本次调用无新增内容
+    expect(secondContext).toContain('短书甲');
+    expect(secondContext).toContain('src_1');
+    expect(secondContext).toContain('本次调用无新增内容');
+    expect(dbMock.select).not.toHaveBeenCalled();
+  });
+
+  it('同轮同一 chunk 被两次调用各自命中：不重复渲染全文/短桩堆叠（渲染确定性）', async () => {
+    contentRawMock.getContentRawText.mockResolvedValue('<p>短文内容。</p>');
+    const turnState = createTurnDeliveryState();
+
+    const first = await buildBookDeliveryContext(
+      [makeBookResult({ resultRef: 'r1', bookId: 'bookA', bookTitle: '短书甲', chunkId: 'c1' })],
+      new Map([['r1', 'src_1']]),
+      turnState,
+    );
+    // 第二次调用命中的仍是同一 resultRef r1（同一 chunk，复用同一别名 src_1）
+    const second = await buildBookDeliveryContext(
+      [makeBookResult({ resultRef: 'r1', bookId: 'bookA', bookTitle: '短书甲', chunkId: 'c1' })],
+      new Map([['r1', 'src_1']]),
+      turnState,
+    );
+    expect(first).toContain('全文');
+    expect(second).toContain('src_1');
+    expect(second).not.toContain('短文内容');
+  });
+
+  it('不传 turnState 时退化为单次调用内去重（向后兼容旧行为）', async () => {
+    contentRawMock.getContentRawText.mockResolvedValue('<p>短文内容。</p>');
+    const results = [makeBookResult({ resultRef: 'r1', bookId: 'bookA', bookTitle: '短书甲', chunkId: 'c1' })];
+    const first = await buildBookDeliveryContext(results);
+    const second = await buildBookDeliveryContext(results);
+    // 两次都是独立的全新 turnState（未传参数），各自都附一次全文，互不影响
+    expect(first).toContain('短文内容');
+    expect(second).toContain('短文内容');
   });
 });
