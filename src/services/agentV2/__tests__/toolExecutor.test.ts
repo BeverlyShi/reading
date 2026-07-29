@@ -593,6 +593,42 @@ describe('executeSearchTurn · 终态重放重建 contextText/notice（BEV-377 P
   });
 });
 
+describe('executeSearchTurn · search_web topic 透传（validTopic）', () => {
+  it('合法 topic 值原样透传给 deps.searchWeb 的 action', async () => {
+    const session = await seedSession('rs-30', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ webResultsByQuery: { q1: [webHit('http://a.com')] } });
+    const calls = [call('tu-1', 'search_web', { query: 'q1', topic: 'finance' }, 1)];
+
+    await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    expect(deps.searchWebMock).toHaveBeenCalledTimes(1);
+    const action = deps.searchWebMock.mock.calls[0][0] as unknown as { topic?: string };
+    expect(action.topic).toBe('finance');
+  });
+
+  it('非法 topic 值 → action.topic 为 undefined', async () => {
+    const session = await seedSession('rs-31', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ webResultsByQuery: { q1: [webHit('http://a.com')] } });
+    const calls = [call('tu-1', 'search_web', { query: 'q1', topic: 'bogus' }, 1)];
+
+    await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    const action = deps.searchWebMock.mock.calls[0][0] as unknown as { topic?: string };
+    expect(action.topic).toBeUndefined();
+  });
+
+  it('缺省 topic → action.topic 为 undefined', async () => {
+    const session = await seedSession('rs-32', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ webResultsByQuery: { q1: [webHit('http://a.com')] } });
+    const calls = [call('tu-1', 'search_web', { query: 'q1' }, 1)];
+
+    await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    const action = deps.searchWebMock.mock.calls[0][0] as unknown as { topic?: string };
+    expect(action.topic).toBeUndefined();
+  });
+});
+
 describe('rejectNotStarted', () => {
   it('无 session 时的独立拒绝：research_not_started，预算为 0/0', () => {
     const result = rejectNotStarted('tu-1');
