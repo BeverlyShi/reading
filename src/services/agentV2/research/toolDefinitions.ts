@@ -50,6 +50,9 @@ const SEARCH_WEB_DESCRIPTION = [
   '联网检索，取回与查询相关的网页结果。',
   '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
   '行情/股价/财务数据类查询必须带 topic=finance，以获得权威行情源。',
+  'query 中禁止使用"昨天/昨日/今天/最新/近期/yesterday/today/latest"等相对时间词——',
+  '搜索引擎无法解析它们；需要时效约束时，把相对时间换算成绝对日期写进 query，',
+  '或改用 freshness/topic 参数表达。',
 ].join('');
 
 const READ_PAGE_DESCRIPTION = [

@@ -88,6 +88,14 @@ describe('buildProbePayload', () => {
     expect(payload.length).toBeLessThan(4000);
   });
 
+  it('task 块含 currentDate（BEV-368：给模型一个当前日期锚点，解析"昨天/最新"用）', () => {
+    const payload = buildProbePayload(probeContext());
+    const taskBlockText = payload.slice(payload.indexOf('<task>'), payload.indexOf('</task>'));
+    const match = taskBlockText.match(/"currentDate": "([^"]+)"/);
+    expect(match).not.toBeNull();
+    expect(match?.[1]).toMatch(/^\d{4}-\d{2}-\d{2}（周[一二三四五六日]）$/);
+  });
+
   it('无焦点时显式说明，不能只是省略键（省略会让模型脑补当前书）', () => {
     const payload = buildProbePayload(probeContext({ focus: {} }));
     expect(payload).toContain('本轮没有任何当前焦点');

@@ -11,6 +11,7 @@
  */
 
 import { sourceConstraintLabel } from './toolDefinitions';
+import { formatCurrentDateLine } from '../currentDate';
 import type { ResearchSessionV2 } from '../protocol';
 
 export const RESEARCHER_SYSTEM_PROMPT = [
@@ -48,6 +49,7 @@ function describeScope(contract: ResearchSessionV2['contract']): string {
 export function buildContractSummary(session: ResearchSessionV2): string {
   const { contract } = session;
   const lines = [
+    `今天日期：${formatCurrentDateLine()}`,
     `研究问题：${contract.resolvedQuestion ?? '（未给出）'}`,
     `范围：${describeScope(contract)}`,
     `来源约束：${sourceConstraintLabel(contract.sourceConstraint.mode)}`,
