@@ -11,6 +11,7 @@
 import { isTauri } from '../env';
 import {
   INVESTMENT_COVERAGE_SET,
+  INVESTMENT_TOPIC_NAME,
   type InvestmentCognitiveOperation,
   type InvestmentCoverageQuestion,
   type InvestmentSourceMode,
@@ -18,6 +19,8 @@ import {
 } from './investmentCoverageEvalSet';
 
 export const QUESTION_OVERRIDE_FILE = 'dev-logs/investment-coverage-evals/question-set.override.json';
+// BEV-368：主题切换指针——写主题时把 topicName 写进这个单独文件，不改 override 的裸数组格式。
+export const ACTIVE_TOPIC_FILE = 'dev-logs/investment-coverage-evals/active-topic.json';
 
 const SOURCE_MODES: InvestmentSourceMode[] = ['单书', '跨书', '书网混合', '纯联网'];
 const OPERATIONS: InvestmentCognitiveOperation[] = [
@@ -28,6 +31,7 @@ const TRAPS: InvestmentTrap[] = ['无答案', '来源矛盾', '错误前提', '�
 export interface ActiveQuestionSet {
   source: 'builtin' | 'override';
   questions: InvestmentCoverageQuestion[];
+  topicName: string;
 }
 
 function assertQuestion(raw: unknown, index: number): InvestmentCoverageQuestion {
@@ -58,10 +62,34 @@ function assertQuestion(raw: unknown, index: number): InvestmentCoverageQuestion
 }
 
 /**
+ * 主题指针（active-topic.json）解析：缺失/非法 JSON/topicName 非法字符串 → 回退内置主题名。
+ * 与题目 override 不同，主题名解析失败不抛错——切主题动作已经在写这个文件时校验过。
+ */
+async function resolveActiveTopicName(): Promise<string> {
+  const { exists, readTextFile, BaseDirectory } = await import('@tauri-apps/plugin-fs');
+  const present = await exists(ACTIVE_TOPIC_FILE, { baseDir: BaseDirectory.AppData }).catch(() => false);
+  if (!present) return INVESTMENT_TOPIC_NAME;
+  try {
+    const text = await readTextFile(ACTIVE_TOPIC_FILE, { baseDir: BaseDirectory.AppData });
+    const parsed = JSON.parse(text) as { topicName?: unknown };
+    if (typeof parsed.topicName === 'string' && parsed.topicName.trim()) return parsed.topicName;
+  } catch {
+    // 非法 JSON 或读取失败，回退内置主题名。
+  }
+  return INVESTMENT_TOPIC_NAME;
+}
+
+/**
  * 解析当前生效的题目集。override 文件缺失 → 内置集；解析/校验失败 → 抛错。
+ * 题目集与主题名同源：override 存在时才会去读 active-topic.json（否则题集是内置集，
+ * 主题名也回退内置主题）。
  */
 export async function resolveActiveQuestionSet(): Promise<ActiveQuestionSet> {
-  const builtin: ActiveQuestionSet = { source: 'builtin', questions: INVESTMENT_COVERAGE_SET };
+  const builtin: ActiveQuestionSet = {
+    source: 'builtin',
+    questions: INVESTMENT_COVERAGE_SET,
+    topicName: INVESTMENT_TOPIC_NAME,
+  };
   if (!import.meta.env.DEV || !isTauri()) return builtin;
 
   const { exists, readTextFile, BaseDirectory } = await import('@tauri-apps/plugin-fs');
@@ -79,7 +107,8 @@ export async function resolveActiveQuestionSet(): Promise<ActiveQuestionSet> {
   const questions = parsed.map(assertQuestion);
   const ids = new Set(questions.map(q => q.id));
   if (ids.size !== questions.length) throw new Error('题目 override 存在重复 id');
-  return { source: 'override', questions };
+  const topicName = await resolveActiveTopicName();
+  return { source: 'override', questions, topicName };
 }
 
 /**

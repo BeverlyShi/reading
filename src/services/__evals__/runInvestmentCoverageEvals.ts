@@ -5,10 +5,7 @@ import type { EvidenceEntry } from '../aiChatLedger';
 import { getAllBooks, getAllTopics } from '../bookService';
 import { getKeychainKey } from '../apiKeyStore';
 import { TASK_MODELS } from '../llm/models';
-import {
-  INVESTMENT_TOPIC_NAME,
-  type InvestmentCoverageQuestion,
-} from './investmentCoverageEvalSet';
+import type { InvestmentCoverageQuestion } from './investmentCoverageEvalSet';
 import { judgeInvestmentAnswer, type InvestmentJudgeResult } from './investmentCoverageJudge';
 import { resetInvestmentCoverageSink, writeInvestmentCoverageRun } from './investmentCoverageFileSink';
 import {
@@ -101,13 +98,13 @@ interface TopicContext {
   base: BookContext;
 }
 
-async function resolveTopicContext(): Promise<TopicContext> {
+async function resolveTopicContext(topicName: string): Promise<TopicContext> {
   const [topics, allBooks] = await Promise.all([getAllTopics(), getAllBooks()]);
-  const topic = topics.find(item => item.name === INVESTMENT_TOPIC_NAME);
-  if (!topic) throw new Error(`未找到主题“${INVESTMENT_TOPIC_NAME}”`);
+  const topic = topics.find(item => item.name === topicName);
+  if (!topic) throw new Error(`未找到主题“${topicName}”`);
 
   const books = allBooks.filter(book => book.topicId === topic.id);
-  if (books.length < 2) throw new Error(`主题“${INVESTMENT_TOPIC_NAME}”成员书不足`);
+  if (books.length < 2) throw new Error(`主题“${topicName}”成员书不足`);
   const first = books[0];
   return {
     books,
@@ -397,7 +394,7 @@ async function runInvestmentCoverageEvalsInner(
     })),
   });
 
-  const topic = await resolveTopicContext();
+  const topic = await resolveTopicContext(activeSet.topicName);
   const [tavilyKey, bochaKey] = await Promise.all([
     getKeychainKey('tavily').catch(() => null),
     getKeychainKey('bocha').catch(() => null),
@@ -406,7 +403,7 @@ async function runInvestmentCoverageEvalsInner(
   const results: InvestmentCoverageQuestionResult[] = [];
   const runFile: InvestmentCoverageRunFile = {
     meta: {
-      topicName: INVESTMENT_TOPIC_NAME,
+      topicName: activeSet.topicName,
       runId,
       startedAt,
       codeVersion: await resolveCodeVersion(),
