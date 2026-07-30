@@ -23,7 +23,6 @@ export type LlmTaskName =
                        // BEV-380：pro 降 flash，省时延/成本，material 检出率待后续 trace 验证）
   | 'answerDirect'    // Agent V2 作答环 direct 路径（BEV-364：探测已判定无需查证的简单转述/对话，flash 足够）
 
-  | 'canvasExtract'   // 回复→节点图（canvasExtractService）
   | 'cardExtract'     // 回复→树形结论卡（cardExtractService）
   | 'relation'        // 跨簇关系判定（canvasRelationService）
   | 'placement'       // 新簇落位（canvasPlacementService）
@@ -53,7 +52,6 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   answerComposer:  { provider: 'deepseek', model: FLASH },
   answerReviewer:  { provider: 'deepseek', model: FLASH },
   answerDirect:    { provider: 'deepseek', model: FLASH },
-  canvasExtract:   { provider: 'deepseek', model: PRO },
   cardExtract:     { provider: 'deepseek', model: PRO },
   relation:        { provider: 'deepseek', model: PRO },
   placement:       { provider: 'deepseek', model: PRO },

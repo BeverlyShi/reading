@@ -35,7 +35,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
     anchorByMessageRef, followAnchor, setFollowAnchor,
     contextText, handleRemoveContext, handleSend, stopGenerating, regenerateLast,
     scrollRef, showJumpToBottom, showTopFade, handleScroll, jumpToBottom,
-    landingMessageId, landingProgress, extractUndo, extractedIds, extractNotice,
+    landingMessageId, extractUndo, extractedIds, extractNotice,
     requestExtract, handleUndoExtract,
     summarizing, handleSummarize, suggestSummary, setSuggestSummary,
     pendingReextract, setPendingReextract, handleConfirmReextract,
@@ -102,7 +102,6 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
                     anchor={anchorByMessageRef.current.get(msg.id)}
                     onExtract={requestExtract}
                     landing={landingMessageId === msg.id}
-                    landingProgress={landingMessageId === msg.id ? landingProgress : null}
                     busy={!!landingMessageId}
                     justExtracted={extractedIds.has(msg.id)}
                     canUndo={extractUndo?.messageId === msg.id}
