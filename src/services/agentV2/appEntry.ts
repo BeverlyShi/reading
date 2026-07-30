@@ -10,9 +10,8 @@
  *  - 把 AgentRuntimeEvent 翻译成 V1 回调（onToolCall/onToken/onDone/onError）；
  *  - clarify / restricted 决策卡：绑定 agentDecisionStore（卡片 UI 已在 ChatPanel 就位）。
  *
- * 开关（BEV-366「切换过程保留明确的 V1/V2 开发开关」）：
- *  - localStorage['agent.chain'] = 'v1' 回退旧链路；缺省即 V2（验收目标：V2 为默认）。
- *  - window.__agentChain = 'v1' | 'v2' 运行时临时覆盖（开发调试用，优先级最高）。
+ * BEV-379：V1 链路已退役删除，V2 是唯一生产链路；原 localStorage['agent.chain'] /
+ * window.__agentChain 开发开关一并移除。
  *
  * 已知差距（记录在 BEV-366，不在本文件内解决）：
  *  - Composer 尚无逐 token 流式（协议已留 answer_stream 事件），最终答案一次性交付。
@@ -57,29 +56,6 @@ import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 import type { BookContext, Citation, SendMessageCallbacks } from '../aiChatService';
 import type { WebCitation } from '../citationLocator';
 import { conversationKeyFor } from '../conversationKey';
-
-// ── V1 / V2 开发开关 ─────────────────────────────────────────────────────────
-
-export type AgentChain = 'v1' | 'v2';
-
-declare global {
-  interface Window {
-    __agentChain?: AgentChain;
-  }
-}
-
-/** 当前生效链路。默认 V2；回退：localStorage['agent.chain']='v1' 或 window.__agentChain='v1' */
-export function activeAgentChain(): AgentChain {
-  if (typeof window !== 'undefined' && window.__agentChain) return window.__agentChain;
-  try {
-    if (typeof localStorage !== 'undefined' && localStorage.getItem('agent.chain') === 'v1') {
-      return 'v1';
-    }
-  } catch {
-    // localStorage 不可用（隐私模式等）→ 走默认
-  }
-  return 'v2';
-}
 
 // ── FrozenTask 组装 ──────────────────────────────────────────────────────────
 

@@ -1,37 +1,24 @@
 /**
- * aiChatService.ts — BEV-112 书籍问答 Agent（BEV-307/308/309/310 ReAct 研究环）
+ * aiChatService.ts — 对话链路的共享类型与引用标记解析（BEV-112/BEV-155 起源）。
  *
- * 两相位流程（支持多轮查书 + 软停判定 + 研究笔记交接）：
- *   1. 探测轮（flash）：用户消息 → 非流式 chatComplete，判定是否需查书（toolChoice auto）。
- *   2. 直接作答路径：若无工具调用，流式模拟输出后返回。
- *   3. 研究环（v4-pro，round≥1）：多轮 chatComplete（非流式，toolChoice auto）→ 执行工具 →
- *      重复，直至模型判定信息充分或撞上限。convo 末尾积累工具结果（研究笔记）。
- *   4. 作答环（flash，真流式）：单轮 chatStream（toolChoice none）→ 注入研究笔记到 system →
- *      流式输出最终回答。
+ * BEV-379：Agent V1 主循环（sendMessage 探测轮/研究环/作答环）已退役删除，
+ * 生产链路统一走 agentV2/appEntry.sendMessageV2。本文件保留：
+ *  - 对外类型（Citation / CitationCandidate / AIChatMessage / BookContext /
+ *    ResearchScope / SendMessageCallbacks）——UI 与 V2 入口共用；
+ *  - 引用标记解析纯函数（parseCitationMarkers / parseEvidenceMarkers /
+ *    parseWebMarkers / citationKey）——历史消息角标渲染与评测判官仍在用；
+ *  - aiChatStore 持久化的 re-export（loadHistory/saveMessage/clearConversation）。
  */
 
 import { citationMarkerRegExp, evidenceMarkerRegExp, webEvidenceMarkerRegExp } from './aiChatHistory';
 import type { WebCitation } from './citationLocator';
-import { isAbortError } from './llm/types';
-import * as trace from './aiChatTrace';
-// BEV-320：相位模块
-import { buildTurnContext } from './aiChatPhases/turnContext';
-import { runProbePhase } from './aiChatPhases/probePhase';
-import { runGatePhase } from './aiChatPhases/gatePhase';
-import { runResearchPhase } from './aiChatPhases/researchPhase';
-import { runAnswerPhase } from './aiChatPhases/answerPhase';
 
-// 持久化搬到 aiChatStore、工具执行搬到 aiChatTools（本文件只留 Agent 主循环 + 对外类型）；
-// 既有导入面经下方 re-export 保持不变（loadHistory/saveMessage/clearConversation 仍可从本模块取）。
+// 持久化在 aiChatStore；既有导入面经 re-export 保持不变
+// （loadHistory/saveMessage/clearConversation 仍可从本模块取）。
 export { loadHistory, saveMessage, clearConversation } from './aiChatStore';
 
-// 模型选型见 llm/models.ts：chat 任务用 flash（探测轮）；research 任务用 v4-pro（研究环）
-
-// BEV-312 Evals runner：仅开发态动态挂载 window.__runReactEvals（生产 tree-shake、零开销、零泄漏）。
-// BEV-319 structSpike runner：结构化状态输出 spike（双通道、多轮、指标统计）。
+// 评测基建（dev-only 动态挂载，生产 tree-shake、零开销、零泄漏）。
 if (import.meta.env.DEV) {
-  void import('./__evals__/runReactEvals').then(m => m.registerEvalRunner()).catch(() => { /* dev-only，忽略 */ });
-  void import('./__evals__/structSpike/runStructSpike').then(m => m.registerStructSpike()).catch(() => { /* dev-only，忽略 */ });
   void import('./__evals__/runInvestmentCoverageEvals').then(m => m.registerInvestmentCoverageEvalRunner()).catch(() => { /* dev-only，忽略 */ });
   // BEV 评测平台指令通道：轮询平台写入的指令文件（跑评测/停止/切分支），并上报心跳。
   void import('./__evals__/evalCommandWatcher').then(m => m.registerEvalCommandWatcher()).catch(() => { /* dev-only，忽略 */ });
@@ -138,16 +125,6 @@ export interface SendMessageCallbacks {
   onDone: (fullContent: string) => void;
   onError: (err: Error) => void;
   /**
-   * BEV-155：RAG 检索完成后回调，交出本轮可被引用的候选段落。
-   * 仅 tool 路径触发；纯通用问答不触发 → 不出现引用 UI。
-   */
-  onSources?: (sources: CitationCandidate[]) => void;
-  /**
-   * BEV-322 S5-③：证据账本回调（可选）。研究环交出本轮的证据账本状态。
-   * 模型侧 E 编号渲染链路使用。（import type 无运行时循环）
-   */
-  onLedger?: (evidence: import('./aiChatLedger').EvidenceEntry[]) => void;
-  /**
    * BEV-366：Agent V2 交付结构化引用（书内 Citation + 网页 WebCitation），在 onDone 前触发。
    * V2 的引用由代码从证据账本直译（编号与正文 [C n] 对齐），不走 V1 的标记解析/定位链路。
    */
@@ -157,15 +134,7 @@ export interface SendMessageCallbacks {
    * 返回 {count, titles} 供模型给出自然确认；返回 null / count=0 表示无可总结内容。
    */
   onSummarize?: (args: { scope: 'since_last' | 'all' }) => Promise<{ count: number; titles: string[] } | null>;
-  /**
-   * BEV-325 S7-①：作答环蕴含校验启动时触发（可选）。前端可在此显示「正在核对引用…」的等待提示。
-   */
-  onVerifying?: () => void;
 }
-
-// ── Prompt（已集中到 prompts/chat.ts；re-export 保持既有导入面：测试等仍从本模块取）──
-
-export { buildSystemPrompt, defineTools, formatToolResult, formatCrossBookResult, E_CITATION_PROMPT_SUFFIX, NO_EVIDENCE_PROMPT_SUFFIX, PROBE_PROMPT_SUFFIX, RESEARCH_PROMPT_SUFFIX } from './prompts/chat';
 
 // BEV-155 引用标记正则已随「历史清洗」搬到 aiChatHistory.ts（单一事实源：历史剥离与
 // 正文解析必须认同一形态）；re-export 保持既有导入面（ChatPanel/测试仍从本模块取）。
@@ -234,59 +203,4 @@ export function parseWebMarkers(content: string): number[] {
 }
 
 // SQLite 持久化（loadHistory / saveMessage / clearConversation）已搬到 aiChatStore.ts（见上方 re-export）。
-
-// ── Agent 主循环 ────────────────────────────────────────────────────────────
-// 流式 SSE 解析已统一收口到 llm/sse.ts（llmClient.chatStream），含空闲超时兜底与
-// 非流式降级（Tauri 环境拿不到 ReadableStream 时一次性回吐全文）。
-
-export async function sendMessage(
-  ctx: BookContext,
-  history: AIChatMessage[],
-  userMsg: string,
-  cb: SendMessageCallbacks,
-  opts?: { signal?: AbortSignal; persistLedger?: boolean },
-): Promise<void> {
-  try {
-    // 构建轮次上下文（吸收阶段①②：工具状态初始化等）
-    const { context: tc } = await buildTurnContext(
-      ctx,
-      history,
-      userMsg,
-      cb,
-      opts?.signal ?? new AbortController().signal,
-      opts?.persistLedger ?? true,
-    );
-
-    trace.traceTurnStart(userMsg, tc.multiBook, tc.turnType);
-
-    // 阶段③：探测轮（非流式）
-    const probeStarted = performance.now();
-    await runProbePhase(tc);
-    trace.traceTiming('Probe', performance.now() - probeStarted);
-
-    // 阶段④：守门打回 + 直接作答（返回 true 表示已完毕）
-    const gateStarted = performance.now();
-    const directAnswer = await runGatePhase(tc);
-    trace.traceTiming(directAnswer ? 'Answer' : 'Probe', performance.now() - gateStarted);
-    if (directAnswer) {
-      return;
-    }
-
-    // 阶段⑤：研究环（多轮循环）
-    const researchStarted = performance.now();
-    await runResearchPhase(tc);
-    trace.traceTiming('Research', performance.now() - researchStarted);
-
-    // 阶段⑥：作答环（真流式）
-    const answerStarted = performance.now();
-    await runAnswerPhase(tc);
-    trace.traceTiming('Answer', performance.now() - answerStarted);
-  } catch (e) {
-    // BEV-343：用户中止（以 signal 状态为准）静默结束，不触发 onError
-    if (opts?.signal?.aborted || isAbortError(e)) {
-      trace.traceExit('[中止] 用户取消，轮次终止');
-      return;
-    }
-    cb.onError(e instanceof Error ? e : new Error(String(e)));
-  }
-}
+// Agent 主循环（V1 sendMessage）已退役删除（BEV-379）；生产入口见 agentV2/appEntry.sendMessageV2。

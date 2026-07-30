@@ -392,7 +392,6 @@ function renderConfigRow() {
       <span class="mut">当前主题：${esc(state.themes.activeTopicName || '（未设置，使用内置题目集）')}</span>
       <label>Agent <select id="agentSel">
         <option value="v2" ${state.agentVersion === 'v2' ? 'selected' : ''}>v2</option>
-        <option value="legacy" ${state.agentVersion === 'legacy' ? 'selected' : ''}>legacy</option>
       </select></label>
       <label><input type="checkbox" id="skipJudgeCk" ${state.skipJudge ? 'checked' : ''}/> 免判官</label>
       <button class="btn primary" id="startBtn" ${computeStartDisabled() ? 'disabled' : ''}>开始</button>

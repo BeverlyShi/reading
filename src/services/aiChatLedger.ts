@@ -14,9 +14,10 @@
 
 import type { CitationCandidate } from './aiChatService';
 
-// 重导出 CitationCandidate 和处理函数
+// 重导出 CitationCandidate
+// BEV-379：V1 处理逻辑（aiChatLedgerOps 的 applyRegisterSubmission/deriveSufficiency）已随
+// V1 链路退役删除；本文件仅保留类型与纯数据构造（EvidenceEntry 等仍被 V2/UI 引用）。
 export type { CitationCandidate };
-export { applyRegisterSubmission, deriveSufficiency } from './aiChatLedgerOps';
 
 // ── 类型定义 ────────────────────────────────────────────────────────────────
 
@@ -74,9 +75,6 @@ export function newLedger(): LedgerState {
     rejectedCount: 0,
   };
 }
-
-// 工具定义已搬至 aiChatLedgerOps.ts，此处保留 re-export 供 import 方便
-export { defineRegisterTool } from './aiChatLedgerOps';
 
 // ── 提交解析 ────────────────────────────────────────────────────────────────
 

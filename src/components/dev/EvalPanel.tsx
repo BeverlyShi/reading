@@ -146,7 +146,6 @@ export function EvalPanel() {
           disabled={running}
         >
           <option value="v2">v2</option>
-          <option value="legacy">legacy</option>
         </select>
         <input
           className="min-w-0 flex-1 rounded border border-border bg-background px-1.5 py-0.5"
