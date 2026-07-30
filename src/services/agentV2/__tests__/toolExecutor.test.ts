@@ -664,6 +664,55 @@ describe('executeSearchTurn · 终态重放重建 contextText/notice（BEV-377 P
   });
 });
 
+describe('executeSearchTurn · coverage bootstrap 交付上下文', () => {
+  it('全书 structural_sample 只交付 TOC，不附通用全文；普通 semantic_hits 仍附全文', async () => {
+    contentRawMock.getContentRawText.mockResolvedValue('<p>短文全文内容。</p>');
+    const structural = {
+      ...bookHit('intro'),
+      coverageContext: '目录：Introduction、Part I、Part II',
+      sourceCoverage: {
+        sourceRef: 'book:b1',
+        coverage: 'partial' as const,
+        reason: 'structural_sample' as const,
+      },
+    };
+    const structuralSession = await seedSession('rs-coverage-context');
+    const structuralDeps = makeDeps({ bookResultsByQuery: { '': [structural] } });
+    const structuralResults = await executeSearchTurn(
+      {
+        session: structuralSession,
+        turnIndex: 0,
+        calls: [call('tu-structural', 'search_books', { query: '' }, 1)],
+      },
+      structuralDeps,
+    );
+    expect(structuralResults[0].contextText).toContain('目录：Introduction');
+    expect(structuralResults[0].contextText).not.toContain('短文全文内容');
+    const structuralReplay = await executeSearchTurn(
+      {
+        session: structuralSession,
+        turnIndex: 0,
+        calls: [call('tu-structural', 'search_books', { query: '' }, 1)],
+      },
+      structuralDeps,
+    );
+    expect(structuralReplay[0].contextText).toContain('目录：Introduction');
+    expect(structuralReplay[0].contextText).not.toContain('短文全文内容');
+    expect(structuralDeps.searchBooksMock).toHaveBeenCalledTimes(1);
+
+    const semanticSession = await seedSession('rs-semantic-context');
+    const semanticResults = await executeSearchTurn(
+      {
+        session: semanticSession,
+        turnIndex: 0,
+        calls: [call('tu-semantic', 'search_books', { query: 'q1' }, 1)],
+      },
+      makeDeps({ bookResultsByQuery: { q1: [bookHit('semantic')] } }),
+    );
+    expect(semanticResults[0].contextText).toContain('短文全文内容');
+  });
+});
+
 describe('executeSearchTurn · search_web topic 透传（validTopic）', () => {
   it('合法 topic 值原样透传给 deps.searchWeb 的 action', async () => {
     const session = await seedSession('rs-30', { budgetLimits: { searchCalls: 10, pageReads: 5 } });

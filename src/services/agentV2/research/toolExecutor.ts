@@ -263,6 +263,14 @@ function coverageContextOf(results: NormalizedSearchResult[]): string | undefine
   return blocks.length > 0 ? blocks.join('\n\n') : undefined;
 }
 
+function isWholeBookStructuralBootstrap(results: NormalizedSearchResult[]): boolean {
+  return results.length > 0 && results.every(result => {
+    const coverage = result.sourceCoverage;
+    return coverage?.reason === 'structural_sample'
+      && parseRef(coverage.sourceRef)?.kind === 'book';
+  });
+}
+
 async function buildTerminalReplayResult(
   deps: ToolExecutorDeps,
   researchSessionId: string,
@@ -295,7 +303,9 @@ async function buildTerminalReplayResult(
           .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
           .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
       );
-      contextText = await buildBookDeliveryContext(rawResults, resultAliases, turnState.delivery);
+      contextText = isWholeBookStructuralBootstrap(rawResults)
+        ? undefined
+        : await buildBookDeliveryContext(rawResults, resultAliases, turnState.delivery);
       const coverageContext = coverageContextOf(rawResults);
       if (coverageContext) {
         contextText = contextText ? `${coverageContext}\n\n${contextText}` : coverageContext;
@@ -499,15 +509,17 @@ async function runExecuteEntry(
     const contextText = entry.tool === 'search_books'
       ? [
           coverageContextOf(outcome.results),
-          await buildBookDeliveryContext(
-            outcome.results,
-            new Map(
-              candidateRecords
-                .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
-                .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
-            ),
-            turnState.delivery,
-          ),
+          ...(isWholeBookStructuralBootstrap(outcome.results)
+            ? []
+            : [await buildBookDeliveryContext(
+              outcome.results,
+              new Map(
+                candidateRecords
+                  .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
+                  .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
+              ),
+              turnState.delivery,
+            )]),
         ].filter(Boolean).join('\n\n')
       : undefined;
     const allDirectRead = entry.tool === 'search_books' && allDirectReadHits(outcome.results);

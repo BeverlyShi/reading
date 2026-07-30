@@ -16,13 +16,13 @@ import {
 } from '../../protocol';
 import { bookResultRef } from './resultRef';
 
-const INTRO_PATTERN = /^(?:introduction|intro|preface|foreword|序|序言|前言|引言|导言)\b/i;
+const INTRO_PATTERN = /^(?:(?:introduction|intro|preface|foreword)\b|序(?:言)?|前言|引言|导言)/i;
+const PRIMARY_INTRO_PATTERN = /^(?:(?:introduction|intro)\b|引言|导言)/i;
 const NON_CONTENT_PATTERN =
-  /^(?:praise|appendix|bibliography|references|acknowledg(?:e)?ments?|copyright|index)\b/i;
-const NUMBERED_CHAPTER_PATTERN = /^\s*(?:chapter\s+)?\d+(?:\s*[:.\-–—]|\s|$)/i;
+  /^(?:(?:cover|title page|contents|table of contents|praise|appendix|bibliography|references|acknowledg(?:e)?ments?|copyright|index)\b|封面|扉页|目录|版权|致谢|索引|参考文献)/i;
+const NUMBERED_CHAPTER_PATTERN =
+  /^\s*(?:(?:chapter\s+)?\d+(?:\s*[:.\-–—]|\s|$)|第\s*[零一二两三四五六七八九十百\d]+\s*章)/i;
 const COVERAGE_MAX_CHARS = 12_000;
-const STRUCTURAL_SECTION_CHARS = 1_800;
-const MAX_STRUCTURE_SAMPLES = Math.max(1, Math.floor(COVERAGE_MAX_CHARS / STRUCTURAL_SECTION_CHARS));
 
 interface BookStructure {
   bookId: string;
@@ -134,41 +134,30 @@ function selectedChapters(structure: BookStructure): BookStructure['chapters'] {
   if (structure.chapters.reduce((sum, chapter) => sum + chapter.charCount, 0) <= COVERAGE_MAX_CHARS) {
     return structure.chapters;
   }
-  const flat = flattenToc(structure.toc);
-  const intros = flat.filter(item => INTRO_PATTERN.test(item.label.trim()));
-  const sections = structure.toc
-    .filter(item => item.subitems?.length > 0 && !NON_CONTENT_PATTERN.test(item.label.trim()))
-    .map(firstContentDescendant)
-    .filter((item): item is TocItem => item !== null);
-  const numbered = flat.filter(item =>
-    NUMBERED_CHAPTER_PATTERN.test(item.label) && !NON_CONTENT_PATTERN.test(item.label.trim()));
-  const primary = sections.length > 0 ? sections : numbered;
-  const introSlots = Math.min(intros.length, 2, MAX_STRUCTURE_SAMPLES);
-  const chosen = [
-    ...intros.slice(0, introSlots),
-    ...uniformSample(primary, MAX_STRUCTURE_SAMPLES - introSlots),
-  ];
-  const hrefs = new Set(chosen.map(item => normalizeHref(item.href)));
-  return structure.chapters.filter(chapter => hrefs.has(normalizeHref(chapter.href)));
+  const available = flattenToc(structure.toc).filter(item =>
+    structure.chapters.some(chapter => hrefMatches(chapter.href, item.href)));
+  const intro = available.find(item => PRIMARY_INTRO_PATTERN.test(item.label.trim()))
+    ?? available.find(item => INTRO_PATTERN.test(item.label.trim()));
+  const fallback = available.find(item => NUMBERED_CHAPTER_PATTERN.test(item.label.trim()))
+    ?? available.find(item =>
+      !INTRO_PATTERN.test(item.label.trim()) && !NON_CONTENT_PATTERN.test(item.label.trim()));
+  const selected = intro ?? fallback;
+  if (!selected) {
+    return structure.chapters.filter(chapter =>
+      !NON_CONTENT_PATTERN.test(chapter.title?.trim() ?? '')).slice(0, 1);
+  }
+  return structure.chapters.filter(chapter => hrefMatches(chapter.href, selected.href));
 }
 
-function firstContentDescendant(item: TocItem): TocItem | null {
-  for (const child of item.subitems ?? []) {
-    if (NON_CONTENT_PATTERN.test(child.label.trim())) continue;
-    return child.subitems?.length > 0 ? firstContentDescendant(child) ?? child : child;
-  }
-  return null;
-}
-
-function uniformSample<T>(items: T[], limit: number): T[] {
-  if (limit <= 0 || items.length === 0) return [];
-  if (items.length <= limit) return items;
-  if (limit === 1) return [items[0]];
-  const indexes = new Set<number>();
-  for (let i = 0; i < limit; i += 1) {
-    indexes.add(Math.round(i * (items.length - 1) / (limit - 1)));
-  }
-  return [...indexes].map(index => items[index]);
+function bootstrapGuidance(structure: BookStructure, chapters: BookStructure['chapters']): string {
+  const selectedIsIntro = chapters.some(chapter => {
+    const item = flattenToc(structure.toc).find(entry => hrefMatches(entry.href, chapter.href));
+    return item ? INTRO_PATTERN.test(item.label.trim()) : false;
+  });
+  const provided = selectedIsIntro ? 'Introduction（或前言/序言）正文' : '首个正文章节样本';
+  return `已提供目录和${provided}。概述请聚焦核心问题、主要结构与核心框架；`
+    + '材料足够时直接 submit_answer，只针对明确缺口继续检索，'
+    + '不要默认补充作者履历或逐章、逐周细节。';
 }
 
 function resultsFromRead(
@@ -237,7 +226,7 @@ export async function searchCoverageBooks(
   const reads = await Promise.all(chapters.map(chapter => readChapter(
     parsed.id,
     chapter.id,
-    complete ? COVERAGE_MAX_CHARS : STRUCTURAL_SECTION_CHARS,
+    COVERAGE_MAX_CHARS,
   )));
   return {
     results: reads.flatMap(read => resultsFromRead(
@@ -248,7 +237,9 @@ export async function searchCoverageBooks(
       complete ? 'complete' : 'partial',
       complete ? 'chapter_fully_read' : 'structural_sample',
     )),
-    contextText: tocText(structure),
+    contextText: complete
+      ? tocText(structure)
+      : `${tocText(structure)}\n\n${bootstrapGuidance(structure, chapters)}`,
   };
 }
 

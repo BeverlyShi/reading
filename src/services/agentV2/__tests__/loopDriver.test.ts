@@ -439,7 +439,7 @@ describe('run · 多轮', () => {
 // ── 3. 工具注册状态机 ────────────────────────────────────────────────────
 
 describe('run · 工具注册状态机', () => {
-  it('正常轮：tools 含 search_books/search_web/read_page/submit_answer，无强制 toolChoice', async () => {
+  it('正常轮：tools 含 search_books/search_web/read_page/submit_answer，toolChoice=required', async () => {
     const { deps, capturedCalls } = await setup({
       scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
     });
@@ -448,7 +448,7 @@ describe('run · 工具注册状态机', () => {
 
     const names = (capturedCalls[0].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
     expect(names).toEqual(['read_page', 'search_books', 'search_web', 'submit_answer']);
-    expect(capturedCalls[0].toolChoice).toBeUndefined();
+    expect(capturedCalls[0].toolChoice).toBe('required');
   });
 
   it('guard 返回 force_closure：tools 仅 submit_answer，toolChoice 为 named submit_answer', async () => {

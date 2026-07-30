@@ -96,7 +96,7 @@ describe('coverage bootstrap · TOC 精确章节解析', () => {
     });
   });
 
-  it('全书 coverage 优先 intro + 各主要 Part 首个正文，跳过 Praise/Bibliography 且调用有界', async () => {
+  it('长书有 Introduction 时只连续读取 intro，不再抽取各 Part 首章', async () => {
     const structuredToc: TocItem[] = [
       { id: 'praise', label: 'Praise for the Book', href: 'praise.xhtml', subitems: [] },
       { id: 'intro', label: 'Introduction', href: 'intro.xhtml', subitems: [] },
@@ -155,15 +155,17 @@ describe('coverage bootstrap · TOC 精确章节解析', () => {
     );
     expect(output.contextText).toContain('Introduction');
     expect(output.contextText).toContain('Part II: Cure');
-    expect(readChapter.mock.calls.map(call => call[1])).toEqual(['intro', '1', '3']);
+    expect(output.contextText).toContain('只针对明确缺口继续检索');
+    expect(readChapter.mock.calls.map(call => call[1])).toEqual(['intro']);
     expect(readChapter.mock.calls.map(call => call[1])).not.toContain('praise');
     expect(readChapter.mock.calls.map(call => call[1])).not.toContain('bib');
-    expect(readChapter).toHaveBeenCalledTimes(3);
-    expect(readChapter.mock.calls.every(call => call[2] === 1_800)).toBe(true);
+    expect(readChapter).toHaveBeenCalledTimes(1);
+    expect(readChapter).toHaveBeenCalledWith('b1', 'intro', 12_000);
+    expect(output.results.map(result => result.book?.chunkId)).toEqual(['intro-p']);
     expect(output.results.every(result => result.sourceCoverage?.reason === 'structural_sample')).toBe(true);
   });
 
-  it('flat TOC 从编号章节做有界均匀采样，不随章节数线性增长', async () => {
+  it('长书无 intro 时确定性回退到首个正文章节', async () => {
     const numbered = Array.from({ length: 15 }, (_, index): TocItem => ({
       id: String(index + 1),
       label: `${index + 1}: Chapter ${index + 1}`,
@@ -172,7 +174,6 @@ describe('coverage bootstrap · TOC 精确章节解析', () => {
     }));
     const flat = [
       { id: 'praise', label: 'Praise', href: 'praise.xhtml', subitems: [] },
-      { id: 'intro', label: 'Introduction', href: 'intro.xhtml', subitems: [] },
       ...numbered,
       { id: 'bib', label: 'Bibliography', href: 'bib.xhtml', subitems: [] },
     ];
@@ -202,11 +203,49 @@ describe('coverage bootstrap · TOC 精确章节解析', () => {
       },
     );
     const ids = readChapter.mock.calls.map(call => call[1]);
-    expect(ids).toHaveLength(6);
-    expect(ids[0]).toBe('intro');
-    expect(ids).toContain('1');
-    expect(ids).toContain('15');
+    expect(ids).toEqual(['1']);
+    expect(readChapter).toHaveBeenCalledWith('b1', '1', 12_000);
     expect(ids).not.toContain('praise');
     expect(ids).not.toContain('bib');
+  });
+
+  it('短书仍完整读取全部章节', async () => {
+    const readChapter = vi.fn(async (_bookId: string, chapterId: string) => ({
+      bookId: 'b1',
+      chapterId,
+      chapterTitle: chapterId,
+      segments: [{
+        paragraphId: `${chapterId}-p`,
+        seq: 0,
+        text: `正文-${chapterId}`,
+        cfiStart: `epubcfi(${chapterId})`,
+        cfiEnd: null,
+      }],
+      truncated: false,
+    }));
+    const output = await searchCoverageBooks(
+      { actionId: 'a1', targetRef: bookRef('b1') },
+      {
+        loadStructure: async () => ({
+          bookId: 'b1',
+          title: '短文',
+          toc: [
+            { id: '1', label: '第一节', href: '1.xhtml', subitems: [] },
+            { id: '2', label: '第二节', href: '2.xhtml', subitems: [] },
+          ],
+          chapters: [
+            { id: '1', href: '1.xhtml', title: '第一节', charCount: 2_000, order: 0 },
+            { id: '2', href: '2.xhtml', title: '第二节', charCount: 2_000, order: 1 },
+          ],
+        }),
+        readChapter,
+      },
+    );
+    expect(readChapter.mock.calls.map(call => call[1])).toEqual(['1', '2']);
+    expect(output.results).toHaveLength(2);
+    expect(output.results.every(result =>
+      result.sourceCoverage?.coverage === 'complete'
+      && result.sourceCoverage.reason === 'chapter_fully_read'
+    )).toBe(true);
   });
 });

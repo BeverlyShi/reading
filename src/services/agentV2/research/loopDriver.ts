@@ -305,7 +305,7 @@ async function mainLoop(
           const transcript = await deps.transcript.loadTranscript(researchSessionId);
           const messages = assembleMessages(session, transcript);
           const tools = forced ? forcedClosureTools() : researchPhaseTools(session.contract.sourceConstraint.mode);
-          const toolChoice = forced ? SUBMIT_ANSWER_TOOL_CHOICE : undefined;
+          const toolChoice = forced ? SUBMIT_ANSWER_TOOL_CHOICE : 'required';
           return callResearcherTurn(deps.call, messages, tools, toolChoice, signal, researchSessionId);
         },
         validate: assertResearcherAssistantTurn,
