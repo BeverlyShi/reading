@@ -819,7 +819,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
 
       {/* BEV-333 框选 PR1：按钮 / 选框 / 跟手菜单 */}
       <BoxSelectOverlay
-        enabled={islandMode && !inFocus && !curateMode}
+        enabled={islandMode && !inFocus && !curateMode && !detailClusterId}
         armed={boxSelect.armed} setArmed={boxSelect.setArmed}
         marquee={boxSelect.marquee} result={boxSelect.result}
         clearResult={boxSelect.clearResult} confirmFormCluster={boxSelect.confirmFormCluster}
