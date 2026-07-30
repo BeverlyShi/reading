@@ -93,6 +93,30 @@ describe('searchSimilarChunks · 直读分流与混合召回', () => {
     expect(getSiliconflowKeyMock).not.toHaveBeenCalled();
   });
 
+  it('短书 chapter relevance 直读只返回指定 chapter_chunk_id，不跨章', async () => {
+    selectMock.mockImplementation(async (sql: string, params: unknown[]) => {
+      if (sql.includes('SUM(char_count)')) return [{ total: 3000 }];
+      if (sql.includes('FROM paragraph_chunks p')) {
+        expect(sql).toContain('p.chapter_chunk_id IN ($2)');
+        expect(params).toEqual(['bShortChapter', 'cc_target']);
+        return [{
+          ...paragraphRow('p-target', 'bShortChapter', 0),
+          chapter_chunk_id: 'cc_target',
+        }];
+      }
+      return [];
+    });
+
+    const hits = await searchSimilarChunks('bShortChapter', '第三章观点', 5, {
+      chapterChunkIds: ['cc_target'],
+    });
+
+    expect(hits.map(hit => hit.chunk.id)).toEqual(['p-target']);
+    expect(hits.every(hit => hit.chunk.chapterChunkId === 'cc_target')).toBe(true);
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(getSiliconflowKeyMock).not.toHaveBeenCalled();
+  });
+
   it('长书（已索引字数 ≥ 阈值）并发调用向量 + BM25 两路，融合排序', async () => {
     selectMock.mockImplementation(async (sql: string) => {
       if (sql.includes('SUM(char_count)')) return [{ total: 50_000 }];

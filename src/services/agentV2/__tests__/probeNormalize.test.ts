@@ -74,6 +74,30 @@ describe('四个路由工具各自归一为正确 kind', () => {
 });
 
 describe('§2.2 违规裁决', () => {
+  it('coverage 不生成 initialSearchCalls，首批结构读取留给代码 bootstrap', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: '这本书主要讲什么？',
+        resolvedScope: { refs: [] },
+        sourceConstraint: { mode: 'none' },
+        evidenceGoal: 'coverage',
+      }),
+    ]);
+    expect(decision).toMatchObject({ kind: 'investigate', evidenceGoal: 'coverage' });
+    if (decision.kind === 'investigate') expect(decision.initialSearchCalls).toBeUndefined();
+  });
+
+  it('relevance 仍要求同轮初搜', () => {
+    expect(() => normalize([
+      call('begin_research', {
+        resolvedQuestion: '作者为什么反对经验主义？',
+        resolvedScope: { refs: [] },
+        sourceConstraint: { mode: 'none' },
+        evidenceGoal: 'relevance',
+      }),
+    ])).toThrow(/必须同轮附带/);
+  });
+
   it('零个路由工具 → 打回', () => {
     expect(() => normalize([call('search_books', { query: 'x' })]))
       .toThrow(ProtocolValidationError);

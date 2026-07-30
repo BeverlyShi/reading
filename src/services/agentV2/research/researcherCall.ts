@@ -7,7 +7,8 @@
  *
  * maxTokens 4000：submit_answer 的 answerDraft 是完整答案草稿，需要比普通工具决策大得多的余量
  * （对照 probeService 的 1600、plannerService 的 1200）。thinking 恒关：见 llm/types.ts 头注释，
- * 强制 toolChoice（force_closure 轮的 named 形式）与 thinking 模式互斥，关闭是唯一合法组合。
+ * 强制 toolChoice（正常轮 required / force_closure 轮 named）与 thinking 模式互斥，
+ * 关闭是唯一合法组合。
  */
 
 import { chatComplete } from '../../llm/llmClient';

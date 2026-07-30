@@ -1,0 +1,289 @@
+/**
+ * coverageBooks.ts — coverage 书内检索的代码侧 bootstrap。
+ *
+ * 不新增模型工具：研究开始前由 loopDriver 把现有 search_books 调用标为 coverage，
+ * 本模块内部读取 TOC 和精确章节。后续语义 query 只能在模型看过 bootstrap 结果后产生。
+ */
+import type { TocItem } from '@/types/book';
+import { getDb } from '../../../db';
+import { readSection, type ReadSectionResult } from '../../../readSectionService';
+import { normalizeHref } from '@/utils/hrefUtils';
+import {
+  chapterRef,
+  parseRef,
+  type NormalizedSearchResult,
+  type TaskContract,
+} from '../../protocol';
+import { bookResultRef } from './resultRef';
+
+const INTRO_PATTERN = /^(?:(?:introduction|intro|preface|foreword)\b|序(?:言)?|前言|引言|导言)/i;
+const PRIMARY_INTRO_PATTERN = /^(?:(?:introduction|intro)\b|引言|导言)/i;
+const NON_CONTENT_PATTERN =
+  /^(?:(?:cover|title page|contents|table of contents|praise|appendix|bibliography|references|acknowledg(?:e)?ments?|copyright|index)\b|封面|扉页|目录|版权|致谢|索引|参考文献)/i;
+const NUMBERED_CHAPTER_PATTERN =
+  /^\s*(?:(?:chapter\s+)?\d+(?:\s*[:.\-–—]|\s|$)|第\s*[零一二两三四五六七八九十百\d]+\s*章)/i;
+const COVERAGE_MAX_CHARS = 12_000;
+
+interface BookStructure {
+  bookId: string;
+  title: string;
+  toc: TocItem[];
+  chapters: Array<{
+    id: string;
+    href: string;
+    title: string | null;
+    charCount: number;
+    order: number;
+  }>;
+}
+
+export interface CoverageBooksDeps {
+  loadStructure(bookId: string): Promise<BookStructure | null>;
+  readChapter(bookId: string, chapterId: string, maxChars: number): Promise<ReadSectionResult>;
+}
+
+export interface CoverageBooksResult {
+  results: NormalizedSearchResult[];
+  contextText: string;
+}
+
+function flattenToc(items: TocItem[]): TocItem[] {
+  const out: TocItem[] = [];
+  for (const item of items) {
+    out.push(item);
+    out.push(...flattenToc(item.subitems ?? []));
+  }
+  return out;
+}
+
+function chineseNumber(value: string): number | null {
+  if (/^\d+$/.test(value)) return Number(value);
+  const digits: Record<string, number> = {
+    零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5,
+    六: 6, 七: 7, 八: 8, 九: 9,
+  };
+  if (value === '十') return 10;
+  const [left, right] = value.split('十');
+  if (value.includes('十')) {
+    return (left ? digits[left] : 1) * 10 + (right ? digits[right] : 0);
+  }
+  return digits[value] ?? null;
+}
+
+function requestedChapterNumber(question: string): number | null {
+  const zh = /第\s*([零一二两三四五六七八九十\d]+)\s*章/.exec(question);
+  if (zh) return chineseNumber(zh[1]);
+  const en = /\bchapter\s+(\d+)\b/i.exec(question);
+  return en ? Number(en[1]) : null;
+}
+
+/** 按 TOC 标签匹配章节编号，不按数组下标计数。 */
+export function matchTocChapter(question: string, toc: TocItem[]): TocItem | null {
+  const flat = flattenToc(toc);
+  const number = requestedChapterNumber(question);
+  if (number !== null) {
+    const labelPattern = new RegExp(`^\\s*(?:chapter\\s+)?${number}(?:\\s*[:.\\-–—]|\\s|$)`, 'i');
+    const numbered = flat.find(item => labelPattern.test(item.label.trim()));
+    if (numbered) return numbered;
+  }
+  const lowered = question.toLocaleLowerCase();
+  return flat.find(item => {
+    const label = item.label.trim();
+    return label.length >= 4 && lowered.includes(label.toLocaleLowerCase());
+  }) ?? null;
+}
+
+export async function resolveCoverageScope(
+  contract: TaskContract,
+  deps: Pick<CoverageBooksDeps, 'loadStructure'> = { loadStructure },
+): Promise<TaskContract> {
+  if ((contract.evidenceGoal ?? 'relevance') !== 'coverage') return contract;
+  if (contract.resolvedScope.status !== 'resolved' || contract.resolvedScope.targets.length !== 1) {
+    return contract;
+  }
+  const target = contract.resolvedScope.targets[0];
+  const parsed = parseRef(target.ref);
+  if (parsed?.kind !== 'book' || !contract.resolvedQuestion) return contract;
+  const structure = await deps.loadStructure(parsed.id);
+  const chapter = structure ? matchTocChapter(contract.resolvedQuestion, structure.toc) : null;
+  if (!chapter) return contract;
+  return {
+    ...contract,
+    resolvedScope: {
+      status: 'resolved',
+      confidence: 'high',
+      targets: [{
+        type: 'chapter',
+        ref: chapterRef(parsed.id, chapter.href),
+        label: chapter.label,
+      }],
+    },
+  };
+}
+
+function hrefMatches(left: string, right: string): boolean {
+  return normalizeHref(left) === normalizeHref(right);
+}
+
+function tocText(structure: BookStructure): string {
+  const lines = flattenToc(structure.toc).map(item => `- ${item.label} (${item.href})`);
+  return lines.length > 0 ? `目录：\n${lines.join('\n')}` : '目录：未提供';
+}
+
+function selectedChapters(structure: BookStructure): BookStructure['chapters'] {
+  if (structure.chapters.reduce((sum, chapter) => sum + chapter.charCount, 0) <= COVERAGE_MAX_CHARS) {
+    return structure.chapters;
+  }
+  const available = flattenToc(structure.toc).filter(item =>
+    structure.chapters.some(chapter => hrefMatches(chapter.href, item.href)));
+  const intro = available.find(item => PRIMARY_INTRO_PATTERN.test(item.label.trim()))
+    ?? available.find(item => INTRO_PATTERN.test(item.label.trim()));
+  const fallback = available.find(item => NUMBERED_CHAPTER_PATTERN.test(item.label.trim()))
+    ?? available.find(item =>
+      !INTRO_PATTERN.test(item.label.trim()) && !NON_CONTENT_PATTERN.test(item.label.trim()));
+  const selected = intro ?? fallback;
+  if (!selected) {
+    return structure.chapters.filter(chapter =>
+      !NON_CONTENT_PATTERN.test(chapter.title?.trim() ?? '')).slice(0, 1);
+  }
+  return structure.chapters.filter(chapter => hrefMatches(chapter.href, selected.href));
+}
+
+function bootstrapGuidance(structure: BookStructure, chapters: BookStructure['chapters']): string {
+  const selectedIsIntro = chapters.some(chapter => {
+    const item = flattenToc(structure.toc).find(entry => hrefMatches(entry.href, chapter.href));
+    return item ? INTRO_PATTERN.test(item.label.trim()) : false;
+  });
+  const provided = selectedIsIntro ? 'Introduction（或前言/序言）正文' : '首个正文章节样本';
+  return `已提供目录和${provided}。概述请聚焦核心问题、主要结构与核心框架；`
+    + '材料足够时直接 submit_answer，只针对明确缺口继续检索，'
+    + '不要默认补充作者履历或逐章、逐周细节。';
+}
+
+function resultsFromRead(
+  actionId: string,
+  structure: BookStructure,
+  read: ReadSectionResult,
+  sourceRef: string,
+  coverage: 'partial' | 'complete',
+  reason: 'chapter_fully_read' | 'structural_sample',
+): NormalizedSearchResult[] {
+  return read.segments.map(segment => ({
+    resultRef: bookResultRef(structure.bookId, segment.paragraphId),
+    actionId,
+    questionId: 'loop',
+    source: 'book',
+    title: read.chapterTitle ? `${structure.title} · ${read.chapterTitle}` : structure.title,
+    snippet: segment.text.slice(0, 800),
+    citable: Boolean(segment.cfiStart),
+    book: {
+      bookRef: `book:${structure.bookId}`,
+      bookTitle: structure.title,
+      ...(read.chapterTitle ? { chapterTitle: read.chapterTitle } : {}),
+      chunkId: segment.paragraphId,
+      text: segment.text,
+      ...(segment.cfiStart ? { cfiStart: segment.cfiStart } : {}),
+      ...(segment.cfiEnd ? { cfiEnd: segment.cfiEnd } : {}),
+    },
+    sourceCoverage: { sourceRef, coverage, reason },
+  }));
+}
+
+export async function searchCoverageBooks(
+  input: { actionId: string; targetRef: string },
+  deps: Partial<CoverageBooksDeps> = {},
+): Promise<CoverageBooksResult> {
+  const parsed = parseRef(input.targetRef);
+  if (!parsed || (parsed.kind !== 'book' && parsed.kind !== 'chapter')) {
+    return { results: [], contextText: '' };
+  }
+  const structure = await (deps.loadStructure ?? loadStructure)(parsed.id);
+  if (!structure) return { results: [], contextText: '' };
+  const readChapter = deps.readChapter ?? readChapterDefault;
+
+  if (parsed.kind === 'chapter' && parsed.extra) {
+    const chapters = structure.chapters.filter(chapter => hrefMatches(chapter.href, parsed.extra!));
+    const reads = await Promise.all(
+      chapters.map(chapter => readChapter(parsed.id, chapter.id, COVERAGE_MAX_CHARS)),
+    );
+    const complete = reads.length > 0 && reads.every(read => !read.truncated);
+    return {
+      results: reads.flatMap(read => resultsFromRead(
+        input.actionId,
+        structure,
+        read,
+        input.targetRef,
+        complete ? 'complete' : 'partial',
+        complete ? 'chapter_fully_read' : 'structural_sample',
+      )),
+      contextText: `${tocText(structure)}\n\n精确章节：${input.targetRef}`,
+    };
+  }
+
+  const chapters = selectedChapters(structure);
+  const totalChars = structure.chapters.reduce((sum, chapter) => sum + chapter.charCount, 0);
+  const complete = totalChars > 0 && totalChars <= COVERAGE_MAX_CHARS;
+  const reads = await Promise.all(chapters.map(chapter => readChapter(
+    parsed.id,
+    chapter.id,
+    COVERAGE_MAX_CHARS,
+  )));
+  return {
+    results: reads.flatMap(read => resultsFromRead(
+      input.actionId,
+      structure,
+      read,
+      input.targetRef,
+      complete ? 'complete' : 'partial',
+      complete ? 'chapter_fully_read' : 'structural_sample',
+    )),
+    contextText: complete
+      ? tocText(structure)
+      : `${tocText(structure)}\n\n${bootstrapGuidance(structure, chapters)}`,
+  };
+}
+
+async function loadStructure(bookId: string): Promise<BookStructure | null> {
+  const db = await getDb();
+  const [books, chapters] = await Promise.all([
+    db.select<Array<{ title: string; toc: string | null }>>(
+      'SELECT title, toc FROM books WHERE id = $1',
+      [bookId],
+    ),
+    db.select<Array<{
+      id: string;
+      chapter_href: string;
+      chapter_title: string | null;
+      char_count: number;
+      summary_order: number;
+    }>>(
+      `SELECT id, chapter_href, chapter_title, char_count, summary_order
+         FROM chapter_chunks WHERE book_id = $1 ORDER BY summary_order`,
+      [bookId],
+    ),
+  ]);
+  if (!books[0]) return null;
+  let toc: TocItem[] = [];
+  try {
+    const parsed = JSON.parse(books[0].toc ?? '[]');
+    if (Array.isArray(parsed)) toc = parsed as TocItem[];
+  } catch {
+    toc = [];
+  }
+  return {
+    bookId,
+    title: books[0].title,
+    toc,
+    chapters: chapters.map(chapter => ({
+      id: chapter.id,
+      href: chapter.chapter_href,
+      title: chapter.chapter_title,
+      charCount: chapter.char_count,
+      order: chapter.summary_order,
+    })),
+  };
+}
+
+function readChapterDefault(bookId: string, chapterId: string, maxChars: number): Promise<ReadSectionResult> {
+  return readSection({ bookId, chapterId, maxChars });
+}

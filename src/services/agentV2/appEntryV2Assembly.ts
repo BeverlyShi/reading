@@ -47,6 +47,7 @@ function productionRegistry(): ResearcherLoopRegistryDeps {
     candidatesByAction: registryStore.candidatesByAction,
     seenEffectiveFingerprints: registryStore.seenEffectiveFingerprints,
     deriveBudgetState: registryStore.deriveBudgetState,
+    completedSourceRefs: registryStore.completedSourceRefs,
     candidateByAlias: registryStore.candidateByAlias,
     completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
     citableCandidatesForSession: registryStore.citableCandidatesForSession,

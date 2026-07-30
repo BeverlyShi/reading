@@ -25,10 +25,12 @@ export interface GateContext {
   seenFingerprints: Set<string>;
   /** 本批已扣除前序 claim 后的剩余预算 */
   budgetRemaining: { searchCalls: number; pageReads: number };
+  /** 已完整读取的来源；再次搜索应在预算 claim 前拒绝。 */
+  exhaustedSourceRefs?: Set<string>;
 }
 
 export type GateVerdict =
-  | { ok: true; resolvedTargetIds: string[]; fingerprint: string }
+  | { ok: true; resolvedTargetIds: string[]; resolvedTargetRefs: string[]; fingerprint: string }
   | { ok: false; code: RejectionCode; message: string };
 
 function reject(code: RejectionCode, message: string): GateVerdict {
@@ -58,12 +60,23 @@ function checkScope(
   tool: 'search_books' | 'search_web',
   input: Record<string, unknown>,
   ctx: GateContext,
-): { ok: true; resolvedTargetIds: string[] } | { ok: false; verdict: GateVerdict } {
-  if (tool === 'search_web') return { ok: true, resolvedTargetIds: [] };
+): { ok: true; resolvedTargetIds: string[]; resolvedTargetRefs: string[] } | { ok: false; verdict: GateVerdict } {
+  if (tool === 'search_web') return { ok: true, resolvedTargetIds: [], resolvedTargetRefs: [] };
 
   const rawTargetRefs = stringArrayOf(input.targetRefs);
   if (ctx.contract.resolvedScope.status === 'none' || rawTargetRefs.length === 0) {
-    return { ok: true, resolvedTargetIds: [...ctx.searchableIds] };
+    const frozenRefs = ctx.contract.resolvedScope.status === 'resolved'
+      ? ctx.contract.resolvedScope.targets
+          .map(target => target.ref)
+          .filter(ref => {
+            const parsed = parseRef(ref);
+            return parsed?.kind === 'book' || parsed?.kind === 'chapter';
+          })
+      : [];
+    const refs = frozenRefs.length > 0
+      ? frozenRefs
+      : ctx.searchableIds.map(id => `book:${id}`);
+    return { ok: true, resolvedTargetIds: [...ctx.searchableIds], resolvedTargetRefs: refs };
   }
 
   const legal = legalBookIds(ctx.resources);
@@ -81,7 +94,7 @@ function checkScope(
     }
     ids.add(parsed.id);
   }
-  return { ok: true, resolvedTargetIds: [...ids] };
+  return { ok: true, resolvedTargetIds: [...ids], resolvedTargetRefs: rawTargetRefs };
 }
 
 /** 第 2 道闸：来源约束。book_only 挡 search_web；no_retrieval 理论上进不来，兜底仍挡两者 */
@@ -148,9 +161,24 @@ export function gateSearchCall(
   const capable = checkCapability(tool, scoped.resolvedTargetIds, ctx);
   if (!capable.ok) return capable.verdict;
 
+  const capableIds = new Set(capable.resolvedTargetIds);
+  const activeTargetRefs = tool === 'search_books'
+    ? scoped.resolvedTargetRefs.filter(ref => {
+        const parsed = parseRef(ref);
+        return !ctx.exhaustedSourceRefs?.has(ref)
+          && Boolean(parsed && capableIds.has(parsed.id));
+      })
+    : scoped.resolvedTargetRefs;
+  if (tool === 'search_books' && scoped.resolvedTargetRefs.length > 0 && activeTargetRefs.length === 0) {
+    return reject('source_exhausted', '这些来源已经完整读取；重复搜索不会产生新证据。');
+  }
+  const activeTargetIds = tool === 'search_books'
+    ? capable.resolvedTargetIds.filter(id => activeTargetRefs.some(ref => parseRef(ref)?.id === id))
+    : capable.resolvedTargetIds;
+
   // 4) dedupe
   const query = typeof input.query === 'string' ? input.query : '';
-  const fingerprint = attemptFingerprint(tool, query, capable.resolvedTargetIds);
+  const fingerprint = attemptFingerprint(tool, query, activeTargetRefs);
   if (ctx.seenFingerprints.has(fingerprint)) {
     return reject('duplicate_query', '这个方向已经搜索过，换一个角度或缩小/扩大范围再试。');
   }
@@ -160,7 +188,12 @@ export function gateSearchCall(
     return reject('budget_exhausted', '检索预算已用完，无法再发起新的检索。');
   }
 
-  return { ok: true, resolvedTargetIds: capable.resolvedTargetIds, fingerprint };
+  return {
+    ok: true,
+    resolvedTargetIds: activeTargetIds,
+    resolvedTargetRefs: activeTargetRefs,
+    fingerprint,
+  };
 }
 
 /**
@@ -173,6 +206,7 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   source_forbidden: '来源约束不允许使用该检索工具。',
   source_unavailable: '所选来源当前不可检索。',
   duplicate_query: '这个方向已经搜索过，换一个角度再试。',
+  source_exhausted: '该来源已经完整读取，重复搜索不会产生新证据。',
   budget_exhausted: '检索预算已用完。',
   concurrency_limit: '本轮并发检索数量已达上限，请在下一轮再发起。',
   research_not_started: '研究尚未开始，无法执行检索。',

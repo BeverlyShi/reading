@@ -181,6 +181,7 @@ export type RejectionCode =
   | 'source_forbidden'
   | 'source_unavailable'
   | 'duplicate_query'
+  | 'source_exhausted'
   | 'budget_exhausted'
   | 'concurrency_limit'
   | 'research_not_started'
@@ -228,6 +229,8 @@ export interface SearchToolResult {
    * 见 research/toolExecutor.ts。
    */
   notice?: string;
+  /** 本次调用实际触及的每个来源，各自独立，不代表全局研究是否完成。 */
+  sourceCoverage?: import('./researchProcess').SourceCoverageState[];
 }
 
 // ── Researcher Loop 驱动器（BEV-372）───────────────────────────────────────

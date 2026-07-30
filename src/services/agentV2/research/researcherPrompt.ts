@@ -53,6 +53,7 @@ export function buildContractSummary(session: ResearchSessionV2): string {
     `研究问题：${contract.resolvedQuestion ?? '（未给出）'}`,
     `范围：${describeScope(contract)}`,
     `来源约束：${sourceConstraintLabel(contract.sourceConstraint.mode)}`,
+    `证据目标：${contract.evidenceGoal ?? 'relevance'}`,
   ];
   // BEV-360：题面作答要求进冻结摘要——contract 创建后不变，本段逐轮字节相同，前缀稳定性不受影响
   if (contract.answerRequirements.length > 0) {

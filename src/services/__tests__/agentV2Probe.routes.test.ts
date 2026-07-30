@@ -50,12 +50,19 @@ const CLARIFY = toolCall('request_clarification', {
 
 const RESTRICTED = toolCall('report_restricted', {});
 
-function investigate(resolvedQuestion: string, sourceMode: string, refs: string[] = [BOOK]): LlmToolCall {
-  return toolCall('begin_research', {
-    resolvedQuestion,
-    resolvedScope: { refs },
-    sourceConstraint: { mode: sourceMode },
-  });
+function investigate(resolvedQuestion: string, sourceMode: string, refs: string[] = [BOOK]): LlmToolCall[] {
+  return [
+    toolCall('begin_research', {
+      resolvedQuestion,
+      resolvedScope: { refs },
+      sourceConstraint: { mode: sourceMode },
+      evidenceGoal: 'relevance',
+    }),
+    toolCall('search_books', {
+      query: resolvedQuestion,
+      ...(refs.length > 0 ? { targetRefs: refs } : {}),
+    }, 'call-search-books'),
+  ];
 }
 
 // BEV-375：本文件只测「真实 ProbeService」的路由/契约冻结/重放行为，investigate 决策后
@@ -108,7 +115,7 @@ async function waitForState(
 
 describe('真实探测环 · 四条路由', () => {
   it('investigate：把解析结果冻结进任务契约（用户选择后不得再靠模型猜原任务）', async () => {
-    const setup = services([reply(investigate('《活着》的作者为什么反对经验主义？', 'book_only'))]);
+    const setup = services([reply(...investigate('《活着》的作者为什么反对经验主义？', 'book_only'))]);
     const controller = await startAgentTask(setup.value, taskWithFocus('investigate'));
 
     // BEV-375：契约冻结发生在探测环内部，进入 'researching' 时已完成，不需要跑完研究
@@ -126,7 +133,7 @@ describe('真实探测环 · 四条路由', () => {
   it('clarify：候选带真实 ref 落进决策卡，选择后重探进入研究', async () => {
     const setup = services([
       reply(CLARIFY),
-      reply(investigate('《活着》的作者为什么反对经验主义？', 'none')),
+      reply(...investigate('《活着》的作者为什么反对经验主义？', 'none')),
     ]);
     const controller = await startAgentTask(setup.value, taskWithFocus('clarify'));
     await waitForState(controller, 'awaiting_clarification');
@@ -140,7 +147,7 @@ describe('真实探测环 · 四条路由', () => {
   });
 
   it('模型编造的 ref 被剔除并外发 probe_ref_rejected', async () => {
-    const setup = services([reply(investigate('q', 'none', [bookRef('made-up')]))]);
+    const setup = services([reply(...investigate('q', 'none', [bookRef('made-up')]))]);
     const controller = await startAgentTask(setup.value, taskWithFocus('bad-ref'));
 
     await waitForState(controller, 'researching');
@@ -179,7 +186,7 @@ describe('真实探测环 · restricted 闭环（BEV-361 §5.1）', () => {
     const setup = services([
       reply(RESTRICTED),
       // 钉死后 report_restricted 非法，模型必须改口 begin_research（否则打回重试）
-      reply(investigate('《活着》的作者为什么反对经验主义？', 'none')),
+      reply(...investigate('《活着》的作者为什么反对经验主义？', 'none')),
     ]);
     const controller = await startAgentTask(setup.value, taskWithFocus('allow'));
     await waitForState(controller, 'awaiting_restricted');
@@ -213,7 +220,7 @@ describe('真实探测环 · 重试上限（BEV-361 §5.2）', () => {
 
 describe('真实探测环 · 恢复重放', () => {
   it('已完成的探测结果直接复用，不重跑模型也不重跑归一', async () => {
-    const setup = services([reply(investigate('q', 'none', []))]);
+    const setup = services([reply(...investigate('q', 'none', []))]);
     const first = await startAgentTask(setup.value, taskWithFocus('replay'));
     await waitForState(first, 'researching');
     expect(setup.complete).toHaveBeenCalledTimes(1);

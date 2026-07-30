@@ -89,8 +89,8 @@ function createTurnExecutionState(): TurnExecutionState {
  * repair）。文案抽成常量，混合命中（部分直读部分检索）不下这个断言。
  */
 export const DIRECT_READ_NOTICE =
-  '本次命中的书为短文档，已一次性返回其全部内容；继续对该书检索不会得到任何新结果。'
-  + '请立即基于已有材料调用 submit_answer 提交答案。';
+  '本次命中的短文档来源已完整返回；继续搜索该来源不会得到新结果。'
+  + '这只表示该来源已穷尽，不代表其他来源已完成，也不代表答案一定充分。';
 
 // ── 依赖注入 ─────────────────────────────────────────────────────────────
 
@@ -115,6 +115,7 @@ export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
   candidatesByAction: (actionId: string) => Promise<SearchCandidateRecord[]>;
   seenEffectiveFingerprints: (researchSessionId: string) => Promise<Set<string>>;
   deriveBudgetState: (researchSessionId: string) => Promise<ResearchBudgetState>;
+  completedSourceRefs?: (researchSessionId: string) => Promise<Set<string>>;
 }
 
 export interface ToolExecutorDeps extends Pick<ReadPageDeps, 'readWebpage'> {
@@ -247,6 +248,29 @@ function allDirectReadHits(results: NormalizedSearchResult[]): boolean {
   return results.length > 0 && results.every(result => result.directRead === true);
 }
 
+function sourceCoverageOf(results: NormalizedSearchResult[]) {
+  const byRef = new Map<string, NonNullable<NormalizedSearchResult['sourceCoverage']>>();
+  for (const result of results) {
+    if (result.sourceCoverage) byRef.set(result.sourceCoverage.sourceRef, result.sourceCoverage);
+  }
+  return [...byRef.values()];
+}
+
+function coverageContextOf(results: NormalizedSearchResult[]): string | undefined {
+  const blocks = [...new Set(
+    results.map(result => result.coverageContext).filter((value): value is string => Boolean(value)),
+  )];
+  return blocks.length > 0 ? blocks.join('\n\n') : undefined;
+}
+
+function isWholeBookStructuralBootstrap(results: NormalizedSearchResult[]): boolean {
+  return results.length > 0 && results.every(result => {
+    const coverage = result.sourceCoverage;
+    return coverage?.reason === 'structural_sample'
+      && parseRef(coverage.sourceRef)?.kind === 'book';
+  });
+}
+
 async function buildTerminalReplayResult(
   deps: ToolExecutorDeps,
   researchSessionId: string,
@@ -279,7 +303,13 @@ async function buildTerminalReplayResult(
           .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
           .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
       );
-      contextText = await buildBookDeliveryContext(rawResults, resultAliases, turnState.delivery);
+      contextText = isWholeBookStructuralBootstrap(rawResults)
+        ? undefined
+        : await buildBookDeliveryContext(rawResults, resultAliases, turnState.delivery);
+      const coverageContext = coverageContextOf(rawResults);
+      if (coverageContext) {
+        contextText = contextText ? `${coverageContext}\n\n${contextText}` : coverageContext;
+      }
       if (allDirectReadHits(rawResults)) notice = DIRECT_READ_NOTICE;
     }
   }
@@ -290,6 +320,11 @@ async function buildTerminalReplayResult(
     budgetRemaining,
     ...(contextText ? { contextText } : {}),
     ...(notice ? { notice } : {}),
+    ...(attempt.tool === 'search_books' && attempt.status === 'completed'
+      ? { sourceCoverage: sourceCoverageOf(asNormalizedResults(
+          await deps.registry.rawResultOf(attempt.actionId),
+        ) ?? []) }
+      : {}),
   };
 }
 
@@ -304,6 +339,7 @@ interface ExecuteEntry {
   freshness?: SearchAction['freshness'];
   topic?: SearchAction['topic'];
   resolvedTargetIds: string[];
+  resolvedTargetRefs: string[];
 }
 
 /** read_page 通过并发上限判定后待执行的调用；门禁/claim/抓取全在 executeReadPage 内部完成 */
@@ -392,6 +428,7 @@ async function runExecuteEntry(
   bookTitles: Map<string, string>,
   results: SearchToolResult[],
   turnState: TurnExecutionState,
+  evidenceGoal: 'coverage' | 'relevance',
   signal?: AbortSignal,
 ): Promise<void> {
   try {
@@ -405,12 +442,14 @@ async function runExecuteEntry(
             questionId: 'loop',
             source: 'book',
             query: entry.query,
-            targetRefs: entry.resolvedTargetIds.map(bookRef),
+            targetRefs: entry.resolvedTargetRefs,
           };
           const bookResults = await deps.searchBooks({
             action,
             searchableBookIds: entry.resolvedTargetIds,
             bookTitles,
+            evidenceGoal,
+            resolvedTargetRefs: entry.resolvedTargetRefs,
           });
           return { results: bookResults, unavailable: false };
         }
@@ -468,15 +507,20 @@ async function runExecuteEntry(
     // 不影响候选/登记簿。resultAliases 把本次刚认领出的候选别名带给短书全文去重判定，
     // 供短桩提示引用「内容已经在哪个别名里」。
     const contextText = entry.tool === 'search_books'
-      ? await buildBookDeliveryContext(
-          outcome.results,
-          new Map(
-            candidateRecords
-              .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
-              .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
-          ),
-          turnState.delivery,
-        )
+      ? [
+          coverageContextOf(outcome.results),
+          ...(isWholeBookStructuralBootstrap(outcome.results)
+            ? []
+            : [await buildBookDeliveryContext(
+              outcome.results,
+              new Map(
+                candidateRecords
+                  .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
+                  .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
+              ),
+              turnState.delivery,
+            )]),
+        ].filter(Boolean).join('\n\n')
       : undefined;
     const allDirectRead = entry.tool === 'search_books' && allDirectReadHits(outcome.results);
     results[entry.index] = {
@@ -486,6 +530,9 @@ async function runExecuteEntry(
       budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
       ...(contextText ? { contextText } : {}),
       ...(allDirectRead ? { notice: DIRECT_READ_NOTICE } : {}),
+      ...(entry.tool === 'search_books'
+        ? { sourceCoverage: sourceCoverageOf(outcome.results) }
+        : {}),
     };
   } catch (error) {
     // 超时与取消都归 'timeout'：对模型而言二者都是「这条检索没跑完」，取消不是一种
@@ -537,6 +584,7 @@ export async function executeSearchTurn(
   const searchableIds = searchableBookIds(resources);
   const webAvailable = await deps.webAvailable();
   const seenFingerprintsLocal = new Set(await deps.registry.seenEffectiveFingerprints(researchSessionId));
+  const exhaustedSourceRefs = await deps.registry.completedSourceRefs?.(researchSessionId) ?? new Set<string>();
   const initialBudget = await deps.registry.deriveBudgetState(researchSessionId);
   let remainingSearchCalls = Math.max(
     0,
@@ -654,6 +702,7 @@ export async function executeSearchTurn(
           freshness: validFreshness(call.input.freshness),
           topic: validTopic(call.input.topic),
           resolvedTargetIds: idsFromStoredRefs(existing.targetRefs),
+          resolvedTargetRefs: existing.targetRefs,
         });
       } else {
         results[i] = await buildTerminalReplayResult(deps, researchSessionId, call.toolUseId, existing, turnState);
@@ -668,6 +717,7 @@ export async function executeSearchTurn(
       webAvailable,
       seenFingerprints: seenFingerprintsLocal,
       budgetRemaining: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
+      exhaustedSourceRefs,
     };
     const verdict = gateSearchCall(call.tool, call.input, ctx);
     if (!verdict.ok) {
@@ -710,7 +760,7 @@ export async function executeSearchTurn(
       tool: call.tool,
       query,
       queryFingerprint: verdict.fingerprint,
-      targetRefs: verdict.resolvedTargetIds.map(bookRef),
+      targetRefs: verdict.resolvedTargetRefs,
       status: 'running',
     });
     traceV2ToolGate(researchSessionId, turnIndex, {
@@ -730,6 +780,7 @@ export async function executeSearchTurn(
       freshness: validFreshness(call.input.freshness),
       topic: validTopic(call.input.topic),
       resolvedTargetIds: verdict.resolvedTargetIds,
+      resolvedTargetRefs: verdict.resolvedTargetRefs,
     });
   }
 
@@ -738,7 +789,18 @@ export async function executeSearchTurn(
   // 各自的内部 try/catch，allSettled 只是与本文件头注释「失败隔离」的措辞对齐。
   // read_page 与检索调用共享同一次 allSettled，互不连累、互不等待。
   await Promise.allSettled([
-    ...toExecute.map(entry => runExecuteEntry(entry, deps, researchSessionId, bookTitles, results, turnState, signal)),
+    ...toExecute.map(entry => runExecuteEntry(
+      entry,
+      deps,
+      researchSessionId,
+      bookTitles,
+      results,
+      turnState,
+      // coverage 是任务级目标，但结构 bootstrap 只发生在固定 Turn 0；
+      // 后续模型检索必须执行其真实 query，不能重复注入整份结构上下文。
+      turnIndex === 0 ? session.contract.evidenceGoal ?? 'relevance' : 'relevance',
+      signal,
+    )),
     ...toExecuteReadPage.map(entry => runReadPageEntry(entry, deps, session, turnIndex, results, signal)),
   ]);
 

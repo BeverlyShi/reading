@@ -1,6 +1,7 @@
 import type {
   AgentSchemaVersion,
   AnswerRequirement,
+  EvidenceGoal,
   ResolvedScope,
   SourceConstraint,
 } from './shared';
@@ -40,6 +41,8 @@ export type ProbeDecision =
       resolvedQuestion: string;
       resolvedScope: UnambiguousScope;
       sourceConstraint: SourceConstraint;
+      /** 缺省仅兼容旧 operation result；新 Probe 决策恒写入。 */
+      evidenceGoal?: EvidenceGoal;
       /**
        * BEV-369：begin_research 同轮可携带的首批检索调用（经 §2.2 裁决后最多 3 个）。
        * 本 issue 只登记进 operation result，真正执行归 BEV-371/372。

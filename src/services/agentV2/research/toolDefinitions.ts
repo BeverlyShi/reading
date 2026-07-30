@@ -32,8 +32,10 @@ const REPORT_RESTRICTED_DESCRIPTION = [
 
 const BEGIN_RESEARCH_DESCRIPTION = [
   '当问题需要获得新证据、且检索未被用户禁止时调用，启动研究。',
-  '不附带任何检索调用的 begin_research 是协议违规，会被直接打回重试——必须至少附带 1 个检索调用。',
-  '必须在同一轮附带 1～3 个最关键的检索调用（search_books / search_web）：',
+  '先判断证据目标：概述整本书、某一章或一篇文章用 evidenceGoal=coverage；',
+  '查找最相关的事实、原因、观点或数据用 evidenceGoal=relevance。',
+  'coverage 的首批目录/引言/精确章节/全文读取由代码执行，本轮不得附带检索调用，也不得提前猜后续语义 query。',
+  'relevance 必须在同一轮附带 1～3 个最关键的检索调用（search_books / search_web）：',
   '按"当前缺什么独立证据"组织检索，不要把问题句子里的每个名词都机械拆成一次检索；',
   '简单的单跳问题默认只发起 1 个检索调用。',
   '只要首个证据缺口的检索方向已经明确——无论是书内还是联网——就应当在本轮同时附带首批',
@@ -199,6 +201,11 @@ export const FIRST_TURN_TOOLS: object[] = [
       parameters: {
         type: 'object',
         properties: {
+          evidenceGoal: {
+            type: 'string',
+            enum: ['coverage', 'relevance'],
+            description: 'coverage=覆盖目标书籍/章节/文章；relevance=寻找与问题最相关的证据',
+          },
           answerDraft: {
             type: 'string',
             description: '基于现有上下文给出的完整答案草稿',
@@ -319,7 +326,7 @@ export const FIRST_TURN_TOOLS: object[] = [
             ].join(''),
           },
         },
-        required: ['resolvedQuestion', 'resolvedScope', 'sourceConstraint'],
+        required: ['resolvedQuestion', 'resolvedScope', 'sourceConstraint', 'evidenceGoal'],
       },
     },
   },

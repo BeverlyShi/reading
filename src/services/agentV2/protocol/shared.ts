@@ -2,6 +2,7 @@ export const AGENT_V2_SCHEMA_VERSION = 1 as const;
 
 export type AgentSchemaVersion = typeof AGENT_V2_SCHEMA_VERSION;
 export type AgentPhase = 'probe' | 'research' | 'answer' | 'review';
+export type EvidenceGoal = 'coverage' | 'relevance';
 export type SourceConstraint =
   | { mode: 'none' }
   | { mode: 'book_only' }
@@ -9,7 +10,13 @@ export type SourceConstraint =
   | { mode: 'no_retrieval' };
 
 export interface ScopeTarget {
-  type: 'selected_text' | 'current_book' | 'prior_turn' | 'named_book' | 'current_topic';
+  type:
+    | 'selected_text'
+    | 'current_book'
+    | 'chapter'
+    | 'prior_turn'
+    | 'named_book'
+    | 'current_topic';
   ref: string;
   label: string;
 }
@@ -96,6 +103,10 @@ export interface TaskContract {
   resolvedScope: ResolvedScope;
   sourceConstraint: SourceConstraint;
   answerRequirements: AnswerRequirement[];
+  /**
+   * 新任务由 Probe 冻结。可选只为兼容旧持久化 JSON；消费方必须把缺省解释为 relevance。
+   */
+  evidenceGoal?: EvidenceGoal;
 }
 
 export interface FrozenTask {

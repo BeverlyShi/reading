@@ -30,6 +30,7 @@ export function frozenTask(taskId = 'task-1'): FrozenTask {
       resolvedScope: { status: 'none' },
       sourceConstraint: { mode: 'none' },
       answerRequirements: [],
+      evidenceGoal: 'relevance',
     },
   };
 }
@@ -68,6 +69,7 @@ export const investigateDecision: ProbeDecision = {
   resolvedQuestion: 'test question',
   resolvedScope: { status: 'none' },
   sourceConstraint: { mode: 'none' },
+  evidenceGoal: 'relevance',
 };
 
 export const researchOutput: ResearchOutput = {
