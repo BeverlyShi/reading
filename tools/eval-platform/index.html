@@ -115,6 +115,15 @@
   .ltext-details summary { cursor: pointer; }
   .ltext-details summary .ltext-toggle { color: var(--accent); margin-left: 4px; }
   .ltext-full { white-space: pre-wrap; max-height: 360px; overflow-y: auto; background: var(--panel2); padding: 8px; border-radius: 6px; margin-top: 4px; }
+  /* BEV-378：RAG 测评 */
+  .anchor-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+  .anchor-row input[type=text] { flex: 1; min-width: 0; font: inherit; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
+  .anchor-row select { font: inherit; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+  .st-chip { border-radius: 10px; padding: 0 8px; font-size: 11px; border: 1px solid var(--border); white-space: nowrap; }
+  .st-verified { color: var(--green); border-color: var(--green); }
+  .st-tentative { color: var(--amber); border-color: var(--amber); }
+  .st-unvalidated { color: var(--muted); }
+  .baseline-tag { color: var(--amber); border: 1px solid var(--amber); border-radius: 8px; padding: 0 6px; font-size: 11px; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -153,6 +162,16 @@ const state = {
   runs: [], current: null, run: null, tab: 'overview',
   selQ: null, trace: null, traceQ: null, kinds: new Set(), compareFile: '',
   traceView: 'sections', // BEV-368：Trace 页默认「环节」视图，可切「时间线」
+  // BEV-378：RAG 检索层测评（题集管理 + 检索链运行）
+  rag: {
+    loaded: false, sets: [], setFile: '', set: null, dirty: false, editingId: null,
+    msg: null, // { kind, text }
+    validation: null, // { corpusAvailable, reason?, poolSize?, report? }
+    dimEditor: null, // null=关闭；{ dimensionsText, globalGradingText, anchorPolicyText }
+    runStatus: { state: 'idle' }, runs: [], runFile: '', runResult: null,
+    sliceKey: 'dimension', baselineOnly: false, metrics: new Set(['hit5', 'hit20']),
+    candidateN: 20, rerank: true,
+  },
 };
 
 const DIM_MAX = { correctness: 25, completeness: 15, citationFaithfulness: 15, citationCoverage: 10,
@@ -176,7 +195,8 @@ async function deleteJson(path) {
 function renderNav() {
   $('#nav').innerHTML = `
     <button class="navbtn ${state.view === 'eval' ? 'active' : ''}" data-v="eval">评测</button>
-    <button class="navbtn ${state.view === 'results' ? 'active' : ''}" data-v="results">结果</button>`;
+    <button class="navbtn ${state.view === 'results' ? 'active' : ''}" data-v="results">结果</button>
+    <button class="navbtn ${state.view === 'rag' ? 'active' : ''}" data-v="rag">RAG 测评</button>`;
   $$('#nav [data-v]').forEach(b => b.addEventListener('click', () => { state.view = b.dataset.v; renderApp(); }));
 }
 
@@ -192,6 +212,7 @@ function renderApp() {
   renderEnvBadge();
   renderNav();
   if (state.view === 'eval') renderEvalView();
+  else if (state.view === 'rag') renderRagView();
   else renderResultsView();
 }
 
@@ -1148,6 +1169,483 @@ async function renderCompare() {
     <table><thead><tr><th>题号</th><th>测试点</th><th>A 分</th><th>B 分</th><th>Δ</th><th>耗时</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
+// ── BEV-378：RAG 检索层测评视图 ─────────────────────────────────
+const RAG_METRICS = [['hit5', 'Recall@5'], ['hit20', 'Recall@20'], ['cos5', 'cos@5'], ['cos20', 'cos@20']];
+const RAG_SLICE_KEYS = [['dimension', '维度'], ['type', '题型'], ['operation', '认知操作'], ['trap', '陷阱']];
+const ANCHOR_STATUSES = ['verified', 'tentative', 'unvalidated'];
+
+async function renderRagView() {
+  $('#viewRoot').innerHTML = `
+    <div class="eval-view">
+      <div id="ragSetRow" class="panel"></div>
+      <div id="ragMsg"></div>
+      <div id="ragDims"></div>
+      <div id="ragQuestions"></div>
+      <div id="ragRunRow" class="panel"></div>
+      <div id="ragResults"></div>
+    </div>`;
+  if (!state.rag.loaded) {
+    state.rag.loaded = true;
+    await loadRagSets();
+    await loadRagRuns();
+    if (!state.rag.setFile && state.rag.sets.length) await selectRagSet(state.rag.sets[0].file);
+  }
+  renderRagAll();
+}
+
+function renderRagAll() {
+  if (state.view !== 'rag' || !$('#ragSetRow')) return;
+  renderRagSetRow(); renderRagMsg(); renderRagDims(); renderRagQuestions(); renderRagRunRow(); renderRagResults();
+}
+
+async function loadRagSets() {
+  try { state.rag.sets = (await api('/api/rag/sets')).sets; }
+  catch (e) { state.rag.sets = []; state.rag.msg = { kind: 'err', text: `题集列表加载失败：${e.message}` }; }
+}
+
+async function loadRagRuns() {
+  try { state.rag.runs = (await api('/api/rag/runs')).runs; }
+  catch { state.rag.runs = []; }
+}
+
+async function selectRagSet(file) {
+  const r = state.rag;
+  r.setFile = file; r.set = null; r.dirty = false; r.editingId = null; r.validation = null; r.dimEditor = null; r.msg = null;
+  if (!file) { renderRagAll(); return; }
+  try {
+    r.set = await api('/api/rag/set?file=' + encodeURIComponent(file));
+    await ragValidate(false);
+  } catch (e) {
+    r.msg = { kind: 'err', text: `题集加载失败：${e.message}` };
+  }
+  renderRagAll();
+}
+
+/** 拉取锚点存在性校验报告；showMsg=true 时把结果写进提示条。 */
+async function ragValidate(showMsg = true) {
+  const r = state.rag;
+  try {
+    r.validation = await postJson('/api/rag/validate', { file: r.setFile });
+    if (showMsg) {
+      r.msg = r.validation.corpusAvailable
+        ? { kind: 'ok', text: `锚点校验完成（语料 ${r.validation.poolSize} chunk）` }
+        : { kind: 'warn', text: `语料不可达，锚点未校验：${r.validation.reason}` };
+    }
+  } catch (e) {
+    r.validation = null;
+    if (showMsg) r.msg = { kind: 'err', text: `校验失败：${e.message}` };
+  }
+}
+
+function ragAnchorExists(qid, text) {
+  const rep = state.rag.validation?.report;
+  if (!state.rag.validation?.corpusAvailable || !rep) return null; // 未校验
+  const q = rep.find(x => x.id === qid);
+  const a = q?.anchors.find(x => x.text === text);
+  return a ? a.exists : null;
+}
+
+function ragBaselineEligible(q) {
+  const anchors = q.anchors || [];
+  return anchors.length > 0 && anchors.every(a => (typeof a === 'string') || a.status === 'verified');
+}
+
+function renderRagSetRow() {
+  const el = $('#ragSetRow');
+  const r = state.rag;
+  const options = [`<option value="">（选择题集）</option>`].concat(r.sets.map(s =>
+    `<option value="${esc(s.file)}" ${r.setFile === s.file ? 'selected' : ''}>${esc(s.topic)}${s.book ? '《' + esc(s.book) + '》' : ''} · ${s.questionCount}题/${s.anchorCount}锚点 · ${s.schema === 'legacy' ? '旧版只读' : 'v2'}</option>`));
+  const v = r.validation;
+  const corpusBadge = v == null ? '' : v.corpusAvailable
+    ? `<span class="ok">语料在线（${v.poolSize} chunk）</span>`
+    : `<span class="warn" title="${esc(v.reason || '')}">语料不可达——锚点未校验，保存不受阻塞，新锚点按 unvalidated 处理</span>`;
+  el.innerHTML = `
+    <div class="cfg">
+      <label>题集 <select id="ragSetSel">${options.join('')}</select></label>
+      ${r.set ? `<span class="mut">主题「${esc(r.set.raw.topic)}」 · ${esc(r.set.schema === 'legacy' ? '旧 schema（只读）' : '新 schema')}</span>` : ''}
+      ${corpusBadge}
+      <span style="flex:1"></span>
+      ${r.set && r.set.schema === 'v2' ? `
+        <button class="btn sm" id="ragValidateBtn">校验锚点</button>
+        <button class="btn sm" id="ragPromoteAllBtn" ${v?.corpusAvailable ? '' : 'disabled'}>校验通过的全部转 verified</button>` : ''}
+    </div>`;
+  $('#ragSetSel').addEventListener('change', e => selectRagSet(e.target.value));
+  $('#ragValidateBtn')?.addEventListener('click', async () => { await ragValidate(); renderRagAll(); });
+  $('#ragPromoteAllBtn')?.addEventListener('click', () => ragPromote({}));
+}
+
+async function ragPromote(scope) {
+  const r = state.rag;
+  if (r.dirty && !confirm('有未保存改动，转正会基于磁盘上的文件并重新加载（丢弃未保存改动）。继续？')) return;
+  try {
+    const res = await postJson('/api/rag/promote', { file: r.setFile, ...scope });
+    r.msg = { kind: res.promoted ? 'ok' : 'warn', text: `已转正 ${res.promoted} 个锚点${res.skipped.length ? `；跳过 ${res.skipped.length} 个（语料中不存在）` : ''}` };
+    await selectRagSet(r.setFile);
+    state.rag.msg = r.msg;
+    renderRagAll();
+  } catch (e) {
+    r.msg = { kind: 'err', text: `转正失败：${e.message}` };
+    renderRagAll();
+  }
+}
+
+function renderRagMsg() {
+  const m = state.rag.msg;
+  $('#ragMsg').innerHTML = m ? bannerHtml(m.kind, m.text) : '';
+}
+
+// ── 维度定义与判分标准编辑（v2）────────────────────────────────
+function renderRagDims() {
+  const el = $('#ragDims');
+  const r = state.rag;
+  if (!r.set || r.set.schema !== 'v2') { el.innerHTML = ''; return; }
+  const raw = r.set.raw;
+  if (!r.dimEditor) {
+    el.innerHTML = `<div class="panel">
+      <div class="cfg"><b style="font-size:12px">维度与判分标准</b>
+        <span class="mut">${(raw.dimensions || []).map(d => esc(`${d.key} ${d.name}`)).join(' · ')}</span>
+        <span style="flex:1"></span><button class="btn sm" id="ragDimEditBtn">编辑</button></div>
+    </div>`;
+    $('#ragDimEditBtn').addEventListener('click', () => {
+      r.dimEditor = {
+        dimensionsText: JSON.stringify(raw.dimensions ?? [], null, 2),
+        globalGradingText: JSON.stringify(raw.globalGrading ?? {}, null, 2),
+        anchorPolicyText: JSON.stringify(raw.anchorPolicy ?? {}, null, 2),
+      };
+      renderRagDims();
+    });
+    return;
+  }
+  const f = r.dimEditor;
+  el.innerHTML = `<div class="panel">
+    <div class="q-edit" style="grid-template-columns:1fr">
+      <label>维度定义 dimensions（JSON 数组：{ key, name, target, metricLayer, grading }）<textarea data-df="dimensionsText" rows="10">${esc(f.dimensionsText)}</textarea></label>
+      <label>全局判分标准 globalGrading（JSON）<textarea data-df="globalGradingText" rows="6">${esc(f.globalGradingText)}</textarea></label>
+      <label>锚点策略 anchorPolicy（JSON）<textarea data-df="anchorPolicyText" rows="5">${esc(f.anchorPolicyText)}</textarea></label>
+    </div>
+    <div id="ragDimErr"></div>
+    <div style="margin-top:8px; display:flex; gap:8px;">
+      <button class="btn primary sm" id="ragDimApplyBtn">应用（还需保存题集才写回文件）</button>
+      <button class="btn sm" id="ragDimCancelBtn">取消</button>
+    </div>
+  </div>`;
+  el.querySelectorAll('[data-df]').forEach(t => t.addEventListener('input', () => { f[t.dataset.df] = t.value; }));
+  $('#ragDimApplyBtn').addEventListener('click', () => {
+    try {
+      const dims = JSON.parse(f.dimensionsText);
+      const gg = JSON.parse(f.globalGradingText);
+      const ap = JSON.parse(f.anchorPolicyText);
+      raw.dimensions = dims; raw.globalGrading = gg; raw.anchorPolicy = ap;
+      r.dirty = true; r.dimEditor = null;
+      renderRagAll();
+    } catch (e) {
+      $('#ragDimErr').innerHTML = bannerHtml('err', `JSON 解析失败：${e.message}`);
+    }
+  });
+  $('#ragDimCancelBtn').addEventListener('click', () => { r.dimEditor = null; renderRagDims(); });
+}
+
+// ── 题目列表与编辑 ─────────────────────────────────────────────
+function renderRagQuestions() {
+  const el = $('#ragQuestions');
+  const r = state.rag;
+  if (!r.set) { el.innerHTML = ''; return; }
+  const readonly = r.set.schema !== 'v2';
+  const list = r.set.raw.questions || [];
+  el.innerHTML = `<div class="panel">
+    <div class="q-toolbar">
+      <b style="font-size:12px">题目（${list.length}）</b>
+      ${readonly ? '<span class="mut">旧 schema 题集只读展示（锚点视为 verified）</span>' : ''}
+      <span style="flex:1"></span>
+      <span class="warn" style="display:${r.dirty ? '' : 'none'}">有未保存改动</span>
+      ${readonly ? '' : `<button class="btn" id="ragAddQBtn">新增题目</button>
+      <button class="btn primary" id="ragSaveBtn">保存题集</button>`}
+    </div>
+    <div id="ragSaveErr"></div>
+    <div class="q-list">${list.map(q => renderRagQuestionRow(q, readonly)).join('') || '<div class="empty">暂无题目</div>'}</div>
+  </div>`;
+  if (!readonly) {
+    $('#ragAddQBtn').addEventListener('click', () => {
+      const newId = `Q-NEW-${Date.now().toString(36).toUpperCase()}`;
+      list.push({ id: newId, dimension: r.set.raw.dimensions?.[0]?.key ?? '', operation: OPERATIONS[0], q: '', expectedAnswer: '', anchors: [], gradingFocus: '' });
+      r.editingId = newId; r.dirty = true;
+      renderRagQuestions();
+    });
+    $('#ragSaveBtn').addEventListener('click', onRagSave);
+  }
+  $$('#ragQuestions [data-redit]').forEach(btn => btn.addEventListener('click', e => {
+    const id = e.target.dataset.redit;
+    r.editingId = r.editingId === id ? null : id;
+    renderRagQuestions();
+  }));
+  if (r.editingId && !readonly) {
+    const qu = list.find(x => x.id === r.editingId);
+    if (qu) wireRagEditForm(qu);
+  }
+}
+
+function ragAnchorChipHtml(qid, a) {
+  const anchor = typeof a === 'string' ? { text: a, status: 'verified' } : a;
+  const exists = ragAnchorExists(qid, anchor.text);
+  const mark = exists === null ? '' : exists ? ' ✓' : ' ✗';
+  return `<span class="st-chip st-${esc(anchor.status)}" title="${esc(anchor.status)}${exists === null ? '（未校验）' : exists ? '（语料中存在）' : '（语料中不存在）'}">${esc(anchor.text.slice(0, 24))}${anchor.text.length > 24 ? '…' : ''}${mark}</span>`;
+}
+
+function renderRagQuestionRow(qu, readonly) {
+  const r = state.rag;
+  const editing = !readonly && r.editingId === qu.id;
+  const tags = [qu.dimension, qu.type, qu.operation, qu.trap].filter(Boolean).map(esc).join(' · ');
+  const anchors = qu.anchors || [];
+  const baselineTag = anchors.length === 0
+    ? '<span class="baseline-tag" title="无锚点题不参与检索层评测">无锚点</span>'
+    : ragBaselineEligible(qu) ? '' : '<span class="baseline-tag" title="含 tentative/unvalidated 锚点">不计入基线</span>';
+  const preview = (qu.q || '').slice(0, 52) + ((qu.q || '').length > 52 ? '…' : '');
+  return `<div class="q-card ${editing ? 'editing' : ''}">
+    <div class="q-head">
+      <span class="mono qid">${esc(qu.id)}</span>
+      <span class="tags">${tags}</span>
+      ${baselineTag}
+      <span class="q-preview">${esc(preview)}</span>
+      <button class="btn sm" data-redit="${esc(qu.id)}">${editing ? '收起' : readonly ? '查看' : '编辑'}</button>
+    </div>
+    <div class="chips" style="margin:6px 0 0">${anchors.map(a => ragAnchorChipHtml(qu.id, a)).join('') || '<span class="mut" style="font-size:11px">（无锚点）</span>'}</div>
+    ${editing ? renderRagEditForm(qu) : (readonly && r.editingId === qu.id ? renderRagReadonlyDetail(qu) : '')}
+  </div>`;
+}
+
+function renderRagReadonlyDetail(qu) {
+  return `<div class="q-edit" style="grid-template-columns:1fr">
+    <div><div class="io-label">题面</div>${esc(qu.q || '')}</div>
+    <div><div class="io-label">参考答案</div>${esc(qu.answer ?? qu.expectedAnswer ?? '')}</div>
+    ${qu.gradingFocus ? `<div><div class="io-label">判分重点</div>${esc(qu.gradingFocus)}</div>` : ''}
+    <div><div class="io-label">锚点</div>${(qu.anchors || []).map(a => esc(typeof a === 'string' ? a : a.text)).join('；')}</div>
+  </div>`;
+}
+
+function renderRagEditForm(qu) {
+  const dims = state.rag.set.raw.dimensions || [];
+  const v = state.rag.validation;
+  const anchorRows = (qu.anchors || []).map((a, j) => {
+    const exists = ragAnchorExists(qu.id, a.text);
+    const existHtml = exists === null ? '<span class="mut">未校验</span>' : exists ? '<span class="ok">存在 ✓</span>' : '<span class="err">不存在 ✗</span>';
+    const promotable = a.status !== 'verified' && exists === true && v?.corpusAvailable;
+    return `<div class="anchor-row">
+      <input type="text" data-af="text" data-ai="${j}" value="${esc(a.text)}"/>
+      <select data-af="status" data-ai="${j}">${ANCHOR_STATUSES.map(s => `<option value="${s}" ${a.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
+      ${existHtml}
+      ${promotable ? `<button class="btn sm" data-apromote="${j}">转 verified</button>` : ''}
+      <button class="btn danger sm" data-adel="${j}">删</button>
+    </div>`;
+  }).join('');
+  return `<div class="q-edit">
+    <label>题号 id<input data-rf="id" value="${esc(qu.id)}"/></label>
+    <label>维度 dimension<select data-rf="dimension">${dims.map(d => `<option value="${esc(d.key)}" ${qu.dimension === d.key ? 'selected' : ''}>${esc(d.key)} ${esc(d.name)}</option>`).join('')}</select></label>
+    <label>认知操作 operation<select data-rf="operation">${OPERATIONS.map(m => `<option value="${esc(m)}" ${qu.operation === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+    <label>陷阱 trap<select data-rf="trap"><option value="">（无）</option>${TRAPS.map(m => `<option value="${esc(m)}" ${qu.trap === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+    <label class="full">题面 q<textarea data-rf="q" rows="2">${esc(qu.q)}</textarea></label>
+    <label class="full">期望答案 expectedAnswer<textarea data-rf="expectedAnswer" rows="3">${esc(qu.expectedAnswer ?? '')}</textarea></label>
+    <label class="full">判分重点 gradingFocus<textarea data-rf="gradingFocus" rows="2">${esc(qu.gradingFocus ?? '')}</textarea></label>
+    <div class="full"><div class="io-label">锚点 anchors（原文短语，保存时做语料存在性校验；新锚点默认 unvalidated）</div>
+      ${anchorRows}
+      <button class="btn sm" data-aadd>+ 锚点</button>
+    </div>
+    <div class="full"><button class="btn danger sm" data-rdel="${esc(qu.id)}">删除本题</button></div>
+  </div>`;
+}
+
+function wireRagEditForm(qu) {
+  const card = $('#ragQuestions .q-card.editing');
+  if (!card) return;
+  const r = state.rag;
+  card.querySelectorAll('[data-rf]').forEach(elField => {
+    const field = elField.dataset.rf;
+    const evt = elField.tagName === 'SELECT' ? 'change' : 'input';
+    elField.addEventListener(evt, () => {
+      const val = elField.value;
+      if (field === 'id') { qu.id = val; r.editingId = val; }
+      else if (field === 'trap' && val === '') delete qu.trap;
+      else qu[field] = val;
+      r.dirty = true;
+      if (evt === 'change') renderRagQuestions();
+      else { const b = $('#ragQuestions .q-toolbar .warn'); if (b) b.style.display = ''; }
+    });
+  });
+  card.querySelectorAll('[data-af]').forEach(elField => {
+    elField.addEventListener(elField.tagName === 'SELECT' ? 'change' : 'input', () => {
+      const a = qu.anchors[Number(elField.dataset.ai)];
+      if (!a) return;
+      a[elField.dataset.af] = elField.value;
+      r.dirty = true;
+      if (elField.tagName === 'SELECT') renderRagQuestions();
+    });
+  });
+  card.querySelectorAll('[data-adel]').forEach(btn => btn.addEventListener('click', () => {
+    qu.anchors.splice(Number(btn.dataset.adel), 1);
+    r.dirty = true;
+    renderRagQuestions();
+  }));
+  card.querySelectorAll('[data-apromote]').forEach(btn => btn.addEventListener('click', () => {
+    const a = qu.anchors[Number(btn.dataset.apromote)];
+    if (!a) return;
+    // 本地转正（校验报告已确认存在）；写回文件仍走保存，保存时服务端会再校验一遍。
+    a.status = 'verified';
+    r.dirty = true;
+    renderRagQuestions();
+  }));
+  card.querySelector('[data-aadd]')?.addEventListener('click', () => {
+    (qu.anchors ??= []).push({ text: '', status: 'unvalidated' });
+    r.dirty = true;
+    renderRagQuestions();
+  });
+  card.querySelector('[data-rdel]')?.addEventListener('click', () => {
+    const raw = r.set.raw;
+    raw.questions = raw.questions.filter(x => x.id !== qu.id);
+    if (r.editingId === qu.id) r.editingId = null;
+    r.dirty = true;
+    renderRagQuestions();
+  });
+}
+
+async function onRagSave() {
+  const r = state.rag;
+  try {
+    const res = await postJson('/api/rag/set', { file: r.setFile, set: r.set.raw });
+    r.dirty = false;
+    if (res.corpusAvailable) {
+      r.validation = { corpusAvailable: true, poolSize: res.poolSize, report: res.report };
+      const missing = res.report.flatMap(q => q.anchors.filter(a => !a.exists).map(a => `${q.id}「${a.text}」`));
+      r.msg = missing.length
+        ? { kind: 'warn', text: `已保存；${missing.length} 个锚点在语料中不存在（对应题不计入基线）：${missing.join('；')}` }
+        : { kind: 'ok', text: '已保存，全部锚点通过语料校验' };
+    } else {
+      r.msg = { kind: 'warn', text: `已保存（未校验：语料不可达——${res.reason}；未验证锚点保持 tentative/unvalidated，对应题不计入基线）` };
+    }
+    await loadRagSets();
+    renderRagAll();
+  } catch (e) {
+    $('#ragSaveErr').innerHTML = bannerHtml('err', e.message);
+  }
+}
+
+// ── 检索层运行与结果 ───────────────────────────────────────────
+function renderRagRunRow() {
+  const el = $('#ragRunRow');
+  const r = state.rag;
+  const running = r.runStatus?.state === 'running';
+  const prog = r.runStatus?.progress;
+  el.innerHTML = `
+    <div class="cfg">
+      <b style="font-size:12px">检索层运行</b>
+      <label>候选数 <input type="number" id="ragCandN" min="5" max="200" value="${r.candidateN}" style="width:64px; font:inherit; padding:4px 6px; border:1px solid var(--border); border-radius:6px" ${running ? 'disabled' : ''}/></label>
+      <label><input type="checkbox" id="ragRerankCk" ${r.rerank ? 'checked' : ''} ${running ? 'disabled' : ''}/> rerank 精排</label>
+      <button class="btn primary" id="ragRunBtn" ${!r.setFile || running || r.dirty ? 'disabled' : ''}>运行</button>
+      ${r.dirty ? '<span class="mut">先保存题集才能运行</span>' : ''}
+      ${running ? `<span class="warn">运行中${prog ? ` ${prog.done}/${prog.total}` : ''}…（embed → cosine → ${r.runStatus.config?.rerank === false ? '无精排' : 'rerank'}）</span>` : ''}
+    </div>
+    ${r.runStatus?.state === 'error' ? bannerHtml('err', `上次运行失败：${r.runStatus.error}（本环境需能访问 embedding 代理与语料库）`) : ''}`;
+  $('#ragCandN').addEventListener('change', e => { r.candidateN = Number(e.target.value) || 20; });
+  $('#ragRerankCk').addEventListener('change', e => { r.rerank = e.target.checked; });
+  $('#ragRunBtn').addEventListener('click', async () => {
+    try {
+      await postJson('/api/rag/run', { file: r.setFile, config: { candidateN: r.candidateN, rerank: r.rerank } });
+      r.runStatus = { state: 'running', config: { candidateN: r.candidateN, rerank: r.rerank } };
+      renderRagRunRow();
+    } catch (e) {
+      r.msg = { kind: 'err', text: `运行下发失败：${e.message}` };
+      renderRagMsg();
+    }
+  });
+}
+
+let prevRagRunState = null;
+async function pollRagStatus() {
+  const r = state.rag;
+  let s;
+  try { s = await api('/api/rag/status'); } catch { return; }
+  const transitioned = prevRagRunState === 'running' && (s.state === 'done' || s.state === 'error');
+  prevRagRunState = s.state;
+  const changed = JSON.stringify(s) !== JSON.stringify(r.runStatus);
+  r.runStatus = s;
+  if (transitioned) {
+    await loadRagRuns();
+    if (s.state === 'done' && s.resultFile) await selectRagRun(s.resultFile);
+    renderRagAll();
+  } else if (changed && state.view === 'rag' && $('#ragRunRow')) {
+    renderRagRunRow();
+  }
+}
+
+async function selectRagRun(file) {
+  const r = state.rag;
+  r.runFile = file;
+  try { r.runResult = await api('/api/rag/run-result?file=' + encodeURIComponent(file)); }
+  catch (e) { r.runResult = null; r.msg = { kind: 'err', text: `结果加载失败：${e.message}` }; }
+}
+
+function ragSliceCellHtml(s, metric) {
+  if (!s || !s.n) return '<td class="mut">—</td>';
+  const v = s[metric] ?? 0;
+  return `<td class="mono">${v}/${s.n} <span class="mut">(${Math.round(v / s.n * 100)}%)</span></td>`;
+}
+
+function renderRagResults() {
+  const el = $('#ragResults');
+  const r = state.rag;
+  const runOptions = [`<option value="">（选择一次运行结果）</option>`].concat(r.runs.map(run =>
+    `<option value="${esc(run.file)}" ${r.runFile === run.file ? 'selected' : ''}>${fmtTs(run.ranAt)} · ${esc(run.setFile)} · 候选${run.config?.candidateN}${run.config?.rerank === false ? ' · 无精排' : ''}${run.total ? ` · R@5 ${run.total.hit5}/${run.total.n}` : ''}</option>`));
+  let body = '';
+  const rr = r.runResult;
+  if (rr) {
+    const sliceSrc = r.baselineOnly ? rr.baselineSlices : rr.slices;
+    const key = sliceSrc?.[r.sliceKey] && Object.keys(sliceSrc[r.sliceKey]).length ? r.sliceKey : 'all';
+    const slices = sliceSrc?.[key] ?? {};
+    const total = sliceSrc?.all?.['总计'];
+    const metrics = RAG_METRICS.filter(([k]) => r.metrics.has(k));
+    body = `
+      <div class="mono mut" style="margin:8px 0">${esc(rr.setFile)} · 主题「${esc(rr.topic)}」 · 候选池 ${rr.poolSize} chunk · 配置：候选数 ${rr.config?.candidateN}、rerank ${rr.config?.rerank === false ? '关' : '开'} · ${fmtTs(rr.ranAt)}</div>
+      <div class="cards">${total ? metrics.map(([k, label]) =>
+        `<div class="card"><div class="v">${total.n ? Math.round((total[k] ?? 0) / total.n * 100) + '%' : '—'}</div><div class="k">${esc(label)} ${total[k] ?? 0}/${total.n}</div></div>`).join('') : '<div class="mut">无数据</div>'}</div>
+      <div class="cfg" style="margin:8px 0">
+        <span class="mut">切片：</span>
+        <div class="chips" style="margin:0">${RAG_SLICE_KEYS.map(([k, label]) =>
+          `<span class="chip ${r.sliceKey === k ? 'on' : ''}" data-sk="${k}">${label}</span>`).join('')}</div>
+        <label><input type="checkbox" id="ragBaselineCk" ${r.baselineOnly ? 'checked' : ''}/> 仅计入基线的题</label>
+        <span class="mut">指标：</span>
+        <div class="chips" style="margin:0">${RAG_METRICS.map(([k, label]) =>
+          `<span class="chip ${r.metrics.has(k) ? 'on' : ''}" data-mk="${k}">${label}</span>`).join('')}</div>
+      </div>
+      <table><thead><tr><th>切片</th>${metrics.map(([, label]) => `<th>${esc(label)}</th>`).join('')}</tr></thead>
+      <tbody>${Object.entries(slices).map(([name, s]) =>
+        `<tr><td>${esc(name)}</td>${metrics.map(([k]) => ragSliceCellHtml(s, k)).join('')}</tr>`).join('')}
+      ${total ? `<tr><td><b>总计</b></td>${metrics.map(([k]) => ragSliceCellHtml(total, k)).join('')}</tr>` : ''}</tbody></table>
+      <h3 style="font-size:12px; color:var(--muted); margin:14px 0 6px">逐锚点明细（rerank 后排名；—— = 未进候选）</h3>
+      <table><thead><tr><th>题号</th><th>切片</th><th>锚点</th><th>status</th><th>cosine 排名</th><th>最终排名</th><th>@5</th><th>@20</th><th>基线</th></tr></thead>
+      <tbody>${(rr.results || []).flatMap(res => res.perAnchor.map(a => `
+        <tr><td class="mono">${esc(res.id)}</td><td class="mut">${esc(res.dimension ?? res.type ?? res.operation ?? '')}</td>
+        <td>${esc(a.anchor.slice(0, 40))}</td><td><span class="st-chip st-${esc(a.status)}">${esc(a.status)}</span></td>
+        <td class="mono">${a.cosRank ?? '——'}</td><td class="mono">${a.finalRank ?? '——'}</td>
+        <td>${a.finalRank !== null && a.finalRank <= 5 ? '<span class="ok">✓</span>' : '<span class="err">✗</span>'}</td>
+        <td>${a.finalRank !== null && a.finalRank <= 20 ? '<span class="ok">✓</span>' : '<span class="err">✗</span>'}</td>
+        <td>${res.baseline ? '' : '<span class="baseline-tag">不计入基线</span>'}</td></tr>`)).join('')}</tbody></table>`;
+  }
+  el.innerHTML = `<div class="panel">
+    <div class="cfg"><b style="font-size:12px">运行结果</b>
+      <select id="ragRunSel">${runOptions.join('')}</select>
+      <span class="mut">${r.runs.length} 次历史运行（含配置落盘，可 A/B 对照）</span>
+    </div>
+    ${body}
+  </div>`;
+  $('#ragRunSel').addEventListener('change', async e => { await selectRagRun(e.target.value); renderRagResults(); });
+  el.querySelectorAll('[data-sk]').forEach(c => c.addEventListener('click', () => { r.sliceKey = c.dataset.sk; renderRagResults(); }));
+  el.querySelectorAll('[data-mk]').forEach(c => c.addEventListener('click', () => {
+    const k = c.dataset.mk;
+    r.metrics.has(k) ? r.metrics.delete(k) : r.metrics.add(k);
+    if (!r.metrics.size) r.metrics.add('hit5');
+    renderRagResults();
+  }));
+  $('#ragBaselineCk')?.addEventListener('change', e => { r.baselineOnly = e.target.checked; renderRagResults(); });
+}
+
 // ── 启动 ────────────────────────────────────────────────────────
 async function boot() {
   try {
@@ -1162,6 +1660,7 @@ async function boot() {
   renderApp();
   setInterval(() => { void pollAgent(); }, 2000);
   setInterval(() => { void pollStatus(); }, 2000);
+  setInterval(() => { if (state.view === 'rag' || prevRagRunState === 'running') void pollRagStatus(); }, 2000);
 }
 boot();
 </script>
