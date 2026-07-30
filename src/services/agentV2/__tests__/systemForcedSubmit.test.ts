@@ -195,16 +195,15 @@ async function setup(opts: {
   return { deps, events, callCount, capturedCalls, repository };
 }
 
-// ── 1. 连续收口失败升级为系统代提交 ────────────────────────────────────────
+// ── 1. 收口失败升级为系统代提交 ────────────────────────────────────────────
 
-describe('mainLoop · 连续收口失败升级为系统代提交（BEV-368 P0-1）', () => {
-  it('连续 2 次收口失败后，第 3 次不再调模型，产出基于 citable 证据的系统 partial 答案', async () => {
+describe('mainLoop · 收口失败升级为系统代提交（BEV-368 P0-1）', () => {
+  it('首次收口失败后，下一循环不再调模型，产出基于 citable 证据的系统 partial 答案', async () => {
     const guard: LoopGuard = { check: () => ({ forceClosure: { dimension: 'max_turns' } }) };
     const { deps, callCount } = await setup({
       guard,
       scripts: [
         { toolCalls: [{ id: 'tu-bad-1', name: 'search_books', args: { query: 'q2' } }] },
-        { toolCalls: [{ id: 'tu-bad-2', name: 'search_web', args: { query: 'q3' } }] },
       ],
       bookResultsByQuery: { q1: [bookHit('c1')] },
       webResultsByQuery: { q3: [{
@@ -220,7 +219,7 @@ describe('mainLoop · 连续收口失败升级为系统代提交（BEV-368 P0-1�
       signal: new AbortController().signal,
     });
 
-    expect(callCount()).toBe(2); // 第 3 次没有调模型
+    expect(callCount()).toBe(1);
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
     if (outcome.kind !== 'answer_submitted') throw new Error('unreachable');
     expect(outcome.limitations?.[0]).toContain('系统基于已检索证据自动汇总');
@@ -282,7 +281,6 @@ describe('mainLoop · 系统代提交幂等重放（BEV-368 P0-1）', () => {
       guard,
       scripts: [
         { toolCalls: [{ id: 'tu-bad-1', name: 'search_books', args: { query: 'q2' } }] },
-        { toolCalls: [{ id: 'tu-bad-2', name: 'search_books', args: { query: 'q3' } }] },
       ],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
@@ -324,7 +322,7 @@ describe('mainLoop · 系统代提交幂等重放（BEV-368 P0-1）', () => {
     const outcome = await freshSvc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
-    expect(callCount()).toBe(2); // resume 没有触发第 3 次模型调用
+    expect(callCount()).toBe(1); // resume 没有再调模型
 
     const transcriptAfter = await transcriptStore.loadTranscript(SESSION_ID);
     const assistantRows = transcriptAfter.filter(

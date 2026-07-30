@@ -51,6 +51,8 @@ import type { LoopCtx } from '../research/loopTypes';
 import { assembleMessages } from '../research/loopMessages';
 import type { LlmMessage } from '../../llm/types';
 import type { ResearcherCallInput, ResearcherCallService } from '../services';
+import { searchBooks } from '../research/tools/searchBooks';
+import type { SemanticSearchHit } from '../../semanticSearchService';
 
 function makeDb() {
   const sqlite = new DatabaseSync(':memory:');
@@ -292,6 +294,79 @@ describe('run · 单跳快速路径', () => {
     )).toBe(true);
   });
 
+  it('coverage 只在 Turn 0 bootstrap；Turn 1 非空 query 改走 relevance 且不重复目录', async () => {
+    const coverageHit = bookHit('coverage-c1');
+    const coverageSearch = vi.fn(async () => ({
+      results: [coverageHit],
+      contextText: '目录结构：引言、第一部分、第二部分',
+    }));
+    const semanticHit: SemanticSearchHit = {
+      chunk: {
+        id: 'relevance-c2',
+        bookId: 'b1',
+        chapterChunkId: 'ch2',
+        text: '明确缺口的相关原文',
+        charCount: 10,
+        cfiStart: 'epubcfi(/6/4!/relevance-c2)',
+        cfiEnd: null,
+        seq: 1,
+        contextText: null,
+      },
+      score: 1,
+    };
+    const semanticSearch = vi.fn(async () => [semanticHit]);
+    const { deps, callCount } = await setup({
+      scripts: [
+        {
+          toolCalls: [{
+            id: 'tu-gap',
+            name: 'search_books',
+            args: { query: '治疗机制缺口', targetRefs: ['book:b1'] },
+          }],
+        },
+        {
+          toolCalls: [{
+            id: 'tu-submit',
+            name: 'submit_answer',
+            args: { coverage: 'complete', answerDraft: '概述 [[cite:src_1]] [[cite:src_2]]' },
+          }],
+        },
+      ],
+    });
+    deps.toolExecutor.searchBooks = input => searchBooks(input, {
+      searchCoverage: coverageSearch,
+      searchSimilarChunks: semanticSearch,
+    });
+
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ evidenceGoal: 'coverage' }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    expect(callCount()).toBe(2);
+    expect(coverageSearch).toHaveBeenCalledTimes(1);
+    expect(semanticSearch).toHaveBeenCalledTimes(1);
+    expect(semanticSearch).toHaveBeenCalledWith('b1', '治疗机制缺口', expect.any(Number), {
+      rerank: true,
+    });
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const bootstrapResult = transcript.find(
+      (entry): entry is Extract<TranscriptEntry, { kind: 'tool_result' }> =>
+        entry.kind === 'tool_result' && entry.toolUseId === 'tu-coverage-bootstrap-1',
+    );
+    const relevanceResult = transcript.find(
+      (entry): entry is Extract<TranscriptEntry, { kind: 'tool_result' }> =>
+        entry.kind === 'tool_result' && entry.toolUseId === 'tu-gap',
+    );
+    expect(bootstrapResult?.content).toContain('目录结构');
+    expect(relevanceResult?.content).not.toContain('目录结构');
+    expect((await registryStore.loadResearchSessionV2(SESSION_ID))?.contract.evidenceGoal).toBe('coverage');
+    expect(await registryStore.citableCandidatesForSession(SESSION_ID)).toHaveLength(2);
+  });
+
   it('种子检索 + 1 次模型调用返回 submit_answer(complete) → answer_pending，模型调用数=1', async () => {
     const { deps, callCount, searchBooksCalls } = await setup({
       scripts: [{
@@ -499,32 +574,38 @@ describe('run · 协议错误', () => {
 // ── 5. forced 轮执行层设防（BEV-368 P0-2）─────────────────────────────────
 
 describe('forced 轮设防', () => {
-  it('模型在 forced 轮仍调用非 submit_answer 工具 → 不执行任何工具，全部拒绝为 research_closure_only', async () => {
+  it('模型在首次 forced 轮仍调用非 submit_answer 工具 → 拒绝后直接系统收口，不再调用模型', async () => {
     const guard: LoopGuard = { check: () => ({ forceClosure: { dimension: 'max_turns' } }) };
     const { deps, events, callCount } = await setup({
       guard,
       scripts: [
         { toolCalls: [{ id: 'tu-bad', name: 'search_books', args: { query: 'q2' } }] },
-        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] },
       ],
-      bookResultsByQuery: { q2: [bookHit('c2')] },
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
     });
     const svc = createResearcherLoopService(deps);
     const outcome = await svc.run({
       taskId: TASK_ID, conversationId: CONVERSATION_ID,
-      decision: investigateDecision(), signal: new AbortController().signal,
+      decision: investigateDecision({
+        initialSearchCalls: [{
+          toolUseId: 'seed-1',
+          tool: 'search_books',
+          input: { query: 'q1' },
+        }],
+      }),
+      signal: new AbortController().signal,
     });
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
-    expect(callCount()).toBe(2); // 第一次被拒绝，第二次才真正收口
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
+    expect(callCount()).toBe(1);
 
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     const rejected = transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-bad');
     expect(rejected).toMatchObject({ errorCode: 'research_closure_only', isError: true });
 
-    // 未被执行：search_books 本该扣一次检索预算，forced 轮设防后不应扣费
+    // 只有 seed 检索扣费；forced 轮的 q2 未被执行
     const budget = await registryStore.deriveBudgetState(SESSION_ID);
-    expect(budget.spentSearchCalls).toBe(0);
+    expect(budget.spentSearchCalls).toBe(1);
 
     expect(events.some(
       e => e.type === 'research_turn_violation' && e.violation === 'closure_only_tool_dropped' && e.dropped === 1,

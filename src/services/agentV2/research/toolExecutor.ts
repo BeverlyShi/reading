@@ -784,7 +784,9 @@ export async function executeSearchTurn(
       bookTitles,
       results,
       turnState,
-      session.contract.evidenceGoal ?? 'relevance',
+      // coverage 是任务级目标，但结构 bootstrap 只发生在固定 Turn 0；
+      // 后续模型检索必须执行其真实 query，不能重复注入整份结构上下文。
+      turnIndex === 0 ? session.contract.evidenceGoal ?? 'relevance' : 'relevance',
       signal,
     )),
     ...toExecuteReadPage.map(entry => runReadPageEntry(entry, deps, session, turnIndex, results, signal)),

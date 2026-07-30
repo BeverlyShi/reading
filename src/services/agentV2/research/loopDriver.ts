@@ -145,18 +145,18 @@ async function cancelDueToAbort(
 // ── P0-1：收口失败升级为系统代提交（BEV-368 事故 A）───────────────────────────
 //
 // forced 轮换了工具集+named toolChoice 仍拦不住模型（P0-2 已经保证不服从的调用不会被执行），
-// 但如果模型持续不配合，研究会永远卡在 forced 轮，直到 loopGuard 自身的维度耗尽——那仍然是
-// 「烧到底才停」。这里在连续 2 次收口失败后，第 3 次不再问模型，代码自己拼一个 partial 答案
-// 提交，让已检索到的 citable 证据不被无谓丢弃，走正常的 answerGate→review 收口链路。
+// 但如果模型不配合，继续调用模型只会重复支付大上下文成本。首次 forced 轮被
+// research_closure_only 拒绝后，下一循环不再问模型，代码自己拼一个 partial 答案提交，
+// 让已检索到的 citable 证据不被无谓丢弃，走正常的 answerGate→review 收口链路。
 
-/** 连续收口失败次数达到此值即升级为系统代提交（第 3 次尝试时触发，即索引 0/1 已失败） */
-const CONSECUTIVE_CLOSURE_FAILURE_ESCALATION_THRESHOLD = 2;
+/** 首次 forced 收口失败后，下一循环即升级为系统代提交。 */
+const CONSECUTIVE_CLOSURE_FAILURE_ESCALATION_THRESHOLD = 1;
 const SYSTEM_FORCED_SUBMIT_TOOL_USE_ID = 'system_forced_submit';
 const SYSTEM_FORCED_SUBMIT_CANDIDATE_LIMIT = 8;
 const SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS = 200;
 const SYSTEM_FORCED_SUBMIT_PREAMBLE = '研究环未能正常收口，以下为已检索到的相关证据要点：';
 const SYSTEM_FORCED_SUBMIT_LIMITATION =
-  '研究环多次强制收口未获模型配合，本回答由系统基于已检索证据自动汇总，未经模型综合';
+  '研究环强制收口未获模型配合，本回答由系统基于已检索证据自动汇总，未经模型综合';
 
 type AssistantTranscriptEntry = Extract<TranscriptEntry, { kind: 'assistant' }>;
 type ToolResultTranscriptEntry = Extract<TranscriptEntry, { kind: 'tool_result' }>;
