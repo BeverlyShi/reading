@@ -21,10 +21,18 @@
  */
 import { createServer } from 'node:http';
 import { readFile, readdir, writeFile, mkdir, unlink } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  normalizeSet, detectSchema, validateRagSetV2, loadCorpus, checkAnchors,
+  runRetrievalEval, computeSlices, createProxyClient,
+} from '../../scripts/rag-eval-core.mjs';
+
+const execFileAsync = promisify(execFile);
 
 const PORT = Number(process.env.EVAL_PLATFORM_PORT || 1424);
 const LOGS_DIR = process.env.EVAL_LOGS_DIR
@@ -38,6 +46,144 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 /** run 文件名白名单：仅允许既定前缀+安全字符，杜绝路径穿越。 */
 const RUN_FILE_RE = /^investment-coverage-[\w.-]+\.json$/;
+
+// ── BEV-378：RAG 检索层测评（题集管理 + 检索链运行）────────────────────────
+// 题集在仓库 scripts/ 下（rag-eval-*.json，进版本库）；运行结果落 LOGS_DIR/rag-evals。
+const SCRIPTS_DIR = join(HERE, '../../scripts');
+const RAG_RUNS_DIR = join(LOGS_DIR, 'rag-evals');
+const RAG_SET_FILE_RE = /^rag-eval-[\w.-]+\.json$/;
+const RAG_RUN_FILE_RE = /^rag-run-[\w.-]+\.json$/;
+// 语料 sqlite：与 App 同一个库（dev-logs 的上一级）；RAG_EVAL_DB 可覆盖。
+const RAG_DB_PATH = process.env.RAG_EVAL_DB || join(LOGS_DIR, '..', 'reading-sby.db');
+
+function assertRagSetFile(file) {
+  if (typeof file !== 'string' || !RAG_SET_FILE_RE.test(file)) throw new Error('非法题集文件名');
+  return file;
+}
+
+async function listRagSets() {
+  const names = (await readdir(SCRIPTS_DIR).catch(() => []))
+    .filter(name => RAG_SET_FILE_RE.test(name)).sort();
+  const sets = [];
+  for (const name of names) {
+    try {
+      const raw = JSON.parse(await readFile(join(SCRIPTS_DIR, name), 'utf8'));
+      const set = normalizeSet(raw);
+      sets.push({
+        file: name,
+        topic: set.topic,
+        book: set.book,
+        schema: set.schema,
+        questionCount: set.questions.length,
+        anchorCount: set.questions.reduce((n, q) => n + q.anchors.length, 0),
+      });
+    } catch {
+      // 损坏文件跳过，不拖垮列表。
+    }
+  }
+  return sets;
+}
+
+/** 语料加载降级封装：sqlite 不可用/库缺失/主题不存在 → available:false，不抛出。 */
+async function tryLoadRagCorpus(topicName) {
+  try {
+    const { chunks } = await loadCorpus(RAG_DB_PATH, topicName);
+    return { available: true, chunks, normTexts: chunks.map(c => c.normText), poolSize: chunks.length };
+  } catch (error) {
+    return { available: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** embedding 代理凭证：URL 读仓库根 .env；token 优先环境变量，退 macOS Keychain。 */
+async function loadRagProxyClient() {
+  const env = await readFile(join(HERE, '../..', '.env'), 'utf8')
+    .catch(() => { throw new Error('读取仓库根 .env 失败（缺 VITE_EMBEDDING_PROXY_URL）'); });
+  const m = env.match(/VITE_EMBEDDING_PROXY_URL\s*=\s*"?([^"\s]+)"?/);
+  if (!m) throw new Error('.env 中找不到 VITE_EMBEDDING_PROXY_URL');
+  let token = process.env.SILICONFLOW_PROXY_TOKEN || '';
+  if (!token) {
+    try {
+      const { stdout } = await execFileAsync(
+        'security',
+        ['find-generic-password', '-s', 'reading-sby', '-a', 'siliconflow-proxy', '-w'],
+      );
+      token = stdout.trim();
+    } catch {
+      throw new Error('获取代理 token 失败（Keychain 不可用，可设 SILICONFLOW_PROXY_TOKEN 环境变量）');
+    }
+  }
+  return createProxyClient({ proxyUrl: m[1].replace(/\/$/, ''), token });
+}
+
+/** 进行中的 RAG 检索评测（单并发；结果落盘后回到 idle/done）。 */
+let ragRunState = { state: 'idle' };
+
+async function executeRagRun(file, rawSet, config) {
+  try {
+    const set = normalizeSet(rawSet);
+    const corpus = await tryLoadRagCorpus(set.topic);
+    if (!corpus.available) throw new Error(`语料不可达：${corpus.reason}`);
+    const client = await loadRagProxyClient();
+    ragRunState = { ...ragRunState, poolSize: corpus.poolSize };
+    const results = await runRetrievalEval({
+      set,
+      chunks: corpus.chunks,
+      embedQueries: texts => client.embedQueries(texts),
+      rerank: (query, docs) => client.rerank(query, docs),
+      config,
+      onProgress: (done, total) => { ragRunState = { ...ragRunState, progress: { done, total } }; },
+    });
+    // 保存题集时未通过校验的锚点（tentative/unvalidated）已在 results.baseline 上体现。
+    const groupKeys = ['dimension', 'type', 'operation', 'trap', 'all'];
+    const slices = {}, baselineSlices = {};
+    for (const key of groupKeys) {
+      slices[key] = computeSlices(results, key);
+      baselineSlices[key] = computeSlices(results, key, { baselineOnly: true });
+    }
+    const output = {
+      ranAt: new Date().toISOString(),
+      setFile: file,
+      topic: set.topic,
+      schema: set.schema,
+      config,
+      poolSize: corpus.poolSize,
+      slices,
+      baselineSlices,
+      results,
+    };
+    const resultFile = `rag-run-${output.ranAt.replace(/[:.]/g, '-')}.json`;
+    await mkdir(RAG_RUNS_DIR, { recursive: true }).catch(() => {});
+    await writeFile(join(RAG_RUNS_DIR, resultFile), JSON.stringify(output, null, 2));
+    ragRunState = { state: 'done', file, resultFile, finishedAt: output.ranAt };
+  } catch (error) {
+    ragRunState = { state: 'error', file, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+async function listRagRuns() {
+  const names = (await readdir(RAG_RUNS_DIR).catch(() => []))
+    .filter(name => RAG_RUN_FILE_RE.test(name));
+  const runs = [];
+  for (const name of names) {
+    try {
+      const full = JSON.parse(await readFile(join(RAG_RUNS_DIR, name), 'utf8'));
+      runs.push({
+        file: name,
+        ranAt: full.ranAt,
+        setFile: full.setFile,
+        topic: full.topic,
+        config: full.config,
+        poolSize: full.poolSize,
+        total: full.slices?.all?.['总计'] ?? null,
+        baselineTotal: full.baselineSlices?.all?.['总计'] ?? null,
+      });
+    } catch {
+      // 半写状态或损坏文件跳过。
+    }
+  }
+  runs.sort((a, b) => String(b.ranAt || '').localeCompare(String(a.ranAt || '')));
+  return runs;
+}
 
 const SOURCE_MODES = ['单书', '跨书', '书网混合', '纯联网'];
 const OPERATIONS = ['事实定位', '概括归纳', '多跳推理', '比较对照', '论证评估', '综合建构'];
@@ -398,6 +544,148 @@ const server = createServer(async (req, res) => {
         return;
       }
       sendJson(res, 200, await collectTrace(runId, questionId));
+      return;
+    }
+    // ── BEV-378：RAG 检索层测评 ────────────────────────────────────────────
+    if (url.pathname === '/api/rag/sets') {
+      sendJson(res, 200, { sets: await listRagSets(), dbPath: RAG_DB_PATH });
+      return;
+    }
+    if (url.pathname === '/api/rag/set' && req.method === 'GET') {
+      let file;
+      try { file = assertRagSetFile(url.searchParams.get('file') ?? ''); }
+      catch (error) { sendJson(res, 400, { error: error.message }); return; }
+      const text = await readFile(join(SCRIPTS_DIR, file), 'utf8').catch(() => null);
+      if (text === null) { sendJson(res, 404, { error: '题集不存在' }); return; }
+      const raw = JSON.parse(text);
+      sendJson(res, 200, { file, schema: detectSchema(raw), raw, normalized: normalizeSet(raw) });
+      return;
+    }
+    if (url.pathname === '/api/rag/set' && req.method === 'POST') {
+      // 保存写回 v2 题集；legacy（golden）题集只读，不接受写。
+      // anchor 保存校验：语料可达时逐锚点校验存在性；verified 锚点缺失 → 拒绝保存
+      //（verified 语义是「已确认存在」）；tentative/unvalidated 缺失只报告不阻塞。
+      // 语料不可达 → 不阻塞保存，响应 corpusAvailable:false，由 UI 明示「未校验」。
+      const body = await readBody(req);
+      let file;
+      try {
+        file = assertRagSetFile(body.file);
+        validateRagSetV2(body.set);
+      } catch (error) { sendJson(res, 400, { error: error.message }); return; }
+      const existingText = await readFile(join(SCRIPTS_DIR, file), 'utf8').catch(() => null);
+      if (existingText !== null) {
+        try {
+          if (detectSchema(JSON.parse(existingText)) === 'legacy') {
+            sendJson(res, 400, { error: '旧 schema 题集只读，不支持写回' });
+            return;
+          }
+        } catch { /* 原文件损坏时允许用合法内容覆盖 */ }
+      }
+      const normalized = normalizeSet(body.set);
+      const corpus = await tryLoadRagCorpus(normalized.topic);
+      let report = null;
+      if (corpus.available) {
+        report = checkAnchors(normalized.questions, corpus.normTexts);
+        const missingVerified = report.flatMap(q =>
+          q.anchors.filter(a => a.status === 'verified' && !a.exists).map(a => `${q.id}「${a.text}」`));
+        if (missingVerified.length) {
+          sendJson(res, 400, { error: `verified 锚点在语料中不存在，不能保存为 verified：${missingVerified.join('；')}`, report });
+          return;
+        }
+      }
+      await writeFile(join(SCRIPTS_DIR, file), JSON.stringify(body.set, null, 2) + '\n');
+      sendJson(res, 200, {
+        saved: file,
+        corpusAvailable: corpus.available,
+        ...(corpus.available ? { poolSize: corpus.poolSize, report } : { reason: corpus.reason }),
+      });
+      return;
+    }
+    if (url.pathname === '/api/rag/validate' && req.method === 'POST') {
+      const body = await readBody(req);
+      let file;
+      try { file = assertRagSetFile(body.file); }
+      catch (error) { sendJson(res, 400, { error: error.message }); return; }
+      const text = await readFile(join(SCRIPTS_DIR, file), 'utf8').catch(() => null);
+      if (text === null) { sendJson(res, 404, { error: '题集不存在' }); return; }
+      const set = normalizeSet(JSON.parse(text));
+      const corpus = await tryLoadRagCorpus(set.topic);
+      if (!corpus.available) {
+        sendJson(res, 200, { corpusAvailable: false, reason: corpus.reason, dbPath: RAG_DB_PATH });
+        return;
+      }
+      sendJson(res, 200, {
+        corpusAvailable: true,
+        poolSize: corpus.poolSize,
+        report: checkAnchors(set.questions, corpus.normTexts),
+      });
+      return;
+    }
+    if (url.pathname === '/api/rag/promote' && req.method === 'POST') {
+      // 校验通过的 tentative/unvalidated 锚点转 verified（可按题/锚点收窄，缺省全量）。
+      const body = await readBody(req);
+      let file;
+      try { file = assertRagSetFile(body.file); }
+      catch (error) { sendJson(res, 400, { error: error.message }); return; }
+      const text = await readFile(join(SCRIPTS_DIR, file), 'utf8').catch(() => null);
+      if (text === null) { sendJson(res, 404, { error: '题集不存在' }); return; }
+      const raw = JSON.parse(text);
+      if (detectSchema(raw) !== 'v2') { sendJson(res, 400, { error: '旧 schema 题集只读' }); return; }
+      const corpus = await tryLoadRagCorpus(raw.topic);
+      if (!corpus.available) {
+        sendJson(res, 409, { error: `语料不可达，无法转正：${corpus.reason}` });
+        return;
+      }
+      const report = new Map(checkAnchors(normalizeSet(raw).questions, corpus.normTexts)
+        .map(q => [q.id, new Map(q.anchors.map(a => [a.text, a.exists]))]));
+      let promoted = 0;
+      const skipped = [];
+      for (const q of raw.questions) {
+        if (body.questionId && q.id !== body.questionId) continue;
+        for (const a of q.anchors ?? []) {
+          if (typeof a !== 'object' || a === null || a.status === 'verified') continue;
+          if (body.anchorText && a.text !== body.anchorText) continue;
+          if (report.get(q.id)?.get(a.text)) { a.status = 'verified'; promoted++; }
+          else skipped.push({ id: q.id, text: a.text, reason: '语料中不存在' });
+        }
+      }
+      if (promoted) await writeFile(join(SCRIPTS_DIR, file), JSON.stringify(raw, null, 2) + '\n');
+      sendJson(res, 200, { promoted, skipped });
+      return;
+    }
+    if (url.pathname === '/api/rag/run' && req.method === 'POST') {
+      const body = await readBody(req);
+      let file;
+      try { file = assertRagSetFile(body.file); }
+      catch (error) { sendJson(res, 400, { error: error.message }); return; }
+      if (ragRunState.state === 'running') { sendJson(res, 409, { error: '已有检索评测在运行' }); return; }
+      const text = await readFile(join(SCRIPTS_DIR, file), 'utf8').catch(() => null);
+      if (text === null) { sendJson(res, 404, { error: '题集不存在' }); return; }
+      const candidateN = Number(body.config?.candidateN);
+      const config = {
+        candidateN: Number.isFinite(candidateN) && candidateN >= 5 && candidateN <= 200 ? candidateN : 20,
+        rerank: body.config?.rerank !== false,
+      };
+      ragRunState = { state: 'running', file, startedAt: new Date().toISOString(), config };
+      void executeRagRun(file, JSON.parse(text), config);
+      sendJson(res, 200, { started: file, config });
+      return;
+    }
+    if (url.pathname === '/api/rag/status') {
+      sendJson(res, 200, ragRunState);
+      return;
+    }
+    if (url.pathname === '/api/rag/runs') {
+      sendJson(res, 200, { runs: await listRagRuns() });
+      return;
+    }
+    if (url.pathname === '/api/rag/run-result') {
+      const file = url.searchParams.get('file') ?? '';
+      if (!RAG_RUN_FILE_RE.test(file)) { sendJson(res, 400, { error: '非法文件名' }); return; }
+      const text = await readFile(join(RAG_RUNS_DIR, file), 'utf8').catch(() => null);
+      if (text === null) { sendJson(res, 404, { error: '结果不存在' }); return; }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(text);
       return;
     }
     sendJson(res, 404, { error: 'not found' });

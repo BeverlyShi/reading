@@ -1,6 +1,9 @@
 /**
  * citationLocator.ts — BEV-155 方案 2：引用片段 → 句级 CFI 定位
  *
+ * V1 已退役（BEV-379），本模块保留：BEV-378 P0 将把 locateQuote/verifyQuote 验真接入
+ * V2 引用晋升链，勿作为死代码清理。
+ *
  * 模型在回答里给出它依据的逐字原文片段（quote），这里把 quote 在所属段落 chunk 的
  * 句子序列中定位，得到需要高亮的句子 CFI（可跨多句）。定位失败时由 resolveCitations
  * 兜底为「整段各句 / 段落起点」。句子级 CFI 来自 sentences 表（chunk_id + seq_in_chunk）。

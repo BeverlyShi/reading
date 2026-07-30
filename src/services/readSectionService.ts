@@ -2,6 +2,9 @@
  * readSectionService.ts — 顺序精读连续原文（BEV-321 第②刀）。
  * 与语义检索(searchSimilarChunks)互补：当碎片段落不足以回答「作者如何推导」等
  * 需要连续上下文的问题时，以某段为锚、按 paragraph_chunks 的 seq 取前后相邻段落。
+ *
+ * V1 已退役（BEV-379），本模块保留：BEV-378 动态上下文窗口的能力参照
+ * （V2 侧接入前勿作为死代码清理）。
  */
 
 import { getDb } from './db';

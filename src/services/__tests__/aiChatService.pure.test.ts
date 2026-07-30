@@ -1,8 +1,8 @@
 /**
  * aiChatService.pure.test.ts — 纯函数 / SQLite IO 单元测试
- * 覆盖：buildSystemPrompt / defineTools / formatToolResult / loadHistory /
- *      saveMessage / parseCitationMarkers / citationKey
- * （从 aiChatService.test.ts 按主题拆出；共享夹具见 aiChatTestKit.ts）
+ * 覆盖：loadHistory / saveMessage / parseCitationMarkers / citationKey
+ * （BEV-379：V1 prompt/工具相关用例（buildSystemPrompt/defineTools/formatToolResult）
+ * 已随 V1 链路退役删除，仅保留存活模块的覆盖。）
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -68,107 +68,9 @@ vi.mock('@/services/apiKeyStore', () => ({
 import {
   loadHistory,
   saveMessage,
-  buildSystemPrompt,
-  defineTools,
-  formatToolResult,
   parseCitationMarkers,
   citationKey,
 } from '@/services/aiChatService';
-import { BASE_CTX } from './aiChatTestKit';
-
-/** 统一纯函数访问（直接导入） */
-async function getPureFns() {
-  return { buildSystemPrompt, defineTools, formatToolResult };
-}
-
-describe('buildSystemPrompt', () => {
-  it('包含书名、作者、当前章节', async () => {
-    const { buildSystemPrompt } = await getPureFns();
-    const prompt = buildSystemPrompt(BASE_CTX);
-    expect(prompt).toContain('人月神话');
-    expect(prompt).toContain('Frederick Brooks');
-    expect(prompt).toContain('第一章 焦油坑');
-  });
-
-  it('author 为空时显示"未知"', async () => {
-    const { buildSystemPrompt } = await getPureFns();
-    const prompt = buildSystemPrompt({ ...BASE_CTX, author: '' });
-    expect(prompt).toContain('未知');
-  });
-
-  it('currentChapter 为空时显示"未知"', async () => {
-    const { buildSystemPrompt } = await getPureFns();
-    const prompt = buildSystemPrompt({ ...BASE_CTX, currentChapter: '' });
-    expect(prompt).toContain('未知');
-  });
-
-  it('包含 search_books 行为准则', async () => {
-    const { buildSystemPrompt } = await getPureFns();
-    const prompt = buildSystemPrompt(BASE_CTX);
-    expect(prompt).toContain('search_books');
-  });
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe('defineTools', () => {
-  it('返回 search_books、summarize_to_canvas、web_search、read_webpage、read_section 五个工具（BEV-285 + BEV-321 + BEV-329）', async () => {
-    const { defineTools } = await getPureFns();
-    const tools = defineTools('人月神话') as { function: { name: string } }[];
-    expect(tools).toHaveLength(5);
-    expect(tools.map(t => t.function.name)).toEqual(['search_books', 'summarize_to_canvas', 'web_search', 'read_webpage', 'read_section']);
-  });
-
-  it('tool name 为 search_books', async () => {
-    const { defineTools } = await getPureFns();
-    const [tool] = defineTools('人月神话') as { function: { name: string } }[];
-    expect(tool.function.name).toBe('search_books');
-  });
-
-  it('描述中动态注入书名', async () => {
-    const { defineTools } = await getPureFns();
-    const [tool] = defineTools('人月神话') as { function: { description: string } }[];
-    expect(tool.function.description).toContain('人月神话');
-  });
-
-  it('参数 schema 包含必填 query', async () => {
-    const { defineTools } = await getPureFns();
-    const [tool] = defineTools('人月神话') as {
-      function: { parameters: { required: string[] } }
-    }[];
-    expect(tool.function.parameters.required).toContain('query');
-  });
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe('formatToolResult', () => {
-  it('空命中 → 返回"未检索到"提示', async () => {
-    const { formatToolResult } = await getPureFns();
-    const result = formatToolResult([], '人月神话');
-    expect(result).toContain('未在《人月神话》中检索到');
-  });
-
-  it('有命中 → 包含书名和段落内容', async () => {
-    const { formatToolResult } = await getPureFns();
-    const makeChunk = (text: string) => ({
-      id: 'c1', bookId: 'b1', chapterChunkId: 'cc1',
-      text, charCount: text.length, cfiStart: null, cfiEnd: null, seq: 0, contextText: null,
-    });
-    const hits = [
-      { chunk: makeChunk('焦油坑是软件工程的核心隐喻'), score: 0.95 },
-      { chunk: makeChunk('进度灾难的根本原因是乐观主义'), score: 0.88 },
-    ];
-    const result = formatToolResult(hits, '人月神话');
-    expect(result).toContain('人月神话');
-    expect(result).toContain('焦油坑是软件工程的核心隐喻');
-    expect(result).toContain('进度灾难的根本原因是乐观主义');
-    expect(result).toContain('段落 1');
-    expect(result).toContain('段落 2');
-  });
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
 
 describe('loadHistory', () => {
   beforeEach(() => { mockSelect.mockReset(); });
@@ -284,6 +186,4 @@ describe('citationKey', () => {
     expect(citationKey(1, 'x')).not.toBe(citationKey(2, 'x'));
   });
 });
-
-// ── DSML 泄漏抢救与一次提问多次查书（2026-07-05 根因修复）─────────────────────
 

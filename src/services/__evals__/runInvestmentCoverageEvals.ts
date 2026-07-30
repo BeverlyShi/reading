@@ -1,4 +1,4 @@
-import { sendMessage, type BookContext, type Citation, type CitationCandidate } from '../aiChatService';
+import type { BookContext, Citation } from '../aiChatService';
 import { sendMessageV2 } from '../agentV2/appEntry';
 import type { WebCitation } from '../citationLocator';
 import type { EvidenceEntry } from '../aiChatLedger';
@@ -20,6 +20,8 @@ import {
 import { getEvalRunStatus, patchEvalRunRow, updateEvalRunStatus } from './evalRunStatus';
 import { resolveActiveQuestionSet } from './investmentQuestionOverride';
 
+// BEV-379：V1（legacy）链路已退役删除；类型保留 'legacy' 仅为兼容历史 run 文件/外部指令的
+// 字面量，运行入口收到 'legacy' 会直接报错。
 export type InvestmentAgentVersion = 'legacy' | 'v2';
 
 export interface InvestmentCoverageRunOpts {
@@ -233,7 +235,6 @@ async function runQuestion(
   let answer = '';
   let error: string | undefined;
   let toolCalls = 0;
-  let sources: CitationCandidate[] = [];
   let evidence: EvidenceEntry[] = [];
   const traceCollector = createInvestmentTraceCollector(runId, question.id, agentVersion);
   traceCollector.start();
@@ -245,27 +246,16 @@ async function runQuestion(
       onToken: () => {},
       onDone: (full: string) => { answer = full; },
       onError: (err: Error) => { error = err.message; },
-      onSources: (value: CitationCandidate[]) => { sources = value; },
-      onLedger: (value: EvidenceEntry[]) => { evidence = value; },
-      // v1 从不调用这个回调（它走 onSources/onLedger）；v2 只调用这个（appEntry.ts:337），
-      // 两条路径互斥，写在同一个 callbacks 对象里互不干扰。
       onCitations: (citations: Citation[], webCitations: WebCitation[]) => {
         evidence = evidenceFromV2Citations(citations, webCitations);
       },
     };
-    if (agentVersion === 'v2') {
-      // BEV-366：V2 走同一 Runner 同一口径。persistTurns: false 隔离用户会话记忆，
-      // 与 V1 的 persistLedger: false 同责——评测不读写用户真实数据。
-      await sendMessageV2(contextForQuestion(topic, question), [], question.question, callbacks, {
-        persistTurns: false,
-        decisionMode: 'cancel',
-      });
-    } else {
-      await sendMessage(contextForQuestion(topic, question), [], question.question, callbacks, {
-        // 评测必须隔离用户真实会话账本；不读取、不写入 chat_evidence。
-        persistLedger: false,
-      });
-    }
+    // BEV-379：V1（legacy）链路已退役删除，评测只跑 V2。persistTurns: false 隔离用户
+    // 会话记忆——评测不读写用户真实数据。
+    await sendMessageV2(contextForQuestion(topic, question), [], question.question, callbacks, {
+      persistTurns: false,
+      decisionMode: 'cancel',
+    });
   } catch (runError) {
     error = runError instanceof Error ? runError.message : String(runError);
   } finally {
@@ -283,10 +273,9 @@ async function runQuestion(
     phaseElapsedMs: traceMetrics.phaseElapsedMs,
     toolCalls: Math.max(toolCalls, traceMetrics.toolCalls),
     researchRounds: traceMetrics.researchRounds,
-    sourceCount: new Set([
-      ...sources.map(source => source.bookTitle || source.chunkId),
-      ...evidence.map(item => item.web?.url || item.bookTitle || item.chunkId),
-    ].filter(Boolean)).size,
+    sourceCount: new Set(
+      evidence.map(item => item.web?.url || item.bookTitle || item.chunkId).filter(Boolean),
+    ).size,
     tokenUsage: traceMetrics.tokenUsage,
     exitStatus: error || !answer.trim()
       ? 'error'
@@ -303,7 +292,8 @@ async function runQuestion(
   if (base.status !== 'ok' || skipJudge) return base;
 
   try {
-    base.score = await judgeInvestmentAnswer(question, answer, evidence, sources);
+    // BEV-379：V1 的 onSources 候选段落已不存在，sources 恒传空数组（judge 的 [段落 N] 分支自然落空）
+    base.score = await judgeInvestmentAnswer(question, answer, evidence, []);
     return base;
   } catch (judgeError) {
     return {
@@ -367,7 +357,10 @@ async function runInvestmentCoverageEvalsInner(
   resetInvestmentCoverageSink();
   const runId = crypto.randomUUID();
   const startedAt = new Date().toISOString();
-  const agentVersion = opts.agent ?? 'legacy';
+  const agentVersion = opts.agent ?? 'v2';
+  if (agentVersion !== 'v2') {
+    throw new Error('Agent V1（legacy）已退役（BEV-379），评测请用 agent=v2');
+  }
   const activeSet = await resolveActiveQuestionSet();
   // 逗号分隔多题号（如 "Q08,Q11,Q14,Q15"），单题写法不变
   const onlyIds = opts.only
@@ -544,7 +537,7 @@ export function registerInvestmentCoverageEvalRunner(): void {
       void runInvestmentCoverageEvals({
         only: import.meta.env.VITE_EVAL_ONLY || undefined,
         skipJudge: import.meta.env.VITE_EVAL_SKIP_JUDGE === '1',
-        agent: (import.meta.env.VITE_EVAL_AGENT || 'legacy') as InvestmentAgentVersion,
+        agent: (import.meta.env.VITE_EVAL_AGENT || 'v2') as InvestmentAgentVersion,
       }).catch(error => {
         console.error('[Investment Coverage] 自动运行失败:', error);
       });

@@ -2,20 +2,14 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import {
   loadHistory,
   saveMessage,
-  sendMessage,
-  parseCitationMarkers,
-  parseEvidenceMarkers,
-  parseWebMarkers,
   type AIChatMessage,
   type BookContext,
   type Citation,
-  type CitationCandidate,
   type SendMessageCallbacks,
 } from '@/services/aiChatService';
-import { resolveCitations, resolveEvidenceCitations, resolveWebCitations, type WebCitation } from '@/services/citationLocator';
-import { activeAgentChain, sendMessageV2 } from '@/services/agentV2/appEntry';
+import type { WebCitation } from '@/services/citationLocator';
+import { sendMessageV2 } from '@/services/agentV2/appEntry';
 import { conversationKeyFor } from '@/services/conversationKey';
-import type { EvidenceEntry } from '@/services/aiChatLedger';
 import type { Anchor } from '../types';
 
 /**
@@ -51,13 +45,7 @@ export function useChatStream(deps: {
   const [isLoading, setIsLoading] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const isSendingRef = useRef(false);
-  // BEV-155：暂存本轮 RAG 候选段落（onSources 给来，onDone 时据此对回答做片段级归因）
-  const pendingSourcesRef = useRef<CitationCandidate[]>([]);
-  // BEV-322 S5-③：暂存本轮证据账本（onLedger 给来，onDone 时用于 E 标记解析）
-  const pendingLedgerRef = useRef<EvidenceEntry[]>([]);
-  // BEV-329 PR2：暂存本轮网页证据引用（从 onLedger 过滤出的 web 条目）
-  const pendingWebCitationsRef = useRef<WebCitation[]>([]);
-  // BEV-366：Agent V2 结构化引用（onCitations 给来，onDone 直接采用，跳过 V1 标记解析）
+  // BEV-366：Agent V2 结构化引用（onCitations 给来，onDone 直接采用）
   const pendingV2CitationsRef = useRef<{ citations: Citation[]; webCitations: WebCitation[] } | null>(null);
   // BEV-343：中止控制器（每轮新建，物理掐断 LLM 请求）
   const controllerRef = useRef<AbortController | null>(null);
@@ -79,13 +67,7 @@ export function useChatStream(deps: {
     setIsLoading(true);
     stickToBottomNow();
 
-    // BEV-155：清空上一轮候选，避免串轮误挂引用
-    pendingSourcesRef.current = [];
-    // BEV-322：清空上一轮证据账本
-    pendingLedgerRef.current = [];
-    // BEV-329 PR2：清空上一轮网页证据引用
-    pendingWebCitationsRef.current = [];
-    // BEV-366：清空上一轮 V2 结构化引用
+    // BEV-366：清空上一轮 V2 结构化引用，避免串轮误挂引用
     pendingV2CitationsRef.current = null;
 
     // BEV-343：创建本轮中止控制器（闭包捕获本轮实例，防旧轮 stop 误杀新轮）
@@ -117,12 +99,6 @@ export function useChatStream(deps: {
       onToolCall: () => {
         if (!stopped) setIsSearching(true);
       },
-      onSources: (sources) => {
-        pendingSourcesRef.current = sources;
-      },
-      onLedger: (evidence) => {
-        pendingLedgerRef.current = evidence;
-      },
       onCitations: (citations, webCitations) => {
         pendingV2CitationsRef.current = { citations, webCitations };
       },
@@ -141,43 +117,12 @@ export function useChatStream(deps: {
         setIsLoading(false);
         setIsSearching(false);
         isSendingRef.current = false;
-        // BEV-366：V2 结构化引用直取（编号已与正文 [C n] 对齐），跳过 V1 标记解析
-        // BEV-322 S5-③：V1 双路径解析——先试 E 标记，无命中回退 [段落 N] 路径
-        // sources 只读取/清空一次，防止 E 路径解析为空后回退路径拿到已清空的数组
+        // BEV-366：V2 结构化引用直取（编号已与正文 [C n] 对齐）。
+        // BEV-379：V1 标记解析回退路径（[E N] / [段落 N] / [W n]）已随 V1 链路退役删除。
         const v2Citations = pendingV2CitationsRef.current;
         pendingV2CitationsRef.current = null;
-        let citations: Citation[] = [];
-        let webCitations: WebCitation[] = [];
-        const ledger = pendingLedgerRef.current;
-        pendingLedgerRef.current = [];
-        const sources = pendingSourcesRef.current;
-        pendingSourcesRef.current = [];
-
-        if (v2Citations) {
-          citations = v2Citations.citations;
-          webCitations = v2Citations.webCitations;
-          pendingWebCitationsRef.current = webCitations;
-        } else {
-          const eIds = parseEvidenceMarkers(full);
-          if (eIds.length > 0 && ledger.length > 0) {
-            // E 路径：[E N] 标记存在且已收到账本 → 用 E 编号解析
-            citations = await resolveEvidenceCitations(eIds, ledger, sources);
-          }
-
-          // E 路径无命中或无标记 → 回退 [段落 N] 路径
-          if (citations.length === 0) {
-            const markers = parseCitationMarkers(full);
-            citations = await resolveCitations(markers, sources);
-          }
-
-          // BEV-329 PR2：解析 [W n] 标记（网页证据）→ webCitations
-          // W 不持久化，每轮重新解析；重启后标记被 injectCitationMarkers 清除
-          const wIds = parseWebMarkers(full);
-          if (wIds.length > 0 && ledger.length > 0) {
-            webCitations = resolveWebCitations(wIds, ledger);
-            pendingWebCitationsRef.current = webCitations;
-          }
-        }
+        const citations: Citation[] = v2Citations?.citations ?? [];
+        const webCitations: WebCitation[] = v2Citations?.webCitations ?? [];
 
         // 用最终完整内容更新（防止流式 race condition）
         setMessages(prev =>
@@ -201,16 +146,12 @@ export function useChatStream(deps: {
       onSummarize: async ({ scope }) => (!stopped && runSummarizeRef.current ? runSummarizeRef.current(scope) : null),
     };
 
-    // BEV-366：默认走 Agent V2；localStorage['agent.chain']='v1' 或 window.__agentChain='v1' 回退旧链路
-    // turnIds 只对 v2 有意义（问题 3/5：过滤当前问题重复注入 + 「重新回答」按 id upsert 覆盖）
-    if (activeAgentChain() === 'v2') {
-      await sendMessageV2(bookCtx, history, userContent, callbacks, {
-        signal: controller.signal,
-        turnIds: { user: userMessageId, assistant: assistantId },
-      });
-    } else {
-      await sendMessage(bookCtx, history, userContent, callbacks, { signal: controller.signal });
-    }
+    // BEV-379：V1 链路已退役，Agent V2 是唯一链路。
+    // turnIds：过滤当前问题重复注入 + 「重新回答」按 id upsert 覆盖。
+    await sendMessageV2(bookCtx, history, userContent, callbacks, {
+      signal: controller.signal,
+      turnIds: { user: userMessageId, assistant: assistantId },
+    });
   }, [convKey, bookCtx, setMessages, runSummarizeRef, stickToBottomNow]);
 
   // ── 正常问答发送 ──────────────────────────────────────────────────────────
@@ -248,7 +189,7 @@ export function useChatStream(deps: {
     // 发送新消息：强制贴底跟随
     stickToBottomNow();
 
-    // 发送前的 history 不含刚加的 userMsg（sendMessage 内部会拼入）
+    // 发送前的 history 不含刚加的 userMsg（V2 记忆由仓库层加载，history 仅保留签名兼容）
     const historySnapshot = await loadHistory(convKey);
     await runTurn(assistantId, historySnapshot, userMsg.content, userMsg.id);
   }, [contextText, convKey, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, stickToBottomNow, runTurn]);
@@ -273,7 +214,7 @@ export function useChatStream(deps: {
     setIsLoading(true);
     // 就地清空旧回答（内容 + 引用），流式重新填入；落库由 onDone 的 upsert 覆盖
     setMessages(prev => prev.map(m => m.id === last.id ? { ...m, content: '', citations: undefined } : m));
-    // history 用内存态干净切出「本轮之前」（提问由 sendMessage 内部拼入，不重复）
+    // history 用内存态干净切出「本轮之前」（仅保留签名兼容；V2 记忆由仓库层加载）
     const history = all.slice(0, ui);
     // 复用上一轮的同一对 user/assistant id（问题 5）：user 内容不变、assistant 被覆盖为新结果，
     // agent_messages 靠 saveMessage 的按 id upsert 不新增消息。

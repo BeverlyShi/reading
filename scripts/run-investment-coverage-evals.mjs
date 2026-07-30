@@ -12,17 +12,17 @@ if (process.argv.includes('--help')) {
   console.log(`用法：
   pnpm eval:investment
   pnpm eval:investment -- --only Q08
-  pnpm eval:investment -- --agent legacy --skip-judge
+  pnpm eval:investment -- --agent v2 --skip-judge
 
 选项：
   --only Q01..Q15   只运行指定题号
-  --agent legacy|v2 选择 Agent adapter
+  --agent v2         选择 Agent adapter（BEV-379：legacy/V1 已退役）
   --skip-judge       只运行回答链路，不调用判官`);
   process.exit(0);
 }
 
 const only = readArg('--only')?.toUpperCase();
-const agent = readArg('--agent') ?? 'legacy';
+const agent = readArg('--agent') ?? 'v2';
 const skipJudge = process.argv.includes('--skip-judge');
 
 // 支持逗号分隔多题号：--only Q08,Q11,Q14,Q15
@@ -30,7 +30,7 @@ if (only && !only.split(',').every(id => /^Q(0[1-9]|1[0-5])$/.test(id.trim()))) 
   console.error(`[Investment Coverage] 无效题号：${only}`);
   process.exit(1);
 }
-if (!['legacy', 'v2'].includes(agent)) {
+if (!['v2'].includes(agent)) { // BEV-379：V1（legacy）已退役
   console.error(`[Investment Coverage] 无效 Agent：${agent}`);
   process.exit(1);
 }

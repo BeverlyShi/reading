@@ -15,7 +15,6 @@ import { cn } from '@/lib/utils';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { EvalPanel } from '@/components/dev/EvalPanel';
-import { activeAgentChain } from '@/services/agentV2/appEntry';
 import { resumeUnfinishedAgentTasks } from '@/services/agentV2/appResume';
 
 // 临时：BEV-41 验收入口，仅开发环境显示，验收后连同 __DevSearchPage 一起删除
@@ -73,11 +72,11 @@ function App() {
 
   // P2-7 断点恢复编排：应用起来后跑一次（模块级布尔防重入，见 appResume.ts），扫未落终态的
   // agent 任务续跑/弹回挂起决策卡。DB 就绪判断内置在 listUnfinishedTasks 的读降级语义里，
-  // 这里不需要额外等待信号。只在 V2 链路下执行——V1 无断点恢复概念。
+  // 这里不需要额外等待信号。（BEV-379：V1 链路已退役，V2 是唯一链路，不再判链路开关。）
   // BEV-360：评测模式跳过——库里陈年未终态任务会在评测 app 启动时被批量复活，与评测题
   // 并发争抢模型调用、拉高单题耗时，其 trace 还会被记到当前评测题名下污染采集。
   useEffect(() => {
-    if (activeAgentChain() === 'v2' && import.meta.env.VITE_INVESTMENT_COVERAGE_EVALS !== '1') {
+    if (import.meta.env.VITE_INVESTMENT_COVERAGE_EVALS !== '1') {
       void resumeUnfinishedAgentTasks();
     }
   }, []);
