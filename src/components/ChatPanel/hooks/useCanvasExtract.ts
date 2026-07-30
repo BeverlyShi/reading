@@ -1,19 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { extractLogicGraph, type ExtractedGraph, type ExtractProgress } from '@/services/canvasExtractService';
 import { extractCard, extractCards, isEmptyCard, type ExtractedCard } from '@/services/cardExtractService';
 import { embedQuery, getSiliconflowKey } from '@/services/embeddingService';
-import { getCardExtractEnabled } from '@/services/bookService';
 import { regroupIslands as regroupIslandsSvc } from '@/services/islandGroupingService';
 import { messageClusterHasUserEdits, loadSummarizedMessageIds } from '@/services/canvasService';
 import type { CanvasScope } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import type { Book } from '@/types/book';
 import type { AIChatMessage, BookContext } from '@/services/aiChatService';
-import type { Anchor, ExtractUndo } from '../types';
+import type { Anchor, ExtractUndo, SummarizeUndo } from '../types';
 import { TOPIC_SHIFT_SIM, cosineSim, precedingQuestion } from '../chatUtils';
-import { landGraph as landGraphSvc, landCard as landCardSvc, landCards as landCardsSvc } from '../landing';
-import { placeCandidateCluster as placeCandidateClusterSvc } from '../placement';
+import { landCard as landCardSvc, landCards as landCardsSvc } from '../landing';
+import { placeCandidateCluster as placeCandidateClusterSvc, type PlaceOptions } from '../placement';
 
 /**
  * 「对话 → 画布」落卡域（从 ChatPanel 外提，行为零改动）：提炼即落地、落位四态判定、
@@ -42,23 +40,27 @@ export function useCanvasExtract(deps: {
   // BEV-174：画布「新」标随撤销令牌同生命周期；recentClusterId 由 store 在用户编辑新簇时清
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
 
-  // BEV-174：正在提炼落地的来源消息 id（同一时间只允许一条）+ 实时进度（主题/概念名逐个冒出）
+  // BEV-174：正在提炼落地的来源消息 id（同一时间只允许一条）
   const [landingMessageId, setLandingMessageId] = useState<string | null>(null);
-  const [landingProgress, setLandingProgress] = useState<ExtractProgress | null>(null);
   // BEV-174：最近一次提炼的「撤销此次」令牌（单槽）；本轮提炼过的消息 id（让来源回答显示「已添加到画布」）
   const [extractUndo, setExtractUndo] = useState<ExtractUndo | null>(null);
+  // 多卡总结的「撤销此次」令牌（单槽，与 extractUndo 互斥——任何新落地清掉对方）
+  const [summarizeUndo, setSummarizeUndo] = useState<SummarizeUndo | null>(null);
   const [extractedIds, setExtractedIds] = useState<Set<string>>(new Set());
   const [summarizing, setSummarizing] = useState(false); // BEV-285 阶段3：多轮总结进行中
   const [suggestSummary, setSuggestSummary] = useState(false); // BEV-285 阶段5：话题切换 → 建议提炼
   const prevUserEmbedRef = useRef<number[] | null>(null);
+  // handleUndoSummarize 定义在 runSummarize 之后（依赖 summarizeUndo 闭包），但 runSummarize 的
+  // toast action 需要在定义前引用它——用 ref 打破声明顺序，行为等同 runSummarizeRef 的既有用法。
+  const handleUndoSummarizeRef = useRef<(() => Promise<void>) | null>(null);
   const [extractNotice, setExtractNotice] = useState<{ messageId: string; text: string } | null>(null);
   const [pendingReextract, setPendingReextract] = useState<AIChatMessage | null>(null);
 
   // 切书：清空提炼落地态、撤销令牌与本轮提炼标记
   useEffect(() => {
     setLandingMessageId(null);
-    setLandingProgress(null);
     setExtractUndo(null);
+    setSummarizeUndo(null);
     setExtractedIds(new Set());
     setExtractNotice(null);
     setPendingReextract(null);
@@ -71,17 +73,11 @@ export function useCanvasExtract(deps: {
   }, [recentClusterId]);
 
   // ── BEV-174：提炼即落地——落卡纯逻辑在 landing.ts；这里的适配器只负责应用 React state ──
-  const landGraph = useCallback(async (message: AIChatMessage, final: ExtractedGraph, anchor: Anchor | null) => {
-    const { clusterId, replaced } = await landGraphSvc(message, final, anchor, { bookId: bookCtx.bookId, canvasScope });
-    setExtractedIds(prev => new Set(prev).add(message.id));
-    setExtractUndo({ messageId: message.id, newClusterId: clusterId, replaced });
-    return clusterId;
-  }, [bookCtx.bookId, canvasScope]);
-
   const landCard = useCallback(async (message: AIChatMessage, card: ExtractedCard, anchor: Anchor | null) => {
     const { clusterId, replaced } = await landCardSvc(message, card, anchor, { bookId: bookCtx.bookId, canvasScope });
     setExtractedIds(prev => new Set(prev).add(message.id));
     setExtractUndo({ messageId: message.id, newClusterId: clusterId, replaced });
+    setSummarizeUndo(null);
     return clusterId;
   }, [bookCtx.bookId, canvasScope]);
 
@@ -98,8 +94,8 @@ export function useCanvasExtract(deps: {
   }, []);
 
   const placeCandidateCluster = useCallback(
-    (messageId: string, candidateId: string, siblingIds?: Set<string>) =>
-      placeCandidateClusterSvc(messageId, candidateId, { bookId: book.id, canvasScope, patchUndo }, siblingIds),
+    (messageId: string, candidateId: string, siblingIds?: Set<string>, opts?: PlaceOptions) =>
+      placeCandidateClusterSvc(messageId, candidateId, { bookId: book.id, canvasScope, patchUndo }, siblingIds, opts),
     [book.id, canvasScope, patchUndo],
   );
 
@@ -108,29 +104,17 @@ export function useCanvasExtract(deps: {
     if (landingMessageId) return;
     setExtractNotice(null);
     setLandingMessageId(message.id);
-    setLandingProgress(null);
     const anchor = anchorByMessageRef.current.get(message.id) ?? null;
     try {
       // 簇主题提炼：把「该回答的前一条用户提问 + 回答」一起喂模型，多产出一句 title
       const question = precedingQuestion(messagesRef.current, message.id);
-      // BEV-285 阶段1：开关开 → 出「结论卡」；关（默认）→ 旧「逻辑图」路径。下游落位判定共用。
-      const useCards = await getCardExtractEnabled();
-      let newClusterId: string;
-      if (useCards) {
-        const card = await extractCard(message.content, bookCtx, question);
-        if (isEmptyCard(card)) {
-          setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的内容' });
-          return;
-        }
-        newClusterId = await landCard(message, card, anchor);
-      } else {
-        const g = await extractLogicGraph(message.content, bookCtx, question, p => setLandingProgress(p));
-        if (g.nodes.length === 0) {
-          setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的逻辑结构' });
-          return;
-        }
-        newClusterId = await landGraph(message, g, anchor);
+      // BEV-368：逻辑图退役，单条提炼恒走结论卡。
+      const card = await extractCard(message.content, bookCtx, question);
+      if (isEmptyCard(card)) {
+        setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的内容' });
+        return;
       }
+      const newClusterId = await landCard(message, card, anchor);
       // BEV-277：候选乐观落地后异步跑落位判定（same/child/parallel/independent），不挡提炼。
       // 顶部「正在识别重复…」状态条由 beginDedup/endDedup 计数驱动；
       // markPlacing 让群岛模式下该簇卡片显示「识别中」loading（精确到簇），落地/出错即取消。
@@ -144,9 +128,8 @@ export function useCanvasExtract(deps: {
       setExtractNotice({ messageId: message.id, text: `提炼失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` });
     } finally {
       setLandingMessageId(null);
-      setLandingProgress(null);
     }
-  }, [landingMessageId, bookCtx, canvasScope, landGraph, landCard, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster, anchorByMessageRef, messagesRef]);
+  }, [landingMessageId, bookCtx, canvasScope, landCard, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster, anchorByMessageRef, messagesRef]);
 
   // BEV-285 阶段3/4：总结核心——按 mode 圈定 scope → 多卡 → 落地 + 逐张进岛。供头部按钮与 agent 工具共用。
   // 持久「已总结边界」：当前对话里已作为某簇来源的 AI 消息 id。直接查 DB（不读画布 store）——
@@ -173,31 +156,55 @@ export function useCanvasExtract(deps: {
     const cards = await extractCards(transcript, bookCtx);
     if (cards.length === 0) return { count: 0, titles: [] };
     const ids = await landCards(cards, scope);
+    const msgIds = scope.filter(m => m.role === 'assistant').map(m => m.id);
+    // 撤销令牌先落地（中途某卡判定失败也有得撤）：此后每次 same_as 增量更新
+    const undoDraft: SummarizeUndo = { newClusterIds: [...ids], merges: [], messageIds: msgIds };
+    setExtractUndo(null);
+    setSummarizeUndo({ ...undoDraft, newClusterIds: [...undoDraft.newClusterIds], merges: [...undoDraft.merges] });
     const anchorId = [...scope].reverse().find(m => m.role === 'assistant')?.id ?? scope[scope.length - 1].id;
     beginDedup();
     const batch = new Set(ids); // 本批兄弟簇：落位时互相排除，只与画布既有旧簇判重
     for (const id of ids) { // 顺序执行，避免并发改 store 互相干扰
       markPlacing(id);
-      await placeCandidateCluster(anchorId, id, batch).catch(e => console.warn('[ChatPanel] 落位判定失败:', e));
+      const res = await placeCandidateCluster(anchorId, id, batch, { dedupOnly: true, skipReload: true })
+        .catch(e => { console.warn('[ChatPanel] 落位判定失败:', e); return null; });
+      if (res?.merge) {
+        undoDraft.newClusterIds = undoDraft.newClusterIds.filter(x => x !== id);
+        // 同一 target 被两张卡先后并入 → 只保留最早快照（复原它即回到总结前）
+        if (!undoDraft.merges.some(m => m.targetClusterId === res.merge!.targetClusterId)) {
+          undoDraft.merges.push(res.merge);
+        }
+        setSummarizeUndo({ ...undoDraft, newClusterIds: [...undoDraft.newClusterIds], merges: [...undoDraft.merges] });
+      }
       unmarkPlacing(id);
     }
     endDedup();
     // 同批簇互不合并（各自独立成簇）后，按语义把它们整体分到岛——复用「整理」逻辑：
-    // 逻辑相关的簇归同一个岛、不相干的分开，且尊重用户 pin/改名过的岛。
+    // 逻辑相关的簇归同一个岛、不相干的分开，且尊重用户 pin/改名过的岛。这是本轮唯一一次 reload。
     const canvasScopeResolved: CanvasScope = canvasScope ?? { kind: 'book', id: book.id };
     await regroupIslandsSvc(canvasScopeResolved).catch(e => console.warn('[ChatPanel] 总结后整体分岛失败:', e));
     if (canvasScope) await loadScope(canvasScope); else await loadCanvas(book.id);
+    if (ids.length > 0) {
+      toast(`已总结为 ${ids.length} 张结论卡`, {
+        position: 'top-center',
+        duration: 10000,
+        description: undoDraft.merges.length > 0
+          ? `其中 ${undoDraft.merges.length} 张并入了已有卡片；撤销将还原被并入的卡片（总结后的手动修改会一并还原）`
+          : undefined,
+        action: { label: '撤销', onClick: () => { void handleUndoSummarizeRef.current?.(); } },
+      });
+    }
     return { count: ids.length, titles: cards.map(c => (c.title || c.conclusion).trim()).filter(Boolean) };
   }, [summarizedMsgIds, bookCtx, landCards, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster, canvasScope, book.id, loadScope, loadCanvas, messagesRef]);
   runSummarizeRef.current = runSummarize;
 
-  // 头部「总结讨论」按钮：总结「自上次以来」+ toast 提示
+  // 头部「总结讨论」按钮：总结「自上次以来」；成功 toast（带撤销）已移入 runSummarize，避免双弹
   const handleSummarize = useCallback(async () => {
     if (summarizing || landingMessageId) return;
     setSummarizing(true);
     try {
       const r = await runSummarize('since_last');
-      toast(r.count > 0 ? `已总结为 ${r.count} 张结论卡` : '没有新的讨论可总结');
+      if (r.count === 0) toast('没有新的讨论可总结');
     } catch (err) {
       console.error('[ChatPanel] 总结失败:', err);
       toast(`总结失败${err instanceof Error ? `（${err.message}）` : ''}`);
@@ -261,6 +268,42 @@ export function useCanvasExtract(deps: {
     }
   }, [extractUndo, removeCluster, addCluster, deleteIsland]);
 
+  // ── 多卡总结「撤销此次」：纯确定性回滚，不调 LLM ──────────────────────────────
+  const handleUndoSummarize = useCallback(async () => {
+    const token = summarizeUndo;
+    if (!token) return;
+    setSummarizeUndo(null);
+    try {
+      const st = useCanvasStore.getState();
+      // 1) 还原被并入的 target：删当前（含整合结果）→ 复原并前快照。
+      //    islandId 沿用当前值（快照里的原岛可能已被 regroup 删掉，避免悬空引用）。
+      for (const m of token.merges) {
+        const currentIslandId = st.clusters.find(c => c.id === m.targetClusterId)?.islandId ?? m.targetBefore.cluster.islandId;
+        await removeCluster(m.targetClusterId).catch(e => console.warn('[ChatPanel] 撤销总结：删除整合卡失败:', e));
+        await addCluster({ ...m.targetBefore.cluster, islandId: currentIslandId }, m.targetBefore.nodes, m.targetBefore.edges, { markRecent: false });
+      }
+      // 2) 净删本次新建簇（用户已手删的容错跳过）
+      for (const id of token.newClusterIds) {
+        await removeCluster(id).catch(() => {});
+      }
+      // 3) 清理因撤销变空的非保留岛
+      const after = useCanvasStore.getState();
+      for (const isl of after.islands) {
+        if (isl.positionLocked || isl.titleLocked) continue;
+        const hasTop = after.clusters.some(c => c.parentClusterId == null && c.islandId === isl.id);
+        if (!hasTop) await deleteIsland(isl.id).catch(() => {});
+      }
+      // 4) 回退「已提炼」标记 + reload
+      setExtractedIds(prev => { const next = new Set(prev); for (const id of token.messageIds) next.delete(id); return next; });
+      if (canvasScope) await loadScope(canvasScope); else await loadCanvas(book.id);
+      toast('已撤销本次总结', { position: 'top-center' });
+    } catch (err) {
+      console.error('[ChatPanel] 撤销总结失败:', err);
+      toast(`撤销失败，请重试${err instanceof Error ? `（${err.message}）` : ''}`);
+    }
+  }, [summarizeUndo, removeCluster, addCluster, deleteIsland, canvasScope, book.id, loadScope, loadCanvas]);
+  handleUndoSummarizeRef.current = handleUndoSummarize;
+
   // BEV-285 阶段5：话题切换检测——embed 当前用户消息与上一条比余弦；骤降 + 有未总结讨论 → 建议提炼。
   // fire-and-forget，不阻塞发送；无 SiliconFlow key 时静默跳过。
   const detectTopicShift = useCallback(async (text: string) => {
@@ -283,15 +326,16 @@ export function useCanvasExtract(deps: {
   // 删除本次对话时同步清空提炼态（撤销令牌 / 提示 / 本轮提炼标记），由容器编排调用
   const resetForClear = useCallback(() => {
     setExtractUndo(null);
+    setSummarizeUndo(null);
     setExtractNotice(null);
     setExtractedIds(new Set());
   }, []);
 
   return {
-    landingMessageId, landingProgress, extractUndo, extractedIds, extractNotice,
+    landingMessageId, extractUndo, summarizeUndo, extractedIds, extractNotice,
     pendingReextract, setPendingReextract,
     summarizing, suggestSummary, setSuggestSummary,
-    requestExtract, handleConfirmReextract, handleUndoExtract, handleSummarize,
+    requestExtract, handleConfirmReextract, handleUndoExtract, handleUndoSummarize, handleSummarize,
     detectTopicShift, resetForClear,
   };
 }

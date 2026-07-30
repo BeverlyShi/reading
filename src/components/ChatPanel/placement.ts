@@ -23,15 +23,33 @@ export interface PlaceContext {
   patchUndo: (candidateId: string, messageId: string, patch: Partial<ExtractUndo>) => void;
 }
 
+export interface PlaceResult {
+  kind: 'none' | 'same_as' | 'child_of' | 'parallel' | 'independent';
+  /** same_as 时返回：target 并前快照（供批量撤销）；dedupOnly 与单条路径都返回 */
+  merge?: { targetClusterId: string; targetBefore: ClusterSnapshot };
+}
+
+export interface PlaceOptions {
+  // 多卡总结批处理用：召回不可用/太弱/无关一律 no-op（不做全池兜底、不建岛）；
+  // parallel 只在目标是保留岛（用户 pin/改名）时才进岛——非保留岛的分组交给随后的 regroupIslands，
+  // 提前进/建会被 regroup 立刻推翻，纯浪费一次 LLM 调用。全程不弹 toast（批量场景噪音太大）。
+  dedupOnly?: boolean;
+  // 多卡总结批处理用：跳过内部 reload，由调用方在批处理末尾统一 reload 一次。
+  skipReload?: boolean;
+}
+
 // 候选已乐观落地为顶级簇后，异步对「按岛分组的已有簇清单」做一次语义判定，
 // 四态各自落地——same_as 并入 / child_of 反挂 / parallel 进目标岛做兄弟 / independent 独立成新岛。
 // siblingIds：与候选簇同一批生成的兄弟簇集合（多卡总结）。提取层已按话题做过语义切分，
 // 同批兄弟是「语义互斥」的事实源，下游落位不得再把它们互相合并/去重——只与画布上已有的旧簇判重。
 export async function placeCandidateCluster(
-  messageId: string, candidateId: string, ctx: PlaceContext, siblingIds?: Set<string>,
-): Promise<void> {
+  messageId: string, candidateId: string, ctx: PlaceContext, siblingIds?: Set<string>, opts?: PlaceOptions,
+): Promise<PlaceResult> {
   const { bookId, canvasScope, patchUndo } = ctx;
+  const dedupOnly = opts?.dedupOnly ?? false;
+  const skipReload = opts?.skipReload ?? false;
   const reload = async () => {
+    if (skipReload) return;
     if (canvasScope) await useCanvasStore.getState().loadScope(canvasScope);
     else await useCanvasStore.getState().loadCanvas(bookId);
   };
@@ -49,7 +67,7 @@ export async function placeCandidateCluster(
   };
   const st = useCanvasStore.getState();
   const cand = st.clusters.find(c => c.id === candidateId);
-  if (!cand) return;
+  if (!cand) return { kind: 'none' };
   const candRepr = reprOf(cand, st.nodes);
   // 子簇的所属岛随顶层祖先（island_id 只落在顶层簇），召回/精判都用这个"有效岛"。
   const effectiveIslandId = (c: (typeof st.clusters)[number]): string | null => {
@@ -93,6 +111,11 @@ export async function placeCandidateCluster(
   );
   if (hits !== null) {
     if (hits.length === 0 || hits[0].score < RECALL_MIN_SIM) {
+      if (dedupOnly) {
+        console.log(`%c[落位]%c dedupOnly：召回最高相似度 ${hits[0]?.score.toFixed(3) ?? '无'} < ${RECALL_MIN_SIM} → no-op`,
+          'color:#0a7;font-weight:bold', 'color:inherit');
+        return { kind: 'none' };
+      }
       console.log(`%c[落位]%c 召回最高相似度 ${hits[0]?.score.toFixed(3) ?? '无'} < ${RECALL_MIN_SIM} → 短路 independent`,
         'color:#0a7;font-weight:bold', 'color:inherit');
       verdict = SAFE_INDEPENDENT;
@@ -101,6 +124,10 @@ export async function placeCandidateCluster(
       pool = fullPool.filter(c => keep.has(c.repr.id));
       console.log(`[落位] 召回缩池：${fullPool.length} → ${pool.length}（top=${hits[0].score.toFixed(3)}）`);
     }
+  } else if (dedupOnly) {
+    // dedupOnly 不做全池 LLM 兜底（单条路径才兜底）：召回不可用就当没有可判定的重复。
+    console.log('%c[落位]%c dedupOnly：召回不可用 → no-op（不做全池兜底）', 'color:#0a7;font-weight:bold', 'color:inherit');
+    return { kind: 'none' };
   }
   verdict = verdict ?? await placeCluster(candRepr, pool, islands);
 
@@ -110,18 +137,30 @@ export async function placeCandidateCluster(
   // fresh（判定期间用户对目标簇的编辑也以最新为准），判定前的 st 只用于选池。
   const fresh = useCanvasStore.getState();
   const candNow = fresh.clusters.find(c => c.id === candidateId);
-  if (!candNow) return;
+  if (!candNow) return { kind: 'none' };
 
   if (verdict.kind === 'independent') {
+    if (dedupOnly) {
+      // 分岛交给随后的 regroupIslands 统一处理，这里不建岛（regroup 会立刻推翻）。
+      return { kind: 'independent' };
+    }
     // 全新话题 → 独立成新岛（簇标题兜底名）；记 createdIslandId 供撤销清理空岛。静默（与旧 independent 一致）。
     const isl = await createIslandForCluster(scope, candNow.id, candNow.title?.trim() || '未命名');
     console.log(`%c[落位编排]%c independent → 新建岛「${isl.title}」`, 'color:#a60;font-weight:bold', 'color:inherit');
     await reload();
     patchUndo(candidateId, messageId, { createdIslandId: isl.id });
-    return;
+    return { kind: 'independent' };
   }
 
   if (verdict.kind === 'parallel') {
+    if (dedupOnly) {
+      // 只有目标岛是保留岛（用户 pin/改名，regroup 不会动它）时才值得进岛——
+      // 这是新卡进保留岛的唯一路径；非保留岛的分组交给随后的 regroup，提前进岛会被推翻。
+      const targetIsland = fresh.islands.find(i => i.id === verdict.islandId);
+      if (!targetIsland?.positionLocked && !targetIsland?.titleLocked) {
+        return { kind: 'parallel' };
+      }
+    }
     await assignClusterToIsland(candidateId, verdict.islandId);
     // BEV-295 轴向语义：新并列簇插在判定目标簇（的顶层祖先）正下方——语义最相关的簇物理相邻。
     // 排序键 = 目标与下一兄弟的中值；目标是岛内最后一个 → 目标键 + 1。
@@ -155,12 +194,12 @@ export async function placeCandidateCluster(
     await reload();
     const islandTitle = (upgraded ?? isl?.title)?.trim() || '该岛';
     console.log(`%c[落位编排]%c parallel → 进岛「${isl?.title ?? ''}」做兄弟${upgraded ? ` · 岛名升级为「${upgraded}」` : ''}`, 'color:#a60;font-weight:bold', 'color:inherit');
-    toast(`已并列进「${islandTitle}」`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
-    return;
+    if (!dedupOnly) toast(`已并列进「${islandTitle}」`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
+    return { kind: 'parallel' };
   }
 
   const target = fresh.clusters.find(c => c.id === verdict.clusterId);
-  if (!target) return;
+  if (!target) return { kind: 'none' };
   const tTitle = target.title?.trim() || '未命名';
   if (verdict.kind === 'child_of') {
     await reparentCluster(candidateId, target.id);
@@ -170,7 +209,8 @@ export async function placeCandidateCluster(
     void embedAndStoreCluster({ ...candSrc, parentTitle: target.title });
     console.log(`%c[落位编排]%c child_of → 「${tTitle}」的子簇`, 'color:#a60;font-weight:bold', 'color:inherit');
     await reload();
-    toast(`已作为「${tTitle}」的子簇`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
+    if (!dedupOnly) toast(`已作为「${tTitle}」的子簇`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
+    return { kind: 'child_of' };
   } else { // same_as
     const targetBefore = snapshot(fresh, target.id);
     const candidateBefore = snapshot(fresh, candidateId);
@@ -190,7 +230,10 @@ export async function placeCandidateCluster(
           : null,
       });
     }
-    patchUndo(candidateId, messageId, { merge: { targetClusterId: target.id, targetBefore, candidateBefore } });
-    toast(`已并入「${tTitle}」`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
+    if (!dedupOnly) {
+      patchUndo(candidateId, messageId, { merge: { targetClusterId: target.id, targetBefore, candidateBefore } });
+      toast(`已并入「${tTitle}」`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
+    }
+    return { kind: 'same_as', merge: { targetClusterId: target.id, targetBefore } };
   }
 }
