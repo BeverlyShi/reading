@@ -33,9 +33,13 @@ describe('schema 探测与归一化', () => {
     const set = normalizeSet(busybrain);
     const b05 = set.questions.find(q => q.id === 'B05');
     expect(b05.dimension).toBe('D2');
-    expect(b05.anchors[0]).toEqual({ text: 'neuroinflammation', status: 'tentative' });
-    const noStatus = normalizeSet({ questions: [{ id: 'X', q: 'x', anchors: [{ text: 't' }] }] });
-    expect(noStatus.questions[0].anchors[0].status).toBe('unvalidated');
+    expect(set.questions.find(q => q.id === 'B25').trap).toBe('概念假同义');
+    // status 的三态用内联固件断言——题集里的锚点全部转正后不再含 tentative
+    const mixed = normalizeSet({
+      questions: [{ id: 'X', q: 'x', anchors: [{ text: 'a', status: 'tentative' }, { text: 'b' }] }],
+    });
+    expect(mixed.questions[0].anchors[0]).toEqual({ text: 'a', status: 'tentative' });
+    expect(mixed.questions[0].anchors[1].status).toBe('unvalidated');
   });
 });
 
