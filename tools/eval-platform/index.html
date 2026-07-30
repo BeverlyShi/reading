@@ -144,6 +144,11 @@ const state = {
   selectedIds: new Set(), editingId: null, dirtyQuestions: false,
   targetBranch: '', branchTouched: false, agentVersion: 'v2', skipJudge: false,
   lastRunError: null,
+  // BEV-368：主题（内容库主题 + 配套题集）切换
+  themes: { themes: [], activeTopicName: null },
+  selectedThemeSlug: '', themeMsg: '',
+  themeForm: null, // null=表单关闭；否则 { slug: string|null（null=新建）, name, topicName, questionsText }
+  appTopicsList: null, // 表单打开时按需拉取：{ topics, online }
   // 结果视图（沿用原只读平台逻辑）
   runs: [], current: null, run: null, tab: 'overview',
   selQ: null, trace: null, traceQ: null, kinds: new Set(), compareFile: '',
@@ -156,6 +161,12 @@ const DIM_MAX = { correctness: 25, completeness: 15, citationFaithfulness: 15, c
 async function api(path) { const r = await fetch(path); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || String(r.status)); return r.json(); }
 async function postJson(path, body) {
   const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+async function deleteJson(path) {
+  const r = await fetch(path, { method: 'DELETE' });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
   return data;
@@ -203,13 +214,157 @@ function computeStartDisabled() {
 function renderEvalView() {
   $('#viewRoot').innerHTML = `
     <div class="eval-view">
+      <div id="themeRow" class="panel"></div>
       <div id="configRow" class="panel"></div>
       <div id="progressArea"></div>
       <div id="questionsArea" class="panel"></div>
     </div>`;
+  renderThemeRow();
   renderConfigRow();
   renderProgress();
   renderQuestionsArea();
+}
+
+// ── BEV-368：主题（内容库主题 + 配套题集）切换 ──────────────────────
+async function loadThemes() {
+  try {
+    state.themes = await api('/api/themes');
+  } catch {
+    state.themes = { themes: [], activeTopicName: null };
+  }
+  if (!state.selectedThemeSlug) {
+    const active = state.themes.themes.find(t => t.topicName === state.themes.activeTopicName);
+    state.selectedThemeSlug = active ? active.slug : '';
+  }
+}
+
+function renderThemeRow() {
+  const el = $('#themeRow');
+  if (!el) return;
+  const list = state.themes.themes || [];
+  const options = [`<option value="">（未选择主题）</option>`].concat(list.map(t =>
+    `<option value="${esc(t.slug)}" ${state.selectedThemeSlug === t.slug ? 'selected' : ''}>${esc(t.name)}（${esc(t.topicName)}）· ${t.questionCount}题</option>`));
+  el.innerHTML = `
+    <div class="cfg">
+      <label>主题 <select id="themeSel" ${list.length ? '' : 'disabled'}>${options.join('')}</select></label>
+      <button class="btn sm" id="newThemeBtn">新建主题</button>
+      <button class="btn sm" id="editThemeBtn" ${state.selectedThemeSlug ? '' : 'disabled'}>编辑主题</button>
+      <button class="btn danger sm" id="delThemeBtn" ${state.selectedThemeSlug ? '' : 'disabled'}>删除主题</button>
+    </div>
+    <div id="themeMsgBox">${state.themeMsg ? bannerHtml('err', state.themeMsg) : ''}</div>
+    <div id="themeFormArea"></div>`;
+  $('#themeSel').addEventListener('change', onThemeSelectChange);
+  $('#newThemeBtn').addEventListener('click', () => openThemeForm(null));
+  $('#editThemeBtn').addEventListener('click', () => openThemeForm(state.selectedThemeSlug));
+  $('#delThemeBtn').addEventListener('click', onDeleteTheme);
+  if (state.themeForm) renderThemeForm();
+}
+
+async function onThemeSelectChange(e) {
+  const slug = e.target.value;
+  state.selectedThemeSlug = slug;
+  if (!slug) { renderThemeRow(); return; }
+  try {
+    const res = await postJson('/api/themes/activate', { slug });
+    state.themes.activeTopicName = res.topicName;
+    state.questions = await api('/api/questions');
+    state.selectedIds = new Set((state.questions.questions || []).map(q => q.id));
+    state.dirtyQuestions = false;
+    state.editingId = null;
+    state.themeMsg = '';
+    renderEvalView();
+  } catch (e2) {
+    state.themeMsg = `切换主题失败：${e2.message}`;
+    renderThemeRow();
+  }
+}
+
+async function openThemeForm(slug) {
+  state.themeMsg = '';
+  if (slug) {
+    try {
+      const data = await api(`/api/themes?slug=${encodeURIComponent(slug)}`);
+      state.themeForm = { slug, name: data.theme.name, topicName: data.theme.topicName, questionsText: JSON.stringify(data.theme.questions, null, 2) };
+    } catch (e) {
+      state.themeMsg = `加载主题失败：${e.message}`;
+      renderThemeRow();
+      return;
+    }
+  } else {
+    state.themeForm = { slug: null, name: '', topicName: '', questionsText: JSON.stringify(state.questions.questions || [], null, 2) };
+  }
+  try { state.appTopicsList = await api('/api/topics'); }
+  catch { state.appTopicsList = { topics: [], online: false }; }
+  renderThemeRow();
+}
+
+function renderThemeForm() {
+  const area = $('#themeFormArea');
+  if (!area) return;
+  const f = state.themeForm;
+  if (!f) { area.innerHTML = ''; return; }
+  const at = state.appTopicsList || { topics: [], online: false };
+  const useSelect = at.online && at.topics.length > 0;
+  const topicField = useSelect
+    ? `<select data-tf="topicName">${at.topics.map(t => `<option value="${esc(t)}" ${f.topicName === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+    : `<input data-tf="topicName" value="${esc(f.topicName)}" placeholder="内容库主题名"/>`;
+  area.innerHTML = `
+    <div class="detail">
+      <div class="q-edit" style="grid-template-columns:1fr">
+        <label>主题名 name<input data-tf="name" value="${esc(f.name)}"/></label>
+        <label>内容库主题 topicName${useSelect ? '' : '<span class="mut" style="margin-left:6px">app 未在线，无法列出主题，请确保预览 app 运行中或手动输入</span>'}${topicField}</label>
+        <label class="full">题目 questions（JSON 数组）<textarea data-tf="questionsText" rows="14">${esc(f.questionsText)}</textarea></label>
+      </div>
+      <div id="tfErr"></div>
+      <div style="margin-top:8px; display:flex; gap:8px;">
+        <button class="btn primary" id="tfSaveBtn">保存主题</button>
+        <button class="btn" id="tfCancelBtn">取消</button>
+      </div>
+    </div>`;
+  area.querySelectorAll('[data-tf]').forEach(elField => {
+    const field = elField.dataset.tf;
+    const evt = elField.tagName === 'SELECT' ? 'change' : 'input';
+    elField.addEventListener(evt, () => { f[field] = elField.value; });
+  });
+  $('#tfSaveBtn').addEventListener('click', onSaveTheme);
+  $('#tfCancelBtn').addEventListener('click', () => { state.themeForm = null; renderThemeRow(); });
+}
+
+async function onSaveTheme() {
+  const f = state.themeForm;
+  let questions;
+  try {
+    questions = JSON.parse(f.questionsText);
+  } catch (e) {
+    $('#tfErr').innerHTML = bannerHtml('err', `题目 JSON 解析失败：${e.message}`);
+    return;
+  }
+  try {
+    const res = await postJson('/api/themes', { name: f.name, topicName: f.topicName, questions });
+    state.themeForm = null;
+    state.selectedThemeSlug = res.saved;
+    await loadThemes();
+    state.selectedThemeSlug = res.saved;
+    renderThemeRow();
+  } catch (e) {
+    $('#tfErr').innerHTML = bannerHtml('err', e.message);
+  }
+}
+
+async function onDeleteTheme() {
+  const slug = state.selectedThemeSlug;
+  if (!slug) return;
+  if (!confirm(`确认删除主题「${slug}」？（不影响已切换到题目集/主题指针的当前生效状态）`)) return;
+  try {
+    await deleteJson(`/api/themes?slug=${encodeURIComponent(slug)}`);
+    state.selectedThemeSlug = '';
+    state.themeMsg = '';
+    await loadThemes();
+    renderThemeRow();
+  } catch (e) {
+    state.themeMsg = `删除失败：${e.message}`;
+    renderThemeRow();
+  }
 }
 
 function renderConfigRow() {
@@ -230,6 +385,7 @@ function renderConfigRow() {
   el.innerHTML = `
     <div class="cfg">
       <label>代码版本 <select id="branchSel" ${online ? '' : 'disabled'}>${options.join('')}</select></label>
+      <span class="mut">当前主题：${esc(state.themes.activeTopicName || '（未设置，使用内置题目集）')}</span>
       <label>Agent <select id="agentSel">
         <option value="v2" ${state.agentVersion === 'v2' ? 'selected' : ''}>v2</option>
         <option value="legacy" ${state.agentVersion === 'legacy' ? 'selected' : ''}>legacy</option>
@@ -997,6 +1153,7 @@ async function boot() {
     state.questions = { missing: true, questions: [] };
   }
   state.selectedIds = new Set((state.questions.questions || []).map(q => q.id));
+  await loadThemes();
   await pollAgent();
   try { state.status = await api('/api/status'); prevStatusState = state.status.state; } catch { /* idle 兜底 */ }
   renderApp();

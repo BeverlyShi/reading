@@ -165,6 +165,13 @@ async function tick(): Promise<void> {
   busy = true;
   try {
     const git = await gitState();
+    // BEV-368：主题切换 UI 需要「内容库有哪些主题」，同源用 getAllTopics（与
+    // runInvestmentCoverageEvals.ts resolveTopicContext 一致）；取不到就写空数组，
+    // 别让心跳因为这一项失败而整体挂掉。
+    const topics = await import('../bookService')
+      .then(m => m.getAllTopics())
+      .then(list => list.map(t => t.name))
+      .catch(() => []);
     await writeJson(HEARTBEAT_FILE, {
       at: new Date().toISOString(),
       isPreview: git?.isPreview ?? false,
@@ -173,6 +180,7 @@ async function tick(): Promise<void> {
       dirty: git?.dirty ?? false,
       branches: git?.branches ?? [],
       evalState: getEvalRunStatus().state,
+      topics,
     }).catch(() => {});
 
     const cmd = await readJson<EvalCommand>(COMMAND_FILE);
