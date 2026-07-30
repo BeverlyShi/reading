@@ -305,6 +305,10 @@ function renderThemeForm() {
   if (!f) { area.innerHTML = ''; return; }
   const at = state.appTopicsList || { topics: [], online: false };
   const useSelect = at.online && at.topics.length > 0;
+  // 新建时 f.topicName 为空：<select> 无匹配 option，浏览器默认显示首项，但 change 不触发、
+  // state 仍是空——不点一下就保存会误报「topicName 空」。这里把 state 同步成实际显示的首项，
+  // 让显示值与 state 一致（stale：编辑时旧 topicName 已不在库里，同样贴回首项，避免显示/保存错位）。
+  if (useSelect && !at.topics.includes(f.topicName)) f.topicName = at.topics[0];
   const topicField = useSelect
     ? `<select data-tf="topicName">${at.topics.map(t => `<option value="${esc(t)}" ${f.topicName === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`
     : `<input data-tf="topicName" value="${esc(f.topicName)}" placeholder="内容库主题名"/>`;
