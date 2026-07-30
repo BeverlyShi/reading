@@ -104,7 +104,8 @@ async function resolveTopicContext(topicName: string): Promise<TopicContext> {
   if (!topic) throw new Error(`未找到主题“${topicName}”`);
 
   const books = allBooks.filter(book => book.topicId === topic.id);
-  if (books.length < 2) throw new Error(`主题“${topicName}”成员书不足`);
+  // 单本主题也算合法（不再要求 ≥2 本）；只拦 0 本——否则下面 books[0] 为 undefined。
+  if (books.length < 1) throw new Error(`主题“${topicName}”下没有入库的书`);
   const first = books[0];
   return {
     books,
