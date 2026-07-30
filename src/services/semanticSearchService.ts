@@ -15,6 +15,7 @@ import { getDb } from './db';
 import { embedQuery, getSiliconflowKey } from './embeddingService';
 import { rerankDocuments } from './rerankService';
 import type { ParagraphChunk } from '../types/mindmap';
+import { normalizeHref } from '../utils/hrefUtils';
 
 /** Rust search_similar_chunks 的返回结构 */
 interface SearchResultRaw {
@@ -100,16 +101,23 @@ function rowToParagraphChunk(r: Record<string, unknown>): ParagraphChunk {
  * BEV-377 第二步：取该书全部 paragraph_chunks（按章节+段落顺序），组装为「直读」命中。
  * 短文档判据命中时的唯一数据来源——不做 embed/cosine/FTS/rerank，topK 不截断。
  */
-export async function fetchAllChunksOfBook(bookId: string): Promise<SemanticSearchHit[]> {
+export async function fetchAllChunksOfBook(
+  bookId: string,
+  chapterChunkIds?: string[],
+): Promise<SemanticSearchHit[]> {
+  if (chapterChunkIds && chapterChunkIds.length === 0) return [];
   const db = await getDb();
+  const chapterFilter = chapterChunkIds
+    ? ` AND p.chapter_chunk_id IN (${chapterChunkIds.map((_, index) => `$${index + 2}`).join(', ')})`
+    : '';
   const rows = await db.select<Record<string, unknown>[]>(
     `SELECT p.id, p.book_id, p.chapter_chunk_id, p.text, p.char_count, p.cfi_start, p.cfi_end, p.seq, p.context_text, c.chapter_title, b.language
        FROM paragraph_chunks p
        LEFT JOIN chapter_chunks c ON p.chapter_chunk_id = c.id
        LEFT JOIN books b ON p.book_id = b.id
-       WHERE p.book_id = $1
+       WHERE p.book_id = $1${chapterFilter}
        ORDER BY p.chapter_chunk_id, p.seq`,
-    [bookId],
+    [bookId, ...(chapterChunkIds ?? [])],
   );
   return rows.map((r) => ({
     chunk: rowToParagraphChunk(r),
@@ -157,7 +165,7 @@ export async function searchSimilarChunks(
   bookId: string,
   queryText: string,
   topK: number,
-  opts?: { rerank?: boolean },
+  opts?: { rerank?: boolean; chapterChunkIds?: string[] },
 ): Promise<SemanticSearchHit[]> {
   const text = queryText.trim();
   if (!text) return [];
@@ -166,7 +174,7 @@ export async function searchSimilarChunks(
   // indexedChars 为 null 表示查询失败（未知），不满足直读条件，继续走下方正常检索路径。
   const indexedChars = await getBookIndexedChars(bookId);
   if (indexedChars !== null && indexedChars > 0 && indexedChars < DIRECT_READ_MAX_CHARS) {
-    return fetchAllChunksOfBook(bookId);
+    return fetchAllChunksOfBook(bookId, opts?.chapterChunkIds);
   }
 
   const apiKey = await getSiliconflowKey();
@@ -190,11 +198,13 @@ export async function searchSimilarChunks(
         bookId,
         queryEmbedding,
         topK: vectorCandK,
+        chapterChunkIds: opts?.chapterChunkIds,
       }),
       invoke<FtsSearchResultRaw>('search_chunks_fts', {
         bookId,
         query: text,
         topK: HYBRID_CAND_K,
+        chapterChunkIds: opts?.chapterChunkIds,
       }).catch((e) => {
         console.warn('[search] BM25 检索失败，降级为纯向量结果:', e);
         return { results: [] } as FtsSearchResultRaw;
@@ -258,6 +268,17 @@ export async function searchSimilarChunks(
     console.warn('[search] 语义检索失败，降级为无检索（embedding 代理是否配置？）:', e);
     return [];
   }
+}
+
+/** chapter href → 实际 chapter_chunks.id（超长章节可能对应多行）。 */
+export async function getChapterChunkIds(bookId: string, href: string): Promise<string[]> {
+  const db = await getDb();
+  const rows = await db.select<Array<{ id: string; chapter_href: string }>>(
+    'SELECT id, chapter_href FROM chapter_chunks WHERE book_id = $1 ORDER BY summary_order',
+    [bookId],
+  );
+  const wanted = normalizeHref(href);
+  return rows.filter(row => normalizeHref(row.chapter_href) === wanted).map(row => row.id);
 }
 
 /**

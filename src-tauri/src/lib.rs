@@ -337,11 +337,22 @@ struct SearchResult {
 /// 在给定连接池上对一本书做 top-k cosine 检索（命令与集成测试共用，避免逻辑漂移）。
 /// 逐行用该行 `dim` 解码；query 维度与某行不符或 BLOB 损坏 → eprintln 跳过并计数，
 /// 不让单条脏数据拖垮整次检索（BEV-41 评审决策）。
+#[cfg(test)]
 async fn search_similar_in_pool(
     pool: &sqlx::SqlitePool,
     book_id: &str,
     query_embedding: &[f32],
     top_k: i64,
+) -> Result<SearchResult, String> {
+    search_similar_in_scope(pool, book_id, query_embedding, top_k, None).await
+}
+
+async fn search_similar_in_scope(
+    pool: &sqlx::SqlitePool,
+    book_id: &str,
+    query_embedding: &[f32],
+    top_k: i64,
+    chapter_chunk_ids: Option<&[String]>,
 ) -> Result<SearchResult, String> {
     if query_embedding.is_empty() {
         return Err("query_embedding 为空".to_string());
@@ -350,9 +361,23 @@ async fn search_similar_in_pool(
         return Ok(SearchResult { results: Vec::new(), skipped: 0 });
     }
 
-    let rows = sqlx::query("SELECT chunk_id, embedding, dim FROM chunk_embeddings WHERE book_id = ?")
-        .bind(book_id)
-        .fetch_all(pool)
+    let mut query = sqlx::QueryBuilder::new(
+        "SELECT e.chunk_id, e.embedding, e.dim FROM chunk_embeddings e ",
+    );
+    if chapter_chunk_ids.is_some() {
+        query.push("JOIN paragraph_chunks p ON p.id = e.chunk_id ");
+    }
+    query.push("WHERE e.book_id = ");
+    query.push_bind(book_id);
+    if let Some(ids) = chapter_chunk_ids {
+        query.push(" AND p.chapter_chunk_id IN (");
+        let mut separated = query.separated(", ");
+        for id in ids {
+            separated.push_bind(id);
+        }
+        separated.push_unseparated(")");
+    }
+    let rows = query.build().fetch_all(pool)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -403,6 +428,7 @@ async fn search_similar_chunks(
     book_id: String,
     query_embedding: Vec<f32>,
     top_k: i64,
+    chapter_chunk_ids: Option<Vec<String>>,
 ) -> Result<SearchResult, String> {
     let instances = db_instances.0.read().await;
     let db = instances
@@ -410,7 +436,13 @@ async fn search_similar_chunks(
         .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
 
     let DbPool::Sqlite(pool) = db;
-    search_similar_in_pool(pool, &book_id, &query_embedding, top_k).await
+    search_similar_in_scope(
+        pool,
+        &book_id,
+        &query_embedding,
+        top_k,
+        chapter_chunk_ids.as_deref(),
+    ).await
 }
 
 // ── BEV-377 第二步：BM25（FTS5）检索通路 ─────────────────────────────────────
@@ -432,6 +464,7 @@ async fn search_chunks_fts(
     book_id: String,
     query: String,
     top_k: i64,
+    chapter_chunk_ids: Option<Vec<String>>,
 ) -> Result<FtsSearchResult, String> {
     let instances = db_instances.0.read().await;
     let db = instances
@@ -452,16 +485,23 @@ async fn search_chunks_fts(
         .collect::<Vec<_>>()
         .join(" OR ");
 
-    let rows = match sqlx::query(
-        "SELECT chunk_id, bm25(chunk_fts) AS rank FROM chunk_fts \
-         WHERE book_id = ?1 AND chunk_fts MATCH ?2 ORDER BY rank LIMIT ?3",
-    )
-    .bind(&book_id)
-    .bind(&match_expr)
-    .bind(top_k)
-    .fetch_all(pool)
-    .await
-    {
+    let mut query = sqlx::QueryBuilder::new(
+        "SELECT chunk_id, bm25(chunk_fts) AS rank FROM chunk_fts WHERE book_id = ",
+    );
+    query.push_bind(&book_id);
+    query.push(" AND chunk_fts MATCH ");
+    query.push_bind(&match_expr);
+    if let Some(ids) = chapter_chunk_ids.as_deref() {
+        query.push(" AND chunk_id IN (SELECT id FROM paragraph_chunks WHERE chapter_chunk_id IN (");
+        let mut separated = query.separated(", ");
+        for id in ids {
+            separated.push_bind(id);
+        }
+        separated.push_unseparated("))");
+    }
+    query.push(" ORDER BY rank LIMIT ");
+    query.push_bind(top_k);
+    let rows = match query.build().fetch_all(pool).await {
         Ok(rows) => rows,
         Err(e) => {
             eprintln!("[fts] search_chunks_fts 降级为空（表未就绪或 MATCH 语法异常）: {e}");

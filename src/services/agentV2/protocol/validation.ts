@@ -462,6 +462,7 @@ const REJECTION_CODES: RejectionCode[] = [
   'source_forbidden',
   'source_unavailable',
   'duplicate_query',
+  'source_exhausted',
   'budget_exhausted',
   'concurrency_limit',
   'research_not_started',
@@ -509,6 +510,21 @@ export function assertSearchToolResult(value: unknown): asserts value is SearchT
   }
   optionalString(result.contextText, protocol, 'contextText');
   optionalString(result.notice, protocol, 'notice');
+  if (result.sourceCoverage !== undefined) {
+    objectArray(result.sourceCoverage, protocol, 'sourceCoverage', value => {
+      const state = record(value, protocol);
+      string(state.sourceRef, protocol, 'sourceCoverage.sourceRef');
+      if (!['unread', 'partial', 'complete'].includes(String(state.coverage))) {
+        throw new ProtocolValidationError(protocol, 'sourceCoverage.coverage invalid');
+      }
+      if (![
+        'full_text_loaded', 'chapter_fully_read', 'structural_sample', 'semantic_hits',
+      ].includes(String(state.reason))) {
+        throw new ProtocolValidationError(protocol, 'sourceCoverage.reason invalid');
+      }
+      optionalString(state.contentVersion, protocol, 'sourceCoverage.contentVersion');
+    });
+  }
 }
 
 // ── Researcher Loop 驱动器（BEV-372）───────────────────────────────────────

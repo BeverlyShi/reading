@@ -80,6 +80,14 @@ export interface ResearchBudget {
 /** 检索路径。研究环只有这两条腿：书内语义检索 与 联网检索 */
 export type ResearchSource = 'book' | 'web';
 
+export type SourceCoverage = 'unread' | 'partial' | 'complete';
+export interface SourceCoverageState {
+  sourceRef: string;
+  coverage: SourceCoverage;
+  reason: 'full_text_loaded' | 'chapter_fully_read' | 'structural_sample' | 'semantic_hits';
+  contentVersion?: string;
+}
+
 /**
  * 检索动作 —— 模型唯一能发出的「动作」。
  * 刻意不提供「读原文」动作：引文与 CFI 一律由代码从命中结果直接取（BEV-363 决策一），
@@ -171,6 +179,10 @@ export interface NormalizedSearchResult {
    * 「继续检索不会有新结果，直接提交答案」（见 research/toolExecutor.ts）。
    */
   directRead?: boolean;
+  /** 按来源记录；旧 raw result 缺省时按 unread 兼容。 */
+  sourceCoverage?: SourceCoverageState;
+  /** coverage bootstrap 的 TOC / 精确范围说明，只进模型上下文，不作为可引用证据。 */
+  coverageContext?: string;
 }
 
 /**

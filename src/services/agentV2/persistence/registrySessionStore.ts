@@ -47,7 +47,7 @@ function rowToSession(row: SessionRow): ResearchSessionV2 | null {
     taskId: row.task_id,
     conversationId: row.conversation_id,
     status: row.status as ResearchSessionStatus,
-    contract,
+    contract: { ...contract, evidenceGoal: contract.evidenceGoal ?? 'relevance' },
     budgetLimits,
     elapsedMs: row.elapsed_ms ?? 0,
     terminationReason: row.termination_reason ?? undefined,

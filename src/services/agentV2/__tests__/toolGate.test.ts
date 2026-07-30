@@ -170,6 +170,20 @@ describe('gateSearchCall · budget（第 5 道闸）', () => {
   });
 });
 
+describe('gateSearchCall · 完整来源无预算拒绝', () => {
+  it('来源 complete 时优先 source_exhausted，不消耗预算', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: '另一个问法', targetRefs: ['book:b1'] },
+      ctx({
+        exhaustedSourceRefs: new Set(['book:b1']),
+        budgetRemaining: { searchCalls: 5, pageReads: 5 },
+      }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'source_exhausted' });
+  });
+});
+
 describe('gateSearchCall · 按序短路', () => {
   it('scope 违规时即使预算为 0，报的是 scope_violation 而非 budget_exhausted', () => {
     const verdict = gateSearchCall(

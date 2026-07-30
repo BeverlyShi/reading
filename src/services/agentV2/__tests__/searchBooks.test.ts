@@ -44,6 +44,11 @@ describe('searchBooks · directRead 透传（BEV-377 P0-1）', () => {
     );
     expect(results).toHaveLength(1);
     expect(results[0].directRead).toBe(true);
+    expect(results[0].sourceCoverage).toMatchObject({
+      sourceRef: 'book:b1',
+      coverage: 'complete',
+      reason: 'full_text_loaded',
+    });
   });
 
   it('底层命中非直读（缺省）→ NormalizedSearchResult 不带 directRead 字段', async () => {
@@ -54,5 +59,60 @@ describe('searchBooks · directRead 透传（BEV-377 P0-1）', () => {
     expect(results).toHaveLength(1);
     expect(results[0].directRead).toBeUndefined();
     expect('directRead' in results[0]).toBe(false);
+  });
+});
+
+describe('searchBooks · coverage-aware scope', () => {
+  it('chapter ref 把精确 chapterChunkIds 传到底层，普通 relevance 行为保持不变', async () => {
+    const single = vi.fn(async () => [hit('c3', {
+      chunk: chunk('c3', { chapterChunkId: 'chapter-db-3' }),
+    })]);
+    const results = await searchBooks(
+      {
+        action: {
+          ...action(),
+          targetRefs: ['chapter:b1:3.xhtml'],
+        },
+        searchableBookIds: ['b1'],
+        bookTitles: new Map([['b1', 'Busy Brain Cure']]),
+        evidenceGoal: 'relevance',
+        resolvedTargetRefs: ['chapter:b1:3.xhtml'],
+      },
+      {
+        searchSimilarChunks: single,
+        getChapterChunkIds: async () => ['chapter-db-3'],
+      },
+    );
+    expect(single).toHaveBeenCalledWith('b1', 'q', expect.any(Number), {
+      rerank: true,
+      chapterChunkIds: ['chapter-db-3'],
+    });
+    expect(results).toHaveLength(1);
+    expect(results[0].sourceCoverage?.sourceRef).toBe('chapter:b1:3.xhtml');
+  });
+
+  it('短/长来源混合时分别记录 complete / partial', async () => {
+    const results = await searchBooks(
+      {
+        action: {
+          ...action(),
+          targetRefs: ['book:b1', 'book:b2'],
+        },
+        searchableBookIds: ['b1', 'b2'],
+        bookTitles: new Map([['b1', '短文'], ['b2', '长文']]),
+        evidenceGoal: 'relevance',
+        resolvedTargetRefs: ['book:b1', 'book:b2'],
+      },
+      {
+        searchAcrossBooks: async () => [
+          hit('short', { directRead: true }),
+          hit('long', { chunk: chunk('long', { bookId: 'b2' }) }),
+        ],
+      },
+    );
+    expect(results.map(result => result.sourceCoverage)).toEqual([
+      { sourceRef: 'book:b1', coverage: 'complete', reason: 'full_text_loaded' },
+      { sourceRef: 'book:b2', coverage: 'partial', reason: 'semantic_hits' },
+    ]);
   });
 });

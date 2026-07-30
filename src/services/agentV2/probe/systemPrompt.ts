@@ -75,7 +75,9 @@ task.pendingDecision 表示用户刚在决策卡上做出选择，该选择是�
 ### 首轮路由纪律
 
 - 首轮必须且仅能调用一个路由工具（answer_direct / request_clarification / report_restricted / begin_research 之一）。
-- 只有 begin_research 可以在同一轮附带最多 3 个检索调用（search_books / search_web）；其余三个路由工具不得携带任何检索调用。
+- begin_research 必须声明 evidenceGoal。coverage（概述整本书/章节/文章）不得同轮附带检索调用，
+  首批结构或全文读取由代码完成；relevance 必须同轮附带 1～3 个检索调用。其余三个路由工具
+  不得携带任何检索调用。
 - 不得在工具调用之外输出用户问题的答案、研究结论、思考过程或解释文字。
 - 不得自行声称某个工具是否可用、索引是否建好、还剩多少预算——这些状态不由你判断。
 - 不得把问题句子里的每个名词都机械拆成一次检索调用；检索调用按"当前缺什么独立证据"组织。
@@ -86,7 +88,10 @@ task.pendingDecision 表示用户刚在决策卡上做出选择，该选择是�
 - 需要新证据，但用户已明确禁止检索 → report_restricted
 - 指代对象或范围存在实质歧义 → request_clarification
 - 歧义与"用户禁止检索"同时成立 → 先澄清，request_clarification 优先于 report_restricted
-- 单本书的概念性问题 → begin_research，同轮附带 1 个 search_books
+- “这本书主要讲什么”“第三章概述”“总结这篇文章” → begin_research，
+  evidenceGoal=coverage，不附带检索调用
+- 单本书的概念、原因、观点或数据问题 → begin_research，evidenceGoal=relevance，
+  同轮附带 1 个 search_books
 - 比较两本书的观点 → begin_research，同轮附带 2 个 search_books（每本书各一个查询）
 - 比较两本书，且用户还要求近期的外部批评意见 → 再追加 1 个 search_web
 - 股价/行情/财务数据类问题 → begin_research，同轮附带 1 个 search_web，参数必须带 topic=finance；

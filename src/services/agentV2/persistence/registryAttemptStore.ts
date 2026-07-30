@@ -130,6 +130,38 @@ export async function rawResultOf(actionId: string): Promise<unknown | null> {
   }
 }
 
+/**
+ * 从 completed search_books 的原始结果派生完整来源集合。状态随 attempt 一起持久化，
+ * 无需新增表；旧 raw result 没有 sourceCoverage 时自然视为未完成。
+ */
+export async function completedSourceRefs(researchSessionId: string): Promise<Set<string>> {
+  const db = await agentDb();
+  if (!db) return new Set();
+  try {
+    const rows = await db.select<Array<{ raw_result: string | null }>>(
+      `SELECT raw_result FROM agent_search_attempts
+        WHERE research_session_id = ? AND tool = 'search_books' AND status = 'completed'`,
+      [researchSessionId],
+    );
+    const refs = new Set<string>();
+    for (const row of rows) {
+      const results = safeParse<Array<{
+        sourceCoverage?: { sourceRef?: unknown; coverage?: unknown };
+      }>>(row.raw_result, []);
+      for (const result of results) {
+        const state = result.sourceCoverage;
+        if (state?.coverage === 'complete' && typeof state.sourceRef === 'string') {
+          refs.add(state.sourceRef);
+        }
+      }
+    }
+    return refs;
+  } catch (e) {
+    console.warn('[agentV2] completedSourceRefs 失败:', e);
+    return new Set();
+  }
+}
+
 /** 同会话已搜过的 query 指纹集合，供工具实现判重（Set 而非整表加载，只取需要的列） */
 export async function seenFingerprints(researchSessionId: string): Promise<Set<string>> {
   const db = await agentDb();

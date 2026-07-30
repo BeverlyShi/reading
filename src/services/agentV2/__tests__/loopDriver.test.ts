@@ -22,6 +22,13 @@ vi.mock('../persistence/agentDb', async (orig) => {
     },
   };
 });
+vi.mock('../research/tools/coverageBooks', async (orig) => {
+  const actual = await orig<typeof import('../research/tools/coverageBooks')>();
+  return {
+    ...actual,
+    resolveCoverageScope: async <T,>(contract: T): Promise<T> => contract,
+  };
+});
 
 import { registryStore, transcriptStore, conversationStore } from '../persistence';
 import { InMemoryAgentRepository, frozenTask } from '../testing';
@@ -85,6 +92,7 @@ const MIN_CONTRACT: TaskContract = {
 
 function investigateDecision(opts: {
   initialSearchCalls?: Array<{ toolUseId: string; tool: 'search_books' | 'search_web'; input: Record<string, unknown> }>;
+  evidenceGoal?: 'coverage' | 'relevance';
 } = {}): Extract<ProbeDecision, { kind: 'investigate' }> {
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -96,6 +104,7 @@ function investigateDecision(opts: {
       targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
     },
     sourceConstraint: { mode: 'none' },
+    evidenceGoal: opts.evidenceGoal ?? 'relevance',
     ...(opts.initialSearchCalls ? { initialSearchCalls: opts.initialSearchCalls } : {}),
   };
 }
@@ -169,6 +178,7 @@ async function setup(opts: SetupOptions = {}) {
   const resources = opts.resources ?? [
     { ref: 'book:b1', label: '《活着》', kind: 'book' as const, availability: 'available' as const },
   ];
+  const searchBooksCalls: Array<{ query: string; targetRefs?: string[] }> = [];
   const toolExecutor: ToolExecutorDeps = {
     registry: {
       insertAttempt: registryStore.insertAttempt,
@@ -185,7 +195,13 @@ async function setup(opts: SetupOptions = {}) {
     },
     resolveResources: async () => resources,
     webAvailable: async () => true,
-    searchBooks: async input => opts.bookResultsByQuery?.[input.action.query] ?? [],
+    searchBooks: async input => {
+      searchBooksCalls.push({
+        query: input.action.query,
+        targetRefs: input.action.targetRefs,
+      });
+      return opts.bookResultsByQuery?.[input.action.query] ?? [];
+    },
     searchWeb: async action => ({
       results: opts.webResultsByQuery?.[action.query] ?? [],
       unavailable: false,
@@ -216,7 +232,7 @@ async function setup(opts: SetupOptions = {}) {
     now: () => new Date().toISOString(),
   };
 
-  return { deps, events, capturedCalls, callCount, repository };
+  return { deps, events, capturedCalls, callCount, repository, searchBooksCalls };
 }
 
 async function seedTurnZero(deps: ResearcherLoopDeps, toolCalls: LoopCtxToolCall[] = []): Promise<void> {
@@ -247,8 +263,37 @@ type LoopCtxToolCall = { toolUseId: string; tool: string; input: Record<string, 
 // ── 1. 单跳快速路径 ─────────────────────────────────────────────────────
 
 describe('run · 单跳快速路径', () => {
+  it('coverage 无 initialSearchCalls：代码先执行空 query bootstrap，下一轮模型才被调用', async () => {
+    const { deps, callCount, capturedCalls, searchBooksCalls } = await setup({
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit',
+          name: 'submit_answer',
+          args: { coverage: 'complete', answerDraft: '概述 [[cite:src_1]]' },
+        }],
+      }],
+      bookResultsByQuery: { '': [bookHit('coverage-c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ evidenceGoal: 'coverage' }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    expect(searchBooksCalls).toEqual([{ query: '', targetRefs: ['book:b1'] }]);
+    expect(callCount()).toBe(1);
+    expect(JSON.stringify(capturedCalls[0].messages)).toContain('snippet-coverage-c1');
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    expect(transcript.some(entry =>
+      entry.kind === 'tool_result' && entry.turnIndex === 0 && entry.toolUseId === 'tu-coverage-bootstrap-1'
+    )).toBe(true);
+  });
+
   it('种子检索 + 1 次模型调用返回 submit_answer(complete) → answer_pending，模型调用数=1', async () => {
-    const { deps, callCount } = await setup({
+    const { deps, callCount, searchBooksCalls } = await setup({
       scripts: [{
         toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
       }],
@@ -264,6 +309,7 @@ describe('run · 单跳快速路径', () => {
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete', researchSessionId: SESSION_ID });
     expect(callCount()).toBe(1);
+    expect(searchBooksCalls).toEqual([{ query: 'q1', targetRefs: ['book:b1'] }]);
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.status).toBe('answer_pending');
   });

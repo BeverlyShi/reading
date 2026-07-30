@@ -18,6 +18,7 @@ import {
   ProtocolValidationError,
   assertProbeDecision,
   type AnswerRequirement,
+  type EvidenceGoal,
   type ProbeContext,
   type ProbeDecision,
   type ResolvedScope,
@@ -41,6 +42,7 @@ const ROUTING_TOOLS = ['answer_direct', 'request_clarification', 'report_restric
 const SEARCH_TOOLS = ['search_books', 'search_web'] as const;
 /** 模型可自报的 direct basis：evidence_boundary 只由代码在 keep_restricted 钉死时设置 */
 const MODEL_DIRECT_BASIS = ['conversation', 'transformation', 'provided_text', 'creative', 'system_context'] as const;
+const EVIDENCE_GOALS = ['coverage', 'relevance'] as const;
 
 type Raw = Record<string, unknown>;
 type DirectBasis = Extract<ProbeDecision, { kind: 'direct' }>['basis'];
@@ -225,11 +227,20 @@ export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecisio
     onViolation?.({ kind: 'search_calls_truncated', dropped: searchCalls.length - MAX_INITIAL_SEARCH_CALLS });
     effectiveSearchCalls = searchCalls.slice(0, MAX_INITIAL_SEARCH_CALLS);
   }
-  if (routing.name === 'begin_research' && searchCalls.length === 0) {
+  const evidenceGoal = routing.name === 'begin_research'
+    ? evidenceGoalOf(raw.evidenceGoal)
+    : 'relevance';
+  if (routing.name === 'begin_research' && evidenceGoal === 'relevance' && searchCalls.length === 0) {
     throw new ProtocolValidationError(
       PROTOCOL,
       'begin_research 必须同轮附带 1~3 个检索调用（search_books / search_web）：'
         + '判定需要研究就必然存在首个证据缺口，请把该缺口写成检索调用与 begin_research 一并发出',
+    );
+  }
+  if (routing.name === 'begin_research' && evidenceGoal === 'coverage' && searchCalls.length > 0) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      'coverage 任务的首批结构读取由代码执行；本轮不得提前生成 search_books/search_web query',
     );
   }
 
@@ -257,7 +268,15 @@ export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecisio
       case 'report_restricted':
         return buildRestricted(context, constraint, index);
       case 'begin_research':
-        return buildInvestigate(raw, context, constraint, index, effectiveSearchCalls, onRefRejected);
+        return buildInvestigate(
+          raw,
+          context,
+          constraint,
+          index,
+          effectiveSearchCalls,
+          evidenceGoal,
+          onRefRejected,
+        );
       default:
         // 穷尽 RoutingTool 的四个字面量，理论不可达
         throw new ProtocolValidationError(PROTOCOL, `未知路由工具：${String(routing.name)}`);
@@ -362,6 +381,7 @@ function buildInvestigate(
   constraint: SourceConstraint,
   index: Map<string, RefIndexEntry>,
   searchCalls: SearchCall[],
+  evidenceGoal: EvidenceGoal,
   onRefRejected?: RefRejectionListener,
 ): ProbeDecision {
   const resolvedQuestion = text(raw.resolvedQuestion);
@@ -394,9 +414,14 @@ function buildInvestigate(
     resolvedQuestion,
     resolvedScope: scope,
     sourceConstraint: constraint,
+    evidenceGoal,
     ...(initialSearchCalls ? { initialSearchCalls } : {}),
     ...(answerRequirements.length > 0 ? { answerRequirements } : {}),
   };
+}
+
+function evidenceGoalOf(value: unknown): EvidenceGoal {
+  return EVIDENCE_GOALS.find(goal => goal === value) ?? 'relevance';
 }
 
 /**

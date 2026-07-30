@@ -191,6 +191,7 @@ function makeDeps(opts: {
       candidatesByAction: registryStore.candidatesByAction,
       seenEffectiveFingerprints: registryStore.seenEffectiveFingerprints,
       deriveBudgetState: registryStore.deriveBudgetState,
+      completedSourceRefs: registryStore.completedSourceRefs,
       candidateByAlias: registryStore.candidateByAlias,
       completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
     },
@@ -496,7 +497,15 @@ describe('executeSearchTurn · 取消', () => {
 });
 
 function directReadBookHit(id: string): NormalizedSearchResult {
-  return { ...bookHit(id), directRead: true };
+  return {
+    ...bookHit(id),
+    directRead: true,
+    sourceCoverage: {
+      sourceRef: 'book:b1',
+      coverage: 'complete',
+      reason: 'full_text_loaded',
+    },
+  };
 }
 
 function directReadWebHit(url: string): NormalizedSearchResult {
@@ -515,7 +524,12 @@ describe('executeSearchTurn · 直读命中 notice（BEV-377 P0-1）', () => {
     );
     expect(results[0].status).toBe('ok');
     expect(results[0].notice).toBeDefined();
-    expect(results[0].notice).toContain('submit_answer');
+    expect(results[0].notice).toContain('不代表其他来源已完成');
+    expect(results[0].sourceCoverage).toEqual([{
+      sourceRef: 'book:b1',
+      coverage: 'complete',
+      reason: 'full_text_loaded',
+    }]);
   });
 
   it('混合命中（部分直读部分检索）→ 不附加 notice', async () => {
@@ -529,6 +543,11 @@ describe('executeSearchTurn · 直读命中 notice（BEV-377 P0-1）', () => {
     );
     expect(results[0].status).toBe('ok');
     expect(results[0].notice).toBeUndefined();
+    expect(results[0].sourceCoverage).toEqual([{
+      sourceRef: 'book:b1',
+      coverage: 'complete',
+      reason: 'full_text_loaded',
+    }]);
   });
 
   it('非直读命中 → 不附加 notice', async () => {
@@ -551,6 +570,34 @@ describe('executeSearchTurn · 直读命中 notice（BEV-377 P0-1）', () => {
     );
     expect(results[0].status).toBe('ok');
     expect(results[0].notice).toBeUndefined();
+  });
+});
+
+describe('executeSearchTurn · 完整来源重复搜索不耗预算', () => {
+  it('首次 directRead 后换 query 搜同来源 → source_exhausted，searchCalls 不增加', async () => {
+    const session = await seedSession('rs-source-complete', {
+      budgetLimits: { searchCalls: 10, pageReads: 5 },
+    });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [directReadBookHit('c1')] } });
+    await executeSearchTurn({
+      session,
+      turnIndex: 0,
+      calls: [call('tu-1', 'search_books', { query: 'q1', targetRefs: ['book:b1'] }, 1)],
+    }, deps);
+    const before = await registryStore.deriveBudgetState(session.researchSessionId);
+    const repeated = await executeSearchTurn({
+      session,
+      turnIndex: 1,
+      calls: [call('tu-2', 'search_books', { query: 'q2', targetRefs: ['book:b1'] }, 1)],
+    }, deps);
+    const after = await registryStore.deriveBudgetState(session.researchSessionId);
+
+    expect(repeated[0]).toMatchObject({
+      status: 'rejected',
+      rejection: { code: 'source_exhausted' },
+    });
+    expect(after.spentSearchCalls).toBe(before.spentSearchCalls);
+    expect(deps.searchBooksMock).toHaveBeenCalledTimes(1);
   });
 });
 

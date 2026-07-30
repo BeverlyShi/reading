@@ -34,7 +34,7 @@ function rowToTask(r: TaskRow): FrozenTask | null {
     taskId: r.task_id,
     runId: r.run_id,
     request,
-    contract,
+    contract: { ...contract, evidenceGoal: contract.evidenceGoal ?? 'relevance' },
     createdAt: msToIso(r.created_at),
   };
 }

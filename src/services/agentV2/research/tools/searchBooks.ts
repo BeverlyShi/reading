@@ -10,22 +10,35 @@
  */
 
 import {
+  getChapterChunkIds,
   searchAcrossBooks,
   searchSimilarChunks,
   type SemanticSearchHit,
 } from '../../../semanticSearchService';
-import { bookRef, parseRef, type NormalizedSearchResult, type SearchAction } from '../../protocol';
+import {
+  bookRef,
+  parseRef,
+  type EvidenceGoal,
+  type NormalizedSearchResult,
+  type SearchAction,
+} from '../../protocol';
 import { traceRetrieval } from '../../../aiChatTrace';
 import { BOOK_SEARCH_TOP_K } from '../limits';
 import { bookResultRef } from './resultRef';
+import { searchCoverageBooks, type CoverageBooksResult } from './coverageBooks';
 
 export interface BookSearchDeps {
   searchSimilarChunks: (
-    bookId: string, query: string, topK: number, opts?: { rerank?: boolean },
+    bookId: string,
+    query: string,
+    topK: number,
+    opts?: { rerank?: boolean; chapterChunkIds?: string[] },
   ) => Promise<SemanticSearchHit[]>;
   searchAcrossBooks: (
     bookIds: string[], query: string, kPerBook: number, opts?: { rerank?: boolean },
   ) => Promise<SemanticSearchHit[]>;
+  getChapterChunkIds: (bookId: string, href: string) => Promise<string[]>;
+  searchCoverage: (input: { actionId: string; targetRef: string }) => Promise<CoverageBooksResult>;
 }
 
 export interface BookSearchInput {
@@ -34,6 +47,9 @@ export interface BookSearchInput {
   searchableBookIds: string[];
   /** bookId → 书名。SemanticSearchHit 只带 bookId，而 BookEvidence 要书名 */
   bookTitles: Map<string, string>;
+  evidenceGoal?: EvidenceGoal;
+  /** gate 已校验并保留粒度的精确 ref。 */
+  resolvedTargetRefs?: string[];
 }
 
 /**
@@ -49,7 +65,7 @@ const SNIPPET_CHARS = 800;
  * 章节级过滤留给作答层按 CFI 定位，这里不假装能做到。
  */
 function targetBookIds(input: BookSearchInput): string[] {
-  const refs = input.action.targetRefs ?? [];
+  const refs = input.resolvedTargetRefs ?? input.action.targetRefs ?? [];
   if (refs.length === 0) return input.searchableBookIds;
   const wanted = new Set<string>();
   for (const ref of refs) {
@@ -60,6 +76,11 @@ function targetBookIds(input: BookSearchInput): string[] {
   // 收窄后为空说明指定资源都不可检索：返回空而非退回全集，
   // 悄悄扩大范围比搜不到更糟——那会拿别的书的内容去回答一个限定了书的问题。
   return narrowed;
+}
+
+function targetRefs(input: BookSearchInput): string[] {
+  const refs = input.resolvedTargetRefs ?? input.action.targetRefs ?? [];
+  return refs.length > 0 ? refs : targetBookIds(input).map(bookRef);
 }
 
 function toResult(
@@ -88,6 +109,14 @@ function toResult(
       ...(chunk.cfiEnd ? { cfiEnd: chunk.cfiEnd } : {}),
     },
     ...(hit.directRead ? { directRead: true } : {}),
+    sourceCoverage: {
+      sourceRef: action.targetRefs?.find(ref => {
+        const parsed = parseRef(ref);
+        return parsed?.id === chunk.bookId;
+      }) ?? bookRef(chunk.bookId),
+      coverage: hit.directRead ? 'complete' : 'partial',
+      reason: hit.directRead ? 'full_text_loaded' : 'semantic_hits',
+    },
   };
 }
 
@@ -97,11 +126,34 @@ export async function searchBooks(
 ): Promise<NormalizedSearchResult[]> {
   const single = deps.searchSimilarChunks ?? searchSimilarChunks;
   const across = deps.searchAcrossBooks ?? searchAcrossBooks;
+  const chapterIds = deps.getChapterChunkIds ?? getChapterChunkIds;
+  const coverage = deps.searchCoverage ?? searchCoverageBooks;
   const bookIds = targetBookIds(input);
   if (bookIds.length === 0) return [];
 
+  if ((input.evidenceGoal ?? 'relevance') === 'coverage') {
+    const batches = await Promise.all(targetRefs(input).map(ref => coverage({
+      actionId: input.action.actionId,
+      targetRef: ref,
+    })));
+    return batches.flatMap(batch => batch.results.map((result, index) => ({
+      ...result,
+      ...(index === 0 && batch.contextText ? { coverageContext: batch.contextText } : {}),
+    })));
+  }
+
+  const exactChapter = targetRefs(input).length === 1 ? parseRef(targetRefs(input)[0]) : null;
+  const chapterChunkIds = exactChapter?.kind === 'chapter' && exactChapter.extra
+    ? await chapterIds(exactChapter.id, exactChapter.extra)
+    : undefined;
+  // 精确章节解析失败时返回空，禁止静默退化成整书。
+  if (exactChapter?.kind === 'chapter' && chapterChunkIds?.length === 0) return [];
+
   const hits = bookIds.length === 1
-    ? await single(bookIds[0], input.action.query, BOOK_SEARCH_TOP_K, { rerank: true })
+    ? await single(bookIds[0], input.action.query, BOOK_SEARCH_TOP_K, {
+        rerank: true,
+        ...(chapterChunkIds ? { chapterChunkIds } : {}),
+      })
     : await across(bookIds, input.action.query, BOOK_SEARCH_TOP_K, { rerank: true });
   // BEV-366：细粒度检索 trace（逐条命中 console + 落盘），口径与 V1 aiChatTools 一致
   traceRetrieval(input.action.query, hits, bookIds.length > 1);

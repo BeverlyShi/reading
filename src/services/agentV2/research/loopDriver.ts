@@ -21,6 +21,7 @@ import {
   AGENT_V2_SCHEMA_VERSION,
   ProtocolValidationError,
   aliasFor,
+  parseRef,
   assertResearcherAssistantTurn,
   assertSubmitAnswerArgs,
   type ResearchSessionV2,
@@ -39,6 +40,7 @@ import { assembleMessages } from './loopMessages';
 import { callResearcherTurn } from './loopTurn';
 import { landTurn, scopeLabelsOf } from './loopLand';
 import { locateResumePoint } from './registryRecovery';
+import { resolveCoverageScope } from './tools/coverageBooks';
 import type {
   LoopCtx,
   LoopGuard,
@@ -110,6 +112,7 @@ function contractFromDecision(decision: RunLoopInput['decision']): TaskContract 
     sourceConstraint: decision.sourceConstraint,
     // BEV-360：probe 提取的题面作答要求进入冻结契约（此前恒空数组）
     answerRequirements: decision.answerRequirements ?? [],
+    evidenceGoal: decision.evidenceGoal ?? 'relevance',
   };
 }
 
@@ -122,6 +125,7 @@ function reconstructBeginResearchInput(decision: RunLoopInput['decision']): Reco
     resolvedQuestion: decision.resolvedQuestion,
     resolvedScope: { refs },
     sourceConstraint: { mode: decision.sourceConstraint.mode },
+    evidenceGoal: decision.evidenceGoal ?? 'relevance',
   };
 }
 
@@ -353,11 +357,16 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
   if (!task) throw new Error(`researcher loop run: 找不到任务 ${input.taskId}`);
 
   const researchSessionId = researchSessionIdFor(input.taskId);
+  const initialContract = contractFromDecision(input.decision);
+  const contract = await resolveCoverageScope(initialContract);
+  if (contract !== initialContract) {
+    await deps.repository.updateTaskContract(input.taskId, contract);
+  }
   await deps.registry.createResearchSessionV2({
     researchSessionId,
     taskId: input.taskId,
     conversationId: input.conversationId,
-    contract: contractFromDecision(input.decision),
+    contract,
     budgetLimits: {
       searchCalls: DEFAULT_RESEARCH_BUDGET.searchCalls,
       pageReads: DEFAULT_RESEARCH_BUDGET.readCalls,
@@ -379,11 +388,26 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
     tool: 'begin_research',
     input: reconstructBeginResearchInput(input.decision),
   };
-  const initialSearchCalls: TranscriptToolCall[] = (input.decision.initialSearchCalls ?? []).map(c => ({
-    toolUseId: c.toolUseId,
-    tool: c.tool,
-    input: c.input,
-  }));
+  const coverageTargets = session.contract.resolvedScope.status === 'resolved'
+    ? session.contract.resolvedScope.targets
+        .map(target => target.ref)
+        .filter(ref => {
+          const parsed = parseRef(ref);
+          return parsed?.kind === 'book' || parsed?.kind === 'chapter';
+        })
+    : [];
+  const initialSearchCalls: TranscriptToolCall[] =
+    (session.contract.evidenceGoal ?? 'relevance') === 'coverage'
+      ? coverageTargets.slice(0, 3).map((ref, index) => ({
+          toolUseId: `tu-coverage-bootstrap-${index + 1}`,
+          tool: 'search_books',
+          input: { query: '', targetRefs: [ref] },
+        }))
+      : (input.decision.initialSearchCalls ?? []).map(c => ({
+          toolUseId: c.toolUseId,
+          tool: c.tool,
+          input: c.input,
+        }));
   const fullToolCalls = [beginCall, ...initialSearchCalls];
 
   const seedLand = await landTurn({

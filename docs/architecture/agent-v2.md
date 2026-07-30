@@ -1,6 +1,6 @@
 # Agent V2（探测 / 研究环）
 
-> 最后核实：2026-07-28（对照代码逐一核实接线状态与状态机图后） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
+> 最后核实：2026-07-29（补充 coverage-aware 书内检索契约与 bootstrap） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
 
 ## 定位与接线状态
 
@@ -103,6 +103,13 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
 - **断点续跑**：`researchSessionId = operationId`（确定性派生）；每轮把变过的问题状态（dirty 集）与证据落库（`researchStore`），重启后 `hydrateSession` 还原、空批次督导重新起势。粗粒度幂等靠 `runIdempotentOperation`，细粒度靠这里。
 - **两条腿**：`tools/searchBooks.ts`（向量检索，走 Rust `search_similar_chunks`）+ `tools/searchWeb.ts`。web 中途不可用会被摘除来源；两条腿都没了以 `tool_unavailable` 收口，不谎报「查不到」。
 - **预算**：`limits.ts` 的 `DEFAULT_RESEARCH_BUDGET`（searchCalls + timeMs），每批按剩余预算截断。
+- **证据目标**：Probe 把 `coverage | relevance` 冻结进 TaskContract（旧 JSON 缺省
+  `relevance`）。coverage 首轮由代码通过既有 `search_books` 入口读取 TOC/引言/精确章节或
+  短文全文，模型看过 bootstrap 结果后才能决定后续 query；章节 ref 在 gate、前端混合召回与
+  Rust 向量/BM25 查询中始终保留精确 `chapter_chunk_id` 范围。
+- **来源覆盖**：短文全文/章节完整读取按来源记录 `complete`，结构抽样和语义命中记录
+  `partial`；完整来源的重复搜索以 `source_exhausted` 在预算 claim 前拒绝。单来源 complete
+  只表示该来源已穷尽，不代表全局研究完成。
 - **真值校验不进模型上下文**：`planValidation.ts` / `decisionValidation.ts` 拿代码持有的问题全集、真实 resultRef、可用来源校验模型输出（Planner/Supervisor 的入参里 `researchSessionId`/`allowedSources` 就是为此单独传的）。
 - **证据**：Supervisor 登记 → `evidenceFactory.buildEvidence`（web 证据会 `readWebpage` 取全文）→ `registerEvidence` 落库；id 确定性派生，去重靠 Set。
 - 一条证据都没有且无问题收口 → 如实 `blocked`（budget_exhausted / required_material_missing）。
