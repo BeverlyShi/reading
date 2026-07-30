@@ -6,7 +6,6 @@ import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import { cn } from '@/lib/utils';
 import type { AIChatMessage, Citation } from '@/services/aiChatService';
-import type { ExtractProgress } from '@/services/canvasExtractService';
 import { isMessageExtracted } from '@/services/canvasService';
 import { injectCitationMarkers, CITATION_SANITIZE_SCHEMA } from '../chatUtils';
 import type { Anchor } from '../types';
@@ -16,17 +15,15 @@ import { WebCitationPopover } from './WebCitationPopover';
 /* ── Message bubble ── */
 
 export function MessageBubble({
-  message, anchor, onExtract, landing, landingProgress, busy, justExtracted, canUndo, onUndo, notice, onJumpToCitation,
+  message, anchor, onExtract, landing, busy, justExtracted, canUndo, onUndo, notice, onJumpToCitation,
   isLast = false, streaming = false, onRegenerate,
 }: {
   message: AIChatMessage;
   /** 该回答绑定的追问锚点（来自画布节点「深入追问」）；带锚点 → 提炼时自动连锚点边 */
   anchor?: Anchor;
   onExtract: (message: AIChatMessage) => void;
-  /** BEV-174：该回答正在提炼落地中（状态行显示实时进度） */
+  /** BEV-174：该回答正在提炼落地中（状态行显示固定提示） */
   landing: boolean;
-  /** BEV-174：落地进度（主题 / 已识别概念名）；仅本回答 landing 时非空 */
-  landingProgress: ExtractProgress | null;
   /** BEV-174：有任一回答正在提炼落地（其它回答的提炼/重提/撤销按钮置灰） */
   busy: boolean;
   /** 本轮已提炼到画布 */
@@ -251,13 +248,10 @@ export function MessageBubble({
       {canShowButton && (
         <div className="flex items-center gap-1.5 mt-1.5 min-h-[24px]">
           {landing ? (
-            // BEV-174：提炼落地中——直接在状态行给实时进度（主题先出、概念逐个冒出），不再先出缩略草图
+            // BEV-174：提炼落地中——状态行给固定提示，不再先出缩略草图
             <span className="inline-flex items-center gap-1.5 text-xs text-primary min-w-0 max-w-full">
               <Sparkles className="h-3 w-3 animate-pulse shrink-0" />
-              <span className="truncate">
-                {landingProgress?.title ? `正在提炼 · ${landingProgress.title}` : '正在提炼…'}
-                {landingProgress && landingProgress.labels.length > 0 && ` · 已识别 ${landingProgress.labels.length} 概念`}
-              </span>
+              <span className="truncate">正在提炼…</span>
             </span>
           ) : extracted ? (
             <span className="inline-flex items-center gap-2.5">

@@ -444,26 +444,6 @@ export async function saveCanvasSkipDeleteConfirm(skip: boolean): Promise<void> 
   );
 }
 
-// BEV-285 阶段0：结论卡提炼开关（灰度，全局单用户）。
-//  开 → 提炼走「结论卡」路径；关（默认）→ 走旧「逻辑图」路径。先建开关，路径分流在阶段1接入。
-export async function getCardExtractEnabled(): Promise<boolean> {
-  if (!isTauri()) return false;
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>(
-    "SELECT value FROM settings WHERE key = 'card_extract'"
-  );
-  return rows[0]?.value === 'true';
-}
-
-export async function saveCardExtractEnabled(enabled: boolean): Promise<void> {
-  if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute(
-    "INSERT INTO settings (key, value) VALUES ('card_extract', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    [enabled ? 'true' : 'false']
-  );
-}
-
 // BEV-185：内容库「分组方式」偏好——单视图 + 「按主题分组/不分组」开关。
 // 默认按主题分组（主题是核心组织维度）；用户手动选择后持久化、跨会话恢复（优先于默认）。
 export type LibraryGroupMode = 'grouped' | 'flat';

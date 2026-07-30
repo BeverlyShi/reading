@@ -148,7 +148,7 @@ export function useChatPanel(props: {
     scrollRef: scroll.scrollRef, showJumpToBottom: scroll.showJumpToBottom, showTopFade: scroll.showTopFade,
     handleScroll: scroll.handleScroll, jumpToBottom: scroll.jumpToBottom,
     // 落卡 / 总结 / 撤销
-    landingMessageId: extract.landingMessageId, landingProgress: extract.landingProgress,
+    landingMessageId: extract.landingMessageId,
     extractUndo: extract.extractUndo, extractedIds: extract.extractedIds, extractNotice: extract.extractNotice,
     requestExtract: extract.requestExtract, handleUndoExtract: extract.handleUndoExtract,
     summarizing: extract.summarizing, handleSummarize: extract.handleSummarize,
