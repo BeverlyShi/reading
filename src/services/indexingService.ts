@@ -16,11 +16,18 @@
  * 互不依赖、不受其提前 return 影响），覆盖「分块写入时 chunk_fts 表尚未迁移到位」的老库
  * 场景；失败静默降级，不影响向量补跑结果。
  *
- * BEV-377 第三步：EMBEDDING_MODEL 现带版本号（如 @ctx1），标记「向量是否已拼上下文注释」。
+ * BEV-377 第三步：EMBEDDING_MODEL 现带版本号（如 @ctx2），标记「向量是否已拼上下文注释」。
  * ensureBooksIndexed 据此驱动两类动作：① 存量书 embeddingModel 落后于当前版本 → 视为
  * 需要重分块+重嵌入的全量重建（runPhase1，安全可重跑）；② 任何 phase1Done 的书后台渐进
  * 触发 annotateBookChunks 补齐缺失的 context_text（内部含章级重嵌入，不阻塞、失败静默）。
- * 注释补齐只挂在主题工作台批量入口，导入/阅读器单书路径（ensureBookIndexed）不触发。
+ *
+ * 上下文注释的触发与嵌入策略（章节定位缺失需求）：
+ * - 触发时机：ensureBookIndexed（导入/阅读器单书入口）在 phase1 完成后**立即**触发注释，
+ *   不再等用户进主题工作台——原门控导致大量书从未生成注释。ensureBooksIndexed 的触发
+ *   保留作补漏（覆盖"导入时无 DeepSeek key、之后才配上"的书），同书重入锁保证不重复跑。
+ * - 嵌入策略：有 DeepSeek key 时 runPhase1 **跳过裸嵌入**，由注释流程的章级重嵌入承担
+ *   唯一一次向量化（原先裸嵌入一次 + 注释后重嵌入一次，每段算两遍）。无 key 时注释整体
+ *   跳过，必须保留裸嵌入，否则书永远搜不到。详见 runPhase1 内的状态流转说明。
  *
  * BEV-380：books.language 字段不可信（导入默认值，非正文真值）——backfillBookLanguage
  * 从 paragraph_chunks 正文跑 CJK 启发式检测并回填。runPhase1 分块完成即触发（新书索引时
@@ -44,6 +51,7 @@ import {
   EMBEDDING_MODEL,
 } from './embeddingService';
 import { annotateBookChunks } from './contextAnnotationService';
+import { hasDeepseekKey } from './llm/llmClient';
 import {
   getMmBookStatus,
   markPhase1Done,
@@ -66,6 +74,9 @@ const phase1Running = new Set<string>();
 
 // 已扫过的书，会话内只补一次
 const sweptBooks = new Set<string>();
+
+// 收尾链路（注释 → backfill）防重：同书同一时刻只跑一份，见 settleIndexing
+const settlingBooks = new Set<string>();
 
 function resolveEmbeddingStatus(apiKey: string, fail: number): { status: EmbeddingStatus; model: string | null } {
   if (!apiKey) return { status: 'skipped', model: null };
@@ -99,7 +110,11 @@ export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<vo
 
   // 向量化挂载（BEV-40）：取 key（硬编码在 Rust），无 key 则挂载器内部静默跳过
   const embedKey = await getSiliconflowKey();
-  const embedMounter = createEmbeddingMounter(embedKey);
+  // 有 DeepSeek key 时上下文注释必会跑，其章级重嵌入将承担唯一一次向量化——此处跳过
+  // 裸嵌入（给挂载器传空 key，其 mountChapter 内部静默跳过，无需改挂载器）。
+  // 无 DeepSeek key 时注释整体跳过，必须保留裸嵌入，否则书永远搜不到。
+  const willAnnotate = await hasDeepseekKey();
+  const embedMounter = createEmbeddingMounter(willAnnotate ? '' : embedKey);
 
   const progressCb = (progress: { done: number; total: number; chapterHref: string; charCount: number; chunkCount: number }) => {
     if (progress.chunkCount > 0) {
@@ -145,16 +160,27 @@ export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<vo
 
     // 仅为兜错 + 汇总日志：等后台向量化收尾（BEV-46：成功 info / 有失败 warn）
     const embedCounters = await embedMounter.finish();
-    const embeddingStatus = resolveEmbeddingStatus(embedKey, embedCounters.fail);
-    await updateEmbeddingStatus(bookId, embeddingStatus.status, embeddingStatus.model);
-    if (!embedKey) {
-      console.info('[embedding] 未配置 siliconflow key，已跳过向量化');
-    } else if (embedCounters.fail > 0) {
-      console.warn(
-        `[embedding] 向量化完成：成功 ${embedCounters.ok} / 失败 ${embedCounters.fail} 个 chunk`,
-      );
+
+    if (willAnnotate) {
+      // 裸嵌入已跳过，此刻 embedCounters 必为 {0,0}——若在此按它算终态，
+      // resolveEmbeddingStatus 会把「一条向量都还没有」的书判成 done，导致
+      // runBackfill / needsCtxRebuild / 存量重建判据全部失真（本次改动最易埋的坑）。
+      // 故保持 phase1 开头写入的 pending，终态由 settleIndexing 的
+      // annotateBookChunks → runBackfill 链路收敛。
+      await updateEmbeddingStatus(bookId, 'pending', null);
+      console.info('[embedding] 已跳过裸嵌入，向量化由上下文注释的章级重嵌入承担');
     } else {
-      console.info(`[embedding] 向量化完成：成功 ${embedCounters.ok} 个 chunk`);
+      const embeddingStatus = resolveEmbeddingStatus(embedKey, embedCounters.fail);
+      await updateEmbeddingStatus(bookId, embeddingStatus.status, embeddingStatus.model);
+      if (!embedKey) {
+        console.info('[embedding] 未配置 siliconflow key，已跳过向量化');
+      } else if (embedCounters.fail > 0) {
+        console.warn(
+          `[embedding] 向量化完成：成功 ${embedCounters.ok} / 失败 ${embedCounters.fail} 个 chunk`,
+        );
+      } else {
+        console.info(`[embedding] 向量化完成：成功 ${embedCounters.ok} 个 chunk`);
+      }
     }
   } catch (err) {
     console.error('[indexingService] 阶段一失败:', err);
@@ -208,18 +234,28 @@ export async function backfillBookLanguage(bookId: string): Promise<void> {
 
 // ── 缺失 embedding 补偿（BEV-44）：后台补跑，不阻塞阅读、失败静默 ──────────
 
-export async function runBackfill(bookId: string): Promise<void> {
-  if (!isTauri()) return;
-
-  // BEV-377 第二步：BM25（chunk_fts）幂等补齐。code review #10：挪到函数最前面、
-  // 所有提前 return 之前执行——原先放在末尾，"无 key"（embeddingStatus='skipped'）
-  // 或"已完成"的书命中前面的提前 return 后永远走不到这里，chunk_fts 永久补不齐。
-  // 与 embedding 补齐互不依赖，失败静默不影响向量补跑结果。
+/**
+ * BEV-377 第二步：BM25（chunk_fts）幂等补齐，覆盖「分块写入时 chunk_fts 表尚未迁移
+ * 到位」的老库场景。与 embedding 补齐互不依赖，失败静默。
+ *
+ * 从 runBackfill 里提出来单独成函数：code review #10 曾特意把它挪到 runBackfill 最
+ * 前面（所有提前 return 之前），以保证尽早执行；但 settleIndexing 现在会先跑数分钟
+ * 的上下文注释再调 runBackfill，等于又把它挡在后面——老库的书在那几分钟里 BM25 通道
+ * 持续失效，App 中途关闭则这轮完全补不上。故由 settleIndexing 在注释之前先调一次。
+ * 幂等，重复调用无害（runBackfill 自己仍会调，覆盖直接调 runBackfill 的路径）。
+ */
+async function backfillChunkFts(bookId: string): Promise<void> {
   try {
     await invoke('backfill_chunk_fts', { bookId });
   } catch (e) {
     console.warn('[fts] chunk_fts 补跑异常:', e);
   }
+}
+
+export async function runBackfill(bookId: string): Promise<void> {
+  if (!isTauri()) return;
+
+  await backfillChunkFts(bookId);
 
   try {
     const status = await getMmBookStatus(bookId);
@@ -244,6 +280,39 @@ export async function runBackfill(bookId: string): Promise<void> {
     }
   } catch (e) {
     console.warn('[embedding] 补跑异常:', e);
+  }
+}
+
+/**
+ * phase1 完成后的收尾链路：先跑上下文注释，再补齐 embedding 并收敛状态终态。
+ *
+ * 顺序不可颠倒 —— runBackfill 用「context_text + text」向量化缺失 chunk，若抢在注释
+ * 之前跑，那批 chunk 会以裸文本入库，注释完成后又得重嵌一遍，退回"每段算两遍"。
+ *
+ * runBackfill 在此承担三件事：
+ * ① 注释跳过/失败（无 DeepSeek key、单章失败）的 chunk 走裸文本兜底，保证书可被检索到；
+ * ② 把 runPhase1 因 willAnnotate 而留在 pending 的 embeddingStatus 收敛到终态；
+ * ③ 幂等 —— 状态已是 done + 当前模型版本时直接提前返回，不重复劳动。
+ *
+ * 不 await、失败静默由调用方保证（各入口均以 void 调用）。
+ */
+export async function settleIndexing(bookId: string): Promise<void> {
+  // 重入防护：ensureBooksIndexed 会先 await ensureBookIndexed（内部已触发一次收尾）、
+  // 随后自己再触发一次。若不拦，第二次的 runBackfill 会与第一次仍在跑的注释并发，
+  // 抢在注释落库前以裸文本嵌入——正是本次要消除的双重嵌入。
+  if (settlingBooks.has(bookId)) return;
+  settlingBooks.add(bookId);
+  try {
+    // BM25 补齐先行：注释可能跑数分钟，不能让老库的 chunk_fts 一直等着（见 backfillChunkFts）
+    await backfillChunkFts(bookId);
+    try {
+      await annotateBookChunks(bookId);
+    } catch (e) {
+      console.warn('[indexingService] 上下文注释异常，转由 backfill 兜底:', e);
+    }
+    await runBackfill(bookId);
+  } finally {
+    settlingBooks.delete(bookId);
   }
 }
 
@@ -280,9 +349,11 @@ export async function ensureBookIndexed(book: Book, opts?: { getEpubBook?: () =>
 
   const updatedStatus = await getMmBookStatus(bookId);
 
-  // BEV-44 补偿：phase1 完成后后台补跑缺失 embedding（不 await，不阻塞）
+  // 分块完成即收尾：上下文注释 → embedding 补齐 + 状态终态（不 await，不阻塞导入体验）。
+  // 注释内部含章级重嵌入与全局并发队列（ANNOTATE_CHAPTER_CONCURRENCY），
+  // 批量导入时多本书天然共享同一预算排队，不会叠加并发。
   if (updatedStatus?.phase1Done) {
-    void runBackfill(bookId);
+    void settleIndexing(bookId);
   }
 }
 
@@ -313,16 +384,17 @@ export async function ensureBooksIndexed(books: Book[]): Promise<void> {
         // BEV-377 第三步：模型版本号落后——存量书全量重建（重分块+重嵌入），runPhase1 对
         // 已索引书安全可重跑（按章先删后插）
         await runPhase1(book);
-      } else if (status.embeddingStatus !== 'done' || status.embeddingModel !== EMBEDDING_MODEL) {
-        // phase1 已完成但缺 embedding → 补跑
-        await runBackfill(book.id);
       }
+      // 注：「phase1 已完成但缺 embedding」不再单独 await runBackfill——该场景已被下方
+      // settleIndexing 覆盖，且顺序更正确（注释先行，避免 backfill 抢在注释之前以裸文本
+      // 嵌入，那会退回"每段算两遍"）。
 
-      // BEV-377 第三步：phase1 完成的书后台渐进补齐上下文注释（不 await，不阻塞遍历；
-      // annotateBookChunks 内部已含章级重嵌入，完成后无需额外触发）
+      // phase1 完成的书后台收尾：上下文注释 → embedding 补齐 + 状态终态。
+      // 不 await，不阻塞遍历；settleIndexing 自带同书重入防护，注释侧另有全局并发池
+      // （ANNOTATE_CHAPTER_CONCURRENCY），多本书共享同一预算，不会叠加。
       const finalStatus = await getMmBookStatus(book.id);
       if (finalStatus?.phase1Done) {
-        void annotateBookChunks(book.id);
+        void settleIndexing(book.id);
 
         // BEV-380：存量回填——已建过索引、但从未跑过语言检测（老库/本特性上线前导入的书）
         // 补跑一次。language_backfilled 是持久标记，不受会话内 sweptBooks 去重影响，

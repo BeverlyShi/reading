@@ -13,6 +13,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from './env';
 import { isBeforeFirstContent } from '../utils/epubContentUtils';
 import { normalizeHref } from '../utils/hrefUtils';
+import { buildTocTitleMap, lookupChapterTitle } from '../utils/tocTitle';
 import {
   buildParagraphChunks,
   buildParagraphChunksFromText,
@@ -290,6 +291,7 @@ export async function annotateAllChapters(
 
   const total = contentItems.length;
   const processedHrefs: string[] = [];
+  const tocTitleMap = buildTocTitleMap(book.toc);
 
   // summaryOrder 跨章节累计，用于 chapter_chunk ID 生成和摘要链排序
   let summaryOrder = 0;
@@ -339,7 +341,7 @@ export async function annotateAllChapters(
           id: chapterChunkId,
           bookId,
           chapterHref,
-          chapterTitle: null, // 由 useBookImportPipeline 通过 TOC 填充
+          chapterTitle: lookupChapterTitle(tocTitleMap, chapterHref),
           charCount,
           cfiStart: annotatedSentences[0]?.cfiRange ?? null,
           cfiEnd: annotatedSentences[annotatedSentences.length - 1]?.cfiRange ?? null,
