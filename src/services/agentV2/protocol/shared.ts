@@ -26,6 +26,23 @@ export type ResolvedScope =
   | { status: 'resolved'; confidence: 'high' | 'low'; targets: ScopeTarget[] }
   | { status: 'ambiguous'; candidates: ScopeTarget[] };
 
+/**
+ * 引用依据（BEV-378 P0 引用验真）：模型为正文里每个 [[cite:src_N]] 声明的「我依据的逐字原文」。
+ *
+ * 为什么必须由模型显式交出、而不是从答案正文反推：V2 的答案是中文，语料多为英文，拿答案句子
+ * 去反查原文必然匹配不上；且晋升链此前的设计是「模型只提供 alias，不参与 Evidence 任何字段」
+ * （research/citationPromotion.ts 头注释），没有这个字段就无从验起。
+ *
+ * quote 必须是**原文语言的逐字片段**（英文书就给英文原文），不是答案里的转述。校验见
+ * research/quoteVerification.ts。
+ */
+export interface CitationQuote {
+  /** src_N，必须与正文里出现过的别名一一对应 */
+  alias: string;
+  /** 该别名对应材料中的逐字原文片段（原语言，不翻译不改写） */
+  quote: string;
+}
+
 export interface AnswerRequirement {
   /**
    * BEV-360：新增 structure（题面明确要求的比较维度/分项判断/框架/时间线）、

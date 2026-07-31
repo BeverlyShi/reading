@@ -15,7 +15,7 @@
  * no_evidence_blocked——这个判断需要额外查一次登记簿，故独立于"全部机械检查"之外。
  */
 
-import type { EvidenceV2Record, ResearchSessionV2, SearchCandidateRecord } from '../protocol';
+import type { CitationQuote, EvidenceV2Record, ResearchSessionV2, SearchCandidateRecord } from '../protocol';
 import {
   validateAndPromoteCitations,
   type CitationPromotionRegistryDeps,
@@ -49,6 +49,8 @@ export interface AnswerGateInput {
     coverage: 'complete' | 'partial';
     answerDraft: string;
     limitations?: string[];
+    /** BEV-378 P0：随草稿一并提交的逐字引文依据，交给晋升链验真 */
+    citationQuotes?: CitationQuote[];
   };
   stats: {
     turnCount: number;
@@ -159,6 +161,7 @@ export async function runAnswerGate(
         conversationId: session.conversationId,
         contract: session.contract,
         answerDraft: submission.answerDraft,
+        ...(submission.citationQuotes ? { citationQuotes: submission.citationQuotes } : {}),
       },
       deps,
       { dryRun },

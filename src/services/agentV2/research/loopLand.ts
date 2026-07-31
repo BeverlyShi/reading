@@ -140,6 +140,9 @@ async function landSubmitAnswer(
     coverage: args.coverage,
     answerDraft: args.answerDraft,
     ...(args.limitations ? { limitations: args.limitations } : {}),
+    // BEV-378 P0：引文依据随草稿透传给作答闸门验真。缺省（旧 transcript 重放/模型漏给）
+    // 时不在这里报错——闸门会判 quote_missing 并走 repair，收口路径保持单一。
+    ...(args.citationQuotes ? { citationQuotes: args.citationQuotes } : {}),
     researchSessionId: sessionId,
   };
 }

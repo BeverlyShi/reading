@@ -50,6 +50,30 @@ function webTitleWithOriginSuffix(facts: WebSourceFacts): string {
 }
 
 /**
+ * BEV-378 P0：书内引用的跳转定位。payload.quoteLocators 是验真时算出的**句级**定位串
+ * （按句序排列），有它就跳到引文本身那几句，而不是整段 chunk 的开头——这正是「点引用能看到
+ * 答案里那句话」的落点。取不到句级定位（PDF 每句定位串本就是页级、旧数据无该字段、
+ * locateQuote 失败）时回落 sourceFacts 的段级 CFI，即旧行为。
+ */
+function bookLocatorOf(
+  record: EvidenceV2Record,
+  facts: BookSourceFacts,
+): { cfiStart: string; cfiEnd?: string } {
+  const locators = record.payload.quoteLocators;
+  if (locators && locators.length > 0) {
+    const cfiEnd = locators[locators.length - 1];
+    return {
+      cfiStart: locators[0],
+      ...(cfiEnd !== locators[0] ? { cfiEnd } : {}),
+    };
+  }
+  return {
+    cfiStart: facts.cfiStart ?? '',
+    ...(facts.cfiEnd ? { cfiEnd: facts.cfiEnd } : {}),
+  };
+}
+
+/**
  * EvidenceV2Record → v1 Evidence 联合类型，供 FinalAnswer.evidence 复用既有 UI 渲染链路。
  * questionId/claim/relation 是 v1 概念，v2 登记簿没有对应字段，用占位值填充——UI 不读它们。
  */
@@ -66,10 +90,7 @@ export function evidenceV2ToDisplay(record: EvidenceV2Record): Evidence {
       bookTitle: facts.bookTitle ?? '',
       ...(facts.chapterTitle ? { chapterTitle: facts.chapterTitle } : {}),
       quote: record.payload.quote,
-      locator: {
-        cfiStart: facts.cfiStart ?? '',
-        ...(facts.cfiEnd ? { cfiEnd: facts.cfiEnd } : {}),
-      },
+      locator: bookLocatorOf(record, facts),
     };
   }
   const facts = record.payload.sourceFacts as WebSourceFacts;

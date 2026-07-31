@@ -57,6 +57,23 @@ function optionalString(value: unknown, protocol: string, field: string): void {
   if (value !== undefined) string(value, protocol, field);
 }
 
+/**
+ * BEV-378 P0：citationQuotes 的共用校验（submit_answer 参数 / 研究环终态 / compose·repair 输出
+ * 三处同形状）。undefined 放行——存量 operation JSON 与旧 transcript 重放读不到该字段，
+ * 「缺失」由作答闸门判 quote_missing 并走 repair，不在协议层炸掉整条恢复链路。
+ */
+function optionalCitationQuotes(value: unknown, protocol: string, field: string): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value)) {
+    throw new ProtocolValidationError(protocol, `${field} must be an array`);
+  }
+  value.forEach((entry, index) => {
+    const item = record(entry, protocol);
+    string(item.alias, protocol, `${field}[${index}].alias`);
+    string(item.quote, protocol, `${field}[${index}].quote`);
+  });
+}
+
 function objectArray(
   value: unknown,
   protocol: string,
@@ -547,6 +564,7 @@ export function assertSubmitAnswerArgs(value: unknown): asserts value is SubmitA
   } else if (args.limitations !== undefined) {
     stringArray(args.limitations, protocol, 'limitations');
   }
+  optionalCitationQuotes(args.citationQuotes, protocol, 'citationQuotes');
 }
 
 /**
@@ -573,6 +591,7 @@ export function assertResearcherLoopOutcome(
     if (outcome.limitations !== undefined) {
       stringArray(outcome.limitations, protocol, 'limitations');
     }
+    optionalCitationQuotes(outcome.citationQuotes, protocol, 'citationQuotes');
     return;
   }
   if (outcome.kind === 'blocked') {
@@ -596,6 +615,7 @@ export function assertAnswerRepairOutput(value: unknown): asserts value is Answe
   if (output.limitations !== undefined) {
     stringArray(output.limitations, protocol, 'limitations');
   }
+  optionalCitationQuotes(output.citationQuotes, protocol, 'citationQuotes');
 }
 
 const SEMANTIC_REVIEW_V2_CODES: SemanticReviewCheckCode[] = [

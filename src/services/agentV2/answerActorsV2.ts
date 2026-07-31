@@ -24,6 +24,7 @@ import {
   assertSemanticReviewResult,
   aliasFor,
   type AnswerRepairOutput,
+  type CitationQuote,
   type EvidenceV2Record,
   type FrozenTask,
   type ResearchSessionV2,
@@ -44,14 +45,20 @@ import {
 import { blockingChecksV2 } from './answer/issueSeverity';
 import { createReviewServiceV2 } from './answer/reviewServiceV2';
 import type { ReviewV2PriorViolation } from './answer/reviewPayloadV2';
-import { createRepairServiceV2, type RepairAllowlistEntry, type RepairV2Issue } from './answer/repairServiceV2';
+import {
+  createRepairServiceV2,
+  repairExcerptCharsFor,
+  type RepairAllowlistEntry,
+  type RepairV2Issue,
+} from './answer/repairServiceV2';
 import { createComposeServiceV2, type ComposeV2Input } from './answer/composeServiceV2';
 import { salvageDraftByExcerpts } from './answer/salvageDraftV2';
 import { validateAndPromoteCitations } from './research/citationPromotion';
 import { buildFallbackSummaryV2, buildFallbackSummaryV2FromCandidates } from './answer/fallbackSummaryV2';
 import { renderFinalAnswerV2 } from './answer/renderAnswerV2';
-import { normalizeCitationMarkers, replaceCitationMarkers } from './answer/citations';
+import { filterCitationQuotesToDraft, normalizeCitationMarkers, replaceCitationMarkers } from './answer/citations';
 import { NoFallbackEvidenceError } from './answer/fallbackSummary';
+import { fetchChunkSentences } from '../citationLocator';
 import {
   traceV2AnswerFinalize, traceV2AnswerGate, traceV2AnswerRepair, traceV2AnswerReview,
 } from './traceAdapter';
@@ -61,6 +68,8 @@ interface SubmissionV2 {
   coverage: 'complete' | 'partial';
   answerDraft: string;
   limitations?: string[];
+  /** BEV-378 P0：与 answerDraft 同源的逐字引文依据，随基准文本一起流经 gate/review/repair */
+  citationQuotes?: CitationQuote[];
 }
 
 /**
@@ -81,6 +90,9 @@ function submissionFrom(
     coverage: source.coverage,
     answerDraft: normalizeCitationMarkers(source.answerDraft),
     ...(source.limitations ? { limitations: source.limitations } : {}),
+    // BEV-378 P0：引文依据必须与 answerDraft 取自同一个 source——混用（如拿 composed 的正文
+    // 配 outcome 的引文）会让验真对着另一份文本做，既误判又掩盖真问题。
+    ...(source.citationQuotes ? { citationQuotes: source.citationQuotes } : {}),
   };
 }
 
@@ -122,6 +134,9 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
     evidenceByCandidateRef: registryStore.evidenceByCandidateRef,
     evidenceForSession: registryStore.evidenceForSession,
     citableCandidatesForSession: registryStore.citableCandidatesForSession,
+    // BEV-378 P0：引文验真的句级定位数据源。非 Tauri 环境天然返回空数组 → 降级为
+    // 「验真通过、无句级定位」，不影响放行判定（见 research/quoteVerification.ts）。
+    chunkSentences: fetchChunkSentences,
   };
   // services.answerV2 是测试/未来生产的注入点；缺省时各自走 chatComplete(...) 默认实现
   // （同 createAnswerService 之于 v1 answerActors.ts 的取舍）。
@@ -339,6 +354,9 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
                     answerDraft: notes.answerDraft,
                     coverage: notes.coverage,
                     ...(notes.limitations ? { limitations: notes.limitations } : {}),
+                    // BEV-378 P0：同 repair 降级——正文沿用草稿，引文依据也必须沿用同一份草稿的，
+                    // 否则验真会对着草稿正文去核对一份不存在的引文清单。
+                    ...(notes.citationQuotes ? { citationQuotes: notes.citationQuotes } : {}),
                   };
                 }
               },
@@ -376,10 +394,16 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         if (!evidence) {
           throw new Error(`answerActorsV2: evidence missing for candidate ${citation.candidateRef}`);
         }
+        // BEV-378 P0：验真上线后 payload.quote 从整段 snippet 收窄成 1~3 句，只送 quote 会让
+        // 「由同一材料其它句子支撑的论断」被误判成 fabricated_fact——审查压根看不到那些句子。
+        // 补上整段材料（candidate.snippet），quote 与 material 各回答一个问题：模型自称依据
+        // 什么 / 这条材料到底写了什么。候选查不到（理论上不会）时退化为只给 quote，行为同旧版。
+        const candidate = await registryStore.candidateByRef(citation.candidateRef);
         return {
           alias: citation.alias,
           sourceType: evidence.sourceType,
           quote: evidence.payload.quote,
+          ...(candidate ? { material: candidate.snippet } : {}),
           sourceFacts: evidence.payload.sourceFacts,
         };
       }));
@@ -461,13 +485,17 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       traceV2AnswerRepair(session.researchSessionId, { trigger, repairCount: input.repairCount, issueCount: issues.length });
 
       const citableCandidates = await registryStore.citableCandidatesForSession(session.researchSessionId);
+      // BEV-378 P0：节选长度按候选条数摊分（条数不裁——少列一个别名，repair 就只能删掉引用它
+      // 的论断）。长会话能攒到 40+ 条候选，固定 600 字符会把 repair 上下文顶爆。
+      const excerptChars = repairExcerptCharsFor(citableCandidates.length);
       const allowlist: RepairAllowlistEntry[] = citableCandidates.map(candidate => ({
         alias: aliasFor(candidate.aliasOrdinal),
         sourceType: candidate.sourceType,
         summary: summaryOfCandidate(candidate),
         // BEV-377 P1-3：供模型判断这条材料是否支持某个论断，从而把非法引用改挂到合法
         // 别名，而不是只能删除（见 repairServiceV2.ts RepairAllowlistEntry 头注释）。
-        excerpt: candidate.snippet.slice(0, 200),
+        // BEV-378 P0：修复稿的 citationQuotes 也只能从这段节选里逐字取。
+        excerpt: candidate.snippet.slice(0, excerptChars),
       }));
 
       // 第 N 次修复（N = 当前 repairCount，0 起）落 'answer_repair':N——probeAttempt=0 的
@@ -505,6 +533,9 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
               answerDraft: submission.answerDraft,
               coverage: submission.coverage,
               ...(submission.limitations ? { limitations: submission.limitations } : {}),
+              // BEV-378 P0：引文依据必须跟着原稿一起回来。丢掉它，下一轮 re-gate 会把一份
+              // 本来引文合法的稿子判成 quote_missing——修复模型的故障被误报成引用问题。
+              ...(submission.citationQuotes ? { citationQuotes: submission.citationQuotes } : {}),
             };
           }
         },
@@ -608,6 +639,15 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
                   conversationId: session.conversationId,
                   contract: session.contract,
                   answerDraft: salvaged.answerDraft,
+                  // BEV-378 P0：抢救稿删掉了争议句，引文依据必须同步裁到仍在正文里的别名，
+                  // 否则被删句子的引文会被判 quote_orphan，整条抢救路径失效。
+                  ...(() => {
+                    const quotes = filterCitationQuotesToDraft(
+                      submission.citationQuotes,
+                      salvaged.answerDraft,
+                    );
+                    return quotes ? { citationQuotes: quotes } : {};
+                  })(),
                 }, gateDeps);
                 if (promotion.ok && promotion.citations.length > 0) {
                   const evidenceByCandidateRef = new Map<string, EvidenceV2Record>();

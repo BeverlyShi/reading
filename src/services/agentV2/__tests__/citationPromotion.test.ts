@@ -107,7 +107,8 @@ async function seedCandidate(
     sourceType,
     citable: opts.citable ?? true,
     resultId: `res:${sourceType}:${opts.actionId}`,
-    snippet: `候选正文-${opts.actionId}`,
+    // BEV-378 P0：引文验真有最小长度闸（MIN_VERIFIABLE_QUOTE_CHARS），候选正文要够长
+    snippet: `候选正文-${opts.actionId}：这是用于逐字引文验真的材料原文片段`,
     sourceFacts: sourceType === 'book'
       ? { bookTitle: '测试书籍' }
       : { url: `https://example.com/${opts.actionId}`, title: '示例标题' },
@@ -122,6 +123,128 @@ function makeDeps(): CitationPromotionRegistryDeps {
   };
 }
 
+describe('validateAndPromoteCitations · 逐字引文验真（BEV-378 P0）', () => {
+  it('引文抄自邻接上下文（未登记文本）→ quote_unverified，零晋升副作用', async () => {
+    const session = await seedSession('cp-v1');
+    const candidate = await seedCandidate('cp-v1', { actionId: 'a-1' });
+    const alias = `src_${candidate.aliasOrdinal}`;
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: `结论如此。[[cite:${alias}]]`,
+        // 该文本在任何已登记候选里都不存在——模拟模型把 contextText 里的句子抄进答案
+        citationQuotes: [{ alias, quote: '这段话来自邻接 chunk，并没有被登记为候选' }],
+      },
+      makeDeps(),
+    );
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.issues).toHaveLength(1);
+    expect(outcome.issues[0]).toMatchObject({ alias, code: 'quote_unverified' });
+    expect(outcome.citations).toEqual([]);
+    expect(await registryStore.evidenceForSession(session.researchSessionId)).toEqual([]);
+  });
+
+  it('完全没给 citationQuotes（fail closed）→ quote_missing，不发布', async () => {
+    const session = await seedSession('cp-v2');
+    const candidate = await seedCandidate('cp-v2', { actionId: 'a-1' });
+    const alias = `src_${candidate.aliasOrdinal}`;
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: `结论如此。[[cite:${alias}]]`,
+      },
+      makeDeps(),
+    );
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.issues[0]).toMatchObject({ alias, code: 'quote_missing' });
+    expect(await registryStore.evidenceForSession(session.researchSessionId)).toEqual([]);
+  });
+
+  it('Evidence.quote 落的是模型声明的逐字引文，不再是整段 snippet', async () => {
+    const session = await seedSession('cp-v3');
+    const candidate = await seedCandidate('cp-v3', { actionId: 'a-1' });
+    const alias = `src_${candidate.aliasOrdinal}`;
+    // 取 snippet 的一个真子串作为「模型实际依据的那几句」，长度需过最小长度闸
+    const quote = '这是用于逐字引文验真的材料原文片段';
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: `结论如此。[[cite:${alias}]]`,
+        citationQuotes: [{ alias, quote }],
+      },
+      makeDeps(),
+    );
+
+    expect(outcome.ok).toBe(true);
+    const evidence = await registryStore.evidenceByCandidateRef(candidate.candidateRef);
+    expect(evidence?.payload.quote).toBe(quote);
+    expect(evidence?.payload.quote).not.toBe(candidate.snippet);
+  });
+
+  it('repair 换了引文后重新晋升 → 同一条 Evidence 的 quote 被刷新，不留首轮旧引文', async () => {
+    const session = await seedSession('cp-v5');
+    const candidate = await seedCandidate('cp-v5', { actionId: 'a-1' });
+    const alias = `src_${candidate.aliasOrdinal}`;
+    const deps = makeDeps();
+    const base = {
+      sessionId: session.researchSessionId,
+      conversationId: CONVERSATION_ID,
+      contract: session.contract,
+      answerDraft: `结论如此。[[cite:${alias}]]`,
+    };
+
+    // 第一轮：needs_review 前的晋升，落引文 A
+    const quoteA = '候选正文-a-1：这是用于逐字引文验真的材料原文片段';
+    const first = await validateAndPromoteCitations({ ...base, citationQuotes: [{ alias, quote: quoteA }] }, deps);
+    expect(first.ok).toBe(true);
+
+    // Reviewer blocking → repair 为同一候选换成引文 B，再次过闸
+    const quoteB = '这是用于逐字引文验真的材料原文片段';
+    const second = await validateAndPromoteCitations(
+      { ...base, answerDraft: `修复后的结论。[[cite:${alias}]]`, citationQuotes: [{ alias, quote: quoteB }] },
+      deps,
+    );
+    expect(second.ok).toBe(true);
+
+    // 仍然只有一条 Evidence（幂等键不变），但 quote 必须是最新那条——否则终稿按 B 重写、
+    // 用户点开却跳到 A 那几句，正是引用验真要消灭的「答案说的和引用给的不是同一段」。
+    const all = await registryStore.evidenceForSession(session.researchSessionId);
+    expect(all).toHaveLength(1);
+    expect(all[0].payload.quote).toBe(quoteB);
+    expect(second.citations[0].evidenceId).toBe(first.citations[0].evidenceId);
+  });
+
+  it('别名本身非法时只报别名问题，不叠加验真问题（避免误导 repair）', async () => {
+    const session = await seedSession('cp-v4');
+    await seedCandidate('cp-v4', { actionId: 'a-1' });
+
+    const outcome = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: CONVERSATION_ID,
+        contract: session.contract,
+        answerDraft: '结论如此。[[cite:src_999]]',
+        citationQuotes: [{ alias: 'src_999', quote: '随便什么' }],
+      },
+      makeDeps(),
+    );
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.issues.map(i => i.code)).toEqual(['unknown_alias']);
+  });
+});
+
 describe('validateAndPromoteCitations · 合法引用晋升', () => {
   it('单个合法引用：Evidence 落库，payload 与 candidate 真值逐字段一致', async () => {
     const session = await seedSession('cp-1');
@@ -135,6 +258,7 @@ describe('validateAndPromoteCitations · 合法引用晋升', () => {
         conversationId: CONVERSATION_ID,
         contract: session.contract,
         answerDraft: `结论如此。[[cite:${alias}]]`,
+        citationQuotes: [{ alias, quote: candidate.snippet }],
       },
       deps,
     );
@@ -165,6 +289,7 @@ describe('validateAndPromoteCitations · 合法引用晋升', () => {
       conversationId: CONVERSATION_ID,
       contract: session.contract,
       answerDraft: `结论如此。[[cite:${alias}]]`,
+      citationQuotes: [{ alias, quote: candidate.snippet }],
     };
 
     const first = await validateAndPromoteCitations(input, deps);
@@ -187,6 +312,7 @@ describe('validateAndPromoteCitations · 合法引用晋升', () => {
         conversationId: CONVERSATION_ID,
         contract: session.contract,
         answerDraft: `第一句。[[cite:${alias}]] 第二句也引用同一处。[[cite:${alias}]]`,
+        citationQuotes: [{ alias, quote: candidate.snippet }],
       },
       deps,
     );
@@ -339,6 +465,7 @@ describe('validateAndPromoteCitations · dryRun（BEV-377 P1-3）', () => {
         conversationId: CONVERSATION_ID,
         contract: session.contract,
         answerDraft: `结论如此。[[cite:${alias}]]`,
+        citationQuotes: [{ alias, quote: candidate.snippet }],
       },
       deps,
       { dryRun: true },
@@ -384,6 +511,7 @@ describe('validateAndPromoteCitations · dryRun（BEV-377 P1-3）', () => {
         conversationId: CONVERSATION_ID,
         contract: session.contract,
         answerDraft: `结论如此。[[cite:${alias}]]`,
+        citationQuotes: [{ alias, quote: candidate.snippet }],
       },
       deps,
       { dryRun: true },
@@ -453,6 +581,7 @@ describe('集成：摘要 → read_page → passage → 引用晋升', () => {
         conversationId: CONVERSATION_ID,
         contract: session.contract,
         answerDraft: `光合作用发生在叶绿体中。[[cite:${passageAlias}]]`,
+        citationQuotes: [{ alias: passageAlias, quote: readResult.candidates[0].snippet }],
       },
       makeDeps(),
     );

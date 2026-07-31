@@ -13,8 +13,46 @@
  * codeValidation.ts 与 renderAnswer.ts 都只消费这一份结果，不各自重新扫正文。
  */
 
-import type { Evidence, ResearchOutput } from '../protocol';
+import type { CitationQuote, Evidence, ResearchOutput } from '../protocol';
+import type { Parser } from '../research/parse';
 import { CITATION_ALIAS_PREFIX } from './limits';
+
+/**
+ * BEV-378 P0：把引文依据裁到只剩正文里仍然出现的别名。
+ *
+ * 用途是 salvage（answer/salvageDraftV2.ts）：它按 claimExcerpt 删掉争议句，被删句子上的
+ * 引用标记随之消失，但引文清单还留着那些别名——不裁就会被验真判 quote_orphan，整条抢救路径
+ * 直接失效（一句有争议的论断毁掉整份成形答案，正是 BEV-360 草稿抢救要解决的问题）。
+ */
+export function filterCitationQuotesToDraft(
+  quotes: CitationQuote[] | undefined,
+  answerDraft: string,
+): CitationQuote[] | undefined {
+  if (!quotes || quotes.length === 0) return undefined;
+  const present = new Set(parseCitationMarkers(answerDraft).flatMap(marker => marker.aliases));
+  const kept = quotes.filter(q => present.has(q.alias));
+  return kept.length > 0 ? kept : undefined;
+}
+
+/**
+ * BEV-378 P0：解析 compose / repair 输出里的 citationQuotes（两处形状完全相同，收成一份）。
+ *
+ * 缺省与空数组都返回 undefined 而非报错——「没给引文依据」不是格式错误，是内容问题，
+ * 交给作答闸门判 quote_missing 并连同其它 issue 一起回喂 repair；在解析层抛错只会触发
+ * 一次无意义的 JSON 格式重试（模型 JSON 本身是合法的，重试大概率原样再来一遍）。
+ */
+export function parseCitationQuotes(parser: Parser, raw: unknown, field: string): CitationQuote[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) parser.fail(`${field} must be an array`);
+  const quotes = (raw as unknown[]).map((entry, index) => {
+    const item = parser.record(entry, `${field}[${index}]`);
+    return {
+      alias: parser.str(item.alias, `${field}[${index}].alias`),
+      quote: parser.str(item.quote, `${field}[${index}].quote`),
+    };
+  });
+  return quotes.length > 0 ? quotes : undefined;
+}
 
 export interface CitationAliasMap {
   aliasToEvidenceId: ReadonlyMap<string, string>;

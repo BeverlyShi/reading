@@ -98,7 +98,8 @@ function bookHit(id: string, overrides: Partial<NormalizedBookResult> = {}): Nor
     bookRef: 'book:b1',
     bookTitle: '《活着》',
     chunkId: id,
-    text: `原文-${id}`,
+    // BEV-378 P0：book 候选的验真语料取 sourceFacts.text，需过引文最小长度闸
+    text: `原文-${id}：这是书内候选材料的整段正文，用于逐字引文验真`,
     cfiStart: `epubcfi(/6/4!/${id})`,
     ...overrides,
   };
@@ -311,7 +312,7 @@ describe('评测场景 1 · 单书内检索 → submit_answer', () => {
     const { snapshot, probeCalls, researcherCallCount } = await runPipeline({
       taskId, conversationId: `conv-${taskId}`,
       decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }] }],
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]', citationQuotes: [{ alias: 'src_1', quote: '这是书内候选材料的整段正文，用于逐字引文验真' }] } }] }],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     expect(snapshot.value).toBe('completed');
@@ -386,7 +387,7 @@ describe('评测场景 4 · web 摘要 → read_page → passage → 引用 → 
       }),
       scripts: [
         { toolCalls: [{ id: 'tu-read', name: 'read_page', args: { alias: 'src_1' } }] },
-        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '解释 [[cite:src_2]]' } }] },
+        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '解释 [[cite:src_2]]', citationQuotes: [{ alias: 'src_2', quote: '这一过程主要发生在叶绿体中，光合作用效率受光照强度和温度影响很大' }] } }] },
       ],
       webResultsByQuery: { photosynthesis: [webHit('w1', 'http://bio.example.com/photo')] },
       readWebpage: async () => ({ content: RELEVANT, truncated: false }),
@@ -443,7 +444,7 @@ describe('评测场景 6 · 证据矛盾场景：两条相互矛盾的检索结�
           { toolUseId: 's-b', tool: 'search_books', input: { query: 'qb' } },
         ],
       }),
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '两种说法并存 [[cite:src_1]] 与 [[cite:src_2]] 相互矛盾。' } }] }],
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '两种说法并存 [[cite:src_1]] 与 [[cite:src_2]] 相互矛盾。', citationQuotes: [{ alias: 'src_1', quote: '作者认为经验主义是可靠的认识来源。' }, { alias: 'src_2', quote: '作者又认为经验主义会导致认识的局限。' }] } }] }],
       bookResultsByQuery: {
         qa: [bookHit('ca', { text: '作者认为经验主义是可靠的认识来源。' })],
         qb: [bookHit('cb', { text: '作者又认为经验主义会导致认识的局限。' })],
@@ -462,12 +463,13 @@ describe('评测场景 7 · 预算耗尽 → 强制收口 → 诚实 partial', (
       taskId, conversationId: `conv-${taskId}`,
       guardLimits: { maxTurns: 1 }, // 种子轮落地后 turnCount=1 已达上限，下一轮即强制收口
       decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '仓促作答 [[cite:src_1]]' } }] }],
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '仓促作答 [[cite:src_1]]', citationQuotes: [{ alias: 'src_1', quote: '这是书内候选材料的整段正文，用于逐字引文验真' }] } }] }],
       bookResultsByQuery: { q1: [bookHit('c1')] },
       reviews: [{ schemaVersion: AGENT_V2_SCHEMA_VERSION, checks: [] }], // BEV-368 R2：空数组=通过
       repairs: [{
         schemaVersion: AGENT_V2_SCHEMA_VERSION,
         answerDraft: '如实收窄后的回答 [[cite:src_1]]',
+        citationQuotes: [{ alias: 'src_1', quote: '这是书内候选材料的整段正文，用于逐字引文验真' }],
         coverage: 'partial',
         limitations: ['研究预算已耗尽，未能覆盖全部方面'],
       }],
@@ -583,7 +585,7 @@ describe('评测场景 12 · 零引用答案被 Gate 拦截，机械 Repair 补�
       decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
       scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '这是回答，没有引用。' } }] }],
       bookResultsByQuery: { q1: [bookHit('c1')] },
-      repairs: [{ schemaVersion: AGENT_V2_SCHEMA_VERSION, answerDraft: '补上引用后的回答 [[cite:src_1]]。', coverage: 'complete' }],
+      repairs: [{ schemaVersion: AGENT_V2_SCHEMA_VERSION, answerDraft: '补上引用后的回答 [[cite:src_1]]。', coverage: 'complete', citationQuotes: [{ alias: 'src_1', quote: '这是书内候选材料的整段正文，用于逐字引文验真' }] }],
     });
     expect(snapshot.value).toBe('completed');
   });

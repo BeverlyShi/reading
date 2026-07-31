@@ -24,6 +24,7 @@ import {
   parseRef,
   assertResearcherAssistantTurn,
   assertSubmitAnswerArgs,
+  type CitationQuote,
   type ResearchSessionV2,
   type ResearcherLoopOutcome,
   type SearchCandidateRecord,
@@ -202,6 +203,18 @@ function buildSystemForcedAnswerDraft(candidates: SearchCandidateRecord[]): stri
 }
 
 /**
+ * BEV-378 P0：系统代提交的引文依据。这份草稿的每一行**就是**候选 snippet 逐字罗列，所以引文
+ * 依据取同一段截断文本即可——与 buildSystemForcedAnswerDraft 用同一个上限常量，两者必须同步，
+ * 否则引文比正文长/短都会让验真对不上。这条路径不经模型，天然逐字，验真恒通过。
+ */
+function buildSystemForcedCitationQuotes(candidates: SearchCandidateRecord[]): CitationQuote[] {
+  return candidates.map(candidate => ({
+    alias: aliasFor(candidate.aliasOrdinal),
+    quote: candidate.snippet.slice(0, SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS),
+  }));
+}
+
+/**
  * 系统代提交：纯代码拼 submit_answer 参数，复用 landTurn 的 landSubmitAnswer 落地路径
  * （置 answer_pending、emit research_answer_pending），答案走正常的 answerGate→review 链，
  * 不破坏引用晋升/终态迁移的既有不变量。toolUseId 用确定性常量——同一轮崩溃重放时
@@ -221,6 +234,7 @@ async function systemForcedSubmit(
       coverage: 'partial',
       answerDraft: buildSystemForcedAnswerDraft(candidates),
       limitations: [SYSTEM_FORCED_SUBMIT_LIMITATION],
+      citationQuotes: buildSystemForcedCitationQuotes(candidates),
     },
   };
   const land = await landTurn({
@@ -475,6 +489,10 @@ function outcomeForAnswerPending(
     coverage: args.coverage,
     answerDraft: args.answerDraft,
     ...(args.limitations ? { limitations: args.limitations } : {}),
+    // BEV-378 P0：与 loopLand.ts landSubmitAnswer 的正常收口路径保持一致——引文依据必须
+    // 随草稿一起重建。漏掉它，崩溃恢复后一份引文完全合法的答案会被闸门判 quote_missing，
+    // 白烧一轮 compose/repair；额度已耗尽时直接降级成兜底证据罗列。
+    ...(args.citationQuotes ? { citationQuotes: args.citationQuotes } : {}),
     researchSessionId: session.researchSessionId,
   };
 }

@@ -7,7 +7,7 @@
  * （persistence/registryStore.ts、persistence/transcriptStore.ts）不暴露给任何 prompt/模型模块。
  */
 
-import type { AgentSchemaVersion, TaskContract } from './shared';
+import type { AgentSchemaVersion, CitationQuote, TaskContract } from './shared';
 
 // ── 研究会话（v2）──────────────────────────────────────────────────────────
 
@@ -240,6 +240,8 @@ export interface SubmitAnswerArgs {
   coverage: 'complete' | 'partial';
   answerDraft: string;
   limitations?: string[];
+  /** BEV-378 P0：正文里每个别名对应的逐字引文依据；可选仅为兼容旧 transcript 重放 */
+  citationQuotes?: CitationQuote[];
 }
 
 /**
@@ -259,6 +261,8 @@ export type ResearcherLoopOutcome =
       coverage: 'complete' | 'partial';
       answerDraft: string;
       limitations?: string[];
+      /** BEV-378 P0：随 submit_answer 一并提交的逐字引文依据，透传给作答闸门验真 */
+      citationQuotes?: CitationQuote[];
       researchSessionId: string;
     }
   | {
@@ -278,9 +282,18 @@ export type ResearcherLoopOutcome =
  * （research/citationPromotion.ts 的核心不变量——模型只提供 alias，其余一律代码现取）。
  */
 export interface EvidenceV2Payload {
+  /**
+   * BEV-378 P0：改为「模型声明并已验真的逐字原文」，不再恒等于 candidate.snippet 整段。
+   * 未携带引文依据的存量 Evidence 仍是整段 snippet，渲染层无需区分。
+   */
   quote: string;
   sourceFacts: Record<string, unknown>;
   aliasOrdinal: number;
+  /**
+   * BEV-378 P0：quote 在原文中的句级定位串（EPUB=CFI，PDF="page:N"，Article="para:N"，
+   * Transcript="time:起-止"），按句序排列。句级定位失败时缺省，渲染层回落 sourceFacts 的段级定位。
+   */
+  quoteLocators?: string[];
 }
 
 export interface EvidenceV2Record {

@@ -1,4 +1,4 @@
-import type { AgentSchemaVersion } from './shared';
+import type { AgentSchemaVersion, CitationQuote } from './shared';
 import type { Evidence } from './research';
 
 export interface AnswerDraft {
@@ -33,6 +33,11 @@ export interface AnswerRepairOutput {
   answerDraft: string;
   coverage: 'complete' | 'partial';
   limitations?: string[];
+  /**
+   * BEV-378 P0：正文里每个别名对应的逐字引文依据。类型上可选只为兼容存量 operation JSON
+   * （旧任务恢复重放时读不到该字段）——**新产出必须携带**，缺失会在作答闸门被判 quote_missing。
+   */
+  citationQuotes?: CitationQuote[];
 }
 
 /**
