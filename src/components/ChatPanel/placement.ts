@@ -1,7 +1,7 @@
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { reprOf, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
-import { placeCluster, islandNameUpgrade, SAFE_INDEPENDENT, type PlacementCluster, type PlacementIsland, type PlacementVerdict } from '@/services/canvasPlacementService';
+import { placeCluster, islandNameUpgrade, SAFE_INDEPENDENT, type PlacementCluster, type PlacementIsland, type PlacementVerdict, type PlacementMode } from '@/services/canvasPlacementService';
 import {
   clusterEmbedText, embedAndStoreCluster, recallSimilarClusters,
   RECALL_MIN_SIM, type ClusterEmbedSource,
@@ -36,6 +36,9 @@ export interface PlaceOptions {
   dedupOnly?: boolean;
   // 多卡总结批处理用：跳过内部 reload，由调用方在批处理末尾统一 reload 一次。
   skipReload?: boolean;
+  // 框架头落位受限（禁 same_as / child_of）：same_as 会让 mergeClusterInto 把框架头
+  // 当结论卡整合重写，框架结构当场消失；child_of 会把顶层认知路径挂到某张卡下面。
+  mode?: PlacementMode;
 }
 
 // 候选已乐观落地为顶级簇后，异步对「按岛分组的已有簇清单」做一次语义判定，
@@ -129,7 +132,7 @@ export async function placeCandidateCluster(
     console.log('%c[落位]%c dedupOnly：召回不可用 → no-op（不做全池兜底）', 'color:#0a7;font-weight:bold', 'color:inherit');
     return { kind: 'none' };
   }
-  verdict = verdict ?? await placeCluster(candRepr, pool, islands);
+  verdict = verdict ?? await placeCluster(candRepr, pool, islands, opts?.mode ?? 'card');
 
   // BEV-298 P1 竞态修复：判定跨一次慢速 AI 调用（数秒），期间用户可能已「撤销此次」
   // 删掉候选簇。落位动作前用最新 store 复核：候选消失即整体放弃，避免对已删簇

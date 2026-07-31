@@ -17,7 +17,7 @@
 
 import { chatComplete } from './llm/llmClient';
 import { NoApiKeyError } from './llm/types';
-import { PLACE_SYSTEM, buildPlacementUser } from './prompts/placement';
+import { PLACE_SYSTEM, PLACE_SYSTEM_FRAMEWORK, buildPlacementUser } from './prompts/placement';
 import { parseJsonLoose } from './jsonParse';
 import {
   reprText, tokenize, overlap, type ClusterRepr,
@@ -41,6 +41,13 @@ export interface PlacementIsland {
   title: string;
 }
 
+/**
+ * 落位判定模式：'card' 是现状四选一；'framework' 是框架头受限模式（只许 parallel / independent），
+ * 因为 same_as 会让 mergeClusterInto 把框架头当结论卡整合重写导致框架结构消失，
+ * child_of 会把顶层认知路径挂到某张卡下面。
+ */
+export type PlacementMode = 'card' | 'framework';
+
 export type PlacementVerdict =
   | { kind: 'same_as'; clusterId: string }
   | { kind: 'child_of'; clusterId: string }
@@ -58,16 +65,23 @@ interface RawVerdict { kind?: unknown; cluster?: unknown; island_name?: unknown 
  * - same_as / child_of：编号合法即取该簇 id。
  * - parallel：需有岛（hasIslands）且目标簇已在某岛（islandId 非空）；否则降级 independent。island_name 可选。
  * - 非法 kind / 越界编号 / 其它 → independent（绝不误并）。
+ * - mode='framework'：same_as / child_of 一律硬降级为 independent —— 这是解析层兜底，不依赖模型
+ *   听话：即使 prompt 已裁剪掉这两个选项，模型仍可能吐出来，必须在这里再挡一道。
  */
 export function parsePlacementVerdict(
   raw: RawVerdict | null | undefined,
   numbered: PlacementCluster[],
   hasIslands: boolean,
+  mode: PlacementMode = 'card',
 ): PlacementVerdict {
   const kind = raw?.kind;
   const n = typeof raw?.cluster === 'number' ? raw.cluster : Number(raw?.cluster);
   const target = Number.isInteger(n) && n >= 0 && n < numbered.length ? numbered[n] : undefined;
 
+  if (mode === 'framework' && (kind === 'same_as' || kind === 'child_of')) {
+    console.warn(`[落位] 框架模式收到了不该有的 kind「${kind}」，硬降级为 independent`);
+    return SAFE_INDEPENDENT;
+  }
   if ((kind === 'same_as' || kind === 'child_of') && target) {
     return { kind, clusterId: target.repr.id };
   }
@@ -133,13 +147,13 @@ export function islandNameUpgrade(
 // ── 判定（一次 LLM + 兜底）─────────────────────────────────────────────────
 
 /** 调试日志：把每次落位判定的「候选 / 路径 / 结论」打到控制台，便于人工验收追踪整条流程。 */
-function logVerdict(candidate: ClusterRepr, verdict: PlacementVerdict, via: string): PlacementVerdict {
+function logVerdict(candidate: ClusterRepr, verdict: PlacementVerdict, via: string, mode: PlacementMode): PlacementVerdict {
   const detail =
     verdict.kind === 'independent' ? '开新岛'
     : verdict.kind === 'parallel'
       ? `进岛 ${verdict.islandId}${verdict.islandName ? ` · 升级名「${verdict.islandName}」` : ''}`
       : `→ 簇 ${verdict.clusterId}`;
-  console.log(`%c[落位]%c 候选「${candidate.title}」 · ${via} ⇒ ${verdict.kind} · ${detail}`,
+  console.log(`%c[落位]%c[${mode}] 候选「${candidate.title}」 · ${via} ⇒ ${verdict.kind} · ${detail}`,
     'color:#0a7;font-weight:bold', 'color:inherit');
   return verdict;
 }
@@ -147,28 +161,31 @@ function logVerdict(candidate: ClusterRepr, verdict: PlacementVerdict, via: stri
 /**
  * 判定候选簇落位。pool 为空 → independent。无 key / 失败 / 截断 → 确定性兜底。永不抛错。
  * 候选自身会从 pool 里剔除（按 id）。每条路径都经 logVerdict 打控制台（验收追踪用）。
+ * mode='framework'：框架头受限落位（只许 parallel / independent），system prompt 换裁剪版，
+ * 解析层同步硬降级 same_as / child_of。fallbackPlacement 本就只出 parallel / independent，两种模式都安全，无需按 mode 分支。
  */
 export async function placeCluster(
   candidate: ClusterRepr,
   clusters: PlacementCluster[],
   islands: PlacementIsland[],
+  mode: PlacementMode = 'card',
 ): Promise<PlacementVerdict> {
   const numbered = clusters.filter(c => c.repr.id !== candidate.id);
-  if (numbered.length === 0) return logVerdict(candidate, SAFE_INDEPENDENT, '空池');
+  if (numbered.length === 0) return logVerdict(candidate, SAFE_INDEPENDENT, '空池', mode);
   const hasIslands = islands.length > 0;
-  console.log(`[落位] 开始判定：候选「${candidate.title}」 · 已有簇 ${numbered.length} · 岛 ${islands.length}`);
+  console.log(`[落位] 开始判定：候选「${candidate.title}」 · 已有簇 ${numbered.length} · 岛 ${islands.length} · mode ${mode}`);
 
   try {
     const { content, finishReason } = await chatComplete('placement', [
-      { role: 'system', content: PLACE_SYSTEM },
-      { role: 'user', content: buildPlacementUser(candidate, numbered, islands) },
+      { role: 'system', content: mode === 'framework' ? PLACE_SYSTEM_FRAMEWORK : PLACE_SYSTEM },
+      { role: 'user', content: buildPlacementUser(candidate, numbered, islands, mode) },
     ], { thinking: false, temperature: 0.1, maxTokens: 256 });
-    if (finishReason === 'length') return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '截断·兜底');
+    if (finishReason === 'length') return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '截断·兜底', mode);
     console.log('[落位] 模型原始输出:', content);
-    return logVerdict(candidate, parsePlacementVerdict(parseJsonLoose<RawVerdict>(content), numbered, hasIslands), 'LLM');
+    return logVerdict(candidate, parsePlacementVerdict(parseJsonLoose<RawVerdict>(content), numbered, hasIslands, mode), 'LLM', mode);
   } catch (e) {
-    if (e instanceof NoApiKeyError) return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '无 key·兜底');
+    if (e instanceof NoApiKeyError) return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '无 key·兜底', mode);
     console.warn('[落位] 判定失败，走兜底:', e);
-    return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '异常·兜底');
+    return logVerdict(candidate, fallbackPlacement(candidate, numbered, islands), '异常·兜底', mode);
   }
 }

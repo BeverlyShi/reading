@@ -11,6 +11,7 @@ import {
   parsePlacementVerdict, fallbackPlacement, buildPlacementUser, placeCluster, islandNameUpgrade,
   type PlacementCluster, type PlacementIsland,
 } from '../canvasPlacementService';
+import { PLACE_SYSTEM, PLACE_SYSTEM_FRAMEWORK } from '../prompts/placement';
 import type { ClusterRepr } from '../canvasClusterDedupService';
 
 const repr = (id: string, title: string, nodeLabels: string[] = []): ClusterRepr => ({ id, title, nodeLabels });
@@ -63,6 +64,38 @@ describe('parsePlacementVerdict · 四态解析 + 安全兜底', () => {
   });
 });
 
+describe('parsePlacementVerdict · framework 模式（框架头受限落位）', () => {
+  const numbered: PlacementCluster[] = [
+    pc('a', 'A', 'I1'),
+    pc('b', 'B', 'I2'),
+  ];
+
+  it('same_as → 硬降级 independent', () => {
+    expect(parsePlacementVerdict({ kind: 'same_as', cluster: 0 }, numbered, true, 'framework'))
+      .toEqual({ kind: 'independent' });
+  });
+
+  it('child_of → 硬降级 independent', () => {
+    expect(parsePlacementVerdict({ kind: 'child_of', cluster: 0 }, numbered, true, 'framework'))
+      .toEqual({ kind: 'independent' });
+  });
+
+  it('parallel（目标有岛）→ 不降级，正常返回 parallel', () => {
+    expect(parsePlacementVerdict({ kind: 'parallel', cluster: 0, island_name: 'X' }, numbered, true, 'framework'))
+      .toEqual({ kind: 'parallel', clusterId: 'a', islandId: 'I1', islandName: 'X' });
+  });
+
+  it('independent → 仍是 independent', () => {
+    expect(parsePlacementVerdict({ kind: 'independent' }, numbered, true, 'framework'))
+      .toEqual({ kind: 'independent' });
+  });
+
+  it('回归守卫：不传 mode 时行为与现状完全一致（same_as 仍正常返回）', () => {
+    expect(parsePlacementVerdict({ kind: 'same_as', cluster: 0 }, numbered, true))
+      .toEqual({ kind: 'same_as', clusterId: 'a' });
+  });
+});
+
 describe('fallbackPlacement · 词面近邻挂岛', () => {
   const islands: PlacementIsland[] = [{ id: 'I1', title: '记忆' }, { id: 'I2', title: '时间' }];
 
@@ -109,6 +142,25 @@ describe('buildPlacementUser · 编号与分组', () => {
     expect(out).toContain('【已有簇】（编号见方括号）');
     expect(out).toContain('  [0] 标题：A');
     expect(out).toContain('只可能 same_as / child_of / independent');
+  });
+
+  it('无岛 + framework 模式：提示语不含 same_as，输出整体不含 same_as', () => {
+    const numbered = [pc('a', 'A', null)];
+    const out = buildPlacementUser(candidate, numbered, [], 'framework');
+    expect(out).toContain('只可能 independent');
+    expect(out).not.toContain('same_as');
+  });
+});
+
+describe('prompt · PLACE_SYSTEM_FRAMEWORK 裁剪版', () => {
+  it('PLACE_SYSTEM_FRAMEWORK 不含 same_as / child_of', () => {
+    expect(PLACE_SYSTEM_FRAMEWORK).not.toContain('same_as');
+    expect(PLACE_SYSTEM_FRAMEWORK).not.toContain('child_of');
+  });
+
+  it('PLACE_SYSTEM（原版）仍含 same_as / child_of（证明没改坏原版）', () => {
+    expect(PLACE_SYSTEM).toContain('same_as');
+    expect(PLACE_SYSTEM).toContain('child_of');
   });
 });
 
