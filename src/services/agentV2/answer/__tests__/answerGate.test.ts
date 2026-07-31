@@ -10,10 +10,11 @@ import {
   type AnswerGateInput,
   type AnswerGateRegistryDeps,
 } from '../answerGate';
-import { normalizeCitationMarkers } from '../citations';
+import { normalizeCitationMarkers, parseCitationMarkers } from '../citations';
 import { ANSWER_GATE_LOW_RISK_MAX_ANSWER_LENGTH } from '../limits';
 import {
   AGENT_V2_SCHEMA_VERSION,
+  type CitationQuote,
   type EvidenceV2Record,
   type ResearchSessionV2,
   type SearchCandidateRecord,
@@ -150,13 +151,39 @@ function makeDepsWithEvidenceSpy(candidates: SearchCandidateRecord[]): {
   };
 }
 
-function baseInput(overrides: Partial<AnswerGateInput> = {}): AnswerGateInput {
-  return {
+/**
+ * BEV-378 P0：按正文里出现的别名，逐字取对应候选的 snippet 当引文依据——模拟模型「从材料里
+ * 原样复制一段」的正常行为。别名在候选里找不到时给一段占位文本：那种用例本来就会先在别名
+ * 校验阶段失败（unknown_alias），走不到验真。
+ */
+function quotesFromDraft(draft: string, candidates: SearchCandidateRecord[]): CitationQuote[] {
+  const byAlias = new Map(candidates.map(c => [`src_${c.aliasOrdinal}`, c]));
+  const aliases = [...new Set(parseCitationMarkers(draft).flatMap(m => m.aliases))];
+  return aliases.map(alias => ({ alias, quote: byAlias.get(alias)?.snippet ?? '未登记的引文' }));
+}
+
+/**
+ * candidates 只用于自动补 citationQuotes，应与同一用例传给 makeDeps 的候选保持一致；
+ * submission.citationQuotes 显式给了就不覆盖（验真失败类用例据此构造）。
+ */
+function baseInput(
+  overrides: Partial<AnswerGateInput> = {},
+  candidates: SearchCandidateRecord[] = [bookCandidate(1)],
+): AnswerGateInput {
+  const merged: AnswerGateInput = {
     session: makeSession(),
     submission: { coverage: 'complete', answerDraft: '这是回答 [[cite:src_1]]。' },
     stats: { turnCount: 1, rejectedCallCount: 0, forcedClosure: false },
     repairCount: 0,
     ...overrides,
+  };
+  if (merged.submission.citationQuotes !== undefined) return merged;
+  return {
+    ...merged,
+    submission: {
+      ...merged.submission,
+      citationQuotes: quotesFromDraft(merged.submission.answerDraft, candidates),
+    },
   };
 }
 
@@ -327,10 +354,11 @@ describe('answerGate — web_required 约束', () => {
 
 describe('answerGate — Risk Gate 触发条件', () => {
   it('BEV-380：混合来源（书+网）→ needs_review（来源类型不单一，仍走复核）', async () => {
-    const deps = makeDeps([bookCandidate(1), webCandidate(2)]);
+    const candidates = [bookCandidate(1), webCandidate(2)];
+    const deps = makeDeps(candidates);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1,src_2]]。' },
-    }), deps);
+    }, candidates), deps);
     expect(outcome.verdict).toBe('needs_review');
   });
 
@@ -347,7 +375,7 @@ describe('answerGate — Risk Gate 触发条件', () => {
     const deps = makeDeps(candidates);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1,src_2,src_3,src_4]]。' },
-    }), deps);
+    }, candidates), deps);
     expect(outcome.verdict).toBe('needs_review');
   });
 

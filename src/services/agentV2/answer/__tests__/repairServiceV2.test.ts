@@ -71,3 +71,39 @@ describe('createRepairServiceV2 — system prompt 关键词（BEV-377 P1-3）', 
     expect(systemMessage?.content).toContain('不算新增事实性主张');
   });
 });
+
+describe('createRepairServiceV2 — 逐字引文依据（BEV-378 P0）', () => {
+  it('解析并透传 citationQuotes', async () => {
+    const complete = vi.fn().mockResolvedValue(chatResult(JSON.stringify({
+      answerDraft: '修复后正文 [[cite:src_1]]。',
+      coverage: 'partial',
+      limitations: ['缺材料'],
+      citationQuotes: [{ alias: 'src_1', quote: '原文节选' }],
+    })));
+    const result = await createRepairServiceV2({ complete }).repair(baseInput(), new AbortController().signal);
+    expect(result.citationQuotes).toEqual([{ alias: 'src_1', quote: '原文节选' }]);
+  });
+
+  it('citationQuotes 缺省不触发格式重试（缺失由作答闸门判 quote_missing）', async () => {
+    const complete = vi.fn().mockResolvedValue(
+      chatResult('{"answerDraft":"修复后正文 [[cite:src_1]]。","coverage":"partial","limitations":["缺材料"]}'),
+    );
+    const result = await createRepairServiceV2({ complete }).repair(baseInput(), new AbortController().signal);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(result.citationQuotes).toBeUndefined();
+  });
+
+  it('system prompt 要求从 excerpt 逐字复制、保持原文语种，并交代 quote_unverified 的修法', async () => {
+    const complete = vi.fn().mockResolvedValue(
+      chatResult('{"answerDraft":"修复后正文 [[cite:src_1]]。","coverage":"partial","limitations":["缺材料"]}'),
+    );
+    await createRepairServiceV2({ complete }).repair(baseInput(), new AbortController().signal);
+
+    const messages = complete.mock.calls[0][0] as Array<{ role: string; content: string | null }>;
+    const systemMessage = messages.find(m => m.role === 'system');
+    expect(systemMessage?.content).toContain('citationQuotes');
+    expect(systemMessage?.content).toContain('逐字复制');
+    expect(systemMessage?.content).toContain('原文语种');
+    expect(systemMessage?.content).toContain('quote_unverified');
+  });
+});

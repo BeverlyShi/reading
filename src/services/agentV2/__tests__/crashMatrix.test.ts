@@ -511,6 +511,8 @@ async function runFromRecovery(
 
 const answerSubmittedOutcome: ResearcherLoopOutcome = {
   kind: 'answer_submitted', coverage: 'complete', answerDraft: '这是回答 [[cite:src_1]]。',
+  // BEV-378 P0：bookCandidate(1) 的 sourceFacts 不带 text，验真语料回落 snippet（'snippet-1'）
+  citationQuotes: [{ alias: 'src_1', quote: 'snippet-1' }],
   researchSessionId: RESEARCH_SESSION2_ID,
 };
 

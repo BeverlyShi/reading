@@ -39,6 +39,7 @@ import {
   AGENT_V2_SCHEMA_VERSION,
   type AnswerRepairOutput,
   type ResearcherLoopOutcome,
+  type CitationQuote,
   type SearchCandidateRecord,
   type SemanticReviewResult,
   type TaskContract,
@@ -90,6 +91,14 @@ function bookCandidate(ordinal: number): Omit<SearchCandidateRecord, 'aliasOrdin
     snippet: `snippet-${ordinal}`,
     sourceFacts: { bookRef: 'book:b1', bookTitle: '活着', cfiStart: 'epubcfi(/6/4)' },
   };
+}
+
+/**
+ * BEV-378 P0：引文依据。本文件所有候选都出自 bookCandidate(n)，snippet 恒为 `snippet-n`，
+ * 所以「模型逐字复制了材料原文」等价于 quote === `snippet-n`，验真必过。
+ */
+function quotes(...ordinals: number[]): CitationQuote[] {
+  return ordinals.map(n => ({ alias: `src_${n}`, quote: `snippet-${n}` }));
 }
 
 /**
@@ -250,6 +259,7 @@ describe('answerPipelineV2 — 快速路径（low_risk 直通 finalize）', () =
         kind: 'answer_submitted',
         coverage: 'complete',
         answerDraft: '这是回答 [[cite:src_1]]。',
+        citationQuotes: quotes(1),
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
@@ -275,6 +285,7 @@ describe('answerPipelineV2 — needs_review 无 blocking 直接 finalize', () =>
         kind: 'answer_submitted',
         coverage: 'complete',
         answerDraft: '这是回答 [[cite:src_1,src_2]]。',
+        citationQuotes: quotes(1, 2),
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
@@ -299,6 +310,7 @@ describe('answerPipelineV2 — needs_review blocking → repair → targeted re-
         kind: 'answer_submitted',
         coverage: 'complete',
         answerDraft: '这是回答 [[cite:src_1,src_2]]。',
+        citationQuotes: quotes(1, 2),
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
@@ -310,6 +322,7 @@ describe('answerPipelineV2 — needs_review blocking → repair → targeted re-
       repairs: [{
         schemaVersion: AGENT_V2_SCHEMA_VERSION,
         answerDraft: '收窄后的回答 [[cite:src_1]]。',
+        citationQuotes: quotes(1),
         coverage: 'partial',
         limitations: ['未能确认网页来源的部分'],
       }],
@@ -346,6 +359,7 @@ describe('answerPipelineV2 — 机械失败 → repair → 机械通过 → 直�
       repairs: [{
         schemaVersion: AGENT_V2_SCHEMA_VERSION,
         answerDraft: '补上引用后的回答 [[cite:src_1]]。',
+        citationQuotes: quotes(1),
         coverage: 'complete',
       }],
     });
@@ -369,6 +383,7 @@ describe('answerPipelineV2 — repair 后仍 blocking → summarizing_evidence_v
         kind: 'answer_submitted',
         coverage: 'complete',
         answerDraft: '这是回答 [[cite:src_1,src_2]]。',
+        citationQuotes: quotes(1, 2),
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
@@ -382,12 +397,14 @@ describe('answerPipelineV2 — repair 后仍 blocking → summarizing_evidence_v
         {
           schemaVersion: AGENT_V2_SCHEMA_VERSION,
           answerDraft: '修了一版但还是不行 [[cite:src_1]]。',
+          citationQuotes: quotes(1),
           coverage: 'partial',
           limitations: ['未能确认'],
         },
         {
           schemaVersion: AGENT_V2_SCHEMA_VERSION,
           answerDraft: '又修了一版仍然不行 [[cite:src_1]]。',
+          citationQuotes: quotes(1),
           coverage: 'partial',
           limitations: ['未能确认'],
         },
@@ -412,6 +429,7 @@ describe('answerPipelineV2 — R4 审查器降级 → fallback partial（不再 
         kind: 'answer_submitted',
         coverage: 'complete',
         answerDraft: '这是回答 [[cite:src_1,src_2]]。',
+        citationQuotes: quotes(1, 2),
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
@@ -482,6 +500,7 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
         kind: 'answer_submitted',
         coverage: 'complete',
         answerDraft: '这是回答 [[cite:src_1]][[cite:src_2]]。',
+        citationQuotes: quotes(1, 2),
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
@@ -489,6 +508,7 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
       composes: [{
         schemaVersion: AGENT_V2_SCHEMA_VERSION,
         answerDraft: '净室重构后的回答，只引可引用材料 [[cite:src_1]]。',
+        citationQuotes: quotes(1),
         coverage: 'complete',
       }],
       // compose 产物单一书源 1 条引用 → low_risk 直通 finalize，review 无需脚本
@@ -516,6 +536,7 @@ describe('answerPipelineV2 — BEV-360 草稿抢救', () => {
         kind: 'answer_submitted',
         coverage: 'complete',
         answerDraft: '好论断成立 [[cite:src_1]]。坏论断有争议 [[cite:src_2]]。',
+        citationQuotes: quotes(1, 2),
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
@@ -532,12 +553,14 @@ describe('answerPipelineV2 — BEV-360 草稿抢救', () => {
         {
           schemaVersion: AGENT_V2_SCHEMA_VERSION,
           answerDraft: '好论断成立 [[cite:src_1]]。坏论断有争议 [[cite:src_2]]。',
+          citationQuotes: quotes(1, 2),
           coverage: 'partial',
           limitations: ['未能确认'],
         },
         {
           schemaVersion: AGENT_V2_SCHEMA_VERSION,
           answerDraft: '好论断成立 [[cite:src_1]]。坏论断有争议 [[cite:src_2]]。',
+          citationQuotes: quotes(1, 2),
           coverage: 'partial',
           limitations: ['未能确认'],
         },
@@ -573,6 +596,7 @@ describe('answerPipelineV2 — BEV-360 修复模型输出非法 → 降级不杀
         kind: 'answer_submitted',
         coverage: 'complete',
         answerDraft: '这是回答 [[cite:src_1,src_2]]。',
+        citationQuotes: quotes(1, 2),
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
@@ -595,6 +619,89 @@ describe('answerPipelineV2 — BEV-360 修复模型输出非法 → 降级不杀
     const terminal = await repo.loadTerminalState(TASK_ID);
     expect(terminal?.kind).toBe('partial');
     expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
+  });
+});
+
+describe('answerPipelineV2 — BEV-378 P0 引用验真', () => {
+  it('引文抄自未登记文本（冒名引用）→ 机械失败，repair 换成逐字原文后才放行', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        // 该文本不在 src_1 的材料里——模拟模型把邻接上下文（contextText）的句子抄进答案
+        citationQuotes: [{ alias: 'src_1', quote: '这句话来自邻接 chunk，没有被登记为候选' }],
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
+    const answerV2 = scriptedAnswerV2({
+      // compose 也照抄未登记文本 → 仍然过不了闸，烧一次 repair 才改成逐字原文
+      composes: [{
+        schemaVersion: AGENT_V2_SCHEMA_VERSION,
+        answerDraft: '净室重写 [[cite:src_1]]。',
+        coverage: 'complete',
+        citationQuotes: [{ alias: 'src_1', quote: '这句话来自邻接 chunk，没有被登记为候选' }],
+      }],
+      repairs: [{
+        schemaVersion: AGENT_V2_SCHEMA_VERSION,
+        answerDraft: '改用真实原文后的回答 [[cite:src_1]]。',
+        coverage: 'complete',
+        citationQuotes: quotes(1),
+      }],
+    });
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+
+    // 第一次过闸必须是 mechanical_fail，且原因是引文验真而非别名问题
+    const firstGate = await repo.loadOperation(operationId(TASK_ID, 'answer_gate', 0));
+    const gateResult = firstGate?.result as { verdict: string; issues?: Array<{ code: string }> };
+    expect(gateResult.verdict).toBe('mechanical_fail');
+    expect(gateResult.issues?.some(i => i.code === 'quote_unverified')).toBe(true);
+
+    // 冒名引文没有落进 Evidence——落库的是 repair 后那条经代码核对过的原文
+    const evidence = await registryStore.evidenceForSession(RESEARCH_SESSION_ID);
+    expect(evidence).toHaveLength(1);
+    expect(evidence[0].payload.quote).toBe('snippet-1');
+  });
+
+  it('研究环草稿完全没给引文依据 → fail closed，不走 low_risk 快速路径直接发布', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
+    const answerV2 = scriptedAnswerV2({
+      composes: [{
+        schemaVersion: AGENT_V2_SCHEMA_VERSION,
+        answerDraft: '净室重写 [[cite:src_1]]。',
+        coverage: 'complete',
+        citationQuotes: quotes(1),
+      }],
+    });
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+
+    // 关键断言：无引文依据的草稿不得走 low_risk 直通发布。它被判机械失败后触发了净室 compose，
+    // 由 compose 补出逐字引文再过闸——所以 compose 操作必然存在（验真缺席时这条草稿会直接发布）。
+    const composeOp = await repo.loadOperation(operationId(TASK_ID, 'answer_compose', 0));
+    expect(composeOp?.status).toBe('completed');
+    // 最终落库的是 compose 给出并经代码核对过的引文，不是研究环那份没有依据的草稿
+    const evidence = await registryStore.evidenceForSession(RESEARCH_SESSION_ID);
+    expect(evidence).toHaveLength(1);
+    expect(evidence[0].payload.quote).toBe('snippet-1');
   });
 });
 

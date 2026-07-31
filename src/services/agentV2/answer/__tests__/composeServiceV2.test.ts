@@ -93,4 +93,73 @@ describe('createComposeServiceV2', () => {
     });
     await expect(service.compose(input(), new AbortController().signal)).rejects.toThrow();
   });
+
+  // ── BEV-378 P0：逐字引文依据 ────────────────────────────────────────────
+  it('citationQuotes 被解析并透传', async () => {
+    const service = createComposeServiceV2({
+      complete: async () => chatResult(JSON.stringify({
+        answerDraft: '终稿 [[cite:src_1]]',
+        coverage: 'complete',
+        citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+      })),
+    });
+    const result = await service.compose(input(), new AbortController().signal);
+    expect(result.citationQuotes).toEqual([{ alias: 'src_1', quote: '引文原文一' }]);
+  });
+
+  it('citationQuotes 缺省不算格式错误，不触发重试（缺失由作答闸门判 quote_missing）', async () => {
+    let calls = 0;
+    const service = createComposeServiceV2({
+      complete: async () => {
+        calls += 1;
+        return chatResult(JSON.stringify({ answerDraft: '终稿 [[cite:src_1]]', coverage: 'complete' }));
+      },
+    });
+    const result = await service.compose(input(), new AbortController().signal);
+    expect(calls).toBe(1);
+    expect(result.citationQuotes).toBeUndefined();
+  });
+
+  it('citationQuotes 形状非法（条目缺 quote）→ 走格式重试', async () => {
+    let calls = 0;
+    const service = createComposeServiceV2({
+      complete: async () => {
+        calls += 1;
+        if (calls === 1) {
+          return chatResult(JSON.stringify({
+            answerDraft: '终稿 [[cite:src_1]]',
+            coverage: 'complete',
+            citationQuotes: [{ alias: 'src_1' }],
+          }));
+        }
+        return chatResult(JSON.stringify({
+          answerDraft: '终稿 [[cite:src_1]]',
+          coverage: 'complete',
+          citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+        }));
+      },
+    });
+    const result = await service.compose(input(), new AbortController().signal);
+    expect(calls).toBe(2);
+    expect(result.citationQuotes).toHaveLength(1);
+  });
+
+  it('系统提示词把「逐字复制」「保持原文语种」写成硬约束——这两条是验真能通过的前提', async () => {
+    let systemPrompt = '';
+    const service = createComposeServiceV2({
+      complete: async (messages) => {
+        systemPrompt = messages.find(m => m.role === 'system')?.content ?? '';
+        return chatResult(JSON.stringify({
+          answerDraft: '终稿 [[cite:src_1]]',
+          coverage: 'complete',
+          citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+        }));
+      },
+    });
+    await service.compose(input(), new AbortController().signal);
+    expect(systemPrompt).toContain('citationQuotes');
+    expect(systemPrompt).toContain('逐字复制');
+    expect(systemPrompt).toContain('原文语种');
+    expect(systemPrompt).toContain('一字不差');
+  });
 });
