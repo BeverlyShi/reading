@@ -3,7 +3,7 @@ import * as svc from '@/services/canvasService';
 import type { CanvasSlice, CanvasStore } from './types';
 
 type NodesSlice = Pick<CanvasStore,
-  | 'updateNodePosition' | 'updateNodeContent' | 'removeNode' | 'unforkNode' | 'restoreExcluded'>;
+  | 'updateNodePosition' | 'updateNodeContent' | 'patchNodeSections' | 'removeNode' | 'unforkNode' | 'restoreExcluded'>;
 
 export const createNodesSlice: CanvasSlice<NodesSlice> = (set, get) => ({
   updateNodePosition: async (nodeId, x, y, locked = true) => {
@@ -63,6 +63,21 @@ export const createNodesSlice: CanvasSlice<NodesSlice> = (set, get) => ({
         ...(clearRecent ? { recentClusterId: null } : {}),
       };
     });
+  },
+
+  // 第二段·卡片分支补积木：只写 detail_json，不碰 label/node_source/recentClusterId，不走 project fork
+  //（AI 补全不是用户编辑，不应在项目镜头下派生副本；已落地节点就地补内容）。
+  patchNodeSections: async (nodeId, sections) => {
+    const node = get().nodes.find(n => n.id === nodeId);
+    if (!node) { console.debug('[canvas] patchNodeSections：节点不存在，跳过', nodeId); return; }
+    if (node.nodeSource === 'user') { console.debug('[canvas] patchNodeSections：节点已被用户编辑，跳过', nodeId); return; }
+    if (node.detail?.sections?.length) { console.debug('[canvas] patchNodeSections：节点已有 sections，跳过', nodeId); return; }
+    const nextDetail = { ...node.detail, role: 'concept' as const, sections, summary: node.detail?.summary ?? '' };
+    // 先落库、再改内存：落位判定的 reload() 会全量重读覆盖内存，顺序不可颠倒
+    await svc.updateNodeDetailAuto(nodeId, nextDetail);
+    set(state => ({
+      nodes: state.nodes.map(n => (n.id === nodeId ? { ...n, detail: nextDetail } : n)),
+    }));
   },
 
   removeNode: async (nodeId) => {

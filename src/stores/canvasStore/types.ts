@@ -3,7 +3,7 @@
  * 从 canvasStore.ts 拆出，供主文件与各域切片共用。
  */
 import type { StateCreator } from 'zustand';
-import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, MergeSuggestion } from '@/services/canvasService';
+import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, MergeSuggestion, Section } from '@/services/canvasService';
 import type { Citation } from '@/services/aiChatService';
 
 export interface CanvasNotice {
@@ -125,6 +125,10 @@ export interface CanvasStore {
   updateNodePosition: (nodeId: string, x: number, y: number, locked?: boolean) => Promise<void>;
   /** 改节点内容（BEV-153 属性面板：标签/类型/摘要）：落库（置 node_source=user）+ 同步内存 */
   updateNodeContent: (nodeId: string, label: string, detail: CanvasNode['detail']) => Promise<void>;
+  /** 第二段·卡片分支补积木专用：把 AI 补全的 sections 写入已落地节点的 detail。
+   *  不置 node_source='user'、不清 recentClusterId、不走 project fork（AI 补全非用户编辑）。
+   *  节点不存在 / 已被用户编辑 / 已有 sections 时静默跳过（守卫见实现）。 */
+  patchNodeSections: (nodeId: string, sections: Section[]) => Promise<void>;
   /** 删单个节点（BEV-153）：连带删其端点边，落库 + 同步内存。项目镜头删引用节点=exclude 隐藏（BEV-172） */
   removeNode: (nodeId: string) => Promise<void>;
   /** 撤销 fork（BEV-172）：删项目副本 + 清 derive override + 还原研究边 → 恢复引用态。重读对齐内存 */

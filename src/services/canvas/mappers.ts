@@ -20,6 +20,7 @@ export interface ClusterRow {
   sort_key: number | null;
   loop_note: string | null;
   collapsed: number | null;
+  outline_json: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 export interface NodeRow {
@@ -48,6 +49,18 @@ export interface IslandRow {
 // 来源/端点 kind 的容错收敛：旧值或脏值一律回落到安全默认（'ai' / 'node'）
 const toEntitySource = (v: string | null): EntitySource => (v === 'user' ? 'user' : 'ai');
 const toEndpointKind = (v: string | null): EndpointKind => (v === 'cluster' ? 'cluster' : 'node');
+// 维度提纲容错解析：JSON 解析失败 / 不是数组 / 含非字符串项 / 空数组 → 一律回落 null，永不抛错
+//（与本文件其它容错收敛同纪律）。
+const parseOutline = (raw: string | null): string[] | null => {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.some(item => typeof item !== 'string')) return null;
+    return parsed.length ? parsed : null;
+  } catch {
+    return null;
+  }
+};
 
 export const toCluster = (r: ClusterRow): CanvasCluster => ({
   id: r.id, bookId: r.book_id, projectId: r.project_id,
@@ -62,6 +75,7 @@ export const toCluster = (r: ClusterRow): CanvasCluster => ({
   userEdited: !!r.user_edited,
   sortKey: r.sort_key ?? null,
   collapsed: !!r.collapsed,
+  outline: parseOutline(r.outline_json),
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 export const toIsland = (r: IslandRow): CanvasIsland => ({

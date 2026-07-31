@@ -1,5 +1,5 @@
 import { useCanvasStore } from '@/stores/canvasStore';
-import { type ExtractedCard } from '@/services/cardExtractService';
+import { type ExtractedCard, type ExtractedDimension } from '@/services/cardExtractService';
 import { setNodeSources } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
 import type { AIChatMessage } from '@/services/aiChatService';
@@ -52,7 +52,7 @@ async function snapshotAndRemoveStale(messageId: string): Promise<ClusterSnapsho
 // headline/loopNote/slot/orderIndex 停止写入（废弃不删列）。
 export async function landCard(
   message: AIChatMessage, card: ExtractedCard, anchor: Anchor | null, ctx: LandContext,
-): Promise<{ clusterId: string; replaced: ClusterSnapshot | null }> {
+): Promise<{ clusterId: string; nodeId: string; replaced: ClusterSnapshot | null }> {
   const { bookId, canvasScope } = ctx;
   const now = Date.now();
   const anchorIds = bookId
@@ -125,7 +125,7 @@ export async function landCard(
     });
   }
 
-  return { clusterId, replaced };
+  return { clusterId, nodeId, replaced };
 }
 
 // BEV-285 阶段3：多张结论卡作为「新增」落地（不做 landCard 的按消息覆盖）；范围内 AI 消息标记已提炼，锚点前移。
@@ -171,5 +171,62 @@ export async function landCards(
     }
     newIds.push(clusterId);
   }
+  return newIds;
+}
+
+/**
+ * 框架型第二段落盘：在框架头簇下建 N 个维度子簇（空簇，无节点）。
+ * 三条守卫（任一命中即静默返回 []）：父簇仍存在 / 父簇下尚无子簇（用户已手动加过维度则放弃，
+ * 用户编辑优先）/ 父簇 userEdited 为假。单个簇写入失败 catch 住继续，不中断整批
+ *（沿袭 snapshotAndRemoveStale 里删簇失败的口径）。
+ */
+export async function landFrameworkDimensions(
+  parentClusterId: string,
+  dims: ExtractedDimension[],
+): Promise<string[]> {
+  const st = useCanvasStore.getState();
+  const parent = st.clusters.find(c => c.id === parentClusterId);
+  if (!parent) return [];
+  if (st.clusters.some(c => c.parentClusterId === parentClusterId)) return [];
+  if (parent.userEdited) return [];
+
+  const now = Date.now();
+  const anchorIds = { bookId: parent.bookId, projectId: parent.projectId };
+  const newIds: string[] = [];
+  // addCluster 无条件把 pendingFocusClusterId 指向新簇（canvasStore.ts:77，不受 markRecent 管），
+  // 整批落完焦点会停在「最后一个维度」上——右栏当场跳去一个空维度，而用户看的是框架头。
+  // 故批前存、批后还原：维度是后台补进来的，不该抢焦点。
+  const focusBefore = st.pendingFocusClusterId;
+  for (let i = 0; i < dims.length; i++) {
+    const dim = dims[i];
+    const cluster: CanvasCluster = {
+      id: crypto.randomUUID(),
+      ...anchorIds,
+      sourceBookId: parent.sourceBookId,
+      sourceMessageId: parent.sourceMessageId,
+      sourceQuote: null,
+      title: dim.title,
+      outline: dim.items.length ? dim.items : null,
+      headline: null, // 本期不写：刚建出的维度下面什么都没讨论过，写任何「总判断」都是臆造
+      archetype: 'card',
+      loopNote: null,
+      clusterSource: 'ai',
+      parentClusterId,
+      islandId: null,
+      sortKey: i, // 顺序锁定：框架是一条认知路径，顺序本身有含义
+      positionX: 0, positionY: 0, positionLocked: false,
+      createdAt: now,
+    };
+    try {
+      // markRecent:false —— 「新」标属于框架头，不属于维度；且 recentClusterId 每变一次
+      // 都会让 useCanvasExtract 把 extractUndo 置空（:71-73），整批落完撤销令牌就没了。
+      await useCanvasStore.getState().addCluster(cluster, [], [], { markRecent: false });
+      newIds.push(cluster.id);
+    } catch (err) {
+      console.error('[canvas] 维度簇写入失败:', err);
+      // 继续，不中断整批
+    }
+  }
+  useCanvasStore.setState({ pendingFocusClusterId: focusBefore });
   return newIds;
 }
