@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { extractCard, extractCards, isEmptyCard, type ExtractedCard } from '@/services/cardExtractService';
+import {
+  extractCardLead, extractCardBlocks, extractFrameworkDimensions, extractCards,
+  type ExtractedCard,
+} from '@/services/cardExtractService';
 import { embedQuery, getSiliconflowKey } from '@/services/embeddingService';
 import { regroupIslands as regroupIslandsSvc } from '@/services/islandGroupingService';
 import { messageClusterHasUserEdits, loadSummarizedMessageIds } from '@/services/canvasService';
@@ -9,8 +12,9 @@ import { useCanvasStore } from '@/stores/canvasStore';
 import type { AIChatMessage, BookContext } from '@/services/aiChatService';
 import type { Anchor, ExtractUndo, SummarizeUndo } from '../types';
 import { TOPIC_SHIFT_SIM, cosineSim, precedingQuestion } from '../chatUtils';
-import { landCard as landCardSvc, landCards as landCardsSvc } from '../landing';
+import { landCard as landCardSvc, landCards as landCardsSvc, landFrameworkDimensions } from '../landing';
 import { placeCandidateCluster as placeCandidateClusterSvc, type PlaceOptions } from '../placement';
+import { runTwoStageExtract, type TwoStageDeps } from '../extractFlow';
 
 /**
  * 「对话 → 画布」落卡域（从 ChatPanel 外提，行为零改动）：提炼即落地、落位四态判定、
@@ -74,11 +78,11 @@ export function useCanvasExtract(deps: {
 
   // ── BEV-174：提炼即落地——落卡纯逻辑在 landing.ts；这里的适配器只负责应用 React state ──
   const landCard = useCallback(async (message: AIChatMessage, card: ExtractedCard, anchor: Anchor | null) => {
-    const { clusterId, replaced } = await landCardSvc(message, card, anchor, { bookId: bookCtx.bookId, canvasScope });
+    const { clusterId, nodeId, replaced } = await landCardSvc(message, card, anchor, { bookId: bookCtx.bookId, canvasScope });
     setExtractedIds(prev => new Set(prev).add(message.id));
     setExtractUndo({ messageId: message.id, newClusterId: clusterId, replaced });
     setSummarizeUndo(null);
-    return clusterId;
+    return { clusterId, nodeId };
   }, [bookCtx.bookId, canvasScope]);
 
   const landCards = useCallback(async (cards: ExtractedCard[], scope: AIChatMessage[]) => {
@@ -99,37 +103,60 @@ export function useCanvasExtract(deps: {
     [bookId, canvasScope, patchUndo],
   );
 
-  // 提炼入口：直接抽取并落地（同一时间只允许一条），全程在来源回答的状态行展示进度
+  const patchNodeSections = useCanvasStore(s => s.patchNodeSections);
+
+  // 提炼入口：两段式（BEV-368 阶段 2b）——第一段（结论）落地即解除阻塞，第二段（积木/维度）
+  // 在后台补内容。编排细节（含「落位判定必须晚于第二段」的时序纪律）在 extractFlow.ts，
+  // 这里只做薄接线：把 hook 内既有的落卡/落位/store 动作包成 TwoStageDeps 注入。
   const handleExtract = useCallback(async (message: AIChatMessage) => {
     if (landingMessageId) return;
     setExtractNotice(null);
     setLandingMessageId(message.id);
     const anchor = anchorByMessageRef.current.get(message.id) ?? null;
-    try {
-      // 簇主题提炼：把「该回答的前一条用户提问 + 回答」一起喂模型，多产出一句 title
-      const question = precedingQuestion(messagesRef.current, message.id);
-      // BEV-368：逻辑图退役，单条提炼恒走结论卡。
-      const card = await extractCard(message.content, bookCtx, question);
-      if (isEmptyCard(card)) {
+    // 簇主题提炼：把「该回答的前一条用户提问 + 回答」一起喂模型，多产出一句 title
+    const question = precedingQuestion(messagesRef.current, message.id);
+    const deps: TwoStageDeps = {
+      extractLead: (content, q) => extractCardLead(content, bookCtx, q),
+      extractBlocks: (content, q, lead) => extractCardBlocks(content, bookCtx, q, lead),
+      extractDims: (content, q, lead) => extractFrameworkDimensions(content, bookCtx, q, lead),
+      landCard: (card) => landCard(message, card, anchor),
+      patchNodeSections,
+      landDimensions: landFrameworkDimensions,
+      // 顶部「正在识别重复…」状态条由 beginDedup/endDedup 计数驱动——endDedup/unmarkPlacing
+      // 挂在这里（落位判定真正跑完之后），而不是 onStage2End，因为落位判定本身也算在
+      // 「识别中」这段时长里（见 onStage2Start 里的 begin/mark）。
+      place: (clusterId, mode) =>
+        placeCandidateCluster(message.id, clusterId, undefined, { mode })
+          .catch(e => console.warn('[ChatPanel] 落位判定失败（不影响提炼）:', e))
+          .finally(() => { endDedup(); unmarkPlacing(clusterId); })
+          .then(() => {}),
+      onLanded: () => {
+        // 第一段落地成功：阻塞在此解除，不等第二段——本方案的核心收益。
+        setLandingMessageId(null);
+      },
+      onEmpty: () => {
         setExtractNotice({ messageId: message.id, text: '本条回复未找到可提炼的内容' });
-        return;
-      }
-      const newClusterId = await landCard(message, card, anchor);
-      // BEV-277：候选乐观落地后异步跑落位判定（same/child/parallel/independent），不挡提炼。
-      // 顶部「正在识别重复…」状态条由 beginDedup/endDedup 计数驱动；
-      // markPlacing 让群岛模式下该簇卡片显示「识别中」loading（精确到簇），落地/出错即取消。
-      beginDedup();
-      markPlacing(newClusterId);
-      void placeCandidateCluster(message.id, newClusterId)
-        .catch(e => console.warn('[ChatPanel] 落位判定失败（不影响提炼）:', e))
-        .finally(() => { endDedup(); unmarkPlacing(newClusterId); });
+        setLandingMessageId(null); // onLanded 不会被调用，须在这里释放
+      },
+      // BEV-277：markPlacing 现在须覆盖「第二段 + 落位判定」整段（不只是落位那一小段）。
+      onStage2Start: (clusterId) => {
+        beginDedup();
+        markPlacing(clusterId);
+      },
+      onStage2End: () => {}, // 骨架三态是阶段 3 的事，本期空实现
+      onStage2Failed: (nodeId, err) => {
+        console.warn('[ChatPanel] 第二段补全失败（不影响已落地的卡片主体）:', nodeId, err);
+      },
+    };
+    try {
+      await runTwoStageExtract(message.content, question, deps);
     } catch (err) {
+      // 第一段（extractLead / landCard）失败：onLanded 未被调用，须在这里释放
       console.error('[ChatPanel] 提炼失败:', err);
       setExtractNotice({ messageId: message.id, text: `提炼失败，请重试${err instanceof Error ? `（${err.message}）` : ''}` });
-    } finally {
       setLandingMessageId(null);
     }
-  }, [landingMessageId, bookCtx, canvasScope, landCard, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster, anchorByMessageRef, messagesRef]);
+  }, [landingMessageId, bookCtx, landCard, patchNodeSections, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster, anchorByMessageRef, messagesRef]);
 
   // BEV-285 阶段3/4：总结核心——按 mode 圈定 scope → 多卡 → 落地 + 逐张进岛。供头部按钮与 agent 工具共用。
   // 持久「已总结边界」：当前对话里已作为某簇来源的 AI 消息 id。直接查 DB（不读画布 store）——

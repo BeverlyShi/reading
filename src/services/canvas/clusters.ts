@@ -28,13 +28,20 @@ export async function insertCluster(
   await execWithRetry(
     db,
     `INSERT INTO canvas_clusters
-       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, headline, archetype, loop_note, parent_cluster_id, island_id, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, book_id, project_id, source_book_id, source_message_id, source_quote, title, cluster_source, headline, archetype, loop_note, parent_cluster_id, island_id, outline_json, sort_key, position_x, position_y, position_locked, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [cluster.id, cluster.bookId, cluster.projectId, cluster.sourceBookId, cluster.sourceMessageId, cluster.sourceQuote,
      cluster.title, cluster.clusterSource, cluster.headline ?? null, cluster.archetype ?? null, cluster.loopNote ?? null, cluster.parentClusterId,
      // island_id：新簇恒 null（待分组/落位后再挂岛）；撤销还原快照簇时携带原岛 id，岛仍在即复链回原岛
      //（岛已被空岛回收则链悬空，useIslandLayout 对悬空 island_id 安全降级为未分组，待重新分组时收编）。
      cluster.islandId ?? null,
+     cluster.outline?.length ? JSON.stringify(cluster.outline) : null,
+     // sort_key：原先漏在 INSERT 之外（只有 updateClusterSortKey 这条 UPDATE 会写）。
+     // 建簇时给不了序 → 同一批建的簇 created_at 全相同，canvasTree 的
+     // orderKey = sortKey ?? createdAt 退化成平局，顺序不确定（框架维度必须锁序）。
+     // 顺带修好一个存量隐患：撤销还原快照簇时 sortKey 也一直在丢，还原后岛内次序会变。
+     // 存量调用方一律不传 sortKey → 写 null，与改前完全一致。
+     cluster.sortKey ?? null,
      cluster.positionX, cluster.positionY, cluster.positionLocked ? 1 : 0, cluster.createdAt],
   );
   for (const n of nodes) {

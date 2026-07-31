@@ -24,6 +24,9 @@ export type LlmTaskName =
   | 'answerDirect'    // Agent V2 作答环 direct 路径（BEV-364：探测已判定无需查证的简单转述/对话，flash 足够）
 
   | 'cardExtract'     // 回复→树形结论卡（cardExtractService）
+  | 'cardExtractLead' // 提炼两段式第一段：定形态 + 出结论（BEV 两段式：短输出，
+                       // 与 cardExtract 共享前缀吃缓存）
+  | 'frameworkDims'   // 提炼两段式第二段·框架分支：抽维度（cardExtractService）
   | 'relation'        // 跨簇关系判定（canvasRelationService）
   | 'placement'       // 新簇落位（canvasPlacementService）
   | 'dedup'           // 卡片去重（canvasDedupService）
@@ -52,7 +55,14 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   answerComposer:  { provider: 'deepseek', model: FLASH },
   answerReviewer:  { provider: 'deepseek', model: FLASH },
   answerDirect:    { provider: 'deepseek', model: FLASH },
-  cardExtract:     { provider: 'deepseek', model: PRO },
+  // 提炼三段整体降档 FLASH（验收期实验）：两段式的收益主要来自结构（不等 blocks），
+  // 降档是叠加在结构收益上的第二个变量。若验收发现结论质量下滑（conclusion 变成主题词
+  // 复述而非完整判断句）、或形态判别失准，先把这三行改回 PRO 再排查其它。
+  // ⚠️ cardExtract 是共享任务名：多轮总结（extractCards，开 thinking）与 same_as 整合
+  // 重写（mergeCards）也走它，本次一并降档。要单独保留 merge 的档位需另立任务名。
+  cardExtract:     { provider: 'deepseek', model: FLASH },
+  cardExtractLead: { provider: 'deepseek', model: FLASH },
+  frameworkDims:   { provider: 'deepseek', model: FLASH },
   relation:        { provider: 'deepseek', model: PRO },
   placement:       { provider: 'deepseek', model: PRO },
   dedup:           { provider: 'deepseek', model: PRO },
@@ -67,3 +77,9 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
 
 /** 抽取层 max_tokens：富节点 sections 更长，由 4096 上调留足空间（沿自原 deepseekModels） */
 export const EXTRACT_MAX_TOKENS = 8192;
+
+/**
+ * 两段式第一段（cardExtractLead）的 max_tokens。不能更小：解析层允许 CONCLUSION_MAX=120 /
+ * SUMMARY_MAX=200 字，且 callModel 对 finishReason==='length' 是直接抛错而非降级，256 太贴脸。
+ */
+export const LEAD_MAX_TOKENS = 512;

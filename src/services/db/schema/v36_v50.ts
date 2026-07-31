@@ -799,4 +799,14 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       ALTER TABLE mm_book_status ADD COLUMN language_backfilled INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    // v60: 提炼框架型分支——维度簇的二级提纲清单。
+    // 提纲是维度的「结构属性」而非内容，故落簇的新列而不是塞进某个节点的 detail
+    //（后者会破坏「维度模式由 hasChildren 派生」的判据）。
+    // 纯 ALTER ADD COLUMN（沿用 v57/v58/v59 口径）：存量行 NULL，读出按「无提纲」处理。
+    version: 60,
+    sql: `
+      ALTER TABLE canvas_clusters ADD COLUMN outline_json TEXT;
+    `,
+  },
 ];

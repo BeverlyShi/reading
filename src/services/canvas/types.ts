@@ -152,6 +152,9 @@ export interface CanvasCluster {
   sortKey?: number | null;
   /** BEV-305：树折叠态（岛内多级簇）；true=折叠、false=展开；仅顶层簇有子簇时有意义。 */
   collapsed?: boolean;
+  /** 维度簇的二级提纲清单（框架型提炼产物）；null = 不是维度簇 / 无提纲。
+   *  只读展示，本期不可编辑。 */
+  outline?: string[] | null;
   createdAt: number;
 }
 

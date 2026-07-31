@@ -142,6 +142,24 @@ export async function updateNode(nodeId: string, label: string, detail: NodeDeta
 }
 
 /**
+ * AI 补全专用的 detail 写回：只写 detail_json，**不碰 label、不碰 node_source**。
+ * 与 updateNode 的区别是刻意的——updateNode 把 node_source='user' 写死在 SQL 里，
+ * 第二段补全若复用它会把卡标成「用户编辑过」，导致：
+ *   (a) messageClusterHasUserEdits 误报 → 用户下次点提炼被弹假的「会覆盖你的修改」；
+ *   (b) 补全自身的 nodeSource==='user' 守卫自毒，后续写入全被自己挡掉。
+ * 命名对齐仓库已有的「AI 写、不算用户编辑」约定（updateClusterCardAuto）。
+ */
+export async function updateNodeDetailAuto(nodeId: string, detail: NodeDetail | null): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_nodes SET detail_json = ? WHERE id = ?`,
+    [serializeNodeDetail(detail), nodeId],
+  );
+}
+
+/**
  * 删除单个节点：先删「以该节点为端点」的边（kind=node），再删节点本身。
  * 簇连线（kind=cluster）端点是簇 id，与节点删除无关、不受影响。
  */
