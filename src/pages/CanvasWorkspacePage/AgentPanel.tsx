@@ -75,10 +75,12 @@ export function AgentPanel({
         style={{ width: agentOpen ? clampAgentWidth(agentWidth) : 0 }}
       >
         <div style={{ width: clampAgentWidth(agentWidth) }} className="h-full flex flex-col">
-          {chatBook ? (
-            <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={canvasScope} researchScope={researchScope} onJumpToCitation={onJumpToCitation} />
+          {chatBook || researchScope ? (
+            // 空主题（无成员书）也照常开对话：researchScope 在，会话锚在项目上，
+            // Agent 走 search_web / 通用知识作答，导入引导降级进 ChatPanel 空状态。
+            <ChatPanel initialContext={null} book={chatBook} currentChapter="" canvasScope={canvasScope} researchScope={researchScope} onJumpToCitation={onJumpToCitation} onImport={onImport} />
           ) : (
-            // BEV-240：无成员书时的「有 agent 在等你」引导态——第一人称 + 一个明确动作（去导入）。
+            // 既无书也无主题（单书镜头下书还没就位）：保留 BEV-240 的「去导入」引导态。
             <div className="flex-1 flex flex-col items-center justify-center px-7 text-center gap-4">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
                 <Sparkles className="h-6 w-6" />

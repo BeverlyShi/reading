@@ -132,6 +132,8 @@ export function injectCitationMarkers(body: string, citations: Citation[] | unde
 /** 输入框占位：随研究范围切换口径；无 scope（ReaderPage 单书）保持旧文案零回归。 */
 export function chatPlaceholder(scope?: ResearchScope): string {
   if (!scope) return '向本书提问...';
+  // 空主题：还没有素材可检索，先当作普通对话（Agent 需要外部事实时会自己联网）
+  if (scope.books.length === 0) return `聊聊「${scope.topicName}」...`;
   if (scope.focusBookId) {
     const focus = scope.books.find(b => b.id === scope.focusBookId);
     if (focus) return `向《${focus.title}》提问...`;

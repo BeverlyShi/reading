@@ -164,11 +164,13 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
     [openBookId, allBooks, memberBooks],
   );
   // 研究范围（喂给对话 Agent 做情境感知）：主题名 + 全部成员书 + 正在读哪本。
-  // 无 projectId 或 memberBooks 为空（单书镜头 / 项目未就位）→ 不给 scope，Agent 走单书旧行为。
+  // 无 projectId（单书镜头）→ 不给 scope，Agent 走单书旧行为。
   // 一期检索仍锁 chatBook 单本；scope 只影响 prompt 的情境感知与多书作答规矩。
   // BEV-368：projectId 是会话键（conversationKeyFor）的派生依据——两入口共用同一会话全靠它。
+  // 空主题（books 为空）同样给 scope：右侧照常开对话，Agent 靠 search_web / 通用知识作答，
+  // 会话键从进入工作台起就恒为 project:xxx，不会因为「导入第一本书」而换键丢历史。
   const researchScope = useMemo<ResearchScope | undefined>(() => {
-    if (!projectId || memberBooks.length === 0) return undefined;
+    if (!projectId) return undefined;
     return {
       topicName: project?.name ?? chatBook?.title ?? '',
       projectId,

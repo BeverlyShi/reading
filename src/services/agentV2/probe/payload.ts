@@ -29,6 +29,11 @@ function focusBlock(context: ProbeContext): unknown {
     currentChapter: focus.currentChapter,
     currentTopic: focus.currentTopic,
     mentionedResources: focus.mentionedResources,
+    // 空主题（主题在、成员书为空）：不说破的话，模型会照着「主题工作台=有书可查」的
+    // 常识去排 search_books，撞上 source_unavailable 白烧一轮。如实告知没有可检索的书。
+    ...(focus.currentTopic && focus.mentionedResources?.length === 0
+      ? { note: '当前主题下还没有任何书籍或文章，本轮没有可检索的书内资源；需要外部事实时用 search_web，否则直接作答。' }
+      : {}),
   };
   // 焦点为空时显式说明，不能只是省略键——省略会让模型脑补一本"当前书"，
   // 而这类幻觉在 confidence: 'high' 下最难查。
