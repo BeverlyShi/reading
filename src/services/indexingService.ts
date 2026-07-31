@@ -300,6 +300,14 @@ export async function settleIndexing(bookId: string): Promise<void> {
   // 重入防护：ensureBooksIndexed 会先 await ensureBookIndexed（内部已触发一次收尾）、
   // 随后自己再触发一次。若不拦，第二次的 runBackfill 会与第一次仍在跑的注释并发，
   // 抢在注释落库前以裸文本嵌入——正是本次要消除的双重嵌入。
+  // 该书正在重分块时一律不收尾。runPhase1 开头的重入保护是**静默 return** 的，调用方
+  // 无从区分"被拦下"与"真跑完"，于是会读到上一轮遗留的 phase1Done=true 并触发本函数——
+  // 结果是收尾链与仍在写库的重建并发：backfill_chunk_fts 的写事务撞 write_chapter_phase1
+  // 报 "database is locked"，annotateOneChapter 的 db.select 同样撞锁导致整章计 fail，
+  // 最后 runBackfill 把一本几乎没注释的书用裸文本嵌完并标 done（2026-07-31 实测复现：
+  // 339 段只成 2 段）。真正在跑 runPhase1 的那条链路会在自己 await 结束后触发收尾，
+  // 这里直接放弃即可，不会漏。
+  if (phase1Running.has(bookId)) return;
   if (settlingBooks.has(bookId)) return;
   settlingBooks.add(bookId);
   try {

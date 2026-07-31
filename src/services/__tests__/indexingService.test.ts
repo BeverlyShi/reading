@@ -171,6 +171,32 @@ describe('settleIndexing — 注释先行，backfill 收尾', () => {
     await vi.waitFor(() => expect(mocks.backfillBookEmbeddingsMock).toHaveBeenCalled());
   });
 
+  it('该书正在重分块时不收尾（避免与写库并发撞 database is locked）', async () => {
+    // 2026-07-31 实测复现：画布页已在跑 runPhase1，阅读器再触发 ensureBookIndexed，
+    // runPhase1 的重入保护静默 return，调用方读到上一轮遗留的 phase1Done=true 便触发
+    // 收尾链，与仍在写库的重建并发 → backfill_chunk_fts 与 annotateOneChapter 的
+    // db.select 双双撞锁 → 339 段只成 2 段，随后被裸文本嵌完并标 done。
+    let releasePhase1: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { releasePhase1 = resolve; });
+    mocks.annotateChapterUnitsMock.mockImplementation(async () => { await gate; });
+    mocks.getMmBookStatusMock.mockResolvedValue({
+      phase1Done: true, embeddingStatus: 'pending', embeddingModel: null,
+    });
+    mocks.hasDeepseekKeyMock.mockResolvedValue(true);
+
+    // 第一条链路：占住 phase1（不 await，让它卡在 gate 上）
+    const first = runPhase1(BOOK);
+    await vi.waitFor(() => expect(mocks.annotateChapterUnitsMock).toHaveBeenCalled());
+
+    // 第二条链路：此时触发 ensureBookIndexed，绝不能开始收尾
+    await ensureBookIndexed(BOOK);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mocks.annotateBookChunksMock).not.toHaveBeenCalled();
+
+    releasePhase1();
+    await first;
+  });
+
   it('chunk_fts 补齐先于注释执行（不被数分钟的注释挡在后面）', async () => {
     // code review 回归：backfill_chunk_fts 原本是 runBackfill 的第一件事（code review #10
     // 特意前置），settleIndexing 把注释插在 runBackfill 之前后，老库的 BM25 通道会失效数

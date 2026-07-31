@@ -359,8 +359,11 @@ describe('annotateBookChunks', () => {
 
     const result = await annotateBookChunks(BOOK_ID);
 
-    // cc1 / cc3 成功各 1 条，cc2 整章计 fail（1 个 chunk）
-    expect(result).toEqual({ ok: 2, fail: 1 });
+    // cc1 / cc3 成功各 1 条；cc2 在准备阶段读库失败 → 返回全 0 且**不计 fail**。
+    // 不计 fail 是有意的：该章一个 LLM 调用都没发，chunk 仍是 context_text IS NULL，
+    // 下次触发原样重试。若计成 fail，调用方会误判"注释已尽力"，让 runBackfill 把它
+    // 当成"注释跳过"用裸文本嵌入并标 done，实测正是这条路径把 339 段打成只成 2 段。
+    expect(result).toEqual({ ok: 2, fail: 0 });
     // 成功的两章都已落库，说明拒绝章没有中断其余章
     expect(invokeMock).toHaveBeenCalledTimes(2);
     // 返回时全部章节已落定：此后不应再有新的 LLM 调用

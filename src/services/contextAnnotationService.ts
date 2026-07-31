@@ -147,21 +147,32 @@ async function annotateOneChapter(
 ): Promise<ChapterResult> {
   if (abortedBooks.has(bookId)) return ZERO_RESULT;
 
-  const db = await getDb();
+  // 准备阶段（取章题 + 拼章全文）的 DB 读单独兜住：这些读会与并发写库竞争，实测撞到过
+  // "database is locked"。此前未包 try/catch，一次瞬时锁冲突就让整章计 fail、进而被
+  // runBackfill 用裸文本嵌入并标 done。这里失败直接返回全 0 且**不计 fail**——本章
+  // 一个 LLM 调用都还没发，chunk 仍是 context_text IS NULL，下次触发会原样重试。
+  let systemMessage: string;
+  let db: Awaited<ReturnType<typeof getDb>>;
+  try {
+    db = await getDb();
 
-  const chapterTitleRows = await db.select<Array<{ chapter_title: string | null }>>(
-    `SELECT chapter_title FROM chapter_chunks WHERE id = $1`,
-    [chapterChunkId],
-  );
-  const chapterTitle = chapterTitleRows[0]?.chapter_title ?? null;
+    const chapterTitleRows = await db.select<Array<{ chapter_title: string | null }>>(
+      `SELECT chapter_title FROM chapter_chunks WHERE id = $1`,
+      [chapterChunkId],
+    );
+    const chapterTitle = chapterTitleRows[0]?.chapter_title ?? null;
 
-  // 章全文取全部 paragraph_chunks（含已注释的），而非仅待注释部分
-  const allChunkRows = await db.select<Array<{ text: string }>>(
-    `SELECT text FROM paragraph_chunks WHERE chapter_chunk_id = $1 ORDER BY seq`,
-    [chapterChunkId],
-  );
-  const chapterFullText = allChunkRows.map((r) => r.text).join('\n\n');
-  const systemMessage = buildChapterSystemMessage(bookTitle, chapterTitle, chapterFullText);
+    // 章全文取全部 paragraph_chunks（含已注释的），而非仅待注释部分
+    const allChunkRows = await db.select<Array<{ text: string }>>(
+      `SELECT text FROM paragraph_chunks WHERE chapter_chunk_id = $1 ORDER BY seq`,
+      [chapterChunkId],
+    );
+    const chapterFullText = allChunkRows.map((r) => r.text).join('\n\n');
+    systemMessage = buildChapterSystemMessage(bookTitle, chapterTitle, chapterFullText);
+  } catch (e) {
+    console.warn(`[annotate] 章 ${chapterChunkId} 准备阶段读库失败，本轮跳过（下次重试）:`, e);
+    return ZERO_RESULT;
+  }
 
   // 章内逐 chunk 串行（前缀缓存 + 限速）
   const items: ChunkContextItem[] = [];
