@@ -18,7 +18,8 @@ import { useCanvasExtract } from './hooks/useCanvasExtract';
  */
 export function useChatPanel(props: {
   initialContext: string | null;
-  book: Book;
+  /** 空主题（无成员书）下缺席——此时会话与画布都锚在项目上，见 bookCtx / canvasScope */
+  book?: Book;
   currentChapter: string;
   canvasScope?: CanvasScope;
   /** 研究范围（多书主题情境）：喂给对话 Agent 做情境感知；缺省 = 单书旧行为 */
@@ -41,13 +42,16 @@ export function useChatPanel(props: {
   // BEV-141：删除本次对话的二次确认弹窗
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
+  // 空主题下无锚点书：bookId 留空串，会话键与焦点冻结都改由 scope.projectId 承担
+  //（conversationKeyFor 有 scope 就不看 bookId；focusFor 有 scope 时本就不冻结 currentBook）。
+  const bookId = book?.id ?? '';
   const bookCtx = useMemo<BookContext>(() => ({
-    bookId: book.id,
-    title: book.title,
-    author: book.author ?? '',
+    bookId,
+    title: book?.title ?? '',
+    author: book?.author ?? '',
     currentChapter,
     scope: researchScope,
-  }), [book.id, book.title, book.author, currentChapter, researchScope]);
+  }), [bookId, book?.title, book?.author, currentChapter, researchScope]);
 
   // BEV-368：统一会话键——ChatPanel 历史层与 agentV2 记忆层共用，不再各自按 book.id 拼键
   const convKey = useMemo(() => conversationKeyFor(bookCtx), [bookCtx]);
@@ -58,7 +62,7 @@ export function useChatPanel(props: {
   const consumeFollowup = useCanvasStore(s => s.consumeFollowup);
 
   // ── 组合域 hook：extract → stream → scroll ──
-  const extract = useCanvasExtract({ book, bookCtx, canvasScope, messagesRef, anchorByMessageRef, runSummarizeRef });
+  const extract = useCanvasExtract({ bookId, bookCtx, canvasScope, messagesRef, anchorByMessageRef, runSummarizeRef });
 
   const stream = useChatStream({
     initialContext, bookCtx,
@@ -83,8 +87,8 @@ export function useChatPanel(props: {
   // 载入画布数据（提炼后入库的簇）。BEV-190：主壳传入 project 镜头时载项目范围，不劫持回 book
   useEffect(() => {
     if (canvasScope) void loadScope(canvasScope);
-    else loadCanvas(book.id);
-  }, [book.id, canvasScope, loadCanvas, loadScope]);
+    else if (bookId) loadCanvas(bookId);
+  }, [bookId, canvasScope, loadCanvas, loadScope]);
 
   // S5 BEV-132：响应画布节点「深入追问」→ 设为当前锚点（ChatInput 据此显示 chip 并聚焦）
   useEffect(() => {

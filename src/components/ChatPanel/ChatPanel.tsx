@@ -16,7 +16,8 @@ import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 
 interface ChatPanelProps {
   initialContext: string | null;
-  book: Book;
+  /** 对话锚点书。空主题工作台下缺席（此时 researchScope 必须在，会话锚项目） */
+  book?: Book;
   currentChapter: string;
   /**
    * 画布范围（BEV-190）：画布主壳/嵌入阅读面板传 project 镜头——载入与提炼落库都锚项目，
@@ -27,9 +28,11 @@ interface ChatPanelProps {
   researchScope?: ResearchScope;
   /** BEV-155：点击回答里的原文引用角标 / 来源列表项 → 跳转并高亮对应原文片段 */
   onJumpToCitation?: (citation: Citation) => void;
+  /** 空主题空状态里的「去导入内容」入口；缺省则不渲染该按钮 */
+  onImport?: () => void;
 }
 
-export function ChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope, onJumpToCitation }: ChatPanelProps) {
+export function ChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope, onJumpToCitation, onImport }: ChatPanelProps) {
   const {
     messages, hasMessages, awaitingFirstToken, summaryBoundaryId, isLoading, isSearching,
     anchorByMessageRef, followAnchor, setFollowAnchor,
@@ -91,7 +94,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
       <div className="relative flex-1 min-h-0 flex flex-col">
       <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto min-h-0 px-4 py-3">
         {!hasMessages && !isLoading ? (
-          <ChatEmptyState scope={researchScope} onAsk={handleSend} />
+          <ChatEmptyState scope={researchScope} onAsk={handleSend} onImport={onImport} />
         ) : (
           <div className="flex flex-col gap-3">
             {messages.map(msg => (

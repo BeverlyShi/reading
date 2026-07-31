@@ -6,7 +6,6 @@ import { regroupIslands as regroupIslandsSvc } from '@/services/islandGroupingSe
 import { messageClusterHasUserEdits, loadSummarizedMessageIds } from '@/services/canvasService';
 import type { CanvasScope } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
-import type { Book } from '@/types/book';
 import type { AIChatMessage, BookContext } from '@/services/aiChatService';
 import type { Anchor, ExtractUndo, SummarizeUndo } from '../types';
 import { TOPIC_SHIFT_SIM, cosineSim, precedingQuestion } from '../chatUtils';
@@ -19,14 +18,15 @@ import { placeCandidateCluster as placeCandidateClusterSvc, type PlaceOptions } 
  * landingMessageId，本是同一内聚域，故合并一个 hook。
  */
 export function useCanvasExtract(deps: {
-  book: Book;
+  /** 锚点书 id；空主题（无成员书）下为空串，此时镜头一律走 canvasScope（project） */
+  bookId: string;
   bookCtx: BookContext;
   canvasScope?: CanvasScope;
   messagesRef: React.MutableRefObject<AIChatMessage[]>;
   anchorByMessageRef: React.MutableRefObject<Map<string, Anchor>>;
   runSummarizeRef: React.MutableRefObject<((m: 'since_last' | 'all') => Promise<{ count: number; titles: string[] }>) | null>;
 }) {
-  const { book, bookCtx, canvasScope, messagesRef, anchorByMessageRef, runSummarizeRef } = deps;
+  const { bookId, bookCtx, canvasScope, messagesRef, anchorByMessageRef, runSummarizeRef } = deps;
 
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const loadScope = useCanvasStore(s => s.loadScope);
@@ -64,7 +64,7 @@ export function useCanvasExtract(deps: {
     setExtractedIds(new Set());
     setExtractNotice(null);
     setPendingReextract(null);
-  }, [book.id]);
+  }, [bookId]);
 
   // BEV-174：撤销令牌与画布「新」标同生命周期——store 一旦清掉/改变 recentClusterId
   //（用户编辑了新簇 / 切书 / 下一次提炼覆盖），「撤销此次」随之失效，状态行回到常态。
@@ -95,8 +95,8 @@ export function useCanvasExtract(deps: {
 
   const placeCandidateCluster = useCallback(
     (messageId: string, candidateId: string, siblingIds?: Set<string>, opts?: PlaceOptions) =>
-      placeCandidateClusterSvc(messageId, candidateId, { bookId: book.id, canvasScope, patchUndo }, siblingIds, opts),
-    [book.id, canvasScope, patchUndo],
+      placeCandidateClusterSvc(messageId, candidateId, { bookId, canvasScope, patchUndo }, siblingIds, opts),
+    [bookId, canvasScope, patchUndo],
   );
 
   // 提炼入口：直接抽取并落地（同一时间只允许一条），全程在来源回答的状态行展示进度
@@ -181,9 +181,12 @@ export function useCanvasExtract(deps: {
     endDedup();
     // 同批簇互不合并（各自独立成簇）后，按语义把它们整体分到岛——复用「整理」逻辑：
     // 逻辑相关的簇归同一个岛、不相干的分开，且尊重用户 pin/改名过的岛。这是本轮唯一一次 reload。
-    const canvasScopeResolved: CanvasScope = canvasScope ?? { kind: 'book', id: book.id };
-    await regroupIslandsSvc(canvasScopeResolved).catch(e => console.warn('[ChatPanel] 总结后整体分岛失败:', e));
-    if (canvasScope) await loadScope(canvasScope); else await loadCanvas(book.id);
+    // 空主题下 canvasScope 恒为 project；只有单书镜头才回落书锚，两者都没有就无从分岛
+    const canvasScopeResolved: CanvasScope | null = canvasScope ?? (bookId ? { kind: 'book', id: bookId } : null);
+    if (canvasScopeResolved) {
+      await regroupIslandsSvc(canvasScopeResolved).catch(e => console.warn('[ChatPanel] 总结后整体分岛失败:', e));
+    }
+    if (canvasScope) await loadScope(canvasScope); else if (bookId) await loadCanvas(bookId);
     if (ids.length > 0) {
       toast(`已总结为 ${ids.length} 张结论卡`, {
         position: 'top-center',
@@ -195,7 +198,7 @@ export function useCanvasExtract(deps: {
       });
     }
     return { count: ids.length, titles: cards.map(c => (c.title || c.conclusion).trim()).filter(Boolean) };
-  }, [summarizedMsgIds, bookCtx, landCards, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster, canvasScope, book.id, loadScope, loadCanvas, messagesRef]);
+  }, [summarizedMsgIds, bookCtx, landCards, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster, canvasScope, bookId, loadScope, loadCanvas, messagesRef]);
   runSummarizeRef.current = runSummarize;
 
   // 头部「总结讨论」按钮：总结「自上次以来」；成功 toast（带撤销）已移入 runSummarize，避免双弹
@@ -295,13 +298,13 @@ export function useCanvasExtract(deps: {
       }
       // 4) 回退「已提炼」标记 + reload
       setExtractedIds(prev => { const next = new Set(prev); for (const id of token.messageIds) next.delete(id); return next; });
-      if (canvasScope) await loadScope(canvasScope); else await loadCanvas(book.id);
+      if (canvasScope) await loadScope(canvasScope); else if (bookId) await loadCanvas(bookId);
       toast('已撤销本次总结', { position: 'top-center' });
     } catch (err) {
       console.error('[ChatPanel] 撤销总结失败:', err);
       toast(`撤销失败，请重试${err instanceof Error ? `（${err.message}）` : ''}`);
     }
-  }, [summarizeUndo, removeCluster, addCluster, deleteIsland, canvasScope, book.id, loadScope, loadCanvas]);
+  }, [summarizeUndo, removeCluster, addCluster, deleteIsland, canvasScope, bookId, loadScope, loadCanvas]);
   handleUndoSummarizeRef.current = handleUndoSummarize;
 
   // BEV-285 阶段5：话题切换检测——embed 当前用户消息与上一条比余弦；骤降 + 有未总结讨论 → 建议提炼。

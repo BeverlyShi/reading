@@ -67,7 +67,9 @@ export async function landCard(
   const cluster: CanvasCluster = {
     id: clusterId,
     ...anchorIds,
-    sourceBookId: bookId,
+    // 空主题（无锚点书）落卡：来源书写 null 而非空串——canvasTree 的分组键走 ?? 链，
+    // 空串不是 nullish，会分出一个 id 为空的幽灵来源组，而不是回落综合区。
+    sourceBookId: bookId || null,
     sourceMessageId: message.id,
     sourceQuote: message.content.slice(0, 500),
     title: card.title.trim() || null,
@@ -149,7 +151,7 @@ export async function landCards(
     const clusterId = crypto.randomUUID();
     const cluster: CanvasCluster = {
       id: clusterId, ...anchorIds,
-      sourceBookId: bookId, sourceMessageId: lastAiId, sourceQuote: null,
+      sourceBookId: bookId || null, sourceMessageId: lastAiId, sourceQuote: null,
       // BEV-297：headline/loopNote 停写、archetype 恒哨兵 'card'（同 landCard 口径）
       title: card.title.trim() || null, headline: null, archetype: 'card',
       loopNote: null,
