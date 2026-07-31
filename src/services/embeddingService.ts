@@ -37,12 +37,15 @@ export const EMBEDDING_API_MODEL = 'BAAI/bge-m3';
  * 模型名，只用于 chunk_embeddings.model 落库与 indexingService 的存量重建判据。
  * 换分块/换上下文注释策略时递增后缀，驱动全存量书重分块+重嵌入。
  *
- * @ctx2（章节定位缺失需求）：EPUB 的 chapter_chunks.chapter_title 此前一直为空，
- * 上下文注释的 prompt 里填的是「未命名章节」，模型只能自行臆测章节定位——实测同一章
- * 内出现两个不同章名、且把引言误标成"第一章"。现已从 TOC 补齐真实章名，存量注释里的
- * 章节定位属于脏数据，必须连同向量一起重建，故递增版本号触发全量重跑。
+ * 章节定位缺失需求：曾一度升到 @ctx2 以驱动存量书全量重建（EPUB 章节名此前一直为空，
+ * 旧注释里的章节定位是模型臆测的脏数据）。后按产品决策**回退到 @ctx1**——存量书不重跑，
+ * 只有新导入的书走新链路（补章名 + 钉死开头格式的注释）。
+ *
+ * 代价是明确的：存量书的 context_text 仍带着臆测出来的章节定位（实测有把引言误标成
+ * "第一章"的情况），继续参与检索。哪天决定清账，把这里升到 @ctx2 即可触发全量重建，
+ * 无需另写脚本。单本重跑可用 devtools 的 __rechunkBook(bookId)。
  */
-export const EMBEDDING_MODEL = 'BAAI/bge-m3@ctx2';
+export const EMBEDDING_MODEL = 'BAAI/bge-m3@ctx1';
 export const EMBEDDING_DIM = 1024;
 
 /**

@@ -66,14 +66,30 @@ interface ChunkContextItem {
   contextText: string;
 }
 
-/** 组装某章的 system 消息：书名 + 章题 + 全文（>30000 字截断）+ 任务说明。同章逐字节一致。 */
+/**
+ * 组装某章的 system 消息：书名 + 章题 + 全文（>30000 字截断）+ 任务说明。同章逐字节一致。
+ *
+ * 开头格式为什么要钉死：原先只要求「开头以『本段出自《书名》…』定位」，章节怎么写全靠
+ * 模型发挥。实测同一章内混用「第5章」与「第五章」（中段几章接近 50/50），引号样式也不
+ * 统一。向量侧无所谓（bge-m3 认得二者等价），但 **FTS/BM25 是字面匹配**：用户问「第五章
+ * 讲了什么」只能命中写中文数字的那一半，问「第5章」只命中另一半——章节定位这条检索通路
+ * 的召回直接被砍半，正是本次改动要建立的能力。
+ *
+ * 现在 chapter_title 已从 TOC 补齐，是确定的字符串，故要求原样照抄：既消除歧义，又把
+ * 真实章名文本（用户实际会搜的词，如 "Hormones"）确定性地写进三路索引。
+ * 无章题时（PDF/文章无结构、EPUB 无 TOC）退回原来的宽松措辞，不强行编造章节标签。
+ */
 function buildChapterSystemMessage(bookTitle: string, chapterTitle: string | null, chapterFullText: string): string {
   let text = chapterFullText;
   if (text.length > CHAPTER_TEXT_MAX_CHARS) {
     text = `${text.slice(0, CHAPTER_TEXT_MAX_CHARS)}（章节过长已截断）`;
   }
   const titleForDisplay = chapterTitle || '未命名章节';
-  return `以下是《${bookTitle}》章节「${titleForDisplay}」的全文：\n\n${text}\n\n你的任务：用户会给出上述章节中的一个片段，请用 50-100 字说明该片段在本章中的位置与讨论内容，并消解片段内的关键指代（如"他""这个方案"具体指什么）。开头以「本段出自《${bookTitle}》…」定位。只输出说明文字，不要任何前后缀。`;
+  const task = `你的任务：用户会给出上述章节中的一个片段，请用 50-100 字说明该片段在本章中的位置与讨论内容，并消解片段内的关键指代（如"他""这个方案"具体指什么）。`;
+  const opening = chapterTitle
+    ? `开头必须逐字写成：本段出自《${bookTitle}》「${chapterTitle}」，\n章节名原样照抄，不得改写成「第五章」「第5章」「Chapter 5」等任何其他形式，不得翻译、缩写或省略。\n其后接位置与内容说明。`
+    : `开头以「本段出自《${bookTitle}》…」定位。`;
+  return `以下是《${bookTitle}》章节「${titleForDisplay}」的全文：\n\n${text}\n\n${task}\n\n${opening}只输出说明文字，不要任何前后缀。`;
 }
 
 /** 生成单条 chunk 的定位上下文；输出为空或异常超长视为失败，返回 null。 */

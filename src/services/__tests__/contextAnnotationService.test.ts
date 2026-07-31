@@ -119,6 +119,10 @@ describe('annotateBookChunks', () => {
     expect(systemMsg1).toBe(systemMsg2);
     expect(systemMsg1).toContain('测试书');
     expect(systemMsg1).toContain('第一章');
+    // 开头格式必须钉死为「原样照抄章名」：否则模型会在同一章内混用「第5章」/「第五章」，
+    // 而 BM25 是字面匹配，章节定位型提问的召回会被砍半（实测中段几章接近 50/50）。
+    expect(systemMsg1).toContain('开头必须逐字写成：本段出自《测试书》「第一章」，');
+    expect(systemMsg1).toContain('原样照抄');
 
     // user 消息各自为对应 chunk 原文
     expect(chatCompleteMock.mock.calls[0][1][1].content).toBe('第一段正文');
@@ -363,5 +367,18 @@ describe('annotateBookChunks', () => {
     const callsAtReturn = chatCompleteMock.mock.calls.length;
     await new Promise((r) => setTimeout(r, 10));
     expect(chatCompleteMock.mock.calls.length).toBe(callsAtReturn);
+  });
+
+  it('无章题时退回宽松措辞，不强行编造章节标签', async () => {
+    routeSelect([{ id: 'p1', chapter_chunk_id: CHAPTER_ID, text: '正文', seq: 0 }], ['正文'], null);
+    chatCompleteMock.mockResolvedValue(chatResult('本段出自《测试书》…'));
+
+    await annotateBookChunks(BOOK_ID);
+
+    const systemMsg = chatCompleteMock.mock.calls[0][1][0].content;
+    expect(systemMsg).toContain('开头以「本段出自《测试书》…」定位。');
+    expect(systemMsg).not.toContain('原样照抄');
+    // 未命名章节只出现在"章节全文"抬头里，不进开头格式要求
+    expect(systemMsg).not.toContain('「未命名章节」，\n章节名原样照抄');
   });
 });
