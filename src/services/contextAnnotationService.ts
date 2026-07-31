@@ -6,21 +6,43 @@
  * 落库后三路索引（embedding/FTS/rerank，见 semanticSearchService / embeddingService）
  * 统一以 `context_text + text` 参与检索，展示/引用仍只用原 text（不动 UI 消费点）。
  *
- * 门控：仅由主题工作台入口（ensureBooksIndexed）后台触发，导入路径的单书兜底
- * （ensureBookIndexed）不挂——避免拖慢导入体验，注释是可延后的增强项。
+ * 门控：由 ensureBookIndexed（导入/阅读器单书入口，分块完成后立即触发）与
+ * ensureBooksIndexed（主题工作台批量入口，作补漏）共同触发；两处均不 await，
+ * 失败静默，不阻塞调用方。
  *
  * DeepSeek 前缀缓存：同一章节内逐 chunk 调用共享同一份 system 消息（书名+章题+
  * 整章全文，逐字节一致），DeepSeek 按 token 前缀自动命中缓存——只有 user 消息
- * （单个 chunk 文本）变化，同章后续调用成本骤降。这正是本模块坚持「章间串行、
- * 章内逐 chunk 串行」而非并发/乱序调用的原因：并发会打乱前缀连续性，抵消缓存收益。
+ * （单个 chunk 文本）变化，同章后续调用成本骤降。这正是本模块坚持「章内逐 chunk
+ * 严格串行」而非并发/乱序调用的原因：并发会打乱前缀连续性，抵消缓存收益。
+ *
+ * 章间调度：不同章的前置内容完全不同，本来就不共享缓存，因此章间走全局并发池
+ * （ANNOTATE_CHAPTER_CONCURRENCY，模块级单例，跨书共享同一预算），只调度"章"，
+ * 章内仍逐 chunk 串行。
  */
 
 import { invoke } from '@tauri-apps/api/core';
 import { getDb } from './db';
-import { getSiliconflowKey, embedChapterChunks } from './embeddingService';
+import { getSiliconflowKey, embedChapterChunks, createLimiter } from './embeddingService';
 import { chatComplete } from './llm/llmClient';
 import { NoApiKeyError } from './llm/types';
 import type { ParagraphChunk } from '../types/mindmap';
+
+/**
+ * 全局章节标注并发上限：同时有几"章"在跑标注。
+ * 章内仍逐 chunk 串行（前缀缓存前提，见文件头注释），此值只调度"章"。
+ * 与 EMBED_CONCURRENCY 对齐——每章标注完立刻重嵌入该章，设得比向量侧高只会堵在下游。
+ * 模块级单例：跨书共享同一预算，避免批量导入时 N 本书 × N 章并发。
+ */
+export const ANNOTATE_CHAPTER_CONCURRENCY = 3;
+const annotateLimiter = createLimiter(ANNOTATE_CHAPTER_CONCURRENCY);
+
+/**
+ * 某本书在本轮标注中遇到 NoApiKeyError 时记入此集合：并发下第一个抛出的章不能靠
+ * Promise.all 的 reject 中止其余已在跑的章（reject 只会让 await 处提前抛错，
+ * 但其他章的请求已经发出去了）。其余章在开跑/继续前检查此集合，命中就放弃、
+ * 不写库，模拟原串行版「遇 NoApiKeyError 整体中止」的效果。
+ */
+const abortedBooks = new Set<string>();
 
 /** 单条注释输出的合理长度上限：明显超出（异常输出，如模型跑题长篇大论）视为失败，跳过落库。 */
 const MAX_CONTEXT_LEN = 500;
@@ -44,14 +66,30 @@ interface ChunkContextItem {
   contextText: string;
 }
 
-/** 组装某章的 system 消息：书名 + 章题 + 全文（>30000 字截断）+ 任务说明。同章逐字节一致。 */
+/**
+ * 组装某章的 system 消息：书名 + 章题 + 全文（>30000 字截断）+ 任务说明。同章逐字节一致。
+ *
+ * 开头格式为什么要钉死：原先只要求「开头以『本段出自《书名》…』定位」，章节怎么写全靠
+ * 模型发挥。实测同一章内混用「第5章」与「第五章」（中段几章接近 50/50），引号样式也不
+ * 统一。向量侧无所谓（bge-m3 认得二者等价），但 **FTS/BM25 是字面匹配**：用户问「第五章
+ * 讲了什么」只能命中写中文数字的那一半，问「第5章」只命中另一半——章节定位这条检索通路
+ * 的召回直接被砍半，正是本次改动要建立的能力。
+ *
+ * 现在 chapter_title 已从 TOC 补齐，是确定的字符串，故要求原样照抄：既消除歧义，又把
+ * 真实章名文本（用户实际会搜的词，如 "Hormones"）确定性地写进三路索引。
+ * 无章题时（PDF/文章无结构、EPUB 无 TOC）退回原来的宽松措辞，不强行编造章节标签。
+ */
 function buildChapterSystemMessage(bookTitle: string, chapterTitle: string | null, chapterFullText: string): string {
   let text = chapterFullText;
   if (text.length > CHAPTER_TEXT_MAX_CHARS) {
     text = `${text.slice(0, CHAPTER_TEXT_MAX_CHARS)}（章节过长已截断）`;
   }
   const titleForDisplay = chapterTitle || '未命名章节';
-  return `以下是《${bookTitle}》章节「${titleForDisplay}」的全文：\n\n${text}\n\n你的任务：用户会给出上述章节中的一个片段，请用 50-100 字说明该片段在本章中的位置与讨论内容，并消解片段内的关键指代（如"他""这个方案"具体指什么）。开头以「本段出自《${bookTitle}》…」定位。只输出说明文字，不要任何前后缀。`;
+  const task = `你的任务：用户会给出上述章节中的一个片段，请用 50-100 字说明该片段在本章中的位置与讨论内容，并消解片段内的关键指代（如"他""这个方案"具体指什么）。`;
+  const opening = chapterTitle
+    ? `开头必须逐字写成：本段出自《${bookTitle}》「${chapterTitle}」，\n章节名原样照抄，不得改写成「第五章」「第5章」「Chapter 5」等任何其他形式，不得翻译、缩写或省略。\n其后接位置与内容说明。`
+    : `开头以「本段出自《${bookTitle}》…」定位。`;
+  return `以下是《${bookTitle}》章节「${titleForDisplay}」的全文：\n\n${text}\n\n${task}\n\n${opening}只输出说明文字，不要任何前后缀。`;
 }
 
 /** 生成单条 chunk 的定位上下文；输出为空或异常超长视为失败，返回 null。 */
@@ -83,9 +121,123 @@ function rowToParagraphChunk(r: Record<string, unknown>): ParagraphChunk {
   };
 }
 
+interface ChapterResult {
+  ok: number;
+  fail: number;
+  embedOk: number;
+  embedFail: number;
+}
+
+const ZERO_RESULT: ChapterResult = { ok: 0, fail: 0, embedOk: 0, embedFail: 0 };
+
 /**
- * 为一本书补齐缺失的 context_text（按章串行处理，章内逐 chunk 串行以命中前缀缓存）。
- * 每章注释完成后立即重嵌入该章全部 chunk（含此前已注释的），使向量与新拼接文本同步。
+ * 处理单章的完整流程：标注 → 写库 → 重嵌入，作为一个整体任务放进并发池。
+ * 章内逐 chunk 严格串行（前缀缓存前提）。
+ *
+ * NoApiKeyError 不向外抛出（并发下 Promise.all 的 reject 无法阻止其他章已发出的
+ * 请求）：内部捕获后把 bookId 记入 abortedBooks，返回全 0；其余章在每个 chunk
+ * 开跑前检查该集合，命中即放弃、不写库。
+ */
+async function annotateOneChapter(
+  bookId: string,
+  bookTitle: string,
+  chapterChunkId: string,
+  chunksToAnnotate: PendingChunkRow[],
+  embedKey: string,
+): Promise<ChapterResult> {
+  if (abortedBooks.has(bookId)) return ZERO_RESULT;
+
+  // 准备阶段（取章题 + 拼章全文）的 DB 读单独兜住：这些读会与并发写库竞争，实测撞到过
+  // "database is locked"。此前未包 try/catch，一次瞬时锁冲突就让整章计 fail、进而被
+  // runBackfill 用裸文本嵌入并标 done。这里失败直接返回全 0 且**不计 fail**——本章
+  // 一个 LLM 调用都还没发，chunk 仍是 context_text IS NULL，下次触发会原样重试。
+  let systemMessage: string;
+  let db: Awaited<ReturnType<typeof getDb>>;
+  try {
+    db = await getDb();
+
+    const chapterTitleRows = await db.select<Array<{ chapter_title: string | null }>>(
+      `SELECT chapter_title FROM chapter_chunks WHERE id = $1`,
+      [chapterChunkId],
+    );
+    const chapterTitle = chapterTitleRows[0]?.chapter_title ?? null;
+
+    // 章全文取全部 paragraph_chunks（含已注释的），而非仅待注释部分
+    const allChunkRows = await db.select<Array<{ text: string }>>(
+      `SELECT text FROM paragraph_chunks WHERE chapter_chunk_id = $1 ORDER BY seq`,
+      [chapterChunkId],
+    );
+    const chapterFullText = allChunkRows.map((r) => r.text).join('\n\n');
+    systemMessage = buildChapterSystemMessage(bookTitle, chapterTitle, chapterFullText);
+  } catch (e) {
+    console.warn(`[annotate] 章 ${chapterChunkId} 准备阶段读库失败，本轮跳过（下次重试）:`, e);
+    return ZERO_RESULT;
+  }
+
+  // 章内逐 chunk 串行（前缀缓存 + 限速）
+  const items: ChunkContextItem[] = [];
+  let chapterFail = 0;
+  for (const chunk of chunksToAnnotate) {
+    if (abortedBooks.has(bookId)) return ZERO_RESULT; // 另一章已触发无 key 中止，放弃、不写库
+    try {
+      const contextText = await annotateOneChunk(systemMessage, chunk.text);
+      if (contextText === null) {
+        chapterFail++;
+        continue;
+      }
+      items.push({ chunkId: chunk.id, bookId, contextText });
+    } catch (e) {
+      if (e instanceof NoApiKeyError) {
+        abortedBooks.add(bookId);
+        return ZERO_RESULT; // 无 key：本章已收集的 items 作废，不写库
+      }
+      console.warn(`[annotate] chunk ${chunk.id} 注释失败:`, e);
+      chapterFail++;
+    }
+  }
+
+  if (abortedBooks.has(bookId)) return ZERO_RESULT;
+
+  if (items.length === 0) {
+    // 该章所有待注释 chunk 均失败：无新内容可写，跳过重嵌入
+    return { ok: 0, fail: chapterFail, embedOk: 0, embedFail: 0 };
+  }
+
+  try {
+    await invoke('update_chunk_contexts_batch', { items });
+  } catch (e) {
+    console.warn(`[annotate] 章 ${chapterChunkId} 批量写库失败:`, e);
+    return { ok: 0, fail: items.length + chapterFail, embedOk: 0, embedFail: 0 };
+  }
+
+  let embedOk = 0;
+  let embedFail = 0;
+  // 落库成功，立即重嵌入该章：取全部 chunk（含刚写入的新 context_text）
+  if (embedKey) {
+    const freshRows = await db.select<Record<string, unknown>[]>(
+      `SELECT id, book_id, chapter_chunk_id, text, char_count, cfi_start, cfi_end, seq, context_text
+         FROM paragraph_chunks WHERE chapter_chunk_id = $1 ORDER BY seq`,
+      [chapterChunkId],
+    );
+    try {
+      const embedCounters = await embedChapterChunks(freshRows.map(rowToParagraphChunk), embedKey);
+      embedOk = embedCounters.ok;
+      embedFail = embedCounters.fail;
+      if (embedCounters.fail > 0) {
+        console.warn(`[annotate] 章 ${chapterChunkId} 重嵌入部分失败：成功 ${embedCounters.ok} / 失败 ${embedCounters.fail} 个 chunk`);
+      }
+    } catch (e) {
+      console.warn(`[annotate] 章 ${chapterChunkId} 重嵌入异常（后续可由 backfill 补齐）:`, e);
+    }
+  }
+
+  return { ok: items.length, fail: chapterFail, embedOk, embedFail };
+}
+
+/**
+ * 为一本书补齐缺失的 context_text。章间走全局并发池（ANNOTATE_CHAPTER_CONCURRENCY），
+ * 章内逐 chunk 串行以命中前缀缓存。每章注释完成后立即重嵌入该章全部 chunk
+ * （含此前已注释的），使向量与新拼接文本同步。
  *
  * @returns null：已有同书任务在跑，或未配置 DeepSeek key（整体静默跳过，不写库）；
  *          否则返回累计 { ok, fail } 计数（无待注释 chunk 时为 { ok: 0, fail: 0 }）。
@@ -93,6 +245,7 @@ function rowToParagraphChunk(r: Record<string, unknown>): ParagraphChunk {
 export async function annotateBookChunks(bookId: string): Promise<{ ok: number; fail: number } | null> {
   if (annotatingBooks.has(bookId)) return null;
   annotatingBooks.add(bookId);
+  abortedBooks.delete(bookId); // 重置上一轮可能残留的中止标记
 
   try {
     const db = await getDb();
@@ -127,78 +280,44 @@ export async function annotateBookChunks(bookId: string): Promise<{ ok: number; 
     if (!embedKey) {
       console.info(`[annotate] book=${bookId} 无 siliconflow key，本次仅写注释不重嵌入`);
     }
+
+    // 章间并发（全局池），章内仍逐 chunk 串行（annotateOneChapter 内部保证）。
+    //
+    // 必须用 allSettled 而非 all：annotateOneChapter 内的 getDb / db.select 未逐一包
+    // try/catch，任一拒绝若让 Promise.all 立即拒绝，本函数会提前走 catch → finally
+    // 释放 annotatingBooks，而其余章节仍在并发池里跑、继续写库和重嵌入。锁提前释放后
+    // 用户一进主题工作台就能触发第二轮标注，对同一批尚未落库的 chunk 重复发起 LLM
+    // 调用（重复付费，两轮结果互相覆盖）。allSettled 保证所有章节落定后才释放锁。
+    const entries = [...groups];
+    const settled = await Promise.allSettled(
+      entries.map(([chapterChunkId, chunks]) =>
+        annotateLimiter(() =>
+          annotateOneChapter(bookId, bookTitle, chapterChunkId, chunks, embedKey),
+        ),
+      ),
+    );
+    const results: ChapterResult[] = settled.map((s, i) => {
+      if (s.status === 'fulfilled') return s.value;
+      const [chapterChunkId, chunks] = entries[i];
+      console.warn(`[annotate] 章 ${chapterChunkId} 任务异常（整章计 fail）:`, s.reason);
+      return { ok: 0, fail: chunks.length, embedOk: 0, embedFail: 0 };
+    });
+
+    if (abortedBooks.has(bookId)) {
+      abortedBooks.delete(bookId);
+      console.info(`[annotate] book=${bookId} 未配置 DeepSeek key，已跳过上下文注释`);
+      return null;
+    }
+
     let totalOk = 0;
     let totalFail = 0;
     let embedOk = 0;
     let embedFail = 0;
-
-    // 章间串行
-    for (const [chapterChunkId, chunksToAnnotate] of groups) {
-      const chapterTitleRows = await db.select<Array<{ chapter_title: string | null }>>(
-        `SELECT chapter_title FROM chapter_chunks WHERE id = $1`,
-        [chapterChunkId],
-      );
-      const chapterTitle = chapterTitleRows[0]?.chapter_title ?? null;
-
-      // 章全文取全部 paragraph_chunks（含已注释的），而非仅待注释部分
-      const allChunkRows = await db.select<Array<{ text: string }>>(
-        `SELECT text FROM paragraph_chunks WHERE chapter_chunk_id = $1 ORDER BY seq`,
-        [chapterChunkId],
-      );
-      const chapterFullText = allChunkRows.map((r) => r.text).join('\n\n');
-      const systemMessage = buildChapterSystemMessage(bookTitle, chapterTitle, chapterFullText);
-
-      // 章内逐 chunk 串行（前缀缓存 + 限速）
-      const items: ChunkContextItem[] = [];
-      let chapterFail = 0;
-      for (const chunk of chunksToAnnotate) {
-        try {
-          const contextText = await annotateOneChunk(systemMessage, chunk.text);
-          if (contextText === null) {
-            chapterFail++;
-            continue;
-          }
-          items.push({ chunkId: chunk.id, bookId, contextText });
-        } catch (e) {
-          if (e instanceof NoApiKeyError) throw e; // 无 key：整体静默中止，不写库
-          console.warn(`[annotate] chunk ${chunk.id} 注释失败:`, e);
-          chapterFail++;
-        }
-      }
-
-      if (items.length > 0) {
-        try {
-          await invoke('update_chunk_contexts_batch', { items });
-          totalOk += items.length;
-        } catch (e) {
-          console.warn(`[annotate] 章 ${chapterChunkId} 批量写库失败:`, e);
-          totalFail += items.length + chapterFail;
-          continue; // 该章全部计 fail，跳过重嵌入，继续下一章
-        }
-        totalFail += chapterFail;
-
-        // 落库成功，立即重嵌入该章：取全部 chunk（含刚写入的新 context_text）
-        if (embedKey) {
-          const freshRows = await db.select<Record<string, unknown>[]>(
-            `SELECT id, book_id, chapter_chunk_id, text, char_count, cfi_start, cfi_end, seq, context_text
-               FROM paragraph_chunks WHERE chapter_chunk_id = $1 ORDER BY seq`,
-            [chapterChunkId],
-          );
-          try {
-            const embedCounters = await embedChapterChunks(freshRows.map(rowToParagraphChunk), embedKey);
-            embedOk += embedCounters.ok;
-            embedFail += embedCounters.fail;
-            if (embedCounters.fail > 0) {
-              console.warn(`[annotate] 章 ${chapterChunkId} 重嵌入部分失败：成功 ${embedCounters.ok} / 失败 ${embedCounters.fail} 个 chunk`);
-            }
-          } catch (e) {
-            console.warn(`[annotate] 章 ${chapterChunkId} 重嵌入异常（后续可由 backfill 补齐）:`, e);
-          }
-        }
-      } else {
-        // 该章所有待注释 chunk 均失败：无新内容可写，跳过重嵌入
-        totalFail += chapterFail;
-      }
+    for (const r of results) {
+      totalOk += r.ok;
+      totalFail += r.fail;
+      embedOk += r.embedOk;
+      embedFail += r.embedFail;
     }
 
     if (totalFail > 0) {
@@ -221,5 +340,6 @@ export async function annotateBookChunks(bookId: string): Promise<{ ok: number; 
     return null;
   } finally {
     annotatingBooks.delete(bookId);
+    abortedBooks.delete(bookId);
   }
 }

@@ -33,9 +33,17 @@ export function requireEmbeddingProxyUrl(): string {
 export const EMBEDDING_API_MODEL = 'BAAI/bge-m3';
 /**
  * 落库/状态比对用的模型版本标记（BEV-377 第三步）：chunk 向量化文本已拼入
- * context_text，语义与纯 bge-m3 向量不同，需可区分——`@ctx1` 后缀非真实 API
+ * context_text，语义与纯 bge-m3 向量不同，需可区分——`@ctxN` 后缀非真实 API
  * 模型名，只用于 chunk_embeddings.model 落库与 indexingService 的存量重建判据。
  * 换分块/换上下文注释策略时递增后缀，驱动全存量书重分块+重嵌入。
+ *
+ * 章节定位缺失需求：曾一度升到 @ctx2 以驱动存量书全量重建（EPUB 章节名此前一直为空，
+ * 旧注释里的章节定位是模型臆测的脏数据）。后按产品决策**回退到 @ctx1**——存量书不重跑，
+ * 只有新导入的书走新链路（补章名 + 钉死开头格式的注释）。
+ *
+ * 代价是明确的：存量书的 context_text 仍带着臆测出来的章节定位（实测有把引言误标成
+ * "第一章"的情况），继续参与检索。哪天决定清账，把这里升到 @ctx2 即可触发全量重建，
+ * 无需另写脚本。单本重跑可用 devtools 的 __rechunkBook(bookId)。
  */
 export const EMBEDDING_MODEL = 'BAAI/bge-m3@ctx1';
 export const EMBEDDING_DIM = 1024;
@@ -203,6 +211,9 @@ export interface EmbedCounters {
   fail: number;
 }
 
+/** createLimiter 返回的调度函数类型 */
+export type Limiter = <T>(task: () => Promise<T>) => Promise<T>;
+
 /** 简易并发限流器：同时在跑的任务不超过 max，其余排队（FIFO） */
 export function createLimiter(max: number) {
   let active = 0;
@@ -286,17 +297,28 @@ export interface EmbeddingMounter {
 }
 
 /**
+ * 全局向量化并发预算：所有挂载器默认共享同一条 FIFO 队列。
+ *
+ * 原先每次 createEmbeddingMounter 都新建一个 limiter，于是 N 个并发调用方
+ * （批量导入时多本书各自 runPhase1、主题工作台里多本书各自 runBackfill）
+ * 各开 EMBED_CONCURRENCY 条通道，实际打向 embedding 代理的并发是
+ * N × EMBED_CONCURRENCY——10 本书就是 30 个并发批请求，稳定触发 429。
+ * 改为模块级单例后，无论多少调用方，全局始终只有 EMBED_CONCURRENCY 条在飞。
+ */
+const globalEmbedLimiter: Limiter = createLimiter(EMBED_CONCURRENCY);
+
+/**
  * 创建向量化挂载器，封装并发池 + promise 收集 + 计数。
  * 调用方（runPhase1）只需在每章落库后 mountChapter，最后 finish 汇总。
  *
- * @param apiKey      siliconflow key；空串表示未配置，所有 mountChapter 静默跳过
- * @param concurrency 跨章节并发上限
+ * @param apiKey siliconflow key；空串表示未配置，所有 mountChapter 静默跳过
+ * @param limit  并发调度器，默认走全局预算 globalEmbedLimiter；仅在需要独立预算的
+ *               场景（如单测）才传入自建 limiter
  */
 export function createEmbeddingMounter(
   apiKey: string,
-  concurrency: number = EMBED_CONCURRENCY,
+  limit: Limiter = globalEmbedLimiter,
 ): EmbeddingMounter {
-  const limit = createLimiter(concurrency);
   const promises: Promise<void>[] = [];
   const counters: EmbedCounters = { ok: 0, fail: 0 };
 

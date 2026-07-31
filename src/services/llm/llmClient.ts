@@ -52,6 +52,29 @@ const KEY_SOURCES: Record<string, { keychainProvider: string; legacySettingsKey?
   deepseek: { keychainProvider: 'deepseek', legacySettingsKey: 'deepseek_api_key' },
 };
 
+/**
+ * 探测某服务商的 Key 是否已配置（不抛异常，供调用方做分支决策）。
+ * 与 prepare 共用同一份 KEY_SOURCES 口径，避免"探测说有、实际调用抛 NoApiKeyError"的分叉。
+ * 未知 provider 一律返回 false。
+ */
+export async function hasProviderKey(provider: string): Promise<boolean> {
+  const src = KEY_SOURCES[provider];
+  if (!src) return false;
+  try {
+    return !!(await getKeychainKey(src.keychainProvider, src.legacySettingsKey));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * DeepSeek Key 是否已配置。indexingService 据此决定是否跳过裸嵌入
+ * （有 key → 上下文注释会跑，其章级重嵌入承担唯一一次向量化）。
+ */
+export function hasDeepseekKey(): Promise<boolean> {
+  return hasProviderKey('deepseek');
+}
+
 interface Prepared { adapter: ProviderAdapter; model: string; apiKey: string }
 
 async function prepare(task: LlmTaskName, opts: ChatOptions): Promise<Prepared> {

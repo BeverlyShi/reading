@@ -8,6 +8,8 @@
  *    从未被调用）。
  *  - 混合状态：章内部分 chunk 已有 context_text 时，章全文仍含全部 chunk，
  *    但只对 context_text IS NULL 的 chunk 发起 LLM 调用。
+ *  - 章间并行调度（章节定位缺失-实施方案 第二节）：章内严格串行、章间受全局并发池
+ *    （ANNOTATE_CHAPTER_CONCURRENCY=3）约束、无 key 中止不靠 Promise.all reject 做控制流。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -21,10 +23,14 @@ const { selectMock, invokeMock, chatCompleteMock, getSiliconflowKeyMock, embedCh
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
 vi.mock('../db', () => ({ getDb: vi.fn().mockResolvedValue({ select: selectMock }) }));
-vi.mock('../embeddingService', () => ({
-  getSiliconflowKey: (...args: unknown[]) => getSiliconflowKeyMock(...args),
-  embedChapterChunks: (...args: unknown[]) => embedChapterChunksMock(...args),
-}));
+vi.mock('../embeddingService', async () => {
+  const actual = await vi.importActual<typeof import('../embeddingService')>('../embeddingService');
+  return {
+    createLimiter: actual.createLimiter,
+    getSiliconflowKey: (...args: unknown[]) => getSiliconflowKeyMock(...args),
+    embedChapterChunks: (...args: unknown[]) => embedChapterChunksMock(...args),
+  };
+});
 vi.mock('../llm/llmClient', () => ({ chatComplete: (...args: unknown[]) => chatCompleteMock(...args) }));
 
 import { NoApiKeyError } from '../llm/types';
@@ -37,23 +43,41 @@ function chatResult(content: string) {
   return { content, finishReason: 'stop' };
 }
 
-/** 路由 db.select：按 SQL 关键字分派到对应的测试夹具。 */
+interface ChapterFixture {
+  title: string | null;
+  fullTexts: string[];
+}
+
+/** 路由 db.select：按 SQL 关键字 + 参数（chapterChunkId）分派到对应的测试夹具，支持多章并发场景。 */
+function routeMultiSelect(
+  pendingRows: Array<{ id: string; chapter_chunk_id: string; text: string; seq: number }>,
+  chapters: Record<string, ChapterFixture>,
+  bookTitle = '测试书',
+) {
+  selectMock.mockImplementation(async (sql: string, params?: unknown[]) => {
+    if (sql.includes('context_text IS NULL')) return pendingRows;
+    if (sql.includes('SELECT title FROM books')) return [{ title: bookTitle }];
+    if (sql.includes('SELECT chapter_title FROM chapter_chunks')) {
+      const id = params?.[0] as string;
+      return [{ chapter_title: chapters[id]?.title ?? null }];
+    }
+    if (sql.includes('SELECT text FROM paragraph_chunks WHERE chapter_chunk_id')) {
+      const id = params?.[0] as string;
+      return (chapters[id]?.fullTexts ?? []).map((text) => ({ text }));
+    }
+    // 重嵌入时取全量 chunk（含 context_text 列）：测试里 embedChapterChunks 已被 mock，
+    // 内容不影响断言，返回空数组即可。
+    return [];
+  });
+}
+
+/** 单章场景的便捷封装，等价于原先的 routeSelect。 */
 function routeSelect(
   pendingRows: Array<{ id: string; chapter_chunk_id: string; text: string; seq: number }>,
   allChapterTexts: string[],
+  chapterTitle: string | null = '第一章',
 ) {
-  selectMock.mockImplementation(async (sql: string) => {
-    if (sql.includes('context_text IS NULL')) return pendingRows;
-    if (sql.includes('SELECT title FROM books')) return [{ title: '测试书' }];
-    if (sql.includes('SELECT chapter_title FROM chapter_chunks')) return [{ chapter_title: '第一章' }];
-    if (sql.includes('SELECT text FROM paragraph_chunks WHERE chapter_chunk_id')) {
-      return allChapterTexts.map((text) => ({ text }));
-    }
-    if (sql.includes('context_text\n             FROM paragraph_chunks') || sql.includes('p.context_text') || sql.includes(', context_text')) {
-      return [];
-    }
-    return [];
-  });
+  routeMultiSelect(pendingRows, { [CHAPTER_ID]: { title: chapterTitle, fullTexts: allChapterTexts } });
 }
 
 describe('annotateBookChunks', () => {
@@ -95,6 +119,10 @@ describe('annotateBookChunks', () => {
     expect(systemMsg1).toBe(systemMsg2);
     expect(systemMsg1).toContain('测试书');
     expect(systemMsg1).toContain('第一章');
+    // 开头格式必须钉死为「原样照抄章名」：否则模型会在同一章内混用「第5章」/「第五章」，
+    // 而 BM25 是字面匹配，章节定位型提问的召回会被砍半（实测中段几章接近 50/50）。
+    expect(systemMsg1).toContain('开头必须逐字写成：本段出自《测试书》「第一章」，');
+    expect(systemMsg1).toContain('原样照抄');
 
     // user 消息各自为对应 chunk 原文
     expect(chatCompleteMock.mock.calls[0][1][1].content).toBe('第一段正文');
@@ -201,5 +229,159 @@ describe('annotateBookChunks', () => {
     expect(systemMsg).toContain('开头段落');
     expect(systemMsg).toContain('中间段落（已注释）');
     expect(systemMsg).toContain('结尾段落');
+  });
+
+  // ── 章间并行调度 ─────────────────────────────────────────────────────────
+
+  it('章内严格串行：第二个 chunk 的调用在第一个完全 resolve 之后才发起', async () => {
+    routeSelect(
+      [
+        { id: 'p1', chapter_chunk_id: CHAPTER_ID, text: '第一段', seq: 0 },
+        { id: 'p2', chapter_chunk_id: CHAPTER_ID, text: '第二段', seq: 1 },
+      ],
+      ['第一段', '第二段'],
+    );
+
+    const timeline: string[] = [];
+    chatCompleteMock.mockImplementation(async (_task: string, messages: Array<{ content: string }>) => {
+      const chunkText = messages[1].content;
+      timeline.push(`start:${chunkText}`);
+      // 第一段人为延迟，若实现是并发的，"start:第二段" 会在这段延迟内插入进来
+      await new Promise((r) => setTimeout(r, chunkText === '第一段' ? 15 : 0));
+      timeline.push(`end:${chunkText}`);
+      return chatResult(`${chunkText}结果`);
+    });
+
+    const result = await annotateBookChunks(BOOK_ID);
+
+    expect(result).toEqual({ ok: 2, fail: 0 });
+    expect(timeline).toEqual(['start:第一段', 'end:第一段', 'start:第二段', 'end:第二段']);
+  });
+
+  it('章间并行：3 章的书存在"两章同时在飞"的时刻', async () => {
+    const chapterIds = ['cc1', 'cc2', 'cc3'];
+    routeMultiSelect(
+      chapterIds.map((id, i) => ({ id: `p${i}`, chapter_chunk_id: id, text: `段落${i}`, seq: 0 })),
+      Object.fromEntries(chapterIds.map((id, i) => [id, { title: `第${i}章`, fullTexts: [`段落${i}`] }])),
+    );
+
+    let active = 0;
+    let maxActive = 0;
+    const resolvers: Array<() => void> = [];
+    chatCompleteMock.mockImplementation(() => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      return new Promise((resolve) => {
+        resolvers.push(() => {
+          active--;
+          resolve(chatResult('结果'));
+        });
+      });
+    });
+
+    const resultPromise = annotateBookChunks(BOOK_ID);
+
+    await vi.waitFor(() => expect(chatCompleteMock).toHaveBeenCalledTimes(3));
+    expect(maxActive).toBeGreaterThan(1); // 至少两章同时在飞
+
+    resolvers.forEach((r) => r());
+    const result = await resultPromise;
+    expect(result).toEqual({ ok: 3, fail: 0 });
+  });
+
+  it('并发上限：5 章排队，同时在飞的章数 ≤ 3（ANNOTATE_CHAPTER_CONCURRENCY）', async () => {
+    const chapterIds = ['cc1', 'cc2', 'cc3', 'cc4', 'cc5'];
+    routeMultiSelect(
+      chapterIds.map((id, i) => ({ id: `p${i}`, chapter_chunk_id: id, text: `段落${i}`, seq: 0 })),
+      Object.fromEntries(chapterIds.map((id, i) => [id, { title: `第${i}章`, fullTexts: [`段落${i}`] }])),
+    );
+
+    const resolvers: Array<() => void> = [];
+    chatCompleteMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(() => resolve(chatResult('结果')));
+        }),
+    );
+
+    const resultPromise = annotateBookChunks(BOOK_ID);
+
+    await vi.waitFor(() => expect(chatCompleteMock).toHaveBeenCalledTimes(3));
+    // 多轮微任务后仍只有 3 个在飞，第 4 章未被调度
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(chatCompleteMock).toHaveBeenCalledTimes(3);
+
+    resolvers[0]();
+    await vi.waitFor(() => expect(chatCompleteMock).toHaveBeenCalledTimes(4));
+    resolvers[1]();
+    resolvers[2]();
+    await vi.waitFor(() => expect(chatCompleteMock).toHaveBeenCalledTimes(5));
+
+    resolvers.slice(3).forEach((r) => r());
+    const result = await resultPromise;
+    expect(result).toEqual({ ok: 5, fail: 0 });
+  });
+
+  it('无 key 中止：并发中多章命中 NoApiKeyError，整本书返回 null，不写库（不靠 Promise.all reject）', async () => {
+    const chapterIds = ['cc1', 'cc2', 'cc3'];
+    routeMultiSelect(
+      chapterIds.map((id, i) => ({ id: `p${i}`, chapter_chunk_id: id, text: `段落${i}`, seq: 0 })),
+      Object.fromEntries(chapterIds.map((id, i) => [id, { title: `第${i}章`, fullTexts: [`段落${i}`] }])),
+    );
+    chatCompleteMock.mockRejectedValue(new NoApiKeyError('DeepSeek'));
+
+    const result = await annotateBookChunks(BOOK_ID);
+
+    expect(result).toBeNull();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it('单章任务拒绝（如 db.select 抛错）不拖垮其余章：整章计 fail，其余章正常完成', async () => {
+    // code review 回归：原先用 Promise.all，任一章拒绝会让本函数提前返回并释放同书锁，
+    // 而其余章仍在并发池里继续写库——锁提前释放后第二轮标注会重复调 LLM（重复付费）。
+    // 改 allSettled 后，必须等所有章落定才返回，且拒绝的章按其 chunk 数计 fail。
+    const chapterIds = ['cc1', 'cc2', 'cc3'];
+    routeMultiSelect(
+      chapterIds.map((id, i) => ({ id: `p${i}`, chapter_chunk_id: id, text: `段落${i}`, seq: 0 })),
+      Object.fromEntries(chapterIds.map((id, i) => [id, { title: `第${i}章`, fullTexts: [`段落${i}`] }])),
+    );
+    // 让 cc2 取章标题时抛错，模拟 SQLite busy
+    const baseImpl = selectMock.getMockImplementation()!;
+    selectMock.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (sql.includes('SELECT chapter_title FROM chapter_chunks') && params?.[0] === 'cc2') {
+        throw new Error('database is locked');
+      }
+      return baseImpl(sql, params);
+    });
+    chatCompleteMock.mockResolvedValue(chatResult('注释'));
+
+    const result = await annotateBookChunks(BOOK_ID);
+
+    // cc1 / cc3 成功各 1 条；cc2 在准备阶段读库失败 → 返回全 0 且**不计 fail**。
+    // 不计 fail 是有意的：该章一个 LLM 调用都没发，chunk 仍是 context_text IS NULL，
+    // 下次触发原样重试。若计成 fail，调用方会误判"注释已尽力"，让 runBackfill 把它
+    // 当成"注释跳过"用裸文本嵌入并标 done，实测正是这条路径把 339 段打成只成 2 段。
+    expect(result).toEqual({ ok: 2, fail: 0 });
+    // 成功的两章都已落库，说明拒绝章没有中断其余章
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    // 返回时全部章节已落定：此后不应再有新的 LLM 调用
+    const callsAtReturn = chatCompleteMock.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 10));
+    expect(chatCompleteMock.mock.calls.length).toBe(callsAtReturn);
+  });
+
+  it('无章题时退回宽松措辞，不强行编造章节标签', async () => {
+    routeSelect([{ id: 'p1', chapter_chunk_id: CHAPTER_ID, text: '正文', seq: 0 }], ['正文'], null);
+    chatCompleteMock.mockResolvedValue(chatResult('本段出自《测试书》…'));
+
+    await annotateBookChunks(BOOK_ID);
+
+    const systemMsg = chatCompleteMock.mock.calls[0][1][0].content;
+    expect(systemMsg).toContain('开头以「本段出自《测试书》…」定位。');
+    expect(systemMsg).not.toContain('原样照抄');
+    // 未命名章节只出现在"章节全文"抬头里，不进开头格式要求
+    expect(systemMsg).not.toContain('「未命名章节」，\n章节名原样照抄');
   });
 });

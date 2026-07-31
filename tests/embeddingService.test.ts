@@ -339,7 +339,10 @@ describe('createEmbeddingMounter', () => {
 
   it('多章并发向量化 → finish 汇总累计计数', async () => {
     echoEmbeddings();
-    const mounter = createEmbeddingMounter('k', 2);
+    // 第二参数已由「并发数」改为「并发调度器」：挂载器默认共享全局 embedding 预算
+    // （globalEmbedLimiter），避免多个调用方各开一份 EMBED_CONCURRENCY 把代理压出 429。
+    // 本用例要独立预算，故显式传自建 limiter。
+    const mounter = createEmbeddingMounter('k', createLimiter(2));
 
     mounter.mountChapter([chunk('a1', 'x'), chunk('a2', 'y')]);
     mounter.mountChapter([chunk('b1', 'z')]);

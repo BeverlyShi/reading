@@ -14,7 +14,7 @@
 
 import { getDb } from '../services/db';
 import { getAllBooks } from '../services/bookService';
-import { runPhase1 } from '../services/indexingService';
+import { runPhase1, settleIndexing } from '../services/indexingService';
 import type { Book } from '../types/book';
 
 /**
@@ -35,6 +35,12 @@ async function rechunkOne(book: Book): Promise<void> {
   console.log(`[rechunk] 开始重建《${book.title}》(${book.id})`);
   await deleteChunkEmbeddings(book.id);
   await runPhase1(book);
+  // runPhase1 在有 DeepSeek key 时**不做**向量化（裸嵌入已跳过，只留 pending 状态），
+  // 向量由 settleIndexing 的「上下文注释 → backfill」链路承担。本工具直调 runPhase1，
+  // 不经 ensureBookIndexed，必须自己补这一步——否则重建完的书是零向量、状态卡 pending，
+  // 且 needsCtxRebuild 因 embeddingModel 为 null 判不出来，不会自愈。
+  // 这里 await 而非 void：让「重建完成」的日志名副其实，也让 rechunkAllBooks 逐本串行。
+  await settleIndexing(book.id);
   console.log(`[rechunk] 《${book.title}》重建完成`);
 }
 
