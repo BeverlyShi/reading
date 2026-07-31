@@ -428,7 +428,8 @@ function bookCandidate(ordinal: number): Omit<SearchCandidateRecord, 'aliasOrdin
     researchSessionId: RESEARCH_SESSION2_ID,
     sourceType: 'book',
     citable: true,
-    snippet: `snippet-${ordinal}`,
+    // BEV-378 P0：引文验真有最小长度闸，候选正文要够长
+    snippet: `snippet-${ordinal}·这是候选材料的正文片段，用于逐字引文验真`,
     sourceFacts: { bookRef: 'book:b1', bookTitle: '活着', cfiStart: 'epubcfi(/6/4)' },
   };
 }
@@ -511,8 +512,8 @@ async function runFromRecovery(
 
 const answerSubmittedOutcome: ResearcherLoopOutcome = {
   kind: 'answer_submitted', coverage: 'complete', answerDraft: '这是回答 [[cite:src_1]]。',
-  // BEV-378 P0：bookCandidate(1) 的 sourceFacts 不带 text，验真语料回落 snippet（'snippet-1'）
-  citationQuotes: [{ alias: 'src_1', quote: 'snippet-1' }],
+  // BEV-378 P0：bookCandidate(1) 的 sourceFacts 不带 text，验真语料回落 snippet
+  citationQuotes: [{ alias: 'src_1', quote: 'snippet-1·这是候选材料的正文片段，用于逐字引文验真' }],
   researchSessionId: RESEARCH_SESSION2_ID,
 };
 

@@ -5,7 +5,15 @@
  * 与"至少一条"（零引用兜底）关键词。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { createRepairServiceV2, type RepairAllowlistEntry, type RepairV2Input } from '../repairServiceV2';
+import {
+  createRepairServiceV2,
+  repairExcerptCharsFor,
+  REPAIR_ALLOWLIST_EXCERPT_MAX_CHARS,
+  REPAIR_ALLOWLIST_EXCERPT_MIN_CHARS,
+  REPAIR_ALLOWLIST_TOTAL_EXCERPT_BUDGET_CHARS,
+  type RepairAllowlistEntry,
+  type RepairV2Input,
+} from '../repairServiceV2';
 import type { ChatResult } from '../../../llm/types';
 
 function chatResult(content: string): ChatResult {
@@ -105,5 +113,27 @@ describe('createRepairServiceV2 — 逐字引文依据（BEV-378 P0）', () => {
     expect(systemMessage?.content).toContain('逐字复制');
     expect(systemMessage?.content).toContain('原文语种');
     expect(systemMessage?.content).toContain('quote_unverified');
+  });
+});
+
+describe('repairExcerptCharsFor — allowlist 体积按候选数摊分（BEV-378 P0）', () => {
+  it('候选少时给足上限', () => {
+    expect(repairExcerptCharsFor(1)).toBe(REPAIR_ALLOWLIST_EXCERPT_MAX_CHARS);
+    expect(repairExcerptCharsFor(20)).toBe(REPAIR_ALLOWLIST_EXCERPT_MAX_CHARS);
+  });
+
+  it('候选多时压缩每条篇幅，总量守住预算', () => {
+    const count = 40;
+    const per = repairExcerptCharsFor(count);
+    expect(per).toBeLessThan(REPAIR_ALLOWLIST_EXCERPT_MAX_CHARS);
+    expect(per * count).toBeLessThanOrEqual(REPAIR_ALLOWLIST_TOTAL_EXCERPT_BUDGET_CHARS);
+  });
+
+  it('压缩有下限——再多候选也不会把节选压到读不懂', () => {
+    expect(repairExcerptCharsFor(10000)).toBe(REPAIR_ALLOWLIST_EXCERPT_MIN_CHARS);
+  });
+
+  it('条数为 0 时返回上限（不做除零）', () => {
+    expect(repairExcerptCharsFor(0)).toBe(REPAIR_ALLOWLIST_EXCERPT_MAX_CHARS);
   });
 });

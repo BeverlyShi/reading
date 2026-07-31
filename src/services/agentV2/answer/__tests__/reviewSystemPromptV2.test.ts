@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { REVIEW_SYSTEM_PROMPT_V2 } from '../reviewSystemPromptV2';
+import { buildReviewPayloadV2 } from '../reviewPayloadV2';
 
 describe('REVIEW_SYSTEM_PROMPT_V2', () => {
   it('包含四类实质性错误定义', () => {
@@ -43,5 +44,63 @@ describe('REVIEW_SYSTEM_PROMPT_V2', () => {
   it('BEV-377 P1-4：fabricated_fact 定义补充"问题前提与材料不符"时的判定与 fixability', () => {
     expect(REVIEW_SYSTEM_PROMPT_V2).toContain('问题前提与材料不符');
     expect(REVIEW_SYSTEM_PROMPT_V2).toContain('fixability 标 "fixable"');
+  });
+});
+
+describe('REVIEW_SYSTEM_PROMPT_V2 — quote 与 material 的分工（BEV-378 P0）', () => {
+  it('说明 citations 同时给「自称依据的引文」与「整段材料」', () => {
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('quote：');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('material：');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('整段材料原文');
+  });
+
+  it('明确判断有无证据支持要看 material 全文，不得只看 quote 就判编造/错配', () => {
+    // 验真上线后 Evidence.quote 收窄成 1~3 句，缺了这条约束，由同一材料其它句子支撑的
+    // 论断会被大面积误判成 fabricated_fact。
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('不能只看 quote');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('不得据此判 fabricated_fact 或 citation_mismatch');
+  });
+});
+
+describe('buildReviewPayloadV2 — 引用块携带 material（BEV-378 P0）', () => {
+  it('material 与 quote 同时出现在 citations 块里', () => {
+    const payload = buildReviewPayloadV2({
+      contract: {
+        resolvedQuestion: 'q',
+        resolvedScope: { status: 'none' },
+        sourceConstraint: { mode: 'none' },
+      },
+      answerDraft: '回答 [[cite:src_1]]',
+      coverage: 'complete',
+      citations: [{
+        alias: 'src_1',
+        sourceType: 'book',
+        quote: '模型自称依据的那两句原文',
+        material: '整段材料原文，包含引文之外的其它句子，审查要据此判断论断有无支持',
+        sourceFacts: { bookTitle: '测试书籍' },
+      }],
+    });
+    expect(payload).toContain('"quote"');
+    expect(payload).toContain('"material"');
+    expect(payload).toContain('包含引文之外的其它句子');
+  });
+
+  it('material 缺省时不产出该字段（兼容未提供整段材料的调用方）', () => {
+    const payload = buildReviewPayloadV2({
+      contract: {
+        resolvedQuestion: 'q',
+        resolvedScope: { status: 'none' },
+        sourceConstraint: { mode: 'none' },
+      },
+      answerDraft: '回答 [[cite:src_1]]',
+      coverage: 'complete',
+      citations: [{
+        alias: 'src_1',
+        sourceType: 'book',
+        quote: '模型自称依据的那两句原文',
+        sourceFacts: { bookTitle: '测试书籍' },
+      }],
+    });
+    expect(payload).not.toContain('"material"');
   });
 });

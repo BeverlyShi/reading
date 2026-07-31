@@ -52,7 +52,7 @@ function bookCandidate(ordinal: number, overrides: Partial<SearchCandidateRecord
     researchSessionId: SESSION_ID,
     sourceType: 'book',
     citable: true,
-    snippet: `snippet-${ordinal}`,
+    snippet: `snippet-${ordinal}·这是书内候选材料的正文片段，用于逐字引文验真`,
     sourceFacts: { bookRef: 'book:b1', bookTitle: '活着', cfiStart: 'epubcfi(/6/4)' },
     aliasOrdinal: ordinal,
     ...overrides,
@@ -66,7 +66,7 @@ function webCandidate(ordinal: number, overrides: Partial<SearchCandidateRecord>
     researchSessionId: SESSION_ID,
     sourceType: 'web',
     citable: true,
-    snippet: `web-snippet-${ordinal}`,
+    snippet: `web-snippet-${ordinal}·这是网页候选材料的正文片段，用于逐字引文验真`,
     sourceFacts: { url: 'https://example.com/a', title: 'Example' },
     aliasOrdinal: ordinal,
     ...overrides,
@@ -159,7 +159,10 @@ function makeDepsWithEvidenceSpy(candidates: SearchCandidateRecord[]): {
 function quotesFromDraft(draft: string, candidates: SearchCandidateRecord[]): CitationQuote[] {
   const byAlias = new Map(candidates.map(c => [`src_${c.aliasOrdinal}`, c]));
   const aliases = [...new Set(parseCitationMarkers(draft).flatMap(m => m.aliases))];
-  return aliases.map(alias => ({ alias, quote: byAlias.get(alias)?.snippet ?? '未登记的引文' }));
+  return aliases.map(alias => ({
+    alias,
+    quote: byAlias.get(alias)?.snippet ?? '未登记的引文，长度需过最小长度闸才能走到验真',
+  }));
 }
 
 /**
@@ -320,10 +323,11 @@ describe('answerGate — 最少引用 + low_risk 快速通道', () => {
   });
 
   it('BEV-380：1 条合法引用、单一网页来源、complete、≤2 轮 → low_risk（web 摘要逐字落库+机械校验兜底后不再一票否决）', async () => {
-    const deps = makeDeps([webCandidate(1)]);
+    const candidates = [webCandidate(1)];
+    const deps = makeDeps(candidates);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '这是回答 [[cite:src_1]]。' },
-    }), deps);
+    }, candidates), deps);
     expect(outcome.verdict).toBe('low_risk');
     if (outcome.verdict === 'low_risk') {
       expect(outcome.promotion.citations).toHaveLength(1);
@@ -344,10 +348,11 @@ describe('answerGate — web_required 约束', () => {
   });
 
   it('BEV-380：web_required 且有单一 web 引用、其余条件满足 → low_risk（单一来源类型即可，不再要求必须是 book）', async () => {
-    const deps = makeDeps([webCandidate(1)]);
+    const candidates = [webCandidate(1)];
+    const deps = makeDeps(candidates);
     const outcome = await runAnswerGate(baseInput({
       session: makeSession({ sourceConstraint: { mode: 'web_required' } }),
-    }), deps);
+    }, candidates), deps);
     expect(outcome.verdict).toBe('low_risk');
   });
 });

@@ -190,30 +190,32 @@ export async function validateAndPromoteCitations(
       continue;
     }
     const existing = await deps.evidenceByCandidateRef(candidate.candidateRef);
-    if (!existing) {
-      await deps.insertEvidenceV2({
-        id: evidenceId,
-        researchSessionId: input.sessionId,
-        conversationId: input.conversationId,
-        sourceType: candidate.sourceType,
-        candidateRef: candidate.candidateRef,
-        payload: {
-          // BEV-378 P0：落「模型声明并已验真的逐字原文」，不再是整段 snippet——用户点开引用
-          // 看到的必须就是答案实际依据的那几句。verified 恒存在（验真已全部通过），?? 只是
-          // 类型收窄的兜底，落到 snippet 等价于旧行为。
-          quote: verified?.quote ?? candidate.snippet,
-          ...(verified && verified.locators.length > 0 ? { quoteLocators: verified.locators } : {}),
-          // BEV-378：web 候选把 origin 一并写进 sourceFacts——candidate.origin 本身不落
-          // Evidence（EvidenceV2Payload 没有独立字段），渲染层（renderAnswerV2.ts）靠
-          // sourceFacts.origin 判断这条出处是「检索摘要」还是「读页产物」。book 候选没有
-          // origin 概念，sourceFacts 原样透传。
-          sourceFacts: candidate.sourceType === 'web'
-            ? { ...candidate.sourceFacts, origin: candidate.origin ?? 'search' }
-            : candidate.sourceFacts,
-          aliasOrdinal: candidate.aliasOrdinal,
-        },
-      });
-    }
+    // BEV-378 P0：无条件写入（insertEvidenceV2 已改为 id 冲突时覆盖 payload）。此前只在
+    // 「Evidence 不存在」时写，会把首轮晋升的引文永久钉死：needs_review → Reviewer blocking
+    // → repair 为同一候选换了另一段引文 → 再次过闸时 existing 命中、不写库 → 终稿按新引文
+    // 重写，用户点开却跳到旧那几句。payload 各字段全部现算、不含跨轮累积状态，覆盖是安全的。
+    await deps.insertEvidenceV2({
+      id: evidenceId,
+      researchSessionId: input.sessionId,
+      conversationId: input.conversationId,
+      sourceType: candidate.sourceType,
+      candidateRef: candidate.candidateRef,
+      payload: {
+        // BEV-378 P0：落「模型声明并已验真的逐字原文」，不再是整段 snippet——用户点开引用
+        // 看到的必须就是答案实际依据的那几句。verified 恒存在（验真已全部通过），?? 只是
+        // 类型收窄的兜底，落到 snippet 等价于旧行为。
+        quote: verified?.quote ?? candidate.snippet,
+        ...(verified && verified.locators.length > 0 ? { quoteLocators: verified.locators } : {}),
+        // BEV-378：web 候选把 origin 一并写进 sourceFacts——candidate.origin 本身不落
+        // Evidence（EvidenceV2Payload 没有独立字段），渲染层（renderAnswerV2.ts）靠
+        // sourceFacts.origin 判断这条出处是「检索摘要」还是「读页产物」。book 候选没有
+        // origin 概念，sourceFacts 原样透传。
+        sourceFacts: candidate.sourceType === 'web'
+          ? { ...candidate.sourceFacts, origin: candidate.origin ?? 'search' }
+          : candidate.sourceFacts,
+        aliasOrdinal: candidate.aliasOrdinal,
+      },
+    });
     citations.push({ alias, candidateRef: candidate.candidateRef, evidenceId: existing?.id ?? evidenceId });
   }
 

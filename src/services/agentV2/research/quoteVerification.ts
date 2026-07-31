@@ -23,7 +23,29 @@ import { locateQuote, verifyQuote, type ChunkSentence } from '../../citationLoca
 import type { CitationQuote, SearchCandidateRecord } from '../protocol';
 
 /** 引文验真的失败码。与 citationPromotion 既有的 alias 类问题码并列，同样阻断晋升。 */
-export type QuoteVerificationCode = 'quote_missing' | 'quote_orphan' | 'quote_unverified';
+export type QuoteVerificationCode =
+  | 'quote_missing'
+  | 'quote_orphan'
+  | 'quote_too_short'
+  | 'quote_unverified';
+
+/**
+ * 引文的最小有效长度（按验真口径归一化后计，即去掉全部空白）。
+ *
+ * 为什么必须有下限：验真是「归一化后的子串判定」，去空白 + 转小写之后，一个 3~5 字符的通用
+ * 片段（"the"、"and"、"因此"）对几乎任何材料都成立。没有下限就等于给了一条绕过通道——模型
+ * 随便给个短词就能把任意论断挂到任意别名上，而且这个短词还会成为 Evidence.quote 展示给用户，
+ * 比改动前展示整段 snippet 更糟。
+ *
+ * 取 16：英文约 3 个词、中文约 16 字，都够构成一个有指向性的短句；而提示词本就要求 1~3 句，
+ * 正常产出远超此值，这条闸只拦退化输出。
+ */
+export const MIN_VERIFIABLE_QUOTE_CHARS = 16;
+
+/** 与 citationLocator.verifyQuote 的归一化口径一致：去掉全部空白后计长 */
+function normalizedLengthOf(quote: string): number {
+  return quote.replace(/\s+/g, '').length;
+}
 
 export interface QuoteVerificationIssue {
   alias: string;
@@ -93,15 +115,24 @@ async function locatorsFor(
   if (sentences.length === 0) return [];
   const range = locateQuote(quote, sentences);
   if (!range) return [];
-  return sentences.slice(range.startIdx, range.endIdx + 1).map(s => s.cfiRange);
+
+  // 复核定位结果：locateQuote 在精确子串失败时会退化为「与引文公共子串最长的单句」，阈值只要
+  // max(8, 引文一半)，可能选中一句并不包含该引文的句子。而 fetchChunkSentences 会滤掉
+  // cfi_range 为空的行，句子序列本就未必能完整还原 chunk 原文，精确匹配失败并不罕见。
+  // 命中区间的正文若装不下这段引文，就当作「没有句级定位」——回落段级 CFI 至少落点是对的整段，
+  // 比自信地跳到错误的一句强。
+  const covered = sentences.slice(range.startIdx, range.endIdx + 1);
+  if (!verifyQuote(quote, covered.map(s => s.text).join(' '))) return [];
+  return covered.map(s => s.cfiRange);
 }
 
 /**
  * 校验模型声明的逐字引文，并为通过的引用算出句级定位。
  *
- * 三类失败（任一出现即 ok=false，由调用方按既有「全有全无」语义整体拒绝晋升）：
+ * 四类失败（任一出现即 ok=false，由调用方按既有「全有全无」语义整体拒绝晋升）：
  * - quote_missing：正文引用了某别名，但 citationQuotes 里没有它的引文依据（含整个字段缺失）；
  * - quote_orphan：citationQuotes 里给了某别名的引文，正文却没引用它——多半是模型在编依据；
+ * - quote_too_short：引文短到对任何材料都成立，验真形同虚设（见 MIN_VERIFIABLE_QUOTE_CHARS）；
  * - quote_unverified：引文在该别名对应的材料原文里定位不到（改写/翻译/编造，或抄自 contextText
  *   等未登记文本——这正是本模块要堵的那个洞）。
  *
@@ -138,6 +169,16 @@ export async function verifyCitationQuotes(
         alias,
         code: 'quote_missing',
         message: `正文引用了 ${alias}，但没有在 citationQuotes 里给出它的逐字引文依据。`,
+      });
+      continue;
+    }
+    if (normalizedLengthOf(quote) < MIN_VERIFIABLE_QUOTE_CHARS) {
+      issues.push({
+        alias,
+        code: 'quote_too_short',
+        message:
+          `别名 ${alias} 的引文依据太短，无法据此核对（去掉空白后需至少 ${MIN_VERIFIABLE_QUOTE_CHARS} 个字符）。`
+          + '请从该材料原文里完整复制一到三句话，而不是只给一个词或短语。',
       });
       continue;
     }

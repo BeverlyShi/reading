@@ -669,6 +669,23 @@ describe('resume · 三条恢复定位', () => {
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete', answerDraft: '已完成' });
     expect(callCount()).toBe(0);
   });
+
+  it('(c) BEV-378 P0：answer_pending → resume 必须把 citationQuotes 一并重建', async () => {
+    const { deps } = await setup({ scripts: [] });
+    const citationQuotes = [{ alias: 'src_1', quote: '这是候选材料里真实存在的一段原文，用于逐字引文验真' }];
+    await seedTurnZero(deps, [{
+      toolUseId: 'tu-submit',
+      tool: 'submit_answer',
+      input: { coverage: 'complete', answerDraft: '已完成 [[cite:src_1]]', citationQuotes },
+    }]);
+
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    // 漏掉这一步，崩溃恢复后一份引文完全合法的答案会被作答闸门判 quote_missing，
+    // 白烧一轮 compose/repair；额度耗尽时直接降级成兜底证据罗列。
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', citationQuotes });
+  });
 });
 
 // ── 7. 幂等重放 ──────────────────────────────────────────────────────────

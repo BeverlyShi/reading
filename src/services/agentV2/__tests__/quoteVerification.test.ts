@@ -2,7 +2,7 @@
  * quoteVerification.test.ts — research/quoteVerification.ts（BEV-378 P0 引用验真）
  *
  * 纯函数单测，不碰 DB：候选用字面量构造，句级定位依赖用内存桩。
- * 覆盖三类失败码、验真语料的选取（book 用整段 text / web 用 snippet）、句级定位与降级。
+ * 覆盖四类失败码、验真语料的选取（book 用整段 text / web 用 snippet）、句级定位与降级。
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -112,7 +112,33 @@ describe('verifyCitationQuotes · 通过路径', () => {
   });
 });
 
-describe('verifyCitationQuotes · 三类失败码', () => {
+describe('verifyCitationQuotes · 四类失败码', () => {
+  it('引文短到对任何材料都成立 → quote_too_short，不当作验真通过', async () => {
+    const outcome = await verifyCitationQuotes(
+      resolved(['src_1', bookCandidate()]),
+      // 'the' 归一化后是几乎任何英文材料的子串——没有长度下限就等于给了一条绕过通道
+      [{ alias: 'src_1', quote: 'the' }],
+    );
+    expect(outcome.ok).toBe(false);
+    expect(outcome.issues[0]).toMatchObject({ alias: 'src_1', code: 'quote_too_short' });
+    expect(outcome.verified).toEqual([]);
+  });
+
+  it('长度刚好在下限上的引文照常通过（阈值按去空白后计）', async () => {
+    // 'The SHIFT method' 去空白后 14 < 16 → 不合格；补到 16 即通过
+    const tooShort = await verifyCitationQuotes(
+      resolved(['src_1', bookCandidate()]),
+      [{ alias: 'src_1', quote: 'The SHIFT method' }],
+    );
+    expect(tooShort.issues[0].code).toBe('quote_too_short');
+
+    const justEnough = await verifyCitationQuotes(
+      resolved(['src_1', bookCandidate()]),
+      [{ alias: 'src_1', quote: 'The SHIFT method starts' }],
+    );
+    expect(justEnough.ok).toBe(true);
+  });
+
   it('整个 citationQuotes 缺省（旧数据/模型漏给）→ 每个别名各报一条 quote_missing', async () => {
     const outcome = await verifyCitationQuotes(
       resolved(['src_1', bookCandidate()], ['src_2', webCandidate()]),
@@ -157,7 +183,7 @@ describe('verifyCitationQuotes · 三类失败码', () => {
   it('引文是中文转述而非原文（跨语言改写）→ quote_unverified', async () => {
     const outcome = await verifyCitationQuotes(
       resolved(['src_1', bookCandidate()]),
-      [{ alias: 'src_1', quote: 'SHIFT 方法的第一步是睡眠' }],
+      [{ alias: 'src_1', quote: 'SHIFT 方法的第一步是睡眠，因为昼夜节律决定了其它一切的上限' }],
     );
     expect(outcome.ok).toBe(false);
     expect(outcome.issues[0]).toMatchObject({ alias: 'src_1', code: 'quote_unverified' });
@@ -225,6 +251,24 @@ describe('verifyCitationQuotes · 句级定位', () => {
       { chunkSentences: async () => [] },
     );
     expect(outcome.ok).toBe(true);
+    expect(outcome.verified[0].locators).toEqual([]);
+  });
+
+  it('定位结果装不下引文（locateQuote 模糊兜底选错句）→ 丢弃句级定位，回落段级', async () => {
+    // 模拟 fetchChunkSentences 因 cfi_range 缺失只捞回一部分句子：引文所在那句不在其中，
+    // locateQuote 的模糊兜底会挑一句"公共子串最长"的句子交差。
+    const partial: ChunkSentence[] = [
+      { text: 'The SHIFT method is introduced later in the book.', cfiRange: 'epubcfi(/6/4!/9)', seqInChunk: 0 },
+    ];
+    const outcome = await verifyCitationQuotes(
+      resolved(['src_1', bookCandidate()]),
+      [{ alias: 'src_1', quote: 'The SHIFT method starts with sleep' }],
+      { chunkSentences: async () => partial },
+    );
+    // 验真本身照常通过（引文确实在整段 chunk 原文里）
+    expect(outcome.ok).toBe(true);
+    // 但定位命中的那句并不包含这段引文 → 不给句级定位，让渲染层回落段级 CFI：
+    // 落点是对的整段，好过自信地跳到错误的一句。
     expect(outcome.verified[0].locators).toEqual([]);
   });
 

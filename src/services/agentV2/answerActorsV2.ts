@@ -47,7 +47,7 @@ import { createReviewServiceV2 } from './answer/reviewServiceV2';
 import type { ReviewV2PriorViolation } from './answer/reviewPayloadV2';
 import {
   createRepairServiceV2,
-  REPAIR_ALLOWLIST_EXCERPT_MAX_CHARS,
+  repairExcerptCharsFor,
   type RepairAllowlistEntry,
   type RepairV2Issue,
 } from './answer/repairServiceV2';
@@ -394,10 +394,16 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         if (!evidence) {
           throw new Error(`answerActorsV2: evidence missing for candidate ${citation.candidateRef}`);
         }
+        // BEV-378 P0：验真上线后 payload.quote 从整段 snippet 收窄成 1~3 句，只送 quote 会让
+        // 「由同一材料其它句子支撑的论断」被误判成 fabricated_fact——审查压根看不到那些句子。
+        // 补上整段材料（candidate.snippet），quote 与 material 各回答一个问题：模型自称依据
+        // 什么 / 这条材料到底写了什么。候选查不到（理论上不会）时退化为只给 quote，行为同旧版。
+        const candidate = await registryStore.candidateByRef(citation.candidateRef);
         return {
           alias: citation.alias,
           sourceType: evidence.sourceType,
           quote: evidence.payload.quote,
+          ...(candidate ? { material: candidate.snippet } : {}),
           sourceFacts: evidence.payload.sourceFacts,
         };
       }));
@@ -479,6 +485,9 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       traceV2AnswerRepair(session.researchSessionId, { trigger, repairCount: input.repairCount, issueCount: issues.length });
 
       const citableCandidates = await registryStore.citableCandidatesForSession(session.researchSessionId);
+      // BEV-378 P0：节选长度按候选条数摊分（条数不裁——少列一个别名，repair 就只能删掉引用它
+      // 的论断）。长会话能攒到 40+ 条候选，固定 600 字符会把 repair 上下文顶爆。
+      const excerptChars = repairExcerptCharsFor(citableCandidates.length);
       const allowlist: RepairAllowlistEntry[] = citableCandidates.map(candidate => ({
         alias: aliasFor(candidate.aliasOrdinal),
         sourceType: candidate.sourceType,
@@ -486,7 +495,7 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         // BEV-377 P1-3：供模型判断这条材料是否支持某个论断，从而把非法引用改挂到合法
         // 别名，而不是只能删除（见 repairServiceV2.ts RepairAllowlistEntry 头注释）。
         // BEV-378 P0：修复稿的 citationQuotes 也只能从这段节选里逐字取。
-        excerpt: candidate.snippet.slice(0, REPAIR_ALLOWLIST_EXCERPT_MAX_CHARS),
+        excerpt: candidate.snippet.slice(0, excerptChars),
       }));
 
       // 第 N 次修复（N = 当前 repairCount，0 起）落 'answer_repair':N——probeAttempt=0 的

@@ -107,7 +107,8 @@ async function seedCandidate(
     sourceType,
     citable: opts.citable ?? true,
     resultId: `res:${sourceType}:${opts.actionId}`,
-    snippet: `候选正文-${opts.actionId}`,
+    // BEV-378 P0：引文验真有最小长度闸（MIN_VERIFIABLE_QUOTE_CHARS），候选正文要够长
+    snippet: `候选正文-${opts.actionId}：这是用于逐字引文验真的材料原文片段`,
     sourceFacts: sourceType === 'book'
       ? { bookTitle: '测试书籍' }
       : { url: `https://example.com/${opts.actionId}`, title: '示例标题' },
@@ -171,8 +172,8 @@ describe('validateAndPromoteCitations · 逐字引文验真（BEV-378 P0）', ()
     const session = await seedSession('cp-v3');
     const candidate = await seedCandidate('cp-v3', { actionId: 'a-1' });
     const alias = `src_${candidate.aliasOrdinal}`;
-    // snippet 是 `候选正文-a-1`，取其中一小段作为「模型实际依据的那几个字」
-    const quote = '候选正文';
+    // 取 snippet 的一个真子串作为「模型实际依据的那几句」，长度需过最小长度闸
+    const quote = '这是用于逐字引文验真的材料原文片段';
 
     const outcome = await validateAndPromoteCitations(
       {
@@ -189,6 +190,39 @@ describe('validateAndPromoteCitations · 逐字引文验真（BEV-378 P0）', ()
     const evidence = await registryStore.evidenceByCandidateRef(candidate.candidateRef);
     expect(evidence?.payload.quote).toBe(quote);
     expect(evidence?.payload.quote).not.toBe(candidate.snippet);
+  });
+
+  it('repair 换了引文后重新晋升 → 同一条 Evidence 的 quote 被刷新，不留首轮旧引文', async () => {
+    const session = await seedSession('cp-v5');
+    const candidate = await seedCandidate('cp-v5', { actionId: 'a-1' });
+    const alias = `src_${candidate.aliasOrdinal}`;
+    const deps = makeDeps();
+    const base = {
+      sessionId: session.researchSessionId,
+      conversationId: CONVERSATION_ID,
+      contract: session.contract,
+      answerDraft: `结论如此。[[cite:${alias}]]`,
+    };
+
+    // 第一轮：needs_review 前的晋升，落引文 A
+    const quoteA = '候选正文-a-1：这是用于逐字引文验真的材料原文片段';
+    const first = await validateAndPromoteCitations({ ...base, citationQuotes: [{ alias, quote: quoteA }] }, deps);
+    expect(first.ok).toBe(true);
+
+    // Reviewer blocking → repair 为同一候选换成引文 B，再次过闸
+    const quoteB = '这是用于逐字引文验真的材料原文片段';
+    const second = await validateAndPromoteCitations(
+      { ...base, answerDraft: `修复后的结论。[[cite:${alias}]]`, citationQuotes: [{ alias, quote: quoteB }] },
+      deps,
+    );
+    expect(second.ok).toBe(true);
+
+    // 仍然只有一条 Evidence（幂等键不变），但 quote 必须是最新那条——否则终稿按 B 重写、
+    // 用户点开却跳到 A 那几句，正是引用验真要消灭的「答案说的和引用给的不是同一段」。
+    const all = await registryStore.evidenceForSession(session.researchSessionId);
+    expect(all).toHaveLength(1);
+    expect(all[0].payload.quote).toBe(quoteB);
+    expect(second.citations[0].evidenceId).toBe(first.citations[0].evidenceId);
   });
 
   it('别名本身非法时只报别名问题，不叠加验真问题（避免误导 repair）', async () => {

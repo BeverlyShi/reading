@@ -44,14 +44,24 @@ export interface InsertEvidenceV2Input {
   payload: EvidenceV2Payload;
 }
 
-/** 幂等写入：id 撞车（= 同一 candidateRef 重复晋升）直接 no-op，返回是否为本次新插入 */
+/**
+ * 幂等写入：id 撞车（= 同一 candidateRef 重复晋升）时**覆盖 payload**，返回是否为本次新插入。
+ *
+ * BEV-378 P0 把 DO NOTHING 改为 DO UPDATE：payload.quote 从此是「模型声明并经验真的逐字引文」
+ * 而不再恒等于 candidate.snippet，同一候选在 repair 前后可能对应不同的引文与句级定位。
+ * 沿用 DO NOTHING 会把首轮的旧引文永久钉死，最终答案按新引文重写、用户点开却跳到旧那几句
+ * ——正是引用验真要消灭的「答案说的和引用给的不是同一段」。
+ *
+ * 覆盖是安全的：payload 全部字段都由代码从 candidate 真值 + 已验真引文现算，不含任何跨轮
+ * 累积状态，重算结果只会更贴近当前这份终稿。created_at 不动，保留首次晋升时间。
+ */
 export async function insertEvidenceV2(input: InsertEvidenceV2Input): Promise<boolean> {
   const db = await requireAgentDb('insertEvidenceV2');
   const result = await db.execute(
     `INSERT INTO agent_evidence
        (id, research_session_id, conversation_id, question_id, source_type, relation, payload, created_at, candidate_ref)
      VALUES (?, ?, ?, NULL, ?, NULL, ?, ?, ?)
-     ON CONFLICT(id) DO NOTHING`,
+     ON CONFLICT(id) DO UPDATE SET payload = excluded.payload`,
     [
       input.id,
       input.researchSessionId,

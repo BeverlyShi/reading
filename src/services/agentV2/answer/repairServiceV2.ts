@@ -43,11 +43,38 @@ export interface RepairAllowlistEntry {
 }
 
 /**
- * allowlist 节选长度。BEV-377 P1-3 定为 200 字符，仅用于「判断这条材料切不切题」；BEV-378 P0
- * 起引文依据也只能从节选里逐字取，200 字符（英文约 30 词）经常连一个完整句子都放不下，
- * 提到 600——仍远小于 compose 的 1200，repair 的 payload 里 allowlist 是全量候选、不能太长。
+ * 单条 allowlist 节选的长度上限。BEV-377 P1-3 定为 200 字符，仅用于「判断这条材料切不切题」；
+ * BEV-378 P0 起引文依据也只能从节选里逐字取，200 字符（英文约 30 词）经常连一个完整句子都
+ * 放不下，故上限提到 600。
  */
 export const REPAIR_ALLOWLIST_EXCERPT_MAX_CHARS = 600;
+
+/**
+ * 单条节选的下限。allowlist 必须列全所有 citable 别名——少列一条，repair 就只能删掉引用它的
+ * 论断（allowlist 之外的别名一律不许引用）。所以候选多时压缩的是每条的篇幅，绝不裁条数。
+ */
+export const REPAIR_ALLOWLIST_EXCERPT_MIN_CHARS = 200;
+
+/**
+ * 全部节选的总预算。citableCandidatesForSession 没有条数上限，长会话（8 次检索 × top-k 6）
+ * 能攒到 40 条以上：按 600 字符/条直接铺开就是 24k 字符，中文口径下仅 allowlist 一块就约
+ * 24k token，叠加 draft 与 issues 后足以把 repair 的上下文顶爆——输出被截断、JSON 解析失败，
+ * 落进「原稿原样返回」的降级分支，修复实质失效。
+ */
+export const REPAIR_ALLOWLIST_TOTAL_EXCERPT_BUDGET_CHARS = 12000;
+
+/**
+ * 按候选条数摊分单条节选长度：条数少时给足 600，条数多时逐步压缩，压到下限为止。
+ * 结果只影响每条的篇幅，条数原样保留（见 REPAIR_ALLOWLIST_EXCERPT_MIN_CHARS）。
+ */
+export function repairExcerptCharsFor(candidateCount: number): number {
+  if (candidateCount <= 0) return REPAIR_ALLOWLIST_EXCERPT_MAX_CHARS;
+  const share = Math.floor(REPAIR_ALLOWLIST_TOTAL_EXCERPT_BUDGET_CHARS / candidateCount);
+  return Math.max(
+    REPAIR_ALLOWLIST_EXCERPT_MIN_CHARS,
+    Math.min(REPAIR_ALLOWLIST_EXCERPT_MAX_CHARS, share),
+  );
+}
 
 export interface RepairV2Issue {
   code: string;
@@ -73,7 +100,7 @@ const REPAIR_SYSTEM_PROMPT_V2 = `你是 Reading 应用的作答修复模型。�
 3. 引用别名只能取自 allowlist 中列出的 src_N，不得引用 allowlist 之外的别名，不得自创别名。
 4. 如果一个问题在 allowlist 范围内确实无法修复（没有材料支持、也无法通过改挂/删除/收窄解决），就删除相关论断，而不是勉强保留。
 5. 修复后的正文必须保留至少一条 [[cite:src_N]] 合法引用——零引用的答案无法发布。若删改后引用归零，保留 allowlist 中最有材料支持的核心论断并为其挂上引用。
-5a. 引文依据（citationQuotes）：修复稿正文里每用到一个别名，就必须在 citationQuotes 里为它给出一条 quote——从该别名 allowlist 条目的 excerpt 中**逐字复制**的一小段（1~3 句）。硬性要求：与 excerpt 一字不差（含大小写与标点）、保持原文语种（英文材料就复制英文，绝不翻译或改写）、只取自该别名自己的 excerpt、正文用到的别名与 citationQuotes 一一对应。若某条 issue 指出的正是「引文依据无法在原文中定位」（quote_unverified），说明上一版的 quote 是转述或来自别处，请重新从 excerpt 里逐字挑一段真实存在的原文；实在挑不出能支持该论断的原文，就按第 2、4 条删除该论断。
+5a. 引文依据（citationQuotes）：修复稿正文里每用到一个别名，就必须在 citationQuotes 里为它给出一条 quote——从该别名 allowlist 条目的 excerpt 中**逐字复制**的一小段（1~3 句）。硬性要求：与 excerpt 一字不差（含大小写与标点）、保持原文语种（英文材料就复制英文，绝不翻译或改写）、只取自该别名自己的 excerpt、必须是完整的一到三句话（去掉空白后不少于 16 个字符，只给一个词或短语会被判不合格）、正文用到的别名与 citationQuotes 一一对应。若某条 issue 指出的正是「引文依据无法在原文中定位」（quote_unverified），说明上一版的 quote 是转述或来自别处，请重新从 excerpt 里逐字挑一段真实存在的原文；实在挑不出能支持该论断的原文，就按第 2、4 条删除该论断。
 6. 当审查意见指出问题前提与材料不符时，可以在正文开头加入一段前提纠偏说明（说明原文实际表述与问题预设的差异，并挂上 allowlist 中支持该判断的别名）——这不算新增事实性主张。
 
 ### 输入内容

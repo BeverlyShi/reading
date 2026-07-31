@@ -489,6 +489,10 @@ function outcomeForAnswerPending(
     coverage: args.coverage,
     answerDraft: args.answerDraft,
     ...(args.limitations ? { limitations: args.limitations } : {}),
+    // BEV-378 P0：与 loopLand.ts landSubmitAnswer 的正常收口路径保持一致——引文依据必须
+    // 随草稿一起重建。漏掉它，崩溃恢复后一份引文完全合法的答案会被闸门判 quote_missing，
+    // 白烧一轮 compose/repair；额度已耗尽时直接降级成兜底证据罗列。
+    ...(args.citationQuotes ? { citationQuotes: args.citationQuotes } : {}),
     researchSessionId: session.researchSessionId,
   };
 }

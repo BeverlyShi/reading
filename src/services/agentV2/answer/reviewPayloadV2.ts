@@ -17,7 +17,20 @@ import { block } from './composerPayload';
 export interface ReviewV2Citation {
   alias: string;
   sourceType: 'book' | 'web';
+  /**
+   * BEV-378 P0：模型声明并已验真的逐字引文——「它自称依据的那几句」。
+   * 注意它只是材料的一小段，不是判断论断有无依据的全部范围，那要看 material。
+   */
   quote: string;
+  /**
+   * BEV-378 P0：该别名对应的整段材料（candidate.snippet）。
+   *
+   * 必须与 quote 并存：验真上线后 Evidence.quote 从整段 snippet 收窄成 1~3 句，若审查载荷只给
+   * quote，同一材料里由**其它句子**支撑的论断会被误判成 fabricated_fact——审查看不到那些句子。
+   * quote 回答「模型说它依据什么」，material 回答「这条材料到底写了什么」，两个问题都要能判。
+   * 缺省仅为兼容未提供该字段的调用方（测试桩）。
+   */
+  material?: string;
   sourceFacts: Record<string, unknown>;
 }
 

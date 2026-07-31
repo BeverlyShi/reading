@@ -35,6 +35,7 @@ import { InMemoryAgentRepository } from '../testing/InMemoryAgentRepository';
 import { frozenTask } from '../testing/fixtures';
 import { noopAgentEventSink, type AgentWorkflowServices, type AnswerServiceV2 } from '../services';
 import type { ResearcherLoopService } from '../research/loopDriver';
+import type { ReviewV2Citation } from '../answer/reviewPayloadV2';
 import {
   AGENT_V2_SCHEMA_VERSION,
   type AnswerRepairOutput,
@@ -81,6 +82,14 @@ const CONTRACT: TaskContract = {
   answerRequirements: [],
 };
 
+/**
+ * BEV-378 P0：候选正文要够长——引文验真有最小长度闸（MIN_VERIFIABLE_QUOTE_CHARS），
+ * 过短的引文对任何材料都成立、验真形同虚设，会被判 quote_too_short。
+ */
+function snippetOf(ordinal: number): string {
+  return `snippet-${ordinal}·这是第 ${ordinal} 条候选材料的正文片段，用于逐字引文验真`;
+}
+
 function bookCandidate(ordinal: number): Omit<SearchCandidateRecord, 'aliasOrdinal'> {
   return {
     candidateRef: `cand_book_${ordinal}`,
@@ -88,17 +97,17 @@ function bookCandidate(ordinal: number): Omit<SearchCandidateRecord, 'aliasOrdin
     researchSessionId: RESEARCH_SESSION_ID,
     sourceType: 'book',
     citable: true,
-    snippet: `snippet-${ordinal}`,
+    snippet: snippetOf(ordinal),
     sourceFacts: { bookRef: 'book:b1', bookTitle: '活着', cfiStart: 'epubcfi(/6/4)' },
   };
 }
 
 /**
- * BEV-378 P0：引文依据。本文件所有候选都出自 bookCandidate(n)，snippet 恒为 `snippet-n`，
- * 所以「模型逐字复制了材料原文」等价于 quote === `snippet-n`，验真必过。
+ * BEV-378 P0：引文依据。本文件所有候选都出自 bookCandidate(n)，snippet 恒为 snippetOf(n)，
+ * 所以「模型逐字复制了材料原文」等价于 quote === snippetOf(n)，验真必过。
  */
 function quotes(...ordinals: number[]): CitationQuote[] {
-  return ordinals.map(n => ({ alias: `src_${n}`, quote: `snippet-${n}` }));
+  return ordinals.map(n => ({ alias: `src_${n}`, quote: snippetOf(n) }));
 }
 
 /**
@@ -666,7 +675,7 @@ describe('answerPipelineV2 — BEV-378 P0 引用验真', () => {
     // 冒名引文没有落进 Evidence——落库的是 repair 后那条经代码核对过的原文
     const evidence = await registryStore.evidenceForSession(RESEARCH_SESSION_ID);
     expect(evidence).toHaveLength(1);
-    expect(evidence[0].payload.quote).toBe('snippet-1');
+    expect(evidence[0].payload.quote).toBe(snippetOf(1));
   });
 
   it('研究环草稿完全没给引文依据 → fail closed，不走 low_risk 快速路径直接发布', async () => {
@@ -701,7 +710,51 @@ describe('answerPipelineV2 — BEV-378 P0 引用验真', () => {
     // 最终落库的是 compose 给出并经代码核对过的引文，不是研究环那份没有依据的草稿
     const evidence = await registryStore.evidenceForSession(RESEARCH_SESSION_ID);
     expect(evidence).toHaveLength(1);
-    expect(evidence[0].payload.quote).toBe('snippet-1');
+    expect(evidence[0].payload.quote).toBe(snippetOf(1));
+  });
+});
+
+describe('answerPipelineV2 — BEV-378 P0 审查载荷', () => {
+  it('Reviewer 同时收到验真引文与整段材料（只给引文会误判同材料其它句支撑的论断）', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1), { ...bookCandidate(2), sourceType: 'web', sourceFacts: { url: 'https://x.com', title: 'X' } }],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1,src_2]]。',
+        // 只引材料中的一小段，模拟「模型只挑了支撑第一个论断的那几句」
+        citationQuotes: [
+          { alias: 'src_1', quote: '这是第 1 条候选材料的正文片段，用于逐字引文验真' },
+          { alias: 'src_2', quote: '这是第 2 条候选材料的正文片段，用于逐字引文验真' },
+        ],
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
+    let seen: ReviewV2Citation[] = [];
+    const answerV2: AnswerServiceV2 = {
+      review: async (input) => {
+        seen = input.citations;
+        return reviewResult([]);
+      },
+      repair: () => { throw new Error('unexpected call: repair'); },
+    };
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+
+    expect(seen).toHaveLength(2);
+    for (const citation of seen) {
+      const ordinal = Number(citation.alias.replace('src_', ''));
+      // quote = 模型自称依据的那几句（验真过的真子串）
+      expect(citation.quote.length).toBeGreaterThan(0);
+      expect(snippetOf(ordinal)).toContain(citation.quote);
+      // material = 整段材料，必须比 quote 宽——否则由其它句子支撑的论断会被判 fabricated_fact
+      expect(citation.material).toBe(snippetOf(ordinal));
+      expect(citation.material!.length).toBeGreaterThan(citation.quote.length);
+    }
   });
 });
 
