@@ -14,7 +14,14 @@ const appFetch = vi.fn();
 vi.mock('../httpClient', () => ({ appFetch: (...a: unknown[]) => appFetch(...a) }));
 vi.mock('../apiKeyStore', () => ({ getKeychainKey: () => Promise.resolve('sk-test') }));
 
-import { extractCard, normalizeCard, normalizeCards, isEmptyCard } from '../cardExtractService';
+import {
+  extractCard, normalizeCard, normalizeCards, isEmptyCard,
+  normalizeDimensions, isEmptyDimensions,
+} from '../cardExtractService';
+import {
+  SYSTEM_PROMPT, CARDS_SYSTEM_PROMPT, MERGE_SYSTEM_PROMPT,
+  buildSharedBody, buildLeadUserPrompt, buildBlocksUserPrompt, buildDimsUserPrompt,
+} from '../prompts/cardExtract';
 import type { BookContext } from '../aiChatService';
 
 const CTX: BookContext = { title: '忙碌的大脑', author: '某作者', currentChapter: '第一章' } as BookContext;
@@ -155,5 +162,125 @@ describe('extractCard（mock llmClient 底层）', () => {
   it('finish_reason=length → 抛「被截断」错误', async () => {
     mockResponse({ topic: 'T', conclusion: 'C' }, 'length');
     await expect(extractCard('正文', CTX)).rejects.toThrow(/截断/);
+  });
+});
+
+// ── kind 兜底（安全默认）────────────────────────────────────────────────────
+// 内容型误判成框架 = 画布被空壳污染（灾难）；框架型误判成内容 = 压成一张卡（现状，无损）。
+// 所以宁可漏判：只有严格等于字符串 'framework' 才判框架，其余一律 card。
+
+describe('normalizeCard：kind 安全默认', () => {
+  it("kind: 'framework' → 'framework'", () => {
+    expect(normalizeCard({ topic: 'T', conclusion: 'C', kind: 'framework' }).kind).toBe('framework');
+  });
+  it("kind: 'card' → 'card'", () => {
+    expect(normalizeCard({ topic: 'T', conclusion: 'C', kind: 'card' }).kind).toBe('card');
+  });
+  it('kind 缺失 → card', () => {
+    expect(normalizeCard({ topic: 'T', conclusion: 'C' }).kind).toBe('card');
+  });
+  it("kind: 'Framework'（大小写不符）→ card", () => {
+    expect(normalizeCard({ topic: 'T', conclusion: 'C', kind: 'Framework' }).kind).toBe('card');
+  });
+  it("kind: 'outline'（非法值）→ card", () => {
+    expect(normalizeCard({ topic: 'T', conclusion: 'C', kind: 'outline' }).kind).toBe('card');
+  });
+  it('kind: 123（非字符串）→ card', () => {
+    expect(normalizeCard({ topic: 'T', conclusion: 'C', kind: 123 }).kind).toBe('card');
+  });
+  it('kind: null → card', () => {
+    expect(normalizeCard({ topic: 'T', conclusion: 'C', kind: null }).kind).toBe('card');
+  });
+});
+
+// ── normalizeDimensions ─────────────────────────────────────────────────────
+
+describe('normalizeDimensions', () => {
+  it('正常 3 个维度 → 原样、顺序不变', () => {
+    const dims = normalizeDimensions({
+      dimensions: [
+        { title: '产品', items: ['SSD', 'HDD'] },
+        { title: '竞争格局', items: ['集中度高'] },
+        { title: '政策', items: [] },
+      ],
+    });
+    expect(dims).toEqual([
+      { title: '产品', items: ['SSD', 'HDD'] },
+      { title: '竞争格局', items: ['集中度高'] },
+      { title: '政策', items: [] },
+    ]);
+  });
+
+  it('dimensions 缺失 / 不是数组 → []', () => {
+    expect(normalizeDimensions({})).toEqual([]);
+    expect(normalizeDimensions({ dimensions: 'bogus' } as unknown as { dimensions?: unknown })).toEqual([]);
+  });
+
+  it('某维度 title 为空 → 该维度被丢弃，其余保留', () => {
+    const dims = normalizeDimensions({
+      dimensions: [
+        { title: '产品', items: [] },
+        { title: '', items: ['x'] },
+        { title: '  ', items: ['y'] },
+        { title: '供需', items: [] },
+      ],
+    });
+    expect(dims.map(d => d.title)).toEqual(['产品', '供需']);
+  });
+
+  it('items 里有空串 / 非字符串 → 被过滤，其余保留', () => {
+    const dims = normalizeDimensions({
+      dimensions: [{ title: '维度', items: ['正常', '', '  ', 123, null, '也正常'] }],
+    });
+    expect(dims[0].items).toEqual(['正常', '也正常']);
+  });
+
+  it('items 超长 → 截断到 40 字', () => {
+    const dims = normalizeDimensions({ dimensions: [{ title: '维度', items: ['x'.repeat(80)] }] });
+    expect(dims[0].items[0]).toHaveLength(40);
+  });
+
+  it('超过 16 个维度 → 截到 16', () => {
+    const dims = normalizeDimensions({
+      dimensions: Array.from({ length: 20 }, (_, i) => ({ title: `维度${i}`, items: [] })),
+    });
+    expect(dims).toHaveLength(16);
+  });
+
+  it('isEmptyDimensions：0 个/1 个 true，2 个 false', () => {
+    expect(isEmptyDimensions([])).toBe(true);
+    expect(isEmptyDimensions([{ title: 'A', items: [] }])).toBe(true);
+    expect(isEmptyDimensions([{ title: 'A', items: [] }, { title: 'B', items: [] }])).toBe(false);
+  });
+});
+
+// ── prompt 前缀共享（两段式最容易被破坏的不变量）──────────────────────────────
+
+describe('两段式 prompt：三段共享前缀', () => {
+  const lead = { title: '存储行业', conclusion: '存储行业正在经历供需重塑。', summary: '' };
+
+  it('buildLeadUserPrompt / buildBlocksUserPrompt / buildDimsUserPrompt 均以 buildSharedBody 开头', () => {
+    const shared = buildSharedBody('AI回复正文', CTX, '什么是存储行业？');
+    expect(buildLeadUserPrompt('AI回复正文', CTX, '什么是存储行业？').startsWith(shared)).toBe(true);
+    expect(buildBlocksUserPrompt('AI回复正文', CTX, '什么是存储行业？', lead).startsWith(shared)).toBe(true);
+    expect(buildDimsUserPrompt('AI回复正文', CTX, '什么是存储行业？', lead).startsWith(shared)).toBe(true);
+  });
+
+  it('buildSharedBody 不含任何段特有词', () => {
+    const shared = buildSharedBody('AI回复正文', CTX, '什么是存储行业？');
+    expect(shared).not.toContain('积木');
+    expect(shared).not.toContain('维度');
+    expect(shared).not.toContain('kind');
+  });
+});
+
+// ── 旧 prompt 不回归：抽出 BLOCK_CONTRACT 没有改坏旧契约 ─────────────────────
+
+describe('旧三段 prompt 不回归', () => {
+  it('SYSTEM_PROMPT / CARDS_SYSTEM_PROMPT / MERGE_SYSTEM_PROMPT 仍含 Block 契约关键片段', () => {
+    for (const p of [SYSTEM_PROMPT, CARDS_SYSTEM_PROMPT, MERGE_SYSTEM_PROMPT]) {
+      expect(p).toContain('Block 共 5 种类型');
+      expect(p).toContain('积木选型指引');
+    }
   });
 });
