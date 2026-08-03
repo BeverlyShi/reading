@@ -228,11 +228,15 @@ export function traceFinalOutput(content: string): void {
   void sinkFinal(content);
 }
 
-/** token 用量（provider 返回的 usage；流式需 stream_options.include_usage 支持，缺省不打）。 */
-export function traceUsage(label: string, usage: LlmUsage | undefined): void {
+/**
+ * token 用量（provider 返回的 usage；流式需 stream_options.include_usage 支持，缺省不打）。
+ * model（可选，BEV-378）：调用实际所用模型名（TASK_MODELS 解析结果），供仪表盘按 label 分
+ * model 对比提档前后指标；console 人读通道不展示，只落盘。
+ */
+export function traceUsage(label: string, usage: LlmUsage | undefined, model?: string): void {
   if (!enabled() || !usage) return;
   console.log(`[token] ${label}: prompt=${usage.promptTokens} · completion=${usage.completionTokens} · total=${usage.totalTokens}`);
-  void sinkUsage(phaseForLabel(label), label, usage);
+  void sinkUsage(phaseForLabel(label), label, usage, model);
 }
 
 /** 某阶段耗时（毫秒）。 */
