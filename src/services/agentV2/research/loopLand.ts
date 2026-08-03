@@ -250,6 +250,7 @@ async function landResearchCalls(
         tool: call.tool,
         status: result.status,
         summary: summaryOf(call),
+        hits: result.candidates.length,
       }, deps.now);
     }
   }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import {
   loadHistory,
   saveMessage,
+  type AgentProgressEvent,
   type AIChatMessage,
   type BookContext,
   type Citation,
@@ -44,6 +45,8 @@ export function useChatStream(deps: {
   const [contextText, setContextText] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
+  // BEV-P0-1：研究进展实时上屏，transient——不落库，仅本轮展示，一轮结束即清空
+  const [progressLines, setProgressLines] = useState<string[]>([]);
   const isSendingRef = useRef(false);
   // BEV-366：Agent V2 结构化引用（onCitations 给来，onDone 直接采用）
   const pendingV2CitationsRef = useRef<{ citations: Citation[]; webCitations: WebCitation[] } | null>(null);
@@ -69,6 +72,8 @@ export function useChatStream(deps: {
 
     // BEV-366：清空上一轮 V2 结构化引用，避免串轮误挂引用
     pendingV2CitationsRef.current = null;
+    // BEV-P0-1：新一轮开始，清空上一轮遗留的进展行
+    setProgressLines([]);
 
     // BEV-343：创建本轮中止控制器（闭包捕获本轮实例，防旧轮 stop 误杀新轮）
     const controller = new AbortController();
@@ -83,6 +88,7 @@ export function useChatStream(deps: {
       stopRef.current = null;
       setIsLoading(false);
       setIsSearching(false);
+      setProgressLines([]);
       isSendingRef.current = false;
       // BEV-343：物理中止 LLM 请求（捕获本轮 controller 实例）
       controller.abort();
@@ -102,6 +108,10 @@ export function useChatStream(deps: {
       onCitations: (citations, webCitations) => {
         pendingV2CitationsRef.current = { citations, webCitations };
       },
+      onProgress: (event: AgentProgressEvent) => {
+        if (stopped) return;
+        setProgressLines(prev => [...prev, event.text]);
+      },
       onToken: (token) => {
         if (stopped) return;
         partial += token;
@@ -116,6 +126,7 @@ export function useChatStream(deps: {
         stopRef.current = null;
         setIsLoading(false);
         setIsSearching(false);
+        setProgressLines([]);
         isSendingRef.current = false;
         // BEV-366：V2 结构化引用直取（编号已与正文 [C n] 对齐）。
         // BEV-379：V1 标记解析回退路径（[E N] / [段落 N] / [W n]）已随 V1 链路退役删除。
@@ -135,6 +146,7 @@ export function useChatStream(deps: {
         stopRef.current = null;
         setIsLoading(false);
         setIsSearching(false);
+        setProgressLines([]);
         isSendingRef.current = false;
         const errMsg = `抱歉，出现了错误：${err.message}`;
         setMessages(prev =>
@@ -223,5 +235,5 @@ export function useChatStream(deps: {
 
   const handleRemoveContext = useCallback(() => setContextText(null), []);
 
-  return { contextText, isLoading, isSearching, sendChat, stopGenerating, regenerateLast, handleRemoveContext };
+  return { contextText, isLoading, isSearching, progressLines, sendChat, stopGenerating, regenerateLast, handleRemoveContext };
 }

@@ -34,7 +34,7 @@ interface ChatPanelProps {
 
 export function ChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope, onJumpToCitation, onImport }: ChatPanelProps) {
   const {
-    messages, hasMessages, awaitingFirstToken, summaryBoundaryId, isLoading, isSearching,
+    messages, hasMessages, awaitingFirstToken, summaryBoundaryId, isLoading, isSearching, progressLines,
     anchorByMessageRef, followAnchor, setFollowAnchor,
     contextText, handleRemoveContext, handleSend, stopGenerating, regenerateLast,
     scrollRef, showJumpToBottom, showTopFade, handleScroll, jumpToBottom,
@@ -136,6 +136,15 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
                 label={isSearching ? '查阅书籍中' : awaitingFirstToken ? '思考中' : '正在作答'}
                 onStop={stopGenerating}
               />
+            )}
+            {/* BEV-P0-1：研究进展时间线——只显示最近 4 行，新行追加时旧行自然滚出；
+                回答上屏（isLoading 结束）后整体消失，不残留 */}
+            {isLoading && progressLines.length > 0 && (
+              <div className="self-start flex flex-col gap-0.5 pl-1 text-[11px] leading-relaxed text-muted-foreground/50">
+                {progressLines.slice(-4).map((line, i) => (
+                  <span key={i}>{line}</span>
+                ))}
+              </div>
             )}
           </div>
         )}
