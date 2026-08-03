@@ -14,6 +14,7 @@ import type {
 import type { AnswerGateOutcome } from './answer/answerGate';
 import type { AgentEventSink } from './services';
 import {
+  setTraceBaseCorrelation,
   sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO, sinkAnswerReviewIO,
   sinkProbeIO, sinkResearchToolGate, sinkResearchTranscript, sinkTurnStart,
 } from '../aiChatTraceSink';
@@ -23,8 +24,21 @@ function consoleEnabled(): boolean {
     && (typeof window === 'undefined' || window.__chatTrace !== false);
 }
 
-/** 一次 V2 提问开始：console 分隔横幅 + 落盘 turn_start（推进 turn 计数） */
-export function traceV2TurnStart(userMessage: string): void {
+/** 一次提问所归属的会话/任务——appEntry.ts buildFrozenTask 冻结后手里就有这三样。 */
+export interface TurnCorrelation {
+  conversationId: string;
+  taskId: string;
+  runId: string;
+}
+
+/**
+ * 一次 V2 提问开始：console 分隔横幅 + 落盘 turn_start（推进 turn 计数）。
+ * BEV-368：先落基础关联（conversationId/taskId/runId），本轮后续所有打点（无论是否
+ * 携带自己的关联字段）都会被 appendLine 合并进这份关联——普通对话由此在平台可按对话/
+ * 任务查询 trace，见 aiChatTraceSink.ts setTraceBaseCorrelation 头注释。
+ */
+export function traceV2TurnStart(userMessage: string, correlation: TurnCorrelation): void {
+  setTraceBaseCorrelation(correlation);
   if (consoleEnabled()) {
     console.log('\n════════ Agent V2 Trace ════════');
     console.log(`[提问] ${userMessage.length > 200 ? `${userMessage.slice(0, 200)}…` : userMessage}`);

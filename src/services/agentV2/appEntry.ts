@@ -265,8 +265,13 @@ export async function sendMessageV2(
   const persistTurns = opts.persistTurns !== false;
   const turnIds = opts.turnIds ?? { user: crypto.randomUUID(), assistant: crypto.randomUUID() };
   const task = buildFrozenTask(bookCtx, userContent, turnIds.user);
-  // console 横幅 + turn_start 落盘（推进 turn 计数，后续事件都归属本 turn）
-  traceV2TurnStart(task.request.userMessage);
+  // console 横幅 + turn_start 落盘（推进 turn 计数，后续事件都归属本 turn）；BEV-368：
+  // 顺带落基础关联（conversationId/taskId/runId），供平台按对话查询日常对话 trace。
+  traceV2TurnStart(task.request.userMessage, {
+    conversationId: task.request.conversationId,
+    taskId: task.taskId,
+    runId: task.runId,
+  });
   const repository = new SqlAgentRepository();
   const decisionStore = useAgentDecisionStore.getState();
 
