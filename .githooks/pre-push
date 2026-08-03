@@ -1,15 +1,24 @@
 #!/bin/bash
 # 真·git pre-push 钩子（入库，随 core.hooksPath 生效）：
-# 任何人、任何方式（含人肉终端）的 git push 都会先跑架构文档同步检查。
-# 逻辑委托给 .claude/hooks/doc-sync-check.sh（与 Claude Code 钩子同一套两级规则）。
+# 任何人、任何方式（含人肉终端）的 git push 都会先跑类型检查 + 单元测试。
 # 安装：pnpm install 会自动 `git config core.hooksPath .githooks`（见 package.json 的 prepare）。
-# 豁免：SKIP_DOC_CHECK=1 git push ...
+#
+# 历史：本钩子原本委托给 .claude/hooks/doc-sync-check.sh 做架构文档同步检查，但该脚本
+# 已在 5b6a657（2026-07-24，「移除旧的 .claude 工具链配置」）随旧 .claude 工具链一并删除。
+# 因为下面曾经的 [ -x "$CHECK" ] 保护，钩子从那之后一直静默 exit 0——门禁形同虚设，
+# 直到很久之后才被发现（配合 CI 连红 12 次、5 天无人管一起暴露）。
+# 这里不重建文档同步检查（那是另一个需求），改为直接跑真门禁：tsc + test，
+# 与 GitHub Actions CI（.github/workflows/ci.yml）跑同一组命令，本地先拦一道，CI 兜底。
+#
+# 逃生口：SKIP_CHECKS=1 git push ...
 
-[ -n "${SKIP_DOC_CHECK:-}" ] && exit 0
+if [ -n "${SKIP_CHECKS:-}" ]; then
+  echo "⚠ SKIP_CHECKS=1，跳过 pre-push 门禁（tsc/test 未跑，风险自负）"
+  exit 0
+fi
 
 REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
-CHECK="$REPO_ROOT/.claude/hooks/doc-sync-check.sh"
-[ -x "$CHECK" ] || exit 0   # 检查脚本缺失/不可执行时不阻塞正常开发
+cd "$REPO_ROOT" || exit 0
 
 # git 把待推送的 ref 列表通过 stdin 传入：<local ref> <local sha> <remote ref> <remote sha>
 Z40="0000000000000000000000000000000000000000"
@@ -27,5 +36,34 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 $(git diff --name-only "$range" 2>/dev/null)"
 done
 
-printf '%s\n' "$FILES" | grep -v '^$' | sort -u | "$CHECK"
-exit $?
+FILES=$(printf '%s\n' "$FILES" | grep -v '^$' | sort -u)
+
+if [ -z "$FILES" ]; then
+  # 没算出任何改动文件（如纯删除分支）：无需检查
+  exit 0
+fi
+
+# 分级放行：纯文档/纯 markdown 推送不涉及代码/配置文件，跳过 tsc/test 直接放行。
+# 代码/配置文件判定：常见源码后缀 + 常见配置文件名/后缀。
+CODE_PATTERN='\.(ts|tsx|js|jsx|mjs|cjs|json|ya?ml|toml|rs|sh)$|(^|/)\.env([^/]*)?$|(^|/)\.npmrc$|(^|/)(Dockerfile|Makefile)$|(^|/)\.githooks/'
+if ! printf '%s\n' "$FILES" | grep -qE "$CODE_PATTERN"; then
+  echo "✓ 本次推送只涉及文档/非代码文件，跳过 tsc/test 检查，直接放行"
+  exit 0
+fi
+
+echo "▶ pre-push: 检测到代码/配置文件改动，跑 tsc + test 门禁（逃生口 SKIP_CHECKS=1 git push ...）"
+
+echo "▶ pnpm tsc --noEmit ..."
+if ! pnpm tsc --noEmit; then
+  echo "✗ 类型检查失败，push 已阻止。修好类型错误后重试；紧急情况下 SKIP_CHECKS=1 git push ... 可强行跳过（不推荐）。" >&2
+  exit 1
+fi
+
+echo "▶ pnpm test ..."
+if ! pnpm test; then
+  echo "✗ 单元测试失败，push 已阻止。修好测试后重试；紧急情况下 SKIP_CHECKS=1 git push ... 可强行跳过（不推荐）。" >&2
+  exit 1
+fi
+
+echo "✓ pre-push 门禁通过"
+exit 0
