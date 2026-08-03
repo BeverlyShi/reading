@@ -1,29 +1,19 @@
 #!/usr/bin/env node
 /**
- * agentMetricsDashboard.mjs — Agent V2 质量哨兵仪表盘（BEV-378）
+ * agentMetricsDashboard.mjs — Agent V2 质量哨兵仪表盘（BEV-378 / P0-2）
  *
- * 离线扫描 chat-trace NDJSON（dev-logs/chat-trace，含 _archived/），聚合出「模型使用 / 路由
- * 分布 / 收口健康 / 闸门健康 / 端到端时延」几张表，供提档/降档决策提供数据依据。纯 Node
- * stdlib，无第三方依赖。
+ * 薄壳 CLI：调 scripts/agent-metrics-core.mjs 的 collectAgentMetrics 拿结构化数据，本文件只
+ * 负责 stdout 文本表格与 --md 渲染（解析/聚合逻辑见 core，双端共用——同一份数据也喂给
+ * tools/eval-platform 的「哨兵」视图）。
  *
  * 用法：
  *   node scripts/agentMetricsDashboard.mjs [--dir <trace目录>] [--since <ISO日期>] [--md <输出路径>]
- *
- * 聚合口径（沿自一次性分析脚本 analyze_latency.py 已验证的做法，本文件用 Node 重写）：
- * - 逐行 JSON.parse，坏行/无 turn 字段计入跳过行数。
- * - 按「文件 + turn」聚合成一个 run；只统计 agent run（有 探测/研究 相关记录的），
- *   卡片提炼/翻译等独立管线不产生这些记录，天然被排除。
- * - route：task_blocked/task_failed/task_cancelled 等终态优先于 probe 决策——「刚发起
- *   investigate 但最终被 block」应归入 blocked 而非 investigate，更贴近「run 最终发生了
- *   什么」这个问题；否则按 ProbeDecision.kind（direct/investigate/clarify|restricted）分类；
- *   两者都没有时按有无「研究环」记录 / 「直接作答」耗时兜底。
- * - 无终态（缺 turn_start 或没有 task_* 终态事件）的 run 单独计数，从时延统计剔除。
  */
 
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import * as readline from 'readline';
+import { collectAgentMetrics } from './agent-metrics-core.mjs';
 
 // ── CLI 参数 ──
 
@@ -44,49 +34,7 @@ function parseArgs(argv) {
   return args;
 }
 
-// ── 文件发现（递归，覆盖 _archived/ 等任意深度子目录）──
-
-function listNdjsonFiles(dir) {
-  const results = [];
-  function walk(d) {
-    let entries;
-    try {
-      entries = fs.readdirSync(d, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      const full = path.join(d, e.name);
-      if (e.isDirectory()) walk(full);
-      else if (e.isFile() && e.name.endsWith('.ndjson')) results.push(full);
-    }
-  }
-  walk(dir);
-  return results.sort();
-}
-
-async function readLines(filePath) {
-  const lines = [];
-  const rl = readline.createInterface({ input: fs.createReadStream(filePath), crlfDelay: Infinity });
-  for await (const line of rl) {
-    if (line.trim()) lines.push(line);
-  }
-  return lines;
-}
-
-// ── 统计小工具（近似秩百分位，沿用本仓库 investmentCoverageMetrics.ts 的口径）──
-
-function nearestRankPercentile(values, p) {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * p) - 1))];
-}
-
-function statsOf(vals) {
-  const v = vals.filter(x => x !== null && x !== undefined).sort((a, b) => a - b);
-  if (v.length === 0) return null;
-  return { n: v.length, p50: nearestRankPercentile(v, 0.5), p90: nearestRankPercentile(v, 0.9), max: v[v.length - 1] };
-}
+// ── 格式化小工具 ──
 
 function fmtMs(ms) {
   if (ms === null || ms === undefined) return '-';
@@ -97,173 +45,8 @@ function fmtTok(t) {
   return t === null || t === undefined ? '-' : String(Math.round(t));
 }
 
-function fmtPct(n, total) {
-  if (!total) return '-';
-  return `${((n / total) * 100).toFixed(0)}%`;
-}
-
-// ── run 解析：按「文件 + turn」聚合 ──
-
-const TERMINAL_TYPES = new Set(['task_completed', 'task_partial', 'task_blocked', 'task_failed', 'task_cancelled']);
-const PROBE_LABELS = new Set(['探测轮', '探测轮（失败）', 'Probe']);
-const RESEARCH_LABELS = new Set(['研究循环', 'Research', '研究督导', '研究规划']);
-
-function isResearchLabel(label) {
-  return RESEARCH_LABELS.has(label) || (label ?? '').startsWith('研究第');
-}
-
-function newRun(file, turn) {
-  return {
-    file, turn,
-    start: null, end: null, terminal: null, blockedReasonCode: null,
-    hasProbe: false, hasResearch: false, probeKind: null, directTiming: false,
-    forcedClosure: false, systemSubmit: false, finalizeDest: null, hasRepair: false,
-    nTurnStarted: 0, maxTurnIndex: -1, nResearchRoundV1: 0,
-    researchLoopLabelCount: 0,
-    events: [], // {kind:'timing'|'usage', label, ms?, promptTokens?, completionTokens?, totalTokens?, model?}
-  };
-}
-
-function parseTraceFiles(files, since) {
-  const runs = new Map();
-  let totalLines = 0;
-  let badLines = 0;
-
-  for (const fp of files) {
-    const fname = path.basename(fp);
-    const lines = fs.readFileSync(fp, 'utf-8').split('\n').filter(l => l.trim());
-    for (const line of lines) {
-      totalLines++;
-      let r;
-      try {
-        r = JSON.parse(line);
-      } catch {
-        badLines++;
-        continue;
-      }
-      const turn = r.turn;
-      if (turn === undefined || turn === null) {
-        badLines++;
-        continue;
-      }
-      if (since && r.ts && r.ts < since) continue; // 只统计该日期之后的记录（按记录 ts 判断）
-
-      const key = `${fname}::${turn}`;
-      let run = runs.get(key);
-      if (!run) {
-        run = newRun(fname, turn);
-        runs.set(key, run);
-      }
-
-      const ts = r.ts;
-      const kind = r.kind;
-
-      if (kind === 'turn_start') {
-        run.start = ts;
-      } else if (kind === 'timing') {
-        const label = r.label;
-        const ms = r.elapsedMs;
-        if (label !== undefined && ms !== undefined) {
-          run.events.push({ kind: 'timing', label, ms });
-          if (PROBE_LABELS.has(label)) run.hasProbe = true;
-          if (isResearchLabel(label)) {
-            run.hasResearch = true;
-            if (label === '研究循环') run.researchLoopLabelCount++;
-          }
-          if (label === '直接作答') run.directTiming = true;
-        }
-      } else if (kind === 'usage') {
-        run.events.push({
-          kind: 'usage',
-          label: r.label,
-          promptTokens: r.promptTokens,
-          completionTokens: r.completionTokens,
-          totalTokens: r.totalTokens,
-          model: r.model,
-        });
-      } else if (kind === 'probe_io') {
-        run.hasProbe = true;
-        const dec = r.probeDecision;
-        if (dec && typeof dec === 'object') run.probeKind = dec.kind ?? run.probeKind;
-      } else if (kind === 'research_transcript' || kind === 'research_round') {
-        run.hasResearch = true;
-        if (kind === 'research_round') {
-          run.nResearchRoundV1 = Math.max(run.nResearchRoundV1, r.round ?? 0);
-        }
-        if (kind === 'research_transcript' && line.includes('system_forced_submit')) {
-          run.systemSubmit = true;
-        }
-      } else if (kind === 'answer_repair_io') {
-        run.hasRepair = true;
-      } else if (kind === 'answer_finalize') {
-        const info = r.answerFinalizeInfo;
-        if (info && typeof info === 'object') run.finalizeDest = info.destination ?? run.finalizeDest;
-        if (ts && (!run.end || ts > run.end)) run.end = ts;
-      } else if (kind === 'agent_runtime') {
-        const ev = r.runtimeEvent ?? {};
-        const et = ev.type;
-        if (et === 'research_forced_closure') {
-          run.forcedClosure = true;
-        } else if (et === 'research_turn_started') {
-          run.nTurnStarted++;
-          run.hasResearch = true;
-          if (typeof ev.turnIndex === 'number') run.maxTurnIndex = Math.max(run.maxTurnIndex, ev.turnIndex);
-        } else if (et === 'research_loop_started') {
-          run.hasResearch = true;
-        } else if (TERMINAL_TYPES.has(et)) {
-          run.terminal = et;
-          if (et === 'task_blocked') run.blockedReasonCode = ev.blocked?.reasonCode ?? null;
-          if (ts && (!run.end || ts > run.end)) run.end = ts;
-        }
-      }
-    }
-  }
-
-  return { runs, totalLines, badLines };
-}
-
-function parseTs(ts) {
-  const d = new Date(ts);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
-
-function classifyRoute(run) {
-  if (run.terminal === 'task_blocked') return 'blocked';
-  if (run.terminal === 'task_failed' || run.terminal === 'task_cancelled') return 'failed';
-  if (run.probeKind === 'direct') return 'direct';
-  if (run.probeKind === 'investigate') return 'investigate';
-  if (run.probeKind === 'clarify' || run.probeKind === 'restricted') return 'clarify';
-  if (run.directTiming) return 'direct';
-  if (run.hasResearch) return 'investigate';
-  return 'unknown';
-}
-
-function computeRounds(run) {
-  let rounds = run.nTurnStarted || (run.maxTurnIndex >= 0 ? run.maxTurnIndex + 1 : 0);
-  if (rounds === 0 && run.nResearchRoundV1) rounds = run.nResearchRoundV1;
-  if (rounds === 0) rounds = run.researchLoopLabelCount;
-  return rounds;
-}
-
-/**
- * 每个 LLM 调用先落 timing 再落 usage（同一次 withLlmTrace 调用、同一 label），二者按 label
- * 分队列先进先出配对——traceUsage 只有 usage 存在时才落盘，配对不上的 timing（如失败调用，
- * label 会带"（失败）"后缀，本就不会撞上同名 usage）留在队列里不参与「模型使用」表。
- */
-function pairTimingWithUsage(run) {
-  const pending = new Map(); // label -> ms 队列
-  const calls = []; // {label, model, ms, completionTokens}
-  for (const ev of run.events) {
-    if (ev.kind === 'timing') {
-      if (!pending.has(ev.label)) pending.set(ev.label, []);
-      pending.get(ev.label).push(ev.ms);
-    } else if (ev.kind === 'usage') {
-      const queue = pending.get(ev.label);
-      const ms = queue && queue.length > 0 ? queue.shift() : undefined;
-      calls.push({ label: ev.label, model: ev.model, ms, completionTokens: ev.completionTokens });
-    }
-  }
-  return calls;
+function fmtPct(pct) {
+  return pct === null || pct === undefined ? '-' : `${pct}%`;
 }
 
 // ── 文本 / Markdown 双输出表格渲染 ──
@@ -330,6 +113,9 @@ class Report {
   }
 }
 
+const ROUTE_LABEL = { direct: 'direct', investigate: 'investigate', clarify: 'clarify(decision)', blocked: 'blocked', failed: 'failed', unknown: 'unknown' };
+const LATENCY_SCOPE_LABEL = { all: '全部 run', research: 'research 路由（含 investigate/blocked/failed）', direct: 'direct 路由' };
+
 // ── 主流程 ──
 
 async function main() {
@@ -339,33 +125,8 @@ async function main() {
     process.exit(0);
   }
 
-  const files = listNdjsonFiles(args.dir);
-  const { runs, totalLines, badLines } = parseTraceFiles(files, args.since);
-
-  const skippedNotAgent = [];
-  const skippedNoStart = [];
-  const agentRuns = [];
-  for (const run of runs.values()) {
-    if (!(run.hasProbe || run.hasResearch)) {
-      skippedNotAgent.push(run);
-      continue;
-    }
-    if (!run.start) {
-      skippedNoStart.push(run);
-      continue;
-    }
-    agentRuns.push(run);
-  }
-
-  for (const run of agentRuns) {
-    const st = parseTs(run.start);
-    const en = run.end ? parseTs(run.end) : null;
-    run.e2eMs = st && en && en >= st ? en.getTime() - st.getTime() : null;
-    run.route = classifyRoute(run);
-    run.rounds = computeRounds(run);
-  }
-
-  const noTerminalCount = agentRuns.filter(r => r.e2eMs === null).length;
+  const metrics = await collectAgentMetrics({ traceDir: args.dir, since: args.since });
+  const { overview, modelUsage, routing, closure, gate, latency } = metrics;
 
   const report = new Report();
   report.title('Agent 质量哨兵仪表盘（BEV-378）');
@@ -374,48 +135,28 @@ async function main() {
   report.mdLines.push('', `生成时间：${new Date().toISOString()}`, '', `trace 目录：\`${args.dir}\`${args.since ? ` · \`--since ${args.since}\`` : ''}`);
 
   // ── 1. 总览 ──
-  const starts = agentRuns.map(r => r.start).filter(Boolean).sort();
-  const timeRange = starts.length > 0 ? `${starts[0]} ~ ${starts[starts.length - 1]}` : '-';
+  const timeRange = overview.timeRangeStart ? `${overview.timeRangeStart} ~ ${overview.timeRangeEnd}` : '-';
   report.section(
     '1. 总览',
     ['指标', '数值'],
     [
-      ['文件数', String(files.length)],
-      ['总行数', String(totalLines)],
-      ['跳过行数（解析失败/缺 turn）', String(badLines)],
-      ['run 总数（按 文件+turn 聚合）', String(runs.size)],
-      ['agent run 数', String(agentRuns.length)],
-      ['非 agent run 数（无探测/研究记录，如卡片提炼/翻译等独立管线）', String(skippedNotAgent.length)],
-      ['缺 turn_start 剔除数', String(skippedNoStart.length)],
-      ['无终态 run 数（计入 agent run，时延统计已剔除）', String(noTerminalCount)],
+      ['文件数', String(overview.fileCount)],
+      ['总行数', String(overview.totalLines)],
+      ['跳过行数（解析失败/缺 turn）', String(overview.badLines)],
+      ['run 总数（按 文件+turn 聚合）', String(overview.runTotal)],
+      ['agent run 数', String(overview.agentRunCount)],
+      ['非 agent run 数（无探测/研究记录，如卡片提炼/翻译等独立管线）', String(overview.skippedNotAgentCount)],
+      ['缺 turn_start 剔除数', String(overview.skippedNoStartCount)],
+      ['无终态 run 数（计入 agent run，时延统计已剔除）', String(overview.noTerminalCount)],
       ['时间范围（agent run 起始 ts）', timeRange],
     ],
     'agent run = 含探测（probe_io/探测轮）或研究环记录的 run；跳过行数不含 --since 过滤掉的行',
   );
 
-  // ── 2. 模型使用（本次需求重点）──
-  const usageGroups = new Map(); // `${label}::${model}` -> {label, model, latencies:[], outTokens:[]}
-  for (const run of agentRuns) {
-    for (const call of pairTimingWithUsage(run)) {
-      const modelKey = call.model ?? '未记录';
-      const key = `${call.label}::${modelKey}`;
-      let g = usageGroups.get(key);
-      if (!g) {
-        g = { label: call.label, model: modelKey, latencies: [], outTokens: [], calls: 0 };
-        usageGroups.set(key, g);
-      }
-      g.calls++;
-      if (call.ms !== undefined) g.latencies.push(call.ms);
-      if (call.completionTokens !== undefined) g.outTokens.push(call.completionTokens);
-    }
-  }
-  const usageRows = [...usageGroups.values()]
-    .sort((a, b) => b.calls - a.calls || a.label.localeCompare(b.label))
-    .map(g => {
-      const lat = statsOf(g.latencies);
-      const tok = statsOf(g.outTokens);
-      return [g.label, g.model, String(g.calls), fmtMs(lat?.p50), fmtMs(lat?.p90), fmtTok(tok?.p50)];
-    });
+  // ── 2. 模型使用 ──
+  const usageRows = modelUsage.map(g => [
+    g.label, g.model ?? '未记录', String(g.calls), fmtMs(g.latencyP50Ms), fmtMs(g.latencyP90Ms), fmtTok(g.outputTokenP50),
+  ]);
   report.section(
     '2. 模型使用（按 label 分组，同 label 不同 model 分行）',
     ['label', '模型', '调用次数', '延迟 p50', '延迟 p90', '输出 token p50'],
@@ -424,85 +165,49 @@ async function main() {
   );
 
   // ── 3. 路由分布 ──
-  const routeOrder = ['direct', 'investigate', 'clarify', 'blocked', 'failed', 'unknown'];
-  const routeLabel = { direct: 'direct', investigate: 'investigate', clarify: 'clarify(decision)', blocked: 'blocked', failed: 'failed', unknown: 'unknown' };
-  const routeCounts = new Map();
-  for (const run of agentRuns) routeCounts.set(run.route, (routeCounts.get(run.route) ?? 0) + 1);
-  const routeRows = routeOrder
-    .filter(k => routeCounts.has(k))
-    .map(k => [routeLabel[k], String(routeCounts.get(k)), fmtPct(routeCounts.get(k), agentRuns.length)]);
+  const routeRows = routing.map(r => [ROUTE_LABEL[r.route] ?? r.route, String(r.runs), fmtPct(r.pct)]);
   report.section(
     '3. 路由分布',
     ['路由', 'run 数', '占比'],
     routeRows,
-    `分母为全部 agent run（n=${agentRuns.length}）；blocked/failed 判定优先于 probe 决策——run 最终被拦截/失败时归入对应桶，即使探测阶段判过 investigate`,
+    `分母为全部 agent run（n=${overview.agentRunCount}）；blocked/failed 判定优先于 probe 决策——run 最终被拦截/失败时归入对应桶，即使探测阶段判过 investigate`,
   );
 
   // ── 4. 收口健康 ──
-  const researchRuns = agentRuns.filter(r => r.route === 'investigate' && r.rounds > 0);
-  const roundsStats = statsOf(researchRuns.map(r => r.rounds));
-  const hist = new Map();
-  for (const r of researchRuns) {
-    const bucket = r.rounds >= 10 ? '10+' : String(r.rounds);
-    hist.set(bucket, (hist.get(bucket) ?? 0) + 1);
-  }
-  const histStr = [...hist.entries()]
-    .sort((a, b) => (a[0] === '10+' ? 1 : b[0] === '10+' ? -1 : Number(a[0]) - Number(b[0])))
-    .map(([k, v]) => `${k}轮:${v}`)
-    .join(' · ') || '-';
-  const forcedCount = researchRuns.filter(r => r.forcedClosure).length;
-  const systemSubmitCount = researchRuns.filter(r => r.systemSubmit).length;
+  const histStr = closure.histogram.map(h => `${h.rounds}轮:${h.count}`).join(' · ') || '-';
   report.section(
     '4. 收口健康',
     ['指标', '数值'],
     [
-      ['research run 数（route=investigate 且 轮数>0）', String(researchRuns.length)],
-      ['研究环轮数 p50', String(roundsStats?.p50 ?? '-')],
-      ['研究环轮数 p90', String(roundsStats?.p90 ?? '-')],
-      ['研究环轮数 max', String(roundsStats?.max ?? '-')],
+      ['research run 数（route=investigate 且 轮数>0）', String(closure.researchRunCount)],
+      ['研究环轮数 p50', String(closure.roundsP50 ?? '-')],
+      ['研究环轮数 p90', String(closure.roundsP90 ?? '-')],
+      ['研究环轮数 max', String(closure.roundsMax ?? '-')],
       ['轮数直方图', histStr],
-      ['强制收口 run 数（占比）', `${forcedCount}（${fmtPct(forcedCount, researchRuns.length)}）`],
-      ['系统代提交 run 数（占比）', `${systemSubmitCount}（${fmtPct(systemSubmitCount, researchRuns.length)}）`],
+      ['强制收口 run 数（占比）', `${closure.forcedClosureRuns}（${fmtPct(closure.forcedClosurePct)}）`],
+      ['系统代提交 run 数（占比）', `${closure.systemSubmitRuns}（${fmtPct(closure.systemSubmitPct)}）`],
     ],
     '强制收口=agent_runtime research_forced_closure；系统代提交=research_transcript 里 toolUseId=system_forced_submit 的代提交',
   );
 
   // ── 5. 闸门健康 ──
-  const withFinalize = agentRuns.filter(r => r.finalizeDest !== null);
-  const fallbackCount = withFinalize.filter(r => r.finalizeDest === 'fallback').length;
-  const salvageCount = withFinalize.filter(r => r.finalizeDest === 'salvage').length;
-  const investigateRuns = agentRuns.filter(r => r.route === 'investigate');
-  const repairCount = investigateRuns.filter(r => r.hasRepair).length;
-  const blockedRuns = agentRuns.filter(r => r.route === 'blocked');
-  const blockedReasonCounts = new Map();
-  for (const r of blockedRuns) {
-    const reason = r.blockedReasonCode ?? '未知';
-    blockedReasonCounts.set(reason, (blockedReasonCounts.get(reason) ?? 0) + 1);
-  }
-  const blockedDetail = [...blockedReasonCounts.entries()].map(([k, v]) => `${k}:${v}`).join(' · ') || '-';
+  const blockedDetail = gate.blockedReasons.map(b => `${b.reasonCode}:${b.count}`).join(' · ') || '-';
   report.section(
     '5. 闸门健康',
     ['指标', '数值'],
     [
-      ['有终局记录的 run 数（分母）', String(withFinalize.length)],
-      ['fallback 终局数（占比）', `${fallbackCount}（${fmtPct(fallbackCount, withFinalize.length)}）`],
-      ['salvage 终局数（占比）', `${salvageCount}（${fmtPct(salvageCount, withFinalize.length)}）`],
-      ['fallback+salvage 合计占比', fmtPct(fallbackCount + salvageCount, withFinalize.length)],
-      ['repair 触发 run 数（占比，分母=investigate 路由）', `${repairCount}（${fmtPct(repairCount, investigateRuns.length)}）`],
-      ['blocked run 数（reasonCode 明细）', `${blockedRuns.length}（${blockedDetail}）`],
+      ['有终局记录的 run 数（分母）', String(gate.withFinalizeCount)],
+      ['fallback 终局数（占比）', `${gate.fallbackCount}（${fmtPct(gate.fallbackPct)}）`],
+      ['salvage 终局数（占比）', `${gate.salvageCount}（${fmtPct(gate.salvagePct)}）`],
+      ['fallback+salvage 合计占比', fmtPct(gate.fallbackSalvagePct)],
+      ['repair 触发 run 数（占比，分母=investigate 路由）', `${gate.repairCount}（${fmtPct(gate.repairPct)}）`],
+      ['blocked run 数（reasonCode 明细）', `${gate.blockedCount}（${blockedDetail}）`],
     ],
     'finalize/fallback/salvage 取自 answerActorsV2 answer_finalize 记录；repair 取自 answer_repair_io 是否出现过',
   );
 
   // ── 6. 端到端时延 ──
-  const withE2e = agentRuns.filter(r => r.e2eMs !== null);
-  const researchE2e = withE2e.filter(r => r.route !== 'direct' && r.route !== 'clarify');
-  const directE2e = withE2e.filter(r => r.route === 'direct');
-  const e2eRows = [
-    ['全部 run', withE2e.length, statsOf(withE2e.map(r => r.e2eMs))],
-    ['research 路由（含 investigate/blocked/failed）', researchE2e.length, statsOf(researchE2e.map(r => r.e2eMs))],
-    ['direct 路由', directE2e.length, statsOf(directE2e.map(r => r.e2eMs))],
-  ].map(([name, n, s]) => [name, String(n), fmtMs(s?.p50), fmtMs(s?.p90), fmtMs(s?.max)]);
+  const e2eRows = latency.map(l => [LATENCY_SCOPE_LABEL[l.scope] ?? l.scope, String(l.samples), fmtMs(l.p50Ms), fmtMs(l.p90Ms), fmtMs(l.maxMs)]);
   report.section(
     '6. 端到端时延（turn_start → 终态）',
     ['口径', '样本数', 'p50', 'p90', 'max'],
