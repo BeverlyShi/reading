@@ -88,6 +88,7 @@ async function seedSession(
     budgetLimits?: ResearchBudgetLimits;
     scope?: ResolvedScope;
     sourceConstraint?: SourceConstraint;
+    evidenceGoal?: TaskContract['evidenceGoal'];
   } = {},
 ): Promise<ResearchSessionV2> {
   await conversationStore.createConversation({ id: 'conv-1' });
@@ -96,6 +97,7 @@ async function seedSession(
     resolvedQuestion: 'test question',
     resolvedScope: opts.scope ?? DEFAULT_SCOPE,
     sourceConstraint: opts.sourceConstraint ?? { mode: 'none' },
+    ...(opts.evidenceGoal ? { evidenceGoal: opts.evidenceGoal } : {}),
     answerRequirements: [],
   };
   const budgetLimits = opts.budgetLimits ?? { searchCalls: 10, pageReads: 5 };
@@ -289,6 +291,30 @@ describe('executeSearchTurn · 并行执行与预算', () => {
 });
 
 describe('executeSearchTurn · 拒绝不扣预算', () => {
+  const invalidCases: Array<[string, string, ExecuteTurnCall]> = [
+    ['空白 query', 'rs-invalid-blank', call('tu-1', 'search_books', { query: '   ' }, 1)],
+    ['坏 JSON 标记', 'rs-invalid-json', {
+      ...call('tu-1', 'search_books', {}, 1),
+      argumentError: 'invalid_json',
+    }],
+  ];
+  it.each(invalidCases)('%s：invalid_arguments，不执行底层检索且预算不变', async (_label, sessionId, invalidCall) => {
+    const session = await seedSession(sessionId, { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps();
+    const before = await registryStore.deriveBudgetState(session.researchSessionId);
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [invalidCall] },
+      deps,
+    );
+
+    expect(results[0]).toMatchObject({ status: 'rejected', rejection: { code: 'invalid_arguments' } });
+    expect(deps.searchBooksMock).not.toHaveBeenCalled();
+    expect(deps.searchWebMock).not.toHaveBeenCalled();
+    const after = await registryStore.deriveBudgetState(session.researchSessionId);
+    expect(after.spentSearchCalls).toBe(before.spentSearchCalls);
+    expect(results[0].budgetRemaining.searchCalls).toBe(10);
+  });
+
   it('scope 违规拒绝：写 rejected attempt，budgetRemaining 不变', async () => {
     const session = await seedSession('rs-5', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const before = await registryStore.deriveBudgetState('rs-5');
@@ -676,7 +702,7 @@ describe('executeSearchTurn · coverage bootstrap 交付上下文', () => {
         reason: 'structural_sample' as const,
       },
     };
-    const structuralSession = await seedSession('rs-coverage-context');
+    const structuralSession = await seedSession('rs-coverage-context', { evidenceGoal: 'coverage' });
     const structuralDeps = makeDeps({ bookResultsByQuery: { '': [structural] } });
     const structuralResults = await executeSearchTurn(
       {
