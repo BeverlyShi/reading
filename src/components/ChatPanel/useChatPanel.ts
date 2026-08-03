@@ -9,6 +9,7 @@ import type { Anchor } from './types';
 import { useChatScroll } from './hooks/useChatScroll';
 import { useChatStream } from './hooks/useChatStream';
 import { useCanvasExtract } from './hooks/useCanvasExtract';
+import { useResumeDelivery } from './hooks/useResumeDelivery';
 
 /**
  * ChatPanel 容器编排 hook（对齐 #407 ReaderPage 拆分约定）。
@@ -69,6 +70,9 @@ export function useChatPanel(props: {
     followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, messagesRef, runSummarizeRef,
     stickToBottomNow: () => stickRef.current(),
   });
+
+  // P1-5：断点恢复结果原地上屏——面板开着期间登记 + 订阅，命中本会话的 delivery 按 id 去重追加
+  const resumedIds = useResumeDelivery(convKey, setMessages);
 
   const scroll = useChatScroll({
     messages,
@@ -142,7 +146,7 @@ export function useChatPanel(props: {
 
   return {
     // 数据 / 派生
-    messages, hasMessages, awaitingFirstToken, summaryBoundaryId,
+    messages, hasMessages, awaitingFirstToken, summaryBoundaryId, resumedIds,
     isLoading: stream.isLoading, isSearching: stream.isSearching,
     anchorByMessageRef, followAnchor, setFollowAnchor,
     // 发送 / 停止 / 重答

@@ -1,10 +1,11 @@
 import { Fragment } from 'react';
-import { Sparkles, ChevronDown, Trash2, AlertTriangle, Wand2, Loader2 } from 'lucide-react';
+import { Sparkles, ChevronDown, Trash2, AlertTriangle, TriangleAlert, Wand2, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import type { Citation, ResearchScope } from '@/services/aiChatService';
 import type { CanvasScope } from '@/services/canvasService';
 import type { Book } from '@/types/book';
+import { conversationKeyFor } from '@/services/conversationKey';
 import { ChatInput } from './ChatInput';
 import { MessageBubble } from './components/MessageBubble';
 import { GeneratingIndicator } from './components/AuroraPill';
@@ -12,6 +13,7 @@ import { ChatEmptyState } from './components/ChatEmptyState';
 import { DecisionCard } from './components/DecisionCard';
 import { chatPlaceholder } from './chatUtils';
 import { useChatPanel } from './useChatPanel';
+import { useSummaryHealth } from './hooks/useSummaryHealth';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 
 interface ChatPanelProps {
@@ -34,7 +36,7 @@ interface ChatPanelProps {
 
 export function ChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope, onJumpToCitation, onImport }: ChatPanelProps) {
   const {
-    messages, hasMessages, awaitingFirstToken, summaryBoundaryId, isLoading, isSearching,
+    messages, hasMessages, awaitingFirstToken, summaryBoundaryId, resumedIds, isLoading, isSearching,
     anchorByMessageRef, followAnchor, setFollowAnchor,
     contextText, handleRemoveContext, handleSend, stopGenerating, regenerateLast,
     scrollRef, showJumpToBottom, showTopFade, handleScroll, jumpToBottom,
@@ -44,6 +46,11 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
     pendingReextract, setPendingReextract, handleConfirmReextract,
     showClearConfirm, setShowClearConfirm, handleClearConversation,
   } = useChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope });
+
+  // P1-4：滚动摘要降级信号。与 useChatStream/useChatPanel 内部的 convKey 同款口径
+  // （conversationKeyFor 只看 bookId/scope，不看 title 等其余字段）——不为此新增 props 穿透。
+  const convKey = conversationKeyFor({ bookId: book?.id ?? '', scope: researchScope });
+  const summaryHealth = useSummaryHealth(convKey);
 
   // 「重新回答」只对「列表末尾恰好是 AI 回答」的那条开放（与 regenerateLast 的守卫同口径——
   // 软停止移除空占位后末尾是用户提问，此时不亮重答入口）；流式中它就是正在生成的那条（动作条随之隐藏）
@@ -66,6 +73,15 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
         <div className="flex items-center gap-1.5 min-w-0">
           <Sparkles className="h-[15px] w-[15px] shrink-0 text-[var(--canvas-accent)]" />
           <span className="text-sm font-semibold text-foreground/80 truncate">研究助手</span>
+          {summaryHealth.degraded && (
+            <span
+              title={`长对话摘要连续 ${summaryHealth.consecutiveFailures} 次生成失败，早期对话内容暂不注入。最后错误：${summaryHealth.lastError ?? '详见控制台/trace'}`}
+              className="inline-flex items-center gap-1 shrink-0 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-600 dark:text-amber-400 select-none"
+            >
+              <TriangleAlert className="h-3 w-3" />
+              记忆降级
+            </span>
+          )}
         </div>
         {hasMessages && (
           <div className="flex items-center gap-1 shrink-0">
@@ -99,6 +115,12 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
           <div className="flex flex-col gap-3">
             {messages.map(msg => (
               <Fragment key={msg.id}>
+                {/* 断点恢复续跑标记（P1-5）：只在「突然出现」那一刻有解释价值，仅本会话期存在 */}
+                {resumedIds.has(msg.id) && (
+                  <span className="text-[11px] text-muted-foreground/60 select-none">
+                    上次中断，已自动续跑完成
+                  </span>
+                )}
                 {!(msg.role === 'assistant' && !msg.content) && (
                   <MessageBubble
                     message={msg}

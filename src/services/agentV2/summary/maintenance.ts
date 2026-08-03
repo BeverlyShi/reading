@@ -30,6 +30,8 @@ export interface SummaryMaintenanceDeps {
   /** 生成/校验失败时尽力标记 failed；summaryStore 若无对应行应为空操作，不抛错 */
   markSummaryFailed?(conversationId: string): Promise<void>;
   generate: SummaryPatchGenerator;
+  /** 失败时带出原始错误（P1-4 降级信号）：仅用于记录失败详情，绝不能反过来影响本函数的降级路径 */
+  onFailure?(error: unknown): void;
 }
 
 /**
@@ -47,6 +49,15 @@ async function markFailedBestEffort(
     await deps.markSummaryFailed?.(conversationId);
   } catch (e) {
     console.warn('[agentV2] 摘要维护:标记 failed 状态失败:', e);
+  }
+}
+
+/** onFailure 自身绝不能把失败路径炸出去——空吞，不影响 'failed' 的返回 */
+function notifyFailureBestEffort(deps: SummaryMaintenanceDeps, error: unknown): void {
+  try {
+    deps.onFailure?.(error);
+  } catch (e) {
+    console.warn('[agentV2] 摘要维护:onFailure 回调自身抛错:', e);
   }
 }
 
@@ -109,6 +120,7 @@ async function runMaintenance(
       return 'rebuilt';
     } catch (e) {
       console.warn('[agentV2] 滚动摘要重建失败，按 failed 降级:', e);
+      notifyFailureBestEffort(deps, e);
       await markFailedBestEffort(conversationId, deps);
       return 'failed';
     }
@@ -129,6 +141,7 @@ async function runMaintenance(
     return 'updated';
   } catch (e) {
     console.warn('[agentV2] 滚动摘要增量更新失败，按 failed 降级:', e);
+    notifyFailureBestEffort(deps, e);
     await markFailedBestEffort(conversationId, deps);
     return 'failed';
   }
@@ -149,6 +162,7 @@ export async function maintainRollingSummary(
   if (inFlight.has(conversationId)) return 'skipped';
   const run = runMaintenance(conversationId, deps).catch((e) => {
     console.warn('[agentV2] 滚动摘要维护异常:', e);
+    notifyFailureBestEffort(deps, e);
     return 'failed' as const;
   });
   inFlight.set(conversationId, run);

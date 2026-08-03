@@ -5,9 +5,11 @@
  * 测试在调——应用重启后进行中任务静默消失、未 resolve 的挂起决策不再弹卡。本文件在应用启动时
  * 扫一遍未落终态的任务，逐个恢复。
  *
+ * 落库成功后经 resumeDelivery 分流上屏（P1-5）：开着的面板原地上屏（answer/notice 都要，
+ * 保持面板与库一致）；面板没开时，真实答案（answer）弹 toast，说明文案（notice）不弹——
+ * 假流式回放/逐字重播、恢复期间的「进行中」占位气泡不在本期范围内。
+ *
  * 收窄（第一期刻意不做的事）：
- *  - 恢复任务的结果只落 `agent_messages`，不做 UI 流式上屏（用户重开会话时可见，不在当前会话
- *    实时续播）——UI 交付面需要 useChatStream 侧配合占位消息重建，留到后续。
  *  - 恢复编排是应用层关注，不进 `AgentRepository` 协议接口（该接口是状态机/actor 的依赖面，
  *    `listUnfinishedTasks` 只服务本文件，见 taskStore.ts/sqlAgentRepository.ts 头注释）。
  *
@@ -25,6 +27,7 @@ import {
 } from './protocol';
 import { SqlAgentRepository } from './persistence';
 import { saveMessage as saveAgentTurn } from './persistence/conversationStore';
+import { publishResumeDelivery } from './resumeDelivery';
 import { resumeAgentTask, type AgentController } from './controller';
 import { AgentV2TraceEventSink } from './traceAdapter';
 import { attachTerminalFallback } from './terminalFallback';
@@ -127,9 +130,14 @@ async function expireTask(
   await repository.saveTerminalState(terminal).catch(error => {
     console.warn(`[agentV2] resumeUnfinishedAgentTasks: 过期任务终态落库失败（taskId=${task.taskId}）`, error);
   });
-  await saveAgentTurn(task.request.conversationId, 'assistant', EXPIRED_MESSAGE).catch(error => {
+  const conversationId = task.request.conversationId;
+  const messageId = await saveAgentTurn(conversationId, 'assistant', EXPIRED_MESSAGE).catch(error => {
     console.warn(`[agentV2] resumeUnfinishedAgentTasks: 过期任务说明文案落库失败（taskId=${task.taskId}）`, error);
+    return null;
   });
+  if (messageId) {
+    publishResumeDelivery({ conversationId, messageId, content: EXPIRED_MESSAGE, kind: 'notice' });
+  }
 }
 
 /**
@@ -170,12 +178,15 @@ async function resumeOneTask(
       const operation = terminal?.outputRef ? await repository.loadOperation(terminal.outputRef) : null;
       const final = operation?.result as FinalAnswer | undefined;
       if (final?.body) {
-        let assistantSaved = true;
-        await saveAgentTurn(task.request.conversationId, 'assistant', final.body).catch(error => {
-          assistantSaved = false;
+        const conversationId = task.request.conversationId;
+        const messageId = await saveAgentTurn(conversationId, 'assistant', final.body).catch(error => {
           console.warn(`[agentV2] resumeUnfinishedAgentTasks: 恢复任务 assistant turn 落库失败（taskId=${task.taskId}）`, error);
+          return null;
         });
-        if (assistantSaved) triggerSummaryMaintenance(task.request.conversationId);
+        if (messageId) {
+          triggerSummaryMaintenance(conversationId);
+          publishResumeDelivery({ conversationId, messageId, content: final.body, kind: 'answer' });
+        }
       } else {
         console.warn(`[agentV2] resumeUnfinishedAgentTasks: 终态缺少最终回答（taskId=${task.taskId}）`);
       }
@@ -188,9 +199,14 @@ async function resumeOneTask(
 
   const persistThenSettle = (content: string) => {
     void (async () => {
-      await saveAgentTurn(task.request.conversationId, 'assistant', content).catch(error => {
+      const conversationId = task.request.conversationId;
+      const messageId = await saveAgentTurn(conversationId, 'assistant', content).catch(error => {
         console.warn(`[agentV2] resumeUnfinishedAgentTasks: 终态说明落库失败（taskId=${task.taskId}）`, error);
+        return null;
       });
+      if (messageId) {
+        publishResumeDelivery({ conversationId, messageId, content, kind: 'notice' });
+      }
       settle();
     })();
   };

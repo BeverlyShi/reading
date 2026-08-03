@@ -44,6 +44,7 @@ function stubDeps(over: Partial<SummaryMaintenanceDeps> & Pick<SummaryMaintenanc
     saveRollingSummary: over.saveRollingSummary ?? (async () => {}),
     markSummaryFailed: over.markSummaryFailed,
     generate: over.generate,
+    onFailure: over.onFailure,
   };
 }
 
@@ -205,6 +206,60 @@ describe('maintainRollingSummary', () => {
     expect(result).toBe('failed');
     expect(saveRollingSummary).not.toHaveBeenCalled();
     expect(markSummaryFailed).toHaveBeenCalledWith('c1');
+  });
+
+  it('增量更新失败路径调用 onFailure，入参为原始错误（P1-4）', async () => {
+    const turns = fillerTurns(40);
+    const error = new Error('model down');
+    const onFailure = vi.fn();
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: async () => turns,
+      generate: async () => { throw error; },
+      onFailure,
+    }));
+    expect(result).toBe('failed');
+    expect(onFailure).toHaveBeenCalledWith(error);
+  });
+
+  it('重建失败路径（既有摘要 stale）调用 onFailure，入参为原始错误（P1-4）', async () => {
+    const turns = fillerTurns(40);
+    const kept = trimRecentTurns(turns, TOKEN_BUDGET.recentMax);
+    const keptIds = new Set(kept.map(t => t.messageId));
+    const olderTurns = turns.filter(t => !keptIds.has(t.messageId));
+
+    const existing: RollingSummary = {
+      conversationId: 'c1', version: 1, schemaVersion: SUMMARY_SCHEMA_VERSION,
+      summarizerVersion: SUMMARIZER_VERSION, status: 'current',
+      coveredThroughMessageId: olderTurns[olderTurns.length - 1].messageId,
+      sourceHash: computeSourceHash(olderTurns),
+      state: {
+        userProvidedContext: [], constraints: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [],
+      },
+    };
+    const tampered = turns.map(t =>
+      t.messageId === olderTurns[0].messageId ? { ...t, content: '被编辑过的内容' } : t);
+
+    const error = new Error('rebuild down');
+    const onFailure = vi.fn();
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: async () => tampered,
+      loadRollingSummary: async () => existing,
+      generate: async () => { throw error; },
+      onFailure,
+    }));
+    expect(result).toBe('failed');
+    expect(onFailure).toHaveBeenCalledWith(error);
+  });
+
+  it('onFailure 自身抛错仍返回 failed（不影响降级路径）', async () => {
+    const turns = fillerTurns(40);
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: async () => turns,
+      generate: async () => { throw new Error('model down'); },
+      onFailure: () => { throw new Error('onFailure 自身也炸了'); },
+    }));
+    expect(result).toBe('failed');
   });
 
   it('in-flight 去重：同会话并发两次，第二次 skipped，generator 只调一次', async () => {

@@ -48,7 +48,12 @@ import { createProbeService } from './probe';
 import { createAnswerService } from './answer/answerService';
 import { createProductionAnswerV2, createProductionResearcherLoop } from './appEntryV2Assembly';
 import { startAgentTask, type AgentController } from './controller';
-import { createDefaultGenerator, maintainRollingSummary } from './summary';
+import {
+  createDefaultGenerator,
+  maintainRollingSummary,
+  recordSummaryFailureDetail,
+  recordSummaryMaintenanceResult,
+} from './summary';
 import { AgentV2TraceEventSink, traceV2TurnStart } from './traceAdapter';
 import { attachTerminalFallback } from './terminalFallback';
 import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from './services';
@@ -203,6 +208,7 @@ export const TERMINAL_FALLBACK_FAILED_MESSAGE = '任务已失败（终态事件�
  * 内部已捕获全部失败并落 failed 状态，不会抛出，但仍保留摘要维护绝不阻塞交付的底线。
  * blocked/failed/cancelled 三个终态不触发——失败轮不值得再花一次模型调用去摘要。
  * 供 appResume.ts 复用——恢复路径同样在 completed/partial 落库后触发摘要维护。
+ * 维护结果上报 summaryHealth（P1-4 降级信号）。
  */
 export function triggerSummaryMaintenance(conversationId: string): void {
   void maintainRollingSummary(conversationId, {
@@ -211,7 +217,8 @@ export function triggerSummaryMaintenance(conversationId: string): void {
     saveRollingSummary,
     markSummaryFailed: (id) => markRollingSummaryStatus(id, 'failed'),
     generate: createDefaultGenerator(),
-  });
+    onFailure: (e) => recordSummaryFailureDetail(conversationId, e),
+  }).then(result => recordSummaryMaintenanceResult(conversationId, result));
 }
 
 /**
