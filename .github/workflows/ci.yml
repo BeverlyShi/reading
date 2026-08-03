@@ -10,19 +10,22 @@ on:
   pull_request:
   push:
     branches: [main]
+  # push: main 和 pull_request 不覆盖开发分支，改这份 CI 配置本身没法在合入前验证；
+  # 有了这条触发器，合入 main 后可用 `gh workflow run CI --ref <分支>` 手动在分支上跑一遍。
+  workflow_dispatch:
 
 jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24 # 与本地一致；测试依赖 node:sqlite（Node 22+）
           cache: pnpm
