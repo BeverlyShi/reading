@@ -8,6 +8,11 @@
  * 对外只暴露 searchSimilarChunks / searchAcrossBooks，供 BEV-10 问答 RAG 直接消费。
  * Rust 侧（search_similar_chunks / search_chunks_fts）只返回 {chunkId, score}，
  * 文本/CFI 在此层回填。不设相似度阈值、不过滤——是否截断由调用方（BEV-10）决定。
+ *
+ * BEV-378 A1：检索编排逻辑（短文档直读分流 / 混合召回 / RRF / 精排）已抽到
+ * retrieval/pipeline.ts，与评测（scripts/rag-eval-node-ports.mjs）共用；本文件只是
+ * 把 Tauri invoke / plugin-sql / embeddingService / rerankService 包成 RetrievalPorts
+ * 喂给核心的适配器，所有导出签名保持不变。
  */
 
 import { invoke } from '@tauri-apps/api/core';
@@ -16,6 +21,11 @@ import { embedQuery, getSiliconflowKey } from './embeddingService';
 import { rerankDocuments } from './rerankService';
 import type { ParagraphChunk } from '../types/mindmap';
 import { normalizeHref } from '../utils/hrefUtils';
+import { rrfMerge } from './retrieval/rrf';
+import { searchAcrossBooksCore, searchSimilarChunksCore } from './retrieval/pipeline';
+import type { ChunkRow, RetrievalCandidate, RetrievalHit, RetrievalPorts } from './retrieval/ports';
+
+export { rrfMerge };
 
 /** Rust search_similar_chunks 的返回结构 */
 interface SearchResultRaw {
@@ -27,21 +37,6 @@ interface SearchResultRaw {
 interface FtsSearchResultRaw {
   results: { chunkId: string; score: number }[];
 }
-
-/** BEV-328：精排候选数（单书） */
-const RERANK_CANDIDATES = 30;
-
-/** BEV-328：跨书每本候选数 */
-const CROSS_RERANK_K_PER_BOOK = 8;
-
-/** BEV-377 第二步：短文档直读的字数阈值——索引字数低于此值时跳过检索，全文直读 */
-const DIRECT_READ_MAX_CHARS = 6000;
-
-/** BEV-377 第二步：混合召回时向量/BM25 每路候选数（融合前，与 topK/是否精排无关） */
-const HYBRID_CAND_K = 20;
-
-/** BEV-377 第二步：RRF 融合平滑常数（越大，排名靠后的差异越被抹平） */
-const RRF_K = 60;
 
 /** 检索命中：paragraph_chunk 全量字段 + cosine 相似度 + 精排分数 + 章节标题 */
 export interface SemanticSearchHit {
@@ -82,8 +77,8 @@ export async function getBookIndexedChars(bookId: string): Promise<number | null
   }
 }
 
-/** paragraph_chunks 行（含 JOIN 出的 chapter_title / language）→ ParagraphChunk 的共享映射。 */
-function rowToParagraphChunk(r: Record<string, unknown>): ParagraphChunk {
+/** paragraph_chunks 行（含 JOIN 出的 chapter_title / language）→ ChunkRow 的共享映射。 */
+function rowToChunkRow(r: Record<string, unknown>): ChunkRow {
   return {
     id: r.id as string,
     bookId: r.book_id as string,
@@ -94,17 +89,37 @@ function rowToParagraphChunk(r: Record<string, unknown>): ParagraphChunk {
     cfiEnd: (r.cfi_end as string | null) ?? null,
     seq: (r.seq as number) ?? 0,
     contextText: (r.context_text as string | null) ?? null,
+    chapterTitle: (r.chapter_title as string | null) ?? undefined,
+    bookLang: (r.language as string | null) ?? undefined,
+  };
+}
+
+/** ChunkRow → ParagraphChunk（剥离 chapterTitle/bookLang，二者在 SemanticSearchHit 上是 hit 级字段）。 */
+function chunkRowToParagraphChunk(row: ChunkRow): ParagraphChunk {
+  const { chapterTitle: _chapterTitle, bookLang: _bookLang, ...paragraphChunk } = row;
+  return paragraphChunk;
+}
+
+/** RetrievalHit（核心产出，chunk 是 ChunkRow）→ SemanticSearchHit（对外契约，chunk 是 ParagraphChunk）。 */
+function hitFromCore(hit: RetrievalHit): SemanticSearchHit {
+  const { chapterTitle, bookLang } = hit.chunk;
+  return {
+    chunk: chunkRowToParagraphChunk(hit.chunk),
+    score: hit.score,
+    rerankScore: hit.rerankScore,
+    bookLang,
+    chapterTitle,
+    directRead: hit.directRead,
+    ftsRank: hit.ftsRank,
+    fusedRank: hit.fusedRank,
   };
 }
 
 /**
- * BEV-377 第二步：取该书全部 paragraph_chunks（按章节+段落顺序），组装为「直读」命中。
+ * BEV-377 第二步：取该书全部 paragraph_chunks（按章节+段落顺序）。
  * 短文档判据命中时的唯一数据来源——不做 embed/cosine/FTS/rerank，topK 不截断。
  */
-export async function fetchAllChunksOfBook(
-  bookId: string,
-  chapterChunkIds?: string[],
-): Promise<SemanticSearchHit[]> {
+async function loadAllChunksOfBookRows(bookId: string, chapterChunkIds?: string[]): Promise<ChunkRow[]> {
   if (chapterChunkIds && chapterChunkIds.length === 0) return [];
   const db = await getDb();
   const chapterFilter = chapterChunkIds
@@ -119,34 +134,75 @@ export async function fetchAllChunksOfBook(
        ORDER BY p.chapter_chunk_id, p.seq`,
     [bookId, ...(chapterChunkIds ?? [])],
   );
-  return rows.map((r) => ({
-    chunk: rowToParagraphChunk(r),
+  return rows.map(rowToChunkRow);
+}
+
+/** 取该书全部 paragraph_chunks，组装为「直读」命中（供直接调用，如 searchAcrossBooks 短书分流）。 */
+export async function fetchAllChunksOfBook(
+  bookId: string,
+  chapterChunkIds?: string[],
+): Promise<SemanticSearchHit[]> {
+  const rows = await loadAllChunksOfBookRows(bookId, chapterChunkIds);
+  return rows.map((row) => ({
+    chunk: chunkRowToParagraphChunk(row),
     score: 1,
     directRead: true,
-    bookLang: (r.language as string | null) ?? undefined,
-    chapterTitle: (r.chapter_title as string | null) ?? undefined,
+    bookLang: row.bookLang,
+    chapterTitle: row.chapterTitle,
   }));
 }
 
-/**
- * BEV-377 第二步：Reciprocal Rank Fusion——把多路排好序的候选列表融合成一个排序。
- * 每个列表按下标 rank（0 起）贡献 `1/(k + rank + 1)`，同一 chunkId 跨列表累加，去重。
- * 纯函数，供单测直接驱动。
- */
-export function rrfMerge(
-  lists: { chunkId: string }[][],
-  k: number = RRF_K,
-): { chunkId: string; rrfScore: number }[] {
-  const scores = new Map<string, number>();
-  for (const list of lists) {
-    list.forEach((item, rank) => {
-      const prev = scores.get(item.chunkId) ?? 0;
-      scores.set(item.chunkId, prev + 1 / (k + rank + 1));
-    });
+/** 无 siliconflow key / 网络失败等一律以 throw 表达，核心 pipeline 统一捕获降级。 */
+async function embedQueryPort(text: string): Promise<number[]> {
+  const apiKey = await getSiliconflowKey();
+  if (!apiKey) {
+    console.warn('[search] 无 siliconflow key，跳过语义检索');
+    throw new Error('无 siliconflow key');
   }
-  return Array.from(scores.entries())
-    .map(([chunkId, rrfScore]) => ({ chunkId, rrfScore }))
-    .sort((a, b) => b.rrfScore - a.rrfScore);
+  return embedQuery(text, apiKey);
+}
+
+/** 把 Tauri invoke / plugin-sql / embeddingService / rerankService 包成核心要的 RetrievalPorts。 */
+function buildPorts(): RetrievalPorts {
+  return {
+    async vectorSearch(bookId, queryEmbedding, topK, chapterChunkIds): Promise<RetrievalCandidate[]> {
+      const raw = await invoke<SearchResultRaw>('search_similar_chunks', {
+        bookId,
+        queryEmbedding,
+        topK,
+        chapterChunkIds,
+      });
+      if (raw.skipped > 0) {
+        console.warn(`[search] ${raw.skipped} 条向量因损坏/维度不符被跳过`);
+      }
+      return raw.results;
+    },
+    async ftsSearch(bookId, query, topK, chapterChunkIds): Promise<RetrievalCandidate[]> {
+      const raw = await invoke<FtsSearchResultRaw>('search_chunks_fts', {
+        bookId,
+        query,
+        topK,
+        chapterChunkIds,
+      });
+      return raw.results;
+    },
+    async loadChunksByIds(ids): Promise<Map<string, ChunkRow>> {
+      const { chunks, chapterTitles, bookLangs } = await fetchChunksById(ids);
+      const rows = new Map<string, ChunkRow>();
+      for (const [id, chunk] of chunks) {
+        rows.set(id, {
+          ...chunk,
+          chapterTitle: chapterTitles.get(id),
+          bookLang: bookLangs.get(id),
+        });
+      }
+      return rows;
+    },
+    loadAllChunksOfBook: loadAllChunksOfBookRows,
+    getBookIndexedChars,
+    embedQuery: embedQueryPort,
+    rerank: rerankDocuments,
+  };
 }
 
 /**
@@ -167,107 +223,8 @@ export async function searchSimilarChunks(
   topK: number,
   opts?: { rerank?: boolean; chapterChunkIds?: string[] },
 ): Promise<SemanticSearchHit[]> {
-  const text = queryText.trim();
-  if (!text) return [];
-
-  // BEV-377 第二步：短文档直读分流，先于取 key——是确定性通路，无需 embedding。
-  // indexedChars 为 null 表示查询失败（未知），不满足直读条件，继续走下方正常检索路径。
-  const indexedChars = await getBookIndexedChars(bookId);
-  if (indexedChars !== null && indexedChars > 0 && indexedChars < DIRECT_READ_MAX_CHARS) {
-    return fetchAllChunksOfBook(bookId, opts?.chapterChunkIds);
-  }
-
-  const apiKey = await getSiliconflowKey();
-  if (!apiKey) {
-    console.warn('[search] 无 siliconflow key，跳过语义检索');
-    return [];
-  }
-
-  // 向量化 + 检索任一失败（代理不可用 / 网络错 / 书未向量化）→ 返回空，不抛错（honor docstring）。
-  // 让上层（对话 RAG / 关系推断）优雅降级：无检索照常进行，而非整条链路报错中断。
-  try {
-    const queryEmbedding = await embedQuery(text, apiKey);
-
-    // 混合召回：向量 top-k 与 BM25 top-k 并行；BM25 失败（表未就绪/语法异常）降级为空列表
-    // BEV-377 code review #6：向量路候选数不与 BM25 共用同一常数——精排时保持改造前的
-    // RERANK_CANDIDATES（30），避免候选池从"top-30 向量直取"退化为"top-20 向量融合"；
-    // 非精排时至少覆盖 topK，避免 topK 较大时候选反而不够用。
-    const vectorCandK = opts?.rerank ? RERANK_CANDIDATES : Math.max(HYBRID_CAND_K, topK);
-    const [vectorRaw, ftsRaw] = await Promise.all([
-      invoke<SearchResultRaw>('search_similar_chunks', {
-        bookId,
-        queryEmbedding,
-        topK: vectorCandK,
-        chapterChunkIds: opts?.chapterChunkIds,
-      }),
-      invoke<FtsSearchResultRaw>('search_chunks_fts', {
-        bookId,
-        query: text,
-        topK: HYBRID_CAND_K,
-        chapterChunkIds: opts?.chapterChunkIds,
-      }).catch((e) => {
-        console.warn('[search] BM25 检索失败，降级为纯向量结果:', e);
-        return { results: [] } as FtsSearchResultRaw;
-      }),
-    ]);
-    if (vectorRaw.skipped > 0) {
-      console.warn(`[search] ${vectorRaw.skipped} 条向量因损坏/维度不符被跳过`);
-    }
-
-    const vectorScoreByChunk = new Map(vectorRaw.results.map((r) => [r.chunkId, r.score]));
-    const fused = rrfMerge([vectorRaw.results, ftsRaw.results]);
-    if (fused.length === 0) return [];
-
-    // 精排时多取候选，否则按融合序先取 2 倍 topK 兜底（后续按需截断）
-    const poolLimit = opts?.rerank ? RERANK_CANDIDATES : topK * 2;
-    const pool = fused.slice(0, poolLimit);
-
-    // 按 chunk_id 批量取回 paragraph_chunks，再按融合序组装（IN 不保序）
-    const { chunks: chunkById, chapterTitles, bookLangs } = await fetchChunksById(pool.map((r) => r.chunkId));
-    const hits: SemanticSearchHit[] = [];
-    pool.forEach(({ chunkId, rrfScore }, fusedRank) => {
-      const chunk = chunkById.get(chunkId);
-      if (!chunk) return;
-      const vectorScore = vectorScoreByChunk.get(chunkId);
-      const isBm25Only = vectorScore === undefined;
-      hits.push({
-        chunk,
-        // BEV-377 code review #7：BM25-only 命中不再把 rrfScore 冒充 cosine 塞进 score
-        // （量纲差 ~30 倍，下游展示/降级排序会系统性低估它），统一置 0；ftsRank 单独保留。
-        score: isBm25Only ? 0 : vectorScore,
-        ftsRank: isBm25Only ? rrfScore : undefined,
-        fusedRank,
-        bookLang: bookLangs.get(chunkId),
-        chapterTitle: chapterTitles.get(chunkId),
-      });
-    });
-
-    // BEV-328：精排逻辑
-    if (opts?.rerank && hits.length > 0) {
-      try {
-        const texts = hits.map(h => h.chunk.contextText ? h.chunk.contextText + '\n' + h.chunk.text : h.chunk.text);
-        const rerankScores = await rerankDocuments(text, texts);
-
-        // 如果精排返回结果，附加分数并重新排序
-        if (rerankScores.length === hits.length && rerankScores.some(s => s > 0)) {
-          for (let i = 0; i < hits.length; i++) {
-            hits[i].rerankScore = rerankScores[i];
-          }
-          // 按精排分数降序排列，取前 topK 个
-          hits.sort((a, b) => (b.rerankScore ?? 0) - (a.rerankScore ?? 0));
-          return hits.slice(0, topK);
-        }
-      } catch (e) {
-        console.warn('[search] 精排失败，降级回纯 cosine:', e);
-      }
-      // 精排失败/降级：直接返回融合排序的结果
-    }
-
-    return hits.slice(0, topK);
-  } catch (e) {
-    console.warn('[search] 语义检索失败，降级为无检索（embedding 代理是否配置？）:', e);
-    return [];
-  }
+  const hits = await searchSimilarChunksCore(buildPorts(), bookId, queryText, topK, opts);
+  return hits.map(hitFromCore);
 }
 
 /** chapter href → 实际 chapter_chunks.id（超长章节可能对应多行）。 */
@@ -299,138 +256,8 @@ export async function searchAcrossBooks(
   kPerBook: number,
   opts?: { rerank?: boolean },
 ): Promise<SemanticSearchHit[]> {
-  const text = queryText.trim();
-  if (!text || bookIds.length === 0) return [];
-
-  // BEV-377 第二步：先分流出短书（全量直读，跳过检索），其余书照常混合召回。
-  // getBookIndexedChars 内部已自带 try/catch（单本失败返回 null=未知），这里天然容错，
-  // 不会因某一本书查询失败而让 Promise.all 整体 reject。
-  const charsByBook = await Promise.all(
-    bookIds.map(async (id) => [id, await getBookIndexedChars(id)] as const),
-  );
-  const shortBookIds = new Set(
-    charsByBook.filter(([, chars]) => chars !== null && chars > 0 && chars < DIRECT_READ_MAX_CHARS).map(([id]) => id),
-  );
-  const longBookIds = bookIds.filter((id) => !shortBookIds.has(id));
-
-  const directHits = (
-    await Promise.all(Array.from(shortBookIds).map((id) => fetchAllChunksOfBook(id)))
-  ).flat();
-
-  if (longBookIds.length === 0) {
-    return directHits; // 全部是短书，无需 embedQuery
-  }
-
-  const apiKey = await getSiliconflowKey();
-  if (!apiKey) {
-    console.warn('[search] 无 siliconflow key，跳过跨书检索');
-    return directHits;
-  }
-
-  try {
-    const queryEmbedding = await embedQuery(text, apiKey); // 只向量化一次
-
-    // BEV-328：精排时每本书取更多候选；BEV-377 code review #6：向量路每本候选数保持
-    // 改造前的 CROSS_RERANK_K_PER_BOOK，不因新增 BM25 通路被间接砍量。也是"每本书分配
-    // 的候选池大小"（融合后按此截断，见下方 perBookPoolK）。
-    const perBookPoolK = opts?.rerank ? CROSS_RERANK_K_PER_BOOK : kPerBook;
-    // BM25 候选数与向量路解耦，不必共用同一常数（同单书路径 HYBRID_CAND_K 口径）
-    const ftsCandKPerBook = HYBRID_CAND_K;
-
-    // 并行搜每本书（向量 + BM25 混合，RRF 融合）；单本失败各自兜底为空，不拖累整体
-    const perBook = await Promise.all(longBookIds.map(async (bookId) => {
-      try {
-        const [vectorRaw, ftsRaw] = await Promise.all([
-          invoke<SearchResultRaw>('search_similar_chunks', {
-            bookId,
-            queryEmbedding,
-            topK: perBookPoolK,
-          }),
-          invoke<FtsSearchResultRaw>('search_chunks_fts', {
-            bookId,
-            query: text,
-            topK: ftsCandKPerBook,
-          }).catch((e) => {
-            console.warn(`[search] 跨书 BM25 检索失败（book=${bookId}）：`, e);
-            return { results: [] } as FtsSearchResultRaw;
-          }),
-        ]);
-        const vectorScoreByChunk = new Map(vectorRaw.results.map((r) => [r.chunkId, r.score]));
-        const fused = rrfMerge([vectorRaw.results, ftsRaw.results]);
-        // BEV-377 code review #7 附带项：融合结果按"每本书分配的候选池大小"截断
-        // （此前未截断，与函数文档语义不符）；fusedRank = 本书 RRF 融合列表内名次。
-        return fused.slice(0, perBookPoolK).map(({ chunkId, rrfScore }, fusedRank) => {
-          const vectorScore = vectorScoreByChunk.get(chunkId);
-          const isBm25Only = vectorScore === undefined;
-          return {
-            chunkId,
-            // BM25-only 命中不再把 rrfScore 冒充 cosine 塞进 score，统一置 0
-            score: isBm25Only ? 0 : vectorScore,
-            ftsRank: isBm25Only ? rrfScore : undefined,
-            fusedRank,
-          };
-        });
-      } catch (e) {
-        console.warn(`[search] 跨书检索单本失败（book=${bookId}）：`, e);
-        return [] as Array<{ chunkId: string; score: number; ftsRank?: number; fusedRank: number }>;
-      }
-    }));
-
-    const flat = perBook.flat();
-    if (flat.length === 0) return directHits;
-
-    // BEV-377 code review #7：向量 cosine 与 BM25 RRF 分量纲不同，不能混用 score 真实排序/
-    // 截断——改用 fusedRank（本书内 RRF 名次）升序，同名次按 score 降序兜底。
-    flat.sort((a, b) => a.fusedRank - b.fusedRank || b.score - a.score);
-
-    // BEV-328：精排时合并候选池截到 ≤50；非精排（当前死路径）按 kPerBook×书数截断，
-    // 与函数文档"每本书分配的候选池大小"语义一致（此前 flat.length 完全不截断）
-    const poolLimit = opts?.rerank ? 50 : kPerBook * longBookIds.length;
-    const pool = flat.slice(0, poolLimit);
-
-    // 批量回填文本/CFI（跨书一次取回），再按上面排好的顺序组装
-    const { chunks: chunkById, chapterTitles, bookLangs } = await fetchChunksById(pool.map((r) => r.chunkId));
-    const hits: SemanticSearchHit[] = [];
-    for (const { chunkId, score, ftsRank, fusedRank } of pool) {
-      const chunk = chunkById.get(chunkId);
-      if (chunk) {
-        hits.push({
-          chunk,
-          score,
-          ftsRank,
-          fusedRank,
-          bookLang: bookLangs.get(chunkId),
-          chapterTitle: chapterTitles.get(chunkId),
-        });
-      }
-    }
-
-    // BEV-328：精排逻辑
-    if (opts?.rerank && hits.length > 0) {
-      try {
-        const texts = hits.map(h => h.chunk.contextText ? h.chunk.contextText + '\n' + h.chunk.text : h.chunk.text);
-        const rerankScores = await rerankDocuments(text, texts);
-
-        // 如果精排返回结果
-        if (rerankScores.length === hits.length && rerankScores.some(s => s > 0)) {
-          for (let i = 0; i < hits.length; i++) {
-            hits[i].rerankScore = rerankScores[i];
-          }
-          // 按精排分数降序排列
-          hits.sort((a, b) => (b.rerankScore ?? 0) - (a.rerankScore ?? 0));
-          return [...hits, ...directHits];
-        }
-      } catch (e) {
-        console.warn('[search] 跨书精排失败，降级回纯 cosine:', e);
-      }
-      // 精排失败/降级：直接返回 cosine 排序的结果（已在上面排序）
-    }
-
-    return [...hits, ...directHits];
-  } catch (e) {
-    console.warn('[search] 跨书检索失败，降级为无检索：', e);
-    return directHits;
-  }
+  const hits = await searchAcrossBooksCore(buildPorts(), bookIds, queryText, kPerBook, opts);
+  return hits.map(hitFromCore);
 }
 
 /** 按 id 批量取回 paragraph_chunks（BEV-321：JOIN chapter_chunks 补充章节标题；BEV-328：JOIN books 补充语言）。 */
@@ -451,12 +278,13 @@ export async function fetchChunksById(
   const chapterTitles = new Map<string, string>();
   const bookLangs = new Map<string, string>();
   for (const r of rows) {
-    chunks.set(r.id as string, rowToParagraphChunk(r));
-    if (r.chapter_title) {
-      chapterTitles.set(r.id as string, r.chapter_title as string);
+    const row = rowToChunkRow(r);
+    chunks.set(row.id, chunkRowToParagraphChunk(row));
+    if (row.chapterTitle) {
+      chapterTitles.set(row.id, row.chapterTitle);
     }
-    if (r.language) {
-      bookLangs.set(r.id as string, r.language as string);
+    if (row.bookLang) {
+      bookLangs.set(row.id, row.bookLang);
     }
   }
   return { chunks, chapterTitles, bookLangs };

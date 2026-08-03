@@ -15,7 +15,7 @@ if (process.argv.includes('--help')) {
   pnpm eval:investment -- --agent v2 --skip-judge
 
 选项：
-  --only Q01..Q15   只运行指定题号
+  --only Q01..Q15/B01..  只运行指定题号（字母前缀+两位以上数字，逗号分隔多个）
   --agent v2         选择 Agent adapter（BEV-379：legacy/V1 已退役）
   --skip-judge       只运行回答链路，不调用判官`);
   process.exit(0);
@@ -26,7 +26,9 @@ const agent = readArg('--agent') ?? 'v2';
 const skipJudge = process.argv.includes('--skip-judge');
 
 // 支持逗号分隔多题号：--only Q08,Q11,Q14,Q15
-if (only && !only.split(',').every(id => /^Q(0[1-9]|1[0-5])$/.test(id.trim()))) {
+// A4：题号格式不再局限内置集的 Q01–Q15——busybrain 等题集用 B01 起的题号，
+// 放宽为「字母前缀 + 两位以上数字」的通用格式，两套题号都能过。
+if (only && !only.split(',').every(id => /^[A-Z]\d{2,}$/.test(id.trim()))) {
   console.error(`[Investment Coverage] 无效题号：${only}`);
   process.exit(1);
 }

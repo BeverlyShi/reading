@@ -408,14 +408,14 @@ async function runInvestmentCoverageEvalsInner(
             research: `${TASK_MODELS.researcher.provider}/${TASK_MODELS.researcher.model}`,
             answer: `${TASK_MODELS.answerComposer.provider}/${TASK_MODELS.answerComposer.model}`,
             review: `${TASK_MODELS.answerReviewer.provider}/${TASK_MODELS.answerReviewer.model}`,
-            judge: `${TASK_MODELS.research.provider}/${TASK_MODELS.research.model}`,
+            judge: `${TASK_MODELS.evalJudge.provider}/${TASK_MODELS.evalJudge.model}`,
           }
         : {
             probe: `${TASK_MODELS.chat.provider}/${TASK_MODELS.chat.model}`,
             research: `${TASK_MODELS.research.provider}/${TASK_MODELS.research.model}`,
             answer: `${TASK_MODELS.chat.provider}/${TASK_MODELS.chat.model}`,
             review: `${TASK_MODELS.chat.provider}/${TASK_MODELS.chat.model}`,
-            judge: `${TASK_MODELS.research.provider}/${TASK_MODELS.research.model}`,
+            judge: `${TASK_MODELS.evalJudge.provider}/${TASK_MODELS.evalJudge.model}`,
           },
       promptVersion: 'legacy-current',
       protocolVersion: 'bev-365-v1',
@@ -493,7 +493,7 @@ async function runInvestmentCoverageEvalsInner(
     async result => {
       results.push(result);
       runFile.meta.completedQuestions = results.length;
-      runFile.summary = summarizeInvestmentCoverage(results);
+      runFile.summary = summarizeInvestmentCoverage(results, activeSet.questions);
       runFile.meta.reportPath = await writeInvestmentCoverageRun(runFile) ?? undefined;
       patchEvalRunRow(result.id, {
         status: result.status,
@@ -514,7 +514,7 @@ async function runInvestmentCoverageEvalsInner(
   );
 
   runFile.meta.finishedAt = new Date().toISOString();
-  runFile.summary = summarizeInvestmentCoverage(results);
+  runFile.summary = summarizeInvestmentCoverage(results, activeSet.questions);
   runFile.meta.reportPath = await writeInvestmentCoverageRun(runFile) ?? runFile.meta.reportPath;
   console.log('[Investment Coverage] 完成', runFile.summary);
   if (runFile.meta.reportPath) console.log(`[Investment Coverage] 报告：${runFile.meta.reportPath}`);

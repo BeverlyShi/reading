@@ -64,4 +64,24 @@ describe('investment coverage judge', () => {
     expect(result.qualityScore).toBe(100);
     expect(result.passed).toBe(false);
   });
+
+  it('audits [C n] markers (Agent V2 唯一真实产出的角标格式) against positional evidence', () => {
+    // BEV-360：V2 只产出 [C n]，evidence 由 evidenceFromV2Citations 按位置回填（见
+    // runInvestmentCoverageEvals.ts），sources 恒为 []（[段落 N] 分支永久落空）。
+    const audit = auditInvestmentCitations(
+      '书内[C1] 又一条[C2] 假的[C9]',
+      [
+        {
+          id: 1, source: 'book', quote: 'a', sourceIndex: 1, chunkId: '',
+          cfiStart: '', cfiEnd: '', supports: [],
+        },
+        {
+          id: 2, source: 'web', quote: 'b', sourceIndex: 0, chunkId: '',
+          cfiStart: '', cfiEnd: '', supports: [], web: { url: 'https://example.com' },
+        },
+      ],
+      [],
+    );
+    expect(audit).toEqual({ total: 3, valid: 2, invalid: ['C9'] });
+  });
 });
