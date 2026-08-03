@@ -24,6 +24,10 @@ worktree 开发 → `pnpm sw <分支>` 切预览 app 的码，人肉验收 → �
 推进**：曾经 `tests/embeddingService.test.ts` 隐式依赖本机 `.env`，CI 连续红了 12 次、5 天没
 人发现，就是没人看 CI 状态的后果。
 
+改 `.github/workflows/*` 不能走本地 merge 直推 main 的常规流程——推开发分支不触发 CI，改动
+等于没验证就上线；要么开 PR 用 `pull_request` 触发验证，要么合入后用 `gh workflow run CI
+--ref <分支>` 手动跑一遍。
+
 ## 测试必须自足
 
 测试不依赖 `.env`、不依赖开发者本机状态。需要环境变量（`import.meta.env.VITE_*`）的一律在
