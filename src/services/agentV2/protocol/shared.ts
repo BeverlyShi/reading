@@ -112,6 +112,12 @@ export interface AgentRequest {
    * 兼容旧任务。
    */
   userMessageId?: string;
+  /**
+   * 任务来源标记。评测 Runner 传 'eval'——启动断点恢复(appResume.ts)扫描到 eval 任务时
+   * 直接落 cancelled 终态、不续跑(评测中断的残留任务复活只会白耗模型预算,且结果无人消费)。
+   * 随 request JSON 落库,无需 DB 迁移(同 focus 字段先例)。缺省(undefined)视为用户任务。
+   */
+  origin?: 'eval';
 }
 
 export interface TaskContract {

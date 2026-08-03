@@ -255,6 +255,7 @@ async function runQuestion(
     await sendMessageV2(contextForQuestion(topic, question), [], question.question, callbacks, {
       persistTurns: false,
       decisionMode: 'cancel',
+      origin: 'eval',
     });
   } catch (runError) {
     error = runError instanceof Error ? runError.message : String(runError);
