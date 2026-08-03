@@ -1,10 +1,8 @@
 import {
-  ProtocolValidationError,
   assertAnswerRepairOutput,
   assertFinalAnswer,
   assertPendingDecision,
   assertProbeDecision,
-  assertResearchPhaseResult,
   assertResearcherLoopOutcome,
   assertSemanticReviewResult,
   type AgentBlocked,
@@ -28,11 +26,20 @@ export type RecoverableWorkflowState =
   // recoverAnswer() 不再回放这三个已下线阶段的中间进度。'finalizing' 同样已删除
   // （BEV-368 review 确认）：recoverAnswer() 现在直接检查 finalize/fallback 两个终点
   // operation，永远不会产出 'finalizing' 这个中间态，留着只是不可达的死代码。
+  //
+  // 本次清理（P2-9）：deriveRecoveryPlan 产出 'summarizing_evidence' 的唯一路径——
+  // recoverAfterResearch() 对 v1 ResearchPhaseResult 形状的 parse fallback（连同
+  // recoverAnswer()）——已删除：72h 恢复窗口（appResume.ts RESUME_MAX_AGE_MS）+
+  // BEV-375（research 只走 researcherLoop）/BEV-379（V1 整体退役）的时间线组合，使得
+  // 任何真正 v1 形状的 research operation 结果，在其可能被启动扫描到之前必已超龄走
+  // expireTask 直接 cancelled，不会再抵达这条 parse fallback。字面量本身与
+  // `summarizing_evidence` 状态块（workflowMachine.ts）、`answerActors.ts` 的
+  // `summarizeEvidence` actor 保留不动（未被要求删除，且状态机/actor 各自独立成立、
+  // 删除需要跨三个文件协同评审，不在本次范围内）——现状是这三者共同构成一条不再被
+  // deriveRecoveryPlan 产出、因而运行时不可达，但类型与状态机接线仍然自洽的遗留分支。
   | 'summarizing_evidence'
-  // BEV-376：v2 终端作答闸门链路——只有 research operation result 落的是
-  // ResearcherLoopOutcome 形状（services.researcherLoop 装配过的任务）才可能恢复到这几个状态；
-  // v1 旧数据（ResearchPhaseResult 形状）走上面 summarizing_evidence 这一个 v1 状态，
-  // 两条链路互斥、不会同时命中。
+  // BEV-376：v2 终端作答闸门链路——research operation result 落的是 ResearcherLoopOutcome
+  // 形状（services.researcherLoop 恒装配）才会恢复到这几个状态。
   | 'validating_answer'
   | 'reviewing_answer'
   | 'repairing_answer'
@@ -169,85 +176,16 @@ async function recoverAfterResearch(
     // 一起作废，按新链路重新研究，不尝试续接一个已经无法解释的过程态。
     return { state: 'researching', probeAttempt, repairCount: 0 };
   }
-  // BEV-376：research operation 落的结果可能是 v2 ResearcherLoopOutcome（services.researcherLoop
-  // 装配过）或 v1 ResearchPhaseResult（旧数据/未装配）——先试 v2 assert，形状不对
-  // （典型判据：v2 恒有 researchSessionId，v1 从来没有）再退回 v1 assert，两链并存。
-  try {
-    assertResearcherLoopOutcome(research);
-    return recoverAfterResearchV2(repository, taskId, probeAttempt, research);
-  } catch (error) {
-    if (!(error instanceof ProtocolValidationError)) throw error;
-  }
-  assertResearchPhaseResult(research);
-  if (research.kind === 'blocked') {
-    return {
-      state: 'blocking',
-      probeAttempt,
-      repairCount: 0,
-      outputRef: researchId,
-      blocked: {
-        reasonCode: research.reasonCode,
-        message: research.message,
-        retryable: research.retryable,
-      },
-    };
-  }
-  if (research.kind === 'needs_clarification') {
-    return {
-      state: 'persisting_decision',
-      probeAttempt,
-      repairCount: 0,
-      sourceOperationId: researchId,
-    };
-  }
-  return recoverAnswer(repository, taskId, probeAttempt, research.output.coverage.status);
-}
-
-/**
- * BEV-375：v1 固定阶段链的 compose/review/repair 三个阶段已从代码中删除——升级前卡在
- * 这三步之一（或还没开始作答）的任务，其中间进度（草稿/审查结论）不再有对应的 actor
- * 能读懂或续跑。收敛策略：只看两个终点 operation 是否已完成——
- *  - finalize 已完成：说明升级前这个任务确实走完整条 v1 链路交付过，直接照旧收口；
- *  - fallback 已完成：说明升级前已经进入过确定性证据摘要兜底，同样照旧收口；
- *  - 两者都未完成：不管当年卡在 compose / review 第几次 / repair 哪一步，这段进度
- *    全部作废，统一收口到 summarizing_evidence——用同一份 v1 ResearchOutput（未被
- *    这次下线触碰）重新走确定性证据摘要兜底，coverage 恒为 'partial'。
- * 这是刻意的"旧作答进度作废、按新收口方式重新交付"决策，不是遗漏——被删除的三个阶段
- * 没有可恢复的等价物。
- */
-async function recoverAnswer(
-  repository: AgentRepository,
-  taskId: string,
-  probeAttempt: number,
-  coverage: 'complete' | 'partial',
-): Promise<WorkflowRecoveryPlan> {
-  const finalId = operationId(taskId, 'finalize', probeAttempt);
-  const final = await completedResult(repository, finalId);
-  if (final !== undefined) {
-    assertFinalAnswer(final);
-    return {
-      state: 'completing',
-      probeAttempt,
-      repairCount: 1,
-      coverage: final.coverage,
-      outputRef: finalId,
-    };
-  }
-
-  const fallbackId = operationId(taskId, 'fallback', probeAttempt);
-  const fallback = await completedResult(repository, fallbackId);
-  if (fallback !== undefined) {
-    assertFinalAnswer(fallback);
-    return {
-      state: 'completing',
-      probeAttempt,
-      repairCount: 1,
-      coverage: fallback.coverage,
-      outputRef: fallbackId,
-    };
-  }
-
-  return { state: 'summarizing_evidence', probeAttempt, repairCount: 1, coverage };
+  // P2-9：research operation 落的结果曾经可能是 v2 ResearcherLoopOutcome 或 v1
+  // ResearchPhaseResult 两种形状之一（两链并存期），此处原先先试 v2 assert、不对再退回
+  // v1 assert 解析。v1 分支（含其收口的 recoverAnswer()，统一走 compose/review/repair
+  // 进度作废、收口到 'summarizing_evidence' 的策略）已删除——72h 恢复窗口（appResume.ts
+  // RESUME_MAX_AGE_MS）+ BEV-375/BEV-379 的时间线组合下，任何真正 v1 形状的 research
+  // operation 结果在其可能被启动扫描到之前必已超龄走 expireTask 直接 cancelled，这条
+  // parse fallback 分支已不可达（论证同上方 RecoverableWorkflowState 注释）。BEV-375 起
+  // research 只走 researcherLoop，落库结果恒为 ResearcherLoopOutcome 形状。
+  assertResearcherLoopOutcome(research);
+  return recoverAfterResearchV2(repository, taskId, probeAttempt, research);
 }
 
 // ── BEV-376：v2 终端作答闸门链路回溯 ─────────────────────────────────────────

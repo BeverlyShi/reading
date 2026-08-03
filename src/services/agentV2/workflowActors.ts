@@ -2,19 +2,14 @@ import {
   AGENT_V2_SCHEMA_VERSION,
   ProtocolValidationError,
   assertProbeDecision,
-  assertResearchPhaseResult,
   assertResearcherLoopOutcome,
   type AgentFailure,
   type AgentTerminalKind,
   type FrozenTask,
   type PendingDecision,
   type ProbeDecision,
-  type ResearchPhaseResult,
   type ResearcherLoopOutcome,
 } from './protocol';
-// assertResearchPhaseResult 仍在用：persistDecision 需要区分「决策来源是 probe 还是研究阶段」
-// （见下方 isProbe 判定），research operation 的合法产物落库形状之一仍是 v1 ResearchPhaseResult
-// （遗留任务恢复读旧数据）。
 import { operationId, runIdempotentOperation } from './operation';
 import { emitRuntimeEvent } from './runtimeEvents';
 import type { AgentWorkflowServices } from './services';
@@ -115,25 +110,28 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
       const operation = await services.repository.loadOperation(input.sourceOperationId);
       if (operation?.status !== 'completed') throw new Error('Decision source is incomplete');
       const source = operation.result as Record<string, unknown>;
-      const isProbe = input.sourceOperationId.includes(':probe:');
-      if (isProbe) assertProbeDecision(source);
-      else assertResearchPhaseResult(source);
+      // persistDecision 的来源只可能是 probe 决策：BEV-375 起 research actor 只走
+      // researcherLoop，其落库结果是 ResearcherLoopOutcome（answer_submitted/blocked/
+      // cancelled），没有 needs_clarification kind，不会再产出需要 persistDecision 收口的
+      // research-derived 待决策。v1 research 分支（ResearchPhaseResult 形状）与其在
+      // recovery.ts 里唯一的产出路径已随该分支一并删除（72h 恢复窗口 + BEV-375/379 退役期
+      // 论证见 recovery.ts 头注释/本次提交信息）。
+      if (!input.sourceOperationId.includes(':probe:')) {
+        throw new Error('persistDecision requires a probe-derived source operation');
+      }
+      assertProbeDecision(source);
 
-      const kind = isProbe && source.kind === 'restricted' ? 'restricted' : 'clarify';
-      const candidates = isProbe && source.kind === 'clarify'
-        ? source.resolvedScope.candidates
-        : [];
+      const kind = source.kind === 'restricted' ? 'restricted' : 'clarify';
+      const candidates = source.kind === 'clarify' ? source.resolvedScope.candidates : [];
       const decision: PendingDecision = {
         schemaVersion: AGENT_V2_SCHEMA_VERSION,
         id: `decision:${input.sourceOperationId}`,
         taskId: task.taskId,
         taskRef: task.taskId,
         kind,
-        question: isProbe && source.kind === 'clarify'
+        question: source.kind === 'clarify'
           ? source.clarificationQuestion
-          : isProbe && source.kind === 'restricted'
-            ? '现有内容不足以可靠回答，是否允许本次检索？'
-            : (source as Extract<ResearchPhaseResult, { kind: 'needs_clarification' }>).clarificationQuestion,
+          : '现有内容不足以可靠回答，是否允许本次检索？',
         options: kind === 'restricted'
           ? [
               { id: 'keep_restricted', label: '保持不检索，说明证据边界' },
