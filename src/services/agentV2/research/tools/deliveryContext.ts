@@ -30,6 +30,7 @@ import { isTauri } from '../../../env';
 import { getContentRawText } from '../../../contentRawService';
 import { stripHtml } from '../../../lightweightAiService';
 import { parseRef, type NormalizedSearchResult } from '../../protocol';
+import { adjacentSeqs, assembleAdjacentContextBlock } from '../../../retrieval/neighbors';
 
 /** content_raw 剥 HTML 后短于此视为「短书」，附全文 */
 export const SHORT_BOOK_CHAR_THRESHOLD = 6000;
@@ -75,22 +76,26 @@ async function loadBookMeta(bookId: string, cache: Map<string, BookMeta>): Promi
   return meta;
 }
 
-/** 取 chunkId 所属 chapter_chunk 内的前一个/后一个 paragraph_chunk 文本，合并去重后返回 */
-async function loadAdjacentChunkText(chunkId: string): Promise<string> {
-  if (!isTauri()) return '';
+/**
+ * 取 chunkId 所属 chapter_chunk 内的前一个/后一个 paragraph_chunk 文本（按 seq 升序）。
+ * 「取哪些 seq」的决策在核心 adjacentSeqs（retrieval/neighbors.ts），这里只管查库。
+ */
+async function loadAdjacentChunkTexts(chunkId: string): Promise<string[]> {
+  if (!isTauri()) return [];
   const db = await getDb();
   const selfRows = await db.select<{ chapter_chunk_id: string; seq: number }[]>(
     'SELECT chapter_chunk_id, seq FROM paragraph_chunks WHERE id = ?',
     [chunkId],
   );
-  if (selfRows.length === 0) return '';
+  if (selfRows.length === 0) return [];
   const { chapter_chunk_id: chapterChunkId, seq } = selfRows[0];
 
+  const [prevSeq, nextSeq] = adjacentSeqs(seq);
   const neighborRows = await db.select<{ text: string; seq: number }[]>(
     'SELECT text, seq FROM paragraph_chunks WHERE chapter_chunk_id = ? AND seq IN (?, ?) ORDER BY seq ASC',
-    [chapterChunkId, seq - 1, seq + 1],
+    [chapterChunkId, prevSeq, nextSeq],
   );
-  return neighborRows.map((r) => r.text).join('\n');
+  return neighborRows.map((r) => r.text);
 }
 
 /**
@@ -155,11 +160,15 @@ export async function buildBookDeliveryContext(
     }
 
     // 长书（或 content_raw 缺失）：按候选附邻接 chunk。不做跨调用去重——不在本次范围内。
-    const adjacent = await loadAdjacentChunkText(book.chunkId);
-    if (!adjacent) continue;
-    const truncated = adjacent.slice(0, ADJACENT_CONTEXT_MAX_CHARS);
-    const location = book.chapterTitle ? `《${book.bookTitle}》· ${book.chapterTitle}` : `《${book.bookTitle}》`;
-    sections.push(`【邻接上下文 · ${location}】\n${truncated}`);
+    const neighborTexts = await loadAdjacentChunkTexts(book.chunkId);
+    const block = assembleAdjacentContextBlock({
+      bookTitle: book.bookTitle,
+      chapterTitle: book.chapterTitle,
+      neighborTexts,
+      maxChars: ADJACENT_CONTEXT_MAX_CHARS,
+    });
+    if (!block) continue;
+    sections.push(block);
   }
 
   return sections.length > 0 ? sections.join('\n\n') : undefined;
