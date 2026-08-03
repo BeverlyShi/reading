@@ -4,12 +4,16 @@
 
 ## 分支模型
 
-单人开发，直推 main 为主流：`pnpm dev:branch <分支>`（落在 `.claude/worktrees/<分支>`）开
-worktree 开发 → `pnpm sw <分支>` 切预览 app 的码，人肉验收 → 验收通过后本地
-`git merge --no-ff <分支>` 进 main → push → 删分支。
+单人开发，但**走 PR 合入为主流**：`pnpm dev:branch <分支>`（落在 `.claude/worktrees/<分支>`）
+开 worktree 开发 → `pnpm sw <分支>` 切预览 app 的码，人肉验收 → 验收通过后 `/ship`：push 分支
+→ 开 PR → **PR 的 CI 绿了才合入 main** → 清理 worktree / 本地分支 / 远端分支 → 用户自己
+`pnpm sw main` 切回预览。
 
-什么时候才开 PR：外部/codex 生成的分支、或改动需要他人 review 时，走 `pull_request`，其余
-情况不必开 PR。
+PR 在这里不是为了 review（没人 review），是为了**把 CI 变成合并前门禁**：main 永远不带着红。
+用 `--merge` 保持 `merge: 中文描述` 的 no-ff 历史形状，不用 squash。
+
+唯一例外：一行文档、typo 这类小改动可以直接在 main 上 commit + push，不必开分支。但这条路径
+没有前置门禁，push 后必须 `gh run watch` 确认 CI（见下）。
 
 ## 两道门禁
 
@@ -19,10 +23,19 @@ worktree 开发 → `pnpm sw <分支>` 切预览 app 的码，人肉验收 → �
    触发，跑同一组命令，兜住「只在 CI 环境才暴露」的问题（比如本地有 `.env` 掩盖了缺失的环境
    变量，CI 没有就会红）。
 
-两者跑同一组命令，但不是互相替代——pre-push 挡不住只在纯净 CI 环境才出现的问题，所以走
-`/ship` 时 push 后必须用 `gh run watch` 确认 CI 结果。**CI 红了必须立刻修，不允许带着红继续
-推进**：曾经 `tests/embeddingService.test.ts` 隐式依赖本机 `.env`，CI 连续红了 12 次、5 天没
-人发现，就是没人看 CI 状态的后果。
+两者跑同一组命令，但不是互相替代——pre-push 挡不住只在纯净 CI 环境才出现的问题。所以走
+`/ship` 时必须**在合入前**用 `gh pr checks --watch` 确认 PR 的 CI 结论，绿了才 merge；直改
+main 的例外路径没有 PR，则 push 后必须 `gh run watch` 确认。**CI 红了必须立刻修，不允许带着
+红继续推进**：曾经 `tests/embeddingService.test.ts` 隐式依赖本机 `.env`，CI 连续红了 12 次、
+5 天没人发现，就是没人看 CI 状态的后果。
+
+注意：仓库是免费计划下的 private repo，GitHub 的 branch protection 和 ruleset 都用不了
+（API 直接 403，`--auto` 合并同理不可用），**没有服务器端强制**——PR 门禁完全靠 `/ship` 的流程
+纪律，别绕过去手动合。
+
+改 `.github/workflows/*` 不能走本地 merge 直推 main 的常规流程——推开发分支不触发 CI，改动
+等于没验证就上线；要么开 PR 用 `pull_request` 触发验证，要么合入后用 `gh workflow run CI
+--ref <分支>` 手动跑一遍。
 
 ## 测试必须自足
 

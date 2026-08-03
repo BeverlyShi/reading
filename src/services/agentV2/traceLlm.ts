@@ -35,7 +35,7 @@ export async function withLlmTrace(
   try {
     const result = await run();
     traceTiming(label, performance.now() - started);
-    traceUsage(label, result.usage);
+    traceUsage(label, result.usage, result.model);
     traceLlmOutput(label, result);
     return result;
   } catch (error) {

@@ -15,7 +15,8 @@
     "eval:investment": "node scripts/run-investment-coverage-evals.mjs",
     "prepare": "git config core.hooksPath .githooks || true",
     "eval:platform": "node --import tsx/esm tools/eval-platform/server.mjs",
-    "eval:rag": "node --import tsx/esm scripts/rag-eval.mjs"
+    "eval:rag": "node --import tsx/esm scripts/rag-eval.mjs",
+    "agent:dashboard": "node scripts/agentMetricsDashboard.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",

@@ -34,6 +34,7 @@ import {
   runRetrievalEval, runProductRetrievalEval, computeSlices, nonRecallDimensionKeys, createProxyClient,
 } from '../../scripts/rag-eval-core.mjs';
 import { ensureFtsTokenizeBin, createNodeRetrievalPorts } from '../../scripts/rag-eval-node-ports.mjs';
+import { collectAgentMetrics } from '../../scripts/agent-metrics-core.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -863,6 +864,13 @@ const server = createServer(async (req, res) => {
       if (text === null) { sendJson(res, 404, { error: '结果不存在' }); return; }
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       res.end(text);
+      return;
+    }
+    // ── P0-2：Agent 质量哨兵仪表盘（BEV-378）────────────────────────────────
+    if (url.pathname === '/api/agent-metrics') {
+      const since = url.searchParams.get('since') || null;
+      const metrics = await collectAgentMetrics({ traceDir: TRACE_DIR, since });
+      sendJson(res, 200, metrics);
       return;
     }
     sendJson(res, 404, { error: 'not found' });

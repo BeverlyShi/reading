@@ -15,9 +15,19 @@ describe('RESEARCHER_SYSTEM_PROMPT · 前提陷阱开口（BEV-377 P1-4）', () 
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('coverage="complete"');
   });
 
-  it('与强制收口规则不矛盾：紧跟其后声明强制收口时 coverage 仍必须取 partial（code review 修复 1）', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('系统已提示本轮为强制收口');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('coverage 仍必须取 "partial"');
+  it('按职责分节，并把局部参数规则留给工具 description', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('### 目标与事实边界');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('### 工具使用原则');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('### 引用规则');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('### 结束研究');
+    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('每轮 search_books/search_web/read_page');
+    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('系统已提示本轮为强制收口');
+  });
+
+  it('无合法证据时不提交，由 guard blocked 收口', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('完全没有合法可引用证据时不得调用 submit_answer');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('blocked/no_usable_evidence');
+    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('不要零引用提交，如实用 coverage="partial"');
   });
 });
 

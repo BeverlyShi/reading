@@ -16,6 +16,10 @@
  * DB 可用性：`listUnfinishedTasks` 走 persistence 层同款读降级语义（agentDb 不可用 → 返回空数组，
  * 见 persistence/agentDb.ts 头注释），本文件不重复判断；外层再套一层 try/catch 兜底任何残余异常——
  * 断点恢复失败绝不能拖累应用启动。
+ *
+ * eval 任务（BEV-378 评测 Runner 标记，见 protocol/shared.ts AgentRequest.origin）：评测批跑
+ * 被中断后残留的未终结任务不续跑——复活只会白耗模型预算，且评测结果本就无人在应用内消费。
+ * 扫描到即直接落 cancelled 终态（见 cancelEvalTask），不组装 services、不写 assistant turn。
  */
 
 import {
@@ -62,6 +66,7 @@ export interface ResumeUnfinishedAgentTasksResult {
   resumed: number;
   expired: number;
   failed: number;
+  cancelledEval: number;
 }
 
 // HMR/重复挂载防护：整个应用生命周期只跑一次。
@@ -74,7 +79,7 @@ let hasResumed = false;
 export async function resumeUnfinishedAgentTasks(
   overrides: ResumeUnfinishedAgentTasksOverrides = {},
 ): Promise<ResumeUnfinishedAgentTasksResult> {
-  const zero: ResumeUnfinishedAgentTasksResult = { resumed: 0, expired: 0, failed: 0 };
+  const zero: ResumeUnfinishedAgentTasksResult = { resumed: 0, expired: 0, failed: 0, cancelledEval: 0 };
   if (hasResumed) return zero;
   hasResumed = true;
 
@@ -85,13 +90,18 @@ export async function resumeUnfinishedAgentTasks(
   try {
     const tasks = await repository.listUnfinishedTasks();
     const cutoffMs = Date.parse(now()) - RESUME_MAX_AGE_MS;
-    const result: ResumeUnfinishedAgentTasksResult = { resumed: 0, expired: 0, failed: 0 };
+    const result: ResumeUnfinishedAgentTasksResult = { resumed: 0, expired: 0, failed: 0, cancelledEval: 0 };
 
     // 决策卡单卡位止损（发现4）：agentDecisionStore 全局只有一张卡位，多个 awaiting 任务
     // 同时 bind+present 会互相顶掉——只让本轮恢复扫描到的第一个 awaiting 任务弹卡，其余
     // 保持后台运行、不 bind 不 present（留库，下次应用启动再被扫到时重新尝试弹出）。
     let decisionPresented = false;
     for (const task of tasks) {
+      if (task.request.origin === 'eval') {
+        await cancelEvalTask(repository, task, now);
+        result.cancelledEval += 1;
+        continue;
+      }
       const createdMs = Date.parse(task.createdAt);
       if (Number.isFinite(createdMs) && createdMs < cutoffMs) {
         await expireTask(repository, task, now);
@@ -138,6 +148,28 @@ async function expireTask(
   if (messageId) {
     publishResumeDelivery({ conversationId, messageId, content: EXPIRED_MESSAGE, kind: 'notice' });
   }
+}
+
+/**
+ * eval 任务：不组装 services，直接落 cancelled 终态。与 expireTask 的区别是**不写**
+ * assistant turn——评测任务 `persistTurns: false`，会话里本来就没有这轮问答，写一条说明
+ * 文案反而凭空污染一段不存在的会话。
+ */
+async function cancelEvalTask(
+  repository: AgentRepository,
+  task: FrozenTask,
+  now: () => string,
+): Promise<void> {
+  const terminal: AgentTerminalState = {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    taskId: task.taskId,
+    runId: task.runId,
+    kind: 'cancelled',
+    completedAt: now(),
+  };
+  await repository.saveTerminalState(terminal).catch(error => {
+    console.warn(`[agentV2] resumeUnfinishedAgentTasks: eval 任务终态落库失败（taskId=${task.taskId}）`, error);
+  });
 }
 
 /**

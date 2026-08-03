@@ -1,7 +1,7 @@
 /**
  * toolGate.test.ts — 检索工具边界硬闸（BEV-371）
  *
- * 纯函数测试，不接库：全部输入内存构造，覆盖五道闸各自的拒绝码、按序短路、
+ * 纯函数测试，不接库：全部输入内存构造，覆盖六道闸各自的拒绝码、按序短路、
  * scope/capability 的收窄逻辑与组合指纹判重。
  */
 import { describe, it, expect } from 'vitest';
@@ -37,7 +37,37 @@ function ctx(overrides: Partial<GateContext> = {}): GateContext {
   };
 }
 
-describe('gateSearchCall · scope（第 1 道闸）', () => {
+describe('gateSearchCall · arguments（第 1 道闸）', () => {
+  it.each([undefined, '', '   '])('query=%j → invalid_arguments', query => {
+    const verdict = gateSearchCall('search_books', { query }, ctx());
+    expect(verdict).toMatchObject({ ok: false, code: 'invalid_arguments' });
+  });
+
+  it('坏 JSON 标记 → invalid_arguments，优先于 scope 与预算', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { targetRefs: ['book:zzz'] },
+      ctx({ argumentError: 'invalid_json', budgetRemaining: { searchCalls: 0, pageReads: 0 } }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'invalid_arguments' });
+  });
+
+  it('coverage bootstrap 仅允许 search_books 空 query', () => {
+    expect(gateSearchCall('search_books', { query: '' }, ctx({ allowEmptyCoverageQuery: true }))).toMatchObject({ ok: true });
+    expect(gateSearchCall('search_web', { query: '' }, ctx({ allowEmptyCoverageQuery: true }))).toMatchObject({ ok: false, code: 'invalid_arguments' });
+  });
+
+  it('coverage bootstrap 的坏 JSON 仍拒绝', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      {},
+      ctx({ allowEmptyCoverageQuery: true, argumentError: 'invalid_json' }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'invalid_arguments' });
+  });
+});
+
+describe('gateSearchCall · scope（第 2 道闸）', () => {
   it('targetRefs 缺省 = 冻结 scope，resolvedTargetIds = searchableIds', () => {
     const verdict = gateSearchCall('search_books', { query: 'q' }, ctx());
     expect(verdict).toMatchObject({ ok: true, resolvedTargetIds: ['b1'] });

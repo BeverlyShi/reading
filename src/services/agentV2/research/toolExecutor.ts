@@ -130,6 +130,7 @@ export interface ExecuteTurnCall {
   toolUseId: string;
   tool: 'search_books' | 'search_web' | 'read_page';
   input: Record<string, unknown>;
+  argumentError?: 'invalid_json';
   /** 该轮 assistant 消息内 1-based 位置，与 registryRecovery/actionId 的约定一致 */
   ordinal: number;
 }
@@ -612,7 +613,7 @@ export async function executeSearchTurn(
   for (let i = 0; i < calls.length; i += 1) {
     const call = calls[i];
 
-    // read_page 不走检索五道闸——它的门禁需要先异步解析 alias 才能拿到 canonical URL，
+    // read_page 不走检索六道闸——它的门禁需要先异步解析 alias 才能拿到 canonical URL，
     // 与 tool='read_page' 分派共享同一份并发上限计数（同一个 i），真正的门禁/claim/抓取
     // 全部挪到 tools/readPage.ts（阶段 2 一并执行，见文件头注释）。
     if (call.tool === 'read_page') {
@@ -718,6 +719,8 @@ export async function executeSearchTurn(
       seenFingerprints: seenFingerprintsLocal,
       budgetRemaining: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
       exhaustedSourceRefs,
+      ...(call.argumentError ? { argumentError: call.argumentError } : {}),
+      allowEmptyCoverageQuery: turnIndex === 0 && session.contract.evidenceGoal === 'coverage',
     };
     const verdict = gateSearchCall(call.tool, call.input, ctx);
     if (!verdict.ok) {

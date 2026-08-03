@@ -7,8 +7,8 @@
  *
  * 归一容忍度（BEV-372 §4 决策）：
  *  - 零工具调用 / submit_answer 参数非法 → 视为协议违规，触发本文件内的修复重试；
- *  - 已知工具名但 JSON 参数解析失败 → 退化为空对象 {}，交给下游（landTurn/toolGate）按
- *    该工具的正常校验路径处理，不在这里打回整轮；
+ *  - 已知工具名但 JSON 参数解析失败 → 保留参数错误标记，交给下游（landTurn/toolGate）以
+ *    invalid_arguments 结构化拒绝，不在这里打回整轮；
  *  - 未注册的工具名 → 原样放行给 loopDriver，由它写成 unknown_tool 结构化拒绝，
  *    这里不拦——「未知工具」不是「输出格式错」，不该消耗修复重试次数。
  */
@@ -20,21 +20,27 @@ import type { ResearcherCallService } from '../services';
 
 const PROTOCOL = 'ResearcherTurn';
 
-function parseArguments(raw: string): Record<string, unknown> {
+function parseArguments(raw: string): { input: Record<string, unknown>; argumentError?: 'invalid_json' } {
   try {
-    const parsed = parseJsonLoose<Record<string, unknown>>(raw || '{}');
-    return typeof parsed === 'object' && parsed !== null ? parsed : {};
+    const parsed = parseJsonLoose<Record<string, unknown>>(raw);
+    return typeof parsed === 'object' && parsed !== null
+      ? { input: parsed }
+      : { input: {}, argumentError: 'invalid_json' };
   } catch {
-    return {};
+    return { input: {}, argumentError: 'invalid_json' };
   }
 }
 
 function normalize(toolCalls: LlmToolCall[]): ResearcherAssistantTurn['toolCalls'] {
-  return toolCalls.map(call => ({
-    toolUseId: call.id,
-    tool: call.function.name,
-    input: parseArguments(call.function.arguments),
-  }));
+  return toolCalls.map(call => {
+    const parsed = parseArguments(call.function.arguments);
+    return {
+      toolUseId: call.id,
+      tool: call.function.name,
+      input: parsed.input,
+      ...(parsed.argumentError ? { argumentError: parsed.argumentError } : {}),
+    };
+  });
 }
 
 /**

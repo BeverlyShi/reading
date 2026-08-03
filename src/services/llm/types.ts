@@ -66,6 +66,8 @@ export interface ChatResult {
   usage?: LlmUsage;
   /** 该结果的 toolCalls 是否由 DSML 泄漏抢救而来（P0/T3；见 dsmlGuard、llmClient.guardResult） */
   salvaged?: boolean;
+  /** 实际调用所用模型（TASK_MODELS 解析出的模型名，如 "deepseek-v4-flash"）；供 trace 埋点标注版本对比 */
+  model?: string;
 }
 
 /** 一行 SSE data 载荷解析出的增量 */
