@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   norm, detectSchema, normalizeSet, baselineEligible, validateRagSetV2,
-  anchorInCorpus, checkAnchors, runRetrievalEval, computeSlices, loadCorpusFingerprint,
+  anchorInCorpus, checkAnchors, runRetrievalEval, computeSlices, nonRecallDimensionKeys, loadCorpusFingerprint,
 } from '../scripts/rag-eval-core.mjs';
 
 const scriptsDir = join(dirname(fileURLToPath(import.meta.url)), '../scripts');
@@ -81,6 +81,27 @@ describe('validateRagSetV2', () => {
     const dupDim = base();
     dupDim.dimensions.push({ key: 'D1', name: '重复', grading: 'x' });
     expect(() => validateRagSetV2(dupDim)).toThrow(/维度 key 重复/);
+  });
+
+  it('BEV-378 B1/B2：维度 metricLayer 为可选字段——省略/合法数组通过，非法值拒绝', () => {
+    const noLayer = base();
+    expect(() => validateRagSetV2(noLayer)).not.toThrow();
+
+    const validLayer = base();
+    validLayer.dimensions[0].metricLayer = ['recall', 'e2e'];
+    expect(() => validateRagSetV2(validLayer)).not.toThrow();
+
+    const badValue = base();
+    badValue.dimensions[0].metricLayer = ['foo'];
+    expect(() => validateRagSetV2(badValue)).toThrow(/metricLayer/);
+
+    const badShape = base();
+    badShape.dimensions[0].metricLayer = 'e2e';
+    expect(() => validateRagSetV2(badShape)).toThrow(/metricLayer/);
+
+    const empty = base();
+    empty.dimensions[0].metricLayer = [];
+    expect(() => validateRagSetV2(empty)).toThrow(/metricLayer/);
   });
 
   it('拒绝：缺 topic / 空 questions / 锚点为裸字符串', () => {
@@ -213,6 +234,61 @@ describe('computeSlices', () => {
   it('缺失切片键归入「（未标注）」', () => {
     const slices = computeSlices(results, 'type');
     expect(slices['（未标注）'].n).toBe(3);
+  });
+
+  it('BEV-378 B1/B2：excludeDimensions 仅影响 all 汇总，不影响按 dimension 切片', () => {
+    const exclude = new Set(['D2']);
+    const byDim = computeSlices(results, 'dimension', { excludeDimensions: exclude });
+    expect(byDim.D2).toEqual({ n: 1, hit5: 0, hit20: 0, cos5: 0, cos20: 0 }); // 分维度行仍保留供参考
+    const total = computeSlices(results, 'all', { excludeDimensions: exclude })['总计'];
+    expect(total).toEqual({ n: 2, hit5: 1, hit20: 2, cos5: 1, cos20: 2 }); // 摘除 D2 的 1 个锚点
+    const baselineTotal = computeSlices(results, 'all', { baselineOnly: true, excludeDimensions: exclude })['总计'];
+    expect(baselineTotal).toEqual({ n: 2, hit5: 1, hit20: 2, cos5: 1, cos20: 2 }); // Q2（D2）本就不计入基线
+  });
+
+  it('BEV-378 B1/B2：excludeDimensions 缺省时行为与改动前完全一致（向后兼容）', () => {
+    expect(computeSlices(results, 'all')['总计'].n).toBe(3);
+    expect(computeSlices(results, 'dimension')).toEqual({
+      D1: { n: 2, hit5: 1, hit20: 2, cos5: 1, cos20: 2 },
+      D2: { n: 1, hit5: 0, hit20: 0, cos5: 0, cos20: 0 },
+    });
+  });
+});
+
+describe('nonRecallDimensionKeys（BEV-378 B1/B2）', () => {
+  it('无 metricLayer 声明的维度不计入（向后兼容：旧题集/未标注维度行为不变）', () => {
+    expect(nonRecallDimensionKeys([{ key: 'D1', name: 'x', grading: 'y' }])).toEqual(new Set());
+    expect(nonRecallDimensionKeys(null)).toEqual(new Set());
+    expect(nonRecallDimensionKeys(undefined)).toEqual(new Set());
+  });
+
+  it('metricLayer 含 recall（含与 e2e 混合）不退出；仅声明纯 e2e 才退出', () => {
+    const dims = [
+      { key: 'D1', name: 'a', grading: 'g', metricLayer: ['recall'] },
+      { key: 'D3', name: 'b', grading: 'g', metricLayer: ['recall', 'e2e'] },
+      { key: 'D6', name: 'c', grading: 'g', metricLayer: ['e2e'] },
+    ];
+    expect(nonRecallDimensionKeys(dims)).toEqual(new Set(['D6']));
+  });
+
+  it('busybrain 现存题集：D6「全书综合」、D7「陷阱题」声明为纯 e2e，退出检索层总计', () => {
+    const set = normalizeSet(busybrain);
+    expect(nonRecallDimensionKeys(set.dimensions)).toEqual(new Set(['D6', 'D7']));
+  });
+});
+
+describe('检索层总计口径（BEV-378 B1/B2：busybrain 52→38）', () => {
+  it('D6(8 锚点)+D7(6 锚点)=14 个属于 e2e-only 维度，检索层总计从 52 摘除为 38', () => {
+    const set = normalizeSet(busybrain);
+    const nonRecall = nonRecallDimensionKeys(set.dimensions);
+    const fakeResults = set.questions
+      .filter((q) => q.anchors.length > 0)
+      .map((q) => ({ dimension: q.dimension, perAnchor: q.anchors.map(() => ({ finalRank: null, cosRank: null })) }));
+    const allAnchors = fakeResults.reduce((n, r) => n + r.perAnchor.length, 0);
+    expect(allAnchors).toBe(52);
+    const retrievalTotal = computeSlices(fakeResults, 'all', { excludeDimensions: nonRecall })['总计'].n;
+    expect(retrievalTotal).toBe(38);
+    expect(allAnchors - retrievalTotal).toBe(14); // D6 8 + D7 6
   });
 });
 

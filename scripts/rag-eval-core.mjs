@@ -85,6 +85,15 @@ export function validateRagSetV2(raw) {
     }
     if (dimKeys.has(d.key)) throw new Error(`维度 key 重复：${d.key}`);
     dimKeys.add(d.key);
+    // BEV-378 B1/B2：可选字段，声明该维度归属检索层（recall）/端到端层（e2e），
+    // 缺省视为仅 recall（向后兼容旧题集）。数组而非单值——一个维度可以同时归属两层
+    // （如 D3/D4/D5：既算 recall 也留作 e2e 覆盖度参考）。
+    if (d.metricLayer !== undefined) {
+      const allowed = ['recall', 'e2e'];
+      if (!Array.isArray(d.metricLayer) || d.metricLayer.length === 0 || d.metricLayer.some((l) => !allowed.includes(l))) {
+        throw new Error(`${at} metricLayer 须为非空数组，元素限 ${allowed.join('/')}`);
+      }
+    }
   });
   if (!Array.isArray(raw.questions) || raw.questions.length === 0) throw new Error('questions 须为非空数组');
   const ids = new Set();
@@ -420,14 +429,34 @@ export async function runProductRetrievalEval({ set, bookIds, ports, config = {}
 }
 
 /**
+ * BEV-378 B1/B2：从 v2 题集的 dimensions 定义算出「非检索层」维度 key 集合——
+ * metricLayer 数组存在且不包含 'recall' 时，该维度整体退出检索层召回汇总
+ * （如 D6「全书综合」、D7「陷阱题」：考点在生成层，锚点召回数字不表达任何东西）。
+ * 未声明 metricLayer（缺省，或 legacy 题集无 dimensions 定义）一律视为 recall，
+ * 保证旧题集/无声明题集在总计口径上与改动前完全一致。
+ */
+export function nonRecallDimensionKeys(dimensions) {
+  const keys = new Set();
+  for (const d of dimensions ?? []) {
+    if (Array.isArray(d?.metricLayer) && !d.metricLayer.includes('recall')) keys.add(d.key);
+  }
+  return keys;
+}
+
+/**
  * 锚点级切片汇总。key：'dimension' | 'type' | 'operation' | 'trap' | 'all'。
  * 每个切片：n（锚点数）、hit5/hit20（rerank 后 recall@5/@20）、cos5/cos20（纯 cosine）。
  * baselineOnly=true 时仅统计计入基线的题。
+ * excludeDimensions（Set<string>，可选）：仅在 key === 'all' 时生效——把
+ * nonRecallDimensionKeys() 算出的维度从「总计」摘除，不影响按 dimension 切片的分维度行
+ * （分维度表仍需展示这些维度的行，供参考）。省略该参数时行为与改动前完全一致。
  */
-export function computeSlices(results, key, { baselineOnly = false } = {}) {
+export function computeSlices(results, key, { baselineOnly = false, excludeDimensions } = {}) {
+  const exclude = excludeDimensions instanceof Set ? excludeDimensions : null;
   const slices = {};
   for (const r of results) {
     if (baselineOnly && !r.baseline) continue;
+    if (key === 'all' && exclude && exclude.has(r.dimension)) continue;
     const k = key === 'all' ? '总计' : (r[key] ?? '（未标注）');
     const s = (slices[k] ??= { n: 0, hit5: 0, hit20: 0, cos5: 0, cos20: 0 });
     for (const a of r.perAnchor) {

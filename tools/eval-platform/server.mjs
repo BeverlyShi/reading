@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import {
   normalizeSet, detectSchema, validateRagSetV2, loadCorpus, loadCorpusFingerprint, checkAnchors,
-  runRetrievalEval, runProductRetrievalEval, computeSlices, createProxyClient,
+  runRetrievalEval, runProductRetrievalEval, computeSlices, nonRecallDimensionKeys, createProxyClient,
 } from '../../scripts/rag-eval-core.mjs';
 import { ensureFtsTokenizeBin, createNodeRetrievalPorts } from '../../scripts/rag-eval-node-ports.mjs';
 
@@ -181,12 +181,18 @@ async function executeRagRun(file, rawSet, config) {
     }
 
     // 保存题集时未通过校验的锚点（tentative/unvalidated）已在 results.baseline 上体现。
+    // BEV-378 B1/B2：'all'（headline 总计）需摘除声明为 e2e-only 的维度（如 D6/D7）——
+    // 考点在生成层，锚点召回数字不表达任何东西；分维度（'dimension'）切片不摘除，行照留供参考。
+    const nonRecallDims = nonRecallDimensionKeys(set.dimensions);
     const groupKeys = ['dimension', 'type', 'operation', 'trap', 'all'];
     const slices = {}, baselineSlices = {};
     for (const key of groupKeys) {
-      slices[key] = computeSlices(results, key);
-      baselineSlices[key] = computeSlices(results, key, { baselineOnly: true });
+      const opts = key === 'all' ? { excludeDimensions: nonRecallDims } : {};
+      slices[key] = computeSlices(results, key, opts);
+      baselineSlices[key] = computeSlices(results, key, { baselineOnly: true, ...opts });
     }
+    const e2eAnchorTotal = Object.entries(slices.dimension ?? {})
+      .reduce((n, [k, s]) => n + (nonRecallDims.has(k) ? s.n : 0), 0);
     const output = {
       ranAt: new Date().toISOString(),
       setFile: file,
@@ -198,6 +204,11 @@ async function executeRagRun(file, rawSet, config) {
       corpusFingerprint,
       slices,
       baselineSlices,
+      metricLayerNote: {
+        nonRecallDimensions: [...nonRecallDims],
+        retrievalAnchors: slices.all?.['总计']?.n ?? 0,
+        e2eAnchors: e2eAnchorTotal,
+      },
       results,
     };
     const resultFile = `rag-run-${output.ranAt.replace(/[:.]/g, '-')}.json`;
@@ -225,6 +236,7 @@ async function listRagRuns() {
         poolSize: full.poolSize,
         total: full.slices?.all?.['总计'] ?? null,
         baselineTotal: full.baselineSlices?.all?.['总计'] ?? null,
+        metricLayerNote: full.metricLayerNote ?? null, // BEV-378 B1/B2：透传，旧结果文件无此字段则为 null
       });
     } catch {
       // 半写状态或损坏文件跳过。

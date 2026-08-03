@@ -34,7 +34,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  normalizeSet, loadCorpus, loadCorpusFingerprint, checkAnchors, runRetrievalEval, runProductRetrievalEval, computeSlices, createProxyClient,
+  normalizeSet, loadCorpus, loadCorpusFingerprint, checkAnchors, runRetrievalEval, runProductRetrievalEval, computeSlices,
+  nonRecallDimensionKeys, createProxyClient,
 } from './rag-eval-core.mjs';
 import { ensureFtsTokenizeBin, createNodeRetrievalPorts } from './rag-eval-node-ports.mjs';
 
@@ -151,11 +152,14 @@ if (pipeline === 'legacy') {
 }
 
 // ── 汇总输出 ────────────────────────────────────────────────────────────────
-/** recall@6：computeSlices 签名不变（legacy 对照臂钉死），@6 单独在此本地小计，不改核心导出。 */
-function computeRecallAt6(results, { baselineOnly = false } = {}) {
+/** recall@6：computeSlices 签名不变（legacy 对照臂钉死），@6 单独在此本地小计，不改核心导出。
+ *  excludeDimensions：BEV-378 B1/B2——检索层总计需摘除声明为 e2e 的维度，与 computeSlices 同口径。 */
+function computeRecallAt6(results, { baselineOnly = false, excludeDimensions } = {}) {
+  const exclude = excludeDimensions instanceof Set ? excludeDimensions : null;
   let n = 0, hit6 = 0;
   for (const r of results) {
     if (baselineOnly && !r.baseline) continue;
+    if (exclude && exclude.has(r.dimension)) continue;
     for (const a of r.perAnchor) {
       n++;
       if (a.finalRank !== null && a.finalRank <= 6) hit6++;
@@ -179,16 +183,24 @@ for (const r of results) {
 }
 const sliceKey = set.schema === 'v2' ? 'dimension' : 'type';
 const slices = computeSlices(results, sliceKey);
-const total = computeSlices(results, 'all')['总计'] ?? { n: 0, hit5: 0, hit20: 0 };
-const baselineTotal = computeSlices(results, 'all', { baselineOnly: true })['总计'] ?? { n: 0, hit5: 0, hit20: 0 };
-const total6 = computeRecallAt6(results);
-const baselineTotal6 = computeRecallAt6(results, { baselineOnly: true });
+// BEV-378 B1/B2：D6「全书综合」、D7「陷阱题」考点在生成层，锚点召回数字不表达任何东西，
+// 退出检索层总计（headline），转由端到端层测（承接见 A4）；分维度表仍保留其行供参考。
+const nonRecallDims = nonRecallDimensionKeys(set.dimensions);
+const total = computeSlices(results, 'all', { excludeDimensions: nonRecallDims })['总计'] ?? { n: 0, hit5: 0, hit20: 0 };
+const baselineTotal = computeSlices(results, 'all', { baselineOnly: true, excludeDimensions: nonRecallDims })['总计'] ?? { n: 0, hit5: 0, hit20: 0 };
+const total6 = computeRecallAt6(results, { excludeDimensions: nonRecallDims });
+const baselineTotal6 = computeRecallAt6(results, { baselineOnly: true, excludeDimensions: nonRecallDims });
 console.log(`\n切片汇总（锚点级，rerank 后，按 ${sliceKey}，链路=${pipeline}）：`);
 for (const [t, s] of Object.entries(slices)) {
-  console.log(`  ${t}: recall@5 = ${s.hit5}/${s.n}, recall@20 = ${s.hit20}/${s.n}`);
+  const e2eNote = nonRecallDims.has(t) ? '（e2e 维度，不计入检索层总分，仅供参考）' : '';
+  console.log(`  ${t}: recall@5 = ${s.hit5}/${s.n}, recall@20 = ${s.hit20}/${s.n}${e2eNote}`);
 }
-console.log(`  总计: recall@5 = ${total.hit5}/${total.n}, recall@6 = ${total6.hit6}/${total6.n}, recall@20 = ${total.hit20}/${total.n}`);
-console.log(`  基线（仅全 verified 锚点题）: recall@5 = ${baselineTotal.hit5}/${baselineTotal.n}, recall@6 = ${baselineTotal6.hit6}/${baselineTotal6.n}, recall@20 = ${baselineTotal.hit20}/${baselineTotal.n}`);
+const e2eAnchorCount = Object.entries(slices).reduce((n, [t, s]) => n + (nonRecallDims.has(t) ? s.n : 0), 0);
+console.log(`  总计（检索层，已剔除 e2e 维度）: recall@5 = ${total.hit5}/${total.n}, recall@6 = ${total6.hit6}/${total6.n}, recall@20 = ${total.hit20}/${total.n}`);
+if (nonRecallDims.size > 0) {
+  console.log(`  端到端维度（不计入检索层总分，锚点仅供定位排查）：${[...nonRecallDims].join('、')}，合计 ${e2eAnchorCount} 锚点`);
+}
+console.log(`  基线（仅全 verified 锚点题，检索层口径）: recall@5 = ${baselineTotal.hit5}/${baselineTotal.n}, recall@6 = ${baselineTotal6.hit6}/${baselineTotal6.n}, recall@20 = ${baselineTotal.hit20}/${baselineTotal.n}`);
 
 if (outPath) {
   writeFileSync(outPath, JSON.stringify({
@@ -200,6 +212,7 @@ if (outPath) {
     poolSize: chunks.length,
     corpusFingerprint,
     slices,
+    metricLayerNote: { nonRecallDimensions: [...nonRecallDims], retrievalAnchors: total.n, e2eAnchors: e2eAnchorCount },
     recall6: { total: total6, baseline: baselineTotal6 },
     baseline: baselineTotal,
     results,
