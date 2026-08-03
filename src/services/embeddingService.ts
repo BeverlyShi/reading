@@ -12,6 +12,9 @@ import { appFetch } from './httpClient';
 import { getDb } from './db';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
 import type { ParagraphChunk } from '../types/mindmap';
+import { EMBEDDING_API_MODEL } from './retrieval/constants';
+
+export { EMBEDDING_API_MODEL };
 
 /**
  * .env 是 gitignore 的，git worktree（如 .claude/worktrees/_preview）里天然没有，
@@ -29,8 +32,6 @@ export function requireEmbeddingProxyUrl(): string {
   return EMBEDDING_PROXY_URL;
 }
 
-/** 硅基流动 API 实际接受的模型名（embedBatch 请求体用）。 */
-export const EMBEDDING_API_MODEL = 'BAAI/bge-m3';
 /**
  * 落库/状态比对用的模型版本标记（BEV-377 第三步）：chunk 向量化文本已拼入
  * context_text，语义与纯 bge-m3 向量不同，需可区分——`@ctxN` 后缀非真实 API
