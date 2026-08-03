@@ -126,7 +126,7 @@
 
 ### 讨论结论
 
-_待讨论_
+2026-08-03 讨论：方向确认为「兜底供应商」而非同供应商换模型（DeepSeek 整体故障时 flash/pro 一起死）。形态：手动开关级别的备用供应商（OpenAI-compatible adapter + 独立 Key），只保 agent 主链路降级可用，不做自动 failover、不承诺同等质量。**本期暂不实施。**
 
 ---
 
@@ -152,7 +152,7 @@ _待讨论_
 
 ### 讨论结论
 
-_待讨论_
+2026-08-03 已定：不动 DB，内存计数连续 3 次 `failed`（`skipped` 透明、成功清零）即在 ChatPanel header 浮出「记忆降级」pill（dev/prod 一致），悬停展示最后失败原因，成功自动消失；失败详情仍以 console/trace 为准，不接评测平台指标。实现见 `docs/P1-4-摘要降级信号-实施方案.md`，分支 `p1-4-summary-degrade-signal`，已实现待验收。
 
 ---
 
@@ -178,7 +178,7 @@ App 启动时 `resumeUnfinishedAgentTasks` 续跑的任务完成后，用户无�
 
 ### 讨论结论
 
-_待讨论_
+2026-08-03 已定：按用户当时看着哪里分流——同会话面板开着 → 答案原地上屏（带会话期「续跑完成」标记，不强制滚动打断阅读，不弹通知）；面板没开（含开着别的会话）→ 应用内 toast（sonner，已有基建），点击跳转对应画布工作台。仅 completed/partial 的真实答案弹通知；blocked/failed/cancelled 的说明文案只对开着的面板原地上屏。不做假流式回放、不做未读体系。实现见 `docs/P1-5-恢复结果上屏-实施方案.md`，分支 `p1-4-summary-degrade-signal`（与 P1-4 同支验收）。
 
 ---
 
