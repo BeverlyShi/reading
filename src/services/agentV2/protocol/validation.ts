@@ -401,6 +401,9 @@ function transcriptToolCall(value: unknown, protocol: string): void {
   string(call.toolUseId, protocol, 'toolCall.toolUseId');
   string(call.tool, protocol, 'toolCall.tool');
   record(call.input, protocol);
+  if (call.argumentError !== undefined && call.argumentError !== 'invalid_json') {
+    throw new ProtocolValidationError(protocol, 'invalid toolCall.argumentError');
+  }
 }
 
 export function assertTranscriptEntry(value: unknown): asserts value is TranscriptEntry {
@@ -475,6 +478,7 @@ export function assertSearchCandidateRecord(value: unknown): asserts value is Se
 }
 
 const REJECTION_CODES: RejectionCode[] = [
+  'invalid_arguments',
   'scope_violation',
   'source_forbidden',
   'source_unavailable',

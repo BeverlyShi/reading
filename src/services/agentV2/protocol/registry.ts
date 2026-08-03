@@ -63,6 +63,8 @@ export interface TranscriptToolCall {
   toolUseId: string;
   tool: string;
   input: Record<string, unknown>;
+  /** LLM function arguments 无法解析时保留；下游以 invalid_arguments 可恢复拒绝。 */
+  argumentError?: 'invalid_json';
 }
 
 /**
@@ -154,12 +156,13 @@ export function parseAlias(alias: string): number | null {
 // ── 检索工具边界闸 / 执行结果（BEV-371）───────────────────────────────────
 
 /**
- * 结构化拒绝码。前五个（scope_violation..concurrency_limit）由 research/tools/toolGate.ts
- * 的五道闸产出；research_not_started 是驱动器在没有 begin_research 陪伴时的独立拒绝；
+ * 结构化拒绝码。invalid_arguments 与 scope_violation..concurrency_limit 由
+ * research/tools/toolGate.ts 的六道闸产出；research_not_started 是驱动器在没有
+ * begin_research 陪伴时的独立拒绝；
  * timeout/search_failed 用于 status='failed' 时说明技术性失败原因（同一个 RejectionCode
  * 字段承载「模型可读的拒因」与「模型可读的失败原因」，二者共享同一种展示形状）。
  *
- * BEV-372 追加两个：unknown_tool（模型调用了未注册的工具名，或已注册工具的参数无法解析）、
+ * BEV-372 追加两个：unknown_tool（模型调用了未注册的工具名）、
  * research_ended（submit_answer 与其他工具同轮调用时，其余调用一律以此拒绝）。二者只出现在
  * research/loopDriver.ts 直接写入 transcript 的结构化拒绝里，不会进入 SearchToolResult。
  *
@@ -177,6 +180,7 @@ export function parseAlias(alias: string): number | null {
  * 的 hasSubstantivePassage）。
  */
 export type RejectionCode =
+  | 'invalid_arguments'
   | 'scope_violation'
   | 'source_forbidden'
   | 'source_unavailable'

@@ -61,7 +61,7 @@ const SEARCH_BOOKS_QUERY_DESCRIPTION = [
 const SEARCH_WEB_DESCRIPTION = [
   '联网检索，取回与查询相关的网页结果。',
   '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
-  '行情/股价/财务数据类查询必须带 topic=finance，以获得权威行情源。',
+  '行情/股价/财务数据类查询必须带 topic=finance，以获得权威行情源；query 使用英文并包含股票代码（ticker）。',
   'query 中禁止使用"昨天/昨日/今天/最新/近期/yesterday/today/latest"等相对时间词——',
   '搜索引擎无法解析它们；需要时效约束时，把相对时间换算成绝对日期写进 query，',
   '或改用 freshness/topic 参数表达。',
@@ -82,7 +82,7 @@ const SUBMIT_ANSWER_DESCRIPTION = [
   'coverage=complete 表示已能完整回答；coverage=partial 时必须填 limitations，',
   '如实说明还有哪些没查到、为什么——不得用足够充分的措辞掩盖未覆盖的部分。',
   'answerDraft 正文必须至少包含一条合法 [[cite:src_N]] 引用，complete 与 partial 都不例外；',
-  '完全没有可引用证据时不要零引用提交，改用 coverage=partial 并在 limitations 里如实说明。',
+  '完全没有合法可引用证据时不得调用本工具；由研究 guard 以 blocked/no_usable_evidence 收口。',
   'citationQuotes 必填：正文用到的每个 src_N 都要给出一条 quote——从该别名的工具结果原文里',
   '逐字复制的一小段（1~3 句，够定位即可，去掉空白后不少于 16 个字符——只给一个词或短语',
   '无法据以核对，会被判定不合格）。系统会逐字核对，核对不上整份答案会被打回重写。',
@@ -221,11 +221,6 @@ export const FIRST_TURN_TOOLS: object[] = [
       parameters: {
         type: 'object',
         properties: {
-          evidenceGoal: {
-            type: 'string',
-            enum: ['coverage', 'relevance'],
-            description: 'coverage=覆盖目标书籍/章节/文章；relevance=寻找与问题最相关的证据',
-          },
           answerDraft: {
             type: 'string',
             description: '基于现有上下文给出的完整答案草稿',
@@ -287,6 +282,11 @@ export const FIRST_TURN_TOOLS: object[] = [
       parameters: {
         type: 'object',
         properties: {
+          evidenceGoal: {
+            type: 'string',
+            enum: ['coverage', 'relevance'],
+            description: 'coverage=覆盖目标书籍/章节/文章；relevance=寻找与问题最相关的证据',
+          },
           resolvedQuestion: {
             type: 'string',
             description: [
