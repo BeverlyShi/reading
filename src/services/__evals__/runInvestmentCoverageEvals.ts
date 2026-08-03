@@ -493,7 +493,7 @@ async function runInvestmentCoverageEvalsInner(
     async result => {
       results.push(result);
       runFile.meta.completedQuestions = results.length;
-      runFile.summary = summarizeInvestmentCoverage(results);
+      runFile.summary = summarizeInvestmentCoverage(results, activeSet.questions);
       runFile.meta.reportPath = await writeInvestmentCoverageRun(runFile) ?? undefined;
       patchEvalRunRow(result.id, {
         status: result.status,
@@ -514,7 +514,7 @@ async function runInvestmentCoverageEvalsInner(
   );
 
   runFile.meta.finishedAt = new Date().toISOString();
-  runFile.summary = summarizeInvestmentCoverage(results);
+  runFile.summary = summarizeInvestmentCoverage(results, activeSet.questions);
   runFile.meta.reportPath = await writeInvestmentCoverageRun(runFile) ?? runFile.meta.reportPath;
   console.log('[Investment Coverage] 完成', runFile.summary);
   if (runFile.meta.reportPath) console.log(`[Investment Coverage] 报告：${runFile.meta.reportPath}`);
