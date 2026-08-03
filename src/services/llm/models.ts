@@ -17,11 +17,13 @@
  * dedup、clusterDedup、island、category。若验收发现质量滑坡需要回退，重新引入
  * `const PRO = 'deepseek-v4-pro';`，并把这 8 行的 model 改回 PRO 即可。
  *
- * 2026-08-03：基于 trace 实测，把 researcher、answerReviewer 两个任务单独提档回 pro——
- * flash 段 6 个 research run 中 5 个触发强制收口、4 个走到系统代提交（对照 pro 段 274 个
- * run 中系统代提交仅 5 个），researcher 在 flash 上基本丧失自主收口能力；answerReviewer
- * 输出 token p50 从 pro 段的 151 跌到 7，审查形同虚设。其余任务维持全量降档 flash 的结论
- * 不变（含 answerComposer：实测 flash 下 compose 工作正常）。
+ * 2026-08-03：基于 trace 实测，撤销 07-31 的全量降档，恢复降档前档位——flash 段实测
+ * researcher 基本丧失自主收口能力（6 个 research run 中 5 个强制收口、4 个系统代提交，
+ * 对照 pro 段 274 个 run 中系统代提交仅 5 个），answerReviewer 输出 token p50 从 151 跌到
+ * 7、审查形同虚设。据此：上面「回滚锚点」的 8 个任务全部改回 PRO；answerReviewer 因
+ * 数据定罪额外提档（降档前它就是 flash，属超出旧设定的一处，BEV-380 的降档结论作废）。
+ * 仍留 flash 的任务里，answerComposer 有实测支撑（flash 下 compose 正常、闸门 0 fallback）；
+ * 效果验证看评测平台「哨兵」页：系统代提交率、review 输出 token 是否回落到 pro 段水平。
  */
 
 export type LlmTaskName =
@@ -63,14 +65,13 @@ export interface TaskModel {
 }
 
 const FLASH = 'deepseek-v4-flash';
-// PRO：现供 evalJudge（判官，档位由测评本身的准确性诉求决定，与生产链路的降档决策无关，
-// 不作为回滚锚点）与 researcher、answerReviewer（2026-08-03 因 flash 收口失败/审查空转
-// 单独提档回 pro，见头注释）使用。
+// PRO：2026-08-03 撤销全量降档后恢复常驻（见头注释）；evalJudge 的档位独立由测评准确性
+// 诉求决定，与生产链路档位决策无关。
 const PRO = 'deepseek-v4-pro';
 
 export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   chat:            { provider: 'deepseek', model: FLASH },
-  research:        { provider: 'deepseek', model: FLASH },
+  research:        { provider: 'deepseek', model: PRO },
   probe:           { provider: 'deepseek', model: FLASH },
   researcher:      { provider: 'deepseek', model: PRO },
   answerComposer:  { provider: 'deepseek', model: FLASH },
@@ -78,20 +79,19 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   answerDirect:    { provider: 'deepseek', model: FLASH },
   // 提炼三段整体降档 FLASH（验收期实验）：两段式的收益主要来自结构（不等 blocks），
   // 降档是叠加在结构收益上的第二个变量。若验收发现结论质量下滑（conclusion 变成主题词
-  // 复述而非完整判断句）、或形态判别失准：2026-07-31 起全仓已统一收敛到 flash
-  // （V4-Flash 正式版，Agent 基准超 V4-Pro-Preview），文件里不再有 PRO 常量，
-  // 想先提档回 pro 验证的话，重新引入 `const PRO = 'deepseek-v4-pro';` 并改回这三行。
+  // 复述而非完整判断句）、或形态判别失准，想先提档回 pro 验证的话改回这三行即可
+  // （此三行的降档早于 07-31 全量降档、属独立实验，2026-08-03 撤销全量降档时未连带恢复）。
   // ⚠️ cardExtract 是共享任务名：多轮总结（extractCards，开 thinking）与 same_as 整合
   // 重写（mergeCards）也走它，本次一并降档。要单独保留 merge 的档位需另立任务名。
   cardExtract:     { provider: 'deepseek', model: FLASH },
   cardExtractLead: { provider: 'deepseek', model: FLASH },
   frameworkDims:   { provider: 'deepseek', model: FLASH },
-  relation:        { provider: 'deepseek', model: FLASH },
-  placement:       { provider: 'deepseek', model: FLASH },
-  dedup:           { provider: 'deepseek', model: FLASH },
-  clusterDedup:    { provider: 'deepseek', model: FLASH },
-  island:          { provider: 'deepseek', model: FLASH },
-  category:        { provider: 'deepseek', model: FLASH },
+  relation:        { provider: 'deepseek', model: PRO },
+  placement:       { provider: 'deepseek', model: PRO },
+  dedup:           { provider: 'deepseek', model: PRO },
+  clusterDedup:    { provider: 'deepseek', model: PRO },
+  island:          { provider: 'deepseek', model: PRO },
+  category:        { provider: 'deepseek', model: PRO },
   translate:       { provider: 'deepseek', model: FLASH },
   summary:         { provider: 'deepseek', model: FLASH },
   transcriptClean: { provider: 'deepseek', model: FLASH },
