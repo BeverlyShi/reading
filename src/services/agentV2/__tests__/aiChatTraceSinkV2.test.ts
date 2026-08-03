@@ -15,6 +15,7 @@ import {
   sinkLlmOutput,
   sinkResearchToolGate,
   sinkResearchTranscript,
+  sinkUsage,
   setTraceObserver,
 } from '../../aiChatTraceSink';
 
@@ -52,5 +53,26 @@ describe('新增 sink 函数：非 Tauri 环境下零落盘', () => {
     await sinkAnswerRepairIO('sess-1', { trigger: 'gate_mechanical_fail' });
     await sinkAnswerFinalize('sess-1', { destination: 'finalize' });
     expect(observer).not.toHaveBeenCalled();
+  });
+});
+
+describe('sinkUsage：BEV-378 model 字段埋点', () => {
+  afterEach(() => {
+    setTraceObserver(null);
+  });
+
+  it('传入 model 时记录携带该字段', async () => {
+    const observer = vi.fn();
+    setTraceObserver(observer);
+    await sinkUsage('research', '研究循环', { promptTokens: 10, completionTokens: 5, totalTokens: 15 }, 'deepseek-v4-flash');
+    expect(observer).toHaveBeenCalledWith(expect.objectContaining({ kind: 'usage', label: '研究循环', model: 'deepseek-v4-flash' }));
+  });
+
+  it('不传 model（历史调用点/存量数据）时记录不含该字段', async () => {
+    const observer = vi.fn();
+    setTraceObserver(observer);
+    await sinkUsage('research', '研究循环', { promptTokens: 10, completionTokens: 5, totalTokens: 15 });
+    const record = observer.mock.calls[0][0];
+    expect(record).not.toHaveProperty('model');
   });
 });
