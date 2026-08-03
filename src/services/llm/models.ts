@@ -16,6 +16,12 @@
  * 回滚锚点：本次改动前指向 pro 的 8 个任务是 research、researcher、relation、placement、
  * dedup、clusterDedup、island、category。若验收发现质量滑坡需要回退，重新引入
  * `const PRO = 'deepseek-v4-pro';`，并把这 8 行的 model 改回 PRO 即可。
+ *
+ * 2026-08-03：基于 trace 实测，把 researcher、answerReviewer 两个任务单独提档回 pro——
+ * flash 段 6 个 research run 中 5 个触发强制收口、4 个走到系统代提交（对照 pro 段 274 个
+ * run 中系统代提交仅 5 个），researcher 在 flash 上基本丧失自主收口能力；answerReviewer
+ * 输出 token p50 从 pro 段的 151 跌到 7，审查形同虚设。其余任务维持全量降档 flash 的结论
+ * 不变（含 answerComposer：实测 flash 下 compose 工作正常）。
  */
 
 export type LlmTaskName =
@@ -24,12 +30,13 @@ export type LlmTaskName =
   | 'probe'           // Agent V2 探测环（agentV2/probe，BEV-361：不开 thinking，flash 足够）
   | 'researcher'      // Agent V2 Researcher Loop（agentV2/research/loopDriver，BEV-372：研究决策+
                        // 最终综合作答草稿同轮产出，曾用 pro；BEV-375 起是 investigate 分支唯一路径；
-                       // 2026-07-31 起随全量降档改用 flash）
+                       // 2026-07-31 起随全量降档改用 flash；2026-08-03 实测收口失败，单独提档回 pro）
   | 'answerComposer'  // Agent V2 作答环定向修复（agentV2/answer/repairServiceV2，BEV-364/376：长文生成，
                        // v1 Compose/Repair 已随固定阶段链下线，现仅 repairServiceV2 在用；
                        // BEV-380：pro 降 flash，省时延/成本，material 检出率待后续 trace 验证）
   | 'answerReviewer'  // Agent V2 作答环语义审查（BEV-364/376：判"证据是否真正支持主张"；
-                       // BEV-380：pro 降 flash，省时延/成本，material 检出率待后续 trace 验证）
+                       // BEV-380：pro 降 flash，省时延/成本，material 检出率待后续 trace 验证；
+                       // 2026-08-03 实测审查空转，单独提档回 pro）
   | 'answerDirect'    // Agent V2 作答环 direct 路径（BEV-364：探测已判定无需查证的简单转述/对话，flash 足够）
 
   | 'cardExtract'     // 回复→树形结论卡（cardExtractService）
@@ -56,17 +63,18 @@ export interface TaskModel {
 }
 
 const FLASH = 'deepseek-v4-flash';
-// A4：仅供 evalJudge 使用。判官不是生产路径，档位由测评本身的准确性诉求决定，
-// 与上面「全量降档」的历史结论无关，不作为回滚锚点。
+// PRO：现供 evalJudge（判官，档位由测评本身的准确性诉求决定，与生产链路的降档决策无关，
+// 不作为回滚锚点）与 researcher、answerReviewer（2026-08-03 因 flash 收口失败/审查空转
+// 单独提档回 pro，见头注释）使用。
 const PRO = 'deepseek-v4-pro';
 
 export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   chat:            { provider: 'deepseek', model: FLASH },
   research:        { provider: 'deepseek', model: FLASH },
   probe:           { provider: 'deepseek', model: FLASH },
-  researcher:      { provider: 'deepseek', model: FLASH },
+  researcher:      { provider: 'deepseek', model: PRO },
   answerComposer:  { provider: 'deepseek', model: FLASH },
-  answerReviewer:  { provider: 'deepseek', model: FLASH },
+  answerReviewer:  { provider: 'deepseek', model: PRO },
   answerDirect:    { provider: 'deepseek', model: FLASH },
   // 提炼三段整体降档 FLASH（验收期实验）：两段式的收益主要来自结构（不等 blocks），
   // 降档是叠加在结构收益上的第二个变量。若验收发现结论质量下滑（conclusion 变成主题词

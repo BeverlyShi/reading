@@ -53,7 +53,7 @@ import { AgentV2TraceEventSink, traceV2TurnStart } from './traceAdapter';
 import { attachTerminalFallback } from './terminalFallback';
 import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from './services';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
-import type { BookContext, Citation, SendMessageCallbacks } from '../aiChatService';
+import type { AgentProgressEvent, BookContext, Citation, SendMessageCallbacks } from '../aiChatService';
 import type { WebCitation } from '../citationLocator';
 import { conversationKeyFor } from '../conversationKey';
 
@@ -189,6 +189,45 @@ export function failedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_fa
 }
 
 export const CANCELLED_MESSAGE = '本次任务已取消。';
+
+/** research_* 事件里 tool 字段的中文展示名；未知 tool 原样透传（BEV-P0-1） */
+const TOOL_LABELS: Record<string, string> = {
+  search_books: '检索书内',
+  search_web: '联网搜索',
+  read_page: '读取网页',
+};
+
+/**
+ * BEV-P0-1：把研究环发射的展示级 research_* 事件翻译成用户可读的中文进展文案。纯函数，
+ * 不产生副作用，供 uiSink 转发给 callbacks.onProgress，也便于单测。非 research_* 事件
+ * （以及 research_turn_violation 等非本次要展示的事件）一律返回 null。
+ */
+export function progressEventFrom(event: AgentRuntimeEvent): AgentProgressEvent | null {
+  switch (event.type) {
+    case 'research_loop_started':
+      return { kind: 'loop_started', text: `开始研究：${event.scopeSummary}` };
+    case 'research_turn_started':
+      return { kind: 'turn_started', text: `研究第 ${event.turnIndex + 1} 轮` };
+    case 'research_tool_started': {
+      const label = TOOL_LABELS[event.tool] ?? event.tool;
+      const text = event.summary ? `${label}「${event.summary}」` : label;
+      return { kind: 'tool_started', text };
+    }
+    case 'research_tool_finished': {
+      const ok = (event.status === 'ok' || event.status === 'empty') && !!event.hits;
+      const text = event.summary
+        ? (ok ? `「${event.summary}」命中 ${event.hits} 条` : `「${event.summary}」未获结果`)
+        : (ok ? `命中 ${event.hits} 条` : '未获结果');
+      return { kind: 'tool_finished', text };
+    }
+    case 'research_forced_closure':
+      return { kind: 'forced_closure', text: '整理已有材料，准备作答' };
+    case 'research_answer_pending':
+      return { kind: 'answer_pending', text: '撰写回答中' };
+    default:
+      return null;
+  }
+}
 
 /**
  * 终态事件缺失兜底（发现1/3/6）专用文案：这条路径触发时事件本身从未到达，拿不到真实
@@ -346,6 +385,8 @@ export async function sendMessageV2(
     const uiSink: AgentEventSink = {
       emit: (event: AgentRuntimeEvent) => {
         if (settled) return;
+        const progress = progressEventFrom(event);
+        if (progress) callbacks.onProgress?.(progress);
         switch (event.type) {
           case 'phase_started':
             if (event.phase === 'research') callbacks.onToolCall();

@@ -143,7 +143,7 @@ export function useChatPanel(props: {
   return {
     // 数据 / 派生
     messages, hasMessages, awaitingFirstToken, summaryBoundaryId,
-    isLoading: stream.isLoading, isSearching: stream.isSearching,
+    isLoading: stream.isLoading, isSearching: stream.isSearching, progressLines: stream.progressLines,
     anchorByMessageRef, followAnchor, setFollowAnchor,
     // 发送 / 停止 / 重答
     contextText: stream.contextText, handleRemoveContext: stream.handleRemoveContext, handleSend,
