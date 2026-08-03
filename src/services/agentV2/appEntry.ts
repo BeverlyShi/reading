@@ -109,7 +109,12 @@ function splitQuoted(userContent: string): { question: string; quoted: string | 
   return { question: match[2], quoted: match[1] };
 }
 
-function buildFrozenTask(bookCtx: BookContext, userContent: string, userMessageId: string): FrozenTask {
+function buildFrozenTask(
+  bookCtx: BookContext,
+  userContent: string,
+  userMessageId: string,
+  origin?: 'eval',
+): FrozenTask {
   const taskId = crypto.randomUUID();
   const runId = crypto.randomUUID();
   const createdAt = new Date().toISOString();
@@ -128,6 +133,7 @@ function buildFrozenTask(bookCtx: BookContext, userContent: string, userMessageI
       createdAt,
       focus: focusFor(bookCtx, quoted),
       userMessageId,
+      origin,
     },
     contract: {
       schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -248,6 +254,10 @@ export interface SendMessageV2Options {
    * assistant 覆盖为新回答，避免 saveMessage 的按 id upsert 之外重复累积消息。
    */
   turnIds?: { user: string; assistant: string };
+  /**
+   * 任务来源标记。评测 Runner 传入,标记任务来源,使启动断点恢复跳过续跑（见 appResume.ts）。
+   */
+  origin?: 'eval';
 }
 
 /**
@@ -264,7 +274,7 @@ export async function sendMessageV2(
 ): Promise<void> {
   const persistTurns = opts.persistTurns !== false;
   const turnIds = opts.turnIds ?? { user: crypto.randomUUID(), assistant: crypto.randomUUID() };
-  const task = buildFrozenTask(bookCtx, userContent, turnIds.user);
+  const task = buildFrozenTask(bookCtx, userContent, turnIds.user, opts.origin);
   // console 横幅 + turn_start 落盘（推进 turn 计数，后续事件都归属本 turn）；BEV-368：
   // 顺带落基础关联（conversationId/taskId/runId），供平台按对话查询日常对话 trace。
   traceV2TurnStart(task.request.userMessage, {
