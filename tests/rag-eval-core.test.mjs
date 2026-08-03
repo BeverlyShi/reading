@@ -1,12 +1,13 @@
 // BEV-378：RAG 检索层评测核心的纯逻辑单测（题集归一化 / schema 校验 / 锚点匹配 /
 // 检索评测（注入假 embed/rerank，离线可跑）/ 切片汇总）。
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   norm, detectSchema, normalizeSet, baselineEligible, validateRagSetV2,
-  anchorInCorpus, checkAnchors, runRetrievalEval, computeSlices,
+  anchorInCorpus, checkAnchors, runRetrievalEval, computeSlices, loadCorpusFingerprint,
 } from '../scripts/rag-eval-core.mjs';
 
 const scriptsDir = join(dirname(fileURLToPath(import.meta.url)), '../scripts');
@@ -212,5 +213,65 @@ describe('computeSlices', () => {
   it('缺失切片键归入「（未标注）」', () => {
     const slices = computeSlices(results, 'type');
     expect(slices['（未标注）'].n).toBe(3);
+  });
+});
+
+// BEV-378 A3 方案 4：语料指纹。用临时 sqlite 文件造最小语料（表结构对齐产品库），
+// 验证按主题聚合的 model/条数/最大写入时间，以及主题不存在时显式抛错。
+describe('loadCorpusFingerprint', () => {
+  async function makeDb(dir) {
+    const sqliteSpecifier = 'node:sqlite';
+    const { DatabaseSync } = await import(/* @vite-ignore */ sqliteSpecifier);
+    const dbPath = join(dir, 'fingerprint.db');
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE topics (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE books (id TEXT PRIMARY KEY, topic_id TEXT NOT NULL, title TEXT);
+      CREATE TABLE paragraph_chunks (id TEXT PRIMARY KEY, book_id TEXT NOT NULL);
+      CREATE TABLE chunk_embeddings (
+        chunk_id TEXT PRIMARY KEY, book_id TEXT NOT NULL, embedding BLOB,
+        dim INTEGER, model TEXT NOT NULL, created_at INTEGER NOT NULL);
+      INSERT INTO topics VALUES ('t1', '投资'), ('t2', '其他');
+      INSERT INTO books VALUES ('b1', 't1', '书一'), ('b2', 't1', '书二'), ('b9', 't2', '别的主题的书');
+      INSERT INTO paragraph_chunks VALUES ('c1', 'b1'), ('c2', 'b1'), ('c3', 'b2'), ('c9', 'b9');
+      INSERT INTO chunk_embeddings (chunk_id, book_id, model, created_at) VALUES
+        ('c1', 'b1', 'BAAI/bge-m3', 1783240545854),
+        ('c2', 'b1', 'BAAI/bge-m3@ctx1', 1785503892841),
+        ('c9', 'b9', 'other-model', 1799999999999);
+    `);
+    db.close();
+    return dbPath;
+  }
+
+  it('按主题聚合 model / embedding 条数 / chunk 条数 / 最大写入时间（不串到别的主题）', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rag-fp-'));
+    try {
+      const fp = await loadCorpusFingerprint(await makeDb(dir), '投资');
+      expect(fp).toEqual({
+        embeddingModels: ['BAAI/bge-m3', 'BAAI/bge-m3@ctx1'],
+        embeddingCount: 2,
+        chunkCount: 3,
+        maxWriteTime: new Date(1785503892841).toISOString(),
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('主题下无 embedding 时条数为 0、maxWriteTime 为 null；主题不存在抛错', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rag-fp-'));
+    try {
+      const dbPath = await makeDb(dir);
+      const sqliteSpecifier = 'node:sqlite';
+      const { DatabaseSync } = await import(/* @vite-ignore */ sqliteSpecifier);
+      const db = new DatabaseSync(dbPath);
+      db.exec("DELETE FROM chunk_embeddings WHERE book_id IN ('b1', 'b2')");
+      db.close();
+      const fp = await loadCorpusFingerprint(dbPath, '投资');
+      expect(fp).toEqual({ embeddingModels: [], embeddingCount: 0, chunkCount: 3, maxWriteTime: null });
+      await expect(loadCorpusFingerprint(dbPath, '不存在的主题')).rejects.toThrow('找不到主题');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

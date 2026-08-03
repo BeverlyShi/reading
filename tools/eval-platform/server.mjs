@@ -30,7 +30,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  normalizeSet, detectSchema, validateRagSetV2, loadCorpus, checkAnchors,
+  normalizeSet, detectSchema, validateRagSetV2, loadCorpus, loadCorpusFingerprint, checkAnchors,
   runRetrievalEval, runProductRetrievalEval, computeSlices, createProxyClient,
 } from '../../scripts/rag-eval-core.mjs';
 import { ensureFtsTokenizeBin, createNodeRetrievalPorts } from '../../scripts/rag-eval-node-ports.mjs';
@@ -145,6 +145,8 @@ async function executeRagRun(file, rawSet, config) {
     const corpus = await tryLoadRagCorpus(set.topic);
     if (!corpus.available) throw new Error(`语料不可达：${corpus.reason}`);
     const client = await loadRagProxyClient();
+    // BEV-378 A3 方案 4：语料指纹随结果落盘，语料重写时基线失效可被显式发现。
+    const corpusFingerprint = await loadCorpusFingerprint(RAG_DB_PATH, set.topic);
     ragRunState = { ...ragRunState, poolSize: corpus.poolSize };
 
     let results;
@@ -193,6 +195,7 @@ async function executeRagRun(file, rawSet, config) {
       pipeline,
       config,
       poolSize: corpus.poolSize,
+      corpusFingerprint,
       slices,
       baselineSlices,
       results,

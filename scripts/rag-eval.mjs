@@ -34,7 +34,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  normalizeSet, loadCorpus, checkAnchors, runRetrievalEval, runProductRetrievalEval, computeSlices, createProxyClient,
+  normalizeSet, loadCorpus, loadCorpusFingerprint, checkAnchors, runRetrievalEval, runProductRetrievalEval, computeSlices, createProxyClient,
 } from './rag-eval-core.mjs';
 import { ensureFtsTokenizeBin, createNodeRetrievalPorts } from './rag-eval-node-ports.mjs';
 
@@ -77,7 +77,12 @@ const client = createProxyClient({ proxyUrl: loadProxyUrl(), token: loadToken() 
 // ── 数据加载 + 锚点自检（两条链路共用：都要保证锚点确实存在于语料）───────────
 const set = normalizeSet(JSON.parse(readFileSync(setPath, 'utf8')));
 const { topic, chunks } = await loadCorpus(dbPath, set.topic);
+// BEV-378 A3 方案 4：语料指纹随结果落盘，语料重写时基线失效可被显式发现。
+const corpusFingerprint = await loadCorpusFingerprint(dbPath, set.topic);
 console.log(`主题「${topic}」：${chunks.length} 个 chunk（候选池）——评测链路：${pipeline}`);
+console.log(
+  `语料指纹：model=${corpusFingerprint.embeddingModels.join('+') || '（无）'}，embedding ${corpusFingerprint.embeddingCount} 条，chunk ${corpusFingerprint.chunkCount} 条，最大写入时间 ${corpusFingerprint.maxWriteTime ?? '（无）'}`,
+);
 console.log(`题库：${set.questions.length} 题，${set.questions.reduce((n, q) => n + q.anchors.length, 0)} 个锚点`);
 
 const normTexts = chunks.map((c) => c.normText);
@@ -193,6 +198,7 @@ if (outPath) {
     setPath,
     config,
     poolSize: chunks.length,
+    corpusFingerprint,
     slices,
     recall6: { total: total6, baseline: baselineTotal6 },
     baseline: baselineTotal,
