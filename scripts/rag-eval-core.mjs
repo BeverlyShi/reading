@@ -163,6 +163,49 @@ export async function loadCorpus(dbPath, topicName) {
   }
 }
 
+/**
+ * 语料指纹（BEV-378 A3 方案 4）：跑批结果落盘时记录被测主题语料的 embedding 模型标记、
+ * embedding/chunk 条数、最大写入时间。语料被重写（如 2026-07-31 全量重写 339 条 embedding）
+ * 时指纹随之变化，让「跨语料版本比较基线」这类错误显式暴露，而不是被误读为噪声。
+ * chunk_embeddings 只有 created_at（无 updated_at），全量重写走删旧插新，created_at 即写入时间。
+ */
+export async function loadCorpusFingerprint(dbPath, topicName) {
+  const sqliteSpecifier = 'node:sqlite';
+  const { DatabaseSync } = await import(/* @vite-ignore */ sqliteSpecifier);
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const topic = db.prepare('SELECT id FROM topics WHERE name = ?').get(topicName);
+    if (!topic) throw new Error(`找不到主题：${topicName}`);
+    const models = db
+      .prepare(
+        `SELECT DISTINCT ce.model AS model FROM chunk_embeddings ce
+         JOIN books b ON b.id = ce.book_id WHERE b.topic_id = ? ORDER BY ce.model`,
+      )
+      .all(topic.id)
+      .map((r) => r.model);
+    const emb = db
+      .prepare(
+        `SELECT COUNT(*) AS n, MAX(ce.created_at) AS maxCreatedAt FROM chunk_embeddings ce
+         JOIN books b ON b.id = ce.book_id WHERE b.topic_id = ?`,
+      )
+      .get(topic.id);
+    const chunk = db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM paragraph_chunks pc
+         JOIN books b ON b.id = pc.book_id WHERE b.topic_id = ?`,
+      )
+      .get(topic.id);
+    return {
+      embeddingModels: models,
+      embeddingCount: Number(emb.n),
+      chunkCount: Number(chunk.n),
+      maxWriteTime: emb.maxCreatedAt == null ? null : new Date(Number(emb.maxCreatedAt)).toISOString(),
+    };
+  } finally {
+    db.close();
+  }
+}
+
 /** 逐题逐锚点的存在性校验报告（纯逻辑，语料由调用方提供）。 */
 export function checkAnchors(questions, normTexts) {
   return questions.map((q) => ({
