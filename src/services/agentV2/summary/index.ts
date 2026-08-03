@@ -5,3 +5,4 @@
 export * from './patch';
 export * from './summarizer';
 export * from './maintenance';
+export * from './summaryHealth';

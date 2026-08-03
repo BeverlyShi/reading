@@ -378,3 +378,137 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
     expect(terminalB).toBeNull();
   });
 });
+
+describe('resumeUnfinishedAgentTasks → resumeDelivery 分流上屏（P1-5）', () => {
+  it('completed 路径：publish 了 kind:"answer"，messageId 与 saveMessage 返回值一致', async () => {
+    const { resumeUnfinishedAgentTasks } = await import('../appResume');
+    const { subscribeResumeDeliveries, __resetResumeDeliveryForTest } = await import('../resumeDelivery');
+    __resetResumeDeliveryForTest();
+    conversationStoreMocks.saveMessage.mockImplementationOnce(async () => 'assistant-msg-1');
+
+    const repository = new InMemoryAgentRepository();
+    const task = frozenTask('t-direct-deliver');
+    await repository.saveTask(task);
+    const probeId = operationId(task.taskId, 'probe', 0);
+    await repository.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      operationId: probeId,
+      idempotencyKey: probeId,
+      taskId: task.taskId,
+      runId: task.runId,
+      phase: 'probe',
+      status: 'running',
+      attempt: 0,
+      updatedAt: task.createdAt,
+    }, false);
+    await repository.completeOperation(probeId, directDecision, task.createdAt);
+
+    const deliveries: Array<{ conversationId: string; messageId: string; content: string; kind: string }> = [];
+    const unsubscribe = subscribeResumeDeliveries(d => deliveries.push(d));
+
+    await resumeUnfinishedAgentTasks({
+      repository: repository as ResumableAgentRepository,
+      buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({
+        probe: { probe: vi.fn() },
+        answer: { answerDirect: vi.fn(async () => finalAnswer('complete')), finalize: vi.fn() },
+        repository: repo,
+        eventSink,
+      }),
+      now: () => '2026-07-24T01:00:00.000Z',
+    });
+    unsubscribe();
+
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0]).toMatchObject({
+      conversationId: task.request.conversationId,
+      messageId: 'assistant-msg-1',
+      content: 'final',
+      kind: 'answer',
+    });
+  });
+
+  it('failed 路径：publish 了 kind:"notice"', async () => {
+    const { resumeUnfinishedAgentTasks } = await import('../appResume');
+    const { subscribeResumeDeliveries, __resetResumeDeliveryForTest } = await import('../resumeDelivery');
+    __resetResumeDeliveryForTest();
+
+    const repository = new InMemoryAgentRepository();
+    const task = frozenTask('t-direct-failed');
+    await repository.saveTask(task);
+    const probeId = operationId(task.taskId, 'probe', 0);
+    await repository.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      operationId: probeId,
+      idempotencyKey: probeId,
+      taskId: task.taskId,
+      runId: task.runId,
+      phase: 'probe',
+      status: 'running',
+      attempt: 0,
+      updatedAt: task.createdAt,
+    }, false);
+    await repository.completeOperation(probeId, directDecision, task.createdAt);
+
+    const deliveries: Array<{ conversationId: string; messageId: string; content: string; kind: string }> = [];
+    const unsubscribe = subscribeResumeDeliveries(d => deliveries.push(d));
+
+    await resumeUnfinishedAgentTasks({
+      repository: repository as ResumableAgentRepository,
+      buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({
+        probe: { probe: vi.fn() },
+        answer: { answerDirect: vi.fn(async () => { throw new Error('model down'); }), finalize: vi.fn() },
+        repository: repo,
+        eventSink,
+      }),
+      now: () => '2026-07-24T01:00:00.000Z',
+    });
+    unsubscribe();
+
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0]).toMatchObject({
+      conversationId: task.request.conversationId,
+      kind: 'notice',
+    });
+  });
+
+  it('saveAgentTurn 落库失败：不 publish', async () => {
+    const { resumeUnfinishedAgentTasks } = await import('../appResume');
+    const { subscribeResumeDeliveries, __resetResumeDeliveryForTest } = await import('../resumeDelivery');
+    __resetResumeDeliveryForTest();
+    conversationStoreMocks.saveMessage.mockImplementationOnce(async () => { throw new Error('db down'); });
+
+    const repository = new InMemoryAgentRepository();
+    const task = frozenTask('t-direct-save-fail');
+    await repository.saveTask(task);
+    const probeId = operationId(task.taskId, 'probe', 0);
+    await repository.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      operationId: probeId,
+      idempotencyKey: probeId,
+      taskId: task.taskId,
+      runId: task.runId,
+      phase: 'probe',
+      status: 'running',
+      attempt: 0,
+      updatedAt: task.createdAt,
+    }, false);
+    await repository.completeOperation(probeId, directDecision, task.createdAt);
+
+    const deliveries: Array<{ conversationId: string; messageId: string; content: string; kind: string }> = [];
+    const unsubscribe = subscribeResumeDeliveries(d => deliveries.push(d));
+
+    await resumeUnfinishedAgentTasks({
+      repository: repository as ResumableAgentRepository,
+      buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({
+        probe: { probe: vi.fn() },
+        answer: { answerDirect: vi.fn(async () => finalAnswer('complete')), finalize: vi.fn() },
+        repository: repo,
+        eventSink,
+      }),
+      now: () => '2026-07-24T01:00:00.000Z',
+    });
+    unsubscribe();
+
+    expect(deliveries).toHaveLength(0);
+  });
+});
