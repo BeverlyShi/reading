@@ -45,8 +45,10 @@ export type LlmTaskName =
   | 'translate'       // 选区翻译（translationService）
   | 'summary'         // Agent V2 滚动摘要（agentV2/summary，BEV-362：套 Schema，flash 足够）
   | 'transcriptClean' // 转写清洗：补标点+分段（transcriptionService）
-  | 'chunkContext';   // Contextual Retrieval 定位上下文生成（contextAnnotationService，BEV-377
+  | 'chunkContext'    // Contextual Retrieval 定位上下文生成（contextAnnotationService，BEV-377
                        // 第三步：套模板短输出，flash 足够，靠 DeepSeek 前缀缓存控成本）
+  | 'evalJudge';      // 覆盖集评测判官（investmentCoverageJudge，A4：判分独立于生产链路，
+                       // 上 pro 档换取判分与人工判断的一致性，不随生产链路的降档决策联动）
 
 export interface TaskModel {
   provider: 'deepseek';
@@ -54,6 +56,9 @@ export interface TaskModel {
 }
 
 const FLASH = 'deepseek-v4-flash';
+// A4：仅供 evalJudge 使用。判官不是生产路径，档位由测评本身的准确性诉求决定，
+// 与上面「全量降档」的历史结论无关，不作为回滚锚点。
+const PRO = 'deepseek-v4-pro';
 
 export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   chat:            { provider: 'deepseek', model: FLASH },
@@ -83,6 +88,7 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   summary:         { provider: 'deepseek', model: FLASH },
   transcriptClean: { provider: 'deepseek', model: FLASH },
   chunkContext:    { provider: 'deepseek', model: FLASH },
+  evalJudge:       { provider: 'deepseek', model: PRO },
 };
 
 /** 抽取层 max_tokens：富节点 sections 更长，由 4096 上调留足空间（沿自原 deepseekModels） */
