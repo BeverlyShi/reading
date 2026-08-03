@@ -14,7 +14,8 @@
  *  - investment-coverage-evals/eval-command.json           平台→app 指令（start/stop/export-questions）
  *  - investment-coverage-evals/eval-command-ack.json        app→平台 指令回执
  *  - investment-coverage-evals/app-heartbeat.json           app 心跳（在线/当前分支/dirty/分支列表）
- *  - chat-trace/chat-trace-*.ndjson                        trace 事件（runId/questionId 关联）
+ *  - chat-trace/chat-trace-*.ndjson                        trace 事件（runId/questionId 关联；
+ *      BEV-368 起日常对话额外带 conversationId/taskId 关联，见 /api/conversations + reading-sby.db）
  *
  * 启动：pnpm eval:platform（端口 1424，EVAL_PLATFORM_PORT 可覆盖；
  *       日志目录默认 macOS AppData，EVAL_LOGS_DIR 可覆盖）。
@@ -315,27 +316,34 @@ async function listRuns() {
   return runs;
 }
 
-/** 逐行扫 trace ndjson，抽取指定 runId（可再按 questionId 收窄）的事件。 */
-async function collectTrace(runId, questionId, cap = 4000) {
+/**
+ * 逐行扫 trace ndjson，按给定 filters 抽取事件——runId/questionId（评测口径，严格相等）与
+ * taskId/conversationId（BEV-368 日常对话口径）可任意组合。文件粗筛沿用 text.includes(键)
+ * 的做法：只要任一 filter 值出现在文件里就进入逐行解析，逐行同理；真正的相等判定在
+ * JSON.parse 之后，粗筛只是性能优化，不影响正确性。
+ */
+async function collectTraceBy(filters, cap = 4000) {
+  const needles = Object.values(filters).filter(Boolean);
   const names = (await readdir(TRACE_DIR).catch(() => []))
     .filter(name => name.endsWith('.ndjson'))
     .sort();
   const events = [];
   let truncated = false;
   for (const name of names) {
-    // 快速预筛：文件里连 runId 字符串都没有就不逐行解析。
     const text = await readFile(join(TRACE_DIR, name), 'utf8').catch(() => '');
-    if (!text.includes(runId)) continue;
+    if (needles.length && !needles.some(n => text.includes(n))) continue;
     for (const line of text.split('\n')) {
-      if (!line || !line.includes(runId)) continue;
+      if (!line || (needles.length && !needles.some(n => line.includes(n)))) continue;
       let record;
       try {
         record = JSON.parse(line);
       } catch {
         continue;
       }
-      if (record.runId !== runId) continue;
-      if (questionId && record.questionId !== questionId) continue;
+      if (filters.runId && record.runId !== filters.runId) continue;
+      if (filters.questionId && record.questionId !== filters.questionId) continue;
+      if (filters.taskId && record.taskId !== filters.taskId) continue;
+      if (filters.conversationId && record.conversationId !== filters.conversationId) continue;
       events.push(record);
       if (events.length >= cap) {
         truncated = true;
@@ -346,6 +354,84 @@ async function collectTrace(runId, questionId, cap = 4000) {
   }
   events.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
   return { events, truncated };
+}
+
+/** 评测口径的既有查询：抽取指定 runId（可再按 questionId 收窄）的事件，行为不变。 */
+async function collectTrace(runId, questionId, cap = 4000) {
+  return collectTraceBy({ runId, questionId }, cap);
+}
+
+/**
+ * BEV-368：对话列表——sqlite 只读打开 agent_conversations/agent_tasks/projects/books，
+ * 按 conversationId 分组任务，标题按 scope_kind 尽力解出人类可读名（取不到就落 scope_id）。
+ * DB 打不开/表不存在均降级为 { conversations: [], error }，不抛出（由 /api/conversations
+ * 路由直接 200 返回，不是 500——设计约束见 BEV-368 方案 §3）。
+ */
+async function loadConversations() {
+  let db;
+  try {
+    const sqliteSpecifier = 'node:sqlite';
+    const { DatabaseSync } = await import(/* @vite-ignore */ sqliteSpecifier);
+    db = new DatabaseSync(RAG_DB_PATH, { readOnly: true });
+  } catch (error) {
+    return { conversations: [], error: `sqlite 打开失败：${error instanceof Error ? error.message : String(error)}` };
+  }
+  try {
+    const convRows = db.prepare(
+      'SELECT id, scope_kind, scope_id, updated_at FROM agent_conversations',
+    ).all();
+    const taskRows = db.prepare(
+      'SELECT task_id, run_id, conversation_id, request, created_at FROM agent_tasks ORDER BY created_at ASC',
+    ).all();
+    const projectNames = new Map(db.prepare('SELECT id, name FROM projects').all().map(r => [r.id, r.name]));
+    const bookTitles = new Map(db.prepare('SELECT id, title FROM books').all().map(r => [r.id, r.title]));
+
+    const tasksByConv = new Map();
+    for (const t of taskRows) {
+      let userMessage = '';
+      try {
+        const req = JSON.parse(t.request);
+        if (typeof req.userMessage === 'string') userMessage = req.userMessage.slice(0, 120);
+      } catch {
+        // request 损坏：仍列出该轮，只是用户消息留空。
+      }
+      const list = tasksByConv.get(t.conversation_id) ?? [];
+      list.push({
+        taskId: t.task_id,
+        runId: t.run_id,
+        userMessage,
+        createdAt: new Date(t.created_at).toISOString(),
+      });
+      tasksByConv.set(t.conversation_id, list);
+    }
+
+    const titleFor = (row) => {
+      if (row.scope_kind === 'project') return projectNames.get(row.scope_id) ?? row.scope_id ?? row.id;
+      if (row.scope_kind === 'book') return bookTitles.get(row.scope_id) ?? row.scope_id ?? row.id;
+      // scope_kind === 'topic'：scope_id 落盘时就是主题名本身（conversationKeyFor 未产出过
+      // topic: 前缀的会话，历史遗留数据靠 scope_id 直接读，见 conversationKey.ts）。
+      return row.scope_id ?? row.id;
+    };
+
+    const conversations = convRows.map(row => {
+      const tasks = tasksByConv.get(row.id) ?? [];
+      const lastAt = tasks.length ? tasks[tasks.length - 1].createdAt : new Date(row.updated_at).toISOString();
+      return {
+        conversationId: row.id,
+        scopeKind: row.scope_kind ?? null,
+        title: titleFor(row),
+        taskCount: tasks.length,
+        lastAt,
+        tasks,
+      };
+    });
+    conversations.sort((a, b) => String(b.lastAt).localeCompare(String(a.lastAt)));
+    return { conversations };
+  } catch (error) {
+    return { conversations: [], error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    db.close();
+  }
 }
 
 const server = createServer(async (req, res) => {
@@ -536,14 +622,41 @@ const server = createServer(async (req, res) => {
       sendJson(res, 200, text ? JSON.parse(text) : { state: 'idle', rows: [] });
       return;
     }
+    if (url.pathname === '/api/conversations') {
+      sendJson(res, 200, await loadConversations());
+      return;
+    }
     if (url.pathname === '/api/trace') {
       const runId = url.searchParams.get('runId') ?? '';
-      const questionId = url.searchParams.get('question') || undefined;
-      if (!/^[\w-]{8,64}$/.test(runId)) {
-        sendJson(res, 400, { error: '非法 runId' });
+      if (runId) {
+        // 评测口径：既有行为不变。
+        if (!/^[\w-]{8,64}$/.test(runId)) {
+          sendJson(res, 400, { error: '非法 runId' });
+          return;
+        }
+        const questionId = url.searchParams.get('question') || undefined;
+        sendJson(res, 200, await collectTrace(runId, questionId));
         return;
       }
-      sendJson(res, 200, await collectTrace(runId, questionId));
+      // BEV-368：日常对话口径——按 taskId 和/或 conversationId 过滤。
+      const taskId = url.searchParams.get('taskId') || '';
+      const conversationId = url.searchParams.get('conversationId') || '';
+      if (!taskId && !conversationId) {
+        sendJson(res, 400, { error: '缺少 runId 或 taskId/conversationId' });
+        return;
+      }
+      if (taskId && !/^[\w-]{4,128}$/.test(taskId)) {
+        sendJson(res, 400, { error: '非法 taskId' });
+        return;
+      }
+      if (conversationId && !/^[\w:\-\p{L}\p{N}]{4,128}$/u.test(conversationId)) {
+        sendJson(res, 400, { error: '非法 conversationId' });
+        return;
+      }
+      sendJson(res, 200, await collectTraceBy({
+        taskId: taskId || undefined,
+        conversationId: conversationId || undefined,
+      }));
       return;
     }
     // ── BEV-378：RAG 检索层测评 ────────────────────────────────────────────

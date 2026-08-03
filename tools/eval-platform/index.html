@@ -162,6 +162,12 @@ const state = {
   runs: [], current: null, run: null, tab: 'overview',
   selQ: null, trace: null, traceQ: null, kinds: new Set(), compareFile: '',
   traceView: 'sections', // BEV-368：Trace 页默认「环节」视图，可切「时间线」
+  // 对话视图：查看 app 里跑的所有对话（评测之外的日常对话）trace
+  chat: {
+    loaded: false, conversations: [], error: null,
+    selectedConvId: null, selectedTaskId: null,
+    trace: null, traceView: 'sections', kinds: new Set(),
+  },
   // BEV-378：RAG 检索层测评（题集管理 + 检索链运行）
   rag: {
     loaded: false, sets: [], setFile: '', set: null, dirty: false, editingId: null,
@@ -196,7 +202,8 @@ function renderNav() {
   $('#nav').innerHTML = `
     <button class="navbtn ${state.view === 'eval' ? 'active' : ''}" data-v="eval">评测</button>
     <button class="navbtn ${state.view === 'results' ? 'active' : ''}" data-v="results">结果</button>
-    <button class="navbtn ${state.view === 'rag' ? 'active' : ''}" data-v="rag">RAG 测评</button>`;
+    <button class="navbtn ${state.view === 'rag' ? 'active' : ''}" data-v="rag">RAG 测评</button>
+    <button class="navbtn ${state.view === 'chat' ? 'active' : ''}" data-v="chat">对话</button>`;
   $$('#nav [data-v]').forEach(b => b.addEventListener('click', () => { state.view = b.dataset.v; renderApp(); }));
 }
 
@@ -213,6 +220,7 @@ function renderApp() {
   renderNav();
   if (state.view === 'eval') renderEvalView();
   else if (state.view === 'rag') renderRagView();
+  else if (state.view === 'chat') renderChatView();
   else renderResultsView();
 }
 
@@ -1087,25 +1095,32 @@ function renderSectionsView(events) {
   return intro + (blocks || '<div class="empty">无可归组事件</div>');
 }
 
-function renderTraceTimeline(events, truncNote) {
+/**
+ * opts.containerId/opts.kinds 供「对话」视图复用同一套渲染，各自维护独立的容器与 kind
+ * 过滤集合，互不干扰「结果」视图的 trace tab（默认参数与改动前行为逐字节一致）。
+ */
+function renderTraceTimeline(events, truncNote, opts = {}) {
+  const containerId = opts.containerId || 'traceBody';
+  const kindsState = opts.kinds || state.kinds;
   const kinds = [...new Set(events.map(e => e.kind))];
-  if (!state.kinds.size) kinds.forEach(k => state.kinds.add(k));
+  if (!kindsState.size) kinds.forEach(k => kindsState.add(k));
   const t0 = new Date(events[0].ts).getTime();
-  const shown = events.filter(e => state.kinds.has(e.kind));
-  $('#traceBody').innerHTML = `
+  const shown = events.filter(e => kindsState.has(e.kind));
+  const container = $('#' + containerId);
+  container.innerHTML = `
     ${truncNote || ''}
-    <div class="chips">${kinds.map(k => `<span class="chip ${state.kinds.has(k) ? 'on' : ''}" data-k="${esc(k)}">${esc(k)} (${events.filter(e => e.kind === k).length})</span>`).join('')}</div>
+    <div class="chips">${kinds.map(k => `<span class="chip ${kindsState.has(k) ? 'on' : ''}" data-k="${esc(k)}">${esc(k)} (${events.filter(e => e.kind === k).length})</span>`).join('')}</div>
     <table><thead><tr><th>+时刻</th><th>phase</th><th>kind</th><th>摘要</th></tr></thead>
     <tbody>${shown.map((e, i) => `
       <tr><td class="mono mut">${((new Date(e.ts).getTime() - t0) / 1000).toFixed(1)}s</td>
       <td class="mut">${esc(e.phase ?? '')}</td><td class="mono">${esc(e.kind)}</td>
       <td>${esc(traceSummary(e))}${rawJsonHtml(e)}</td></tr>`).join('')}
     </tbody></table>`;
-  $('#traceBody').querySelectorAll('.chip[data-k]').forEach(c =>
+  container.querySelectorAll('.chip[data-k]').forEach(c =>
     c.addEventListener('click', () => {
       const k = c.dataset.k;
-      state.kinds.has(k) ? state.kinds.delete(k) : state.kinds.add(k);
-      renderTraceTimeline(events, truncNote);
+      kindsState.has(k) ? kindsState.delete(k) : kindsState.add(k);
+      renderTraceTimeline(events, truncNote, opts);
     }));
 }
 
@@ -1167,6 +1182,109 @@ async function renderCompare() {
   }).join('');
   $('#cmpBody').innerHTML = `<div class="mut" style="margin:6px 0">提醒：覆盖集用于定位能力缺口，总分不是跨版本 KPI，对比看单题变化而非均分高低。</div>
     <table><thead><tr><th>题号</th><th>测试点</th><th>A 分</th><th>B 分</th><th>Δ</th><th>耗时</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+// ── 对话视图：查看 app 里跑的所有对话（评测之外的日常对话）trace ──────────
+function renderChatView() {
+  $('#viewRoot').innerHTML = `
+    <div class="layout">
+      <aside id="chatConvList"><div class="empty">加载中…</div></aside>
+      <div class="main-col">
+        <div id="chatErrBanner"></div>
+        <main id="chatMain">${state.chat.selectedConvId ? '' : '<div class="empty">← 选择一个对话</div>'}</main>
+      </div>
+    </div>`;
+  loadConversations();
+  if (state.chat.selectedConvId) renderChatMain();
+}
+
+async function loadConversations() {
+  const c = state.chat;
+  try {
+    const data = await api('/api/conversations');
+    c.conversations = data.conversations || [];
+    c.error = data.error || null;
+  } catch (e) {
+    c.conversations = [];
+    c.error = e.message;
+  }
+  const el = $('#chatConvList');
+  if (!el) return;
+  if (c.error) { el.innerHTML = `<div class="empty">加载失败：${esc(c.error)}</div>`; return; }
+  if (!c.conversations.length) { el.innerHTML = '<div class="empty">还没有对话</div>'; return; }
+  el.innerHTML = c.conversations.map(conv => `
+    <div class="run-item ${conv.conversationId === c.selectedConvId ? 'active' : ''}" data-conv="${esc(conv.conversationId)}">
+      <div class="t">${esc(conv.title)}</div>
+      <div class="s"><span>${conv.taskCount} 轮</span><span class="mono">${esc(conv.scopeKind || '')}</span><span>${fmtTs(conv.lastAt)}</span></div>
+    </div>`).join('');
+  el.querySelectorAll('.run-item').forEach(item =>
+    item.addEventListener('click', () => selectConversation(item.dataset.conv)));
+}
+
+function selectConversation(convId) {
+  state.chat.selectedConvId = convId;
+  state.chat.selectedTaskId = null;
+  state.chat.trace = null;
+  loadConversations();
+  renderChatMain();
+}
+
+function renderChatMain() {
+  const el = $('#chatMain');
+  if (!el) return;
+  const c = state.chat;
+  const conv = c.conversations.find(x => x.conversationId === c.selectedConvId);
+  if (!conv) { el.innerHTML = '<div class="empty">← 选择一个对话</div>'; return; }
+  el.innerHTML = `
+    <div class="mono mut">${esc(conv.title)} · ${conv.taskCount} 轮 · ${esc(conv.conversationId)}</div>
+    <table><thead><tr><th>时间</th><th>用户消息</th></tr></thead>
+    <tbody>${conv.tasks.map(t => `
+      <tr class="q ${c.selectedTaskId === t.taskId ? 'sel' : ''}" data-task="${esc(t.taskId)}">
+        <td class="mono">${fmtTs(t.createdAt)}</td><td>${esc(t.userMessage || '（空）')}</td>
+      </tr>`).join('') || '<tr><td colspan="2" class="mut">无轮次</td></tr>'}</tbody></table>
+    <div class="tabs">
+      <button class="${c.traceView === 'sections' ? 'active' : ''}" data-tv="sections">环节</button>
+      <button class="${c.traceView === 'timeline' ? 'active' : ''}" data-tv="timeline">时间线</button>
+    </div>
+    <div id="chatTraceBody">${c.selectedTaskId ? '<div class="empty">加载中…</div>' : '<div class="empty">← 选择一轮</div>'}</div>`;
+  el.querySelectorAll('tr.q').forEach(tr => tr.addEventListener('click', () => {
+    c.selectedTaskId = tr.dataset.task;
+    c.trace = null;
+    renderChatMain();
+  }));
+  el.querySelectorAll('[data-tv]').forEach(b => b.addEventListener('click', () => {
+    c.traceView = b.dataset.tv;
+    renderChatMain();
+  }));
+  if (c.selectedTaskId) loadChatTrace();
+}
+
+async function loadChatTrace() {
+  const c = state.chat;
+  const taskId = c.selectedTaskId;
+  if (!c.trace || c.trace.taskId !== taskId) {
+    try {
+      const data = await api(`/api/trace?taskId=${encodeURIComponent(taskId)}`);
+      data.events.forEach(ev => { ev._section = sectionOfEvent(ev); });
+      attachFullMessages(data.events);
+      attachResearchRounds(data.events);
+      c.trace = { taskId, ...data };
+    } catch (e) {
+      $('#chatTraceBody').innerHTML = `<div class="empty">trace 加载失败：${esc(e.message)}</div>`;
+      return;
+    }
+  }
+  const { events, truncated } = c.trace;
+  if (!events.length) {
+    $('#chatTraceBody').innerHTML = '<div class="empty">该对话的 trace 无关联键（旧数据，需 app 切到新分支后产生）</div>';
+    return;
+  }
+  const truncNote = truncated ? '<div class="warn">事件超上限已截断</div>' : '';
+  if (c.traceView === 'sections') {
+    $('#chatTraceBody').innerHTML = truncNote + renderSectionsView(events);
+    return;
+  }
+  renderTraceTimeline(events, truncNote, { containerId: 'chatTraceBody', kinds: c.kinds });
 }
 
 // ── BEV-378：RAG 检索层测评视图 ─────────────────────────────────

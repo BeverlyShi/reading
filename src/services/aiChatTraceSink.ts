@@ -34,11 +34,27 @@ export interface TraceCorrelation {
   agentVersion: string;
 }
 
+/**
+ * BEV-368：日常对话的关联键——与评测的 TraceCorrelation 并存，但语义不同：这里落的是
+ * 「这条记录属于哪个会话/哪次任务」（供平台侦对话），不参与评测按 runId/questionId 过滤。
+ * agentV2 每次 turn 开始（traceAdapter.ts traceV2TurnStart）设置一次，覆盖上一轮的值。
+ */
+export interface TraceBaseCorrelation {
+  conversationId: string;
+  taskId: string;
+  runId: string;
+}
+
 let traceCorrelation: TraceCorrelation | null = null;
+let traceBaseCorrelation: TraceBaseCorrelation | null = null;
 let traceObserver: ((record: TraceRecord) => void) | null = null;
 
 export function setTraceCorrelation(correlation: TraceCorrelation | null): void {
   traceCorrelation = correlation;
+}
+
+export function setTraceBaseCorrelation(correlation: TraceBaseCorrelation | null): void {
+  traceBaseCorrelation = correlation;
 }
 
 export function setTraceObserver(observer: ((record: TraceRecord) => void) | null): void {
@@ -79,15 +95,15 @@ function sinkEnabled(): boolean {
 }
 
 /**
- * BEV-368：全文模式门控——满足其一即开：
- *  (a) 评测关联激活（setTraceCorrelation 设置了非空 runId/questionId，见 isTraceCaptureActive）；
- *  (b) 手动后门 `window.__chatTraceFullContext === true`（见上方 Window 声明）。
- * 开启后：context 记录落完整消息（增量去重，见 planContextDump）、probe/turn_start 的用户
- * 消息与 sinkFinal 的正文不再截断——用 tf() 替代 truncate() 的字段统一遵守这个门控。
- * 关闭时（日常对话）行为与开发这套全文能力之前完全一致，不额外占用磁盘。
+ * BEV-368：全文模式门控。sinkEnabled()（dev + Tauri + 未被手动关闭）时默认开——日常对话
+ * 也要看得到全文；手动后门 `window.__chatTraceFullContext = false`（见上方 Window 声明）
+ * 可显式关闭，回到只落体积字段。开启后：context 记录落完整消息（增量去重，见
+ * planContextDump）、probe/turn_start 的用户消息与 sinkFinal 的正文不再截断——用 tf()
+ * 替代 truncate() 的字段统一遵守这个门控。评测关联激活时 sinkEnabled() 恒真，全文默认开，
+ * 评测模式原有行为不受影响。
  */
 export function fullTraceEnabled(): boolean {
-  return isTraceCaptureActive() || (typeof window !== 'undefined' && window.__chatTraceFullContext === true);
+  return sinkEnabled() && (typeof window === 'undefined' || window.__chatTraceFullContext !== false);
 }
 
 // ── 记录类型 ──
@@ -100,6 +116,11 @@ export interface TraceRecord {
   runId?: string;
   questionId?: string;
   agentVersion?: string;
+  // BEV-368：日常对话关联键（setTraceBaseCorrelation 落入，见 appendLine 头注释）——
+  // 与评测的 runId/questionId 并存，评测激活时评测字段覆盖同名 runId，conversationId/
+  // taskId 不受影响，供平台按对话/任务查询本条记录。
+  conversationId?: string;
+  taskId?: string;
   turnType?: 'first' | 'followup'; // BEV-326 S8：首轮 vs 追问分类（verify/answer_summary/gate/exit_bounce 时填）
   userMsg?: string; // kind=turn_start
   query?: string; // kind=retrieval：模型检索词（不截断）
@@ -250,11 +271,18 @@ async function ensureSessionFile(): Promise<string> {
   }
 }
 
-/** 追加一行 JSON 到日志文件（通过队列保证串行） */
+/**
+ * 追加一行 JSON 到日志文件（通过队列保证串行）。
+ * 合并顺序：基础关联（conversationId/taskId/runId，BEV-368）→ 记录自身字段 → 评测关联——
+ * 评测的 runId/questionId/agentVersion 优先级最高，激活时完全按原有行为覆盖，评测采集器
+ * 的过滤逻辑（见 __evals__/investmentCoverageTrace.ts）不受影响。
+ */
 async function appendLine(record: TraceRecord): Promise<void> {
-  const enriched: TraceRecord = traceCorrelation
-    ? { ...traceCorrelation, ...record }
-    : record;
+  const enriched: TraceRecord = {
+    ...(traceBaseCorrelation ?? {}),
+    ...record,
+    ...(traceCorrelation ?? {}),
+  };
   traceObserver?.(enriched);
   if (!sinkEnabled()) return;
 
@@ -1018,4 +1046,5 @@ export function resetSink(): void {
   turnCounter = 0;
   appendQueue = Promise.resolve();
   contextStreamStates.clear();
+  traceBaseCorrelation = null;
 }
