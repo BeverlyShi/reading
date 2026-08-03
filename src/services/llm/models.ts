@@ -3,11 +3,19 @@
  *
  * 换模型 / 换服务商只改这张表；业务服务只声明任务名。
  * 历史沿革（原 deepseekModels.ts，BEV-129/S2）：
- * - 抽取类任务用 pro 底座但关思考——把 token 预算全留给 JSON 正文，
+ * - 抽取类任务曾用 pro 底座但关思考——把 token 预算全留给 JSON 正文，
  *   规避「隐藏推理 token 吃额度 → 截断」的头号风险（关思考由各调用点传 thinking:false）。
  * - 对话 / 翻译 / 转写清洗用 flash：任务本质是「套格式」，flash 足够且更快。
- * - 主题分类（category）用 pro：BEV-189 验收反馈 flash 对「语义相近」判断过松
- *   （AI 新闻被归入脑科学），故升 pro。
+ * - 主题分类（category）曾用 pro：BEV-189 验收反馈 flash 对「语义相近」判断过松
+ *   （AI 新闻被归入脑科学），故一度升 pro。
+ *
+ * 2026-07-31：DeepSeek 发布 V4-Flash 正式版（deepseek-v4-flash-0731，结构尺寸与 Preview
+ * 一致，重做后训练，Agent 能力基准超过 V4-Pro-Preview）。据此把全部任务统一收敛到 flash，
+ * 上面几条「曾用 pro」的历史结论均已被这次统一覆盖。
+ *
+ * 回滚锚点：本次改动前指向 pro 的 8 个任务是 research、researcher、relation、placement、
+ * dedup、clusterDedup、island、category。若验收发现质量滑坡需要回退，重新引入
+ * `const PRO = 'deepseek-v4-pro';`，并把这 8 行的 model 改回 PRO 即可。
  */
 
 export type LlmTaskName =
@@ -15,7 +23,8 @@ export type LlmTaskName =
   | 'research'        // 书籍问答 Agent（aiChatService 研究环）
   | 'probe'           // Agent V2 探测环（agentV2/probe，BEV-361：不开 thinking，flash 足够）
   | 'researcher'      // Agent V2 Researcher Loop（agentV2/research/loopDriver，BEV-372：研究决策+
-                       // 最终综合作答草稿同轮产出，用 pro；BEV-375 起是 investigate 分支唯一路径）
+                       // 最终综合作答草稿同轮产出，曾用 pro；BEV-375 起是 investigate 分支唯一路径；
+                       // 2026-07-31 起随全量降档改用 flash）
   | 'answerComposer'  // Agent V2 作答环定向修复（agentV2/answer/repairServiceV2，BEV-364/376：长文生成，
                        // v1 Compose/Repair 已随固定阶段链下线，现仅 repairServiceV2 在用；
                        // BEV-380：pro 降 flash，省时延/成本，material 检出率待后续 trace 验证）
@@ -45,30 +54,31 @@ export interface TaskModel {
 }
 
 const FLASH = 'deepseek-v4-flash';
-const PRO = 'deepseek-v4-pro';
 
 export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   chat:            { provider: 'deepseek', model: FLASH },
-  research:        { provider: 'deepseek', model: PRO },
+  research:        { provider: 'deepseek', model: FLASH },
   probe:           { provider: 'deepseek', model: FLASH },
-  researcher:      { provider: 'deepseek', model: PRO },
+  researcher:      { provider: 'deepseek', model: FLASH },
   answerComposer:  { provider: 'deepseek', model: FLASH },
   answerReviewer:  { provider: 'deepseek', model: FLASH },
   answerDirect:    { provider: 'deepseek', model: FLASH },
   // 提炼三段整体降档 FLASH（验收期实验）：两段式的收益主要来自结构（不等 blocks），
   // 降档是叠加在结构收益上的第二个变量。若验收发现结论质量下滑（conclusion 变成主题词
-  // 复述而非完整判断句）、或形态判别失准，先把这三行改回 PRO 再排查其它。
+  // 复述而非完整判断句）、或形态判别失准：2026-07-31 起全仓已统一收敛到 flash
+  // （V4-Flash 正式版，Agent 基准超 V4-Pro-Preview），文件里不再有 PRO 常量，
+  // 想先提档回 pro 验证的话，重新引入 `const PRO = 'deepseek-v4-pro';` 并改回这三行。
   // ⚠️ cardExtract 是共享任务名：多轮总结（extractCards，开 thinking）与 same_as 整合
   // 重写（mergeCards）也走它，本次一并降档。要单独保留 merge 的档位需另立任务名。
   cardExtract:     { provider: 'deepseek', model: FLASH },
   cardExtractLead: { provider: 'deepseek', model: FLASH },
   frameworkDims:   { provider: 'deepseek', model: FLASH },
-  relation:        { provider: 'deepseek', model: PRO },
-  placement:       { provider: 'deepseek', model: PRO },
-  dedup:           { provider: 'deepseek', model: PRO },
-  clusterDedup:    { provider: 'deepseek', model: PRO },
-  island:          { provider: 'deepseek', model: PRO },
-  category:        { provider: 'deepseek', model: PRO },
+  relation:        { provider: 'deepseek', model: FLASH },
+  placement:       { provider: 'deepseek', model: FLASH },
+  dedup:           { provider: 'deepseek', model: FLASH },
+  clusterDedup:    { provider: 'deepseek', model: FLASH },
+  island:          { provider: 'deepseek', model: FLASH },
+  category:        { provider: 'deepseek', model: FLASH },
   translate:       { provider: 'deepseek', model: FLASH },
   summary:         { provider: 'deepseek', model: FLASH },
   transcriptClean: { provider: 'deepseek', model: FLASH },
