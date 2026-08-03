@@ -120,7 +120,7 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
       now: () => '2026-07-24T01:00:00.000Z',
     });
 
-    expect(result).toEqual({ resumed: 1, expired: 0, failed: 0 });
+    expect(result).toEqual({ resumed: 1, expired: 0, failed: 0, cancelledEval: 0 });
     const state = useAgentDecisionStore.getState();
     expect(state.pending?.id).toBe('decision-1');
     expect(state.controller?.getState()).toBe('awaiting_clarification');
@@ -162,7 +162,7 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
       now: () => '2026-07-24T01:00:00.000Z',
     });
 
-    expect(result).toEqual({ resumed: 1, expired: 0, failed: 0 });
+    expect(result).toEqual({ resumed: 1, expired: 0, failed: 0, cancelledEval: 0 });
     expect(probe).not.toHaveBeenCalled();
     expect(answerDirect).toHaveBeenCalledTimes(1);
     expect((await repository.loadTerminalState(task.taskId))?.kind).toBe('completed');
@@ -186,13 +186,37 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
       now: () => '2026-07-28T00:00:00.000Z',
     });
 
-    expect(result).toEqual({ resumed: 0, expired: 1, failed: 0 });
+    expect(result).toEqual({ resumed: 0, expired: 1, failed: 0, cancelledEval: 0 });
     expect(buildServices).not.toHaveBeenCalled();
     const terminal = await repository.loadTerminalState(task.taskId);
     expect(terminal?.kind).toBe('cancelled');
     const assistantCalls = assistantMessages();
     expect(assistantCalls).toHaveLength(1);
     expect(assistantCalls[0][2]).toContain('已自动取消');
+  });
+
+  it('BEV-378：eval 来源的未终结任务不续跑，直接落 cancelled + cancelledEval 计数，不写 assistant turn', async () => {
+    const { resumeUnfinishedAgentTasks } = await import('../appResume');
+
+    const repository = new InMemoryAgentRepository();
+    const base = frozenTask('t-eval');
+    const task: FrozenTask = { ...base, request: { ...base.request, origin: 'eval' } };
+    await repository.saveTask(task);
+
+    const buildServices = vi.fn();
+    const result = await resumeUnfinishedAgentTasks({
+      repository: repository as ResumableAgentRepository,
+      buildServices,
+      // frozenTask() 的 createdAt 固定为 2026-07-24：now 需落在其 72h 窗口内，验证 eval
+      // 分支先于超龄判断命中，未终结但未超龄的 eval 任务也不续跑。
+      now: () => '2026-07-24T01:00:00.000Z',
+    });
+
+    expect(result).toEqual({ resumed: 0, expired: 0, failed: 0, cancelledEval: 1 });
+    expect(buildServices).not.toHaveBeenCalled();
+    const terminal = await repository.loadTerminalState(task.taskId);
+    expect(terminal?.kind).toBe('cancelled');
+    expect(assistantMessages()).toHaveLength(0);
   });
 
   it('单任务恢复抛错不影响后续任务：计入 failed，继续处理其余任务', async () => {
@@ -226,7 +250,7 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
       now: () => '2026-07-24T01:00:00.000Z',
     });
 
-    expect(result).toEqual({ resumed: 1, expired: 0, failed: 1 });
+    expect(result).toEqual({ resumed: 1, expired: 0, failed: 1, cancelledEval: 0 });
   });
 
   it('终态事件缺失残余错误路径（loadTask 在 persistTerminal 内抛错）：resumeOneTask 兜底 resolve，队列继续处理下一个任务（发现1/3/6）', async () => {
@@ -285,7 +309,7 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
 
     // 两个任务都被算作 resumed——命中残余错误路径的那个靠兜底 resolve，不计入 failed，
     // 也没有拖死后面 nextTask 的处理（answerDirect 确实被为 nextTask 调用过）。
-    expect(result).toEqual({ resumed: 2, expired: 0, failed: 0 });
+    expect(result).toEqual({ resumed: 2, expired: 0, failed: 0, cancelledEval: 0 });
     expect(answerDirect).toHaveBeenCalledTimes(1);
 
     const assistantCalls = assistantMessages();
@@ -344,7 +368,7 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
     });
 
     // 两个任务都被恢复（controller 都在跑），但决策卡单卡位只展示第一个
-    expect(result).toEqual({ resumed: 2, expired: 0, failed: 0 });
+    expect(result).toEqual({ resumed: 2, expired: 0, failed: 0, cancelledEval: 0 });
     const state = useAgentDecisionStore.getState();
     expect(state.pending?.id).toBe('decision-a');
     expect(state.controller?.taskId).toBe(taskA.taskId);
@@ -352,5 +376,139 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
     // taskB 仍停在 awaiting_clarification（未被取消、未落终态），只是没有卡片展示出来
     const terminalB = await repository.loadTerminalState(taskB.taskId);
     expect(terminalB).toBeNull();
+  });
+});
+
+describe('resumeUnfinishedAgentTasks → resumeDelivery 分流上屏（P1-5）', () => {
+  it('completed 路径：publish 了 kind:"answer"，messageId 与 saveMessage 返回值一致', async () => {
+    const { resumeUnfinishedAgentTasks } = await import('../appResume');
+    const { subscribeResumeDeliveries, __resetResumeDeliveryForTest } = await import('../resumeDelivery');
+    __resetResumeDeliveryForTest();
+    conversationStoreMocks.saveMessage.mockImplementationOnce(async () => 'assistant-msg-1');
+
+    const repository = new InMemoryAgentRepository();
+    const task = frozenTask('t-direct-deliver');
+    await repository.saveTask(task);
+    const probeId = operationId(task.taskId, 'probe', 0);
+    await repository.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      operationId: probeId,
+      idempotencyKey: probeId,
+      taskId: task.taskId,
+      runId: task.runId,
+      phase: 'probe',
+      status: 'running',
+      attempt: 0,
+      updatedAt: task.createdAt,
+    }, false);
+    await repository.completeOperation(probeId, directDecision, task.createdAt);
+
+    const deliveries: Array<{ conversationId: string; messageId: string; content: string; kind: string }> = [];
+    const unsubscribe = subscribeResumeDeliveries(d => deliveries.push(d));
+
+    await resumeUnfinishedAgentTasks({
+      repository: repository as ResumableAgentRepository,
+      buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({
+        probe: { probe: vi.fn() },
+        answer: { answerDirect: vi.fn(async () => finalAnswer('complete')), finalize: vi.fn() },
+        repository: repo,
+        eventSink,
+      }),
+      now: () => '2026-07-24T01:00:00.000Z',
+    });
+    unsubscribe();
+
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0]).toMatchObject({
+      conversationId: task.request.conversationId,
+      messageId: 'assistant-msg-1',
+      content: 'final',
+      kind: 'answer',
+    });
+  });
+
+  it('failed 路径：publish 了 kind:"notice"', async () => {
+    const { resumeUnfinishedAgentTasks } = await import('../appResume');
+    const { subscribeResumeDeliveries, __resetResumeDeliveryForTest } = await import('../resumeDelivery');
+    __resetResumeDeliveryForTest();
+
+    const repository = new InMemoryAgentRepository();
+    const task = frozenTask('t-direct-failed');
+    await repository.saveTask(task);
+    const probeId = operationId(task.taskId, 'probe', 0);
+    await repository.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      operationId: probeId,
+      idempotencyKey: probeId,
+      taskId: task.taskId,
+      runId: task.runId,
+      phase: 'probe',
+      status: 'running',
+      attempt: 0,
+      updatedAt: task.createdAt,
+    }, false);
+    await repository.completeOperation(probeId, directDecision, task.createdAt);
+
+    const deliveries: Array<{ conversationId: string; messageId: string; content: string; kind: string }> = [];
+    const unsubscribe = subscribeResumeDeliveries(d => deliveries.push(d));
+
+    await resumeUnfinishedAgentTasks({
+      repository: repository as ResumableAgentRepository,
+      buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({
+        probe: { probe: vi.fn() },
+        answer: { answerDirect: vi.fn(async () => { throw new Error('model down'); }), finalize: vi.fn() },
+        repository: repo,
+        eventSink,
+      }),
+      now: () => '2026-07-24T01:00:00.000Z',
+    });
+    unsubscribe();
+
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0]).toMatchObject({
+      conversationId: task.request.conversationId,
+      kind: 'notice',
+    });
+  });
+
+  it('saveAgentTurn 落库失败：不 publish', async () => {
+    const { resumeUnfinishedAgentTasks } = await import('../appResume');
+    const { subscribeResumeDeliveries, __resetResumeDeliveryForTest } = await import('../resumeDelivery');
+    __resetResumeDeliveryForTest();
+    conversationStoreMocks.saveMessage.mockImplementationOnce(async () => { throw new Error('db down'); });
+
+    const repository = new InMemoryAgentRepository();
+    const task = frozenTask('t-direct-save-fail');
+    await repository.saveTask(task);
+    const probeId = operationId(task.taskId, 'probe', 0);
+    await repository.claimOperation({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      operationId: probeId,
+      idempotencyKey: probeId,
+      taskId: task.taskId,
+      runId: task.runId,
+      phase: 'probe',
+      status: 'running',
+      attempt: 0,
+      updatedAt: task.createdAt,
+    }, false);
+    await repository.completeOperation(probeId, directDecision, task.createdAt);
+
+    const deliveries: Array<{ conversationId: string; messageId: string; content: string; kind: string }> = [];
+    const unsubscribe = subscribeResumeDeliveries(d => deliveries.push(d));
+
+    await resumeUnfinishedAgentTasks({
+      repository: repository as ResumableAgentRepository,
+      buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({
+        probe: { probe: vi.fn() },
+        answer: { answerDirect: vi.fn(async () => finalAnswer('complete')), finalize: vi.fn() },
+        repository: repo,
+        eventSink,
+      }),
+      now: () => '2026-07-24T01:00:00.000Z',
+    });
+    unsubscribe();
+
+    expect(deliveries).toHaveLength(0);
   });
 });

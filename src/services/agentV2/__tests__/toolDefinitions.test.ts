@@ -9,6 +9,7 @@ import {
   researchPhaseTools,
 } from '../research/toolDefinitions';
 import { DEFAULT_RESEARCH_BUDGET } from '../research/limits';
+import { PROBE_SYSTEM_PROMPT } from '../probe/systemPrompt';
 
 function toolNames(tools: object[]): string[] {
   return tools.map(t => (t as { function: { name: string } }).function.name).sort();
@@ -17,6 +18,35 @@ function toolNames(tools: object[]): string[] {
 function descriptionOf(tools: object[], name: string): string {
   const tool = tools.find(t => (t as { function: { name: string } }).function.name === name);
   return (tool as { function: { description: string } }).function.description;
+}
+
+interface ToolSchema {
+  function: {
+    name: string;
+    description: string;
+    parameters: { properties: Record<string, unknown>; required?: string[] };
+  };
+}
+
+const CONSUMED_TOP_LEVEL_FIELDS: Record<string, string[]> = {
+  answer_direct: ['answerDraft', 'basis'],
+  request_clarification: ['question', 'candidateRefs'],
+  report_restricted: [],
+  begin_research: ['evidenceGoal', 'resolvedQuestion', 'resolvedScope', 'sourceConstraint', 'answerRequirements'],
+  search_books: ['query', 'targetRefs'],
+  search_web: ['query', 'freshness', 'topic'],
+  read_page: ['alias'],
+  submit_answer: ['coverage', 'answerDraft', 'limitations', 'citationQuotes'],
+};
+
+function requiredFieldsHaveSchemas(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return true;
+  const schema = value as { properties?: Record<string, unknown>; required?: unknown; items?: unknown };
+  const properties = schema.properties ?? {};
+  if (Array.isArray(schema.required)
+    && !schema.required.every(field => typeof field === 'string' && field in properties)) return false;
+  return Object.values(properties).every(requiredFieldsHaveSchemas)
+    && requiredFieldsHaveSchemas(schema.items);
 }
 
 describe('FIRST_TURN_TOOLS', () => {
@@ -31,6 +61,25 @@ describe('FIRST_TURN_TOOLS', () => {
       'search_web',
     ]);
   });
+
+  it('schema invariant：required 都存在于 properties，且不暴露无消费字段', () => {
+    const tools = [...FIRST_TURN_TOOLS, ...researchPhaseTools('none')] as ToolSchema[];
+    const unique = new Map(tools.map(tool => [tool.function.name, tool]));
+    for (const [name, tool] of unique) {
+      const properties = Object.keys(tool.function.parameters.properties);
+      expect(requiredFieldsHaveSchemas(tool.function.parameters)).toBe(true);
+      expect(properties.sort()).toEqual([...CONSUMED_TOP_LEVEL_FIELDS[name]].sort());
+    }
+  });
+
+  it('begin_research 定义必填 evidenceGoal；answer_direct 不暴露该字段', () => {
+    const tools = FIRST_TURN_TOOLS as ToolSchema[];
+    const begin = tools.find(tool => tool.function.name === 'begin_research')!;
+    const direct = tools.find(tool => tool.function.name === 'answer_direct')!;
+    expect(begin.function.parameters.properties).toHaveProperty('evidenceGoal');
+    expect(begin.function.parameters.required).toContain('evidenceGoal');
+    expect(direct.function.parameters.properties).not.toHaveProperty('evidenceGoal');
+  });
 });
 
 describe('search_books query 参数描述 · 语言对齐（BEV-380）', () => {
@@ -41,6 +90,16 @@ describe('search_books query 参数描述 · 语言对齐（BEV-380）', () => {
     const description = tool.function.parameters.properties.query.description;
     expect(description).toContain('query 语言必须与目标书籍的正文语言一致');
     expect(description).toContain('英文书用英文 query，中文书用中文 query');
+  });
+});
+
+describe('search_web 局部规则归属工具 description', () => {
+  it('finance 查询规则与 ticker 要求由 search_web 自己说明', () => {
+    const description = descriptionOf(FIRST_TURN_TOOLS, 'search_web');
+    expect(description).toContain('topic=finance');
+    expect(description).toContain('股票代码（ticker）');
+    expect(PROBE_SYSTEM_PROMPT).not.toContain('topic=finance');
+    expect(PROBE_SYSTEM_PROMPT).not.toContain('股票代码（ticker）');
   });
 });
 
@@ -94,5 +153,12 @@ describe('forcedClosureTools · 强制收口指令与闸门对齐（BEV-377 P0-2
     const description = descriptionOf(researchPhaseTools('none'), 'submit_answer');
     expect(description).not.toContain("必须取 'partial'");
     expect(description).not.toContain('声称 complete 会被系统拒绝');
+  });
+
+  it('无合法证据时不得 submit，由 guard blocked 收口', () => {
+    const description = descriptionOf(researchPhaseTools('none'), 'submit_answer');
+    expect(description).toContain('完全没有合法可引用证据时不得调用本工具');
+    expect(description).toContain('blocked/no_usable_evidence');
+    expect(description).not.toContain('改用 coverage=partial');
   });
 });

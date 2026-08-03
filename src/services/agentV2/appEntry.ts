@@ -48,12 +48,17 @@ import { createProbeService } from './probe';
 import { createAnswerService } from './answer/answerService';
 import { createProductionAnswerV2, createProductionResearcherLoop } from './appEntryV2Assembly';
 import { startAgentTask, type AgentController } from './controller';
-import { createDefaultGenerator, maintainRollingSummary } from './summary';
+import {
+  createDefaultGenerator,
+  maintainRollingSummary,
+  recordSummaryFailureDetail,
+  recordSummaryMaintenanceResult,
+} from './summary';
 import { AgentV2TraceEventSink, traceV2TurnStart } from './traceAdapter';
 import { attachTerminalFallback } from './terminalFallback';
 import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from './services';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
-import type { BookContext, Citation, SendMessageCallbacks } from '../aiChatService';
+import type { AgentProgressEvent, BookContext, Citation, SendMessageCallbacks } from '../aiChatService';
 import type { WebCitation } from '../citationLocator';
 import { conversationKeyFor } from '../conversationKey';
 
@@ -109,7 +114,12 @@ function splitQuoted(userContent: string): { question: string; quoted: string | 
   return { question: match[2], quoted: match[1] };
 }
 
-function buildFrozenTask(bookCtx: BookContext, userContent: string, userMessageId: string): FrozenTask {
+function buildFrozenTask(
+  bookCtx: BookContext,
+  userContent: string,
+  userMessageId: string,
+  origin?: 'eval',
+): FrozenTask {
   const taskId = crypto.randomUUID();
   const runId = crypto.randomUUID();
   const createdAt = new Date().toISOString();
@@ -128,6 +138,7 @@ function buildFrozenTask(bookCtx: BookContext, userContent: string, userMessageI
       createdAt,
       focus: focusFor(bookCtx, quoted),
       userMessageId,
+      origin,
     },
     contract: {
       schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -190,6 +201,45 @@ export function failedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_fa
 
 export const CANCELLED_MESSAGE = '本次任务已取消。';
 
+/** research_* 事件里 tool 字段的中文展示名；未知 tool 原样透传（BEV-P0-1） */
+const TOOL_LABELS: Record<string, string> = {
+  search_books: '检索书内',
+  search_web: '联网搜索',
+  read_page: '读取网页',
+};
+
+/**
+ * BEV-P0-1：把研究环发射的展示级 research_* 事件翻译成用户可读的中文进展文案。纯函数，
+ * 不产生副作用，供 uiSink 转发给 callbacks.onProgress，也便于单测。非 research_* 事件
+ * （以及 research_turn_violation 等非本次要展示的事件）一律返回 null。
+ */
+export function progressEventFrom(event: AgentRuntimeEvent): AgentProgressEvent | null {
+  switch (event.type) {
+    case 'research_loop_started':
+      return { kind: 'loop_started', text: `开始研究：${event.scopeSummary}` };
+    case 'research_turn_started':
+      return { kind: 'turn_started', text: `研究第 ${event.turnIndex + 1} 轮` };
+    case 'research_tool_started': {
+      const label = TOOL_LABELS[event.tool] ?? event.tool;
+      const text = event.summary ? `${label}「${event.summary}」` : label;
+      return { kind: 'tool_started', text };
+    }
+    case 'research_tool_finished': {
+      const ok = (event.status === 'ok' || event.status === 'empty') && !!event.hits;
+      const text = event.summary
+        ? (ok ? `「${event.summary}」命中 ${event.hits} 条` : `「${event.summary}」未获结果`)
+        : (ok ? `命中 ${event.hits} 条` : '未获结果');
+      return { kind: 'tool_finished', text };
+    }
+    case 'research_forced_closure':
+      return { kind: 'forced_closure', text: '整理已有材料，准备作答' };
+    case 'research_answer_pending':
+      return { kind: 'answer_pending', text: '撰写回答中' };
+    default:
+      return null;
+  }
+}
+
 /**
  * 终态事件缺失兜底（发现1/3/6）专用文案：这条路径触发时事件本身从未到达，拿不到真实
  * 失败原因，但仍要给 UI 与记忆一个明确的终态说明——避免下一轮 probe 看到悬空对话。
@@ -203,6 +253,7 @@ export const TERMINAL_FALLBACK_FAILED_MESSAGE = '任务已失败（终态事件�
  * 内部已捕获全部失败并落 failed 状态，不会抛出，但仍保留摘要维护绝不阻塞交付的底线。
  * blocked/failed/cancelled 三个终态不触发——失败轮不值得再花一次模型调用去摘要。
  * 供 appResume.ts 复用——恢复路径同样在 completed/partial 落库后触发摘要维护。
+ * 维护结果上报 summaryHealth（P1-4 降级信号）。
  */
 export function triggerSummaryMaintenance(conversationId: string): void {
   void maintainRollingSummary(conversationId, {
@@ -211,7 +262,8 @@ export function triggerSummaryMaintenance(conversationId: string): void {
     saveRollingSummary,
     markSummaryFailed: (id) => markRollingSummaryStatus(id, 'failed'),
     generate: createDefaultGenerator(),
-  });
+    onFailure: (e) => recordSummaryFailureDetail(conversationId, e),
+  }).then(result => recordSummaryMaintenanceResult(conversationId, result));
 }
 
 /**
@@ -248,6 +300,10 @@ export interface SendMessageV2Options {
    * assistant 覆盖为新回答，避免 saveMessage 的按 id upsert 之外重复累积消息。
    */
   turnIds?: { user: string; assistant: string };
+  /**
+   * 任务来源标记。评测 Runner 传入,标记任务来源,使启动断点恢复跳过续跑（见 appResume.ts）。
+   */
+  origin?: 'eval';
 }
 
 /**
@@ -264,7 +320,7 @@ export async function sendMessageV2(
 ): Promise<void> {
   const persistTurns = opts.persistTurns !== false;
   const turnIds = opts.turnIds ?? { user: crypto.randomUUID(), assistant: crypto.randomUUID() };
-  const task = buildFrozenTask(bookCtx, userContent, turnIds.user);
+  const task = buildFrozenTask(bookCtx, userContent, turnIds.user, opts.origin);
   // console 横幅 + turn_start 落盘（推进 turn 计数，后续事件都归属本 turn）；BEV-368：
   // 顺带落基础关联（conversationId/taskId/runId），供平台按对话查询日常对话 trace。
   traceV2TurnStart(task.request.userMessage, {
@@ -346,6 +402,8 @@ export async function sendMessageV2(
     const uiSink: AgentEventSink = {
       emit: (event: AgentRuntimeEvent) => {
         if (settled) return;
+        const progress = progressEventFrom(event);
+        if (progress) callbacks.onProgress?.(progress);
         switch (event.type) {
           case 'phase_started':
             if (event.phase === 'research') callbacks.onToolCall();
