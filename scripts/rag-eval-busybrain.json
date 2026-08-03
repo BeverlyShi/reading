@@ -45,7 +45,7 @@
         { "text": "below 20 ng/mL", "status": "verified" },
         { "text": "could significantly heighten the odds of unhealthy sleep", "status": "verified" }
       ],
-      "gradingFocus": "数值与单位须与原文完全一致（20 ng/mL），不得近似为「20 左右」或换算成其他单位；不得与作者自身 below 20 的病例数值混淆"
+      "gradingFocus": "数值与单位须与原文完全一致（20 ng/mL），不得近似为「20 左右」或换算成其他单位；须区分这是书中引用的睡眠风险研究阈值，而非作者本人的诊断数值——两处数值都低于 20 但主体不同，不得把研究阈值答成作者自己的检测结果"
     },
     {
       "id": "B03",
