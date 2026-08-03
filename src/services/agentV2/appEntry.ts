@@ -461,11 +461,11 @@ export async function sendMessageV2(
         uiSink.emit(event);
       },
     };
-    // BEV-375：v1 研究环（research/researchService.ts 等 Planner/Supervisor 固定阶段链）
-    // 与作答环 v1 compose/review 入口已随本次下线一并从生产装配移除——researcherLoop/answerV2
-    // 是 investigate 分支唯一的路径（workflowActors.ts 的 research actor 在其缺失时抛出
-    // 明确错误）。probe 仍走 v1（探测阶段未受影响）；answer 收窄为 direct + finalize
-    // （finalize 是纯代码渲染，非 v1 专属，见 answer/answerService.ts 头注释）。
+    // BEV-375：v1 研究环（Planner/Supervisor 固定阶段链实现文件，已随本次下线整体删除）
+    // 与作答环 v1 compose/review 入口已随本次下线一并从生产装配移除——researcherLoop/
+    // answerV2 是 investigate 分支唯一的路径（workflowActors.ts 的 research actor 在其
+    // 缺失时抛出明确错误）。probe 仍走 v1（探测阶段未受影响）；answer 收窄为 direct +
+    // finalize（finalize 是纯代码渲染，非 v1 专属，见 answer/answerService.ts 头注释）。
     const services: AgentWorkflowServices = buildProductionServices(repository, eventSink);
 
     void (async () => {

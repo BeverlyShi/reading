@@ -408,7 +408,7 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
   },
   {
     // v53: 证据登记簿与 Transcript 持久化地基（BEV-370）。只建地基，不接线——
-    //  v1 研究环（planner/supervisor/researchService，读写 v50 定义的 agent_research_state/
+    //  v1 研究环（planner/supervisor 固定阶段链实现，读写 v50 定义的 agent_research_state/
     //  agent_evidence 旧路径）全程不受影响：status 旧值 'active'/'complete' 仍可写入，
     //  agent_evidence 的 question_id/relation 仍可照旧非空写入。
     //
@@ -807,6 +807,21 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
     version: 60,
     sql: `
       ALTER TABLE canvas_clusters ADD COLUMN outline_json TEXT;
+    `,
+  },
+  {
+    // v61：agent_research_sessions.status 的 v1 遗留值 'complete' 清洗（P2-9）。
+    // v53 重建该表时把 CHECK 并入新枚举、同时为兼容尚未升级的 v1 存量行保留了旧值
+    // 'complete'（v2 终态命名是 'completed'，见 protocol/registry.ts ResearchSessionStatus）。
+    // 可清洗论证：72h 恢复窗口（agentV2/appResume.ts RESUME_MAX_AGE_MS）+ BEV-375（research
+    // actor 只走 researcherLoop）/BEV-379（V1 整体退役）的时间线组合下，任何 v1 时代产生的
+    // 'complete' 行早已超出恢复窗口；且 v2 读取该表走确定性派生的 `research:<taskId>` 会话
+    // id（research/loopDriver.ts researchSessionIdFor），与 v1 的 `<taskId>:research:<attempt>`
+    // 命名空间不相交，v2 代码不可能读到这些历史行——单纯 UPDATE 数据即可，CHECK 约束本身
+    // 不动（保留 'complete' 字面量供旧库版本回退兼容，同 v50/v53/v56 的 IF NOT EXISTS 口径）。
+    version: 61,
+    sql: `
+      UPDATE agent_research_sessions SET status = 'completed' WHERE status = 'complete';
     `,
   },
 ];

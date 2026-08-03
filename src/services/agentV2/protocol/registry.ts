@@ -12,8 +12,11 @@ import type { AgentSchemaVersion, CitationQuote, TaskContract } from './shared';
 // ── 研究会话（v2）──────────────────────────────────────────────────────────
 
 /**
- * v2 会话状态。'completed' 是 v2 终态命名；'complete' 只为兼容 v1 遗留写入路径保留，
- * v2 代码不写这个旧值（见 db/schema/v36_v50.ts 的 v53 CHECK 注释）。
+ * v2 会话状态。'completed' 是 v2 终态命名。v1 遗留写入路径曾用过 'complete' 这个旧值
+ * （db/schema/v36_v50.ts 的 v53 CHECK 曾为此保留），P2-9 起已用 v61 迁移把历史行清洗成
+ * 'completed'（可清洗论证：72h 恢复窗口 + BEV-375/379 时间线，见 v61 迁移注释）——
+ * DB CHECK 约束本身仍放行 'complete' 字面量（供旧库版本回退兼容），但不会再有行落这个
+ * 值，v2 代码也从未写过它。
  */
 export type ResearchSessionStatus =
   | 'active'
