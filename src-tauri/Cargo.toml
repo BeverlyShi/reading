@@ -1,5 +1,6 @@
 [package]
 name = "reading-sby"
+default-run = "reading-sby"
 version = "0.1.0"
 description = "A Tauri App"
 authors = ["you"]
