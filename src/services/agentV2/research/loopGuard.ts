@@ -34,8 +34,8 @@ export interface ResearchLoopLimits {
 /**
  * 8 轮、12 次检索、6 次翻页、3 分钟墙钟——分别对齐 DEFAULT_RESEARCH_BUDGET
  * （research/limits.ts）与「单问题计划不该陪多问题计划跑满」的既有口径；
- * maxTurns=8 比 MAX_SUPERVISOR_ROUNDS(6) 略宽，因为 v2 自由工具循环一轮可以是多个并行
- * 检索，不是 v1 那种「一轮=一次 Supervisor 决策」的单位。
+ * maxTurns=8 比 v1 的 6 轮督导上限（已删除的 MAX_SUPERVISOR_ROUNDS）略宽，因为 v2 自由
+ * 工具循环一轮可以是多个并行检索，不是 v1 那种「一轮=一次 Supervisor 决策」的单位。
  */
 export const DEFAULT_LOOP_LIMITS: ResearchLoopLimits = {
   maxTurns: 8,

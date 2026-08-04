@@ -62,22 +62,7 @@ export interface ResearchOutput {
 
 export type ResearchBlockedReason = AgentBlocked['reasonCode'];
 
-export type ResearchPhaseResult =
-  | {
-      schemaVersion: AgentSchemaVersion;
-      kind: 'completed';
-      output: ResearchOutput;
-    }
-  | {
-      schemaVersion: AgentSchemaVersion;
-      kind: 'needs_clarification';
-      clarificationQuestion: string;
-      stateRef: string;
-    }
-  | {
-      schemaVersion: AgentSchemaVersion;
-      kind: 'blocked';
-      reasonCode: ResearchBlockedReason;
-      message: string;
-      retryable: boolean;
-    };
+// P2-9：v1 研究环冻结产出的包装 union ResearchPhaseResult（completed/needs_clarification/
+// blocked 三形状）已随遗留恢复链删除——BEV-375 起 research operation 落库结果恒为
+// ResearcherLoopOutcome（research/loopTypes.ts）。ResearchOutput 本身仍是活协议
+// （renderAnswer/citations 等按「任务 + findings + evidenceLedger」消费它）。

@@ -18,7 +18,6 @@ import type {
   SubmitAnswerArgs,
   TranscriptEntry,
 } from './registry';
-import type { ResearchPhaseResult } from './research';
 import { AGENT_V2_SCHEMA_VERSION } from './shared';
 
 export class ProtocolValidationError extends Error {
@@ -200,116 +199,9 @@ export function assertProbeDecision(value: unknown): asserts value is ProbeDecis
   }
 }
 
-function evidence(value: unknown, evidenceIds: Set<string>): void {
-  const protocol = 'ResearchOutput';
-  const item = record(value, protocol);
-  string(item.id, protocol, 'evidence.id');
-  string(item.questionId, protocol, 'evidence.questionId');
-  string(item.claim, protocol, 'evidence.claim');
-  if (!['supports', 'contradicts'].includes(String(item.relation))) {
-    throw new ProtocolValidationError(protocol, 'invalid evidence relation');
-  }
-  if (item.sourceType === 'book') {
-    string(item.bookRef, protocol, 'bookEvidence.bookRef');
-    string(item.bookTitle, protocol, 'bookEvidence.bookTitle');
-    optionalString(item.chapterTitle, protocol, 'bookEvidence.chapterTitle');
-    string(item.quote, protocol, 'bookEvidence.quote');
-    const locator = record(item.locator, protocol);
-    string(locator.cfiStart, protocol, 'bookEvidence.locator.cfiStart');
-    optionalString(locator.cfiEnd, protocol, 'bookEvidence.locator.cfiEnd');
-  } else if (item.sourceType === 'web') {
-    string(item.url, protocol, 'webEvidence.url');
-    string(item.title, protocol, 'webEvidence.title');
-    string(item.accessedAt, protocol, 'webEvidence.accessedAt');
-    optionalString(item.publisher, protocol, 'webEvidence.publisher');
-    optionalString(item.publishedAt, protocol, 'webEvidence.publishedAt');
-    optionalString(item.excerpt, protocol, 'webEvidence.excerpt');
-  } else {
-    throw new ProtocolValidationError(protocol, 'invalid evidence sourceType');
-  }
-  if (evidenceIds.has(item.id)) {
-    throw new ProtocolValidationError(protocol, `duplicate evidence id ${item.id}`);
-  }
-  evidenceIds.add(item.id);
-}
-
-function researchOutput(value: unknown): void {
-  const protocol = 'ResearchOutput';
-  const output = record(value, protocol);
-  schema(output, protocol);
-  const task = record(output.task, protocol);
-  string(task.resolvedQuestion, protocol, 'task.resolvedQuestion');
-  sourceConstraint(task.sourceConstraint, protocol);
-  objectArray(task.resolvedScope, protocol, 'task.resolvedScope', item =>
-    scopeTarget(item, protocol));
-  objectArray(task.answerRequirements, protocol, 'task.answerRequirements', value =>
-    answerRequirement(value, protocol));
-  if (!Array.isArray(output.evidenceLedger) || !Array.isArray(output.findings)) {
-    throw new ProtocolValidationError(protocol, 'findings and evidenceLedger are required');
-  }
-  const evidenceIds = new Set<string>();
-  output.evidenceLedger.forEach(item => evidence(item, evidenceIds));
-  output.findings.forEach(value => {
-    const finding = record(value, protocol);
-    string(finding.questionId, protocol, 'finding.questionId');
-    string(finding.researchQuestion, protocol, 'finding.researchQuestion');
-    string(finding.conclusion, protocol, 'finding.conclusion');
-    stringArray(finding.evidenceIds, protocol, 'finding.evidenceIds');
-    if (!['supported', 'contradicted', 'inconclusive'].includes(String(finding.status))) {
-      throw new ProtocolValidationError(protocol, 'invalid finding status');
-    }
-    if (finding.evidenceIds.some(id => !evidenceIds.has(id))) {
-      throw new ProtocolValidationError(protocol, 'finding references unknown evidence');
-    }
-  });
-  const coverage = record(output.coverage, protocol);
-  if (!['complete', 'partial'].includes(String(coverage.status))) {
-    throw new ProtocolValidationError(protocol, 'invalid coverage status');
-  }
-  stringArray(coverage.unresolvedQuestionIds, protocol, 'coverage.unresolvedQuestionIds');
-  stringArray(coverage.gaps, protocol, 'coverage.gaps');
-  stringArray(coverage.limitations, protocol, 'coverage.limitations');
-  objectArray(coverage.conflicts, protocol, 'coverage.conflicts', value => {
-    const conflict = record(value, protocol);
-    string(conflict.description, protocol, 'coverage.conflict.description');
-    stringArray(conflict.evidenceIds, protocol, 'coverage.conflict.evidenceIds');
-    if (conflict.evidenceIds.some(id => !evidenceIds.has(id))) {
-      throw new ProtocolValidationError(protocol, 'conflict references unknown evidence');
-    }
-  });
-}
-
-export function assertResearchPhaseResult(value: unknown): asserts value is ResearchPhaseResult {
-  const protocol = 'ResearchPhaseResult';
-  const result = record(value, protocol);
-  schema(result, protocol);
-  if (result.kind === 'completed') {
-    researchOutput(result.output);
-    return;
-  }
-  if (result.kind === 'needs_clarification') {
-    string(result.clarificationQuestion, protocol, 'clarificationQuestion');
-    string(result.stateRef, protocol, 'stateRef');
-    return;
-  }
-  if (result.kind === 'blocked') {
-    if (![
-      'source_unavailable',
-      'tool_unavailable',
-      'budget_exhausted',
-      'required_material_missing',
-      'research_failed',
-    ].includes(String(result.reasonCode))) {
-      throw new ProtocolValidationError(protocol, 'invalid blocked reasonCode');
-    }
-    string(result.message, protocol, 'message');
-    if (typeof result.retryable !== 'boolean') {
-      throw new ProtocolValidationError(protocol, 'retryable must be boolean');
-    }
-    return;
-  }
-  throw new ProtocolValidationError(protocol, 'invalid kind');
-}
+// P2-9：v1 研究环冻结产出的 assertResearchPhaseResult（连同其私有的 researchOutput/
+// evidence 嵌套校验）已随 ResearchPhaseResult 协议与遗留恢复链一并删除——research
+// operation 落库结果恒为 ResearcherLoopOutcome，由下方 assertResearcherLoopOutcome 校验。
 
 export function assertAnswerDraft(value: unknown): asserts value is AnswerDraft {
   const protocol = 'AnswerDraft';
@@ -573,10 +465,10 @@ export function assertSubmitAnswerArgs(value: unknown): asserts value is SubmitA
 
 /**
  * research/loopDriver.ts 的 run()/resume() 终态返回值校验。无 schemaVersion 字段
- * （ResearcherLoopOutcome 类型本身没有），与 assertResearchPhaseResult 校验的旧协议
- * 产物共用同一个 operation 命名空间（operationId(taskId,'research',attempt)）——
- * workflowActors.ts 的 research actor 按 services.researcherLoop 是否装配二选一校验，
- * recovery.ts 按同一操作 result 先后尝试两个 assert 区分新旧数据形状（BEV-376）。
+ * （ResearcherLoopOutcome 类型本身没有）。BEV-375 起 research operation
+ * （operationId(taskId,'research',attempt)）落库结果恒为此形状，workflowActors.ts 的
+ * research actor 与 recovery.ts 都只用本 assert 校验（v1 ResearchPhaseResult 的并存期
+ * 双 assert 解析已随 P2-9 遗留恢复链删除）。
  */
 export function assertResearcherLoopOutcome(
   value: unknown,

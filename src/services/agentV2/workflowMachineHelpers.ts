@@ -1,12 +1,12 @@
 /**
  * workflowMachineHelpers.ts — workflowMachine.ts 的上下文类型与小工具函数（BEV-364）
  *
- * 纯搬运：BEV-364 新增 summarizing_evidence 状态后 workflowMachine.ts 逼近/超出
- * 400 行约束，把 context 类型与两个无状态辅助函数外提，机器定义本体不改行为。
+ * 纯搬运：workflowMachine.ts 逼近/超出 400 行约束时把 context 类型与两个无状态辅助函数
+ * 外提，机器定义本体不改行为。
  */
 
 import { AGENT_V2_SCHEMA_VERSION, type AgentBlocked, type AgentFailure, type DecisionResolution } from './protocol';
-import { NoFallbackEvidenceError } from './answer/fallbackSummary';
+import { NoFallbackEvidenceError } from './answer/fallbackSummaryV2';
 import type { WorkflowRecoveryPlan } from './recovery';
 import { failureFrom } from './workflowActors';
 import type { WorkflowActorInput } from './workflowActorShared';
@@ -46,7 +46,7 @@ export function actorInput(context: AgentWorkflowContext): WorkflowActorInput {
   };
 }
 
-/** summarizing_evidence 的失败收口：区分"没有可摘证据"与其它错误，message 如实反映真实失败点 */
+/** summarizing_evidence_v2 的失败收口：区分"没有可摘证据"与其它错误，message 如实反映真实失败点 */
 export function fallbackFailure(error: unknown): AgentFailure {
   if (error instanceof NoFallbackEvidenceError) {
     return {

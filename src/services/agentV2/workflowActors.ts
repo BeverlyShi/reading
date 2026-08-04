@@ -50,8 +50,9 @@ async function freezeContract(
 }
 
 /**
- * BEV-364：answerDirect/compose/review/repair/finalize/summarizeEvidence 拆到
- * answerActors.ts（本文件原已超 400 行约束），此处只装配。
+ * BEV-364：作答环 actor 拆到 answerActors.ts（本文件原已超 400 行约束），此处只装配。
+ * 该文件现只剩 answerDirect——compose/review/repair/finalize/summarizeEvidence 已随
+ * BEV-375/BEV-368/P2-9 陆续删除。
  */
 export function createWorkflowActors(services: AgentWorkflowServices) {
   const now = services.now ?? (() => new Date().toISOString());

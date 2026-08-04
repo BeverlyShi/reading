@@ -27,17 +27,14 @@ export type RecoverableWorkflowState =
   // （BEV-368 review 确认）：recoverAnswer() 现在直接检查 finalize/fallback 两个终点
   // operation，永远不会产出 'finalizing' 这个中间态，留着只是不可达的死代码。
   //
-  // 本次清理（P2-9）：deriveRecoveryPlan 产出 'summarizing_evidence' 的唯一路径——
-  // recoverAfterResearch() 对 v1 ResearchPhaseResult 形状的 parse fallback（连同
-  // recoverAnswer()）——已删除：72h 恢复窗口（appResume.ts RESUME_MAX_AGE_MS）+
+  // P2-9 清理（分两批）：第一批删除了 deriveRecoveryPlan 产出 'summarizing_evidence'
+  // 的唯一路径——recoverAfterResearch() 对 v1 ResearchPhaseResult 形状的 parse fallback
+  // （连同 recoverAnswer()）。论证：72h 恢复窗口（appResume.ts RESUME_MAX_AGE_MS）+
   // BEV-375（research 只走 researcherLoop）/BEV-379（V1 整体退役）的时间线组合，使得
   // 任何真正 v1 形状的 research operation 结果，在其可能被启动扫描到之前必已超龄走
-  // expireTask 直接 cancelled，不会再抵达这条 parse fallback。字面量本身与
-  // `summarizing_evidence` 状态块（workflowMachine.ts）、`answerActors.ts` 的
-  // `summarizeEvidence` actor 保留不动（未被要求删除，且状态机/actor 各自独立成立、
-  // 删除需要跨三个文件协同评审，不在本次范围内）——现状是这三者共同构成一条不再被
-  // deriveRecoveryPlan 产出、因而运行时不可达，但类型与状态机接线仍然自洽的遗留分支。
-  | 'summarizing_evidence'
+  // expireTask 直接 cancelled。第二批据此删掉了因而不可达的整条遗留分支：
+  // 'summarizing_evidence' 字面量、workflowMachine.ts 的同名状态块、answerActors.ts 的
+  // summarizeEvidence actor，及仅服务它们的 ResearchPhaseResult 协议与校验。
   // BEV-376：v2 终端作答闸门链路——research operation result 落的是 ResearcherLoopOutcome
   // 形状（services.researcherLoop 恒装配）才会恢复到这几个状态。
   | 'validating_answer'
@@ -178,12 +175,9 @@ async function recoverAfterResearch(
   }
   // P2-9：research operation 落的结果曾经可能是 v2 ResearcherLoopOutcome 或 v1
   // ResearchPhaseResult 两种形状之一（两链并存期），此处原先先试 v2 assert、不对再退回
-  // v1 assert 解析。v1 分支（含其收口的 recoverAnswer()，统一走 compose/review/repair
-  // 进度作废、收口到 'summarizing_evidence' 的策略）已删除——72h 恢复窗口（appResume.ts
-  // RESUME_MAX_AGE_MS）+ BEV-375/BEV-379 的时间线组合下，任何真正 v1 形状的 research
-  // operation 结果在其可能被启动扫描到之前必已超龄走 expireTask 直接 cancelled，这条
-  // parse fallback 分支已不可达（论证同上方 RecoverableWorkflowState 注释）。BEV-375 起
-  // research 只走 researcherLoop，落库结果恒为 ResearcherLoopOutcome 形状。
+  // v1 assert 解析。v1 分支（含其收口的 recoverAnswer()）已随整条遗留恢复链删除
+  // （论证见上方 RecoverableWorkflowState 注释）。BEV-375 起 research 只走
+  // researcherLoop，落库结果恒为 ResearcherLoopOutcome 形状。
   assertResearcherLoopOutcome(research);
   return recoverAfterResearchV2(repository, taskId, probeAttempt, research);
 }

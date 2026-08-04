@@ -3,8 +3,6 @@ import {
   AGENT_V2_SCHEMA_VERSION,
   AgentTaskAlreadyExistsError,
   AgentV2TraceEventSink,
-  ProtocolValidationError,
-  assertResearchPhaseResult,
   startAgentTask,
   type AgentController,
   type AgentWorkflowServices,
@@ -71,34 +69,6 @@ describe('Agent V2 review regressions', () => {
     release?.(directDecision);
     await waitForState(first, 'completed');
     expect(services.probe.probe).toHaveBeenCalledTimes(1);
-  });
-
-  it('rejects malformed nested ResearchOutput fields', () => {
-    const malformed = {
-      schemaVersion: AGENT_V2_SCHEMA_VERSION,
-      kind: 'completed',
-      output: {
-        schemaVersion: AGENT_V2_SCHEMA_VERSION,
-        task: {
-          resolvedQuestion: 'question',
-          resolvedScope: 'not-an-array',
-          sourceConstraint: { mode: 'none' },
-          answerRequirements: null,
-        },
-        findings: [],
-        evidenceLedger: [],
-        coverage: {
-          status: 'complete',
-          unresolvedQuestionIds: [],
-          gaps: 1,
-          conflicts: [],
-          limitations: [],
-        },
-      },
-    };
-
-    expect(() => assertResearchPhaseResult(malformed))
-      .toThrow(ProtocolValidationError);
   });
 
   it('tags V2 events with their own identity when no trace correlation is active', async () => {
