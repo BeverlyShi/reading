@@ -968,7 +968,7 @@ describe('executeSearchTurn · 单调用预算（B1-c）', () => {
     expect(results[0].contextText).toHaveLength(TRANSCRIPT_CALL_MAX_CHARS - TRANSCRIPT_RESULT_MAX_CHARS);
   });
 
-  it('contextText 截剩不足最小阈值 → 整体丢弃，再从末位候选清 snippet', async () => {
+  it('snippet 吃满额度也挤不掉 contextText：保底席位保留，超限从末位候选清 snippet', async () => {
     const session = await seedSession('rs-budget-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     contentRawMock.getContentRawText.mockResolvedValue('<p>' + '文'.repeat(5000) + '</p>');
     const deps = makeDeps({
@@ -980,9 +980,18 @@ describe('executeSearchTurn · 单调用预算（B1-c）', () => {
       deps,
     );
 
-    expect(results[0].contextText).toBeUndefined();
+    // 3 条候选的 snippet 就已经吃穿单调用上限。旧行为把 contextText 整条删掉（交付层在
+    // 常见命中密度下等于不存在）；现在装配时点就给它留下保底席位，snippet 反过来让位。
+    const contextText = results[0].contextText;
+    expect(contextText).toBeDefined();
+    expect(contextText!.length).toBeGreaterThanOrEqual(200);
+    expect(contextText!.length).toBeLessThanOrEqual(800);
+    // 装不下整本 → 节选表头，且不能宣称「全文」
+    expect(contextText).toContain('正文节选');
+    expect(contextText).not.toContain('全文，供组织答案时理解上下文');
+    // 仍超限则从末位候选往前清 snippet
     expect(results[0].candidates[0].snippet).toHaveLength(TRANSCRIPT_RESULT_MAX_CHARS);
-    expect(results[0].candidates[1].snippet).toHaveLength(TRANSCRIPT_RESULT_MAX_CHARS);
+    expect(results[0].candidates[1].snippet).toBe('');
     expect(results[0].candidates[2].snippet).toBe(''); // 末位先清
   });
 

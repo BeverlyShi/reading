@@ -13,7 +13,8 @@
  *   可见文本里出现重复拷贝）。全文从 content_raw 取而非 chunk 拼接——即使存量 chunk
  *   尚未重建（BEV-368 分句吞小数事故），模型看到的也是完好原文。B1-c 起这条分支也纳入
  *   预算门：按剩余额度截断，额度不足最小阈值时不附全文、也不登记别名（避免后续短桩指向
- *   一份根本没交付过的全文）。
+ *   一份根本没交付过的全文）。表头长度一并计入预算；额度装不下整本时改用「正文节选」
+ *   表头并且**不登记全量别名**——「宣称全量」与「实际交付」必须是同一件事。
  * - 长书（含 content_raw 缺失/为空的书——EPUB 目前不落 content_raw，见 bookService.ts
  *   头注释，故保守按长书处理，不静默放弃增强）：每个候选附邻接 chunk。
  *   - C1 结构感知切块：命中 chunk 带 struct_group_id（列表/表格/引用/代码块被切成多块
@@ -55,6 +56,10 @@ export const SHORT_BOOK_CHAR_THRESHOLD = 6000;
 /** 短书全文区块的截断上限（与短书阈值一致：定义即是「短」，不需要再截更短） */
 export const FULL_TEXT_BLOCK_MAX_CHARS = 6000;
 
+/** 短书区块表头：全量交付 / 受预算所限只给了节选。两者互斥，表头长度一律计入预算 */
+const fullTextHeader = (title: string) => `【以下为《${title}》全文，供组织答案时理解上下文】\n`;
+const excerptHeader = (title: string) => `【以下为《${title}》正文节选（受上下文预算所限未能全量返回）】\n`;
+
 /** 长书单候选邻接上下文的截断上限（无 struct_group_id 时的老行为） */
 export const ADJACENT_CONTEXT_MAX_CHARS = 2000;
 
@@ -70,6 +75,9 @@ export const STRUCT_GROUP_CONTEXT_MAX_CHARS = 4000;
  * 必须 < TRANSCRIPT_CALL_MAX_CHARS（research/limits.ts）：contextText 先在这里成型，
  * 再和 snippet 一起过单调用预算；这里放得比那儿宽，交付上下文一进 tool_result 就会被
  * 二次截断，两道预算互相打架。
+ *
+ * 调用方（toolExecutor 阶段 2.5）可以用 budgetChars 传入更紧的额度——单调用预算里
+ * snippet 与 coverageContext 已经吃掉的部分在那里扣完再传进来，这里取两者的较小值。
  */
 export const TOTAL_DELIVERY_BUDGET_CHARS = 3500;
 
@@ -173,11 +181,15 @@ async function loadAdjacentRows(chunkId: string): Promise<AdjacentRowsResult> {
  * @param turnState 整轮共享去重状态（BEV-380 短书 + C2 长书邻接/结构组），缺省时退化为
  *   单次调用内去重（旧行为，供不关心跨调用场景的调用点/测试直接用）。C2 的产出总量预算
  *   （TOTAL_DELIVERY_BUDGET_CHARS）与 turnState 无关，每次调用独立重新计数。
+ * @param budgetChars 本次调用可用的产出额度上限，与 TOTAL_DELIVERY_BUDGET_CHARS 取较小值。
+ *   调用方据此把单调用预算（snippet + coverageContext 之外的剩余额度）前移到装配时点，
+ *   避免上下文在这里成型之后再被 tool_result 层整体删掉。
  */
 export async function buildBookDeliveryContext(
   results: NormalizedSearchResult[],
   resultAliases: Map<string, string> = new Map(),
   turnState: TurnDeliveryState = createTurnDeliveryState(),
+  budgetChars: number = TOTAL_DELIVERY_BUDGET_CHARS,
 ): Promise<string | undefined> {
   const bookResults = results.filter((r) => r.source === 'book' && r.book);
   if (bookResults.length === 0) return undefined;
@@ -189,6 +201,7 @@ export async function buildBookDeliveryContext(
   const sections: string[] = [];
   // C2 + B1-c：单次调用的产出总量预算，按 results（检索排名）顺序累计；短书全文与
   // 邻接/结构组区块一并受门控，加时按剩余额度截断。
+  const budget = Math.min(TOTAL_DELIVERY_BUDGET_CHARS, budgetChars);
   let budgetUsed = 0;
 
   for (const result of bookResults) {
@@ -221,15 +234,30 @@ export async function buildBookDeliveryContext(
       // B1-c：短书全文纳入预算门。额度不够起一段有意义的全文时**既不附全文、也不登记
       // deliveredAliasesByBook**——登记了却没附，后面的调用会渲染出指向「其实没交付过
       // 全文」的别名的短桩，比不提这本书更糟。
-      const remaining = TOTAL_DELIVERY_BUDGET_CHARS - budgetUsed;
+      const remaining = budget - budgetUsed;
       if (remaining < MIN_DELIVERY_BLOCK_CHARS) continue;
 
-      attachedThisCallBookIds.add(bookId);
-      turnState.deliveredAliasesByBook.set(bookId, alias ? [alias] : []);
-      const fullText = meta.plainText.slice(0, Math.min(FULL_TEXT_BLOCK_MAX_CHARS, remaining));
-      const fullSection = `【以下为《${book.bookTitle}》全文，供组织答案时理解上下文】\n${fullText}`;
-      sections.push(fullSection);
-      budgetUsed += fullSection.length;
+      // 表头长度计入预算，先按「全量表头」试算正文额度；只有正文一字不落地装进来才算
+      // 全量交付。登记 deliveredAliasesByBook（= 对后续调用宣称"已全量返回"）推迟到这
+      // 一刻——截断的节选不登记，绝不让后来的短桩指向一份被截过的全文。
+      const header = fullTextHeader(book.bookTitle);
+      const fullBody = meta.plainText.slice(0, Math.min(FULL_TEXT_BLOCK_MAX_CHARS, remaining - header.length));
+      if (fullBody === meta.plainText) {
+        attachedThisCallBookIds.add(bookId);
+        turnState.deliveredAliasesByBook.set(bookId, alias ? [alias] : []);
+        const fullSection = header + fullBody;
+        sections.push(fullSection);
+        budgetUsed += fullSection.length;
+        continue;
+      }
+
+      // 装不下全量：换节选表头（表头本身更长，正文额度要按它重算），不登记全量别名。
+      const partialHeader = excerptHeader(book.bookTitle);
+      const partialBody = meta.plainText.slice(0, Math.min(FULL_TEXT_BLOCK_MAX_CHARS, remaining - partialHeader.length));
+      if (partialBody.length < MIN_DELIVERY_BLOCK_CHARS) continue;
+      const partialSection = partialHeader + partialBody;
+      sections.push(partialSection);
+      budgetUsed += partialSection.length;
       continue;
     }
 
@@ -240,7 +268,7 @@ export async function buildBookDeliveryContext(
 
     // C2 + B1-c 全局预算：剩余额度不够起一段有意义的区块就跳过（跳过在查库之前，省一次
     // DB 往返，也不把这些 chunk 标记成「已交付」）；够就查回来、按剩余额度截断后再追加。
-    const remaining = TOTAL_DELIVERY_BUDGET_CHARS - budgetUsed;
+    const remaining = budget - budgetUsed;
     if (remaining < MIN_DELIVERY_BLOCK_CHARS) continue;
 
     const { rows, maxChars } = await loadAdjacentRows(book.chunkId);

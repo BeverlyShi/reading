@@ -389,6 +389,47 @@ describe('buildBookDeliveryContext：C2 跨命中去重 + 全局预算', () => {
     expect(turnState.deliveredAliasesByBook.has('bookShort')).toBe(false);
   });
 
+  it('短书装不下整本：改标「正文节选」表头，且不登记全量别名（悬空短桩修复）', async () => {
+    // 4000 字的短书（< SHORT_BOOK_CHAR_THRESHOLD），但只给 1200 字额度 → 必然截断
+    contentRawMock.getContentRawText.mockResolvedValue('<p>' + '短书正文'.repeat(1000) + '</p>');
+    const turnState = createTurnDeliveryState();
+    const results = [makeBookResult({ resultRef: 'r1', bookId: 'bookShort', bookTitle: '短书甲', chunkId: 'cA' })];
+
+    const contextText = await buildBookDeliveryContext(results, new Map([['r1', 'src_1']]), turnState, 1200);
+
+    expect(contextText).toContain('正文节选');
+    expect(contextText).not.toContain('全文，供组织答案时理解上下文');
+    // 表头计入预算：连表头在内不越额度
+    expect(contextText!.length).toBeLessThanOrEqual(1200);
+    // 关键：截断交付不算「已全量返回」，不登记别名——否则后续调用会渲染悬空短桩
+    expect(turnState.deliveredAliasesByBook.has('bookShort')).toBe(false);
+  });
+
+  it('短书整本装得下：仍标「全文」表头并登记别名，表头一并计入预算', async () => {
+    contentRawMock.getContentRawText.mockResolvedValue('<p>' + '短书正文'.repeat(50) + '</p>');
+    const turnState = createTurnDeliveryState();
+    const results = [makeBookResult({ resultRef: 'r1', bookId: 'bookShort', bookTitle: '短书甲', chunkId: 'cA' })];
+
+    const contextText = await buildBookDeliveryContext(results, new Map([['r1', 'src_1']]), turnState);
+
+    expect(contextText).toContain('全文，供组织答案时理解上下文');
+    expect(contextText).not.toContain('正文节选');
+    expect(turnState.deliveredAliasesByBook.get('bookShort')).toEqual(['src_1']);
+  });
+
+  it('budgetChars 收紧额度：调用方传入的更小额度生效（预算前移到装配时点）', async () => {
+    contentRawMock.getContentRawText.mockResolvedValue('');
+    dbMock.select.mockImplementation(async (sql: string) => {
+      if (sql.includes('WHERE id = ?')) return [{ chapter_chunk_id: 'cc1', seq: 1, struct_group_id: 'g1' }];
+      return [{ id: 'sib', text: '组内正文' + 'z'.repeat(STRUCT_GROUP_CONTEXT_MAX_CHARS) }];
+    });
+
+    const results = [makeBookResult({ resultRef: 'r1', bookId: 'bookLong', bookTitle: '长书', chunkId: 'cA' })];
+    const contextText = await buildBookDeliveryContext(results, new Map(), createTurnDeliveryState(), 900);
+
+    expect(contextText!.length).toBe(900);
+  });
+
   it('无 turnState 跨调用共享时，dedup/预算仍在单次调用内正确生效（既有行为不受影响）', async () => {
     contentRawMock.getContentRawText.mockResolvedValue('');
     dbMock.select.mockImplementation(async (sql: string, params: unknown[] = []) => {

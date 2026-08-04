@@ -613,12 +613,21 @@ async function assembleDeliveryContexts(
         .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
         .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
     );
-    const contextText = [
-      coverageContextOf(pending.raw),
-      ...(isWholeBookStructuralBootstrap(pending.raw)
-        ? []
-        : [await buildBookDeliveryContext(pending.raw, resultAliases, turnState.delivery)]),
-    ].filter(Boolean).join('\n\n');
+    // B1-c 修正：预算决策前移到装配时点。旧实现让交付上下文先按 3500 成型、再在
+    // enforceCallBudget 里被 snippet 挤掉（snippet 无条件优先吃满额度，6 条 800 字的
+    // 命中就能把 contextText 整条删光）——既白做一遍重 IO，又让交付层常态失效。
+    // 这里先算出 contextText 能用多少：单调用额度减去 snippet 已占的部分，但不低于
+    // CONTEXT_TEXT_FLOOR_CHARS 的保底席位；coverageContext 与其分隔符一并从中扣除。
+    const coverageContext = coverageContextOf(pending.raw);
+    const contextBudget = Math.max(
+      CONTEXT_TEXT_FLOOR_CHARS,
+      TRANSCRIPT_CALL_MAX_CHARS - result.candidates.reduce((sum, c) => sum + c.snippet.length, 0),
+    );
+    const deliveryBudget = contextBudget - (coverageContext ? coverageContext.length + 2 : 0);
+    const deliveryContext = isWholeBookStructuralBootstrap(pending.raw) || deliveryBudget <= 0
+      ? undefined
+      : await buildBookDeliveryContext(pending.raw, resultAliases, turnState.delivery, deliveryBudget);
+    const contextText = [coverageContext, deliveryContext].filter(Boolean).join('\n\n');
     results[index] = {
       ...result,
       ...(contextText ? { contextText } : {}),
@@ -628,8 +637,14 @@ async function assembleDeliveryContexts(
   }
 }
 
-/** contextText 截剩不到这个长度就整体丢弃——半句上下文只会误导，不如不给 */
-const MIN_CONTEXT_TEXT_CHARS = 200;
+/**
+ * contextText 在单调用预算里的保底席位：snippet 再多也挤不掉这部分交付上下文。
+ *
+ * 没有保底时，snippet 无条件优先吃满 TRANSCRIPT_CALL_MAX_CHARS——6 个 800 字的命中就把
+ * contextText 整条删光，相对「8000/轮、从不动 contextText」的旧行为是纯回归：交付层
+ * （短书全文 / 邻接块 / 结构组）在常见命中密度下等于不存在。
+ */
+const CONTEXT_TEXT_FLOOR_CHARS = 800;
 
 /**
  * B1-c：单条 tool_result 的模型可见文本守 TRANSCRIPT_CALL_MAX_CHARS，
@@ -641,9 +656,10 @@ const MIN_CONTEXT_TEXT_CHARS = 200;
  *  - 记账口径从「整轮聚合」改为「逐调用」，纯按字符长度、零跨调用状态。部分重放时批次
  *    变小不会改变任何一条已算过的结果，transcript 前缀因而稳定。
  *
- * 超限顺序：先截 contextText（展示层增强，不是引用锚点），截剩不足 MIN_CONTEXT_TEXT_CHARS
- * 就整体丢弃；仍超限再从末位候选往前清 snippet（保留 alias 与 source——模型仍知道「这里
- * 有一条候选」，需要细节时换个更聚焦的 query 重搜即可）。
+ * contextText 的额度已经在阶段 2.5 装配时按同一口径分配好（见 assembleDeliveryContexts），
+ * 这里只是兜底：coverageContext 本身长得离谱时按保底席位截一刀，随后从末位候选往前清
+ * snippet（保留 alias 与 source——模型仍知道「这里有一条候选」，需要细节时换个更聚焦的
+ * query 重搜即可）。contextText 不再被整体丢弃。
  */
 function enforceCallBudget(result: SearchToolResult): void {
   const snippetTotal = result.candidates.reduce((sum, c) => sum + c.snippet.length, 0);
@@ -651,13 +667,11 @@ function enforceCallBudget(result: SearchToolResult): void {
   if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
 
   if (result.contextText !== undefined) {
-    const room = Math.max(0, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal);
-    if (room < MIN_CONTEXT_TEXT_CHARS) {
-      delete result.contextText;
-    } else {
+    const room = Math.max(CONTEXT_TEXT_FLOOR_CHARS, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal);
+    if (result.contextText.length > room) {
       result.contextText = result.contextText.slice(0, room);
     }
-    total = snippetTotal + (result.contextText?.length ?? 0);
+    total = snippetTotal + result.contextText.length;
   }
   if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
 
