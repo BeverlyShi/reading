@@ -165,6 +165,56 @@ function statsInfo(stats: SummaryPatchStats | null): Omit<SummaryMaintenanceTrac
     : {};
 }
 
+/** 跨批 stats 累加器：用对象而不是裸 let，让失败路径也能拿到已打成那几批的计数 */
+interface StatsAccumulator {
+  stats: SummaryPatchStats | null;
+}
+
+/**
+ * 串行叠加一组批次，返回最后一版摘要（不落库——落库与状态由调用方决定）。
+ *
+ * 重建与增量两条路径唯一的差别就是「首批用不用 rebuild 口径」，此外的分批串行、prev 逐批
+ * 传递、stats 累加逐字相同，故收敛到这一个函数：
+ *  · rebuildFirst 给出时，首批走 rebuildRollingSummary（重建提示词 + hash 重锚/接链），
+ *    其余批一律增量叠加（内容已是同一段历史的续篇，不该再重锚一次）；
+ *  · 不给时全部走增量。
+ *
+ * batches 必须非空（调用方已判过），故不存在「一批都没打成」的返回形态——首批直接取
+ * batches[0] 参与运算，而不是循环完再判 summary 是否还是 null。
+ */
+async function applyBatches(params: {
+  conversationId: string;
+  prev: RollingSummary | null;
+  batches: ConversationTurn[][];
+  /** ref 真值校验域：恒为本轮全部待覆盖历史，不随批收窄 */
+  refScope: ConversationTurn[];
+  rebuildFirst?: { chainFrom: string | null };
+  generate: SummaryPatchGenerator;
+  acc: StatsAccumulator;
+}): Promise<RollingSummary> {
+  const { conversationId, refScope, generate, acc } = params;
+  const [firstBatch, ...restBatches] = params.batches;
+  const first: ApplyPatchResult = params.rebuildFirst
+    ? await rebuildRollingSummary({
+      conversationId, prev: params.prev, coveredTurns: firstBatch, refScope,
+      chainFrom: params.rebuildFirst.chainFrom, generate,
+    })
+    : await updateRollingSummary({
+      conversationId, prev: params.prev, evictedTurns: firstBatch, coveredTurns: refScope, generate,
+    });
+  acc.stats = mergeStats(acc.stats, first.stats);
+
+  let summary = first.summary;
+  for (const batch of restBatches) {
+    const applied = await updateRollingSummary({
+      conversationId, prev: summary, evictedTurns: batch, coveredTurns: refScope, generate,
+    });
+    acc.stats = mergeStats(acc.stats, applied.stats);
+    summary = applied.summary;
+  }
+  return summary;
+}
+
 /** onFailure 自身绝不能把失败路径炸出去——空吞，不影响 'failed' 的返回 */
 function notifyFailureBestEffort(deps: SummaryMaintenanceDeps, error: unknown): void {
   try {
@@ -244,86 +294,70 @@ async function runMaintenance(
   if (existing && existing.status === 'stale') {
     // 重建需要真实原文来重新对齐；窗口内没有任何待覆盖历史时无从对齐，跳过等下一轮。
     if (olderTurns.length === 0) return done('skipped', { batches: 0 });
-    let stats: SummaryPatchStats | null = null;
+    const resumeFrom = rebuildResumeIndex(existing, olderTurns);
+    const { batches, hasLeftover } = takeBatches(olderTurns.slice(resumeFrom));
+    if (batches.length === 0) return done('skipped', { batches: 0 });
+    const acc: StatsAccumulator = { stats: null };
     try {
-      const resumeFrom = rebuildResumeIndex(existing, olderTurns);
-      const { batches, hasLeftover } = takeBatches(olderTurns.slice(resumeFrom));
-      let prev: RollingSummary | null = existing;
-      let summary: RollingSummary | null = null;
-      for (const [index, batch] of batches.entries()) {
-        // 首批走 rebuild：给模型「重建」口径的提示词，并在当前窗口重锚 hash 链（续跑轮
-        // 不重锚，见 rebuildResumeIndex）；后续批是普通增量叠加（内容已是同一段历史的
-        // 续篇，不该再重锚一次）。
-        // 两条路的 ref 校验域都是 olderTurns 全量，不是当前这一批——批只决定「模型看得到
-        // 哪段原文」，不该顺带收窄「模型允许引用哪些消息」（A3-e）。
-        const applied: ApplyPatchResult = index === 0
-          ? await rebuildRollingSummary({
-            conversationId, prev, coveredTurns: batch, refScope: olderTurns,
-            chainFrom: resumeFrom > 0 ? existing.sourceHash : null,
-            generate: deps.generate,
-          })
-          : await updateRollingSummary({
-            conversationId, prev, evictedTurns: batch, coveredTurns: olderTurns,
-            generate: deps.generate,
-          });
-        prev = applied.summary;
-        summary = applied.summary;
-        stats = mergeStats(stats, applied.stats);
-      }
-      if (!summary) return done('skipped', { batches: 0 });
+      const summary = await applyBatches({
+        conversationId,
+        prev: existing,
+        batches,
+        // 校验域恒为 olderTurns 全量：批只决定「模型看得到哪段原文」，不该顺带收窄
+        // 「模型允许引用哪些消息」（A3-e）。
+        refScope: olderTurns,
+        // 续跑轮不重锚 hash（见 rebuildResumeIndex），整段重建才在当前窗口重锚
+        rebuildFirst: { chainFrom: resumeFrom > 0 ? existing.sourceHash : null },
+        generate: deps.generate,
+        acc,
+      });
       // 有余料就保持 stale（A3-e）：MAX_BATCHES_PER_RUN 截断掉的尾段还没按 rebuild 口径
       // 重新对齐过，此时写回 current 等于宣称「已全部重建完」——下一轮就只走增量，那段
       // 永远拿不到重建。保持 stale 让下一轮继续从 rebuild 路径捡起来。
       await deps.saveRollingSummary(hasLeftover ? { ...summary, status: 'stale' } : summary);
       return done('rebuilt', {
         batches: batches.length,
-        ...statsInfo(stats),
+        ...statsInfo(acc.stats),
         stateTokens: estimateStateTokens(summary.state),
       });
     } catch (e) {
       console.warn('[agentV2] 滚动摘要重建失败，按 failed 降级:', e);
       notifyFailureBestEffort(deps, e);
       await markFailedBestEffort(conversationId, deps);
-      return done('failed', statsInfo(stats));
+      return done('failed', statsInfo(acc.stats));
     }
   }
 
   if (!shouldTriggerSummary(allTurns)) return done('skipped', { batches: 0 });
   if (evictedTurns.length === 0) return done('skipped', { batches: 0 });
 
-  let stats: SummaryPatchStats | null = null;
+  // 分批串行叠加（A3-b）：prev 只在内存里逐批传递，**全部成功后才单次原子写库**——
+  // 任一批失败整次算 'failed'，库里保持维护前的原值，不留半截摘要（半截摘要的
+  // coveredThroughMessageId 会让下一轮以为前面几批已归纳完，中间那段永久丢失）。
+  // 代价是 version 一次跳 N（N=批数）：版本号只用于比较新旧，不连续可接受。
+  const { batches } = takeBatches(evictedTurns);
+  if (batches.length === 0) return done('skipped', { batches: 0 });
+  const acc: StatsAccumulator = { stats: null };
   try {
-    // 分批串行叠加（A3-b）：prev 只在内存里逐批传递，**全部成功后才单次原子写库**——
-    // 任一批失败整次算 'failed'，库里保持维护前的原值，不留半截摘要（半截摘要的
-    // coveredThroughMessageId 会让下一轮以为前面几批已归纳完，中间那段永久丢失）。
-    // 代价是 version 一次跳 N（N=批数）：版本号只用于比较新旧，不连续可接受。
-    const { batches } = takeBatches(evictedTurns);
-    let prev: RollingSummary | null = existing;
-    let summary: RollingSummary | null = null;
-    for (const batch of batches) {
-      const applied = await updateRollingSummary({
-        conversationId,
-        prev,
-        evictedTurns: batch,
-        coveredTurns: olderTurns,
-        generate: deps.generate,
-      });
-      prev = applied.summary;
-      summary = applied.summary;
-      stats = mergeStats(stats, applied.stats);
-    }
-    if (!summary) return done('skipped', { batches: 0 });
+    const summary = await applyBatches({
+      conversationId,
+      prev: existing,
+      batches,
+      refScope: olderTurns,
+      generate: deps.generate,
+      acc,
+    });
     await deps.saveRollingSummary(summary);
     return done('updated', {
       batches: batches.length,
-      ...statsInfo(stats),
+      ...statsInfo(acc.stats),
       stateTokens: estimateStateTokens(summary.state),
     });
   } catch (e) {
     console.warn('[agentV2] 滚动摘要增量更新失败，按 failed 降级:', e);
     notifyFailureBestEffort(deps, e);
     await markFailedBestEffort(conversationId, deps);
-    return done('failed', statsInfo(stats));
+    return done('failed', statsInfo(acc.stats));
   }
 }
 

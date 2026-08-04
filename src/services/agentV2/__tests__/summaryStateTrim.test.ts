@@ -1,12 +1,30 @@
 /**
  * summaryStateTrim.test.ts — 摘要 state 的增长兜底与线程稳定键（A3-c）
  *
- * 两件事：
+ * 三件事：
  *  1. trimState 的条数上界 + 硬兜底——落库的 state 恒 ≤ TOKEN_BUDGET.summaryMax，
  *     无论输入多大（旧实现只能裁三类，其余只增不减，长会话下必然超限落库）。
- *  2. openThreads 的匹配键升级（sourceMessageId 优先、text 兜底）与显式关闭线程。
+ *  2. openThreads 的匹配键升级（(sourceMessageId, text) 复合键、text 兜底）与显式关闭线程。
+ *  3. 硬兜底的复杂度：全量估算次数与被裁元素数无关（A3-e，见文末用例）。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+/**
+ * 统计 estimateStateTokens 的调用次数（A3-e 复杂度断言用）。
+ * 只包一层计数后原样转调，行为与真身完全一致，不影响其余用例。
+ */
+const tokenCalls = vi.hoisted(() => ({ count: 0 }));
+vi.mock('../tokens', async (orig) => {
+  const actual = await orig<typeof import('../tokens')>();
+  return {
+    ...actual,
+    estimateStateTokens: (state: Parameters<typeof actual.estimateStateTokens>[0]) => {
+      tokenCalls.count += 1;
+      return actual.estimateStateTokens(state);
+    },
+  };
+});
+
 import { applySummaryPatch, SUMMARIZER_VERSION } from '../summary';
 import { TOKEN_BUDGET, estimateStateTokens } from '../tokens';
 import {
@@ -218,6 +236,24 @@ describe('trimState 硬兜底：绝不超限落库（A3-c）', () => {
     // superseded 约束与 resolved 线程在未超限时照样保留（软上限裁剪没被触发）
     expect(state.constraints).toHaveLength(1);
     expect(state.openThreads).toHaveLength(1);
+  });
+
+  it('全量估算次数与被裁元素数无关（A3-e：硬兜底不再二次方）', () => {
+    // 老实现每删一个元素就 JSON.stringify(state) 重估一次——400 条要裁掉近 400 次全量
+    // 序列化。改成增量记账后，全量估算只发生在「进硬兜底之前」的几次分档判断上。
+    const prev = summaryWith({
+      priorAnswers: Array.from({ length: 400 }, (_, i) => ({
+        messageRef: `m${i}`, summary: pad(50), evidenceIds: [], limitations: [],
+      })),
+    });
+    tokenCalls.count = 0;
+    const state = apply(prev).state;
+    const callsDuringTrim = tokenCalls.count;
+
+    expect(estimateStateTokens(state)).toBeLessThanOrEqual(TOKEN_BUDGET.summaryMax);
+    expect(state.priorAnswers.length).toBeLessThan(400); // 确实裁了几百条
+    // 分档判断三次（初始 / 条数上界后 / 软上限过滤后），与元素数无关
+    expect(callsDuringTrim).toBeLessThanOrEqual(4);
   });
 });
 
