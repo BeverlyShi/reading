@@ -841,6 +841,36 @@ describe('executeSearchTurn · 同轮短文档交付去重（BEV-380）', () => 
     expect(stubResult!.contextText).toContain(fullTextAlias);
   });
 
+  it('全文归属由 call 序唯一决定：低位调用拿全文、高位调用拿短桩（B1-b2 顺序装配）', async () => {
+    const session = await seedSession('rs-40b', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    contentRawMock.getContentRawText.mockImplementation(async (id: string) =>
+      id === 'b1' ? '<p>' + '短文全文内容。'.repeat(50) + '</p>' : '',
+    );
+    // q1 故意比 q2 慢：并行执行下旧实现会让先跑完的 q2 拿到全文，归属随机
+    const slowDeps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
+    });
+    const innerSearchBooks = slowDeps.searchBooks;
+    slowDeps.searchBooks = async (input) => {
+      if (input.action.query === 'q1') await new Promise(resolve => setTimeout(resolve, 20));
+      return innerSearchBooks(input);
+    };
+    const results = await executeSearchTurn(
+      {
+        session, turnIndex: 0,
+        calls: [
+          call('tu-1', 'search_books', { query: 'q1' }, 1),
+          call('tu-2', 'search_books', { query: 'q2' }, 2),
+        ],
+      },
+      slowDeps,
+    );
+
+    expect(results[0].contextText).toContain('以下为《');
+    expect(results[1].contextText).toContain('本次调用无新增内容');
+    expect(results[1].contextText).toContain(results[0].candidates[0].alias);
+  });
+
   it('同轮同一 chunk 被两个调用各自命中：不产生两个不同别名（候选认领竞态修复）', async () => {
     const session = await seedSession('rs-41', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const deps = makeDeps({

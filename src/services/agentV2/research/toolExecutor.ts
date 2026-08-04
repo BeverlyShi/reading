@@ -76,10 +76,16 @@ export type { ResolveResourcesInput };
 interface TurnExecutionState {
   delivery: TurnDeliveryState;
   candidateClaims: Map<string, Promise<SearchCandidateRecord>>;
+  /**
+   * B1-b2：待装配的交付层素材，key 是 call 在本轮 calls 里的下标（= call ordinal 的序）。
+   * 执行/重放阶段只往里塞原始命中与候选记录，contextText/notice/sourceCoverage 一律由
+   * 阶段 2.5 按下标升序单线程算出来（见 assembleDeliveryContexts 头注释）。
+   */
+  deliveryPending: Map<number, { raw: NormalizedSearchResult[]; candidates: SearchCandidateRecord[] }>;
 }
 
 function createTurnExecutionState(): TurnExecutionState {
-  return { delivery: createTurnDeliveryState(), candidateClaims: new Map() };
+  return { delivery: createTurnDeliveryState(), candidateClaims: new Map(), deliveryPending: new Map() };
 }
 
 /**
@@ -315,6 +321,7 @@ async function rebuildCandidatesFromRaw(
 async function buildTerminalReplayResult(
   deps: ToolExecutorDeps,
   researchSessionId: string,
+  index: number,
   toolUseId: string,
   attempt: SearchAttemptRecord,
   turnState: TurnExecutionState,
@@ -337,34 +344,17 @@ async function buildTerminalReplayResult(
     ? await rebuildCandidatesFromRaw(deps, researchSessionId, rawResults)
     : await deps.registry.candidatesByAction(attempt.actionId);
 
-  // contextText/notice 只在 search_books 命中（status ok）时才可能存在
-  let contextText: string | undefined;
-  let notice: string | undefined;
-  if (status === 'ok' && attempt.tool === 'search_books' && rawResults) {
-    const resultAliases = new Map(
-      candidates
-        .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
-        .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
-    );
-    contextText = isWholeBookStructuralBootstrap(rawResults)
-      ? undefined
-      : await buildBookDeliveryContext(rawResults, resultAliases, turnState.delivery);
-    const coverageContext = coverageContextOf(rawResults);
-    if (coverageContext) {
-      contextText = contextText ? `${coverageContext}\n\n${contextText}` : coverageContext;
-    }
-    if (allDirectReadHits(rawResults)) notice = DIRECT_READ_NOTICE;
+  // 交付层三件套（contextText/notice/sourceCoverage）留给阶段 2.5 顺序装配，这里只登记
+  // 素材。rawResults 为 null（老数据）时登记空数组：与旧实现一致地产出 sourceCoverage: []，
+  // 而 contextText/notice 对空输入本就恒为空。
+  if (attempt.tool === 'search_books' && attempt.status === 'completed') {
+    turnState.deliveryPending.set(index, { raw: rawResults ?? [], candidates });
   }
   return {
     toolUseId,
     status,
     candidates: candidates.map(toModelCandidate),
     budgetRemaining,
-    ...(contextText ? { contextText } : {}),
-    ...(notice ? { notice } : {}),
-    ...(attempt.tool === 'search_books' && attempt.status === 'completed'
-      ? { sourceCoverage: sourceCoverageOf(rawResults ?? []) }
-      : {}),
   };
 }
 
@@ -543,36 +533,17 @@ async function runExecuteEntry(
     }
 
     await deps.registry.settleAttempt(entry.actionId, 'completed', undefined, outcome.results);
-    // BEV-368 方案 D + BEV-380 同轮去重：交付层上下文增强，只在 search_books 命中时算，
-    // 不影响候选/登记簿。resultAliases 把本次刚认领出的候选别名带给短书全文去重判定，
-    // 供短桩提示引用「内容已经在哪个别名里」。
-    const contextText = entry.tool === 'search_books'
-      ? [
-          coverageContextOf(outcome.results),
-          ...(isWholeBookStructuralBootstrap(outcome.results)
-            ? []
-            : [await buildBookDeliveryContext(
-              outcome.results,
-              new Map(
-                candidateRecords
-                  .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
-                  .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
-              ),
-              turnState.delivery,
-            )]),
-        ].filter(Boolean).join('\n\n')
-      : undefined;
-    const allDirectRead = entry.tool === 'search_books' && allDirectReadHits(outcome.results);
+    // BEV-368 方案 D + BEV-380 同轮去重：交付层上下文增强不在这里算——并行执行下多个
+    // search_books 调用共享同一个 TurnDeliveryState，谁先跑到谁拿全文，归属随机。素材
+    // 登记在 turnState.deliveryPending，由阶段 2.5 按 call 序单线程装配（见其头注释）。
+    if (entry.tool === 'search_books') {
+      turnState.deliveryPending.set(entry.index, { raw: outcome.results, candidates: candidateRecords });
+    }
     results[entry.index] = {
       toolUseId: entry.toolUseId,
       status: 'ok',
       candidates: candidateRecords.map(toModelCandidate),
       budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
-      ...(contextText ? { contextText } : {}),
-      ...(allDirectRead ? { notice: DIRECT_READ_NOTICE } : {}),
-      ...(entry.tool === 'search_books'
-        ? { sourceCoverage: sourceCoverageOf(outcome.results) }
-        : {}),
     };
   } catch (error) {
     // 超时与取消都归 'timeout'：对模型而言二者都是「这条检索没跑完」，取消不是一种
@@ -587,6 +558,55 @@ async function runExecuteEntry(
       rejection: { code, message: GENERIC_REJECTION_MESSAGES[code] },
       candidates: [],
       budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
+    };
+  }
+}
+
+// ── 阶段 2.5：交付层上下文顺序装配 ────────────────────────────────────────
+
+/**
+ * B1-b2：contextText / notice / sourceCoverage 统一在这里算，不在 runExecuteEntry 或
+ * buildTerminalReplayResult 里各算各的。
+ *
+ * 设计契约：
+ *  - **归属由 call ordinal 唯一决定**。这些字段依赖跨调用的共享去重状态（短书全文同轮只附
+ *    一次、长书邻接块跨候选去重），并行执行时「谁先跑完谁拿到全文」是竞态，同一批调用两次
+ *    执行可能把全文挂到不同的 tool_result 上。改成按下标升序单线程装配后，同一批命中永远
+ *    产出同一份归属，重放与首跑一致。
+ *  - **部分重放的信息缺口接受「至多冗余」**。恢复时只有未落 transcript 的那些调用会重新
+ *    装配，TurnDeliveryState 是全新的，早已落库的 tool_result 里带过的全文对它不可见——
+ *    最坏情况是同一本短书的全文在整段 transcript 里重复交付一次（冗余、可读性略降），
+ *    绝不会反过来产生「指向根本不存在的别名」的悬空短桩（fresh 状态起步，短桩只可能引用
+ *    本次装配中真的附过全文的别名）。宁可多给一份原文，不可给一句指不到东西的提示。
+ *  - 判定口径（isWholeBookStructuralBootstrap / coverageContextOf / allDirectReadHits /
+ *    sourceCoverageOf）原样复用，拼接顺序与旧 fresh 路径逐字节一致：coverageContext 在前、
+ *    交付上下文在后，'\n\n' 连接，空串不写字段。
+ */
+async function assembleDeliveryContexts(
+  results: SearchToolResult[],
+  turnState: TurnExecutionState,
+): Promise<void> {
+  const indexes = [...turnState.deliveryPending.keys()].sort((a, b) => a - b);
+  for (const index of indexes) {
+    const pending = turnState.deliveryPending.get(index);
+    const result = results[index];
+    if (!pending || !result || result.status !== 'ok') continue;
+    const resultAliases = new Map(
+      pending.candidates
+        .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
+        .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
+    );
+    const contextText = [
+      coverageContextOf(pending.raw),
+      ...(isWholeBookStructuralBootstrap(pending.raw)
+        ? []
+        : [await buildBookDeliveryContext(pending.raw, resultAliases, turnState.delivery)]),
+    ].filter(Boolean).join('\n\n');
+    results[index] = {
+      ...result,
+      ...(contextText ? { contextText } : {}),
+      ...(allDirectReadHits(pending.raw) ? { notice: DIRECT_READ_NOTICE } : {}),
+      sourceCoverage: sourceCoverageOf(pending.raw),
     };
   }
 }
@@ -745,7 +765,7 @@ export async function executeSearchTurn(
           resolvedTargetRefs: existing.targetRefs,
         });
       } else {
-        results[i] = await buildTerminalReplayResult(deps, researchSessionId, call.toolUseId, existing, turnState);
+        results[i] = await buildTerminalReplayResult(deps, researchSessionId, i, call.toolUseId, existing, turnState);
       }
       continue;
     }
@@ -845,6 +865,9 @@ export async function executeSearchTurn(
     )),
     ...toExecuteReadPage.map(entry => runReadPageEntry(entry, deps, session, turnIndex, results, signal)),
   ]);
+
+  // ── 阶段 2.5：交付层上下文按 call 序顺序装配（见 assembleDeliveryContexts 头注释）──
+  await assembleDeliveryContexts(results, turnState);
 
   enforceTurnBudget(results);
   return results;
