@@ -106,6 +106,9 @@ const SUMMARY_PATCH_SCHEMA = `SummaryPatch 字段（全部可选，除 summarize
 - upsertReferents: [{ expression: string, targetRef: string, label: string, lastMentionMessageId: string }]
 - addPriorAnswers: [{ messageRef: string, summary: string, evidenceIds: [string], limitations: [string] }]
 - upsertOpenThreads: [{ text: string, sourceMessageId: string, status: "open"|"resolved"|"abandoned" }]
+    （只用来**新增**未完成问题；要关闭已有线程请用下面的 resolveThreadSourceIds）
+- resolveThreadSourceIds: [string]（把「当初在这条消息里提出的」未决问题标记为已解决；
+    旧摘要状态 openThreads 里每条都带 sourceMessageId，直接填那个 id 即可，不必复述原文）
 - addCorrections: [{ sourceMessageId: string, supersededRef: string, correction: string }]
 - setPendingDecisionRef: string | null
 枚举值必须逐字使用上面的英文字面量，不要翻译；数组字段的每个元素都必须填齐全部字段，
@@ -126,7 +129,10 @@ const SUMMARY_PATCH_EXAMPLE = `示例——
  "addConstraints":[{"type":"source","value":"只用书内内容，不检索网络","scope":"conversation",
    "sourceMessageId":"msg-a1","status":"active"}],
  "upsertReferents":[{"expression":"这三类","targetRef":"msg-a2",
-   "label":"土地财政/城投平台债/专项债","lastMentionMessageId":"msg-a2"}]}`;
+   "label":"土地财政/城投平台债/专项债","lastMentionMessageId":"msg-a2"}]}
+（若旧摘要状态的 openThreads 里有一条 {"text":"还没讲专项债","sourceMessageId":"msg-a0",
+ "status":"open"}，而上面的消息已经把它讲清楚了，就再加一项
+ "resolveThreadSourceIds":["msg-a0"]，不要用 upsertOpenThreads 复述那句话。）`;
 
 /**
  * 生成提示词（A3-a 起导出，供单测直接断言内容——提示词是这条链上最容易悄悄退化的环节）。

@@ -42,7 +42,7 @@ import {
 } from './persistence/conversationStore';
 import {
   loadRollingSummary,
-  markRollingSummaryStatus,
+  markSummaryFailed,
   saveRollingSummary,
 } from './persistence/summaryStore';
 import { createProbeService } from './probe';
@@ -261,7 +261,8 @@ export function triggerSummaryMaintenance(conversationId: string): void {
     loadRecentTurns,
     loadRollingSummary,
     saveRollingSummary,
-    markSummaryFailed: (id) => markRollingSummaryStatus(id, 'failed'),
+    // UPSERT 版（A3-c）：新会话首次维护就失败时也能落下 failed 行，不再是空操作
+    markSummaryFailed,
     generate: createDefaultGenerator(),
     onFailure: (e) => recordSummaryFailureDetail(conversationId, e),
   }).then(result => recordSummaryMaintenanceResult(conversationId, result));

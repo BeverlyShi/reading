@@ -187,6 +187,20 @@ describe('ref 真值校验推广（A3-a）：假 ref 整条拒收并计数', () 
     expect(stats.rejectedByRef).toBe(2);
   });
 
+  it('resolveThreadSourceIds 假 id → 拒收计数（不误关别的线程）', () => {
+    const seeded = apply(basePatch({
+      upsertOpenThreads: [{ text: '还没查专项债', sourceMessageId: 'm1', status: 'open' }],
+    }), validator).summary;
+    const { summary, stats } = applySummaryPatch({
+      prev: seeded, patch: basePatch({ resolveThreadSourceIds: ['m-编的'] }),
+      conversationId: 'c1', sourceHash: 'h', coveredThroughMessageId: 'm1',
+      summarizerVersion: SUMMARIZER_VERSION, refValidator: validator,
+    });
+    expect(summary.state.openThreads[0].status).toBe('open');
+    expect(stats.rejectedByRef).toBe(1);
+    expect(stats.fieldCounts.resolvedThreadSourceIds).toBe(0);
+  });
+
   it('fieldCounts 统计的是「通过校验进入应用」的条数（含被内容去重跳过的）', () => {
     const { summary, stats } = apply(basePatch({
       addConstraints: [

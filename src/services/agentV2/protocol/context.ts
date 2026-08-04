@@ -136,6 +136,14 @@ export interface SummaryPatch {
   upsertReferents?: SummaryReferent[];
   addPriorAnswers?: SummaryPriorAnswer[];
   upsertOpenThreads?: SummaryOpenThread[];
+  /**
+   * A3-c：按 sourceMessageId 把未决线程置为 resolved。
+   *
+   * 与 upsertOpenThreads 并存而非取代它：新增线程仍走 upsert，这里只解决「关闭」这件事
+   * ——旧路子要求模型逐字复现当初那句 text 才能匹配上，实际上关不掉。SummaryPatch 是
+   * 模型的瞬时产物、不落库，state 结构未变，故不 bump SUMMARY_SCHEMA_VERSION。
+   */
+  resolveThreadSourceIds?: string[];
   addCorrections?: SummaryCorrection[];
   setPendingDecisionRef?: string | null;
 }

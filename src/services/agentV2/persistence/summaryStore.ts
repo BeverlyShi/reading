@@ -119,6 +119,32 @@ export async function saveRollingSummary(summary: RollingSummary): Promise<void>
   );
 }
 
+/**
+ * 摘要维护失败时置 failed（A3-c）：**UPSERT**，无行则建一行 version=0 / 空 state 的
+ * failed 行。
+ *
+ * 为什么不能沿用 markRollingSummaryStatus：那是一条 UPDATE，新会话第一次维护就失败时
+ * （压根还没有摘要行）是彻底的空操作——失败信号丢失，UI 的降级提示（useSummaryHealth）
+ * 永远看不到 failed，最需要它的场景恰恰是这个。
+ *
+ * version=0 + 空 state 的 failed 行不会污染后续维护：loadRollingSummary 读到它时
+ * status='failed' ≠ 'stale'，走增量路径，prev.version=0 → 新版本为 1，与「从未有过
+ * 摘要」的结果一致。
+ */
+export async function markSummaryFailed(conversationId: string): Promise<void> {
+  const db = await requireAgentDb('markSummaryFailed');
+  await db.execute(
+    `INSERT INTO agent_rolling_summaries
+       (conversation_id, version, summary_schema_version, summarizer_version,
+        status, covered_through_message_id, source_hash, state, updated_at)
+     VALUES (?, 0, ?, '', 'failed', '', '', ?, ?)
+     ON CONFLICT(conversation_id) DO UPDATE SET
+       status = 'failed',
+       updated_at = excluded.updated_at`,
+    [conversationId, SUMMARY_SCHEMA_VERSION, JSON.stringify(emptyState()), Date.now()],
+  );
+}
+
 /** 只更新状态（如标 stale），不重写 state */
 export async function markRollingSummaryStatus(
   conversationId: string,

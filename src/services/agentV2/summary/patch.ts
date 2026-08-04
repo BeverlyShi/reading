@@ -18,6 +18,42 @@ import {
 } from '../protocol';
 import { TOKEN_BUDGET, estimateStateTokens } from '../tokens';
 
+/**
+ * state 各集合的条数上界（A3-c）。
+ *
+ * 为什么要有条数上界而不是只看 token 软上限：旧 trimState 只在超 summaryMax 时动手，
+ * 而它能裁的只有「已解决线程 / 被覆盖约束 / 最旧历史回答」三类——corrections、referents、
+ * decisions、userProvidedContext 四类只增不减，长会话下无声长到几千 token，把注入预算
+ * 挤爆。上界是确定性的、与 token 估算无关的第一道闸；token 硬兜底是第二道。
+ */
+const STATE_LIMITS = {
+  /** 纠正项：同一「来源+被纠正对象」只留最新一条，再按条数保留最近 20 */
+  corrections: 20,
+  /** 指代索引：LRU，命中即移到尾部（见 upsertReferent），超限从头部裁 */
+  referents: 30,
+  decisions: 30,
+  userProvidedContext: 20,
+} as const;
+
+/**
+ * 硬兜底裁剪顺序（A3-c）：从「最可再生」到「最不可再生」。
+ * priorAnswers 原文还在库里、corrections/decisions 次之，constraints 最后动——
+ * 用户明说的约束被裁掉是真正的行为回归，只在其余全裁光仍超限时才发生。
+ */
+const HARD_TRIM_ORDER: Array<{
+  field: keyof RollingSummaryState;
+  size: (s: RollingSummaryState) => number;
+  dropOldest: (s: RollingSummaryState) => void;
+}> = [
+  { field: 'priorAnswers', size: s => s.priorAnswers.length, dropOldest: (s) => { s.priorAnswers = s.priorAnswers.slice(1); } },
+  { field: 'corrections', size: s => s.corrections.length, dropOldest: (s) => { s.corrections = s.corrections.slice(1); } },
+  { field: 'decisions', size: s => s.decisions.length, dropOldest: (s) => { s.decisions = s.decisions.slice(1); } },
+  { field: 'userProvidedContext', size: s => s.userProvidedContext.length, dropOldest: (s) => { s.userProvidedContext = s.userProvidedContext.slice(1); } },
+  { field: 'referents', size: s => s.referents.length, dropOldest: (s) => { s.referents = s.referents.slice(1); } },
+  { field: 'openThreads', size: s => s.openThreads.length, dropOldest: (s) => { s.openThreads = s.openThreads.slice(1); } },
+  { field: 'constraints', size: s => s.constraints.length, dropOldest: (s) => { s.constraints = s.constraints.slice(1); } },
+];
+
 export class SummaryPatchError extends Error {
   constructor(detail: string) {
     super(`Invalid SummaryPatch: ${detail}`);
@@ -43,7 +79,8 @@ export function assertSummaryPatch(value: unknown): asserts value is SummaryPatc
   }
   const arrays: Array<keyof SummaryPatch> = [
     'addUserProvidedContext', 'addConstraints', 'supersedeConstraintSourceIds',
-    'addDecisions', 'upsertReferents', 'addPriorAnswers', 'upsertOpenThreads', 'addCorrections',
+    'addDecisions', 'upsertReferents', 'addPriorAnswers', 'upsertOpenThreads',
+    'resolveThreadSourceIds', 'addCorrections',
   ];
   for (const key of arrays) {
     const v = (value as Record<string, unknown>)[key];
@@ -180,13 +217,13 @@ export function sanitizeSummaryPatch(patch: SummaryPatch): SanitizedSummaryPatch
   ), reject);
 
   // 裸字符串数组：非字符串/空串同样单条拒收（拿它去匹配 sourceMessageId 只会是空转）
-  const supersedeConstraintSourceIds = patch.supersedeConstraintSourceIds === undefined
-    ? undefined
-    : patch.supersedeConstraintSourceIds.filter((v) => {
-      if (nonEmptyString(v)) return true;
-      reject();
-      return false;
-    });
+  const sanitizeIds = (ids: string[] | undefined) => (ids === undefined ? undefined : ids.filter((v) => {
+    if (nonEmptyString(v)) return true;
+    reject();
+    return false;
+  }));
+  const supersedeConstraintSourceIds = sanitizeIds(patch.supersedeConstraintSourceIds);
+  const resolveThreadSourceIds = sanitizeIds(patch.resolveThreadSourceIds);
 
   // setActiveGoal：null 是「清空目标」的合法语义，保留；非法对象整体丢弃并计数
   let setActiveGoal = patch.setActiveGoal;
@@ -209,6 +246,7 @@ export function sanitizeSummaryPatch(patch: SummaryPatch): SanitizedSummaryPatch
       upsertReferents,
       addPriorAnswers,
       upsertOpenThreads,
+      resolveThreadSourceIds,
       addCorrections,
     },
     rejectedByShape,
@@ -233,24 +271,55 @@ function cloneState(state: RollingSummaryState): RollingSummaryState {
   return structuredClone(state);
 }
 
+/** 按 key 去重保最新（保持原有相对顺序，重复项以最后一条为准） */
+function dedupeKeepLatest<T>(items: T[], keyOf: (item: T) => string): T[] {
+  const byKey = new Map<string, T>();
+  for (const item of items) byKey.set(keyOf(item), item);
+  return [...byKey.values()];
+}
+
 /**
- * 确定性裁剪：超出软上限时依次移除已解决/放弃线程、被覆盖约束、最旧历史回答。
- * 当前目标、有效约束、纠正、挂起决定绝不静默丢弃。
+ * 确定性裁剪（A3-c 重写）：三段式。
+ *
+ *  1. **无条件条数上界**：corrections 先按「sourceMessageId+supersededRef」去重保最新
+ *     （同一处被反复纠正只留最后一次），四类集合各按 STATE_LIMITS 保留最近若干条。
+ *  2. **软上限裁剪**（既有口径保留）：超 summaryMax 时移除已解决/放弃线程、被覆盖约束，
+ *     再从最旧开始丢历史回答。
+ *  3. **硬兜底**：仍超限则按 HARD_TRIM_ORDER 循环从最旧裁，直到 ≤ summaryMax。
+ *
+ * 与旧注释「当前目标、有效约束、纠正、挂起决定绝不静默丢弃」的冲突是**有意取舍**：
+ * 旧口径在极端 state 下会把超预算的摘要原样落库，注入后挤掉逐字上下文——那是确定会
+ * 发生的劣化；硬兜底裁掉一条 active 约束是低概率事件，且拿遥测（A3-d 的 stateTokens）
+ * 可观测。宁可少记一条，不可让摘要撑爆预算。
  */
 function trimState(state: RollingSummaryState): RollingSummaryState {
-  if (estimateStateTokens(state) <= TOKEN_BUDGET.summaryMax) return state;
-
   const trimmed: RollingSummaryState = {
     ...state,
-    openThreads: state.openThreads.filter(t => t.status === 'open'),
-    constraints: state.constraints.filter(c => c.status === 'active'),
+    corrections: dedupeKeepLatest(state.corrections, c => `${c.sourceMessageId} ${c.supersededRef}`)
+      .slice(-STATE_LIMITS.corrections),
+    referents: state.referents.slice(-STATE_LIMITS.referents),
+    decisions: state.decisions.slice(-STATE_LIMITS.decisions),
+    userProvidedContext: state.userProvidedContext.slice(-STATE_LIMITS.userProvidedContext),
   };
-  // 仍超限：从最旧开始丢历史回答，保留当前目标/约束/纠正/挂起决定
+  if (estimateStateTokens(trimmed) <= TOKEN_BUDGET.summaryMax) return trimmed;
+
+  trimmed.openThreads = trimmed.openThreads.filter(t => t.status === 'open');
+  trimmed.constraints = trimmed.constraints.filter(c => c.status === 'active');
+  // 仍超限：从最旧开始丢历史回答
   while (
     trimmed.priorAnswers.length > 0
     && estimateStateTokens(trimmed) > TOKEN_BUDGET.summaryMax
   ) {
     trimmed.priorAnswers = trimmed.priorAnswers.slice(1);
+  }
+
+  // 硬兜底：绝不超限落库
+  while (estimateStateTokens(trimmed) > TOKEN_BUDGET.summaryMax) {
+    const step = HARD_TRIM_ORDER.find(s => s.size(trimmed) > 0);
+    // 所有可裁集合都空了还超限（activeGoal/pendingDecisionRef 自身巨大，异常数据）——
+    // 无可再裁，跳出而不是死循环；这两项本就不该出现在裁剪序里。
+    if (!step) break;
+    step.dropOldest(trimmed);
   }
   return trimmed;
 }
@@ -269,6 +338,7 @@ export interface SummaryPatchStats {
     referents: number;
     priorAnswers: number;
     openThreads: number;
+    resolvedThreadSourceIds: number;
     corrections: number;
   };
   /** 元素级外形校验拒收数（缺必填 / 枚举越界 / 类型不符） */
@@ -321,7 +391,8 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
   const { patch, rejectedByShape } = sanitizeSummaryPatch(params.patch);
   const fieldCounts: SummaryPatchStats['fieldCounts'] = {
     userProvidedContext: 0, constraints: 0, supersededConstraintSourceIds: 0,
-    decisions: 0, referents: 0, priorAnswers: 0, openThreads: 0, corrections: 0,
+    decisions: 0, referents: 0, priorAnswers: 0, openThreads: 0,
+    resolvedThreadSourceIds: 0, corrections: 0,
   };
   let rejectedByRef = 0;
 
@@ -398,11 +469,30 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
     fieldCounts.priorAnswers += 1;
     if (!state.priorAnswers.some(x => x.messageRef === a.messageRef)) state.priorAnswers.push(a);
   }
+  // 匹配键升级（A3-c）：先按 sourceMessageId（稳定标识——同一个未决问题在哪条消息里提出
+  // 是不变的），miss 再按 text 兜底（老数据 / 模型换了 id 的情况），都 miss 才新增。
+  // 旧实现只按 text 匹配：模型每次换个说法复述同一个未决问题就多一条，线程越积越多、
+  // 且永远关不掉（要关也得原样复现当初那句 text）。
   for (const t of patch.upsertOpenThreads ?? []) {
     fieldCounts.openThreads += 1;
-    const existing = state.openThreads.find(x => x.text === t.text);
-    if (existing) existing.status = t.status;
-    else state.openThreads.push(t);
+    const existing = state.openThreads.find(x => x.sourceMessageId === t.sourceMessageId)
+      ?? state.openThreads.find(x => x.text === t.text);
+    if (existing) {
+      existing.status = t.status;
+      existing.text = t.text; // 命中后连描述一起更新：以最新一次复述为准
+    } else state.openThreads.push(t);
+  }
+  // 显式关闭线程（A3-c）：模型只要给出「问题是在哪条消息里提出的」就能关，不必逐字复现
+  // 当初那句 text（upsertOpenThreads 的老路子）。经 refValidator，假 id 拒收计数。
+  for (const sid of patch.resolveThreadSourceIds ?? []) {
+    if (!refValidator(sid)) {
+      rejectedByRef += 1;
+      continue;
+    }
+    fieldCounts.resolvedThreadSourceIds += 1;
+    for (const t of state.openThreads) {
+      if (t.sourceMessageId === sid) t.status = 'resolved';
+    }
   }
   // 纠正项两个 ref 都要真：sourceMessageId 是「纠正发生在哪」，supersededRef 是「纠正了谁」，
   // 任一编造都让这条纠正无从追溯（supersededRef 走 refValidator 既有的 extractMessageId
@@ -432,10 +522,15 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
   return { summary, rejectedReferents, stats: { fieldCounts, rejectedByShape, rejectedByRef } };
 }
 
+/**
+ * 指代索引 upsert（A3-c 改 LRU）：命中先删原位再 push 到尾部，让「最近被提到的」恒在尾部。
+ * trimState 超上限时从头部裁，裁掉的就是最久没被提及的指代——原地覆盖的老写法会让
+ * 一条很早的高频指代永远排在队首，先被裁掉。
+ */
 function upsertReferent(referents: SummaryReferent[], r: SummaryReferent): void {
   const idx = referents.findIndex(x => x.expression === r.expression);
-  if (idx >= 0) referents[idx] = r;
-  else referents.push(r);
+  if (idx >= 0) referents.splice(idx, 1);
+  referents.push(r);
 }
 
 /**

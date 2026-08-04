@@ -217,7 +217,8 @@ describe('buildPrompt（A3-a：内联 schema + few-shot）', () => {
     for (const field of [
       'summarizerVersion', 'coveredThroughMessageId', 'setActiveGoal', 'addUserProvidedContext',
       'addConstraints', 'supersedeConstraintSourceIds', 'addDecisions', 'upsertReferents',
-      'addPriorAnswers', 'upsertOpenThreads', 'addCorrections', 'setPendingDecisionRef',
+      'addPriorAnswers', 'upsertOpenThreads', 'resolveThreadSourceIds', 'addCorrections',
+      'setPendingDecisionRef',
     ]) {
       expect(prompt).toContain(field);
     }
