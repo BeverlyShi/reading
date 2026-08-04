@@ -79,14 +79,21 @@ export async function insertEvidenceV2(input: InsertEvidenceV2Input): Promise<vo
   );
 }
 
-export async function evidenceByCandidateRef(candidateRef: string): Promise<EvidenceV2Record | null> {
+/**
+ * B2-a：candidate_ref 由 32 位 FNV 哈希派生，跨会话碰撞概率非零——加 research_session_id
+ * 谓词，防止本会话读到他会话晋升出的 Evidence（会让引用指向完全无关的出处）。
+ */
+export async function evidenceByCandidateRef(
+  researchSessionId: string,
+  candidateRef: string,
+): Promise<EvidenceV2Record | null> {
   const db = await agentDb();
   if (!db) return null;
   try {
     const rows = await db.select<EvidenceRow[]>(
       `SELECT id, research_session_id, conversation_id, source_type, candidate_ref, payload
-         FROM agent_evidence WHERE candidate_ref = ?`,
-      [candidateRef],
+         FROM agent_evidence WHERE candidate_ref = ? AND research_session_id = ?`,
+      [candidateRef, researchSessionId],
     );
     return rows[0] ? rowToEvidence(rows[0]) : null;
   } catch (e) {

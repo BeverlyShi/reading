@@ -139,11 +139,11 @@ describe('registryStore · 检索认领（预算 claim）', () => {
     expect(await registryStore.insertAttempt(attempt('act-1'))).toBe(true);
     expect(await registryStore.insertAttempt(attempt('act-1'))).toBe(false);
 
-    await registryStore.settleAttempt('act-1', 'completed', undefined, { hits: 3 });
+    await registryStore.settleAttempt('rs-1', 'act-1', 'completed', undefined, { hits: 3 });
     const state = await registryStore.deriveBudgetState('rs-1');
     expect(state.spentSearchCalls).toBe(1);
     expect(state.limits).toEqual(BUDGET_LIMITS);
-    expect(await registryStore.rawResultOf('act-1')).toEqual({ hits: 3 });
+    expect(await registryStore.rawResultOf('rs-1', 'act-1')).toEqual({ hits: 3 });
   });
 
   it('rejected attempt 不计入预算', async () => {
@@ -165,9 +165,31 @@ describe('registryStore · 检索认领（预算 claim）', () => {
   it('settleAttempt 只对 running 生效，重复 settle 返回 false', async () => {
     await seedSession();
     await registryStore.insertAttempt(attempt('act-1'));
-    expect(await registryStore.settleAttempt('act-1', 'empty')).toBe(true);
-    expect(await registryStore.settleAttempt('act-1', 'completed')).toBe(false);
-    expect((await registryStore.attemptById('act-1'))?.status).toBe('empty');
+    expect(await registryStore.settleAttempt('rs-1', 'act-1', 'empty')).toBe(true);
+    expect(await registryStore.settleAttempt('rs-1', 'act-1', 'completed')).toBe(false);
+    expect((await registryStore.attemptById('rs-1', 'act-1'))?.status).toBe('empty');
+  });
+
+  // B2-a：action_id 是 32 位 FNV 哈希，跨会话碰撞概率非零。以下两条钉住「碰撞时读写都
+  // 不越会话边界」——尤其 settleAttempt 那条：没有 session 谓词时它会直接改写他人会话的行。
+  it('settleAttempt 带错 session → 零行受影响，他会话的行保持原值', async () => {
+    await seedSession('rs-1', 'task-1');
+    await seedSession('rs-2', 'task-2');
+    await registryStore.insertAttempt(attempt('act-collide'));
+
+    expect(await registryStore.settleAttempt('rs-2', 'act-collide', 'completed')).toBe(false);
+    const row = await registryStore.attemptById('rs-1', 'act-collide');
+    expect(row?.status).toBe('running');
+    expect(row?.researchSessionId).toBe('rs-1');
+  });
+
+  it('attemptById 带错 session 查不到，带对 session 才查得到', async () => {
+    await seedSession('rs-1', 'task-1');
+    await seedSession('rs-2', 'task-2');
+    await registryStore.insertAttempt(attempt('act-collide'));
+
+    expect(await registryStore.attemptById('rs-2', 'act-collide')).toBeNull();
+    expect(await registryStore.attemptById('rs-1', 'act-collide')).not.toBeNull();
   });
 
   it('seenFingerprints 派生正确', async () => {
@@ -220,7 +242,7 @@ describe('registryStore · 候选证据别名登记', () => {
     const first = await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
     const second = await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
     expect(second.aliasOrdinal).toBe(first.aliasOrdinal);
-    expect(await registryStore.candidatesByAction('act-1')).toHaveLength(1);
+    expect(await registryStore.candidatesByAction('rs-1', 'act-1')).toHaveLength(1);
   });
 
   it('candidateByAlias / candidateByRef 定点查询一致', async () => {
@@ -228,7 +250,7 @@ describe('registryStore · 候选证据别名登记', () => {
     await seedAttempt();
     const created = await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
     expect((await registryStore.candidateByAlias('rs-1', created.aliasOrdinal))?.candidateRef).toBe('cand-1');
-    expect((await registryStore.candidateByRef('cand-1'))?.aliasOrdinal).toBe(created.aliasOrdinal);
+    expect((await registryStore.candidateByRef('rs-1', 'cand-1'))?.aliasOrdinal).toBe(created.aliasOrdinal);
   });
 
   it('seenResultIds 派生正确', async () => {

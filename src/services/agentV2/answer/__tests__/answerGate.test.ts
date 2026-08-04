@@ -92,7 +92,11 @@ function makeDeps(candidates: SearchCandidateRecord[]): AnswerGateRegistryDeps {
         payload: input.payload,
       });
     },
-    evidenceByCandidateRef: async candidateRef => evidenceByRef.get(candidateRef) ?? null,
+    // B2-a：桩也按 research_session_id 过滤，与真实实现同口径
+    evidenceByCandidateRef: async (researchSessionId, candidateRef) => {
+      const record = evidenceByRef.get(candidateRef);
+      return record && record.researchSessionId === researchSessionId ? record : null;
+    },
     evidenceForSession: async researchSessionId =>
       [...evidenceByRef.values()].filter(e => e.researchSessionId === researchSessionId),
     citableCandidatesForSession: async researchSessionId =>
@@ -140,9 +144,9 @@ function makeDepsWithEvidenceSpy(candidates: SearchCandidateRecord[]): {
         inserts += 1;
         return inner.insertEvidenceV2(input);
       },
-      evidenceByCandidateRef: async candidateRef => {
+      evidenceByCandidateRef: async (researchSessionId, candidateRef) => {
         lookups += 1;
-        return inner.evidenceByCandidateRef(candidateRef);
+        return inner.evidenceByCandidateRef(researchSessionId, candidateRef);
       },
     },
     insertCallCount: () => inserts,

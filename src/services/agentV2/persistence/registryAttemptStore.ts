@@ -75,8 +75,15 @@ export async function insertAttempt(record: SearchAttemptRecord): Promise<boolea
   return result.rowsAffected > 0;
 }
 
-/** running → 终态；WHERE 守卫防止已终态的 attempt 被二次覆盖（同守 setSessionStatusV2 口径） */
+/**
+ * running → 终态；WHERE 守卫防止已终态的 attempt 被二次覆盖（同守 setSessionStatusV2 口径）。
+ *
+ * B2-a：WHERE 额外加 research_session_id 谓词。action_id 是 32 位 FNV 哈希，跨会话碰撞概率
+ * 非零；没有这道谓词时一次碰撞就能让 B 会话的 settle 改写 A 会话的行（"改写他人会话行"是
+ * 本轮止血里危害最大的一种串号，故这一刀必须堵在 UPDATE 上，而不只是读侧过滤）。
+ */
 export async function settleAttempt(
+  researchSessionId: string,
   actionId: string,
   status: Exclude<SearchAttemptStatus, 'running'>,
   errorCode?: string,
@@ -86,27 +93,31 @@ export async function settleAttempt(
   const result = await db.execute(
     `UPDATE agent_search_attempts
         SET status = ?, error_code = ?, raw_result = ?, updated_at = ?
-      WHERE action_id = ? AND status = 'running'`,
+      WHERE action_id = ? AND research_session_id = ? AND status = 'running'`,
     [
       status,
       errorCode ?? null,
       rawResult === undefined ? null : JSON.stringify(rawResult),
       Date.now(),
       actionId,
+      researchSessionId,
     ],
   );
   return result.rowsAffected > 0;
 }
 
-export async function attemptById(actionId: string): Promise<SearchAttemptRecord | null> {
+export async function attemptById(
+  researchSessionId: string,
+  actionId: string,
+): Promise<SearchAttemptRecord | null> {
   const db = await agentDb();
   if (!db) return null;
   try {
     const rows = await db.select<AttemptRow[]>(
       `SELECT action_id, research_session_id, turn_index, tool, query, query_fingerprint,
               target_refs, status, error_code
-         FROM agent_search_attempts WHERE action_id = ?`,
-      [actionId],
+         FROM agent_search_attempts WHERE action_id = ? AND research_session_id = ?`,
+      [actionId, researchSessionId],
     );
     return rows[0] ? rowToAttempt(rows[0]) : null;
   } catch (e) {
@@ -115,13 +126,16 @@ export async function attemptById(actionId: string): Promise<SearchAttemptRecord
   }
 }
 
-export async function rawResultOf(actionId: string): Promise<unknown | null> {
+export async function rawResultOf(
+  researchSessionId: string,
+  actionId: string,
+): Promise<unknown | null> {
   const db = await agentDb();
   if (!db) return null;
   try {
     const rows = await db.select<Array<{ raw_result: string | null }>>(
-      'SELECT raw_result FROM agent_search_attempts WHERE action_id = ?',
-      [actionId],
+      'SELECT raw_result FROM agent_search_attempts WHERE action_id = ? AND research_session_id = ?',
+      [actionId, researchSessionId],
     );
     return rows[0] ? safeParse<unknown>(rows[0].raw_result, null) : null;
   } catch (e) {
@@ -324,13 +338,17 @@ function rowToCandidate(row: CandidateRow): SearchCandidateRecord {
   };
 }
 
-export async function candidateByRef(candidateRef: string): Promise<SearchCandidateRecord | null> {
+export async function candidateByRef(
+  researchSessionId: string,
+  candidateRef: string,
+): Promise<SearchCandidateRecord | null> {
   const db = await agentDb();
   if (!db) return null;
   try {
     const rows = await db.select<CandidateRow[]>(
-      `SELECT ${CANDIDATE_COLUMNS} FROM agent_search_candidates WHERE candidate_ref = ?`,
-      [candidateRef],
+      `SELECT ${CANDIDATE_COLUMNS} FROM agent_search_candidates
+        WHERE candidate_ref = ? AND research_session_id = ?`,
+      [candidateRef, researchSessionId],
     );
     return rows[0] ? rowToCandidate(rows[0]) : null;
   } catch (e) {
@@ -402,14 +420,17 @@ export async function citableCandidatesForSession(
   }
 }
 
-export async function candidatesByAction(actionId: string): Promise<SearchCandidateRecord[]> {
+export async function candidatesByAction(
+  researchSessionId: string,
+  actionId: string,
+): Promise<SearchCandidateRecord[]> {
   const db = await agentDb();
   if (!db) return [];
   try {
     const rows = await db.select<CandidateRow[]>(
       `SELECT ${CANDIDATE_COLUMNS} FROM agent_search_candidates
-        WHERE action_id = ? ORDER BY alias_ordinal ASC`,
-      [actionId],
+        WHERE action_id = ? AND research_session_id = ? ORDER BY alias_ordinal ASC`,
+      [actionId, researchSessionId],
     );
     return rows.map(rowToCandidate);
   } catch (e) {
@@ -434,7 +455,7 @@ export async function registerCandidate(
   const db = await requireAgentDb('registerCandidate');
 
   // 幂等重放：candidate_ref 已登记过，直接回原 alias，不重新分配（跨恢复稳定）
-  const existing = await candidateByRef(record.candidateRef);
+  const existing = await candidateByRef(record.researchSessionId, record.candidateRef);
   if (existing) return existing;
 
   const MAX_ATTEMPTS = 5;
@@ -467,7 +488,7 @@ export async function registerCandidate(
           record.origin ?? null,
         ],
       );
-      const after = await candidateByRef(record.candidateRef);
+      const after = await candidateByRef(record.researchSessionId, record.candidateRef);
       if (after) return after;
       // ON CONFLICT(candidate_ref) 没触发（这个 ref 本就不存在）却也没查到行——
       // 说明真正撞车的是 UNIQUE(session, alias_ordinal)，但这条路径下 SQLite 会直接抛错，

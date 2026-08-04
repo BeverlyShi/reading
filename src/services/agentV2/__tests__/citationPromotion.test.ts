@@ -187,7 +187,10 @@ describe('validateAndPromoteCitations · 逐字引文验真（BEV-378 P0）', ()
     );
 
     expect(outcome.ok).toBe(true);
-    const evidence = await registryStore.evidenceByCandidateRef(candidate.candidateRef);
+    const evidence = await registryStore.evidenceByCandidateRef(
+      candidate.researchSessionId,
+      candidate.candidateRef,
+    );
     expect(evidence?.payload.quote).toBe(quote);
     expect(evidence?.payload.quote).not.toBe(candidate.snippet);
   });
@@ -269,7 +272,10 @@ describe('validateAndPromoteCitations · 合法引用晋升', () => {
     expect(outcome.citations[0].alias).toBe(alias);
     expect(outcome.citations[0].candidateRef).toBe(candidate.candidateRef);
 
-    const evidence = await registryStore.evidenceByCandidateRef(candidate.candidateRef);
+    const evidence = await registryStore.evidenceByCandidateRef(
+      candidate.researchSessionId,
+      candidate.candidateRef,
+    );
     expect(evidence).not.toBeNull();
     expect(evidence?.payload.quote).toBe(candidate.snippet);
     // BEV-378：web 候选晋升时把 origin 一并写进 sourceFacts（渲染层判断出处诚实标注的依据）；
@@ -448,7 +454,10 @@ describe('validateAndPromoteCitations · 非法引用：零晋升副作用', () 
 
     expect(outcome.ok).toBe(false);
     expect(outcome.citations).toEqual([]);
-    expect(await registryStore.evidenceByCandidateRef(candidate.candidateRef)).toBeNull();
+    expect(await registryStore.evidenceByCandidateRef(
+      candidate.researchSessionId,
+      candidate.candidateRef,
+    )).toBeNull();
   });
 });
 

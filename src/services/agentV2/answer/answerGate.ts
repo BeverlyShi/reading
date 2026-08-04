@@ -78,7 +78,10 @@ export type AnswerGateOutcome =
  * Risk Gate / web_required 判定，不必为此再打一次查询。
  */
 export interface AnswerGateRegistryDeps extends Omit<CitationPromotionRegistryDeps, 'evidenceByCandidateRef'> {
-  evidenceByCandidateRef: (candidateRef: string) => Promise<EvidenceV2Record | null>;
+  evidenceByCandidateRef: (
+    researchSessionId: string,
+    candidateRef: string,
+  ) => Promise<EvidenceV2Record | null>;
   evidenceForSession: (researchSessionId: string) => Promise<EvidenceV2Record[]>;
   /**
    * BEV-368 E3：Evidence 表为空不等于「没有可摘材料」——零合法引用（如格式错误未晋升）
@@ -91,11 +94,12 @@ export interface AnswerGateRegistryDeps extends Omit<CitationPromotionRegistryDe
 
 async function sourceTypesOf(
   deps: AnswerGateRegistryDeps,
+  researchSessionId: string,
   citations: PromotionOutcome['citations'],
 ): Promise<Array<'book' | 'web'>> {
   const types: Array<'book' | 'web'> = [];
   for (const citation of citations) {
-    const evidence = await deps.evidenceByCandidateRef(citation.candidateRef);
+    const evidence = await deps.evidenceByCandidateRef(researchSessionId, citation.candidateRef);
     if (evidence) types.push(evidence.sourceType);
   }
   return types;
@@ -178,7 +182,7 @@ export async function runAnswerGate(
     } else if (!dryRun && session.contract.sourceConstraint.mode === 'web_required') {
       // dryRun 下未晋升 Evidence，sourceTypesOf 查不到刚引用的候选来源类型，会误判缺网页
       // 引用——这条检查依赖本次晋升写库，留到结构性 issue 修复后的下一轮真实校验再判。
-      const sourceTypes = await sourceTypesOf(deps, promotion.citations);
+      const sourceTypes = await sourceTypesOf(deps, session.researchSessionId, promotion.citations);
       if (!sourceTypes.includes('web')) {
         issues.push({
           code: 'web_required_missing',
@@ -218,7 +222,7 @@ async function riskGateVerdict(
   promotion: PromotionOutcome,
 ): Promise<AnswerGateOutcome> {
   const { submission, stats } = input;
-  const sourceTypes = await sourceTypesOf(deps, promotion.citations);
+  const sourceTypes = await sourceTypesOf(deps, input.session.researchSessionId, promotion.citations);
   // BEV-380：web 摘要现已逐字落库（BEV-379）+ 引用合法性有机械校验兜底（citationPromotion.ts），
   // 单一 web 来源短答案不再比单一 book 来源风险更高——放宽为"来源类型单一即可"（全 book 或全
   // web），混合来源（book+web）信号仍不单一，照旧转语义复核。

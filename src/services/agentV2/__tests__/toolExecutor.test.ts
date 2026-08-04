@@ -279,7 +279,7 @@ describe('executeSearchTurn · 并行执行与预算', () => {
     expect(results[1]).toMatchObject({ status: 'failed', rejection: { code: 'search_failed' } });
 
     const actionId2 = actionIdFor('rs-3', 0, 'search_books', { query: 'q2' }, 2);
-    const attempt = await registryStore.attemptById(actionId2);
+    const attempt = await registryStore.attemptById('rs-3', actionId2);
     expect(attempt?.status).toBe('failed');
     expect(attempt?.errorCode).toBe('search_failed');
   });
@@ -338,7 +338,7 @@ describe('executeSearchTurn · 拒绝不扣预算', () => {
     expect(results[0].budgetRemaining.searchCalls).toBe(10);
 
     const actionId = actionIdFor('rs-5', 0, 'search_books', { query: 'q1', targetRefs: ['book:zzz'] }, 1);
-    const attempt = await registryStore.attemptById(actionId);
+    const attempt = await registryStore.attemptById('rs-5', actionId);
     expect(attempt?.status).toBe('rejected');
     expect(attempt?.errorCode).toBe('scope_violation');
   });
@@ -367,7 +367,7 @@ describe('executeSearchTurn · 幂等恢复', () => {
     expect(stateAfterSecond.spentSearchCalls).toBe(stateAfterFirst.spentSearchCalls);
 
     const actionId = actionIdFor('rs-6', 0, 'search_books', { query: 'q1' }, 1);
-    expect(await registryStore.candidatesByAction(actionId)).toHaveLength(1);
+    expect(await registryStore.candidatesByAction('rs-6', actionId)).toHaveLength(1);
   });
 });
 
@@ -403,7 +403,7 @@ describe('executeSearchTurn · 候选复用与不可引用规则', () => {
     const calls = [call('tu-2', 'search_books', { query: 'q2' }, 1)];
     const first = await executeSearchTurn({ session, turnIndex: 1, calls }, deps);
     const actionId = actionIdFor('rs-7b', 1, 'search_books', { query: 'q2' }, 1);
-    expect(await registryStore.candidatesByAction(actionId)).toHaveLength(0);
+    expect(await registryStore.candidatesByAction('rs-7b', actionId)).toHaveLength(0);
 
     const replayed = await executeSearchTurn({ session, turnIndex: 1, calls }, deps);
     expect(deps.searchBooksMock).toHaveBeenCalledTimes(2); // 重放不重新检索
@@ -461,7 +461,7 @@ describe('executeSearchTurn · 候选复用与不可引用规则', () => {
     expect(results[0].candidates[0].origin).toBe('search');
 
     const actionId = actionIdFor('rs-8b', 0, 'search_web', { query: 'q1' }, 1);
-    const stored = await registryStore.candidatesByAction(actionId);
+    const stored = await registryStore.candidatesByAction('rs-8b', actionId);
     expect(stored[0].origin).toBe('search');
   });
 });
@@ -558,7 +558,7 @@ describe('executeSearchTurn · 取消', () => {
 
     expect(results[0]).toMatchObject({ status: 'failed', rejection: { code: 'timeout' } });
     const actionId = actionIdFor('rs-9', 0, 'search_books', { query: 'q1' }, 1);
-    const attempt = await registryStore.attemptById(actionId);
+    const attempt = await registryStore.attemptById('rs-9', actionId);
     expect(attempt?.status).toBe('failed');
   });
 });

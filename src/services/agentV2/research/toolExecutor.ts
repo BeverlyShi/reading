@@ -102,10 +102,11 @@ export const DIRECT_READ_NOTICE =
 
 export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
   insertAttempt: (record: SearchAttemptRecord) => Promise<boolean>;
-  attemptById: (actionId: string) => Promise<SearchAttemptRecord | null>;
+  attemptById: (researchSessionId: string, actionId: string) => Promise<SearchAttemptRecord | null>;
   /** settleAttempt 落库的原始 NormalizedSearchResult[]；终态重放据此重建 contextText/notice */
-  rawResultOf: (actionId: string) => Promise<unknown | null>;
+  rawResultOf: (researchSessionId: string, actionId: string) => Promise<unknown | null>;
   settleAttempt: (
+    researchSessionId: string,
     actionId: string,
     status: Exclude<SearchAttemptStatus, 'running'>,
     errorCode?: string,
@@ -118,7 +119,10 @@ export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
     researchSessionId: string,
     resultId: string,
   ) => Promise<SearchCandidateRecord | null>;
-  candidatesByAction: (actionId: string) => Promise<SearchCandidateRecord[]>;
+  candidatesByAction: (
+    researchSessionId: string,
+    actionId: string,
+  ) => Promise<SearchCandidateRecord[]>;
   seenEffectiveFingerprints: (researchSessionId: string) => Promise<Set<string>>;
   deriveBudgetState: (researchSessionId: string) => Promise<ResearchBudgetState>;
   completedSourceRefs?: (researchSessionId: string) => Promise<Set<string>>;
@@ -339,10 +343,12 @@ async function buildTerminalReplayResult(
     };
   }
   const status = attempt.status === 'empty' ? 'empty' : 'ok';
-  const rawResults = asNormalizedResults(await deps.registry.rawResultOf(attempt.actionId));
+  const rawResults = asNormalizedResults(
+    await deps.registry.rawResultOf(researchSessionId, attempt.actionId),
+  );
   const candidates = rawResults
     ? await rebuildCandidatesFromRaw(deps, researchSessionId, rawResults)
-    : await deps.registry.candidatesByAction(attempt.actionId);
+    : await deps.registry.candidatesByAction(researchSessionId, attempt.actionId);
 
   // 交付层三件套（contextText/notice/sourceCoverage）留给阶段 2.5 顺序装配，这里只登记
   // 素材。rawResults 为 null（老数据）时登记空数组：与旧实现一致地产出 sourceCoverage: []，
@@ -498,7 +504,7 @@ async function runExecuteEntry(
     );
 
     if (outcome.unavailable) {
-      await deps.registry.settleAttempt(entry.actionId, 'failed', 'source_unavailable');
+      await deps.registry.settleAttempt(researchSessionId, entry.actionId, 'failed', 'source_unavailable');
       results[entry.index] = {
         toolUseId: entry.toolUseId,
         status: 'failed',
@@ -510,7 +516,7 @@ async function runExecuteEntry(
     }
 
     if (outcome.results.length === 0) {
-      await deps.registry.settleAttempt(entry.actionId, 'empty', undefined, outcome.results);
+      await deps.registry.settleAttempt(researchSessionId, entry.actionId, 'empty', undefined, outcome.results);
       results[entry.index] = {
         toolUseId: entry.toolUseId,
         status: 'empty',
@@ -532,7 +538,13 @@ async function runExecuteEntry(
       candidateRecords.push(record);
     }
 
-    await deps.registry.settleAttempt(entry.actionId, 'completed', undefined, outcome.results);
+    await deps.registry.settleAttempt(
+      researchSessionId,
+      entry.actionId,
+      'completed',
+      undefined,
+      outcome.results,
+    );
     // BEV-368 方案 D + BEV-380 同轮去重：交付层上下文增强不在这里算——并行执行下多个
     // search_books 调用共享同一个 TurnDeliveryState，谁先跑到谁拿全文，归属随机。素材
     // 登记在 turnState.deliveryPending，由阶段 2.5 按 call 序单线程装配（见其头注释）。
@@ -551,7 +563,7 @@ async function runExecuteEntry(
     const code: RejectionCode = error instanceof ToolTimeoutError || error instanceof ToolAbortedError
       ? 'timeout'
       : 'search_failed';
-    await deps.registry.settleAttempt(entry.actionId, 'failed', code);
+    await deps.registry.settleAttempt(researchSessionId, entry.actionId, 'failed', code);
     results[entry.index] = {
       toolUseId: entry.toolUseId,
       status: 'failed',
@@ -774,7 +786,7 @@ export async function executeSearchTurn(
       continue;
     }
 
-    const existing = await deps.registry.attemptById(actionId);
+    const existing = await deps.registry.attemptById(researchSessionId, actionId);
     if (existing) {
       if (existing.status === 'running') {
         toExecute.push({
