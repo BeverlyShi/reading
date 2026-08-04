@@ -14,7 +14,6 @@ import { trimRecentTurns } from '../context/probeContext';
 import type { ConversationTurn, RollingSummary } from '../protocol';
 import { TOKEN_BUDGET } from '../tokens';
 import {
-  isSummaryStale,
   rebuildRollingSummary,
   shouldTriggerSummary,
   updateRollingSummary,
@@ -63,21 +62,26 @@ function notifyFailureBestEffort(deps: SummaryMaintenanceDeps, error: unknown): 
 
 /**
  * 单次维护的核心决策：
- *  1. 已有摘要且 stale（已覆盖消息被编辑/删除）→ 全量重建，优先级高于触发阈值判断——
- *     内容已变，继续按旧摘要增量打补丁只会在错误的基础上叠加。
- *  2. 否则近期原文超阈值 → 计算移出轮，增量打补丁。
+ *  1. 已有摘要且 status === 'stale' → 保状态重建，优先级高于触发阈值判断——
+ *     已覆盖内容变了，继续按旧摘要增量打补丁只会在错误的基础上叠加。
+ *  2. 否则近期原文超阈值 → 切出新移出段，增量打补丁。
  *  3. 都不满足 → 'skipped'。
+ *
+ * 失效判定的唯一通道是 status（P0-2）：写侧编辑消息（conversationStore 落 UPDATE
+ * ... status='stale'）与读侧 schema 降级（summaryStore 把旧 schema 行读成 stale）
+ * 两条路都汇到这里。此前用 sourceHash 比对「已覆盖段」当判据——但摘要覆盖范围随会话
+ * 增长只增不减，早期已覆盖的原文迟早滑出 60 条加载窗口，比对必然对不上，长会话约 30 轮
+ * 后每轮都被误判 stale 退化成重建（且旧实现 prev=null，等于每轮清空长期记忆）。
+ * hash 现在只做链式血统打点，不参与判定。
  *
  * 移出轮口径：与 probeContext.trimRecentTurns 的保留逻辑呈镜像——它从最新往回按
  * TOKEN_BUDGET.recentMax 保留逐字窗口；本函数把「保不住」的最旧段作为待覆盖历史
- * （olderTurns），已有摘要时再从中按 coveredThroughMessageId 切出「已覆盖段」（用于
- * stale 判据）与「新移出段」（增量路径的 evictedTurns）——两处共用同一次切分，
- * 不重复计算。
+ * （olderTurns），已有摘要时再按 coveredThroughMessageId 从中切出「新移出段」
+ * （增量路径的 evictedTurns）。
  *
- * stale 判据范围（发现2 修复）：isSummaryStale 只能比对「已覆盖段」，不能拿当前
- * 全量 olderTurns 去比——随会话增长，olderTurns 本身会持续纳入新被挤出保留窗口的
- * 消息，若拿全量比对，没有任何编辑/删除的正常场景下也会被判定 stale，导致增量路径
- * 恒不可达（每次都退化成重建，丢弃更早已归纳进摘要的累积状态）。
+ * 已记账的既有竞态（本波不修）：维护进行中用户编辑消息 → 写侧把行置 stale → 本次维护
+ * 完成后整行覆盖写回 status='current'，那次编辑的失效信号就丢了，要等下一次编辑或
+ * 下一轮才可能被重新发现。修法（写回时带版本/时间戳做 CAS）留给后续波次。
  */
 async function runMaintenance(
   conversationId: string,
@@ -94,25 +98,29 @@ async function runMaintenance(
   // 已加载消息中「保不住」的最旧段——摘要该覆盖的全部历史（受限于本次加载窗口）
   const olderTurns = allTurns.filter(t => !keptIds.has(t.messageId));
 
-  // 已覆盖段 vs 新移出段的切分：stale 判据（下方）与增量路径（96 行起）共用这份结果。
-  let coveredSegment: ConversationTurn[] = [];
+  // 新移出段切分：从上一版覆盖游标之后开始，游标本身及之前的都已归纳进 existing。
   let evictedTurns = olderTurns;
   if (existing) {
     const idx = olderTurns.findIndex(t => t.messageId === existing.coveredThroughMessageId);
     if (idx >= 0) {
-      coveredSegment = olderTurns.slice(0, idx + 1);
       evictedTurns = olderTurns.slice(idx + 1);
+    } else if (kept.some(t => t.messageId === existing.coveredThroughMessageId)) {
+      // 游标落在逐字窗口内：摘要声称覆盖到了一条「还没被挤出去」的消息（异常数据，
+      // 正常路径不可能出现）。此时 olderTurns 已全部被覆盖过，没有新移出段——按空处理，
+      // 宁可这轮不更新，也不能把已覆盖的历史再喂一遍造成重复归纳。
+      evictedTurns = [];
     }
-    // idx < 0：coveredThroughMessageId 已经滑出本次 60 条加载窗口（已覆盖消息全部滑出
-    // MAINTENANCE_LOAD_LIMIT）——无法验证其内容是否被编辑，coveredSegment 留空，下面的
-    // stale 判断因此恒为 false（宁可继续增量叠加，不可无据重建丢弃已有摘要状态）；
-    // evictedTurns 维持 olderTurns 全量，即本次加载窗口内的全部历史都视为待移出。
+    // 都没找到：游标已滑出本次 60 条加载窗口（正常长会话的常态）——窗口内的全部待覆盖
+    // 历史都视为新移出段。可能与上一版有重叠，但 applySummaryPatch 各字段都按内容去重。
   }
 
-  if (existing && coveredSegment.length > 0 && isSummaryStale(existing, coveredSegment)) {
+  if (existing && existing.status === 'stale') {
+    // 重建需要真实原文来重新对齐；窗口内没有任何待覆盖历史时无从对齐，跳过等下一轮。
+    if (olderTurns.length === 0) return 'skipped';
     try {
       const { summary } = await rebuildRollingSummary({
         conversationId,
+        prev: existing,
         coveredTurns: olderTurns,
         generate: deps.generate,
       });

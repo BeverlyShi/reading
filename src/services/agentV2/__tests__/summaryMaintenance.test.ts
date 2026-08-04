@@ -9,8 +9,8 @@ import {
   maintainRollingSummary,
   type SummaryMaintenanceDeps,
 } from '../summary/maintenance';
-import { SUMMARIZER_VERSION, computeSourceHash } from '../summary';
-import { trimRecentTurns } from '../context/probeContext';
+import { SUMMARIZER_VERSION, computeChainedSourceHash } from '../summary';
+import { isSummaryUsable, trimRecentTurns } from '../context/probeContext';
 import { loadProbeContext } from '../context';
 import { InMemoryAgentRepository, frozenTask } from '../testing';
 import {
@@ -37,6 +37,15 @@ function fillerTurns(count: number, startIndex = 0): ConversationTurn[] {
   });
 }
 
+/**
+ * 尊重 limit 的 loadRecentTurns 桩工厂：生产实现（persistence/conversationStore 与
+ * testing/InMemoryAgentRepository）都按 limit 截断，桩若无视 limit 就会让「游标滑出
+ * 60 条加载窗口」这类长会话场景在测试里根本复现不出来。
+ */
+function recentTurnsStub(turns: ConversationTurn[]) {
+  return async (_id: string, limit = 20) => turns.slice(-limit);
+}
+
 function stubDeps(over: Partial<SummaryMaintenanceDeps> & Pick<SummaryMaintenanceDeps, 'generate'>): SummaryMaintenanceDeps {
   return {
     loadRecentTurns: over.loadRecentTurns ?? (async () => []),
@@ -54,7 +63,7 @@ describe('maintainRollingSummary', () => {
     const generate = vi.fn();
     const saveRollingSummary = vi.fn(async () => {});
     const result = await maintainRollingSummary('c1', stubDeps({
-      loadRecentTurns: async () => turns,
+      loadRecentTurns: recentTurnsStub(turns),
       generate,
       saveRollingSummary,
     }));
@@ -80,7 +89,7 @@ describe('maintainRollingSummary', () => {
     });
     const saveRollingSummary = vi.fn(async (_summary: RollingSummary) => {});
     const result = await maintainRollingSummary('c1', stubDeps({
-      loadRecentTurns: async () => turns,
+      loadRecentTurns: recentTurnsStub(turns),
       generate,
       saveRollingSummary,
     }));
@@ -105,7 +114,7 @@ describe('maintainRollingSummary', () => {
       conversationId: 'c1', version: 1, schemaVersion: SUMMARY_SCHEMA_VERSION,
       summarizerVersion: SUMMARIZER_VERSION, status: 'current',
       coveredThroughMessageId: olderTurns[olderTurns.length - 1].messageId,
-      sourceHash: computeSourceHash(olderTurns),
+      sourceHash: computeChainedSourceHash(null, olderTurns),
       state: {
         userProvidedContext: [], constraints: [], decisions: [], referents: [],
         priorAnswers: [], openThreads: [], corrections: [],
@@ -135,7 +144,7 @@ describe('maintainRollingSummary', () => {
     });
     const saveRollingSummary = vi.fn(async (_summary: RollingSummary) => {});
     const result = await maintainRollingSummary('c1', stubDeps({
-      loadRecentTurns: async () => grown,
+      loadRecentTurns: recentTurnsStub(grown),
       loadRollingSummary: async () => existing,
       generate,
       saveRollingSummary,
@@ -151,26 +160,26 @@ describe('maintainRollingSummary', () => {
     expect(saveRollingSummary).toHaveBeenCalledTimes(1);
   });
 
-  it('既有摘要 stale（篡改已覆盖消息内容）→ 重建路径', async () => {
+  it('既有摘要 status=stale（写侧编辑消息置位）→ 保状态重建路径', async () => {
     const turns = fillerTurns(40);
     const kept = trimRecentTurns(turns, TOKEN_BUDGET.recentMax);
     const keptIds = new Set(kept.map(t => t.messageId));
     const olderTurns = turns.filter(t => !keptIds.has(t.messageId));
     expect(olderTurns.length).toBeGreaterThan(0);
 
+    // 用户编辑了一条已覆盖消息：写侧（conversationStore）把摘要行置 stale，
+    // 内容变化本身不再由 hash 比对发现——status 是唯一失效通道。
     const existing: RollingSummary = {
       conversationId: 'c1', version: 1, schemaVersion: SUMMARY_SCHEMA_VERSION,
-      summarizerVersion: SUMMARIZER_VERSION, status: 'current',
+      summarizerVersion: SUMMARIZER_VERSION, status: 'stale',
       coveredThroughMessageId: olderTurns[olderTurns.length - 1].messageId,
-      sourceHash: computeSourceHash(olderTurns),
+      sourceHash: computeChainedSourceHash(null, olderTurns),
       state: {
         userProvidedContext: [], constraints: [], decisions: [], referents: [],
         priorAnswers: [], openThreads: [], corrections: [],
       },
     };
-
-    // 篡改其中一条已覆盖消息的内容，模拟「编辑已覆盖消息」使摘要 stale
-    const tampered = turns.map(t =>
+    const edited = turns.map(t =>
       t.messageId === olderTurns[0].messageId ? { ...t, content: '被编辑过的内容' } : t);
 
     const generate = vi.fn(async (input: { prev: RollingSummary | null; evictedTurns: ConversationTurn[] }) => ({
@@ -179,7 +188,7 @@ describe('maintainRollingSummary', () => {
     } satisfies SummaryPatch));
     const saveRollingSummary = vi.fn(async (_summary: RollingSummary) => {});
     const result = await maintainRollingSummary('c1', stubDeps({
-      loadRecentTurns: async () => tampered,
+      loadRecentTurns: recentTurnsStub(edited),
       loadRollingSummary: async () => existing,
       generate,
       saveRollingSummary,
@@ -188,9 +197,11 @@ describe('maintainRollingSummary', () => {
     expect(result).toBe('rebuilt');
     expect(generate).toHaveBeenCalledTimes(1);
     const call = generate.mock.calls[0][0];
-    expect(call.prev).toBeNull(); // 重建：从零开始，不是在旧摘要上增量打补丁
+    // 保状态重建：prev 是既有摘要本身，不是 null——窗口外的历史记忆必须留着
+    expect(call.prev).toBe(existing);
     expect(call.evictedTurns.length).toBe(olderTurns.length);
     expect(saveRollingSummary).toHaveBeenCalledTimes(1);
+    expect(saveRollingSummary.mock.calls[0][0].status).toBe('current');
   });
 
   it('generator 抛错 → 返回 failed，不抛出、不落坏摘要', async () => {
@@ -198,7 +209,7 @@ describe('maintainRollingSummary', () => {
     const saveRollingSummary = vi.fn(async () => {});
     const markSummaryFailed = vi.fn(async () => {});
     const result = await maintainRollingSummary('c1', stubDeps({
-      loadRecentTurns: async () => turns,
+      loadRecentTurns: recentTurnsStub(turns),
       generate: async () => { throw new Error('model down'); },
       saveRollingSummary,
       markSummaryFailed,
@@ -213,7 +224,7 @@ describe('maintainRollingSummary', () => {
     const error = new Error('model down');
     const onFailure = vi.fn();
     const result = await maintainRollingSummary('c1', stubDeps({
-      loadRecentTurns: async () => turns,
+      loadRecentTurns: recentTurnsStub(turns),
       generate: async () => { throw error; },
       onFailure,
     }));
@@ -229,9 +240,9 @@ describe('maintainRollingSummary', () => {
 
     const existing: RollingSummary = {
       conversationId: 'c1', version: 1, schemaVersion: SUMMARY_SCHEMA_VERSION,
-      summarizerVersion: SUMMARIZER_VERSION, status: 'current',
+      summarizerVersion: SUMMARIZER_VERSION, status: 'stale',
       coveredThroughMessageId: olderTurns[olderTurns.length - 1].messageId,
-      sourceHash: computeSourceHash(olderTurns),
+      sourceHash: computeChainedSourceHash(null, olderTurns),
       state: {
         userProvidedContext: [], constraints: [], decisions: [], referents: [],
         priorAnswers: [], openThreads: [], corrections: [],
@@ -243,7 +254,7 @@ describe('maintainRollingSummary', () => {
     const error = new Error('rebuild down');
     const onFailure = vi.fn();
     const result = await maintainRollingSummary('c1', stubDeps({
-      loadRecentTurns: async () => tampered,
+      loadRecentTurns: recentTurnsStub(tampered),
       loadRollingSummary: async () => existing,
       generate: async () => { throw error; },
       onFailure,
@@ -255,7 +266,7 @@ describe('maintainRollingSummary', () => {
   it('onFailure 自身抛错仍返回 failed（不影响降级路径）', async () => {
     const turns = fillerTurns(40);
     const result = await maintainRollingSummary('c1', stubDeps({
-      loadRecentTurns: async () => turns,
+      loadRecentTurns: recentTurnsStub(turns),
       generate: async () => { throw new Error('model down'); },
       onFailure: () => { throw new Error('onFailure 自身也炸了'); },
     }));
@@ -270,7 +281,7 @@ describe('maintainRollingSummary', () => {
     const deferred = new Promise<SummaryPatch>((resolve) => { resolveGenerate = resolve; });
     const generate = vi.fn(() => deferred);
     const saveRollingSummary = vi.fn(async () => {});
-    const deps = stubDeps({ loadRecentTurns: async () => turns, generate, saveRollingSummary });
+    const deps = stubDeps({ loadRecentTurns: recentTurnsStub(turns), generate, saveRollingSummary });
 
     const p1 = maintainRollingSummary('c-concurrent', deps);
     const p2 = maintainRollingSummary('c-concurrent', deps);
@@ -282,6 +293,183 @@ describe('maintainRollingSummary', () => {
 
     expect(results).toContain('skipped');
     expect(generate).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * P0-2 回归：长会话下的覆盖切分与失效判据。
+ *
+ * 旧实现拿「重算全量 sourceHash」当 stale 判据，而已覆盖原文会随会话增长滑出 60 条加载
+ * 窗口，比对必然对不上——长会话每轮都被误判重建、且重建 prev=null 等于每轮清空长期记忆。
+ * 本组用例锁死修复后的口径：切分无缺口无重叠、正常增长恒走增量、失效只认 status。
+ * 断言口径一律按「MAINTENANCE_LOAD_LIMIT = 60 条加载窗口内」写（桩已尊重 limit）。
+ */
+describe('链式 hash 与长会话', () => {
+  const emptyState = () => ({
+    userProvidedContext: [], constraints: [], decisions: [], referents: [],
+    priorAnswers: [], openThreads: [], corrections: [],
+  });
+
+  function summaryOf(over: Partial<RollingSummary> & Pick<RollingSummary, 'coveredThroughMessageId'>): RollingSummary {
+    return {
+      conversationId: 'c1', version: 1, schemaVersion: SUMMARY_SCHEMA_VERSION,
+      summarizerVersion: SUMMARIZER_VERSION, status: 'current',
+      sourceHash: 'seed', state: emptyState(),
+      ...over,
+    };
+  }
+
+  it('① 120 条分 4 轮逐轮维护：各挤出段首尾相接，两两无交集，并集 ∪ 最终 kept = 全量', async () => {
+    const all = fillerTurns(120);
+    let stored: RollingSummary | null = null;
+    const segments: ConversationTurn[][] = [];
+
+    for (let round = 1; round <= 4; round++) {
+      const visible = all.slice(0, round * 30);
+      const generate = vi.fn(async ({ evictedTurns }: { evictedTurns: ConversationTurn[] }) => {
+        segments.push(evictedTurns);
+        return {
+          summarizerVersion: SUMMARIZER_VERSION,
+          coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
+        } satisfies SummaryPatch;
+      });
+      const result = await maintainRollingSummary('c1', stubDeps({
+        loadRecentTurns: recentTurnsStub(visible),
+        loadRollingSummary: async () => stored,
+        saveRollingSummary: async (s) => { stored = s; },
+        generate,
+      }));
+      expect(result).toBe('updated');
+    }
+
+    expect(segments).toHaveLength(4);
+    // 无重叠：各段 id 不相交
+    const flat = segments.flat().map(t => t.messageId);
+    expect(new Set(flat).size).toBe(flat.length);
+    // 无缺口：拼接起来正好是全量的一段前缀，且顺序与原会话一致
+    expect(flat).toEqual(all.slice(0, flat.length).map(t => t.messageId));
+
+    // 并集 ∪ 最后一轮的逐字窗口 = 全量（既没漏归纳，也没被摘要与原文同时丢掉）
+    const lastVisible = all.slice(-60);
+    const finalKept = trimRecentTurns(lastVisible, TOKEN_BUDGET.recentMax).map(t => t.messageId);
+    expect([...flat, ...finalKept]).toEqual(all.map(t => t.messageId));
+  });
+
+  it('② >60 条无编辑：每轮恒 updated 不 rebuilt，第 1 轮的 constraint 到最后一轮仍在', async () => {
+    const all = fillerTurns(120);
+    let stored: RollingSummary | null = null;
+    const results: string[] = [];
+
+    for (let round = 1; round <= 4; round++) {
+      const visible = all.slice(0, round * 30);
+      // 只有第一轮往摘要里塞约束，之后各轮都是空 patch——约束能不能活到最后，
+      // 全看维护是否一直走增量（重建路径旧实现会把它连同整份状态丢掉）。
+      const generate = async ({ evictedTurns }: { evictedTurns: ConversationTurn[] }) => ({
+        summarizerVersion: SUMMARIZER_VERSION,
+        coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
+        ...(round === 1
+          ? {
+            addConstraints: [{
+              type: 'language' as const, value: '以后都用中文回答', scope: 'conversation' as const,
+              sourceMessageId: all[0].messageId, status: 'active' as const,
+            }],
+          }
+          : {}),
+      } satisfies SummaryPatch);
+      results.push(await maintainRollingSummary('c1', stubDeps({
+        loadRecentTurns: recentTurnsStub(visible),
+        loadRollingSummary: async () => stored,
+        saveRollingSummary: async (s) => { stored = s; },
+        generate,
+      })));
+    }
+
+    expect(results).toEqual(['updated', 'updated', 'updated', 'updated']);
+    expect(stored!.state.constraints).toEqual([{
+      type: 'language', value: '以后都用中文回答', scope: 'conversation',
+      sourceMessageId: all[0].messageId, status: 'active',
+    }]);
+    expect(stored!.version).toBe(4);
+  });
+
+  it('③ 置 stale → 停止注入；维护走保状态重建（prev=existing、mode=rebuild），落库回 current', async () => {
+    const turns = fillerTurns(40);
+    const kept = trimRecentTurns(turns, TOKEN_BUDGET.recentMax);
+    const keptIds = new Set(kept.map(t => t.messageId));
+    const olderTurns = turns.filter(t => !keptIds.has(t.messageId));
+
+    const existing = summaryOf({
+      status: 'stale',
+      coveredThroughMessageId: olderTurns[olderTurns.length - 1].messageId,
+    });
+    // stale 期间摘要不可注入：探测环只用近期原文，不拿过时状态冒充权威
+    expect(isSummaryUsable(existing)).toBe(false);
+
+    const generate = vi.fn(async ({ evictedTurns }: { evictedTurns: ConversationTurn[] }) => ({
+      summarizerVersion: SUMMARIZER_VERSION,
+      coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
+    } satisfies SummaryPatch));
+    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => {});
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      loadRollingSummary: async () => existing,
+      saveRollingSummary,
+      generate,
+    }));
+
+    expect(result).toBe('rebuilt');
+    expect(generate).toHaveBeenCalledWith(
+      expect.objectContaining({ prev: existing, mode: 'rebuild' }),
+    );
+    const saved = saveRollingSummary.mock.calls[0][0];
+    expect(saved.status).toBe('current');
+    expect(isSummaryUsable(saved)).toBe(true);
+  });
+
+  it('④ 重建保留窗口外状态：patch 不含的旧 constraint 仍在落库结果里', async () => {
+    const turns = fillerTurns(40);
+    const outOfWindowConstraint = {
+      type: 'source' as const, value: '只看《资本论》', scope: 'conversation' as const,
+      sourceMessageId: 'm-早已滑出窗口', status: 'active' as const,
+    };
+    const existing = summaryOf({
+      status: 'stale',
+      coveredThroughMessageId: turns[0].messageId,
+      state: { ...emptyState(), constraints: [outOfWindowConstraint] },
+    });
+
+    // 重建 patch 完全不提这条约束（模型压根看不到它的原文）——它必须靠 prev 基线活下来
+    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => {});
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      loadRollingSummary: async () => existing,
+      saveRollingSummary,
+      generate: async ({ evictedTurns }: { evictedTurns: ConversationTurn[] }) => ({
+        summarizerVersion: SUMMARIZER_VERSION,
+        coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
+      } satisfies SummaryPatch),
+    }));
+
+    expect(result).toBe('rebuilt');
+    expect(saveRollingSummary.mock.calls[0][0].state.constraints).toEqual([outOfWindowConstraint]);
+  });
+
+  it('⑤ stale 但窗口内没有待覆盖历史 → skipped（无原文可对齐，不空转重建）', async () => {
+    const turns = [turn('m1', 'user', 'hi'), turn('m2', 'assistant', '短回答')];
+    expect(trimRecentTurns(turns, TOKEN_BUDGET.recentMax)).toHaveLength(turns.length);
+
+    const generate = vi.fn();
+    const saveRollingSummary = vi.fn(async () => {});
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      loadRollingSummary: async () => summaryOf({ status: 'stale', coveredThroughMessageId: 'm0' }),
+      generate,
+      saveRollingSummary,
+    }));
+
+    expect(result).toBe('skipped');
+    expect(generate).not.toHaveBeenCalled();
+    expect(saveRollingSummary).not.toHaveBeenCalled();
   });
 });
 

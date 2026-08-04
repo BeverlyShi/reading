@@ -111,6 +111,11 @@ export interface RollingSummary {
   summarizerVersion: string;
   status: RollingSummaryStatus;
   coveredThroughMessageId: string;
+  /**
+   * 链式血统打点（FNV-1a：上一版 sourceHash + 本次挤出段），不是失效检测指纹——
+   * 摘要覆盖范围只增不减，早期原文迟早滑出加载窗口，任何「重算全量 hash 再比对」的
+   * 判据在长会话上必然误判。失效的唯一通道是 status='stale'（写侧编辑消息 / schema 降级）。
+   */
   sourceHash: string;
   state: RollingSummaryState;
 }

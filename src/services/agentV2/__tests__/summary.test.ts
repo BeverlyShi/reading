@@ -7,8 +7,7 @@ import {
   applySummaryPatch,
   assertSummaryPatch,
   SummaryPatchError,
-  computeSourceHash,
-  isSummaryStale,
+  computeChainedSourceHash,
   refValidatorFromTurns,
   updateRollingSummary,
   rebuildRollingSummary,
@@ -204,17 +203,30 @@ describe('applySummaryPatch', () => {
   });
 });
 
-describe('sourceHash / stale', () => {
+describe('computeChainedSourceHash', () => {
   it('确定性且对内容敏感', () => {
-    expect(computeSourceHash([turn('m1', 'a')])).toBe(computeSourceHash([turn('m1', 'a')]));
-    expect(computeSourceHash([turn('m1', 'a')])).not.toBe(computeSourceHash([turn('m1', 'b')]));
+    expect(computeChainedSourceHash(null, [turn('m1', 'a')]))
+      .toBe(computeChainedSourceHash(null, [turn('m1', 'a')]));
+    expect(computeChainedSourceHash(null, [turn('m1', 'a')]))
+      .not.toBe(computeChainedSourceHash(null, [turn('m1', 'b')]));
   });
-  it('内容变化 → stale', () => {
-    const covered = [turn('m1', 'a')];
-    const { summary } = applySummaryPatch({ prev: null, patch: basePatch(), conversationId: 'c1', sourceHash: computeSourceHash(covered),
-      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid });
-    expect(isSummaryStale(summary, covered)).toBe(false);
-    expect(isSummaryStale(summary, [turn('m1', 'edited')])).toBe(true);
+
+  it('prevHash=null 与空串等价（空串折入是 FNV 恒等操作 → 老库全量 hash 可直接当链种子）', () => {
+    const turns = [turn('m1', 'a'), turn('m2', 'b')];
+    expect(computeChainedSourceHash(null, turns)).toBe(computeChainedSourceHash('', turns));
+  });
+
+  it('接链：不同前序 hash 得到不同结果（血统可区分）', () => {
+    const seg = [turn('m3', 'c')];
+    expect(computeChainedSourceHash('abc', seg)).not.toBe(computeChainedSourceHash('def', seg));
+    expect(computeChainedSourceHash('abc', seg)).not.toBe(computeChainedSourceHash(null, seg));
+  });
+
+  it('链式 ≠ 全量重算：分两段接链与一次性折入全量不同（覆盖范围不再靠 hash 比对）', () => {
+    const a = [turn('m1', 'a')];
+    const b = [turn('m2', 'b')];
+    const chained = computeChainedSourceHash(computeChainedSourceHash(null, a), b);
+    expect(chained).not.toBe(computeChainedSourceHash(null, [...a, ...b]));
   });
 });
 
@@ -226,7 +238,7 @@ describe('updateRollingSummary（注入生成器）', () => {
       generate: async () => basePatch({ setActiveGoal: { text: '目标', sourceMessageId: 'm1' } }),
     });
     expect(summary.state.activeGoal?.text).toBe('目标');
-    expect(summary.sourceHash).toBe(computeSourceHash(covered));
+    expect(summary.sourceHash).toBe(computeChainedSourceHash(null, covered));
   });
 
   it('coveredThroughMessageId 取挤出段末条（模型输出不采信）', async () => {
@@ -258,10 +270,49 @@ describe('updateRollingSummary（注入生成器）', () => {
     })).rejects.toThrow('model down');
   });
 
-  it('rebuild 从零重建（prev=null）', async () => {
+  it('sourceHash 在上一版 hash 上接链（只折入本次挤出段，不重算全量）', async () => {
+    const prevSummary: RollingSummary = {
+      conversationId: 'c1', version: 1, schemaVersion: SUMMARY_SCHEMA_VERSION,
+      summarizerVersion: SUMMARIZER_VERSION, status: 'current',
+      coveredThroughMessageId: 'm0', sourceHash: 'seed-hash',
+      state: { userProvidedContext: [], constraints: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [] },
+    };
+    const evicted = [turn('m1', 'hi')];
+    const { summary } = await updateRollingSummary({
+      conversationId: 'c1', prev: prevSummary, evictedTurns: evicted, coveredTurns: evicted,
+      generate: async () => basePatch(),
+    });
+    expect(summary.sourceHash).toBe(computeChainedSourceHash('seed-hash', evicted));
+  });
+});
+
+describe('rebuildRollingSummary（保状态重建）', () => {
+  it('prev 透传给生成器、mode=rebuild，hash 在当前窗口重锚', async () => {
     const covered = [turn('m1', 'x')];
+    const prevSummary: RollingSummary = {
+      conversationId: 'c1', version: 4, schemaVersion: SUMMARY_SCHEMA_VERSION,
+      summarizerVersion: SUMMARIZER_VERSION, status: 'stale',
+      coveredThroughMessageId: 'm0', sourceHash: 'old',
+      state: { userProvidedContext: [], constraints: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [] },
+    };
+    const generate = vi.fn(async () => basePatch());
     const { summary } = await rebuildRollingSummary({
-      conversationId: 'c1', coveredTurns: covered,
+      conversationId: 'c1', prev: prevSummary, coveredTurns: covered, generate,
+    });
+    expect(generate).toHaveBeenCalledWith(
+      expect.objectContaining({ prev: prevSummary, evictedTurns: covered, mode: 'rebuild' }),
+    );
+    // 保状态重建：在旧摘要基础上续版本，不是从 1 重新开始
+    expect(summary.version).toBe(5);
+    expect(summary.status).toBe('current');
+    expect(summary.sourceHash).toBe(computeChainedSourceHash(null, covered));
+  });
+
+  it('prev=null（从未有过摘要）时行为等同从零重建', async () => {
+    const { summary } = await rebuildRollingSummary({
+      conversationId: 'c1', prev: null, coveredTurns: [turn('m1', 'x')],
       generate: async () => basePatch(),
     });
     expect(summary.version).toBe(1);

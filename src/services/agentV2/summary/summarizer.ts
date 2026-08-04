@@ -22,22 +22,36 @@ export function shouldTriggerSummary(recentTurns: ConversationTurn[]): boolean {
   return estimateConversationTokens(recentTurns) > TOKEN_BUDGET.summaryTrigger;
 }
 
-/** 确定性 sourceHash（FNV-1a over `id:content`），用于失效检测 */
-export function computeSourceHash(coveredTurns: ConversationTurn[]): string {
-  let h = 0x811c9dc5;
-  for (const t of coveredTurns) {
-    const s = `${t.messageId}:${t.content}\n`;
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 0x01000193);
-    }
+function foldFnv1a(h: number, s: string): number {
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
   }
-  return (h >>> 0).toString(16);
+  return h;
 }
 
-/** 已覆盖消息是否变化（编辑/删除）→ 摘要 stale */
-export function isSummaryStale(summary: RollingSummary, coveredTurns: ConversationTurn[]): boolean {
-  return summary.sourceHash !== computeSourceHash(coveredTurns);
+/**
+ * 链式 sourceHash（FNV-1a：先折入上一版 hash，再折入本次挤出段的 `id:content`）。
+ *
+ * 语义是「血统打点」而非失效检测：摘要的覆盖范围随会话增长只增不减，早期已被覆盖的原文
+ * 迟早滑出加载窗口，拿当前窗口重算全量 hash 去比对必然对不上——这正是长会话必然误判
+ * stale、每轮退化成全量重建丢记忆的根因。失效判定已收归 status='stale' 单一通道
+ * （写侧编辑消息 / schema 降级），hash 只用来标记「这一版摘要是沿哪条链累积出来的」。
+ *
+ * prevHash=null 时与旧的全量 computeSourceHash(turns) 逐位相同——空串折入是 FNV 恒等
+ * 操作。老库旧行的全量 hash 因此可以直接当链种子：平滑接链、零迁移，不升
+ * SUMMARY_SCHEMA_VERSION。（research/actionId.ts 注释提到的「computeSourceHash 同款
+ * FNV-1a」指的就是这里的折叠算法。）
+ */
+export function computeChainedSourceHash(
+  prevHash: string | null,
+  evictedTurns: ConversationTurn[],
+): string {
+  let h = foldFnv1a(0x811c9dc5, prevHash ?? '');
+  for (const t of evictedTurns) {
+    h = foldFnv1a(h, `${t.messageId}:${t.content}\n`);
+  }
+  return (h >>> 0).toString(16);
 }
 
 /**
@@ -58,23 +72,41 @@ export function refValidatorFromTurns(turns: ConversationTurn[]): (ref: string) 
   return ref => ids.has(extractMessageId(ref));
 }
 
-/** 注入式模型调用：给定提示，返回解析后的 SummaryPatch 候选（未校验外形） */
+/**
+ * 注入式模型调用：给定提示，返回解析后的 SummaryPatch 候选（未校验外形）。
+ * mode 区分增量与重建：重建时 prev 仍是既有摘要（保状态重建），但给定消息是「重新对齐的
+ * 整段历史」而非新挤出的一段，提示词需要额外要求模型修正冲突项、保留无关项。
+ */
 export type SummaryPatchGenerator = (input: {
   prev: RollingSummary | null;
   evictedTurns: ConversationTurn[];
+  mode?: 'update' | 'rebuild';
 }) => Promise<unknown>;
 
-function buildPrompt(prev: RollingSummary | null, evictedTurns: ConversationTurn[]): string {
+function buildPrompt(
+  prev: RollingSummary | null,
+  evictedTurns: ConversationTurn[],
+  mode: 'update' | 'rebuild' = 'update',
+): string {
   const prevJson = prev ? JSON.stringify(prev.state) : '{}';
   const msgs = evictedTurns
     .map(t => `[${t.messageId}] ${t.role}: ${t.content}`)
     .join('\n');
+  // 重建（消息被编辑/删除后重新对齐）不是「从零重写」：旧摘要里还有大量来自更早历史、
+  // 本次给不到原文的条目，抹掉它们就是丢记忆——只让模型修正与给定消息冲突的部分。
+  const rebuildNote = mode === 'rebuild'
+    ? [
+      '本次为「重建」：旧摘要状态中与下列消息冲突的条目，用 supersedeConstraintSourceIds'
+      + ' 作废、用 addCorrections 记录纠正；与下列消息无关的条目（来自更早历史）一律原样保留，不要试图删除或重写。',
+    ]
+    : [];
   return [
     '你是对话状态摘要器。基于「旧摘要状态」与「移出的已完成对话轮」，输出严格 JSON 的 SummaryPatch。',
     '只记录：当前目标、用户约束/确认决定/纠正、长距离指代、未完成问题、旧回答摘要及其 E/W ID。',
     '不要输出证据原文、工具结果、思考过程。所有 ref 必须来自给定消息的真实 messageId，禁止编造 ID；',
     '直接写消息 id 本身即可（如 upsertReferents[].targetRef 填给定消息前 [] 里的那串 id）。',
     `summarizerVersion 固定为 "${SUMMARIZER_VERSION}"，coveredThroughMessageId 取移出消息中最后一条的 id。`,
+    ...rebuildNote,
     '',
     `旧摘要状态：${prevJson}`,
     '移出的对话轮：',
@@ -84,8 +116,8 @@ function buildPrompt(prev: RollingSummary | null, evictedTurns: ConversationTurn
 
 /** 默认生成器：走 flash（thinking=false, json）。apiKey 由调用方经 opts 传入或 keychain 解析 */
 export function createDefaultGenerator(apiKey?: string): SummaryPatchGenerator {
-  return async ({ prev, evictedTurns }) => {
-    const messages: LlmMessage[] = [{ role: 'user', content: buildPrompt(prev, evictedTurns) }];
+  return async ({ prev, evictedTurns, mode }) => {
+    const messages: LlmMessage[] = [{ role: 'user', content: buildPrompt(prev, evictedTurns, mode) }];
     const result = await withLlmTrace('滚动摘要', messages, () => chatComplete(
       'summary',
       messages,
@@ -97,52 +129,95 @@ export function createDefaultGenerator(apiKey?: string): SummaryPatchGenerator {
   };
 }
 
+/** update / rebuild 的共同尾段：调模型 → 校验外形 → 用代码权威值应用 patch */
+async function generateAndApply(params: {
+  conversationId: string;
+  prev: RollingSummary | null;
+  /** 本次交给模型的消息段 */
+  turns: ConversationTurn[];
+  /** ref 真值校验域（可比 turns 更宽） */
+  refScope: ConversationTurn[];
+  sourceHash: string;
+  mode: 'update' | 'rebuild';
+  generate: SummaryPatchGenerator;
+}): Promise<ApplyPatchResult> {
+  // 空消息段没有任何可派生的覆盖游标——调用方应在此之前就跳过，走到这里说明接线出错。
+  // 用下标而非 Array.prototype.at：tsconfig 的 lib 目标尚未到 ES2022
+  const last: ConversationTurn | undefined = params.turns[params.turns.length - 1];
+  if (!last) {
+    throw new Error(`${params.mode}RollingSummary: evictedTurns 为空，无法派生 coveredThroughMessageId`);
+  }
+  const raw = await params.generate({
+    prev: params.prev,
+    evictedTurns: params.turns,
+    mode: params.mode,
+  });
+  assertSummaryPatch(raw);
+  const patch: SummaryPatch = raw;
+  return applySummaryPatch({
+    prev: params.prev,
+    patch,
+    conversationId: params.conversationId,
+    sourceHash: params.sourceHash,
+    coveredThroughMessageId: last.messageId,
+    summarizerVersion: SUMMARIZER_VERSION,
+    refValidator: refValidatorFromTurns(params.refScope),
+  });
+}
+
 /**
  * 用移出的对话轮生成/更新摘要（不落库；持久化由调用方决定）。
- * coveredTurns = 本次摘要覆盖到的全部历史（用于 sourceHash 与 ref 校验）。
  * 失败（模型/解析/校验）时抛错，由调用方降级——绝不静默产出坏摘要。
  *
  * 覆盖游标以「本次挤出段末条」为权威值：这是代码能确定性推导的事实，模型输出只做打点。
+ * sourceHash 在上一版 hash 上接链（只折入本次挤出段），不再重算全量——见
+ * computeChainedSourceHash 的说明。
+ *
+ * coveredTurns 的语义已收窄：只服务 refValidatorFromTurns（判定模型给的 ref 是否是本次
+ * 加载窗口内的真实消息），不再参与 hash 计算。
  */
-export async function updateRollingSummary(params: {
+export function updateRollingSummary(params: {
   conversationId: string;
   prev: RollingSummary | null;
   evictedTurns: ConversationTurn[];
   coveredTurns: ConversationTurn[];
   generate: SummaryPatchGenerator;
 }): Promise<ApplyPatchResult> {
-  // 空挤出段没有任何可派生的覆盖游标——调用方应在此之前就跳过，走到这里说明接线出错。
-  // 用下标而非 Array.prototype.at：tsconfig 的 lib 目标尚未到 ES2022
-  const last: ConversationTurn | undefined = params.evictedTurns[params.evictedTurns.length - 1];
-  if (!last) {
-    throw new Error('updateRollingSummary: evictedTurns 为空，无法派生 coveredThroughMessageId');
-  }
-  const raw = await params.generate({ prev: params.prev, evictedTurns: params.evictedTurns });
-  assertSummaryPatch(raw);
-  const patch: SummaryPatch = raw;
-  const sourceHash = computeSourceHash(params.coveredTurns);
-  return applySummaryPatch({
-    prev: params.prev,
-    patch,
+  return generateAndApply({
     conversationId: params.conversationId,
-    sourceHash,
-    coveredThroughMessageId: last.messageId,
-    summarizerVersion: SUMMARIZER_VERSION,
-    refValidator: refValidatorFromTurns(params.coveredTurns),
+    prev: params.prev,
+    turns: params.evictedTurns,
+    refScope: params.coveredTurns,
+    sourceHash: computeChainedSourceHash(params.prev?.sourceHash ?? null, params.evictedTurns),
+    mode: 'update',
+    generate: params.generate,
   });
 }
 
-/** 从原始消息整体重建（prev=null）；用于 stale 后重建 */
+/**
+ * 保状态重建：消息被编辑/删除（status='stale'）后，拿当前窗口内的全部待覆盖历史重新对齐。
+ *
+ * prev 不是 null——重建的是「覆盖范围」，不是「记忆」：旧摘要里来自更早历史（已滑出窗口、
+ * 本次拿不到原文）的条目必须保留，模型只负责用 supersede/correction 修正与给定消息冲突
+ * 的部分（见 buildPrompt 的 rebuild 分支）。prev=null 式的从零重写等于每次编辑消息都
+ * 清空长期记忆。
+ *
+ * sourceHash 以 chain(null, coveredTurns) 在当前窗口处重锚：链在此断开并重新起头，
+ * 之后的增量再从这里接下去。
+ */
 export function rebuildRollingSummary(params: {
   conversationId: string;
+  prev: RollingSummary | null;
   coveredTurns: ConversationTurn[];
   generate: SummaryPatchGenerator;
 }): Promise<ApplyPatchResult> {
-  return updateRollingSummary({
+  return generateAndApply({
     conversationId: params.conversationId,
-    prev: null,
-    evictedTurns: params.coveredTurns,
-    coveredTurns: params.coveredTurns,
+    prev: params.prev,
+    turns: params.coveredTurns,
+    refScope: params.coveredTurns,
+    sourceHash: computeChainedSourceHash(null, params.coveredTurns),
+    mode: 'rebuild',
     generate: params.generate,
   });
 }
