@@ -20,6 +20,7 @@ import {
   estimateCharCount,
   isChapterTooShort,
   isTextHeadingLine,
+  isTextListItemLine,
   makeChapterChunkId,
 } from './chunkingService';
 import type { ChapterUnit } from './deepParse/chapterExtractor';
@@ -55,28 +56,33 @@ function protectDecimalPoints(text: string): string {
  * （如「是的。」）不能被吞并进上一节最后一句，否则下游按 sectionIndex 分组时会把
  * 新章节内容错误划进上一章节的 chunk，污染边界。短句宁可单独成句，交给后续
  * minChunkChars 层面的合并处理。
+ *
+ * C1：同样不得跨 structGroupIndex 合并——结构组（ol/ul/table/blockquote/pre）边界
+ * 与 sectionIndex 边界同等对待，避免组外短句被吞并进组内句子（或反之），污染结构组归属。
  */
-function mergeShortMatches<T extends { text: string; sectionIndex: number }>(
-  matches: T[],
-  concat: (prev: T, next: T) => T,
-): T[] {
+function mergeShortMatches<
+  T extends { text: string; sectionIndex: number; structGroupIndex?: number },
+>(matches: T[], concat: (prev: T, next: T) => T): T[] {
   if (matches.length === 0) return matches;
+
+  const sameGroup = (a: T, b: T) =>
+    a.sectionIndex === b.sectionIndex && a.structGroupIndex === b.structGroupIndex;
 
   const result: T[] = [];
   for (const m of matches) {
     const prev = result[result.length - 1];
-    if (m.text.length < MIN_SENTENCE_LEN && prev && prev.sectionIndex === m.sectionIndex) {
+    if (m.text.length < MIN_SENTENCE_LEN && prev && sameGroup(prev, m)) {
       result[result.length - 1] = concat(prev, m);
     } else {
       result.push(m);
     }
   }
 
-  // 开头连续短句：没有前一句可并，向后并入（同样要求同 sectionIndex）
+  // 开头连续短句：没有前一句可并，向后并入（同样要求同 sectionIndex / structGroupIndex）
   while (
     result.length > 1 &&
     result[0].text.length < MIN_SENTENCE_LEN &&
-    result[0].sectionIndex === result[1].sectionIndex
+    sameGroup(result[0], result[1])
   ) {
     const merged = concat(result[0], result[1]);
     result.splice(0, 2, merged);
@@ -95,11 +101,22 @@ interface DomMatch {
   text: string;
   /** 该句所属的分节序号（由标题边界元素递增得到） */
   sectionIndex: number;
+  /** C1：所属结构组序号（章内自增），不在任何结构组内时为 undefined */
+  structGroupIndex?: number;
+  /** C1：结构组内的条目序号（li/tr 每遇一个自增；blockquote/pre 恒 0） */
+  structItemIndex?: number;
 }
 
 // ── 分节边界探测（h1–h4）────────────────────────────────────────────────────
 
 const SECTION_HEADING_TAGS = ['h1', 'h2', 'h3', 'h4'];
+
+// ── C1 · 结构组边界探测（ol/ul/table/blockquote/pre）────────────────────────
+
+/** 结构组容器标签：只认顶层，已在某组内时遇到嵌套容器不新开组 */
+const STRUCT_GROUP_TAGS = new Set(['ol', 'ul', 'table', 'blockquote', 'pre']);
+/** 组内条目边界标签：每遇一个 structItemIndex 自增（blockquote/pre 无此类子标签，恒 0） */
+const STRUCT_ITEM_TAGS = new Set(['li', 'tr']);
 
 /**
  * 预扫描章节 DOM，判定哪些标题级别（h1–h4）应作为分节硬边界。
@@ -164,11 +181,35 @@ export function extractSentencesFromItem(
   const rawMatches: DomMatch[] = [];
   let currentSection = 0;
 
+  // C1：结构组状态——groupRootEl 非空时表示当前正处于某个顶层结构组内
+  let groupRootEl: Element | null = null;
+  let groupContainerTag: string | null = null;
+  let structGroupIndex = -1;    // 章内自增，尚未进组时为 -1（不写入句子）
+  let structItemIndex = 0;
+
   let node: Node | null;
   while ((node = walker.nextNode())) {
+    // TreeWalker 拿不到"离开容器"事件，每个节点先判定是否已经走出当前结构组
+    // （contains() 对文本节点同样有效，覆盖组后紧跟兄弟文本的场景）
+    if (groupRootEl && !groupRootEl.contains(node)) {
+      groupRootEl = null;
+      groupContainerTag = null;
+    }
+
     if (node.nodeType === Node.ELEMENT_NODE) {
-      const tag = (node as Element).tagName.toLowerCase();
+      const el = node as Element;
+      const tag = el.tagName.toLowerCase();
       if (boundaryLevels.has(tag)) currentSection++;
+
+      if (STRUCT_GROUP_TAGS.has(tag) && !groupRootEl) {
+        // 进入新顶层结构组（嵌套容器因 groupRootEl 已非空而被上面的判定跳过，不新开组）
+        groupRootEl = el;
+        groupContainerTag = tag;
+        structGroupIndex++;
+        structItemIndex = tag === 'blockquote' || tag === 'pre' ? 0 : -1;
+      } else if (groupRootEl && STRUCT_ITEM_TAGS.has(tag) && groupContainerTag !== 'blockquote' && groupContainerTag !== 'pre') {
+        structItemIndex++;
+      }
       continue;
     }
 
@@ -196,6 +237,8 @@ export function extractSentencesFromItem(
         endOffset: end,
         text: sentenceText,
         sectionIndex: currentSection,
+        structGroupIndex: groupRootEl ? structGroupIndex : undefined,
+        structItemIndex: groupRootEl ? structItemIndex : undefined,
       });
     }
   }
@@ -208,6 +251,8 @@ export function extractSentencesFromItem(
     endOffset: next.endOffset,
     text: prev.text + next.text,
     sectionIndex: prev.sectionIndex,
+    structGroupIndex: prev.structGroupIndex,
+    structItemIndex: prev.structItemIndex,
   }));
 
   const sentences: Sentence[] = [];
@@ -235,6 +280,8 @@ export function extractSentencesFromItem(
         chunkId: null,    // 由 buildParagraphChunks 回填
         seqInChunk: null, // 由 buildParagraphChunks 回填
         sectionIndex: m.sectionIndex,
+        structGroupIndex: m.structGroupIndex,
+        structItemIndex: m.structItemIndex,
       });
     } catch {
       // cfiFromRange 失败（跨节点边界等情况）→ 静默跳过
@@ -356,6 +403,7 @@ export async function annotateAllChapters(
           cfiStart: pc.cfiStart,
           cfiEnd: pc.cfiEnd,
           seq: pc.seq,
+          structGroupId: pc.structGroupId,
         })),
         sentences: annotatedSentences.map((s) => ({
           id: s.id,
@@ -454,6 +502,45 @@ interface TextMatch {
   text: string;
   /** 该句所属的分节序号（由标题行递增得到） */
   sectionIndex: number;
+  /** C1：所属结构组序号（章内自增），不在任何结构组内时为 undefined */
+  structGroupIndex?: number;
+  /** C1：结构组内的条目序号（组内每行一个，0-based） */
+  structItemIndex?: number;
+}
+
+/**
+ * C1 · 纯文本路径的列表分组：扫描一批行，把连续 ≥3 行命中 isTextListItemLine 的
+ * 区段标记为一个结构组（每行一个 structItemIndex，0-based）；不足 3 行的孤立命中
+ * 不成组（避免散文里孤立的 "1." 误判）。groupIndex 从 nextGroupIndex 开始章内自增，
+ * 返回值供调用方继续累计到下一个 segment。
+ */
+function computeTextListGroups(
+  lines: string[],
+  nextGroupIndex: number,
+): { groups: (number | undefined)[]; items: (number | undefined)[]; nextGroupIndex: number } {
+  const groups: (number | undefined)[] = new Array(lines.length).fill(undefined);
+  const items: (number | undefined)[] = new Array(lines.length).fill(undefined);
+  let groupIndex = nextGroupIndex;
+
+  let i = 0;
+  while (i < lines.length) {
+    if (!isTextListItemLine(lines[i])) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < lines.length && isTextListItemLine(lines[j])) j++;
+    if (j - i >= 3) {
+      for (let k = i; k < j; k++) {
+        groups[k] = groupIndex;
+        items[k] = k - i;
+      }
+      groupIndex++;
+    }
+    i = j;
+  }
+
+  return { groups, items, nextGroupIndex: groupIndex };
 }
 
 export function extractSentencesFromText(
@@ -475,6 +562,8 @@ export function extractSentencesFromText(
 
   // 分节边界跨 segment（page/para）持续累计，用标题行判定（白名单版 isTextHeadingLine）递增
   let currentSection = 0;
+  // C1：结构组序号同样跨 segment 持续累计，章内自增
+  let nextStructGroupIndex = 0;
 
   for (const { text: segText, ref } of segments) {
     const rawMatches: TextMatch[] = [];
@@ -482,7 +571,14 @@ export function extractSentencesFromText(
     // 断句正则不跨行匹配（字符类排除 \n\r），逐行处理不影响切句结果，
     // 只是额外在行粒度上判定标题行来维护 currentSection。
     const lines = segText.split(/\r?\n/);
-    for (const line of lines) {
+    const { groups: lineGroups, items: lineItems, nextGroupIndex } = computeTextListGroups(
+      lines,
+      nextStructGroupIndex,
+    );
+    nextStructGroupIndex = nextGroupIndex;
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       if (isTextHeadingLine(line)) currentSection++;
 
       const protectedLine = protectDecimalPoints(line);
@@ -494,7 +590,13 @@ export function extractSentencesFromText(
         // 从原始文本（未做占位替换）取子串，保留真实小数点
         const sentenceText = line.slice(start, end).trim();
         if (!sentenceText) continue;
-        rawMatches.push({ ref, text: sentenceText, sectionIndex: currentSection });
+        rawMatches.push({
+          ref,
+          text: sentenceText,
+          sectionIndex: currentSection,
+          structGroupIndex: lineGroups[i],
+          structItemIndex: lineItems[i],
+        });
       }
     }
 
@@ -503,6 +605,8 @@ export function extractSentencesFromText(
       ref: prev.ref,
       text: prev.text + next.text,
       sectionIndex: prev.sectionIndex,
+      structGroupIndex: prev.structGroupIndex,
+      structItemIndex: prev.structItemIndex,
     }));
 
     for (const m of merged) {
@@ -517,6 +621,8 @@ export function extractSentencesFromText(
         chunkId: null,
         seqInChunk: null,
         sectionIndex: m.sectionIndex,
+        structGroupIndex: m.structGroupIndex,
+        structItemIndex: m.structItemIndex,
       });
     }
   }
@@ -583,6 +689,7 @@ export async function annotateChapterUnits(
           cfiStart: pc.cfiStart,
           cfiEnd: pc.cfiEnd,
           seq: pc.seq,
+          structGroupId: pc.structGroupId,
         })),
         sentences: annotatedSentences.map((s) => ({
           id: s.id,

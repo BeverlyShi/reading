@@ -311,6 +311,7 @@ describe('run · 单跳快速路径', () => {
         cfiEnd: null,
         seq: 1,
         contextText: null,
+        structGroupId: null,
       },
       score: 1,
     };

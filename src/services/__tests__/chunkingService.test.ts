@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 /**
- * chunkingService.test.ts — BEV-377 第一步「分块修复」验收
+ * chunkingService.test.ts — BEV-377 第一步「分块修复」验收 + C1 结构感知切块验收
  *
  * 覆盖：
  * - resolveSectionHeadingLevels（sentenceExtractor）：标题级别边界判定的四种典型场景
  * - buildChunksFromSectionedSentences：硬边界切分 / 长度切分 / 尾块合并 / section 合并 / 无 sectionIndex 防御
  * - isTextHeadingLine 白名单：命中/不命中样例
  * - 不变量：句子归属唯一、seqInChunk 连续、chunk 文本拼接 == 句子文本拼接
+ * - C1：结构组（ol/ul/table/blockquote/pre）弹性上限 / 超长组按条目边界切分 / 组前预判 / 无结构信息回归
+ * - isTextListItemLine 白名单：命中/不命中样例
  */
 
 import { describe, it, expect } from 'vitest';
@@ -15,11 +17,19 @@ import {
   buildParagraphChunks,
   buildParagraphChunksFromText,
   isTextHeadingLine,
+  isTextListItemLine,
+  CHUNK_CONFIG,
 } from '../chunkingService';
 import { resolveSectionHeadingLevels } from '../sentenceExtractor';
 import type { Sentence } from '../../types/mindmap';
 
-function makeSentence(ordinal: number, text: string, sectionIndex?: number): Sentence {
+function makeSentence(
+  ordinal: number,
+  text: string,
+  sectionIndex?: number,
+  structGroupIndex?: number,
+  structItemIndex?: number,
+): Sentence {
   return {
     id: `s${ordinal}`,
     bookId: 'book1',
@@ -31,6 +41,8 @@ function makeSentence(ordinal: number, text: string, sectionIndex?: number): Sen
     chunkId: null,
     seqInChunk: null,
     sectionIndex,
+    structGroupIndex,
+    structItemIndex,
   };
 }
 
@@ -220,6 +232,82 @@ describe('buildChunksFromSectionedSentences', () => {
   });
 });
 
+describe('C1 · 结构组感知切分（buildChunksFromSectionedSentences）', () => {
+  it('结构组 ≤3000 字、横跨 1500 字长度边界 → 整组落单块，structGroupId 为 null', () => {
+    // 单个结构组（如 <ol>），2 个条目各 1000 字 = 2000 字，超过 maxChunkChars(1500)
+    // 但不超 maxStructChunkChars(3000)，弹性上限应吞下整组，落成一块。
+    const sentences = [
+      makeSentence(0, repeatChars('a', 1000), 0, 0, 0),
+      makeSentence(1, repeatChars('b', 1000), 0, 0, 1),
+    ];
+    const result = buildChunksFromSectionedSentences(sentences, 'book1', 'cc_book1_000');
+
+    expect(result.paragraphChunks).toHaveLength(1);
+    expect(result.paragraphChunks[0].charCount).toBe(2000);
+    expect(result.paragraphChunks[0].structGroupId).toBeNull();
+    assertChunkInvariants(sentences, result);
+  });
+
+  it('结构组 >3000 字 → 切在 structItemIndex 边界，产出的多块共享同一 structGroupId', () => {
+    // 4 个条目各 1000 字 = 4000 字，超过 maxStructChunkChars(3000)，必须切；
+    // 切点应落在条目边界（不把一条 li 切成两半）。
+    const sentences = [
+      makeSentence(0, repeatChars('a', 1000), 0, 0, 0),
+      makeSentence(1, repeatChars('b', 1000), 0, 0, 1),
+      makeSentence(2, repeatChars('c', 1000), 0, 0, 2),
+      makeSentence(3, repeatChars('d', 1000), 0, 0, 3),
+    ];
+    const result = buildChunksFromSectionedSentences(sentences, 'book1', 'cc_book1_000');
+
+    expect(result.paragraphChunks.length).toBeGreaterThanOrEqual(2);
+    // 每块字数都是 1000 的整数倍（切点落在条目边界，未把一条条目劈成两半）
+    for (const chunk of result.paragraphChunks) {
+      expect(chunk.charCount % 1000).toBe(0);
+    }
+    // 被切进多个 chunk 的结构组，各块共享同一非空 structGroupId
+    const groupIds = new Set(result.paragraphChunks.map((c) => c.structGroupId));
+    expect(groupIds.size).toBe(1);
+    expect([...groupIds][0]).toBe('cc_book1_000_g0');
+    assertChunkInvariants(sentences, result);
+  });
+
+  it('组前预判：batch 半满 + 组即将超限 → 先收块，而非把结构组也塞进当前 batch', () => {
+    // 前置散文 1000 字（非结构组），紧接一个 800 字的小结构组：
+    // 1000 + 800 = 1800 > maxChunkChars(1500) 且 800 ≤ maxStructChunkChars(3000)
+    // → 应先收掉前置散文块，让结构组从新块开头装起（而不是先超限再切）。
+    const sentences = [
+      makeSentence(0, repeatChars('p', 1000), 0),
+      makeSentence(1, repeatChars('x', 400), 0, 0, 0),
+      makeSentence(2, repeatChars('y', 400), 0, 0, 1),
+    ];
+    const result = buildChunksFromSectionedSentences(sentences, 'book1', 'cc_book1_000');
+
+    expect(result.paragraphChunks).toHaveLength(2);
+    expect(result.paragraphChunks[0].charCount).toBe(1000);
+    expect(result.paragraphChunks[0].text).toBe(repeatChars('p', 1000));
+    expect(result.paragraphChunks[1].charCount).toBe(800);
+    expect(result.paragraphChunks[1].structGroupId).toBeNull(); // 整组落单块
+    assertChunkInvariants(sentences, result);
+  });
+
+  it('无结构信息的句子 → 行为与现状完全一致（回归保护），structGroupId 恒 null', () => {
+    // 与既有「组内超 1500 字按长度边界切分」用例同款输入，验证 C1 改动未影响无结构信息路径
+    const sentences = [
+      makeSentence(0, repeatChars('a', 1000), 0),
+      makeSentence(1, repeatChars('b', 1000), 0),
+      makeSentence(2, repeatChars('c', 1000), 0),
+    ];
+    const result = buildChunksFromSectionedSentences(sentences, 'book1', 'cc_book1_000');
+
+    expect(result.paragraphChunks).toHaveLength(3);
+    for (const chunk of result.paragraphChunks) {
+      expect(chunk.charCount).toBeLessThanOrEqual(CHUNK_CONFIG.maxChunkChars);
+      expect(chunk.structGroupId).toBeNull();
+    }
+    assertChunkInvariants(sentences, result);
+  });
+});
+
 describe('buildParagraphChunks / buildParagraphChunksFromText 防御回退', () => {
   it('句子完全无 sectionIndex 时走 buildFallbackChunk（不做尾块合并）', () => {
     const doc = document.implementation.createHTMLDocument('t');
@@ -294,5 +382,24 @@ describe('isTextHeadingLine 白名单', () => {
 
   it.each(negatives)('不命中: %s', (line) => {
     expect(isTextHeadingLine(line)).toBe(false);
+  });
+});
+
+describe('C1 · isTextListItemLine 白名单', () => {
+  const positives = ['1. 准备材料', '1、背景', '1) 结论', '① 第一项', '- 条目一', '• 条目二', '* 条目三'];
+
+  const negatives = [
+    '2026年的销售', // 数字开头但非列表编号（无分隔符）
+    '-3.5度',       // 负号开头的普通陈述句，无空白
+    '他点了点头',
+    '1.准备',       // 数字编号无空白，属标题白名单而非列表条目
+  ];
+
+  it.each(positives)('命中: %s', (line) => {
+    expect(isTextListItemLine(line)).toBe(true);
+  });
+
+  it.each(negatives)('不命中: %s', (line) => {
+    expect(isTextListItemLine(line)).toBe(false);
   });
 });

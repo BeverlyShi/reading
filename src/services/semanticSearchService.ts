@@ -89,6 +89,7 @@ function rowToChunkRow(r: Record<string, unknown>): ChunkRow {
     cfiEnd: (r.cfi_end as string | null) ?? null,
     seq: (r.seq as number) ?? 0,
     contextText: (r.context_text as string | null) ?? null,
+    structGroupId: (r.struct_group_id as string | null) ?? null,
     chapterTitle: (r.chapter_title as string | null) ?? undefined,
     bookLang: (r.language as string | null) ?? undefined,
   };

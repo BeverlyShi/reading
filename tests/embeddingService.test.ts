@@ -41,6 +41,7 @@ function chunk(id: string, text: string, bookId = 'b1', contextText: string | nu
     text, charCount: text.length,
     cfiStart: null, cfiEnd: null, seq: 0,
     contextText,
+    structGroupId: null,
   };
 }
 
@@ -311,8 +312,9 @@ describe('findChunksMissingEmbedding', () => {
       { id: 'p1', book_id: 'b1', chapter_chunk_id: 'cc1', text: '正文', char_count: 2, cfi_start: null, cfi_end: null, seq: 0, context_text: '定位说明' },
     ]);
     const chunks = await findChunksMissingEmbedding('b1');
+    // C1：findChunksMissingEmbedding 的行映射新增 structGroupId（行未带 struct_group_id 时默认 null）
     expect(chunks).toEqual([
-      { id: 'p1', bookId: 'b1', chapterChunkId: 'cc1', text: '正文', charCount: 2, cfiStart: null, cfiEnd: null, seq: 0, contextText: '定位说明' },
+      { id: 'p1', bookId: 'b1', chapterChunkId: 'cc1', text: '正文', charCount: 2, cfiStart: null, cfiEnd: null, seq: 0, contextText: '定位说明', structGroupId: null },
     ]);
   });
 });

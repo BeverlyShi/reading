@@ -824,4 +824,42 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       UPDATE agent_research_sessions SET status = 'completed' WHERE status = 'complete';
     `,
   },
+  {
+    // v62: C1 结构感知切块——清单/表格/引用/代码块这类"切不得的整体"被切成多个 chunk 时，
+    // 用 struct_group_id 把它们标成同一「家族章」，交付层（deliveryContext.ts）按组把
+    // 兄弟块拼回去，而不是机械地只取前后各一段。
+    // 纯 ALTER ADD COLUMN（沿用 v57/v58/v59/v60 口径）：存量行 NULL 表示"无结构组信息"，
+    // 交付层按老逻辑（前后各一段）处理；存量书的结构组标记回填是后续单独任务，本迁移不做。
+    version: 62,
+    sql: `
+      ALTER TABLE paragraph_chunks ADD COLUMN struct_group_id TEXT;
+    `,
+  },
+  {
+    // v63: C3——注释语言跟书走（docs/C组需求-产品真实缺陷.md）。存量英文书的 context_text
+    // 是用旧的「一律中文」模板生成的，与正文语言不一致，"中文注释桥"是跨语检索的隐性
+    // 依赖（见 contextAnnotationService.ts 头注释）。置 NULL 触发自动重新生成：
+    // ensureBookIndexed / ensureBooksIndexed 的现成入口按「context_text IS NULL」补齐，
+    // annotateOneChapter 会用新的英文模板重新跑一遍，不需要新代码。
+    // 中文书不动：书名底噪由 v64（索引侧剥离）解决，不值得为它重花一遍 LLM 调用的钱。
+    // 副作用（预期成本）：用户下次进主题工作台会对全部英文书触发一轮 LLM 调用（全量
+    // 重注释 + 重嵌入），这是 C3 换取语言对齐的必要代价。
+    version: 63,
+    sql: `
+      UPDATE paragraph_chunks SET context_text = NULL
+       WHERE book_id IN (SELECT id FROM books WHERE language = 'en');
+    `,
+  },
+  {
+    // v63: C4——FTS 分词源清空重建（docs/C组需求-产品真实缺陷.md）。src-tauri/src/fts.rs
+    // 新增前缀剥离函数，lib.rs 的 backfill_chunk_fts / update_chunk_contexts_batch 两处
+    // 分词源改为先剥掉 context_text 开头的旧版「本段出自《书名》」前缀（章题保留）。
+    // 存量 chunk_fts 行是按旧分词逻辑（含书名 token）建的，清空后由幂等的
+    // backfillChunkFts → backfill_chunk_fts（缺行就补）在下次进主题工作台时按新剥离
+    // 逻辑全量重建——纯本地计算，零 AI 成本，不依赖 v63 的 LLM 重注释。
+    version: 64,
+    sql: `
+      DELETE FROM chunk_fts;
+    `,
+  },
 ];

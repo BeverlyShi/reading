@@ -24,10 +24,18 @@ export interface AiFetchOpts {
   retries?: number;
   /** 外部中止信号：abort 时立即停止并抛出 AbortError，不重试 */
   signal?: AbortSignal;
+  /**
+   * 超时是否计入重试，默认 true（保持原行为）。
+   * false = 超时即放弃，429/5xx/网络错仍照常重试——供「请求本身就重、重发一次大概率
+   * 还是超时」的批量后台链路使用（见 contextAnnotationService）。
+   */
+  retryOnTimeout?: boolean;
 }
 
 export async function aiFetch(url: string, init: RequestInit, opts: AiFetchOpts = {}): Promise<Response> {
-  const { timeoutMs = 60_000, retries = DEFAULT_RETRIES, signal: externalSignal } = opts;
+  const {
+    timeoutMs = 60_000, retries = DEFAULT_RETRIES, signal: externalSignal, retryOnTimeout = true,
+  } = opts;
   for (let attempt = 0; ; attempt++) {
     const ac = new AbortController();
     let timedOut = false;
@@ -56,7 +64,9 @@ export async function aiFetch(url: string, init: RequestInit, opts: AiFetchOpts 
       if (externalSignal?.aborted) {
         throw e;
       }
-      if (attempt < retries) {
+      // 超时且调用方声明「超时不重试」→ 直接放弃：同一个大 prompt 重发一次大概率还是
+      // 超时，只会把单条耗时翻成 N 倍、prompt token 白烧 N 遍。429/5xx/网络错不受影响。
+      if (attempt < retries && !(timedOut && !retryOnTimeout)) {
         await sleep(backoffMs(attempt));
         continue;
       }

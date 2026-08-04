@@ -6,9 +6,12 @@
  * + seq 查 paragraph_chunks）留在调用方（deliveryContext.ts 是 Tauri 适配器；评测侧
  * 走 Node 适配器）。
  *
- * 已知缺陷（BEV-368 方案 D 遗留的 C2，本阶段只标注不修）：
- * - 跨命中不去重：相邻两个命中会让同一段正文在交付文本里出现两次；
- * - 无全局预算：只有每命中 maxChars 的截断上限，没有跨候选的总字数预算。
+ * 原「已知缺陷」（BEV-368 方案 D 遗留的 C2）已在**适配器层**修复，本模块保持纯装配不变：
+ * - 跨命中去重：deliveryContext.ts 用 turnState.deliveredChunkIds 过滤已交付块后才喂进来，
+ *   故本模块拿到的 neighborTexts 天然不含重复段；
+ * - 全局预算：deliveryContext.ts 按 TOTAL_DELIVERY_BUDGET_CHARS 累计裁定，超预算的候选
+ *   压根不会调用本模块。
+ * 两者都依赖「谁调用谁负责」，本模块仍只认 maxChars 这一个单块截断上限。
  */
 
 /** 邻块要取的 seq 号：当前命中 chunk 的前一个与后一个。 */
