@@ -6,6 +6,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   applySummaryPatch,
   assertSummaryPatch,
+  buildPrompt,
   SummaryPatchError,
   computeChainedSourceHash,
   refValidatorFromTurns,
@@ -200,6 +201,61 @@ describe('applySummaryPatch', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+/**
+ * A3-a：提示词是这条链上最容易悄悄退化的环节（改了 protocol 却忘了改提示词，模型照着
+ * 过时 schema 产出，元素级校验把它整条拒收，表面上「摘要一直是空的」却没人报错）。
+ * 这里把「schema 字段名逐一出现」钉死成用例。
+ */
+describe('buildPrompt（A3-a：内联 schema + few-shot）', () => {
+  const evicted = [turn('m1', '我在读《置身事内》'), turn('m2', '书里分了三类')];
+
+  it('含 SummaryPatch 全部字段名（与 protocol/context.ts 两处同步的守卫）', () => {
+    const prompt = buildPrompt(null, evicted);
+    for (const field of [
+      'summarizerVersion', 'coveredThroughMessageId', 'setActiveGoal', 'addUserProvidedContext',
+      'addConstraints', 'supersedeConstraintSourceIds', 'addDecisions', 'upsertReferents',
+      'addPriorAnswers', 'upsertOpenThreads', 'addCorrections', 'setPendingDecisionRef',
+    ]) {
+      expect(prompt).toContain(field);
+    }
+    // 元素字段与枚举字面量同样要在提示词里出现，否则模型只能猜
+    for (const token of [
+      'relatedRefs', 'evidenceIds', 'limitations', 'lastMentionMessageId', 'supersededRef',
+      '"source"', '"conversation"', '"active"', '"abandoned"',
+    ]) {
+      expect(prompt).toContain(token);
+    }
+  });
+
+  it('含 few-shot 示例（两轮对话 → 最小 patch）', () => {
+    const prompt = buildPrompt(null, evicted);
+    expect(prompt).toContain('示例');
+    expect(prompt).toContain('[msg-a1] user:');
+    expect(prompt).toContain('"setActiveGoal"');
+    expect(prompt).toContain('"upsertReferents"');
+  });
+
+  it('不含已废弃的「E/W ID」术语（那是作答层证据编号，摘要层要的是来源消息 id）', () => {
+    expect(buildPrompt(null, evicted)).not.toContain('E/W');
+    expect(buildPrompt(null, evicted, 'rebuild')).not.toContain('E/W');
+  });
+
+  it('带上旧摘要状态与移出对话轮原文；rebuild 模式额外给保留旧条目的指令', () => {
+    const prev: RollingSummary = {
+      conversationId: 'c1', version: 1, schemaVersion: SUMMARY_SCHEMA_VERSION,
+      summarizerVersion: SUMMARIZER_VERSION, status: 'current',
+      coveredThroughMessageId: 'm0', sourceHash: 'h',
+      state: { userProvidedContext: [], constraints: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [], activeGoal: { text: '梳理融资渠道', sourceMessageId: 'm0' } },
+    };
+    const update = buildPrompt(prev, evicted);
+    expect(update).toContain('梳理融资渠道');
+    expect(update).toContain('[m1] user: 我在读《置身事内》');
+    expect(update).not.toContain('本次为「重建」');
+    expect(buildPrompt(prev, evicted, 'rebuild')).toContain('本次为「重建」');
   });
 });
 

@@ -83,7 +83,55 @@ export type SummaryPatchGenerator = (input: {
   mode?: 'update' | 'rebuild';
 }) => Promise<unknown>;
 
-function buildPrompt(
+/**
+ * SummaryPatch 的完整 schema 文本（A3-a）。
+ *
+ * **两处同步**：本常量与 protocol/context.ts 的 SummaryPatch / SummaryConstraint /
+ * SummaryDecision / SummaryReferent / SummaryPriorAnswer / SummaryOpenThread /
+ * SummaryCorrection 字段逐一对应，改一边必须改另一边——否则模型照着过时的 schema 产出，
+ * 新字段永远为空、废字段被 patch.ts 的元素级校验（sanitizeSummaryPatch）整条拒收。
+ *
+ * 之所以要把 schema 写进提示词：旧提示词只用一句自然语言描述该记什么，模型得靠猜字段名，
+ * 缺必填、枚举写成中文是常态；元素级校验上线后这些都会被拒收，命中率直接反映在遥测里。
+ */
+const SUMMARY_PATCH_SCHEMA = `SummaryPatch 字段（全部可选，除 summarizerVersion / coveredThroughMessageId 外没有的就不要给）：
+- summarizerVersion: string（固定值，见下）
+- coveredThroughMessageId: string（本次移出消息中最后一条的 id）
+- setActiveGoal: { text: string, sourceMessageId: string } | null（null 表示清空当前目标）
+- addUserProvidedContext: [{ text: string, sourceMessageId: string }]
+- addConstraints: [{ type: "source"|"scope"|"time"|"format"|"language"|"depth", value: string,
+    scope: "turn"|"conversation", sourceMessageId: string, status: "active"|"superseded" }]
+- supersedeConstraintSourceIds: [string]（按 sourceMessageId 作废既有约束）
+- addDecisions: [{ text: string, sourceMessageId: string, relatedRefs: [string] }]
+- upsertReferents: [{ expression: string, targetRef: string, label: string, lastMentionMessageId: string }]
+- addPriorAnswers: [{ messageRef: string, summary: string, evidenceIds: [string], limitations: [string] }]
+- upsertOpenThreads: [{ text: string, sourceMessageId: string, status: "open"|"resolved"|"abandoned" }]
+- addCorrections: [{ sourceMessageId: string, supersededRef: string, correction: string }]
+- setPendingDecisionRef: string | null
+枚举值必须逐字使用上面的英文字面量，不要翻译；数组字段的每个元素都必须填齐全部字段，
+缺字段的元素会被整条丢弃。`;
+
+/**
+ * few-shot 示例（A3-a）：两轮对话 → 最小可用 patch。
+ * 只演示最常见的三类产出（目标 / 约束 / 指代），刻意不铺满全部字段——示例越长模型越
+ * 倾向于照抄形状硬凑内容，产出一堆编造的 ref。
+ */
+const SUMMARY_PATCH_EXAMPLE = `示例——
+移出的对话轮：
+[msg-a1] user: 我在读《置身事内》，帮我梳理地方政府的融资渠道，只用书里的内容
+[msg-a2] assistant: 书中把融资渠道分为土地财政、城投平台债与专项债三类……
+应输出：
+{"summarizerVersion":"<固定值>","coveredThroughMessageId":"msg-a2",
+ "setActiveGoal":{"text":"梳理地方政府的融资渠道","sourceMessageId":"msg-a1"},
+ "addConstraints":[{"type":"source","value":"只用书内内容，不检索网络","scope":"conversation",
+   "sourceMessageId":"msg-a1","status":"active"}],
+ "upsertReferents":[{"expression":"这三类","targetRef":"msg-a2",
+   "label":"土地财政/城投平台债/专项债","lastMentionMessageId":"msg-a2"}]}`;
+
+/**
+ * 生成提示词（A3-a 起导出，供单测直接断言内容——提示词是这条链上最容易悄悄退化的环节）。
+ */
+export function buildPrompt(
   prev: RollingSummary | null,
   evictedTurns: ConversationTurn[],
   mode: 'update' | 'rebuild' = 'update',
@@ -102,11 +150,15 @@ function buildPrompt(
     : [];
   return [
     '你是对话状态摘要器。基于「旧摘要状态」与「移出的已完成对话轮」，输出严格 JSON 的 SummaryPatch。',
-    '只记录：当前目标、用户约束/确认决定/纠正、长距离指代、未完成问题、旧回答摘要及其 E/W ID。',
+    '只记录：当前目标、用户约束/确认决定/纠正、长距离指代、未完成问题、旧回答摘要及其来源消息 id。',
     '不要输出证据原文、工具结果、思考过程。所有 ref 必须来自给定消息的真实 messageId，禁止编造 ID；',
     '直接写消息 id 本身即可（如 upsertReferents[].targetRef 填给定消息前 [] 里的那串 id）。',
     `summarizerVersion 固定为 "${SUMMARIZER_VERSION}"，coveredThroughMessageId 取移出消息中最后一条的 id。`,
     ...rebuildNote,
+    '',
+    SUMMARY_PATCH_SCHEMA,
+    '',
+    SUMMARY_PATCH_EXAMPLE,
     '',
     `旧摘要状态：${prevJson}`,
     '移出的对话轮：',
@@ -154,6 +206,8 @@ async function generateAndApply(params: {
   });
   assertSummaryPatch(raw);
   const patch: SummaryPatch = raw;
+  // 元素级校验（sanitizeSummaryPatch）不在这里显式调一次：它已内联在 applySummaryPatch 里，
+  // 保证任何调用点都过同一道门，拒收计数也和 ref 拒收出自同一次应用（见 patch.ts 头注释）。
   return applySummaryPatch({
     prev: params.prev,
     patch,
