@@ -263,7 +263,7 @@ describe('coverage bootstrap · 整本书三层确定性阶梯', () => {
     expect(output.contextText).toContain('Praise for the Book');
     expect(output.contextText).toContain('Bibliography');
     expect(output.contextText).toContain('综合概括');
-    expect(output.contextText).toContain('search_books 补做定向检索');
+    expect(output.contextText).toContain('至多 1-2 轮并发检索（预算仅 4 次）');
     // 指引必须排在目录之前：enforceCallBudget 超预算时从头部截断固定长度，30 章规模的
     // 骨架候选常把预算压到地板值，指引若排在目录之后会被整体裁没（宁可牺牲目录尾部）。
     expect(output.contextText.indexOf('综合概括')).toBeLessThan(output.contextText.indexOf('目录：'));

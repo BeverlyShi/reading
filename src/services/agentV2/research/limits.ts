@@ -24,6 +24,17 @@ export const DEFAULT_RESEARCH_BUDGET: ResearchBudget = {
   readCalls: 6,
 };
 
+/**
+ * 延迟优化第二轮：coverage 任务的检索预算硬闸（BEV-368 骨架已覆盖结构信息后的追加约束）。
+ * 实测概览题骨架注入后模型仍把 12 次预算烧光（8-9 轮、~60s 白耗），故 coverage 任务收紧到
+ * 5 次——含 bootstrap 消耗的 1 次（loopDriver.ts run() 的 coverage 首轮空 query 检索），
+ * 模型自主补搜至多 4 次。这个数字同时是 loopDriver.ts run() 建会话时写入
+ * session.budgetLimits.searchCalls（toolExecutor 据此硬性拒绝超预算调用 + 向模型报告剩余
+ * 额度）与 loopGuard.ts 的 guard 侧独立上限（触发强制收口）的唯一真值，两处都从这里导入，
+ * 不各写一份数字。
+ */
+export const COVERAGE_SEARCH_CALLS_BUDGET = 5;
+
 /** 一批检索的并发上限。再高只会同时压向量库与联网供应商，换不来更快的收敛 */
 export const MAX_BATCH_CONCURRENCY = 3;
 

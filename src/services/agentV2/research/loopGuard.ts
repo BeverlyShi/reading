@@ -16,8 +16,9 @@
  * 计数器就清零，等于放过了本该在上一进程里就该收口的一次空转。
  */
 
-import type { ResearchBudgetState, SearchCandidateRecord } from '../protocol';
+import type { EvidenceGoal, ResearchBudgetState, SearchCandidateRecord } from '../protocol';
 import type { LoopGuard, LoopGuardVerdict } from './loopTypes';
+import { COVERAGE_SEARCH_CALLS_BUDGET } from './limits';
 
 export interface ResearchLoopLimits {
   /** 轮次上限（含种子轮 turn 0） */
@@ -32,20 +33,36 @@ export interface ResearchLoopLimits {
 }
 
 /**
- * 8 轮、12 次检索、6 次翻页、3 分钟墙钟。检索/翻页两维对齐 DEFAULT_RESEARCH_BUDGET
+ * 6 轮、12 次检索、6 次翻页、3 分钟墙钟。检索/翻页两维对齐 DEFAULT_RESEARCH_BUDGET
  * （research/limits.ts）；墙钟这一维**只在这里定义**——limits.ts 曾有个无人消费的
  * timeMs=120s 与此处的 180s 长期矛盾，已随 C1-b 删除，maxElapsedMs 是唯一生效口径。
  * maxTurns 按「单问题计划不该陪多问题计划跑满」的既有口径定；
- * maxTurns=8 比 v1 的 6 轮督导上限（已删除的 MAX_SUPERVISOR_ROUNDS）略宽，因为 v2 自由
- * 工具循环一轮可以是多个并行检索，不是 v1 那种「一轮=一次 Supervisor 决策」的单位。
+ * 实测第二轮：定义题/单一事实类问题常见 7-9 轮单 query 串行试探（66-90s 白耗），
+ * maxTurns 从 8 收紧到 6——v2 自由工具循环一轮可以是多个并行检索，6 轮仍比 v1 的
+ * 6 轮督导上限（已删除的 MAX_SUPERVISOR_ROUNDS）宽松（那是「一轮=一次 Supervisor
+ * 决策」的单位，这里一轮可并发多个检索）。
  */
 export const DEFAULT_LOOP_LIMITS: ResearchLoopLimits = {
-  maxTurns: 8,
+  maxTurns: 6,
   maxSearchCalls: 12,
   maxPageReads: 6,
   maxElapsedMs: 180_000,
   maxConsecutiveNoNewCandidateTurns: 2,
 };
+
+/**
+ * coverage 任务专用覆盖（延迟优化第二轮）：实测概览题骨架注入后模型仍把 12 次检索预算
+ * 烧光（8-9 轮、~60s 白耗）——骨架已覆盖结构信息，补搜必须限量，只覆盖 maxTurns/
+ * maxSearchCalls 两维，其余（翻页/墙钟/无进展判定）仍随 DEFAULT_LOOP_LIMITS 走。
+ * maxSearchCalls 复用 limits.ts 的 COVERAGE_SEARCH_CALLS_BUDGET（与 loopDriver.ts run()
+ * 建会话时写入 session.budgetLimits.searchCalls 同一个真值，见该常量注释）。
+ */
+const COVERAGE_MAX_TURNS = 5;
+
+function effectiveLimits(limits: ResearchLoopLimits, evidenceGoal: EvidenceGoal | undefined): ResearchLoopLimits {
+  if (evidenceGoal !== 'coverage') return limits;
+  return { ...limits, maxTurns: COVERAGE_MAX_TURNS, maxSearchCalls: COVERAGE_SEARCH_CALLS_BUDGET };
+}
 
 export interface LoopGuardDeps {
   /** 按 turn_index 聚合的新增候选数（persistence/registryAttemptStore.ts） */
@@ -85,10 +102,11 @@ async function noProgressExceeded(
 export function createLoopGuard(limits: ResearchLoopLimits, deps: LoopGuardDeps): LoopGuard {
   return {
     async check(stats): Promise<LoopGuardVerdict> {
-      const { researchSessionId, turnCount, budget } = stats;
-      const exceededDimension = budgetExceeded(limits, turnCount, budget);
+      const { researchSessionId, turnCount, budget, evidenceGoal } = stats;
+      const activeLimits = effectiveLimits(limits, evidenceGoal);
+      const exceededDimension = budgetExceeded(activeLimits, turnCount, budget);
       const dimension = exceededDimension
-        ?? (await noProgressExceeded(researchSessionId, turnCount, limits, deps) ? 'no_progress' : null);
+        ?? (await noProgressExceeded(researchSessionId, turnCount, activeLimits, deps) ? 'no_progress' : null);
       if (!dimension) return 'continue';
 
       const citable = await deps.citableCandidatesForSession(researchSessionId);

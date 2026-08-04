@@ -5,6 +5,7 @@
  * 依赖形状，共用类型放这里可避免两个实现文件产生循环 import。
  */
 import type {
+  EvidenceGoal,
   FrozenTask,
   ProbeDecision,
   ResearchBudgetState,
@@ -48,6 +49,12 @@ export interface LoopGuard {
     researchSessionId: string;
     turnCount: number;
     budget: ResearchBudgetState;
+    /**
+     * 延迟优化第二轮：coverage 任务的检索预算/轮次上限比默认更紧（见 loopGuard.ts
+     * effectiveLimits）。会话级别的 evidenceGoal，由调用方（loopDriver.mainLoop）从
+     * session.contract 里带出，guard 自己不反查 session。
+     */
+    evidenceGoal?: EvidenceGoal;
   }): LoopGuardVerdict | Promise<LoopGuardVerdict>;
 }
 

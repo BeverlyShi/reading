@@ -41,7 +41,7 @@ import {
 } from '../traceAdapter';
 import { estimateMessagesTokens, sliceByCodePoints } from '../tokens';
 import { MIN_VERIFIABLE_QUOTE_CHARS, normalizedLengthOf } from './quoteVerification';
-import { DEFAULT_RESEARCH_BUDGET } from './limits';
+import { COVERAGE_SEARCH_CALLS_BUDGET, DEFAULT_RESEARCH_BUDGET } from './limits';
 import { forcedClosureTools, researchPhaseTools } from './toolDefinitions';
 import { assembleMessages } from './loopMessages';
 import { callResearcherTurn } from './loopTurn';
@@ -333,6 +333,7 @@ async function mainLoop(
       researchSessionId,
       turnCount: budget.turnCount,
       budget,
+      evidenceGoal: session.contract.evidenceGoal,
     });
     if (typeof verdict === 'object' && 'blocked' in verdict) {
       await deps.registry.setSessionTermination(
@@ -441,13 +442,20 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
   if (contract !== initialContract) {
     await deps.repository.updateTaskContract(input.taskId, contract);
   }
+  // 延迟优化第二轮：coverage 任务的检索预算硬闸——骨架已覆盖结构信息，补搜必须限量
+  // （见 limits.ts COVERAGE_SEARCH_CALLS_BUDGET 注释）。这份 searchCalls 是 toolExecutor
+  // 硬性拒绝超预算调用、并向模型报告剩余额度的唯一真值；loopGuard.ts 的 guard 侧上限
+  // 独立配置一份同样的数字（不反查 session，见 loopGuard.ts 头注释），两处覆盖必须同步。
+  const searchCallsBudget = (contract.evidenceGoal ?? 'relevance') === 'coverage'
+    ? COVERAGE_SEARCH_CALLS_BUDGET
+    : DEFAULT_RESEARCH_BUDGET.searchCalls;
   await deps.registry.createResearchSessionV2({
     researchSessionId,
     taskId: input.taskId,
     conversationId: input.conversationId,
     contract,
     budgetLimits: {
-      searchCalls: DEFAULT_RESEARCH_BUDGET.searchCalls,
+      searchCalls: searchCallsBudget,
       pageReads: DEFAULT_RESEARCH_BUDGET.readCalls,
     },
   });

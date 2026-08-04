@@ -292,6 +292,9 @@ describe('run · 单跳快速路径', () => {
     expect(transcript.some(entry =>
       entry.kind === 'tool_result' && entry.turnIndex === 0 && entry.toolUseId === 'tu-coverage-bootstrap-1'
     )).toBe(true);
+    // 延迟优化第二轮：coverage 会话预算硬闸——searchCalls 从默认 12 收紧到 5（含 bootstrap 消耗的 1 次）
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.budgetLimits.searchCalls).toBe(5);
   });
 
   it('coverage 只在 Turn 0 bootstrap；Turn 1 非空 query 改走 relevance 且不重复目录', async () => {
@@ -388,6 +391,8 @@ describe('run · 单跳快速路径', () => {
     expect(searchBooksCalls).toEqual([{ query: 'q1', targetRefs: ['book:b1'] }]);
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.status).toBe('answer_pending');
+    // 延迟优化第二轮：非 coverage（relevance）会话不受 coverage 预算硬闸影响，searchCalls 仍是默认 12
+    expect(session?.budgetLimits.searchCalls).toBe(12);
   });
 });
 

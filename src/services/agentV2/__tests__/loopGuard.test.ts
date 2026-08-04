@@ -26,6 +26,7 @@ vi.mock('../persistence/agentDb', async (orig) => {
 
 import { registryStore } from '../persistence';
 import { createLoopGuard, DEFAULT_LOOP_LIMITS, type ResearchLoopLimits } from '../research/loopGuard';
+import { COVERAGE_SEARCH_CALLS_BUDGET } from '../research/limits';
 import type { ResearchBudgetState, SearchCandidateRecord } from '../protocol';
 
 function makeDb() {
@@ -178,6 +179,50 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
       budget: budget({ turnCount: DEFAULT_LOOP_LIMITS.maxTurns }),
     });
     expect(verdict).toMatchObject({ blocked: { reasonCode: 'no_usable_evidence' } });
+  });
+});
+
+describe('createLoopGuard · coverage 任务预算硬闸（延迟优化第二轮）', () => {
+  it('evidenceGoal=coverage：轮次上限收紧到 5，未到 DEFAULT_LOOP_LIMITS.maxTurns 就已 force_closure', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map([[0, 3]]),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID,
+      turnCount: 5,
+      budget: budget({ turnCount: 5 }),
+      evidenceGoal: 'coverage',
+    });
+    expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_turns' } });
+  });
+
+  it('evidenceGoal=coverage：检索预算上限收紧到 COVERAGE_SEARCH_CALLS_BUDGET（5），未到默认 12 就已 force_closure', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map([[0, 3]]),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID,
+      turnCount: 1,
+      budget: budget({ spentSearchCalls: COVERAGE_SEARCH_CALLS_BUDGET }),
+      evidenceGoal: 'coverage',
+    });
+    expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_search_calls' } });
+  });
+
+  it('evidenceGoal=relevance（或未传）：轮次/检索仍走 DEFAULT_LOOP_LIMITS，5 轮/5 次检索不触发', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map([[0, 3], [1, 1], [2, 1], [3, 1], [4, 1]]),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID,
+      turnCount: 5,
+      budget: budget({ turnCount: 5, spentSearchCalls: COVERAGE_SEARCH_CALLS_BUDGET }),
+      evidenceGoal: 'relevance',
+    });
+    expect(verdict).toBe('continue');
   });
 });
 
