@@ -4,6 +4,9 @@
 > 评审日期:2026-08-04
 > 评审方式:两个代码调查 agent 分别核对研究环与会话链路现状,评审人基于事实独立判断
 > 核心问题:五种机制(Transcript / Compaction / Working Note / Authoritative State / Handoff)是否有必要并存
+>
+> 2026-08-04 二次补充:并入独立代码巡检新发现——5.2 第 4 问题(长会话必然性误判 stale 与记忆丢失)、P0-2 验收项扩充、第四节第 5 条(研究环外围小问题四则)。同日另一会话并入第六节(transcript/evidence/attempt 六论断复核)。
+>
 > 2026-08-04 三次核实:三个代码调查 agent 对本文全部可核实论断逐条复核——**全部属实、无一已被修复**;修正四处定性/成本判断并补充新发现的相邻问题(第七节),文末新增实施计划(第八节)。**第八节的修复排序取代 6.2 与 5.4 的实施切分**(理由见 7.1)。
 
 ## 总评
@@ -81,13 +84,20 @@
 
 ## 四、其他核对与修正
 
-1. **"固定 20 条或 60 条"的表述不准确**:Probe 实际窗口是 min(20 条, ~2000 token) 两级裁剪(`conversationStore.ts:88-91` 默认 limit=20 + `trimRecentTurns` 按 `TOKEN_BUDGET.recentMax=2000` 裁剪),60 是摘要维护路径的加载窗口(`summary/maintenance.ts:42` `MAINTENANCE_LOAD_LIMIT`)。但方案指出的问题方向没错——那个 60 条窗口有真实缺陷:`coveredThroughMessageId` 滑出窗口后 stale 判定恒为 false(`maintenance.ts:106-110`),老会话编辑早期消息将无法通过 hash 路径发现。阶段二的"stale 全量重建状态机"应把这个盲区列为验收项。
+1. **"固定 20 条或 60 条"的表述不准确**:Probe 实际窗口是 min(20 条, ~2000 token) 两级裁剪(`conversationStore.ts:88-91` 默认 limit=20 + `trimRecentTurns` 按 `TOKEN_BUDGET.recentMax=2000` 裁剪),60 是摘要维护路径的加载窗口(`summary/maintenance.ts:42` `MAINTENANCE_LOAD_LIMIT`)。但方案指出的问题方向没错——那个 60 条窗口有真实缺陷:`coveredThroughMessageId` 滑出窗口后 stale 判定恒为 false(`maintenance.ts:106-110`),老会话编辑早期消息将无法通过 hash 路径发现。阶段二的"stale 全量重建状态机"应把这个盲区列为验收项。**(2026-08-04 补充:这只是 60 条窗口缺陷的一半——漏报侧。更严重的误报侧见 5.2 问题 4:窗口滑动导致长会话必然性误判 stale、每轮全量重建并永久丢弃累积记忆。)**
 
 2. **方案漏了一个相邻的正确性/隐私问题**:UI 的"删除对话"只清 V1 表(`aiChatStore.clearConversation` 只删 `ai_conversations`),`agent_messages` 和滚动摘要原样保留,用户以为删掉的记忆下一轮照常注入 Probe;而真正会连带清理的 `conversationStore.deleteConversation` 在生产代码里无调用方。这与方案 7.3"快照失效"同属一个主题,建议并入阶段二。
 
 3. **10.4 的拆分可以更省**:会话侧的 constraints/referents 终究也是模型从对话里抽取的(只是有 schema 与 ref 校验),叫 "Authoritative" 比研究侧(纯代码计数)名不副实。拆分的实质收益是"有界 + 可替换 + 校验",这不一定需要两条记录、两套失效状态机——先在现有 `RollingSummaryState` 内部做"精确区(有界、替换语义)/叙事区(有损)"的分区加校验,成本低得多,效果等价。
 
 4. **一处文档漂移**:`docs/architecture/agent-v2.md` 说研究模型"全部收敛到 flash",但 `models.ts` 现状 researcher 是 PRO 档(2026-08-03 撤销了降档)——这直接影响本方案的成本测算,建议同步。
+
+5. **(2026-08-04 补充)研究环/作答环外围小问题四则**——与长上下文主题无直接关系,但同一轮代码巡检发现,记录在此避免丢失(另注:`agent-v2.md` 状态机图的 repair 额度漂移已由 P2-8 文档纠偏修正,不再列入):
+
+   - **`DEFAULT_RESEARCH_BUDGET.timeMs = 120_000` 是死常量且语义矛盾**(`research/limits.ts:22`):注释自称"整轮研究的墙钟上限",但 v2 实际生效的墙钟是 `loopGuard.ts` 的 `maxElapsedMs = 180_000`,会话 `budgetLimits` 也只落 searchCalls/pageReads、不落 timeMs。两个"墙钟上限"数值还不一致(120s vs 180s)。建议删除或改注释指向 loopGuard。
+   - **systemForcedSubmit 可能被自家闸门打回模型**(`research/loopDriver.ts:196-215`):系统代提交的引文依据取 `candidate.snippet.slice(0, 200)`,候选 snippet 归一化后不足 16 字符时会撞 `quote_too_short`(`quoteVerification.ts` `MIN_VERIFIABLE_QUOTE_CHARS`)→ gate mechanical_fail → 又去调 repair 模型,违背 P0-1"模型不配合就不再花模型调用"的升级初衷;`slice(0,200)` 还可能切断 UTF-16 代理对。建议拼装时过滤掉过短候选、按码点截断。
+   - **`LoopGuardStats.lastTurnNewCandidates` 是死参数**(`loopDriver.ts:263/363` 认真维护并传入,`loopGuard.ts` `createLoopGuard` 完全不读,从持久化现算):且两套"新增候选"口径不一致——land 侧计数含复用旧候选,持久化侧只算新登记。建议删掉传参,免得后人以为它参与无进展判定。
+   - **toolExecutor 并发上限按批内位置判定**(`toolExecutor.ts:620/663` `i >= MAX_BATCH_CONCURRENCY`):一批调用里前面的即便全被闸门拒绝或是终态重放,也占用"并发"名额,第 4 个必吃 `concurrency_limit`——拒的是"位置"不是"实际并发"。影响轻微(模型下一轮可重发),但语义与拒绝文案("本轮并发检索数量已达上限")不符。
 
 ## 五、附:现有滚动摘要(会话 compaction)实现的专项评审
 
@@ -105,11 +115,18 @@
 
 **值得保留的**:结构化 state + 增量 patch(优于业界常见的"叙事摘要递归改写",信息不会逐轮失真);增量喂料的成本模型;代码接管元数据;故障降级不阻塞。分层思想和失效状态机不需要推翻。
 
-**三个真问题(互相放大)**:
+**四个真问题(互相放大)**:
 
 1. **Prompt 没有给输出 schema**。prompt 只说"输出严格 JSON 的 SummaryPatch",但十几个字段名和嵌套结构没写进 prompt,flash 模型靠猜命中 `addConstraints`/`upsertOpenThreads` 这类精确字段名;而下游校验只查"数组必须是数组",元素内部零校验——**字段名猜错就静默丢失,丢了也不知道**。prompt 里"旧回答摘要及其 E/W ID"这类未定义的内部术语模型也不可能可靠理解。
 2. **覆盖游标交给模型输出,代码原样采信**。`coveredThroughMessageId` 是失效检测与增量切分的锚点,代码明知正确值却让模型"抄一遍"。抄错成段内其他 id → 误判 stale、白做一次全量重建(自愈但浪费);输出不存在的 id → stale 检测永久失灵,且覆盖段与保留窗口之间出现**缺口或重叠**——方案 10.2/10.3 对此的批评成立,应列为修缮最高优先级(修法一行:游标由代码取值,忽略模型输出)。
 3. **入口不设防、中间不验货、出口不兜底**。挤出段原文逐字喂入且无截断(一篇粘贴长文即可让摘要调用自身 prompt 爆掉);constraints/priorAnswers 的来源 id 不做真值校验(只有 referents 校验);state 超限只裁三类字段,corrections 不去重、永不裁。
+4. **(2026-08-04 补充)长会话下窗口滑动导致必然性误判 stale → 每轮 prev=null 全量重建 → 累积记忆永久丢失**。这不需要模型犯任何错,是确定性发生的系统性路径:
+   - 增量更新时 `sourceHash` 对**当时全部 olderTurns**(60 条加载窗口内被挤出保留窗的旧段)计算(`updateRollingSummary` 的 `coveredTurns: olderTurns`);
+   - 会话每轮问答增长 2 条消息;总数超过 `MAINTENANCE_LOAD_LIMIT=60` 后,已覆盖段的最旧消息滑出加载窗口,而 `coveredThroughMessageId` 仍在窗口内;
+   - 此时 `coveredSegment = olderTurns.slice(0, idx+1)` 只是当年 hash 覆盖集的**真子集**,hash 必然对不上 → `isSummaryStale` 误判 stale(`maintenance.ts:112`);
+   - 走 `rebuildRollingSummary(prev: null)`(`summarizer.ts:125-138`)——**丢弃全部累积 state,只基于窗口内 ~40 条重建**;且窗口每轮都在滑,**此后每次维护都重演一次**。
+
+   净效果:约 30 轮问答之后,"长会话记忆"事实上已坏——每轮多付一次全量重建模型调用,早期会话级约束/决定/纠正(`deriveSessionConstraints` 的数据源)无声蒸发,且**不自愈**(rebuild 是 prev=null,丢的东西回不来)。`maintenance.ts:106-110` 只处理了游标**整个滑出**窗口的分支(idx<0,即第四节第 1 条的漏报盲区),恰恰漏掉"部分滑出、边界还在"这个长会话**常态路径**。P0-2 的链式 hash 恰好能顺带修掉它(失效检测不再回读历史窗口),但必须把这个失败模式写进验收项,否则修缮可能只对着"漏报"验收而放过"误报"。另外"rebuild 以 prev=null 起步"本身也应单列修缮——即便未来真需要重建,也不该把窗口外已归纳的状态直接扔掉。
 
 **一处语义别扭**:`upsertOpenThreads` 按 text 全文匹配做 upsert,模型两次措辞稍有不同就匹配不上,产生重复线程;自然语言全文不适合当主键。
 
@@ -127,7 +144,7 @@
 #### P0:正确性修复
 
 1. **覆盖游标收回代码**(约一行改动):`applySummaryPatch` 不再采信模型输出的 `coveredThroughMessageId`,由维护流程直接传入挤出段末条 id;`summarizerVersion` 同理。模型的这两个字段降级为"仅校验、不采信"(不一致时打点,作为摘要器质量信号)。验收:任意多次 compaction 后"覆盖段 + 保留窗口"对全量消息**无缺口、无重叠**(即方案 10.3 不变量)。
-2. **stale 检测摆脱 60 条窗口**:hash 改为**链式**——每次增量更新 `newHash = hash(prevHash + 本次挤出段)`,失效检测不再需要回读历史,60 条窗口盲区自然消失;"编辑消息写侧置 stale"通道保留为主路径。验收:老会话(>60 条)编辑早期消息 → stale → 停止注入 → 重建后恢复。
+2. **stale 检测摆脱 60 条窗口**:hash 改为**链式**——每次增量更新 `newHash = hash(prevHash + 本次挤出段)`,失效检测不再需要回读历史,60 条窗口盲区自然消失;"编辑消息写侧置 stale"通道保留为主路径。验收:老会话(>60 条)编辑早期消息 → stale → 停止注入 → 重建后恢复。**(2026-08-04 补充验收项,对应 5.2 问题 4 的误报侧:① >60 条的正常长会话、无任何编辑,连续多轮维护结果恒为 `updated` 而非 `rebuilt`,早期写入的会话级 constraints 在 state 中持续存在;② 即便未来触发合法重建,重建也不得以 prev=null 起步丢弃窗口外已归纳状态——重建范围之外的既有 state 需保留或显式迁移。)**
 3. **删除口径统一**(接线问题):UI"删除对话"改为调用已存在但无调用方的 `deleteConversation`(连带删 `agent_messages` + 滚动摘要)。验收:删除后重新提问,Probe 的 memory 块为空。
 
 #### P1:质量下限修复
