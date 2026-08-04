@@ -27,6 +27,13 @@ export interface AgentWorkflowContext {
   blocked?: AgentBlocked;
   /** BEV-376：v2 终端作答闸门——见 workflowActorShared.ts WorkflowActorInput 同名字段注释 */
   reviewBlockingCodes?: string[];
+  /**
+   * 延迟优化第五轮：审查-修复止损——记录"触发上一次修复"那次审查的 blocking 条数，供
+   * reviewing_answer 判断复审是否有净改善（未改善直接止损，不再烧一次修复+复审）。
+   * 只在状态机内部决策用，不进 WorkflowActorInput——actor 不需要它。首次审查（还未发生过
+   * 修复）时恒为 undefined，天然不触发止损。
+   */
+  lastReviewBlockingCount?: number;
 }
 
 export function actorInput(context: AgentWorkflowContext): WorkflowActorInput {

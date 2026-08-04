@@ -16,6 +16,9 @@
  * 正常研究轮不动。截断（finishReason='length'）走既有失败处理路径：submit_answer 参数解析
  * 失败触发 loopTurn.ts 的一次修复重试，再失败则 loopDriver.ts mainLoop 的 ProtocolValidationError
  * 分支在有 citable 候选时降级为 systemForcedSubmit（P0-1 既有兜底），不需要为此新增处理。
+ *
+ * 延迟优化第五轮：1500 仍不够紧——实测模型顶格写满 1500（~20s 解码），但收口产物只是给净室
+ * 成文的要点大纲，不是最终答案本身，800 足够容纳要点列表。截断兜底路径同上，未变。
  */
 
 import { chatComplete } from '../../llm/llmClient';
@@ -25,8 +28,8 @@ import type { ResearcherCallInput, ResearcherCallService } from '../services';
 /** 正常研究轮的默认 maxTokens——见文件头注释。 */
 export const RESEARCHER_CALL_MAX_TOKENS = 4000;
 
-/** 强制收口轮专用 maxTokens 硬帽——见文件头注释「延迟优化第三轮」。 */
-export const FORCED_CLOSURE_MAX_TOKENS = 1500;
+/** 强制收口轮专用 maxTokens 硬帽——见文件头注释「延迟优化第五轮」。 */
+export const FORCED_CLOSURE_MAX_TOKENS = 800;
 
 export interface CreateResearcherCallServiceOptions {
   /** 注入点：测试传桩不打网络，同 probeService/plannerService 的 CreateXxxServiceOptions 惯例 */

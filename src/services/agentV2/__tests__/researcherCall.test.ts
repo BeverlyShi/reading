@@ -35,11 +35,11 @@ describe('createResearcherCallService · 默认装配 maxTokens', () => {
       messages: [], tools: [], signal: new AbortController().signal, maxTokens: FORCED_CLOSURE_MAX_TOKENS,
     });
 
-    expect(FORCED_CLOSURE_MAX_TOKENS).toBe(1500);
+    expect(FORCED_CLOSURE_MAX_TOKENS).toBe(800);
     expect(chatComplete).toHaveBeenCalledWith(
       'researcher',
       expect.any(Array),
-      expect.objectContaining({ maxTokens: 1500 }),
+      expect.objectContaining({ maxTokens: 800 }),
     );
   });
 });
