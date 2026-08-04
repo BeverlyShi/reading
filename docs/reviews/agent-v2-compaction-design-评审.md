@@ -4,6 +4,7 @@
 > 评审日期:2026-08-04
 > 评审方式:两个代码调查 agent 分别核对研究环与会话链路现状,评审人基于事实独立判断
 > 核心问题:五种机制(Transcript / Compaction / Working Note / Authoritative State / Handoff)是否有必要并存
+> 2026-08-04 三次核实:三个代码调查 agent 对本文全部可核实论断逐条复核——**全部属实、无一已被修复**;修正四处定性/成本判断并补充新发现的相邻问题(第七节),文末新增实施计划(第八节)。**第八节的修复排序取代 6.2 与 5.4 的实施切分**(理由见 7.1)。
 
 ## 总评
 
@@ -193,6 +194,34 @@
 
 总体认同原审查结论:数据分层是对的,是候选复用关系、确定性 ID、最终文本预算三处不变量没守住——不是架构问题,是工程严谨性问题,与本评审对滚动摘要的结论同构。
 
+## 七、三次核实(2026-08-04):修正与新发现
+
+三个独立代码调查 agent 分别复核了第五节(滚动摘要 9 项)、第六节(研究环 6 论断)、第三/四节(外围问题与遥测现状)的全部论断:**逐条属实,无一已被代码修复**。遥测空白确认:`estimateTokens` 在 `research/` 目录零调用,组装侧对 prompt 总量零记录零断言;`withLlmTrace`/`traceAdapter` 基础设施完备,打点可直接复用不必新建。以下是需要修正的判断与新挖出的问题。
+
+### 7.1 四处修正(不推翻结论,但影响实施)
+
+1. **#1 与 #3 必须合并成一个改动**——两者都落在 `toolExecutor.ts` 的 `enforceTurnBudget` 及邻域(#3 要让它多算 contextText,#1 要让它对「恢复时批次变小」稳定),6.2 把它们排进两个批次会互相推翻。这是第八节重排批次的直接原因。
+2. **#2 完整版成本被低估**:`agent_search_candidates.action_id` 是单列 FK 指向 `agent_search_attempts(action_id)`;attempts 改复合主键后 SQLite 要求 FK 父列必须是 PK 或 UNIQUE,**candidates 表必须连带重建**(含 `UNIQUE(research_session_id, alias_ordinal)`、sessions FK、v57 后 ALTER 加的 `origin` 列)。当前 DB 版本 64,新迁移落 v65,范式可仿 `v36_v50.ts:433-438` 的整表重建。止血版没有这个包袱——「止血先行、完整版单独 PR」的理由更重了。
+3. **P1-4(5.2 问题 1)的后果定性反了**:非法 patch 元素不是「静默丢失」而是**静默写入**——`patch.ts:119-162` 把元素原样 push 进 state 落库(仅 referents 有拒绝路径),缺字段/非法值会污染 state 并流入 `deriveSessionConstraints`。修法不变,但校验方向是「拒收防污染」而非「防丢失」。
+4. **#4 的定性是两半**:JSON 解不开的坏行被 `safeParse` **静默丢弃**——丢 assistant 行才在 `registryRecovery.ts:75` 下游抛错;丢 tool_result 行则静默重跑该调用;**能 parse 但形状错的行完全无人拦截**,直接流进 `assembleMessages` 拼出畸形消息。优先级维持 P3,修法须覆盖三种情况。
+
+### 7.2 核实新挖出的相邻问题
+
+滚动摘要侧(已并入第八节对应批次):
+
+- **`status='stale'` 标记在维护路径是死代码**:`conversationStore.ts:61-68` 编辑消息时写 stale,但 `runMaintenance` 只用 hash 判据从不读它;该标记只让注入侧停用摘要,状态可能永久卡死。这恰是 P0-2a 漏报的现成补救通道,链式 hash 修复时应一并接上。→ 并入 A1
+- **`markSummaryFailed` 用 UPDATE,新会话首次失败是空操作**(`summaryStore.ts:128-131`),连续失败无持久化痕迹。→ 并入 A3
+- **P0-2a 的 `idx<0` 分支会重复摘要**:已覆盖消息连同 prev 再喂一次模型,去重靠文本比对,喂大 P2-7 的无界增长。链式 hash 自然消解。→ A1 验收项
+- 现有 `summaryMaintenance.test.ts:97` 的 stub 忽略 limit 参数,**60 条窗口场景零测试覆盖**——A1 须先修桩再写验收用例。
+- 小项记录:`applySummaryPatch` 恒写 `status:'current'`(四态实际三态);维护 `inFlight` 持续 skipped 无观测信号;`buildPrompt` 未导出、真实生成路径(prompt 措辞/parseJsonLoose/chatComplete 参数)是测试盲区。
+
+研究环侧:
+
+- `insertAttempt` 返回值被 8 个调用点全部忽略(`toolExecutor.ts` 4 处 + `readPage.ts` 4 处)——#2 止血版的具体清单。
+- contextText 实际比 6.1 #3 说的还能更高:预算是「加之前判」,最后一块可超出;短书全文分支(上限 6000 字符)完全不受预算门控。→ B1 修 #3 时一并收口。
+- systemForcedSubmit 的同款码元截断在 `fallbackSummaryV2.ts:85` / `answer/limits.ts:26` 各有一份。→ C1 一并修。
+- P0-3 补充:UI 侧键是 `conversationKey`(`book:xxx`),agent 侧是 `conversationId`,两者不同——接线前先确认映射。
+
 ## 结论
 
 方案的原则层(4.1~4.4、10.14 的边界表)是对的,值得留;实施层建议收敛为:
@@ -203,3 +232,60 @@
 - **阶段四**缩减为纯断言。
 
 五种机制作为词汇表保留,作为待建清单只剩两项——这样这份方案从"建一套体系"变成"修两条链",和它自己 10.11 节"避免为尚未出现的遗忘问题增加模型调用"的审慎精神才真正一致。
+
+## 八、实施计划(先做什么、后做什么、哪些并行)
+
+> 本节取代 5.4 的"实施切分"与 6.2 的三批排序,依据是三次核实的文件重叠分析。
+
+### 编排原则
+
+- **会话摘要链(`summary/` + summaryStore)与研究环(`research/` + registry*Store)文件零重叠 → 两条主线完全并行**,各开 worktree(`pnpm dev:branch`),各自走 `/ship`。
+- 每条主线内部按文件重叠串行:`patch.ts` 被 5 项修复共享、`toolExecutor.ts` 被 #1/#2/#3 共享,是各自主线的串行点。
+- 全部改动可落 vitest 单测(摘要模型已有打桩模式),worktree 内 `pnpm test` ≈ CI 预检。迁移类改动(B3)单独成 PR,最后做。
+
+### 第一波(三个 PR 并行,全是确定性正确性缺陷,立即开工)
+
+**PR-A1|摘要 P0 核心**(`maintenance.ts` / `summarizer.ts` / `patch.ts`;P0-1 与 P0-2 两侧共享同一个 `idx` 分支和 sourceHash 口径,不可拆):
+
+- P0-1 覆盖游标收回代码:`applySummaryPatch` 不采信模型的 `coveredThroughMessageId`(`patch.ts:173`),由维护流程传入挤出段末条 id(`maintenance.ts:104` 已算好);模型字段降级为仅校验打点。
+- P0-2 hash 改链式(`newHash = hash(prevHash + 本次挤出段)`),同时消掉漏报(2a)与误报(2b);「编辑消息写侧置 stale」接为主通道(顺手救活 7.2 的 stale 死代码)。
+- rebuild 不再以 `prev=null` 起步丢弃窗口外已归纳状态。
+- 验收:① 任意多次 compaction 后「覆盖段+保留窗口」无缺口无重叠;② >60 条正常长会话、无编辑,连续维护恒为 `updated` 而非 `rebuilt`,早期 constraints 持续存在;③ 老会话编辑早期消息 → stale → 停注入 → 重建恢复;④ `idx<0` 不再重复喂已覆盖段。先修 `summaryMaintenance.test.ts` 忽略 limit 的桩。
+
+**PR-B1|研究环止血批**(核心是 `toolExecutor.ts`,#1+#3 同函数必须同 PR;#4/#5/#6 顺手):
+
+- #3 `enforceTurnBudget` 计入 contextText,超限先弃/缩 contextText 再裁 snippet;短书全文分支与「加之前判」的超额一并收口。
+- #1 `buildTerminalReplayResult` 改用 `candidateByResultId`(已注入,零依赖变更)按 raw_result 顺序重建候选;两个部分重放漂移源(整批裁剪、同轮全文去重状态)同 PR 处理。
+- #5 `validation.ts:565` 附近加 toolUseId Set 唯一断言;#4 `loadTranscript` 逐条 `assertTranscriptEntry`,坏行记日志 fail closed(覆盖 7.1 第 4 条的三种情况);#6 `insertEvidenceV2` 改 `Promise<void>`。
+- 测试:`toolExecutor.test.ts` 补「复用+终态重放」组合用例(沿用 :369 的复用 setup 跑两次 executeSearchTurn);`crashMatrix.test.ts` 矩阵 2 变体(两条同 resultId)。
+
+**PR-A2|删除口径统一(P0-3)**(独立文件:`useChatPanel.ts` / `aiChatStore.ts` / `conversationStore.ts`,与 A1/B1 零重叠):
+
+- UI「删除对话」接通 `conversationStore.deleteConversation`(现零调用方),连删 `agent_messages` + 滚动摘要;先确认 conversationKey↔conversationId 映射。
+- 验收:删除后重新提问,Probe 的 memory 块为空。
+
+### 第二波(第一波各自合入后接续,仍并行)
+
+**PR-A3|摘要 P1/P2 + 遥测**(主战场 `patch.ts`,须在 A1 后):P1-4 prompt 内联 schema(导出 `buildPrompt` 补测试)+ 元素级校验拒收并计数;P1-5 ref 真值校验推广到全部字段;P1-6 挤出段截断分批;P2-7 trimState 补全上界 + 硬兜底;P2-8 openThreads 稳定 id;`markSummaryFailed` 改 UPSERT;摘要遥测(patch 字段命中数、元素拒收数、rebuilt/updated/skipped/failed 计数)接入现有 `traceAdapter`。
+
+**PR-B2|#2 止血版**(横切面大,单独 PR 免淹没 B1 的 diff):五个查询加 `research_session_id` 谓词(`candidateByResultId/candidateByAlias` 已有,照抄),掀动 `loopTypes.ts` + `appEntryV2Assembly.ts` + 5 个测试桩;`insertAttempt` 8 个调用点检查返回值,冲突抛错——静默串号变显式报错。
+
+**PR-C1|外围小件 + 阶段一遥测**(小文件散点,可与第二波并行):`assembleMessages` 组装后 prompt 总量打点(复用 `estimateTokens`,补 `estimateMessagesTokens`;不动 `loopMessages` 输出文本,别碰前缀稳定性用例),Probe 侧同样打点;删除死常量 `timeMs`(修 `loopGuard.ts:35` 过时注释);systemForcedSubmit 过滤 <16 字符候选 + 按码点截断(连带 `fallbackSummaryV2.ts:85` / `answer/limits.ts:26`);删除 `lastTurnNewCandidates` 死参数;`agent-v2.md` 模型档位纠偏(researcher/answerReviewer 实为 PRO);并发按位置判定(D)影响轻微,时间紧可砍。
+
+### 第三波(数据驱动 / 可选,不承诺)
+
+- **PR-B3|#2 完整版复合主键**:v65 迁移,attempts 复合 PK + candidates 表连带重建(7.1 第 2 条)。止血版已把静默串号变成显式报错——等真实报错出现再决定是否做。
+- **context overflow 提前收口维度**:forced_closure 闭环已存在可复用,但 `assembleMessages` 在 guard 之后的幂等闭包内,需前移且掀动 `loopTypes` 接口——**等 C1 遥测跑出真实分布再决定**。
+- **研究侧 projection(阶段三)**:封存,重启条件按 3.4(d) 写死。**Working Note**:不做。
+
+### 依赖与并行总览
+
+```
+第一波:  PR-A1 (摘要P0)   ∥   PR-B1 (#1+#3+#5+#4+#6)   ∥   PR-A2 (删除口径)
+              ↓                      ↓
+第二波:  PR-A3 (P1/P2+遥测) ∥   PR-B2 (#2止血)          ∥   PR-C1 (外围+遥测)
+                                     ↓
+第三波:  PR-B3 (#2迁移,可选)    [overflow 收口 / projection —— 遥测数据说了算]
+```
+
+每个 PR 独立 worktree、独立 `/ship`、CI 绿了才合。第一波三个 PR 修的全是确定性缺陷——长会话约 30 轮后记忆必坏(P0-2b)、崩溃重放丢候选(#1)、单轮预算 4 倍记账漏洞(#3)、删除对话隐私失效(P0-3)——收益最确定。
