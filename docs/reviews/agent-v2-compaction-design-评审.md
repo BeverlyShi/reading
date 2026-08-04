@@ -107,6 +107,30 @@
 
 再次印证总体结论:这套架构缺的是**工程严谨性**,不是**新的抽象层**。
 
+### 5.4 工程优化清单(按优先级)
+
+#### P0:正确性修复
+
+1. **覆盖游标收回代码**(约一行改动):`applySummaryPatch` 不再采信模型输出的 `coveredThroughMessageId`,由维护流程直接传入挤出段末条 id;`summarizerVersion` 同理。模型的这两个字段降级为"仅校验、不采信"(不一致时打点,作为摘要器质量信号)。验收:任意多次 compaction 后"覆盖段 + 保留窗口"对全量消息**无缺口、无重叠**(即方案 10.3 不变量)。
+2. **stale 检测摆脱 60 条窗口**:hash 改为**链式**——每次增量更新 `newHash = hash(prevHash + 本次挤出段)`,失效检测不再需要回读历史,60 条窗口盲区自然消失;"编辑消息写侧置 stale"通道保留为主路径。验收:老会话(>60 条)编辑早期消息 → stale → 停止注入 → 重建后恢复。
+3. **删除口径统一**(接线问题):UI"删除对话"改为调用已存在但无调用方的 `deleteConversation`(连带删 `agent_messages` + 滚动摘要)。验收:删除后重新提问,Probe 的 memory 块为空。
+
+#### P1:质量下限修复
+
+4. **输出结构强约束**:prompt 内联完整 SummaryPatch schema + few-shot 示例;落库前做**元素级校验**,非法元素单条丢弃并计数(不再静默吞);清理 "E/W ID" 等未定义术语。
+5. **引用真值校验推广到全部字段**:现有 validator 复用到 `addConstraints[].sourceMessageId`、`addPriorAnswers[].messageRef`、`addCorrections[].supersededRef`。
+6. **输入侧截断**:挤出段单条消息超 ~800 token 用现成 `clampText` 截断;整段超预算分批增量。防止粘贴长文炸掉摘要调用本身。
+
+#### P2:增长兜底与匹配键
+
+7. **trimState 补全上界**:corrections 去重(键 `sourceMessageId + supersededRef`)+ 保留最近 N 条;referents 加数量上限 + 按 `lastMentionMessageId` LRU 淘汰(与方案 10.4 一致);decisions/userProvidedContext 加上限;最后加**硬兜底**——裁完仍超 1000 token 继续从最旧裁,绝不超限落库。
+8. **openThreads 匹配键**:改为模型输出 `resolveThreadSourceIds`(引用 `sourceMessageId`),文本匹配降级为兜底。自然语言全文不再当主键。
+9. **观测**(并入方案阶段一):摘要调用记输入/输出 token、耗时、patch 各字段命中数、元素拒收数、rebuilt/updated/skipped/failed 计数。
+
+#### 实施切分
+
+两个 PR 走 `/ship`:**PR1 = P0 三项 + 不变量测试**(纯正确性,风险低收益确定);**PR2 = P1/P2 + 遥测**。所有验收项均可落成 vitest 单测(摘要模型用桩,现有测试已有此模式),worktree 内 `pnpm test` 即等价 CI 预检。全部改动不需要新表、新机制或数据迁移——是对 `summary/` 三个文件加持久层一处接线的修缮。
+
 ## 结论
 
 方案的原则层(4.1~4.4、10.14 的边界表)是对的,值得留;实施层建议收敛为:
