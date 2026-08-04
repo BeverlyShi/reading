@@ -20,7 +20,7 @@ import {
   type RollingSummary,
   type SummaryPatch,
 } from '../protocol';
-import { TOKEN_BUDGET } from '../tokens';
+import { TOKEN_BUDGET, estimateTurnTokens } from '../tokens';
 
 const ISO = '2026-07-24T00:00:00.000Z';
 
@@ -470,6 +470,201 @@ describe('链式 hash 与长会话', () => {
     expect(result).toBe('skipped');
     expect(generate).not.toHaveBeenCalled();
     expect(saveRollingSummary).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A3-b：挤出段截断与分批增量。
+ *
+ * 背景：一条粘贴进来的长文能顶爆单次摘要调用，长会话积压的挤出段也可能远超单批预算。
+ * 修法是「单条 clamp + 按 summaryInputMax 切连续批 + 串行叠加 + 全成功才落库」。
+ */
+describe('挤出段截断与分批（A3-b）', () => {
+  /** 每轮约 804 token（3200 个非 CJK 字符 = 800 + 4 role 开销），刚好每 3 轮一批 */
+  function longTurns(count: number, startIndex = 0): ConversationTurn[] {
+    const content = 'y'.repeat(3200);
+    return Array.from({ length: count }, (_, i) => {
+      const idx = startIndex + i;
+      return turn(`L${idx}`, idx % 2 === 0 ? 'user' : 'assistant', content);
+    });
+  }
+
+  function olderOf(turns: ConversationTurn[]): ConversationTurn[] {
+    const keptIds = new Set(trimRecentTurns(turns, TOKEN_BUDGET.recentMax).map(t => t.messageId));
+    return turns.filter(t => !keptIds.has(t.messageId));
+  }
+
+  /** 记录每次生成调用拿到的挤出段，并按代码权威口径产出 patch */
+  function recordingGenerate(batches: ConversationTurn[][]) {
+    return vi.fn(async ({ evictedTurns }: { evictedTurns: ConversationTurn[] }) => {
+      batches.push(evictedTurns);
+      return {
+        summarizerVersion: SUMMARIZER_VERSION,
+        coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
+      } satisfies SummaryPatch;
+    });
+  }
+
+  it('① 单条超长消息 → 生成器拿到的 content 已被截断且带「…」标记', async () => {
+    const huge = turn('m-long', 'user', 'x'.repeat(20000)); // 约 5000 token
+    const turns = [huge, ...fillerTurns(40, 1)];
+    const batches: ConversationTurn[][] = [];
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      generate: recordingGenerate(batches),
+    }));
+
+    expect(result).toBe('updated');
+    const seen = batches.flat().find(t => t.messageId === 'm-long');
+    expect(seen).toBeDefined();
+    expect(seen!.content.length).toBeLessThan(huge.content.length);
+    expect(seen!.content.endsWith('…')).toBe(true);
+    // 原始对象不被改写（截断只发生在喂给模型的副本上）
+    expect(huge.content.length).toBe(20000);
+  });
+
+  it('② 挤出段超 summaryInputMax → 多批串行：批次首尾相接、hash 逐批接链、游标=末批末条', async () => {
+    const turns = longTurns(8);
+    const older = olderOf(turns);
+    expect(older.length).toBeGreaterThan(3); // 前提：确实需要切多批
+
+    const batches: ConversationTurn[][] = [];
+    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => {});
+    const generate = recordingGenerate(batches);
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      generate,
+      saveRollingSummary,
+    }));
+
+    expect(result).toBe('updated');
+    expect(generate.mock.calls.length).toBeGreaterThan(1);
+    // 每批都在预算内
+    for (const batch of batches) {
+      expect(batch.reduce((s, t) => s + estimateTurnTokens(t), 0))
+        .toBeLessThanOrEqual(TOKEN_BUDGET.summaryInputMax);
+    }
+    // 批次首尾相接、无重叠，拼起来正好是挤出段的一段前缀
+    const flat = batches.flat().map(t => t.messageId);
+    expect(new Set(flat).size).toBe(flat.length);
+    expect(flat).toEqual(older.slice(0, flat.length).map(t => t.messageId));
+
+    // 全部成功后只写一次库
+    expect(saveRollingSummary).toHaveBeenCalledTimes(1);
+    const saved = saveRollingSummary.mock.calls[0][0];
+    // 链式 hash 逐批接链（批序=消息序）；注意 hash(hash(p,b1),b2) ≠ hash(p, b1∪b2)，
+    // 这无害——hash 只做血统打点，不参与失效判定（判定走 status）。
+    let expectedHash: string | null = null;
+    for (const batch of batches) expectedHash = computeChainedSourceHash(expectedHash, batch);
+    expect(saved.sourceHash).toBe(expectedHash);
+    expect(saved.sourceHash).not.toBe(computeChainedSourceHash(null, batches.flat()));
+    // 覆盖游标恒为「本轮最后处理批的末条」
+    expect(saved.coveredThroughMessageId).toBe(flat[flat.length - 1]);
+    // version 一次跳 N（N=批数）：版本号只比新旧，不要求连续
+    expect(saved.version).toBe(batches.length);
+  });
+
+  it('③ 超 3 批 → 本轮只推进 3 批，余料下一轮捡起且与本轮无重叠', async () => {
+    const turns = longTurns(20);
+    const older = olderOf(turns);
+    let stored: RollingSummary | null = null;
+
+    const round1: ConversationTurn[][] = [];
+    expect(await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      loadRollingSummary: async () => stored,
+      saveRollingSummary: async (s) => { stored = s; },
+      generate: recordingGenerate(round1),
+    }))).toBe('updated');
+    expect(round1).toHaveLength(3); // 硬上限 MAX_BATCHES_PER_RUN
+
+    const round1Ids = round1.flat().map(t => t.messageId);
+    expect(round1Ids.length).toBeLessThan(older.length); // 确有余料
+
+    const round2: ConversationTurn[][] = [];
+    expect(await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      loadRollingSummary: async () => stored,
+      saveRollingSummary: async (s) => { stored = s; },
+      generate: recordingGenerate(round2),
+    }))).toBe('updated');
+
+    const round2Ids = round2.flat().map(t => t.messageId);
+    // 无重叠、无缺口：两轮拼起来仍是挤出段的连续前缀
+    expect(round1Ids.filter(id => round2Ids.includes(id))).toEqual([]);
+    expect([...round1Ids, ...round2Ids])
+      .toEqual(older.slice(0, round1Ids.length + round2Ids.length).map(t => t.messageId));
+  });
+
+  it('④ 第二批失败 → failed，库中摘要保持维护前原值（不落半截）', async () => {
+    const turns = longTurns(8);
+    const before: RollingSummary = {
+      conversationId: 'c1', version: 7, schemaVersion: SUMMARY_SCHEMA_VERSION,
+      summarizerVersion: SUMMARIZER_VERSION, status: 'current',
+      coveredThroughMessageId: 'm-维护前', sourceHash: '维护前',
+      state: {
+        userProvidedContext: [], constraints: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [],
+      },
+    };
+    let stored: RollingSummary = before;
+
+    let calls = 0;
+    const saveRollingSummary = vi.fn(async (s: RollingSummary) => { stored = s; });
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      loadRollingSummary: async () => stored,
+      saveRollingSummary,
+      generate: async ({ evictedTurns }: { evictedTurns: ConversationTurn[] }) => {
+        calls += 1;
+        if (calls === 2) throw new Error('第二批模型挂了');
+        return {
+          summarizerVersion: SUMMARIZER_VERSION,
+          coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
+        } satisfies SummaryPatch;
+      },
+    }));
+
+    expect(result).toBe('failed');
+    expect(calls).toBe(2);
+    expect(saveRollingSummary).not.toHaveBeenCalled();
+    expect(stored).toBe(before);
+  });
+
+  it('⑤ stale 重建同样分批：首批 mode=rebuild 重锚，后续批 mode=update 叠加', async () => {
+    const turns = longTurns(8);
+    const existing: RollingSummary = {
+      conversationId: 'c1', version: 2, schemaVersion: SUMMARY_SCHEMA_VERSION,
+      summarizerVersion: SUMMARIZER_VERSION, status: 'stale',
+      coveredThroughMessageId: 'm0', sourceHash: 'old',
+      state: {
+        userProvidedContext: [], constraints: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [],
+      },
+    };
+    const modes: Array<string | undefined> = [];
+    const generate = vi.fn(async ({ evictedTurns, mode }: { evictedTurns: ConversationTurn[]; mode?: string }) => {
+      modes.push(mode);
+      // 超长内容必须已被 clamp——重建路径也走同一套截断
+      expect(evictedTurns.every(t => t.content.length <= 3200)).toBe(true);
+      return {
+        summarizerVersion: SUMMARIZER_VERSION,
+        coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
+      } satisfies SummaryPatch;
+    });
+    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => {});
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      loadRollingSummary: async () => existing,
+      saveRollingSummary,
+      generate,
+    }));
+
+    expect(result).toBe('rebuilt');
+    expect(modes.length).toBeGreaterThan(1);
+    expect(modes[0]).toBe('rebuild');
+    expect(modes.slice(1).every(m => m === 'update')).toBe(true);
+    expect(saveRollingSummary).toHaveBeenCalledTimes(1);
   });
 });
 

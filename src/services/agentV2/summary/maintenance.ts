@@ -12,7 +12,8 @@
 
 import { trimRecentTurns } from '../context/probeContext';
 import type { ConversationTurn, RollingSummary } from '../protocol';
-import { TOKEN_BUDGET } from '../tokens';
+import { TOKEN_BUDGET, clampText, estimateTurnTokens } from '../tokens';
+import type { ApplyPatchResult } from './patch';
 import {
   rebuildRollingSummary,
   shouldTriggerSummary,
@@ -39,6 +40,52 @@ export interface SummaryMaintenanceDeps {
  * 截断掉本该纳入摘要覆盖范围的旧消息。经验值，非精确推导。
  */
 const MAINTENANCE_LOAD_LIMIT = 60;
+
+/**
+ * A3-b：单次维护最多打几批（= 最多几次摘要模型调用）。
+ * 挤出段一次积压太多时不追求「一轮补齐」——摘要允许滞后，余料留给下一轮：下一轮的
+ * coveredThroughMessageId 切分逻辑会自然把它当成新的挤出段捡起来，不需要任何额外状态。
+ */
+const MAX_BATCHES_PER_RUN = 3;
+
+/**
+ * 单条挤出消息截断（A3-b）：超 summaryTurnMax 用 clampText 截断并带「…」标记。
+ * 必须带标记——否则模型会把残段当全文去归纳，把「用户贴了整章然后问了一句」摘成
+ * 「用户在讨论这章的开头」。未超限的原样返回（不产生无谓拷贝）。
+ */
+function clampTurn(turn: ConversationTurn): ConversationTurn {
+  const clamped = clampText(turn.content, TOKEN_BUDGET.summaryTurnMax);
+  return clamped.truncated ? { ...turn, content: clamped.text } : turn;
+}
+
+/**
+ * 切连续批（A3-b）：逐条 clamp 后按 summaryInputMax 累加切分，保持原消息顺序、
+ * 批间首尾相接无重叠；每轮最多 MAX_BATCHES_PER_RUN 批，余料丢给下一轮。
+ *
+ * 批序 = 消息序，所以逐批 updateRollingSummary 时链式 hash 天然按序接链
+ * （updateRollingSummary 按 prev.sourceHash 接链）。注意
+ * `hash(hash(p, b1), b2) !== hash(p, b1 ∪ b2)`——这无害：A1-b 之后 hash 只是血统
+ * 打点，失效判定走 status，没有任何地方拿它跟「一次性折入全量」的值比对。
+ */
+function splitBatches(turns: ConversationTurn[]): ConversationTurn[][] {
+  const batches: ConversationTurn[][] = [];
+  let current: ConversationTurn[] = [];
+  let currentTokens = 0;
+  for (const turn of turns) {
+    const clamped = clampTurn(turn);
+    const cost = estimateTurnTokens(clamped);
+    // 单条已被 clamp 到远小于总预算，故「批内至少一条」恒成立，不会切出空批
+    if (current.length > 0 && currentTokens + cost > TOKEN_BUDGET.summaryInputMax) {
+      batches.push(current);
+      current = [];
+      currentTokens = 0;
+    }
+    current.push(clamped);
+    currentTokens += cost;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches.slice(0, MAX_BATCHES_PER_RUN);
+}
 
 async function markFailedBestEffort(
   conversationId: string,
@@ -79,6 +126,9 @@ function notifyFailureBestEffort(deps: SummaryMaintenanceDeps, error: unknown): 
  * （olderTurns），已有摘要时再按 coveredThroughMessageId 从中切出「新移出段」
  * （增量路径的 evictedTurns）。
  *
+ * 输入规模治理（A3-b）：两条路径喂给模型前都先逐条 clampTurn、再按 summaryInputMax
+ * 切成连续批（splitBatches），每轮最多 MAX_BATCHES_PER_RUN 批串行叠加，余料留下一轮。
+ *
  * 已记账的既有竞态（本波不修）：维护进行中用户编辑消息 → 写侧把行置 stale → 本次维护
  * 完成后整行覆盖写回 status='current'，那次编辑的失效信号就丢了，要等下一次编辑或
  * 下一轮才可能被重新发现。修法（写回时带版本/时间戳做 CAS）留给后续波次。
@@ -118,12 +168,24 @@ async function runMaintenance(
     // 重建需要真实原文来重新对齐；窗口内没有任何待覆盖历史时无从对齐，跳过等下一轮。
     if (olderTurns.length === 0) return 'skipped';
     try {
-      const { summary } = await rebuildRollingSummary({
-        conversationId,
-        prev: existing,
-        coveredTurns: olderTurns,
-        generate: deps.generate,
-      });
+      const batches = splitBatches(olderTurns);
+      let prev: RollingSummary | null = existing;
+      let summary: RollingSummary | null = null;
+      for (const [index, batch] of batches.entries()) {
+        // 首批走 rebuild：在当前窗口重锚 hash 链、给模型「重建」口径的提示词；
+        // 后续批是普通增量叠加（内容已是同一段历史的续篇，不该再重锚一次）。
+        const applied: ApplyPatchResult = index === 0
+          ? await rebuildRollingSummary({
+            conversationId, prev, coveredTurns: batch, generate: deps.generate,
+          })
+          : await updateRollingSummary({
+            conversationId, prev, evictedTurns: batch, coveredTurns: olderTurns,
+            generate: deps.generate,
+          });
+        prev = applied.summary;
+        summary = applied.summary;
+      }
+      if (!summary) return 'skipped';
       await deps.saveRollingSummary(summary);
       return 'rebuilt';
     } catch (e) {
@@ -138,13 +200,25 @@ async function runMaintenance(
   if (evictedTurns.length === 0) return 'skipped';
 
   try {
-    const { summary } = await updateRollingSummary({
-      conversationId,
-      prev: existing,
-      evictedTurns,
-      coveredTurns: olderTurns,
-      generate: deps.generate,
-    });
+    // 分批串行叠加（A3-b）：prev 只在内存里逐批传递，**全部成功后才单次原子写库**——
+    // 任一批失败整次算 'failed'，库里保持维护前的原值，不留半截摘要（半截摘要的
+    // coveredThroughMessageId 会让下一轮以为前面几批已归纳完，中间那段永久丢失）。
+    // 代价是 version 一次跳 N（N=批数）：版本号只用于比较新旧，不连续可接受。
+    const batches = splitBatches(evictedTurns);
+    let prev: RollingSummary | null = existing;
+    let summary: RollingSummary | null = null;
+    for (const batch of batches) {
+      const { summary: next } = await updateRollingSummary({
+        conversationId,
+        prev,
+        evictedTurns: batch,
+        coveredTurns: olderTurns,
+        generate: deps.generate,
+      });
+      prev = next;
+      summary = next;
+    }
+    if (!summary) return 'skipped';
     await deps.saveRollingSummary(summary);
     return 'updated';
   } catch (e) {
