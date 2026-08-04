@@ -101,6 +101,8 @@ export function createDefaultGenerator(apiKey?: string): SummaryPatchGenerator {
  * 用移出的对话轮生成/更新摘要（不落库；持久化由调用方决定）。
  * coveredTurns = 本次摘要覆盖到的全部历史（用于 sourceHash 与 ref 校验）。
  * 失败（模型/解析/校验）时抛错，由调用方降级——绝不静默产出坏摘要。
+ *
+ * 覆盖游标以「本次挤出段末条」为权威值：这是代码能确定性推导的事实，模型输出只做打点。
  */
 export async function updateRollingSummary(params: {
   conversationId: string;
@@ -109,17 +111,25 @@ export async function updateRollingSummary(params: {
   coveredTurns: ConversationTurn[];
   generate: SummaryPatchGenerator;
 }): Promise<ApplyPatchResult> {
+  // 空挤出段没有任何可派生的覆盖游标——调用方应在此之前就跳过，走到这里说明接线出错。
+  // 用下标而非 Array.prototype.at：tsconfig 的 lib 目标尚未到 ES2022
+  const last: ConversationTurn | undefined = params.evictedTurns[params.evictedTurns.length - 1];
+  if (!last) {
+    throw new Error('updateRollingSummary: evictedTurns 为空，无法派生 coveredThroughMessageId');
+  }
   const raw = await params.generate({ prev: params.prev, evictedTurns: params.evictedTurns });
   assertSummaryPatch(raw);
   const patch: SummaryPatch = raw;
   const sourceHash = computeSourceHash(params.coveredTurns);
-  return applySummaryPatch(
-    params.prev,
+  return applySummaryPatch({
+    prev: params.prev,
     patch,
-    params.conversationId,
+    conversationId: params.conversationId,
     sourceHash,
-    refValidatorFromTurns(params.coveredTurns),
-  );
+    coveredThroughMessageId: last.messageId,
+    summarizerVersion: SUMMARIZER_VERSION,
+    refValidator: refValidatorFromTurns(params.coveredTurns),
+  });
 }
 
 /** 从原始消息整体重建（prev=null）；用于 stale 后重建 */

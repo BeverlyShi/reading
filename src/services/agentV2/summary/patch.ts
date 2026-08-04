@@ -97,18 +97,49 @@ export interface ApplyPatchResult {
   rejectedReferents: string[];
 }
 
+export interface ApplySummaryPatchParams {
+  prev: RollingSummary | null;
+  patch: SummaryPatch;
+  conversationId: string;
+  sourceHash: string;
+  /** 权威覆盖游标：由维护流程从本次挤出段末条派生，不采信模型输出 */
+  coveredThroughMessageId: string;
+  /** 权威摘要器版本：代码侧常量传入（避免 patch.ts 反向依赖 summarizer.ts） */
+  summarizerVersion: string;
+  /**
+   * 判定 ref 是否真实存在于已知消息/资源引用集；referent 的 targetRef 与
+   * lastMentionMessageId 必须都通过校验，否则该 referent 被拒绝（不入摘要，收集到 rejected）。
+   */
+  refValidator: (ref: string) => boolean;
+}
+
 /**
  * 应用 patch 得到新版摘要（纯函数）。
- * @param refValidator 判定 ref 是否真实存在于已知消息/资源引用集；referent 的 targetRef 与
- *   lastMentionMessageId 必须都通过校验，否则该 referent 被拒绝（不入摘要，收集到 rejected）。
+ *
+ * 覆盖游标与摘要器版本一律以调用方给的权威值落库：这两个字段是代码可确定性推导的事实
+ * （挤出段末条 / 代码常量），让模型输出决定它们等于把「摘要覆盖到哪」的账本交给模型编造。
+ * 模型仍须输出这两字段（assertSummaryPatch 不放松），但只做一致性打点——不一致时 warn，
+ * 不拒绝整份 patch（模型抄错一个 id 不该让整轮摘要降级）。
  */
-export function applySummaryPatch(
-  prev: RollingSummary | null,
-  patch: SummaryPatch,
-  conversationId: string,
-  sourceHash: string,
-  refValidator: (ref: string) => boolean,
-): ApplyPatchResult {
+export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchResult {
+  const {
+    prev, patch, conversationId, sourceHash,
+    coveredThroughMessageId, summarizerVersion, refValidator,
+  } = params;
+
+  if (
+    patch.coveredThroughMessageId !== coveredThroughMessageId
+    || patch.summarizerVersion !== summarizerVersion
+  ) {
+    console.warn('[agentV2] SummaryPatch 打点字段与代码权威值不一致', {
+      conversationId,
+      patchCoveredThroughMessageId: patch.coveredThroughMessageId,
+      authoritativeCoveredThroughMessageId: coveredThroughMessageId,
+      patchSummarizerVersion: patch.summarizerVersion,
+      authoritativeSummarizerVersion: summarizerVersion,
+    });
+  }
+
   // 深拷贝而非展开：下面会就地改写 constraint.status / openThread.status，
   // 浅拷贝只复制数组、元素仍与 prev 共享，patch 被丢弃时会留下已损坏的 prev。
   const state = cloneState(prev?.state ?? emptyState());
@@ -168,9 +199,9 @@ export function applySummaryPatch(
     conversationId,
     version: (prev?.version ?? 0) + 1,
     schemaVersion: SUMMARY_SCHEMA_VERSION,
-    summarizerVersion: patch.summarizerVersion,
+    summarizerVersion,
     status: 'current',
-    coveredThroughMessageId: patch.coveredThroughMessageId,
+    coveredThroughMessageId,
     sourceHash,
     state: trimState(state),
   };

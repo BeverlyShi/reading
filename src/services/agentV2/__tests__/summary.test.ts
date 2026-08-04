@@ -2,7 +2,7 @@
  * summary.test.ts — 滚动摘要核心逻辑（BEV-362 §3）
  * 覆盖：SummaryPatch 校验、应用（版本/去重/覆盖/引用真值）、sourceHash 失效、生成编排与降级。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   applySummaryPatch,
   assertSummaryPatch,
@@ -46,7 +46,8 @@ describe('assertSummaryPatch', () => {
 
 describe('applySummaryPatch', () => {
   it('版本自增、状态 current、携带 sourceHash', () => {
-    const { summary } = applySummaryPatch(null, basePatch(), 'c1', 'hash-1', alwaysValid);
+    const { summary } = applySummaryPatch({ prev: null, patch: basePatch(), conversationId: 'c1', sourceHash: 'hash-1',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid });
     expect(summary.version).toBe(1);
     expect(summary.status).toBe('current');
     expect(summary.sourceHash).toBe('hash-1');
@@ -60,7 +61,8 @@ describe('applySummaryPatch', () => {
       state: { userProvidedContext: [], constraints: [], decisions: [], referents: [],
         priorAnswers: [], openThreads: [], corrections: [] },
     };
-    const { summary } = applySummaryPatch(prev, basePatch(), 'c1', 'h1', alwaysValid);
+    const { summary } = applySummaryPatch({ prev, patch: basePatch(), conversationId: 'c1', sourceHash: 'h1',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid });
     expect(summary.version).toBe(4);
   });
 
@@ -71,9 +73,11 @@ describe('applySummaryPatch', () => {
         { type: 'source', value: 'book', scope: 'conversation', sourceMessageId: 'm1', status: 'active' },
       ],
     });
-    const step1 = applySummaryPatch(null, patch, 'c1', 'h', alwaysValid).summary;
+    const step1 = applySummaryPatch({ prev: null, patch, conversationId: 'c1', sourceHash: 'h',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid }).summary;
     expect(step1.state.constraints).toHaveLength(1);
-    const step2 = applySummaryPatch(step1, basePatch({ supersedeConstraintSourceIds: ['m1'] }), 'c1', 'h', alwaysValid).summary;
+    const step2 = applySummaryPatch({ prev: step1, patch: basePatch({ supersedeConstraintSourceIds: ['m1'] }), conversationId: 'c1', sourceHash: 'h',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid }).summary;
     expect(step2.state.constraints[0].status).toBe('superseded');
   });
 
@@ -85,7 +89,8 @@ describe('applySummaryPatch', () => {
         { expression: '那个', targetRef: 'ghost', label: 'bad', lastMentionMessageId: 'm1' },
       ],
     });
-    const { summary, rejectedReferents } = applySummaryPatch(null, patch, 'c1', 'h', validator);
+    const { summary, rejectedReferents } = applySummaryPatch({ prev: null, patch, conversationId: 'c1', sourceHash: 'h',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: validator });
     expect(summary.state.referents.map(r => r.expression)).toEqual(['它']);
     expect(rejectedReferents).toEqual(['那个']);
   });
@@ -98,7 +103,8 @@ describe('applySummaryPatch', () => {
         { expression: '那个', targetRef: messageRef('m1'), label: 'ok2', lastMentionMessageId: 'm1' },
       ],
     });
-    const { summary, rejectedReferents } = applySummaryPatch(null, patch, 'c1', 'h', validator);
+    const { summary, rejectedReferents } = applySummaryPatch({ prev: null, patch, conversationId: 'c1', sourceHash: 'h',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: validator });
     // 两种输入形态都通过校验、都落库为同一种前缀形态——recall.ts 的 parseRef 消费时
     // 无需再猜测两种写法（写侧归一，读侧不用改）。
     expect(rejectedReferents).toEqual([]);
@@ -116,18 +122,20 @@ describe('applySummaryPatch', () => {
   });
 
   it('不得改写调用方的 prev：patch 被丢弃后 prev 仍完好', () => {
-    const seeded = applySummaryPatch(null, basePatch({
+    const seeded = applySummaryPatch({ prev: null, patch: basePatch({
       addConstraints: [
         { type: 'source', value: 'book', scope: 'conversation', sourceMessageId: 'm1', status: 'active' },
       ],
       upsertOpenThreads: [{ text: '待办', sourceMessageId: 'm1', status: 'open' }],
-    }), 'c1', 'h', alwaysValid).summary;
+    }), conversationId: 'c1', sourceHash: 'h',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid }).summary;
 
     // 应用一个会 supersede 约束、并把线程改为 resolved 的 patch，然后丢弃结果
-    applySummaryPatch(seeded, basePatch({
+    applySummaryPatch({ prev: seeded, patch: basePatch({
       supersedeConstraintSourceIds: ['m1'],
       upsertOpenThreads: [{ text: '待办', sourceMessageId: 'm1', status: 'resolved' }],
-    }), 'c1', 'h', alwaysValid);
+    }), conversationId: 'c1', sourceHash: 'h',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid });
 
     // prev 必须原样：否则一次被丢弃的 patch 会永久毁掉仍然生效的用户约束
     expect(seeded.state.constraints[0].status).toBe('active');
@@ -135,19 +143,64 @@ describe('applySummaryPatch', () => {
   });
 
   it('对同一 prev 重复应用同一 patch 结果一致（幂等）', () => {
-    const prev = applySummaryPatch(null, basePatch(), 'c1', 'h', alwaysValid).summary;
+    const prev = applySummaryPatch({ prev: null, patch: basePatch(), conversationId: 'c1', sourceHash: 'h',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid }).summary;
     const patch = basePatch({ supersedeConstraintSourceIds: ['m1'] });
-    const a = applySummaryPatch(prev, patch, 'c1', 'h', alwaysValid).summary;
-    const b = applySummaryPatch(prev, patch, 'c1', 'h', alwaysValid).summary;
+    const a = applySummaryPatch({ prev, patch, conversationId: 'c1', sourceHash: 'h',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid }).summary;
+    const b = applySummaryPatch({ prev, patch, conversationId: 'c1', sourceHash: 'h',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid }).summary;
     expect(a.state).toEqual(b.state);
   });
 
   it('setActiveGoal null 清空目标', () => {
-    const withGoal = applySummaryPatch(null,
-      basePatch({ setActiveGoal: { text: 'g', sourceMessageId: 'm1' } }), 'c1', 'h', alwaysValid).summary;
+    const withGoal = applySummaryPatch({ prev: null, patch: basePatch({ setActiveGoal: { text: 'g', sourceMessageId: 'm1' } }), conversationId: 'c1', sourceHash: 'h',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid }).summary;
     expect(withGoal.state.activeGoal).toEqual({ text: 'g', sourceMessageId: 'm1' });
-    const cleared = applySummaryPatch(withGoal, basePatch({ setActiveGoal: null }), 'c1', 'h', alwaysValid).summary;
+    const cleared = applySummaryPatch({ prev: withGoal, patch: basePatch({ setActiveGoal: null }), conversationId: 'c1', sourceHash: 'h',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid }).summary;
     expect(cleared.state.activeGoal).toBeUndefined();
+  });
+
+  it('模型输出的 coveredThroughMessageId / summarizerVersion 与权威值不一致 → 落库为权威值且仅 warn', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { summary } = applySummaryPatch({
+        prev: null,
+        patch: basePatch({ coveredThroughMessageId: 'm-模型编的', summarizerVersion: '模型编的版本' }),
+        conversationId: 'c1',
+        sourceHash: 'h',
+        coveredThroughMessageId: 'm-权威',
+        summarizerVersion: SUMMARIZER_VERSION,
+        refValidator: alwaysValid,
+      });
+      // 落库一律权威值：覆盖游标是代码可推导的事实，不能交给模型编造
+      expect(summary.coveredThroughMessageId).toBe('m-权威');
+      expect(summary.summarizerVersion).toBe(SUMMARIZER_VERSION);
+      // 仅打点、不拒绝：patch 的其余内容照常应用
+      expect(warn).toHaveBeenCalledWith(
+        '[agentV2] SummaryPatch 打点字段与代码权威值不一致',
+        expect.objectContaining({
+          patchCoveredThroughMessageId: 'm-模型编的',
+          authoritativeCoveredThroughMessageId: 'm-权威',
+        }),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('模型输出与权威值一致 → 不 warn', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      applySummaryPatch({
+        prev: null, patch: basePatch(), conversationId: 'c1', sourceHash: 'h',
+        coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid,
+      });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
@@ -158,7 +211,8 @@ describe('sourceHash / stale', () => {
   });
   it('内容变化 → stale', () => {
     const covered = [turn('m1', 'a')];
-    const { summary } = applySummaryPatch(null, basePatch(), 'c1', computeSourceHash(covered), alwaysValid);
+    const { summary } = applySummaryPatch({ prev: null, patch: basePatch(), conversationId: 'c1', sourceHash: computeSourceHash(covered),
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid });
     expect(isSummaryStale(summary, covered)).toBe(false);
     expect(isSummaryStale(summary, [turn('m1', 'edited')])).toBe(true);
   });
@@ -173,6 +227,28 @@ describe('updateRollingSummary（注入生成器）', () => {
     });
     expect(summary.state.activeGoal?.text).toBe('目标');
     expect(summary.sourceHash).toBe(computeSourceHash(covered));
+  });
+
+  it('coveredThroughMessageId 取挤出段末条（模型输出不采信）', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const evicted = [turn('m1', 'a'), turn('m2', 'b')];
+      const { summary } = await updateRollingSummary({
+        conversationId: 'c1', prev: null, evictedTurns: evicted, coveredTurns: evicted,
+        generate: async () => basePatch({ coveredThroughMessageId: 'm-乱写' }),
+      });
+      expect(summary.coveredThroughMessageId).toBe('m2');
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('evictedTurns 为空 → 显式抛错（无法派生覆盖游标）', async () => {
+    await expect(updateRollingSummary({
+      conversationId: 'c1', prev: null, evictedTurns: [], coveredTurns: [turn('m1')],
+      generate: async () => basePatch(),
+    })).rejects.toThrow('evictedTurns 为空');
   });
 
   it('生成器抛错 → 向上抛（由调用方降级，不静默产坏摘要）', async () => {
