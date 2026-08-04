@@ -17,6 +17,7 @@ const sinkSpies = vi.hoisted(() => ({
   sinkAnswerRepairIO: vi.fn(async () => {}),
   sinkAnswerFinalize: vi.fn(async () => {}),
   sinkResearchPromptBudget: vi.fn(async () => {}),
+  sinkSummaryMaintenance: vi.fn(async () => {}),
 }));
 
 vi.mock('../../aiChatTraceSink', async (orig) => {
@@ -31,6 +32,7 @@ import {
   traceV2AnswerRepair,
   traceV2AnswerReview,
   traceV2ResearchPromptBudget,
+  traceV2SummaryMaintenance,
   traceV2ToolGate,
   traceV2Transcript,
 } from '../traceAdapter';
@@ -265,6 +267,41 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
       const calls = logSpy.mock.calls.map((c: unknown[]) => c[0] as string);
       expect(calls.some((line: string) => line.includes('no_evidence_blocked'))).toBe(true);
       expect(calls.some((line: string) => line.includes('coverage='))).toBe(false);
+    });
+  });
+
+  describe('traceV2SummaryMaintenance（A3-d）', () => {
+    it('guard 关闭时不打印 console，但照常落盘', () => {
+      window.__chatTrace = false;
+      traceV2SummaryMaintenance('conv-1', { result: 'skipped', batches: 0 });
+      expect(logSpy).not.toHaveBeenCalled();
+      expect(sinkSpies.sinkSummaryMaintenance).toHaveBeenCalledTimes(1);
+    });
+
+    it('console 摘要含结论与计数，sink payload 原样转发', () => {
+      const info = {
+        result: 'updated' as const,
+        batches: 2,
+        fieldCounts: { constraints: 3, referents: 1 },
+        rejectedByShape: 2,
+        rejectedByRef: 1,
+        stateTokens: 640,
+      };
+      traceV2SummaryMaintenance('conv-1', info);
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('updated'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('批数=2'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('外形拒收=2'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('ref拒收=1'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('state≈640token'));
+      expect(sinkSpies.sinkSummaryMaintenance).toHaveBeenCalledWith('conv-1', info);
+    });
+
+    it('零拒收时 console 不打印拒收段（skipped 也照常落一条）', () => {
+      traceV2SummaryMaintenance('conv-1', { result: 'skipped', batches: 0 });
+      const calls = logSpy.mock.calls.map((c: unknown[]) => c[0] as string);
+      expect(calls.some((line: string) => line.includes('skipped'))).toBe(true);
+      expect(calls.some((line: string) => line.includes('拒收'))).toBe(false);
+      expect(sinkSpies.sinkSummaryMaintenance).toHaveBeenCalledTimes(1);
     });
   });
 

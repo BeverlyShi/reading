@@ -112,7 +112,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -230,6 +230,8 @@ export interface TraceRecord {
   // kind=research_prompt_budget 的字段（C1-c：研究环单轮 prompt 的 system/contract/transcript 分区）
   promptBudgetTurnIndex?: number;
   promptBudgetInfo?: unknown;
+  // kind=summary_maintenance 的字段（A3-d：滚动摘要维护结果与 patch 命中/拒收计数）
+  summaryMaintenanceInfo?: unknown;
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -529,6 +531,23 @@ export async function sinkResearchPromptBudget(
     researchSessionId,
     promptBudgetTurnIndex: turnIndex,
     promptBudgetInfo: info,
+  });
+}
+
+/**
+ * 滚动摘要维护结果落盘（A3-d）：patch 命中/拒收计数、批数、裁剪后 state 体积与维护结论。
+ * phase 记 null——摘要维护是提问结束后 fire-and-forget 的旁路，不属于任何一个作答阶段。
+ * 模型级 token/耗时已由 withLlmTrace('滚动摘要') 覆盖，这里不重复。
+ */
+export async function sinkSummaryMaintenance(conversationId: string, info: unknown): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'summary_maintenance',
+    conversationId,
+    summaryMaintenanceInfo: info,
   });
 }
 

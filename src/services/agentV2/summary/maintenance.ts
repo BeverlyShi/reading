@@ -12,8 +12,9 @@
 
 import { trimRecentTurns } from '../context/probeContext';
 import type { ConversationTurn, RollingSummary } from '../protocol';
-import { TOKEN_BUDGET, clampText, estimateTurnTokens } from '../tokens';
-import type { ApplyPatchResult } from './patch';
+import { TOKEN_BUDGET, clampText, estimateStateTokens, estimateTurnTokens } from '../tokens';
+import { traceV2SummaryMaintenance, type SummaryMaintenanceTraceInfo } from '../traceAdapter';
+import type { ApplyPatchResult, SummaryPatchStats } from './patch';
 import {
   rebuildRollingSummary,
   shouldTriggerSummary,
@@ -98,6 +99,31 @@ async function markFailedBestEffort(
   }
 }
 
+/** 跨批累加 patch 命中/拒收计数（A3-d 遥测口径：一次维护 = 一条记录） */
+function mergeStats(acc: SummaryPatchStats | null, next: SummaryPatchStats): SummaryPatchStats {
+  if (!acc) return next;
+  const fieldCounts = { ...acc.fieldCounts };
+  for (const key of Object.keys(fieldCounts) as Array<keyof typeof fieldCounts>) {
+    fieldCounts[key] += next.fieldCounts[key];
+  }
+  return {
+    fieldCounts,
+    rejectedByShape: acc.rejectedByShape + next.rejectedByShape,
+    rejectedByRef: acc.rejectedByRef + next.rejectedByRef,
+  };
+}
+
+/** stats → 打点字段（一批都没打成时不落这几项，避免与「全 0」混淆） */
+function statsInfo(stats: SummaryPatchStats | null): Omit<SummaryMaintenanceTraceInfo, 'result'> {
+  return stats
+    ? {
+      fieldCounts: stats.fieldCounts,
+      rejectedByShape: stats.rejectedByShape,
+      rejectedByRef: stats.rejectedByRef,
+    }
+    : {};
+}
+
 /** onFailure 自身绝不能把失败路径炸出去——空吞，不影响 'failed' 的返回 */
 function notifyFailureBestEffort(deps: SummaryMaintenanceDeps, error: unknown): void {
   try {
@@ -137,11 +163,21 @@ async function runMaintenance(
   conversationId: string,
   deps: SummaryMaintenanceDeps,
 ): Promise<MaintenanceResult> {
+  // 各出口统一打点（A3-d）：skipped/failed 同样要打——「摘要一直没更新」这类问题的
+  // 第一手证据恰恰是一串 skipped，缺了它只能靠猜。
+  const done = (
+    result: MaintenanceResult,
+    info: Omit<SummaryMaintenanceTraceInfo, 'result'> = {},
+  ): MaintenanceResult => {
+    traceV2SummaryMaintenance(conversationId, { result, ...info });
+    return result;
+  };
+
   const [allTurns, existing] = await Promise.all([
     deps.loadRecentTurns(conversationId, MAINTENANCE_LOAD_LIMIT),
     deps.loadRollingSummary(conversationId),
   ]);
-  if (allTurns.length === 0) return 'skipped';
+  if (allTurns.length === 0) return done('skipped', { batches: 0 });
 
   const kept = trimRecentTurns(allTurns, TOKEN_BUDGET.recentMax);
   const keptIds = new Set(kept.map(t => t.messageId));
@@ -166,7 +202,8 @@ async function runMaintenance(
 
   if (existing && existing.status === 'stale') {
     // 重建需要真实原文来重新对齐；窗口内没有任何待覆盖历史时无从对齐，跳过等下一轮。
-    if (olderTurns.length === 0) return 'skipped';
+    if (olderTurns.length === 0) return done('skipped', { batches: 0 });
+    let stats: SummaryPatchStats | null = null;
     try {
       const batches = splitBatches(olderTurns);
       let prev: RollingSummary | null = existing;
@@ -184,21 +221,27 @@ async function runMaintenance(
           });
         prev = applied.summary;
         summary = applied.summary;
+        stats = mergeStats(stats, applied.stats);
       }
-      if (!summary) return 'skipped';
+      if (!summary) return done('skipped', { batches: 0 });
       await deps.saveRollingSummary(summary);
-      return 'rebuilt';
+      return done('rebuilt', {
+        batches: batches.length,
+        ...statsInfo(stats),
+        stateTokens: estimateStateTokens(summary.state),
+      });
     } catch (e) {
       console.warn('[agentV2] 滚动摘要重建失败，按 failed 降级:', e);
       notifyFailureBestEffort(deps, e);
       await markFailedBestEffort(conversationId, deps);
-      return 'failed';
+      return done('failed', statsInfo(stats));
     }
   }
 
-  if (!shouldTriggerSummary(allTurns)) return 'skipped';
-  if (evictedTurns.length === 0) return 'skipped';
+  if (!shouldTriggerSummary(allTurns)) return done('skipped', { batches: 0 });
+  if (evictedTurns.length === 0) return done('skipped', { batches: 0 });
 
+  let stats: SummaryPatchStats | null = null;
   try {
     // 分批串行叠加（A3-b）：prev 只在内存里逐批传递，**全部成功后才单次原子写库**——
     // 任一批失败整次算 'failed'，库里保持维护前的原值，不留半截摘要（半截摘要的
@@ -208,24 +251,29 @@ async function runMaintenance(
     let prev: RollingSummary | null = existing;
     let summary: RollingSummary | null = null;
     for (const batch of batches) {
-      const { summary: next } = await updateRollingSummary({
+      const applied = await updateRollingSummary({
         conversationId,
         prev,
         evictedTurns: batch,
         coveredTurns: olderTurns,
         generate: deps.generate,
       });
-      prev = next;
-      summary = next;
+      prev = applied.summary;
+      summary = applied.summary;
+      stats = mergeStats(stats, applied.stats);
     }
-    if (!summary) return 'skipped';
+    if (!summary) return done('skipped', { batches: 0 });
     await deps.saveRollingSummary(summary);
-    return 'updated';
+    return done('updated', {
+      batches: batches.length,
+      ...statsInfo(stats),
+      stateTokens: estimateStateTokens(summary.state),
+    });
   } catch (e) {
     console.warn('[agentV2] 滚动摘要增量更新失败，按 failed 降级:', e);
     notifyFailureBestEffort(deps, e);
     await markFailedBestEffort(conversationId, deps);
-    return 'failed';
+    return done('failed', statsInfo(stats));
   }
 }
 

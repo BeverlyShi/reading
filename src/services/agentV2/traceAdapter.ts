@@ -16,7 +16,7 @@ import type { AgentEventSink } from './services';
 import {
   setTraceBaseCorrelation,
   sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO, sinkAnswerReviewIO,
-  sinkProbeIO, sinkResearchPromptBudget, sinkResearchToolGate, sinkResearchTranscript, sinkTurnStart,
+  sinkProbeIO, sinkResearchPromptBudget, sinkResearchToolGate, sinkResearchTranscript, sinkSummaryMaintenance, sinkTurnStart,
 } from '../aiChatTraceSink';
 
 function consoleEnabled(): boolean {
@@ -253,6 +253,41 @@ export function traceV2AnswerFinalize(researchSessionId: string, info: AnswerFin
     console.log(`[作答终局] ${info.destination}${info.coverage ? ` · coverage=${info.coverage}` : ''}`);
   }
   void sinkAnswerFinalize(researchSessionId, info);
+}
+
+/**
+ * 滚动摘要维护打点（A3-d）。摘要链此前是纯黑箱：模型产出的 patch 有多少被拒收、
+ * 一次维护打了几批、裁剪后 state 有多大，出问题只能靠「摘要为什么是空的」倒推。
+ * 模型级 token/耗时由 withLlmTrace('滚动摘要') 覆盖，此处不重复。
+ */
+export interface SummaryMaintenanceTraceInfo {
+  result: 'updated' | 'rebuilt' | 'skipped' | 'failed';
+  /** 本次实际打了几批（= 几次模型调用）；skipped 时为 0 */
+  batches?: number;
+  /** 各字段命中条数（跨批累加） */
+  fieldCounts?: Record<string, number>;
+  /** 元素级外形校验拒收数（跨批累加） */
+  rejectedByShape?: number;
+  /** ref 真值校验拒收数（跨批累加） */
+  rejectedByRef?: number;
+  /** 裁剪后落库 state 的估算 token（观测硬兜底是否在生效） */
+  stateTokens?: number;
+}
+
+export function traceV2SummaryMaintenance(
+  conversationId: string,
+  info: SummaryMaintenanceTraceInfo,
+): void {
+  if (consoleEnabled()) {
+    const detail = [
+      info.batches !== undefined ? `批数=${info.batches}` : null,
+      info.rejectedByShape ? `外形拒收=${info.rejectedByShape}` : null,
+      info.rejectedByRef ? `ref拒收=${info.rejectedByRef}` : null,
+      info.stateTokens !== undefined ? `state≈${info.stateTokens}token` : null,
+    ].filter(Boolean).join(' · ');
+    console.log(`[摘要维护] ${info.result}${detail ? ` · ${detail}` : ''}`);
+  }
+  void sinkSummaryMaintenance(conversationId, info);
 }
 
 function describe(event: AgentRuntimeEvent): string | null {

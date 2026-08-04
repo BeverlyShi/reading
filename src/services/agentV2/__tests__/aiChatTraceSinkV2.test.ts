@@ -17,6 +17,7 @@ import {
   sinkResearchPromptBudget,
   sinkResearchToolGate,
   sinkResearchTranscript,
+  sinkSummaryMaintenance,
   sinkUsage,
   setTraceObserver,
 } from '../../aiChatTraceSink';
@@ -44,6 +45,13 @@ describe('新增 sink 函数：非 Tauri 环境下零落盘', () => {
     const observer = vi.fn();
     setTraceObserver(observer);
     await sinkResearchToolGate('sess-1', 1, { tool: 'search_books', verdict: 'pass' });
+    expect(observer).not.toHaveBeenCalled();
+  });
+
+  it('sinkSummaryMaintenance 不触发 traceObserver（A3-d）', async () => {
+    const observer = vi.fn();
+    setTraceObserver(observer);
+    await sinkSummaryMaintenance('conv-1', { result: 'updated', batches: 2 });
     expect(observer).not.toHaveBeenCalled();
   });
 

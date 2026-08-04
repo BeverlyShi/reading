@@ -4,7 +4,15 @@
  * 全部走注入 deps + 桩 generator，不打网络、不碰真实 DB。触发/回落/失效语义沿用
  * summarizer.ts 既有设计，本文件只验证 maintenance.ts 的编排决策与移出轮切分口径。
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+// A3-d：维护各出口的遥测打点。只替换这一个函数，traceAdapter 其余部分保持真身。
+const traceSpy = vi.hoisted(() => ({ traceV2SummaryMaintenance: vi.fn() }));
+vi.mock('../traceAdapter', async (orig) => {
+  const actual = await orig<typeof import('../traceAdapter')>();
+  return { ...actual, ...traceSpy };
+});
+
 import {
   maintainRollingSummary,
   type SummaryMaintenanceDeps,
@@ -665,6 +673,90 @@ describe('挤出段截断与分批（A3-b）', () => {
     expect(modes[0]).toBe('rebuild');
     expect(modes.slice(1).every(m => m === 'update')).toBe(true);
     expect(saveRollingSummary).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('维护出口遥测（A3-d）', () => {
+  beforeEach(() => {
+    traceSpy.traceV2SummaryMaintenance.mockClear();
+  });
+
+  it('skipped 出口也打点（「摘要一直没更新」的第一手证据）', async () => {
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub([turn('m1', 'user', 'hi')]),
+      generate: vi.fn(),
+    }));
+    expect(result).toBe('skipped');
+    expect(traceSpy.traceV2SummaryMaintenance).toHaveBeenCalledWith(
+      'c1', expect.objectContaining({ result: 'skipped', batches: 0 }),
+    );
+  });
+
+  it('updated 出口带批数、命中/拒收计数与裁剪后 state 体积', async () => {
+    const turns = fillerTurns(40);
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      generate: async ({ evictedTurns }: { evictedTurns: ConversationTurn[] }) => ({
+        summarizerVersion: SUMMARIZER_VERSION,
+        coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
+        addConstraints: [
+          {
+            type: 'language' as const, value: '用中文', scope: 'conversation' as const,
+            sourceMessageId: turns[0].messageId, status: 'active' as const,
+          },
+          // 枚举越界 → 外形拒收；假 id → ref 拒收
+          { type: '语言' as never, value: 'x', scope: 'turn' as const, sourceMessageId: turns[0].messageId, status: 'active' as const },
+          { type: 'source' as const, value: 'y', scope: 'turn' as const, sourceMessageId: 'm-编的', status: 'active' as const },
+        ],
+      } satisfies SummaryPatch),
+    }));
+
+    expect(result).toBe('updated');
+    // 用下标而非 Array.prototype.at：tsconfig 的 lib 目标尚未到 ES2022
+    const calls = traceSpy.traceV2SummaryMaintenance.mock.calls;
+    const info = calls[calls.length - 1][1];
+    expect(info.result).toBe('updated');
+    expect(info.batches).toBeGreaterThanOrEqual(1);
+    expect(info.fieldCounts.constraints).toBe(1);
+    expect(info.rejectedByShape).toBe(1);
+    expect(info.rejectedByRef).toBe(1);
+    expect(info.stateTokens).toBeGreaterThan(0);
+  });
+
+  it('failed 出口打点', async () => {
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(fillerTurns(40)),
+      generate: async () => { throw new Error('model down'); },
+    }));
+    expect(result).toBe('failed');
+    expect(traceSpy.traceV2SummaryMaintenance).toHaveBeenCalledWith(
+      'c1', expect.objectContaining({ result: 'failed' }),
+    );
+  });
+
+  it('rebuilt 出口打点', async () => {
+    const turns = fillerTurns(40);
+    const existing: RollingSummary = {
+      conversationId: 'c1', version: 1, schemaVersion: SUMMARY_SCHEMA_VERSION,
+      summarizerVersion: SUMMARIZER_VERSION, status: 'stale',
+      coveredThroughMessageId: 'm0', sourceHash: 'h',
+      state: {
+        userProvidedContext: [], constraints: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [],
+      },
+    };
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      loadRollingSummary: async () => existing,
+      generate: async ({ evictedTurns }: { evictedTurns: ConversationTurn[] }) => ({
+        summarizerVersion: SUMMARIZER_VERSION,
+        coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
+      } satisfies SummaryPatch),
+    }));
+    expect(result).toBe('rebuilt');
+    expect(traceSpy.traceV2SummaryMaintenance).toHaveBeenCalledWith(
+      'c1', expect.objectContaining({ result: 'rebuilt', batches: expect.any(Number) }),
+    );
   });
 });
 
