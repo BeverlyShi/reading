@@ -86,6 +86,31 @@ describe('callResearcherTurn · submit_answer coverage 归一（BEV-368 事故 B
   });
 });
 
+describe('callResearcherTurn · 同轮 toolUseId 唯一（B1-a）', () => {
+  it('同轮两条调用 id 相同 → 校验不通过、触发修复重试；重试给出唯一 id 后一次过', async () => {
+    const { service, capturedCalls, callCount } = scriptedCallService([
+      {
+        toolCalls: [
+          { id: 'tu-dup', name: 'search_books', args: { query: 'q1' } },
+          { id: 'tu-dup', name: 'search_books', args: { query: 'q2' } },
+        ],
+      },
+      {
+        toolCalls: [
+          { id: 'tu-1', name: 'search_books', args: { query: 'q1' } },
+          { id: 'tu-2', name: 'search_books', args: { query: 'q2' } },
+        ],
+      },
+    ]);
+    const turn = await callResearcherTurn(service, [], [], undefined, new AbortController().signal);
+
+    expect(callCount()).toBe(2);
+    expect(turn.toolCalls.map(c => c.toolUseId)).toEqual(['tu-1', 'tu-2']);
+    const repairMsg = capturedCalls[1].messages[capturedCalls[1].messages.length - 1];
+    expect(repairMsg?.content).toContain('unique toolUseId');
+  });
+});
+
 describe('callResearcherTurn · 修复重试回喂文案（BEV-368 事故 B）', () => {
   it('coverage 非法触发修复重试时，回喂消息包含合法取值说明', async () => {
     const { service, capturedCalls } = scriptedCallService([

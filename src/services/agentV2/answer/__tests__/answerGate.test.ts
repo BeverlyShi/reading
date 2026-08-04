@@ -81,8 +81,8 @@ function makeDeps(candidates: SearchCandidateRecord[]): AnswerGateRegistryDeps {
   return {
     candidateByAlias: async (researchSessionId, aliasOrdinal) =>
       byAlias.get(`${researchSessionId}:${aliasOrdinal}`) ?? null,
+    // 与生产 ON CONFLICT(id) DO UPDATE 同口径：重复晋升覆盖 payload、不新增行，无返回值
     insertEvidenceV2: async input => {
-      if (evidenceByRef.has(input.candidateRef)) return false;
       evidenceByRef.set(input.candidateRef, {
         id: input.id,
         researchSessionId: input.researchSessionId,
@@ -91,7 +91,6 @@ function makeDeps(candidates: SearchCandidateRecord[]): AnswerGateRegistryDeps {
         candidateRef: input.candidateRef,
         payload: input.payload,
       });
-      return true;
     },
     evidenceByCandidateRef: async candidateRef => evidenceByRef.get(candidateRef) ?? null,
     evidenceForSession: async researchSessionId =>

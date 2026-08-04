@@ -562,7 +562,15 @@ export function assertResearcherAssistantTurn(
   const turn = record(value, protocol);
   optionalString(turn.text, protocol, 'text');
   objectArray(turn.toolCalls, protocol, 'toolCalls', v => transcriptToolCall(v, protocol));
-  if ((turn.toolCalls as unknown[]).length === 0) {
+  const toolCalls = turn.toolCalls as Array<{ toolUseId: string }>;
+  if (toolCalls.length === 0) {
     throw new ProtocolValidationError(protocol, 'toolCalls must not be empty');
+  }
+  // 同轮 toolUseId 必须唯一：重复的两条调用 ordinal 不同 → 两个 actionId → 真实扣两次预算，
+  // 且回灌时会发出两条 tool_call_id 相同的 tool 消息（对 OpenAI 兼容协议非法）。这里拦下来
+  // 走既有的整轮修复重试，比让它污染预算与消息序列要便宜。
+  const seen = new Set(toolCalls.map(callItem => callItem.toolUseId));
+  if (seen.size !== toolCalls.length) {
+    throw new ProtocolValidationError(protocol, 'toolCalls must have unique toolUseId');
   }
 }

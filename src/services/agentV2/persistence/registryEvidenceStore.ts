@@ -3,9 +3,10 @@
  *
  * v2 版 agent_evidence 写入：question_id/relation 留空（v53 已放宽可空），candidate_ref
  * 是幂等落点。evidenceId 本身是 candidateRef 的确定性哈希（`ev2_` + fnv1a），所以「同
- * candidateRef 重复晋升」与「同 id 重复插入」是同一件事——单纯 ON CONFLICT(id) DO NOTHING
- * 即可幂等，不需要再处理 candidate_ref 冲突（v53 的部分唯一索引 idx_agent_evidence_candidate
- * 只是兜底，防御万一 id 派生逻辑今后改动导致的不一致）。
+ * candidateRef 重复晋升」与「同 id 重复插入」是同一件事——单一 ON CONFLICT(id) 分支
+ * （BEV-378 后是 DO UPDATE，见 insertEvidenceV2 注释）即可幂等，不需要再处理 candidate_ref
+ * 冲突（v53 的部分唯一索引 idx_agent_evidence_candidate 只是兜底，防御万一 id 派生逻辑
+ * 今后改动导致的不一致）。
  *
  * v1 研究环的 researchStore.ts（question_id/relation 必填的旧写入路径）已随 BEV-368
  * review 一并删除（无消费者）；agent_evidence 表本身保留，字段可空性差异沿用 v53 迁移。
@@ -45,7 +46,11 @@ export interface InsertEvidenceV2Input {
 }
 
 /**
- * 幂等写入：id 撞车（= 同一 candidateRef 重复晋升）时**覆盖 payload**，返回是否为本次新插入。
+ * 幂等写入：id 撞车（= 同一 candidateRef 重复晋升）时**覆盖 payload**。
+ *
+ * 无返回值：ON CONFLICT DO UPDATE 之下 rowsAffected 恒 > 0，「是否新插入」这个语义从
+ * DO NOTHING 时代起就已经失真（且从来没有调用方读它）。与其留一个恒 true 的布尔骗人，
+ * 不如把签名收成 void——需要区分新旧的调用方应当查 evidenceByCandidateRef。
  *
  * BEV-378 P0 把 DO NOTHING 改为 DO UPDATE：payload.quote 从此是「模型声明并经验真的逐字引文」
  * 而不再恒等于 candidate.snippet，同一候选在 repair 前后可能对应不同的引文与句级定位。
@@ -55,9 +60,9 @@ export interface InsertEvidenceV2Input {
  * 覆盖是安全的：payload 全部字段都由代码从 candidate 真值 + 已验真引文现算，不含任何跨轮
  * 累积状态，重算结果只会更贴近当前这份终稿。created_at 不动，保留首次晋升时间。
  */
-export async function insertEvidenceV2(input: InsertEvidenceV2Input): Promise<boolean> {
+export async function insertEvidenceV2(input: InsertEvidenceV2Input): Promise<void> {
   const db = await requireAgentDb('insertEvidenceV2');
-  const result = await db.execute(
+  await db.execute(
     `INSERT INTO agent_evidence
        (id, research_session_id, conversation_id, question_id, source_type, relation, payload, created_at, candidate_ref)
      VALUES (?, ?, ?, NULL, ?, NULL, ?, ?, ?)
@@ -72,7 +77,6 @@ export async function insertEvidenceV2(input: InsertEvidenceV2Input): Promise<bo
       input.candidateRef,
     ],
   );
-  return result.rowsAffected > 0;
 }
 
 export async function evidenceByCandidateRef(candidateRef: string): Promise<EvidenceV2Record | null> {

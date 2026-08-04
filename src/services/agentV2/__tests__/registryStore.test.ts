@@ -269,6 +269,66 @@ describe('transcriptStore · 逐轮 upsert 幂等', () => {
     expect(transcript.map(e => [e.turnIndex, e.ordinal])).toEqual([[0, 0], [0, 1], [1, 0]]);
   });
 
+  it('坏行（JSON 解不开）→ 抛 TranscriptCorruptionError，日志带 session/turn/ordinal 定位', async () => {
+    await seedSession();
+    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(0, [
+      { toolUseId: 'tu-1', tool: 'search_books', input: {} },
+    ]));
+    const db = holder.db as { execute: (sql: string, params?: unknown[]) => Promise<unknown> };
+    await db.execute("UPDATE agent_research_transcript SET payload = '{坏JSON' WHERE ordinal = 0", []);
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(transcriptStore.loadTranscript('rs-1'))
+        .rejects.toBeInstanceOf(transcriptStore.TranscriptCorruptionError);
+      expect(errorSpy).toHaveBeenCalledWith('[agentV2] transcript 行损坏', {
+        researchSessionId: 'rs-1', turnIndex: 0, ordinal: 0,
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('坏行（能 parse 但形状不符协议）→ 同样 fail closed，不静默丢行', async () => {
+    await seedSession();
+    await transcriptStore.upsertTranscriptEntry('rs-1', {
+      kind: 'tool_result', turnIndex: 3, ordinal: 2, toolUseId: 'tu-1', content: 'r1',
+    });
+    const db = holder.db as { execute: (sql: string, params?: unknown[]) => Promise<unknown> };
+    // 合法 JSON、kind 也对，但缺 content——旧实现会原样喂进 assembleMessages 拼出畸形消息
+    await db.execute(
+      'UPDATE agent_research_transcript SET payload = ? WHERE ordinal = 2',
+      [JSON.stringify({ kind: 'tool_result', turnIndex: 3, ordinal: 2, toolUseId: 'tu-1' })],
+    );
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(transcriptStore.loadTranscript('rs-1'))
+        .rejects.toBeInstanceOf(transcriptStore.TranscriptCorruptionError);
+      expect(errorSpy).toHaveBeenCalledWith('[agentV2] transcript 行损坏', {
+        researchSessionId: 'rs-1', turnIndex: 3, ordinal: 2,
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('DB 层错误（SELECT 抛错）仍降级返回 []——「读不到」不等于「数据坏了」', async () => {
+    await seedSession();
+    const realDb = holder.db as { select: unknown };
+    holder.db = {
+      ...(realDb as object),
+      select: async () => { throw new Error('database is locked'); },
+    };
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await transcriptStore.loadTranscript('rs-1')).toEqual([]);
+    } finally {
+      warnSpy.mockRestore();
+      holder.db = realDb;
+    }
+  });
+
   it('turnCount 随 transcript 落库正确派生（deriveBudgetState）', async () => {
     await seedSession();
     await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(0, []));
