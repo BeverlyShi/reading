@@ -17,6 +17,8 @@ export interface ChunkRow {
   seq: number;
   cfiStart: string | null;
   cfiEnd: string | null;
+  /** C1 结构感知切块：同一结构组（列表/表格/引用/代码块）的兄弟块共享此 id，无则 null */
+  structGroupId: string | null;
   /** JOIN chapter_chunks 得到，缺失時不设置 */
   chapterTitle?: string;
   /** JOIN books 得到，缺失時不设置 */

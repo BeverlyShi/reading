@@ -7,10 +7,9 @@
  * 守 appEntry.ts 的可读性（appEntry.ts 头注释的职责边界只谈「组装生产 services」，具体怎么
  * 拼不该占满整个文件）。
  *
- * 生产默认资源绑定与 research/researchService.ts 的 defaults() 同款：resolveResources/
- * searchBooks/searchWeb 走各自模块的真实实现，readWebpage 走 webReadService，webAvailable
- * 走 webSearchService.isWebSearchAvailable——两处装配读的是同一批底层资源，只是 v1/v2 各自
- * 包一层符合自己 Deps 形状的薄适配。
+ * 生产默认资源绑定：resolveResources/searchBooks/searchWeb 走各自模块的真实实现，
+ * readWebpage 走 webReadService，webAvailable 走 webSearchService.isWebSearchAvailable
+ *（v1 固定阶段链实现曾有一份同款绑定，已随 BEV-375 该链下线删除；现在这是唯一的一份）。
  */
 
 import { readWebpage } from '../webReadService';

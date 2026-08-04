@@ -63,6 +63,9 @@ struct ParagraphChunkInput {
     cfi_start: Option<String>,
     cfi_end: Option<String>,
     seq: i64,
+    /// C1 结构感知切块：该 chunk 属于某个被切成多块的结构组（列表/表格/引用/代码块）时非空，
+    /// 同组多块共享同一 id；整组落单块或无结构信息时为 None。
+    struct_group_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -202,8 +205,8 @@ async fn write_chapter_phase1(
         sqlx::query(
             r#"
             INSERT OR IGNORE INTO paragraph_chunks
-              (id, book_id, chapter_chunk_id, text, char_count, cfi_start, cfi_end, seq)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+              (id, book_id, chapter_chunk_id, text, char_count, cfi_start, cfi_end, seq, struct_group_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&pc.id)
@@ -214,6 +217,7 @@ async fn write_chapter_phase1(
         .bind(&pc.cfi_start)
         .bind(&pc.cfi_end)
         .bind(pc.seq)
+        .bind(&pc.struct_group_id)
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
@@ -559,8 +563,11 @@ async fn backfill_chunk_fts_in_pool(
         let chunk_id: String = row.get("id");
         let text: String = row.get("text");
         let context_text: Option<String> = row.get("context_text");
+        // C4：分词前先剥掉 context_text 开头的旧版书名前缀（章题保留，见 fts::strip_book_title_prefix）。
         let tokenize_source = match context_text {
-            Some(ctx) if !ctx.is_empty() => format!("{}\n{}", ctx, text),
+            Some(ctx) if !ctx.is_empty() => {
+                format!("{}\n{}", fts::strip_book_title_prefix(&ctx), text)
+            }
             _ => text,
         };
         let tokens = fts::fts_tokenize(&tokenize_source);
@@ -640,7 +647,12 @@ async fn update_chunk_contexts_in_pool(
                 .map_err(|e| e.to_string())?;
             if let Some(row) = row {
                 let text: String = row.get("text");
-                let tokens = fts::fts_tokenize(&format!("{}\n{}", item.context_text, text));
+                // C4：同上，分词前先剥掉 context_text 开头的旧版书名前缀。
+                let tokens = fts::fts_tokenize(&format!(
+                    "{}\n{}",
+                    fts::strip_book_title_prefix(&item.context_text),
+                    text
+                ));
                 let result = sqlx::query("UPDATE chunk_fts SET tokens = ?1 WHERE chunk_id = ?2")
                     .bind(tokens.clone())
                     .bind(&item.chunk_id)

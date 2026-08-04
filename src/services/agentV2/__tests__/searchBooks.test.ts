@@ -24,6 +24,7 @@ function chunk(id: string, overrides: Partial<ParagraphChunk> = {}): ParagraphCh
     cfiEnd: null,
     seq: 0,
     contextText: null,
+    structGroupId: null,
     ...overrides,
   };
 }

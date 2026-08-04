@@ -17,6 +17,27 @@ fn jieba() -> &'static Jieba {
     JIEBA.get_or_init(Jieba::new)
 }
 
+/// C4（docs/C组需求-产品真实缺陷.md）：剥掉 context_text 开头的旧版书名前缀
+/// `本段出自《书名》`，只截到第一个 `》`，其后的「章题」部分原样保留——章题是刻意
+/// 进 FTS 索引的检索资产（用户实际会搜的词，如章节名），不能被误伤。
+///
+/// 书名在同一本书内对每个 chunk 恒定重复，对检索没有区分度，纯粹是分词后的底噪；
+/// 新模板（contextAnnotationService.buildChapterSystemMessage，C4 源头修复）已不再
+/// 在输出里写书名，直接以 `本段出自「章题」，` 开头，天然不匹配本函数的前缀，原样
+/// 放过，无需剥离。
+///
+/// 保守策略：认不出的形态（英文注释、无该前缀的其他旧数据）一律原样返回，不强行处理，
+/// 避免把本应保留的内容误剥掉。
+pub fn strip_book_title_prefix(text: &str) -> &str {
+    const PREFIX: &str = "本段出自《";
+    if let Some(rest) = text.strip_prefix(PREFIX) {
+        if let Some(idx) = rest.find('》') {
+            return &rest[idx + '》'.len_utf8()..];
+        }
+    }
+    text
+}
+
 /// 对文本做搜索模式分词，token 转小写、过滤纯空白 token，空格连接返回。
 /// 空串/纯空白输入返回空串。
 pub fn fts_tokenize(text: &str) -> String {
@@ -62,6 +83,29 @@ mod tests {
     fn empty_text_returns_empty() {
         assert_eq!(fts_tokenize(""), "");
         assert_eq!(fts_tokenize("   "), "");
+    }
+
+    // ── C4：strip_book_title_prefix ──────────────────────────────────────
+
+    #[test]
+    fn strip_book_title_prefix_removes_book_name_keeps_chapter_title() {
+        let out = strip_book_title_prefix("本段出自《深入理解计算机系统》「第五章：链接」，讨论了静态链接与动态链接的区别");
+        assert!(!out.contains("深入理解计算机系统"), "书名应被剥掉: {out:?}");
+        assert!(out.contains("第五章：链接"), "章题应保留: {out:?}");
+        assert_eq!(out, "「第五章：链接」，讨论了静态链接与动态链接的区别");
+    }
+
+    #[test]
+    fn strip_book_title_prefix_passes_through_when_no_book_prefix() {
+        // 新模板（C4 源头修复）不再写书名，直接以「本段出自「章题」」开头，不匹配旧前缀
+        let text = "本段出自「第五章：链接」，讨论了静态链接与动态链接的区别";
+        assert_eq!(strip_book_title_prefix(text), text);
+    }
+
+    #[test]
+    fn strip_book_title_prefix_passes_through_english_annotation() {
+        let text = "This passage is from \"Chapter 5: Linking\", it discusses static and dynamic linking";
+        assert_eq!(strip_book_title_prefix(text), text);
     }
 
     // 建 fts5 虚表 + 插入 + MATCH + bm25 排序——同时验证链接的 SQLite 编译了 FTS5 模块。

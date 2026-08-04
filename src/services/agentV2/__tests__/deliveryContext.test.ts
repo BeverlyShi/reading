@@ -1,9 +1,11 @@
 /**
- * deliveryContext.test.ts — research/tools/deliveryContext.ts（BEV-368 方案 D，BEV-380 同轮去重）
+ * deliveryContext.test.ts — research/tools/deliveryContext.ts（BEV-368 方案 D，BEV-380 同轮去重，
+ * C1 结构组扩展）
  *
  * 覆盖：短书全文附加 + 同批次去重、长书邻接 chunk + 截断、候选/登记簿字段不受影响
- * （buildBookDeliveryContext 只读 NormalizedSearchResult，不做任何 mutation），以及 BEV-380
- * 跨调用共享 TurnDeliveryState 的整轮去重 + 短桩渲染。
+ * （buildBookDeliveryContext 只读 NormalizedSearchResult，不做任何 mutation），BEV-380
+ * 跨调用共享 TurnDeliveryState 的整轮去重 + 短桩渲染，以及 C1：命中块带 struct_group_id 时
+ * 按组取兄弟块（而非机械前后各一段），无组时维持老行为。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -24,6 +26,8 @@ import {
   createTurnDeliveryState,
   SHORT_BOOK_CHAR_THRESHOLD,
   ADJACENT_CONTEXT_MAX_CHARS,
+  STRUCT_GROUP_CONTEXT_MAX_CHARS,
+  TOTAL_DELIVERY_BUDGET_CHARS,
 } from '../research/tools/deliveryContext';
 import { bookRef, type NormalizedSearchResult } from '../protocol';
 
@@ -87,10 +91,13 @@ describe('buildBookDeliveryContext：短书全文', () => {
   it('无 content_raw（如 EPUB）按长书处理，不静默丢弃增强', async () => {
     contentRawMock.getContentRawText.mockResolvedValue(''); // 模拟 EPUB 无 content_raw
     dbMock.select.mockImplementation(async (sql: string) => {
-      if (sql.includes('chapter_chunk_id, seq FROM')) {
+      // C1：自身行查询新增 struct_group_id 列，'chapter_chunk_id, seq FROM' 不再是唯一匹配子串；
+      // 改用只有自身行查询才有的 'WHERE id = ?' 定位（邻接/结构组查询都是 WHERE chapter_chunk_id = ?）。
+      if (sql.includes('WHERE id = ?')) {
         return [{ chapter_chunk_id: 'cc1', seq: 1 }];
       }
-      return [{ text: '前一段内容', seq: 0 }, { text: '后一段内容', seq: 2 }];
+      // C2：邻接查询新增 id 列（跨命中去重按 id 判定），mock 行须带唯一 id
+      return [{ id: 'p0', text: '前一段内容', seq: 0 }, { id: 'p2', text: '后一段内容', seq: 2 }];
     });
 
     const results = [makeBookResult({ resultRef: 'r1', bookId: 'bookEpub', bookTitle: '无摘要书', chunkId: 'c1' })];
@@ -107,10 +114,12 @@ describe('buildBookDeliveryContext：长书邻接 chunk', () => {
 
     const overLong = 'y'.repeat(ADJACENT_CONTEXT_MAX_CHARS + 500);
     dbMock.select.mockImplementation(async (sql: string) => {
-      if (sql.includes('chapter_chunk_id, seq FROM')) {
+      // C1：自身行查询新增 struct_group_id 列，'chapter_chunk_id, seq FROM' 不再是唯一匹配子串；
+      // 改用只有自身行查询才有的 'WHERE id = ?' 定位（邻接/结构组查询都是 WHERE chapter_chunk_id = ?）。
+      if (sql.includes('WHERE id = ?')) {
         return [{ chapter_chunk_id: 'cc1', seq: 5 }];
       }
-      return [{ text: overLong, seq: 4 }, { text: '后段', seq: 6 }];
+      return [{ id: 'p4', text: overLong, seq: 4 }, { id: 'p6', text: '后段', seq: 6 }];
     });
 
     const results = [
@@ -137,6 +146,66 @@ describe('buildBookDeliveryContext：长书邻接 chunk', () => {
     const results = [makeBookResult({ resultRef: 'r1', bookId: 'bookX', bookTitle: '未知书', chunkId: 'missing' })];
     const contextText = await buildBookDeliveryContext(results);
     expect(contextText).toBeUndefined();
+  });
+});
+
+describe('buildBookDeliveryContext：C1 结构组扩展', () => {
+  it('命中块带 struct_group_id → 取同组全部兄弟块（排除自身，按 seq 升序），而非机械前后各一段', async () => {
+    contentRawMock.getContentRawText.mockResolvedValue(''); // 按长书处理
+    dbMock.select.mockImplementation(async (sql: string) => {
+      if (sql.includes('WHERE id = ?')) {
+        return [{ chapter_chunk_id: 'cc1', seq: 3, struct_group_id: 'cc1_g0' }];
+      }
+      // 组扩展查询：同 chapter_chunk_id + 同 struct_group_id，排除自身
+      expect(sql).toContain('struct_group_id = ?');
+      expect(sql).toContain('id != ?');
+      return [{ id: 'g1', text: '条目一' }, { id: 'g3', text: '条目三' }];
+    });
+
+    const results = [
+      makeBookResult({ resultRef: 'r1', bookId: 'bookGroup', bookTitle: '清单书', chunkId: 'c3' }),
+    ];
+    const contextText = await buildBookDeliveryContext(results);
+    expect(contextText).toBeDefined();
+    expect(contextText).toContain('条目一');
+    expect(contextText).toContain('条目三');
+  });
+
+  it('结构组扩展文本按 STRUCT_GROUP_CONTEXT_MAX_CHARS（4000）截断，而非老的 2000 上限', async () => {
+    contentRawMock.getContentRawText.mockResolvedValue('');
+    const overAdjacentButUnderGroup = 'z'.repeat(ADJACENT_CONTEXT_MAX_CHARS + 500);
+    dbMock.select.mockImplementation(async (sql: string) => {
+      if (sql.includes('WHERE id = ?')) {
+        return [{ chapter_chunk_id: 'cc1', seq: 1, struct_group_id: 'cc1_g0' }];
+      }
+      return [{ id: 'g-long', text: overAdjacentButUnderGroup }];
+    });
+
+    const results = [makeBookResult({ resultRef: 'r1', bookId: 'bookGroup2', bookTitle: '长清单书', chunkId: 'c1' })];
+    const contextText = await buildBookDeliveryContext(results);
+    expect(contextText).toBeDefined();
+    // 超过老的 2000 上限也完整保留（未被老截断逻辑砍掉）
+    expect(contextText!.length).toBeGreaterThan(ADJACENT_CONTEXT_MAX_CHARS);
+
+    const bodyMatch = contextText!.match(/【邻接上下文[^】]*】\n([\s\S]*)/);
+    expect(bodyMatch).toBeTruthy();
+    expect(bodyMatch![1].length).toBeLessThanOrEqual(STRUCT_GROUP_CONTEXT_MAX_CHARS);
+  });
+
+  it('无 struct_group_id（老数据/未被结构切分）：维持老行为，取前后各一段', async () => {
+    contentRawMock.getContentRawText.mockResolvedValue('');
+    dbMock.select.mockImplementation(async (sql: string) => {
+      if (sql.includes('WHERE id = ?')) {
+        return [{ chapter_chunk_id: 'cc1', seq: 2, struct_group_id: null }];
+      }
+      expect(sql).not.toContain('struct_group_id = ?');
+      return [{ id: 'p1', text: '前段', seq: 1 }, { id: 'p3', text: '后段', seq: 3 }];
+    });
+
+    const results = [makeBookResult({ resultRef: 'r1', bookId: 'bookNoGroup', bookTitle: '普通书', chunkId: 'c2' })];
+    const contextText = await buildBookDeliveryContext(results);
+    expect(contextText).toContain('前段');
+    expect(contextText).toContain('后段');
   });
 });
 
@@ -214,5 +283,84 @@ describe('buildBookDeliveryContext：整轮共享去重（BEV-380）', () => {
     // 两次都是独立的全新 turnState（未传参数），各自都附一次全文，互不影响
     expect(first).toContain('短文内容');
     expect(second).toContain('短文内容');
+  });
+});
+
+describe('buildBookDeliveryContext：C2 跨命中去重 + 全局预算', () => {
+  it('同一邻块被两个命中共享 → 只出现一次', async () => {
+    contentRawMock.getContentRawText.mockResolvedValue(''); // 按长书处理
+    dbMock.select.mockImplementation(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('WHERE id = ?')) {
+        const chunkId = params[0];
+        if (chunkId === 'cA') return [{ chapter_chunk_id: 'cc1', seq: 5, struct_group_id: null }];
+        if (chunkId === 'cB') return [{ chapter_chunk_id: 'cc1', seq: 7, struct_group_id: null }];
+        return [];
+      }
+      // 邻接查询：WHERE chapter_chunk_id = ? AND seq IN (?, ?)
+      const [, seqLo, seqHi] = params as [string, number, number];
+      if (seqLo === 4 && seqHi === 6) {
+        return [{ id: 'p4', text: '四段', seq: 4 }, { id: 'p6', text: '共享六段', seq: 6 }];
+      }
+      if (seqLo === 6 && seqHi === 8) {
+        return [{ id: 'p6', text: '共享六段', seq: 6 }, { id: 'p8', text: '八段', seq: 8 }];
+      }
+      return [];
+    });
+
+    // cA（seq5）的后邻是 p6，cB（seq7）的前邻也是 p6——同一个中间块被两个命中共享
+    const results = [
+      makeBookResult({ resultRef: 'r1', bookId: 'bookShared', bookTitle: '共享书', chunkId: 'cA' }),
+      makeBookResult({ resultRef: 'r2', bookId: 'bookShared', bookTitle: '共享书', chunkId: 'cB' }),
+    ];
+    const contextText = await buildBookDeliveryContext(results);
+    expect(contextText).toBeDefined();
+    const occurrences = (contextText!.match(/共享六段/g) ?? []).length;
+    expect(occurrences).toBe(1);
+    expect(contextText).toContain('四段');
+    expect(contextText).toContain('八段');
+  });
+
+  it('6 个命中总量超预算 → 排名靠后的候选无邻接区块', async () => {
+    contentRawMock.getContentRawText.mockResolvedValue('');
+    const blockText = (i: number) => `候选${i}正文` + 'x'.repeat(1900);
+    dbMock.select.mockImplementation(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('WHERE id = ?')) {
+        const chunkId = params[0] as string;
+        const idx = Number(chunkId.replace('c', ''));
+        return [{ chapter_chunk_id: `cc${idx}`, seq: 1, struct_group_id: null }];
+      }
+      const chapterChunkId = params[0] as string;
+      const idx = Number(chapterChunkId.replace('cc', ''));
+      return [{ id: `p${idx}`, text: blockText(idx), seq: 0 }];
+    });
+
+    // 6 个不同书的命中，检索排名顺序 = results 数组顺序；每块 ~1900 字，4 块左右即耗尽 8000 预算
+    const results = Array.from({ length: 6 }, (_, i) =>
+      makeBookResult({ resultRef: `r${i}`, bookId: `book${i}`, bookTitle: `书${i}`, chunkId: `c${i}` }),
+    );
+    const contextText = await buildBookDeliveryContext(results);
+    expect(contextText).toBeDefined();
+    // 排名靠前的候选（预算耗尽前）仍有邻接区块
+    expect(contextText).toContain('候选0正文');
+    // 排名最靠后的候选（预算耗尽后）没有邻接区块
+    expect(contextText).not.toContain('候选5正文');
+    // 总产出受预算节制，不会无限增长（允许最后一次追加把预算推过线，但不应远超）
+    expect(contextText!.length).toBeLessThan(TOTAL_DELIVERY_BUDGET_CHARS + 2500);
+  });
+
+  it('无 turnState 跨调用共享时，dedup/预算仍在单次调用内正确生效（既有行为不受影响）', async () => {
+    contentRawMock.getContentRawText.mockResolvedValue('');
+    dbMock.select.mockImplementation(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('WHERE id = ?')) {
+        return [{ chapter_chunk_id: 'cc1', seq: 2, struct_group_id: null }];
+      }
+      const [, seqLo, seqHi] = params as [string, number, number];
+      if (seqLo === 1 && seqHi === 3) return [{ id: 'pm', text: '中间段', seq: 2 }];
+      return [];
+    });
+
+    const results = [makeBookResult({ resultRef: 'r1', bookId: 'bookSingle', bookTitle: '单命中书', chunkId: 'cM' })];
+    const contextText = await buildBookDeliveryContext(results);
+    expect(contextText).toContain('中间段');
   });
 });

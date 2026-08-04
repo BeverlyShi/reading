@@ -5,7 +5,7 @@
  *
  *  - 断言层（protocol/validation.ts）：`asserts value is T`，只判不改。被 recovery /
  *    persistDecision 复用，拿不到上下文，也不允许改写入参——它校验的往往是我们自己
- *    刚构造出来的产出（assertResearchPhaseResult），改写等于掩盖上游的 bug。
+ *    刚构造出来的产出（如 assertResearcherLoopOutcome），改写等于掩盖上游的 bug。
  *  - 解析层（research/parse.ts）：判完返回**已 trim 的值**。它读的是模型原始输出，
  *    `" q1 "` 与 `"q1"` 必须归一成同一个 key，否则 questionId 对不上、去重也失效。
  *

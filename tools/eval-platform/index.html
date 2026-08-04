@@ -124,6 +124,16 @@
   .st-tentative { color: var(--amber); border-color: var(--amber); }
   .st-unvalidated { color: var(--muted); }
   .baseline-tag { color: var(--amber); border: 1px solid var(--amber); border-radius: 8px; padding: 0 6px; font-size: 11px; white-space: nowrap; }
+  /* P0-2：Agent 质量哨兵仪表盘 */
+  .sentinel-cards { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+  .sentinel-card { position: relative; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 16px; min-width: 150px; }
+  .sentinel-card .v { font-size: 22px; font-weight: 700; }
+  .sentinel-card .v.bad { color: var(--red); }
+  .sentinel-card .k { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .sentinel-card .lowsample { position: absolute; top: 6px; right: 8px; font-size: 10px; color: var(--muted); }
+  .model-badge { display: inline-block; border-radius: 4px; padding: 0 6px; font-size: 11px; color: #fff; }
+  .model-badge.pro { background: var(--accent); }
+  .model-badge.flash { background: var(--amber); }
 </style>
 </head>
 <body>
@@ -178,6 +188,16 @@ const state = {
     sliceKey: 'dimension', baselineOnly: false, metrics: new Set(['hit5', 'hit20']),
     candidateN: 20, rerank: true,
   },
+  // P0-2：Agent 质量哨兵仪表盘（BEV-378）——离线扫 chat-trace 聚合出的六板块数据，配合阈值卡片
+  sentinel: { loaded: false, data: null, since: '2026-07-31', preset: 'downgrade', error: null, loading: false },
+};
+
+// 哨兵异常＝降档翻车信号（依据：P0-2 问题清单）。阈值先按经验定性一版，随实测数据积累可迭代。
+const SENTINEL_THRESHOLDS = {
+  systemSubmitPctBad: 10,      // 系统代提交率 > 10%：模型配合度骤降，研究环靠系统强推收口
+  forcedClosurePctBad: 30,     // 强制收口率 > 30%：研究环收不住口，闸门被迫介入的比例过高
+  fallbackSalvagePctBad: 20,   // fallback+salvage 终局率 > 20%：终局质量滑坡的直接信号
+  reviewOutputTokenP50Bad: 30, // 审查输出 token p50 < 30：审查疑似空转（没有真的产出审查意见）
 };
 
 const DIM_MAX = { correctness: 25, completeness: 15, citationFaithfulness: 15, citationCoverage: 10,
@@ -203,7 +223,8 @@ function renderNav() {
     <button class="navbtn ${state.view === 'eval' ? 'active' : ''}" data-v="eval">评测</button>
     <button class="navbtn ${state.view === 'results' ? 'active' : ''}" data-v="results">结果</button>
     <button class="navbtn ${state.view === 'rag' ? 'active' : ''}" data-v="rag">RAG 测评</button>
-    <button class="navbtn ${state.view === 'chat' ? 'active' : ''}" data-v="chat">对话</button>`;
+    <button class="navbtn ${state.view === 'chat' ? 'active' : ''}" data-v="chat">对话</button>
+    <button class="navbtn ${state.view === 'sentinel' ? 'active' : ''}" data-v="sentinel">哨兵</button>`;
   $$('#nav [data-v]').forEach(b => b.addEventListener('click', () => { state.view = b.dataset.v; renderApp(); }));
 }
 
@@ -221,6 +242,7 @@ function renderApp() {
   if (state.view === 'eval') renderEvalView();
   else if (state.view === 'rag') renderRagView();
   else if (state.view === 'chat') renderChatView();
+  else if (state.view === 'sentinel') renderSentinelView();
   else renderResultsView();
 }
 
@@ -1762,6 +1784,200 @@ function renderRagResults() {
     renderRagResults();
   }));
   $('#ragBaselineCk')?.addEventListener('change', e => { r.baselineOnly = e.target.checked; renderRagResults(); });
+}
+
+// ── P0-2：Agent 质量哨兵仪表盘（BEV-378）────────────────────────
+async function renderSentinelView() {
+  $('#viewRoot').innerHTML = `
+    <div class="eval-view">
+      <div id="sentinelFilterRow" class="panel"></div>
+      <div id="sentinelMsg"></div>
+      <div id="sentinelCardsRow"></div>
+      <div id="sentinelTables"></div>
+    </div>`;
+  if (!state.sentinel.loaded) await loadSentinelMetrics();
+  renderSentinelAll();
+}
+
+function renderSentinelAll() {
+  if (state.view !== 'sentinel' || !$('#sentinelFilterRow')) return;
+  renderSentinelFilterRow();
+  renderSentinelMsg();
+  renderSentinelCards();
+  renderSentinelTables();
+}
+
+function sentinelSinceParam() {
+  const s = state.sentinel;
+  if (s.preset === 'all') return null;
+  if (s.preset === 'downgrade') return '2026-07-31';
+  return s.since || null;
+}
+
+async function loadSentinelMetrics() {
+  const s = state.sentinel;
+  s.loading = true; s.error = null; s.loaded = true;
+  try {
+    const since = sentinelSinceParam();
+    s.data = await api('/api/agent-metrics' + (since ? `?since=${encodeURIComponent(since)}` : ''));
+  } catch (e) {
+    s.data = null;
+    s.error = e.message;
+  } finally {
+    s.loading = false;
+  }
+}
+
+function renderSentinelFilterRow() {
+  const el = $('#sentinelFilterRow');
+  const s = state.sentinel;
+  const presets = [['all', '全部'], ['downgrade', '降档后'], ['custom', '自定义']];
+  el.innerHTML = `
+    <div class="cfg">
+      <div class="tabs" style="margin:0">${presets.map(([k, label]) =>
+        `<button class="${s.preset === k ? 'active' : ''}" data-sp="${k}">${label}</button>`).join('')}</div>
+      ${s.preset === 'custom' ? `<input type="date" id="sentinelDateInput" value="${esc(s.since || '')}"/>` : ''}
+      <button class="btn primary sm" id="sentinelRefreshBtn" ${s.loading ? 'disabled' : ''}>${s.loading ? '加载中…' : '刷新'}</button>
+      ${s.data ? `<span class="mut">agent run ${s.data.overview.agentRunCount} 条 · 数据截至 ${esc(fmtTs(s.data.overview.timeRangeEnd))}</span>` : ''}
+    </div>`;
+  el.querySelectorAll('[data-sp]').forEach(b => b.addEventListener('click', async () => {
+    s.preset = b.dataset.sp;
+    if (s.preset === 'custom') { renderSentinelFilterRow(); return; }
+    await loadSentinelMetrics();
+    renderSentinelAll();
+  }));
+  $('#sentinelDateInput')?.addEventListener('change', e => { s.since = e.target.value; });
+  $('#sentinelRefreshBtn').addEventListener('click', async () => { await loadSentinelMetrics(); renderSentinelAll(); });
+}
+
+function renderSentinelMsg() {
+  $('#sentinelMsg').innerHTML = state.sentinel.error ? bannerHtml('err', `加载失败：${state.sentinel.error}`) : '';
+}
+
+/** review（终端作答审查）输出 token p50：按 modelUsage 里该 label 各行的调用次数加权聚合。 */
+function sentinelReviewTokenP50(data) {
+  const rows = (data.modelUsage || []).filter(g => g.label === '终端作答审查' && g.outputTokenP50 != null);
+  if (!rows.length) return { value: null, samples: 0 };
+  const samples = rows.reduce((n, g) => n + g.calls, 0);
+  const weighted = rows.reduce((sum, g) => sum + g.outputTokenP50 * g.calls, 0) / samples;
+  return { value: Math.round(weighted), samples };
+}
+
+function renderSentinelCards() {
+  const el = $('#sentinelCardsRow');
+  const s = state.sentinel;
+  if (!s.data) {
+    el.innerHTML = s.error ? '' : '<div class="empty">加载中…</div>';
+    return;
+  }
+  const d = s.data;
+  const research = (d.latency || []).find(l => l.scope === 'research');
+  const review = sentinelReviewTokenP50(d);
+  const T = SENTINEL_THRESHOLDS;
+  const cards = [
+    { k: '系统代提交率', text: d.closure.systemSubmitPct == null ? '—' : `${d.closure.systemSubmitPct}%`, samples: d.closure.researchRunCount,
+      bad: d.closure.systemSubmitPct != null && d.closure.systemSubmitPct > T.systemSubmitPctBad },
+    { k: '强制收口率', text: d.closure.forcedClosurePct == null ? '—' : `${d.closure.forcedClosurePct}%`, samples: d.closure.researchRunCount,
+      bad: d.closure.forcedClosurePct != null && d.closure.forcedClosurePct > T.forcedClosurePctBad },
+    { k: 'fallback+salvage 率', text: d.gate.fallbackSalvagePct == null ? '—' : `${d.gate.fallbackSalvagePct}%`, samples: d.gate.withFinalizeCount,
+      bad: d.gate.fallbackSalvagePct != null && d.gate.fallbackSalvagePct > T.fallbackSalvagePctBad },
+    { k: 'review 输出 token p50', text: review.value == null ? '—' : String(review.value), samples: review.samples,
+      bad: review.value != null && review.value < T.reviewOutputTokenP50Bad },
+    { k: '端到端 p50（research）', text: research ? fmtS(research.p50Ms) : '—', samples: research ? research.samples : 0, bad: false },
+  ];
+  el.innerHTML = `<div class="sentinel-cards">${cards.map(c => `
+    <div class="sentinel-card">
+      ${c.samples < 5 ? '<span class="lowsample">样本少</span>' : ''}
+      <div class="v ${c.bad ? 'bad' : ''}">${esc(c.text)}</div>
+      <div class="k">${esc(c.k)}（n=${c.samples}）</div>
+    </div>`).join('')}</div>`;
+}
+
+const SENTINEL_ROUTE_LABEL = { direct: 'direct', investigate: 'investigate', clarify: 'clarify(decision)', blocked: 'blocked', failed: 'failed', unknown: 'unknown' };
+const SENTINEL_LATENCY_SCOPE_LABEL = { all: '全部 run', research: 'research 路由（含 investigate/blocked/failed）', direct: 'direct 路由' };
+
+function sentinelPct(p) { return p == null ? '—' : `${p}%`; }
+
+function sentinelModelCellHtml(model) {
+  if (model == null) return '<span class="mut">未记录</span>';
+  if (model === 'deepseek-v4-pro') return `<span class="model-badge pro">${esc(model)}</span>`;
+  if (model === 'deepseek-v4-flash') return `<span class="model-badge flash">${esc(model)}</span>`;
+  return esc(model);
+}
+
+function renderSentinelTables() {
+  const el = $('#sentinelTables');
+  const s = state.sentinel;
+  if (!s.data) { el.innerHTML = ''; return; }
+  const d = s.data;
+  el.innerHTML = `
+    <div class="panel">
+      <b style="font-size:12px">1. 总览</b>
+      <table><tbody>
+        <tr><td>文件数</td><td class="mono">${d.overview.fileCount}</td></tr>
+        <tr><td>总行数</td><td class="mono">${d.overview.totalLines}</td></tr>
+        <tr><td>跳过行数（解析失败/缺 turn）</td><td class="mono">${d.overview.badLines}</td></tr>
+        <tr><td>run 总数（按 文件+turn 聚合）</td><td class="mono">${d.overview.runTotal}</td></tr>
+        <tr><td>agent run 数</td><td class="mono">${d.overview.agentRunCount}</td></tr>
+        <tr><td>非 agent run 数（无探测/研究记录，如卡片提炼/翻译等独立管线）</td><td class="mono">${d.overview.skippedNotAgentCount}</td></tr>
+        <tr><td>缺 turn_start 剔除数</td><td class="mono">${d.overview.skippedNoStartCount}</td></tr>
+        <tr><td>无终态 run 数（计入 agent run，时延统计已剔除）</td><td class="mono">${d.overview.noTerminalCount}</td></tr>
+        <tr><td>时间范围（agent run 起始 ts）</td><td class="mono">${d.overview.timeRangeStart ? `${esc(d.overview.timeRangeStart)} ~ ${esc(d.overview.timeRangeEnd)}` : '—'}</td></tr>
+      </tbody></table>
+      <div class="mut" style="margin-top:6px">agent run = 含探测（probe_io/探测轮）或研究环记录的 run；跳过行数不含 since 过滤掉的行</div>
+    </div>
+
+    <div class="panel">
+      <b style="font-size:12px">2. 模型使用（按 label 分组，同 label 不同 model 分行）</b>
+      <table><thead><tr><th>label</th><th>模型</th><th>调用次数</th><th>延迟 p50</th><th>延迟 p90</th><th>输出 token p50</th></tr></thead>
+      <tbody>${d.modelUsage.map(g => `
+        <tr><td>${esc(g.label)}</td><td>${sentinelModelCellHtml(g.model)}</td><td class="mono">${g.calls}</td>
+          <td class="mono">${fmtS(g.latencyP50Ms)}</td><td class="mono">${fmtS(g.latencyP90Ms)}</td><td class="mono">${g.outputTokenP50 ?? '—'}</td></tr>`).join('')
+        || '<tr><td colspan="6" class="empty">无数据</td></tr>'}</tbody></table>
+      <div class="mut" style="margin-top:6px">model 为新埋点（BEV-378）；存量 trace 无该字段时显示"未记录"；延迟按同 label 下 timing/usage 先进先出配对得出</div>
+    </div>
+
+    <div class="panel">
+      <b style="font-size:12px">3. 路由分布</b>
+      <table><thead><tr><th>路由</th><th>run 数</th><th>占比</th></tr></thead>
+      <tbody>${d.routing.map(r => `<tr><td>${esc(SENTINEL_ROUTE_LABEL[r.route] ?? r.route)}</td><td class="mono">${r.runs}</td><td class="mono">${sentinelPct(r.pct)}</td></tr>`).join('')
+        || '<tr><td colspan="3" class="empty">无数据</td></tr>'}</tbody></table>
+      <div class="mut" style="margin-top:6px">分母为全部 agent run（n=${d.overview.agentRunCount}）；blocked/failed 判定优先于 probe 决策——run 最终被拦截/失败时归入对应桶，即使探测阶段判过 investigate</div>
+    </div>
+
+    <div class="panel">
+      <b style="font-size:12px">4. 收口健康</b>
+      <table><tbody>
+        <tr><td>research run 数（route=investigate 且 轮数&gt;0）</td><td class="mono">${d.closure.researchRunCount}</td></tr>
+        <tr><td>研究环轮数 p50</td><td class="mono">${d.closure.roundsP50 ?? '—'}</td></tr>
+        <tr><td>研究环轮数 p90</td><td class="mono">${d.closure.roundsP90 ?? '—'}</td></tr>
+        <tr><td>研究环轮数 max</td><td class="mono">${d.closure.roundsMax ?? '—'}</td></tr>
+        <tr><td>轮数直方图</td><td class="mono">${d.closure.histogram.map(h => `${h.rounds}轮:${h.count}`).join(' · ') || '—'}</td></tr>
+        <tr><td>强制收口 run 数（占比）</td><td class="mono">${d.closure.forcedClosureRuns}（${sentinelPct(d.closure.forcedClosurePct)}）</td></tr>
+        <tr><td>系统代提交 run 数（占比）</td><td class="mono">${d.closure.systemSubmitRuns}（${sentinelPct(d.closure.systemSubmitPct)}）</td></tr>
+      </tbody></table>
+      <div class="mut" style="margin-top:6px">强制收口=agent_runtime research_forced_closure；系统代提交=research_transcript 里 toolUseId=system_forced_submit 的代提交</div>
+    </div>
+
+    <div class="panel">
+      <b style="font-size:12px">5. 闸门健康</b>
+      <table><tbody>
+        <tr><td>有终局记录的 run 数（分母）</td><td class="mono">${d.gate.withFinalizeCount}</td></tr>
+        <tr><td>fallback 终局数（占比）</td><td class="mono">${d.gate.fallbackCount}（${sentinelPct(d.gate.fallbackPct)}）</td></tr>
+        <tr><td>salvage 终局数（占比）</td><td class="mono">${d.gate.salvageCount}（${sentinelPct(d.gate.salvagePct)}）</td></tr>
+        <tr><td>fallback+salvage 合计占比</td><td class="mono">${sentinelPct(d.gate.fallbackSalvagePct)}</td></tr>
+        <tr><td>repair 触发 run 数（占比，分母=investigate 路由）</td><td class="mono">${d.gate.repairCount}（${sentinelPct(d.gate.repairPct)}）</td></tr>
+        <tr><td>blocked run 数（reasonCode 明细）</td><td class="mono">${d.gate.blockedCount}（${d.gate.blockedReasons.map(b => `${b.reasonCode}:${b.count}`).join(' · ') || '—'}）</td></tr>
+      </tbody></table>
+      <div class="mut" style="margin-top:6px">finalize/fallback/salvage 取自 answerActorsV2 answer_finalize 记录；repair 取自 answer_repair_io 是否出现过</div>
+    </div>
+
+    <div class="panel">
+      <b style="font-size:12px">6. 端到端时延（turn_start → 终态）</b>
+      <table><thead><tr><th>口径</th><th>样本数</th><th>p50</th><th>p90</th><th>max</th></tr></thead>
+      <tbody>${d.latency.map(l => `<tr><td>${esc(SENTINEL_LATENCY_SCOPE_LABEL[l.scope] ?? l.scope)}</td><td class="mono">${l.samples}</td><td class="mono">${fmtS(l.p50Ms)}</td><td class="mono">${fmtS(l.p90Ms)}</td><td class="mono">${fmtS(l.maxMs)}</td></tr>`).join('')}</tbody></table>
+      <div class="mut" style="margin-top:6px">时延仅含有终态的 run（无终态已剔除，见「总览」）</div>
+    </div>`;
 }
 
 // ── 启动 ────────────────────────────────────────────────────────

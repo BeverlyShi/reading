@@ -1,7 +1,7 @@
 /**
  * answer/limits.ts — 作答环上限常量（BEV-364）
  *
- * 同 research/limits.ts 的取舍：跨 citations / codeValidation / fallbackSummary 都要读的
+ * 同 research/limits.ts 的取舍：跨 citations / codeValidation / fallbackSummaryV2 都要读的
  * 共享口径，单独成文件避免互相反向依赖。
  */
 
@@ -12,15 +12,8 @@
 export const CITATION_ALIAS_PREFIX = 'ev_';
 
 /**
- * 兜底证据摘要（summarizing_evidence，纯代码渲染）最多展示的 finding 条数。
- * 研究环单次最多 MAX_RESEARCH_QUESTIONS=5 个问题，此处留一点余量而非直接复用该常量——
- * 兜底展示的是 findings 的可展示子集，理论上不会超过问题总数。
- */
-export const FALLBACK_SUMMARY_MAX_FINDINGS = 8;
-
-/**
- * 兜底证据摘要里"已查到的证据"清单最多展示的条数——一条 finding 都不可展示、
- * 只能退一步列 evidenceLedger 时用（evidenceLedger 没有条数上限，正文不能无限长）。
+ * 兜底证据摘要（summarizing_evidence_v2，纯代码渲染）最多展示的证据条数——已晋升
+ * Evidence（或退一步的 citable 候选）没有条数上限，正文不能无限长。
  */
 export const FALLBACK_SUMMARY_MAX_EVIDENCE = 8;
 

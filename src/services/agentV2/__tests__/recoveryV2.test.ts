@@ -1,9 +1,10 @@
 /**
  * recoveryV2.test.ts — v2 终端作答闸门链路的断点恢复（BEV-376）
  *
- * 与 recovery.test.ts（v1）并存不改：只覆盖 research operation 落的是
- * ResearcherLoopOutcome 形状（services.researcherLoop 装配过）时的恢复路由。
- * 直接测 deriveRecoveryPlan，不经状态机/actor——同 recovery.test.ts 的手法，
+ * 覆盖 research operation 落的是 ResearcherLoopOutcome 形状（services.researcherLoop
+ * 恒装配）时的恢复路由——BEV-375 起这是唯一形状，recovery.ts 不再有第二条 v1
+ * ResearchPhaseResult 形状的 parse fallback（P2-9 随不可达分支一并删除，原 recovery.test.ts
+ * 随之删除，论证见 recovery.ts 头注释）。直接测 deriveRecoveryPlan，不经状态机/actor：
  * 只预置 operations 表，断言路由结果与不重复调用模型的判据（未完成的 operation 不存在）。
  */
 import { describe, expect, it } from 'vitest';
@@ -318,23 +319,4 @@ describe('deriveRecoveryPlan — v2 链路（BEV-376）', () => {
     expect(plan.state).toBe('cancelled');
   });
 
-  it('v1 旧数据形状（ResearchPhaseResult）仍走旧链，不误判为 v2', async () => {
-    const repo = new InMemoryAgentRepository();
-    await seedBase(repo, TASK_ID);
-    await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), {
-      schemaVersion: AGENT_V2_SCHEMA_VERSION,
-      kind: 'completed',
-      output: {
-        schemaVersion: AGENT_V2_SCHEMA_VERSION,
-        task: { resolvedQuestion: 'q', resolvedScope: [], sourceConstraint: { mode: 'none' }, answerRequirements: [] },
-        findings: [],
-        evidenceLedger: [],
-        coverage: { status: 'complete', unresolvedQuestionIds: [], gaps: [], conflicts: [], limitations: [] },
-      },
-    });
-    const plan = await deriveRecoveryPlan(repo, TASK_ID);
-    // v1 链路：research 完成（completed）之后，compose/review/repair 已随固定阶段链下线，
-    // finalize/fallback 均未完成 → 统一收口到 summarizing_evidence（BEV-375）
-    expect(plan.state).toBe('summarizing_evidence');
-  });
 });

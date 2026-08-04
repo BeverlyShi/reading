@@ -37,6 +37,8 @@ export interface ParagraphChunk {
   /** BEV-377 第三步：LLM 生成的 50~100 字定位上下文（未注释为 null）。
    *  仅供检索索引（embedding/FTS/rerank）拼接使用，展示/引用一律用 text。 */
   contextText: string | null;
+  /** 结构组标识（C1）：该 chunk 属于某个列表/表格等结构整体时非空；同组多块共享同一 id。旧数据为 null */
+  structGroupId: string | null;
 }
 
 export interface Sentence {
@@ -53,6 +55,10 @@ export interface Sentence {
   seqInChunk: number | null;
   /** 句子所属的分节序号（提取时精确记录，仅内存传递（分块用），不落库） */
   sectionIndex?: number;
+  /** 结构组序号（C1，提取时记录，仅内存传递）：同一 <ol>/<ul>/<table>/<blockquote>/<pre> 内的句子共享 */
+  structGroupIndex?: number;
+  /** 结构组内的条目序号（如 <li> 的序数，C1），用于超长组在条目边界切分 */
+  structItemIndex?: number;
 }
 
 export interface ChapterReadStatus {

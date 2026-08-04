@@ -20,7 +20,6 @@ export type AgentWorkflowState =
   | 'resolving_decision'
   | 'researching'
   | 'answering_direct'
-  | 'summarizing_evidence'
   | 'validating_answer'
   | 'reviewing_answer'
   | 'repairing_answer'

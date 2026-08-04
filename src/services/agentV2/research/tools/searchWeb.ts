@@ -31,10 +31,10 @@ export interface WebSearchOutcome {
 /**
  * 供应商缺字段时 webSearchService 归一成空串（`item.title || ''`、`item.url || ''`），
  * 而 WebEvidence.url / .title 都是协议必填的非空串。不在这里挡住，空串会一路流进
- * Evidence Ledger，直到整轮研究跑完、预算烧光，才被 assertResearchPhaseResult 拦下。
+ * 候选登记，直到整轮研究跑完、引用晋升/落证据时才暴露。
  *
  * url 为空的命中直接丢弃：它既拼不出可复算的 resultRef，也无法被引用，留着只会占
- * Supervisor 的上下文。title 为空则退回用 url 当显示名——出处仍然是真的，不算编造。
+ * 模型的上下文。title 为空则退回用 url 当显示名——出处仍然是真的，不算编造。
  */
 function toResult(hit: WebSearchResult, action: SearchAction): NormalizedSearchResult | null {
   const url = hit.url.trim();

@@ -4,8 +4,8 @@
  *
  * 只在 services.researcherLoop 装配时被状态机触达（workflowMachine.ts 新增的
  * validating_answer/reviewing_answer/repairing_answer/finalizing_answer/
- * summarizing_evidence_v2 五个状态）。v1 answerActors.ts 的 answerDirect/summarizeEvidence
- * 链路完全不动、不受影响（answering/reviewing/repairing/finalizing 四个 v1 状态均已下线）。
+ * summarizing_evidence_v2 五个状态）。answerActors.ts 的 answerDirect 链路完全不动、
+ * 不受影响（v1 的 answering/reviewing/repairing/finalizing/summarizing_evidence 均已下线）。
  *
  * 每个 actor 都先从「research」operation 结果（services.researcherLoop 装配时它落的是
  * ResearcherLoopOutcome）重建 answer_submitted 语义，需要修复稿时再叠一层「answer_repair」
@@ -54,10 +54,9 @@ import {
 import { createComposeServiceV2, type ComposeV2Input } from './answer/composeServiceV2';
 import { salvageDraftByExcerpts } from './answer/salvageDraftV2';
 import { validateAndPromoteCitations } from './research/citationPromotion';
-import { buildFallbackSummaryV2, buildFallbackSummaryV2FromCandidates } from './answer/fallbackSummaryV2';
+import { buildFallbackSummaryV2, buildFallbackSummaryV2FromCandidates, NoFallbackEvidenceError } from './answer/fallbackSummaryV2';
 import { renderFinalAnswerV2 } from './answer/renderAnswerV2';
 import { filterCitationQuotesToDraft, normalizeCitationMarkers, replaceCitationMarkers } from './answer/citations';
-import { NoFallbackEvidenceError } from './answer/fallbackSummary';
 import { fetchChunkSentences } from '../citationLocator';
 import {
   traceV2AnswerFinalize, traceV2AnswerGate, traceV2AnswerRepair, traceV2AnswerReview,

@@ -25,6 +25,9 @@ export const CHUNK_CONFIG = {
   maxChunkChars: 1500,
   /** 段落组最小字数：section 或尾块字数低于此值时并入相邻 chunk，避免碎块 */
   minChunkChars: 300,
+  /** C1：结构组（ol/ul/table/blockquote/pre）弹性上限——长度切分若正落在结构组中间，
+   *  允许块膨胀到此值先装完整组；结构组自身超过此值才必须切（切在条目边界） */
+  maxStructChunkChars: 3000,
   /** 摘要链最多保留最近几章 */
   summaryWindowSize: 5,
   /** DeepSeek API 失败最大重试次数 */
@@ -136,21 +139,72 @@ export function buildChunksFromSectionedSentences(
     }
   }
 
-  // 3. & 4. 组内按 maxChunkChars 切分，尾块过短则并回前一块
+  // 3. & 4. 组内按 maxChunkChars 切分（结构组弹性至 maxStructChunkChars），尾块过短则并回前一块
   let chunkSeq = 0;
+  // C1：结构组序号 → 该组被分到的全部 chunkSeq。跨 ≥2 个 chunkSeq 才需要落 structGroupId
+  // （整组落单块时组内天然完整，交付层走老的邻接段落逻辑即可，见下方回填与 buildChunkRecord）。
+  const structGroupChunkSeqs = new Map<number, Set<number>>();
+
   for (const group of mergedGroups) {
+    // 结构组序号 → 组内总字数（供组前预判 / 弹性上限判断用，避免重复遍历整组）
+    const structGroupTotalChars = new Map<number, number>();
+    for (const s of group) {
+      if (s.structGroupIndex === undefined) continue;
+      structGroupTotalChars.set(
+        s.structGroupIndex,
+        (structGroupTotalChars.get(s.structGroupIndex) ?? 0) + s.text.length,
+      );
+    }
+
     const batches: Sentence[][] = [];
     let batch: Sentence[] = [];
     let batchChars = 0;
+    let lastStructGroupIndex: number | undefined;
 
     for (const sentence of group) {
-      if (batch.length > 0 && batchChars + sentence.text.length > CHUNK_CONFIG.maxChunkChars) {
-        batches.push(batch);
-        batch = [];
-        batchChars = 0;
+      const enteringNewStructGroup =
+        sentence.structGroupIndex !== undefined && sentence.structGroupIndex !== lastStructGroupIndex;
+
+      // 规则①组前预判：即将进入新结构组时，当前 batch 非空 + 装不下整组 + 组自身不超弹性
+      // 上限 → 先把当前 batch 收块，让结构组尽量从新块开头装起，提高整组落单块的概率。
+      if (enteringNewStructGroup && batch.length > 0) {
+        const groupTotalChars = structGroupTotalChars.get(sentence.structGroupIndex!) ?? sentence.text.length;
+        if (
+          batchChars + groupTotalChars > CHUNK_CONFIG.maxChunkChars &&
+          groupTotalChars <= CHUNK_CONFIG.maxStructChunkChars
+        ) {
+          batches.push(batch);
+          batch = [];
+          batchChars = 0;
+        }
       }
+
+      if (batch.length > 0 && batchChars + sentence.text.length > CHUNK_CONFIG.maxChunkChars) {
+        const sameStructGroupAsTail =
+          sentence.structGroupIndex !== undefined &&
+          batch[batch.length - 1].structGroupIndex === sentence.structGroupIndex;
+        // 规则②弹性上限：正落在同一结构组中间时，允许膨胀到 maxStructChunkChars 先装完整组
+        const elasticLimit = sameStructGroupAsTail ? CHUNK_CONFIG.maxStructChunkChars : CHUNK_CONFIG.maxChunkChars;
+
+        if (batchChars + sentence.text.length > elasticLimit) {
+          // 规则③超长组切条目边界：切点只允许落在 structItemIndex 变化处，不把一条
+          // li/tr 切成两半；单条目自身就超过弹性上限的极端情况，按现状硬切兜底。
+          const sameItem =
+            sameStructGroupAsTail &&
+            sentence.structItemIndex !== undefined &&
+            batch[batch.length - 1].structItemIndex === sentence.structItemIndex;
+          const mustCut = !sameItem || batchChars >= CHUNK_CONFIG.maxStructChunkChars;
+          if (mustCut) {
+            batches.push(batch);
+            batch = [];
+            batchChars = 0;
+          }
+        }
+      }
+
       batch.push(sentence);
       batchChars += sentence.text.length;
+      lastStructGroupIndex = sentence.structGroupIndex;
     }
     if (batch.length > 0) batches.push(batch);
 
@@ -161,10 +215,26 @@ export function buildChunksFromSectionedSentences(
     }
 
     for (const b of batches) {
+      for (const s of b) {
+        if (s.structGroupIndex === undefined) continue;
+        const seqs = structGroupChunkSeqs.get(s.structGroupIndex) ?? new Set<number>();
+        seqs.add(chunkSeq);
+        structGroupChunkSeqs.set(s.structGroupIndex, seqs);
+      }
       paragraphChunks.push(
         buildChunkRecord(b, bookId, chapterChunkId, chunkSeq, annotatedSentences),
       );
       chunkSeq++;
+    }
+  }
+
+  // C1：结构组被切进 ≥2 个 chunk 时回填 structGroupId；整组完整落在单个 chunk 内保持 null
+  // （无需跨块拼接查询，交付层走老逻辑即可）。
+  for (const [structGroupIndex, seqs] of structGroupChunkSeqs) {
+    if (seqs.size < 2) continue;
+    const structGroupId = `${chapterChunkId}_g${structGroupIndex}`;
+    for (const chunk of paragraphChunks) {
+      if (seqs.has(chunk.seq)) chunk.structGroupId = structGroupId;
     }
   }
 
@@ -227,6 +297,7 @@ function buildChunkRecord(
     cfiEnd: chunkSentences[chunkSentences.length - 1]?.cfiRange ?? null,
     seq,
     contextText: null, // 新分块尚未注释；由主题工作台入口后台补齐（BEV-377 第三步）
+    structGroupId: null, // C1：默认无结构组信息；被切成多块的结构组由调用方回填（见上方回填逻辑）
   };
 }
 
@@ -273,6 +344,29 @@ export function isTextHeadingLine(line: string): boolean {
   if (/^(chapter|part|section)\s+\d+/i.test(text)) return true;
   // ④ 全大写英文短行（含英文单词大写标题，如 CHAPTER TWELVE）
   if (/^[A-Z][A-Z0-9\s'’&:,-]{2,}$/.test(text)) return true;
+
+  return false;
+}
+
+/**
+ * C1 · 纯文本路径的列表条目行判定（白名单，口径与 isTextHeadingLine 一致偏保守）：
+ * 行首数字编号（`1. ` `1、` `1) `）/ 圈码序号（`① `）/ 项目符号（`- ` `• ` `* `），
+ * 均要求标记后紧跟空白，避免把 `2026年的销售`「-3.5度」这类数字/负号开头的普通陈述句误判。
+ * 调用方（sentenceExtractor.extractSentencesFromText）要求连续 ≥3 行命中才成组，
+ * 避免散文里孤立的 "1." 误判成结构组。
+ */
+export function isTextListItemLine(line: string): boolean {
+  const text = line.trim();
+  if (!text) return false;
+
+  // ① 数字编号：1. / 1) 要求紧跟空白（与 isTextHeadingLine 的无空白编号相区分，
+  // 避免 "12.5%" 这类小数/百分比误判）；1、的顿号本身已消歧，中文列表惯例通常无空白。
+  if (/^\d+[.)]\s/.test(text)) return true;
+  if (/^\d+、/.test(text)) return true;
+  // ② 圈码序号 ①-⑳
+  if (/^[①-⑳](\s|$)/.test(text)) return true;
+  // ③ 项目符号 - / • / * + 空白（负号开头的普通陈述句如 "-3.5度" 无空白，不命中）
+  if (/^[-•*]\s/.test(text)) return true;
 
   return false;
 }

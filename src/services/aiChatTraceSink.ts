@@ -192,6 +192,8 @@ export interface TraceRecord {
   promptTokens?: number;
   completionTokens?: number;
   totalTokens?: number;
+  /** kind=usage：实际调用所用模型名（BEV-378，可选、老记录无此字段） */
+  model?: string;
   finishReason?: string;
   toolNames?: string[];
   evidenceCount?: number;
@@ -539,6 +541,7 @@ export async function sinkUsage(
   phase: TracePhase,
   label: string,
   usage: { promptTokens: number; completionTokens: number; totalTokens: number },
+  model?: string,
 ): Promise<void> {
   await appendLine({
     ts: new Date().toISOString(),
@@ -549,6 +552,7 @@ export async function sinkUsage(
     promptTokens: usage.promptTokens,
     completionTokens: usage.completionTokens,
     totalTokens: usage.totalTokens,
+    ...(model ? { model } : {}),
   });
 }
 

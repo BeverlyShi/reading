@@ -43,6 +43,12 @@ export interface ChatOptions {
   parallelToolCalls?: boolean;
   /** 单次尝试超时，透传 aiFetch（缺省用 aiFetch 默认 60s） */
   timeoutMs?: number;
+  /**
+   * 超时是否计入重试，透传 aiFetch（缺省 true = 原行为）。
+   * 批量后台链路（逐 chunk 上下文注释）传 false：这类请求 prompt 极大，超时重发只是
+   * 把耗时和 token 成倍烧掉，失败的块留给下一轮触发重试即可。
+   */
+  retryOnTimeout?: boolean;
   /** 调用方已取好的 Key（如 translate 由上游传入）；缺省时 llmClient 自行从 Keychain 读 */
   apiKey?: string;
   /** 外部中止信号：user abort 时抛出 AbortError（不重试）。区别于超时错误。 */
@@ -66,6 +72,8 @@ export interface ChatResult {
   usage?: LlmUsage;
   /** 该结果的 toolCalls 是否由 DSML 泄漏抢救而来（P0/T3；见 dsmlGuard、llmClient.guardResult） */
   salvaged?: boolean;
+  /** 实际调用所用模型（TASK_MODELS 解析出的模型名，如 "deepseek-v4-flash"）；供 trace 埋点标注版本对比 */
+  model?: string;
 }
 
 /** 一行 SSE data 载荷解析出的增量 */
