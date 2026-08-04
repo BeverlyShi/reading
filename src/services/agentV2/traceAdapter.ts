@@ -270,6 +270,8 @@ export interface SummaryMaintenanceTraceInfo {
   rejectedByShape?: number;
   /** ref 真值校验拒收数（跨批累加） */
   rejectedByRef?: number;
+  /** 被 trimState 条数上界挤出 state 的元素数（跨批累加，A3-e） */
+  droppedByLimit?: number;
   /** 裁剪后落库 state 的估算 token（观测硬兜底是否在生效） */
   stateTokens?: number;
 }
@@ -283,6 +285,7 @@ export function traceV2SummaryMaintenance(
       info.batches !== undefined ? `批数=${info.batches}` : null,
       info.rejectedByShape ? `外形拒收=${info.rejectedByShape}` : null,
       info.rejectedByRef ? `ref拒收=${info.rejectedByRef}` : null,
+      info.droppedByLimit ? `上限挤出=${info.droppedByLimit}` : null,
       info.stateTokens !== undefined ? `state≈${info.stateTokens}token` : null,
     ].filter(Boolean).join(' · ');
     console.log(`[摘要维护] ${info.result}${detail ? ` · ${detail}` : ''}`);

@@ -39,28 +39,70 @@ function summaryWith(state: Partial<RollingSummaryState>): RollingSummary {
 }
 
 /** 在给定 prev 上应用 patch（默认空 patch，只为触发 trimState） */
-function apply(prev: RollingSummary | null, patch: SummaryPatch = basePatch()) {
+function applyFull(prev: RollingSummary | null, patch: SummaryPatch = basePatch()) {
   return applySummaryPatch({
     prev, patch, conversationId: 'c1', sourceHash: 'h',
     coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION,
     refValidator: alwaysValid,
-  }).summary;
+  });
 }
 
-describe('trimState 条数上界（A3-c）', () => {
-  it('corrections：同 sourceMessageId+supersededRef 去重保最新，再按 20 条上限保最近', () => {
+function apply(prev: RollingSummary | null, patch: SummaryPatch = basePatch()) {
+  return applyFull(prev, patch).summary;
+}
+
+/** 约 n token 的中文填充（CJK 约 1 token/字）——用来把 state 顶过 summaryMax */
+const pad = (n: number) => '词'.repeat(n);
+
+/**
+ * A3-e：条数上界只在 token 超限后才动手，所以每个用例都得先把对应集合堆过 summaryMax。
+ * 各字段的填充量都按「超限时刚好超一点、裁到上限后回落到限内」调过：填充再大一点就会
+ * 连硬兜底一起触发，测的就不是条数上界这一档了。
+ */
+const REFERENTS_35 = Array.from({ length: 35 }, (_, i) => ({
+  expression: `e${i}`, targetRef: `m${i}`, label: pad(12), lastMentionMessageId: `m${i}`,
+}));
+
+describe('trimState 条数上界（A3-c；A3-e 改为 token 超限后的第一档）', () => {
+  it('token 未超限 → 条数上界一概不动手（A3-e：不为省预算白丢记忆）', () => {
+    const { summary, stats } = applyFull(summaryWith({
+      // 条数远超 STATE_LIMITS，但内容极短，state 离 summaryMax 还差得远
+      referents: Array.from({ length: 35 }, (_, i) => ({
+        expression: `e${i}`, targetRef: `m${i}`, label: `l${i}`, lastMentionMessageId: `m${i}`,
+      })),
+      userProvidedContext: Array.from({ length: 25 }, (_, i) => ({
+        text: `u${i}`, sourceMessageId: `m${i}`,
+      })),
+    }));
+    expect(estimateStateTokens(summary.state)).toBeLessThanOrEqual(TOKEN_BUDGET.summaryMax);
+    expect(summary.state.referents).toHaveLength(35);
+    expect(summary.state.userProvidedContext).toHaveLength(25);
+    expect(stats.droppedByLimit).toBe(0);
+  });
+
+  it('corrections：去重保最新不看 token；20 条上限只在超限时生效', () => {
     const corrections = [
-      { sourceMessageId: 'm1', supersededRef: 'm0', correction: '旧的说法' },
-      { sourceMessageId: 'm1', supersededRef: 'm0', correction: '最新的说法' },
+      { sourceMessageId: 'm1', supersededRef: 'm0', correction: `旧的说法${pad(26)}` },
+      { sourceMessageId: 'm1', supersededRef: 'm0', correction: `最新的说法${pad(26)}` },
       ...Array.from({ length: 25 }, (_, i) => ({
-        sourceMessageId: `s${i}`, supersededRef: `r${i}`, correction: `纠正 ${i}`,
+        sourceMessageId: `s${i}`, supersededRef: `r${i}`, correction: `${i}${pad(26)}`,
       })),
     ];
-    const trimmed = apply(summaryWith({ corrections })).state.corrections;
+    const { summary, stats } = applyFull(summaryWith({ corrections }));
+    const trimmed = summary.state.corrections;
     expect(trimmed.length).toBe(20);
-    // 同一处的重复只剩最新一条
-    expect(trimmed.filter(c => c.sourceMessageId === 'm1')).toHaveLength(0); // 已被 20 条上限挤出
-    const again = apply(summaryWith({ corrections: corrections.slice(0, 3) })).state.corrections;
+    expect(stats.droppedByLimit).toBe(6); // 27 条去重成 26，再裁到 20
+    // 同一处的重复（m1+m0）只剩最新一条，且已被 20 条上限挤出
+    expect(trimmed.filter(c => c.sourceMessageId === 'm1')).toHaveLength(0);
+
+    // 未超限时：去重照做（语义正确性），条数上界不动
+    const again = apply(summaryWith({
+      corrections: [
+        { sourceMessageId: 'm1', supersededRef: 'm0', correction: '旧的说法' },
+        { sourceMessageId: 'm1', supersededRef: 'm0', correction: '最新的说法' },
+        { sourceMessageId: 's0', supersededRef: 'r0', correction: '纠正 0' },
+      ],
+    })).state.corrections;
     expect(again).toEqual([
       { sourceMessageId: 'm1', supersededRef: 'm0', correction: '最新的说法' },
       { sourceMessageId: 's0', supersededRef: 'r0', correction: '纠正 0' },
@@ -69,53 +111,44 @@ describe('trimState 条数上界（A3-c）', () => {
 
   // 逐字段单独构造：多字段同时堆满会先撞上 token 硬兜底，测不出「条数上界」本身
   it('referents 上限 30（保最近）', () => {
-    const state = apply(summaryWith({
-      referents: Array.from({ length: 35 }, (_, i) => ({
-        expression: `e${i}`, targetRef: `m${i}`, label: `l${i}`, lastMentionMessageId: `m${i}`,
-      })),
-    })).state;
-    expect(state.referents.map(r => r.expression)).toEqual(
+    const { summary, stats } = applyFull(summaryWith({ referents: REFERENTS_35 }));
+    expect(summary.state.referents.map(r => r.expression)).toEqual(
       Array.from({ length: 30 }, (_, i) => `e${i + 5}`));
+    expect(stats.droppedByLimit).toBe(5);
   });
 
   it('decisions 上限 30（保最近）', () => {
     const state = apply(summaryWith({
       decisions: Array.from({ length: 35 }, (_, i) => ({
-        text: `d${i}`, sourceMessageId: `m${i}`, relatedRefs: [],
+        text: `d${i}${pad(16)}`, sourceMessageId: `m${i}`, relatedRefs: [],
       })),
     })).state;
-    expect(state.decisions.map(d => d.text)).toEqual(
-      Array.from({ length: 30 }, (_, i) => `d${i + 5}`));
+    expect(state.decisions.map(d => d.sourceMessageId)).toEqual(
+      Array.from({ length: 30 }, (_, i) => `m${i + 5}`));
   });
 
   it('userProvidedContext 上限 20（保最近）', () => {
     const state = apply(summaryWith({
       userProvidedContext: Array.from({ length: 25 }, (_, i) => ({
-        text: `u${i}`, sourceMessageId: `m${i}`,
+        text: `u${i}${pad(30)}`, sourceMessageId: `m${i}`,
       })),
     })).state;
-    expect(state.userProvidedContext.map(u => u.text)).toEqual(
-      Array.from({ length: 20 }, (_, i) => `u${i + 5}`));
+    expect(state.userProvidedContext.map(u => u.sourceMessageId)).toEqual(
+      Array.from({ length: 20 }, (_, i) => `m${i + 5}`));
   });
 
   it('referents 是 LRU：被再次提及的老指代移到尾部，不再被上限裁掉', () => {
-    const prev = summaryWith({
-      referents: Array.from({ length: 30 }, (_, i) => ({
-        expression: `e${i}`, targetRef: `m${i}`, label: `l${i}`, lastMentionMessageId: `m${i}`,
-      })),
-    });
-    // 再次提及最老的 e0，同时新增一条 —— 命中即移尾，被裁的应该是 e1
-    const state = apply(prev, basePatch({
+    // 再次提及最老的 e0（体积不变，仍是超限状态）——命中即移尾，被裁的应该是 e1..e5
+    const state = apply(summaryWith({ referents: REFERENTS_35 }), basePatch({
       upsertReferents: [
-        { expression: 'e0', targetRef: 'm99', label: '新标签', lastMentionMessageId: 'm99' },
-        { expression: 'e-new', targetRef: 'm100', label: 'l', lastMentionMessageId: 'm100' },
+        { expression: 'e0', targetRef: 'm99', label: pad(12), lastMentionMessageId: 'm99' },
       ],
     })).state;
     const kept = state.referents.map(r => r.expression);
     expect(kept).toHaveLength(30);
     expect(kept).toContain('e0');
     expect(kept).not.toContain('e1');
-    expect(kept[kept.length - 1]).toBe('e-new');
+    expect(kept[kept.length - 1]).toBe('e0');
   });
 });
 
@@ -188,17 +221,30 @@ describe('trimState 硬兜底：绝不超限落库（A3-c）', () => {
   });
 });
 
-describe('openThreads 稳定键与显式关闭（A3-c）', () => {
+describe('openThreads 稳定键与显式关闭（A3-c；A3-e 改复合键）', () => {
   const seeded = () => summaryWith({
     openThreads: [{ text: '还没查专项债', sourceMessageId: 'm-ask', status: 'open' }],
   });
 
-  it('sourceMessageId 命中：text 换了说法也认作同一条，就地更新不新增', () => {
+  it('(sourceMessageId, text) 复合键命中：就地更新不新增', () => {
     const state = apply(seeded(), basePatch({
-      upsertOpenThreads: [{ text: '专项债那块还没讲', sourceMessageId: 'm-ask', status: 'open' }],
+      upsertOpenThreads: [{ text: '还没查专项债', sourceMessageId: 'm-ask', status: 'abandoned' }],
     })).state;
     expect(state.openThreads).toEqual([
-      { text: '专项债那块还没讲', sourceMessageId: 'm-ask', status: 'open' },
+      { text: '还没查专项债', sourceMessageId: 'm-ask', status: 'abandoned' },
+    ]);
+  });
+
+  it('同一条消息里问了两件事 → 两条线程并存，后者不覆盖前者（A3-e）', () => {
+    const state = apply(seeded(), basePatch({
+      upsertOpenThreads: [
+        { text: '专项债和城投债有什么区别', sourceMessageId: 'm-ask', status: 'open' },
+      ],
+    })).state;
+    // 单键实现下第二个问题会原地覆盖第一个，线程表里只剩最后被提到的那个
+    expect(state.openThreads).toEqual([
+      { text: '还没查专项债', sourceMessageId: 'm-ask', status: 'open' },
+      { text: '专项债和城投债有什么区别', sourceMessageId: 'm-ask', status: 'open' },
     ]);
   });
 
@@ -220,5 +266,30 @@ describe('openThreads 稳定键与显式关闭（A3-c）', () => {
   it('resolveThreadSourceIds：按来源消息 id 关闭线程，无需复述原文', () => {
     const state = apply(seeded(), basePatch({ resolveThreadSourceIds: ['m-ask'] })).state;
     expect(state.openThreads[0].status).toBe('resolved');
+  });
+
+  it('要关的老线程 sourceMessageId 已滑出校验窗口 → 照样能关（A3-e）', () => {
+    // 校验域是「最近 60 条」，而要关闭的线程按定义是老问题——它的来源消息几乎必然不在
+    // 窗口里。若一律走窗口校验，线程就永远关不掉（A3-e 之前的行为）。
+    const outOfWindow = () => false;
+    const { summary, stats } = applySummaryPatch({
+      prev: seeded(), patch: basePatch({ resolveThreadSourceIds: ['m-ask'] }),
+      conversationId: 'c1', sourceHash: 'h', coveredThroughMessageId: 'm1',
+      summarizerVersion: SUMMARIZER_VERSION, refValidator: outOfWindow,
+    });
+    expect(summary.state.openThreads[0].status).toBe('resolved');
+    expect(stats.rejectedByRef).toBe(0);
+    expect(stats.fieldCounts.resolvedThreadSourceIds).toBe(1);
+  });
+
+  it('既不在 state、也不在窗口里的 id → 仍按编造拒收', () => {
+    const outOfWindow = () => false;
+    const { summary, stats } = applySummaryPatch({
+      prev: seeded(), patch: basePatch({ resolveThreadSourceIds: ['m-编的'] }),
+      conversationId: 'c1', sourceHash: 'h', coveredThroughMessageId: 'm1',
+      summarizerVersion: SUMMARIZER_VERSION, refValidator: outOfWindow,
+    });
+    expect(summary.state.openThreads[0].status).toBe('open');
+    expect(stats.rejectedByRef).toBe(1);
   });
 });

@@ -187,6 +187,45 @@ describe('ref 真值校验推广（A3-a）：假 ref 整条拒收并计数', () 
     expect(stats.rejectedByRef).toBe(2);
   });
 
+  it('supersededRef 是非 message 类 ref（book:xxx）→ 不做窗口校验，不被错杀（A3-e）', () => {
+    // extractMessageId 对 book:/chapter: 原样返回，拿去跟消息 id 集合比对必然失配——
+    // 一律走窗口校验等于「纠正一条书里的错误说法」永远记不下来。
+    const { summary, stats } = apply(basePatch({
+      addCorrections: [
+        { sourceMessageId: 'm1', supersededRef: 'book:b-1', correction: '书里那句是第二版改过的' },
+      ],
+    }), validator);
+    expect(summary.state.corrections.map(c => c.supersededRef)).toEqual(['book:b-1']);
+    expect(stats.rejectedByRef).toBe(0);
+  });
+
+  it('supersededRef 指向已滑出窗口、但在既有 state 里出现过的老消息 → 不被错杀（A3-e）', () => {
+    const prev = applySummaryPatch({
+      prev: null,
+      patch: basePatch({
+        addPriorAnswers: [{ messageRef: 'm2', summary: '旧回答', evidenceIds: [], limitations: [] }],
+      }),
+      conversationId: 'c1', sourceHash: 'h', coveredThroughMessageId: 'm1',
+      summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid,
+    }).summary;
+    // 新窗口里只剩 m9（m2 早已滑出），但 m2 还躺在 state.priorAnswers 里——它是我们自己
+    // 写进摘要的真 id，不是模型现编的。
+    const narrowWindow = refValidatorFromTurns([turn('m9')]);
+    const { summary, stats } = applySummaryPatch({
+      prev,
+      patch: basePatch({
+        addCorrections: [
+          { sourceMessageId: 'm9', supersededRef: 'm2', correction: '前面那个回答说反了' },
+          { sourceMessageId: 'm9', supersededRef: 'm-编的', correction: '这条才是编的' },
+        ],
+      }),
+      conversationId: 'c1', sourceHash: 'h', coveredThroughMessageId: 'm9',
+      summarizerVersion: SUMMARIZER_VERSION, refValidator: narrowWindow,
+    });
+    expect(summary.state.corrections.map(c => c.correction)).toEqual(['前面那个回答说反了']);
+    expect(stats.rejectedByRef).toBe(1);
+  });
+
   it('resolveThreadSourceIds 假 id → 拒收计数（不误关别的线程）', () => {
     const seeded = apply(basePatch({
       upsertOpenThreads: [{ text: '还没查专项债', sourceMessageId: 'm1', status: 'open' }],

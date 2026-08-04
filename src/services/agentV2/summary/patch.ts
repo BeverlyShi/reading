@@ -16,15 +16,19 @@ import {
   type SummaryPatch,
   type SummaryReferent,
 } from '../protocol';
-import { TOKEN_BUDGET, estimateStateTokens } from '../tokens';
+import { TOKEN_BUDGET, estimateStateTokens, estimateTokens } from '../tokens';
 
 /**
- * state 各集合的条数上界（A3-c）。
+ * state 各集合的条数上界（A3-c；A3-e 降级为「token 超限后的第一档」）。
  *
- * 为什么要有条数上界而不是只看 token 软上限：旧 trimState 只在超 summaryMax 时动手，
- * 而它能裁的只有「已解决线程 / 被覆盖约束 / 最旧历史回答」三类——corrections、referents、
- * decisions、userProvidedContext 四类只增不减，长会话下无声长到几千 token，把注入预算
- * 挤爆。上界是确定性的、与 token 估算无关的第一道闸；token 硬兜底是第二道。
+ * 为什么要有条数上界：能被软上限裁掉的只有「已解决线程 / 被覆盖约束 / 最旧历史回答」三类，
+ * corrections、referents、decisions、userProvidedContext 四类只增不减，长会话下无声长到
+ * 几千 token，把注入预算挤爆。
+ *
+ * 但它**不再无条件执行**（A3-e）：无条件裁意味着 state 才 400 token（离 summaryMax 还
+ * 差得远）也会因为「纠正攒到第 21 条」而丢掉最旧那条——白白损失记忆换不来任何预算收益。
+ * 现在的分档是：token 未超限一律不动；超限了先按本上界裁（确定性、与估算无关），再走软
+ * 上限裁剪，最后才是硬兜底。裁掉的条数记进 stats.droppedByLimit，别让它继续零遥测。
  */
 const STATE_LIMITS = {
   /** 纠正项：同一「来源+被纠正对象」只留最新一条，再按条数保留最近 20 */
@@ -35,23 +39,19 @@ const STATE_LIMITS = {
   userProvidedContext: 20,
 } as const;
 
+/** state 里可被裁剪的数组字段（activeGoal / pendingDecisionRef 是标量，不入裁剪序） */
+type TrimmableField =
+  | 'priorAnswers' | 'corrections' | 'decisions'
+  | 'userProvidedContext' | 'referents' | 'openThreads' | 'constraints';
+
 /**
  * 硬兜底裁剪顺序（A3-c）：从「最可再生」到「最不可再生」。
  * priorAnswers 原文还在库里、corrections/decisions 次之，constraints 最后动——
  * 用户明说的约束被裁掉是真正的行为回归，只在其余全裁光仍超限时才发生。
  */
-const HARD_TRIM_ORDER: Array<{
-  field: keyof RollingSummaryState;
-  size: (s: RollingSummaryState) => number;
-  dropOldest: (s: RollingSummaryState) => void;
-}> = [
-  { field: 'priorAnswers', size: s => s.priorAnswers.length, dropOldest: (s) => { s.priorAnswers = s.priorAnswers.slice(1); } },
-  { field: 'corrections', size: s => s.corrections.length, dropOldest: (s) => { s.corrections = s.corrections.slice(1); } },
-  { field: 'decisions', size: s => s.decisions.length, dropOldest: (s) => { s.decisions = s.decisions.slice(1); } },
-  { field: 'userProvidedContext', size: s => s.userProvidedContext.length, dropOldest: (s) => { s.userProvidedContext = s.userProvidedContext.slice(1); } },
-  { field: 'referents', size: s => s.referents.length, dropOldest: (s) => { s.referents = s.referents.slice(1); } },
-  { field: 'openThreads', size: s => s.openThreads.length, dropOldest: (s) => { s.openThreads = s.openThreads.slice(1); } },
-  { field: 'constraints', size: s => s.constraints.length, dropOldest: (s) => { s.constraints = s.constraints.slice(1); } },
+const HARD_TRIM_ORDER: TrimmableField[] = [
+  'priorAnswers', 'corrections', 'decisions',
+  'userProvidedContext', 'referents', 'openThreads', 'constraints',
 ];
 
 export class SummaryPatchError extends Error {
@@ -278,50 +278,94 @@ function dedupeKeepLatest<T>(items: T[], keyOf: (item: T) => string): T[] {
   return [...byKey.values()];
 }
 
+/** 条数上界档：四类只增不减的集合各保留最近若干条，返回丢弃条数 */
+function applyCountLimits(state: RollingSummaryState): number {
+  let dropped = 0;
+  const cap = <T>(items: T[], limit: number): T[] => {
+    if (items.length <= limit) return items;
+    dropped += items.length - limit;
+    return items.slice(-limit);
+  };
+  state.corrections = cap(state.corrections, STATE_LIMITS.corrections);
+  state.referents = cap(state.referents, STATE_LIMITS.referents);
+  state.decisions = cap(state.decisions, STATE_LIMITS.decisions);
+  state.userProvidedContext = cap(state.userProvidedContext, STATE_LIMITS.userProvidedContext);
+  return dropped;
+}
+
 /**
- * 确定性裁剪（A3-c 重写）：三段式。
+ * 从裁剪序里挑第一个非空集合，删掉它最旧的一条，返回「本次至少省下多少 token」的下界估值。
  *
- *  1. **无条件条数上界**：corrections 先按「sourceMessageId+supersededRef」去重保最新
- *     （同一处被反复纠正只留最后一次），四类集合各按 STATE_LIMITS 保留最近若干条。
- *  2. **软上限裁剪**（既有口径保留）：超 summaryMax 时移除已解决/放弃线程、被覆盖约束，
- *     再从最旧开始丢历史回答。
- *  3. **硬兜底**：仍超限则按 HARD_TRIM_ORDER 循环从最旧裁，直到 ≤ summaryMax。
+ * 为什么返回下界而不是精确值（A3-e）：老实现每删一条就 `JSON.stringify(state)` 全量重估，
+ * n 条元素就是 O(n²) 次序列化——极端 state（几十 KB）下这是纯浪费。改成「删一条减一次」
+ * 的增量记账后必须保证不会**少裁**，故这里刻意取下界：单条自身的序列化估值减 1
+ * （estimateTokens 对非 CJK 段做 ceil，拆分求和最多比整体估算多算 1 token）。
+ * 记账值恒 ≥ 真实估值 ⇒ 记账值降到阈值以下时真实值必然也在阈值以下，不需要终态复核。
+ */
+function dropOldestTrimmable(state: RollingSummaryState): number | null {
+  for (const field of HARD_TRIM_ORDER) {
+    const items: unknown[] = state[field];
+    if (items.length === 0) continue;
+    const [oldest] = items.splice(0, 1);
+    return Math.max(0, estimateTokens(JSON.stringify(oldest)) - 1);
+  }
+  // 所有可裁集合都空了还超限（activeGoal/pendingDecisionRef 自身巨大，异常数据）——
+  // 无可再裁，返回 null 让调用方跳出而不是死循环；这两项本就不该出现在裁剪序里。
+  return null;
+}
+
+export interface TrimStateResult {
+  state: RollingSummaryState;
+  /** 被 STATE_LIMITS 条数上界丢弃的元素条数（A3-e 遥测） */
+  droppedByLimit: number;
+}
+
+/**
+ * 确定性裁剪（A3-c 重写，A3-e 调档）：token 未超限一律不动，超限后四段式。
+ *
+ *  0. **无条件去重**：corrections 按「sourceMessageId+supersededRef」保最新（同一处被
+ *     反复纠正只留最后一次）。这是语义正确性，不是省预算，故不受 token 门槛约束。
+ *  1. **条数上界**：四类只增不减的集合各按 STATE_LIMITS 保留最近若干条（A3-e 之前这档
+ *     是无条件的，见 STATE_LIMITS 注释）。
+ *  2. **软上限裁剪**（既有口径保留）：移除已解决/放弃线程、被覆盖约束。
+ *  3. **硬兜底**：按 HARD_TRIM_ORDER 从最旧裁（历史回答先裁光，约束最后动），直到
+ *     ≤ summaryMax。增量记账，见 dropOldestTrimmable。
  *
  * 与旧注释「当前目标、有效约束、纠正、挂起决定绝不静默丢弃」的冲突是**有意取舍**：
  * 旧口径在极端 state 下会把超预算的摘要原样落库，注入后挤掉逐字上下文——那是确定会
  * 发生的劣化；硬兜底裁掉一条 active 约束是低概率事件，且拿遥测（A3-d 的 stateTokens）
  * 可观测。宁可少记一条，不可让摘要撑爆预算。
  */
-function trimState(state: RollingSummaryState): RollingSummaryState {
+function trimState(state: RollingSummaryState): TrimStateResult {
+  // 后续各档就地改写数组，故先把每个集合复制一份，绝不改到调用方手里的 state
   const trimmed: RollingSummaryState = {
     ...state,
-    corrections: dedupeKeepLatest(state.corrections, c => `${c.sourceMessageId} ${c.supersededRef}`)
-      .slice(-STATE_LIMITS.corrections),
-    referents: state.referents.slice(-STATE_LIMITS.referents),
-    decisions: state.decisions.slice(-STATE_LIMITS.decisions),
-    userProvidedContext: state.userProvidedContext.slice(-STATE_LIMITS.userProvidedContext),
+    corrections: dedupeKeepLatest(state.corrections, c => `${c.sourceMessageId} ${c.supersededRef}`),
+    referents: [...state.referents],
+    decisions: [...state.decisions],
+    userProvidedContext: [...state.userProvidedContext],
+    priorAnswers: [...state.priorAnswers],
+    openThreads: [...state.openThreads],
+    constraints: [...state.constraints],
   };
-  if (estimateStateTokens(trimmed) <= TOKEN_BUDGET.summaryMax) return trimmed;
+  let tokens = estimateStateTokens(trimmed);
+  if (tokens <= TOKEN_BUDGET.summaryMax) return { state: trimmed, droppedByLimit: 0 };
+
+  const droppedByLimit = applyCountLimits(trimmed);
+  tokens = estimateStateTokens(trimmed);
+  if (tokens <= TOKEN_BUDGET.summaryMax) return { state: trimmed, droppedByLimit };
 
   trimmed.openThreads = trimmed.openThreads.filter(t => t.status === 'open');
   trimmed.constraints = trimmed.constraints.filter(c => c.status === 'active');
-  // 仍超限：从最旧开始丢历史回答
-  while (
-    trimmed.priorAnswers.length > 0
-    && estimateStateTokens(trimmed) > TOKEN_BUDGET.summaryMax
-  ) {
-    trimmed.priorAnswers = trimmed.priorAnswers.slice(1);
-  }
+  tokens = estimateStateTokens(trimmed);
 
-  // 硬兜底：绝不超限落库
-  while (estimateStateTokens(trimmed) > TOKEN_BUDGET.summaryMax) {
-    const step = HARD_TRIM_ORDER.find(s => s.size(trimmed) > 0);
-    // 所有可裁集合都空了还超限（activeGoal/pendingDecisionRef 自身巨大，异常数据）——
-    // 无可再裁，跳出而不是死循环；这两项本就不该出现在裁剪序里。
-    if (!step) break;
-    step.dropOldest(trimmed);
+  // 硬兜底：绝不超限落库。记账式递减，全程只在进出各估一次全量
+  while (tokens > TOKEN_BUDGET.summaryMax) {
+    const saved = dropOldestTrimmable(trimmed);
+    if (saved === null) break;
+    tokens -= saved;
   }
-  return trimmed;
+  return { state: trimmed, droppedByLimit };
 }
 
 /** 一次 patch 应用的质量计数（A3-a；A3-d 落 trace，用于观测模型输出质量） */
@@ -345,6 +389,12 @@ export interface SummaryPatchStats {
   rejectedByShape: number;
   /** ref 真值校验拒收数（模型编造的 messageId），含 referents */
   rejectedByRef: number;
+  /**
+   * 被 trimState 条数上界丢弃的元素条数（A3-e）。
+   * 与 rejected* 的区别：那两项是「没进来」，这项是「进来过又被挤出去」——长期非 0
+   * 说明 STATE_LIMITS 定得太紧或长会话确实在丢记忆，是调参的唯一依据。
+   */
+  droppedByLimit: number;
 }
 
 export interface ApplyPatchResult {
@@ -469,23 +519,34 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
     fieldCounts.priorAnswers += 1;
     if (!state.priorAnswers.some(x => x.messageRef === a.messageRef)) state.priorAnswers.push(a);
   }
-  // 匹配键升级（A3-c）：先按 sourceMessageId（稳定标识——同一个未决问题在哪条消息里提出
-  // 是不变的），miss 再按 text 兜底（老数据 / 模型换了 id 的情况），都 miss 才新增。
-  // 旧实现只按 text 匹配：模型每次换个说法复述同一个未决问题就多一条，线程越积越多、
-  // 且永远关不掉（要关也得原样复现当初那句 text）。
+  // 匹配键（A3-e 修正为复合键）：(sourceMessageId, text) 同时相等才算同一条，miss 再按
+  // text 兜底（老数据 / 模型换了 id 的情况），都 miss 才新增。
+  //
+  // 为什么不能只按 sourceMessageId：一条用户消息里问两件事是常态（「这三类分别怎么运作？
+  // 另外专项债和城投债有什么区别？」），单键会让第二个未决问题原地覆盖第一个——线程表里
+  // 永远只剩最后被提到的那个，前一个悄无声息地消失。也不能只按 text（A3-c 之前的老实现）：
+  // 模型每次换个说法复述同一个问题就多一条。复合键两头都堵。
   for (const t of patch.upsertOpenThreads ?? []) {
     fieldCounts.openThreads += 1;
-    const existing = state.openThreads.find(x => x.sourceMessageId === t.sourceMessageId)
-      ?? state.openThreads.find(x => x.text === t.text);
+    const existing = state.openThreads.find(
+      x => x.sourceMessageId === t.sourceMessageId && x.text === t.text,
+    ) ?? state.openThreads.find(x => x.text === t.text);
     if (existing) {
       existing.status = t.status;
-      existing.text = t.text; // 命中后连描述一起更新：以最新一次复述为准
+      existing.sourceMessageId = t.sourceMessageId; // text 兜底命中时以最新一次的来源为准
     } else state.openThreads.push(t);
   }
   // 显式关闭线程（A3-c）：模型只要给出「问题是在哪条消息里提出的」就能关，不必逐字复现
-  // 当初那句 text（upsertOpenThreads 的老路子）。经 refValidator，假 id 拒收计数。
+  // 当初那句 text（upsertOpenThreads 的老路子）。
+  //
+  // 校验域豁免（A3-e）：refValidator 的域是「本次加载窗口内的消息」（最近 60 条），而
+  // **要关闭的线程按定义是老问题**，它的 sourceMessageId 几乎必然已滑出窗口——一律走窗口
+  // 校验等于让线程永远关不掉，openThreads 只增不减直到被裁剪挤掉。故先看 state：id 命中
+  // 既有线程就直接放行（它本来就是我们自己写进去的真 id，不是模型现编的），只有既不在
+  // state、也不在窗口里的 id 才算编造。
   for (const sid of patch.resolveThreadSourceIds ?? []) {
-    if (!refValidator(sid)) {
+    const knownThread = state.openThreads.some(t => t.sourceMessageId === sid);
+    if (!knownThread && !refValidator(sid)) {
       rejectedByRef += 1;
       continue;
     }
@@ -494,11 +555,18 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
       if (t.sourceMessageId === sid) t.status = 'resolved';
     }
   }
-  // 纠正项两个 ref 都要真：sourceMessageId 是「纠正发生在哪」，supersededRef 是「纠正了谁」，
-  // 任一编造都让这条纠正无从追溯（supersededRef 走 refValidator 既有的 extractMessageId
-  // 宽容口径，裸 id 与 message:<id> 两种写法都认）。
+  // 纠正项两个 ref 都要真：sourceMessageId 是「纠正发生在哪」（必在本次挤出段里，直接过
+  // 窗口校验），supersededRef 是「纠正了谁」——后者不能一律走窗口校验（A3-e）：
+  //  · 非 message 类 ref（book:xxx / chapter:… ）经 extractMessageId 原样返回，拿去跟
+  //    消息 id 集合比对必然失配，纠正一条书里的错误说法永远记不下来；
+  //  · 被纠正的对象往往是很早以前说过的话，早滑出 60 条窗口，同样恒被错杀。
+  // 故只在「ref 是 message 类且不在既有 state 引用集里」时才做窗口校验——那才是真正的
+  // 「模型现编了一个消息 id」。
+  const stateRefs = collectStateRefs(state);
   for (const c of patch.addCorrections ?? []) {
-    if (!refValidator(c.sourceMessageId) || !refValidator(c.supersededRef)) {
+    const needsWindowCheck = isMessageKindRef(c.supersededRef)
+      && !stateRefs.has(refKey(c.supersededRef));
+    if (!refValidator(c.sourceMessageId) || (needsWindowCheck && !refValidator(c.supersededRef))) {
       rejectedByRef += 1;
       continue;
     }
@@ -509,17 +577,71 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
     state.pendingDecisionRef = patch.setPendingDecisionRef ?? undefined;
   }
 
+  const trimmed = trimState(state);
   const summary: RollingSummary = {
     conversationId,
     version: (prev?.version ?? 0) + 1,
     schemaVersion: SUMMARY_SCHEMA_VERSION,
     summarizerVersion,
+    // 'current' 只是「这一版本身是完整应用出来的」的默认值；本轮是否真的追平了全部待覆盖
+    // 历史，只有维护侧（maintenance.ts）知道——有余料时它会把落库状态改回 stale（A3-e）。
     status: 'current',
     coveredThroughMessageId,
     sourceHash,
-    state: trimState(state),
+    state: trimmed.state,
   };
-  return { summary, rejectedReferents, stats: { fieldCounts, rejectedByShape, rejectedByRef } };
+  return {
+    summary,
+    rejectedReferents,
+    stats: {
+      fieldCounts, rejectedByShape, rejectedByRef,
+      droppedByLimit: trimmed.droppedByLimit,
+    },
+  };
+}
+
+/** ref 归一到「用来比对的键」：message 类取裸 id，其余（book:/chapter:/裸串）原样 */
+function refKey(ref: string): string {
+  const parsed = parseRef(ref);
+  return parsed?.kind === 'message' ? parsed.id : ref;
+}
+
+/**
+ * ref 是否「本应指向一条消息」：裸串（模型按提示词直接输出 messageId 的老约定）与
+ * `message:<id>` 都算；`book:xxx` 这类明确的非消息 ref 不算——拿它去比对消息 id 集合
+ * 是范畴错误，不是「编造」。
+ */
+function isMessageKindRef(ref: string): boolean {
+  const parsed = parseRef(ref);
+  return parsed === null || parsed.kind === 'message';
+}
+
+/**
+ * 既有 state 里出现过的全部 ref（归一后）。用途：判定模型给的 ref 是不是「我们自己写进
+ * 摘要的真 id」——是的话不必再过窗口校验（窗口只有最近 60 条，早期真 id 一律不在里面）。
+ */
+function collectStateRefs(state: RollingSummaryState): Set<string> {
+  const refs = new Set<string>();
+  const add = (ref: string | undefined) => { if (ref) refs.add(refKey(ref)); };
+  add(state.activeGoal?.sourceMessageId);
+  add(state.pendingDecisionRef);
+  for (const x of state.userProvidedContext) add(x.sourceMessageId);
+  for (const x of state.constraints) add(x.sourceMessageId);
+  for (const x of state.decisions) {
+    add(x.sourceMessageId);
+    for (const r of x.relatedRefs) add(r);
+  }
+  for (const x of state.referents) {
+    add(x.targetRef);
+    add(x.lastMentionMessageId);
+  }
+  for (const x of state.priorAnswers) add(x.messageRef);
+  for (const x of state.openThreads) add(x.sourceMessageId);
+  for (const x of state.corrections) {
+    add(x.sourceMessageId);
+    add(x.supersededRef);
+  }
+  return refs;
 }
 
 /**

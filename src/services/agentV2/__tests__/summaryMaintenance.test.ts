@@ -674,6 +674,142 @@ describe('挤出段截断与分批（A3-b）', () => {
     expect(modes.slice(1).every(m => m === 'update')).toBe(true);
     expect(saveRollingSummary).toHaveBeenCalledTimes(1);
   });
+
+  it('⑥ 重建有余料（超 3 批）→ 落库保持 stale，下一轮继续走重建（A3-e）', async () => {
+    const turns = longTurns(20);
+    const older = olderOf(turns);
+    const existing: RollingSummary = {
+      conversationId: 'c1', version: 2, schemaVersion: SUMMARY_SCHEMA_VERSION,
+      summarizerVersion: SUMMARIZER_VERSION, status: 'stale',
+      coveredThroughMessageId: 'm0', sourceHash: 'old',
+      state: {
+        userProvidedContext: [], constraints: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [],
+      },
+    };
+    let stored: RollingSummary = existing;
+
+    const round1: ConversationTurn[][] = [];
+    expect(await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      loadRollingSummary: async () => stored,
+      saveRollingSummary: async (s) => { stored = s; },
+      generate: recordingGenerate(round1),
+    }))).toBe('rebuilt');
+    expect(round1).toHaveLength(3); // 被 MAX_BATCHES_PER_RUN 截断
+    expect(round1.flat().length).toBeLessThan(older.length); // 确有余料
+    // 尾段还没按 rebuild 口径对齐过：写回 current 等于宣称「已全部重建完」，
+    // 下一轮就只走增量，那段永远拿不到重建。
+    expect(stored.status).toBe('stale');
+
+    // 下一轮仍走重建路径（而不是退化成增量），且从余料处**续跑**——每轮重做同样的头三批
+    // 会让 status 永远停在 stale、摘要永远不可注入。
+    const round2: ConversationTurn[][] = [];
+    const modes: Array<string | undefined> = [];
+    expect(await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      loadRollingSummary: async () => stored,
+      saveRollingSummary: async (s) => { stored = s; },
+      generate: async ({ evictedTurns, mode }: { evictedTurns: ConversationTurn[]; mode?: string }) => {
+        modes.push(mode);
+        round2.push(evictedTurns);
+        return {
+          summarizerVersion: SUMMARIZER_VERSION,
+          coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
+        } satisfies SummaryPatch;
+      },
+    }))).toBe('rebuilt');
+    expect(modes[0]).toBe('rebuild'); // 尾段同样拿到 rebuild 口径
+    const round1Ids = round1.flat().map(t => t.messageId);
+    const round2Ids = round2.flat().map(t => t.messageId);
+    expect(round1Ids.filter(id => round2Ids.includes(id))).toEqual([]); // 不重做头三批
+    expect([...round1Ids, ...round2Ids])
+      .toEqual(older.slice(0, round1Ids.length + round2Ids.length).map(t => t.messageId));
+  });
+
+  it('⑦ 续跑期间用户又编辑了已重建的前缀 → hash 对不上，退回整段重建', async () => {
+    const turns = longTurns(20);
+    const existing: RollingSummary = {
+      conversationId: 'c1', version: 2, schemaVersion: SUMMARY_SCHEMA_VERSION,
+      summarizerVersion: SUMMARIZER_VERSION, status: 'stale',
+      coveredThroughMessageId: 'm0', sourceHash: 'old',
+      state: {
+        userProvidedContext: [], constraints: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [],
+      },
+    };
+    let stored: RollingSummary = existing;
+
+    const round1: ConversationTurn[][] = [];
+    await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      loadRollingSummary: async () => stored,
+      saveRollingSummary: async (s) => { stored = s; },
+      generate: recordingGenerate(round1),
+    }));
+    expect(stored.status).toBe('stale');
+
+    // 用户编辑了首批里的一条消息：前缀内容变了 → 续跑判据（前缀链 hash）失配
+    const firstId = round1[0][0].messageId;
+    const edited = turns.map(t => (t.messageId === firstId ? { ...t, content: '改过了' } : t));
+    const round2: ConversationTurn[][] = [];
+    await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(edited),
+      loadRollingSummary: async () => stored,
+      saveRollingSummary: async (s) => { stored = s; },
+      generate: recordingGenerate(round2),
+    }));
+    expect(round2[0][0].messageId).toBe(firstId); // 从头重建，不是接着往下跑
+  });
+
+  it('⑧ 重建首批的 ref 校验域是 olderTurns 全量，不是当前这一批（A3-e）', async () => {
+    const turns = longTurns(8);
+    const older = olderOf(turns);
+    const existing: RollingSummary = {
+      conversationId: 'c1', version: 2, schemaVersion: SUMMARY_SCHEMA_VERSION,
+      summarizerVersion: SUMMARIZER_VERSION, status: 'stale',
+      coveredThroughMessageId: 'm0', sourceHash: 'old',
+      state: {
+        userProvidedContext: [], constraints: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [],
+      },
+    };
+    // 首批只看得到 older 的前几条，但模型引用的是 older 里靠后的一条消息——
+    // 校验域若跟着批走，这条合法引用会被当成编造拒收。
+    const lateId = older[older.length - 1].messageId;
+    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => {});
+    let firstBatch: ConversationTurn[] = [];
+    let call = 0;
+    const result = await maintainRollingSummary('c1', stubDeps({
+      loadRecentTurns: recentTurnsStub(turns),
+      loadRollingSummary: async () => existing,
+      saveRollingSummary,
+      generate: async ({ evictedTurns }: { evictedTurns: ConversationTurn[] }) => {
+        call += 1;
+        if (call === 1) firstBatch = evictedTurns;
+        return {
+          summarizerVersion: SUMMARIZER_VERSION,
+          coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
+          ...(call === 1
+            ? {
+              addConstraints: [{
+                type: 'source' as const, value: '只用书里的内容', scope: 'conversation' as const,
+                sourceMessageId: lateId, status: 'active' as const,
+              }],
+            }
+            : {}),
+        } satisfies SummaryPatch;
+      },
+    }));
+
+    expect(result).toBe('rebuilt');
+    // 前提：被引用的那条确实不在首批里（否则测不出校验域被收窄的问题）
+    expect(firstBatch.some(t => t.messageId === lateId)).toBe(false);
+    expect(saveRollingSummary.mock.calls[0][0].state.constraints).toEqual([{
+      type: 'source', value: '只用书里的内容', scope: 'conversation',
+      sourceMessageId: lateId, status: 'active',
+    }]);
+  });
 });
 
 describe('维护出口遥测（A3-d）', () => {

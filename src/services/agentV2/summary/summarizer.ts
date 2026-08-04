@@ -264,19 +264,30 @@ export function updateRollingSummary(params: {
  *
  * sourceHash 以 chain(null, coveredTurns) 在当前窗口处重锚：链在此断开并重新起头，
  * 之后的增量再从这里接下去。
+ *
+ * refScope 与 coveredTurns 是两件事（A3-e）：coveredTurns 是「本次喂给模型的这一批」，
+ * refScope 是「模型给的 ref 允许落在哪个范围」。重建会被分批，若不拆开这两个参数，首批的
+ * 校验域就只有那一小批消息——模型引用同一段历史里靠后的消息全被当成编造拒收。缺省回落到
+ * coveredTurns（单批重建时两者本就相同）。
+ *
+ * chainFrom 缺省 null = 在当前窗口重锚（整段重建的第一批）；分轮续跑的重建（上一轮被
+ * MAX_BATCHES_PER_RUN 截断，见 maintenance.ts rebuildResumeIndex）要传上一版 hash 接着
+ * 链下去，否则每轮都重锚一次，链上就再也读不出「已经重建到哪」。
  */
 export function rebuildRollingSummary(params: {
   conversationId: string;
   prev: RollingSummary | null;
   coveredTurns: ConversationTurn[];
+  refScope?: ConversationTurn[];
+  chainFrom?: string | null;
   generate: SummaryPatchGenerator;
 }): Promise<ApplyPatchResult> {
   return generateAndApply({
     conversationId: params.conversationId,
     prev: params.prev,
     turns: params.coveredTurns,
-    refScope: params.coveredTurns,
-    sourceHash: computeChainedSourceHash(null, params.coveredTurns),
+    refScope: params.refScope ?? params.coveredTurns,
+    sourceHash: computeChainedSourceHash(params.chainFrom ?? null, params.coveredTurns),
     mode: 'rebuild',
     generate: params.generate,
   });

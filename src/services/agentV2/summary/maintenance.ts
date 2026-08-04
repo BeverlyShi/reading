@@ -16,6 +16,7 @@ import { TOKEN_BUDGET, clampText, estimateStateTokens, estimateTurnTokens } from
 import { traceV2SummaryMaintenance, type SummaryMaintenanceTraceInfo } from '../traceAdapter';
 import type { ApplyPatchResult, SummaryPatchStats } from './patch';
 import {
+  computeChainedSourceHash,
   rebuildRollingSummary,
   shouldTriggerSummary,
   updateRollingSummary,
@@ -61,7 +62,8 @@ function clampTurn(turn: ConversationTurn): ConversationTurn {
 
 /**
  * 切连续批（A3-b）：逐条 clamp 后按 summaryInputMax 累加切分，保持原消息顺序、
- * 批间首尾相接无重叠；每轮最多 MAX_BATCHES_PER_RUN 批，余料丢给下一轮。
+ * 批间首尾相接无重叠。**返回全部批次，不截断**——每轮只推进 MAX_BATCHES_PER_RUN 批这件事
+ * 由 takeBatches 决定，因为调用侧还需要知道「有没有余料」来决定落库状态（A3-e）。
  *
  * 批序 = 消息序，所以逐批 updateRollingSummary 时链式 hash 天然按序接链
  * （updateRollingSummary 按 prev.sourceHash 接链）。注意
@@ -85,7 +87,44 @@ function splitBatches(turns: ConversationTurn[]): ConversationTurn[][] {
     currentTokens += cost;
   }
   if (current.length > 0) batches.push(current);
-  return batches.slice(0, MAX_BATCHES_PER_RUN);
+  return batches;
+}
+
+/** 本轮实际要打的批 + 是否还有余料留给下一轮 */
+function takeBatches(turns: ConversationTurn[]): {
+  batches: ConversationTurn[][];
+  hasLeftover: boolean;
+} {
+  const all = splitBatches(turns);
+  return {
+    batches: all.slice(0, MAX_BATCHES_PER_RUN),
+    hasLeftover: all.length > MAX_BATCHES_PER_RUN,
+  };
+}
+
+/**
+ * 分轮重建的续跑起点（A3-e），返回 olderTurns 里从第几条接着重建；0 = 整段从头来。
+ *
+ * 为什么需要它：重建被 MAX_BATCHES_PER_RUN 截断时要保持 stale（尾段还没拿到 rebuild
+ * 口径），于是下一轮仍走重建分支。而重建分支的批永远从 olderTurns 头部切——不记录进度的话
+ * 「>3 批的重建」会每轮重做同样的头三批：尾段推不进、status 永远停在 stale、摘要永远不可
+ * 注入，比它要修的「尾段丢 rebuild 口径」严重得多。
+ *
+ * 判据用链式 hash：能写出「stale + 游标落在 olderTurns 中间」这种行的只有本函数自己，
+ * 且那一版的 sourceHash 恰好等于「olderTurns 到游标为止的前缀逐批接链」的值（重建首批
+ * 传 chainFrom 接链、后续批本就接链，故整条前缀的链值可复算）。命中就从游标之后续跑；
+ * 对不上说明前缀内容真的变了（用户在此期间编辑了前缀里的消息）——退回整段重来才是对的。
+ */
+function rebuildResumeIndex(existing: RollingSummary, olderTurns: ConversationTurn[]): number {
+  const idx = olderTurns.findIndex(t => t.messageId === existing.coveredThroughMessageId);
+  // 游标不在窗口内 / 就是最后一条（没有可续跑的尾段）→ 整段重建
+  if (idx < 0 || idx >= olderTurns.length - 1) return 0;
+  // 前缀的批边界与整段切分一致：splitBatches 从左贪心，且前缀正好断在某个批的末尾
+  let hash: string | null = null;
+  for (const batch of splitBatches(olderTurns.slice(0, idx + 1))) {
+    hash = computeChainedSourceHash(hash, batch);
+  }
+  return hash === existing.sourceHash ? idx + 1 : 0;
 }
 
 async function markFailedBestEffort(
@@ -110,6 +149,7 @@ function mergeStats(acc: SummaryPatchStats | null, next: SummaryPatchStats): Sum
     fieldCounts,
     rejectedByShape: acc.rejectedByShape + next.rejectedByShape,
     rejectedByRef: acc.rejectedByRef + next.rejectedByRef,
+    droppedByLimit: acc.droppedByLimit + next.droppedByLimit,
   };
 }
 
@@ -120,6 +160,7 @@ function statsInfo(stats: SummaryPatchStats | null): Omit<SummaryMaintenanceTrac
       fieldCounts: stats.fieldCounts,
       rejectedByShape: stats.rejectedByShape,
       rejectedByRef: stats.rejectedByRef,
+      droppedByLimit: stats.droppedByLimit,
     }
     : {};
 }
@@ -205,15 +246,21 @@ async function runMaintenance(
     if (olderTurns.length === 0) return done('skipped', { batches: 0 });
     let stats: SummaryPatchStats | null = null;
     try {
-      const batches = splitBatches(olderTurns);
+      const resumeFrom = rebuildResumeIndex(existing, olderTurns);
+      const { batches, hasLeftover } = takeBatches(olderTurns.slice(resumeFrom));
       let prev: RollingSummary | null = existing;
       let summary: RollingSummary | null = null;
       for (const [index, batch] of batches.entries()) {
-        // 首批走 rebuild：在当前窗口重锚 hash 链、给模型「重建」口径的提示词；
-        // 后续批是普通增量叠加（内容已是同一段历史的续篇，不该再重锚一次）。
+        // 首批走 rebuild：给模型「重建」口径的提示词，并在当前窗口重锚 hash 链（续跑轮
+        // 不重锚，见 rebuildResumeIndex）；后续批是普通增量叠加（内容已是同一段历史的
+        // 续篇，不该再重锚一次）。
+        // 两条路的 ref 校验域都是 olderTurns 全量，不是当前这一批——批只决定「模型看得到
+        // 哪段原文」，不该顺带收窄「模型允许引用哪些消息」（A3-e）。
         const applied: ApplyPatchResult = index === 0
           ? await rebuildRollingSummary({
-            conversationId, prev, coveredTurns: batch, generate: deps.generate,
+            conversationId, prev, coveredTurns: batch, refScope: olderTurns,
+            chainFrom: resumeFrom > 0 ? existing.sourceHash : null,
+            generate: deps.generate,
           })
           : await updateRollingSummary({
             conversationId, prev, evictedTurns: batch, coveredTurns: olderTurns,
@@ -224,7 +271,10 @@ async function runMaintenance(
         stats = mergeStats(stats, applied.stats);
       }
       if (!summary) return done('skipped', { batches: 0 });
-      await deps.saveRollingSummary(summary);
+      // 有余料就保持 stale（A3-e）：MAX_BATCHES_PER_RUN 截断掉的尾段还没按 rebuild 口径
+      // 重新对齐过，此时写回 current 等于宣称「已全部重建完」——下一轮就只走增量，那段
+      // 永远拿不到重建。保持 stale 让下一轮继续从 rebuild 路径捡起来。
+      await deps.saveRollingSummary(hasLeftover ? { ...summary, status: 'stale' } : summary);
       return done('rebuilt', {
         batches: batches.length,
         ...statsInfo(stats),
@@ -247,7 +297,7 @@ async function runMaintenance(
     // 任一批失败整次算 'failed'，库里保持维护前的原值，不留半截摘要（半截摘要的
     // coveredThroughMessageId 会让下一轮以为前面几批已归纳完，中间那段永久丢失）。
     // 代价是 version 一次跳 N（N=批数）：版本号只用于比较新旧，不连续可接受。
-    const batches = splitBatches(evictedTurns);
+    const { batches } = takeBatches(evictedTurns);
     let prev: RollingSummary | null = existing;
     let summary: RollingSummary | null = null;
     for (const batch of batches) {
