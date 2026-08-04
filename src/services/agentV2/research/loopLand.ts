@@ -15,7 +15,8 @@
  * 与 named toolChoice，但模型（尤其不服从 named toolChoice 的模型）仍可能返回非 submit_answer
  * 的调用；不设防的话这些调用会照常走 landResearchCalls 被真正执行，收口失去意义。forced=true
  * 且本轮无 submit_answer 时，本文件一律不执行任何工具，直接把每个调用拒绝为
- * research_closure_only，不消耗预算、不触发检索。
+ * research_closure_only，不消耗预算、不触发检索。resume() 的补执行分支同样受这条设防保护——
+ * 它按会话上持久化的 `forced_closure:` 标记还原 forced（见 loopDriver.ts 的 forcedClosureMarked）。
  */
 
 import {
@@ -59,8 +60,13 @@ export interface LandTurnInput {
   fullToolCalls: TranscriptToolCall[];
   /** 仍需要处理（写 tool_result / 触发事件）的 toolUseId 子集；fresh 落地传全量 */
   workToolUseIds: Set<string>;
-  /** 本轮是否处于 guard 判定的强制收口状态（BEV-368）；缺省 false，只有 loopDriver 的 mainLoop
-   * 在 forced 时显式传 true——resume() 的补执行分支不重新判定，见 loopDriver.ts 的偏离说明 */
+  /**
+   * 本轮是否处于强制收口状态（BEV-368）；缺省 false。mainLoop 直接传本轮 guard 的判定结果；
+   * resume() 的补执行分支不重算 guard，而是读会话上 `forced_closure:` 持久化标记
+   * （loopDriver.ts 的 forcedClosureMarked）——该标记在 forced 轮的模型调用前就已落库，是
+   * 「这一轮是否 forced」的第一手事实；重算 guard 反而会失真：补执行时 assistant 行已落库、
+   * turnCount 已 +1，与原判定时点的口径不一致。
+   */
   forced?: boolean;
 }
 

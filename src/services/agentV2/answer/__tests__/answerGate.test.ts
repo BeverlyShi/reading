@@ -97,6 +97,10 @@ function makeDeps(candidates: SearchCandidateRecord[]): AnswerGateRegistryDeps {
       const record = evidenceByRef.get(candidateRef);
       return record && record.researchSessionId === researchSessionId ? record : null;
     },
+    candidateByRef: async (researchSessionId, candidateRef) =>
+      candidates.find(
+        c => c.researchSessionId === researchSessionId && c.candidateRef === candidateRef,
+      ) ?? null,
     evidenceForSession: async researchSessionId =>
       [...evidenceByRef.values()].filter(e => e.researchSessionId === researchSessionId),
     citableCandidatesForSession: async researchSessionId =>
@@ -357,6 +361,52 @@ describe('answerGate — web_required 约束', () => {
       session: makeSession({ sourceConstraint: { mode: 'web_required' } }),
     }, candidates), deps);
     expect(outcome.verdict).toBe('low_risk');
+  });
+
+  it('BEV-377 P1-3 残留：结构性 issue + 缺网页引用 → 同一次 mechanical_fail 同时含两类 code', async () => {
+    // sourceTypesOf 改读候选真值后，web_required 检查不再依赖"本轮真实晋升过 Evidence"，
+    // dryRun 下同样成立——repair 一次就能看到「limitations 缺失」和「缺网页引用」两个问题，
+    // 不必先修完一个、下一轮才暴露另一个（那时 repairCount 往往已耗尽）。
+    const { deps, insertCallCount } = makeDepsWithInsertSpy([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      session: makeSession({ sourceConstraint: { mode: 'web_required' } }),
+      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_1]]。' },
+    }), deps);
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict === 'mechanical_fail') {
+      expect(outcome.issues.some(i => i.code === 'missing_limitations')).toBe(true);
+      expect(outcome.issues.some(i => i.code === 'web_required_missing')).toBe(true);
+    }
+    expect(insertCallCount()).toBe(0);
+  });
+});
+
+describe('answerGate — forceDryRun', () => {
+  it('forceDryRun 下 verdict 与非 dry 一致，但不写 Evidence、不查 Evidence', async () => {
+    const candidates = [bookCandidate(1)];
+    const dry = makeDepsWithEvidenceSpy(candidates);
+    const wet = makeDepsWithEvidenceSpy(candidates);
+    const input = baseInput({}, candidates);
+
+    const dryOutcome = await runAnswerGate(input, dry.deps, { forceDryRun: true });
+    const wetOutcome = await runAnswerGate(input, wet.deps);
+
+    expect(dryOutcome.verdict).toBe(wetOutcome.verdict);
+    expect(dryOutcome).toEqual(wetOutcome);
+    expect(dry.insertCallCount()).toBe(0);
+    expect(dry.lookupCallCount()).toBe(0);
+    // 对照：不带 forceDryRun 的同一份输入照常真实晋升
+    expect(wet.insertCallCount()).toBe(1);
+  });
+
+  it('forceDryRun 下 needs_review 判定不变，同样零写库', async () => {
+    const candidates = [bookCandidate(1)];
+    const { deps, insertCallCount } = makeDepsWithEvidenceSpy(candidates);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_1]]。', limitations: ['缺材料'] },
+    }, candidates), deps, { forceDryRun: true });
+    expect(outcome.verdict).toBe('needs_review');
+    expect(insertCallCount()).toBe(0);
   });
 });
 

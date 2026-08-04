@@ -90,6 +90,15 @@ export interface AnswerGateRegistryDeps extends Omit<CitationPromotionRegistryDe
    * "引用没写对格式"误判成"研究结果里没有可用证据"。
    */
   citableCandidatesForSession: (researchSessionId: string) => Promise<SearchCandidateRecord[]>;
+  /**
+   * 候选是 sourceType 的第一手真值（Evidence.sourceType 本就是晋升时从它复制的）。走候选而不
+   * 走 Evidence，来源类型判定在 dryRun（未晋升写库）下同样成立——web_required 检查因此不再
+   * 依赖"这一轮真的写了库"。
+   */
+  candidateByRef: (
+    researchSessionId: string,
+    candidateRef: string,
+  ) => Promise<SearchCandidateRecord | null>;
 }
 
 async function sourceTypesOf(
@@ -99,8 +108,8 @@ async function sourceTypesOf(
 ): Promise<Array<'book' | 'web'>> {
   const types: Array<'book' | 'web'> = [];
   for (const citation of citations) {
-    const evidence = await deps.evidenceByCandidateRef(researchSessionId, citation.candidateRef);
-    if (evidence) types.push(evidence.sourceType);
+    const candidate = await deps.candidateByRef(researchSessionId, citation.candidateRef);
+    if (candidate) types.push(candidate.sourceType);
   }
   return types;
 }
@@ -142,9 +151,21 @@ function structuralIssues(input: AnswerGateInput): MechanicalIssue[] {
   return issues;
 }
 
+export interface RunAnswerGateOptions {
+  /**
+   * 强制以 dryRun 跑引用晋升：判定逻辑与 verdict 完全不变，只跳过 Evidence 落库。
+   * answerActorsV2.ts validateAnswer 在「这次过闸之后还可能进 compose 重写终稿」时置真——
+   * 草稿引用先真实晋升、compose 又把它们改掉的话，被丢弃的引用会在 Evidence 表里留下无人
+   * 回收的孤儿行（citationPromotion.ts 头注释的「半套 Evidence 残留」正是全有全无设计要避免
+   * 的），并污染 fallbackAnswerV2 全量读取的 evidenceForSession。
+   */
+  forceDryRun?: boolean;
+}
+
 export async function runAnswerGate(
   input: AnswerGateInput,
   deps: AnswerGateRegistryDeps,
+  options: RunAnswerGateOptions = {},
 ): Promise<AnswerGateOutcome> {
   const { session, submission, repairCount } = input;
   const issues: MechanicalIssue[] = structuralIssues(input);
@@ -158,7 +179,7 @@ export async function runAnswerGate(
   // 问题，第一次修完 coverage、第二次才暴露引用问题时 repairCount 已耗尽，直接 fallback）。
   const hasInvalidSessionState = issues.some(issue => issue.code === 'invalid_session_state');
   if (!hasInvalidSessionState) {
-    const dryRun = issues.length > 0;
+    const dryRun = options.forceDryRun === true || issues.length > 0;
     const promotion = await validateAndPromoteCitations(
       {
         sessionId: session.researchSessionId,
@@ -179,9 +200,10 @@ export async function runAnswerGate(
         code: 'no_citations',
         message: '答案正文至少需要一条合法引用（[[cite:src_N]]），不得零引用发布',
       });
-    } else if (!dryRun && session.contract.sourceConstraint.mode === 'web_required') {
-      // dryRun 下未晋升 Evidence，sourceTypesOf 查不到刚引用的候选来源类型，会误判缺网页
-      // 引用——这条检查依赖本次晋升写库，留到结构性 issue 修复后的下一轮真实校验再判。
+    } else if (session.contract.sourceConstraint.mode === 'web_required') {
+      // sourceTypesOf 改读候选真值后不再依赖本次晋升写库，dryRun 下同样成立——这也补上了
+      // BEV-377 P1-3 的残留：结构性 issue 与 web_required_missing 现在能在同一轮
+      // mechanical_fail 里一起暴露，repair 一次看全。
       const sourceTypes = await sourceTypesOf(deps, session.researchSessionId, promotion.citations);
       if (!sourceTypes.includes('web')) {
         issues.push({
