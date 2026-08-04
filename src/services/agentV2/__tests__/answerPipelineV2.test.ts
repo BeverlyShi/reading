@@ -533,6 +533,69 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
     const composeOp = await repo.loadOperation(operationId(TASK_ID, 'answer_compose', 0));
     expect(composeOp?.status).toBe('completed');
   });
+
+  it('compose 改写掉草稿引用 → 被丢弃的引用不留孤儿 Evidence（首验必须 dry）', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1), bookCandidate(2)],
+      outcome: {
+        kind: 'answer_submitted',
+        // partial 有 limitations → 机械层全过但 Risk Gate 判 needs_review，进 compose
+        coverage: 'partial',
+        answerDraft: '研究环草稿，引 [[cite:src_1]]。',
+        limitations: ['未覆盖第三部分'],
+        citationQuotes: quotes(1),
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
+    const answerV2 = scriptedAnswerV2({
+      composes: [{
+        schemaVersion: AGENT_V2_SCHEMA_VERSION,
+        // 净室重写换了依据：src_1 被丢弃，只引 src_2
+        answerDraft: '净室重构后的回答，改引 [[cite:src_2]]。',
+        limitations: ['未覆盖第三部分'],
+        citationQuotes: quotes(2),
+        coverage: 'partial',
+      }],
+      reviews: [reviewResult([])],
+    });
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('partial');
+
+    // 首验若真实晋升，src_1 会在 Evidence 表里留下终稿从未依据的孤儿行——fallbackAnswerV2
+    // 的 evidenceForSession 是全量读取，会把它当"证据"罗列给用户。
+    const evidence = await registryStore.evidenceForSession(RESEARCH_SESSION_ID);
+    expect(evidence.map(e => e.candidateRef)).toEqual(['cand_book_2']);
+  });
+
+  it('compose 可用但首验 low_risk 直通 → 补跑真实 gate，引用照常晋升', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        citationQuotes: quotes(1),
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
+    // compose 已装配（composeEligible 为真），但 low_risk 用不上它——脚本留空，被调用即报错
+    const answerV2 = scriptedAnswerV2({ composes: [] });
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+    expect(await repo.loadOperation(operationId(TASK_ID, 'answer_compose', 0))).toBeNull();
+
+    // dry 首验不写库，low_risk 直通 finalize 前必须补跑一次真实 gate 把引用晋升落库
+    const evidence = await registryStore.evidenceForSession(RESEARCH_SESSION_ID);
+    expect(evidence.map(e => e.candidateRef)).toEqual(['cand_book_1']);
+  });
 });
 
 describe('answerPipelineV2 — BEV-360 草稿抢救', () => {

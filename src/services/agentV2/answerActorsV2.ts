@@ -131,6 +131,8 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
     candidateByAlias: registryStore.candidateByAlias,
     insertEvidenceV2: registryStore.insertEvidenceV2,
     evidenceByCandidateRef: registryStore.evidenceByCandidateRef,
+    // 来源类型判定的第一手真值（见 answerGate.ts AnswerGateRegistryDeps.candidateByRef）
+    candidateByRef: registryStore.candidateByRef,
     evidenceForSession: registryStore.evidenceForSession,
     citableCandidatesForSession: registryStore.citableCandidatesForSession,
     // BEV-378 P0：引文验真的句级定位数据源。非 Tauri 环境天然返回空数组 → 降级为
@@ -305,19 +307,38 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
             rejectedCallCount,
             forcedClosure: forcedClosureOf(session),
           };
+          // 这次过闸之后还可能进净室 compose 重写终稿吗？是的话首验必须 dry：草稿引用一旦
+          // 真实晋升成 Evidence，compose 重写时被丢弃的那些引用就成了无人回收的孤儿行——
+          // citationPromotion.ts 的「全有全无」设计正是要避免这种半套残留，且 fallbackAnswerV2
+          // 走 evidenceForSession 全量读取，会把终稿从未依据的"证据"罗列给用户。
+          // dry 不改任何判定（mechanical/risk 语义完全一致），只是不落库。
+          const composeEligible = composeFn !== undefined
+            && input.repairCount === 0
+            && composedPrior === undefined;
+
           let submission = submissionFrom(outcome, composedPrior, repaired);
           let verdict = await runAnswerGate({
             session, submission, stats, repairCount: input.repairCount,
-          }, gateDeps);
+          }, gateDeps, { forceDryRun: composeEligible });
+
+          if (composeEligible && verdict.verdict === 'low_risk') {
+            // low_risk 直通 finalize，后面不会再有第二次过闸——首验是 dry 的，必须在这里补跑
+            // 一次真实 gate 把引用晋升落库。同一 submission、同一 stats，纯代码+查询、无模型
+            // 调用，确定性输入必得同一 verdict，补跑只是把跳过的写库补上。
+            return runAnswerGate({
+              session, submission, stats, repairCount: input.repairCount,
+            }, gateDeps);
+          }
 
           // BEV-360 净室 compose：首次过闸且非 low_risk（机械失败/需复核）时，用「冻结契约 +
           // 环内草稿笔记 + 仅 citable 证据引文」一次性重构终稿，再过一遍闸——非法别名不在
           // compose 输入里，not_citable/unknown_alias 类机械失败在构造上不可能复发；引文
           // 摆在眼前也从源头压低编造/错配率。low_risk 快速路径完全不付这次模型调用。
           // 嵌套幂等 op：崩溃重放时 compose 结果从 operations 表回放，不重复调模型。
-          const shouldCompose = composeFn !== undefined
-            && input.repairCount === 0
-            && composedPrior === undefined
+          //
+          // 其余 verdict（fallback / no_evidence_blocked）只在 repairCount ≥ 2 时产生，
+          // composeEligible 下不可达；真走到就原样返回，防御性地不补跑写库。
+          const shouldCompose = composeEligible
             && (verdict.verdict === 'mechanical_fail' || verdict.verdict === 'needs_review');
           if (shouldCompose) {
             const notes = submission;

@@ -193,6 +193,23 @@ function consecutiveClosureFailures(transcript: TranscriptEntry[], turnCount: nu
   return n;
 }
 
+/**
+ * 这一轮是否处于强制收口状态——从持久化事实判定，不重算 guard。
+ *
+ * markForcedClosure（persistence/registrySessionStore.ts）在 forced 轮的模型调用**之前**就把
+ * `forced_closure:<dimension>` 写进 termination_reason（会话仍 active），所以这个标记是「这一轮
+ * 是否 forced」的第一手事实；且预算维度单调、no_progress 在全拒轮下也不会解除，一旦触发后续轮
+ * 恒 forced。resume() 的补执行分支据此判定：重算 guard 会失真——补执行时 assistant 行已落库、
+ * turnCount 已 +1，与原判定时点的口径对不上。
+ *
+ * 与 answerActorsV2.ts 的 forcedClosureOf 同口径（同一前缀约定的两个读取方）。不强行共享代码：
+ * 那边是作答闸门读「研究期间是否发生过强制收口」，这边是研究环读「当前轮是否 forced」，两者
+ * 语义与依赖方向都不同，各自就地判定比引入跨模块依赖更清晰。
+ */
+function forcedClosureMarked(session: ResearchSessionV2): boolean {
+  return (session.terminationReason ?? '').startsWith('forced_closure:');
+}
+
 function buildSystemForcedAnswerDraft(candidates: SearchCandidateRecord[]): string {
   const lines = [SYSTEM_FORCED_SUBMIT_PREAMBLE];
   for (const candidate of candidates) {
@@ -533,6 +550,11 @@ async function resume(input: ResumeLoopInput, deps: ResearcherLoopDeps): Promise
         text: assistantEntry.text,
         fullToolCalls: assistantEntry.toolCalls,
         workToolUseIds: new Set(point.pending.map(p => p.toolUseId)),
+        // 崩溃恰好发生在强制收口轮时，这些 pending 调用本应被拒为 research_closure_only；
+        // 不传 forced 会让它们被真正执行——guard 判死后预算继续被消耗，且这一轮在 transcript
+        // 里落成「正常执行轮」，把 consecutiveClosureFailures 的派生计数重置、打断 P0-1 的
+        // 系统代提交升级链路。
+        forced: forcedClosureMarked(session),
       });
       if (land.kind !== 'continue') return land;
       return mainLoop(ctx, session, land.newCandidates);
