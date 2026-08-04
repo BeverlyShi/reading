@@ -63,6 +63,10 @@ export interface ReadWebpageResult {
 export interface ReadPageRegistryDeps {
   candidateByAlias: (researchSessionId: string, aliasOrdinal: number) => Promise<SearchCandidateRecord | null>;
   attemptById: (researchSessionId: string, actionId: string) => Promise<SearchAttemptRecord | null>;
+  /**
+   * B2-b：返回 false = 幂等重放；action_id 哈希碰撞在 store 内抛 ActionIdCollisionError，
+   * 本文件四个调用点均不额外判定，让碰撞冒泡到 loopDriver 显式失败。
+   */
   insertAttempt: (record: SearchAttemptRecord) => Promise<boolean>;
   settleAttempt: (
     researchSessionId: string,

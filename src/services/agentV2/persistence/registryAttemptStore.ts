@@ -45,9 +45,63 @@ function rowToAttempt(row: AttemptRow): SearchAttemptRecord {
   };
 }
 
+/** action_id 身份三元组：判定「ON CONFLICT 没插进去」到底是幂等重放还是哈希碰撞 */
+interface AttemptIdentity {
+  researchSessionId: string;
+  turnIndex: number;
+  tool: string;
+}
+
+/**
+ * B2-b：insertAttempt 撞上一条身份不同的既有行。action_id 是 32 位 FNV 哈希，理论上
+ * 会碰撞；碰撞时旧代码只会静默返回 false（"这条调用早就跑过了"），本次调用于是去重放
+ * 别人的终态结果——静默串号。改成显式抛错，让它冒泡到 loopDriver 显式失败：可观测的
+ * 崩溃远好过一份混入他人材料的答案。
+ *
+ * 已知残余（留第三波复合主键根治）：args 不在行内，同 session 同轮同工具但 args 不同的
+ * 碰撞这里比不出来，仍会被当成幂等重放。
+ */
+export class ActionIdCollisionError extends Error {
+  constructor(
+    readonly actionId: string,
+    readonly identities: { existing: AttemptIdentity; incoming: AttemptIdentity },
+  ) {
+    const { existing, incoming } = identities;
+    super(
+      `ActionIdCollisionError: action_id ${actionId} 已属于另一条动作——`
+      + `既有行 (session=${existing.researchSessionId}, turn=${existing.turnIndex}, tool=${existing.tool})，`
+      + `本次写入 (session=${incoming.researchSessionId}, turn=${incoming.turnIndex}, tool=${incoming.tool})`,
+    );
+    this.name = 'ActionIdCollisionError';
+  }
+}
+
+/**
+ * B2-b：registerCandidate 撞上一条属于别的会话的 candidate_ref。同 ActionIdCollisionError
+ * 的取舍——静默复用他会话的候选会让别名指向完全无关的材料，必须显式失败。
+ */
+export class CandidateRefCollisionError extends Error {
+  constructor(
+    readonly candidateRef: string,
+    readonly identities: { existingSessionId: string; incomingSessionId: string },
+  ) {
+    super(
+      `CandidateRefCollisionError: candidate_ref ${candidateRef} 已属于会话 `
+      + `${identities.existingSessionId}，本次写入来自会话 ${identities.incomingSessionId}`,
+    );
+    this.name = 'CandidateRefCollisionError';
+  }
+}
+
 /**
  * 插入即认领，这就是预算 claim 的全部机制：同 actionId 重放命中 ON CONFLICT DO NOTHING，
  * 返回是否为本次新插入——调用方据此判断这次调用要不要真的计入预算/触发执行。
+ *
+ * B2-b：碰撞判定收敛在这里，8 个调用点一个都不改（返回 false = 幂等重放；碰撞在 store 内
+ * 抛错，自然冒泡到 loopDriver 显式失败）。没插进去时回查既有行的
+ * (research_session_id, turn_index, tool)：三者全同才是合法重放，任一不同即 action_id
+ * 哈希碰撞 → ActionIdCollisionError。status/errorCode 刻意不参与判定——「首跑被判 rejected、
+ * 重放沿用那条旧行」是合法场景，把状态算进身份会把它误判成碰撞。
  */
 export async function insertAttempt(record: SearchAttemptRecord): Promise<boolean> {
   const db = await requireAgentDb('insertAttempt');
@@ -72,7 +126,41 @@ export async function insertAttempt(record: SearchAttemptRecord): Promise<boolea
       now,
     ],
   );
-  return result.rowsAffected > 0;
+  if (result.rowsAffected > 0) return true;
+
+  const rows = await db.select<Array<{
+    research_session_id: string;
+    turn_index: number;
+    tool: string;
+  }>>(
+    'SELECT research_session_id, turn_index, tool FROM agent_search_attempts WHERE action_id = ?',
+    [record.actionId],
+  );
+  const row = rows[0];
+  if (!row) {
+    // 理论不可达：ON CONFLICT 没插进去就必然存在同 action_id 的行。不静默返回 false——
+    // 那等于把「预算没扣、执行也不会跑」当成正常重放上报。
+    throw new Error(`insertAttempt: action_id ${record.actionId} 未插入却也查不到既有行`);
+  }
+  if (
+    row.research_session_id !== record.researchSessionId
+    || row.turn_index !== record.turnIndex
+    || row.tool !== record.tool
+  ) {
+    throw new ActionIdCollisionError(record.actionId, {
+      existing: {
+        researchSessionId: row.research_session_id,
+        turnIndex: row.turn_index,
+        tool: row.tool,
+      },
+      incoming: {
+        researchSessionId: record.researchSessionId,
+        turnIndex: record.turnIndex,
+        tool: record.tool,
+      },
+    });
+  }
+  return false;
 }
 
 /**
@@ -490,11 +578,27 @@ export async function registerCandidate(
       );
       const after = await candidateByRef(record.researchSessionId, record.candidateRef);
       if (after) return after;
+      // B2-b：scoped 查询查不到，先做一次**无谓词**回查——candidate_ref 同样是 32 位 FNV
+      // 派生，这个 ref 可能已被别的会话占用（ON CONFLICT(candidate_ref) 静默吞掉了本次
+      // 插入）。命中且会话不同即碰撞，显式抛错，不让别名指向他会话的材料。
+      const collided = await db.select<Array<{ research_session_id: string }>>(
+        'SELECT research_session_id FROM agent_search_candidates WHERE candidate_ref = ?',
+        [record.candidateRef],
+      );
+      const owner = collided[0]?.research_session_id;
+      if (owner && owner !== record.researchSessionId) {
+        throw new CandidateRefCollisionError(record.candidateRef, {
+          existingSessionId: owner,
+          incomingSessionId: record.researchSessionId,
+        });
+      }
       // ON CONFLICT(candidate_ref) 没触发（这个 ref 本就不存在）却也没查到行——
       // 说明真正撞车的是 UNIQUE(session, alias_ordinal)，但这条路径下 SQLite 会直接抛错，
       // 走不到这里；留这个分支只是防御性收尾，不静默吞掉异常。
       throw new Error(`registerCandidate: insert 后未查到候选 ${record.candidateRef}`);
     } catch (e) {
+      // 碰撞不是"并发抢 alias"那类可重试的失败：重试多少次这个 ref 都还是别人的，直接上抛
+      if (e instanceof CandidateRefCollisionError) throw e;
       lastError = e;
     }
   }

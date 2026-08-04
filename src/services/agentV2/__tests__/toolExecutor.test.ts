@@ -369,6 +369,57 @@ describe('executeSearchTurn · 幂等恢复', () => {
     const actionId = actionIdFor('rs-6', 0, 'search_books', { query: 'q1' }, 1);
     expect(await registryStore.candidatesByAction('rs-6', actionId)).toHaveLength(1);
   });
+
+  // B2：模拟 action_id 的 32 位哈希碰撞——手工把「B 会话本轮会算出的 actionId」以 A 会话的
+  // 身份、终态 completed 落库。旧行为下 B 的 attemptById 会命中这条行，直接重放 A 的候选
+  // （静默串号）；加了 session 谓词后 B 查不到它，照常走自己的门禁，而 claim 时的碰撞由
+  // insertAttempt 显式抛错，不再伪装成幂等重放。
+  it('跨 session actionId 碰撞：不重放他人终态，claim 时显式抛 ActionIdCollisionError', async () => {
+    const sessionA = await seedSession('rs-collide-a');
+    const sessionB = await seedSession('rs-collide-b');
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+
+    // B 本轮将要算出的 actionId，被 A 会话先占住（碰撞）
+    const collidedActionId = actionIdFor(sessionB.researchSessionId, 0, 'search_books', { query: 'q1' }, 1);
+    await registryStore.insertAttempt({
+      actionId: collidedActionId,
+      researchSessionId: sessionA.researchSessionId,
+      turnIndex: 0,
+      tool: 'search_books',
+      query: 'a 会话的 query',
+      queryFingerprint: 'fp:a',
+      targetRefs: [],
+      status: 'completed',
+    });
+    await registryStore.registerCandidate({
+      candidateRef: 'cand_a_only',
+      actionId: collidedActionId,
+      researchSessionId: sessionA.researchSessionId,
+      sourceType: 'book',
+      citable: true,
+      resultId: 'res:book:b1:a-only',
+      snippet: 'A 会话独有的材料',
+      sourceFacts: {},
+    });
+
+    // B 查不到 A 的行 → 不走终态重放
+    expect(await registryStore.attemptById(sessionB.researchSessionId, collidedActionId)).toBeNull();
+
+    await expect(executeSearchTurn(
+      { session: sessionB, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    )).rejects.toBeInstanceOf(registryStore.ActionIdCollisionError);
+
+    // A 的行与候选原样不动
+    const attemptA = await registryStore.attemptById(sessionA.researchSessionId, collidedActionId);
+    expect(attemptA?.status).toBe('completed');
+    expect(attemptA?.query).toBe('a 会话的 query');
+    expect(await registryStore.candidatesByAction(sessionA.researchSessionId, collidedActionId))
+      .toHaveLength(1);
+    // B 名下没有留下任何候选
+    expect(await registryStore.candidatesByAction(sessionB.researchSessionId, collidedActionId))
+      .toHaveLength(0);
+  });
 });
 
 describe('executeSearchTurn · 候选复用与不可引用规则', () => {

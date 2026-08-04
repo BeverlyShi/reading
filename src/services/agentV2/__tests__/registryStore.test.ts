@@ -192,6 +192,33 @@ describe('registryStore · 检索认领（预算 claim）', () => {
     expect(await registryStore.attemptById('rs-1', 'act-collide')).not.toBeNull();
   });
 
+  // B2-b：碰撞判定收敛在 insertAttempt 内部，8 个调用点都不改——碰撞必须显式抛错冒泡，
+  // 而不是伪装成"这条动作早跑过了"的幂等重放。
+  it('跨 session 同 actionId → 抛 ActionIdCollisionError，且原行不被改写', async () => {
+    await seedSession('rs-1', 'task-1');
+    await seedSession('rs-2', 'task-2');
+    await registryStore.insertAttempt(attempt('act-collide', { query: 'q-a' }));
+
+    await expect(registryStore.insertAttempt(attempt('act-collide', {
+      researchSessionId: 'rs-2',
+      query: 'q-b',
+    }))).rejects.toBeInstanceOf(registryStore.ActionIdCollisionError);
+
+    const row = await registryStore.attemptById('rs-1', 'act-collide');
+    expect(row?.researchSessionId).toBe('rs-1');
+    expect(row?.query).toBe('q-a');
+    // rs-2 名下压根没有这条行——碰撞被拒，不是"写进去了但归属混了"
+    expect(await registryStore.attemptById('rs-2', 'act-collide')).toBeNull();
+  });
+
+  it('同 session 同 actionId 重放 → 返回 false，不抛（status 不参与身份判定）', async () => {
+    await seedSession();
+    expect(await registryStore.insertAttempt(attempt('act-1', { status: 'rejected' }))).toBe(true);
+    // 首跑 rejected、重放沿用旧行是合法场景：只要 (session, turn, tool) 一致就是幂等重放
+    expect(await registryStore.insertAttempt(attempt('act-1', { status: 'running' }))).toBe(false);
+    expect((await registryStore.attemptById('rs-1', 'act-1'))?.status).toBe('rejected');
+  });
+
   it('seenFingerprints 派生正确', async () => {
     await seedSession();
     await registryStore.insertAttempt(attempt('act-1', { queryFingerprint: 'fp-a' }));
@@ -251,6 +278,26 @@ describe('registryStore · 候选证据别名登记', () => {
     const created = await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
     expect((await registryStore.candidateByAlias('rs-1', created.aliasOrdinal))?.candidateRef).toBe('cand-1');
     expect((await registryStore.candidateByRef('rs-1', 'cand-1'))?.aliasOrdinal).toBe(created.aliasOrdinal);
+  });
+
+  // B2-b：candidate_ref 同为 32 位 FNV 派生，跨会话撞 ref 必须显式失败——静默复用他会话的
+  // 候选会让别名指向完全无关的材料。
+  it('跨 session 撞 candidate_ref → 抛 CandidateRefCollisionError，原候选归属不变', async () => {
+    await seedSession('rs-1', 'task-1');
+    await seedSession('rs-2', 'task-2');
+    await seedAttempt();
+    await registryStore.insertAttempt({
+      actionId: 'act-2', researchSessionId: 'rs-2', turnIndex: 0, tool: 'search_books',
+      query: 'q', queryFingerprint: 'q', targetRefs: [], status: 'running',
+    });
+    await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
+
+    await expect(registryStore.registerCandidate(candidate('cand-1', 'act-2', {
+      researchSessionId: 'rs-2',
+    }))).rejects.toBeInstanceOf(registryStore.CandidateRefCollisionError);
+
+    expect((await registryStore.candidateByRef('rs-1', 'cand-1'))?.actionId).toBe('act-1');
+    expect(await registryStore.candidateByRef('rs-2', 'cand-1')).toBeNull();
   });
 
   it('seenResultIds 派生正确', async () => {

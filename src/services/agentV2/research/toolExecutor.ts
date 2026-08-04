@@ -101,6 +101,11 @@ export const DIRECT_READ_NOTICE =
 // ── 依赖注入 ─────────────────────────────────────────────────────────────
 
 export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
+  /**
+   * B2-b：返回 false = 幂等重放（同一动作已认领过）；action_id 哈希碰撞在 store 内直接
+   * 抛 ActionIdCollisionError，本文件全部 insertAttempt 调用点因此都不做额外判定——
+   * 碰撞会顺着 executeSearchTurn 冒泡到 loopDriver 显式失败，而不是静默串号。
+   */
   insertAttempt: (record: SearchAttemptRecord) => Promise<boolean>;
   attemptById: (researchSessionId: string, actionId: string) => Promise<SearchAttemptRecord | null>;
   /** settleAttempt 落库的原始 NormalizedSearchResult[]；终态重放据此重建 contextText/notice */
