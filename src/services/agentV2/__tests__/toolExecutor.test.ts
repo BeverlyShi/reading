@@ -36,6 +36,7 @@ import {
   type ToolExecutorDeps,
 } from '../research/toolExecutor';
 import { actionIdFor } from '../research/actionId';
+import { renderSearchToolResult } from '../research/loopMessages';
 import { MAX_BATCH_CONCURRENCY } from '../research/limits';
 import {
   AGENT_V2_SCHEMA_VERSION,
@@ -382,6 +383,41 @@ describe('executeSearchTurn · 候选复用与不可引用规则', () => {
     expect(first[0].candidates).toHaveLength(1);
     expect(second[0].candidates).toHaveLength(1);
     expect(second[0].candidates[0].alias).toBe(first[0].candidates[0].alias);
+  });
+
+  it('复用 + 终态重放组合：重放候选与首跑逐项相等，渲染字节相等（B1-b）', async () => {
+    const session = await seedSession('rs-7b', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c1')] } });
+
+    await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+    // 第 2 轮命中同一 resultId：候选复用第 1 轮登记的那一条，本轮 attempt 名下零候选行——
+    // 崩溃重放若按 candidatesByAction 重建就会整体丢候选（模型看不到 src_N）。
+    const calls = [call('tu-2', 'search_books', { query: 'q2' }, 1)];
+    const first = await executeSearchTurn({ session, turnIndex: 1, calls }, deps);
+    const actionId = actionIdFor('rs-7b', 1, 'search_books', { query: 'q2' }, 1);
+    expect(await registryStore.candidatesByAction(actionId)).toHaveLength(0);
+
+    const replayed = await executeSearchTurn({ session, turnIndex: 1, calls }, deps);
+    expect(deps.searchBooksMock).toHaveBeenCalledTimes(2); // 重放不重新检索
+    expect(replayed[0].status).toBe('ok');
+    expect(replayed[0].candidates.map(c => c.alias)).toEqual(first[0].candidates.map(c => c.alias));
+    expect(renderSearchToolResult(replayed[0])).toBe(renderSearchToolResult(first[0]));
+  });
+
+  it('同一调用的 raw 里同 resultId 出现两次 → 重放逐条镜像两条，不去重（B1-b）', async () => {
+    const session = await seedSession('rs-7c', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1'), bookHit('c1')] } });
+    const calls = [call('tu-1', 'search_books', { query: 'q1' }, 1)];
+
+    const first = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    const replayed = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    expect(first[0].candidates).toHaveLength(2);
+    expect(replayed[0].candidates).toHaveLength(2);
+    expect(renderSearchToolResult(replayed[0])).toBe(renderSearchToolResult(first[0]));
   });
 
   it('book 无 CFI citable=false；web 摘要恒 citable=true（BEV-378）；结果里无任何内部 ID', async () => {

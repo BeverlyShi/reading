@@ -217,12 +217,22 @@ export function rejectNotStarted(toolUseId: string): SearchToolResult {
 // ── 单条调用：终态重放（跳过闸门与执行，直接从登记簿重建结果）──────────────
 //
 // 这条重放路径专门覆盖「settleAttempt 已落库、但 tool_result 消息还没写进 transcript
-// 就崩溃」的窗口——重启后从 candidatesByAction 直接重建 candidates，不重新执行、不重新
-// 登记。contextText（BEV-368 方案 D）与 notice（BEV-377 P0-1 直读断言）从 rawResultOf
-// （settleAttempt 落库的原始 NormalizedSearchResult[]）重建：candidates 走登记簿是因为
-// alias 必须与已登记的一致，而这两个交付层字段不进登记簿，只能回到原始检索结果重算，
+// 就崩溃」的窗口——重启后重建 candidates，不重新执行、不重新登记。
+//
+// B1-b：候选重建以 rawResultOf（settleAttempt 落库的原始 NormalizedSearchResult[]）为准，
+// 按 raw 顺序逐条 candidateByResultId 查回登记行。**不能**用 candidatesByAction 当主路径：
+// candidate 行只挂在「首次登记它的那个 action」名下，同一 resultId 被本会话更早的调用登记
+// 过时（跨轮复用，或同轮两个调用命中同一 chunk），本次 attempt 名下一条候选都没有——重放
+// 会写出候选整体丢失的 tool_result，模型看不到那批 src_N，后续引用/晋升直接缺料。
+//
+// 不去重：fresh 路径对同一 resultId 出现两次的 raw 会输出两条同别名候选（见 runExecuteEntry
+// 的逐条 claim），重放必须逐条镜像同一形状，才谈得上「字节相同」。查库结果用局部 Map 缓存，
+// 缓存的是查询而不是输出。查不到候选行（登记事故/外部改库）时 warn 后跳过该条，不阻塞重放。
+//
+// contextText（BEV-368 方案 D）与 notice（BEV-377 P0-1 直读断言）同样从 rawResults 重算，
 // 判定口径与 runExecuteEntry 首次执行完全同源（allDirectReadHits/buildBookDeliveryContext）。
-// rawResult 缺失或形状不符（如旧数据）时退化为只重建 candidates，不阻塞重放。
+// rawResult 缺失或形状不符（老数据 raw_result 为 NULL）时**必须回落** candidatesByAction，
+// 否则老会话 resume 会拿到空候选。
 
 /**
  * rawResultOf 反序列化守卫：只做结构性最小校验（数组 + 每项带 resultRef/source），
@@ -272,6 +282,36 @@ function isWholeBookStructuralBootstrap(results: NormalizedSearchResult[]): bool
   });
 }
 
+/**
+ * B1-b：按 raw 结果顺序逐条查回登记簿里的候选行（跨 attempt 复用的候选也能查到，
+ * 因为 candidateByResultId 按 (session, resultId) 定位而不是按 action_id）。
+ * 逐条输出、不去重——fresh 路径同 resultId 出现两次就输出两条，重放照样输出两条。
+ */
+async function rebuildCandidatesFromRaw(
+  deps: ToolExecutorDeps,
+  researchSessionId: string,
+  rawResults: NormalizedSearchResult[],
+): Promise<SearchCandidateRecord[]> {
+  const looked = new Map<string, SearchCandidateRecord | null>();
+  const candidates: SearchCandidateRecord[] = [];
+  for (const result of rawResults) {
+    let record = looked.get(result.resultRef);
+    if (record === undefined) {
+      record = await deps.registry.candidateByResultId(researchSessionId, result.resultRef);
+      looked.set(result.resultRef, record);
+    }
+    if (!record) {
+      console.warn('[agentV2] 终态重放：候选缺失，跳过该条', {
+        researchSessionId,
+        resultRef: result.resultRef,
+      });
+      continue;
+    }
+    candidates.push(record);
+  }
+  return candidates;
+}
+
 async function buildTerminalReplayResult(
   deps: ToolExecutorDeps,
   researchSessionId: string,
@@ -291,28 +331,29 @@ async function buildTerminalReplayResult(
       budgetRemaining,
     };
   }
-  const candidates = await deps.registry.candidatesByAction(attempt.actionId);
   const status = attempt.status === 'empty' ? 'empty' : 'ok';
-  // contextText/notice 只在 search_books 命中（status ok）时才可能存在，别的形状不用捞 rawResult
+  const rawResults = asNormalizedResults(await deps.registry.rawResultOf(attempt.actionId));
+  const candidates = rawResults
+    ? await rebuildCandidatesFromRaw(deps, researchSessionId, rawResults)
+    : await deps.registry.candidatesByAction(attempt.actionId);
+
+  // contextText/notice 只在 search_books 命中（status ok）时才可能存在
   let contextText: string | undefined;
   let notice: string | undefined;
-  if (status === 'ok' && attempt.tool === 'search_books') {
-    const rawResults = asNormalizedResults(await deps.registry.rawResultOf(attempt.actionId));
-    if (rawResults) {
-      const resultAliases = new Map(
-        candidates
-          .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
-          .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
-      );
-      contextText = isWholeBookStructuralBootstrap(rawResults)
-        ? undefined
-        : await buildBookDeliveryContext(rawResults, resultAliases, turnState.delivery);
-      const coverageContext = coverageContextOf(rawResults);
-      if (coverageContext) {
-        contextText = contextText ? `${coverageContext}\n\n${contextText}` : coverageContext;
-      }
-      if (allDirectReadHits(rawResults)) notice = DIRECT_READ_NOTICE;
+  if (status === 'ok' && attempt.tool === 'search_books' && rawResults) {
+    const resultAliases = new Map(
+      candidates
+        .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
+        .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
+    );
+    contextText = isWholeBookStructuralBootstrap(rawResults)
+      ? undefined
+      : await buildBookDeliveryContext(rawResults, resultAliases, turnState.delivery);
+    const coverageContext = coverageContextOf(rawResults);
+    if (coverageContext) {
+      contextText = contextText ? `${coverageContext}\n\n${contextText}` : coverageContext;
     }
+    if (allDirectReadHits(rawResults)) notice = DIRECT_READ_NOTICE;
   }
   return {
     toolUseId,
@@ -322,9 +363,7 @@ async function buildTerminalReplayResult(
     ...(contextText ? { contextText } : {}),
     ...(notice ? { notice } : {}),
     ...(attempt.tool === 'search_books' && attempt.status === 'completed'
-      ? { sourceCoverage: sourceCoverageOf(asNormalizedResults(
-          await deps.registry.rawResultOf(attempt.actionId),
-        ) ?? []) }
+      ? { sourceCoverage: sourceCoverageOf(rawResults ?? []) }
       : {}),
   };
 }
