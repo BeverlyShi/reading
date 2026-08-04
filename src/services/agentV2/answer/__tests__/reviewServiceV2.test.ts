@@ -85,12 +85,64 @@ describe('createReviewServiceV2 — R4 截断重试与降级', () => {
     expect(result).toEqual({ schemaVersion: AGENT_V2_SCHEMA_VERSION, checks: [], degraded: true });
   });
 
-  it('JSON 解析失败两次 → 降级为 degraded:true，不再向上抛错（不可再触发 task_failed）', async () => {
+  it('JSON 解析失败 → 不重跑完整审查，改一次轻量修正调用；修正仍失败 → 降级为 degraded:true', async () => {
     const complete = vi.fn().mockResolvedValue(chatResult('这不是合法 JSON'));
-    const result = await createReviewServiceV2({ complete }).review(baseInput(), new AbortController().signal);
-    expect(complete).toHaveBeenCalledTimes(2);
+    const fix = vi.fn().mockResolvedValue(chatResult('还是不合法'));
+    const result = await createReviewServiceV2({ complete, fix }).review(baseInput(), new AbortController().signal);
+    // 完整审查（complete）只调用一次——第二次是轻量修正（fix），不是重跑完整审查
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(fix).toHaveBeenCalledTimes(1);
     expect(result.degraded).toBe(true);
     expect(result.checks).toEqual([]);
+  });
+
+  it('JSON 解析失败 → 轻量修正调用带上原始输出与错误信息，修正成功即正常返回', async () => {
+    const complete = vi.fn().mockResolvedValue(chatResult('这不是合法 JSON'));
+    const fix = vi.fn().mockResolvedValue(chatResult('{"checks":[]}'));
+    const result = await createReviewServiceV2({ complete, fix }).review(baseInput(), new AbortController().signal);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(fix).toHaveBeenCalledTimes(1);
+    expect(result.checks).toEqual([]);
+    expect(result.degraded).toBeUndefined();
+    const fixMessages = fix.mock.calls[0][0] as Array<{ content: string | null }>;
+    expect(fixMessages.some(m => typeof m.content === 'string' && m.content.includes('这不是合法 JSON'))).toBe(true);
+  });
+
+  it('未注入 fix 时默认走 chatComplete("answerReviewFix")（flash 档，maxTokens=4000）', async () => {
+    // mock 在整个文件内不重置（无 beforeEach 清理），用相对起点定位本用例新增的两次调用
+    const callsBefore = vi.mocked(chatComplete).mock.calls.length;
+    vi.mocked(chatComplete)
+      .mockResolvedValueOnce(chatResult('这不是合法 JSON'))
+      .mockResolvedValueOnce(chatResult('{"checks":[]}'));
+    const result = await createReviewServiceV2().review(baseInput(), new AbortController().signal);
+    expect(result.degraded).toBeUndefined();
+    const newCalls = vi.mocked(chatComplete).mock.calls.slice(callsBefore);
+    expect(newCalls).toHaveLength(2);
+    expect(newCalls[0][0]).toBe('answerReviewer');
+    expect(newCalls[1][0]).toBe('answerReviewFix');
+    // fix 要求模型完整重新吐出整份 checks 数组（只修 JSON 语法），与主审查是同一份内容
+    // 形状——2000 在 defaultCompletionV2 里已被证明会顶爆截断，fix 不能用回那个预算。
+    expect(newCalls[1][2]).toEqual(expect.objectContaining({ maxTokens: 4000 }));
+  });
+
+  it('fix 修正真实体量的 checks 数组（多条 + 较长 analysis）→ 完整解析，不因内容量而丢条目', async () => {
+    // 构造接近真实审查产出体量的 checks 数组（多条、每条 analysis 较长），验证轻量修正
+    // 调用消费这种体量的合法 JSON 时不会在解析层丢数据——回归 2000 tokens 曾把这类
+    // 输出顶爆截断的场景。
+    const realistic = {
+      checks: Array.from({ length: 6 }, (_, i) => ({
+        code: 'citation_mismatch',
+        severity: i % 2 === 0 ? 'material' : 'minor',
+        analysis: `第 ${i + 1} 条检查意见：引用材料未能支持答案正文中的相应论断，需要核对原文逐字片段与别名标注是否一致，避免误配到不相关的证据来源。`,
+        claimExcerpt: `答案正文中第 ${i + 1} 处待核实的论断片段`,
+      })),
+    };
+    const complete = vi.fn().mockResolvedValue(chatResult('这不是合法 JSON'));
+    const fix = vi.fn().mockResolvedValue(chatResult(JSON.stringify(realistic)));
+    const result = await createReviewServiceV2({ complete, fix }).review(baseInput(), new AbortController().signal);
+    expect(result.degraded).toBeUndefined();
+    expect(result.checks).toHaveLength(6);
+    expect(result.checks[5]).toEqual(realistic.checks[5]);
   });
 });
 

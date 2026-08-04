@@ -571,7 +571,7 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
     expect(evidence.map(e => e.candidateRef)).toEqual(['cand_book_2']);
   });
 
-  it('compose 可用但首验 low_risk 直通 → 补跑真实 gate，引用照常晋升', async () => {
+  it('compose 可用时首验无条件先成文，low_risk 判定作用于 composed 产物而非研究环原始草稿', async () => {
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
     const loop = makeLoopStub({
@@ -579,22 +579,80 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
       outcome: {
         kind: 'answer_submitted',
         coverage: 'complete',
-        answerDraft: '这是回答 [[cite:src_1]]。',
+        // 研究环草稿只是要点大纲——不经 compose 直接过闸/发布会把大纲原样交给用户
+        answerDraft: '- 要点：[[cite:src_1]]',
         citationQuotes: quotes(1),
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
-    // compose 已装配（composeEligible 为真），但 low_risk 用不上它——脚本留空，被调用即报错
-    const answerV2 = scriptedAnswerV2({ composes: [] });
+    const answerV2 = scriptedAnswerV2({
+      composes: [{
+        schemaVersion: AGENT_V2_SCHEMA_VERSION,
+        answerDraft: '净室成文后的完整回答 [[cite:src_1]]。',
+        citationQuotes: quotes(1),
+        coverage: 'complete',
+      }],
+      // compose 产物单一书源 1 条引用 → low_risk 直通 finalize，review 无需脚本
+    });
     const services = buildServices(repo, loop, answerV2);
 
     const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
     expect(snapshot.value).toBe('completed');
-    expect(await repo.loadOperation(operationId(TASK_ID, 'answer_compose', 0))).toBeNull();
+    // low_risk 快速通道仍然生效（跳过 review），但必须先经过 compose 成文
+    const composeOp = await repo.loadOperation(operationId(TASK_ID, 'answer_compose', 0));
+    expect(composeOp?.status).toBe('completed');
+    expect(await repo.loadOperation(operationId(TASK_ID, 'answer_review', 0))).toBeNull();
 
-    // dry 首验不写库，low_risk 直通 finalize 前必须补跑一次真实 gate 把引用晋升落库
+    // gate 一次到位（非 dry），引用照常晋升落库
     const evidence = await registryStore.evidenceForSession(RESEARCH_SESSION_ID);
     expect(evidence.map(e => e.candidateRef)).toEqual(['cand_book_1']);
+
+    // finalize 使用的是 compose 产物，不是研究环的要点大纲原文
+    const finalOp = await repo.loadOperation(operationId(TASK_ID, 'finalize', 0));
+    const finalResult = finalOp?.result as { body: string };
+    expect(finalResult.body).toContain('净室成文后的完整回答');
+    expect(finalResult.body).not.toContain('要点：');
+  });
+});
+
+describe('answerPipelineV2 — compose 失败视同不可用，不得沿用研究环大纲当成文发布', () => {
+  it('composeFn 抛错 → validateAnswer 直接判 fallback → 走既有兜底摘要通道，交付物不是研究环大纲原文', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const outlineDraft = '- 要点大纲：作者反对经验主义 [[cite:src_1]]';
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: outlineDraft,
+        citationQuotes: quotes(1),
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
+    // composes: [] → scriptedAnswerV2 的 compose 第一次调用即抛错（没有预置脚本）
+    const answerV2 = scriptedAnswerV2({ composes: [] });
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('partial');
+
+    // compose 失败不得落库任何"成功"结果——绝不能把大纲原文包装成合法成文提交
+    const composeOp = await repo.loadOperation(operationId(TASK_ID, 'answer_compose', 0));
+    expect(composeOp?.status).not.toBe('completed');
+
+    // gate 直接判 fallback，走 summarizing_evidence_v2 既有兜底摘要通道，不是 finalize
+    const gateOp = await repo.loadOperation(operationId(TASK_ID, 'answer_gate', 0));
+    expect((gateOp?.result as { verdict?: string } | undefined)?.verdict).toBe('fallback');
+    expect(await repo.loadOperation(operationId(TASK_ID, 'finalize', 0))).toBeNull();
+
+    const terminal = await repo.loadTerminalState(TASK_ID);
+    expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
+    const fallbackOp = await repo.loadOperation(operationId(TASK_ID, 'fallback', 0));
+    const finalResult = fallbackOp?.result as { body: string };
+    // 关键断言：最终交付物不等于（也不包含）研究环大纲原文
+    expect(finalResult.body).not.toBe(outlineDraft);
+    expect(finalResult.body).not.toContain('要点大纲');
   });
 });
 

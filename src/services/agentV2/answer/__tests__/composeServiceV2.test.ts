@@ -45,6 +45,22 @@ describe('buildComposePayloadV2', () => {
     expect(payload).toContain('"partial"');
   });
 
+  it('evidenceGoal=coverage 时附概览回答形态指引；缺省/relevance 不附加', () => {
+    const coveragePayload = buildComposePayloadV2(input({
+      contract: { ...input().contract, evidenceGoal: 'coverage' },
+    }));
+    expect(coveragePayload).toContain('结构化脉络');
+    expect(coveragePayload).toContain('综合概括');
+
+    const relevancePayload = buildComposePayloadV2(input({
+      contract: { ...input().contract, evidenceGoal: 'relevance' },
+    }));
+    expect(relevancePayload).not.toContain('结构化脉络');
+
+    const noGoalPayload = buildComposePayloadV2(input());
+    expect(noGoalPayload).not.toContain('结构化脉络');
+  });
+
   it('超长引文按上限截断', () => {
     const long = 'x'.repeat(COMPOSE_EVIDENCE_QUOTE_MAX_CHARS + 500);
     const payload = buildComposePayloadV2(input({

@@ -307,54 +307,37 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
             rejectedCallCount,
             forcedClosure: forcedClosureOf(session),
           };
-          // 这次过闸之后还可能进净室 compose 重写终稿吗？是的话首验必须 dry：草稿引用一旦
-          // 真实晋升成 Evidence，compose 重写时被丢弃的那些引用就成了无人回收的孤儿行——
-          // citationPromotion.ts 的「全有全无」设计正是要避免这种半套残留，且 fallbackAnswerV2
-          // 走 evidenceForSession 全量读取，会把终稿从未依据的"证据"罗列给用户。
-          // dry 不改任何判定（mechanical/risk 语义完全一致），只是不落库。
+          // 研究环 submit_answer 已收窄为要点大纲（toolDefinitions.ts SUBMIT_ANSWER_DESCRIPTION，
+          // 阅读 agent 延迟优化专项），不再是可直接发布的成文——净室 compose 是唯一负责成文的
+          // 环节。首次过闸（repairCount=0 且尚未 compose 过）必须无条件先成文，再对成文结果
+          // 跑 Gate；不得先用要点大纲跑 Gate 判定 low_risk 后跳过 compose 直接终审——那样会把
+          // 要点大纲原样发布给用户（原「dry 预判 + low_risk 跳过 compose」快速路径已随此次
+          // 收紧一并移除：research 草稿收窄后已不存在"足够安全可以跳过成文"的输出形态）。
           const composeEligible = composeFn !== undefined
             && input.repairCount === 0
             && composedPrior === undefined;
 
           let submission = submissionFrom(outcome, composedPrior, repaired);
-          let verdict = await runAnswerGate({
-            session, submission, stats, repairCount: input.repairCount,
-          }, gateDeps, { forceDryRun: composeEligible });
 
-          if (composeEligible && verdict.verdict === 'low_risk') {
-            // low_risk 直通 finalize，后面不会再有第二次过闸——首验是 dry 的，必须在这里补跑
-            // 一次真实 gate 把引用晋升落库。同一 submission、同一 stats，纯代码+查询、无模型
-            // 调用，确定性输入必得同一 verdict，补跑只是把跳过的写库补上。
-            return runAnswerGate({
-              session, submission, stats, repairCount: input.repairCount,
-            }, gateDeps);
-          }
-
-          // BEV-360 净室 compose：首次过闸且非 low_risk（机械失败/需复核）时，用「冻结契约 +
-          // 环内草稿笔记 + 仅 citable 证据引文」一次性重构终稿，再过一遍闸——非法别名不在
-          // compose 输入里，not_citable/unknown_alias 类机械失败在构造上不可能复发；引文
-          // 摆在眼前也从源头压低编造/错配率。low_risk 快速路径完全不付这次模型调用。
-          // 嵌套幂等 op：崩溃重放时 compose 结果从 operations 表回放，不重复调模型。
-          //
-          // 其余 verdict（fallback / no_evidence_blocked）只在 repairCount ≥ 2 时产生，
-          // composeEligible 下不可达；真走到就原样返回，防御性地不补跑写库。
-          const shouldCompose = composeEligible
-            && (verdict.verdict === 'mechanical_fail' || verdict.verdict === 'needs_review');
-          if (shouldCompose) {
+          if (composeEligible) {
+            // BEV-360 净室 compose：用「冻结契约 + 环内草稿笔记 + 仅 citable 证据引文」
+            // 一次性重构终稿——非法别名不在 compose 输入里，not_citable/unknown_alias 类
+            // 机械失败在构造上不可能复发；引文摆在眼前也从源头压低编造/错配率。
+            // 嵌套幂等 op：崩溃重放时 compose 结果从 operations 表回放，不重复调模型。
             const notes = submission;
-            const composed = await runIdempotentOperation({
-              repository: services.repository,
-              task,
-              phase: 'answer',
-              operationId: operationId(task.taskId, 'answer_compose', input.probeAttempt),
-              attempt: input.probeAttempt,
-              recover: input.recover,
-              now,
-              validate: assertAnswerRepairOutput,
-              execute: async () => {
-                const citable = await registryStore.citableCandidatesForSession(session.researchSessionId);
-                const legalAliases = new Set(citable.map(c => aliasFor(c.aliasOrdinal)));
-                try {
+            try {
+              const composed = await runIdempotentOperation({
+                repository: services.repository,
+                task,
+                phase: 'answer',
+                operationId: operationId(task.taskId, 'answer_compose', input.probeAttempt),
+                attempt: input.probeAttempt,
+                recover: input.recover,
+                now,
+                validate: assertAnswerRepairOutput,
+                execute: async () => {
+                  const citable = await registryStore.citableCandidatesForSession(session.researchSessionId);
+                  const legalAliases = new Set(citable.map(c => aliasFor(c.aliasOrdinal)));
                   return await composeFn({
                     contract: session.contract,
                     notes: {
@@ -365,28 +348,27 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
                     evidence: composeEvidenceOf(citable),
                     forcedClosure: forcedClosureOf(session),
                   }, signal);
-                } catch (error) {
-                  if (signal.aborted) throw error;
-                  // 净室成文失败降级：沿用研究环草稿（等价旧行为），不让 compose 成为新的失败点
-                  console.warn('[agentV2] 净室终稿撰写失败，降级沿用研究环草稿:', error);
-                  return {
-                    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-                    answerDraft: notes.answerDraft,
-                    coverage: notes.coverage,
-                    ...(notes.limitations ? { limitations: notes.limitations } : {}),
-                    // BEV-378 P0：同 repair 降级——正文沿用草稿，引文依据也必须沿用同一份草稿的，
-                    // 否则验真会对着草稿正文去核对一份不存在的引文清单。
-                    ...(notes.citationQuotes ? { citationQuotes: notes.citationQuotes } : {}),
-                  };
-                }
-              },
-            });
-            submission = submissionFrom(outcome, composed);
-            verdict = await runAnswerGate({
-              session, submission, stats, repairCount: input.repairCount,
-            }, gateDeps);
+                },
+              });
+              submission = submissionFrom(outcome, composed);
+            } catch (error) {
+              if (signal.aborted) throw error;
+              // 净室成文失败：研究环 submit_answer 草稿已收窄为「要点大纲」（不是可发布成文），
+              // 不得像旧行为那样把大纲原文当合法终稿沿用继续走 Gate——那正是本次收紧要堵的洞。
+              // 视同 compose 不可用，直接判 fallback，交给既有的 summarizing_evidence_v2
+              // 兜底摘要通道收口（与 R4 审查器两次不可用后的降级出口同构，见 workflowMachine.ts
+              // `verdict === 'fallback'` 守卫）；不落库任何 answer_compose 结果，也不再对着
+              // 大纲跑 runAnswerGate/晋升引用——避免污染 Evidence 表或被后续 repair/finalize 复用。
+              console.warn('[agentV2] 净室终稿撰写失败，降级为证据摘要兜底（不沿用研究环大纲）:', error);
+              return { verdict: 'fallback' as const, reason: 'compose_unavailable' };
+            }
           }
-          return verdict;
+
+          // Gate 只在成文（或已 composed/repaired 的产物）上跑一次，不再需要 dry 预判——
+          // low_risk 判定天然作用于 composed 之后的正文，晋升写库一步到位。
+          return runAnswerGate({
+            session, submission, stats, repairCount: input.repairCount,
+          }, gateDeps);
         },
       }));
       traceV2AnswerGate(session.researchSessionId, gateOutcome);
