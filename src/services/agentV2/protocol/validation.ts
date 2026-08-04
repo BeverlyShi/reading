@@ -400,8 +400,9 @@ export function assertSearchToolResult(value: unknown): asserts value is SearchT
   objectArray(result.candidates, protocol, 'candidates', value => {
     const candidate = record(value, protocol);
     string(candidate.alias, protocol, 'candidates.alias');
-    // snippet 允许空串：单轮聚合超出 TRANSCRIPT_TURN_MAX_CHARS 时，toolExecutor 会把低位
-    // candidate 的 snippet 裁成空串（保留 alias/source），不能用非空校验拦下这个合法状态。
+    // snippet 允许空串：单条 tool_result 超出 TRANSCRIPT_CALL_MAX_CHARS 时，toolExecutor
+    // 会把低位 candidate 的 snippet 裁成空串（保留 alias/source），不能用非空校验拦下
+    // 这个合法状态。
     if (typeof candidate.snippet !== 'string') {
       throw new ProtocolValidationError(protocol, 'candidates.snippet must be a string');
     }

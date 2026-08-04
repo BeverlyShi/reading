@@ -33,8 +33,24 @@ export const BOOK_SEARCH_TOP_K = 6;
 
 /**
  * BEV-370：v2 自由工具循环 transcript 逐轮持久化的注入尺寸上限。
- * 单条工具结果 / 单轮全量分别设上限，超出部分由工具实现（BEV-371）裁剪后再落库与
- * 回灌模型——本 issue 只定常量，enforcement 不在此处。
+ * 单条候选 snippet 的上限，登记候选时即裁剪（toolExecutor.claimCandidateForResult）。
  */
 export const TRANSCRIPT_RESULT_MAX_CHARS = 2000;
+
+/**
+ * B1-c：单条 tool_result 的模型可见文本上限（Σ candidates[].snippet + contextText）。
+ *
+ * 逐调用独立、零跨调用状态——这一点是刻意的：按整轮总量裁剪时，部分重放（只有未落
+ * transcript 的调用会重跑）的批次更小，同一条 tool_result 两次执行会裁出不同结果，
+ * 破坏 transcript 前缀稳定性。逐调用上限对「这一批里还有几条」免疫，天然稳定。
+ *
+ * 必须 > TOTAL_DELIVERY_BUDGET_CHARS（deliveryContext.ts）：交付层预算先于本上限生效，
+ * 两者相等或倒挂会让 contextText 一进来就被这里截一刀。
+ */
+export const TRANSCRIPT_CALL_MAX_CHARS = 4000;
+
+/**
+ * 单轮全量的派生参考值（≈ 并发上限 × 单调用上限的量级）。enforcement 已改为逐调用
+ * （见 TRANSCRIPT_CALL_MAX_CHARS），这里只作为「一轮最多会回灌多大」的估算口径保留。
+ */
 export const TRANSCRIPT_TURN_MAX_CHARS = 8000;

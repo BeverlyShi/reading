@@ -43,7 +43,7 @@ import {
   type SearchToolResult,
 } from '../protocol';
 import { actionIdFor, fnv1a } from './actionId';
-import { ACTION_TIMEOUT_MS, MAX_BATCH_CONCURRENCY, TRANSCRIPT_RESULT_MAX_CHARS, TRANSCRIPT_TURN_MAX_CHARS } from './limits';
+import { ACTION_TIMEOUT_MS, MAX_BATCH_CONCURRENCY, TRANSCRIPT_CALL_MAX_CHARS, TRANSCRIPT_RESULT_MAX_CHARS } from './limits';
 import { attemptFingerprint } from './queryFingerprint';
 import { resolveResources as resolveResourcesReal, searchableBookIds, type ResolveResourcesInput } from './resourceResolver';
 import { traceV2ToolGate } from '../traceAdapter';
@@ -611,18 +611,42 @@ async function assembleDeliveryContexts(
   }
 }
 
+/** contextText 截剩不到这个长度就整体丢弃——半句上下文只会误导，不如不给 */
+const MIN_CONTEXT_TEXT_CHARS = 200;
+
 /**
- * 单轮聚合总量守 TRANSCRIPT_TURN_MAX_CHARS：超出时从后往前裁掉低位 candidate 的 snippet
- * （保留 alias 与 source），不整体截断——模型仍知道「这里有一条候选」，需要细节时
- * 换个更聚焦的 query 重搜即可，比让整轮结果因超限被上游拦下要有用。
+ * B1-c：单条 tool_result 的模型可见文本守 TRANSCRIPT_CALL_MAX_CHARS，
+ * total = Σ candidates[].snippet.length + contextText.length。
+ *
+ * 两条修正：
+ *  - contextText 此前完全不计入预算（它常常比全部 snippet 加起来还长），单轮真实回灌量
+ *    可达账面的数倍；
+ *  - 记账口径从「整轮聚合」改为「逐调用」，纯按字符长度、零跨调用状态。部分重放时批次
+ *    变小不会改变任何一条已算过的结果，transcript 前缀因而稳定。
+ *
+ * 超限顺序：先截 contextText（展示层增强，不是引用锚点），截剩不足 MIN_CONTEXT_TEXT_CHARS
+ * 就整体丢弃；仍超限再从末位候选往前清 snippet（保留 alias 与 source——模型仍知道「这里
+ * 有一条候选」，需要细节时换个更聚焦的 query 重搜即可）。
  */
-function enforceTurnBudget(results: SearchToolResult[]): void {
-  const flattened = results.flatMap(r => r.candidates);
-  let total = flattened.reduce((sum, c) => sum + c.snippet.length, 0);
-  if (total <= TRANSCRIPT_TURN_MAX_CHARS) return;
-  for (let i = flattened.length - 1; i >= 0 && total > TRANSCRIPT_TURN_MAX_CHARS; i--) {
-    total -= flattened[i].snippet.length;
-    flattened[i].snippet = '';
+function enforceCallBudget(result: SearchToolResult): void {
+  const snippetTotal = result.candidates.reduce((sum, c) => sum + c.snippet.length, 0);
+  let total = snippetTotal + (result.contextText?.length ?? 0);
+  if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
+
+  if (result.contextText !== undefined) {
+    const room = Math.max(0, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal);
+    if (room < MIN_CONTEXT_TEXT_CHARS) {
+      delete result.contextText;
+    } else {
+      result.contextText = result.contextText.slice(0, room);
+    }
+    total = snippetTotal + (result.contextText?.length ?? 0);
+  }
+  if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
+
+  for (let i = result.candidates.length - 1; i >= 0 && total > TRANSCRIPT_CALL_MAX_CHARS; i--) {
+    total -= result.candidates[i].snippet.length;
+    result.candidates[i].snippet = '';
   }
 }
 
@@ -869,6 +893,8 @@ export async function executeSearchTurn(
   // ── 阶段 2.5：交付层上下文按 call 序顺序装配（见 assembleDeliveryContexts 头注释）──
   await assembleDeliveryContexts(results, turnState);
 
-  enforceTurnBudget(results);
+  for (const result of results) {
+    if (result) enforceCallBudget(result);
+  }
   return results;
 }

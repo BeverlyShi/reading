@@ -348,6 +348,47 @@ describe('buildBookDeliveryContext：C2 跨命中去重 + 全局预算', () => {
     expect(contextText!.length).toBeLessThan(TOTAL_DELIVERY_BUDGET_CHARS + 2500);
   });
 
+  it('加时判：单个结构组区块超出剩余额度 → 按剩余额度截断，总产出不越预算（B1-c）', async () => {
+    contentRawMock.getContentRawText.mockResolvedValue(''); // 按长书处理
+    dbMock.select.mockImplementation(async (sql: string) => {
+      if (sql.includes('WHERE id = ?')) {
+        return [{ chapter_chunk_id: 'cc1', seq: 1, struct_group_id: 'g1' }];
+      }
+      // 结构组分支单候选上限 4000 > 预算 3500，旧的「加之前判」会让这一整块超出预算
+      return [{ id: 'sib', text: '组内正文' + 'z'.repeat(STRUCT_GROUP_CONTEXT_MAX_CHARS) }];
+    });
+
+    const results = [makeBookResult({ resultRef: 'r1', bookId: 'bookLong', bookTitle: '长书', chunkId: 'cA' })];
+    const contextText = await buildBookDeliveryContext(results);
+    expect(contextText).toBeDefined();
+    expect(contextText!.length).toBe(TOTAL_DELIVERY_BUDGET_CHARS);
+  });
+
+  it('短书全文入预算门：额度不足时不附全文，也不登记 deliveredAliasesByBook（B1-c）', async () => {
+    contentRawMock.getContentRawText.mockImplementation(async (id: string) =>
+      id === 'bookShort' ? '<p>' + '短书正文。'.repeat(100) + '</p>' : '',
+    );
+    dbMock.select.mockImplementation(async (sql: string) => {
+      if (sql.includes('WHERE id = ?')) {
+        return [{ chapter_chunk_id: 'cc1', seq: 1, struct_group_id: 'g1' }];
+      }
+      return [{ id: 'sib', text: '先来的长书正文' + 'z'.repeat(STRUCT_GROUP_CONTEXT_MAX_CHARS) }];
+    });
+
+    // 排名靠前的长书结构组把预算吃到只剩零头，随后的短书命中不该再附全文
+    const turnState = createTurnDeliveryState();
+    const results = [
+      makeBookResult({ resultRef: 'r1', bookId: 'bookLong', bookTitle: '长书', chunkId: 'cA' }),
+      makeBookResult({ resultRef: 'r2', bookId: 'bookShort', bookTitle: '短书乙', chunkId: 'cB' }),
+    ];
+    const contextText = await buildBookDeliveryContext(results, new Map([['r2', 'src_2']]), turnState);
+
+    expect(contextText).toContain('先来的长书正文');
+    expect(contextText).not.toContain('短书正文');
+    // 关键：没交付就不能登记，否则后续调用会渲染出指向「其实没给过全文」的短桩
+    expect(turnState.deliveredAliasesByBook.has('bookShort')).toBe(false);
+  });
+
   it('无 turnState 跨调用共享时，dedup/预算仍在单次调用内正确生效（既有行为不受影响）', async () => {
     contentRawMock.getContentRawText.mockResolvedValue('');
     dbMock.select.mockImplementation(async (sql: string, params: unknown[] = []) => {

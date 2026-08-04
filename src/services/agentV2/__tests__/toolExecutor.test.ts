@@ -37,7 +37,12 @@ import {
 } from '../research/toolExecutor';
 import { actionIdFor } from '../research/actionId';
 import { renderSearchToolResult } from '../research/loopMessages';
-import { MAX_BATCH_CONCURRENCY } from '../research/limits';
+import {
+  MAX_BATCH_CONCURRENCY,
+  TRANSCRIPT_CALL_MAX_CHARS,
+  TRANSCRIPT_RESULT_MAX_CHARS,
+} from '../research/limits';
+import { TOTAL_DELIVERY_BUDGET_CHARS } from '../research/tools/deliveryContext';
 import {
   AGENT_V2_SCHEMA_VERSION,
   assertSearchToolResult,
@@ -888,6 +893,77 @@ describe('executeSearchTurn · 同轮短文档交付去重（BEV-380）', () => 
     expect(results[1].candidates).toHaveLength(1);
     // 同一 resultId（同一 chunk）在本轮内复用同一别名，不产生两个不同别名
     expect(results[1].candidates[0].alias).toBe(results[0].candidates[0].alias);
+  });
+});
+
+describe('executeSearchTurn · 单调用预算（B1-c）', () => {
+  /** 登记时 snippet 会截到 TRANSCRIPT_RESULT_MAX_CHARS，这里直接给满长度 */
+  function longSnippetHit(id: string): NormalizedSearchResult {
+    return { ...bookHit(id), snippet: '正'.repeat(TRANSCRIPT_RESULT_MAX_CHARS) };
+  }
+
+  it('单调用超限：先把 contextText 截到剩余额度，snippet 不受影响', async () => {
+    const session = await seedSession('rs-budget-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    // 短书全文 → contextText 有实打实的长度（交付层预算封顶 3500）
+    contentRawMock.getContentRawText.mockResolvedValue('<p>' + '文'.repeat(5000) + '</p>');
+    const deps = makeDeps({ bookResultsByQuery: { q1: [longSnippetHit('c1')] } });
+
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    expect(results[0].candidates[0].snippet).toHaveLength(TRANSCRIPT_RESULT_MAX_CHARS);
+    expect(results[0].contextText).toHaveLength(TRANSCRIPT_CALL_MAX_CHARS - TRANSCRIPT_RESULT_MAX_CHARS);
+  });
+
+  it('contextText 截剩不足最小阈值 → 整体丢弃，再从末位候选清 snippet', async () => {
+    const session = await seedSession('rs-budget-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    contentRawMock.getContentRawText.mockResolvedValue('<p>' + '文'.repeat(5000) + '</p>');
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [longSnippetHit('c1'), longSnippetHit('c2'), longSnippetHit('c3')] },
+    });
+
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    expect(results[0].contextText).toBeUndefined();
+    expect(results[0].candidates[0].snippet).toHaveLength(TRANSCRIPT_RESULT_MAX_CHARS);
+    expect(results[0].candidates[1].snippet).toHaveLength(TRANSCRIPT_RESULT_MAX_CHARS);
+    expect(results[0].candidates[2].snippet).toBe(''); // 末位先清
+  });
+
+  it('逐调用独立记账：两个调用互不挤占，各自按同一上限裁剪', async () => {
+    const session = await seedSession('rs-budget-3', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: {
+        q1: [longSnippetHit('a1'), longSnippetHit('a2'), longSnippetHit('a3')],
+        q2: [longSnippetHit('b1'), longSnippetHit('b2'), longSnippetHit('b3')],
+      },
+    });
+
+    const results = await executeSearchTurn(
+      {
+        session, turnIndex: 0,
+        calls: [
+          call('tu-1', 'search_books', { query: 'q1' }, 1),
+          call('tu-2', 'search_books', { query: 'q2' }, 2),
+        ],
+      },
+      deps,
+    );
+
+    // 按整轮总量裁剪时，第二个调用会被第一个挤到几乎全空；逐调用记账下两边形状完全一致
+    for (const result of results) {
+      expect(result.candidates.map(c => c.snippet.length))
+        .toEqual([TRANSCRIPT_RESULT_MAX_CHARS, TRANSCRIPT_RESULT_MAX_CHARS, 0]);
+    }
+  });
+
+  it('口径锁：交付层预算必须小于单调用上限，否则 contextText 一进来就被二次截断', () => {
+    expect(TOTAL_DELIVERY_BUDGET_CHARS).toBeLessThan(TRANSCRIPT_CALL_MAX_CHARS);
   });
 });
 
