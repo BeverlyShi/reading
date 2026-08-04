@@ -612,6 +612,49 @@ describe('forced 轮设防', () => {
       e => e.type === 'research_turn_violation' && e.violation === 'closure_only_tool_dropped' && e.dropped === 1,
     )).toBe(true);
   });
+
+  it('resume 补执行落在强制收口轮（termination_reason 已标记）→ pending 调用被拒，不真正执行', async () => {
+    const { deps, callCount, searchBooksCalls } = await setup({
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'partial', answerDraft: 'x', limitations: ['缺A'] } }] }],
+      bookResultsByQuery: { q2: [bookHit('c2')] },
+    });
+    await seedTurnZero(deps);
+    // markForcedClosure 在 forced 轮模型调用前落库：session 仍 active，但这一轮已判死
+    await registryStore.markForcedClosure(SESSION_ID, 'max_turns');
+    await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+      kind: 'assistant', turnIndex: 1, ordinal: 0,
+      toolCalls: [{ toolUseId: 'tu-2', tool: 'search_books', input: { query: 'q2' } }],
+    });
+
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    expect(transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-2'))
+      .toMatchObject({ errorCode: 'research_closure_only', isError: true });
+    // 补执行分支若丢了 forced，这条检索会被真正执行：预算继续被消耗，且这一轮在 transcript
+    // 里落成"正常执行轮"，把 consecutiveClosureFailures 的派生计数重置。
+    expect(searchBooksCalls).toEqual([]);
+    expect(callCount()).toBe(1);
+  });
+
+  it('对照：termination_reason 为空 → resume 的 pending 调用照常执行', async () => {
+    const { deps, searchBooksCalls } = await setup({
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
+      bookResultsByQuery: { q2: [bookHit('c2')] },
+    });
+    await seedTurnZero(deps);
+    await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+      kind: 'assistant', turnIndex: 1, ordinal: 0,
+      toolCalls: [{ toolUseId: 'tu-2', tool: 'search_books', input: { query: 'q2' } }],
+    });
+
+    const svc = createResearcherLoopService(deps);
+    await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(searchBooksCalls.map(c => c.query)).toEqual(['q2']);
+  });
 });
 
 // ── 6. 三条恢复定位 ──────────────────────────────────────────────────────
