@@ -74,6 +74,39 @@
 
 4. **一处文档漂移**:`docs/architecture/agent-v2.md` 说研究模型"全部收敛到 flash",但 `models.ts` 现状 researcher 是 PRO 档(2026-08-03 撤销了降档)——这直接影响本方案的成本测算,建议同步。
 
+## 五、附:现有滚动摘要(会话 compaction)实现的专项评审
+
+补充调查了滚动摘要的完整运行逻辑(`summary/summarizer.ts`、`summary/patch.ts`、`summary/maintenance.ts`),这是方案阶段二要修缮的对象,值得单独评审。
+
+### 5.1 实际运行逻辑
+
+- **触发**:assistant 轮成功落库后异步检查,最近消息(维护路径加载 60 条)逐字估算超过 **2400 token** 才动手;
+- **切分**:从最新往回按 **2000 token** 划出逐字保留窗口,装不下的旧段被"挤出"(evicted);
+- **模型调用**(deepseek-v4-flash,temperature=0,JSON mode,无 system prompt):输入 = 旧 state JSON + **仅新挤出段的完整原文**(增量,已覆盖段不重复喂);输出 = 一个 `SummaryPatch`(setActiveGoal 替换 / addConstraints+supersede / upsertReferents / addCorrections 等);
+- **合并**:代码接管 version/sourceHash/status;referents 的目标 id 做真值校验,编造的整条拒收;state 超 1000 token 软预算时部分裁剪;
+- **失效**:已覆盖消息被编辑 → 写侧置 stale + hash 兜底;stale 期间不注入,优先全量重建;摘要失败只降级为"只用近期原文",不阻塞主链路。
+
+### 5.2 评审:七分对、三分险
+
+**值得保留的**:结构化 state + 增量 patch(优于业界常见的"叙事摘要递归改写",信息不会逐轮失真);增量喂料的成本模型;代码接管元数据;故障降级不阻塞。分层思想和失效状态机不需要推翻。
+
+**三个真问题(互相放大)**:
+
+1. **Prompt 没有给输出 schema**。prompt 只说"输出严格 JSON 的 SummaryPatch",但十几个字段名和嵌套结构没写进 prompt,flash 模型靠猜命中 `addConstraints`/`upsertOpenThreads` 这类精确字段名;而下游校验只查"数组必须是数组",元素内部零校验——**字段名猜错就静默丢失,丢了也不知道**。prompt 里"旧回答摘要及其 E/W ID"这类未定义的内部术语模型也不可能可靠理解。
+2. **覆盖游标交给模型输出,代码原样采信**。`coveredThroughMessageId` 是失效检测与增量切分的锚点,代码明知正确值却让模型"抄一遍"。抄错成段内其他 id → 误判 stale、白做一次全量重建(自愈但浪费);输出不存在的 id → stale 检测永久失灵,且覆盖段与保留窗口之间出现**缺口或重叠**——方案 10.2/10.3 对此的批评成立,应列为修缮最高优先级(修法一行:游标由代码取值,忽略模型输出)。
+3. **入口不设防、中间不验货、出口不兜底**。挤出段原文逐字喂入且无截断(一篇粘贴长文即可让摘要调用自身 prompt 爆掉);constraints/priorAnswers 的来源 id 不做真值校验(只有 referents 校验);state 超限只裁三类字段,corrections 不去重、永不裁。
+
+**一处语义别扭**:`upsertOpenThreads` 按 text 全文匹配做 upsert,模型两次措辞稍有不同就匹配不上,产生重复线程;自然语言全文不适合当主键。
+
+### 5.3 修缮清单(全部落在阶段二范围内,无需新机制)
+
+- prompt 内联完整 SummaryPatch schema,或改用 structured output 强约束;
+- `coveredThroughMessageId` 收回代码计算;
+- 补 patch 元素级校验 + 挤出段输入截断;
+- corrections 去重加上限;openThreads 匹配键改为稳定 id 或放弃 upsert 语义。
+
+再次印证总体结论:这套架构缺的是**工程严谨性**,不是**新的抽象层**。
+
 ## 结论
 
 方案的原则层(4.1~4.4、10.14 的边界表)是对的,值得留;实施层建议收敛为:
