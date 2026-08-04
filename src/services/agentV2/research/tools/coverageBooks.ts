@@ -244,7 +244,8 @@ function skeletonGuidance(): string {
     + '作答请按章节顺序组织脉络，每条脉络句引用对应章节条目；'
     + '骨架已覆盖全书结构；如需补充板块实质内容，至多 1-2 轮并发检索（预算仅 4 次），'
     + '然后必须 submit_answer，不得仅凭章节标题与首段作答，也不得反复串行试探；'
-    + '结尾允许少量综合句，但须明确标注为"综合概括"，并优先并列引用多个章节别名而非单一章节。';
+    + '结尾允许少量综合句，但须明确标注为"综合概括"，并优先并列引用多个章节别名而非单一章节；'
+    + '引用章节时使用章节标题原文中的编号/名称，不要自行为章节重新编号。';
 }
 
 /** 目录信息量不达标时，在现状引言/首章样本指引之后追加降级说明。 */
@@ -253,26 +254,33 @@ function degradedGuidance(structure: BookStructure, chapters: BookStructure['cha
     + '目录标题信息量低，已提供样本章；请以定向语义检索补齐主要板块后再作答。';
 }
 
-/** 单条正文章节的骨架结果：标题 + 首段截断 snippet，首段全文与 CFI 作为可引用证据。 */
+/**
+ * 单条正文章节的骨架结果：标题 + 首段截断 snippet，首段全文与 CFI 作为可引用证据。
+ *
+ * 章节头一律用标题原文，不合成"第N章"序号：书本章节标题常自带编号（如"5: Sleep..."），
+ * 顺位（summary_order，Introduction 占第 1 位）与标题原文编号天然错位——合成序号会与
+ * 模型看到的标题原文编号打架，终端审查器对照的是标题原文，两套编号矛盾导致
+ * citation_mismatch 无法收敛。顺序信息已由 contextText 完整目录的排列顺序承载，
+ * 无需额外编号。
+ */
 function chapterSkeletonEntry(
   actionId: string,
   structure: BookStructure,
   targetRef: string,
   chapter: BookStructure['chapters'][number],
   firstParagraph: ChapterFirstParagraph['firstParagraph'],
-  ordinal: number,
 ): NormalizedSearchResult {
   const title = chapter.title?.trim() || chapter.href;
-  const header = `第${ordinal}章 ${title}`;
+  const header = title;
   const excerptSource = firstParagraph?.text ?? '';
   const excerptBudget = Math.max(0, SKELETON_SNIPPET_MAX_CHARS - header.length - 1);
   const excerpt = excerptSource ? sliceByCodePoints(excerptSource, excerptBudget) : '';
-  // 骨架候选的证据正文只有首段全文——首段多为轶事开头，脉络句引用它支撑"第N章讲述X主题"
+  // 骨架候选的证据正文只有首段全文——首段多为轶事开头，脉络句引用它支撑"该章讲述X主题"
   // 这类结构性陈述时，验真语料（下方 book.text，quoteVerification.verificationCorpusOf 的
   // book 分支取值来源）与晋升后随 Evidence.sourceFacts 一并送到终端审查器的材料里都看不到
   // 章节标题，容易被判 citation_mismatch。加一行章节头不影响逐字验真：verifyQuote 是子串
   // 判定，原有落在首段正文里的引文依旧是新 text 的子串。
-  const chapterHeaderLine = `【第${ordinal}章 ${title}】`;
+  const chapterHeaderLine = `【章节：${title}】`;
   const evidenceText = excerptSource ? `${chapterHeaderLine}\n${excerptSource}` : chapterHeaderLine;
   return {
     resultRef: bookResultRef(structure.bookId, firstParagraph?.id ?? `${chapter.id}-skeleton`),
@@ -307,8 +315,8 @@ function buildSkeletonResults(
   const byChapterId = new Map(firstParagraphs.map(row => [row.chapterId, row.firstParagraph]));
   return chapters
     .slice(0, SKELETON_MAX_CHAPTERS)
-    .map((chapter, index) => chapterSkeletonEntry(
-      actionId, structure, targetRef, chapter, byChapterId.get(chapter.id) ?? null, index + 1,
+    .map(chapter => chapterSkeletonEntry(
+      actionId, structure, targetRef, chapter, byChapterId.get(chapter.id) ?? null,
     ));
 }
 
