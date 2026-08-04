@@ -112,7 +112,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -225,6 +225,11 @@ export interface TraceRecord {
   answerRepairInfo?: unknown;
   // kind=answer_finalize 的字段（answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿）
   answerFinalizeInfo?: unknown;
+  // kind=prompt_estimate 的字段（C1-c：traceLlm.ts 在模型调用前算出的 prompt 总量估算）
+  promptEstimate?: unknown;
+  // kind=research_prompt_budget 的字段（C1-c：研究环单轮 prompt 的 system/contract/transcript 分区）
+  promptBudgetTurnIndex?: number;
+  promptBudgetInfo?: unknown;
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -483,6 +488,47 @@ export async function sinkAnswerFinalize(researchSessionId: string, info: unknow
     kind: 'answer_finalize',
     researchSessionId,
     answerFinalizeInfo: info,
+  });
+}
+
+/**
+ * C1-c：一次模型调用的 prompt 总量估算落盘（traceLlm.ts withLlmTrace 在调用**之前**打）。
+ *
+ * 与 kind='usage' 的真实 promptTokens 互补而非重复：usage 只有调用成功才有，超时/报错的
+ * 调用在 trace 里恰好没有任何 prompt 规模信息，而那正是最需要知道「是不是喂太大了」的时候。
+ * phase 留 null，与同为 label 口径的 kind='context' 一致（评测侧按 label 前缀筛阶段）。
+ */
+export async function sinkPromptEstimate(label: string, estimate: unknown): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'prompt_estimate',
+    label,
+    promptEstimate: estimate,
+  });
+}
+
+/**
+ * C1-c：研究环单轮 prompt 的分区估算落盘（research/loopDriver.ts execute 闭包内）。
+ * 分区（system / contract / transcript）回答的是「涨的是哪一段」——研究环重放全量
+ * transcript，总量涨得快，但只有分区能区分「系统提示词写胖了」和「历史攒太多了」。
+ */
+export async function sinkResearchPromptBudget(
+  researchSessionId: string,
+  turnIndex: number,
+  info: unknown,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'research_prompt_budget',
+    researchSessionId,
+    promptBudgetTurnIndex: turnIndex,
+    promptBudgetInfo: info,
   });
 }
 

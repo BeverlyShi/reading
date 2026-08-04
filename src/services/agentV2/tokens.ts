@@ -59,6 +59,36 @@ export function estimateConversationTokens(turns: ConversationTurn[]): number {
   return turns.reduce((sum, turn) => sum + estimateTurnTokens(turn), 0);
 }
 
+/**
+ * 一条待估算的模型消息的最小结构形状。刻意不复用 llm/types 的 LlmMessage：本模块是
+ * agentV2 的估算底座，反向依赖 llm 层只为一个类型不值当；结构化最小形状让任何近似
+ * OpenAI 消息形状的对象都能直接传进来（LlmMessage 结构上天然满足）。
+ */
+export interface EstimatableMessage {
+  content?: string | null;
+  tool_calls?: unknown;
+}
+
+/**
+ * 估算一整个 prompt（messages 数组）的 token 总量：Σ(正文 + tool_calls 序列化 + role 开销)。
+ *
+ * 为什么要它：模型真实 promptTokens 只有调用成功才拿得到，而「prompt 到底有多大、
+ * 大在哪一段」恰恰是调用超时/截断时最需要的信息。这份估算与 estimateTokens 同口径，
+ * 在调用前就能算出来，失败调用也留得下痕迹。tool_calls 必须计入——研究环 assistant 轮
+ * 的正文常常为空，全部体积都在工具调用参数里，漏掉它等于把研究环估成 0。
+ */
+export function estimateMessagesTokens(messages: EstimatableMessage[]): number {
+  let total = 0;
+  for (const message of messages) {
+    total += estimateTokens(message.content ?? '');
+    if (message.tool_calls !== undefined && message.tool_calls !== null) {
+      total += estimateTokens(JSON.stringify(message.tool_calls) ?? '');
+    }
+    total += ROLE_OVERHEAD_TOKENS;
+  }
+  return total;
+}
+
 /** 估算摘要 state 的 token 量（按序列化 JSON 的文本规模）——裁剪逻辑直接用这个 */
 export function estimateStateTokens(state: RollingSummary['state']): number {
   return estimateTokens(JSON.stringify(state));

@@ -13,6 +13,8 @@ import {
   sinkAnswerRepairIO,
   sinkAnswerReviewIO,
   sinkLlmOutput,
+  sinkPromptEstimate,
+  sinkResearchPromptBudget,
   sinkResearchToolGate,
   sinkResearchTranscript,
   sinkUsage,
@@ -52,6 +54,16 @@ describe('新增 sink 函数：非 Tauri 环境下零落盘', () => {
     await sinkAnswerReviewIO('sess-1', { checks: [] });
     await sinkAnswerRepairIO('sess-1', { trigger: 'gate_mechanical_fail' });
     await sinkAnswerFinalize('sess-1', { destination: 'finalize' });
+    expect(observer).not.toHaveBeenCalled();
+  });
+
+  it('C1-c：sinkPromptEstimate / sinkResearchPromptBudget 同样不触发 traceObserver', async () => {
+    const observer = vi.fn();
+    setTraceObserver(observer);
+    await sinkPromptEstimate('研究循环', { estimatedPromptTokens: 100, messageCount: 3 });
+    await sinkResearchPromptBudget('sess-1', 2, {
+      totalTokens: 100, systemTokens: 40, contractTokens: 10, transcriptTokens: 50, messageCount: 3,
+    });
     expect(observer).not.toHaveBeenCalled();
   });
 });

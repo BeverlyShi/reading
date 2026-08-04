@@ -32,10 +32,11 @@ import {
   type TranscriptEntry,
   type TranscriptToolCall,
 } from '../protocol';
-import { isAbortError } from '../../llm/types';
+import { isAbortError, type LlmMessage } from '../../llm/types';
 import { emitRuntimeEvent } from '../runtimeEvents';
 import { runIdempotentOperation } from '../operation';
-import { sliceByCodePoints } from '../tokens';
+import { traceV2ResearchPromptBudget, type ResearchPromptBudgetTraceInfo } from '../traceAdapter';
+import { estimateMessagesTokens, sliceByCodePoints } from '../tokens';
 import { MIN_VERIFIABLE_QUOTE_CHARS, normalizedLengthOf } from './quoteVerification';
 import { DEFAULT_RESEARCH_BUDGET } from './limits';
 import { forcedClosureTools, researchPhaseTools } from './toolDefinitions';
@@ -277,6 +278,24 @@ async function systemForcedSubmit(
   return land;
 }
 
+/**
+ * C1-c：研究环单轮 prompt 的分区估算。分区**只按消息位置**切——assembleMessages
+ * （loopMessages.ts）恒定产出 [0]=system 提示词、[1]=契约摘要、[2:]=transcript 重放，
+ * 这里纯读不写，一个字都不碰那份组装逻辑（前缀稳定性是研究环幂等的地基）。
+ */
+function researchPromptBudgetOf(messages: LlmMessage[]): ResearchPromptBudgetTraceInfo {
+  const systemTokens = estimateMessagesTokens(messages.slice(0, 1));
+  const contractTokens = estimateMessagesTokens(messages.slice(1, 2));
+  const transcriptTokens = estimateMessagesTokens(messages.slice(2));
+  return {
+    totalTokens: systemTokens + contractTokens + transcriptTokens,
+    systemTokens,
+    contractTokens,
+    transcriptTokens,
+    messageCount: messages.length,
+  };
+}
+
 // ── 主循环：guard → 组装 messages → 幂等模型调用 → landTurn ─────────────────
 
 async function mainLoop(
@@ -341,6 +360,7 @@ async function mainLoop(
         execute: async () => {
           const transcript = await deps.transcript.loadTranscript(researchSessionId);
           const messages = assembleMessages(session, transcript);
+          traceV2ResearchPromptBudget(researchSessionId, turnIndex, researchPromptBudgetOf(messages));
           const tools = forced ? forcedClosureTools() : researchPhaseTools(session.contract.sourceConstraint.mode);
           const toolChoice = forced ? SUBMIT_ANSWER_TOOL_CHOICE : 'required';
           return callResearcherTurn(deps.call, messages, tools, toolChoice, signal, researchSessionId);

@@ -16,7 +16,7 @@ import type { AgentEventSink } from './services';
 import {
   setTraceBaseCorrelation,
   sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO, sinkAnswerReviewIO,
-  sinkProbeIO, sinkResearchToolGate, sinkResearchTranscript, sinkTurnStart,
+  sinkProbeIO, sinkResearchPromptBudget, sinkResearchToolGate, sinkResearchTranscript, sinkTurnStart,
 } from '../aiChatTraceSink';
 
 function consoleEnabled(): boolean {
@@ -162,6 +162,35 @@ export function traceV2ToolGate(researchSessionId: string, turnIndex: number, in
     );
   }
   void sinkResearchToolGate(researchSessionId, turnIndex, info);
+}
+
+/**
+ * C1-c：研究环单轮 prompt 的分区估算打点。总量由 withLlmTrace 的 prompt_estimate 覆盖，
+ * 这里补「涨的是哪一段」——研究环每轮重放全量 transcript，总量涨得快是必然，只有
+ * system / contract / transcript 三分区能区分「系统提示词写胖了」和「历史攒太多了」。
+ * 分区按消息位置切（assembleMessages 恒定产出 [system, contract, ...transcript]）。
+ */
+export interface ResearchPromptBudgetTraceInfo {
+  totalTokens: number;
+  systemTokens: number;
+  contractTokens: number;
+  transcriptTokens: number;
+  messageCount: number;
+}
+
+export function traceV2ResearchPromptBudget(
+  researchSessionId: string,
+  turnIndex: number,
+  info: ResearchPromptBudgetTraceInfo,
+): void {
+  if (consoleEnabled()) {
+    console.log(
+      `[提示词预算] 第${turnIndex}轮 · 合计约 ${info.totalTokens} token`
+      + ` · system=${info.systemTokens} / contract=${info.contractTokens} / transcript=${info.transcriptTokens}`
+      + ` · 消息 ${info.messageCount} 条`,
+    );
+  }
+  void sinkResearchPromptBudget(researchSessionId, turnIndex, info);
 }
 
 /** answerActorsV2.ts validateAnswer 的 Answer Gate 裁决打点（BEV-368）。 */

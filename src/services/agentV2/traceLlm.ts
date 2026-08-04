@@ -12,6 +12,8 @@
 
 import type { ChatResult, LlmMessage } from '../llm/types';
 import { traceContext, traceLlmOutput, traceTiming, traceUsage } from '../aiChatTrace';
+import { sinkPromptEstimate } from '../aiChatTraceSink';
+import { estimateMessagesTokens } from './tokens';
 
 type Run = () => Promise<ChatResult>;
 
@@ -31,6 +33,13 @@ export async function withLlmTrace(
   streamKey?: string,
 ): Promise<ChatResult> {
   traceContext(label, messages, undefined, streamKey);
+  // C1-c：prompt 总量估算在调用**之前**落，失败/超时的调用也留得下 prompt 规模。
+  // 只落盘不打 console：真实 promptTokens 已由 traceUsage 打了 [token] 一行，估算值
+  // 的用处在离线对比（估算 vs 实际、跨轮增长曲线），进 console 只是噪音。
+  void sinkPromptEstimate(label, {
+    estimatedPromptTokens: estimateMessagesTokens(messages),
+    messageCount: messages.length,
+  });
   const started = performance.now();
   try {
     const result = await run();

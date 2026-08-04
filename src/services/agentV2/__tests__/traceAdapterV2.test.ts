@@ -16,6 +16,7 @@ const sinkSpies = vi.hoisted(() => ({
   sinkAnswerReviewIO: vi.fn(async () => {}),
   sinkAnswerRepairIO: vi.fn(async () => {}),
   sinkAnswerFinalize: vi.fn(async () => {}),
+  sinkResearchPromptBudget: vi.fn(async () => {}),
 }));
 
 vi.mock('../../aiChatTraceSink', async (orig) => {
@@ -29,6 +30,7 @@ import {
   traceV2AnswerGate,
   traceV2AnswerRepair,
   traceV2AnswerReview,
+  traceV2ResearchPromptBudget,
   traceV2ToolGate,
   traceV2Transcript,
 } from '../traceAdapter';
@@ -109,6 +111,31 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
       };
       traceV2Transcript('sess-1', entry);
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('errorCode=budget_exhausted'));
+    });
+  });
+
+  describe('traceV2ResearchPromptBudget（C1-c）', () => {
+    const info = {
+      totalTokens: 1200,
+      systemTokens: 400,
+      contractTokens: 100,
+      transcriptTokens: 700,
+      messageCount: 9,
+    };
+
+    it('guard 关闭时不打印 console', () => {
+      window.__chatTrace = false;
+      traceV2ResearchPromptBudget('sess-1', 3, info);
+      expect(logSpy).not.toHaveBeenCalled();
+      expect(sinkSpies.sinkResearchPromptBudget).toHaveBeenCalledWith('sess-1', 3, info);
+    });
+
+    it('console 含三分区摘要，sink payload 形状原样透传', () => {
+      traceV2ResearchPromptBudget('sess-1', 3, info);
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('第3轮'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('system=400'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('transcript=700'));
+      expect(sinkSpies.sinkResearchPromptBudget).toHaveBeenCalledWith('sess-1', 3, info);
     });
   });
 
