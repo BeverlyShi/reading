@@ -12,6 +12,7 @@
  */
 
 import { AGENT_V2_SCHEMA_VERSION, type EvidenceV2Record, type FinalAnswer, type SearchCandidateRecord } from '../protocol';
+import { sliceByCodePoints } from '../tokens';
 import { FALLBACK_SUMMARY_CANDIDATE_SNIPPET_MAX_CHARS, FALLBACK_SUMMARY_MAX_EVIDENCE } from './limits';
 import { evidenceV2ToDisplay, renderLimitationsSection } from './renderAnswerV2';
 
@@ -82,7 +83,8 @@ function evidenceRecordFromCandidate(candidate: SearchCandidateRecord): Evidence
     sourceType: candidate.sourceType,
     candidateRef: candidate.candidateRef,
     payload: {
-      quote: candidate.snippet.slice(0, FALLBACK_SUMMARY_CANDIDATE_SNIPPET_MAX_CHARS),
+      // 按码点截断：裸 slice 会在 emoji/增补平面字符处切开代理对，留下孤立高位代理
+      quote: sliceByCodePoints(candidate.snippet, FALLBACK_SUMMARY_CANDIDATE_SNIPPET_MAX_CHARS),
       // BEV-378：同 citationPromotion.ts 口径——web 候选把 origin 写进 sourceFacts，
       // 供 renderAnswerV2.ts 标注「(来源页摘要)」。
       sourceFacts: candidate.sourceType === 'web'

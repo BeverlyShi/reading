@@ -47,6 +47,17 @@ describe('buildFallbackSummaryV2FromCandidates', () => {
     expect(summary?.evidence?.[0]).toMatchObject({ quote: '字'.repeat(200) });
   });
 
+  it('截断点落在代理对中间时按码点截断，quote 尾部不留孤立高位代理（C1-a）', () => {
+    const snippet = `${'a'.repeat(199)}\u{1F600}尾巴`;
+    expect(/[\uD800-\uDBFF]$/.test(snippet.slice(0, 200))).toBe(true); // 前提确认
+    const summary = buildFallbackSummaryV2FromCandidates({
+      candidates: [candidate(1, { snippet })],
+    });
+    const quote = (summary?.evidence?.[0] as { quote: string }).quote;
+    expect(quote).toBe(`${'a'.repeat(199)}\u{1F600}`);
+    expect(/[\uD800-\uDBFF]$/.test(quote)).toBe(false);
+  });
+
   it('最多展示前 8 条（aliasOrdinal 升序）', () => {
     const candidates = Array.from({ length: 10 }, (_, i) => candidate(i + 1));
     const summary = buildFallbackSummaryV2FromCandidates({ candidates });

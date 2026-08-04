@@ -42,8 +42,14 @@ export type QuoteVerificationCode =
  */
 export const MIN_VERIFIABLE_QUOTE_CHARS = 16;
 
-/** 与 citationLocator.verifyQuote 的归一化口径一致：去掉全部空白后计长 */
-function normalizedLengthOf(quote: string): number {
+/**
+ * 与 citationLocator.verifyQuote 的归一化口径一致：去掉全部空白后计长。
+ *
+ * 导出供上游「自己造引文」的路径（research/loopDriver.ts systemForcedSubmit）预判：与其把
+ * 归一化后不足 MIN_VERIFIABLE_QUOTE_CHARS 的引文送进来白挨一次 quote_too_short + repair，
+ * 不如在拼装时就用同一把尺子滤掉。判定口径必须与本模块同源，故从这里导出。
+ */
+export function normalizedLengthOf(quote: string): number {
   return quote.replace(/\s+/g, '').length;
 }
 

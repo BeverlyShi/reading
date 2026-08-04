@@ -8,6 +8,7 @@ import {
   estimateConversationTokens,
   estimateRollingSummaryTokens,
   tokenEstimateSample,
+  sliceByCodePoints,
   TOKEN_BUDGET,
 } from '../tokens';
 import { SUMMARY_SCHEMA_VERSION, type ConversationTurn, type RollingSummary } from '../protocol';
@@ -41,6 +42,30 @@ describe('estimateTokens', () => {
 
   it('代理对按码点计数，不因 UTF-16 长度而重复计', () => {
     expect(estimateTokens(String.fromCodePoint(0x20000))).toBe(1);
+  });
+});
+
+describe('sliceByCodePoints', () => {
+  it('不切开代理对：截断点落在增补平面字符中间时整体保留', () => {
+    const text = `${'a'.repeat(9)}\u{1F600}b`;
+    // 裸 slice 会留下孤立高位代理，这正是本函数存在的理由
+    expect(/[\uD800-\uDBFF]$/.test(text.slice(0, 10))).toBe(true);
+    const sliced = sliceByCodePoints(text, 10);
+    expect(sliced).toBe(`${'a'.repeat(9)}\u{1F600}`);
+    expect(/[\uD800-\uDBFF]$/.test(sliced)).toBe(false);
+  });
+
+  it('按码点计数，不按 UTF-16 码元', () => {
+    const emoji = '\u{1F600}'.repeat(5); // 10 个码元、5 个码点
+    expect(sliceByCodePoints(emoji, 3)).toBe('\u{1F600}'.repeat(3));
+    expect(sliceByCodePoints(emoji, 5)).toBe(emoji);
+  });
+
+  it('max 超过码点数原样返回；max<=0 返回空串', () => {
+    expect(sliceByCodePoints('你好', 99)).toBe('你好');
+    expect(sliceByCodePoints('你好', 0)).toBe('');
+    expect(sliceByCodePoints('你好', -1)).toBe('');
+    expect(sliceByCodePoints('', 5)).toBe('');
   });
 });
 

@@ -35,6 +35,8 @@ import {
 import { isAbortError } from '../../llm/types';
 import { emitRuntimeEvent } from '../runtimeEvents';
 import { runIdempotentOperation } from '../operation';
+import { sliceByCodePoints } from '../tokens';
+import { MIN_VERIFIABLE_QUOTE_CHARS, normalizedLengthOf } from './quoteVerification';
 import { DEFAULT_RESEARCH_BUDGET } from './limits';
 import { forcedClosureTools, researchPhaseTools } from './toolDefinitions';
 import { assembleMessages } from './loopMessages';
@@ -193,24 +195,44 @@ function consecutiveClosureFailures(transcript: TranscriptEntry[], turnCount: nu
   return n;
 }
 
+/**
+ * 系统代提交里「一条候选的引文文本」的唯一口径：按码点截断，不切开代理对（裸 slice 会在
+ * emoji/增补平面字符处留下孤立高位代理，让引文与原文归一化比对失配）。
+ */
+function forcedSubmitQuoteOf(candidate: SearchCandidateRecord): string {
+  return sliceByCodePoints(candidate.snippet, SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS);
+}
+
+/**
+ * 只保留「截断后仍够得上验真下限」的候选：这份草稿的引文依据就是截断后的 snippet，
+ * 归一化长度 < MIN_VERIFIABLE_QUOTE_CHARS 的候选送进 answerGate 必吃 quote_too_short，
+ * 白付一次 repair（甚至把整份代提交拖成 fallback）。用与 quoteVerification 同源的尺子
+ * 在拼装时就滤掉。
+ */
+function eligibleForcedSubmitCandidates(candidates: SearchCandidateRecord[]): SearchCandidateRecord[] {
+  return candidates.filter(
+    c => normalizedLengthOf(forcedSubmitQuoteOf(c)) >= MIN_VERIFIABLE_QUOTE_CHARS,
+  );
+}
+
 function buildSystemForcedAnswerDraft(candidates: SearchCandidateRecord[]): string {
   const lines = [SYSTEM_FORCED_SUBMIT_PREAMBLE];
   for (const candidate of candidates) {
-    const snippet = candidate.snippet.slice(0, SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS);
-    lines.push(`- ${snippet} [[cite:${aliasFor(candidate.aliasOrdinal)}]]`);
+    lines.push(`- ${forcedSubmitQuoteOf(candidate)} [[cite:${aliasFor(candidate.aliasOrdinal)}]]`);
   }
   return lines.join('\n');
 }
 
 /**
  * BEV-378 P0：系统代提交的引文依据。这份草稿的每一行**就是**候选 snippet 逐字罗列，所以引文
- * 依据取同一段截断文本即可——与 buildSystemForcedAnswerDraft 用同一个上限常量，两者必须同步，
- * 否则引文比正文长/短都会让验真对不上。这条路径不经模型，天然逐字，验真恒通过。
+ * 依据取同一段截断文本即可——与 buildSystemForcedAnswerDraft 共用 forcedSubmitQuoteOf（此前
+ * 是各自 slice 同一个常量，靠注释约定同步），否则引文比正文长/短都会让验真对不上。这条路径
+ * 不经模型，天然逐字，验真恒通过。
  */
 function buildSystemForcedCitationQuotes(candidates: SearchCandidateRecord[]): CitationQuote[] {
   return candidates.map(candidate => ({
     alias: aliasFor(candidate.aliasOrdinal),
-    quote: candidate.snippet.slice(0, SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS),
+    quote: forcedSubmitQuoteOf(candidate),
   }));
 }
 
@@ -225,8 +247,12 @@ async function systemForcedSubmit(
   session: ResearchSessionV2,
   turnIndex: number,
 ): Promise<ResearcherLoopOutcome> {
-  const candidates = (await ctx.deps.registry.citableCandidatesForSession(session.researchSessionId))
-    .slice(0, SYSTEM_FORCED_SUBMIT_CANDIDATE_LIMIT);
+  // 先按验真下限过滤、再取前 N：反过来会让几条过短候选把名额占掉。
+  // 过滤后为空时维持现状提交（空 citationQuotes 走 answerGate→fallback，已知非零成本，
+  // 但此时本就没有能通过验真的材料，硬塞过短引文只会多烧一次 repair 再落到同一处）。
+  const candidates = eligibleForcedSubmitCandidates(
+    await ctx.deps.registry.citableCandidatesForSession(session.researchSessionId),
+  ).slice(0, SYSTEM_FORCED_SUBMIT_CANDIDATE_LIMIT);
   const submitCall: TranscriptToolCall = {
     toolUseId: SYSTEM_FORCED_SUBMIT_TOOL_USE_ID,
     tool: 'submit_answer',

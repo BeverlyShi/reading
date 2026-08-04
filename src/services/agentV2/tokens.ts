@@ -91,6 +91,28 @@ export function clampText(text: string, maxTokens: number): TruncatedText {
 }
 
 /**
+ * 按 Unicode 码点截断，绝不切开 UTF-16 代理对。
+ *
+ * 为什么需要它：`text.slice(0, n)` 按 UTF-16 码元切，落点正好在代理对中间时会留下一个孤立的
+ * 高位代理（U+D800~U+DBFF）。这种半个字符会被 JSON 序列化成 \uD83D 之类的孤儿转义、被模型
+ * 侧渲染成替换符，更糟的是引文验真按归一化子串比对时，截断出的引文与原文对不上。凡是
+ * 「截断后还要拿去比对/展示」的文本，都必须走这里而不是裸 slice。
+ *
+ * max<=0 返回空串；max 大于文本码点数时原样返回。
+ */
+export function sliceByCodePoints(text: string, max: number): string {
+  if (max <= 0) return '';
+  let index = 0;
+  let count = 0;
+  while (index < text.length && count < max) {
+    const code = text.codePointAt(index)!;
+    index += code > 0xffff ? 2 : 1;
+    count += 1;
+  }
+  return text.slice(0, index);
+}
+
+/**
  * 估算误差记录：用模型真实 promptTokens 校准估算，仅供后续评测，不影响正确性。
  * differenceRatio = (actual - estimated) / actual，actual<=0 时为 0。
  */
