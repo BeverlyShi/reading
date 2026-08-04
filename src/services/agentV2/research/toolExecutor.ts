@@ -710,6 +710,12 @@ export async function executeSearchTurn(
   const turnState = createTurnExecutionState();
 
   // ── 阶段 1：串行门禁 + claim ──
+  //
+  // 并发上限按「批内位置」判定（i >= MAX_BATCH_CONCURRENCY 即拒），而不是按实际执行数——
+  // 这是刻意设计，不是偷懒：重放确定性要求同一批的拒绝结果与首跑一致。按实际执行数判定的话，
+  // 首跑因前面几个调用真的跑起来而被拒的第 4 个调用，重放时前面的调用命中幂等直接返回、
+  // 没有占用并发额度，第 4 个就会被放行——同一批同一轮，两次跑出不同的结果集，
+  // attempt 行的身份判定（同 actionId 首跑 rejected、重放变 completed）随之失稳。
   for (let i = 0; i < calls.length; i += 1) {
     const call = calls[i];
 

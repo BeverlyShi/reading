@@ -123,8 +123,8 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
 - **两条腿**：`tools/searchBooks.ts`（向量检索，走 Rust `search_similar_chunks`）+ `tools/searchWeb.ts`
   （联网检索 + `read_page` 翻页取正文）。web 中途不可用会被摘除来源；两条腿都没了以
   `tool_unavailable` 收口，不谎报「查不到」。
-- **预算与强制收口**：`limits.ts` 的 `DEFAULT_RESEARCH_BUDGET`（searchCalls + readCalls + timeMs）
-  只是每次工具调用的静态上限；真正兜底终止靠 `loopGuard.ts` 的 `createLoopGuard`（生产装配用
+- **预算与强制收口**：`limits.ts` 的 `DEFAULT_RESEARCH_BUDGET`（searchCalls + readCalls）
+  只是每次工具调用的静态上限（墙钟维度不在这里，唯一生效口径是下面的 `maxElapsedMs`）；真正兜底终止靠 `loopGuard.ts` 的 `createLoopGuard`（生产装配用
   `DEFAULT_LOOP_LIMITS`：8 轮 / 12 次检索 / 6 次翻页 / 180s 墙钟 / 连续 2 轮零新增候选），每轮
   结果落地后检查一次——命中任一维度：已有 citable 候选放行进强制收口轮（拿现有证据交差），
   一条都没有则直接 `blocked: no_usable_evidence`（继续检索也不会有更好结果，如实终止）。
@@ -194,9 +194,10 @@ Researcher 用单一 service + systemPrompt + payload builder（`researcherCall.
   追加「证据边界」区块。
 - **answerDirect 是最小实现**（决策五）：单次模型调用（`answer/directService.ts`），不共享
   上述任何引用管线，产出 `evidenceIds: []`、`coverage: 'complete'`。
-- **模型路由**：2026-07-31 起 DeepSeek V4-Flash 正式版发布，全部任务统一收敛到 flash
-  （`llm/models.ts`）——`answerComposer`/`answerReviewer`/`answerDirect` 均用 FLASH（BEV-380，
-  此前 answerComposer/answerReviewer 用 PRO，见 `models.ts` 头注释的回滚锚点）。
+- **模型路由**（`llm/models.ts`，以该文件头注释为准）：2026-07-31 曾把全部任务收敛到 flash，
+  2026-08-03 据 trace 实测撤销降档——`researcher` 与 `answerReviewer` 现为 **PRO** 档（flash 段
+  researcher 基本丧失自主收口能力、reviewer 输出 token p50 跌到 7 形同虚设）；
+  `answerComposer`/`answerDirect`/`probe` 仍为 FLASH（compose 有实测支撑，闸门 0 fallback）。
 
 ## 横切约定
 

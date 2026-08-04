@@ -36,17 +36,18 @@ export type LoopGuardVerdict =
   | { blocked: { reasonCode: string; message: string } };
 
 /**
- * BEV-375：turnCount/budget 取自 deriveBudgetState；lastTurnNewCandidates 是上一轮新登记
- * 候选数（内存传递，供实现方便直接判断"刚跑完这一轮"，但真正的连续无进展判定不能只靠这一个
- * 内存值——见 loopGuard.ts 头注释，从持久化事实派生）；researchSessionId 供实现方查询
- * 登记簿（连续无进展、citable 候选是否为空）。
+ * BEV-375：turnCount/budget 取自 deriveBudgetState；researchSessionId 供实现方查询登记簿
+ * （连续无进展、citable 候选是否为空）。
+ *
+ * C1-b 删掉了曾经的 lastTurnNewCandidates（上一轮新登记候选数，内存传递）：真正的连续
+ * 无进展判定必须从持久化事实派生（见 loopGuard.ts 头注释——内存计数器重启即归零），
+ * 所以没有任何实现读过它，留着只会诱导下一个实现走错路。
  */
 export interface LoopGuard {
   check(stats: {
     researchSessionId: string;
     turnCount: number;
     budget: ResearchBudgetState;
-    lastTurnNewCandidates: number;
   }): LoopGuardVerdict | Promise<LoopGuardVerdict>;
 }
 

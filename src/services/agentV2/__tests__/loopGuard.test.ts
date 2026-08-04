@@ -85,7 +85,7 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
       citableCandidatesForSession: async () => [candidate(true)],
     });
     const verdict = await guard.check({
-      researchSessionId: SESSION_ID, turnCount: 1, budget: budget(), lastTurnNewCandidates: 3,
+      researchSessionId: SESSION_ID, turnCount: 1, budget: budget(),
     });
     expect(verdict).toBe('continue');
   });
@@ -99,7 +99,6 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
       researchSessionId: SESSION_ID,
       turnCount: DEFAULT_LOOP_LIMITS.maxTurns,
       budget: budget({ turnCount: DEFAULT_LOOP_LIMITS.maxTurns }),
-      lastTurnNewCandidates: 1,
     });
     expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_turns' } });
   });
@@ -113,7 +112,6 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
       researchSessionId: SESSION_ID,
       turnCount: 1,
       budget: budget({ spentSearchCalls: DEFAULT_LOOP_LIMITS.maxSearchCalls }),
-      lastTurnNewCandidates: 1,
     });
     expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_search_calls' } });
   });
@@ -127,7 +125,6 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
       researchSessionId: SESSION_ID,
       turnCount: 1,
       budget: budget({ spentPageReads: DEFAULT_LOOP_LIMITS.maxPageReads }),
-      lastTurnNewCandidates: 1,
     });
     expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_page_reads' } });
   });
@@ -141,7 +138,6 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
       researchSessionId: SESSION_ID,
       turnCount: 1,
       budget: budget({ elapsedMs: DEFAULT_LOOP_LIMITS.maxElapsedMs }),
-      lastTurnNewCandidates: 1,
     });
     expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_elapsed_ms' } });
   });
@@ -154,7 +150,7 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
       citableCandidatesForSession: async () => [candidate(true)],
     });
     const verdict = await guard.check({
-      researchSessionId: SESSION_ID, turnCount: 3, budget: budget({ turnCount: 3 }), lastTurnNewCandidates: 0,
+      researchSessionId: SESSION_ID, turnCount: 3, budget: budget({ turnCount: 3 }),
     });
     expect(verdict).toMatchObject({ forceClosure: { dimension: 'no_progress' } });
   });
@@ -166,7 +162,7 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
       citableCandidatesForSession: async () => [candidate(true)],
     });
     const verdict = await guard.check({
-      researchSessionId: SESSION_ID, turnCount: 2, budget: budget({ turnCount: 2 }), lastTurnNewCandidates: 0,
+      researchSessionId: SESSION_ID, turnCount: 2, budget: budget({ turnCount: 2 }),
     });
     expect(verdict).toBe('continue');
   });
@@ -180,7 +176,6 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
       researchSessionId: SESSION_ID,
       turnCount: DEFAULT_LOOP_LIMITS.maxTurns,
       budget: budget({ turnCount: DEFAULT_LOOP_LIMITS.maxTurns }),
-      lastTurnNewCandidates: 0,
     });
     expect(verdict).toMatchObject({ blocked: { reasonCode: 'no_usable_evidence' } });
   });
@@ -233,7 +228,7 @@ describe('createLoopGuard · 连续无进展跨"进程"不归零（真实 SQLite
     const guardA = createLoopGuard(limits, deps);
     const guardB = createLoopGuard(limits, deps); // 模拟"另一个进程"重建的独立实例——无共享内存
     const stats = {
-      researchSessionId: SESSION_ID, turnCount: 3, budget: budget({ turnCount: 3 }), lastTurnNewCandidates: 0,
+      researchSessionId: SESSION_ID, turnCount: 3, budget: budget({ turnCount: 3 }),
     };
     const verdictA = await guardA.check(stats);
     const verdictB = await guardB.check(stats);

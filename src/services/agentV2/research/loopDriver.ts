@@ -282,11 +282,9 @@ async function systemForcedSubmit(
 async function mainLoop(
   ctx: LoopCtx,
   session: ResearchSessionV2,
-  initialNewCandidates: number,
 ): Promise<ResearcherLoopOutcome> {
   const { deps, signal, task } = ctx;
   const researchSessionId = session.researchSessionId;
-  let lastTurnNewCandidates = initialNewCandidates;
 
   for (;;) {
     if (signal.aborted) return cancelDueToAbort(deps, researchSessionId);
@@ -296,7 +294,6 @@ async function mainLoop(
       researchSessionId,
       turnCount: budget.turnCount,
       budget,
-      lastTurnNewCandidates,
     });
     if (typeof verdict === 'object' && 'blocked' in verdict) {
       await deps.registry.setSessionTermination(
@@ -386,7 +383,6 @@ async function mainLoop(
     });
     await deps.registry.addElapsedMs(researchSessionId, Date.now() - turnStartedAt);
     if (land.kind !== 'continue') return land;
-    lastTurnNewCandidates = land.newCandidates;
   }
 }
 
@@ -459,7 +455,7 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
   });
   if (seedLand.kind !== 'continue') return seedLand;
 
-  return mainLoop(ctx, session, seedLand.newCandidates);
+  return mainLoop(ctx, session);
 }
 
 // ── resume：定位续跑点 ──────────────────────────────────────────────────
@@ -561,10 +557,10 @@ async function resume(input: ResumeLoopInput, deps: ResearcherLoopDeps): Promise
         workToolUseIds: new Set(point.pending.map(p => p.toolUseId)),
       });
       if (land.kind !== 'continue') return land;
-      return mainLoop(ctx, session, land.newCandidates);
+      return mainLoop(ctx, session);
     }
     case 'next_model_call':
-      return mainLoop(ctx, session, 0);
+      return mainLoop(ctx, session);
   }
 }
 

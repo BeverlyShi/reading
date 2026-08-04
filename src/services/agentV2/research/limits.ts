@@ -14,12 +14,14 @@ import type { ResearchBudget } from '../protocol';
 
 /**
  * 一次研究的检索预算。searchCalls 按「每问题约两轮」定：5 个问题 × 2 轮 + 2 次回旋；
- * readCalls 是 web 摘要不足时补正文的次数；timeMs 是整轮研究的墙钟上限。
+ * readCalls 是 web 摘要不足时补正文的次数。
+ *
+ * 这里不再有 timeMs：墙钟上限见 loopGuard.DEFAULT_LOOP_LIMITS.maxElapsedMs（唯一生效
+ * 口径）。此前的 timeMs=120s 从来没有消费者，只和真正生效的 180s 互相矛盾。
  */
 export const DEFAULT_RESEARCH_BUDGET: ResearchBudget = {
   searchCalls: 12,
   readCalls: 6,
-  timeMs: 120_000,
 };
 
 /** 一批检索的并发上限。再高只会同时压向量库与联网供应商，换不来更快的收敛 */
