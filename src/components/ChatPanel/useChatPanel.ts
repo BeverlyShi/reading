@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadHistory, clearConversation, type AIChatMessage, type BookContext, type ResearchScope } from '@/services/aiChatService';
 import { conversationKeyFor } from '@/services/conversationKey';
+import { deleteAgentConversation } from '@/services/agentV2/appEntry';
 import { loadSummarizedMessageIds } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
 import type { Book } from '@/types/book';
@@ -125,6 +126,10 @@ export function useChatPanel(props: {
     setShowClearConfirm(false);
     try {
       await clearConversation(convKey);
+      // A2 删除口径统一：V1 的 clearConversation 只清 ai_conversations，agent 侧记忆
+      //（agent_messages + 滚动摘要）不清就会继续注入 probe——用户删了对话模型却还记得。
+      // convKey 与 agent 侧 conversationId 同为 conversationKeyFor 产物，同串直传，无需映射。
+      await deleteAgentConversation(convKey);
     } catch (e) {
       console.error('[ChatPanel] 删除对话失败:', e);
       return;

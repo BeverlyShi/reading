@@ -81,6 +81,8 @@ export async function saveMessage(
  * 「记忆」即 ai_conversations 里的对话历史（loadHistory 每轮回灌给模型），
  * 删表即同时清空显示与记忆。仅清对话，画布提炼内容（canvas_*）不受影响。
  * BEV-324 S6-①：同时清空会话账本（证据、冲突），会话终结。
+ * 本函数只管 V1 表；agent 侧记忆（agent_messages + 滚动摘要）由 useChatPanel 经
+ * deleteAgentConversation 一并删除（A2 删除口径统一）。
  * 失败时抛出，让调用方据此决定是否清空 UI。
  */
 export async function clearConversation(conversationKey: string): Promise<void> {
