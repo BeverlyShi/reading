@@ -51,9 +51,9 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
         actors.answerDirect(input, signal)),
       // BEV-375：v1 compose/review/repair 三个 actor（对应 answering/reviewing/repairing
       // 三个状态）随固定阶段链下线一并删除。finalize/finalizing 状态本身在 BEV-368 review 中
-      // 确认 recovery.ts 永不再产出该 state（不可达 dead code），随本次 review 修复一并删除。
-      summarizeEvidence: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
-        actors.summarizeEvidence(input, signal)),
+      // 确认 recovery.ts 永不再产出该 state（不可达 dead code），随本次 review 修复一并删除；
+      // 遗留 v1 数据恢复的 summarizeEvidence/summarizing_evidence 兜底在 P2-9 第二批删除
+      // （recovery.ts 不再产出该 state，论证见其头注释）。
       // BEV-376：v2 终端作答闸门链路，只在 services.researcherLoop 装配、状态机路由到
       // validating_answer 等新状态时才被触达。
       validateAnswer: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
@@ -100,8 +100,8 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           { guard: ({ context }) => context.recoveryState === 'researching', target: 'researching' },
           { guard: ({ context }) => context.recoveryState === 'answering_direct', target: 'answering_direct' },
           // BEV-375：v1 answering（compose）/reviewing/repairing 三个状态已删除；finalizing
-          // 状态在 BEV-368 review 中确认 recovery.ts 永不再产出该 state，随本次修复一并删除。
-          { guard: ({ context }) => context.recoveryState === 'summarizing_evidence', target: 'summarizing_evidence' },
+          // （BEV-368 review）与 summarizing_evidence（P2-9 第二批）同因 recovery.ts 永不再
+          // 产出对应 state 而删除。
           // BEV-376：v2 终端作答闸门链路的五个新状态
           { guard: ({ context }) => context.recoveryState === 'validating_answer', target: 'validating_answer' },
           { guard: ({ context }) => context.recoveryState === 'reviewing_answer', target: 'reviewing_answer' },
@@ -255,33 +255,11 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
       },
       // BEV-375：v1 answering（compose）/reviewing/repairing 三个状态随固定阶段链下线一并
       // 删除——research actor 只走 researcherLoop，不再有第二条经 Composer/Reviewer 编排
-      // 答案草稿的路径。BEV-368 review 确认 finalizing 状态（连同 finalize actor）恢复链路
-      // 永不可达（recovery.ts 不再产出该 state、snapshot 不恢复），随本次修复一并删除；
-      // 遗留 v1 研究结果恢复统一收口到下面的 summarizing_evidence。
-      summarizing_evidence: {
-        invoke: {
-          src: 'summarizeEvidence',
-          input: ({ context }) => actorInput(context),
-          onDone: {
-            target: 'completing',
-            actions: assign({
-              // fallbackSummary 恒交付 coverage: 'partial'（决策三），completing 据此落 terminalKind 'partial'
-              coverage: ({ event }) => event.output.coverage,
-              outputRef: ({ context }) =>
-                operationId(context.taskId, 'fallback', context.probeAttempt),
-            }),
-          },
-          // 没有任何可摘证据时 actor 抛 NoFallbackEvidenceError；其余错误（如库读取失败）
-          // 同样落这里——fallbackFailure() 按错误类型给出如实的 message（UI 直接展示它），
-          // 不再一律套用 review 未通过的文案。两者都 retryable: true（需求的"提供重试"）。
-          onError: { target: 'failing', actions: assign({ failure: ({ event }) => fallbackFailure('error' in event ? event.error : event) }) },
-        },
-        on: cancel,
-      },
+      // 答案草稿的路径。BEV-368 review 删除了同样不可达的 finalizing；P2-9 第二批删除了
+      // 只服务遗留 v1 研究结果恢复的 summarizing_evidence（recovery.ts 已不再产出该 state）。
 
       // ── BEV-376：v2 终端作答闸门链路（services.researcherLoop 恒装配后，researching 状态
-      // 唯一的收口目标；上方保留的 summarizing_evidence 只服务遗留 v1 数据恢复，
-      // 两条链路的 operation 命名空间互不相交，互不干扰）──────────────────────────────
+      // 唯一的收口目标）─────────────────────────────────────────────────────────────
       validating_answer: {
         invoke: {
           src: 'validateAnswer',

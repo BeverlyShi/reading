@@ -21,7 +21,7 @@ BEV-368 review 删除，不是"仍在但只供恢复读"。现行研究收口统
 
 ## 总体结构
 
-xstate 状态机编排的多阶段工作流。每个阶段 = 一次幂等 operation（落 `agent_operations`）+ 一个纯 LLM 服务（不查库、只吃组装好的上下文）。以下按 `workflowMachine.ts` 现行状态如实重画（`routing` 的路由目标覆盖全部可恢复状态，图中只画主干转移；`summarizing_evidence`——不带 v2 后缀——只服务遗留 v1 研究结果的恢复，`researcherLoop` 装配后的新任务不会路由到它）：
+xstate 状态机编排的多阶段工作流。每个阶段 = 一次幂等 operation（落 `agent_operations`）+ 一个纯 LLM 服务（不查库、只吃组装好的上下文）。以下按 `workflowMachine.ts` 现行状态如实重画（`routing` 的路由目标覆盖全部可恢复状态，图中只画主干转移；曾只服务遗留 v1 研究结果恢复的 `summarizing_evidence`——不带 v2 后缀——已随 P2-9 清理删除）：
 
 ```
 routing（按 recovery.ts 推出的 recoveryState 路由到任意下方状态）
@@ -44,8 +44,7 @@ routing（按 recovery.ts 推出的 recoveryState 路由到任意下方状态）
        └─(attempt+1 >= MAX_PROBE_ATTEMPTS)→ blocking（EXHAUSTED_PROBE）              │
                                                                                      │
   ┌──────────────────────────────────────────────────────────────────────────────────┘
-  │  BEV-376 v2 终端作答闸门（researching 收口的唯一目标；同名不带 v2 后缀的
-  │  summarizing_evidence 只服务遗留 v1 数据恢复，两条链路 operation 命名空间互不相交）
+  │  BEV-376 v2 终端作答闸门（researching 收口的唯一目标）
   │
   validating_answer
        ├─(no_evidence_blocked)                          → blocking
@@ -58,13 +57,12 @@ routing（按 recovery.ts 推出的 recoveryState 路由到任意下方状态）
               reviewing_answer
                 ├─(degraded，两次尝试仍不可用)             → summarizing_evidence_v2
                 ├─(无 blocking issue)                     → finalizing_answer
-                ├─(repairCount < 1)                       → repairing_answer
-                │        └→ validating_answer（repairCount=1，回到上面重验）
-                └─(blocking 撑过唯一一次 repair)           → summarizing_evidence_v2
+                ├─(repairCount < 2，BEV-360 总额度 2)      → repairing_answer
+                │        └→ validating_answer（repairCount+1，回到上面重验）
+                └─(blocking 撑过全部 repair 额度)          → summarizing_evidence_v2
 
   finalizing_answer ──────────────────────→ completing
   summarizing_evidence_v2 ────────────────→ completing
-  summarizing_evidence（遗留 v1 研究结果恢复专用）─→ completing
 
 completing ──(coverage='partial')──→ partial
           └─(其余)──────────────→ completed
@@ -78,7 +76,7 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
 ```
 
 - probe 最多 `MAX_PROBE_ATTEMPTS` 次（`probeAttempts.ts`），问到上限收 `blocked`（EXHAUSTED_PROBE），不无声转圈。
-- review 按 issue 严重度分流（BEV-366，`answer/issueSeverity.ts`），不再"任何 issue 都失败"：**blocking**（忠实性：`unsupported_claim`/`missing_citation`/`scope_expansion`/`misused_evidence`）才挡；**advisory**（质量：`missing_finding`/`overstated_coverage`/`requirement_violation`）永不致命，只随 review operation 落库供观测。`reviewing_answer.onDone`：无 blocking issue（无 issue 或只剩 advisory）→ 照常 `finalizing_answer` 交付；有 blocking issue 且还有额度（`repairCount < 1`）→ 一次 `repairing_answer`；blocking issue 撑过 repair、或两次尝试后仍解析失败（degraded）→ 转 `summarizing_evidence_v2` 走纯代码确定性证据摘要兜底（BEV-364，`answer/fallbackSummary.ts`，不调模型）：有可展示的 finding（含带结论或带证据的 inconclusive）→ 恒 `coverage: 'partial'` 交付，进 `completing`；findings 全不可展示但 evidenceLedger 非空 → 退一步交付"已查到的证据"清单，同样 `partial`；两者都拿不出东西 → 经 `fallbackFailure()` 以 `validation_failed`（retryable，message 如实说明没有可摘证据）进 failed。
+- review 按 issue 严重度分流（BEV-366，`answer/issueSeverity.ts`），不再"任何 issue 都失败"：**blocking**（忠实性：`unsupported_claim`/`missing_citation`/`scope_expansion`/`misused_evidence`）才挡；**advisory**（质量：`missing_finding`/`overstated_coverage`/`requirement_violation`）永不致命，只随 review operation 落库供观测。`reviewing_answer.onDone`：无 blocking issue（无 issue 或只剩 advisory）→ 照常 `finalizing_answer` 交付；有 blocking issue 且还有额度（`repairCount < 2`，BEV-360 总额度 2）→ `repairing_answer`；blocking issue 撑过全部 repair 额度、或两次尝试后仍解析失败（degraded）→ 转 `summarizing_evidence_v2` 走纯代码确定性证据摘要兜底（`answer/fallbackSummaryV2.ts`，不调模型）：有已晋升 Evidence → 渲染证据摘要、恒 `coverage: 'partial'` 交付，进 `completing`；Evidence 表为空但会话里有 citable 候选 → 退一步从候选直接渲染（BEV-368 E3），同样 `partial`；两者都拿不出东西 → 经 `fallbackFailure()` 以 `validation_failed`（retryable，message 如实说明没有可摘证据）进 failed。
 - CANCEL 事件在所有执行态可达，经 `cancelling` 落终态。
 - 终态持久化失败兜底（agentV2-问题修复计划批次A）：`terminalActor.ts persistTerminalState` 对 `failed`/`cancelled` 两种 kind 把 `saveTerminalState` 包 try/catch——写库失败也照常发终态事件（message 追加"终态落库失败"提示），不让 UI 因为等不到事件而永久挂起；`completed`/`partial`/`blocked` 三种终态仍保留抛错（outputRef 是读取回答内容的唯一路标，落库失败必须硬失败）。`failing`/`cancelling` 两个状态的 invoke 也各补了 `onError`，兜 `loadTask` 等残余抛错路径，保证状态机总能到达 final。
 
@@ -90,12 +88,12 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
 | `workflowMachine.ts` | 状态机本体（上图）；context 只放路由要用的最小字段 |
 | `workflowMachineHelpers.ts` | BEV-364：从 workflowMachine.ts 拆出的 context 类型与 `actorInput`/`fallbackFailure` 小工具（400 行约束逼近后的纯搬运） |
 | `workflowActors.ts` | probe/persistDecision/resolveDecision/research/persistTerminal 五个 actor + `freezeContract`（探测后把 resolvedQuestion/scope/来源约束冻进任务契约）；作答相关 actor 见 `answerActors.ts` |
-| `answerActors.ts` | 现只剩 `answerDirect`（从 workflowActors.ts 拆出，BEV-364）+ `summarizeEvidence`（调 `answer/fallbackSummary.ts` 纯代码兜底，只服务遗留 v1 研究结果恢复）；v1 的 compose/review/repair/finalize 四个 actor 已随 BEV-375/BEV-368 review 删除，BEV-376 v2 终端作答闸门的等价 actor 在 `answerActorsV2.ts` |
+| `answerActors.ts` | 现只剩 `answerDirect`（从 workflowActors.ts 拆出，BEV-364）；v1 的 compose/review/repair/finalize 与遗留恢复兜底 summarizeEvidence 已随 BEV-375/BEV-368 review/P2-9 删除，BEV-376 v2 终端作答闸门的等价 actor 在 `answerActorsV2.ts` |
 | `answerActorsV2.ts` | BEV-376：v2 终端作答闸门五个 actor——validateAnswer/reviewAnswer/repairAnswer/finalizeAnswer/fallbackAnswerV2，只在 `services.researcherLoop` 装配时被状态机触达 |
 | `workflowActorShared.ts` | BEV-364：`workflowActors.ts`/`answerActors.ts` 共用的 `WorkflowActorInput` 类型与 `taskFor`/`completed`/`call`/`withPhaseEvents` |
 | `services.ts` | 全部 Service 接口 + `AgentRepository` 接口 + `AgentWorkflowServices` 装配点。各阶段入参形态（context 还是 task+decision）的取舍理由都注释在这里 |
 | `operation.ts` | `operationId(taskId, phase, attempt)` + `runIdempotentOperation`（claim → execute → validate → complete；重放命中 completed 直接返回，running 抛 `OperationInProgressError`） |
-| `recovery.ts` | `deriveRecoveryPlan`：从库里的 operations/decision/terminal 推出该从哪个状态续跑；含 `summarizing_evidence`/fallback 操作前后两态的推导（BEV-364） |
+| `recovery.ts` | `deriveRecoveryPlan`：从库里的 operations/decision/terminal 推出该从哪个状态续跑（BEV-376 起沿 answer_gate/answer_review/answer_repair/finalize/fallback 的 operation 链回放） |
 | `probeAttempts.ts` | 探测次数上限与 EXHAUSTED_PROBE 常量 |
 | `runtimeEvents.ts` / `traceAdapter.ts` | 运行时事件外发（`AgentEventSink`）/ 接到 trace 系统 |
 | `tokens.ts` | token 估算与 `clampText` 截断；`TOKEN_BUDGET.answerQuoteMax` 是作答环 payload 引文截断预算（BEV-364） |
@@ -187,10 +185,10 @@ Researcher 用单一 service + systemPrompt + payload builder（`researcherCall.
   `workflowMachine.ts` 同步）。`answer/salvageDraftV2.ts` 提供按 claimExcerpt 删句抢救整份
   草稿的兜底手法（避免一句有争议论断毁掉整份成形答案）。
 - **兜底摘要不调模型**：`answer/fallbackSummaryV2.ts` 把会话里已晋升的 `EvidenceV2Record`
-  直接渲染成 `FinalAnswer`，恒 `coverage: 'partial'`（同 v1 决策三口径：降级摘要不代表研究
-  完整）。完全没有已晋升 Evidence 时返回 `null`，`answerActorsV2.ts` 抛
-  `answer/fallbackSummary.ts` 的 `NoFallbackEvidenceError`（v1/v2 共用同一错误类，供
-  `workflowMachineHelpers.fallbackFailure()` 统一识别）。
+  直接渲染成 `FinalAnswer`，恒 `coverage: 'partial'`（沿用 v1 决策三口径：降级摘要不代表
+  研究完整）。完全没有已晋升 Evidence 时返回 `null`，`answerActorsV2.ts` 据此抛同文件的
+  `NoFallbackEvidenceError`（供 `workflowMachineHelpers.fallbackFailure()` 统一识别；v1
+  实现 `answer/fallbackSummary.ts` 已随遗留恢复链在 P2-9 删除）。
 - **finalize 不调模型**：`answer/renderAnswerV2.ts` 机械转换——别名换成按正文首次出现顺序
   编号的 `[C n]` 角标、已引用证据结构化进 `FinalAnswer.evidence`，`coverage='partial'` 时
   追加「证据边界」区块。

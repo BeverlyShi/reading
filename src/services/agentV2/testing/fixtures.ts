@@ -1,13 +1,10 @@
 import {
   AGENT_V2_SCHEMA_VERSION,
   bookRef,
-  type AnswerDraft,
   type FinalAnswer,
   type FrozenTask,
   type ProbeContext,
   type ProbeDecision,
-  type ResearchOutput,
-  type ResearchPhaseResult,
 } from '../protocol';
 
 export function frozenTask(taskId = 'task-1'): FrozenTask {
@@ -70,43 +67,6 @@ export const investigateDecision: ProbeDecision = {
   resolvedScope: { status: 'none' },
   sourceConstraint: { mode: 'none' },
   evidenceGoal: 'relevance',
-};
-
-export const researchOutput: ResearchOutput = {
-  schemaVersion: AGENT_V2_SCHEMA_VERSION,
-  task: {
-    resolvedQuestion: 'test question',
-    resolvedScope: [],
-    sourceConstraint: { mode: 'none' },
-    answerRequirements: [],
-  },
-  findings: [],
-  evidenceLedger: [],
-  coverage: {
-    status: 'complete',
-    unresolvedQuestionIds: [],
-    gaps: [],
-    conflicts: [],
-    limitations: [],
-  },
-};
-
-export function completedResearch(
-  coverage: 'complete' | 'partial' = 'complete',
-): ResearchPhaseResult {
-  return {
-    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    kind: 'completed',
-    output: {
-      ...researchOutput,
-      coverage: { ...researchOutput.coverage, status: coverage },
-    },
-  };
-}
-
-export const answerDraft: AnswerDraft = {
-  schemaVersion: AGENT_V2_SCHEMA_VERSION,
-  body: 'draft',
 };
 
 export function finalAnswer(coverage: 'complete' | 'partial' = 'complete'): FinalAnswer {

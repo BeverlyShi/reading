@@ -1,8 +1,8 @@
 /**
  * protocol/researchProcess.ts — Agent V2 研究「过程态」协议（BEV-362 起形，BEV-363 定形）
  *
- * 与 research.ts 的分工：那里是研究的**冻结产出**（ResearchOutput / ResearchPhaseResult，
- * 交给作答环的唯一出口）；这里是研究**跑的过程中**才存在的东西——计划、检索动作、
+ * 与 research.ts 的分工：那里是研究的**冻结产出**（ResearchOutput，交给作答环的
+ * 出口形状）；这里是研究**跑的过程中**才存在的东西——计划、检索动作、
  * 归一结果、过程态、督导决策、每轮计量。过程细节不上浮到状态机（BEV-367 边界）。
  *
  * [BEV-363] 从 context.ts 拆出。原文件把「会话记忆 + 滚动摘要 + 探测上下文 + 整个研究段」
@@ -167,8 +167,8 @@ export interface NormalizedSearchResult {
   snippet: string;
   /**
    * 能否作为证据登记。BookEvidence.locator.cfiStart 是必填项，而 ParagraphChunk.cfiStart
-   * 允许为 null——这类命中标 false，仍进 Supervisor 视野供判断，但不得进 Evidence Ledger，
-   * 否则要到写库时才被 assertResearchPhaseResult 拦下。
+   * 允许为 null——这类命中标 false，仍进模型视野供判断，但不得被引用为出处
+   * （引用晋升时按候选的 citable 资格拦下，见 research/citationPromotion.ts）。
    */
   citable: boolean;
   book?: NormalizedBookResult;

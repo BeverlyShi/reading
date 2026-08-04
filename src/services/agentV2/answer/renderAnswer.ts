@@ -17,9 +17,6 @@
  * 真实 Evidence ID 由代码从标记解析后写入）；FinalAnswer.coverage 直接取
  * researchOutput.coverage.status——draft 已过 review 的 overstated_coverage 检查，
  * 不需要在这里再判一次。
- *
- * renderEvidenceBoundaryLines 仍导出供 fallbackSummary.ts 复用：那是无 composer 的
- * 降级路径，边界直出在那里是唯一的诚实渠道，不受本次下线影响。
  */
 
 import {
@@ -30,26 +27,6 @@ import {
   type ResearchOutput,
 } from '../protocol';
 import { buildCitationAliasMap, replaceCitationMarkers, resolveCitations } from './citations';
-
-/** coverage 的边界说明行（不含标题，调用方按各自场景加标题） */
-export function renderEvidenceBoundaryLines(researchOutput: ResearchOutput): string[] {
-  const coverage = researchOutput.coverage;
-  const questionText = new Map(researchOutput.findings.map(f => [f.questionId, f.researchQuestion]));
-  const lines: string[] = [];
-  if (coverage.unresolvedQuestionIds.length > 0) {
-    lines.push('尚未解决的问题：');
-    coverage.unresolvedQuestionIds.forEach(id => lines.push(`- ${questionText.get(id) ?? id}`));
-  }
-  if (coverage.gaps.length > 0) {
-    lines.push('存在的空白：');
-    coverage.gaps.forEach(gap => lines.push(`- ${gap}`));
-  }
-  if (coverage.limitations.length > 0) {
-    lines.push('局限性说明：');
-    coverage.limitations.forEach(limitation => lines.push(`- ${limitation}`));
-  }
-  return lines;
-}
 
 export function renderFinalAnswer(researchOutput: ResearchOutput, draft: AnswerDraft): FinalAnswer {
   const aliasMap = buildCitationAliasMap(researchOutput);

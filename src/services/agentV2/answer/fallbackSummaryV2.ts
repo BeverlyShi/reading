@@ -3,17 +3,25 @@
  *
  * Gate/Repair 都用尽后仍无法交付合格答案（机械失败且已修过一次、或语义复核 blocking
  * 撑过唯一一次 Repair）时的兜底：不调模型，直接把会话里已晋升的 EvidenceV2Record
- * 渲染成一份 FinalAnswer，恒 coverage='partial'（同 v1 answer/fallbackSummary.ts 决策三
- * 的口径——降级摘要不代表研究本身完整）。
+ * 渲染成一份 FinalAnswer，恒 coverage='partial'（沿用 v1 兜底摘要 BEV-364 决策三的口径
+ * ——降级摘要不代表研究本身完整；v1 实现 answer/fallbackSummary.ts 已随遗留恢复链在
+ * P2-9 删除，NoFallbackEvidenceError 迁居本文件）。
  *
  * 完全没有已晋升 Evidence 时返回 null，调用方（answerActorsV2.ts）据此抛
- * answer/fallbackSummary.ts 的 NoFallbackEvidenceError（同一个类，供 workflowMachineHelpers
- * 的 fallbackFailure() 统一识别，不需要为 v2 另开一条错误分类）。
+ * NoFallbackEvidenceError（供 workflowMachineHelpers 的 fallbackFailure() 统一识别）。
  */
 
 import { AGENT_V2_SCHEMA_VERSION, type EvidenceV2Record, type FinalAnswer, type SearchCandidateRecord } from '../protocol';
 import { FALLBACK_SUMMARY_CANDIDATE_SNIPPET_MAX_CHARS, FALLBACK_SUMMARY_MAX_EVIDENCE } from './limits';
 import { evidenceV2ToDisplay, renderLimitationsSection } from './renderAnswerV2';
+
+/** 兜底摘要没有可摘证据时由 fallback actor 抛出；状态机据此给出"研究结果里没有可用证据"的失败口径 */
+export class NoFallbackEvidenceError extends Error {
+  constructor(taskId: string) {
+    super(`No displayable finding or evidence to summarize for task: ${taskId}`);
+    this.name = 'NoFallbackEvidenceError';
+  }
+}
 
 export interface FallbackSummaryV2Input {
   evidence: EvidenceV2Record[];
