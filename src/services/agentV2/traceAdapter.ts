@@ -16,7 +16,8 @@ import type { AgentEventSink } from './services';
 import {
   setTraceBaseCorrelation,
   sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO, sinkAnswerReviewIO,
-  sinkProbeIO, sinkResearchToolGate, sinkResearchTranscript, sinkTurnStart,
+  sinkProbeIO, sinkResearchPromptBudget, sinkResearchToolGate, sinkResearchTranscript, sinkSummaryMaintenance, sinkTurnStart,
+  traceRecordingEnabled,
 } from '../aiChatTraceSink';
 
 function consoleEnabled(): boolean {
@@ -164,6 +165,44 @@ export function traceV2ToolGate(researchSessionId: string, turnIndex: number, in
   void sinkResearchToolGate(researchSessionId, turnIndex, info);
 }
 
+/**
+ * C1-c：研究环单轮 prompt 的分区估算打点。总量由 withLlmTrace 的 prompt_estimate 覆盖，
+ * 这里补「涨的是哪一段」——研究环每轮重放全量 transcript，总量涨得快是必然，只有
+ * system / contract / transcript 三分区能区分「系统提示词写胖了」和「历史攒太多了」。
+ * 分区按消息位置切（assembleMessages 恒定产出 [system, contract, ...transcript]）。
+ */
+export interface ResearchPromptBudgetTraceInfo {
+  totalTokens: number;
+  systemTokens: number;
+  contractTokens: number;
+  transcriptTokens: number;
+  messageCount: number;
+}
+
+/**
+ * F12：分区估算的**前置**开关——算 info 要扫全量 messages（研究环每轮重放 ⇒ O(transcript²)），
+ * 生产环境 console 与 sink 都关，这份扫描纯属白做。调用方（loopDriver）先问这里再算 info。
+ * 口径 = traceV2ResearchPromptBudget 内部两个消费方的并集，两者任一开着都照常出数。
+ */
+export function researchPromptBudgetTraceEnabled(): boolean {
+  return consoleEnabled() || traceRecordingEnabled();
+}
+
+export function traceV2ResearchPromptBudget(
+  researchSessionId: string,
+  turnIndex: number,
+  info: ResearchPromptBudgetTraceInfo,
+): void {
+  if (consoleEnabled()) {
+    console.log(
+      `[提示词预算] 第${turnIndex}轮 · 合计约 ${info.totalTokens} token`
+      + ` · system=${info.systemTokens} / contract=${info.contractTokens} / transcript=${info.transcriptTokens}`
+      + ` · 消息 ${info.messageCount} 条`,
+    );
+  }
+  void sinkResearchPromptBudget(researchSessionId, turnIndex, info);
+}
+
 /** answerActorsV2.ts validateAnswer 的 Answer Gate 裁决打点（BEV-368）。 */
 export function traceV2AnswerGate(researchSessionId: string, outcome: AnswerGateOutcome): void {
   if (consoleEnabled()) {
@@ -224,6 +263,44 @@ export function traceV2AnswerFinalize(researchSessionId: string, info: AnswerFin
     console.log(`[作答终局] ${info.destination}${info.coverage ? ` · coverage=${info.coverage}` : ''}`);
   }
   void sinkAnswerFinalize(researchSessionId, info);
+}
+
+/**
+ * 滚动摘要维护打点（A3-d）。摘要链此前是纯黑箱：模型产出的 patch 有多少被拒收、
+ * 一次维护打了几批、裁剪后 state 有多大，出问题只能靠「摘要为什么是空的」倒推。
+ * 模型级 token/耗时由 withLlmTrace('滚动摘要') 覆盖，此处不重复。
+ */
+export interface SummaryMaintenanceTraceInfo {
+  result: 'updated' | 'rebuilt' | 'skipped' | 'failed';
+  /** 本次实际打了几批（= 几次模型调用）；skipped 时为 0 */
+  batches?: number;
+  /** 各字段命中条数（跨批累加） */
+  fieldCounts?: Record<string, number>;
+  /** 元素级外形校验拒收数（跨批累加） */
+  rejectedByShape?: number;
+  /** ref 真值校验拒收数（跨批累加） */
+  rejectedByRef?: number;
+  /** 被 trimState 条数上界挤出 state 的元素数（跨批累加，A3-e） */
+  droppedByLimit?: number;
+  /** 裁剪后落库 state 的估算 token（观测硬兜底是否在生效） */
+  stateTokens?: number;
+}
+
+export function traceV2SummaryMaintenance(
+  conversationId: string,
+  info: SummaryMaintenanceTraceInfo,
+): void {
+  if (consoleEnabled()) {
+    const detail = [
+      info.batches !== undefined ? `批数=${info.batches}` : null,
+      info.rejectedByShape ? `外形拒收=${info.rejectedByShape}` : null,
+      info.rejectedByRef ? `ref拒收=${info.rejectedByRef}` : null,
+      info.droppedByLimit ? `上限挤出=${info.droppedByLimit}` : null,
+      info.stateTokens !== undefined ? `state≈${info.stateTokens}token` : null,
+    ].filter(Boolean).join(' · ');
+    console.log(`[摘要维护] ${info.result}${detail ? ` · ${detail}` : ''}`);
+  }
+  void sinkSummaryMaintenance(conversationId, info);
 }
 
 function describe(event: AgentRuntimeEvent): string | null {

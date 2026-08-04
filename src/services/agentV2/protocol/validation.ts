@@ -400,8 +400,9 @@ export function assertSearchToolResult(value: unknown): asserts value is SearchT
   objectArray(result.candidates, protocol, 'candidates', value => {
     const candidate = record(value, protocol);
     string(candidate.alias, protocol, 'candidates.alias');
-    // snippet 允许空串：单轮聚合超出 TRANSCRIPT_TURN_MAX_CHARS 时，toolExecutor 会把低位
-    // candidate 的 snippet 裁成空串（保留 alias/source），不能用非空校验拦下这个合法状态。
+    // snippet 允许空串：单条 tool_result 超出 TRANSCRIPT_CALL_MAX_CHARS 时，toolExecutor
+    // 会把低位 candidate 的 snippet 裁成空串（保留 alias/source），不能用非空校验拦下
+    // 这个合法状态。
     if (typeof candidate.snippet !== 'string') {
       throw new ProtocolValidationError(protocol, 'candidates.snippet must be a string');
     }
@@ -562,7 +563,15 @@ export function assertResearcherAssistantTurn(
   const turn = record(value, protocol);
   optionalString(turn.text, protocol, 'text');
   objectArray(turn.toolCalls, protocol, 'toolCalls', v => transcriptToolCall(v, protocol));
-  if ((turn.toolCalls as unknown[]).length === 0) {
+  const toolCalls = turn.toolCalls as Array<{ toolUseId: string }>;
+  if (toolCalls.length === 0) {
     throw new ProtocolValidationError(protocol, 'toolCalls must not be empty');
+  }
+  // 同轮 toolUseId 必须唯一：重复的两条调用 ordinal 不同 → 两个 actionId → 真实扣两次预算，
+  // 且回灌时会发出两条 tool_call_id 相同的 tool 消息（对 OpenAI 兼容协议非法）。这里拦下来
+  // 走既有的整轮修复重试，比让它污染预算与消息序列要便宜。
+  const seen = new Set(toolCalls.map(callItem => callItem.toolUseId));
+  if (seen.size !== toolCalls.length) {
+    throw new ProtocolValidationError(protocol, 'toolCalls must have unique toolUseId');
   }
 }

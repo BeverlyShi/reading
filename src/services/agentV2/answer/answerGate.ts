@@ -78,7 +78,10 @@ export type AnswerGateOutcome =
  * Risk Gate / web_required 判定，不必为此再打一次查询。
  */
 export interface AnswerGateRegistryDeps extends Omit<CitationPromotionRegistryDeps, 'evidenceByCandidateRef'> {
-  evidenceByCandidateRef: (candidateRef: string) => Promise<EvidenceV2Record | null>;
+  evidenceByCandidateRef: (
+    researchSessionId: string,
+    candidateRef: string,
+  ) => Promise<EvidenceV2Record | null>;
   evidenceForSession: (researchSessionId: string) => Promise<EvidenceV2Record[]>;
   /**
    * BEV-368 E3：Evidence 表为空不等于「没有可摘材料」——零合法引用（如格式错误未晋升）
@@ -92,16 +95,20 @@ export interface AnswerGateRegistryDeps extends Omit<CitationPromotionRegistryDe
    * 走 Evidence，来源类型判定在 dryRun（未晋升写库）下同样成立——web_required 检查因此不再
    * 依赖"这一轮真的写了库"。
    */
-  candidateByRef: (candidateRef: string) => Promise<SearchCandidateRecord | null>;
+  candidateByRef: (
+    researchSessionId: string,
+    candidateRef: string,
+  ) => Promise<SearchCandidateRecord | null>;
 }
 
 async function sourceTypesOf(
   deps: AnswerGateRegistryDeps,
+  researchSessionId: string,
   citations: PromotionOutcome['citations'],
 ): Promise<Array<'book' | 'web'>> {
   const types: Array<'book' | 'web'> = [];
   for (const citation of citations) {
-    const candidate = await deps.candidateByRef(citation.candidateRef);
+    const candidate = await deps.candidateByRef(researchSessionId, citation.candidateRef);
     if (candidate) types.push(candidate.sourceType);
   }
   return types;
@@ -197,7 +204,7 @@ export async function runAnswerGate(
       // sourceTypesOf 改读候选真值后不再依赖本次晋升写库，dryRun 下同样成立——这也补上了
       // BEV-377 P1-3 的残留：结构性 issue 与 web_required_missing 现在能在同一轮
       // mechanical_fail 里一起暴露，repair 一次看全。
-      const sourceTypes = await sourceTypesOf(deps, promotion.citations);
+      const sourceTypes = await sourceTypesOf(deps, session.researchSessionId, promotion.citations);
       if (!sourceTypes.includes('web')) {
         issues.push({
           code: 'web_required_missing',
@@ -237,7 +244,7 @@ async function riskGateVerdict(
   promotion: PromotionOutcome,
 ): Promise<AnswerGateOutcome> {
   const { submission, stats } = input;
-  const sourceTypes = await sourceTypesOf(deps, promotion.citations);
+  const sourceTypes = await sourceTypesOf(deps, input.session.researchSessionId, promotion.citations);
   // BEV-380：web 摘要现已逐字落库（BEV-379）+ 引用合法性有机械校验兜底（citationPromotion.ts），
   // 单一 web 来源短答案不再比单一 book 来源风险更高——放宽为"来源类型单一即可"（全 book 或全
   // web），混合来源（book+web）信号仍不单一，照旧转语义复核。

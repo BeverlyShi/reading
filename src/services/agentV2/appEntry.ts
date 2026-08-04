@@ -33,15 +33,16 @@ import {
   type FrozenTask,
   type ProbeContextFocus,
 } from './protocol';
-import { SqlAgentRepository } from './persistence';
+import { SqlAgentRepository, agentDb } from './persistence';
 import {
   createConversation,
+  deleteConversation,
   loadRecentTurns,
   saveMessage as saveAgentTurn,
 } from './persistence/conversationStore';
 import {
   loadRollingSummary,
-  markRollingSummaryStatus,
+  markSummaryFailed,
   saveRollingSummary,
 } from './persistence/summaryStore';
 import { createProbeService } from './probe';
@@ -260,10 +261,29 @@ export function triggerSummaryMaintenance(conversationId: string): void {
     loadRecentTurns,
     loadRollingSummary,
     saveRollingSummary,
-    markSummaryFailed: (id) => markRollingSummaryStatus(id, 'failed'),
+    // UPSERT 版（A3-c）：新会话首次维护就失败时也能落下 failed 行，不再是空操作
+    markSummaryFailed,
     generate: createDefaultGenerator(),
     onFailure: (e) => recordSummaryFailureDetail(conversationId, e),
   }).then(result => recordSummaryMaintenanceResult(conversationId, result));
+}
+
+/**
+ * UI「删除对话」的 agent 侧入口（A2 删除口径统一）：连删 agent 侧全部派生数据
+ * （agent_messages + 滚动摘要 + 证据 / 研究会话 / task 侧终态等，见 conversationStore.deleteConversation）。
+ *
+ * 存在的理由：V1 的 `clearConversation` 只清 `ai_conversations`，agent 侧记忆原样保留并
+ * 继续注入 probe——用户「删了对话」，下一轮模型却还记得，这是删除口径不一致。
+ *
+ * 守卫口径：agentDb 不可用（非 Tauri 环境）时静默 no-op，与 V1 clearConversation 的
+ * isTauri 守卫对齐——此时本就无库可删，不该把浏览器预览环境的正常状态报成删除失败。
+ * 不可直连 conversationStore.deleteConversation：其内部 requireAgentDb 在非 Tauri 环境会抛错。
+ * DB 可用但删除失败时抛出，调用方据此不清 UI（与 clearConversation 同口径）。
+ */
+export async function deleteAgentConversation(conversationId: string): Promise<void> {
+  const db = await agentDb();
+  if (!db) return;
+  await deleteConversation(conversationId);
 }
 
 /**

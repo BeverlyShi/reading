@@ -32,8 +32,10 @@ export interface ResearchLoopLimits {
 }
 
 /**
- * 8 轮、12 次检索、6 次翻页、3 分钟墙钟——分别对齐 DEFAULT_RESEARCH_BUDGET
- * （research/limits.ts）与「单问题计划不该陪多问题计划跑满」的既有口径；
+ * 8 轮、12 次检索、6 次翻页、3 分钟墙钟。检索/翻页两维对齐 DEFAULT_RESEARCH_BUDGET
+ * （research/limits.ts）；墙钟这一维**只在这里定义**——limits.ts 曾有个无人消费的
+ * timeMs=120s 与此处的 180s 长期矛盾，已随 C1-b 删除，maxElapsedMs 是唯一生效口径。
+ * maxTurns 按「单问题计划不该陪多问题计划跑满」的既有口径定；
  * maxTurns=8 比 v1 的 6 轮督导上限（已删除的 MAX_SUPERVISOR_ROUNDS）略宽，因为 v2 自由
  * 工具循环一轮可以是多个并行检索，不是 v1 那种「一轮=一次 Supervisor 决策」的单位。
  */

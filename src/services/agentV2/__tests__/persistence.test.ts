@@ -192,6 +192,45 @@ describe('SqlAgentRepository round-trip', () => {
     expect((await repo.loadRollingSummary('conv-1'))?.status).toBe('stale');
   });
 
+  // A3-c：markSummaryFailed 必须是 UPSERT——新会话第一次维护就失败时压根还没有摘要行，
+  // 老的 UPDATE 版本是彻底的空操作，失败信号（UI 降级提示）就此丢失。
+  it('markSummaryFailed 对无摘要行的会话 UPSERT 出一行 failed', async () => {
+    const repo = new SqlAgentRepository();
+    await conversationStore.createConversation({ id: 'conv-1' });
+    expect(await repo.loadRollingSummary('conv-1')).toBeNull();
+
+    await summaryStore.markSummaryFailed('conv-1');
+    const row = await repo.loadRollingSummary('conv-1');
+    expect(row?.status).toBe('failed');
+    // version=0 + 空 state：后续维护读到它走增量路径，新版本为 1，与「从未有过摘要」一致
+    expect(row?.version).toBe(0);
+    expect(row?.state.constraints).toEqual([]);
+  });
+
+  it('markSummaryFailed 对已有行只改 status，不动 version/state', async () => {
+    const repo = new SqlAgentRepository();
+    await conversationStore.createConversation({ id: 'conv-1' });
+    await summaryStore.saveRollingSummary({
+      conversationId: 'conv-1', version: 5, schemaVersion: 1, summarizerVersion: 'v',
+      status: 'current', coveredThroughMessageId: 'm9', sourceHash: 'h',
+      state: {
+        userProvidedContext: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [],
+        constraints: [{
+          type: 'language', value: '用中文', scope: 'conversation',
+          sourceMessageId: 'm1', status: 'active',
+        }],
+      },
+    });
+
+    await summaryStore.markSummaryFailed('conv-1');
+    const row = await repo.loadRollingSummary('conv-1');
+    expect(row?.status).toBe('failed');
+    expect(row?.version).toBe(5);
+    expect(row?.coveredThroughMessageId).toBe('m9');
+    expect(row?.state.constraints).toHaveLength(1);
+  });
+
   // 发现7（saveMessage stale 标记范围过宽）：同 id 幂等重写完全相同的内容是空操作
   // （「重新回答」路径会这样重写 user 消息），不该连带触发全会话摘要失效。
   it('同 id 同内容重写（幂等）不标记摘要 stale；同 id 异内容才标记', async () => {

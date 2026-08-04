@@ -200,24 +200,31 @@ export interface ResearchRegistryPort {
   addElapsedMs(researchSessionId: string, deltaMs: number): Promise<void>;
   insertAttempt(record: SearchAttemptRecord): Promise<boolean>;
   settleAttempt(
+    researchSessionId: string,
     actionId: string,
     status: Exclude<SearchAttemptStatus, 'running'>,
     errorCode?: string,
     rawResult?: unknown,
   ): Promise<boolean>;
-  attemptById(actionId: string): Promise<SearchAttemptRecord | null>;
-  rawResultOf(actionId: string): Promise<unknown | null>;
+  attemptById(researchSessionId: string, actionId: string): Promise<SearchAttemptRecord | null>;
+  rawResultOf(researchSessionId: string, actionId: string): Promise<unknown | null>;
   seenFingerprints(researchSessionId: string): Promise<Set<string>>;
   seenResultIds(researchSessionId: string): Promise<Set<string>>;
   registerCandidate(
     record: Omit<SearchCandidateRecord, 'aliasOrdinal'>,
   ): Promise<SearchCandidateRecord>;
-  candidateByRef(candidateRef: string): Promise<SearchCandidateRecord | null>;
+  candidateByRef(
+    researchSessionId: string,
+    candidateRef: string,
+  ): Promise<SearchCandidateRecord | null>;
   candidateByAlias(
     researchSessionId: string,
     aliasOrdinal: number,
   ): Promise<SearchCandidateRecord | null>;
-  candidatesByAction(actionId: string): Promise<SearchCandidateRecord[]>;
+  candidatesByAction(
+    researchSessionId: string,
+    actionId: string,
+  ): Promise<SearchCandidateRecord[]>;
   deriveBudgetState(researchSessionId: string): Promise<ResearchBudgetState>;
 }
 

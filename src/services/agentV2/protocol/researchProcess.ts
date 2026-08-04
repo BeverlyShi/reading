@@ -66,7 +66,6 @@ export interface ResourceDescriptor {
 export interface ResearchBudget {
   searchCalls: number;
   readCalls: number;
-  timeMs: number;
 }
 
 // [BEV-375 停用] ResearchBaseContext / PlannerContext / SupervisorContext 是 Planner/Supervisor

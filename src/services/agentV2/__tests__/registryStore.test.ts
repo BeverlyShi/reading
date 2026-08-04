@@ -139,11 +139,11 @@ describe('registryStore · 检索认领（预算 claim）', () => {
     expect(await registryStore.insertAttempt(attempt('act-1'))).toBe(true);
     expect(await registryStore.insertAttempt(attempt('act-1'))).toBe(false);
 
-    await registryStore.settleAttempt('act-1', 'completed', undefined, { hits: 3 });
+    await registryStore.settleAttempt('rs-1', 'act-1', 'completed', undefined, { hits: 3 });
     const state = await registryStore.deriveBudgetState('rs-1');
     expect(state.spentSearchCalls).toBe(1);
     expect(state.limits).toEqual(BUDGET_LIMITS);
-    expect(await registryStore.rawResultOf('act-1')).toEqual({ hits: 3 });
+    expect(await registryStore.rawResultOf('rs-1', 'act-1')).toEqual({ hits: 3 });
   });
 
   it('rejected attempt 不计入预算', async () => {
@@ -165,9 +165,58 @@ describe('registryStore · 检索认领（预算 claim）', () => {
   it('settleAttempt 只对 running 生效，重复 settle 返回 false', async () => {
     await seedSession();
     await registryStore.insertAttempt(attempt('act-1'));
-    expect(await registryStore.settleAttempt('act-1', 'empty')).toBe(true);
-    expect(await registryStore.settleAttempt('act-1', 'completed')).toBe(false);
-    expect((await registryStore.attemptById('act-1'))?.status).toBe('empty');
+    expect(await registryStore.settleAttempt('rs-1', 'act-1', 'empty')).toBe(true);
+    expect(await registryStore.settleAttempt('rs-1', 'act-1', 'completed')).toBe(false);
+    expect((await registryStore.attemptById('rs-1', 'act-1'))?.status).toBe('empty');
+  });
+
+  // B2-a：action_id 是 32 位 FNV 哈希，跨会话碰撞概率非零。以下两条钉住「碰撞时读写都
+  // 不越会话边界」——尤其 settleAttempt 那条：没有 session 谓词时它会直接改写他人会话的行。
+  it('settleAttempt 带错 session → 零行受影响，他会话的行保持原值', async () => {
+    await seedSession('rs-1', 'task-1');
+    await seedSession('rs-2', 'task-2');
+    await registryStore.insertAttempt(attempt('act-collide'));
+
+    expect(await registryStore.settleAttempt('rs-2', 'act-collide', 'completed')).toBe(false);
+    const row = await registryStore.attemptById('rs-1', 'act-collide');
+    expect(row?.status).toBe('running');
+    expect(row?.researchSessionId).toBe('rs-1');
+  });
+
+  it('attemptById 带错 session 查不到，带对 session 才查得到', async () => {
+    await seedSession('rs-1', 'task-1');
+    await seedSession('rs-2', 'task-2');
+    await registryStore.insertAttempt(attempt('act-collide'));
+
+    expect(await registryStore.attemptById('rs-2', 'act-collide')).toBeNull();
+    expect(await registryStore.attemptById('rs-1', 'act-collide')).not.toBeNull();
+  });
+
+  // B2-b：碰撞判定收敛在 insertAttempt 内部，8 个调用点都不改——碰撞必须显式抛错冒泡，
+  // 而不是伪装成"这条动作早跑过了"的幂等重放。
+  it('跨 session 同 actionId → 抛 ActionIdCollisionError，且原行不被改写', async () => {
+    await seedSession('rs-1', 'task-1');
+    await seedSession('rs-2', 'task-2');
+    await registryStore.insertAttempt(attempt('act-collide', { query: 'q-a' }));
+
+    await expect(registryStore.insertAttempt(attempt('act-collide', {
+      researchSessionId: 'rs-2',
+      query: 'q-b',
+    }))).rejects.toBeInstanceOf(registryStore.ActionIdCollisionError);
+
+    const row = await registryStore.attemptById('rs-1', 'act-collide');
+    expect(row?.researchSessionId).toBe('rs-1');
+    expect(row?.query).toBe('q-a');
+    // rs-2 名下压根没有这条行——碰撞被拒，不是"写进去了但归属混了"
+    expect(await registryStore.attemptById('rs-2', 'act-collide')).toBeNull();
+  });
+
+  it('同 session 同 actionId 重放 → 返回 false，不抛（status 不参与身份判定）', async () => {
+    await seedSession();
+    expect(await registryStore.insertAttempt(attempt('act-1', { status: 'rejected' }))).toBe(true);
+    // 首跑 rejected、重放沿用旧行是合法场景：只要 (session, turn, tool) 一致就是幂等重放
+    expect(await registryStore.insertAttempt(attempt('act-1', { status: 'running' }))).toBe(false);
+    expect((await registryStore.attemptById('rs-1', 'act-1'))?.status).toBe('rejected');
   });
 
   it('seenFingerprints 派生正确', async () => {
@@ -220,7 +269,7 @@ describe('registryStore · 候选证据别名登记', () => {
     const first = await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
     const second = await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
     expect(second.aliasOrdinal).toBe(first.aliasOrdinal);
-    expect(await registryStore.candidatesByAction('act-1')).toHaveLength(1);
+    expect(await registryStore.candidatesByAction('rs-1', 'act-1')).toHaveLength(1);
   });
 
   it('candidateByAlias / candidateByRef 定点查询一致', async () => {
@@ -228,7 +277,27 @@ describe('registryStore · 候选证据别名登记', () => {
     await seedAttempt();
     const created = await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
     expect((await registryStore.candidateByAlias('rs-1', created.aliasOrdinal))?.candidateRef).toBe('cand-1');
-    expect((await registryStore.candidateByRef('cand-1'))?.aliasOrdinal).toBe(created.aliasOrdinal);
+    expect((await registryStore.candidateByRef('rs-1', 'cand-1'))?.aliasOrdinal).toBe(created.aliasOrdinal);
+  });
+
+  // B2-b：candidate_ref 同为 32 位 FNV 派生，跨会话撞 ref 必须显式失败——静默复用他会话的
+  // 候选会让别名指向完全无关的材料。
+  it('跨 session 撞 candidate_ref → 抛 CandidateRefCollisionError，原候选归属不变', async () => {
+    await seedSession('rs-1', 'task-1');
+    await seedSession('rs-2', 'task-2');
+    await seedAttempt();
+    await registryStore.insertAttempt({
+      actionId: 'act-2', researchSessionId: 'rs-2', turnIndex: 0, tool: 'search_books',
+      query: 'q', queryFingerprint: 'q', targetRefs: [], status: 'running',
+    });
+    await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
+
+    await expect(registryStore.registerCandidate(candidate('cand-1', 'act-2', {
+      researchSessionId: 'rs-2',
+    }))).rejects.toBeInstanceOf(registryStore.CandidateRefCollisionError);
+
+    expect((await registryStore.candidateByRef('rs-1', 'cand-1'))?.actionId).toBe('act-1');
+    expect(await registryStore.candidateByRef('rs-2', 'cand-1')).toBeNull();
   });
 
   it('seenResultIds 派生正确', async () => {
@@ -267,6 +336,66 @@ describe('transcriptStore · 逐轮 upsert 幂等', () => {
     ]));
     const transcript = await transcriptStore.loadTranscript('rs-1');
     expect(transcript.map(e => [e.turnIndex, e.ordinal])).toEqual([[0, 0], [0, 1], [1, 0]]);
+  });
+
+  it('坏行（JSON 解不开）→ 抛 TranscriptCorruptionError，日志带 session/turn/ordinal 定位', async () => {
+    await seedSession();
+    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(0, [
+      { toolUseId: 'tu-1', tool: 'search_books', input: {} },
+    ]));
+    const db = holder.db as { execute: (sql: string, params?: unknown[]) => Promise<unknown> };
+    await db.execute("UPDATE agent_research_transcript SET payload = '{坏JSON' WHERE ordinal = 0", []);
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(transcriptStore.loadTranscript('rs-1'))
+        .rejects.toBeInstanceOf(transcriptStore.TranscriptCorruptionError);
+      expect(errorSpy).toHaveBeenCalledWith('[agentV2] transcript 行损坏', {
+        researchSessionId: 'rs-1', turnIndex: 0, ordinal: 0,
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('坏行（能 parse 但形状不符协议）→ 同样 fail closed，不静默丢行', async () => {
+    await seedSession();
+    await transcriptStore.upsertTranscriptEntry('rs-1', {
+      kind: 'tool_result', turnIndex: 3, ordinal: 2, toolUseId: 'tu-1', content: 'r1',
+    });
+    const db = holder.db as { execute: (sql: string, params?: unknown[]) => Promise<unknown> };
+    // 合法 JSON、kind 也对，但缺 content——旧实现会原样喂进 assembleMessages 拼出畸形消息
+    await db.execute(
+      'UPDATE agent_research_transcript SET payload = ? WHERE ordinal = 2',
+      [JSON.stringify({ kind: 'tool_result', turnIndex: 3, ordinal: 2, toolUseId: 'tu-1' })],
+    );
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(transcriptStore.loadTranscript('rs-1'))
+        .rejects.toBeInstanceOf(transcriptStore.TranscriptCorruptionError);
+      expect(errorSpy).toHaveBeenCalledWith('[agentV2] transcript 行损坏', {
+        researchSessionId: 'rs-1', turnIndex: 3, ordinal: 2,
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('DB 层错误（SELECT 抛错）仍降级返回 []——「读不到」不等于「数据坏了」', async () => {
+    await seedSession();
+    const realDb = holder.db as { select: unknown };
+    holder.db = {
+      ...(realDb as object),
+      select: async () => { throw new Error('database is locked'); },
+    };
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await transcriptStore.loadTranscript('rs-1')).toEqual([]);
+    } finally {
+      warnSpy.mockRestore();
+      holder.db = realDb;
+    }
   });
 
   it('turnCount 随 transcript 落库正确派生（deriveBudgetState）', async () => {

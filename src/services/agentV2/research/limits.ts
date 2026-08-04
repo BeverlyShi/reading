@@ -14,12 +14,14 @@ import type { ResearchBudget } from '../protocol';
 
 /**
  * 一次研究的检索预算。searchCalls 按「每问题约两轮」定：5 个问题 × 2 轮 + 2 次回旋；
- * readCalls 是 web 摘要不足时补正文的次数；timeMs 是整轮研究的墙钟上限。
+ * readCalls 是 web 摘要不足时补正文的次数。
+ *
+ * 这里不再有 timeMs：墙钟上限见 loopGuard.DEFAULT_LOOP_LIMITS.maxElapsedMs（唯一生效
+ * 口径）。此前的 timeMs=120s 从来没有消费者，只和真正生效的 180s 互相矛盾。
  */
 export const DEFAULT_RESEARCH_BUDGET: ResearchBudget = {
   searchCalls: 12,
   readCalls: 6,
-  timeMs: 120_000,
 };
 
 /** 一批检索的并发上限。再高只会同时压向量库与联网供应商，换不来更快的收敛 */
@@ -33,8 +35,18 @@ export const BOOK_SEARCH_TOP_K = 6;
 
 /**
  * BEV-370：v2 自由工具循环 transcript 逐轮持久化的注入尺寸上限。
- * 单条工具结果 / 单轮全量分别设上限，超出部分由工具实现（BEV-371）裁剪后再落库与
- * 回灌模型——本 issue 只定常量，enforcement 不在此处。
+ * 单条候选 snippet 的上限，登记候选时即裁剪（toolExecutor.claimCandidateForResult）。
  */
 export const TRANSCRIPT_RESULT_MAX_CHARS = 2000;
-export const TRANSCRIPT_TURN_MAX_CHARS = 8000;
+
+/**
+ * B1-c：单条 tool_result 的模型可见文本上限（Σ candidates[].snippet + contextText）。
+ *
+ * 逐调用独立、零跨调用状态——这一点是刻意的：按整轮总量裁剪时，部分重放（只有未落
+ * transcript 的调用会重跑）的批次更小，同一条 tool_result 两次执行会裁出不同结果，
+ * 破坏 transcript 前缀稳定性。逐调用上限对「这一批里还有几条」免疫，天然稳定。
+ *
+ * 必须 > TOTAL_DELIVERY_BUDGET_CHARS（deliveryContext.ts）：交付层预算先于本上限生效，
+ * 两者相等或倒挂会让 contextText 一进来就被这里截一刀。
+ */
+export const TRANSCRIPT_CALL_MAX_CHARS = 4000;

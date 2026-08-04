@@ -81,8 +81,8 @@ function makeDeps(candidates: SearchCandidateRecord[]): AnswerGateRegistryDeps {
   return {
     candidateByAlias: async (researchSessionId, aliasOrdinal) =>
       byAlias.get(`${researchSessionId}:${aliasOrdinal}`) ?? null,
+    // 与生产 ON CONFLICT(id) DO UPDATE 同口径：重复晋升覆盖 payload、不新增行，无返回值
     insertEvidenceV2: async input => {
-      if (evidenceByRef.has(input.candidateRef)) return false;
       evidenceByRef.set(input.candidateRef, {
         id: input.id,
         researchSessionId: input.researchSessionId,
@@ -91,11 +91,16 @@ function makeDeps(candidates: SearchCandidateRecord[]): AnswerGateRegistryDeps {
         candidateRef: input.candidateRef,
         payload: input.payload,
       });
-      return true;
     },
-    evidenceByCandidateRef: async candidateRef => evidenceByRef.get(candidateRef) ?? null,
-    candidateByRef: async candidateRef =>
-      candidates.find(c => c.candidateRef === candidateRef) ?? null,
+    // B2-a：桩也按 research_session_id 过滤，与真实实现同口径
+    evidenceByCandidateRef: async (researchSessionId, candidateRef) => {
+      const record = evidenceByRef.get(candidateRef);
+      return record && record.researchSessionId === researchSessionId ? record : null;
+    },
+    candidateByRef: async (researchSessionId, candidateRef) =>
+      candidates.find(
+        c => c.researchSessionId === researchSessionId && c.candidateRef === candidateRef,
+      ) ?? null,
     evidenceForSession: async researchSessionId =>
       [...evidenceByRef.values()].filter(e => e.researchSessionId === researchSessionId),
     citableCandidatesForSession: async researchSessionId =>
@@ -143,9 +148,9 @@ function makeDepsWithEvidenceSpy(candidates: SearchCandidateRecord[]): {
         inserts += 1;
         return inner.insertEvidenceV2(input);
       },
-      evidenceByCandidateRef: async candidateRef => {
+      evidenceByCandidateRef: async (researchSessionId, candidateRef) => {
         lookups += 1;
-        return inner.evidenceByCandidateRef(candidateRef);
+        return inner.evidenceByCandidateRef(researchSessionId, candidateRef);
       },
     },
     insertCallCount: () => inserts,

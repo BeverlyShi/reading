@@ -14,7 +14,7 @@
  *
  * 晋升幂等：evidenceId = `ev2_` + fnv1a(candidateRef)，同一 candidate 无论被引用几次、
  * 跨几轮重放，只会晋升出同一条 Evidence（persistence/registryEvidenceStore.ts 的
- * insertEvidenceV2 本身也是 ON CONFLICT(id) DO NOTHING）。
+ * insertEvidenceV2 本身是 ON CONFLICT(id) DO UPDATE——重复晋升覆盖 payload，不新增行）。
  *
  * BEV-378 P0（逐字验真）修正了上一段原有的「模型输入只提供 alias，不参与 payload 任何一个
  * 字段」：模型现在还必须交出 citationQuotes——它为每个别名声明的逐字原文依据。该字段是
@@ -69,7 +69,10 @@ export interface PromotionOutcome {
 
 export interface CitationPromotionRegistryDeps extends VerifyQuotesDeps {
   candidateByAlias: (researchSessionId: string, aliasOrdinal: number) => Promise<SearchCandidateRecord | null>;
-  evidenceByCandidateRef: (candidateRef: string) => Promise<{ id: string } | null>;
+  evidenceByCandidateRef: (
+    researchSessionId: string,
+    candidateRef: string,
+  ) => Promise<{ id: string } | null>;
   insertEvidenceV2: (input: {
     id: string;
     researchSessionId: string;
@@ -82,7 +85,7 @@ export interface CitationPromotionRegistryDeps extends VerifyQuotesDeps {
       aliasOrdinal: number;
       quoteLocators?: string[];
     };
-  }) => Promise<boolean>;
+  }) => Promise<void>;
 }
 
 export interface ValidateAndPromoteCitationsInput {
@@ -190,7 +193,7 @@ export async function validateAndPromoteCitations(
       citations.push({ alias, candidateRef: candidate.candidateRef, evidenceId });
       continue;
     }
-    const existing = await deps.evidenceByCandidateRef(candidate.candidateRef);
+    const existing = await deps.evidenceByCandidateRef(input.sessionId, candidate.candidateRef);
     // BEV-378 P0：无条件写入（insertEvidenceV2 已改为 id 冲突时覆盖 payload）。此前只在
     // 「Evidence 不存在」时写，会把首轮晋升的引文永久钉死：needs_review → Reviewer blocking
     // → repair 为同一候选换了另一段引文 → 再次过闸时 existing 命中、不写库 → 终稿按新引文

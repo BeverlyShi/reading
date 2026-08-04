@@ -32,9 +32,15 @@ import {
   type TranscriptEntry,
   type TranscriptToolCall,
 } from '../protocol';
-import { isAbortError } from '../../llm/types';
+import { isAbortError, type LlmMessage } from '../../llm/types';
 import { emitRuntimeEvent } from '../runtimeEvents';
 import { runIdempotentOperation } from '../operation';
+import {
+  researchPromptBudgetTraceEnabled, traceV2ResearchPromptBudget,
+  type ResearchPromptBudgetTraceInfo,
+} from '../traceAdapter';
+import { estimateMessagesTokens, sliceByCodePoints } from '../tokens';
+import { MIN_VERIFIABLE_QUOTE_CHARS, normalizedLengthOf } from './quoteVerification';
 import { DEFAULT_RESEARCH_BUDGET } from './limits';
 import { forcedClosureTools, researchPhaseTools } from './toolDefinitions';
 import { assembleMessages } from './loopMessages';
@@ -194,6 +200,26 @@ function consecutiveClosureFailures(transcript: TranscriptEntry[], turnCount: nu
 }
 
 /**
+ * 系统代提交里「一条候选的引文文本」的唯一口径：按码点截断，不切开代理对（裸 slice 会在
+ * emoji/增补平面字符处留下孤立高位代理，让引文与原文归一化比对失配）。
+ */
+function forcedSubmitQuoteOf(candidate: SearchCandidateRecord): string {
+  return sliceByCodePoints(candidate.snippet, SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS);
+}
+
+/**
+ * 只保留「截断后仍够得上验真下限」的候选：这份草稿的引文依据就是截断后的 snippet，
+ * 归一化长度 < MIN_VERIFIABLE_QUOTE_CHARS 的候选送进 answerGate 必吃 quote_too_short，
+ * 白付一次 repair（甚至把整份代提交拖成 fallback）。用与 quoteVerification 同源的尺子
+ * 在拼装时就滤掉。
+ */
+function eligibleForcedSubmitCandidates(candidates: SearchCandidateRecord[]): SearchCandidateRecord[] {
+  return candidates.filter(
+    c => normalizedLengthOf(forcedSubmitQuoteOf(c)) >= MIN_VERIFIABLE_QUOTE_CHARS,
+  );
+}
+
+/**
  * 这一轮是否处于强制收口状态——从持久化事实判定，不重算 guard。
  *
  * markForcedClosure（persistence/registrySessionStore.ts）在 forced 轮的模型调用**之前**就把
@@ -213,21 +239,21 @@ function forcedClosureMarked(session: ResearchSessionV2): boolean {
 function buildSystemForcedAnswerDraft(candidates: SearchCandidateRecord[]): string {
   const lines = [SYSTEM_FORCED_SUBMIT_PREAMBLE];
   for (const candidate of candidates) {
-    const snippet = candidate.snippet.slice(0, SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS);
-    lines.push(`- ${snippet} [[cite:${aliasFor(candidate.aliasOrdinal)}]]`);
+    lines.push(`- ${forcedSubmitQuoteOf(candidate)} [[cite:${aliasFor(candidate.aliasOrdinal)}]]`);
   }
   return lines.join('\n');
 }
 
 /**
  * BEV-378 P0：系统代提交的引文依据。这份草稿的每一行**就是**候选 snippet 逐字罗列，所以引文
- * 依据取同一段截断文本即可——与 buildSystemForcedAnswerDraft 用同一个上限常量，两者必须同步，
- * 否则引文比正文长/短都会让验真对不上。这条路径不经模型，天然逐字，验真恒通过。
+ * 依据取同一段截断文本即可——与 buildSystemForcedAnswerDraft 共用 forcedSubmitQuoteOf（此前
+ * 是各自 slice 同一个常量，靠注释约定同步），否则引文比正文长/短都会让验真对不上。这条路径
+ * 不经模型，天然逐字，验真恒通过。
  */
 function buildSystemForcedCitationQuotes(candidates: SearchCandidateRecord[]): CitationQuote[] {
   return candidates.map(candidate => ({
     alias: aliasFor(candidate.aliasOrdinal),
-    quote: candidate.snippet.slice(0, SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS),
+    quote: forcedSubmitQuoteOf(candidate),
   }));
 }
 
@@ -242,8 +268,12 @@ async function systemForcedSubmit(
   session: ResearchSessionV2,
   turnIndex: number,
 ): Promise<ResearcherLoopOutcome> {
-  const candidates = (await ctx.deps.registry.citableCandidatesForSession(session.researchSessionId))
-    .slice(0, SYSTEM_FORCED_SUBMIT_CANDIDATE_LIMIT);
+  // 先按验真下限过滤、再取前 N：反过来会让几条过短候选把名额占掉。
+  // 过滤后为空时维持现状提交（空 citationQuotes 走 answerGate→fallback，已知非零成本，
+  // 但此时本就没有能通过验真的材料，硬塞过短引文只会多烧一次 repair 再落到同一处）。
+  const candidates = eligibleForcedSubmitCandidates(
+    await ctx.deps.registry.citableCandidatesForSession(session.researchSessionId),
+  ).slice(0, SYSTEM_FORCED_SUBMIT_CANDIDATE_LIMIT);
   const submitCall: TranscriptToolCall = {
     toolUseId: SYSTEM_FORCED_SUBMIT_TOOL_USE_ID,
     tool: 'submit_answer',
@@ -268,16 +298,32 @@ async function systemForcedSubmit(
   return land;
 }
 
+/**
+ * C1-c：研究环单轮 prompt 的分区估算。分区**只按消息位置**切——assembleMessages
+ * （loopMessages.ts）恒定产出 [0]=system 提示词、[1]=契约摘要、[2:]=transcript 重放，
+ * 这里纯读不写，一个字都不碰那份组装逻辑（前缀稳定性是研究环幂等的地基）。
+ */
+function researchPromptBudgetOf(messages: LlmMessage[]): ResearchPromptBudgetTraceInfo {
+  const systemTokens = estimateMessagesTokens(messages.slice(0, 1));
+  const contractTokens = estimateMessagesTokens(messages.slice(1, 2));
+  const transcriptTokens = estimateMessagesTokens(messages.slice(2));
+  return {
+    totalTokens: systemTokens + contractTokens + transcriptTokens,
+    systemTokens,
+    contractTokens,
+    transcriptTokens,
+    messageCount: messages.length,
+  };
+}
+
 // ── 主循环：guard → 组装 messages → 幂等模型调用 → landTurn ─────────────────
 
 async function mainLoop(
   ctx: LoopCtx,
   session: ResearchSessionV2,
-  initialNewCandidates: number,
 ): Promise<ResearcherLoopOutcome> {
   const { deps, signal, task } = ctx;
   const researchSessionId = session.researchSessionId;
-  let lastTurnNewCandidates = initialNewCandidates;
 
   for (;;) {
     if (signal.aborted) return cancelDueToAbort(deps, researchSessionId);
@@ -287,7 +333,6 @@ async function mainLoop(
       researchSessionId,
       turnCount: budget.turnCount,
       budget,
-      lastTurnNewCandidates,
     });
     if (typeof verdict === 'object' && 'blocked' in verdict) {
       await deps.registry.setSessionTermination(
@@ -335,6 +380,10 @@ async function mainLoop(
         execute: async () => {
           const transcript = await deps.transcript.loadTranscript(researchSessionId);
           const messages = assembleMessages(session, transcript);
+          // F12：估算本身要扫全量 messages，先问开关再算（生产环境两个消费方都关，白扫）。
+          if (researchPromptBudgetTraceEnabled()) {
+            traceV2ResearchPromptBudget(researchSessionId, turnIndex, researchPromptBudgetOf(messages));
+          }
           const tools = forced ? forcedClosureTools() : researchPhaseTools(session.contract.sourceConstraint.mode);
           const toolChoice = forced ? SUBMIT_ANSWER_TOOL_CHOICE : 'required';
           return callResearcherTurn(deps.call, messages, tools, toolChoice, signal, researchSessionId);
@@ -377,7 +426,6 @@ async function mainLoop(
     });
     await deps.registry.addElapsedMs(researchSessionId, Date.now() - turnStartedAt);
     if (land.kind !== 'continue') return land;
-    lastTurnNewCandidates = land.newCandidates;
   }
 }
 
@@ -450,7 +498,7 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
   });
   if (seedLand.kind !== 'continue') return seedLand;
 
-  return mainLoop(ctx, session, seedLand.newCandidates);
+  return mainLoop(ctx, session);
 }
 
 // ── resume：定位续跑点 ──────────────────────────────────────────────────
@@ -557,10 +605,10 @@ async function resume(input: ResumeLoopInput, deps: ResearcherLoopDeps): Promise
         forced: forcedClosureMarked(session),
       });
       if (land.kind !== 'continue') return land;
-      return mainLoop(ctx, session, land.newCandidates);
+      return mainLoop(ctx, session);
     }
     case 'next_model_call':
-      return mainLoop(ctx, session, 0);
+      return mainLoop(ctx, session);
   }
 }
 

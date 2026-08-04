@@ -95,6 +95,20 @@ function sinkEnabled(): boolean {
 }
 
 /**
+ * F12：给调用方的**前置**判定——记录最终会不会被消费（落盘 或 被 observer 采走）。
+ *
+ * 存在的理由是性能而非语义：sinkPromptEstimate / sinkResearchPromptBudget 的 payload 要先
+ * 扫全量 prompt 估算 token（O(transcript)，研究环每轮重放 ⇒ 整体 O(transcript²)），而生产
+ * 环境 sinkEnabled() 恒 false，这份扫描百分百白做。调用方先问这里，false 就连估算都不算。
+ *
+ * 口径必须与 appendLine 的消费条件一致：observer（评测采集器）在 sinkEnabled() 之前就拿到
+ * 记录，所以这里也要把 observer 算进去，否则评测模式下会静默丢记录。
+ */
+export function traceRecordingEnabled(): boolean {
+  return sinkEnabled() || traceObserver !== null;
+}
+
+/**
  * BEV-368：全文模式门控。sinkEnabled()（dev + Tauri + 未被手动关闭）时默认开——日常对话
  * 也要看得到全文；手动后门 `window.__chatTraceFullContext = false`（见上方 Window 声明）
  * 可显式关闭，回到只落体积字段。开启后：context 记录落完整消息（增量去重，见
@@ -112,7 +126,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -225,6 +239,13 @@ export interface TraceRecord {
   answerRepairInfo?: unknown;
   // kind=answer_finalize 的字段（answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿）
   answerFinalizeInfo?: unknown;
+  // kind=prompt_estimate 的字段（C1-c：traceLlm.ts 在模型调用前算出的 prompt 总量估算）
+  promptEstimate?: unknown;
+  // kind=research_prompt_budget 的字段（C1-c：研究环单轮 prompt 的 system/contract/transcript 分区）
+  promptBudgetTurnIndex?: number;
+  promptBudgetInfo?: unknown;
+  // kind=summary_maintenance 的字段（A3-d：滚动摘要维护结果与 patch 命中/拒收计数）
+  summaryMaintenanceInfo?: unknown;
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -483,6 +504,64 @@ export async function sinkAnswerFinalize(researchSessionId: string, info: unknow
     kind: 'answer_finalize',
     researchSessionId,
     answerFinalizeInfo: info,
+  });
+}
+
+/**
+ * C1-c：一次模型调用的 prompt 总量估算落盘（traceLlm.ts withLlmTrace 在调用**之前**打）。
+ *
+ * 与 kind='usage' 的真实 promptTokens 互补而非重复：usage 只有调用成功才有，超时/报错的
+ * 调用在 trace 里恰好没有任何 prompt 规模信息，而那正是最需要知道「是不是喂太大了」的时候。
+ * phase 留 null，与同为 label 口径的 kind='context' 一致（评测侧按 label 前缀筛阶段）。
+ */
+export async function sinkPromptEstimate(label: string, estimate: unknown): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'prompt_estimate',
+    label,
+    promptEstimate: estimate,
+  });
+}
+
+/**
+ * C1-c：研究环单轮 prompt 的分区估算落盘（research/loopDriver.ts execute 闭包内）。
+ * 分区（system / contract / transcript）回答的是「涨的是哪一段」——研究环重放全量
+ * transcript，总量涨得快，但只有分区能区分「系统提示词写胖了」和「历史攒太多了」。
+ */
+export async function sinkResearchPromptBudget(
+  researchSessionId: string,
+  turnIndex: number,
+  info: unknown,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'research_prompt_budget',
+    researchSessionId,
+    promptBudgetTurnIndex: turnIndex,
+    promptBudgetInfo: info,
+  });
+}
+
+/**
+ * 滚动摘要维护结果落盘（A3-d）：patch 命中/拒收计数、批数、裁剪后 state 体积与维护结论。
+ * phase 记 null——摘要维护是提问结束后 fire-and-forget 的旁路，不属于任何一个作答阶段。
+ * 模型级 token/耗时已由 withLlmTrace('滚动摘要') 覆盖，这里不重复。
+ */
+export async function sinkSummaryMaintenance(conversationId: string, info: unknown): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: null,
+    kind: 'summary_maintenance',
+    conversationId,
+    summaryMaintenanceInfo: info,
   });
 }
 

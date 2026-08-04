@@ -11,8 +11,10 @@
  *   每本书至多附一次全文——同轮第二次及以后命中同一短书的调用改渲染短桩，指向已经携带
  *   全文的候选别名（BEV-380：真实 trace 里同一短书在同轮两个调用各自附一次全文，模型
  *   可见文本里出现重复拷贝）。全文从 content_raw 取而非 chunk 拼接——即使存量 chunk
- *   尚未重建（BEV-368 分句吞小数事故），模型看到的也是完好原文。C2 的去重/预算不动这条
- *   分支——短书全文本就整书唯一，且逻辑已经很完备。
+ *   尚未重建（BEV-368 分句吞小数事故），模型看到的也是完好原文。B1-c 起这条分支也纳入
+ *   预算门：按剩余额度截断，额度不足最小阈值时不附全文、也不登记别名（避免后续短桩指向
+ *   一份根本没交付过的全文）。表头长度一并计入预算；额度装不下整本时改用「正文节选」
+ *   表头并且**不登记全量别名**——「宣称全量」与「实际交付」必须是同一件事。
  * - 长书（含 content_raw 缺失/为空的书——EPUB 目前不落 content_raw，见 bookService.ts
  *   头注释，故保守按长书处理，不静默放弃增强）：每个候选附邻接 chunk。
  *   - C1 结构感知切块：命中 chunk 带 struct_group_id（列表/表格/引用/代码块被切成多块
@@ -26,10 +28,11 @@
  *     若后面某个候选把它当邻接/结构组兄弟块取出会是重复内容）。邻接/组查询结果按此过滤，
  *     命中过的直接跳过，不重复拼进上下文——同一本书相邻两个命中共享的中间块只出现一次。
  *   - **C2 全局预算**：`TOTAL_DELIVERY_BUDGET_CHARS` 是单次 buildBookDeliveryContext 调用
- *     产出总量的软上限，按 `results`（检索排名）顺序累计；一旦累计达到/超过预算，后续候选
- *     不再追加邻接/结构组区块（短书全文分支不受此预算门限制，优先级更高）。单候选截断上限
- *     （ADJACENT_CONTEXT_MAX_CHARS / STRUCT_GROUP_CONTEXT_MAX_CHARS）依旧保留，作为预算之外
- *     的单项闸门。
+ *     产出总量的上限，按 `results`（检索排名）顺序累计。B1-c 起是**加时判**：剩余额度不足
+ *     最小阈值就跳过该候选，够则把本区块按剩余额度截断后再追加——旧的「加之前判」允许最后
+ *     一块整块超出预算，实际产出可远超账面。短书全文分支同样受此门限（见上）。单候选截断
+ *     上限（ADJACENT_CONTEXT_MAX_CHARS / STRUCT_GROUP_CONTEXT_MAX_CHARS）依旧保留，作为
+ *     预算之外的单项闸门。
  *
  * 去重决策在执行时（toolExecutor.ts 调用本模块时）做出并固化进落库的 SearchToolResult.
  * contextText——渲染函数（loopMessages.ts renderSearchToolResult）保持纯函数，只原样输出
@@ -45,6 +48,7 @@ import { isTauri } from '../../../env';
 import { getContentRawText } from '../../../contentRawService';
 import { stripHtml } from '../../../lightweightAiService';
 import { parseRef, type NormalizedSearchResult } from '../../protocol';
+import { sliceByCodePoints } from '../../tokens';
 import { adjacentSeqs, assembleAdjacentContextBlock } from '../../../retrieval/neighbors';
 
 /** content_raw 剥 HTML 后短于此视为「短书」，附全文 */
@@ -53,6 +57,10 @@ export const SHORT_BOOK_CHAR_THRESHOLD = 6000;
 /** 短书全文区块的截断上限（与短书阈值一致：定义即是「短」，不需要再截更短） */
 export const FULL_TEXT_BLOCK_MAX_CHARS = 6000;
 
+/** 短书区块表头：全量交付 / 受预算所限只给了节选。两者互斥，表头长度一律计入预算 */
+const fullTextHeader = (title: string) => `【以下为《${title}》全文，供组织答案时理解上下文】\n`;
+const excerptHeader = (title: string) => `【以下为《${title}》正文节选（受上下文预算所限未能全量返回）】\n`;
+
 /** 长书单候选邻接上下文的截断上限（无 struct_group_id 时的老行为） */
 export const ADJACENT_CONTEXT_MAX_CHARS = 2000;
 
@@ -60,9 +68,22 @@ export const ADJACENT_CONTEXT_MAX_CHARS = 2000;
  *  清单；但仍要封顶，C2 的跨候选预算问题不在本期放大太多 */
 export const STRUCT_GROUP_CONTEXT_MAX_CHARS = 4000;
 
-/** C2：单次 buildBookDeliveryContext 调用产出总量的软上限——按检索排名顺序累计，
- *  超出后不再追加邻接/结构组区块（短书全文分支优先级更高，不受此限）。 */
-export const TOTAL_DELIVERY_BUDGET_CHARS = 8000;
+/**
+ * C2 / B1-c：单次 buildBookDeliveryContext 调用产出总量的上限——按检索排名顺序累计，
+ * **加时判**（按剩余额度截断当前区块），不是「加之前判」（最后一块可整块超出）。
+ * 短书全文分支同样受此门限约束。
+ *
+ * 必须 < TRANSCRIPT_CALL_MAX_CHARS（research/limits.ts）：contextText 先在这里成型，
+ * 再和 snippet 一起过单调用预算；这里放得比那儿宽，交付上下文一进 tool_result 就会被
+ * 二次截断，两道预算互相打架。
+ *
+ * 调用方（toolExecutor 阶段 2.5）可以用 budgetChars 传入更紧的额度——单调用预算里
+ * snippet 与 coverageContext 已经吃掉的部分在那里扣完再传进来，这里取两者的较小值。
+ */
+export const TOTAL_DELIVERY_BUDGET_CHARS = 3500;
+
+/** 剩余额度低于此值就不再起新区块——几十个字的残段对模型没有用，只是噪声 */
+const MIN_DELIVERY_BLOCK_CHARS = 200;
 
 interface BookMeta {
   isShort: boolean;
@@ -161,11 +182,15 @@ async function loadAdjacentRows(chunkId: string): Promise<AdjacentRowsResult> {
  * @param turnState 整轮共享去重状态（BEV-380 短书 + C2 长书邻接/结构组），缺省时退化为
  *   单次调用内去重（旧行为，供不关心跨调用场景的调用点/测试直接用）。C2 的产出总量预算
  *   （TOTAL_DELIVERY_BUDGET_CHARS）与 turnState 无关，每次调用独立重新计数。
+ * @param budgetChars 本次调用可用的产出额度上限，与 TOTAL_DELIVERY_BUDGET_CHARS 取较小值。
+ *   调用方据此把单调用预算（snippet + coverageContext 之外的剩余额度）前移到装配时点，
+ *   避免上下文在这里成型之后再被 tool_result 层整体删掉。
  */
 export async function buildBookDeliveryContext(
   results: NormalizedSearchResult[],
   resultAliases: Map<string, string> = new Map(),
   turnState: TurnDeliveryState = createTurnDeliveryState(),
+  budgetChars: number = TOTAL_DELIVERY_BUDGET_CHARS,
 ): Promise<string | undefined> {
   const bookResults = results.filter((r) => r.source === 'book' && r.book);
   if (bookResults.length === 0) return undefined;
@@ -175,11 +200,19 @@ export async function buildBookDeliveryContext(
   const attachedThisCallBookIds = new Set<string>();
   const stubbedThisCallBookIds = new Set<string>();
   const sections: string[] = [];
-  // C2：单次调用的产出总量预算，按 results（检索排名）顺序累计；只门控邻接/结构组区块，
-  // 短书全文分支优先级更高、不受此限（但仍计入累计量，反映真实产出总量）。
+  // C2 + B1-c：单次调用的产出总量预算，按 results（检索排名）顺序累计；短书全文与
+  // 邻接/结构组区块一并受门控，加时按剩余额度截断。
+  const budget = Math.min(TOTAL_DELIVERY_BUDGET_CHARS, budgetChars);
   let budgetUsed = 0;
 
   for (const result of bookResults) {
+    // 预算门提前到任何重活之前：loadBookMeta 是「取全书 content_raw + 正则剥 HTML」，
+    // 额度耗尽时它的结果无论如何都用不上。budgetUsed 单调递增——这一条不够起一段有意义
+    // 的区块，后面的候选同样不够，直接 break。代价是耗尽之后不再补短桩、不再登记
+    // deliveredChunkIds（后续调用最多重复交付一次已经在 snippet 里露过的块，属冗余不属
+    // 错误），换掉的是每个候选一次全书 IO。
+    if (budget - budgetUsed < MIN_DELIVERY_BLOCK_CHARS) break;
+
     const book = result.book!;
     const parsed = parseRef(book.bookRef);
     const bookId = parsed?.kind === 'book' ? parsed.id : undefined;
@@ -206,12 +239,39 @@ export async function buildBookDeliveryContext(
         continue;
       }
 
-      attachedThisCallBookIds.add(bookId);
-      turnState.deliveredAliasesByBook.set(bookId, alias ? [alias] : []);
-      const fullText = meta.plainText.slice(0, FULL_TEXT_BLOCK_MAX_CHARS);
-      const fullSection = `【以下为《${book.bookTitle}》全文，供组织答案时理解上下文】\n${fullText}`;
-      sections.push(fullSection);
-      budgetUsed += fullSection.length;
+      // B1-c：短书全文纳入预算门。额度不够起一段有意义的全文时**既不附全文、也不登记
+      // deliveredAliasesByBook**——登记了却没附，后面的调用会渲染出指向「其实没交付过
+      // 全文」的别名的短桩，比不提这本书更糟。
+      const remaining = budget - budgetUsed;
+      if (remaining < MIN_DELIVERY_BLOCK_CHARS) continue;
+
+      // 表头长度计入预算，先按「全量表头」试算正文额度；只有正文一字不落地装进来才算
+      // 全量交付。登记 deliveredAliasesByBook（= 对后续调用宣称"已全量返回"）推迟到这
+      // 一刻——截断的节选不登记，绝不让后来的短桩指向一份被截过的全文。
+      const header = fullTextHeader(book.bookTitle);
+      const fullBody = sliceByCodePoints(
+        meta.plainText,
+        Math.min(FULL_TEXT_BLOCK_MAX_CHARS, remaining - header.length),
+      );
+      if (fullBody === meta.plainText) {
+        attachedThisCallBookIds.add(bookId);
+        turnState.deliveredAliasesByBook.set(bookId, alias ? [alias] : []);
+        const fullSection = header + fullBody;
+        sections.push(fullSection);
+        budgetUsed += fullSection.length;
+        continue;
+      }
+
+      // 装不下全量：换节选表头（表头本身更长，正文额度要按它重算），不登记全量别名。
+      const partialHeader = excerptHeader(book.bookTitle);
+      const partialBody = sliceByCodePoints(
+        meta.plainText,
+        Math.min(FULL_TEXT_BLOCK_MAX_CHARS, remaining - partialHeader.length),
+      );
+      if (partialBody.length < MIN_DELIVERY_BLOCK_CHARS) continue;
+      const partialSection = partialHeader + partialBody;
+      sections.push(partialSection);
+      budgetUsed += partialSection.length;
       continue;
     }
 
@@ -220,9 +280,10 @@ export async function buildBookDeliveryContext(
     // 新邻接内容重复取出；这一步与预算门无关，无论本候选是否还有余量都要登记。
     turnState.deliveredChunkIds.add(book.chunkId);
 
-    // C2 全局预算：累计产出达到/超过上限后，后续候选不再追加邻接/结构组区块
-    // （短书全文分支不受此限，见上）。
-    if (budgetUsed >= TOTAL_DELIVERY_BUDGET_CHARS) continue;
+    // C2 + B1-c 全局预算：剩余额度不够起一段有意义的区块就跳过（跳过在查库之前，省一次
+    // DB 往返，也不把这些 chunk 标记成「已交付」）；够就查回来、按剩余额度截断后再追加。
+    const remaining = budget - budgetUsed;
+    if (remaining < MIN_DELIVERY_BLOCK_CHARS) continue;
 
     const { rows, maxChars } = await loadAdjacentRows(book.chunkId);
     if (rows.length === 0) continue;
@@ -242,8 +303,13 @@ export async function buildBookDeliveryContext(
       maxChars,
     });
     if (!adjacentSection) continue;
-    sections.push(adjacentSection);
-    budgetUsed += adjacentSection.length;
+    // 加时判：单候选上限（maxChars）之外再按本次调用的剩余额度截一刀。走码点截断——
+    // 裸 slice 落点正好在代理对中间会留下孤立高位代理（详见 tokens.sliceByCodePoints）。
+    // 额度按码点计（与 *_MAX_CHARS 的既有口径一致），星形平面字符密集的文本实际
+    // UTF-16 长度最多到额度的两倍；budgetUsed 按真实产出记账，不会连锁放大。
+    const trimmed = sliceByCodePoints(adjacentSection, remaining);
+    sections.push(trimmed);
+    budgetUsed += trimmed.length;
   }
 
   return sections.length > 0 ? sections.join('\n\n') : undefined;

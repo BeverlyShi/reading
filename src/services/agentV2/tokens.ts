@@ -59,6 +59,36 @@ export function estimateConversationTokens(turns: ConversationTurn[]): number {
   return turns.reduce((sum, turn) => sum + estimateTurnTokens(turn), 0);
 }
 
+/**
+ * 一条待估算的模型消息的最小结构形状。刻意不复用 llm/types 的 LlmMessage：本模块是
+ * agentV2 的估算底座，反向依赖 llm 层只为一个类型不值当；结构化最小形状让任何近似
+ * OpenAI 消息形状的对象都能直接传进来（LlmMessage 结构上天然满足）。
+ */
+export interface EstimatableMessage {
+  content?: string | null;
+  tool_calls?: unknown;
+}
+
+/**
+ * 估算一整个 prompt（messages 数组）的 token 总量：Σ(正文 + tool_calls 序列化 + role 开销)。
+ *
+ * 为什么要它：模型真实 promptTokens 只有调用成功才拿得到，而「prompt 到底有多大、
+ * 大在哪一段」恰恰是调用超时/截断时最需要的信息。这份估算与 estimateTokens 同口径，
+ * 在调用前就能算出来，失败调用也留得下痕迹。tool_calls 必须计入——研究环 assistant 轮
+ * 的正文常常为空，全部体积都在工具调用参数里，漏掉它等于把研究环估成 0。
+ */
+export function estimateMessagesTokens(messages: EstimatableMessage[]): number {
+  let total = 0;
+  for (const message of messages) {
+    total += estimateTokens(message.content ?? '');
+    if (message.tool_calls !== undefined && message.tool_calls !== null) {
+      total += estimateTokens(JSON.stringify(message.tool_calls) ?? '');
+    }
+    total += ROLE_OVERHEAD_TOKENS;
+  }
+  return total;
+}
+
 /** 估算摘要 state 的 token 量（按序列化 JSON 的文本规模）——裁剪逻辑直接用这个 */
 export function estimateStateTokens(state: RollingSummary['state']): number {
   return estimateTokens(JSON.stringify(state));
@@ -88,6 +118,28 @@ export function clampText(text: string, maxTokens: number): TruncatedText {
     chars = Math.floor(chars * 0.9);
   }
   return { text: `${text.slice(0, chars)}…`, truncated: true };
+}
+
+/**
+ * 按 Unicode 码点截断，绝不切开 UTF-16 代理对。
+ *
+ * 为什么需要它：`text.slice(0, n)` 按 UTF-16 码元切，落点正好在代理对中间时会留下一个孤立的
+ * 高位代理（U+D800~U+DBFF）。这种半个字符会被 JSON 序列化成 \uD83D 之类的孤儿转义、被模型
+ * 侧渲染成替换符，更糟的是引文验真按归一化子串比对时，截断出的引文与原文对不上。凡是
+ * 「截断后还要拿去比对/展示」的文本，都必须走这里而不是裸 slice。
+ *
+ * max<=0 返回空串；max 大于文本码点数时原样返回。
+ */
+export function sliceByCodePoints(text: string, max: number): string {
+  if (max <= 0) return '';
+  let index = 0;
+  let count = 0;
+  while (index < text.length && count < max) {
+    const code = text.codePointAt(index)!;
+    index += code > 0xffff ? 2 : 1;
+    count += 1;
+  }
+  return text.slice(0, index);
 }
 
 /**
@@ -122,6 +174,17 @@ export const TOKEN_BUDGET = {
   recentMax: 2000,
   /** 滚动摘要软上限，超限执行确定性裁剪 */
   summaryMax: 1000,
+  /**
+   * A3-b：喂给摘要模型的**单条**挤出消息上限。一条粘贴进来的长文（整章书摘、报错日志）
+   * 能顶掉整个摘要输入预算，甚至直接超出模型上下文让整轮摘要失败——摘要只需要认出
+   * 「这轮在说什么」，不需要读完原文，故单条先截断带标记（clampText）再入批。
+   */
+  summaryTurnMax: 800,
+  /**
+   * A3-b：一次摘要模型调用的输入总预算（挤出段部分）。超出就切成连续多批串行叠加，
+   * 而不是把整段塞进一次调用——见 maintenance.ts splitBatches。
+   */
+  summaryInputMax: 3000,
   /**
    * BEV-361：探测 payload 中选区正文的上限。库里存全量（作答层要用），
    * 只在组装探测 payload 时裁剪——探测只需要认出指代对象，不需要读完整段。

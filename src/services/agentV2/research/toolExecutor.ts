@@ -43,8 +43,9 @@ import {
   type SearchToolResult,
 } from '../protocol';
 import { actionIdFor, fnv1a } from './actionId';
-import { ACTION_TIMEOUT_MS, MAX_BATCH_CONCURRENCY, TRANSCRIPT_RESULT_MAX_CHARS, TRANSCRIPT_TURN_MAX_CHARS } from './limits';
+import { ACTION_TIMEOUT_MS, MAX_BATCH_CONCURRENCY, TRANSCRIPT_CALL_MAX_CHARS, TRANSCRIPT_RESULT_MAX_CHARS } from './limits';
 import { attemptFingerprint } from './queryFingerprint';
+import { sliceByCodePoints } from '../tokens';
 import { resolveResources as resolveResourcesReal, searchableBookIds, type ResolveResourcesInput } from './resourceResolver';
 import { traceV2ToolGate } from '../traceAdapter';
 import { GENERIC_REJECTION_MESSAGES, gateSearchCall, type GateContext } from './tools/toolGate';
@@ -76,10 +77,16 @@ export type { ResolveResourcesInput };
 interface TurnExecutionState {
   delivery: TurnDeliveryState;
   candidateClaims: Map<string, Promise<SearchCandidateRecord>>;
+  /**
+   * B1-b2：待装配的交付层素材，key 是 call 在本轮 calls 里的下标（= call ordinal 的序）。
+   * 执行/重放阶段只往里塞原始命中与候选记录，contextText/notice/sourceCoverage 一律由
+   * 阶段 2.5 按下标升序单线程算出来（见 assembleDeliveryContexts 头注释）。
+   */
+  deliveryPending: Map<number, { raw: NormalizedSearchResult[]; candidates: SearchCandidateRecord[] }>;
 }
 
 function createTurnExecutionState(): TurnExecutionState {
-  return { delivery: createTurnDeliveryState(), candidateClaims: new Map() };
+  return { delivery: createTurnDeliveryState(), candidateClaims: new Map(), deliveryPending: new Map() };
 }
 
 /**
@@ -95,11 +102,17 @@ export const DIRECT_READ_NOTICE =
 // ── 依赖注入 ─────────────────────────────────────────────────────────────
 
 export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
+  /**
+   * B2-b：返回 false = 幂等重放（同一动作已认领过）；action_id 哈希碰撞在 store 内直接
+   * 抛 ActionIdCollisionError，本文件全部 insertAttempt 调用点因此都不做额外判定——
+   * 碰撞会顺着 executeSearchTurn 冒泡到 loopDriver 显式失败，而不是静默串号。
+   */
   insertAttempt: (record: SearchAttemptRecord) => Promise<boolean>;
-  attemptById: (actionId: string) => Promise<SearchAttemptRecord | null>;
+  attemptById: (researchSessionId: string, actionId: string) => Promise<SearchAttemptRecord | null>;
   /** settleAttempt 落库的原始 NormalizedSearchResult[]；终态重放据此重建 contextText/notice */
-  rawResultOf: (actionId: string) => Promise<unknown | null>;
+  rawResultOf: (researchSessionId: string, actionId: string) => Promise<unknown | null>;
   settleAttempt: (
+    researchSessionId: string,
     actionId: string,
     status: Exclude<SearchAttemptStatus, 'running'>,
     errorCode?: string,
@@ -112,7 +125,10 @@ export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
     researchSessionId: string,
     resultId: string,
   ) => Promise<SearchCandidateRecord | null>;
-  candidatesByAction: (actionId: string) => Promise<SearchCandidateRecord[]>;
+  candidatesByAction: (
+    researchSessionId: string,
+    actionId: string,
+  ) => Promise<SearchCandidateRecord[]>;
   seenEffectiveFingerprints: (researchSessionId: string) => Promise<Set<string>>;
   deriveBudgetState: (researchSessionId: string) => Promise<ResearchBudgetState>;
   completedSourceRefs?: (researchSessionId: string) => Promise<Set<string>>;
@@ -217,12 +233,22 @@ export function rejectNotStarted(toolUseId: string): SearchToolResult {
 // ── 单条调用：终态重放（跳过闸门与执行，直接从登记簿重建结果）──────────────
 //
 // 这条重放路径专门覆盖「settleAttempt 已落库、但 tool_result 消息还没写进 transcript
-// 就崩溃」的窗口——重启后从 candidatesByAction 直接重建 candidates，不重新执行、不重新
-// 登记。contextText（BEV-368 方案 D）与 notice（BEV-377 P0-1 直读断言）从 rawResultOf
-// （settleAttempt 落库的原始 NormalizedSearchResult[]）重建：candidates 走登记簿是因为
-// alias 必须与已登记的一致，而这两个交付层字段不进登记簿，只能回到原始检索结果重算，
+// 就崩溃」的窗口——重启后重建 candidates，不重新执行、不重新登记。
+//
+// B1-b：候选重建以 rawResultOf（settleAttempt 落库的原始 NormalizedSearchResult[]）为准，
+// 按 raw 顺序逐条 candidateByResultId 查回登记行。**不能**用 candidatesByAction 当主路径：
+// candidate 行只挂在「首次登记它的那个 action」名下，同一 resultId 被本会话更早的调用登记
+// 过时（跨轮复用，或同轮两个调用命中同一 chunk），本次 attempt 名下一条候选都没有——重放
+// 会写出候选整体丢失的 tool_result，模型看不到那批 src_N，后续引用/晋升直接缺料。
+//
+// 不去重：fresh 路径对同一 resultId 出现两次的 raw 会输出两条同别名候选（见 runExecuteEntry
+// 的逐条 claim），重放必须逐条镜像同一形状，才谈得上「字节相同」。查库结果用局部 Map 缓存，
+// 缓存的是查询而不是输出。查不到候选行（登记事故/外部改库）时 warn 后跳过该条，不阻塞重放。
+//
+// contextText（BEV-368 方案 D）与 notice（BEV-377 P0-1 直读断言）同样从 rawResults 重算，
 // 判定口径与 runExecuteEntry 首次执行完全同源（allDirectReadHits/buildBookDeliveryContext）。
-// rawResult 缺失或形状不符（如旧数据）时退化为只重建 candidates，不阻塞重放。
+// rawResult 缺失或形状不符（老数据 raw_result 为 NULL）时**必须回落** candidatesByAction，
+// 否则老会话 resume 会拿到空候选。
 
 /**
  * rawResultOf 反序列化守卫：只做结构性最小校验（数组 + 每项带 resultRef/source），
@@ -272,9 +298,40 @@ function isWholeBookStructuralBootstrap(results: NormalizedSearchResult[]): bool
   });
 }
 
+/**
+ * B1-b：按 raw 结果顺序逐条查回登记簿里的候选行（跨 attempt 复用的候选也能查到，
+ * 因为 candidateByResultId 按 (session, resultId) 定位而不是按 action_id）。
+ * 逐条输出、不去重——fresh 路径同 resultId 出现两次就输出两条，重放照样输出两条。
+ */
+async function rebuildCandidatesFromRaw(
+  deps: ToolExecutorDeps,
+  researchSessionId: string,
+  rawResults: NormalizedSearchResult[],
+): Promise<SearchCandidateRecord[]> {
+  const looked = new Map<string, SearchCandidateRecord | null>();
+  const candidates: SearchCandidateRecord[] = [];
+  for (const result of rawResults) {
+    let record = looked.get(result.resultRef);
+    if (record === undefined) {
+      record = await deps.registry.candidateByResultId(researchSessionId, result.resultRef);
+      looked.set(result.resultRef, record);
+    }
+    if (!record) {
+      console.warn('[agentV2] 终态重放：候选缺失，跳过该条', {
+        researchSessionId,
+        resultRef: result.resultRef,
+      });
+      continue;
+    }
+    candidates.push(record);
+  }
+  return candidates;
+}
+
 async function buildTerminalReplayResult(
   deps: ToolExecutorDeps,
   researchSessionId: string,
+  index: number,
   toolUseId: string,
   attempt: SearchAttemptRecord,
   turnState: TurnExecutionState,
@@ -291,41 +348,25 @@ async function buildTerminalReplayResult(
       budgetRemaining,
     };
   }
-  const candidates = await deps.registry.candidatesByAction(attempt.actionId);
   const status = attempt.status === 'empty' ? 'empty' : 'ok';
-  // contextText/notice 只在 search_books 命中（status ok）时才可能存在，别的形状不用捞 rawResult
-  let contextText: string | undefined;
-  let notice: string | undefined;
-  if (status === 'ok' && attempt.tool === 'search_books') {
-    const rawResults = asNormalizedResults(await deps.registry.rawResultOf(attempt.actionId));
-    if (rawResults) {
-      const resultAliases = new Map(
-        candidates
-          .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
-          .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
-      );
-      contextText = isWholeBookStructuralBootstrap(rawResults)
-        ? undefined
-        : await buildBookDeliveryContext(rawResults, resultAliases, turnState.delivery);
-      const coverageContext = coverageContextOf(rawResults);
-      if (coverageContext) {
-        contextText = contextText ? `${coverageContext}\n\n${contextText}` : coverageContext;
-      }
-      if (allDirectReadHits(rawResults)) notice = DIRECT_READ_NOTICE;
-    }
+  const rawResults = asNormalizedResults(
+    await deps.registry.rawResultOf(researchSessionId, attempt.actionId),
+  );
+  const candidates = rawResults
+    ? await rebuildCandidatesFromRaw(deps, researchSessionId, rawResults)
+    : await deps.registry.candidatesByAction(researchSessionId, attempt.actionId);
+
+  // 交付层三件套（contextText/notice/sourceCoverage）留给阶段 2.5 顺序装配，这里只登记
+  // 素材。rawResults 为 null（老数据）时登记空数组：与旧实现一致地产出 sourceCoverage: []，
+  // 而 contextText/notice 对空输入本就恒为空。
+  if (attempt.tool === 'search_books' && attempt.status === 'completed') {
+    turnState.deliveryPending.set(index, { raw: rawResults ?? [], candidates });
   }
   return {
     toolUseId,
     status,
     candidates: candidates.map(toModelCandidate),
     budgetRemaining,
-    ...(contextText ? { contextText } : {}),
-    ...(notice ? { notice } : {}),
-    ...(attempt.tool === 'search_books' && attempt.status === 'completed'
-      ? { sourceCoverage: sourceCoverageOf(asNormalizedResults(
-          await deps.registry.rawResultOf(attempt.actionId),
-        ) ?? []) }
-      : {}),
   };
 }
 
@@ -469,7 +510,7 @@ async function runExecuteEntry(
     );
 
     if (outcome.unavailable) {
-      await deps.registry.settleAttempt(entry.actionId, 'failed', 'source_unavailable');
+      await deps.registry.settleAttempt(researchSessionId, entry.actionId, 'failed', 'source_unavailable');
       results[entry.index] = {
         toolUseId: entry.toolUseId,
         status: 'failed',
@@ -481,7 +522,7 @@ async function runExecuteEntry(
     }
 
     if (outcome.results.length === 0) {
-      await deps.registry.settleAttempt(entry.actionId, 'empty', undefined, outcome.results);
+      await deps.registry.settleAttempt(researchSessionId, entry.actionId, 'empty', undefined, outcome.results);
       results[entry.index] = {
         toolUseId: entry.toolUseId,
         status: 'empty',
@@ -503,37 +544,24 @@ async function runExecuteEntry(
       candidateRecords.push(record);
     }
 
-    await deps.registry.settleAttempt(entry.actionId, 'completed', undefined, outcome.results);
-    // BEV-368 方案 D + BEV-380 同轮去重：交付层上下文增强，只在 search_books 命中时算，
-    // 不影响候选/登记簿。resultAliases 把本次刚认领出的候选别名带给短书全文去重判定，
-    // 供短桩提示引用「内容已经在哪个别名里」。
-    const contextText = entry.tool === 'search_books'
-      ? [
-          coverageContextOf(outcome.results),
-          ...(isWholeBookStructuralBootstrap(outcome.results)
-            ? []
-            : [await buildBookDeliveryContext(
-              outcome.results,
-              new Map(
-                candidateRecords
-                  .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
-                  .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
-              ),
-              turnState.delivery,
-            )]),
-        ].filter(Boolean).join('\n\n')
-      : undefined;
-    const allDirectRead = entry.tool === 'search_books' && allDirectReadHits(outcome.results);
+    await deps.registry.settleAttempt(
+      researchSessionId,
+      entry.actionId,
+      'completed',
+      undefined,
+      outcome.results,
+    );
+    // BEV-368 方案 D + BEV-380 同轮去重：交付层上下文增强不在这里算——并行执行下多个
+    // search_books 调用共享同一个 TurnDeliveryState，谁先跑到谁拿全文，归属随机。素材
+    // 登记在 turnState.deliveryPending，由阶段 2.5 按 call 序单线程装配（见其头注释）。
+    if (entry.tool === 'search_books') {
+      turnState.deliveryPending.set(entry.index, { raw: outcome.results, candidates: candidateRecords });
+    }
     results[entry.index] = {
       toolUseId: entry.toolUseId,
       status: 'ok',
       candidates: candidateRecords.map(toModelCandidate),
       budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
-      ...(contextText ? { contextText } : {}),
-      ...(allDirectRead ? { notice: DIRECT_READ_NOTICE } : {}),
-      ...(entry.tool === 'search_books'
-        ? { sourceCoverage: sourceCoverageOf(outcome.results) }
-        : {}),
     };
   } catch (error) {
     // 超时与取消都归 'timeout'：对模型而言二者都是「这条检索没跑完」，取消不是一种
@@ -541,7 +569,7 @@ async function runExecuteEntry(
     const code: RejectionCode = error instanceof ToolTimeoutError || error instanceof ToolAbortedError
       ? 'timeout'
       : 'search_failed';
-    await deps.registry.settleAttempt(entry.actionId, 'failed', code);
+    await deps.registry.settleAttempt(researchSessionId, entry.actionId, 'failed', code);
     results[entry.index] = {
       toolUseId: entry.toolUseId,
       status: 'failed',
@@ -552,18 +580,105 @@ async function runExecuteEntry(
   }
 }
 
+// ── 阶段 2.5：交付层上下文顺序装配 ────────────────────────────────────────
+
 /**
- * 单轮聚合总量守 TRANSCRIPT_TURN_MAX_CHARS：超出时从后往前裁掉低位 candidate 的 snippet
- * （保留 alias 与 source），不整体截断——模型仍知道「这里有一条候选」，需要细节时
- * 换个更聚焦的 query 重搜即可，比让整轮结果因超限被上游拦下要有用。
+ * B1-b2：contextText / notice / sourceCoverage 统一在这里算，不在 runExecuteEntry 或
+ * buildTerminalReplayResult 里各算各的。
+ *
+ * 设计契约：
+ *  - **归属由 call ordinal 唯一决定**。这些字段依赖跨调用的共享去重状态（短书全文同轮只附
+ *    一次、长书邻接块跨候选去重），并行执行时「谁先跑完谁拿到全文」是竞态，同一批调用两次
+ *    执行可能把全文挂到不同的 tool_result 上。改成按下标升序单线程装配后，同一批命中永远
+ *    产出同一份归属，重放与首跑一致。
+ *  - **部分重放的信息缺口接受「至多冗余」**。恢复时只有未落 transcript 的那些调用会重新
+ *    装配，TurnDeliveryState 是全新的，早已落库的 tool_result 里带过的全文对它不可见——
+ *    最坏情况是同一本短书的全文在整段 transcript 里重复交付一次（冗余、可读性略降），
+ *    绝不会反过来产生「指向根本不存在的别名」的悬空短桩（fresh 状态起步，短桩只可能引用
+ *    本次装配中真的附过全文的别名）。宁可多给一份原文，不可给一句指不到东西的提示。
+ *  - 判定口径（isWholeBookStructuralBootstrap / coverageContextOf / allDirectReadHits /
+ *    sourceCoverageOf）原样复用，拼接顺序与旧 fresh 路径逐字节一致：coverageContext 在前、
+ *    交付上下文在后，'\n\n' 连接，空串不写字段。
  */
-function enforceTurnBudget(results: SearchToolResult[]): void {
-  const flattened = results.flatMap(r => r.candidates);
-  let total = flattened.reduce((sum, c) => sum + c.snippet.length, 0);
-  if (total <= TRANSCRIPT_TURN_MAX_CHARS) return;
-  for (let i = flattened.length - 1; i >= 0 && total > TRANSCRIPT_TURN_MAX_CHARS; i--) {
-    total -= flattened[i].snippet.length;
-    flattened[i].snippet = '';
+async function assembleDeliveryContexts(
+  results: SearchToolResult[],
+  turnState: TurnExecutionState,
+): Promise<void> {
+  const indexes = [...turnState.deliveryPending.keys()].sort((a, b) => a - b);
+  for (const index of indexes) {
+    const pending = turnState.deliveryPending.get(index);
+    const result = results[index];
+    if (!pending || !result || result.status !== 'ok') continue;
+    const resultAliases = new Map(
+      pending.candidates
+        .filter((c): c is SearchCandidateRecord & { resultId: string } => Boolean(c.resultId))
+        .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
+    );
+    // B1-c 修正：预算决策前移到装配时点。旧实现让交付上下文先按 3500 成型、再在
+    // enforceCallBudget 里被 snippet 挤掉（snippet 无条件优先吃满额度，6 条 800 字的
+    // 命中就能把 contextText 整条删光）——既白做一遍重 IO，又让交付层常态失效。
+    // 这里先算出 contextText 能用多少：单调用额度减去 snippet 已占的部分，但不低于
+    // CONTEXT_TEXT_FLOOR_CHARS 的保底席位；coverageContext 与其分隔符一并从中扣除。
+    const coverageContext = coverageContextOf(pending.raw);
+    const contextBudget = Math.max(
+      CONTEXT_TEXT_FLOOR_CHARS,
+      TRANSCRIPT_CALL_MAX_CHARS - result.candidates.reduce((sum, c) => sum + c.snippet.length, 0),
+    );
+    const deliveryBudget = contextBudget - (coverageContext ? coverageContext.length + 2 : 0);
+    const deliveryContext = isWholeBookStructuralBootstrap(pending.raw) || deliveryBudget <= 0
+      ? undefined
+      : await buildBookDeliveryContext(pending.raw, resultAliases, turnState.delivery, deliveryBudget);
+    const contextText = [coverageContext, deliveryContext].filter(Boolean).join('\n\n');
+    results[index] = {
+      ...result,
+      ...(contextText ? { contextText } : {}),
+      ...(allDirectReadHits(pending.raw) ? { notice: DIRECT_READ_NOTICE } : {}),
+      sourceCoverage: sourceCoverageOf(pending.raw),
+    };
+  }
+}
+
+/**
+ * contextText 在单调用预算里的保底席位：snippet 再多也挤不掉这部分交付上下文。
+ *
+ * 没有保底时，snippet 无条件优先吃满 TRANSCRIPT_CALL_MAX_CHARS——6 个 800 字的命中就把
+ * contextText 整条删光，相对「8000/轮、从不动 contextText」的旧行为是纯回归：交付层
+ * （短书全文 / 邻接块 / 结构组）在常见命中密度下等于不存在。
+ */
+const CONTEXT_TEXT_FLOOR_CHARS = 800;
+
+/**
+ * B1-c：单条 tool_result 的模型可见文本守 TRANSCRIPT_CALL_MAX_CHARS，
+ * total = Σ candidates[].snippet.length + contextText.length。
+ *
+ * 两条修正：
+ *  - contextText 此前完全不计入预算（它常常比全部 snippet 加起来还长），单轮真实回灌量
+ *    可达账面的数倍；
+ *  - 记账口径从「整轮聚合」改为「逐调用」，纯按字符长度、零跨调用状态。部分重放时批次
+ *    变小不会改变任何一条已算过的结果，transcript 前缀因而稳定。
+ *
+ * contextText 的额度已经在阶段 2.5 装配时按同一口径分配好（见 assembleDeliveryContexts），
+ * 这里只是兜底：coverageContext 本身长得离谱时按保底席位截一刀，随后从末位候选往前清
+ * snippet（保留 alias 与 source——模型仍知道「这里有一条候选」，需要细节时换个更聚焦的
+ * query 重搜即可）。contextText 不再被整体丢弃。
+ */
+function enforceCallBudget(result: SearchToolResult): void {
+  const snippetTotal = result.candidates.reduce((sum, c) => sum + c.snippet.length, 0);
+  let total = snippetTotal + (result.contextText?.length ?? 0);
+  if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
+
+  if (result.contextText !== undefined) {
+    const room = Math.max(CONTEXT_TEXT_FLOOR_CHARS, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal);
+    if (result.contextText.length > room) {
+      result.contextText = sliceByCodePoints(result.contextText, room);
+    }
+    total = snippetTotal + result.contextText.length;
+  }
+  if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
+
+  for (let i = result.candidates.length - 1; i >= 0 && total > TRANSCRIPT_CALL_MAX_CHARS; i--) {
+    total -= result.candidates[i].snippet.length;
+    result.candidates[i].snippet = '';
   }
 }
 
@@ -610,6 +725,12 @@ export async function executeSearchTurn(
   const turnState = createTurnExecutionState();
 
   // ── 阶段 1：串行门禁 + claim ──
+  //
+  // 并发上限按「批内位置」判定（i >= MAX_BATCH_CONCURRENCY 即拒），而不是按实际执行数——
+  // 这是刻意设计，不是偷懒：重放确定性要求同一批的拒绝结果与首跑一致。按实际执行数判定的话，
+  // 首跑因前面几个调用真的跑起来而被拒的第 4 个调用，重放时前面的调用命中幂等直接返回、
+  // 没有占用并发额度，第 4 个就会被放行——同一批同一轮，两次跑出不同的结果集，
+  // attempt 行的身份判定（同 actionId 首跑 rejected、重放变 completed）随之失稳。
   for (let i = 0; i < calls.length; i += 1) {
     const call = calls[i];
 
@@ -691,7 +812,7 @@ export async function executeSearchTurn(
       continue;
     }
 
-    const existing = await deps.registry.attemptById(actionId);
+    const existing = await deps.registry.attemptById(researchSessionId, actionId);
     if (existing) {
       if (existing.status === 'running') {
         toExecute.push({
@@ -706,7 +827,7 @@ export async function executeSearchTurn(
           resolvedTargetRefs: existing.targetRefs,
         });
       } else {
-        results[i] = await buildTerminalReplayResult(deps, researchSessionId, call.toolUseId, existing, turnState);
+        results[i] = await buildTerminalReplayResult(deps, researchSessionId, i, call.toolUseId, existing, turnState);
       }
       continue;
     }
@@ -807,6 +928,11 @@ export async function executeSearchTurn(
     ...toExecuteReadPage.map(entry => runReadPageEntry(entry, deps, session, turnIndex, results, signal)),
   ]);
 
-  enforceTurnBudget(results);
+  // ── 阶段 2.5：交付层上下文按 call 序顺序装配（见 assembleDeliveryContexts 头注释）──
+  await assembleDeliveryContexts(results, turnState);
+
+  for (const result of results) {
+    if (result) enforceCallBudget(result);
+  }
   return results;
 }

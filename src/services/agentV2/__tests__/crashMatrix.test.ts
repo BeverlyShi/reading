@@ -43,6 +43,7 @@ import { createAgentWorkflowMachine } from '../workflowMachine';
 import { operationId } from '../operation';
 import {
   AGENT_V2_SCHEMA_VERSION,
+  aliasFor,
   type AgentRuntimeEvent,
   type NormalizedBookResult,
   type NormalizedSearchResult,
@@ -234,6 +235,7 @@ describe('崩溃矩阵 1 · begin_research 后、首个工具执行前', () => {
     const budget = await registryStore.deriveBudgetState(SESSION_ID);
     expect(budget.spentSearchCalls).toBe(1); // 检索只真正执行了一次，没有重复扣预算
     const candidates = await registryStore.candidatesByAction(
+      SESSION_ID,
       actionIdFor(SESSION_ID, 0, 'search_books', { query: 'q1' }, 2),
     );
     expect(candidates).toHaveLength(1);
@@ -264,7 +266,7 @@ describe('崩溃矩阵 2 · 工具执行中（一个 settled 一个未 settle）
       candidateRef: 'cand_a', actionId: actionIdA, researchSessionId: SESSION_ID,
       sourceType: 'book', citable: true, resultId: 'res:book:b1:ca', snippet: 'snippet-ca', sourceFacts: {},
     });
-    await registryStore.settleAttempt(actionIdA, 'completed');
+    await registryStore.settleAttempt(SESSION_ID, actionIdA, 'completed');
     await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
       kind: 'tool_result', turnIndex, ordinal: 1, toolUseId: 'c-a', content: `status: ok\n${registeredA.candidateRef}`,
     });
@@ -280,14 +282,58 @@ describe('崩溃矩阵 2 · 工具执行中（一个 settled 一个未 settle）
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted' });
     expect(callCount()).toBe(1);
-    const candidatesA = await registryStore.candidatesByAction(actionIdA);
+    const candidatesA = await registryStore.candidatesByAction(SESSION_ID, actionIdA);
     expect(candidatesA).toHaveLength(1); // A 未被重新执行，候选数不变
-    const candidatesB = await registryStore.candidatesByAction(actionIdB);
+    const candidatesB = await registryStore.candidatesByAction(SESSION_ID, actionIdB);
     expect(candidatesB).toHaveLength(1); // B 恢复后补跑一次，恰好登记一条
-    const attemptA = await registryStore.attemptById(actionIdA);
+    const attemptA = await registryStore.attemptById(SESSION_ID, actionIdA);
     expect(attemptA?.status).toBe('completed');
-    const attemptB = await registryStore.attemptById(actionIdB);
+    const attemptB = await registryStore.attemptById(SESSION_ID, actionIdB);
     expect(attemptB?.status).toBe('completed');
+  });
+});
+
+describe('崩溃矩阵 2 变体 · attempt 已 settle、tool_result 未落库（同轮两条同 resultRef）', () => {
+  it('终态重放按 raw 顺序逐条重建候选：条数=2、别名一致、不新增登记行（B1-b）', async () => {
+    const { deps, callCount } = await setupLoop({
+      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }]],
+      bookResultsByQuery: {},
+    });
+    await createSession();
+
+    const turnIndex = 0;
+    const callDup = { toolUseId: 'c-dup', tool: 'search_books', input: { query: 'qdup' } };
+    await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+      kind: 'assistant', turnIndex, ordinal: 0, toolCalls: [callDup],
+    });
+    const actionId = actionIdFor(SESSION_ID, turnIndex, 'search_books', callDup.input, 1);
+    await registryStore.insertAttempt({
+      actionId, researchSessionId: SESSION_ID, turnIndex, tool: 'search_books',
+      query: 'qdup', queryFingerprint: 'fp:qdup', targetRefs: ['book:b1'], status: 'running',
+    });
+    // 一次调用命中同一 chunk 两次：候选行只有一条（resultId 唯一），raw 里却是两条。
+    const registered = await registryStore.registerCandidate({
+      candidateRef: 'cand_dup', actionId, researchSessionId: SESSION_ID,
+      sourceType: 'book', citable: true, resultId: 'res:book:b1:cd',
+      snippet: 'snippet-cd', sourceFacts: {},
+    });
+    await registryStore.settleAttempt(
+      SESSION_ID, actionId, 'completed', undefined, [bookHit('cd'), bookHit('cd')],
+    );
+    // tool_result 未落库——settle 与 transcript 之间的崩溃窗口。
+
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+    expect(callCount()).toBe(1);
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const replayed = transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'c-dup');
+    if (!replayed || replayed.kind !== 'tool_result') throw new Error('重放的 tool_result 未落库');
+    const alias = aliasFor(registered.aliasOrdinal);
+    const aliasLines = replayed.content.split('\n').filter(line => line.startsWith(`- ${alias} `));
+    expect(aliasLines).toHaveLength(2); // 逐条镜像 raw，不去重
+    expect(await registryStore.candidatesByAction(SESSION_ID, actionId)).toHaveLength(1); // 不新增登记行
   });
 });
 

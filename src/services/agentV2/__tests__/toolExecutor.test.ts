@@ -36,7 +36,13 @@ import {
   type ToolExecutorDeps,
 } from '../research/toolExecutor';
 import { actionIdFor } from '../research/actionId';
-import { MAX_BATCH_CONCURRENCY } from '../research/limits';
+import { renderSearchToolResult } from '../research/loopMessages';
+import {
+  MAX_BATCH_CONCURRENCY,
+  TRANSCRIPT_CALL_MAX_CHARS,
+  TRANSCRIPT_RESULT_MAX_CHARS,
+} from '../research/limits';
+import { TOTAL_DELIVERY_BUDGET_CHARS } from '../research/tools/deliveryContext';
 import {
   AGENT_V2_SCHEMA_VERSION,
   assertSearchToolResult,
@@ -273,7 +279,7 @@ describe('executeSearchTurn · 并行执行与预算', () => {
     expect(results[1]).toMatchObject({ status: 'failed', rejection: { code: 'search_failed' } });
 
     const actionId2 = actionIdFor('rs-3', 0, 'search_books', { query: 'q2' }, 2);
-    const attempt = await registryStore.attemptById(actionId2);
+    const attempt = await registryStore.attemptById('rs-3', actionId2);
     expect(attempt?.status).toBe('failed');
     expect(attempt?.errorCode).toBe('search_failed');
   });
@@ -332,7 +338,7 @@ describe('executeSearchTurn · 拒绝不扣预算', () => {
     expect(results[0].budgetRemaining.searchCalls).toBe(10);
 
     const actionId = actionIdFor('rs-5', 0, 'search_books', { query: 'q1', targetRefs: ['book:zzz'] }, 1);
-    const attempt = await registryStore.attemptById(actionId);
+    const attempt = await registryStore.attemptById('rs-5', actionId);
     expect(attempt?.status).toBe('rejected');
     expect(attempt?.errorCode).toBe('scope_violation');
   });
@@ -361,7 +367,58 @@ describe('executeSearchTurn · 幂等恢复', () => {
     expect(stateAfterSecond.spentSearchCalls).toBe(stateAfterFirst.spentSearchCalls);
 
     const actionId = actionIdFor('rs-6', 0, 'search_books', { query: 'q1' }, 1);
-    expect(await registryStore.candidatesByAction(actionId)).toHaveLength(1);
+    expect(await registryStore.candidatesByAction('rs-6', actionId)).toHaveLength(1);
+  });
+
+  // B2：模拟 action_id 的 32 位哈希碰撞——手工把「B 会话本轮会算出的 actionId」以 A 会话的
+  // 身份、终态 completed 落库。旧行为下 B 的 attemptById 会命中这条行，直接重放 A 的候选
+  // （静默串号）；加了 session 谓词后 B 查不到它，照常走自己的门禁，而 claim 时的碰撞由
+  // insertAttempt 显式抛错，不再伪装成幂等重放。
+  it('跨 session actionId 碰撞：不重放他人终态，claim 时显式抛 ActionIdCollisionError', async () => {
+    const sessionA = await seedSession('rs-collide-a');
+    const sessionB = await seedSession('rs-collide-b');
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+
+    // B 本轮将要算出的 actionId，被 A 会话先占住（碰撞）
+    const collidedActionId = actionIdFor(sessionB.researchSessionId, 0, 'search_books', { query: 'q1' }, 1);
+    await registryStore.insertAttempt({
+      actionId: collidedActionId,
+      researchSessionId: sessionA.researchSessionId,
+      turnIndex: 0,
+      tool: 'search_books',
+      query: 'a 会话的 query',
+      queryFingerprint: 'fp:a',
+      targetRefs: [],
+      status: 'completed',
+    });
+    await registryStore.registerCandidate({
+      candidateRef: 'cand_a_only',
+      actionId: collidedActionId,
+      researchSessionId: sessionA.researchSessionId,
+      sourceType: 'book',
+      citable: true,
+      resultId: 'res:book:b1:a-only',
+      snippet: 'A 会话独有的材料',
+      sourceFacts: {},
+    });
+
+    // B 查不到 A 的行 → 不走终态重放
+    expect(await registryStore.attemptById(sessionB.researchSessionId, collidedActionId)).toBeNull();
+
+    await expect(executeSearchTurn(
+      { session: sessionB, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    )).rejects.toBeInstanceOf(registryStore.ActionIdCollisionError);
+
+    // A 的行与候选原样不动
+    const attemptA = await registryStore.attemptById(sessionA.researchSessionId, collidedActionId);
+    expect(attemptA?.status).toBe('completed');
+    expect(attemptA?.query).toBe('a 会话的 query');
+    expect(await registryStore.candidatesByAction(sessionA.researchSessionId, collidedActionId))
+      .toHaveLength(1);
+    // B 名下没有留下任何候选
+    expect(await registryStore.candidatesByAction(sessionB.researchSessionId, collidedActionId))
+      .toHaveLength(0);
   });
 });
 
@@ -382,6 +439,41 @@ describe('executeSearchTurn · 候选复用与不可引用规则', () => {
     expect(first[0].candidates).toHaveLength(1);
     expect(second[0].candidates).toHaveLength(1);
     expect(second[0].candidates[0].alias).toBe(first[0].candidates[0].alias);
+  });
+
+  it('复用 + 终态重放组合：重放候选与首跑逐项相等，渲染字节相等（B1-b）', async () => {
+    const session = await seedSession('rs-7b', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c1')] } });
+
+    await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+    // 第 2 轮命中同一 resultId：候选复用第 1 轮登记的那一条，本轮 attempt 名下零候选行——
+    // 崩溃重放若按 candidatesByAction 重建就会整体丢候选（模型看不到 src_N）。
+    const calls = [call('tu-2', 'search_books', { query: 'q2' }, 1)];
+    const first = await executeSearchTurn({ session, turnIndex: 1, calls }, deps);
+    const actionId = actionIdFor('rs-7b', 1, 'search_books', { query: 'q2' }, 1);
+    expect(await registryStore.candidatesByAction('rs-7b', actionId)).toHaveLength(0);
+
+    const replayed = await executeSearchTurn({ session, turnIndex: 1, calls }, deps);
+    expect(deps.searchBooksMock).toHaveBeenCalledTimes(2); // 重放不重新检索
+    expect(replayed[0].status).toBe('ok');
+    expect(replayed[0].candidates.map(c => c.alias)).toEqual(first[0].candidates.map(c => c.alias));
+    expect(renderSearchToolResult(replayed[0])).toBe(renderSearchToolResult(first[0]));
+  });
+
+  it('同一调用的 raw 里同 resultId 出现两次 → 重放逐条镜像两条，不去重（B1-b）', async () => {
+    const session = await seedSession('rs-7c', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1'), bookHit('c1')] } });
+    const calls = [call('tu-1', 'search_books', { query: 'q1' }, 1)];
+
+    const first = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    const replayed = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    expect(first[0].candidates).toHaveLength(2);
+    expect(replayed[0].candidates).toHaveLength(2);
+    expect(renderSearchToolResult(replayed[0])).toBe(renderSearchToolResult(first[0]));
   });
 
   it('book 无 CFI citable=false；web 摘要恒 citable=true（BEV-378）；结果里无任何内部 ID', async () => {
@@ -420,7 +512,7 @@ describe('executeSearchTurn · 候选复用与不可引用规则', () => {
     expect(results[0].candidates[0].origin).toBe('search');
 
     const actionId = actionIdFor('rs-8b', 0, 'search_web', { query: 'q1' }, 1);
-    const stored = await registryStore.candidatesByAction(actionId);
+    const stored = await registryStore.candidatesByAction('rs-8b', actionId);
     expect(stored[0].origin).toBe('search');
   });
 });
@@ -517,7 +609,7 @@ describe('executeSearchTurn · 取消', () => {
 
     expect(results[0]).toMatchObject({ status: 'failed', rejection: { code: 'timeout' } });
     const actionId = actionIdFor('rs-9', 0, 'search_books', { query: 'q1' }, 1);
-    const attempt = await registryStore.attemptById(actionId);
+    const attempt = await registryStore.attemptById('rs-9', actionId);
     expect(attempt?.status).toBe('failed');
   });
 });
@@ -805,6 +897,36 @@ describe('executeSearchTurn · 同轮短文档交付去重（BEV-380）', () => 
     expect(stubResult!.contextText).toContain(fullTextAlias);
   });
 
+  it('全文归属由 call 序唯一决定：低位调用拿全文、高位调用拿短桩（B1-b2 顺序装配）', async () => {
+    const session = await seedSession('rs-40b', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    contentRawMock.getContentRawText.mockImplementation(async (id: string) =>
+      id === 'b1' ? '<p>' + '短文全文内容。'.repeat(50) + '</p>' : '',
+    );
+    // q1 故意比 q2 慢：并行执行下旧实现会让先跑完的 q2 拿到全文，归属随机
+    const slowDeps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
+    });
+    const innerSearchBooks = slowDeps.searchBooks;
+    slowDeps.searchBooks = async (input) => {
+      if (input.action.query === 'q1') await new Promise(resolve => setTimeout(resolve, 20));
+      return innerSearchBooks(input);
+    };
+    const results = await executeSearchTurn(
+      {
+        session, turnIndex: 0,
+        calls: [
+          call('tu-1', 'search_books', { query: 'q1' }, 1),
+          call('tu-2', 'search_books', { query: 'q2' }, 2),
+        ],
+      },
+      slowDeps,
+    );
+
+    expect(results[0].contextText).toContain('以下为《');
+    expect(results[1].contextText).toContain('本次调用无新增内容');
+    expect(results[1].contextText).toContain(results[0].candidates[0].alias);
+  });
+
   it('同轮同一 chunk 被两个调用各自命中：不产生两个不同别名（候选认领竞态修复）', async () => {
     const session = await seedSession('rs-41', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const deps = makeDeps({
@@ -822,6 +944,86 @@ describe('executeSearchTurn · 同轮短文档交付去重（BEV-380）', () => 
     expect(results[1].candidates).toHaveLength(1);
     // 同一 resultId（同一 chunk）在本轮内复用同一别名，不产生两个不同别名
     expect(results[1].candidates[0].alias).toBe(results[0].candidates[0].alias);
+  });
+});
+
+describe('executeSearchTurn · 单调用预算（B1-c）', () => {
+  /** 登记时 snippet 会截到 TRANSCRIPT_RESULT_MAX_CHARS，这里直接给满长度 */
+  function longSnippetHit(id: string): NormalizedSearchResult {
+    return { ...bookHit(id), snippet: '正'.repeat(TRANSCRIPT_RESULT_MAX_CHARS) };
+  }
+
+  it('单调用超限：先把 contextText 截到剩余额度，snippet 不受影响', async () => {
+    const session = await seedSession('rs-budget-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    // 短书全文 → contextText 有实打实的长度（交付层预算封顶 3500）
+    contentRawMock.getContentRawText.mockResolvedValue('<p>' + '文'.repeat(5000) + '</p>');
+    const deps = makeDeps({ bookResultsByQuery: { q1: [longSnippetHit('c1')] } });
+
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    expect(results[0].candidates[0].snippet).toHaveLength(TRANSCRIPT_RESULT_MAX_CHARS);
+    expect(results[0].contextText).toHaveLength(TRANSCRIPT_CALL_MAX_CHARS - TRANSCRIPT_RESULT_MAX_CHARS);
+  });
+
+  it('snippet 吃满额度也挤不掉 contextText：保底席位保留，超限从末位候选清 snippet', async () => {
+    const session = await seedSession('rs-budget-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    contentRawMock.getContentRawText.mockResolvedValue('<p>' + '文'.repeat(5000) + '</p>');
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [longSnippetHit('c1'), longSnippetHit('c2'), longSnippetHit('c3')] },
+    });
+
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    // 3 条候选的 snippet 就已经吃穿单调用上限。旧行为把 contextText 整条删掉（交付层在
+    // 常见命中密度下等于不存在）；现在装配时点就给它留下保底席位，snippet 反过来让位。
+    const contextText = results[0].contextText;
+    expect(contextText).toBeDefined();
+    expect(contextText!.length).toBeGreaterThanOrEqual(200);
+    expect(contextText!.length).toBeLessThanOrEqual(800);
+    // 装不下整本 → 节选表头，且不能宣称「全文」
+    expect(contextText).toContain('正文节选');
+    expect(contextText).not.toContain('全文，供组织答案时理解上下文');
+    // 仍超限则从末位候选往前清 snippet
+    expect(results[0].candidates[0].snippet).toHaveLength(TRANSCRIPT_RESULT_MAX_CHARS);
+    expect(results[0].candidates[1].snippet).toBe('');
+    expect(results[0].candidates[2].snippet).toBe(''); // 末位先清
+  });
+
+  it('逐调用独立记账：两个调用互不挤占，各自按同一上限裁剪', async () => {
+    const session = await seedSession('rs-budget-3', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: {
+        q1: [longSnippetHit('a1'), longSnippetHit('a2'), longSnippetHit('a3')],
+        q2: [longSnippetHit('b1'), longSnippetHit('b2'), longSnippetHit('b3')],
+      },
+    });
+
+    const results = await executeSearchTurn(
+      {
+        session, turnIndex: 0,
+        calls: [
+          call('tu-1', 'search_books', { query: 'q1' }, 1),
+          call('tu-2', 'search_books', { query: 'q2' }, 2),
+        ],
+      },
+      deps,
+    );
+
+    // 按整轮总量裁剪时，第二个调用会被第一个挤到几乎全空；逐调用记账下两边形状完全一致
+    for (const result of results) {
+      expect(result.candidates.map(c => c.snippet.length))
+        .toEqual([TRANSCRIPT_RESULT_MAX_CHARS, TRANSCRIPT_RESULT_MAX_CHARS, 0]);
+    }
+  });
+
+  it('口径锁：交付层预算必须小于单调用上限，否则 contextText 一进来就被二次截断', () => {
+    expect(TOTAL_DELIVERY_BUDGET_CHARS).toBeLessThan(TRANSCRIPT_CALL_MAX_CHARS);
   });
 });
 

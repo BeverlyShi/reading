@@ -111,6 +111,11 @@ export interface RollingSummary {
   summarizerVersion: string;
   status: RollingSummaryStatus;
   coveredThroughMessageId: string;
+  /**
+   * 链式血统打点（FNV-1a：上一版 sourceHash + 本次挤出段），不是失效检测指纹——
+   * 摘要覆盖范围只增不减，早期原文迟早滑出加载窗口，任何「重算全量 hash 再比对」的
+   * 判据在长会话上必然误判。失效的唯一通道是 status='stale'（写侧编辑消息 / schema 降级）。
+   */
   sourceHash: string;
   state: RollingSummaryState;
 }
@@ -131,6 +136,14 @@ export interface SummaryPatch {
   upsertReferents?: SummaryReferent[];
   addPriorAnswers?: SummaryPriorAnswer[];
   upsertOpenThreads?: SummaryOpenThread[];
+  /**
+   * A3-c：按 sourceMessageId 把未决线程置为 resolved。
+   *
+   * 与 upsertOpenThreads 并存而非取代它：新增线程仍走 upsert，这里只解决「关闭」这件事
+   * ——旧路子要求模型逐字复现当初那句 text 才能匹配上，实际上关不掉。SummaryPatch 是
+   * 模型的瞬时产物、不落库，state 结构未变，故不 bump SUMMARY_SCHEMA_VERSION。
+   */
+  resolveThreadSourceIds?: string[];
   addCorrections?: SummaryCorrection[];
   setPendingDecisionRef?: string | null;
 }

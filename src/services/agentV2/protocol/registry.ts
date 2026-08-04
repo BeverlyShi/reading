@@ -27,8 +27,9 @@ export type ResearchSessionStatus =
   | 'cancelled';
 
 /**
- * 一次研究会话的检索/翻页预算上限。刻意与 v1 ResearchBudget（searchCalls/readCalls/timeMs）
- * 不同形——v2 时间维度改由 elapsedMs（跨进程累计墙钟，落库）单独记账，不混进「上限」里。
+ * 一次研究会话的检索/翻页预算上限。刻意与 ResearchBudget（searchCalls/readCalls）不同形
+ * ——v2 时间维度改由 elapsedMs（跨进程累计墙钟，落库）单独记账、上限由
+ * loopGuard.DEFAULT_LOOP_LIMITS.maxElapsedMs 定，不混进这里的「上限」里。
  */
 export interface ResearchBudgetLimits {
   searchCalls: number;

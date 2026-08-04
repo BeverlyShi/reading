@@ -83,7 +83,11 @@ function investigateDecision(opts: {
   };
 }
 
-function bookHit(id: string, overrides: Partial<NormalizedBookResult> = {}): NormalizedSearchResult {
+function bookHit(
+  id: string,
+  overrides: Partial<NormalizedBookResult> = {},
+  snippet?: string,
+): NormalizedSearchResult {
   const book = {
     bookRef: 'book:b1',
     bookTitle: '《活着》',
@@ -98,7 +102,7 @@ function bookHit(id: string, overrides: Partial<NormalizedBookResult> = {}): Nor
     questionId: 'loop',
     source: 'book',
     title: '《活着》',
-    snippet: `book 原文片段-${id}，供研究引用`,
+    snippet: snippet ?? `book 原文片段-${id}，供研究引用`,
     citable: Boolean(book.cfiStart),
     book,
   };
@@ -231,6 +235,58 @@ describe('mainLoop · 收口失败升级为系统代提交（BEV-368 P0-1）', (
 
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.status).toBe('answer_pending');
+  });
+});
+
+// ── 1b. 引文可验真性：过短过滤 + 码点截断（C1-a）────────────────────────────
+
+describe('systemForcedSubmit · 引文可验真性（C1-a）', () => {
+  const forcedGuard: LoopGuard = { check: () => ({ forceClosure: { dimension: 'max_turns' } }) };
+
+  async function runForcedSubmit(hits: NormalizedSearchResult[]) {
+    const { deps } = await setup({
+      guard: forcedGuard,
+      scripts: [{ toolCalls: [{ id: 'tu-bad-1', name: 'search_books', args: { query: 'q2' } }] }],
+      bookResultsByQuery: { q1: hits },
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+    if (outcome.kind !== 'answer_submitted') throw new Error(`预期 answer_submitted，实得 ${outcome.kind}`);
+    return outcome;
+  }
+
+  it('归一化后不足 16 字符的候选不进 draft/citationQuotes——否则闸门必判 quote_too_short 白付 repair', async () => {
+    const outcome = await runForcedSubmit([
+      bookHit('c1', {}, '太 短 了'), // 去空白后 3 字符
+      bookHit('c2', {}, '这一段足够长，能够承载一次有指向性的引文核对'),
+    ]);
+
+    expect(outcome.answerDraft).toContain('这一段足够长');
+    expect(outcome.answerDraft).not.toContain('太 短 了');
+    const quotes = outcome.citationQuotes ?? [];
+    expect(quotes).toHaveLength(1);
+    expect(quotes[0].quote).toContain('这一段足够长');
+  });
+
+  it('第 200 个码元落在代理对中间时按码点截断，引文尾部不留孤立高位代理', async () => {
+    const snippet = `${'a'.repeat(199)}\u{1F600}尾巴`;
+    // 前提确认：裸 slice(0,200) 会切开这个 emoji
+    expect(/[\uD800-\uDBFF]$/.test(snippet.slice(0, 200))).toBe(true);
+
+    const outcome = await runForcedSubmit([bookHit('c1', {}, snippet)]);
+    const quote = (outcome.citationQuotes ?? [])[0]?.quote ?? '';
+
+    expect(quote).toHaveLength(201); // 199 个 ASCII + 完整 emoji（2 个码元）
+    expect(quote.endsWith('\u{1F600}')).toBe(true);
+    expect(/[\uD800-\uDBFF]$/.test(quote)).toBe(false);
+    expect(/[\uD800-\uDBFF]$/.test(outcome.answerDraft.split('\n')[1].split(' [[cite:')[0])).toBe(false);
   });
 });
 

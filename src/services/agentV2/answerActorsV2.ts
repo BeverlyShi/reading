@@ -410,7 +410,10 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       }
 
       const citations = await Promise.all(gate.promotion.citations.map(async citation => {
-        const evidence = await registryStore.evidenceByCandidateRef(citation.candidateRef);
+        const evidence = await registryStore.evidenceByCandidateRef(
+          session.researchSessionId,
+          citation.candidateRef,
+        );
         if (!evidence) {
           throw new Error(`answerActorsV2: evidence missing for candidate ${citation.candidateRef}`);
         }
@@ -418,7 +421,10 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         // 「由同一材料其它句子支撑的论断」被误判成 fabricated_fact——审查压根看不到那些句子。
         // 补上整段材料（candidate.snippet），quote 与 material 各回答一个问题：模型自称依据
         // 什么 / 这条材料到底写了什么。候选查不到（理论上不会）时退化为只给 quote，行为同旧版。
-        const candidate = await registryStore.candidateByRef(citation.candidateRef);
+        const candidate = await registryStore.candidateByRef(
+          session.researchSessionId,
+          citation.candidateRef,
+        );
         return {
           alias: citation.alias,
           sourceType: evidence.sourceType,
@@ -580,7 +586,10 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
 
       const evidenceByCandidateRef = new Map<string, EvidenceV2Record>();
       for (const citation of gate.promotion.citations) {
-        const evidence = await registryStore.evidenceByCandidateRef(citation.candidateRef);
+        const evidence = await registryStore.evidenceByCandidateRef(
+          outcome.researchSessionId,
+          citation.candidateRef,
+        );
         if (evidence) evidenceByCandidateRef.set(citation.candidateRef, evidence);
       }
 
@@ -672,7 +681,10 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
                 if (promotion.ok && promotion.citations.length > 0) {
                   const evidenceByCandidateRef = new Map<string, EvidenceV2Record>();
                   for (const citation of promotion.citations) {
-                    const record = await registryStore.evidenceByCandidateRef(citation.candidateRef);
+                    const record = await registryStore.evidenceByCandidateRef(
+                      session.researchSessionId,
+                      citation.candidateRef,
+                    );
                     if (record) evidenceByCandidateRef.set(citation.candidateRef, record);
                   }
                   const salvagedFinal = renderFinalAnswerV2({

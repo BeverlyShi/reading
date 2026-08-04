@@ -168,7 +168,7 @@ describe('executeReadPage · 门禁', () => {
     );
 
     const actionId = actionIdFor('rp-1', 1, 'read_page', { alias: 'src_99' }, 1);
-    const attempt = await registryStore.attemptById(actionId);
+    const attempt = await registryStore.attemptById('rp-1', actionId);
     expect(attempt?.status).toBe('rejected');
     expect(attempt?.errorCode).toBe('not_readable');
   });
@@ -297,7 +297,7 @@ describe('executeReadPage · duplicate_url', () => {
     expect(second.budgetRemaining.pageReads).toBe(4);
 
     const actionId2 = actionIdFor('rp-5', 2, 'read_page', { url: canonicalizeUrl('https://example.com/article') }, 1);
-    const attempt2 = await registryStore.attemptById(actionId2);
+    const attempt2 = await registryStore.attemptById('rp-5', actionId2);
     expect(attempt2?.status).toBe('rejected');
     expect(attempt2?.errorCode).toBe('duplicate_url');
   });
@@ -320,7 +320,7 @@ describe('executeReadPage · 失败分类', () => {
     expect(result).toMatchObject({ status: 'failed', rejection: { code: 'timeout' } });
 
     const actionId = actionIdFor('rp-6', 1, 'read_page', { url: 'https://example.com/timeout' }, 1);
-    const attempt = await registryStore.attemptById(actionId);
+    const attempt = await registryStore.attemptById('rp-6', actionId);
     expect(attempt?.status).toBe('failed');
     expect(attempt?.errorCode).toBe('timeout');
   });
@@ -366,7 +366,7 @@ describe('executeReadPage · 失败分类', () => {
     const actionId = actionIdFor(
       'rp-9', 1, 'read_page', { url: canonicalizeUrl('https://example.com/irrelevant') }, 1,
     );
-    const attempt = await registryStore.attemptById(actionId);
+    const attempt = await registryStore.attemptById('rp-9', actionId);
     expect(attempt?.status).toBe('empty');
     expect(attempt?.errorCode).toBe('no_relevant_passage');
   });
@@ -453,10 +453,10 @@ describe('executeReadPage · 质量闸（extraction_junk，BEV-378）', () => {
     expect(result.candidates).toHaveLength(0);
 
     const actionId = actionIdFor('rp-12', 1, 'read_page', { url: 'https://example.com/nav' }, 1);
-    const attempt = await registryStore.attemptById(actionId);
+    const attempt = await registryStore.attemptById('rp-12', actionId);
     expect(attempt?.status).toBe('failed');
     expect(attempt?.errorCode).toBe('extraction_junk');
-    expect(await registryStore.candidatesByAction(actionId)).toHaveLength(0);
+    expect(await registryStore.candidatesByAction('rp-12', actionId)).toHaveLength(0);
   });
 
   it('正常正文 → 照常登记候选（质量闸不误伤真实段落）', async () => {

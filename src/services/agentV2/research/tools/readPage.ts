@@ -62,16 +62,24 @@ export interface ReadWebpageResult {
 
 export interface ReadPageRegistryDeps {
   candidateByAlias: (researchSessionId: string, aliasOrdinal: number) => Promise<SearchCandidateRecord | null>;
-  attemptById: (actionId: string) => Promise<SearchAttemptRecord | null>;
+  attemptById: (researchSessionId: string, actionId: string) => Promise<SearchAttemptRecord | null>;
+  /**
+   * B2-b：返回 false = 幂等重放；action_id 哈希碰撞在 store 内抛 ActionIdCollisionError，
+   * 本文件四个调用点均不额外判定，让碰撞冒泡到 loopDriver 显式失败。
+   */
   insertAttempt: (record: SearchAttemptRecord) => Promise<boolean>;
   settleAttempt: (
+    researchSessionId: string,
     actionId: string,
     status: Exclude<SearchAttemptStatus, 'running'>,
     errorCode?: string,
     rawResult?: unknown,
   ) => Promise<boolean>;
   registerCandidate: (record: Omit<SearchCandidateRecord, 'aliasOrdinal'>) => Promise<SearchCandidateRecord>;
-  candidatesByAction: (actionId: string) => Promise<SearchCandidateRecord[]>;
+  candidatesByAction: (
+    researchSessionId: string,
+    actionId: string,
+  ) => Promise<SearchCandidateRecord[]>;
   /** 判重定点查询：同会话内已成功读取（status='completed'）过同一 canonical URL 的 attempt */
   completedReadPageAttemptByUrl: (
     researchSessionId: string,
@@ -157,7 +165,7 @@ async function replayFromAttempt(
       budgetRemaining,
     };
   }
-  const candidates = await deps.registry.candidatesByAction(attempt.actionId);
+  const candidates = await deps.registry.candidatesByAction(researchSessionId, attempt.actionId);
   return {
     toolUseId,
     status: attempt.status === 'empty' ? 'empty' : 'ok',
@@ -168,7 +176,9 @@ async function replayFromAttempt(
 
 /** 该摘要 candidate 所属检索 attempt 的原始 query，用作提取时的相关性信号；查不到用空串 */
 async function sourceQueryOf(deps: ReadPageDeps, candidate: SearchCandidateRecord): Promise<string> {
-  const attempt = await deps.registry.attemptById(candidate.actionId);
+  // 会话取 candidate 自己的 researchSessionId：该候选是从登记簿按本会话查出来的，
+  // 它和它所属 attempt 必然同会话，不必再从外层透传一遍。
+  const attempt = await deps.registry.attemptById(candidate.researchSessionId, candidate.actionId);
   return attempt?.query ?? '';
 }
 
@@ -230,7 +240,7 @@ export async function executeReadPage(
   const actionId = actionIdFor(researchSessionId, turnIndex, 'read_page', { url: canonicalUrl }, call.ordinal);
 
   // ── 幂等恢复：命中终态直接重放；命中 running 沿用同一 actionId 续跑抓取 ──
-  const existing = await deps.registry.attemptById(actionId);
+  const existing = await deps.registry.attemptById(researchSessionId, actionId);
   if (existing && existing.status !== 'running') {
     return replayFromAttempt(deps, researchSessionId, call.toolUseId, existing);
   }
@@ -250,7 +260,7 @@ export async function executeReadPage(
         status: 'rejected',
         errorCode: 'duplicate_url',
       });
-      const dupCandidates = await deps.registry.candidatesByAction(dup.actionId);
+      const dupCandidates = await deps.registry.candidatesByAction(researchSessionId, dup.actionId);
       const dupBudget = await currentBudgetRemaining(deps.registry.deriveBudgetState, researchSessionId);
       traceV2ToolGate(researchSessionId, turnIndex, {
         tool: 'read_page',
@@ -320,7 +330,7 @@ export async function executeReadPage(
     const page = await runWithTimeout(async () => deps.readWebpage(canonicalUrl), ACTION_TIMEOUT_MS, signal);
 
     if (!page) {
-      await deps.registry.settleAttempt(actionId, 'failed', 'fetch_failed');
+      await deps.registry.settleAttempt(researchSessionId, actionId, 'failed', 'fetch_failed');
       return rejectedResult(
         call.toolUseId,
         'fetch_failed',
@@ -329,7 +339,7 @@ export async function executeReadPage(
       );
     }
     if (!page.content.trim()) {
-      await deps.registry.settleAttempt(actionId, 'failed', 'empty_content');
+      await deps.registry.settleAttempt(researchSessionId, actionId, 'failed', 'empty_content');
       return rejectedResult(
         call.toolUseId,
         'empty_content',
@@ -341,7 +351,7 @@ export async function executeReadPage(
     // ── 质量闸（BEV-378）：反爬/重 JS/壳页往往抓下来一整页导航菜单，逐段长度也可能达标，
     // 但读起来毫无实质内容——这类页面不该产出候选，直接失败，模型只能引用其检索摘要。
     if (!hasSubstantivePassage(page.content)) {
-      await deps.registry.settleAttempt(actionId, 'failed', 'extraction_junk', page.content);
+      await deps.registry.settleAttempt(researchSessionId, actionId, 'failed', 'extraction_junk', page.content);
       return rejectedResult(
         call.toolUseId,
         'extraction_junk',
@@ -358,7 +368,7 @@ export async function executeReadPage(
     });
 
     if (passages.length === 0) {
-      await deps.registry.settleAttempt(actionId, 'empty', 'no_relevant_passage', page.content);
+      await deps.registry.settleAttempt(researchSessionId, actionId, 'empty', 'no_relevant_passage', page.content);
       return {
         toolUseId: call.toolUseId,
         status: 'empty',
@@ -395,7 +405,7 @@ export async function executeReadPage(
       registered.push(record);
     }
 
-    await deps.registry.settleAttempt(actionId, 'completed', undefined, page.content);
+    await deps.registry.settleAttempt(researchSessionId, actionId, 'completed', undefined, page.content);
     return {
       toolUseId: call.toolUseId,
       status: 'ok',
@@ -406,7 +416,7 @@ export async function executeReadPage(
     const code: RejectionCode = error instanceof ToolTimeoutError || error instanceof ToolAbortedError
       ? 'timeout'
       : 'fetch_failed';
-    await deps.registry.settleAttempt(actionId, 'failed', code);
+    await deps.registry.settleAttempt(researchSessionId, actionId, 'failed', code);
     return rejectedResult(
       call.toolUseId,
       code,
