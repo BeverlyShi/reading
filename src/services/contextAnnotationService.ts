@@ -67,6 +67,19 @@ const MAX_CONTEXT_LEN_EN = 800;
 /** 章全文喂给 LLM 的字数上限，超出截断并附注（避免单章巨长把 system 消息撑爆）。 */
 const CHAPTER_TEXT_MAX_CHARS = 30000;
 
+/**
+ * 单条注释请求的超时预算。
+ *
+ * 原值 30s 是错的，且平时被 DeepSeek 的快响应掩盖着：本模块的 system 消息塞的是**整章
+ * 全文**（上限 CHAPTER_TEXT_MAX_CHARS=30000 字 ≈ 6000+ prompt token），不是普通的短
+ * prompt。2026-08-03 对 deepseek-v4-flash 实测同一请求正常返回耗时 29.6s / 96.0s
+ * （单发、无并发、排除 503 的干净样本）——30s 正好压在正常耗时的下沿，服务端稍慢即整条
+ * 判失败。现象：一本 341 块的英文书 10 分钟只落 9 条注释，控制台刷「注释失败」。
+ *
+ * 120s 取自上述实测上界再留余量。注意这是**后台批量**链路，超时长不影响任何交互响应。
+ */
+const ANNOTATE_TIMEOUT_MS = 120_000;
+
 /** 同书并发重入防护：一本书的注释任务同一时刻只跑一份。 */
 const annotatingBooks = new Set<string>();
 
@@ -140,7 +153,14 @@ async function annotateOneChunk(systemMessage: string, chunkText: string, langua
       { role: 'system', content: systemMessage },
       { role: 'user', content: chunkText },
     ],
-    { maxTokens: 300, temperature: 0.3, thinking: false, timeoutMs: 30000 },
+    // retryOnTimeout: false —— 超时不重试。这里的 prompt 大到超时基本等于「这次注定慢」，
+    // 重发两次只是把单条耗时从 120s 拖到 360s、prompt token 白烧三遍。失败的 chunk 仍是
+    // context_text IS NULL，下一轮触发（进主题工作台/重开阅读器）会原样重试，不会漏。
+    // 429/5xx/网络错不受影响，照旧重试。
+    {
+      maxTokens: 300, temperature: 0.3, thinking: false,
+      timeoutMs: ANNOTATE_TIMEOUT_MS, retryOnTimeout: false,
+    },
   );
   const trimmed = content.trim();
   const maxLen = language === 'en' ? MAX_CONTEXT_LEN_EN : MAX_CONTEXT_LEN_ZH;

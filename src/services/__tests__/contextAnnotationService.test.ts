@@ -162,6 +162,22 @@ describe('annotateBookChunks', () => {
     expect(invokeMock).not.toHaveBeenCalled(); // items 为空，跳过落库
   });
 
+  it('超时预算 120s 且超时不重试（整章全文 prompt 实测正常返回要 29.6~96s）', async () => {
+    routeSelect(
+      [{ id: 'p1', chapter_chunk_id: CHAPTER_ID, text: '第一段', seq: 0 }],
+      ['第一段'],
+    );
+    chatCompleteMock.mockResolvedValueOnce(chatResult('注释'));
+
+    await annotateBookChunks(BOOK_ID);
+
+    // 原值 30s 压在正常耗时下沿，服务端稍慢即整条判失败（341 块的书 10 分钟只落 9 条）
+    const opts = chatCompleteMock.mock.calls[0][2];
+    expect(opts.timeoutMs).toBe(120_000);
+    // 大 prompt 超时重发只是把耗时和 token 成倍烧掉；失败的 chunk 下轮触发会重试
+    expect(opts.retryOnTimeout).toBe(false);
+  });
+
   it('NoApiKeyError（DeepSeek 无 key）→ 整体静默返回 null，不写库', async () => {
     routeSelect(
       [{ id: 'p1', chapter_chunk_id: CHAPTER_ID, text: '第一段', seq: 0 }],

@@ -62,14 +62,14 @@
     toolCalls / 流式逐 token 暂扣截留（24 字符窗），乱码绝不透出业务层；线上多次复现的根治点）
   → models.ts（任务名 → 服务商+模型 单一来源；原 deepseekModels.ts 已删除并入此处；BEV-362 新增 summary 任务 = flash，供 Agent V2 滚动摘要）
   → providers/*（每服务商一个适配器，现仅 deepseek.ts：拼请求体 / 解析响应 / 解析流增量 / 解析 usage——流式请求带 stream_options.include_usage，末帧 usage 映射为 ChatResult.usage，P0/T2）
-  → aiFetch（aiHttp.ts，BEV-298 P1：429/5xx/网络错指数退避重试 + AbortController 超时；BEV-343：外部 signal 联动、abort 立即停止不重试）
+  → aiFetch（aiHttp.ts，BEV-298 P1：429/5xx/网络错指数退避重试 + AbortController 超时；BEV-343：外部 signal 联动、abort 立即停止不重试；`retryOnTimeout: false` 可让超时不重试，供大 prompt 的批量后台链路使用，见下）
   → sse.ts（通用 SSE 逐行解析；readChunkIdleGuarded 空闲超时兜底，治「不回 [DONE] 死等」）
 ```
 
 **BEV-343 真中断基建**：
 - **AbortSignal 透传链路**：UI 层（`useChatStream`）创建 AbortController，signal 经 `sendMessage(…, {signal})` → `TurnContext.signal` → 各相位的 `chatComplete/chatStream` opts 逐级透传。
 - **中止语义与错误分离**：
-  - `aiFetch` 内部超时 → AbortController 超时、抛「超时」错误（重试机制继续）
+  - `aiFetch` 内部超时 → AbortController 超时、抛「超时」错误（默认继续重试；调用方传 `retryOnTimeout: false` 则超时即放弃，429/5xx/网络错不受影响）
   - 外部 signal abort → 立即停止、抛 `DOMException('Aborted', 'AbortError')`、**不重试**
   - 区分工具 `isAbortError(e)`（`llm/types.ts`）：DOMException name==='AbortError' 为 abort，其他为超时/网络
 - **相位轮间检查**：`researchPhase`（L35）与 `answerPhase`（L35）循环开头各检查 `tc.signal.aborted` 为真则即刻抛 AbortError 退出，无需轮间等待。
