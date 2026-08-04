@@ -89,10 +89,6 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
       pendingDecisionId: input.recovery.pendingDecisionId,
       outputRef: input.recovery.outputRef,
       blocked: input.recovery.blocked,
-      // 延迟优化第五轮：止损计数不进 WorkflowRecoveryPlan（纯状态机内部决策，见
-      // workflowMachineHelpers.ts AgentWorkflowContext 同名字段注释），恢复执行时恒
-      // 从 undefined 起——首次审查判定天然不受影响。
-      lastReviewBlockingCount: undefined,
     }),
     states: {
       routing: {
@@ -303,15 +299,6 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
             // 直接走既有 fallback 证据摘要兜底（与 R3 未修复归宿相同的目标状态）。
             { guard: ({ event }) => event.output.degraded === true, target: 'summarizing_evidence_v2' },
             { guard: ({ event }) => blockingChecksV2(event.output.checks).length === 0, target: 'finalizing_answer' },
-            // 延迟优化第五轮：审查-修复止损——复审 blocking 数 >= 上一次触发修复时的 blocking
-            // 数（修复无净改善），不再烧第二次修复+复审（25-35s），直接按"修复额度耗尽"同一
-            // 出口处理。lastReviewBlockingCount 只在发生过至少一次修复后才有值，首次审查
-            // →首次修复的判定不受影响。
-            {
-              guard: ({ context, event }) => context.lastReviewBlockingCount !== undefined
-                && blockingChecksV2(event.output.checks).length >= context.lastReviewBlockingCount,
-              target: 'summarizing_evidence_v2',
-            },
             {
               // BEV-360：repair 总额度 1→2——机械失败（引用格式类，复杂联网题几乎必然
               // 先吃一次）与语义 blocking 不再争抢同一次额度，一条审查意见不再一击致命。
@@ -319,7 +306,6 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
               target: 'repairing_answer',
               actions: assign({
                 reviewBlockingCodes: ({ event }) => blockingChecksV2(event.output.checks).map(c => c.code),
-                lastReviewBlockingCount: ({ event }) => blockingChecksV2(event.output.checks).length,
               }),
             },
             // blocking 撑过全部 repair 额度（含 targeted re-review 仍不过）→ 草稿抢救/证据摘要兜底
