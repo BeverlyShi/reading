@@ -95,7 +95,7 @@ function repairMessage(error: unknown): LlmMessage {
 function truncationRetryMessage(): LlmMessage {
   return {
     role: 'user',
-    content: '上一次输出过长被截断，请只输出 violation 数组、每条 analysis 更简短（不超过 80 字），不要输出多余内容。',
+    content: '上一次输出过长被截断，请只输出 violation 数组、每条 analysis 更简短（不超过 30 字），不要输出多余内容。',
   };
 }
 

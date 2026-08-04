@@ -31,6 +31,18 @@ describe('RESEARCHER_SYSTEM_PROMPT · 前提陷阱开口（BEV-377 P1-4）', () 
   });
 });
 
+describe('RESEARCHER_SYSTEM_PROMPT · 并发检索默认要求（阅读 agent 延迟优化专项）', () => {
+  it('把"每轮 2-3 个并发检索"表述为默认要求，而非仅"可以"', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('除非本轮只剩最后一个明确缺口，每轮应当并发提交 2-3 个互补检索');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('是浪费预算的反模式');
+  });
+
+  it('对多部分枚举类问题给出并发覆盖 + 至多两轮取齐的指引', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('多部分枚举类问题（按周/按章/分要素逐项列举）');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('至多两轮取齐后收口');
+  });
+});
+
 const MIN_CONTRACT: TaskContract = {
   schemaVersion: AGENT_V2_SCHEMA_VERSION,
   resolvedQuestion: '特斯拉昨天收盘价是多少？',

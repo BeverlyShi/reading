@@ -267,6 +267,13 @@ function chapterSkeletonEntry(
   const excerptSource = firstParagraph?.text ?? '';
   const excerptBudget = Math.max(0, SKELETON_SNIPPET_MAX_CHARS - header.length - 1);
   const excerpt = excerptSource ? sliceByCodePoints(excerptSource, excerptBudget) : '';
+  // 骨架候选的证据正文只有首段全文——首段多为轶事开头，脉络句引用它支撑"第N章讲述X主题"
+  // 这类结构性陈述时，验真语料（下方 book.text，quoteVerification.verificationCorpusOf 的
+  // book 分支取值来源）与晋升后随 Evidence.sourceFacts 一并送到终端审查器的材料里都看不到
+  // 章节标题，容易被判 citation_mismatch。加一行章节头不影响逐字验真：verifyQuote 是子串
+  // 判定，原有落在首段正文里的引文依旧是新 text 的子串。
+  const chapterHeaderLine = `【第${ordinal}章 ${title}】`;
+  const evidenceText = excerptSource ? `${chapterHeaderLine}\n${excerptSource}` : chapterHeaderLine;
   return {
     resultRef: bookResultRef(structure.bookId, firstParagraph?.id ?? `${chapter.id}-skeleton`),
     actionId,
@@ -281,7 +288,7 @@ function chapterSkeletonEntry(
       bookTitle: structure.title,
       chapterTitle: title,
       chunkId: firstParagraph?.id ?? chapter.id,
-      text: excerptSource,
+      text: evidenceText,
       ...(firstParagraph?.cfiStart ? { cfiStart: firstParagraph.cfiStart } : {}),
       ...(firstParagraph?.cfiEnd ? { cfiEnd: firstParagraph.cfiEnd } : {}),
     },

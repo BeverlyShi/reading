@@ -257,6 +257,12 @@ describe('coverage bootstrap · 整本书三层确定性阶梯', () => {
     // snippet 含标题
     expect(output.results[0].snippet).toContain('Introduction');
     expect(output.results[4].snippet).toContain('Your Plan');
+    // book.text（验真语料 + 随 Evidence 送到终端审查器的材料）前置章节头行，
+    // 让审查器能看到章节标题、不只看到轶事开头的首段正文
+    expect(output.results[0].book?.text).toBe(
+      '【第1章 Introduction】\n首段正文-intro，足够长以验证截断行为不会把标题挤没',
+    );
+    expect((output.results[4].book?.text ?? '').startsWith('【第5章 4: Your Plan】\n')).toBe(true);
     // 未走章节完整读取路径
     expect(readChapter).not.toHaveBeenCalled();
     // contextText 含完整目录（含被过滤的 Praise/Bibliography）+ 概览回答形态指引
@@ -305,6 +311,8 @@ describe('coverage bootstrap · 整本书三层确定性阶梯', () => {
     expect(output.results).toHaveLength(30);
     expect(output.results[0].book?.chapterTitle).toBe(label(1));
     expect(output.results[29].book?.chapterTitle).toBe(label(30));
+    // book.text 前置章节头行（章节序号来自骨架内 ordinal，与目录序号一致）
+    expect(output.results[0].book?.text).toBe(`【第1章 ${label(1)}】\n首段正文-1`);
     // 第 31~35 章不在骨架结果里，但仍出现在完整目录中
     expect(output.contextText).toContain(label(35));
   });

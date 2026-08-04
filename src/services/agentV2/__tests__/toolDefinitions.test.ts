@@ -93,6 +93,19 @@ describe('search_books query 参数描述 · 语言对齐（BEV-380）', () => {
   });
 });
 
+describe('search_books query 参数描述 · 并发检索默认要求（阅读 agent 延迟优化专项）', () => {
+  it('要求除最后一个缺口外每轮并发提交 2-3 条 query，并给出多部分枚举题的并发指引', () => {
+    const tool = FIRST_TURN_TOOLS.find(
+      t => (t as { function: { name: string } }).function.name === 'search_books',
+    ) as { function: { parameters: { properties: { query: { description: string } } } } };
+    const description = tool.function.parameters.properties.query.description;
+    expect(description).toContain('除非只剩最后一个缺口，否则应在同一轮并发提交');
+    expect(description).toContain('2-3 条');
+    expect(description).toContain('多部分枚举类问题（按周/按章/分要素逐项列举）');
+    expect(description).toContain('至多两轮取齐后收口');
+  });
+});
+
 describe('search_web 局部规则归属工具 description', () => {
   it('finance 查询规则与 ticker 要求由 search_web 自己说明', () => {
     const description = descriptionOf(FIRST_TURN_TOOLS, 'search_web');
