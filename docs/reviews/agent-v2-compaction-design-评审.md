@@ -145,6 +145,54 @@
 
 两个 PR 走 `/ship`:**PR1 = P0 三项 + 不变量测试**(纯正确性,风险低收益确定);**PR2 = P1/P2 + 遥测**。所有验收项均可落成 vitest 单测(摘要模型用桩,现有测试已有此模式),worktree 内 `pnpm test` 即等价 CI 预检。全部改动不需要新表、新机制或数据迁移——是对 `summary/` 三个文件加持久层一处接线的修缮。
 
+## 六、附:transcript/evidence/attempt 开发审查六论断的复核
+
+开发人员对研究环 transcript/evidence/attempt 代码提出六条缺陷论断,逐一对代码复核后:**六条全部属实**,其中两条的机理描述与建议修法需要修正,复核另挖出两个连带问题。
+
+### 6.1 逐条判定
+
+**#1 候选跨 attempt 复用 + 崩溃重放丢候选 —— 属实,修法可行,损害定性需修改**
+
+- 事实链成立:candidate 表只有单个 `action_id`(无关联表);复用路径有**两条**(跨轮复用 + 同轮两个调用命中同一 chunk);attempt settle 与 transcript 落库之间是真实的秒级崩溃窗口。
+- **定性修正**:不是"transcript 前缀漂移"——该窗口的定义就是 tool_result 尚未写入,前缀稳定性不破。真正损害是**重放写出的 tool_result 候选整体丢失**,模型看不到那批 `src_N`,后续引用/晋升缺料。
+- **修法确认**:`candidateByResultId(sessionId, resultId)` 已存在且已注入依赖,在终态重放里按 raw_result 顺序重建即可,顺序/notice/contextText 均可同源复原,无 schema 变更;"直接用 raw_result 渲染"的捷径不存在(raw_result 无 alias)。
+- **补充两个部分重放漂移源**(修完 #1 仍在):`enforceTurnBudget` 按整批 snippet 总长裁剪,恢复时批次变小、裁剪结果不同;同轮"短书全文只附一次"的去重状态每次执行新建,部分重放时落到另一个调用头上。应记入同一 issue。
+
+**#2 32 位 FNV 当全局主键 —— 属实,但修法需重排:复合主键优于换哈希,只加读侧校验堵不住**
+
+- 事实无误:三个 id 均为 32 位 FNV(输入含 sessionId,碰撞为纯生日问题);`attemptById/settleAttempt/candidatesByAction/candidateByRef/evidenceByCandidateRef` 均无 session 谓词;candidate 行累积最快,本地库 10 万量级时碰撞概率达数十个百分点。
+- **修正一:碰撞第一现场在写入层**。`insertAttempt` 的 `ON CONFLICT DO NOTHING` 静默丢弃新行,调用方不检查返回值照样推进,随后 `settleAttempt`(无 session 约束)**改写另一个会话的行**。只加读侧 scope 校验,只是把"读到别人的"变成"读不到自己的",写污染照旧。
+- **修正二:换 128 位摘要有升级兼容代价**。恢复逻辑靠重算 actionId 比对老库,换算法后已完成 attempt 被误判重试(重复检索、重复扣预算),老会话 repair 长出重复 evidence 行。**复合主键 `(research_session_id, action_id)` 不改哈希输入,幂等恢复不受影响**,是更优解;代价为 SQLite table-rebuild 迁移(candidate 的 FK 一并重建)。
+- 修法优先序:复合主键 + 全部读写加 session 谓词 + insert 返回值检查(碰撞抛错);128 位哈希降为可选。零迁移止血版:返回值检查 + 查询加谓词,把静默串号变成显式报错。
+
+**#3 contextText 不计入单轮预算 —— 属实,两个修法方向采纳其一、否决其一**
+
+在 `enforceTurnBudget` 里计入 contextText 无时序障碍(预算执行时它已在 result 上),超限时**优先整体丢弃/收缩 contextText**(展示层、非引用锚点),再退回裁 snippet。**不建议"渲染后统一截断"**:渲染产物是行式结构,尾部硬截会切掉 `budgetRemaining` 行和正文半句,且威胁"确定性渲染"这条前缀稳定性约束。
+
+**#4 loadTranscript 只 parse 不校验 —— 属实,后果定性下调(P2→P3)**
+
+`assertTranscriptEntry` 存在且全仓零调用属实;但坏行的实际后果是恢复**立刻抛错失败**(`NaN !== NaN` 使过滤恒空,报错文案误导),不是静默算错;且坏行只能来自外部改库/迁移事故。修复照做:读取后逐条 assert,坏行记日志 fail closed。
+
+**#5 同轮 toolUseId 不校验唯一 —— 属实,后果比原审查更多两项**
+
+除恢复误判外:重复 toolUseId 的两条调用 ordinal 不同 → 两个 actionId → **两次真实扣预算**;transcript 会发出两条相同 `tool_call_id` 的 tool 消息,对 OpenAI 兼容协议非法。修法:断言处加 Set 大小比对。
+
+**#6 insertEvidenceV2 返回值语义假 —— 属实,当前零影响**
+
+改 `Promise<void>` + 修注释即可。注意其兄弟问题:`insertAttempt` 返回值语义正确却被 toolExecutor 忽略——这是 #2 写污染链条的一环,应并入 #2 修,不按 #6 的"不急"处理。
+
+### 6.2 修复顺序(微调原排序,按止血快慢分三批)
+
+1. **第一批(小改动、零迁移)**:#3 预算计入 contextText、#5 toolUseId 断言、#2 止血版(insert 返回值检查 + 查询加 session 谓词)、#4/#6 顺手;
+2. **第二批**:#1 终态重放重建候选 + 组合测试(含两个部分重放漂移源);
+3. **第三批(唯一需迁移)**:#2 完整版复合主键,单独成 PR,迁移脚本单独验证。
+
+### 6.3 测试缺口确认
+
+"复用与终态重放各有用例、无组合用例"属实:复用测试只断言 alias 一致,重放测试的 fixture 都是候选挂在本 attempt 名下,崩溃矩阵甚至刻意用两个不同 resultId 避开复用。补一条 `{ q1: [hit('c1')], q2: [hit('c1')] }` + settle 后不写 transcript 再重放的用例即可稳定复现 #1。
+
+总体认同原审查结论:数据分层是对的,是候选复用关系、确定性 ID、最终文本预算三处不变量没守住——不是架构问题,是工程严谨性问题,与本评审对滚动摘要的结论同构。
+
 ## 结论
 
 方案的原则层(4.1~4.4、10.14 的边界表)是对的,值得留;实施层建议收敛为:
