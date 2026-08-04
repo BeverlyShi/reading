@@ -2,6 +2,7 @@ import type {
   AgentSchemaVersion,
   AnswerRequirement,
   EvidenceGoal,
+  QuestionComplexity,
   ResolvedScope,
   SourceConstraint,
 } from './shared';
@@ -43,6 +44,11 @@ export type ProbeDecision =
       sourceConstraint: SourceConstraint;
       /** 缺省仅兼容旧 operation result；新 Probe 决策恒写入。 */
       evidenceGoal?: EvidenceGoal;
+      /**
+       * 延迟优化：单点题复杂度分级（可选，缺省 multi_part）。coverage 任务忽略此参数——
+       * evidenceGoal==='coverage' 的既有覆盖优先（见 research/loopGuard.ts effectiveLimits）。
+       */
+      complexity?: QuestionComplexity;
       /**
        * BEV-369：begin_research 同轮可携带的首批检索调用（经 §2.2 裁决后最多 3 个）。
        * 本 issue 只登记进 operation result，真正执行归 BEV-371/372。

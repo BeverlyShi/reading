@@ -42,6 +42,9 @@ const BEGIN_RESEARCH_DESCRIPTION = [
   '概览之外还带具体诉求时（如"这本书讲了什么，重点说下方法论"）仍判 coverage，',
   '并把该具体诉求原样保留进 resolvedQuestion，供研究环在骨架之上补做定向检索，不得只判 relevance 丢掉概览诉求。',
   'coverage 的首批目录/引言/精确章节/全文读取由代码执行，本轮不得附带检索调用，也不得提前猜后续语义 query。',
+  '再判断问题复杂度：complexity=single_point 仅限单一概念定义、单一事实查询（如"什么是X"',
+  '"Y的作者是谁"）；枚举/比较/综合/概览类诉求，或拿不准的情况，一律用 complexity=multi_part，',
+  '不确定时优先选 multi_part——误判为 single_point 会让研究环预算过早收紧。',
   'relevance 必须在同一轮附带 1～3 个最关键的检索调用（search_books / search_web）：',
   '按"当前缺什么独立证据"组织检索，不要把问题句子里的每个名词都机械拆成一次检索；',
   '简单的单跳问题默认只发起 1 个检索调用。',
@@ -220,7 +223,8 @@ const SUBMIT_ANSWER_TOOL: object = {
 // partial 二选一，但强制收口时闸门规则（answerGate.ts forced_closure_complete）只认 partial，
 // 若沿用同一份 description 模型会照常规文案选 complete，一提交必被拒绝、白付一轮 repair。
 const FORCED_SUBMIT_ANSWER_DESCRIPTION = SUBMIT_ANSWER_DESCRIPTION
-  + '（本轮为强制收口：coverage 必须取 \'partial\'，并在 limitations 里如实说明研究被截断的原因与未覆盖部分；声称 complete 会被系统拒绝。）';
+  + '（本轮为强制收口：coverage 必须取 \'partial\'，并在 limitations 里如实说明研究被截断的原因与未覆盖部分；声称 complete 会被系统拒绝。'
+  + '本轮输出长度上限已收紧，超长会被截断导致解析失败，务必短语化要点、严守篇幅指引。）';
 
 const FORCED_SUBMIT_ANSWER_TOOL: object = {
   type: 'function',
@@ -311,6 +315,15 @@ export const FIRST_TURN_TOOLS: object[] = [
               '问的是作者主张而非书的结构，不要仅因提到"这本书"就判成 coverage）。',
               '"书里关于 X 是怎么讲/怎么说的""作者对 X 的看法"这类主题/内容指向问题也判 relevance，',
               '不要因为措辞带"这本书"就误判为 coverage。',
+            ].join(''),
+          },
+          complexity: {
+            type: 'string',
+            enum: ['single_point', 'multi_part'],
+            description: [
+              '可选，缺省 multi_part。single_point=单一概念定义、单一事实查询（如"什么是X"',
+              '"Y的作者是谁"）；枚举/比较/综合/概览诉求或拿不准时用 multi_part，不确定时优先选',
+              'multi_part。coverage 任务忽略本字段，不受影响。',
             ].join(''),
           },
           resolvedQuestion: {

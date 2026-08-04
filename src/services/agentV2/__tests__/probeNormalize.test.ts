@@ -163,6 +163,79 @@ describe('§2.2 违规裁决', () => {
   });
 });
 
+describe('complexity 分级（延迟优化专项）', () => {
+  it('relevance + complexity=single_point → 决策带出 complexity', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: '什么是检视阅读？',
+        resolvedScope: { refs: [] },
+        sourceConstraint: { mode: 'none' },
+        evidenceGoal: 'relevance',
+        complexity: 'single_point',
+      }),
+      call('search_books', { query: '检视阅读' }),
+    ]);
+    expect(decision).toMatchObject({ kind: 'investigate', complexity: 'single_point' });
+  });
+
+  it('relevance + complexity=multi_part → 决策带出 complexity', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: '按周比较作者提出的几种阅读方法',
+        resolvedScope: { refs: [] },
+        sourceConstraint: { mode: 'none' },
+        evidenceGoal: 'relevance',
+        complexity: 'multi_part',
+      }),
+      call('search_books', { query: '阅读方法' }),
+    ]);
+    expect(decision).toMatchObject({ kind: 'investigate', complexity: 'multi_part' });
+  });
+
+  it('relevance 未传 complexity → 落 undefined（消费方按 multi_part 解释）', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: '作者为什么反对经验主义？',
+        resolvedScope: { refs: [] },
+        sourceConstraint: { mode: 'none' },
+        evidenceGoal: 'relevance',
+      }),
+      call('search_books', { query: '经验主义' }),
+    ]);
+    expect(decision.kind).toBe('investigate');
+    if (decision.kind === 'investigate') expect(decision.complexity).toBeUndefined();
+  });
+
+  it('relevance + 非法 complexity 值 → 宽容丢弃，落 undefined', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: '作者为什么反对经验主义？',
+        resolvedScope: { refs: [] },
+        sourceConstraint: { mode: 'none' },
+        evidenceGoal: 'relevance',
+        complexity: 'super_hard',
+      }),
+      call('search_books', { query: '经验主义' }),
+    ]);
+    expect(decision.kind).toBe('investigate');
+    if (decision.kind === 'investigate') expect(decision.complexity).toBeUndefined();
+  });
+
+  it('coverage 任务忽略 complexity：即使模型传了 single_point 也不落入决策（既有覆盖优先）', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: '这本书主要讲什么？',
+        resolvedScope: { refs: [] },
+        sourceConstraint: { mode: 'none' },
+        evidenceGoal: 'coverage',
+        complexity: 'single_point',
+      }),
+    ]);
+    expect(decision).toMatchObject({ kind: 'investigate', evidenceGoal: 'coverage' });
+    if (decision.kind === 'investigate') expect(decision.complexity).toBeUndefined();
+  });
+});
+
 describe('scope 真值校验与分级降级（begin_research）', () => {
   it('无约束时全部 ref 失效 → 降为 none（交研究环全域）', () => {
     const decision = normalize([

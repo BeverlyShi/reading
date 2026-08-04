@@ -26,7 +26,7 @@ vi.mock('../persistence/agentDb', async (orig) => {
 
 import { registryStore } from '../persistence';
 import { createLoopGuard, DEFAULT_LOOP_LIMITS, type ResearchLoopLimits } from '../research/loopGuard';
-import { COVERAGE_SEARCH_CALLS_BUDGET } from '../research/limits';
+import { COVERAGE_SEARCH_CALLS_BUDGET, SINGLE_POINT_SEARCH_CALLS_BUDGET } from '../research/limits';
 import type { ResearchBudgetState, SearchCandidateRecord } from '../protocol';
 
 function makeDb() {
@@ -222,6 +222,66 @@ describe('createLoopGuard · coverage 任务预算硬闸（延迟优化第二轮
       budget: budget({ turnCount: 5, spentSearchCalls: COVERAGE_SEARCH_CALLS_BUDGET }),
       evidenceGoal: 'relevance',
     });
+    expect(verdict).toBe('continue');
+  });
+});
+
+describe('createLoopGuard · 单点题复杂度分级预算（延迟优化第三轮）', () => {
+  it('complexity=single_point：轮次上限收紧到 3，未到 DEFAULT_LOOP_LIMITS.maxTurns 就已 force_closure', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map([[0, 3]]),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID,
+      turnCount: 3,
+      budget: budget({ turnCount: 3 }),
+      complexity: 'single_point',
+    });
+    expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_turns' } });
+  });
+
+  it('complexity=single_point：检索预算上限收紧到 SINGLE_POINT_SEARCH_CALLS_BUDGET（5），未到默认 12 就已 force_closure', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map([[0, 3]]),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID,
+      turnCount: 1,
+      budget: budget({ spentSearchCalls: SINGLE_POINT_SEARCH_CALLS_BUDGET }),
+      complexity: 'single_point',
+    });
+    expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_search_calls' } });
+  });
+
+  it('complexity=multi_part（或未传）：轮次/检索仍走 DEFAULT_LOOP_LIMITS，3 轮/5 次检索不触发', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map([[0, 3], [1, 1], [2, 1]]),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID,
+      turnCount: 3,
+      budget: budget({ turnCount: 3, spentSearchCalls: SINGLE_POINT_SEARCH_CALLS_BUDGET }),
+      complexity: 'multi_part',
+    });
+    expect(verdict).toBe('continue');
+  });
+
+  it('evidenceGoal=coverage 优先级高于 complexity=single_point：轮次上限用 coverage 的 5，不是 single_point 的 3', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map([[0, 3], [1, 1], [2, 1]]),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID,
+      turnCount: 3,
+      budget: budget({ turnCount: 3 }),
+      evidenceGoal: 'coverage',
+      complexity: 'single_point',
+    });
+    // coverage 的 maxTurns=5，第 3 轮尚未耗尽——若误用 single_point 的 3 会在此判 force_closure
     expect(verdict).toBe('continue');
   });
 });

@@ -41,8 +41,9 @@ import {
 } from '../traceAdapter';
 import { estimateMessagesTokens, sliceByCodePoints } from '../tokens';
 import { MIN_VERIFIABLE_QUOTE_CHARS, normalizedLengthOf } from './quoteVerification';
-import { COVERAGE_SEARCH_CALLS_BUDGET, DEFAULT_RESEARCH_BUDGET } from './limits';
+import { COVERAGE_SEARCH_CALLS_BUDGET, DEFAULT_RESEARCH_BUDGET, SINGLE_POINT_SEARCH_CALLS_BUDGET } from './limits';
 import { forcedClosureTools, researchPhaseTools } from './toolDefinitions';
+import { FORCED_CLOSURE_MAX_TOKENS } from './researcherCall';
 import { assembleMessages } from './loopMessages';
 import { callResearcherTurn } from './loopTurn';
 import { landTurn, scopeLabelsOf } from './loopLand';
@@ -120,6 +121,9 @@ function contractFromDecision(decision: RunLoopInput['decision']): TaskContract 
     // BEV-360：probe 提取的题面作答要求进入冻结契约（此前恒空数组）
     answerRequirements: decision.answerRequirements ?? [],
     evidenceGoal: decision.evidenceGoal ?? 'relevance',
+    // 延迟优化：单点题复杂度分级进入冻结契约；normalize.ts 已把 coverage 任务的 complexity
+    // 恒滤为 undefined，这里直接透传不再重复判断。
+    ...(decision.complexity ? { complexity: decision.complexity } : {}),
   };
 }
 
@@ -133,6 +137,7 @@ function reconstructBeginResearchInput(decision: RunLoopInput['decision']): Reco
     resolvedScope: { refs },
     sourceConstraint: { mode: decision.sourceConstraint.mode },
     evidenceGoal: decision.evidenceGoal ?? 'relevance',
+    ...(decision.complexity ? { complexity: decision.complexity } : {}),
   };
 }
 
@@ -334,6 +339,7 @@ async function mainLoop(
       turnCount: budget.turnCount,
       budget,
       evidenceGoal: session.contract.evidenceGoal,
+      complexity: session.contract.complexity,
     });
     if (typeof verdict === 'object' && 'blocked' in verdict) {
       await deps.registry.setSessionTermination(
@@ -387,7 +393,10 @@ async function mainLoop(
           }
           const tools = forced ? forcedClosureTools() : researchPhaseTools(session.contract.sourceConstraint.mode);
           const toolChoice = forced ? SUBMIT_ANSWER_TOOL_CHOICE : 'required';
-          return callResearcherTurn(deps.call, messages, tools, toolChoice, signal, researchSessionId);
+          // 延迟优化第三轮：仅强制收口轮收紧 maxTokens（见 research/researcherCall.ts
+          // FORCED_CLOSURE_MAX_TOKENS 注释），正常研究轮不传，沿用默认实现的 4000。
+          const maxTokens = forced ? FORCED_CLOSURE_MAX_TOKENS : undefined;
+          return callResearcherTurn(deps.call, messages, tools, toolChoice, signal, researchSessionId, maxTokens);
         },
         validate: assertResearcherAssistantTurn,
       });
@@ -446,9 +455,13 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
   // （见 limits.ts COVERAGE_SEARCH_CALLS_BUDGET 注释）。这份 searchCalls 是 toolExecutor
   // 硬性拒绝超预算调用、并向模型报告剩余额度的唯一真值；loopGuard.ts 的 guard 侧上限
   // 独立配置一份同样的数字（不反查 session，见 loopGuard.ts 头注释），两处覆盖必须同步。
+  // 延迟优化第三轮：单点题复杂度分级——coverage 优先级不受影响（既有判断在前）；
+  // 非 coverage 且 complexity==='single_point' 时收紧到 SINGLE_POINT_SEARCH_CALLS_BUDGET。
   const searchCallsBudget = (contract.evidenceGoal ?? 'relevance') === 'coverage'
     ? COVERAGE_SEARCH_CALLS_BUDGET
-    : DEFAULT_RESEARCH_BUDGET.searchCalls;
+    : contract.complexity === 'single_point'
+      ? SINGLE_POINT_SEARCH_CALLS_BUDGET
+      : DEFAULT_RESEARCH_BUDGET.searchCalls;
   await deps.registry.createResearchSessionV2({
     researchSessionId,
     taskId: input.taskId,

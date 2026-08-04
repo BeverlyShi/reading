@@ -21,6 +21,7 @@ import {
   type EvidenceGoal,
   type ProbeContext,
   type ProbeDecision,
+  type QuestionComplexity,
   type ResolvedScope,
   type ScopeTarget,
   type SourceConstraint,
@@ -43,6 +44,7 @@ const SEARCH_TOOLS = ['search_books', 'search_web'] as const;
 /** 模型可自报的 direct basis：evidence_boundary 只由代码在 keep_restricted 钉死时设置 */
 const MODEL_DIRECT_BASIS = ['conversation', 'transformation', 'provided_text', 'creative', 'system_context'] as const;
 const EVIDENCE_GOALS = ['coverage', 'relevance'] as const;
+const QUESTION_COMPLEXITIES = ['single_point', 'multi_part'] as const;
 
 type Raw = Record<string, unknown>;
 type DirectBasis = Extract<ProbeDecision, { kind: 'direct' }>['basis'];
@@ -230,6 +232,11 @@ export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecisio
   const evidenceGoal = routing.name === 'begin_research'
     ? evidenceGoalOf(raw.evidenceGoal)
     : 'relevance';
+  // coverage 任务忽略 complexity（既有覆盖优先，见 research/loopGuard.ts effectiveLimits）；
+  // 未传或非法值一律落 undefined，消费方按 multi_part 解释（不收紧预算）。
+  const complexity = routing.name === 'begin_research' && evidenceGoal !== 'coverage'
+    ? complexityOf(raw.complexity)
+    : undefined;
   if (routing.name === 'begin_research' && evidenceGoal === 'relevance' && searchCalls.length === 0) {
     throw new ProtocolValidationError(
       PROTOCOL,
@@ -275,6 +282,7 @@ export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecisio
           index,
           effectiveSearchCalls,
           evidenceGoal,
+          complexity,
           onRefRejected,
         );
       default:
@@ -382,6 +390,7 @@ function buildInvestigate(
   index: Map<string, RefIndexEntry>,
   searchCalls: SearchCall[],
   evidenceGoal: EvidenceGoal,
+  complexity: QuestionComplexity | undefined,
   onRefRejected?: RefRejectionListener,
 ): ProbeDecision {
   const resolvedQuestion = text(raw.resolvedQuestion);
@@ -415,6 +424,7 @@ function buildInvestigate(
     resolvedScope: scope,
     sourceConstraint: constraint,
     evidenceGoal,
+    ...(complexity ? { complexity } : {}),
     ...(initialSearchCalls ? { initialSearchCalls } : {}),
     ...(answerRequirements.length > 0 ? { answerRequirements } : {}),
   };
@@ -422,6 +432,11 @@ function buildInvestigate(
 
 function evidenceGoalOf(value: unknown): EvidenceGoal {
   return EVIDENCE_GOALS.find(goal => goal === value) ?? 'relevance';
+}
+
+/** 宽容解析：非法/缺省值一律 undefined，消费方按 multi_part 解释（同 evidenceGoalOf 的容错哲学，但不强行落一个默认字符串——undefined 更如实反映"模型未表态"）。 */
+function complexityOf(value: unknown): QuestionComplexity | undefined {
+  return QUESTION_COMPLEXITIES.find(c => c === value);
 }
 
 /**

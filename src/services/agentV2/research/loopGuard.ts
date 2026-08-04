@@ -16,9 +16,9 @@
  * 计数器就清零，等于放过了本该在上一进程里就该收口的一次空转。
  */
 
-import type { EvidenceGoal, ResearchBudgetState, SearchCandidateRecord } from '../protocol';
+import type { EvidenceGoal, QuestionComplexity, ResearchBudgetState, SearchCandidateRecord } from '../protocol';
 import type { LoopGuard, LoopGuardVerdict } from './loopTypes';
-import { COVERAGE_SEARCH_CALLS_BUDGET } from './limits';
+import { COVERAGE_SEARCH_CALLS_BUDGET, SINGLE_POINT_SEARCH_CALLS_BUDGET } from './limits';
 
 export interface ResearchLoopLimits {
   /** 轮次上限（含种子轮 turn 0） */
@@ -59,9 +59,28 @@ export const DEFAULT_LOOP_LIMITS: ResearchLoopLimits = {
  */
 const COVERAGE_MAX_TURNS = 5;
 
-function effectiveLimits(limits: ResearchLoopLimits, evidenceGoal: EvidenceGoal | undefined): ResearchLoopLimits {
-  if (evidenceGoal !== 'coverage') return limits;
-  return { ...limits, maxTurns: COVERAGE_MAX_TURNS, maxSearchCalls: COVERAGE_SEARCH_CALLS_BUDGET };
+/**
+ * 延迟优化第三轮：单点题（complexity=single_point）预算硬闸，同 coverage 一样的模式——
+ * 实测定义/单一事实类问题模型串行 6 轮近义改写检索（~45s），prompt 引导无效。
+ * maxSearchCalls 复用 limits.ts 的 SINGLE_POINT_SEARCH_CALLS_BUDGET（与 loopDriver.ts run()
+ * 建会话时写入 session.budgetLimits.searchCalls 同一个真值）。
+ */
+const SINGLE_POINT_MAX_TURNS = 3;
+
+function effectiveLimits(
+  limits: ResearchLoopLimits,
+  evidenceGoal: EvidenceGoal | undefined,
+  complexity: QuestionComplexity | undefined,
+): ResearchLoopLimits {
+  // coverage 优先级高于 complexity：normalize.ts 已把 coverage 任务的 complexity 恒滤为
+  // undefined，这里的先后顺序只是双重保险，不依赖那份前置约定。
+  if (evidenceGoal === 'coverage') {
+    return { ...limits, maxTurns: COVERAGE_MAX_TURNS, maxSearchCalls: COVERAGE_SEARCH_CALLS_BUDGET };
+  }
+  if (complexity === 'single_point') {
+    return { ...limits, maxTurns: SINGLE_POINT_MAX_TURNS, maxSearchCalls: SINGLE_POINT_SEARCH_CALLS_BUDGET };
+  }
+  return limits;
 }
 
 export interface LoopGuardDeps {
@@ -102,8 +121,8 @@ async function noProgressExceeded(
 export function createLoopGuard(limits: ResearchLoopLimits, deps: LoopGuardDeps): LoopGuard {
   return {
     async check(stats): Promise<LoopGuardVerdict> {
-      const { researchSessionId, turnCount, budget, evidenceGoal } = stats;
-      const activeLimits = effectiveLimits(limits, evidenceGoal);
+      const { researchSessionId, turnCount, budget, evidenceGoal, complexity } = stats;
+      const activeLimits = effectiveLimits(limits, evidenceGoal, complexity);
       const exceededDimension = budgetExceeded(activeLimits, turnCount, budget);
       const dimension = exceededDimension
         ?? (await noProgressExceeded(researchSessionId, turnCount, activeLimits, deps) ? 'no_progress' : null);

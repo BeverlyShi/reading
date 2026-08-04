@@ -35,6 +35,16 @@ export const DEFAULT_RESEARCH_BUDGET: ResearchBudget = {
  */
 export const COVERAGE_SEARCH_CALLS_BUDGET = 5;
 
+/**
+ * 延迟优化第三轮：单点题（complexity=single_point）的检索预算硬闸。实测定义/单一事实类
+ * 问题模型串行 6 轮近义改写检索（~45s），prompt 引导无效，故与 coverage 同一模式收紧——
+ * 5 次同时是 loopDriver.ts run() 建会话时写入 session.budgetLimits.searchCalls 与
+ * loopGuard.ts effectiveLimits() 的唯一真值，两处都从这里导入。coverage 优先级更高：
+ * evidenceGoal==='coverage' 时 complexity 恒被 probe/normalize.ts 滤为 undefined，
+ * 不会与 COVERAGE_SEARCH_CALLS_BUDGET 产生歧义。
+ */
+export const SINGLE_POINT_SEARCH_CALLS_BUDGET = 5;
+
 /** 一批检索的并发上限。再高只会同时压向量库与联网供应商，换不来更快的收敛 */
 export const MAX_BATCH_CONCURRENCY = 3;
 

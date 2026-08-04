@@ -102,6 +102,12 @@ export interface ResearcherCallInput {
   signal: AbortSignal;
   /** BEV-368：研究会话 id，供 withLlmTrace 的 context 全文增量落盘按流去重（无则退化为全量落盘） */
   researchSessionId?: string;
+  /**
+   * 延迟优化第三轮：调用方（loopDriver.ts）覆盖默认 maxTokens——强制收口轮传更小的值
+   * （见 research/researcherCall.ts FORCED_CLOSURE_MAX_TOKENS）。缺省时默认实现走
+   * RESEARCHER_CALL_MAX_TOKENS。
+   */
+  maxTokens?: number;
 }
 
 export interface ResearcherCallService {

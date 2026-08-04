@@ -98,11 +98,14 @@ const COMPOSE_SYSTEM_PROMPT_V2 = `你是 Reading 应用的终稿撰写模型。�
 
 /**
  * 全书概览一期（BEV-368 方案评审稿第六/八节）：evidenceGoal=coverage 时终稿也要延续研究环
- * bootstrap 阶段定下的回答形态——结构化脉络 + 有限综合，脉络句强引用，综合句明示"概括"。
+ * bootstrap 阶段定下的回答形态——分板块归纳 + 有限综合，板块句合并强引用，综合句明示"概括"。
+ * 延迟优化第三轮：逐章罗列实测会诱导别名张冠李戴（陈述与引用章节错位），终端审查
+ * citation_mismatch 大量不收敛；改为按大板块分组归纳、合并引用代表性章节。
  */
-const COVERAGE_FORM_GUIDANCE = '本题证据目标是全书概览（coverage）：请按结构化脉络组织正文——'
-  + '每条脉络句对应一个章节/板块，紧跟支持它的 [[cite:src_N]] 引用；'
-  + '允许在结尾加入少量综合句，但须明确标注为"综合概括"，并优先并列引用多个来源别名而非单一来源。';
+const COVERAGE_FORM_GUIDANCE = '本题证据目标是全书概览（coverage）：请按书的大板块（part/section/'
+  + '阶段性主题）分组归纳组织正文，不要逐章罗列；每个板块合并引用该板块内代表性章节的 '
+  + '[[cite:src_N]]（一句可并列多个引用）；引用与陈述的章节对应关系必须一致，不得张冠李戴；'
+  + '允许在结尾加入少量综合句，但须明确标注为"综合概括"。';
 
 function taskBlock(contract: ComposeV2Input['contract']): unknown {
   return {

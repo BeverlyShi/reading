@@ -49,16 +49,16 @@ describe('buildComposePayloadV2', () => {
     const coveragePayload = buildComposePayloadV2(input({
       contract: { ...input().contract, evidenceGoal: 'coverage' },
     }));
-    expect(coveragePayload).toContain('结构化脉络');
+    expect(coveragePayload).toContain('大板块');
     expect(coveragePayload).toContain('综合概括');
 
     const relevancePayload = buildComposePayloadV2(input({
       contract: { ...input().contract, evidenceGoal: 'relevance' },
     }));
-    expect(relevancePayload).not.toContain('结构化脉络');
+    expect(relevancePayload).not.toContain('大板块');
 
     const noGoalPayload = buildComposePayloadV2(input());
-    expect(noGoalPayload).not.toContain('结构化脉络');
+    expect(noGoalPayload).not.toContain('大板块');
   });
 
   it('超长引文按上限截断', () => {

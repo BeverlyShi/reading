@@ -8,6 +8,7 @@ import type {
   EvidenceGoal,
   FrozenTask,
   ProbeDecision,
+  QuestionComplexity,
   ResearchBudgetState,
   ResearchSessionStatus,
   ResearchSessionV2,
@@ -55,6 +56,11 @@ export interface LoopGuard {
      * session.contract 里带出，guard 自己不反查 session。
      */
     evidenceGoal?: EvidenceGoal;
+    /**
+     * 延迟优化第三轮：单点题（complexity=single_point）的检索预算/轮次上限同样比默认更紧
+     * （见 loopGuard.ts effectiveLimits），但优先级低于 evidenceGoal==='coverage'。
+     */
+    complexity?: QuestionComplexity;
   }): LoopGuardVerdict | Promise<LoopGuardVerdict>;
 }
 
