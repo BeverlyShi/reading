@@ -430,6 +430,20 @@ describe('buildBookDeliveryContext：C2 跨命中去重 + 全局预算', () => {
     expect(contextText!.length).toBe(900);
   });
 
+  it('按预算截断走码点安全，绝不切开代理对（emoji 短书）', async () => {
+    // 星形平面字符（每个占 2 个 UTF-16 码元）铺满，裸 slice 必然在某处切出孤立高位代理
+    contentRawMock.getContentRawText.mockResolvedValue('<p>' + '\u{1F600}'.repeat(1000) + '</p>');
+    const results = [makeBookResult({ resultRef: 'r1', bookId: 'bookEmoji', bookTitle: '绘本', chunkId: 'cA' })];
+
+    // 额度取奇数，逼出「正好落在代理对中间」的截断点
+    const contextText = await buildBookDeliveryContext(results, new Map(), createTurnDeliveryState(), 777);
+
+    expect(contextText).toBeDefined();
+    const lastUnit = contextText!.charCodeAt(contextText!.length - 1);
+    expect(lastUnit >= 0xd800 && lastUnit <= 0xdbff).toBe(false);
+    expect(contextText).not.toContain('�');
+  });
+
   it('无 turnState 跨调用共享时，dedup/预算仍在单次调用内正确生效（既有行为不受影响）', async () => {
     contentRawMock.getContentRawText.mockResolvedValue('');
     dbMock.select.mockImplementation(async (sql: string, params: unknown[] = []) => {

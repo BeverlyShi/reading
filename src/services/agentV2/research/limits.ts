@@ -50,9 +50,3 @@ export const TRANSCRIPT_RESULT_MAX_CHARS = 2000;
  * 两者相等或倒挂会让 contextText 一进来就被这里截一刀。
  */
 export const TRANSCRIPT_CALL_MAX_CHARS = 4000;
-
-/**
- * 单轮全量的派生参考值（≈ 并发上限 × 单调用上限的量级）。enforcement 已改为逐调用
- * （见 TRANSCRIPT_CALL_MAX_CHARS），这里只作为「一轮最多会回灌多大」的估算口径保留。
- */
-export const TRANSCRIPT_TURN_MAX_CHARS = 8000;

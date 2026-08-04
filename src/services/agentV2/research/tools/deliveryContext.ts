@@ -48,6 +48,7 @@ import { isTauri } from '../../../env';
 import { getContentRawText } from '../../../contentRawService';
 import { stripHtml } from '../../../lightweightAiService';
 import { parseRef, type NormalizedSearchResult } from '../../protocol';
+import { sliceByCodePoints } from '../../tokens';
 import { adjacentSeqs, assembleAdjacentContextBlock } from '../../../retrieval/neighbors';
 
 /** content_raw 剥 HTML 后短于此视为「短书」，附全文 */
@@ -205,6 +206,13 @@ export async function buildBookDeliveryContext(
   let budgetUsed = 0;
 
   for (const result of bookResults) {
+    // 预算门提前到任何重活之前：loadBookMeta 是「取全书 content_raw + 正则剥 HTML」，
+    // 额度耗尽时它的结果无论如何都用不上。budgetUsed 单调递增——这一条不够起一段有意义
+    // 的区块，后面的候选同样不够，直接 break。代价是耗尽之后不再补短桩、不再登记
+    // deliveredChunkIds（后续调用最多重复交付一次已经在 snippet 里露过的块，属冗余不属
+    // 错误），换掉的是每个候选一次全书 IO。
+    if (budget - budgetUsed < MIN_DELIVERY_BLOCK_CHARS) break;
+
     const book = result.book!;
     const parsed = parseRef(book.bookRef);
     const bookId = parsed?.kind === 'book' ? parsed.id : undefined;
@@ -241,7 +249,10 @@ export async function buildBookDeliveryContext(
       // 全量交付。登记 deliveredAliasesByBook（= 对后续调用宣称"已全量返回"）推迟到这
       // 一刻——截断的节选不登记，绝不让后来的短桩指向一份被截过的全文。
       const header = fullTextHeader(book.bookTitle);
-      const fullBody = meta.plainText.slice(0, Math.min(FULL_TEXT_BLOCK_MAX_CHARS, remaining - header.length));
+      const fullBody = sliceByCodePoints(
+        meta.plainText,
+        Math.min(FULL_TEXT_BLOCK_MAX_CHARS, remaining - header.length),
+      );
       if (fullBody === meta.plainText) {
         attachedThisCallBookIds.add(bookId);
         turnState.deliveredAliasesByBook.set(bookId, alias ? [alias] : []);
@@ -253,7 +264,10 @@ export async function buildBookDeliveryContext(
 
       // 装不下全量：换节选表头（表头本身更长，正文额度要按它重算），不登记全量别名。
       const partialHeader = excerptHeader(book.bookTitle);
-      const partialBody = meta.plainText.slice(0, Math.min(FULL_TEXT_BLOCK_MAX_CHARS, remaining - partialHeader.length));
+      const partialBody = sliceByCodePoints(
+        meta.plainText,
+        Math.min(FULL_TEXT_BLOCK_MAX_CHARS, remaining - partialHeader.length),
+      );
       if (partialBody.length < MIN_DELIVERY_BLOCK_CHARS) continue;
       const partialSection = partialHeader + partialBody;
       sections.push(partialSection);
@@ -289,8 +303,11 @@ export async function buildBookDeliveryContext(
       maxChars,
     });
     if (!adjacentSection) continue;
-    // 加时判：单候选上限（maxChars）之外再按本次调用的剩余额度截一刀。
-    const trimmed = adjacentSection.slice(0, remaining);
+    // 加时判：单候选上限（maxChars）之外再按本次调用的剩余额度截一刀。走码点截断——
+    // 裸 slice 落点正好在代理对中间会留下孤立高位代理（详见 tokens.sliceByCodePoints）。
+    // 额度按码点计（与 *_MAX_CHARS 的既有口径一致），星形平面字符密集的文本实际
+    // UTF-16 长度最多到额度的两倍；budgetUsed 按真实产出记账，不会连锁放大。
+    const trimmed = sliceByCodePoints(adjacentSection, remaining);
     sections.push(trimmed);
     budgetUsed += trimmed.length;
   }

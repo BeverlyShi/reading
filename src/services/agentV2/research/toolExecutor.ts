@@ -45,6 +45,7 @@ import {
 import { actionIdFor, fnv1a } from './actionId';
 import { ACTION_TIMEOUT_MS, MAX_BATCH_CONCURRENCY, TRANSCRIPT_CALL_MAX_CHARS, TRANSCRIPT_RESULT_MAX_CHARS } from './limits';
 import { attemptFingerprint } from './queryFingerprint';
+import { sliceByCodePoints } from '../tokens';
 import { resolveResources as resolveResourcesReal, searchableBookIds, type ResolveResourcesInput } from './resourceResolver';
 import { traceV2ToolGate } from '../traceAdapter';
 import { GENERIC_REJECTION_MESSAGES, gateSearchCall, type GateContext } from './tools/toolGate';
@@ -669,7 +670,7 @@ function enforceCallBudget(result: SearchToolResult): void {
   if (result.contextText !== undefined) {
     const room = Math.max(CONTEXT_TEXT_FLOOR_CHARS, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal);
     if (result.contextText.length > room) {
-      result.contextText = result.contextText.slice(0, room);
+      result.contextText = sliceByCodePoints(result.contextText, room);
     }
     total = snippetTotal + result.contextText.length;
   }
