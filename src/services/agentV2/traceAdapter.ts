@@ -17,6 +17,7 @@ import {
   setTraceBaseCorrelation,
   sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO, sinkAnswerReviewIO,
   sinkProbeIO, sinkResearchPromptBudget, sinkResearchToolGate, sinkResearchTranscript, sinkSummaryMaintenance, sinkTurnStart,
+  traceRecordingEnabled,
 } from '../aiChatTraceSink';
 
 function consoleEnabled(): boolean {
@@ -176,6 +177,15 @@ export interface ResearchPromptBudgetTraceInfo {
   contractTokens: number;
   transcriptTokens: number;
   messageCount: number;
+}
+
+/**
+ * F12：分区估算的**前置**开关——算 info 要扫全量 messages（研究环每轮重放 ⇒ O(transcript²)），
+ * 生产环境 console 与 sink 都关，这份扫描纯属白做。调用方（loopDriver）先问这里再算 info。
+ * 口径 = traceV2ResearchPromptBudget 内部两个消费方的并集，两者任一开着都照常出数。
+ */
+export function researchPromptBudgetTraceEnabled(): boolean {
+  return consoleEnabled() || traceRecordingEnabled();
 }
 
 export function traceV2ResearchPromptBudget(

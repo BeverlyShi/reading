@@ -35,7 +35,10 @@ import {
 import { isAbortError, type LlmMessage } from '../../llm/types';
 import { emitRuntimeEvent } from '../runtimeEvents';
 import { runIdempotentOperation } from '../operation';
-import { traceV2ResearchPromptBudget, type ResearchPromptBudgetTraceInfo } from '../traceAdapter';
+import {
+  researchPromptBudgetTraceEnabled, traceV2ResearchPromptBudget,
+  type ResearchPromptBudgetTraceInfo,
+} from '../traceAdapter';
 import { estimateMessagesTokens, sliceByCodePoints } from '../tokens';
 import { MIN_VERIFIABLE_QUOTE_CHARS, normalizedLengthOf } from './quoteVerification';
 import { DEFAULT_RESEARCH_BUDGET } from './limits';
@@ -360,7 +363,10 @@ async function mainLoop(
         execute: async () => {
           const transcript = await deps.transcript.loadTranscript(researchSessionId);
           const messages = assembleMessages(session, transcript);
-          traceV2ResearchPromptBudget(researchSessionId, turnIndex, researchPromptBudgetOf(messages));
+          // F12：估算本身要扫全量 messages，先问开关再算（生产环境两个消费方都关，白扫）。
+          if (researchPromptBudgetTraceEnabled()) {
+            traceV2ResearchPromptBudget(researchSessionId, turnIndex, researchPromptBudgetOf(messages));
+          }
           const tools = forced ? forcedClosureTools() : researchPhaseTools(session.contract.sourceConstraint.mode);
           const toolChoice = forced ? SUBMIT_ANSWER_TOOL_CHOICE : 'required';
           return callResearcherTurn(deps.call, messages, tools, toolChoice, signal, researchSessionId);

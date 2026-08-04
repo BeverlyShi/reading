@@ -95,6 +95,20 @@ function sinkEnabled(): boolean {
 }
 
 /**
+ * F12：给调用方的**前置**判定——记录最终会不会被消费（落盘 或 被 observer 采走）。
+ *
+ * 存在的理由是性能而非语义：sinkPromptEstimate / sinkResearchPromptBudget 的 payload 要先
+ * 扫全量 prompt 估算 token（O(transcript)，研究环每轮重放 ⇒ 整体 O(transcript²)），而生产
+ * 环境 sinkEnabled() 恒 false，这份扫描百分百白做。调用方先问这里，false 就连估算都不算。
+ *
+ * 口径必须与 appendLine 的消费条件一致：observer（评测采集器）在 sinkEnabled() 之前就拿到
+ * 记录，所以这里也要把 observer 算进去，否则评测模式下会静默丢记录。
+ */
+export function traceRecordingEnabled(): boolean {
+  return sinkEnabled() || traceObserver !== null;
+}
+
+/**
  * BEV-368：全文模式门控。sinkEnabled()（dev + Tauri + 未被手动关闭）时默认开——日常对话
  * 也要看得到全文；手动后门 `window.__chatTraceFullContext = false`（见上方 Window 声明）
  * 可显式关闭，回到只落体积字段。开启后：context 记录落完整消息（增量去重，见
