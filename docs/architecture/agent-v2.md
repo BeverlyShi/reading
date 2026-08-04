@@ -4,9 +4,20 @@
 
 ## 定位与接线状态
 
-V1 阶段链（`src/services/aiChatService.ts` + `aiChatPhases/`）的替代者。**V2 已是生产默认链路**（BEV-366，`src/services/agentV2/appEntry.ts`）：`useChatStream.ts` 按 `activeAgentChain()` 二选一，缺省即 V2；回退开关——`localStorage['agent.chain'] = 'v1'` 或 `window.__agentChain = 'v1'`（运行时临时覆盖，优先级最高）——两者都不设时恒走 V2。`appEntry.sendMessageV2` 内部调用 `startAgentTask` 建 xstate actor、把 `AgentRuntimeEvent` 翻译成 V1 回调（onToken/onDone/onError/onCitations）；`DecisionCard` 经 `agentDecisionStore.bind(controller)` 已实际接线（clarify/restricted 决策卡片走它弹出、`resolveDecision` 回填）。数据层完全隔离：`agent_*` 表（migration v50，BEV-362），与 V1 无迁移、无双写，V1 保留仅作退役前的回退兜底。
+V1 阶段链（`src/services/aiChatService.ts` + `aiChatPhases/`）的替代者。**V2 是唯一生产链路**
+（BEV-366 接管、**BEV-379 起 V1 整体退役删除**，`src/services/agentV2/appEntry.ts`）：
+`useChatStream.ts` 只调 `appEntry.sendMessageV2`，原 `localStorage['agent.chain']` /
+`window.__agentChain` 运行时回退开关已随 V1 一并移除，不再有二选一。`sendMessageV2` 内部
+调用 `startAgentTask` 建 xstate actor、把 `AgentRuntimeEvent` 翻译成 V1 同形回调
+（onToken/onDone/onError/onCitations，UI 侧零改动）；`DecisionCard` 经
+`agentDecisionStore.bind(controller)` 已实际接线（clarify/restricted 决策卡片走它弹出、
+`resolveDecision` 回填）。数据层完全隔离：`agent_*` 表（migration v50，BEV-362），与 V1 的
+`ai_conversations`/`chat_evidence` 不迁移、不双写、不读取。
 
-作答环（`answer/`，BEV-364：`createAnswerService` 装配 answerDirect/compose/review/repair/finalize 五方法）中 answerDirect/finalize 两个方法接入生产（`answering_direct`/`finalizing_answer` 状态）；compose/review/repair 三个方法本身仍在（供 v1 遗留恢复路径读老 operation 用），但生产路由不再经它们编排答案草稿——现行研究收口统一走 BEV-376 v2 终端作答闸门（见下节状态机图），不存在"answering/reviewing 分支只在测试里跑通"的情况。
+`answer/answerService.ts` 现只剩 `answerDirect`/`finalize` 两方法（接入 `answering_direct`/
+`finalizing_answer` 状态）；v1 的 compose/review/repair 三方法连同其实现文件已随 BEV-375/
+BEV-368 review 删除，不是"仍在但只供恢复读"。现行研究收口统一走 BEV-376 v2 终端作答闸门
+（见下节状态机图与「作答环」节），不存在"answering/reviewing 分支只在测试里跑通"的情况。
 
 ## 总体结构
 
@@ -79,7 +90,8 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
 | `workflowMachine.ts` | 状态机本体（上图）；context 只放路由要用的最小字段 |
 | `workflowMachineHelpers.ts` | BEV-364：从 workflowMachine.ts 拆出的 context 类型与 `actorInput`/`fallbackFailure` 小工具（400 行约束逼近后的纯搬运） |
 | `workflowActors.ts` | probe/persistDecision/resolveDecision/research/persistTerminal 五个 actor + `freezeContract`（探测后把 resolvedQuestion/scope/来源约束冻进任务契约）；作答相关 actor 见 `answerActors.ts` |
-| `answerActors.ts` | BEV-364：作答阶段 actor——answerDirect/compose/review/repair/finalize（从 workflowActors.ts 拆出）+ 新增 `summarizeEvidence`（调 `answer/fallbackSummary.ts` 纯代码兜底，不经 AnswerService） |
+| `answerActors.ts` | 现只剩 `answerDirect`（从 workflowActors.ts 拆出，BEV-364）+ `summarizeEvidence`（调 `answer/fallbackSummary.ts` 纯代码兜底，只服务遗留 v1 研究结果恢复）；v1 的 compose/review/repair/finalize 四个 actor 已随 BEV-375/BEV-368 review 删除，BEV-376 v2 终端作答闸门的等价 actor 在 `answerActorsV2.ts` |
+| `answerActorsV2.ts` | BEV-376：v2 终端作答闸门五个 actor——validateAnswer/reviewAnswer/repairAnswer/finalizeAnswer/fallbackAnswerV2，只在 `services.researcherLoop` 装配时被状态机触达 |
 | `workflowActorShared.ts` | BEV-364：`workflowActors.ts`/`answerActors.ts` 共用的 `WorkflowActorInput` 类型与 `taskFor`/`completed`/`call`/`withPhaseEvents` |
 | `services.ts` | 全部 Service 接口 + `AgentRepository` 接口 + `AgentWorkflowServices` 装配点。各阶段入参形态（context 还是 task+decision）的取舍理由都注释在这里 |
 | `operation.ts` | `operationId(taskId, phase, attempt)` + `runIdempotentOperation`（claim → execute → validate → complete；重放命中 completed 直接返回，running 抛 `OperationInProgressError`） |
@@ -88,7 +100,7 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
 | `runtimeEvents.ts` / `traceAdapter.ts` | 运行时事件外发（`AgentEventSink`）/ 接到 trace 系统 |
 | `tokens.ts` | token 估算与 `clampText` 截断；`TOKEN_BUDGET.answerQuoteMax` 是作答环 payload 引文截断预算（BEV-364） |
 | **protocol/** | 协议层：类型 + `assert*` 校验器（`validation.ts`）。`shared.ts`（schema 版本、AgentPhase、Scope）、`probe.ts`（ProbeDecision/PendingDecision）、`research.ts`+`researchProcess.ts`（Evidence/ResearchState/预算）、`answer.ts`（AnswerDraft/AnswerValidation/FinalAnswer，本期未改动）、`refs.ts`（`book:`/`chapter:`/`message:` 等 ref 构造与解析，**一律走本模块不许裸切前缀**）、`runtime.ts`（事件与 PersistedOperation） |
-| **context/** | 纯 Builder：`probeContext.ts`（滚动摘要 + 近期轮次 + 会话约束）、`probeContextLoader.ts`（读库组装，actor 在 execute 内调用）、`researchContext.ts`（base/planner/supervisor 三种上下文） |
+| **context/** | 纯 Builder：`probeContext.ts`（滚动摘要 + 近期轮次 + 会话约束）、`probeContextLoader.ts`（读库组装，actor 在 execute 内调用）；旧 `researchContext.ts`（v1 base/planner/supervisor 三种上下文）已随固定阶段链下线删除——researcherLoop 的每轮上下文组装在 `research/loopMessages.ts` |
 | **probe/** | 探测环（BEV-361/362）：`probeService.ts`（调模型 + 一次修复重试，非法输出绝不兜底成 direct）、`systemPrompt.ts`、`payload.ts`、`normalize.ts`（归一 + 剔除编造 ref）、`refIndex.ts`（合法 ref 索引与校验）、`recall.ts`（远距离指代按 message id 召回原文） |
 | **research/** | 研究环主循环（BEV-363），见下节 |
 | **answer/** | 作答环（BEV-364），见下节 |
@@ -96,13 +108,33 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
 | **persistence/** | 每表一个 store（conversation/task/operation/decision/research/summary/terminal）+ `sqlAgentRepository.ts` 拼成 `AgentRepository`；`agentDb.ts` 连接与工具 |
 | **testing/** | `InMemoryAgentRepository` + `fixtures.ts`（frozenTask/各阶段决策的标准桩） |
 
-## 研究环（research/researchService.ts）
+## 研究环（research/，Researcher Loop，BEV-372/375）
 
-`Plan → 执行一批检索 → Supervisor 督导 → 再规划`，最多 `MAX_SUPERVISOR_ROUNDS` 轮，对状态机只暴露一个 `ResearchPhaseResult`（迭代细节不上浮，守 BEV-367 边界）。要点：
+**BEV-375 起 investigate 分支唯一路径是 researcherLoop**（旧 `research/researchService.ts`
+的 `Plan → 执行一批检索 → Supervisor 督导 → 再规划` 固定阶段链已删除，不再有第二条编排路径，
+`workflowActors.ts` 的 research actor 在 `services.researcherLoop` 缺失时直接抛错而非静默
+回退）。现状是模型自由决定节奏的单一循环：`loopDriver.ts` 的 `run()`/`resume()` 每轮把工具
+调用结果落 transcript 后回灌给模型，模型自行判断"还要不要继续检索"，直到调用
+`submit_answer`（唯一收口出口，产出 `ResearcherLoopOutcome`）或被 Loop Guard 强制收口。要点：
 
-- **断点续跑**：`researchSessionId = operationId`（确定性派生）；每轮把变过的问题状态（dirty 集）与证据落库（`researchStore`），重启后 `hydrateSession` 还原、空批次督导重新起势。粗粒度幂等靠 `runIdempotentOperation`，细粒度靠这里。
-- **两条腿**：`tools/searchBooks.ts`（向量检索，走 Rust `search_similar_chunks`）+ `tools/searchWeb.ts`。web 中途不可用会被摘除来源；两条腿都没了以 `tool_unavailable` 收口，不谎报「查不到」。
-- **预算**：`limits.ts` 的 `DEFAULT_RESEARCH_BUDGET`（searchCalls + timeMs），每批按剩余预算截断。
+- **断点续跑**：`researchSessionId = research:<taskId>`（`researchSessionIdFor`，确定性派生）；
+  每轮 transcript 与候选材料落库（`persistence/registryStore.ts` / `transcriptStore.ts`），
+  `run()` 内部创建会话/落种子轮都走幂等写入，故本身天然可重放；`resume()` 面向只剩
+  researchSessionId、没有原始 investigate 决策的重启场景，靠 `registryRecovery.locateResumePoint`
+  定位续跑点。粗粒度幂等靠 `runIdempotentOperation`，细粒度靠这里。
+- **两条腿**：`tools/searchBooks.ts`（向量检索，走 Rust `search_similar_chunks`）+ `tools/searchWeb.ts`
+  （联网检索 + `read_page` 翻页取正文）。web 中途不可用会被摘除来源；两条腿都没了以
+  `tool_unavailable` 收口，不谎报「查不到」。
+- **预算与强制收口**：`limits.ts` 的 `DEFAULT_RESEARCH_BUDGET`（searchCalls + readCalls + timeMs）
+  只是每次工具调用的静态上限；真正兜底终止靠 `loopGuard.ts` 的 `createLoopGuard`（生产装配用
+  `DEFAULT_LOOP_LIMITS`：8 轮 / 12 次检索 / 6 次翻页 / 180s 墙钟 / 连续 2 轮零新增候选），每轮
+  结果落地后检查一次——命中任一维度：已有 citable 候选放行进强制收口轮（拿现有证据交差），
+  一条都没有则直接 `blocked: no_usable_evidence`（继续检索也不会有更好结果，如实终止）。
+- **引用即晋升（BEV-373）+ 逐字验真（BEV-378）**：模型只在 `submit_answer` 正文用
+  `[[cite:alias]]` 标记引用了哪些候选材料，只有被引用的候选才晋升为正式 Evidence
+  （`citationPromotion.ts`，晋升幂等靠 `evidenceId = ev2_ + fnv1a(candidateRef)`）；BEV-378 起
+  模型还必须交出 `citationQuotes`（逐字原文依据），`quoteVerification.ts` 在候选材料原文里
+  重新定位校验，不直接采信模型声明的引文。
 - **证据目标**：Probe 把 `coverage | relevance` 冻结进 TaskContract（旧 JSON 缺省
   `relevance`）。coverage 首轮由代码通过既有 `search_books` 入口读取 TOC/引言/精确章节或
   短文全文，模型看过 bootstrap 结果后才能决定后续 query；章节 ref 在 gate、前端混合召回与
@@ -110,30 +142,70 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
 - **来源覆盖**：短文全文/章节完整读取按来源记录 `complete`，结构抽样和语义命中记录
   `partial`；完整来源的重复搜索以 `source_exhausted` 在预算 claim 前拒绝。单来源 complete
   只表示该来源已穷尽，不代表全局研究完成。
-- **真值校验不进模型上下文**：`planValidation.ts` / `decisionValidation.ts` 拿代码持有的问题全集、真实 resultRef、可用来源校验模型输出（Planner/Supervisor 的入参里 `researchSessionId`/`allowedSources` 就是为此单独传的）。
-- **证据**：Supervisor 登记 → `evidenceFactory.buildEvidence`（web 证据会 `readWebpage` 取全文）→ `registerEvidence` 落库；id 确定性派生，去重靠 Set。
-- 一条证据都没有且无问题收口 → 如实 `blocked`（budget_exhausted / required_material_missing）。
+- 一条证据都没有且未强制收口 → 如实 `blocked`（`tool_unavailable` / `no_usable_evidence` 等，
+  `normalizeBlockedReasonCode` 把自由 reasonCode 归一进封闭五元 union）。
 
-Planner/Supervisor 各有独立 service + systemPrompt + payload builder，模型输出经 `research/parse.ts` 解析。
+Researcher 用单一 service + systemPrompt + payload builder（`researcherCall.ts` /
+`researcherPrompt.ts` / `toolDefinitions.ts`），单轮模型输出经 `loopTurn.ts` 的
+`callResearcherTurn` 归一 + 一次修复重试，落地渲染在 `loopLand.ts`（`landTurn`）。
 
-## 作答环（answer/，BEV-364）
+## 作答环
 
-`Compose → Review(代码校验+一次语义审查) → (至多一次 Repair) → Review → Finalize`，Repair 后仍不通过转纯代码兜底（见上图 `summarizing_evidence`）。`answer/answerService.ts` 的 `createAnswerService` 装配出 `AnswerService` 五方法：
+**BEV-376 v2 终端作答闸门是唯一路径**（v1 `answer/answerService.ts` 的
+`Compose → Review → Repair → Review → Finalize` 固定五方法链已随 BEV-375/BEV-368 review
+删除——`composerService.ts`/`reviewService.ts`/`codeValidation.ts`/`reviewSystemPrompt.ts`
+均已不存在，`answerService.ts` 现在只剩 `answerDirect` + `finalize` 两个方法）。流转细节见
+顶部状态机图（`validating_answer → reviewing_answer → repairing_answer → finalizing_answer`
+/ `summarizing_evidence_v2`）；本节补文件级实现细节：
 
-- **引用标记走别名，不走真实 Evidence ID**：真实 ID 形如 `ev:<questionId>:<resultRef>`（含冒号/URL，逗号分隔语法解析不了）。`citations.ts` 按 `ResearchOutput.evidenceLedger` 数组顺序确定性派发别名 `ev_1…ev_n`；模型只见别名、只输出 `[[cite:alias,...]]`，finalize 时才由代码把别名换回真实 ID 写入 `FinalAnswer.evidenceIds`。
-- **Review = 代码校验 + 一次整篇语义审查，合并一份 AnswerValidation**：`codeValidation.ts` 判标记语法/别名存在性/sourceConstraint/冲突双方引用齐全（纯代码，六项协议 issue code 里的 `misused_evidence`/`requirement_violation`/`overstated_coverage` 部分）；`reviewService.ts` 再跑一次语义审查模型调用（另外六项检查，见 `reviewSystemPrompt.ts`），两边 issues 合并、`passed = issues.length === 0`。代码校验发现问题时语义审查照跑不省。语义输出走 **verdict-first**（BEV-366）：模型对六项检查各输出一条 `{ code, verdict: ok|violation, analysis, ... }`，逐项推理写进 `analysis`，`reviewParse.ts` 只收 `verdict=violation` 的项、`ok` 项连同 analysis 丢弃——把"检查过程漏进 issues"从脏字符串启发式变成结构上不可能。语义 issues 再过一道规则 3 机械收口：研究环无 supported/contradicted finding 时，任何 `missing_finding` 都必然违规（inconclusive 如实说"未找到"即算覆盖），直接丢弃并 warn。`passed` 仍表示"零 issue"，但状态机分流改看 blocking/advisory（见流转段）。
-- **服务内「一次修复重试」只管输出形态**：compose/repair 输出空文本、review 输出 JSON 非法时重试一次，再失败抛 `ProtocolValidationError`；引用语义是否站得住不在这里重试，那是 Review→Repair 编排层的事。
-- **兜底摘要不调模型**：`fallbackSummary.ts` 把可展示的 finding（`supported`/`contradicted`，以及带结论或带证据的 `inconclusive`）纯代码渲染成摘要，引用口径与 finalize 一致（结论行尾 `[C n]` 角标 + 结构化 `evidence`），恒交付 `coverage: 'partial'`（即使研究覆盖是 complete——两次没过审的降级摘要不能冒充完整回答）。findings 全不可展示时退一步列 evidenceLedger；连证据都没有才返回 `null`，由 `answerActors.ts` 的 `summarizeEvidence` 抛 `NoFallbackEvidenceError` 转成失败信号。
-- **finalize 不调模型**：`renderAnswer.ts` 是机械转换——别名换成按正文首次出现顺序编号的 `[C n]` 角标、已引用证据结构化进 `FinalAnswer.evidence` 交 UI 渲染（BEV-366，正文不再拼来源区块）、`coverage='partial'` 时追加"证据边界"区块（未解决问题/空白/局限性）。
-- **answerDirect 是最小实现**（决策五）：单次模型调用（`directService.ts`），不共享 compose/review 的 prompt 或引用管线，产出 `evidenceIds: []`、`coverage: 'complete'`。
-- **模型路由**：`answerComposer`/`answerReviewer` 用 PRO（长文综合、判断"证据是否真正支持主张"），Repair 复用 `answerComposer`；`answerDirect` 用 FLASH。
+- **草稿来源**：不再有独立 Compose 步骤从零综合——研究环 `submit_answer` 自带首版
+  `answerDraft`（模型顶着 transcript 边研究边写）；`answer_gate.verdict` 非 `low_risk` 时
+  才追加一次 `composeServiceV2.ts` 净室重写（BEV-360：只喂冻结契约 + 研究员草稿笔记 +
+  **仅 citable 候选**的引文原文，非法别名在提示词层面就不存在）。
+- **引用标记走别名 `src_N`**：`protocol/registry.ts` 的 `aliasFor`/`ALIAS_PREFIX='src_'`
+  按候选晋升顺序确定性派发；模型只见别名、只输出 `[[cite:src_N,...]]`。BEV-373「引用即
+  晋升」：只有被引用的候选才经 `research/citationPromotion.ts` 晋升为正式 Evidence；
+  BEV-378 起模型还需交出 `citationQuotes`（逐字引文依据），`quoteVerification.ts` 校验后才
+  采信。`answer/citations.ts` 提供标记解析/替换的纯函数（`parseCitationMarkers`/
+  `replaceCitationMarkers`/`filterCitationQuotesToDraft`），供 gate/review/repair/finalize
+  各处复用。
+- **Gate（`answer/answerGate.ts`，纯代码零模型）**：终端闸门第一关——机械校验（会话状态、
+  coverage/limitations 互斥必填、最少引用数、引用合法性、`web_required` 约束）全过后，再用
+  一组代码信号（Risk Gate：答案长度/引用数/轮次等阈值，`limits.ts` 的
+  `ANSWER_GATE_LOW_RISK_*` 常量）判定是否需要送语义复核。任一机械校验失败 → 直接
+  `mechanical_fail`。
+- **Review v2（`answer/reviewServiceV2.ts`，BEV-368 R2/R4 重设计）**：只跑代码判不了的语义
+  五项（`protocol/answer.ts` `SemanticReviewCheckCode`），沿用 verdict-first 输出（模型对
+  每项输出 `{code, verdict: ok|violation, analysis}`，`reviewParse.ts` 只收 violation 项）。
+  输出被截断（`finishReason='length'`）先重试一次；仍截断或解析/协议校验失败 → 不再向上
+  抛错，返回 `{checks: [], degraded: true}`，路由到 fallback（BEV-368 事故复盘：旧版同错误
+  路径会把整个任务判 `task_failed`，即便手里已有一份过闸答案）。
+- **Repair v2（`answer/repairServiceV2.ts`）**：输入原草稿 + 一组结构化 blocking issue（Gate
+  机械 issue 或 Reviewer violation）+ 允许引用的 alias→来源摘要 allowlist（会话内 citable
+  候选）+ 冻结任务边界。硬约束：不新增事实性主张，只能删除/收窄/补引用 allowlist 内别名/
+  降级 partial，不得引用 allowlist 外别名。BEV-360 起 repair 总额度 1→2（`recovery.ts`/
+  `workflowMachine.ts` 同步）。`answer/salvageDraftV2.ts` 提供按 claimExcerpt 删句抢救整份
+  草稿的兜底手法（避免一句有争议论断毁掉整份成形答案）。
+- **兜底摘要不调模型**：`answer/fallbackSummaryV2.ts` 把会话里已晋升的 `EvidenceV2Record`
+  直接渲染成 `FinalAnswer`，恒 `coverage: 'partial'`（同 v1 决策三口径：降级摘要不代表研究
+  完整）。完全没有已晋升 Evidence 时返回 `null`，`answerActorsV2.ts` 抛
+  `answer/fallbackSummary.ts` 的 `NoFallbackEvidenceError`（v1/v2 共用同一错误类，供
+  `workflowMachineHelpers.fallbackFailure()` 统一识别）。
+- **finalize 不调模型**：`answer/renderAnswerV2.ts` 机械转换——别名换成按正文首次出现顺序
+  编号的 `[C n]` 角标、已引用证据结构化进 `FinalAnswer.evidence`，`coverage='partial'` 时
+  追加「证据边界」区块。
+- **answerDirect 是最小实现**（决策五）：单次模型调用（`answer/directService.ts`），不共享
+  上述任何引用管线，产出 `evidenceIds: []`、`coverage: 'complete'`。
+- **模型路由**：2026-07-31 起 DeepSeek V4-Flash 正式版发布，全部任务统一收敛到 flash
+  （`llm/models.ts`）——`answerComposer`/`answerReviewer`/`answerDirect` 均用 FLASH（BEV-380，
+  此前 answerComposer/answerReviewer 用 PRO，见 `models.ts` 头注释的回滚锚点）。
 
 ## 横切约定
 
 - **幂等三件套**：所有阶段结果都是 `agent_operations` 的一行；`operationId` 确定性派生；恢复 = `deriveRecoveryPlan` 路由 + claim 时 `recover` 放行。**上下文组装必须在 `execute` 闭包内**（重放命中时不白跑查询，读失败不把可恢复任务搞成硬失败）。
 - **协议校验**：模型输出一律过 `protocol/validation.ts` 的 assert；非法 → 服务内一次修复重试 → 仍非法抛 `ProtocolValidationError` → `failureFrom` 判为 `invalid_phase_output`（不可重试）进 failed。绝不静默兜底。
 - **纯服务边界**：LLM 服务不依赖 `FrozenTask`/eventSink/仓库；需要发事件的（ref 被剔、研究进度）由 actor 传闭包（`onRefRejected`/`onProgress`/`onRound`）。
-- **模型路由**：`src/services/llm/models.ts` 按角色配置（如 `probe` → DeepSeek flash、关 thinking、maxTokens 700）。
+- **模型路由**：`src/services/llm/models.ts` 按角色配置（如 `probe` → DeepSeek flash、关 thinking、maxTokens 1600）。
 - 历史决策的「为什么改成这样/为什么改回来」以 `[BEV-36x]` 注释形式留在 `services.ts` 与各调用点，属工作约束（不物理删除），查历史先看那里。
 
 ## 已知未接线能力（2026-07-28 核实；resume/滚动摘要已于本分支接线，见下方说明）
@@ -153,8 +225,8 @@ V2 已是生产默认链路（见「定位与接线状态」）。本节 2026-07
 |---|---|
 | 状态流转 / 新增阶段 | `workflowMachine.ts` + `workflowActors.ts`/`answerActors.ts`（对应 actor）+ `recovery.ts` |
 | 探测行为 / prompt | `probe/systemPrompt.ts` + `payload.ts` + `normalize.ts`；上下文错就再看 `context/probeContext*.ts` |
-| 研究循环逻辑 | `research/researchService.ts` 单文件即闭环；具体环节跳 planner/supervisor/scheduler/evidenceFactory |
-| 作答行为 / prompt / 引用规则 | `answer/composerSystemPrompt.ts` + `reviewSystemPrompt.ts`；引用别名机制看 `citations.ts`；渲染/兜底看 `renderAnswer.ts` + `fallbackSummary.ts` |
+| 研究循环逻辑 | `research/loopDriver.ts`（主循环编排）；单轮落地看 `loopLand.ts`，模型调用+归一看 `loopTurn.ts`，消息组装看 `loopMessages.ts`，强制收口看 `loopGuard.ts` |
+| 作答行为 / prompt / 引用规则 | `answer/composerPayload.ts` + `reviewSystemPromptV2.ts`；引用别名机制看 `citations.ts` + `research/citationPromotion.ts`；渲染/兜底看 `renderAnswerV2.ts` + `fallbackSummaryV2.ts` |
 | 协议字段增删 | `protocol/` 对应文件 + `validation.ts` + 受影响 store 的序列化 |
-| 落库 / 续跑 bug | `persistence/` 对应 store + `research/sessionState.ts`（hydrate）+ `recovery.ts` |
+| 落库 / 续跑 bug | `persistence/` 对应 store（研究会话见 `registryStore.ts`/`registrySessionStore.ts`/`transcriptStore.ts`）+ `research/registryRecovery.ts`（`locateResumePoint`）+ `recovery.ts` |
 | 测试 | `__tests__/` 按名对应模块；桩用 `testing/` 的 fixtures 与 InMemoryAgentRepository |

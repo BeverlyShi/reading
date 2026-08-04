@@ -1,8 +1,9 @@
 /**
  * research/citationPromotion.ts — 引用即晋升 + 引用校验（BEV-373）
  *
- * 供 BEV-376 的 Answer Gate 调用；本 issue 不接生产入口（无 researchService/workflowMachine/
- * loopDriver 改动）。answerDraft 正文里的 [[cite:src_N]] 标记是唯一真值——不维护独立的
+ * 供 BEV-376 的 Answer Gate 调用（answerActorsV2.ts）；BEV-373 落地时本 issue 尚不接生产
+ * 入口（v1 固定阶段链实现与 workflowMachine.ts/loopDriver.ts 均未改动），生产接线由
+ * BEV-376 补上。answerDraft 正文里的 [[cite:src_N]] 标记是唯一真值——不维护独立的
  * 「这轮引用了哪些 alias」列表，全部从正文按序解析（复用 answer/citations.ts 的通用
  * [[cite:...]] 解析器；与它服务 v1 evidenceLedger 别名的 buildCitationAliasMap 互不相关，
  * 本文件不碰、也不改那部分逻辑）。

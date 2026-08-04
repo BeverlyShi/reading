@@ -2,7 +2,7 @@
  * research/tools/toolGate.ts — 检索工具边界硬闸（BEV-371）
  *
  * 纯函数，不查库：GateContext 的每一个字段都由调用方（research/toolExecutor.ts）显式
- * 组装好再传入，本文件只负责按序判定。五道闸依次是 scope → source constraint →
+ * 组装好再传入，本文件只负责按序判定。六道闸依次是 arguments → scope → source constraint →
  * capability → dedupe → budget，第一道失败即短路返回，不再往下判——即便预算已耗尽，
  * scope 违规也只报 scope_violation，不会把两种拒因混在一起让模型误判该往哪个方向改。
  *
@@ -27,6 +27,10 @@ export interface GateContext {
   budgetRemaining: { searchCalls: number; pageReads: number };
   /** 已完整读取的来源；再次搜索应在预算 claim 前拒绝。 */
   exhaustedSourceRefs?: Set<string>;
+  /** LLM function arguments 无法解析；必须优先拒绝，不能把空对象当作合法 bootstrap。 */
+  argumentError?: 'invalid_json';
+  /** 仅 coverage bootstrap 的 turn 0 允许 search_books 用空 query 触发结构/全文读取。 */
+  allowEmptyCoverageQuery?: boolean;
 }
 
 export type GateVerdict =
@@ -141,7 +145,7 @@ function checkCapability(
 }
 
 /**
- * 按序执行五道闸。tool/input 是模型的原始调用；只在 search_books 分支读 targetRefs，
+ * 按序执行六道闸。tool/input 是模型的原始调用；只在 search_books 分支读 targetRefs，
  * search_web 分支读 freshness 之外的字段一律忽略（freshness 不参与判定，执行时才用）。
  */
 export function gateSearchCall(
@@ -149,15 +153,22 @@ export function gateSearchCall(
   input: Record<string, unknown>,
   ctx: GateContext,
 ): GateVerdict {
-  // 1) scope
+  // 1) arguments：必须先于 scope/dedupe/budget，坏 JSON 与空 query 都不可成为可执行调用
+  const query = typeof input.query === 'string' ? input.query.trim() : '';
+  const allowsEmptyQuery = tool === 'search_books' && ctx.allowEmptyCoverageQuery === true;
+  if (ctx.argumentError || (query.length === 0 && !allowsEmptyQuery)) {
+    return reject('invalid_arguments', '检索参数无效：query 必须是非空字符串。请修正参数后重试。');
+  }
+
+  // 2) scope
   const scoped = checkScope(tool, input, ctx);
   if (!scoped.ok) return scoped.verdict;
 
-  // 2) source constraint
+  // 3) source constraint
   const sourceVerdict = checkSourceConstraint(tool, ctx.contract.sourceConstraint);
   if (sourceVerdict) return sourceVerdict;
 
-  // 3) capability
+  // 4) capability
   const capable = checkCapability(tool, scoped.resolvedTargetIds, ctx);
   if (!capable.ok) return capable.verdict;
 
@@ -176,14 +187,13 @@ export function gateSearchCall(
     ? capable.resolvedTargetIds.filter(id => activeTargetRefs.some(ref => parseRef(ref)?.id === id))
     : capable.resolvedTargetIds;
 
-  // 4) dedupe
-  const query = typeof input.query === 'string' ? input.query : '';
+  // 5) dedupe
   const fingerprint = attemptFingerprint(tool, query, activeTargetRefs);
   if (ctx.seenFingerprints.has(fingerprint)) {
     return reject('duplicate_query', '这个方向已经搜索过，换一个角度或缩小/扩大范围再试。');
   }
 
-  // 5) budget
+  // 6) budget
   if (ctx.budgetRemaining.searchCalls <= 0) {
     return reject('budget_exhausted', '检索预算已用完，无法再发起新的检索。');
   }
@@ -202,6 +212,7 @@ export function gateSearchCall(
  * 具体细节（哪个 ref、哪本书）只在现场判定时才知道，不落库、也就无法在重放时还原。
  */
 export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
+  invalid_arguments: '检索参数无效：query 必须是非空字符串。',
   scope_violation: '检索范围超出本次研究已冻结的范围。',
   source_forbidden: '来源约束不允许使用该检索工具。',
   source_unavailable: '所选来源当前不可检索。',

@@ -14,7 +14,9 @@
     "test:watch": "vitest",
     "eval:investment": "node scripts/run-investment-coverage-evals.mjs",
     "prepare": "git config core.hooksPath .githooks || true",
-    "eval:platform": "node tools/eval-platform/server.mjs"
+    "eval:platform": "node --import tsx/esm tools/eval-platform/server.mjs",
+    "eval:rag": "node --import tsx/esm scripts/rag-eval.mjs",
+    "agent:dashboard": "node scripts/agentMetricsDashboard.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",
@@ -77,6 +79,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "jsdom": "^29.1.1",
     "tailwindcss": "^4.3.0",
+    "tsx": "^4.23.5",
     "typescript": "~5.8.3",
     "typescript-eslint": "^8.62.1",
     "vite": "^7.0.4",

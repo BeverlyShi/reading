@@ -105,7 +105,7 @@ export async function chatComplete(
     { timeoutMs: opts.timeoutMs, signal: opts.signal, retryOnTimeout: opts.retryOnTimeout },
   );
   if (!res.ok) await throwHttpError(adapter, res);
-  return guardResult(adapter.parseResponse(await res.json()));
+  return { ...guardResult(adapter.parseResponse(await res.json())), model };
 }
 
 export async function chatStream(
@@ -131,7 +131,7 @@ export async function chatStream(
 
   if (!res.body) {
     // 降级：环境拿不到 ReadableStream 时退回一次性整包（沿自 aiChat/canvasExtract 原行为）
-    const result = guardResult(adapter.parseResponse(await res.json()));
+    const result = { ...guardResult(adapter.parseResponse(await res.json())), model };
     handlers.onDelta?.(result.content, result.content);
     handlers.onBatch?.(result.content);
     return result;
@@ -166,11 +166,11 @@ export async function chatStream(
   }
   const { safeTail, suppressed } = dsmlFilter.finalize();
   emit(safeTail);
-  if (!suppressed) return { content: full, finishReason, usage };
+  if (!suppressed) return { content: full, finishReason, usage, model };
 
   console.warn('[llm] 流式响应中检测到 DSML 工具标记泄漏，已截留', suppressed.slice(0, 200));
   const salvaged = salvageDsmlToolCalls(suppressed);
   return salvaged.length > 0
-    ? { content: full, finishReason: 'tool_calls', toolCalls: salvaged, salvaged: true, usage }
-    : { content: full, finishReason, usage };
+    ? { content: full, finishReason: 'tool_calls', toolCalls: salvaged, salvaged: true, usage, model }
+    : { content: full, finishReason, usage, model };
 }

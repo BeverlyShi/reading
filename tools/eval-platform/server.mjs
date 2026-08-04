@@ -28,10 +28,13 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 import {
-  normalizeSet, detectSchema, validateRagSetV2, loadCorpus, checkAnchors,
-  runRetrievalEval, computeSlices, createProxyClient,
+  normalizeSet, detectSchema, validateRagSetV2, loadCorpus, loadCorpusFingerprint, checkAnchors,
+  runRetrievalEval, runProductRetrievalEval, computeSlices, nonRecallDimensionKeys, createProxyClient,
 } from '../../scripts/rag-eval-core.mjs';
+import { ensureFtsTokenizeBin, createNodeRetrievalPorts } from '../../scripts/rag-eval-node-ports.mjs';
+import { collectAgentMetrics } from '../../scripts/agent-metrics-core.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -56,6 +59,8 @@ const RAG_SET_FILE_RE = /^rag-eval-[\w.-]+\.json$/;
 const RAG_RUN_FILE_RE = /^rag-run-[\w.-]+\.json$/;
 // 语料 sqlite：与 App 同一个库（dev-logs 的上一级）；RAG_EVAL_DB 可覆盖。
 const RAG_DB_PATH = process.env.RAG_EVAL_DB || join(LOGS_DIR, '..', 'reading-sby.db');
+// BEV-378 A1：product 链路用 Node 适配器接产品真实检索核心，src-tauri 目录供编译 fts-tokenize。
+const SRC_TAURI_DIR = join(HERE, '../../src-tauri');
 
 function assertRagSetFile(file) {
   if (typeof file !== 'string' || !RAG_SET_FILE_RE.test(file)) throw new Error('非法题集文件名');
@@ -116,40 +121,95 @@ async function loadRagProxyClient() {
   return createProxyClient({ proxyUrl: m[1].replace(/\/$/, ''), token });
 }
 
+/** 主题下的书（BEV-378 A1 product 链路枚举用）：主题不存在或无书直接抛错，不静默降级。 */
+function listTopicBooks(topicName) {
+  const db = new DatabaseSync(RAG_DB_PATH, { readOnly: true });
+  try {
+    const topic = db.prepare('SELECT id FROM topics WHERE name = ?').get(topicName);
+    if (!topic) throw new Error(`找不到主题：${topicName}`);
+    const rows = db.prepare('SELECT id, title FROM books WHERE topic_id = ?').all(topic.id);
+    if (rows.length === 0) throw new Error(`主题「${topicName}」下没有书`);
+    return rows;
+  } finally {
+    db.close();
+  }
+}
+
 /** 进行中的 RAG 检索评测（单并发；结果落盘后回到 idle/done）。 */
 let ragRunState = { state: 'idle' };
 
 async function executeRagRun(file, rawSet, config) {
   try {
     const set = normalizeSet(rawSet);
+    // BEV-378 A1：默认 product（调用产品真实检索链路）；legacy 是重实现对照臂。
+    const pipeline = config.pipeline === 'legacy' ? 'legacy' : 'product';
     const corpus = await tryLoadRagCorpus(set.topic);
     if (!corpus.available) throw new Error(`语料不可达：${corpus.reason}`);
     const client = await loadRagProxyClient();
+    // BEV-378 A3 方案 4：语料指纹随结果落盘，语料重写时基线失效可被显式发现。
+    const corpusFingerprint = await loadCorpusFingerprint(RAG_DB_PATH, set.topic);
     ragRunState = { ...ragRunState, poolSize: corpus.poolSize };
-    const results = await runRetrievalEval({
-      set,
-      chunks: corpus.chunks,
-      embedQueries: texts => client.embedQueries(texts),
-      rerank: (query, docs) => client.rerank(query, docs),
-      config,
-      onProgress: (done, total) => { ragRunState = { ...ragRunState, progress: { done, total } }; },
-    });
+
+    let results;
+    if (pipeline === 'legacy') {
+      results = await runRetrievalEval({
+        set,
+        chunks: corpus.chunks,
+        embedQueries: texts => client.embedQueries(texts),
+        rerank: (query, docs) => client.rerank(query, docs),
+        config,
+        onProgress: (done, total) => { ragRunState = { ...ragRunState, progress: { done, total } }; },
+      });
+    } else {
+      const bookRows = listTopicBooks(set.topic);
+      const bookIds = bookRows.map(b => b.id);
+      const bookTitles = new Map(bookRows.map(b => [b.id, b.title]));
+      const ftsBinPath = ensureFtsTokenizeBin(SRC_TAURI_DIR);
+      const db = new DatabaseSync(RAG_DB_PATH, { readOnly: true });
+      try {
+        const ports = createNodeRetrievalPorts({ db, ftsBinPath, proxyClient: client });
+        results = await runProductRetrievalEval({
+          set,
+          bookIds,
+          ports,
+          config,
+          bookTitles,
+          onProgress: (done, total) => { ragRunState = { ...ragRunState, progress: { done, total } }; },
+        });
+      } finally {
+        db.close();
+      }
+    }
+
     // 保存题集时未通过校验的锚点（tentative/unvalidated）已在 results.baseline 上体现。
+    // BEV-378 B1/B2：'all'（headline 总计）需摘除声明为 e2e-only 的维度（如 D6/D7）——
+    // 考点在生成层，锚点召回数字不表达任何东西；分维度（'dimension'）切片不摘除，行照留供参考。
+    const nonRecallDims = nonRecallDimensionKeys(set.dimensions);
     const groupKeys = ['dimension', 'type', 'operation', 'trap', 'all'];
     const slices = {}, baselineSlices = {};
     for (const key of groupKeys) {
-      slices[key] = computeSlices(results, key);
-      baselineSlices[key] = computeSlices(results, key, { baselineOnly: true });
+      const opts = key === 'all' ? { excludeDimensions: nonRecallDims } : {};
+      slices[key] = computeSlices(results, key, opts);
+      baselineSlices[key] = computeSlices(results, key, { baselineOnly: true, ...opts });
     }
+    const e2eAnchorTotal = Object.entries(slices.dimension ?? {})
+      .reduce((n, [k, s]) => n + (nonRecallDims.has(k) ? s.n : 0), 0);
     const output = {
       ranAt: new Date().toISOString(),
       setFile: file,
       topic: set.topic,
       schema: set.schema,
+      pipeline,
       config,
       poolSize: corpus.poolSize,
+      corpusFingerprint,
       slices,
       baselineSlices,
+      metricLayerNote: {
+        nonRecallDimensions: [...nonRecallDims],
+        retrievalAnchors: slices.all?.['总计']?.n ?? 0,
+        e2eAnchors: e2eAnchorTotal,
+      },
       results,
     };
     const resultFile = `rag-run-${output.ranAt.replace(/[:.]/g, '-')}.json`;
@@ -177,6 +237,7 @@ async function listRagRuns() {
         poolSize: full.poolSize,
         total: full.slices?.all?.['总计'] ?? null,
         baselineTotal: full.baselineSlices?.all?.['总计'] ?? null,
+        metricLayerNote: full.metricLayerNote ?? null, // BEV-378 B1/B2：透传，旧结果文件无此字段则为 null
       });
     } catch {
       // 半写状态或损坏文件跳过。
@@ -774,9 +835,13 @@ const server = createServer(async (req, res) => {
       if (ragRunState.state === 'running') { sendJson(res, 409, { error: '已有检索评测在运行' }); return; }
       const text = await readFile(join(SCRIPTS_DIR, file), 'utf8').catch(() => null);
       if (text === null) { sendJson(res, 404, { error: '题集不存在' }); return; }
+      const pipeline = body.config?.pipeline === 'legacy' ? 'legacy' : 'product'; // BEV-378 A1：默认 product
       const candidateN = Number(body.config?.candidateN);
       const config = {
-        candidateN: Number.isFinite(candidateN) && candidateN >= 5 && candidateN <= 200 ? candidateN : 20,
+        pipeline,
+        candidateN: Number.isFinite(candidateN) && candidateN >= 5 && candidateN <= 200
+          ? candidateN
+          : (pipeline === 'product' ? 30 : 20),
         rerank: body.config?.rerank !== false,
       };
       ragRunState = { state: 'running', file, startedAt: new Date().toISOString(), config };
@@ -799,6 +864,13 @@ const server = createServer(async (req, res) => {
       if (text === null) { sendJson(res, 404, { error: '结果不存在' }); return; }
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       res.end(text);
+      return;
+    }
+    // ── P0-2：Agent 质量哨兵仪表盘（BEV-378）────────────────────────────────
+    if (url.pathname === '/api/agent-metrics') {
+      const since = url.searchParams.get('since') || null;
+      const metrics = await collectAgentMetrics({ traceDir: TRACE_DIR, since });
+      sendJson(res, 200, metrics);
       return;
     }
     sendJson(res, 404, { error: 'not found' });

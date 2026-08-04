@@ -45,6 +45,7 @@ import { isTauri } from '../../../env';
 import { getContentRawText } from '../../../contentRawService';
 import { stripHtml } from '../../../lightweightAiService';
 import { parseRef, type NormalizedSearchResult } from '../../protocol';
+import { adjacentSeqs, assembleAdjacentContextBlock } from '../../../retrieval/neighbors';
 
 /** content_raw 剥 HTML 后短于此视为「短书」，附全文 */
 export const SHORT_BOOK_CHAR_THRESHOLD = 6000;
@@ -119,6 +120,9 @@ interface AdjacentRowsResult {
  * - 有 struct_group_id（C1）：同 chapter_chunk_id + 同 struct_group_id 的全部兄弟块
  *   （排除自身，按 seq 升序），单候选截断上限 STRUCT_GROUP_CONTEXT_MAX_CHARS；
  * - 无（老行为）：前一个/后一个 paragraph_chunk，单候选截断上限 ADJACENT_CONTEXT_MAX_CHARS。
+ *
+ * 返回行带 id（C2 去重要用），比核心 neighbors.ts 的纯文本形态多一层；「取哪些 seq」
+ * 仍复用核心 adjacentSeqs，不在这里重写口径。
  */
 async function loadAdjacentRows(chunkId: string): Promise<AdjacentRowsResult> {
   if (!isTauri()) return { rows: [], maxChars: ADJACENT_CONTEXT_MAX_CHARS };
@@ -138,9 +142,10 @@ async function loadAdjacentRows(chunkId: string): Promise<AdjacentRowsResult> {
     return { rows: siblingRows, maxChars: STRUCT_GROUP_CONTEXT_MAX_CHARS };
   }
 
+  const [prevSeq, nextSeq] = adjacentSeqs(seq);
   const neighborRows = await db.select<(AdjacentRow & { seq: number })[]>(
     'SELECT id, text, seq FROM paragraph_chunks WHERE chapter_chunk_id = ? AND seq IN (?, ?) ORDER BY seq ASC',
-    [chapterChunkId, seq - 1, seq + 1],
+    [chapterChunkId, prevSeq, nextSeq],
   );
   return { rows: neighborRows, maxChars: ADJACENT_CONTEXT_MAX_CHARS };
 }
@@ -228,10 +233,15 @@ export async function buildBookDeliveryContext(
     if (freshRows.length === 0) continue;
     freshRows.forEach((r) => turnState.deliveredChunkIds.add(r.id));
 
-    const adjacent = freshRows.map((r) => r.text).join('\n').slice(0, maxChars);
-    if (!adjacent) continue;
-    const location = book.chapterTitle ? `《${book.bookTitle}》· ${book.chapterTitle}` : `《${book.bookTitle}》`;
-    const adjacentSection = `【邻接上下文 · ${location}】\n${adjacent}`;
+    // 装配复用核心 assembleAdjacentContextBlock（join/截断/【邻接上下文 · 书名 · 章节】
+    // 表头都在那儿单点定义），这里只负责喂进去重后的行与本分支的 maxChars。
+    const adjacentSection = assembleAdjacentContextBlock({
+      bookTitle: book.bookTitle,
+      chapterTitle: book.chapterTitle,
+      neighborTexts: freshRows.map((r) => r.text),
+      maxChars,
+    });
+    if (!adjacentSection) continue;
     sections.push(adjacentSection);
     budgetUsed += adjacentSection.length;
   }

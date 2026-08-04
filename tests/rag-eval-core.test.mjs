@@ -1,12 +1,13 @@
 // BEV-378：RAG 检索层评测核心的纯逻辑单测（题集归一化 / schema 校验 / 锚点匹配 /
 // 检索评测（注入假 embed/rerank，离线可跑）/ 切片汇总）。
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   norm, detectSchema, normalizeSet, baselineEligible, validateRagSetV2,
-  anchorInCorpus, checkAnchors, runRetrievalEval, computeSlices,
+  anchorInCorpus, checkAnchors, runRetrievalEval, computeSlices, nonRecallDimensionKeys, loadCorpusFingerprint,
 } from '../scripts/rag-eval-core.mjs';
 
 const scriptsDir = join(dirname(fileURLToPath(import.meta.url)), '../scripts');
@@ -80,6 +81,27 @@ describe('validateRagSetV2', () => {
     const dupDim = base();
     dupDim.dimensions.push({ key: 'D1', name: '重复', grading: 'x' });
     expect(() => validateRagSetV2(dupDim)).toThrow(/维度 key 重复/);
+  });
+
+  it('BEV-378 B1/B2：维度 metricLayer 为可选字段——省略/合法数组通过，非法值拒绝', () => {
+    const noLayer = base();
+    expect(() => validateRagSetV2(noLayer)).not.toThrow();
+
+    const validLayer = base();
+    validLayer.dimensions[0].metricLayer = ['recall', 'e2e'];
+    expect(() => validateRagSetV2(validLayer)).not.toThrow();
+
+    const badValue = base();
+    badValue.dimensions[0].metricLayer = ['foo'];
+    expect(() => validateRagSetV2(badValue)).toThrow(/metricLayer/);
+
+    const badShape = base();
+    badShape.dimensions[0].metricLayer = 'e2e';
+    expect(() => validateRagSetV2(badShape)).toThrow(/metricLayer/);
+
+    const empty = base();
+    empty.dimensions[0].metricLayer = [];
+    expect(() => validateRagSetV2(empty)).toThrow(/metricLayer/);
   });
 
   it('拒绝：缺 topic / 空 questions / 锚点为裸字符串', () => {
@@ -212,5 +234,120 @@ describe('computeSlices', () => {
   it('缺失切片键归入「（未标注）」', () => {
     const slices = computeSlices(results, 'type');
     expect(slices['（未标注）'].n).toBe(3);
+  });
+
+  it('BEV-378 B1/B2：excludeDimensions 仅影响 all 汇总，不影响按 dimension 切片', () => {
+    const exclude = new Set(['D2']);
+    const byDim = computeSlices(results, 'dimension', { excludeDimensions: exclude });
+    expect(byDim.D2).toEqual({ n: 1, hit5: 0, hit20: 0, cos5: 0, cos20: 0 }); // 分维度行仍保留供参考
+    const total = computeSlices(results, 'all', { excludeDimensions: exclude })['总计'];
+    expect(total).toEqual({ n: 2, hit5: 1, hit20: 2, cos5: 1, cos20: 2 }); // 摘除 D2 的 1 个锚点
+    const baselineTotal = computeSlices(results, 'all', { baselineOnly: true, excludeDimensions: exclude })['总计'];
+    expect(baselineTotal).toEqual({ n: 2, hit5: 1, hit20: 2, cos5: 1, cos20: 2 }); // Q2（D2）本就不计入基线
+  });
+
+  it('BEV-378 B1/B2：excludeDimensions 缺省时行为与改动前完全一致（向后兼容）', () => {
+    expect(computeSlices(results, 'all')['总计'].n).toBe(3);
+    expect(computeSlices(results, 'dimension')).toEqual({
+      D1: { n: 2, hit5: 1, hit20: 2, cos5: 1, cos20: 2 },
+      D2: { n: 1, hit5: 0, hit20: 0, cos5: 0, cos20: 0 },
+    });
+  });
+});
+
+describe('nonRecallDimensionKeys（BEV-378 B1/B2）', () => {
+  it('无 metricLayer 声明的维度不计入（向后兼容：旧题集/未标注维度行为不变）', () => {
+    expect(nonRecallDimensionKeys([{ key: 'D1', name: 'x', grading: 'y' }])).toEqual(new Set());
+    expect(nonRecallDimensionKeys(null)).toEqual(new Set());
+    expect(nonRecallDimensionKeys(undefined)).toEqual(new Set());
+  });
+
+  it('metricLayer 含 recall（含与 e2e 混合）不退出；仅声明纯 e2e 才退出', () => {
+    const dims = [
+      { key: 'D1', name: 'a', grading: 'g', metricLayer: ['recall'] },
+      { key: 'D3', name: 'b', grading: 'g', metricLayer: ['recall', 'e2e'] },
+      { key: 'D6', name: 'c', grading: 'g', metricLayer: ['e2e'] },
+    ];
+    expect(nonRecallDimensionKeys(dims)).toEqual(new Set(['D6']));
+  });
+
+  it('busybrain 现存题集：D6「全书综合」、D7「陷阱题」声明为纯 e2e，退出检索层总计', () => {
+    const set = normalizeSet(busybrain);
+    expect(nonRecallDimensionKeys(set.dimensions)).toEqual(new Set(['D6', 'D7']));
+  });
+});
+
+describe('检索层总计口径（BEV-378 B1/B2：busybrain 52→38）', () => {
+  it('D6(8 锚点)+D7(6 锚点)=14 个属于 e2e-only 维度，检索层总计从 52 摘除为 38', () => {
+    const set = normalizeSet(busybrain);
+    const nonRecall = nonRecallDimensionKeys(set.dimensions);
+    const fakeResults = set.questions
+      .filter((q) => q.anchors.length > 0)
+      .map((q) => ({ dimension: q.dimension, perAnchor: q.anchors.map(() => ({ finalRank: null, cosRank: null })) }));
+    const allAnchors = fakeResults.reduce((n, r) => n + r.perAnchor.length, 0);
+    expect(allAnchors).toBe(52);
+    const retrievalTotal = computeSlices(fakeResults, 'all', { excludeDimensions: nonRecall })['总计'].n;
+    expect(retrievalTotal).toBe(38);
+    expect(allAnchors - retrievalTotal).toBe(14); // D6 8 + D7 6
+  });
+});
+
+// BEV-378 A3 方案 4：语料指纹。用临时 sqlite 文件造最小语料（表结构对齐产品库），
+// 验证按主题聚合的 model/条数/最大写入时间，以及主题不存在时显式抛错。
+describe('loadCorpusFingerprint', () => {
+  async function makeDb(dir) {
+    const sqliteSpecifier = 'node:sqlite';
+    const { DatabaseSync } = await import(/* @vite-ignore */ sqliteSpecifier);
+    const dbPath = join(dir, 'fingerprint.db');
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE topics (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE books (id TEXT PRIMARY KEY, topic_id TEXT NOT NULL, title TEXT);
+      CREATE TABLE paragraph_chunks (id TEXT PRIMARY KEY, book_id TEXT NOT NULL);
+      CREATE TABLE chunk_embeddings (
+        chunk_id TEXT PRIMARY KEY, book_id TEXT NOT NULL, embedding BLOB,
+        dim INTEGER, model TEXT NOT NULL, created_at INTEGER NOT NULL);
+      INSERT INTO topics VALUES ('t1', '投资'), ('t2', '其他');
+      INSERT INTO books VALUES ('b1', 't1', '书一'), ('b2', 't1', '书二'), ('b9', 't2', '别的主题的书');
+      INSERT INTO paragraph_chunks VALUES ('c1', 'b1'), ('c2', 'b1'), ('c3', 'b2'), ('c9', 'b9');
+      INSERT INTO chunk_embeddings (chunk_id, book_id, model, created_at) VALUES
+        ('c1', 'b1', 'BAAI/bge-m3', 1783240545854),
+        ('c2', 'b1', 'BAAI/bge-m3@ctx1', 1785503892841),
+        ('c9', 'b9', 'other-model', 1799999999999);
+    `);
+    db.close();
+    return dbPath;
+  }
+
+  it('按主题聚合 model / embedding 条数 / chunk 条数 / 最大写入时间（不串到别的主题）', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rag-fp-'));
+    try {
+      const fp = await loadCorpusFingerprint(await makeDb(dir), '投资');
+      expect(fp).toEqual({
+        embeddingModels: ['BAAI/bge-m3', 'BAAI/bge-m3@ctx1'],
+        embeddingCount: 2,
+        chunkCount: 3,
+        maxWriteTime: new Date(1785503892841).toISOString(),
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('主题下无 embedding 时条数为 0、maxWriteTime 为 null；主题不存在抛错', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rag-fp-'));
+    try {
+      const dbPath = await makeDb(dir);
+      const sqliteSpecifier = 'node:sqlite';
+      const { DatabaseSync } = await import(/* @vite-ignore */ sqliteSpecifier);
+      const db = new DatabaseSync(dbPath);
+      db.exec("DELETE FROM chunk_embeddings WHERE book_id IN ('b1', 'b2')");
+      db.close();
+      const fp = await loadCorpusFingerprint(dbPath, '投资');
+      expect(fp).toEqual({ embeddingModels: [], embeddingCount: 0, chunkCount: 3, maxWriteTime: null });
+      await expect(loadCorpusFingerprint(dbPath, '不存在的主题')).rejects.toThrow('找不到主题');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

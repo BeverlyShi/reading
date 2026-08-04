@@ -10,7 +10,7 @@ import type { ResearcherCallInput, ResearcherCallService } from '../services';
 
 interface ScriptTurn {
   content?: string;
-  toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>;
+  toolCalls: Array<{ id: string; name: string; args?: Record<string, unknown>; rawArguments?: string }>;
 }
 
 function scriptedCallService(scripts: ScriptTurn[]) {
@@ -28,13 +28,25 @@ function scriptedCallService(scripts: ScriptTurn[]) {
         toolCalls: script.toolCalls.map(t => ({
           id: t.id,
           type: 'function',
-          function: { name: t.name, arguments: JSON.stringify(t.args) },
+          function: { name: t.name, arguments: t.rawArguments ?? JSON.stringify(t.args ?? {}) },
         })),
       };
     },
   };
   return { service, capturedCalls, callCount: () => index };
 }
+
+describe('callResearcherTurn · 坏 JSON 保留为可恢复参数错误', () => {
+  it('不触发整轮修复重试，也不静默归一成可执行空对象', async () => {
+    const { service, callCount } = scriptedCallService([
+      { toolCalls: [{ id: 'tu-1', name: 'search_books', rawArguments: '{"query":' }] },
+    ]);
+    const turn = await callResearcherTurn(service, [], [], undefined, new AbortController().signal);
+
+    expect(callCount()).toBe(1);
+    expect(turn.toolCalls[0]).toMatchObject({ input: {}, argumentError: 'invalid_json' });
+  });
+});
 
 describe('callResearcherTurn · submit_answer coverage 归一（BEV-368 事故 B）', () => {
   it("coverage='Complete '（大小写+首尾空白）→ 归一后过校验，不触发修复重试", async () => {

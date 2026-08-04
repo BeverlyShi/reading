@@ -31,6 +31,11 @@ export interface InvestmentCoverageQuestion {
   trapCheck?: string;
   focusTitle?: string;
   needsWeb?: boolean;
+  // A4：busybrain 题集透传字段。investmentCoverageEvalSet 自身（Q01–Q15）不产出，
+  // 供 override/主题文件通道传入——assertQuestion 不拒未知字段，判官据此决定
+  // 输出哪些 dimensionChecks、以及是否有参考答案可喂给判官（见 investmentCoverageJudge.ts）。
+  dimension?: string;
+  expectedAnswer?: string;
 }
 
 export const INVESTMENT_TOPIC_NAME = '投资与产业链分析';

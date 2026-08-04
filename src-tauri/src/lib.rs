@@ -4,7 +4,7 @@ use sqlx::{Acquire, Row};
 use tauri::State;
 use tauri_plugin_sql::{DbInstances, DbPool};
 
-mod fts;
+pub mod fts;
 mod preview;
 mod transcribe;
 mod vector;

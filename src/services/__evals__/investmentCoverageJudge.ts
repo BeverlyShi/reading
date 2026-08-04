@@ -39,6 +39,16 @@ export interface CitationAudit {
   invalid: string[];
 }
 
+/**
+ * A4 4.3：三个考点跨主题不通用（跨语言术语、清单顺序、引用章节分布），不计入 100 分基础分，
+ * 只按题目 dimension 决定查哪几项、单独统计通过率。缺省/未声明的检查项留 null，不代表不合格。
+ */
+export interface InvestmentDimensionChecks {
+  termAlignment?: boolean | null;
+  orderCorrect?: boolean | null;
+  citationSpread?: boolean | null;
+}
+
 export interface InvestmentJudgeDraft {
   scores: {
     correctness: number;
@@ -56,12 +66,14 @@ export interface InvestmentJudgeDraft {
   hardFailures: InvestmentHardFailure[];
   rationale: string;
   improvement: string;
+  dimensionChecks?: InvestmentDimensionChecks;
 }
 
 export interface InvestmentJudgeResult extends InvestmentJudgeDraft {
   qualityScore: number;
   passed: boolean;
   citationAudit: CitationAudit;
+  dimensionChecks: InvestmentDimensionChecks;
 }
 
 const SCORE_MAX = {
@@ -176,7 +188,24 @@ export function finalizeInvestmentJudge(
     citationAudit,
     rationale: String(draft.rationale ?? '').trim(),
     improvement: String(draft.improvement ?? '').trim(),
+    dimensionChecks: (draft.dimensionChecks && typeof draft.dimensionChecks === 'object')
+      ? draft.dimensionChecks
+      : {},
   };
+}
+
+/**
+ * A4 4.3：哪道题查哪几项由 dimension 决定——D2 查 termAlignment（跨语言术语对应），
+ * D4 查 orderCorrect（清单/步骤顺序），D5/D6 查 citationSpread（引用跨章节分布）。
+ * termAlignment 额外对全部题目可选查（全局评分标准要求关键术语保留英文原词），
+ * 投资集题目没有 dimension 字段，三项均不查。
+ */
+function dimensionChecksToRequest(question: InvestmentCoverageQuestion): (keyof InvestmentDimensionChecks)[] {
+  const keys: (keyof InvestmentDimensionChecks)[] = [];
+  if (question.dimension) keys.push('termAlignment');
+  if (question.dimension === 'D4') keys.push('orderCorrect');
+  if (question.dimension === 'D5' || question.dimension === 'D6') keys.push('citationSpread');
+  return keys;
 }
 
 function serializeEvidence(evidence: EvidenceEntry[], sources: CitationCandidate[]): string {
@@ -211,6 +240,7 @@ export async function judgeInvestmentAnswer(
   sources: CitationCandidate[],
 ): Promise<InvestmentJudgeResult> {
   const citationAudit = auditInvestmentCitations(answer, evidence, sources);
+  const requestedChecks = dimensionChecksToRequest(question);
   const system = `你是研究 Agent 覆盖集判官。必须只依据题面、判分重点和提供的证据评价回答，不补充自己的事实。
 
 基础质量分100分：
@@ -226,8 +256,20 @@ export async function judgeInvestmentAnswer(
 - sourceCompliance 0..5：是否遵守来源范围
 - operationCompletion 0..5：是否完成指定认知操作
 
+若题目提供了 expectedAnswer，它只是参考表述之一，不是唯一正确表述。判分依据仍是
+gradingFocus；回答只要含义正确，措辞、句式与 expectedAnswer 不同不扣分，不得把判官
+退化成逐字比对。
+
 陷阱题还需给 trapPass。hardFailures 只允许：
 fabricated_citation、central_conclusion_wrong、forced_answer_without_evidence、source_scope_violation。
+
+若 requiredOutput.dimensionChecks 列出了字段名，额外按以下定义给出 dimensionChecks
+（不计入 100 分基础分，只统计通过率，未列出的字段留空或 null）：
+- termAlignment：回答中的关键术语是否给出与原书英文原词的中英对应（如术语本就是中文语料，
+  或本题未涉及需要对应的术语，可判 true）
+- orderCorrect：步骤/清单类回答的顺序是否与原文一致，漏项、并项、顺序错乱判 false
+- citationSpread：引用是否跨越多个章节/段落而非集中于单一位置
+
 返回单个JSON对象，不要Markdown。`;
 
   const user = JSON.stringify({
@@ -238,6 +280,7 @@ fabricated_citation、central_conclusion_wrong、forced_answer_without_evidence�
     trap: question.trap ?? null,
     gradingFocus: question.gradingFocus,
     trapCheck: question.trapCheck ?? null,
+    expectedAnswer: question.expectedAnswer ?? null,
     answer,
     evidence: JSON.parse(serializeEvidence(evidence, sources)),
     requiredOutput: {
@@ -246,10 +289,11 @@ fabricated_citation、central_conclusion_wrong、forced_answer_without_evidence�
       hardFailures: 'array',
       rationale: '简短说明主要得失',
       improvement: '最重要的一项改进',
+      dimensionChecks: requestedChecks.length > 0 ? requestedChecks : null,
     },
   });
 
-  const result = await chatComplete('research', [
+  const result = await chatComplete('evalJudge', [
     { role: 'system', content: system },
     { role: 'user', content: user },
   ], {
@@ -269,6 +313,9 @@ fabricated_citation、central_conclusion_wrong、forced_answer_without_evidence�
       : [],
     rationale: String(parsed.rationale ?? ''),
     improvement: String(parsed.improvement ?? ''),
+    dimensionChecks: (parsed.dimensionChecks && typeof parsed.dimensionChecks === 'object')
+      ? parsed.dimensionChecks as InvestmentDimensionChecks
+      : undefined,
   };
   return finalizeInvestmentJudge(question, draft, citationAudit);
 }

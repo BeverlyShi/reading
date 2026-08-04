@@ -8,8 +8,9 @@ import { appFetch } from './httpClient';
 import { getSiliconflowKey, requireEmbeddingProxyUrl } from './embeddingService';
 import { getDb } from './db';
 import { isTauri } from './env';
+import { RERANK_MODEL } from './retrieval/constants';
 
-export const RERANK_MODEL = 'BAAI/bge-reranker-v2-m3';
+export { RERANK_MODEL };
 
 const MAX_RETRIES = 3;
 

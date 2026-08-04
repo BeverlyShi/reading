@@ -64,6 +64,9 @@ export type AgentRuntimeEvent =
       tool: string;
       status: string;
       summary: string;
+      /** BEV-P0-1：本次调用新增的候选数，展示级信息（同上一条注释的口径），可选——
+       * 仅 search_books/search_web/read_page 的成功结果携带，failed/rejected 不带。 */
+      hits?: number;
     })
   | (RuntimeEventBase & { type: 'research_forced_closure' })
   | (RuntimeEventBase & { type: 'research_answer_pending'; coverage: string })

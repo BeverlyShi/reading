@@ -75,6 +75,41 @@ describe('investment coverage runner infrastructure', () => {
     });
   });
 
+  it('classifies traps against the currently active question set, not the hardcoded builtin one', () => {
+    // A4 5.1 修复回归：busybrain 等题集（B01–B25）完全不在内置集 INVESTMENT_COVERAGE_SET
+    // 里——若仍按内置集查 trap，会把全部题目误判为 normal，trapTotal 恒为 0 且不报错。
+    const questions = [
+      { id: 'B01', trap: undefined },
+      { id: 'B23', trap: '无答案' as const },
+    ];
+    const results = [
+      {
+        id: 'B01',
+        elapsedMs: 100,
+        status: 'ok',
+        score: { qualityScore: 90, passed: true, hardFailures: [] },
+      },
+      {
+        id: 'B23',
+        elapsedMs: 200,
+        status: 'ok',
+        score: { qualityScore: 90, passed: true, hardFailures: [] },
+      },
+    ] as unknown as InvestmentSummaryResult[];
+
+    // 不传 questions（默认内置集）时两题都不在内置集里，都会落入 normal，trapTotal 应为 0。
+    expect(summarizeInvestmentCoverage(results)).toMatchObject({
+      normalTotal: 2,
+      trapTotal: 0,
+    });
+    // 传入当前生效的题集后，trap 分类才正确。
+    expect(summarizeInvestmentCoverage(results, questions)).toMatchObject({
+      normalTotal: 1,
+      trapTotal: 1,
+      trapPassed: 1,
+    });
+  });
+
   it('aligns trace metrics by runId and questionId', async () => {
     const collector = createInvestmentTraceCollector('run-1', 'Q08', 'legacy');
     collector.start();

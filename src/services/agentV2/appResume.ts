@@ -5,15 +5,21 @@
  * 测试在调——应用重启后进行中任务静默消失、未 resolve 的挂起决策不再弹卡。本文件在应用启动时
  * 扫一遍未落终态的任务，逐个恢复。
  *
+ * 落库成功后经 resumeDelivery 分流上屏（P1-5）：开着的面板原地上屏（answer/notice 都要，
+ * 保持面板与库一致）；面板没开时，真实答案（answer）弹 toast，说明文案（notice）不弹——
+ * 假流式回放/逐字重播、恢复期间的「进行中」占位气泡不在本期范围内。
+ *
  * 收窄（第一期刻意不做的事）：
- *  - 恢复任务的结果只落 `agent_messages`，不做 UI 流式上屏（用户重开会话时可见，不在当前会话
- *    实时续播）——UI 交付面需要 useChatStream 侧配合占位消息重建，留到后续。
  *  - 恢复编排是应用层关注，不进 `AgentRepository` 协议接口（该接口是状态机/actor 的依赖面，
  *    `listUnfinishedTasks` 只服务本文件，见 taskStore.ts/sqlAgentRepository.ts 头注释）。
  *
  * DB 可用性：`listUnfinishedTasks` 走 persistence 层同款读降级语义（agentDb 不可用 → 返回空数组，
  * 见 persistence/agentDb.ts 头注释），本文件不重复判断；外层再套一层 try/catch 兜底任何残余异常——
  * 断点恢复失败绝不能拖累应用启动。
+ *
+ * eval 任务（BEV-378 评测 Runner 标记，见 protocol/shared.ts AgentRequest.origin）：评测批跑
+ * 被中断后残留的未终结任务不续跑——复活只会白耗模型预算，且评测结果本就无人在应用内消费。
+ * 扫描到即直接落 cancelled 终态（见 cancelEvalTask），不组装 services、不写 assistant turn。
  */
 
 import {
@@ -25,6 +31,7 @@ import {
 } from './protocol';
 import { SqlAgentRepository } from './persistence';
 import { saveMessage as saveAgentTurn } from './persistence/conversationStore';
+import { publishResumeDelivery } from './resumeDelivery';
 import { resumeAgentTask, type AgentController } from './controller';
 import { AgentV2TraceEventSink } from './traceAdapter';
 import { attachTerminalFallback } from './terminalFallback';
@@ -59,6 +66,7 @@ export interface ResumeUnfinishedAgentTasksResult {
   resumed: number;
   expired: number;
   failed: number;
+  cancelledEval: number;
 }
 
 // HMR/重复挂载防护：整个应用生命周期只跑一次。
@@ -71,7 +79,7 @@ let hasResumed = false;
 export async function resumeUnfinishedAgentTasks(
   overrides: ResumeUnfinishedAgentTasksOverrides = {},
 ): Promise<ResumeUnfinishedAgentTasksResult> {
-  const zero: ResumeUnfinishedAgentTasksResult = { resumed: 0, expired: 0, failed: 0 };
+  const zero: ResumeUnfinishedAgentTasksResult = { resumed: 0, expired: 0, failed: 0, cancelledEval: 0 };
   if (hasResumed) return zero;
   hasResumed = true;
 
@@ -82,13 +90,18 @@ export async function resumeUnfinishedAgentTasks(
   try {
     const tasks = await repository.listUnfinishedTasks();
     const cutoffMs = Date.parse(now()) - RESUME_MAX_AGE_MS;
-    const result: ResumeUnfinishedAgentTasksResult = { resumed: 0, expired: 0, failed: 0 };
+    const result: ResumeUnfinishedAgentTasksResult = { resumed: 0, expired: 0, failed: 0, cancelledEval: 0 };
 
     // 决策卡单卡位止损（发现4）：agentDecisionStore 全局只有一张卡位，多个 awaiting 任务
     // 同时 bind+present 会互相顶掉——只让本轮恢复扫描到的第一个 awaiting 任务弹卡，其余
     // 保持后台运行、不 bind 不 present（留库，下次应用启动再被扫到时重新尝试弹出）。
     let decisionPresented = false;
     for (const task of tasks) {
+      if (task.request.origin === 'eval') {
+        await cancelEvalTask(repository, task, now);
+        result.cancelledEval += 1;
+        continue;
+      }
       const createdMs = Date.parse(task.createdAt);
       if (Number.isFinite(createdMs) && createdMs < cutoffMs) {
         await expireTask(repository, task, now);
@@ -127,8 +140,35 @@ async function expireTask(
   await repository.saveTerminalState(terminal).catch(error => {
     console.warn(`[agentV2] resumeUnfinishedAgentTasks: 过期任务终态落库失败（taskId=${task.taskId}）`, error);
   });
-  await saveAgentTurn(task.request.conversationId, 'assistant', EXPIRED_MESSAGE).catch(error => {
+  const conversationId = task.request.conversationId;
+  const messageId = await saveAgentTurn(conversationId, 'assistant', EXPIRED_MESSAGE).catch(error => {
     console.warn(`[agentV2] resumeUnfinishedAgentTasks: 过期任务说明文案落库失败（taskId=${task.taskId}）`, error);
+    return null;
+  });
+  if (messageId) {
+    publishResumeDelivery({ conversationId, messageId, content: EXPIRED_MESSAGE, kind: 'notice' });
+  }
+}
+
+/**
+ * eval 任务：不组装 services，直接落 cancelled 终态。与 expireTask 的区别是**不写**
+ * assistant turn——评测任务 `persistTurns: false`，会话里本来就没有这轮问答，写一条说明
+ * 文案反而凭空污染一段不存在的会话。
+ */
+async function cancelEvalTask(
+  repository: AgentRepository,
+  task: FrozenTask,
+  now: () => string,
+): Promise<void> {
+  const terminal: AgentTerminalState = {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    taskId: task.taskId,
+    runId: task.runId,
+    kind: 'cancelled',
+    completedAt: now(),
+  };
+  await repository.saveTerminalState(terminal).catch(error => {
+    console.warn(`[agentV2] resumeUnfinishedAgentTasks: eval 任务终态落库失败（taskId=${task.taskId}）`, error);
   });
 }
 
@@ -170,12 +210,15 @@ async function resumeOneTask(
       const operation = terminal?.outputRef ? await repository.loadOperation(terminal.outputRef) : null;
       const final = operation?.result as FinalAnswer | undefined;
       if (final?.body) {
-        let assistantSaved = true;
-        await saveAgentTurn(task.request.conversationId, 'assistant', final.body).catch(error => {
-          assistantSaved = false;
+        const conversationId = task.request.conversationId;
+        const messageId = await saveAgentTurn(conversationId, 'assistant', final.body).catch(error => {
           console.warn(`[agentV2] resumeUnfinishedAgentTasks: 恢复任务 assistant turn 落库失败（taskId=${task.taskId}）`, error);
+          return null;
         });
-        if (assistantSaved) triggerSummaryMaintenance(task.request.conversationId);
+        if (messageId) {
+          triggerSummaryMaintenance(conversationId);
+          publishResumeDelivery({ conversationId, messageId, content: final.body, kind: 'answer' });
+        }
       } else {
         console.warn(`[agentV2] resumeUnfinishedAgentTasks: 终态缺少最终回答（taskId=${task.taskId}）`);
       }
@@ -188,9 +231,14 @@ async function resumeOneTask(
 
   const persistThenSettle = (content: string) => {
     void (async () => {
-      await saveAgentTurn(task.request.conversationId, 'assistant', content).catch(error => {
+      const conversationId = task.request.conversationId;
+      const messageId = await saveAgentTurn(conversationId, 'assistant', content).catch(error => {
         console.warn(`[agentV2] resumeUnfinishedAgentTasks: 终态说明落库失败（taskId=${task.taskId}）`, error);
+        return null;
       });
+      if (messageId) {
+        publishResumeDelivery({ conversationId, messageId, content, kind: 'notice' });
+      }
       settle();
     })();
   };

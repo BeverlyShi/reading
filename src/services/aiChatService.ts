@@ -119,6 +119,16 @@ export interface BookContext {
   scope?: ResearchScope;
 }
 
+/**
+ * BEV-P0-1：研究进展实时上屏。text 是已在 agentV2/appEntry.ts 翻译好的中文展示文案，
+ * UI 直接渲染，不再拿 kind 二次判断文案——kind 只用于调用方需要区分场景时的兜底判断
+ * （如样式差异化），当前 UI 层未用到。
+ */
+export interface AgentProgressEvent {
+  kind: 'loop_started' | 'turn_started' | 'tool_started' | 'tool_finished' | 'forced_closure' | 'answer_pending';
+  text: string;
+}
+
 export interface SendMessageCallbacks {
   onToolCall: () => void;
   onToken: (token: string) => void;
@@ -134,6 +144,11 @@ export interface SendMessageCallbacks {
    * 返回 {count, titles} 供模型给出自然确认；返回 null / count=0 表示无可总结内容。
    */
   onSummarize?: (args: { scope: 'since_last' | 'all' }) => Promise<{ count: number; titles: string[] } | null>;
+  /**
+   * BEV-P0-1：研究进展实时上屏（agentV2/appEntry.ts 的 uiSink 转发 research_* 事件的翻译结果）。
+   * transient，不落库——只是给用户「研究没卡死」的即时反馈。
+   */
+  onProgress?: (event: AgentProgressEvent) => void;
 }
 
 // BEV-155 引用标记正则已随「历史清洗」搬到 aiChatHistory.ts（单一事实源：历史剥离与

@@ -408,7 +408,7 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
   },
   {
     // v53: 证据登记簿与 Transcript 持久化地基（BEV-370）。只建地基，不接线——
-    //  v1 研究环（planner/supervisor/researchService，读写 v50 定义的 agent_research_state/
+    //  v1 研究环（planner/supervisor 固定阶段链实现，读写 v50 定义的 agent_research_state/
     //  agent_evidence 旧路径）全程不受影响：status 旧值 'active'/'complete' 仍可写入，
     //  agent_evidence 的 question_id/relation 仍可照旧非空写入。
     //
@@ -810,26 +810,41 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
     `,
   },
   {
-    // v61: C1 结构感知切块——清单/表格/引用/代码块这类"切不得的整体"被切成多个 chunk 时，
+    // v61：agent_research_sessions.status 的 v1 遗留值 'complete' 清洗（P2-9）。
+    // v53 重建该表时把 CHECK 并入新枚举、同时为兼容尚未升级的 v1 存量行保留了旧值
+    // 'complete'（v2 终态命名是 'completed'，见 protocol/registry.ts ResearchSessionStatus）。
+    // 可清洗论证：72h 恢复窗口（agentV2/appResume.ts RESUME_MAX_AGE_MS）+ BEV-375（research
+    // actor 只走 researcherLoop）/BEV-379（V1 整体退役）的时间线组合下，任何 v1 时代产生的
+    // 'complete' 行早已超出恢复窗口；且 v2 读取该表走确定性派生的 `research:<taskId>` 会话
+    // id（research/loopDriver.ts researchSessionIdFor），与 v1 的 `<taskId>:research:<attempt>`
+    // 命名空间不相交，v2 代码不可能读到这些历史行——单纯 UPDATE 数据即可，CHECK 约束本身
+    // 不动（保留 'complete' 字面量供旧库版本回退兼容，同 v50/v53/v56 的 IF NOT EXISTS 口径）。
+    version: 61,
+    sql: `
+      UPDATE agent_research_sessions SET status = 'completed' WHERE status = 'complete';
+    `,
+  },
+  {
+    // v62: C1 结构感知切块——清单/表格/引用/代码块这类"切不得的整体"被切成多个 chunk 时，
     // 用 struct_group_id 把它们标成同一「家族章」，交付层（deliveryContext.ts）按组把
     // 兄弟块拼回去，而不是机械地只取前后各一段。
     // 纯 ALTER ADD COLUMN（沿用 v57/v58/v59/v60 口径）：存量行 NULL 表示"无结构组信息"，
     // 交付层按老逻辑（前后各一段）处理；存量书的结构组标记回填是后续单独任务，本迁移不做。
-    version: 61,
+    version: 62,
     sql: `
       ALTER TABLE paragraph_chunks ADD COLUMN struct_group_id TEXT;
     `,
   },
   {
-    // v62: C3——注释语言跟书走（docs/C组需求-产品真实缺陷.md）。存量英文书的 context_text
+    // v63: C3——注释语言跟书走（docs/C组需求-产品真实缺陷.md）。存量英文书的 context_text
     // 是用旧的「一律中文」模板生成的，与正文语言不一致，"中文注释桥"是跨语检索的隐性
     // 依赖（见 contextAnnotationService.ts 头注释）。置 NULL 触发自动重新生成：
     // ensureBookIndexed / ensureBooksIndexed 的现成入口按「context_text IS NULL」补齐，
     // annotateOneChapter 会用新的英文模板重新跑一遍，不需要新代码。
-    // 中文书不动：书名底噪由 v63（索引侧剥离）解决，不值得为它重花一遍 LLM 调用的钱。
+    // 中文书不动：书名底噪由 v64（索引侧剥离）解决，不值得为它重花一遍 LLM 调用的钱。
     // 副作用（预期成本）：用户下次进主题工作台会对全部英文书触发一轮 LLM 调用（全量
     // 重注释 + 重嵌入），这是 C3 换取语言对齐的必要代价。
-    version: 62,
+    version: 63,
     sql: `
       UPDATE paragraph_chunks SET context_text = NULL
        WHERE book_id IN (SELECT id FROM books WHERE language = 'en');
@@ -841,8 +856,8 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
     // 分词源改为先剥掉 context_text 开头的旧版「本段出自《书名》」前缀（章题保留）。
     // 存量 chunk_fts 行是按旧分词逻辑（含书名 token）建的，清空后由幂等的
     // backfillChunkFts → backfill_chunk_fts（缺行就补）在下次进主题工作台时按新剥离
-    // 逻辑全量重建——纯本地计算，零 AI 成本，不依赖 v62 的 LLM 重注释。
-    version: 63,
+    // 逻辑全量重建——纯本地计算，零 AI 成本，不依赖 v63 的 LLM 重注释。
+    version: 64,
     sql: `
       DELETE FROM chunk_fts;
     `,

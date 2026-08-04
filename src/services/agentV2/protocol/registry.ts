@@ -12,8 +12,11 @@ import type { AgentSchemaVersion, CitationQuote, TaskContract } from './shared';
 // ── 研究会话（v2）──────────────────────────────────────────────────────────
 
 /**
- * v2 会话状态。'completed' 是 v2 终态命名；'complete' 只为兼容 v1 遗留写入路径保留，
- * v2 代码不写这个旧值（见 db/schema/v36_v50.ts 的 v53 CHECK 注释）。
+ * v2 会话状态。'completed' 是 v2 终态命名。v1 遗留写入路径曾用过 'complete' 这个旧值
+ * （db/schema/v36_v50.ts 的 v53 CHECK 曾为此保留），P2-9 起已用 v61 迁移把历史行清洗成
+ * 'completed'（可清洗论证：72h 恢复窗口 + BEV-375/379 时间线，见 v61 迁移注释）——
+ * DB CHECK 约束本身仍放行 'complete' 字面量（供旧库版本回退兼容），但不会再有行落这个
+ * 值，v2 代码也从未写过它。
  */
 export type ResearchSessionStatus =
   | 'active'
@@ -63,6 +66,8 @@ export interface TranscriptToolCall {
   toolUseId: string;
   tool: string;
   input: Record<string, unknown>;
+  /** LLM function arguments 无法解析时保留；下游以 invalid_arguments 可恢复拒绝。 */
+  argumentError?: 'invalid_json';
 }
 
 /**
@@ -154,12 +159,13 @@ export function parseAlias(alias: string): number | null {
 // ── 检索工具边界闸 / 执行结果（BEV-371）───────────────────────────────────
 
 /**
- * 结构化拒绝码。前五个（scope_violation..concurrency_limit）由 research/tools/toolGate.ts
- * 的五道闸产出；research_not_started 是驱动器在没有 begin_research 陪伴时的独立拒绝；
+ * 结构化拒绝码。invalid_arguments 与 scope_violation..concurrency_limit 由
+ * research/tools/toolGate.ts 的六道闸产出；research_not_started 是驱动器在没有
+ * begin_research 陪伴时的独立拒绝；
  * timeout/search_failed 用于 status='failed' 时说明技术性失败原因（同一个 RejectionCode
  * 字段承载「模型可读的拒因」与「模型可读的失败原因」，二者共享同一种展示形状）。
  *
- * BEV-372 追加两个：unknown_tool（模型调用了未注册的工具名，或已注册工具的参数无法解析）、
+ * BEV-372 追加两个：unknown_tool（模型调用了未注册的工具名）、
  * research_ended（submit_answer 与其他工具同轮调用时，其余调用一律以此拒绝）。二者只出现在
  * research/loopDriver.ts 直接写入 transcript 的结构化拒绝里，不会进入 SearchToolResult。
  *
@@ -177,6 +183,7 @@ export function parseAlias(alias: string): number | null {
  * 的 hasSubstantivePassage）。
  */
 export type RejectionCode =
+  | 'invalid_arguments'
   | 'scope_violation'
   | 'source_forbidden'
   | 'source_unavailable'

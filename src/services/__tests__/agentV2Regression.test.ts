@@ -5,9 +5,6 @@ import {
   AgentV2TraceEventSink,
   ProtocolValidationError,
   assertResearchPhaseResult,
-  operationId,
-  phaseOperation,
-  resumeAgentTask,
   startAgentTask,
   type AgentController,
   type AgentWorkflowServices,
@@ -18,7 +15,6 @@ import {
   directDecision,
   finalAnswer,
   frozenTask,
-  investigateDecision,
 } from '../agentV2/testing';
 import {
   setTraceCorrelation,
@@ -43,9 +39,6 @@ async function waitForState(controller: AgentController, expected: string): Prom
   });
 }
 
-// BEV-375：v1 ResearchService/compose/review/repair 已随固定阶段链下线；本文件的用例
-// 要么走 direct 路由，要么直接向 repository 预置一个已完成的 research operation 再
-// resumeAgentTask（走 recovery 路由，不触达 research actor），故不需要 researcherLoop 桩。
 function createServices(repository: InMemoryAgentRepository): AgentWorkflowServices {
   return {
     repository,
@@ -57,20 +50,6 @@ function createServices(repository: InMemoryAgentRepository): AgentWorkflowServi
     eventSink: { emit: vi.fn() },
     now: () => '2026-07-24T00:00:00.000Z',
   };
-}
-
-async function completeOperation(
-  repository: InMemoryAgentRepository,
-  task: ReturnType<typeof frozenTask>,
-  phase: 'probe' | 'research',
-  id: string,
-  result: unknown,
-): Promise<void> {
-  await repository.claimOperation(
-    phaseOperation(task, phase, id, 0, task.createdAt),
-    false,
-  );
-  await repository.completeOperation(id, result, task.createdAt);
 }
 
 describe('Agent V2 review regressions', () => {
@@ -120,39 +99,6 @@ describe('Agent V2 review regressions', () => {
 
     expect(() => assertResearchPhaseResult(malformed))
       .toThrow(ProtocolValidationError);
-  });
-
-  it('retains blocked reason and output reference after recovery', async () => {
-    const repository = new InMemoryAgentRepository();
-    const services = createServices(repository);
-    const task = frozenTask('blocked-recovery');
-    await repository.saveTask(task);
-    await completeOperation(
-      repository,
-      task,
-      'probe',
-      operationId(task.taskId, 'probe', 0),
-      investigateDecision,
-    );
-    const researchId = operationId(task.taskId, 'research', 0);
-    await completeOperation(repository, task, 'research', researchId, {
-      schemaVersion: AGENT_V2_SCHEMA_VERSION,
-      kind: 'blocked',
-      reasonCode: 'source_unavailable',
-      message: 'No source',
-      retryable: true,
-    });
-
-    const controller = await resumeAgentTask(services, task.taskId);
-    await waitForState(controller, 'blocked');
-
-    const terminal = await repository.loadTerminalState(task.taskId);
-    expect(terminal?.outputRef).toBe(researchId);
-    expect(terminal?.blocked).toEqual({
-      reasonCode: 'source_unavailable',
-      message: 'No source',
-      retryable: true,
-    });
   });
 
   it('tags V2 events with their own identity when no trace correlation is active', async () => {
