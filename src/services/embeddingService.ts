@@ -370,6 +370,7 @@ export async function findChunksMissingEmbedding(bookId: string): Promise<Paragr
     cfiEnd: (r.cfi_end as string | null) ?? null,
     seq: (r.seq as number) ?? 0,
     contextText: (r.context_text as string | null) ?? null,
+    structGroupId: (r.struct_group_id as string | null) ?? null,
   }));
 }
 

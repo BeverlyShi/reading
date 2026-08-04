@@ -10,6 +10,9 @@
  *    但只对 context_text IS NULL 的 chunk 发起 LLM 调用。
  *  - 章间并行调度（章节定位缺失-实施方案 第二节）：章内严格串行、章间受全局并发池
  *    （ANNOTATE_CHAPTER_CONCURRENCY=3）约束、无 key 中止不靠 Promise.all reject 做控制流。
+ *  - C3/C4（docs/C2-C4-实施方案.md）：system 消息开头不再写书名；books.language='en' 走
+ *    英文模板（含英文任务说明/输出要求），NULL/其他值按中文处理；英文书 MAX_CONTEXT_LEN
+ *    放宽到 800。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -53,10 +56,11 @@ function routeMultiSelect(
   pendingRows: Array<{ id: string; chapter_chunk_id: string; text: string; seq: number }>,
   chapters: Record<string, ChapterFixture>,
   bookTitle = '测试书',
+  bookLanguage: string | null = 'zh',
 ) {
   selectMock.mockImplementation(async (sql: string, params?: unknown[]) => {
     if (sql.includes('context_text IS NULL')) return pendingRows;
-    if (sql.includes('SELECT title FROM books')) return [{ title: bookTitle }];
+    if (sql.includes('SELECT title, language FROM books')) return [{ title: bookTitle, language: bookLanguage }];
     if (sql.includes('SELECT chapter_title FROM chapter_chunks')) {
       const id = params?.[0] as string;
       return [{ chapter_title: chapters[id]?.title ?? null }];
@@ -76,8 +80,9 @@ function routeSelect(
   pendingRows: Array<{ id: string; chapter_chunk_id: string; text: string; seq: number }>,
   allChapterTexts: string[],
   chapterTitle: string | null = '第一章',
+  bookLanguage: string | null = 'zh',
 ) {
-  routeMultiSelect(pendingRows, { [CHAPTER_ID]: { title: chapterTitle, fullTexts: allChapterTexts } });
+  routeMultiSelect(pendingRows, { [CHAPTER_ID]: { title: chapterTitle, fullTexts: allChapterTexts } }, '测试书', bookLanguage);
 }
 
 describe('annotateBookChunks', () => {
@@ -121,7 +126,9 @@ describe('annotateBookChunks', () => {
     expect(systemMsg1).toContain('第一章');
     // 开头格式必须钉死为「原样照抄章名」：否则模型会在同一章内混用「第5章」/「第五章」，
     // 而 BM25 是字面匹配，章节定位型提问的召回会被砍半（实测中段几章接近 50/50）。
-    expect(systemMsg1).toContain('开头必须逐字写成：本段出自《测试书》「第一章」，');
+    // C4：开头约束不再写书名（书名在同书内恒定重复，对检索无区分度，是纯底噪）。
+    expect(systemMsg1).toContain('开头必须逐字写成：本段出自「第一章」，');
+    expect(systemMsg1).not.toContain('本段出自《测试书》「第一章」');
     expect(systemMsg1).toContain('原样照抄');
 
     // user 消息各自为对应 chunk 原文
@@ -374,14 +381,100 @@ describe('annotateBookChunks', () => {
 
   it('无章题时退回宽松措辞，不强行编造章节标签', async () => {
     routeSelect([{ id: 'p1', chapter_chunk_id: CHAPTER_ID, text: '正文', seq: 0 }], ['正文'], null);
-    chatCompleteMock.mockResolvedValue(chatResult('本段出自《测试书》…'));
+    chatCompleteMock.mockResolvedValue(chatResult('本段…'));
 
     await annotateBookChunks(BOOK_ID);
 
     const systemMsg = chatCompleteMock.mock.calls[0][1][0].content;
-    expect(systemMsg).toContain('开头以「本段出自《测试书》…」定位。');
+    expect(systemMsg).toContain('开头以「本段…」定位。');
     expect(systemMsg).not.toContain('原样照抄');
     // 未命名章节只出现在"章节全文"抬头里，不进开头格式要求
     expect(systemMsg).not.toContain('「未命名章节」，\n章节名原样照抄');
+  });
+
+  // ── C3/C4：语言跟书走 + 去掉书名 ─────────────────────────────────────────
+
+  it('英文书（books.language="en"）：system 消息全英文，开头不写书名', async () => {
+    routeSelect(
+      [{ id: 'p1', chapter_chunk_id: CHAPTER_ID, text: 'Paragraph one', seq: 0 }],
+      ['Paragraph one'],
+      'Chapter One',
+      'en',
+    );
+    chatCompleteMock.mockResolvedValue(chatResult('This passage is from "Chapter One", it discusses…'));
+
+    const result = await annotateBookChunks(BOOK_ID);
+
+    expect(result).toEqual({ ok: 1, fail: 0 });
+    const systemMsg = chatCompleteMock.mock.calls[0][1][0].content;
+    expect(systemMsg).toContain('The response must begin exactly with: This passage is from "Chapter One", ');
+    expect(systemMsg).not.toContain('本段出自');
+    // C4：开头约束（进 context_text 的那部分）不写书名——书名只出现在背景框架句
+    // 「from "书名"」里，不出现在要求模型逐字复述的 opening 约束里
+    expect(systemMsg).not.toContain('begin exactly with: This passage is from "Chapter One", 测试书');
+    expect(systemMsg).toContain('Respond in English');
+    // 全英文：不应残留中文任务说明措辞
+    expect(systemMsg).not.toContain('你的任务');
+  });
+
+  it('英文书无章题：退回英文宽松措辞，不写书名', async () => {
+    routeSelect(
+      [{ id: 'p1', chapter_chunk_id: CHAPTER_ID, text: 'Paragraph one', seq: 0 }],
+      ['Paragraph one'],
+      null,
+      'en',
+    );
+    chatCompleteMock.mockResolvedValue(chatResult('This passage discusses…'));
+
+    await annotateBookChunks(BOOK_ID);
+
+    const systemMsg = chatCompleteMock.mock.calls[0][1][0].content;
+    expect(systemMsg).toContain('Begin with "This passage..." to locate it.');
+    expect(systemMsg).not.toContain('do not rewrite it');
+  });
+
+  it('books.language 为 NULL 时按中文处理（沿用改动前的默认行为）', async () => {
+    routeSelect(
+      [{ id: 'p1', chapter_chunk_id: CHAPTER_ID, text: '第一段', seq: 0 }],
+      ['第一段'],
+      '第一章',
+      null,
+    );
+    chatCompleteMock.mockResolvedValue(chatResult('本段出自「第一章」，讨论……'));
+
+    const result = await annotateBookChunks(BOOK_ID);
+
+    expect(result).toEqual({ ok: 1, fail: 0 });
+    const systemMsg = chatCompleteMock.mock.calls[0][1][0].content;
+    expect(systemMsg).toContain('开头必须逐字写成：本段出自「第一章」，');
+  });
+
+  it('英文书 MAX_CONTEXT_LEN 放宽到 800：中文阈值下会失败的长度在英文书视为成功', async () => {
+    routeSelect(
+      [{ id: 'p1', chapter_chunk_id: CHAPTER_ID, text: 'Paragraph one', seq: 0 }],
+      ['Paragraph one'],
+      'Chapter One',
+      'en',
+    );
+    // 600 字符：超过中文阈值 500，但在英文阈值 800 以内
+    chatCompleteMock.mockResolvedValue(chatResult('a'.repeat(600)));
+
+    const result = await annotateBookChunks(BOOK_ID);
+
+    expect(result).toEqual({ ok: 1, fail: 0 });
+  });
+
+  it('英文书超过 800 字符仍判失败', async () => {
+    routeSelect(
+      [{ id: 'p1', chapter_chunk_id: CHAPTER_ID, text: 'Paragraph one', seq: 0 }],
+      ['Paragraph one'],
+      'Chapter One',
+      'en',
+    );
+    chatCompleteMock.mockResolvedValue(chatResult('a'.repeat(801)));
+
+    const result = await annotateBookChunks(BOOK_ID);
+
+    expect(result).toEqual({ ok: 0, fail: 1 });
   });
 });

@@ -18,6 +18,17 @@
  * 章间调度：不同章的前置内容完全不同，本来就不共享缓存，因此章间走全局并发池
  * （ANNOTATE_CHAPTER_CONCURRENCY，模块级单例，跨书共享同一预算），只调度"章"，
  * 章内仍逐 chunk 串行。
+ *
+ * C3/C4（docs/C组需求-产品真实缺陷.md）：
+ * - C3 语言跟书走——注释语言此前一律中文，跨语书（英文书）产出中文注释，检索侧即使
+ *   query 语言已对齐正文语言（BEV-380），"中文注释桥"仍是隐性依赖：一旦注释本身
+ *   不是中文，检索词与索引文本语言不一致的问题原样复现。取 books.language 后，
+ *   英文书整段 system 消息、任务说明、输出要求均用英文，从源头消除这条隐性依赖。
+ * - C4 底噪修复——开头格式此前钉死写书名（`本段出自《书名》…`），书名在同一本书内
+ *   对全部 chunk 恒定重复，对检索没有区分度，反而占了 FTS/embedding 的 token 预算、
+ *   稀释真正有信息量的章题与位置说明。新模板不再写书名，只保留「章题」（检索资产，
+ *   见下方 buildChapterSystemMessage 头注释）。存量索引侧同名前缀由
+ *   src-tauri/src/fts.rs 的剥离函数处理，零 AI 成本。
  */
 
 import { invoke } from '@tauri-apps/api/core';
@@ -26,6 +37,7 @@ import { getSiliconflowKey, embedChapterChunks, createLimiter } from './embeddin
 import { chatComplete } from './llm/llmClient';
 import { NoApiKeyError } from './llm/types';
 import type { ParagraphChunk } from '../types/mindmap';
+import type { ContentLanguage } from '../utils/languageDetect';
 
 /**
  * 全局章节标注并发上限：同时有几"章"在跑标注。
@@ -44,8 +56,13 @@ const annotateLimiter = createLimiter(ANNOTATE_CHAPTER_CONCURRENCY);
  */
 const abortedBooks = new Set<string>();
 
-/** 单条注释输出的合理长度上限：明显超出（异常输出，如模型跑题长篇大论）视为失败，跳过落库。 */
-const MAX_CONTEXT_LEN = 500;
+/**
+ * 单条注释输出的合理长度上限：明显超出（异常输出，如模型跑题长篇大论）视为失败，跳过落库。
+ * 英文书放宽到 800——英文表达同等信息量所需字符数约为中文的 2~3 倍，沿用中文阈值会把
+ * 正常长度的英文输出误判为异常而丢弃。
+ */
+const MAX_CONTEXT_LEN_ZH = 500;
+const MAX_CONTEXT_LEN_EN = 800;
 
 /** 章全文喂给 LLM 的字数上限，超出截断并附注（避免单章巨长把 system 消息撑爆）。 */
 const CHAPTER_TEXT_MAX_CHARS = 30000;
@@ -78,22 +95,45 @@ interface ChunkContextItem {
  * 现在 chapter_title 已从 TOC 补齐，是确定的字符串，故要求原样照抄：既消除歧义，又把
  * 真实章名文本（用户实际会搜的词，如 "Hormones"）确定性地写进三路索引。
  * 无章题时（PDF/文章无结构、EPUB 无 TOC）退回原来的宽松措辞，不强行编造章节标签。
+ *
+ * C4：开头的「输出应该以什么开头」这条约束不再写书名——书名在同一本书内对每个 chunk
+ * 恒定重复，检索侧没有区分度，纯粹是稀释章题/位置信息的底噪。system 消息本身的
+ * 「以下是《书名》章节…」抬头仍保留书名（这是喂给模型的背景信息，不是要求模型复述的
+ * 输出内容），只有 opening 约束（进 context_text、进三路索引的那部分）去掉书名。
+ *
+ * C3：language 跟 books.language 走——中文书维持原措辞，英文书整段改用英文（任务说明 +
+ * 输出要求），避免"中文注释桥"成为跨语检索的隐性依赖（见文件头注释）。
  */
-function buildChapterSystemMessage(bookTitle: string, chapterTitle: string | null, chapterFullText: string): string {
+function buildChapterSystemMessage(
+  bookTitle: string,
+  chapterTitle: string | null,
+  chapterFullText: string,
+  language: ContentLanguage,
+): string {
   let text = chapterFullText;
   if (text.length > CHAPTER_TEXT_MAX_CHARS) {
     text = `${text.slice(0, CHAPTER_TEXT_MAX_CHARS)}（章节过长已截断）`;
   }
+
+  if (language === 'en') {
+    const titleForDisplay = chapterTitle || 'Untitled chapter';
+    const task = `Your task: the user will give you a passage from the chapter above. In 50-100 English words, describe where this passage falls in the chapter and what it discusses, and resolve key references within the passage (e.g. what "he" or "this approach" refers to).`;
+    const opening = chapterTitle
+      ? `The response must begin exactly with: This passage is from "${chapterTitle}", \nThe chapter title must be copied verbatim - do not rewrite it (e.g. as "Chapter 5"), and do not translate, abbreviate, or omit it.\nFollow with a description of its position and content.`
+      : `Begin with "This passage..." to locate it.`;
+    return `Below is the full text of the chapter "${titleForDisplay}" from "${bookTitle}":\n\n${text}\n\n${task}\n\n${opening}\nRespond in English. Output only the description text, with no prefix or suffix.`;
+  }
+
   const titleForDisplay = chapterTitle || '未命名章节';
   const task = `你的任务：用户会给出上述章节中的一个片段，请用 50-100 字说明该片段在本章中的位置与讨论内容，并消解片段内的关键指代（如"他""这个方案"具体指什么）。`;
   const opening = chapterTitle
-    ? `开头必须逐字写成：本段出自《${bookTitle}》「${chapterTitle}」，\n章节名原样照抄，不得改写成「第五章」「第5章」「Chapter 5」等任何其他形式，不得翻译、缩写或省略。\n其后接位置与内容说明。`
-    : `开头以「本段出自《${bookTitle}》…」定位。`;
+    ? `开头必须逐字写成：本段出自「${chapterTitle}」，\n章节名原样照抄，不得改写成「第五章」「第5章」「Chapter 5」等任何其他形式，不得翻译、缩写或省略。\n其后接位置与内容说明。`
+    : `开头以「本段…」定位。`;
   return `以下是《${bookTitle}》章节「${titleForDisplay}」的全文：\n\n${text}\n\n${task}\n\n${opening}只输出说明文字，不要任何前后缀。`;
 }
 
-/** 生成单条 chunk 的定位上下文；输出为空或异常超长视为失败，返回 null。 */
-async function annotateOneChunk(systemMessage: string, chunkText: string): Promise<string | null> {
+/** 生成单条 chunk 的定位上下文；输出为空或异常超长（阈值按语言分支，见 MAX_CONTEXT_LEN_*）视为失败，返回 null。 */
+async function annotateOneChunk(systemMessage: string, chunkText: string, language: ContentLanguage): Promise<string | null> {
   const { content } = await chatComplete(
     'chunkContext',
     [
@@ -103,7 +143,8 @@ async function annotateOneChunk(systemMessage: string, chunkText: string): Promi
     { maxTokens: 300, temperature: 0.3, thinking: false, timeoutMs: 30000 },
   );
   const trimmed = content.trim();
-  if (!trimmed || trimmed.length > MAX_CONTEXT_LEN) return null;
+  const maxLen = language === 'en' ? MAX_CONTEXT_LEN_EN : MAX_CONTEXT_LEN_ZH;
+  if (!trimmed || trimmed.length > maxLen) return null;
   return trimmed;
 }
 
@@ -118,6 +159,7 @@ function rowToParagraphChunk(r: Record<string, unknown>): ParagraphChunk {
     cfiEnd: (r.cfi_end as string | null) ?? null,
     seq: (r.seq as number) ?? 0,
     contextText: (r.context_text as string | null) ?? null,
+    structGroupId: (r.struct_group_id as string | null) ?? null,
   };
 }
 
@@ -141,6 +183,7 @@ const ZERO_RESULT: ChapterResult = { ok: 0, fail: 0, embedOk: 0, embedFail: 0 };
 async function annotateOneChapter(
   bookId: string,
   bookTitle: string,
+  bookLanguage: ContentLanguage,
   chapterChunkId: string,
   chunksToAnnotate: PendingChunkRow[],
   embedKey: string,
@@ -168,7 +211,7 @@ async function annotateOneChapter(
       [chapterChunkId],
     );
     const chapterFullText = allChunkRows.map((r) => r.text).join('\n\n');
-    systemMessage = buildChapterSystemMessage(bookTitle, chapterTitle, chapterFullText);
+    systemMessage = buildChapterSystemMessage(bookTitle, chapterTitle, chapterFullText, bookLanguage);
   } catch (e) {
     console.warn(`[annotate] 章 ${chapterChunkId} 准备阶段读库失败，本轮跳过（下次重试）:`, e);
     return ZERO_RESULT;
@@ -180,7 +223,7 @@ async function annotateOneChapter(
   for (const chunk of chunksToAnnotate) {
     if (abortedBooks.has(bookId)) return ZERO_RESULT; // 另一章已触发无 key 中止，放弃、不写库
     try {
-      const contextText = await annotateOneChunk(systemMessage, chunk.text);
+      const contextText = await annotateOneChunk(systemMessage, chunk.text, bookLanguage);
       if (contextText === null) {
         chapterFail++;
         continue;
@@ -265,8 +308,15 @@ export async function annotateBookChunks(bookId: string): Promise<{ ok: number; 
       seq: r.seq as number,
     }));
 
-    const bookRows = await db.select<Array<{ title: string }>>(`SELECT title FROM books WHERE id = $1`, [bookId]);
+    const bookRows = await db.select<Array<{ title: string; language: string | null }>>(
+      `SELECT title, language FROM books WHERE id = $1`,
+      [bookId],
+    );
     const bookTitle = bookRows[0]?.title ?? '未命名书籍';
+    // C3：books.language 只区分中/英（BEV-380 正文回填口径，见 utils/languageDetect）。
+    // NULL/未知一律按中文处理——沿用改动前的默认行为，避免存量库里尚未跑过语言检测的
+    // 书突然被当成英文书套用英文模板。
+    const bookLanguage: ContentLanguage = bookRows[0]?.language === 'en' ? 'en' : 'zh';
 
     // 按 chapter_chunk_id 分组（查询已按该列排序，Map 保留分组内插入顺序即可）
     const groups = new Map<string, PendingChunkRow[]>();
@@ -292,7 +342,7 @@ export async function annotateBookChunks(bookId: string): Promise<{ ok: number; 
     const settled = await Promise.allSettled(
       entries.map(([chapterChunkId, chunks]) =>
         annotateLimiter(() =>
-          annotateOneChapter(bookId, bookTitle, chapterChunkId, chunks, embedKey),
+          annotateOneChapter(bookId, bookTitle, bookLanguage, chapterChunkId, chunks, embedKey),
         ),
       ),
     );

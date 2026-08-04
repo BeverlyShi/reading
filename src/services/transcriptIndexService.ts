@@ -79,6 +79,7 @@ export function buildTranscriptChunks(
         cfiEnd: `${TIME_CFI_PREFIX}${s.endMs}`,
         seq,
         contextText: null, // 转写正文尚未注释；转写流程当前不挂上下文注释（BEV-377 第三步门控）
+        structGroupId: null, // 转写文本无结构组概念（C1 只覆盖 EPUB/PDF/Article 分块）
       };
       paragraphChunks.push(chunk);
       cur = { key, chunk, parts: [], chars: 0, n: 0 };

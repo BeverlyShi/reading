@@ -1,5 +1,6 @@
 /**
- * research/tools/deliveryContext.ts — 检索交付层增强（BEV-368 方案 D，BEV-380 同轮去重）
+ * research/tools/deliveryContext.ts — 检索交付层增强（BEV-368 方案 D，BEV-380 同轮去重，
+ * C1 结构组扩展，C2 跨命中去重 + 全局预算）
  *
  * 背景：search_books 的 tool_result 里每个候选只有 chunk 级 snippet。短文章类问题
  * （如「把分散原因串成完整论证链」）材料粒度不足，长书候选缺少上下文。本模块只在
@@ -10,11 +11,25 @@
  *   每本书至多附一次全文——同轮第二次及以后命中同一短书的调用改渲染短桩，指向已经携带
  *   全文的候选别名（BEV-380：真实 trace 里同一短书在同轮两个调用各自附一次全文，模型
  *   可见文本里出现重复拷贝）。全文从 content_raw 取而非 chunk 拼接——即使存量 chunk
- *   尚未重建（BEV-368 分句吞小数事故），模型看到的也是完好原文。
+ *   尚未重建（BEV-368 分句吞小数事故），模型看到的也是完好原文。C2 的去重/预算不动这条
+ *   分支——短书全文本就整书唯一，且逻辑已经很完备。
  * - 长书（含 content_raw 缺失/为空的书——EPUB 目前不落 content_raw，见 bookService.ts
- *   头注释，故保守按长书处理，不静默放弃增强）：每个候选附邻接 chunk（同 chapter_chunk
- *   内的前一个/后一个 paragraph_chunk），单候选上下文总量截断在 ADJACENT_CONTEXT_MAX_CHARS。
- *   长书分支不做跨调用去重——这条冗余不在 BEV-380 范围内。
+ *   头注释，故保守按长书处理，不静默放弃增强）：每个候选附邻接 chunk。
+ *   - C1 结构感知切块：命中 chunk 带 struct_group_id（列表/表格/引用/代码块被切成多块
+ *     的"家族章"）时，取同 chapter_chunk_id + 同 struct_group_id 的全部兄弟块（排除自身，
+ *     按 seq 升序）而不是机械的前后各一段——组扩展的目的是把被切碎的结构整体拼回去，
+ *     截断上限用更宽松的 STRUCT_GROUP_CONTEXT_MAX_CHARS。
+ *   - 无 struct_group_id（旧数据 / 未被结构切分）：维持老行为，取前一个/后一个
+ *     paragraph_chunk，截断在 ADJACENT_CONTEXT_MAX_CHARS。
+ *   - **C2 跨命中去重**：`TurnDeliveryState.deliveredChunkIds` 记录本次调用内已经交付过
+ *     文本的 chunk id（含每个候选自身的命中 chunk——它已经通过候选 snippet 展示过一次，
+ *     若后面某个候选把它当邻接/结构组兄弟块取出会是重复内容）。邻接/组查询结果按此过滤，
+ *     命中过的直接跳过，不重复拼进上下文——同一本书相邻两个命中共享的中间块只出现一次。
+ *   - **C2 全局预算**：`TOTAL_DELIVERY_BUDGET_CHARS` 是单次 buildBookDeliveryContext 调用
+ *     产出总量的软上限，按 `results`（检索排名）顺序累计；一旦累计达到/超过预算，后续候选
+ *     不再追加邻接/结构组区块（短书全文分支不受此预算门限制，优先级更高）。单候选截断上限
+ *     （ADJACENT_CONTEXT_MAX_CHARS / STRUCT_GROUP_CONTEXT_MAX_CHARS）依旧保留，作为预算之外
+ *     的单项闸门。
  *
  * 去重决策在执行时（toolExecutor.ts 调用本模块时）做出并固化进落库的 SearchToolResult.
  * contextText——渲染函数（loopMessages.ts renderSearchToolResult）保持纯函数，只原样输出
@@ -37,8 +52,16 @@ export const SHORT_BOOK_CHAR_THRESHOLD = 6000;
 /** 短书全文区块的截断上限（与短书阈值一致：定义即是「短」，不需要再截更短） */
 export const FULL_TEXT_BLOCK_MAX_CHARS = 6000;
 
-/** 长书单候选邻接上下文的截断上限 */
+/** 长书单候选邻接上下文的截断上限（无 struct_group_id 时的老行为） */
 export const ADJACENT_CONTEXT_MAX_CHARS = 2000;
+
+/** C1：结构组扩展上下文的截断上限——组扩展的目的是完整性，2000 装不下一个被切成两块的
+ *  清单；但仍要封顶，C2 的跨候选预算问题不在本期放大太多 */
+export const STRUCT_GROUP_CONTEXT_MAX_CHARS = 4000;
+
+/** C2：单次 buildBookDeliveryContext 调用产出总量的软上限——按检索排名顺序累计，
+ *  超出后不再追加邻接/结构组区块（短书全文分支优先级更高，不受此限）。 */
+export const TOTAL_DELIVERY_BUDGET_CHARS = 8000;
 
 interface BookMeta {
   isShort: boolean;
@@ -46,19 +69,23 @@ interface BookMeta {
 }
 
 /**
- * 整轮共享的去重状态（BEV-380）：跨 executeSearchTurn 内多个 search_books 调用传递同一个
- * 实例。bookMetaCache 避免重复调用同一本书只查一次 content_raw；deliveredAliasesByBook 记录
- * 每本短书本轮已经通过哪些候选别名交付过全文——后到的调用据此判定「该不该再附一次全文」，
- * 并把已知别名塞进短桩提示里，让模型知道去哪找。
+ * 整轮共享的去重状态（BEV-380 短书全文 + C2 长书邻接/结构组）：跨 executeSearchTurn 内多个
+ * search_books 调用传递同一个实例。
+ * - bookMetaCache 避免重复调用同一本书只查一次 content_raw；
+ * - deliveredAliasesByBook 记录每本短书本轮已经通过哪些候选别名交付过全文——后到的调用据此
+ *   判定「该不该再附一次全文」，并把已知别名塞进短桩提示里，让模型知道去哪找；
+ * - deliveredChunkIds（C2）记录本次调用内已经交付过文本的 paragraph_chunk id（含每个候选
+ *   自身的命中 chunk），邻接/结构组查询据此过滤，避免相邻两个候选共享的中间块被重复拼入。
  */
 export interface TurnDeliveryState {
   bookMetaCache: Map<string, BookMeta>;
   deliveredAliasesByBook: Map<string, string[]>;
+  deliveredChunkIds: Set<string>;
 }
 
 /** 每次 executeSearchTurn 开始时调用一次，产出全新的整轮去重状态 */
 export function createTurnDeliveryState(): TurnDeliveryState {
-  return { bookMetaCache: new Map(), deliveredAliasesByBook: new Map() };
+  return { bookMetaCache: new Map(), deliveredAliasesByBook: new Map(), deliveredChunkIds: new Set() };
 }
 
 /** bookId → { isShort, plainText }，同一轮内重复命中同一本书只查一次 content_raw */
@@ -75,22 +102,47 @@ async function loadBookMeta(bookId: string, cache: Map<string, BookMeta>): Promi
   return meta;
 }
 
-/** 取 chunkId 所属 chapter_chunk 内的前一个/后一个 paragraph_chunk 文本，合并去重后返回 */
-async function loadAdjacentChunkText(chunkId: string): Promise<string> {
-  if (!isTauri()) return '';
+interface AdjacentRow {
+  id: string;
+  text: string;
+}
+
+interface AdjacentRowsResult {
+  rows: AdjacentRow[];
+  /** 该分支适用的单候选截断上限（结构组 4000 / 老邻接 2000），供调用方拼接后截断 */
+  maxChars: number;
+}
+
+/**
+ * 取 chunkId 所属 chapter_chunk 内的上下文候选行（未去重/未截断，交由调用方按
+ * C2 的 deliveredChunkIds 过滤 + 预算裁定后再拼接）：
+ * - 有 struct_group_id（C1）：同 chapter_chunk_id + 同 struct_group_id 的全部兄弟块
+ *   （排除自身，按 seq 升序），单候选截断上限 STRUCT_GROUP_CONTEXT_MAX_CHARS；
+ * - 无（老行为）：前一个/后一个 paragraph_chunk，单候选截断上限 ADJACENT_CONTEXT_MAX_CHARS。
+ */
+async function loadAdjacentRows(chunkId: string): Promise<AdjacentRowsResult> {
+  if (!isTauri()) return { rows: [], maxChars: ADJACENT_CONTEXT_MAX_CHARS };
   const db = await getDb();
-  const selfRows = await db.select<{ chapter_chunk_id: string; seq: number }[]>(
-    'SELECT chapter_chunk_id, seq FROM paragraph_chunks WHERE id = ?',
+  const selfRows = await db.select<{ chapter_chunk_id: string; seq: number; struct_group_id: string | null }[]>(
+    'SELECT chapter_chunk_id, seq, struct_group_id FROM paragraph_chunks WHERE id = ?',
     [chunkId],
   );
-  if (selfRows.length === 0) return '';
-  const { chapter_chunk_id: chapterChunkId, seq } = selfRows[0];
+  if (selfRows.length === 0) return { rows: [], maxChars: ADJACENT_CONTEXT_MAX_CHARS };
+  const { chapter_chunk_id: chapterChunkId, seq, struct_group_id: structGroupId } = selfRows[0];
 
-  const neighborRows = await db.select<{ text: string; seq: number }[]>(
-    'SELECT text, seq FROM paragraph_chunks WHERE chapter_chunk_id = ? AND seq IN (?, ?) ORDER BY seq ASC',
+  if (structGroupId) {
+    const siblingRows = await db.select<AdjacentRow[]>(
+      'SELECT id, text FROM paragraph_chunks WHERE chapter_chunk_id = ? AND struct_group_id = ? AND id != ? ORDER BY seq ASC',
+      [chapterChunkId, structGroupId, chunkId],
+    );
+    return { rows: siblingRows, maxChars: STRUCT_GROUP_CONTEXT_MAX_CHARS };
+  }
+
+  const neighborRows = await db.select<(AdjacentRow & { seq: number })[]>(
+    'SELECT id, text, seq FROM paragraph_chunks WHERE chapter_chunk_id = ? AND seq IN (?, ?) ORDER BY seq ASC',
     [chapterChunkId, seq - 1, seq + 1],
   );
-  return neighborRows.map((r) => r.text).join('\n');
+  return { rows: neighborRows, maxChars: ADJACENT_CONTEXT_MAX_CHARS };
 }
 
 /**
@@ -101,8 +153,9 @@ async function loadAdjacentChunkText(chunkId: string): Promise<string> {
  * @param resultAliases resultRef → 模型可见别名，取自本次调用刚登记/复用出的候选记录
  *   （toolExecutor.ts 在候选登记完成之后才调用本函数，故别名总是齐的）。用于短桩提示
  *   引用「内容已经在哪个别名里」，不参与去重判定本身。
- * @param turnState 整轮共享去重状态（BEV-380），缺省时退化为单次调用内去重（旧行为，
- *   供不关心跨调用场景的调用点/测试直接用）。
+ * @param turnState 整轮共享去重状态（BEV-380 短书 + C2 长书邻接/结构组），缺省时退化为
+ *   单次调用内去重（旧行为，供不关心跨调用场景的调用点/测试直接用）。C2 的产出总量预算
+ *   （TOTAL_DELIVERY_BUDGET_CHARS）与 turnState 无关，每次调用独立重新计数。
  */
 export async function buildBookDeliveryContext(
   results: NormalizedSearchResult[],
@@ -117,6 +170,9 @@ export async function buildBookDeliveryContext(
   const attachedThisCallBookIds = new Set<string>();
   const stubbedThisCallBookIds = new Set<string>();
   const sections: string[] = [];
+  // C2：单次调用的产出总量预算，按 results（检索排名）顺序累计；只门控邻接/结构组区块，
+  // 短书全文分支优先级更高、不受此限（但仍计入累计量，反映真实产出总量）。
+  let budgetUsed = 0;
 
   for (const result of bookResults) {
     const book = result.book!;
@@ -139,27 +195,45 @@ export async function buildBookDeliveryContext(
         if (stubbedThisCallBookIds.has(bookId)) continue;
         stubbedThisCallBookIds.add(bookId);
         const aliasSegment = deliveredAliases.length > 0 ? ` ${deliveredAliases.join('/')}` : '';
-        sections.push(
-          `【《${book.bookTitle}》内容已于本轮${aliasSegment}全量返回，本次调用无新增内容】`,
-        );
+        const stub = `【《${book.bookTitle}》内容已于本轮${aliasSegment}全量返回，本次调用无新增内容】`;
+        sections.push(stub);
+        budgetUsed += stub.length;
         continue;
       }
 
       attachedThisCallBookIds.add(bookId);
       turnState.deliveredAliasesByBook.set(bookId, alias ? [alias] : []);
       const fullText = meta.plainText.slice(0, FULL_TEXT_BLOCK_MAX_CHARS);
-      sections.push(
-        `【以下为《${book.bookTitle}》全文，供组织答案时理解上下文】\n${fullText}`,
-      );
+      const fullSection = `【以下为《${book.bookTitle}》全文，供组织答案时理解上下文】\n${fullText}`;
+      sections.push(fullSection);
+      budgetUsed += fullSection.length;
       continue;
     }
 
-    // 长书（或 content_raw 缺失）：按候选附邻接 chunk。不做跨调用去重——不在本次范围内。
-    const adjacent = await loadAdjacentChunkText(book.chunkId);
+    // 长书（或 content_raw 缺失）：按候选附邻接/结构组上下文（C1）。
+    // C2：命中块自身也算"已交付"（它已经通过候选 snippet 展示过），避免后续候选把它当
+    // 新邻接内容重复取出；这一步与预算门无关，无论本候选是否还有余量都要登记。
+    turnState.deliveredChunkIds.add(book.chunkId);
+
+    // C2 全局预算：累计产出达到/超过上限后，后续候选不再追加邻接/结构组区块
+    // （短书全文分支不受此限，见上）。
+    if (budgetUsed >= TOTAL_DELIVERY_BUDGET_CHARS) continue;
+
+    const { rows, maxChars } = await loadAdjacentRows(book.chunkId);
+    if (rows.length === 0) continue;
+
+    // C2 跨命中去重：过滤掉本轮已经交付过的 chunk（含被其他候选取过的邻接/结构组兄弟块，
+    // 或恰好是别的候选自身命中块），全部被过滤掉时该候选不产出区块。
+    const freshRows = rows.filter((r) => !turnState.deliveredChunkIds.has(r.id));
+    if (freshRows.length === 0) continue;
+    freshRows.forEach((r) => turnState.deliveredChunkIds.add(r.id));
+
+    const adjacent = freshRows.map((r) => r.text).join('\n').slice(0, maxChars);
     if (!adjacent) continue;
-    const truncated = adjacent.slice(0, ADJACENT_CONTEXT_MAX_CHARS);
     const location = book.chapterTitle ? `《${book.bookTitle}》· ${book.chapterTitle}` : `《${book.bookTitle}》`;
-    sections.push(`【邻接上下文 · ${location}】\n${truncated}`);
+    const adjacentSection = `【邻接上下文 · ${location}】\n${adjacent}`;
+    sections.push(adjacentSection);
+    budgetUsed += adjacentSection.length;
   }
 
   return sections.length > 0 ? sections.join('\n\n') : undefined;
