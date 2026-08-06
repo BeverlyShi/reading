@@ -495,6 +495,71 @@ async function loadConversations() {
   }
 }
 
+/**
+ * 跑批 run 也按「一次 run = 一个对话、一题 = 一轮」映射进对话列表。
+ * 跑批默认 isolation.userSessionWrites=false，不落 agent_conversations/agent_tasks，
+ * 所以 sqlite 那条路查不到它——但 trace 是照落的（带 runId/questionId），
+ * 于是这里直接从 run 报告构造条目，让「对话」页签成为两类 trace 的统一入口。
+ *
+ * 每轮的 traceQuery 决定前端拿 trace 时走哪个口径：跑批走 {runId, question}，
+ * 日常对话走 {taskId}。时间戳：run 报告只有整场的 startedAt 和每题 elapsedMs，
+ * 题目是顺序跑的，所以逐题累加得到估算起点，estimatedAt 标记它不是落盘实测值。
+ */
+async function loadEvalConversations() {
+  const names = (await readdir(EVALS_DIR).catch(() => []))
+    .filter(name => RUN_FILE_RE.test(name));
+  const conversations = [];
+  for (const name of names) {
+    const full = await readJsonFile(join(EVALS_DIR, name));
+    const runId = full?.meta?.runId;
+    if (!runId) continue; // 半写/损坏/无 runId 的报告跳过，跟 listRuns 一个态度
+    const startedMs = Date.parse(full.meta.startedAt ?? '');
+    let cursor = Number.isNaN(startedMs) ? null : startedMs;
+    const tasks = (full.results ?? []).map(r => {
+      const at = cursor;
+      if (cursor != null && Number.isFinite(r.elapsedMs)) cursor += r.elapsedMs;
+      return {
+        taskId: `${runId}:${r.id}`, // 仅用于前端选中态，不是落盘的 task_id
+        runId,
+        questionId: r.id,
+        userMessage: r.question ?? '',
+        createdAt: at == null ? null : new Date(at).toISOString(),
+        estimatedAt: true,
+        status: r.status ?? null,
+        traceQuery: { runId, question: r.id },
+      };
+    });
+    conversations.push({
+      conversationId: `eval:${name}`,
+      scopeKind: 'eval',
+      source: 'eval',
+      title: `跑批 · ${full.meta.topicName ?? '未命名主题'}`,
+      subtitle: [full.meta.agentVersion, (full.meta.codeVersion ?? '').slice(0, 8)].filter(Boolean).join(' · '),
+      taskCount: tasks.length,
+      lastAt: full.meta.finishedAt ?? full.meta.startedAt ?? null,
+      tasks,
+    });
+  }
+  return conversations;
+}
+
+/**
+ * 对话列表 = 日常对话（sqlite）+ 跑批（run 报告），按最后活动时间倒序合并。
+ * 两条来源各自独立降级：sqlite 挂了不影响跑批条目照常列出，反之亦然。
+ */
+async function loadAllConversations() {
+  const [daily, evals] = await Promise.all([
+    loadConversations(),
+    loadEvalConversations().catch(() => []),
+  ]);
+  const conversations = [
+    ...daily.conversations.map(c => ({ ...c, source: c.source ?? 'daily' })),
+    ...evals,
+  ];
+  conversations.sort((a, b) => String(b.lastAt ?? '').localeCompare(String(a.lastAt ?? '')));
+  return daily.error ? { conversations, error: daily.error } : { conversations };
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   try {
@@ -684,7 +749,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (url.pathname === '/api/conversations') {
-      sendJson(res, 200, await loadConversations());
+      sendJson(res, 200, await loadAllConversations());
       return;
     }
     if (url.pathname === '/api/trace') {
