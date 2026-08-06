@@ -33,10 +33,10 @@ const CONSUMED_TOP_LEVEL_FIELDS: Record<string, string[]> = {
   request_clarification: ['question', 'candidateRefs'],
   report_restricted: [],
   begin_research: ['evidenceGoal', 'complexity', 'resolvedQuestion', 'resolvedScope', 'sourceConstraint', 'answerRequirements'],
-  search_books: ['query', 'targetRefs', 'queryLanguage', 'gapId'],
-  search_web: ['query', 'freshness', 'topic', 'queryLanguage', 'gapId'],
+  search_books: ['query', 'targetRefs', 'queryLanguage', 'gapId', 'assessment'],
+  search_web: ['query', 'freshness', 'topic', 'queryLanguage', 'gapId', 'assessment'],
   read_page: ['alias'],
-  submit_answer: ['coverage', 'answerDraft', 'limitations', 'citationQuotes'],
+  submit_answer: ['coverage', 'answerDraft', 'limitations', 'citationQuotes', 'assessment'],
 };
 
 function requiredFieldsHaveSchemas(value: unknown): boolean {
@@ -123,6 +123,24 @@ describe('search_books query 参数描述 · 自然语义 query 契约（P0-2）
       expect(tool.function.parameters.properties).toHaveProperty('gapId');
       expect(tool.function.parameters.required ?? []).not.toContain('queryLanguage');
       expect(tool.function.parameters.required ?? []).not.toContain('gapId');
+    }
+  });
+});
+
+describe('search_books/search_web/submit_answer · Evidence Assessment 参数（P0-3）', () => {
+  it('三个工具均新增可选 assessment 参数，结构含 answerDimensions/verdict', () => {
+    const tools = [...FIRST_TURN_TOOLS, ...researchPhaseTools('none')] as ToolSchema[];
+    for (const name of ['search_books', 'search_web', 'submit_answer']) {
+      const tool = tools.find(t => t.function.name === name)!;
+      const assessment = tool.function.parameters.properties.assessment as {
+        properties: Record<string, unknown>;
+        required: string[];
+      };
+      expect(assessment).toBeDefined();
+      expect(assessment.properties).toHaveProperty('answerDimensions');
+      expect(assessment.properties).toHaveProperty('verdict');
+      expect(assessment.required).toEqual(['answerDimensions', 'verdict']);
+      expect(tool.function.parameters.required ?? []).not.toContain('assessment');
     }
   });
 });

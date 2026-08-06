@@ -117,13 +117,61 @@ const SUBMIT_ANSWER_DESCRIPTION = [
   '不得与其他工具同轮调用；若同轮出现其他调用，其余调用一律被丢弃。',
 ].join('');
 
-// P0-2：可观测的意图信息——本轮只透传/落 trace，不参与任何门禁判定或去重逻辑（gapId 关联
-// 校验是后续 P1-1 的范围）。queryLanguage 供人工核对/后续分析用，机械语言一致性校验
+// P0-2：可观测的意图信息——queryLanguage 供人工核对/后续分析用，机械语言一致性校验
 // （research/tools/toolGate.ts 第 5 道闸）只看 query 内容本身的 script，不依赖这个字段。
 const QUERY_LANGUAGE_PARAM_DESCRIPTION =
   '本条 query 使用的语言（ISO 639-1，如 "en"/"zh"），可选，仅供追踪与人工核对。';
-const GAP_ID_PARAM_DESCRIPTION =
-  '本次检索对应的证据缺口标识（自由字符串，可选），仅供追踪，当前不做去重或合法性校验。';
+
+// P0-3（BEV-368 §8.3）：Evidence Assessment 的规则写进这里与静态 system prompt
+// （research/researcherPrompt.ts），不逐轮动态注入——协议载体只能是工具参数本身。
+const EVIDENCE_ASSESSMENT_PARAM_DESCRIPTION = [
+  '结构化自评（可选，但选择继续检索前必须给出，且必须是本次调用能推导出充分性判断所依据的',
+  '完整状态——覆盖式提交，不是相对上一轮的增量 diff）：answerDimensions 是回答用户原问题',
+  '所需的证据维度列表，每项含 id（跨轮稳定，供 openGapId 引用）/label/',
+  'necessity=required|optional/status=supported|missing/supportingAliases（已支持该维度的',
+  'src_N 列表）。首次给出材料后据"回答问题需要什么、材料已覆盖什么"建立这份清单，不要把',
+  '材料里偶然出现的内容都升级为 required；此后各轮维度集合本身保持稳定，只更新 status，',
+  '新增/删除/降级 required 维度前必须确认原拆解确有错误。verdict 是整体充分性判断：',
+  'sufficient_complete=必需主张均有证据；sufficient_partial=可给出有用回答但存在真实边界；',
+  'insufficient=仍有不可缺少且未被支持的主张。',
+].join('');
+
+const GAP_ID_PARAM_DESCRIPTION = [
+  '本次检索针对的证据缺口，必须等于本次 assessment.answerDimensions 中某个',
+  'necessity=required 且 status=missing 的维度 id，否则本次调用会被拒绝。全部 required 维度',
+  '均已 supported 时不要再发起检索，应直接调用 submit_answer。',
+].join('');
+
+const EVIDENCE_ASSESSMENT_SCHEMA: object = {
+  type: 'object',
+  description: EVIDENCE_ASSESSMENT_PARAM_DESCRIPTION,
+  properties: {
+    answerDimensions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: '维度标识，跨轮保持稳定，供 gapId 引用' },
+          label: { type: 'string', description: '维度的人类可读说明' },
+          necessity: { type: 'string', enum: ['required', 'optional'] },
+          status: { type: 'string', enum: ['supported', 'missing'] },
+          supportingAliases: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '已支持该维度的 src_N 别名列表（可为空数组）',
+          },
+        },
+        required: ['id', 'label', 'necessity', 'status', 'supportingAliases'],
+      },
+    },
+    verdict: {
+      type: 'string',
+      enum: ['sufficient_complete', 'sufficient_partial', 'insufficient'],
+      description: '整体充分性判断',
+    },
+  },
+  required: ['answerDimensions', 'verdict'],
+};
 
 const SEARCH_BOOKS_TOOL: object = {
   type: 'function',
@@ -141,6 +189,7 @@ const SEARCH_BOOKS_TOOL: object = {
         },
         queryLanguage: { type: 'string', description: QUERY_LANGUAGE_PARAM_DESCRIPTION },
         gapId: { type: 'string', description: GAP_ID_PARAM_DESCRIPTION },
+        assessment: EVIDENCE_ASSESSMENT_SCHEMA,
       },
       required: ['query'],
     },
@@ -168,6 +217,7 @@ const SEARCH_WEB_TOOL: object = {
         },
         queryLanguage: { type: 'string', description: QUERY_LANGUAGE_PARAM_DESCRIPTION },
         gapId: { type: 'string', description: GAP_ID_PARAM_DESCRIPTION },
+        assessment: EVIDENCE_ASSESSMENT_SCHEMA,
       },
       required: ['query'],
     },
@@ -228,6 +278,10 @@ const SUBMIT_ANSWER_TOOL: object = {
             },
             required: ['alias', 'quote'],
           },
+        },
+        assessment: {
+          ...EVIDENCE_ASSESSMENT_SCHEMA,
+          description: '最终 Evidence Assessment（结构同 search_books/search_web）：verdict 反映提交这份答案时的整体充分性判断，应与 coverage 取值逻辑一致（sufficient_complete 对应 complete；sufficient_partial/insufficient 对应 partial）。',
         },
       },
       required: ['coverage', 'answerDraft', 'citationQuotes'],
