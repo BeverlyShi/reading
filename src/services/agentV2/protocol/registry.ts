@@ -48,7 +48,16 @@ export type ClosureReason =
   | 'no_progress'
   | 'elapsed_time'
   /** 只在 P0-3 Evidence Assessment 落地后才会真正写入，本任务不落这条路径 */
-  | 'semantic_sufficient';
+  | 'semantic_sufficient'
+  /**
+   * 检索闭环收口（BEV-386「动作空间坍缩」）：book_only + scope 全部为书内目标 + 范围内
+   * 来源已全部读完（research/tools/toolGate.ts allSourcesExhausted）——继续检索必然只换来
+   * source_exhausted 拒绝，代码判定动作空间已坍缩到只剩 submit_answer，不再问模型该不该
+   * 继续搜。既可能由 research/loopDriver.ts mainLoop 的坍缩检测触发（dimension 即此字面量），
+   * 也可能是 turn 0 seed 轮全部命中直读（NormalizedSearchResult.directRead）后 mainLoop
+   * 第一次迭代就撞上——两者共用同一判定函数，不是两条独立路径。
+   */
+  | 'sources_exhausted';
 
 /** researcher=模型正常 submit_answer；system_fallback=系统代提交（loopDriver.ts systemForcedSubmit） */
 export type SubmissionOrigin = 'researcher' | 'system_fallback';
@@ -65,6 +74,7 @@ export function closureReasonForGuardDimension(dimension: string): ClosureReason
     case 'max_turns': return 'turn_limit';
     case 'max_elapsed_ms': return 'elapsed_time';
     case 'no_progress': return 'no_progress';
+    case 'sources_exhausted': return 'sources_exhausted';
     default: return undefined;
   }
 }
@@ -287,6 +297,32 @@ export type RejectionCode =
   | 'duplicate_evidence_gap';
 
 /**
+ * 终结性拒绝码（BEV-386「动作空间坍缩」）：该动作类的任何变体在当前状态下都不可能成功——
+ * 换个问法、换个 query、甚至换个别名都改变不了拒绝结果，继续花一次模型调用去"试试看"没有
+ * 意义。只收录三个：source_exhausted（范围内来源已完整读取，重复搜索恒得同一拒绝）、
+ * not_readable（书内片段/已经读页产出的别名恒不可读，见 research/tools/readPage.ts）、
+ * all_required_supported（Evidence Assessment 显示全部 required 维度已 supported，继续检索
+ * 恒被拒）。其余拒绝码一律视为可修复——拒绝 + 反馈，模型据反馈调整参数/范围/工具后重试有
+ * 意义（如 duplicate_query 换角度、query_language_mismatch 换语言、gap_not_open 补 gapId、
+ * duplicate_evidence_gap 换范围或工具、invalid_assessment_alias 引用真实别名等）。新增拒绝码
+ * 默认落在"可修复"一侧（不在这个集合里），宁漏勿误。
+ *
+ * 只是标注拒绝码本身的性质，不直接驱动收口判定——真正的动作空间坍缩检测（research/
+ * loopDriver.ts mainLoop）只覆盖可完全确定的保守情形（book_only + scope 全部为书内目标 +
+ * 来源全耗尽），走 research/tools/toolGate.ts allSourcesExhausted，不从这份分类表反推。
+ */
+export const TERMINAL_REJECTION_CODES: ReadonlySet<RejectionCode> = new Set<RejectionCode>([
+  'source_exhausted',
+  'not_readable',
+  'all_required_supported',
+]);
+
+/** 拒绝码是否终结性——见 TERMINAL_REJECTION_CODES 头注释 */
+export function isTerminalRejection(code: RejectionCode): boolean {
+  return TERMINAL_REJECTION_CODES.has(code);
+}
+
+/**
  * search_books / search_web 单次调用的模型可见结果。模型可见面只有 alias/snippet/
  * citable/source/locatorHint/origin/budgetRemaining——candidateRef、actionId、resultId、
  * chunkId、CFI 一律不出现在这里，那些字段只存在于登记簿（SearchCandidateRecord.sourceFacts）。
@@ -325,6 +361,20 @@ export interface SearchToolResult {
   notice?: string;
   /** 本次调用实际触及的每个来源，各自独立，不代表全局研究是否完成。 */
   sourceCoverage?: import('./researchProcess').SourceCoverageState[];
+  /**
+   * BEV-386 层 2：范围内全部书内来源已耗尽（research/tools/toolGate.ts allSourcesExhausted，
+   * 与坍缩检测同源）——会话级事实，一轮内全部结果共享同一个值，与 budgetRemaining 一起
+   * 决定 loopMessages.ts 渲染的 searchAvailability，避免"拒绝说来源已耗尽、可用性却仍报
+   * available"的自相矛盾。缺省/false 时按预算余量单独判定，行为与改动前一致。
+   */
+  sourcesExhausted?: boolean;
+  /**
+   * BEV-386 层 2：book_only 会话里 search_web 恒被 source_forbidden 挡死，本会话不可能再
+   * 产生任何 web 候选，read_page 因而永久不可用——判定只看 sourceConstraint.mode，零成本，
+   * 不需要扫描候选。非 book_only 会话即便当前只有书内候选，后续检索仍可能拿到 web 候选，
+   * 不在此处判定（成本更高，见 research/loopDriver.ts mainLoop 头注释「边界」）。
+   */
+  pageReadPermanentlyUnavailable?: boolean;
 }
 
 // ── Researcher Loop 驱动器（BEV-372）───────────────────────────────────────

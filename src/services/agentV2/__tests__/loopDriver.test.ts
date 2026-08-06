@@ -101,6 +101,8 @@ function investigateDecision(opts: {
   complexity?: 'single_point' | 'multi_part';
   /** P0-4b：多目标 coverage bootstrap 场景需要 >1 个书籍/章节目标，缺省仍是单本《活着》 */
   targets?: Array<{ type: 'named_book' | 'chapter'; ref: string; label: string }>;
+  /** BEV-386：坍缩检测/层 3 场景需要 book_only，缺省仍是既有用例依赖的 'none' */
+  sourceConstraint?: { mode: 'none' | 'book_only' | 'web_required' | 'no_retrieval' };
 } = {}): Extract<ProbeDecision, { kind: 'investigate' }> {
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -111,7 +113,7 @@ function investigateDecision(opts: {
       confidence: 'high',
       targets: opts.targets ?? [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
     },
-    sourceConstraint: { mode: 'none' },
+    sourceConstraint: opts.sourceConstraint ?? { mode: 'none' },
     evidenceGoal: opts.evidenceGoal ?? 'relevance',
     ...(opts.complexity ? { complexity: opts.complexity } : {}),
     ...(opts.initialSearchCalls ? { initialSearchCalls: opts.initialSearchCalls } : {}),
@@ -136,6 +138,16 @@ function bookHit(id: string, overrides: Partial<NormalizedBookResult> = {}): Nor
     snippet: `snippet-${id}`,
     citable: Boolean(book.cfiStart),
     book,
+  };
+}
+
+/** BEV-386：短文档直读命中——sourceCoverage.coverage='complete' 是 completedSourceRefs 的判据 */
+function directReadBookHit(id: string, overrides: Partial<NormalizedBookResult> = {}): NormalizedSearchResult {
+  const hit = bookHit(id, overrides);
+  return {
+    ...hit,
+    directRead: true,
+    sourceCoverage: { sourceRef: hit.book?.bookRef ?? 'book:b1', coverage: 'complete', reason: 'full_text_loaded' },
   };
 }
 
@@ -199,6 +211,7 @@ async function setup(opts: SetupOptions = {}) {
       candidatesByAction: registryStore.candidatesByAction,
       seenEffectiveFingerprints: registryStore.seenEffectiveFingerprints,
       deriveBudgetState: registryStore.deriveBudgetState,
+      completedSourceRefs: registryStore.completedSourceRefs,
       candidateByAlias: registryStore.candidateByAlias,
       completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
     },
@@ -1138,6 +1151,159 @@ describe('assembleMessages · 前缀稳定性', () => {
   });
 });
 
+// ── 11. BEV-386：动作空间坍缩 + turn 0 直读收口 ────────────────────────────
+
+describe('run · 动作空间坍缩（层 1 + 层 3 共用同一次检测）', () => {
+  it('book_only 单书全文直读：首个模型轮就已经是 submit-only 收口轮，closureReason=sources_exhausted 落库', async () => {
+    const { deps, capturedCalls, callCount } = await setup({
+      scripts: [{
+        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '核心论点 [[cite:src_1]]' } }],
+      }],
+      bookResultsByQuery: { q1: [directReadBookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        sourceConstraint: { mode: 'book_only' },
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    // 第一次真正的模型调用（turn 0 seed 轮之后）就已经收窄到只剩 submit_answer——
+    // 不需要先经历一轮全拒才收口，这就是层 3「turn 0 全 directRead → 首个模型轮即
+    // submit-only」的观测口径：由层 1 的坍缩检测在 mainLoop 第一次迭代天然覆盖。
+    const names = (capturedCalls[0].tools as Array<{ function: { name: string } }>).map(t => t.function.name);
+    expect(names).toEqual(['submit_answer']);
+    expect(capturedCalls[0].toolChoice).toEqual({ type: 'function', function: { name: 'submit_answer' } });
+    expect(callCount()).toBe(1);
+
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.closureReason).toBe('sources_exhausted');
+    expect(session?.terminationReason).toBe('forced_closure:sources_exhausted');
+  });
+
+  it('sources_exhausted 专属措辞：不再说"预算已耗尽"，改说来源已完整读取', async () => {
+    const { deps, capturedCalls } = await setup({
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x [[cite:src_1]]' } }] }],
+      bookResultsByQuery: { q1: [directReadBookHit('c1')] },
+    });
+    await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        sourceConstraint: { mode: 'book_only' },
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    const description = (capturedCalls[0].tools as Array<{ function: { description: string } }>)[0].function.description;
+    expect(description).toContain('来源已完整读取');
+    expect(description).not.toContain('检索预算已耗尽');
+  });
+
+  it('模型不服从（forced 轮仍发 search_books）→ 不再经历多轮全拒，1 次拒绝后即系统代提交收口', async () => {
+    const { deps, capturedCalls, callCount } = await setup({
+      scripts: [{ toolCalls: [{ id: 'tu-bad-search', name: 'search_books', args: { query: '换个问法再搜一次' } }] }],
+      bookResultsByQuery: { q1: [directReadBookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        sourceConstraint: { mode: 'book_only' },
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    const names = (capturedCalls[0].tools as Array<{ function: { name: string } }>).map(t => t.function.name);
+    expect(names).toEqual(['submit_answer']);
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const rejected = transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-bad-search');
+    expect(rejected).toMatchObject({ errorCode: 'research_closure_only', isError: true });
+    // P0-1 既有升级机制：本轮判定 forced 后收口失败即升级系统代提交，不再多问模型
+    expect(callCount()).toBe(1);
+    expect(outcome.kind).toBe('answer_submitted');
+
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.closureReason).toBe('sources_exhausted');
+  });
+
+  it('多目标部分直读（一书全文一书检索）→ 不触发坍缩，走常规循环', async () => {
+    const resources: ResourceDescriptor[] = [
+      { ref: 'book:b1', label: '《活着》', kind: 'book' as const, availability: 'available' as const },
+      { ref: 'book:b2', label: '《许三观卖血记》', kind: 'book' as const, availability: 'available' as const },
+    ];
+    const { deps, capturedCalls } = await setup({
+      resources,
+      scripts: [{
+        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x [[cite:src_1]]' } }],
+      }],
+      bookResultsByQuery: {
+        q1: [directReadBookHit('c1')],
+        q2: [bookHit('c2', { bookRef: 'book:b2', bookTitle: '《许三观卖血记》' })],
+      },
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        sourceConstraint: { mode: 'book_only' },
+        targets: [
+          { type: 'named_book', ref: 'book:b1', label: '《活着》' },
+          { type: 'named_book', ref: 'book:b2', label: '《许三观卖血记》' },
+        ],
+        initialSearchCalls: [
+          { toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1', targetRefs: ['book:b1'] } },
+          { toolUseId: 'seed-2', tool: 'search_books', input: { query: 'q2', targetRefs: ['book:b2'] } },
+        ],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe('answer_submitted');
+    // 未坍缩：第一次真正的模型调用仍拿到全量研究工具集，toolChoice 仍是 'required'
+    const names = (capturedCalls[0].tools as Array<{ function: { name: string } }>).map(t => t.function.name);
+    expect(names).toContain('search_books');
+    expect(capturedCalls[0].toolChoice).toBe('required');
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.closureReason).toBeUndefined();
+  });
+
+  it('崩溃恢复：resume 补执行落在 sources_exhausted 强制收口轮 → pending 调用被拒，不真正执行', async () => {
+    const { deps, callCount, searchBooksCalls } = await setup({
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'partial', answerDraft: 'x', limitations: ['缺A'] } }] }],
+      bookResultsByQuery: { q2: [bookHit('c2')] },
+    });
+    await seedTurnZero(deps);
+    // 模拟坍缩检测在崩溃前已经落库（与 markForcedClosure 在预算维度触发时同一落点）
+    await registryStore.markForcedClosure(SESSION_ID, 'sources_exhausted');
+    await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+      kind: 'assistant', turnIndex: 1, ordinal: 0,
+      toolCalls: [{ toolUseId: 'tu-2', tool: 'search_books', input: { query: 'q2' } }],
+    });
+
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    expect(transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-2'))
+      .toMatchObject({ errorCode: 'research_closure_only', isError: true });
+    expect(searchBooksCalls).toEqual([]);
+    expect(callCount()).toBe(1);
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.closureReason).toBe('sources_exhausted');
+  });
+});
+
 // ── P0-4a：closureReason 映射 + submissionOrigin 老会话兼容兜底（BEV-368 §8.5）────────────
 
 describe('closureReasonForGuardDimension（protocol/registry.ts）', () => {
@@ -1147,6 +1313,7 @@ describe('closureReasonForGuardDimension（protocol/registry.ts）', () => {
     expect(closureReasonForGuardDimension('max_turns')).toBe('turn_limit');
     expect(closureReasonForGuardDimension('max_elapsed_ms')).toBe('elapsed_time');
     expect(closureReasonForGuardDimension('no_progress')).toBe('no_progress');
+    expect(closureReasonForGuardDimension('sources_exhausted')).toBe('sources_exhausted');
   });
 
   it('未收录的维度字符串返回 undefined（防御性兜底，不落库瞎猜）', () => {

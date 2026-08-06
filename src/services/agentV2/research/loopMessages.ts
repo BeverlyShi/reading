@@ -61,6 +61,11 @@ export function assembleMessages(
  * 状态——available=本轮仍可发起该类调用，closure_required=预算已耗尽、下一轮将进入只能
  * submit_answer 的收口轮。内部精确计数（result.budgetRemaining）原样保留在
  * SearchToolResult 里，供 guard/trace/成本统计使用，只是不再字面渲染进模型可见文本。
+ *
+ * BEV-386 层 2：closure_required 不再只看预算余量——result.sourcesExhausted/
+ * pageReadPermanentlyUnavailable（toolExecutor.ts 用与坍缩检测同源的 allSourcesExhausted
+ * 判定）任一为真也判 closure_required，避免"拒绝消息说来源已耗尽，可用性却仍报 available"
+ * 的自相矛盾（BEV-386 验收 trace 暴露的死循环根因之一）。
  */
 export function renderSearchToolResult(result: SearchToolResult): string {
   const lines: string[] = [`status: ${result.status}`];
@@ -85,9 +90,11 @@ export function renderSearchToolResult(result: SearchToolResult): string {
   if (result.notice) {
     lines.push(`notice: ${result.notice}`);
   }
+  const searchAvailable = result.budgetRemaining.searchCalls > 0 && !result.sourcesExhausted;
+  const pageReadAvailable = result.budgetRemaining.pageReads > 0 && !result.pageReadPermanentlyUnavailable;
   lines.push(
-    `searchAvailability: ${result.budgetRemaining.searchCalls > 0 ? 'available' : 'closure_required'}, `
-    + `pageReadAvailability: ${result.budgetRemaining.pageReads > 0 ? 'available' : 'closure_required'}`,
+    `searchAvailability: ${searchAvailable ? 'available' : 'closure_required'}, `
+    + `pageReadAvailability: ${pageReadAvailable ? 'available' : 'closure_required'}`,
   );
   // BEV-368 方案 D：交付层上下文（短书全文 / 长书邻接 chunk）单独成段，附在候选列表之后——
   // 展示层内容，不是引用锚点，模型引用仍只能用 candidates 里的 alias。

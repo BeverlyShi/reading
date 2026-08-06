@@ -288,6 +288,7 @@ export function assertResearchSessionV2(value: unknown): asserts value is Resear
   // P0-4a：两个正交收口字段（BEV-368 §8.5），nullable——老会话恒 undefined。
   if (session.closureReason !== undefined && ![
     'search_budget', 'read_budget', 'turn_limit', 'no_progress', 'elapsed_time', 'semantic_sufficient',
+    'sources_exhausted',
   ].includes(String(session.closureReason))) {
     throw new ProtocolValidationError(protocol, 'invalid closureReason');
   }

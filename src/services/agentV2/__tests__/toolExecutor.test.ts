@@ -1003,6 +1003,71 @@ describe('executeSearchTurn · 完整来源重复搜索不耗预算', () => {
   });
 });
 
+describe('executeSearchTurn · availability 反映来源耗尽（BEV-386 层 2）', () => {
+  it('book_only + 单书 scope 全部直读后再搜 → 结果带 sourcesExhausted:true，渲染 searchAvailability: closure_required', async () => {
+    const session = await seedSession('rs-exhausted-avail', {
+      budgetLimits: { searchCalls: 10, pageReads: 5 },
+      sourceConstraint: { mode: 'book_only' },
+    });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [directReadBookHit('c1')] } });
+    await executeSearchTurn({
+      session,
+      turnIndex: 0,
+      calls: [call('tu-1', 'search_books', { query: 'q1', targetRefs: ['book:b1'] }, 1)],
+    }, deps);
+
+    const repeated = await executeSearchTurn({
+      session,
+      turnIndex: 1,
+      calls: [call('tu-2', 'search_books', { query: 'q2', targetRefs: ['book:b1'] }, 1)],
+    }, deps);
+
+    expect(repeated[0].sourcesExhausted).toBe(true);
+    const text = renderSearchToolResult(repeated[0]);
+    expect(text).toContain('searchAvailability: closure_required');
+    // 拒绝消息本身也说"已耗尽"——渲染出来的可用性字段不应再自相矛盾
+    expect(text).toContain('source_exhausted');
+  });
+
+  it('book_only 会话不管预算余量如何，pageReadAvailability 恒 closure_required（search_web 恒被 source_forbidden 挡死）', async () => {
+    const session = await seedSession('rs-book-only-pageread', {
+      budgetLimits: { searchCalls: 10, pageReads: 5 },
+      sourceConstraint: { mode: 'book_only' },
+    });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+    const results = await executeSearchTurn({
+      session,
+      turnIndex: 0,
+      calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)],
+    }, deps);
+
+    expect(results[0].pageReadPermanentlyUnavailable).toBe(true);
+    expect(renderSearchToolResult(results[0])).toContain('pageReadAvailability: closure_required');
+  });
+
+  it('非 book_only 会话 + 来源已耗尽（none 模式）→ 不误报 sourcesExhausted，search_web 仍可能有用', async () => {
+    const session = await seedSession('rs-none-not-exhausted', {
+      budgetLimits: { searchCalls: 10, pageReads: 5 },
+      sourceConstraint: { mode: 'none' },
+    });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [directReadBookHit('c1')] } });
+    await executeSearchTurn({
+      session,
+      turnIndex: 0,
+      calls: [call('tu-1', 'search_books', { query: 'q1', targetRefs: ['book:b1'] }, 1)],
+    }, deps);
+
+    const repeated = await executeSearchTurn({
+      session,
+      turnIndex: 1,
+      calls: [call('tu-2', 'search_web', { query: 'q3' }, 1)],
+    }, deps);
+
+    expect(repeated[0].sourcesExhausted).toBeUndefined();
+    expect(repeated[0].pageReadPermanentlyUnavailable).toBeUndefined();
+  });
+});
+
 describe('executeSearchTurn · 终态重放重建 contextText/notice（BEV-377 P0-1 重放缺口）', () => {
   it('崩溃窗口重放：completed attempt + 全直读命中 → 重放结果带 notice，且不重新检索', async () => {
     const session = await seedSession('rs-20', { budgetLimits: { searchCalls: 10, pageReads: 5 } });

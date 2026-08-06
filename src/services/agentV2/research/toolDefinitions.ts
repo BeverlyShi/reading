@@ -8,7 +8,7 @@
  * 是研究环收口的唯一出口。
  */
 
-import type { SourceConstraint } from '../protocol';
+import type { ClosureReason, SourceConstraint } from '../protocol';
 
 const ANSWER_DIRECT_DESCRIPTION = [
   '直接作答，不检索新证据。仅用于无需获得新证据即可完整回答的任务：寒暄、感谢、告别、',
@@ -310,6 +310,26 @@ const FORCED_SUBMIT_ANSWER_TOOL: object = {
   },
 };
 
+// BEV-386：closureReason='sources_exhausted' 专属措辞——预算并未耗尽（可能还剩余额），是范围内
+// 来源已经完整读完（书内 scope 全部目标已直读/读全），继续检索必然只换来 source_exhausted
+// 拒绝。沿用 FORCED_SUBMIT_ANSWER_DESCRIPTION 的"预算耗尽"措辞会与事实矛盾——模型看着"预算
+// 还有余量"的字面表述却被要求立刻收口，容易误判成协议错误而不配合。
+const FORCED_SUBMIT_ANSWER_SOURCES_EXHAUSTED_DESCRIPTION = SUBMIT_ANSWER_DESCRIPTION
+  + '（本轮为强制收口：研究范围内的来源已完整读取，全文/结构材料已在此前工具结果中交付，'
+  + '继续检索不会产生新证据，不能再检索，只能调用 submit_answer 提交答案。请直接依据已有材料'
+  + '提交答案，如实自判 coverage——证据已完整覆盖问题选 complete，仍有真实缺口选 partial 并在 '
+  + 'limitations 里如实说明缺口，不得为了图省事而选择性夸大或低报覆盖度。'
+  + '本轮输出长度上限已收紧，超长会被截断导致解析失败，务必短语化要点、严守篇幅指引。）';
+
+const FORCED_SUBMIT_ANSWER_SOURCES_EXHAUSTED_TOOL: object = {
+  type: 'function',
+  function: {
+    name: 'submit_answer',
+    description: FORCED_SUBMIT_ANSWER_SOURCES_EXHAUSTED_DESCRIPTION,
+    parameters: (SUBMIT_ANSWER_TOOL as { function: { parameters: object } }).function.parameters,
+  },
+};
+
 export const FIRST_TURN_TOOLS: object[] = [
   {
     type: 'function',
@@ -485,9 +505,14 @@ export function researchPhaseTools(mode: SourceConstraint['mode']): object[] {
  * 强制收口工具集（guard 判定 force_closure 时使用）：只剩 submit_answer，配合 named toolChoice。
  * BEV-377 P0-2：用 FORCED_SUBMIT_ANSWER_TOOL 而非普通 SUBMIT_ANSWER_TOOL——收口指令与闸门
  * 规则必须一致（必须 partial），否则模型照常规提示选 complete 必被 answerGate 拒绝。
+ *
+ * BEV-386：closureReason='sources_exhausted' 时换用专属措辞（见
+ * FORCED_SUBMIT_ANSWER_SOURCES_EXHAUSTED_DESCRIPTION 头注释）——"预算耗尽"的通用措辞与
+ * "来源已耗尽、预算未必耗尽"的事实不符；其余全部 closureReason（含 undefined，兼容不传）
+ * 仍走通用的 FORCED_SUBMIT_ANSWER_TOOL。
  */
-export function forcedClosureTools(): object[] {
-  return [FORCED_SUBMIT_ANSWER_TOOL];
+export function forcedClosureTools(closureReason?: ClosureReason): object[] {
+  return [closureReason === 'sources_exhausted' ? FORCED_SUBMIT_ANSWER_SOURCES_EXHAUSTED_TOOL : FORCED_SUBMIT_ANSWER_TOOL];
 }
 
 const SOURCE_CONSTRAINT_LABELS: Record<SourceConstraint['mode'], string> = {

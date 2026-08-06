@@ -57,7 +57,7 @@ import { attemptFingerprint } from './queryFingerprint';
 import { sliceByCodePoints } from '../tokens';
 import { resolveResources as resolveResourcesReal, searchableBookIds, type ResolveResourcesInput } from './resourceResolver';
 import { traceV2ResearcherDelivery, traceV2ToolGate } from '../traceAdapter';
-import { GENERIC_REJECTION_MESSAGES, gateSearchCall, type GateContext } from './tools/toolGate';
+import { allSourcesExhausted, GENERIC_REJECTION_MESSAGES, gateSearchCall, type GateContext } from './tools/toolGate';
 import { executeReadPage, type ReadPageCall, type ReadPageDeps, type ReadPageRegistryDeps } from './tools/readPage';
 import {
   currentBudgetRemaining as sharedCurrentBudgetRemaining,
@@ -853,6 +853,10 @@ export async function executeSearchTurn(
   // 内多个调用命中同一 gap 组合时后到者也能被拦下（不依赖两次落库之间的时间差）。
   const consumedGapFingerprintsLocal = new Map(await deps.registry.consumedGapFingerprints?.(researchSessionId) ?? new Map());
   const exhaustedSourceRefs = await deps.registry.completedSourceRefs?.(researchSessionId) ?? new Set<string>();
+  // BEV-386 层 2：会话级事实，与本轮具体调用无关，算一次供本轮全部结果共享——同源判定见
+  // tools/toolGate.ts allSourcesExhausted 头注释。
+  const sourcesExhausted = allSourcesExhausted(session.contract, exhaustedSourceRefs);
+  const pageReadPermanentlyUnavailable = session.contract.sourceConstraint.mode === 'book_only';
   const knownAliasOrdinalsLocal = await deps.registry.knownAliasOrdinals?.(researchSessionId) ?? new Set<number>();
   const initialBudget = await deps.registry.deriveBudgetState(researchSessionId);
   let remainingSearchCalls = Math.max(
@@ -1114,6 +1118,11 @@ export async function executeSearchTurn(
 
   for (const result of results) {
     if (!result) continue;
+    // BEV-386 层 2：会话级事实，本轮全部结果（含拒绝/失败）一视同仁附带，供 loopMessages.ts
+    // 渲染 searchAvailability/pageReadAvailability 时叠加进「是否 closure_required」的判定，
+    // 不再只看预算余量——拒绝消息与 availability 不得自相矛盾。
+    if (sourcesExhausted) result.sourcesExhausted = true;
+    if (pageReadPermanentlyUnavailable) result.pageReadPermanentlyUnavailable = true;
     const before = snapshotDeliverySizes(result);
     enforceCallBudget(result);
     if (result.status === 'ok' && (result.candidates.length > 0 || result.contextText !== undefined)) {

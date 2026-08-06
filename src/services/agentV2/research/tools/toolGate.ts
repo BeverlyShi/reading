@@ -79,6 +79,47 @@ function stringArrayOf(value: unknown): string[] {
 }
 
 /**
+ * 冻结契约 scope 展开出的书内目标 ref 全集（book/chapter）。只有 resolvedScope 已冻结
+ * （status='resolved'）且全部目标都是书内引用时才返回非空数组；scope 为 none/ambiguous，
+ * 或含书籍之外的目标（选区/历史消息/话题引用）时返回 null——「全部为书内目标」判不准就
+ * 不判定，供 allSourcesExhausted 保守使用。
+ */
+function frozenBookOnlyScopeRefs(contract: Pick<TaskContract, 'resolvedScope'>): string[] | null {
+  if (contract.resolvedScope.status !== 'resolved') return null;
+  const targets = contract.resolvedScope.targets;
+  if (targets.length === 0) return null;
+  const refs: string[] = [];
+  for (const target of targets) {
+    const parsed = parseRef(target.ref);
+    if (!parsed || (parsed.kind !== 'book' && parsed.kind !== 'chapter')) return null;
+    refs.push(target.ref);
+  }
+  return refs;
+}
+
+/**
+ * BEV-386「动作空间坍缩」的同源判定函数：与本文件第 4 道闸「resolvedTargetRefs 过滤
+ * exhaustedSourceRefs 后为空 → source_exhausted」共享同一套「ref 是否已耗尽」口径
+ * （Set.has），只是把判定范围从「本次调用实际命中的 targetRefs」换成「契约冻结的全部书内
+ * 目标」——全部耗尽即代表任何以该 scope 为目标的 search_books 调用都必然被拒
+ * source_exhausted。
+ *
+ * 只在 sourceConstraint.mode === 'book_only'（search_web 恒被第 2 道闸 source_forbidden
+ * 挡死，不必再问）且 scope 全部为书内目标时才可能返回 true；其余情况一律 false——不做任何
+ * 概率性推断，拿不准就不触发。research/loopDriver.ts 的坍缩检测（mainLoop 每轮）与 turn 0
+ * 全文直读收口共用本函数，不是两条独立逻辑；research/toolExecutor.ts 用它渲染
+ * SearchToolResult.sourcesExhausted（层 2 availability）。
+ */
+export function allSourcesExhausted(
+  contract: Pick<TaskContract, 'resolvedScope' | 'sourceConstraint'>,
+  exhaustedSourceRefs: Set<string>,
+): boolean {
+  if (contract.sourceConstraint.mode !== 'book_only') return false;
+  const refs = frozenBookOnlyScopeRefs(contract);
+  return refs !== null && refs.length > 0 && refs.every(ref => exhaustedSourceRefs.has(ref));
+}
+
+/**
  * 第 1 道闸：scope。只对 search_books 生效——search_web 没有 scope 概念。
  * targetRefs 缺省或 scope 为 {status:'none'} 时不限定，直接取 searchableIds
  * （已解析的可检索全集）；否则每个 ref 必须落在 resources 展开出的合法 id 集内。

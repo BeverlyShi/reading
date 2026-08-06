@@ -5,8 +5,8 @@
  * scope/capability 的收窄逻辑与组合指纹判重（query 指纹 + P1-1 evidence-gap 指纹）。
  */
 import { describe, it, expect } from 'vitest';
-import { gateSearchCall, type GateContext } from '../research/tools/toolGate';
-import type { ResourceDescriptor, ResolvedScope } from '../protocol';
+import { allSourcesExhausted, gateSearchCall, type GateContext } from '../research/tools/toolGate';
+import { isTerminalRejection, type RejectionCode, type ResourceDescriptor, type ResolvedScope, type TaskContract } from '../protocol';
 
 const RESOURCES: ResourceDescriptor[] = [
   { ref: 'book:b1', label: '《活着》', kind: 'book', availability: 'available' },
@@ -466,5 +466,94 @@ describe('gateSearchCall · 按序短路', () => {
       webAvailable: true,
     });
     expect(gateSearchCall('search_web', { query: 'q' }, c)).toMatchObject({ ok: false, code: 'source_forbidden' });
+  });
+});
+
+// ── BEV-386 层 1：拒绝码分类（终结性 / 可修复）────────────────────────────
+
+describe('isTerminalRejection（拒绝码性质分类）', () => {
+  it.each<RejectionCode>(['source_exhausted', 'not_readable', 'all_required_supported'])(
+    '%s → 终结性（该动作类任何变体都不可能成功）',
+    code => expect(isTerminalRejection(code)).toBe(true),
+  );
+
+  it.each<RejectionCode>([
+    'invalid_arguments',
+    'scope_violation',
+    'source_forbidden',
+    'source_unavailable',
+    'duplicate_query',
+    'budget_exhausted',
+    'concurrency_limit',
+    'research_not_started',
+    'timeout',
+    'search_failed',
+    'unknown_tool',
+    'research_ended',
+    'duplicate_url',
+    'fetch_failed',
+    'empty_content',
+    'no_relevant_passage',
+    'research_closure_only',
+    'extraction_junk',
+    'query_language_mismatch',
+    'gap_not_open',
+    'invalid_assessment_alias',
+    'duplicate_evidence_gap',
+  ])('%s → 可修复（拒绝 + 反馈，模型重试有意义）', code => expect(isTerminalRejection(code)).toBe(false));
+});
+
+// ── BEV-386 层 1：动作空间坍缩同源判定 ─────────────────────────────────────
+
+describe('allSourcesExhausted（坍缩检测 / availability 共用的同源判定）', () => {
+  function bookOnlyContract(refs: string[]): Pick<TaskContract, 'resolvedScope' | 'sourceConstraint'> {
+    return { resolvedScope: resolvedScope(refs), sourceConstraint: { mode: 'book_only' } };
+  }
+
+  it('book_only + 单书 scope 全部耗尽 → true', () => {
+    expect(allSourcesExhausted(bookOnlyContract(['book:b1']), new Set(['book:b1']))).toBe(true);
+  });
+
+  it('book_only + 单书 scope 未耗尽 → false', () => {
+    expect(allSourcesExhausted(bookOnlyContract(['book:b1']), new Set())).toBe(false);
+  });
+
+  it('book_only + 多书 scope 部分耗尽（一书全文一书检索）→ false，不误触发', () => {
+    expect(allSourcesExhausted(bookOnlyContract(['book:b1', 'book:b2']), new Set(['book:b1']))).toBe(false);
+  });
+
+  it('book_only + 多书 scope 全部耗尽 → true', () => {
+    expect(allSourcesExhausted(bookOnlyContract(['book:b1', 'book:b2']), new Set(['book:b1', 'book:b2']))).toBe(true);
+  });
+
+  it('sourceConstraint 非 book_only（即便来源已耗尽）→ false，search_web 仍可能有用', () => {
+    const contract: Pick<TaskContract, 'resolvedScope' | 'sourceConstraint'> = {
+      resolvedScope: resolvedScope(['book:b1']),
+      sourceConstraint: { mode: 'none' },
+    };
+    expect(allSourcesExhausted(contract, new Set(['book:b1']))).toBe(false);
+  });
+
+  it('scope 未冻结（status=none）→ false，判不准不触发', () => {
+    const contract: Pick<TaskContract, 'resolvedScope' | 'sourceConstraint'> = {
+      resolvedScope: { status: 'none' },
+      sourceConstraint: { mode: 'book_only' },
+    };
+    expect(allSourcesExhausted(contract, new Set())).toBe(false);
+  });
+
+  it('scope 含书籍之外的目标（如历史消息引用）→ false，不判定混合 scope', () => {
+    const contract: Pick<TaskContract, 'resolvedScope' | 'sourceConstraint'> = {
+      resolvedScope: {
+        status: 'resolved',
+        confidence: 'high',
+        targets: [
+          { type: 'named_book', ref: 'book:b1', label: 'b1' },
+          { type: 'prior_turn', ref: 'message:m1', label: 'm1' },
+        ],
+      },
+      sourceConstraint: { mode: 'book_only' },
+    };
+    expect(allSourcesExhausted(contract, new Set(['book:b1']))).toBe(false);
   });
 });
