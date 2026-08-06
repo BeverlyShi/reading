@@ -32,6 +32,14 @@ describe('RESEARCHER_SYSTEM_PROMPT · 前提陷阱开口（BEV-377 P1-4）', () 
   });
 });
 
+describe('RESEARCHER_SYSTEM_PROMPT · contextNote 防误引（P0-3B，BEV-368 §8.4）', () => {
+  it('明确 context_note 是 non-citable 导航说明，禁止据此生成引文/事实主张', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('context_note [non-citable]');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不得从 context_note');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('citationQuotes');
+  });
+});
+
 describe('RESEARCHER_SYSTEM_PROMPT · Evidence Assessment 结构化自评（P0-3）', () => {
   it('要求围绕"需要什么/已覆盖什么"建立维度，禁止把材料偶然出现的内容都升级为 required', () => {
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('回答用户原问题需要哪些证据维度、这些材料已经覆盖了哪些');

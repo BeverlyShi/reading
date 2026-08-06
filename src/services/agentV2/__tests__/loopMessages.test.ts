@@ -98,3 +98,39 @@ describe('renderSearchToolResult · 候选来历标记（BEV-378：citable → o
     expect(text).toContain('- src_1 [book] book: 原文片段');
   });
 });
+
+describe('renderSearchToolResult · contextNote 分栏渲染（P0-3B，BEV-368 §8.4）', () => {
+  it('候选带 contextNote → 正文行之后另起一行，显式标注 non-citable', () => {
+    const result = baseResult({
+      candidates: [
+        {
+          alias: 'src_1',
+          snippet: '原文片段',
+          citable: true,
+          source: 'book',
+          contextNote: '这段说明为什么命中',
+        },
+      ],
+    });
+    const text = renderSearchToolResult(result);
+    const lines = text.split('\n');
+    const candidateIdx = lines.findIndex(l => l.startsWith('- src_1'));
+    const noteIdx = lines.findIndex(l => l.includes('context_note [non-citable]:'));
+    expect(candidateIdx).toBeGreaterThan(-1);
+    expect(noteIdx).toBe(candidateIdx + 1);
+    expect(text).toContain('context_note [non-citable]: 这段说明为什么命中');
+    // 正文行本身不变（不能只靠字段名暗示，note 必须独立成行、不混进正文）
+    expect(text).toContain('- src_1 [book] book: 原文片段');
+  });
+
+  it('候选不带 contextNote → 不渲染该行，输出与改动前逐字节一致', () => {
+    const result = baseResult({
+      candidates: [
+        { alias: 'src_1', snippet: '原文片段', citable: true, source: 'book' },
+      ],
+    });
+    const text = renderSearchToolResult(result);
+    expect(text).not.toContain('context_note');
+    expect(text).toContain('- src_1 [book] book: 原文片段');
+  });
+});

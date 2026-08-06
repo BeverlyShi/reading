@@ -194,6 +194,10 @@ export interface ResearcherDeliveryTraceInfo {
     snippetOriginalChars: number;
     snippetDeliveredChars: number;
     snippetTruncated: boolean;
+    /** P0-3B（BEV-368 §8.4）：只在该候选原本带 contextNote 时才出现，口径同 contextText 三件套 */
+    noteOriginalChars?: number;
+    noteDeliveredChars?: number;
+    noteTruncated?: boolean;
   }>;
   contextTextOriginalChars?: number;
   contextTextDeliveredChars?: number;

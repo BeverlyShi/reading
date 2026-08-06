@@ -158,6 +158,15 @@ describe('search_books query 参数描述 · 并发检索默认要求（阅读 a
   });
 });
 
+describe('search_books · contextNote 防误引声明（P0-3B，BEV-368 §8.4）', () => {
+  it('工具 description 明确 context_note non-citable，禁止据此生成 citationQuotes/事实主张', () => {
+    const description = descriptionOf(FIRST_TURN_TOOLS, 'search_books');
+    expect(description).toContain('context_note [non-citable]');
+    expect(description).toContain('禁止从 context_note 生成');
+    expect(description).toContain('citationQuotes');
+  });
+});
+
 describe('search_web 局部规则归属工具 description', () => {
   it('finance 查询规则与 ticker 要求由 search_web 自己说明', () => {
     const description = descriptionOf(FIRST_TURN_TOOLS, 'search_web');

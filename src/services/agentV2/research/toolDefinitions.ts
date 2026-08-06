@@ -57,6 +57,9 @@ const BEGIN_RESEARCH_DESCRIPTION = [
 const SEARCH_BOOKS_DESCRIPTION = [
   '在书籍正文中做语义检索，取回与查询相关的原文片段。',
   '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
+  '部分结果附带 context_note [non-citable]：AI 生成的导航说明，只用于判断命中是否相关、',
+  '覆盖了哪个语义角色（定义/原因/方案等），不是书籍原文——禁止从 context_note 生成',
+  'citationQuotes 或事实性主张，citation quote 与事实主张只能取自候选正文本身。',
 ].join('');
 
 const SEARCH_BOOKS_QUERY_DESCRIPTION = [

@@ -46,7 +46,13 @@ import {
 } from '../protocol';
 import { actionIdFor, fnv1a } from './actionId';
 import { parseEvidenceAssessment } from './evidenceAssessment';
-import { ACTION_TIMEOUT_MS, MAX_BATCH_CONCURRENCY, TRANSCRIPT_CALL_MAX_CHARS, TRANSCRIPT_RESULT_MAX_CHARS } from './limits';
+import {
+  ACTION_TIMEOUT_MS,
+  MAX_BATCH_CONCURRENCY,
+  NOTE_TOTAL_BUDGET_CHARS,
+  TRANSCRIPT_CALL_MAX_CHARS,
+  TRANSCRIPT_RESULT_MAX_CHARS,
+} from './limits';
 import { attemptFingerprint } from './queryFingerprint';
 import { sliceByCodePoints } from '../tokens';
 import { resolveResources as resolveResourcesReal, searchableBookIds, type ResolveResourcesInput } from './resourceResolver';
@@ -679,12 +685,16 @@ async function assembleDeliveryContexts(
     // B1-c 修正：预算决策前移到装配时点。旧实现让交付上下文先按 3500 成型、再在
     // enforceCallBudget 里被 snippet 挤掉（snippet 无条件优先吃满额度，6 条 800 字的
     // 命中就能把 contextText 整条删光）——既白做一遍重 IO，又让交付层常态失效。
-    // 这里先算出 contextText 能用多少：单调用额度减去 snippet 已占的部分，但不低于
-    // CONTEXT_TEXT_FLOOR_CHARS 的保底席位；coverageContext 与其分隔符一并从中扣除。
+    // 这里先算出 contextText 能用多少：单调用额度减去 snippet 与 contextNote 已占的部分
+    // （P0-3B：note 计入同一份预算，否则装配阶段算出的额度会偏乐观，note 一进来就把
+    // contextText 挤爆），但不低于 CONTEXT_TEXT_FLOOR_CHARS 的保底席位；coverageContext
+    // 与其分隔符一并从中扣除。无注释旧候选 noteTotal 恒为 0，这条改动对它们零影响。
     const coverageContext = coverageContextOf(pending.raw);
+    const snippetTotal = result.candidates.reduce((sum, c) => sum + c.snippet.length, 0);
+    const noteTotal = result.candidates.reduce((sum, c) => sum + (c.contextNote?.length ?? 0), 0);
     const contextBudget = Math.max(
       CONTEXT_TEXT_FLOOR_CHARS,
-      TRANSCRIPT_CALL_MAX_CHARS - result.candidates.reduce((sum, c) => sum + c.snippet.length, 0),
+      TRANSCRIPT_CALL_MAX_CHARS - snippetTotal - noteTotal,
     );
     const deliveryBudget = contextBudget - (coverageContext ? coverageContext.length + 2 : 0);
     const deliveryContext = isWholeBookStructuralBootstrap(pending.raw) || deliveryBudget <= 0
@@ -720,21 +730,41 @@ const CONTEXT_TEXT_FLOOR_CHARS = 800;
  *    变小不会改变任何一条已算过的结果，transcript 前缀因而稳定。
  *
  * contextText 的额度已经在阶段 2.5 装配时按同一口径分配好（见 assembleDeliveryContexts），
- * 这里只是兜底：coverageContext 本身长得离谱时按保底席位截一刀，随后从末位候选往前清
- * snippet（保留 alias 与 source——模型仍知道「这里有一条候选」，需要细节时换个更聚焦的
- * query 重搜即可）。contextText 不再被整体丢弃。
+ * 这里只是兜底：coverageContext 本身长得离谱时按保底席位截一刀，随后先从末位候选往前清
+ * contextNote（P0-3B：note 是辅助信息，正文优先保留），仍超限再清 snippet（保留 alias 与
+ * source——模型仍知道「这里有一条候选」，需要细节时换个更聚焦的 query 重搜即可）。
+ * contextText 不再被整体丢弃。
  */
 function enforceCallBudget(result: SearchToolResult): void {
+  // P0-3B：note 先过自己独立的总量上限（NOTE_TOTAL_BUDGET_CHARS），与下方整体记账无关——
+  // note 不该无节制挤占单调用总预算。无注释候选 noteTotal 恒为 0，这一步是空操作。
+  let noteTotal = result.candidates.reduce((sum, c) => sum + (c.contextNote?.length ?? 0), 0);
+  for (let i = result.candidates.length - 1; i >= 0 && noteTotal > NOTE_TOTAL_BUDGET_CHARS; i--) {
+    const note = result.candidates[i].contextNote;
+    if (!note) continue;
+    noteTotal -= note.length;
+    result.candidates[i].contextNote = undefined;
+  }
+
   const snippetTotal = result.candidates.reduce((sum, c) => sum + c.snippet.length, 0);
-  let total = snippetTotal + (result.contextText?.length ?? 0);
+  let total = snippetTotal + noteTotal + (result.contextText?.length ?? 0);
   if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
 
   if (result.contextText !== undefined) {
-    const room = Math.max(CONTEXT_TEXT_FLOOR_CHARS, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal);
+    const room = Math.max(CONTEXT_TEXT_FLOOR_CHARS, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal - noteTotal);
     if (result.contextText.length > room) {
       result.contextText = sliceByCodePoints(result.contextText, room);
     }
-    total = snippetTotal + result.contextText.length;
+    total = snippetTotal + noteTotal + result.contextText.length;
+  }
+  if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
+
+  // 先清 note 再清 snippet——note 是辅助信息，不是引用来源，让位优先级更高。
+  for (let i = result.candidates.length - 1; i >= 0 && total > TRANSCRIPT_CALL_MAX_CHARS; i--) {
+    const note = result.candidates[i].contextNote;
+    if (!note) continue;
+    total -= note.length;
+    result.candidates[i].contextNote = undefined;
   }
   if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
 
@@ -748,27 +778,43 @@ function enforceCallBudget(result: SearchToolResult): void {
  * P1-3a：enforceCallBudget 会原地截断 candidates[].snippet / contextText，截断前先拍一张
  * 长度快照，截断后与之比对即可得出「原始/交付长度、是否被截断」，不需要额外记正文。
  */
-function snapshotDeliverySizes(result: SearchToolResult): { snippetChars: number[]; contextTextChars?: number } {
+function snapshotDeliverySizes(result: SearchToolResult): {
+  snippetChars: number[];
+  noteChars: Array<number | undefined>;
+  contextTextChars?: number;
+} {
   return {
     snippetChars: result.candidates.map(c => c.snippet.length),
+    // P0-3B：note 原始长度快照，undefined=该候选本就没有 note（区别于「有 note 但被清空」）
+    noteChars: result.candidates.map(c => c.contextNote?.length),
     contextTextChars: result.contextText?.length,
   };
 }
 
 function deliveryTraceInfoFor(
   result: SearchToolResult,
-  before: { snippetChars: number[]; contextTextChars?: number },
+  before: { snippetChars: number[]; noteChars: Array<number | undefined>; contextTextChars?: number },
 ) {
   const contextTextDeliveredChars = result.contextText?.length ?? 0;
   return {
     toolUseId: result.toolUseId,
     candidates: result.candidates.map((c, i) => {
       const originalChars = before.snippetChars[i] ?? c.snippet.length;
+      const noteOriginalChars = before.noteChars[i];
       return {
         alias: c.alias,
         snippetOriginalChars: originalChars,
         snippetDeliveredChars: c.snippet.length,
         snippetTruncated: c.snippet.length < originalChars,
+        // P0-3B：trace 记录 note 原始/交付长度与截断标志——只在该候选原本就带 note 时才写，
+        // 与 contextText 的「只在原本存在时才记」口径一致。
+        ...(noteOriginalChars !== undefined
+          ? {
+              noteOriginalChars,
+              noteDeliveredChars: c.contextNote?.length ?? 0,
+              noteTruncated: (c.contextNote?.length ?? 0) < noteOriginalChars,
+            }
+          : {}),
       };
     }),
     ...(before.contextTextChars !== undefined

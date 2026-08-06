@@ -49,6 +49,12 @@ export function assembleMessages(
  * 改标候选来历：[snippet]=检索摘要（origin='search' 或缺省）、[page]=read_page 抽取产物
  * （origin='read_page'）、[book]=书内片段（candidates 里 book 候选不带 origin 字段）。
  *
+ * P0-3B（BEV-368 §8.4）：候选带 contextNote 时额外渲染一行 `context_note [non-citable]:`——
+ * 显式标签，不能只靠字段名暗示（防误引三处设防之一，另两处见 researcherPrompt.ts /
+ * toolDefinitions.ts SEARCH_BOOKS_DESCRIPTION）。正文行（`- alias [tag] source: snippet`）
+ * 格式不变，note 是附加信息，不重排/不替换既有结构，无 note 的候选（旧候选/web）渲染与
+ * 改动前逐字节一致。
+ *
  * P0-4b（BEV-368 §8.5「模型可见预算」）：不再逐次展示剩余检索/读页次数（那是安全计数器，
  * 不是任务进度条，持续下降的数字会诱导模型把"用完预算"当成收口条件）。改为二值化的能力
  * 状态——available=本轮仍可发起该类调用，closure_required=预算已耗尽、下一轮将进入只能
@@ -66,6 +72,10 @@ export function renderSearchToolResult(result: SearchToolResult): string {
       const tag = c.origin === 'read_page' ? 'page' : (c.origin === 'search' ? 'snippet' : 'book');
       const locator = c.locatorHint ? ` · ${c.locatorHint}` : '';
       lines.push(`- ${c.alias} [${tag}] ${c.source}${locator}: ${c.snippet}`);
+      // P0-3B：non-citable 导航说明，独立一行、显式标签——不得被误读为可引用正文。
+      if (c.contextNote) {
+        lines.push(`  context_note [non-citable]: ${c.contextNote}`);
+      }
     }
   }
   // BEV-377 P0-1：直读命中的断言性提示，渲染在候选列表之后、budgetRemaining 之前——只在

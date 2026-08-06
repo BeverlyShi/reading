@@ -48,6 +48,8 @@ import { actionIdFor } from '../research/actionId';
 import { renderSearchToolResult } from '../research/loopMessages';
 import {
   MAX_BATCH_CONCURRENCY,
+  NOTE_MAX_CHARS_PER_CANDIDATE,
+  NOTE_TOTAL_BUDGET_CHARS,
   TRANSCRIPT_CALL_MAX_CHARS,
   TRANSCRIPT_RESULT_MAX_CHARS,
 } from '../research/limits';
@@ -1146,6 +1148,88 @@ describe('executeSearchTurn · 单调用预算（B1-c）', () => {
 
   it('口径锁：交付层预算必须小于单调用上限，否则 contextText 一进来就被二次截断', () => {
     expect(TOTAL_DELIVERY_BUDGET_CHARS).toBeLessThan(TRANSCRIPT_CALL_MAX_CHARS);
+  });
+});
+
+describe('executeSearchTurn · contextNote 交付预算（P0-3B，BEV-368 §8.4）', () => {
+  it('6 候选高长度 note 不挤空正文：note 优先被清，snippet 全部保留', async () => {
+    const session = await seedSession('rs-note-budget-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    // 长书分支（content_raw 默认空串）+ 非 Tauri 环境 → 不产出 contextText，
+    // 隔离出 note 与 snippet 的记账关系，不受交付层增强干扰。
+    const note = 'N'.repeat(NOTE_MAX_CHARS_PER_CANDIDATE); // 6 × 200 = 1200，撞满 NOTE_TOTAL_BUDGET_CHARS
+    const snippet = 'S'.repeat(500); // 6 × 500 = 3000，加满额度 note 后总量 4200 > 4000
+    const hits = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map(
+      id => ({ ...bookHit(id, { contextNote: note }), snippet }),
+    );
+    const deps = makeDeps({ bookResultsByQuery: { q1: hits } });
+
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    expect(results[0].status).toBe('ok');
+    expect(results[0].contextText).toBeUndefined();
+    // 正文（snippet）在 note 让位后完整保留，一个字符都没被挤掉
+    for (const candidate of results[0].candidates) {
+      expect(candidate.snippet).toHaveLength(500);
+    }
+    // note 总量被裁到独立上限以内（部分/全部候选的 note 被清空让位）
+    const noteTotal = results[0].candidates.reduce((sum, c) => sum + (c.contextNote?.length ?? 0), 0);
+    expect(noteTotal).toBeLessThanOrEqual(NOTE_TOTAL_BUDGET_CHARS);
+    expect(noteTotal).toBeLessThan(6 * NOTE_MAX_CHARS_PER_CANDIDATE);
+  });
+
+  it('note 总量独立封顶 NOTE_TOTAL_BUDGET_CHARS，即便整体仍在单调用上限之内', async () => {
+    const session = await seedSession('rs-note-budget-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const note = 'N'.repeat(NOTE_MAX_CHARS_PER_CANDIDATE);
+    // 7 条候选 × 200 = 1400 > NOTE_TOTAL_BUDGET_CHARS(1200)，但 snippet 很短，
+    // snippetTotal + noteTotal + contextText 远低于 TRANSCRIPT_CALL_MAX_CHARS——
+    // 验证 note 的独立上限不依赖"整体是否超支"才生效。
+    const hits = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7'].map(
+      id => bookHit(id, { contextNote: note }),
+    );
+    const deps = makeDeps({ bookResultsByQuery: { q1: hits } });
+
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    const noteTotal = results[0].candidates.reduce((sum, c) => sum + (c.contextNote?.length ?? 0), 0);
+    expect(noteTotal).toBeLessThanOrEqual(NOTE_TOTAL_BUDGET_CHARS);
+  });
+
+  it('note 为 NULL 的旧候选：contextNote 字段不出现，交付行为与改动前一致', async () => {
+    const session = await seedSession('rs-note-budget-3', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    expect(results[0].candidates[0].contextNote).toBeUndefined();
+    expect('contextNote' in results[0].candidates[0]).toBe(false);
+  });
+
+  it('崩溃恢复：重放结果的 contextNote 与首次交付逐字节一致', async () => {
+    const session = await seedSession('rs-note-replay', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1', { contextNote: 'This passage defines the core concept.' })] },
+    });
+    const calls = [call('tu-1', 'search_books', { query: 'q1' }, 1)];
+
+    const first = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    expect(first[0].candidates[0].contextNote).toBe('This passage defines the core concept.');
+
+    // 模拟崩溃窗口重放：同一 session/turnIndex/calls 重跑，命中 buildTerminalReplayResult，
+    // 不重新检索（见 deps.searchBooksMock 调用次数）。
+    const replayed = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    expect(deps.searchBooksMock).toHaveBeenCalledTimes(1);
+    expect(replayed[0].candidates[0].contextNote).toBe(first[0].candidates[0].contextNote);
+    expect(renderSearchToolResult(replayed[0])).toBe(renderSearchToolResult(first[0]));
+    assertSearchToolResult(replayed[0]);
   });
 });
 
