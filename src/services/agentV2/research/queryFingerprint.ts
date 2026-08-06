@@ -20,3 +20,15 @@ export function fingerprintQuery(query: string): string {
 export function attemptFingerprint(tool: string, query: string, targetIds: string[]): string {
   return `${fingerprintQuery(query)}|${tool}|${[...targetIds].sort().join(',')}`;
 }
+
+/**
+ * P1-1（BEV-368 §8.7）：evidence-gap 组合指纹——gapId + 工具 + 目标范围，与
+ * attemptFingerprint 正交的另一条判重轴：后者按 query 原文判「完全重复调用」，这条按
+ * 「同一证据缺口 + 同工具 + 同范围」判「换了措辞但没有实质推进」，见
+ * research/tools/toolGate.ts 新增闸门与 docs/agent-v2-retrieval-trace-issues-20260806.md
+ * §8.7「推荐方案」。只在调用携带非空 gapId 时才由调用方计算并使用——不带 gapId 的调用
+ * （老会话/降级）完全不受这条判重影响，继续只走 attemptFingerprint。
+ */
+export function gapFingerprint(gapId: string, tool: string, targetRefs: string[]): string {
+  return `${gapId.trim()}|${tool}|${[...targetRefs].sort().join(',')}`;
+}

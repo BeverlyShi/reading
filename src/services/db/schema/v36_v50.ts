@@ -892,4 +892,16 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       ALTER TABLE agent_search_candidates ADD COLUMN context_note TEXT;
     `,
   },
+  {
+    // v67: P1-1（BEV-368 §8.7）——evidence-gap ID 去重。agent_search_attempts 追加可空列
+    // gap_fingerprint：本次调用若携带非空 gapId，落 research/queryFingerprint.ts
+    // gapFingerprint(gapId, tool, targetRefs) 算出的完整组合指纹串（与既有 query_fingerprint
+    // 同一存储口径——研究层算好再落库，持久层只存取不重算，避免持久层反向依赖 research/）。
+    // 纯 ALTER ADD COLUMN（沿用 v57/v58/v59/v60/v62/v65/v66 口径）：存量行为 NULL，等价于
+    // 「该次尝试未携带 gapId」，不需要回填——老会话继续只受 duplicate_query 字符串指纹约束。
+    version: 67,
+    sql: `
+      ALTER TABLE agent_search_attempts ADD COLUMN gap_fingerprint TEXT;
+    `,
+  },
 ];

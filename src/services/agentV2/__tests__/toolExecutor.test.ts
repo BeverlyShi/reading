@@ -210,6 +210,7 @@ function makeDeps(opts: {
       candidateByResultId: registryStore.candidateByResultId,
       candidatesByAction: registryStore.candidatesByAction,
       seenEffectiveFingerprints: registryStore.seenEffectiveFingerprints,
+      consumedGapFingerprints: registryStore.consumedGapFingerprints,
       deriveBudgetState: registryStore.deriveBudgetState,
       completedSourceRefs: registryStore.completedSourceRefs,
       candidateByAlias: registryStore.candidateByAlias,
@@ -465,6 +466,165 @@ describe('executeSearchTurn · Evidence Assessment 门禁（P0-3）', () => {
       deps,
     );
     expect(results[0].status).toBe('ok');
+  });
+});
+
+describe('executeSearchTurn · evidence-gap 去重（P1-1，BEV-368 §8.7）', () => {
+  it('同 gap 同 tool 同范围第二次搜索被拒——即使改写了 query（Trace A SHIFT 场景）', async () => {
+    const session = await seedSession('rs-gap-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
+    const first = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1', gapId: 'definition' }, 1)] },
+      deps,
+    );
+    expect(first[0].status).toBe('ok');
+
+    const second = await executeSearchTurn(
+      { session, turnIndex: 1, calls: [call('tu-2', 'search_books', { query: 'q2', gapId: 'definition' }, 1)] },
+      deps,
+    );
+    expect(second[0]).toMatchObject({ status: 'rejected', rejection: { code: 'duplicate_evidence_gap' } });
+    expect(deps.searchBooksMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('同 gap 换 targetRefs → 放行（范围变化属实质变化）', async () => {
+    const resources = [
+      { ref: 'book:b1', label: '《活着》', kind: 'book' as const, availability: 'available' as const },
+      { ref: 'book:b2', label: '《许三观卖血记》', kind: 'book' as const, availability: 'available' as const },
+    ];
+    const session = await seedSession('rs-gap-2', {
+      budgetLimits: { searchCalls: 10, pageReads: 5 },
+      scope: {
+        status: 'resolved',
+        confidence: 'high',
+        targets: [
+          { type: 'named_book', ref: 'book:b1', label: '《活着》' },
+          { type: 'named_book', ref: 'book:b2', label: '《许三观卖血记》' },
+        ],
+      },
+    });
+    const deps = makeDeps({ resources, bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
+    const first = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 0,
+        calls: [call('tu-1', 'search_books', { query: 'q1', gapId: 'definition', targetRefs: ['book:b1'] }, 1)],
+      },
+      deps,
+    );
+    expect(first[0].status).toBe('ok');
+
+    const second = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 1,
+        calls: [call('tu-2', 'search_books', { query: 'q2', gapId: 'definition', targetRefs: ['book:b2'] }, 1)],
+      },
+      deps,
+    );
+    expect(second[0].status).toBe('ok');
+  });
+
+  it('不同 gap 词汇相近互不误杀（definition vs symptoms）', async () => {
+    const session = await seedSession('rs-gap-3', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { 'Busy Brain 定义': [bookHit('c1')], 'Busy Brain 症状': [bookHit('c2')] },
+    });
+    const first = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'Busy Brain 定义', gapId: 'definition' }, 1)] },
+      deps,
+    );
+    expect(first[0].status).toBe('ok');
+
+    const second = await executeSearchTurn(
+      { session, turnIndex: 1, calls: [call('tu-2', 'search_books', { query: 'Busy Brain 症状', gapId: 'symptoms' }, 1)] },
+      deps,
+    );
+    expect(second[0].status).toBe('ok');
+  });
+
+  it('不带 gapId 的调用不受这道闸影响：同 query 换措辞两次都放行（不撞 duplicate_evidence_gap）', async () => {
+    const session = await seedSession('rs-gap-4', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
+    const first = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+    expect(first[0].status).toBe('ok');
+    const second = await executeSearchTurn(
+      { session, turnIndex: 1, calls: [call('tu-2', 'search_books', { query: 'q2' }, 1)] },
+      deps,
+    );
+    expect(second[0].status).toBe('ok');
+  });
+
+  it('同轮重放不自撞：命中幂等直接重放，不误判 duplicate_evidence_gap', async () => {
+    const session = await seedSession('rs-gap-5', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+    const calls = [call('tu-1', 'search_books', { query: 'q1', gapId: 'definition' }, 1)];
+
+    const first = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    expect(first[0].status).toBe('ok');
+    expect(deps.searchBooksMock).toHaveBeenCalledTimes(1);
+
+    // 同一轮、同一批调用重跑（模拟崩溃重放）：命中幂等 attemptById，直接从登记簿重放，
+    // 不会重新过闸、更不会被自己刚消耗的 gap 指纹拦下。
+    const second = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    expect(second[0].status).toBe('ok');
+    expect(deps.searchBooksMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('崩溃恢复后已消耗 gap 集合正确重建：新一轮独立调用仍能看到此前已消耗的 gap', async () => {
+    const session = await seedSession('rs-gap-6', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
+    await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1', gapId: 'definition' }, 1)] },
+      deps,
+    );
+
+    // consumedGapFingerprints 每次都现查库、不依赖任何跨调用的内存状态——单独重建一份
+    // 依赖对象（不复用 deps 里可能残留的任何本地引用）验证持久化真的落库、可从库重建。
+    const rebuiltMap = await registryStore.consumedGapFingerprints('rs-gap-6');
+    expect(rebuiltMap.size).toBe(1);
+
+    const second = await executeSearchTurn(
+      { session, turnIndex: 1, calls: [call('tu-2', 'search_books', { query: 'q2', gapId: 'definition' }, 1)] },
+      deps,
+    );
+    expect(second[0]).toMatchObject({ status: 'rejected', rejection: { code: 'duplicate_evidence_gap' } });
+  });
+
+  it('coverage bootstrap 三连击互不自撞（无 gapId，各自不同 targetRefs）', async () => {
+    const resources = [
+      { ref: 'book:b1', label: '《活着》', kind: 'book' as const, availability: 'available' as const },
+      { ref: 'book:b2', label: '《许三观卖血记》', kind: 'book' as const, availability: 'available' as const },
+      { ref: 'chapter:b1:ch1', label: '第一章', kind: 'chapter' as const, availability: 'available' as const },
+    ];
+    const session = await seedSession('rs-gap-bootstrap', {
+      budgetLimits: { searchCalls: 10, pageReads: 5 },
+      evidenceGoal: 'coverage',
+      scope: {
+        status: 'resolved',
+        confidence: 'high',
+        targets: [
+          { type: 'named_book', ref: 'book:b1', label: '《活着》' },
+          { type: 'named_book', ref: 'book:b2', label: '《许三观卖血记》' },
+        ],
+      },
+    });
+    const deps = makeDeps({
+      resources,
+      bookResultsByQuery: { '': [bookHit('c1'), bookHit('c2'), bookHit('c3')] },
+    });
+    const bootstrapCalls = [
+      call('tu-coverage-bootstrap-1', 'search_books', { query: '', targetRefs: ['book:b1'] }, 1),
+      call('tu-coverage-bootstrap-2', 'search_books', { query: '', targetRefs: ['book:b2'] }, 2),
+      call('tu-coverage-bootstrap-3', 'search_books', { query: '', targetRefs: ['chapter:b1:ch1'] }, 3),
+    ];
+    const results = await executeSearchTurn({ session, turnIndex: 0, calls: bootstrapCalls }, deps);
+    for (const result of results) {
+      expect(result.status).not.toBe('rejected');
+    }
   });
 });
 

@@ -396,6 +396,8 @@ const REJECTION_CODES: RejectionCode[] = [
   'gap_not_open',
   'all_required_supported',
   'invalid_assessment_alias',
+  // P1-1：evidence-gap 组合指纹判重，见 research/tools/toolGate.ts 第 7 道闸。
+  'duplicate_evidence_gap',
 ];
 
 export function assertSearchToolResult(value: unknown): asserts value is SearchToolResult {

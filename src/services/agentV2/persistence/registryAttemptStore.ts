@@ -29,6 +29,8 @@ interface AttemptRow {
   target_refs: string;
   status: SearchAttemptStatus;
   error_code: string | null;
+  /** P1-1：可空——只有携带非空 gapId 的调用才有值，见 SearchAttemptRecord.gapFingerprint 头注释 */
+  gap_fingerprint: string | null;
 }
 
 function rowToAttempt(row: AttemptRow): SearchAttemptRecord {
@@ -42,6 +44,7 @@ function rowToAttempt(row: AttemptRow): SearchAttemptRecord {
     targetRefs: safeParse<string[]>(row.target_refs, []),
     status: row.status,
     errorCode: row.error_code ?? undefined,
+    gapFingerprint: row.gap_fingerprint ?? undefined,
   };
 }
 
@@ -109,8 +112,8 @@ export async function insertAttempt(record: SearchAttemptRecord): Promise<boolea
   const result = await db.execute(
     `INSERT INTO agent_search_attempts
        (action_id, research_session_id, turn_index, tool, query, query_fingerprint,
-        target_refs, status, error_code, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        target_refs, status, error_code, gap_fingerprint, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(action_id) DO NOTHING`,
     [
       record.actionId,
@@ -122,6 +125,7 @@ export async function insertAttempt(record: SearchAttemptRecord): Promise<boolea
       JSON.stringify(record.targetRefs),
       record.status,
       record.errorCode ?? null,
+      record.gapFingerprint ?? null,
       now,
       now,
     ],
@@ -203,7 +207,7 @@ export async function attemptById(
   try {
     const rows = await db.select<AttemptRow[]>(
       `SELECT action_id, research_session_id, turn_index, tool, query, query_fingerprint,
-              target_refs, status, error_code
+              target_refs, status, error_code, gap_fingerprint
          FROM agent_search_attempts WHERE action_id = ? AND research_session_id = ?`,
       [actionId, researchSessionId],
     );
@@ -340,6 +344,36 @@ export async function seenEffectiveFingerprints(researchSessionId: string): Prom
 }
 
 /**
+ * P1-1（BEV-368 §8.7）：本会话内已有效消耗过的 evidence-gap 组合指纹 → 命中次数——
+ * 排除 rejected/failed，与 seenEffectiveFingerprints 同一口径（被拒绝或技术失败的尝试
+ * 不该把这个 gap+tool+范围组合永久锁死）。gap_fingerprint 是研究层（research/tools/
+ * toolGate.ts）算好落库的完整指纹串，这里只按值分组计数，不重新计算——避免持久层反向
+ * 依赖 research/queryFingerprint.ts。计数供拒绝文案里的「已尝试 N 次」，不是纯粹的判重
+ * Set：正常情况下命中即拒绝，故大多数 gap 的计数恒为 0 或 1，但同轮并发/历史重放等场景
+ * 允许 >1，如实累计不做上限。
+ */
+export async function consumedGapFingerprints(researchSessionId: string): Promise<Map<string, number>> {
+  const db = await agentDb();
+  if (!db) return new Map();
+  try {
+    const rows = await db.select<Array<{ gap_fingerprint: string }>>(
+      `SELECT gap_fingerprint FROM agent_search_attempts
+        WHERE research_session_id = ? AND status NOT IN ('rejected', 'failed')
+          AND gap_fingerprint IS NOT NULL`,
+      [researchSessionId],
+    );
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      counts.set(row.gap_fingerprint, (counts.get(row.gap_fingerprint) ?? 0) + 1);
+    }
+    return counts;
+  } catch (e) {
+    console.warn('[agentV2] consumedGapFingerprints 失败:', e);
+    return new Map();
+  }
+}
+
+/**
  * BEV-376：作答闸门 Risk Gate 的信号来源之一——同会话内被结构化闸门/预算/技术失败
  * 拒绝过的检索调用数。rejected 单独统计（不含 failed/empty）：那两种是"搜了但没料"，
  * 不代表模型的检索行为本身有问题，只有 rejected 才是真正"越界/超预算/重复"的信号。
@@ -374,7 +408,7 @@ export async function completedReadPageAttemptByUrl(
   try {
     const rows = await db.select<AttemptRow[]>(
       `SELECT action_id, research_session_id, turn_index, tool, query, query_fingerprint,
-              target_refs, status, error_code
+              target_refs, status, error_code, gap_fingerprint
          FROM agent_search_attempts
         WHERE research_session_id = ? AND tool = 'read_page' AND query_fingerprint = ? AND status = 'completed'
         ORDER BY created_at ASC LIMIT 1`,

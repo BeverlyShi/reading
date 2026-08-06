@@ -1,8 +1,8 @@
 /**
  * toolGate.test.ts — 检索工具边界硬闸（BEV-371）
  *
- * 纯函数测试，不接库：全部输入内存构造，覆盖七道闸各自的拒绝码、按序短路、
- * scope/capability 的收窄逻辑与组合指纹判重。
+ * 纯函数测试，不接库：全部输入内存构造，覆盖九道闸各自的拒绝码、按序短路、
+ * scope/capability 的收窄逻辑与组合指纹判重（query 指纹 + P1-1 evidence-gap 指纹）。
  */
 import { describe, it, expect } from 'vitest';
 import { gateSearchCall, type GateContext } from '../research/tools/toolGate';
@@ -190,6 +190,105 @@ describe('gateSearchCall · dedupe（第 6 道闸）', () => {
       ctx({ seenFingerprints: seen }),
     );
     expect(second).toMatchObject({ ok: false, code: 'duplicate_query' });
+  });
+});
+
+describe('gateSearchCall · dedupe evidence gap（第 7 道闸，P1-1）', () => {
+  it('同 gap 同 tool 同范围第二次搜索被拒——即使改写了 query（Trace A SHIFT 场景）', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: '作者如何定义 SHIFT', gapId: 'definition', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const consumed = new Map<string, number>([[first.gapFingerprint!, 1]]);
+    const second = gateSearchCall(
+      'search_books',
+      { query: 'SHIFT 概念的具体含义是什么', gapId: 'definition', targetRefs: ['book:b1'] },
+      ctx({ consumedGapFingerprints: consumed }),
+    );
+    expect(second).toMatchObject({ ok: false, code: 'duplicate_evidence_gap' });
+    if (second.ok) throw new Error('unexpected pass');
+    expect(second.message).toContain('definition');
+    expect(second.message).toContain('1');
+  });
+
+  it('同 gap 换 targetRefs → 放行（范围变化属实质变化）', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'definition', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const consumed = new Map<string, number>([[first.gapFingerprint!, 1]]);
+    const c = ctx({
+      contract: { resolvedScope: resolvedScope(['book:b1', 'book:b2']), sourceConstraint: { mode: 'none' } },
+      searchableIds: ['b1', 'b2'],
+      consumedGapFingerprints: consumed,
+    });
+    const second = gateSearchCall(
+      'search_books',
+      { query: 'q2', gapId: 'definition', targetRefs: ['book:b2'] },
+      c,
+    );
+    expect(second.ok).toBe(true);
+  });
+
+  it('同 gap 换 tool → 放行（工具变化属实质变化）', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'definition', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const consumed = new Map<string, number>([[first.gapFingerprint!, 1]]);
+    const second = gateSearchCall(
+      'search_web',
+      { query: 'q', gapId: 'definition' },
+      ctx({ consumedGapFingerprints: consumed }),
+    );
+    expect(second.ok).toBe(true);
+  });
+
+  it('不同 gap 词汇相近互不误杀（definition vs symptoms）', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: 'Busy Brain 定义', gapId: 'definition', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const consumed = new Map<string, number>([[first.gapFingerprint!, 1]]);
+    const second = gateSearchCall(
+      'search_books',
+      { query: 'Busy Brain 症状', gapId: 'symptoms', targetRefs: ['book:b1'] },
+      ctx({ consumedGapFingerprints: consumed }),
+    );
+    expect(second.ok).toBe(true);
+  });
+
+  it('不带 gapId 的调用不受这道闸影响（老会话/降级兼容）', () => {
+    // 刻意构造一个与「假如带了 gapId」会撞上的已消耗集合，验证不带 gapId 时完全绕开判定。
+    const consumed = new Map<string, number>([['definition|search_books|book:b1', 5]]);
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', targetRefs: ['book:b1'] },
+      ctx({ consumedGapFingerprints: consumed }),
+    );
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('coverage bootstrap 三连击（同 tool、无 gapId、各自不同 targetRefs）互不自撞', () => {
+    const consumed = new Map<string, number>();
+    for (const ref of ['book:b1', 'book:b2', 'chapter:b1:ch1']) {
+      const c = ctx({
+        contract: { resolvedScope: resolvedScope([ref]), sourceConstraint: { mode: 'none' } },
+        searchableIds: ['b1', 'b2'],
+        allowEmptyCoverageQuery: true,
+        consumedGapFingerprints: consumed,
+      });
+      const verdict = gateSearchCall('search_books', { query: '', targetRefs: [ref] }, c);
+      expect(verdict.ok).toBe(true);
+    }
   });
 });
 

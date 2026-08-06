@@ -153,6 +153,13 @@ export interface SearchAttemptRecord {
   targetRefs: string[];
   status: SearchAttemptStatus;
   errorCode?: string;
+  /**
+   * P1-1（BEV-368 §8.7）：本次调用若携带了非空 gapId，落 gapFingerprint(gapId, tool,
+   * targetRefs) 的完整指纹串（不是裸 gapId）——同 queryFingerprint 一样在研究层（
+   * research/tools/toolGate.ts）算好再落库，持久层只存取不重算，避免持久层反向依赖
+   * research/queryFingerprint.ts。不带 gapId 的调用此列为 undefined。
+   */
+  gapFingerprint?: string;
 }
 
 export interface SearchCandidateRecord {
@@ -246,6 +253,11 @@ export function parseAlias(alias: string): number | null {
  * 均已 supported，却仍请求继续检索——本会话的 closureReason 会在这里落 semantic_sufficient，
  * 见 persistence/registrySessionStore.ts markSemanticSufficientClosure）、
  * invalid_assessment_alias（supportingAliases 引用了本会话尚未登记的别名）。
+ *
+ * P1-1（BEV-368 §8.7）追加一个：duplicate_evidence_gap——本次调用携带的 gapId 与工具/目标
+ * 范围组合（research/queryFingerprint.ts gapFingerprint）已在本会话被有效尝试过（非
+ * rejected/failed），只在调用携带非空 gapId 时才可能触发，与 duplicate_query（query 原文
+ * 判重）是正交的两道闸，见 research/tools/toolGate.ts 第 7 道闸。
  */
 export type RejectionCode =
   | 'invalid_arguments'
@@ -271,7 +283,8 @@ export type RejectionCode =
   | 'query_language_mismatch'
   | 'gap_not_open'
   | 'all_required_supported'
-  | 'invalid_assessment_alias';
+  | 'invalid_assessment_alias'
+  | 'duplicate_evidence_gap';
 
 /**
  * search_books / search_web 单次调用的模型可见结果。模型可见面只有 alias/snippet/

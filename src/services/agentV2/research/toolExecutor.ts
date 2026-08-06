@@ -139,6 +139,13 @@ export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
     actionId: string,
   ) => Promise<SearchCandidateRecord[]>;
   seenEffectiveFingerprints: (researchSessionId: string) => Promise<Set<string>>;
+  /**
+   * P1-1（BEV-368 §8.7）：本会话已有效消耗（非 rejected/failed）过的 evidence-gap 组合
+   * 指纹 → 命中次数，供 research/tools/toolGate.ts 第 7 道闸判定与拒绝文案的「已尝试 N
+   * 次」。可选——未接线时按空 Map 处理，等价于「本会话尚无 gap 被消耗过」，只影响携带了
+   * 非空 gapId 的调用，不影响向后兼容路径。
+   */
+  consumedGapFingerprints?: (researchSessionId: string) => Promise<Map<string, number>>;
   deriveBudgetState: (researchSessionId: string) => Promise<ResearchBudgetState>;
   completedSourceRefs?: (researchSessionId: string) => Promise<Set<string>>;
   /**
@@ -842,6 +849,9 @@ export async function executeSearchTurn(
   const searchableIds = searchableBookIds(resources);
   const webAvailable = await deps.webAvailable();
   const seenFingerprintsLocal = new Set(await deps.registry.seenEffectiveFingerprints(researchSessionId));
+  // P1-1：与 seenFingerprintsLocal 同一模式——批内本地拷贝，闸门放行后立即累加，保证同批
+  // 内多个调用命中同一 gap 组合时后到者也能被拦下（不依赖两次落库之间的时间差）。
+  const consumedGapFingerprintsLocal = new Map(await deps.registry.consumedGapFingerprints?.(researchSessionId) ?? new Map());
   const exhaustedSourceRefs = await deps.registry.completedSourceRefs?.(researchSessionId) ?? new Set<string>();
   const knownAliasOrdinalsLocal = await deps.registry.knownAliasOrdinals?.(researchSessionId) ?? new Set<number>();
   const initialBudget = await deps.registry.deriveBudgetState(researchSessionId);
@@ -982,6 +992,7 @@ export async function executeSearchTurn(
       searchableIds,
       webAvailable,
       seenFingerprints: seenFingerprintsLocal,
+      consumedGapFingerprints: consumedGapFingerprintsLocal,
       budgetRemaining: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
       exhaustedSourceRefs,
       knownAliasOrdinals: knownAliasOrdinalsLocal,
@@ -1028,6 +1039,14 @@ export async function executeSearchTurn(
     }
 
     seenFingerprintsLocal.add(verdict.fingerprint);
+    // P1-1：本次调用若携带非空 gapId，登记进本批已消耗集合——同批内后到的同 gap 组合调用
+    // 即可被拦下，不依赖两次落库之间的时间差（同 seenFingerprintsLocal.add 的取舍）。
+    if (verdict.gapFingerprint) {
+      consumedGapFingerprintsLocal.set(
+        verdict.gapFingerprint,
+        (consumedGapFingerprintsLocal.get(verdict.gapFingerprint) ?? 0) + 1,
+      );
+    }
     // P0-4b（BEV-368 §8.5「批次预算」）：coverage 会话 turn 0 的结构 bootstrap 不占模型自主
     // 补搜的预算——与 persistence/registryAttemptStore.ts deriveBudgetState 的 spentSearchCalls
     // 排除口径同一判据（tool==='search_books' && turnIndex===0 && evidenceGoal==='coverage'）。
@@ -1046,6 +1065,7 @@ export async function executeSearchTurn(
       queryFingerprint: verdict.fingerprint,
       targetRefs: verdict.resolvedTargetRefs,
       status: 'running',
+      ...(verdict.gapFingerprint ? { gapFingerprint: verdict.gapFingerprint } : {}),
     });
     traceV2ToolGate(researchSessionId, turnIndex, {
       tool: call.tool,
