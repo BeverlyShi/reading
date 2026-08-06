@@ -7,7 +7,8 @@
  * 全书概览一期（BEV-368 方案评审稿）：整本书分支按三层判定收窄取数方式——
  *   1. 短文档（totalChars ≤ COVERAGE_MAX_CHARS）：全章完整读，coverage=complete；
  *   2. 长文档 + 目录信息量达标（skeletonInformative）：逐正文章节交出可引用骨架
- *      （标题 + 首段），contextText 附完整目录；
+ *      （模型可见 snippet 只有章节标题，首段全文仅作内部验真/定位语料，P0-1 去噪），
+ *      contextText 附完整目录；
  *   3. 长文档 + 目录信息量不达标：降级为现状引言/首章样本行为，contextText 额外
  *      提示模型目录信息量低、需补定向检索。
  * 三层与 semanticSearchService 的「短文档直读」（DIRECT_READ_MAX_CHARS，relevance
@@ -20,7 +21,6 @@ import type { TocItem } from '@/types/book';
 import { getDb } from '../../../db';
 import { readSection, type ReadSectionResult } from '../../../readSectionService';
 import { normalizeHref } from '@/utils/hrefUtils';
-import { sliceByCodePoints } from '../../tokens';
 import {
   chapterRef,
   parseRef,
@@ -40,8 +40,6 @@ export const COVERAGE_MAX_CHARS = 12_000;
 // ── 骨架体积控制 ──
 /** 正文章节数超过此值时，骨架候选只取前 N 章（其余仍出现在 contextText 完整目录里）。 */
 const SKELETON_MAX_CHAPTERS = 30;
-/** 单条骨架 snippet（"第N章 标题：首段截断"）目标长度上限。 */
-const SKELETON_SNIPPET_MAX_CHARS = 110;
 /**
  * loadChapterFirstParagraphs 按 summary_order 只取前 N 行（N = SKELETON_MAX_CHAPTERS + 余量），
  * 不无条件拉全书章节——buildSkeletonResults 消费的 contentChs 本就只取前 SKELETON_MAX_CHAPTERS
@@ -241,14 +239,16 @@ export function skeletonInformative(chapters: Array<{ title: string | null }>): 
  * 延迟优化第三轮：逐章各写一句的"按章节顺序组织脉络"实测会诱导逐章罗列（18 章各一句配一条
  * 引用），既是产品稿反对的"注水目录"形态，别名映射又高频张冠李戴（引文与陈述章节错位）导致
  * 终端审查大量 citation_mismatch 不收敛；改为按大板块分组归纳、合并引用代表性章节。
+ * P0-1（骨架去噪）：骨架条目不再携带首段截断，模型只看到目录与章节标题——文案同步改为
+ * 明确提示"骨架只含结构信息，不得仅凭标题作答"，逼模型为实质内容主动发起语义检索。
  */
 function skeletonGuidance(): string {
-  return '已按目录顺序提供全书骨架：完整目录 + 每个正文章节的首段样本。'
+  return '已按目录顺序提供全书骨架：完整目录 + 每个正文章节的标题，不含正文内容。'
     + '作答请按书的大板块（part/section/阶段性主题）分组归纳，不要逐章各写一句；'
     + '每个板块写 2-4 句概括，合并引用该板块内代表性章节条目，一句可并列多个 [[cite:src_N]]；'
     + '引用哪章的条目就只支撑该章相关的陈述，勿张冠李戴；'
-    + '骨架已覆盖全书结构；如需补充板块实质内容，至多 1-2 轮并发检索（预算仅 4 次），'
-    + '然后必须 submit_answer，不得仅凭章节标题与首段作答，也不得反复串行试探；'
+    + '骨架仅覆盖全书结构，不得仅凭章节标题作答——板块实质内容须先补充定向语义检索取得正文'
+    + '证据，至多 1-2 轮并发检索（预算仅 4 次），然后必须 submit_answer，不得反复串行试探；'
     + '结尾允许少量综合句，但须明确标注为"综合概括"；'
     + '引用章节时使用章节标题原文中的编号/名称，不要自行为章节重新编号。';
 }
@@ -260,7 +260,9 @@ function degradedGuidance(structure: BookStructure, chapters: BookStructure['cha
 }
 
 /**
- * 单条正文章节的骨架结果：标题 + 首段截断 snippet，首段全文与 CFI 作为可引用证据。
+ * 单条正文章节的骨架结果：模型可见 snippet 只有章节标题（P0-1：不再拼接首段截断——
+ * 叙事型非虚构作品常以轶事开章，首段并不概括章节主题，暴露给模型只会诱导把随机开头
+ * 误当章节摘要引用）。首段全文仍写入 book.text，只作为内部验真/定位语料，不进模型视野。
  *
  * 章节头一律用标题原文，不合成"第N章"序号：书本章节标题常自带编号（如"5: Sleep..."），
  * 顺位（summary_order，Introduction 占第 1 位）与标题原文编号天然错位——合成序号会与
@@ -276,10 +278,7 @@ function chapterSkeletonEntry(
   firstParagraph: ChapterFirstParagraph['firstParagraph'],
 ): NormalizedSearchResult {
   const title = chapter.title?.trim() || chapter.href;
-  const header = title;
   const excerptSource = firstParagraph?.text ?? '';
-  const excerptBudget = Math.max(0, SKELETON_SNIPPET_MAX_CHARS - header.length - 1);
-  const excerpt = excerptSource ? sliceByCodePoints(excerptSource, excerptBudget) : '';
   // 骨架候选的证据正文只有首段全文——首段多为轶事开头，脉络句引用它支撑"该章讲述X主题"
   // 这类结构性陈述时，验真语料（下方 book.text，quoteVerification.verificationCorpusOf 的
   // book 分支取值来源）与晋升后随 Evidence.sourceFacts 一并送到终端审查器的材料里都看不到
@@ -293,7 +292,7 @@ function chapterSkeletonEntry(
     questionId: 'loop',
     source: 'book',
     title: `${structure.title} · ${title}`,
-    snippet: excerpt ? `${header}：${excerpt}` : header,
+    snippet: title,
     // 首段缺 CFI（或该章尚无段落）时不可引用，仍进模型视野供判断
     citable: Boolean(firstParagraph?.cfiStart),
     book: {

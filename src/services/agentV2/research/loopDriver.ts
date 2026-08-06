@@ -213,14 +213,18 @@ function forcedSubmitQuoteOf(candidate: SearchCandidateRecord): string {
 }
 
 /**
- * 只保留「截断后仍够得上验真下限」的候选：这份草稿的引文依据就是截断后的 snippet，
- * 归一化长度 < MIN_VERIFIABLE_QUOTE_CHARS 的候选送进 answerGate 必吃 quote_too_short，
- * 白付一次 repair（甚至把整份代提交拖成 fallback）。用与 quoteVerification 同源的尺子
- * 在拼装时就滤掉。
+ * 只保留「截断后仍够得上验真下限」且「不是结构占位样本」的候选：
+ *  - 验真下限：这份草稿的引文依据就是截断后的 snippet，归一化长度 < MIN_VERIFIABLE_QUOTE_CHARS
+ *    的候选送进 answerGate 必吃 quote_too_short，白付一次 repair（甚至把整份代提交拖成
+ *    fallback）。用与 quoteVerification 同源的尺子在拼装时就滤掉。
+ *  - 结构占位样本（P0-1）：coverage 骨架/降级样本条目（claimCandidateForResult 登记时打上
+ *    sourceFacts.structuralSample）是目录/首段这类结构性材料，不是能支撑事实性主张的正文
+ *    证据，系统兜底不得拿它拼答案。
  */
 function eligibleForcedSubmitCandidates(candidates: SearchCandidateRecord[]): SearchCandidateRecord[] {
   return candidates.filter(
-    c => normalizedLengthOf(forcedSubmitQuoteOf(c)) >= MIN_VERIFIABLE_QUOTE_CHARS,
+    c => !c.sourceFacts.structuralSample
+      && normalizedLengthOf(forcedSubmitQuoteOf(c)) >= MIN_VERIFIABLE_QUOTE_CHARS,
   );
 }
 

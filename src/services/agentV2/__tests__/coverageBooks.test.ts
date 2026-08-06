@@ -254,9 +254,10 @@ describe('coverage bootstrap · 整本书三层确定性阶梯', () => {
     );
     // citable = 首段有 CFI；第 4 章缺 CFI → citable:false
     expect(output.results.map(r => r.citable)).toEqual([true, true, true, true, false]);
-    // snippet 含标题
-    expect(output.results[0].snippet).toContain('Introduction');
-    expect(output.results[4].snippet).toContain('Your Plan');
+    // snippet 只含章节标题，不再拼接首段截断（P0-1：骨架去噪）
+    expect(output.results[0].snippet).toBe('Introduction');
+    expect(output.results[4].snippet).toBe('4: Your Plan');
+    expect(output.results.every(r => !r.snippet.includes('首段正文'))).toBe(true);
     // book.text（验真语料 + 随 Evidence 送到终端审查器的材料）前置章节头行，
     // 让审查器能看到章节标题、不只看到轶事开头的首段正文；标题原文直接用，不合成序号
     // （避免与标题自带编号，如"4: Your Plan"，打架导致审查器判 citation_mismatch）
