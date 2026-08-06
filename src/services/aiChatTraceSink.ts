@@ -126,7 +126,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance' | 'researcher_delivery';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -140,7 +140,18 @@ export interface TraceRecord {
   query?: string; // kind=retrieval：模型检索词（不截断）
   crossBook?: boolean; // kind=retrieval/route
   targetBookId?: string; // kind=route
-  hits?: Array<{ chunkId: string; score: number; rerank?: number; bookId: string; bookLang?: string; preview: string }>; // kind=retrieval; BEV-328：增 rerank/bookLang
+  hits?: Array<{
+    chunkId: string;
+    score: number;
+    rerank?: number;
+    bookId: string;
+    bookLang?: string;
+    preview: string;
+    ftsRank?: number; // 纯 BM25 命中时的 RRF 融合分（不是名次），P1-3a 透传
+    fusedRank?: number; // 本书 RRF 融合列表中的名次（0 起），P1-3a 透传
+    directRead?: boolean; // 短文档直读命中，P1-3a 透传
+    contextPreview?: string; // chunk.contextText 截断预览（AI 上下文注释），P1-3a 新增
+  }>; // kind=retrieval; BEV-328：增 rerank/bookLang
   retrievalRound?: number; // kind=retrieval：研究环轮次编号（BEV-317 D2-②）
   queryLang?: string; // kind=retrieval：查询语言（BEV-328）
   rerankDegraded?: boolean; // kind=retrieval：精排降级标记（BEV-328）
@@ -246,6 +257,9 @@ export interface TraceRecord {
   promptBudgetInfo?: unknown;
   // kind=summary_maintenance 的字段（A3-d：滚动摘要维护结果与 patch 命中/拒收计数）
   summaryMaintenanceInfo?: unknown;
+  // kind=researcher_delivery 的字段（P1-3a：toolExecutor.ts 交付层长度/截断打点）
+  deliveryTurnIndex?: number;
+  deliveryInfo?: unknown;
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -452,6 +466,24 @@ export async function sinkResearchToolGate(
     researchSessionId,
     toolGateTurnIndex: turnIndex,
     toolGateInfo: info,
+  });
+}
+
+/** research/toolExecutor.ts 交付给模型的候选长度/截断打点（P1-3a，见 traceAdapter.ts ResearcherDeliveryTraceInfo）。 */
+export async function sinkResearcherDelivery(
+  researchSessionId: string,
+  turnIndex: number,
+  info: unknown,
+): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'researcher_delivery',
+    researchSessionId,
+    deliveryTurnIndex: turnIndex,
+    deliveryInfo: info,
   });
 }
 
@@ -715,6 +747,10 @@ export async function sinkRetrieval(
       bookId: h.chunk.bookId,
       ...(h.bookLang ? { bookLang: h.bookLang } : {}),
       preview: truncate(h.chunk.text, 300),
+      ...(h.ftsRank !== undefined ? { ftsRank: h.ftsRank } : {}),
+      ...(h.fusedRank !== undefined ? { fusedRank: h.fusedRank } : {}),
+      ...(h.directRead ? { directRead: true } : {}),
+      ...(h.chunk.contextText ? { contextPreview: truncate(h.chunk.contextText, 200) } : {}),
     })),
   };
 

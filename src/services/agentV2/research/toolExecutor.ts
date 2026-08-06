@@ -47,7 +47,7 @@ import { ACTION_TIMEOUT_MS, MAX_BATCH_CONCURRENCY, TRANSCRIPT_CALL_MAX_CHARS, TR
 import { attemptFingerprint } from './queryFingerprint';
 import { sliceByCodePoints } from '../tokens';
 import { resolveResources as resolveResourcesReal, searchableBookIds, type ResolveResourcesInput } from './resourceResolver';
-import { traceV2ToolGate } from '../traceAdapter';
+import { traceV2ResearcherDelivery, traceV2ToolGate } from '../traceAdapter';
 import { GENERIC_REJECTION_MESSAGES, gateSearchCall, type GateContext } from './tools/toolGate';
 import { executeReadPage, type ReadPageCall, type ReadPageDeps, type ReadPageRegistryDeps } from './tools/readPage';
 import {
@@ -682,6 +682,40 @@ function enforceCallBudget(result: SearchToolResult): void {
   }
 }
 
+/**
+ * P1-3a：enforceCallBudget 会原地截断 candidates[].snippet / contextText，截断前先拍一张
+ * 长度快照，截断后与之比对即可得出「原始/交付长度、是否被截断」，不需要额外记正文。
+ */
+function snapshotDeliverySizes(result: SearchToolResult): { snippetChars: number[]; contextTextChars?: number } {
+  return {
+    snippetChars: result.candidates.map(c => c.snippet.length),
+    contextTextChars: result.contextText?.length,
+  };
+}
+
+function deliveryTraceInfoFor(
+  result: SearchToolResult,
+  before: { snippetChars: number[]; contextTextChars?: number },
+) {
+  const contextTextDeliveredChars = result.contextText?.length ?? 0;
+  return {
+    toolUseId: result.toolUseId,
+    candidates: result.candidates.map((c, i) => {
+      const originalChars = before.snippetChars[i] ?? c.snippet.length;
+      return {
+        alias: c.alias,
+        snippetOriginalChars: originalChars,
+        snippetDeliveredChars: c.snippet.length,
+        snippetTruncated: c.snippet.length < originalChars,
+      };
+    }),
+    ...(before.contextTextChars !== undefined
+      ? { contextTextOriginalChars: before.contextTextChars, contextTextDeliveredChars }
+      : {}),
+    contextTextTruncated: before.contextTextChars !== undefined && contextTextDeliveredChars < before.contextTextChars,
+  };
+}
+
 // ── 主入口 ───────────────────────────────────────────────────────────────
 
 export async function executeSearchTurn(
@@ -932,7 +966,12 @@ export async function executeSearchTurn(
   await assembleDeliveryContexts(results, turnState);
 
   for (const result of results) {
-    if (result) enforceCallBudget(result);
+    if (!result) continue;
+    const before = snapshotDeliverySizes(result);
+    enforceCallBudget(result);
+    if (result.status === 'ok' && (result.candidates.length > 0 || result.contextText !== undefined)) {
+      traceV2ResearcherDelivery(researchSessionId, turnIndex, deliveryTraceInfoFor(result, before));
+    }
   }
   return results;
 }

@@ -16,7 +16,8 @@ import type { AgentEventSink } from './services';
 import {
   setTraceBaseCorrelation,
   sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO, sinkAnswerReviewIO,
-  sinkProbeIO, sinkResearchPromptBudget, sinkResearchToolGate, sinkResearchTranscript, sinkSummaryMaintenance, sinkTurnStart,
+  sinkProbeIO, sinkResearcherDelivery, sinkResearchPromptBudget, sinkResearchToolGate, sinkResearchTranscript,
+  sinkSummaryMaintenance, sinkTurnStart,
   traceRecordingEnabled,
 } from '../aiChatTraceSink';
 
@@ -163,6 +164,41 @@ export function traceV2ToolGate(researchSessionId: string, turnIndex: number, in
     );
   }
   void sinkResearchToolGate(researchSessionId, turnIndex, info);
+}
+
+/**
+ * P1-3a：模型实际收到的交付层内容打点（research/toolExecutor.ts assembleDeliveryContexts /
+ * enforceCallBudget 之后）——只记长度与截断标志，不复制正文本身，用于区分「候选已进入
+ * 检索结果」与「候选正文真的交付给了模型」，排查 context_text 参与检索但被预算挤掉的情况。
+ */
+export interface ResearcherDeliveryTraceInfo {
+  toolUseId: string;
+  candidates: Array<{
+    alias: string;
+    snippetOriginalChars: number;
+    snippetDeliveredChars: number;
+    snippetTruncated: boolean;
+  }>;
+  contextTextOriginalChars?: number;
+  contextTextDeliveredChars?: number;
+  contextTextTruncated: boolean;
+}
+
+export function traceV2ResearcherDelivery(
+  researchSessionId: string,
+  turnIndex: number,
+  info: ResearcherDeliveryTraceInfo,
+): void {
+  if (consoleEnabled()) {
+    const truncatedCandidates = info.candidates.filter(c => c.snippetTruncated).length;
+    console.log(
+      `[交付] toolUseId=${info.toolUseId} · 候选 ${info.candidates.length} 条（截断 ${truncatedCandidates} 条）`
+      + (info.contextTextDeliveredChars !== undefined
+        ? ` · contextText ${info.contextTextDeliveredChars}字${info.contextTextTruncated ? '（已截断）' : ''}`
+        : ''),
+    );
+  }
+  void sinkResearcherDelivery(researchSessionId, turnIndex, info);
 }
 
 /**

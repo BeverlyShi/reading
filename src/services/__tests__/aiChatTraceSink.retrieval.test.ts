@@ -1,0 +1,115 @@
+/**
+ * aiChatTraceSink.retrieval.test.ts — P1-3a：sinkRetrieval 落盘 hits 补齐
+ * ftsRank/fusedRank/directRead/contextPreview，字段不存在时不写 key。
+ *
+ * sinkRetrieval 顶部有 `if (!sinkEnabled()) return;` 门，非 Tauri 环境（vitest 恒如此）
+ * 下短路，appendLine 从不被触达——这里沿用 errorLogSink.test.ts 的手法：mock isTauri()
+ * 为 true、`import.meta.env.DEV = true`，让门打开；appendLine 内 traceObserver 是同步
+ * 调用（先于文件写入的 await），mock 掉 @tauri-apps/plugin-fs / @tauri-apps/api/path 避免
+ * 真实文件 IO 报错即可安全观测落盘 record 的形状。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@tauri-apps/plugin-fs', () => ({
+  mkdir: vi.fn(),
+  writeTextFile: vi.fn(),
+  BaseDirectory: { AppData: 'AppData' },
+}));
+
+vi.mock('@tauri-apps/api/path', () => ({
+  appDataDir: vi.fn(() => Promise.resolve('/mock/appdata')),
+  join: vi.fn((...args: string[]) => Promise.resolve(args.join('/'))),
+}));
+
+vi.mock('../env', () => ({
+  isTauri: vi.fn(() => true),
+}));
+
+import { setTraceObserver, sinkRetrieval, type TraceRecord } from '../aiChatTraceSink';
+import type { SemanticSearchHit } from '../semanticSearchService';
+import type { ParagraphChunk } from '../../types/mindmap';
+
+function chunk(overrides: Partial<ParagraphChunk> = {}): ParagraphChunk {
+  return {
+    id: 'chunk-1',
+    bookId: 'book-1',
+    chapterChunkId: 'ch-1',
+    text: '正文内容',
+    charCount: 4,
+    cfiStart: null,
+    cfiEnd: null,
+    seq: 0,
+    contextText: null,
+    structGroupId: null,
+    ...overrides,
+  };
+}
+
+describe('sinkRetrieval：hits 字段补齐（P1-3a）', () => {
+  beforeEach(() => {
+    import.meta.env.DEV = true;
+  });
+
+  afterEach(() => {
+    setTraceObserver(null);
+  });
+
+  it('ftsRank/fusedRank/directRead/contextPreview 均存在时逐一落盘', async () => {
+    const observer = vi.fn();
+    setTraceObserver(observer);
+    const hits: SemanticSearchHit[] = [{
+      chunk: chunk({ contextText: '这是 AI 生成的上下文注释' }),
+      score: 0,
+      ftsRank: 0.032,
+      fusedRank: 2,
+      directRead: true,
+    }];
+
+    await sinkRetrieval('query text', hits, false);
+
+    expect(observer).toHaveBeenCalled();
+    const record = observer.mock.calls[0][0] as TraceRecord;
+    expect(record.hits?.[0]).toMatchObject({
+      chunkId: 'chunk-1',
+      ftsRank: 0.032,
+      fusedRank: 2,
+      directRead: true,
+      contextPreview: '这是 AI 生成的上下文注释',
+    });
+  });
+
+  it('缺省字段（无 ftsRank/fusedRank/directRead/contextText）时不写对应 key', async () => {
+    const observer = vi.fn();
+    setTraceObserver(observer);
+    const hits: SemanticSearchHit[] = [{
+      chunk: chunk(),
+      score: 0.87,
+    }];
+
+    await sinkRetrieval('query text', hits, false);
+
+    const record = observer.mock.calls[0][0] as TraceRecord;
+    const hit = record.hits?.[0];
+    expect(hit).not.toHaveProperty('ftsRank');
+    expect(hit).not.toHaveProperty('fusedRank');
+    expect(hit).not.toHaveProperty('directRead');
+    expect(hit).not.toHaveProperty('contextPreview');
+  });
+
+  it('contextPreview 截断到 200 字', async () => {
+    const observer = vi.fn();
+    setTraceObserver(observer);
+    const longContext = 'A'.repeat(250);
+    const hits: SemanticSearchHit[] = [{
+      chunk: chunk({ contextText: longContext }),
+      score: 0.5,
+    }];
+
+    await sinkRetrieval('query text', hits, false);
+
+    const record = observer.mock.calls[0][0] as TraceRecord;
+    const preview = record.hits?.[0].contextPreview;
+    expect(preview).toBeDefined();
+    expect(preview!.length).toBeLessThanOrEqual(201); // truncate() 附加省略号
+  });
+});

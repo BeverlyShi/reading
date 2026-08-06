@@ -41,12 +41,12 @@ interface FtsSearchResultRaw {
 /** 检索命中：paragraph_chunk 全量字段 + cosine 相似度 + 精排分数 + 章节标题 */
 export interface SemanticSearchHit {
   chunk: ParagraphChunk;
-  score: number; // cosine 向量相似度（BEV-377：纯 BM25 命中时为 RRF 融合分）
+  score: number; // cosine 向量相似度；BEV-377：纯 BM25 命中时置 0（不冒充 cosine，量纲差 ~30 倍）
   rerankScore?: number; // BEV-328：精排分数（0~1，无精排时留空）
   bookLang?: string; // BEV-328：书籍语言（如 'en'/'zh'）
   chapterTitle?: string; // BEV-321：来自 chapter_chunks.chapter_title
   directRead?: boolean; // BEV-377：短文档直读命中（全书返回，非检索排序）
-  ftsRank?: number; // BEV-377：纯 BM25（无向量命中）时的 RRF 分，供排查用
+  ftsRank?: number; // BEV-377：纯 BM25（无向量命中）时的 RRF 融合分（不是名次），供排查用；向量命中项不设置
   fusedRank?: number; // BEV-377：该 hit 在本书 RRF 融合列表中的名次（0 起）；跨量纲排序/截断一律用它，不用 score
 }
 

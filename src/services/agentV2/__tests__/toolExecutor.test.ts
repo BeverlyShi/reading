@@ -28,6 +28,15 @@ vi.mock('../persistence/agentDb', async (orig) => {
 });
 vi.mock('../../contentRawService', () => ({ getContentRawText: contentRawMock.getContentRawText }));
 
+// P1-3a：交付层长度/截断打点（researcher_delivery）——只 spy 这一个函数，其余（如
+// traceV2ToolGate）走真实实现，行为与既有用例一致（sinkEnabled() 在非 Tauri 环境恒 false，
+// 早已是无害空调用，见 aiChatTraceSinkV2.test.ts）。
+const traceSpies = vi.hoisted(() => ({ traceV2ResearcherDelivery: vi.fn() }));
+vi.mock('../traceAdapter', async (orig) => {
+  const actual = await orig<typeof import('../traceAdapter')>();
+  return { ...actual, ...traceSpies };
+});
+
 import { registryStore, conversationStore } from '../persistence';
 import {
   executeSearchTurn,
@@ -80,6 +89,7 @@ beforeEach(async () => {
   holder.db = db;
   contentRawMock.getContentRawText.mockReset();
   contentRawMock.getContentRawText.mockResolvedValue('');
+  traceSpies.traceV2ResearcherDelivery.mockClear();
 });
 
 const DEFAULT_SCOPE: ResolvedScope = {
@@ -1024,6 +1034,82 @@ describe('executeSearchTurn · 单调用预算（B1-c）', () => {
 
   it('口径锁：交付层预算必须小于单调用上限，否则 contextText 一进来就被二次截断', () => {
     expect(TOTAL_DELIVERY_BUDGET_CHARS).toBeLessThan(TRANSCRIPT_CALL_MAX_CHARS);
+  });
+});
+
+describe('executeSearchTurn · researcher_delivery 打点（P1-3a）', () => {
+  /** 登记时 snippet 会截到 TRANSCRIPT_RESULT_MAX_CHARS，这里直接给满长度 */
+  function longSnippetHit(id: string): NormalizedSearchResult {
+    return { ...bookHit(id), snippet: '正'.repeat(TRANSCRIPT_RESULT_MAX_CHARS) };
+  }
+
+  it('未触发预算截断：candidates 与 contextText 均 truncated=false，长度前后一致', async () => {
+    const session = await seedSession('rs-delivery-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    expect(traceSpies.traceV2ResearcherDelivery).toHaveBeenCalledTimes(1);
+    const [sessionId, turnIndex, info] = traceSpies.traceV2ResearcherDelivery.mock.calls[0];
+    expect(sessionId).toBe('rs-delivery-1');
+    expect(turnIndex).toBe(0);
+    expect(info).toMatchObject({
+      toolUseId: 'tu-1',
+      candidates: [{
+        alias: results[0].candidates[0].alias,
+        snippetOriginalChars: results[0].candidates[0].snippet.length,
+        snippetDeliveredChars: results[0].candidates[0].snippet.length,
+        snippetTruncated: false,
+      }],
+      contextTextTruncated: false,
+    });
+  });
+
+  it('contextText 被单调用预算截断：交付长度 < 原始长度，truncated=true', async () => {
+    // coverageContext（TOC/结构说明）不受 assembleDeliveryContexts 自身预算约束——长得
+    // 离谱时只能靠 enforceCallBudget 兜底截断，这是它唯一真正生效的场景（见 toolExecutor.ts
+    // enforceCallBudget 头注释）：普通交付上下文在装配时点已按同一口径算好预算，不会再触发。
+    const session = await seedSession('rs-delivery-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const oversizedCoverageHit: NormalizedSearchResult = {
+      ...bookHit('c1'),
+      coverageContext: '构'.repeat(TRANSCRIPT_CALL_MAX_CHARS + 500),
+    };
+    const deps = makeDeps({ bookResultsByQuery: { q1: [oversizedCoverageHit] } });
+
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    expect(traceSpies.traceV2ResearcherDelivery).toHaveBeenCalledTimes(1);
+    const [, , info] = traceSpies.traceV2ResearcherDelivery.mock.calls[0];
+    expect(info.contextTextTruncated).toBe(true);
+    expect(info.contextTextDeliveredChars).toBe(results[0].contextText!.length);
+    expect(info.contextTextDeliveredChars).toBeLessThan(info.contextTextOriginalChars);
+    // snippet 未被这次截断挤占
+    expect(info.candidates[0].snippetTruncated).toBe(false);
+  });
+
+  it('snippet 被末位候选清空：该候选 snippetTruncated=true，交付长度归零', async () => {
+    const session = await seedSession('rs-delivery-3', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    contentRawMock.getContentRawText.mockResolvedValue('<p>' + '文'.repeat(5000) + '</p>');
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [longSnippetHit('c1'), longSnippetHit('c2'), longSnippetHit('c3')] },
+    });
+
+    await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    const [, , info] = traceSpies.traceV2ResearcherDelivery.mock.calls[0];
+    expect(info.candidates[2].snippetTruncated).toBe(true);
+    expect(info.candidates[2].snippetDeliveredChars).toBe(0);
+    expect(info.candidates[2].snippetOriginalChars).toBe(TRANSCRIPT_RESULT_MAX_CHARS);
+    expect(info.candidates[0].snippetTruncated).toBe(false);
   });
 });
 
