@@ -44,8 +44,9 @@ import {
 } from '../protocol';
 import type { AgentEventSink } from '../services';
 import type { ToolExecutorDeps } from '../research/toolExecutor';
-import { createResearcherLoopService, neverStopGuard } from '../research/loopDriver';
+import { createResearcherLoopService, inferSubmissionOriginFromTranscript, neverStopGuard } from '../research/loopDriver';
 import type { LoopGuard, ResearcherLoopDeps } from '../research/loopDriver';
+import { closureReasonForGuardDimension } from '../protocol';
 import { landTurn } from '../research/loopLand';
 import type { LoopCtx } from '../research/loopTypes';
 import { FORCED_CLOSURE_MAX_TOKENS } from '../research/researcherCall';
@@ -224,6 +225,7 @@ async function setup(opts: SetupOptions = {}) {
       addElapsedMs: registryStore.addElapsedMs,
       setSessionTermination: registryStore.setSessionTermination,
       markForcedClosure: registryStore.markForcedClosure,
+      markAnswerPending: registryStore.markAnswerPending,
       citableCandidatesForSession: registryStore.citableCandidatesForSession,
     },
     transcript: {
@@ -976,5 +978,44 @@ describe('assembleMessages · 前缀稳定性', () => {
     // system prompt / 契约摘要本身也逐字节不变
     const asSystemUser = (msgs: LlmMessage[]) => msgs.slice(0, 2);
     expect(asSystemUser(messagesN1)).toEqual(asSystemUser(messagesN));
+  });
+});
+
+// ── P0-4a：closureReason 映射 + submissionOrigin 老会话兼容兜底（BEV-368 §8.5）────────────
+
+describe('closureReasonForGuardDimension（protocol/registry.ts）', () => {
+  it('机械维度逐一映射到对应 closureReason', () => {
+    expect(closureReasonForGuardDimension('max_search_calls')).toBe('search_budget');
+    expect(closureReasonForGuardDimension('max_page_reads')).toBe('read_budget');
+    expect(closureReasonForGuardDimension('max_turns')).toBe('turn_limit');
+    expect(closureReasonForGuardDimension('max_elapsed_ms')).toBe('elapsed_time');
+    expect(closureReasonForGuardDimension('no_progress')).toBe('no_progress');
+  });
+
+  it('未收录的维度字符串返回 undefined（防御性兜底，不落库瞎猜）', () => {
+    expect(closureReasonForGuardDimension('unknown_dimension')).toBeUndefined();
+  });
+});
+
+describe('inferSubmissionOriginFromTranscript（老会话保守兼容兜底，本任务只实现+单测，不接线）', () => {
+  it('transcript 里的 submit_answer 来自系统代提交常量 → system_fallback', () => {
+    const transcript: TranscriptEntry[] = [
+      { kind: 'assistant', turnIndex: 0, ordinal: 0, toolCalls: [{ toolUseId: 'system_forced_submit', tool: 'submit_answer', input: { coverage: 'partial', answerDraft: 'x' } }] },
+    ];
+    expect(inferSubmissionOriginFromTranscript(transcript)).toBe('system_fallback');
+  });
+
+  it('transcript 里的 submit_answer 来自模型正常调用（非系统代提交常量）→ researcher', () => {
+    const transcript: TranscriptEntry[] = [
+      { kind: 'assistant', turnIndex: 0, ordinal: 0, toolCalls: [{ toolUseId: 'tu-model-1', tool: 'submit_answer', input: { coverage: 'complete', answerDraft: 'x' } }] },
+    ];
+    expect(inferSubmissionOriginFromTranscript(transcript)).toBe('researcher');
+  });
+
+  it('transcript 里找不到 submit_answer 调用 → undefined（不得乐观判定）', () => {
+    const transcript: TranscriptEntry[] = [
+      { kind: 'assistant', turnIndex: 0, ordinal: 0, toolCalls: [{ toolUseId: 'tu-1', tool: 'search_books', input: { query: 'q1' } }] },
+    ];
+    expect(inferSubmissionOriginFromTranscript(transcript)).toBeUndefined();
   });
 });

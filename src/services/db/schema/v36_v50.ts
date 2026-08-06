@@ -862,4 +862,18 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       DELETE FROM chunk_fts;
     `,
   },
+  {
+    // v65: P0-4a（BEV-368 §8.5/§8.6）——收口事实持久化前置。agent_research_sessions 追加
+    // 两个正交的可空列：closure_reason（为什么停止搜索：predicate/研究/序号维度，见
+    // protocol/registry.ts closureReasonForGuardDimension）、submission_origin（最后由谁
+    // 提交：researcher/system_fallback，见 loopLand.ts landSubmitAnswer）。
+    // 纯 ALTER ADD COLUMN（沿用 v57/v58/v59/v60/v62 口径）：存量行两列皆 NULL，应用层读出
+    // undefined，不需要回填——老会话「强制收口是否发生」仍只能靠既有 termination_reason
+    // 的 forced_closure: 前缀判定，这两列只服务新会话。
+    version: 65,
+    sql: `
+      ALTER TABLE agent_research_sessions ADD COLUMN closure_reason TEXT;
+      ALTER TABLE agent_research_sessions ADD COLUMN submission_origin TEXT;
+    `,
+  },
 ];

@@ -36,6 +36,39 @@ export interface ResearchBudgetLimits {
   pageReads: number;
 }
 
+/**
+ * P0-4a（BEV-368 §8.5）：收口事实拆成两个正交维度——「为什么停止搜索」与「最后由谁提交」，
+ * 单一三态枚举会混淆二者（协议校验失败也可能触发系统代提交，却未必先发生预算收口）。
+ * 本次只做持久化前置：落库 + 恢复透传，不改 Gate/Compose/Repair 的判定语义（P0-4b）。
+ */
+export type ClosureReason =
+  | 'search_budget'
+  | 'read_budget'
+  | 'turn_limit'
+  | 'no_progress'
+  | 'elapsed_time'
+  /** 只在 P0-3 Evidence Assessment 落地后才会真正写入，本任务不落这条路径 */
+  | 'semantic_sufficient';
+
+/** researcher=模型正常 submit_answer；system_fallback=系统代提交（loopDriver.ts systemForcedSubmit） */
+export type SubmissionOrigin = 'researcher' | 'system_fallback';
+
+/**
+ * research/loopGuard.ts 触发维度字符串 → ClosureReason 的显式映射，供
+ * persistence/registrySessionStore.ts markForcedClosure 落库时调用。dimension 未收录
+ * （理论上不该发生，防御性兜底）时返回 undefined，不落 closure_reason 列。
+ */
+export function closureReasonForGuardDimension(dimension: string): ClosureReason | undefined {
+  switch (dimension) {
+    case 'max_search_calls': return 'search_budget';
+    case 'max_page_reads': return 'read_budget';
+    case 'max_turns': return 'turn_limit';
+    case 'max_elapsed_ms': return 'elapsed_time';
+    case 'no_progress': return 'no_progress';
+    default: return undefined;
+  }
+}
+
 export interface ResearchSessionV2 {
   schemaVersion: AgentSchemaVersion;
   researchSessionId: string;
@@ -48,6 +81,17 @@ export interface ResearchSessionV2 {
   /** 跨进程累计墙钟（ms）。重启续跑只累加，不归零 */
   elapsedMs: number;
   terminationReason?: string;
+  /**
+   * P0-4a：Guard 判定强制收口时落的机械触发维度（closureReasonForGuardDimension 的映射结果）。
+   * 老会话（列新增前创建）恒为 undefined，不代表「未曾强制收口」——那件事仍只能靠
+   * terminationReason 的 `forced_closure:` 前缀判定（见 loopDriver.ts forcedClosureMarked）。
+   */
+  closureReason?: ClosureReason;
+  /**
+   * P0-4a：submit_answer 落 answer_pending 时原子写入的提交来源。老会话恒为 undefined。
+   * 消费方在本任务内只做透传，不据此改变 complete/partial 判定（P0-4b 才切换该语义）。
+   */
+  submissionOrigin?: SubmissionOrigin;
   /** 预留：会话结束时挂起的决策引用 */
   pendingDecisionRef?: string;
 }

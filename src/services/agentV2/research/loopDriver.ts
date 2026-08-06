@@ -49,12 +49,13 @@ import { callResearcherTurn } from './loopTurn';
 import { landTurn, scopeLabelsOf } from './loopLand';
 import { locateResumePoint } from './registryRecovery';
 import { resolveCoverageScope } from './tools/coverageBooks';
-import type {
-  LoopCtx,
-  LoopGuard,
-  ResearcherLoopDeps,
-  ResumeLoopInput,
-  RunLoopInput,
+import {
+  SYSTEM_FORCED_SUBMIT_TOOL_USE_ID,
+  type LoopCtx,
+  type LoopGuard,
+  type ResearcherLoopDeps,
+  type ResumeLoopInput,
+  type RunLoopInput,
 } from './loopTypes';
 
 export type {
@@ -185,7 +186,6 @@ async function cancelDueToAbort(
 
 /** 首次 forced 收口失败后，下一循环即升级为系统代提交。 */
 const CONSECUTIVE_CLOSURE_FAILURE_ESCALATION_THRESHOLD = 1;
-const SYSTEM_FORCED_SUBMIT_TOOL_USE_ID = 'system_forced_submit';
 const SYSTEM_FORCED_SUBMIT_CANDIDATE_LIMIT = 8;
 const SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS = 200;
 const SYSTEM_FORCED_SUBMIT_PREAMBLE = '研究环未能正常收口，以下为已检索到的相关证据要点：';
@@ -614,6 +614,27 @@ function outcomeForAnswerPending(
     ...(args.citationQuotes ? { citationQuotes: args.citationQuotes } : {}),
     researchSessionId: session.researchSessionId,
   };
+}
+
+/**
+ * P0-4a（BEV-368 §8.5「老会话按保守兼容规则映射」）：只在 session.submissionOrigin 缺失
+ * （两列新增前创建的老会话）时才有意义的兜底推断——扫描 transcript 找 submit_answer 调用，
+ * toolUseId 命中 SYSTEM_FORCED_SUBMIT_TOOL_USE_ID 视为 system_fallback，否则视为
+ * researcher；两者都找不到 submit_answer 时返回 undefined（不得乐观判定）。
+ *
+ * 本任务只实现 + 单测，不接线——outcomeForAnswerPending/resume 一律信任持久化列
+ * （session.submissionOrigin），不调用本函数；接线属于 P0-4b 切换收口语义时的工作。
+ */
+export function inferSubmissionOriginFromTranscript(
+  transcript: TranscriptEntry[],
+): 'researcher' | 'system_fallback' | undefined {
+  for (const entry of transcript) {
+    if (entry.kind !== 'assistant') continue;
+    const submitCall = entry.toolCalls.find(c => c.tool === 'submit_answer');
+    if (!submitCall) continue;
+    return submitCall.toolUseId === SYSTEM_FORCED_SUBMIT_TOOL_USE_ID ? 'system_fallback' : 'researcher';
+  }
+  return undefined;
 }
 
 async function resume(input: ResumeLoopInput, deps: ResearcherLoopDeps): Promise<ResearcherLoopOutcome> {

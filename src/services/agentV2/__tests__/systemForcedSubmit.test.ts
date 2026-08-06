@@ -183,6 +183,7 @@ async function setup(opts: {
       addElapsedMs: registryStore.addElapsedMs,
       setSessionTermination: registryStore.setSessionTermination,
       markForcedClosure: registryStore.markForcedClosure,
+      markAnswerPending: registryStore.markAnswerPending,
       citableCandidatesForSession: registryStore.citableCandidatesForSession,
     },
     transcript: {
@@ -384,12 +385,14 @@ describe('mainLoop · 系统代提交幂等重放（BEV-368 P0-1）', () => {
       ...deps,
       registry: {
         ...deps.registry,
-        setSessionStatusV2: async (id, status) => {
-          if (status === 'answer_pending' && !crashed) {
+        // P0-4a：进入 answer_pending 的落点已改为 markAnswerPending（同一 UPDATE 里附带写
+        // submission_origin，见 loopLand.ts landSubmitAnswer），崩溃注入点同步跟随迁移。
+        markAnswerPending: async (id, submissionOrigin) => {
+          if (!crashed) {
             crashed = true;
             throw new Error('模拟崩溃：answer_pending 未落库');
           }
-          return deps.registry.setSessionStatusV2(id, status);
+          return deps.registry.markAnswerPending(id, submissionOrigin);
         },
       },
     };

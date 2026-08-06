@@ -33,7 +33,7 @@ import { renderSearchToolResult, renderStructuredRejection } from './loopMessage
 import { buildBeginResearchToolResult } from './toolDefinitions';
 import { executeSearchTurn } from './toolExecutor';
 import { GENERIC_REJECTION_MESSAGES } from './tools/toolGate';
-import type { LoopCtx, ResearcherLoopDeps } from './loopTypes';
+import { SYSTEM_FORCED_SUBMIT_TOOL_USE_ID, type LoopCtx, type ResearcherLoopDeps } from './loopTypes';
 
 /**
  * upsertTranscriptEntry + 同缝打点（BEV-368）：landTurn 写入的每条 transcript entry 都是
@@ -135,7 +135,15 @@ async function landSubmitAnswer(
 
   assertSubmitAnswerArgs(submitCall.input);
   const args = submitCall.input;
-  await deps.registry.setSessionStatusV2(sessionId, 'answer_pending');
+  // P0-4a（BEV-368 §8.5）：submissionOrigin 必须在进入 answer_pending 前原子落库——
+  // markAnswerPending 同一 UPDATE 里写 status + submission_origin，取代原先的
+  // setSessionStatusV2(sessionId, 'answer_pending')。toolUseId 命中系统代提交的确定性常量
+  // （loopDriver.ts systemForcedSubmit）即 system_fallback，其余（模型正常 submit_answer）
+  // 一律 researcher。
+  const submissionOrigin = submitCall.toolUseId === SYSTEM_FORCED_SUBMIT_TOOL_USE_ID
+    ? 'system_fallback' as const
+    : 'researcher' as const;
+  await deps.registry.markAnswerPending(sessionId, submissionOrigin);
   emitRuntimeEvent(deps.eventSink, task, {
     type: 'research_answer_pending',
     coverage: args.coverage,

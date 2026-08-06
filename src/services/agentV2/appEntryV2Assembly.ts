@@ -37,6 +37,7 @@ function productionRegistry(): ResearcherLoopRegistryDeps {
     addElapsedMs: registryStore.addElapsedMs,
     setSessionTermination: registryStore.setSessionTermination,
     markForcedClosure: registryStore.markForcedClosure,
+    markAnswerPending: registryStore.markAnswerPending,
     insertAttempt: registryStore.insertAttempt,
     attemptById: registryStore.attemptById,
     rawResultOf: registryStore.rawResultOf,
