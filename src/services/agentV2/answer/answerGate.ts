@@ -15,7 +15,9 @@
  * no_evidence_blocked——这个判断需要额外查一次登记簿，故独立于"全部机械检查"之外。
  */
 
-import type { CitationQuote, EvidenceV2Record, ResearchSessionV2, SearchCandidateRecord } from '../protocol';
+import type {
+  CitationQuote, EvidenceV2Record, ResearchSessionV2, SearchCandidateRecord, SubmissionOrigin,
+} from '../protocol';
 import {
   validateAndPromoteCitations,
   type CitationPromotionRegistryDeps,
@@ -33,7 +35,7 @@ export type MechanicalIssueCode =
   | 'invalid_session_state'
   | 'missing_limitations'
   | 'unexpected_limitations'
-  | 'forced_closure_complete'
+  | 'system_fallback_complete'
   | 'no_citations'
   | 'web_required_missing'
   | CitationValidationIssue['code'];
@@ -55,9 +57,15 @@ export interface AnswerGateInput {
   stats: {
     turnCount: number;
     rejectedCallCount: number;
-    /** BEV-375 起由调用方（answerActorsV2.ts）从 session.termination_reason 的
-     *  `forced_closure:` 前缀读出真值传入，不再是恒 false 的占位钩子 */
-    forcedClosure: boolean;
+    /**
+     * P0-4b（BEV-368 §8.5）：由调用方（answerActorsV2.ts submissionOriginOf）从持久化
+     * session.submissionOrigin 读出，老会话（该列为 NULL）兜底扫描 transcript（见
+     * research/loopDriver.ts inferSubmissionOriginFromTranscript）。只有 system_fallback
+     * （系统代提交）才机械否决 complete；researcher（模型正常提交）按既有证据校验判定，
+     * 不再因"研究期间发生过强制收口"一律否决——预算耗尽只禁止继续检索，不预设答案必须
+     * partial（见文档「收口事实拆成两个正交维度」）。
+     */
+    submissionOrigin: SubmissionOrigin;
   };
   repairCount: number;
 }
@@ -140,10 +148,10 @@ function structuralIssues(input: AnswerGateInput): MechanicalIssue[] {
         message: 'coverage=complete 不得附带 limitations',
       });
     }
-    if (stats.forcedClosure) {
+    if (stats.submissionOrigin === 'system_fallback') {
       issues.push({
-        code: 'forced_closure_complete',
-        message: '强制收口产生的答案只能标记为 partial，不得声称 complete',
+        code: 'system_fallback_complete',
+        message: '系统代提交（模型未配合正常收口）的答案只能标记为 partial，不得声称 complete',
       });
     }
   }
@@ -253,7 +261,7 @@ async function riskGateVerdict(
     && promotion.citations.length <= ANSWER_GATE_LOW_RISK_MAX_CITATIONS;
   const completeNoLimitations = submission.coverage === 'complete'
     && (!submission.limitations || submission.limitations.length === 0);
-  const noRejectedNoForced = stats.rejectedCallCount === 0 && !stats.forcedClosure;
+  const noRejectedNoForced = stats.rejectedCallCount === 0 && stats.submissionOrigin !== 'system_fallback';
   const turnCountOk = stats.turnCount <= ANSWER_GATE_LOW_RISK_MAX_TURNS;
   const lengthOk = submission.answerDraft.length <= ANSWER_GATE_LOW_RISK_MAX_ANSWER_LENGTH;
 

@@ -190,16 +190,18 @@ describe('forcedClosureTools · 强制收口指令与闸门对齐（BEV-377 P0-2
     expect(toolNames(forcedClosureTools())).toEqual(['submit_answer']);
   });
 
-  it('submit_answer description 含"必须取 \'partial\'"', () => {
+  it('P0-4b：submit_answer description 中性表述——只讲预算耗尽不能再检索，不预设 coverage 必须 partial', () => {
     const description = descriptionOf(forcedClosureTools(), 'submit_answer');
-    expect(description).toContain("必须取 'partial'");
-    expect(description).toContain('声称 complete 会被系统拒绝');
+    expect(description).toContain('检索预算已耗尽');
+    expect(description).toContain('如实自判 coverage');
+    expect(description).not.toContain("必须取 'partial'");
+    expect(description).not.toContain('声称 complete 会被系统拒绝');
   });
 
   it('researchPhaseTools 返回的 submit_answer description 不含强制收口段落', () => {
     const description = descriptionOf(researchPhaseTools('none'), 'submit_answer');
-    expect(description).not.toContain("必须取 'partial'");
-    expect(description).not.toContain('声称 complete 会被系统拒绝');
+    expect(description).not.toContain('检索预算已耗尽');
+    expect(description).not.toContain('如实自判 coverage');
   });
 
   it('submit_answer description 含超长截断警示（延迟优化第三轮）', () => {

@@ -91,7 +91,7 @@ const READ_PAGE_DESCRIPTION = [
   'search_web 的检索摘要本身已可直接引用，只有摘要内容截断、或论断复杂需要完整上下文时',
   '才需要调用本工具。书内片段与已经读页产出的别名不需要、也不能再次调用本工具。',
   '已经读取过的页面会直接返回此前抽取好的段落，不会重复下载。',
-  '消耗读页预算（budgetRemaining.pageReads），额度耗尽后无法再调用。',
+  '消耗读页预算，额度耗尽后（工具结果里的 pageReadAvailability 变为 closure_required）无法再调用。',
   '与 search_books / search_web 共享每轮最多 3 个调用的上限，三者合计计数。',
 ].join('');
 
@@ -235,11 +235,13 @@ const SUBMIT_ANSWER_TOOL: object = {
   },
 };
 
-// BEV-377 P0-2：强制收口轮专用 description——普通 SUBMIT_ANSWER_DESCRIPTION 允许 complete/
-// partial 二选一，但强制收口时闸门规则（answerGate.ts forced_closure_complete）只认 partial，
-// 若沿用同一份 description 模型会照常规文案选 complete，一提交必被拒绝、白付一轮 repair。
+// P0-4b（BEV-368 §8.5）：强制收口轮专用 description——预算耗尽只表示不能再检索，不预设
+// coverage 必须是 partial；闸门规则（answerGate.ts system_fallback_complete）只在系统代提交
+// （模型不配合、由代码兜底）时才强制 partial，模型本轮如实提交仍可以是 complete 或 partial。
 const FORCED_SUBMIT_ANSWER_DESCRIPTION = SUBMIT_ANSWER_DESCRIPTION
-  + '（本轮为强制收口：coverage 必须取 \'partial\'，并在 limitations 里如实说明研究被截断的原因与未覆盖部分；声称 complete 会被系统拒绝。'
+  + '（本轮为强制收口：检索预算已耗尽，不能再检索，只能调用 submit_answer 提交答案。请如实自判 '
+  + 'coverage——证据已完整覆盖问题选 complete，仍有真实缺口选 partial 并在 limitations 里如实 '
+  + '说明缺口，不得为了图省事而选择性夸大或低报覆盖度。'
   + '本轮输出长度上限已收紧，超长会被截断导致解析失败，务必短语化要点、严守篇幅指引。）';
 
 const FORCED_SUBMIT_ANSWER_TOOL: object = {

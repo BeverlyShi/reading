@@ -27,6 +27,7 @@ import {
   ProtocolValidationError,
   type AnswerRepairOutput,
   type SourceConstraint,
+  type SubmissionOrigin,
   type TaskContract,
 } from '../protocol';
 import { scopeLabelsOf } from '../research/loopLand';
@@ -56,8 +57,13 @@ export interface ComposeV2Input {
     limitations?: string[];
   };
   evidence: ComposeV2EvidenceEntry[];
-  /** 研究被强制收口过：终稿必须 coverage=partial（与 answerGate forced_closure_complete 对齐） */
-  forcedClosure: boolean;
+  /**
+   * P0-4b（BEV-368 §8.5）：'system_fallback'（系统代提交，模型未配合正常收口）时终稿必须
+   * coverage=partial（与 answerGate system_fallback_complete 对齐）；'researcher'（模型正常
+   * submit_answer）时不强加约束，是否 complete 由证据是否真的完整覆盖问题决定——预算耗尽
+   * 本身不再直接推出 partial。
+   */
+  submissionOrigin: SubmissionOrigin;
 }
 
 /** 单条引文进提示词的长度上限。超长书内 chunk 全文没必要整段进上下文，1200 字已覆盖绝大多数引用需求 */
@@ -77,7 +83,7 @@ const COMPOSE_SYSTEM_PROMPT_V2 = `你是 Reading 应用的终稿撰写模型。�
 2a. 篇幅取舍：宁可短而每句有据，不要长而堆砌无据细节——每保留一个论断都要能挂上支持它的引用；挂不上的铺陈性细节直接删掉，不影响回答结构的完整性。
 3. 题目或作答要求（answerRequirements）中明确给出的结构要求——比较维度、分项判断、时间线、框架——必须逐项落实为答案的实际结构（如分节/分维度展开），而不是把材料罗列出来；某一项确实无材料可写时，在 limitations 中点名说明，不得沉默跳过。
 4. 若题目的前提与证据矛盾（题面断言在证据中不成立），先用一小段明确纠正前提，再基于证据回答可回答的部分。
-5. coverage 判定：要点大纲 coverage=partial 或 forcedClosure=true 时，终稿必须 coverage="partial" 并给出 limitations（继承大纲的 limitations，可补充）；不得升级为 complete。大纲为 complete 且证据确实完整覆盖问题时方可 complete。
+5. coverage 判定：要点大纲 coverage=partial 时，终稿必须 coverage="partial" 并给出 limitations（继承大纲的 limitations，可补充），不得擅自升级为 complete；大纲为 complete 且证据确实完整覆盖问题时方可 complete。若下方另有说明本次由系统代为提交，则不论大纲怎么写都必须遵照该说明处理。
 6. 来源约束（sourceConstraint 与题面中的来源等级要求，如"只使用公司公告/招股书/财报"）必须遵守：不符合该等级的证据不得作为关键结论的唯一依据；确无合规来源时如实降级 partial 并在 limitations 说明。
 
 ### 输入内容
@@ -133,8 +139,9 @@ export function buildComposePayloadV2(input: ComposeV2Input): string {
     }),
     block('evidence', evidence),
     ...(input.contract.evidenceGoal === 'coverage' ? [COVERAGE_FORM_GUIDANCE] : []),
-    ...(input.forcedClosure
-      ? ['本次研究曾被强制收口：coverage 必须取 "partial"，并在 limitations 里如实说明研究被截断。']
+    ...(input.submissionOrigin === 'system_fallback'
+      ? ['本次由系统代为提交（模型未能配合正常收口，不代表模型完成了判断）：coverage 必须取 '
+        + '"partial"，并在 limitations 里如实说明研究被截断、未经模型综合判断。']
       : []),
   ].join('\n\n');
 }

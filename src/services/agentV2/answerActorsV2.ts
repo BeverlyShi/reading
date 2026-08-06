@@ -32,9 +32,11 @@ import {
   type SearchCandidateRecord,
   type SemanticReviewCheck,
   type SemanticReviewResult,
+  type SubmissionOrigin,
 } from './protocol';
 import { operationId, runIdempotentOperation } from './operation';
-import { registryStore } from './persistence';
+import { registryStore, transcriptStore } from './persistence';
+import { inferSubmissionOriginFromTranscript } from './research/loopDriver';
 import type { AgentWorkflowServices } from './services';
 import {
   assertAnswerGateOutcome,
@@ -173,12 +175,18 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
   }
 
   /**
-   * BEV-375：research/loopDriver.ts 的 markForcedClosure 把「强制收口曾发生」写成
-   * `forced_closure:<dimension>` 前缀（session 仍 active，不是终态），此处只判定前缀，
-   * 不解析 dimension——Gate 只需要知道"发生过"，不需要知道具体维度。
+   * P0-4b（BEV-368 §8.5）：Gate/Compose/Repair 判定 complete/partial 的唯一来源——「最后由谁
+   * 提交」，不再是「研究期间是否发生过强制收口」（那件事只回答"为什么停止搜索"，见文档
+   * 「收口事实拆成两个正交维度」）。优先信任 P0-4a 起原子写入的持久化列
+   * session.submissionOrigin；老会话（该列恒 NULL）兜底扫描 transcript
+   * （research/loopDriver.ts inferSubmissionOriginFromTranscript）——查不到 submit_answer
+   * 调用时保守视为 system_fallback，不得乐观放行 complete（同文档「老会话按保守兼容规则
+   * 映射」，与 loopDriver.ts 同名兜底口径一致）。
    */
-  function forcedClosureOf(session: ResearchSessionV2): boolean {
-    return (session.terminationReason ?? '').startsWith('forced_closure:');
+  async function submissionOriginOf(session: ResearchSessionV2): Promise<SubmissionOrigin> {
+    if (session.submissionOrigin) return session.submissionOrigin;
+    const transcript = await transcriptStore.loadTranscript(session.researchSessionId);
+    return inferSubmissionOriginFromTranscript(transcript) ?? 'system_fallback';
   }
 
   /**
@@ -298,14 +306,15 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         now,
         validate: assertAnswerGateOutcome,
         execute: async () => {
-          const [budget, rejectedCallCount] = await Promise.all([
+          const [budget, rejectedCallCount, submissionOrigin] = await Promise.all([
             registryStore.deriveBudgetState(session.researchSessionId),
             registryStore.rejectedAttemptCount(session.researchSessionId),
+            submissionOriginOf(session),
           ]);
           const stats = {
             turnCount: budget.turnCount,
             rejectedCallCount,
-            forcedClosure: forcedClosureOf(session),
+            submissionOrigin,
           };
           // 研究环 submit_answer 已收窄为要点大纲（toolDefinitions.ts SUBMIT_ANSWER_DESCRIPTION，
           // 阅读 agent 延迟优化专项），不再是可直接发布的成文——净室 compose 是唯一负责成文的
@@ -346,7 +355,7 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
                       ...(notes.limitations ? { limitations: notes.limitations } : {}),
                     },
                     evidence: composeEvidenceOf(citable),
-                    forcedClosure: forcedClosureOf(session),
+                    submissionOrigin: stats.submissionOrigin,
                   }, signal);
                 },
               });
@@ -492,6 +501,7 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       }
       traceV2AnswerRepair(session.researchSessionId, { trigger, repairCount: input.repairCount, issueCount: issues.length });
 
+      const submissionOrigin = await submissionOriginOf(session);
       const citableCandidates = await registryStore.citableCandidatesForSession(session.researchSessionId);
       // BEV-378 P0：节选长度按候选条数摊分（条数不裁——少列一个别名，repair 就只能删掉引用它
       // 的论断）。长会话能攒到 40+ 条候选，固定 600 字符会把 repair 上下文顶爆。
@@ -527,6 +537,7 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
               contract: session.contract,
               issues,
               allowlist,
+              submissionOrigin,
             }, signal);
           } catch (error) {
             if (signal.aborted || !(error instanceof ProtocolValidationError)) throw error;
