@@ -161,6 +161,12 @@ export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
    * closureReason，不影响拒绝本身生效。
    */
   markSemanticSufficientClosure?: (researchSessionId: string) => Promise<void>;
+  /**
+   * #16：本会话内是否已发生过至少一次 assessment_required 拒绝（防死锁一次性豁免开关的
+   * 持久化基线，见 research/tools/toolGate.ts 第 9 道闸）。可选——未接线时按 false 处理，
+   * 等价于「本会话尚未发生过该拒绝」，即始终按首次判定处理（不放宽），不影响向后兼容路径。
+   */
+  assessmentViolationOccurred?: (researchSessionId: string) => Promise<boolean>;
 }
 
 export interface ToolExecutorDeps extends Pick<ReadPageDeps, 'readWebpage'> {
@@ -858,6 +864,9 @@ export async function executeSearchTurn(
   const sourcesExhausted = allSourcesExhausted(session.contract, exhaustedSourceRefs);
   const pageReadPermanentlyUnavailable = session.contract.sourceConstraint.mode === 'book_only';
   const knownAliasOrdinalsLocal = await deps.registry.knownAliasOrdinals?.(researchSessionId) ?? new Set<number>();
+  // #16：防死锁一次性豁免开关的批内本地拷贝——同 seenFingerprintsLocal 的取舍：先查持久化
+  // 基线，批内命中一次 assessment_required 拒绝后立即本地置位，保证同批后续调用也能看到。
+  let assessmentViolatedLocal = await deps.registry.assessmentViolationOccurred?.(researchSessionId) ?? false;
   const initialBudget = await deps.registry.deriveBudgetState(researchSessionId);
   let remainingSearchCalls = Math.max(
     0,
@@ -1002,6 +1011,9 @@ export async function executeSearchTurn(
       knownAliasOrdinals: knownAliasOrdinalsLocal,
       ...(call.argumentError ? { argumentError: call.argumentError } : {}),
       allowEmptyCoverageQuery: turnIndex === 0 && session.contract.evidenceGoal === 'coverage',
+      // #16：turn 0（种子检索/coverage bootstrap）豁免，从研究环第 1 轮起结构必填。
+      requireAssessment: turnIndex >= 1,
+      priorAssessmentViolation: assessmentViolatedLocal,
     };
     const verdict = gateSearchCall(call.tool, call.input, ctx);
     if (!verdict.ok) {
@@ -1022,6 +1034,11 @@ export async function executeSearchTurn(
       // 下一轮模型仍从全量工具集里正常选择（不是被 Guard 强制换成收口专用工具集）。
       if (verdict.code === 'all_required_supported') {
         await deps.registry.markSemanticSufficientClosure?.(researchSessionId);
+      }
+      // #16：命中一次 assessment_required 后本地立即置位——同批内后续调用与本次调用一样
+      // 缺 assessment/gapId 时改走防死锁豁免放行，不会在同一批内被连续拒绝。
+      if (verdict.code === 'assessment_required') {
+        assessmentViolatedLocal = true;
       }
       results[i] = {
         toolUseId: call.toolUseId,
@@ -1079,6 +1096,7 @@ export async function executeSearchTurn(
       remainingBudget: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
       actionId,
       ...traceIntentFields(call.input),
+      ...(verdict.assessmentViolation ? { assessmentViolation: true } : {}),
     });
     toExecute.push({
       index: i,

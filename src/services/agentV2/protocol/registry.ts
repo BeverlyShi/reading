@@ -268,6 +268,11 @@ export function parseAlias(alias: string): number | null {
  * 范围组合（research/queryFingerprint.ts gapFingerprint）已在本会话被有效尝试过（非
  * rejected/failed），只在调用携带非空 gapId 时才可能触发，与 duplicate_query（query 原文
  * 判重）是正交的两道闸，见 research/tools/toolGate.ts 第 7 道闸。
+ *
+ * #16 追加一个：assessment_required——研究环第 1 轮起（turn 0 种子检索/coverage bootstrap
+ * 豁免）search_books/search_web 缺 assessment 或缺 gapId，见 research/tools/toolGate.ts
+ * 第 9 道闸。防死锁：本会话内已发生过一次该拒绝后，同批/后续调用即便仍不带也会被放行执行，
+ * 只在 trace 打 assessmentViolation 标记，不再无限期拒绝（见 research/toolExecutor.ts）。
  */
 export type RejectionCode =
   | 'invalid_arguments'
@@ -294,7 +299,8 @@ export type RejectionCode =
   | 'gap_not_open'
   | 'all_required_supported'
   | 'invalid_assessment_alias'
-  | 'duplicate_evidence_gap';
+  | 'duplicate_evidence_gap'
+  | 'assessment_required';
 
 /**
  * 终结性拒绝码（BEV-386「动作空间坍缩」）：该动作类的任何变体在当前状态下都不可能成功——

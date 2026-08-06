@@ -395,6 +395,29 @@ export async function rejectedAttemptCount(researchSessionId: string): Promise<n
 }
 
 /**
+ * #16：本会话内是否已发生过至少一次 assessment_required 拒绝——防死锁一次性豁免开关的
+ * 持久化基线，同 rejectedAttemptCount 的口径（现算不落表）。只看是否存在，不计数：命中
+ * 一次即代表模型已经收到过一次结构化拒绝，之后的同类违规改走豁免放行（见 research/tools/
+ * toolGate.ts 第 9 道闸）。
+ */
+export async function assessmentViolationOccurred(researchSessionId: string): Promise<boolean> {
+  const db = await agentDb();
+  if (!db) return false;
+  try {
+    const rows = await db.select<Array<{ n: number }>>(
+      `SELECT COUNT(*) AS n FROM agent_search_attempts
+        WHERE research_session_id = ? AND status = 'rejected' AND error_code = 'assessment_required'
+        LIMIT 1`,
+      [researchSessionId],
+    );
+    return (rows[0]?.n ?? 0) > 0;
+  } catch (e) {
+    console.warn('[agentV2] assessmentViolationOccurred 失败:', e);
+    return false;
+  }
+}
+
+/**
  * BEV-373：read_page 判重的定点查询——同会话内已成功读取（status='completed'）过同一
  * canonical URL 的 attempt。查不到（含 rejected/failed/empty/running）都算「没读过」，
  * 让模型能对同一 URL 重试——只有真正拿到过段落的一次 attempt 才值得复用。

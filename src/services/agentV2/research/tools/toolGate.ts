@@ -2,10 +2,18 @@
  * research/tools/toolGate.ts — 检索工具边界硬闸（BEV-371）
  *
  * 纯函数，不查库：GateContext 的每一个字段都由调用方（research/toolExecutor.ts）显式
- * 组装好再传入，本文件只负责按序判定。九道闸依次是 arguments → scope → source constraint →
+ * 组装好再传入，本文件只负责按序判定。十道闸依次是 arguments → scope → source constraint →
  * capability → query language（P0-2）→ dedupe query → dedupe evidence gap（P1-1）→ budget →
- * evidence assessment（P0-3），第一道失败即短路返回，不再往下判——即便预算已耗尽，scope
- * 违规也只报 scope_violation，不会把两种拒因混在一起让模型误判该往哪个方向改。
+ * evidence assessment presence（#16，结构必填）→ evidence assessment 语义校验（P0-3），
+ * 第一道失败即短路返回，不再往下判——即便预算已耗尽，scope 违规也只报 scope_violation，
+ * 不会把两种拒因混在一起让模型误判该往哪个方向改。
+ *
+ * #16（BEV-368 Evidence Assessment 收口）：assessment 从「带了才校验」升级为「turn ≥ 1 起
+ * 结构必填」——turn 0（begin_research 同轮种子检索、coverage 结构 bootstrap）豁免，与
+ * allowEmptyCoverageQuery 同款豁免模式。防死锁：本会话内已发生过一次 assessment_required
+ * 拒绝后，同批/后续调用即便仍不带也放行执行（priorAssessmentViolation），只在 GateVerdict
+ * 打 assessmentViolation 标记供 trace 观测，不再无限期拒绝——避免模型持续不配合时研究环
+ * 卡死在拒绝循环里。
  *
  * 拒绝码的中文措辞面向模型：说明拒因，并尽量给出可调整的出路（换范围/换工具/换问法）。
  */
@@ -47,6 +55,18 @@ export interface GateContext {
    * 一次没有真实登记来源的引用，也不放行编造的别名）。
    */
   knownAliasOrdinals?: Set<number>;
+  /**
+   * #16：turn ≥ 1 起 search_books/search_web 结构必填 assessment/gapId，turn 0（种子检索/
+   * coverage bootstrap）豁免——调用方（research/toolExecutor.ts）按 turnIndex >= 1 计算传入，
+   * 缺省 false/undefined 视为不强制（保留旧调用点/测试的向后兼容行为）。
+   */
+  requireAssessment?: boolean;
+  /**
+   * #16：本会话内是否已发生过至少一次 assessment_required 拒绝（防死锁的一次性豁免开关）。
+   * 由调用方在批内本地维护——同 seenFingerprintsLocal 的取舍：先查持久化基线，批内命中
+   * 一次拒绝后立即在本地置位，保证同批后续调用也能看到，不依赖两次落库之间的时间差。
+   */
+  priorAssessmentViolation?: boolean;
 }
 
 export type GateVerdict =
@@ -57,12 +77,25 @@ export type GateVerdict =
       fingerprint: string;
       /** P1-1：本次调用若携带非空 gapId 才有值，供调用方落库/更新 consumedGapFingerprints */
       gapFingerprint?: string;
+      /** #16：本次调用因缺 assessment/gapId 本应拒绝，但防死锁豁免放行——供调用方打 trace 标记 */
+      assessmentViolation?: boolean;
     }
   | { ok: false; code: RejectionCode; message: string };
 
 function reject(code: RejectionCode, message: string): GateVerdict {
   return { ok: false, code, message };
 }
+
+/**
+ * #16：assessment_required 拒绝文案——凝练给出一个可直接照抄的最小示例（一个 required 维度
+ * + verdict），降低模型的服从成本。
+ */
+const ASSESSMENT_REQUIRED_MESSAGE =
+  '从本轮起，search_books/search_web 必须同时携带 assessment 与 gapId 才能执行：assessment 是'
+  + '当前证据充分性自评，gapId 必须等于其中一个 necessity=required 且 status=missing 的维度 '
+  + 'id。最小示例（可照抄后按需修改）：{"assessment":{"answerDimensions":[{"id":"d1","label":'
+  + '"待补的证据维度","necessity":"required","status":"missing","supportingAliases":[]}],'
+  + '"verdict":"insufficient"},"gapId":"d1"}';
 
 /** resources 展开出的合法 book id 集合（章节归到所属书）——scope 判定的唯一依据 */
 function legalBookIds(resources: ResourceDescriptor[]): Set<string> {
@@ -311,10 +344,33 @@ export function gateSearchCall(
     return reject('budget_exhausted', '检索预算已用完，无法再发起新的检索。');
   }
 
-  // 9) evidence assessment（P0-3）：未携带 assessment 的调用直接放行（向后兼容，见
-  // research/evidenceAssessment.ts 头注释）。携带了才判定 gapId 合法性与 supportingAliases
-  // 真实性——三种拒因互斥，判定顺序见 checkAssessmentForSearchCall。
   const assessment = parseEvidenceAssessment(input.assessment);
+
+  // 9) evidence assessment presence（#16）：turn ≥ 1 起结构必填。assessment 未解析成功，或
+  // gapId 缺失/空白，二者任一即视为未满足——首次判定直接拒绝；本会话已因此拒绝过一次
+  // （priorAssessmentViolation）则防死锁放行，跳过第 10 道语义校验（无 assessment 可校验），
+  // 打 assessmentViolation 标记供 trace 观测。
+  if (ctx.requireAssessment) {
+    const gapIdPresent = typeof input.gapId === 'string' && input.gapId.trim().length > 0;
+    if (!assessment || !gapIdPresent) {
+      if (!ctx.priorAssessmentViolation) {
+        return reject('assessment_required', ASSESSMENT_REQUIRED_MESSAGE);
+      }
+      return {
+        ok: true,
+        resolvedTargetIds: activeTargetIds,
+        resolvedTargetRefs: activeTargetRefs,
+        fingerprint,
+        ...(gapFp ? { gapFingerprint: gapFp } : {}),
+        assessmentViolation: true,
+      };
+    }
+  }
+
+  // 10) evidence assessment 语义校验（P0-3）：未携带 assessment 的调用直接放行（向后兼容，
+  // 见 research/evidenceAssessment.ts 头注释；turn 0 豁免路径与老会话/降级场景都会走到这里
+  // 且 assessment 可能为 undefined）。携带了才判定 gapId 合法性与 supportingAliases
+  // 真实性——三种拒因互斥，判定顺序见 checkAssessmentForSearchCall。
   const gapCheck = checkAssessmentForSearchCall(assessment, input.gapId, ctx.knownAliasOrdinals ?? new Set());
   if (gapCheck.kind === 'all_required_supported') {
     return reject(
@@ -388,4 +444,6 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   // P1-1：evidence-gap 组合指纹判重（research/tools/toolGate.ts 第 7 道闸）。
   duplicate_evidence_gap: '这个证据缺口已用相同工具和范围检索过，仍未见新证据。'
     + '请直接使用已有材料作答，或明确说明理由后换范围/换工具再搜，否则应直接提交答案。',
+  // #16：assessment/gapId 结构必填（research/tools/toolGate.ts 第 9 道闸）。
+  assessment_required: ASSESSMENT_REQUIRED_MESSAGE,
 };

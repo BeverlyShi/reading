@@ -156,6 +156,22 @@ interface ScriptTurn {
   toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>;
 }
 
+/**
+ * #16：search_books/search_web 从研究环第 1 轮起结构必填 assessment/gapId。绝大多数脚本
+ * 测的是这道机制之外的行为，逐个手写 assessment 会淹没测试意图——脚本没显式带 assessment
+ * 时统一补一份满足闸门的最小默认值（gapId 同步跟上，除非脚本自己已指定）；显式带了
+ * assessment 的脚本（P0-3 相关用例）原样透传，不覆盖。
+ */
+const DEFAULT_TEST_ASSESSMENT = {
+  answerDimensions: [{ id: 'd1', label: '证据', necessity: 'required', status: 'missing', supportingAliases: [] }],
+  verdict: 'insufficient',
+};
+
+function withDefaultAssessment(name: string, args: Record<string, unknown>): Record<string, unknown> {
+  if ((name !== 'search_books' && name !== 'search_web') || args.assessment !== undefined) return args;
+  return { ...args, assessment: DEFAULT_TEST_ASSESSMENT, gapId: args.gapId ?? 'd1' };
+}
+
 function scriptedCallService(scripts: ScriptTurn[]) {
   const capturedCalls: ResearcherCallInput[] = [];
   let index = 0;
@@ -171,7 +187,7 @@ function scriptedCallService(scripts: ScriptTurn[]) {
         toolCalls: script.toolCalls.map(t => ({
           id: t.id,
           type: 'function',
-          function: { name: t.name, arguments: JSON.stringify(t.args) },
+          function: { name: t.name, arguments: JSON.stringify(withDefaultAssessment(t.name, t.args)) },
         })),
       };
     },
@@ -892,7 +908,10 @@ describe('forced 轮设防', () => {
     await seedTurnZero(deps);
     await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
       kind: 'assistant', turnIndex: 1, ordinal: 0,
-      toolCalls: [{ toolUseId: 'tu-2', tool: 'search_books', input: { query: 'q2' } }],
+      toolCalls: [{
+        toolUseId: 'tu-2', tool: 'search_books',
+        input: { query: 'q2', gapId: 'd1', assessment: DEFAULT_TEST_ASSESSMENT },
+      }],
     });
 
     const svc = createResearcherLoopService(deps);

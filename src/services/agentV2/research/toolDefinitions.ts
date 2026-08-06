@@ -125,24 +125,31 @@ const SUBMIT_ANSWER_DESCRIPTION = [
 const QUERY_LANGUAGE_PARAM_DESCRIPTION =
   '本条 query 使用的语言（ISO 639-1，如 "en"/"zh"），可选，仅供追踪与人工核对。';
 
-// P0-3（BEV-368 §8.3）：Evidence Assessment 的规则写进这里与静态 system prompt
-// （research/researcherPrompt.ts），不逐轮动态注入——协议载体只能是工具参数本身。
+// P0-3（BEV-368 §8.3）→ #16 收口为结构必填：Evidence Assessment 的规则写进这里与静态
+// system prompt（research/researcherPrompt.ts），不逐轮动态注入——协议载体只能是工具参数
+// 本身。turn 0（begin_research 同轮的种子检索、coverage 结构 bootstrap）不受本要求约束，
+// 从研究环第 1 轮起 assessment 与 gapId 均为必填，缺一即被拒绝——见 research/tools/
+// toolGate.ts 第 9 道闸 assessment_required。single_point 题（单一定义/事实）维度数量应与
+// 问题复杂度匹配，1～2 个维度即够，不必凑够多个。
 const EVIDENCE_ASSESSMENT_PARAM_DESCRIPTION = [
-  '结构化自评（可选，但选择继续检索前必须给出，且必须是本次调用能推导出充分性判断所依据的',
+  '结构化自评（从研究环第 1 轮起必填，且必须是本次调用能推导出充分性判断所依据的',
   '完整状态——覆盖式提交，不是相对上一轮的增量 diff）：answerDimensions 是回答用户原问题',
-  '所需的证据维度列表，每项含 id（跨轮稳定，供 openGapId 引用）/label/',
+  '所需的证据维度列表，每项含 id（跨轮稳定，供 gapId 引用）/label/',
   'necessity=required|optional/status=supported|missing/supportingAliases（已支持该维度的',
   'src_N 列表）。首次给出材料后据"回答问题需要什么、材料已覆盖什么"建立这份清单，不要把',
-  '材料里偶然出现的内容都升级为 required；此后各轮维度集合本身保持稳定，只更新 status，',
-  '新增/删除/降级 required 维度前必须确认原拆解确有错误。verdict 是整体充分性判断：',
-  'sufficient_complete=必需主张均有证据；sufficient_partial=可给出有用回答但存在真实边界；',
-  'insufficient=仍有不可缺少且未被支持的主张。',
+  '材料里偶然出现的内容都升级为 required；维度数量应与问题复杂度匹配——单一定义/事实类',
+  '问题（single_point）1～2 个维度即够，不必为了"看起来完整"凑数。此后各轮维度集合本身',
+  '保持稳定，只更新 status，新增/删除/降级 required 维度前必须确认原拆解确有错误。',
+  'verdict 是整体充分性判断：sufficient_complete=必需主张均有证据；',
+  'sufficient_partial=可给出有用回答但存在真实边界；insufficient=仍有不可缺少且未被支持的主张。',
+  '最小示例：{"answerDimensions":[{"id":"d1","label":"核心定义","necessity":"required",',
+  '"status":"missing","supportingAliases":[]}],"verdict":"insufficient"}。',
 ].join('');
 
 const GAP_ID_PARAM_DESCRIPTION = [
-  '本次检索针对的证据缺口，必须等于本次 assessment.answerDimensions 中某个',
-  'necessity=required 且 status=missing 的维度 id，否则本次调用会被拒绝。全部 required 维度',
-  '均已 supported 时不要再发起检索，应直接调用 submit_answer。',
+  '本次检索针对的证据缺口（从研究环第 1 轮起必填），必须等于本次 assessment.answerDimensions',
+  '中某个 necessity=required 且 status=missing 的维度 id，否则本次调用会被拒绝。全部 required',
+  '维度均已 supported 时不要再发起检索，应直接调用 submit_answer。',
 ].join('');
 
 const EVIDENCE_ASSESSMENT_SCHEMA: object = {
@@ -194,7 +201,10 @@ const SEARCH_BOOKS_TOOL: object = {
         gapId: { type: 'string', description: GAP_ID_PARAM_DESCRIPTION },
         assessment: EVIDENCE_ASSESSMENT_SCHEMA,
       },
-      required: ['query'],
+      // #16：turn 0（begin_research 同轮种子检索、coverage 结构 bootstrap）由代码构造/系统
+      // 代提交，不经这份 schema；研究环第 1 轮起模型发起的调用才受 required 约束——闸门硬
+      // 校验在 research/tools/toolGate.ts（第 9 道闸），schema required 只是模型侧的显式提示。
+      required: ['query', 'assessment', 'gapId'],
     },
   },
 };
@@ -222,7 +232,8 @@ const SEARCH_WEB_TOOL: object = {
         gapId: { type: 'string', description: GAP_ID_PARAM_DESCRIPTION },
         assessment: EVIDENCE_ASSESSMENT_SCHEMA,
       },
-      required: ['query'],
+      // #16：同 SEARCH_BOOKS_TOOL 头注释——turn 0 不经这份 schema，天然不受影响。
+      required: ['query', 'assessment', 'gapId'],
     },
   },
 };
