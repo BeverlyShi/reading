@@ -2,9 +2,10 @@
  * research/tools/toolGate.ts — 检索工具边界硬闸（BEV-371）
  *
  * 纯函数，不查库：GateContext 的每一个字段都由调用方（research/toolExecutor.ts）显式
- * 组装好再传入，本文件只负责按序判定。六道闸依次是 arguments → scope → source constraint →
- * capability → dedupe → budget，第一道失败即短路返回，不再往下判——即便预算已耗尽，
- * scope 违规也只报 scope_violation，不会把两种拒因混在一起让模型误判该往哪个方向改。
+ * 组装好再传入，本文件只负责按序判定。七道闸依次是 arguments → scope → source constraint →
+ * capability → query language（P0-2）→ dedupe → budget，第一道失败即短路返回，不再往下判——
+ * 即便预算已耗尽，scope 违规也只报 scope_violation，不会把两种拒因混在一起让模型误判该往
+ * 哪个方向改。
  *
  * 拒绝码的中文措辞面向模型：说明拒因，并尽量给出可调整的出路（换范围/换工具/换问法）。
  */
@@ -12,10 +13,11 @@
 import { parseRef, type ResourceDescriptor, type SourceConstraint, type TaskContract } from '../../protocol';
 import type { RejectionCode } from '../../protocol';
 import { attemptFingerprint } from '../queryFingerprint';
+import { isQueryLanguageMismatch, type QueryTargetLanguage } from './queryLanguage';
 
 export interface GateContext {
   /** 冻结契约：resolvedScope/sourceConstraint 全程不变，取自 session.contract */
-  contract: Pick<TaskContract, 'resolvedScope' | 'sourceConstraint'>;
+  contract: Pick<TaskContract, 'resolvedScope' | 'sourceConstraint' | 'resourceLanguages'>;
   /** resourceResolver 对冻结 scope 的解析结果（每轮解析一次，轮内共享） */
   resources: ResourceDescriptor[];
   /** 可实际投入检索的书 id 全集（searchableBookIds(resources)） */
@@ -145,7 +147,35 @@ function checkCapability(
 }
 
 /**
- * 按序执行六道闸。tool/input 是模型的原始调用；只在 search_books 分支读 targetRefs，
+ * 第 5 道闸（P0-2）：query 语言。只在能从 resourceLanguages 唯一确定本次调用目标书语言时
+ * 才判定——多本目标书语言不一致、或目标书语言未回填/判不准，一律放行（宁可漏拦不可误拦，
+ * 见 research/tools/queryLanguage.ts 头注释）。只对 search_books 生效：search_web 没有单一
+ * 目标书语言概念，联网内容天然跨语言。
+ */
+function checkQueryLanguage(
+  tool: 'search_books' | 'search_web',
+  query: string,
+  activeTargetIds: string[],
+  resourceLanguages: Record<string, QueryTargetLanguage> | undefined,
+): GateVerdict | null {
+  if (tool !== 'search_books' || !resourceLanguages) return null;
+  const languages = new Set<QueryTargetLanguage>();
+  for (const id of activeTargetIds) {
+    const language = resourceLanguages[id];
+    if (language) languages.add(language);
+  }
+  if (languages.size !== 1) return null;
+  const [targetLanguage] = languages;
+  if (!isQueryLanguageMismatch(query, targetLanguage)) return null;
+  const label = targetLanguage === 'zh' ? '中文' : '英文';
+  return reject(
+    'query_language_mismatch',
+    `query 与目标书正文语言（${label}）明显不符，请改用${label} query 重新发起检索。`,
+  );
+}
+
+/**
+ * 按序执行七道闸。tool/input 是模型的原始调用；只在 search_books 分支读 targetRefs，
  * search_web 分支读 freshness 之外的字段一律忽略（freshness 不参与判定，执行时才用）。
  */
 export function gateSearchCall(
@@ -187,13 +217,17 @@ export function gateSearchCall(
     ? capable.resolvedTargetIds.filter(id => activeTargetRefs.some(ref => parseRef(ref)?.id === id))
     : capable.resolvedTargetIds;
 
-  // 5) dedupe
+  // 5) query language（P0-2）
+  const languageVerdict = checkQueryLanguage(tool, query, activeTargetIds, ctx.contract.resourceLanguages);
+  if (languageVerdict) return languageVerdict;
+
+  // 6) dedupe
   const fingerprint = attemptFingerprint(tool, query, activeTargetRefs);
   if (ctx.seenFingerprints.has(fingerprint)) {
     return reject('duplicate_query', '这个方向已经搜索过，换一个角度或缩小/扩大范围再试。');
   }
 
-  // 6) budget
+  // 7) budget
   if (ctx.budgetRemaining.searchCalls <= 0) {
     return reject('budget_exhausted', '检索预算已用完，无法再发起新的检索。');
   }
@@ -217,6 +251,8 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   source_forbidden: '来源约束不允许使用该检索工具。',
   source_unavailable: '所选来源当前不可检索。',
   duplicate_query: '这个方向已经搜索过，换一个角度再试。',
+  // P0-2：query 语言与目标书正文语言明显不符（保守 script 级判定，见 research/tools/queryLanguage.ts）。
+  query_language_mismatch: 'query 语言与目标书正文语言明显不符，请改用同语言 query 重新发起检索。',
   source_exhausted: '该来源已经完整读取，重复搜索不会产生新证据。',
   budget_exhausted: '检索预算已用完。',
   concurrency_limit: '本轮并发检索数量已达上限，请在下一轮再发起。',

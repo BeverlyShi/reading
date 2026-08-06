@@ -206,6 +206,19 @@ function validTopic(value: unknown): SearchAction['topic'] {
     : undefined;
 }
 
+/**
+ * P0-2：queryLanguage/gapId 是可观测的意图信息，本轮只透传到 trace（见 traceAdapter.ts
+ * ToolGateTraceInfo），不参与门禁判定、不落 SearchAttemptRecord——gapId 去重/合法性校验
+ * 是后续 P1-1 的范围。
+ */
+function traceIntentFields(input: Record<string, unknown>): { queryLanguage?: string; gapId?: string } {
+  const queryLanguage = typeof input.queryLanguage === 'string' && input.queryLanguage.trim()
+    ? input.queryLanguage.trim()
+    : undefined;
+  const gapId = typeof input.gapId === 'string' && input.gapId.trim() ? input.gapId.trim() : undefined;
+  return { ...(queryLanguage ? { queryLanguage } : {}), ...(gapId ? { gapId } : {}) };
+}
+
 /** 薄包装：保留旧调用点签名（deps, sessionId），委托给 tools/toolResultView.ts 的共享实现 */
 async function currentBudgetRemaining(
   deps: ToolExecutorDeps,
@@ -778,7 +791,7 @@ export async function executeSearchTurn(
   for (let i = 0; i < calls.length; i += 1) {
     const call = calls[i];
 
-    // read_page 不走检索六道闸——它的门禁需要先异步解析 alias 才能拿到 canonical URL，
+    // read_page 不走检索七道闸——它的门禁需要先异步解析 alias 才能拿到 canonical URL，
     // 与 tool='read_page' 分派共享同一份并发上限计数（同一个 i），真正的门禁/claim/抓取
     // 全部挪到 tools/readPage.ts（阶段 2 一并执行，见文件头注释）。
     if (call.tool === 'read_page') {
@@ -852,6 +865,7 @@ export async function executeSearchTurn(
         budgetConsumed: false,
         remainingBudget: results[i].budgetRemaining,
         actionId,
+        ...traceIntentFields(call.input),
       });
       continue;
     }
@@ -915,6 +929,7 @@ export async function executeSearchTurn(
         budgetConsumed: false,
         remainingBudget: results[i].budgetRemaining,
         actionId,
+        ...traceIntentFields(call.input),
       });
       continue;
     }
@@ -938,6 +953,7 @@ export async function executeSearchTurn(
       budgetConsumed: true,
       remainingBudget: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
       actionId,
+      ...traceIntentFields(call.input),
     });
     toExecute.push({
       index: i,

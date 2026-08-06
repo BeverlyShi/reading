@@ -60,17 +60,21 @@ const SEARCH_BOOKS_DESCRIPTION = [
 ].join('');
 
 const SEARCH_BOOKS_QUERY_DESCRIPTION = [
-  '查名词、概念、数据的出处：用带主体的紧凑关键词串即可（如"检视阅读 类型 做法"）。',
-  '问原因、论证、观点、对比：用一个短自然句并保留疑问词（为什么/如何/是什么），',
-  '不要把疑问降格成"理由/原因"这类名词词尾（反例："开源模型毫无价值 理由"；',
-  '正例："作者为什么认为开源模型毫无价值"）。同一主题的多个侧面合并在一条 query 里，不要拆成多条检索；',
+  '定义、原因、论证、观点、比较类问题：用一个完整自然短句并保留疑问词（为什么/如何/是什么），',
+  '不要把疑问句和关键词标签硬拼在一起——反例："What is Busy Brain definition"、',
+  '"X meaning explained"、"开源模型毫无价值 理由"；正例：How does the book define ',
+  '"Busy Brain"?、"作者为什么认为开源模型毫无价值"。只有查专名、数字、逐字出处定位这类',
+  '不需要语义理解的检索才允许用带主体的紧凑关键词串（如"检视阅读 类型 做法"）。',
+  'query 要描述当前尚缺的哪一份证据，不要机械复述用户问题原句、也不要把问题里的名词堆叠罗列——',
+  '先想清楚"我现在还不知道什么"，再把这个缺口写成一句自然的检索请求。',
+  '同一证据缺口的多个侧面合并在一条 query 里，不要拆成多条检索；',
   '但互不重叠的独立证据缺口应拆成多条 query，除非只剩最后一个缺口，否则应在同一轮并发提交',
   '2-3 条（每轮最多 3 个工具调用，与 search_web/read_page 共享同一上限）——逐轮串行地',
   '一次只试探一个方向、连续多轮各发一条近义改写，是浪费预算的反模式。',
   '多部分枚举类问题（按周/按章/分要素逐项列举）：一轮并发 3 条 query 分别覆盖不同部分，',
   '至多两轮取齐后收口。',
-  'query 语言必须与目标书籍的正文语言一致（见可引用资源清单中的语言标注）——',
-  '英文书用英文 query，中文书用中文 query；清单未标注语言时依用户问题语言。',
+  'query 语言必须与目标书籍的正文语言一致（见冻结研究上下文里的"目标资源语言"）——',
+  '英文书用英文 query，中文书用中文 query；未标注语言时依用户问题语言。',
 ].join('');
 
 const SEARCH_WEB_DESCRIPTION = [
@@ -113,6 +117,14 @@ const SUBMIT_ANSWER_DESCRIPTION = [
   '不得与其他工具同轮调用；若同轮出现其他调用，其余调用一律被丢弃。',
 ].join('');
 
+// P0-2：可观测的意图信息——本轮只透传/落 trace，不参与任何门禁判定或去重逻辑（gapId 关联
+// 校验是后续 P1-1 的范围）。queryLanguage 供人工核对/后续分析用，机械语言一致性校验
+// （research/tools/toolGate.ts 第 5 道闸）只看 query 内容本身的 script，不依赖这个字段。
+const QUERY_LANGUAGE_PARAM_DESCRIPTION =
+  '本条 query 使用的语言（ISO 639-1，如 "en"/"zh"），可选，仅供追踪与人工核对。';
+const GAP_ID_PARAM_DESCRIPTION =
+  '本次检索对应的证据缺口标识（自由字符串，可选），仅供追踪，当前不做去重或合法性校验。';
+
 const SEARCH_BOOKS_TOOL: object = {
   type: 'function',
   function: {
@@ -127,6 +139,8 @@ const SEARCH_BOOKS_TOOL: object = {
           items: { type: 'string' },
           description: '限定检索范围的书籍 ref（可选，取自 available_refs）',
         },
+        queryLanguage: { type: 'string', description: QUERY_LANGUAGE_PARAM_DESCRIPTION },
+        gapId: { type: 'string', description: GAP_ID_PARAM_DESCRIPTION },
       },
       required: ['query'],
     },
@@ -152,6 +166,8 @@ const SEARCH_WEB_TOOL: object = {
           enum: ['general', 'news', 'finance'],
           description: '结果领域（可选）。股价/行情/财务数据类问题必须用 finance；时事新闻用 news；其余省略或 general',
         },
+        queryLanguage: { type: 'string', description: QUERY_LANGUAGE_PARAM_DESCRIPTION },
+        gapId: { type: 'string', description: GAP_ID_PARAM_DESCRIPTION },
       },
       required: ['query'],
     },

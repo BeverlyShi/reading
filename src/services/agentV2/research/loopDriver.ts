@@ -146,6 +146,28 @@ function summarizeScope(contract: TaskContract): string {
   return labels.length > 0 ? labels.join('、') : '不限定';
 }
 
+/**
+ * P0-2：会话创建时一次性回填目标书语言，冻结进 contract.resourceLanguages——之后随会话
+ * 全程不变，不逐轮重查（同 resolveCoverageScope 的「创建时定死」取舍）。只对
+ * resolvedScope.status==='resolved' 的书/章节目标生效；无目标或全部回填失败（未知语言）时
+ * 原样返回不改变引用，配合调用方 `contract !== initialContract` 的落库判定。
+ */
+async function attachResourceLanguages(
+  contract: TaskContract,
+  loadBookLanguages: (bookIds: string[]) => Promise<Record<string, 'zh' | 'en'>>,
+): Promise<TaskContract> {
+  if (contract.resolvedScope.status !== 'resolved') return contract;
+  const bookIds = new Set<string>();
+  for (const target of contract.resolvedScope.targets) {
+    const parsed = parseRef(target.ref);
+    if (parsed && (parsed.kind === 'book' || parsed.kind === 'chapter')) bookIds.add(parsed.id);
+  }
+  if (bookIds.size === 0) return contract;
+  const languages = await loadBookLanguages([...bookIds]);
+  if (Object.keys(languages).length === 0) return contract;
+  return { ...contract, resourceLanguages: languages };
+}
+
 async function cancelDueToAbort(
   deps: ResearcherLoopDeps,
   researchSessionId: string,
@@ -454,7 +476,11 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
 
   const researchSessionId = researchSessionIdFor(input.taskId);
   const initialContract = contractFromDecision(input.decision);
-  const contract = await resolveCoverageScope(initialContract);
+  const coverageContract = await resolveCoverageScope(initialContract);
+  const contract = await attachResourceLanguages(
+    coverageContract,
+    ids => deps.repository.loadBookLanguages(ids),
+  );
   if (contract !== initialContract) {
     await deps.repository.updateTaskContract(input.taskId, contract);
   }

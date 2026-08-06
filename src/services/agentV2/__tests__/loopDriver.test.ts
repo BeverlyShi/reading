@@ -421,6 +421,45 @@ describe('run · 单跳快速路径', () => {
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.budgetLimits.searchCalls).toBe(5);
   });
+
+  it('P0-2：目标书语言可信回填时冻结进 session.contract.resourceLanguages', async () => {
+    const { deps, repository } = await setup({
+      scripts: [{
+        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    repository.seedBookLanguage('b1', 'en');
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
+      signal: new AbortController().signal,
+    });
+
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.contract.resourceLanguages).toEqual({ b1: 'en' });
+  });
+
+  it('P0-2：目标书语言未回填时不附加 resourceLanguages，不猜', async () => {
+    const { deps } = await setup({
+      scripts: [{
+        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
+      signal: new AbortController().signal,
+    });
+
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.contract.resourceLanguages).toBeUndefined();
+  });
 });
 
 // ── 2. 多轮 + 前缀稳定性（集成层面附带断言）──────────────────────────────

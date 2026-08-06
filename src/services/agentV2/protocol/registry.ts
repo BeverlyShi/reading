@@ -161,7 +161,7 @@ export function parseAlias(alias: string): number | null {
 
 /**
  * 结构化拒绝码。invalid_arguments 与 scope_violation..concurrency_limit 由
- * research/tools/toolGate.ts 的六道闸产出；research_not_started 是驱动器在没有
+ * research/tools/toolGate.ts 的七道闸产出；research_not_started 是驱动器在没有
  * begin_research 陪伴时的独立拒绝；
  * timeout/search_failed 用于 status='failed' 时说明技术性失败原因（同一个 RejectionCode
  * 字段承载「模型可读的拒因」与「模型可读的失败原因」，二者共享同一种展示形状）。
@@ -182,6 +182,10 @@ export function parseAlias(alias: string): number | null {
  * BEV-378 追加一个：extraction_junk——read_page 抓到的正文质量闸判定不合格（疑似导航/
  * 壳页，抽不出一段像样的正文），该次 read_page 直接失败、不登记候选（见 passageExtract.ts
  * 的 hasSubstantivePassage）。
+ *
+ * P0-2 追加一个：query_language_mismatch——search_books 的 query 与目标书正文语言明显
+ * 不符（保守 script 级判定，见 research/tools/toolGate.ts 第 5 道闸 / research/tools/
+ * queryLanguage.ts），只在目标书语言可信且唯一时判定，宁可漏拦不可误拦。
  */
 export type RejectionCode =
   | 'invalid_arguments'
@@ -203,7 +207,8 @@ export type RejectionCode =
   | 'empty_content'
   | 'no_relevant_passage'
   | 'research_closure_only'
-  | 'extraction_junk';
+  | 'extraction_junk'
+  | 'query_language_mismatch';
 
 /**
  * search_books / search_web 单次调用的模型可见结果。模型可见面只有 alias/snippet/

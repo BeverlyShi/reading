@@ -33,8 +33,8 @@ const CONSUMED_TOP_LEVEL_FIELDS: Record<string, string[]> = {
   request_clarification: ['question', 'candidateRefs'],
   report_restricted: [],
   begin_research: ['evidenceGoal', 'complexity', 'resolvedQuestion', 'resolvedScope', 'sourceConstraint', 'answerRequirements'],
-  search_books: ['query', 'targetRefs'],
-  search_web: ['query', 'freshness', 'topic'],
+  search_books: ['query', 'targetRefs', 'queryLanguage', 'gapId'],
+  search_web: ['query', 'freshness', 'topic', 'queryLanguage', 'gapId'],
   read_page: ['alias'],
   submit_answer: ['coverage', 'answerDraft', 'limitations', 'citationQuotes'],
 };
@@ -99,6 +99,31 @@ describe('search_books query 参数描述 · 语言对齐（BEV-380）', () => {
     const description = tool.function.parameters.properties.query.description;
     expect(description).toContain('query 语言必须与目标书籍的正文语言一致');
     expect(description).toContain('英文书用英文 query，中文书用中文 query');
+  });
+});
+
+describe('search_books query 参数描述 · 自然语义 query 契约（P0-2）', () => {
+  it('定义/原因/观点/比较类问题要求完整自然短句，并给出问句+标签词混写的反例/正例', () => {
+    const tool = FIRST_TURN_TOOLS.find(
+      t => (t as { function: { name: string } }).function.name === 'search_books',
+    ) as { function: { parameters: { properties: { query: { description: string } } } } };
+    const description = tool.function.parameters.properties.query.description;
+    expect(description).toContain('完整自然短句');
+    expect(description).toContain('What is Busy Brain definition');
+    expect(description).toContain('X meaning explained');
+    expect(description).toContain('How does the book define');
+    expect(description).toContain('不要机械复述用户问题原句');
+  });
+
+  it('search_books/search_web 均新增可选参数 queryLanguage 与 gapId', () => {
+    const tools = FIRST_TURN_TOOLS as ToolSchema[];
+    for (const name of ['search_books', 'search_web']) {
+      const tool = tools.find(t => t.function.name === name)!;
+      expect(tool.function.parameters.properties).toHaveProperty('queryLanguage');
+      expect(tool.function.parameters.properties).toHaveProperty('gapId');
+      expect(tool.function.parameters.required ?? []).not.toContain('queryLanguage');
+      expect(tool.function.parameters.required ?? []).not.toContain('gapId');
+    }
   });
 });
 

@@ -150,6 +150,12 @@ export interface ToolGateTraceInfo {
   /** 该处若已顺带算出剩余预算就带上；不为了打点单独多查一次库（见 toolExecutor.ts 接线） */
   remainingBudget?: { searchCalls: number; pageReads: number };
   actionId?: string;
+  /**
+   * P0-2：search_books/search_web 模型透传的可观测意图信息，原样落 trace，不参与门禁判定
+   * （gapId 去重/合法性校验是后续 P1-1 的范围）。read_page 没有这两个字段。
+   */
+  queryLanguage?: string;
+  gapId?: string;
 }
 
 export function traceV2ToolGate(researchSessionId: string, turnIndex: number, info: ToolGateTraceInfo): void {
@@ -157,10 +163,14 @@ export function traceV2ToolGate(researchSessionId: string, turnIndex: number, in
     const budgetLabel = info.remainingBudget
       ? ` · 剩余预算 searchCalls=${info.remainingBudget.searchCalls}/pageReads=${info.remainingBudget.pageReads}`
       : '';
+    const intentLabel = [
+      info.queryLanguage ? `queryLanguage=${info.queryLanguage}` : '',
+      info.gapId ? `gapId=${info.gapId}` : '',
+    ].filter(Boolean).join(' ');
     console.log(
       info.verdict === 'pass'
-        ? `[闸门] ${info.tool} "${info.query}" 放行${budgetLabel}`
-        : `[闸门] ${info.tool} "${info.query}" 拒绝(${info.verdict}) · ${info.budgetConsumed ? '扣预算' : '不扣预算'}${budgetLabel}`,
+        ? `[闸门] ${info.tool} "${info.query}" 放行${budgetLabel}${intentLabel ? ` · ${intentLabel}` : ''}`
+        : `[闸门] ${info.tool} "${info.query}" 拒绝(${info.verdict}) · ${info.budgetConsumed ? '扣预算' : '不扣预算'}${budgetLabel}${intentLabel ? ` · ${intentLabel}` : ''}`,
     );
   }
   void sinkResearchToolGate(researchSessionId, turnIndex, info);

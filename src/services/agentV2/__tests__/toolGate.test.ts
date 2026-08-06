@@ -1,7 +1,7 @@
 /**
  * toolGate.test.ts — 检索工具边界硬闸（BEV-371）
  *
- * 纯函数测试，不接库：全部输入内存构造，覆盖六道闸各自的拒绝码、按序短路、
+ * 纯函数测试，不接库：全部输入内存构造，覆盖七道闸各自的拒绝码、按序短路、
  * scope/capability 的收窄逻辑与组合指纹判重。
  */
 import { describe, it, expect } from 'vitest';
@@ -155,7 +155,7 @@ describe('gateSearchCall · capability（第 3 道闸）', () => {
   });
 });
 
-describe('gateSearchCall · dedupe（第 4 道闸）', () => {
+describe('gateSearchCall · dedupe（第 6 道闸）', () => {
   it('同 query 不同 tool 不判重', () => {
     const seen = new Set<string>();
     const first = gateSearchCall('search_books', { query: 'q' }, ctx({ seenFingerprints: seen }));
@@ -193,7 +193,52 @@ describe('gateSearchCall · dedupe（第 4 道闸）', () => {
   });
 });
 
-describe('gateSearchCall · budget（第 5 道闸）', () => {
+describe('gateSearchCall · query language（第 5 道闸，P0-2）', () => {
+  it('目标书语言 en，query 纯中文 → query_language_mismatch', () => {
+    const c = ctx({ contract: { resolvedScope: resolvedScope(['book:b1']), sourceConstraint: { mode: 'none' }, resourceLanguages: { b1: 'en' } } });
+    const verdict = gateSearchCall('search_books', { query: '作者如何定义忙碌大脑' }, c);
+    expect(verdict).toMatchObject({ ok: false, code: 'query_language_mismatch' });
+  });
+
+  it('目标书语言 zh，query 纯英文 → query_language_mismatch', () => {
+    const c = ctx({ contract: { resolvedScope: resolvedScope(['book:b1']), sourceConstraint: { mode: 'none' }, resourceLanguages: { b1: 'zh' } } });
+    const verdict = gateSearchCall('search_books', { query: 'How does the book define Busy Brain?' }, c);
+    expect(verdict).toMatchObject({ ok: false, code: 'query_language_mismatch' });
+  });
+
+  it('语言一致时放行', () => {
+    const c = ctx({ contract: { resolvedScope: resolvedScope(['book:b1']), sourceConstraint: { mode: 'none' }, resourceLanguages: { b1: 'en' } } });
+    const verdict = gateSearchCall('search_books', { query: 'How does the book define Busy Brain?' }, c);
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('目标书语言未回填（resourceLanguages 无该书条目）→ 放行，不误拦', () => {
+    const c = ctx({ contract: { resolvedScope: resolvedScope(['book:b1']), sourceConstraint: { mode: 'none' } } });
+    const verdict = gateSearchCall('search_books', { query: '作者如何定义忙碌大脑' }, c);
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('多本目标书语言不一致 → 放行，不误拦', () => {
+    const c = ctx({
+      contract: {
+        resolvedScope: resolvedScope(['book:b1', 'book:b2']),
+        sourceConstraint: { mode: 'none' },
+        resourceLanguages: { b1: 'en', b2: 'zh' },
+      },
+      searchableIds: ['b1', 'b2'],
+    });
+    const verdict = gateSearchCall('search_books', { query: '作者如何定义忙碌大脑' }, c);
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('search_web 不做语言一致性判定', () => {
+    const c = ctx({ contract: { resolvedScope: resolvedScope(['book:b1']), sourceConstraint: { mode: 'none' }, resourceLanguages: { b1: 'en' } } });
+    const verdict = gateSearchCall('search_web', { query: '作者如何定义忙碌大脑' }, c);
+    expect(verdict.ok).toBe(true);
+  });
+});
+
+describe('gateSearchCall · budget（第 7 道闸）', () => {
   it('预算为 0 → budget_exhausted', () => {
     const verdict = gateSearchCall('search_books', { query: 'q' }, ctx({ budgetRemaining: { searchCalls: 0, pageReads: 5 } }));
     expect(verdict).toMatchObject({ ok: false, code: 'budget_exhausted' });

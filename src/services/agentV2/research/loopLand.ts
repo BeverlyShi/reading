@@ -211,7 +211,7 @@ async function landResearchCalls(
 
   // search_books/search_web/read_page 共用同一批 executeSearchTurn 调用：并发上限计数
   // 三者共享（见 toolExecutor.ts 文件头注释），read_page 走它自己的门禁（tools/readPage.ts），
-  // 不经检索六道闸。
+  // 不经检索七道闸。
   const pendingSearchCalls = withOrdinal.filter(
     c => (c.tool === 'search_books' || c.tool === 'search_web' || c.tool === 'read_page')
       && workToolUseIds.has(c.toolUseId),

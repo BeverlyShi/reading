@@ -68,3 +68,54 @@ describe('buildContractSummary · 当前日期注入（BEV-368）', () => {
     expect(summary).toMatch(/今天日期：\d{4}-\d{2}-\d{2}（周[一二三四五六日]）/);
   });
 });
+
+describe('buildContractSummary · 目标资源语言（P0-2）', () => {
+  it('resourceLanguages 有值时显式列出每本书的语言标注', () => {
+    const contract: TaskContract = {
+      ...MIN_CONTRACT,
+      resolvedScope: {
+        status: 'resolved',
+        confidence: 'high',
+        targets: [{ type: 'named_book', ref: 'book:b1', label: '《Busy》' }],
+      },
+      resourceLanguages: { b1: 'en' },
+    };
+    const session: ResearchSessionV2 = { ...MIN_SESSION, contract };
+    const summary = buildContractSummary(session);
+    expect(summary).toContain('目标资源语言');
+    expect(summary).toContain('《Busy》：English (en)');
+  });
+
+  it('resourceLanguages 缺省（未回填/判不准）时不出现该段落，不猜', () => {
+    const contract: TaskContract = {
+      ...MIN_CONTRACT,
+      resolvedScope: {
+        status: 'resolved',
+        confidence: 'high',
+        targets: [{ type: 'named_book', ref: 'book:b1', label: '《未知语言》' }],
+      },
+    };
+    const session: ResearchSessionV2 = { ...MIN_SESSION, contract };
+    const summary = buildContractSummary(session);
+    expect(summary).not.toContain('目标资源语言');
+  });
+
+  it('多本书语言不同时逐书标注', () => {
+    const contract: TaskContract = {
+      ...MIN_CONTRACT,
+      resolvedScope: {
+        status: 'resolved',
+        confidence: 'high',
+        targets: [
+          { type: 'named_book', ref: 'book:b1', label: '《英文书》' },
+          { type: 'named_book', ref: 'book:b2', label: '《中文书》' },
+        ],
+      },
+      resourceLanguages: { b1: 'en', b2: 'zh' },
+    };
+    const session: ResearchSessionV2 = { ...MIN_SESSION, contract };
+    const summary = buildContractSummary(session);
+    expect(summary).toContain('《英文书》：English (en)');
+    expect(summary).toContain('《中文书》：中文 (zh)');
+  });
+});
