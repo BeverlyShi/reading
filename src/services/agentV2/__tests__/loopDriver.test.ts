@@ -48,6 +48,7 @@ import { createResearcherLoopService, neverStopGuard } from '../research/loopDri
 import type { LoopGuard, ResearcherLoopDeps } from '../research/loopDriver';
 import { landTurn } from '../research/loopLand';
 import type { LoopCtx } from '../research/loopTypes';
+import { FORCED_CLOSURE_MAX_TOKENS } from '../research/researcherCall';
 import { assembleMessages } from '../research/loopMessages';
 import type { LlmMessage } from '../../llm/types';
 import type { ResearcherCallInput, ResearcherCallService } from '../services';
@@ -95,6 +96,7 @@ const MIN_CONTRACT: TaskContract = {
 function investigateDecision(opts: {
   initialSearchCalls?: Array<{ toolUseId: string; tool: 'search_books' | 'search_web'; input: Record<string, unknown> }>;
   evidenceGoal?: 'coverage' | 'relevance';
+  complexity?: 'single_point' | 'multi_part';
 } = {}): Extract<ProbeDecision, { kind: 'investigate' }> {
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -107,6 +109,7 @@ function investigateDecision(opts: {
     },
     sourceConstraint: { mode: 'none' },
     evidenceGoal: opts.evidenceGoal ?? 'relevance',
+    ...(opts.complexity ? { complexity: opts.complexity } : {}),
     ...(opts.initialSearchCalls ? { initialSearchCalls: opts.initialSearchCalls } : {}),
   };
 }
@@ -292,6 +295,9 @@ describe('run · 单跳快速路径', () => {
     expect(transcript.some(entry =>
       entry.kind === 'tool_result' && entry.turnIndex === 0 && entry.toolUseId === 'tu-coverage-bootstrap-1'
     )).toBe(true);
+    // 延迟优化第二轮：coverage 会话预算硬闸——searchCalls 从默认 12 收紧到 5（含 bootstrap 消耗的 1 次）
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.budgetLimits.searchCalls).toBe(5);
   });
 
   it('coverage 只在 Turn 0 bootstrap；Turn 1 非空 query 改走 relevance 且不重复目录', async () => {
@@ -369,7 +375,7 @@ describe('run · 单跳快速路径', () => {
   });
 
   it('种子检索 + 1 次模型调用返回 submit_answer(complete) → answer_pending，模型调用数=1', async () => {
-    const { deps, callCount, searchBooksCalls } = await setup({
+    const { deps, callCount, searchBooksCalls, capturedCalls } = await setup({
       scripts: [{
         toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
       }],
@@ -388,6 +394,32 @@ describe('run · 单跳快速路径', () => {
     expect(searchBooksCalls).toEqual([{ query: 'q1', targetRefs: ['book:b1'] }]);
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.status).toBe('answer_pending');
+    // 延迟优化第二轮：非 coverage（relevance）会话不受 coverage 预算硬闸影响，searchCalls 仍是默认 12
+    expect(session?.budgetLimits.searchCalls).toBe(12);
+    // 延迟优化第三轮：正常研究轮不传 maxTokens 覆盖，沿用默认实现的 4000
+    expect(capturedCalls[0].maxTokens).toBeUndefined();
+  });
+
+  it('complexity=single_point：会话预算硬闸——searchCalls 从默认 12 收紧到 5', async () => {
+    const { deps } = await setup({
+      scripts: [{
+        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        complexity: 'single_point',
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.budgetLimits.searchCalls).toBe(5);
   });
 });
 
@@ -577,7 +609,7 @@ describe('run · 协议错误', () => {
 describe('forced 轮设防', () => {
   it('模型在首次 forced 轮仍调用非 submit_answer 工具 → 拒绝后直接系统收口，不再调用模型', async () => {
     const guard: LoopGuard = { check: () => ({ forceClosure: { dimension: 'max_turns' } }) };
-    const { deps, events, callCount } = await setup({
+    const { deps, events, callCount, capturedCalls } = await setup({
       guard,
       scripts: [
         { toolCalls: [{ id: 'tu-bad', name: 'search_books', args: { query: 'q2' } }] },
@@ -599,6 +631,8 @@ describe('forced 轮设防', () => {
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
     expect(callCount()).toBe(1);
+    // 延迟优化第三轮：forced 轮的模型调用 maxTokens 收紧到 FORCED_CLOSURE_MAX_TOKENS
+    expect(capturedCalls[0].maxTokens).toBe(FORCED_CLOSURE_MAX_TOKENS);
 
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     const rejected = transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-bad');

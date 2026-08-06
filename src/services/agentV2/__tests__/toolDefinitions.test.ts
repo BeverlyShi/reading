@@ -32,7 +32,7 @@ const CONSUMED_TOP_LEVEL_FIELDS: Record<string, string[]> = {
   answer_direct: ['answerDraft', 'basis'],
   request_clarification: ['question', 'candidateRefs'],
   report_restricted: [],
-  begin_research: ['evidenceGoal', 'resolvedQuestion', 'resolvedScope', 'sourceConstraint', 'answerRequirements'],
+  begin_research: ['evidenceGoal', 'complexity', 'resolvedQuestion', 'resolvedScope', 'sourceConstraint', 'answerRequirements'],
   search_books: ['query', 'targetRefs'],
   search_web: ['query', 'freshness', 'topic'],
   read_page: ['alias'],
@@ -80,6 +80,15 @@ describe('FIRST_TURN_TOOLS', () => {
     expect(begin.function.parameters.required).toContain('evidenceGoal');
     expect(direct.function.parameters.properties).not.toHaveProperty('evidenceGoal');
   });
+
+  it('begin_research 定义可选 complexity（不在 required 里）；answer_direct 不暴露该字段', () => {
+    const tools = FIRST_TURN_TOOLS as ToolSchema[];
+    const begin = tools.find(tool => tool.function.name === 'begin_research')!;
+    const direct = tools.find(tool => tool.function.name === 'answer_direct')!;
+    expect(begin.function.parameters.properties).toHaveProperty('complexity');
+    expect(begin.function.parameters.required).not.toContain('complexity');
+    expect(direct.function.parameters.properties).not.toHaveProperty('complexity');
+  });
 });
 
 describe('search_books query 参数描述 · 语言对齐（BEV-380）', () => {
@@ -90,6 +99,19 @@ describe('search_books query 参数描述 · 语言对齐（BEV-380）', () => {
     const description = tool.function.parameters.properties.query.description;
     expect(description).toContain('query 语言必须与目标书籍的正文语言一致');
     expect(description).toContain('英文书用英文 query，中文书用中文 query');
+  });
+});
+
+describe('search_books query 参数描述 · 并发检索默认要求（阅读 agent 延迟优化专项）', () => {
+  it('要求除最后一个缺口外每轮并发提交 2-3 条 query，并给出多部分枚举题的并发指引', () => {
+    const tool = FIRST_TURN_TOOLS.find(
+      t => (t as { function: { name: string } }).function.name === 'search_books',
+    ) as { function: { parameters: { properties: { query: { description: string } } } } };
+    const description = tool.function.parameters.properties.query.description;
+    expect(description).toContain('除非只剩最后一个缺口，否则应在同一轮并发提交');
+    expect(description).toContain('2-3 条');
+    expect(description).toContain('多部分枚举类问题（按周/按章/分要素逐项列举）');
+    expect(description).toContain('至多两轮取齐后收口');
   });
 });
 
@@ -153,6 +175,12 @@ describe('forcedClosureTools · 强制收口指令与闸门对齐（BEV-377 P0-2
     const description = descriptionOf(researchPhaseTools('none'), 'submit_answer');
     expect(description).not.toContain("必须取 'partial'");
     expect(description).not.toContain('声称 complete 会被系统拒绝');
+  });
+
+  it('submit_answer description 含超长截断警示（延迟优化第三轮）', () => {
+    const description = descriptionOf(forcedClosureTools(), 'submit_answer');
+    expect(description).toContain('输出长度上限已收紧');
+    expect(description).toContain('务必短语化要点');
   });
 
   it('无合法证据时不得 submit，由 guard blocked 收口', () => {

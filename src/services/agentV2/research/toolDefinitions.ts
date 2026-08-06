@@ -32,9 +32,19 @@ const REPORT_RESTRICTED_DESCRIPTION = [
 
 const BEGIN_RESEARCH_DESCRIPTION = [
   '当问题需要获得新证据、且检索未被用户禁止时调用，启动研究。',
-  '先判断证据目标：概述整本书、某一章或一篇文章用 evidenceGoal=coverage；',
-  '查找最相关的事实、原因、观点或数据用 evidenceGoal=relevance。',
+  '先判断证据目标：coverage 仅限指向**全书/全章结构**的问题，用 evidenceGoal=coverage——',
+  '触发词例如"讲了什么/讲了啥/概括/概述/主要内容/目录/结构"；',
+  '查找最相关的事实、原因、观点或数据用 evidenceGoal=relevance——',
+  '"核心观点/主要主张是什么"属于此类：问的是作者的主张而非书的结构脉络，',
+  '不得仅因问题提到"这本书"就误判为 coverage。',
+  '"书里关于 X 是怎么讲/怎么说的""作者对 X 的看法"这类**主题/内容指向**问题同样判 relevance——',
+  '问的是某个具体主题在书中怎么讲，不是全书结构脉络，即使措辞里带"这本书"也不改判。',
+  '概览之外还带具体诉求时（如"这本书讲了什么，重点说下方法论"）仍判 coverage，',
+  '并把该具体诉求原样保留进 resolvedQuestion，供研究环在骨架之上补做定向检索，不得只判 relevance 丢掉概览诉求。',
   'coverage 的首批目录/引言/精确章节/全文读取由代码执行，本轮不得附带检索调用，也不得提前猜后续语义 query。',
+  '再判断问题复杂度：complexity=single_point 仅限单一概念定义、单一事实查询（如"什么是X"',
+  '"Y的作者是谁"）；枚举/比较/综合/概览类诉求，或拿不准的情况，一律用 complexity=multi_part，',
+  '不确定时优先选 multi_part——误判为 single_point 会让研究环预算过早收紧。',
   'relevance 必须在同一轮附带 1～3 个最关键的检索调用（search_books / search_web）：',
   '按"当前缺什么独立证据"组织检索，不要把问题句子里的每个名词都机械拆成一次检索；',
   '简单的单跳问题默认只发起 1 个检索调用。',
@@ -53,7 +63,12 @@ const SEARCH_BOOKS_QUERY_DESCRIPTION = [
   '查名词、概念、数据的出处：用带主体的紧凑关键词串即可（如"检视阅读 类型 做法"）。',
   '问原因、论证、观点、对比：用一个短自然句并保留疑问词（为什么/如何/是什么），',
   '不要把疑问降格成"理由/原因"这类名词词尾（反例："开源模型毫无价值 理由"；',
-  '正例："作者为什么认为开源模型毫无价值"）。同一主题的多个侧面合并在一条 query 里，不要拆成多条检索。',
+  '正例："作者为什么认为开源模型毫无价值"）。同一主题的多个侧面合并在一条 query 里，不要拆成多条检索；',
+  '但互不重叠的独立证据缺口应拆成多条 query，除非只剩最后一个缺口，否则应在同一轮并发提交',
+  '2-3 条（每轮最多 3 个工具调用，与 search_web/read_page 共享同一上限）——逐轮串行地',
+  '一次只试探一个方向、连续多轮各发一条近义改写，是浪费预算的反模式。',
+  '多部分枚举类问题（按周/按章/分要素逐项列举）：一轮并发 3 条 query 分别覆盖不同部分，',
+  '至多两轮取齐后收口。',
   'query 语言必须与目标书籍的正文语言一致（见可引用资源清单中的语言标注）——',
   '英文书用英文 query，中文书用中文 query；清单未标注语言时依用户问题语言。',
 ].join('');
@@ -77,8 +92,15 @@ const READ_PAGE_DESCRIPTION = [
 ].join('');
 
 const SUBMIT_ANSWER_DESCRIPTION = [
-  '研究到此结束的唯一出口：不再检索，直接提交答案草稿并终止研究环。',
-  'answerDraft 内联引用一律用 [[cite:src_N]] 标注，src_N 只能取自本轮之前工具结果中出现过的别名；',
+  '研究到此结束的唯一出口：不再检索，直接提交要点大纲并终止研究环。',
+  '**answerDraft 不是面向用户的成文回答，最终成文由后续净室撰写环节完成**——你只需要把',
+  '回答所需的核心事实/结论分条列出，每条一句话，紧跟支持它的 [[cite:src_N]] 引用；',
+  '不要写导语、过渡句、总结段或任何修辞性铺陈，不要把要点连缀成完整段落。',
+  '要点是给后续成文环节的素材索引，短语化即可，宁短勿详——成文环节能看到全部证据原文，',
+  '无需在要点里复述证据内容。篇幅指引（不含引用标记）：一般不超过 15 条要点，',
+  '单条要点不超过 40 字，全部要点合计不超过 400 字；单条要点也不逐字堆砌原文，',
+  '只写清楚这条要点断言了什么。',
+  'src_N 只能取自本轮之前工具结果中出现过的别名；',
   'coverage=complete 表示已能完整回答；coverage=partial 时必须填 limitations，',
   '如实说明还有哪些没查到、为什么——不得用足够充分的措辞掩盖未覆盖的部分。',
   'answerDraft 正文必须至少包含一条合法 [[cite:src_N]] 引用，complete 与 partial 都不例外；',
@@ -169,7 +191,7 @@ const SUBMIT_ANSWER_TOOL: object = {
         },
         answerDraft: {
           type: 'string',
-          description: '完整答案草稿，内联 [[cite:src_N]] 引用',
+          description: '要点大纲（非成文回答）：分条列出核心事实/结论，每条内联 [[cite:src_N]] 引用',
         },
         limitations: {
           type: 'array',
@@ -201,7 +223,8 @@ const SUBMIT_ANSWER_TOOL: object = {
 // partial 二选一，但强制收口时闸门规则（answerGate.ts forced_closure_complete）只认 partial，
 // 若沿用同一份 description 模型会照常规文案选 complete，一提交必被拒绝、白付一轮 repair。
 const FORCED_SUBMIT_ANSWER_DESCRIPTION = SUBMIT_ANSWER_DESCRIPTION
-  + '（本轮为强制收口：coverage 必须取 \'partial\'，并在 limitations 里如实说明研究被截断的原因与未覆盖部分；声称 complete 会被系统拒绝。）';
+  + '（本轮为强制收口：coverage 必须取 \'partial\'，并在 limitations 里如实说明研究被截断的原因与未覆盖部分；声称 complete 会被系统拒绝。'
+  + '本轮输出长度上限已收紧，超长会被截断导致解析失败，务必短语化要点、严守篇幅指引。）';
 
 const FORCED_SUBMIT_ANSWER_TOOL: object = {
   type: 'function',
@@ -285,7 +308,23 @@ export const FIRST_TURN_TOOLS: object[] = [
           evidenceGoal: {
             type: 'string',
             enum: ['coverage', 'relevance'],
-            description: 'coverage=覆盖目标书籍/章节/文章；relevance=寻找与问题最相关的证据',
+            description: [
+              'coverage=覆盖目标书籍/章节/文章的**结构脉络**（触发词如"讲了什么/概括/主要内容/',
+              '目录/结构"），仅限指向全书结构的问题；',
+              'relevance=寻找与问题最相关的事实证据（触发词如"核心观点/主要主张"——',
+              '问的是作者主张而非书的结构，不要仅因提到"这本书"就判成 coverage）。',
+              '"书里关于 X 是怎么讲/怎么说的""作者对 X 的看法"这类主题/内容指向问题也判 relevance，',
+              '不要因为措辞带"这本书"就误判为 coverage。',
+            ].join(''),
+          },
+          complexity: {
+            type: 'string',
+            enum: ['single_point', 'multi_part'],
+            description: [
+              '可选，缺省 multi_part。single_point=单一概念定义、单一事实查询（如"什么是X"',
+              '"Y的作者是谁"）；枚举/比较/综合/概览诉求或拿不准时用 multi_part，不确定时优先选',
+              'multi_part。coverage 任务忽略本字段，不受影响。',
+            ].join(''),
           },
           resolvedQuestion: {
             type: 'string',

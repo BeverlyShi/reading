@@ -3,6 +3,12 @@ export const AGENT_V2_SCHEMA_VERSION = 1 as const;
 export type AgentSchemaVersion = typeof AGENT_V2_SCHEMA_VERSION;
 export type AgentPhase = 'probe' | 'research' | 'answer' | 'review';
 export type EvidenceGoal = 'coverage' | 'relevance';
+/**
+ * 延迟优化：单点题复杂度分级（begin_research 可选参数，coverage 任务忽略此参数——
+ * evidenceGoal==='coverage' 的既有预算覆盖优先，见 research/loopGuard.ts effectiveLimits）。
+ * single_point=单一概念定义/单一事实查询；multi_part=枚举/比较/综合/概览或拿不准。
+ */
+export type QuestionComplexity = 'single_point' | 'multi_part';
 export type SourceConstraint =
   | { mode: 'none' }
   | { mode: 'book_only' }
@@ -130,6 +136,11 @@ export interface TaskContract {
    * 新任务由 Probe 冻结。可选只为兼容旧持久化 JSON；消费方必须把缺省解释为 relevance。
    */
   evidenceGoal?: EvidenceGoal;
+  /**
+   * 延迟优化：单点题复杂度分级，由 Probe 从 begin_research 参数冻结。可选只为兼容旧持久化
+   * JSON 及非 investigate 分支；消费方必须把缺省解释为 multi_part（不收紧预算）。
+   */
+  complexity?: QuestionComplexity;
 }
 
 export interface FrozenTask {

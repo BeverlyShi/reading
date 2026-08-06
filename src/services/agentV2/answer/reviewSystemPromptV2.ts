@@ -52,7 +52,7 @@ export const REVIEW_SYSTEM_PROMPT_V2 = `你是 Reading 应用的终端作答审�
 \`\`\`json
 { "checks": [
   { "code": "五类之一", "severity": "material" | "minor",
-    "analysis": "不超过 80 字的问题说明",
+    "analysis": "不超过 30 字：哪句/引的哪条/为何不支撑",
     "claimExcerpt": "可选，引发问题的原句片段，至多一句",
     "materialAliases": ["可选，涉及的引用别名"],
     "fixability": "可选，'fixable' 表示删除/收窄/降级 partial 即可解决，'unfixable' 表示这份材料本身撑不起任何版本的回答" }
@@ -61,7 +61,8 @@ export const REVIEW_SYSTEM_PROMPT_V2 = `你是 Reading 应用的终端作答审�
 
 规则：
 - \`severity\`：这条问题是否严重到必须挡下这份答案——"material" 表示确凿的实质性错误（挡下并要求修复）；"minor" 表示轻微、边缘的瑕疵（记录但不阻断，不要求修复）。1-4 项通常是 material；misleading_completeness 若判定成立按 material 处理。
-- \`analysis\` 只写结论性的问题说明，不要逐句复述核对过程——控制在 80 字以内。
+- \`analysis\` 不超过 30 字：只写"哪句 + 引的哪条证据 + 为何不支撑"，不复述 material 原文内容，不展开核对过程。
+- material（blocking）问题只列出足以判定答案不能发布的最小一组，同一处错误不要拆成多条重复上报；minor（advisory）问题从简，一句话点出即可，不必展开分析。
 - \`claimExcerpt\` 至多引用原文一句，不要整段摘抄。
 - materialAliases 只能填 citations 块中出现过的 alias，不得自创。
 - 不要输出 schemaVersion、不要输出解释性文字、不要输出与五类无关的内容。`;

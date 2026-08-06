@@ -3,11 +3,24 @@
  *
  * 不新增模型工具：研究开始前由 loopDriver 把现有 search_books 调用标为 coverage，
  * 本模块内部读取 TOC 和精确章节。后续语义 query 只能在模型看过 bootstrap 结果后产生。
+ *
+ * 全书概览一期（BEV-368 方案评审稿）：整本书分支按三层判定收窄取数方式——
+ *   1. 短文档（totalChars ≤ COVERAGE_MAX_CHARS）：全章完整读，coverage=complete；
+ *   2. 长文档 + 目录信息量达标（skeletonInformative）：逐正文章节交出可引用骨架
+ *      （标题 + 首段），contextText 附完整目录；
+ *   3. 长文档 + 目录信息量不达标：降级为现状引言/首章样本行为，contextText 额外
+ *      提示模型目录信息量低、需补定向检索。
+ * 三层与 semanticSearchService 的「短文档直读」（DIRECT_READ_MAX_CHARS，relevance
+ * 检索路径专用）是同一条确定性阶梯的两段：直读 > 骨架 > 语义检索。两者判据不同源
+ * （direct read 按 SUM(paragraph_chunks.char_count)，这里按 SUM(chapter_chunks.char_count)），
+ * 但只要 DIRECT_READ_MAX_CHARS ≤ COVERAGE_MAX_CHARS（下方常量关系测试钉死），
+ * 真正的短文档必然落进第 1 层，不会被误判进骨架/降级分支——不要求两个口径逐字节相等。
  */
 import type { TocItem } from '@/types/book';
 import { getDb } from '../../../db';
 import { readSection, type ReadSectionResult } from '../../../readSectionService';
 import { normalizeHref } from '@/utils/hrefUtils';
+import { sliceByCodePoints } from '../../tokens';
 import {
   chapterRef,
   parseRef,
@@ -22,7 +35,26 @@ const NON_CONTENT_PATTERN =
   /^(?:(?:cover|title page|contents|table of contents|praise|appendix|bibliography|references|acknowledg(?:e)?ments?|copyright|index)\b|封面|扉页|目录|版权|致谢|索引|参考文献)/i;
 const NUMBERED_CHAPTER_PATTERN =
   /^\s*(?:(?:chapter\s+)?\d+(?:\s*[:.\-–—]|\s|$)|第\s*[零一二两三四五六七八九十百\d]+\s*章)/i;
-const COVERAGE_MAX_CHARS = 12_000;
+export const COVERAGE_MAX_CHARS = 12_000;
+
+// ── 骨架体积控制 ──
+/** 正文章节数超过此值时，骨架候选只取前 N 章（其余仍出现在 contextText 完整目录里）。 */
+const SKELETON_MAX_CHAPTERS = 30;
+/** 单条骨架 snippet（"第N章 标题：首段截断"）目标长度上限。 */
+const SKELETON_SNIPPET_MAX_CHARS = 110;
+/**
+ * loadChapterFirstParagraphs 按 summary_order 只取前 N 行（N = SKELETON_MAX_CHAPTERS + 余量），
+ * 不无条件拉全书章节——buildSkeletonResults 消费的 contentChs 本就只取前 SKELETON_MAX_CHAPTERS
+ * 条正文章节；余量用来兜住排在最前面、会被 NON_CONTENT_PATTERN 过滤掉的封面/目录/版权等
+ * 非正文章节（通常只出现在书首寥寥几条），保证 LIMIT 截断后仍能覆盖到全部 N 条正文章节。
+ */
+const SKELETON_SQL_ROW_MARGIN = 20;
+
+// ── 低信息量目录降级启发式阈值（粗启发式，命名常量便于统一调参） ──
+const SKELETON_MIN_CONTENT_CHAPTERS = 3;
+const SKELETON_MIN_AVG_TITLE_LEN = 3;
+const SKELETON_MAX_NUMBERED_RATIO = 0.5;
+const SKELETON_MIN_UNIQUE_RATIO = 0.8;
 
 interface BookStructure {
   bookId: string;
@@ -37,9 +69,24 @@ interface BookStructure {
   }>;
 }
 
+/** 章节首段（骨架条目的证据来源）：一条 SQL 关联 chapter_chunks 与 paragraph_chunks 取出。 */
+export interface ChapterFirstParagraph {
+  chapterId: string;
+  chapterTitle: string | null;
+  chapterHref: string;
+  summaryOrder: number;
+  firstParagraph: {
+    id: string;
+    text: string;
+    cfiStart: string | null;
+    cfiEnd: string | null;
+  } | null;
+}
+
 export interface CoverageBooksDeps {
   loadStructure(bookId: string): Promise<BookStructure | null>;
   readChapter(bookId: string, chapterId: string, maxChars: number): Promise<ReadSectionResult>;
+  loadChapterFirstParagraphs(bookId: string): Promise<ChapterFirstParagraph[]>;
 }
 
 export interface CoverageBooksResult {
@@ -160,6 +207,124 @@ function bootstrapGuidance(structure: BookStructure, chapters: BookStructure['ch
     + '不要默认补充作者履历或逐章、逐周细节。';
 }
 
+/** 正文章节：沿用 NON_CONTENT_PATTERN 过滤掉封面/目录/版权/致谢/索引/参考文献等非正文条目。 */
+function contentChapters(structure: BookStructure): BookStructure['chapters'] {
+  return structure.chapters.filter(chapter => !NON_CONTENT_PATTERN.test(chapter.title?.trim() ?? ''));
+}
+
+/**
+ * 低信息量目录降级启发式（粗启发式，评审稿第六节）：
+ *  - 正文章节数 < 3：结构太单薄，撑不起骨架；
+ *  - 剥掉序数前缀（"第一章"/"Chapter 1:"）后标题平均长度过短，或纯序数标题（剥完为空）
+ *    占比过高：标题本身没有内容信息量（如小说的"第一章/第二章"）；
+ *  - 标题去重后 unique/total 过低：高度重复的标题同样没有区分度。
+ * 命中任一条即判定为不达标，交给调用方走降级分支（现状引言/首章样本行为）。
+ */
+export function skeletonInformative(chapters: Array<{ title: string | null }>): boolean {
+  if (chapters.length < SKELETON_MIN_CONTENT_CHAPTERS) return false;
+  const stripped = chapters.map(chapter =>
+    (chapter.title ?? '').replace(NUMBERED_CHAPTER_PATTERN, '').trim());
+  const avgLen = stripped.reduce((sum, title) => sum + title.length, 0) / stripped.length;
+  if (avgLen < SKELETON_MIN_AVG_TITLE_LEN) return false;
+  const numberedCount = stripped.filter(title => title.length === 0).length;
+  if (numberedCount / chapters.length >= SKELETON_MAX_NUMBERED_RATIO) return false;
+  const uniqueCount = new Set(chapters.map(chapter => (chapter.title ?? '').trim())).size;
+  if (uniqueCount / chapters.length < SKELETON_MIN_UNIQUE_RATIO) return false;
+  return true;
+}
+
+/**
+ * 骨架回答形态指引：分板块归纳 + 有限综合（评审稿第六/八节的取舍落地）。
+ * 延迟优化第二轮：骨架已覆盖全书结构信息，实测模型仍会把补搜预算全部烧光
+ * （8-9 轮、~60s 白耗）——补搜约束在此明确量化到"至多 1-2 轮并发检索、预算仅 4 次"，
+ * 与 loopGuard.ts 的 COVERAGE_SEARCH_CALLS_BUDGET（5 次，含本次 bootstrap）呼应。
+ * 延迟优化第三轮：逐章各写一句的"按章节顺序组织脉络"实测会诱导逐章罗列（18 章各一句配一条
+ * 引用），既是产品稿反对的"注水目录"形态，别名映射又高频张冠李戴（引文与陈述章节错位）导致
+ * 终端审查大量 citation_mismatch 不收敛；改为按大板块分组归纳、合并引用代表性章节。
+ */
+function skeletonGuidance(): string {
+  return '已按目录顺序提供全书骨架：完整目录 + 每个正文章节的首段样本。'
+    + '作答请按书的大板块（part/section/阶段性主题）分组归纳，不要逐章各写一句；'
+    + '每个板块写 2-4 句概括，合并引用该板块内代表性章节条目，一句可并列多个 [[cite:src_N]]；'
+    + '引用哪章的条目就只支撑该章相关的陈述，勿张冠李戴；'
+    + '骨架已覆盖全书结构；如需补充板块实质内容，至多 1-2 轮并发检索（预算仅 4 次），'
+    + '然后必须 submit_answer，不得仅凭章节标题与首段作答，也不得反复串行试探；'
+    + '结尾允许少量综合句，但须明确标注为"综合概括"；'
+    + '引用章节时使用章节标题原文中的编号/名称，不要自行为章节重新编号。';
+}
+
+/** 目录信息量不达标时，在现状引言/首章样本指引之后追加降级说明。 */
+function degradedGuidance(structure: BookStructure, chapters: BookStructure['chapters']): string {
+  return `${bootstrapGuidance(structure, chapters)}`
+    + '目录标题信息量低，已提供样本章；请以定向语义检索补齐主要板块后再作答。';
+}
+
+/**
+ * 单条正文章节的骨架结果：标题 + 首段截断 snippet，首段全文与 CFI 作为可引用证据。
+ *
+ * 章节头一律用标题原文，不合成"第N章"序号：书本章节标题常自带编号（如"5: Sleep..."），
+ * 顺位（summary_order，Introduction 占第 1 位）与标题原文编号天然错位——合成序号会与
+ * 模型看到的标题原文编号打架，终端审查器对照的是标题原文，两套编号矛盾导致
+ * citation_mismatch 无法收敛。顺序信息已由 contextText 完整目录的排列顺序承载，
+ * 无需额外编号。
+ */
+function chapterSkeletonEntry(
+  actionId: string,
+  structure: BookStructure,
+  targetRef: string,
+  chapter: BookStructure['chapters'][number],
+  firstParagraph: ChapterFirstParagraph['firstParagraph'],
+): NormalizedSearchResult {
+  const title = chapter.title?.trim() || chapter.href;
+  const header = title;
+  const excerptSource = firstParagraph?.text ?? '';
+  const excerptBudget = Math.max(0, SKELETON_SNIPPET_MAX_CHARS - header.length - 1);
+  const excerpt = excerptSource ? sliceByCodePoints(excerptSource, excerptBudget) : '';
+  // 骨架候选的证据正文只有首段全文——首段多为轶事开头，脉络句引用它支撑"该章讲述X主题"
+  // 这类结构性陈述时，验真语料（下方 book.text，quoteVerification.verificationCorpusOf 的
+  // book 分支取值来源）与晋升后随 Evidence.sourceFacts 一并送到终端审查器的材料里都看不到
+  // 章节标题，容易被判 citation_mismatch。加一行章节头不影响逐字验真：verifyQuote 是子串
+  // 判定，原有落在首段正文里的引文依旧是新 text 的子串。
+  const chapterHeaderLine = `【章节：${title}】`;
+  const evidenceText = excerptSource ? `${chapterHeaderLine}\n${excerptSource}` : chapterHeaderLine;
+  return {
+    resultRef: bookResultRef(structure.bookId, firstParagraph?.id ?? `${chapter.id}-skeleton`),
+    actionId,
+    questionId: 'loop',
+    source: 'book',
+    title: `${structure.title} · ${title}`,
+    snippet: excerpt ? `${header}：${excerpt}` : header,
+    // 首段缺 CFI（或该章尚无段落）时不可引用，仍进模型视野供判断
+    citable: Boolean(firstParagraph?.cfiStart),
+    book: {
+      bookRef: `book:${structure.bookId}`,
+      bookTitle: structure.title,
+      chapterTitle: title,
+      chunkId: firstParagraph?.id ?? chapter.id,
+      text: evidenceText,
+      ...(firstParagraph?.cfiStart ? { cfiStart: firstParagraph.cfiStart } : {}),
+      ...(firstParagraph?.cfiEnd ? { cfiEnd: firstParagraph.cfiEnd } : {}),
+    },
+    sourceCoverage: { sourceRef: targetRef, coverage: 'partial', reason: 'structural_sample' },
+  };
+}
+
+/** 正文章节 > SKELETON_MAX_CHAPTERS 时只取前 N 章成骨架，其余仍留在 contextText 完整目录里。 */
+function buildSkeletonResults(
+  actionId: string,
+  structure: BookStructure,
+  targetRef: string,
+  chapters: BookStructure['chapters'],
+  firstParagraphs: ChapterFirstParagraph[],
+): NormalizedSearchResult[] {
+  const byChapterId = new Map(firstParagraphs.map(row => [row.chapterId, row.firstParagraph]));
+  return chapters
+    .slice(0, SKELETON_MAX_CHAPTERS)
+    .map(chapter => chapterSkeletonEntry(
+      actionId, structure, targetRef, chapter, byChapterId.get(chapter.id) ?? null,
+    ));
+}
+
 function resultsFromRead(
   actionId: string,
   structure: BookStructure,
@@ -220,9 +385,44 @@ export async function searchCoverageBooks(
     };
   }
 
-  const chapters = selectedChapters(structure);
+  // 三层确定性阶梯（见文件头注释）：
+  // 1) 短文档：全章完整读，complete；
+  // 2) 长文档 + 目录信息量达标：交出逐章骨架（骨架"替代首批检索"，不抑制后续补检索）；
+  // 3) 长文档 + 目录信息量不达标：降级为现状引言/首章样本行为。
   const totalChars = structure.chapters.reduce((sum, chapter) => sum + chapter.charCount, 0);
   const complete = totalChars > 0 && totalChars <= COVERAGE_MAX_CHARS;
+
+  if (complete) {
+    const reads = await Promise.all(structure.chapters.map(chapter => readChapter(
+      parsed.id,
+      chapter.id,
+      COVERAGE_MAX_CHARS,
+    )));
+    return {
+      results: reads.flatMap(read => resultsFromRead(
+        input.actionId, structure, read, input.targetRef, 'complete', 'chapter_fully_read',
+      )),
+      contextText: tocText(structure),
+    };
+  }
+
+  const contentChs = contentChapters(structure);
+  if (skeletonInformative(contentChs)) {
+    const loadFirstParagraphs = deps.loadChapterFirstParagraphs ?? loadChapterFirstParagraphsDefault;
+    const firstParagraphs = await loadFirstParagraphs(parsed.id);
+    return {
+      results: buildSkeletonResults(
+        input.actionId, structure, input.targetRef, contentChs, firstParagraphs,
+      ),
+      // 指引放在目录之前：enforceCallBudget 超预算时从头部截断固定长度（sliceByCodePoints
+      // 只保留前 N 个码点），30 章规模的骨架候选常把预算压到地板值，目录本身就可能超出——
+      // 指引文案排在目录之后必被整体裁没。宁可牺牲目录尾部（模型仍能看到大部分目录），
+      // 也不能让"不得仅凭骨架作答""综合句须标注"这类护栏文案对模型不可见。
+      contextText: `${skeletonGuidance()}\n\n${tocText(structure)}`,
+    };
+  }
+
+  const chapters = selectedChapters(structure);
   const reads = await Promise.all(chapters.map(chapter => readChapter(
     parsed.id,
     chapter.id,
@@ -230,16 +430,9 @@ export async function searchCoverageBooks(
   )));
   return {
     results: reads.flatMap(read => resultsFromRead(
-      input.actionId,
-      structure,
-      read,
-      input.targetRef,
-      complete ? 'complete' : 'partial',
-      complete ? 'chapter_fully_read' : 'structural_sample',
+      input.actionId, structure, read, input.targetRef, 'partial', 'structural_sample',
     )),
-    contextText: complete
-      ? tocText(structure)
-      : `${tocText(structure)}\n\n${bootstrapGuidance(structure, chapters)}`,
+    contextText: `${tocText(structure)}\n\n${degradedGuidance(structure, chapters)}`,
   };
 }
 
@@ -286,4 +479,49 @@ async function loadStructure(bookId: string): Promise<BookStructure | null> {
 
 function readChapterDefault(bookId: string, chapterId: string, maxChars: number): Promise<ReadSectionResult> {
   return readSection({ bookId, chapterId, maxChars });
+}
+
+/**
+ * 骨架分支的证据来源：一条 SQL 关联 chapter_chunks 与 paragraph_chunks，每章取 MIN(seq) 的
+ * 首段。走前端直查（getDb()），不新增 Tauri 命令——与本文件其余 loader 的取数方式一致。
+ *
+ * LIMIT 见 SKELETON_SQL_ROW_MARGIN 头注释：骨架结果只消费前 SKELETON_MAX_CHAPTERS 条正文
+ * 章节，长书（本功能主要针对的场景）无条件拉全书章节做 LEFT JOIN + 首段全文序列化是
+ * 白费开销，与延迟优化目标相悖。
+ */
+async function loadChapterFirstParagraphsDefault(bookId: string): Promise<ChapterFirstParagraph[]> {
+  const db = await getDb();
+  const rows = await db.select<Array<{
+    chapter_id: string;
+    chapter_title: string | null;
+    chapter_href: string;
+    summary_order: number;
+    paragraph_id: string | null;
+    text: string | null;
+    cfi_start: string | null;
+    cfi_end: string | null;
+  }>>(
+    `SELECT c.id AS chapter_id, c.chapter_title, c.chapter_href, c.summary_order,
+            p.id AS paragraph_id, p.text, p.cfi_start, p.cfi_end
+       FROM chapter_chunks c
+       LEFT JOIN paragraph_chunks p
+         ON p.chapter_chunk_id = c.id
+        AND p.seq = (SELECT MIN(seq) FROM paragraph_chunks WHERE chapter_chunk_id = c.id)
+      WHERE c.book_id = $1
+      ORDER BY c.summary_order
+      LIMIT $2`,
+    [bookId, SKELETON_MAX_CHAPTERS + SKELETON_SQL_ROW_MARGIN],
+  );
+  return rows.map(row => ({
+    chapterId: row.chapter_id,
+    chapterTitle: row.chapter_title,
+    chapterHref: row.chapter_href,
+    summaryOrder: row.summary_order,
+    firstParagraph: row.paragraph_id ? {
+      id: row.paragraph_id,
+      text: row.text ?? '',
+      cfiStart: row.cfi_start,
+      cfiEnd: row.cfi_end,
+    } : null,
+  }));
 }

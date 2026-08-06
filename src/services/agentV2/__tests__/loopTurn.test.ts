@@ -36,6 +36,27 @@ function scriptedCallService(scripts: ScriptTurn[]) {
   return { service, capturedCalls, callCount: () => index };
 }
 
+describe('callResearcherTurn · maxTokens 透传（延迟优化第三轮）', () => {
+  it('未传 maxTokens → call.call 收到 undefined（默认实现走 RESEARCHER_CALL_MAX_TOKENS）', async () => {
+    const { service, capturedCalls } = scriptedCallService([
+      { toolCalls: [{ id: 'tu-1', name: 'search_books', args: { query: 'q' } }] },
+    ]);
+    await callResearcherTurn(service, [], [], undefined, new AbortController().signal);
+    expect(capturedCalls[0].maxTokens).toBeUndefined();
+  });
+
+  it('传入 maxTokens → 原样透传给 call.call，修复重试沿用同一个值', async () => {
+    const { service, capturedCalls } = scriptedCallService([
+      { toolCalls: [] }, // 触发修复重试
+      { toolCalls: [{ id: 'tu-1', name: 'submit_answer', args: { coverage: 'partial', answerDraft: 'x', limitations: ['缺A'] } }] },
+    ]);
+    await callResearcherTurn(service, [], [], undefined, new AbortController().signal, undefined, 1500);
+    expect(capturedCalls).toHaveLength(2);
+    expect(capturedCalls[0].maxTokens).toBe(1500);
+    expect(capturedCalls[1].maxTokens).toBe(1500);
+  });
+});
+
 describe('callResearcherTurn · 坏 JSON 保留为可恢复参数错误', () => {
   it('不触发整轮修复重试，也不静默归一成可执行空对象', async () => {
     const { service, callCount } = scriptedCallService([

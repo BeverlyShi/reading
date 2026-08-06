@@ -30,10 +30,16 @@ describe('REVIEW_SYSTEM_PROMPT_V2', () => {
     expect(REVIEW_SYSTEM_PROMPT_V2).toContain('文风、措辞详略取舍');
   });
 
-  it('要求 severity 字段，且约定空数组=通过、analysis 不超过 80 字', () => {
+  it('要求 severity 字段，且约定空数组=通过、analysis 不超过 30 字', () => {
     expect(REVIEW_SYSTEM_PROMPT_V2).toContain('severity');
     expect(REVIEW_SYSTEM_PROMPT_V2).toContain('checks": []');
-    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('80 字');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('30 字');
+  });
+
+  it('BEV-latency：blocking 只列最小必要集合，advisory 从简', () => {
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('blocking');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('advisory');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('不复述 material 原文内容');
   });
 
   it('BEV-377 P1-4：前提陷阱豁免——指出前提与证据不符是正确行为，不是编造', () => {

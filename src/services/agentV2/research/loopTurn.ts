@@ -103,9 +103,11 @@ export async function callResearcherTurn(
   toolChoice: ChatOptions['toolChoice'] | undefined,
   signal: AbortSignal,
   researchSessionId?: string,
+  /** 延迟优化第三轮：forced 轮由 loopDriver 传入更小的值（见 research/researcherCall.ts FORCED_CLOSURE_MAX_TOKENS），修复重试沿用同一个值。 */
+  maxTokens?: number,
 ): Promise<ResearcherAssistantTurn> {
   const attempt = async (msgs: LlmMessage[]): Promise<ResearcherAssistantTurn> => {
-    const result = await call.call({ messages: msgs, tools, toolChoice, signal, researchSessionId });
+    const result = await call.call({ messages: msgs, tools, toolChoice, signal, researchSessionId, maxTokens });
     return normalizeResearcherTurn(result);
   };
 
