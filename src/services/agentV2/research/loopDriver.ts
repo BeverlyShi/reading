@@ -217,9 +217,12 @@ function forcedSubmitQuoteOf(candidate: SearchCandidateRecord): string {
  *  - 验真下限：这份草稿的引文依据就是截断后的 snippet，归一化长度 < MIN_VERIFIABLE_QUOTE_CHARS
  *    的候选送进 answerGate 必吃 quote_too_short，白付一次 repair（甚至把整份代提交拖成
  *    fallback）。用与 quoteVerification 同源的尺子在拼装时就滤掉。
- *  - 结构占位样本（P0-1）：coverage 骨架/降级样本条目（claimCandidateForResult 登记时打上
- *    sourceFacts.structuralSample）是目录/首段这类结构性材料，不是能支撑事实性主张的正文
- *    证据，系统兜底不得拿它拼答案。
+ *  - 结构占位样本（P0-1）：coverage 骨架逐章条目（reason='skeleton_first_paragraph'，
+ *    claimCandidateForResult 登记时打上 sourceFacts.structuralSample）只是章节标题 + 随机
+ *    首段，不是能支撑事实性主张的正文证据，系统兜底不得拿它拼答案。不含 resultsFromRead
+ *    产出的 reason='structural_sample' 真实正文截断读取——那类候选的 snippet 是实打实的
+ *    章节正文，仍可作为兜底证据（否则低信息量目录降级分支的书籍会因候选全部被滤空而
+ *    产出空 draft）。
  */
 function eligibleForcedSubmitCandidates(candidates: SearchCandidateRecord[]): SearchCandidateRecord[] {
   return candidates.filter(

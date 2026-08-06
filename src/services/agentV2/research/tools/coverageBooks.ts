@@ -304,7 +304,11 @@ function chapterSkeletonEntry(
       ...(firstParagraph?.cfiStart ? { cfiStart: firstParagraph.cfiStart } : {}),
       ...(firstParagraph?.cfiEnd ? { cfiEnd: firstParagraph.cfiEnd } : {}),
     },
-    sourceCoverage: { sourceRef: targetRef, coverage: 'partial', reason: 'structural_sample' },
+    // reason 用 skeleton_first_paragraph 而非 structural_sample：与 resultsFromRead 产出的
+    // 真实章节正文截断读取（reason='structural_sample'，snippet 是实打实的正文）区分开——
+    // systemForcedSubmit 只把前者当结构占位样本过滤，后者仍是可用的兜底证据（见
+    // toolExecutor.ts claimCandidateForResult / loopDriver.ts eligibleForcedSubmitCandidates）。
+    sourceCoverage: { sourceRef: targetRef, coverage: 'partial', reason: 'skeleton_first_paragraph' },
   };
 }
 

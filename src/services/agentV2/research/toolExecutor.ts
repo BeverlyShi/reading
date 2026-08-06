@@ -434,10 +434,13 @@ async function claimCandidateForResult(
     // 直接引用）。语义把关（主张是否真的被引文原文支持）完全交给终端审查环节，不再
     // 靠这道出身代理信号重复把关。book 侧沿用底层判定——有 CFI 才 true，不再覆盖。
     const citable = result.citable;
-    // P0-1：coverage 骨架/降级样本条目（sourceCoverage.reason === 'structural_sample'）
-    // 是结构占位证据，不是实质正文命中——打个标记随 sourceFacts 落库，供 systemForcedSubmit
-    // 过滤，不让随机首段/截断样本被系统代提交当成事实性主张的依据。
-    const structuralSample = result.sourceCoverage?.reason === 'structural_sample';
+    // P0-1：coverage 骨架逐章条目（sourceCoverage.reason === 'skeleton_first_paragraph'）
+    // 是结构占位证据（snippet 只是章节标题，正文只有随机首段）——打个标记随 sourceFacts
+    // 落库，供 systemForcedSubmit 过滤，不让随机首段被系统代提交当成事实性主张的依据。
+    // 不含 'structural_sample'：那是 resultsFromRead 产出的真实章节正文截断读取（精确章节
+    // 读取被截断 / 低信息量目录降级分支的引言首章样本），snippet 是实打实的正文，不应被
+    // 一并误伤——否则降级分支书籍的系统代提交会因候选全被滤空而产出空 draft（行为回归）。
+    const structuralSample = result.sourceCoverage?.reason === 'skeleton_first_paragraph';
     const sourceFacts = result.source === 'book'
       ? {
           ...(result.book as unknown as Record<string, unknown>),

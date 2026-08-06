@@ -83,7 +83,14 @@ export type SourceCoverage = 'unread' | 'partial' | 'complete';
 export interface SourceCoverageState {
   sourceRef: string;
   coverage: SourceCoverage;
-  reason: 'full_text_loaded' | 'chapter_fully_read' | 'structural_sample' | 'semantic_hits';
+  /**
+   * skeleton_first_paragraph（P0-1）：coverage 骨架逐章条目——snippet 只是章节标题，正文只有
+   * 首段全文，与 structural_sample（resultsFromRead 产出的真实章节正文截断读取）语义不同，
+   * 不能共用一个 reason：systemForcedSubmit 按这个字面量区分「结构占位样本」与「真实正文
+   * 命中但覆盖不全」，前者不得进代提交草稿，后者可以。
+   */
+  reason: 'full_text_loaded' | 'chapter_fully_read' | 'structural_sample'
+    | 'skeleton_first_paragraph' | 'semantic_hits';
   contentVersion?: string;
 }
 

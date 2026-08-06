@@ -432,7 +432,8 @@ export function assertSearchToolResult(value: unknown): asserts value is SearchT
         throw new ProtocolValidationError(protocol, 'sourceCoverage.coverage invalid');
       }
       if (![
-        'full_text_loaded', 'chapter_fully_read', 'structural_sample', 'semantic_hits',
+        'full_text_loaded', 'chapter_fully_read', 'structural_sample',
+        'skeleton_first_paragraph', 'semantic_hits',
       ].includes(String(state.reason))) {
         throw new ProtocolValidationError(protocol, 'sourceCoverage.reason invalid');
       }

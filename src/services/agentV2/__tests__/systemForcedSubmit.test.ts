@@ -289,23 +289,42 @@ describe('systemForcedSubmit · 引文可验真性（C1-a）', () => {
     expect(/[\uD800-\uDBFF]$/.test(outcome.answerDraft.split('\n')[1].split(' [[cite:')[0])).toBe(false);
   });
 
-  it('coverage 骨架/降级样本（sourceCoverage.reason=structural_sample）不进代提交草稿（P0-1）', async () => {
-    const structural = bookHit(
+  it('coverage 骨架首段样本（sourceCoverage.reason=skeleton_first_paragraph）不进代提交草稿（P0-1）', async () => {
+    const skeleton = bookHit(
       'c1',
       {},
-      '这是骨架结构样本，不该被系统代提交当作事实性证据引用出来',
+      '这是骨架首段样本，不该被系统代提交当作事实性证据引用出来',
     );
-    structural.sourceCoverage = { sourceRef: 'book:b1', coverage: 'partial', reason: 'structural_sample' };
+    skeleton.sourceCoverage = {
+      sourceRef: 'book:b1', coverage: 'partial', reason: 'skeleton_first_paragraph',
+    };
     const outcome = await runForcedSubmit([
-      structural,
+      skeleton,
       bookHit('c2', {}, '这一段是真正的正文命中，能够承载一次有指向性的引文核对'),
     ]);
 
     expect(outcome.answerDraft).toContain('这一段是真正的正文命中');
-    expect(outcome.answerDraft).not.toContain('骨架结构样本');
+    expect(outcome.answerDraft).not.toContain('骨架首段样本');
     const quotes = outcome.citationQuotes ?? [];
     expect(quotes).toHaveLength(1);
     expect(quotes[0].quote).toContain('这一段是真正的正文命中');
+  });
+
+  it('降级分支真实正文候选（sourceCoverage.reason=structural_sample）不被代提交过滤（P0-1 过滤粒度收窄）', async () => {
+    const degraded = bookHit(
+      'c1',
+      {},
+      '这是低信息量目录降级分支读到的真实章节正文，应当仍可作为系统兜底证据',
+    );
+    degraded.sourceCoverage = {
+      sourceRef: 'book:b1', coverage: 'partial', reason: 'structural_sample',
+    };
+    const outcome = await runForcedSubmit([degraded]);
+
+    expect(outcome.answerDraft).toContain('真实章节正文');
+    const quotes = outcome.citationQuotes ?? [];
+    expect(quotes).toHaveLength(1);
+    expect(quotes[0].quote).toContain('真实章节正文');
   });
 });
 

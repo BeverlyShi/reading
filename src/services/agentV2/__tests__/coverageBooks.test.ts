@@ -248,9 +248,12 @@ describe('coverage bootstrap · 整本书三层确定性阶梯', () => {
       'Introduction', '1: Foundations', '2: The Busy Brain',
       '3: One Size Does Not Fit All', '4: Your Plan',
     ]);
-    // 按 summary_order 有序
+    // 按 summary_order 有序；reason 用 skeleton_first_paragraph 与 resultsFromRead 的
+    // structural_sample（真实正文截断读取）区分，systemForcedSubmit 只过滤前者
     expect(output.results.map(r => r.sourceCoverage)).toEqual(
-      output.results.map(() => ({ sourceRef: bookRef('b1'), coverage: 'partial', reason: 'structural_sample' })),
+      output.results.map(() => ({
+        sourceRef: bookRef('b1'), coverage: 'partial', reason: 'skeleton_first_paragraph',
+      })),
     );
     // citable = 首段有 CFI；第 4 章缺 CFI → citable:false
     expect(output.results.map(r => r.citable)).toEqual([true, true, true, true, false]);
