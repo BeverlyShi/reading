@@ -230,6 +230,15 @@ export function parseAlias(alias: string): number | null {
  * P0-2 追加一个：query_language_mismatch——search_books 的 query 与目标书正文语言明显
  * 不符（保守 script 级判定，见 research/tools/toolGate.ts 第 5 道闸 / research/tools/
  * queryLanguage.ts），只在目标书语言可信且唯一时判定，宁可漏拦不可误拦。
+ *
+ * P0-3 追加三个，均由 research/tools/toolGate.ts 第 8 道闸（research/evidenceAssessment.ts
+ * checkAssessmentForSearchCall）产出，只在本次调用携带了合法解析的 Evidence Assessment 时
+ * 才可能触发——未携带 assessment 的调用不受这三个拒因影响（见 research/evidenceAssessment.ts
+ * 头注释「解析宽松、拒绝保守」）：gap_not_open（openGapId 缺失，或未指向一个仍是
+ * required 且 missing 的维度）、all_required_supported（assessment 显示全部 required 维度
+ * 均已 supported，却仍请求继续检索——本会话的 closureReason 会在这里落 semantic_sufficient，
+ * 见 persistence/registrySessionStore.ts markSemanticSufficientClosure）、
+ * invalid_assessment_alias（supportingAliases 引用了本会话尚未登记的别名）。
  */
 export type RejectionCode =
   | 'invalid_arguments'
@@ -252,7 +261,10 @@ export type RejectionCode =
   | 'no_relevant_passage'
   | 'research_closure_only'
   | 'extraction_junk'
-  | 'query_language_mismatch';
+  | 'query_language_mismatch'
+  | 'gap_not_open'
+  | 'all_required_supported'
+  | 'invalid_assessment_alias';
 
 /**
  * search_books / search_web 单次调用的模型可见结果。模型可见面只有 alias/snippet/
@@ -299,6 +311,14 @@ export interface SubmitAnswerArgs {
   limitations?: string[];
   /** BEV-378 P0：正文里每个别名对应的逐字引文依据；可选仅为兼容旧 transcript 重放 */
   citationQuotes?: CitationQuote[];
+  /**
+   * P0-3：最终 Evidence Assessment（见 protocol/researchAssessment.ts）。刻意不在这里精确
+   * 类型化——协议层（assertSubmitAnswerArgs）只做外形放行，不深校验，交给
+   * research/evidenceAssessment.ts 的 parseEvidenceAssessment 按「解析宽松、拒绝保守」原则
+   * 惰性解析：形状不对时按未提交处理，不阻断整次 submit_answer（同 search_books/search_web
+   * 的 assessment 参数一个取舍）。
+   */
+  assessment?: unknown;
 }
 
 /**

@@ -5,6 +5,7 @@ export * from './probe';
 export * from './refs';
 export * from './registry';
 export * from './research';
+export * from './researchAssessment';
 export * from './researchProcess';
 export * from './runtime';
 export * from './shared';

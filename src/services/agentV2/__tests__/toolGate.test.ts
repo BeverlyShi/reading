@@ -259,6 +259,98 @@ describe('gateSearchCall · 完整来源无预算拒绝', () => {
   });
 });
 
+describe('gateSearchCall · evidence assessment（第 8 道闸，P0-3）', () => {
+  const SUFFICIENT_ASSESSMENT = {
+    answerDimensions: [{
+      id: 'definition',
+      label: '核心定义',
+      necessity: 'required' as const,
+      status: 'supported' as const,
+      supportingAliases: ['src_1'],
+    }],
+    verdict: 'sufficient_complete' as const,
+  };
+  const INSUFFICIENT_ASSESSMENT = {
+    answerDimensions: [{
+      id: 'definition',
+      label: '核心定义',
+      necessity: 'required' as const,
+      status: 'missing' as const,
+      supportingAliases: [],
+    }],
+    verdict: 'insufficient' as const,
+  };
+
+  it('不携带 assessment → 照旧放行（向后兼容）', () => {
+    const verdict = gateSearchCall('search_books', { query: 'q' }, ctx());
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('携带 insufficient assessment + 合法 gapId → 放行', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'definition', assessment: INSUFFICIENT_ASSESSMENT },
+      ctx(),
+    );
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('携带 insufficient assessment 但 gapId 缺失 → gap_not_open', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', assessment: INSUFFICIENT_ASSESSMENT },
+      ctx(),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'gap_not_open' });
+  });
+
+  it('gapId 指向已 supported 的维度 → gap_not_open', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'definition', assessment: SUFFICIENT_ASSESSMENT },
+      ctx({ knownAliasOrdinals: new Set([1]) }),
+    );
+    // 全部 required 已 supported，优先判 all_required_supported（而非单纯的 gap_not_open）
+    expect(verdict).toMatchObject({ ok: false, code: 'all_required_supported' });
+  });
+
+  it('全部 required 维度已 supported，模型仍请求继续检索 → all_required_supported', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', assessment: SUFFICIENT_ASSESSMENT },
+      ctx({ knownAliasOrdinals: new Set([1]) }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'all_required_supported' });
+  });
+
+  it('supportingAliases 引用未登记别名 → invalid_assessment_alias', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'definition', assessment: SUFFICIENT_ASSESSMENT },
+      ctx({ knownAliasOrdinals: new Set() }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'invalid_assessment_alias' });
+  });
+
+  it('search_web 同样受 assessment 门禁约束', () => {
+    const verdict = gateSearchCall(
+      'search_web',
+      { query: 'q', assessment: SUFFICIENT_ASSESSMENT },
+      ctx({ knownAliasOrdinals: new Set([1]) }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'all_required_supported' });
+  });
+
+  it('assessment 形状不对 → 视为未携带，照旧放行', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', assessment: { garbage: true } },
+      ctx(),
+    );
+    expect(verdict.ok).toBe(true);
+  });
+});
+
 describe('gateSearchCall · 按序短路', () => {
   it('scope 违规时即使预算为 0，报的是 scope_violation 而非 budget_exhausted', () => {
     const verdict = gateSearchCall(

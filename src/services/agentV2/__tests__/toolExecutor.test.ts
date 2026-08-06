@@ -212,6 +212,8 @@ function makeDeps(opts: {
       completedSourceRefs: registryStore.completedSourceRefs,
       candidateByAlias: registryStore.candidateByAlias,
       completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
+      knownAliasOrdinals: registryStore.knownAliasOrdinals,
+      markSemanticSufficientClosure: registryStore.markSemanticSufficientClosure,
     },
     resolveResources: async () => resources,
     webAvailable: async () => opts.webAvailable ?? true,
@@ -351,6 +353,116 @@ describe('executeSearchTurn · 拒绝不扣预算', () => {
     const attempt = await registryStore.attemptById('rs-5', actionId);
     expect(attempt?.status).toBe('rejected');
     expect(attempt?.errorCode).toBe('scope_violation');
+  });
+});
+
+describe('executeSearchTurn · Evidence Assessment 门禁（P0-3）', () => {
+  function assessmentOf(overrides: {
+    status?: 'supported' | 'missing';
+    necessity?: 'required' | 'optional';
+    verdict?: 'sufficient_complete' | 'sufficient_partial' | 'insufficient';
+    supportingAliases?: string[];
+  } = {}) {
+    return {
+      answerDimensions: [{
+        id: 'definition',
+        label: '核心定义',
+        necessity: overrides.necessity ?? 'required',
+        status: overrides.status ?? 'missing',
+        supportingAliases: overrides.supportingAliases ?? [],
+      }],
+      verdict: overrides.verdict ?? 'insufficient',
+    };
+  }
+
+  it('supportingAliases 引用未登记别名 → invalid_assessment_alias，不消耗预算', async () => {
+    const session = await seedSession('rs-assess-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const before = await registryStore.deriveBudgetState('rs-assess-1');
+    const deps = makeDeps();
+    const results = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 0,
+        calls: [call('tu-1', 'search_books', {
+          query: 'q1',
+          gapId: 'definition',
+          assessment: assessmentOf({ supportingAliases: ['src_1'] }),
+        }, 1)],
+      },
+      deps,
+    );
+    expect(results[0]).toMatchObject({ status: 'rejected', rejection: { code: 'invalid_assessment_alias' } });
+    const after = await registryStore.deriveBudgetState('rs-assess-1');
+    expect(after.spentSearchCalls).toBe(before.spentSearchCalls);
+  });
+
+  it('全部 required 已 supported 仍请求继续检索 → all_required_supported 拒绝，落 closureReason=semantic_sufficient', async () => {
+    const session = await seedSession('rs-assess-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { seed: [bookHit('c1')] } });
+    // 先跑一轮真正的检索登记出 src_1，knownAliasOrdinals 才认得这个别名
+    await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-seed', 'search_books', { query: 'seed' }, 1)] },
+      deps,
+    );
+    const results = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 1,
+        calls: [call('tu-2', 'search_books', {
+          query: 'q2',
+          assessment: assessmentOf({ status: 'supported', supportingAliases: ['src_1'], verdict: 'sufficient_complete' }),
+        }, 1)],
+      },
+      deps,
+    );
+    expect(results[0]).toMatchObject({ status: 'rejected', rejection: { code: 'all_required_supported' } });
+    const persisted = await registryStore.loadResearchSessionV2('rs-assess-2');
+    expect(persisted?.closureReason).toBe('semantic_sufficient');
+  });
+
+  it('closureReason 已被 Guard 占用（预算维度）时不被 all_required_supported 覆盖', async () => {
+    const session = await seedSession('rs-assess-3', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { seed: [bookHit('c1')] } });
+    await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-seed', 'search_books', { query: 'seed' }, 1)] },
+      deps,
+    );
+    await registryStore.markForcedClosure('rs-assess-3', 'max_search_calls');
+    await executeSearchTurn(
+      {
+        session,
+        turnIndex: 1,
+        calls: [call('tu-2', 'search_books', {
+          query: 'q2',
+          assessment: assessmentOf({ status: 'supported', supportingAliases: ['src_1'], verdict: 'sufficient_complete' }),
+        }, 1)],
+      },
+      deps,
+    );
+    const persisted = await registryStore.loadResearchSessionV2('rs-assess-3');
+    expect(persisted?.closureReason).toBe('search_budget');
+  });
+
+  it('gapId 合法且别名真实登记 → 正常放行并执行检索', async () => {
+    const session = await seedSession('rs-assess-4', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { seed: [bookHit('c1')], q2: [bookHit('c2')] } });
+    await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-seed', 'search_books', { query: 'seed' }, 1)] },
+      deps,
+    );
+    const results = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 1,
+        calls: [call('tu-2', 'search_books', {
+          query: 'q2',
+          gapId: 'definition',
+          assessment: assessmentOf({ status: 'missing', supportingAliases: ['src_1'] }),
+        }, 1)],
+      },
+      deps,
+    );
+    expect(results[0].status).toBe('ok');
   });
 });
 

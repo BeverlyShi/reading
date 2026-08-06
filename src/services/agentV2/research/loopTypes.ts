@@ -5,6 +5,7 @@
  * 依赖形状，共用类型放这里可避免两个实现文件产生循环 import。
  */
 import type {
+  ClosureReason,
   EvidenceGoal,
   FrozenTask,
   ProbeDecision,
@@ -106,8 +107,18 @@ export interface ResearcherLoopRegistryDeps extends ToolExecutorRegistryDeps {
    * 附带写 submission_origin，取代 loopLand.ts landSubmitAnswer 原先调用的通用
    * setSessionStatusV2('answer_pending')。见 persistence/registrySessionStore.ts
    * markAnswerPending 的头注释（两个字段必须在进入 answer_pending 前完成持久化）。
+   *
+   * P0-3：第三个可选参数——模型随 submit_answer 提交的 Evidence Assessment 判定
+   * sufficient_* 时，随本次 UPDATE 原子落 closureReason=semantic_sufficient（COALESCE，
+   * 不覆盖 Guard 已落的机械维度）。
    */
-  markAnswerPending(researchSessionId: string, submissionOrigin: SubmissionOrigin): Promise<boolean>;
+  markAnswerPending(
+    researchSessionId: string,
+    submissionOrigin: SubmissionOrigin,
+    closureReason?: ClosureReason,
+  ): Promise<boolean>;
+  // P0-3（BEV-368 §8.5 落库路径之二）：markSemanticSufficientClosure 已在 ToolExecutorRegistryDeps
+  // 声明为可选字段，本接口通过 extends 继承，不在此重复声明。
   /**
    * BEV-368 P0-1：系统代提交（连续收口失败升级 / ProtocolValidationError 带证据降级）拼
    * answerDraft 时取全部 citable 候选（按 aliasOrdinal 升序，见 persistence/registryAttemptStore.ts

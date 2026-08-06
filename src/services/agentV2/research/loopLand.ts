@@ -21,12 +21,14 @@
 
 import {
   assertSubmitAnswerArgs,
+  isSufficientVerdict,
   type ResearchSessionV2,
   type ResearcherLoopOutcome,
   type ResolvedScope,
   type TranscriptEntry,
   type TranscriptToolCall,
 } from '../protocol';
+import { parseEvidenceAssessment } from './evidenceAssessment';
 import { emitRuntimeEvent } from '../runtimeEvents';
 import { traceV2Transcript } from '../traceAdapter';
 import { renderSearchToolResult, renderStructuredRejection } from './loopMessages';
@@ -143,7 +145,14 @@ async function landSubmitAnswer(
   const submissionOrigin = submitCall.toolUseId === SYSTEM_FORCED_SUBMIT_TOOL_USE_ID
     ? 'system_fallback' as const
     : 'researcher' as const;
-  await deps.registry.markAnswerPending(sessionId, submissionOrigin);
+  // P0-3（BEV-368 §8.5 落库路径之一）：模型随 submit_answer 提交的 Evidence Assessment 若判
+  // sufficient_*，随本次 answer_pending 落 closureReason=semantic_sufficient——系统代提交
+  // 从不携带 assessment，args.assessment 恒解析失败，closureReason 恒 undefined，不受影响。
+  const assessment = parseEvidenceAssessment(args.assessment);
+  const closureReason = assessment && isSufficientVerdict(assessment.verdict)
+    ? 'semantic_sufficient' as const
+    : undefined;
+  await deps.registry.markAnswerPending(sessionId, submissionOrigin, closureReason);
   emitRuntimeEvent(deps.eventSink, task, {
     type: 'research_answer_pending',
     coverage: args.coverage,

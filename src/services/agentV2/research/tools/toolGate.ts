@@ -2,16 +2,17 @@
  * research/tools/toolGate.ts — 检索工具边界硬闸（BEV-371）
  *
  * 纯函数，不查库：GateContext 的每一个字段都由调用方（research/toolExecutor.ts）显式
- * 组装好再传入，本文件只负责按序判定。七道闸依次是 arguments → scope → source constraint →
- * capability → query language（P0-2）→ dedupe → budget，第一道失败即短路返回，不再往下判——
- * 即便预算已耗尽，scope 违规也只报 scope_violation，不会把两种拒因混在一起让模型误判该往
- * 哪个方向改。
+ * 组装好再传入，本文件只负责按序判定。八道闸依次是 arguments → scope → source constraint →
+ * capability → query language（P0-2）→ dedupe → budget → evidence assessment（P0-3），
+ * 第一道失败即短路返回，不再往下判——即便预算已耗尽，scope 违规也只报 scope_violation，
+ * 不会把两种拒因混在一起让模型误判该往哪个方向改。
  *
  * 拒绝码的中文措辞面向模型：说明拒因，并尽量给出可调整的出路（换范围/换工具/换问法）。
  */
 
 import { parseRef, type ResourceDescriptor, type SourceConstraint, type TaskContract } from '../../protocol';
 import type { RejectionCode } from '../../protocol';
+import { checkAssessmentForSearchCall, parseEvidenceAssessment } from '../evidenceAssessment';
 import { attemptFingerprint } from '../queryFingerprint';
 import { isQueryLanguageMismatch, type QueryTargetLanguage } from './queryLanguage';
 
@@ -33,6 +34,13 @@ export interface GateContext {
   argumentError?: 'invalid_json';
   /** 仅 coverage bootstrap 的 turn 0 允许 search_books 用空 query 触发结构/全文读取。 */
   allowEmptyCoverageQuery?: boolean;
+  /**
+   * P0-3：本会话已登记候选覆盖的全部别名序号（persistence/registryAttemptStore.ts
+   * knownAliasOrdinals），供 Evidence Assessment 的 supportingAliases 合法性校验。缺省按
+   * 空集处理——本次调用若携带了 assessment 且引用了任何别名，会被判非法（保守：宁可拒绝
+   * 一次没有真实登记来源的引用，也不放行编造的别名）。
+   */
+  knownAliasOrdinals?: Set<number>;
 }
 
 export type GateVerdict =
@@ -232,6 +240,30 @@ export function gateSearchCall(
     return reject('budget_exhausted', '检索预算已用完，无法再发起新的检索。');
   }
 
+  // 8) evidence assessment（P0-3）：未携带 assessment 的调用直接放行（向后兼容，见
+  // research/evidenceAssessment.ts 头注释）。携带了才判定 gapId 合法性与 supportingAliases
+  // 真实性——三种拒因互斥，判定顺序见 checkAssessmentForSearchCall。
+  const assessment = parseEvidenceAssessment(input.assessment);
+  const gapCheck = checkAssessmentForSearchCall(assessment, input.gapId, ctx.knownAliasOrdinals ?? new Set());
+  if (gapCheck.kind === 'all_required_supported') {
+    return reject(
+      'all_required_supported',
+      '当前 Evidence Assessment 显示全部 required 维度均已 supported，应直接调用 submit_answer 提交答案，不应再发起检索。',
+    );
+  }
+  if (gapCheck.kind === 'gap_not_open') {
+    return reject(
+      'gap_not_open',
+      'gapId 未指向本次 assessment 中一个仍是 necessity=required 且 status=missing 的维度，请先更新 answerDimensions 或直接提交答案。',
+    );
+  }
+  if (gapCheck.kind === 'invalid_alias') {
+    return reject(
+      'invalid_assessment_alias',
+      `supportingAliases 中的 "${gapCheck.alias}" 不是本次研究已登记的合法别名。`,
+    );
+  }
+
   return {
     ok: true,
     resolvedTargetIds: activeTargetIds,
@@ -277,4 +309,8 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   research_closure_only: '研究已结束，本轮只能调用 submit_answer 提交答案。本轮为强制收口：检索预算已耗尽，请如实自判 coverage——证据已完整覆盖问题选 complete，仍有真实缺口选 partial 并填写 limitations，不得为了图省事虚报覆盖度。',
   // BEV-378：read_page 抓到的正文未通过质量闸（疑似导航/壳页），不产出候选。
   extraction_junk: '页面正文抽取失败（疑似导航/壳页），该来源只能引用其检索摘要。',
+  // P0-3：Evidence Assessment 机械校验（research/tools/toolGate.ts 第 8 道闸）。
+  gap_not_open: 'gapId 未指向一个仍是 required 且 missing 的证据维度。',
+  all_required_supported: '全部 required 维度均已 supported，应直接提交答案，不应再检索。',
+  invalid_assessment_alias: 'supportingAliases 引用了不存在的别名。',
 };

@@ -453,6 +453,63 @@ describe('run · 单跳快速路径', () => {
     expect(capturedCalls[0].maxTokens).toBeUndefined();
   });
 
+  it('P0-3：submit_answer 携带 sufficient assessment → closureReason=semantic_sufficient（落库路径之一）', async () => {
+    const { deps } = await setup({
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit',
+          name: 'submit_answer',
+          args: {
+            coverage: 'complete',
+            answerDraft: '答案 [[cite:src_1]]',
+            assessment: {
+              answerDimensions: [{
+                id: 'definition',
+                label: '核心定义',
+                necessity: 'required',
+                status: 'supported',
+                supportingAliases: ['src_1'],
+              }],
+              verdict: 'sufficient_complete',
+            },
+          },
+        }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
+      signal: new AbortController().signal,
+    });
+
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.status).toBe('answer_pending');
+    expect(session?.submissionOrigin).toBe('researcher');
+    expect(session?.closureReason).toBe('semantic_sufficient');
+  });
+
+  it('P0-3：submit_answer 不带 assessment 时 closureReason 保持 undefined（向后兼容）', async () => {
+    const { deps } = await setup({
+      scripts: [{
+        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
+      signal: new AbortController().signal,
+    });
+
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.closureReason).toBeUndefined();
+  });
+
   it('complexity=single_point：会话预算硬闸——searchCalls 从默认 12 收紧到 5', async () => {
     const { deps } = await setup({
       scripts: [{

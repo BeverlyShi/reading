@@ -8,7 +8,7 @@
  */
 
 import type {
-  AgentRuntimeEvent, ProbeContext, ProbeDecision, RefLabel,
+  AgentRuntimeEvent, EvidenceAssessmentSummary, ProbeContext, ProbeDecision, RefLabel,
   RejectionCode, SemanticReviewResult, TranscriptEntry,
 } from './protocol';
 import type { AnswerGateOutcome } from './answer/answerGate';
@@ -151,11 +151,14 @@ export interface ToolGateTraceInfo {
   remainingBudget?: { searchCalls: number; pageReads: number };
   actionId?: string;
   /**
-   * P0-2：search_books/search_web 模型透传的可观测意图信息，原样落 trace，不参与门禁判定
-   * （gapId 去重/合法性校验是后续 P1-1 的范围）。read_page 没有这两个字段。
+   * P0-2：search_books/search_web 模型透传的可观测意图信息，原样落 trace。read_page 没有
+   * 这两个字段。P0-3 起 gapId 会参与门禁判定（见 research/tools/toolGate.ts 第 8 道闸），
+   * 但判定结果体现在 verdict 字段，这里仍只是原样透传，不重复判定逻辑。
    */
   queryLanguage?: string;
   gapId?: string;
+  /** P0-3：本次调用若携带了可解析的 Evidence Assessment，附带摘要（维度数/required missing 数/verdict）——不整体复制 assessment。 */
+  assessment?: EvidenceAssessmentSummary;
 }
 
 export function traceV2ToolGate(researchSessionId: string, turnIndex: number, info: ToolGateTraceInfo): void {
@@ -166,6 +169,9 @@ export function traceV2ToolGate(researchSessionId: string, turnIndex: number, in
     const intentLabel = [
       info.queryLanguage ? `queryLanguage=${info.queryLanguage}` : '',
       info.gapId ? `gapId=${info.gapId}` : '',
+      info.assessment
+        ? `assessment(dims=${info.assessment.dimensionCount},missing=${info.assessment.requiredMissingCount},verdict=${info.assessment.verdict})`
+        : '',
     ].filter(Boolean).join(' ');
     console.log(
       info.verdict === 'pass'

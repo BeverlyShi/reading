@@ -392,6 +392,10 @@ const REJECTION_CODES: RejectionCode[] = [
   'search_failed',
   // P0-2：search_books 专属，见 research/tools/toolGate.ts 第 5 道闸。
   'query_language_mismatch',
+  // P0-3：Evidence Assessment 机械校验，见 research/tools/toolGate.ts 第 8 道闸。
+  'gap_not_open',
+  'all_required_supported',
+  'invalid_assessment_alias',
 ];
 
 export function assertSearchToolResult(value: unknown): asserts value is SearchToolResult {

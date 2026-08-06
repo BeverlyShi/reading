@@ -204,12 +204,39 @@ export async function markForcedClosure(researchSessionId: string, dimension: st
 export async function markAnswerPending(
   researchSessionId: string,
   submissionOrigin: SubmissionOrigin,
+  /**
+   * P0-3（BEV-368 §8.5 两条 semantic_sufficient 落库路径之一）：模型 submit_answer 时若随附
+   * 的 Evidence Assessment 判定 sufficient_*，随本次 UPDATE 原子落 closureReason。COALESCE
+   * 保证不覆盖 Guard 已经落过的机械维度（预算/轮次/墙钟）——那些收口事实优先于模型自己的
+   * 事后语义判断。
+   */
+  closureReason?: ClosureReason,
 ): Promise<boolean> {
   const db = await requireAgentDb('markAnswerPending');
   const result = await db.execute(
-    `UPDATE agent_research_sessions SET status = 'answer_pending', submission_origin = ?, updated_at = ?
+    `UPDATE agent_research_sessions
+        SET status = 'answer_pending', submission_origin = ?,
+            closure_reason = COALESCE(closure_reason, ?), updated_at = ?
       WHERE research_session_id = ? AND status IN ('active','answer_pending')`,
-    [submissionOrigin, Date.now(), researchSessionId],
+    [submissionOrigin, closureReason ?? null, Date.now(), researchSessionId],
   );
   return result.rowsAffected > 0;
+}
+
+/**
+ * P0-3（BEV-368 §8.5 两条 semantic_sufficient 落库路径之二）：模型的 Evidence Assessment
+ * 显示全部 required 维度已 supported，却仍请求继续检索——工具闸门拒绝该调用（research/tools/
+ * toolGate.ts all_required_supported）时落此标记。与 markForcedClosure 的区别：session 仍
+ * active，不切换收口轮工具集，下一轮模型仍能正常从全量工具集里选择 submit_answer（而不是
+ * 被强制换成只剩 submit_answer 的收口工具集）——这是「系统拦截了一次多余的检索请求」，不是
+ * 「预算/轮次耗尽被迫停下」。COALESCE 同 markAnswerPending，不覆盖 Guard 已落的机械维度。
+ */
+export async function markSemanticSufficientClosure(researchSessionId: string): Promise<void> {
+  const db = await requireAgentDb('markSemanticSufficientClosure');
+  await db.execute(
+    `UPDATE agent_research_sessions
+        SET closure_reason = COALESCE(closure_reason, 'semantic_sufficient'), updated_at = ?
+      WHERE research_session_id = ? AND status = 'active'`,
+    [Date.now(), researchSessionId],
+  );
 }

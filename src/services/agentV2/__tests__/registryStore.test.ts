@@ -119,6 +119,52 @@ describe('registryStore · 会话生命周期', () => {
   });
 });
 
+// P0-3（BEV-368 §8.5 两条 semantic_sufficient 落库路径）：markAnswerPending 的第三个可选
+// closureReason 参数 + markSemanticSufficientClosure，两者共用同一条 COALESCE 不覆盖语义。
+describe('registryStore · closureReason（P0-3 semantic_sufficient 落库路径）', () => {
+  it('markAnswerPending 携带 closureReason=semantic_sufficient → 落库', async () => {
+    await seedSession();
+    await registryStore.markAnswerPending('rs-1', 'researcher', 'semantic_sufficient');
+    const loaded = await registryStore.loadResearchSessionV2('rs-1');
+    expect(loaded?.status).toBe('answer_pending');
+    expect(loaded?.submissionOrigin).toBe('researcher');
+    expect(loaded?.closureReason).toBe('semantic_sufficient');
+  });
+
+  it('markAnswerPending 不传 closureReason → 保持 undefined（与 P0-4a 既有行为一致）', async () => {
+    await seedSession();
+    await registryStore.markAnswerPending('rs-1', 'researcher');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBeUndefined();
+  });
+
+  it('markAnswerPending 不覆盖 Guard 已落的 closureReason（COALESCE）', async () => {
+    await seedSession();
+    await registryStore.markForcedClosure('rs-1', 'max_search_calls');
+    await registryStore.markAnswerPending('rs-1', 'researcher', 'semantic_sufficient');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBe('search_budget');
+  });
+
+  it('markSemanticSufficientClosure：closure_reason 为空时落 semantic_sufficient', async () => {
+    await seedSession();
+    await registryStore.markSemanticSufficientClosure('rs-1');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBe('semantic_sufficient');
+  });
+
+  it('markSemanticSufficientClosure：不覆盖 Guard 已落的 closureReason', async () => {
+    await seedSession();
+    await registryStore.markForcedClosure('rs-1', 'max_turns');
+    await registryStore.markSemanticSufficientClosure('rs-1');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBe('turn_limit');
+  });
+
+  it('markSemanticSufficientClosure：session 非 active（已 answer_pending）时不生效', async () => {
+    await seedSession();
+    await registryStore.markAnswerPending('rs-1', 'researcher');
+    await registryStore.markSemanticSufficientClosure('rs-1');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBeUndefined();
+  });
+});
+
 describe('registryStore · 检索认领（预算 claim）', () => {
   function attempt(actionId: string, overrides: Partial<SearchAttemptRecord> = {}): SearchAttemptRecord {
     return {

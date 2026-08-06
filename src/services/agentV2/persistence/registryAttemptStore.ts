@@ -280,6 +280,26 @@ export async function seenFingerprints(researchSessionId: string): Promise<Set<s
   }
 }
 
+/**
+ * P0-3：本会话已登记候选覆盖的全部别名序号（alias_ordinal），供 Evidence Assessment 的
+ * supportingAliases 合法性校验（research/tools/toolGate.ts 第 8 道闸）——本会话内真实存在
+ * 过的别名集合，与「引用资格」（citable）无关，模型自评时引用一条不可引用的候选依然合法。
+ */
+export async function knownAliasOrdinals(researchSessionId: string): Promise<Set<number>> {
+  const db = await agentDb();
+  if (!db) return new Set();
+  try {
+    const rows = await db.select<Array<{ alias_ordinal: number }>>(
+      'SELECT alias_ordinal FROM agent_search_candidates WHERE research_session_id = ?',
+      [researchSessionId],
+    );
+    return new Set(rows.map(r => r.alias_ordinal));
+  } catch (e) {
+    console.warn('[agentV2] knownAliasOrdinals 失败:', e);
+    return new Set();
+  }
+}
+
 /** 同会话已登记候选覆盖过的 result_id 集合，供工具实现判重 */
 export async function seenResultIds(researchSessionId: string): Promise<Set<string>> {
   const db = await agentDb();

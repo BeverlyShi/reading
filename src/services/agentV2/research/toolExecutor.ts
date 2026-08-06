@@ -31,6 +31,7 @@ import {
   aliasFor,
   bookRef,
   parseRef,
+  type EvidenceAssessmentSummary,
   type NormalizedSearchResult,
   type RejectionCode,
   type ResearchBudgetState,
@@ -41,8 +42,10 @@ import {
   type SearchAttemptStatus,
   type SearchCandidateRecord,
   type SearchToolResult,
+  summarizeAssessment,
 } from '../protocol';
 import { actionIdFor, fnv1a } from './actionId';
+import { parseEvidenceAssessment } from './evidenceAssessment';
 import { ACTION_TIMEOUT_MS, MAX_BATCH_CONCURRENCY, TRANSCRIPT_CALL_MAX_CHARS, TRANSCRIPT_RESULT_MAX_CHARS } from './limits';
 import { attemptFingerprint } from './queryFingerprint';
 import { sliceByCodePoints } from '../tokens';
@@ -132,6 +135,19 @@ export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
   seenEffectiveFingerprints: (researchSessionId: string) => Promise<Set<string>>;
   deriveBudgetState: (researchSessionId: string) => Promise<ResearchBudgetState>;
   completedSourceRefs?: (researchSessionId: string) => Promise<Set<string>>;
+  /**
+   * P0-3：本会话已登记候选的全部别名序号，供 Evidence Assessment 的 supportingAliases
+   * 合法性校验（research/tools/toolGate.ts 第 8 道闸）。可选——未接线时按空集处理，等价于
+   * 「任何 supportingAlias 都判非法」，只影响携带了 assessment 的调用，不影响向后兼容路径。
+   */
+  knownAliasOrdinals?: (researchSessionId: string) => Promise<Set<number>>;
+  /**
+   * P0-3：Evidence Assessment 显示全部 required 维度已 supported、却仍请求继续检索时，
+   * 门禁拒绝该调用（all_required_supported）的同时落此标记（见 persistence/
+   * registrySessionStore.ts markSemanticSufficientClosure）。可选——未接线时只是不落
+   * closureReason，不影响拒绝本身生效。
+   */
+  markSemanticSufficientClosure?: (researchSessionId: string) => Promise<void>;
 }
 
 export interface ToolExecutorDeps extends Pick<ReadPageDeps, 'readWebpage'> {
@@ -207,16 +223,29 @@ function validTopic(value: unknown): SearchAction['topic'] {
 }
 
 /**
- * P0-2：queryLanguage/gapId 是可观测的意图信息，本轮只透传到 trace（见 traceAdapter.ts
- * ToolGateTraceInfo），不参与门禁判定、不落 SearchAttemptRecord——gapId 去重/合法性校验
- * 是后续 P1-1 的范围。
+ * P0-2：queryLanguage 是可观测的意图信息，本轮只透传到 trace（见 traceAdapter.ts
+ * ToolGateTraceInfo），不参与门禁判定、不落 SearchAttemptRecord。
+ *
+ * P0-3 更新：gapId 现在会参与门禁判定（research/tools/toolGate.ts 第 8 道闸，只在本次调用
+ * 携带了合法解析的 assessment 时生效），这里仍然只是把它连同 assessment 摘要一起透传到
+ * trace，不重复判定逻辑——判定结果（pass / gap_not_open / all_required_supported /
+ * invalid_assessment_alias）已经体现在 traceV2ToolGate 的 verdict 字段里。
  */
-function traceIntentFields(input: Record<string, unknown>): { queryLanguage?: string; gapId?: string } {
+function traceIntentFields(input: Record<string, unknown>): {
+  queryLanguage?: string;
+  gapId?: string;
+  assessment?: EvidenceAssessmentSummary;
+} {
   const queryLanguage = typeof input.queryLanguage === 'string' && input.queryLanguage.trim()
     ? input.queryLanguage.trim()
     : undefined;
   const gapId = typeof input.gapId === 'string' && input.gapId.trim() ? input.gapId.trim() : undefined;
-  return { ...(queryLanguage ? { queryLanguage } : {}), ...(gapId ? { gapId } : {}) };
+  const assessment = parseEvidenceAssessment(input.assessment);
+  return {
+    ...(queryLanguage ? { queryLanguage } : {}),
+    ...(gapId ? { gapId } : {}),
+    ...(assessment ? { assessment: summarizeAssessment(assessment) } : {}),
+  };
 }
 
 /** 薄包装：保留旧调用点签名（deps, sessionId），委托给 tools/toolResultView.ts 的共享实现 */
@@ -749,7 +778,7 @@ export async function executeSearchTurn(
   const researchSessionId = session.researchSessionId;
 
   // GateContext 每轮组装一次，轮内共享：resolveResources → searchableBookIds → webAvailable
-  // → seenEffectiveFingerprints → deriveBudgetState。
+  // → seenEffectiveFingerprints → deriveBudgetState → knownAliasOrdinals（P0-3）。
   const scopeTargets = session.contract.resolvedScope.status === 'resolved'
     ? session.contract.resolvedScope.targets
     : [];
@@ -758,6 +787,7 @@ export async function executeSearchTurn(
   const webAvailable = await deps.webAvailable();
   const seenFingerprintsLocal = new Set(await deps.registry.seenEffectiveFingerprints(researchSessionId));
   const exhaustedSourceRefs = await deps.registry.completedSourceRefs?.(researchSessionId) ?? new Set<string>();
+  const knownAliasOrdinalsLocal = await deps.registry.knownAliasOrdinals?.(researchSessionId) ?? new Set<number>();
   const initialBudget = await deps.registry.deriveBudgetState(researchSessionId);
   let remainingSearchCalls = Math.max(
     0,
@@ -898,6 +928,7 @@ export async function executeSearchTurn(
       seenFingerprints: seenFingerprintsLocal,
       budgetRemaining: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
       exhaustedSourceRefs,
+      knownAliasOrdinals: knownAliasOrdinalsLocal,
       ...(call.argumentError ? { argumentError: call.argumentError } : {}),
       allowEmptyCoverageQuery: turnIndex === 0 && session.contract.evidenceGoal === 'coverage',
     };
@@ -915,6 +946,12 @@ export async function executeSearchTurn(
         status: 'rejected',
         errorCode: verdict.code,
       });
+      // P0-3（BEV-368 §8.5 落库路径之二）：门禁因「全部 required 已 supported 却仍请求继续
+      // 检索」拒绝本次调用，随之落 closureReason=semantic_sufficient——session 仍 active，
+      // 下一轮模型仍从全量工具集里正常选择（不是被 Guard 强制换成收口专用工具集）。
+      if (verdict.code === 'all_required_supported') {
+        await deps.registry.markSemanticSufficientClosure?.(researchSessionId);
+      }
       results[i] = {
         toolUseId: call.toolUseId,
         status: 'rejected',

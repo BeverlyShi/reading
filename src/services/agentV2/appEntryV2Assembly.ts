@@ -51,6 +51,9 @@ function productionRegistry(): ResearcherLoopRegistryDeps {
     candidateByAlias: registryStore.candidateByAlias,
     completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
     citableCandidatesForSession: registryStore.citableCandidatesForSession,
+    // P0-3：Evidence Assessment supportingAliases 合法性校验 + all_required_supported 落库。
+    knownAliasOrdinals: registryStore.knownAliasOrdinals,
+    markSemanticSufficientClosure: registryStore.markSemanticSufficientClosure,
   };
 }
 
