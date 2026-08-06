@@ -172,6 +172,13 @@ export interface SearchCandidateRecord {
    * read_page=读页抽取段落。只对 web 候选有意义，book 候选不设置该字段。
    */
   origin?: 'search' | 'read_page';
+  /**
+   * P0-3B（BEV-368 §8.4）：AI 生成的上下文注释（paragraph_chunks.context_text），只帮助
+   * 模型判断"为什么命中"，不是原始正文——不进 sourceFacts，验真/晋升链路一律不读这个字段
+   * （见 quoteVerification.verificationCorpusOf 头注释）。只对 book 候选可能存在；登记时
+   * 固化，恢复/重放只读持久化值，不回查 paragraph_chunks（同 snippet 的前缀稳定性取舍）。
+   */
+  contextNote?: string;
 }
 
 /** 派生结果，不落库（elapsedMs 取自 session 行，其余均按需 COUNT 现算） */
@@ -283,6 +290,11 @@ export interface SearchToolResult {
     locatorHint?: string;
     /** BEV-378：候选来历，供 loopMessages 渲染 [snippet]/[page]/[book] 标记；book 候选不设置 */
     origin?: 'search' | 'read_page';
+    /**
+     * P0-3B（BEV-368 §8.4）：AI 生成的导航说明，只帮助判断"为什么命中"，non-citable——
+     * 渲染层必须显式标注，不能只靠字段名暗示；仅 book 候选可能带此字段。
+     */
+    contextNote?: string;
   }>;
   budgetRemaining: { searchCalls: number; pageReads: number };
   /**

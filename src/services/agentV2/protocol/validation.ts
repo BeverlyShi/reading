@@ -429,6 +429,7 @@ export function assertSearchToolResult(value: unknown): asserts value is SearchT
     if (candidate.origin !== undefined && !['search', 'read_page'].includes(String(candidate.origin))) {
       throw new ProtocolValidationError(protocol, 'candidates.origin invalid');
     }
+    optionalString(candidate.contextNote, protocol, 'candidates.contextNote');
   });
   const budgetRemaining = record(result.budgetRemaining, protocol);
   if (

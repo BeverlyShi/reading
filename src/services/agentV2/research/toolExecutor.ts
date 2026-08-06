@@ -483,9 +483,15 @@ async function claimCandidateForResult(
     // 读取被截断 / 低信息量目录降级分支的引言首章样本），snippet 是实打实的正文，不应被
     // 一并误伤——否则降级分支书籍的系统代提交会因候选全被滤空而产出空 draft（行为回归）。
     const structuralSample = result.sourceCoverage?.reason === 'skeleton_first_paragraph';
+    // P0-3B：contextNote 不进 sourceFacts——那会把「可引用来源事实」和「不可引用导航注释」
+    // 混在同一个 JSON blob 里，验真语料（quoteVerification.verificationCorpusOf）与晋升链路
+    // 只读 sourceFacts.text，理论上不受影响，但混进去仍会让边界只靠"没人去读它"立住，不是
+    // 类型层面的保证。单独摘出来，走独立列（registerCandidate 的顶层 contextNote 参数）。
+    const { contextNote, ...bookFactsRest } = (result.book ?? {}) as unknown as
+      Record<string, unknown> & { contextNote?: string };
     const sourceFacts = result.source === 'book'
       ? {
-          ...(result.book as unknown as Record<string, unknown>),
+          ...bookFactsRest,
           ...(structuralSample ? { structuralSample: true } : {}),
         }
       // NormalizedWebResult 本身不带 title（title 在 NormalizedSearchResult 顶层）；
@@ -503,6 +509,10 @@ async function claimCandidateForResult(
       // 检索摘要（无论书内还是联网）：origin 一律 'search'，与 read_page 抽取产物区分，
       // 供 tools/readPage.ts 的门禁判定「这个别名是不是已经读页产出的」。
       origin: 'search',
+      // P0-3B：登记时固化本次交付用的注释；恢复/重放只读这一列（见 registry.ts
+      // SearchCandidateRecord.contextNote 头注释），不重新截断——toResult() 已按
+      // NOTE_MAX_CHARS_PER_CANDIDATE 截过，这里原样传递。
+      ...(result.source === 'book' && contextNote ? { contextNote } : {}),
     });
   })();
 

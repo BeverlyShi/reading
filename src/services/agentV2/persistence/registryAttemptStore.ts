@@ -426,10 +426,12 @@ interface CandidateRow {
   alias_ordinal: number;
   /** BEV-378：'search'|'read_page'|NULL——存量行为 NULL，读出 undefined 按 'search' 语义处理 */
   origin: string | null;
+  /** P0-3B：AI 生成的上下文注释，NULL=旧候选/无注释/web 候选，见 registry.ts SearchCandidateRecord.contextNote */
+  context_note: string | null;
 }
 
 const CANDIDATE_COLUMNS = `candidate_ref, action_id, research_session_id, source_type, citable,
-       result_id, snippet, source_facts, alias_ordinal, origin`;
+       result_id, snippet, source_facts, alias_ordinal, origin, context_note`;
 
 function rowToCandidate(row: CandidateRow): SearchCandidateRecord {
   return {
@@ -443,6 +445,7 @@ function rowToCandidate(row: CandidateRow): SearchCandidateRecord {
     sourceFacts: safeParse<Record<string, unknown>>(row.source_facts, {}),
     aliasOrdinal: row.alias_ordinal,
     origin: row.origin === 'search' || row.origin === 'read_page' ? row.origin : undefined,
+    contextNote: row.context_note ?? undefined,
   };
 }
 
@@ -579,8 +582,8 @@ export async function registerCandidate(
       await db.execute(
         `INSERT INTO agent_search_candidates
            (candidate_ref, action_id, research_session_id, source_type, citable, result_id,
-            snippet, source_facts, alias_ordinal, created_at, origin)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            snippet, source_facts, alias_ordinal, created_at, origin, context_note)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(candidate_ref) DO NOTHING`,
         [
           record.candidateRef,
@@ -594,6 +597,7 @@ export async function registerCandidate(
           next,
           Date.now(),
           record.origin ?? null,
+          record.contextNote ?? null,
         ],
       );
       const after = await candidateByRef(record.researchSessionId, record.candidateRef);

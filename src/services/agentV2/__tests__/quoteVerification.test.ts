@@ -63,6 +63,11 @@ describe('verificationCorpusOf · 验真语料的选取', () => {
   it('web 候选没有「整段原文」概念，恒取 snippet', () => {
     expect(verificationCorpusOf(webCandidate())).toBe(webCandidate().snippet);
   });
+
+  it('P0-3B：候选带 contextNote 时验真语料仍只取 sourceFacts.text，不掺入注释', () => {
+    const candidate = bookCandidate({ contextNote: 'AI 生成的导航说明，不应出现在验真语料里' });
+    expect(verificationCorpusOf(candidate)).toBe(CHUNK_TEXT);
+  });
 });
 
 describe('verifyCitationQuotes · 通过路径', () => {
@@ -199,6 +204,18 @@ describe('verifyCitationQuotes · 四类失败码', () => {
     );
     expect(outcome.ok).toBe(false);
     expect(outcome.issues[0].code).toBe('quote_unverified');
+  });
+
+  it('P0-3B：引文抄自 context_note（AI 生成的导航注释）而非正文 → quote_unverified（BEV-368 §8.4 防误引）', async () => {
+    // note 与正文刻意不重叠，模拟模型误从注释摘抄引文的场景
+    const candidate = bookCandidate({ contextNote: 'This passage defines Busy Brain and its core symptoms.' });
+    const outcome = await verifyCitationQuotes(
+      resolved(['src_1', candidate]),
+      [{ alias: 'src_1', quote: candidate.contextNote! }],
+    );
+    expect(outcome.ok).toBe(false);
+    expect(outcome.issues[0]).toMatchObject({ alias: 'src_1', code: 'quote_unverified' });
+    expect(outcome.verified).toEqual([]);
   });
 
   it('引文取自另一个别名的材料 → quote_unverified（不能张冠李戴）', async () => {

@@ -7,6 +7,11 @@
  *
  * 命中的 chunk 自带整段原文与 CFI，代码在这里就把它们收下（BEV-363 决策一/二）：
  * 模型全程只看到 snippet 与 resultRef，没有机会撰写或篡改引文。
+ *
+ * P0-3B（BEV-368 §8.4）：chunk.contextText（Contextual Retrieval 注释，见
+ * contextAnnotationService.ts）随命中一并带出，截断后写入 contextNote——non-citable
+ * 导航信息，只帮助模型判断"为什么命中"，不进 citationQuotes/事实主张来源（那仍是
+ * evidenceText/text 原文的专属职责）。
  */
 
 import {
@@ -23,7 +28,8 @@ import {
   type SearchAction,
 } from '../../protocol';
 import { traceRetrieval } from '../../../aiChatTrace';
-import { BOOK_SEARCH_TOP_K } from '../limits';
+import { BOOK_SEARCH_TOP_K, NOTE_MAX_CHARS_PER_CANDIDATE } from '../limits';
+import { sliceByCodePoints } from '../../tokens';
 import { bookResultRef } from './resultRef';
 import { searchCoverageBooks, type CoverageBooksResult } from './coverageBooks';
 
@@ -107,6 +113,11 @@ function toResult(
       text: chunk.text,
       ...(chunk.cfiStart ? { cfiStart: chunk.cfiStart } : {}),
       ...(chunk.cfiEnd ? { cfiEnd: chunk.cfiEnd } : {}),
+      // P0-3B：Contextual Retrieval 注释（BEV-368 §8.4）。截断在协议边界完成，不把裁剪
+      // 责任留给下游各消费点各判一次。
+      ...(chunk.contextText
+        ? { contextNote: sliceByCodePoints(chunk.contextText, NOTE_MAX_CHARS_PER_CANDIDATE) }
+        : {}),
     },
     ...(hit.directRead ? { directRead: true } : {}),
     sourceCoverage: {

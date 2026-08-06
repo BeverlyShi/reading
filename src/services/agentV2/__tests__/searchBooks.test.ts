@@ -9,6 +9,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../../aiChatTrace', () => ({ traceRetrieval: vi.fn() }));
 
 import { searchBooks } from '../research/tools/searchBooks';
+import { NOTE_MAX_CHARS_PER_CANDIDATE } from '../research/limits';
 import type { SemanticSearchHit } from '../../semanticSearchService';
 import type { SearchAction } from '../protocol';
 import type { ParagraphChunk } from '../../../types/mindmap';
@@ -60,6 +61,29 @@ describe('searchBooks · directRead 透传（BEV-377 P0-1）', () => {
     expect(results).toHaveLength(1);
     expect(results[0].directRead).toBeUndefined();
     expect('directRead' in results[0]).toBe(false);
+  });
+});
+
+describe('searchBooks · contextNote 协议传递（P0-3B，BEV-368 §8.4）', () => {
+  it('chunk.contextText 存在 → NormalizedSearchResult.book.contextNote 带出，截断到 NOTE_MAX_CHARS_PER_CANDIDATE', async () => {
+    const longNote = 'A'.repeat(NOTE_MAX_CHARS_PER_CANDIDATE + 100);
+    const results = await searchBooks(
+      { action: action(), searchableBookIds: ['b1'], bookTitles: new Map([['b1', '《活着》']]) },
+      { searchSimilarChunks: async () => [hit('c1', { chunk: chunk('c1', { contextText: longNote }) })] },
+    );
+    expect(results).toHaveLength(1);
+    expect(results[0].book?.contextNote).toHaveLength(NOTE_MAX_CHARS_PER_CANDIDATE);
+    expect(results[0].book?.contextNote).toBe(longNote.slice(0, NOTE_MAX_CHARS_PER_CANDIDATE));
+  });
+
+  it('chunk.contextText 为 null（未标注/存量书）→ contextNote 字段缺省', async () => {
+    const results = await searchBooks(
+      { action: action(), searchableBookIds: ['b1'], bookTitles: new Map([['b1', '《活着》']]) },
+      { searchSimilarChunks: async () => [hit('c1')] },
+    );
+    expect(results).toHaveLength(1);
+    expect(results[0].book?.contextNote).toBeUndefined();
+    expect('contextNote' in (results[0].book ?? {})).toBe(false);
   });
 });
 

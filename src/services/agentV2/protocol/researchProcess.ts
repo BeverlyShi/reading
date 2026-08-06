@@ -154,6 +154,13 @@ export interface NormalizedBookResult {
   text: string;
   cfiStart?: string;
   cfiEnd?: string;
+  /**
+   * P0-3B（BEV-368 §8.4）：paragraph_chunks.context_text（Contextual Retrieval 注释），
+   * 供模型判断"为什么命中"，non-citable——不得作为 citationQuote 或事实主张来源，
+   * 已在 toResult() 截断到 NOTE_MAX_CHARS_PER_CANDIDATE。检索命中缺注释（存量未标注/web）
+   * 时缺省。
+   */
+  contextNote?: string;
 }
 
 export interface NormalizedWebResult {

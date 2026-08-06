@@ -876,4 +876,20 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       ALTER TABLE agent_research_sessions ADD COLUMN submission_origin TEXT;
     `,
   },
+  {
+    // v66: P0-3B（BEV-368 §8.4）——contextNote 与 evidenceText 分栏交付。agent_search_candidates
+    // 追加可空列 context_note：候选首次登记时保存当时用于交付的「AI 生成上下文注释」
+    // （paragraph_chunks.context_text，见 contextAnnotationService.ts）。恢复/重放只读这一列，
+    // 不临时回查 paragraph_chunks——否则注释重建或策略升级后，同一历史 tool result 会发生
+    // 变化，破坏 transcript 前缀稳定性（同 v57 raw snippet 落库的取舍）。
+    // 刻意不塞进 source_facts JSON：那会把「可引用来源事实」和「不可引用导航注释」混在一起，
+    // 验真语料（quoteVerification.verificationCorpusOf）与晋升链路都只信 source_facts.text，
+    // 独立列才能让这条边界在类型和存储层面都立住。
+    // 纯 ALTER ADD COLUMN（沿用 v57/v58/v59/v60/v62/v65 口径）：存量行 NULL，应用层读出
+    // undefined，不需要回填——旧候选没有注释，交付行为不变。
+    version: 66,
+    sql: `
+      ALTER TABLE agent_search_candidates ADD COLUMN context_note TEXT;
+    `,
+  },
 ];
