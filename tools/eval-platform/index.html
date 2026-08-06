@@ -148,7 +148,15 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const fmtTs = iso => iso ? iso.replace('T', ' ').replace(/\.\d+Z$/, '').slice(5) : '—';
+// 落盘的时间戳一律是 UTC(ISO Z)，这里按本机时区显示成 MM-DD HH:MM:SS——
+// 直接裁字符串会让下午的对话显示成上午，跨 UTC 零点时还会显示成前一天。
+const fmtTs = iso => {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const p = n => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
 const fmtS = ms => ms == null ? '—' : (ms / 1000).toFixed(1) + 's';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -1237,7 +1245,7 @@ async function loadConversations() {
   el.innerHTML = c.conversations.map(conv => `
     <div class="run-item ${conv.conversationId === c.selectedConvId ? 'active' : ''}" data-conv="${esc(conv.conversationId)}">
       <div class="t">${esc(conv.title)}</div>
-      <div class="s"><span>${conv.taskCount} 轮</span><span class="mono">${esc(conv.scopeKind || '')}</span><span>${fmtTs(conv.lastAt)}</span></div>
+      <div class="s"><span>${conv.taskCount} 轮</span><span class="mono">${esc(conv.source === 'eval' ? (conv.subtitle || 'eval') : (conv.scopeKind || ''))}</span><span>${fmtTs(conv.lastAt)}</span></div>
     </div>`).join('');
   el.querySelectorAll('.run-item').forEach(item =>
     item.addEventListener('click', () => selectConversation(item.dataset.conv)));
@@ -1258,11 +1266,11 @@ function renderChatMain() {
   const conv = c.conversations.find(x => x.conversationId === c.selectedConvId);
   if (!conv) { el.innerHTML = '<div class="empty">← 选择一个对话</div>'; return; }
   el.innerHTML = `
-    <div class="mono mut">${esc(conv.title)} · ${conv.taskCount} 轮 · ${esc(conv.conversationId)}</div>
+    <div class="mono mut">${esc(conv.title)} · ${conv.source === 'eval' ? '跑批' : '日常对话'} · ${conv.taskCount} 轮 · ${esc(conv.conversationId)}</div>
     <table><thead><tr><th>时间</th><th>用户消息</th></tr></thead>
     <tbody>${conv.tasks.map(t => `
       <tr class="q ${c.selectedTaskId === t.taskId ? 'sel' : ''}" data-task="${esc(t.taskId)}">
-        <td class="mono">${fmtTs(t.createdAt)}</td><td>${esc(t.userMessage || '（空）')}</td>
+        <td class="mono" ${t.estimatedAt ? 'title="跑批报告只记整场起点和每题耗时，这里是逐题累加的估算值"' : ''}>${t.estimatedAt ? '~' : ''}${fmtTs(t.createdAt)}</td><td>${t.questionId ? `<span class="mono mut">${esc(t.questionId)}</span> ` : ''}${esc(t.userMessage || '（空）')}</td>
       </tr>`).join('') || '<tr><td colspan="2" class="mut">无轮次</td></tr>'}</tbody></table>
     <div class="tabs">
       <button class="${c.traceView === 'sections' ? 'active' : ''}" data-tv="sections">环节</button>
@@ -1285,8 +1293,13 @@ async function loadChatTrace() {
   const c = state.chat;
   const taskId = c.selectedTaskId;
   if (!c.trace || c.trace.taskId !== taskId) {
+    // 跑批轮次带 traceQuery {runId, question}，日常对话回落到 taskId 口径。
+    const conv = c.conversations.find(x => x.conversationId === c.selectedConvId);
+    const task = conv?.tasks.find(t => t.taskId === taskId);
+    const query = task?.traceQuery ?? { taskId };
+    const qs = new URLSearchParams(query).toString();
     try {
-      const data = await api(`/api/trace?taskId=${encodeURIComponent(taskId)}`);
+      const data = await api(`/api/trace?${qs}`);
       data.events.forEach(ev => { ev._section = sectionOfEvent(ev); });
       attachFullMessages(data.events);
       attachResearchRounds(data.events);
