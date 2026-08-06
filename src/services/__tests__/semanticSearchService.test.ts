@@ -66,6 +66,16 @@ describe('rrfMerge', () => {
     expect(merged).toHaveLength(1);
     expect(merged[0].rrfScore).toBeCloseTo(1 / 61 + 1 / 61, 10);
   });
+
+  it('P1-3b：ranks 按入参 lists 下标对齐，未命中该路为 undefined', () => {
+    const vector = [{ chunkId: 'a' }, { chunkId: 'b' }];
+    const fts = [{ chunkId: 'b' }, { chunkId: 'c' }];
+    const merged = rrfMerge([vector, fts], 60);
+    const byId = Object.fromEntries(merged.map(m => [m.chunkId, m.ranks]));
+    expect(byId.a).toEqual([0, undefined]); // 只在向量路，rank=0
+    expect(byId.b).toEqual([1, 0]); // 双路命中：向量 rank=1，BM25 rank=0
+    expect(byId.c).toEqual([undefined, 1]); // 只在 BM25 路，rank=1
+  });
 });
 
 describe('searchSimilarChunks · 直读分流与混合召回', () => {
@@ -89,6 +99,7 @@ describe('searchSimilarChunks · 直读分流与混合召回', () => {
 
     expect(hits).toHaveLength(2);
     expect(hits.every(h => h.directRead)).toBe(true);
+    expect(hits.every(h => h.matchedBy?.length === 1 && h.matchedBy[0] === 'direct_read')).toBe(true); // P1-3b
     expect(invokeMock).not.toHaveBeenCalled();
     expect(getSiliconflowKeyMock).not.toHaveBeenCalled();
   });
@@ -142,10 +153,15 @@ describe('searchSimilarChunks · 直读分流与混合召回', () => {
     const ids = hits.map(h => h.chunk.id);
     expect(ids).toEqual(expect.arrayContaining(['v1', 'f1']));
     // 向量命中保留 cosine 分
-    expect(hits.find(h => h.chunk.id === 'v1')?.score).toBe(0.9);
-    // 纯 BM25 命中用 rrfScore 且标了 ftsRank
+    const vHit = hits.find(h => h.chunk.id === 'v1');
+    expect(vHit?.score).toBe(0.9);
+    expect(vHit?.matchedBy).toEqual(['vector']);
+    // 纯 BM25 命中：score 置 0，rrfScore/bm25Rank/bm25Score/matchedBy 齐全（P1-3b）
     const ftsHit = hits.find(h => h.chunk.id === 'f1');
-    expect(ftsHit?.ftsRank).toBeGreaterThan(0);
+    expect(ftsHit?.rrfScore).toBeGreaterThan(0);
+    expect(ftsHit?.bm25Rank).toBe(0);
+    expect(ftsHit?.bm25Score).toBe(2.5);
+    expect(ftsHit?.matchedBy).toEqual(['bm25']);
   });
 
   it('code review #5：getBookIndexedChars 查询抛错时不影响正常检索（按未知处理，不直读）', async () => {
@@ -231,9 +247,11 @@ describe('searchSimilarChunks · 直读分流与混合召回', () => {
     const fHit = hits.find(h => h.chunk.id === 'f1');
     expect(vHit?.score).toBe(0.9);
     expect(fHit?.score).toBe(0); // 不再冒充 cosine
-    expect(fHit?.ftsRank).toBeGreaterThan(0);
+    expect(fHit?.rrfScore).toBeGreaterThan(0);
     expect(vHit?.fusedRank).toBeTypeOf('number');
     expect(fHit?.fusedRank).toBeTypeOf('number');
+    expect(vHit?.matchedBy).toEqual(['vector']);
+    expect(fHit?.matchedBy).toEqual(['bm25']);
   });
 
   it('search_chunks_fts 失败时降级为纯向量结果', async () => {
@@ -303,7 +321,11 @@ describe('searchAcrossBooks · 跨书 fusedRank 排序与容错', () => {
     expect(vHit?.fusedRank).toBe(0);
     expect(fHit?.fusedRank).toBe(0);
     expect(fHit?.score).toBe(0);
-    expect(fHit?.ftsRank).toBeGreaterThan(0);
+    expect(fHit?.rrfScore).toBeGreaterThan(0);
+    expect(fHit?.bm25Rank).toBe(0);
+    expect(fHit?.bm25Score).toBe(3.0);
+    expect(vHit?.matchedBy).toEqual(['vector']);
+    expect(fHit?.matchedBy).toEqual(['bm25']);
   });
 
   it('code review #5：某本书已索引字数查询失败不拖累整体跨书检索（按未知处理，不算短书直读）', async () => {

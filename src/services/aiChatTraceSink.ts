@@ -11,6 +11,7 @@
  */
 
 import type { SemanticSearchHit } from './semanticSearchService';
+import type { RetrievalPipelineTrace } from './retrieval/ports';
 import type { AgentRuntimeEvent } from './agentV2/protocol';
 import type { LlmMessage } from './llm/types';
 import { isTauri } from './env';
@@ -126,7 +127,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance' | 'researcher_delivery';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'retrieval_pipeline' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance' | 'researcher_delivery';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -147,8 +148,14 @@ export interface TraceRecord {
     bookId: string;
     bookLang?: string;
     preview: string;
-    ftsRank?: number; // 纯 BM25 命中时的 RRF 融合分（不是名次），P1-3a 透传
+    // P1-3b：ftsRank 已删除（此前字段名不实——BM25-only 命中时实际是 RRF 融合分，不是名次）；
+    // 名次语义由 vectorRank/bm25Rank 承接，分数语义由 rrfScore 承接。
+    vectorRank?: number; // 向量路候选列表中的名次（0 起），P1-3b 透传
+    bm25Rank?: number; // 本书 BM25 候选列表中的名次（0 起），P1-3b 透传
+    bm25Score?: number; // BM25 原始分（已取负，越大越相关），P1-3b 透传
+    rrfScore?: number; // RRF 融合分数，P1-3b 透传
     fusedRank?: number; // 本书 RRF 融合列表中的名次（0 起），P1-3a 透传
+    matchedBy?: Array<'vector' | 'bm25' | 'direct_read'>; // 命中来源（可多路并存），P1-3b 新增
     directRead?: boolean; // 短文档直读命中，P1-3a 透传
     contextPreview?: string; // chunk.contextText 截断预览（AI 上下文注释），P1-3a 新增
     lexicalQuery?: string; // P1-2：本书 BM25 实际使用的 lexical query（英文书经停用词过滤）
@@ -263,6 +270,9 @@ export interface TraceRecord {
   // kind=researcher_delivery 的字段（P1-3a：toolExecutor.ts 交付层长度/截断打点）
   deliveryTurnIndex?: number;
   deliveryInfo?: unknown;
+  // kind=retrieval_pipeline 的字段（P1-3b：pipeline.ts onPipelineTrace 回调透传的紧凑候选谱系，
+  // 与 kind=retrieval 互补——那边有 preview 正文，这边是纯数字归因，不重复正文）
+  pipelineTrace?: RetrievalPipelineTrace;
 }
 
 /** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
@@ -750,14 +760,39 @@ export async function sinkRetrieval(
       bookId: h.chunk.bookId,
       ...(h.bookLang ? { bookLang: h.bookLang } : {}),
       preview: truncate(h.chunk.text, 300),
-      ...(h.ftsRank !== undefined ? { ftsRank: h.ftsRank } : {}),
+      ...(h.vectorRank !== undefined ? { vectorRank: h.vectorRank } : {}),
+      ...(h.bm25Rank !== undefined ? { bm25Rank: h.bm25Rank } : {}),
+      ...(h.bm25Score !== undefined ? { bm25Score: h.bm25Score } : {}),
+      ...(h.rrfScore !== undefined ? { rrfScore: h.rrfScore } : {}),
       ...(h.fusedRank !== undefined ? { fusedRank: h.fusedRank } : {}),
+      ...(h.matchedBy && h.matchedBy.length > 0 ? { matchedBy: h.matchedBy } : {}),
       ...(h.directRead ? { directRead: true } : {}),
       ...(h.chunk.contextText ? { contextPreview: truncate(h.chunk.contextText, 200) } : {}),
       ...(h.lexicalQuery !== undefined ? { lexicalQuery: h.lexicalQuery } : {}),
       ...(h.lexicalRulesApplied && h.lexicalRulesApplied.length > 0 ? { rulesApplied: h.lexicalRulesApplied } : {}),
       ...(h.lexicalFallback ? { lexicalFallback: h.lexicalFallback } : {}),
     })),
+  };
+
+  await appendLine(record);
+}
+
+/**
+ * P1-3b：检索管线的紧凑候选谱系（kind='retrieval_pipeline'）——由 pipeline.ts 的
+ * onPipelineTrace 回调触发，记录 query 变换 + 每个入池 chunk 的 vectorRank/bm25Rank/
+ * rrfScore/fusedRank/rerankScore/rerankRank/matchedBy，以及降级/异常/空结果信号。
+ * 不带正文（preview 已在 kind='retrieval' 事件里，不重复）。触发点见 aiChatTrace.ts
+ * traceRetrievalPipeline，与 sinkRetrieval 同一 phase='research' 语义分组。
+ */
+export async function sinkRetrievalPipeline(trace: RetrievalPipelineTrace): Promise<void> {
+  if (!sinkEnabled()) return;
+
+  const record: TraceRecord = {
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'retrieval_pipeline',
+    pipelineTrace: trace,
   };
 
   await appendLine(record);

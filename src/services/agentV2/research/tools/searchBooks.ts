@@ -18,6 +18,7 @@ import {
   getChapterChunkIds,
   searchAcrossBooks,
   searchSimilarChunks,
+  type RetrievalPipelineTrace,
   type SemanticSearchHit,
 } from '../../../semanticSearchService';
 import {
@@ -27,7 +28,7 @@ import {
   type NormalizedSearchResult,
   type SearchAction,
 } from '../../protocol';
-import { traceRetrieval } from '../../../aiChatTrace';
+import { traceRetrieval, traceRetrievalPipeline } from '../../../aiChatTrace';
 import { BOOK_SEARCH_TOP_K, NOTE_MAX_CHARS_PER_CANDIDATE } from '../limits';
 import { sliceByCodePoints } from '../../tokens';
 import { bookResultRef } from './resultRef';
@@ -38,10 +39,11 @@ export interface BookSearchDeps {
     bookId: string,
     query: string,
     topK: number,
-    opts?: { rerank?: boolean; chapterChunkIds?: string[] },
+    opts?: { rerank?: boolean; chapterChunkIds?: string[]; onPipelineTrace?: (trace: RetrievalPipelineTrace) => void },
   ) => Promise<SemanticSearchHit[]>;
   searchAcrossBooks: (
-    bookIds: string[], query: string, kPerBook: number, opts?: { rerank?: boolean },
+    bookIds: string[], query: string, kPerBook: number,
+    opts?: { rerank?: boolean; onPipelineTrace?: (trace: RetrievalPipelineTrace) => void },
   ) => Promise<SemanticSearchHit[]>;
   getChapterChunkIds: (bookId: string, href: string) => Promise<string[]>;
   searchCoverage: (input: { actionId: string; targetRef: string }) => Promise<CoverageBooksResult>;
@@ -164,10 +166,12 @@ export async function searchBooks(
     ? await single(bookIds[0], input.action.query, BOOK_SEARCH_TOP_K, {
         rerank: true,
         ...(chapterChunkIds ? { chapterChunkIds } : {}),
+        onPipelineTrace: traceRetrievalPipeline,
       })
-    : await across(bookIds, input.action.query, BOOK_SEARCH_TOP_K, { rerank: true });
+    : await across(bookIds, input.action.query, BOOK_SEARCH_TOP_K, { rerank: true, onPipelineTrace: traceRetrievalPipeline });
   // BEV-366：细粒度检索 trace（逐条命中 console + 落盘），口径与 V1 aiChatTools 一致
   traceRetrieval(input.action.query, hits, bookIds.length > 1);
+  // P1-3b：检索管线紧凑候选谱系（kind='retrieval_pipeline'）——见 onPipelineTrace 回调
 
   // 同一 chunk 可能被跨书合并重复带回，按 resultRef 去重
   const seen = new Set<string>();

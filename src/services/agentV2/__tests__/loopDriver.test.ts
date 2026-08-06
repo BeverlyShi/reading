@@ -411,6 +411,7 @@ describe('run · 单跳快速路径', () => {
     expect(semanticSearch).toHaveBeenCalledTimes(1);
     expect(semanticSearch).toHaveBeenCalledWith('b1', '治疗机制缺口', expect.any(Number), {
       rerank: true,
+      onPipelineTrace: expect.any(Function),
     });
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     const bootstrapResult = transcript.find(

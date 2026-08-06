@@ -22,8 +22,11 @@ import { rerankDocuments } from './rerankService';
 import type { ParagraphChunk } from '../types/mindmap';
 import { normalizeHref } from '../utils/hrefUtils';
 import { rrfMerge } from './retrieval/rrf';
-import { searchAcrossBooksCore, searchSimilarChunksCore } from './retrieval/pipeline';
-import type { ChunkRow, RetrievalCandidate, RetrievalHit, RetrievalPorts } from './retrieval/ports';
+import { searchAcrossBooksCore, searchSimilarChunksCore, type SearchOpts } from './retrieval/pipeline';
+import type { ChunkRow, MatchedBySource, RetrievalCandidate, RetrievalHit, RetrievalPorts } from './retrieval/ports';
+
+export type { RetrievalPipelineTrace, MatchedBySource } from './retrieval/ports';
+export type { SearchOpts } from './retrieval/pipeline';
 
 export { rrfMerge };
 
@@ -46,8 +49,14 @@ export interface SemanticSearchHit {
   bookLang?: string; // BEV-328：书籍语言（如 'en'/'zh'）
   chapterTitle?: string; // BEV-321：来自 chapter_chunks.chapter_title
   directRead?: boolean; // BEV-377：短文档直读命中（全书返回，非检索排序）
-  ftsRank?: number; // BEV-377：纯 BM25（无向量命中）时的 RRF 融合分（不是名次），供排查用；向量命中项不设置
+  // P1-3b：ftsRank 已删除（此前字段名不实——BM25-only 命中时实际是 RRF 融合分，不是名次）；
+  // 名次语义由 vectorRank/bm25Rank 承接，分数语义由 rrfScore 承接。
+  vectorRank?: number; // P1-3b：该 hit 在向量路候选列表中的名次（0 起）；未命中向量路时不设置
+  bm25Rank?: number; // P1-3b：该 hit 在本书 BM25 候选列表中的名次（0 起）；未命中 BM25 路时不设置
+  bm25Score?: number; // P1-3b：BM25 原始分（Rust 已取负，越大越相关，与 cosine 口径对齐）；未命中 BM25 路时不设置
+  rrfScore?: number; // P1-3b：该 hit 的 RRF 融合分数（双路/单路命中都会有，direct-read 不设置）
   fusedRank?: number; // BEV-377：该 hit 在本书 RRF 融合列表中的名次（0 起）；跨量纲排序/截断一律用它，不用 score
+  matchedBy?: MatchedBySource[]; // P1-3b：命中来源（可多路并存）——vector-only/bm25-only/双路/direct_read
   lexicalQuery?: string; // P1-2：本书 BM25 实际使用的 lexical query（英文书经停用词过滤）；无 BM25/直读时不设置
   lexicalRulesApplied?: string[]; // P1-2：派生 lexicalQuery 时套用的规则标识，如 ['nfkc','stopwords_en']；zh/未知语言恒为 []
   lexicalFallback?: 'vector_only'; // P1-2：lexicalQuery 派生为空时跳过 BM25，只走向量召回
@@ -141,8 +150,12 @@ function hitFromCore(hit: RetrievalHit): SemanticSearchHit {
     bookLang,
     chapterTitle,
     directRead: hit.directRead,
-    ftsRank: hit.ftsRank,
+    vectorRank: hit.vectorRank,
+    bm25Rank: hit.bm25Rank,
+    bm25Score: hit.bm25Score,
+    rrfScore: hit.rrfScore,
     fusedRank: hit.fusedRank,
+    matchedBy: hit.matchedBy,
     lexicalQuery: hit.lexicalQuery,
     lexicalRulesApplied: hit.lexicalRulesApplied,
     lexicalFallback: hit.lexicalFallback,
@@ -181,6 +194,7 @@ export async function fetchAllChunksOfBook(
     chunk: chunkRowToParagraphChunk(row),
     score: 1,
     directRead: true,
+    matchedBy: ['direct_read'],
     bookLang: row.bookLang,
     chapterTitle: row.chapterTitle,
   }));
@@ -256,7 +270,7 @@ export async function searchSimilarChunks(
   bookId: string,
   queryText: string,
   topK: number,
-  opts?: { rerank?: boolean; chapterChunkIds?: string[] },
+  opts?: SearchOpts,
 ): Promise<SemanticSearchHit[]> {
   const hits = await searchSimilarChunksCore(buildPorts(), bookId, queryText, topK, opts);
   return hits.map(hitFromCore);
@@ -289,7 +303,7 @@ export async function searchAcrossBooks(
   bookIds: string[],
   queryText: string,
   kPerBook: number,
-  opts?: { rerank?: boolean },
+  opts?: SearchOpts,
 ): Promise<SemanticSearchHit[]> {
   const hits = await searchAcrossBooksCore(buildPorts(), bookIds, queryText, kPerBook, opts);
   return hits.map(hitFromCore);

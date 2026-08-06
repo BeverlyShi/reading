@@ -323,6 +323,12 @@ export async function runProductRetrievalEval({ set, bookIds, ports, config = {}
   for (let i = 0; i < questions.length; i++) {
     const q = questions[i];
 
+    // TODO(P1-3b)：RetrievalHit 现已直带 vectorRank/bm25Rank/bm25Score/rrfScore/matchedBy
+    // （见 src/services/retrieval/ports.ts），下面这段「重跑 vectorSearch/ftsSearch 反推
+    // vecRank/ftsRank」的探针理论上可以直接读 hits[i].vectorRank/bm25Rank 省掉，但涉及本文件
+    // 输出形状（perAnchor.vecRank/ftsRank 语义是不是=候选池按 anchor 命中原地重推）改动面较大，
+    // 这里先不动，只留 TODO——功能未受影响（ftsRank 迁移不影响本文件字段命名/计算方式）。
+    //
     // 直读分流先于向量化（与 pipeline 内部判据一致，不能在这里抢先 embedQuery——短文档
     // 走直读时产品链路本就不打 embedding 代理，评测提前调用会打破这条不变式）。
     // 用一个懒缓存包一层 embedQuery：pipeline 内部第一次真调后缓存下来，下面的诊断

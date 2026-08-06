@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('../../aiChatTrace', () => ({ traceRetrieval: vi.fn() }));
+vi.mock('../../aiChatTrace', () => ({ traceRetrieval: vi.fn(), traceRetrievalPipeline: vi.fn() }));
 
 import { searchBooks } from '../research/tools/searchBooks';
 import { NOTE_MAX_CHARS_PER_CANDIDATE } from '../research/limits';
@@ -111,6 +111,7 @@ describe('searchBooks · coverage-aware scope', () => {
     expect(single).toHaveBeenCalledWith('b1', 'q', expect.any(Number), {
       rerank: true,
       chapterChunkIds: ['chapter-db-3'],
+      onPipelineTrace: expect.any(Function),
     });
     expect(results).toHaveLength(1);
     expect(results[0].sourceCoverage?.sourceRef).toBe('chapter:b1:3.xhtml');
