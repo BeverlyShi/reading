@@ -32,7 +32,7 @@ import { traceRetrieval, traceRetrievalPipeline } from '../../../aiChatTrace';
 import { BOOK_SEARCH_TOP_K, NOTE_MAX_CHARS_PER_CANDIDATE } from '../limits';
 import { sliceByCodePoints } from '../../tokens';
 import { bookResultRef } from './resultRef';
-import { searchCoverageBooks, type CoverageBooksResult } from './coverageBooks';
+import { groupCoverageRefs, searchCoverageBooks, type CoverageBooksResult } from './coverageBooks';
 
 export interface BookSearchDeps {
   searchSimilarChunks: (
@@ -46,7 +46,9 @@ export interface BookSearchDeps {
     opts?: { rerank?: boolean; onPipelineTrace?: (trace: RetrievalPipelineTrace) => void },
   ) => Promise<SemanticSearchHit[]>;
   getChapterChunkIds: (bookId: string, href: string) => Promise<string[]>;
-  searchCoverage: (input: { actionId: string; targetRef: string }) => Promise<CoverageBooksResult>;
+  searchCoverage: (
+    input: { actionId: string; targetRef: string; targetRefs?: string[] },
+  ) => Promise<CoverageBooksResult>;
 }
 
 export interface BookSearchInput {
@@ -145,9 +147,14 @@ export async function searchBooks(
   if (bookIds.length === 0) return [];
 
   if ((input.evidenceGoal ?? 'relevance') === 'coverage') {
-    const batches = await Promise.all(targetRefs(input).map(ref => coverage({
+    // section 多章节 bootstrap（BEV-368 后续「结构范围纠偏」）：同一本书的多个章节 ref
+    // 合并成一组，走 searchCoverageBooks 的多章节分支（一次调用、共享 COVERAGE_MAX_CHARS
+    // 预算），不退化成 N 次独立读取；不同书的 ref 各自单独成组，保留一书一调用行为。
+    const groups = groupCoverageRefs(targetRefs(input));
+    const batches = await Promise.all(groups.map(refs => coverage({
       actionId: input.action.actionId,
-      targetRef: ref,
+      targetRef: refs[0],
+      ...(refs.length > 1 ? { targetRefs: refs } : {}),
     })));
     return batches.flatMap(batch => batch.results.map((result, index) => ({
       ...result,

@@ -48,7 +48,7 @@ import { assembleMessages } from './loopMessages';
 import { callResearcherTurn } from './loopTurn';
 import { landTurn, scopeLabelsOf } from './loopLand';
 import { locateResumePoint } from './registryRecovery';
-import { resolveCoverageScope } from './tools/coverageBooks';
+import { groupCoverageRefs, resolveCoverageScope } from './tools/coverageBooks';
 import {
   SYSTEM_FORCED_SUBMIT_TOOL_USE_ID,
   type LoopCtx,
@@ -529,12 +529,18 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
           return parsed?.kind === 'book' || parsed?.kind === 'chapter';
         })
     : [];
+  // section 结构范围（resolveCoverageScope 命中「第二部分」等 section 指称时收窄出的多个
+  // 成员章节 ref）必须合并进同一次 bootstrap 调用，不能按 ref 逐个 slice(0,3)——那会把
+  // 5 章的 section 截断到 3 章，重现「部分章节零证据」的老问题。groupCoverageRefs 按 book id
+  // 分组：同书章节合一组（一次调用），不同书的 ref 各自成组（保留一书一调用的既有行为），
+  // 分组数仍按 MAX_BATCH_CONCURRENCY（3）封顶——与 toolExecutor.ts 批内并发上限呼应。
+  const coverageGroups = groupCoverageRefs(coverageTargets).slice(0, 3);
   const initialSearchCalls: TranscriptToolCall[] =
     (session.contract.evidenceGoal ?? 'relevance') === 'coverage'
-      ? coverageTargets.slice(0, 3).map((ref, index) => ({
+      ? coverageGroups.map((refs, index) => ({
           toolUseId: `tu-coverage-bootstrap-${index + 1}`,
           tool: 'search_books',
-          input: { query: '', targetRefs: [ref] },
+          input: { query: '', targetRefs: refs },
         }))
       : (input.decision.initialSearchCalls ?? []).map(c => ({
           toolUseId: c.toolUseId,

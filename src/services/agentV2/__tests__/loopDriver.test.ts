@@ -54,6 +54,7 @@ import { assembleMessages } from '../research/loopMessages';
 import type { LlmMessage } from '../../llm/types';
 import type { ResearcherCallInput, ResearcherCallService } from '../services';
 import { searchBooks } from '../research/tools/searchBooks';
+import { chapterRef } from '../protocol';
 import type { SemanticSearchHit } from '../../semanticSearchService';
 
 function makeDb() {
@@ -99,7 +100,7 @@ function investigateDecision(opts: {
   evidenceGoal?: 'coverage' | 'relevance';
   complexity?: 'single_point' | 'multi_part';
   /** P0-4b：多目标 coverage bootstrap 场景需要 >1 个书籍/章节目标，缺省仍是单本《活着》 */
-  targets?: Array<{ type: 'named_book'; ref: string; label: string }>;
+  targets?: Array<{ type: 'named_book' | 'chapter'; ref: string; label: string }>;
 } = {}): Extract<ProbeDecision, { kind: 'investigate' }> {
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -351,6 +352,53 @@ describe('run · 单跳快速路径', () => {
     const state = await registryStore.deriveBudgetState(SESSION_ID);
     expect(state.spentSearchCalls).toBe(0);
     expect(state.limits.searchCalls).toBe(4); // 补搜预算本身不因 bootstrap 目标数而变化
+  });
+
+  it('section 结构范围（5 章同书）合并成一次 bootstrap 调用，不被 slice(0,3) 截断', async () => {
+    const sectionChapterRefs = [5, 6, 7, 8, 9].map(n => chapterRef('b1', `${n}.xhtml`));
+    const coverageSearch = vi.fn(async (input: { actionId: string; targetRef: string; targetRefs?: string[] }) => ({
+      results: (input.targetRefs ?? [input.targetRef]).map(ref => bookHit(`ch-${ref}`)),
+      contextText: '本部分包含以下章节：\n- 5\n- 6\n- 7\n- 8\n- 9\n\n注意：以此结构为准，并在回答中指出差异。',
+    }));
+    const { deps } = await setup({
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit',
+          name: 'submit_answer',
+          args: { coverage: 'complete', answerDraft: '概述 [[cite:src_1]]' },
+        }],
+      }],
+    });
+    const searchBooksCalls: Array<{ targetRefs?: string[] }> = [];
+    deps.toolExecutor.searchBooks = input => {
+      searchBooksCalls.push({ targetRefs: input.action.targetRefs });
+      return searchBooks(input, { searchCoverage: coverageSearch });
+    };
+
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        evidenceGoal: 'coverage',
+        targets: sectionChapterRefs.map(ref => ({ type: 'chapter' as const, ref, label: ref })),
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe('answer_submitted');
+    // 5 章合并进同一次 search_books 调用，只产生 1 条 attempt，不是 5 条也不被截到 3 条
+    expect(searchBooksCalls).toHaveLength(1);
+    expect(searchBooksCalls[0].targetRefs).toEqual(sectionChapterRefs);
+    // 底层 searchCoverageBooks 只被调用一次，携带全部 5 个成员章节 ref（共享预算，非 5 次独立读取）
+    expect(coverageSearch).toHaveBeenCalledTimes(1);
+    expect(coverageSearch.mock.calls[0][0].targetRefs).toEqual(sectionChapterRefs);
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const bootstrapResult = transcript.find(
+      (entry): entry is Extract<TranscriptEntry, { kind: 'tool_result' }> =>
+        entry.kind === 'tool_result' && entry.toolUseId === 'tu-coverage-bootstrap-1',
+    );
+    expect(bootstrapResult?.content).toContain('本部分包含以下章节');
+    expect(bootstrapResult?.content).toContain('以此结构为准');
   });
 
   it('coverage 只在 Turn 0 bootstrap；Turn 1 非空 query 改走 relevance 且不重复目录', async () => {

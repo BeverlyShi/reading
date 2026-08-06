@@ -7,7 +7,9 @@ vi.mock('../../db', () => ({ getDb: async () => dbMock }));
 
 import {
   COVERAGE_MAX_CHARS,
+  groupCoverageRefs,
   matchTocChapter,
+  matchTocSection,
   resolveCoverageScope,
   searchCoverageBooks,
   skeletonInformative,
@@ -30,6 +32,45 @@ const toc: TocItem[] = [
   { id: '2', label: '2: The Busy Brain', href: '2.xhtml', subitems: [] },
   { id: '3', label: '3: Busy Brain Cure—One Size Does Not Fit All', href: '3.xhtml', subitems: [] },
 ];
+
+/**
+ * 真实 TOC 形状（验收实测缺陷的原书结构）：SECTION ONE/TWO/THREE 各是含 subitems 的顶层
+ * 条目，成员分别是 1-4 / 5-9 / 10-17 章。用来钉住「第二部分 = 5-9 章、不含第 4 章」。
+ */
+const sectionToc: TocItem[] = [
+  { id: 'cover', label: 'Cover', href: 'cover.xhtml', subitems: [] },
+  { id: 'intro', label: 'Introduction', href: 'intro.xhtml', subitems: [] },
+  {
+    id: 'section1',
+    label: 'SECTION ONE—Busy Brain: Stuck on the Stress-Success Cycle',
+    href: 'section1.xhtml',
+    subitems: [1, 2, 3, 4].map(n => ({ id: String(n), label: `${n}: Chapter ${n}`, href: `${n}.xhtml`, subitems: [] })),
+  },
+  {
+    id: 'section2',
+    label: 'SECTION TWO—The Scientific Cause of Busy Brain and the brainSHIFT Acronym',
+    href: 'section2.xhtml',
+    subitems: [5, 6, 7, 8, 9].map(n => ({ id: String(n), label: `${n}: Chapter ${n}`, href: `${n}.xhtml`, subitems: [] })),
+  },
+  {
+    id: 'section3',
+    label: 'SECTION THREE—The 8-Week brainSHIFT Protocol',
+    href: 'section3.xhtml',
+    subitems: Array.from({ length: 8 }, (_, i) => 10 + i)
+      .map(n => ({ id: String(n), label: `${n}: Chapter ${n}`, href: `${n}.xhtml`, subitems: [] })),
+  },
+];
+
+function sectionChapters(): Array<{ id: string; href: string; title: string | null; charCount: number; order: number }> {
+  const chapters: Array<{ id: string; href: string; title: string | null; charCount: number; order: number }> = [];
+  let order = 0;
+  for (const section of [sectionToc[2], sectionToc[3], sectionToc[4]]) {
+    for (const item of section.subitems) {
+      chapters.push({ id: `ch${item.id}`, href: item.href, title: item.label, charCount: 3_000, order: order++ });
+    }
+  }
+  return chapters;
+}
 
 function contract(question: string): TaskContract {
   return {
@@ -104,6 +145,139 @@ describe('coverage bootstrap · TOC 精确章节解析', () => {
       coverage: 'complete',
       reason: 'chapter_fully_read',
     });
+  });
+});
+
+describe('section 结构匹配（结构范围纠偏：section 是确定性数据，不能由模型猜）', () => {
+  it('中文"第二部分"按含 subitems 顶层条目出现序命中 SECTION TWO', () => {
+    expect(matchTocSection('这本书的第二部分主要讲了什么内容', sectionToc)?.label).toContain('SECTION TWO');
+  });
+
+  it('英文 section two / part 2 / part two 均命中 SECTION TWO', () => {
+    for (const phrase of ['What is covered in section two?', 'Summarize part 2', 'Please summarize Part Two']) {
+      expect(matchTocSection(phrase, sectionToc)?.label).toContain('SECTION TWO');
+    }
+  });
+
+  it('"第2部分" 与 "第二部分" 两种序数写法等价', () => {
+    expect(matchTocSection('第2部分讲了什么', sectionToc)?.label)
+      .toBe(matchTocSection('第二部分讲了什么', sectionToc)?.label);
+  });
+
+  it('无 section 结构（扁平章节列表）→ 返回 null，不猜测', () => {
+    expect(matchTocSection('这本书的第二部分主要讲了什么内容', toc)).toBeNull();
+  });
+
+  it('未出现部分/section 序数指称 → 返回 null', () => {
+    expect(matchTocSection('这本书主要讲了什么内容', sectionToc)).toBeNull();
+  });
+
+  it('章节匹配优先于 section：问"第 5 章"经 resolveCoverageScope 落地为该章节，不是所在 section', async () => {
+    const resolved = await resolveCoverageScope(contract('请概述第5章'), {
+      loadStructure: async () => ({ bookId: 'b1', title: 'X', toc: sectionToc, chapters: sectionChapters() }),
+    });
+    expect(resolved.resolvedScope).toMatchObject({
+      status: 'resolved',
+      targets: [{ type: 'chapter', ref: chapterRef('b1', '5.xhtml') }],
+    });
+  });
+});
+
+describe('resolveCoverageScope · section 命中收窄为全部成员章节', () => {
+  it('「这本书的第二部分（第4-9章）主要讲了什么内容？」→ targets 为 5-9 章、不含第 4 章（钉住验收缺陷）', async () => {
+    const resolved = await resolveCoverageScope(
+      contract('《The Busy Brain Cure》这本书的第二部分（第4-9章）主要讲了什么内容？'),
+      { loadStructure: async () => ({ bookId: 'b1', title: 'X', toc: sectionToc, chapters: sectionChapters() }) },
+    );
+    expect(resolved.resolvedScope.status).toBe('resolved');
+    const targets = resolved.resolvedScope.status === 'resolved' ? resolved.resolvedScope.targets : [];
+    expect(targets.every(t => t.type === 'chapter')).toBe(true);
+    expect(targets.map(t => t.ref)).toEqual([5, 6, 7, 8, 9].map(n => chapterRef('b1', `${n}.xhtml`)));
+    expect(targets.some(t => t.ref === chapterRef('b1', '4.xhtml'))).toBe(false);
+  });
+
+  it('section 命中但成员章节在 chapter_chunks 里找不到对应行 → 契约保持不变，不产出空目标', async () => {
+    const resolved = await resolveCoverageScope(contract('这本书的第二部分主要讲了什么内容'), {
+      loadStructure: async () => ({ bookId: 'b1', title: 'X', toc: sectionToc, chapters: [] }),
+    });
+    expect(resolved.resolvedScope).toMatchObject({
+      status: 'resolved',
+      targets: [{ ref: bookRef('b1') }],
+    });
+  });
+});
+
+describe('groupCoverageRefs · bootstrap 多目标分组', () => {
+  it('同一本书的多个章节 ref 合并成一组', () => {
+    const refs = [5, 6, 7].map(n => chapterRef('b1', `${n}.xhtml`));
+    expect(groupCoverageRefs(refs)).toEqual([refs]);
+  });
+
+  it('不同书的 book 级 ref 各自单独成组（保留一书一调用行为，P0-4b 多书 bootstrap 不受影响）', () => {
+    const refs = [bookRef('b1'), bookRef('b2'), bookRef('b3')];
+    expect(groupCoverageRefs(refs)).toEqual([[refs[0]], [refs[1]], [refs[2]]]);
+  });
+});
+
+describe('coverage bootstrap · section 多章节分支（一次调用共享预算，不退化成 N 次独立读取）', () => {
+  it('5 章 section 全部进入 turn 0 材料，不被截断；按 char_count 比例共享 COVERAGE_MAX_CHARS；contextText 含真实范围与纠偏声明', async () => {
+    const memberChapters = sectionChapters().filter(chapter => [5, 6, 7, 8, 9].some(n => chapter.href === `${n}.xhtml`));
+    const readChapter = vi.fn(async (_bookId: string, chapterId: string, _maxChars: number) => ({
+      bookId: 'b1',
+      chapterId,
+      chapterTitle: chapterId,
+      segments: [{
+        paragraphId: `${chapterId}-p1`,
+        seq: 0,
+        text: `正文-${chapterId}`,
+        cfiStart: `epubcfi(${chapterId})`,
+        cfiEnd: null,
+      }],
+      truncated: false,
+    }));
+    const refs = [5, 6, 7, 8, 9].map(n => chapterRef('b1', `${n}.xhtml`));
+    const output = await searchCoverageBooks(
+      { actionId: 'a1', targetRef: refs[0], targetRefs: refs },
+      {
+        loadStructure: async () => ({ bookId: 'b1', title: 'X', toc: sectionToc, chapters: memberChapters }),
+        readChapter,
+      },
+    );
+    // 5 章全部读取，不被 loopDriver 的 MAX_BATCH_CONCURRENCY(3) 或旧 slice(0,3) 截断
+    expect(readChapter).toHaveBeenCalledTimes(5);
+    // 5 章字数相同（charCount 均 3000），均分预算：12000/5=2400
+    for (const call of readChapter.mock.calls) {
+      expect(call[2]).toBe(2_400);
+    }
+    expect(output.results).toHaveLength(5);
+    expect(output.results.every(result => result.sourceCoverage?.coverage === 'complete')).toBe(true);
+    expect(output.contextText).toContain('本部分包含以下章节');
+    expect(output.contextText).toContain('5: Chapter 5');
+    expect(output.contextText).toContain('9: Chapter 9');
+    // 前提纠偏声明：probe 冻结的 resolvedQuestion 可能带错误章节范围文字，contextText 显式
+    // 声明以结构解析结果为准，覆盖它——但不改写 resolvedQuestion 本身（冻结契约）
+    expect(output.contextText).toContain('以此结构为准');
+  });
+
+  it('章节字数不均 → 按比例分配预算，短章保底不被压到 0 字', async () => {
+    const chapters = [
+      { id: 'chA', href: 'a.xhtml', title: 'A', charCount: 100, order: 0 },
+      { id: 'chB', href: 'b.xhtml', title: 'B', charCount: 11_900, order: 1 },
+    ];
+    const readChapter = vi.fn(async (_bookId: string, chapterId: string, _maxChars: number) => ({
+      bookId: 'b1', chapterId, chapterTitle: chapterId, segments: [], truncated: false,
+    }));
+    const refs = [chapterRef('b1', 'a.xhtml'), chapterRef('b1', 'b.xhtml')];
+    await searchCoverageBooks(
+      { actionId: 'a1', targetRef: refs[0], targetRefs: refs },
+      {
+        loadStructure: async () => ({ bookId: 'b1', title: 'X', toc: sectionToc, chapters }),
+        readChapter,
+      },
+    );
+    const maxCharsById = new Map(readChapter.mock.calls.map(call => [call[1], call[2]]));
+    expect(maxCharsById.get('chA')).toBe(1_000); // 保底，不被比例压到 0
+    expect(maxCharsById.get('chB')).toBe(11_900);
   });
 });
 
