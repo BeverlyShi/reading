@@ -41,12 +41,19 @@ export function assembleMessages(
 
 /**
  * SearchToolResult → tool_result 的模型可见文本。状态 + 候选列表（alias/source/origin/snippet）
- * + budgetRemaining + 拒绝说明。确定性渲染：同一 SearchToolResult 恒产出同一段文本
- * （前缀稳定性依赖这一点——重放同一轮不会因渲染顺序/格式漂移而改变已发出的历史消息）。
+ * + searchAvailability/pageReadAvailability + 拒绝说明。确定性渲染：同一 SearchToolResult
+ * 恒产出同一段文本（前缀稳定性依赖这一点——重放同一轮不会因渲染顺序/格式漂移而改变已发出
+ * 的历史消息）。
  *
  * BEV-378：web 摘要现在恒 citable，[citable]/[not-citable] 标记对模型的信息量下降——
  * 改标候选来历：[snippet]=检索摘要（origin='search' 或缺省）、[page]=read_page 抽取产物
  * （origin='read_page'）、[book]=书内片段（candidates 里 book 候选不带 origin 字段）。
+ *
+ * P0-4b（BEV-368 §8.5「模型可见预算」）：不再逐次展示剩余检索/读页次数（那是安全计数器，
+ * 不是任务进度条，持续下降的数字会诱导模型把"用完预算"当成收口条件）。改为二值化的能力
+ * 状态——available=本轮仍可发起该类调用，closure_required=预算已耗尽、下一轮将进入只能
+ * submit_answer 的收口轮。内部精确计数（result.budgetRemaining）原样保留在
+ * SearchToolResult 里，供 guard/trace/成本统计使用，只是不再字面渲染进模型可见文本。
  */
 export function renderSearchToolResult(result: SearchToolResult): string {
   const lines: string[] = [`status: ${result.status}`];
@@ -67,8 +74,8 @@ export function renderSearchToolResult(result: SearchToolResult): string {
     lines.push(`notice: ${result.notice}`);
   }
   lines.push(
-    `budgetRemaining: searchCalls=${result.budgetRemaining.searchCalls}, `
-    + `pageReads=${result.budgetRemaining.pageReads}`,
+    `searchAvailability: ${result.budgetRemaining.searchCalls > 0 ? 'available' : 'closure_required'}, `
+    + `pageReadAvailability: ${result.budgetRemaining.pageReads > 0 ? 'available' : 'closure_required'}`,
   );
   // BEV-368 方案 D：交付层上下文（短书全文 / 长书邻接 chunk）单独成段，附在候选列表之后——
   // 展示层内容，不是引用锚点，模型引用仍只能用 candidates 里的 alias。

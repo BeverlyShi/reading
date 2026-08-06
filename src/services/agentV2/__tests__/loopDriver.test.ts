@@ -98,6 +98,8 @@ function investigateDecision(opts: {
   initialSearchCalls?: Array<{ toolUseId: string; tool: 'search_books' | 'search_web'; input: Record<string, unknown> }>;
   evidenceGoal?: 'coverage' | 'relevance';
   complexity?: 'single_point' | 'multi_part';
+  /** P0-4b：多目标 coverage bootstrap 场景需要 >1 个书籍/章节目标，缺省仍是单本《活着》 */
+  targets?: Array<{ type: 'named_book'; ref: string; label: string }>;
 } = {}): Extract<ProbeDecision, { kind: 'investigate' }> {
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -106,7 +108,7 @@ function investigateDecision(opts: {
     resolvedScope: {
       status: 'resolved',
       confidence: 'high',
-      targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
+      targets: opts.targets ?? [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
     },
     sourceConstraint: { mode: 'none' },
     evidenceGoal: opts.evidenceGoal ?? 'relevance',
@@ -297,9 +299,58 @@ describe('run · 单跳快速路径', () => {
     expect(transcript.some(entry =>
       entry.kind === 'tool_result' && entry.turnIndex === 0 && entry.toolUseId === 'tu-coverage-bootstrap-1'
     )).toBe(true);
-    // 延迟优化第二轮：coverage 会话预算硬闸——searchCalls 从默认 12 收紧到 5（含 bootstrap 消耗的 1 次）
+    // 延迟优化第二轮：coverage 会话预算硬闸——searchCalls 从默认 12 收紧到 4；P0-4b 起该
+    // 数字是纯补搜预算，不再含 bootstrap 消耗（bootstrap 独立计量，见 limits.ts 注释）。
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-    expect(session?.budgetLimits.searchCalls).toBe(5);
+    expect(session?.budgetLimits.searchCalls).toBe(4);
+  });
+
+  it('P0-4b：coverage 多目标（3 本书）bootstrap 全部落在 turn 0，均不占补搜预算', async () => {
+    const resources: ResourceDescriptor[] = [
+      { ref: 'book:b1', label: '《活着》', kind: 'book' as const, availability: 'available' as const },
+      { ref: 'book:b2', label: '《许三观卖血记》', kind: 'book' as const, availability: 'available' as const },
+      { ref: 'book:b3', label: '《在细雨中呼喊》', kind: 'book' as const, availability: 'available' as const },
+    ];
+    const { deps, searchBooksCalls } = await setup({
+      resources,
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit',
+          name: 'submit_answer',
+          args: { coverage: 'partial', answerDraft: '概述', limitations: ['三本书的 bootstrap 均零命中'] },
+        }],
+      }],
+      // bookResultsByQuery 缺省 → 3 次空 query bootstrap 全部零命中（status='empty'），
+      // 与「即便零命中/失败态也不计入补搜预算」的排除口径一致（deriveBudgetState 只按
+      // tool/turn_index/evidenceGoal 判定，不看 status，只要不是 rejected）。
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        evidenceGoal: 'coverage',
+        targets: [
+          { type: 'named_book', ref: 'book:b1', label: '《活着》' },
+          { type: 'named_book', ref: 'book:b2', label: '《许三观卖血记》' },
+          { type: 'named_book', ref: 'book:b3', label: '《在细雨中呼喊》' },
+        ],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe('answer_submitted');
+    // 3 次 bootstrap 全部落在 turn 0，每次目标不同、query 均为空串（coverage 结构直读）
+    expect(searchBooksCalls).toEqual([
+      { query: '', targetRefs: ['book:b1'] },
+      { query: '', targetRefs: ['book:b2'] },
+      { query: '', targetRefs: ['book:b3'] },
+    ]);
+    // 核心断言：3 次 bootstrap 全部不计入补搜预算（deriveBudgetState 的 spentSearchCalls 排除
+    // coverage 会话 turn 0 的 search_books 消耗，见 persistence/registryAttemptStore.ts）。
+    const state = await registryStore.deriveBudgetState(SESSION_ID);
+    expect(state.spentSearchCalls).toBe(0);
+    expect(state.limits.searchCalls).toBe(4); // 补搜预算本身不因 bootstrap 目标数而变化
   });
 
   it('coverage 只在 Turn 0 bootstrap；Turn 1 非空 query 改走 relevance 且不重复目录', async () => {
@@ -997,7 +1048,7 @@ describe('closureReasonForGuardDimension（protocol/registry.ts）', () => {
   });
 });
 
-describe('inferSubmissionOriginFromTranscript（老会话保守兼容兜底，本任务只实现+单测，不接线）', () => {
+describe('inferSubmissionOriginFromTranscript（老会话保守兼容兜底，P0-4b 起由 answerActorsV2.ts submissionOriginOf 接线）', () => {
   it('transcript 里的 submit_answer 来自系统代提交常量 → system_fallback', () => {
     const transcript: TranscriptEntry[] = [
       { kind: 'assistant', turnIndex: 0, ordinal: 0, toolCalls: [{ toolUseId: 'system_forced_submit', tool: 'submit_answer', input: { coverage: 'partial', answerDraft: 'x' } }] },

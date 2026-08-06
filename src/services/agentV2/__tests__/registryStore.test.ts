@@ -162,6 +162,51 @@ describe('registryStore · 检索认领（预算 claim）', () => {
     expect(state.spentPageReads).toBe(1);
   });
 
+  // P0-4b（BEV-368 §8.5「批次预算」）：coverage 会话 turn 0 的结构 bootstrap 独立计量，
+  // 不占模型自主补搜的预算——deriveBudgetState 的 spentSearchCalls 必须排除它。
+  describe('P0-4b：coverage 会话 turn 0 bootstrap 不占补搜预算', () => {
+    async function seedCoverageSession(sessionId = 'rs-cov') {
+      await conversationStore.createConversation({ id: 'conv-1' });
+      await registryStore.createResearchSessionV2({
+        researchSessionId: sessionId,
+        taskId: `task-${sessionId}`,
+        conversationId: 'conv-1',
+        contract: { ...frozenTask(`task-${sessionId}`).contract, evidenceGoal: 'coverage' },
+        budgetLimits: BUDGET_LIMITS,
+      });
+    }
+
+    it('turn 0 的 3 次 bootstrap search_books（coverage 会话）不计入 spentSearchCalls', async () => {
+      await seedCoverageSession();
+      for (const n of [1, 2, 3]) {
+        await registryStore.insertAttempt(attempt(`act-bootstrap-${n}`, {
+          researchSessionId: 'rs-cov', turnIndex: 0, tool: 'search_books', status: 'completed',
+        }));
+      }
+      const state = await registryStore.deriveBudgetState('rs-cov');
+      expect(state.spentSearchCalls).toBe(0);
+    });
+
+    it('turn ≥1 的补搜调用（同一 coverage 会话）正常计入 spentSearchCalls', async () => {
+      await seedCoverageSession();
+      await registryStore.insertAttempt(attempt('act-bootstrap-1', {
+        researchSessionId: 'rs-cov', turnIndex: 0, tool: 'search_books', status: 'completed',
+      }));
+      await registryStore.insertAttempt(attempt('act-supplemental-1', {
+        researchSessionId: 'rs-cov', turnIndex: 1, tool: 'search_books', status: 'completed',
+      }));
+      const state = await registryStore.deriveBudgetState('rs-cov');
+      expect(state.spentSearchCalls).toBe(1);
+    });
+
+    it('非 coverage 会话（evidenceGoal=relevance）的 turn 0 检索照常计入，不享受 bootstrap 豁免', async () => {
+      await seedSession(); // 默认 relevance
+      await registryStore.insertAttempt(attempt('act-1', { turnIndex: 0, tool: 'search_books', status: 'completed' }));
+      const state = await registryStore.deriveBudgetState('rs-1');
+      expect(state.spentSearchCalls).toBe(1);
+    });
+  });
+
   it('settleAttempt 只对 running 生效，重复 settle 返回 false', async () => {
     await seedSession();
     await registryStore.insertAttempt(attempt('act-1'));

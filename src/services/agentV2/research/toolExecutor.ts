@@ -935,7 +935,15 @@ export async function executeSearchTurn(
     }
 
     seenFingerprintsLocal.add(verdict.fingerprint);
-    remainingSearchCalls -= 1;
+    // P0-4b（BEV-368 §8.5「批次预算」）：coverage 会话 turn 0 的结构 bootstrap 不占模型自主
+    // 补搜的预算——与 persistence/registryAttemptStore.ts deriveBudgetState 的 spentSearchCalls
+    // 排除口径同一判据（tool==='search_books' && turnIndex===0 && evidenceGoal==='coverage'）。
+    // 本批内的 remainingSearchCalls 是内存暂态，不自减才能让同批/后续调用看到与 deriveBudgetState
+    // 一致的余量，也让 trace 的 remainingBudget 不虚报"已消耗"。
+    const isBootstrapCall = call.tool === 'search_books'
+      && turnIndex === 0
+      && (session.contract.evidenceGoal ?? 'relevance') === 'coverage';
+    if (!isBootstrapCall) remainingSearchCalls -= 1;
     await deps.registry.insertAttempt({
       actionId,
       researchSessionId,
@@ -950,7 +958,7 @@ export async function executeSearchTurn(
       tool: call.tool,
       query,
       verdict: 'pass',
-      budgetConsumed: true,
+      budgetConsumed: !isBootstrapCall,
       remainingBudget: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
       actionId,
       ...traceIntentFields(call.input),

@@ -613,14 +613,24 @@ export async function registerCandidate(
  * elapsedMs 之外全部现算：spentSearchCalls/spentPageReads 数 agent_search_attempts 里
  * 非 rejected 的行，turnCount 取 agent_research_transcript 的 MAX(turn_index)+1。
  * 不落独立计数表——计数表本身就是又一份要保持同步的状态，COUNT 现算才是唯一真值。
+ *
+ * P0-4b（BEV-368 §8.5「批次预算」）：spentSearchCalls 排除 coverage 会话 turn 0 的结构
+ * bootstrap（loopDriver.ts run() 按 coverageTargets.slice(0,3) 发起的空 query search_books，
+ * 恒在 turn 0）——bootstrap 独立计量，不占模型自主补搜的预算。「coverage 会话的 turn 0」
+ * 是可靠判据而非近似：run() 只在 turn 0 播种 bootstrap 调用，coverage 会话的 turn 0 不会
+ * 混入其它 search_books/search_web 调用（非 coverage 会话的 turn 0 首批检索则正常计入，
+ * 那是模型自己发起的检索，不是系统 bootstrap）。选用「session 关联 + turn_index 过滤」
+ * 而非新增标记列：无需 schema 迁移、无需改 SearchAttemptRecord 形状/8+ 处写入点，判据本身
+ * 又已经是稳定事实，是本次改动里最小的实现。
  */
 export async function deriveBudgetState(researchSessionId: string): Promise<ResearchBudgetState> {
   const db = await requireAgentDb('deriveBudgetState');
   const sessionRows = await db.select<Array<{
     budget_limits: string | null;
     elapsed_ms: number | null;
+    contract: string | null;
   }>>(
-    'SELECT budget_limits, elapsed_ms FROM agent_research_sessions WHERE research_session_id = ?',
+    'SELECT budget_limits, elapsed_ms, contract FROM agent_research_sessions WHERE research_session_id = ?',
     [researchSessionId],
   );
   const sessionRow = sessionRows[0];
@@ -630,11 +640,14 @@ export async function deriveBudgetState(researchSessionId: string): Promise<Rese
   if (!sessionRow || !limits) {
     throw new Error(`deriveBudgetState: 找不到 v2 研究会话 ${researchSessionId}`);
   }
+  const contract = safeParse<{ evidenceGoal?: string } | null>(sessionRow.contract, null);
+  const isCoverageSession = contract?.evidenceGoal === 'coverage' ? 1 : 0;
 
   const searchRows = await db.select<Array<{ n: number }>>(
     `SELECT COUNT(*) AS n FROM agent_search_attempts
-      WHERE research_session_id = ? AND tool IN ('search_books', 'search_web') AND status != 'rejected'`,
-    [researchSessionId],
+      WHERE research_session_id = ? AND tool IN ('search_books', 'search_web') AND status != 'rejected'
+        AND NOT (tool = 'search_books' AND turn_index = 0 AND ? = 1)`,
+    [researchSessionId, isCoverageSession],
   );
   const pageRows = await db.select<Array<{ n: number }>>(
     `SELECT COUNT(*) AS n FROM agent_search_attempts
