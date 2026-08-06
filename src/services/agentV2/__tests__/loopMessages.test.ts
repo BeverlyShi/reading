@@ -97,6 +97,17 @@ describe('renderSearchToolResult · 候选来历标记（BEV-378：citable → o
     const text = renderSearchToolResult(result);
     expect(text).toContain('- src_1 [book] book: 原文片段');
   });
+
+  it('snippet 为空串（如骨架候选，标题已由 source 承载）→ 省略冒号尾巴，不留空冒号', () => {
+    const result = baseResult({
+      candidates: [
+        { alias: 'src_1', snippet: '', citable: true, source: '《书名》· Introduction' },
+      ],
+    });
+    const text = renderSearchToolResult(result);
+    expect(text).toContain('- src_1 [book] 《书名》· Introduction');
+    expect(text).not.toContain('Introduction:');
+  });
 });
 
 describe('renderSearchToolResult · contextNote 分栏渲染（P0-3B，BEV-368 §8.4）', () => {

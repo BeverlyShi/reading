@@ -260,9 +260,11 @@ function degradedGuidance(structure: BookStructure, chapters: BookStructure['cha
 }
 
 /**
- * 单条正文章节的骨架结果：模型可见 snippet 只有章节标题（P0-1：不再拼接首段截断——
- * 叙事型非虚构作品常以轶事开章，首段并不概括章节主题，暴露给模型只会诱导把随机开头
- * 误当章节摘要引用）。首段全文仍写入 book.text，只作为内部验真/定位语料，不进模型视野。
+ * 单条正文章节的骨架结果：模型可见 snippet 留空（章节标题已由 title/source 承载——
+ * loopMessages.ts renderSearchToolResult 渲染的 source 已是「书名 · 章节标题」，snippet
+ * 再放一遍标题就是逐字重复）。首段全文仍写入 book.text，只作为内部验真/定位语料，不进
+ * 模型视野。P0-1：此前 snippet 也不再拼接首段截断——叙事型非虚构作品常以轶事开章，首段
+ * 并不概括章节主题，暴露给模型只会诱导把随机开头误当章节摘要引用。
  *
  * 章节头一律用标题原文，不合成"第N章"序号：书本章节标题常自带编号（如"5: Sleep..."），
  * 顺位（summary_order，Introduction 占第 1 位）与标题原文编号天然错位——合成序号会与
@@ -292,7 +294,7 @@ function chapterSkeletonEntry(
     questionId: 'loop',
     source: 'book',
     title: `${structure.title} · ${title}`,
-    snippet: title,
+    snippet: '',
     // 首段缺 CFI（或该章尚无段落）时不可引用，仍进模型视野供判断
     citable: Boolean(firstParagraph?.cfiStart),
     book: {

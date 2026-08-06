@@ -53,7 +53,8 @@ export function assembleMessages(
  * 显式标签，不能只靠字段名暗示（防误引三处设防之一，另两处见 researcherPrompt.ts /
  * toolDefinitions.ts SEARCH_BOOKS_DESCRIPTION）。正文行（`- alias [tag] source: snippet`）
  * 格式不变，note 是附加信息，不重排/不替换既有结构，无 note 的候选（旧候选/web）渲染与
- * 改动前逐字节一致。
+ * 改动前逐字节一致。snippet 为空串时省略冒号尾巴（`- alias [tag] source`），骨架候选章节
+ * 标题已由 source 承载，不再重复空 snippet 冒号（渲染验收修复）。
  *
  * P0-4b（BEV-368 §8.5「模型可见预算」）：不再逐次展示剩余检索/读页次数（那是安全计数器，
  * 不是任务进度条，持续下降的数字会诱导模型把"用完预算"当成收口条件）。改为二值化的能力
@@ -71,7 +72,8 @@ export function renderSearchToolResult(result: SearchToolResult): string {
     for (const c of result.candidates) {
       const tag = c.origin === 'read_page' ? 'page' : (c.origin === 'search' ? 'snippet' : 'book');
       const locator = c.locatorHint ? ` · ${c.locatorHint}` : '';
-      lines.push(`- ${c.alias} [${tag}] ${c.source}${locator}: ${c.snippet}`);
+      const snippetSuffix = c.snippet ? `: ${c.snippet}` : '';
+      lines.push(`- ${c.alias} [${tag}] ${c.source}${locator}${snippetSuffix}`);
       // P0-3B：non-citable 导航说明，独立一行、显式标签——不得被误读为可引用正文。
       if (c.contextNote) {
         lines.push(`  context_note [non-citable]: ${c.contextNote}`);
