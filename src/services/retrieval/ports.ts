@@ -53,6 +53,8 @@ export interface RetrievalPorts {
   loadAllChunksOfBook(bookId: string, chapterChunkIds?: string[]): Promise<ChunkRow[]>;
   /** 该书已索引字数；查询失败（未知）返回 null，核心据此不判定为直读。 */
   getBookIndexedChars(bookId: string): Promise<number | null>;
+  /** 该书正文语言（如 'en'/'zh'）；未知/查询失败返回 null，核心据此派生 BM25 lexical query（P1-2）。 */
+  getBookLanguage(bookId: string): Promise<string | null>;
   /** query 文本 → embedding；无凭证/网络失败等一律以 reject 表达，核心统一降级捕获。 */
   embedQuery(text: string): Promise<number[]>;
   /** 精排：返回与 documents 等长的分数数组。 */
@@ -72,4 +74,10 @@ export interface RetrievalHit {
   ftsRank?: number;
   /** BEV-377：该 hit 在本书（或跨书场景下本书内）RRF 融合列表中的名次（0 起）。 */
   fusedRank?: number;
+  /** P1-2：本书 BM25 实际使用的 lexical query（英文书经停用词过滤）；无 BM25/直读时不设置。 */
+  lexicalQuery?: string;
+  /** P1-2：派生 lexicalQuery 时套用的规则标识，如 ['nfkc','stopwords_en']；zh/未知语言恒为 []。 */
+  lexicalRulesApplied?: string[];
+  /** P1-2：lexicalQuery 派生为空（全部 token 被滤空）时跳过 BM25，只走向量召回。 */
+  lexicalFallback?: 'vector_only';
 }

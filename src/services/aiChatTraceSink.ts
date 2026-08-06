@@ -151,6 +151,9 @@ export interface TraceRecord {
     fusedRank?: number; // 本书 RRF 融合列表中的名次（0 起），P1-3a 透传
     directRead?: boolean; // 短文档直读命中，P1-3a 透传
     contextPreview?: string; // chunk.contextText 截断预览（AI 上下文注释），P1-3a 新增
+    lexicalQuery?: string; // P1-2：本书 BM25 实际使用的 lexical query（英文书经停用词过滤）
+    rulesApplied?: string[]; // P1-2：派生 lexicalQuery 时套用的规则标识，如 ['nfkc','stopwords_en']
+    lexicalFallback?: 'vector_only'; // P1-2：lexicalQuery 派生为空，跳过 BM25 只走向量召回
   }>; // kind=retrieval; BEV-328：增 rerank/bookLang
   retrievalRound?: number; // kind=retrieval：研究环轮次编号（BEV-317 D2-②）
   queryLang?: string; // kind=retrieval：查询语言（BEV-328）
@@ -751,6 +754,9 @@ export async function sinkRetrieval(
       ...(h.fusedRank !== undefined ? { fusedRank: h.fusedRank } : {}),
       ...(h.directRead ? { directRead: true } : {}),
       ...(h.chunk.contextText ? { contextPreview: truncate(h.chunk.contextText, 200) } : {}),
+      ...(h.lexicalQuery !== undefined ? { lexicalQuery: h.lexicalQuery } : {}),
+      ...(h.lexicalRulesApplied && h.lexicalRulesApplied.length > 0 ? { rulesApplied: h.lexicalRulesApplied } : {}),
+      ...(h.lexicalFallback ? { lexicalFallback: h.lexicalFallback } : {}),
     })),
   };
 

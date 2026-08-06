@@ -42,6 +42,7 @@ function pcRow(id: string, text: string) {
 function routeDbSelect(rowsForFetch: ReturnType<typeof pcRow>[]) {
   dbSelect.mockImplementation(async (sql: string) => {
     if (sql.includes('SUM(char_count)')) return [{ total: LARGE_BOOK_CHARS }];
+    if (sql.includes('SELECT language FROM books')) return []; // P1-2：未知语言，走非英文原样规则
     return rowsForFetch;
   });
 }
@@ -108,6 +109,7 @@ describe('searchSimilarChunks', () => {
     const fetchSpy = vi.fn();
     dbSelect.mockImplementation(async (sql: string) => {
       if (sql.includes('SUM(char_count)')) return [{ total: LARGE_BOOK_CHARS }];
+      if (sql.includes('SELECT language FROM books')) return [];
       fetchSpy();
       return [];
     });

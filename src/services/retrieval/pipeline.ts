@@ -7,6 +7,7 @@
  */
 
 import { CROSS_RERANK_K_PER_BOOK, DIRECT_READ_MAX_CHARS, HYBRID_CAND_K, RERANK_CANDIDATES } from './constants';
+import { deriveLexicalQuery } from './lexicalQuery';
 import { rrfMerge } from './rrf';
 import type { RetrievalCandidate, RetrievalHit, RetrievalPorts } from './ports';
 
@@ -38,17 +39,26 @@ export async function searchSimilarChunksCore(
   }
 
   try {
-    const queryEmbedding = await ports.embedQuery(text);
+    const [queryEmbedding, bookLanguage] = await Promise.all([
+      ports.embedQuery(text),
+      ports.getBookLanguage(bookId),
+    ]);
+
+    // P1-2：BM25 只吃派生后的 lexical query（英文书过滤功能词），不是自然 query 原文；
+    // embedding 继续用 text（自然语义 query），不受影响。派生为 null 时跳过 BM25，只走向量。
+    const { lexicalQuery, rulesApplied } = deriveLexicalQuery(text, bookLanguage);
 
     // 向量路候选数不与 BM25 共用同一常数——精排时保持 RERANK_CANDIDATES（30），
     // 非精排时至少覆盖 topK，避免 topK 较大时候选反而不够用。
     const vectorCandK = opts?.rerank ? RERANK_CANDIDATES : Math.max(HYBRID_CAND_K, topK);
     const [vectorRaw, ftsRaw] = await Promise.all([
       ports.vectorSearch(bookId, queryEmbedding, vectorCandK, opts?.chapterChunkIds),
-      ports.ftsSearch(bookId, text, HYBRID_CAND_K, opts?.chapterChunkIds).catch((e) => {
-        console.warn('[retrieval] BM25 检索失败，降级为纯向量结果:', e);
-        return [] as RetrievalCandidate[];
-      }),
+      lexicalQuery
+        ? ports.ftsSearch(bookId, lexicalQuery, HYBRID_CAND_K, opts?.chapterChunkIds).catch((e) => {
+            console.warn('[retrieval] BM25 检索失败，降级为纯向量结果:', e);
+            return [] as RetrievalCandidate[];
+          })
+        : Promise.resolve([] as RetrievalCandidate[]),
     ]);
 
     const vectorScoreByChunk = new Map(vectorRaw.map((r) => [r.chunkId, r.score]));
@@ -72,6 +82,9 @@ export async function searchSimilarChunksCore(
         score: isBm25Only ? 0 : (vectorScore as number),
         ftsRank: isBm25Only ? rrfScore : undefined,
         fusedRank,
+        lexicalQuery: lexicalQuery ?? undefined,
+        lexicalRulesApplied: rulesApplied,
+        ...(lexicalQuery === null ? { lexicalFallback: 'vector_only' as const } : {}),
       });
     });
 
@@ -107,16 +120,31 @@ async function searchOneBookCandidates(
   bookId: string,
   queryEmbedding: number[],
   queryText: string,
+  bookLanguage: string | null,
   perBookPoolK: number,
   ftsCandKPerBook: number,
-): Promise<{ chunkId: string; score: number; ftsRank?: number; fusedRank: number }[]> {
+): Promise<
+  {
+    chunkId: string;
+    score: number;
+    ftsRank?: number;
+    fusedRank: number;
+    lexicalQuery?: string;
+    lexicalRulesApplied?: string[];
+    lexicalFallback?: 'vector_only';
+  }[]
+> {
+  // P1-2：按本书语言派生 lexical query——不同书不同语言各自处理，不能用一本书的规则覆盖整批。
+  const { lexicalQuery, rulesApplied } = deriveLexicalQuery(queryText, bookLanguage);
   try {
     const [vectorRaw, ftsRaw] = await Promise.all([
       ports.vectorSearch(bookId, queryEmbedding, perBookPoolK),
-      ports.ftsSearch(bookId, queryText, ftsCandKPerBook).catch((e) => {
-        console.warn(`[retrieval] 跨书 BM25 检索失败（book=${bookId}）：`, e);
-        return [] as RetrievalCandidate[];
-      }),
+      lexicalQuery
+        ? ports.ftsSearch(bookId, lexicalQuery, ftsCandKPerBook).catch((e) => {
+            console.warn(`[retrieval] 跨书 BM25 检索失败（book=${bookId}）：`, e);
+            return [] as RetrievalCandidate[];
+          })
+        : Promise.resolve([] as RetrievalCandidate[]),
     ]);
     const vectorScoreByChunk = new Map(vectorRaw.map((r) => [r.chunkId, r.score]));
     const fused = rrfMerge([vectorRaw, ftsRaw]);
@@ -129,6 +157,9 @@ async function searchOneBookCandidates(
         score: isBm25Only ? 0 : (vectorScore as number),
         ftsRank: isBm25Only ? rrfScore : undefined,
         fusedRank,
+        lexicalQuery: lexicalQuery ?? undefined,
+        lexicalRulesApplied: rulesApplied,
+        ...(lexicalQuery === null ? { lexicalFallback: 'vector_only' as const } : {}),
       };
     });
   } catch (e) {
@@ -182,8 +213,27 @@ export async function searchAcrossBooksCore(
     const perBookPoolK = opts?.rerank ? CROSS_RERANK_K_PER_BOOK : kPerBook;
     const ftsCandKPerBook = HYBRID_CAND_K;
 
+    // P1-2：逐书取语言（同次检索内每本书只查一次——去重后再查，longBookIds 若含重复
+    // bookId 不重复打 SQL），供 searchOneBookCandidates 按书派生 lexical query——不同书
+    // 不同语言各自处理，不能用一本书的规则覆盖整批。
+    const languageByBook = new Map(
+      await Promise.all(
+        Array.from(new Set(longBookIds)).map(async (id) => [id, await ports.getBookLanguage(id)] as const),
+      ),
+    );
+
     const perBook = await Promise.all(
-      longBookIds.map((bookId) => searchOneBookCandidates(ports, bookId, queryEmbedding, text, perBookPoolK, ftsCandKPerBook)),
+      longBookIds.map((bookId) =>
+        searchOneBookCandidates(
+          ports,
+          bookId,
+          queryEmbedding,
+          text,
+          languageByBook.get(bookId) ?? null,
+          perBookPoolK,
+          ftsCandKPerBook,
+        ),
+      ),
     );
 
     const flat = perBook.flat();
@@ -199,10 +249,10 @@ export async function searchAcrossBooksCore(
 
     const chunkById = await ports.loadChunksByIds(pool.map((r) => r.chunkId));
     const hits: RetrievalHit[] = [];
-    for (const { chunkId, score, ftsRank, fusedRank } of pool) {
+    for (const { chunkId, score, ftsRank, fusedRank, lexicalQuery, lexicalRulesApplied, lexicalFallback } of pool) {
       const chunk = chunkById.get(chunkId);
       if (chunk) {
-        hits.push({ chunk, score, ftsRank, fusedRank });
+        hits.push({ chunk, score, ftsRank, fusedRank, lexicalQuery, lexicalRulesApplied, lexicalFallback });
       }
     }
 

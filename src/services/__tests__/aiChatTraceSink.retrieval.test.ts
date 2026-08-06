@@ -96,6 +96,42 @@ describe('sinkRetrieval：hits 字段补齐（P1-3a）', () => {
     expect(hit).not.toHaveProperty('contextPreview');
   });
 
+  it('P1-2：lexicalQuery/rulesApplied/lexicalFallback 存在时落盘，为空数组/undefined 时不写 key', async () => {
+    const observer = vi.fn();
+    setTraceObserver(observer);
+    const hits: SemanticSearchHit[] = [
+      {
+        chunk: chunk({ id: 'chunk-en' }),
+        score: 0.8,
+        lexicalQuery: 'Busy Brain definition',
+        lexicalRulesApplied: ['nfkc', 'stopwords_en'],
+      },
+      {
+        chunk: chunk({ id: 'chunk-en-fallback' }),
+        score: 0.5,
+        lexicalRulesApplied: ['nfkc', 'stopwords_en'],
+        lexicalFallback: 'vector_only',
+      },
+      {
+        chunk: chunk({ id: 'chunk-zh' }),
+        score: 0.6,
+        lexicalQuery: '大脑忙碌的定义',
+        lexicalRulesApplied: [],
+      },
+    ];
+
+    await sinkRetrieval('query text', hits, false);
+
+    const record = observer.mock.calls[0][0] as TraceRecord;
+    expect(record.hits?.[0]).toMatchObject({ lexicalQuery: 'Busy Brain definition', rulesApplied: ['nfkc', 'stopwords_en'] });
+    expect(record.hits?.[0]).not.toHaveProperty('lexicalFallback');
+    expect(record.hits?.[1]).not.toHaveProperty('lexicalQuery');
+    expect(record.hits?.[1]).toMatchObject({ rulesApplied: ['nfkc', 'stopwords_en'], lexicalFallback: 'vector_only' });
+    // 中文书 rulesApplied=[] 视为「无规则套用」，不落 key（与 filteredCount=0 不落 key 同规则）
+    expect(record.hits?.[2]).toMatchObject({ lexicalQuery: '大脑忙碌的定义' });
+    expect(record.hits?.[2]).not.toHaveProperty('rulesApplied');
+  });
+
   it('contextPreview 截断到 200 字', async () => {
     const observer = vi.fn();
     setTraceObserver(observer);
