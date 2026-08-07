@@ -1,6 +1,6 @@
 # Agent V2（探测 / 研究环）
 
-> 最后核实：2026-07-29（补充 coverage-aware 书内检索契约与 bootstrap） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
+> 最后核实：2026-08-07（Probe 入口契约：begin_research 扁平化 + Turn 0 初始 assessment + 轮级 gap 去重） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
 
 ## 定位与接线状态
 
@@ -133,6 +133,30 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
   （`citationPromotion.ts`，晋升幂等靠 `evidenceId = ev2_ + fnv1a(candidateRef)`）；BEV-378 起
   模型还必须交出 `citationQuotes`（逐字原文依据），`quoteVerification.ts` 在候选材料原文里
   重新定位校验，不直接采信模型声明的引文。
+- **Probe 入口契约（#10）**：`begin_research` 对模型只暴露扁平的 `refs` / `sourceMode`
+  （required = `resolvedQuestion + refs + sourceMode + evidenceGoal`），内部协议对象
+  `resolvedScope` / `sourceConstraint` 由 `probe/normalize.ts` 翻译产出——TaskContract、研究
+  会话、持久化与恢复结构一概未变。`sourceMode` 枚举不含 `no_retrieval`：需要证据却被禁止检索
+  只能走 `report_restricted`；缺字段、非法值、`no_retrieval` 一律协议打回，不静默回落。归一化
+  器同时兼容旧外形 `resolvedScope.refs` / `sourceConstraint.mode`，供 Prompt Lab 用同一输入对
+  新旧 Tool Definition 做 A/B；`allow_once` / `keep_restricted` 仍由代码钉死。`search_books`
+  的 `targetRefs` 改为必填（空数组=不收窄），`search_web` 不设 `targetRefs`。
+- **Turn 0 证据缺口（#10）**：relevance 的种子检索由 Probe 与 `begin_research` 同轮给出 1～3
+  条，且必须携带**同一份**初始 Evidence Assessment——全部维度 `status=missing`、
+  `supportingAliases=[]`、`verdict=insufficient`，`gapId` 指向其中一个 required+missing 维度
+  （生命周期：Probe 建立维度，Researcher 只更新状态）。执行器的 `requireAssessment` 因此覆盖
+  Turn 0，只有 coverage 的结构 bootstrap（代码构造、空 query）豁免；初始状态违规按普通协议
+  错误拒（`invalid_initial_assessment`，**不**套用 `assessment_required` 的一次性防死锁豁免），
+  拒绝结果进 transcript 由 Researcher 在 Turn 1 补救——Turn 0 全拒也不死锁（guard 的连续无
+  进展判定至少要两轮）。同批调用 assessment 不一致时，整批在执行任何检索前以
+  `assessment_mismatch` 拒绝（批级校验在 `toolExecutor.ts`，toolGate 保持逐调用纯函数）。
+- **gap 判重按研究轮（#10）**：`gapFingerprint(gapId + tool + targetRefs)` 成分不变，计数单位
+  从「调用数」改为「占用过的不同 `turn_index` 数」（`registryAttemptStore.consumedGapFingerprints`
+  返回轮次集合，执行器剔除当前轮后传给闸门，恢复重放因此与未中断执行判定一致）。同一 gap
+  同一轮可以有多条互不重复的 query（多部分枚举题一轮多角度取证），跨轮最多占 2 轮，第 3 轮才
+  `duplicate_evidence_gap`；完全相同的 query 仍由 `attemptFingerprint` 拦下。这是对「每个 gap
+  只许一次」的有意放宽，由既有总搜索预算兜底；换工具/换 targetRefs 会得到新指纹（继承自旧
+  语义的已知逃逸面，本次不修）。
 - **证据目标**：Probe 把 `coverage | relevance` 冻结进 TaskContract（旧 JSON 缺省
   `relevance`）。coverage 首轮由代码通过既有 `search_books` 入口读取 TOC/引言/精确章节或
   短文全文，模型看过 bootstrap 结果后才能决定后续 query；章节 ref 在 gate、前端混合召回与
