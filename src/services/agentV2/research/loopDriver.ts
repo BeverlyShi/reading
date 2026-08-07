@@ -21,6 +21,7 @@ import {
   AGENT_V2_SCHEMA_VERSION,
   ProtocolValidationError,
   aliasFor,
+  closureReasonForGuardDimension,
   parseRef,
   assertResearcherAssistantTurn,
   assertSubmitAnswerArgs,
@@ -49,6 +50,7 @@ import { callResearcherTurn } from './loopTurn';
 import { landTurn, scopeLabelsOf } from './loopLand';
 import { locateResumePoint } from './registryRecovery';
 import { groupCoverageRefs, resolveCoverageScope } from './tools/coverageBooks';
+import { allSourcesExhausted } from './tools/toolGate';
 import {
   SYSTEM_FORCED_SUBMIT_TOOL_USE_ID,
   type LoopCtx,
@@ -413,12 +415,38 @@ async function mainLoop(
         researchSessionId,
       };
     }
-    const guardForced = typeof verdict === 'object' && 'forceClosure' in verdict;
-    if (guardForced) {
-      await deps.registry.markForcedClosure(researchSessionId, verdict.forceClosure.dimension);
+    let newlyForced = false;
+    let closureDimension: string | undefined;
+    if (typeof verdict === 'object' && 'forceClosure' in verdict) {
+      newlyForced = true;
+      closureDimension = verdict.forceClosure.dimension;
+    }
+
+    // BEV-386「动作空间坍缩」：guard 未判死时，代码另行判定「继续检索是否必然只换来
+    // source_exhausted 拒绝」——书内 scope 全部来源已耗尽 + book_only（search_web 恒被
+    // source_forbidden 挡死）时，动作空间已经坍缩到只剩 submit_answer，不必再问模型该不该
+    // 继续搜。判定与检索七道闸第 4 道闸同源（见 tools/toolGate.ts allSourcesExhausted 头
+    // 注释），只做这一种可完全确定的保守情形；拿不准（非 book_only / 混合 scope）一律不
+    // 触发，交给上面的 guard 兜底。mainLoop 每轮迭代都重新判定（不缓存），这也是为什么
+    // 本次修复不需要给 turn 0 seed 轮单独写代码：run() 落完种子轮后调用 mainLoop，第一次
+    // 迭代天然就会走到这里，"turn 0 全文直读即收口"是这条通用检测的自然结果，不是另一条
+    // 独立路径。alreadyForced（自评充分等已持久化的收口标记）时跳过：会话已经在收口状态，
+    // 再判坍缩只会用 sources_exhausted 覆盖掉原始收口归因（markForcedClosure 是无条件 SET）。
+    if (!newlyForced && !alreadyForced) {
+      const exhaustedSourceRefs = session.contract.sourceConstraint.mode === 'book_only'
+        ? await deps.registry.completedSourceRefs?.(researchSessionId) ?? new Set<string>()
+        : new Set<string>();
+      if (allSourcesExhausted(session.contract, exhaustedSourceRefs)) {
+        newlyForced = true;
+        closureDimension = 'sources_exhausted';
+      }
+    }
+
+    if (newlyForced) {
+      await deps.registry.markForcedClosure(researchSessionId, closureDimension as string);
       emitRuntimeEvent(deps.eventSink, task, { type: 'research_forced_closure' }, deps.now);
     }
-    const forced = guardForced || alreadyForced;
+    const forced = newlyForced || alreadyForced;
 
     const turnIndex = budget.turnCount;
 
@@ -450,7 +478,12 @@ async function mainLoop(
           if (researchPromptBudgetTraceEnabled()) {
             traceV2ResearchPromptBudget(researchSessionId, turnIndex, researchPromptBudgetOf(messages));
           }
-          const tools = forced ? forcedClosureTools() : researchPhaseTools(session.contract.sourceConstraint.mode);
+          // BEV-386：forced 轮的 submit_answer 措辞按触发维度分支（sources_exhausted 专属
+          // 措辞见 toolDefinitions.ts 头注释），closureReasonForGuardDimension 未收录的维度
+          // （理论上不该发生）回退 undefined，forcedClosureTools 据此走通用「预算耗尽」措辞。
+          const tools = forced
+            ? forcedClosureTools(closureReasonForGuardDimension(closureDimension as string))
+            : researchPhaseTools(session.contract.sourceConstraint.mode);
           const toolChoice = forced ? SUBMIT_ANSWER_TOOL_CHOICE : 'required';
           // 延迟优化第三轮：仅强制收口轮收紧 maxTokens（见 research/researcherCall.ts
           // FORCED_CLOSURE_MAX_TOKENS 注释），正常研究轮不传，沿用默认实现的 4000。

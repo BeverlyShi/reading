@@ -288,6 +288,7 @@ export function assertResearchSessionV2(value: unknown): asserts value is Resear
   // P0-4a：两个正交收口字段（BEV-368 §8.5），nullable——老会话恒 undefined。
   if (session.closureReason !== undefined && ![
     'search_budget', 'read_budget', 'turn_limit', 'no_progress', 'elapsed_time', 'semantic_sufficient',
+    'sources_exhausted',
   ].includes(String(session.closureReason))) {
     throw new ProtocolValidationError(protocol, 'invalid closureReason');
   }
@@ -398,6 +399,8 @@ const REJECTION_CODES: RejectionCode[] = [
   'invalid_assessment_alias',
   // P1-1：evidence-gap 组合指纹判重，见 research/tools/toolGate.ts 第 7 道闸。
   'duplicate_evidence_gap',
+  // #16：assessment/gapId 结构必填校验，见 research/tools/toolGate.ts 第 9 道闸。
+  'assessment_required',
 ];
 
 export function assertSearchToolResult(value: unknown): asserts value is SearchToolResult {

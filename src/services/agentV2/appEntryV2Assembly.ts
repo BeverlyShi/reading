@@ -56,6 +56,8 @@ function productionRegistry(): ResearcherLoopRegistryDeps {
     // P0-3：Evidence Assessment supportingAliases 合法性校验 + all_required_supported 落库。
     knownAliasOrdinals: registryStore.knownAliasOrdinals,
     markSemanticSufficientClosure: registryStore.markSemanticSufficientClosure,
+    // #16：assessment/gapId 结构必填的防死锁一次性豁免开关，见 research/tools/toolGate.ts 第 9 道闸。
+    assessmentViolationOccurred: registryStore.assessmentViolationOccurred,
   };
 }
 
