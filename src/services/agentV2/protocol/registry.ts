@@ -278,10 +278,18 @@ export function parseAlias(alias: string): number | null {
  * rejected/failed），只在调用携带非空 gapId 时才可能触发，与 duplicate_query（query 原文
  * 判重）是正交的两道闸，见 research/tools/toolGate.ts 第 7 道闸。
  *
- * #16 追加一个：assessment_required——研究环第 1 轮起（turn 0 种子检索/coverage bootstrap
- * 豁免）search_books/search_web 缺 assessment 或缺 gapId，见 research/tools/toolGate.ts
- * 第 9 道闸。防死锁：本会话内已发生过一次该拒绝后，同批/后续调用即便仍不带也会被放行执行，
- * 只在 trace 打 assessmentViolation 标记，不再无限期拒绝（见 research/toolExecutor.ts）。
+ * #16 追加一个：assessment_required——search_books/search_web 缺 assessment 或缺 gapId，见
+ * research/tools/toolGate.ts 第 9 道闸（#10 起 Turn 0 的种子检索同样必填，只有 coverage
+ * 结构 bootstrap 因由代码构造而豁免）。防死锁：本会话内已发生过一次该拒绝后，同批/后续调用
+ * 即便仍不带也会被放行执行，只在 trace 打 assessmentViolation 标记，不再无限期拒绝
+ * （见 research/toolExecutor.ts）。
+ *
+ * #10（Probe 入口契约）追加两个：
+ *  - invalid_initial_assessment——Turn 0 的初始 assessment 出现 supported 维度、非空
+ *    supportingAliases 或非 insufficient 的 verdict（protocol/researchAssessment.ts
+ *    checkInitialAssessment），按普通协议错误拒绝，不走 assessment_required 的一次性豁免；
+ *  - assessment_mismatch——同一批并发检索调用携带了互不相同的 assessment，整批在执行任何检索
+ *    前被拒（批级校验在 research/toolExecutor.ts，toolGate 保持逐调用纯函数）。
  */
 export type RejectionCode =
   | 'invalid_arguments'
@@ -309,7 +317,9 @@ export type RejectionCode =
   | 'all_required_supported'
   | 'invalid_assessment_alias'
   | 'duplicate_evidence_gap'
-  | 'assessment_required';
+  | 'assessment_required'
+  | 'invalid_initial_assessment'
+  | 'assessment_mismatch';
 
 /**
  * 终结性拒绝码（BEV-386「动作空间坍缩」）：该动作类的任何变体在当前状态下都不可能成功——

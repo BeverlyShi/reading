@@ -193,8 +193,8 @@ describe('gateSearchCall · dedupe（第 6 道闸）', () => {
   });
 });
 
-describe('gateSearchCall · dedupe evidence gap（第 7 道闸，P1-1）', () => {
-  it('同 gap 同 tool 同范围第二次搜索被拒——即使改写了 query（Trace A SHIFT 场景）', () => {
+describe('gateSearchCall · dedupe evidence gap（第 7 道闸，P1-1；#10 轮级计数）', () => {
+  it('同 gap 已占 1 个研究轮 → 第 2 轮改写 query 继续补证仍放行', () => {
     const first = gateSearchCall(
       'search_books',
       { query: '作者如何定义 SHIFT', gapId: 'definition', targetRefs: ['book:b1'] },
@@ -207,10 +207,39 @@ describe('gateSearchCall · dedupe evidence gap（第 7 道闸，P1-1）', () =>
       { query: 'SHIFT 概念的具体含义是什么', gapId: 'definition', targetRefs: ['book:b1'] },
       ctx({ consumedGapFingerprints: consumed }),
     );
-    expect(second).toMatchObject({ ok: false, code: 'duplicate_evidence_gap' });
-    if (second.ok) throw new Error('unexpected pass');
-    expect(second.message).toContain('definition');
-    expect(second.message).toContain('1');
+    expect(second.ok).toBe(true);
+  });
+
+  it('同 gap 已占 2 个研究轮 → 第 3 轮拒绝（duplicate_evidence_gap）', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: '作者如何定义 SHIFT', gapId: 'definition', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const consumed = new Map<string, number>([[first.gapFingerprint!, 2]]);
+    const third = gateSearchCall(
+      'search_books',
+      { query: 'SHIFT 到底指什么', gapId: 'definition', targetRefs: ['book:b1'] },
+      ctx({ consumedGapFingerprints: consumed }),
+    );
+    expect(third).toMatchObject({ ok: false, code: 'duplicate_evidence_gap' });
+    if (third.ok) throw new Error('unexpected pass');
+    expect(third.message).toContain('definition');
+    expect(third.message).toContain('2');
+  });
+
+  it('同轮多条不同 query 共用一次配额：调用方剔除本轮后计数不变，全部放行', () => {
+    // 调用方（toolExecutor）不在批内递增，同批第二条看到的仍是「此前 0 轮」
+    const consumed = new Map<string, number>();
+    for (const query of ['SHIFT 是什么', 'SHIFT 的适用条件', 'SHIFT 的反例']) {
+      const verdict = gateSearchCall(
+        'search_books',
+        { query, gapId: 'definition', targetRefs: ['book:b1'] },
+        ctx({ consumedGapFingerprints: consumed }),
+      );
+      expect(verdict.ok).toBe(true);
+    }
   });
 
   it('同 gap 换 targetRefs → 放行（范围变化属实质变化）', () => {
@@ -220,7 +249,7 @@ describe('gateSearchCall · dedupe evidence gap（第 7 道闸，P1-1）', () =>
       ctx(),
     );
     if (!first.ok) throw new Error('unexpected reject');
-    const consumed = new Map<string, number>([[first.gapFingerprint!, 1]]);
+    const consumed = new Map<string, number>([[first.gapFingerprint!, 2]]);
     const c = ctx({
       contract: { resolvedScope: resolvedScope(['book:b1', 'book:b2']), sourceConstraint: { mode: 'none' } },
       searchableIds: ['b1', 'b2'],
@@ -241,7 +270,7 @@ describe('gateSearchCall · dedupe evidence gap（第 7 道闸，P1-1）', () =>
       ctx(),
     );
     if (!first.ok) throw new Error('unexpected reject');
-    const consumed = new Map<string, number>([[first.gapFingerprint!, 1]]);
+    const consumed = new Map<string, number>([[first.gapFingerprint!, 2]]);
     const second = gateSearchCall(
       'search_web',
       { query: 'q', gapId: 'definition' },
@@ -257,7 +286,7 @@ describe('gateSearchCall · dedupe evidence gap（第 7 道闸，P1-1）', () =>
       ctx(),
     );
     if (!first.ok) throw new Error('unexpected reject');
-    const consumed = new Map<string, number>([[first.gapFingerprint!, 1]]);
+    const consumed = new Map<string, number>([[first.gapFingerprint!, 2]]);
     const second = gateSearchCall(
       'search_books',
       { query: 'Busy Brain 症状', gapId: 'symptoms', targetRefs: ['book:b1'] },
@@ -553,6 +582,97 @@ describe('gateSearchCall · assessment 结构必填（第 9 道闸，#16）', ()
   });
 });
 
+// ── #10：Turn 0 初始 assessment 状态校验（第 10 道闸）────────────────────────
+
+describe('gateSearchCall · Turn 0 初始 assessment（第 10 道闸，#10）', () => {
+  function initial(overrides: {
+    status?: 'supported' | 'missing';
+    supportingAliases?: string[];
+    verdict?: 'sufficient_complete' | 'sufficient_partial' | 'insufficient';
+  } = {}) {
+    return {
+      answerDimensions: [
+        { id: 'd1', label: '核心定义', necessity: 'required', status: 'missing', supportingAliases: [] as string[] },
+        {
+          id: 'd2',
+          label: '典型表现',
+          necessity: 'required',
+          status: overrides.status ?? 'missing',
+          supportingAliases: overrides.supportingAliases ?? ([] as string[]),
+        },
+      ],
+      verdict: overrides.verdict ?? 'insufficient',
+    };
+  }
+
+  const turnZeroCtx = () => ctx({
+    requireAssessment: true,
+    initialAssessmentTurn: true,
+    knownAliasOrdinals: new Set([1]),
+  });
+
+  it('全 missing / aliases 为空 / insufficient → 放行', () => {
+    const verdict = gateSearchCall('search_books', { query: 'q', gapId: 'd1', assessment: initial() }, turnZeroCtx());
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('出现 status=supported 的维度 → invalid_initial_assessment', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'd1', assessment: initial({ status: 'supported' }) },
+      turnZeroCtx(),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'invalid_initial_assessment' });
+    if (verdict.ok) throw new Error('unexpected pass');
+    expect(verdict.message).toContain('d2');
+  });
+
+  it('supportingAliases 非空（即便别名真实登记过）→ invalid_initial_assessment', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'd1', assessment: initial({ supportingAliases: ['src_1'] }) },
+      turnZeroCtx(),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'invalid_initial_assessment' });
+  });
+
+  it('verdict 不是 insufficient → invalid_initial_assessment', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'd1', assessment: initial({ verdict: 'sufficient_partial' }) },
+      turnZeroCtx(),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'invalid_initial_assessment' });
+  });
+
+  it('gapId 未指向 required+missing 维度 → 仍报既有的 gap_not_open', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'nope', assessment: initial() },
+      turnZeroCtx(),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'gap_not_open' });
+  });
+
+  it('search_web 同样受初始状态约束', () => {
+    const verdict = gateSearchCall(
+      'search_web',
+      { query: 'q', gapId: 'd1', assessment: initial({ status: 'supported' }) },
+      turnZeroCtx(),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'invalid_initial_assessment' });
+  });
+
+  it('非 Turn 0（initialAssessmentTurn 缺省）→ 已 supported 的维度照旧合法', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'd1', assessment: initial({ status: 'supported', supportingAliases: ['src_1'] }) },
+      ctx({ requireAssessment: true, knownAliasOrdinals: new Set([1]) }),
+    );
+    expect(verdict.ok).toBe(true);
+  });
+});
+
 describe('gateSearchCall · 按序短路', () => {
   it('scope 违规时即使预算为 0，报的是 scope_violation 而非 budget_exhausted', () => {
     const verdict = gateSearchCall(
@@ -604,6 +724,8 @@ describe('isTerminalRejection（拒绝码性质分类）', () => {
     'invalid_assessment_alias',
     'duplicate_evidence_gap',
     'assessment_required',
+    'invalid_initial_assessment',
+    'assessment_mismatch',
   ])('%s → 可修复（拒绝 + 反馈，模型重试有意义）', code => expect(isTerminalRejection(code)).toBe(false));
 });
 

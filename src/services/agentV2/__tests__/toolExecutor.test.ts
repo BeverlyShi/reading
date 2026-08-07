@@ -229,18 +229,52 @@ function makeDeps(opts: {
   };
 }
 
-function call(toolUseId: string, tool: 'search_books' | 'search_web', input: Record<string, unknown>, ordinal: number): ExecuteTurnCall {
-  return { toolUseId, tool, input, ordinal };
-}
+const DEFAULT_GAP_ID = 'd1';
 
 /**
- * #16：turnIndex >= 1 起 search_books/search_web 结构必填 assessment/gapId。多个描述块
- * （P1-1 去重/候选复用/read_page 并发）测的是这道闸之外的行为，用这份最小 insufficient
- * 自评满足闸门即可，不影响各自的断言意图。
+ * #16 → #10：search_books/search_web 全轮次（含 Turn 0 的种子检索）结构必填 assessment/gapId，
+ * 只有 coverage 的结构 bootstrap（空 query）豁免。本文件绝大多数用例测的是这道闸之外的行为
+ * （预算/并发/幂等/交付/去重），所以在这里统一补一份最小 insufficient 自评：默认全批共用同一个
+ * gapId 与同一份 assessment，既满足必填闸，也满足「同轮并发必须携带相同 assessment」。
+ * 用例显式给了 gapId/assessment 的一律尊重原值；raw=true 用于专测「不带 assessment 会怎样」。
  */
+function call(
+  toolUseId: string,
+  tool: 'search_books' | 'search_web',
+  input: Record<string, unknown>,
+  ordinal: number,
+  opts: { raw?: boolean } = {},
+): ExecuteTurnCall {
+  const query = typeof input.query === 'string' ? input.query : '';
+  if (opts.raw || query === '') return { toolUseId, tool, input, ordinal };
+  const gapId = typeof input.gapId === 'string' ? input.gapId : DEFAULT_GAP_ID;
+  return {
+    toolUseId,
+    tool,
+    ordinal,
+    input: {
+      ...input,
+      gapId,
+      ...(input.assessment === undefined ? { assessment: assessmentFor(gapId) } : {}),
+    },
+  };
+}
+
+/** 最小合法初始自评：单个 required+missing 维度 + insufficient（Turn 0 初始状态校验也认这份） */
 function assessmentFor(gapId: string): Record<string, unknown> {
   return {
     answerDimensions: [{ id: gapId, label: gapId, necessity: 'required', status: 'missing', supportingAliases: [] }],
+    verdict: 'insufficient',
+  };
+}
+
+/** 两个缺口的初始自评——同轮并发指向不同 gapId 时必须共用同一份 assessment（#10） */
+function twoGapAssessment(): Record<string, unknown> {
+  return {
+    answerDimensions: [
+      { id: 'definition', label: '核心定义', necessity: 'required', status: 'missing', supportingAliases: [] },
+      { id: 'symptoms', label: '典型表现', necessity: 'required', status: 'missing', supportingAliases: [] },
+    ],
     verdict: 'insufficient',
   };
 }
@@ -306,7 +340,7 @@ describe('executeSearchTurn · 并行执行与预算', () => {
     expect(results[0].status).toBe('ok');
     expect(results[1]).toMatchObject({ status: 'failed', rejection: { code: 'search_failed' } });
 
-    const actionId2 = actionIdFor('rs-3', 0, 'search_books', { query: 'q2' }, 2);
+    const actionId2 = actionIdFor('rs-3', 0, 'search_books', calls[1].input, 2);
     const attempt = await registryStore.attemptById('rs-3', actionId2);
     expect(attempt?.status).toBe('failed');
     expect(attempt?.errorCode).toBe('search_failed');
@@ -353,11 +387,9 @@ describe('executeSearchTurn · 拒绝不扣预算', () => {
     const session = await seedSession('rs-5', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const before = await registryStore.deriveBudgetState('rs-5');
     const deps = makeDeps();
+    const scopeViolationCalls = [call('tu-1', 'search_books', { query: 'q1', targetRefs: ['book:zzz'] }, 1)];
     const results = await executeSearchTurn(
-      {
-        session, turnIndex: 0,
-        calls: [call('tu-1', 'search_books', { query: 'q1', targetRefs: ['book:zzz'] }, 1)],
-      },
+      { session, turnIndex: 0, calls: scopeViolationCalls },
       deps,
     );
     expect(results[0]).toMatchObject({ status: 'rejected', rejection: { code: 'scope_violation' } });
@@ -365,7 +397,7 @@ describe('executeSearchTurn · 拒绝不扣预算', () => {
     expect(after.spentSearchCalls).toBe(before.spentSearchCalls);
     expect(results[0].budgetRemaining.searchCalls).toBe(10);
 
-    const actionId = actionIdFor('rs-5', 0, 'search_books', { query: 'q1', targetRefs: ['book:zzz'] }, 1);
+    const actionId = actionIdFor('rs-5', 0, 'search_books', scopeViolationCalls[0].input, 1);
     const attempt = await registryStore.attemptById('rs-5', actionId);
     expect(attempt?.status).toBe('rejected');
     expect(attempt?.errorCode).toBe('scope_violation');
@@ -393,12 +425,18 @@ describe('executeSearchTurn · Evidence Assessment 门禁（P0-3）', () => {
 
   it('supportingAliases 引用未登记别名 → invalid_assessment_alias，不消耗预算', async () => {
     const session = await seedSession('rs-assess-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { seed: [] } });
+    // #10：Turn 0 的非空 supportingAliases 由更早的初始状态闸接管（invalid_initial_assessment），
+    // 这条专测 P0-3 的别名真实性闸，所以放在种子轮之后的第 1 轮。
+    await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-seed', 'search_books', { query: 'seed' }, 1)] },
+      deps,
+    );
     const before = await registryStore.deriveBudgetState('rs-assess-1');
-    const deps = makeDeps();
     const results = await executeSearchTurn(
       {
         session,
-        turnIndex: 0,
+        turnIndex: 1,
         calls: [call('tu-1', 'search_books', {
           query: 'q1',
           gapId: 'definition',
@@ -494,7 +532,7 @@ describe('executeSearchTurn · assessment 结构必填 + 防死锁一次性豁�
     const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
     const before = await registryStore.deriveBudgetState('rs-req-1');
     const results = await executeSearchTurn(
-      { session, turnIndex: 1, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      { session, turnIndex: 1, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1, { raw: true })] },
       deps,
     );
     expect(results[0]).toMatchObject({ status: 'rejected', rejection: { code: 'assessment_required' } });
@@ -510,7 +548,7 @@ describe('executeSearchTurn · assessment 结构必填 + 防死锁一次性豁�
     const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
     // 先制造一次真实违规（落库 assessment_required），验证下一次带齐参数的调用仍走正常语义校验
     await executeSearchTurn(
-      { session, turnIndex: 1, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      { session, turnIndex: 1, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1, { raw: true })] },
       deps,
     );
     const results = await executeSearchTurn(
@@ -530,8 +568,8 @@ describe('executeSearchTurn · assessment 结构必填 + 防死锁一次性豁�
       {
         session, turnIndex: 1,
         calls: [
-          call('tu-1', 'search_books', { query: 'q1' }, 1),
-          call('tu-2', 'search_books', { query: 'q2' }, 2),
+          call('tu-1', 'search_books', { query: 'q1' }, 1, { raw: true }),
+          call('tu-2', 'search_books', { query: 'q2' }, 2, { raw: true }),
         ],
       },
       deps,
@@ -546,38 +584,46 @@ describe('executeSearchTurn · assessment 结构必填 + 防死锁一次性豁�
     const session = await seedSession('rs-req-4', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
     const first = await executeSearchTurn(
-      { session, turnIndex: 1, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      { session, turnIndex: 1, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1, { raw: true })] },
       deps,
     );
     expect(first[0].status).toBe('rejected');
     const second = await executeSearchTurn(
-      { session, turnIndex: 2, calls: [call('tu-2', 'search_books', { query: 'q2' }, 1)] },
+      { session, turnIndex: 2, calls: [call('tu-2', 'search_books', { query: 'q2' }, 1, { raw: true })] },
       deps,
     );
     expect(second[0].status).toBe('ok');
     expect(second[0].candidates).toHaveLength(1);
   });
 
-  it('④turn 0 种子检索豁免：即便不带 assessment/gapId 也照旧放行，不计入违规', async () => {
+  it('④#10：turn 0 种子检索不再豁免——缺 assessment/gapId 同样 assessment_required', async () => {
     const session = await seedSession('rs-req-5', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
-    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
     const seedResult = await executeSearchTurn(
-      { session, turnIndex: 0, calls: [call('tu-seed', 'search_books', { query: 'q1' }, 1)] },
+      { session, turnIndex: 0, calls: [call('tu-seed', 'search_books', { query: 'q1' }, 1, { raw: true })] },
       deps,
     );
-    expect(seedResult[0].status).toBe('ok');
-    // turn 0 豁免不应留下「已违规」的持久化痕迹——turn 1 仍是首次判定，应硬拒绝而非放行
-    const turn1 = await executeSearchTurn(
-      { session, turnIndex: 1, calls: [call('tu-2', 'search_books', { query: 'q2' }, 1)] },
+    expect(seedResult[0]).toMatchObject({ status: 'rejected', rejection: { code: 'assessment_required' } });
+    expect(deps.searchBooksMock).not.toHaveBeenCalled();
+  });
+
+  it('④coverage 结构 bootstrap 仍豁免：空 query、不带 assessment 也照旧执行', async () => {
+    const session = await seedSession('rs-req-5b', {
+      budgetLimits: { searchCalls: 10, pageReads: 5 },
+      evidenceGoal: 'coverage',
+    });
+    const deps = makeDeps({ bookResultsByQuery: { '': [bookHit('c1')] } });
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-bootstrap', 'search_books', { query: '', targetRefs: ['book:b1'] }, 1)] },
       deps,
     );
-    expect(turn1[0]).toMatchObject({ status: 'rejected', rejection: { code: 'assessment_required' } });
+    expect(results[0].status).toBe('ok');
   });
 
   it('⑥崩溃重放：同一被拒调用重放命中幂等，不重新过闸、不重复计入违规判定', async () => {
     const session = await seedSession('rs-req-6', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
-    const calls = [call('tu-1', 'search_books', { query: 'q1' }, 1)];
+    const calls = [call('tu-1', 'search_books', { query: 'q1' }, 1, { raw: true })];
 
     const first = await executeSearchTurn({ session, turnIndex: 1, calls }, deps);
     expect(first[0]).toMatchObject({ status: 'rejected', rejection: { code: 'assessment_required' } });
@@ -593,7 +639,7 @@ describe('executeSearchTurn · assessment 结构必填 + 防死锁一次性豁�
     // 放行到了执行阶段，不只是「没被拒绝」。
     expect(await registryStore.assessmentViolationOccurred('rs-req-6')).toBe(true);
     const nextCall = await executeSearchTurn(
-      { session, turnIndex: 2, calls: [call('tu-2', 'search_books', { query: 'q2' }, 1)] },
+      { session, turnIndex: 2, calls: [call('tu-2', 'search_books', { query: 'q2' }, 1, { raw: true })] },
       deps,
     );
     expect(nextCall[0].status).toBe('ok');
@@ -601,10 +647,150 @@ describe('executeSearchTurn · assessment 结构必填 + 防死锁一次性豁�
   });
 });
 
-describe('executeSearchTurn · evidence-gap 去重（P1-1，BEV-368 §8.7）', () => {
-  it('同 gap 同 tool 同范围第二次搜索被拒——即使改写了 query（Trace A SHIFT 场景）', async () => {
-    const session = await seedSession('rs-gap-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+// ── #10：同轮 assessment 一致性 + Turn 0 初始状态 ──────────────────────────
+
+describe('executeSearchTurn · 同轮 assessment 一致性（#10 assessment_mismatch）', () => {
+  it('同轮两条调用携带不同 assessment → 整批在执行任何检索前被拒，不消耗预算', async () => {
+    const session = await seedSession('rs-mismatch-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
+    const before = await registryStore.deriveBudgetState('rs-mismatch-1');
+    const results = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 0,
+        calls: [
+          call('tu-1', 'search_books', { query: 'q1', gapId: 'definition', assessment: assessmentFor('definition') }, 1),
+          call('tu-2', 'search_books', { query: 'q2', gapId: 'symptoms', assessment: assessmentFor('symptoms') }, 2),
+        ],
+      },
+      deps,
+    );
+    expect(results.map(r => r.rejection?.code)).toEqual(['assessment_mismatch', 'assessment_mismatch']);
+    expect(deps.searchBooksMock).not.toHaveBeenCalled();
+    const after = await registryStore.deriveBudgetState('rs-mismatch-1');
+    expect(after.spentSearchCalls).toBe(before.spentSearchCalls);
+  });
+
+  it('同一份 assessment 只是维度/别名顺序不同 → 视为一致，正常放行', async () => {
+    const session = await seedSession('rs-mismatch-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
+    const reversed = {
+      answerDimensions: [...(twoGapAssessment().answerDimensions as unknown[])].reverse(),
+      verdict: 'insufficient',
+    };
+    const results = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 0,
+        calls: [
+          call('tu-1', 'search_books', { query: 'q1', gapId: 'definition', assessment: twoGapAssessment() }, 1),
+          call('tu-2', 'search_books', { query: 'q2', gapId: 'symptoms', assessment: reversed }, 2),
+        ],
+      },
+      deps,
+    );
+    expect(results.map(r => r.status)).toEqual(['ok', 'ok']);
+  });
+});
+
+describe('executeSearchTurn · Turn 0 初始 assessment（#10 invalid_initial_assessment）', () => {
+  function initialAssessment(overrides: {
+    status?: 'supported' | 'missing';
+    supportingAliases?: string[];
+    verdict?: 'sufficient_complete' | 'sufficient_partial' | 'insufficient';
+  } = {}) {
+    return {
+      answerDimensions: [
+        { id: 'definition', label: '核心定义', necessity: 'required', status: 'missing', supportingAliases: [] },
+        {
+          id: 'symptoms',
+          label: '典型表现',
+          necessity: 'required',
+          status: overrides.status ?? 'missing',
+          supportingAliases: overrides.supportingAliases ?? [],
+        },
+      ],
+      verdict: overrides.verdict ?? 'insufficient',
+    };
+  }
+
+  async function runTurnZero(sessionId: string, assessment: Record<string, unknown>) {
+    const session = await seedSession(sessionId, { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1', gapId: 'definition', assessment }, 1)] },
+      deps,
+    );
+    return { results, deps };
+  }
+
+  it('全 missing + aliases 为空 + insufficient → 放行', async () => {
+    const { results } = await runTurnZero('rs-init-ok', initialAssessment());
+    expect(results[0].status).toBe('ok');
+  });
+
+  it('出现 status=supported 的维度 → invalid_initial_assessment，不执行检索', async () => {
+    const { results, deps } = await runTurnZero('rs-init-1', initialAssessment({ status: 'supported' }));
+    expect(results[0]).toMatchObject({ status: 'rejected', rejection: { code: 'invalid_initial_assessment' } });
+    expect(deps.searchBooksMock).not.toHaveBeenCalled();
+  });
+
+  it('supportingAliases 非空 → invalid_initial_assessment', async () => {
+    const { results } = await runTurnZero('rs-init-2', initialAssessment({ supportingAliases: ['src_1'] }));
+    expect(results[0]).toMatchObject({ status: 'rejected', rejection: { code: 'invalid_initial_assessment' } });
+  });
+
+  it('verdict 不是 insufficient → invalid_initial_assessment', async () => {
+    const { results } = await runTurnZero('rs-init-3', initialAssessment({ verdict: 'sufficient_partial' }));
+    expect(results[0]).toMatchObject({ status: 'rejected', rejection: { code: 'invalid_initial_assessment' } });
+  });
+
+  it('gapId 未指向 required+missing 维度 → gap_not_open（既有语义闸）', async () => {
+    const session = await seedSession('rs-init-4', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+    const results = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 0,
+        calls: [call('tu-1', 'search_books', { query: 'q1', gapId: 'nonexistent', assessment: initialAssessment() }, 1)],
+      },
+      deps,
+    );
+    expect(results[0]).toMatchObject({ status: 'rejected', rejection: { code: 'gap_not_open' } });
+  });
+
+  it('Turn 0 全部被拒不死锁：Turn 1 重新带齐合法 assessment 即可正常检索', async () => {
+    const session = await seedSession('rs-init-5', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
+    const turn0 = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 0,
+        calls: [call('tu-1', 'search_books', {
+          query: 'q1', gapId: 'definition', assessment: initialAssessment({ verdict: 'sufficient_partial' }),
+        }, 1)],
+      },
+      deps,
+    );
+    expect(turn0[0]).toMatchObject({ status: 'rejected', rejection: { code: 'invalid_initial_assessment' } });
+
+    const turn1 = await executeSearchTurn(
+      { session, turnIndex: 1, calls: [call('tu-2', 'search_books', { query: 'q2', gapId: 'definition' }, 1)] },
+      deps,
+    );
+    expect(turn1[0].status).toBe('ok');
+    expect(turn1[0].candidates).toHaveLength(1);
+    // 被拒的 Turn 0 不占预算，也不触发 assessment_required 的一次性豁免
+    expect(await registryStore.assessmentViolationOccurred('rs-init-5')).toBe(false);
+  });
+});
+
+describe('executeSearchTurn · evidence-gap 去重（P1-1，BEV-368 §8.7；#10 改为轮级）', () => {
+  it('同 gap 第 2 个研究轮允许改写 query 补证，第 3 个研究轮才 duplicate_evidence_gap', async () => {
+    const session = await seedSession('rs-gap-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')], q3: [bookHit('c3')] },
+    });
     const first = await executeSearchTurn(
       { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1', gapId: 'definition' }, 1)] },
       deps,
@@ -615,8 +801,93 @@ describe('executeSearchTurn · evidence-gap 去重（P1-1，BEV-368 §8.7）', (
       { session, turnIndex: 1, calls: [call('tu-2', 'search_books', { query: 'q2', gapId: 'definition' }, 1)] },
       deps,
     );
-    expect(second[0]).toMatchObject({ status: 'rejected', rejection: { code: 'duplicate_evidence_gap' } });
-    expect(deps.searchBooksMock).toHaveBeenCalledTimes(1);
+    expect(second[0].status).toBe('ok');
+
+    const third = await executeSearchTurn(
+      { session, turnIndex: 2, calls: [call('tu-3', 'search_books', { query: 'q3', gapId: 'definition' }, 1)] },
+      deps,
+    );
+    expect(third[0]).toMatchObject({ status: 'rejected', rejection: { code: 'duplicate_evidence_gap' } });
+    expect(deps.searchBooksMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('同轮同 gap 多条不同 query 全部放行，且只占用一个研究轮配额', async () => {
+    const session = await seedSession('rs-gap-1b', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { qa: [bookHit('c1')], qb: [bookHit('c2')], qc: [bookHit('c3')], qd: [bookHit('c4')] },
+    });
+    const turn0 = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 0,
+        calls: [
+          call('tu-1', 'search_books', { query: 'qa', gapId: 'definition' }, 1),
+          call('tu-2', 'search_books', { query: 'qb', gapId: 'definition' }, 2),
+          call('tu-3', 'search_books', { query: 'qc', gapId: 'definition' }, 3),
+        ],
+      },
+      deps,
+    );
+    expect(turn0.map(r => r.status)).toEqual(['ok', 'ok', 'ok']);
+
+    // 同轮三条只算一轮 → 下一轮仍可就同一 gap 补证（第 3 轮才会被拒）
+    const turn1 = await executeSearchTurn(
+      { session, turnIndex: 1, calls: [call('tu-4', 'search_books', { query: 'qd', gapId: 'definition' }, 1)] },
+      deps,
+    );
+    expect(turn1[0].status).toBe('ok');
+  });
+
+  it('同轮同 gap 完全相同的 query：第二条仍被 attempt 指纹拒（duplicate_query）', async () => {
+    const session = await seedSession('rs-gap-1c', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { qa: [bookHit('c1')] } });
+    const results = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 0,
+        calls: [
+          call('tu-1', 'search_books', { query: 'qa', gapId: 'definition' }, 1),
+          call('tu-2', 'search_books', { query: 'qa', gapId: 'definition' }, 2),
+        ],
+      },
+      deps,
+    );
+    expect(results[0].status).toBe('ok');
+    expect(results[1]).toMatchObject({ status: 'rejected', rejection: { code: 'duplicate_query' } });
+  });
+
+  it('同轮跨工具：书内与联网各自独立计数（search_web 的范围恒为空）', async () => {
+    const session = await seedSession('rs-gap-1d', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { qa: [bookHit('c1')], qc: [bookHit('c3')] },
+      webResultsByQuery: { qb: [webHit('http://a.com')], qd: [webHit('http://b.com')] },
+    });
+    const turn0 = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 0,
+        calls: [
+          call('tu-1', 'search_books', { query: 'qa', gapId: 'definition' }, 1),
+          call('tu-2', 'search_web', { query: 'qb', gapId: 'definition' }, 2),
+        ],
+      },
+      deps,
+    );
+    expect(turn0.map(r => r.status)).toEqual(['ok', 'ok']);
+
+    // 两个工具各自占用 1 轮，互不挤占——第 2 轮两边都还能再来一次
+    const turn1 = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 1,
+        calls: [
+          call('tu-3', 'search_books', { query: 'qc', gapId: 'definition' }, 1),
+          call('tu-4', 'search_web', { query: 'qd', gapId: 'definition' }, 2),
+        ],
+      },
+      deps,
+    );
+    expect(turn1.map(r => r.status)).toEqual(['ok', 'ok']);
   });
 
   it('同 gap 换 targetRefs → 放行（范围变化属实质变化）', async () => {
@@ -682,21 +953,29 @@ describe('executeSearchTurn · evidence-gap 去重（P1-1，BEV-368 §8.7）', (
     expect(second[0].status).toBe('ok');
   });
 
-  it('不带 gapId 的调用不受这道闸影响：同 query 换措辞两次都放行（不撞 duplicate_evidence_gap）', async () => {
+  it('不同 gap 各自独立占用轮次：同轮两个 gap 都放行，互不挤占', async () => {
     const session = await seedSession('rs-gap-4', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
-    const first = await executeSearchTurn(
-      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+    const results = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 0,
+        calls: [
+          call('tu-1', 'search_books', {
+            query: 'q1',
+            gapId: 'definition',
+            assessment: twoGapAssessment(),
+          }, 1),
+          call('tu-2', 'search_books', {
+            query: 'q2',
+            gapId: 'symptoms',
+            assessment: twoGapAssessment(),
+          }, 2),
+        ],
+      },
       deps,
     );
-    expect(first[0].status).toBe('ok');
-    // #16：本测试专测 P1-1 判重逻辑对「不带 gapId」调用的豁免，与 turn>=1 起 assessment/gapId
-    // 结构必填是两件事——第二次调用仍留在 turn 0（gate 层面天然豁免），不引入无关的 assessment。
-    const second = await executeSearchTurn(
-      { session, turnIndex: 0, calls: [call('tu-2', 'search_books', { query: 'q2' }, 1)] },
-      deps,
-    );
-    expect(second[0].status).toBe('ok');
+    expect(results.map(r => r.status)).toEqual(['ok', 'ok']);
   });
 
   it('同轮重放不自撞：命中幂等直接重放，不误判 duplicate_evidence_gap', async () => {
@@ -715,24 +994,72 @@ describe('executeSearchTurn · evidence-gap 去重（P1-1，BEV-368 §8.7）', (
     expect(deps.searchBooksMock).toHaveBeenCalledTimes(1);
   });
 
-  it('崩溃恢复后已消耗 gap 集合正确重建：新一轮独立调用仍能看到此前已消耗的 gap', async () => {
+  it('崩溃恢复后 gap 轮次从库重建：按 turn_index 聚合，同轮多条只算一轮', async () => {
     const session = await seedSession('rs-gap-6', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
-    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')], q3: [bookHit('c3')], q4: [bookHit('c4')] },
+    });
     await executeSearchTurn(
-      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1', gapId: 'definition' }, 1)] },
+      {
+        session,
+        turnIndex: 0,
+        calls: [
+          call('tu-1', 'search_books', { query: 'q1', gapId: 'definition' }, 1),
+          call('tu-2', 'search_books', { query: 'q2', gapId: 'definition' }, 2),
+        ],
+      },
       deps,
     );
 
     // consumedGapFingerprints 每次都现查库、不依赖任何跨调用的内存状态——单独重建一份
     // 依赖对象（不复用 deps 里可能残留的任何本地引用）验证持久化真的落库、可从库重建。
+    // 同轮两条调用聚合成同一个 turn_index，只占一轮。
     const rebuiltMap = await registryStore.consumedGapFingerprints('rs-gap-6');
     expect(rebuiltMap.size).toBe(1);
+    expect([...rebuiltMap.values()][0]).toEqual(new Set([0]));
 
+    // 第 2 轮仍可补证（两轮上限内）
     const second = await executeSearchTurn(
+      { session, turnIndex: 1, calls: [call('tu-3', 'search_books', { query: 'q3', gapId: 'definition' }, 1)] },
+      deps,
+    );
+    expect(second[0].status).toBe('ok');
+    // 第 3 轮拒绝——与未中断执行的判定完全一致
+    const third = await executeSearchTurn(
+      { session, turnIndex: 2, calls: [call('tu-4', 'search_books', { query: 'q4', gapId: 'definition' }, 1)] },
+      deps,
+    );
+    expect(third[0]).toMatchObject({ status: 'rejected', rejection: { code: 'duplicate_evidence_gap' } });
+  });
+
+  it('崩溃重放不误算轮次：本轮已落库的兄弟调用不会把当前轮算成「此前占用过」', async () => {
+    const session = await seedSession('rs-gap-7', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')], q3: [bookHit('c3')] },
+    });
+    // turn 0 已占一轮
+    await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1', gapId: 'definition' }, 1)] },
+      deps,
+    );
+    // turn 1 的第一条落库后「崩溃」；重放时补跑同批的第二条：turn 1 已在库里，但那是当前轮，
+    // 不该被算成第二次占用——未中断执行时这两条本就共用同一轮配额。
+    await executeSearchTurn(
       { session, turnIndex: 1, calls: [call('tu-2', 'search_books', { query: 'q2', gapId: 'definition' }, 1)] },
       deps,
     );
-    expect(second[0]).toMatchObject({ status: 'rejected', rejection: { code: 'duplicate_evidence_gap' } });
+    const replayed = await executeSearchTurn(
+      {
+        session,
+        turnIndex: 1,
+        calls: [
+          call('tu-2', 'search_books', { query: 'q2', gapId: 'definition' }, 1),
+          call('tu-3', 'search_books', { query: 'q3', gapId: 'definition' }, 2),
+        ],
+      },
+      deps,
+    );
+    expect(replayed.map(r => r.status)).toEqual(['ok', 'ok']);
   });
 
   it('coverage bootstrap 三连击互不自撞（无 gapId，各自不同 targetRefs）', async () => {
@@ -791,7 +1118,7 @@ describe('executeSearchTurn · 幂等恢复', () => {
     const stateAfterSecond = await registryStore.deriveBudgetState('rs-6');
     expect(stateAfterSecond.spentSearchCalls).toBe(stateAfterFirst.spentSearchCalls);
 
-    const actionId = actionIdFor('rs-6', 0, 'search_books', { query: 'q1' }, 1);
+    const actionId = actionIdFor('rs-6', 0, 'search_books', calls[0].input, 1);
     expect(await registryStore.candidatesByAction('rs-6', actionId)).toHaveLength(1);
   });
 
@@ -805,7 +1132,8 @@ describe('executeSearchTurn · 幂等恢复', () => {
     const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
 
     // B 本轮将要算出的 actionId，被 A 会话先占住（碰撞）
-    const collidedActionId = actionIdFor(sessionB.researchSessionId, 0, 'search_books', { query: 'q1' }, 1);
+    const collideCalls = [call('tu-1', 'search_books', { query: 'q1' }, 1)];
+    const collidedActionId = actionIdFor(sessionB.researchSessionId, 0, 'search_books', collideCalls[0].input, 1);
     await registryStore.insertAttempt({
       actionId: collidedActionId,
       researchSessionId: sessionA.researchSessionId,
@@ -831,7 +1159,7 @@ describe('executeSearchTurn · 幂等恢复', () => {
     expect(await registryStore.attemptById(sessionB.researchSessionId, collidedActionId)).toBeNull();
 
     await expect(executeSearchTurn(
-      { session: sessionB, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      { session: sessionB, turnIndex: 0, calls: collideCalls },
       deps,
     )).rejects.toBeInstanceOf(registryStore.ActionIdCollisionError);
 
@@ -881,7 +1209,7 @@ describe('executeSearchTurn · 候选复用与不可引用规则', () => {
     // 崩溃重放若按 candidatesByAction 重建就会整体丢候选（模型看不到 src_N）。
     const calls = [call('tu-2', 'search_books', { query: 'q2', gapId: 'd1', assessment: assessmentFor('d1') }, 1)];
     const first = await executeSearchTurn({ session, turnIndex: 1, calls }, deps);
-    const actionId = actionIdFor('rs-7b', 1, 'search_books', { query: 'q2' }, 1);
+    const actionId = actionIdFor('rs-7b', 1, 'search_books', calls[0].input, 1);
     expect(await registryStore.candidatesByAction('rs-7b', actionId)).toHaveLength(0);
 
     const replayed = await executeSearchTurn({ session, turnIndex: 1, calls }, deps);
@@ -932,14 +1260,12 @@ describe('executeSearchTurn · 候选复用与不可引用规则', () => {
   it('web 摘要候选 origin=search（BEV-378：注册时的检索摘要来历标记）', async () => {
     const session = await seedSession('rs-8b', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const deps = makeDeps({ webResultsByQuery: { q1: [webHit('http://a.com')] } });
-    const results = await executeSearchTurn(
-      { session, turnIndex: 0, calls: [call('tu-1', 'search_web', { query: 'q1' }, 1)] },
-      deps,
-    );
+    const originCalls = [call('tu-1', 'search_web', { query: 'q1' }, 1)];
+    const results = await executeSearchTurn({ session, turnIndex: 0, calls: originCalls }, deps);
     expect(results[0].candidates[0].citable).toBe(true);
     expect(results[0].candidates[0].origin).toBe('search');
 
-    const actionId = actionIdFor('rs-8b', 0, 'search_web', { query: 'q1' }, 1);
+    const actionId = actionIdFor('rs-8b', 0, 'search_web', originCalls[0].input, 1);
     const stored = await registryStore.candidatesByAction('rs-8b', actionId);
     expect(stored[0].origin).toBe('search');
   });
@@ -1005,8 +1331,9 @@ describe('executeSearchTurn · read_page 分派（BEV-373）', () => {
     const alias = seedTurn[0].candidates[0].alias;
 
     const calls: ExecuteTurnCall[] = [
-      call('tu-1', 'search_books', { query: 'q1', gapId: 'd1', assessment: assessmentFor('d1') }, 1),
-      call('tu-2', 'search_books', { query: 'q2', gapId: 'd2', assessment: assessmentFor('d2') }, 2),
+      // #10：同轮并发的检索调用必须共用同一份 assessment，两个 gapId 各指向其中一个维度
+      call('tu-1', 'search_books', { query: 'q1', gapId: 'definition', assessment: twoGapAssessment() }, 1),
+      call('tu-2', 'search_books', { query: 'q2', gapId: 'symptoms', assessment: twoGapAssessment() }, 2),
       readPageCall('tu-3', alias, 3),
       readPageCall('tu-4', alias, 4),
     ];
@@ -1026,17 +1353,14 @@ describe('executeSearchTurn · 取消', () => {
     const controller = new AbortController();
     controller.abort();
 
+    const abortCalls = [call('tu-1', 'search_books', { query: 'q1' }, 1)];
     const results = await executeSearchTurn(
-      {
-        session, turnIndex: 0,
-        calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)],
-        signal: controller.signal,
-      },
+      { session, turnIndex: 0, calls: abortCalls, signal: controller.signal },
       deps,
     );
 
     expect(results[0]).toMatchObject({ status: 'failed', rejection: { code: 'timeout' } });
-    const actionId = actionIdFor('rs-9', 0, 'search_books', { query: 'q1' }, 1);
+    const actionId = actionIdFor('rs-9', 0, 'search_books', abortCalls[0].input, 1);
     const attempt = await registryStore.attemptById('rs-9', actionId);
     expect(attempt?.status).toBe('failed');
   });

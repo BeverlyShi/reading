@@ -205,6 +205,22 @@ async function createSession(): Promise<void> {
   });
 }
 
+/**
+ * #10：Turn 0 起 search_books/search_web 结构必填 assessment/gapId——崩溃矩阵的夹具直接手写
+ * transcript 与 attempt，这里统一补上最小合法初始自评，保持与真实 Probe 输出同形。
+ */
+const SEED_GAP_ID = 'd1';
+const SEED_ASSESSMENT = {
+  answerDimensions: [
+    { id: SEED_GAP_ID, label: '回答所需的核心证据', necessity: 'required', status: 'missing', supportingAliases: [] },
+  ],
+  verdict: 'insufficient',
+};
+
+function searchInput(query: string): Record<string, unknown> {
+  return { query, gapId: SEED_GAP_ID, assessment: SEED_ASSESSMENT };
+}
+
 describe('崩溃矩阵 1 · begin_research 后、首个工具执行前', () => {
   it('恢复后只补执行未落地的检索，不重复调用模型/不重复扣预算', async () => {
     const { deps, callCount } = await setupLoop({
@@ -221,7 +237,7 @@ describe('崩溃矩阵 1 · begin_research 后、首个工具执行前', () => {
     // 「landTurn 处理完 begin_research、还没跑到检索的 executeSearchTurn」这一刻死掉。
     const calls = [
       { toolUseId: 'seed-begin', tool: 'begin_research', input: {} },
-      { toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } },
+      { toolUseId: 'seed-1', tool: 'search_books', input: searchInput('q1') },
     ];
     await landTurn({ ctx, session, turnIndex: 0, fullToolCalls: calls, workToolUseIds: new Set(['seed-begin']) });
 
@@ -237,7 +253,7 @@ describe('崩溃矩阵 1 · begin_research 后、首个工具执行前', () => {
     expect(budget.spentSearchCalls).toBe(1); // 检索只真正执行了一次，没有重复扣预算
     const candidates = await registryStore.candidatesByAction(
       SESSION_ID,
-      actionIdFor(SESSION_ID, 0, 'search_books', { query: 'q1' }, 2),
+      actionIdFor(SESSION_ID, 0, 'search_books', searchInput('q1'), 2),
     );
     expect(candidates).toHaveLength(1);
   });
@@ -252,8 +268,8 @@ describe('崩溃矩阵 2 · 工具执行中（一个 settled 一个未 settle）
     await createSession();
 
     const turnIndex = 0;
-    const callA = { toolUseId: 'c-a', tool: 'search_books', input: { query: 'qa' } };
-    const callB = { toolUseId: 'c-b', tool: 'search_books', input: { query: 'qb' } };
+    const callA = { toolUseId: 'c-a', tool: 'search_books', input: searchInput('qa') };
+    const callB = { toolUseId: 'c-b', tool: 'search_books', input: searchInput('qb') };
     await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
       kind: 'assistant', turnIndex, ordinal: 0, toolCalls: [callA, callB],
     });
@@ -303,7 +319,7 @@ describe('崩溃矩阵 2 变体 · attempt 已 settle、tool_result 未落库（
     await createSession();
 
     const turnIndex = 0;
-    const callDup = { toolUseId: 'c-dup', tool: 'search_books', input: { query: 'qdup' } };
+    const callDup = { toolUseId: 'c-dup', tool: 'search_books', input: searchInput('qdup') };
     await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
       kind: 'assistant', turnIndex, ordinal: 0, toolCalls: [callDup],
     });
@@ -354,7 +370,7 @@ describe('崩溃矩阵 3 · 整轮 settled、下一轮模型调用前', () => {
     });
     await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
       kind: 'assistant', turnIndex: 1, ordinal: 0,
-      toolCalls: [{ toolUseId: 'tu-2', tool: 'search_books', input: { query: 'q2' } }],
+      toolCalls: [{ toolUseId: 'tu-2', tool: 'search_books', input: searchInput('q2') }],
     });
     await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
       kind: 'tool_result', turnIndex: 1, ordinal: 1, toolUseId: 'tu-2', content: 'status: empty',

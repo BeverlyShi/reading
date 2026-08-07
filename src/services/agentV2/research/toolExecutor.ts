@@ -45,7 +45,7 @@ import {
   summarizeAssessment,
 } from '../protocol';
 import { actionIdFor, fnv1a } from './actionId';
-import { parseEvidenceAssessment } from './evidenceAssessment';
+import { assessmentSignature, parseEvidenceAssessment } from './evidenceAssessment';
 import {
   ACTION_TIMEOUT_MS,
   MAX_BATCH_CONCURRENCY,
@@ -140,12 +140,12 @@ export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
   ) => Promise<SearchCandidateRecord[]>;
   seenEffectiveFingerprints: (researchSessionId: string) => Promise<Set<string>>;
   /**
-   * P1-1（BEV-368 §8.7）：本会话已有效消耗（非 rejected/failed）过的 evidence-gap 组合
-   * 指纹 → 命中次数，供 research/tools/toolGate.ts 第 7 道闸判定与拒绝文案的「已尝试 N
-   * 次」。可选——未接线时按空 Map 处理，等价于「本会话尚无 gap 被消耗过」，只影响携带了
-   * 非空 gapId 的调用，不影响向后兼容路径。
+   * P1-1（BEV-368 §8.7）→ #10 改为轮级：本会话已有效消耗（非 rejected/failed）过的
+   * evidence-gap 组合指纹 → 占用过它的 turn_index 集合，供 research/tools/toolGate.ts
+   * 第 7 道闸判定（本文件先剔除当前轮再换算成轮数）。可选——未接线时按空 Map 处理，等价于
+   * 「本会话尚无 gap 被消耗过」，只影响携带了非空 gapId 的调用，不影响向后兼容路径。
    */
-  consumedGapFingerprints?: (researchSessionId: string) => Promise<Map<string, number>>;
+  consumedGapFingerprints?: (researchSessionId: string) => Promise<Map<string, Set<number>>>;
   deriveBudgetState: (researchSessionId: string) => Promise<ResearchBudgetState>;
   completedSourceRefs?: (researchSessionId: string) => Promise<Set<string>>;
   /**
@@ -837,6 +837,21 @@ function deliveryTraceInfoFor(
   };
 }
 
+/**
+ * #10：同一批检索调用是否对同一份证据状态「各说各话」。只比较能解析出 assessment 的调用
+ * （缺 assessment 由闸门的 assessment_required 单独负责），比较用规范化签名——维度/别名顺序
+ * 不同不算冲突，见 research/evidenceAssessment.ts assessmentSignature。
+ */
+function hasAssessmentMismatch(calls: ExecuteTurnCall[]): boolean {
+  const signatures = new Set<string>();
+  for (const call of calls) {
+    if (call.tool !== 'search_books' && call.tool !== 'search_web') continue;
+    const assessment = parseEvidenceAssessment(call.input.assessment);
+    if (assessment) signatures.add(assessmentSignature(assessment));
+  }
+  return signatures.size > 1;
+}
+
 // ── 主入口 ───────────────────────────────────────────────────────────────
 
 export async function executeSearchTurn(
@@ -855,9 +870,16 @@ export async function executeSearchTurn(
   const searchableIds = searchableBookIds(resources);
   const webAvailable = await deps.webAvailable();
   const seenFingerprintsLocal = new Set(await deps.registry.seenEffectiveFingerprints(researchSessionId));
-  // P1-1：与 seenFingerprintsLocal 同一模式——批内本地拷贝，闸门放行后立即累加，保证同批
-  // 内多个调用命中同一 gap 组合时后到者也能被拦下（不依赖两次落库之间的时间差）。
-  const consumedGapFingerprintsLocal = new Map(await deps.registry.consumedGapFingerprints?.(researchSessionId) ?? new Map());
+  // P1-1 → #10：gap 判重单位是「不同研究轮」，不是调用数——本轮多条不同 query 共用一次配额，
+  // 所以这里把持久化的 turn_index 集合剔除当前轮后换算成轮数，批内**不再逐条递增**（递增会
+  // 让同批的第二条 query 被自己刚登记的一次拦下）。剔除当前轮也是恢复一致性的关键：崩溃重放
+  // 时本轮兄弟调用的 attempt 行已经落库，不剔除就会把同一轮误算成「此前已占用过一轮」。
+  const gapTurnsByFingerprint = await deps.registry.consumedGapFingerprints?.(researchSessionId) ?? new Map<string, Set<number>>();
+  const priorGapTurnCounts = new Map<string, number>();
+  for (const [fingerprint, turns] of gapTurnsByFingerprint) {
+    const priorTurns = [...turns].filter(turn => turn !== turnIndex).length;
+    if (priorTurns > 0) priorGapTurnCounts.set(fingerprint, priorTurns);
+  }
   const exhaustedSourceRefs = await deps.registry.completedSourceRefs?.(researchSessionId) ?? new Set<string>();
   // BEV-386 层 2：会话级事实，与本轮具体调用无关，算一次供本轮全部结果共享——同源判定见
   // tools/toolGate.ts allSourcesExhausted 头注释。
@@ -889,6 +911,10 @@ export async function executeSearchTurn(
   const toExecuteReadPage: ReadPageEntry[] = [];
   // BEV-380：本轮共享的短书全文去重 + 候选认领协调状态，见 TurnExecutionState 头注释。
   const turnState = createTurnExecutionState();
+  // #10：同轮并发调用必须携带完全相同的 assessment——批级事实，逐调用的纯函数闸门看不到它，
+  // 所以放在这里、在执行任何检索之前算一次：不一致则整批检索调用以 assessment_mismatch 拒绝
+  // （read_page 不携带 assessment，不受影响）。
+  const assessmentMismatch = hasAssessmentMismatch(calls);
 
   // ── 阶段 1：串行门禁 + claim ──
   //
@@ -999,20 +1025,58 @@ export async function executeSearchTurn(
       continue;
     }
 
+    // #10：整批 assessment 不一致——在执行任何检索前拒掉本批全部检索调用，不进闸门、不占预算。
+    if (assessmentMismatch) {
+      const rawIds = idsFromRawTargetRefs(call.input);
+      await deps.registry.insertAttempt({
+        actionId,
+        researchSessionId,
+        turnIndex,
+        tool: call.tool,
+        query,
+        queryFingerprint: attemptFingerprint(call.tool, query, rawIds),
+        targetRefs: rawIds.map(bookRef),
+        status: 'rejected',
+        errorCode: 'assessment_mismatch',
+      });
+      results[i] = {
+        toolUseId: call.toolUseId,
+        status: 'rejected',
+        rejection: { code: 'assessment_mismatch', message: GENERIC_REJECTION_MESSAGES.assessment_mismatch },
+        candidates: [],
+        budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
+      };
+      traceV2ToolGate(researchSessionId, turnIndex, {
+        tool: call.tool,
+        query,
+        verdict: 'assessment_mismatch',
+        budgetConsumed: false,
+        remainingBudget: results[i].budgetRemaining,
+        actionId,
+        ...traceIntentFields(call.input),
+      });
+      continue;
+    }
+
+    // #16 → #10：coverage 的结构 bootstrap 由代码构造（空 query、无 gapId），不受 assessment
+    // 必填约束；其余全部轮次（含 Turn 0 由 Probe 发起的种子检索）都要带齐 assessment/gapId。
+    const coverageBootstrapTurn = turnIndex === 0 && (session.contract.evidenceGoal ?? 'relevance') === 'coverage';
     const ctx: GateContext = {
       contract: session.contract,
       resources,
       searchableIds,
       webAvailable,
       seenFingerprints: seenFingerprintsLocal,
-      consumedGapFingerprints: consumedGapFingerprintsLocal,
+      consumedGapFingerprints: priorGapTurnCounts,
       budgetRemaining: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
       exhaustedSourceRefs,
       knownAliasOrdinals: knownAliasOrdinalsLocal,
       ...(call.argumentError ? { argumentError: call.argumentError } : {}),
-      allowEmptyCoverageQuery: turnIndex === 0 && session.contract.evidenceGoal === 'coverage',
-      // #16：turn 0（种子检索/coverage bootstrap）豁免，从研究环第 1 轮起结构必填。
-      requireAssessment: turnIndex >= 1,
+      allowEmptyCoverageQuery: coverageBootstrapTurn,
+      requireAssessment: !coverageBootstrapTurn,
+      // #10：Turn 0 的 assessment 必须是全 missing 的初始清单（coverage bootstrap 不带
+      // assessment，这个标记对它无效）。
+      initialAssessmentTurn: turnIndex === 0,
       priorAssessmentViolation: assessmentViolatedLocal,
     };
     const verdict = gateSearchCall(call.tool, call.input, ctx);
@@ -1060,14 +1124,9 @@ export async function executeSearchTurn(
     }
 
     seenFingerprintsLocal.add(verdict.fingerprint);
-    // P1-1：本次调用若携带非空 gapId，登记进本批已消耗集合——同批内后到的同 gap 组合调用
-    // 即可被拦下，不依赖两次落库之间的时间差（同 seenFingerprintsLocal.add 的取舍）。
-    if (verdict.gapFingerprint) {
-      consumedGapFingerprintsLocal.set(
-        verdict.gapFingerprint,
-        (consumedGapFingerprintsLocal.get(verdict.gapFingerprint) ?? 0) + 1,
-      );
-    }
+    // #10：这里刻意**不**累加 gap 轮次——同一轮的多条不同 query 共用一次配额，本轮的占用由
+    // attempt 行的 (turn_index, gap_fingerprint) 如实记录，下一轮重新聚合时自然只算一轮。
+    // 完全相同的 query 仍由上面的 seenFingerprintsLocal 拦下，放宽的只是同 gap 的多角度取证。
     // P0-4b（BEV-368 §8.5「批次预算」）：coverage 会话 turn 0 的结构 bootstrap 不占模型自主
     // 补搜的预算——与 persistence/registryAttemptStore.ts deriveBudgetState 的 spentSearchCalls
     // 排除口径同一判据（tool==='search_books' && turnIndex===0 && evidenceGoal==='coverage'）。

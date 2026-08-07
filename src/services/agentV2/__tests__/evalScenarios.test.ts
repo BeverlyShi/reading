@@ -242,6 +242,28 @@ async function setupLoop(opts: LoopSetupOptions) {
 
 type InvestigateDecision = Extract<ProbeDecision, { kind: 'investigate' }>;
 
+/**
+ * #10：Probe 的 Turn 0 种子检索必须携带合法的初始 Evidence Assessment（全 missing /
+ * aliases 为空 / verdict=insufficient），同轮多条还必须共用同一份——夹具在这里统一补齐，
+ * 与真实 Probe 的输出形状一致，各用例仍只关心自己那点断言。
+ */
+const SEED_GAP_ID = 'd1';
+const SEED_ASSESSMENT = {
+  answerDimensions: [
+    { id: SEED_GAP_ID, label: '回答所需的核心证据', necessity: 'required', status: 'missing', supportingAliases: [] },
+  ],
+  verdict: 'insufficient',
+};
+
+function withSeedAssessment(
+  calls: Array<{ toolUseId: string; tool: 'search_books' | 'search_web'; input: Record<string, unknown> }>,
+): Array<{ toolUseId: string; tool: 'search_books' | 'search_web'; input: Record<string, unknown> }> {
+  return calls.map(c => ({
+    ...c,
+    input: { gapId: SEED_GAP_ID, assessment: SEED_ASSESSMENT, ...c.input },
+  }));
+}
+
 function investigateDecision(opts: {
   resolvedQuestion?: string;
   sourceConstraint?: SourceConstraint;
@@ -256,7 +278,7 @@ function investigateDecision(opts: {
       status: 'resolved', confidence: 'high', targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
     },
     sourceConstraint: opts.sourceConstraint ?? { mode: 'none' },
-    ...(opts.initialSearchCalls ? { initialSearchCalls: opts.initialSearchCalls } : {}),
+    ...(opts.initialSearchCalls ? { initialSearchCalls: withSeedAssessment(opts.initialSearchCalls) } : {}),
   };
 }
 

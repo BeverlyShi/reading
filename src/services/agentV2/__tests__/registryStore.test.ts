@@ -199,6 +199,28 @@ describe('registryStore · 检索认领（预算 claim）', () => {
     expect(state.spentSearchCalls).toBe(0);
   });
 
+  it('#10：consumedGapFingerprints 按 turn_index 聚合——同轮多条只算一轮', async () => {
+    await seedSession();
+    // 同一 gap 指纹：turn 0 两条 + turn 2 一条 → 两个不同研究轮
+    await registryStore.insertAttempt(attempt('act-1', { turnIndex: 0, gapFingerprint: 'gap-a' }));
+    await registryStore.insertAttempt(attempt('act-2', { turnIndex: 0, gapFingerprint: 'gap-a', queryFingerprint: 'q2' }));
+    await registryStore.insertAttempt(attempt('act-3', { turnIndex: 2, gapFingerprint: 'gap-a', queryFingerprint: 'q3' }));
+    await registryStore.insertAttempt(attempt('act-4', { turnIndex: 1, gapFingerprint: 'gap-b', queryFingerprint: 'q4' }));
+
+    const turns = await registryStore.consumedGapFingerprints('rs-1');
+    expect(turns.get('gap-a')).toEqual(new Set([0, 2]));
+    expect(turns.get('gap-b')).toEqual(new Set([1]));
+  });
+
+  it('#10：rejected/failed 的尝试不占用 gap 轮次；无 gapFingerprint 的调用完全不进统计', async () => {
+    await seedSession();
+    await registryStore.insertAttempt(attempt('act-1', { turnIndex: 0, gapFingerprint: 'gap-a', status: 'rejected' }));
+    await registryStore.insertAttempt(attempt('act-2', { turnIndex: 1, gapFingerprint: 'gap-a', queryFingerprint: 'q2', status: 'failed' }));
+    await registryStore.insertAttempt(attempt('act-3', { turnIndex: 2, queryFingerprint: 'q3' }));
+
+    expect(await registryStore.consumedGapFingerprints('rs-1')).toEqual(new Map());
+  });
+
   it('read_page 计入 spentPageReads，与 spentSearchCalls 分账', async () => {
     await seedSession();
     await registryStore.insertAttempt(attempt('act-1', { tool: 'search_web' }));

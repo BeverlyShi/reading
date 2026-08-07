@@ -28,6 +28,11 @@ export function attemptFingerprint(tool: string, query: string, targetIds: strin
  * research/tools/toolGate.ts 新增闸门与 docs/agent-v2-retrieval-trace-issues-20260806.md
  * §8.7「推荐方案」。只在调用携带非空 gapId 时才由调用方计算并使用——不带 gapId 的调用
  * （老会话/降级）完全不受这条判重影响，继续只走 attemptFingerprint。
+ *
+ * #10「Probe 入口契约」：指纹成分不变，变的是**计数单位**——从「调用数」改为「占用过该组合的
+ * 不同研究轮数」（persistence/registryAttemptStore.ts consumedGapFingerprints 按 turn_index
+ * 聚合）。同一轮多条不同 query 共用一次，跨轮最多占两轮，第三轮才 duplicate_evidence_gap；
+ * 完全相同的 query 仍由 attemptFingerprint 拦下。
  */
 export function gapFingerprint(gapId: string, tool: string, targetRefs: string[]): string {
   return `${gapId.trim()}|${tool}|${[...targetRefs].sort().join(',')}`;

@@ -1,11 +1,14 @@
 /**
  * protocol/researchAssessment.ts — Evidence Assessment 结构化自评协议（P0-3，BEV-368 §8.3）
  *
- * Probe 冻结契约不含内容型证据维度——真实证据维度只能在 Turn 0 材料返回后，由 Researcher
- * 基于「用户问题 + 真实材料」动态建立（见 docs/agent-v2-retrieval-trace-issues-20260806.md
- * §8.3「设计取舍」）。协议载体是静态工具参数，不新增独立 assess_evidence 工具、不逐轮动态
- * 改写 system prompt 或冻结契约摘要——本文件只定义随 search_books/search_web/submit_answer
- * 一起提交的 assessment 结构本身（见 research/toolDefinitions.ts 头注释「协议载体」）。
+ * 生命周期（#10「Probe 入口契约」起）：**Probe 建立维度，Researcher 更新状态**。Probe 在
+ * Turn 0 的种子检索里就要给出完整的初始检查表——尚未看到任何材料，因此全部维度 status=missing、
+ * supportingAliases 为空、verdict=insufficient（校验见 checkInitialAssessment）；Turn 0 材料
+ * 返回后，Researcher 沿用同一批维度 id，只把有证据的维度改成 supported 并登记 aliases，不重建
+ * 维度集合。冻结契约本身仍不含内容型证据维度（TaskContract 不变）。协议载体是静态工具参数，
+ * 不新增独立 assess_evidence 工具、不逐轮动态改写 system prompt 或冻结契约摘要——本文件只定义
+ * 随 search_books/search_web/submit_answer 一起提交的 assessment 结构本身
+ * （见 research/toolDefinitions.ts 头注释「协议载体」）。
  *
  * 首版裁剪：不做 §8.3 建议结构里的 provisionalClaims / unsupportedEssentialClaims——
  * answerDimensions + verdict 已经够机械校验用（gapId 合法性、全部 required 是否已
@@ -53,6 +56,36 @@ export function allRequiredSupported(assessment: EvidenceAssessment): boolean {
 
 export function dimensionById(assessment: EvidenceAssessment, id: string): AnswerDimension | undefined {
   return assessment.answerDimensions.find(d => d.id === id);
+}
+
+/** Turn 0 初始 assessment 的三种非法形态（见 checkInitialAssessment） */
+export type InitialAssessmentIssue =
+  | { kind: 'status_not_missing'; dimensionId: string }
+  | { kind: 'aliases_not_empty'; dimensionId: string }
+  | { kind: 'verdict_not_insufficient'; verdict: EvidenceAssessmentVerdict };
+
+/**
+ * #10：Turn 0 的初始 assessment 只描述「回答需要哪些证据」，不是充分性结论——此时一条材料都
+ * 还没返回，任何 supported / 非空 supportingAliases / 非 insufficient 的 verdict 都是把未知
+ * 状态伪装成已评估结果。合法即返回 null；违规返回第一处问题，由调用方（research/tools/
+ * toolGate.ts 第 10 道闸）转成拒绝码 invalid_initial_assessment。
+ *
+ * 「gapId 必须指向 required+missing 维度」不在这里判——那条对所有轮次一视同仁，仍由
+ * checkAssessmentForSearchCall 统一负责（gap_not_open）。
+ */
+export function checkInitialAssessment(assessment: EvidenceAssessment): InitialAssessmentIssue | null {
+  for (const dimension of assessment.answerDimensions) {
+    if (dimension.status !== 'missing') {
+      return { kind: 'status_not_missing', dimensionId: dimension.id };
+    }
+    if (dimension.supportingAliases.length > 0) {
+      return { kind: 'aliases_not_empty', dimensionId: dimension.id };
+    }
+  }
+  if (assessment.verdict !== 'insufficient') {
+    return { kind: 'verdict_not_insufficient', verdict: assessment.verdict };
+  }
+  return null;
 }
 
 export interface EvidenceAssessmentSummary {

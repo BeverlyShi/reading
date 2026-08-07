@@ -117,6 +117,18 @@ export function checkAssessmentForSearchCall(
   return { kind: 'ok' };
 }
 
+/**
+ * #10：同轮并发调用必须携带完全相同的 assessment——批级比较用的规范化签名。维度按 id 排序、
+ * 别名按字典序排序后再序列化：并发调用之间维度顺序或别名顺序不同不算「各说各话」，真正要挡的
+ * 是同一轮里对同一份证据状态给出互相矛盾的描述（research/toolExecutor.ts 的批级校验）。
+ */
+export function assessmentSignature(assessment: EvidenceAssessment): string {
+  const dimensions = [...assessment.answerDimensions]
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map(d => [d.id, d.label, d.necessity, d.status, [...d.supportingAliases].sort().join(',')].join('|'));
+  return JSON.stringify([dimensions, assessment.verdict]);
+}
+
 const ASSESSMENT_CARRYING_TOOLS = new Set(['search_books', 'search_web', 'submit_answer']);
 
 /**
