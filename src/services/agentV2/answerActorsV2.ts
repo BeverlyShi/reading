@@ -516,7 +516,6 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       }
       traceV2AnswerRepair(session.researchSessionId, { trigger, repairCount: input.repairCount, issueCount: issues.length });
 
-      const submissionOrigin = await submissionOriginOf(session);
       const citableCandidates = await registryStore.citableCandidatesForSession(session.researchSessionId);
       // BEV-378 P0：节选长度按候选条数摊分（条数不裁——少列一个别名，repair 就只能删掉引用它
       // 的论断）。长会话能攒到 40+ 条候选，固定 600 字符会把 repair 上下文顶爆。
@@ -552,7 +551,6 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
               contract: session.contract,
               issues,
               allowlist,
-              submissionOrigin,
             }, signal);
           } catch (error) {
             if (signal.aborted || !(error instanceof ProtocolValidationError)) throw error;

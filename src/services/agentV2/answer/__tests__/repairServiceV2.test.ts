@@ -35,7 +35,6 @@ function baseInput(overrides: Partial<RepairV2Input> = {}): RepairV2Input {
     allowlist: [
       { alias: 'src_1', sourceType: 'book', summary: '活着 · 第一章', excerpt: '原文节选……' } satisfies RepairAllowlistEntry,
     ],
-    submissionOrigin: 'researcher',
     ...overrides,
   };
 }
@@ -117,29 +116,20 @@ describe('createRepairServiceV2 — 逐字引文依据（BEV-378 P0）', () => {
   });
 });
 
-describe('createRepairServiceV2 — coverage 升级许可（P0-4b，BEV-368 §8.5）', () => {
-  it('submissionOrigin=researcher → payload 提示允许升级为 complete', async () => {
+describe('createRepairServiceV2 — coverage 升级许可（证据边界收口修复后不再按提交来源区分）', () => {
+  it('升级许可写在 system prompt 里，payload 不再携带按来源区分的政策文本', async () => {
     const complete = vi.fn().mockResolvedValue(
       chatResult('{"answerDraft":"修复后正文 [[cite:src_1]]。","coverage":"partial","limitations":["缺材料"]}'),
     );
     await createRepairServiceV2({ complete })
-      .repair(baseInput({ submissionOrigin: 'researcher' }), new AbortController().signal);
+      .repair(baseInput(), new AbortController().signal);
 
     const messages = complete.mock.calls[0][0] as Array<{ content: string | null }>;
+    const systemMessage = messages[0];
+    expect(systemMessage?.content).toContain('升级为 "complete"');
     const userMessage = messages.find(m => typeof m.content === 'string' && m.content.includes('<allowlist>'));
-    expect(userMessage?.content).toContain('可以把 coverage 从 "partial" 升级为 "complete"');
-  });
-
-  it('submissionOrigin=system_fallback → payload 明确不得升级', async () => {
-    const complete = vi.fn().mockResolvedValue(
-      chatResult('{"answerDraft":"修复后正文 [[cite:src_1]]。","coverage":"partial","limitations":["缺材料"]}'),
-    );
-    await createRepairServiceV2({ complete })
-      .repair(baseInput({ submissionOrigin: 'system_fallback' }), new AbortController().signal);
-
-    const messages = complete.mock.calls[0][0] as Array<{ content: string | null }>;
-    const userMessage = messages.find(m => typeof m.content === 'string' && m.content.includes('<allowlist>'));
-    expect(userMessage?.content).toContain('coverage 不得从 "partial" 升级为 "complete"');
+    expect(userMessage?.content).not.toContain('本次由系统代为提交');
+    expect(userMessage?.content).not.toContain('本次提交由研究员');
   });
 });
 
