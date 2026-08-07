@@ -2,7 +2,7 @@
  * 评测平台 → app 的指令通道（dev-only）。
  *
  * 平台服务端往 AppData/dev-logs/investment-coverage-evals/ 写 eval-command.json，
- * 本模块每 2s 轮询：读到新指令就执行（跑评测/停止/导出题目集/切分支后跑），
+ * 本模块每 2s 轮询：读到新指令就执行（跑评测/停止/导出题目集/Prompt 实验/切分支后跑），
  * 执行状态写回 eval-command-ack.json 供平台展示；同时持续写 app-heartbeat.json
  * （当前分支/sha/dirty/本地分支列表），平台以此显示"执行环境"并判断 app 是否在线。
  *
@@ -21,13 +21,16 @@ const HEARTBEAT_FILE = `${EVALS_DIR}/app-heartbeat.json`;
 
 interface EvalCommand {
   id: string;
-  action: 'start' | 'stop' | 'export-questions';
+  action: 'start' | 'stop' | 'export-questions' | 'prompt-config' | 'prompt-test';
   createdAt: string;
   params?: {
     questionIds?: string[];
     agent?: 'legacy' | 'v2';
     skipJudge?: boolean;
     targetBranch?: string | null;
+    context?: import('../agentV2/protocol').ProbeContext;
+    candidatePrompt?: string;
+    includeBaseline?: boolean;
   };
 }
 
@@ -94,6 +97,25 @@ async function writeAck(id: string, state: EvalCommandAck['state'], error?: stri
 
 /** 单个指令的执行体。busy 由外层 tick 管理。 */
 async function handleCommand(cmd: EvalCommand, ack: EvalCommandAck | null): Promise<void> {
+  if (cmd.action === 'prompt-config' || cmd.action === 'prompt-test') {
+    await writeAck(cmd.id, 'running');
+    try {
+      const { persistPromptLabResult, promptLabConfig, runPromptLabTest } = await import('./promptLab');
+      const result = cmd.action === 'prompt-config'
+        ? promptLabConfig(cmd.id, cmd.params?.context)
+        : await runPromptLabTest(cmd.id, cmd.createdAt, {
+            context: cmd.params?.context as import('../agentV2/protocol').ProbeContext,
+            candidatePrompt: cmd.params?.candidatePrompt ?? '',
+            includeBaseline: cmd.params?.includeBaseline !== false,
+          });
+      await persistPromptLabResult(result);
+      await writeAck(cmd.id, 'done');
+    } catch (error) {
+      await writeAck(cmd.id, 'error', error instanceof Error ? error.message : String(error));
+    }
+    return;
+  }
+
   if (cmd.action === 'export-questions') {
     const { exportQuestionOverrideTemplate } = await import('./investmentQuestionOverride');
     await exportQuestionOverrideTemplate();

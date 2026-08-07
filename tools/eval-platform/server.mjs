@@ -14,6 +14,8 @@
  *  - investment-coverage-evals/eval-command.json           平台→app 指令（start/stop/export-questions）
  *  - investment-coverage-evals/eval-command-ack.json        app→平台 指令回执
  *  - investment-coverage-evals/app-heartbeat.json           app 心跳（在线/当前分支/dirty/分支列表）
+ *  - prompt-evals/prompt-lab-result.json                    Prompt 实验台最新结果
+ *  - prompt-evals/prompt-eval-<id>.json                     Prompt 测试历史结果
  *  - chat-trace/chat-trace-*.ndjson                        trace 事件（runId/questionId 关联；
  *      BEV-368 起日常对话额外带 conversationId/taskId 关联，见 /api/conversations + reading-sby.db）
  *
@@ -43,6 +45,8 @@ const LOGS_DIR = process.env.EVAL_LOGS_DIR
   || join(homedir(), 'Library/Application Support/com.tauri-app.reading-sby/dev-logs');
 const EVALS_DIR = join(LOGS_DIR, 'investment-coverage-evals');
 const TRACE_DIR = join(LOGS_DIR, 'chat-trace');
+const PROMPT_EVALS_DIR = join(LOGS_DIR, 'prompt-evals');
+const PROMPT_LAB_RESULT_FILE = join(PROMPT_EVALS_DIR, 'prompt-lab-result.json');
 // BEV-368：主题库——每个主题一个文件 { name, topicName, questions[] }。切主题时把
 // questions 写进 question-set.override.json（格式不变），topicName 写进 active-topic.json。
 const THEMES_DIR = join(EVALS_DIR, 'themes');
@@ -356,6 +360,14 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
+function isAppOnline(heartbeat) {
+  return !!heartbeat?.at && Date.now() - new Date(heartbeat.at).getTime() < 8000;
+}
+
+function commandPending(command, ack) {
+  return !!command?.id && (!ack || ack.id !== command.id || !['done', 'error'].includes(ack.state));
+}
+
 async function listRuns() {
   const names = (await readdir(EVALS_DIR).catch(() => []))
     .filter(name => RUN_FILE_RE.test(name));
@@ -595,8 +607,62 @@ const server = createServer(async (req, res) => {
         readJsonFile(join(EVALS_DIR, 'eval-command-ack.json')),
         readJsonFile(join(EVALS_DIR, 'eval-command.json')),
       ]);
-      const online = !!heartbeat?.at && Date.now() - new Date(heartbeat.at).getTime() < 8000;
+      const online = isAppOnline(heartbeat);
       sendJson(res, 200, { online, heartbeat, ack, command });
+      return;
+    }
+    if (url.pathname === '/api/prompt-lab/command' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!['prompt-config', 'prompt-test'].includes(body.action)) {
+        sendJson(res, 400, { error: '非法 Prompt 实验 action' });
+        return;
+      }
+      const [heartbeat, ack, activeCommand] = await Promise.all([
+        readJsonFile(join(EVALS_DIR, 'app-heartbeat.json')),
+        readJsonFile(join(EVALS_DIR, 'eval-command-ack.json')),
+        readJsonFile(join(EVALS_DIR, 'eval-command.json')),
+      ]);
+      if (!isAppOnline(heartbeat)) {
+        sendJson(res, 409, { error: 'Reading App 未运行' });
+        return;
+      }
+      if (commandPending(activeCommand, ack)) {
+        sendJson(res, 409, { error: 'App 正在执行另一条评测指令' });
+        return;
+      }
+      if (body.action === 'prompt-test') {
+        if (!body.params?.context || typeof body.params.context !== 'object') {
+          sendJson(res, 400, { error: 'ProbeContext 必须是对象' });
+          return;
+        }
+        if (typeof body.params?.candidatePrompt !== 'string' || !body.params.candidatePrompt.trim()) {
+          sendJson(res, 400, { error: '候选 System Prompt 不能为空' });
+          return;
+        }
+      }
+      const command = {
+        id: randomUUID(),
+        action: body.action,
+        createdAt: new Date().toISOString(),
+        ...(body.params ? { params: body.params } : {}),
+      };
+      await mkdir(EVALS_DIR, { recursive: true });
+      await writeFile(join(EVALS_DIR, 'eval-command.json'), JSON.stringify(command, null, 2));
+      sendJson(res, 200, { id: command.id });
+      return;
+    }
+    if (url.pathname === '/api/prompt-lab/result') {
+      const id = url.searchParams.get('id');
+      if (!id) {
+        sendJson(res, 400, { error: '缺少指令 id' });
+        return;
+      }
+      const result = await readJsonFile(PROMPT_LAB_RESULT_FILE);
+      if (!result || result.id !== id) {
+        sendJson(res, 404, { error: '结果尚未生成' });
+        return;
+      }
+      sendJson(res, 200, result);
       return;
     }
     if (url.pathname === '/api/command' && req.method === 'POST') {
