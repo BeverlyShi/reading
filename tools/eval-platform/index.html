@@ -138,6 +138,7 @@
   .prompt-lab-view { padding: 14px 18px 60px; }
   .prompt-lab-grid, .prompt-result-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
   .prompt-editor { width: 100%; min-height: 420px; resize: vertical; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--fg); font: 12px/1.55 ui-monospace, monospace; }
+  .tool-editor { min-height: 360px; }
   .prompt-lab-head { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
   .prompt-lab-head b { font-size: 12px; }
   .prompt-output { min-height: 160px; white-space: pre-wrap; overflow: auto; max-height: 420px; background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 9px 10px; font: 11px/1.5 ui-monospace, monospace; }
@@ -210,6 +211,7 @@ const state = {
   promptLab: {
     loaded: false, loading: false, running: false, error: null,
     productionPrompt: '', candidatePrompt: localStorage.getItem('reading.promptLab.probeDraft') || '',
+    productionTools: [], toolDrafts: readPromptToolDrafts(), selectedToolName: 'answer_direct',
     contextText: JSON.stringify({ schemaVersion: 1, task: { userMessage: '你好' }, focus: {}, memory: { recentTurns: [] } }, null, 2),
     includeBaseline: true, userMessage: '', result: null,
   },
@@ -2021,6 +2023,64 @@ function renderSentinelTables() {
 }
 
 // ── Prompt 优化：生产 Probe 输入与工具协议的交互实验台 ────────────────
+const PROMPT_TOOL_DRAFT_KEY = 'reading.promptLab.probeToolsDraft';
+
+function readPromptToolDrafts() {
+  try {
+    const value = JSON.parse(localStorage.getItem('reading.promptLab.probeToolsDraft') || '{}');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+}
+
+function promptToolName(tool) { return tool?.function?.name || ''; }
+
+function syncPromptToolDrafts(productionTools, preserveSaved = true) {
+  const p = state.promptLab;
+  const saved = preserveSaved ? p.toolDrafts : {};
+  p.toolDrafts = Object.fromEntries(productionTools.map(tool => {
+    const name = promptToolName(tool);
+    return [name, typeof saved[name] === 'string' ? saved[name] : JSON.stringify(tool, null, 2)];
+  }));
+  if (!p.toolDrafts[p.selectedToolName]) p.selectedToolName = promptToolName(productionTools[0]);
+  localStorage.setItem(PROMPT_TOOL_DRAFT_KEY, JSON.stringify(p.toolDrafts));
+}
+
+function candidatePromptTools() {
+  const p = state.promptLab;
+  if (!p.productionTools.length) throw new Error('尚未读取生产 Tool Definitions');
+  const tools = p.productionTools.map(productionTool => {
+    const name = promptToolName(productionTool);
+    let tool;
+    try { tool = JSON.parse(p.toolDrafts[name]); }
+    catch (error) { throw new Error(`${name} 的 Tool Definition JSON 无效：${error.message}`); }
+    if (!tool || typeof tool !== 'object' || Array.isArray(tool) || tool.type !== 'function' || !tool.function || typeof tool.function !== 'object') {
+      throw new Error(`${name} 必须是 function tool 对象`);
+    }
+    if (typeof tool.function.name !== 'string' || !tool.function.name.trim()) throw new Error(`${name} 缺少 function.name`);
+    if (typeof tool.function.description !== 'string') throw new Error(`${name} 的 function.description 必须是字符串`);
+    if (!tool.function.parameters || typeof tool.function.parameters !== 'object' || Array.isArray(tool.function.parameters)) {
+      throw new Error(`${name} 的 function.parameters 必须是对象`);
+    }
+    return tool;
+  });
+  const names = tools.map(promptToolName);
+  if (new Set(names).size !== names.length) throw new Error('候选工具名称不能重复');
+  const productionNames = p.productionTools.map(promptToolName).sort();
+  if (JSON.stringify([...names].sort()) !== JSON.stringify(productionNames)) {
+    throw new Error(`候选工具名称集合必须与生产版本一致：${productionNames.join('、')}`);
+  }
+  return tools;
+}
+
+function promptChangedToolNames() {
+  const p = state.promptLab;
+  return p.productionTools.filter(tool => {
+    const name = promptToolName(tool);
+    try { return JSON.stringify(JSON.parse(p.toolDrafts[name])) !== JSON.stringify(tool); }
+    catch { return true; }
+  }).map(promptToolName);
+}
+
 function promptLabContext() {
   const value = JSON.parse(state.promptLab.contextText);
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('ProbeContext JSON 必须是对象');
@@ -2053,6 +2113,8 @@ async function loadPromptLabConfig() {
     const result = await waitForPromptLabResult(command.id, 20000);
     p.productionPrompt = result.productionPrompt;
     if (!p.candidatePrompt) p.candidatePrompt = result.productionPrompt;
+    p.productionTools = result.productionTools || [];
+    syncPromptToolDrafts(p.productionTools, true);
     p.userMessage = result.userMessage || '';
     p.loaded = true;
   } catch (error) {
@@ -2070,6 +2132,9 @@ async function runPromptLabTest() {
   try { context = promptLabContext(); }
   catch (error) { p.error = error.message; renderPromptLabView(); return; }
   if (!p.candidatePrompt.trim()) { p.error = '候选 System Prompt 不能为空'; renderPromptLabView(); return; }
+  let candidateTools;
+  try { candidateTools = candidatePromptTools(); }
+  catch (error) { p.error = error.message; renderPromptLabView(); return; }
   if (!state.agent?.online) { p.error = 'Reading App 未运行'; renderPromptLabView(); return; }
 
   p.running = true; p.error = null; p.result = null;
@@ -2077,7 +2142,7 @@ async function runPromptLabTest() {
   try {
     const command = await postJson('/api/prompt-lab/command', {
       action: 'prompt-test',
-      params: { context, candidatePrompt: p.candidatePrompt, includeBaseline: p.includeBaseline },
+      params: { context, candidatePrompt: p.candidatePrompt, candidateTools, includeBaseline: p.includeBaseline },
     });
     p.result = await waitForPromptLabResult(command.id);
     p.userMessage = p.result.userMessage;
@@ -2097,11 +2162,12 @@ function promptArmHtml(arm) {
     <div class="prompt-lab-head"><b>${arm.promptKind === 'baseline' ? '当前生产 Prompt' : '候选 Prompt'}</b>
       ${arm.model ? `<span class="model-badge ${String(arm.model).includes('flash') ? 'flash' : 'pro'}">${esc(arm.model)}</span>` : '<span class="mut">模型未返回名称</span>'}
     </div>
-    <div class="prompt-meta"><span>finish ${esc(arm.finishReason || '—')}</span><span>模型 ${arm.modelLatencyMs}ms</span><span>prompt ${usage.promptTokens ?? '—'}</span><span>completion ${usage.completionTokens ?? '—'}</span><span>total ${usage.totalTokens ?? '—'}</span><span>prompt hash ${esc(arm.promptHash)}</span></div>
+    <div class="prompt-meta"><span>finish ${esc(arm.finishReason || '—')}</span><span>模型 ${arm.modelLatencyMs}ms</span><span>prompt ${usage.promptTokens ?? '—'}</span><span>completion ${usage.completionTokens ?? '—'}</span><span>total ${usage.totalTokens ?? '—'}</span><span>prompt hash ${esc(arm.promptHash)}</span><span>tools hash ${esc(arm.toolsHash || '—')}</span></div>
     ${arm.normalizeError ? bannerHtml('err', `协议错误：${arm.normalizeError}`) : bannerHtml('ok', '协议归一化成功')}
     <div class="io-label">归一化 ProbeDecision</div>
     <div class="prompt-output">${esc(normalized || '—')}</div>
     <details class="raw" open><summary>原始 Tool Calls</summary><pre>${esc(JSON.stringify(arm.toolCalls || [], null, 2))}</pre></details>
+    <details class="raw"><summary>本组实际 Tool Definitions（完整快照）</summary><pre>${esc(JSON.stringify(arm.tools || [], null, 2))}</pre></details>
     <details class="raw"><summary>原始 content</summary><pre>${esc(arm.content || '（空）')}</pre></details>
   </div>`;
 }
@@ -2110,6 +2176,9 @@ function renderPromptLabView() {
   const p = state.promptLab;
   const online = !!state.agent?.online;
   const dirty = !!p.productionPrompt && p.candidatePrompt !== p.productionPrompt;
+  const changedTools = promptChangedToolNames();
+  const toolNames = p.productionTools.map(promptToolName);
+  const selectedToolText = p.toolDrafts[p.selectedToolName] || '';
   const result = p.result;
   const arms = result?.arms || [];
   $('#viewRoot').innerHTML = `<div class="prompt-lab-view">
@@ -2118,6 +2187,7 @@ function renderPromptLabView() {
         <label>环节 <select disabled><option>探测环</option></select></label>
         <span id="promptAppStatus" class="${online ? 'ok' : 'err'}">${online ? 'Reading App 在线' : 'Reading App 离线'}</span>
         ${dirty ? '<span class="warn">候选 Prompt 有修改</span>' : '<span class="mut">候选 Prompt 与生产版本一致</span>'}
+        ${changedTools.length ? `<span class="warn">已修改工具：${esc(changedTools.join('、'))}</span>` : '<span class="mut">候选工具与生产版本一致</span>'}
         <span style="flex:1"></span>
         <button class="btn sm" id="promptReloadBtn" ${p.loading || p.running || !online ? 'disabled' : ''}>${p.loading ? '读取中…' : '读取生产配置 / 刷新实际输入'}</button>
       </div>
@@ -2133,6 +2203,17 @@ function renderPromptLabView() {
         <textarea class="prompt-editor" id="promptContext" spellcheck="false" ${p.running ? 'disabled' : ''}>${esc(p.contextText)}</textarea>
       </div>
     </div>
+    <div class="panel">
+      <div class="prompt-lab-head">
+        <b>候选 Tool Definitions</b>
+        <label>工具 <select id="promptToolSelect" ${p.running || !toolNames.length ? 'disabled' : ''}>${toolNames.map(name => `<option value="${esc(name)}" ${name === p.selectedToolName ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>
+        <span class="mut">可编辑 description、参数说明、required 与完整 JSON Schema</span>
+        <span style="flex:1"></span>
+        <button class="btn sm" id="promptRestoreToolsBtn" ${!p.productionTools.length || p.running ? 'disabled' : ''}>恢复全部生产工具</button>
+      </div>
+      <textarea class="prompt-editor tool-editor" id="promptToolText" spellcheck="false" ${p.running || !toolNames.length ? 'disabled' : ''}>${esc(selectedToolText)}</textarea>
+      <div class="mut" style="margin-top:6px">本期不支持新增、删除或改名工具；JSON 或结构无效时不会发送测试指令。</div>
+    </div>
     <details class="panel" ${p.userMessage ? 'open' : ''}>
       <summary>实际发送给模型的 User Message（只读）</summary>
       <div class="prompt-output" style="margin-top:8px">${esc(p.userMessage || '点击“读取生产配置 / 刷新实际输入”后生成')}</div>
@@ -2140,11 +2221,11 @@ function renderPromptLabView() {
     <div class="panel">
       <div class="cfg">
         <label><input type="checkbox" id="promptBaseline" ${p.includeBaseline ? 'checked' : ''} ${p.running ? 'disabled' : ''}/> 同时运行当前生产 Prompt</label>
-        <span class="mut">生产工具：FIRST_TURN_TOOLS · toolChoice required · thinking off · temperature 0.1 · maxTokens 1600</span>
+        <span class="mut">Baseline 使用生产 Prompt + Tools；Candidate 使用候选 Prompt + Tools · toolChoice required · thinking off · temperature 0.1 · maxTokens 1600</span>
         <span style="flex:1"></span>
         <button class="btn primary" id="promptRunBtn" ${p.running || !online || !p.loaded ? 'disabled' : ''}>${p.running ? '测试中…' : '开始测试'}</button>
       </div>
-      ${result ? `<div class="prompt-meta"><span>指令 ${esc(result.id)}</span><span>排队 ${result.queueMs}ms</span><span>App 执行 ${result.executionMs}ms</span><span>端到端 ${result.totalMs}ms</span><span>input hash ${esc(result.inputHash)}</span></div>` : ''}
+      ${result ? `<div class="prompt-meta"><span>指令 ${esc(result.id)}</span><span>排队 ${result.queueMs}ms</span><span>App 执行 ${result.executionMs}ms</span><span>端到端 ${result.totalMs}ms</span><span>input hash ${esc(result.inputHash)}</span><span>Candidate 改动工具 ${esc((result.changedToolNames || []).join('、') || '无')}</span></div>` : ''}
     </div>
     <div class="prompt-result-grid">${arms.length ? arms.map(promptArmHtml).join('') : '<div class="panel"><div class="empty">运行后显示原始调用与归一化结果</div></div>'}</div>
   </div>`;
@@ -2154,10 +2235,19 @@ function renderPromptLabView() {
     localStorage.setItem('reading.promptLab.probeDraft', p.candidatePrompt);
   });
   $('#promptContext')?.addEventListener('input', event => { p.contextText = event.target.value; });
+  $('#promptToolSelect')?.addEventListener('change', event => { p.selectedToolName = event.target.value; renderPromptLabView(); });
+  $('#promptToolText')?.addEventListener('input', event => {
+    p.toolDrafts[p.selectedToolName] = event.target.value;
+    localStorage.setItem(PROMPT_TOOL_DRAFT_KEY, JSON.stringify(p.toolDrafts));
+  });
   $('#promptBaseline')?.addEventListener('change', event => { p.includeBaseline = event.target.checked; });
   $('#promptRestoreBtn')?.addEventListener('click', () => {
     p.candidatePrompt = p.productionPrompt;
     localStorage.removeItem('reading.promptLab.probeDraft');
+    renderPromptLabView();
+  });
+  $('#promptRestoreToolsBtn')?.addEventListener('click', () => {
+    syncPromptToolDrafts(p.productionTools, false);
     renderPromptLabView();
   });
   $('#promptReloadBtn')?.addEventListener('click', () => { void loadPromptLabConfig(); });

@@ -13,12 +13,15 @@ export const PROMPT_LAB_RESULT_FILE = `${PROMPT_EVALS_DIR}/prompt-lab-result.jso
 export interface PromptLabTestParams {
   context: ProbeContext;
   candidatePrompt: string;
+  candidateTools: object[];
   includeBaseline: boolean;
 }
 
 export interface PromptLabArmResult {
   promptKind: 'baseline' | 'candidate';
   promptHash: string;
+  toolsHash: string;
+  tools: object[];
   content: string;
   toolCalls: LlmToolCall[];
   finishReason: string;
@@ -34,6 +37,7 @@ export interface PromptLabConfigResult {
   kind: 'config';
   createdAt: string;
   productionPrompt: string;
+  productionTools: object[];
   userMessage?: string;
 }
 
@@ -46,12 +50,69 @@ export interface PromptLabTestResult {
   totalMs: number;
   inputHash: string;
   userMessage: string;
+  changedToolNames: string[];
   arms: PromptLabArmResult[];
 }
 
 export type PromptLabResult = PromptLabConfigResult | PromptLabTestResult;
 
-type Complete = (messages: LlmMessage[]) => Promise<ChatResult>;
+type Complete = (messages: LlmMessage[], tools: object[]) => Promise<ChatResult>;
+
+type FunctionTool = {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+};
+
+function cloneTools(tools: object[]): object[] {
+  return JSON.parse(JSON.stringify(tools)) as object[];
+}
+
+function toolName(tool: object): string {
+  return (tool as Partial<FunctionTool>).function?.name ?? '';
+}
+
+export function validateCandidateTools(candidateTools: unknown): asserts candidateTools is object[] {
+  if (!Array.isArray(candidateTools) || candidateTools.length === 0) {
+    throw new Error('候选 Tool Definitions 必须是非空数组');
+  }
+  const names = candidateTools.map((tool, index) => {
+    if (!tool || typeof tool !== 'object' || Array.isArray(tool)) {
+      throw new Error(`候选工具 #${index + 1} 必须是对象`);
+    }
+    const value = tool as Partial<FunctionTool>;
+    if (value.type !== 'function' || !value.function || typeof value.function !== 'object') {
+      throw new Error(`候选工具 #${index + 1} 必须是 function tool`);
+    }
+    if (typeof value.function.name !== 'string' || !value.function.name.trim()) {
+      throw new Error(`候选工具 #${index + 1} 缺少 function.name`);
+    }
+    if (typeof value.function.description !== 'string') {
+      throw new Error(`候选工具 ${value.function.name} 的 function.description 必须是字符串`);
+    }
+    if (!value.function.parameters || typeof value.function.parameters !== 'object' || Array.isArray(value.function.parameters)) {
+      throw new Error(`候选工具 ${value.function.name} 的 function.parameters 必须是对象`);
+    }
+    return value.function.name;
+  });
+  if (new Set(names).size !== names.length) throw new Error('候选工具名称不能重复');
+
+  const productionNames = FIRST_TURN_TOOLS.map(toolName).sort();
+  const candidateNames = [...names].sort();
+  if (JSON.stringify(candidateNames) !== JSON.stringify(productionNames)) {
+    throw new Error(`候选工具名称集合必须与生产版本一致：${productionNames.join('、')}`);
+  }
+}
+
+function changedToolNames(candidateTools: object[]): string[] {
+  const productionByName = new Map(FIRST_TURN_TOOLS.map(tool => [toolName(tool), JSON.stringify(tool)]));
+  return candidateTools
+    .filter(tool => productionByName.get(toolName(tool)) !== JSON.stringify(tool))
+    .map(toolName);
+}
 
 function hashText(text: string): string {
   let hash = 0x811c9dc5;
@@ -79,17 +140,20 @@ async function runArm(
   prompt: string,
   context: ProbeContext,
   userMessage: string,
+  tools: object[],
   complete: Complete,
 ): Promise<PromptLabArmResult> {
   const startedAt = performance.now();
   const raw = await complete([
     { role: 'system', content: prompt },
     { role: 'user', content: userMessage },
-  ]);
+  ], tools);
   const modelLatencyMs = Math.round(performance.now() - startedAt);
   const result: PromptLabArmResult = {
     promptKind,
     promptHash: hashText(prompt),
+    toolsHash: hashText(JSON.stringify(tools)),
+    tools: cloneTools(tools),
     content: raw.content,
     toolCalls: raw.toolCalls ?? [],
     finishReason: raw.finishReason,
@@ -112,8 +176,8 @@ export async function runPromptLabTest(
   id: string,
   createdAt: string,
   params: PromptLabTestParams,
-  complete: Complete = messages => chatComplete('probe', messages, {
-    tools: FIRST_TURN_TOOLS,
+  complete: Complete = (messages, tools) => chatComplete('probe', messages, {
+    tools,
     toolChoice: 'required',
     thinking: false,
     temperature: 0.1,
@@ -122,15 +186,19 @@ export async function runPromptLabTest(
 ): Promise<PromptLabTestResult> {
   if (!params.candidatePrompt.trim()) throw new Error('候选 System Prompt 不能为空');
   if (!params.context || typeof params.context !== 'object') throw new Error('ProbeContext 必须是对象');
+  validateCandidateTools(params.candidateTools);
+
+  const baselineTools = cloneTools(FIRST_TURN_TOOLS);
+  const candidateTools = cloneTools(params.candidateTools);
 
   const queueMs = Math.max(0, Date.now() - new Date(createdAt).getTime());
   const startedAt = performance.now();
   const userMessage = buildProbePayload(params.context);
   const arms: PromptLabArmResult[] = [];
   if (params.includeBaseline) {
-    arms.push(await runArm('baseline', PROBE_SYSTEM_PROMPT, params.context, userMessage, complete));
+    arms.push(await runArm('baseline', PROBE_SYSTEM_PROMPT, params.context, userMessage, baselineTools, complete));
   }
-  arms.push(await runArm('candidate', params.candidatePrompt, params.context, userMessage, complete));
+  arms.push(await runArm('candidate', params.candidatePrompt, params.context, userMessage, candidateTools, complete));
   const executionMs = Math.round(performance.now() - startedAt);
 
   return {
@@ -142,6 +210,7 @@ export async function runPromptLabTest(
     totalMs: queueMs + executionMs,
     inputHash: hashText(userMessage),
     userMessage,
+    changedToolNames: changedToolNames(candidateTools),
     arms,
   };
 }
@@ -152,6 +221,7 @@ export function promptLabConfig(id: string, context?: ProbeContext): PromptLabCo
     kind: 'config',
     createdAt: new Date().toISOString(),
     productionPrompt: PROBE_SYSTEM_PROMPT,
+    productionTools: cloneTools(FIRST_TURN_TOOLS),
     ...(context ? { userMessage: buildProbePayload(context) } : {}),
   };
 }

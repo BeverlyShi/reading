@@ -30,6 +30,7 @@ interface EvalCommand {
     targetBranch?: string | null;
     context?: import('../agentV2/protocol').ProbeContext;
     candidatePrompt?: string;
+    candidateTools?: object[];
     includeBaseline?: boolean;
   };
 }
@@ -106,6 +107,7 @@ async function handleCommand(cmd: EvalCommand, ack: EvalCommandAck | null): Prom
         : await runPromptLabTest(cmd.id, cmd.createdAt, {
             context: cmd.params?.context as import('../agentV2/protocol').ProbeContext,
             candidatePrompt: cmd.params?.candidatePrompt ?? '',
+            candidateTools: cmd.params?.candidateTools ?? [],
             includeBaseline: cmd.params?.includeBaseline !== false,
           });
       await persistPromptLabResult(result);

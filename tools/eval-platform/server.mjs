@@ -639,6 +639,10 @@ const server = createServer(async (req, res) => {
           sendJson(res, 400, { error: '候选 System Prompt 不能为空' });
           return;
         }
+        if (!Array.isArray(body.params?.candidateTools) || body.params.candidateTools.length === 0) {
+          sendJson(res, 400, { error: '候选 Tool Definitions 必须是非空数组' });
+          return;
+        }
       }
       const command = {
         id: randomUUID(),
