@@ -67,6 +67,35 @@ describe('renderSearchToolResult · 二值化预算可见性（P0-4b，BEV-368 �
   });
 });
 
+describe('renderSearchToolResult · availability 反映来源耗尽（BEV-386 层 2）', () => {
+  it('预算充裕但 sourcesExhausted=true → searchAvailability 仍报 closure_required，不与拒绝消息矛盾', () => {
+    const text = renderSearchToolResult(baseResult({
+      status: 'rejected',
+      rejection: { code: 'source_exhausted', message: '这些来源已经完整读取；重复搜索不会产生新证据。' },
+      budgetRemaining: { searchCalls: 8, pageReads: 3 },
+      sourcesExhausted: true,
+    }));
+    expect(text).toContain('searchAvailability: closure_required');
+    // 未涉及 read_page 的场景不应连带误报
+    expect(text).toContain('pageReadAvailability: available');
+  });
+
+  it('预算充裕但 pageReadPermanentlyUnavailable=true（book_only）→ pageReadAvailability 报 closure_required', () => {
+    const text = renderSearchToolResult(baseResult({
+      budgetRemaining: { searchCalls: 5, pageReads: 3 },
+      pageReadPermanentlyUnavailable: true,
+    }));
+    expect(text).toContain('searchAvailability: available');
+    expect(text).toContain('pageReadAvailability: closure_required');
+  });
+
+  it('两个标记都缺省（未涉及层 2 场景）→ 行为与改动前一致，只看预算', () => {
+    const text = renderSearchToolResult(baseResult({ budgetRemaining: { searchCalls: 5, pageReads: 3 } }));
+    expect(text).toContain('searchAvailability: available');
+    expect(text).toContain('pageReadAvailability: available');
+  });
+});
+
 describe('renderSearchToolResult · 候选来历标记（BEV-378：citable → origin）', () => {
   it('web 检索摘要（origin=search）→ [snippet] 标记', () => {
     const result = baseResult({

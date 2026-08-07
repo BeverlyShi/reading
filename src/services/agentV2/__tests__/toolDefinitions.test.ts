@@ -115,20 +115,20 @@ describe('search_books query 参数描述 · 自然语义 query 契约（P0-2）
     expect(description).toContain('不要机械复述用户问题原句');
   });
 
-  it('search_books/search_web 均新增可选参数 queryLanguage 与 gapId', () => {
+  it('search_books/search_web 均新增参数 queryLanguage（可选）与 gapId（#16：结构必填）', () => {
     const tools = FIRST_TURN_TOOLS as ToolSchema[];
     for (const name of ['search_books', 'search_web']) {
       const tool = tools.find(t => t.function.name === name)!;
       expect(tool.function.parameters.properties).toHaveProperty('queryLanguage');
       expect(tool.function.parameters.properties).toHaveProperty('gapId');
       expect(tool.function.parameters.required ?? []).not.toContain('queryLanguage');
-      expect(tool.function.parameters.required ?? []).not.toContain('gapId');
+      expect(tool.function.parameters.required ?? []).toContain('gapId');
     }
   });
 });
 
-describe('search_books/search_web/submit_answer · Evidence Assessment 参数（P0-3）', () => {
-  it('三个工具均新增可选 assessment 参数，结构含 answerDimensions/verdict', () => {
+describe('search_books/search_web/submit_answer · Evidence Assessment 参数（P0-3 → #16 结构必填）', () => {
+  it('三个工具均新增 assessment 参数，结构含 answerDimensions/verdict', () => {
     const tools = [...FIRST_TURN_TOOLS, ...researchPhaseTools('none')] as ToolSchema[];
     for (const name of ['search_books', 'search_web', 'submit_answer']) {
       const tool = tools.find(t => t.function.name === name)!;
@@ -140,8 +140,17 @@ describe('search_books/search_web/submit_answer · Evidence Assessment 参数（
       expect(assessment.properties).toHaveProperty('answerDimensions');
       expect(assessment.properties).toHaveProperty('verdict');
       expect(assessment.required).toEqual(['answerDimensions', 'verdict']);
-      expect(tool.function.parameters.required ?? []).not.toContain('assessment');
     }
+  });
+
+  it('#16：search_books/search_web 的 assessment 结构必填；submit_answer 保持可选（收口轮/系统代提交必须畅通）', () => {
+    const tools = [...FIRST_TURN_TOOLS, ...researchPhaseTools('none')] as ToolSchema[];
+    for (const name of ['search_books', 'search_web']) {
+      const tool = tools.find(t => t.function.name === name)!;
+      expect(tool.function.parameters.required ?? []).toContain('assessment');
+    }
+    const submitAnswer = tools.find(t => t.function.name === 'submit_answer')!;
+    expect(submitAnswer.function.parameters.required ?? []).not.toContain('assessment');
   });
 });
 

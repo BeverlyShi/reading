@@ -132,6 +132,21 @@ interface ScriptTurn {
   toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>;
 }
 
+/**
+ * #16：search_books/search_web 从研究环第 1 轮起结构必填 assessment/gapId（同 loopDriver.test.ts
+ * 头注释）。本文件的场景聚焦端到端行为，不是这道机制本身，脚本没显式带 assessment 时统一
+ * 补一份满足闸门的最小默认值，显式带了的原样透传。
+ */
+const DEFAULT_TEST_ASSESSMENT = {
+  answerDimensions: [{ id: 'd1', label: '证据', necessity: 'required', status: 'missing', supportingAliases: [] }],
+  verdict: 'insufficient',
+};
+
+function withDefaultAssessment(name: string, args: Record<string, unknown>): Record<string, unknown> {
+  if ((name !== 'search_books' && name !== 'search_web') || args.assessment !== undefined) return args;
+  return { ...args, assessment: DEFAULT_TEST_ASSESSMENT, gapId: args.gapId ?? 'd1' };
+}
+
 function scriptedCallService(scripts: ScriptTurn[]) {
   let index = 0;
   const service: ResearcherCallService = {
@@ -142,7 +157,7 @@ function scriptedCallService(scripts: ScriptTurn[]) {
       return {
         content: '',
         finishReason: 'tool_calls',
-        toolCalls: script.toolCalls.map(t => ({ id: t.id, type: 'function' as const, function: { name: t.name, arguments: JSON.stringify(t.args) } })),
+        toolCalls: script.toolCalls.map(t => ({ id: t.id, type: 'function' as const, function: { name: t.name, arguments: JSON.stringify(withDefaultAssessment(t.name, t.args)) } })),
       };
     },
   };

@@ -5,8 +5,8 @@
  * scope/capability 的收窄逻辑与组合指纹判重（query 指纹 + P1-1 evidence-gap 指纹）。
  */
 import { describe, it, expect } from 'vitest';
-import { gateSearchCall, type GateContext } from '../research/tools/toolGate';
-import type { ResourceDescriptor, ResolvedScope } from '../protocol';
+import { allSourcesExhausted, gateSearchCall, type GateContext } from '../research/tools/toolGate';
+import { isTerminalRejection, type RejectionCode, type ResourceDescriptor, type ResolvedScope, type TaskContract } from '../protocol';
 
 const RESOURCES: ResourceDescriptor[] = [
   { ref: 'book:b1', label: '《活着》', kind: 'book', availability: 'available' },
@@ -450,6 +450,109 @@ describe('gateSearchCall · evidence assessment（第 8 道闸，P0-3）', () =>
   });
 });
 
+// ── #16：assessment/gapId 结构必填（turn ≥ 1）+ 防死锁一次性豁免 ──────────────
+
+describe('gateSearchCall · assessment 结构必填（第 9 道闸，#16）', () => {
+  const VALID_ASSESSMENT = {
+    answerDimensions: [{
+      id: 'd1',
+      label: '核心定义',
+      necessity: 'required' as const,
+      status: 'missing' as const,
+      supportingAliases: [] as string[],
+    }],
+    verdict: 'insufficient' as const,
+  };
+
+  it('①requireAssessment=true 且缺 assessment → assessment_required，文案含最小可照抄模板', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q' },
+      ctx({ requireAssessment: true }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'assessment_required' });
+    if (verdict.ok) throw new Error('unexpected pass');
+    expect(verdict.message).toContain('assessment');
+    expect(verdict.message).toContain('gapId');
+    expect(verdict.message).toContain('"verdict":"insufficient"');
+  });
+
+  it('①requireAssessment=true 且带 assessment 但缺 gapId → assessment_required（二者任一缺失即拒）', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', assessment: VALID_ASSESSMENT },
+      ctx({ requireAssessment: true }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'assessment_required' });
+  });
+
+  it('②带齐 assessment 与合法 gapId → 放行且正常校验 gapId（第 10 道闸语义不变）', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'd1', assessment: VALID_ASSESSMENT },
+      ctx({ requireAssessment: true }),
+    );
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('②gapId 不指向 required+missing 维度时，即便结构齐全仍走既有语义闸（gap_not_open）', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'nonexistent', assessment: VALID_ASSESSMENT },
+      ctx({ requireAssessment: true }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'gap_not_open' });
+  });
+
+  it('③首次违规（priorAssessmentViolation 缺省/false）→ 硬拒绝，不放行', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q' },
+      ctx({ requireAssessment: true, priorAssessmentViolation: false }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'assessment_required' });
+  });
+
+  it('③本会话已发生过一次违规（priorAssessmentViolation=true）→ 放行执行，打 assessmentViolation 标记', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q' },
+      ctx({ requireAssessment: true, priorAssessmentViolation: true }),
+    );
+    expect(verdict).toMatchObject({ ok: true, assessmentViolation: true });
+  });
+
+  it('③豁免放行时跳过第 10 道语义闸——即便 gapId 缺失也不再报 gap_not_open', () => {
+    const verdict = gateSearchCall(
+      'search_web',
+      { query: 'q' },
+      ctx({ requireAssessment: true, priorAssessmentViolation: true }),
+    );
+    expect(verdict).toMatchObject({ ok: true, assessmentViolation: true });
+  });
+
+  it('④requireAssessment=false（turn 0 豁免同款模式）→ 缺 assessment/gapId 仍照旧放行，不打标记', () => {
+    const verdict = gateSearchCall('search_books', { query: 'q' }, ctx({ requireAssessment: false }));
+    expect(verdict).toMatchObject({ ok: true });
+    if (!verdict.ok) throw new Error('unexpected reject');
+    expect(verdict.assessmentViolation).toBeUndefined();
+  });
+
+  it('④requireAssessment 缺省（未接线/老调用点）→ 等价于不强制，向后兼容', () => {
+    const verdict = gateSearchCall('search_books', { query: 'q' }, ctx());
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('search_web 同样受结构必填约束', () => {
+    const verdict = gateSearchCall(
+      'search_web',
+      { query: 'q' },
+      ctx({ requireAssessment: true }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'assessment_required' });
+  });
+});
+
 describe('gateSearchCall · 按序短路', () => {
   it('scope 违规时即使预算为 0，报的是 scope_violation 而非 budget_exhausted', () => {
     const verdict = gateSearchCall(
@@ -466,5 +569,95 @@ describe('gateSearchCall · 按序短路', () => {
       webAvailable: true,
     });
     expect(gateSearchCall('search_web', { query: 'q' }, c)).toMatchObject({ ok: false, code: 'source_forbidden' });
+  });
+});
+
+// ── BEV-386 层 1：拒绝码分类（终结性 / 可修复）────────────────────────────
+
+describe('isTerminalRejection（拒绝码性质分类）', () => {
+  it.each<RejectionCode>(['source_exhausted', 'not_readable', 'all_required_supported'])(
+    '%s → 终结性（该动作类任何变体都不可能成功）',
+    code => expect(isTerminalRejection(code)).toBe(true),
+  );
+
+  it.each<RejectionCode>([
+    'invalid_arguments',
+    'scope_violation',
+    'source_forbidden',
+    'source_unavailable',
+    'duplicate_query',
+    'budget_exhausted',
+    'concurrency_limit',
+    'research_not_started',
+    'timeout',
+    'search_failed',
+    'unknown_tool',
+    'research_ended',
+    'duplicate_url',
+    'fetch_failed',
+    'empty_content',
+    'no_relevant_passage',
+    'research_closure_only',
+    'extraction_junk',
+    'query_language_mismatch',
+    'gap_not_open',
+    'invalid_assessment_alias',
+    'duplicate_evidence_gap',
+    'assessment_required',
+  ])('%s → 可修复（拒绝 + 反馈，模型重试有意义）', code => expect(isTerminalRejection(code)).toBe(false));
+});
+
+// ── BEV-386 层 1：动作空间坍缩同源判定 ─────────────────────────────────────
+
+describe('allSourcesExhausted（坍缩检测 / availability 共用的同源判定）', () => {
+  function bookOnlyContract(refs: string[]): Pick<TaskContract, 'resolvedScope' | 'sourceConstraint'> {
+    return { resolvedScope: resolvedScope(refs), sourceConstraint: { mode: 'book_only' } };
+  }
+
+  it('book_only + 单书 scope 全部耗尽 → true', () => {
+    expect(allSourcesExhausted(bookOnlyContract(['book:b1']), new Set(['book:b1']))).toBe(true);
+  });
+
+  it('book_only + 单书 scope 未耗尽 → false', () => {
+    expect(allSourcesExhausted(bookOnlyContract(['book:b1']), new Set())).toBe(false);
+  });
+
+  it('book_only + 多书 scope 部分耗尽（一书全文一书检索）→ false，不误触发', () => {
+    expect(allSourcesExhausted(bookOnlyContract(['book:b1', 'book:b2']), new Set(['book:b1']))).toBe(false);
+  });
+
+  it('book_only + 多书 scope 全部耗尽 → true', () => {
+    expect(allSourcesExhausted(bookOnlyContract(['book:b1', 'book:b2']), new Set(['book:b1', 'book:b2']))).toBe(true);
+  });
+
+  it('sourceConstraint 非 book_only（即便来源已耗尽）→ false，search_web 仍可能有用', () => {
+    const contract: Pick<TaskContract, 'resolvedScope' | 'sourceConstraint'> = {
+      resolvedScope: resolvedScope(['book:b1']),
+      sourceConstraint: { mode: 'none' },
+    };
+    expect(allSourcesExhausted(contract, new Set(['book:b1']))).toBe(false);
+  });
+
+  it('scope 未冻结（status=none）→ false，判不准不触发', () => {
+    const contract: Pick<TaskContract, 'resolvedScope' | 'sourceConstraint'> = {
+      resolvedScope: { status: 'none' },
+      sourceConstraint: { mode: 'book_only' },
+    };
+    expect(allSourcesExhausted(contract, new Set())).toBe(false);
+  });
+
+  it('scope 含书籍之外的目标（如历史消息引用）→ false，不判定混合 scope', () => {
+    const contract: Pick<TaskContract, 'resolvedScope' | 'sourceConstraint'> = {
+      resolvedScope: {
+        status: 'resolved',
+        confidence: 'high',
+        targets: [
+          { type: 'named_book', ref: 'book:b1', label: 'b1' },
+          { type: 'prior_turn', ref: 'message:m1', label: 'm1' },
+        ],
+      },
+      sourceConstraint: { mode: 'book_only' },
+    };
+    expect(allSourcesExhausted(contract, new Set(['book:b1']))).toBe(false);
   });
 });

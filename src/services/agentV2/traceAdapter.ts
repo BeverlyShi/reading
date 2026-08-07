@@ -159,6 +159,13 @@ export interface ToolGateTraceInfo {
   gapId?: string;
   /** P0-3：本次调用若携带了可解析的 Evidence Assessment，附带摘要（维度数/required missing 数/verdict）——不整体复制 assessment。 */
   assessment?: EvidenceAssessmentSummary;
+  /**
+   * #16：本次调用本应因缺 assessment/gapId 被拒绝，但命中防死锁豁免（本会话此前已发生过
+   * 一次 assessment_required 拒绝）而放行执行——供「携带率/违规率」观测，见 research/tools/
+   * toolGate.ts 第 9 道闸。缺省/false 表示未命中豁免（含 verdict 本身就不是 assessment_required
+   * 拒绝的全部情形）。
+   */
+  assessmentViolation?: boolean;
 }
 
 export function traceV2ToolGate(researchSessionId: string, turnIndex: number, info: ToolGateTraceInfo): void {
@@ -172,6 +179,7 @@ export function traceV2ToolGate(researchSessionId: string, turnIndex: number, in
       info.assessment
         ? `assessment(dims=${info.assessment.dimensionCount},missing=${info.assessment.requiredMissingCount},verdict=${info.assessment.verdict})`
         : '',
+      info.assessmentViolation ? 'assessmentViolation' : '',
     ].filter(Boolean).join(' ');
     console.log(
       info.verdict === 'pass'
