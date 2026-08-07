@@ -1,8 +1,8 @@
 /**
  * toolGate.test.ts — 检索工具边界硬闸（BEV-371）
  *
- * 纯函数测试，不接库：全部输入内存构造，覆盖六道闸各自的拒绝码、按序短路、
- * scope/capability 的收窄逻辑与组合指纹判重。
+ * 纯函数测试，不接库：全部输入内存构造，覆盖九道闸各自的拒绝码、按序短路、
+ * scope/capability 的收窄逻辑与组合指纹判重（query 指纹 + P1-1 evidence-gap 指纹）。
  */
 import { describe, it, expect } from 'vitest';
 import { gateSearchCall, type GateContext } from '../research/tools/toolGate';
@@ -155,7 +155,7 @@ describe('gateSearchCall · capability（第 3 道闸）', () => {
   });
 });
 
-describe('gateSearchCall · dedupe（第 4 道闸）', () => {
+describe('gateSearchCall · dedupe（第 6 道闸）', () => {
   it('同 query 不同 tool 不判重', () => {
     const seen = new Set<string>();
     const first = gateSearchCall('search_books', { query: 'q' }, ctx({ seenFingerprints: seen }));
@@ -193,7 +193,151 @@ describe('gateSearchCall · dedupe（第 4 道闸）', () => {
   });
 });
 
-describe('gateSearchCall · budget（第 5 道闸）', () => {
+describe('gateSearchCall · dedupe evidence gap（第 7 道闸，P1-1）', () => {
+  it('同 gap 同 tool 同范围第二次搜索被拒——即使改写了 query（Trace A SHIFT 场景）', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: '作者如何定义 SHIFT', gapId: 'definition', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const consumed = new Map<string, number>([[first.gapFingerprint!, 1]]);
+    const second = gateSearchCall(
+      'search_books',
+      { query: 'SHIFT 概念的具体含义是什么', gapId: 'definition', targetRefs: ['book:b1'] },
+      ctx({ consumedGapFingerprints: consumed }),
+    );
+    expect(second).toMatchObject({ ok: false, code: 'duplicate_evidence_gap' });
+    if (second.ok) throw new Error('unexpected pass');
+    expect(second.message).toContain('definition');
+    expect(second.message).toContain('1');
+  });
+
+  it('同 gap 换 targetRefs → 放行（范围变化属实质变化）', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'definition', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const consumed = new Map<string, number>([[first.gapFingerprint!, 1]]);
+    const c = ctx({
+      contract: { resolvedScope: resolvedScope(['book:b1', 'book:b2']), sourceConstraint: { mode: 'none' } },
+      searchableIds: ['b1', 'b2'],
+      consumedGapFingerprints: consumed,
+    });
+    const second = gateSearchCall(
+      'search_books',
+      { query: 'q2', gapId: 'definition', targetRefs: ['book:b2'] },
+      c,
+    );
+    expect(second.ok).toBe(true);
+  });
+
+  it('同 gap 换 tool → 放行（工具变化属实质变化）', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'definition', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const consumed = new Map<string, number>([[first.gapFingerprint!, 1]]);
+    const second = gateSearchCall(
+      'search_web',
+      { query: 'q', gapId: 'definition' },
+      ctx({ consumedGapFingerprints: consumed }),
+    );
+    expect(second.ok).toBe(true);
+  });
+
+  it('不同 gap 词汇相近互不误杀（definition vs symptoms）', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: 'Busy Brain 定义', gapId: 'definition', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const consumed = new Map<string, number>([[first.gapFingerprint!, 1]]);
+    const second = gateSearchCall(
+      'search_books',
+      { query: 'Busy Brain 症状', gapId: 'symptoms', targetRefs: ['book:b1'] },
+      ctx({ consumedGapFingerprints: consumed }),
+    );
+    expect(second.ok).toBe(true);
+  });
+
+  it('不带 gapId 的调用不受这道闸影响（老会话/降级兼容）', () => {
+    // 刻意构造一个与「假如带了 gapId」会撞上的已消耗集合，验证不带 gapId 时完全绕开判定。
+    const consumed = new Map<string, number>([['definition|search_books|book:b1', 5]]);
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', targetRefs: ['book:b1'] },
+      ctx({ consumedGapFingerprints: consumed }),
+    );
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('coverage bootstrap 三连击（同 tool、无 gapId、各自不同 targetRefs）互不自撞', () => {
+    const consumed = new Map<string, number>();
+    for (const ref of ['book:b1', 'book:b2', 'chapter:b1:ch1']) {
+      const c = ctx({
+        contract: { resolvedScope: resolvedScope([ref]), sourceConstraint: { mode: 'none' } },
+        searchableIds: ['b1', 'b2'],
+        allowEmptyCoverageQuery: true,
+        consumedGapFingerprints: consumed,
+      });
+      const verdict = gateSearchCall('search_books', { query: '', targetRefs: [ref] }, c);
+      expect(verdict.ok).toBe(true);
+    }
+  });
+});
+
+describe('gateSearchCall · query language（第 5 道闸，P0-2）', () => {
+  it('目标书语言 en，query 纯中文 → query_language_mismatch', () => {
+    const c = ctx({ contract: { resolvedScope: resolvedScope(['book:b1']), sourceConstraint: { mode: 'none' }, resourceLanguages: { b1: 'en' } } });
+    const verdict = gateSearchCall('search_books', { query: '作者如何定义忙碌大脑' }, c);
+    expect(verdict).toMatchObject({ ok: false, code: 'query_language_mismatch' });
+  });
+
+  it('目标书语言 zh，query 纯英文 → query_language_mismatch', () => {
+    const c = ctx({ contract: { resolvedScope: resolvedScope(['book:b1']), sourceConstraint: { mode: 'none' }, resourceLanguages: { b1: 'zh' } } });
+    const verdict = gateSearchCall('search_books', { query: 'How does the book define Busy Brain?' }, c);
+    expect(verdict).toMatchObject({ ok: false, code: 'query_language_mismatch' });
+  });
+
+  it('语言一致时放行', () => {
+    const c = ctx({ contract: { resolvedScope: resolvedScope(['book:b1']), sourceConstraint: { mode: 'none' }, resourceLanguages: { b1: 'en' } } });
+    const verdict = gateSearchCall('search_books', { query: 'How does the book define Busy Brain?' }, c);
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('目标书语言未回填（resourceLanguages 无该书条目）→ 放行，不误拦', () => {
+    const c = ctx({ contract: { resolvedScope: resolvedScope(['book:b1']), sourceConstraint: { mode: 'none' } } });
+    const verdict = gateSearchCall('search_books', { query: '作者如何定义忙碌大脑' }, c);
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('多本目标书语言不一致 → 放行，不误拦', () => {
+    const c = ctx({
+      contract: {
+        resolvedScope: resolvedScope(['book:b1', 'book:b2']),
+        sourceConstraint: { mode: 'none' },
+        resourceLanguages: { b1: 'en', b2: 'zh' },
+      },
+      searchableIds: ['b1', 'b2'],
+    });
+    const verdict = gateSearchCall('search_books', { query: '作者如何定义忙碌大脑' }, c);
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('search_web 不做语言一致性判定', () => {
+    const c = ctx({ contract: { resolvedScope: resolvedScope(['book:b1']), sourceConstraint: { mode: 'none' }, resourceLanguages: { b1: 'en' } } });
+    const verdict = gateSearchCall('search_web', { query: '作者如何定义忙碌大脑' }, c);
+    expect(verdict.ok).toBe(true);
+  });
+});
+
+describe('gateSearchCall · budget（第 7 道闸）', () => {
   it('预算为 0 → budget_exhausted', () => {
     const verdict = gateSearchCall('search_books', { query: 'q' }, ctx({ budgetRemaining: { searchCalls: 0, pageReads: 5 } }));
     expect(verdict).toMatchObject({ ok: false, code: 'budget_exhausted' });
@@ -211,6 +355,98 @@ describe('gateSearchCall · 完整来源无预算拒绝', () => {
       }),
     );
     expect(verdict).toMatchObject({ ok: false, code: 'source_exhausted' });
+  });
+});
+
+describe('gateSearchCall · evidence assessment（第 8 道闸，P0-3）', () => {
+  const SUFFICIENT_ASSESSMENT = {
+    answerDimensions: [{
+      id: 'definition',
+      label: '核心定义',
+      necessity: 'required' as const,
+      status: 'supported' as const,
+      supportingAliases: ['src_1'],
+    }],
+    verdict: 'sufficient_complete' as const,
+  };
+  const INSUFFICIENT_ASSESSMENT = {
+    answerDimensions: [{
+      id: 'definition',
+      label: '核心定义',
+      necessity: 'required' as const,
+      status: 'missing' as const,
+      supportingAliases: [],
+    }],
+    verdict: 'insufficient' as const,
+  };
+
+  it('不携带 assessment → 照旧放行（向后兼容）', () => {
+    const verdict = gateSearchCall('search_books', { query: 'q' }, ctx());
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('携带 insufficient assessment + 合法 gapId → 放行', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'definition', assessment: INSUFFICIENT_ASSESSMENT },
+      ctx(),
+    );
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('携带 insufficient assessment 但 gapId 缺失 → gap_not_open', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', assessment: INSUFFICIENT_ASSESSMENT },
+      ctx(),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'gap_not_open' });
+  });
+
+  it('gapId 指向已 supported 的维度 → gap_not_open', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'definition', assessment: SUFFICIENT_ASSESSMENT },
+      ctx({ knownAliasOrdinals: new Set([1]) }),
+    );
+    // 全部 required 已 supported，优先判 all_required_supported（而非单纯的 gap_not_open）
+    expect(verdict).toMatchObject({ ok: false, code: 'all_required_supported' });
+  });
+
+  it('全部 required 维度已 supported，模型仍请求继续检索 → all_required_supported', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', assessment: SUFFICIENT_ASSESSMENT },
+      ctx({ knownAliasOrdinals: new Set([1]) }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'all_required_supported' });
+  });
+
+  it('supportingAliases 引用未登记别名 → invalid_assessment_alias', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'definition', assessment: SUFFICIENT_ASSESSMENT },
+      ctx({ knownAliasOrdinals: new Set() }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'invalid_assessment_alias' });
+  });
+
+  it('search_web 同样受 assessment 门禁约束', () => {
+    const verdict = gateSearchCall(
+      'search_web',
+      { query: 'q', assessment: SUFFICIENT_ASSESSMENT },
+      ctx({ knownAliasOrdinals: new Set([1]) }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'all_required_supported' });
+  });
+
+  it('assessment 形状不对 → 视为未携带，照旧放行', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', assessment: { garbage: true } },
+      ctx(),
+    );
+    expect(verdict.ok).toBe(true);
   });
 });
 

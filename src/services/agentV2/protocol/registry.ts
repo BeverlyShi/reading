@@ -36,6 +36,48 @@ export interface ResearchBudgetLimits {
   pageReads: number;
 }
 
+/**
+ * P0-4a（BEV-368 §8.5）：收口事实拆成两个正交维度——「为什么停止搜索」与「最后由谁提交」，
+ * 单一三态枚举会混淆二者（协议校验失败也可能触发系统代提交，却未必先发生预算收口）。
+ * 本次只做持久化前置：落库 + 恢复透传，不改 Gate/Compose/Repair 的判定语义（P0-4b）。
+ */
+export type ClosureReason =
+  | 'search_budget'
+  | 'read_budget'
+  | 'turn_limit'
+  | 'no_progress'
+  | 'elapsed_time'
+  /**
+   * 模型自己的语义判断触发的收口——落库路径有二：submit_answer 随附的 Evidence Assessment
+   * 判 sufficient_*（P0-3，见 research/loopLand.ts landSubmitAnswer）；证据边界收口修复新增
+   * 的「work 轮里某次检索调用自评 sufficient_complete，落地后立即标记强制收口」（见
+   * research/loopDriver.ts SELF_ASSESSED_SUFFICIENT_DIMENSION，closureReasonForGuardDimension
+   * 把该 dimension 也映射到这里，两条路径共用同一个 ClosureReason 值）。
+   */
+  | 'semantic_sufficient';
+
+/** researcher=模型正常 submit_answer；system_fallback=系统代提交（loopDriver.ts systemForcedSubmit） */
+export type SubmissionOrigin = 'researcher' | 'system_fallback';
+
+/**
+ * research/loopGuard.ts 触发维度字符串（含 research/loopDriver.ts 的
+ * SELF_ASSESSED_SUFFICIENT_DIMENSION，虽然它不是 guard 产出而是研究员自评触发，但走的是
+ * 同一套 markForcedClosure 落库通道，映射放在这里维护更集中）→ ClosureReason 的显式映射，
+ * 供 persistence/registrySessionStore.ts markForcedClosure 落库时调用。dimension 未收录
+ * （理论上不该发生，防御性兜底）时返回 undefined，不落 closure_reason 列。
+ */
+export function closureReasonForGuardDimension(dimension: string): ClosureReason | undefined {
+  switch (dimension) {
+    case 'max_search_calls': return 'search_budget';
+    case 'max_page_reads': return 'read_budget';
+    case 'max_turns': return 'turn_limit';
+    case 'max_elapsed_ms': return 'elapsed_time';
+    case 'no_progress': return 'no_progress';
+    case 'self_assessed_sufficient': return 'semantic_sufficient';
+    default: return undefined;
+  }
+}
+
 export interface ResearchSessionV2 {
   schemaVersion: AgentSchemaVersion;
   researchSessionId: string;
@@ -48,6 +90,17 @@ export interface ResearchSessionV2 {
   /** 跨进程累计墙钟（ms）。重启续跑只累加，不归零 */
   elapsedMs: number;
   terminationReason?: string;
+  /**
+   * P0-4a：Guard 判定强制收口时落的机械触发维度（closureReasonForGuardDimension 的映射结果）。
+   * 老会话（列新增前创建）恒为 undefined，不代表「未曾强制收口」——那件事仍只能靠
+   * terminationReason 的 `forced_closure:` 前缀判定（见 loopDriver.ts forcedClosureMarked）。
+   */
+  closureReason?: ClosureReason;
+  /**
+   * P0-4a：submit_answer 落 answer_pending 时原子写入的提交来源。老会话恒为 undefined。
+   * 消费方在本任务内只做透传，不据此改变 complete/partial 判定（P0-4b 才切换该语义）。
+   */
+  submissionOrigin?: SubmissionOrigin;
   /** 预留：会话结束时挂起的决策引用 */
   pendingDecisionRef?: string;
 }
@@ -109,6 +162,13 @@ export interface SearchAttemptRecord {
   targetRefs: string[];
   status: SearchAttemptStatus;
   errorCode?: string;
+  /**
+   * P1-1（BEV-368 §8.7）：本次调用若携带了非空 gapId，落 gapFingerprint(gapId, tool,
+   * targetRefs) 的完整指纹串（不是裸 gapId）——同 queryFingerprint 一样在研究层（
+   * research/tools/toolGate.ts）算好再落库，持久层只存取不重算，避免持久层反向依赖
+   * research/queryFingerprint.ts。不带 gapId 的调用此列为 undefined。
+   */
+  gapFingerprint?: string;
 }
 
 export interface SearchCandidateRecord {
@@ -128,6 +188,13 @@ export interface SearchCandidateRecord {
    * read_page=读页抽取段落。只对 web 候选有意义，book 候选不设置该字段。
    */
   origin?: 'search' | 'read_page';
+  /**
+   * P0-3B（BEV-368 §8.4）：AI 生成的上下文注释（paragraph_chunks.context_text），只帮助
+   * 模型判断"为什么命中"，不是原始正文——不进 sourceFacts，验真/晋升链路一律不读这个字段
+   * （见 quoteVerification.verificationCorpusOf 头注释）。只对 book 候选可能存在；登记时
+   * 固化，恢复/重放只读持久化值，不回查 paragraph_chunks（同 snippet 的前缀稳定性取舍）。
+   */
+  contextNote?: string;
 }
 
 /** 派生结果，不落库（elapsedMs 取自 session 行，其余均按需 COUNT 现算） */
@@ -161,7 +228,7 @@ export function parseAlias(alias: string): number | null {
 
 /**
  * 结构化拒绝码。invalid_arguments 与 scope_violation..concurrency_limit 由
- * research/tools/toolGate.ts 的六道闸产出；research_not_started 是驱动器在没有
+ * research/tools/toolGate.ts 的七道闸产出；research_not_started 是驱动器在没有
  * begin_research 陪伴时的独立拒绝；
  * timeout/search_failed 用于 status='failed' 时说明技术性失败原因（同一个 RejectionCode
  * 字段承载「模型可读的拒因」与「模型可读的失败原因」，二者共享同一种展示形状）。
@@ -182,6 +249,24 @@ export function parseAlias(alias: string): number | null {
  * BEV-378 追加一个：extraction_junk——read_page 抓到的正文质量闸判定不合格（疑似导航/
  * 壳页，抽不出一段像样的正文），该次 read_page 直接失败、不登记候选（见 passageExtract.ts
  * 的 hasSubstantivePassage）。
+ *
+ * P0-2 追加一个：query_language_mismatch——search_books 的 query 与目标书正文语言明显
+ * 不符（保守 script 级判定，见 research/tools/toolGate.ts 第 5 道闸 / research/tools/
+ * queryLanguage.ts），只在目标书语言可信且唯一时判定，宁可漏拦不可误拦。
+ *
+ * P0-3 追加三个，均由 research/tools/toolGate.ts 第 8 道闸（research/evidenceAssessment.ts
+ * checkAssessmentForSearchCall）产出，只在本次调用携带了合法解析的 Evidence Assessment 时
+ * 才可能触发——未携带 assessment 的调用不受这三个拒因影响（见 research/evidenceAssessment.ts
+ * 头注释「解析宽松、拒绝保守」）：gap_not_open（openGapId 缺失，或未指向一个仍是
+ * required 且 missing 的维度）、all_required_supported（assessment 显示全部 required 维度
+ * 均已 supported，却仍请求继续检索——本会话的 closureReason 会在这里落 semantic_sufficient，
+ * 见 persistence/registrySessionStore.ts markSemanticSufficientClosure）、
+ * invalid_assessment_alias（supportingAliases 引用了本会话尚未登记的别名）。
+ *
+ * P1-1（BEV-368 §8.7）追加一个：duplicate_evidence_gap——本次调用携带的 gapId 与工具/目标
+ * 范围组合（research/queryFingerprint.ts gapFingerprint）已在本会话被有效尝试过（非
+ * rejected/failed），只在调用携带非空 gapId 时才可能触发，与 duplicate_query（query 原文
+ * 判重）是正交的两道闸，见 research/tools/toolGate.ts 第 7 道闸。
  */
 export type RejectionCode =
   | 'invalid_arguments'
@@ -203,7 +288,12 @@ export type RejectionCode =
   | 'empty_content'
   | 'no_relevant_passage'
   | 'research_closure_only'
-  | 'extraction_junk';
+  | 'extraction_junk'
+  | 'query_language_mismatch'
+  | 'gap_not_open'
+  | 'all_required_supported'
+  | 'invalid_assessment_alias'
+  | 'duplicate_evidence_gap';
 
 /**
  * search_books / search_web 单次调用的模型可见结果。模型可见面只有 alias/snippet/
@@ -222,6 +312,11 @@ export interface SearchToolResult {
     locatorHint?: string;
     /** BEV-378：候选来历，供 loopMessages 渲染 [snippet]/[page]/[book] 标记；book 候选不设置 */
     origin?: 'search' | 'read_page';
+    /**
+     * P0-3B（BEV-368 §8.4）：AI 生成的导航说明，只帮助判断"为什么命中"，non-citable——
+     * 渲染层必须显式标注，不能只靠字段名暗示；仅 book 候选可能带此字段。
+     */
+    contextNote?: string;
   }>;
   budgetRemaining: { searchCalls: number; pageReads: number };
   /**
@@ -250,6 +345,14 @@ export interface SubmitAnswerArgs {
   limitations?: string[];
   /** BEV-378 P0：正文里每个别名对应的逐字引文依据；可选仅为兼容旧 transcript 重放 */
   citationQuotes?: CitationQuote[];
+  /**
+   * P0-3：最终 Evidence Assessment（见 protocol/researchAssessment.ts）。刻意不在这里精确
+   * 类型化——协议层（assertSubmitAnswerArgs）只做外形放行，不深校验，交给
+   * research/evidenceAssessment.ts 的 parseEvidenceAssessment 按「解析宽松、拒绝保守」原则
+   * 惰性解析：形状不对时按未提交处理，不阻断整次 submit_answer（同 search_books/search_web
+   * 的 assessment 参数一个取舍）。
+   */
+  assessment?: unknown;
 }
 
 /**

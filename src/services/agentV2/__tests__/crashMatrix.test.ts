@@ -36,7 +36,7 @@ import { InMemoryAgentRepository, frozenTask } from '../testing';
 import { createResearcherLoopService, neverStopGuard } from '../research/loopDriver';
 import type { ResearcherLoopDeps } from '../research/loopDriver';
 import { landTurn } from '../research/loopLand';
-import type { LoopCtx } from '../research/loopTypes';
+import { SYSTEM_FORCED_SUBMIT_TOOL_USE_ID, type LoopCtx } from '../research/loopTypes';
 import { actionIdFor } from '../research/actionId';
 import type { ToolExecutorDeps } from '../research/toolExecutor';
 import { createAgentWorkflowMachine } from '../workflowMachine';
@@ -179,6 +179,7 @@ async function setupLoop(opts: LoopSetupOptions = {}) {
       addElapsedMs: registryStore.addElapsedMs,
       setSessionTermination: registryStore.setSessionTermination,
       markForcedClosure: registryStore.markForcedClosure,
+      markAnswerPending: registryStore.markAnswerPending,
       citableCandidatesForSession: registryStore.citableCandidatesForSession,
     },
     transcript: {
@@ -406,6 +407,113 @@ describe('崩溃矩阵 4 · 模型调用 operation completed、assistant transcr
   });
 });
 
+// ═══════════════ P0-4a：closureReason + submissionOrigin 持久化前置崩溃恢复 ═══════════════
+//
+// BEV-368 §8.5「持久化与恢复是改 Gate 前的硬前提」：两个字段必须在提交进入 answer_pending
+// 前完成持久化，恢复路径直接读取，不扫描 transcript 猜测。以下四个用例只断言持久化事实本身，
+// 不触碰 Gate/Compose/Repair 的任何判定（P0-4b 的范围）。
+
+describe('崩溃矩阵 · systemForcedSubmit 落 answer_pending 后崩溃，恢复读到 submissionOrigin=system_fallback', () => {
+  it('resume() 后持久化会话的 submissionOrigin 为 system_fallback', async () => {
+    const { deps } = await setupLoop();
+    await createSession();
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!session) throw new Error('会话创建失败');
+    const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+
+    // 系统代提交：landSubmitAnswer 落地时应把 submission_origin 原子写为 system_fallback。
+    const land = await landTurn({
+      ctx, session, turnIndex: 0,
+      fullToolCalls: [{
+        toolUseId: SYSTEM_FORCED_SUBMIT_TOOL_USE_ID, tool: 'submit_answer',
+        input: { coverage: 'partial', answerDraft: '系统代提交答案', limitations: ['系统代提交，未经模型综合'] },
+      }],
+      workToolUseIds: new Set([SYSTEM_FORCED_SUBMIT_TOOL_USE_ID]),
+    });
+    expect(land.kind).toBe('answer_submitted');
+
+    // 崩溃点之后的恢复：resume() 走 outcomeForAnswerPending，会话直接从持久化列读取。
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+
+    const recovered = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(recovered?.status).toBe('answer_pending');
+    expect(recovered?.submissionOrigin).toBe('system_fallback');
+  });
+});
+
+describe('崩溃矩阵 · 模型正常 submit_answer 后崩溃，恢复读到 submissionOrigin=researcher', () => {
+  it('resume() 后持久化会话的 submissionOrigin 为 researcher', async () => {
+    const { deps } = await setupLoop();
+    await createSession();
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!session) throw new Error('会话创建失败');
+    const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+
+    const land = await landTurn({
+      ctx, session, turnIndex: 0,
+      fullToolCalls: [{
+        toolUseId: 'tu-model-submit', tool: 'submit_answer',
+        input: { coverage: 'complete', answerDraft: '模型正常提交答案' },
+      }],
+      workToolUseIds: new Set(['tu-model-submit']),
+    });
+    expect(land.kind).toBe('answer_submitted');
+
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+
+    const recovered = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(recovered?.status).toBe('answer_pending');
+    expect(recovered?.submissionOrigin).toBe('researcher');
+  });
+});
+
+describe('崩溃矩阵 · forced closure 触发后崩溃，closure_reason 已落库', () => {
+  it('markForcedClosure 按 guard 维度原子写入 closure_reason，termination_reason 前缀不变', async () => {
+    await setupLoop(); // 建父行 conversation，createSession 的 FK 依赖
+    await createSession();
+
+    await registryStore.markForcedClosure(SESSION_ID, 'max_turns');
+
+    const recovered = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(recovered?.status).toBe('active'); // forced 轮 session 仍 active，语义不变
+    expect(recovered?.terminationReason).toBe('forced_closure:max_turns'); // 既有前缀读取方不受影响
+    expect(recovered?.closureReason).toBe('turn_limit'); // 新增正交事实
+  });
+});
+
+describe('崩溃矩阵 · 老会话（closure_reason/submission_origin 两列 NULL）恢复不炸', () => {
+  it('两列从未写入时读出 undefined，resume() 正常返回 answer_submitted', async () => {
+    const { deps } = await setupLoop(); // 建父行 conversation，createSession 的 FK 依赖
+    await createSession();
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!session) throw new Error('会话创建失败');
+
+    // 模拟迁移前遗留的写入路径：直接置 answer_pending，绕开 markAnswerPending，
+    // 复现「两列新增前创建的会话」的持久化形态（两列恒 NULL）。
+    await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+      kind: 'assistant', turnIndex: 0, ordinal: 0,
+      toolCalls: [{ toolUseId: 'tu-legacy-submit', tool: 'submit_answer', input: { coverage: 'complete', answerDraft: '老会话答案' } }],
+    });
+    await registryStore.setSessionStatusV2(SESSION_ID, 'answer_pending');
+
+    const beforeResume = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(beforeResume?.closureReason).toBeUndefined();
+    expect(beforeResume?.submissionOrigin).toBeUndefined();
+
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', answerDraft: '老会话答案' });
+
+    const recovered = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(recovered?.closureReason).toBeUndefined();
+    expect(recovered?.submissionOrigin).toBeUndefined();
+  });
+});
+
 describe('崩溃矩阵 8 · 取消处理中崩溃（abort 已发、session 未置 cancelled）', () => {
   it('恢复后走 cancel() 收敛 cancelled，不触发任何模型调用（不重启研究）', async () => {
     const { deps, callCount } = await setupLoop({
@@ -497,7 +605,12 @@ function makeLoopStub(outcome: ResearcherLoopOutcome): ResearcherLoopService {
     });
     await registryStore.registerCandidate(candidate);
     if (outcome.kind === 'answer_submitted') {
-      await registryStore.setSessionStatusV2(RESEARCH_SESSION2_ID, 'answer_pending');
+      // P0-4b（BEV-368 §8.5）：真实 landSubmitAnswer 原子写入 submission_origin——本文件全部
+      // outcome 都在模拟模型正常 submit_answer（非系统代提交），落 'researcher' 与生产语义
+      // 一致；否则 submissionOrigin 缺省会被 answerActorsV2.ts 保守兜底为 system_fallback，
+      // 让 Risk Gate 的 noRejectedNoForced 误判为 forced，把本该 low_risk 的用例错路由到
+      // needs_review。
+      await registryStore.markAnswerPending(RESEARCH_SESSION2_ID, 'researcher');
     }
   }
   return {

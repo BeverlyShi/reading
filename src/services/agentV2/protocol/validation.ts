@@ -285,6 +285,15 @@ export function assertResearchSessionV2(value: unknown): asserts value is Resear
     throw new ProtocolValidationError(protocol, 'elapsedMs must be a number');
   }
   optionalString(session.terminationReason, protocol, 'terminationReason');
+  // P0-4a：两个正交收口字段（BEV-368 §8.5），nullable——老会话恒 undefined。
+  if (session.closureReason !== undefined && ![
+    'search_budget', 'read_budget', 'turn_limit', 'no_progress', 'elapsed_time', 'semantic_sufficient',
+  ].includes(String(session.closureReason))) {
+    throw new ProtocolValidationError(protocol, 'invalid closureReason');
+  }
+  if (session.submissionOrigin !== undefined && !['researcher', 'system_fallback'].includes(String(session.submissionOrigin))) {
+    throw new ProtocolValidationError(protocol, 'invalid submissionOrigin');
+  }
   optionalString(session.pendingDecisionRef, protocol, 'pendingDecisionRef');
 }
 
@@ -381,6 +390,14 @@ const REJECTION_CODES: RejectionCode[] = [
   'research_not_started',
   'timeout',
   'search_failed',
+  // P0-2：search_books 专属，见 research/tools/toolGate.ts 第 5 道闸。
+  'query_language_mismatch',
+  // P0-3：Evidence Assessment 机械校验，见 research/tools/toolGate.ts 第 8 道闸。
+  'gap_not_open',
+  'all_required_supported',
+  'invalid_assessment_alias',
+  // P1-1：evidence-gap 组合指纹判重，见 research/tools/toolGate.ts 第 7 道闸。
+  'duplicate_evidence_gap',
 ];
 
 export function assertSearchToolResult(value: unknown): asserts value is SearchToolResult {
@@ -414,6 +431,7 @@ export function assertSearchToolResult(value: unknown): asserts value is SearchT
     if (candidate.origin !== undefined && !['search', 'read_page'].includes(String(candidate.origin))) {
       throw new ProtocolValidationError(protocol, 'candidates.origin invalid');
     }
+    optionalString(candidate.contextNote, protocol, 'candidates.contextNote');
   });
   const budgetRemaining = record(result.budgetRemaining, protocol);
   if (
@@ -432,7 +450,8 @@ export function assertSearchToolResult(value: unknown): asserts value is SearchT
         throw new ProtocolValidationError(protocol, 'sourceCoverage.coverage invalid');
       }
       if (![
-        'full_text_loaded', 'chapter_fully_read', 'structural_sample', 'semantic_hits',
+        'full_text_loaded', 'chapter_fully_read', 'structural_sample',
+        'skeleton_first_paragraph', 'semantic_hits',
       ].includes(String(state.reason))) {
         throw new ProtocolValidationError(protocol, 'sourceCoverage.reason invalid');
       }

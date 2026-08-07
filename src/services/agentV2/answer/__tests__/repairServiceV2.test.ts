@@ -116,6 +116,23 @@ describe('createRepairServiceV2 — 逐字引文依据（BEV-378 P0）', () => {
   });
 });
 
+describe('createRepairServiceV2 — coverage 升级许可（证据边界收口修复后不再按提交来源区分）', () => {
+  it('升级许可写在 system prompt 里，payload 不再携带按来源区分的政策文本', async () => {
+    const complete = vi.fn().mockResolvedValue(
+      chatResult('{"answerDraft":"修复后正文 [[cite:src_1]]。","coverage":"partial","limitations":["缺材料"]}'),
+    );
+    await createRepairServiceV2({ complete })
+      .repair(baseInput(), new AbortController().signal);
+
+    const messages = complete.mock.calls[0][0] as Array<{ content: string | null }>;
+    const systemMessage = messages[0];
+    expect(systemMessage?.content).toContain('升级为 "complete"');
+    const userMessage = messages.find(m => typeof m.content === 'string' && m.content.includes('<allowlist>'));
+    expect(userMessage?.content).not.toContain('本次由系统代为提交');
+    expect(userMessage?.content).not.toContain('本次提交由研究员');
+  });
+});
+
 describe('repairExcerptCharsFor — allowlist 体积按候选数摊分（BEV-378 P0）', () => {
   it('候选少时给足上限', () => {
     expect(repairExcerptCharsFor(1)).toBe(REPAIR_ALLOWLIST_EXCERPT_MAX_CHARS);

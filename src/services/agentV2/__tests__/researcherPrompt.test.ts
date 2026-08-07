@@ -19,6 +19,7 @@ describe('RESEARCHER_SYSTEM_PROMPT · 前提陷阱开口（BEV-377 P1-4）', () 
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('### 目标与事实边界');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('### 工具使用原则');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('### 引用规则');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('### Evidence Assessment（结构化自评）');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('### 结束研究');
     expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('每轮 search_books/search_web/read_page');
     expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('系统已提示本轮为强制收口');
@@ -28,6 +29,30 @@ describe('RESEARCHER_SYSTEM_PROMPT · 前提陷阱开口（BEV-377 P1-4）', () 
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('完全没有合法可引用证据时不得调用 submit_answer');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('blocked/no_usable_evidence');
     expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('不要零引用提交，如实用 coverage="partial"');
+  });
+});
+
+describe('RESEARCHER_SYSTEM_PROMPT · contextNote 防误引（P0-3B，BEV-368 §8.4）', () => {
+  it('明确 context_note 是 non-citable 导航说明，禁止据此生成引文/事实主张', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('context_note [non-citable]');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不得从 context_note');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('citationQuotes');
+  });
+});
+
+describe('RESEARCHER_SYSTEM_PROMPT · Evidence Assessment 结构化自评（P0-3）', () => {
+  it('要求围绕"需要什么/已覆盖什么"建立维度，禁止把材料偶然出现的内容都升级为 required', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('回答用户原问题需要哪些证据维度、这些材料已经覆盖了哪些');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不要因为');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('材料里偶然出现某个话题就把它升级为 required');
+  });
+
+  it('要求维度集合跨轮稳定，且全部 required 已 supported 时应直接提交而非继续检索', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('维度集合本身保持');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('确实有错误');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('全部 required 维度已');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('supported 时不要再检索，应直接调用');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('submit_answer');
   });
 });
 
@@ -66,5 +91,56 @@ describe('buildContractSummary · 当前日期注入（BEV-368）', () => {
   it('输出含"今天日期："行，给模型一个当前日期锚点', () => {
     const summary = buildContractSummary(MIN_SESSION);
     expect(summary).toMatch(/今天日期：\d{4}-\d{2}-\d{2}（周[一二三四五六日]）/);
+  });
+});
+
+describe('buildContractSummary · 目标资源语言（P0-2）', () => {
+  it('resourceLanguages 有值时显式列出每本书的语言标注', () => {
+    const contract: TaskContract = {
+      ...MIN_CONTRACT,
+      resolvedScope: {
+        status: 'resolved',
+        confidence: 'high',
+        targets: [{ type: 'named_book', ref: 'book:b1', label: '《Busy》' }],
+      },
+      resourceLanguages: { b1: 'en' },
+    };
+    const session: ResearchSessionV2 = { ...MIN_SESSION, contract };
+    const summary = buildContractSummary(session);
+    expect(summary).toContain('目标资源语言');
+    expect(summary).toContain('《Busy》：English (en)');
+  });
+
+  it('resourceLanguages 缺省（未回填/判不准）时不出现该段落，不猜', () => {
+    const contract: TaskContract = {
+      ...MIN_CONTRACT,
+      resolvedScope: {
+        status: 'resolved',
+        confidence: 'high',
+        targets: [{ type: 'named_book', ref: 'book:b1', label: '《未知语言》' }],
+      },
+    };
+    const session: ResearchSessionV2 = { ...MIN_SESSION, contract };
+    const summary = buildContractSummary(session);
+    expect(summary).not.toContain('目标资源语言');
+  });
+
+  it('多本书语言不同时逐书标注', () => {
+    const contract: TaskContract = {
+      ...MIN_CONTRACT,
+      resolvedScope: {
+        status: 'resolved',
+        confidence: 'high',
+        targets: [
+          { type: 'named_book', ref: 'book:b1', label: '《英文书》' },
+          { type: 'named_book', ref: 'book:b2', label: '《中文书》' },
+        ],
+      },
+      resourceLanguages: { b1: 'en', b2: 'zh' },
+    };
+    const session: ResearchSessionV2 = { ...MIN_SESSION, contract };
+    const summary = buildContractSummary(session);
+    expect(summary).toContain('《英文书》：English (en)');
+    expect(summary).toContain('《中文书》：中文 (zh)');
   });
 });

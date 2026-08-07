@@ -197,7 +197,7 @@ describe('createLoopGuard · coverage 任务预算硬闸（延迟优化第二轮
     expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_turns' } });
   });
 
-  it('evidenceGoal=coverage：检索预算上限收紧到 COVERAGE_SEARCH_CALLS_BUDGET（5），未到默认 12 就已 force_closure', async () => {
+  it('evidenceGoal=coverage：检索预算上限收紧到 COVERAGE_SEARCH_CALLS_BUDGET（4，P0-4b 起不含 bootstrap），未到默认 12 就已 force_closure', async () => {
     const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
       newCandidateCountsByTurn: async () => new Map([[0, 3]]),
       citableCandidatesForSession: async () => [candidate(true)],

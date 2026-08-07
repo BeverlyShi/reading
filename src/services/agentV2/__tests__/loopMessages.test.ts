@@ -2,7 +2,7 @@
  * loopMessages.test.ts — renderSearchToolResult 渲染（BEV-372 + BEV-377 P0-1 notice）
  *
  * 只测确定性渲染本身：同输入必须逐字节稳定（见 research/loopMessages.ts 头注释的
- * 前缀稳定性约束），notice 行渲染在候选列表之后、budgetRemaining 之前。
+ * 前缀稳定性约束），notice 行渲染在候选列表之后、searchAvailability 之前。
  */
 import { describe, it, expect } from 'vitest';
 import { renderSearchToolResult } from '../research/loopMessages';
@@ -21,13 +21,13 @@ function baseResult(overrides: Partial<SearchToolResult> = {}): SearchToolResult
 }
 
 describe('renderSearchToolResult · notice（BEV-377 P0-1）', () => {
-  it('带 notice → 渲染出该行，且位置在候选列表之后、budgetRemaining 之前', () => {
+  it('带 notice → 渲染出该行，且位置在候选列表之后、searchAvailability 之前', () => {
     const result = baseResult({ notice: '本次命中的书为短文档，已一次性返回其全部内容。' });
     const text = renderSearchToolResult(result);
     const lines = text.split('\n');
     const candidateIdx = lines.findIndex(l => l.startsWith('- src_1'));
     const noticeIdx = lines.findIndex(l => l.startsWith('notice: '));
-    const budgetIdx = lines.findIndex(l => l.startsWith('budgetRemaining: '));
+    const budgetIdx = lines.findIndex(l => l.startsWith('searchAvailability: '));
     expect(noticeIdx).toBeGreaterThan(-1);
     expect(noticeIdx).toBeGreaterThan(candidateIdx);
     expect(noticeIdx).toBeLessThan(budgetIdx);
@@ -47,6 +47,23 @@ describe('renderSearchToolResult · notice（BEV-377 P0-1）', () => {
   it('code review 修复 5：不带 notice 的输入重复渲染同样逐字节稳定', () => {
     const result = baseResult();
     expect(renderSearchToolResult(result)).toBe(renderSearchToolResult(result));
+  });
+});
+
+describe('renderSearchToolResult · 二值化预算可见性（P0-4b，BEV-368 §8.5）', () => {
+  it('预算充裕 → searchAvailability/pageReadAvailability 均 available，不含剩余次数数字', () => {
+    const text = renderSearchToolResult(baseResult({ budgetRemaining: { searchCalls: 3, pageReads: 2 } }));
+    expect(text).toContain('searchAvailability: available');
+    expect(text).toContain('pageReadAvailability: available');
+    expect(text).not.toContain('budgetRemaining');
+    expect(text).not.toMatch(/searchCalls=\d/);
+    expect(text).not.toMatch(/pageReads=\d/);
+  });
+
+  it('预算耗尽 → closure_required', () => {
+    const text = renderSearchToolResult(baseResult({ budgetRemaining: { searchCalls: 0, pageReads: 0 } }));
+    expect(text).toContain('searchAvailability: closure_required');
+    expect(text).toContain('pageReadAvailability: closure_required');
   });
 });
 
@@ -78,6 +95,53 @@ describe('renderSearchToolResult · 候选来历标记（BEV-378：citable → o
       ],
     });
     const text = renderSearchToolResult(result);
+    expect(text).toContain('- src_1 [book] book: 原文片段');
+  });
+
+  it('snippet 为空串（如骨架候选，标题已由 source 承载）→ 省略冒号尾巴，不留空冒号', () => {
+    const result = baseResult({
+      candidates: [
+        { alias: 'src_1', snippet: '', citable: true, source: '《书名》· Introduction' },
+      ],
+    });
+    const text = renderSearchToolResult(result);
+    expect(text).toContain('- src_1 [book] 《书名》· Introduction');
+    expect(text).not.toContain('Introduction:');
+  });
+});
+
+describe('renderSearchToolResult · contextNote 分栏渲染（P0-3B，BEV-368 §8.4）', () => {
+  it('候选带 contextNote → 正文行之后另起一行，显式标注 non-citable', () => {
+    const result = baseResult({
+      candidates: [
+        {
+          alias: 'src_1',
+          snippet: '原文片段',
+          citable: true,
+          source: 'book',
+          contextNote: '这段说明为什么命中',
+        },
+      ],
+    });
+    const text = renderSearchToolResult(result);
+    const lines = text.split('\n');
+    const candidateIdx = lines.findIndex(l => l.startsWith('- src_1'));
+    const noteIdx = lines.findIndex(l => l.includes('context_note [non-citable]:'));
+    expect(candidateIdx).toBeGreaterThan(-1);
+    expect(noteIdx).toBe(candidateIdx + 1);
+    expect(text).toContain('context_note [non-citable]: 这段说明为什么命中');
+    // 正文行本身不变（不能只靠字段名暗示，note 必须独立成行、不混进正文）
+    expect(text).toContain('- src_1 [book] book: 原文片段');
+  });
+
+  it('候选不带 contextNote → 不渲染该行，输出与改动前逐字节一致', () => {
+    const result = baseResult({
+      candidates: [
+        { alias: 'src_1', snippet: '原文片段', citable: true, source: 'book' },
+      ],
+    });
+    const text = renderSearchToolResult(result);
+    expect(text).not.toContain('context_note');
     expect(text).toContain('- src_1 [book] book: 原文片段');
   });
 });

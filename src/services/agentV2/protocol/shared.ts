@@ -141,6 +141,15 @@ export interface TaskContract {
    * JSON 及非 investigate 分支；消费方必须把缺省解释为 multi_part（不收紧预算）。
    */
   complexity?: QuestionComplexity;
+  /**
+   * P0-2：目标资源正文语言（bookId → 语言），由 research/loopDriver.ts 在会话创建时用
+   * repository.loadBookLanguages 一次性回填，之后随会话冻结不变（不逐轮重查、不逐轮改写）。
+   * 只对可信回填的书才有条目——未回填/判不准的书没有对应键，绝不猜测。供
+   * researcherPrompt.buildContractSummary 显式告知 Researcher 目标语言，以及
+   * research/tools/toolGate.ts 的机械语言一致性校验消费。key 用 ScopeTarget.ref 解析出的
+   * bookId（book:<id> 与 chapter:<id>:<href> 共享同一个 bookId）。
+   */
+  resourceLanguages?: Record<string, 'zh' | 'en'>;
 }
 
 export interface FrozenTask {

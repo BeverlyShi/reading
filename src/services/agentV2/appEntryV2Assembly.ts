@@ -37,6 +37,7 @@ function productionRegistry(): ResearcherLoopRegistryDeps {
     addElapsedMs: registryStore.addElapsedMs,
     setSessionTermination: registryStore.setSessionTermination,
     markForcedClosure: registryStore.markForcedClosure,
+    markAnswerPending: registryStore.markAnswerPending,
     insertAttempt: registryStore.insertAttempt,
     attemptById: registryStore.attemptById,
     rawResultOf: registryStore.rawResultOf,
@@ -45,11 +46,16 @@ function productionRegistry(): ResearcherLoopRegistryDeps {
     candidateByResultId: registryStore.candidateByResultId,
     candidatesByAction: registryStore.candidatesByAction,
     seenEffectiveFingerprints: registryStore.seenEffectiveFingerprints,
+    // P1-1：evidence-gap 组合指纹判重，见 research/tools/toolGate.ts 第 7 道闸。
+    consumedGapFingerprints: registryStore.consumedGapFingerprints,
     deriveBudgetState: registryStore.deriveBudgetState,
     completedSourceRefs: registryStore.completedSourceRefs,
     candidateByAlias: registryStore.candidateByAlias,
     completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
     citableCandidatesForSession: registryStore.citableCandidatesForSession,
+    // P0-3：Evidence Assessment supportingAliases 合法性校验 + all_required_supported 落库。
+    knownAliasOrdinals: registryStore.knownAliasOrdinals,
+    markSemanticSufficientClosure: registryStore.markSemanticSufficientClosure,
   };
 }
 

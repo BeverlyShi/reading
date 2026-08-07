@@ -119,6 +119,52 @@ describe('registryStore · 会话生命周期', () => {
   });
 });
 
+// P0-3（BEV-368 §8.5 两条 semantic_sufficient 落库路径）：markAnswerPending 的第三个可选
+// closureReason 参数 + markSemanticSufficientClosure，两者共用同一条 COALESCE 不覆盖语义。
+describe('registryStore · closureReason（P0-3 semantic_sufficient 落库路径）', () => {
+  it('markAnswerPending 携带 closureReason=semantic_sufficient → 落库', async () => {
+    await seedSession();
+    await registryStore.markAnswerPending('rs-1', 'researcher', 'semantic_sufficient');
+    const loaded = await registryStore.loadResearchSessionV2('rs-1');
+    expect(loaded?.status).toBe('answer_pending');
+    expect(loaded?.submissionOrigin).toBe('researcher');
+    expect(loaded?.closureReason).toBe('semantic_sufficient');
+  });
+
+  it('markAnswerPending 不传 closureReason → 保持 undefined（与 P0-4a 既有行为一致）', async () => {
+    await seedSession();
+    await registryStore.markAnswerPending('rs-1', 'researcher');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBeUndefined();
+  });
+
+  it('markAnswerPending 不覆盖 Guard 已落的 closureReason（COALESCE）', async () => {
+    await seedSession();
+    await registryStore.markForcedClosure('rs-1', 'max_search_calls');
+    await registryStore.markAnswerPending('rs-1', 'researcher', 'semantic_sufficient');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBe('search_budget');
+  });
+
+  it('markSemanticSufficientClosure：closure_reason 为空时落 semantic_sufficient', async () => {
+    await seedSession();
+    await registryStore.markSemanticSufficientClosure('rs-1');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBe('semantic_sufficient');
+  });
+
+  it('markSemanticSufficientClosure：不覆盖 Guard 已落的 closureReason', async () => {
+    await seedSession();
+    await registryStore.markForcedClosure('rs-1', 'max_turns');
+    await registryStore.markSemanticSufficientClosure('rs-1');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBe('turn_limit');
+  });
+
+  it('markSemanticSufficientClosure：session 非 active（已 answer_pending）时不生效', async () => {
+    await seedSession();
+    await registryStore.markAnswerPending('rs-1', 'researcher');
+    await registryStore.markSemanticSufficientClosure('rs-1');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBeUndefined();
+  });
+});
+
 describe('registryStore · 检索认领（预算 claim）', () => {
   function attempt(actionId: string, overrides: Partial<SearchAttemptRecord> = {}): SearchAttemptRecord {
     return {
@@ -160,6 +206,51 @@ describe('registryStore · 检索认领（预算 claim）', () => {
     const state = await registryStore.deriveBudgetState('rs-1');
     expect(state.spentSearchCalls).toBe(1);
     expect(state.spentPageReads).toBe(1);
+  });
+
+  // P0-4b（BEV-368 §8.5「批次预算」）：coverage 会话 turn 0 的结构 bootstrap 独立计量，
+  // 不占模型自主补搜的预算——deriveBudgetState 的 spentSearchCalls 必须排除它。
+  describe('P0-4b：coverage 会话 turn 0 bootstrap 不占补搜预算', () => {
+    async function seedCoverageSession(sessionId = 'rs-cov') {
+      await conversationStore.createConversation({ id: 'conv-1' });
+      await registryStore.createResearchSessionV2({
+        researchSessionId: sessionId,
+        taskId: `task-${sessionId}`,
+        conversationId: 'conv-1',
+        contract: { ...frozenTask(`task-${sessionId}`).contract, evidenceGoal: 'coverage' },
+        budgetLimits: BUDGET_LIMITS,
+      });
+    }
+
+    it('turn 0 的 3 次 bootstrap search_books（coverage 会话）不计入 spentSearchCalls', async () => {
+      await seedCoverageSession();
+      for (const n of [1, 2, 3]) {
+        await registryStore.insertAttempt(attempt(`act-bootstrap-${n}`, {
+          researchSessionId: 'rs-cov', turnIndex: 0, tool: 'search_books', status: 'completed',
+        }));
+      }
+      const state = await registryStore.deriveBudgetState('rs-cov');
+      expect(state.spentSearchCalls).toBe(0);
+    });
+
+    it('turn ≥1 的补搜调用（同一 coverage 会话）正常计入 spentSearchCalls', async () => {
+      await seedCoverageSession();
+      await registryStore.insertAttempt(attempt('act-bootstrap-1', {
+        researchSessionId: 'rs-cov', turnIndex: 0, tool: 'search_books', status: 'completed',
+      }));
+      await registryStore.insertAttempt(attempt('act-supplemental-1', {
+        researchSessionId: 'rs-cov', turnIndex: 1, tool: 'search_books', status: 'completed',
+      }));
+      const state = await registryStore.deriveBudgetState('rs-cov');
+      expect(state.spentSearchCalls).toBe(1);
+    });
+
+    it('非 coverage 会话（evidenceGoal=relevance）的 turn 0 检索照常计入，不享受 bootstrap 豁免', async () => {
+      await seedSession(); // 默认 relevance
+      await registryStore.insertAttempt(attempt('act-1', { turnIndex: 0, tool: 'search_books', status: 'completed' }));
+      const state = await registryStore.deriveBudgetState('rs-1');
+      expect(state.spentSearchCalls).toBe(1);
+    });
   });
 
   it('settleAttempt 只对 running 生效，重复 settle 返回 false', async () => {

@@ -25,6 +25,9 @@ function makeFakePorts({ vectorResults, ftsResults, chunkRows, rerank, embedQuer
     async getBookIndexedChars() {
       return 500_000; // 远超 DIRECT_READ_MAX_CHARS，不触发短文档直读
     },
+    async getBookLanguage() {
+      return null; // P1-2：未知语言，deriveLexicalQuery 按非英文处理，原文原样透传给 ftsSearch
+    },
     async vectorSearch(_bookId, _queryEmbedding, topK) {
       return vectorResults.slice(0, topK);
     },

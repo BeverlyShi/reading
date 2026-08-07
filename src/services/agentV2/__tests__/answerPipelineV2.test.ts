@@ -119,6 +119,14 @@ function makeLoopStub(opts: {
   candidates?: Array<Omit<SearchCandidateRecord, 'aliasOrdinal'>>;
   contract?: TaskContract;
   outcome: ResearcherLoopOutcome;
+  /**
+   * P0-4b（BEV-368 §8.5）：真实 loopLand.ts 的 landSubmitAnswer 在切 answer_pending 前原子
+   * 写入 submission_origin（见 markAnswerPending）；本桩绕过了完整研究环，直接模拟这一步的
+   * 落库结果。缺省 'researcher'——本文件绝大多数用例都在模拟"模型正常 submit_answer"。
+   * 需要模拟老会话（该列 NULL）时传 undefined，此时 submissionOriginOf 会退回扫描
+   * transcript（本桩不写 transcript，故进一步兜底 system_fallback，见 answerActorsV2.ts）。
+   */
+  submissionOrigin?: 'researcher' | 'system_fallback' | undefined;
 }): ResearcherLoopService {
   let seeded = false;
   async function seed() {
@@ -148,7 +156,12 @@ function makeLoopStub(opts: {
       await registryStore.registerCandidate(candidate);
     }
     if (opts.outcome.kind === 'answer_submitted') {
-      await registryStore.setSessionStatusV2(RESEARCH_SESSION_ID, 'answer_pending');
+      if (opts.submissionOrigin === undefined && 'submissionOrigin' in opts) {
+        // 显式传 undefined：模拟老会话，只做普通状态迁移，不落 submission_origin 列。
+        await registryStore.setSessionStatusV2(RESEARCH_SESSION_ID, 'answer_pending');
+      } else {
+        await registryStore.markAnswerPending(RESEARCH_SESSION_ID, opts.submissionOrigin ?? 'researcher');
+      }
     }
   }
   return {
@@ -613,6 +626,45 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
     expect(finalResult.body).toContain('净室成文后的完整回答');
     expect(finalResult.body).not.toContain('要点：');
   });
+
+  it('证据边界收口修复：系统代提交的样板 limitation 不传给 compose', async () => {
+    const { SYSTEM_FORCED_SUBMIT_LIMITATION } = await import('../research/loopDriver');
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'partial',
+        answerDraft: '研究环未能正常收口，以下为已检索到的相关证据要点：\n- 要点 [[cite:src_1]]',
+        limitations: [SYSTEM_FORCED_SUBMIT_LIMITATION],
+        citationQuotes: quotes(1),
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+      submissionOrigin: 'system_fallback',
+    });
+    let capturedLimitations: string[] | undefined;
+    // submissionOrigin=system_fallback → Risk Gate 的 noRejectedNoForced 判假 → needs_review，
+    // 需要一次零阻断 review 才能过闸（与本文件其它 system_fallback 用例同口径）。
+    const answerV2: AnswerServiceV2 = {
+      review: async () => reviewResult([]),
+      repair: () => { throw new Error('unexpected call: repair'); },
+      compose: async input => {
+        capturedLimitations = input.notes.limitations;
+        return {
+          schemaVersion: AGENT_V2_SCHEMA_VERSION,
+          answerDraft: '净室成文后的完整回答 [[cite:src_1]]。',
+          citationQuotes: quotes(1),
+          coverage: 'complete',
+        };
+      },
+    };
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+    expect(capturedLimitations).toBeUndefined();
+  });
 });
 
 describe('answerPipelineV2 — compose 失败视同不可用，不得沿用研究环大纲当成文发布', () => {
@@ -908,5 +960,117 @@ describe('answerPipelineV2 — 研究环 blocked/cancelled 直接终止', () => 
 
     const snapshot = await runFromRouting(services, ['cancelled', 'completed', 'failed']);
     expect(snapshot.value).toBe('cancelled');
+  });
+});
+
+describe('answerPipelineV2 — P0-4b 中性收口语义（BEV-368 §8.5）', () => {
+  it('budget_closure 后 submissionOrigin=researcher 提交 complete → gate 不机械否决，直接 finalize complete', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1)],
+      outcome: {
+        kind: 'answer_submitted',
+        // 模拟检索预算耗尽后的收口轮：模型如实自判证据已完整覆盖，正常提交 complete。
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        citationQuotes: quotes(1),
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+      submissionOrigin: 'researcher',
+    });
+    const services = buildServices(repo, loop, notImplementedAnswerV2());
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+    const terminal = await repo.loadTerminalState(TASK_ID);
+    expect(terminal?.kind).toBe('completed');
+    const finalOp = await repo.loadOperation(operationId(TASK_ID, 'finalize', 0));
+    const finalResult = finalOp?.result as { coverage: string };
+    expect(finalResult.coverage).toBe('complete');
+  });
+
+  it('证据边界收口修复：submissionOrigin=system_fallback 提交 complete → 机械层不再否决，Risk Gate 因 forced 走 needs_review 后按 complete 通过', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        citationQuotes: quotes(1),
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+      submissionOrigin: 'system_fallback',
+    });
+    // compose 未注入（answerV2 无 compose）→ gate 直接对研究环草稿判定：机械层不再因
+    // submissionOrigin=system_fallback 否决 complete（证据边界收口修复删除了
+    // system_fallback_complete 规则）；Risk Gate 的 noRejectedNoForced 因 system_fallback
+    // 仍判假 → needs_review，一次零阻断 review 后直接按 complete 终审通过，不需要 repair。
+    const answerV2 = scriptedAnswerV2({
+      reviews: [reviewResult([])],
+    });
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+    const terminal = await repo.loadTerminalState(TASK_ID);
+    expect(terminal?.kind).toBe('completed');
+    const finalOp = await repo.loadOperation(operationId(TASK_ID, 'finalize', 0));
+    const finalResult = finalOp?.result as { coverage: string };
+    expect(finalResult.coverage).toBe('complete');
+  });
+
+  it('老会话 submission_origin=NULL + transcript 含 system_forced_submit → 保守判 system_fallback，机械层不再否决，仍需 needs_review 通过', async () => {
+    const { SYSTEM_FORCED_SUBMIT_TOOL_USE_ID } = await import('../research/loopTypes');
+    const { transcriptStore } = await import('../persistence');
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        citationQuotes: quotes(1),
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+      // 显式传 undefined：模拟 P0-4a 迁移前创建的老会话，submission_origin 列恒 NULL。
+      submissionOrigin: undefined,
+    });
+    // 保守推断出的 system_fallback 不再机械否决 complete，只影响 Risk Gate 的
+    // noRejectedNoForced（→ needs_review），一次零阻断 review 即可通过，无需 repair。
+    const answerV2 = scriptedAnswerV2({
+      reviews: [reviewResult([])],
+    });
+    const services = buildServices(repo, loop, answerV2);
+
+    // makeLoopStub 的 seed() 只建会话/候选、不落 transcript——这里先手动把会话行建好
+    // （agent_research_transcript 的 research_session_id 有 FK，必须先于 transcript 行存在；
+    // createResearchSessionV2 是 ON CONFLICT DO NOTHING 幂等写入，seed() 稍后重复调用不会报错），
+    // 再补一条系统代提交常量 toolUseId 的 assistant 记录，模拟老会话当年真实发生过
+    // systemForcedSubmit。
+    await conversationStore.createConversation({ id: CONVERSATION_ID });
+    await registryStore.createResearchSessionV2({
+      researchSessionId: RESEARCH_SESSION_ID,
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      contract: CONTRACT,
+      budgetLimits: { searchCalls: 8, pageReads: 4 },
+    });
+    await transcriptStore.upsertTranscriptEntry(RESEARCH_SESSION_ID, {
+      kind: 'assistant',
+      turnIndex: 0,
+      ordinal: 0,
+      toolCalls: [{
+        toolUseId: SYSTEM_FORCED_SUBMIT_TOOL_USE_ID,
+        tool: 'submit_answer',
+        input: { coverage: 'complete', answerDraft: 'x', citationQuotes: [] },
+      }],
+    });
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
   });
 });

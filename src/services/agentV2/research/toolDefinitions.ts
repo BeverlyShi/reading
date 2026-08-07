@@ -57,20 +57,27 @@ const BEGIN_RESEARCH_DESCRIPTION = [
 const SEARCH_BOOKS_DESCRIPTION = [
   '在书籍正文中做语义检索，取回与查询相关的原文片段。',
   '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
+  '部分结果附带 context_note [non-citable]：AI 生成的导航说明，只用于判断命中是否相关、',
+  '覆盖了哪个语义角色（定义/原因/方案等），不是书籍原文——禁止从 context_note 生成',
+  'citationQuotes 或事实性主张，citation quote 与事实主张只能取自候选正文本身。',
 ].join('');
 
 const SEARCH_BOOKS_QUERY_DESCRIPTION = [
-  '查名词、概念、数据的出处：用带主体的紧凑关键词串即可（如"检视阅读 类型 做法"）。',
-  '问原因、论证、观点、对比：用一个短自然句并保留疑问词（为什么/如何/是什么），',
-  '不要把疑问降格成"理由/原因"这类名词词尾（反例："开源模型毫无价值 理由"；',
-  '正例："作者为什么认为开源模型毫无价值"）。同一主题的多个侧面合并在一条 query 里，不要拆成多条检索；',
+  '定义、原因、论证、观点、比较类问题：用一个完整自然短句并保留疑问词（为什么/如何/是什么），',
+  '不要把疑问句和关键词标签硬拼在一起——反例："What is Busy Brain definition"、',
+  '"X meaning explained"、"开源模型毫无价值 理由"；正例：How does the book define ',
+  '"Busy Brain"?、"作者为什么认为开源模型毫无价值"。只有查专名、数字、逐字出处定位这类',
+  '不需要语义理解的检索才允许用带主体的紧凑关键词串（如"检视阅读 类型 做法"）。',
+  'query 要描述当前尚缺的哪一份证据，不要机械复述用户问题原句、也不要把问题里的名词堆叠罗列——',
+  '先想清楚"我现在还不知道什么"，再把这个缺口写成一句自然的检索请求。',
+  '同一证据缺口的多个侧面合并在一条 query 里，不要拆成多条检索；',
   '但互不重叠的独立证据缺口应拆成多条 query，除非只剩最后一个缺口，否则应在同一轮并发提交',
   '2-3 条（每轮最多 3 个工具调用，与 search_web/read_page 共享同一上限）——逐轮串行地',
   '一次只试探一个方向、连续多轮各发一条近义改写，是浪费预算的反模式。',
   '多部分枚举类问题（按周/按章/分要素逐项列举）：一轮并发 3 条 query 分别覆盖不同部分，',
   '至多两轮取齐后收口。',
-  'query 语言必须与目标书籍的正文语言一致（见可引用资源清单中的语言标注）——',
-  '英文书用英文 query，中文书用中文 query；清单未标注语言时依用户问题语言。',
+  'query 语言必须与目标书籍的正文语言一致（见冻结研究上下文里的"目标资源语言"）——',
+  '英文书用英文 query，中文书用中文 query；未标注语言时依用户问题语言。',
 ].join('');
 
 const SEARCH_WEB_DESCRIPTION = [
@@ -87,7 +94,7 @@ const READ_PAGE_DESCRIPTION = [
   'search_web 的检索摘要本身已可直接引用，只有摘要内容截断、或论断复杂需要完整上下文时',
   '才需要调用本工具。书内片段与已经读页产出的别名不需要、也不能再次调用本工具。',
   '已经读取过的页面会直接返回此前抽取好的段落，不会重复下载。',
-  '消耗读页预算（budgetRemaining.pageReads），额度耗尽后无法再调用。',
+  '消耗读页预算，额度耗尽后（工具结果里的 pageReadAvailability 变为 closure_required）无法再调用。',
   '与 search_books / search_web 共享每轮最多 3 个调用的上限，三者合计计数。',
 ].join('');
 
@@ -113,6 +120,62 @@ const SUBMIT_ANSWER_DESCRIPTION = [
   '不得与其他工具同轮调用；若同轮出现其他调用，其余调用一律被丢弃。',
 ].join('');
 
+// P0-2：可观测的意图信息——queryLanguage 供人工核对/后续分析用，机械语言一致性校验
+// （research/tools/toolGate.ts 第 5 道闸）只看 query 内容本身的 script，不依赖这个字段。
+const QUERY_LANGUAGE_PARAM_DESCRIPTION =
+  '本条 query 使用的语言（ISO 639-1，如 "en"/"zh"），可选，仅供追踪与人工核对。';
+
+// P0-3（BEV-368 §8.3）：Evidence Assessment 的规则写进这里与静态 system prompt
+// （research/researcherPrompt.ts），不逐轮动态注入——协议载体只能是工具参数本身。
+const EVIDENCE_ASSESSMENT_PARAM_DESCRIPTION = [
+  '结构化自评（可选，但选择继续检索前必须给出，且必须是本次调用能推导出充分性判断所依据的',
+  '完整状态——覆盖式提交，不是相对上一轮的增量 diff）：answerDimensions 是回答用户原问题',
+  '所需的证据维度列表，每项含 id（跨轮稳定，供 openGapId 引用）/label/',
+  'necessity=required|optional/status=supported|missing/supportingAliases（已支持该维度的',
+  'src_N 列表）。首次给出材料后据"回答问题需要什么、材料已覆盖什么"建立这份清单，不要把',
+  '材料里偶然出现的内容都升级为 required；此后各轮维度集合本身保持稳定，只更新 status，',
+  '新增/删除/降级 required 维度前必须确认原拆解确有错误。verdict 是整体充分性判断：',
+  'sufficient_complete=必需主张均有证据；sufficient_partial=可给出有用回答但存在真实边界；',
+  'insufficient=仍有不可缺少且未被支持的主张。',
+].join('');
+
+const GAP_ID_PARAM_DESCRIPTION = [
+  '本次检索针对的证据缺口，必须等于本次 assessment.answerDimensions 中某个',
+  'necessity=required 且 status=missing 的维度 id，否则本次调用会被拒绝。全部 required 维度',
+  '均已 supported 时不要再发起检索，应直接调用 submit_answer。',
+].join('');
+
+const EVIDENCE_ASSESSMENT_SCHEMA: object = {
+  type: 'object',
+  description: EVIDENCE_ASSESSMENT_PARAM_DESCRIPTION,
+  properties: {
+    answerDimensions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: '维度标识，跨轮保持稳定，供 gapId 引用' },
+          label: { type: 'string', description: '维度的人类可读说明' },
+          necessity: { type: 'string', enum: ['required', 'optional'] },
+          status: { type: 'string', enum: ['supported', 'missing'] },
+          supportingAliases: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '已支持该维度的 src_N 别名列表（可为空数组）',
+          },
+        },
+        required: ['id', 'label', 'necessity', 'status', 'supportingAliases'],
+      },
+    },
+    verdict: {
+      type: 'string',
+      enum: ['sufficient_complete', 'sufficient_partial', 'insufficient'],
+      description: '整体充分性判断',
+    },
+  },
+  required: ['answerDimensions', 'verdict'],
+};
+
 const SEARCH_BOOKS_TOOL: object = {
   type: 'function',
   function: {
@@ -127,6 +190,9 @@ const SEARCH_BOOKS_TOOL: object = {
           items: { type: 'string' },
           description: '限定检索范围的书籍 ref（可选，取自 available_refs）',
         },
+        queryLanguage: { type: 'string', description: QUERY_LANGUAGE_PARAM_DESCRIPTION },
+        gapId: { type: 'string', description: GAP_ID_PARAM_DESCRIPTION },
+        assessment: EVIDENCE_ASSESSMENT_SCHEMA,
       },
       required: ['query'],
     },
@@ -152,6 +218,9 @@ const SEARCH_WEB_TOOL: object = {
           enum: ['general', 'news', 'finance'],
           description: '结果领域（可选）。股价/行情/财务数据类问题必须用 finance；时事新闻用 news；其余省略或 general',
         },
+        queryLanguage: { type: 'string', description: QUERY_LANGUAGE_PARAM_DESCRIPTION },
+        gapId: { type: 'string', description: GAP_ID_PARAM_DESCRIPTION },
+        assessment: EVIDENCE_ASSESSMENT_SCHEMA,
       },
       required: ['query'],
     },
@@ -213,17 +282,25 @@ const SUBMIT_ANSWER_TOOL: object = {
             required: ['alias', 'quote'],
           },
         },
+        assessment: {
+          ...EVIDENCE_ASSESSMENT_SCHEMA,
+          description: '最终 Evidence Assessment（结构同 search_books/search_web）：verdict 反映提交这份答案时的整体充分性判断，应与 coverage 取值逻辑一致（sufficient_complete 对应 complete；sufficient_partial/insufficient 对应 partial）。',
+        },
       },
       required: ['coverage', 'answerDraft', 'citationQuotes'],
     },
   },
 };
 
-// BEV-377 P0-2：强制收口轮专用 description——普通 SUBMIT_ANSWER_DESCRIPTION 允许 complete/
-// partial 二选一，但强制收口时闸门规则（answerGate.ts forced_closure_complete）只认 partial，
-// 若沿用同一份 description 模型会照常规文案选 complete，一提交必被拒绝、白付一轮 repair。
+// P0-4b（BEV-368 §8.5）：强制收口轮专用 description——预算耗尽只表示不能再检索，不预设
+// coverage 必须是 partial，模型本轮如实提交可以是 complete 或 partial。证据边界收口修复：
+// answerGate.ts 已删除"来源即强制 partial"的机械规则（曾经的 system_fallback_complete）——
+// 即便本轮模型仍不配合、最终由系统代提交（loopDriver.ts systemForcedSubmit），coverage 也
+// 不再被闸门机械否决，而是交给 compose 依据终稿与证据自判。
 const FORCED_SUBMIT_ANSWER_DESCRIPTION = SUBMIT_ANSWER_DESCRIPTION
-  + '（本轮为强制收口：coverage 必须取 \'partial\'，并在 limitations 里如实说明研究被截断的原因与未覆盖部分；声称 complete 会被系统拒绝。'
+  + '（本轮为强制收口：检索预算已耗尽，不能再检索，只能调用 submit_answer 提交答案。请如实自判 '
+  + 'coverage——证据已完整覆盖问题选 complete，仍有真实缺口选 partial 并在 limitations 里如实 '
+  + '说明缺口，不得为了图省事而选择性夸大或低报覆盖度。'
   + '本轮输出长度上限已收紧，超长会被截断导致解析失败，务必短语化要点、严守篇幅指引。）';
 
 const FORCED_SUBMIT_ANSWER_TOOL: object = {

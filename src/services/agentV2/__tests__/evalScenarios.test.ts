@@ -209,6 +209,7 @@ async function setupLoop(opts: LoopSetupOptions) {
       addElapsedMs: registryStore.addElapsedMs,
       setSessionTermination: registryStore.setSessionTermination,
       markForcedClosure: registryStore.markForcedClosure,
+      markAnswerPending: registryStore.markAnswerPending,
       citableCandidatesForSession: registryStore.citableCandidatesForSession,
     },
     transcript: {
@@ -456,27 +457,26 @@ describe('评测场景 6 · 证据矛盾场景：两条相互矛盾的检索结�
   });
 });
 
-describe('评测场景 7 · 预算耗尽 → 强制收口 → 诚实 partial', () => {
-  it('强制收口轮模型仍声称 complete 被 Gate 拒（mechanical_fail）→ repair 改 partial → completed(partial)', async () => {
+describe('评测场景 7 · 预算耗尽 → 强制收口 → 中性收口语义（P0-4b，BEV-368 §8.5）', () => {
+  it('强制收口轮模型（researcher）如实自判证据已充分、正常提交 complete → Gate 不机械否决，直接 completed(complete)', async () => {
+    // 预算耗尽只回答"最晚什么时候不能继续检索"，不预设答案必须 partial——只有系统代提交
+    // （submissionOrigin=system_fallback）才强制 partial，模型本轮正常 submit_answer（研究员
+    // 自判）按既有证据校验判定，此处证据齐全（单一书源、1 条合法逐字引文）应直接通过。
     const taskId = nextTaskId();
     const { snapshot, repository } = await runPipeline({
       taskId, conversationId: `conv-${taskId}`,
       guardLimits: { maxTurns: 1 }, // 种子轮落地后 turnCount=1 已达上限，下一轮即强制收口
       decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '仓促作答 [[cite:src_1]]', citationQuotes: [{ alias: 'src_1', quote: '这是书内候选材料的整段正文，用于逐字引文验真' }] } }] }],
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '证据充分的回答 [[cite:src_1]]', citationQuotes: [{ alias: 'src_1', quote: '这是书内候选材料的整段正文，用于逐字引文验真' }] } }] }],
       bookResultsByQuery: { q1: [bookHit('c1')] },
-      reviews: [{ schemaVersion: AGENT_V2_SCHEMA_VERSION, checks: [] }], // BEV-368 R2：空数组=通过
-      repairs: [{
-        schemaVersion: AGENT_V2_SCHEMA_VERSION,
-        answerDraft: '如实收窄后的回答 [[cite:src_1]]',
-        citationQuotes: [{ alias: 'src_1', quote: '这是书内候选材料的整段正文，用于逐字引文验真' }],
-        coverage: 'partial',
-        limitations: ['研究预算已耗尽，未能覆盖全部方面'],
-      }],
+      // 不再需要 reviews/repairs 脚本：低风险直通 finalize，不会触达 Reviewer/Repair。
     });
-    expect(snapshot.value).toBe('partial');
+    expect(snapshot.value).toBe('completed');
     const terminal = await repository.loadTerminalState(taskId);
-    expect(terminal?.kind).toBe('partial');
+    expect(terminal?.kind).toBe('completed');
+
+    const session = await registryStore.loadResearchSessionV2(`research:${taskId}`);
+    expect(session?.submissionOrigin).toBe('researcher');
   });
 });
 

@@ -8,7 +8,7 @@
  */
 
 import type {
-  AgentRuntimeEvent, ProbeContext, ProbeDecision, RefLabel,
+  AgentRuntimeEvent, EvidenceAssessmentSummary, ProbeContext, ProbeDecision, RefLabel,
   RejectionCode, SemanticReviewResult, TranscriptEntry,
 } from './protocol';
 import type { AnswerGateOutcome } from './answer/answerGate';
@@ -16,7 +16,8 @@ import type { AgentEventSink } from './services';
 import {
   setTraceBaseCorrelation,
   sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO, sinkAnswerReviewIO,
-  sinkProbeIO, sinkResearchPromptBudget, sinkResearchToolGate, sinkResearchTranscript, sinkSummaryMaintenance, sinkTurnStart,
+  sinkProbeIO, sinkResearcherDelivery, sinkResearchPromptBudget, sinkResearchToolGate, sinkResearchTranscript,
+  sinkSummaryMaintenance, sinkTurnStart,
   traceRecordingEnabled,
 } from '../aiChatTraceSink';
 
@@ -149,6 +150,15 @@ export interface ToolGateTraceInfo {
   /** 该处若已顺带算出剩余预算就带上；不为了打点单独多查一次库（见 toolExecutor.ts 接线） */
   remainingBudget?: { searchCalls: number; pageReads: number };
   actionId?: string;
+  /**
+   * P0-2：search_books/search_web 模型透传的可观测意图信息，原样落 trace。read_page 没有
+   * 这两个字段。P0-3 起 gapId 会参与门禁判定（见 research/tools/toolGate.ts 第 8 道闸），
+   * 但判定结果体现在 verdict 字段，这里仍只是原样透传，不重复判定逻辑。
+   */
+  queryLanguage?: string;
+  gapId?: string;
+  /** P0-3：本次调用若携带了可解析的 Evidence Assessment，附带摘要（维度数/required missing 数/verdict）——不整体复制 assessment。 */
+  assessment?: EvidenceAssessmentSummary;
 }
 
 export function traceV2ToolGate(researchSessionId: string, turnIndex: number, info: ToolGateTraceInfo): void {
@@ -156,13 +166,59 @@ export function traceV2ToolGate(researchSessionId: string, turnIndex: number, in
     const budgetLabel = info.remainingBudget
       ? ` · 剩余预算 searchCalls=${info.remainingBudget.searchCalls}/pageReads=${info.remainingBudget.pageReads}`
       : '';
+    const intentLabel = [
+      info.queryLanguage ? `queryLanguage=${info.queryLanguage}` : '',
+      info.gapId ? `gapId=${info.gapId}` : '',
+      info.assessment
+        ? `assessment(dims=${info.assessment.dimensionCount},missing=${info.assessment.requiredMissingCount},verdict=${info.assessment.verdict})`
+        : '',
+    ].filter(Boolean).join(' ');
     console.log(
       info.verdict === 'pass'
-        ? `[闸门] ${info.tool} "${info.query}" 放行${budgetLabel}`
-        : `[闸门] ${info.tool} "${info.query}" 拒绝(${info.verdict}) · ${info.budgetConsumed ? '扣预算' : '不扣预算'}${budgetLabel}`,
+        ? `[闸门] ${info.tool} "${info.query}" 放行${budgetLabel}${intentLabel ? ` · ${intentLabel}` : ''}`
+        : `[闸门] ${info.tool} "${info.query}" 拒绝(${info.verdict}) · ${info.budgetConsumed ? '扣预算' : '不扣预算'}${budgetLabel}${intentLabel ? ` · ${intentLabel}` : ''}`,
     );
   }
   void sinkResearchToolGate(researchSessionId, turnIndex, info);
+}
+
+/**
+ * P1-3a：模型实际收到的交付层内容打点（research/toolExecutor.ts assembleDeliveryContexts /
+ * enforceCallBudget 之后）——只记长度与截断标志，不复制正文本身，用于区分「候选已进入
+ * 检索结果」与「候选正文真的交付给了模型」，排查 context_text 参与检索但被预算挤掉的情况。
+ */
+export interface ResearcherDeliveryTraceInfo {
+  toolUseId: string;
+  candidates: Array<{
+    alias: string;
+    snippetOriginalChars: number;
+    snippetDeliveredChars: number;
+    snippetTruncated: boolean;
+    /** P0-3B（BEV-368 §8.4）：只在该候选原本带 contextNote 时才出现，口径同 contextText 三件套 */
+    noteOriginalChars?: number;
+    noteDeliveredChars?: number;
+    noteTruncated?: boolean;
+  }>;
+  contextTextOriginalChars?: number;
+  contextTextDeliveredChars?: number;
+  contextTextTruncated: boolean;
+}
+
+export function traceV2ResearcherDelivery(
+  researchSessionId: string,
+  turnIndex: number,
+  info: ResearcherDeliveryTraceInfo,
+): void {
+  if (consoleEnabled()) {
+    const truncatedCandidates = info.candidates.filter(c => c.snippetTruncated).length;
+    console.log(
+      `[交付] toolUseId=${info.toolUseId} · 候选 ${info.candidates.length} 条（截断 ${truncatedCandidates} 条）`
+      + (info.contextTextDeliveredChars !== undefined
+        ? ` · contextText ${info.contextTextDeliveredChars}字${info.contextTextTruncated ? '（已截断）' : ''}`
+        : ''),
+    );
+  }
+  void sinkResearcherDelivery(researchSessionId, turnIndex, info);
 }
 
 /**

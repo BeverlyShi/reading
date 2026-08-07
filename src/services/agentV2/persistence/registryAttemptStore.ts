@@ -29,6 +29,8 @@ interface AttemptRow {
   target_refs: string;
   status: SearchAttemptStatus;
   error_code: string | null;
+  /** P1-1：可空——只有携带非空 gapId 的调用才有值，见 SearchAttemptRecord.gapFingerprint 头注释 */
+  gap_fingerprint: string | null;
 }
 
 function rowToAttempt(row: AttemptRow): SearchAttemptRecord {
@@ -42,6 +44,7 @@ function rowToAttempt(row: AttemptRow): SearchAttemptRecord {
     targetRefs: safeParse<string[]>(row.target_refs, []),
     status: row.status,
     errorCode: row.error_code ?? undefined,
+    gapFingerprint: row.gap_fingerprint ?? undefined,
   };
 }
 
@@ -109,8 +112,8 @@ export async function insertAttempt(record: SearchAttemptRecord): Promise<boolea
   const result = await db.execute(
     `INSERT INTO agent_search_attempts
        (action_id, research_session_id, turn_index, tool, query, query_fingerprint,
-        target_refs, status, error_code, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        target_refs, status, error_code, gap_fingerprint, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(action_id) DO NOTHING`,
     [
       record.actionId,
@@ -122,6 +125,7 @@ export async function insertAttempt(record: SearchAttemptRecord): Promise<boolea
       JSON.stringify(record.targetRefs),
       record.status,
       record.errorCode ?? null,
+      record.gapFingerprint ?? null,
       now,
       now,
     ],
@@ -203,7 +207,7 @@ export async function attemptById(
   try {
     const rows = await db.select<AttemptRow[]>(
       `SELECT action_id, research_session_id, turn_index, tool, query, query_fingerprint,
-              target_refs, status, error_code
+              target_refs, status, error_code, gap_fingerprint
          FROM agent_search_attempts WHERE action_id = ? AND research_session_id = ?`,
       [actionId, researchSessionId],
     );
@@ -280,6 +284,26 @@ export async function seenFingerprints(researchSessionId: string): Promise<Set<s
   }
 }
 
+/**
+ * P0-3：本会话已登记候选覆盖的全部别名序号（alias_ordinal），供 Evidence Assessment 的
+ * supportingAliases 合法性校验（research/tools/toolGate.ts 第 8 道闸）——本会话内真实存在
+ * 过的别名集合，与「引用资格」（citable）无关，模型自评时引用一条不可引用的候选依然合法。
+ */
+export async function knownAliasOrdinals(researchSessionId: string): Promise<Set<number>> {
+  const db = await agentDb();
+  if (!db) return new Set();
+  try {
+    const rows = await db.select<Array<{ alias_ordinal: number }>>(
+      'SELECT alias_ordinal FROM agent_search_candidates WHERE research_session_id = ?',
+      [researchSessionId],
+    );
+    return new Set(rows.map(r => r.alias_ordinal));
+  } catch (e) {
+    console.warn('[agentV2] knownAliasOrdinals 失败:', e);
+    return new Set();
+  }
+}
+
 /** 同会话已登记候选覆盖过的 result_id 集合，供工具实现判重 */
 export async function seenResultIds(researchSessionId: string): Promise<Set<string>> {
   const db = await agentDb();
@@ -320,6 +344,36 @@ export async function seenEffectiveFingerprints(researchSessionId: string): Prom
 }
 
 /**
+ * P1-1（BEV-368 §8.7）：本会话内已有效消耗过的 evidence-gap 组合指纹 → 命中次数——
+ * 排除 rejected/failed，与 seenEffectiveFingerprints 同一口径（被拒绝或技术失败的尝试
+ * 不该把这个 gap+tool+范围组合永久锁死）。gap_fingerprint 是研究层（research/tools/
+ * toolGate.ts）算好落库的完整指纹串，这里只按值分组计数，不重新计算——避免持久层反向
+ * 依赖 research/queryFingerprint.ts。计数供拒绝文案里的「已尝试 N 次」，不是纯粹的判重
+ * Set：正常情况下命中即拒绝，故大多数 gap 的计数恒为 0 或 1，但同轮并发/历史重放等场景
+ * 允许 >1，如实累计不做上限。
+ */
+export async function consumedGapFingerprints(researchSessionId: string): Promise<Map<string, number>> {
+  const db = await agentDb();
+  if (!db) return new Map();
+  try {
+    const rows = await db.select<Array<{ gap_fingerprint: string }>>(
+      `SELECT gap_fingerprint FROM agent_search_attempts
+        WHERE research_session_id = ? AND status NOT IN ('rejected', 'failed')
+          AND gap_fingerprint IS NOT NULL`,
+      [researchSessionId],
+    );
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      counts.set(row.gap_fingerprint, (counts.get(row.gap_fingerprint) ?? 0) + 1);
+    }
+    return counts;
+  } catch (e) {
+    console.warn('[agentV2] consumedGapFingerprints 失败:', e);
+    return new Map();
+  }
+}
+
+/**
  * BEV-376：作答闸门 Risk Gate 的信号来源之一——同会话内被结构化闸门/预算/技术失败
  * 拒绝过的检索调用数。rejected 单独统计（不含 failed/empty）：那两种是"搜了但没料"，
  * 不代表模型的检索行为本身有问题，只有 rejected 才是真正"越界/超预算/重复"的信号。
@@ -354,7 +408,7 @@ export async function completedReadPageAttemptByUrl(
   try {
     const rows = await db.select<AttemptRow[]>(
       `SELECT action_id, research_session_id, turn_index, tool, query, query_fingerprint,
-              target_refs, status, error_code
+              target_refs, status, error_code, gap_fingerprint
          FROM agent_search_attempts
         WHERE research_session_id = ? AND tool = 'read_page' AND query_fingerprint = ? AND status = 'completed'
         ORDER BY created_at ASC LIMIT 1`,
@@ -406,10 +460,12 @@ interface CandidateRow {
   alias_ordinal: number;
   /** BEV-378：'search'|'read_page'|NULL——存量行为 NULL，读出 undefined 按 'search' 语义处理 */
   origin: string | null;
+  /** P0-3B：AI 生成的上下文注释，NULL=旧候选/无注释/web 候选，见 registry.ts SearchCandidateRecord.contextNote */
+  context_note: string | null;
 }
 
 const CANDIDATE_COLUMNS = `candidate_ref, action_id, research_session_id, source_type, citable,
-       result_id, snippet, source_facts, alias_ordinal, origin`;
+       result_id, snippet, source_facts, alias_ordinal, origin, context_note`;
 
 function rowToCandidate(row: CandidateRow): SearchCandidateRecord {
   return {
@@ -423,6 +479,7 @@ function rowToCandidate(row: CandidateRow): SearchCandidateRecord {
     sourceFacts: safeParse<Record<string, unknown>>(row.source_facts, {}),
     aliasOrdinal: row.alias_ordinal,
     origin: row.origin === 'search' || row.origin === 'read_page' ? row.origin : undefined,
+    contextNote: row.context_note ?? undefined,
   };
 }
 
@@ -559,8 +616,8 @@ export async function registerCandidate(
       await db.execute(
         `INSERT INTO agent_search_candidates
            (candidate_ref, action_id, research_session_id, source_type, citable, result_id,
-            snippet, source_facts, alias_ordinal, created_at, origin)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            snippet, source_facts, alias_ordinal, created_at, origin, context_note)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(candidate_ref) DO NOTHING`,
         [
           record.candidateRef,
@@ -574,6 +631,7 @@ export async function registerCandidate(
           next,
           Date.now(),
           record.origin ?? null,
+          record.contextNote ?? null,
         ],
       );
       const after = await candidateByRef(record.researchSessionId, record.candidateRef);
@@ -613,14 +671,24 @@ export async function registerCandidate(
  * elapsedMs 之外全部现算：spentSearchCalls/spentPageReads 数 agent_search_attempts 里
  * 非 rejected 的行，turnCount 取 agent_research_transcript 的 MAX(turn_index)+1。
  * 不落独立计数表——计数表本身就是又一份要保持同步的状态，COUNT 现算才是唯一真值。
+ *
+ * P0-4b（BEV-368 §8.5「批次预算」）：spentSearchCalls 排除 coverage 会话 turn 0 的结构
+ * bootstrap（loopDriver.ts run() 按 coverageTargets.slice(0,3) 发起的空 query search_books，
+ * 恒在 turn 0）——bootstrap 独立计量，不占模型自主补搜的预算。「coverage 会话的 turn 0」
+ * 是可靠判据而非近似：run() 只在 turn 0 播种 bootstrap 调用，coverage 会话的 turn 0 不会
+ * 混入其它 search_books/search_web 调用（非 coverage 会话的 turn 0 首批检索则正常计入，
+ * 那是模型自己发起的检索，不是系统 bootstrap）。选用「session 关联 + turn_index 过滤」
+ * 而非新增标记列：无需 schema 迁移、无需改 SearchAttemptRecord 形状/8+ 处写入点，判据本身
+ * 又已经是稳定事实，是本次改动里最小的实现。
  */
 export async function deriveBudgetState(researchSessionId: string): Promise<ResearchBudgetState> {
   const db = await requireAgentDb('deriveBudgetState');
   const sessionRows = await db.select<Array<{
     budget_limits: string | null;
     elapsed_ms: number | null;
+    contract: string | null;
   }>>(
-    'SELECT budget_limits, elapsed_ms FROM agent_research_sessions WHERE research_session_id = ?',
+    'SELECT budget_limits, elapsed_ms, contract FROM agent_research_sessions WHERE research_session_id = ?',
     [researchSessionId],
   );
   const sessionRow = sessionRows[0];
@@ -630,11 +698,14 @@ export async function deriveBudgetState(researchSessionId: string): Promise<Rese
   if (!sessionRow || !limits) {
     throw new Error(`deriveBudgetState: 找不到 v2 研究会话 ${researchSessionId}`);
   }
+  const contract = safeParse<{ evidenceGoal?: string } | null>(sessionRow.contract, null);
+  const isCoverageSession = contract?.evidenceGoal === 'coverage' ? 1 : 0;
 
   const searchRows = await db.select<Array<{ n: number }>>(
     `SELECT COUNT(*) AS n FROM agent_search_attempts
-      WHERE research_session_id = ? AND tool IN ('search_books', 'search_web') AND status != 'rejected'`,
-    [researchSessionId],
+      WHERE research_session_id = ? AND tool IN ('search_books', 'search_web') AND status != 'rejected'
+        AND NOT (tool = 'search_books' AND turn_index = 0 AND ? = 1)`,
+    [researchSessionId, isCoverageSession],
   );
   const pageRows = await db.select<Array<{ n: number }>>(
     `SELECT COUNT(*) AS n FROM agent_search_attempts

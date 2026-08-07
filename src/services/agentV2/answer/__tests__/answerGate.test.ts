@@ -183,7 +183,7 @@ function baseInput(
   const merged: AnswerGateInput = {
     session: makeSession(),
     submission: { coverage: 'complete', answerDraft: '这是回答 [[cite:src_1]]。' },
-    stats: { turnCount: 1, rejectedCallCount: 0, forcedClosure: false },
+    stats: { turnCount: 1, rejectedCallCount: 0, submissionOrigin: 'researcher' },
     repairCount: 0,
     ...overrides,
   };
@@ -242,16 +242,29 @@ describe('answerGate — 机械层', () => {
     }
   });
 
-  it('complete + forcedClosure → mechanical_fail: forced_closure_complete', async () => {
+  it('证据边界收口修复：complete + submissionOrigin=system_fallback + 无 limitations → 机械校验通过（不再机械否决）', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
-      stats: { turnCount: 1, rejectedCallCount: 0, forcedClosure: true },
+      stats: { turnCount: 1, rejectedCallCount: 0, submissionOrigin: 'system_fallback' },
     }), deps);
-    expect(outcome.verdict).toBe('mechanical_fail');
-    if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'forced_closure_complete')).toBe(true);
-    }
+    // 机械层不再因 submissionOrigin=system_fallback 否决 complete；Risk Gate 的
+    // noRejectedNoForced 仍会因 system_fallback 判假，故落 needs_review 而非 low_risk，
+    // 但两者都不是 mechanical_fail。
+    expect(outcome.verdict).not.toBe('mechanical_fail');
+    expect(['low_risk', 'needs_review']).toContain(outcome.verdict);
+  });
+
+  it('P0-4b：complete + submissionOrigin=researcher（预算耗尽收口但由模型正常提交）→ 不机械否决', async () => {
+    // budget_closure（Guard 已判定预算耗尽）不等于必须 partial——只要最后是 researcher
+    // 正常提交，complete 走既有证据校验（本用例证据齐全），不再一律否决。
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
+      stats: { turnCount: 5, rejectedCallCount: 0, submissionOrigin: 'researcher' },
+    }), deps);
+    expect(outcome.verdict).not.toBe('mechanical_fail');
+    expect(['low_risk', 'needs_review']).toContain(outcome.verdict);
   });
 
   it('session 非 answer_pending → mechanical_fail: invalid_session_state，且绝不写入 Evidence', async () => {
@@ -290,15 +303,14 @@ describe('answerGate — 机械层', () => {
     }
   });
 
-  it('BEV-377 P1-3：forced_closure_complete + 未知别名同时存在 → 一次 mechanical_fail 合并两类 code，且不写 Evidence（dryRun）', async () => {
+  it('BEV-377 P1-3：missing_limitations + 未知别名同时存在 → 一次 mechanical_fail 合并两类 code，且不写 Evidence（dryRun）', async () => {
     const { deps, insertCallCount } = makeDepsWithInsertSpy([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
-      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_9]]。' },
-      stats: { turnCount: 1, rejectedCallCount: 0, forcedClosure: true },
+      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_9]]。' },
     }), deps);
     expect(outcome.verdict).toBe('mechanical_fail');
     if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'forced_closure_complete')).toBe(true);
+      expect(outcome.issues.some(i => i.code === 'missing_limitations')).toBe(true);
       expect(outcome.issues.some(i => i.code === 'unknown_alias')).toBe(true);
     }
     // dryRun：引用校验跑了但没有真实写库
@@ -449,7 +461,7 @@ describe('answerGate — Risk Gate 触发条件', () => {
   it('rejectedCallCount > 0 → needs_review', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
-      stats: { turnCount: 1, rejectedCallCount: 1, forcedClosure: false },
+      stats: { turnCount: 1, rejectedCallCount: 1, submissionOrigin: 'researcher' },
     }), deps);
     expect(outcome.verdict).toBe('needs_review');
   });
@@ -457,7 +469,7 @@ describe('answerGate — Risk Gate 触发条件', () => {
   it('turnCount > 2 → needs_review', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
-      stats: { turnCount: 3, rejectedCallCount: 0, forcedClosure: false },
+      stats: { turnCount: 3, rejectedCallCount: 0, submissionOrigin: 'researcher' },
     }), deps);
     expect(outcome.verdict).toBe('needs_review');
   });
@@ -497,11 +509,10 @@ describe('answerGate — repairCount ≥ 2 的特殊出口', () => {
     expect(outcome.verdict).toBe('fallback');
   });
 
-  it('code review 修复 3：forcedClosure + complete（structuralIssues 非空）叠加 repairCount=2 → dryRun 路径不写 Evidence', async () => {
+  it('code review 修复 3：partial 缺 limitations（structuralIssues 非空）叠加 repairCount=2 → dryRun 路径不写 Evidence', async () => {
     const { deps, insertCallCount, lookupCallCount } = makeDepsWithEvidenceSpy([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
-      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
-      stats: { turnCount: 1, rejectedCallCount: 0, forcedClosure: true },
+      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_1]]。' },
       repairCount: 2,
     }), deps);
     // 会话里已有 citable 候选（bookCandidate(1)），故走 fallback 而非 no_evidence_blocked

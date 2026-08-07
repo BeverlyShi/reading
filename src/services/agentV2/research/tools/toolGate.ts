@@ -2,20 +2,23 @@
  * research/tools/toolGate.ts — 检索工具边界硬闸（BEV-371）
  *
  * 纯函数，不查库：GateContext 的每一个字段都由调用方（research/toolExecutor.ts）显式
- * 组装好再传入，本文件只负责按序判定。六道闸依次是 arguments → scope → source constraint →
- * capability → dedupe → budget，第一道失败即短路返回，不再往下判——即便预算已耗尽，
- * scope 违规也只报 scope_violation，不会把两种拒因混在一起让模型误判该往哪个方向改。
+ * 组装好再传入，本文件只负责按序判定。九道闸依次是 arguments → scope → source constraint →
+ * capability → query language（P0-2）→ dedupe query → dedupe evidence gap（P1-1）→ budget →
+ * evidence assessment（P0-3），第一道失败即短路返回，不再往下判——即便预算已耗尽，scope
+ * 违规也只报 scope_violation，不会把两种拒因混在一起让模型误判该往哪个方向改。
  *
  * 拒绝码的中文措辞面向模型：说明拒因，并尽量给出可调整的出路（换范围/换工具/换问法）。
  */
 
 import { parseRef, type ResourceDescriptor, type SourceConstraint, type TaskContract } from '../../protocol';
 import type { RejectionCode } from '../../protocol';
-import { attemptFingerprint } from '../queryFingerprint';
+import { checkAssessmentForSearchCall, parseEvidenceAssessment } from '../evidenceAssessment';
+import { attemptFingerprint, gapFingerprint } from '../queryFingerprint';
+import { isQueryLanguageMismatch, type QueryTargetLanguage } from './queryLanguage';
 
 export interface GateContext {
   /** 冻结契约：resolvedScope/sourceConstraint 全程不变，取自 session.contract */
-  contract: Pick<TaskContract, 'resolvedScope' | 'sourceConstraint'>;
+  contract: Pick<TaskContract, 'resolvedScope' | 'sourceConstraint' | 'resourceLanguages'>;
   /** resourceResolver 对冻结 scope 的解析结果（每轮解析一次，轮内共享） */
   resources: ResourceDescriptor[];
   /** 可实际投入检索的书 id 全集（searchableBookIds(resources)） */
@@ -23,6 +26,12 @@ export interface GateContext {
   webAvailable: boolean;
   /** 排除 rejected/failed 后的有效指纹集合（registryStore.seenEffectiveFingerprints） */
   seenFingerprints: Set<string>;
+  /**
+   * P1-1（BEV-368 §8.7）：排除 rejected/failed 后，本会话已有效消耗过的 evidence-gap 组合
+   * 指纹 → 命中次数（registryStore.consumedGapFingerprints）。只在调用携带非空 gapId 时才
+   * 参与判定；缺省按空集处理，等价于「本会话尚无任何 gap 被消耗过」。
+   */
+  consumedGapFingerprints?: Map<string, number>;
   /** 本批已扣除前序 claim 后的剩余预算 */
   budgetRemaining: { searchCalls: number; pageReads: number };
   /** 已完整读取的来源；再次搜索应在预算 claim 前拒绝。 */
@@ -31,10 +40,24 @@ export interface GateContext {
   argumentError?: 'invalid_json';
   /** 仅 coverage bootstrap 的 turn 0 允许 search_books 用空 query 触发结构/全文读取。 */
   allowEmptyCoverageQuery?: boolean;
+  /**
+   * P0-3：本会话已登记候选覆盖的全部别名序号（persistence/registryAttemptStore.ts
+   * knownAliasOrdinals），供 Evidence Assessment 的 supportingAliases 合法性校验。缺省按
+   * 空集处理——本次调用若携带了 assessment 且引用了任何别名，会被判非法（保守：宁可拒绝
+   * 一次没有真实登记来源的引用，也不放行编造的别名）。
+   */
+  knownAliasOrdinals?: Set<number>;
 }
 
 export type GateVerdict =
-  | { ok: true; resolvedTargetIds: string[]; resolvedTargetRefs: string[]; fingerprint: string }
+  | {
+      ok: true;
+      resolvedTargetIds: string[];
+      resolvedTargetRefs: string[];
+      fingerprint: string;
+      /** P1-1：本次调用若携带非空 gapId 才有值，供调用方落库/更新 consumedGapFingerprints */
+      gapFingerprint?: string;
+    }
   | { ok: false; code: RejectionCode; message: string };
 
 function reject(code: RejectionCode, message: string): GateVerdict {
@@ -145,7 +168,35 @@ function checkCapability(
 }
 
 /**
- * 按序执行六道闸。tool/input 是模型的原始调用；只在 search_books 分支读 targetRefs，
+ * 第 5 道闸（P0-2）：query 语言。只在能从 resourceLanguages 唯一确定本次调用目标书语言时
+ * 才判定——多本目标书语言不一致、或目标书语言未回填/判不准，一律放行（宁可漏拦不可误拦，
+ * 见 research/tools/queryLanguage.ts 头注释）。只对 search_books 生效：search_web 没有单一
+ * 目标书语言概念，联网内容天然跨语言。
+ */
+function checkQueryLanguage(
+  tool: 'search_books' | 'search_web',
+  query: string,
+  activeTargetIds: string[],
+  resourceLanguages: Record<string, QueryTargetLanguage> | undefined,
+): GateVerdict | null {
+  if (tool !== 'search_books' || !resourceLanguages) return null;
+  const languages = new Set<QueryTargetLanguage>();
+  for (const id of activeTargetIds) {
+    const language = resourceLanguages[id];
+    if (language) languages.add(language);
+  }
+  if (languages.size !== 1) return null;
+  const [targetLanguage] = languages;
+  if (!isQueryLanguageMismatch(query, targetLanguage)) return null;
+  const label = targetLanguage === 'zh' ? '中文' : '英文';
+  return reject(
+    'query_language_mismatch',
+    `query 与目标书正文语言（${label}）明显不符，请改用${label} query 重新发起检索。`,
+  );
+}
+
+/**
+ * 按序执行九道闸。tool/input 是模型的原始调用；只在 search_books 分支读 targetRefs，
  * search_web 分支读 freshness 之外的字段一律忽略（freshness 不参与判定，执行时才用）。
  */
 export function gateSearchCall(
@@ -187,15 +238,60 @@ export function gateSearchCall(
     ? capable.resolvedTargetIds.filter(id => activeTargetRefs.some(ref => parseRef(ref)?.id === id))
     : capable.resolvedTargetIds;
 
-  // 5) dedupe
+  // 5) query language（P0-2）
+  const languageVerdict = checkQueryLanguage(tool, query, activeTargetIds, ctx.contract.resourceLanguages);
+  if (languageVerdict) return languageVerdict;
+
+  // 6) dedupe — query 原文指纹
   const fingerprint = attemptFingerprint(tool, query, activeTargetRefs);
   if (ctx.seenFingerprints.has(fingerprint)) {
     return reject('duplicate_query', '这个方向已经搜索过，换一个角度或缩小/扩大范围再试。');
   }
 
-  // 6) budget
+  // 7) dedupe — evidence gap 组合指纹（P1-1，BEV-368 §8.7）：只在调用携带非空 gapId 时
+  // 才判定，不带 gapId 的调用（老会话/降级）完全不受影响，继续只走上面的 query 指纹。
+  // 换 tool 或换 targetRefs 属实质变化，指纹天然区分，不会被这道闸拦下。
+  const gapIdRaw = typeof input.gapId === 'string' ? input.gapId.trim() : '';
+  let gapFp: string | undefined;
+  if (gapIdRaw) {
+    gapFp = gapFingerprint(gapIdRaw, tool, activeTargetRefs);
+    const priorCount = ctx.consumedGapFingerprints?.get(gapFp) ?? 0;
+    if (priorCount > 0) {
+      return reject(
+        'duplicate_evidence_gap',
+        `证据缺口 "${gapIdRaw}" 已用相同工具和范围检索过 ${priorCount} 次，仍未见新证据。`
+        + '请直接使用已有材料作答；或明确说明理由后换范围/换工具再搜；否则应直接提交答案。',
+      );
+    }
+  }
+
+  // 8) budget
   if (ctx.budgetRemaining.searchCalls <= 0) {
     return reject('budget_exhausted', '检索预算已用完，无法再发起新的检索。');
+  }
+
+  // 9) evidence assessment（P0-3）：未携带 assessment 的调用直接放行（向后兼容，见
+  // research/evidenceAssessment.ts 头注释）。携带了才判定 gapId 合法性与 supportingAliases
+  // 真实性——三种拒因互斥，判定顺序见 checkAssessmentForSearchCall。
+  const assessment = parseEvidenceAssessment(input.assessment);
+  const gapCheck = checkAssessmentForSearchCall(assessment, input.gapId, ctx.knownAliasOrdinals ?? new Set());
+  if (gapCheck.kind === 'all_required_supported') {
+    return reject(
+      'all_required_supported',
+      '当前 Evidence Assessment 显示全部 required 维度均已 supported，应直接调用 submit_answer 提交答案，不应再发起检索。',
+    );
+  }
+  if (gapCheck.kind === 'gap_not_open') {
+    return reject(
+      'gap_not_open',
+      'gapId 未指向本次 assessment 中一个仍是 necessity=required 且 status=missing 的维度，请先更新 answerDimensions 或直接提交答案。',
+    );
+  }
+  if (gapCheck.kind === 'invalid_alias') {
+    return reject(
+      'invalid_assessment_alias',
+      `supportingAliases 中的 "${gapCheck.alias}" 不是本次研究已登记的合法别名。`,
+    );
   }
 
   return {
@@ -203,6 +299,7 @@ export function gateSearchCall(
     resolvedTargetIds: activeTargetIds,
     resolvedTargetRefs: activeTargetRefs,
     fingerprint,
+    ...(gapFp ? { gapFingerprint: gapFp } : {}),
   };
 }
 
@@ -217,6 +314,8 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   source_forbidden: '来源约束不允许使用该检索工具。',
   source_unavailable: '所选来源当前不可检索。',
   duplicate_query: '这个方向已经搜索过，换一个角度再试。',
+  // P0-2：query 语言与目标书正文语言明显不符（保守 script 级判定，见 research/tools/queryLanguage.ts）。
+  query_language_mismatch: 'query 语言与目标书正文语言明显不符，请改用同语言 query 重新发起检索。',
   source_exhausted: '该来源已经完整读取，重复搜索不会产生新证据。',
   budget_exhausted: '检索预算已用完。',
   concurrency_limit: '本轮并发检索数量已达上限，请在下一轮再发起。',
@@ -235,9 +334,17 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   empty_content: '网页正文为空，无法提取。',
   no_relevant_passage: '页面正文中没有找到与研究问题相关的段落。',
   // BEV-368：强制收口轮里 submit_answer 之外的调用一律以此码拒绝，由 research/loopLand.ts 直接引用。
-  // BEV-377 P0-2：文案改为与闸门规则对齐——强制收口必须 partial，不再暗示 complete 也合法
-  // （闸门 forced_closure_complete 规则不动，只是不再让提示与规则自相矛盾）。
-  research_closure_only: '研究已结束，本轮只能调用 submit_answer 提交答案。本轮为强制收口：coverage 必须取 partial 并填写 limitations，声称 complete 会被系统拒绝。',
+  // P0-4b（BEV-368 §8.5）：文案改为中性表述——预算耗尽只禁止继续检索，不预设 coverage 必须
+  // partial，模型如实自判 complete/partial 均可能被接受。证据边界收口修复：即便本轮仍不配合
+  // 走到系统代提交，coverage 也不再被闸门机械否决为 partial（见 answerGate.ts）。
+  research_closure_only: '研究已结束，本轮只能调用 submit_answer 提交答案。本轮为强制收口：检索预算已耗尽，请如实自判 coverage——证据已完整覆盖问题选 complete，仍有真实缺口选 partial 并填写 limitations，不得为了图省事虚报覆盖度。',
   // BEV-378：read_page 抓到的正文未通过质量闸（疑似导航/壳页），不产出候选。
   extraction_junk: '页面正文抽取失败（疑似导航/壳页），该来源只能引用其检索摘要。',
+  // P0-3：Evidence Assessment 机械校验（research/tools/toolGate.ts 第 8 道闸）。
+  gap_not_open: 'gapId 未指向一个仍是 required 且 missing 的证据维度。',
+  all_required_supported: '全部 required 维度均已 supported，应直接提交答案，不应再检索。',
+  invalid_assessment_alias: 'supportingAliases 引用了不存在的别名。',
+  // P1-1：evidence-gap 组合指纹判重（research/tools/toolGate.ts 第 7 道闸）。
+  duplicate_evidence_gap: '这个证据缺口已用相同工具和范围检索过，仍未见新证据。'
+    + '请直接使用已有材料作答，或明确说明理由后换范围/换工具再搜，否则应直接提交答案。',
 };

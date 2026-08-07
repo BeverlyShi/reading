@@ -25,6 +25,11 @@ export interface ModelCandidate {
   locatorHint?: string;
   /** BEV-378：候选来历，只对 web 候选有意义；book 候选恒不设置，由渲染层落回 [book] */
   origin?: 'search' | 'read_page';
+  /**
+   * P0-3B（BEV-368 §8.4）：AI 生成的导航说明，non-citable——只对 book 候选可能存在，
+   * 渲染层（loopMessages.ts）必须显式标注，不能只靠字段名暗示。
+   */
+  contextNote?: string;
 }
 
 /**
@@ -45,6 +50,7 @@ export function toModelCandidate(record: SearchCandidateRecord): ModelCandidate 
       snippet: record.snippet,
       citable: record.citable,
       source: facts.chapterTitle ? `《${title}》· ${facts.chapterTitle}` : `《${title}》`,
+      ...(record.contextNote ? { contextNote: record.contextNote } : {}),
     };
   }
   const facts = record.sourceFacts as {

@@ -32,9 +32,11 @@ import {
   type SearchCandidateRecord,
   type SemanticReviewCheck,
   type SemanticReviewResult,
+  type SubmissionOrigin,
 } from './protocol';
 import { operationId, runIdempotentOperation } from './operation';
-import { registryStore } from './persistence';
+import { registryStore, transcriptStore } from './persistence';
+import { inferSubmissionOriginFromTranscript, SYSTEM_FORCED_SUBMIT_LIMITATION } from './research/loopDriver';
 import type { AgentWorkflowServices } from './services';
 import {
   assertAnswerGateOutcome,
@@ -173,12 +175,18 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
   }
 
   /**
-   * BEV-375：research/loopDriver.ts 的 markForcedClosure 把「强制收口曾发生」写成
-   * `forced_closure:<dimension>` 前缀（session 仍 active，不是终态），此处只判定前缀，
-   * 不解析 dimension——Gate 只需要知道"发生过"，不需要知道具体维度。
+   * P0-4b（BEV-368 §8.5）：Gate/Compose/Repair 判定 complete/partial 的唯一来源——「最后由谁
+   * 提交」，不再是「研究期间是否发生过强制收口」（那件事只回答"为什么停止搜索"，见文档
+   * 「收口事实拆成两个正交维度」）。优先信任 P0-4a 起原子写入的持久化列
+   * session.submissionOrigin；老会话（该列恒 NULL）兜底扫描 transcript
+   * （research/loopDriver.ts inferSubmissionOriginFromTranscript）——查不到 submit_answer
+   * 调用时保守视为 system_fallback，不得乐观放行 complete（同文档「老会话按保守兼容规则
+   * 映射」，与 loopDriver.ts 同名兜底口径一致）。
    */
-  function forcedClosureOf(session: ResearchSessionV2): boolean {
-    return (session.terminationReason ?? '').startsWith('forced_closure:');
+  async function submissionOriginOf(session: ResearchSessionV2): Promise<SubmissionOrigin> {
+    if (session.submissionOrigin) return session.submissionOrigin;
+    const transcript = await transcriptStore.loadTranscript(session.researchSessionId);
+    return inferSubmissionOriginFromTranscript(transcript) ?? 'system_fallback';
   }
 
   /**
@@ -279,6 +287,20 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
     });
   }
 
+  /**
+   * 证据边界收口修复：systemForcedSubmit（research/loopDriver.ts）为满足 answerGate 机械层
+   * "partial 必须非空 limitations" 而塞进研究环草稿的样板 limitation 是纯过程叙事
+   * （"强制收口未获模型配合""未经模型综合"），不是内容性缺口。compose 是唯一负责成文的
+   * 环节，这句话一旦混进 notes.limitations 会被当作"证据材料"抄进终稿的 limitations——
+   * 进 compose 前过滤掉，不让生产流程内部状态泄漏进用户可见文本。compose 若判定证据确实
+   * 有缺口，会依据证据自己重新写 limitations（composeServiceV2.ts 规则 5）。
+   */
+  function filterSystemForcedLimitation(limitations: string[] | undefined): string[] | undefined {
+    if (!limitations) return undefined;
+    const filtered = limitations.filter(l => l !== SYSTEM_FORCED_SUBMIT_LIMITATION);
+    return filtered.length > 0 ? filtered : undefined;
+  }
+
   return {
     validateAnswer: async (input: WorkflowActorInput, signal: AbortSignal): Promise<AnswerGateOutcome> => {
       const task = await taskFor(services, input.taskId);
@@ -298,14 +320,15 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         now,
         validate: assertAnswerGateOutcome,
         execute: async () => {
-          const [budget, rejectedCallCount] = await Promise.all([
+          const [budget, rejectedCallCount, submissionOrigin] = await Promise.all([
             registryStore.deriveBudgetState(session.researchSessionId),
             registryStore.rejectedAttemptCount(session.researchSessionId),
+            submissionOriginOf(session),
           ]);
           const stats = {
             turnCount: budget.turnCount,
             rejectedCallCount,
-            forcedClosure: forcedClosureOf(session),
+            submissionOrigin,
           };
           // 研究环 submit_answer 已收窄为要点大纲（toolDefinitions.ts SUBMIT_ANSWER_DESCRIPTION，
           // 阅读 agent 延迟优化专项），不再是可直接发布的成文——净室 compose 是唯一负责成文的
@@ -338,15 +361,16 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
                 execute: async () => {
                   const citable = await registryStore.citableCandidatesForSession(session.researchSessionId);
                   const legalAliases = new Set(citable.map(c => aliasFor(c.aliasOrdinal)));
+                  const filteredLimitations = filterSystemForcedLimitation(notes.limitations);
                   return await composeFn({
                     contract: session.contract,
                     notes: {
                       answerDraft: sanitizeNotesCitations(notes.answerDraft, legalAliases),
                       coverage: notes.coverage,
-                      ...(notes.limitations ? { limitations: notes.limitations } : {}),
+                      ...(filteredLimitations ? { limitations: filteredLimitations } : {}),
                     },
                     evidence: composeEvidenceOf(citable),
-                    forcedClosure: forcedClosureOf(session),
+                    submissionOrigin: stats.submissionOrigin,
                   }, signal);
                 },
               });

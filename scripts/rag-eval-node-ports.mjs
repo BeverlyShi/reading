@@ -192,6 +192,18 @@ export function createNodeRetrievalPorts({ db, ftsBinPath, proxyClient }) {
       }
     },
 
+    async getBookLanguage(bookId) {
+      // P1-2：与产品侧 getBookLanguage 同语义（查询失败/未设置返回 null）；不设模块级缓存
+      // （理由同 getBookIndexedChars）——单次检索内的重复查询由 pipeline.ts 侧的 Map 缓存兜底。
+      try {
+        const row = db.prepare('SELECT language FROM books WHERE id = ?').get(bookId);
+        return row?.language ?? null;
+      } catch (e) {
+        console.warn(`[retrieval-node] 查询书籍语言失败（book=${bookId}），按"未知"处理:`, e);
+        return null;
+      }
+    },
+
     async embedQuery(text) {
       const [vec] = await proxyClient.embedQueries([text]);
       if (!vec) throw new Error('embedding 代理未返回向量');

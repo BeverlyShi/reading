@@ -7,12 +7,18 @@
  *
  * 命中的 chunk 自带整段原文与 CFI，代码在这里就把它们收下（BEV-363 决策一/二）：
  * 模型全程只看到 snippet 与 resultRef，没有机会撰写或篡改引文。
+ *
+ * P0-3B（BEV-368 §8.4）：chunk.contextText（Contextual Retrieval 注释，见
+ * contextAnnotationService.ts）随命中一并带出，截断后写入 contextNote——non-citable
+ * 导航信息，只帮助模型判断"为什么命中"，不进 citationQuotes/事实主张来源（那仍是
+ * evidenceText/text 原文的专属职责）。
  */
 
 import {
   getChapterChunkIds,
   searchAcrossBooks,
   searchSimilarChunks,
+  type RetrievalPipelineTrace,
   type SemanticSearchHit,
 } from '../../../semanticSearchService';
 import {
@@ -22,23 +28,27 @@ import {
   type NormalizedSearchResult,
   type SearchAction,
 } from '../../protocol';
-import { traceRetrieval } from '../../../aiChatTrace';
-import { BOOK_SEARCH_TOP_K } from '../limits';
+import { traceRetrieval, traceRetrievalPipeline } from '../../../aiChatTrace';
+import { BOOK_SEARCH_TOP_K, NOTE_MAX_CHARS_PER_CANDIDATE } from '../limits';
+import { sliceByCodePoints } from '../../tokens';
 import { bookResultRef } from './resultRef';
-import { searchCoverageBooks, type CoverageBooksResult } from './coverageBooks';
+import { groupCoverageRefs, searchCoverageBooks, type CoverageBooksResult } from './coverageBooks';
 
 export interface BookSearchDeps {
   searchSimilarChunks: (
     bookId: string,
     query: string,
     topK: number,
-    opts?: { rerank?: boolean; chapterChunkIds?: string[] },
+    opts?: { rerank?: boolean; chapterChunkIds?: string[]; onPipelineTrace?: (trace: RetrievalPipelineTrace) => void },
   ) => Promise<SemanticSearchHit[]>;
   searchAcrossBooks: (
-    bookIds: string[], query: string, kPerBook: number, opts?: { rerank?: boolean },
+    bookIds: string[], query: string, kPerBook: number,
+    opts?: { rerank?: boolean; onPipelineTrace?: (trace: RetrievalPipelineTrace) => void },
   ) => Promise<SemanticSearchHit[]>;
   getChapterChunkIds: (bookId: string, href: string) => Promise<string[]>;
-  searchCoverage: (input: { actionId: string; targetRef: string }) => Promise<CoverageBooksResult>;
+  searchCoverage: (
+    input: { actionId: string; targetRef: string; targetRefs?: string[] },
+  ) => Promise<CoverageBooksResult>;
 }
 
 export interface BookSearchInput {
@@ -107,6 +117,11 @@ function toResult(
       text: chunk.text,
       ...(chunk.cfiStart ? { cfiStart: chunk.cfiStart } : {}),
       ...(chunk.cfiEnd ? { cfiEnd: chunk.cfiEnd } : {}),
+      // P0-3B：Contextual Retrieval 注释（BEV-368 §8.4）。截断在协议边界完成，不把裁剪
+      // 责任留给下游各消费点各判一次。
+      ...(chunk.contextText
+        ? { contextNote: sliceByCodePoints(chunk.contextText, NOTE_MAX_CHARS_PER_CANDIDATE) }
+        : {}),
     },
     ...(hit.directRead ? { directRead: true } : {}),
     sourceCoverage: {
@@ -132,9 +147,14 @@ export async function searchBooks(
   if (bookIds.length === 0) return [];
 
   if ((input.evidenceGoal ?? 'relevance') === 'coverage') {
-    const batches = await Promise.all(targetRefs(input).map(ref => coverage({
+    // section 多章节 bootstrap（BEV-368 后续「结构范围纠偏」）：同一本书的多个章节 ref
+    // 合并成一组，走 searchCoverageBooks 的多章节分支（一次调用、共享 COVERAGE_MAX_CHARS
+    // 预算），不退化成 N 次独立读取；不同书的 ref 各自单独成组，保留一书一调用行为。
+    const groups = groupCoverageRefs(targetRefs(input));
+    const batches = await Promise.all(groups.map(refs => coverage({
       actionId: input.action.actionId,
-      targetRef: ref,
+      targetRef: refs[0],
+      ...(refs.length > 1 ? { targetRefs: refs } : {}),
     })));
     return batches.flatMap(batch => batch.results.map((result, index) => ({
       ...result,
@@ -153,10 +173,12 @@ export async function searchBooks(
     ? await single(bookIds[0], input.action.query, BOOK_SEARCH_TOP_K, {
         rerank: true,
         ...(chapterChunkIds ? { chapterChunkIds } : {}),
+        onPipelineTrace: traceRetrievalPipeline,
       })
-    : await across(bookIds, input.action.query, BOOK_SEARCH_TOP_K, { rerank: true });
+    : await across(bookIds, input.action.query, BOOK_SEARCH_TOP_K, { rerank: true, onPipelineTrace: traceRetrievalPipeline });
   // BEV-366：细粒度检索 trace（逐条命中 console + 落盘），口径与 V1 aiChatTools 一致
   traceRetrieval(input.action.query, hits, bookIds.length > 1);
+  // P1-3b：检索管线紧凑候选谱系（kind='retrieval_pipeline'）——见 onPipelineTrace 回调
 
   // 同一 chunk 可能被跨书合并重复带回，按 resultRef 去重
   const seen = new Set<string>();

@@ -48,13 +48,14 @@ import { assembleMessages } from './loopMessages';
 import { callResearcherTurn } from './loopTurn';
 import { landTurn, scopeLabelsOf } from './loopLand';
 import { locateResumePoint } from './registryRecovery';
-import { resolveCoverageScope } from './tools/coverageBooks';
-import type {
-  LoopCtx,
-  LoopGuard,
-  ResearcherLoopDeps,
-  ResumeLoopInput,
-  RunLoopInput,
+import { groupCoverageRefs, resolveCoverageScope } from './tools/coverageBooks';
+import {
+  SYSTEM_FORCED_SUBMIT_TOOL_USE_ID,
+  type LoopCtx,
+  type LoopGuard,
+  type ResearcherLoopDeps,
+  type ResumeLoopInput,
+  type RunLoopInput,
 } from './loopTypes';
 
 export type {
@@ -146,6 +147,28 @@ function summarizeScope(contract: TaskContract): string {
   return labels.length > 0 ? labels.join('、') : '不限定';
 }
 
+/**
+ * P0-2：会话创建时一次性回填目标书语言，冻结进 contract.resourceLanguages——之后随会话
+ * 全程不变，不逐轮重查（同 resolveCoverageScope 的「创建时定死」取舍）。只对
+ * resolvedScope.status==='resolved' 的书/章节目标生效；无目标或全部回填失败（未知语言）时
+ * 原样返回不改变引用，配合调用方 `contract !== initialContract` 的落库判定。
+ */
+async function attachResourceLanguages(
+  contract: TaskContract,
+  loadBookLanguages: (bookIds: string[]) => Promise<Record<string, 'zh' | 'en'>>,
+): Promise<TaskContract> {
+  if (contract.resolvedScope.status !== 'resolved') return contract;
+  const bookIds = new Set<string>();
+  for (const target of contract.resolvedScope.targets) {
+    const parsed = parseRef(target.ref);
+    if (parsed && (parsed.kind === 'book' || parsed.kind === 'chapter')) bookIds.add(parsed.id);
+  }
+  if (bookIds.size === 0) return contract;
+  const languages = await loadBookLanguages([...bookIds]);
+  if (Object.keys(languages).length === 0) return contract;
+  return { ...contract, resourceLanguages: languages };
+}
+
 async function cancelDueToAbort(
   deps: ResearcherLoopDeps,
   researchSessionId: string,
@@ -163,11 +186,18 @@ async function cancelDueToAbort(
 
 /** 首次 forced 收口失败后，下一循环即升级为系统代提交。 */
 const CONSECUTIVE_CLOSURE_FAILURE_ESCALATION_THRESHOLD = 1;
-const SYSTEM_FORCED_SUBMIT_TOOL_USE_ID = 'system_forced_submit';
 const SYSTEM_FORCED_SUBMIT_CANDIDATE_LIMIT = 8;
 const SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS = 200;
 const SYSTEM_FORCED_SUBMIT_PREAMBLE = '研究环未能正常收口，以下为已检索到的相关证据要点：';
-const SYSTEM_FORCED_SUBMIT_LIMITATION =
+/**
+ * 系统代提交的样板 limitation——纯过程叙事（"强制收口未获模型配合""未经模型综合"），
+ * 不是内容性缺口。这里的 partial + 该 limitation 只是为了满足 answerGate 机械层
+ * "partial 必须非空 limitations" 的落库前置要求，不代表这句话可以进入用户可见的终稿：
+ * answerActorsV2.ts 把 notes.limitations 传给 compose 前会过滤掉它（见该文件
+ * filterSystemForcedLimitation），compose 自己依据证据重判 coverage/limitations
+ * （composeServiceV2.ts 规则 5），不会照抄这句样板文案。export 供 answerActorsV2.ts 引用比对。
+ */
+export const SYSTEM_FORCED_SUBMIT_LIMITATION =
   '研究环强制收口未获模型配合，本回答由系统基于已检索证据自动汇总，未经模型综合';
 
 type AssistantTranscriptEntry = Extract<TranscriptEntry, { kind: 'assistant' }>;
@@ -213,14 +243,21 @@ function forcedSubmitQuoteOf(candidate: SearchCandidateRecord): string {
 }
 
 /**
- * 只保留「截断后仍够得上验真下限」的候选：这份草稿的引文依据就是截断后的 snippet，
- * 归一化长度 < MIN_VERIFIABLE_QUOTE_CHARS 的候选送进 answerGate 必吃 quote_too_short，
- * 白付一次 repair（甚至把整份代提交拖成 fallback）。用与 quoteVerification 同源的尺子
- * 在拼装时就滤掉。
+ * 只保留「截断后仍够得上验真下限」且「不是结构占位样本」的候选：
+ *  - 验真下限：这份草稿的引文依据就是截断后的 snippet，归一化长度 < MIN_VERIFIABLE_QUOTE_CHARS
+ *    的候选送进 answerGate 必吃 quote_too_short，白付一次 repair（甚至把整份代提交拖成
+ *    fallback）。用与 quoteVerification 同源的尺子在拼装时就滤掉。
+ *  - 结构占位样本（P0-1）：coverage 骨架逐章条目（reason='skeleton_first_paragraph'，
+ *    claimCandidateForResult 登记时打上 sourceFacts.structuralSample）只是章节标题 + 随机
+ *    首段，不是能支撑事实性主张的正文证据，系统兜底不得拿它拼答案。不含 resultsFromRead
+ *    产出的 reason='structural_sample' 真实正文截断读取——那类候选的 snippet 是实打实的
+ *    章节正文，仍可作为兜底证据（否则低信息量目录降级分支的书籍会因候选全部被滤空而
+ *    产出空 draft）。
  */
 function eligibleForcedSubmitCandidates(candidates: SearchCandidateRecord[]): SearchCandidateRecord[] {
   return candidates.filter(
-    c => normalizedLengthOf(forcedSubmitQuoteOf(c)) >= MIN_VERIFIABLE_QUOTE_CHARS,
+    c => !c.sourceFacts.structuralSample
+      && normalizedLengthOf(forcedSubmitQuoteOf(c)) >= MIN_VERIFIABLE_QUOTE_CHARS,
   );
 }
 
@@ -230,8 +267,12 @@ function eligibleForcedSubmitCandidates(candidates: SearchCandidateRecord[]): Se
  * markForcedClosure（persistence/registrySessionStore.ts）在 forced 轮的模型调用**之前**就把
  * `forced_closure:<dimension>` 写进 termination_reason（会话仍 active），所以这个标记是「这一轮
  * 是否 forced」的第一手事实；且预算维度单调、no_progress 在全拒轮下也不会解除，一旦触发后续轮
- * 恒 forced。resume() 的补执行分支据此判定：重算 guard 会失真——补执行时 assistant 行已落库、
- * turnCount 已 +1，与原判定时点的口径对不上。
+ * 恒 forced（证据边界收口修复新增的 self_assessed_sufficient 维度同样单调——一旦标记，
+ * mainLoop 的局部 session 变量就地更新 terminationReason，后续轮恒 forced）。
+ *
+ * 两处调用方：resume() 的补执行分支据此判定——重算 guard 会失真，补执行时 assistant 行已
+ * 落库、turnCount 已 +1，与原判定时点的口径对不上；mainLoop 主循环每轮顶部也据此读出
+ * alreadyForced，作为 guard 判定之外的第二个 forced 来源（见 mainLoop 内注释）。
  *
  * 与 answerActorsV2.ts 的 forcedClosureOf 同口径（同一前缀约定的两个读取方）。不强行共享代码：
  * 那边是作答闸门读「研究期间是否发生过强制收口」，这边是研究环读「当前轮是否 forced」，两者
@@ -240,6 +281,16 @@ function eligibleForcedSubmitCandidates(candidates: SearchCandidateRecord[]): Se
 function forcedClosureMarked(session: ResearchSessionV2): boolean {
   return (session.terminationReason ?? '').startsWith('forced_closure:');
 }
+
+/**
+ * 证据边界收口修复——研究员自评证据已充分提前收口：某个 work 轮里被实际执行（非 rejected）
+ * 的检索调用若携带 assessment.verdict === 'sufficient_complete'（判定见 loopLand.ts
+ * selfAssessedSufficientAmong），这一轮落地后立即用这个维度标记强制收口，下一轮进收口轮。
+ * 与 loopGuard.ts 的机械维度（max_turns/max_search_calls/…）并列，走同一套
+ * markForcedClosure/forcedClosureMarked 持久化通道，只是触发来源不同——不是预算耗尽，
+ * 是模型自己的语义判断。
+ */
+const SELF_ASSESSED_SUFFICIENT_DIMENSION = 'self_assessed_sufficient';
 
 function buildSystemForcedAnswerDraft(candidates: SearchCandidateRecord[]): string {
   const lines = [SYSTEM_FORCED_SUBMIT_PREAMBLE];
@@ -333,6 +384,13 @@ async function mainLoop(
   for (;;) {
     if (signal.aborted) return cancelDueToAbort(deps, researchSessionId);
 
+    // 证据边界收口修复：自评充分收口发生在这个 for 循环内部（见本函数末尾），不经过
+    // guard.check——guard 只认预算/轮次等机械维度，不知道模型自评过什么。上一轮落地后若已
+    // 标记，这里的局部 session 变量已同步更新 terminationReason（就地重赋值，见末尾），
+    // 同一进程内不需要反查 DB；跨进程崩溃重启时 resume() 会重新 loadResearchSessionV2，
+    // 同一份持久化事实（forced_closure: 前缀）天然生效，口径一致。
+    const alreadyForced = forcedClosureMarked(session);
+
     const budget = await deps.registry.deriveBudgetState(researchSessionId);
     const verdict = await deps.guard.check({
       researchSessionId,
@@ -355,11 +413,12 @@ async function mainLoop(
         researchSessionId,
       };
     }
-    const forced = typeof verdict === 'object' && 'forceClosure' in verdict;
-    if (forced) {
+    const guardForced = typeof verdict === 'object' && 'forceClosure' in verdict;
+    if (guardForced) {
       await deps.registry.markForcedClosure(researchSessionId, verdict.forceClosure.dimension);
       emitRuntimeEvent(deps.eventSink, task, { type: 'research_forced_closure' }, deps.now);
     }
+    const forced = guardForced || alreadyForced;
 
     const turnIndex = budget.turnCount;
 
@@ -436,6 +495,15 @@ async function mainLoop(
     });
     await deps.registry.addElapsedMs(researchSessionId, Date.now() - turnStartedAt);
     if (land.kind !== 'continue') return land;
+
+    // 证据边界收口修复：这一轮（必然非 forced——forced 轮走 landForcedClosureOnly，
+    // selfAssessedSufficient 恒 false）里有检索调用自评证据已充分，标记强制收口并让局部
+    // session 立即反映最新 terminationReason，供下一轮循环顶部的 forcedClosureMarked 读到。
+    if (land.selfAssessedSufficient) {
+      await deps.registry.markForcedClosure(researchSessionId, SELF_ASSESSED_SUFFICIENT_DIMENSION);
+      emitRuntimeEvent(deps.eventSink, task, { type: 'research_forced_closure' }, deps.now);
+      session = { ...session, terminationReason: `forced_closure:${SELF_ASSESSED_SUFFICIENT_DIMENSION}` };
+    }
   }
 }
 
@@ -447,7 +515,11 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
 
   const researchSessionId = researchSessionIdFor(input.taskId);
   const initialContract = contractFromDecision(input.decision);
-  const contract = await resolveCoverageScope(initialContract);
+  const coverageContract = await resolveCoverageScope(initialContract);
+  const contract = await attachResourceLanguages(
+    coverageContract,
+    ids => deps.repository.loadBookLanguages(ids),
+  );
   if (contract !== initialContract) {
     await deps.repository.updateTaskContract(input.taskId, contract);
   }
@@ -496,12 +568,18 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
           return parsed?.kind === 'book' || parsed?.kind === 'chapter';
         })
     : [];
+  // section 结构范围（resolveCoverageScope 命中「第二部分」等 section 指称时收窄出的多个
+  // 成员章节 ref）必须合并进同一次 bootstrap 调用，不能按 ref 逐个 slice(0,3)——那会把
+  // 5 章的 section 截断到 3 章，重现「部分章节零证据」的老问题。groupCoverageRefs 按 book id
+  // 分组：同书章节合一组（一次调用），不同书的 ref 各自成组（保留一书一调用的既有行为），
+  // 分组数仍按 MAX_BATCH_CONCURRENCY（3）封顶——与 toolExecutor.ts 批内并发上限呼应。
+  const coverageGroups = groupCoverageRefs(coverageTargets).slice(0, 3);
   const initialSearchCalls: TranscriptToolCall[] =
     (session.contract.evidenceGoal ?? 'relevance') === 'coverage'
-      ? coverageTargets.slice(0, 3).map((ref, index) => ({
+      ? coverageGroups.map((refs, index) => ({
           toolUseId: `tu-coverage-bootstrap-${index + 1}`,
           tool: 'search_books',
-          input: { query: '', targetRefs: [ref] },
+          input: { query: '', targetRefs: refs },
         }))
       : (input.decision.initialSearchCalls ?? []).map(c => ({
           toolUseId: c.toolUseId,
@@ -581,6 +659,27 @@ function outcomeForAnswerPending(
     ...(args.citationQuotes ? { citationQuotes: args.citationQuotes } : {}),
     researchSessionId: session.researchSessionId,
   };
+}
+
+/**
+ * P0-4a（BEV-368 §8.5「老会话按保守兼容规则映射」）：只在 session.submissionOrigin 缺失
+ * （两列新增前创建的老会话）时才有意义的兜底推断——扫描 transcript 找 submit_answer 调用，
+ * toolUseId 命中 SYSTEM_FORCED_SUBMIT_TOOL_USE_ID 视为 system_fallback，否则视为
+ * researcher；两者都找不到 submit_answer 时返回 undefined（不得乐观判定）。
+ *
+ * 本任务只实现 + 单测，不接线——outcomeForAnswerPending/resume 一律信任持久化列
+ * （session.submissionOrigin），不调用本函数；接线属于 P0-4b 切换收口语义时的工作。
+ */
+export function inferSubmissionOriginFromTranscript(
+  transcript: TranscriptEntry[],
+): 'researcher' | 'system_fallback' | undefined {
+  for (const entry of transcript) {
+    if (entry.kind !== 'assistant') continue;
+    const submitCall = entry.toolCalls.find(c => c.tool === 'submit_answer');
+    if (!submitCall) continue;
+    return submitCall.toolUseId === SYSTEM_FORCED_SUBMIT_TOOL_USE_ID ? 'system_fallback' : 'researcher';
+  }
+  return undefined;
 }
 
 async function resume(input: ResumeLoopInput, deps: ResearcherLoopDeps): Promise<ResearcherLoopOutcome> {

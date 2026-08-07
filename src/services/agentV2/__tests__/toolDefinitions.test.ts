@@ -33,10 +33,10 @@ const CONSUMED_TOP_LEVEL_FIELDS: Record<string, string[]> = {
   request_clarification: ['question', 'candidateRefs'],
   report_restricted: [],
   begin_research: ['evidenceGoal', 'complexity', 'resolvedQuestion', 'resolvedScope', 'sourceConstraint', 'answerRequirements'],
-  search_books: ['query', 'targetRefs'],
-  search_web: ['query', 'freshness', 'topic'],
+  search_books: ['query', 'targetRefs', 'queryLanguage', 'gapId', 'assessment'],
+  search_web: ['query', 'freshness', 'topic', 'queryLanguage', 'gapId', 'assessment'],
   read_page: ['alias'],
-  submit_answer: ['coverage', 'answerDraft', 'limitations', 'citationQuotes'],
+  submit_answer: ['coverage', 'answerDraft', 'limitations', 'citationQuotes', 'assessment'],
 };
 
 function requiredFieldsHaveSchemas(value: unknown): boolean {
@@ -102,6 +102,49 @@ describe('search_books query 参数描述 · 语言对齐（BEV-380）', () => {
   });
 });
 
+describe('search_books query 参数描述 · 自然语义 query 契约（P0-2）', () => {
+  it('定义/原因/观点/比较类问题要求完整自然短句，并给出问句+标签词混写的反例/正例', () => {
+    const tool = FIRST_TURN_TOOLS.find(
+      t => (t as { function: { name: string } }).function.name === 'search_books',
+    ) as { function: { parameters: { properties: { query: { description: string } } } } };
+    const description = tool.function.parameters.properties.query.description;
+    expect(description).toContain('完整自然短句');
+    expect(description).toContain('What is Busy Brain definition');
+    expect(description).toContain('X meaning explained');
+    expect(description).toContain('How does the book define');
+    expect(description).toContain('不要机械复述用户问题原句');
+  });
+
+  it('search_books/search_web 均新增可选参数 queryLanguage 与 gapId', () => {
+    const tools = FIRST_TURN_TOOLS as ToolSchema[];
+    for (const name of ['search_books', 'search_web']) {
+      const tool = tools.find(t => t.function.name === name)!;
+      expect(tool.function.parameters.properties).toHaveProperty('queryLanguage');
+      expect(tool.function.parameters.properties).toHaveProperty('gapId');
+      expect(tool.function.parameters.required ?? []).not.toContain('queryLanguage');
+      expect(tool.function.parameters.required ?? []).not.toContain('gapId');
+    }
+  });
+});
+
+describe('search_books/search_web/submit_answer · Evidence Assessment 参数（P0-3）', () => {
+  it('三个工具均新增可选 assessment 参数，结构含 answerDimensions/verdict', () => {
+    const tools = [...FIRST_TURN_TOOLS, ...researchPhaseTools('none')] as ToolSchema[];
+    for (const name of ['search_books', 'search_web', 'submit_answer']) {
+      const tool = tools.find(t => t.function.name === name)!;
+      const assessment = tool.function.parameters.properties.assessment as {
+        properties: Record<string, unknown>;
+        required: string[];
+      };
+      expect(assessment).toBeDefined();
+      expect(assessment.properties).toHaveProperty('answerDimensions');
+      expect(assessment.properties).toHaveProperty('verdict');
+      expect(assessment.required).toEqual(['answerDimensions', 'verdict']);
+      expect(tool.function.parameters.required ?? []).not.toContain('assessment');
+    }
+  });
+});
+
 describe('search_books query 参数描述 · 并发检索默认要求（阅读 agent 延迟优化专项）', () => {
   it('要求除最后一个缺口外每轮并发提交 2-3 条 query，并给出多部分枚举题的并发指引', () => {
     const tool = FIRST_TURN_TOOLS.find(
@@ -112,6 +155,15 @@ describe('search_books query 参数描述 · 并发检索默认要求（阅读 a
     expect(description).toContain('2-3 条');
     expect(description).toContain('多部分枚举类问题（按周/按章/分要素逐项列举）');
     expect(description).toContain('至多两轮取齐后收口');
+  });
+});
+
+describe('search_books · contextNote 防误引声明（P0-3B，BEV-368 §8.4）', () => {
+  it('工具 description 明确 context_note non-citable，禁止据此生成 citationQuotes/事实主张', () => {
+    const description = descriptionOf(FIRST_TURN_TOOLS, 'search_books');
+    expect(description).toContain('context_note [non-citable]');
+    expect(description).toContain('禁止从 context_note 生成');
+    expect(description).toContain('citationQuotes');
   });
 });
 
@@ -165,16 +217,18 @@ describe('forcedClosureTools · 强制收口指令与闸门对齐（BEV-377 P0-2
     expect(toolNames(forcedClosureTools())).toEqual(['submit_answer']);
   });
 
-  it('submit_answer description 含"必须取 \'partial\'"', () => {
+  it('P0-4b：submit_answer description 中性表述——只讲预算耗尽不能再检索，不预设 coverage 必须 partial', () => {
     const description = descriptionOf(forcedClosureTools(), 'submit_answer');
-    expect(description).toContain("必须取 'partial'");
-    expect(description).toContain('声称 complete 会被系统拒绝');
+    expect(description).toContain('检索预算已耗尽');
+    expect(description).toContain('如实自判 coverage');
+    expect(description).not.toContain("必须取 'partial'");
+    expect(description).not.toContain('声称 complete 会被系统拒绝');
   });
 
   it('researchPhaseTools 返回的 submit_answer description 不含强制收口段落', () => {
     const description = descriptionOf(researchPhaseTools('none'), 'submit_answer');
-    expect(description).not.toContain("必须取 'partial'");
-    expect(description).not.toContain('声称 complete 会被系统拒绝');
+    expect(description).not.toContain('检索预算已耗尽');
+    expect(description).not.toContain('如实自判 coverage');
   });
 
   it('submit_answer description 含超长截断警示（延迟优化第三轮）', () => {

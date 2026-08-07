@@ -44,8 +44,9 @@ import {
 } from '../protocol';
 import type { AgentEventSink } from '../services';
 import type { ToolExecutorDeps } from '../research/toolExecutor';
-import { createResearcherLoopService, neverStopGuard } from '../research/loopDriver';
+import { createResearcherLoopService, inferSubmissionOriginFromTranscript, neverStopGuard } from '../research/loopDriver';
 import type { LoopGuard, ResearcherLoopDeps } from '../research/loopDriver';
+import { closureReasonForGuardDimension } from '../protocol';
 import { landTurn } from '../research/loopLand';
 import type { LoopCtx } from '../research/loopTypes';
 import { FORCED_CLOSURE_MAX_TOKENS } from '../research/researcherCall';
@@ -53,6 +54,7 @@ import { assembleMessages } from '../research/loopMessages';
 import type { LlmMessage } from '../../llm/types';
 import type { ResearcherCallInput, ResearcherCallService } from '../services';
 import { searchBooks } from '../research/tools/searchBooks';
+import { chapterRef } from '../protocol';
 import type { SemanticSearchHit } from '../../semanticSearchService';
 
 function makeDb() {
@@ -97,6 +99,8 @@ function investigateDecision(opts: {
   initialSearchCalls?: Array<{ toolUseId: string; tool: 'search_books' | 'search_web'; input: Record<string, unknown> }>;
   evidenceGoal?: 'coverage' | 'relevance';
   complexity?: 'single_point' | 'multi_part';
+  /** P0-4b：多目标 coverage bootstrap 场景需要 >1 个书籍/章节目标，缺省仍是单本《活着》 */
+  targets?: Array<{ type: 'named_book' | 'chapter'; ref: string; label: string }>;
 } = {}): Extract<ProbeDecision, { kind: 'investigate' }> {
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -105,7 +109,7 @@ function investigateDecision(opts: {
     resolvedScope: {
       status: 'resolved',
       confidence: 'high',
-      targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
+      targets: opts.targets ?? [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
     },
     sourceConstraint: { mode: 'none' },
     evidenceGoal: opts.evidenceGoal ?? 'relevance',
@@ -197,6 +201,10 @@ async function setup(opts: SetupOptions = {}) {
       deriveBudgetState: registryStore.deriveBudgetState,
       candidateByAlias: registryStore.candidateByAlias,
       completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
+      // P0-3：Evidence Assessment 的 supportingAliases 合法性校验依赖它判断"已登记别名"；
+      // 与生产装配（appEntryV2Assembly.ts）同一实现，未接线时门禁会把任何非空 supportingAliases
+      // 都判 invalid_assessment_alias（见 toolExecutor.ts knownAliasOrdinalsLocal 缺省空集）。
+      knownAliasOrdinals: registryStore.knownAliasOrdinals,
     },
     resolveResources: async () => resources,
     webAvailable: async () => true,
@@ -224,6 +232,7 @@ async function setup(opts: SetupOptions = {}) {
       addElapsedMs: registryStore.addElapsedMs,
       setSessionTermination: registryStore.setSessionTermination,
       markForcedClosure: registryStore.markForcedClosure,
+      markAnswerPending: registryStore.markAnswerPending,
       citableCandidatesForSession: registryStore.citableCandidatesForSession,
     },
     transcript: {
@@ -295,9 +304,105 @@ describe('run · 单跳快速路径', () => {
     expect(transcript.some(entry =>
       entry.kind === 'tool_result' && entry.turnIndex === 0 && entry.toolUseId === 'tu-coverage-bootstrap-1'
     )).toBe(true);
-    // 延迟优化第二轮：coverage 会话预算硬闸——searchCalls 从默认 12 收紧到 5（含 bootstrap 消耗的 1 次）
+    // 延迟优化第二轮：coverage 会话预算硬闸——searchCalls 从默认 12 收紧到 4；P0-4b 起该
+    // 数字是纯补搜预算，不再含 bootstrap 消耗（bootstrap 独立计量，见 limits.ts 注释）。
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-    expect(session?.budgetLimits.searchCalls).toBe(5);
+    expect(session?.budgetLimits.searchCalls).toBe(4);
+  });
+
+  it('P0-4b：coverage 多目标（3 本书）bootstrap 全部落在 turn 0，均不占补搜预算', async () => {
+    const resources: ResourceDescriptor[] = [
+      { ref: 'book:b1', label: '《活着》', kind: 'book' as const, availability: 'available' as const },
+      { ref: 'book:b2', label: '《许三观卖血记》', kind: 'book' as const, availability: 'available' as const },
+      { ref: 'book:b3', label: '《在细雨中呼喊》', kind: 'book' as const, availability: 'available' as const },
+    ];
+    const { deps, searchBooksCalls } = await setup({
+      resources,
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit',
+          name: 'submit_answer',
+          args: { coverage: 'partial', answerDraft: '概述', limitations: ['三本书的 bootstrap 均零命中'] },
+        }],
+      }],
+      // bookResultsByQuery 缺省 → 3 次空 query bootstrap 全部零命中（status='empty'），
+      // 与「即便零命中/失败态也不计入补搜预算」的排除口径一致（deriveBudgetState 只按
+      // tool/turn_index/evidenceGoal 判定，不看 status，只要不是 rejected）。
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        evidenceGoal: 'coverage',
+        targets: [
+          { type: 'named_book', ref: 'book:b1', label: '《活着》' },
+          { type: 'named_book', ref: 'book:b2', label: '《许三观卖血记》' },
+          { type: 'named_book', ref: 'book:b3', label: '《在细雨中呼喊》' },
+        ],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe('answer_submitted');
+    // 3 次 bootstrap 全部落在 turn 0，每次目标不同、query 均为空串（coverage 结构直读）
+    expect(searchBooksCalls).toEqual([
+      { query: '', targetRefs: ['book:b1'] },
+      { query: '', targetRefs: ['book:b2'] },
+      { query: '', targetRefs: ['book:b3'] },
+    ]);
+    // 核心断言：3 次 bootstrap 全部不计入补搜预算（deriveBudgetState 的 spentSearchCalls 排除
+    // coverage 会话 turn 0 的 search_books 消耗，见 persistence/registryAttemptStore.ts）。
+    const state = await registryStore.deriveBudgetState(SESSION_ID);
+    expect(state.spentSearchCalls).toBe(0);
+    expect(state.limits.searchCalls).toBe(4); // 补搜预算本身不因 bootstrap 目标数而变化
+  });
+
+  it('section 结构范围（5 章同书）合并成一次 bootstrap 调用，不被 slice(0,3) 截断', async () => {
+    const sectionChapterRefs = [5, 6, 7, 8, 9].map(n => chapterRef('b1', `${n}.xhtml`));
+    const coverageSearch = vi.fn(async (input: { actionId: string; targetRef: string; targetRefs?: string[] }) => ({
+      results: (input.targetRefs ?? [input.targetRef]).map(ref => bookHit(`ch-${ref}`)),
+      contextText: '本部分包含以下章节：\n- 5\n- 6\n- 7\n- 8\n- 9\n\n注意：以此结构为准，并在回答中指出差异。',
+    }));
+    const { deps } = await setup({
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit',
+          name: 'submit_answer',
+          args: { coverage: 'complete', answerDraft: '概述 [[cite:src_1]]' },
+        }],
+      }],
+    });
+    const searchBooksCalls: Array<{ targetRefs?: string[] }> = [];
+    deps.toolExecutor.searchBooks = input => {
+      searchBooksCalls.push({ targetRefs: input.action.targetRefs });
+      return searchBooks(input, { searchCoverage: coverageSearch });
+    };
+
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        evidenceGoal: 'coverage',
+        targets: sectionChapterRefs.map(ref => ({ type: 'chapter' as const, ref, label: ref })),
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe('answer_submitted');
+    // 5 章合并进同一次 search_books 调用，只产生 1 条 attempt，不是 5 条也不被截到 3 条
+    expect(searchBooksCalls).toHaveLength(1);
+    expect(searchBooksCalls[0].targetRefs).toEqual(sectionChapterRefs);
+    // 底层 searchCoverageBooks 只被调用一次，携带全部 5 个成员章节 ref（共享预算，非 5 次独立读取）
+    expect(coverageSearch).toHaveBeenCalledTimes(1);
+    expect(coverageSearch.mock.calls[0][0].targetRefs).toEqual(sectionChapterRefs);
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const bootstrapResult = transcript.find(
+      (entry): entry is Extract<TranscriptEntry, { kind: 'tool_result' }> =>
+        entry.kind === 'tool_result' && entry.toolUseId === 'tu-coverage-bootstrap-1',
+    );
+    expect(bootstrapResult?.content).toContain('本部分包含以下章节');
+    expect(bootstrapResult?.content).toContain('以此结构为准');
   });
 
   it('coverage 只在 Turn 0 bootstrap；Turn 1 非空 query 改走 relevance 且不重复目录', async () => {
@@ -358,6 +463,7 @@ describe('run · 单跳快速路径', () => {
     expect(semanticSearch).toHaveBeenCalledTimes(1);
     expect(semanticSearch).toHaveBeenCalledWith('b1', '治疗机制缺口', expect.any(Number), {
       rerank: true,
+      onPipelineTrace: expect.any(Function),
     });
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     const bootstrapResult = transcript.find(
@@ -400,6 +506,63 @@ describe('run · 单跳快速路径', () => {
     expect(capturedCalls[0].maxTokens).toBeUndefined();
   });
 
+  it('P0-3：submit_answer 携带 sufficient assessment → closureReason=semantic_sufficient（落库路径之一）', async () => {
+    const { deps } = await setup({
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit',
+          name: 'submit_answer',
+          args: {
+            coverage: 'complete',
+            answerDraft: '答案 [[cite:src_1]]',
+            assessment: {
+              answerDimensions: [{
+                id: 'definition',
+                label: '核心定义',
+                necessity: 'required',
+                status: 'supported',
+                supportingAliases: ['src_1'],
+              }],
+              verdict: 'sufficient_complete',
+            },
+          },
+        }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
+      signal: new AbortController().signal,
+    });
+
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.status).toBe('answer_pending');
+    expect(session?.submissionOrigin).toBe('researcher');
+    expect(session?.closureReason).toBe('semantic_sufficient');
+  });
+
+  it('P0-3：submit_answer 不带 assessment 时 closureReason 保持 undefined（向后兼容）', async () => {
+    const { deps } = await setup({
+      scripts: [{
+        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
+      signal: new AbortController().signal,
+    });
+
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.closureReason).toBeUndefined();
+  });
+
   it('complexity=single_point：会话预算硬闸——searchCalls 从默认 12 收紧到 5', async () => {
     const { deps } = await setup({
       scripts: [{
@@ -420,6 +583,45 @@ describe('run · 单跳快速路径', () => {
 
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.budgetLimits.searchCalls).toBe(5);
+  });
+
+  it('P0-2：目标书语言可信回填时冻结进 session.contract.resourceLanguages', async () => {
+    const { deps, repository } = await setup({
+      scripts: [{
+        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    repository.seedBookLanguage('b1', 'en');
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
+      signal: new AbortController().signal,
+    });
+
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.contract.resourceLanguages).toEqual({ b1: 'en' });
+  });
+
+  it('P0-2：目标书语言未回填时不附加 resourceLanguages，不猜', async () => {
+    const { deps } = await setup({
+      scripts: [{
+        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
+      signal: new AbortController().signal,
+    });
+
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.contract.resourceLanguages).toBeUndefined();
   });
 });
 
@@ -647,9 +849,13 @@ describe('forced 轮设防', () => {
     )).toBe(true);
   });
 
-  it('resume 补执行落在强制收口轮（termination_reason 已标记）→ pending 调用被拒，不真正执行', async () => {
+  it('resume 补执行落在强制收口轮（termination_reason 已标记）→ pending 调用被拒，不真正执行；'
+    + '证据边界收口修复：forced 标记随 session 传入 mainLoop，下一轮无需模型配合即直接系统代提交',
+  async () => {
     const { deps, callCount, searchBooksCalls } = await setup({
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'partial', answerDraft: 'x', limitations: ['缺A'] } }] }],
+      // scripts 留空：mainLoop 下一轮应直接因 forced 标记 + 已有一次收口失败而系统代提交，
+      // 不应该再调用模型——若脚本被消费，说明 forced 标记在 mainLoop 里丢失（回归）。
+      scripts: [],
       bookResultsByQuery: { q2: [bookHit('c2')] },
     });
     await seedTurnZero(deps);
@@ -663,14 +869,19 @@ describe('forced 轮设防', () => {
     const svc = createResearcherLoopService(deps);
     const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     expect(transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-2'))
       .toMatchObject({ errorCode: 'research_closure_only', isError: true });
     // 补执行分支若丢了 forced，这条检索会被真正执行：预算继续被消耗，且这一轮在 transcript
     // 里落成"正常执行轮"，把 consecutiveClosureFailures 的派生计数重置。
     expect(searchBooksCalls).toEqual([]);
-    expect(callCount()).toBe(1);
+    // 证据边界收口修复：resume() 载入的 session 已带 forced_closure:max_turns，mainLoop 主循环
+    // 顶部的 alreadyForced 读到这个持久化标记（不再只靠 neverStopGuard 每轮重算）——补执行那
+    // 一轮已经是一次收口失败，下一轮（turnIndex=2）forced 恒真，P0-1 升级阈值立即命中，直接
+    // 系统代提交，全程不再调用模型。这与生产环境用真实（单调）Guard 时的既有行为一致，只是
+    // 这里用 neverStopGuard 桩才第一次把这条路径暴露出来。
+    expect(callCount()).toBe(0);
   });
 
   it('对照：termination_reason 为空 → resume 的 pending 调用照常执行', async () => {
@@ -688,6 +899,119 @@ describe('forced 轮设防', () => {
     await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
     expect(searchBooksCalls.map(c => c.query)).toEqual(['q2']);
+  });
+});
+
+// ── 5b. 证据边界收口修复：研究员自评证据已充分提前收口 ──────────────────────
+
+describe('研究员自评证据已充分提前收口', () => {
+  it('work 轮里被实际执行（非 rejected）的检索调用携带 verdict=sufficient_complete → 下一轮进收口轮（仅 submit_answer）', async () => {
+    const assessment = {
+      answerDimensions: [{
+        id: 'definition', label: '核心定义', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [],
+      }],
+      verdict: 'sufficient_complete' as const,
+    };
+    const { deps, capturedCalls, callCount } = await setup({
+      scripts: [
+        { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q1', gapId: 'definition', assessment } }] },
+        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }] },
+      ],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision(),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    expect(callCount()).toBe(2);
+    // 第一轮真实执行了检索（非 rejected，见下方 tool_result 断言）；第二轮已被标记为收口轮：
+    // 只暴露 submit_answer，toolChoice 收窄为 named submit_answer。
+    const secondTurnTools = (capturedCalls[1].tools as Array<{ function: { name: string } }>).map(t => t.function.name);
+    expect(secondTurnTools).toEqual(['submit_answer']);
+    expect(capturedCalls[1].toolChoice).toEqual({ type: 'function', function: { name: 'submit_answer' } });
+
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const searchResult = transcript.find(
+      (e): e is Extract<TranscriptEntry, { kind: 'tool_result' }> => e.kind === 'tool_result' && e.toolUseId === 'tu-search',
+    );
+    expect(searchResult?.isError).toBeFalsy();
+
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.terminationReason).toBe('forced_closure:self_assessed_sufficient');
+    expect(session?.closureReason).toBe('semantic_sufficient');
+    // 提前收口后模型仍是正常提交：submissionOrigin='researcher'，不是被迫代提交
+    expect(session?.submissionOrigin).toBe('researcher');
+  });
+
+  it.each(['sufficient_partial', 'insufficient'] as const)(
+    'verdict=%s 不触发提前收口——下一轮仍是全量工具集',
+    async verdict => {
+      const assessment = {
+        answerDimensions: [{
+          id: 'definition', label: '核心定义', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [],
+        }],
+        verdict,
+      };
+      const { deps, capturedCalls, callCount } = await setup({
+        scripts: [
+          { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q1', gapId: 'definition', assessment } }] },
+          { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }] },
+        ],
+        bookResultsByQuery: { q1: [bookHit('c1')] },
+      });
+      const svc = createResearcherLoopService(deps);
+      await svc.run({
+        taskId: TASK_ID,
+        conversationId: CONVERSATION_ID,
+        decision: investigateDecision(),
+        signal: new AbortController().signal,
+      });
+
+      expect(callCount()).toBe(2);
+      const secondTurnTools = (capturedCalls[1].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
+      expect(secondTurnTools).toEqual(['read_page', 'search_books', 'search_web', 'submit_answer']);
+      const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+      expect(session?.terminationReason).toBeUndefined();
+    },
+  );
+
+  it('调用被 gate 拒绝（all_required_supported）时，即便携带 verdict=sufficient_complete 也不构成"实际执行"，不触发提前收口', async () => {
+    const assessment = {
+      answerDimensions: [{
+        id: 'definition', label: '核心定义', necessity: 'required' as const, status: 'supported' as const, supportingAliases: ['src_1'],
+      }],
+      verdict: 'sufficient_complete' as const,
+    };
+    const { deps, capturedCalls, callCount } = await setup({
+      scripts: [
+        { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q2', gapId: 'definition', assessment } }] },
+        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }] },
+      ],
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(callCount()).toBe(2);
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const rejected = transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-search');
+    expect(rejected).toMatchObject({ errorCode: 'all_required_supported', isError: true });
+    const secondTurnTools = (capturedCalls[1].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
+    expect(secondTurnTools).toEqual(['read_page', 'search_books', 'search_web', 'submit_answer']);
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.terminationReason).toBeUndefined();
   });
 });
 
@@ -937,5 +1261,44 @@ describe('assembleMessages · 前缀稳定性', () => {
     // system prompt / 契约摘要本身也逐字节不变
     const asSystemUser = (msgs: LlmMessage[]) => msgs.slice(0, 2);
     expect(asSystemUser(messagesN1)).toEqual(asSystemUser(messagesN));
+  });
+});
+
+// ── P0-4a：closureReason 映射 + submissionOrigin 老会话兼容兜底（BEV-368 §8.5）────────────
+
+describe('closureReasonForGuardDimension（protocol/registry.ts）', () => {
+  it('机械维度逐一映射到对应 closureReason', () => {
+    expect(closureReasonForGuardDimension('max_search_calls')).toBe('search_budget');
+    expect(closureReasonForGuardDimension('max_page_reads')).toBe('read_budget');
+    expect(closureReasonForGuardDimension('max_turns')).toBe('turn_limit');
+    expect(closureReasonForGuardDimension('max_elapsed_ms')).toBe('elapsed_time');
+    expect(closureReasonForGuardDimension('no_progress')).toBe('no_progress');
+  });
+
+  it('未收录的维度字符串返回 undefined（防御性兜底，不落库瞎猜）', () => {
+    expect(closureReasonForGuardDimension('unknown_dimension')).toBeUndefined();
+  });
+});
+
+describe('inferSubmissionOriginFromTranscript（老会话保守兼容兜底，P0-4b 起由 answerActorsV2.ts submissionOriginOf 接线）', () => {
+  it('transcript 里的 submit_answer 来自系统代提交常量 → system_fallback', () => {
+    const transcript: TranscriptEntry[] = [
+      { kind: 'assistant', turnIndex: 0, ordinal: 0, toolCalls: [{ toolUseId: 'system_forced_submit', tool: 'submit_answer', input: { coverage: 'partial', answerDraft: 'x' } }] },
+    ];
+    expect(inferSubmissionOriginFromTranscript(transcript)).toBe('system_fallback');
+  });
+
+  it('transcript 里的 submit_answer 来自模型正常调用（非系统代提交常量）→ researcher', () => {
+    const transcript: TranscriptEntry[] = [
+      { kind: 'assistant', turnIndex: 0, ordinal: 0, toolCalls: [{ toolUseId: 'tu-model-1', tool: 'submit_answer', input: { coverage: 'complete', answerDraft: 'x' } }] },
+    ];
+    expect(inferSubmissionOriginFromTranscript(transcript)).toBe('researcher');
+  });
+
+  it('transcript 里找不到 submit_answer 调用 → undefined（不得乐观判定）', () => {
+    const transcript: TranscriptEntry[] = [
+      { kind: 'assistant', turnIndex: 0, ordinal: 0, toolCalls: [{ toolUseId: 'tu-1', tool: 'search_books', input: { query: 'q1' } }] },
+    ];
+    expect(inferSubmissionOriginFromTranscript(transcript)).toBeUndefined();
   });
 });

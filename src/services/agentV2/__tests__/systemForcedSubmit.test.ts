@@ -183,6 +183,7 @@ async function setup(opts: {
       addElapsedMs: registryStore.addElapsedMs,
       setSessionTermination: registryStore.setSessionTermination,
       markForcedClosure: registryStore.markForcedClosure,
+      markAnswerPending: registryStore.markAnswerPending,
       citableCandidatesForSession: registryStore.citableCandidatesForSession,
     },
     transcript: {
@@ -288,6 +289,44 @@ describe('systemForcedSubmit · 引文可验真性（C1-a）', () => {
     expect(/[\uD800-\uDBFF]$/.test(quote)).toBe(false);
     expect(/[\uD800-\uDBFF]$/.test(outcome.answerDraft.split('\n')[1].split(' [[cite:')[0])).toBe(false);
   });
+
+  it('coverage 骨架首段样本（sourceCoverage.reason=skeleton_first_paragraph）不进代提交草稿（P0-1）', async () => {
+    const skeleton = bookHit(
+      'c1',
+      {},
+      '这是骨架首段样本，不该被系统代提交当作事实性证据引用出来',
+    );
+    skeleton.sourceCoverage = {
+      sourceRef: 'book:b1', coverage: 'partial', reason: 'skeleton_first_paragraph',
+    };
+    const outcome = await runForcedSubmit([
+      skeleton,
+      bookHit('c2', {}, '这一段是真正的正文命中，能够承载一次有指向性的引文核对'),
+    ]);
+
+    expect(outcome.answerDraft).toContain('这一段是真正的正文命中');
+    expect(outcome.answerDraft).not.toContain('骨架首段样本');
+    const quotes = outcome.citationQuotes ?? [];
+    expect(quotes).toHaveLength(1);
+    expect(quotes[0].quote).toContain('这一段是真正的正文命中');
+  });
+
+  it('降级分支真实正文候选（sourceCoverage.reason=structural_sample）不被代提交过滤（P0-1 过滤粒度收窄）', async () => {
+    const degraded = bookHit(
+      'c1',
+      {},
+      '这是低信息量目录降级分支读到的真实章节正文，应当仍可作为系统兜底证据',
+    );
+    degraded.sourceCoverage = {
+      sourceRef: 'book:b1', coverage: 'partial', reason: 'structural_sample',
+    };
+    const outcome = await runForcedSubmit([degraded]);
+
+    expect(outcome.answerDraft).toContain('真实章节正文');
+    const quotes = outcome.citationQuotes ?? [];
+    expect(quotes).toHaveLength(1);
+    expect(quotes[0].quote).toContain('真实章节正文');
+  });
 });
 
 // ── 2. ProtocolValidationError 带证据降级 ─────────────────────────────────
@@ -346,12 +385,14 @@ describe('mainLoop · 系统代提交幂等重放（BEV-368 P0-1）', () => {
       ...deps,
       registry: {
         ...deps.registry,
-        setSessionStatusV2: async (id, status) => {
-          if (status === 'answer_pending' && !crashed) {
+        // P0-4a：进入 answer_pending 的落点已改为 markAnswerPending（同一 UPDATE 里附带写
+        // submission_origin，见 loopLand.ts landSubmitAnswer），崩溃注入点同步跟随迁移。
+        markAnswerPending: async (id, submissionOrigin) => {
+          if (!crashed) {
             crashed = true;
             throw new Error('模拟崩溃：answer_pending 未落库');
           }
-          return deps.registry.setSessionStatusV2(id, status);
+          return deps.registry.markAnswerPending(id, submissionOrigin);
         },
       },
     };

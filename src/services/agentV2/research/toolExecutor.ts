@@ -31,6 +31,7 @@ import {
   aliasFor,
   bookRef,
   parseRef,
+  type EvidenceAssessmentSummary,
   type NormalizedSearchResult,
   type RejectionCode,
   type ResearchBudgetState,
@@ -41,13 +42,21 @@ import {
   type SearchAttemptStatus,
   type SearchCandidateRecord,
   type SearchToolResult,
+  summarizeAssessment,
 } from '../protocol';
 import { actionIdFor, fnv1a } from './actionId';
-import { ACTION_TIMEOUT_MS, MAX_BATCH_CONCURRENCY, TRANSCRIPT_CALL_MAX_CHARS, TRANSCRIPT_RESULT_MAX_CHARS } from './limits';
+import { parseEvidenceAssessment } from './evidenceAssessment';
+import {
+  ACTION_TIMEOUT_MS,
+  MAX_BATCH_CONCURRENCY,
+  NOTE_TOTAL_BUDGET_CHARS,
+  TRANSCRIPT_CALL_MAX_CHARS,
+  TRANSCRIPT_RESULT_MAX_CHARS,
+} from './limits';
 import { attemptFingerprint } from './queryFingerprint';
 import { sliceByCodePoints } from '../tokens';
 import { resolveResources as resolveResourcesReal, searchableBookIds, type ResolveResourcesInput } from './resourceResolver';
-import { traceV2ToolGate } from '../traceAdapter';
+import { traceV2ResearcherDelivery, traceV2ToolGate } from '../traceAdapter';
 import { GENERIC_REJECTION_MESSAGES, gateSearchCall, type GateContext } from './tools/toolGate';
 import { executeReadPage, type ReadPageCall, type ReadPageDeps, type ReadPageRegistryDeps } from './tools/readPage';
 import {
@@ -130,8 +139,28 @@ export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
     actionId: string,
   ) => Promise<SearchCandidateRecord[]>;
   seenEffectiveFingerprints: (researchSessionId: string) => Promise<Set<string>>;
+  /**
+   * P1-1（BEV-368 §8.7）：本会话已有效消耗（非 rejected/failed）过的 evidence-gap 组合
+   * 指纹 → 命中次数，供 research/tools/toolGate.ts 第 7 道闸判定与拒绝文案的「已尝试 N
+   * 次」。可选——未接线时按空 Map 处理，等价于「本会话尚无 gap 被消耗过」，只影响携带了
+   * 非空 gapId 的调用，不影响向后兼容路径。
+   */
+  consumedGapFingerprints?: (researchSessionId: string) => Promise<Map<string, number>>;
   deriveBudgetState: (researchSessionId: string) => Promise<ResearchBudgetState>;
   completedSourceRefs?: (researchSessionId: string) => Promise<Set<string>>;
+  /**
+   * P0-3：本会话已登记候选的全部别名序号，供 Evidence Assessment 的 supportingAliases
+   * 合法性校验（research/tools/toolGate.ts 第 8 道闸）。可选——未接线时按空集处理，等价于
+   * 「任何 supportingAlias 都判非法」，只影响携带了 assessment 的调用，不影响向后兼容路径。
+   */
+  knownAliasOrdinals?: (researchSessionId: string) => Promise<Set<number>>;
+  /**
+   * P0-3：Evidence Assessment 显示全部 required 维度已 supported、却仍请求继续检索时，
+   * 门禁拒绝该调用（all_required_supported）的同时落此标记（见 persistence/
+   * registrySessionStore.ts markSemanticSufficientClosure）。可选——未接线时只是不落
+   * closureReason，不影响拒绝本身生效。
+   */
+  markSemanticSufficientClosure?: (researchSessionId: string) => Promise<void>;
 }
 
 export interface ToolExecutorDeps extends Pick<ReadPageDeps, 'readWebpage'> {
@@ -204,6 +233,32 @@ function validTopic(value: unknown): SearchAction['topic'] {
   return typeof value === 'string' && TOPIC_VALUES.has(value)
     ? (value as SearchAction['topic'])
     : undefined;
+}
+
+/**
+ * P0-2：queryLanguage 是可观测的意图信息，本轮只透传到 trace（见 traceAdapter.ts
+ * ToolGateTraceInfo），不参与门禁判定、不落 SearchAttemptRecord。
+ *
+ * P0-3 更新：gapId 现在会参与门禁判定（research/tools/toolGate.ts 第 8 道闸，只在本次调用
+ * 携带了合法解析的 assessment 时生效），这里仍然只是把它连同 assessment 摘要一起透传到
+ * trace，不重复判定逻辑——判定结果（pass / gap_not_open / all_required_supported /
+ * invalid_assessment_alias）已经体现在 traceV2ToolGate 的 verdict 字段里。
+ */
+function traceIntentFields(input: Record<string, unknown>): {
+  queryLanguage?: string;
+  gapId?: string;
+  assessment?: EvidenceAssessmentSummary;
+} {
+  const queryLanguage = typeof input.queryLanguage === 'string' && input.queryLanguage.trim()
+    ? input.queryLanguage.trim()
+    : undefined;
+  const gapId = typeof input.gapId === 'string' && input.gapId.trim() ? input.gapId.trim() : undefined;
+  const assessment = parseEvidenceAssessment(input.assessment);
+  return {
+    ...(queryLanguage ? { queryLanguage } : {}),
+    ...(gapId ? { gapId } : {}),
+    ...(assessment ? { assessment: summarizeAssessment(assessment) } : {}),
+  };
 }
 
 /** 薄包装：保留旧调用点签名（deps, sessionId），委托给 tools/toolResultView.ts 的共享实现 */
@@ -434,8 +489,24 @@ async function claimCandidateForResult(
     // 直接引用）。语义把关（主张是否真的被引文原文支持）完全交给终端审查环节，不再
     // 靠这道出身代理信号重复把关。book 侧沿用底层判定——有 CFI 才 true，不再覆盖。
     const citable = result.citable;
+    // P0-1：coverage 骨架逐章条目（sourceCoverage.reason === 'skeleton_first_paragraph'）
+    // 是结构占位证据（snippet 只是章节标题，正文只有随机首段）——打个标记随 sourceFacts
+    // 落库，供 systemForcedSubmit 过滤，不让随机首段被系统代提交当成事实性主张的依据。
+    // 不含 'structural_sample'：那是 resultsFromRead 产出的真实章节正文截断读取（精确章节
+    // 读取被截断 / 低信息量目录降级分支的引言首章样本），snippet 是实打实的正文，不应被
+    // 一并误伤——否则降级分支书籍的系统代提交会因候选全被滤空而产出空 draft（行为回归）。
+    const structuralSample = result.sourceCoverage?.reason === 'skeleton_first_paragraph';
+    // P0-3B：contextNote 不进 sourceFacts——那会把「可引用来源事实」和「不可引用导航注释」
+    // 混在同一个 JSON blob 里，验真语料（quoteVerification.verificationCorpusOf）与晋升链路
+    // 只读 sourceFacts.text，理论上不受影响，但混进去仍会让边界只靠"没人去读它"立住，不是
+    // 类型层面的保证。单独摘出来，走独立列（registerCandidate 的顶层 contextNote 参数）。
+    const { contextNote, ...bookFactsRest } = (result.book ?? {}) as unknown as
+      Record<string, unknown> & { contextNote?: string };
     const sourceFacts = result.source === 'book'
-      ? (result.book as unknown as Record<string, unknown>)
+      ? {
+          ...bookFactsRest,
+          ...(structuralSample ? { structuralSample: true } : {}),
+        }
       // NormalizedWebResult 本身不带 title（title 在 NormalizedSearchResult 顶层）；
       // 补进 sourceFacts，否则复用/重放路径（只读 sourceFacts）拼不出 source 标签。
       : { ...(result.web as unknown as Record<string, unknown>), title: result.title };
@@ -451,6 +522,10 @@ async function claimCandidateForResult(
       // 检索摘要（无论书内还是联网）：origin 一律 'search'，与 read_page 抽取产物区分，
       // 供 tools/readPage.ts 的门禁判定「这个别名是不是已经读页产出的」。
       origin: 'search',
+      // P0-3B：登记时固化本次交付用的注释；恢复/重放只读这一列（见 registry.ts
+      // SearchCandidateRecord.contextNote 头注释），不重新截断——toResult() 已按
+      // NOTE_MAX_CHARS_PER_CANDIDATE 截过，这里原样传递。
+      ...(result.source === 'book' && contextNote ? { contextNote } : {}),
     });
   })();
 
@@ -617,12 +692,16 @@ async function assembleDeliveryContexts(
     // B1-c 修正：预算决策前移到装配时点。旧实现让交付上下文先按 3500 成型、再在
     // enforceCallBudget 里被 snippet 挤掉（snippet 无条件优先吃满额度，6 条 800 字的
     // 命中就能把 contextText 整条删光）——既白做一遍重 IO，又让交付层常态失效。
-    // 这里先算出 contextText 能用多少：单调用额度减去 snippet 已占的部分，但不低于
-    // CONTEXT_TEXT_FLOOR_CHARS 的保底席位；coverageContext 与其分隔符一并从中扣除。
+    // 这里先算出 contextText 能用多少：单调用额度减去 snippet 与 contextNote 已占的部分
+    // （P0-3B：note 计入同一份预算，否则装配阶段算出的额度会偏乐观，note 一进来就把
+    // contextText 挤爆），但不低于 CONTEXT_TEXT_FLOOR_CHARS 的保底席位；coverageContext
+    // 与其分隔符一并从中扣除。无注释旧候选 noteTotal 恒为 0，这条改动对它们零影响。
     const coverageContext = coverageContextOf(pending.raw);
+    const snippetTotal = result.candidates.reduce((sum, c) => sum + c.snippet.length, 0);
+    const noteTotal = result.candidates.reduce((sum, c) => sum + (c.contextNote?.length ?? 0), 0);
     const contextBudget = Math.max(
       CONTEXT_TEXT_FLOOR_CHARS,
-      TRANSCRIPT_CALL_MAX_CHARS - result.candidates.reduce((sum, c) => sum + c.snippet.length, 0),
+      TRANSCRIPT_CALL_MAX_CHARS - snippetTotal - noteTotal,
     );
     const deliveryBudget = contextBudget - (coverageContext ? coverageContext.length + 2 : 0);
     const deliveryContext = isWholeBookStructuralBootstrap(pending.raw) || deliveryBudget <= 0
@@ -658,21 +737,41 @@ const CONTEXT_TEXT_FLOOR_CHARS = 800;
  *    变小不会改变任何一条已算过的结果，transcript 前缀因而稳定。
  *
  * contextText 的额度已经在阶段 2.5 装配时按同一口径分配好（见 assembleDeliveryContexts），
- * 这里只是兜底：coverageContext 本身长得离谱时按保底席位截一刀，随后从末位候选往前清
- * snippet（保留 alias 与 source——模型仍知道「这里有一条候选」，需要细节时换个更聚焦的
- * query 重搜即可）。contextText 不再被整体丢弃。
+ * 这里只是兜底：coverageContext 本身长得离谱时按保底席位截一刀，随后先从末位候选往前清
+ * contextNote（P0-3B：note 是辅助信息，正文优先保留），仍超限再清 snippet（保留 alias 与
+ * source——模型仍知道「这里有一条候选」，需要细节时换个更聚焦的 query 重搜即可）。
+ * contextText 不再被整体丢弃。
  */
 function enforceCallBudget(result: SearchToolResult): void {
+  // P0-3B：note 先过自己独立的总量上限（NOTE_TOTAL_BUDGET_CHARS），与下方整体记账无关——
+  // note 不该无节制挤占单调用总预算。无注释候选 noteTotal 恒为 0，这一步是空操作。
+  let noteTotal = result.candidates.reduce((sum, c) => sum + (c.contextNote?.length ?? 0), 0);
+  for (let i = result.candidates.length - 1; i >= 0 && noteTotal > NOTE_TOTAL_BUDGET_CHARS; i--) {
+    const note = result.candidates[i].contextNote;
+    if (!note) continue;
+    noteTotal -= note.length;
+    result.candidates[i].contextNote = undefined;
+  }
+
   const snippetTotal = result.candidates.reduce((sum, c) => sum + c.snippet.length, 0);
-  let total = snippetTotal + (result.contextText?.length ?? 0);
+  let total = snippetTotal + noteTotal + (result.contextText?.length ?? 0);
   if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
 
   if (result.contextText !== undefined) {
-    const room = Math.max(CONTEXT_TEXT_FLOOR_CHARS, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal);
+    const room = Math.max(CONTEXT_TEXT_FLOOR_CHARS, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal - noteTotal);
     if (result.contextText.length > room) {
       result.contextText = sliceByCodePoints(result.contextText, room);
     }
-    total = snippetTotal + result.contextText.length;
+    total = snippetTotal + noteTotal + result.contextText.length;
+  }
+  if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
+
+  // 先清 note 再清 snippet——note 是辅助信息，不是引用来源，让位优先级更高。
+  for (let i = result.candidates.length - 1; i >= 0 && total > TRANSCRIPT_CALL_MAX_CHARS; i--) {
+    const note = result.candidates[i].contextNote;
+    if (!note) continue;
+    total -= note.length;
+    result.candidates[i].contextNote = undefined;
   }
   if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
 
@@ -680,6 +779,56 @@ function enforceCallBudget(result: SearchToolResult): void {
     total -= result.candidates[i].snippet.length;
     result.candidates[i].snippet = '';
   }
+}
+
+/**
+ * P1-3a：enforceCallBudget 会原地截断 candidates[].snippet / contextText，截断前先拍一张
+ * 长度快照，截断后与之比对即可得出「原始/交付长度、是否被截断」，不需要额外记正文。
+ */
+function snapshotDeliverySizes(result: SearchToolResult): {
+  snippetChars: number[];
+  noteChars: Array<number | undefined>;
+  contextTextChars?: number;
+} {
+  return {
+    snippetChars: result.candidates.map(c => c.snippet.length),
+    // P0-3B：note 原始长度快照，undefined=该候选本就没有 note（区别于「有 note 但被清空」）
+    noteChars: result.candidates.map(c => c.contextNote?.length),
+    contextTextChars: result.contextText?.length,
+  };
+}
+
+function deliveryTraceInfoFor(
+  result: SearchToolResult,
+  before: { snippetChars: number[]; noteChars: Array<number | undefined>; contextTextChars?: number },
+) {
+  const contextTextDeliveredChars = result.contextText?.length ?? 0;
+  return {
+    toolUseId: result.toolUseId,
+    candidates: result.candidates.map((c, i) => {
+      const originalChars = before.snippetChars[i] ?? c.snippet.length;
+      const noteOriginalChars = before.noteChars[i];
+      return {
+        alias: c.alias,
+        snippetOriginalChars: originalChars,
+        snippetDeliveredChars: c.snippet.length,
+        snippetTruncated: c.snippet.length < originalChars,
+        // P0-3B：trace 记录 note 原始/交付长度与截断标志——只在该候选原本就带 note 时才写，
+        // 与 contextText 的「只在原本存在时才记」口径一致。
+        ...(noteOriginalChars !== undefined
+          ? {
+              noteOriginalChars,
+              noteDeliveredChars: c.contextNote?.length ?? 0,
+              noteTruncated: (c.contextNote?.length ?? 0) < noteOriginalChars,
+            }
+          : {}),
+      };
+    }),
+    ...(before.contextTextChars !== undefined
+      ? { contextTextOriginalChars: before.contextTextChars, contextTextDeliveredChars }
+      : {}),
+    contextTextTruncated: before.contextTextChars !== undefined && contextTextDeliveredChars < before.contextTextChars,
+  };
 }
 
 // ── 主入口 ───────────────────────────────────────────────────────────────
@@ -692,7 +841,7 @@ export async function executeSearchTurn(
   const researchSessionId = session.researchSessionId;
 
   // GateContext 每轮组装一次，轮内共享：resolveResources → searchableBookIds → webAvailable
-  // → seenEffectiveFingerprints → deriveBudgetState。
+  // → seenEffectiveFingerprints → deriveBudgetState → knownAliasOrdinals（P0-3）。
   const scopeTargets = session.contract.resolvedScope.status === 'resolved'
     ? session.contract.resolvedScope.targets
     : [];
@@ -700,7 +849,11 @@ export async function executeSearchTurn(
   const searchableIds = searchableBookIds(resources);
   const webAvailable = await deps.webAvailable();
   const seenFingerprintsLocal = new Set(await deps.registry.seenEffectiveFingerprints(researchSessionId));
+  // P1-1：与 seenFingerprintsLocal 同一模式——批内本地拷贝，闸门放行后立即累加，保证同批
+  // 内多个调用命中同一 gap 组合时后到者也能被拦下（不依赖两次落库之间的时间差）。
+  const consumedGapFingerprintsLocal = new Map(await deps.registry.consumedGapFingerprints?.(researchSessionId) ?? new Map());
   const exhaustedSourceRefs = await deps.registry.completedSourceRefs?.(researchSessionId) ?? new Set<string>();
+  const knownAliasOrdinalsLocal = await deps.registry.knownAliasOrdinals?.(researchSessionId) ?? new Set<number>();
   const initialBudget = await deps.registry.deriveBudgetState(researchSessionId);
   let remainingSearchCalls = Math.max(
     0,
@@ -734,7 +887,7 @@ export async function executeSearchTurn(
   for (let i = 0; i < calls.length; i += 1) {
     const call = calls[i];
 
-    // read_page 不走检索六道闸——它的门禁需要先异步解析 alias 才能拿到 canonical URL，
+    // read_page 不走检索七道闸——它的门禁需要先异步解析 alias 才能拿到 canonical URL，
     // 与 tool='read_page' 分派共享同一份并发上限计数（同一个 i），真正的门禁/claim/抓取
     // 全部挪到 tools/readPage.ts（阶段 2 一并执行，见文件头注释）。
     if (call.tool === 'read_page') {
@@ -808,6 +961,7 @@ export async function executeSearchTurn(
         budgetConsumed: false,
         remainingBudget: results[i].budgetRemaining,
         actionId,
+        ...traceIntentFields(call.input),
       });
       continue;
     }
@@ -838,8 +992,10 @@ export async function executeSearchTurn(
       searchableIds,
       webAvailable,
       seenFingerprints: seenFingerprintsLocal,
+      consumedGapFingerprints: consumedGapFingerprintsLocal,
       budgetRemaining: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
       exhaustedSourceRefs,
+      knownAliasOrdinals: knownAliasOrdinalsLocal,
       ...(call.argumentError ? { argumentError: call.argumentError } : {}),
       allowEmptyCoverageQuery: turnIndex === 0 && session.contract.evidenceGoal === 'coverage',
     };
@@ -857,6 +1013,12 @@ export async function executeSearchTurn(
         status: 'rejected',
         errorCode: verdict.code,
       });
+      // P0-3（BEV-368 §8.5 落库路径之二）：门禁因「全部 required 已 supported 却仍请求继续
+      // 检索」拒绝本次调用，随之落 closureReason=semantic_sufficient——session 仍 active，
+      // 下一轮模型仍从全量工具集里正常选择（不是被 Guard 强制换成收口专用工具集）。
+      if (verdict.code === 'all_required_supported') {
+        await deps.registry.markSemanticSufficientClosure?.(researchSessionId);
+      }
       results[i] = {
         toolUseId: call.toolUseId,
         status: 'rejected',
@@ -871,12 +1033,29 @@ export async function executeSearchTurn(
         budgetConsumed: false,
         remainingBudget: results[i].budgetRemaining,
         actionId,
+        ...traceIntentFields(call.input),
       });
       continue;
     }
 
     seenFingerprintsLocal.add(verdict.fingerprint);
-    remainingSearchCalls -= 1;
+    // P1-1：本次调用若携带非空 gapId，登记进本批已消耗集合——同批内后到的同 gap 组合调用
+    // 即可被拦下，不依赖两次落库之间的时间差（同 seenFingerprintsLocal.add 的取舍）。
+    if (verdict.gapFingerprint) {
+      consumedGapFingerprintsLocal.set(
+        verdict.gapFingerprint,
+        (consumedGapFingerprintsLocal.get(verdict.gapFingerprint) ?? 0) + 1,
+      );
+    }
+    // P0-4b（BEV-368 §8.5「批次预算」）：coverage 会话 turn 0 的结构 bootstrap 不占模型自主
+    // 补搜的预算——与 persistence/registryAttemptStore.ts deriveBudgetState 的 spentSearchCalls
+    // 排除口径同一判据（tool==='search_books' && turnIndex===0 && evidenceGoal==='coverage'）。
+    // 本批内的 remainingSearchCalls 是内存暂态，不自减才能让同批/后续调用看到与 deriveBudgetState
+    // 一致的余量，也让 trace 的 remainingBudget 不虚报"已消耗"。
+    const isBootstrapCall = call.tool === 'search_books'
+      && turnIndex === 0
+      && (session.contract.evidenceGoal ?? 'relevance') === 'coverage';
+    if (!isBootstrapCall) remainingSearchCalls -= 1;
     await deps.registry.insertAttempt({
       actionId,
       researchSessionId,
@@ -886,14 +1065,16 @@ export async function executeSearchTurn(
       queryFingerprint: verdict.fingerprint,
       targetRefs: verdict.resolvedTargetRefs,
       status: 'running',
+      ...(verdict.gapFingerprint ? { gapFingerprint: verdict.gapFingerprint } : {}),
     });
     traceV2ToolGate(researchSessionId, turnIndex, {
       tool: call.tool,
       query,
       verdict: 'pass',
-      budgetConsumed: true,
+      budgetConsumed: !isBootstrapCall,
       remainingBudget: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
       actionId,
+      ...traceIntentFields(call.input),
     });
     toExecute.push({
       index: i,
@@ -932,7 +1113,12 @@ export async function executeSearchTurn(
   await assembleDeliveryContexts(results, turnState);
 
   for (const result of results) {
-    if (result) enforceCallBudget(result);
+    if (!result) continue;
+    const before = snapshotDeliverySizes(result);
+    enforceCallBudget(result);
+    if (result.status === 'ok' && (result.candidates.length > 0 || result.contextText !== undefined)) {
+      traceV2ResearcherDelivery(researchSessionId, turnIndex, deliveryTraceInfoFor(result, before));
+    }
   }
   return results;
 }

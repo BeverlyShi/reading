@@ -56,6 +56,10 @@ export const DEFAULT_LOOP_LIMITS: ResearchLoopLimits = {
  * maxSearchCalls 两维，其余（翻页/墙钟/无进展判定）仍随 DEFAULT_LOOP_LIMITS 走。
  * maxSearchCalls 复用 limits.ts 的 COVERAGE_SEARCH_CALLS_BUDGET（与 loopDriver.ts run()
  * 建会话时写入 session.budgetLimits.searchCalls 同一个真值，见该常量注释）。
+ *
+ * P0-4b（BEV-368 §8.5）：这里比对的 budget.spentSearchCalls 来自
+ * persistence/registryAttemptStore.ts deriveBudgetState，已排除 coverage 会话 turn 0 的
+ * bootstrap 消耗——本文件不需要（也不应该）再单独处理 bootstrap，判据只在一处维护。
  */
 const COVERAGE_MAX_TURNS = 5;
 

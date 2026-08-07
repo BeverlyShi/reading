@@ -5,6 +5,7 @@
  * 依赖形状，共用类型放这里可避免两个实现文件产生循环 import。
  */
 import type {
+  ClosureReason,
   EvidenceGoal,
   FrozenTask,
   ProbeDecision,
@@ -14,6 +15,7 @@ import type {
   ResearchSessionV2,
   ResearchSessionV2Init,
   SearchCandidateRecord,
+  SubmissionOrigin,
 } from '../protocol';
 import type {
   AgentEventSink,
@@ -101,6 +103,23 @@ export interface ResearcherLoopRegistryDeps extends ToolExecutorRegistryDeps {
   /** BEV-375：强制收口曾发生的持久化标记——session 仍 active，只写 termination_reason */
   markForcedClosure(researchSessionId: string, dimension: string): Promise<void>;
   /**
+   * P0-4a（BEV-368 §8.5）：submit_answer 落 answer_pending 的原子落点——同一 UPDATE 里
+   * 附带写 submission_origin，取代 loopLand.ts landSubmitAnswer 原先调用的通用
+   * setSessionStatusV2('answer_pending')。见 persistence/registrySessionStore.ts
+   * markAnswerPending 的头注释（两个字段必须在进入 answer_pending 前完成持久化）。
+   *
+   * P0-3：第三个可选参数——模型随 submit_answer 提交的 Evidence Assessment 判定
+   * sufficient_* 时，随本次 UPDATE 原子落 closureReason=semantic_sufficient（COALESCE，
+   * 不覆盖 Guard 已落的机械维度）。
+   */
+  markAnswerPending(
+    researchSessionId: string,
+    submissionOrigin: SubmissionOrigin,
+    closureReason?: ClosureReason,
+  ): Promise<boolean>;
+  // P0-3（BEV-368 §8.5 落库路径之二）：markSemanticSufficientClosure 已在 ToolExecutorRegistryDeps
+  // 声明为可选字段，本接口通过 extends 继承，不在此重复声明。
+  /**
    * BEV-368 P0-1：系统代提交（连续收口失败升级 / ProtocolValidationError 带证据降级）拼
    * answerDraft 时取全部 citable 候选（按 aliasOrdinal 升序，见 persistence/registryAttemptStore.ts
    * citableCandidatesForSession 的 ORDER BY），与 loopGuard 判定 no_usable_evidence 复用同一
@@ -126,3 +145,10 @@ export interface LoopCtx {
   signal: AbortSignal;
   task: FrozenTask;
 }
+
+/**
+ * 系统代提交（loopDriver.ts systemForcedSubmit）的确定性 toolUseId 常量——放在本文件（而不是
+ * loopDriver.ts）是因为 loopLand.ts 的 landSubmitAnswer 也要读它来判定 submissionOrigin
+ * （P0-4a），loopDriver.ts 反过来 import landTurn，本文件是两者共同的上游，避免循环 import。
+ */
+export const SYSTEM_FORCED_SUBMIT_TOOL_USE_ID = 'system_forced_submit';

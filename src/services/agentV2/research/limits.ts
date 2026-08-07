@@ -27,13 +27,20 @@ export const DEFAULT_RESEARCH_BUDGET: ResearchBudget = {
 /**
  * 延迟优化第二轮：coverage 任务的检索预算硬闸（BEV-368 骨架已覆盖结构信息后的追加约束）。
  * 实测概览题骨架注入后模型仍把 12 次预算烧光（8-9 轮、~60s 白耗），故 coverage 任务收紧到
- * 5 次——含 bootstrap 消耗的 1 次（loopDriver.ts run() 的 coverage 首轮空 query 检索），
- * 模型自主补搜至多 4 次。这个数字同时是 loopDriver.ts run() 建会话时写入
- * session.budgetLimits.searchCalls（toolExecutor 据此硬性拒绝超预算调用 + 向模型报告剩余
- * 额度）与 loopGuard.ts 的 guard 侧独立上限（触发强制收口）的唯一真值，两处都从这里导入，
- * 不各写一份数字。
+ * 补搜 4 次。
+ *
+ * P0-4b（BEV-368 §8.5「批次预算」）：这个数字**不再含** bootstrap 消耗——coverage 会话
+ * turn 0 的结构 bootstrap（loopDriver.ts run() 按 coverageTargets.slice(0,3) 逐目标发起，
+ * 最多 3 次空 query 结构检索）独立计量、不占这份补搜预算（persistence/registryAttemptStore.ts
+ * deriveBudgetState 的 spentSearchCalls 统计已排除它）。此前的注释「含 bootstrap 消耗的
+ * 1 次」与实际最多 3 次的 bootstrap 早已脱节，此次一并订正语义而非只改数字（避免重蹈同一
+ * 类注释与代码漂移）。
+ *
+ * 这个数字同时是 loopDriver.ts run() 建会话时写入 session.budgetLimits.searchCalls
+ * （toolExecutor 据此硬性拒绝超预算调用）与 loopGuard.ts 的 guard 侧独立上限（触发强制收口）
+ * 的唯一真值，两处都从这里导入，不各写一份数字。
  */
-export const COVERAGE_SEARCH_CALLS_BUDGET = 5;
+export const COVERAGE_SEARCH_CALLS_BUDGET = 4;
 
 /**
  * 延迟优化第三轮：单点题（complexity=single_point）的检索预算硬闸。实测定义/单一事实类
@@ -61,7 +68,30 @@ export const BOOK_SEARCH_TOP_K = 6;
 export const TRANSCRIPT_RESULT_MAX_CHARS = 2000;
 
 /**
- * B1-c：单条 tool_result 的模型可见文本上限（Σ candidates[].snippet + contextText）。
+ * P0-3B（BEV-368 §8.4）：单条候选 contextNote 的截断上限，登记时即裁剪
+ * （research/tools/searchBooks.ts toResult）。contextAnnotationService.ts 的真实产出目标
+ * 是 50~100 字（中文），异常输出上限 500（中文）/800（英文）——本常量只是协议边界的保守
+ * 上限，不是常态长度：宁短勿长，防止个别异常长注释单条吃穿交付预算。截断按码点（不保证
+ * 完整句，见 sliceByCodePoints），真实分布统计与更精细的语义截断留给产品侧后续任务。
+ *
+ * 6（BOOK_SEARCH_TOP_K）× 200 = 1200，与 NOTE_TOTAL_BUDGET_CHARS 的量级呼应：单调用正常
+ * 情况下不需要额外裁剪，NOTE_TOTAL_BUDGET_CHARS 只是防御 coverage 分支等跨批合并场景。
+ */
+export const NOTE_MAX_CHARS_PER_CANDIDATE = 200;
+
+/**
+ * P0-3B：单条 tool_result 内 Σ candidates[].contextNote 的总预算，与
+ * Σ candidates[].snippet / contextText 共享同一份 TRANSCRIPT_CALL_MAX_CHARS（见其头注释），
+ * 但额外设一道独立上限——note 是辅助信息，不应该无节制地挤占单调用总预算。
+ * enforceCallBudget（toolExecutor.ts）先把 note 总量裁到这个上限以内，再参与整体记账；
+ * 超限时从末位候选往前清 note（正文 snippet 优先保留，见其头注释）。
+ */
+export const NOTE_TOTAL_BUDGET_CHARS = 1200;
+
+/**
+ * B1-c：单条 tool_result 的模型可见文本上限（Σ candidates[].snippet + Σ candidates[].
+ * contextNote + contextText，P0-3B 起 note 计入同一份预算——不计入的话装配阶段算出的
+ * contextText 额度会偏乐观，note 一进来就静默超支）。
  *
  * 逐调用独立、零跨调用状态——这一点是刻意的：按整轮总量裁剪时，部分重放（只有未落
  * transcript 的调用会重跑）的批次更小，同一条 tool_result 两次执行会裁出不同结果，

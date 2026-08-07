@@ -7,7 +7,8 @@
  * 全书概览一期（BEV-368 方案评审稿）：整本书分支按三层判定收窄取数方式——
  *   1. 短文档（totalChars ≤ COVERAGE_MAX_CHARS）：全章完整读，coverage=complete；
  *   2. 长文档 + 目录信息量达标（skeletonInformative）：逐正文章节交出可引用骨架
- *      （标题 + 首段），contextText 附完整目录；
+ *      （模型可见 snippet 只有章节标题，首段全文仅作内部验真/定位语料，P0-1 去噪），
+ *      contextText 附完整目录；
  *   3. 长文档 + 目录信息量不达标：降级为现状引言/首章样本行为，contextText 额外
  *      提示模型目录信息量低、需补定向检索。
  * 三层与 semanticSearchService 的「短文档直读」（DIRECT_READ_MAX_CHARS，relevance
@@ -20,7 +21,6 @@ import type { TocItem } from '@/types/book';
 import { getDb } from '../../../db';
 import { readSection, type ReadSectionResult } from '../../../readSectionService';
 import { normalizeHref } from '@/utils/hrefUtils';
-import { sliceByCodePoints } from '../../tokens';
 import {
   chapterRef,
   parseRef,
@@ -40,8 +40,6 @@ export const COVERAGE_MAX_CHARS = 12_000;
 // ── 骨架体积控制 ──
 /** 正文章节数超过此值时，骨架候选只取前 N 章（其余仍出现在 contextText 完整目录里）。 */
 const SKELETON_MAX_CHAPTERS = 30;
-/** 单条骨架 snippet（"第N章 标题：首段截断"）目标长度上限。 */
-const SKELETON_SNIPPET_MAX_CHARS = 110;
 /**
  * loadChapterFirstParagraphs 按 summary_order 只取前 N 行（N = SKELETON_MAX_CHAPTERS + 余量），
  * 不无条件拉全书章节——buildSkeletonResults 消费的 contentChs 本就只取前 SKELETON_MAX_CHAPTERS
@@ -140,6 +138,68 @@ export function matchTocChapter(question: string, toc: TocItem[]): TocItem | nul
   }) ?? null;
 }
 
+const EN_SECTION_NUMBER_WORDS: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15,
+};
+
+/** "two" / "2" → 2；两种记法都要覆盖（用户问句用词形，TOC 标签常用词形，两处都要解析）。 */
+function englishSectionNumber(word: string): number | null {
+  if (/^\d+$/.test(word)) return Number(word);
+  return EN_SECTION_NUMBER_WORDS[word.toLowerCase()] ?? null;
+}
+
+/**
+ * 解析用户问题里的「部分/篇/section/part」序数指称。与 requestedChapterNumber 并列、
+ * 不复用同一正则——章节用「第N章」，section 用「第N部分/篇/章节组」，字面互斥，
+ * 混用会把「第4-9章」这类章节范围表述误判成 section 指称。
+ */
+function requestedSectionNumber(question: string): number | null {
+  const zh = /第\s*([零一二两三四五六七八九十\d]+)\s*(?:部分|篇|章节组)/.exec(question);
+  if (zh) return chineseNumber(zh[1]);
+  const en = /\b(?:section|part)\s+([a-z]+|\d+)\b/i.exec(question);
+  return en ? englishSectionNumber(en[1]) : null;
+}
+
+/**
+ * section 结构匹配（方案「section 级结构匹配」）：只在 matchTocChapter 未命中时调用
+ * （章节匹配优先级高于 section，见 resolveCoverageScope）。
+ *
+ * 优先级一：有 subitems 的顶层条目按出现序取第 N 个——不依赖标签措辞，真实书籍的
+ * TOC 结构本身就是可靠依据（SECTION ONE/TWO/THREE 各自是含子项的顶层条目）。
+ * 优先级二（兜底）：顶层条目标签里含 "SECTION N"/"PART N" 字样（支持英文数字词与阿拉伯
+ * 数字）——目录里 section 没有独立顶层条目、或顶层条目本身不含 subitems（如扁平列出）时
+ * 仍可靠标签命中。两种口径都保留：口径一对结构規整的书更稳，口径二兜住结构不规整但
+ * 标签规范的书；不满足序数解析（requestedSectionNumber 返回 null）或两种口径都未命中
+ * 时返回 null，调用方保持契约不变（不猜测）。
+ */
+export function matchTocSection(question: string, toc: TocItem[]): TocItem | null {
+  const number = requestedSectionNumber(question);
+  if (number === null) return null;
+  const sectioned = toc.filter(item => (item.subitems?.length ?? 0) > 0);
+  if (sectioned[number - 1]) return sectioned[number - 1];
+  const labelPattern = /\b(?:section|part)\s+([a-z]+|\d+)\b/i;
+  return toc.find(item => {
+    const match = labelPattern.exec(item.label);
+    return Boolean(match && englishSectionNumber(match[1]) === number);
+  }) ?? null;
+}
+
+/** section 的成员章节：拍平 subitems（防御嵌套），按出现序去重映射到真实 chapter_chunks 行。 */
+function sectionMemberChapters(section: TocItem, structure: BookStructure): BookStructure['chapters'] {
+  const memberHrefs = flattenToc(section.subitems ?? []).map(item => item.href);
+  const seen = new Set<string>();
+  const members: BookStructure['chapters'] = [];
+  for (const href of memberHrefs) {
+    const chapter = structure.chapters.find(candidate => hrefMatches(candidate.href, href));
+    if (chapter && !seen.has(chapter.id)) {
+      seen.add(chapter.id);
+      members.push(chapter);
+    }
+  }
+  return members;
+}
+
 export async function resolveCoverageScope(
   contract: TaskContract,
   deps: Pick<CoverageBooksDeps, 'loadStructure'> = { loadStructure },
@@ -152,20 +212,48 @@ export async function resolveCoverageScope(
   const parsed = parseRef(target.ref);
   if (parsed?.kind !== 'book' || !contract.resolvedQuestion) return contract;
   const structure = await deps.loadStructure(parsed.id);
-  const chapter = structure ? matchTocChapter(contract.resolvedQuestion, structure.toc) : null;
-  if (!chapter) return contract;
-  return {
-    ...contract,
-    resolvedScope: {
-      status: 'resolved',
-      confidence: 'high',
-      targets: [{
-        type: 'chapter',
-        ref: chapterRef(parsed.id, chapter.href),
-        label: chapter.label,
-      }],
-    },
-  };
+  if (!structure) return contract;
+
+  // 章节匹配优先于 section：问「第 5 章」不应被 section 逻辑抢走。
+  const chapter = matchTocChapter(contract.resolvedQuestion, structure.toc);
+  if (chapter) {
+    return {
+      ...contract,
+      resolvedScope: {
+        status: 'resolved',
+        confidence: 'high',
+        targets: [{
+          type: 'chapter',
+          ref: chapterRef(parsed.id, chapter.href),
+          label: chapter.label,
+        }],
+      },
+    };
+  }
+
+  // 前提纠偏（方案第 4 条）：section 的真实成员章节由 TOC 结构解析得出，覆盖 probe 冻结
+  // 文本里可能猜错的章节范围。不改写 resolvedQuestion 本身（冻结契约，改写破坏幂等重放）——
+  // 真实范围改在 bootstrap 的 contextText 里显式声明（见 searchCoverageBooks 多章节分支）。
+  const section = matchTocSection(contract.resolvedQuestion, structure.toc);
+  if (section) {
+    const members = sectionMemberChapters(section, structure);
+    if (members.length > 0) {
+      return {
+        ...contract,
+        resolvedScope: {
+          status: 'resolved',
+          confidence: 'high',
+          targets: members.map(member => ({
+            type: 'chapter' as const,
+            ref: chapterRef(parsed.id, member.href),
+            label: member.title ?? member.href,
+          })),
+        },
+      };
+    }
+  }
+
+  return contract;
 }
 
 function hrefMatches(left: string, right: string): boolean {
@@ -241,14 +329,16 @@ export function skeletonInformative(chapters: Array<{ title: string | null }>): 
  * 延迟优化第三轮：逐章各写一句的"按章节顺序组织脉络"实测会诱导逐章罗列（18 章各一句配一条
  * 引用），既是产品稿反对的"注水目录"形态，别名映射又高频张冠李戴（引文与陈述章节错位）导致
  * 终端审查大量 citation_mismatch 不收敛；改为按大板块分组归纳、合并引用代表性章节。
+ * P0-1（骨架去噪）：骨架条目不再携带首段截断，模型只看到目录与章节标题——文案同步改为
+ * 明确提示"骨架只含结构信息，不得仅凭标题作答"，逼模型为实质内容主动发起语义检索。
  */
 function skeletonGuidance(): string {
-  return '已按目录顺序提供全书骨架：完整目录 + 每个正文章节的首段样本。'
+  return '已按目录顺序提供全书骨架：完整目录 + 每个正文章节的标题，不含正文内容。'
     + '作答请按书的大板块（part/section/阶段性主题）分组归纳，不要逐章各写一句；'
     + '每个板块写 2-4 句概括，合并引用该板块内代表性章节条目，一句可并列多个 [[cite:src_N]]；'
     + '引用哪章的条目就只支撑该章相关的陈述，勿张冠李戴；'
-    + '骨架已覆盖全书结构；如需补充板块实质内容，至多 1-2 轮并发检索（预算仅 4 次），'
-    + '然后必须 submit_answer，不得仅凭章节标题与首段作答，也不得反复串行试探；'
+    + '骨架仅覆盖全书结构，不得仅凭章节标题作答——板块实质内容须先补充定向语义检索取得正文'
+    + '证据，至多 1-2 轮并发检索（预算仅 4 次），然后必须 submit_answer，不得反复串行试探；'
     + '结尾允许少量综合句，但须明确标注为"综合概括"；'
     + '引用章节时使用章节标题原文中的编号/名称，不要自行为章节重新编号。';
 }
@@ -260,7 +350,11 @@ function degradedGuidance(structure: BookStructure, chapters: BookStructure['cha
 }
 
 /**
- * 单条正文章节的骨架结果：标题 + 首段截断 snippet，首段全文与 CFI 作为可引用证据。
+ * 单条正文章节的骨架结果：模型可见 snippet 留空（章节标题已由 title/source 承载——
+ * loopMessages.ts renderSearchToolResult 渲染的 source 已是「书名 · 章节标题」，snippet
+ * 再放一遍标题就是逐字重复）。首段全文仍写入 book.text，只作为内部验真/定位语料，不进
+ * 模型视野。P0-1：此前 snippet 也不再拼接首段截断——叙事型非虚构作品常以轶事开章，首段
+ * 并不概括章节主题，暴露给模型只会诱导把随机开头误当章节摘要引用。
  *
  * 章节头一律用标题原文，不合成"第N章"序号：书本章节标题常自带编号（如"5: Sleep..."），
  * 顺位（summary_order，Introduction 占第 1 位）与标题原文编号天然错位——合成序号会与
@@ -276,10 +370,7 @@ function chapterSkeletonEntry(
   firstParagraph: ChapterFirstParagraph['firstParagraph'],
 ): NormalizedSearchResult {
   const title = chapter.title?.trim() || chapter.href;
-  const header = title;
   const excerptSource = firstParagraph?.text ?? '';
-  const excerptBudget = Math.max(0, SKELETON_SNIPPET_MAX_CHARS - header.length - 1);
-  const excerpt = excerptSource ? sliceByCodePoints(excerptSource, excerptBudget) : '';
   // 骨架候选的证据正文只有首段全文——首段多为轶事开头，脉络句引用它支撑"该章讲述X主题"
   // 这类结构性陈述时，验真语料（下方 book.text，quoteVerification.verificationCorpusOf 的
   // book 分支取值来源）与晋升后随 Evidence.sourceFacts 一并送到终端审查器的材料里都看不到
@@ -293,7 +384,7 @@ function chapterSkeletonEntry(
     questionId: 'loop',
     source: 'book',
     title: `${structure.title} · ${title}`,
-    snippet: excerpt ? `${header}：${excerpt}` : header,
+    snippet: '',
     // 首段缺 CFI（或该章尚无段落）时不可引用，仍进模型视野供判断
     citable: Boolean(firstParagraph?.cfiStart),
     book: {
@@ -305,7 +396,11 @@ function chapterSkeletonEntry(
       ...(firstParagraph?.cfiStart ? { cfiStart: firstParagraph.cfiStart } : {}),
       ...(firstParagraph?.cfiEnd ? { cfiEnd: firstParagraph.cfiEnd } : {}),
     },
-    sourceCoverage: { sourceRef: targetRef, coverage: 'partial', reason: 'structural_sample' },
+    // reason 用 skeleton_first_paragraph 而非 structural_sample：与 resultsFromRead 产出的
+    // 真实章节正文截断读取（reason='structural_sample'，snippet 是实打实的正文）区分开——
+    // systemForcedSubmit 只把前者当结构占位样本过滤，后者仍是可用的兜底证据（见
+    // toolExecutor.ts claimCandidateForResult / loopDriver.ts eligibleForcedSubmitCandidates）。
+    sourceCoverage: { sourceRef: targetRef, coverage: 'partial', reason: 'skeleton_first_paragraph' },
   };
 }
 
@@ -354,17 +449,109 @@ function resultsFromRead(
   }));
 }
 
+/**
+ * bootstrap 调用分组（方案「bootstrap 处理多目标」）：resolveCoverageScope 命中 section 时
+ * 把 resolvedScope.targets 收窄成该 section 全部成员章节（同一本书的多个 chapter ref）——
+ * 这批 ref 必须合并进一次 search_books 调用，不能退化成 N 次独立调用（token/延迟）。
+ * 按 book id 分组：同一本书的章节 ref 归一组（走 searchCoverageBooks 的多章节分支，共享
+ * COVERAGE_MAX_CHARS 预算）；book 级 ref（多本书 coverage，如「概述这三本书」）各自单独成组，
+ * 保留一书一调用的既有行为——loopDriver.ts 的 P0-4b 多目标 bootstrap（每本书各发一次、
+ * 互不占用补搜预算）不受影响。loopDriver.ts（构造调用）与 searchBooks.ts（执行调用）
+ * 共用本函数，两处分组口径必须一致。
+ */
+export function groupCoverageRefs(refs: string[]): string[][] {
+  const chapterGroups = new Map<string, string[]>();
+  const chapterOrder: string[] = [];
+  const singles: string[][] = [];
+  for (const ref of refs) {
+    const parsed = parseRef(ref);
+    if (parsed?.kind === 'chapter') {
+      if (!chapterGroups.has(parsed.id)) {
+        chapterGroups.set(parsed.id, []);
+        chapterOrder.push(parsed.id);
+      }
+      chapterGroups.get(parsed.id)!.push(ref);
+    } else {
+      singles.push([ref]);
+    }
+  }
+  return [...singles, ...chapterOrder.map(id => chapterGroups.get(id)!)];
+}
+
+/** 章节多时按 char_count 比例分配 COVERAGE_MAX_CHARS，保底 SECTION_MIN_CHARS_PER_CHAPTER
+ * 避免比例分配把短章压到 0 字——保底生效时总量可能略超 COVERAGE_MAX_CHARS，可接受。 */
+const SECTION_MIN_CHARS_PER_CHAPTER = 1_000;
+
+function allocateSectionBudget(chapters: BookStructure['chapters']): Map<string, number> {
+  const totalChars = chapters.reduce((sum, chapter) => sum + chapter.charCount, 0);
+  const allocation = new Map<string, number>();
+  for (const chapter of chapters) {
+    const proportional = totalChars > 0
+      ? Math.round(COVERAGE_MAX_CHARS * chapter.charCount / totalChars)
+      : Math.floor(COVERAGE_MAX_CHARS / chapters.length);
+    allocation.set(chapter.id, Math.max(SECTION_MIN_CHARS_PER_CHAPTER, proportional));
+  }
+  return allocation;
+}
+
+/**
+ * section 多章节分支：一次调用读取全部成员章节，按 char_count 比例分配总预算、逐章截断
+ * 取样（allocateSectionBudget）。contextText 明确列出真实成员章节 + 前提纠偏声明——
+ * probe 冻结的 resolvedQuestion 里可能带着错误章节范围文字（如「第4-9章」），这里显式声明
+ * 真实范围以覆盖它，但不改写 resolvedQuestion 本身（冻结契约，见 resolveCoverageScope）。
+ */
+async function searchCoverageSection(
+  actionId: string,
+  structure: BookStructure,
+  refs: string[],
+  readChapter: CoverageBooksDeps['readChapter'],
+): Promise<CoverageBooksResult> {
+  const members: Array<{ ref: string; chapter: BookStructure['chapters'][number] }> = [];
+  for (const ref of refs) {
+    const parsed = parseRef(ref);
+    if (parsed?.kind !== 'chapter' || !parsed.extra) continue;
+    const chapter = structure.chapters.find(candidate => hrefMatches(candidate.href, parsed.extra!));
+    if (chapter) members.push({ ref, chapter });
+  }
+  if (members.length === 0) return { results: [], contextText: '' };
+
+  const budget = allocateSectionBudget(members.map(member => member.chapter));
+  const reads = await Promise.all(members.map(async ({ ref, chapter }) => {
+    const read = await readChapter(structure.bookId, chapter.id, budget.get(chapter.id) ?? COVERAGE_MAX_CHARS);
+    return { ref, read };
+  }));
+  const complete = reads.every(entry => !entry.read.truncated);
+
+  const results = reads.flatMap(({ ref, read }) => resultsFromRead(
+    actionId, structure, read, ref,
+    complete ? 'complete' : 'partial',
+    complete ? 'chapter_fully_read' : 'structural_sample',
+  ));
+
+  const memberLines = members.map(({ chapter }) => `- ${chapter.title?.trim() || chapter.href}`).join('\n');
+  const contextText = `${tocText(structure)}\n\n本部分包含以下章节：\n${memberLines}\n\n`
+    + '注意：以上章节列表为目录解析得出的真实范围；若用户问题中提及的章节范围与此不符，'
+    + '以此结构为准，并在回答中指出差异。';
+
+  return { results, contextText };
+}
+
 export async function searchCoverageBooks(
-  input: { actionId: string; targetRef: string },
+  input: { actionId: string; targetRef: string; targetRefs?: string[] },
   deps: Partial<CoverageBooksDeps> = {},
 ): Promise<CoverageBooksResult> {
-  const parsed = parseRef(input.targetRef);
+  const refs = (input.targetRefs?.length ?? 0) > 1 ? input.targetRefs! : [input.targetRef];
+  const parsed = parseRef(refs[0]);
   if (!parsed || (parsed.kind !== 'book' && parsed.kind !== 'chapter')) {
     return { results: [], contextText: '' };
   }
   const structure = await (deps.loadStructure ?? loadStructure)(parsed.id);
   if (!structure) return { results: [], contextText: '' };
   const readChapter = deps.readChapter ?? readChapterDefault;
+
+  if (refs.length > 1) {
+    return searchCoverageSection(input.actionId, structure, refs, readChapter);
+  }
 
   if (parsed.kind === 'chapter' && parsed.extra) {
     const chapters = structure.chapters.filter(chapter => hrefMatches(chapter.href, parsed.extra!));

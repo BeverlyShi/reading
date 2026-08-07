@@ -19,6 +19,7 @@
 import type { BookContext } from './aiChatService';
 import type { ChatResult, LlmMessage, LlmUsage } from './llm/types';
 import type { SemanticSearchHit } from './semanticSearchService';
+import type { RetrievalPipelineTrace } from './retrieval/ports';
 import type { GateSignals } from './answerGate';
 import {
   isTraceCaptureActive,
@@ -36,6 +37,7 @@ import {
   sinkPlan,
   sinkResearchRound,
   sinkRetrieval,
+  sinkRetrievalPipeline,
   sinkRoute,
   sinkTiming,
   sinkTurnStart,
@@ -197,6 +199,20 @@ export function traceRetrieval(query: string, hits: SemanticSearchHit[], crossBo
   });
   // fire-and-forget sink（不阻塞主循环）
   void sinkRetrieval(query, hits, crossBook, round, queryLang, rerankDegraded, filteredCount);
+}
+
+/**
+ * P1-3b：检索管线紧凑候选谱系落盘——挂在 pipeline.ts 的 onPipelineTrace 回调上，
+ * 与 traceRetrieval（kind='retrieval'，有 preview 正文）互补，产出 kind='retrieval_pipeline'
+ * 事件（无正文，只有 vectorRank/bm25Rank/rrfScore/fusedRank/rerankScore/matchedBy 等数字归因，
+ * 降级/异常/空结果也会触发）。console 侧不重复刷屏，只在降级时提示一行，正文诊断走文件落盘。
+ */
+export function traceRetrievalPipeline(trace: RetrievalPipelineTrace): void {
+  if (!enabled()) return;
+  if (trace.degraded) {
+    console.log(`[检索管线] ⚠ 降级（${trace.degradedReason ?? '未知原因'}）· 候选池 ${trace.pool.length}/${trace.poolTotal}`);
+  }
+  void sinkRetrievalPipeline(trace);
 }
 
 /** 工具返回给模型的内容（前 200 字）。 */

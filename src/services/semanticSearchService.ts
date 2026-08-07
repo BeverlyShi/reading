@@ -22,8 +22,11 @@ import { rerankDocuments } from './rerankService';
 import type { ParagraphChunk } from '../types/mindmap';
 import { normalizeHref } from '../utils/hrefUtils';
 import { rrfMerge } from './retrieval/rrf';
-import { searchAcrossBooksCore, searchSimilarChunksCore } from './retrieval/pipeline';
-import type { ChunkRow, RetrievalCandidate, RetrievalHit, RetrievalPorts } from './retrieval/ports';
+import { searchAcrossBooksCore, searchSimilarChunksCore, type SearchOpts } from './retrieval/pipeline';
+import type { ChunkRow, MatchedBySource, RetrievalCandidate, RetrievalHit, RetrievalPorts } from './retrieval/ports';
+
+export type { RetrievalPipelineTrace, MatchedBySource } from './retrieval/ports';
+export type { SearchOpts } from './retrieval/pipeline';
 
 export { rrfMerge };
 
@@ -41,17 +44,29 @@ interface FtsSearchResultRaw {
 /** 检索命中：paragraph_chunk 全量字段 + cosine 相似度 + 精排分数 + 章节标题 */
 export interface SemanticSearchHit {
   chunk: ParagraphChunk;
-  score: number; // cosine 向量相似度（BEV-377：纯 BM25 命中时为 RRF 融合分）
+  score: number; // cosine 向量相似度；BEV-377：纯 BM25 命中时置 0（不冒充 cosine，量纲差 ~30 倍）
   rerankScore?: number; // BEV-328：精排分数（0~1，无精排时留空）
   bookLang?: string; // BEV-328：书籍语言（如 'en'/'zh'）
   chapterTitle?: string; // BEV-321：来自 chapter_chunks.chapter_title
   directRead?: boolean; // BEV-377：短文档直读命中（全书返回，非检索排序）
-  ftsRank?: number; // BEV-377：纯 BM25（无向量命中）时的 RRF 分，供排查用
+  // P1-3b：ftsRank 已删除（此前字段名不实——BM25-only 命中时实际是 RRF 融合分，不是名次）；
+  // 名次语义由 vectorRank/bm25Rank 承接，分数语义由 rrfScore 承接。
+  vectorRank?: number; // P1-3b：该 hit 在向量路候选列表中的名次（0 起）；未命中向量路时不设置
+  bm25Rank?: number; // P1-3b：该 hit 在本书 BM25 候选列表中的名次（0 起）；未命中 BM25 路时不设置
+  bm25Score?: number; // P1-3b：BM25 原始分（Rust 已取负，越大越相关，与 cosine 口径对齐）；未命中 BM25 路时不设置
+  rrfScore?: number; // P1-3b：该 hit 的 RRF 融合分数（双路/单路命中都会有，direct-read 不设置）
   fusedRank?: number; // BEV-377：该 hit 在本书 RRF 融合列表中的名次（0 起）；跨量纲排序/截断一律用它，不用 score
+  matchedBy?: MatchedBySource[]; // P1-3b：命中来源（可多路并存）——vector-only/bm25-only/双路/direct_read
+  lexicalQuery?: string; // P1-2：本书 BM25 实际使用的 lexical query（英文书经停用词过滤）；无 BM25/直读时不设置
+  lexicalRulesApplied?: string[]; // P1-2：派生 lexicalQuery 时套用的规则标识，如 ['nfkc','stopwords_en']；zh/未知语言恒为 []
+  lexicalFallback?: 'vector_only'; // P1-2：lexicalQuery 派生为空时跳过 BM25，只走向量召回
 }
 
 /** 该书已索引字数缓存（索引完成后字数不变；重索引场景可接受会话级缓存偏差） */
 const bookIndexedCharsCache = new Map<string, number>();
+
+/** 该书语言缓存（P1-2：语言创建后不变，会话级缓存可接受，同 bookIndexedCharsCache）。 */
+const bookLanguageCache = new Map<string, string | null>();
 
 /**
  * 取该书 paragraph_chunks 的已索引总字数（BEV-377 第二步：短文档直读判据）。
@@ -73,6 +88,30 @@ export async function getBookIndexedChars(bookId: string): Promise<number | null
     return total;
   } catch (e) {
     console.warn(`[search] 查询已索引字数失败（book=${bookId}），按"未知"处理，跳过直读判定:`, e);
+    return null;
+  }
+}
+
+/**
+ * P1-2：取该书正文语言（如 'en'/'zh'），供检索层派生 BM25 lexical query。
+ * 查询失败/该书未设置语言时语义为"未知"，返回 null——deriveLexicalQuery 遇 null 按非英文
+ * 处理（原文原样返回，不套英文停用词规则）。
+ */
+export async function getBookLanguage(bookId: string): Promise<string | null> {
+  const cached = bookLanguageCache.get(bookId);
+  if (cached !== undefined) return cached;
+
+  try {
+    const db = await getDb();
+    const rows = await db.select<Array<{ language: string | null }>>(
+      'SELECT language FROM books WHERE id = $1',
+      [bookId],
+    );
+    const language = rows[0]?.language ?? null;
+    bookLanguageCache.set(bookId, language);
+    return language;
+  } catch (e) {
+    console.warn(`[search] 查询书籍语言失败（book=${bookId}），按"未知"处理:`, e);
     return null;
   }
 }
@@ -111,8 +150,15 @@ function hitFromCore(hit: RetrievalHit): SemanticSearchHit {
     bookLang,
     chapterTitle,
     directRead: hit.directRead,
-    ftsRank: hit.ftsRank,
+    vectorRank: hit.vectorRank,
+    bm25Rank: hit.bm25Rank,
+    bm25Score: hit.bm25Score,
+    rrfScore: hit.rrfScore,
     fusedRank: hit.fusedRank,
+    matchedBy: hit.matchedBy,
+    lexicalQuery: hit.lexicalQuery,
+    lexicalRulesApplied: hit.lexicalRulesApplied,
+    lexicalFallback: hit.lexicalFallback,
   };
 }
 
@@ -148,6 +194,7 @@ export async function fetchAllChunksOfBook(
     chunk: chunkRowToParagraphChunk(row),
     score: 1,
     directRead: true,
+    matchedBy: ['direct_read'],
     bookLang: row.bookLang,
     chapterTitle: row.chapterTitle,
   }));
@@ -201,6 +248,7 @@ function buildPorts(): RetrievalPorts {
     },
     loadAllChunksOfBook: loadAllChunksOfBookRows,
     getBookIndexedChars,
+    getBookLanguage,
     embedQuery: embedQueryPort,
     rerank: rerankDocuments,
   };
@@ -222,7 +270,7 @@ export async function searchSimilarChunks(
   bookId: string,
   queryText: string,
   topK: number,
-  opts?: { rerank?: boolean; chapterChunkIds?: string[] },
+  opts?: SearchOpts,
 ): Promise<SemanticSearchHit[]> {
   const hits = await searchSimilarChunksCore(buildPorts(), bookId, queryText, topK, opts);
   return hits.map(hitFromCore);
@@ -255,7 +303,7 @@ export async function searchAcrossBooks(
   bookIds: string[],
   queryText: string,
   kPerBook: number,
-  opts?: { rerank?: boolean },
+  opts?: SearchOpts,
 ): Promise<SemanticSearchHit[]> {
   const hits = await searchAcrossBooksCore(buildPorts(), bookIds, queryText, kPerBook, opts);
   return hits.map(hitFromCore);

@@ -862,4 +862,46 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       DELETE FROM chunk_fts;
     `,
   },
+  {
+    // v65: P0-4a（BEV-368 §8.5/§8.6）——收口事实持久化前置。agent_research_sessions 追加
+    // 两个正交的可空列：closure_reason（为什么停止搜索：predicate/研究/序号维度，见
+    // protocol/registry.ts closureReasonForGuardDimension）、submission_origin（最后由谁
+    // 提交：researcher/system_fallback，见 loopLand.ts landSubmitAnswer）。
+    // 纯 ALTER ADD COLUMN（沿用 v57/v58/v59/v60/v62 口径）：存量行两列皆 NULL，应用层读出
+    // undefined，不需要回填——老会话「强制收口是否发生」仍只能靠既有 termination_reason
+    // 的 forced_closure: 前缀判定，这两列只服务新会话。
+    version: 65,
+    sql: `
+      ALTER TABLE agent_research_sessions ADD COLUMN closure_reason TEXT;
+      ALTER TABLE agent_research_sessions ADD COLUMN submission_origin TEXT;
+    `,
+  },
+  {
+    // v66: P0-3B（BEV-368 §8.4）——contextNote 与 evidenceText 分栏交付。agent_search_candidates
+    // 追加可空列 context_note：候选首次登记时保存当时用于交付的「AI 生成上下文注释」
+    // （paragraph_chunks.context_text，见 contextAnnotationService.ts）。恢复/重放只读这一列，
+    // 不临时回查 paragraph_chunks——否则注释重建或策略升级后，同一历史 tool result 会发生
+    // 变化，破坏 transcript 前缀稳定性（同 v57 raw snippet 落库的取舍）。
+    // 刻意不塞进 source_facts JSON：那会把「可引用来源事实」和「不可引用导航注释」混在一起，
+    // 验真语料（quoteVerification.verificationCorpusOf）与晋升链路都只信 source_facts.text，
+    // 独立列才能让这条边界在类型和存储层面都立住。
+    // 纯 ALTER ADD COLUMN（沿用 v57/v58/v59/v60/v62/v65 口径）：存量行 NULL，应用层读出
+    // undefined，不需要回填——旧候选没有注释，交付行为不变。
+    version: 66,
+    sql: `
+      ALTER TABLE agent_search_candidates ADD COLUMN context_note TEXT;
+    `,
+  },
+  {
+    // v67: P1-1（BEV-368 §8.7）——evidence-gap ID 去重。agent_search_attempts 追加可空列
+    // gap_fingerprint：本次调用若携带非空 gapId，落 research/queryFingerprint.ts
+    // gapFingerprint(gapId, tool, targetRefs) 算出的完整组合指纹串（与既有 query_fingerprint
+    // 同一存储口径——研究层算好再落库，持久层只存取不重算，避免持久层反向依赖 research/）。
+    // 纯 ALTER ADD COLUMN（沿用 v57/v58/v59/v60/v62/v65/v66 口径）：存量行为 NULL，等价于
+    // 「该次尝试未携带 gapId」，不需要回填——老会话继续只受 duplicate_query 字符串指纹约束。
+    version: 67,
+    sql: `
+      ALTER TABLE agent_search_attempts ADD COLUMN gap_fingerprint TEXT;
+    `,
+  },
 ];
