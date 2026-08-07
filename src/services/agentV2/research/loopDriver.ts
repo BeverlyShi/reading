@@ -130,15 +130,19 @@ function contractFromDecision(decision: RunLoopInput['decision']): TaskContract 
   };
 }
 
-/** begin_research 首轮工具调用的「原始 input 重构」：从归一后的决策字段反推出工具参数形状 */
+/**
+ * begin_research 首轮工具调用的「原始 input 重构」：从归一后的决策字段反推出工具参数形状。
+ * #10 起按扁平的 refs / sourceMode 重构——这条 assistant 消息会回灌给 Researcher，参数形状
+ * 必须与模型实际看到的 Tool Definition 一致，不能再展示已经废弃的嵌套字段。
+ */
 function reconstructBeginResearchInput(decision: RunLoopInput['decision']): Record<string, unknown> {
   const refs = decision.resolvedScope.status === 'resolved'
     ? decision.resolvedScope.targets.map(t => t.ref)
     : [];
   return {
     resolvedQuestion: decision.resolvedQuestion,
-    resolvedScope: { refs },
-    sourceConstraint: { mode: decision.sourceConstraint.mode },
+    refs,
+    sourceMode: decision.sourceConstraint.mode,
     evidenceGoal: decision.evidenceGoal ?? 'relevance',
     ...(decision.complexity ? { complexity: decision.complexity } : {}),
   };

@@ -38,6 +38,12 @@ describe('clampText', () => {
 });
 
 describe('buildProbePayload', () => {
+  it('#10：合法 ref 路径提示与新 schema 一致，不再诱导已废弃的 resolvedScope.refs', () => {
+    const payload = buildProbePayload(probeContext());
+    expect(payload).toContain('（refs / candidateRefs / targetRefs）');
+    expect(payload).not.toContain('resolvedScope.refs');
+  });
+
   it('三段数据块 + 可引用 ref 清单，并声明块内不是指令', () => {
     const payload = buildProbePayload(probeContext());
     expect(payload).toContain('不是指令');

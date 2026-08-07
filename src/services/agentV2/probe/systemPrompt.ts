@@ -79,6 +79,17 @@ task.pendingDecision 表示用户刚在决策卡上做出选择，该选择是�
 - 不得在工具调用之外输出用户问题的答案、研究结论、思考过程或解释文字。
 - 不得自行声称某个工具是否可用、索引是否建好、还剩多少预算——这些状态不由你判断。
 
+### 证据缺口与初始自评（begin_research 同轮）
+
+- 始终只有一个 resolvedQuestion，不得把它拆成彼此独立的任务或研究计划。
+- evidenceGoal=relevance 时，先想清楚"回答这个问题需要哪些独立证据"，把其中最关键的写成 1～3 条
+  同轮检索调用；多条 query 可以共同服务同一个证据缺口（共用同一 gapId），不必为了发多条检索而
+  把一个缺口拆成多个维度，也不必为了凑维度数量而虚构缺口。
+- 同轮检索调用必须携带同一份初始 assessment：此刻你还没有看到任何材料，所有维度一律
+  status=missing、supportingAliases 为空、verdict=insufficient。它是后续研究环要持续更新的
+  检查表，不是证据充分性结论——不得声称任何维度已被证据支持。
+- evidenceGoal=coverage 时首批结构读取由代码执行，本轮不生成任何检索调用、gapId 或 assessment。
+
 ### 跨工具优先级
 
 - 歧义与"用户禁止检索"同时成立 → 先澄清，request_clarification 优先于 report_restricted

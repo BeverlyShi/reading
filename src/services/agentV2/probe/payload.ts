@@ -119,7 +119,7 @@ export function buildProbePayload(context: ProbeContext): string {
     block('memory', memoryBlock(context)),
     block('available_refs', refs),
     '用工具调用给出路由结果，不要输出 JSON 正文；工具参数里所有 ref'
-      + '（resolvedScope.refs / candidateRefs / targetRefs）只能取自 available_refs，'
+      + '（refs / candidateRefs / targetRefs）只能取自 available_refs，'
       + '不限定范围时给空数组。',
   ].join('\n\n');
 }

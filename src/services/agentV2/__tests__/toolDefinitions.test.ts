@@ -15,6 +15,13 @@ function toolNames(tools: object[]): string[] {
   return tools.map(t => (t as { function: { name: string } }).function.name).sort();
 }
 
+function queryDescriptionOf(name: string): string {
+  const tool = FIRST_TURN_TOOLS.find(
+    t => (t as { function: { name: string } }).function.name === name,
+  ) as { function: { parameters: { properties: { query: { description: string } } } } };
+  return tool.function.parameters.properties.query.description;
+}
+
 function descriptionOf(tools: object[], name: string): string {
   const tool = tools.find(t => (t as { function: { name: string } }).function.name === name);
   return (tool as { function: { description: string } }).function.description;
@@ -32,7 +39,7 @@ const CONSUMED_TOP_LEVEL_FIELDS: Record<string, string[]> = {
   answer_direct: ['answerDraft', 'basis'],
   request_clarification: ['question', 'candidateRefs'],
   report_restricted: [],
-  begin_research: ['evidenceGoal', 'complexity', 'resolvedQuestion', 'resolvedScope', 'sourceConstraint', 'answerRequirements'],
+  begin_research: ['evidenceGoal', 'complexity', 'resolvedQuestion', 'refs', 'sourceMode', 'answerRequirements'],
   search_books: ['query', 'targetRefs', 'queryLanguage', 'gapId', 'assessment'],
   search_web: ['query', 'freshness', 'topic', 'queryLanguage', 'gapId', 'assessment'],
   read_page: ['alias'],
@@ -89,30 +96,74 @@ describe('FIRST_TURN_TOOLS', () => {
     expect(begin.function.parameters.required).not.toContain('complexity');
     expect(direct.function.parameters.properties).not.toHaveProperty('complexity');
   });
-});
 
-describe('search_books query 参数描述 · 语言对齐（BEV-380）', () => {
-  it('要求 query 语言与目标书籍正文语言一致，依 available_refs 的语言标注判断', () => {
-    const tool = FIRST_TURN_TOOLS.find(
-      t => (t as { function: { name: string } }).function.name === 'search_books',
-    ) as { function: { parameters: { properties: { query: { description: string } } } } };
-    const description = tool.function.parameters.properties.query.description;
-    expect(description).toContain('query 语言必须与目标书籍的正文语言一致');
-    expect(description).toContain('英文书用英文 query，中文书用中文 query');
+  it('#10：begin_research 只暴露扁平的 refs / sourceMode，不再要模型组装内部协议对象', () => {
+    const tools = FIRST_TURN_TOOLS as ToolSchema[];
+    const begin = tools.find(tool => tool.function.name === 'begin_research')!;
+    const properties = begin.function.parameters.properties;
+    expect(properties).toHaveProperty('refs');
+    expect(properties).toHaveProperty('sourceMode');
+    expect(properties).not.toHaveProperty('resolvedScope');
+    expect(properties).not.toHaveProperty('sourceConstraint');
+    expect(begin.function.parameters.required)
+      .toEqual(['resolvedQuestion', 'refs', 'sourceMode', 'evidenceGoal']);
+  });
+
+  it('#10：sourceMode 枚举不含 no_retrieval（禁止检索时应改用 report_restricted）', () => {
+    const tools = FIRST_TURN_TOOLS as ToolSchema[];
+    const begin = tools.find(tool => tool.function.name === 'begin_research')!;
+    const sourceMode = begin.function.parameters.properties.sourceMode as { enum: string[] };
+    expect(sourceMode.enum).toEqual(['none', 'book_only', 'web_required']);
+  });
+
+  it('#10：search_books 的 targetRefs 必填（空数组=不收窄）；search_web 不暴露 targetRefs', () => {
+    const tools = FIRST_TURN_TOOLS as ToolSchema[];
+    const books = tools.find(tool => tool.function.name === 'search_books')!;
+    expect(books.function.parameters.required).toEqual(['query', 'targetRefs', 'gapId', 'assessment']);
+    const targetRefs = books.function.parameters.properties.targetRefs as { description: string };
+    expect(targetRefs.description).toContain('不需要进一步限定时传空数组');
+
+    const web = tools.find(tool => tool.function.name === 'search_web')!;
+    expect(web.function.parameters.properties).not.toHaveProperty('targetRefs');
+    expect(web.function.parameters.required).toEqual(['query', 'gapId', 'assessment']);
+    expect(web.function.parameters.properties).toHaveProperty('freshness');
+    expect(web.function.parameters.properties).toHaveProperty('topic');
+  });
+
+  it('#10：两个检索工具的 assessment 都写明 Turn 0 全 missing、aliases 为空、同轮一致', () => {
+    const tools = FIRST_TURN_TOOLS as ToolSchema[];
+    for (const name of ['search_books', 'search_web']) {
+      const tool = tools.find(t => t.function.name === name)!;
+      const assessment = tool.function.parameters.properties.assessment as {
+        description: string;
+        properties: {
+          answerDimensions: { items: { properties: { supportingAliases: { description: string } } } };
+        };
+      };
+      expect(assessment.description).toContain('status=missing');
+      expect(assessment.description).toContain('verdict=insufficient');
+      expect(assessment.description).toContain('相同的 assessment');
+      expect(assessment.properties.answerDimensions.items.properties.supportingAliases.description)
+        .toContain('Turn 0 必须为空数组');
+    }
   });
 });
 
-describe('search_books query 参数描述 · 自然语义 query 契约（P0-2）', () => {
-  it('定义/原因/观点/比较类问题要求完整自然短句，并给出问句+标签词混写的反例/正例', () => {
-    const tool = FIRST_TURN_TOOLS.find(
-      t => (t as { function: { name: string } }).function.name === 'search_books',
-    ) as { function: { parameters: { properties: { query: { description: string } } } } };
-    const description = tool.function.parameters.properties.query.description;
+describe('search_books query 参数描述 · 语言对齐（BEV-380）', () => {
+  it('要求 query 语言与目标书籍正文语言一致', () => {
+    const description = queryDescriptionOf('search_books');
+    expect(description).toContain('query 语言必须与目标书籍正文语言一致');
+    expect(description).toContain('未标注时使用用户问题语言');
+  });
+});
+
+describe('search_books query 参数描述 · 自然语义 query 契约（P0-2 → #10）', () => {
+  it('要求先写清"当前还缺什么证据"的完整自然短句，定义/原因类保留疑问词', () => {
+    const description = queryDescriptionOf('search_books');
     expect(description).toContain('完整自然短句');
-    expect(description).toContain('What is Busy Brain definition');
-    expect(description).toContain('X meaning explained');
-    expect(description).toContain('How does the book define');
-    expect(description).toContain('不要机械复述用户问题原句');
+    expect(description).toContain('我现在还不知道什么');
+    expect(description).toContain('保留疑问词');
+    expect(description).toContain('不要机械复述用户问题');
   });
 
   it('search_books/search_web 均新增参数 queryLanguage（可选）与 gapId（#16：结构必填）', () => {
@@ -154,16 +205,16 @@ describe('search_books/search_web/submit_answer · Evidence Assessment 参数（
   });
 });
 
-describe('search_books query 参数描述 · 并发检索默认要求（阅读 agent 延迟优化专项）', () => {
-  it('要求除最后一个缺口外每轮并发提交 2-3 条 query，并给出多部分枚举题的并发指引', () => {
-    const tool = FIRST_TURN_TOOLS.find(
-      t => (t as { function: { name: string } }).function.name === 'search_books',
-    ) as { function: { parameters: { properties: { query: { description: string } } } } };
-    const description = tool.function.parameters.properties.query.description;
-    expect(description).toContain('除非只剩最后一个缺口，否则应在同一轮并发提交');
-    expect(description).toContain('2-3 条');
-    expect(description).toContain('多部分枚举类问题（按周/按章/分要素逐项列举）');
-    expect(description).toContain('至多两轮取齐后收口');
+describe('search_books/search_web query 参数描述 · 同 gap 同轮并发（#10）', () => {
+  it('允许同一缺口同轮多条互不重复的 query 共用 gapId，独立缺口用不同 gapId', () => {
+    const books = queryDescriptionOf('search_books');
+    expect(books).toContain('同一轮用多条互不重复的 query 并发覆盖并共用 gapId');
+    expect(books).toContain('互不重叠的独立缺口使用不同 gapId');
+    expect(books).toContain('至多两轮取齐后收口');
+
+    const web = queryDescriptionOf('search_web');
+    expect(web).toContain('共用同一个 gapId');
+    expect(web).toContain('完全相同或只有无意义措辞变化的 query 不得重复提交');
   });
 });
 
@@ -177,12 +228,14 @@ describe('search_books · contextNote 防误引声明（P0-3B，BEV-368 §8.4）
 });
 
 describe('search_web 局部规则归属工具 description', () => {
-  it('finance 查询规则与 ticker 要求由 search_web 自己说明', () => {
+  it('finance/news 规则与相对时间词禁令由 search_web 自己说明', () => {
     const description = descriptionOf(FIRST_TURN_TOOLS, 'search_web');
     expect(description).toContain('topic=finance');
-    expect(description).toContain('股票代码（ticker）');
+    expect(description).toContain('股票代码');
+    expect(description).toContain('topic=news');
+    expect(description).toContain('相对时间词');
     expect(PROBE_SYSTEM_PROMPT).not.toContain('topic=finance');
-    expect(PROBE_SYSTEM_PROMPT).not.toContain('股票代码（ticker）');
+    expect(PROBE_SYSTEM_PROMPT).not.toContain('股票代码');
   });
 });
 

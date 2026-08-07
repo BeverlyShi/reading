@@ -11,6 +11,10 @@
  *
  * 顺序：路由工具数量裁决（§2.2-1）→ 前置钉死 → 检索同轮裁决（§2.2-2/3/4，含 begin_research
  * 零检索打回）→ 来源约束合并 → scope 真值校验 → 组装 → assertProbeDecision。
+ *
+ * #10「Probe 入口契约」：begin_research 对模型暴露的参数扁平化为 refs / sourceMode，内部协议
+ * 仍是 resolvedScope / sourceConstraint——翻译发生在本文件（见 beginResearchInput），
+ * TaskContract、研究会话、持久化与恢复协议一概不动。
  */
 
 import {
@@ -38,6 +42,8 @@ const PROTOCOL = 'ProbeDecision';
 const MAX_CANDIDATES = 4;
 const MAX_INITIAL_SEARCH_CALLS = 3;
 const SOURCE_MODES = ['none', 'book_only', 'web_required', 'no_retrieval'] as const;
+/** #10：begin_research 对模型暴露的合法来源模式——no_retrieval 只能由 report_restricted 表达 */
+const BEGIN_RESEARCH_SOURCE_MODES = ['none', 'book_only', 'web_required'] as const;
 const REQUIREMENT_TYPES = ['language', 'format', 'length', 'depth', 'structure', 'source', 'time'] as const;
 const ROUTING_TOOLS = ['answer_direct', 'request_clarification', 'report_restricted', 'begin_research'] as const;
 const SEARCH_TOOLS = ['search_books', 'search_web'] as const;
@@ -100,6 +106,47 @@ function sourceMode(value: unknown): SourceConstraint['mode'] | null {
 }
 
 /**
+ * #10「Probe 入口契约」的边界适配：模型侧的 begin_research 已扁平化为 `refs` / `sourceMode`，
+ * 内部协议（TaskContract / ResolvedScope / SourceConstraint）一概不变——这里把模型给的扁平
+ * 字段翻译成内部形状，翻译失败就打回让模型重来，绝不静默回落。
+ *
+ * 迁移期同时接受旧候选工具的 `resolvedScope.refs` / `sourceConstraint.mode`（Prompt Lab 要拿
+ * 新旧两版 Tool Definition 对同一输入做 A/B），判据是「新字段一个都没出现、旧字段出现了至少
+ * 一个」；旧外形沿用此前的宽容语义（非法值降 none、缺省当空 refs），新外形一律严格。
+ */
+function beginResearchInput(raw: Raw): { refs: string[]; mode: SourceConstraint['mode'] } {
+  const hasNew = raw.refs !== undefined || raw.sourceMode !== undefined;
+  const hasLegacy = raw.resolvedScope !== undefined || raw.sourceConstraint !== undefined;
+  if (!hasNew && hasLegacy) {
+    const scopeRaw = record(raw.resolvedScope ?? { refs: [] }, 'resolvedScope');
+    return {
+      refs: stringsOf(scopeRaw.refs),
+      mode: sourceMode(raw.sourceConstraint) ?? 'none',
+    };
+  }
+  if (!Array.isArray(raw.refs)) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      'begin_research 缺少 refs：限定研究范围的资源 ref 数组，不限定范围时给空数组 []',
+    );
+  }
+  const mode = BEGIN_RESEARCH_SOURCE_MODES.find(m => m === raw.sourceMode);
+  if (!mode) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      `begin_research 的 sourceMode 不合法：${String(raw.sourceMode)}——`
+        + '只能是 none（用户未提出来源限制）/ book_only（只根据书内）/ web_required（必须联网）；'
+        + '用户禁止检索时不要调用 begin_research，改用 report_restricted',
+    );
+  }
+  return { refs: stringsOf(raw.refs), mode };
+}
+
+function stringsOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+/**
  * 用户在决策卡上的选择是**事实**，不是给模型的提示：kind 在调模型前就由代码钉死。
  * 「Prompt 建议 + 兜底改判」是两次都可能错；前置钉死是结构上不可能错。
  */
@@ -112,8 +159,8 @@ function pinnedBy(context: ProbeContext): 'allow_once' | 'keep_restricted' | und
 
 /**
  * 来源约束优先级（需求 §3）：本轮明确要求 > 有效会话级约束 > none。
- * 只有 begin_research 工具携带 sourceConstraint 参数；其余路由工具没有该参数，
- * turnMode 恒为 null，直接落到会话级/none。
+ * 只有 begin_research 工具携带来源限制参数（#10 起是扁平的 sourceMode）；其余路由工具没有
+ * 该参数，turnMode 恒为 null，直接落到会话级/none。
  */
 function mergeSourceConstraint(turnMode: SourceConstraint['mode'] | null, context: ProbeContext): SourceConstraint {
   if (turnMode && turnMode !== 'none') return { mode: turnMode };
@@ -156,7 +203,7 @@ function fallbackScope(
   // 有来源约束、又没有任何合法范围可回落：不自造范围，交给一次修复重试
   throw new ProtocolValidationError(
     PROTOCOL,
-    `resolvedScope 中没有一个合法 ref；可引用的资源只有：${describeRefIndex(index)}`,
+    `refs 中没有一个合法 ref；可引用的资源只有：${describeRefIndex(index)}`,
   );
 }
 
@@ -251,11 +298,13 @@ export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecisio
     );
   }
 
-  // 只有 begin_research 携带显式 sourceConstraint 参数；report_restricted 没有参数，
-  // 但调用它这个动作本身就是「本轮判定为 no_retrieval」——不需要（也无处）再让模型自报一遍。
-  // answer_direct / request_clarification 不表达本轮来源限制，落到会话级/none。
-  const turnMode: SourceConstraint['mode'] | null = routing.name === 'begin_research'
-    ? sourceMode(raw.sourceConstraint)
+  // 只有 begin_research 携带显式来源限制参数（新外形 sourceMode / 旧外形 sourceConstraint.mode）；
+  // report_restricted 没有参数，但调用它这个动作本身就是「本轮判定为 no_retrieval」——不需要
+  // （也无处）再让模型自报一遍。answer_direct / request_clarification 不表达本轮来源限制，
+  // 落到会话级/none。
+  const beginInput = routing.name === 'begin_research' ? beginResearchInput(raw) : null;
+  const turnMode: SourceConstraint['mode'] | null = beginInput
+    ? beginInput.mode
     : routing.name === 'report_restricted'
       ? 'no_retrieval'
       : null;
@@ -277,6 +326,7 @@ export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecisio
       case 'begin_research':
         return buildInvestigate(
           raw,
+          beginInput?.refs ?? [],
           context,
           constraint,
           index,
@@ -385,6 +435,7 @@ function buildRestricted(
 
 function buildInvestigate(
   raw: Raw,
+  refs: string[],
   context: ProbeContext,
   constraint: SourceConstraint,
   index: Map<string, RefIndexEntry>,
@@ -396,10 +447,6 @@ function buildInvestigate(
   const resolvedQuestion = text(raw.resolvedQuestion);
   if (!resolvedQuestion) throw new ProtocolValidationError(PROTOCOL, 'begin_research 缺少 resolvedQuestion');
 
-  const scopeRaw = record(raw.resolvedScope ?? { refs: [] }, 'resolvedScope');
-  const refs = Array.isArray(scopeRaw.refs)
-    ? scopeRaw.refs.filter((r): r is string => typeof r === 'string')
-    : [];
   const { kept, rejections } = validateTargets(targetsFromRefs(refs, index), index);
   rejections.forEach(rejection => onRefRejected?.(rejection));
 

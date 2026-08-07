@@ -84,8 +84,8 @@ describe('createProbeService', () => {
     const complete = vi.fn().mockResolvedValue(reply([
       toolCall('begin_research', {
         resolvedQuestion: 'q',
-        resolvedScope: { refs: [bookRef('nope')] },
-        sourceConstraint: { mode: 'none' },
+        refs: [bookRef('nope')],
+        sourceMode: 'none',
       }, 'r1'),
       toolCall('search_books', { query: '占位查询' }, 's1'),
     ]));
@@ -97,7 +97,7 @@ describe('createProbeService', () => {
     const onViolation = vi.fn();
     const complete = vi.fn().mockResolvedValue(reply([
       toolCall('begin_research', {
-        resolvedQuestion: 'q', resolvedScope: { refs: [] }, sourceConstraint: { mode: 'none' },
+        resolvedQuestion: 'q', refs: [], sourceMode: 'none',
       }, 'r1'),
       toolCall('search_books', { query: 'a' }, 's1'),
       toolCall('search_books', { query: 'b' }, 's2'),
