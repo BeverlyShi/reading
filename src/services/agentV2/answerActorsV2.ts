@@ -36,7 +36,7 @@ import {
 } from './protocol';
 import { operationId, runIdempotentOperation } from './operation';
 import { registryStore, transcriptStore } from './persistence';
-import { inferSubmissionOriginFromTranscript } from './research/loopDriver';
+import { inferSubmissionOriginFromTranscript, SYSTEM_FORCED_SUBMIT_LIMITATION } from './research/loopDriver';
 import type { AgentWorkflowServices } from './services';
 import {
   assertAnswerGateOutcome,
@@ -287,6 +287,20 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
     });
   }
 
+  /**
+   * 证据边界收口修复：systemForcedSubmit（research/loopDriver.ts）为满足 answerGate 机械层
+   * "partial 必须非空 limitations" 而塞进研究环草稿的样板 limitation 是纯过程叙事
+   * （"强制收口未获模型配合""未经模型综合"），不是内容性缺口。compose 是唯一负责成文的
+   * 环节，这句话一旦混进 notes.limitations 会被当作"证据材料"抄进终稿的 limitations——
+   * 进 compose 前过滤掉，不让生产流程内部状态泄漏进用户可见文本。compose 若判定证据确实
+   * 有缺口，会依据证据自己重新写 limitations（composeServiceV2.ts 规则 5）。
+   */
+  function filterSystemForcedLimitation(limitations: string[] | undefined): string[] | undefined {
+    if (!limitations) return undefined;
+    const filtered = limitations.filter(l => l !== SYSTEM_FORCED_SUBMIT_LIMITATION);
+    return filtered.length > 0 ? filtered : undefined;
+  }
+
   return {
     validateAnswer: async (input: WorkflowActorInput, signal: AbortSignal): Promise<AnswerGateOutcome> => {
       const task = await taskFor(services, input.taskId);
@@ -347,12 +361,13 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
                 execute: async () => {
                   const citable = await registryStore.citableCandidatesForSession(session.researchSessionId);
                   const legalAliases = new Set(citable.map(c => aliasFor(c.aliasOrdinal)));
+                  const filteredLimitations = filterSystemForcedLimitation(notes.limitations);
                   return await composeFn({
                     contract: session.contract,
                     notes: {
                       answerDraft: sanitizeNotesCitations(notes.answerDraft, legalAliases),
                       coverage: notes.coverage,
-                      ...(notes.limitations ? { limitations: notes.limitations } : {}),
+                      ...(filteredLimitations ? { limitations: filteredLimitations } : {}),
                     },
                     evidence: composeEvidenceOf(citable),
                     submissionOrigin: stats.submissionOrigin,

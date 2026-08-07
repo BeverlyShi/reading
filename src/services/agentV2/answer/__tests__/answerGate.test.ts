@@ -242,16 +242,17 @@ describe('answerGate — 机械层', () => {
     }
   });
 
-  it('complete + submissionOrigin=system_fallback → mechanical_fail: system_fallback_complete', async () => {
+  it('证据边界收口修复：complete + submissionOrigin=system_fallback + 无 limitations → 机械校验通过（不再机械否决）', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
       stats: { turnCount: 1, rejectedCallCount: 0, submissionOrigin: 'system_fallback' },
     }), deps);
-    expect(outcome.verdict).toBe('mechanical_fail');
-    if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'system_fallback_complete')).toBe(true);
-    }
+    // 机械层不再因 submissionOrigin=system_fallback 否决 complete；Risk Gate 的
+    // noRejectedNoForced 仍会因 system_fallback 判假，故落 needs_review 而非 low_risk，
+    // 但两者都不是 mechanical_fail。
+    expect(outcome.verdict).not.toBe('mechanical_fail');
+    expect(['low_risk', 'needs_review']).toContain(outcome.verdict);
   });
 
   it('P0-4b：complete + submissionOrigin=researcher（预算耗尽收口但由模型正常提交）→ 不机械否决', async () => {
@@ -302,15 +303,14 @@ describe('answerGate — 机械层', () => {
     }
   });
 
-  it('BEV-377 P1-3：system_fallback_complete + 未知别名同时存在 → 一次 mechanical_fail 合并两类 code，且不写 Evidence（dryRun）', async () => {
+  it('BEV-377 P1-3：missing_limitations + 未知别名同时存在 → 一次 mechanical_fail 合并两类 code，且不写 Evidence（dryRun）', async () => {
     const { deps, insertCallCount } = makeDepsWithInsertSpy([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
-      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_9]]。' },
-      stats: { turnCount: 1, rejectedCallCount: 0, submissionOrigin: 'system_fallback' },
+      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_9]]。' },
     }), deps);
     expect(outcome.verdict).toBe('mechanical_fail');
     if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'system_fallback_complete')).toBe(true);
+      expect(outcome.issues.some(i => i.code === 'missing_limitations')).toBe(true);
       expect(outcome.issues.some(i => i.code === 'unknown_alias')).toBe(true);
     }
     // dryRun：引用校验跑了但没有真实写库
@@ -509,11 +509,10 @@ describe('answerGate — repairCount ≥ 2 的特殊出口', () => {
     expect(outcome.verdict).toBe('fallback');
   });
 
-  it('code review 修复 3：submissionOrigin=system_fallback + complete（structuralIssues 非空）叠加 repairCount=2 → dryRun 路径不写 Evidence', async () => {
+  it('code review 修复 3：partial 缺 limitations（structuralIssues 非空）叠加 repairCount=2 → dryRun 路径不写 Evidence', async () => {
     const { deps, insertCallCount, lookupCallCount } = makeDepsWithEvidenceSpy([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
-      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
-      stats: { turnCount: 1, rejectedCallCount: 0, submissionOrigin: 'system_fallback' },
+      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_1]]。' },
       repairCount: 2,
     }), deps);
     // 会话里已有 citable 候选（bookCandidate(1)），故走 fallback 而非 no_evidence_blocked

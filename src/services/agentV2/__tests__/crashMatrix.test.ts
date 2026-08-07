@@ -608,7 +608,8 @@ function makeLoopStub(outcome: ResearcherLoopOutcome): ResearcherLoopService {
       // P0-4b（BEV-368 §8.5）：真实 landSubmitAnswer 原子写入 submission_origin——本文件全部
       // outcome 都在模拟模型正常 submit_answer（非系统代提交），落 'researcher' 与生产语义
       // 一致；否则 submissionOrigin 缺省会被 answerActorsV2.ts 保守兜底为 system_fallback，
-      // 让 complete 被 system_fallback_complete 误判为机械失败。
+      // 让 Risk Gate 的 noRejectedNoForced 误判为 forced，把本该 low_risk 的用例错路由到
+      // needs_review。
       await registryStore.markAnswerPending(RESEARCH_SESSION2_ID, 'researcher');
     }
   }

@@ -17,6 +17,15 @@
  * 且本轮无 submit_answer 时，本文件一律不执行任何工具，直接把每个调用拒绝为
  * research_closure_only，不消耗预算、不触发检索。resume() 的补执行分支同样受这条设防保护——
  * 它按会话上持久化的 `forced_closure:` 标记还原 forced（见 loopDriver.ts 的 forcedClosureMarked）。
+ *
+ * 证据边界收口修复——研究员自评证据已充分提前收口：landResearchCalls 落地一个非 forced 的
+ * work 轮后，若这一轮里被实际执行（非 rejected）的检索调用中有任意一条携带
+ * assessment.verdict === 'sufficient_complete'，landTurn 会在 LandResult 里报告
+ * selfAssessedSufficient=true。loopDriver.ts mainLoop 据此立即 markForcedClosure（dimension
+ * 用 'self_assessed_sufficient'），让下一轮直接进收口轮——不必等预算耗尽被迫收口。这与「强制
+ * 收口只负责停止检索，不预设答案充分性」的原则一致：提前进收口轮后模型仍是正常
+ * submit_answer（submissionOrigin='researcher'），coverage 照旧由 compose 依据终稿与证据
+ * 自判，不会被当成系统代提交。
  */
 
 import {
@@ -25,6 +34,7 @@ import {
   type ResearchSessionV2,
   type ResearcherLoopOutcome,
   type ResolvedScope,
+  type SearchToolResult,
   type TranscriptEntry,
   type TranscriptToolCall,
 } from '../protocol';
@@ -72,12 +82,36 @@ export interface LandTurnInput {
   forced?: boolean;
 }
 
-export type LandResult = { kind: 'continue'; newCandidates: number } | ResearcherLoopOutcome;
+export type LandResult =
+  | {
+      kind: 'continue';
+      newCandidates: number;
+      /**
+       * 这一轮被实际执行（非 rejected）的检索调用里是否有 assessment.verdict ===
+       * 'sufficient_complete'——forced 轮（landForcedClosureOnly）恒 false（本就已经 forced，
+       * 不需要再判一次）；见本文件头注释「研究员自评证据已充分提前收口」。
+       */
+      selfAssessedSufficient: boolean;
+    }
+  | ResearcherLoopOutcome;
 
 type OrdinalCall = TranscriptToolCall & { ordinal: number };
 
 function withOrdinals(calls: TranscriptToolCall[]): OrdinalCall[] {
   return calls.map((call, i) => ({ ...call, ordinal: i + 1 }));
+}
+
+/**
+ * 研究员自评证据已充分：只信「非 rejected」调用自带的断言——gate 拒绝的调用（预算耗尽/
+ * 重复查询/维度已全部 supported 等）即便携带 sufficient_complete 也未真正执行，不构成
+ * 「证据确已充分」的可信信号。sufficient_partial/insufficient 不触发：只有「完整」这一档
+ * 才值得提前收口，「部分充分」仍应留给模型自己继续检索或权衡是否提交。
+ */
+function selfAssessedSufficientAmong(calls: OrdinalCall[], results: SearchToolResult[]): boolean {
+  return calls.some((call, i) => {
+    if (results[i]?.status === 'rejected') return false;
+    return parseEvidenceAssessment(call.input.assessment)?.verdict === 'sufficient_complete';
+  });
 }
 
 export function scopeLabelsOf(scope: ResolvedScope): string[] {
@@ -205,10 +239,11 @@ async function landResearchCalls(
   turnIndex: number,
   withOrdinal: OrdinalCall[],
   workToolUseIds: Set<string>,
-): Promise<number> {
+): Promise<{ newCandidates: number; selfAssessedSufficient: boolean }> {
   const { deps, task, signal } = ctx;
   const sessionId = session.researchSessionId;
   let newCandidates = 0;
+  let selfAssessedSufficient = false;
 
   const beginResearchCall = withOrdinal.find(c => c.tool === 'begin_research');
   if (beginResearchCall && workToolUseIds.has(beginResearchCall.toolUseId)) {
@@ -256,6 +291,7 @@ async function landResearchCalls(
       },
       deps.toolExecutor,
     );
+    selfAssessedSufficient = selfAssessedSufficientAmong(pendingSearchCalls, results);
     for (let i = 0; i < pendingSearchCalls.length; i += 1) {
       const call = pendingSearchCalls[i];
       const result = results[i];
@@ -293,7 +329,7 @@ async function landResearchCalls(
     }, deps.now);
   }
 
-  return newCandidates;
+  return { newCandidates, selfAssessedSufficient };
 }
 
 export async function landTurn(input: LandTurnInput): Promise<LandResult> {
@@ -319,9 +355,9 @@ export async function landTurn(input: LandTurnInput): Promise<LandResult> {
 
   if (forced) {
     const newCandidates = await landForcedClosureOnly(ctx, session, turnIndex, withOrdinal, workToolUseIds);
-    return { kind: 'continue', newCandidates };
+    return { kind: 'continue', newCandidates, selfAssessedSufficient: false };
   }
 
-  const newCandidates = await landResearchCalls(ctx, session, turnIndex, withOrdinal, workToolUseIds);
-  return { kind: 'continue', newCandidates };
+  const result = await landResearchCalls(ctx, session, turnIndex, withOrdinal, workToolUseIds);
+  return { kind: 'continue', ...result };
 }

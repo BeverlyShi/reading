@@ -116,7 +116,7 @@ function orderedAliasesOf(answerDraft: string): string[] {
 
 export interface ValidateAndPromoteCitationsOptions {
   /**
-   * BEV-377 P1-3：闸门合并报告——结构性 issue（如 system_fallback_complete）已注定本次提交
+   * BEV-377 P1-3：闸门合并报告——结构性 issue（如 missing_limitations）已注定本次提交
    * 要走 Repair，但仍想在同一轮暴露引用问题，让 repair 一次看全。dryRun 下跳过一切写入
    * （evidenceByCandidateRef 查询 + insertEvidenceV2 落库），校验逻辑与报错形状不变。
    */

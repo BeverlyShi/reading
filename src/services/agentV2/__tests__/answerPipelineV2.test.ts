@@ -626,6 +626,45 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
     expect(finalResult.body).toContain('净室成文后的完整回答');
     expect(finalResult.body).not.toContain('要点：');
   });
+
+  it('证据边界收口修复：系统代提交的样板 limitation 不传给 compose', async () => {
+    const { SYSTEM_FORCED_SUBMIT_LIMITATION } = await import('../research/loopDriver');
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'partial',
+        answerDraft: '研究环未能正常收口，以下为已检索到的相关证据要点：\n- 要点 [[cite:src_1]]',
+        limitations: [SYSTEM_FORCED_SUBMIT_LIMITATION],
+        citationQuotes: quotes(1),
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+      submissionOrigin: 'system_fallback',
+    });
+    let capturedLimitations: string[] | undefined;
+    // submissionOrigin=system_fallback → Risk Gate 的 noRejectedNoForced 判假 → needs_review，
+    // 需要一次零阻断 review 才能过闸（与本文件其它 system_fallback 用例同口径）。
+    const answerV2: AnswerServiceV2 = {
+      review: async () => reviewResult([]),
+      repair: () => { throw new Error('unexpected call: repair'); },
+      compose: async input => {
+        capturedLimitations = input.notes.limitations;
+        return {
+          schemaVersion: AGENT_V2_SCHEMA_VERSION,
+          answerDraft: '净室成文后的完整回答 [[cite:src_1]]。',
+          citationQuotes: quotes(1),
+          coverage: 'complete',
+        };
+      },
+    };
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+    expect(capturedLimitations).toBeUndefined();
+  });
 });
 
 describe('answerPipelineV2 — compose 失败视同不可用，不得沿用研究环大纲当成文发布', () => {
@@ -951,7 +990,7 @@ describe('answerPipelineV2 — P0-4b 中性收口语义（BEV-368 §8.5）', () 
     expect(finalResult.coverage).toBe('complete');
   });
 
-  it('submissionOrigin=system_fallback 提交 complete → 机械否决，强制降级为 partial', async () => {
+  it('证据边界收口修复：submissionOrigin=system_fallback 提交 complete → 机械层不再否决，Risk Gate 因 forced 走 needs_review 后按 complete 通过', async () => {
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
     const loop = makeLoopStub({
@@ -965,29 +1004,25 @@ describe('answerPipelineV2 — P0-4b 中性收口语义（BEV-368 §8.5）', () 
       },
       submissionOrigin: 'system_fallback',
     });
-    // compose 未注入（answerV2 无 compose）→ gate 直接对研究环草稿判定：system_fallback_complete
-    // 机械否决 → 触发一次 repair，把 coverage 降级为 partial 后过闸。
+    // compose 未注入（answerV2 无 compose）→ gate 直接对研究环草稿判定：机械层不再因
+    // submissionOrigin=system_fallback 否决 complete（证据边界收口修复删除了
+    // system_fallback_complete 规则）；Risk Gate 的 noRejectedNoForced 因 system_fallback
+    // 仍判假 → needs_review，一次零阻断 review 后直接按 complete 终审通过，不需要 repair。
     const answerV2 = scriptedAnswerV2({
-      repairs: [{
-        schemaVersion: AGENT_V2_SCHEMA_VERSION,
-        answerDraft: '这是回答 [[cite:src_1]]。',
-        citationQuotes: quotes(1),
-        coverage: 'partial',
-        limitations: ['本回答由系统代为提交，未经模型综合判断'],
-      }],
-      // repair 后 submissionOrigin 仍是 system_fallback（同一持久化会话），Risk Gate 的
-      // noRejectedNoForced 因而仍为 false → needs_review，需要一次 review 脚本才能过闸。
       reviews: [reviewResult([])],
     });
     const services = buildServices(repo, loop, answerV2);
 
     const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
-    expect(snapshot.value).toBe('partial');
+    expect(snapshot.value).toBe('completed');
     const terminal = await repo.loadTerminalState(TASK_ID);
-    expect(terminal?.kind).toBe('partial');
+    expect(terminal?.kind).toBe('completed');
+    const finalOp = await repo.loadOperation(operationId(TASK_ID, 'finalize', 0));
+    const finalResult = finalOp?.result as { coverage: string };
+    expect(finalResult.coverage).toBe('complete');
   });
 
-  it('老会话 submission_origin=NULL + transcript 含 system_forced_submit → 保守判 system_fallback，同样强制 partial', async () => {
+  it('老会话 submission_origin=NULL + transcript 含 system_forced_submit → 保守判 system_fallback，机械层不再否决，仍需 needs_review 通过', async () => {
     const { SYSTEM_FORCED_SUBMIT_TOOL_USE_ID } = await import('../research/loopTypes');
     const { transcriptStore } = await import('../persistence');
     const repo = new InMemoryAgentRepository();
@@ -1004,14 +1039,9 @@ describe('answerPipelineV2 — P0-4b 中性收口语义（BEV-368 §8.5）', () 
       // 显式传 undefined：模拟 P0-4a 迁移前创建的老会话，submission_origin 列恒 NULL。
       submissionOrigin: undefined,
     });
+    // 保守推断出的 system_fallback 不再机械否决 complete，只影响 Risk Gate 的
+    // noRejectedNoForced（→ needs_review），一次零阻断 review 即可通过，无需 repair。
     const answerV2 = scriptedAnswerV2({
-      repairs: [{
-        schemaVersion: AGENT_V2_SCHEMA_VERSION,
-        answerDraft: '这是回答 [[cite:src_1]]。',
-        citationQuotes: quotes(1),
-        coverage: 'partial',
-        limitations: ['本回答来源无法确认为模型正常提交，保守降级'],
-      }],
       reviews: [reviewResult([])],
     });
     const services = buildServices(repo, loop, answerV2);
@@ -1041,6 +1071,6 @@ describe('answerPipelineV2 — P0-4b 中性收口语义（BEV-368 §8.5）', () 
     });
 
     const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
-    expect(snapshot.value).toBe('partial');
+    expect(snapshot.value).toBe('completed');
   });
 });

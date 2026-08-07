@@ -293,8 +293,10 @@ const SUBMIT_ANSWER_TOOL: object = {
 };
 
 // P0-4b（BEV-368 §8.5）：强制收口轮专用 description——预算耗尽只表示不能再检索，不预设
-// coverage 必须是 partial；闸门规则（answerGate.ts system_fallback_complete）只在系统代提交
-// （模型不配合、由代码兜底）时才强制 partial，模型本轮如实提交仍可以是 complete 或 partial。
+// coverage 必须是 partial，模型本轮如实提交可以是 complete 或 partial。证据边界收口修复：
+// answerGate.ts 已删除"来源即强制 partial"的机械规则（曾经的 system_fallback_complete）——
+// 即便本轮模型仍不配合、最终由系统代提交（loopDriver.ts systemForcedSubmit），coverage 也
+// 不再被闸门机械否决，而是交给 compose 依据终稿与证据自判。
 const FORCED_SUBMIT_ANSWER_DESCRIPTION = SUBMIT_ANSWER_DESCRIPTION
   + '（本轮为强制收口：检索预算已耗尽，不能再检索，只能调用 submit_answer 提交答案。请如实自判 '
   + 'coverage——证据已完整覆盖问题选 complete，仍有真实缺口选 partial 并在 limitations 里如实 '

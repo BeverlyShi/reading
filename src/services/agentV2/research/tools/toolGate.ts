@@ -335,8 +335,8 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   no_relevant_passage: '页面正文中没有找到与研究问题相关的段落。',
   // BEV-368：强制收口轮里 submit_answer 之外的调用一律以此码拒绝，由 research/loopLand.ts 直接引用。
   // P0-4b（BEV-368 §8.5）：文案改为中性表述——预算耗尽只禁止继续检索，不预设 coverage 必须
-  // partial（闸门 system_fallback_complete 只在系统代提交时才强制 partial，模型如实自判
-  // complete/partial 均可能被接受，见 answerGate.ts）。
+  // partial，模型如实自判 complete/partial 均可能被接受。证据边界收口修复：即便本轮仍不配合
+  // 走到系统代提交，coverage 也不再被闸门机械否决为 partial（见 answerGate.ts）。
   research_closure_only: '研究已结束，本轮只能调用 submit_answer 提交答案。本轮为强制收口：检索预算已耗尽，请如实自判 coverage——证据已完整覆盖问题选 complete，仍有真实缺口选 partial 并填写 limitations，不得为了图省事虚报覆盖度。',
   // BEV-378：read_page 抓到的正文未通过质量闸（疑似导航/壳页），不产出候选。
   extraction_junk: '页面正文抽取失败（疑似导航/壳页），该来源只能引用其检索摘要。',

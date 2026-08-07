@@ -201,6 +201,10 @@ async function setup(opts: SetupOptions = {}) {
       deriveBudgetState: registryStore.deriveBudgetState,
       candidateByAlias: registryStore.candidateByAlias,
       completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
+      // P0-3：Evidence Assessment 的 supportingAliases 合法性校验依赖它判断"已登记别名"；
+      // 与生产装配（appEntryV2Assembly.ts）同一实现，未接线时门禁会把任何非空 supportingAliases
+      // 都判 invalid_assessment_alias（见 toolExecutor.ts knownAliasOrdinalsLocal 缺省空集）。
+      knownAliasOrdinals: registryStore.knownAliasOrdinals,
     },
     resolveResources: async () => resources,
     webAvailable: async () => true,
@@ -845,9 +849,13 @@ describe('forced 轮设防', () => {
     )).toBe(true);
   });
 
-  it('resume 补执行落在强制收口轮（termination_reason 已标记）→ pending 调用被拒，不真正执行', async () => {
+  it('resume 补执行落在强制收口轮（termination_reason 已标记）→ pending 调用被拒，不真正执行；'
+    + '证据边界收口修复：forced 标记随 session 传入 mainLoop，下一轮无需模型配合即直接系统代提交',
+  async () => {
     const { deps, callCount, searchBooksCalls } = await setup({
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'partial', answerDraft: 'x', limitations: ['缺A'] } }] }],
+      // scripts 留空：mainLoop 下一轮应直接因 forced 标记 + 已有一次收口失败而系统代提交，
+      // 不应该再调用模型——若脚本被消费，说明 forced 标记在 mainLoop 里丢失（回归）。
+      scripts: [],
       bookResultsByQuery: { q2: [bookHit('c2')] },
     });
     await seedTurnZero(deps);
@@ -861,14 +869,19 @@ describe('forced 轮设防', () => {
     const svc = createResearcherLoopService(deps);
     const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     expect(transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-2'))
       .toMatchObject({ errorCode: 'research_closure_only', isError: true });
     // 补执行分支若丢了 forced，这条检索会被真正执行：预算继续被消耗，且这一轮在 transcript
     // 里落成"正常执行轮"，把 consecutiveClosureFailures 的派生计数重置。
     expect(searchBooksCalls).toEqual([]);
-    expect(callCount()).toBe(1);
+    // 证据边界收口修复：resume() 载入的 session 已带 forced_closure:max_turns，mainLoop 主循环
+    // 顶部的 alreadyForced 读到这个持久化标记（不再只靠 neverStopGuard 每轮重算）——补执行那
+    // 一轮已经是一次收口失败，下一轮（turnIndex=2）forced 恒真，P0-1 升级阈值立即命中，直接
+    // 系统代提交，全程不再调用模型。这与生产环境用真实（单调）Guard 时的既有行为一致，只是
+    // 这里用 neverStopGuard 桩才第一次把这条路径暴露出来。
+    expect(callCount()).toBe(0);
   });
 
   it('对照：termination_reason 为空 → resume 的 pending 调用照常执行', async () => {
@@ -886,6 +899,119 @@ describe('forced 轮设防', () => {
     await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
     expect(searchBooksCalls.map(c => c.query)).toEqual(['q2']);
+  });
+});
+
+// ── 5b. 证据边界收口修复：研究员自评证据已充分提前收口 ──────────────────────
+
+describe('研究员自评证据已充分提前收口', () => {
+  it('work 轮里被实际执行（非 rejected）的检索调用携带 verdict=sufficient_complete → 下一轮进收口轮（仅 submit_answer）', async () => {
+    const assessment = {
+      answerDimensions: [{
+        id: 'definition', label: '核心定义', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [],
+      }],
+      verdict: 'sufficient_complete' as const,
+    };
+    const { deps, capturedCalls, callCount } = await setup({
+      scripts: [
+        { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q1', gapId: 'definition', assessment } }] },
+        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }] },
+      ],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    const outcome = await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision(),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    expect(callCount()).toBe(2);
+    // 第一轮真实执行了检索（非 rejected，见下方 tool_result 断言）；第二轮已被标记为收口轮：
+    // 只暴露 submit_answer，toolChoice 收窄为 named submit_answer。
+    const secondTurnTools = (capturedCalls[1].tools as Array<{ function: { name: string } }>).map(t => t.function.name);
+    expect(secondTurnTools).toEqual(['submit_answer']);
+    expect(capturedCalls[1].toolChoice).toEqual({ type: 'function', function: { name: 'submit_answer' } });
+
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const searchResult = transcript.find(
+      (e): e is Extract<TranscriptEntry, { kind: 'tool_result' }> => e.kind === 'tool_result' && e.toolUseId === 'tu-search',
+    );
+    expect(searchResult?.isError).toBeFalsy();
+
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.terminationReason).toBe('forced_closure:self_assessed_sufficient');
+    expect(session?.closureReason).toBe('semantic_sufficient');
+    // 提前收口后模型仍是正常提交：submissionOrigin='researcher'，不是被迫代提交
+    expect(session?.submissionOrigin).toBe('researcher');
+  });
+
+  it.each(['sufficient_partial', 'insufficient'] as const)(
+    'verdict=%s 不触发提前收口——下一轮仍是全量工具集',
+    async verdict => {
+      const assessment = {
+        answerDimensions: [{
+          id: 'definition', label: '核心定义', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [],
+        }],
+        verdict,
+      };
+      const { deps, capturedCalls, callCount } = await setup({
+        scripts: [
+          { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q1', gapId: 'definition', assessment } }] },
+          { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }] },
+        ],
+        bookResultsByQuery: { q1: [bookHit('c1')] },
+      });
+      const svc = createResearcherLoopService(deps);
+      await svc.run({
+        taskId: TASK_ID,
+        conversationId: CONVERSATION_ID,
+        decision: investigateDecision(),
+        signal: new AbortController().signal,
+      });
+
+      expect(callCount()).toBe(2);
+      const secondTurnTools = (capturedCalls[1].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
+      expect(secondTurnTools).toEqual(['read_page', 'search_books', 'search_web', 'submit_answer']);
+      const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+      expect(session?.terminationReason).toBeUndefined();
+    },
+  );
+
+  it('调用被 gate 拒绝（all_required_supported）时，即便携带 verdict=sufficient_complete 也不构成"实际执行"，不触发提前收口', async () => {
+    const assessment = {
+      answerDimensions: [{
+        id: 'definition', label: '核心定义', necessity: 'required' as const, status: 'supported' as const, supportingAliases: ['src_1'],
+      }],
+      verdict: 'sufficient_complete' as const,
+    };
+    const { deps, capturedCalls, callCount } = await setup({
+      scripts: [
+        { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q2', gapId: 'definition', assessment } }] },
+        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }] },
+      ],
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(callCount()).toBe(2);
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const rejected = transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-search');
+    expect(rejected).toMatchObject({ errorCode: 'all_required_supported', isError: true });
+    const secondTurnTools = (capturedCalls[1].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
+    expect(secondTurnTools).toEqual(['read_page', 'search_books', 'search_web', 'submit_answer']);
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.terminationReason).toBeUndefined();
   });
 });
 

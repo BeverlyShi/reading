@@ -39,10 +39,13 @@ describe('buildComposePayloadV2', () => {
     expect(payload).not.toContain('系统代为提交');
   });
 
-  it('submissionOrigin=system_fallback 时追加 partial 强制说明', () => {
+  it('证据边界收口修复：submissionOrigin=system_fallback 不再追加 partial 强制说明', () => {
     const payload = buildComposePayloadV2(input({ submissionOrigin: 'system_fallback' }));
-    expect(payload).toContain('系统代为提交');
-    expect(payload).toContain('"partial"');
+    expect(payload).not.toContain('系统代为提交');
+    expect(payload).not.toContain('必须取');
+    // researcher/system_fallback 两种来源的 payload 应完全一致——submissionOrigin 不再
+    // 参与 payload 拼装。
+    expect(payload).toBe(buildComposePayloadV2(input({ submissionOrigin: 'researcher' })));
   });
 
   it('evidenceGoal=coverage 时附概览回答形态指引；缺省/relevance 不附加', () => {
@@ -84,6 +87,19 @@ describe('createComposeServiceV2', () => {
     expect(result.answerDraft).toBe('终稿 [[cite:src_1]]');
     expect(result.coverage).toBe('partial');
     expect(result.limitations).toEqual(['缺 X']);
+  });
+
+  it('证据边界收口修复：submissionOrigin=system_fallback 时也允许输出 coverage=complete（不再被来源拒绝）', async () => {
+    const service = createComposeServiceV2({
+      complete: async () => chatResult(JSON.stringify({
+        answerDraft: '终稿 [[cite:src_1]]',
+        coverage: 'complete',
+        citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+      })),
+    });
+    const result = await service.compose(input({ submissionOrigin: 'system_fallback' }), new AbortController().signal);
+    expect(result.coverage).toBe('complete');
+    expect(result.limitations).toBeUndefined();
   });
 
   it('partial 无 limitations → 首次失败后带错误信息重试一次', async () => {

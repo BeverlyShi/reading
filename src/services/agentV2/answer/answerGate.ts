@@ -35,7 +35,6 @@ export type MechanicalIssueCode =
   | 'invalid_session_state'
   | 'missing_limitations'
   | 'unexpected_limitations'
-  | 'system_fallback_complete'
   | 'no_citations'
   | 'web_required_missing'
   | CitationValidationIssue['code'];
@@ -60,10 +59,14 @@ export interface AnswerGateInput {
     /**
      * P0-4b（BEV-368 §8.5）：由调用方（answerActorsV2.ts submissionOriginOf）从持久化
      * session.submissionOrigin 读出，老会话（该列为 NULL）兜底扫描 transcript（见
-     * research/loopDriver.ts inferSubmissionOriginFromTranscript）。只有 system_fallback
-     * （系统代提交）才机械否决 complete；researcher（模型正常提交）按既有证据校验判定，
-     * 不再因"研究期间发生过强制收口"一律否决——预算耗尽只禁止继续检索，不预设答案必须
-     * partial（见文档「收口事实拆成两个正交维度」）。
+     * research/loopDriver.ts inferSubmissionOriginFromTranscript）。
+     *
+     * 证据边界收口修复：submissionOrigin 不再驱动任何机械否决——system_fallback（系统代
+     * 提交）与 researcher（模型正常提交）在机械层受完全相同的 coverage/limitations 规则，
+     * coverage 是否 complete 完全交给 compose 依据终稿与证据自判（composeServiceV2.ts
+     * 规则 5），不再以"谁提交的"预设答案充分性。submissionOrigin 只继续参与 Risk Gate 的
+     * noRejectedNoForced 信号（riskGateVerdict）——那是"要不要走语义复核"的路由判断，
+     * 与"complete/partial 是否合法"的机械判断是两回事。
      */
     submissionOrigin: SubmissionOrigin;
   };
@@ -122,10 +125,18 @@ async function sourceTypesOf(
   return types;
 }
 
-/** 机械层：session 状态、coverage/limitations 互斥必填。不含引用相关规则（见 runAnswerGate） */
+/**
+ * 机械层：session 状态、coverage/limitations 互斥必填。不含引用相关规则（见 runAnswerGate）。
+ *
+ * 证据边界收口修复：这里曾经有第三条规则——submissionOrigin==='system_fallback' 时机械否决
+ * coverage='complete'（system_fallback_complete）。该规则已删除：强制收口只负责"停止检索"，
+ * 不再对"答案充分性"发表意见；coverage 是否 complete 完全交给 compose 依据终稿与证据自判
+ * （composeServiceV2.ts 规则 5）。partial 必须非空 limitations、complete 不得带 limitations
+ * 这两条机械规则与提交来源无关，继续保留。
+ */
 function structuralIssues(input: AnswerGateInput): MechanicalIssue[] {
   const issues: MechanicalIssue[] = [];
-  const { session, submission, stats } = input;
+  const { session, submission } = input;
 
   if (session.status !== 'answer_pending') {
     issues.push({
@@ -141,19 +152,11 @@ function structuralIssues(input: AnswerGateInput): MechanicalIssue[] {
         message: 'coverage=partial 必须附带非空 limitations，说明未覆盖到的部分',
       });
     }
-  } else {
-    if (submission.limitations && submission.limitations.length > 0) {
-      issues.push({
-        code: 'unexpected_limitations',
-        message: 'coverage=complete 不得附带 limitations',
-      });
-    }
-    if (stats.submissionOrigin === 'system_fallback') {
-      issues.push({
-        code: 'system_fallback_complete',
-        message: '系统代提交（模型未配合正常收口）的答案只能标记为 partial，不得声称 complete',
-      });
-    }
+  } else if (submission.limitations && submission.limitations.length > 0) {
+    issues.push({
+      code: 'unexpected_limitations',
+      message: 'coverage=complete 不得附带 limitations',
+    });
   }
 
   return issues;
