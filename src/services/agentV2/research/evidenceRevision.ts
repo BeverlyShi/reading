@@ -14,9 +14,10 @@
  *  - 轮次 = 可选的 aliasOrdinal → turnIndex 映射（registryAttemptStore.candidateAcquisitionTurns，
  *    候选 ⋈ attempt 的 join），只用来切分「哪些别名属于同一批」。
  *
- * 留给后续两包的接缝：WP-9（Gate 输出升级成 search | expand_page 结构化 intent）要判断
- * `expand_page.targetAlias` 是否属于当前 registry、来源是不是 web、有没有读过——candidates 的
- * sourceType/sourceRef/alias 就是那道校验的真值来源；WP-10（AcquisitionOrigin 落库）要把
+ * WP-9（Gate 输出升级成 search | expand_page 结构化 intent）已接上这道接缝：
+ * `expand_page.targetAlias` 是否属于当前 registry、来源是不是 web、有没有读过，全部由 candidates
+ * 的 alias/sourceType/producer/sourceRef 判定（见 sufficiencyCheckpoint.ts
+ * expandablePageAliasesOf）；WP-10（AcquisitionOrigin 落库）要把
  * 「这批证据是谁取回来的」写进 transcript，producedBy 与 sourceTurnIds 已经按批算好。
  *
  * 幂等哲学（同 loopGuard.ts / loopPhases.ts 头注释）：id 只由「会话 + 任务契约 + 该 revision
@@ -45,6 +46,12 @@ export interface EvidenceCandidate {
    * 因此本阶段一律缺省，等 §3.7 复合 Gate 落地时连同遍历政策一起定义。
    */
   coverageUnitRef?: string;
+  /**
+   * 产出这条候选的工具（producerOf 的逐条结果）。§3.3 的字段表里没有它，但派生过程本来就要
+   * 算——revision.producedBy 就是它按批去重的结果。WP-9 的 expand_page 校验必须把「web 检索
+   * 摘要」和「已经是读页产物的段落」分开（前者可精读、后者不可），只看 sourceType 分不出来。
+   */
+  producer: EvidenceProducer;
   /**
    * body=可支撑事实性主张的正文；skeleton=coverage 骨架逐章条目（章节标题 + 随机首段，
    * 登记时打的 sourceFacts.structuralSample 标记，见 toolExecutor.ts claimCandidateForResult）。
@@ -114,6 +121,7 @@ function evidenceCandidateOf(candidate: SearchCandidateRecord): EvidenceCandidat
     sourceType: candidate.sourceType,
     excerpt: candidate.snippet,
     sourceRef: sourceRefOf(candidate),
+    producer: producerOf(candidate),
     contentKind: candidate.sourceFacts.structuralSample === true ? 'skeleton' : 'body',
   };
 }

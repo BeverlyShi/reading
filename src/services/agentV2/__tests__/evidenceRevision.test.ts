@@ -164,16 +164,22 @@ describe('deriveEvidenceRevisions · 候选事实来源', () => {
     expect(revisions[1].producedBy).toEqual(['search_web', 'read_page']);
   });
 
-  it('candidate 逐字取登记簿记录：excerpt=snippet，sourceRef 按来源取 bookRef/url', () => {
-    const revision = last(derive([candidate(1), webCandidate(2, 'search')], new Map([[1, 0], [2, 0]])));
+  it('candidate 逐字取登记簿记录：excerpt=snippet，sourceRef 按来源取 bookRef/url，producer 逐条标注', () => {
+    const revision = last(derive(
+      [candidate(1), webCandidate(2, 'search'), webCandidate(3, 'read_page')],
+      new Map([[1, 0], [2, 0], [3, 0]]),
+    ));
     expect(revision.candidates[0]).toEqual({
       alias: 'src_1',
       sourceType: 'book',
       excerpt: '摘录-1',
       sourceRef: 'book:b1',
+      producer: 'search_books',
       contentKind: 'body',
     });
     expect(revision.candidates[1].sourceRef).toBe('https://example.com/p2');
+    // WP-9：expand_page 校验要靠 producer 把「web 检索摘要」和「读页产物」分开
+    expect(revision.candidates.map(c => c.producer)).toEqual(['search_books', 'search_web', 'read_page']);
   });
 
   it('coverage 骨架条目（sourceFacts.structuralSample）判 skeleton，其余判 body', () => {

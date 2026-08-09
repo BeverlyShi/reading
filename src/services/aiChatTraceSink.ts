@@ -62,13 +62,15 @@ export interface SufficiencyGateTraceInfo {
     supportingAliases: string[];
     analysis: string;
   }>;
-  nextQueries: Array<{
-    gapId: string;
-    query: string;
-    queryLanguage: 'zh' | 'en';
-    rationale: string;
-  }>;
-  action: 'submit_answer_only' | 'auto_search' | 'continue_researcher';
+  /**
+   * WP-9（方案 §3.4）：下一取证意图从「纯 search 建议」升级成 search | expand_page 判别
+   * union。字段与 SufficiencyGateResult.nextAcquisitions 逐字同形，Trace 只做旁路转发。
+   */
+  nextAcquisitions: Array<
+    | { kind: 'search'; gapId: string; query: string; queryLanguage: 'zh' | 'en'; rationale: string }
+    | { kind: 'expand_page'; gapId: string; targetAlias: string; rationale: string }
+  >;
+  action: 'submit_answer_only' | 'auto_search' | 'auto_read_page' | 'continue_researcher';
 }
 
 let traceCorrelation: TraceCorrelation | null = null;

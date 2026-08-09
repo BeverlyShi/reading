@@ -1142,7 +1142,10 @@ function transcriptEntryHtml(entry) {
 function sufficiencyGateHtml(info) {
   const gate = info || {};
   const dimensions = Array.isArray(gate.dimensions) ? gate.dimensions : [];
-  const queries = Array.isArray(gate.nextQueries) ? gate.nextQueries : [];
+  // WP-9：契约字段从 nextQueries 换成 nextAcquisitions（search | expand_page）。旧 NDJSON
+  // 仍带 nextQueries，两者都读，渲染成同一张卡片。
+  const acquisitions = Array.isArray(gate.nextAcquisitions) ? gate.nextAcquisitions
+    : Array.isArray(gate.nextQueries) ? gate.nextQueries : [];
   const dimensionHtml = dimensions.map(dimension => {
     const supported = dimension?.status === 'supported';
     const aliases = Array.isArray(dimension?.supportingAliases) ? dimension.supportingAliases : [];
@@ -1151,16 +1154,21 @@ function sufficiencyGateHtml(info) {
       <div class="mut">${esc(dimension?.analysis || '')}</div>
     </div>`;
   }).join('');
-  const queryHtml = queries.map(query => `<div class="gate-query">
-    <div><span class="mono">${esc(query?.gapId || '')}</span> · ${esc(query?.queryLanguage || '')} · ${esc(query?.query || '')}</div>
-    <div class="mut">${esc(query?.rationale || '')}</div>
-  </div>`).join('');
+  const acquisitionHtml = acquisitions.map(next => {
+    const detail = next?.kind === 'expand_page'
+      ? `read_page · ${esc(next?.targetAlias || '')}`
+      : `${esc(next?.queryLanguage || '')} · ${esc(next?.query || '')}`;
+    return `<div class="gate-query">
+      <div><span class="mono">${esc(next?.gapId || '')}</span> · ${detail}</div>
+      <div class="mut">${esc(next?.rationale || '')}</div>
+    </div>`;
+  }).join('');
   return `<div class="gate-card">
     <div class="gate-card-head"><span>${esc(gate.verdict || 'unknown')}</span><span>→</span><span class="mono">${esc(gate.action || 'unknown')}</span></div>
     <div class="mut">${esc(gate.decisionReason || '')}</div>
     <div class="mono mut" style="font-size:11px">${esc(gate.operationId || '')}</div>
     <div class="gate-card-section"><div class="io-label">证据维度（${esc(dimensions.length)}）</div>${dimensionHtml || '<div class="mut">无</div>'}</div>
-    <div class="gate-card-section"><div class="io-label">补搜 query（${esc(queries.length)}）</div>${queryHtml || '<div class="mut">无</div>'}</div>
+    <div class="gate-card-section"><div class="io-label">下一取证意图（${esc(acquisitions.length)}）</div>${acquisitionHtml || '<div class="mut">无</div>'}</div>
   </div>`;
 }
 

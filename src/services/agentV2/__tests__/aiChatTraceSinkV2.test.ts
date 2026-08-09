@@ -103,7 +103,8 @@ describe('sinkSufficiencyGateIO：结构化判定与关联键', () => {
       dimensions: [{
         id: 'mechanism', status: 'missing' as const, supportingAliases: [], analysis: '尚未覆盖。',
       }],
-      nextQueries: [{
+      nextAcquisitions: [{
+        kind: 'search' as const,
         gapId: 'mechanism', query: 'physiological mechanism', queryLanguage: 'en' as const, rationale: '补查机制。',
       }],
       action: 'auto_search' as const,

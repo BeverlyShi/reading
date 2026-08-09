@@ -10,13 +10,15 @@ import type { EvidenceCandidate } from './evidenceRevision';
 import { fingerprintQuery } from './queryFingerprint';
 import { isQueryLanguageMismatch } from './tools/queryLanguage';
 
-export const EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT = `你是一个问题判官，你的唯一职责是判断现有给出的文本是否能够回答充分回答用户提出的问题，并在证据不足时根据现有文本内容和query提出更精确的下一条检索 query。
+export const EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT = `你是一个问题判官，你的唯一职责是判断现有给出的文本是否能够充分回答用户提出的问题，并在证据不足时提出下一步取证动作。
 
 判定规则：
 1. 逐项检查 checklist。只有给出的文本也就是候选摘录可以直接回答该问题时，status 才能是 "supported"，并列出真实出现的 src_N alias。
-2. 如果碰到一个候选摘录只有少数信息缺失，你可以靠常识进行补全
-3. 如果问题已经被充分回答，所有 necessity="required" 项均 supported 时，verdict="sufficient"，nextQueries 必须为空数组。
-4. 如果判定摘录没有充分回答问题时，需要根据已有的文本和query生成下一次检索的query。新的query必须和旧的query不同
+2. 常识只能用来识别语义等价、理解候选里非事实性的连接表达；不得用常识补齐 required 项要求的核心事实，不得把候选中没有出现的事实挂到某个 alias 上，也不得据此把 missing 判成 supported。
+3. 如果问题已经被充分回答，所有 necessity="required" 项均 supported 时，verdict="sufficient"，nextAcquisitions 必须为空数组。
+4. 如果判定摘录没有充分回答问题，nextAcquisitions 针对仍 missing 的 required 项给出下一步取证动作，每条二选一：
+   - "search"：根据已有的文本和 query 生成下一次检索的 query，新的 query 必须和该缺口的旧 query 不同；
+   - "expand_page"：候选里某条网页来源只有摘要、缺的事实很可能在正文里时，精读整页。targetAlias 只能取 expandablePageAliases 列出的别名（这些是尚未读过正文的网页摘要），不得指向书内候选或未列出的别名。
 5. query 使用 resourceLanguage 指定的语言；保留书名、术语和专名。
 6. analysis 要短，只说明候选具体支持了什么或还缺什么。不要输出面向最终用户的答案。
 
@@ -32,12 +34,19 @@ export const EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT = `你是一个问题判官
       "analysis": "证据支持点或精确缺口"
     }
   ],
-  "nextQueries": [
+  "nextAcquisitions": [
     {
+      "kind": "search",
       "gapId": "missing required 项的 id",
       "query": "改写后的下一条检索 query",
       "queryLanguage": "ISO 639-1",
       "rationale": "新 query 相比 currentQuery 补什么"
+    },
+    {
+      "kind": "expand_page",
+      "gapId": "missing required 项的 id",
+      "targetAlias": "expandablePageAliases 中的 src_N",
+      "rationale": "为什么该页正文可能补上这个缺口"
     }
   ]
 }`;
@@ -59,6 +68,13 @@ export interface SufficiencyGateInput {
    * 候选文本由 renderCandidates 单向渲染出来（见 createSufficiencyGateService）。
    */
   candidates: EvidenceCandidate[];
+  /**
+   * WP-9（§3.4）：可以被建议精读整页的候选别名——候选里 sourceType='web'、自身不是读页
+   * 产物、且对应页面尚未成功读取过的那些。判官只能在这个集合里挑 expand_page.targetAlias，
+   * 运行时按同一个集合复核（见 parseSufficiencyGateResult）。真值由 Checkpoint 从登记簿派生
+   * （sufficiencyCheckpoint.ts expandablePageAliasesOf），Gate 自己不查库。
+   */
+  expandablePageAliases?: string[];
   /** 该输入绑定的 Evidence Revision 与冻结契约（§3.9 幂等键，Gate 自身不解释这两个值） */
   evidenceRevisionId: string;
   taskContractHash: string;
@@ -71,18 +87,20 @@ export interface SufficiencyGateDimension {
   analysis: string;
 }
 
-export interface SufficiencyGateNextQuery {
-  gapId: string;
-  query: string;
-  queryLanguage: 'zh' | 'en';
-  rationale: string;
-}
+/**
+ * WP-9（§3.4 NextAcquisition）：Gate 的输出从「纯 search 建议」升级成判别 union。它仍然只是
+ * **意图**——能不能变成真的工具调用，由 Runtime 按工具门禁、来源约束与预算决定
+ * （sufficiencyCheckpoint.ts acquisitionCallsFromGate）。
+ */
+export type SufficiencyGateNextAcquisition =
+  | { kind: 'search'; gapId: string; query: string; queryLanguage: 'zh' | 'en'; rationale: string }
+  | { kind: 'expand_page'; gapId: string; targetAlias: string; rationale: string };
 
 export interface SufficiencyGateResult {
   verdict: 'sufficient' | 'insufficient';
   decisionReason: string;
   dimensions: SufficiencyGateDimension[];
-  nextQueries: SufficiencyGateNextQuery[];
+  nextAcquisitions: SufficiencyGateNextAcquisition[];
 }
 
 export interface SufficiencyGateService {
@@ -130,7 +148,9 @@ export function assertSufficiencyGateResultShape(value: unknown): asserts value 
   if (root.verdict !== 'sufficient' && root.verdict !== 'insufficient') fail('verdict 不合法');
   text(root.decisionReason, 'decisionReason');
   if (!Array.isArray(root.dimensions)) fail('dimensions 必须是数组');
-  if (!Array.isArray(root.nextQueries)) fail('nextQueries 必须是数组');
+  // 旧契约（nextQueries）的持久化 operation 输出在这里就会被拒——恢复路径按既有 fail-open
+  // 纪律降级回 Researcher，不会拿着读不懂的形状去路由（见 loopDriver.ts assessEvidence）。
+  if (!Array.isArray(root.nextAcquisitions)) fail('nextAcquisitions 必须是数组');
 }
 
 export function parseSufficiencyGateResult(
@@ -172,31 +192,44 @@ export function parseSufficiencyGateResult(
   const dimensionById = new Map(dimensions.map(item => [item.id, item]));
   const missingRequired = input.checklist.filter(item => item.necessity === 'required'
     && dimensionById.get(item.id)?.status !== 'supported');
-  const nextQueries = (root.nextQueries as unknown[]).map((raw, index): SufficiencyGateNextQuery => {
-    const item = record(raw, `nextQueries[${index}]`);
-    const gapId = text(item.gapId, `nextQueries[${index}].gapId`);
-    if (!missingRequired.some(gap => gap.id === gapId)) fail(`next query 指向的不是 missing required：${gapId}`);
-    const query = text(item.query, `nextQueries[${index}].query`);
+  const candidateByAlias = new Map(input.candidates.map(candidate => [candidate.alias, candidate]));
+  const expandable = new Set(input.expandablePageAliases ?? []);
+  const nextAcquisitions = (root.nextAcquisitions as unknown[]).map((raw, index): SufficiencyGateNextAcquisition => {
+    const field = `nextAcquisitions[${index}]`;
+    const item = record(raw, field);
+    const gapId = text(item.gapId, `${field}.gapId`);
+    // §3.4：每条取证意图都必须对应一个仍开放的 required gap（两种 kind 同一条规则）。
+    if (!missingRequired.some(gap => gap.id === gapId)) fail(`next acquisition 指向的不是 missing required：${gapId}`);
+    const rationale = text(item.rationale, `${field}.rationale`);
+
+    if (item.kind === 'expand_page') {
+      const targetAlias = text(item.targetAlias, `${field}.targetAlias`);
+      const candidate = candidateByAlias.get(targetAlias);
+      if (!ALIAS_PATTERN.test(targetAlias) || !candidate) fail(`expand_page 指向未知 alias：${targetAlias}`);
+      if (candidate.sourceType !== 'web') fail(`expand_page 只能指向 web 来源：${targetAlias}`);
+      if (candidate.producer === 'read_page') fail(`expand_page 指向的别名已是读页产物：${targetAlias}`);
+      // 「尚未成功读取对应页面」与来源模式许可都收在这一个集合里（Checkpoint 从登记簿派生）。
+      if (!expandable.has(targetAlias)) fail(`expand_page 指向的页面不可精读：${targetAlias}`);
+      return { kind: 'expand_page', gapId, targetAlias, rationale };
+    }
+
+    if (item.kind !== 'search') fail(`${field}.kind 不合法`);
+    const query = text(item.query, `${field}.query`);
     const priorQuery = currentQueriesByGap[gapId] ?? input.currentQuery;
     if (fingerprintQuery(query) === fingerprintQuery(priorQuery)) fail(`${gapId} 的新 query 与旧 query 相同`);
     if (item.queryLanguage !== 'zh' && item.queryLanguage !== 'en') fail(`${gapId} 的 queryLanguage 不合法`);
     const queryLanguage = item.queryLanguage;
     if (queryLanguage !== input.resourceLanguage) fail(`${gapId} 的 queryLanguage 与 resourceLanguage 不一致`);
     if (isQueryLanguageMismatch(query, input.resourceLanguage)) fail(`${gapId} 的 query 文本语言不符`);
-    return {
-      gapId,
-      query,
-      queryLanguage,
-      rationale: text(item.rationale, `nextQueries[${index}].rationale`),
-    };
+    return { kind: 'search', gapId, query, queryLanguage, rationale };
   });
 
   if (root.verdict === 'sufficient') {
     if (missingRequired.length > 0) fail('sufficient 时仍有 required missing');
-    if (nextQueries.length > 0) fail('sufficient 时 nextQueries 必须为空');
+    if (nextAcquisitions.length > 0) fail('sufficient 时 nextAcquisitions 必须为空');
   } else {
     if (missingRequired.length === 0) fail('insufficient 时必须有 required missing');
-    if (nextQueries.length === 0) fail('insufficient 时必须提供下一条 query');
+    if (nextAcquisitions.length === 0) fail('insufficient 时必须提供下一步取证动作');
   }
 
   const verdict = root.verdict === 'sufficient' ? 'sufficient' : 'insufficient';
@@ -204,7 +237,7 @@ export function parseSufficiencyGateResult(
     verdict,
     decisionReason: text(root.decisionReason, 'decisionReason'),
     dimensions,
-    nextQueries,
+    nextAcquisitions,
   };
 }
 

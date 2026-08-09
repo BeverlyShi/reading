@@ -6,19 +6,35 @@ import {
   renderCandidates,
   type SufficiencyGateCompletion,
   type SufficiencyGateInput,
+  type SufficiencyGateResult,
 } from '../research/sufficiencyGate';
 import {
+  acquisitionCallsFromGate,
   buildSufficientAssessment,
   buildSufficientGateMessage,
-  searchCallsFromNextQueries,
   type SufficiencyCheckpoint,
 } from '../research/sufficiencyCheckpoint';
 import type { EvidenceCandidate } from '../research/evidenceRevision';
 
 /** 阶段 2：Gate 输入的候选是结构化记录，展示文本由 renderCandidates 单向渲染 */
 function candidate(alias: string, excerpt: string): EvidenceCandidate {
-  return { alias, sourceType: 'book', excerpt, sourceRef: 'book:b1', contentKind: 'body' };
+  return {
+    alias, sourceType: 'book', excerpt, sourceRef: 'book:b1', producer: 'search_books', contentKind: 'body',
+  };
 }
+
+/** WP-9：expand_page 的合法目标——web 检索摘要（producer='search_web'），页面尚未读过 */
+function webCandidate(alias: string, url: string, excerpt = 'web snippet'): EvidenceCandidate {
+  return { alias, sourceType: 'web', excerpt, sourceRef: url, producer: 'search_web', contentKind: 'body' };
+}
+
+/** WP-9：已经是读页产物的候选——不可再精读 */
+function pageCandidate(alias: string, url: string): EvidenceCandidate {
+  return { alias, sourceType: 'web', excerpt: 'page passage', sourceRef: url, producer: 'read_page', contentKind: 'body' };
+}
+
+const NO_PAGE_BUDGET = { pageReadsRemaining: 0 };
+const PAGE_BUDGET = { pageReadsRemaining: 2 };
 
 const REVISION_ID = 'rev_test1';
 const CONTRACT_HASH = 'hash_test1';
@@ -39,7 +55,7 @@ const sufficient = {
   dimensions: [{
     id: 'mechanism', status: 'supported', supportingAliases: ['src_1'], analysis: '覆盖瘦素、进食与减重。',
   }],
-  nextQueries: [],
+  nextAcquisitions: [],
 };
 
 describe('Evidence Sufficiency Gate', () => {
@@ -74,20 +90,21 @@ describe('Evidence Sufficiency Gate', () => {
         { id: 'pattern', status: 'supported', supportingAliases: ['src_3'], analysis: '给出名称。' },
         { id: 'problem', status: 'missing', supportingAliases: [], analysis: '缺少生理根源。' },
       ],
-      nextQueries: [{
+      nextAcquisitions: [{
+        kind: 'search',
         gapId: 'problem',
         query: 'stimulant-sedative cycle physiological root cause caffeine alcohol',
         queryLanguage: 'en',
         rationale: '补查根源。',
       }],
     }, input, { problem: 'coffee alcohol pattern name' });
-    expect(result.nextQueries[0].gapId).toBe('problem');
+    expect(result.nextAcquisitions[0]).toMatchObject({ kind: 'search', gapId: 'problem' });
   });
 
   it.each([
     ['未知 alias', { ...sufficient, dimensions: [{ ...sufficient.dimensions[0], supportingAliases: ['src_9'] }] }],
     ['遗漏 checklist id', { ...sufficient, dimensions: [] }],
-    ['sufficient 却给 query', { ...sufficient, nextQueries: [{ gapId: 'mechanism', query: 'other', queryLanguage: 'en', rationale: 'x' }] }],
+    ['sufficient 却给取证意图', { ...sufficient, nextAcquisitions: [{ kind: 'search', gapId: 'mechanism', query: 'other', queryLanguage: 'en', rationale: 'x' }] }],
   ])('拒绝%s', (_label, output) => {
     expect(() => parseSufficiencyGateResult(output, s03)).toThrow();
   });
@@ -97,15 +114,83 @@ describe('Evidence Sufficiency Gate', () => {
       verdict: 'insufficient',
       decisionReason: '缺失。',
       dimensions: [{ id: 'mechanism', status: 'missing', supportingAliases: [], analysis: '缺失。' }],
-      nextQueries: [{
-        gapId: 'mechanism', query: s03.currentQuery, queryLanguage: 'en', rationale: '重试。',
+      nextAcquisitions: [{
+        kind: 'search', gapId: 'mechanism', query: s03.currentQuery, queryLanguage: 'en', rationale: '重试。',
       }],
     };
     expect(() => parseSufficiencyGateResult(missing, s03)).toThrow(/新 query 与旧 query 相同/);
     expect(() => parseSufficiencyGateResult({
       ...missing,
-      nextQueries: [{ gapId: 'mechanism', query: '皮质醇如何影响体重', queryLanguage: 'en', rationale: '重试。' }],
+      nextAcquisitions: [{ kind: 'search', gapId: 'mechanism', query: '皮质醇如何影响体重', queryLanguage: 'en', rationale: '重试。' }],
     }, s03)).toThrow(/query 文本语言不符/);
+  });
+
+  // ── WP-9：expand_page 意图的契约校验（方案 §3.4）────────────────────────
+  describe('expand_page 取证意图', () => {
+    /** 一条书内候选（不可精读）+ 两条 web 候选：src_2 未读、src_3 是 src_2 同页的读页产物 */
+    const withWeb: SufficiencyGateInput = {
+      ...s03,
+      candidates: [
+        candidate('src_1', 'book excerpt'),
+        webCandidate('src_2', 'https://example.com/a'),
+        webCandidate('src_4', 'https://example.com/b'),
+        pageCandidate('src_3', 'https://example.com/b'),
+      ],
+      expandablePageAliases: ['src_2'],
+    };
+    const insufficientExpand = (targetAlias: string) => ({
+      verdict: 'insufficient',
+      decisionReason: '摘要不足，需读正文。',
+      dimensions: [{ id: 'mechanism', status: 'missing', supportingAliases: [], analysis: '缺机制。' }],
+      nextAcquisitions: [{ kind: 'expand_page', gapId: 'mechanism', targetAlias, rationale: '正文可能给出机制。' }],
+    });
+
+    it('接受指向可精读 web 摘要的 expand_page', () => {
+      const result = parseSufficiencyGateResult(insufficientExpand('src_2'), withWeb);
+      expect(result.nextAcquisitions).toEqual([{
+        kind: 'expand_page', gapId: 'mechanism', targetAlias: 'src_2', rationale: '正文可能给出机制。',
+      }]);
+    });
+
+    it.each([
+      ['伪造 alias', 'src_99', /expand_page 指向未知 alias/],
+      ['非 web 来源', 'src_1', /expand_page 只能指向 web 来源/],
+      ['已是读页产物', 'src_3', /已是读页产物/],
+      ['同页已成功读取', 'src_4', /不可精读/],
+    ])('拒绝%s的 expand_page', (_label, alias, pattern) => {
+      expect(() => parseSufficiencyGateResult(insufficientExpand(alias), withWeb)).toThrow(pattern);
+    });
+
+    it('拒绝指向已 supported 项的 expand_page，以及 sufficient 时的非空 nextAcquisitions', () => {
+      expect(() => parseSufficiencyGateResult({
+        ...insufficientExpand('src_2'),
+        dimensions: [{ id: 'mechanism', status: 'supported', supportingAliases: ['src_1'], analysis: '已覆盖。' }],
+      }, withWeb)).toThrow(/next acquisition 指向的不是 missing required/);
+      // sufficient 时任何取证意图都被拒：判足意味着没有开放 required gap，意图先撞上更早的
+      // 「必须指向 missing required」那道闸（与 §3.4「sufficient 时必须为空」同向）。
+      expect(() => parseSufficiencyGateResult({
+        ...sufficient,
+        nextAcquisitions: [{ kind: 'expand_page', gapId: 'mechanism', targetAlias: 'src_2', rationale: 'x' }],
+      }, withWeb)).toThrow(/next acquisition 指向的不是 missing required/);
+    });
+
+    it('拒绝未收录的 kind，以及 insufficient 却不给取证意图', () => {
+      expect(() => parseSufficiencyGateResult({
+        ...insufficientExpand('src_2'),
+        nextAcquisitions: [{ kind: 'crawl_site', gapId: 'mechanism', rationale: 'x' }],
+      }, withWeb)).toThrow(/kind 不合法/);
+      expect(() => parseSufficiencyGateResult({
+        ...insufficientExpand('src_2'),
+        nextAcquisitions: [],
+      }, withWeb)).toThrow(/insufficient 时必须提供下一步取证动作/);
+    });
+
+    it('候选没有可精读别名时（未声明 expandablePageAliases）一律拒绝', () => {
+      expect(() => parseSufficiencyGateResult(
+        insufficientExpand('src_2'),
+        { ...withWeb, expandablePageAliases: undefined },
+      )).toThrow(/不可精读/);
+    });
   });
 
   it('模型服务使用用户确认的 system prompt 与 JSON 输入', async () => {
@@ -124,13 +209,18 @@ describe('Evidence Sufficiency Gate', () => {
       checklist: s03.checklist,
       candidates: renderCandidates(s03.candidates),
     });
+    // WP-9：可精读别名是判官的输入之一（它只能在这个集合里挑 expand_page 目标）
+    const withExpandable = { ...s03, expandablePageAliases: ['src_2'] };
+    await service.judge(withExpandable, new AbortController().signal);
+    expect(JSON.parse(complete.mock.calls[1][0][1].content ?? '{}'))
+      .toMatchObject({ expandablePageAliases: ['src_2'] });
     expect(renderCandidates(s03.candidates)).toBe(
       '- src_1 [book] Cortisol may make your brain less receptive to leptin and cause you to overeat,'
       + ' blunting your ability to lose weight.',
     );
   });
 
-  it('insufficient 的 next query 指向 canonical 已 supported gap 时不生成自动搜索', () => {
+  it('insufficient 的取证意图指向 canonical 已 supported gap 时不生成自动动作', () => {
     const checkpoint: SufficiencyCheckpoint = {
       evidenceRevisionId: REVISION_ID,
       input: {
@@ -153,17 +243,64 @@ describe('Evidence Sufficiency Gate', () => {
         open: { tool: 'search_books', input: { query: 'old open query', targetRefs: ['book:b1'], gapId: 'open' } },
       },
     };
-    expect(searchCallsFromNextQueries(checkpoint, {
+    expect(acquisitionCallsFromGate(checkpoint, {
       verdict: 'insufficient',
       decisionReason: '判官错误地重搜已支持项。',
       dimensions: [
         { id: 'done', status: 'missing', supportingAliases: [], analysis: '误判。' },
         { id: 'open', status: 'supported', supportingAliases: ['src_1'], analysis: '已找到。' },
       ],
-      nextQueries: [{
-        gapId: 'done', query: 'new done query', queryLanguage: 'en', rationale: '重搜。',
+      nextAcquisitions: [{
+        kind: 'search', gapId: 'done', query: 'new done query', queryLanguage: 'en', rationale: '重搜。',
       }],
-    })).toBeUndefined();
+    }, NO_PAGE_BUDGET)).toBeUndefined();
+  });
+
+  // ── WP-9：精读快速路径的映射（方案 §3.6 第 2 条路径）──────────────────────
+  describe('expand_page → read_page 合成动作', () => {
+    const checkpoint: SufficiencyCheckpoint = {
+      evidenceRevisionId: REVISION_ID,
+      input: {
+        ...s03,
+        candidates: [webCandidate('src_2', 'https://example.com/a')],
+        expandablePageAliases: ['src_2'],
+      },
+      openRequiredGapIds: ['mechanism'],
+      canonicalProgress: {
+        answerDimensions: [{
+          id: 'mechanism', label: '机制', necessity: 'required', status: 'missing',
+          supportingAliases: [], attempts: 1, lastUpdatedTurn: 1,
+        }],
+      },
+      currentQueriesByGap: { mechanism: 'old query' },
+      searchTemplatesByGap: {},
+    };
+    const expandResult = (targetAlias: string): SufficiencyGateResult => ({
+      verdict: 'insufficient',
+      decisionReason: '摘要不足。',
+      dimensions: [{ id: 'mechanism', status: 'missing', supportingAliases: [], analysis: '缺机制。' }],
+      nextAcquisitions: [{ kind: 'expand_page', gapId: 'mechanism', targetAlias, rationale: '读正文。' }],
+    });
+
+    it('可精读别名 + 预算充足 → 合成 read_page，toolUseId 仍随 revision 确定', () => {
+      const calls = acquisitionCallsFromGate(checkpoint, expandResult('src_2'), PAGE_BUDGET);
+      expect(calls).toHaveLength(1);
+      expect(calls?.[0]).toMatchObject({ tool: 'read_page', input: { alias: 'src_2' } });
+      expect(calls?.[0].input).toEqual({ alias: 'src_2' });
+      expect(calls?.[0].toolUseId).toMatch(new RegExp(`^sufficiency-${REVISION_ID}-1-`));
+    });
+
+    it('pageReads 预算耗尽 → 不合成动作（整批放弃，回 Researcher）', () => {
+      expect(acquisitionCallsFromGate(checkpoint, expandResult('src_2'), NO_PAGE_BUDGET)).toBeUndefined();
+    });
+
+    it('checkpoint 未把该别名列为可精读（含 book_only 场景）→ 不合成动作', () => {
+      const bookOnly: SufficiencyCheckpoint = {
+        ...checkpoint,
+        input: { ...checkpoint.input, expandablePageAliases: [] },
+      };
+      expect(acquisitionCallsFromGate(bookOnly, expandResult('src_2'), PAGE_BUDGET)).toBeUndefined();
+    });
   });
 
   it('sufficient handoff 固定 complete/sufficient_complete，并合并 canonical 与 Gate aliases', () => {
@@ -198,7 +335,7 @@ describe('Evidence Sufficiency Gate', () => {
         { id: 'd1', status: 'supported' as const, supportingAliases: ['src_3'], analysis: '支持。' },
         { id: 'd2', status: 'supported' as const, supportingAliases: ['src_4'], analysis: '支持。' },
       ],
-      nextQueries: [],
+      nextAcquisitions: [],
     };
     const assessment = buildSufficientAssessment(checkpoint, result);
     expect(assessment).toEqual({

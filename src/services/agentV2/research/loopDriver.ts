@@ -63,8 +63,8 @@ import { groupCoverageRefs, resolveCoverageScope } from './tools/coverageBooks';
 import { allSourcesExhausted } from './tools/toolGate';
 import {
   buildSufficientGateMessage,
+  acquisitionCallsFromGate,
   deriveSufficiencyCheckpoint,
-  searchCallsFromNextQueries,
   type SufficiencyCheckpoint,
 } from './sufficiencyCheckpoint';
 import {
@@ -633,6 +633,15 @@ function snapshotOf(
 
 // ── ASSESS_EVIDENCE ────────────────────────────────────────────────────────
 
+/**
+ * 精读快速路径的预算事实（§3.6：Gate intent 仍要过 Runtime 的预算检查）。取本轮开头读到的
+ * 预算快照——与 read_page 自己的门禁 3 同一口径（tools/readPage.ts），那里是执行时的最终裁决，
+ * 这里只是不去合成一条注定被拒的动作。
+ */
+function pageReadsRemainingOf(facts: TurnFacts): { pageReadsRemaining: number } {
+  return { pageReadsRemaining: facts.budget.limits.pageReads - facts.budget.spentPageReads };
+}
+
 type AssessOutcome =
   | {
       kind: 'assessed';
@@ -690,11 +699,17 @@ async function assessEvidence(
           checkpoint.input,
           checkpoint.currentQueriesByGap,
         );
+        const calls = result.verdict === 'sufficient'
+          ? undefined
+          : acquisitionCallsFromGate(checkpoint, result, pageReadsRemainingOf(facts));
+        // 合成动作全是读页时记 auto_read_page（§3.6 精读快速路径），只要含检索就记 auto_search。
         const action = result.verdict === 'sufficient'
           ? 'submit_answer_only'
-          : searchCallsFromNextQueries(checkpoint, result)
-            ? 'auto_search'
-            : 'continue_researcher';
+          : !calls
+            ? 'continue_researcher'
+            : calls.every(call => call.tool === 'read_page')
+              ? 'auto_read_page'
+              : 'auto_search';
         traceV2SufficiencyGate(researchSessionId, {
           operationId: gateOperationId,
           evidenceRevisionId: revision.id,
@@ -829,8 +844,9 @@ async function planAfterAssessment(
   }
   if (route.type === 'next_acquisition') {
     // Policy 只给取证意图，能否安全变成工具调用由 Runtime 判定（gap 是否仍开放、同 gap 有无
-    // 检索模板）；映射不安全时 fail-open 回 Researcher，与阶段 0 的 continue_researcher 一致。
-    const calls = searchCallsFromNextQueries(assessed.checkpoint, assessed.result);
+    // 检索模板、精读目标是否可读且预算够）；映射不安全时 fail-open 回 Researcher，与阶段 0 的
+    // continue_researcher 一致——阶段 4 才由 Action Resolver 接手这条边。
+    const calls = acquisitionCallsFromGate(assessed.checkpoint, assessed.result, pageReadsRemainingOf(facts));
     if (calls) return { kind: 'acquire', calls };
   }
   // resolve_action（不足但无可映射意图）与 stale（阶段 2 接通真 revision 后才可能出现）在

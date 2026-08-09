@@ -905,7 +905,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
         supportingAliases: ['src_1'],
         analysis: '核心事实完整。',
       }],
-      nextQueries: [],
+      nextAcquisitions: [],
     }));
     const { deps, capturedCalls, callCount } = await setup({
       resourceLanguage: 'en',
@@ -962,7 +962,8 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
           { id: 'pattern', status: 'supported', supportingAliases: ['src_1'], analysis: '名称已出现。' },
           { id: 'problem', status: 'missing', supportingAliases: [], analysis: '根源未出现。' },
         ],
-        nextQueries: [{
+        nextAcquisitions: [{
+          kind: 'search' as const,
           gapId: 'problem',
           query: 'stimulant-sedative cycle physiological root cause caffeine alcohol',
           queryLanguage: 'en',
@@ -976,7 +977,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
           { id: 'pattern', status: 'supported', supportingAliases: ['src_1'], analysis: '名称已出现。' },
           { id: 'problem', status: 'supported', supportingAliases: ['src_2'], analysis: '根源已出现。' },
         ],
-        nextQueries: [],
+        nextAcquisitions: [],
       });
     const completeAssessment = {
       answerDimensions: [
@@ -1040,7 +1041,8 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       dimensions: [{
         id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。',
       }],
-      nextQueries: [{
+      nextAcquisitions: [{
+        kind: 'search' as const,
         gapId: SEED_GAP_ID,
         query: 'author critique of empiricism evidence',
         queryLanguage: 'en' as const,
@@ -1106,7 +1108,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       dimensions: [{
         id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '已覆盖。',
       }],
-      nextQueries: [],
+      nextAcquisitions: [],
     }));
     const { deps, callCount } = await setup({
       resourceLanguage: 'en',
@@ -1166,7 +1168,8 @@ describe('run · Evidence Revision 触发 Gate', () => {
     dimensions: [{
       id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。',
     }],
-    nextQueries: [{
+    nextAcquisitions: [{
+      kind: 'search' as const,
       gapId: SEED_GAP_ID,
       query: 'author critique of empiricism evidence',
       queryLanguage: 'en' as const,
@@ -1179,7 +1182,7 @@ describe('run · Evidence Revision 触发 Gate', () => {
     dimensions: [{
       id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '完整。',
     }],
-    nextQueries: [],
+    nextAcquisitions: [],
   };
   const SUBMIT = {
     id: 'tu-submit', name: 'submit_answer',
@@ -1264,6 +1267,104 @@ describe('run · Evidence Revision 触发 Gate', () => {
     const revisionIds = revisionIdsOf();
     expect(revisionIds).toHaveLength(2);
     expect(new Set(revisionIds).size).toBe(2);
+  });
+
+  it('故障矩阵第 8 行（intent 驱动版）：Gate 的 expand_page 直接合成 read_page，新证据再判足收口', async () => {
+    // WP-9 §3.6 精读快速路径：Gate 说「这条 web 摘要的正文可能补上缺口」，Runtime 校验来源、
+    // 已读状态与 pageReads 预算后自己合成 read_page——这一轮不问模型（callCount 只记提交轮）。
+    const expandPage = {
+      verdict: 'insufficient' as const,
+      decisionReason: '摘要不足，正文可能有机制。',
+      dimensions: [{
+        id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。',
+      }],
+      nextAcquisitions: [{
+        kind: 'expand_page' as const,
+        gapId: SEED_GAP_ID,
+        targetAlias: 'src_2',
+        rationale: '摘要只有结论，正文应有论证。',
+      }],
+    };
+    const judge = vi.fn()
+      .mockResolvedValueOnce(expandPage)
+      .mockResolvedValueOnce(sufficient);
+    const { deps, callCount } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge },
+      scripts: [{ toolCalls: [SUBMIT] }],
+      bookResultsByQuery: { q1: [bookHit('c1'), webHit('a', 'https://example.com/a')] },
+      pageByUrl: {
+        'https://example.com/a': {
+          title: '经验主义批评',
+          content: [
+            '作者反对经验主义的核心理由在于，经验主义把可观察经验当作全部知识的来源，'
+            + '因而无法解释理论概念的形成过程。',
+            '本站还提供其他与本主题无关的读书笔记与生活随笔，内容涉及旅行、烹饪与摄影等日常话题。',
+          ].join('\n\n'),
+        },
+      },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    // 合成的取证轮不经模型：唯一一次模型调用是 Gate 判足后的提交轮
+    expect(callCount()).toBe(1);
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const synthesized = transcript.filter((entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> =>
+      entry.kind === 'assistant').flatMap(entry => entry.toolCalls)
+      .filter(call => call.tool === 'read_page');
+    expect(synthesized).toHaveLength(1);
+    expect(synthesized[0].input).toEqual({ alias: 'src_2' });
+    expect(synthesized[0].toolUseId).toMatch(/^sufficiency-rev_[0-9a-f]+-1-/);
+    // 读页登记新别名 → 新 revision → 第二次 Gate 判足
+    const candidates = await registryStore.citableCandidatesForSession(SESSION_ID);
+    expect(candidates.some(candidate => candidate.origin === 'read_page')).toBe(true);
+    expect(judge).toHaveBeenCalledTimes(2);
+    expect(new Set(revisionIdsOf()).size).toBe(2);
+    expect(traceSpies.traceV2SufficiencyGate).toHaveBeenNthCalledWith(1, SESSION_ID, expect.objectContaining({
+      verdict: 'insufficient', action: 'auto_read_page',
+    }));
+  });
+
+  it('expand_page 指向书内别名（非法 intent）→ 判定不进入路由，fail-open 回 Researcher', async () => {
+    const judge = vi.fn(async () => ({
+      verdict: 'insufficient' as const,
+      decisionReason: '摘要不足。',
+      dimensions: [{
+        id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。',
+      }],
+      nextAcquisitions: [{
+        // src_1 是书内候选：§3.4 只允许精读 web 来源，解析当场拒绝
+        kind: 'expand_page' as const, gapId: SEED_GAP_ID, targetAlias: 'src_1', rationale: '读正文。',
+      }],
+    }));
+    const { deps, capturedCalls } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge },
+      scripts: [{ toolCalls: [SUBMIT] }],
+      bookResultsByQuery: { q1: [bookHit('c1'), webHit('a', 'https://example.com/a')] },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe('answer_submitted');
+    // 校验不过的输出既不落 Trace，也不生成任何动作：回到 Researcher 自主取证（完整工具面）
+    expect(traceSpies.traceV2SufficiencyGate).not.toHaveBeenCalled();
+    expect((capturedCalls[0].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name))
+      .toContain('search_books');
   });
 
   it('故障矩阵第 4 行：新 query 只返回登记簿已有候选 → 消耗调用预算、无新 revision、Gate 不重复', async () => {

@@ -346,7 +346,7 @@ describe('Trace v2 · 评估与收口相位', () => {
       dimensions: [{
         id: GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '核心事实完整。',
       }],
-      nextQueries: [],
+      nextAcquisitions: [],
     }));
     const { deps, events } = await setup({
       resourceLanguage: 'en',
@@ -460,7 +460,7 @@ describe('Trace v2 · 恢复路径不重复发射', () => {
       dimensions: [{
         id: GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '核心事实完整。',
       }],
-      nextQueries: [],
+      nextAcquisitions: [],
     }));
     // Gate 判完、模型也答完，落 assistant 记录时进程死掉：Gate operation 与 Researcher
     // operation 都已完成落库，assessing/packaging 也都已发过一次。

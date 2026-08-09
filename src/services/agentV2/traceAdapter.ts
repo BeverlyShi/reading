@@ -291,7 +291,7 @@ export function traceV2SufficiencyGate(
       `[证据充分性判定] revision=${info.evidenceRevisionId} · ${info.verdict} → ${info.action}`
       + ` · supported=${info.dimensions.filter(item => item.status === 'supported').length}`
       + ` / missing=${info.dimensions.filter(item => item.status === 'missing').length}`
-      + ` · nextQueries=${info.nextQueries.length}`,
+      + ` · nextAcquisitions=${info.nextAcquisitions.length}`,
     );
   }
   void sinkSufficiencyGateIO(researchSessionId, info);

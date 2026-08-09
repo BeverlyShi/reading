@@ -5,9 +5,11 @@
  * checkpoint 绑定 `{evidenceRevisionId, taskContractHash}`，候选一律取 revision 里的结构化
  * EvidenceCandidate，不再从工具结果展示文本里正则反解 src_N。
  *
- * 本包不动 Gate 的输出契约：仍是 `nextQueries` + searchCallsFromNextQueries 的确定性映射
- * （WP-9 才升级成 §3.4 的 search | expand_page intent，届时 searchTemplatesByGap 这套
- * 「按 gap 复用上一次检索模板」的映射会被 Action Resolver 接管）。
+ * WP-9（方案 §3.4 / §3.6）：输出契约升级成 `nextAcquisitions`（search | expand_page），映射
+ * 函数相应变成 acquisitionCallsFromGate——search 走既有「按 gap 复用上一次检索模板」的搜索快速
+ * 路径，expand_page 走精读快速路径（来源/已读状态/预算校验后合成 read_page）。两条路径都只在
+ * 能**唯一且安全**地确定动作时才映射，拿不准一律返回 undefined 交回 Researcher 自主取证
+ * （阶段 4 才有 Action Resolver 接手这条边）。
  */
 import {
   parseRef,
@@ -80,6 +82,36 @@ function searchHistory(transcript: TranscriptEntry[]): {
 }
 
 /**
+ * 可精读别名（§3.4 的 expand_page 校验真值，WP-9）：送进 Gate 的候选里 sourceType='web'、
+ * 自身不是读页产物、且该页正文尚未成功读取过的那些。
+ *
+ * 「是否已读」用**整个 revision**（而不是截断后的 selected）里的读页产物 sourceRef 判定：
+ * 读页候选可能已被 MAX_CANDIDATES 挤出 Gate 视野，用 selected 判会把读过的页当成没读过。
+ * URL 规范化差异（登记摘要用原始 url、读页登记用 canonical url）可能让个别已读页漏判——
+ * 那种情况下 read_page 自己的 duplicate_url 门禁会兜住（不扣预算、直接返回已登记段落），
+ * 不需要在这里再造一套 URL 归一。
+ *
+ * book_only 任务恒为空：那条来源约束下 read_page 本就不在工具面里（toolDefinitions.ts），
+ * 合成动作不能绕过它。
+ */
+function expandablePageAliasesOf(
+  session: ResearchSessionV2,
+  revision: EvidenceRevision,
+  selected: EvidenceCandidate[],
+): string[] {
+  if (session.contract.sourceConstraint.mode === 'book_only') return [];
+  const readPageRefs = new Set(revision.candidates
+    .filter(candidate => candidate.producer === 'read_page')
+    .map(candidate => candidate.sourceRef));
+  return selected
+    .filter(candidate => candidate.sourceType === 'web'
+      && candidate.producer !== 'read_page'
+      && candidate.sourceRef
+      && !readPageRefs.has(candidate.sourceRef))
+    .map(candidate => candidate.alias);
+}
+
+/**
  * 送进 Gate 的候选与顺序：canonical 已认定支持的别名 → 本 revision 新增的别名 → 其余按别名
  * 升序，去重后截断到 MAX_CANDIDATES。新证据必须排在截断线之前——否则长会话里最新一批候选会被
  * 早期候选挤掉，Gate 永远看不到刚取回来的东西。
@@ -136,6 +168,7 @@ export async function deriveSufficiencyCheckpoint(input: {
         necessity: item.necessity,
       })),
       candidates: selected,
+      expandablePageAliases: expandablePageAliasesOf(session, revision, selected),
       evidenceRevisionId: revision.id,
       taskContractHash,
     },
@@ -147,33 +180,60 @@ export async function deriveSufficiencyCheckpoint(input: {
   };
 }
 
-export function searchCallsFromNextQueries(
+/**
+ * Gate 的取证意图 → 本轮由代码直接落地的工具调用（§3.6 的两条快速路径）。任何一条意图不能被
+ * 唯一且安全地映射时，整批放弃（返回 undefined），由调用方 fail-open 回 Researcher 自主取证：
+ * 半批执行会让「这一轮到底取了什么证」变得不可预测，也会把 Gate 的判断权和 Runtime 的执行权
+ * 搅在一起。
+ *
+ * 校验链（两条路径共用第一条）：
+ *  1. gapId 必须仍在 canonical 开放 required 缺口里（Gate 判定与 canonical progress 不一致时不执行）；
+ *  2. search：该 gap 有过检索模板 → 复用其 tool/targetRefs/freshness/topic，只换 query；
+ *  3. expand_page：targetAlias 必须在 Gate 输入声明的可精读集合里（来源=web、非读页产物、
+ *     页面未读、非 book_only，见 expandablePageAliasesOf），且 pageReads 预算够本批的读页条数。
+ */
+export function acquisitionCallsFromGate(
   checkpoint: SufficiencyCheckpoint,
   result: SufficiencyGateResult,
+  budget: { pageReadsRemaining: number },
 ): TranscriptToolCall[] | undefined {
+  const expandable = new Set(checkpoint.input.expandablePageAliases ?? []);
   const calls: TranscriptToolCall[] = [];
-  for (let index = 0; index < result.nextQueries.length; index += 1) {
-    const next = result.nextQueries[index];
+  let pageReads = 0;
+  for (let index = 0; index < result.nextAcquisitions.length; index += 1) {
+    const next = result.nextAcquisitions[index];
     if (!checkpoint.openRequiredGapIds.includes(next.gapId)) return undefined;
-    const template = checkpoint.searchTemplatesByGap[next.gapId];
-    if (!template) return undefined;
-    const input: Record<string, unknown> = {
-      gapId: next.gapId,
-      query: next.query,
-      queryLanguage: next.queryLanguage,
-    };
-    if (template.tool === 'search_books') {
-      if (!Array.isArray(template.input.targetRefs)) return undefined;
-      input.targetRefs = [...template.input.targetRefs];
+    let tool: 'search_books' | 'search_web' | 'read_page';
+    const input: Record<string, unknown> = {};
+    if (next.kind === 'expand_page') {
+      if (!expandable.has(next.targetAlias)) return undefined;
+      pageReads += 1;
+      if (pageReads > budget.pageReadsRemaining) return undefined;
+      tool = 'read_page';
+      // 参数形状与模型自己调用 read_page 时逐字相同（toolDefinitions.ts 只声明 alias）：
+      // 多塞 gapId 会让 consumedActionKeys 的动作身份与模型轮不一致。动作出身另由 WP-10 的
+      // AcquisitionOrigin 结构化落库，不靠参数夹带。
+      input.alias = next.targetAlias;
     } else {
-      if (typeof template.input.freshness === 'string') input.freshness = template.input.freshness;
-      if (typeof template.input.topic === 'string') input.topic = template.input.topic;
+      const template = checkpoint.searchTemplatesByGap[next.gapId];
+      if (!template) return undefined;
+      tool = template.tool;
+      input.gapId = next.gapId;
+      input.query = next.query;
+      input.queryLanguage = next.queryLanguage;
+      if (template.tool === 'search_books') {
+        if (!Array.isArray(template.input.targetRefs)) return undefined;
+        input.targetRefs = [...template.input.targetRefs];
+      } else {
+        if (typeof template.input.freshness === 'string') input.freshness = template.input.freshness;
+        if (typeof template.input.topic === 'string') input.topic = template.input.topic;
+      }
     }
     calls.push({
-      // toolUseId 随 revision 而不是随轮次确定：同一批证据无论在哪一轮被映射成检索，重放都
+      // toolUseId 随 revision 而不是随轮次确定：同一批证据无论在哪一轮被映射成动作，重放都
       // 得到同一个 id（actionId 另按 (session, turn, tool, args, ordinal) 派生，不受影响）。
       toolUseId: `sufficiency-${checkpoint.evidenceRevisionId}-${index + 1}-${fnv1a(JSON.stringify(input))}`,
-      tool: template.tool,
+      tool,
       input,
     });
   }

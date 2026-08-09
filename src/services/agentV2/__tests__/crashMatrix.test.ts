@@ -39,6 +39,7 @@ import type { SufficiencyGateResult, SufficiencyGateService } from '../research/
 import { landTurn } from '../research/loopLand';
 import { SYSTEM_FORCED_SUBMIT_TOOL_USE_ID, type LoopCtx } from '../research/loopTypes';
 import { actionIdFor } from '../research/actionId';
+import { latestEvidenceRevision, taskContractHashOf } from '../research/evidenceRevision';
 import type { ToolExecutorDeps } from '../research/toolExecutor';
 import { createAgentWorkflowMachine } from '../workflowMachine';
 import { operationId } from '../operation';
@@ -478,7 +479,7 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
     dimensions: [{
       id: SEED_GAP_ID, status: 'supported', supportingAliases: ['src_1'], analysis: '完整。',
     }],
-    nextQueries: [],
+    nextAcquisitions: [],
   };
 
   it('恢复后该 Gate operation 只执行/读取一次，且不被 guard 抢先收口', async () => {
@@ -554,6 +555,96 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
     expect(events.some(e => e.type === 'research_forced_closure')).toBe(false);
     const persisted = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(persisted?.terminationReason ?? '').not.toContain('forced_closure:');
+  });
+
+  /**
+   * WP-9 契约升级的恢复兼容：升级前落库的 Gate operation 输出带的是旧字段 `nextQueries`。
+   * 恢复时 validate（assertSufficiencyGateOperationOutput → 新契约的形状校验）会拒绝它，
+   * 异常被 assessEvidence 的既有 fail-open 兜住：研究不阻断、不重问判官，本轮回到 Researcher
+   * 自主取证。这条边不需要写兼容读取代码，但必须被钉住——静默读进新路由才是危险的。
+   */
+  it('旧契约（nextQueries）的已完成 Gate operation：恢复时不炸、不重问判官，fail-open 回 Researcher', async () => {
+    const judge = vi.fn(async () => SUFFICIENT);
+    const { deps, repository } = await setupLoop({
+      sufficiencyGate: { judge },
+      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
+        coverage: 'partial', answerDraft: '答案 [[cite:src_1]]', limitations: ['旧契约 operation 恢复用例'],
+      } }]],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    await conversationStore.createConversation({ id: CONVERSATION_ID }).catch(() => undefined);
+    await registryStore.createResearchSessionV2({
+      researchSessionId: SESSION_ID,
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      contract: GATE_CONTRACT,
+      budgetLimits: { searchCalls: 10, pageReads: 5 },
+    });
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!session) throw new Error('会话创建失败');
+    const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+    await landTurn({
+      ctx, session, turnIndex: 0,
+      fullToolCalls: [
+        { toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: SEED_ASSESSMENT } },
+        { toolUseId: 'seed-1', tool: 'search_books', input: searchInput('q1') },
+      ],
+      workToolUseIds: new Set(['seed-begin', 'seed-1']),
+    });
+
+    // 升级前那一次判定的落库形态：checkpoint.input 没有 expandablePageAliases，result 带 nextQueries。
+    const taskContractHash = taskContractHashOf(session.contract);
+    const revision = latestEvidenceRevision({
+      researchSessionId: SESSION_ID,
+      taskContractHash,
+      candidates: await registryStore.citableCandidatesForSession(SESSION_ID),
+      turnByAlias: await registryStore.candidateAcquisitionTurns(SESSION_ID),
+    });
+    if (!revision) throw new Error('登记簿应已形成 revision');
+    const opId = `sufficiency_gate:${SESSION_ID}:${revision.id}:${taskContractHash}`;
+    const now = new Date().toISOString();
+    await repository.claimOperation({
+      schemaVersion: 1, operationId: opId, idempotencyKey: opId, taskId: TASK_ID,
+      runId: `run-${TASK_ID}`, phase: 'research', status: 'running', attempt: 0, updatedAt: now,
+    }, true);
+    await repository.completeOperation(opId, {
+      kind: 'judged',
+      checkpoint: {
+        evidenceRevisionId: revision.id,
+        input: {
+          question: GATE_CONTRACT.resolvedQuestion,
+          currentQuery: 'q1',
+          resourceLanguage: 'en',
+          checklist: [{ id: SEED_GAP_ID, label: '回答所需的核心证据', necessity: 'required' }],
+          candidates: revision.candidates,
+          evidenceRevisionId: revision.id,
+          taskContractHash,
+        },
+        openRequiredGapIds: [SEED_GAP_ID],
+        canonicalProgress: { answerDimensions: SEED_ASSESSMENT.answerDimensions },
+        currentQueriesByGap: { [SEED_GAP_ID]: 'q1' },
+        searchTemplatesByGap: {},
+      },
+      result: {
+        verdict: 'insufficient',
+        decisionReason: '仍缺核心证据。',
+        dimensions: [{ id: SEED_GAP_ID, status: 'missing', supportingAliases: [], analysis: '未覆盖。' }],
+        nextQueries: [{ gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'en', rationale: '补查。' }],
+      },
+    }, now);
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const outcome = await createResearcherLoopService(deps)
+      .resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
+    // 命中的是已完成 operation，判官不会被重问；旧形状被形状校验拒掉，走既有降级分支。
+    expect(judge).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      '[agentV2] Evidence Sufficiency Gate 降级：',
+      expect.objectContaining({ message: expect.stringContaining('nextAcquisitions 必须是数组') }),
+    );
+    warn.mockRestore();
   });
 });
 

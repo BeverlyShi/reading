@@ -51,13 +51,22 @@ export function policyAssessmentOf(
   checkpoint: SufficiencyCheckpoint,
   result: SufficiencyGateResult,
 ): PolicyAssessment {
-  const nextAcquisitions: PolicyAcquisitionIntent[] = result.nextQueries.map(next => ({
-    kind: 'search',
-    gapId: next.gapId,
-    query: next.query,
-    queryLanguage: next.queryLanguage,
-    ...(next.rationale ? { rationale: next.rationale } : {}),
-  }));
+  const nextAcquisitions: PolicyAcquisitionIntent[] = result.nextAcquisitions.map(next => (
+    next.kind === 'expand_page'
+      ? {
+          kind: 'expand_page',
+          gapId: next.gapId,
+          targetAlias: next.targetAlias,
+          ...(next.rationale ? { rationale: next.rationale } : {}),
+        }
+      : {
+          kind: 'search',
+          gapId: next.gapId,
+          query: next.query,
+          queryLanguage: next.queryLanguage,
+          ...(next.rationale ? { rationale: next.rationale } : {}),
+        }
+  ));
   return {
     evidenceRevisionId: checkpoint.evidenceRevisionId,
     verdict: result.verdict,
