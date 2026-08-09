@@ -46,6 +46,26 @@ export interface TraceBaseCorrelation {
   runId: string;
 }
 
+export interface SufficiencyGateTraceInfo {
+  operationId: string;
+  sourceTurn: number;
+  verdict: 'sufficient' | 'insufficient';
+  decisionReason: string;
+  dimensions: Array<{
+    id: string;
+    status: 'supported' | 'missing';
+    supportingAliases: string[];
+    analysis: string;
+  }>;
+  nextQueries: Array<{
+    gapId: string;
+    query: string;
+    queryLanguage: 'zh' | 'en';
+    rationale: string;
+  }>;
+  action: 'submit_answer_only' | 'auto_search' | 'continue_researcher';
+}
+
 let traceCorrelation: TraceCorrelation | null = null;
 let traceBaseCorrelation: TraceBaseCorrelation | null = null;
 let traceObserver: ((record: TraceRecord) => void) | null = null;
@@ -161,7 +181,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'retrieval_pipeline' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance' | 'researcher_delivery';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'retrieval_pipeline' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'sufficiency_gate_io' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance' | 'researcher_delivery';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -275,8 +295,8 @@ export interface TraceRecord {
   // kind=llm_output 的字段（BEV-368：模型调用输出侧，与 context/usage/timing 同源同调用）
   llmOutputContent?: string; // 正文全量
   llmOutputToolCalls?: Array<{ name: string; arguments: string }>; // toolCalls 全量
-  // kind=research_transcript / research_tool_gate / answer_gate_io / answer_review_io /
-  // answer_repair_io / answer_finalize 共用（BEV-368：researcher loop 逐轮 trace 补盲）
+  // kind=research_transcript / research_tool_gate / sufficiency_gate_io / answer_gate_io /
+  // answer_review_io / answer_repair_io / answer_finalize 共用（BEV-368：researcher loop 逐轮 trace 补盲）
   researchSessionId?: string;
   // kind=research_transcript 的字段（loopLand.ts 新写入的每条 transcript entry）
   transcriptTurnIndex?: number;
@@ -286,6 +306,9 @@ export interface TraceRecord {
   // kind=research_tool_gate 的字段（toolExecutor.ts/readPage.ts 的闸门裁决）
   toolGateTurnIndex?: number;
   toolGateInfo?: unknown;
+  // kind=sufficiency_gate_io 的字段（严格协议校验后的 Evidence Sufficiency Gate 判定）
+  sufficiencyGateSourceTurn?: number;
+  sufficiencyGateInfo?: SufficiencyGateTraceInfo;
   // kind=answer_gate_io 的字段（answerActorsV2.ts validateAnswer 的 Gate 裁决全量）
   answerGateOutcome?: unknown;
   // kind=answer_review_io 的字段（answerActorsV2.ts reviewAnswer 的语义审查结果全量）
@@ -516,6 +539,23 @@ export async function sinkResearchToolGate(
     researchSessionId,
     toolGateTurnIndex: turnIndex,
     toolGateInfo: info,
+  });
+}
+
+/** 严格校验后的 Evidence Sufficiency Gate 判定；模型原文仍由 llm_output 单独保留。 */
+export async function sinkSufficiencyGateIO(
+  researchSessionId: string,
+  info: SufficiencyGateTraceInfo,
+): Promise<void> {
+  if (!traceRecordingEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'sufficiency_gate_io',
+    researchSessionId,
+    sufficiencyGateSourceTurn: info.sourceTurn,
+    sufficiencyGateInfo: info,
   });
 }
 

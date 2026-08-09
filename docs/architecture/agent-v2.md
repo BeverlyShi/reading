@@ -1,6 +1,6 @@
 # Agent V2（探测 / 研究环）
 
-> 最后核实：2026-08-09（条件式 Evidence Sufficiency Gate 已接入 relevance 研究环） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
+> 最后核实：2026-08-09（条件式 Evidence Sufficiency Gate 已接入 relevance 研究环，专用 trace 已在测评平台展示） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
 
 ## 定位与接线状态
 
@@ -181,8 +181,12 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
   Gate aliases 合并以保持进度单调；判 `insufficient` 后代码只允许 canonical 仍开放的 required
   gap，把新 query 映射回同 gap 原搜索的 tool/targetRefs，并经既有 `landTurn` 执行。Gate operation id
   固定为 `sufficiency_gate:<sessionId>:<sourceTurn>`，恢复重放不重复调用；模型/API/协议/映射失败
-  全部 fail-open 回原 Researcher，不阻断任务。常识补全只能影响语义判定，代码仍要求每个
-  `supported` 维度绑定本次可见的真实 alias。
+  全部 fail-open 回原 Researcher，不阻断任务。严格通过 `parseSufficiencyGateResult` 后，fresh
+  operation 还会旁路记录 `sufficiency_gate_io`：包含 operation/source turn、verdict/reason、逐维
+  aliases、nextQueries 和真实后续动作（`submit_answer_only | auto_search | continue_researcher`）；
+  缓存恢复不重复发，原始模型文本仍独立保留在 `llm_output`。测评平台把该事件及标签
+  「证据充分性判定」归到 source turn 对应的研究轮并渲染结构化卡片。常识补全只能影响语义
+  判定，代码仍要求每个 `supported` 维度绑定本次可见的真实 alias。
 - **研究轮次口径**：持久化 `turnCount` 仍是下一个 transcript `turnIndex`，保证恢复语义不变；
   guard 的 `maxTurns` 只计 Researcher 决策轮，不计 Probe 建立清单的 Turn 0。
 - **canonical 强制收口交接**：guard 触发后，模型只能提交一次答案；required 全 supported 时只

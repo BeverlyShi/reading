@@ -29,6 +29,11 @@ vi.mock('../research/tools/coverageBooks', async (orig) => {
     resolveCoverageScope: async <T,>(contract: T): Promise<T> => contract,
   };
 });
+const traceSpies = vi.hoisted(() => ({ traceV2SufficiencyGate: vi.fn() }));
+vi.mock('../traceAdapter', async (orig) => {
+  const actual = await orig<typeof import('../traceAdapter')>();
+  return { ...actual, traceV2SufficiencyGate: traceSpies.traceV2SufficiencyGate };
+});
 
 import { registryStore, transcriptStore, conversationStore } from '../persistence';
 import { InMemoryAgentRepository, frozenTask } from '../testing';
@@ -79,6 +84,7 @@ function makeDb() {
 }
 
 beforeEach(async () => {
+  traceSpies.traceV2SufficiencyGate.mockClear();
   const db = makeDb();
   await migrate(db as unknown as Parameters<typeof migrate>[0]);
   holder.db = db;
@@ -925,6 +931,12 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     expect(capturedCalls[0].toolChoice).toEqual({ type: 'function', function: { name: 'submit_answer' } });
     expect(capturedCalls[0].messages[capturedCalls[0].messages.length - 1]?.content)
       .toContain('Evidence Sufficiency Gate 已判定现有证据充分');
+    expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledWith(SESSION_ID, expect.objectContaining({
+      operationId: `sufficiency_gate:${SESSION_ID}:0`,
+      sourceTurn: 0,
+      verdict: 'sufficient',
+      action: 'submit_answer_only',
+    }));
   });
 
   it('S05：证据不足时自动用同 gap/范围的新 query 检索，再由下一次 Gate 收口', async () => {
@@ -1001,6 +1013,55 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     expect(judge).toHaveBeenCalledTimes(2);
     expect(searchBooksCalls.map(call => call.query)).toEqual(['coffee alcohol pattern', nextQuery]);
     expect(searchBooksCalls[1].targetRefs).toEqual(['book:b1']);
+    expect(traceSpies.traceV2SufficiencyGate).toHaveBeenNthCalledWith(1, SESSION_ID, expect.objectContaining({
+      verdict: 'insufficient', action: 'auto_search',
+    }));
+    expect(traceSpies.traceV2SufficiencyGate).toHaveBeenNthCalledWith(2, SESSION_ID, expect.objectContaining({
+      verdict: 'sufficient', action: 'submit_answer_only',
+    }));
+  });
+
+  it('不足判定无法安全映射时记录 continue_researcher，并 fail-open 回原 Researcher', async () => {
+    const judge = vi.fn(async () => ({
+      verdict: 'insufficient' as const,
+      decisionReason: '仍缺少核心证据。',
+      dimensions: [{
+        id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。',
+      }],
+      nextQueries: [{
+        gapId: SEED_GAP_ID,
+        query: 'author critique of empiricism evidence',
+        queryLanguage: 'en' as const,
+        rationale: '补查直接论证。',
+      }],
+    }));
+    const { deps, capturedCalls, searchBooksCalls } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge },
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' },
+        }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe('answer_submitted');
+    expect(searchBooksCalls.map(call => call.query)).toEqual(['q1']);
+    expect((capturedCalls[0].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name))
+      .toContain('search_books');
+    expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledWith(SESSION_ID, expect.objectContaining({
+      verdict: 'insufficient', action: 'continue_researcher',
+    }));
   });
 
   it('Gate 调用失败时 fail-open，继续原 Researcher', async () => {
@@ -1056,6 +1117,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     expect(outcome.kind).toBe('answer_submitted');
     expect(callCount()).toBe(2);
     expect(judge).toHaveBeenCalledTimes(1);
+    expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledTimes(1);
   });
 
   it('目标资源语言无法唯一确定时跳过 Gate', async () => {

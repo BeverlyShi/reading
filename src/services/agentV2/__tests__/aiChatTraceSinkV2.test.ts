@@ -1,10 +1,11 @@
 /**
  * aiChatTraceSinkV2.test.ts — BEV-368：新增 sink 函数（llm_output/research_transcript/
  * research_tool_gate/answer_gate_io/answer_review_io/answer_repair_io/answer_finalize）
- * 各自遵守既有 sinkEnabled() 约定：非 Tauri 环境（本仓库 vitest 恒如此，见 env.ts
+ * 既有函数遵守 sinkEnabled() 约定：非 Tauri 环境（本仓库 vitest 恒如此，见 env.ts
  * isTauri()）下调用直接短路，appendLine 从不被触达——用 setTraceObserver 直接观测
  * appendLine 是否被调用（它在 sinkEnabled() 判定之后才执行），比 mock 文件系统更贴近
- * 「这个函数是否真的走到落盘那一步」这件事本身。
+ * 「这个函数是否真的走到落盘那一步」这件事本身。sufficiency_gate_io 另按评测采集需求
+ * 允许 observer 消费，单独验证专用字段与 correlation。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -17,14 +18,19 @@ import {
   sinkResearchPromptBudget,
   sinkResearchToolGate,
   sinkResearchTranscript,
+  sinkSufficiencyGateIO,
   sinkSummaryMaintenance,
   sinkUsage,
+  setTraceBaseCorrelation,
+  setTraceCorrelation,
   setTraceObserver,
 } from '../../aiChatTraceSink';
 
 describe('新增 sink 函数：非 Tauri 环境下零落盘', () => {
   afterEach(() => {
     setTraceObserver(null);
+    setTraceBaseCorrelation(null);
+    setTraceCorrelation(null);
   });
 
   it('sinkLlmOutput 不触发 traceObserver', async () => {
@@ -73,6 +79,49 @@ describe('新增 sink 函数：非 Tauri 环境下零落盘', () => {
       totalTokens: 100, systemTokens: 40, contractTokens: 10, transcriptTokens: 50, messageCount: 3,
     });
     expect(observer).not.toHaveBeenCalled();
+  });
+});
+
+describe('sinkSufficiencyGateIO：结构化判定与关联键', () => {
+  afterEach(() => {
+    setTraceObserver(null);
+    setTraceBaseCorrelation(null);
+    setTraceCorrelation(null);
+  });
+
+  it('透传专用字段，并复用基础/评测 correlation', async () => {
+    const observer = vi.fn();
+    setTraceBaseCorrelation({ conversationId: 'conv-1', taskId: 'task-1', runId: 'internal-run' });
+    setTraceCorrelation({ runId: 'eval-run', questionId: 'Q1', agentVersion: 'v2' });
+    setTraceObserver(observer);
+    const info = {
+      operationId: 'sufficiency_gate:research:task-1:2',
+      sourceTurn: 2,
+      verdict: 'insufficient' as const,
+      decisionReason: '缺少机制证据。',
+      dimensions: [{
+        id: 'mechanism', status: 'missing' as const, supportingAliases: [], analysis: '尚未覆盖。',
+      }],
+      nextQueries: [{
+        gapId: 'mechanism', query: 'physiological mechanism', queryLanguage: 'en' as const, rationale: '补查机制。',
+      }],
+      action: 'auto_search' as const,
+    };
+
+    await sinkSufficiencyGateIO('research:task-1', info);
+
+    expect(observer).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'sufficiency_gate_io',
+      phase: 'research',
+      researchSessionId: 'research:task-1',
+      sufficiencyGateSourceTurn: 2,
+      sufficiencyGateInfo: info,
+      conversationId: 'conv-1',
+      taskId: 'task-1',
+      runId: 'eval-run',
+      questionId: 'Q1',
+      agentVersion: 'v2',
+    }));
   });
 });
 

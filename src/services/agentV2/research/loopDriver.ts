@@ -37,7 +37,7 @@ import { isAbortError, type LlmMessage } from '../../llm/types';
 import { emitRuntimeEvent } from '../runtimeEvents';
 import { runIdempotentOperation } from '../operation';
 import {
-  researchPromptBudgetTraceEnabled, traceV2ResearchPromptBudget,
+  researchPromptBudgetTraceEnabled, traceV2ResearchPromptBudget, traceV2SufficiencyGate,
   type ResearchPromptBudgetTraceInfo,
 } from '../traceAdapter';
 import { estimateMessagesTokens, sliceByCodePoints } from '../tokens';
@@ -525,11 +525,12 @@ async function mainLoop(
       const sourceTurn = latestCompletedSearchTurn(transcript);
       if (sourceTurn !== undefined) {
         try {
+          const gateOperationId = `sufficiency_gate:${researchSessionId}:${sourceTurn}`;
           const gateOutput = await runIdempotentOperation({
             repository: deps.repository,
             task,
             phase: 'research',
-            operationId: `sufficiency_gate:${researchSessionId}:${sourceTurn}`,
+            operationId: gateOperationId,
             attempt: 0,
             recover: true,
             now: deps.now,
@@ -548,6 +549,17 @@ async function mainLoop(
                 checkpoint.input,
                 checkpoint.currentQueriesByGap,
               );
+              const action = result.verdict === 'sufficient'
+                ? 'submit_answer_only'
+                : searchCallsFromNextQueries(checkpoint, result)
+                  ? 'auto_search'
+                  : 'continue_researcher';
+              traceV2SufficiencyGate(researchSessionId, {
+                operationId: gateOperationId,
+                sourceTurn,
+                ...result,
+                action,
+              });
               return { kind: 'judged', checkpoint, result };
             },
             validate: assertSufficiencyGateOperationOutput,

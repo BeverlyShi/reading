@@ -65,6 +65,7 @@ function enabled(): boolean {
 
 function phaseForLabel(label: string): TracePhase {
   if (label === 'Probe' || label.includes('探测') || label.includes('打回')) return 'probe';
+  if (label === '证据充分性判定') return 'research';
   if (label === 'Research' || label.includes('研究') || label.includes('登记')) return 'research';
   if (label === 'Review' || label.includes('校验')) return 'review';
   if (label === 'Answer' || label.includes('作答') || label.includes('总耗时')) return 'answer';

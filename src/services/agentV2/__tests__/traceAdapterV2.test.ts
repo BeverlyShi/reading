@@ -17,6 +17,7 @@ const sinkSpies = vi.hoisted(() => ({
   sinkAnswerRepairIO: vi.fn(async () => {}),
   sinkAnswerFinalize: vi.fn(async () => {}),
   sinkResearchPromptBudget: vi.fn(async () => {}),
+  sinkSufficiencyGateIO: vi.fn(async () => {}),
   sinkSummaryMaintenance: vi.fn(async () => {}),
 }));
 
@@ -32,6 +33,7 @@ import {
   traceV2AnswerRepair,
   traceV2AnswerReview,
   traceV2ResearchPromptBudget,
+  traceV2SufficiencyGate,
   traceV2SummaryMaintenance,
   traceV2ToolGate,
   traceV2Transcript,
@@ -138,6 +140,31 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('system=400'));
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('transcript=700'));
       expect(sinkSpies.sinkResearchPromptBudget).toHaveBeenCalledWith('sess-1', 3, info);
+    });
+  });
+
+  describe('traceV2SufficiencyGate', () => {
+    it('console 摘要包含 verdict/action，sink 原样接收结构化结果', () => {
+      const info = {
+        operationId: 'sufficiency_gate:research:task-1:2',
+        sourceTurn: 2,
+        verdict: 'insufficient' as const,
+        decisionReason: '缺少机制证据。',
+        dimensions: [
+          { id: 'pattern', status: 'supported' as const, supportingAliases: ['src_1'], analysis: '已覆盖。' },
+          { id: 'mechanism', status: 'missing' as const, supportingAliases: [], analysis: '未覆盖。' },
+        ],
+        nextQueries: [{
+          gapId: 'mechanism', query: 'physiological mechanism', queryLanguage: 'en' as const, rationale: '补查。',
+        }],
+        action: 'auto_search' as const,
+      };
+
+      traceV2SufficiencyGate('research:task-1', info);
+
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('insufficient → auto_search'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('supported=1 / missing=1'));
+      expect(sinkSpies.sinkSufficiencyGateIO).toHaveBeenCalledWith('research:task-1', info);
     });
   });
 

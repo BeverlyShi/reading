@@ -17,8 +17,10 @@ import {
   setTraceBaseCorrelation,
   sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO, sinkAnswerReviewIO,
   sinkProbeIO, sinkResearcherDelivery, sinkResearchPromptBudget, sinkResearchToolGate, sinkResearchTranscript,
+  sinkSufficiencyGateIO,
   sinkSummaryMaintenance, sinkTurnStart,
   traceRecordingEnabled,
+  type SufficiencyGateTraceInfo,
   withSummaryTraceCorrelation,
 } from '../aiChatTraceSink';
 
@@ -277,6 +279,22 @@ export function traceV2ResearchPromptBudget(
     );
   }
   void sinkResearchPromptBudget(researchSessionId, turnIndex, info);
+}
+
+/** 严格协议校验后的 Evidence Sufficiency Gate 判定；不解析或推导模型原文。 */
+export function traceV2SufficiencyGate(
+  researchSessionId: string,
+  info: SufficiencyGateTraceInfo,
+): void {
+  if (consoleEnabled()) {
+    console.log(
+      `[证据充分性判定] sourceTurn=${info.sourceTurn} · ${info.verdict} → ${info.action}`
+      + ` · supported=${info.dimensions.filter(item => item.status === 'supported').length}`
+      + ` / missing=${info.dimensions.filter(item => item.status === 'missing').length}`
+      + ` · nextQueries=${info.nextQueries.length}`,
+    );
+  }
+  void sinkSufficiencyGateIO(researchSessionId, info);
 }
 
 /** answerActorsV2.ts validateAnswer 的 Answer Gate 裁决打点（BEV-368）。 */

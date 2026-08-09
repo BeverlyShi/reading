@@ -111,6 +111,11 @@
   .transcript-entry { margin: 6px 0; padding: 6px 8px; background: #fff; border: 1px solid var(--border); border-radius: 6px; }
   .transcript-entry .te-head { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
   .tool-call { margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--panel2); }
+  .gate-card { margin: 6px 0; padding: 8px 10px; background: #fff; border: 1px solid var(--border); border-radius: 6px; }
+  .gate-card-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-weight: 600; }
+  .gate-card-section { margin-top: 8px; }
+  .gate-dimension, .gate-query { margin-top: 4px; padding: 5px 7px; background: var(--panel); border-radius: 4px; }
+  .gate-aliases { font-family: ui-monospace, monospace; color: var(--accent); }
   .ltext { white-space: pre-wrap; }
   .ltext-details summary { cursor: pointer; }
   .ltext-details summary .ltext-toggle { color: var(--accent); margin-left: 4px; }
@@ -976,6 +981,10 @@ function traceSummary(ev) {
     case 'usage': return `tokens ${ev.totalTokens ?? 0}（p ${ev.promptTokens ?? 0} / c ${ev.completionTokens ?? 0}）`;
     case 'llm_output': return `${ev.finishReason || ''} ${String(ev.llmOutputContent || '').slice(0, 100)}`;
     case 'research_tool_gate': return `turn ${ev.toolGateTurnIndex ?? '?'} ${JSON.stringify(ev.toolGateInfo || {}).slice(0, 100)}`;
+    case 'sufficiency_gate_io': {
+      const gate = ev.sufficiencyGateInfo || {};
+      return `${gate.verdict || ''} → ${gate.action || ''} · source turn ${ev.sufficiencyGateSourceTurn ?? '?'}`;
+    }
     default: {
       const { runId, questionId, agentVersion, ts, turn, phase, kind, ...rest } = ev;
       return JSON.stringify(rest).slice(0, 120);
@@ -995,6 +1004,7 @@ const SECTION_LABEL = { probe: '探测', research: '研究', answer: '作答', r
 const LABEL_SECTION = {
   '探测轮': 'probe',
   '研究循环': 'research',
+  '证据充分性判定': 'research',
   '直接作答': 'answer',
   '净室终稿撰写': 'answer',
   '终端作答审查': 'review',
@@ -1006,7 +1016,7 @@ const RUNTIME_RESEARCH_TYPES = new Set([
   'research_forced_closure', 'research_turn_violation', 'research_answer_pending', 'research_progress', 'research_round',
 ]);
 const RUNTIME_PROBE_TYPES = new Set(['task_started', 'decision_required', 'decision_resolved', 'probe_ref_rejected', 'first_turn_violation']);
-const RESEARCH_KINDS = new Set(['research_transcript', 'research_tool_gate', 'retrieval', 'web_search', 'web_read', 'action', 'plan', 'research_round', 'escalation']);
+const RESEARCH_KINDS = new Set(['research_transcript', 'research_tool_gate', 'sufficiency_gate_io', 'retrieval', 'web_search', 'web_read', 'action', 'plan', 'research_round', 'escalation']);
 /** kind=timing/usage/llm_output/decision（V1 遗留）的顶层 phase 字段兜底映射——V2 三个
  * answer 系子调用（净室终稿撰写/终端作答审查/作答定向修复）靠 label 已经区分开
  * （LABEL_SECTION 优先命中），这里只兜没被 LABEL_SECTION 认出的 label（V1 legacy 走这条）。 */
@@ -1081,6 +1091,7 @@ function attachResearchRounds(events) {
     if (ev._section !== 'research') return;
     if (ev.kind === 'research_transcript') currentRound = ev.transcriptTurnIndex;
     else if (ev.kind === 'research_tool_gate') currentRound = ev.toolGateTurnIndex;
+    else if (ev.kind === 'sufficiency_gate_io' && Number.isInteger(ev.sufficiencyGateSourceTurn)) currentRound = ev.sufficiencyGateSourceTurn;
     else if (ev.kind === 'agent_runtime' && ev.runtimeEvent?.type === 'research_turn_started') currentRound = ev.runtimeEvent.turnIndex;
     ev._round = currentRound;
   });
@@ -1125,6 +1136,31 @@ function transcriptEntryHtml(entry) {
   return `<div class="transcript-entry"><div class="te-head">${esc(entry.kind || '')}</div>${longTextHtml(JSON.stringify(entry))}</div>`;
 }
 
+function sufficiencyGateHtml(info) {
+  const gate = info || {};
+  const dimensions = Array.isArray(gate.dimensions) ? gate.dimensions : [];
+  const queries = Array.isArray(gate.nextQueries) ? gate.nextQueries : [];
+  const dimensionHtml = dimensions.map(dimension => {
+    const supported = dimension?.status === 'supported';
+    const aliases = Array.isArray(dimension?.supportingAliases) ? dimension.supportingAliases : [];
+    return `<div class="gate-dimension">
+      <div><span class="${supported ? 'ok' : 'warn'}">${supported ? 'supported' : 'missing'}</span> · <span class="mono">${esc(dimension?.id || '')}</span>${aliases.length ? ` · <span class="gate-aliases">${aliases.map(esc).join('、')}</span>` : ''}</div>
+      <div class="mut">${esc(dimension?.analysis || '')}</div>
+    </div>`;
+  }).join('');
+  const queryHtml = queries.map(query => `<div class="gate-query">
+    <div><span class="mono">${esc(query?.gapId || '')}</span> · ${esc(query?.queryLanguage || '')} · ${esc(query?.query || '')}</div>
+    <div class="mut">${esc(query?.rationale || '')}</div>
+  </div>`).join('');
+  return `<div class="gate-card">
+    <div class="gate-card-head"><span>${esc(gate.verdict || 'unknown')}</span><span>→</span><span class="mono">${esc(gate.action || 'unknown')}</span></div>
+    <div class="mut">${esc(gate.decisionReason || '')}</div>
+    <div class="mono mut" style="font-size:11px">${esc(gate.operationId || '')}</div>
+    <div class="gate-card-section"><div class="io-label">证据维度（${esc(dimensions.length)}）</div>${dimensionHtml || '<div class="mut">无</div>'}</div>
+    <div class="gate-card-section"><div class="io-label">补搜 query（${esc(queries.length)}）</div>${queryHtml || '<div class="mut">无</div>'}</div>
+  </div>`;
+}
+
 /** 每种 kind 的「输出」渲染——结构化字段全文展示，不再把长文本唯一入口丢给原始 JSON。 */
 function eventDetailHtml(ev) {
   switch (ev.kind) {
@@ -1146,6 +1182,8 @@ function eventDetailHtml(ev) {
       return transcriptEntryHtml(ev.transcriptEntry);
     case 'research_tool_gate':
       return `<div class="io-block mut">工具闸：${esc(ev.toolGateInfo?.tool || '')} · ${esc(ev.toolGateInfo?.verdict || '')} · 剩余预算 ${esc(JSON.stringify(ev.toolGateInfo?.remainingBudget || {}))}</div>`;
+    case 'sufficiency_gate_io':
+      return sufficiencyGateHtml(ev.sufficiencyGateInfo);
     case 'retrieval':
       return `<div class="io-block mut">query「${esc(ev.query || '')}」· 命中 ${(ev.hits || []).length} 段</div>`;
     case 'web_search':
