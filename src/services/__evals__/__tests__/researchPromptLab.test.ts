@@ -1,17 +1,31 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatResult, LlmMessage } from '../../llm/types';
 import type { SearchToolResult, TaskContract } from '../../agentV2/protocol';
 import { RESEARCHER_SYSTEM_PROMPT } from '../../agentV2/research/researcherPrompt';
 import { forcedClosureTools, researchPhaseTools } from '../../agentV2/research/toolDefinitions';
+import type { ResearchSessionV2, TranscriptEntry } from '../../agentV2/protocol';
 import {
   compileTranscript,
   productionToolsFor,
   researchPromptLabConfig,
+  researchPromptLabImport,
   runResearchPromptLabTest,
   validateCandidateTools,
   type ResearchLabInput,
   type ResearchLabTurn,
 } from '../researchPromptLab';
+
+const persistence = vi.hoisted(() => ({
+  loadResearchSessionV2: vi.fn(),
+  loadTranscript: vi.fn(),
+}));
+// 两个 store 直连 tauri-sql，单测里整个换掉：导入要验的是「拿到行之后怎么拼底稿」。
+vi.mock('../../agentV2/persistence/registrySessionStore', () => ({
+  loadResearchSessionV2: persistence.loadResearchSessionV2,
+}));
+vi.mock('../../agentV2/persistence/transcriptStore', () => ({
+  loadTranscript: persistence.loadTranscript,
+}));
 
 vi.mock('../../agentV2/research/resourceResolver', async importOriginal => {
   const actual = await importOriginal<typeof import('../../agentV2/research/resourceResolver')>();
@@ -243,5 +257,61 @@ describe('researchPromptLab', () => {
       includeBaseline: false,
     }, complete)).rejects.toThrow('turnKind');
     expect(complete).not.toHaveBeenCalled();
+  });
+});
+
+describe('researchPromptLabImport', () => {
+  function session(): ResearchSessionV2 {
+    return {
+      researchSessionId: 'research:old',
+      taskId: 'task-old',
+      conversationId: 'project:p1',
+      status: 'answer_pending',
+      contract: contract(),
+    } as ResearchSessionV2;
+  }
+
+  function transcript(): TranscriptEntry[] {
+    return [
+      { kind: 'assistant', turnIndex: 0, ordinal: 0, text: '先查一下', toolCalls: [{ toolUseId: 'tu-1', tool: 'search_books', input: { query: 'Busy Brain' } }] },
+      { kind: 'tool_result', turnIndex: 0, ordinal: 1, toolUseId: 'tu-1', content: '[src_1] 正文一' },
+      { kind: 'assistant', turnIndex: 1, ordinal: 0, toolCalls: [{ toolUseId: 'tu-2', tool: 'search_books', input: { query: '成因' } }] },
+      { kind: 'tool_result', turnIndex: 1, ordinal: 1, toolUseId: 'tu-2', content: '[src_2] 正文二' },
+    ];
+  }
+
+  beforeEach(() => {
+    persistence.loadResearchSessionV2.mockReset();
+    persistence.loadTranscript.mockReset();
+  });
+
+  it('按 id 直取会话，导入的 tool_result 一律原样保留', async () => {
+    persistence.loadResearchSessionV2.mockResolvedValue(session());
+    persistence.loadTranscript.mockResolvedValue(transcript());
+
+    const result = await researchPromptLabImport('cmd-1', 'research:old');
+
+    // 直取而不是在「最近 N 条」里找：翻得再深的老会话也导得进来
+    expect(persistence.loadResearchSessionV2).toHaveBeenCalledWith('research:old');
+    expect(result.contract.resolvedQuestion).toBe('Busy Brain 是什么？');
+    expect(result.turns).toHaveLength(2);
+    expect(result.turns[0].text).toBe('先查一下');
+    expect(result.turns[0].results).toEqual([{ mode: 'raw', toolUseId: 'tu-1', content: '[src_1] 正文一' }]);
+  });
+
+  it('upToTurn 定格在指定轮之前，之后的轮次一概不带', async () => {
+    persistence.loadResearchSessionV2.mockResolvedValue(session());
+    persistence.loadTranscript.mockResolvedValue(transcript());
+
+    const result = await researchPromptLabImport('cmd-2', 'research:old', 1);
+
+    expect(result.turns).toHaveLength(1);
+    expect(result.turns[0].toolCalls[0].toolUseId).toBe('tu-1');
+  });
+
+  it('会话不存在时明确报错，不返回空底稿', async () => {
+    persistence.loadResearchSessionV2.mockResolvedValue(null);
+    await expect(researchPromptLabImport('cmd-3', 'research:missing')).rejects.toThrow('找不到研究会话');
+    expect(persistence.loadTranscript).not.toHaveBeenCalled();
   });
 });

@@ -100,28 +100,3 @@ export async function loadTranscript(researchSessionId: string): Promise<Transcr
     }
   });
 }
-
-/**
- * 一批会话各自的轮数（= assistant 条数，ordinal=0 的行）。给 Prompt 实验台的会话选择器用：
- * 它只要一个数字，走 loadTranscript 等于把几十份 transcript 的全文都拉进内存再丢掉。
- * 一条 GROUP BY 查完，读不到就返回空 Map，由调用方按 0 显示——列表页缺个数字不该整体失败。
- */
-export async function countTranscriptTurns(researchSessionIds: string[]): Promise<Map<string, number>> {
-  const counts = new Map<string, number>();
-  if (researchSessionIds.length === 0) return counts;
-  const db = await agentDb();
-  if (!db) return counts;
-  const placeholders = researchSessionIds.map(() => '?').join(',');
-  try {
-    const rows = await db.select<Array<{ research_session_id: string; turns: number }>>(
-      `SELECT research_session_id, COUNT(*) AS turns FROM agent_research_transcript
-        WHERE research_session_id IN (${placeholders}) AND ordinal = 0
-        GROUP BY research_session_id`,
-      researchSessionIds,
-    );
-    for (const row of rows) counts.set(row.research_session_id, row.turns);
-  } catch (e) {
-    console.warn('[agentV2] countTranscriptTurns 失败:', e);
-  }
-  return counts;
-}

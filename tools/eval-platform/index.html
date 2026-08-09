@@ -228,8 +228,10 @@ const state = {
     productionTools: [], toolDrafts: readResearchToolDrafts(), selectedToolName: '',
     seededFrom: localStorage.getItem('reading.researchLab.seedFingerprint') || '',
     targetBranch: '', branchTouched: false,
-    // 输入状态：从真实会话导入的底稿 + 可拨的旋钮
-    sessions: [], sessionsLoaded: false, selectedSessionId: '', upToTurn: '', importing: false,
+    // 输入状态：从真实会话导入的底稿 + 可拨的旋钮。会话列表走 /api/research-sessions
+    // （服务端直接读库，同「对话」页签口径），不占 app 指令通道。
+    sessions: [], sessionsLoaded: false, sessionsLoading: false, sessionsError: null,
+    sessionFilter: '', selectedSessionId: '', upToTurn: '', importing: false,
     contract: null, turns: [],
     turnKind: 'normal', closureReason: 'search_budget',
     budgetRemaining: { searchCalls: 4, pageReads: 6 },
@@ -2536,30 +2538,38 @@ async function loadResearchLabConfig() {
   }
 }
 
+/**
+ * 会话列表直接问服务端要（同「对话」页签的 sqlite 口径），不下发指令：它是数据不是代码，
+ * 跟 app 跑在哪条分支无关，app 没起也照样能翻。附带的好处是不跟「读取生产配置」抢通道。
+ */
+let researchSessionsInFlight = false;
+
 async function loadResearchSessions() {
   const r = state.researchLab;
-  if (!state.agent?.online) { r.error = 'Reading App 未运行'; renderResearchLabView(); return; }
-  r.importing = true; r.error = null;
+  if (researchSessionsInFlight) return;
+  researchSessionsInFlight = true;
+  r.sessionsLoading = true; r.sessionsError = null;
   renderResearchLabView();
   try {
-    const command = await postResearchCommand('research-prompt-sessions', {});
-    const result = await waitForResearchLabResult(command.id, 60000);
-    r.sessions = result.sessions || [];
+    const data = await api('/api/research-sessions');
+    r.sessions = data.sessions || [];
+    r.sessionsError = data.error || null;
     r.sessionsLoaded = true;
-    if (!r.selectedSessionId && r.sessions.length) r.selectedSessionId = r.sessions[0].researchSessionId;
-    if (!r.sessions.length) r.notice = '开发库里还没有 v2 研究会话——先在 app 里跑一次带研究环的提问。';
+    if (!r.sessions.some(s => s.researchSessionId === r.selectedSessionId)) {
+      r.selectedSessionId = visibleResearchSessions()[0]?.researchSessionId || '';
+    }
   } catch (error) {
-    r.error = error.message;
+    r.sessionsError = error.message;
   } finally {
-    r.importing = false;
+    researchSessionsInFlight = false;
+    r.sessionsLoading = false;
     renderResearchLabView();
   }
 }
 
 /**
- * 进入研究环时该自备的两样东西：会话列表 + 生产 Prompt/Tools。**必须串行**——指令通道
- * 一次只认一条指令（server.mjs 的 commandPending 会 409），并发下发第二条必被拒。
- * 会话列表排在前面：没有底稿时「读取生产配置」也拼不出实际输入。
+ * 进入研究环时该自备的两样东西：会话列表（服务端读库，随手就能拿）+ 生产 Prompt/Tools
+ * （必须问 app 要，走指令通道）。只有后者需要退避与串行。
  */
 let researchReadyInFlight = false;
 let researchReadyFailedAt = 0;
@@ -2567,17 +2577,16 @@ const RESEARCH_READY_RETRY_MS = 15000;
 
 async function ensureResearchLabReady() {
   const r = state.researchLab;
+  if (!r.sessionsLoaded) void loadResearchSessions();
   if (researchReadyInFlight || !state.agent?.online) return;
-  if (r.loading || r.running || r.importing) return;
-  if (r.sessionsLoaded && r.loaded) return;
+  if (r.loaded || r.loading || r.running || r.importing) return;
   // 失败退避：pollAgent 每 2s 就会走到这里，读取失败后若立刻重试等于把指令通道刷爆。
-  // 隔 15s 再自动试一次，期间用户随时可以点旁边两个按钮手动重来。
+  // 隔 15s 再自动试一次，期间用户随时可以点「读取生产配置」手动重来。
   if (researchReadyFailedAt && Date.now() - researchReadyFailedAt < RESEARCH_READY_RETRY_MS) return;
   researchReadyInFlight = true;
   try {
-    if (!r.sessionsLoaded) await loadResearchSessions();
-    if (!r.loaded) await loadResearchLabConfig();
-    researchReadyFailedAt = (r.sessionsLoaded && r.loaded) ? 0 : Date.now();
+    await loadResearchLabConfig();
+    researchReadyFailedAt = r.loaded ? 0 : Date.now();
   } finally {
     researchReadyInFlight = false;
   }
@@ -2694,6 +2703,61 @@ function researchArmHtml(arm) {
   </div>`;
 }
 
+/** 关键词过滤后的会话——对话名 / 原始用户消息 / 契约问题任一命中即留 */
+function visibleResearchSessions() {
+  const r = state.researchLab;
+  const kw = r.sessionFilter.trim().toLowerCase();
+  if (!kw) return r.sessions;
+  return r.sessions.filter(s => [s.conversationTitle, s.userMessage, s.question, s.status]
+    .some(field => String(field || '').toLowerCase().includes(kw)));
+}
+
+/**
+ * 会话选择器按所属对话分组：同一道题跑过几十遍时，光看问题文本分不出是哪一次，
+ * 「哪个对话 + 当时用户原话 + 什么时候问的」才是能认人的三样（与「对话」页签同源）。
+ */
+function researchSessionOptionsHtml() {
+  const r = state.researchLab;
+  const list = visibleResearchSessions();
+  if (!list.length) {
+    const label = r.sessionsError ? `（读取失败：${r.sessionsError}）`
+      : !r.sessionsLoaded ? '（读取中…）'
+      : r.sessions.length ? '（没有匹配的会话——换个关键词）'
+      : '（开发库里还没有 v2 研究会话——先在 app 里跑一次带研究环的提问）';
+    return `<option value="">${esc(label)}</option>`;
+  }
+  const groups = new Map();
+  for (const s of list) {
+    const key = s.conversationId;
+    if (!groups.has(key)) groups.set(key, { title: s.conversationTitle, scopeKind: s.scopeKind, items: [] });
+    groups.get(key).items.push(s);
+  }
+  return [...groups.values()].map(group => {
+    const options = group.items.map(s => {
+      const text = `${fmtTs(s.askedAt || s.updatedAt)} · ${s.userMessage || s.question || '（无用户消息）'} · ${s.turnCount} 轮 · ${s.status}`;
+      return `<option value="${esc(s.researchSessionId)}" ${r.selectedSessionId === s.researchSessionId ? 'selected' : ''}>${esc(text)}</option>`;
+    }).join('');
+    const label = `${group.title}${group.scopeKind ? `（${group.scopeKind}）` : ''}`;
+    return `<optgroup label="${esc(label)}">${options}</optgroup>`;
+  }).join('');
+}
+
+/** 选中会话的明细：下拉里被截断的那些字段在这里给全 */
+function researchSessionMetaHtml() {
+  const r = state.researchLab;
+  const s = r.sessions.find(x => x.researchSessionId === r.selectedSessionId);
+  if (!s) return '';
+  return `<div class="prompt-meta">
+    <span>对话：${esc(s.conversationTitle)}</span>
+    <span>用户原话：${esc(s.userMessage || '（跑批无落盘用户消息）')}</span>
+    <span>契约问题：${esc(s.question || '—')}</span>
+    <span>来源约束：${esc(s.sourceMode || '—')}</span>
+    <span>提问 ${esc(fmtTs(s.askedAt || s.updatedAt))}</span>
+    <span>共 ${s.turnCount} 轮 · ${esc(s.status)}</span>
+    ${s.runId ? `<span class="mono">run ${esc(String(s.runId).slice(0, 8))}</span>` : ''}
+  </div>`;
+}
+
 function researchTurnsHtml() {
   const r = state.researchLab;
   if (!r.turns.length) return '<div class="empty">尚未导入底稿——选一个真实研究会话导入，或直接以 0 轮起步让模型演 turn 0</div>';
@@ -2741,13 +2805,7 @@ function renderResearchLabView() {
   const branchOptions = [`<option value="">保持当前（不切分支）${currentBranch ? ' · 当前 ' + esc(currentBranch) : ''}</option>`]
     .concat(sortBranchesMainFirst(state.agent?.heartbeat?.branches || []).map(b =>
       `<option value="${esc(b.name)}" ${r.targetBranch === b.name ? 'selected' : ''}>${esc(b.name)}${b.name === currentBranch ? '（当前）' : ''} — ${esc((b.subject || '').slice(0, 36))}</option>`));
-  const emptySessionLabel = !online ? '（Reading App 未运行）'
-    : r.importing ? '（读取中…）'
-    : r.sessionsLoaded ? '（开发库里还没有 v2 研究会话）'
-    : '（读取中…）';
-  const sessionOptions = r.sessions.length
-    ? r.sessions.map(s => `<option value="${esc(s.researchSessionId)}" ${r.selectedSessionId === s.researchSessionId ? 'selected' : ''}>${esc(s.question.slice(0, 42))} · ${s.turnCount} 轮 · ${esc(s.status)}</option>`).join('')
-    : `<option value="">${emptySessionLabel}</option>`;
+  const visibleSessions = visibleResearchSessions();
   const contract = r.contract;
 
   $('#viewRoot').innerHTML = `<div class="prompt-lab-view">
@@ -2764,16 +2822,20 @@ function renderResearchLabView() {
       <div class="mut" style="margin-top:6px">研究环每一轮用的都是同一份 system prompt，所以这里只定格一轮：给定已有轮次，看模型下一步要干什么，并送进真实闸门判定。不执行检索、不写库。</div>
     </div>
     ${r.error ? bannerHtml('err', r.error) : ''}
+    ${r.sessionsError ? bannerHtml('err', `会话列表读取失败：${r.sessionsError}`) : ''}
     ${r.notice ? bannerHtml('info', r.notice) : ''}
 
     <div class="panel">
       <div class="prompt-lab-head"><b>输入状态</b><span class="mut">从真实会话导入底稿——跑到一半的 transcript 手搓不现实</span></div>
       <div class="cfg">
-        <label>研究会话 <select id="researchSessionSel" ${busy ? 'disabled' : ''}>${sessionOptions}</select></label>
+        <label>筛选 <input id="researchSessionFilter" type="search" style="width:150px" placeholder="对话名 / 用户原话" value="${esc(r.sessionFilter)}"/></label>
+        <label>研究会话 <select id="researchSessionSel" style="max-width:520px" ${busy ? 'disabled' : ''}>${researchSessionOptionsHtml()}</select></label>
+        <span class="mut" id="researchSessionCount">${r.sessionsLoading ? '读取中…' : `${visibleSessions.length}/${r.sessions.length} 条`}</span>
         <label>定格到第 <input id="researchUpTo" type="number" min="0" style="width:64px" value="${esc(String(r.upToTurn))}" placeholder="全部" ${busy ? 'disabled' : ''}/> 轮之前</label>
-        <button class="btn sm" id="researchSessionsBtn" ${busy || !online ? 'disabled' : ''}>${r.importing ? '读取中…' : '刷新会话列表'}</button>
+        <button class="btn sm" id="researchSessionsBtn" ${r.sessionsLoading ? 'disabled' : ''}>刷新会话列表</button>
         <button class="btn sm" id="researchImportBtn" ${busy || !online || !r.selectedSessionId ? 'disabled' : ''}>导入底稿</button>
       </div>
+      <div id="researchSessionMeta">${researchSessionMetaHtml()}</div>
       ${contract ? `<div class="prompt-meta">
         <span>问题：${esc(contract.resolvedQuestion || '（未给出）')}</span>
         <span>来源约束：${esc(contract.sourceConstraint?.mode || '—')}</span>
@@ -2840,10 +2902,24 @@ function renderResearchLabView() {
     researchReadyFailedAt = 0;
     void loadResearchLabConfig();
   });
-  // 手动点按钮一律清掉自动重试的退避计时，不让用户等那 15s
-  $('#researchSessionsBtn')?.addEventListener('click', () => { researchReadyFailedAt = 0; void loadResearchSessions(); });
+  $('#researchSessionsBtn')?.addEventListener('click', () => { void loadResearchSessions(); });
   $('#researchImportBtn')?.addEventListener('click', () => { void importResearchSession(); });
-  $('#researchSessionSel')?.addEventListener('change', event => { r.selectedSessionId = event.target.value; });
+  $('#researchSessionSel')?.addEventListener('change', event => {
+    r.selectedSessionId = event.target.value;
+    $('#researchSessionMeta').innerHTML = researchSessionMetaHtml();
+  });
+  // 筛选只重刷下拉与明细，不整块重渲染——整块重渲染会把输入框的焦点打掉，边打字边选人就没法用了
+  $('#researchSessionFilter')?.addEventListener('input', event => {
+    r.sessionFilter = event.target.value;
+    const list = visibleResearchSessions();
+    if (!list.some(s => s.researchSessionId === r.selectedSessionId)) {
+      r.selectedSessionId = list[0]?.researchSessionId || '';
+    }
+    $('#researchSessionSel').innerHTML = researchSessionOptionsHtml();
+    $('#researchSessionCount').textContent = `${list.length}/${r.sessions.length} 条`;
+    $('#researchSessionMeta').innerHTML = researchSessionMetaHtml();
+    $('#researchImportBtn').disabled = busy || !online || !r.selectedSessionId;
+  });
   $('#researchUpTo')?.addEventListener('input', event => { r.upToTurn = event.target.value; });
   $('#researchTurnKind')?.addEventListener('change', event => {
     r.turnKind = event.target.value;
