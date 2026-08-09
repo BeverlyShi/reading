@@ -286,6 +286,10 @@ describe('Trace v2 · 正常循环的相位序列', () => {
     // acquisitionIndex 按取证轮计数：第 1 轮是本会话第 0 次取证，第 2 轮问模型时已发生过 1 次。
     expect(phaseEvents(events).filter(e => e.phase === 'acquiring').map(e => e.acquisitionIndex))
       .toEqual([0, 1]);
+    // WP-10：这两轮都是 Researcher 自主取证（模型自由行动不是 AcquisitionAction），
+    // acquisitionOrigin 恒缺省——「合成 vs 自主」读这个字段，不猜 toolUseId 前缀。
+    expect(phaseEvents(events).filter(e => e.phase === 'acquiring').map(e => e.acquisitionOrigin))
+      .toEqual([undefined, undefined]);
   });
 
   it('上一轮取证零新证据时补一条 no_revision（revisionId 是登记簿派生的 rev_<hash>）', async () => {

@@ -47,3 +47,19 @@ export function actionIdFor(
 ): string {
   return fnv1a(`${sessionId}:${turnIndex}:${tool}:${argsFingerprint(args)}:${ordinal}`);
 }
+
+/**
+ * WP-10（方案 §3.6 / §3.1 优先级 6）：一次取证**动作本身**的稳定键，与上面的 actionId 是
+ * 两把尺子——actionId 认领的是「这一轮第几个位置的这次调用」（含 turnIndex/ordinal，服务预算
+ * claim 幂等），actionKey 认领的是「这个动作」（不含轮次与位置）：同一条 query 换一轮再发一次
+ * 仍是同一个动作，因此已经落过结果的动作不得被重放。
+ *
+ * 参数里的 assessment 是逐轮变化的自评（研究工具的必填自评字段），不参与动作身份——带上它会
+ * 让同一条 query 因为自评措辞变化而变成"新动作"，重放禁令形同虚设。
+ *
+ * 纯派生、无随机、无时间：同输入跨进程恒等值，这是崩溃恢复能认出「同一个未消费动作」的前提。
+ */
+export function acquisitionActionKey(tool: string, input: Record<string, unknown>): string {
+  const { assessment: _selfAssessment, ...action } = input;
+  return `${tool}:${argsFingerprint(action)}`;
+}

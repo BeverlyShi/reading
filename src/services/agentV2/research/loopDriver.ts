@@ -79,6 +79,9 @@ import {
 } from './sufficiencyGate';
 import {
   SYSTEM_FORCED_SUBMIT_TOOL_USE_ID,
+  acquisitionActionOf,
+  acquisitionToolCall,
+  type AcquisitionOrigin,
   type LoopCtx,
   type LoopGuard,
   type ResearcherLoopDeps,
@@ -101,6 +104,7 @@ import {
 import {
   acquisitionTurnCountOf,
   buildLoopSnapshot,
+  consumedActionKeysOf,
   forcedClosureDimensionOf,
   guardDecisionOf,
   noRevisionOutcomeOf,
@@ -499,7 +503,11 @@ function emitPhaseStarted(
   ctx: LoopCtx,
   facts: TurnFacts,
   phase: ResearchAgentTracePhase,
-  detail: { acquisitionIndex?: number; evidenceRevisionId?: string } = {},
+  detail: {
+    acquisitionIndex?: number;
+    evidenceRevisionId?: string;
+    acquisitionOrigin?: AcquisitionOrigin;
+  } = {},
 ): void {
   if (!facts.emitPhaseTrace) return;
   emitRuntimeEvent(ctx.deps.eventSink, ctx.task, {
@@ -634,12 +642,21 @@ function snapshotOf(
 // ── ASSESS_EVIDENCE ────────────────────────────────────────────────────────
 
 /**
- * 精读快速路径的预算事实（§3.6：Gate intent 仍要过 Runtime 的预算检查）。取本轮开头读到的
- * 预算快照——与 read_page 自己的门禁 3 同一口径（tools/readPage.ts），那里是执行时的最终裁决，
- * 这里只是不去合成一条注定被拒的动作。
+ * 合成动作要过的 Runtime 约束（§3.6：Gate intent 不是工具调用授权）：
+ * - pageReadsRemaining：精读快速路径的预算事实，取本轮开头读到的预算快照——与 read_page 自己的
+ *   门禁 3 同一口径（tools/readPage.ts），那里是执行时的最终裁决，这里只是不去合成一条注定被拒
+ *   的动作；
+ * - consumedActionKeys：已经落过结果的动作（WP-10，§3.1 优先级 6）。同一 revision 的 assessment
+ *   会被幂等复用，不带这份事实就会把同一条 query 一轮一轮地重发。
  */
-function pageReadsRemainingOf(facts: TurnFacts): { pageReadsRemaining: number } {
-  return { pageReadsRemaining: facts.budget.limits.pageReads - facts.budget.spentPageReads };
+function acquisitionConstraintsOf(facts: TurnFacts): {
+  pageReadsRemaining: number;
+  consumedActionKeys: readonly string[];
+} {
+  return {
+    pageReadsRemaining: facts.budget.limits.pageReads - facts.budget.spentPageReads,
+    consumedActionKeys: consumedActionKeysOf(facts.transcript),
+  };
 }
 
 type AssessOutcome =
@@ -701,7 +718,7 @@ async function assessEvidence(
         );
         const calls = result.verdict === 'sufficient'
           ? undefined
-          : acquisitionCallsFromGate(checkpoint, result, pageReadsRemainingOf(facts));
+          : acquisitionCallsFromGate(checkpoint, result, acquisitionConstraintsOf(facts));
         // 合成动作全是读页时记 auto_read_page（§3.6 精读快速路径），只要含检索就记 auto_search。
         const action = result.verdict === 'sufficient'
           ? 'submit_answer_only'
@@ -844,9 +861,13 @@ async function planAfterAssessment(
   }
   if (route.type === 'next_acquisition') {
     // Policy 只给取证意图，能否安全变成工具调用由 Runtime 判定（gap 是否仍开放、同 gap 有无
-    // 检索模板、精读目标是否可读且预算够）；映射不安全时 fail-open 回 Researcher，与阶段 0 的
-    // continue_researcher 一致——阶段 4 才由 Action Resolver 接手这条边。
-    const calls = acquisitionCallsFromGate(assessed.checkpoint, assessed.result, pageReadsRemainingOf(facts));
+    // 检索模板、精读目标是否可读且预算够、动作是否已消费）；映射不安全时 fail-open 回
+    // Researcher，与阶段 0 的 continue_researcher 一致——阶段 4 才由 Action Resolver 接手这条边。
+    //
+    // 「已消费不重放」这条在这里格外要紧：无新 revision 时下一轮会幂等命中同一份 assessment，
+    // 若不剔除已落结果的动作，Gate 的同一条建议会被一轮一轮重发；反过来，动作尚未落结果时
+    // （Gate 后、执行前崩溃）它必须原样保留下来，恢复后执行的就是同一个 actionKey。
+    const calls = acquisitionCallsFromGate(assessed.checkpoint, assessed.result, acquisitionConstraintsOf(facts));
     if (calls) return { kind: 'acquire', calls };
   }
   // resolve_action（不足但无可映射意图）与 stale（阶段 2 接通真 revision 后才可能出现）在
@@ -1023,10 +1044,12 @@ async function mainLoop(
 
     if (plan.kind === 'acquire') {
       // ACQUIRE_EVIDENCE 相位（代码合成的检索轮）：这条路径不经模型、没有 operation 包裹，
-      // 判重只能靠 emitPhaseTrace（恢复首轮不发）。
+      // 判重只能靠 emitPhaseTrace（恢复首轮不发）。origin 直接取动作自己携带的结构化出身
+      // （WP-10），不从 toolUseId 前缀猜——Trace、恢复与评测读的是同一份事实。
       emitPhaseStarted(ctx, facts, 'acquiring', {
         acquisitionIndex: acquisitionTurnCountOf(facts.transcript),
         ...revisionDetailOf(facts),
+        ...(plan.calls[0].acquisition ? { acquisitionOrigin: plan.calls[0].acquisition.origin } : {}),
       });
       emitRuntimeEvent(deps.eventSink, task, { type: 'research_turn_started', turnIndex }, deps.now);
       const land = await landTurn({
@@ -1142,18 +1165,27 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
   const coverageGroups = groupCoverageRefs(coverageTargets).slice(0, 3);
   // 新 Probe 只登记 begin_research，首条实际搜索交给 Researcher 的下一轮。旧 operation 若已
   // 落 initialSearchCalls 仍照常恢复执行，避免升级后丢失已持久化工作。
+  //
+  // WP-10（§3.6）：两类种子动作都是 Runtime 排出来的，不是模型自主行动，一律落
+  // origin='initial_bootstrap'。它们没有 canonical gap 归属（服务整个 scope），故不带 gapId。
   const initialSearchCalls: TranscriptToolCall[] =
     (session.contract.evidenceGoal ?? 'relevance') === 'coverage'
-      ? coverageGroups.map((refs, index) => ({
-          toolUseId: `tu-coverage-bootstrap-${index + 1}`,
-          tool: 'search_books',
-          input: { query: '', targetRefs: refs },
-        }))
-      : (input.decision.initialSearchCalls ?? []).map(c => ({
-          toolUseId: c.toolUseId,
-          tool: c.tool,
-          input: researchActionInput(c.input),
-        }));
+      ? coverageGroups.map((refs, index) => acquisitionToolCall(
+          acquisitionActionOf({
+            origin: 'initial_bootstrap',
+            tool: 'search_books',
+            input: { query: '', targetRefs: refs },
+          }),
+          `tu-coverage-bootstrap-${index + 1}`,
+        ))
+      : (input.decision.initialSearchCalls ?? []).map(c => acquisitionToolCall(
+          acquisitionActionOf({
+            origin: 'initial_bootstrap',
+            tool: c.tool,
+            input: researchActionInput(c.input),
+          }),
+          c.toolUseId,
+        ));
   const fullToolCalls = [beginCall, ...initialSearchCalls];
 
   const seedLand = await landTurn({

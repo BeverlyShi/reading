@@ -19,7 +19,7 @@
  */
 
 import type { ResearchSessionV2, TranscriptEntry } from '../protocol';
-import { argsFingerprint } from './actionId';
+import { acquisitionActionKey } from './actionId';
 import type { LoopGuardVerdict } from './loopTypes';
 import {
   isBlockedReasonCode,
@@ -268,9 +268,13 @@ export function noRevisionOutcomeOf(
 /**
  * 已经落地过（有 tool_result）的取证动作键，恢复/换向时禁止重放（§3.1 迁移优先级 6）。
  *
- * 键 = 工具名 + 参数指纹，与 actionId.ts 同一套哈希，但**不含 turnIndex/ordinal**：同一条
- * query 换一轮再发一次仍是同一个动作。参数里的 assessment 是逐轮变化的自评，不参与动作身份。
- * 阶段 2 把 revision 幂等接通后，这里换成 AcquisitionAction.actionKey 的正式派生。
+ * WP-10：键一律取 AcquisitionAction.actionKey 的正式派生（actionId.ts acquisitionActionKey）——
+ * 合成动作落库时钉在 acquisition.actionKey 上的就是同一个值，两边同源才对得上。模型自主调用
+ * 没有 acquisition 元信息，按同一函数从 (tool, input) 现算，口径不变。
+ *
+ * 「已消费」的事实来源只有一个：该调用在 transcript 里有对应的 tool_result 行（成功、空结果、
+ * 被拒都算——都意味着这个动作已经有过结论，重发只会得到同样的结论）。不另建状态表：状态表与
+ * transcript 一旦不同步，恢复会按错的那份走。
  */
 export function consumedActionKeysOf(transcript: TranscriptEntry[]): string[] {
   const settled = new Set<string>();
@@ -283,8 +287,7 @@ export function consumedActionKeysOf(transcript: TranscriptEntry[]): string[] {
     for (const call of (entry as AssistantEntry).toolCalls) {
       if (!ACQUISITION_TOOLS.has(call.tool)) continue;
       if (!settled.has(`${entry.turnIndex}:${call.toolUseId}`)) continue;
-      const { assessment: _selfAssessment, ...action } = call.input;
-      keys.add(`${call.tool}:${argsFingerprint(action)}`);
+      keys.add(call.acquisition?.actionKey ?? acquisitionActionKey(call.tool, call.input));
     }
   }
   return [...keys];

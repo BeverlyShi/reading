@@ -125,12 +125,44 @@ export interface ResearchSessionV2Init {
 
 // ── Transcript（逐轮持久化）───────────────────────────────────────────────
 
+/**
+ * 阶段 2 WP-10（方案 §3.6）：Runtime 合成的取证动作的结构化来源。
+ * - `initial_bootstrap`：Probe 种子轮 / coverage bootstrap 由 run() 直接排出的首批检索；
+ * - `gate_policy`：Evidence Decision Policy 的 nextAcquisitions 被 Runtime 映射成的动作；
+ * - `action_resolver`：可选 Action Resolver 补全的动作（阶段 4 才有产出方，本阶段无写入点）。
+ */
+export type AcquisitionOrigin = 'initial_bootstrap' | 'gate_policy' | 'action_resolver';
+
+/**
+ * 随工具调用一起落 transcript 的取证动作元信息（方案 §3.6 AcquisitionAction 去掉 tool/input
+ * 之后的部分——那两项就是 TranscriptToolCall 自身）。
+ *
+ * 只有 Runtime **合成**的动作带它；Researcher 自主发起的调用恒不带（模型自由行动不是
+ * AcquisitionAction，方案目标态才取消这条自主面）。因此「合成 vs 自主」的判定是读这个字段
+ * 有没有，而不是猜 toolUseId 前缀。
+ */
+export interface AcquisitionActionMeta {
+  origin: AcquisitionOrigin;
+  /**
+   * 本动作服务的 canonical required gap。种子/bootstrap 轮没有 gap 归属（它服务整个 scope），
+   * 故为可选——不用空串占位，那会让「有 gap」与「无 gap」在下游无法区分。
+   */
+  gapId?: string;
+  /** 稳定动作键（research/actionId.ts acquisitionActionKey），已消费者禁止重放（§3.1 优先级 6）。 */
+  actionKey: string;
+}
+
 export interface TranscriptToolCall {
   toolUseId: string;
   tool: string;
   input: Record<string, unknown>;
   /** LLM function arguments 无法解析时保留；下游以 invalid_arguments 可恢复拒绝。 */
   argumentError?: 'invalid_json';
+  /**
+   * WP-10：Runtime 合成动作的结构化出身。旧 transcript 行、以及模型自主发起的调用一律缺省——
+   * 读出 undefined 即「不是 Runtime 合成的取证动作」，恢复与 Trace 都按这条口径判定。
+   */
+  acquisition?: AcquisitionActionMeta;
 }
 
 /**

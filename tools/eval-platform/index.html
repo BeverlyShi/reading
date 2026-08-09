@@ -1207,10 +1207,11 @@ function eventDetailHtml(ev) {
       return `<div class="io-block mut">${esc(ev.label || '')} tokens ${ev.totalTokens ?? 0}（p ${ev.promptTokens ?? 0} / c ${ev.completionTokens ?? 0}）</div>`;
     case 'agent_runtime': {
       const e = ev.runtimeEvent || {};
-      // Trace v2 相位事件的三个字段（phase/acquisitionIndex/evidenceRevisionId）同样只做转义后
-      // 的结构化渲染，与其余字段一视同仁——trace 里任何值都不当 HTML 用。
+      // Trace v2 相位事件的四个字段（phase/acquisitionIndex/evidenceRevisionId/acquisitionOrigin）
+      // 同样只做转义后的结构化渲染，与其余字段一视同仁——trace 里任何值都不当 HTML 用。
+      // acquisitionOrigin 只在 Runtime 合成的取证轮出现，缺省即 Researcher 自主取证（WP-10）。
       const phase = e.type === 'research_agent_phase_started'
-        ? `${e.phase ? ' · ' + esc(e.phase) : ''}${Number.isInteger(e.acquisitionIndex) ? ' · 取证#' + e.acquisitionIndex : ''}${e.evidenceRevisionId ? ' · ' + esc(e.evidenceRevisionId) : ''}`
+        ? `${e.phase ? ' · ' + esc(e.phase) : ''}${Number.isInteger(e.acquisitionIndex) ? ' · 取证#' + e.acquisitionIndex : ''}${e.evidenceRevisionId ? ' · ' + esc(e.evidenceRevisionId) : ''}${e.acquisitionOrigin ? ' · origin=' + esc(e.acquisitionOrigin) : ''}`
         : '';
       return `<div class="io-block mut">${esc(e.type || '')}${phase}${e.tool ? ' · ' + esc(e.tool) : ''}${e.summary ? ' · ' + esc(e.summary) : ''}${e.terminalKind ? ' · ' + esc(e.terminalKind) : ''}</div>`;
     }

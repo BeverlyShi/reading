@@ -17,8 +17,9 @@
  * WP-9（Gate 输出升级成 search | expand_page 结构化 intent）已接上这道接缝：
  * `expand_page.targetAlias` 是否属于当前 registry、来源是不是 web、有没有读过，全部由 candidates
  * 的 alias/sourceType/producer/sourceRef 判定（见 sufficiencyCheckpoint.ts
- * expandablePageAliasesOf）；WP-10（AcquisitionOrigin 落库）要把
- * 「这批证据是谁取回来的」写进 transcript，producedBy 与 sourceTurnIds 已经按批算好。
+ * expandablePageAliasesOf）。WP-10 之后「这个动作是谁发起的」由 transcript 上的
+ * TranscriptToolCall.acquisition 承载（AcquisitionOrigin），与这里的 producedBy（这批证据是
+ * 哪个工具产出的）是两件事：前者是动作出身，后者是证据出身，不要互相替代。
  *
  * 幂等哲学（同 loopGuard.ts / loopPhases.ts 头注释）：id 只由「会话 + 任务契约 + 该 revision
  * 的可引用别名集合」确定性派生，跨进程重建同一份登记簿必得同一个 id——Gate operation 的幂等键

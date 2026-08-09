@@ -342,6 +342,22 @@ export function assertResearchSessionV2(value: unknown): asserts value is Resear
   optionalString(session.pendingDecisionRef, protocol, 'pendingDecisionRef');
 }
 
+const ACQUISITION_ORIGINS = ['initial_bootstrap', 'gate_policy', 'action_resolver'];
+
+/**
+ * WP-10：合成取证动作的结构化出身。旧 transcript 行没有这个字段，读出 undefined 直接放行——
+ * 「不是 Runtime 合成的动作」是合法且常见的状态（模型自主调用同样不带）。存在时才严格校验：
+ * 未收录的 origin 说明写入方绕过了枚举，静默接受会让恢复与对账拿到假事实。
+ */
+function acquisitionActionMeta(value: unknown, protocol: string): void {
+  const meta = record(value, protocol);
+  if (!ACQUISITION_ORIGINS.includes(String(meta.origin))) {
+    throw new ProtocolValidationError(protocol, 'invalid toolCall.acquisition.origin');
+  }
+  string(meta.actionKey, protocol, 'toolCall.acquisition.actionKey');
+  optionalString(meta.gapId, protocol, 'toolCall.acquisition.gapId');
+}
+
 function transcriptToolCall(value: unknown, protocol: string): void {
   const call = record(value, protocol);
   string(call.toolUseId, protocol, 'toolCall.toolUseId');
@@ -350,6 +366,7 @@ function transcriptToolCall(value: unknown, protocol: string): void {
   if (call.argumentError !== undefined && call.argumentError !== 'invalid_json') {
     throw new ProtocolValidationError(protocol, 'invalid toolCall.argumentError');
   }
+  if (call.acquisition !== undefined) acquisitionActionMeta(call.acquisition, protocol);
 }
 
 export function assertTranscriptEntry(value: unknown): asserts value is TranscriptEntry {

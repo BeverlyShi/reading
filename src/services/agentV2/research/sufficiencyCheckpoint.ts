@@ -10,6 +10,9 @@
  * 路径，expand_page 走精读快速路径（来源/已读状态/预算校验后合成 read_page）。两条路径都只在
  * 能**唯一且安全**地确定动作时才映射，拿不准一律返回 undefined 交回 Researcher 自主取证
  * （阶段 4 才有 Action Resolver 接手这条边）。
+ *
+ * WP-10（方案 §3.6 / §五-阶段2 第 7-8 项）：合成动作一律带结构化 origin=gate_policy 与确定性
+ * actionKey 落库（loopTypes.acquisitionToolCall），已消费的动作不再重放。
  */
 import {
   parseRef,
@@ -22,7 +25,11 @@ import {
 import { fnv1a } from './actionId';
 import type { EvidenceCandidate, EvidenceRevision } from './evidenceRevision';
 import { deriveResearchProgress } from './researchProgress';
-import type { ResearcherLoopRegistryDeps } from './loopTypes';
+import {
+  acquisitionActionOf,
+  acquisitionToolCall,
+  type ResearcherLoopRegistryDeps,
+} from './loopTypes';
 import type { SufficiencyGateInput, SufficiencyGateResult } from './sufficiencyGate';
 
 const MAX_CANDIDATES = 18;
@@ -191,13 +198,20 @@ export async function deriveSufficiencyCheckpoint(input: {
  *  2. search：该 gap 有过检索模板 → 复用其 tool/targetRefs/freshness/topic，只换 query；
  *  3. expand_page：targetAlias 必须在 Gate 输入声明的可精读集合里（来源=web、非读页产物、
  *     页面未读、非 book_only，见 expandablePageAliasesOf），且 pageReads 预算够本批的读页条数。
+ *
+ * WP-10 增补的第 4 条（§3.1 迁移优先级 6）：actionKey 已经出现在 consumedActionKeys 里的动作
+ * 直接**剔除**（不是整批放弃）——同一 revision 的 assessment 会被反复复用（无新 revision 时
+ * 幂等命中同一份 Gate 结论），不剔除就会把同一条 query 一轮一轮地重发。剔除后整批为空即返回
+ * undefined，回 Researcher 自主取证。剔除而非整批放弃，是为了不误伤同批里尚未消费的动作
+ * （§五-阶段2 第 8 项：恢复同一个未消费 action，不重新生成也不跳过）。
  */
 export function acquisitionCallsFromGate(
   checkpoint: SufficiencyCheckpoint,
   result: SufficiencyGateResult,
-  budget: { pageReadsRemaining: number },
+  runtime: { pageReadsRemaining: number; consumedActionKeys?: readonly string[] },
 ): TranscriptToolCall[] | undefined {
   const expandable = new Set(checkpoint.input.expandablePageAliases ?? []);
+  const consumed = new Set(runtime.consumedActionKeys ?? []);
   const calls: TranscriptToolCall[] = [];
   let pageReads = 0;
   for (let index = 0; index < result.nextAcquisitions.length; index += 1) {
@@ -208,11 +222,11 @@ export function acquisitionCallsFromGate(
     if (next.kind === 'expand_page') {
       if (!expandable.has(next.targetAlias)) return undefined;
       pageReads += 1;
-      if (pageReads > budget.pageReadsRemaining) return undefined;
+      if (pageReads > runtime.pageReadsRemaining) return undefined;
       tool = 'read_page';
       // 参数形状与模型自己调用 read_page 时逐字相同（toolDefinitions.ts 只声明 alias）：
-      // 多塞 gapId 会让 consumedActionKeys 的动作身份与模型轮不一致。动作出身另由 WP-10 的
-      // AcquisitionOrigin 结构化落库，不靠参数夹带。
+      // 多塞 gapId 会让 actionKey 的动作身份与模型轮不一致。动作出身由 acquisition 元信息
+      // 结构化落库（acquisitionToolCall），不靠参数夹带。
       input.alias = next.targetAlias;
     } else {
       const template = checkpoint.searchTemplatesByGap[next.gapId];
@@ -229,13 +243,14 @@ export function acquisitionCallsFromGate(
         if (typeof template.input.topic === 'string') input.topic = template.input.topic;
       }
     }
-    calls.push({
-      // toolUseId 随 revision 而不是随轮次确定：同一批证据无论在哪一轮被映射成动作，重放都
-      // 得到同一个 id（actionId 另按 (session, turn, tool, args, ordinal) 派生，不受影响）。
-      toolUseId: `sufficiency-${checkpoint.evidenceRevisionId}-${index + 1}-${fnv1a(JSON.stringify(input))}`,
-      tool,
-      input,
-    });
+    const action = acquisitionActionOf({ origin: 'gate_policy', gapId: next.gapId, tool, input });
+    if (consumed.has(action.actionKey)) continue;
+    // toolUseId 随 revision 而不是随轮次确定：同一批证据无论在哪一轮被映射成动作，重放都
+    // 得到同一个 id（actionId 另按 (session, turn, tool, args, ordinal) 派生，不受影响）。
+    calls.push(acquisitionToolCall(
+      action,
+      `sufficiency-${checkpoint.evidenceRevisionId}-${index + 1}-${fnv1a(JSON.stringify(input))}`,
+    ));
   }
   return calls.length > 0 ? calls : undefined;
 }

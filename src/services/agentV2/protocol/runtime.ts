@@ -6,7 +6,7 @@ import type {
   AgentTerminalKind,
 } from './shared';
 import type { ResearchRoundMetrics } from './researchProcess';
-import type { ResearchBudgetState } from './registry';
+import type { AcquisitionOrigin, ResearchBudgetState } from './registry';
 
 interface RuntimeEventBase {
   schemaVersion: AgentSchemaVersion;
@@ -100,11 +100,13 @@ export type AgentRuntimeEvent =
       phase: ResearchAgentTracePhase;
       /** 本会话第几次取证（0 起，按取证轮计数）；只有 acquiring / no_revision 携带 */
       acquisitionIndex?: number;
-      /**
-       * 阶段 2 替换点：现在是 research/loopPhases.ts revisionIdForSourceTurn 的派生值
-       * （`turn:<n>` 形态），真 EvidenceRevision 落地后换成 revision 自身的 id。
-       */
+      /** 阶段 2 起是 research/evidenceRevision.ts 派生的 EvidenceRevision.id。 */
       evidenceRevisionId?: string;
+      /**
+       * WP-10（§3.6）：本轮取证动作的结构化出身，只有 acquiring 且动作由 Runtime 合成时携带。
+       * 缺省即「Researcher 自主取证」——判定读这个字段，不猜 toolUseId 前缀。
+       */
+      acquisitionOrigin?: AcquisitionOrigin;
     })
   | (RuntimeEventBase & { type: 'research_tool_started'; tool: string; summary: string })
   | (RuntimeEventBase & {

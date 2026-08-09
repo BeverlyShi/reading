@@ -38,7 +38,7 @@ import type { LoopGuard, ResearcherLoopDeps } from '../research/loopDriver';
 import type { SufficiencyGateResult, SufficiencyGateService } from '../research/sufficiencyGate';
 import { landTurn } from '../research/loopLand';
 import { SYSTEM_FORCED_SUBMIT_TOOL_USE_ID, type LoopCtx } from '../research/loopTypes';
-import { actionIdFor } from '../research/actionId';
+import { acquisitionActionKey, actionIdFor } from '../research/actionId';
 import { latestEvidenceRevision, taskContractHashOf } from '../research/evidenceRevision';
 import type { ToolExecutorDeps } from '../research/toolExecutor';
 import { createAgentWorkflowMachine } from '../workflowMachine';
@@ -53,6 +53,7 @@ import {
   type ResourceDescriptor,
   type SearchCandidateRecord,
   type TaskContract,
+  type TranscriptEntry,
 } from '../protocol';
 import type { AgentEventSink, AgentWorkflowServices, AnswerServiceV2 } from '../services';
 import type { ResearcherLoopService } from '../research/loopDriver';
@@ -645,6 +646,111 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
       expect.objectContaining({ message: expect.stringContaining('nextAcquisitions 必须是数组') }),
     );
     warn.mockRestore();
+  });
+});
+
+describe('崩溃矩阵 10 · Gate 已判定、合成 action 尚未执行（方案 §3.12 故障矩阵第 10 行）', () => {
+  /** 与矩阵 9 同一份 Gate 前置条件（问题 + 唯一可判的目标资料语言） */
+  const GATE_CONTRACT: TaskContract = {
+    ...MIN_CONTRACT,
+    resolvedQuestion: 'How does cortisol affect body weight?',
+    resolvedScope: {
+      status: 'resolved',
+      confidence: 'high',
+      targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
+    },
+    resourceLanguages: { b1: 'en' },
+  };
+  /** 不足判定 + 一条可被搜索快速路径唯一映射的 search intent（同 gap 有检索模板） */
+  const INSUFFICIENT: SufficiencyGateResult = {
+    verdict: 'insufficient',
+    decisionReason: '仍缺机制链条。',
+    dimensions: [{ id: SEED_GAP_ID, status: 'missing', supportingAliases: [], analysis: '未覆盖。' }],
+    nextAcquisitions: [{
+      kind: 'search', gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'en', rationale: '补查机制。',
+    }],
+  };
+
+  it('恢复后不重问判官，且执行的是同一个未消费 action；该 action 有结果后不再重放', async () => {
+    const judge = vi.fn(async () => INSUFFICIENT);
+    const { deps } = await setupLoop({
+      sufficiencyGate: { judge },
+      // 合成动作 q2 零命中 → 不形成新 revision → 下一轮仍复用同一份 assessment，
+      // 「已消费动作不得重放」就在这一轮被检验。
+      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
+        coverage: 'partial', answerDraft: '答案 [[cite:src_1]]', limitations: ['补查未取得新证据'],
+      } }]],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    await conversationStore.createConversation({ id: CONVERSATION_ID }).catch(() => undefined);
+    await registryStore.createResearchSessionV2({
+      researchSessionId: SESSION_ID,
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      contract: GATE_CONTRACT,
+      budgetLimits: { searchCalls: 10, pageReads: 5 },
+    });
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!session) throw new Error('会话创建失败');
+    deps.registry.knownAliasOrdinals = registryStore.knownAliasOrdinals;
+    const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+
+    // Turn 0 完整落地：候选进登记簿（revision 形成），同时给 gap d1 留下检索模板
+    // （searchTemplatesByGap 从 assistant 记录里的 gapId+query+targetRefs 派生）。
+    const seedInput = { ...searchInput('q1'), targetRefs: ['book:b1'] };
+    await landTurn({
+      ctx, session, turnIndex: 0,
+      fullToolCalls: [
+        { toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: SEED_ASSESSMENT } },
+        { toolUseId: 'seed-1', tool: 'search_books', input: seedInput },
+      ],
+      workToolUseIds: new Set(['seed-begin', 'seed-1']),
+    });
+
+    // 崩溃点：Gate operation 已完成，合成动作的 assistant 行还没落库——把 turn 1 的
+    // upsertTranscriptEntry 打爆，进程死在「判官已出结论」与「动作已发出」之间。
+    const upsert = transcriptStore.upsertTranscriptEntry;
+    deps.transcript.upsertTranscriptEntry = async (sessionId, entry) => {
+      if (entry.turnIndex === 1) throw new Error('simulated crash before acquisition action landed');
+      return upsert(sessionId, entry);
+    };
+    const svc = createResearcherLoopService(deps);
+    await expect(svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal }))
+      .rejects.toThrow('simulated crash');
+    expect(judge).toHaveBeenCalledTimes(1);
+    const searchCallsBeforeRecovery = await registryStore.deriveBudgetState(SESSION_ID);
+    expect(searchCallsBeforeRecovery.spentSearchCalls).toBe(1); // 合成动作确实一次都没执行
+
+    deps.transcript.upsertTranscriptEntry = upsert;
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
+    // 同一 revision 命中已完成 operation：判官全程只被问过一次
+    expect(judge).toHaveBeenCalledTimes(1);
+
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const synthesized = transcript
+      .filter((entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> => entry.kind === 'assistant')
+      .flatMap(entry => entry.toolCalls)
+      .filter(call => call.acquisition?.origin === 'gate_policy');
+    // 恢复执行的是同一个 action：既没有被跳过，也没有被重新生成成第二条
+    expect(synthesized).toHaveLength(1);
+    expect(synthesized[0]).toMatchObject({
+      tool: 'search_books',
+      input: { gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'en', targetRefs: ['book:b1'] },
+      acquisition: {
+        origin: 'gate_policy',
+        gapId: SEED_GAP_ID,
+        actionKey: acquisitionActionKey('search_books', synthesized[0].input),
+      },
+    });
+    // 该 action 已落结果 → 后续轮次不再重放它（否则同一条 q2 会一轮一轮重发），
+    // 检索预算只多消耗了这一次。
+    const budget = await registryStore.deriveBudgetState(SESSION_ID);
+    expect(budget.spentSearchCalls).toBe(2);
+    const q2Attempts = transcript.filter(entry => entry.kind === 'tool_result'
+      && entry.toolUseId === synthesized[0].toolUseId);
+    expect(q2Attempts).toHaveLength(1);
   });
 });
 

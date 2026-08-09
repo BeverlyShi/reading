@@ -427,7 +427,8 @@ function describe(event: AgentRuntimeEvent): string | null {
     case 'research_agent_phase_started':
       return `[研究相位] ${event.phase}`
         + (event.acquisitionIndex !== undefined ? ` · 取证#${event.acquisitionIndex}` : '')
-        + (event.evidenceRevisionId ? ` · revision=${event.evidenceRevisionId}` : '');
+        + (event.evidenceRevisionId ? ` · revision=${event.evidenceRevisionId}` : '')
+        + (event.acquisitionOrigin ? ` · origin=${event.acquisitionOrigin}` : '');
     case 'research_tool_started':
       return `[工具] ${event.tool} 开始 · ${event.summary}`;
     case 'research_tool_finished':

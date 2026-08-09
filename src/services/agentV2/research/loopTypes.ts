@@ -16,7 +16,12 @@ import type {
   ResearchSessionV2Init,
   SearchCandidateRecord,
   SubmissionOrigin,
+  TranscriptToolCall,
 } from '../protocol';
+import type { AcquisitionOrigin } from '../protocol';
+import { acquisitionActionKey } from './actionId';
+
+export type { AcquisitionOrigin };
 import type {
   AgentEventSink,
   AgentRepository,
@@ -163,27 +168,66 @@ export interface LoopCtx {
 }
 
 /**
- * 阶段 1（方案 §3.6）：实际工具动作的结构化来源。现状靠 toolUseId 前缀猜测动作出身
- * （`sufficiency-*` 是 Gate 合成、`tu-coverage-bootstrap-*` 是种子轮），这条契约把它显式化。
- * Transcript、Trace、恢复与评测共用同一份 origin。
- *
- * 阶段 1 只定义不接线：现有 loopDriver/loopLand 仍按 toolUseId 走，WP-6 之后的阶段再切。
+ * 阶段 1（方案 §3.6）：实际工具动作的结构化来源。定义已随 WP-10 下沉到 protocol/registry.ts
+ * ——它要随 TranscriptToolCall.acquisition 一起落库并被协议校验，只能住在协议层；本文件顶部
+ * 已转出（`export type { AcquisitionOrigin }`），保持研究环侧「动作契约从 loopTypes 取」的
+ * 既有 import 形状。
  */
-export type AcquisitionOrigin = 'initial_bootstrap' | 'gate_policy' | 'action_resolver';
 
 /**
- * 一次待执行的取证动作。Policy 只产出取证**意图**（research/researchAgentPolicy.ts 的
+ * 一次待执行的取证动作（§3.6）。Policy 只产出取证**意图**（research/researchAgentPolicy.ts 的
  * PolicyAcquisitionIntent），Runtime 经工具门禁、来源约束与预算校验后才落成本结构。
  *
- * actionKey 是「已消费/已失败动作禁止重放」（§3.1 迁移优先级 6）的键，取 research/actionId.ts
- * 的确定性派生值；阶段 2 接通 revision 幂等时才真正落库，本阶段仅在类型上占位。
+ * 与方案原文的一处收窄：`gapId` 是可选的。种子/bootstrap 轮的动作服务整个 scope 而不是某个
+ * canonical gap，用空串占位会让下游无法区分「有 gap」与「无 gap」。
+ *
+ * actionKey 是「已消费/已失败动作禁止重放」（§3.1 迁移优先级 6）的键，一律由
+ * research/actionId.ts acquisitionActionKey 派生，不允许调用方自造。
  */
 export interface AcquisitionAction {
   origin: AcquisitionOrigin;
-  gapId: string;
+  gapId?: string;
   tool: 'search_books' | 'search_web' | 'read_page';
   input: Record<string, unknown>;
-  actionKey?: string;
+  actionKey: string;
+}
+
+/**
+ * 取证动作的唯一构造入口：actionKey 在这里算，调用方只给 origin/gap/工具/参数。
+ * 走一个工厂而不是各处手拼，是为了保证「同参数跨路径同键」——恢复时认不认得出同一个动作，
+ * 全靠这一点。
+ */
+export function acquisitionActionOf(action: {
+  origin: AcquisitionOrigin;
+  gapId?: string;
+  tool: AcquisitionAction['tool'];
+  input: Record<string, unknown>;
+}): AcquisitionAction {
+  return {
+    origin: action.origin,
+    ...(action.gapId ? { gapId: action.gapId } : {}),
+    tool: action.tool,
+    input: action.input,
+    actionKey: acquisitionActionKey(action.tool, action.input),
+  };
+}
+
+/**
+ * AcquisitionAction → 落 transcript 的工具调用。origin/gapId/actionKey 挂在 acquisition 元信息上，
+ * **不进 input**：input 必须与模型自己调用同一工具时逐字相同，否则同一个动作会因为 Runtime
+ * 夹带的记账字段而算出不同的 actionKey / actionId。
+ */
+export function acquisitionToolCall(action: AcquisitionAction, toolUseId: string): TranscriptToolCall {
+  return {
+    toolUseId,
+    tool: action.tool,
+    input: action.input,
+    acquisition: {
+      origin: action.origin,
+      ...(action.gapId ? { gapId: action.gapId } : {}),
+      actionKey: action.actionKey,
+    },
+  };
 }
 
 /**

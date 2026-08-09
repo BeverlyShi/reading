@@ -54,6 +54,7 @@ import { createResearcherLoopService, inferSubmissionOriginFromTranscript, never
 import type { LoopGuard, ResearcherLoopDeps } from '../research/loopDriver';
 import { closureReasonForGuardDimension } from '../protocol';
 import { landTurn } from '../research/loopLand';
+import { acquisitionActionKey } from '../research/actionId';
 import type { LoopCtx } from '../research/loopTypes';
 import type { SufficiencyGateService } from '../research/sufficiencyGate';
 import { FORCED_CLOSURE_MAX_TOKENS } from '../research/researcherCall';
@@ -477,6 +478,17 @@ describe('run · 单跳快速路径', () => {
       entry.kind === 'tool_result' && entry.turnIndex === 0 && entry.toolUseId === 'tu-coverage-bootstrap-1'
     )).toBe(true);
     const begin = transcript.find(entry => entry.kind === 'assistant' && entry.turnIndex === 0);
+    // WP-10：bootstrap 是 Runtime 排出的种子动作，落 origin='initial_bootstrap'；它服务整个
+    // scope 而不是某个 canonical gap，故不带 gapId。begin_research 不是取证工具，不带元信息。
+    expect(begin && begin.kind === 'assistant'
+      ? begin.toolCalls.map(call => call.acquisition)
+      : undefined).toEqual([
+      undefined,
+      {
+        origin: 'initial_bootstrap',
+        actionKey: acquisitionActionKey('search_books', { query: '', targetRefs: ['book:b1'] }),
+      },
+    ]);
     expect(begin && begin.kind === 'assistant'
       ? begin.toolCalls.find(call => call.tool === 'begin_research')?.input.assessment
       : undefined).toEqual(SEED_ASSESSMENT);
@@ -1288,7 +1300,7 @@ describe('run · Evidence Revision 触发 Gate', () => {
     const judge = vi.fn()
       .mockResolvedValueOnce(expandPage)
       .mockResolvedValueOnce(sufficient);
-    const { deps, callCount } = await setup({
+    const { deps, callCount, events } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
       scripts: [{ toolCalls: [SUBMIT] }],
@@ -1322,7 +1334,13 @@ describe('run · Evidence Revision 触发 Gate', () => {
       .filter(call => call.tool === 'read_page');
     expect(synthesized).toHaveLength(1);
     expect(synthesized[0].input).toEqual({ alias: 'src_2' });
-    expect(synthesized[0].toolUseId).toMatch(/^sufficiency-rev_[0-9a-f]+-1-/);
+    // WP-10：动作出身读结构化 origin，不再靠 toolUseId 前缀（`sufficiency-*`）反推；
+    // gapId 在 acquisition 元信息上承载，不进 input（input 必须与模型自己调用时逐字相同）。
+    expect(synthesized[0].acquisition).toEqual({
+      origin: 'gate_policy',
+      gapId: SEED_GAP_ID,
+      actionKey: acquisitionActionKey('read_page', { alias: 'src_2' }),
+    });
     // 读页登记新别名 → 新 revision → 第二次 Gate 判足
     const candidates = await registryStore.citableCandidatesForSession(SESSION_ID);
     expect(candidates.some(candidate => candidate.origin === 'read_page')).toBe(true);
@@ -1331,6 +1349,12 @@ describe('run · Evidence Revision 触发 Gate', () => {
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenNthCalledWith(1, SESSION_ID, expect.objectContaining({
       verdict: 'insufficient', action: 'auto_read_page',
     }));
+    // Trace 对账（§3.10）：Gate 记的 auto_read_page 与相位事件的 origin、transcript 里落库的
+    // acquisition.origin 必须是同一件事的三处呈现，任何一处靠猜都会让评测口径分叉。
+    const acquiring = events.filter(event => event.type === 'research_agent_phase_started'
+      && event.phase === 'acquiring');
+    expect(acquiring.filter(event => 'acquisitionOrigin' in event
+      && event.acquisitionOrigin === 'gate_policy')).toHaveLength(1);
   });
 
   it('expand_page 指向书内别名（非法 intent）→ 判定不进入路由，fail-open 回 Researcher', async () => {

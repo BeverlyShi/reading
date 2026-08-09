@@ -15,6 +15,7 @@ import {
   type SufficiencyCheckpoint,
 } from '../research/sufficiencyCheckpoint';
 import type { EvidenceCandidate } from '../research/evidenceRevision';
+import { acquisitionActionKey } from '../research/actionId';
 
 /** 阶段 2：Gate 输入的候选是结构化记录，展示文本由 renderCandidates 单向渲染 */
 function candidate(alias: string, excerpt: string): EvidenceCandidate {
@@ -288,6 +289,12 @@ describe('Evidence Sufficiency Gate', () => {
       expect(calls?.[0]).toMatchObject({ tool: 'read_page', input: { alias: 'src_2' } });
       expect(calls?.[0].input).toEqual({ alias: 'src_2' });
       expect(calls?.[0].toolUseId).toMatch(new RegExp(`^sufficiency-${REVISION_ID}-1-`));
+      // WP-10：动作出身与稳定键随调用一起落库，下游（Trace/恢复/评测）不再猜 toolUseId 前缀
+      expect(calls?.[0].acquisition).toEqual({
+        origin: 'gate_policy',
+        gapId: 'mechanism',
+        actionKey: acquisitionActionKey('read_page', { alias: 'src_2' }),
+      });
     });
 
     it('pageReads 预算耗尽 → 不合成动作（整批放弃，回 Researcher）', () => {
@@ -300,6 +307,56 @@ describe('Evidence Sufficiency Gate', () => {
         input: { ...checkpoint.input, expandablePageAliases: [] },
       };
       expect(acquisitionCallsFromGate(bookOnly, expandResult('src_2'), PAGE_BUDGET)).toBeUndefined();
+    });
+
+    it('该动作已消费 → 不重放（同 revision 的判定被复用时不会一轮一轮重发同一条）', () => {
+      expect(acquisitionCallsFromGate(checkpoint, expandResult('src_2'), {
+        ...PAGE_BUDGET,
+        consumedActionKeys: [acquisitionActionKey('read_page', { alias: 'src_2' })],
+      })).toBeUndefined();
+    });
+  });
+
+  it('一批里只剔除已消费的那条，未消费的照常执行（恢复时不跳过未消费 action）', () => {
+    const checkpoint: SufficiencyCheckpoint = {
+      evidenceRevisionId: REVISION_ID,
+      input: { ...s03, candidates: [webCandidate('src_2', 'https://example.com/a')], expandablePageAliases: ['src_2'] },
+      openRequiredGapIds: ['mechanism', 'source'],
+      canonicalProgress: {
+        answerDimensions: [
+          { id: 'mechanism', label: '机制', necessity: 'required', status: 'missing', supportingAliases: [], attempts: 1, lastUpdatedTurn: 1 },
+          { id: 'source', label: '出处', necessity: 'required', status: 'missing', supportingAliases: [], attempts: 1, lastUpdatedTurn: 1 },
+        ],
+      },
+      currentQueriesByGap: { source: 'old source query' },
+      searchTemplatesByGap: {
+        source: { tool: 'search_books', input: { query: 'old source query', targetRefs: ['book:b1'], gapId: 'source' } },
+      },
+    };
+    const searchInput = {
+      gapId: 'source', query: 'new source query', queryLanguage: 'en', targetRefs: ['book:b1'],
+    };
+    const calls = acquisitionCallsFromGate(checkpoint, {
+      verdict: 'insufficient',
+      decisionReason: '两项都缺。',
+      dimensions: [
+        { id: 'mechanism', status: 'missing', supportingAliases: [], analysis: '缺机制。' },
+        { id: 'source', status: 'missing', supportingAliases: [], analysis: '缺出处。' },
+      ],
+      nextAcquisitions: [
+        { kind: 'expand_page', gapId: 'mechanism', targetAlias: 'src_2', rationale: '读正文。' },
+        { kind: 'search', gapId: 'source', query: 'new source query', queryLanguage: 'en', rationale: '补查。' },
+      ],
+    }, {
+      ...PAGE_BUDGET,
+      consumedActionKeys: [acquisitionActionKey('read_page', { alias: 'src_2' })],
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls?.[0]).toMatchObject({
+      tool: 'search_books',
+      input: searchInput,
+      acquisition: { origin: 'gate_policy', gapId: 'source' },
     });
   });
 
