@@ -1014,6 +1014,9 @@ const RUNTIME_TERMINAL_TYPES = new Set(['task_completed', 'task_partial', 'task_
 const RUNTIME_RESEARCH_TYPES = new Set([
   'research_loop_started', 'research_turn_started', 'research_tool_started', 'research_tool_finished',
   'research_forced_closure', 'research_turn_violation', 'research_answer_pending', 'research_progress', 'research_round',
+  // Trace v2（方案 §3.10）：Research Agent 相位事件，与 research_turn_started 同属研究环节。
+  // 它不带 turnIndex（transcript 轮次口径不与相位混用），按到达顺序归到最近一次轮次。
+  'research_agent_phase_started',
 ]);
 const RUNTIME_PROBE_TYPES = new Set(['task_started', 'decision_required', 'decision_resolved', 'probe_ref_rejected', 'first_turn_violation']);
 const RESEARCH_KINDS = new Set(['research_transcript', 'research_tool_gate', 'sufficiency_gate_io', 'retrieval', 'web_search', 'web_read', 'action', 'plan', 'research_round', 'escalation']);
@@ -1196,7 +1199,12 @@ function eventDetailHtml(ev) {
       return `<div class="io-block mut">${esc(ev.label || '')} tokens ${ev.totalTokens ?? 0}（p ${ev.promptTokens ?? 0} / c ${ev.completionTokens ?? 0}）</div>`;
     case 'agent_runtime': {
       const e = ev.runtimeEvent || {};
-      return `<div class="io-block mut">${esc(e.type || '')}${e.tool ? ' · ' + esc(e.tool) : ''}${e.summary ? ' · ' + esc(e.summary) : ''}${e.terminalKind ? ' · ' + esc(e.terminalKind) : ''}</div>`;
+      // Trace v2 相位事件的三个字段（phase/acquisitionIndex/evidenceRevisionId）同样只做转义后
+      // 的结构化渲染，与其余字段一视同仁——trace 里任何值都不当 HTML 用。
+      const phase = e.type === 'research_agent_phase_started'
+        ? `${e.phase ? ' · ' + esc(e.phase) : ''}${Number.isInteger(e.acquisitionIndex) ? ' · 取证#' + e.acquisitionIndex : ''}${e.evidenceRevisionId ? ' · ' + esc(e.evidenceRevisionId) : ''}`
+        : '';
+      return `<div class="io-block mut">${esc(e.type || '')}${phase}${e.tool ? ' · ' + esc(e.tool) : ''}${e.summary ? ' · ' + esc(e.summary) : ''}${e.terminalKind ? ' · ' + esc(e.terminalKind) : ''}</div>`;
     }
     default:
       return `<div class="io-block mut">${esc(JSON.stringify(ev).slice(0, 200))}</div>`;

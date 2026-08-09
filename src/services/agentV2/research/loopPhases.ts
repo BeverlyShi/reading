@@ -225,6 +225,42 @@ export function deriveNoRevisionStreaks(
 const ACQUISITION_TOOLS = new Set(['search_books', 'search_web', 'read_page']);
 
 /**
+ * 已经发生过的取证轮数，同时也是「下一次取证动作」的序号（0 起）——Trace v2 的
+ * acquisitionIndex（§3.10）。按轮计数而不是按工具调用计数：同一轮里的多条 query 属于同一次
+ * 取证尝试，这与 §3.6 的预算语义（一轮一次结果归类）同口径。
+ *
+ * 与 transcript 的 turnIndex 是两把尺子：turnIndex 数的是全部轮次（含种子轮、收口轮、
+ * 协议修复轮），这里只数真正发起过取证工具调用的轮次，测评侧不得把两者混用。
+ *
+ * 纯派生（同本文件其余函数）：跨进程重放同一份 transcript 必得同一个序号。
+ */
+export function acquisitionTurnCountOf(transcript: TranscriptEntry[]): number {
+  const turns = new Set<number>();
+  for (const entry of transcript) {
+    if (entry.kind !== 'assistant') continue;
+    if ((entry as AssistantEntry).toolCalls.some(call => ACQUISITION_TOOLS.has(call.tool))) {
+      turns.add(entry.turnIndex);
+    }
+  }
+  return turns.size;
+}
+
+/**
+ * 某一轮取证是否落在「无新 revision」的失败边上，是哪一种（§3.10 的 no_revision 相位）。
+ * 只服务 Trace：路由用的 streak 由 deriveNoRevisionStreaks 给出，两者共用同一个归类函数，
+ * 不另立第二套判定。非取证轮（种子/收口/无记录）与产出了新 revision 的轮次都返回 undefined。
+ */
+export function noRevisionOutcomeOf(
+  transcript: TranscriptEntry[],
+  turnIndex: number,
+): AcquisitionOutcomeKind | undefined {
+  if (turnIndex < 0) return undefined;
+  const progress = reduceResearchTurnProgress(transcript, newAliasCountsByTurn(transcript));
+  const kind = acquisitionOutcomeKindOf(turnIndex, progress, resultsByTurn(transcript));
+  return kind && kind !== 'new_revision' ? kind : undefined;
+}
+
+/**
  * 已经落地过（有 tool_result）的取证动作键，恢复/换向时禁止重放（§3.1 迁移优先级 6）。
  *
  * 键 = 工具名 + 参数指纹，与 actionId.ts 同一套哈希，但**不含 turnIndex/ordinal**：同一条

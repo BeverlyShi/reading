@@ -25,12 +25,14 @@
 import {
   AGENT_V2_SCHEMA_VERSION,
   ProtocolValidationError,
+  TRACE_SCHEMA_VERSION_V2,
   aliasFor,
   closureReasonForGuardDimension,
   parseRef,
   assertResearcherAssistantTurn,
   assertSubmitAnswerArgs,
   type CitationQuote,
+  type ResearchAgentTracePhase,
   type ResearchBudgetState,
   type ResearchSessionV2,
   type ResearcherAssistantTurn,
@@ -93,9 +95,11 @@ import {
   type ResearchStopReason,
 } from './researchStopReason';
 import {
+  acquisitionTurnCountOf,
   buildLoopSnapshot,
   forcedClosureDimensionOf,
   guardDecisionOf,
+  noRevisionOutcomeOf,
   policyAssessmentOf,
   revisionIdForSourceTurn,
   type GuardDecision,
@@ -464,6 +468,48 @@ interface TurnFacts {
   transcript: TranscriptEntry[];
   /** 阶段 2 替换点：最近一批新证据的身份（latestCompletedSearchTurn → EvidenceRevision） */
   sourceTurn?: number;
+  /** 本轮是否发 Trace v2 相位事件（恢复后的第一轮不发，见下方「Trace v2」分节的判重策略） */
+  emitPhaseTrace: boolean;
+}
+
+// ── Trace v2：Research Agent 相位事件（§3.10）───────────────────────────────
+//
+// 通道选择：复用既有的 AgentRuntimeEvent 通道（emitRuntimeEvent → AgentEventSink →
+// sinkAgentRuntimeEvent 落 NDJSON），不另开一条 trace sink。相位事件与
+// research_turn_started 是同一类「运行时生命周期观测」，同通道才能共用 runId/taskId/
+// timestamp 关联与落盘口径，UI/评测也只需认一处；**只发一条**，不双通道各发一份。
+// 历史 research_turn_started 语义原样冻结（见 protocol/runtime.ts 该事件注释）。
+//
+// 判重（§3.9「cached replay 不伪造新的模型调用 Trace」的同一条纪律）：
+//  - assessing 与「问模型」那条 acquiring 落在 runIdempotentOperation 的 execute 闭包内，
+//    operation 命中缓存（恢复/重放）时天然不发，与 sufficiency_gate_io 逐字同款；
+//  - 其余相位无法从持久化事实廉价判重（事件本身不落库，没有「这轮发过没有」的真值），
+//    因此 resume() 进入主循环的**第一轮**一律不发——宁可恢复路径少发，不能多发。
+//
+// 相位事件是纯旁路：不参与任何决策，也不为发事件改变控制流——发射点全部落在既有相位
+// 函数的天然边界上。
+
+/** 相位事件的唯一发射口。facts.emitPhaseTrace 为假时静默跳过（恢复首轮）。 */
+function emitPhaseStarted(
+  ctx: LoopCtx,
+  facts: TurnFacts,
+  phase: ResearchAgentTracePhase,
+  detail: { acquisitionIndex?: number; evidenceRevisionId?: string } = {},
+): void {
+  if (!facts.emitPhaseTrace) return;
+  emitRuntimeEvent(ctx.deps.eventSink, ctx.task, {
+    type: 'research_agent_phase_started',
+    traceSchemaVersion: TRACE_SCHEMA_VERSION_V2,
+    phase,
+    ...detail,
+  }, ctx.deps.now);
+}
+
+/** 本轮已知的最近一批证据身份；阶段 2 换成真 revision 时只改 revisionIdForSourceTurn。 */
+function revisionDetailOf(facts: TurnFacts): { evidenceRevisionId?: string } {
+  return facts.sourceTurn !== undefined
+    ? { evidenceRevisionId: revisionIdForSourceTurn(facts.sourceTurn) }
+    : {};
 }
 
 /**
@@ -494,7 +540,11 @@ function closureOf(plan: ResearcherTurnPlan): GuardClosureDimension | undefined 
 /** 「一条 citable 候选都没有」的 blocked 文案，与 loopGuard 的同类判定分工见该文件头注释。 */
 const NO_USABLE_EVIDENCE_MESSAGE = '本次研究未能取回任何可引用的材料，无法提交答案。';
 
-async function readTurnFacts(ctx: LoopCtx, session: ResearchSessionV2): Promise<TurnFacts> {
+async function readTurnFacts(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  emitPhaseTrace: boolean,
+): Promise<TurnFacts> {
   const { deps } = ctx;
   const researchSessionId = session.researchSessionId;
 
@@ -541,6 +591,7 @@ async function readTurnFacts(ctx: LoopCtx, session: ResearchSessionV2): Promise<
     citableCount: citable.length,
     transcript,
     ...(sourceTurn !== undefined ? { sourceTurn } : {}),
+    emitPhaseTrace,
   };
 }
 
@@ -606,6 +657,9 @@ async function assessEvidence(
       recover: true,
       now: deps.now,
       execute: async (): Promise<SufficiencyGateOperationOutput> => {
+        // ASSESS_EVIDENCE 相位：只在真的要问判官时发，命中 operation 缓存的恢复路径走不到
+        // 这里，天然不会重复发（见「Trace v2」分节的判重策略）。
+        emitPhaseStarted(ctx, facts, 'assessing', { evidenceRevisionId: revisionIdForSourceTurn(sourceTurn) });
         const currentTranscript = await deps.transcript.loadTranscript(researchSessionId);
         const checkpoint = await deriveSufficiencyCheckpoint({
           session,
@@ -674,10 +728,12 @@ function closureDimensionOf(facts: TurnFacts): GuardClosureDimension | undefined
 async function exitBlocked(
   ctx: LoopCtx,
   session: ResearchSessionV2,
+  facts: TurnFacts,
   stopReason: ResearchStopReason,
   origin?: { reasonCode: string; message: string },
 ): Promise<ResearcherLoopOutcome> {
   const researchSessionId = session.researchSessionId;
+  emitPhaseStarted(ctx, facts, 'blocked', revisionDetailOf(facts));
   const reasonCode = origin?.reasonCode ?? blockedReasonCodeForStopReason(stopReason);
   const message = origin?.message ?? NO_USABLE_EVIDENCE_MESSAGE;
   await ctx.deps.registry.setSessionTermination(
@@ -703,8 +759,12 @@ async function exitPlan(
   const researchSessionId = session.researchSessionId;
 
   if (exit.state === 'BLOCKED') {
-    return { kind: 'exit', outcome: await exitBlocked(ctx, session, exit.stopReason, facts.guard.blocked) };
+    return { kind: 'exit', outcome: await exitBlocked(ctx, session, facts, exit.stopReason, facts.guard.blocked) };
   }
+
+  // PACKAGING 相位：complete/partial 两条打包出口共用一条事件，具体是哪一种由随后的
+  // research_answer_pending / research_forced_closure 事件给出，这里不重复承载。
+  emitPhaseStarted(ctx, facts, 'packaging', revisionDetailOf(facts));
 
   if (exit.state === 'PACKAGE_COMPLETE') {
     if (!assessed) throw new Error('loopDriver: PACKAGE_COMPLETE 缺少 Gate 评估（不应发生）');
@@ -772,6 +832,15 @@ async function planTurn(
   session: ResearchSessionV2,
   facts: TurnFacts,
 ): Promise<TurnPlan> {
+  // 失败边先于本轮 PRECHECK 呈现：上一轮取证若没有产出新 revision，这里补一条 no_revision
+  // 相位事件。纯观测——归类函数与 Policy 的 streak 派生同源，不参与本轮决策。
+  const acquisitions = acquisitionTurnCountOf(facts.transcript);
+  const noRevision = noRevisionOutcomeOf(facts.transcript, facts.turnIndex - 1);
+  if (noRevision && acquisitions > 0) {
+    emitPhaseStarted(ctx, facts, 'no_revision', { acquisitionIndex: acquisitions - 1 });
+  }
+  emitPhaseStarted(ctx, facts, 'precheck', revisionDetailOf(facts));
+
   // 第一次判定故意不带 assessment：Gate 结果一律由 ASSESS 相位现取现用（含 operation 缓存
   // 命中），「有未评估 revision 就先评估」这条优先级因此只有一处实现。
   let decision = decidePrecheck(snapshotOf(facts, { revision: true }));
@@ -831,6 +900,15 @@ async function askResearcher(
       recover: true,
       now: deps.now,
       execute: async () => {
+        // ACQUIRE_EVIDENCE 相位（问模型这条路径）：同 assessing，落在 operation 的 execute
+        // 闭包内——恢复时命中缓存的模型调用不会重复发。收口轮（PACKAGE_*）的相位事件已由
+        // exitPlan 发过，这里不再发第二条。
+        if (plan.state === 'ACQUIRE_EVIDENCE') {
+          emitPhaseStarted(ctx, facts, 'acquiring', {
+            acquisitionIndex: acquisitionTurnCountOf(facts.transcript),
+            ...revisionDetailOf(facts),
+          });
+        }
         const transcript = await deps.transcript.loadTranscript(researchSessionId);
         const messages = assembleMessages(session, transcript);
         if (plan.state === 'PACKAGE_COMPLETE') {
@@ -866,7 +944,7 @@ async function askResearcher(
       const stopReason: ResearchStopReason = { kind: 'protocol_repair_exhausted' };
       return {
         kind: 'outcome',
-        outcome: await exitBlocked(ctx, session, stopReason, {
+        outcome: await exitBlocked(ctx, session, facts, stopReason, {
           reasonCode: blockedReasonCodeForStopReason(stopReason),
           message: error.message,
         }),
@@ -878,17 +956,25 @@ async function askResearcher(
 
 // ── 主循环 ─────────────────────────────────────────────────────────────────
 
+/**
+ * `resumed` 只影响 Trace v2 相位事件的判重（恢复后的第一轮不发，见「Trace v2」分节），
+ * 不影响任何研究决策——恢复与新跑的执行路径逐字相同。
+ */
 async function mainLoop(
   ctx: LoopCtx,
   session: ResearchSessionV2,
+  options: { resumed?: boolean } = {},
 ): Promise<ResearcherLoopOutcome> {
   const { deps, signal, task } = ctx;
   const researchSessionId = session.researchSessionId;
+  let emitPhaseTrace = !options.resumed;
 
   for (;;) {
     if (signal.aborted) return cancelDueToAbort(deps, researchSessionId);
 
-    const facts = await readTurnFacts(ctx, session);
+    const facts = await readTurnFacts(ctx, session, emitPhaseTrace);
+    // 首轮之后一律恢复发射：后续轮次的相位在本进程内是第一次进入，不可能是重复。
+    emitPhaseTrace = true;
     // 墙钟从 guard 判定之后开始计：Gate 与模型调用都算进本轮耗时（同阶段 0 口径）。
     const turnStartedAt = Date.now();
     const turnIndex = facts.turnIndex;
@@ -899,6 +985,8 @@ async function mainLoop(
     // （见上方常量/函数注释）。
     if (closureDimensionOf(facts)
       && consecutiveClosureFailures(facts.transcript, turnIndex) >= CONSECUTIVE_CLOSURE_FAILURE_ESCALATION_THRESHOLD) {
+      // 这条短路绕开了 planTurn/exitPlan，本轮的 packaging 相位只能在这里发。
+      emitPhaseStarted(ctx, facts, 'packaging', revisionDetailOf(facts));
       return systemForcedSubmit(ctx, session, turnIndex);
     }
 
@@ -906,6 +994,12 @@ async function mainLoop(
     if (plan.kind === 'exit') return plan.outcome;
 
     if (plan.kind === 'acquire') {
+      // ACQUIRE_EVIDENCE 相位（代码合成的检索轮）：这条路径不经模型、没有 operation 包裹，
+      // 判重只能靠 emitPhaseTrace（恢复首轮不发）。
+      emitPhaseStarted(ctx, facts, 'acquiring', {
+        acquisitionIndex: acquisitionTurnCountOf(facts.transcript),
+        ...revisionDetailOf(facts),
+      });
       emitRuntimeEvent(deps.eventSink, task, { type: 'research_turn_started', turnIndex }, deps.now);
       const land = await landTurn({
         ctx,
@@ -1171,10 +1265,10 @@ async function resume(input: ResumeLoopInput, deps: ResearcherLoopDeps): Promise
         forced: forcedClosureDimensionOf(session) !== undefined,
       });
       if (land.kind !== 'continue') return land;
-      return mainLoop(ctx, session);
+      return mainLoop(ctx, session, { resumed: true });
     }
     case 'next_model_call':
-      return mainLoop(ctx, session);
+      return mainLoop(ctx, session, { resumed: true });
   }
 }
 

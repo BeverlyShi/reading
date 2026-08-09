@@ -356,5 +356,20 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('coverage=complete'));
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('丢弃 1 个调用'));
     });
+
+    it('Trace v2 相位事件有 console 翻译（结构化字段，不含模型文本）', () => {
+      const sink = new AgentV2TraceEventSink();
+      sink.emit({
+        ...base,
+        type: 'research_agent_phase_started',
+        traceSchemaVersion: 2,
+        phase: 'assessing',
+        acquisitionIndex: 2,
+        evidenceRevisionId: 'turn:1',
+      });
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('[研究相位] assessing'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('取证#2'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('revision=turn:1'));
+    });
   });
 });

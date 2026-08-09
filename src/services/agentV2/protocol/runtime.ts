@@ -15,6 +15,31 @@ interface RuntimeEventBase {
   timestamp: string;
 }
 
+/**
+ * 方案 §3.10：Trace v2 呈现的 Research Agent 相位与失败边。
+ *
+ * 与 research/researchAgentPolicy.ts 的 RESEARCH_AGENT_STATES 故意不共用字面量——那边是
+ * 状态机的目标状态（决策面），这里是观测口径（旁路）：Trace 想多呈现一条失败边
+ * （no_revision）或改个名字，都不该牵动决策类型。
+ */
+export const RESEARCH_AGENT_TRACE_PHASES = [
+  'precheck',
+  'acquiring',
+  'assessing',
+  'no_revision',
+  'packaging',
+  'blocked',
+] as const;
+
+export type ResearchAgentTracePhase = (typeof RESEARCH_AGENT_TRACE_PHASES)[number];
+
+/**
+ * Trace 自身的 schema 版本，与 AGENT_V2_SCHEMA_VERSION（协议版本）互不相干：历史事件
+ * （research_turn_started 等）没有这个字段即 v1，测评侧据此分版本归约（见
+ * __evals__/agentV2TraceEvaluator.ts 的 metricVersion）。
+ */
+export const TRACE_SCHEMA_VERSION_V2 = 2;
+
 export type AgentRuntimeEvent =
   | (RuntimeEventBase & { type: 'task_started' })
   | (RuntimeEventBase & { type: 'phase_started' | 'phase_completed'; phase: AgentPhase })
@@ -59,6 +84,28 @@ export type AgentRuntimeEvent =
    */
   | (RuntimeEventBase & { type: 'research_loop_started'; scopeSummary: string })
   | (RuntimeEventBase & { type: 'research_turn_started'; turnIndex: number })
+  /**
+   * Trace v2（方案 §3.10）：Research Agent 的相位事件。
+   *
+   * 与上一条的关系：`research_turn_started` 的语义**冻结不变**（一轮 Researcher 模型调用
+   * 开始），历史数据与既有消费者原样可用；相位事件是并行的新增视角，不重新解释它。
+   * transcript 的 turnIndex 继续只服务恢复与 action id，故意不出现在这里。
+   *
+   * 纯旁路观测：不参与任何研究决策，消费者按未知类型忽略即可。发射点与恢复/缓存判重策略
+   * 见 research/loopDriver.ts 的「Trace v2」分节注释。
+   */
+  | (RuntimeEventBase & {
+      type: 'research_agent_phase_started';
+      traceSchemaVersion: typeof TRACE_SCHEMA_VERSION_V2;
+      phase: ResearchAgentTracePhase;
+      /** 本会话第几次取证（0 起，按取证轮计数）；只有 acquiring / no_revision 携带 */
+      acquisitionIndex?: number;
+      /**
+       * 阶段 2 替换点：现在是 research/loopPhases.ts revisionIdForSourceTurn 的派生值
+       * （`turn:<n>` 形态），真 EvidenceRevision 落地后换成 revision 自身的 id。
+       */
+      evidenceRevisionId?: string;
+    })
   | (RuntimeEventBase & { type: 'research_tool_started'; tool: string; summary: string })
   | (RuntimeEventBase & {
       type: 'research_tool_finished';

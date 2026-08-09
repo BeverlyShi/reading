@@ -4,6 +4,7 @@ import {
   evaluateAgentV2TraceRecords,
   evaluateFinalAnswer,
   evaluateResearchTerminal,
+  summarizeResearchMetricsByVersion,
 } from '../agentV2TraceEvaluator';
 
 const IDS = { conversationId: 'conv-1', taskId: 'task-1', runId: 'run-1' };
@@ -284,5 +285,96 @@ describe('agentV2TraceEvaluator — 两份结论独立与旧 trace 降级', () =
       ['run-1', 'finalize'],
       ['run-2', 'fallback'],
     ]);
+  });
+});
+
+// ── Trace v2 与 metricVersion（方案 §3.10）────────────────────────────────────
+
+function phaseStarted(phase: string, fields: Record<string, unknown> = {}): TraceRecord {
+  return runtime('research_agent_phase_started', { traceSchemaVersion: 2, phase, ...fields });
+}
+
+describe('agentV2TraceEvaluator — metricVersion 分版本归约', () => {
+  const v1Records = [
+    runtime('research_loop_started', { scopeSummary: 'scope' }),
+    runtime('research_turn_started', { turnIndex: 0 }),
+    runtime('research_turn_started', { turnIndex: 1 }),
+    submitTranscript(assessment(['supported'], 'sufficient_complete')),
+    runtime('research_answer_pending', { coverage: 'complete' }),
+  ];
+
+  const v2Records = [
+    runtime('research_loop_started', { scopeSummary: 'scope' }),
+    phaseStarted('precheck'),
+    phaseStarted('acquiring', { acquisitionIndex: 0 }),
+    runtime('research_turn_started', { turnIndex: 0 }),
+    phaseStarted('precheck', { evidenceRevisionId: 'turn:0' }),
+    phaseStarted('assessing', { evidenceRevisionId: 'turn:0' }),
+    trace('sufficiency_gate_io', { phase: 'research', sufficiencyGateSourceTurn: 0 }),
+    phaseStarted('acquiring', { acquisitionIndex: 1, evidenceRevisionId: 'turn:0' }),
+    runtime('research_turn_started', { turnIndex: 1 }),
+    phaseStarted('packaging', { evidenceRevisionId: 'turn:1' }),
+    submitTranscript(assessment(['supported'], 'sufficient_complete')),
+    runtime('research_answer_pending', { coverage: 'complete' }),
+  ];
+
+  it('无相位事件的历史 trace 判 v1：取证/revision 口径 unknown，turn 口径不受影响', () => {
+    expect(evaluateResearchTerminal(v1Records)).toMatchObject({
+      metricVersion: 'v1',
+      turnCount: 2,
+      acquisitionCount: 'unknown',
+      assessmentCount: 0,
+      revisionCount: 'unknown',
+    });
+  });
+
+  it('相位事件判 v2：四个口径分开统计，acquisition 不等于 turn', () => {
+    expect(evaluateResearchTerminal(v2Records)).toMatchObject({
+      metricVersion: 'v2',
+      turnCount: 2,
+      acquisitionCount: 2,
+      assessmentCount: 1,
+      revisionCount: 2,
+    });
+  });
+
+  it('traceSchemaVersion 缺失的相位事件不算 v2（不猜历史事件的语义）', () => {
+    const records = [
+      ...v1Records,
+      runtime('research_agent_phase_started', { phase: 'precheck' }),
+    ];
+    expect(evaluateResearchTerminal(records)).toMatchObject({
+      metricVersion: 'v1',
+      acquisitionCount: 'unknown',
+    });
+  });
+
+  it('summarizeResearchMetricsByVersion 按版本分组，不把两版指标拼成一条趋势', () => {
+    const v2Run = v2Records.map(record => ({ ...record, runId: 'run-2' }));
+    const summaries = summarizeResearchMetricsByVersion(
+      evaluateAgentV2TraceRecords([...v1Records, ...v2Run]),
+    );
+    expect(summaries.map(summary => summary.metricVersion)).toEqual(['v1', 'v2']);
+    expect(summaries[0]).toMatchObject({
+      runCount: 1,
+      turn: { total: 2, samples: 1 },
+      // v1 拿不到取证口径：既不进 total 也不进 samples，不被当成 0 拉低均值
+      acquisition: { total: 0, samples: 0 },
+      revision: { total: 0, samples: 0 },
+    });
+    expect(summaries[1]).toMatchObject({
+      runCount: 1,
+      turn: { total: 2, samples: 1 },
+      acquisition: { total: 2, samples: 1 },
+      assessment: { total: 1, samples: 1 },
+      revision: { total: 2, samples: 1 },
+    });
+  });
+
+  it('历史 research_turn_started 的 turn 口径零变化：v2 记录里同样只按它算轮次', () => {
+    const withoutPhases = v2Records.filter(record =>
+      (record.runtimeEvent as { type?: string } | undefined)?.type !== 'research_agent_phase_started');
+    expect(evaluateResearchTerminal(withoutPhases).turnCount)
+      .toBe(evaluateResearchTerminal(v2Records).turnCount);
   });
 });

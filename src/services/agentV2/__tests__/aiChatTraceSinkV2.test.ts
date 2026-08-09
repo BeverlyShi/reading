@@ -9,6 +9,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  sinkAgentRuntimeEvent,
   sinkAnswerFinalize,
   sinkAnswerGateIO,
   sinkAnswerRepairIO,
@@ -122,6 +123,53 @@ describe('sinkSufficiencyGateIO：结构化判定与关联键', () => {
       questionId: 'Q1',
       agentVersion: 'v2',
     }));
+  });
+});
+
+describe('sinkAgentRuntimeEvent：Trace v2 相位事件的顶层 phase 列', () => {
+  afterEach(() => {
+    setTraceObserver(null);
+    setTraceBaseCorrelation(null);
+    setTraceCorrelation(null);
+  });
+
+  it('相位事件落 kind=agent_runtime / phase=research，事件体原样保留', async () => {
+    const observer = vi.fn();
+    setTraceObserver(observer);
+    const event = {
+      schemaVersion: 1 as const,
+      runId: 'run-1',
+      taskId: 'task-1',
+      timestamp: '2026-01-01T00:00:00Z',
+      type: 'research_agent_phase_started' as const,
+      traceSchemaVersion: 2 as const,
+      phase: 'acquiring' as const,
+      acquisitionIndex: 1,
+      evidenceRevisionId: 'turn:0',
+    };
+
+    await sinkAgentRuntimeEvent(event);
+
+    // Research Agent 的相位不是顶层 TracePhase 的取值，不能直接落进 phase 列
+    expect(observer).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'agent_runtime',
+      phase: 'research',
+      runtimeEvent: event,
+    }));
+  });
+
+  it('phase_started 的 AgentPhase 仍照旧落顶层 phase 列', async () => {
+    const observer = vi.fn();
+    setTraceObserver(observer);
+    await sinkAgentRuntimeEvent({
+      schemaVersion: 1,
+      runId: 'run-1',
+      taskId: 'task-1',
+      timestamp: '2026-01-01T00:00:00Z',
+      type: 'phase_started',
+      phase: 'answer',
+    });
+    expect(observer).toHaveBeenCalledWith(expect.objectContaining({ kind: 'agent_runtime', phase: 'answer' }));
   });
 });
 

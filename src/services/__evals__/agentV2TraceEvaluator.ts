@@ -4,11 +4,19 @@
  */
 import type { TraceRecord } from '../aiChatTraceSink';
 import {
+  TRACE_SCHEMA_VERSION_V2,
   closureReasonForGuardDimension,
   type ClosureReason,
 } from '../agentV2/protocol';
 
 export type EvaluationUnknown = 'unknown';
+
+/**
+ * 指标版本（方案 §3.10）：v2 = 这次运行落了 Trace v2 相位事件，取证/revision 口径可用；
+ * v1 = 只有历史事件，同名指标的口径不同。**两版指标不得直接拼接成趋势**——归约请走
+ * summarizeResearchMetricsByVersion，它按版本分组，不跨版本求和。
+ */
+export type MetricVersion = 'v1' | 'v2';
 
 export interface TraceEvaluationIdentity {
   conversationId: string | EvaluationUnknown;
@@ -27,7 +35,16 @@ export interface ResearchTerminalEvaluation extends TraceEvaluationIdentity {
   terminal: 'model_submit' | 'forced' | 'blocked' | EvaluationUnknown;
   closureReason: ClosureReason | EvaluationUnknown;
   coverage: 'complete' | 'partial' | EvaluationUnknown;
+  /** 本组记录的指标版本，四个计数口径都必须按它分组解读 */
+  metricVersion: MetricVersion;
+  /** transcript turn 口径：research_turn_started / transcript entry 的最大轮次 +1（v1/v2 同源，语义冻结） */
   turnCount: number | EvaluationUnknown;
+  /** 取证口径：Trace v2 的 acquiring 相位事件数；v1 没有同口径事实，恒 unknown（不得拿 turnCount 顶替） */
+  acquisitionCount: number | EvaluationUnknown;
+  /** 评估口径：sufficiency_gate_io 落盘条数（fresh 才落，缓存重放不重复计），v1/v2 同源 */
+  assessmentCount: number | EvaluationUnknown;
+  /** revision 口径：Trace v2 相位事件里出现过的不同 evidenceRevisionId 数；v1 恒 unknown */
+  revisionCount: number | EvaluationUnknown;
   searchCount: number | EvaluationUnknown;
   requiredDimensionCoverage: RequiredDimensionCoverage | EvaluationUnknown;
   processVerdict: 'pass' | 'partial' | 'fail' | EvaluationUnknown;
@@ -211,6 +228,41 @@ function researchCounts(records: TraceRecord[]): {
   };
 }
 
+/**
+ * Trace v2 的相位事件（§3.10）。只认带 traceSchemaVersion≥2 的记录：没有这个字段的一律按
+ * v1 处理，不去猜历史事件的语义（`research_turn_started` 的口径原样冻结）。
+ */
+function phaseEventRecords(records: TraceRecord[]): JsonRecord[] {
+  return eventRecords(records, 'research_agent_phase_started')
+    .filter(event => Number(event.traceSchemaVersion) >= TRACE_SCHEMA_VERSION_V2);
+}
+
+/**
+ * 四个计数口径分开算，任何一个都不替代另一个（§3.10 工程验收：turn、acquisition、
+ * assessment、revision 口径不混用）。v1 拿不到的口径给 unknown，绝不用近似值填。
+ */
+function loopCounts(records: TraceRecord[], metricVersion: MetricVersion, hasResearchActivity: boolean): {
+  acquisitionCount: number | EvaluationUnknown;
+  assessmentCount: number | EvaluationUnknown;
+  revisionCount: number | EvaluationUnknown;
+} {
+  const assessmentCount = hasResearchActivity
+    ? records.filter(record => record.kind === 'sufficiency_gate_io').length
+    : UNKNOWN;
+  if (metricVersion !== 'v2') {
+    return { acquisitionCount: UNKNOWN, assessmentCount, revisionCount: UNKNOWN };
+  }
+  const phases = phaseEventRecords(records);
+  const revisions = new Set(
+    phases.map(event => text(event.evidenceRevisionId)).filter((id): id is string => Boolean(id)),
+  );
+  return {
+    acquisitionCount: phases.filter(event => event.phase === 'acquiring').length,
+    assessmentCount,
+    revisionCount: revisions.size,
+  };
+}
+
 export function evaluateResearchTerminal(
   records: TraceRecord[],
   identity = identityOf(records),
@@ -230,6 +282,9 @@ export function evaluateResearchTerminal(
     : UNKNOWN;
   const requiredDimensionCoverage = dimensionCoverage(records);
   const { turnCount, searchCount } = researchCounts(records);
+  const metricVersion: MetricVersion = phaseEventRecords(records).length > 0 ? 'v2' : 'v1';
+  const { acquisitionCount, assessmentCount, revisionCount } =
+    loopCounts(records, metricVersion, hasResearchActivity);
 
   let processVerdict: ResearchTerminalEvaluation['processVerdict'] = UNKNOWN;
   if (terminal === 'blocked') processVerdict = 'fail';
@@ -247,7 +302,11 @@ export function evaluateResearchTerminal(
       ? forcedClosureReason(records)
       : terminal === 'model_submit' ? assessmentClosureReason(records) : UNKNOWN,
     coverage,
+    metricVersion,
     turnCount,
+    acquisitionCount,
+    assessmentCount,
+    revisionCount,
     searchCount,
     requiredDimensionCoverage,
     processVerdict,
@@ -407,4 +466,63 @@ export function evaluateAgentV2TraceRecords(records: TraceRecord[]): AgentV2Trac
       finalAnswer: evaluateFinalAnswer(group, identity),
     };
   });
+}
+
+/** 一个口径的归约结果：合计 + 真正贡献了数值的运行数（unknown 不计入，也不当 0 计）。 */
+export interface MetricAggregate {
+  total: number;
+  samples: number;
+}
+
+export interface MetricVersionSummary {
+  metricVersion: MetricVersion;
+  runCount: number;
+  turn: MetricAggregate;
+  acquisition: MetricAggregate;
+  assessment: MetricAggregate;
+  revision: MetricAggregate;
+}
+
+function accumulate(aggregate: MetricAggregate, value: number | EvaluationUnknown): void {
+  if (value === UNKNOWN) return;
+  aggregate.total += value;
+  aggregate.samples += 1;
+}
+
+function emptySummary(metricVersion: MetricVersion): MetricVersionSummary {
+  return {
+    metricVersion,
+    runCount: 0,
+    turn: { total: 0, samples: 0 },
+    acquisition: { total: 0, samples: 0 },
+    assessment: { total: 0, samples: 0 },
+    revision: { total: 0, samples: 0 },
+  };
+}
+
+/**
+ * 按 metricVersion 分组归约研究环指标（§3.10 工程验收）。
+ *
+ * 为什么必须分组：v1 只有 transcript turn 口径，v2 才有取证/revision 口径，同名指标在两版
+ * 里数的不是同一件事——把两版直接拼成一条趋势线，得到的斜率是口径切换本身，不是行为变化。
+ * 返回值恒按 v1、v2 的顺序，只包含实际出现过的版本；每个口径各带 samples，unknown 的运行
+ * 既不进 total 也不进 samples（不被当成 0 拉低均值）。
+ */
+export function summarizeResearchMetricsByVersion(
+  evaluations: AgentV2TraceEvaluation[],
+): MetricVersionSummary[] {
+  const summaries = new Map<MetricVersion, MetricVersionSummary>();
+  for (const evaluation of evaluations) {
+    const { metricVersion } = evaluation.research;
+    const summary = summaries.get(metricVersion) ?? emptySummary(metricVersion);
+    summary.runCount += 1;
+    accumulate(summary.turn, evaluation.research.turnCount);
+    accumulate(summary.acquisition, evaluation.research.acquisitionCount);
+    accumulate(summary.assessment, evaluation.research.assessmentCount);
+    accumulate(summary.revision, evaluation.research.revisionCount);
+    summaries.set(metricVersion, summary);
+  }
+  return (['v1', 'v2'] as const)
+    .map(version => summaries.get(version))
+    .filter((summary): summary is MetricVersionSummary => summary !== undefined);
 }

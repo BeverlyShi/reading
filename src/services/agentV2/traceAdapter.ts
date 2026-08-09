@@ -422,6 +422,12 @@ function describe(event: AgentRuntimeEvent): string | null {
       return `[研究环] 启动 · ${event.scopeSummary}`;
     case 'research_turn_started':
       return `[研究轮] 第 ${event.turnIndex} 轮开始`;
+    // Trace v2（§3.10）：相位与失败边。字段全是结构化枚举/序号，不含模型文本，
+    // console 与落盘都按结构化渲染，不做任何 HTML 注入。
+    case 'research_agent_phase_started':
+      return `[研究相位] ${event.phase}`
+        + (event.acquisitionIndex !== undefined ? ` · 取证#${event.acquisitionIndex}` : '')
+        + (event.evidenceRevisionId ? ` · revision=${event.evidenceRevisionId}` : '');
     case 'research_tool_started':
       return `[工具] ${event.tool} 开始 · ${event.summary}`;
     case 'research_tool_finished':

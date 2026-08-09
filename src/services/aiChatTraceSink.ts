@@ -701,10 +701,18 @@ export async function sinkAgentRuntimeEvent(event: AgentRuntimeEvent): Promise<v
   // correlation 的 runId/questionId/agentVersion 生效，不被这里覆盖；生产环境（无评测采集）
   // 仍保留 event 自身的 runId/taskId，行为不变。
   const correlated = isTraceCaptureActive();
+  // Trace v2 的 research_agent_phase_started 也带 phase 字段，但那是 Research Agent 的相位
+  // （precheck/acquiring/…），不是顶层 TracePhase 的四值枚举——只有 phase_started/
+  // phase_completed 的 phase 能直接落这一列，相位事件按它所属的阶段落 'research'。
+  const phase: TracePhase = isResearchRound || event.type === 'research_agent_phase_started'
+    ? 'research'
+    : event.type === 'phase_started' || event.type === 'phase_completed'
+      ? event.phase
+      : null;
   await appendLine({
     ts: event.timestamp,
     turn: turnCounter,
-    phase: isResearchRound ? 'research' : ('phase' in event ? event.phase : null),
+    phase,
     kind: isResearchRound ? 'research_round' : 'agent_runtime',
     ...(isResearchRound ? { round: event.round } : {}),
     ...(correlated ? {} : { runId: event.runId, questionId: event.taskId, agentVersion: 'v2' }),
