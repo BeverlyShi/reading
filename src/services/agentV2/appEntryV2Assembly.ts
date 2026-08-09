@@ -19,6 +19,7 @@ import { resolveResources } from './research/resourceResolver';
 import { searchBooks } from './research/tools/searchBooks';
 import { searchWeb } from './research/tools/searchWeb';
 import { createResearcherCallService } from './research/researcherCall';
+import { createSufficiencyGateService } from './research/sufficiencyGate';
 import { createLoopGuard, DEFAULT_LOOP_LIMITS } from './research/loopGuard';
 import { createResearcherLoopService, type ResearcherLoopService } from './research/loopDriver';
 import type { ResearcherLoopRegistryDeps } from './research/loopTypes';
@@ -88,6 +89,7 @@ export function createProductionResearcherLoop(
     },
     toolExecutor,
     call: createResearcherCallService(),
+    sufficiencyGate: createSufficiencyGateService(),
     eventSink: input.eventSink,
     guard: createLoopGuard(DEFAULT_LOOP_LIMITS, {
       newCandidateCountsByTurn: registryStore.newCandidateCountsByTurn,

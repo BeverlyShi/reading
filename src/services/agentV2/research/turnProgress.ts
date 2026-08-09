@@ -30,6 +30,8 @@ const REPAIRABLE_PROTOCOL_REJECTION_CODES: ReadonlySet<RejectionCode> = new Set(
   'invalid_initial_assessment',
   'assessment_mismatch',
   'assessment_structure_changed',
+  'progress_search_required',
+  'progress_submit_required',
 ]);
 
 export function isRepairableProtocolRejection(code: string | undefined): boolean {

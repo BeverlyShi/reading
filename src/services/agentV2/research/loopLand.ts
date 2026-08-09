@@ -120,7 +120,8 @@ async function writeRejection(
   sessionId: string,
   turnIndex: number,
   call: OrdinalCall,
-  code: 'unknown_tool' | 'research_ended' | 'research_closure_only' | 'invalid_progress_update' | 'multiple_progress_updates',
+  code: 'unknown_tool' | 'research_ended' | 'research_closure_only' | 'invalid_progress_update'
+    | 'multiple_progress_updates' | 'progress_search_required' | 'progress_submit_required',
 ): Promise<void> {
   await upsertAndTrace(deps, sessionId, {
     kind: 'tool_result',
@@ -160,6 +161,21 @@ async function landProgressUpdates(
     : undefined;
   if (!transition?.ok) {
     await writeRejection(ctx.deps, session.researchSessionId, turnIndex, call, 'invalid_progress_update');
+    return;
+  }
+  if (calls.some(item => item.tool === 'submit_answer') || allRequiredProgressSupported(transition.progress)) {
+    await writeRejection(ctx.deps, session.researchSessionId, turnIndex, call, 'progress_submit_required');
+    return;
+  }
+  const openGapIds = new Set(transition.progress.answerDimensions
+    .filter(dimension => dimension.necessity === 'required' && dimension.status === 'missing')
+    .map(dimension => dimension.id));
+  const hasOpenGapSearch = calls.some(item => (item.tool === 'search_books' || item.tool === 'search_web')
+    && workToolUseIds.has(item.toolUseId)
+    && typeof item.input.gapId === 'string'
+    && openGapIds.has(item.input.gapId.trim()));
+  if (!hasOpenGapSearch) {
+    await writeRejection(ctx.deps, session.researchSessionId, turnIndex, call, 'progress_search_required');
     return;
   }
   await upsertAndTrace(ctx.deps, session.researchSessionId, {

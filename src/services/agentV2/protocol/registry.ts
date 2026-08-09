@@ -322,7 +322,9 @@ export type RejectionCode =
   | 'assessment_mismatch'
   | 'assessment_structure_changed'
   | 'invalid_progress_update'
-  | 'multiple_progress_updates';
+  | 'multiple_progress_updates'
+  | 'progress_search_required'
+  | 'progress_submit_required';
 
 /**
  * 终结性拒绝码（BEV-386「动作空间坍缩」）：该动作类的任何变体在当前状态下都不可能成功——

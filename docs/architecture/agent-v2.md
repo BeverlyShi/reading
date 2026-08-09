@@ -1,6 +1,6 @@
 # Agent V2（探测 / 研究环）
 
-> 最后核实：2026-08-09（研究收敛阶段 1.5～5：canonical progress、增量更新、可信 trace 与双评估） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
+> 最后核实：2026-08-09（条件式 Evidence Sufficiency Gate 已接入 relevance 研究环） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
 
 ## 定位与接线状态
 
@@ -172,6 +172,17 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
   每轮最多一次，代码先验证 alias 和单调跃迁、落下更新结果，再执行同轮最多 3 个实际工具。
   终态直接由 `submit_answer` 的必填 assessment 原子记录完整进度。旧 transcript
   中搜索携带的 assessment 仅用于恢复兼容，不再是新运行时真值。
+- **条件式 Evidence Sufficiency Gate**：`sufficiencyGate.ts` 用独立的
+  `deepseek-v4-flash` JSON 调用判断当前候选是否已覆盖 Probe 固定清单；只在
+  `evidenceGoal='relevance'`、目标书正文语言唯一且最近完成的搜索产生真实可引用 alias 时触发。
+  `sufficiencyCheckpoint.ts` 从 canonical progress、最近搜索和 Registry 组装至多 18 条候选：
+  判 `sufficient` 后下一次 Researcher 只看到普通 `submit_answer`，动态 handoff 固定
+  `coverage=complete` / `assessment.verdict=sufficient_complete`，并把 canonical 已有 aliases 与
+  Gate aliases 合并以保持进度单调；判 `insufficient` 后代码只允许 canonical 仍开放的 required
+  gap，把新 query 映射回同 gap 原搜索的 tool/targetRefs，并经既有 `landTurn` 执行。Gate operation id
+  固定为 `sufficiency_gate:<sessionId>:<sourceTurn>`，恢复重放不重复调用；模型/API/协议/映射失败
+  全部 fail-open 回原 Researcher，不阻断任务。常识补全只能影响语义判定，代码仍要求每个
+  `supported` 维度绑定本次可见的真实 alias。
 - **研究轮次口径**：持久化 `turnCount` 仍是下一个 transcript `turnIndex`，保证恢复语义不变；
   guard 的 `maxTurns` 只计 Researcher 决策轮，不计 Probe 建立清单的 Turn 0。
 - **canonical 强制收口交接**：guard 触发后，模型只能提交一次答案；required 全 supported 时只
@@ -256,7 +267,8 @@ Researcher 用单一 service + systemPrompt + payload builder（`researcherCall.
 - **模型路由**（`llm/models.ts`，以该文件头注释为准）：2026-07-31 曾把全部任务收敛到 flash，
   2026-08-03 据 trace 实测撤销降档——`researcher` 与 `answerReviewer` 现为 **PRO** 档（flash 段
   researcher 基本丧失自主收口能力、reviewer 输出 token p50 跌到 7 形同虚设）；
-  `answerComposer`/`answerDirect`/`probe` 仍为 FLASH（compose 有实测支撑，闸门 0 fallback）。
+  `answerComposer`/`answerDirect`/`probe` 仍为 FLASH（compose 有实测支撑，闸门 0 fallback）；
+  条件式 `evidenceSufficiencyJudge` 是短 JSON 分类任务，固定 FLASH、`thinking=false`、temperature 0。
 
 ## 横切约定
 

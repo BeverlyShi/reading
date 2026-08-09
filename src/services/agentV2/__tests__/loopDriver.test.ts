@@ -50,6 +50,7 @@ import type { LoopGuard, ResearcherLoopDeps } from '../research/loopDriver';
 import { closureReasonForGuardDimension } from '../protocol';
 import { landTurn } from '../research/loopLand';
 import type { LoopCtx } from '../research/loopTypes';
+import type { SufficiencyGateService } from '../research/sufficiencyGate';
 import { FORCED_CLOSURE_MAX_TOKENS } from '../research/researcherCall';
 import { assembleMessages } from '../research/loopMessages';
 import { deriveEntranceAssessment } from '../research/evidenceAssessment';
@@ -238,12 +239,15 @@ interface SetupOptions {
   bookResultsByQuery?: Record<string, NormalizedSearchResult[]>;
   webResultsByQuery?: Record<string, NormalizedSearchResult[]>;
   resources?: ResourceDescriptor[];
+  sufficiencyGate?: SufficiencyGateService;
+  resourceLanguage?: 'zh' | 'en';
 }
 
 async function setup(opts: SetupOptions = {}) {
   await conversationStore.createConversation({ id: CONVERSATION_ID });
   const repository = new InMemoryAgentRepository();
   await repository.saveTask(frozenTask(TASK_ID));
+  if (opts.resourceLanguage) repository.seedBookLanguage('b1', opts.resourceLanguage);
 
   const { service: call, capturedCalls, callCount } = scriptedCallService(opts.scripts ?? []);
   const events: AgentRuntimeEvent[] = [];
@@ -307,6 +311,7 @@ async function setup(opts: SetupOptions = {}) {
     },
     toolExecutor,
     call,
+    ...(opts.sufficiencyGate ? { sufficiencyGate: opts.sufficiencyGate } : {}),
     eventSink,
     guard: opts.guard ?? neverStopGuard,
     now: () => new Date().toISOString(),
@@ -877,6 +882,206 @@ describe('run · 工具注册状态机', () => {
   });
 });
 
+describe('run · 条件式 Evidence Sufficiency Gate', () => {
+  it('S03/S09：首轮候选充分时，下一次 Researcher 只开放普通 submit_answer', async () => {
+    const judge = vi.fn(async () => ({
+      verdict: 'sufficient' as const,
+      decisionReason: '现有证据已完整覆盖。',
+      dimensions: [{
+        id: SEED_GAP_ID,
+        status: 'supported' as const,
+        supportingAliases: ['src_1'],
+        analysis: '核心事实完整。',
+      }],
+      nextQueries: [],
+    }));
+    const { deps, capturedCalls, callCount } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge },
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit', name: 'submit_answer',
+          args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' },
+        }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{
+          toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1', targetRefs: ['book:b1'] },
+        }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(callCount()).toBe(1);
+    expect((capturedCalls[0].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name))
+      .toEqual(['submit_answer']);
+    expect(capturedCalls[0].toolChoice).toEqual({ type: 'function', function: { name: 'submit_answer' } });
+    expect(capturedCalls[0].messages[capturedCalls[0].messages.length - 1]?.content)
+      .toContain('Evidence Sufficiency Gate 已判定现有证据充分');
+  });
+
+  it('S05：证据不足时自动用同 gap/范围的新 query 检索，再由下一次 Gate 收口', async () => {
+    const assessment = {
+      answerDimensions: [
+        { id: 'pattern', label: '模式名称', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [] },
+        { id: 'problem', label: '问题根源', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [] },
+      ],
+      verdict: 'insufficient' as const,
+    };
+    const judge = vi.fn()
+      .mockResolvedValueOnce({
+        verdict: 'insufficient',
+        decisionReason: '缺少问题根源。',
+        dimensions: [
+          { id: 'pattern', status: 'supported', supportingAliases: ['src_1'], analysis: '名称已出现。' },
+          { id: 'problem', status: 'missing', supportingAliases: [], analysis: '根源未出现。' },
+        ],
+        nextQueries: [{
+          gapId: 'problem',
+          query: 'stimulant-sedative cycle physiological root cause caffeine alcohol',
+          queryLanguage: 'en',
+          rationale: '补查问题根源。',
+        }],
+      })
+      .mockResolvedValueOnce({
+        verdict: 'sufficient',
+        decisionReason: '两项均已覆盖。',
+        dimensions: [
+          { id: 'pattern', status: 'supported', supportingAliases: ['src_1'], analysis: '名称已出现。' },
+          { id: 'problem', status: 'supported', supportingAliases: ['src_2'], analysis: '根源已出现。' },
+        ],
+        nextQueries: [],
+      });
+    const completeAssessment = {
+      answerDimensions: [
+        { ...assessment.answerDimensions[0], status: 'supported' as const, supportingAliases: ['src_1'] },
+        { ...assessment.answerDimensions[1], status: 'supported' as const, supportingAliases: ['src_2'] },
+      ],
+      verdict: 'sufficient_complete' as const,
+    };
+    const nextQuery = 'stimulant-sedative cycle physiological root cause caffeine alcohol';
+    const { deps, searchBooksCalls } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge },
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit', name: 'submit_answer', args: {
+            coverage: 'complete',
+            answerDraft: '名称与根源 [[cite:src_1,src_2]]',
+            assessment: completeAssessment,
+          },
+        }],
+      }],
+      bookResultsByQuery: {
+        'coffee alcohol pattern': [bookHit('c1')],
+        [nextQuery]: [bookHit('c2')],
+      },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialAssessment: assessment,
+        initialSearchCalls: [{
+          toolUseId: 'seed-1', tool: 'search_books',
+          input: { query: 'coffee alcohol pattern', gapId: 'problem', targetRefs: ['book:b1'] },
+        }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe('answer_submitted');
+    expect(judge).toHaveBeenCalledTimes(2);
+    expect(searchBooksCalls.map(call => call.query)).toEqual(['coffee alcohol pattern', nextQuery]);
+    expect(searchBooksCalls[1].targetRefs).toEqual(['book:b1']);
+  });
+
+  it('Gate 调用失败时 fail-open，继续原 Researcher', async () => {
+    const { deps, capturedCalls } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge: vi.fn(async () => { throw new Error('gate unavailable'); }) },
+      scripts: [{
+        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe('answer_submitted');
+    expect((capturedCalls[0].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name).sort())
+      .toEqual(['read_page', 'search_books', 'search_web', 'submit_answer', 'update_research_progress']);
+  });
+
+  it('同一 source turn 重放复用已完成 Gate operation，不二次调用判官', async () => {
+    const judge = vi.fn(async () => ({
+      verdict: 'sufficient' as const,
+      decisionReason: '充分。',
+      dimensions: [{
+        id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '已覆盖。',
+      }],
+      nextQueries: [],
+    }));
+    const { deps, callCount } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge },
+      scripts: [
+        { toolCalls: [{ id: 'tu-disobey', name: 'update_research_progress', args: { patches: [] } }] },
+        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }] },
+      ],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe('answer_submitted');
+    expect(callCount()).toBe(2);
+    expect(judge).toHaveBeenCalledTimes(1);
+  });
+
+  it('目标资源语言无法唯一确定时跳过 Gate', async () => {
+    const judge = vi.fn();
+    const { deps, capturedCalls } = await setup({
+      sufficiencyGate: { judge },
+      scripts: [{
+        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(judge).not.toHaveBeenCalled();
+    expect((capturedCalls[0].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name))
+      .toContain('search_books');
+  });
+});
+
 // ── 4. 协议错误 ──────────────────────────────────────────────────────────
 
 describe('run · 协议错误', () => {
@@ -980,14 +1185,14 @@ describe('forced 轮设防', () => {
     const { deps, callCount } = await setup({
       guard,
       scripts: [
-        { toolCalls: [{ id: 'tu-update', name: 'update_research_progress', args: {
-          patches: [{ dimensionId: 'd1', supportingAliases: ['src_1'] }],
+        { toolCalls: [{ id: 'tu-progress-search', name: 'search_books', args: {
+          query: 'q2', gapId: 'd1', assessment: DEFAULT_COMPLETE_ASSESSMENT,
         } }] },
         { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
           coverage: 'complete', answerDraft: '答案 [[cite:src_1]]',
         } }] },
       ],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
     });
     const outcome = await createResearcherLoopService(deps).run({
       taskId: TASK_ID, conversationId: CONVERSATION_ID,
@@ -1231,17 +1436,32 @@ describe('搜索 assessment 与最终提交停止语义分离', () => {
 });
 
 describe('阶段4 · turn-level progress update', () => {
-  it('同轮先应用 progress update，再 gate 搜索；update 不占搜索预算', async () => {
+  const twoGapEntrance = {
+    answerDimensions: [
+      { id: 'd1', label: '机制名称', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [] },
+      { id: 'd2', label: '机制解释', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [] },
+    ],
+    verdict: 'insufficient' as const,
+  };
+
+  it('update 与更新后仍开放 gap 的搜索同轮出现才成功；update 不占搜索预算', async () => {
+    const finalAssessment = {
+      answerDimensions: [
+        { ...twoGapEntrance.answerDimensions[0], status: 'supported' as const, supportingAliases: ['src_1'] },
+        { ...twoGapEntrance.answerDimensions[1], status: 'supported' as const, supportingAliases: ['src_2'] },
+      ],
+      verdict: 'sufficient_complete' as const,
+    };
     const { deps } = await setup({
       scripts: [
         { toolCalls: [
           { id: 'tu-update', name: 'update_research_progress', args: {
             patches: [{ dimensionId: 'd1', supportingAliases: ['src_1'] }],
           } },
-          { id: 'tu-search', name: 'search_books', args: { query: 'q2', targetRefs: [], gapId: 'd1' } },
+          { id: 'tu-search', name: 'search_books', args: { query: 'q2', targetRefs: [], gapId: 'd2' } },
         ] },
         { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
-          coverage: 'complete', answerDraft: '答案 [[cite:src_1]]',
+          coverage: 'complete', answerDraft: '答案 [[cite:src_1,src_2]]', assessment: finalAssessment,
         } }] },
       ],
       bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
@@ -1251,7 +1471,11 @@ describe('阶段4 · turn-level progress update', () => {
       taskId: TASK_ID,
       conversationId: CONVERSATION_ID,
       decision: investigateDecision({
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+        initialAssessment: twoGapEntrance,
+        initialSearchCalls: [{
+          toolUseId: 'seed-1', tool: 'search_books',
+          input: { query: 'q1', gapId: 'd1', assessment: twoGapEntrance },
+        }],
       }),
       signal: new AbortController().signal,
     });
@@ -1260,10 +1484,70 @@ describe('阶段4 · turn-level progress update', () => {
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     const updateResult = transcript.find(entry => entry.kind === 'tool_result' && entry.toolUseId === 'tu-update');
     expect(updateResult?.kind === 'tool_result' ? updateResult.isError : true).toBeFalsy();
-    expect(transcript.find(entry => entry.kind === 'tool_result' && entry.toolUseId === 'tu-search'))
-      .toMatchObject({ isError: true, errorCode: 'all_required_supported' });
+    const searchResult = transcript.find(entry => entry.kind === 'tool_result' && entry.toolUseId === 'tu-search');
+    expect(searchResult?.kind === 'tool_result' ? searchResult.isError : true).toBeFalsy();
     const budget = await registryStore.deriveBudgetState(SESSION_ID);
-    expect(budget.spentSearchCalls).toBe(1);
+    expect(budget.spentSearchCalls).toBe(2);
+  });
+
+  it('progress-only 留有其他 required gap 时拒绝，不能白耗一轮更新清单', async () => {
+    const { deps } = await setup({
+      scripts: [
+        { toolCalls: [{ id: 'tu-update', name: 'update_research_progress', args: {
+          patches: [{ dimensionId: 'd1', supportingAliases: ['src_1'] }],
+        } }] },
+        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
+          coverage: 'partial', answerDraft: '现有证据 [[cite:src_1]]', limitations: ['机制解释未确认'],
+          assessment: twoGapEntrance,
+        } }] },
+      ],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialAssessment: twoGapEntrance,
+        initialSearchCalls: [{
+          toolUseId: 'seed-1', tool: 'search_books',
+          input: { query: 'q1', gapId: 'd1', assessment: twoGapEntrance },
+        }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    expect(transcript.find(entry => entry.kind === 'tool_result' && entry.toolUseId === 'tu-update'))
+      .toMatchObject({ isError: true, errorCode: 'progress_search_required' });
+  });
+
+  it('progress-only 若会使全部 required supported 则拒绝，并要求直接 submit_answer', async () => {
+    const { deps } = await setup({
+      scripts: [
+        { toolCalls: [{ id: 'tu-update', name: 'update_research_progress', args: {
+          patches: [{ dimensionId: 'd1', supportingAliases: ['src_1'] }],
+        } }] },
+        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
+          coverage: 'partial', answerDraft: '现有证据 [[cite:src_1]]', limitations: ['测试拒绝后的终态'],
+          assessment: SEED_ASSESSMENT,
+        } }] },
+      ],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const updateResult = transcript.find(entry => entry.kind === 'tool_result' && entry.toolUseId === 'tu-update');
+    expect(updateResult).toMatchObject({ isError: true, errorCode: 'progress_submit_required' });
+    expect(updateResult?.kind === 'tool_result' ? updateResult.content : '')
+      .toContain('立即调用 submit_answer');
   });
 });
 

@@ -24,6 +24,7 @@ import type {
   ResearcherCallService,
 } from '../services';
 import type { ToolExecutorDeps, ToolExecutorRegistryDeps } from './toolExecutor';
+import type { SufficiencyGateService } from './sufficiencyGate';
 
 /**
  * guard.check 的裁决：'continue' 正常；{ forceClosure } 换收口工具集（dimension 是触发维度，
@@ -134,6 +135,8 @@ export interface ResearcherLoopDeps {
   transcript: ResearchTranscriptPort;
   toolExecutor: ToolExecutorDeps;
   call: ResearcherCallService;
+  /** 条件式 Gate；缺省时完整保留既有 Researcher Loop 行为。 */
+  sufficiencyGate?: SufficiencyGateService;
   eventSink: AgentEventSink;
   guard: LoopGuard;
   now: () => string;

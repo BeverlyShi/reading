@@ -549,6 +549,11 @@ export function researchPhaseTools(mode: SourceConstraint['mode']): object[] {
   return [UPDATE_RESEARCH_PROGRESS_TOOL, SEARCH_BOOKS_TOOL, SEARCH_WEB_TOOL, READ_PAGE_TOOL, SUBMIT_ANSWER_TOOL];
 }
 
+/** Gate 判 sufficient 后的普通提交工具集；不携带预算耗尽/partial 的强制收口措辞。 */
+export function submitAnswerOnlyTools(): object[] {
+  return [SUBMIT_ANSWER_TOOL];
+}
+
 /**
  * 强制收口工具集（guard 判定 force_closure 时使用）：只剩 submit_answer，配合 named toolChoice。
  * BEV-377 P0-2：用 FORCED_SUBMIT_ANSWER_TOOL 而非普通 SUBMIT_ANSWER_TOOL——收口指令与闸门

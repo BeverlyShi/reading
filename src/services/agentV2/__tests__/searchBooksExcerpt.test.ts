@@ -58,6 +58,31 @@ describe('excerptForRank', () => {
     expect(excerptForRank(chunk, 5)).toHaveLength(900);
     expect(excerptForRank(chunk, 99)).toHaveLength(900);
   });
+
+  it('S04 回归：query 命中的 neuroinflammation 机制句完整交付，不在 disrupting 后腰斩', () => {
+    const prefix = `${'Earlier background does not answer the mechanism. '.repeat(21)}\n`;
+    const answer = 'A Busy Brain is caused by neuroinflammation disrupting the signaling pathways that regulate attention and energy.';
+    const chunk = `${prefix}${answer} More unrelated discussion follows. ${'z'.repeat(300)}`;
+
+    const excerpt = excerptForRank(chunk, 3, 'physiological mechanism neuroinflammation disrupting attention');
+
+    expect(excerpt).toContain(answer);
+    expect(excerpt).not.toMatch(/neuroinflammation disrupting$/);
+    expect(excerpt.length).toBeLessThanOrEqual(900);
+  });
+
+  it('咖啡/酒精回归：命中模式名称时连同下一句的问题解释一起完整交付', () => {
+    const prefix = `${'General discussion about a busy lifestyle. '.repeat(22)}\n`;
+    const label = 'The book calls this the stimulant-sedative cycle.';
+    const explanation = 'The problem is that caffeine and alcohol keep overriding the body’s natural signals instead of restoring its ability to regulate energy and sleep.';
+    const chunk = `${prefix}${label} ${explanation} ${'Later material. '.repeat(30)}`;
+
+    const excerpt = excerptForRank(chunk, 3, 'stimulant sedative cycle caffeine alcohol problem');
+
+    expect(excerpt).toContain(label);
+    expect(excerpt).toContain(explanation);
+    expect(excerpt.length).toBeLessThanOrEqual(900);
+  });
 });
 
 describe('searchBooks 摘录元数据', () => {

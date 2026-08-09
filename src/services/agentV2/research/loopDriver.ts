@@ -43,7 +43,7 @@ import {
 import { estimateMessagesTokens, sliceByCodePoints } from '../tokens';
 import { MIN_VERIFIABLE_QUOTE_CHARS, normalizedLengthOf } from './quoteVerification';
 import { COVERAGE_SEARCH_CALLS_BUDGET, DEFAULT_RESEARCH_BUDGET, SINGLE_POINT_SEARCH_CALLS_BUDGET } from './limits';
-import { forcedClosureTools, researchPhaseTools } from './toolDefinitions';
+import { forcedClosureTools, researchPhaseTools, submitAnswerOnlyTools } from './toolDefinitions';
 import { FORCED_CLOSURE_MAX_TOKENS } from './researcherCall';
 import { assembleMessages } from './loopMessages';
 import { callResearcherTurn } from './loopTurn';
@@ -52,6 +52,18 @@ import { deriveResearchProgress } from './researchProgress';
 import { locateResumePoint } from './registryRecovery';
 import { groupCoverageRefs, resolveCoverageScope } from './tools/coverageBooks';
 import { allSourcesExhausted } from './tools/toolGate';
+import {
+  buildSufficientGateMessage,
+  deriveSufficiencyCheckpoint,
+  latestCompletedSearchTurn,
+  searchCallsFromNextQueries,
+  type SufficiencyCheckpoint,
+} from './sufficiencyCheckpoint';
+import {
+  assertSufficiencyGateResultShape,
+  parseSufficiencyGateResult,
+  type SufficiencyGateResult,
+} from './sufficiencyGate';
 import {
   SYSTEM_FORCED_SUBMIT_TOOL_USE_ID,
   type LoopCtx,
@@ -386,6 +398,35 @@ function openGapIdsFromProgress(
     .map(dimension => dimension.id);
 }
 
+type SufficiencyGateOperationOutput =
+  | { kind: 'skipped' }
+  | { kind: 'judged'; checkpoint: SufficiencyCheckpoint; result: SufficiencyGateResult };
+
+function assertSufficiencyGateOperationOutput(value: unknown): asserts value is SufficiencyGateOperationOutput {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new ProtocolValidationError('SufficiencyGateOperation', 'expected an object');
+  }
+  const output = value as Partial<SufficiencyGateOperationOutput>;
+  if (output.kind === 'skipped') return;
+  if (output.kind !== 'judged' || !output.checkpoint || !output.result) {
+    throw new ProtocolValidationError('SufficiencyGateOperation', 'invalid operation output');
+  }
+  if (!Number.isInteger(output.checkpoint.sourceTurn)) {
+    throw new ProtocolValidationError('SufficiencyGateOperation', 'sourceTurn must be an integer');
+  }
+  if (!Array.isArray(output.checkpoint.openRequiredGapIds)
+    || !output.checkpoint.canonicalProgress
+    || !Array.isArray(output.checkpoint.canonicalProgress.answerDimensions)) {
+    throw new ProtocolValidationError('SufficiencyGateOperation', 'canonical progress snapshot is missing');
+  }
+  assertSufficiencyGateResultShape(output.result);
+  parseSufficiencyGateResult(
+    output.result,
+    output.checkpoint.input,
+    output.checkpoint.currentQueriesByGap,
+  );
+}
+
 // ── 主循环：guard → 组装 messages → 幂等模型调用 → landTurn ─────────────────
 
 async function mainLoop(
@@ -476,6 +517,68 @@ async function mainLoop(
     const forced = newlyForced || alreadyForced;
 
     const turnIndex = budget.turnCount;
+    const turnStartedAt = Date.now();
+
+    let sufficientGate: Extract<SufficiencyGateOperationOutput, { kind: 'judged' }> | undefined;
+    if (!forced && deps.sufficiencyGate) {
+      const transcript = await deps.transcript.loadTranscript(researchSessionId);
+      const sourceTurn = latestCompletedSearchTurn(transcript);
+      if (sourceTurn !== undefined) {
+        try {
+          const gateOutput = await runIdempotentOperation({
+            repository: deps.repository,
+            task,
+            phase: 'research',
+            operationId: `sufficiency_gate:${researchSessionId}:${sourceTurn}`,
+            attempt: 0,
+            recover: true,
+            now: deps.now,
+            execute: async (): Promise<SufficiencyGateOperationOutput> => {
+              const currentTranscript = await deps.transcript.loadTranscript(researchSessionId);
+              const checkpoint = await deriveSufficiencyCheckpoint({
+                session,
+                transcript: currentTranscript,
+                sourceTurn,
+                registry: deps.registry,
+              });
+              if (!checkpoint) return { kind: 'skipped' };
+              const judged = await deps.sufficiencyGate!.judge(checkpoint.input, signal);
+              const result = parseSufficiencyGateResult(
+                judged,
+                checkpoint.input,
+                checkpoint.currentQueriesByGap,
+              );
+              return { kind: 'judged', checkpoint, result };
+            },
+            validate: assertSufficiencyGateOperationOutput,
+          });
+          if (gateOutput.kind === 'judged') {
+            if (gateOutput.result.verdict === 'insufficient') {
+              const searchCalls = searchCallsFromNextQueries(gateOutput.checkpoint, gateOutput.result);
+              if (searchCalls) {
+                emitRuntimeEvent(deps.eventSink, task, { type: 'research_turn_started', turnIndex }, deps.now);
+                const land = await landTurn({
+                  ctx,
+                  session,
+                  turnIndex,
+                  fullToolCalls: searchCalls,
+                  workToolUseIds: new Set(searchCalls.map(call => call.toolUseId)),
+                });
+                await deps.registry.addElapsedMs(researchSessionId, Date.now() - turnStartedAt);
+                if (land.kind !== 'continue') return land;
+                continue;
+              }
+            } else {
+              sufficientGate = gateOutput;
+            }
+          }
+        } catch (error) {
+          if (signal.aborted || isAbortError(error)) return cancelDueToAbort(deps, researchSessionId);
+          // Gate 是优化层：模型、协议、映射或幂等读取失败时均回到原 Researcher，不阻断研究。
+          console.warn('[agentV2] Evidence Sufficiency Gate 降级：', error);
+        }
+      }
+    }
 
     // P0-1：forced 且已连续收口失败达到阈值——不再问模型，系统代提交（见上方常量/函数注释）。
     if (forced) {
@@ -486,7 +589,6 @@ async function mainLoop(
     }
 
     emitRuntimeEvent(deps.eventSink, task, { type: 'research_turn_started', turnIndex }, deps.now);
-    const turnStartedAt = Date.now();
 
     let assistantTurn;
     try {
@@ -501,6 +603,12 @@ async function mainLoop(
         execute: async () => {
           const transcript = await deps.transcript.loadTranscript(researchSessionId);
           const messages = assembleMessages(session, transcript);
+          if (sufficientGate) {
+            messages.push({
+              role: 'user',
+              content: buildSufficientGateMessage(sufficientGate.checkpoint, sufficientGate.result),
+            });
+          }
           // F12：估算本身要扫全量 messages，先问开关再算（生产环境两个消费方都关，白扫）。
           if (researchPromptBudgetTraceEnabled()) {
             traceV2ResearchPromptBudget(researchSessionId, turnIndex, researchPromptBudgetOf(messages));
@@ -508,10 +616,12 @@ async function mainLoop(
           // BEV-386：forced 轮的 submit_answer 措辞按触发维度分支（sources_exhausted 专属
           // 措辞见 toolDefinitions.ts 头注释），closureReasonForGuardDimension 未收录的维度
           // （理论上不该发生）回退 undefined，forcedClosureTools 据此走通用「预算耗尽」措辞。
-          const tools = forced
+          const tools = sufficientGate
+            ? submitAnswerOnlyTools()
+            : forced
             ? forcedClosureTools(closureReasonForGuardDimension(closureDimension as string))
             : researchPhaseTools(session.contract.sourceConstraint.mode);
-          const toolChoice = forced ? SUBMIT_ANSWER_TOOL_CHOICE : 'required';
+          const toolChoice = forced || sufficientGate ? SUBMIT_ANSWER_TOOL_CHOICE : 'required';
           // 延迟优化第三轮：仅强制收口轮收紧 maxTokens（见 research/researcherCall.ts
           // FORCED_CLOSURE_MAX_TOKENS 注释），正常研究轮不传，沿用默认实现的 4000。
           const maxTokens = forced ? FORCED_CLOSURE_MAX_TOKENS : undefined;

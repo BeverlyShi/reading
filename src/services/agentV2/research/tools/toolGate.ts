@@ -564,4 +564,6 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
     + 'supportingAliases，不得改变维度结构或 necessity。',
   invalid_progress_update: '研究进展更新无效：只能更新入口定义的维度，并使用已登记证据别名。',
   multiple_progress_updates: '每轮最多调用一次 update_research_progress。',
+  progress_search_required: 'update_research_progress 只能在继续研究时使用，并且同轮必须检索至少一个更新后仍开放的 required gap。',
+  progress_submit_required: '这次进度更新会使全部 required 维度均已 supported；不要单独更新进度，应立即调用 submit_answer，并在 assessment 中提交终态清单。',
 };

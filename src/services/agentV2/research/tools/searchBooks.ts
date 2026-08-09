@@ -84,17 +84,99 @@ const SNIPPET_BUDGET_BY_RANK = [1400, 1000, 1000, 900, 900, 900];
  */
 const SENTENCE_BACKOFF_MIN_RATIO = 0.9;
 
+const QUERY_STOP_WORDS = new Set([
+  'about', 'according', 'author', 'book', 'does', 'from', 'have', 'into', 'that', 'the', 'their',
+  'these', 'this', 'what', 'when', 'where', 'which', 'with', 'why',
+]);
+
+interface TextSpan {
+  start: number;
+  end: number;
+}
+
 function snippetBudgetForRank(rank: number): number {
   return SNIPPET_BUDGET_BY_RANK[Math.min(rank, SNIPPET_BUDGET_BY_RANK.length - 1)];
 }
 
+function sentenceSpans(text: string): TextSpan[] {
+  const spans: TextSpan[] = [];
+  const boundary = /[.!?。！？…]+["'”’\)\]]*|\n+/g;
+  let start = 0;
+  for (let match = boundary.exec(text); match; match = boundary.exec(text)) {
+    const end = match.index + match[0].length;
+    if (text.slice(start, end).trim()) spans.push({ start, end });
+    start = end;
+  }
+  if (text.slice(start).trim()) spans.push({ start, end: text.length });
+  return spans;
+}
+
+function queryTerms(query: string): string[] {
+  const terms = query.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const expanded = terms.flatMap(term => {
+    if (!/^\p{Script=Han}+$/u.test(term) || term.length <= 4) return [term];
+    const grams: string[] = [];
+    for (const width of [4, 3, 2]) {
+      for (let i = 0; i <= term.length - width; i += 1) grams.push(term.slice(i, i + width));
+    }
+    return grams;
+  });
+  return [...new Set(expanded)]
+    .filter(term => term.length >= 2 && !QUERY_STOP_WORDS.has(term))
+    .sort((a, b) => b.length - a.length);
+}
+
+function querySentence(text: string, query: string): TextSpan | undefined {
+  const normalized = text.toLocaleLowerCase();
+  const terms = queryTerms(query).filter(term => normalized.includes(term));
+  if (terms.length === 0) return undefined;
+
+  let best: { span: TextSpan; score: number } | undefined;
+  for (const span of sentenceSpans(text)) {
+    const sentence = normalized.slice(span.start, span.end);
+    const score = terms.reduce((sum, term) => sentence.includes(term) ? sum + term.length ** 2 : sum, 0);
+    if (score > 0 && (!best || score > best.score)) best = { span, score };
+  }
+  return best?.span;
+}
+
+function excerptAroundSentence(text: string, target: TextSpan, budget: number): string {
+  const spans = sentenceSpans(text);
+  const targetIndex = spans.findIndex(span => span.start === target.start && span.end === target.end);
+  if (targetIndex < 0) return sliceByCodePoints(text, budget);
+  if (Array.from(text.slice(target.start, target.end)).length > budget) {
+    return sliceByCodePoints(text.slice(target.start), budget);
+  }
+
+  let left = targetIndex;
+  let right = targetIndex;
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    if (right + 1 < spans.length
+      && Array.from(text.slice(spans[left].start, spans[right + 1].end)).length <= budget) {
+      right += 1;
+      expanded = true;
+    }
+    if (left > 0
+      && Array.from(text.slice(spans[left - 1].start, spans[right].end)).length <= budget) {
+      left -= 1;
+      expanded = true;
+    }
+  }
+  return text.slice(spans[left].start, spans[right].end);
+}
+
 /**
- * 按名次生成候选摘录：短 chunk 整段给；超预算时硬切到预算，再仅在代价很小时回退到最近的
- * 句子边界。纯函数，导出供单测直接驱动。
+ * 按名次生成候选摘录：短 chunk 整段给；超预算且 query 能在原文找到词面锚点时，优先交付
+ * 命中句及其相邻完整句，避免答案句恰好落在前缀预算边界时被腰斩。没有词面锚点时维持既有
+ * 保守前缀策略。纯函数，导出供单测直接驱动。
  */
-export function excerptForRank(text: string, rank: number): string {
+export function excerptForRank(text: string, rank: number, query = ''): string {
   const budget = snippetBudgetForRank(rank);
   if (text.length <= budget) return text;
+  const target = querySentence(text, query);
+  if (target) return excerptAroundSentence(text, target, budget);
   const hard = sliceByCodePoints(text, budget);
   const floor = Math.floor(budget * SENTENCE_BACKOFF_MIN_RATIO);
   // 每次新建正则，避免模块级 /g 正则的 lastIndex 在调用间残留。
@@ -138,7 +220,7 @@ function toResult(
 ): NormalizedSearchResult {
   const { chunk } = hit;
   const bookTitle = bookTitles.get(chunk.bookId) ?? chunk.bookId;
-  const snippet = excerptForRank(chunk.text, rank);
+  const snippet = excerptForRank(chunk.text, rank, action.query);
   const contextNote = chunk.contextText
     ? sliceByCodePoints(chunk.contextText, NOTE_MAX_CHARS_PER_CANDIDATE)
     : undefined;
