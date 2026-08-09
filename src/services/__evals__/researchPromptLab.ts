@@ -42,7 +42,7 @@ import { attemptFingerprint, gapFingerprint } from '../agentV2/research/queryFin
 import { DEFAULT_RESEARCH_BUDGET } from '../agentV2/research/limits';
 import { FORCED_CLOSURE_MAX_TOKENS, RESEARCHER_CALL_MAX_TOKENS } from '../agentV2/research/researcherCall';
 import { listResearchSessionsV2 } from '../agentV2/persistence/registrySessionStore';
-import { loadTranscript } from '../agentV2/persistence/transcriptStore';
+import { countTranscriptTurns, loadTranscript } from '../agentV2/persistence/transcriptStore';
 
 export const RESEARCH_PROMPT_LAB_RESULT_FILE = 'dev-logs/prompt-evals/research-prompt-lab-result.json';
 
@@ -595,18 +595,17 @@ export function researchPromptLabConfig(id: string, input?: ResearchLabInput): R
 
 export async function researchPromptLabSessions(id: string, limit = 30): Promise<ResearchLabSessionsResult> {
   const sessions = await listResearchSessionsV2(limit);
-  const summaries: ResearchLabSessionSummary[] = [];
-  for (const session of sessions) {
-    const transcript = await loadTranscript(session.researchSessionId);
-    summaries.push({
-      researchSessionId: session.researchSessionId,
-      taskId: session.taskId,
-      status: session.status,
-      question: session.contract.resolvedQuestion ?? '（未给出）',
-      sourceMode: session.contract.sourceConstraint.mode,
-      turnCount: transcript.filter(e => e.kind === 'assistant').length,
-    });
-  }
+  // 轮数走 countTranscriptTurns 的一条 GROUP BY，不逐个 loadTranscript——那会把几十份
+  // transcript 全文拉进内存只为数个数，列表页会明显变慢甚至撞上指令超时。
+  const turnCounts = await countTranscriptTurns(sessions.map(s => s.researchSessionId));
+  const summaries: ResearchLabSessionSummary[] = sessions.map(session => ({
+    researchSessionId: session.researchSessionId,
+    taskId: session.taskId,
+    status: session.status,
+    question: session.contract.resolvedQuestion ?? '（未给出）',
+    sourceMode: session.contract.sourceConstraint.mode,
+    turnCount: turnCounts.get(session.researchSessionId) ?? 0,
+  }));
   return { id, kind: 'research-sessions', createdAt: new Date().toISOString(), sessions: summaries };
 }
 

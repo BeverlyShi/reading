@@ -229,7 +229,7 @@ const state = {
     seededFrom: localStorage.getItem('reading.researchLab.seedFingerprint') || '',
     targetBranch: '', branchTouched: false,
     // 输入状态：从真实会话导入的底稿 + 可拨的旋钮
-    sessions: [], selectedSessionId: '', upToTurn: '', importing: false,
+    sessions: [], sessionsLoaded: false, selectedSessionId: '', upToTurn: '', importing: false,
     contract: null, turns: [],
     turnKind: 'normal', closureReason: 'search_budget',
     budgetRemaining: { searchCalls: 4, pageReads: 6 },
@@ -793,7 +793,7 @@ async function pollAgent() {
       if (run) run.disabled = busy || !online || !r.loaded || !r.contract;
       const reload = $('#researchReloadBtn');
       if (reload) reload.disabled = busy || !online;
-      if (!r.loaded && !busy && online) void loadResearchLabConfig();
+      void ensureResearchLabReady();
       return;
     }
     const run = $('#promptRunBtn');
@@ -2545,6 +2545,7 @@ async function loadResearchSessions() {
     const command = await postResearchCommand('research-prompt-sessions', {});
     const result = await waitForResearchLabResult(command.id, 60000);
     r.sessions = result.sessions || [];
+    r.sessionsLoaded = true;
     if (!r.selectedSessionId && r.sessions.length) r.selectedSessionId = r.sessions[0].researchSessionId;
     if (!r.sessions.length) r.notice = '开发库里还没有 v2 研究会话——先在 app 里跑一次带研究环的提问。';
   } catch (error) {
@@ -2552,6 +2553,33 @@ async function loadResearchSessions() {
   } finally {
     r.importing = false;
     renderResearchLabView();
+  }
+}
+
+/**
+ * 进入研究环时该自备的两样东西：会话列表 + 生产 Prompt/Tools。**必须串行**——指令通道
+ * 一次只认一条指令（server.mjs 的 commandPending 会 409），并发下发第二条必被拒。
+ * 会话列表排在前面：没有底稿时「读取生产配置」也拼不出实际输入。
+ */
+let researchReadyInFlight = false;
+let researchReadyFailedAt = 0;
+const RESEARCH_READY_RETRY_MS = 15000;
+
+async function ensureResearchLabReady() {
+  const r = state.researchLab;
+  if (researchReadyInFlight || !state.agent?.online) return;
+  if (r.loading || r.running || r.importing) return;
+  if (r.sessionsLoaded && r.loaded) return;
+  // 失败退避：pollAgent 每 2s 就会走到这里，读取失败后若立刻重试等于把指令通道刷爆。
+  // 隔 15s 再自动试一次，期间用户随时可以点旁边两个按钮手动重来。
+  if (researchReadyFailedAt && Date.now() - researchReadyFailedAt < RESEARCH_READY_RETRY_MS) return;
+  researchReadyInFlight = true;
+  try {
+    if (!r.sessionsLoaded) await loadResearchSessions();
+    if (!r.loaded) await loadResearchLabConfig();
+    researchReadyFailedAt = (r.sessionsLoaded && r.loaded) ? 0 : Date.now();
+  } finally {
+    researchReadyInFlight = false;
   }
 }
 
@@ -2713,9 +2741,13 @@ function renderResearchLabView() {
   const branchOptions = [`<option value="">保持当前（不切分支）${currentBranch ? ' · 当前 ' + esc(currentBranch) : ''}</option>`]
     .concat(sortBranchesMainFirst(state.agent?.heartbeat?.branches || []).map(b =>
       `<option value="${esc(b.name)}" ${r.targetBranch === b.name ? 'selected' : ''}>${esc(b.name)}${b.name === currentBranch ? '（当前）' : ''} — ${esc((b.subject || '').slice(0, 36))}</option>`));
+  const emptySessionLabel = !online ? '（Reading App 未运行）'
+    : r.importing ? '（读取中…）'
+    : r.sessionsLoaded ? '（开发库里还没有 v2 研究会话）'
+    : '（读取中…）';
   const sessionOptions = r.sessions.length
     ? r.sessions.map(s => `<option value="${esc(s.researchSessionId)}" ${r.selectedSessionId === s.researchSessionId ? 'selected' : ''}>${esc(s.question.slice(0, 42))} · ${s.turnCount} 轮 · ${esc(s.status)}</option>`).join('')
-    : '<option value="">（点「拉取会话列表」）</option>';
+    : `<option value="">${emptySessionLabel}</option>`;
   const contract = r.contract;
 
   $('#viewRoot').innerHTML = `<div class="prompt-lab-view">
@@ -2739,7 +2771,7 @@ function renderResearchLabView() {
       <div class="cfg">
         <label>研究会话 <select id="researchSessionSel" ${busy ? 'disabled' : ''}>${sessionOptions}</select></label>
         <label>定格到第 <input id="researchUpTo" type="number" min="0" style="width:64px" value="${esc(String(r.upToTurn))}" placeholder="全部" ${busy ? 'disabled' : ''}/> 轮之前</label>
-        <button class="btn sm" id="researchSessionsBtn" ${busy || !online ? 'disabled' : ''}>${r.importing ? '处理中…' : '拉取会话列表'}</button>
+        <button class="btn sm" id="researchSessionsBtn" ${busy || !online ? 'disabled' : ''}>${r.importing ? '读取中…' : '刷新会话列表'}</button>
         <button class="btn sm" id="researchImportBtn" ${busy || !online || !r.selectedSessionId ? 'disabled' : ''}>导入底稿</button>
       </div>
       ${contract ? `<div class="prompt-meta">
@@ -2805,21 +2837,23 @@ function renderResearchLabView() {
   });
   $('#researchReloadBtn')?.addEventListener('click', () => {
     if (willSwitch && !confirm(`将把 app 切到 ${pendingBranch} 分支再读取它的生产 Prompt / Tools（会触发重载，Rust 变更需重编译）。\n候选 Prompt 与工具草稿会被该分支的版本覆盖。继续？`)) return;
+    researchReadyFailedAt = 0;
     void loadResearchLabConfig();
   });
-  $('#researchSessionsBtn')?.addEventListener('click', () => { void loadResearchSessions(); });
+  // 手动点按钮一律清掉自动重试的退避计时，不让用户等那 15s
+  $('#researchSessionsBtn')?.addEventListener('click', () => { researchReadyFailedAt = 0; void loadResearchSessions(); });
   $('#researchImportBtn')?.addEventListener('click', () => { void importResearchSession(); });
   $('#researchSessionSel')?.addEventListener('change', event => { r.selectedSessionId = event.target.value; });
   $('#researchUpTo')?.addEventListener('input', event => { r.upToTurn = event.target.value; });
   $('#researchTurnKind')?.addEventListener('change', event => {
     r.turnKind = event.target.value;
     // 工具集随轮次类型变，必须重新读生产配置，否则名字集合校验必失败
-    r.loaded = false;
+    r.loaded = false; researchReadyFailedAt = 0;
     renderResearchLabView();
     void loadResearchLabConfig();
   });
   $('#researchClosureReason')?.addEventListener('change', event => {
-    r.closureReason = event.target.value; r.loaded = false; renderResearchLabView(); void loadResearchLabConfig();
+    r.closureReason = event.target.value; r.loaded = false; researchReadyFailedAt = 0; renderResearchLabView(); void loadResearchLabConfig();
   });
   $('#researchBudgetSearch')?.addEventListener('input', event => { r.budgetRemaining.searchCalls = event.target.value; });
   $('#researchBudgetRead')?.addEventListener('input', event => { r.budgetRemaining.pageReads = event.target.value; });
@@ -2863,6 +2897,10 @@ function renderResearchLabView() {
     r.result = null;
     renderResearchLabView();
   }));
+
+  // 首次进入立刻自备会话列表与生产配置，不等 pollAgent 那 2s；ensureResearchLabReady
+  // 自带在途与已就绪的双重防抖，重复渲染不会重复下发指令。
+  if (!r.sessionsLoaded || !r.loaded) setTimeout(() => { void ensureResearchLabReady(); }, 0);
 }
 
 // ── 启动 ────────────────────────────────────────────────────────
