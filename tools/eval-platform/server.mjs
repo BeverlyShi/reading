@@ -14,10 +14,15 @@
  *  - investment-coverage-evals/eval-command.json           平台→app 指令（start/stop/export-questions）
  *  - investment-coverage-evals/eval-command-ack.json        app→平台 指令回执
  *  - investment-coverage-evals/app-heartbeat.json           app 心跳（在线/当前分支/dirty/分支列表）
- *  - prompt-evals/prompt-lab-result.json                    Prompt 实验台最新结果
- *  - prompt-evals/prompt-eval-<id>.json                     Prompt 测试历史结果
+ *  - prompt-evals/prompt-lab-result.json                    探测环 Prompt 实验台最新结果
+ *  - prompt-evals/prompt-eval-<id>.json                     探测环 Prompt 测试历史结果
+ *  - prompt-evals/research-prompt-lab-result.json           研究环 Prompt 实验台最新结果
+ *  - prompt-evals/research-prompt-eval-<id>.json            研究环 Prompt 测试历史结果
  *  - chat-trace/chat-trace-*.ndjson                        trace 事件（runId/questionId 关联；
  *      BEV-368 起日常对话额外带 conversationId/taskId 关联，见 /api/conversations + reading-sby.db）
+ * 另有一路只读 sqlite（AppData/reading-sby.db，RAG_EVAL_DB 可覆盖）：对话列表
+ * （/api/conversations）与研究环实验台的会话列表（/api/research-sessions）都从库里直接读，
+ * 不经指令通道——那是数据不是代码，跟 app 正在跑哪条分支无关。
  *
  * 启动：pnpm eval:platform（端口 1424，EVAL_PLATFORM_PORT 可覆盖；
  *       日志目录默认 macOS AppData，EVAL_LOGS_DIR 可覆盖）。
@@ -47,6 +52,7 @@ const EVALS_DIR = join(LOGS_DIR, 'investment-coverage-evals');
 const TRACE_DIR = join(LOGS_DIR, 'chat-trace');
 const PROMPT_EVALS_DIR = join(LOGS_DIR, 'prompt-evals');
 const PROMPT_LAB_RESULT_FILE = join(PROMPT_EVALS_DIR, 'prompt-lab-result.json');
+const RESEARCH_PROMPT_LAB_RESULT_FILE = join(PROMPT_EVALS_DIR, 'research-prompt-lab-result.json');
 // BEV-368：主题库——每个主题一个文件 { name, topicName, questions[] }。切主题时把
 // questions 写进 question-set.override.json（格式不变），topicName 写进 active-topic.json。
 const THEMES_DIR = join(EVALS_DIR, 'themes');
@@ -435,6 +441,22 @@ async function collectTrace(runId, questionId, cap = 4000) {
 }
 
 /**
+ * 会话标题解析器：给一行 agent_conversations（id/scope_kind/scope_id）解出人类可读名。
+ * 「对话」页签和研究环实验台的会话列表共用同一口径——同一个会话在两处必须同名。
+ */
+function conversationTitleIndex(db) {
+  const projectNames = new Map(db.prepare('SELECT id, name FROM projects').all().map(r => [r.id, r.name]));
+  const bookTitles = new Map(db.prepare('SELECT id, title FROM books').all().map(r => [r.id, r.title]));
+  return (row) => {
+    if (row.scope_kind === 'project') return projectNames.get(row.scope_id) ?? row.scope_id ?? row.id;
+    if (row.scope_kind === 'book') return bookTitles.get(row.scope_id) ?? row.scope_id ?? row.id;
+    // scope_kind === 'topic'：scope_id 落盘时就是主题名本身（conversationKeyFor 未产出过
+    // topic: 前缀的会话，历史遗留数据靠 scope_id 直接读，见 conversationKey.ts）。
+    return row.scope_id ?? row.id;
+  };
+}
+
+/**
  * BEV-368：对话列表——sqlite 只读打开 agent_conversations/agent_tasks/projects/books，
  * 按 conversationId 分组任务，标题按 scope_kind 尽力解出人类可读名（取不到就落 scope_id）。
  * DB 打不开/表不存在均降级为 { conversations: [], error }，不抛出（由 /api/conversations
@@ -456,8 +478,7 @@ async function loadConversations() {
     const taskRows = db.prepare(
       'SELECT task_id, run_id, conversation_id, request, created_at FROM agent_tasks ORDER BY created_at ASC',
     ).all();
-    const projectNames = new Map(db.prepare('SELECT id, name FROM projects').all().map(r => [r.id, r.name]));
-    const bookTitles = new Map(db.prepare('SELECT id, title FROM books').all().map(r => [r.id, r.title]));
+    const titleFor = conversationTitleIndex(db);
 
     const tasksByConv = new Map();
     for (const t of taskRows) {
@@ -477,14 +498,6 @@ async function loadConversations() {
       });
       tasksByConv.set(t.conversation_id, list);
     }
-
-    const titleFor = (row) => {
-      if (row.scope_kind === 'project') return projectNames.get(row.scope_id) ?? row.scope_id ?? row.id;
-      if (row.scope_kind === 'book') return bookTitles.get(row.scope_id) ?? row.scope_id ?? row.id;
-      // scope_kind === 'topic'：scope_id 落盘时就是主题名本身（conversationKeyFor 未产出过
-      // topic: 前缀的会话，历史遗留数据靠 scope_id 直接读，见 conversationKey.ts）。
-      return row.scope_id ?? row.id;
-    };
 
     const conversations = convRows.map(row => {
       const tasks = tasksByConv.get(row.id) ?? [];
@@ -572,6 +585,93 @@ async function loadAllConversations() {
   return daily.error ? { conversations, error: daily.error } : { conversations };
 }
 
+/**
+ * 研究环实验台的会话列表——和「对话」页签同一个 sqlite 口径，不走 app 指令通道。
+ *
+ * 搬回服务端读库的理由：这里要的是数据不是代码。生产 Prompt / Tools 有版本之分（必须从
+ * app 正在跑的那条分支取），会话列表没有——它只是库里的行。压在指令通道上反而有两处代价：
+ * 通道一次只认一条指令，纯查询会跟「读取生产配置」抢；app 没起时列表干脆是空的。
+ *
+ * 但真正的动因是列表本身要能认人：光有 contract.resolvedQuestion 时，同一道题跑过几十遍
+ * 的会话在下拉里长得一模一样，根本挑不出「刚才那次」。所以这里把「对话」页签已经解出来的
+ * 几样一并带上——所属对话、原始用户消息、提问时间。
+ *
+ * 只列 contract 与 budget_limits 都齐全的行：二者任一缺失就不是可用的 v2 会话（同
+ * registrySessionStore.rowToSession），列出来也只会在导入时报「找不到研究会话」。
+ * DB 打不开/表不存在均降级为 { sessions: [], error }，与 /api/conversations 同一态度。
+ */
+async function loadResearchSessions(limit = 100) {
+  let db;
+  try {
+    db = new DatabaseSync(RAG_DB_PATH, { readOnly: true });
+  } catch (error) {
+    return { sessions: [], error: `sqlite 打开失败：${error instanceof Error ? error.message : String(error)}` };
+  }
+  try {
+    const rows = db.prepare(
+      `SELECT research_session_id, task_id, conversation_id, status, contract, updated_at
+         FROM agent_research_sessions
+        WHERE contract IS NOT NULL AND budget_limits IS NOT NULL
+        ORDER BY updated_at DESC LIMIT ?`,
+    ).all(Math.max(1, Math.min(500, Math.trunc(limit) || 100)));
+
+    const ids = rows.map(r => r.research_session_id);
+    // 轮数走一条 GROUP BY（ordinal=0 即每轮的 assistant 行），不逐个拉 transcript 全文。
+    const turnCounts = new Map(ids.length ? db.prepare(
+      `SELECT research_session_id, COUNT(*) AS turns FROM agent_research_transcript
+        WHERE research_session_id IN (${ids.map(() => '?').join(',')}) AND ordinal = 0
+        GROUP BY research_session_id`,
+    ).all(...ids).map(r => [r.research_session_id, r.turns]) : []);
+
+    const taskIds = [...new Set(rows.map(r => r.task_id).filter(Boolean))];
+    const taskRows = new Map(taskIds.length ? db.prepare(
+      `SELECT task_id, run_id, request, created_at FROM agent_tasks
+        WHERE task_id IN (${taskIds.map(() => '?').join(',')})`,
+    ).all(...taskIds).map(r => [r.task_id, r]) : []);
+
+    const titleFor = conversationTitleIndex(db);
+    const convIndex = new Map(db.prepare('SELECT id, scope_kind, scope_id FROM agent_conversations')
+      .all().map(row => [row.id, { title: titleFor(row), scopeKind: row.scope_kind ?? null }]));
+
+    const sessions = rows.map(row => {
+      const task = taskRows.get(row.task_id) ?? null;
+      let userMessage = '';
+      if (task) {
+        try {
+          const req = JSON.parse(task.request);
+          if (typeof req.userMessage === 'string') userMessage = req.userMessage.slice(0, 200);
+        } catch {
+          // request 损坏：仍列出该会话，只是原始用户消息留空（还有契约问题可认）。
+        }
+      }
+      // 跑批默认不落 agent_tasks（userSessionWrites=false），拿不到 task 就只剩契约问题。
+      let contract = {};
+      try { contract = JSON.parse(row.contract) ?? {}; } catch { contract = {}; }
+      const conv = convIndex.get(row.conversation_id) ?? null;
+      return {
+        researchSessionId: row.research_session_id,
+        taskId: row.task_id,
+        conversationId: row.conversation_id,
+        conversationTitle: conv?.title ?? row.conversation_id,
+        scopeKind: conv?.scopeKind ?? null,
+        status: row.status,
+        question: contract.resolvedQuestion ?? '',
+        sourceMode: contract.sourceConstraint?.mode ?? '',
+        turnCount: turnCounts.get(row.research_session_id) ?? 0,
+        userMessage,
+        runId: task?.run_id ?? null,
+        askedAt: task ? new Date(task.created_at).toISOString() : null,
+        updatedAt: new Date(row.updated_at).toISOString(),
+      };
+    });
+    return { sessions };
+  } catch (error) {
+    return { sessions: [], error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    db.close();
+  }
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   try {
@@ -613,7 +713,14 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === '/api/prompt-lab/command' && req.method === 'POST') {
       const body = await readBody(req);
-      if (!['prompt-config', 'prompt-test'].includes(body.action)) {
+      // 探测环 prompt-* 与研究环 research-prompt-* 共用这一条指令通道：都是「平台下发 →
+      // app 执行 → 写结果文件」，只有结果落到哪个文件不同（见 /api/*-lab/result）。
+      const PROMPT_ACTIONS = [
+        'prompt-config', 'prompt-test',
+        'research-prompt-config', 'research-prompt-test',
+        'research-prompt-import',
+      ];
+      if (!PROMPT_ACTIONS.includes(body.action)) {
         sendJson(res, 400, { error: '非法 Prompt 实验 action' });
         return;
       }
@@ -630,6 +737,11 @@ const server = createServer(async (req, res) => {
         sendJson(res, 409, { error: 'App 正在执行另一条评测指令' });
         return;
       }
+      if (body.params?.targetBranch !== undefined
+        && (typeof body.params.targetBranch !== 'string' || !body.params.targetBranch.trim())) {
+        sendJson(res, 400, { error: 'targetBranch 必须是非空分支名' });
+        return;
+      }
       if (body.action === 'prompt-test') {
         if (!body.params?.context || typeof body.params.context !== 'object') {
           sendJson(res, 400, { error: 'ProbeContext 必须是对象' });
@@ -643,6 +755,38 @@ const server = createServer(async (req, res) => {
           sendJson(res, 400, { error: '候选 Tool Definitions 必须是非空数组' });
           return;
         }
+      }
+      if (body.action === 'research-prompt-test') {
+        const input = body.params?.researchInput;
+        if (!input || typeof input !== 'object') {
+          sendJson(res, 400, { error: '研究环输入必须是对象' });
+          return;
+        }
+        if (!input.contract || typeof input.contract !== 'object') {
+          sendJson(res, 400, { error: '研究环输入缺少冻结契约 contract' });
+          return;
+        }
+        if (!Array.isArray(input.turns)) {
+          sendJson(res, 400, { error: '研究环输入的 turns 必须是数组' });
+          return;
+        }
+        if (input.turnKind !== 'normal' && input.turnKind !== 'closure') {
+          sendJson(res, 400, { error: "turnKind 只能是 'normal' 或 'closure'" });
+          return;
+        }
+        if (typeof body.params?.candidatePrompt !== 'string' || !body.params.candidatePrompt.trim()) {
+          sendJson(res, 400, { error: '候选 System Prompt 不能为空' });
+          return;
+        }
+        if (!Array.isArray(body.params?.candidateTools) || body.params.candidateTools.length === 0) {
+          sendJson(res, 400, { error: '候选 Tool Definitions 必须是非空数组' });
+          return;
+        }
+      }
+      if (body.action === 'research-prompt-import'
+        && (typeof body.params?.researchSessionId !== 'string' || !body.params.researchSessionId.trim())) {
+        sendJson(res, 400, { error: '导入研究会话需要 researchSessionId' });
+        return;
       }
       const command = {
         id: randomUUID(),
@@ -662,6 +806,20 @@ const server = createServer(async (req, res) => {
         return;
       }
       const result = await readJsonFile(PROMPT_LAB_RESULT_FILE);
+      if (!result || result.id !== id) {
+        sendJson(res, 404, { error: '结果尚未生成' });
+        return;
+      }
+      sendJson(res, 200, result);
+      return;
+    }
+    if (url.pathname === '/api/research-prompt-lab/result') {
+      const id = url.searchParams.get('id');
+      if (!id) {
+        sendJson(res, 400, { error: '缺少指令 id' });
+        return;
+      }
+      const result = await readJsonFile(RESEARCH_PROMPT_LAB_RESULT_FILE);
       if (!result || result.id !== id) {
         sendJson(res, 404, { error: '结果尚未生成' });
         return;
@@ -820,6 +978,10 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === '/api/conversations') {
       sendJson(res, 200, await loadAllConversations());
+      return;
+    }
+    if (url.pathname === '/api/research-sessions') {
+      sendJson(res, 200, await loadResearchSessions(Number(url.searchParams.get('limit')) || 100));
       return;
     }
     if (url.pathname === '/api/trace') {
