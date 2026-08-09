@@ -19,11 +19,13 @@ const COMMAND_FILE = `${EVALS_DIR}/eval-command.json`;
 const ACK_FILE = `${EVALS_DIR}/eval-command-ack.json`;
 const HEARTBEAT_FILE = `${EVALS_DIR}/app-heartbeat.json`;
 
-/** 研究环实验台的四个指令共用一组参数，与探测环的 prompt-* 并列（见 researchPromptLab.ts） */
+/**
+ * 研究环实验台的三个指令共用一组参数，与探测环的 prompt-* 并列（见 researchPromptLab.ts）。
+ * 会话列表不在其列：那是纯数据，平台直接读库（/api/research-sessions），不占指令通道。
+ */
 type ResearchPromptAction =
   | 'research-prompt-config'
   | 'research-prompt-test'
-  | 'research-prompt-sessions'
   | 'research-prompt-import';
 
 interface EvalCommand {
@@ -184,7 +186,7 @@ async function handleCommand(cmd: EvalCommand, ack: EvalCommandAck | null): Prom
 
   if (
     cmd.action === 'research-prompt-config' || cmd.action === 'research-prompt-test'
-    || cmd.action === 'research-prompt-sessions' || cmd.action === 'research-prompt-import'
+    || cmd.action === 'research-prompt-import'
   ) {
     // 与探测环同款两段式切分支：researchPromptLab 直接引用运行时的 RESEARCHER_SYSTEM_PROMPT /
     // researchPhaseTools，切完读到的自然就是那条分支的定义。
@@ -194,9 +196,7 @@ async function handleCommand(cmd: EvalCommand, ack: EvalCommandAck | null): Prom
     try {
       const lab = await import('./researchPromptLab');
       let result: import('./researchPromptLab').ResearchPromptLabResult;
-      if (cmd.action === 'research-prompt-sessions') {
-        result = await lab.researchPromptLabSessions(cmd.id);
-      } else if (cmd.action === 'research-prompt-import') {
+      if (cmd.action === 'research-prompt-import') {
         result = await lab.researchPromptLabImport(
           cmd.id,
           cmd.params?.researchSessionId ?? '',

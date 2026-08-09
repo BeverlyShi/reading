@@ -41,8 +41,8 @@ import { resolveResources, searchableBookIds } from '../agentV2/research/resourc
 import { attemptFingerprint, gapFingerprint } from '../agentV2/research/queryFingerprint';
 import { DEFAULT_RESEARCH_BUDGET } from '../agentV2/research/limits';
 import { FORCED_CLOSURE_MAX_TOKENS, RESEARCHER_CALL_MAX_TOKENS } from '../agentV2/research/researcherCall';
-import { listResearchSessionsV2 } from '../agentV2/persistence/registrySessionStore';
-import { countTranscriptTurns, loadTranscript } from '../agentV2/persistence/transcriptStore';
+import { loadResearchSessionV2 } from '../agentV2/persistence/registrySessionStore';
+import { loadTranscript } from '../agentV2/persistence/transcriptStore';
 
 export const RESEARCH_PROMPT_LAB_RESULT_FILE = 'dev-logs/prompt-evals/research-prompt-lab-result.json';
 
@@ -133,23 +133,6 @@ export interface ResearchLabTestResult {
   arms: ResearchLabArmResult[];
 }
 
-/** 会话选择器用的摘要——平台列表只需要这些，不必把整个 contract 传过去 */
-export interface ResearchLabSessionSummary {
-  researchSessionId: string;
-  taskId: string;
-  status: string;
-  question: string;
-  sourceMode: string;
-  turnCount: number;
-}
-
-export interface ResearchLabSessionsResult {
-  id: string;
-  kind: 'research-sessions';
-  createdAt: string;
-  sessions: ResearchLabSessionSummary[];
-}
-
 /** 导入一个真实会话后平台拿到的完整底稿 */
 export interface ResearchLabImportResult {
   id: string;
@@ -162,7 +145,6 @@ export interface ResearchLabImportResult {
 export type ResearchPromptLabResult =
   | ResearchLabConfigResult
   | ResearchLabTestResult
-  | ResearchLabSessionsResult
   | ResearchLabImportResult;
 
 export interface ResearchPromptLabTestParams {
@@ -593,22 +575,6 @@ export function researchPromptLabConfig(id: string, input?: ResearchLabInput): R
 
 // ── 从真实会话导入底稿 ──────────────────────────────────────────────────────
 
-export async function researchPromptLabSessions(id: string, limit = 30): Promise<ResearchLabSessionsResult> {
-  const sessions = await listResearchSessionsV2(limit);
-  // 轮数走 countTranscriptTurns 的一条 GROUP BY，不逐个 loadTranscript——那会把几十份
-  // transcript 全文拉进内存只为数个数，列表页会明显变慢甚至撞上指令超时。
-  const turnCounts = await countTranscriptTurns(sessions.map(s => s.researchSessionId));
-  const summaries: ResearchLabSessionSummary[] = sessions.map(session => ({
-    researchSessionId: session.researchSessionId,
-    taskId: session.taskId,
-    status: session.status,
-    question: session.contract.resolvedQuestion ?? '（未给出）',
-    sourceMode: session.contract.sourceConstraint.mode,
-    turnCount: turnCounts.get(session.researchSessionId) ?? 0,
-  }));
-  return { id, kind: 'research-sessions', createdAt: new Date().toISOString(), sessions: summaries };
-}
-
 /**
  * 真实 transcript → 实验台底稿。导入的 tool_result 一律 mode='raw'：它们的文本本来就是
  * renderSearchToolResult 产出的，原样保留才叫真实；使用方要改哪一条，在平台上把它切成
@@ -621,8 +587,9 @@ export async function researchPromptLabImport(
   researchSessionId: string,
   upToTurn?: number,
 ): Promise<ResearchLabImportResult> {
-  const sessions = await listResearchSessionsV2(200);
-  const session = sessions.find(s => s.researchSessionId === researchSessionId);
+  // 按 id 直取，不在「最近 N 条」里找——平台的会话列表（/api/research-sessions）是服务端
+  // 直接读库出的，翻得比这里的任何窗口都深，用窗口找会在老会话上凭空报「找不到」。
+  const session = await loadResearchSessionV2(researchSessionId);
   if (!session) throw new Error(`找不到研究会话 ${researchSessionId}`);
   const transcript = await loadTranscript(researchSessionId);
 
