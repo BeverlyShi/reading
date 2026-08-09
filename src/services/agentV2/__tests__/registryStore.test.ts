@@ -137,6 +137,19 @@ describe('registryStore · closureReason（P0-3 semantic_sufficient 落库路径
     expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBeUndefined();
   });
 
+  // 回归：closureReason 校验白名单曾漏 protocol_repair_exhausted / duplicate_query_loop，
+  // markForcedClosure 落库这两个维度后会话 load（内部 assert）直接抛「invalid closureReason」。
+  // 白名单必须覆盖 closureReasonForGuardDimension 的全部映射结果。
+  it.each(['protocol_repair_exhausted', 'duplicate_query_loop'] as const)(
+    'markForcedClosure(%s) 落库后会话可正常 load，不被校验误杀',
+    async (dimension) => {
+      await seedSession();
+      await registryStore.markForcedClosure('rs-1', dimension);
+      const loaded = await registryStore.loadResearchSessionV2('rs-1');
+      expect(loaded?.closureReason).toBe(dimension);
+    },
+  );
+
   it('markAnswerPending 不覆盖 Guard 已落的 closureReason（COALESCE）', async () => {
     await seedSession();
     await registryStore.markForcedClosure('rs-1', 'max_search_calls');

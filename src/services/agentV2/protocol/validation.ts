@@ -330,9 +330,12 @@ export function assertResearchSessionV2(value: unknown): asserts value is Resear
   }
   optionalString(session.terminationReason, protocol, 'terminationReason');
   // P0-4a：两个正交收口字段（BEV-368 §8.5），nullable——老会话恒 undefined。
+  // 白名单必须覆盖 closureReasonForGuardDimension（protocol/registry.ts）的全部映射结果：
+  // 曾漏掉 protocol_repair_exhausted / duplicate_query_loop，markForcedClosure 落库后
+  // 会话恢复时在这里被误判非法直接抛错。
   if (session.closureReason !== undefined && ![
     'search_budget', 'read_budget', 'turn_limit', 'no_progress', 'elapsed_time', 'semantic_sufficient',
-    'sources_exhausted', 'gap_attempt_limit',
+    'sources_exhausted', 'gap_attempt_limit', 'protocol_repair_exhausted', 'duplicate_query_loop',
   ].includes(String(session.closureReason))) {
     throw new ProtocolValidationError(protocol, 'invalid closureReason');
   }
