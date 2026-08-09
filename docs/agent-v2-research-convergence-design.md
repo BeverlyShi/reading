@@ -1,6 +1,6 @@
 # Agent V2 研究收口方案与实施顺序
 
-> 状态：阶段 1 已实施，后续阶段待评测
+> 状态：阶段 1 已实施并完成首轮诊断性评测，后续顺序已按 Trace 校准
 > 日期：2026-08-09
 > 基准分支：`agent-v2-probe-entry-contract`
 > 范围：Probe → Researcher 研究任务建立、证据进度维护与停止研究
@@ -8,7 +8,7 @@
 
 ## 一句话说明
 
-把“研究什么”“研究到哪里”“找到了什么”“是否应该停止”拆成职责明确的状态；先通过 Prompt、Tool Contract 和确定性校验让单 Researcher 正确收口，再用评测数据决定是否需要更复杂的 Verifier。
+把“研究什么”“研究到哪里”“找到了什么”“是否应该停止”拆成职责明确的状态；先修正任务入口、检索语言、coverage 路由和记忆边界，再通过受控状态与确定性校验让单 Researcher 正确收口，最后才用评测数据决定是否需要更复杂的 Verifier。
 
 ## 一、产品类比：论文题目、提纲与资料卡
 
@@ -87,6 +87,34 @@ Tool description 规定：只要调用搜索工具，就仍有 required+missing�
 
 这不只是输出冗余，也会让局部搜索动作意外覆盖全局状态。
 
+### 2.3 阶段 1 首轮 Trace 对原方案的校准
+
+2026-08-09 使用《The Busy Brain Cure》在同一对话中完成了首轮诊断性运行。原计划为 20 题，实际留下 19 次任务运行、18 个不同问题：S17 重复执行，S14、S20 未执行。详细逐题结果见
+[`docs/evals/agent-v2-research-stop-busybrain-v1.md`](./evals/agent-v2-research-stop-busybrain-v1.md)。
+
+本轮不是统计意义上的稳定基线：每题只运行一次，也没有覆盖真正依赖历史指代的 follow-up。它足以发现协议级故障，但不能用于判断随机稳定性。
+
+关键结果：
+
+| 观察 | 数据 | 对方案的含义 |
+|---|---:|---|
+| Checklist 结构稳定 | 19/19 未发生 id/label/necessity 漂移 | 阶段 1 的“入口清单拥有定义权”方向有效 |
+| Probe 协议修复 | 10/19（52.6%） | 同一输出强制 `begin_research + 1～3 个 search` 不自然，应拆成交接两步 |
+| 搜索 Gate 拒绝 | 81/161（50.3%） | 入口 query、重复搜索与 gap 选择比停止判断更早失败 |
+| 查询语言不匹配 | 15 次 | 必须把材料语言变成显式检索契约，而不是仅靠 prompt 猜测 |
+| coverage 路由 | 19/19 均为 relevance | coverage 尚未真正接入，不能按原计划直接评估其收口能力 |
+| Researcher 主动 `submit_answer` | 7/19 | guard 仍是主要收口器，阶段 1 只消除了语义冲突，没有解决自主停止 |
+| 强制收口 | 11/19 任务、18 次事件 | Trace 必须记录确定原因，Researcher 也需要显式的 partial 交接协议 |
+| 搜索调用声明 complete | 0 次 | 删除搜索内 complete 路径是正确的，该自评字段没有保留价值 |
+| Answer Review 实质问题 | 35 个 | 停止正确性与答案生成正确性必须分开评测 |
+| 总 token | 1,260,792 | 全量 assessment 与 repair 是明确的成本问题，不宜长期保留 |
+
+据此，原方案需要三项调整：
+
+1. **入口优先于收口**：先消除 Probe 双工具协议、coverage 误路由和 query language mismatch，否则 Researcher 收口评测的输入不可信。
+2. **任务建立与搜索执行分权**：Probe 只创建 TaskContract 与 Checklist；Researcher 独占所有实际搜索，包括第一条搜索。
+3. **记忆进入 TaskContract 前必须过边界校验**：同一对话未出现明显串题，但出现了会话级约束误提升、普通名词误召回和错误答案固化，已经可能污染后续任务入口。
+
 ## 三、目标与非目标
 
 ### 3.1 目标
@@ -109,6 +137,12 @@ Tool description 规定：只要调用搜索工具，就仍有 required+missing�
 
 ```text
 用户问题
+   │
+   ▼
+Memory Boundary
+   ├── 当前轮显式约束
+   ├── 已验证的历史答案
+   └── 真正需要消解的指代
    │
    ▼
 Probe
@@ -210,6 +244,20 @@ interface ResearchProgress {
 
 ResearchProgress 可以引用 Registry，但不能替代 Registry。
 
+### 4.5 Memory Boundary：记忆是输入，不是任务真值
+
+同一对话中的 `recentTurns`、`rollingSummary` 和 `recalledTurns` 可以帮助 Probe 理解省略与指代，但不能直接覆盖当前用户消息。进入 TaskContract 前必须遵守：
+
+- 当前用户消息永远是 `activeGoal`；摘要里的目标只能标记为 `historicalGoal`；
+- 只有用户明确表达“后续都……”“这个对话只……”时，约束才能提升为 conversation scope；
+- “书中怎么说”“根据这本书”等表达默认只约束当前任务；
+- referent recall 只处理“它、这个方法、刚才那一点”等待消解表达，不能因为当前问题包含“这本书”“维生素 D”等普通实体就召回旧轮次；
+- 模型生成但未通过引用和 Answer Gate 的内容不得作为 validated prior answer 写入长期记忆；
+- 每条长期约束或历史答案至少保留 `originMessageId`、`scope`、`validationStatus`；
+- 裁剪优先级为：显式会话约束 → 已验证 prior answers → open threads → referents，不能让低价值实体先挤掉已验证答案。
+
+记忆的职责类似索引卡：它可以告诉 Probe “过去可能相关的内容在哪里”，不能替用户修改这次题目。
+
 ## 五、Turn 0 统一设计
 
 ### 5.1 relevance
@@ -217,9 +265,12 @@ ResearchProgress 可以引用 Registry，但不能替代 Registry。
 ```text
 Probe 冻结 TaskContract
   → 建立用户问题维度（全部 missing）
-  → 生成 1～3 条初始搜索，分别指向明确 gapId
-  → Researcher 根据搜索结果更新状态
+  → 仅调用 begin_research 完成交接
+  → Researcher 选择 required+missing gap
+  → Researcher 发起第一条搜索并根据结果更新状态
 ```
+
+`begin_research` 单独出现必须是合法的 Probe 终态。Probe 不再被要求在同一响应中同时输出 1～3 个搜索调用；否则任务定义权和研究执行权仍然混在同一个模型回合里，也会继续触发本轮 52.6% 的协议修复。
 
 ### 5.2 coverage
 
@@ -242,6 +293,14 @@ bootstrap / 读取真实结构后
 
 coverage bootstrap 仍可由代码构造空 query，不要求模型为每个章节发起一次搜索；但 bootstrap 前必须已有用户问题层的 ChecklistDefinition。
 
+coverage 的路由条件必须显式化：当用户要求全书、全部章节、完整枚举、按顺序复原长清单，或要求证明某内容是否存在于全书时，`evidenceGoal` 应为 coverage。普通跨章综合仍可为 relevance。代码至少要对 `resolvedScope` 与 `answerRequirements.exhaustive` 做一致性校验，避免模型把明显的 coverage 任务静默降成 relevance。
+
+### 5.3 Retrieval Language Contract
+
+用户语言与材料语言是两个独立概念。本轮用户使用中文提问，但书籍正文为英文，15 个初始调用因查询语言不匹配被拒绝。
+
+`begin_research` 上下文应提供由材料元数据或正文检测得到的 `retrievalLanguage`。Researcher 生成 `search_books` query 时遵守材料语言，最终答案仍遵守用户语言。若 query language gate 拒绝调用，应返回目标语言和可修复提示；同一错误连续出现时不能继续消耗普通 no-progress 预算。
+
 ## 六、Researcher 的角色与停止规则
 
 ### 6.1 Researcher 的唯一职责
@@ -254,6 +313,8 @@ Researcher 是研究执行者和语义判断者，负责：
 4. 判断新材料是否真正支持对应维度；
 5. 更新 ResearchProgress；
 6. 在满足停止条件时调用 `submit_answer`。
+
+第一条搜索也属于 Researcher。Probe 只把冻结后的任务交给 Researcher，不替 Researcher选择 query 或实际执行搜索。
 
 Researcher 不负责：
 
@@ -275,12 +336,23 @@ SUBMIT_COMPLETE
 
 SUBMIT_PARTIAL
 已经有足以形成有用回答的证据；
-但剩余 required 维度已 blocked，或继续搜索的预期新增信息很低；
+但剩余 required 维度已由代码事实判定为 blocked/exhausted，或继续搜索的预期新增信息很低；
 limitations 必须逐项说明未覆盖内容及原因。
 
 BLOCKED
 没有任何足以形成可靠回答的合法证据。
 ```
+
+模型负责“材料是否在语义上支持维度”；代码负责“alias 是否存在、查询是否重复、预算是否耗尽、来源是否已经覆盖”。`blocked` 不能只由模型一句声明产生，应由 attempt、gate rejection、来源耗尽和预算事实共同推导。
+
+guard 触发时不应直接跳到不可解释的 fallback。只要已有合法证据，runtime 应先发出一次结构化 closure instruction，要求 Researcher 在 `submit_answer` 中提交 partial 与 limitations；只有该交接仍失败时才进入 salvage/fallback。Trace 必须记录 `reason`，至少区分：
+
+- `max_turns`
+- `search_budget_exhausted`
+- `duplicate_query_loop`
+- `no_progress`
+- `all_remaining_gaps_blocked`
+- `protocol_repair_exhausted`
 
 ### 6.3 Tool Contract 原则
 
@@ -330,7 +402,7 @@ BLOCKED
    - 每轮选择的 gapId；
    - 新增候选与新增有效 Evidence；
    - assessment 结构变化；
-   - 停止原因；
+   - 停止原因，并区分各类 guard；
    - 总轮数、搜索数、token 和延迟。
 4. 定义基线指标：
    - premature-stop rate；
@@ -339,6 +411,13 @@ BLOCKED
    - citation groundedness；
    - source quality；
    - 平均工具调用与成本。
+
+5. 把评测拆成三组，不能只用同一批独立问题：
+   - **研究停止组**：问题彼此独立，测 premature stop 与 over-research；
+   - **记忆隔离组**：连续切换主题，验证旧目标和旧约束不会污染新任务；
+   - **记忆利用组**：使用“它、上一点、继续展开”等真实 follow-up，验证系统能正确召回。
+
+实施注记（2026-08-09）：已完成一次 19-run/18-question 的诊断性运行，并发现入口、路由、收口、答案修复和记忆问题。尚未满足“每题至少 3 次”的稳定基线要求，也没有覆盖记忆利用组；因此阶段 0 是**部分完成**，不能把本轮比例直接当成版本稳定率。
 
 验收：能够从一条失败 trace 判断是任务拆解、证据判断、状态漂移、停止决策还是 guard 导致。
 
@@ -352,16 +431,22 @@ BLOCKED
    - Probe/入口清单拥有维度定义权；
    - Researcher 默认只更新状态；
    - 明确 complete/partial/blocked/continue 四种条件；
-   - 给 single-point、多部分、coverage 各一个 canonical example。
+   - 使用通用停止条件，不在 System Prompt 中放具体题型示例。
 2. 同步修改工具 description，因为 Tool Definition 也是 prompt 的一部分。
 3. 搜索工具一律只接受 `insufficient` 语义；最终 verdict 只在 `submit_answer` 出现。
 4. 删除或停用 `selfAssessedSufficientAmong(search calls)` 强制收口路径，避免 runtime 与 prompt 冲突。
 5. 补协议测试和 Researcher Prompt Lab A/B。
 
-实施注记（2026-08-09）：本阶段代码已完成。由于阶段 2 尚未把 coverage 的初始 checklist 接入
-`begin_research`，暂时保留一个明确的过渡例外：仅当 transcript/上下文中完全不存在入口或历史
-assessment 时，Researcher 在 coverage bootstrap 后建立一次“用户问题层”维度；不得把目录、章节
-或 section 直接当成回答维度，建立后立即冻结。阶段 2 完成后删除该例外。
+实施注记（2026-08-09）：本阶段代码已完成。Researcher Prompt V2 已明确 Probe 拥有清单定义权，
+Researcher 只更新 status 与 supportingAliases；缺少入口清单属于协议错误，Researcher 不再为
+coverage 临时建立维度。Tool Description、搜索 verdict schema 与 runtime 收口语义已同步，并由
+协议测试覆盖。
+
+首轮评测结论：
+
+- 正向：Checklist 结构 19/19 保持稳定；搜索调用没有再声明 complete，说明停止语义冲突已消除；
+- 未达成：只有 7/19 任务由 Researcher 主动 `submit_answer`，11/19 仍依赖强制收口；
+- 结论：阶段 1 可以视为“协议语义清理完成”，不能视为“Researcher 已能正确收口”。
 
 验收：
 
@@ -370,24 +455,69 @@ assessment 时，Researcher 在 coverage bootstrap 后建立一次“用户问�
 - 还有明确可查 required gap 时不会过早提交；
 - 与阶段 0 相比，premature stop 和 over-research 至少不恶化。
 
+### 阶段 1.5：修复入口前置条件与 Trace 可信度
+
+**目的：**先让送进 Researcher 的任务、检索语言和运行记录可信，再评价 Researcher 的停止能力。
+
+工作：
+
+1. 明确 `retrievalLanguage`，英文材料默认生成英文 `search_books` query；
+2. 修复 coverage 路由规则，并为全书、完整枚举、长有序清单、absence-of-evidence 建立协议测试；
+3. `research_forced_closure` 写入确定的 `reason`、turn、gapId 和预算快照；
+4. 异步 summary 在启动时冻结 trace correlation，不能因下一任务开始而记到错误 task；
+5. 把 gate rejection 分成“可立即修复的协议错误”和“真实 no-progress”，语言错误不应直接污染研究进度；
+6. 为首轮发现的 10/19 Probe repair、15 次语言拒绝、19/19 relevance 建立回归测试。
+
+验收：
+
+- 预期 coverage 用例全部进入 coverage；
+- query language mismatch 在固定测评中归零；
+- 每次 forced closure 都能从单条 trace 定位原因；
+- summary event 与实际 task 一一对应；
+- 入口协议失败不再被统计成 Researcher 的语义性停止失败。
+
 ### 阶段 2：所有模式统一建立 Turn 0 Checklist
 
 **目的：**解决 coverage 无任务启动，以及同批搜索重复携带全量 assessment 的问题。
 
 工作：
 
-1. 为 `begin_research` 增加唯一的初始 checklist/assessment 载体；
+1. 为 `begin_research` 增加唯一的初始 checklist/assessment 载体，并允许它作为 Probe 的唯一工具调用独立成功；
 2. relevance 与 coverage 都由 Probe 在入口建立用户问题维度；
-3. relevance 初始搜索只引用 `gapId`，不再各自复制一份初始 assessment；
+3. Probe 不再发出初始搜索；Researcher 从下一回合选择 gapId 并发出第一条搜索；
 4. coverage bootstrap 后由代码建立来源覆盖目标，不改变用户问题维度；
 5. 初始清单随 transcript/operation 持久化，优先避免数据库迁移。
+6. 删除阶段 1 为 coverage 保留的 Researcher 建表例外。
 
 验收：
 
 - relevance 与 coverage 在任何材料返回前都能看到同一语义的用户问题清单；
 - coverage 不猜 TOC，真实结构读取后也不改写用户问题；
 - 崩溃恢复后能重建同一份初始清单；
-- 同批初始搜索不再存在 assessment mismatch。
+- Probe 不再因缺少同响应搜索调用而进入 repair；
+- 搜索职责只有 Researcher 一个 owner。
+
+### 阶段 2B：修复同一对话中的记忆边界
+
+**目的：**防止历史摘要在 Probe 冻结 TaskContract 前污染当前任务，同时保留真正 follow-up 的可用记忆。
+
+工作：
+
+1. 当前用户消息直接定义 current active goal；不再使用滚动摘要中的 activeGoal 覆盖它；
+2. 会话级约束只接受用户显式声明，保存 origin、scope 和 validation status；
+3. referent 抽取只保留待消解表达，不再把领域实体当作 referent；
+4. recall 从字符串 `includes` 改为“当前问题存在未解析指代时才触发”；
+5. 只有通过引用验真和 Answer Gate 的答案才能进入 validated prior answers；失败或 partial 答案必须携带状态；
+6. exact duplicate task 优先复用已验证 Evidence Registry 与 prior answer，再决定是否需要增量搜索；
+7. 调整摘要裁剪顺序，优先保留显式约束和已验证 prior answers。
+
+验收：
+
+- “书中怎么说”不会被提升成后续所有问题的 book-only 约束；
+- 无指代的新问题不发生历史 recall；
+- 错误答案不会成为无标记的长期事实；
+- exact duplicate 不再完整重跑相同搜索；
+- 记忆隔离组与记忆利用组都通过，避免用“完全不召回”伪造隔离成功。
 
 ### 阶段 3：把 last-write-wins 改为受控状态迁移
 
@@ -425,17 +555,35 @@ submit_answer(answerDraft, coverage, limitations, citationQuotes, finalAssessmen
 
 ResearchProgress 的更新可以在每轮决策结果中单独表达，不能再寄生于每个搜索调用。
 
+同时补充 guard 到 Researcher 的收口交接：当代码判断重复搜索、无进展或预算耗尽时，先要求 Researcher 提交一次结构化 partial/blocked；只有协议修复仍失败，才进入 salvage/fallback。
+
 验收：
 
 - 多条并行搜索可以服务同一 gap，不重复提交全局状态；
 - 搜索调用参数体积下降；
 - 最终 coverage、groundedness 和停止准确率不下降。
 
-### 阶段 5：数据驱动决定是否需要 Verifier
+### 阶段 5：拆开研究停止与答案链路问题
+
+**目的：**避免把“研究已经足够但 Answer Review/Repair 失败”误判成 Researcher 不会停止。
+
+本轮 35 个 reviewer 实质问题包括 23 个 citation mismatch 和 12 个 fabricated fact。S18 还显示系统会把“书中没有自测题全文”错误转化为自行列题，属于 absence-of-evidence 的答案边界问题。
+
+工作：
+
+1. 评测分别记录 `research_terminal_quality` 与 `final_answer_quality`；
+2. Answer Review 按 citation mismatch、fabrication、unsupported synthesis、absence handling 分类；
+3. 对完整证据、部分证据和“内容不存在”分别提供回答模板与测试；
+4. 答案修复不得改变 Research terminal 或伪造新的 Evidence alias；
+5. 保持该工作流与 Researcher stop policy 分离，避免为修答案问题再次增加研究轮次。
+
+验收：同一任务可以明确判断是研究终态错误、证据映射错误，还是答案生成/引用修复错误。
+
+### 阶段 6：数据驱动决定是否需要 Verifier
 
 本阶段只是决策点，不默认实施。
 
-如果阶段 1～4 后仍存在稳定的语义误判，再用离线实验比较：
+如果阶段 1～5 后仍存在稳定的语义误判，再用每题至少 3 次的离线实验比较：
 
 ```text
 单 Researcher
@@ -443,18 +591,23 @@ vs.
 Researcher + 仅在 submit 前触发一次 Stop Verifier
 ```
 
-比较最终覆盖、groundedness、错误停止率、调用数、延迟和成本。只有结果显著更好才进入新的设计和实现文档。
+比较最终覆盖、groundedness、错误停止率、调用数、延迟和成本。Verifier 的输入必须是 canonical Checklist、ResearchProgress 与 Evidence Registry，不能读取一份未经校验的模型自评作为唯一真值。只有独立评审能稳定减少代码规则无法识别的语义性误判，且收益覆盖额外延迟和成本，才进入新的设计和实现文档。
 
 ## 九、依赖与顺序总览
 
 ```text
-阶段 0：基线评测与 trace
+阶段 0：诊断评测与 trace（首轮已完成，重复运行待补）
         │
         ▼
-阶段 1：Prompt + Tool Contract 收口
-        │  不达标则继续迭代本阶段
+阶段 1：Prompt + Tool Contract 语义统一（已完成）
+        │
         ▼
-阶段 2：Turn 0 Checklist 统一
+阶段 1.5：入口路由、检索语言、Trace 可信度
+        ▼
+阶段 2：begin_research 单一入口 + Turn 0 Checklist
+        │
+        ▼
+阶段 2B：记忆边界与历史复用
         │
         ▼
 阶段 3：受控 ResearchProgress
@@ -463,10 +616,13 @@ Researcher + 仅在 submit 前触发一次 Stop Verifier
 阶段 4：简化搜索参数
         │
         ▼
-阶段 5：是否需要 Verifier（数据决策，默认不做）
+阶段 5：研究终态与答案链路分离评测
+        │
+        ▼
+阶段 6：是否需要 Verifier（数据决策，默认不做）
 ```
 
-推荐严格串行推进。阶段 1 会确定行为语义；阶段 2、3 才把已验证的语义固化成协议与状态。如果反过来先改数据库或新增 Verifier，很可能把错误语义固化进更复杂的架构。
+推荐按依赖推进。阶段 1.5 与纯 Trace 修复可以先行；阶段 2 与 2B 都影响 Probe 输入，完成后必须用同一对话序列共同回归，再进入阶段 3。阶段 3 建立 canonical progress 后，阶段 4 才安全删除搜索调用中的全量 assessment。如果反过来先改数据库或新增 Verifier，很可能把错误语义固化进更复杂的架构。
 
 ## 十、常见误区与风险
 
@@ -502,7 +658,11 @@ alias 存在只能证明材料真实存在，不能机械证明材料语义上�
 ## 十二、当前决策
 
 1. 先不引入在线 Verifier。
-2. **阶段 1 已实施**：Prompt、Tool Contract 与 runtime 停止语义已经统一。
-3. 阶段 0 的系统化基线评测尚未由本方案实施；进入阶段 2 前应先用现有 trace/评测材料复盘阶段 1。
-4. 阶段 2 负责把 coverage 的入口 checklist 正式接线，并删除阶段 1 的过渡例外。
-5. 在阶段 3 证明 transcript reducer 不足前，不新增 Research Checklist 数据表。
+2. **阶段 1 已实施并完成首轮诊断**：Prompt、Tool Contract 与 runtime 停止语义已经统一；Checklist 稳定，但 Researcher 自主收口仍未达标。
+3. 下一步先实施阶段 1.5；没有可信路由、检索语言和停止原因时，不继续调 Researcher Prompt。
+4. 阶段 2 把 `begin_research` 改成可独立完成的唯一入口：Probe 建任务，Researcher 才搜索，并正式接线 coverage checklist。
+5. 阶段 2B 在下一次同会话复测前处理约束误提升、referent 误召回、错误答案固化和重复任务证据复用。
+6. 阶段 3、4 再把稳定语义固化成 canonical progress 并删除搜索工具中的全量 assessment。
+7. Answer Review/Repair 作为独立质量链处理，不通过增加研究轮次掩盖答案问题。
+8. 在阶段 3 证明 transcript reducer 不足前，不新增 Research Checklist 数据表。
+9. 只有完成至少 3 次重复评测后，才进入阶段 6 的 Verifier 决策。

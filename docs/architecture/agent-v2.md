@@ -1,6 +1,6 @@
 # Agent V2（探测 / 研究环）
 
-> 最后核实：2026-08-09（研究收口阶段 1：搜索 verdict 与最终提交语义分离） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
+> 最后核实：2026-08-09（Probe / Researcher Prompt V2：Probe 单路由建清单，Researcher 只更新进度） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
 
 ## 定位与接线状态
 
