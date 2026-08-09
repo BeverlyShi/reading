@@ -12,13 +12,21 @@ import type { LlmMessage } from '../../llm/types';
 import type { ResearchSessionV2, SearchToolResult, TranscriptEntry } from '../protocol';
 import { RESEARCHER_SYSTEM_PROMPT, buildContractSummary } from './researcherPrompt';
 
-/** transcript → 模型可见消息序列。system + 冻结契约摘要 + 逐轮 assistant/tool 消息 */
+/**
+ * transcript → 模型可见消息序列。system + 冻结契约摘要 + 逐轮 assistant/tool 消息
+ *
+ * systemPrompt 只为 Prompt 实验台（services/__evals__/researchPromptLab.ts）而开：生产链路
+ * 一律走默认值 RESEARCHER_SYSTEM_PROMPT，不传参时行为与加这个参数之前逐字节一致——前缀稳定性
+ * （见文件头注释）依赖的正是「同一会话每轮首条消息不变」，实验台是一次性单轮调用、不落库、
+ * 不参与任何真实会话的缓存前缀，故不受影响。
+ */
 export function assembleMessages(
   session: ResearchSessionV2,
   transcript: TranscriptEntry[],
+  systemPrompt: string = RESEARCHER_SYSTEM_PROMPT,
 ): LlmMessage[] {
   const messages: LlmMessage[] = [
-    { role: 'system', content: RESEARCHER_SYSTEM_PROMPT },
+    { role: 'system', content: systemPrompt },
     { role: 'user', content: buildContractSummary(session) },
   ];
   for (const entry of transcript) {

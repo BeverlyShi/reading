@@ -121,6 +121,29 @@ export async function findActiveSessionByTask(taskId: string): Promise<ResearchS
 }
 
 /**
+ * 最近的 v2 研究会话列表，供 Prompt 实验台（services/__evals__/researchPromptLab.ts）挑一个
+ * 真实会话当输入底稿——实验台要的是「跑到一半的真实 transcript」，手搓不现实。
+ *
+ * 只读、只在 dev 的评测链路里用；contract/budget_limits 缺失的老 v1 行由 rowToSession 判 null
+ * 后原地滤掉（与 loadResearchSessionV2 同口径），不向调用方暴露半残会话。
+ */
+export async function listResearchSessionsV2(limit = 30): Promise<ResearchSessionV2[]> {
+  const db = await agentDb();
+  if (!db) return [];
+  try {
+    const rows = await db.select<SessionRow[]>(
+      `SELECT ${SESSION_COLUMNS} FROM agent_research_sessions
+        ORDER BY updated_at DESC LIMIT ?`,
+      [limit],
+    );
+    return rows.map(rowToSession).filter((s): s is ResearchSessionV2 => s !== null);
+  } catch (e) {
+    console.warn('[agentV2] listResearchSessionsV2 失败:', e);
+    return [];
+  }
+}
+
+/**
  * 终态只读：WHERE 守卫只放行 active/answer_pending → *，终态行更新影响 0 行时返回 false
  * （不抛，由调用方决定如何处理——多数情况下这只是「已经收口了」的正常重放）。
  */
