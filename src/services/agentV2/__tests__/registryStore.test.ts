@@ -124,16 +124,38 @@ describe('registryStore · 会话生命周期', () => {
 describe('registryStore · closureReason（P0-3 semantic_sufficient 落库路径）', () => {
   it('markAnswerPending 携带 closureReason=semantic_sufficient → 落库', async () => {
     await seedSession();
-    await registryStore.markAnswerPending('rs-1', 'researcher', 'semantic_sufficient');
+    await registryStore.markAnswerPending('rs-1', 'legacy_researcher', 'semantic_sufficient');
     const loaded = await registryStore.loadResearchSessionV2('rs-1');
     expect(loaded?.status).toBe('answer_pending');
-    expect(loaded?.submissionOrigin).toBe('researcher');
+    // WP-12：值域重命名（researcher → legacy_researcher），落库字面量不变，见下一条用例。
+    expect(loaded?.submissionOrigin).toBe('legacy_researcher');
     expect(loaded?.closureReason).toBe('semantic_sufficient');
+  });
+
+  // WP-12 向后兼容：submission_origin 列取值刻意不迁移——写入落 'researcher'，读出映射成
+  // legacy_researcher。旧代码读这一列仍拿到它认识的值，新会话不会让旧读路径炸掉。
+  it('markAnswerPending(legacy_researcher) 落库字面量仍是 researcher，读出映射回 legacy_researcher', async () => {
+    await seedSession();
+    await registryStore.markAnswerPending('rs-1', 'legacy_researcher');
+    const rows = await (holder.db as {
+      select: (sql: string, params: unknown[]) => Promise<Array<{ submission_origin: string }>>;
+    }).select(
+      'SELECT submission_origin FROM agent_research_sessions WHERE research_session_id = ?',
+      ['rs-1'],
+    );
+    expect(rows[0].submission_origin).toBe('researcher');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.submissionOrigin).toBe('legacy_researcher');
+  });
+
+  it('老会话的 researcher 列值读出映射为 legacy_researcher；system_fallback 原样', async () => {
+    await seedSession();
+    await registryStore.markAnswerPending('rs-1', 'system_fallback');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.submissionOrigin).toBe('system_fallback');
   });
 
   it('markAnswerPending 不传 closureReason → 保持 undefined（与 P0-4a 既有行为一致）', async () => {
     await seedSession();
-    await registryStore.markAnswerPending('rs-1', 'researcher');
+    await registryStore.markAnswerPending('rs-1', 'legacy_researcher');
     expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBeUndefined();
   });
 
@@ -153,7 +175,7 @@ describe('registryStore · closureReason（P0-3 semantic_sufficient 落库路径
   it('markAnswerPending 不覆盖 Guard 已落的 closureReason（COALESCE）', async () => {
     await seedSession();
     await registryStore.markForcedClosure('rs-1', 'max_search_calls');
-    await registryStore.markAnswerPending('rs-1', 'researcher', 'semantic_sufficient');
+    await registryStore.markAnswerPending('rs-1', 'legacy_researcher', 'semantic_sufficient');
     expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBe('search_budget');
   });
 
@@ -172,7 +194,7 @@ describe('registryStore · closureReason（P0-3 semantic_sufficient 落库路径
 
   it('markSemanticSufficientClosure：session 非 active（已 answer_pending）时不生效', async () => {
     await seedSession();
-    await registryStore.markAnswerPending('rs-1', 'researcher');
+    await registryStore.markAnswerPending('rs-1', 'legacy_researcher');
     await registryStore.markSemanticSufficientClosure('rs-1');
     expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBeUndefined();
   });

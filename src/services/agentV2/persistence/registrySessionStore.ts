@@ -12,6 +12,8 @@
 import {
   AGENT_V2_SCHEMA_VERSION,
   closureReasonForGuardDimension,
+  submissionOriginFromColumn,
+  submissionOriginToColumn,
   type ClosureReason,
   type ResearchBudgetLimits,
   type ResearchSessionStatus,
@@ -59,7 +61,9 @@ function rowToSession(row: SessionRow): ResearchSessionV2 | null {
     terminationReason: row.termination_reason ?? undefined,
     // P0-4a：两列新增前创建的老会话恒 NULL → undefined，消费方（当前只有透传）不因此崩溃。
     closureReason: (row.closure_reason as ClosureReason | null) ?? undefined,
-    submissionOrigin: (row.submission_origin as SubmissionOrigin | null) ?? undefined,
+    // WP-12：列里存的仍是旧字面量 'researcher'，在这里映射成领域值 legacy_researcher
+    // （不迁移数据，见 protocol/registry.ts submissionOriginFromColumn）。
+    submissionOrigin: submissionOriginFromColumn(row.submission_origin),
     pendingDecisionRef: row.pending_decision_ref ?? undefined,
   };
 }
@@ -241,7 +245,8 @@ export async function markAnswerPending(
         SET status = 'answer_pending', submission_origin = ?,
             closure_reason = COALESCE(closure_reason, ?), updated_at = ?
       WHERE research_session_id = ? AND status IN ('active','answer_pending')`,
-    [submissionOrigin, closureReason ?? null, Date.now(), researchSessionId],
+    // WP-12：写回落库字面量（legacy_researcher → 'researcher'），列取值保持向后兼容。
+    [submissionOriginToColumn(submissionOrigin), closureReason ?? null, Date.now(), researchSessionId],
   );
   return result.rowsAffected > 0;
 }

@@ -72,8 +72,64 @@ export type ClosureReason =
    */
   | 'gap_attempt_limit';
 
-/** researcher=模型正常 submit_answer；system_fallback=系统代提交（loopDriver.ts systemForcedSubmit） */
-export type SubmissionOrigin = 'researcher' | 'system_fallback';
+/**
+ * 阶段 4 WP-12（方案 §3.8）：产物由哪条路径产生。
+ * - `legacy_researcher`：旧 Researcher 模型自己调 submit_answer（落库字面量仍是 'researcher'，
+ *   见 submissionOriginFromColumn/ToColumn——值域重命名不迁移数据）；
+ * - `evidence_agent`：Policy + Runtime 驱动的研究环出口（WP-13 接线，本包只留落点）；
+ * - `system_fallback`：系统代提交（research/loopDriver.ts systemForcedSubmit）。
+ *
+ * 它只回答「谁提交的」，不回答「为什么退出研究」——后者是正交的 PackageTrigger。
+ */
+export type SubmissionOrigin = 'legacy_researcher' | 'evidence_agent' | 'system_fallback';
+
+/**
+ * 阶段 4 WP-12（方案 §3.8 退出矩阵）：为何退出研究环。
+ * - `gate_sufficient`：最新 revision 已评估且充分（含旧 Researcher 自主判足提交）；
+ * - `guard_limit`：guard 判定 / 来源耗尽 / 缺口全部判死的强制收口；
+ * - `protocol_fallback`：Policy/Researcher 协议或基础设施失败后的确定性兜底提交。
+ */
+export type PackageTrigger = 'gate_sufficient' | 'guard_limit' | 'protocol_fallback';
+
+/**
+ * agent_research_sessions.submission_origin 的落库字面量（'researcher'）与领域值
+ * （'legacy_researcher'）的唯一映射点。列取值刻意保持不变：老会话读出安全，旧代码读到的
+ * 仍是它认识的 'researcher'（'evidence_agent' 要到 WP-13 接线后才可能出现在这一列）。
+ */
+export function submissionOriginFromColumn(value: string | null | undefined): SubmissionOrigin | undefined {
+  if (!value) return undefined;
+  if (value === 'researcher' || value === 'legacy_researcher') return 'legacy_researcher';
+  if (value === 'evidence_agent') return 'evidence_agent';
+  if (value === 'system_fallback') return 'system_fallback';
+  return undefined;
+}
+
+export function submissionOriginToColumn(origin: SubmissionOrigin): string {
+  return origin === 'legacy_researcher' ? 'researcher' : origin;
+}
+
+/**
+ * 阶段 4 WP-12（方案 §3.8）：研究环退出时由代码形成的结构化结果——Compose/Packager 的唯一
+ * 输入契约。coverage（status）、assessment、supporting aliases 与 limitations 都是**既定事实**，
+ * Compose 只据此成文，不得重新判定（见 answer/composeServiceV2.ts）。
+ *
+ * 不新增数据库表：它随 ResearcherLoopOutcome 一起作为 research operation 的结果落
+ * agent_operations；老 operation 没有这一段，由 research/researchOutcome.ts 的兼容派生补齐。
+ */
+export interface ResearchOutcome {
+  status: 'complete' | 'partial';
+  /**
+   * 收口那一轮的受校验 Gate 判定。Gate 未装配 / 旧 Researcher 自主提交 / 系统代提交时缺省——
+   * 方案里这一项是必填，但本仓不存在「一定有 Gate 判定」的现实前提，缺失时不得伪造一份。
+   */
+  assessment?: GateAssessmentRecord;
+  /** 支撑本次结果的证据别名（canonical progress 的 supportingAliases 并集，退化时取引文依据别名） */
+  evidenceAliases: string[];
+  /** 内容性缺口（partial 必须非空；complete 恒为空数组） */
+  limitations: string[];
+  submissionOrigin: SubmissionOrigin;
+  packageTrigger: PackageTrigger;
+}
 
 /**
  * research/loopGuard.ts 触发维度字符串 → ClosureReason 的显式映射，
@@ -508,6 +564,12 @@ export type ResearcherLoopOutcome =
       limitations?: string[];
       /** BEV-378 P0：随 submit_answer 一并提交的逐字引文依据，透传给作答闸门验真 */
       citationQuotes?: CitationQuote[];
+      /**
+       * 阶段 4 WP-12：研究环收口时组装的结构化结果，答案链据此附加 coverage/limitations 并
+       * 路由 Risk Gate。老 operation（本阶段之前落库）恒缺省，由
+       * research/researchOutcome.ts researchOutcomeFromSession 从会话事实兼容派生。
+       */
+      researchOutcome?: ResearchOutcome;
       researchSessionId: string;
     }
   | {

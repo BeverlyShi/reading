@@ -34,12 +34,15 @@ import {
   isSufficientVerdict,
   ProtocolValidationError,
   type GateAssessmentRecord,
+  type PackageTrigger,
+  type ResearchProgress,
   type ResearchSessionV2,
   type ResearcherLoopOutcome,
   type ResolvedScope,
   type TranscriptEntry,
   type TranscriptToolCall,
 } from '../protocol';
+import { buildResearchOutcome } from './researchOutcome';
 import {
   deriveEntranceAssessment,
   parseEvidenceAssessment,
@@ -102,6 +105,13 @@ export interface LandTurnInput {
    * 记录原样带回，避免 upsert 覆盖时把它抹掉。
    */
   gateAssessment?: GateAssessmentRecord;
+  /**
+   * 阶段 4 WP-12（§3.8 退出矩阵）：本次收口属于矩阵的哪一行。由调用方按它自己掌握的事实给出
+   * （loopDriver：PACKAGE_COMPLETE→gate_sufficient、PACKAGE_PARTIAL→guard_limit、
+   * systemForcedSubmit→协议失败 protocol_fallback / 收口失败升级 guard_limit）；缺省时
+   * landSubmitAnswer 按本轮 forced 推断（resume 补执行只剩这一条事实）。
+   */
+  packageTrigger?: PackageTrigger;
 }
 
 export type LandResult =
@@ -211,6 +221,8 @@ async function landSubmitAnswer(
   siblings: OrdinalCall[],
   workToolUseIds: Set<string>,
   forced: boolean,
+  gateAssessment?: GateAssessmentRecord,
+  packageTrigger?: PackageTrigger,
 ): Promise<ResearcherLoopOutcome> {
   const { deps, task } = ctx;
   const sessionId = session.researchSessionId;
@@ -234,17 +246,23 @@ async function landSubmitAnswer(
   // setSessionStatusV2(sessionId, 'answer_pending')。toolUseId 命中系统代提交的确定性常量
   // （loopDriver.ts systemForcedSubmit）即 system_fallback，其余（模型正常 submit_answer）
   // 一律 researcher。
+  // WP-12：值域改名为 legacy_researcher（落库字面量仍是 'researcher'，映射在
+  // persistence/registrySessionStore.ts）——本包不切 Researcher，故新运行仍走这条出口；
+  // evidence_agent 出口由 WP-13 接线。
   const submissionOrigin = submitCall.toolUseId === SYSTEM_FORCED_SUBMIT_TOOL_USE_ID
     ? 'system_fallback' as const
-    : 'researcher' as const;
+    : 'legacy_researcher' as const;
   // P0-3（BEV-368 §8.5 落库路径之一）：模型随 submit_answer 提交的 Evidence Assessment 若判
   // sufficient_*，随本次 answer_pending 落 closureReason=semantic_sufficient——系统代提交
   // 从不携带 assessment，args.assessment 恒解析失败，closureReason 恒 undefined，不受影响。
   const assessment = parseEvidenceAssessment(args.assessment);
   const transcript = await deps.transcript.loadTranscript(sessionId);
+  // WP-12：canonical progress 同时是 ResearchOutcome 的 supporting aliases 来源，故在分支外声明；
+  // 系统代提交不重建它（那条路径本就不受 canonical 校验约束），outcome 退化用引文依据别名。
+  let progress: ResearchProgress | undefined;
   if (submissionOrigin !== 'system_fallback') {
     const knownAliases = await deps.registry.knownAliasOrdinals?.(sessionId) ?? new Set<number>();
-    let progress = deriveResearchProgress(transcript, knownAliases);
+    progress = deriveResearchProgress(transcript, knownAliases);
     if (!progress) {
       throw new ProtocolValidationError('SubmitAnswerArgs', '无法从 begin_research 重建 canonical ResearchProgress');
     }
@@ -309,6 +327,16 @@ async function landSubmitAnswer(
     // BEV-378 P0：引文依据随草稿透传给作答闸门验真。缺省（旧 transcript 重放/模型漏给）
     // 时不在这里报错——闸门会判 quote_missing 并走 repair，收口路径保持单一。
     ...(args.citationQuotes ? { citationQuotes: args.citationQuotes } : {}),
+    // WP-12（§3.8）：结构化研究结果随 outcome 落 research operation，答案链据此附加
+    // coverage/limitations 并路由 Risk Gate——Compose 不再自己判定这些事实。
+    researchOutcome: buildResearchOutcome({
+      args,
+      submissionOrigin,
+      ...(packageTrigger ? { packageTrigger } : {}),
+      forced,
+      ...(gateAssessment ? { assessment: gateAssessment } : {}),
+      ...(progress ? { progress } : {}),
+    }),
     researchSessionId: sessionId,
   };
 }
@@ -464,7 +492,10 @@ export async function landTurn(input: LandTurnInput): Promise<LandResult> {
   if (submitCall) {
     const siblings = withOrdinal.filter(c => c.toolUseId !== submitCall.toolUseId
       && c.tool !== 'update_research_progress');
-    const outcome = await landSubmitAnswer(ctx, session, turnIndex, submitCall, siblings, workToolUseIds, forced);
+    const outcome = await landSubmitAnswer(
+      ctx, session, turnIndex, submitCall, siblings, workToolUseIds, forced,
+      input.gateAssessment, input.packageTrigger,
+    );
     return outcome;
   }
 

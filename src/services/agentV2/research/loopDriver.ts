@@ -33,6 +33,7 @@ import {
   assertSubmitAnswerArgs,
   type CitationQuote,
   type GateAssessmentRecord,
+  type PackageTrigger,
   type ResearchAgentTracePhase,
   type ResearchBudgetState,
   type ResearchProgress,
@@ -40,6 +41,7 @@ import {
   type ResearcherAssistantTurn,
   type ResearcherLoopOutcome,
   type SearchCandidateRecord,
+  type SubmissionOrigin,
   type TaskContract,
   type TranscriptEntry,
   type TranscriptToolCall,
@@ -59,6 +61,7 @@ import { FORCED_CLOSURE_MAX_TOKENS } from './researcherCall';
 import { assembleMessages, buildCanonicalProgressMessage } from './loopMessages';
 import { callResearcherTurn } from './loopTurn';
 import { landTurn, scopeLabelsOf } from './loopLand';
+import { researchOutcomeFromSession } from './researchOutcome';
 import {
   allRemainingGapsBlocked,
   applyGateAssessment,
@@ -367,6 +370,12 @@ async function systemForcedSubmit(
   ctx: LoopCtx,
   session: ResearchSessionV2,
   turnIndex: number,
+  /**
+   * WP-12（§3.8 退出矩阵）：代提交是为什么发生的——协议/基础设施失败兜底
+   * （protocol_fallback），还是收口失败升级（guard_limit）。它与 submissionOrigin
+   * （恒 system_fallback）正交，调用点自己知道答案，不在这里猜。
+   */
+  packageTrigger: PackageTrigger,
 ): Promise<ResearcherLoopOutcome> {
   // 先按验真下限过滤、再取前 N：反过来会让几条过短候选把名额占掉。
   // 过滤后为空时维持现状提交（空 citationQuotes 走 answerGate→fallback，已知非零成本，
@@ -390,6 +399,7 @@ async function systemForcedSubmit(
     turnIndex,
     fullToolCalls: [submitCall],
     workToolUseIds: new Set([submitCall.toolUseId]),
+    packageTrigger,
   });
   if (land.kind === 'continue') {
     // 不应发生：submitCall 恒被 landTurn 识别为 submit_answer 并走 landSubmitAnswer 分支。
@@ -588,6 +598,15 @@ type TurnPlan =
 
 function closureOf(plan: ResearcherTurnPlan): GuardClosureDimension | undefined {
   return plan.state === 'ACQUIRE_EVIDENCE' ? undefined : plan.closure;
+}
+
+/**
+ * WP-12（§3.8 退出矩阵）：本轮计划 → 若以 submit_answer 收场时的 packageTrigger。
+ * PACKAGE_COMPLETE 即便携带收口维度（判足时预算恰好耗尽）仍是判足出口，不算 guard 收口——
+ * 这正是「submissionOrigin 与 packageTrigger 不能混成一个风险信号」要区分开的那一格。
+ */
+function packageTriggerForPlan(plan: ResearcherTurnPlan): PackageTrigger {
+  return plan.state === 'PACKAGE_PARTIAL' ? 'guard_limit' : 'gate_sufficient';
 }
 
 /** 「一条 citable 候选都没有」的 blocked 文案，与 loopGuard 的同类判定分工见该文件头注释。 */
@@ -1080,7 +1099,8 @@ async function askResearcher(
       // 系统代提交把已检索到的材料交给正常收口链路；仍为空时维持原有 blocked 行为
       // （本轮开始后没有任何工具执行过，citableCount 与此刻的登记簿一致）。
       if (facts.citableCount > 0) {
-        return { kind: 'outcome', outcome: await systemForcedSubmit(ctx, session, turnIndex) };
+        // 协议失败但有证据 → 退出矩阵「Policy/Resolver 协议或基础设施失败且有证据」这一行
+        return { kind: 'outcome', outcome: await systemForcedSubmit(ctx, session, turnIndex, 'protocol_fallback') };
       }
       const stopReason: ResearchStopReason = { kind: 'protocol_repair_exhausted' };
       return {
@@ -1128,7 +1148,8 @@ async function mainLoop(
       && consecutiveClosureFailures(facts.transcript, turnIndex) >= CONSECUTIVE_CLOSURE_FAILURE_ESCALATION_THRESHOLD) {
       // 这条短路绕开了 planTurn/exitPlan，本轮的 packaging 相位只能在这里发。
       emitPhaseStarted(ctx, facts, 'packaging', revisionDetailOf(facts));
-      return systemForcedSubmit(ctx, session, turnIndex);
+      // 收口失败升级：退出原因仍是那次 guard/来源耗尽收口，不是协议失败
+      return systemForcedSubmit(ctx, session, turnIndex, 'guard_limit');
     }
 
     const plan = await planTurn(ctx, session, facts);
@@ -1175,11 +1196,15 @@ async function mainLoop(
         workToolUseIds: new Set(assistantTurn.toolCalls.map(c => c.toolUseId)),
         forced: Boolean(closure),
         ...(plan.gateAssessment ? { gateAssessment: plan.gateAssessment } : {}),
+        // WP-12：本轮若以 submit_answer 收场，退出矩阵行号由本轮计划给出——PACKAGE_PARTIAL
+        // 是 guard/来源耗尽收口，PACKAGE_COMPLETE（Gate 判足，即便预算同时耗尽）与模型自主
+        // 判足提交都是 gate_sufficient。
+        packageTrigger: packageTriggerForPlan(plan.researcher),
       });
     } catch (error) {
       // RECOVER：收口轮的落地协议失败（coverage 与 canonical progress 冲突等）→ 系统代提交
       if (closure && error instanceof ProtocolValidationError) {
-        land = await systemForcedSubmit(ctx, session, turnIndex);
+        land = await systemForcedSubmit(ctx, session, turnIndex, 'protocol_fallback');
       } else {
         throw error;
       }
@@ -1351,6 +1376,17 @@ function outcomeForAnswerPending(
     // 随草稿一起重建。漏掉它，崩溃恢复后一份引文完全合法的答案会被闸门判 quote_missing，
     // 白烧一轮 compose/repair；额度已耗尽时直接降级成兜底证据罗列。
     ...(args.citationQuotes ? { citationQuotes: args.citationQuotes } : {}),
+    // WP-12：恢复路径没有本轮的 plan/forced 事实（那一轮早已落库），ResearchOutcome 只能从
+    // 会话列 + transcript 确定性重建——与 landSubmitAnswer 现场组装的口径同源（同一份
+    // submissionOrigin、同一条 closureReason → packageTrigger 映射）。
+    researchOutcome: researchOutcomeFromSession({
+      session,
+      transcript,
+      submissionOrigin: session.submissionOrigin
+        ?? inferSubmissionOriginFromTranscript(transcript)
+        ?? 'system_fallback',
+      args,
+    }),
     researchSessionId: session.researchSessionId,
   };
 }
@@ -1359,19 +1395,17 @@ function outcomeForAnswerPending(
  * P0-4a（BEV-368 §8.5「老会话按保守兼容规则映射」）：只在 session.submissionOrigin 缺失
  * （两列新增前创建的老会话）时才有意义的兜底推断——扫描 transcript 找 submit_answer 调用，
  * toolUseId 命中 SYSTEM_FORCED_SUBMIT_TOOL_USE_ID 视为 system_fallback，否则视为
- * researcher；两者都找不到 submit_answer 时返回 undefined（不得乐观判定）。
- *
- * 本任务只实现 + 单测，不接线——outcomeForAnswerPending/resume 一律信任持久化列
- * （session.submissionOrigin），不调用本函数；接线属于 P0-4b 切换收口语义时的工作。
+ * legacy_researcher（WP-12 值域改名，落库字面量未变）；两者都找不到 submit_answer 时返回
+ * undefined（不得乐观判定），由调用方决定保守兜底。
  */
 export function inferSubmissionOriginFromTranscript(
   transcript: TranscriptEntry[],
-): 'researcher' | 'system_fallback' | undefined {
+): SubmissionOrigin | undefined {
   for (const entry of transcript) {
     if (entry.kind !== 'assistant') continue;
     const submitCall = entry.toolCalls.find(c => c.tool === 'submit_answer');
     if (!submitCall) continue;
-    return submitCall.toolUseId === SYSTEM_FORCED_SUBMIT_TOOL_USE_ID ? 'system_fallback' : 'researcher';
+    return submitCall.toolUseId === SYSTEM_FORCED_SUBMIT_TOOL_USE_ID ? 'system_fallback' : 'legacy_researcher';
   }
   return undefined;
 }

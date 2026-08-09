@@ -360,7 +360,7 @@ async function seedTurnZero(deps: ResearcherLoopDeps, toolCalls: LoopCtxToolCall
       kind: 'assistant', turnIndex: 1, ordinal: 0,
       toolCalls,
     });
-    await registryStore.markAnswerPending(SESSION_ID, 'researcher');
+    await registryStore.markAnswerPending(SESSION_ID, 'legacy_researcher');
   }
 }
 
@@ -726,7 +726,7 @@ describe('run · 单跳快速路径', () => {
 
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.status).toBe('answer_pending');
-    expect(session?.submissionOrigin).toBe('researcher');
+    expect(session?.submissionOrigin).toBe('legacy_researcher');
     expect(session?.closureReason).toBe('semantic_sufficient');
   });
 
@@ -1558,7 +1558,7 @@ describe('forced 轮设防', () => {
     });
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
     expect(callCount()).toBe(2);
-    expect((await registryStore.loadResearchSessionV2(SESSION_ID))?.submissionOrigin).toBe('researcher');
+    expect((await registryStore.loadResearchSessionV2(SESSION_ID))?.submissionOrigin).toBe('legacy_researcher');
   });
 
   it('forced 且无可引用证据时直接 blocked，不调用收口模型', async () => {
@@ -1738,7 +1738,7 @@ describe('搜索 assessment 与最终提交停止语义分离', () => {
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.terminationReason).toBeUndefined();
     expect(session?.closureReason).toBeUndefined();
-    expect(session?.submissionOrigin).toBe('researcher');
+    expect(session?.submissionOrigin).toBe('legacy_researcher');
   });
 
   it('all_required_supported 仍按维度 status 工作，不依赖 search verdict=complete', async () => {
@@ -2524,11 +2524,13 @@ describe('inferSubmissionOriginFromTranscript（老会话保守兼容兜底，P0
     expect(inferSubmissionOriginFromTranscript(transcript)).toBe('system_fallback');
   });
 
-  it('transcript 里的 submit_answer 来自模型正常调用（非系统代提交常量）→ researcher', () => {
+  // WP-12：值域重命名为 legacy_researcher（落库字面量仍是 'researcher'，映射见
+  // persistence/registrySessionStore.ts）——本函数返回的是领域值，不是列值。
+  it('transcript 里的 submit_answer 来自模型正常调用（非系统代提交常量）→ legacy_researcher', () => {
     const transcript: TranscriptEntry[] = [
       { kind: 'assistant', turnIndex: 0, ordinal: 0, toolCalls: [{ toolUseId: 'tu-model-1', tool: 'submit_answer', input: { coverage: 'complete', answerDraft: 'x' } }] },
     ];
-    expect(inferSubmissionOriginFromTranscript(transcript)).toBe('researcher');
+    expect(inferSubmissionOriginFromTranscript(transcript)).toBe('legacy_researcher');
   });
 
   it('transcript 里找不到 submit_answer 调用 → undefined（不得乐观判定）', () => {
@@ -2536,5 +2538,118 @@ describe('inferSubmissionOriginFromTranscript（老会话保守兼容兜底，P0
       { kind: 'assistant', turnIndex: 0, ordinal: 0, toolCalls: [{ toolUseId: 'tu-1', tool: 'search_books', input: { query: 'q1' } }] },
     ];
     expect(inferSubmissionOriginFromTranscript(transcript)).toBeUndefined();
+  });
+});
+
+// ── WP-12：ResearchOutcome 组装（方案 §3.8 退出矩阵）─────────────────────────
+//
+// 三个字段的来源事实各不相同，逐个钉住：status=submit_answer 的 coverage；
+// submissionOrigin=谁调的 submit_answer；packageTrigger=退出矩阵的行号；
+// evidenceAliases=canonical progress 的 supportingAliases 并集。
+describe('ResearchOutcome 组装', () => {
+  it('模型自主判足提交 → legacy_researcher + gate_sufficient，evidenceAliases 取 canonical 支持别名', async () => {
+    const { deps } = await setup({
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit', name: 'submit_answer',
+          args: {
+            coverage: 'complete',
+            answerDraft: '答案 [[cite:src_1]]',
+            assessment: DEFAULT_COMPLETE_ASSESSMENT,
+            citationQuotes: [{ alias: 'src_1', quote: 'book 原文片段-c1' }],
+          },
+        }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID, conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    if (outcome.kind !== 'answer_submitted') throw new Error(`预期 answer_submitted，实得 ${outcome.kind}`);
+    expect(outcome.researchOutcome).toMatchObject({
+      status: 'complete',
+      submissionOrigin: 'legacy_researcher',
+      packageTrigger: 'gate_sufficient',
+      limitations: [],
+    });
+    expect(outcome.researchOutcome?.evidenceAliases).toEqual(['src_1']);
+  });
+
+  it('guard 强制收口轮的模型提交 → legacy_researcher + guard_limit，limitations 原样带出', async () => {
+    let guardCalls = 0;
+    const guard: LoopGuard = {
+      check: () => { guardCalls += 1; return guardCalls >= 1 ? { forceClosure: { dimension: 'max_turns' } } : 'continue'; },
+    };
+    const { deps } = await setup({
+      guard,
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit', name: 'submit_answer',
+          args: {
+            coverage: 'partial',
+            answerDraft: 'x [[cite:src_1]]',
+            limitations: ['d1 尚未获得完整支持'],
+          },
+        }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID, conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    if (outcome.kind !== 'answer_submitted') throw new Error(`预期 answer_submitted，实得 ${outcome.kind}`);
+    expect(outcome.researchOutcome).toMatchObject({
+      status: 'partial',
+      submissionOrigin: 'legacy_researcher',
+      packageTrigger: 'guard_limit',
+      limitations: ['d1 尚未获得完整支持'],
+    });
+  });
+
+  it('恢复路径（answer_pending 会话 resume）重建同一份 outcome：closureReason 决定 packageTrigger', async () => {
+    const { deps } = await setup({
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit', name: 'submit_answer',
+          args: {
+            coverage: 'complete',
+            answerDraft: '答案 [[cite:src_1]]',
+            assessment: DEFAULT_COMPLETE_ASSESSMENT,
+          },
+        }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID, conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    // 会话已 answer_pending：resume 只从持久化事实重建 outcome，不再调模型。
+    const resumed = await svc.resume({
+      researchSessionId: SESSION_ID,
+      signal: new AbortController().signal,
+    });
+    if (resumed.kind !== 'answer_submitted') throw new Error(`预期 answer_submitted，实得 ${resumed.kind}`);
+    expect(resumed.researchOutcome).toMatchObject({
+      status: 'complete',
+      submissionOrigin: 'legacy_researcher',
+      // 模型自判 sufficient_* → 会话 closureReason=semantic_sufficient → gate_sufficient
+      packageTrigger: 'gate_sufficient',
+    });
   });
 });

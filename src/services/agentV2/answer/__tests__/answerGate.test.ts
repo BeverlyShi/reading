@@ -183,7 +183,9 @@ function baseInput(
   const merged: AnswerGateInput = {
     session: makeSession(),
     submission: { coverage: 'complete', answerDraft: '这是回答 [[cite:src_1]]。' },
-    stats: { turnCount: 1, rejectedCallCount: 0, submissionOrigin: 'researcher' },
+    stats: {
+      turnCount: 1, rejectedCallCount: 0, submissionOrigin: 'legacy_researcher', packageTrigger: 'gate_sufficient',
+    },
     repairCount: 0,
     ...overrides,
   };
@@ -246,7 +248,9 @@ describe('answerGate — 机械层', () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
-      stats: { turnCount: 1, rejectedCallCount: 0, submissionOrigin: 'system_fallback' },
+      stats: {
+        turnCount: 1, rejectedCallCount: 0, submissionOrigin: 'system_fallback', packageTrigger: 'guard_limit',
+      },
     }), deps);
     // 机械层不再因 submissionOrigin=system_fallback 否决 complete；Risk Gate 的
     // noRejectedNoForced 仍会因 system_fallback 判假，故落 needs_review 而非 low_risk，
@@ -255,13 +259,15 @@ describe('answerGate — 机械层', () => {
     expect(['low_risk', 'needs_review']).toContain(outcome.verdict);
   });
 
-  it('P0-4b：complete + submissionOrigin=researcher（预算耗尽收口但由模型正常提交）→ 不机械否决', async () => {
-    // budget_closure（Guard 已判定预算耗尽）不等于必须 partial——只要最后是 researcher
+  it('P0-4b：complete + submissionOrigin=legacy_researcher（预算耗尽收口但由模型正常提交）→ 不机械否决', async () => {
+    // budget_closure（Guard 已判定预算耗尽）不等于必须 partial——只要最后是模型
     // 正常提交，complete 走既有证据校验（本用例证据齐全），不再一律否决。
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
-      stats: { turnCount: 5, rejectedCallCount: 0, submissionOrigin: 'researcher' },
+      stats: {
+        turnCount: 5, rejectedCallCount: 0, submissionOrigin: 'legacy_researcher', packageTrigger: 'guard_limit',
+      },
     }), deps);
     expect(outcome.verdict).not.toBe('mechanical_fail');
     expect(['low_risk', 'needs_review']).toContain(outcome.verdict);
@@ -461,7 +467,9 @@ describe('answerGate — Risk Gate 触发条件', () => {
   it('rejectedCallCount > 0 → needs_review', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
-      stats: { turnCount: 1, rejectedCallCount: 1, submissionOrigin: 'researcher' },
+      stats: {
+        turnCount: 1, rejectedCallCount: 1, submissionOrigin: 'legacy_researcher', packageTrigger: 'gate_sufficient',
+      },
     }), deps);
     expect(outcome.verdict).toBe('needs_review');
   });
@@ -469,9 +477,51 @@ describe('answerGate — Risk Gate 触发条件', () => {
   it('turnCount > 2 → needs_review', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
-      stats: { turnCount: 3, rejectedCallCount: 0, submissionOrigin: 'researcher' },
+      stats: {
+        turnCount: 3, rejectedCallCount: 0, submissionOrigin: 'legacy_researcher', packageTrigger: 'gate_sufficient',
+      },
     }), deps);
     expect(outcome.verdict).toBe('needs_review');
+  });
+});
+
+/**
+ * WP-12（§3.8）：submissionOrigin × packageTrigger 的正交路由——两者不能混成一个风险信号。
+ * 规则表见 answer/answerGate.ts noRejectedNoForcedOf 的头注释。
+ */
+describe('answerGate — Risk Gate：submissionOrigin × packageTrigger 组合', () => {
+  async function verdictOf(
+    submissionOrigin: AnswerGateInput['stats']['submissionOrigin'],
+    packageTrigger: AnswerGateInput['stats']['packageTrigger'],
+  ) {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
+      stats: { turnCount: 1, rejectedCallCount: 0, submissionOrigin, packageTrigger },
+    }), deps);
+    return outcome.verdict;
+  }
+
+  it('evidence_agent + gate_sufficient 是常规路径 → low_risk（不因新出口加码复核）', async () => {
+    expect(await verdictOf('evidence_agent', 'gate_sufficient')).toBe('low_risk');
+  });
+
+  it('evidence_agent + guard_limit → low_risk（guard 收口本身不是产物风险，partial 会另行被 coverage 信号拦下）', async () => {
+    expect(await verdictOf('evidence_agent', 'guard_limit')).toBe('low_risk');
+  });
+
+  it('evidence_agent + protocol_fallback → needs_review（协议失败兜底是风险信号）', async () => {
+    expect(await verdictOf('evidence_agent', 'protocol_fallback')).toBe('needs_review');
+  });
+
+  it('legacy_researcher 维持现状待遇：gate_sufficient / guard_limit 均 low_risk', async () => {
+    expect(await verdictOf('legacy_researcher', 'gate_sufficient')).toBe('low_risk');
+    expect(await verdictOf('legacy_researcher', 'guard_limit')).toBe('low_risk');
+  });
+
+  it('system_fallback 维持现状风险处理：无论 trigger 一律 needs_review', async () => {
+    expect(await verdictOf('system_fallback', 'guard_limit')).toBe('needs_review');
+    expect(await verdictOf('system_fallback', 'protocol_fallback')).toBe('needs_review');
   });
 });
 

@@ -16,7 +16,8 @@
  */
 
 import type {
-  CitationQuote, EvidenceV2Record, ResearchSessionV2, SearchCandidateRecord, SubmissionOrigin,
+  CitationQuote, EvidenceV2Record, PackageTrigger, ResearchSessionV2, SearchCandidateRecord,
+  SubmissionOrigin,
 } from '../protocol';
 import {
   validateAndPromoteCitations,
@@ -69,6 +70,12 @@ export interface AnswerGateInput {
      * 与"complete/partial 是否合法"的机械判断是两回事。
      */
     submissionOrigin: SubmissionOrigin;
+    /**
+     * WP-12（§3.8）：与 submissionOrigin 正交的「为何退出研究」。二者不能混为一个风险信号——
+     * 正常的 `evidence_agent + gate_sufficient` 是常规路径，不该因为旧字段只能填
+     * system_fallback 就强制加一次 Review（见 riskGateVerdict 的规则表）。
+     */
+    packageTrigger: PackageTrigger;
   };
   repairCount: number;
 }
@@ -249,6 +256,24 @@ export async function runAnswerGate(
   };
 }
 
+/**
+ * WP-12（§3.8）：提交来源 × 退出原因的 Risk Gate 规则表（只影响"要不要走语义复核"，
+ * 与机械层判定无关）：
+ *
+ * | submissionOrigin  | packageTrigger    | 处理 |
+ * |---|---|---|
+ * | evidence_agent    | gate_sufficient   | 常规路径，不加码复核（其余低风险信号满足即 low_risk） |
+ * | evidence_agent    | guard_limit       | 同上——guard 收口的答案通常是 partial，本就过不了 completeNoLimitations |
+ * | evidence_agent    | protocol_fallback | 视同风险，转 needs_review |
+ * | legacy_researcher | 任意              | 维持现状待遇：只受 rejectedCallCount 等既有信号影响 |
+ * | system_fallback   | 任意              | 维持现状风险处理：系统代提交一律转 needs_review |
+ */
+function noRejectedNoForcedOf(stats: AnswerGateInput['stats']): boolean {
+  return stats.rejectedCallCount === 0
+    && stats.submissionOrigin !== 'system_fallback'
+    && stats.packageTrigger !== 'protocol_fallback';
+}
+
 async function riskGateVerdict(
   input: AnswerGateInput,
   deps: AnswerGateRegistryDeps,
@@ -264,7 +289,7 @@ async function riskGateVerdict(
     && promotion.citations.length <= ANSWER_GATE_LOW_RISK_MAX_CITATIONS;
   const completeNoLimitations = submission.coverage === 'complete'
     && (!submission.limitations || submission.limitations.length === 0);
-  const noRejectedNoForced = stats.rejectedCallCount === 0 && stats.submissionOrigin !== 'system_fallback';
+  const noRejectedNoForced = noRejectedNoForcedOf(stats);
   const turnCountOk = stats.turnCount <= ANSWER_GATE_LOW_RISK_MAX_TURNS;
   const lengthOk = submission.answerDraft.length <= ANSWER_GATE_LOW_RISK_MAX_ANSWER_LENGTH;
 

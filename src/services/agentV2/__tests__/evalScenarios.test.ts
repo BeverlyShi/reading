@@ -532,7 +532,7 @@ describe('评测场景 7 · 预算耗尽 → 强制收口 → 中性收口语义
     expect(terminal?.kind).toBe('completed');
 
     const session = await registryStore.loadResearchSessionV2(`research:${taskId}`);
-    expect(session?.submissionOrigin).toBe('researcher');
+    expect(session?.submissionOrigin).toBe('legacy_researcher');
   });
 });
 

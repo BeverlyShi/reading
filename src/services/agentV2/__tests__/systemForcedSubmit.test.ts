@@ -259,6 +259,14 @@ describe('mainLoop · 收口失败升级为系统代提交（BEV-368 P0-1）', (
     // 未读的 web 摘要（citable=false）不该出现在系统代提交的答案里
     expect(outcome.answerDraft).not.toContain('未读网页摘要');
 
+    // WP-12（§3.8 退出矩阵）：收口失败升级走的是「guard 收口」这一行——提交来源是系统代提交，
+    // 退出原因仍是那次 guard 收口，两个字段各说各的，不合并成一个信号。
+    expect(outcome.researchOutcome).toMatchObject({
+      status: 'partial',
+      submissionOrigin: 'system_fallback',
+      packageTrigger: 'guard_limit',
+    });
+
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.status).toBe('answer_pending');
   });
@@ -372,6 +380,14 @@ describe('mainLoop · ProtocolValidationError 降级（BEV-368 P0-1）', () => {
 
     expect(callCount()).toBe(2);
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
+    // WP-12：协议失败兜底是退出矩阵里独立的一行（deterministic partial outcome），
+    // 与 guard 收口区分开——Risk Gate 据此才知道这份产物值得多一次复核。
+    if (outcome.kind !== 'answer_submitted') throw new Error('unreachable');
+    expect(outcome.researchOutcome).toMatchObject({
+      status: 'partial',
+      submissionOrigin: 'system_fallback',
+      packageTrigger: 'protocol_fallback',
+    });
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.status).toBe('answer_pending');
   });

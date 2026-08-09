@@ -14,14 +14,22 @@ const BASE_INPUT: ComposeV2Input = {
     sourceConstraint: { mode: 'none' },
     answerRequirements: [],
   },
-  notes: { answerDraft: '研究要点', coverage: 'complete' },
+  // WP-12：coverage/limitations 是研究环给定的既定事实（ResearchOutcome），不再由 compose 判定，
+  // 故用例把它们放在入参里，模型输出只剩 answerDraft + citationQuotes。
+  outcome: {
+    status: 'complete',
+    evidenceAliases: ['src_1'],
+    limitations: [],
+    submissionOrigin: 'legacy_researcher',
+    packageTrigger: 'gate_sufficient',
+  },
+  notes: { answerDraft: '研究要点' },
   evidence: [{
     alias: 'src_1',
     sourceType: 'book',
     summary: '已检查来源',
     quote: '这是用于测试的完整证据原文，长度足够支持逐字引文核对。',
   }],
-  submissionOrigin: 'researcher',
 };
 
 async function runMockPipeline(output: {
@@ -31,11 +39,18 @@ async function runMockPipeline(output: {
 }) {
   const compose = createComposeServiceV2({
     complete: async () => chatResult({
-      ...output,
+      answerDraft: output.answerDraft,
       citationQuotes: [{ alias: 'src_1', quote: BASE_INPUT.evidence[0].quote }],
     }),
   });
-  const draft = await compose.compose(BASE_INPUT, new AbortController().signal);
+  const draft = await compose.compose({
+    ...BASE_INPUT,
+    outcome: {
+      ...BASE_INPUT.outcome,
+      status: output.coverage,
+      limitations: output.limitations ?? [],
+    },
+  }, new AbortController().signal);
   const review = createReviewServiceV2({
     complete: async () => chatResult({ checks: [] }),
   });

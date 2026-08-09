@@ -27,6 +27,7 @@ import {
   type CitationQuote,
   type EvidenceV2Record,
   type FrozenTask,
+  type ResearchOutcome,
   type ResearchSessionV2,
   type ResearcherLoopOutcome,
   type SearchCandidateRecord,
@@ -53,7 +54,8 @@ import {
   type RepairAllowlistEntry,
   type RepairV2Issue,
 } from './answer/repairServiceV2';
-import { createComposeServiceV2, type ComposeV2Input } from './answer/composeServiceV2';
+import { applyOutcomeDecision, createComposeServiceV2, type ComposeV2Input } from './answer/composeServiceV2';
+import { researchOutcomeFromSession } from './research/researchOutcome';
 import { salvageDraftByExcerpts } from './answer/salvageDraftV2';
 import { validateAndPromoteCitations } from './research/citationPromotion';
 import { buildFallbackSummaryV2, buildFallbackSummaryV2FromCandidates, NoFallbackEvidenceError } from './answer/fallbackSummaryV2';
@@ -175,18 +177,41 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
   }
 
   /**
-   * P0-4b（BEV-368 §8.5）：Gate/Compose/Repair 判定 complete/partial 的唯一来源——「最后由谁
-   * 提交」，不再是「研究期间是否发生过强制收口」（那件事只回答"为什么停止搜索"，见文档
-   * 「收口事实拆成两个正交维度」）。优先信任 P0-4a 起原子写入的持久化列
+   * P0-4b（BEV-368 §8.5）：「最后由谁提交」的唯一来源。优先信任 P0-4a 起原子写入的持久化列
    * session.submissionOrigin；老会话（该列恒 NULL）兜底扫描 transcript
    * （research/loopDriver.ts inferSubmissionOriginFromTranscript）——查不到 submit_answer
-   * 调用时保守视为 system_fallback，不得乐观放行 complete（同文档「老会话按保守兼容规则
-   * 映射」，与 loopDriver.ts 同名兜底口径一致）。
+   * 调用时保守视为 system_fallback，不得乐观放行（同文档「老会话按保守兼容规则映射」）。
+   *
+   * WP-12：它只回答「谁提交的」；「为什么退出研究」由正交的 packageTrigger 回答，两者一起
+   * 构成 Risk Gate 的路由信号（见 answer/answerGate.ts riskGateVerdict 的规则表）。
    */
   async function submissionOriginOf(session: ResearchSessionV2): Promise<SubmissionOrigin> {
     if (session.submissionOrigin) return session.submissionOrigin;
     const transcript = await transcriptStore.loadTranscript(session.researchSessionId);
     return inferSubmissionOriginFromTranscript(transcript) ?? 'system_fallback';
+  }
+
+  /**
+   * WP-12（§3.8）：答案链读到的结构化研究结果。新运行由 research/loopLand.ts 在收口时组装、
+   * 随 research operation 一起落库，这里原样取用；WP-12 之前落库的 operation 没有这一段
+   * （恢复/重放老任务），从会话列 + transcript 确定性兼容派生，不猜、不迁移数据。
+   */
+  async function researchOutcomeOf(
+    outcome: Extract<ResearcherLoopOutcome, { kind: 'answer_submitted' }>,
+    session: ResearchSessionV2,
+  ): Promise<ResearchOutcome> {
+    if (outcome.researchOutcome) return outcome.researchOutcome;
+    const transcript = await transcriptStore.loadTranscript(session.researchSessionId);
+    return researchOutcomeFromSession({
+      session,
+      transcript,
+      submissionOrigin: await submissionOriginOf(session),
+      args: {
+        coverage: outcome.coverage,
+        ...(outcome.limitations ? { limitations: outcome.limitations } : {}),
+        ...(outcome.citationQuotes ? { citationQuotes: outcome.citationQuotes } : {}),
+      },
+    });
   }
 
   /**
@@ -291,9 +316,9 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
    * 证据边界收口修复：systemForcedSubmit（research/loopDriver.ts）为满足 answerGate 机械层
    * "partial 必须非空 limitations" 而塞进研究环草稿的样板 limitation 是纯过程叙事
    * （"强制收口未获模型配合""未经模型综合"），不是内容性缺口。compose 是唯一负责成文的
-   * 环节，这句话一旦混进 notes.limitations 会被当作"证据材料"抄进终稿的 limitations——
-   * 进 compose 前过滤掉，不让生产流程内部状态泄漏进用户可见文本。compose 若判定证据确实
-   * 有缺口，会依据证据自己重新写 limitations（composeServiceV2.ts 规则 5）。
+   * 环节，这句话一旦留在 outcome.limitations 里就会被系统原样附加进用户可见的终稿——
+   * 进 compose 前过滤掉，不让生产流程内部状态泄漏。滤空后仍是 partial 时由
+   * composeServiceV2.ts 的 COMPOSE_PARTIAL_FALLBACK_LIMITATION 补一句内容性说明。
    */
   function filterSystemForcedLimitation(limitations: string[] | undefined): string[] | undefined {
     if (!limitations) return undefined;
@@ -320,15 +345,18 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
         now,
         validate: assertAnswerGateOutcome,
         execute: async () => {
-          const [budget, rejectedCallCount, submissionOrigin] = await Promise.all([
+          const [budget, rejectedCallCount, researchOutcome] = await Promise.all([
             registryStore.deriveBudgetState(session.researchSessionId),
             registryStore.rejectedAttemptCount(session.researchSessionId),
-            submissionOriginOf(session),
+            researchOutcomeOf(outcome, session),
           ]);
+          // WP-12：两个正交信号一起进 Risk Gate——谁提交的（submissionOrigin）与为何退出研究
+          // （packageTrigger）。evidence_agent + gate_sufficient 是常规路径，不该被加码复核。
           const stats = {
             turnCount: budget.turnCount,
             rejectedCallCount,
-            submissionOrigin,
+            submissionOrigin: researchOutcome.submissionOrigin,
+            packageTrigger: researchOutcome.packageTrigger,
           };
           // 研究环 submit_answer 已收窄为要点大纲（toolDefinitions.ts SUBMIT_ANSWER_DESCRIPTION，
           // 阅读 agent 延迟优化专项），不再是可直接发布的成文——净室 compose 是唯一负责成文的
@@ -361,17 +389,22 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
                 execute: async () => {
                   const citable = await registryStore.citableCandidatesForSession(session.researchSessionId);
                   const legalAliases = new Set(citable.map(c => aliasFor(c.aliasOrdinal)));
-                  const filteredLimitations = filterSystemForcedLimitation(notes.limitations);
-                  return await composeFn({
+                  // WP-12：进 compose 的 outcome 先滤掉系统代提交的样板 limitation（纯过程叙事，
+                  // 见 filterSystemForcedLimitation）——它既不进提示词，也不会被附加到终稿；
+                  // 滤空后仍是 partial 时由 applyOutcomeDecision 给一句内容性兜底说明。
+                  const composeOutcome: ResearchOutcome = {
+                    ...researchOutcome,
+                    limitations: filterSystemForcedLimitation(researchOutcome.limitations) ?? [],
+                  };
+                  const composed = await composeFn({
                     contract: session.contract,
-                    notes: {
-                      answerDraft: sanitizeNotesCitations(notes.answerDraft, legalAliases),
-                      coverage: notes.coverage,
-                      ...(filteredLimitations ? { limitations: filteredLimitations } : {}),
-                    },
+                    outcome: composeOutcome,
+                    notes: { answerDraft: sanitizeNotesCitations(notes.answerDraft, legalAliases) },
                     evidence: composeEvidenceOf(citable),
-                    submissionOrigin: stats.submissionOrigin,
                   }, signal);
+                  // coverage/limitations 的唯一写入点：注入的 compose 替身即使回带自己的判定，
+                  // 也一律被 outcome 的既定事实覆盖（§3.11「Compose 不得重新判定」）。
+                  return applyOutcomeDecision(composed, composeOutcome);
                 },
               });
               submission = submissionFrom(outcome, composed);

@@ -1,14 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyOutcomeDecision,
   buildComposePayloadV2,
   COMPOSE_EVIDENCE_QUOTE_MAX_CHARS,
+  COMPOSE_PARTIAL_FALLBACK_LIMITATION,
   createComposeServiceV2,
   type ComposeV2Input,
 } from '../composeServiceV2';
+import type { ResearchOutcome } from '../../protocol';
 import type { ChatResult } from '../../../llm/types';
 
 function chatResult(content: string): ChatResult {
   return { content, finishReason: 'stop', usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } };
+}
+
+function outcome(overrides: Partial<ResearchOutcome> = {}): ResearchOutcome {
+  return {
+    status: 'partial',
+    evidenceAliases: ['src_1'],
+    limitations: ['缺 X'],
+    submissionOrigin: 'legacy_researcher',
+    packageTrigger: 'gate_sufficient',
+    ...overrides,
+  };
 }
 
 function input(overrides: Partial<ComposeV2Input> = {}): ComposeV2Input {
@@ -19,33 +33,44 @@ function input(overrides: Partial<ComposeV2Input> = {}): ComposeV2Input {
       sourceConstraint: { mode: 'none' },
       answerRequirements: [{ type: 'structure', value: '至少比较需求触发、锁定机制两个维度' }],
     },
-    notes: { answerDraft: '笔记正文 [[cite:src_1]]', coverage: 'partial', limitations: ['缺 X'] },
+    outcome: outcome(),
+    notes: { answerDraft: '笔记正文 [[cite:src_1]]' },
     evidence: [
       { alias: 'src_1', sourceType: 'book', summary: '书A · 章1', quote: '引文原文一' },
       { alias: 'src_2', sourceType: 'web', summary: 'example.com', quote: 'quote two' },
     ],
-    submissionOrigin: 'researcher',
     ...overrides,
   };
 }
 
 describe('buildComposePayloadV2', () => {
-  it('payload 含任务边界(带 answerRequirements)、笔记、证据引文', () => {
+  it('payload 含任务边界(带 answerRequirements)、outcome 既定事实、笔记、证据引文', () => {
     const payload = buildComposePayloadV2(input());
     expect(payload).toContain('至少比较需求触发、锁定机制两个维度');
     expect(payload).toContain('笔记正文');
     expect(payload).toContain('引文原文一');
     expect(payload).toContain('src_2');
+    expect(payload).toContain('"status":"partial"');
+    expect(payload).toContain('缺 X');
     expect(payload).not.toContain('系统代为提交');
   });
 
-  it('证据边界收口修复：submissionOrigin=system_fallback 不再追加 partial 强制说明', () => {
-    const payload = buildComposePayloadV2(input({ submissionOrigin: 'system_fallback' }));
-    expect(payload).not.toContain('系统代为提交');
-    expect(payload).not.toContain('必须取');
-    // researcher/system_fallback 两种来源的 payload 应完全一致——submissionOrigin 不再
-    // 参与 payload 拼装。
-    expect(payload).toBe(buildComposePayloadV2(input({ submissionOrigin: 'researcher' })));
+  // WP-12：submissionOrigin/packageTrigger 是 Risk Gate 的路由信号，不是成文素材——
+  // 泄漏进提示词只会诱导模型写"本次由系统代为提交"这类过程叙事。
+  it('outcome 块不含 submissionOrigin/packageTrigger；来源不同的 payload 完全一致', () => {
+    const payload = buildComposePayloadV2(input({
+      outcome: outcome({ submissionOrigin: 'system_fallback', packageTrigger: 'protocol_fallback' }),
+    }));
+    expect(payload).not.toContain('system_fallback');
+    expect(payload).not.toContain('protocol_fallback');
+    expect(payload).toBe(buildComposePayloadV2(input()));
+  });
+
+  it('evidence_agent 出口没有要点大纲（notes 缺省）时 payload 不含 notes 块', () => {
+    const { notes: _notes, ...withoutNotes } = input();
+    const payload = buildComposePayloadV2(withoutNotes);
+    expect(payload).not.toContain('notes');
+    expect(payload).toContain('引文原文一');
   });
 
   it('evidenceGoal=coverage 时附概览回答形态指引；缺省/relevance 不附加', () => {
@@ -75,13 +100,9 @@ describe('buildComposePayloadV2', () => {
 });
 
 describe('createComposeServiceV2', () => {
-  it('合法输出解析为 AnswerRepairOutput 形状', async () => {
+  it('合法输出解析为 AnswerRepairOutput 形状，coverage/limitations 取自 outcome', async () => {
     const service = createComposeServiceV2({
-      complete: async () => chatResult(JSON.stringify({
-        answerDraft: '终稿 [[cite:src_1]]',
-        coverage: 'partial',
-        limitations: ['缺 X'],
-      })),
+      complete: async () => chatResult(JSON.stringify({ answerDraft: '终稿 [[cite:src_1]]' })),
     });
     const result = await service.compose(input(), new AbortController().signal);
     expect(result.answerDraft).toBe('终稿 [[cite:src_1]]');
@@ -89,34 +110,51 @@ describe('createComposeServiceV2', () => {
     expect(result.limitations).toEqual(['缺 X']);
   });
 
-  it('证据边界收口修复：submissionOrigin=system_fallback 时也允许输出 coverage=complete（不再被来源拒绝）', async () => {
+  // WP-12（§3.11）：Compose 不得重新判定 coverage——模型即使照旧回带 coverage/limitations，
+  // 也一律被 outcome 的既定事实覆盖。这是「收窄职责」最要紧的一条契约。
+  it('模型回带 coverage=complete 但 outcome.status=partial → 结果仍是 partial（Compose 不重判）', async () => {
     const service = createComposeServiceV2({
       complete: async () => chatResult(JSON.stringify({
         answerDraft: '终稿 [[cite:src_1]]',
         coverage: 'complete',
+        limitations: ['模型自己编的缺口'],
         citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
       })),
     });
-    const result = await service.compose(input({ submissionOrigin: 'system_fallback' }), new AbortController().signal);
+    const result = await service.compose(input(), new AbortController().signal);
+    expect(result.coverage).toBe('partial');
+    expect(result.limitations).toEqual(['缺 X']);
+  });
+
+  it('outcome.status=complete → 结果 complete 且不带 limitations（模型回带的 partial 无效）', async () => {
+    const service = createComposeServiceV2({
+      complete: async () => chatResult(JSON.stringify({
+        answerDraft: '终稿 [[cite:src_1]]',
+        coverage: 'partial',
+        limitations: ['模型自己编的缺口'],
+      })),
+    });
+    const result = await service.compose(
+      input({ outcome: outcome({ status: 'complete', limitations: [] }) }),
+      new AbortController().signal,
+    );
     expect(result.coverage).toBe('complete');
     expect(result.limitations).toBeUndefined();
   });
 
-  it('partial 无 limitations → 首次失败后带错误信息重试一次', async () => {
+  it('模型漏给 answerDraft → 首次失败后带错误信息重试一次', async () => {
     const calls: number[] = [];
     const service = createComposeServiceV2({
       complete: async (messages) => {
         calls.push(messages.length);
-        if (calls.length === 1) {
-          return chatResult(JSON.stringify({ answerDraft: 'a [[cite:src_1]]', coverage: 'partial' }));
-        }
-        return chatResult(JSON.stringify({ answerDraft: 'a [[cite:src_1]]', coverage: 'partial', limitations: ['y'] }));
+        if (calls.length === 1) return chatResult(JSON.stringify({ citationQuotes: [] }));
+        return chatResult(JSON.stringify({ answerDraft: 'a [[cite:src_1]]' }));
       },
     });
     const result = await service.compose(input(), new AbortController().signal);
     expect(calls).toHaveLength(2);
     expect(calls[1]).toBeGreaterThan(calls[0]); // 重试带上了错误反馈消息
-    expect(result.limitations).toEqual(['y']);
+    expect(result.answerDraft).toBe('a [[cite:src_1]]');
   });
 
   it('两次都非法 → 抛 ProtocolValidationError', async () => {
@@ -214,5 +252,49 @@ describe('createComposeServiceV2', () => {
     expect(systemPrompt).toContain('未提供/未提及/未发现');
     expect(systemPrompt).toContain('不得据此生成、猜测或还原缺失的列表/内容');
     expect(systemPrompt).toContain('局部未发现扩大成全局不存在');
+  });
+
+  // WP-12（§3.11）：Compose Prompt 必须删掉「是否继续搜索」「checklist 状态更新」
+  // 「verdict/coverage 决策」三类措辞，输出契约收窄为 answerDraft + citationQuotes。
+  it('系统提示词不再要求模型判定 coverage，输出契约只剩 answerDraft + citationQuotes', async () => {
+    let systemPrompt = '';
+    const service = createComposeServiceV2({
+      complete: async messages => {
+        systemPrompt = messages.find(m => m.role === 'system')?.content ?? '';
+        return chatResult(JSON.stringify({ answerDraft: '终稿 [[cite:src_1]]' }));
+      },
+    });
+    await service.compose(input(), new AbortController().signal);
+    expect(systemPrompt).toContain('你不负责判定');
+    expect(systemPrompt).toContain('由系统附加');
+    expect(systemPrompt).not.toContain('coverage 判定');
+    expect(systemPrompt).not.toContain('由你独立判断');
+    expect(systemPrompt).not.toContain('继续搜索');
+    expect(systemPrompt).not.toContain('checklist');
+    expect(systemPrompt).not.toContain('"coverage": "complete" | "partial"');
+  });
+});
+
+describe('applyOutcomeDecision — coverage/limitations 的唯一写入点', () => {
+  it('partial + 非空 limitations → 原样附加', () => {
+    const result = applyOutcomeDecision({ answerDraft: 'a' }, outcome({ limitations: ['缺 X'] }));
+    expect(result.coverage).toBe('partial');
+    expect(result.limitations).toEqual(['缺 X']);
+  });
+
+  it('partial + limitations 被滤空（系统代提交样板文案）→ 补内容性兜底说明，不泄漏过程叙事', () => {
+    const result = applyOutcomeDecision({ answerDraft: 'a' }, outcome({ limitations: [] }));
+    expect(result.limitations).toEqual([COMPOSE_PARTIAL_FALLBACK_LIMITATION]);
+    expect(result.limitations?.[0]).not.toContain('系统');
+  });
+
+  it('complete → 不带 limitations（机械层要求 complete 不得附 limitations）', () => {
+    const result = applyOutcomeDecision(
+      { answerDraft: 'a', citationQuotes: [{ alias: 'src_1', quote: 'q' }] },
+      outcome({ status: 'complete', limitations: ['不该被带出去'] }),
+    );
+    expect(result.coverage).toBe('complete');
+    expect(result.limitations).toBeUndefined();
+    expect(result.citationQuotes).toEqual([{ alias: 'src_1', quote: 'q' }]);
   });
 });

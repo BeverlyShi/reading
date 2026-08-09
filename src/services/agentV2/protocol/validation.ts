@@ -339,7 +339,11 @@ export function assertResearchSessionV2(value: unknown): asserts value is Resear
   ].includes(String(session.closureReason))) {
     throw new ProtocolValidationError(protocol, 'invalid closureReason');
   }
-  if (session.submissionOrigin !== undefined && !['researcher', 'system_fallback'].includes(String(session.submissionOrigin))) {
+  // WP-12：值域改名后仍容忍落库字面量 'researcher'——列取值刻意不迁移（见 registry.ts
+  // submissionOriginFromColumn），未经映射直接送进来的旧对象不该在这里被判非法。
+  if (session.submissionOrigin !== undefined && ![
+    'legacy_researcher', 'evidence_agent', 'system_fallback', 'researcher',
+  ].includes(String(session.submissionOrigin))) {
     throw new ProtocolValidationError(protocol, 'invalid submissionOrigin');
   }
   optionalString(session.pendingDecisionRef, protocol, 'pendingDecisionRef');
@@ -575,6 +579,27 @@ export function assertSubmitAnswerArgs(value: unknown): asserts value is SubmitA
 }
 
 /**
+ * 阶段 4 WP-12（§3.8）：随 answer_submitted 一起落 operation 的结构化研究结果。老 operation
+ * 恒缺省（调用方先判 undefined）；存在时严格校验——答案链的 coverage/limitations 与 Risk Gate
+ * 路由都读它，形状坏掉等于交付事实坏掉。
+ */
+function researchOutcome(value: unknown, protocol: string): void {
+  const outcome = record(value, protocol);
+  if (!['complete', 'partial'].includes(String(outcome.status))) {
+    throw new ProtocolValidationError(protocol, 'invalid researchOutcome.status');
+  }
+  if (outcome.assessment !== undefined) gateAssessmentRecord(outcome.assessment, protocol);
+  stringArray(outcome.evidenceAliases, protocol, 'researchOutcome.evidenceAliases');
+  stringArray(outcome.limitations, protocol, 'researchOutcome.limitations');
+  if (!['legacy_researcher', 'evidence_agent', 'system_fallback'].includes(String(outcome.submissionOrigin))) {
+    throw new ProtocolValidationError(protocol, 'invalid researchOutcome.submissionOrigin');
+  }
+  if (!['gate_sufficient', 'guard_limit', 'protocol_fallback'].includes(String(outcome.packageTrigger))) {
+    throw new ProtocolValidationError(protocol, 'invalid researchOutcome.packageTrigger');
+  }
+}
+
+/**
  * research/loopDriver.ts 的 run()/resume() 终态返回值校验。无 schemaVersion 字段
  * （ResearcherLoopOutcome 类型本身没有）。BEV-375 起 research operation
  * （operationId(taskId,'research',attempt)）落库结果恒为此形状，workflowActors.ts 的
@@ -599,6 +624,7 @@ export function assertResearcherLoopOutcome(
       stringArray(outcome.limitations, protocol, 'limitations');
     }
     optionalCitationQuotes(outcome.citationQuotes, protocol, 'citationQuotes');
+    if (outcome.researchOutcome !== undefined) researchOutcome(outcome.researchOutcome, protocol);
     return;
   }
   if (outcome.kind === 'blocked') {
