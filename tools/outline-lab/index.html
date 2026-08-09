@@ -1,0 +1,582 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>提炼到画布 · 大纲实验台</title>
+<style>
+  :root{
+    --brand:#3a7afe;
+    --brand-tint:#eef3ff;
+    --ink:#1c2024;
+    --body:#3c434b;
+    --sum:#7b848e;
+    --rule:#e6e9ee;
+    --bg:#f5f6f8;
+    --card:#ffffff;
+    --warn:#c8811a;
+    --warn-bg:#fdf5e8;
+    --danger:#e5484d;
+    --danger-bg:#fdeff0;
+    --ok:#1f9254;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;overflow:hidden;
+  }
+  button{font:inherit;cursor:pointer}
+  textarea,input,select{font:inherit;color:inherit}
+
+  /* ── 顶栏 ── */
+  header{
+    flex:0 0 auto;display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+    padding:10px 18px;background:#fff;border-bottom:1px solid var(--rule);
+  }
+  header h1{margin:0;font-size:15px;font-weight:600;letter-spacing:.2px}
+  header .sep{width:1px;height:20px;background:var(--rule)}
+  .field{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--sum)}
+  .field input[type=text],.field input[type=password],.field input[type=number],.field select{
+    border:1px solid var(--rule);border-radius:8px;padding:5px 8px;background:#fff;outline:none;
+  }
+  .field input:focus,.field select:focus{border-color:var(--brand)}
+  .field input[type=password]{width:190px}
+  .field input[type=number]{width:78px}
+  .toggle{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+  .toggle input{width:15px;height:15px;accent-color:var(--brand);cursor:pointer}
+
+  /* ── 主体两栏 ── */
+  main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(340px,42%) 1fr;gap:1px;background:var(--rule)}
+  .col{background:var(--bg);min-height:0;display:flex;flex-direction:column}
+
+  .pane{display:flex;flex-direction:column;min-height:0;background:#fff;border:1px solid var(--rule);border-radius:12px;margin:12px;overflow:hidden}
+  .pane + .pane{margin-top:0}
+  .pane-head{
+    flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:8px 12px;border-bottom:1px solid var(--rule);background:#fbfcfd;
+  }
+  .pane-head b{font-size:12px;font-weight:600;color:var(--body);letter-spacing:.3px}
+  .pane-head .hint{font-size:11px;color:var(--sum)}
+  .pane-body{flex:1;min-height:0;overflow:auto}
+  textarea{
+    width:100%;height:100%;border:0;outline:none;resize:none;padding:12px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;
+    color:var(--body);background:#fff;
+  }
+  #sysPane{flex:1.15}
+  #inputPane{flex:1}
+
+  .runbar{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:0 12px 12px}
+  .run{
+    background:var(--brand);color:#fff;border:0;border-radius:10px;padding:9px 18px;font-size:13px;font-weight:600;
+  }
+  .run:disabled{opacity:.5;cursor:not-allowed}
+  .ghost{background:#fff;border:1px solid var(--rule);border-radius:8px;padding:6px 12px;font-size:12px;color:var(--body)}
+  .ghost:hover{border-color:var(--brand);color:var(--brand)}
+  .status{font-size:12px;color:var(--sum)}
+  .status.err{color:var(--danger)}
+
+  /* ── 右栏 tabs ── */
+  .tabs{flex:0 0 auto;display:flex;gap:4px;padding:12px 12px 0}
+  .tab{
+    background:transparent;border:1px solid transparent;border-radius:8px;padding:6px 12px;
+    font-size:12.5px;color:var(--sum);
+  }
+  .tab.on{background:#fff;border-color:var(--rule);color:var(--ink);font-weight:600}
+  .tabpanes{flex:1;min-height:0;display:flex;flex-direction:column}
+  .tabpane{display:none;flex:1;min-height:0}
+  .tabpane.on{display:flex;flex-direction:column}
+  pre.raw{
+    margin:0;padding:14px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:12.5px;line-height:1.65;color:var(--body);white-space:pre-wrap;word-break:break-word;
+  }
+  .think{white-space:pre-wrap;padding:14px;font-size:13px;color:var(--sum);line-height:1.8}
+
+  /* ── 大纲渲染 ── */
+  .outline{padding:16px 18px}
+  .root-head{margin-bottom:14px}
+  .root-title{font-size:19px;font-weight:600;letter-spacing:.2px}
+  .root-sum{margin-top:4px;font-size:13px;color:var(--sum)}
+  .lintbar{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0}
+  .node{position:relative}
+  .kids{margin-left:11px;padding-left:20px;border-left:1px solid #dfe4ec}
+  .row{display:flex;align-items:flex-start;gap:8px;padding:5px 0}
+  .caret{
+    flex:0 0 auto;width:16px;height:22px;border:0;background:none;color:var(--brand);
+    font-size:10px;line-height:22px;padding:0;text-align:center;
+  }
+  .caret.leaf{visibility:hidden}
+  .dot{flex:0 0 auto;width:9px;height:9px;margin-top:7px;border-radius:50%}
+  .dot.dir{background:var(--brand)}
+  .dot.leaf{background:#fff;border:2px solid var(--brand)}
+  .titlewrap{flex:1;min-width:0}
+  .ntitle{font-size:14px;font-weight:500;color:var(--ink)}
+  .ntitle.dir{font-weight:600}
+  .nsum{font-size:12.5px;color:var(--sum);margin-top:1px}
+  .chip{
+    display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;
+    font-size:10.5px;font-weight:600;vertical-align:1px;
+  }
+  .chip.count{background:var(--brand-tint);color:var(--brand)}
+  .chip.warn{background:var(--warn-bg);color:var(--warn)}
+  .chip.bad{background:var(--danger-bg);color:var(--danger)}
+  .chip.ok{background:#eaf6ef;color:var(--ok)}
+  .cardbox{
+    margin:2px 0 10px 33px;padding:4px 13px;background:#fbfcfe;
+    border:1px solid var(--rule);border-left:3px solid var(--brand);border-radius:10px;
+  }
+  .point + .point{border-top:1px solid #eef1f5}
+  .ptitle{
+    display:flex;align-items:baseline;gap:6px;padding:9px 0;
+    font-size:12.5px;font-weight:600;color:var(--brand);cursor:pointer;user-select:none;
+  }
+  .point.nobody > .ptitle{cursor:default}
+  .ptitle:hover{color:#2a63d8}
+  .pcaret{flex:0 0 auto;width:9px;font-size:8px;color:var(--brand);opacity:.65}
+  .pcaret::before{content:'▶'}
+  .point.open .pcaret::before{content:'▼'}
+  .point.nobody .pcaret{visibility:hidden}
+  .pbody{
+    display:none;padding:0 0 11px 15px;
+    font-size:13px;color:var(--body);line-height:1.75;white-space:pre-wrap;
+  }
+  .point.open .pbody{display:block}
+  .empty{padding:40px 20px;text-align:center;color:var(--sum);font-size:13px}
+  .collapsed > .kids,.collapsed > .cardbox{display:none}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>提炼到画布 · 大纲实验台</h1>
+  <div class="sep"></div>
+  <label class="field">API Key
+    <input id="apiKey" type="password" placeholder="sk-…">
+    <span id="keyState" style="font-size:11px">未填</span>
+  </label>
+  <label class="field">模型
+    <select id="model">
+      <option value="deepseek-v4-flash">deepseek-v4-flash</option>
+      <option value="deepseek-v4-pro">deepseek-v4-pro</option>
+    </select>
+  </label>
+  <label class="field toggle"><input id="thinking" type="checkbox"> 思考</label>
+  <label class="field">max_tokens<input id="maxTokens" type="number" value="8192" min="256" step="256"></label>
+  <label class="field">temperature<input id="temp" type="number" value="0.3" min="0" max="2" step="0.1"></label>
+</header>
+
+<main>
+  <!-- 左：输入 -->
+  <div class="col">
+    <div class="pane" id="sysPane">
+      <div class="pane-head">
+        <b>SYSTEM PROMPT</b>
+        <span><button class="ghost" id="resetPrompt">恢复默认</button></span>
+      </div>
+      <div class="pane-body"><textarea id="sys" spellcheck="false"></textarea></div>
+    </div>
+
+    <div class="pane" id="inputPane">
+      <div class="pane-head">
+        <b>输入</b><span class="hint">粘贴一段 AI 回答</span>
+      </div>
+      <div class="pane-body"><textarea id="input" spellcheck="false" placeholder="在这里粘贴要提炼的内容…"></textarea></div>
+    </div>
+
+    <div class="runbar">
+      <button class="run" id="run">提炼大纲</button>
+      <span class="status" id="status">就绪</span>
+    </div>
+  </div>
+
+  <!-- 右：输出 -->
+  <div class="col">
+    <div class="tabs">
+      <button class="tab on" data-t="tree">大纲</button>
+      <button class="tab" data-t="raw">原始输出</button>
+      <button class="tab" data-t="think">思考过程</button>
+      <span style="flex:1"></span>
+      <button class="ghost" id="copyRaw" style="margin:0 12px 0 0">复制 JSON</button>
+    </div>
+    <div class="tabpanes">
+      <div class="tabpane on" data-t="tree">
+        <div class="pane" style="margin-top:12px">
+          <div class="pane-head">
+            <b>渲染结果</b>
+            <span style="display:flex;align-items:center;gap:10px">
+              <button class="ghost" id="expandAll" style="padding:3px 9px">展开全部内容块</button>
+              <span class="hint" id="lintSummary"></span>
+            </span>
+          </div>
+          <div class="pane-body"><div class="outline" id="tree"><div class="empty">还没有结果</div></div></div>
+        </div>
+      </div>
+      <div class="tabpane" data-t="raw">
+        <div class="pane" style="margin-top:12px">
+          <div class="pane-head"><b>模型原始输出</b><span class="hint" id="parseState"></span></div>
+          <div class="pane-body"><pre class="raw" id="raw"></pre></div>
+        </div>
+      </div>
+      <div class="tabpane" data-t="think">
+        <div class="pane" style="margin-top:12px">
+          <div class="pane-head"><b>reasoning_content</b><span class="hint">仅思考开启时有</span></div>
+          <div class="pane-body"><div class="think" id="think"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- 可选：本地未入库的 Key 文件（key.local.js，已 gitignore）。不存在时静默跳过 -->
+<script src="key.local.js" onerror="void 0"></script>
+<script>
+// ───────────────────────── 默认 system prompt ─────────────────────────
+const DEFAULT_PROMPT = `你是阅读研究助手。用户给你一段内容（通常是一次 AI 回答），你要把它提炼成一棵**大纲树**。
+
+这棵大纲是画布的骨架：
+- **根** = 岛，这段内容整体是什么。岛只是一块地，本身没有正文
+- **节点** = 岛里的公民，可以被单独点开、单独追问、单独挂后续讨论。节点可以嵌套子节点
+- **points** = 节点卡片里的内容块，不是公民，不嵌套
+
+children 和 points 的差别不是深度，是身份：**children 是公民，points 是内容。**
+
+## 输出格式
+只输出 JSON，不要解释文字，不要 markdown 代码块。
+
+{
+  "title": "岛名：≤15 字名词短语",
+  "summary": "岛的一句话总述：≤40 字。原文有才写，没有留空",
+  "children": [
+    {
+      "title": "节点名：≤15 字名词短语",
+      "summary": "节点结论：≤40 字，这个话题的一句话答案。给不出留空",
+      "points": [
+        { "title": "小标题：≤12 字", "body": "正文：≤200 字，一段完整的话" }
+      ],
+      "children": []
+    }
+  ]
+}
+
+根不带 points。每层 children 1~7 个，每个节点 points 0~8 个。
+
+## 一、先切第一层节点（最重要的一步）
+**默认只切出 1 个节点。** 只有同时满足下面两条，才切成多个：
+1. 这些部分在原文里是**并列**的——有「第一/第二」「维度一/维度二」这类显式标记，或语义上明显平行；
+2. 每一部分都能**脱离其他部分单独成立**——单独拎出来问一句，问题是完整的。
+
+判不准就只切 1 个。切粗了无非退回「一段回答 = 一张卡」，无损；切碎了画布上会多出一堆没人会单独讨论的空节点，得用户手动收拾。
+
+## 二、要不要再往下切一层
+同一条判据再用一次：**这个子块能不能脱离父节点被单独追问？** 能，才切成子节点；不能，它就是父节点的一个 point。
+
+- **一次提炼最多产 2 层节点**（根下面一层 + 再一层）。更深的东西通常只是提纲条目，应该做成 points。
+- **一个节点要么给 points，要么给 children，不要两样都给**——否则正文会和子话题重复。
+
+## 三、切 points
+在节点内部，按原文的自然分块切：一个论点一块、一个定义一块、一个例子一块。
+- 原文只有一段，就只出一块，不要凑数。
+- **原文只点了名字、没有展开的节点，points 和 children 都给空数组**——这是合法的。
+- points 不嵌套。一块内部还有结构，用一段话说完。
+
+## 四、起名
+- **根**：多个第一层节点时，写它们共同属于什么；只有 1 个时，**直接照抄该节点的 title**，不要另起一个更宽的名字。
+- 所有标题用名词短语。不要用「什么是…」「…的分析」「…的意义」「浅谈…」这类句式。
+
+## 五、纪律
+- **顺序照原文**，不要重排。
+- **忠于原文**：输入里没有的不要补；只提了一句的不要扩写成一段。
+- summary 只能是原文里**已经给出**的判断。原文没有总判断就留空字符串。
+- 不评价、不建议、不写「这对读者的启发」。
+- 如果这段输入是闲聊、澄清、纠错、致歉、纯礼貌回复，没有值得进画布的东西，直接给 "children": []。`;
+
+// ───────────────────────── 状态持久化 ─────────────────────────
+const $ = id => document.getElementById(id);
+const LS = 'outline-lab:v3';
+// API Key 独立存、不带版本号——契约改版时 LS 会升版本，Key 不该跟着被清掉
+const KEY_LS = 'outline-lab:apikey';
+const FIELDS = ['model','maxTokens','temp','sys','input'];
+
+function save(){
+  const o = {thinking: $('thinking').checked};
+  FIELDS.forEach(k => o[k] = $(k).value);
+  localStorage.setItem(LS, JSON.stringify(o));
+}
+function saveKey(){
+  const v = $('apiKey').value.trim();
+  v ? localStorage.setItem(KEY_LS, v) : localStorage.removeItem(KEY_LS);
+  markKey();
+}
+function markKey(){
+  const v = $('apiKey').value.trim();
+  $('keyState').textContent = v ? '已保存' : '未填';
+  $('keyState').style.color = v ? 'var(--ok)' : 'var(--sum)';
+}
+function load(){
+  let o = {};
+  try { o = JSON.parse(localStorage.getItem(LS) || '{}'); } catch {}
+  FIELDS.forEach(k => { if (o[k] != null) $(k).value = o[k]; });
+  $('thinking').checked = !!o.thinking;
+  if (!$('sys').value) $('sys').value = DEFAULT_PROMPT;
+
+  // 优先本 origin 的 localStorage；其次 key.local.js（跨 origin 也能带过来）；
+  // 最后兼容早期版本把 Key 混在 LS 大对象里的存法
+  $('apiKey').value = localStorage.getItem(KEY_LS) || window.__DS_KEY || o.apiKey || '';
+  if ($('apiKey').value) saveKey();
+  markKey();
+}
+load();
+FIELDS.forEach(k => $(k).addEventListener('input', save));
+$('apiKey').addEventListener('input', saveKey);
+$('thinking').addEventListener('change', () => { syncThinking(); save(); });
+$('model').addEventListener('change', save);
+$('resetPrompt').onclick = () => { $('sys').value = DEFAULT_PROMPT; save(); };
+
+// 思考开启时 DeepSeek 不接受 temperature / response_format（与主仓库 adapter 同口径）
+function syncThinking(){
+  const on = $('thinking').checked;
+  $('temp').disabled = on;
+  $('temp').style.opacity = on ? .4 : 1;
+}
+syncThinking();
+
+// ───────────────────────── tabs ─────────────────────────
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.tabpane').forEach(p => p.classList.toggle('on', p.dataset.t === b.dataset.t));
+});
+$('copyRaw').onclick = () => navigator.clipboard.writeText($('raw').textContent || '');
+
+// ───────────────────────── 调模型 ─────────────────────────
+const API = 'https://api.deepseek.com/chat/completions';
+
+async function run(){
+  const key = $('apiKey').value.trim();
+  const text = $('input').value.trim();
+  if (!key) return setStatus('先填 API Key', true);
+  if (!text) return setStatus('输入是空的', true);
+
+  $('run').disabled = true;
+  setStatus('提炼中…');
+  $('think').textContent = '';
+  const think = $('thinking').checked;
+
+  const body = {
+    model: $('model').value,
+    messages: [
+      { role: 'system', content: $('sys').value },
+      { role: 'user', content: text },
+    ],
+    thinking: { type: think ? 'enabled' : 'disabled' },
+    max_tokens: Number($('maxTokens').value) || 8192,
+  };
+  if (!think) {
+    body.temperature = Number($('temp').value);
+    body.response_format = { type: 'json_object' };
+  }
+
+  const t0 = performance.now();
+  try {
+    const res = await fetch(API, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const t = await res.text().catch(() => '');
+      throw new Error(`DeepSeek ${res.status}: ${t.slice(0, 200)}`);
+    }
+    const json = await res.json();
+    const ms = Math.round(performance.now() - t0);
+    const choice = json.choices?.[0] || {};
+    const content = choice.message?.content || '';
+    const reasoning = choice.message?.reasoning_content || '';
+    const u = json.usage || {};
+
+    $('raw').textContent = content;
+    $('think').textContent = reasoning || '（本次未开思考）';
+
+    const trunc = choice.finish_reason === 'length' ? ' · ⚠️ 被截断' : '';
+    setStatus(`${ms}ms · in ${u.prompt_tokens ?? '?'} / out ${u.completion_tokens ?? '?'} · ${$('model').value}${think ? ' · 思考' : ''}${trunc}`);
+
+    const data = parseLoose(content);
+    if (!data) {
+      $('parseState').textContent = 'JSON 解析失败';
+      renderEmpty('JSON 解析失败，看「原始输出」');
+    } else {
+      $('parseState').textContent = 'JSON 解析成功';
+      renderTree(data);
+    }
+  } catch (e) {
+    setStatus(String(e.message || e), true);
+    renderEmpty('请求失败');
+  } finally {
+    $('run').disabled = false;
+  }
+}
+$('run').onclick = run;
+// ⌘/Ctrl + Enter 跑
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); run(); }
+});
+
+function setStatus(s, err){
+  const el = $('status');
+  el.textContent = s;
+  el.classList.toggle('err', !!err);
+}
+
+/** 宽容解析：剥 markdown 围栏，退而求其次取首尾大括号之间 */
+function parseLoose(s){
+  if (!s) return null;
+  let t = s.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  try { return JSON.parse(t); } catch {}
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch {} }
+  return null;
+}
+
+// ───────────────────────── 渲染大纲 ─────────────────────────
+function renderEmpty(msg){
+  $('tree').innerHTML = `<div class="empty">${esc(msg)}</div>`;
+  $('lintSummary').textContent = '';
+}
+const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+const LIMIT = { rootTitle: 15, rootSum: 40, title: 15, sum: 40, pointTitle: 12, pointBody: 200 };
+const MAX_CHILDREN = 7, MAX_POINTS = 8, GEN_MAX_DEPTH = 2;
+const len = s => (typeof s === 'string' ? s.trim().length : 0);
+const chip = (cls, t) => `<span class="chip ${cls}">${esc(t)}</span>`;
+
+function renderTree(data){
+  const root = (data && typeof data.outline === 'object' && data.outline) ? data.outline : (data || {});
+  // 兼容上一版契约的 topics 键
+  const kids = (Array.isArray(root.children) ? root.children
+              : Array.isArray(root.topics)   ? root.topics : []).filter(Boolean);
+  const lint = { issues: 0, nodes: 0, points: 0, depth: 0 };
+  const over = (v, max, label) => {
+    if (len(v) > max) { lint.issues++; return chip('warn', `${label} ${len(v)}/${max}`); }
+    return '';
+  };
+
+  // children 为空是合法产出：这段输入没有值得进画布的东西
+  if (!kids.length) {
+    $('tree').innerHTML = '<div class="empty">children 为空 —— 模型判定「这段输入没有可提炼的内容」</div>';
+    $('lintSummary').textContent = '0 节点（不落库）';
+    return;
+  }
+
+  const rootChips = [
+    over(root.title, LIMIT.rootTitle, '岛名'),
+    over(root.summary, LIMIT.rootSum, '总述'),
+  ];
+  if (kids.length > MAX_CHILDREN) { rootChips.push(chip('warn', `第一层 ${kids.length}/${MAX_CHILDREN}`)); lint.issues++; }
+  // 根不该带 points（岛只是一块地）
+  if (Array.isArray(root.points) && root.points.length) { rootChips.push(chip('bad', '根带 points')); lint.issues++; }
+  // 单节点时岛名应照抄该节点名（代码侧会兜底覆盖，这里看模型自己守不守规矩）
+  if (kids.length === 1) {
+    rootChips.push((root.title || '').trim() === (kids[0].title || '').trim()
+      ? chip('ok', '派生名')
+      : (lint.issues++, chip('warn', '单节点但岛名未照抄')));
+  }
+
+  $('tree').innerHTML = `
+    <div class="root-head">
+      <div class="root-title">${esc(root.title || '（无标题）')}${rootChips.join('')}</div>
+      ${root.summary ? `<div class="root-sum">${esc(root.summary)}</div>` : ''}
+    </div>
+    ${kids.map(n => renderNode(n, 1, lint, over)).join('')}`;
+
+  $('lintSummary').textContent =
+    `${lint.nodes} 节点 · 最深 ${lint.depth} 层 · ${lint.points} 内容块 · ` +
+    (lint.issues ? lint.issues + ' 处不合规' : '全部合规');
+
+  $('tree').querySelectorAll('.caret').forEach(btn => btn.onclick = () => {
+    const on = btn.closest('.node').classList.toggle('collapsed');
+    btn.textContent = on ? '▶' : '▼';
+  });
+  // 内容块默认只露标题，点标题才展开正文
+  $('tree').querySelectorAll('.point:not(.nobody) > .ptitle').forEach(row => row.onclick = () => {
+    row.parentElement.classList.toggle('open');
+    syncExpandAll();
+  });
+  syncExpandAll();
+}
+
+/** 「展开全部内容块」按钮：文案随当前是否已全开切换 */
+function syncExpandAll(){
+  const all = [...document.querySelectorAll('#tree .point:not(.nobody)')];
+  const btn = $('expandAll');
+  btn.style.display = all.length ? '' : 'none';
+  btn.textContent = all.length && all.every(p => p.classList.contains('open')) ? '收起全部内容块' : '展开全部内容块';
+}
+$('expandAll').onclick = () => {
+  const all = [...document.querySelectorAll('#tree .point:not(.nobody)')];
+  const open = all.every(p => p.classList.contains('open'));
+  all.forEach(p => p.classList.toggle('open', !open));
+  syncExpandAll();
+};
+
+/** 递归渲染一个节点。depth 从 1 起（根的直接子节点 = 第 1 层）。 */
+function renderNode(n, depth, lint, over){
+  if (!n || typeof n !== 'object') return '';
+  lint.nodes++;
+  lint.depth = Math.max(lint.depth, depth);
+
+  const kids   = Array.isArray(n.children) ? n.children.filter(Boolean) : [];
+  const points = Array.isArray(n.points)   ? n.points.filter(Boolean)   : [];
+  lint.points += points.length;
+
+  const chips = [];
+  if (kids.length)   chips.push(`<span class="chip count">${kids.length} 子</span>`);
+  if (points.length) chips.push(`<span class="chip count">${points.length} 块</span>`);
+  if (!kids.length && !points.length) chips.push(chip('ok', '未展开'));   // 合法：原文只点了名字
+  // 数据模型允许「正文 + 子节点」并存，但一次提炼的产出不该这样（正文会和子话题重复）
+  if (kids.length && points.length)   { chips.push(chip('warn', '正文+子节点并存')); lint.issues++; }
+  if (depth > GEN_MAX_DEPTH)          { chips.push(chip('warn', `第 ${depth} 层`)); lint.issues++; }
+  if (kids.length > MAX_CHILDREN)     { chips.push(chip('warn', `子节点 ${kids.length}/${MAX_CHILDREN}`)); lint.issues++; }
+  if (points.length > MAX_POINTS)     { chips.push(chip('warn', `内容块 ${points.length}/${MAX_POINTS}`)); lint.issues++; }
+  chips.push(over(n.title, LIMIT.title, '标题'));
+  chips.push(over(n.summary, LIMIT.sum, '结论'));
+
+  const hasBody = kids.length > 0 || points.length > 0;
+  return `
+  <div class="node">
+    <div class="row">
+      <button class="caret ${hasBody ? '' : 'leaf'}">▼</button>
+      <span class="dot ${kids.length ? 'dir' : 'leaf'}"></span>
+      <span class="titlewrap">
+        <span class="ntitle ${kids.length ? 'dir' : ''}">${esc(n.title || '（无名）')}</span>${chips.join('')}
+        ${n.summary ? `<div class="nsum">${esc(n.summary)}</div>` : ''}
+      </span>
+    </div>
+    ${points.length ? `<div class="cardbox">${points.map(p => renderPoint(p, lint, over)).join('')}</div>` : ''}
+    ${kids.length ? `<div class="kids">${kids.map(k => renderNode(k, depth + 1, lint, over)).join('')}</div>` : ''}
+  </div>`;
+}
+
+function renderPoint(p, lint, over){
+  const bad = [];
+  if (!len(p.title)) { bad.push(chip('bad', '缺标题')); lint.issues++; }
+  if (!len(p.body))  { bad.push(chip('bad', '缺正文')); lint.issues++; }
+  // points 是内容不是公民，不允许再往下嵌套
+  if (Array.isArray(p.children) && p.children.length) { bad.push(chip('bad', 'point 嵌套')); lint.issues++; }
+  bad.push(over(p.title, LIMIT.pointTitle, '标题'));
+  bad.push(over(p.body, LIMIT.pointBody, '正文'));
+
+  // 只露标题，正文点开才看——用来检验「光看标题能不能读懂这份大纲」
+  return `
+    <div class="point${len(p.body) ? '' : ' nobody'}">
+      <div class="ptitle">
+        <span class="pcaret"></span>
+        <span>${esc(p.title || '（无标题）')}</span>
+        <span>${bad.join('')}</span>
+      </div>
+      <div class="pbody">${esc(p.body || '')}</div>
+    </div>`;
+}
+</script>
+</body>
+</html>
