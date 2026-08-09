@@ -29,7 +29,7 @@ import { COVERAGE_SEARCH_CALLS_BUDGET, SINGLE_POINT_SEARCH_CALLS_BUDGET } from '
 import { reduceResearchTurnProgress, type ResearchTurnProgress } from './turnProgress';
 
 export interface ResearchLoopLimits {
-  /** 轮次上限（含种子轮 turn 0） */
+  /** Researcher 决策轮上限（不含 Probe 建立清单的 Turn 0） */
   maxTurns: number;
   /** = 会话 budgetLimits.searchCalls，guard 侧独立配置一份，不反查 session（deriveBudgetState 已带 limits，但 guard 只信自己的固定上限，不受任务级配置漂移影响） */
   maxSearchCalls: number;
@@ -108,7 +108,11 @@ export interface LoopGuardDeps {
 }
 
 function budgetExceeded(limits: ResearchLoopLimits, turnCount: number, budget: ResearchBudgetState): string | null {
-  if (turnCount >= limits.maxTurns) return 'max_turns';
+  // turnCount 同时是下一个 transcript turnIndex，因此仍保留 MAX(turn_index)+1
+  // 的持久化语义。预算只扣除 Probe 建立研究清单的 Turn 0，避免把
+  // begin_research 误当成 Researcher 已消耗的一轮。
+  const completedResearcherTurns = Math.max(0, turnCount - 1);
+  if (completedResearcherTurns >= limits.maxTurns) return 'max_turns';
   if (budget.spentSearchCalls >= limits.maxSearchCalls) return 'max_search_calls';
   if (budget.spentPageReads >= limits.maxPageReads) return 'max_page_reads';
   if (budget.elapsedMs >= limits.maxElapsedMs) return 'max_elapsed_ms';

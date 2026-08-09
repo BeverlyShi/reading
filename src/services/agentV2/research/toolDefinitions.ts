@@ -84,6 +84,8 @@ const READ_PAGE_DESCRIPTION = [
 
 const SUBMIT_ANSWER_DESCRIPTION = [
   '研究到此结束的唯一出口：不再检索，直接提交要点大纲并终止研究环。',
+  '必须同时提交最终 assessment，原子地记录本次充分性判断依据的完整研究进度；',
+  '提交前不要单独调用 update_research_progress。',
   '**answerDraft 不是面向用户的成文回答，最终成文由后续净室撰写环节完成**——你只需要把',
   '回答所需的核心事实/结论分条列出，每条一句话，紧跟支持它的 [[cite:src_N]] 引用；',
   '不要写导语、过渡句、总结段或任何修辞性铺陈，不要把要点连缀成完整段落。',
@@ -116,8 +118,8 @@ const QUERY_LANGUAGE_PARAM_DESCRIPTION =
 // missing、aliases 为空、verdict=insufficient），Researcher 此后只更新状态。coverage 的结构
 // bootstrap 不携带 assessment，但同轮 begin_research 已在 transcript 保存入口清单。
 const EVIDENCE_ASSESSMENT_PARAM_DESCRIPTION = [
-  '提交答案时的完整结构化自评（可选；若提交则必须是本次充分性判断所依据的',
-  '完整状态——覆盖式提交，不是相对上一轮的增量 diff）：answerDimensions 是回答用户原问题',
+  '提交答案时必填的完整结构化自评：必须是本次充分性判断所依据的',
+  '完整状态——覆盖式提交，不是相对上一轮的增量 diff。answerDimensions 是回答用户原问题',
   '所需的证据维度列表，每项含 id（跨轮稳定，供 gapId 引用）/label/',
   'necessity=required|optional/status=supported|missing/supportingAliases（已支持该维度的',
   'src_N 列表）。入口/Probe 清单拥有维度定义权；Researcher 只更新 status 与',
@@ -277,7 +279,13 @@ const UPDATE_RESEARCH_PROGRESS_TOOL: object = {
   type: 'function',
   function: {
     name: 'update_research_progress',
-    description: '把本轮新确认的证据增量写入研究进展。每轮最多调用一次；只提交获得新增支持的维度。',
+    description: [
+      '仅在决定继续研究（CONTINUE）时，把本轮新确认的证据增量写入研究进展。',
+      '必须与至少一个针对剩余开放缺口的检索调用出现在同一响应中，不得单独调用。',
+      '如果新证据已使所有 required 维度获得支持，不要调用本工具；',
+      '直接调用 submit_answer，由其必填 assessment 原子记录最终进度。',
+      '每轮最多调用一次；只提交获得新增支持的维度。',
+    ].join(''),
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -347,7 +355,7 @@ const SUBMIT_ANSWER_TOOL: object = {
           description: '最终 Evidence Assessment（结构沿用 begin_research）：verdict 反映提交这份答案时的整体充分性判断，应与 coverage 取值逻辑一致（sufficient_complete 对应 complete；sufficient_partial/insufficient 对应 partial）。',
         },
       },
-      required: ['coverage', 'answerDraft', 'citationQuotes'],
+      required: ['coverage', 'answerDraft', 'citationQuotes', 'assessment'],
     },
   },
 };

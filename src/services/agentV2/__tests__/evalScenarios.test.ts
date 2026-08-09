@@ -520,7 +520,7 @@ describe('评测场景 7 · 预算耗尽 → 强制收口 → 中性收口语义
     const taskId = nextTaskId();
     const { snapshot, repository } = await runPipeline({
       taskId, conversationId: `conv-${taskId}`,
-      guardLimits: { maxTurns: 1 }, // 种子轮落地后 turnCount=1 已达上限，下一轮即强制收口
+      guardLimits: { maxTurns: 0 }, // 评测专用：不给 Researcher 自主轮次，Turn 0 落地后立即强制收口
       decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
       scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '证据充分的回答 [[cite:src_1]]', citationQuotes: [{ alias: 'src_1', quote: '这是书内候选材料的整段正文，用于逐字引文验真' }] } }] }],
       bookResultsByQuery: { q1: [bookHit('c1')] },
@@ -540,7 +540,7 @@ describe('评测场景 8 · 全部检索失败 → guard blocked no_usable_evide
     const taskId = nextTaskId();
     const { snapshot, researcherCallCount } = await runPipeline({
       taskId, conversationId: `conv-${taskId}`,
-      guardLimits: { maxTurns: 1 },
+      guardLimits: { maxTurns: 0 },
       decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
       scripts: [],
       bookResultsByQuery: {}, // 种子检索零命中

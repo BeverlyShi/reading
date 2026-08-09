@@ -415,11 +415,10 @@ export interface SubmitAnswerArgs {
   /** BEV-378 P0：正文里每个别名对应的逐字引文依据；可选仅为兼容旧 transcript 重放 */
   citationQuotes?: CitationQuote[];
   /**
-   * P0-3：最终 Evidence Assessment（见 protocol/researchAssessment.ts）。刻意不在这里精确
-   * 类型化——协议层（assertSubmitAnswerArgs）只做外形放行，不深校验，交给
-   * research/evidenceAssessment.ts 的 parseEvidenceAssessment 按「解析宽松、拒绝保守」原则
-   * 惰性解析：形状不对时按未提交处理，不阻断整次 submit_answer。旧 search transcript 的
-   * assessment 仅由 reducer 兼容读取，新搜索 schema 不再暴露该字段。
+   * P0-3：最终 Evidence Assessment（见 protocol/researchAssessment.ts）。新的
+   * submit_answer 工具 schema 已将它设为必填；此处仍保留可选外形，仅用于恢复
+   * 旧 transcript 与系统代提交。协议层不深校验，交给 research/evidenceAssessment.ts
+   * 按「解析宽松、拒绝保守」原则惰性解析。
    */
   assessment?: unknown;
 }

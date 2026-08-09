@@ -167,10 +167,13 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
   不得新增、删除、重排、重命名维度、降低 required 或删除既有 alias；普通提交也不能通过改写
   清单制造 complete。进度仍可从 transcript 重建，无新增数据库表，崩溃恢复与连续运行同口径。
 - **研究进度增量协议（阶段 4）**：新 `search_books` / `search_web` schema 不再携带完整
-  assessment，只保留 query、范围/时效参数和 gapId。Researcher 每轮可额外调用一次
-  `update_research_progress({ patches: [{ dimensionId, supportingAliases }] })`；代码先验证 alias 和
-  单调跃迁、落下更新结果，再执行同轮最多 3 个实际工具。旧 transcript 中搜索携带的 assessment
-  仅用于恢复兼容，不再是新运行时真值。
+  assessment，只保留 query、范围/时效参数和 gapId。`update_research_progress`
+  只能在 CONTINUE 时与至少一个剩余缺口的检索同轮调用，不能单独或在终态调用；
+  每轮最多一次，代码先验证 alias 和单调跃迁、落下更新结果，再执行同轮最多 3 个实际工具。
+  终态直接由 `submit_answer` 的必填 assessment 原子记录完整进度。旧 transcript
+  中搜索携带的 assessment 仅用于恢复兼容，不再是新运行时真值。
+- **研究轮次口径**：持久化 `turnCount` 仍是下一个 transcript `turnIndex`，保证恢复语义不变；
+  guard 的 `maxTurns` 只计 Researcher 决策轮，不计 Probe 建立清单的 Turn 0。
 - **canonical 强制收口交接**：guard 触发后，模型只能提交一次答案；required 全 supported 时只
   接受 complete，仍有开放 required gap 且已有证据时只接受 partial，并要求 limitations 覆盖这些
   gap；无可引用证据直接 blocked。模型在协议修复后仍不服从才进入 system fallback。

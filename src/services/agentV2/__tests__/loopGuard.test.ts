@@ -124,8 +124,8 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
     });
     const verdict = await guard.check({
       researchSessionId: SESSION_ID,
-      turnCount: DEFAULT_LOOP_LIMITS.maxTurns,
-      budget: budget({ turnCount: DEFAULT_LOOP_LIMITS.maxTurns }),
+      turnCount: DEFAULT_LOOP_LIMITS.maxTurns + 1,
+      budget: budget({ turnCount: DEFAULT_LOOP_LIMITS.maxTurns + 1 }),
     });
     expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_turns' } });
   });
@@ -280,8 +280,8 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
     });
     const verdict = await guard.check({
       researchSessionId: SESSION_ID,
-      turnCount: DEFAULT_LOOP_LIMITS.maxTurns,
-      budget: budget({ turnCount: DEFAULT_LOOP_LIMITS.maxTurns }),
+      turnCount: DEFAULT_LOOP_LIMITS.maxTurns + 1,
+      budget: budget({ turnCount: DEFAULT_LOOP_LIMITS.maxTurns + 1 }),
     });
     expect(verdict).toMatchObject({ blocked: { reasonCode: 'no_usable_evidence' } });
   });
@@ -295,8 +295,8 @@ describe('createLoopGuard · coverage 任务预算硬闸（延迟优化第二轮
     });
     const verdict = await guard.check({
       researchSessionId: SESSION_ID,
-      turnCount: 5,
-      budget: budget({ turnCount: 5 }),
+      turnCount: 6,
+      budget: budget({ turnCount: 6 }),
       evidenceGoal: 'coverage',
     });
     expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_turns' } });
@@ -339,11 +339,25 @@ describe('createLoopGuard · 单点题复杂度分级预算（延迟优化第三
     });
     const verdict = await guard.check({
       researchSessionId: SESSION_ID,
+      turnCount: 4,
+      budget: budget({ turnCount: 4 }),
+      complexity: 'single_point',
+    });
+    expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_turns' } });
+  });
+
+  it('complexity=single_point：Turn 0 不占研究轮次，两个 Researcher 轮后仍可继续', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map([[1, 1], [2, 1]]),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID,
       turnCount: 3,
       budget: budget({ turnCount: 3 }),
       complexity: 'single_point',
     });
-    expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_turns' } });
+    expect(verdict).toBe('continue');
   });
 
   it('complexity=single_point：检索预算上限收紧到 SINGLE_POINT_SEARCH_CALLS_BUDGET（5），未到默认 12 就已 force_closure', async () => {

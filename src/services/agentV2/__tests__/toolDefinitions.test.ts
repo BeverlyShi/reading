@@ -162,7 +162,7 @@ describe('FIRST_TURN_TOOLS', () => {
     }
   });
 
-  it('update_research_progress 只暴露增量 dimensionId + supportingAliases patch', () => {
+  it('update_research_progress 只暴露增量 patch，且禁止终态或单独调用', () => {
     const tools = researchPhaseTools('none') as ToolSchema[];
     const update = tools.find(t => t.function.name === 'update_research_progress')!;
     const patches = update.function.parameters.properties.patches as {
@@ -173,6 +173,9 @@ describe('FIRST_TURN_TOOLS', () => {
     expect(patches.minItems).toBe(1);
     expect(Object.keys(patches.items.properties).sort()).toEqual(['dimensionId', 'supportingAliases']);
     expect(patches.items.required).toEqual(['dimensionId', 'supportingAliases']);
+    expect(update.function.description).toContain('仅在决定继续研究');
+    expect(update.function.description).toContain('不得单独调用');
+    expect(update.function.description).toContain('直接调用 submit_answer');
   });
 });
 
@@ -219,7 +222,7 @@ describe('submit_answer · 最终 Evidence Assessment 参数', () => {
     expect(assessment.properties).toHaveProperty('answerDimensions');
     expect(assessment.properties).toHaveProperty('verdict');
     expect(assessment.required).toEqual(['answerDimensions', 'verdict']);
-    expect(submitAnswer.function.parameters.required ?? []).not.toContain('assessment');
+    expect(submitAnswer.function.parameters.required ?? []).toContain('assessment');
   });
 
   it('最终 verdict 接受完整枚举', () => {
