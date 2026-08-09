@@ -259,26 +259,8 @@ const SUFFICIENT_RESULT: SufficiencyGateResult = {
 describe('阶段0 基线 · 首次搜索已完整回答（方案 §五-阶段0 第 1 项）', () => {
   it('第一轮候选覆盖全部 required 项 → Gate 判 sufficient、不再发起第二轮检索、直接进入提交路径', async () => {
     const judge = vi.fn(async () => SUFFICIENT_RESULT);
-    const { deps, capturedCalls, callCount, searchBooksCalls } = await setup({
+    const { deps, callCount, searchBooksCalls } = await setup({
       sufficiencyGate: { judge },
-      scripts: [{
-        toolCalls: [{
-          id: 'tu-submit',
-          name: 'submit_answer',
-          args: {
-            coverage: 'complete',
-            answerDraft: 'Cortisol blunts leptin signalling [[cite:src_1]]',
-            assessment: {
-              answerDimensions: [{
-                ...SEED_ASSESSMENT.answerDimensions[0],
-                status: 'supported',
-                supportingAliases: ['src_1'],
-              }],
-              verdict: 'sufficient_complete',
-            },
-          },
-        }],
-      }],
       bookResultsByQuery: { 'cortisol weight gain mechanism': [bookHit('c1')] },
     });
 
@@ -295,15 +277,20 @@ describe('阶段0 基线 · 首次搜索已完整回答（方案 §五-阶段0 �
       signal: new AbortController().signal,
     });
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    expect(outcome).toMatchObject({
+      kind: 'answer_submitted',
+      coverage: 'complete',
+      researchOutcome: expect.objectContaining({
+        submissionOrigin: 'evidence_agent',
+        packageTrigger: 'gate_sufficient',
+      }),
+    });
     // Gate 恰好一次；第一轮之后没有第二轮检索（只剩 Turn 0 的种子检索）
     expect(judge).toHaveBeenCalledTimes(1);
     expect(searchBooksCalls.map(call => call.query)).toEqual(['cortisol weight gain mechanism']);
-    // 收口路径：只调用一次 Researcher，且工具面已收窄到 submit_answer
-    expect(callCount()).toBe(1);
-    expect((capturedCalls[0].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name))
-      .toEqual(['submit_answer']);
-    expect(capturedCalls[0].toolChoice).toEqual({ type: 'function', function: { name: 'submit_answer' } });
+    // WP-13：判足即收口，收口轮不再问 Researcher（原断言：1 次调用 + 收窄到 submit_answer 的
+    // 工具面 + named toolChoice）——整条路径的 Researcher 调用数为 0。
+    expect(callCount()).toBe(0);
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledWith(SESSION_ID, expect.objectContaining({
       evidenceRevisionId: expect.stringMatching(/^rev_[0-9a-f]+$/),
       verdict: 'sufficient',
@@ -327,27 +314,9 @@ describe('阶段0 基线 · 最后一批新证据与强制收口的先后（方�
         : 'continue'),
     };
     const judge = vi.fn(async () => SUFFICIENT_RESULT);
-    const { deps, events, capturedCalls } = await setup({
+    const { deps, events, callCount } = await setup({
       guard,
       sufficiencyGate: { judge },
-      scripts: [{
-        toolCalls: [{
-          id: 'tu-submit',
-          name: 'submit_answer',
-          args: {
-            coverage: 'complete',
-            answerDraft: 'Cortisol blunts leptin signalling [[cite:src_1]]',
-            assessment: {
-              answerDimensions: [{
-                ...SEED_ASSESSMENT.answerDimensions[0],
-                status: 'supported',
-                supportingAliases: ['src_1'],
-              }],
-              verdict: 'sufficient_complete',
-            },
-          },
-        }],
-      }],
       bookResultsByQuery: { 'cortisol weight gain mechanism': [bookHit('c1')] },
     });
 
@@ -376,11 +345,10 @@ describe('阶段0 基线 · 最后一批新证据与强制收口的先后（方�
     expect(events.some(e => e.type === 'research_forced_closure')).toBe(false);
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.terminationReason ?? '').not.toContain('forced_closure:');
-    // 工具面仍只剩 submit_answer（Gate 判足的 handoff），且带上判足交接消息
-    expect((capturedCalls[0].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name))
-      .toEqual(['submit_answer']);
-    expect(capturedCalls[0].messages[capturedCalls[0].messages.length - 1]?.content)
-      .toContain('Evidence Sufficiency Gate 已判定现有证据充分');
+    // WP-13：判足收口由 Runtime 直出（原断言：收窄到 submit_answer 的工具面 + handoff 消息）——
+    // 预算已耗尽也不改变这一点，且不需要模型配合。
+    expect(callCount()).toBe(0);
+    expect(session?.submissionOrigin).toBe('evidence_agent');
   });
 });
 
@@ -389,21 +357,20 @@ describe('阶段0 基线 · 最后一批新证据与强制收口的先后（方�
 describe('阶段0 基线 · 恢复不重复调用 Gate（方案 §五-阶段0 第 4 项）', () => {
   it('fresh 执行后崩溃再 resume：同一会话同一批证据的 Gate 模型调用只发生一次，第二次走 operation 缓存', async () => {
     const judge = vi.fn(async () => SUFFICIENT_RESULT);
-    const { deps, repository, callCount, searchBooksCalls } = await setup({
+    const { deps, callCount, searchBooksCalls } = await setup({
       sufficiencyGate: { judge },
-      // fresh 进程：Gate 判定已经落 operation，随后的 Researcher 轮崩溃
-      scripts: [],
       bookResultsByQuery: { 'cortisol weight gain mechanism': [bookHit('c1')] },
     });
-    // 崩溃点必须落在「Gate operation 已完成、Researcher 轮尚未开始」之间：从模型桩里抛错会被
-    // loopTurn 的协议修复重试吞掉并降级成系统代提交，测不到恢复路径，因此改为让 Researcher 轮
-    // 的 claimOperation 直接爆（等价于进程在这一刻消失）。
-    const claimOperation = repository.claimOperation.bind(repository);
-    repository.claimOperation = async (operation, recover) => {
-      if (operation.operationId.startsWith('researcher:')) {
+    // WP-13：判足出口不再有 `researcher:` 模型 operation，崩溃点改钉在「Gate operation 已完成、
+    // 收口尚未落库」这条同样的缝上——markAnswerPending 首次调用即崩（等价于进程在这一刻消失）。
+    const markAnswerPending = deps.registry.markAnswerPending;
+    let crashed = false;
+    deps.registry.markAnswerPending = async (...args) => {
+      if (!crashed) {
+        crashed = true;
         throw new Error('simulated process crash after sufficiency gate operation completed');
       }
-      return claimOperation(operation, recover);
+      return markAnswerPending(...args);
     };
 
     const decision = investigateDecision({
@@ -424,45 +391,27 @@ describe('阶段0 基线 · 恢复不重复调用 Gate（方案 §五-阶段0 �
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledTimes(1);
 
     // 第二个进程：同一 repository（= 同一份 agent_operations）续跑，Gate 不得再问模型
-    const { service: call, callCount: resumedCallCount, capturedCalls: resumedCalls } = scriptedCallService([{
-      toolCalls: [{
-        id: 'tu-submit-after-resume',
-        name: 'submit_answer',
-        args: {
-          coverage: 'complete',
-          answerDraft: '恢复后的答案 [[cite:src_1]]',
-          assessment: {
-            answerDimensions: [{
-              ...SEED_ASSESSMENT.answerDimensions[0],
-              status: 'supported',
-              supportingAliases: ['src_1'],
-            }],
-            verdict: 'sufficient_complete',
-          },
-        },
-      }],
-    }]);
-    deps.call = call;
-    repository.claimOperation = claimOperation;
-
     const outcome = await createResearcherLoopService(deps).resume({
       researchSessionId: SESSION_ID,
       signal: new AbortController().signal,
     });
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    expect(outcome).toMatchObject({
+      kind: 'answer_submitted',
+      coverage: 'complete',
+      researchOutcome: expect.objectContaining({
+        submissionOrigin: 'evidence_agent',
+        packageTrigger: 'gate_sufficient',
+      }),
+    });
     // 幂等键 sufficiency_gate:<sessionId>:<revisionId>:<contractHash> 命中已完成 operation：判官不再被调用，
     // 也不伪造第二条 Trace（方案 §3.9「cached replay 不伪造新的模型调用 Trace」）。
     expect(judge).toHaveBeenCalledTimes(1);
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledTimes(1);
-    expect(resumedCallCount()).toBe(1);
-    // 缓存命中确实参与了路由：恢复后的这一轮仍按 sufficient handoff 收窄工具面
-    expect((resumedCalls[0].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name))
-      .toEqual(['submit_answer']);
-    expect(resumedCalls[0].messages[resumedCalls[0].messages.length - 1]?.content)
-      .toContain('Evidence Sufficiency Gate 已判定现有证据充分');
     // 恢复不重放已消费的检索
     expect(searchBooksCalls.map(c => c.query)).toEqual(['cortisol weight gain mechanism']);
+    // WP-13：fresh 与 resume 两个进程加起来，Researcher 模型调用数恒为 0
+    // （原断言：恢复后仍要问一次模型拿 submit_answer，且工具面收窄到 submit_answer）
     expect(callCount()).toBe(0);
   });
 });

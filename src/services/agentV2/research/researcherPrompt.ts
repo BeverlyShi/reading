@@ -1,6 +1,13 @@
 /**
  * research/researcherPrompt.ts — 研究阶段 system prompt + 冻结契约摘要（BEV-372）
  *
+ * WP-13（§五-阶段4 第 7 项）：RESEARCHER_SYSTEM_PROMPT 是旧的**决策 Prompt**（充分性判断 +
+ * CONTINUE/PARTIAL/BLOCKED + 提交决策），只剩「Gate 不可用会话」的旧通道一个消费方
+ * （coverage 任务、目标资源语言判不出的 scope，见 loopDriver.legacyResearcherChannel）。
+ * relevance + 可判语言的会话已完全不经过它：取证由 Gate intent 驱动，收口由 Runtime 直出。
+ * **阶段 5 复合 Gate 落地、旧通道下线后，本 Prompt 与 research/researcherCall.ts、loopTurn.ts
+ * 的模型调用面一并删除**；buildContractSummary 若届时仍有消费方（Trace/评测）再单独保留。
+ *
  * 工具清单与调用约束一律写在 research/toolDefinitions.ts 的工具 description 里，本文件
  * 只讲不属于任何单个工具的全局规则（同 probe/systemPrompt.ts 头注释的分工）。
  *

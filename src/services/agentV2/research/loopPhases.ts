@@ -32,6 +32,7 @@ import {
   EMPTY_NO_REVISION_STREAKS,
   accumulateStreaks,
   policyGuardVerdictOf,
+  type AcquisitionOutcome,
   type AcquisitionOutcomeKind,
   type NoRevisionStreaks,
   type PolicyAcquisitionIntent,
@@ -255,10 +256,73 @@ export function noRevisionOutcomeOf(
   turnIndex: number,
   newCitableCountsByTurn: ReadonlyMap<number, number> = new Map(),
 ): AcquisitionOutcomeKind | undefined {
+  return noRevisionAcquisitionOutcomeOf(transcript, turnIndex, newCitableCountsByTurn)?.kind;
+}
+
+/**
+ * WP-13（§3.6 AcquisitionOutcome）：同 noRevisionOutcomeOf 的归类结果，外加该轮取证动作的
+ * 结构化身份——`gapId`（source_exhausted 的终止原因要带它）与 `actionKey`（已消费动作禁止
+ * 重放）。两个字段取自该轮第一条取证工具调用的 acquisition 元信息，没有元信息（模型自主
+ * 调用的旧 transcript）时按同一函数从 (tool, input) 现算 actionKey、gapId 取 input.gapId。
+ *
+ * 这是 Policy 侧 AcquisitionOutcome.gapId/actionKey 的唯一写入方（此前只有形状、无来源）。
+ */
+export function noRevisionAcquisitionOutcomeOf(
+  transcript: TranscriptEntry[],
+  turnIndex: number,
+  newCitableCountsByTurn: ReadonlyMap<number, number> = new Map(),
+): AcquisitionOutcome | undefined {
   if (turnIndex < 0) return undefined;
   const progress = reduceResearchTurnProgress(transcript, new Map(newCitableCountsByTurn));
   const kind = acquisitionOutcomeKindOf(turnIndex, progress, resultsByTurn(transcript));
-  return kind && kind !== 'new_revision' ? kind : undefined;
+  if (!kind || kind === 'new_revision') return undefined;
+  const call = transcript
+    .filter((entry): entry is AssistantEntry => entry.kind === 'assistant' && entry.turnIndex === turnIndex)
+    .flatMap(entry => entry.toolCalls)
+    .find(item => ACQUISITION_TOOLS.has(item.tool));
+  const gapId = call?.acquisition?.gapId
+    ?? (typeof call?.input.gapId === 'string' && call.input.gapId.trim() ? call.input.gapId.trim() : undefined);
+  const actionKey = call
+    ? call.acquisition?.actionKey ?? acquisitionActionKey(call.tool, call.input)
+    : undefined;
+  return {
+    kind,
+    ...(gapId ? { gapId } : {}),
+    ...(actionKey ? { actionKey } : {}),
+  };
+}
+
+/**
+ * WP-13（§3.6 末段）：已经用掉的换向次数。事实来源是 transcript 上 origin='action_resolver'
+ * 的取证动作所在轮数（同一轮的多条动作只算一次换向）——与 streak 同一条幂等哲学：跨进程
+ * 重启后换向预算不归零，Resolver 不会被反复问。
+ */
+export function resolverRedirectsOf(transcript: TranscriptEntry[]): number {
+  const turns = new Set<number>();
+  for (const entry of transcript) {
+    if (entry.kind !== 'assistant') continue;
+    for (const call of (entry as AssistantEntry).toolCalls) {
+      if (call.acquisition?.origin === 'action_resolver') turns.add(entry.turnIndex);
+    }
+  }
+  return turns.size;
+}
+
+/**
+ * WP-13：已经消费过的检索 query（成功、空结果、被拒都算）。Action Resolver 的输入用它，
+ * 保证换向给出的新 query 不会重复历史方向；Gate 侧的同类事实由 checkpoint 自己按 gap 维护。
+ */
+export function consumedQueriesOf(transcript: TranscriptEntry[]): string[] {
+  const queries = new Set<string>();
+  for (const entry of transcript) {
+    if (entry.kind !== 'assistant') continue;
+    for (const call of (entry as AssistantEntry).toolCalls) {
+      if (call.tool !== 'search_books' && call.tool !== 'search_web') continue;
+      const query = typeof call.input.query === 'string' ? call.input.query.trim() : '';
+      if (query) queries.add(query);
+    }
+  }
+  return [...queries];
 }
 
 /**
@@ -321,8 +385,9 @@ export function buildLoopSnapshot(facts: LoopSnapshotFacts): ResearchLoopSnapsho
     ...(facts.latestAssessment ? { latestAssessment: facts.latestAssessment } : {}),
     ...(facts.evidenceAssessmentUnavailable ? { evidenceAssessmentUnavailable: true } : {}),
     streaks: deriveNoRevisionStreaks(facts.transcript, facts.turnCount, facts.newCitableCountsByTurn),
-    // 阶段 1 没有 Action Resolver（§五-阶段4 第 2 项才引入），换向次数恒 0。
-    resolverRedirectsUsed: 0,
+    // WP-13：换向次数从 transcript 上 origin='action_resolver' 的动作重建（阶段 1 的恒 0 占位
+    // 已接通真实事实来源）。
+    resolverRedirectsUsed: resolverRedirectsOf(facts.transcript),
     consumedActionKeys: consumedActionKeysOf(facts.transcript),
   };
 }

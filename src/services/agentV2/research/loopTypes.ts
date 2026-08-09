@@ -30,6 +30,7 @@ import type {
 } from '../services';
 import type { ToolExecutorDeps, ToolExecutorRegistryDeps } from './toolExecutor';
 import type { SufficiencyGateService } from './sufficiencyGate';
+import type { ActionResolverService } from './actionResolver';
 
 /**
  * 阶段 1（方案 §3.5/§3.10）：研究终止原因的封闭领域值定义在 research/researchStopReason.ts
@@ -152,9 +153,19 @@ export interface ResearcherLoopDeps {
   registry: ResearcherLoopRegistryDeps;
   transcript: ResearchTranscriptPort;
   toolExecutor: ToolExecutorDeps;
+  /**
+   * 旧 Researcher 模型调用面。WP-13 起只有「Gate 不可用会话」（coverage、目标资源语言判不出）
+   * 才会走到它，relevance + 可判语言的会话全程零调用——**阶段 5 复合 Gate 落地后连同旧通道
+   * 一起删除**（见 loopDriver.legacyResearcherChannel）。
+   */
   call: ResearcherCallService;
   /** 条件式 Gate；缺省时完整保留既有 Researcher Loop 行为。 */
   sufficiencyGate?: SufficiencyGateService;
+  /**
+   * WP-13（§3.6 第 3 条路径）：可选 Action Resolver。只在意图无法确定性映射或首次 no-revision
+   * 换向时被问一次；未装配时研究环按既有降级收口，不回退到旧 Researcher 决策面。
+   */
+  actionResolver?: ActionResolverService;
   eventSink: AgentEventSink;
   guard: LoopGuard;
   now: () => string;
@@ -236,3 +247,31 @@ export function acquisitionToolCall(action: AcquisitionAction, toolUseId: string
  * （P0-4a），loopDriver.ts 反过来 import landTurn，本文件是两者共同的上游，避免循环 import。
  */
 export const SYSTEM_FORCED_SUBMIT_TOOL_USE_ID = 'system_forced_submit';
+
+/**
+ * WP-13（§3.8 退出矩阵）：Policy 判足 / guard 收口后由 Runtime 直接组装的 submit_answer 的
+ * 确定性 toolUseId——submissionOrigin='evidence_agent' 的唯一识别标志（loopLand.landSubmitAnswer
+ * 与 loopDriver.inferSubmissionOriginFromTranscript 都据它判定）。同 SYSTEM_FORCED_SUBMIT_TOOL_USE_ID
+ * 住在本文件的理由：loopDriver 与 loopLand 的共同上游。
+ */
+export const EVIDENCE_AGENT_SUBMIT_TOOL_USE_ID = 'evidence_agent_submit';
+
+/**
+ * evidence_agent 出口的 answerDraft 占位。研究环 WP-13 起**不产出草稿**（§3.11：answerDraft 只
+ * 由唯一的 Compose/Packager 生成），但 submit_answer 参数与 ResearcherLoopOutcome 的协议校验都
+ * 要求 answerDraft 是非空字符串，故留一句说明性占位：它不进提示词（answerActorsV2 对
+ * evidence_agent 出口不传 notes），也不会成为终稿——compose 失败时链路走既有
+ * compose_unavailable → 证据摘要兜底，不会把这句话发布给用户。
+ */
+export const EVIDENCE_AGENT_DRAFT_PLACEHOLDER = '（研究环不产出草稿，终稿由净室成文环节依据结构化研究结果与证据生成）';
+
+/**
+ * submit_answer 的 toolUseId → 产物出身（§3.8 submissionOrigin）。两个确定性常量各自对应一条
+ * 代码组装路径，其余（模型自己调 submit_answer）恒是旧 Researcher。落地时（loopLand）与恢复
+ * 时（loopDriver.inferSubmissionOriginFromTranscript）共用这一份映射，不各写一遍。
+ */
+export function submissionOriginForToolUseId(toolUseId: string): SubmissionOrigin {
+  if (toolUseId === SYSTEM_FORCED_SUBMIT_TOOL_USE_ID) return 'system_fallback';
+  if (toolUseId === EVIDENCE_AGENT_SUBMIT_TOOL_USE_ID) return 'evidence_agent';
+  return 'legacy_researcher';
+}

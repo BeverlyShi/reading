@@ -11,7 +11,6 @@ import {
 import {
   acquisitionCallsFromGate,
   buildSufficientAssessment,
-  buildSufficientGateMessage,
   type SufficiencyCheckpoint,
 } from '../research/sufficiencyCheckpoint';
 import type { EvidenceCandidate } from '../research/evidenceRevision';
@@ -398,7 +397,10 @@ describe('Evidence Sufficiency Gate', () => {
     });
   });
 
-  it('sufficient handoff 固定 complete/sufficient_complete，并合并 canonical 与 Gate aliases', () => {
+  // WP-13：判足出口不再给模型发 handoff 文本（buildSufficientGateMessage 已删——判足免问
+  // Researcher），但同一份合并后的 assessment 仍是 evidence_agent 出口 submit_answer 的参数，
+  // 断言收窄到它本身。
+  it('sufficient assessment 固定 complete/sufficient_complete，并合并 canonical 与 Gate aliases', () => {
     const checkpoint: SufficiencyCheckpoint = {
       evidenceRevisionId: REVISION_ID,
       input: {
@@ -440,9 +442,5 @@ describe('Evidence Sufficiency Gate', () => {
         { id: 'd2', label: '维度二', necessity: 'required', status: 'supported', supportingAliases: ['src_2', 'src_4'] },
       ],
     });
-    const message = buildSufficientGateMessage(checkpoint, result);
-    expect(message).toContain('submit_answer.coverage 必须为 complete');
-    expect(message).toContain('submit_answer.assessment.verdict 必须为 sufficient_complete');
-    expect(message).toContain(JSON.stringify(assessment));
   });
 });

@@ -60,7 +60,7 @@ import { renderSearchToolResult, renderStructuredRejection } from './loopMessage
 import { buildBeginResearchToolResult } from './toolDefinitions';
 import { executeSearchTurn } from './toolExecutor';
 import { GENERIC_REJECTION_MESSAGES } from './tools/toolGate';
-import { SYSTEM_FORCED_SUBMIT_TOOL_USE_ID, type LoopCtx, type ResearcherLoopDeps } from './loopTypes';
+import { submissionOriginForToolUseId, type LoopCtx, type ResearcherLoopDeps } from './loopTypes';
 
 /**
  * upsertTranscriptEntry + 同缝打点（BEV-368）：landTurn 写入的每条 transcript entry 都是
@@ -243,15 +243,12 @@ async function landSubmitAnswer(
   const args = submitCall.input;
   // P0-4a（BEV-368 §8.5）：submissionOrigin 必须在进入 answer_pending 前原子落库——
   // markAnswerPending 同一 UPDATE 里写 status + submission_origin，取代原先的
-  // setSessionStatusV2(sessionId, 'answer_pending')。toolUseId 命中系统代提交的确定性常量
-  // （loopDriver.ts systemForcedSubmit）即 system_fallback，其余（模型正常 submit_answer）
-  // 一律 researcher。
-  // WP-12：值域改名为 legacy_researcher（落库字面量仍是 'researcher'，映射在
-  // persistence/registrySessionStore.ts）——本包不切 Researcher，故新运行仍走这条出口；
-  // evidence_agent 出口由 WP-13 接线。
-  const submissionOrigin = submitCall.toolUseId === SYSTEM_FORCED_SUBMIT_TOOL_USE_ID
-    ? 'system_fallback' as const
-    : 'legacy_researcher' as const;
+  // setSessionStatusV2(sessionId, 'answer_pending')。
+  // WP-13：三条出口按 toolUseId 的确定性常量区分（submissionOriginForToolUseId）——系统代提交
+  // 是 system_fallback，Runtime 判足/收口直出是 evidence_agent，模型自己调 submit_answer
+  // （只剩旧 Researcher 通道）是 legacy_researcher（落库字面量仍是 'researcher'，映射在
+  // persistence/registrySessionStore.ts）。
+  const submissionOrigin = submissionOriginForToolUseId(submitCall.toolUseId);
   // P0-3（BEV-368 §8.5 落库路径之一）：模型随 submit_answer 提交的 Evidence Assessment 若判
   // sufficient_*，随本次 answer_pending 落 closureReason=semantic_sufficient——系统代提交
   // 从不携带 assessment，args.assessment 恒解析失败，closureReason 恒 undefined，不受影响。

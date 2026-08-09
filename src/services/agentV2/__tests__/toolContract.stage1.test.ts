@@ -9,11 +9,11 @@
  * 桩/夹具手法沿用 loopDriver.test.ts / toolExecutor.test.ts：agentDb() 换 node:sqlite 跑真实
  * 迁移，registry/transcript 走真实持久层，模型调用与检索深度全部打桩，不依赖 .env、不打网络。
  *
- * 现状与方案的差异（不在本包内修，见实现报告）：
- *  - §3.12 第 1 条的「Action Resolver 不暴露 submit_answer/update_research_progress」在现状
- *    没有对应实现（尚无 Action Resolver 模块），跳过；Compose 不调用研究工具同理。
- *  - §3.12 第 4 条的「Action Resolver 伪造 verdict/submit、Compose 伪造 coverage」同上，
- *    只测现状已存在的伪造拒绝路径（unknown_tool / research_closure_only）。
+ * WP-13 起：Action Resolver 已落地（research/actionResolver.ts），§3.12 第 1/4 条的
+ * 「不暴露 submit_answer / update_research_progress」「伪造 verdict/submit 必须被忽略」改由
+ * actionResolver.test.ts 覆盖（Resolver 是 JSON 协议，没有工具面，无从暴露工具）。本文件继续
+ * 守研究环工具面本身：判足专用的 submitAnswerOnlyTools 已随「判足免问 Researcher」删除，
+ * 收口工具面只剩 guard 强制收口一条路径（且只有旧 Researcher 通道可达）。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
@@ -61,7 +61,6 @@ import {
   FIRST_TURN_TOOLS,
   forcedClosureTools,
   researchPhaseTools,
-  submitAnswerOnlyTools,
 } from '../research/toolDefinitions';
 import { executeSearchTurn, type ExecuteTurnCall, type ToolExecutorDeps } from '../research/toolExecutor';
 import { landTurn } from '../research/loopLand';
@@ -348,8 +347,9 @@ describe('§3.12 第 1 条 · 工具面精确性（显式白名单快照）', ()
     },
   );
 
-  it('收口工具面只剩 submit_answer（Gate handoff 与 guard 强制收口两条路径）', () => {
-    expect(toolNames(submitAnswerOnlyTools())).toEqual(['submit_answer']);
+  // WP-13：判足出口不再问模型（Runtime 直出 evidence_agent submit_answer），
+  // submitAnswerOnlyTools 已删；只剩 guard 强制收口这一条模型收口路径，且仅旧通道可达。
+  it('收口工具面只剩 submit_answer（guard 强制收口一条路径）', () => {
     expect(toolNames(forcedClosureTools())).toEqual(['submit_answer']);
     expect(toolNames(forcedClosureTools('sources_exhausted'))).toEqual(['submit_answer']);
   });
@@ -398,13 +398,14 @@ describe('§3.12 第 1 条 · 工具面精确性（显式白名单快照）', ()
 // ── §3.12 第 2 条：注册—解析—dispatch 完备性 ──────────────────────────────
 
 /**
- * 研究环侧暴露过的全部工具名（研究轮全集 + book_only 分化面 + 两套收口面 + Turn 0 由
+ * 研究环侧暴露过的全部工具名（研究轮全集 + book_only 分化面 + 强制收口面 + Turn 0 由
  * loopDriver 代 Probe 落地的 begin_research）。dispatch 反查以这份集合为准。
+ * WP-13：判足专用的 submitAnswerOnlyTools 已删（判足免问模型），集合本身不变——
+ * submit_answer 仍由研究轮工具面与强制收口面覆盖。
  */
 const RESEARCH_TOOL_SURFACE = [...new Set([
   ...toolNames(researchPhaseTools('none')),
   ...toolNames(researchPhaseTools('book_only')),
-  ...toolNames(submitAnswerOnlyTools()),
   ...toolNames(forcedClosureTools()),
   'begin_research',
   // 阶段 3 起已从模型工具面下架，但落地层必须继续认得：旧 transcript 里必然有它，

@@ -491,19 +491,12 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
         ? { forceClosure: { dimension: 'max_search_calls' } }
         : 'continue'),
     };
-    const { deps, events, repository } = await setupLoop({
+    // WP-13：判足出口由 Runtime 直接组装（不再有 `researcher:` 模型 operation），故本用例的
+    // 崩溃点改钉在「Gate operation 已完成、收口尚未落库」这条同样的缝上——markAnswerPending
+    // 首次调用即崩。矩阵语义不变：Gate 只跑一次，恢复后仍走判足的正常提交路径。
+    const { deps, events } = await setupLoop({
       guard,
       sufficiencyGate: { judge },
-      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
-        coverage: 'complete',
-        answerDraft: '答案 [[cite:src_1]]',
-        assessment: {
-          answerDimensions: [{
-            ...SEED_ASSESSMENT.answerDimensions[0], status: 'supported', supportingAliases: ['src_1'],
-          }],
-          verdict: 'sufficient_complete',
-        },
-      } }]],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     await conversationStore.createConversation({ id: CONVERSATION_ID }).catch(() => undefined);
@@ -533,13 +526,15 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
     });
     expect(await registryStore.citableCandidatesForSession(SESSION_ID)).toHaveLength(1);
 
-    // 第一次恢复：Gate 真跑一次，随后在 Researcher 轮再次崩溃（claimOperation 直接爆）。
-    const claimOperation = repository.claimOperation.bind(repository);
-    repository.claimOperation = async (operation, recover) => {
-      if (operation.operationId.startsWith('researcher:')) {
+    // 第一次恢复：Gate 真跑一次，随后在收口落库处崩溃。
+    const markAnswerPending = deps.registry.markAnswerPending;
+    let crashed = false;
+    deps.registry.markAnswerPending = async (...args) => {
+      if (!crashed) {
+        crashed = true;
         throw new Error('simulated crash after sufficiency gate operation completed');
       }
-      return claimOperation(operation, recover);
+      return markAnswerPending(...args);
     };
     const svc = createResearcherLoopService(deps);
     await expect(svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal }))
@@ -547,7 +542,6 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
     expect(judge).toHaveBeenCalledTimes(1);
 
     // 第二次恢复：同一 revision 命中已完成 operation，判官不再被调用（§3.9 优先读已完成 operation）。
-    repository.claimOperation = claimOperation;
     const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
     expect(judge).toHaveBeenCalledTimes(1);

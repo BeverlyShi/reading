@@ -399,7 +399,12 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
                   const composed = await composeFn({
                     contract: session.contract,
                     outcome: composeOutcome,
-                    notes: { answerDraft: sanitizeNotesCitations(notes.answerDraft, legalAliases) },
+                    // WP-13：evidence_agent 出口不产要点大纲（研究环不再写 draft，
+                    // research/loopTypes.ts EVIDENCE_AGENT_DRAFT_PLACEHOLDER），notes 缺省——
+                    // 把占位句当成"研究阶段留下的提纲"喂给成文模型只会是噪声。
+                    ...(researchOutcome.submissionOrigin === 'evidence_agent'
+                      ? {}
+                      : { notes: { answerDraft: sanitizeNotesCitations(notes.answerDraft, legalAliases) } }),
                     evidence: composeEvidenceOf(citable),
                   }, signal);
                   // coverage/limitations 的唯一写入点：注入的 compose 替身即使回带自己的判定，

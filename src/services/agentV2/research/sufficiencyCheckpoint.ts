@@ -8,8 +8,13 @@
  * WP-9（方案 §3.4 / §3.6）：输出契约升级成 `nextAcquisitions`（search | expand_page），映射
  * 函数相应变成 acquisitionCallsFromGate——search 走既有「按 gap 复用上一次检索模板」的搜索快速
  * 路径，expand_page 走精读快速路径（来源/已读状态/预算校验后合成 read_page）。两条路径都只在
- * 能**唯一且安全**地确定动作时才映射，拿不准一律返回 undefined 交回 Researcher 自主取证
- * （阶段 4 才有 Action Resolver 接手这条边）。
+ * 能**唯一且安全**地确定动作时才映射，拿不准一律返回 undefined，由调用方交给可选 Action
+ * Resolver（WP-13）。
+ *
+ * WP-13（§五-阶段4 第 1-2 项）：映射实现下沉为 acquisitionCallsFor——Gate intent 与 Action
+ * Resolver 建议共用同一套 gap/来源/预算/已消费校验，只有 origin 与 toolUseId 前缀不同。
+ * 会话级的「Gate 是否适用」判据（sufficiencyGateApplicable）也从这里出，供 loopDriver 决定
+ * 走 Policy 驱动的新通道还是旧 Researcher 通道。
  *
  * WP-10（方案 §3.6 / §五-阶段2 第 7-8 项）：合成动作一律带结构化 origin=gate_policy 与确定性
  * actionKey 落库（loopTypes.acquisitionToolCall），已消费的动作不再重放。
@@ -68,11 +73,23 @@ export interface SufficiencyCheckpoint {
   canonicalSnapshot?: CanonicalProgressSnapshot;
   currentQueriesByGap: Record<string, string>;
   searchTemplatesByGap: Record<string, SearchTemplate>;
+  /**
+   * WP-13：契约派生的兜底检索模板（contractSearchTemplate）。Gate 常把意图指向一个**从未检索
+   * 过**的缺口，那个缺口没有历史模板——阶段 3 之前这类意图一律 fail-open 回 Researcher，切断
+   * 之后若仍判为不可映射，Resolver 就会变成常规轮的必经调用（与 §2.4「不参与常规轮次」相悖）。
+   * 工具与范围本就由冻结契约唯一确定（与 loopDriver 合成首搜同一份派生），据此兜底仍是
+   * 「唯一且安全」的确定性映射，不是模型判断。可选：WP-13 之前落库的 checkpoint 没有它。
+   */
+  defaultSearchTemplate?: SearchTemplate;
 }
 
 type AssistantEntry = Extract<TranscriptEntry, { kind: 'assistant' }>;
 
-function uniqueResourceLanguage(session: ResearchSessionV2): 'zh' | 'en' | undefined {
+/**
+ * 目标资源正文语言：范围内全部书/章节语言一致时才有值。Gate 的 query 语言约束、检索第 5 道闸
+ * （tools/toolGate.ts checkQueryLanguage）与 Action Resolver 的输入都读它，只有这一份判据。
+ */
+export function resourceLanguageOf(session: ResearchSessionV2): 'zh' | 'en' | undefined {
   if (session.contract.resolvedScope.status !== 'resolved' || !session.contract.resourceLanguages) return undefined;
   const languages = new Set<'zh' | 'en'>();
   for (const target of session.contract.resolvedScope.targets) {
@@ -83,6 +100,41 @@ function uniqueResourceLanguage(session: ResearchSessionV2): 'zh' | 'en' | undef
     languages.add(language);
   }
   return languages.size === 1 ? [...languages][0] : undefined;
+}
+
+/**
+ * WP-13（§五-阶段4 第 6 项的批准偏离）：本会话的 Evidence Decision Policy 是否可用——即
+ * deriveSufficiencyCheckpoint 那三条**会话级**前置条件（证据目标是 relevance、有已消解问题、
+ * 目标资源语言唯一可判）。抽成独立判据只为让 loopDriver 能在轮次开始前判断走哪条通道，
+ * checkpoint 自己仍调用它，不存在第二份口径。
+ *
+ * 判 false 的会话（coverage 任务、纯网页/多语言/语言未回填的 scope）在阶段 4 没有任何语义
+ * 判官，取证意图无从产生，只能继续走旧 Researcher 通道（见 loopDriver.legacyResearcherChannel）。
+ * **阶段 5 复合 Gate（含 Coverage Policy Gate 与 coverage 模式的 Semantic Gate 分层选择）
+ * 落地后，本函数与它守护的旧通道一并删除。**
+ */
+export function sufficiencyGateApplicable(session: ResearchSessionV2): boolean {
+  return (session.contract.evidenceGoal ?? 'relevance') === 'relevance'
+    && Boolean(session.contract.resolvedQuestion?.trim())
+    && resourceLanguageOf(session) !== undefined;
+}
+
+/**
+ * 冻结契约派生的兜底检索模板：没有同 gap 历史模板时（首搜、Resolver 换向）用它确定工具与范围。
+ * 书内目标存在即 search_books + 冻结 targetRefs；没有书内目标且来源约束允许联网时退到
+ * search_web；book_only 且无书内目标（理论上不该出现）返回 undefined，不猜。
+ */
+export function contractSearchTemplate(session: ResearchSessionV2): SearchTemplate | undefined {
+  const scope = session.contract.resolvedScope;
+  const refs = scope.status === 'resolved'
+    ? scope.targets.map(target => target.ref).filter(ref => {
+        const parsed = parseRef(ref);
+        return parsed?.kind === 'book' || parsed?.kind === 'chapter';
+      })
+    : [];
+  if (refs.length > 0) return { tool: 'search_books', input: { targetRefs: refs } };
+  if (session.contract.sourceConstraint.mode === 'book_only') return undefined;
+  return { tool: 'search_web', input: {} };
 }
 
 function searchHistory(transcript: TranscriptEntry[]): {
@@ -164,10 +216,10 @@ export async function deriveSufficiencyCheckpoint(input: {
   allSourcesExhausted?: boolean;
 }): Promise<SufficiencyCheckpoint | undefined> {
   const { session, transcript, revision, taskContractHash, registry } = input;
-  if ((session.contract.evidenceGoal ?? 'relevance') !== 'relevance') return undefined;
-  const question = session.contract.resolvedQuestion?.trim();
-  const resourceLanguage = uniqueResourceLanguage(session);
-  if (!question || !resourceLanguage) return undefined;
+  if (!sufficiencyGateApplicable(session)) return undefined;
+  // sufficiencyGateApplicable 已保证这两项非空，这里只是把它们取出来（不重复判定）。
+  const question = session.contract.resolvedQuestion!.trim();
+  const resourceLanguage = resourceLanguageOf(session)!;
   const knownAliases = await registry.knownAliasOrdinals?.(session.researchSessionId) ?? new Set<number>();
   const progress = deriveResearchProgress(transcript, knownAliases);
   if (!progress) return undefined;
@@ -207,6 +259,7 @@ export async function deriveSufficiencyCheckpoint(input: {
     canonicalProgress: progress,
     canonicalSnapshot: snapshot,
     ...history,
+    ...(contractSearchTemplate(session) ? { defaultSearchTemplate: contractSearchTemplate(session)! } : {}),
   };
 }
 
@@ -233,13 +286,67 @@ export function acquisitionCallsFromGate(
   result: SufficiencyGateResult,
   runtime: { pageReadsRemaining: number; consumedActionKeys?: readonly string[] },
 ): TranscriptToolCall[] | undefined {
-  const expandable = new Set(checkpoint.input.expandablePageAliases ?? []);
+  return acquisitionCallsFor(
+    {
+      openRequiredGapIds: checkpoint.openRequiredGapIds,
+      searchTemplatesByGap: checkpoint.searchTemplatesByGap,
+      expandablePageAliases: checkpoint.input.expandablePageAliases ?? [],
+      ...(checkpoint.defaultSearchTemplate ? { defaultSearchTemplate: checkpoint.defaultSearchTemplate } : {}),
+      toolUseIdPrefix: `sufficiency-${checkpoint.evidenceRevisionId}`,
+    },
+    result.nextAcquisitions,
+    runtime,
+    'gate_policy',
+  );
+}
+
+/**
+ * WP-13（§3.6）：把取证意图映射成工具调用的**唯一**实现。Gate intent 与 Action Resolver 的
+ * 建议共用它——「经与 Gate intent 同一套校验与门禁后执行」这条要求，靠共用函数而不是靠两处
+ * 各写一遍来保证；两者只有 origin 与 toolUseId 前缀不同。
+ *
+ * `defaultSearchTemplate` 是 WP-13 新增的一格：首搜与 Resolver 换向时该 gap 可能还没有历史
+ * 检索模板（模板只能从已发生的检索里派生），此时用冻结契约派生的兜底模板（contractSearchTemplate）
+ * 确定工具与范围；仍拿不出模板才整批放弃。
+ */
+export interface AcquisitionMappingContext {
+  openRequiredGapIds: readonly string[];
+  searchTemplatesByGap: Record<string, SearchTemplate>;
+  expandablePageAliases: readonly string[];
+  defaultSearchTemplate?: SearchTemplate;
+  /** toolUseId 的确定性前缀：同一批意图在任何一轮被映射都得到同一个 id（重放幂等） */
+  toolUseIdPrefix: string;
+}
+
+/**
+ * 该 gap 可用的检索模板：优先复用同 gap 的历史模板（保持工具与范围不变），历史模板本身不完整
+ * （search_books 缺 targetRefs）时退到契约兜底模板。Gate 快速路径不传兜底模板——它只在能
+ * **唯一且安全**复用历史模板时才映射；Resolver 换向与首搜才用得上兜底。
+ */
+function usableSearchTemplate(
+  context: AcquisitionMappingContext,
+  gapId: string,
+): SearchTemplate | undefined {
+  const historical = context.searchTemplatesByGap[gapId];
+  if (historical && (historical.tool !== 'search_books' || Array.isArray(historical.input.targetRefs))) {
+    return historical;
+  }
+  return context.defaultSearchTemplate;
+}
+
+export function acquisitionCallsFor(
+  context: AcquisitionMappingContext,
+  intents: readonly SufficiencyGateResult['nextAcquisitions'][number][],
+  runtime: { pageReadsRemaining: number; consumedActionKeys?: readonly string[] },
+  origin: 'gate_policy' | 'action_resolver',
+): TranscriptToolCall[] | undefined {
+  const expandable = new Set(context.expandablePageAliases);
   const consumed = new Set(runtime.consumedActionKeys ?? []);
   const calls: TranscriptToolCall[] = [];
   let pageReads = 0;
-  for (let index = 0; index < result.nextAcquisitions.length; index += 1) {
-    const next = result.nextAcquisitions[index];
-    if (!checkpoint.openRequiredGapIds.includes(next.gapId)) return undefined;
+  for (let index = 0; index < intents.length; index += 1) {
+    const next = intents[index];
+    if (!context.openRequiredGapIds.includes(next.gapId)) return undefined;
     let tool: 'search_books' | 'search_web' | 'read_page';
     const input: Record<string, unknown> = {};
     if (next.kind === 'expand_page') {
@@ -252,7 +359,7 @@ export function acquisitionCallsFromGate(
       // 结构化落库（acquisitionToolCall），不靠参数夹带。
       input.alias = next.targetAlias;
     } else {
-      const template = checkpoint.searchTemplatesByGap[next.gapId];
+      const template = usableSearchTemplate(context, next.gapId);
       if (!template) return undefined;
       tool = template.tool;
       input.gapId = next.gapId;
@@ -266,13 +373,14 @@ export function acquisitionCallsFromGate(
         if (typeof template.input.topic === 'string') input.topic = template.input.topic;
       }
     }
-    const action = acquisitionActionOf({ origin: 'gate_policy', gapId: next.gapId, tool, input });
+    const action = acquisitionActionOf({ origin, gapId: next.gapId, tool, input });
     if (consumed.has(action.actionKey)) continue;
-    // toolUseId 随 revision 而不是随轮次确定：同一批证据无论在哪一轮被映射成动作，重放都
-    // 得到同一个 id（actionId 另按 (session, turn, tool, args, ordinal) 派生，不受影响）。
+    // toolUseId 随 revision（Gate）或轮次（Resolver）而不是随调用顺序确定：同一批意图无论在
+    // 哪一轮被映射成动作，重放都得到同一个 id（actionId 另按 (session, turn, tool, args,
+    // ordinal) 派生，不受影响）。
     calls.push(acquisitionToolCall(
       action,
-      `sufficiency-${checkpoint.evidenceRevisionId}-${index + 1}-${fnv1a(JSON.stringify(input))}`,
+      `${context.toolUseIdPrefix}-${index + 1}-${fnv1a(JSON.stringify(input))}`,
     ));
   }
   return calls.length > 0 ? calls : undefined;
@@ -302,6 +410,12 @@ export function gateAssessmentRecordOf(
   };
 }
 
+/**
+ * 判足出口的最终 Evidence Assessment：canonical 既有 supported 状态与 Gate 判定合并（满足单调
+ * 跃迁）。WP-13 起它不再是给模型看的 handoff 文本，而是 Runtime 直接组装的 submit_answer 参数
+ * （loopDriver.packageCompleteDirect）——落库后既驱动 closureReason=semantic_sufficient，也是
+ * 恢复路径重建 ResearchOutcome 的事实来源。
+ */
 export function buildSufficientAssessment(
   checkpoint: SufficiencyCheckpoint,
   result: SufficiencyGateResult,
@@ -324,17 +438,4 @@ export function buildSufficientAssessment(
     }),
     verdict: 'sufficient_complete',
   };
-}
-
-export function buildSufficientGateMessage(
-  checkpoint: SufficiencyCheckpoint,
-  result: SufficiencyGateResult,
-): string {
-  const assessment = buildSufficientAssessment(checkpoint, result);
-  return [
-    'Evidence Sufficiency Gate 已判定现有证据充分。你本轮只能调用 submit_answer，不得继续检索。',
-    'submit_answer.coverage 必须为 complete；submit_answer.assessment.verdict 必须为 sufficient_complete。',
-    'submit_answer.assessment 必须完整复制以下结构（已有 canonical aliases 已与 Gate aliases 合并，不得删除）：',
-    JSON.stringify(assessment),
-  ].join('\n');
 }

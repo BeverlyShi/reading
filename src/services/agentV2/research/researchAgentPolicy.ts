@@ -336,8 +336,11 @@ function usableAssessment(state: ResearchLoopSnapshot): PolicyAssessment | undef
 /**
  * §3.1 优先级 7 的收口口径：无证据 → BLOCKED；最新 assessment 已判足 → COMPLETE
  * （预算恰好在这一轮耗尽时不该把充分证据降级成 partial）；否则 PARTIAL 并带上终止原因。
+ *
+ * WP-13 起对外导出：Runtime 在「没有任何可执行取证动作、Resolver 也给不出建议」时要按同一
+ * 口径收口（loopDriver.planResolveAction 的 fail-safe），不能另写一份 partial/blocked 判定。
  */
-function closeFromLatestAssessment(
+export function closeFromLatestAssessment(
   state: ResearchLoopSnapshot,
   stopReason: ResearchStopReason,
   trigger: 'guard_limit' | 'protocol_fallback',

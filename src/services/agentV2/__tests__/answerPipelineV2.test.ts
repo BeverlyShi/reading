@@ -35,6 +35,7 @@ import { InMemoryAgentRepository } from '../testing/InMemoryAgentRepository';
 import { frozenTask } from '../testing/fixtures';
 import { noopAgentEventSink, type AgentWorkflowServices, type AnswerServiceV2 } from '../services';
 import type { ResearcherLoopService } from '../research/loopDriver';
+import type { ComposeV2Input } from '../answer/composeServiceV2';
 import type { ReviewV2Citation } from '../answer/reviewPayloadV2';
 import {
   AGENT_V2_SCHEMA_VERSION,
@@ -675,6 +676,59 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
     const finalResult = finalOp?.result as { coverage: string; body: string };
     expect(finalResult.coverage).toBe('partial');
     expect(finalResult.body).not.toContain(SYSTEM_FORCED_SUBMIT_LIMITATION);
+  });
+
+  /**
+   * WP-13：evidence_agent 出口不产要点大纲（研究环不再写 draft），compose 的 notes 缺省，
+   * 终稿依据 ResearchOutcome + 证据一次成文——占位句不进提示词，也不出现在交付物里。
+   */
+  it('evidence_agent 出口：compose 只跑一次、不收 notes，占位草稿不进提示词与终稿', async () => {
+    const { EVIDENCE_AGENT_DRAFT_PLACEHOLDER } = await import('../research/loopTypes');
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: EVIDENCE_AGENT_DRAFT_PLACEHOLDER,
+        researchSessionId: RESEARCH_SESSION_ID,
+        researchOutcome: {
+          status: 'complete',
+          evidenceAliases: ['src_1'],
+          limitations: [],
+          submissionOrigin: 'evidence_agent',
+          packageTrigger: 'gate_sufficient',
+        },
+      },
+      submissionOrigin: 'evidence_agent',
+    });
+    const composeInputs: ComposeV2Input[] = [];
+    const answerV2: AnswerServiceV2 = {
+      review: () => { throw new Error('unexpected call: review'); },
+      repair: () => { throw new Error('unexpected call: repair'); },
+      compose: async input => {
+        composeInputs.push(input);
+        return {
+          schemaVersion: AGENT_V2_SCHEMA_VERSION,
+          answerDraft: '净室成文后的完整回答 [[cite:src_1]]。',
+          citationQuotes: quotes(1),
+          coverage: 'complete',
+        };
+      },
+    };
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+    // 答案只经历一次 Compose/Packager
+    expect(composeInputs).toHaveLength(1);
+    expect(composeInputs[0].notes).toBeUndefined();
+    expect(JSON.stringify(composeInputs[0])).not.toContain(EVIDENCE_AGENT_DRAFT_PLACEHOLDER);
+    const finalOp = await repo.loadOperation(operationId(TASK_ID, 'finalize', 0));
+    const finalResult = finalOp?.result as { coverage: string; body: string };
+    expect(finalResult.coverage).toBe('complete');
+    expect(finalResult.body).not.toContain(EVIDENCE_AGENT_DRAFT_PLACEHOLDER);
   });
 });
 

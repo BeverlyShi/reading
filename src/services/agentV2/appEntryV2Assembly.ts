@@ -19,6 +19,7 @@ import { resolveResources } from './research/resourceResolver';
 import { searchBooks } from './research/tools/searchBooks';
 import { searchWeb } from './research/tools/searchWeb';
 import { createResearcherCallService } from './research/researcherCall';
+import { createActionResolverService } from './research/actionResolver';
 import { createSufficiencyGateService } from './research/sufficiencyGate';
 import { createLoopGuard, DEFAULT_LOOP_LIMITS } from './research/loopGuard';
 import { createResearcherLoopService, type ResearcherLoopService } from './research/loopDriver';
@@ -90,8 +91,17 @@ export function createProductionResearcherLoop(
       loadTranscript: transcriptStore.loadTranscript,
     },
     toolExecutor,
+    // WP-13（§五-阶段4 第 6 项的**批准偏离**）：方案要求本阶段就不再构造旧 Researcher 模型
+    // 服务，但 Evidence Decision Policy 目前只覆盖 relevance + 目标资源语言唯一可判的会话；
+    // coverage 任务与纯网页/多语言 scope 没有任何语义判官，切断即等于让这些会话在首轮空转
+    // 收口。故仍装配它，但**只有 Gate 不可用的会话可达**（loopDriver.legacyResearcherChannel），
+    // relevance + 可判语言的会话全程零 Researcher 调用。**阶段 5 复合 Gate 落地后，这一行与
+    // research/researcherCall.ts、researcherPrompt.ts、研究/收口工具面一并删除。**
     call: createResearcherCallService(),
     sufficiencyGate: createSufficiencyGateService(),
+    // WP-13（§3.6 第 3 条路径）：可选 Action Resolver——常规轮不触发，只在 Gate 意图无法确定性
+    // 映射或首次 no-revision 换向时被问一次（全会话至多一次换向）。
+    actionResolver: createActionResolverService(),
     eventSink: input.eventSink,
     guard: createLoopGuard(DEFAULT_LOOP_LIMITS, {
       newCandidateCountsByTurn: registryStore.newCandidateCountsByTurn,
