@@ -2166,7 +2166,7 @@ function promptPendingBranch() {
  * 整体重铺成新版本——否则 baseline 是新分支的、candidate 还是旧分支的，这一组对比
  * 就变成了跨版本 diff，实验结论没法看。同版本重复读取时草稿原样保留。
  */
-function applyPromptLabConfig(result) {
+function applyPromptLabConfig(result, branchLabel) {
   const p = state.promptLab;
   p.productionPrompt = result.productionPrompt;
   p.productionTools = result.productionTools || [];
@@ -2180,8 +2180,8 @@ function applyPromptLabConfig(result) {
   }
   syncPromptToolDrafts(p.productionTools, !reseed);
   if (reseed && hadDrafts && p.seededFrom !== fingerprint) {
-    const branch = promptCurrentBranch();
-    p.notice = `生产版本已变化（${branch || '当前代码'}），候选 Prompt 与工具已重铺为该版本，原草稿被覆盖。`;
+    // 心跳 2s 才写一次，切分支后它可能还停在旧分支名上——所以优先用本次请求的目标分支报名字。
+    p.notice = `生产版本已变化（${branchLabel || promptCurrentBranch() || '当前代码'}），候选 Prompt 与工具已重铺为该版本，原草稿被覆盖。`;
   }
   p.seededFrom = fingerprint;
   localStorage.setItem(PROMPT_SEED_KEY, fingerprint);
@@ -2205,7 +2205,7 @@ async function loadPromptLabConfig() {
       params: { context: promptLabContext(), ...(target ? { targetBranch: target } : {}) },
     });
     // 切分支要重载、Rust 变更还要重编译，给到 10 分钟；不切分支就是一次本地读取。
-    applyPromptLabConfig(await waitForPromptLabResult(command.id, switching ? 600000 : 20000));
+    applyPromptLabConfig(await waitForPromptLabResult(command.id, switching ? 600000 : 20000), target);
     p.loaded = true;
   } catch (error) {
     p.error = error.message;
