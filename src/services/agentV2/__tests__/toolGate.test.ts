@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { allSourcesExhausted, gateSearchCall, type GateContext } from '../research/tools/toolGate';
-import { isTerminalRejection, type RejectionCode, type ResourceDescriptor, type ResolvedScope, type TaskContract } from '../protocol';
+import { isTerminalRejection, type EvidenceAssessment, type RejectionCode, type ResourceDescriptor, type ResolvedScope, type TaskContract } from '../protocol';
 
 const RESOURCES: ResourceDescriptor[] = [
   { ref: 'book:b1', label: '《活着》', kind: 'book', availability: 'available' },
@@ -670,6 +670,58 @@ describe('gateSearchCall · Turn 0 初始 assessment（第 10 道闸，#10）', 
       ctx({ requireAssessment: true, knownAliasOrdinals: new Set([1]) }),
     );
     expect(verdict.ok).toBe(true);
+  });
+});
+
+describe('gateSearchCall · Probe 清单结构冻结', () => {
+  const entrance: EvidenceAssessment = {
+    answerDimensions: [{
+      id: 'd1', label: '核心定义', necessity: 'required', status: 'missing', supportingAliases: [],
+    }],
+    verdict: 'insufficient',
+  };
+
+  it('只更新 status 与 supportingAliases → 放行', () => {
+    const assessment: EvidenceAssessment = {
+      answerDimensions: [{
+        ...entrance.answerDimensions[0], status: 'supported', supportingAliases: ['src_1'],
+      }],
+      verdict: 'insufficient',
+    };
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'd2', assessment: {
+        answerDimensions: [
+          assessment.answerDimensions[0],
+          { id: 'd2', label: '缺口', necessity: 'required', status: 'missing', supportingAliases: [] },
+        ],
+        verdict: 'insufficient',
+      } },
+      ctx({
+        requireAssessment: true,
+        knownAliasOrdinals: new Set([1]),
+        entranceAssessment: {
+          answerDimensions: [
+            entrance.answerDimensions[0],
+            { id: 'd2', label: '缺口', necessity: 'required', status: 'missing', supportingAliases: [] },
+          ],
+          verdict: 'insufficient',
+        },
+      }),
+    );
+    expect(verdict.ok).toBe(true);
+  });
+
+  it('重命名维度 → assessment_structure_changed', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'd1', assessment: {
+        answerDimensions: [{ ...entrance.answerDimensions[0], label: '被改写' }],
+        verdict: 'insufficient',
+      } },
+      ctx({ requireAssessment: true, entranceAssessment: entrance }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'assessment_structure_changed' });
   });
 });
 

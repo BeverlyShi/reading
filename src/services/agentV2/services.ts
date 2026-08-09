@@ -57,14 +57,6 @@ export interface ProbeInput extends PhaseCall {
     ref: string;
     reason: 'unknown_ref' | 'type_mismatch';
   }) => void;
-  /**
-   * BEV-369：首轮工具调用违反 §2.2 裁决规则（取交集/截断）时回调，供 actor 转成
-   * first_turn_violation 运行时事件。同 onRefRejected 的理由，不在此处依赖 probe 实现层类型。
-   */
-  onViolation?: (violation: {
-    kind: 'routing_with_search_dropped' | 'search_calls_truncated';
-    dropped: number;
-  }) => void;
 }
 
 export interface DirectAnswerInput extends PhaseCall {

@@ -90,14 +90,6 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
             { type: 'probe_ref_rejected', ref, reason },
             now,
           ),
-          // BEV-369：§2.2 裁决 3/4（取交集丢弃检索 / 截断超额检索）外发计量，
-          // 同 onRefRejected 的理由——事件需要 taskId/runId，ProbeService 不该依赖它们。
-          onViolation: ({ kind, dropped }) => emitRuntimeEvent(
-            services.eventSink,
-            task,
-            { type: 'first_turn_violation', violation: kind, dropped },
-            now,
-          ),
         }),
       });
       await freezeContract(services, task, result);

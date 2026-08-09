@@ -133,32 +133,34 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
   （`citationPromotion.ts`，晋升幂等靠 `evidenceId = ev2_ + fnv1a(candidateRef)`）；BEV-378 起
   模型还必须交出 `citationQuotes`（逐字原文依据），`quoteVerification.ts` 在候选材料原文里
   重新定位校验，不直接采信模型声明的引文。
-- **Probe 入口契约（#10）**：`begin_research` 对模型只暴露扁平的 `refs` / `sourceMode`
-  （required = `resolvedQuestion + refs + sourceMode + evidenceGoal`），内部协议对象
+- **Probe V2 入口契约**：Probe 每轮恰好调用一个路由工具；首轮工具集只注册
+  `answer_direct` / `request_clarification` / `report_restricted` / `begin_research`，不向 Probe
+  暴露搜索工具。`begin_research` 对模型暴露扁平的 `refs` / `sourceMode`
+  （required = `resolvedQuestion + refs + sourceMode + evidenceGoal + assessment`），内部协议对象
   `resolvedScope` / `sourceConstraint` 由 `probe/normalize.ts` 翻译产出——TaskContract、研究
   会话、持久化与恢复结构一概未变。`sourceMode` 枚举不含 `no_retrieval`：需要证据却被禁止检索
   只能走 `report_restricted`；缺字段、非法值、`no_retrieval` 一律协议打回，不静默回落。归一化
   器同时兼容旧外形 `resolvedScope.refs` / `sourceConstraint.mode`，供 Prompt Lab 用同一输入对
-  新旧 Tool Definition 做 A/B；`allow_once` / `keep_restricted` 仍由代码钉死。`search_books`
-  的 `targetRefs` 改为必填（空数组=不收窄），`search_web` 不设 `targetRefs`。
-- **Turn 0 证据缺口（#10）**：relevance 的种子检索由 Probe 与 `begin_research` 同轮给出 1～3
-  条，且必须携带**同一份**初始 Evidence Assessment——全部维度 `status=missing`、
-  `supportingAliases=[]`、`verdict=insufficient`，`gapId` 指向其中一个 required+missing 维度
-  （生命周期：Probe 建立维度，Researcher 只更新状态）。执行器的 `requireAssessment` 因此覆盖
-  Turn 0，只有 coverage 的结构 bootstrap（代码构造、空 query）豁免；初始状态违规按普通协议
-  错误拒（`invalid_initial_assessment`，**不**套用 `assessment_required` 的一次性防死锁豁免），
-  拒绝结果进 transcript 由 Researcher 在 Turn 1 补救——Turn 0 全拒也不死锁（guard 的连续无
-  进展判定至少要两轮）。同批调用 assessment 不一致时，整批在执行任何检索前以
-  `assessment_mismatch` 拒绝（批级校验在 `toolExecutor.ts`，toolGate 保持逐调用纯函数）。
+  新旧 Tool Definition 做 A/B；`allow_once` / `keep_restricted` 仍由代码钉死。
+- **Turn 0 初始研究清单**：`begin_research.assessment` 由 Probe 建立，维度最小且完整，至少包含
+  一个 required 项；全部维度 `status=missing`、`supportingAliases=[]`、`verdict=insufficient`。
+  assessment 随 Probe operation 结果持久化，并在研究会话 Turn 0 的 `begin_research` assistant
+  transcript 中重建，故无需数据库迁移，也不把内容型清单塞进 TaskContract。新 relevance 任务
+  Turn 0 只有 `begin_research`，第一条实际搜索由 Researcher 在 Turn 1 发起；coverage 同一 Turn 0
+  仍由代码执行结构 bootstrap，但 bootstrap 不携带也不改写 assessment。旧 operation 中已经
+  持久化的 `initialSearchCalls` 仍按原语义恢复执行，只是不再由新 Probe 产生。
+- **清单定义权唯一归 Probe**：Researcher 的搜索与最终提交可更新 `status`、
+  `supportingAliases` 和整体 verdict，不得新增、删除、重排、重命名维度或改变 necessity；搜索
+  Gate 以入口 transcript 重建出的清单做结构校验，违规以 `assessment_structure_changed` 拒绝。
+  coverage 不再存在「Researcher 看完 bootstrap 后自建清单」的过渡例外。
 - **研究收口阶段 1（2026-08-09）**：`search_books` / `search_web` 的 assessment schema 将
   `verdict` 收紧为仅 `insufficient`——调用搜索本身就表示研究仍在继续；
   `sufficient_complete` / `sufficient_partial` 只允许在 `submit_answer` 的最终 assessment 表达。
   `loopLand.ts` / `loopDriver.ts` 不再从搜索调用的 `sufficient_complete` 推导
   `forced_closure:self_assessed_sufficient`；预算、no-progress、来源耗尽等机械 guard 保持不变，
-  `all_required_supported` 仍只按 required dimensions 的 status 判定。阶段 2 接线前，coverage
-  bootstrap 没有入口 assessment，因此 Researcher 只在 transcript 中完全不存在历史 assessment
-  时允许一次性建立“用户问题层”维度，禁止把目录/章节/section 直接当作回答维度；建立后仍只更新
-  status / aliases。
+  `all_required_supported` 仍只按 required dimensions 的 status 判定。Probe 通过 `begin_research`
+  为 relevance 与 coverage 建立入口 assessment；coverage 的结构 bootstrap 只补充来源结构，不
+  改写入口清单。Researcher 不建立或重建 answer dimensions，只更新 status 与 aliases。
 - **gap 判重按研究轮（#10）**：`gapFingerprint(gapId + tool + targetRefs)` 成分不变，计数单位
   从「调用数」改为「占用过的不同 `turn_index` 数」（`registryAttemptStore.consumedGapFingerprints`
   返回轮次集合，执行器剔除当前轮后传给闸门，恢复重放因此与未中断执行判定一致）。同一 gap

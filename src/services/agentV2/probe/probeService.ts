@@ -66,8 +66,8 @@ function repairMessage(error: unknown): LlmMessage {
   const detail = error instanceof Error ? error.message : String(error);
   return {
     role: 'user',
-    content: `上一次调用违反首轮路由约定：${detail}。请重新调用：恰好一个路由工具，`
-      + 'begin_research 可附带 ≤3 个检索调用。',
+    content: `上一次调用违反首轮路由约定：${detail}。请重新调用恰好一个路由工具。`
+      + 'begin_research 必须携带初始 assessment，且不得生成搜索调用或 query。',
   };
 }
 
@@ -90,7 +90,6 @@ export function createProbeService(opts: CreateProbeServiceOptions = {}): ProbeS
           toolCalls,
           context: input.context,
           onRefRejected: input.onRefRejected,
-          onViolation: input.onViolation,
         });
       };
 

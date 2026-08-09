@@ -35,6 +35,7 @@ import { InMemoryAgentRepository, frozenTask } from '../testing';
 import {
   AGENT_V2_SCHEMA_VERSION,
   type AgentRuntimeEvent,
+  type EvidenceAssessment,
   type NormalizedBookResult,
   type NormalizedSearchResult,
   type ProbeDecision,
@@ -106,7 +107,7 @@ const SEED_ASSESSMENT = {
     { id: SEED_GAP_ID, label: '回答所需的核心证据', necessity: 'required', status: 'missing', supportingAliases: [] },
   ],
   verdict: 'insufficient',
-};
+} satisfies EvidenceAssessment;
 
 function withSeedAssessment(
   calls: Array<{ toolUseId: string; tool: 'search_books' | 'search_web'; input: Record<string, unknown> }>,
@@ -121,6 +122,7 @@ function investigateDecision(opts: {
   initialSearchCalls?: Array<{ toolUseId: string; tool: 'search_books' | 'search_web'; input: Record<string, unknown> }>;
   evidenceGoal?: 'coverage' | 'relevance';
   complexity?: 'single_point' | 'multi_part';
+  initialAssessment?: typeof SEED_ASSESSMENT;
   /** P0-4b：多目标 coverage bootstrap 场景需要 >1 个书籍/章节目标，缺省仍是单本《活着》 */
   targets?: Array<{ type: 'named_book' | 'chapter'; ref: string; label: string }>;
   /** BEV-386：坍缩检测/层 3 场景需要 book_only，缺省仍是既有用例依赖的 'none' */
@@ -137,6 +139,7 @@ function investigateDecision(opts: {
     },
     sourceConstraint: opts.sourceConstraint ?? { mode: 'none' },
     evidenceGoal: opts.evidenceGoal ?? 'relevance',
+    ...(opts.initialAssessment ? { initialAssessment: opts.initialAssessment } : {}),
     ...(opts.complexity ? { complexity: opts.complexity } : {}),
     ...(opts.initialSearchCalls ? { initialSearchCalls: withSeedAssessment(opts.initialSearchCalls) } : {}),
   };
@@ -328,6 +331,37 @@ type LoopCtxToolCall = { toolUseId: string; tool: string; input: Record<string, 
 // ── 1. 单跳快速路径 ─────────────────────────────────────────────────────
 
 describe('run · 单跳快速路径', () => {
+  it('relevance 的 Turn 0 只登记清单，第一条实际搜索由 Researcher 在下一轮发起', async () => {
+    const { deps, searchBooksCalls, capturedCalls } = await setup({
+      scripts: [
+        {
+          toolCalls: [{
+            id: 'tu-search',
+            name: 'search_books',
+            args: { query: 'q1', gapId: SEED_GAP_ID, assessment: SEED_ASSESSMENT },
+          }],
+        },
+        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }] },
+      ],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialAssessment: SEED_ASSESSMENT }),
+      signal: new AbortController().signal,
+    });
+
+    expect(searchBooksCalls).toEqual([{ query: 'q1', targetRefs: ['book:b1'] }]);
+    const firstMessages = JSON.stringify(capturedCalls[0].messages);
+    expect(firstMessages).toContain('begin_research');
+    expect(firstMessages).toContain('回答所需的核心证据');
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const seed = transcript.find(entry => entry.kind === 'assistant' && entry.turnIndex === 0);
+    expect(seed && seed.kind === 'assistant' ? seed.toolCalls.map(call => call.tool) : []).toEqual(['begin_research']);
+  });
+
   it('coverage 无 initialSearchCalls：代码先执行空 query bootstrap，下一轮模型才被调用', async () => {
     const { deps, callCount, capturedCalls, searchBooksCalls } = await setup({
       scripts: [{
@@ -343,7 +377,7 @@ describe('run · 单跳快速路径', () => {
     const outcome = await svc.run({
       taskId: TASK_ID,
       conversationId: CONVERSATION_ID,
-      decision: investigateDecision({ evidenceGoal: 'coverage' }),
+      decision: investigateDecision({ evidenceGoal: 'coverage', initialAssessment: SEED_ASSESSMENT }),
       signal: new AbortController().signal,
     });
 
@@ -355,6 +389,10 @@ describe('run · 单跳快速路径', () => {
     expect(transcript.some(entry =>
       entry.kind === 'tool_result' && entry.turnIndex === 0 && entry.toolUseId === 'tu-coverage-bootstrap-1'
     )).toBe(true);
+    const begin = transcript.find(entry => entry.kind === 'assistant' && entry.turnIndex === 0);
+    expect(begin && begin.kind === 'assistant'
+      ? begin.toolCalls.find(call => call.tool === 'begin_research')?.input.assessment
+      : undefined).toEqual(SEED_ASSESSMENT);
     // 延迟优化第二轮：coverage 会话预算硬闸——searchCalls 从默认 12 收紧到 4；P0-4b 起该
     // 数字是纯补搜预算，不再含 bootstrap 消耗（bootstrap 独立计量，见 limits.ts 注释）。
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);

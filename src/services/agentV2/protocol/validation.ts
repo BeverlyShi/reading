@@ -116,6 +116,40 @@ function answerRequirement(value: unknown, protocol: string): void {
   string(requirement.value, protocol, 'answerRequirement.value');
 }
 
+function initialEvidenceAssessment(value: unknown, protocol: string): void {
+  const assessment = record(value, protocol);
+  if (assessment.verdict !== 'insufficient') {
+    throw new ProtocolValidationError(protocol, 'initialAssessment.verdict must be insufficient');
+  }
+  if (!Array.isArray(assessment.answerDimensions) || assessment.answerDimensions.length === 0) {
+    throw new ProtocolValidationError(protocol, 'initialAssessment.answerDimensions must be a non-empty array');
+  }
+  const ids = new Set<string>();
+  let requiredCount = 0;
+  assessment.answerDimensions.forEach((value, index) => {
+    const dimension = record(value, protocol);
+    string(dimension.id, protocol, `initialAssessment.answerDimensions[${index}].id`);
+    string(dimension.label, protocol, `initialAssessment.answerDimensions[${index}].label`);
+    if (ids.has(dimension.id)) {
+      throw new ProtocolValidationError(protocol, `duplicate initialAssessment dimension id: ${dimension.id}`);
+    }
+    ids.add(dimension.id);
+    if (dimension.necessity !== 'required' && dimension.necessity !== 'optional') {
+      throw new ProtocolValidationError(protocol, 'invalid initialAssessment necessity');
+    }
+    if (dimension.necessity === 'required') requiredCount += 1;
+    if (dimension.status !== 'missing') {
+      throw new ProtocolValidationError(protocol, 'initialAssessment status must be missing');
+    }
+    if (!Array.isArray(dimension.supportingAliases) || dimension.supportingAliases.length !== 0) {
+      throw new ProtocolValidationError(protocol, 'initialAssessment supportingAliases must be empty');
+    }
+  });
+  if (requiredCount === 0) {
+    throw new ProtocolValidationError(protocol, 'initialAssessment requires at least one required dimension');
+  }
+}
+
 function resolvedScope(value: unknown, protocol: string, ambiguousAllowed: boolean): void {
   const scope = record(value, protocol);
   if (!['none', 'resolved', 'ambiguous'].includes(String(scope.status))) {
@@ -192,6 +226,9 @@ export function assertProbeDecision(value: unknown): asserts value is ProbeDecis
       }
       record(call.input, protocol);
     });
+  }
+  if (decision.kind === 'investigate' && decision.initialAssessment !== undefined) {
+    initialEvidenceAssessment(decision.initialAssessment, protocol);
   }
   if (decision.kind === 'investigate' && decision.answerRequirements !== undefined) {
     objectArray(decision.answerRequirements, protocol, 'answerRequirements', value =>
@@ -401,6 +438,9 @@ const REJECTION_CODES: RejectionCode[] = [
   'duplicate_evidence_gap',
   // #16：assessment/gapId 结构必填校验，见 research/tools/toolGate.ts 第 9 道闸。
   'assessment_required',
+  'invalid_initial_assessment',
+  'assessment_mismatch',
+  'assessment_structure_changed',
 ];
 
 export function assertSearchToolResult(value: unknown): asserts value is SearchToolResult {

@@ -274,8 +274,8 @@ export function parseAlias(alias: string): number | null {
  * 判重）是正交的两道闸，见 research/tools/toolGate.ts 第 7 道闸。
  *
  * #16 追加一个：assessment_required——search_books/search_web 缺 assessment 或缺 gapId，见
- * research/tools/toolGate.ts 第 9 道闸（#10 起 Turn 0 的种子检索同样必填，只有 coverage
- * 结构 bootstrap 因由代码构造而豁免）。防死锁：本会话内已发生过一次该拒绝后，同批/后续调用
+ * research/tools/toolGate.ts 第 9 道闸（历史 operation 恢复出的 Turn 0 种子检索同样必填，只有
+ * coverage 结构 bootstrap 因由代码构造而豁免）。防死锁：本会话内已发生过一次该拒绝后，同批/后续调用
  * 即便仍不带也会被放行执行，只在 trace 打 assessmentViolation 标记，不再无限期拒绝
  * （见 research/toolExecutor.ts）。
  *
@@ -285,6 +285,7 @@ export function parseAlias(alias: string): number | null {
  *    checkInitialAssessment），按普通协议错误拒绝，不走 assessment_required 的一次性豁免；
  *  - assessment_mismatch——同一批并发检索调用携带了互不相同的 assessment，整批在执行任何检索
  *    前被拒（批级校验在 research/toolExecutor.ts，toolGate 保持逐调用纯函数）。
+ *  - assessment_structure_changed——Researcher 改写了 Probe 建立的维度结构。
  */
 export type RejectionCode =
   | 'invalid_arguments'
@@ -314,7 +315,8 @@ export type RejectionCode =
   | 'duplicate_evidence_gap'
   | 'assessment_required'
   | 'invalid_initial_assessment'
-  | 'assessment_mismatch';
+  | 'assessment_mismatch'
+  | 'assessment_structure_changed';
 
 /**
  * 终结性拒绝码（BEV-386「动作空间坍缩」）：该动作类的任何变体在当前状态下都不可能成功——

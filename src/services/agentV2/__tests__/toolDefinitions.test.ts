@@ -16,7 +16,7 @@ function toolNames(tools: object[]): string[] {
 }
 
 function queryDescriptionOf(name: string): string {
-  const tool = FIRST_TURN_TOOLS.find(
+  const tool = [...FIRST_TURN_TOOLS, ...researchPhaseTools('none')].find(
     t => (t as { function: { name: string } }).function.name === name,
   ) as { function: { parameters: { properties: { query: { description: string } } } } };
   return tool.function.parameters.properties.query.description;
@@ -39,7 +39,7 @@ const CONSUMED_TOP_LEVEL_FIELDS: Record<string, string[]> = {
   answer_direct: ['answerDraft', 'basis'],
   request_clarification: ['question', 'candidateRefs'],
   report_restricted: [],
-  begin_research: ['evidenceGoal', 'complexity', 'resolvedQuestion', 'refs', 'sourceMode', 'answerRequirements'],
+  begin_research: ['evidenceGoal', 'complexity', 'resolvedQuestion', 'refs', 'sourceMode', 'answerRequirements', 'assessment'],
   search_books: ['query', 'targetRefs', 'queryLanguage', 'gapId', 'assessment'],
   search_web: ['query', 'freshness', 'topic', 'queryLanguage', 'gapId', 'assessment'],
   read_page: ['alias'],
@@ -57,15 +57,21 @@ function requiredFieldsHaveSchemas(value: unknown): boolean {
 }
 
 describe('FIRST_TURN_TOOLS', () => {
-  it('恰好注册 6 个工具，函数名齐全', () => {
+  it('Probe Prompt 使用四段职责结构，并明确不搜索', () => {
+    expect(PROBE_SYSTEM_PROMPT).toContain('<background_information>');
+    expect(PROBE_SYSTEM_PROMPT).toContain('<instructions>');
+    expect(PROBE_SYSTEM_PROMPT).toContain('<tool_guidance>');
+    expect(PROBE_SYSTEM_PROMPT).toContain('<output_description>');
+    expect(PROBE_SYSTEM_PROMPT).toContain('所有搜索由 Researcher 执行');
+  });
+
+  it('恰好注册 4 个路由工具，Probe 不暴露搜索工具', () => {
     const names = FIRST_TURN_TOOLS.map(t => (t as { function: { name: string } }).function.name);
     expect(names).toEqual([
       'answer_direct',
       'request_clarification',
       'report_restricted',
       'begin_research',
-      'search_books',
-      'search_web',
     ]);
   });
 
@@ -106,7 +112,7 @@ describe('FIRST_TURN_TOOLS', () => {
     expect(properties).not.toHaveProperty('resolvedScope');
     expect(properties).not.toHaveProperty('sourceConstraint');
     expect(begin.function.parameters.required)
-      .toEqual(['resolvedQuestion', 'refs', 'sourceMode', 'evidenceGoal']);
+      .toEqual(['resolvedQuestion', 'refs', 'sourceMode', 'evidenceGoal', 'assessment']);
   });
 
   it('#10：sourceMode 枚举不含 no_retrieval（禁止检索时应改用 report_restricted）', () => {
@@ -117,7 +123,7 @@ describe('FIRST_TURN_TOOLS', () => {
   });
 
   it('#10：search_books 的 targetRefs 必填（空数组=不收窄）；search_web 不暴露 targetRefs', () => {
-    const tools = FIRST_TURN_TOOLS as ToolSchema[];
+    const tools = researchPhaseTools('none') as ToolSchema[];
     const books = tools.find(tool => tool.function.name === 'search_books')!;
     expect(books.function.parameters.required).toEqual(['query', 'targetRefs', 'gapId', 'assessment']);
     const targetRefs = books.function.parameters.properties.targetRefs as { description: string };
@@ -130,34 +136,41 @@ describe('FIRST_TURN_TOOLS', () => {
     expect(web.function.parameters.properties).toHaveProperty('topic');
   });
 
-  it('#10：两个检索工具的 assessment 都写明 Turn 0 全 missing、aliases 为空、同轮一致', () => {
-    const tools = FIRST_TURN_TOOLS as ToolSchema[];
-    for (const name of ['search_books', 'search_web']) {
-      const tool = tools.find(t => t.function.name === name)!;
-      const assessment = tool.function.parameters.properties.assessment as {
-        description: string;
-        properties: {
-          answerDimensions: { items: { properties: { supportingAliases: { description: string } } } };
-        };
+  it('begin_research 的初始 assessment 必填且 schema 只允许 missing/空 aliases/insufficient', () => {
+    const begin = (FIRST_TURN_TOOLS as ToolSchema[])
+      .find(tool => tool.function.name === 'begin_research')!;
+    expect(begin.function.parameters.required).toContain('assessment');
+    const assessment = begin.function.parameters.properties.assessment as {
+      properties: {
+        answerDimensions: { minItems: number; items: { properties: Record<string, { enum?: string[]; maxItems?: number }> } };
+        verdict: { enum: string[] };
       };
-      expect(assessment.description).toContain('status=missing');
-      expect(assessment.description).toContain('verdict=insufficient');
-      expect(assessment.description).toContain('相同的 assessment');
-      expect(assessment.properties.answerDimensions.items.properties.supportingAliases.description)
-        .toContain('Turn 0 必须为空数组');
-    }
+    };
+    expect(assessment.properties.answerDimensions.minItems).toBe(1);
+    expect(assessment.properties.answerDimensions.items.properties.status.enum).toEqual(['missing']);
+    expect(assessment.properties.answerDimensions.items.properties.supportingAliases.maxItems).toBe(0);
+    expect(assessment.properties.verdict.enum).toEqual(['insufficient']);
   });
 
-  it('coverage bootstrap 无 assessment 时允许建立一次用户问题层维度；relevance 仍必须沿用清单', () => {
-    const tools = FIRST_TURN_TOOLS as ToolSchema[];
+  it('两个检索工具都要求沿用 Probe 清单且同轮 assessment 一致', () => {
+    const tools = researchPhaseTools('none') as ToolSchema[];
     for (const name of ['search_books', 'search_web']) {
       const tool = tools.find(t => t.function.name === name)!;
       const assessment = tool.function.parameters.properties.assessment as { description: string };
-      expect(assessment.description).toContain('完全没有入口或历史 assessment');
-      expect(assessment.description).toContain('coverage 结构 bootstrap');
-      expect(assessment.description).toContain('一次用户问题层的 answerDimensions');
-      expect(assessment.description).toContain('不得把目录、章节或 section 直接当成回答维度');
-      expect(assessment.description).toContain('relevance 或已有历史 assessment 时必须沿用');
+      expect(assessment.description).toContain('沿用 Probe');
+      expect(assessment.description).toContain('只更新 status 与 supportingAliases');
+      expect(assessment.description).toContain('verdict=insufficient');
+      expect(assessment.description).toContain('相同的 assessment');
+    }
+  });
+
+  it('coverage 与 relevance 都不允许 Researcher 重建入口清单', () => {
+    const tools = researchPhaseTools('none') as ToolSchema[];
+    for (const name of ['search_books', 'search_web']) {
+      const tool = tools.find(t => t.function.name === name)!;
+      const assessment = tool.function.parameters.properties.assessment as { description: string };
+      expect(assessment.description).not.toContain('过渡例外');
+      expect(assessment.description).toContain('不得改写维度结构或 necessity');
     }
   });
 });
@@ -180,7 +193,7 @@ describe('search_books query 参数描述 · 自然语义 query 契约（P0-2 �
   });
 
   it('search_books/search_web 均新增参数 queryLanguage（可选）与 gapId（#16：结构必填）', () => {
-    const tools = FIRST_TURN_TOOLS as ToolSchema[];
+    const tools = researchPhaseTools('none') as ToolSchema[];
     for (const name of ['search_books', 'search_web']) {
       const tool = tools.find(t => t.function.name === name)!;
       expect(tool.function.parameters.properties).toHaveProperty('queryLanguage');
@@ -257,7 +270,7 @@ describe('search_books/search_web query 参数描述 · 同 gap 同轮并发（#
 
 describe('search_books · contextNote 防误引声明（P0-3B，BEV-368 §8.4）', () => {
   it('工具 description 明确 context_note non-citable，禁止据此生成 citationQuotes/事实主张', () => {
-    const description = descriptionOf(FIRST_TURN_TOOLS, 'search_books');
+    const description = descriptionOf(researchPhaseTools('none'), 'search_books');
     expect(description).toContain('context_note [non-citable]');
     expect(description).toContain('禁止从 context_note 生成');
     expect(description).toContain('citationQuotes');
@@ -266,7 +279,7 @@ describe('search_books · contextNote 防误引声明（P0-3B，BEV-368 §8.4）
 
 describe('search_web 局部规则归属工具 description', () => {
   it('finance/news 规则与相对时间词禁令由 search_web 自己说明', () => {
-    const description = descriptionOf(FIRST_TURN_TOOLS, 'search_web');
+    const description = descriptionOf(researchPhaseTools('none'), 'search_web');
     expect(description).toContain('topic=finance');
     expect(description).toContain('股票代码');
     expect(description).toContain('topic=news');

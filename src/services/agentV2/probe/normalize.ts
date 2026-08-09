@@ -7,10 +7,10 @@
  *
  * BEV-369：首轮从「模型输出自定义 JSON」改为「原生 function-calling」——模型必须恰好调用
  * 一个路由工具（answer_direct / request_clarification / report_restricted / begin_research），
- * begin_research 必须同轮附带 1~3 个检索调用（search_books / search_web）——0 个直接打回（BEV-380）。
+ * begin_research 独立完成任务登记并承载初始 Evidence Assessment；首条搜索由 Researcher 下一轮执行。
  *
- * 顺序：路由工具数量裁决（§2.2-1）→ 前置钉死 → 检索同轮裁决（§2.2-2/3/4，含 begin_research
- * 零检索打回）→ 来源约束合并 → scope 真值校验 → 组装 → assertProbeDecision。
+ * 顺序：单路由工具裁决 → 前置钉死 → 初始清单校验 → 来源约束合并 → scope 真值校验
+ * → 组装 → assertProbeDecision。
  *
  * #10「Probe 入口契约」：begin_research 对模型暴露的参数扁平化为 refs / sourceMode，内部协议
  * 仍是 resolvedScope / sourceConstraint——翻译发生在本文件（见 beginResearchInput），
@@ -23,6 +23,7 @@ import {
   assertProbeDecision,
   type AnswerRequirement,
   type EvidenceGoal,
+  type EvidenceAssessment,
   type ProbeContext,
   type ProbeDecision,
   type QuestionComplexity,
@@ -40,13 +41,11 @@ import {
 
 const PROTOCOL = 'ProbeDecision';
 const MAX_CANDIDATES = 4;
-const MAX_INITIAL_SEARCH_CALLS = 3;
 const SOURCE_MODES = ['none', 'book_only', 'web_required', 'no_retrieval'] as const;
 /** #10：begin_research 对模型暴露的合法来源模式——no_retrieval 只能由 report_restricted 表达 */
 const BEGIN_RESEARCH_SOURCE_MODES = ['none', 'book_only', 'web_required'] as const;
 const REQUIREMENT_TYPES = ['language', 'format', 'length', 'depth', 'structure', 'source', 'time'] as const;
 const ROUTING_TOOLS = ['answer_direct', 'request_clarification', 'report_restricted', 'begin_research'] as const;
-const SEARCH_TOOLS = ['search_books', 'search_web'] as const;
 /** 模型可自报的 direct basis：evidence_boundary 只由代码在 keep_restricted 钉死时设置 */
 const MODEL_DIRECT_BASIS = ['conversation', 'transformation', 'provided_text', 'creative', 'system_context'] as const;
 const EVIDENCE_GOALS = ['coverage', 'relevance'] as const;
@@ -55,7 +54,6 @@ const QUESTION_COMPLEXITIES = ['single_point', 'multi_part'] as const;
 type Raw = Record<string, unknown>;
 type DirectBasis = Extract<ProbeDecision, { kind: 'direct' }>['basis'];
 type RoutingTool = typeof ROUTING_TOOLS[number];
-type SearchTool = typeof SEARCH_TOOLS[number];
 
 export type RefRejectionListener = (rejection: RefRejection) => void;
 
@@ -70,20 +68,10 @@ interface RoutingCall extends ParsedToolCall {
   name: RoutingTool;
 }
 
-interface SearchCall extends ParsedToolCall {
-  name: SearchTool;
-}
-
-/** §2.2 裁决 3/4：需要外发计量的两种「取交集/截断」违规 */
-export type FirstTurnViolation =
-  | { kind: 'routing_with_search_dropped'; dropped: number }
-  | { kind: 'search_calls_truncated'; dropped: number };
-
 export interface NormalizeFirstTurnInput {
   toolCalls: ParsedToolCall[];
   context: ProbeContext;
   onRefRejected?: RefRejectionListener;
-  onViolation?: (violation: FirstTurnViolation) => void;
 }
 
 function record(value: unknown, field: string): Raw {
@@ -144,6 +132,53 @@ function beginResearchInput(raw: Raw): { refs: string[]; mode: SourceConstraint[
 
 function stringsOf(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+/** begin_research 的清单是新任务入口契约，不能按可选增强字段宽容丢弃。 */
+function initialAssessmentOf(value: unknown): EvidenceAssessment {
+  const raw = record(value, 'assessment');
+  if (!Array.isArray(raw.answerDimensions) || raw.answerDimensions.length === 0) {
+    throw new ProtocolValidationError(PROTOCOL, 'begin_research 的 assessment.answerDimensions 必须是非空数组');
+  }
+  const seenIds = new Set<string>();
+  let requiredCount = 0;
+  const answerDimensions: EvidenceAssessment['answerDimensions'] = raw.answerDimensions.map((value, index) => {
+    const dimension = record(value, `assessment.answerDimensions[${index}]`);
+    const id = text(dimension.id);
+    const label = text(dimension.label);
+    if (!id || !label) {
+      throw new ProtocolValidationError(PROTOCOL, '初始清单每个维度都必须有非空 id 和 label');
+    }
+    if (seenIds.has(id)) {
+      throw new ProtocolValidationError(PROTOCOL, `初始清单的维度 id 重复：${id}`);
+    }
+    seenIds.add(id);
+    const necessity = dimension.necessity;
+    if (necessity !== 'required' && necessity !== 'optional') {
+      throw new ProtocolValidationError(PROTOCOL, `初始清单维度 ${id} 的 necessity 不合法`);
+    }
+    if (necessity === 'required') requiredCount += 1;
+    if (dimension.status !== 'missing') {
+      throw new ProtocolValidationError(PROTOCOL, `初始清单维度 ${id} 的 status 必须为 missing`);
+    }
+    if (!Array.isArray(dimension.supportingAliases) || dimension.supportingAliases.length !== 0) {
+      throw new ProtocolValidationError(PROTOCOL, `初始清单维度 ${id} 的 supportingAliases 必须为空数组`);
+    }
+    return {
+      id,
+      label,
+      necessity: necessity as 'required' | 'optional',
+      status: 'missing' as const,
+      supportingAliases: [],
+    };
+  });
+  if (requiredCount === 0) {
+    throw new ProtocolValidationError(PROTOCOL, '初始清单至少需要一个 required 维度');
+  }
+  if (raw.verdict !== 'insufficient') {
+    throw new ProtocolValidationError(PROTOCOL, '初始清单 verdict 必须为 insufficient');
+  }
+  return { answerDimensions, verdict: 'insufficient' };
 }
 
 /**
@@ -211,10 +246,6 @@ function isRoutingCall(call: ParsedToolCall): call is RoutingCall {
   return (ROUTING_TOOLS as readonly string[]).includes(call.name);
 }
 
-function isSearchCall(call: ParsedToolCall): call is SearchCall {
-  return (SEARCH_TOOLS as readonly string[]).includes(call.name);
-}
-
 function describeCombination(toolCalls: ParsedToolCall[]): string {
   if (toolCalls.length === 0) {
     return '首轮必须恰好调用一个路由工具（answer_direct/request_clarification/report_restricted/'
@@ -226,15 +257,13 @@ function describeCombination(toolCalls: ParsedToolCall[]): string {
 }
 
 export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecision {
-  const { context, toolCalls, onRefRejected, onViolation } = input;
+  const { context, toolCalls, onRefRejected } = input;
   const index = buildRefIndex(context);
   const pinned = pinnedBy(context);
 
   const routingCalls = toolCalls.filter(isRoutingCall);
-  const searchCalls = toolCalls.filter(isSearchCall);
-
-  // §2.2-1：零个或 ≥2 个路由工具同轮 → 打回，错误消息列出实际调用组合
-  if (routingCalls.length !== 1) {
+  // V2：Probe 每轮只能产生一个调用，且它必须是四个路由工具之一。
+  if (routingCalls.length !== 1 || toolCalls.length !== 1) {
     throw new ProtocolValidationError(PROTOCOL, describeCombination(toolCalls));
   }
   const routing = routingCalls[0];
@@ -257,25 +286,6 @@ export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecisio
     );
   }
 
-  // §2.2-2/3/4：检索同轮裁决
-  let effectiveSearchCalls: SearchCall[] = searchCalls;
-  if (routing.name === 'answer_direct' && searchCalls.length > 0) {
-    throw new ProtocolValidationError(
-      PROTOCOL,
-      `answer_direct 不得与检索工具同轮调用，实际同轮调用：${searchCalls.map(c => c.name).join('、')}`,
-    );
-  }
-  if (
-    (routing.name === 'request_clarification' || routing.name === 'report_restricted')
-    && searchCalls.length > 0
-  ) {
-    onViolation?.({ kind: 'routing_with_search_dropped', dropped: searchCalls.length });
-    effectiveSearchCalls = [];
-  }
-  if (routing.name === 'begin_research' && searchCalls.length > MAX_INITIAL_SEARCH_CALLS) {
-    onViolation?.({ kind: 'search_calls_truncated', dropped: searchCalls.length - MAX_INITIAL_SEARCH_CALLS });
-    effectiveSearchCalls = searchCalls.slice(0, MAX_INITIAL_SEARCH_CALLS);
-  }
   const evidenceGoal = routing.name === 'begin_research'
     ? evidenceGoalOf(raw.evidenceGoal)
     : 'relevance';
@@ -284,19 +294,9 @@ export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecisio
   const complexity = routing.name === 'begin_research' && evidenceGoal !== 'coverage'
     ? complexityOf(raw.complexity)
     : undefined;
-  if (routing.name === 'begin_research' && evidenceGoal === 'relevance' && searchCalls.length === 0) {
-    throw new ProtocolValidationError(
-      PROTOCOL,
-      'begin_research 必须同轮附带 1~3 个检索调用（search_books / search_web）：'
-        + '判定需要研究就必然存在首个证据缺口，请把该缺口写成检索调用与 begin_research 一并发出',
-    );
-  }
-  if (routing.name === 'begin_research' && evidenceGoal === 'coverage' && searchCalls.length > 0) {
-    throw new ProtocolValidationError(
-      PROTOCOL,
-      'coverage 任务的首批结构读取由代码执行；本轮不得提前生成 search_books/search_web query',
-    );
-  }
+  const initialAssessment = routing.name === 'begin_research'
+    ? initialAssessmentOf(raw.assessment)
+    : undefined;
 
   // 只有 begin_research 携带显式来源限制参数（新外形 sourceMode / 旧外形 sourceConstraint.mode）；
   // report_restricted 没有参数，但调用它这个动作本身就是「本轮判定为 no_retrieval」——不需要
@@ -330,7 +330,7 @@ export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecisio
           context,
           constraint,
           index,
-          effectiveSearchCalls,
+          initialAssessment!,
           evidenceGoal,
           complexity,
           onRefRejected,
@@ -439,7 +439,7 @@ function buildInvestigate(
   context: ProbeContext,
   constraint: SourceConstraint,
   index: Map<string, RefIndexEntry>,
-  searchCalls: SearchCall[],
+  initialAssessment: EvidenceAssessment,
   evidenceGoal: EvidenceGoal,
   complexity: QuestionComplexity | undefined,
   onRefRejected?: RefRejectionListener,
@@ -458,10 +458,6 @@ function buildInvestigate(
       ? { status: 'none' }
       : fallbackScope(context, constraint, index);
 
-  const initialSearchCalls = searchCalls.length > 0
-    ? searchCalls.map(call => ({ toolUseId: call.toolUseId, tool: call.name, input: call.input }))
-    : undefined;
-
   const answerRequirements = requirementsOf(raw.answerRequirements);
 
   return {
@@ -471,8 +467,8 @@ function buildInvestigate(
     resolvedScope: scope,
     sourceConstraint: constraint,
     evidenceGoal,
+    initialAssessment,
     ...(complexity ? { complexity } : {}),
-    ...(initialSearchCalls ? { initialSearchCalls } : {}),
     ...(answerRequirements.length > 0 ? { answerRequirements } : {}),
   };
 }

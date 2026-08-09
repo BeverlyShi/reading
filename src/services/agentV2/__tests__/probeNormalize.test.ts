@@ -10,6 +10,16 @@ import { AGENT_V2_SCHEMA_VERSION, ProtocolValidationError, assertProbeDecision, 
 
 const book = bookRef('b-1');
 const other = bookRef('b-2');
+const initialAssessment = {
+  answerDimensions: [{
+    id: 'd1',
+    label: '回答问题所需的核心证据',
+    necessity: 'required',
+    status: 'missing',
+    supportingAliases: [],
+  }],
+  verdict: 'insufficient',
+};
 
 function ctxWithTwoBooks(): ProbeContext {
   return probeContext({
@@ -21,13 +31,19 @@ function ctxWithTwoBooks(): ProbeContext {
 }
 
 function call(name: string, input: Record<string, unknown> = {}, toolUseId = `t-${name}`): ParsedToolCall {
-  return { toolUseId, name, input };
+  return {
+    toolUseId,
+    name,
+    input: name === 'begin_research' && !('assessment' in input)
+      ? { ...input, assessment: initialAssessment }
+      : input,
+  };
 }
 
 function normalize(
   toolCalls: ParsedToolCall[],
   context = probeContext(),
-  extra: { onRefRejected?: (r: unknown) => void; onViolation?: (v: unknown) => void } = {},
+  extra: { onRefRejected?: (r: unknown) => void } = {},
 ) {
   return normalizeFirstTurn({ toolCalls, context, ...extra });
 }
@@ -56,19 +72,18 @@ describe('四个路由工具各自归一为正确 kind', () => {
     expect(decision.kind).toBe('restricted');
   });
 
-  it('begin_research + 1 个 search_books（HBM 判例）：initialSearchCalls 恰好 1 条', () => {
+  it('begin_research 独立成功并保存初始清单', () => {
     const decision = normalize([
       call('begin_research', {
         resolvedQuestion: '作者为什么反对经验主义？',
         refs: [],
         sourceMode: 'none',
       }),
-      call('search_books', { query: '经验主义' }),
     ]);
     expect(decision.kind).toBe('investigate');
     if (decision.kind === 'investigate') {
-      expect(decision.initialSearchCalls).toHaveLength(1);
-      expect(decision.initialSearchCalls?.[0].tool).toBe('search_books');
+      expect(decision.initialSearchCalls).toBeUndefined();
+      expect(decision.initialAssessment).toEqual(initialAssessment);
     }
   });
 });
@@ -87,15 +102,16 @@ describe('§2.2 违规裁决', () => {
     if (decision.kind === 'investigate') expect(decision.initialSearchCalls).toBeUndefined();
   });
 
-  it('relevance 仍要求同轮初搜', () => {
-    expect(() => normalize([
+  it('relevance 不再要求同轮初搜', () => {
+    const decision = normalize([
       call('begin_research', {
         resolvedQuestion: '作者为什么反对经验主义？',
         refs: [],
         sourceMode: 'none',
         evidenceGoal: 'relevance',
       }),
-    ])).toThrow(/必须同轮附带/);
+    ]);
+    expect(decision).toMatchObject({ kind: 'investigate', evidenceGoal: 'relevance' });
   });
 
   it('零个路由工具 → 打回', () => {
@@ -117,49 +133,69 @@ describe('§2.2 违规裁决', () => {
     ])).toThrow(ProtocolValidationError);
   });
 
-  it('request_clarification + 检索同轮 → 取交集丢弃检索，onViolation 触发', () => {
-    const onViolation = vi.fn();
-    const decision = normalize([
+  it('request_clarification + 检索同轮 → 打回', () => {
+    expect(() => normalize([
       call('request_clarification', { question: '哪一本？', candidateRefs: [book, other] }),
       call('search_books', { query: 'x' }),
-    ], ctxWithTwoBooks(), { onViolation });
-    expect(decision.kind).toBe('clarify');
-    expect(onViolation).toHaveBeenCalledWith({ kind: 'routing_with_search_dropped', dropped: 1 });
+    ], ctxWithTwoBooks())).toThrow(ProtocolValidationError);
   });
 
-  it('report_restricted + 检索同轮 → 取交集丢弃检索，onViolation 触发', () => {
-    const onViolation = vi.fn();
+  it('report_restricted + 检索同轮 → 打回', () => {
     const context = probeContext({ task: { sessionSourceConstraint: { mode: 'no_retrieval' } } });
-    const decision = normalize([
+    expect(() => normalize([
       call('report_restricted', {}),
       call('search_web', { query: 'x' }),
-    ], context, { onViolation });
-    expect(decision.kind).toBe('restricted');
-    expect(onViolation).toHaveBeenCalledWith({ kind: 'routing_with_search_dropped', dropped: 1 });
+    ], context)).toThrow(ProtocolValidationError);
   });
 
-  it('begin_research 同轮 0 个检索调用 → 打回', () => {
+  it('begin_research 同轮 0 个检索调用 → 成功', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: 'q', refs: [], sourceMode: 'none',
+      }),
+    ]);
+    expect(decision.kind).toBe('investigate');
+  });
+
+  it('begin_research 与任何检索同轮 → 打回', () => {
     expect(() => normalize([
       call('begin_research', {
         resolvedQuestion: 'q', refs: [], sourceMode: 'none',
       }),
-    ])).toThrow(/必须同轮附带/);
+      call('search_books', { query: 'a' }, 'c1'),
+    ])).toThrow(ProtocolValidationError);
+  });
+});
+
+describe('begin_research 初始 assessment 校验', () => {
+  function beginWith(assessment: unknown) {
+    return normalize([call('begin_research', {
+      resolvedQuestion: 'q', refs: [], sourceMode: 'none', assessment,
+    })]);
+  }
+
+  it('缺失、空清单或没有 required 维度 → 拒绝', () => {
+    expect(() => beginWith(undefined)).toThrow(/assessment/);
+    expect(() => beginWith({ answerDimensions: [], verdict: 'insufficient' })).toThrow(/非空数组/);
+    expect(() => beginWith({
+      answerDimensions: [{
+        id: 'd1', label: '可选信息', necessity: 'optional', status: 'missing', supportingAliases: [],
+      }],
+      verdict: 'insufficient',
+    })).toThrow(/required/);
   });
 
-  it('begin_research + 4 个检索 → 截断为 3，onViolation 触发', () => {
-    const onViolation = vi.fn();
-    const decision = normalize([
-      call('begin_research', {
-        resolvedQuestion: 'q', refs: [], sourceMode: 'none',
-      }),
-      call('search_books', { query: 'a' }, 'c1'),
-      call('search_books', { query: 'b' }, 'c2'),
-      call('search_web', { query: 'c' }, 'c3'),
-      call('search_web', { query: 'd' }, 'c4'),
-    ], probeContext(), { onViolation });
-    expect(decision.kind).toBe('investigate');
-    if (decision.kind === 'investigate') expect(decision.initialSearchCalls).toHaveLength(3);
-    expect(onViolation).toHaveBeenCalledWith({ kind: 'search_calls_truncated', dropped: 1 });
+  it('supported、非空 aliases 或非 insufficient verdict → 拒绝', () => {
+    expect(() => beginWith({
+      ...initialAssessment,
+      answerDimensions: [{ ...initialAssessment.answerDimensions[0], status: 'supported' }],
+    })).toThrow(/status 必须为 missing/);
+    expect(() => beginWith({
+      ...initialAssessment,
+      answerDimensions: [{ ...initialAssessment.answerDimensions[0], supportingAliases: ['src_1'] }],
+    })).toThrow(/supportingAliases 必须为空数组/);
+    expect(() => beginWith({ ...initialAssessment, verdict: 'sufficient_complete' }))
+      .toThrow(/verdict 必须为 insufficient/);
   });
 });
 
@@ -173,7 +209,6 @@ describe('complexity 分级（延迟优化专项）', () => {
         evidenceGoal: 'relevance',
         complexity: 'single_point',
       }),
-      call('search_books', { query: '检视阅读' }),
     ]);
     expect(decision).toMatchObject({ kind: 'investigate', complexity: 'single_point' });
   });
@@ -187,7 +222,6 @@ describe('complexity 分级（延迟优化专项）', () => {
         evidenceGoal: 'relevance',
         complexity: 'multi_part',
       }),
-      call('search_books', { query: '阅读方法' }),
     ]);
     expect(decision).toMatchObject({ kind: 'investigate', complexity: 'multi_part' });
   });
@@ -200,7 +234,6 @@ describe('complexity 分级（延迟优化专项）', () => {
         sourceMode: 'none',
         evidenceGoal: 'relevance',
       }),
-      call('search_books', { query: '经验主义' }),
     ]);
     expect(decision.kind).toBe('investigate');
     if (decision.kind === 'investigate') expect(decision.complexity).toBeUndefined();
@@ -215,7 +248,6 @@ describe('complexity 分级（延迟优化专项）', () => {
         evidenceGoal: 'relevance',
         complexity: 'super_hard',
       }),
-      call('search_books', { query: '经验主义' }),
     ]);
     expect(decision.kind).toBe('investigate');
     if (decision.kind === 'investigate') expect(decision.complexity).toBeUndefined();
@@ -244,7 +276,6 @@ describe('scope 真值校验与分级降级（begin_research）', () => {
         refs: [bookRef('nope')],
         sourceMode: 'none',
       }),
-      call('search_books', { query: '占位查询' }),
     ]);
     expect(decision.resolvedScope).toEqual({ status: 'none' });
   });
@@ -256,7 +287,6 @@ describe('scope 真值校验与分级降级（begin_research）', () => {
         refs: [bookRef('nope')],
         sourceMode: 'book_only',
       }),
-      call('search_books', { query: '占位查询' }),
     ]);
     expect(decision.resolvedScope).toEqual({
       status: 'resolved',
@@ -273,7 +303,6 @@ describe('scope 真值校验与分级降级（begin_research）', () => {
         refs: [bookRef('nope')],
         sourceMode: 'book_only',
       }),
-      call('search_books', { query: '占位查询' }),
     ], context)).toThrow(/没有一个合法 ref/);
   });
 
@@ -285,7 +314,6 @@ describe('scope 真值校验与分级降级（begin_research）', () => {
         refs: [bookRef('nope')],
         sourceMode: 'none',
       }),
-      call('search_books', { query: '占位查询' }),
     ], probeContext(), { onRefRejected });
     expect(onRefRejected).toHaveBeenCalledWith({ ref: bookRef('nope'), reason: 'unknown_ref' });
   });
@@ -316,7 +344,7 @@ describe('scope 真值校验与分级降级（begin_research）', () => {
 
 describe('#10 begin_research 扁平入口：refs / sourceMode', () => {
   function beginResearch(input: Record<string, unknown>, context = probeContext()) {
-    return normalize([call('begin_research', input), call('search_books', { query: '占位查询' })], context);
+    return normalize([call('begin_research', input)], context);
   }
 
   it('空 refs = 不限定范围 → scope 落 none', () => {
@@ -340,7 +368,6 @@ describe('#10 begin_research 扁平入口：refs / sourceMode', () => {
     const onRefRejected = vi.fn();
     const decision = normalize([
       call('begin_research', { resolvedQuestion: 'q', refs: [bookRef('nope')], sourceMode: 'none' }),
-      call('search_books', { query: '占位查询' }),
     ], probeContext(), { onRefRejected });
     expect(decision.resolvedScope).toEqual({ status: 'none' });
     expect(onRefRejected).toHaveBeenCalledWith({ ref: bookRef('nope'), reason: 'unknown_ref' });
@@ -416,7 +443,6 @@ describe('来源约束优先级：本轮 > 会话级 > none', () => {
       call('begin_research', {
         resolvedQuestion: 'q', refs: [], sourceMode: 'web_required',
       }),
-      call('search_books', { query: '占位查询' }),
     ], session);
     expect(decision.sourceConstraint).toEqual({ mode: 'web_required' });
   });
@@ -426,7 +452,6 @@ describe('来源约束优先级：本轮 > 会话级 > none', () => {
       call('begin_research', {
         resolvedQuestion: 'q', refs: [], sourceMode: 'none',
       }),
-      call('search_books', { query: '占位查询' }),
     ], session);
     expect(decision.sourceConstraint).toEqual({ mode: 'book_only' });
   });
@@ -436,7 +461,6 @@ describe('来源约束优先级：本轮 > 会话级 > none', () => {
       call('begin_research', {
         resolvedQuestion: 'q', refs: [], sourceMode: 'none',
       }),
-      call('search_books', { query: '占位查询' }),
     ]);
     expect(decision.sourceConstraint).toEqual({ mode: 'none' });
   });

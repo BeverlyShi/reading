@@ -10,7 +10,7 @@
  * 方向改。
  *
  * #16（BEV-368 Evidence Assessment 收口）：assessment 从「带了才校验」升级为「结构必填」。
- * #10（Probe 入口契约）把必填范围扩到 Turn 0 的种子检索——只有 coverage 结构 bootstrap
+ * 历史 operation 恢复出的 Turn 0 种子检索也必须带 assessment——只有 coverage 结构 bootstrap
  * （代码构造、非模型发起）仍豁免，与 allowEmptyCoverageQuery 同款豁免模式。防死锁：本会话内
  * 已发生过一次 assessment_required 拒绝后，同批/后续调用即便仍不带也放行执行
  * （priorAssessmentViolation），只在 GateVerdict 打 assessmentViolation 标记供 trace 观测，
@@ -23,13 +23,18 @@
 import {
   checkInitialAssessment,
   parseRef,
+  type EvidenceAssessment,
   type InitialAssessmentIssue,
   type ResourceDescriptor,
   type SourceConstraint,
   type TaskContract,
 } from '../../protocol';
 import type { RejectionCode } from '../../protocol';
-import { checkAssessmentForSearchCall, parseEvidenceAssessment } from '../evidenceAssessment';
+import {
+  assessmentStructureMatches,
+  checkAssessmentForSearchCall,
+  parseEvidenceAssessment,
+} from '../evidenceAssessment';
 import { attemptFingerprint, gapFingerprint } from '../queryFingerprint';
 import { isQueryLanguageMismatch, type QueryTargetLanguage } from './queryLanguage';
 
@@ -67,18 +72,20 @@ export interface GateContext {
    */
   knownAliasOrdinals?: Set<number>;
   /**
-   * #16 → #10：search_books/search_web 结构必填 assessment/gapId，Turn 0 的种子检索也在内，
+   * search_books/search_web 结构必填 assessment/gapId，旧 operation 的 Turn 0 种子检索也在内，
    * 只有 coverage 结构 bootstrap（由代码构造、不是模型发起）豁免——调用方
    * （research/toolExecutor.ts）按「不是 coverage bootstrap 轮」计算传入，缺省 false/undefined
    * 视为不强制（保留旧调用点/测试的向后兼容行为）。
    */
   requireAssessment?: boolean;
   /**
-   * #10：本次调用属于 Turn 0 的种子检索——此时一条材料都还没返回，assessment 必须是纯粹的
+   * 本次调用属于旧 operation 恢复出的 Turn 0 种子检索——此时一条材料都还没返回，assessment 必须是纯粹的
    * 初始检查表（全 missing / aliases 为空 / verdict=insufficient），见
    * protocol/researchAssessment.ts checkInitialAssessment。缺省 false/undefined 不做这层校验。
    */
   initialAssessmentTurn?: boolean;
+  /** Probe 建立的入口清单；存在时 Researcher 只能更新状态与别名。 */
+  entranceAssessment?: EvidenceAssessment;
   /**
    * #16：本会话内是否已发生过至少一次 assessment_required 拒绝（防死锁的一次性豁免开关）。
    * 由调用方在批内本地维护——同 seenFingerprintsLocal 的取舍：先查持久化基线，批内命中
@@ -406,7 +413,7 @@ export function gateSearchCall(
     }
   }
 
-  // 10) Turn 0 初始状态校验（#10）：种子检索的 assessment 只能是「回答需要哪些证据」的初始
+  // 10) Turn 0 初始状态校验：旧 operation 的种子检索 assessment 只能是「回答需要哪些证据」的初始
   // 清单。违规按普通协议错误拒绝——Turn 0 的调用来自 Probe、任务已冻结，走不了 Probe 协议
   // 修复，拒绝结果进研究 transcript 由 Researcher 在 Turn 1 补救；刻意不套用 assessment_required
   // 的一次性防死锁豁免（方案 10.5-3）。Turn 0 全被拒也不死锁：guard 的连续无进展判定至少要
@@ -414,6 +421,14 @@ export function gateSearchCall(
   if (ctx.initialAssessmentTurn && assessment) {
     const issue = checkInitialAssessment(assessment);
     if (issue) return reject('invalid_initial_assessment', initialAssessmentMessage(issue));
+  }
+
+  if (assessment && ctx.entranceAssessment && !assessmentStructureMatches(ctx.entranceAssessment, assessment)) {
+    return reject(
+      'assessment_structure_changed',
+      'assessment 改写了 Probe 建立的研究清单。只能更新 status 与 supportingAliases，'
+      + '不得新增、删除、重排、重命名维度或改变 necessity。',
+    );
   }
 
   // 11) evidence assessment 语义校验（P0-3）：未携带 assessment 的调用直接放行（向后兼容，
@@ -502,4 +517,6 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   // （批级校验在 research/toolExecutor.ts，不在本文件的逐调用纯函数里）。
   assessment_mismatch: '同一轮并发的检索调用携带了互不相同的 assessment，本轮全部调用未执行。'
     + '请让本轮所有 search_books/search_web 携带完全相同的 assessment 后重试。',
+  assessment_structure_changed: 'assessment 改写了 Probe 建立的研究清单。只能更新 status 与 '
+    + 'supportingAliases，不得改变维度结构或 necessity。',
 };

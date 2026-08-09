@@ -7,7 +7,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   assessmentSignature,
+  assessmentStructureMatches,
   checkAssessmentForSearchCall,
+  deriveEntranceAssessment,
   deriveLatestAssessment,
   parseEvidenceAssessment,
 } from '../research/evidenceAssessment';
@@ -163,6 +165,13 @@ describe('deriveLatestAssessment', () => {
     expect(deriveLatestAssessment([])).toBeUndefined();
   });
 
+  it('begin_research 的 assessment 参与重建，并可单独还原入口清单', () => {
+    const entrance: EvidenceAssessment = { answerDimensions: [dim()], verdict: 'insufficient' };
+    const transcript = [assistant(0, 'begin_research', entrance)];
+    expect(deriveLatestAssessment(transcript)).toEqual(entrance);
+    expect(deriveEntranceAssessment(transcript)).toEqual(entrance);
+  });
+
   it('多轮各带一份 assessment → 取最近一次（按 turnIndex 升序覆盖）', () => {
     const first: EvidenceAssessment = { answerDimensions: [dim({ status: 'missing' })], verdict: 'insufficient' };
     const second: EvidenceAssessment = {
@@ -192,6 +201,27 @@ describe('deriveLatestAssessment', () => {
       assistant(1, 'read_page', readPageOnly),
     ];
     expect(deriveLatestAssessment(transcript)).toEqual(valid);
+  });
+});
+
+describe('assessmentStructureMatches', () => {
+  const entrance: EvidenceAssessment = { answerDimensions: [dim()], verdict: 'insufficient' };
+
+  it('只更新 status 与 supportingAliases → 允许', () => {
+    const current: EvidenceAssessment = {
+      answerDimensions: [dim({ status: 'supported', supportingAliases: ['src_1'] })],
+      verdict: 'sufficient_complete',
+    };
+    expect(assessmentStructureMatches(entrance, current)).toBe(true);
+  });
+
+  it('重命名、增删或改变 necessity → 拒绝', () => {
+    expect(assessmentStructureMatches(entrance, {
+      answerDimensions: [dim({ label: '被改写' })], verdict: 'insufficient',
+    })).toBe(false);
+    expect(assessmentStructureMatches(entrance, {
+      answerDimensions: [dim({ necessity: 'optional' })], verdict: 'insufficient',
+    })).toBe(false);
   });
 });
 

@@ -6,6 +6,7 @@ import type {
   ResolvedScope,
   SourceConstraint,
 } from './shared';
+import type { EvidenceAssessment } from './researchAssessment';
 
 type UnambiguousScope = Exclude<ResolvedScope, { status: 'ambiguous' }>;
 type AmbiguousScope = Extract<ResolvedScope, { status: 'ambiguous' }>;
@@ -50,8 +51,13 @@ export type ProbeDecision =
        */
       complexity?: QuestionComplexity;
       /**
-       * BEV-369：begin_research 同轮可携带的首批检索调用（经 §2.2 裁决后最多 3 个）。
-       * 本 issue 只登记进 operation result，真正执行归 BEV-371/372。
+       * Probe 建立的初始研究清单。新决策恒写入；可选仅用于兼容本变更前已落库的 operation。
+       * Researcher 只能更新 status 与 supportingAliases，不得改写维度结构。
+       */
+      initialAssessment?: EvidenceAssessment;
+      /**
+       * BEV-369 旧入口曾允许 begin_research 同轮携带首批检索。新 Probe 不再产生本字段；
+       * 保留只为恢复本变更前已落库的 operation。
        */
       initialSearchCalls?: {
         toolUseId: string;

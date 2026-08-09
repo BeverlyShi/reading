@@ -2,12 +2,12 @@
  * protocol/researchAssessment.ts — Evidence Assessment 结构化自评协议（P0-3，BEV-368 §8.3）
  *
  * 生命周期（#10「Probe 入口契约」起）：**Probe 建立维度，Researcher 更新状态**。Probe 在
- * Turn 0 的种子检索里就要给出完整的初始检查表——尚未看到任何材料，因此全部维度 status=missing、
- * supportingAliases 为空、verdict=insufficient（校验见 checkInitialAssessment）；Turn 0 材料
- * 返回后，Researcher 沿用同一批维度 id，只把有证据的维度改成 supported 并登记 aliases，不重建
- * 维度集合。冻结契约本身仍不含内容型证据维度（TaskContract 不变）。协议载体是静态工具参数，
+ * begin_research 中给出完整的初始检查表——尚未看到任何材料，因此全部维度 status=missing、
+ * supportingAliases 为空、verdict=insufficient（校验见 probe/normalize.ts）；Turn 0 完成后，
+ * Researcher 沿用同一批维度 id，只把有证据的维度改成 supported 并登记 aliases，不重建维度集合。
+ * 冻结契约本身仍不含内容型证据维度（TaskContract 不变）。协议载体是静态工具参数，
  * 不新增独立 assess_evidence 工具、不逐轮动态改写 system prompt 或冻结契约摘要——本文件只定义
- * 随 search_books/search_web/submit_answer 一起提交的 assessment 结构本身
+ * 随 begin_research/search_books/search_web/submit_answer 一起提交的 assessment 结构本身
  * （见 research/toolDefinitions.ts 头注释「协议载体」）。
  *
  * 首版裁剪：不做 §8.3 建议结构里的 provisionalClaims / unsupportedEssentialClaims——

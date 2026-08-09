@@ -32,6 +32,7 @@ import {
   bookRef,
   parseRef,
   type EvidenceAssessmentSummary,
+  type EvidenceAssessment,
   type NormalizedSearchResult,
   type RejectionCode,
   type ResearchBudgetState,
@@ -190,6 +191,8 @@ export interface ExecuteTurnInput {
   session: ResearchSessionV2;
   turnIndex: number;
   calls: ExecuteTurnCall[];
+  /** Probe 在 begin_research 中建立的入口清单；旧会话缺失时不做结构冻结校验。 */
+  entranceAssessment?: EvidenceAssessment;
   /** 整轮研究的取消信号。可选——纯函数式测试无需构造一个恒不触发的 AbortController */
   signal?: AbortSignal;
 }
@@ -858,7 +861,7 @@ export async function executeSearchTurn(
   input: ExecuteTurnInput,
   deps: ToolExecutorDeps,
 ): Promise<SearchToolResult[]> {
-  const { session, turnIndex, calls, signal } = input;
+  const { session, turnIndex, calls, signal, entranceAssessment } = input;
   const researchSessionId = session.researchSessionId;
 
   // GateContext 每轮组装一次，轮内共享：resolveResources → searchableBookIds → webAvailable
@@ -1058,8 +1061,8 @@ export async function executeSearchTurn(
       continue;
     }
 
-    // #16 → #10：coverage 的结构 bootstrap 由代码构造（空 query、无 gapId），不受 assessment
-    // 必填约束；其余全部轮次（含 Turn 0 由 Probe 发起的种子检索）都要带齐 assessment/gapId。
+    // coverage 的结构 bootstrap 由代码构造（空 query、无 gapId），不受 assessment 必填约束；
+    // 其余全部轮次（含旧 operation 恢复出的 Turn 0 种子检索）都要带齐 assessment/gapId。
     const coverageBootstrapTurn = turnIndex === 0 && (session.contract.evidenceGoal ?? 'relevance') === 'coverage';
     const ctx: GateContext = {
       contract: session.contract,
@@ -1077,6 +1080,7 @@ export async function executeSearchTurn(
       // #10：Turn 0 的 assessment 必须是全 missing 的初始清单（coverage bootstrap 不带
       // assessment，这个标记对它无效）。
       initialAssessmentTurn: turnIndex === 0,
+      ...(entranceAssessment ? { entranceAssessment } : {}),
       priorAssessmentViolation: assessmentViolatedLocal,
     };
     const verdict = gateSearchCall(call.tool, call.input, ctx);

@@ -26,13 +26,18 @@
 import {
   assertSubmitAnswerArgs,
   isSufficientVerdict,
+  ProtocolValidationError,
   type ResearchSessionV2,
   type ResearcherLoopOutcome,
   type ResolvedScope,
   type TranscriptEntry,
   type TranscriptToolCall,
 } from '../protocol';
-import { parseEvidenceAssessment } from './evidenceAssessment';
+import {
+  assessmentStructureMatches,
+  deriveEntranceAssessment,
+  parseEvidenceAssessment,
+} from './evidenceAssessment';
 import { emitRuntimeEvent } from '../runtimeEvents';
 import { traceV2Transcript } from '../traceAdapter';
 import { renderSearchToolResult, renderStructuredRejection } from './loopMessages';
@@ -158,6 +163,14 @@ async function landSubmitAnswer(
   // sufficient_*，随本次 answer_pending 落 closureReason=semantic_sufficient——系统代提交
   // 从不携带 assessment，args.assessment 恒解析失败，closureReason 恒 undefined，不受影响。
   const assessment = parseEvidenceAssessment(args.assessment);
+  const transcript = await deps.transcript.loadTranscript(sessionId);
+  const entranceAssessment = deriveEntranceAssessment(transcript);
+  if (assessment && entranceAssessment && !assessmentStructureMatches(entranceAssessment, assessment)) {
+    throw new ProtocolValidationError(
+      'SubmitAnswerArgs',
+      'assessment 改写了 Probe 建立的研究清单；只能更新 status 与 supportingAliases',
+    );
+  }
   const closureReason = assessment && isSufficientVerdict(assessment.verdict)
     ? 'semantic_sufficient' as const
     : undefined;
@@ -243,6 +256,8 @@ async function landResearchCalls(
       && workToolUseIds.has(c.toolUseId),
   );
   if (pendingSearchCalls.length > 0) {
+    const transcript = await deps.transcript.loadTranscript(sessionId);
+    const entranceAssessment = deriveEntranceAssessment(transcript);
     for (const call of pendingSearchCalls) {
       emitRuntimeEvent(deps.eventSink, task, {
         type: 'research_tool_started',
@@ -261,6 +276,7 @@ async function landResearchCalls(
           ...(c.argumentError ? { argumentError: c.argumentError } : {}),
           ordinal: c.ordinal,
         })),
+        ...(entranceAssessment ? { entranceAssessment } : {}),
         signal,
       },
       deps.toolExecutor,

@@ -3,9 +3,8 @@
  *
  * 唯一真值：模型经原生 function-calling 注册这些工具，路由规则与使用约束一律写在
  * description 里，system prompt 不得重复罗列（见 probe/systemPrompt.ts / research/researcherPrompt.ts
- * 顶部注释）。search_books/search_web 的工具对象在首轮与研究阶段两处复用同一份定义
- * （同一个对象引用，不重复声明），read_page（BEV-373）只在研究阶段出现，submit_answer
- * 是研究环收口的唯一出口。
+ * 顶部注释）。Probe 首轮只注册四个路由工具；search_books/search_web/read_page 只在研究阶段
+ * 出现，submit_answer 是研究环收口的唯一出口。
  */
 
 import type { ClosureReason, SourceConstraint } from '../protocol';
@@ -31,16 +30,14 @@ const REPORT_RESTRICTED_DESCRIPTION = [
 ].join('');
 
 const BEGIN_RESEARCH_DESCRIPTION = [
-  '当回答需要新证据、且用户未禁止检索时调用，启动研究。本轮附带行为由 evidenceGoal 决定：',
-  'coverage 时首批结构读取（目录/引言/章节/全文）由代码执行，本轮不得附带任何检索调用，',
-  '也不得提前猜后续 query；relevance 时必须同轮附带 1～3 个最关键的 search_books / search_web ',
-  '调用——按「当前缺什么独立证据」组织，不要把问题里的名词机械拆成检索，单跳问题默认 1 个。',
-  '只发起首批缺口，后续留给研究环下一轮，不要预测总轮数、不要穷举子问题。',
+  '当回答需要新证据、且用户未禁止检索时调用，登记并启动研究。必须同时建立回答问题所需的',
+  '最小完整证据清单；此时尚未取得证据，所有维度必须为 missing、supportingAliases 为空，',
+  'verdict 为 insufficient。不得同轮调用 search_books 或 search_web，也不得生成 query。',
 ].join('');
 
 const SEARCH_BOOKS_DESCRIPTION = [
   '在书籍正文中做语义检索，取回与查询相关的原文片段。',
-  '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
+  '只能在研究已经开始后由 Researcher 使用。',
   '部分结果附带 context_note [non-citable]：AI 生成的导航说明，只用于判断命中是否相关、',
   '覆盖了什么内容（定义/原因/方案等），不是书籍原文——禁止从 context_note 生成',
   'citationQuotes 或事实性主张，citation quote 与事实主张只能取自候选正文本身。',
@@ -57,7 +54,7 @@ const SEARCH_BOOKS_QUERY_DESCRIPTION = [
 
 const SEARCH_WEB_DESCRIPTION = [
   '联网检索，取回与当前证据缺口相关的网页结果。',
-  '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
+  '只能在研究已经开始后由 Researcher 使用。',
   '检索结果摘要可以用于判断来源是否相关；当摘要被截断、语义不完整，或需要核对复杂论断的上下文时，',
   '再对相应结果调用 read_page。\n',
   'query 中不得使用『昨天/昨日/今天/最新/近期/yesterday/today/latest』等相对时间词。涉及时间时，',
@@ -115,24 +112,18 @@ const QUERY_LANGUAGE_PARAM_DESCRIPTION =
 
 // P0-3（BEV-368 §8.3）→ #16 收口为结构必填 → #10「Probe 入口契约」把必填扩到 Turn 0：
 // Evidence Assessment 的规则写进这里与静态 system prompt（research/researcherPrompt.ts），
-// 不逐轮动态注入——协议载体只能是工具参数本身。Probe 在 Turn 0 建立维度集合（全部 missing、
-// aliases 为空、verdict=insufficient），Researcher 此后只更新状态；coverage 的结构 bootstrap
-// 由代码构造、不经这份 schema，天然不受影响。硬校验见 research/tools/toolGate.ts 第 9/10 道闸
-// （assessment_required / invalid_initial_assessment）。single_point 题（单一定义/事实）维度
-// 数量应与问题复杂度匹配，1～2 个维度即够，不必凑够多个。
+// 不逐轮动态注入——协议载体只能是工具参数本身。Probe 在 begin_research 建立维度集合（全部
+// missing、aliases 为空、verdict=insufficient），Researcher 此后只更新状态。coverage 的结构
+// bootstrap 不携带 assessment，但同轮 begin_research 已在 transcript 保存入口清单。
 const EVIDENCE_ASSESSMENT_PARAM_DESCRIPTION = [
   '结构化自评（从研究环第 1 轮起必填，且必须是本次调用能推导出充分性判断所依据的',
   '完整状态——覆盖式提交，不是相对上一轮的增量 diff）：answerDimensions 是回答用户原问题',
   '所需的证据维度列表，每项含 id（跨轮稳定，供 gapId 引用）/label/',
   'necessity=required|optional/status=supported|missing/supportingAliases（已支持该维度的',
-  'src_N 列表）。入口/Probe 清单拥有维度定义权；Researcher 默认只更新 status 与',
-  'supportingAliases，不在普通检索中新增、删除、重命名维度或降级 required。唯一过渡例外是',
-  'transcript/上下文中完全没有入口或历史 assessment 的 coverage bootstrap：看过 bootstrap 后',
-  '必须建立一次用户问题层维度，不得把目录、章节或 section 直接当成回答维度；建立后冻结。',
+  'src_N 列表）。入口/Probe 清单拥有维度定义权；Researcher 只更新 status 与',
+  'supportingAliases，不得新增、删除、重命名维度或改变 necessity。',
   'verdict 是整体充分性判断：sufficient_complete=必需主张均有证据；',
   'sufficient_partial=可给出有用回答但存在真实边界；insufficient=仍有不可缺少且未被支持的主张。',
-  '最小示例：{"answerDimensions":[{"id":"d1","label":"核心定义","necessity":"required",',
-  '"status":"missing","supportingAliases":[]}],"verdict":"insufficient"}。',
 ].join('');
 
 const SEARCH_BOOKS_GAP_ID_DESCRIPTION = [
@@ -148,22 +139,15 @@ const SEARCH_WEB_GAP_ID_DESCRIPTION = [
 ].join('');
 
 const SEARCH_BOOKS_ASSESSMENT_DESCRIPTION = [
-  '结构化自评，每次调用必填，表示本次调用时点的完整证据状态，不是增量 diff。首轮与 begin_research',
-  '同轮时，沿用入口/Probe 给出的回答维度；它们必须全部 status=missing、supportingAliases=[]。',
-  'relevance 或已有历史 assessment 时必须沿用该维度集合，严禁重建。仅当 transcript/上下文中',
-  '完全没有入口或历史 assessment（coverage 结构 bootstrap）时，看过 bootstrap 后可且必须建立',
-  '一次用户问题层的 answerDimensions，不得把目录、章节或 section 直接当成回答维度；建立后冻结，',
-  '只更新状态和来源。调用本工具表示研究继续，verdict=insufficient。',
+  '结构化自评，每次调用必填，表示本次调用时点的完整证据状态，不是增量 diff。必须沿用 Probe',
+  '建立的维度集合，只更新 status 与 supportingAliases，不得改写维度结构或 necessity。',
+  '调用本工具表示研究继续，verdict=insufficient。',
   '同轮并发调用必须携带完全相同的 assessment。',
 ].join('');
 
 const SEARCH_WEB_ASSESSMENT_DESCRIPTION = [
-  '本次调用时点的完整证据状态，不是相对上一轮的增量 diff。首轮与 begin_research 同轮时，基于用户',
-  '问题沿用入口/Probe 给出的证据维度；所有维度必须 status=missing、supportingAliases=[]。',
-  'relevance 或已有历史 assessment 时必须沿用该维度集合，严禁重建。仅当 transcript/上下文中',
-  '完全没有入口或历史 assessment（coverage 结构 bootstrap）时，看过 bootstrap 后可且必须建立',
-  '一次用户问题层的 answerDimensions，不得把目录、章节或 section 直接当成回答维度；建立后冻结，',
-  '只更新 status 和 supportingAliases。调用本工具表示研究继续，',
+  '本次调用时点的完整证据状态，不是相对上一轮的增量 diff。必须沿用 Probe 建立的维度集合，',
+  '只更新 status 与 supportingAliases，不得改写维度结构或 necessity。调用本工具表示研究继续，',
   'verdict=insufficient。',
   '同轮并发的所有 search_books / search_web 调用必须携带完全相同的 assessment。',
 ].join('');
@@ -218,6 +202,37 @@ function searchAssessmentSchema(description: string, verdictDescription: string)
   };
 }
 
+const INITIAL_EVIDENCE_ASSESSMENT_SCHEMA: object = {
+  type: 'object',
+  additionalProperties: false,
+  description: 'Probe 建立的最小完整研究清单。每项是最终答案不可缺少的一类证据，不是搜索步骤。',
+  properties: {
+    answerDimensions: {
+      type: 'array',
+      minItems: 1,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          id: { type: 'string', description: '唯一且稳定的维度标识。' },
+          label: { type: 'string', description: '最终答案需要覆盖的证据维度。' },
+          necessity: { type: 'string', enum: ['required', 'optional'] },
+          status: { type: 'string', enum: ['missing'] },
+          supportingAliases: {
+            type: 'array',
+            maxItems: 0,
+            items: { type: 'string' },
+            description: '初始必须为空数组。',
+          },
+        },
+        required: ['id', 'label', 'necessity', 'status', 'supportingAliases'],
+      },
+    },
+    verdict: { type: 'string', enum: ['insufficient'] },
+  },
+  required: ['answerDimensions', 'verdict'],
+};
+
 const EVIDENCE_ASSESSMENT_SCHEMA: object = {
   type: 'object',
   description: EVIDENCE_ASSESSMENT_PARAM_DESCRIPTION,
@@ -268,9 +283,9 @@ const SEARCH_BOOKS_TOOL: object = {
         gapId: { type: 'string', description: SEARCH_BOOKS_GAP_ID_DESCRIPTION },
         assessment: searchAssessmentSchema(SEARCH_BOOKS_ASSESSMENT_DESCRIPTION, SEARCH_BOOKS_VERDICT_DESCRIPTION),
       },
-      // #10：Turn 0（begin_research 同轮的种子检索）也走这份 schema，assessment/gapId 一并必填；
-      // 只有 coverage 的结构 bootstrap 由代码构造、不经这里。闸门硬校验在 research/tools/
-      // toolGate.ts（第 9/10 道闸），schema required 只是模型侧的显式提示。
+      // 历史 operation 恢复出的 Turn 0 种子检索也走这份 schema，assessment/gapId 一并必填；
+      // 新 Probe 不注册本工具。只有 coverage 的结构 bootstrap 由代码构造、不经这里。
+      // 闸门硬校验在 research/tools/toolGate.ts（第 9/10 道闸），schema required 只是模型侧提示。
       required: ['query', 'targetRefs', 'gapId', 'assessment'],
     },
   },
@@ -486,29 +501,23 @@ export const FIRST_TURN_TOOLS: object[] = [
             type: 'string',
             enum: ['coverage', 'relevance'],
             description: [
-              '判据一句话：问题把书当**对象**（问这本书整体长什么样）还是当**来源**（问书里某个内容）？',
-              'coverage=前者，仅限指向全书/全章结构脉络的问题（讲了什么/概括/主要内容/目录/结构）；',
-              'relevance=后者，查找最相关的事实、原因、观点或数据。',
-              '判例：「核心观点/主要主张是什么」→ relevance（问的是主张，不是结构）；',
-              '「书里关于X怎么讲」「作者对X的看法」→ relevance（主题指向）；措辞带「这本书」不改变判定。',
-              '「这本书讲了什么，重点说下方法论」→ coverage，且把「方法论」这个具体诉求原样保留进',
-              'resolvedQuestion，不得丢掉概览诉求。',
+              '取证方式：必须检查完整来源范围才能回答时使用 coverage；',
+              '只需找到与问题直接相关的证据时使用 relevance。',
             ].join(''),
           },
           complexity: {
             type: 'string',
             enum: ['single_point', 'multi_part'],
             description: [
-              '可省略，缺省 multi_part；coverage 任务忽略本字段。single_point=单一概念定义或单一事实',
-              '查询（「什么是X」「Y的作者是谁」）；枚举/比较/综合类诉求或拿不准时一律 multi_part——',
-              '误判成 single_point 会让研究预算过早收紧。',
+              '可省略，缺省 multi_part；coverage 任务忽略本字段。',
+              'single_point 表示只需回答一个独立要点；需要覆盖多个相互独立要点时使用 multi_part。',
             ].join(''),
           },
           resolvedQuestion: {
             type: 'string',
             description: [
-              '指代消解后的独立问题：用真实对象名替换「它/这本书/上面第二点」等指代，写明用户明确提出的',
-              '来源限制，使问题脱离聊天记录仍可独立理解；不得补充用户未提出的分析维度、前提或子问题。',
+              '指代消解后的独立问题：用明确对象替换未解析指代，保留用户明确提出的来源限制，',
+              '使问题脱离聊天记录仍可理解；不得补充用户未提出的分析维度、前提或子问题。',
             ].join(''),
           },
           refs: {
@@ -546,13 +555,12 @@ export const FIRST_TURN_TOOLS: object[] = [
               required: ['type', 'value'],
             },
           },
+          assessment: INITIAL_EVIDENCE_ASSESSMENT_SCHEMA,
         },
-        required: ['resolvedQuestion', 'refs', 'sourceMode', 'evidenceGoal'],
+        required: ['resolvedQuestion', 'refs', 'sourceMode', 'evidenceGoal', 'assessment'],
       },
     },
   },
-  SEARCH_BOOKS_TOOL,
-  SEARCH_WEB_TOOL,
 ];
 
 /**

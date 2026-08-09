@@ -70,7 +70,7 @@ export type {
 } from './loopTypes';
 
 export interface ResearcherLoopService {
-  /** 新研究：从首轮 investigate 决策起步，种子化 turn 0（begin_research + 首批检索）后进主循环 */
+  /** 新研究：Turn 0 登记 begin_research（coverage 同轮代码 bootstrap），再由 Researcher 进入主循环 */
   run(input: RunLoopInput): Promise<ResearcherLoopOutcome>;
   /** 恢复：只凭 researchSessionId + 持久化事实续跑，不需要原始 investigate 决策 */
   resume(input: ResumeLoopInput): Promise<ResearcherLoopOutcome>;
@@ -144,6 +144,7 @@ function reconstructBeginResearchInput(decision: RunLoopInput['decision']): Reco
     refs,
     sourceMode: decision.sourceConstraint.mode,
     evidenceGoal: decision.evidenceGoal ?? 'relevance',
+    ...(decision.initialAssessment ? { assessment: decision.initialAssessment } : {}),
     ...(decision.complexity ? { complexity: decision.complexity } : {}),
   };
 }
@@ -589,6 +590,8 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
   // 分组：同书章节合一组（一次调用），不同书的 ref 各自成组（保留一书一调用的既有行为），
   // 分组数仍按 MAX_BATCH_CONCURRENCY（3）封顶——与 toolExecutor.ts 批内并发上限呼应。
   const coverageGroups = groupCoverageRefs(coverageTargets).slice(0, 3);
+  // 新 Probe 只登记 begin_research，首条实际搜索交给 Researcher 的下一轮。旧 operation 若已
+  // 落 initialSearchCalls 仍照常恢复执行，避免升级后丢失已持久化工作。
   const initialSearchCalls: TranscriptToolCall[] =
     (session.contract.evidenceGoal ?? 'relevance') === 'coverage'
       ? coverageGroups.map((refs, index) => ({
