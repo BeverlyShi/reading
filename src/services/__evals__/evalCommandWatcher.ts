@@ -158,8 +158,30 @@ async function ensureBranch(cmd: EvalCommand, ack: EvalCommandAck | null, target
   return false;
 }
 
+const KNOWN_ACTIONS: readonly string[] = [
+  'start', 'stop', 'export-questions',
+  'prompt-config', 'prompt-test',
+  'research-prompt-config', 'research-prompt-test', 'research-prompt-import',
+];
+
+/**
+ * 平台页面是浏览器里的长驻标签页，很容易比 app 旧（或新）一个版本，发来 app 已经下线
+ * 或还没实现的 action。这种指令必须显式失败：handleCommand 末尾是「跑全量评测」分支，
+ * 认不出的 action 一路落下去就成了真去跑一整批评测（烧配额、写 run 文件），而且报错还
+ * 会伪装成跑批自己的错误。2026-08-09 实际发生过——下线的 research-prompt-sessions 落
+ * 到跑批分支，用户看到的却是「未找到主题"压力管理与脑健康"」。
+ */
+export function isKnownCommandAction(action: string): boolean {
+  return KNOWN_ACTIONS.includes(action);
+}
+
 /** 单个指令的执行体。busy 由外层 tick 管理。 */
 async function handleCommand(cmd: EvalCommand, ack: EvalCommandAck | null): Promise<void> {
+  if (!isKnownCommandAction(cmd.action)) {
+    await writeAck(cmd.id, 'error', `app 不认识指令“${cmd.action}”：平台页面与 app 版本不一致，刷新平台页面后重试`);
+    return;
+  }
+
   if (cmd.action === 'prompt-config' || cmd.action === 'prompt-test') {
     // Prompt 实验台同样能指定代码版本：先把 app 切到目标分支再执行——promptLab 直接引用
     // 运行时的 PROBE_SYSTEM_PROMPT / FIRST_TURN_TOOLS，切完读到的自然就是那条分支的定义。
@@ -234,7 +256,6 @@ async function handleCommand(cmd: EvalCommand, ack: EvalCommandAck | null): Prom
     return;
   }
 
-  // start
   const params = cmd.params ?? {};
   if (getEvalRunStatus().state === 'running') {
     // 重载后 ack 仍是 running 的孤儿态在 tick 里单独处理；这里是"新指令撞上进行中评测"。
