@@ -218,6 +218,24 @@ const state = {
     contextText: JSON.stringify({ schemaVersion: 1, task: { userMessage: '你好' }, focus: {}, memory: { recentTurns: [] } }, null, 2),
     includeBaseline: true, userMessage: '', result: null,
   },
+  // Prompt 优化 tab 的「环节」维度：探测环一次调用即完事，研究环是单轮定格（见下方 researchLab）
+  promptStage: localStorage.getItem('reading.promptLab.stage') || 'probe',
+  researchLab: {
+    loaded: false, loading: false, running: false, error: null, notice: null,
+    productionPrompt: '', candidatePrompt: localStorage.getItem('reading.researchLab.draft') || '',
+    // 工具草稿按「轮次类型」分开存：普通轮和收口轮的生产工具集本就不同（researchPhaseTools
+    // vs forcedClosureTools），混用会对不上名字集合校验。
+    productionTools: [], toolDrafts: readResearchToolDrafts(), selectedToolName: '',
+    seededFrom: localStorage.getItem('reading.researchLab.seedFingerprint') || '',
+    targetBranch: '', branchTouched: false,
+    // 输入状态：从真实会话导入的底稿 + 可拨的旋钮
+    sessions: [], selectedSessionId: '', upToTurn: '', importing: false,
+    contract: null, turns: [],
+    turnKind: 'normal', closureReason: 'search_budget',
+    budgetRemaining: { searchCalls: 4, pageReads: 6 },
+    editingResult: null, // { turnIndex, resultIndex } 正在结构化编辑的那条 tool_result
+    includeBaseline: true, messages: null, result: null,
+  },
 };
 
 // 哨兵异常＝降档翻车信号（依据：P0-2 问题清单）。阈值先按经验定性一版，随实测数据积累可迭代。
@@ -766,6 +784,18 @@ async function pollAgent() {
     }
     const status = $('#promptAppStatus');
     if (status) { status.className = online ? 'ok' : 'err'; status.textContent = online ? 'Reading App 在线' : 'Reading App 离线'; }
+    // 两个环节各自的按钮/自动读取分开处理——研究环的生产工具集随轮次类型变，
+    // 不能沿用探测环那套「loaded 就不再读」的判定。
+    if (state.promptStage === 'research') {
+      const r = state.researchLab;
+      const busy = r.loading || r.running || r.importing;
+      const run = $('#researchRunBtn');
+      if (run) run.disabled = busy || !online || !r.loaded || !r.contract;
+      const reload = $('#researchReloadBtn');
+      if (reload) reload.disabled = busy || !online;
+      if (!r.loaded && !busy && online) void loadResearchLabConfig();
+      return;
+    }
     const run = $('#promptRunBtn');
     if (run) run.disabled = state.promptLab.running || !online || !state.promptLab.loaded;
     const reload = $('#promptReloadBtn');
@@ -2141,7 +2171,7 @@ function applyPromptLabConfig(result) {
   p.productionPrompt = result.productionPrompt;
   p.productionTools = result.productionTools || [];
   p.userMessage = result.userMessage || '';
-  const fingerprint = promptHashText(`${p.productionPrompt} ${JSON.stringify(p.productionTools)}`);
+  const fingerprint = promptHashText(`${p.productionPrompt}\u0000${JSON.stringify(p.productionTools)}`);
   const reseed = fingerprint !== p.seededFrom || !p.candidatePrompt;
   const hadDrafts = !!p.candidatePrompt || Object.keys(p.toolDrafts).length > 0;
   if (reseed) {
@@ -2232,7 +2262,28 @@ function promptArmHtml(arm) {
   </div>`;
 }
 
+/** Prompt 优化 tab 的入口：按「环节」分发到探测环 / 研究环两个实验台 */
 function renderPromptLabView() {
+  if (state.promptStage === 'research') renderResearchLabView();
+  else renderProbeLabView();
+}
+
+function stageSelectHtml(disabled) {
+  return `<label>环节 <select id="promptStageSel" ${disabled ? 'disabled' : ''}>
+    <option value="probe" ${state.promptStage === 'probe' ? 'selected' : ''}>探测环</option>
+    <option value="research" ${state.promptStage === 'research' ? 'selected' : ''}>研究环</option>
+  </select></label>`;
+}
+
+function bindStageSelect() {
+  $('#promptStageSel')?.addEventListener('change', event => {
+    state.promptStage = event.target.value;
+    localStorage.setItem('reading.promptLab.stage', state.promptStage);
+    renderPromptLabView();
+  });
+}
+
+function renderProbeLabView() {
   const p = state.promptLab;
   const online = !!state.agent?.online;
   const dirty = !!p.productionPrompt && p.candidatePrompt !== p.productionPrompt;
@@ -2250,7 +2301,7 @@ function renderPromptLabView() {
   $('#viewRoot').innerHTML = `<div class="prompt-lab-view">
     <div class="panel">
       <div class="cfg">
-        <label>环节 <select disabled><option>探测环</option></select></label>
+        ${stageSelectHtml(p.loading || p.running)}
         <label>代码版本 <select id="promptBranchSel" ${p.loading || p.running || !online ? 'disabled' : ''}>${branchOptions.join('')}</select></label>
         <span id="promptAppStatus" class="${online ? 'ok' : 'err'}">${online ? 'Reading App 在线' : 'Reading App 离线'}</span>
         ${dirty ? '<span class="warn">候选 Prompt 有修改</span>' : '<span class="mut">候选 Prompt 与生产版本一致</span>'}
@@ -2329,8 +2380,489 @@ function renderPromptLabView() {
     void loadPromptLabConfig();
   });
   $('#promptRunBtn')?.addEventListener('click', () => { void runPromptLabTest(); });
+  bindStageSelect();
 
   if (!p.loaded && !p.loading && online) setTimeout(() => { void loadPromptLabConfig(); }, 0);
+}
+
+// ── Prompt 优化 · 研究环：单轮定格实验台 ──────────────────────────
+// 研究环是多轮循环，但每一轮用的都是同一份 system prompt（assembleMessages 全项目一个调用点），
+// 所以「定格一轮 + 换输入 + 看输出」能覆盖这个 prompt 的全部行为空间，不必真跑整环。
+// 输入的真实性靠两条：tool_result 文本一律由 app 侧生产渲染函数产出（这里只编辑结构化字段），
+// 过闸判定直接调生产 gateSearchCall。见 src/services/__evals__/researchPromptLab.ts。
+
+const RESEARCH_TOOL_DRAFT_KEY = 'reading.researchLab.toolsDraft';
+const RESEARCH_SEED_KEY = 'reading.researchLab.seedFingerprint';
+const CLOSURE_REASONS = ['search_budget', 'read_budget', 'turn_limit', 'no_progress', 'sources_exhausted'];
+
+function readResearchToolDrafts() {
+  try {
+    const value = JSON.parse(localStorage.getItem(RESEARCH_TOOL_DRAFT_KEY) || '{}');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+}
+
+/** 工具草稿按轮次类型分桶：普通轮/收口轮的生产工具集不同，不能共用一份草稿 */
+function researchDraftBucket() {
+  const r = state.researchLab;
+  if (!r.toolDrafts[r.turnKind]) r.toolDrafts[r.turnKind] = {};
+  return r.toolDrafts[r.turnKind];
+}
+
+function syncResearchToolDrafts(productionTools, preserveSaved = true) {
+  const r = state.researchLab;
+  const saved = preserveSaved ? researchDraftBucket() : {};
+  r.toolDrafts[r.turnKind] = Object.fromEntries(productionTools.map(tool => {
+    const name = promptToolName(tool);
+    return [name, typeof saved[name] === 'string' ? saved[name] : JSON.stringify(tool, null, 2)];
+  }));
+  const names = productionTools.map(promptToolName);
+  if (!names.includes(r.selectedToolName)) r.selectedToolName = names[0] || '';
+  localStorage.setItem(RESEARCH_TOOL_DRAFT_KEY, JSON.stringify(r.toolDrafts));
+}
+
+function candidateResearchTools() {
+  const r = state.researchLab;
+  if (!r.productionTools.length) throw new Error('尚未读取生产 Tool Definitions');
+  const bucket = researchDraftBucket();
+  const tools = r.productionTools.map(productionTool => {
+    const name = promptToolName(productionTool);
+    let tool;
+    try { tool = JSON.parse(bucket[name]); }
+    catch (error) { throw new Error(`${name} 的 Tool Definition JSON 无效：${error.message}`); }
+    if (!tool || typeof tool !== 'object' || Array.isArray(tool) || tool.type !== 'function' || !tool.function || typeof tool.function !== 'object') {
+      throw new Error(`${name} 必须是 function tool 对象`);
+    }
+    if (typeof tool.function.name !== 'string' || !tool.function.name.trim()) throw new Error(`${name} 缺少 function.name`);
+    if (typeof tool.function.description !== 'string') throw new Error(`${name} 的 function.description 必须是字符串`);
+    if (!tool.function.parameters || typeof tool.function.parameters !== 'object' || Array.isArray(tool.function.parameters)) {
+      throw new Error(`${name} 的 function.parameters 必须是对象`);
+    }
+    return tool;
+  });
+  const names = tools.map(promptToolName);
+  if (new Set(names).size !== names.length) throw new Error('候选工具名称不能重复');
+  const productionNames = r.productionTools.map(promptToolName).sort();
+  if (JSON.stringify([...names].sort()) !== JSON.stringify(productionNames)) {
+    throw new Error(`候选工具名称集合必须与该轮次的生产版本一致：${productionNames.join('、')}`);
+  }
+  return tools;
+}
+
+function researchChangedToolNames() {
+  const r = state.researchLab;
+  const bucket = researchDraftBucket();
+  return r.productionTools.filter(tool => {
+    const name = promptToolName(tool);
+    try { return JSON.stringify(JSON.parse(bucket[name])) !== JSON.stringify(tool); }
+    catch { return true; }
+  }).map(promptToolName);
+}
+
+/** 平台侧的输入载荷，形状对应 researchPromptLab.ts 的 ResearchLabInput */
+function researchLabInput() {
+  const r = state.researchLab;
+  if (!r.contract) throw new Error('请先从一个真实研究会话导入底稿');
+  return {
+    contract: r.contract,
+    turns: r.turns,
+    turnKind: r.turnKind,
+    ...(r.turnKind === 'closure' ? { closureReason: r.closureReason } : {}),
+    budgetRemaining: {
+      searchCalls: Number(r.budgetRemaining.searchCalls) || 0,
+      pageReads: Number(r.budgetRemaining.pageReads) || 0,
+    },
+  };
+}
+
+async function waitForResearchLabResult(id, timeoutMs = 300000) {
+  await waitForAck(id, timeoutMs);
+  for (let waited = 0; waited < 3000; waited += 200) {
+    try { return await api('/api/research-prompt-lab/result?id=' + encodeURIComponent(id)); }
+    catch { await sleep(200); }
+  }
+  throw new Error('App 已完成指令，但结果文件尚未可读');
+}
+
+async function postResearchCommand(action, params) {
+  const r = state.researchLab;
+  const target = r.branchTouched && r.targetBranch ? { targetBranch: r.targetBranch } : {};
+  return postJson('/api/prompt-lab/command', { action, params: { ...params, ...target } });
+}
+
+/** 生产 Prompt / Tools 只能从 app 正在跑的代码里取——切分支即换版本，同探测环 */
+function applyResearchLabConfig(result) {
+  const r = state.researchLab;
+  r.productionPrompt = result.productionPrompt;
+  r.productionTools = result.productionTools || [];
+  r.messages = result.messages || null;
+  const fingerprint = promptHashText(`${r.productionPrompt}\u0000${JSON.stringify(r.productionTools)}`);
+  const reseed = fingerprint !== r.seededFrom;
+  if (reseed || !r.candidatePrompt) {
+    r.candidatePrompt = r.productionPrompt;
+    localStorage.setItem('reading.researchLab.draft', r.candidatePrompt);
+  }
+  syncResearchToolDrafts(r.productionTools, !reseed);
+  if (reseed && r.seededFrom) {
+    r.notice = '生产版本已变化，候选 Prompt 与工具草稿已重铺为新版本。';
+  }
+  r.seededFrom = fingerprint;
+  localStorage.setItem(RESEARCH_SEED_KEY, fingerprint);
+  r.loaded = true;
+}
+
+async function loadResearchLabConfig() {
+  const r = state.researchLab;
+  if (r.loading) return;
+  if (!state.agent?.online) {
+    r.error = '需要运行 Reading App 才能读取生产 Prompt / Tools';
+    renderResearchLabView();
+    return;
+  }
+  r.loading = true; r.error = null; r.notice = null;
+  renderResearchLabView();
+  try {
+    // 有底稿就一并送上去，让 app 用生产 assembleMessages 渲染出完整消息回来（只读展示）
+    let params = {};
+    try { params = { researchInput: researchLabInput() }; } catch { params = {}; }
+    const switching = r.branchTouched && r.targetBranch && r.targetBranch !== promptCurrentBranch();
+    const command = await postResearchCommand('research-prompt-config', params);
+    applyResearchLabConfig(await waitForResearchLabResult(command.id, switching ? 600000 : 30000));
+  } catch (error) {
+    r.error = error.message;
+  } finally {
+    r.loading = false;
+    renderResearchLabView();
+  }
+}
+
+async function loadResearchSessions() {
+  const r = state.researchLab;
+  if (!state.agent?.online) { r.error = 'Reading App 未运行'; renderResearchLabView(); return; }
+  r.importing = true; r.error = null;
+  renderResearchLabView();
+  try {
+    const command = await postResearchCommand('research-prompt-sessions', {});
+    const result = await waitForResearchLabResult(command.id, 60000);
+    r.sessions = result.sessions || [];
+    if (!r.selectedSessionId && r.sessions.length) r.selectedSessionId = r.sessions[0].researchSessionId;
+    if (!r.sessions.length) r.notice = '开发库里还没有 v2 研究会话——先在 app 里跑一次带研究环的提问。';
+  } catch (error) {
+    r.error = error.message;
+  } finally {
+    r.importing = false;
+    renderResearchLabView();
+  }
+}
+
+async function importResearchSession() {
+  const r = state.researchLab;
+  if (!r.selectedSessionId) { r.error = '请先选择一个研究会话'; renderResearchLabView(); return; }
+  r.importing = true; r.error = null; r.notice = null;
+  renderResearchLabView();
+  try {
+    const upToTurn = r.upToTurn === '' ? undefined : Number(r.upToTurn);
+    const command = await postResearchCommand('research-prompt-import', {
+      researchSessionId: r.selectedSessionId,
+      ...(upToTurn === undefined || Number.isNaN(upToTurn) ? {} : { upToTurn }),
+    });
+    const result = await waitForResearchLabResult(command.id, 60000);
+    r.contract = result.contract;
+    r.turns = result.turns || [];
+    r.result = null;
+    r.notice = `已导入 ${r.turns.length} 轮底稿，模型将演第 ${r.turns.length} 轮。`;
+    await loadResearchLabConfig();
+    return;
+  } catch (error) {
+    r.error = error.message;
+  } finally {
+    r.importing = false;
+    renderResearchLabView();
+  }
+}
+
+async function runResearchLabTest() {
+  const r = state.researchLab;
+  if (r.running) return;
+  let input; let candidateTools;
+  try { input = researchLabInput(); }
+  catch (error) { r.error = error.message; renderResearchLabView(); return; }
+  if (!r.candidatePrompt.trim()) { r.error = '候选 System Prompt 不能为空'; renderResearchLabView(); return; }
+  try { candidateTools = candidateResearchTools(); }
+  catch (error) { r.error = error.message; renderResearchLabView(); return; }
+  if (!state.agent?.online) { r.error = 'Reading App 未运行'; renderResearchLabView(); return; }
+
+  r.running = true; r.error = null; r.notice = null; r.result = null;
+  renderResearchLabView();
+  try {
+    const command = await postResearchCommand('research-prompt-test', {
+      researchInput: input,
+      candidatePrompt: r.candidatePrompt,
+      candidateTools,
+      includeBaseline: r.includeBaseline,
+    });
+    r.result = await waitForResearchLabResult(command.id);
+    r.messages = r.result.messages || r.messages;
+  } catch (error) {
+    r.error = error.message;
+  } finally {
+    r.running = false;
+    renderResearchLabView();
+  }
+}
+
+const STRUCTURED_RESULT_TEMPLATE = {
+  toolUseId: '',
+  status: 'ok',
+  candidates: [{ alias: 'src_1', snippet: '候选正文片段', citable: true, source: '书名 · 章节' }],
+  budgetRemaining: { searchCalls: 3, pageReads: 6 },
+};
+
+/** 把一条导入的 tool_result 切成结构化可编辑——文本仍由 app 侧渲染，这里只编辑字段 */
+function toStructuredResult(turnIndex, resultIndex) {
+  const r = state.researchLab;
+  const result = r.turns[turnIndex].results[resultIndex];
+  r.turns[turnIndex].results[resultIndex] = {
+    mode: 'structured',
+    toolUseId: result.toolUseId,
+    result: { ...STRUCTURED_RESULT_TEMPLATE, toolUseId: result.toolUseId },
+  };
+  r.editingResult = { turnIndex, resultIndex };
+  renderResearchLabView();
+}
+
+function gateBadge(outcome) {
+  if (outcome.verdict === 'pass') return '<span class="ok">pass</span>';
+  if (outcome.verdict === 'not_gated') return '<span class="mut">不过闸</span>';
+  return `<span class="err">拒绝 ${esc(outcome.code || '')}</span>`;
+}
+
+function researchArmHtml(arm) {
+  if (!arm) return '<div class="panel"><div class="empty">未运行</div></div>';
+  const usage = arm.usage || {};
+  const calls = arm.normalizedCalls || [];
+  const gateById = new Map((arm.gate || []).map(g => [g.toolUseId, g]));
+  const callsHtml = calls.length ? calls.map(call => {
+    const g = gateById.get(call.toolUseId) || { verdict: 'not_gated' };
+    const query = g.query ? `<div class="mut" style="margin-left:12px">query: ${esc(g.query)}</div>` : '';
+    const gap = g.gapId ? `<div class="mut" style="margin-left:12px">gapId: ${esc(g.gapId)}</div>` : '';
+    const a = g.assessment
+      ? `<div class="mut" style="margin-left:12px">assessment: ${g.assessment.dimensionCount} 维 / ${g.assessment.requiredMissingCount} 个 required missing${g.assessment.verdict ? ' · ' + esc(g.assessment.verdict) : ''}</div>`
+      : '<div class="mut" style="margin-left:12px">assessment: 未携带</div>';
+    const reason = g.message ? `<div class="err" style="margin-left:12px">${esc(g.message)}</div>` : '';
+    return `<div style="margin-bottom:7px"><b>${esc(call.tool)}</b> ${gateBadge(g)}${call.argumentError ? ' <span class="err">参数解析失败</span>' : ''}${query}${gap}${a}${reason}</div>`;
+  }).join('') : '<div class="empty">模型未发起任何工具调用</div>';
+  return `<div class="panel">
+    <div class="prompt-lab-head"><b>${arm.promptKind === 'baseline' ? '当前生产 Prompt' : '候选 Prompt'}</b>
+      ${arm.model ? `<span class="model-badge ${String(arm.model).includes('flash') ? 'flash' : 'pro'}">${esc(arm.model)}</span>` : '<span class="mut">模型未返回名称</span>'}
+    </div>
+    <div class="prompt-meta"><span>finish ${esc(arm.finishReason || '—')}</span><span>模型 ${arm.modelLatencyMs}ms</span><span>prompt ${usage.promptTokens ?? '—'}</span><span>completion ${usage.completionTokens ?? '—'}</span><span>total ${usage.totalTokens ?? '—'}</span><span>prompt hash ${esc(arm.promptHash)}</span><span>tools hash ${esc(arm.toolsHash || '—')}</span></div>
+    ${arm.gateError ? bannerHtml('err', `闸门判定不可用：${arm.gateError}`) : ''}
+    <div class="io-label">本轮动作与过闸判定</div>
+    <div class="prompt-output">${callsHtml}</div>
+    <details class="raw"><summary>归一化调用参数</summary><pre>${esc(JSON.stringify(calls, null, 2))}</pre></details>
+    <details class="raw"><summary>本组实际 Tool Definitions（完整快照）</summary><pre>${esc(JSON.stringify(arm.tools || [], null, 2))}</pre></details>
+    <details class="raw"><summary>原始 content</summary><pre>${esc(arm.content || '（空）')}</pre></details>
+  </div>`;
+}
+
+function researchTurnsHtml() {
+  const r = state.researchLab;
+  if (!r.turns.length) return '<div class="empty">尚未导入底稿——选一个真实研究会话导入，或直接以 0 轮起步让模型演 turn 0</div>';
+  return r.turns.map((turn, ti) => {
+    const results = turn.results.map((result, ri) => {
+      const editing = r.editingResult && r.editingResult.turnIndex === ti && r.editingResult.resultIndex === ri;
+      const badge = result.mode === 'raw'
+        ? '<span class="mut">导入原文</span>'
+        : '<span class="warn">结构化（由生产渲染函数出文本）</span>';
+      const body = result.mode === 'raw'
+        ? `<details class="raw"><summary>${esc(result.toolUseId)} ${'　'}模型看到的文本</summary><pre>${esc(result.content)}</pre></details>`
+        : `<details class="raw" ${editing ? 'open' : ''}><summary>${esc(result.toolUseId)}　结构化字段</summary>
+            <textarea class="prompt-editor" style="min-height:180px" data-res-edit="${ti}:${ri}" spellcheck="false">${esc(JSON.stringify(result.result, null, 2))}</textarea>
+          </details>`;
+      const toggle = result.mode === 'raw'
+        ? `<button class="btn sm" data-res-struct="${ti}:${ri}">改成结构化</button>`
+        : '';
+      return `<div class="q-edit" style="margin:5px 0 5px 14px"><div class="prompt-lab-head">${badge}${toggle}</div>${body}</div>`;
+    }).join('');
+    return `<div class="panel" style="margin-bottom:8px">
+      <div class="prompt-lab-head"><b>turn ${ti}</b><span class="mut">${turn.toolCalls.length} 个调用 · ${turn.results.length} 条结果</span>
+        <span style="flex:1"></span>
+        <button class="btn danger sm" data-turn-del="${ti}">删除本轮及之后</button>
+      </div>
+      <details class="raw"><summary>本轮 assistant 的工具调用</summary><pre>${esc(JSON.stringify(turn.toolCalls, null, 2))}</pre></details>
+      ${results}
+    </div>`;
+  }).join('');
+}
+
+function renderResearchLabView() {
+  const r = state.researchLab;
+  const online = !!state.agent?.online;
+  const dirty = !!r.productionPrompt && r.candidatePrompt !== r.productionPrompt;
+  const changedTools = researchChangedToolNames();
+  const toolNames = r.productionTools.map(promptToolName);
+  const bucket = researchDraftBucket();
+  const selectedToolText = bucket[r.selectedToolName] || '';
+  const result = r.result;
+  const arms = result?.arms || [];
+  const currentBranch = promptCurrentBranch();
+  const pendingBranch = promptPendingBranch();
+  const willSwitch = !!pendingBranch && pendingBranch !== currentBranch;
+  const busy = r.loading || r.running || r.importing;
+  const branchOptions = [`<option value="">保持当前（不切分支）${currentBranch ? ' · 当前 ' + esc(currentBranch) : ''}</option>`]
+    .concat(sortBranchesMainFirst(state.agent?.heartbeat?.branches || []).map(b =>
+      `<option value="${esc(b.name)}" ${r.targetBranch === b.name ? 'selected' : ''}>${esc(b.name)}${b.name === currentBranch ? '（当前）' : ''} — ${esc((b.subject || '').slice(0, 36))}</option>`));
+  const sessionOptions = r.sessions.length
+    ? r.sessions.map(s => `<option value="${esc(s.researchSessionId)}" ${r.selectedSessionId === s.researchSessionId ? 'selected' : ''}>${esc(s.question.slice(0, 42))} · ${s.turnCount} 轮 · ${esc(s.status)}</option>`).join('')
+    : '<option value="">（点「拉取会话列表」）</option>';
+  const contract = r.contract;
+
+  $('#viewRoot').innerHTML = `<div class="prompt-lab-view">
+    <div class="panel">
+      <div class="cfg">
+        ${stageSelectHtml(busy)}
+        <label>代码版本 <select id="researchBranchSel" ${busy || !online ? 'disabled' : ''}>${branchOptions.join('')}</select></label>
+        <span id="promptAppStatus" class="${online ? 'ok' : 'err'}">${online ? 'Reading App 在线' : 'Reading App 离线'}</span>
+        ${dirty ? '<span class="warn">候选 Prompt 有修改</span>' : '<span class="mut">候选 Prompt 与生产版本一致</span>'}
+        ${changedTools.length ? `<span class="warn">已修改工具：${esc(changedTools.join('、'))}</span>` : '<span class="mut">候选工具与生产版本一致</span>'}
+        <span style="flex:1"></span>
+        <button class="btn ${willSwitch ? 'primary' : ''} sm" id="researchReloadBtn" ${busy || !online ? 'disabled' : ''}>${r.loading ? (willSwitch ? '切换代码中…' : '读取中…') : (willSwitch ? `切到 ${esc(pendingBranch)} 并读取` : '读取生产配置 / 刷新实际输入')}</button>
+      </div>
+      <div class="mut" style="margin-top:6px">研究环每一轮用的都是同一份 system prompt，所以这里只定格一轮：给定已有轮次，看模型下一步要干什么，并送进真实闸门判定。不执行检索、不写库。</div>
+    </div>
+    ${r.error ? bannerHtml('err', r.error) : ''}
+    ${r.notice ? bannerHtml('info', r.notice) : ''}
+
+    <div class="panel">
+      <div class="prompt-lab-head"><b>输入状态</b><span class="mut">从真实会话导入底稿——跑到一半的 transcript 手搓不现实</span></div>
+      <div class="cfg">
+        <label>研究会话 <select id="researchSessionSel" ${busy ? 'disabled' : ''}>${sessionOptions}</select></label>
+        <label>定格到第 <input id="researchUpTo" type="number" min="0" style="width:64px" value="${esc(String(r.upToTurn))}" placeholder="全部" ${busy ? 'disabled' : ''}/> 轮之前</label>
+        <button class="btn sm" id="researchSessionsBtn" ${busy || !online ? 'disabled' : ''}>${r.importing ? '处理中…' : '拉取会话列表'}</button>
+        <button class="btn sm" id="researchImportBtn" ${busy || !online || !r.selectedSessionId ? 'disabled' : ''}>导入底稿</button>
+      </div>
+      ${contract ? `<div class="prompt-meta">
+        <span>问题：${esc(contract.resolvedQuestion || '（未给出）')}</span>
+        <span>来源约束：${esc(contract.sourceConstraint?.mode || '—')}</span>
+        <span>证据目标：${esc(contract.evidenceGoal || 'relevance')}</span>
+        <span>已有 ${r.turns.length} 轮 → 模型演 turn ${r.turns.length}</span>
+      </div>` : '<div class="mut" style="margin-top:6px">尚未导入契约</div>'}
+      <div class="cfg" style="margin-top:8px">
+        <label>轮次类型 <select id="researchTurnKind" ${busy ? 'disabled' : ''}>
+          <option value="normal" ${r.turnKind === 'normal' ? 'selected' : ''}>普通轮（全套检索工具）</option>
+          <option value="closure" ${r.turnKind === 'closure' ? 'selected' : ''}>收口轮（只剩 submit_answer，强制调用）</option>
+        </select></label>
+        ${r.turnKind === 'closure' ? `<label>收口原因 <select id="researchClosureReason" ${busy ? 'disabled' : ''}>${CLOSURE_REASONS.map(c => `<option value="${c}" ${r.closureReason === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>` : ''}
+        <label>剩余搜索 <input id="researchBudgetSearch" type="number" min="0" style="width:56px" value="${esc(String(r.budgetRemaining.searchCalls))}" ${busy ? 'disabled' : ''}/></label>
+        <label>剩余读页 <input id="researchBudgetRead" type="number" min="0" style="width:56px" value="${esc(String(r.budgetRemaining.pageReads))}" ${busy ? 'disabled' : ''}/></label>
+        <span class="mut">预算余量只喂给闸门；模型看到的是二值化的可用性，不是数字</span>
+      </div>
+    </div>
+
+    <details class="panel" ${r.turns.length ? '' : 'open'}>
+      <summary>已有轮次（${r.turns.length}）</summary>
+      <div style="margin-top:8px">${researchTurnsHtml()}</div>
+    </details>
+
+    <div class="prompt-lab-grid">
+      <div class="panel">
+        <div class="prompt-lab-head"><b>候选 System Prompt</b><span style="flex:1"></span><button class="btn sm" id="researchRestoreBtn" ${!r.productionPrompt || busy ? 'disabled' : ''}>恢复当前版本</button></div>
+        <textarea class="prompt-editor" id="researchPromptText" spellcheck="false" ${r.running ? 'disabled' : ''}>${esc(r.candidatePrompt)}</textarea>
+      </div>
+      <div class="panel">
+        <div class="prompt-lab-head">
+          <b>候选 Tool Definitions</b>
+          <label>工具 <select id="researchToolSelect" ${busy || !toolNames.length ? 'disabled' : ''}>${toolNames.map(name => `<option value="${esc(name)}" ${name === r.selectedToolName ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>
+          <span style="flex:1"></span>
+          <button class="btn sm" id="researchRestoreToolsBtn" ${!r.productionTools.length || busy ? 'disabled' : ''}>恢复生产工具</button>
+        </div>
+        <textarea class="prompt-editor" id="researchToolText" spellcheck="false" ${busy || !toolNames.length ? 'disabled' : ''}>${esc(selectedToolText)}</textarea>
+        <div class="mut" style="margin-top:6px">工具集随轮次类型变化（普通轮 ${esc(String(toolNames.length))} 个 / 收口轮只有 submit_answer），草稿按轮次类型分别保存。</div>
+      </div>
+    </div>
+
+    <details class="panel" ${r.messages ? '' : 'open'}>
+      <summary>实际发送给模型的完整消息（只读，由生产 assembleMessages + renderSearchToolResult 产出）</summary>
+      <div class="prompt-output" style="margin-top:8px">${r.messages ? esc(r.messages.map(m => `── ${m.role} ──\n${m.content ?? ''}${m.tool_calls ? '\n' + JSON.stringify(m.tool_calls, null, 2) : ''}`).join('\n\n')) : '点「读取生产配置 / 刷新实际输入」后生成'}</div>
+    </details>
+
+    <div class="panel">
+      <div class="cfg">
+        <label><input type="checkbox" id="researchBaseline" ${r.includeBaseline ? 'checked' : ''} ${busy ? 'disabled' : ''}/> 同时运行当前生产 Prompt</label>
+        <span class="mut">调用参数对齐生产：temperature 0.2 · thinking off · 普通轮 maxTokens 4000 / 收口轮 800</span>
+        <span style="flex:1"></span>
+        <button class="btn primary" id="researchRunBtn" ${busy || !online || !r.loaded || !r.contract ? 'disabled' : ''}>${r.running ? '测试中…' : '开始测试'}</button>
+      </div>
+      ${result ? `<div class="prompt-meta"><span>指令 ${esc(result.id)}</span><span>排队 ${result.queueMs}ms</span><span>App 执行 ${result.executionMs}ms</span><span>端到端 ${result.totalMs}ms</span><span>轮次 ${esc(result.turnKind)}</span><span>已有 ${result.priorTurns} 轮</span><span>Candidate 改动工具 ${esc((result.changedToolNames || []).join('、') || '无')}</span></div>` : ''}
+    </div>
+    <div class="prompt-result-grid">${arms.length ? arms.map(researchArmHtml).join('') : '<div class="panel"><div class="empty">运行后显示本轮动作、过闸判定与原始调用</div></div>'}</div>
+  </div>`;
+
+  bindStageSelect();
+  $('#researchBranchSel')?.addEventListener('change', event => {
+    r.branchTouched = true; r.targetBranch = event.target.value; renderResearchLabView();
+  });
+  $('#researchReloadBtn')?.addEventListener('click', () => {
+    if (willSwitch && !confirm(`将把 app 切到 ${pendingBranch} 分支再读取它的生产 Prompt / Tools（会触发重载，Rust 变更需重编译）。\n候选 Prompt 与工具草稿会被该分支的版本覆盖。继续？`)) return;
+    void loadResearchLabConfig();
+  });
+  $('#researchSessionsBtn')?.addEventListener('click', () => { void loadResearchSessions(); });
+  $('#researchImportBtn')?.addEventListener('click', () => { void importResearchSession(); });
+  $('#researchSessionSel')?.addEventListener('change', event => { r.selectedSessionId = event.target.value; });
+  $('#researchUpTo')?.addEventListener('input', event => { r.upToTurn = event.target.value; });
+  $('#researchTurnKind')?.addEventListener('change', event => {
+    r.turnKind = event.target.value;
+    // 工具集随轮次类型变，必须重新读生产配置，否则名字集合校验必失败
+    r.loaded = false;
+    renderResearchLabView();
+    void loadResearchLabConfig();
+  });
+  $('#researchClosureReason')?.addEventListener('change', event => {
+    r.closureReason = event.target.value; r.loaded = false; renderResearchLabView(); void loadResearchLabConfig();
+  });
+  $('#researchBudgetSearch')?.addEventListener('input', event => { r.budgetRemaining.searchCalls = event.target.value; });
+  $('#researchBudgetRead')?.addEventListener('input', event => { r.budgetRemaining.pageReads = event.target.value; });
+  $('#researchPromptText')?.addEventListener('input', event => {
+    r.candidatePrompt = event.target.value;
+    localStorage.setItem('reading.researchLab.draft', r.candidatePrompt);
+  });
+  $('#researchToolSelect')?.addEventListener('change', event => { r.selectedToolName = event.target.value; renderResearchLabView(); });
+  $('#researchToolText')?.addEventListener('input', event => {
+    researchDraftBucket()[r.selectedToolName] = event.target.value;
+    localStorage.setItem(RESEARCH_TOOL_DRAFT_KEY, JSON.stringify(r.toolDrafts));
+  });
+  $('#researchBaseline')?.addEventListener('change', event => { r.includeBaseline = event.target.checked; });
+  $('#researchRestoreBtn')?.addEventListener('click', () => {
+    r.candidatePrompt = r.productionPrompt;
+    localStorage.setItem('reading.researchLab.draft', r.candidatePrompt);
+    renderResearchLabView();
+  });
+  $('#researchRestoreToolsBtn')?.addEventListener('click', () => {
+    syncResearchToolDrafts(r.productionTools, false);
+    renderResearchLabView();
+  });
+  $('#researchRunBtn')?.addEventListener('click', () => { void runResearchLabTest(); });
+  $$('[data-res-struct]').forEach(btn => btn.addEventListener('click', () => {
+    const [ti, ri] = btn.dataset.resStruct.split(':').map(Number);
+    toStructuredResult(ti, ri);
+  }));
+  $$('[data-res-edit]').forEach(area => area.addEventListener('input', event => {
+    const [ti, ri] = area.dataset.resEdit.split(':').map(Number);
+    try {
+      r.turns[ti].results[ri].result = JSON.parse(event.target.value);
+      r.error = null;
+    } catch (error) {
+      r.error = `第 ${ti} 轮第 ${ri + 1} 条结果的 JSON 无效：${error.message}`;
+    }
+  }));
+  $$('[data-turn-del]').forEach(btn => btn.addEventListener('click', () => {
+    const ti = Number(btn.dataset.turnDel);
+    r.turns = r.turns.slice(0, ti);
+    r.editingResult = null;
+    r.result = null;
+    renderResearchLabView();
+  }));
 }
 
 // ── 启动 ────────────────────────────────────────────────────────

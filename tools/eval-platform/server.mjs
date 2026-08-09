@@ -14,8 +14,10 @@
  *  - investment-coverage-evals/eval-command.json           平台→app 指令（start/stop/export-questions）
  *  - investment-coverage-evals/eval-command-ack.json        app→平台 指令回执
  *  - investment-coverage-evals/app-heartbeat.json           app 心跳（在线/当前分支/dirty/分支列表）
- *  - prompt-evals/prompt-lab-result.json                    Prompt 实验台最新结果
- *  - prompt-evals/prompt-eval-<id>.json                     Prompt 测试历史结果
+ *  - prompt-evals/prompt-lab-result.json                    探测环 Prompt 实验台最新结果
+ *  - prompt-evals/prompt-eval-<id>.json                     探测环 Prompt 测试历史结果
+ *  - prompt-evals/research-prompt-lab-result.json           研究环 Prompt 实验台最新结果
+ *  - prompt-evals/research-prompt-eval-<id>.json            研究环 Prompt 测试历史结果
  *  - chat-trace/chat-trace-*.ndjson                        trace 事件（runId/questionId 关联；
  *      BEV-368 起日常对话额外带 conversationId/taskId 关联，见 /api/conversations + reading-sby.db）
  *
@@ -47,6 +49,7 @@ const EVALS_DIR = join(LOGS_DIR, 'investment-coverage-evals');
 const TRACE_DIR = join(LOGS_DIR, 'chat-trace');
 const PROMPT_EVALS_DIR = join(LOGS_DIR, 'prompt-evals');
 const PROMPT_LAB_RESULT_FILE = join(PROMPT_EVALS_DIR, 'prompt-lab-result.json');
+const RESEARCH_PROMPT_LAB_RESULT_FILE = join(PROMPT_EVALS_DIR, 'research-prompt-lab-result.json');
 // BEV-368：主题库——每个主题一个文件 { name, topicName, questions[] }。切主题时把
 // questions 写进 question-set.override.json（格式不变），topicName 写进 active-topic.json。
 const THEMES_DIR = join(EVALS_DIR, 'themes');
@@ -613,7 +616,14 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === '/api/prompt-lab/command' && req.method === 'POST') {
       const body = await readBody(req);
-      if (!['prompt-config', 'prompt-test'].includes(body.action)) {
+      // 探测环 prompt-* 与研究环 research-prompt-* 共用这一条指令通道：都是「平台下发 →
+      // app 执行 → 写结果文件」，只有结果落到哪个文件不同（见 /api/*-lab/result）。
+      const PROMPT_ACTIONS = [
+        'prompt-config', 'prompt-test',
+        'research-prompt-config', 'research-prompt-test',
+        'research-prompt-sessions', 'research-prompt-import',
+      ];
+      if (!PROMPT_ACTIONS.includes(body.action)) {
         sendJson(res, 400, { error: '非法 Prompt 实验 action' });
         return;
       }
@@ -649,6 +659,38 @@ const server = createServer(async (req, res) => {
           return;
         }
       }
+      if (body.action === 'research-prompt-test') {
+        const input = body.params?.researchInput;
+        if (!input || typeof input !== 'object') {
+          sendJson(res, 400, { error: '研究环输入必须是对象' });
+          return;
+        }
+        if (!input.contract || typeof input.contract !== 'object') {
+          sendJson(res, 400, { error: '研究环输入缺少冻结契约 contract' });
+          return;
+        }
+        if (!Array.isArray(input.turns)) {
+          sendJson(res, 400, { error: '研究环输入的 turns 必须是数组' });
+          return;
+        }
+        if (input.turnKind !== 'normal' && input.turnKind !== 'closure') {
+          sendJson(res, 400, { error: "turnKind 只能是 'normal' 或 'closure'" });
+          return;
+        }
+        if (typeof body.params?.candidatePrompt !== 'string' || !body.params.candidatePrompt.trim()) {
+          sendJson(res, 400, { error: '候选 System Prompt 不能为空' });
+          return;
+        }
+        if (!Array.isArray(body.params?.candidateTools) || body.params.candidateTools.length === 0) {
+          sendJson(res, 400, { error: '候选 Tool Definitions 必须是非空数组' });
+          return;
+        }
+      }
+      if (body.action === 'research-prompt-import'
+        && (typeof body.params?.researchSessionId !== 'string' || !body.params.researchSessionId.trim())) {
+        sendJson(res, 400, { error: '导入研究会话需要 researchSessionId' });
+        return;
+      }
       const command = {
         id: randomUUID(),
         action: body.action,
@@ -667,6 +709,20 @@ const server = createServer(async (req, res) => {
         return;
       }
       const result = await readJsonFile(PROMPT_LAB_RESULT_FILE);
+      if (!result || result.id !== id) {
+        sendJson(res, 404, { error: '结果尚未生成' });
+        return;
+      }
+      sendJson(res, 200, result);
+      return;
+    }
+    if (url.pathname === '/api/research-prompt-lab/result') {
+      const id = url.searchParams.get('id');
+      if (!id) {
+        sendJson(res, 400, { error: '缺少指令 id' });
+        return;
+      }
+      const result = await readJsonFile(RESEARCH_PROMPT_LAB_RESULT_FILE);
       if (!result || result.id !== id) {
         sendJson(res, 404, { error: '结果尚未生成' });
         return;
