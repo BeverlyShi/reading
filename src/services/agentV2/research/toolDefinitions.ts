@@ -125,10 +125,10 @@ const EVIDENCE_ASSESSMENT_PARAM_DESCRIPTION = [
   '完整状态——覆盖式提交，不是相对上一轮的增量 diff）：answerDimensions 是回答用户原问题',
   '所需的证据维度列表，每项含 id（跨轮稳定，供 gapId 引用）/label/',
   'necessity=required|optional/status=supported|missing/supportingAliases（已支持该维度的',
-  'src_N 列表）。首次给出材料后据"回答问题需要什么、材料已覆盖什么"建立这份清单，不要把',
-  '材料里偶然出现的内容都升级为 required；维度数量应与问题复杂度匹配——单一定义/事实类',
-  '问题（single_point）1～2 个维度即够，不必为了"看起来完整"凑数。此后各轮维度集合本身',
-  '保持稳定，只更新 status，新增/删除/降级 required 维度前必须确认原拆解确有错误。',
+  'src_N 列表）。入口/Probe 清单拥有维度定义权；Researcher 默认只更新 status 与',
+  'supportingAliases，不在普通检索中新增、删除、重命名维度或降级 required。唯一过渡例外是',
+  'transcript/上下文中完全没有入口或历史 assessment 的 coverage bootstrap：看过 bootstrap 后',
+  '必须建立一次用户问题层维度，不得把目录、章节或 section 直接当成回答维度；建立后冻结。',
   'verdict 是整体充分性判断：sufficient_complete=必需主张均有证据；',
   'sufficient_partial=可给出有用回答但存在真实边界；insufficient=仍有不可缺少且未被支持的主张。',
   '最小示例：{"answerDimensions":[{"id":"d1","label":"核心定义","necessity":"required",',
@@ -149,28 +149,33 @@ const SEARCH_WEB_GAP_ID_DESCRIPTION = [
 
 const SEARCH_BOOKS_ASSESSMENT_DESCRIPTION = [
   '结构化自评，每次调用必填，表示本次调用时点的完整证据状态，不是增量 diff。首轮与 begin_research',
-  '同轮时，基于问题列出回答所需维度，全部 status=missing、supportingAliases=[]、verdict=insufficient。',
-  '此后维度集合保持稳定，只更新状态和来源；不要为了看起来完整而凑维度。',
+  '同轮时，沿用入口/Probe 给出的回答维度；它们必须全部 status=missing、supportingAliases=[]。',
+  'relevance 或已有历史 assessment 时必须沿用该维度集合，严禁重建。仅当 transcript/上下文中',
+  '完全没有入口或历史 assessment（coverage 结构 bootstrap）时，看过 bootstrap 后可且必须建立',
+  '一次用户问题层的 answerDimensions，不得把目录、章节或 section 直接当成回答维度；建立后冻结，',
+  '只更新状态和来源。调用本工具表示研究继续，verdict=insufficient。',
   '同轮并发调用必须携带完全相同的 assessment。',
 ].join('');
 
 const SEARCH_WEB_ASSESSMENT_DESCRIPTION = [
   '本次调用时点的完整证据状态，不是相对上一轮的增量 diff。首轮与 begin_research 同轮时，基于用户',
-  '问题列出回答所需的证据维度；所有维度必须 status=missing、supportingAliases=[]，verdict=insufficient。',
-  '此后维度集合保持稳定，只更新 status 和 supportingAliases。',
+  '问题沿用入口/Probe 给出的证据维度；所有维度必须 status=missing、supportingAliases=[]。',
+  'relevance 或已有历史 assessment 时必须沿用该维度集合，严禁重建。仅当 transcript/上下文中',
+  '完全没有入口或历史 assessment（coverage 结构 bootstrap）时，看过 bootstrap 后可且必须建立',
+  '一次用户问题层的 answerDimensions，不得把目录、章节或 section 直接当成回答维度；建立后冻结，',
+  '只更新 status 和 supportingAliases。调用本工具表示研究继续，',
+  'verdict=insufficient。',
   '同轮并发的所有 search_books / search_web 调用必须携带完全相同的 assessment。',
 ].join('');
 
 const SEARCH_BOOKS_VERDICT_DESCRIPTION = [
-  '任一 required 维度 missing 时为 insufficient；required 全 supported 且只有可选项或真实边界缺失时',
-  '为 sufficient_partial；必需主张均有证据时为 sufficient_complete。搜索调用必然仍有 required+missing，',
-  '因此必须为 insufficient。',
+  '搜索调用表示仍在继续研究，必须为 insufficient。sufficient_complete/sufficient_partial ',
+  '只允许在 submit_answer 的最终 assessment 出现。',
 ].join('');
 
 const SEARCH_WEB_VERDICT_DESCRIPTION = [
-  '任一 required 维度 missing 时为 insufficient；required 全部 supported、但存在真实证据边界时为',
-  'sufficient_partial；必需主张均有证据时为 sufficient_complete。调用搜索工具时必须仍存在',
-  'required+missing 维度，因此 verdict 必须为 insufficient。',
+  '搜索调用表示仍在继续研究，必须为 insufficient。sufficient_complete/sufficient_partial ',
+  '只允许在 submit_answer 的最终 assessment 出现。',
 ].join('');
 
 /**
@@ -205,7 +210,7 @@ function searchAssessmentSchema(description: string, verdictDescription: string)
       },
       verdict: {
         type: 'string',
-        enum: ['sufficient_complete', 'sufficient_partial', 'insufficient'],
+        enum: ['insufficient'],
         description: verdictDescription,
       },
     },

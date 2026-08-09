@@ -147,6 +147,19 @@ describe('FIRST_TURN_TOOLS', () => {
         .toContain('Turn 0 必须为空数组');
     }
   });
+
+  it('coverage bootstrap 无 assessment 时允许建立一次用户问题层维度；relevance 仍必须沿用清单', () => {
+    const tools = FIRST_TURN_TOOLS as ToolSchema[];
+    for (const name of ['search_books', 'search_web']) {
+      const tool = tools.find(t => t.function.name === name)!;
+      const assessment = tool.function.parameters.properties.assessment as { description: string };
+      expect(assessment.description).toContain('完全没有入口或历史 assessment');
+      expect(assessment.description).toContain('coverage 结构 bootstrap');
+      expect(assessment.description).toContain('一次用户问题层的 answerDimensions');
+      expect(assessment.description).toContain('不得把目录、章节或 section 直接当成回答维度');
+      expect(assessment.description).toContain('relevance 或已有历史 assessment 时必须沿用');
+    }
+  });
 });
 
 describe('search_books query 参数描述 · 语言对齐（BEV-380）', () => {
@@ -202,6 +215,30 @@ describe('search_books/search_web/submit_answer · Evidence Assessment 参数（
     }
     const submitAnswer = tools.find(t => t.function.name === 'submit_answer')!;
     expect(submitAnswer.function.parameters.required ?? []).not.toContain('assessment');
+  });
+
+  it('搜索 verdict schema 仅允许 insufficient；最终 verdict 仅由 submit_answer 接受完整枚举', () => {
+    const tools = [...FIRST_TURN_TOOLS, ...researchPhaseTools('none')] as ToolSchema[];
+    for (const name of ['search_books', 'search_web']) {
+      const tool = tools.find(t => t.function.name === name)!;
+      const assessment = tool.function.parameters.properties.assessment as {
+        description: string;
+        properties: { verdict: { enum: string[]; description: string } };
+      };
+      expect(assessment.properties.verdict.enum).toEqual(['insufficient']);
+      expect(assessment.description).toContain('调用本工具表示研究继续');
+      expect(assessment.properties.verdict.description).toContain('只允许在 submit_answer');
+    }
+
+    const submit = tools.find(t => t.function.name === 'submit_answer')!;
+    const finalAssessment = submit.function.parameters.properties.assessment as {
+      properties: { verdict: { enum: string[] } };
+      description: string;
+    };
+    expect(finalAssessment.properties.verdict.enum).toEqual([
+      'sufficient_complete', 'sufficient_partial', 'insufficient',
+    ]);
+    expect(finalAssessment.description).toContain('最终 Evidence Assessment');
   });
 });
 

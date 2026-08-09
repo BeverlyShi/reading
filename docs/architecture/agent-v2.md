@@ -1,6 +1,6 @@
 # Agent V2（探测 / 研究环）
 
-> 最后核实：2026-08-07（Probe 入口契约：begin_research 扁平化 + Turn 0 初始 assessment + 轮级 gap 去重） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
+> 最后核实：2026-08-09（研究收口阶段 1：搜索 verdict 与最终提交语义分离） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
 
 ## 定位与接线状态
 
@@ -150,6 +150,15 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
   拒绝结果进 transcript 由 Researcher 在 Turn 1 补救——Turn 0 全拒也不死锁（guard 的连续无
   进展判定至少要两轮）。同批调用 assessment 不一致时，整批在执行任何检索前以
   `assessment_mismatch` 拒绝（批级校验在 `toolExecutor.ts`，toolGate 保持逐调用纯函数）。
+- **研究收口阶段 1（2026-08-09）**：`search_books` / `search_web` 的 assessment schema 将
+  `verdict` 收紧为仅 `insufficient`——调用搜索本身就表示研究仍在继续；
+  `sufficient_complete` / `sufficient_partial` 只允许在 `submit_answer` 的最终 assessment 表达。
+  `loopLand.ts` / `loopDriver.ts` 不再从搜索调用的 `sufficient_complete` 推导
+  `forced_closure:self_assessed_sufficient`；预算、no-progress、来源耗尽等机械 guard 保持不变，
+  `all_required_supported` 仍只按 required dimensions 的 status 判定。阶段 2 接线前，coverage
+  bootstrap 没有入口 assessment，因此 Researcher 只在 transcript 中完全不存在历史 assessment
+  时允许一次性建立“用户问题层”维度，禁止把目录/章节/section 直接当作回答维度；建立后仍只更新
+  status / aliases。
 - **gap 判重按研究轮（#10）**：`gapFingerprint(gapId + tool + targetRefs)` 成分不变，计数单位
   从「调用数」改为「占用过的不同 `turn_index` 数」（`registryAttemptStore.consumedGapFingerprints`
   返回轮次集合，执行器剔除当前轮后传给闸门，恢复重放因此与未中断执行判定一致）。同一 gap

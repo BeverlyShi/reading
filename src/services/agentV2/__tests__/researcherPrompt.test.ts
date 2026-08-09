@@ -41,18 +41,37 @@ describe('RESEARCHER_SYSTEM_PROMPT · contextNote 防误引（P0-3B，BEV-368 §
 });
 
 describe('RESEARCHER_SYSTEM_PROMPT · Evidence Assessment 结构化自评（P0-3）', () => {
-  it('要求围绕"需要什么/已覆盖什么"建立维度，禁止把材料偶然出现的内容都升级为 required', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('回答用户原问题需要哪些证据维度、这些材料已经覆盖了哪些');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不要因为');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('材料里偶然出现某个话题就把它升级为 required');
+  it('入口/Probe 拥有维度定义权，Researcher 默认只更新状态与 aliases', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('入口/Probe 清单拥有 answerDimensions');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('默认只更新已有维度的 status 与');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('普通检索调用不是改写清单的入口');
   });
 
-  it('要求维度集合跨轮稳定，且全部 required 已 supported 时应直接提交而非继续检索', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('维度集合本身保持');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('确实有错误');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('全部 required 维度已');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('supported 时不要再检索，应直接调用');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('submit_answer');
+  it('coverage 无入口/历史 assessment 时允许一次过渡建表，但 relevance 严禁重建', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('transcript/上下文中完全不存在');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('coverage 结构 bootstrap 场景');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('建立一次“用户问题层”的 answerDimensions');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不得把目录、章节或');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('relevance 已有入口 assessment，严禁借此例外重建维度');
+  });
+
+  it('明确 continue / complete / partial / blocked 四种停止条件', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('CONTINUE：仍有 required+missing');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('SUBMIT_COMPLETE：全部 required 维度都有合法 alias 支持');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('SUBMIT_PARTIAL：已有合法证据足以形成有用回答');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('BLOCKED：完全没有合法可引用证据');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('limitations 逐项写明未覆盖内容及原因');
+  });
+
+  it('搜索只使用 insufficient，最终 sufficient verdict 只属于 submit_answer', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('搜索 assessment.verdict 只能是 insufficient');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('sufficient_complete/sufficient_partial 只允许出现在 submit_answer');
+  });
+
+  it('包含 single-point、多部分和 coverage 三类 canonical examples', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('- single-point：');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('- 多部分：');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('- coverage：');
   });
 });
 

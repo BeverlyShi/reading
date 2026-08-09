@@ -48,11 +48,9 @@ export type ClosureReason =
   | 'no_progress'
   | 'elapsed_time'
   /**
-   * 模型自己的语义判断触发的收口——落库路径有二：submit_answer 随附的 Evidence Assessment
-   * 判 sufficient_*（P0-3，见 research/loopLand.ts landSubmitAnswer）；证据边界收口修复新增
-   * 的「work 轮里某次检索调用自评 sufficient_complete，落地后立即标记强制收口」（见
-   * research/loopDriver.ts SELF_ASSESSED_SUFFICIENT_DIMENSION，closureReasonForGuardDimension
-   * 把该 dimension 也映射到这里，两条路径共用同一个 ClosureReason 值）。
+   * 模型自己的语义判断触发的收口：submit_answer 随附的 Evidence Assessment 判 sufficient_*
+   * 时落库（P0-3，见 research/loopLand.ts landSubmitAnswer）。全部 required 已 supported 却仍
+   * 搜索时，工具闸门也会记录同一事实，但不会把会话切成强制收口轮。
    */
   | 'semantic_sufficient'
   /**
@@ -69,9 +67,7 @@ export type ClosureReason =
 export type SubmissionOrigin = 'researcher' | 'system_fallback';
 
 /**
- * research/loopGuard.ts 触发维度字符串（含 research/loopDriver.ts 的
- * SELF_ASSESSED_SUFFICIENT_DIMENSION，虽然它不是 guard 产出而是研究员自评触发，但走的是
- * 同一套 markForcedClosure 落库通道，映射放在这里维护更集中）→ ClosureReason 的显式映射，
+ * research/loopGuard.ts 触发维度字符串 → ClosureReason 的显式映射，
  * 供 persistence/registrySessionStore.ts markForcedClosure 落库时调用。dimension 未收录
  * （理论上不该发生，防御性兜底）时返回 undefined，不落 closure_reason 列。
  */
@@ -82,7 +78,6 @@ export function closureReasonForGuardDimension(dimension: string): ClosureReason
     case 'max_turns': return 'turn_limit';
     case 'max_elapsed_ms': return 'elapsed_time';
     case 'no_progress': return 'no_progress';
-    case 'self_assessed_sufficient': return 'semantic_sufficient';
     case 'sources_exhausted': return 'sources_exhausted';
     default: return undefined;
   }

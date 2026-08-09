@@ -273,8 +273,7 @@ function eligibleForcedSubmitCandidates(candidates: SearchCandidateRecord[]): Se
  * markForcedClosure（persistence/registrySessionStore.ts）在 forced 轮的模型调用**之前**就把
  * `forced_closure:<dimension>` 写进 termination_reason（会话仍 active），所以这个标记是「这一轮
  * 是否 forced」的第一手事实；且预算维度单调、no_progress 在全拒轮下也不会解除，一旦触发后续轮
- * 恒 forced（证据边界收口修复新增的 self_assessed_sufficient 维度同样单调——一旦标记，
- * mainLoop 的局部 session 变量就地更新 terminationReason，后续轮恒 forced）。
+ * 恒 forced。
  *
  * 两处调用方：resume() 的补执行分支据此判定——重算 guard 会失真，补执行时 assistant 行已
  * 落库、turnCount 已 +1，与原判定时点的口径对不上；mainLoop 主循环每轮顶部也据此读出
@@ -287,16 +286,6 @@ function eligibleForcedSubmitCandidates(candidates: SearchCandidateRecord[]): Se
 function forcedClosureMarked(session: ResearchSessionV2): boolean {
   return (session.terminationReason ?? '').startsWith('forced_closure:');
 }
-
-/**
- * 证据边界收口修复——研究员自评证据已充分提前收口：某个 work 轮里被实际执行（非 rejected）
- * 的检索调用若携带 assessment.verdict === 'sufficient_complete'（判定见 loopLand.ts
- * selfAssessedSufficientAmong），这一轮落地后立即用这个维度标记强制收口，下一轮进收口轮。
- * 与 loopGuard.ts 的机械维度（max_turns/max_search_calls/…）并列，走同一套
- * markForcedClosure/forcedClosureMarked 持久化通道，只是触发来源不同——不是预算耗尽，
- * 是模型自己的语义判断。
- */
-const SELF_ASSESSED_SUFFICIENT_DIMENSION = 'self_assessed_sufficient';
 
 function buildSystemForcedAnswerDraft(candidates: SearchCandidateRecord[]): string {
   const lines = [SYSTEM_FORCED_SUBMIT_PREAMBLE];
@@ -390,11 +379,8 @@ async function mainLoop(
   for (;;) {
     if (signal.aborted) return cancelDueToAbort(deps, researchSessionId);
 
-    // 证据边界收口修复：自评充分收口发生在这个 for 循环内部（见本函数末尾），不经过
-    // guard.check——guard 只认预算/轮次等机械维度，不知道模型自评过什么。上一轮落地后若已
-    // 标记，这里的局部 session 变量已同步更新 terminationReason（就地重赋值，见末尾），
-    // 同一进程内不需要反查 DB；跨进程崩溃重启时 resume() 会重新 loadResearchSessionV2，
-    // 同一份持久化事实（forced_closure: 前缀）天然生效，口径一致。
+    // forced_closure 标记在模型调用前落库；同一进程靠局部 session，崩溃恢复时由 resume()
+    // 重新读取该持久化事实，口径一致。
     const alreadyForced = forcedClosureMarked(session);
 
     const budget = await deps.registry.deriveBudgetState(researchSessionId);
@@ -434,7 +420,7 @@ async function mainLoop(
     // 触发，交给上面的 guard 兜底。mainLoop 每轮迭代都重新判定（不缓存），这也是为什么
     // 本次修复不需要给 turn 0 seed 轮单独写代码：run() 落完种子轮后调用 mainLoop，第一次
     // 迭代天然就会走到这里，"turn 0 全文直读即收口"是这条通用检测的自然结果，不是另一条
-    // 独立路径。alreadyForced（自评充分等已持久化的收口标记）时跳过：会话已经在收口状态，
+    // 独立路径。alreadyForced 时跳过：会话已经在收口状态，
     // 再判坍缩只会用 sources_exhausted 覆盖掉原始收口归因（markForcedClosure 是无条件 SET）。
     if (!newlyForced && !alreadyForced) {
       const exhaustedSourceRefs = session.contract.sourceConstraint.mode === 'book_only'
@@ -533,14 +519,6 @@ async function mainLoop(
     await deps.registry.addElapsedMs(researchSessionId, Date.now() - turnStartedAt);
     if (land.kind !== 'continue') return land;
 
-    // 证据边界收口修复：这一轮（必然非 forced——forced 轮走 landForcedClosureOnly，
-    // selfAssessedSufficient 恒 false）里有检索调用自评证据已充分，标记强制收口并让局部
-    // session 立即反映最新 terminationReason，供下一轮循环顶部的 forcedClosureMarked 读到。
-    if (land.selfAssessedSufficient) {
-      await deps.registry.markForcedClosure(researchSessionId, SELF_ASSESSED_SUFFICIENT_DIMENSION);
-      emitRuntimeEvent(deps.eventSink, task, { type: 'research_forced_closure' }, deps.now);
-      session = { ...session, terminationReason: `forced_closure:${SELF_ASSESSED_SUFFICIENT_DIMENSION}` };
-    }
   }
 }
 

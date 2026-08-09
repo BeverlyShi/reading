@@ -956,10 +956,10 @@ describe('forced 轮设防', () => {
   });
 });
 
-// ── 5b. 证据边界收口修复：研究员自评证据已充分提前收口 ──────────────────────
+// ── 5b. 搜索 assessment 不再推导强制收口 ──────────────────────────────────
 
-describe('研究员自评证据已充分提前收口', () => {
-  it('work 轮里被实际执行（非 rejected）的检索调用携带 verdict=sufficient_complete → 下一轮进收口轮（仅 submit_answer）', async () => {
+describe('搜索 assessment 与最终提交停止语义分离', () => {
+  it('旧/越界 search verdict=sufficient_complete 不再触发 runtime 强制收口', async () => {
     const assessment = {
       answerDimensions: [{
         id: 'definition', label: '核心定义', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [],
@@ -983,11 +983,11 @@ describe('研究员自评证据已充分提前收口', () => {
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
     expect(callCount()).toBe(2);
-    // 第一轮真实执行了检索（非 rejected，见下方 tool_result 断言）；第二轮已被标记为收口轮：
-    // 只暴露 submit_answer，toolChoice 收窄为 named submit_answer。
-    const secondTurnTools = (capturedCalls[1].tools as Array<{ function: { name: string } }>).map(t => t.function.name);
-    expect(secondTurnTools).toEqual(['submit_answer']);
-    expect(capturedCalls[1].toolChoice).toEqual({ type: 'function', function: { name: 'submit_answer' } });
+    // 结构化 tool schema 已禁止该 verdict；这里模拟旧 transcript/越界 provider 输出，证明 runtime
+    // 不再从搜索 verdict 推导停止。第二轮仍暴露完整研究工具集，由模型主动 submit_answer。
+    const secondTurnTools = (capturedCalls[1].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
+    expect(secondTurnTools).toEqual(['read_page', 'search_books', 'search_web', 'submit_answer']);
+    expect(capturedCalls[1].toolChoice).toBe('required');
 
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     const searchResult = transcript.find(
@@ -996,50 +996,17 @@ describe('研究员自评证据已充分提前收口', () => {
     expect(searchResult?.isError).toBeFalsy();
 
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-    expect(session?.terminationReason).toBe('forced_closure:self_assessed_sufficient');
-    expect(session?.closureReason).toBe('semantic_sufficient');
-    // 提前收口后模型仍是正常提交：submissionOrigin='researcher'，不是被迫代提交
+    expect(session?.terminationReason).toBeUndefined();
+    expect(session?.closureReason).toBeUndefined();
     expect(session?.submissionOrigin).toBe('researcher');
   });
 
-  it.each(['sufficient_partial', 'insufficient'] as const)(
-    'verdict=%s 不触发提前收口——下一轮仍是全量工具集',
-    async verdict => {
-      const assessment = {
-        answerDimensions: [{
-          id: 'definition', label: '核心定义', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [],
-        }],
-        verdict,
-      };
-      const { deps, capturedCalls, callCount } = await setup({
-        scripts: [
-          { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q1', gapId: 'definition', assessment } }] },
-          { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }] },
-        ],
-        bookResultsByQuery: { q1: [bookHit('c1')] },
-      });
-      const svc = createResearcherLoopService(deps);
-      await svc.run({
-        taskId: TASK_ID,
-        conversationId: CONVERSATION_ID,
-        decision: investigateDecision(),
-        signal: new AbortController().signal,
-      });
-
-      expect(callCount()).toBe(2);
-      const secondTurnTools = (capturedCalls[1].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
-      expect(secondTurnTools).toEqual(['read_page', 'search_books', 'search_web', 'submit_answer']);
-      const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-      expect(session?.terminationReason).toBeUndefined();
-    },
-  );
-
-  it('调用被 gate 拒绝（all_required_supported）时，即便携带 verdict=sufficient_complete 也不构成"实际执行"，不触发提前收口', async () => {
+  it('all_required_supported 仍按维度 status 工作，不依赖 search verdict=complete', async () => {
     const assessment = {
       answerDimensions: [{
         id: 'definition', label: '核心定义', necessity: 'required' as const, status: 'supported' as const, supportingAliases: ['src_1'],
       }],
-      verdict: 'sufficient_complete' as const,
+      verdict: 'insufficient' as const,
     };
     const { deps, capturedCalls, callCount } = await setup({
       scripts: [
@@ -1489,6 +1456,7 @@ describe('closureReasonForGuardDimension（protocol/registry.ts）', () => {
 
   it('未收录的维度字符串返回 undefined（防御性兜底，不落库瞎猜）', () => {
     expect(closureReasonForGuardDimension('unknown_dimension')).toBeUndefined();
+    expect(closureReasonForGuardDimension('self_assessed_sufficient')).toBeUndefined();
   });
 });
 
