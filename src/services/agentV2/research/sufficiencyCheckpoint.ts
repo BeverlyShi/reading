@@ -13,10 +13,17 @@
  *
  * WP-10（方案 §3.6 / §五-阶段2 第 7-8 项）：合成动作一律带结构化 origin=gate_policy 与确定性
  * actionKey 落库（loopTypes.acquisitionToolCall），已消费的动作不再重放。
+ *
+ * 阶段 3（§3.5 / §五-阶段3 第 4 项）：checklist 与 openRequiredGapIds 一律从 canonical progress
+ * 快照（researchProgress.canonicalProgressSnapshotOf）取，不再各自从 progress 现算——Gate、
+ * Researcher 上下文消息（loopMessages.buildCanonicalProgressMessage）与 Runtime 的动作校验读的
+ * 是同一份状态。blocked 的缺口不进 openRequiredGapIds：它们既不该被建议继续搜，也不该被算作
+ * 「还能取证」。
  */
 import {
   parseRef,
   type EvidenceAssessment,
+  type GateAssessmentRecord,
   type ResearchProgress,
   type ResearchSessionV2,
   type TranscriptEntry,
@@ -24,7 +31,12 @@ import {
 } from '../protocol';
 import { fnv1a } from './actionId';
 import type { EvidenceCandidate, EvidenceRevision } from './evidenceRevision';
-import { deriveResearchProgress } from './researchProgress';
+import {
+  canonicalProgressSnapshotOf,
+  deriveResearchProgress,
+  gapAcquisitionTurnsOf,
+  type CanonicalProgressSnapshot,
+} from './researchProgress';
 import {
   acquisitionActionOf,
   acquisitionToolCall,
@@ -44,10 +56,16 @@ export interface SufficiencyCheckpoint {
   /** 本次判定绑定的 Evidence Revision（= Gate operation 幂等键的一半，另一半是契约哈希） */
   evidenceRevisionId: string;
   input: SufficiencyGateInput;
-  /** Gate 自动搜索只能指向这些 canonical 仍开放的 required gap。 */
+  /** Gate 自动搜索只能指向这些 canonical 仍开放的 required gap（= snapshot.openRequiredGapIds）。 */
   openRequiredGapIds: string[];
   /** 生成 submit handoff 时保留既有 supported 状态与 aliases，满足单调跃迁。 */
   canonicalProgress: ResearchProgress;
+  /**
+   * 阶段 3：本次判定所依据的 canonical 快照（含逐 gap blocked 事实），与上面两项同源。
+   * 可选而不是必填：阶段 3 之前落库的 Gate operation 输出里没有这个字段，恢复时会原样读回
+   * 一个缺它的 checkpoint——类型上装作它一定存在，等于给恢复路径写假事实。新判定恒带。
+   */
+  canonicalSnapshot?: CanonicalProgressSnapshot;
   currentQueriesByGap: Record<string, string>;
   searchTemplatesByGap: Record<string, SearchTemplate>;
 }
@@ -142,6 +160,8 @@ export async function deriveSufficiencyCheckpoint(input: {
   revision: EvidenceRevision;
   taskContractHash: string;
   registry: ResearcherLoopRegistryDeps;
+  /** 阶段 3：会话级 blocked 事实（目标来源已耗尽），逐 gap 的尝试上限由快照自己从 attempts 判。 */
+  allSourcesExhausted?: boolean;
 }): Promise<SufficiencyCheckpoint | undefined> {
   const { session, transcript, revision, taskContractHash, registry } = input;
   if ((session.contract.evidenceGoal ?? 'relevance') !== 'relevance') return undefined;
@@ -151,15 +171,19 @@ export async function deriveSufficiencyCheckpoint(input: {
   const knownAliases = await registry.knownAliasOrdinals?.(session.researchSessionId) ?? new Set<number>();
   const progress = deriveResearchProgress(transcript, knownAliases);
   if (!progress) return undefined;
+  const snapshot = canonicalProgressSnapshotOf(progress, {
+    ...(input.allSourcesExhausted ? { allSourcesExhausted: true } : {}),
+    acquisitionTurnsByGap: gapAcquisitionTurnsOf(transcript),
+  });
 
   // revision 的候选恒非空（没有可引用别名就不会有 revision），这里只兜住截断/映射的意外空集。
   const selected = orderedCandidates(progress, revision);
   if (selected.length === 0) return undefined;
 
   const history = searchHistory(transcript);
-  const openRequired = progress.answerDimensions.find(item => item.necessity === 'required' && item.status !== 'supported');
+  const openRequired = snapshot.openRequiredGapIds[0];
   const priorQueries = Object.values(history.currentQueriesByGap);
-  const currentQuery = (openRequired && history.currentQueriesByGap[openRequired.id])
+  const currentQuery = (openRequired && history.currentQueriesByGap[openRequired])
     ?? priorQueries[priorQueries.length - 1];
   if (!currentQuery) return undefined;
 
@@ -169,7 +193,7 @@ export async function deriveSufficiencyCheckpoint(input: {
       question,
       currentQuery,
       resourceLanguage,
-      checklist: progress.answerDimensions.map(item => ({
+      checklist: snapshot.dimensions.map(item => ({
         id: item.id,
         label: item.label,
         necessity: item.necessity,
@@ -179,10 +203,9 @@ export async function deriveSufficiencyCheckpoint(input: {
       evidenceRevisionId: revision.id,
       taskContractHash,
     },
-    openRequiredGapIds: progress.answerDimensions
-      .filter(item => item.necessity === 'required' && item.status !== 'supported')
-      .map(item => item.id),
+    openRequiredGapIds: snapshot.openRequiredGapIds,
     canonicalProgress: progress,
+    canonicalSnapshot: snapshot,
     ...history,
   };
 }
@@ -253,6 +276,30 @@ export function acquisitionCallsFromGate(
     ));
   }
   return calls.length > 0 ? calls : undefined;
+}
+
+/**
+ * 阶段 3（§3.5）：受校验的 Gate 判定 → 落 transcript 的结构化事实。写入点只有一个
+ * （loopDriver 把它交给 landTurn 写进本轮 assistant 记录），canonical progress 之后一律从
+ * transcript 上的这批记录重算，不再有第二个写入者。
+ *
+ * result 是 parseSufficiencyGateResult 的产物，dimension id 与 checklist 一一对应、alias 真实
+ * 存在、verdict 与 required 状态一致都已在那里校验过；校验没过的模型输出根本走不到这里，
+ * 因此也就不会改变 canonical 状态。
+ */
+export function gateAssessmentRecordOf(
+  checkpoint: SufficiencyCheckpoint,
+  result: SufficiencyGateResult,
+): GateAssessmentRecord {
+  return {
+    evidenceRevisionId: checkpoint.evidenceRevisionId,
+    verdict: result.verdict,
+    dimensions: result.dimensions.map(dimension => ({
+      id: dimension.id,
+      status: dimension.status,
+      supportingAliases: [...dimension.supportingAliases],
+    })),
+  };
 }
 
 export function buildSufficientAssessment(

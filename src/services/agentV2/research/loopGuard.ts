@@ -11,31 +11,27 @@
  * 没有任何可引用材料时，再花一次模型调用去争取 partial 答案没有意义（作答闸门的
  * no_citations 机械检查最终也会拒它），不如直接如实阻塞。
  *
+ * 阶段 3（方案 §五-阶段0 第 6 项与 §五-阶段3 的原子切换）：**任何 update_research_progress
+ * 都不再算 evidence progress**。新运行的工具面已经没有这个工具（toolDefinitions.ts），
+ * canonical 状态的唯一写入者是受校验的 Gate 判定；旧会话恢复时同样按新语义判——两套判据并存
+ * 会让同一份持久化事实在「有没有 update 轮」上给出两种空转结论，而 update 本来就不是证据进展。
+ * 影响仅限于「transcript 里带 update 轮的旧会话恢复后可能早一轮收口」，这正是要修的行为。
+ *
  * 连续无进展判定从持久化事实派生（候选登记 + transcript，不在内存记状态）：
  * loopDriver 每次调用都是新的 LoopGuard 实例读同一个 deps，跨进程重建后这个判定天然不归零，
  * 与「已完成的工作不重做」同一套幂等哲学（BEV-367 边界）——如果改成内存计数器，重启一次
  * 计数器就清零，等于放过了本该在上一进程里就该收口的一次空转。
  */
 
-import {
-  parseAlias,
-  type EvidenceGoal,
-  type QuestionComplexity,
-  type ResearchBudgetState,
-  type ResearchProgress,
-  type SearchCandidateRecord,
-  type TranscriptEntry,
+import type {
+  EvidenceGoal,
+  QuestionComplexity,
+  ResearchBudgetState,
+  SearchCandidateRecord,
+  TranscriptEntry,
 } from '../protocol';
 import type { LoopGuard, LoopGuardVerdict } from './loopTypes';
 import { COVERAGE_SEARCH_CALLS_BUDGET, SINGLE_POINT_SEARCH_CALLS_BUDGET } from './limits';
-import { deriveEntranceAssessment, parseEvidenceAssessment } from './evidenceAssessment';
-import {
-  applyProgressProposal,
-  applyResearchProgressUpdate,
-  parseResearchProgressUpdate,
-  progressFromEntrance,
-  TRANSITION_REJECTION_CODES,
-} from './researchProgress';
 import { reduceResearchTurnProgress, type ResearchTurnProgress } from './turnProgress';
 
 export interface ResearchLoopLimits {
@@ -188,90 +184,6 @@ function duplicateQueryLoopExceeded(
   return false;
 }
 
-/**
- * 重放归约时不再校验别名合法性——那是落地时 toolGate/loopLand 的职责，被拒的调用带 errorCode
- * 天然不参与重放。这里把 transcript 里出现过的别名一律视为已知，免得 guard 为了重放既成事实
- * 再引一份 registry 依赖（两处判定迟早漂移）。
- */
-function aliasOrdinalsInTranscript(transcript: TranscriptEntry[]): Set<number> {
-  const ordinals = new Set<number>();
-  const add = (alias: string): void => {
-    const ordinal = parseAlias(alias);
-    if (ordinal !== null) ordinals.add(ordinal);
-  };
-  for (const entry of transcript) {
-    if (entry.kind !== 'assistant') continue;
-    for (const call of entry.toolCalls) {
-      for (const dimension of parseEvidenceAssessment(call.input.assessment)?.answerDimensions ?? []) {
-        dimension.supportingAliases.forEach(add);
-      }
-      for (const patch of parseResearchProgressUpdate(call.input)?.patches ?? []) {
-        patch.supportingAliases.forEach(add);
-      }
-    }
-  }
-  return ordinals;
-}
-
-/** attempts/lastUpdatedTurn 是记账字段，只有维度状态与支撑别名的变化才算研究进展有变化。 */
-function progressStateEqual(a: ResearchProgress, b: ResearchProgress): boolean {
-  return a.answerDimensions.length === b.answerDimensions.length
-    && a.answerDimensions.every((dimension, index) => {
-      const other = b.answerDimensions[index];
-      return other.id === dimension.id
-        && other.status === dimension.status
-        && other.supportingAliases.length === dimension.supportingAliases.length
-        && other.supportingAliases.every((alias, aliasIndex) => alias === dimension.supportingAliases[aliasIndex]);
-    });
-}
-
-/**
- * 只有实质推进了 ResearchProgress 的 update_research_progress 才把该轮记为进展：no-op update
- * （维度已 supported 且没带来新别名）落地照样成功，若也算进展，模型每轮补一发空 patch 就能
- * 永久绕开空转闸。实质性从 researchProgress.ts 的归约器逐轮增量重算（一次遍历，不解析结果
- * 展示文本），因此同一份持久化数据跨进程重建判定不变。
- */
-function markMaterialProgressUpdates(
-  transcript: TranscriptEntry[],
-  turnProgress: Map<number, ResearchTurnProgress>,
-): void {
-  const entrance = deriveEntranceAssessment(transcript);
-  // 没有入口清单时 update 在落地阶段就被拒了（prior 为 undefined → invalid_progress_update），
-  // 不存在需要判定的成功 update。
-  if (!entrance) return;
-  const results = new Map<string, Extract<TranscriptEntry, { kind: 'tool_result' }>>();
-  for (const entry of transcript) {
-    if (entry.kind === 'tool_result') results.set(`${entry.turnIndex}:${entry.toolUseId}`, entry);
-  }
-  const knownAliases = aliasOrdinalsInTranscript(transcript);
-  const begin = transcript.find(entry => entry.kind === 'assistant'
-    && entry.toolCalls.some(call => call.tool === 'begin_research'));
-  let progress = progressFromEntrance(entrance, begin?.turnIndex ?? 0);
-
-  for (const entry of transcript) {
-    if (entry.kind !== 'assistant') continue;
-    for (const call of entry.toolCalls) {
-      const result = results.get(`${entry.turnIndex}:${call.toolUseId}`);
-      if (!result) continue;
-      if (call.tool === 'update_research_progress') {
-        const update = result.isError ? undefined : parseResearchProgressUpdate(call.input);
-        const transition = update && applyResearchProgressUpdate(progress, update, knownAliases, entry.turnIndex);
-        if (!transition?.ok) continue;
-        if (!progressStateEqual(progress, transition.progress)) turnProgress.set(entry.turnIndex, 'progress');
-        progress = transition.progress;
-        continue;
-      }
-      // 检索调用携带的 assessment 提案同样改变进展状态，不重放就会把「早已 supported」误判成
-      // 首次落位，让后续 no-op update 看起来有实质。
-      if (call.tool !== 'search_books' && call.tool !== 'search_web') continue;
-      const proposal = parseEvidenceAssessment(call.input.assessment);
-      if (!proposal || TRANSITION_REJECTION_CODES.has(result.errorCode ?? '')) continue;
-      const transition = applyProgressProposal(progress, proposal, knownAliases, entry.turnIndex);
-      if (transition.ok) progress = transition.progress;
-    }
-  }
-}
-
 export function createLoopGuard(limits: ResearchLoopLimits, deps: LoopGuardDeps): LoopGuard {
   return {
     async check(stats): Promise<LoopGuardVerdict> {
@@ -283,7 +195,6 @@ export function createLoopGuard(limits: ResearchLoopLimits, deps: LoopGuardDeps)
         const counts = await deps.newCandidateCountsByTurn(researchSessionId);
         const transcript = deps.loadTranscript ? await deps.loadTranscript(researchSessionId) : [];
         const progress = reduceResearchTurnProgress(transcript, counts);
-        markMaterialProgressUpdates(transcript, progress);
         dimension = protocolRepairExceeded(turnCount, activeLimits, progress)
           ? 'protocol_repair_exhausted'
           : noProgressExceeded(turnCount, activeLimits, progress)

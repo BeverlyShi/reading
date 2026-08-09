@@ -13,9 +13,9 @@
  * 跨进程重建同一份 transcript 必须得到同一份 streak / 已消费动作集合，否则重启一次就等于
  * 放过了本该在上一进程收口的空转。
  *
- * 阶段 2（WP-8）已经把 revision 身份换成 research/evidenceRevision.ts 的真派生，本文件不再
- * 生产代用 id。剩下的一处替换点是 newAliasCountsByTurn（streak 派生仍从结果展示文本扫别名，
- * 见该函数注释）。
+ * 阶段 2（WP-8）已经把 revision 身份换成 research/evidenceRevision.ts 的真派生；阶段 3 又把
+ * streak 的「这一轮有没有新证据」从结果展示文本扫别名换成登记簿事实（citableCountsByTurn），
+ * 至此本文件不再解析任何模型可见文本。
  */
 
 import type { ResearchSessionV2, TranscriptEntry } from '../protocol';
@@ -26,6 +26,7 @@ import {
   isGuardClosureDimension,
   stopReasonForBlockedReasonCode,
   type GuardClosureDimension,
+  type ResearchStopReason,
 } from './researchStopReason';
 import {
   EMPTY_NO_REVISION_STREAKS,
@@ -136,36 +137,31 @@ export function forcedClosureDimensionOf(session: ResearchSessionV2): GuardClosu
 
 // ── transcript 派生：streak 与已消费动作 ────────────────────────────────────
 
-/** 与 sufficiencyCheckpoint.ts 同一口径的别名扫描（工具结果展示文本里的 src_N）。 */
-const ALIAS_PATTERN = /\bsrc_(\d+)\b/g;
-
 type ToolResultEntry = Extract<TranscriptEntry, { kind: 'tool_result' }>;
 type AssistantEntry = Extract<TranscriptEntry, { kind: 'assistant' }>;
 
 /**
- * 只有产生**新**别名的轮次才算 new_revision——同一轮内重复出现的别名与旧别名都不计。
+ * 逐轮新增可引用别名数，即「这一轮有没有形成新 Evidence Revision」的事实来源。
  *
- * 阶段 2（WP-8）**没有**动这里：它喂的是 streak / loopGuard 的「连续零新增候选」，与 Gate 的
- * 触发单位是两件事。换成登记簿事实要先决定「非 citable 候选算不算进展」（文本扫描算，
- * citable 口径不算），那是 guard 语义的改动，不该混在 revision 迁移里做。
+ * 阶段 3（§五-阶段3 第 5 项）：从工具结果展示文本扫 `src_N` 换成登记簿事实——调用方
+ * （loopDriver.readTurnFacts）本来就已经为 revision 派生读了 citable 候选与
+ * candidateAcquisitionTurns（alias → 产出轮次），两者做一次分组即得。这样 Policy 的
+ * `new_revision` 与 evidenceRevision.ts 的 revision 切分口径**完全一致**，不再是文本近似。
+ *
+ * 与 loopGuard 的 `newCandidateCountsByTurn`（registryAttemptStore，含非 citable 候选）仍是两把
+ * 尺子：guard 判的是「这一轮登记了任何东西没有」，这里判的是「有没有新的可引用证据」，
+ * 后者才是 revision 与 Gate 触发的定义。不合并成一处，避免把两种语义压成一个数字。
  */
-function newAliasCountsByTurn(transcript: TranscriptEntry[]): Map<number, number> {
-  const seen = new Set<string>();
+export function citableCountsByTurn(
+  aliasOrdinals: readonly number[],
+  turnByAlias: ReadonlyMap<number, number> | undefined,
+): Map<number, number> {
   const counts = new Map<number, number>();
-  // 排序不依赖存储层的 ORDER BY：跨进程重建必须逐字得到同一结论，别名「首次出现在哪一轮」
-  // 只有在稳定顺序下才是确定的。
-  const results = transcript
-    .filter((entry): entry is ToolResultEntry => entry.kind === 'tool_result' && !entry.isError)
-    .sort((a, b) => (a.turnIndex - b.turnIndex) || (a.ordinal - b.ordinal));
-  for (const result of results) {
-    let fresh = 0;
-    for (const match of result.content.matchAll(ALIAS_PATTERN)) {
-      const alias = `src_${match[1]}`;
-      if (seen.has(alias)) continue;
-      seen.add(alias);
-      fresh += 1;
-    }
-    counts.set(result.turnIndex, (counts.get(result.turnIndex) ?? 0) + fresh);
+  if (!turnByAlias) return counts;
+  for (const ordinal of aliasOrdinals) {
+    const turnIndex = turnByAlias.get(ordinal);
+    if (turnIndex === undefined) continue;
+    counts.set(turnIndex, (counts.get(turnIndex) ?? 0) + 1);
   }
   return counts;
 }
@@ -213,10 +209,9 @@ function acquisitionOutcomeKindOf(
 export function deriveNoRevisionStreaks(
   transcript: TranscriptEntry[],
   turnCount: number,
+  newCitableCountsByTurn: ReadonlyMap<number, number> = new Map(),
 ): NoRevisionStreaks {
-  // 后续替换点：新增候选事实可改由 registry 的逐轮候选登记给出（registryAttemptStore 的
-  // newCandidateCountsByTurn），不再从结果展示文本扫别名——见 newAliasCountsByTurn 头注释。
-  const progress = reduceResearchTurnProgress(transcript, newAliasCountsByTurn(transcript));
+  const progress = reduceResearchTurnProgress(transcript, new Map(newCitableCountsByTurn));
   const byTurn = resultsByTurn(transcript);
   let streaks = { ...EMPTY_NO_REVISION_STREAKS };
   for (let turnIndex = 0; turnIndex < turnCount; turnIndex += 1) {
@@ -258,9 +253,10 @@ export function acquisitionTurnCountOf(transcript: TranscriptEntry[]): number {
 export function noRevisionOutcomeOf(
   transcript: TranscriptEntry[],
   turnIndex: number,
+  newCitableCountsByTurn: ReadonlyMap<number, number> = new Map(),
 ): AcquisitionOutcomeKind | undefined {
   if (turnIndex < 0) return undefined;
-  const progress = reduceResearchTurnProgress(transcript, newAliasCountsByTurn(transcript));
+  const progress = reduceResearchTurnProgress(transcript, new Map(newCitableCountsByTurn));
   const kind = acquisitionOutcomeKindOf(turnIndex, progress, resultsByTurn(transcript));
   return kind && kind !== 'new_revision' ? kind : undefined;
 }
@@ -300,6 +296,8 @@ export interface LoopSnapshotFacts {
   guard: PolicyGuardVerdict;
   forcedClosure?: GuardClosureDimension;
   allSourcesExhausted: boolean;
+  /** 阶段 3：剩余 required 缺口全部 blocked 时的终止原因（canonical 快照给出，见 §3.5） */
+  remainingGapsBlocked?: ResearchStopReason;
   hasCitableEvidence: boolean;
   latestRevisionId?: string;
   latestAssessment?: PolicyAssessment;
@@ -308,6 +306,8 @@ export interface LoopSnapshotFacts {
   transcript: TranscriptEntry[];
   /** deriveBudgetState().turnCount：已经跑完的轮数，同时是下一轮的 turnIndex */
   turnCount: number;
+  /** 阶段 3：逐轮新增可引用别名数（citableCountsByTurn），streak 的 new_revision 判据 */
+  newCitableCountsByTurn?: ReadonlyMap<number, number>;
 }
 
 export function buildLoopSnapshot(facts: LoopSnapshotFacts): ResearchLoopSnapshot {
@@ -315,11 +315,12 @@ export function buildLoopSnapshot(facts: LoopSnapshotFacts): ResearchLoopSnapsho
     guard: facts.guard,
     ...(facts.forcedClosure ? { forcedClosure: facts.forcedClosure } : {}),
     allSourcesExhausted: facts.allSourcesExhausted,
+    ...(facts.remainingGapsBlocked ? { remainingGapsBlocked: facts.remainingGapsBlocked } : {}),
     hasCitableEvidence: facts.hasCitableEvidence,
     ...(facts.latestRevisionId ? { latestRevisionId: facts.latestRevisionId } : {}),
     ...(facts.latestAssessment ? { latestAssessment: facts.latestAssessment } : {}),
     ...(facts.evidenceAssessmentUnavailable ? { evidenceAssessmentUnavailable: true } : {}),
-    streaks: deriveNoRevisionStreaks(facts.transcript, facts.turnCount),
+    streaks: deriveNoRevisionStreaks(facts.transcript, facts.turnCount, facts.newCitableCountsByTurn),
     // 阶段 1 没有 Action Resolver（§五-阶段4 第 2 项才引入），换向次数恒 0。
     resolverRedirectsUsed: 0,
     consumedActionKeys: consumedActionKeysOf(facts.transcript),

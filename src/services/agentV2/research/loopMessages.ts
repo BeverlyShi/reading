@@ -10,6 +10,7 @@
 
 import type { LlmMessage } from '../../llm/types';
 import type { ResearchSessionV2, SearchToolResult, TranscriptEntry } from '../protocol';
+import type { CanonicalProgressSnapshot } from './researchProgress';
 import { RESEARCHER_SYSTEM_PROMPT, buildContractSummary } from './researcherPrompt';
 
 /**
@@ -45,6 +46,38 @@ export function assembleMessages(
     }
   }
   return messages;
+}
+
+const PROGRESS_STATUS_LABELS: Record<CanonicalProgressSnapshot['dimensions'][number]['status'], string> = {
+  supported: '已支持',
+  missing: '仍缺',
+  blocked: '已判定取不到（不要再为它检索）',
+};
+
+/**
+ * 阶段 3（方案 §3.5）：canonical progress 快照 → 模型可见的研究进度消息。
+ *
+ * 为什么必须有这条消息：canonical 状态的唯一写入者已经换成受校验的 Gate 判定，而那份判定
+ * **不在**模型可见的 transcript 里（GateAssessmentRecord 是 Runtime 元信息，assembleMessages
+ * 只渲染 text/toolCalls）。不给这条消息，代码会按 canonical 拒绝动作，模型却只能靠历史工具结果
+ * 自己重建状态——方案原文点名禁止的那种分裂（§3.5 倒数第二段）。
+ *
+ * 位置：由调用方 push 在整段 transcript **之后**（同 Gate 判足时的 handoff 消息），前缀逐字节
+ * 稳定性因此不受影响——每轮只在尾部追加，已生成的历史消息一个字不改。
+ */
+export function buildCanonicalProgressMessage(snapshot: CanonicalProgressSnapshot): string {
+  const lines = ['研究进度（由系统依据受校验的证据判定维护，你不能修改它，只能据此决定下一步）：'];
+  for (const dimension of snapshot.dimensions) {
+    const aliases = dimension.supportingAliases.length > 0
+      ? `，支撑证据 ${dimension.supportingAliases.join('、')}`
+      : '';
+    lines.push(`- [${dimension.necessity}] ${dimension.id} ${dimension.label}：`
+      + `${PROGRESS_STATUS_LABELS[dimension.status]}${aliases}`);
+  }
+  lines.push(snapshot.openRequiredGapIds.length > 0
+    ? `仍开放的 required 缺口：${snapshot.openRequiredGapIds.join('、')}。检索的 gapId 只能取这些值。`
+    : '没有仍开放的 required 缺口：不要再检索，直接提交答案。');
+  return lines.join('\n');
 }
 
 /**

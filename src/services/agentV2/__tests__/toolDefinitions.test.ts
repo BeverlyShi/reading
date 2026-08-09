@@ -40,7 +40,6 @@ const CONSUMED_TOP_LEVEL_FIELDS: Record<string, string[]> = {
   request_clarification: ['question', 'candidateRefs'],
   report_restricted: [],
   begin_research: ['evidenceGoal', 'complexity', 'resolvedQuestion', 'refs', 'sourceMode', 'answerRequirements', 'assessment'],
-  update_research_progress: ['patches'],
   search_books: ['query', 'targetRefs', 'queryLanguage', 'gapId'],
   search_web: ['query', 'freshness', 'topic', 'queryLanguage', 'gapId'],
   read_page: ['alias'],
@@ -162,20 +161,13 @@ describe('FIRST_TURN_TOOLS', () => {
     }
   });
 
-  it('update_research_progress 只暴露增量 patch，且禁止终态或单独调用', () => {
+  // 阶段 3（§五-阶段3 第 3 项）：canonical 状态的唯一写入者是受校验的 Gate 判定，
+  // Researcher 不再有 update_research_progress 这个写入口——预期中的工具契约变化。
+  it('研究轮工具面不再暴露 update_research_progress（阶段 3 契约变化）', () => {
     const tools = researchPhaseTools('none') as ToolSchema[];
-    const update = tools.find(t => t.function.name === 'update_research_progress')!;
-    const patches = update.function.parameters.properties.patches as {
-      minItems: number;
-      items: { properties: Record<string, unknown>; required: string[] };
-    };
-    expect(update.function.parameters.required).toEqual(['patches']);
-    expect(patches.minItems).toBe(1);
-    expect(Object.keys(patches.items.properties).sort()).toEqual(['dimensionId', 'supportingAliases']);
-    expect(patches.items.required).toEqual(['dimensionId', 'supportingAliases']);
-    expect(update.function.description).toContain('仅在决定继续研究');
-    expect(update.function.description).toContain('不得单独调用');
-    expect(update.function.description).toContain('直接调用 submit_answer');
+    expect(tools.find(t => t.function.name === 'update_research_progress')).toBeUndefined();
+    expect((researchPhaseTools('book_only') as ToolSchema[])
+      .find(t => t.function.name === 'update_research_progress')).toBeUndefined();
   });
 });
 
@@ -299,13 +291,13 @@ describe('buildBeginResearchToolResult', () => {
 describe('researchPhaseTools · 按来源约束过滤（BEV-368 P1-2）', () => {
   it("mode='book_only' → 不含 search_web/read_page，只剩 search_books/submit_answer", () => {
     expect(toolNames(researchPhaseTools('book_only'))).toEqual([
-      'search_books', 'submit_answer', 'update_research_progress',
+      'search_books', 'submit_answer',
     ]);
   });
 
   it.each(['none', 'web_required', 'no_retrieval'] as const)("mode=%s → 全集不变", mode => {
     expect(toolNames(researchPhaseTools(mode))).toEqual([
-      'read_page', 'search_books', 'search_web', 'submit_answer', 'update_research_progress',
+      'read_page', 'search_books', 'search_web', 'submit_answer',
     ]);
   });
 });

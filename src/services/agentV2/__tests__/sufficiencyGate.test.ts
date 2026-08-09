@@ -257,6 +257,44 @@ describe('Evidence Sufficiency Gate', () => {
     }, NO_PAGE_BUDGET)).toBeUndefined();
   });
 
+  // 阶段 3（§五-阶段3 第 6 项）：canonical 已把缺口判死（blocked）或判定指向根本不存在的
+  // 缺口时，同样不生成自动动作——openRequiredGapIds 只收「仍可取证」的 required gap，
+  // 映射不出安全动作就整批放弃，本轮降级为 Researcher 自主取证（阶段 4 交给 Action Resolver）。
+  it('取证意图指向已 blocked / 不存在的 gap 时不生成自动动作，fail-safe 回解析路径', () => {
+    const base: SufficiencyCheckpoint = {
+      evidenceRevisionId: REVISION_ID,
+      input: {
+        ...s03,
+        checklist: [{ id: 'blocked', label: '取不到', necessity: 'required' }],
+      },
+      // canonical 判定该缺口已 blocked（来源耗尽/尝试上限），因此不在开放集合里
+      openRequiredGapIds: [],
+      canonicalProgress: {
+        answerDimensions: [
+          { id: 'blocked', label: '取不到', necessity: 'required', status: 'blocked', supportingAliases: [], attempts: 3, lastUpdatedTurn: 3 },
+        ],
+      },
+      currentQueriesByGap: { blocked: 'old blocked query' },
+      searchTemplatesByGap: {
+        blocked: { tool: 'search_books', input: { query: 'old blocked query', targetRefs: ['book:b1'], gapId: 'blocked' } },
+      },
+    };
+    const insufficient = {
+      verdict: 'insufficient' as const,
+      decisionReason: '仍缺证据。',
+      dimensions: [{ id: 'blocked', status: 'missing' as const, supportingAliases: [], analysis: '仍缺。' }],
+      nextAcquisitions: [{
+        kind: 'search' as const, gapId: 'blocked', query: 'new query', queryLanguage: 'en' as const, rationale: '再搜。',
+      }],
+    };
+    expect(acquisitionCallsFromGate(base, insufficient, NO_PAGE_BUDGET)).toBeUndefined();
+    // 指向 canonical 里根本不存在的维度：同样整批放弃
+    expect(acquisitionCallsFromGate(base, {
+      ...insufficient,
+      nextAcquisitions: [{ ...insufficient.nextAcquisitions[0], gapId: 'ghost' }],
+    }, NO_PAGE_BUDGET)).toBeUndefined();
+  });
+
   // ── WP-9：精读快速路径的映射（方案 §3.6 第 2 条路径）──────────────────────
   describe('expand_page → read_page 合成动作', () => {
     const checkpoint: SufficiencyCheckpoint = {

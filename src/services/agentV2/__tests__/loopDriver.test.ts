@@ -60,6 +60,7 @@ import type { SufficiencyGateService } from '../research/sufficiencyGate';
 import { FORCED_CLOSURE_MAX_TOKENS } from '../research/researcherCall';
 import { assembleMessages } from '../research/loopMessages';
 import { deriveEntranceAssessment } from '../research/evidenceAssessment';
+import { deriveResearchProgress } from '../research/researchProgress';
 import type { LlmMessage } from '../../llm/types';
 import type { ResearcherCallInput, ResearcherCallService } from '../services';
 import { searchBooks } from '../research/tools/searchBooks';
@@ -446,7 +447,13 @@ describe('run · 单跳快速路径', () => {
       signal: new AbortController().signal,
     })).resolves.toMatchObject({ kind: 'answer_submitted', answerDraft: '可恢复回答' });
 
-    expect(resumedInput?.messages).toEqual(expectedMessages);
+    // 阶段 3（§3.5）：canonical 进度快照作为**尾部**消息追加（同 Gate 判足时的 handoff），
+    // 前缀逐字节不变——恢复重建的前缀仍与崩溃前完全一致，只是尾部多一条系统维护的进度。
+    expect(resumedInput?.messages.slice(0, expectedMessages.length)).toEqual(expectedMessages);
+    expect(resumedInput?.messages).toHaveLength(expectedMessages.length + 1);
+    expect(resumedInput?.messages[expectedMessages.length]).toMatchObject({ role: 'user' });
+    expect(String(resumedInput?.messages[expectedMessages.length].content))
+      .toContain('研究进度（由系统依据受校验的证据判定维护');
     expect(deriveEntranceAssessment(await transcriptStore.loadTranscript(SESSION_ID))).toEqual(SEED_ASSESSMENT);
   });
 
@@ -845,10 +852,16 @@ describe('run · 多轮', () => {
     const turnIndexes = new Set(transcript.map(e => e.turnIndex));
     expect(turnIndexes).toEqual(new Set([0, 1, 2]));
 
-    // 前缀稳定性：第 2 次模型调用看到的 messages 是第 1 次的严格前缀 + 尾部追加
+    // 前缀稳定性：第 2 次模型调用看到的 messages 是第 1 次的严格前缀 + 尾部追加。
+    // 阶段 3（§3.5）起每轮尾部多挂一条 canonical 进度消息（同 Gate 判足时的 handoff），它不
+    // 落 transcript、逐轮重算，所以「共享前缀」是**去掉这条尾巴之后**的部分——历史消息仍然
+    // 一个字节都没被改写，这正是自动前缀缓存要的性质。
     const first = capturedCalls[0].messages;
     const second = capturedCalls[1].messages;
-    expect(second.slice(0, first.length)).toEqual(first);
+    const firstBody = first.slice(0, first.length - 1);
+    expect(String(first[first.length - 1].content)).toContain('研究进度（由系统依据受校验的证据判定维护');
+    expect(String(second[second.length - 1].content)).toContain('研究进度（由系统依据受校验的证据判定维护');
+    expect(second.slice(0, firstBody.length)).toEqual(firstBody);
     expect(second.length).toBeGreaterThan(first.length);
   });
 });
@@ -864,7 +877,8 @@ describe('run · 工具注册状态机', () => {
     await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
 
     const names = (capturedCalls[0].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
-    expect(names).toEqual(['read_page', 'search_books', 'search_web', 'submit_answer', 'update_research_progress']);
+    // 阶段 3：工具面不再有 update_research_progress（canonical 状态由 Gate 判定唯一写入）
+    expect(names).toEqual(['read_page', 'search_books', 'search_web', 'submit_answer']);
     expect(capturedCalls[0].toolChoice).toBe('required');
   });
 
@@ -1110,7 +1124,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
 
     expect(outcome.kind).toBe('answer_submitted');
     expect((capturedCalls[0].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name).sort())
-      .toEqual(['read_page', 'search_books', 'search_web', 'submit_answer', 'update_research_progress']);
+      .toEqual(['read_page', 'search_books', 'search_web', 'submit_answer']);
   });
 
   it('同一 revision 重放复用已完成 Gate operation，不二次调用判官', async () => {
@@ -1711,7 +1725,7 @@ describe('搜索 assessment 与最终提交停止语义分离', () => {
     // 不再从搜索 verdict 推导停止。第二轮仍暴露完整研究工具集，由模型主动 submit_answer。
     const secondTurnTools = (capturedCalls[1].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
     expect(secondTurnTools).toEqual([
-      'read_page', 'search_books', 'search_web', 'submit_answer', 'update_research_progress',
+      'read_page', 'search_books', 'search_web', 'submit_answer',
     ]);
     expect(capturedCalls[1].toolChoice).toBe('required');
 
@@ -1769,10 +1783,187 @@ describe('搜索 assessment 与最终提交停止语义分离', () => {
     expect(rejected).toMatchObject({ errorCode: 'all_required_supported', isError: true });
     const secondTurnTools = (capturedCalls[1].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
     expect(secondTurnTools).toEqual([
-      'read_page', 'search_books', 'search_web', 'submit_answer', 'update_research_progress',
+      'read_page', 'search_books', 'search_web', 'submit_answer',
     ]);
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.terminationReason).toBeUndefined();
+  });
+});
+
+// ── 阶段 3：canonical progress 的唯一写入者（方案 §3.5 / §五-阶段3）────────────
+
+describe('阶段3 · Gate 判定是 canonical progress 的唯一写入者', () => {
+  const twoGaps = {
+    answerDimensions: [
+      { id: 'd1', label: '定义', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [] },
+      { id: 'd2', label: '机制', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [] },
+    ],
+    verdict: 'insufficient' as const,
+  };
+
+  function progressMessageOf(messages: ResearcherCallInput['messages']): string {
+    const last = messages[messages.length - 1];
+    return String(last?.content ?? '');
+  }
+
+  it('Gate 判定落进 transcript 并驱动 canonical：下一轮开放缺口与进度消息都随之收窄', async () => {
+    const judge = vi.fn(async () => ({
+      verdict: 'insufficient' as const,
+      decisionReason: '只覆盖了定义。',
+      dimensions: [
+        { id: 'd1', status: 'supported' as const, supportingAliases: ['src_1'], analysis: '定义已出现。' },
+        { id: 'd2', status: 'missing' as const, supportingAliases: [], analysis: '机制未出现。' },
+      ],
+      // 意图指向的 gap 没有检索模板（seed 用的是 d1），映射不出安全动作 → fail-open 回 Researcher
+      nextAcquisitions: [{
+        kind: 'search' as const, gapId: 'd2', query: 'mechanism evidence', queryLanguage: 'en' as const,
+        rationale: '补查机制。',
+      }],
+    }));
+    const { deps, capturedCalls } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge },
+      scripts: [{
+        toolCalls: [{
+          id: 'tu-submit', name: 'submit_answer',
+          args: { coverage: 'partial', answerDraft: '要点 [[cite:src_1]]', limitations: ['d2 机制尚未取证'] },
+        }],
+      }],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialAssessment: twoGaps,
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1', gapId: 'd1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+    expect(outcome.kind).toBe('answer_submitted');
+
+    // 1) 判定作为结构化事实落在本轮 assistant 记录上（模型看不到它，见 assembleMessages）
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const withGate = transcript.filter(
+      (entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> =>
+        entry.kind === 'assistant' && entry.gateAssessment !== undefined,
+    );
+    expect(withGate).toHaveLength(1);
+    expect(withGate[0].gateAssessment).toMatchObject({
+      verdict: 'insufficient',
+      evidenceRevisionId: expect.stringMatching(/^rev_[0-9a-f]+$/),
+      dimensions: [
+        { id: 'd1', status: 'supported', supportingAliases: ['src_1'] },
+        { id: 'd2', status: 'missing', supportingAliases: [] },
+      ],
+    });
+
+    // 2) canonical 归约结果与之一致：Researcher 没有写过任何进度，d1 仍变成 supported
+    const knownAliases = await registryStore.knownAliasOrdinals(SESSION_ID);
+    const progress = deriveResearchProgress(transcript, knownAliases);
+    expect(progress?.answerDimensions[0]).toMatchObject({ status: 'supported', supportingAliases: ['src_1'] });
+    expect(progress?.answerDimensions[1]).toMatchObject({ status: 'missing' });
+
+    // 3) 模型拿到的是同一份状态（§3.5 末段：不能只让代码用 canonical，模型自行重建）
+    const message = progressMessageOf(capturedCalls[0].messages);
+    expect(message).toContain('d1 定义：已支持，支撑证据 src_1');
+    expect(message).toContain('d2 机制：仍缺');
+    expect(message).toContain('仍开放的 required 缺口：d2');
+  });
+
+  it('模型波动不动摇 canonical：第二次判定把已 supported 改回 missing 也不回退', async () => {
+    const judge = vi.fn()
+      .mockResolvedValueOnce({
+        verdict: 'insufficient',
+        decisionReason: '定义已覆盖，机制未覆盖。',
+        dimensions: [
+          { id: 'd1', status: 'supported', supportingAliases: ['src_1'], analysis: '定义已出现。' },
+          { id: 'd2', status: 'missing', supportingAliases: [], analysis: '机制未出现。' },
+        ],
+        nextAcquisitions: [{
+          kind: 'search' as const, gapId: 'd2', query: 'mechanism explanation evidence',
+          queryLanguage: 'en', rationale: '补查机制。',
+        }],
+      })
+      .mockResolvedValueOnce({
+        // 第二次判定漏掉 d2、并把 d1 改回 missing——两种模型波动一次到位
+        verdict: 'insufficient',
+        decisionReason: '重新判定。',
+        dimensions: [
+          { id: 'd1', status: 'missing', supportingAliases: [], analysis: '又看不出来了。' },
+          { id: 'd2', status: 'missing', supportingAliases: [], analysis: '仍未出现。' },
+        ],
+        nextAcquisitions: [{
+          kind: 'search' as const, gapId: 'd1', query: 'definition again', queryLanguage: 'en', rationale: '重搜。',
+        }],
+      });
+    const { deps, capturedCalls } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge },
+      scripts: [
+        { toolCalls: [{ id: 'tu-2', name: 'search_books', args: { query: 'q2', gapId: 'd2', targetRefs: [] } }] },
+        {
+          toolCalls: [{
+            id: 'tu-submit', name: 'submit_answer',
+            args: { coverage: 'partial', answerDraft: '要点 [[cite:src_1]]', limitations: ['d2 机制尚未取证'] },
+          }],
+        },
+      ],
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
+    });
+    await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialAssessment: twoGaps,
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1', gapId: 'd1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(judge).toHaveBeenCalledTimes(2);
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const knownAliases = await registryStore.knownAliasOrdinals(SESSION_ID);
+    const progress = deriveResearchProgress(transcript, knownAliases);
+    expect(progress?.answerDimensions[0]).toMatchObject({ status: 'supported', supportingAliases: ['src_1'] });
+    // 第二轮模型看到的进度同样不回退
+    expect(progressMessageOf(capturedCalls[1].messages)).toContain('d1 定义：已支持，支撑证据 src_1');
+  });
+
+  it('逐 gap 尝试上限判死剩余缺口 → 强制收口走 partial 出口，closureReason 落库', async () => {
+    const { deps, capturedCalls } = await setup({
+      scripts: [
+        { toolCalls: [{ id: 'tu-2', name: 'search_books', args: { query: 'q2', gapId: SEED_GAP_ID, targetRefs: [] } }] },
+        { toolCalls: [{ id: 'tu-3', name: 'search_books', args: { query: 'q3', gapId: SEED_GAP_ID, targetRefs: [] } }] },
+        {
+          toolCalls: [{
+            id: 'tu-submit', name: 'submit_answer',
+            args: {
+              coverage: 'partial',
+              answerDraft: '要点 [[cite:src_1]]',
+              limitations: [`${SEED_GAP_ID} 反复检索仍未取到证据`],
+            },
+          }],
+        },
+      ],
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')], q3: [bookHit('c3')] },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1', gapId: SEED_GAP_ID } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
+    // 第三个模型轮是收口轮：只剩 submit_answer
+    expect((capturedCalls[2].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name))
+      .toEqual(['submit_answer']);
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.closureReason).toBe('gap_attempt_limit');
+    expect(session?.terminationReason).toBe('forced_closure:gap_attempt_limit');
   });
 });
 

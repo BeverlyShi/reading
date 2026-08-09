@@ -36,6 +36,7 @@ import {
   type GuardClosureDimension,
 } from '../research/researchStopReason';
 import { DEFAULT_LOOP_LIMITS } from '../research/loopGuard';
+import { closureReasonForGuardDimension } from '../protocol';
 
 const GUARD_DIMENSIONS: GuardClosureDimension[] = [
   'max_turns',
@@ -46,6 +47,8 @@ const GUARD_DIMENSIONS: GuardClosureDimension[] = [
   'duplicate_query_loop',
   'protocol_repair_exhausted',
   'sources_exhausted',
+  // 阶段 3 接通：剩余 required 缺口全部被逐 gap 尝试上限判死
+  'gap_attempt_limit',
 ];
 
 function assessment(overrides: Partial<PolicyAssessment> = {}): PolicyAssessment {
@@ -612,8 +615,16 @@ describe('ResearchStopReason 映射（§3.5 / §3.10）', () => {
       .toThrow(/不是 BLOCKED 出口/);
   });
 
-  it('阶段 3/4 才接通的终止原因暂无 guard 维度，但不静默变别的值', () => {
-    expect(guardDimensionForStopReason({ kind: 'gap_attempt_limit', gapId: 'gap-1' })).toBeNull();
+  // 阶段 3：gap_attempt_limit 已接通事实来源（canonical 快照的逐 gap blocked），因此有了自己的
+  // guard 维度与 ClosureReason；反解回 stop reason 时拿不回 gapId（那一列只存维度），不伪造。
+  it('gap_attempt_limit 接通后有专属 guard 维度，且往返不伪造 gapId', () => {
+    expect(guardDimensionForStopReason({ kind: 'gap_attempt_limit', gapId: 'gap-1' }))
+      .toBe('gap_attempt_limit');
+    expect(stopReasonForGuardDimension('gap_attempt_limit')).toEqual({ kind: 'gap_attempt_limit' });
+    expect(closureReasonForGuardDimension('gap_attempt_limit')).toBe('gap_attempt_limit');
+  });
+
+  it('阶段 4 才接通的终止原因暂无 guard 维度，但不静默变别的值', () => {
     expect(guardDimensionForStopReason({ kind: 'tool_forbidden', tool: 'search_web' })).toBeNull();
     expect(guardDimensionForStopReason({ kind: 'no_usable_evidence' })).toBeNull();
   });

@@ -21,12 +21,19 @@
  * 非 forced 的搜索调用只负责追加研究结果；即使旧 transcript 或绕过 tool schema 的模型输出在
  * 旧 transcript 的搜索 assessment 里携带 sufficient_*，也不会由落地层推导强制收口。最终充分性只由
  * submit_answer 表达；预算、no-progress 等机械 guard 的强制收口语义不变。
+ *
+ * 阶段 3（方案 §3.5）：canonical progress 的唯一写入者是受校验的 Gate 判定——它由 loopDriver
+ * 交给 landTurn，随本轮 assistant 记录一起落库（LandTurnInput.gateAssessment）。
+ * landProgressUpdates 保留原样但**新运行不再有调用方**（工具面已删 update_research_progress，
+ * 见 toolDefinitions.ts）：旧 transcript 的恢复重放仍要走它，删掉就等于让老会话恢复时报
+ * unknown_tool（§3.12 第 5 条）。
  */
 
 import {
   assertSubmitAnswerArgs,
   isSufficientVerdict,
   ProtocolValidationError,
+  type GateAssessmentRecord,
   type ResearchSessionV2,
   type ResearcherLoopOutcome,
   type ResolvedScope,
@@ -87,6 +94,14 @@ export interface LandTurnInput {
    * turnCount 已 +1，与原判定时点的口径不一致。
    */
   forced?: boolean;
+  /**
+   * 阶段 3（§3.5）：本轮 Gate 对当前 Evidence Revision 的受校验判定，随 assistant 记录一起落库，
+   * 之后 canonical progress 只从这批记录重算。三个写入场景（见 loopDriver.mainLoop）：代码
+   * 合成的取证轮、Gate 判足后的提交轮、以及意图无法映射时交回 Researcher 的那一轮——都是
+   * 「本轮判过一次」的同一件事，不按轮型分叉。resume 补执行时由调用方从已落库的 assistant
+   * 记录原样带回，避免 upsert 覆盖时把它抹掉。
+   */
+  gateAssessment?: GateAssessmentRecord;
 }
 
 export type LandResult =
@@ -439,6 +454,7 @@ export async function landTurn(input: LandTurnInput): Promise<LandResult> {
     ordinal: 0,
     ...(text ? { text } : {}),
     toolCalls: fullToolCalls,
+    ...(input.gateAssessment ? { gateAssessment: input.gateAssessment } : {}),
   });
 
   const withOrdinal = withOrdinals(fullToolCalls);

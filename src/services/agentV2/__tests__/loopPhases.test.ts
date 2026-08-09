@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import type { ResearchSessionV2, TranscriptEntry } from '../protocol';
 import {
   buildLoopSnapshot,
+  citableCountsByTurn,
   consumedActionKeysOf,
   deriveNoRevisionStreaks,
   forcedClosureDimensionOf,
@@ -156,11 +157,24 @@ const BASE_TRANSCRIPT: TranscriptEntry[] = [
   toolResult(3, 1, 'c-3', 'status: empty'),
 ];
 
+/**
+ * 阶段 3（§五-阶段3 第 5 项）：「这一轮有没有新证据」的事实来源从工具结果展示文本扫 src_N
+ * 换成登记簿事实（逐轮新增可引用别名数，由 loopDriver 从 citable 候选 + 取证轮映射算出）。
+ * 场景本身不变，只是把原先靠文本推断的那个数字改成显式传入——展示文本不再参与任何判定。
+ */
+const BASE_CITABLE_COUNTS = new Map([[1, 1]]);
+
 describe('deriveNoRevisionStreaks', () => {
   it('交接轮不计、新别名轮清零、随后连续空手各自累计', () => {
-    expect(deriveNoRevisionStreaks(BASE_TRANSCRIPT, 4)).toEqual({
+    expect(deriveNoRevisionStreaks(BASE_TRANSCRIPT, 4, BASE_CITABLE_COUNTS)).toEqual({
       evidence: 2, duplicate: 0, protocol: 0, source: 0,
     });
+  });
+
+  it('citableCountsByTurn：按 alias → 取证轮映射分组，映射缺席时不猜（空表）', () => {
+    expect(citableCountsByTurn([1, 2, 3], new Map([[1, 1], [2, 4], [3, 4]])))
+      .toEqual(new Map([[1, 1], [4, 2]]));
+    expect(citableCountsByTurn([1, 2], undefined)).toEqual(new Map());
   });
 
   it('新 revision 重置全部计数（空手在前、命中在后）', () => {
@@ -169,7 +183,7 @@ describe('deriveNoRevisionStreaks', () => {
       assistant(4, [{ toolUseId: 'c-4', tool: 'search_books', input: { query: 'q4' } }]),
       toolResult(4, 1, 'c-4', 'status: ok\n- src_2 [book] 新命中'),
     ];
-    expect(deriveNoRevisionStreaks(transcript, 5)).toEqual({
+    expect(deriveNoRevisionStreaks(transcript, 5, new Map([[1, 1], [4, 1]]))).toEqual({
       evidence: 0, duplicate: 0, protocol: 0, source: 0,
     });
   });
@@ -180,7 +194,8 @@ describe('deriveNoRevisionStreaks', () => {
       assistant(2, [{ toolUseId: 'c-2', tool: 'search_books', input: { query: 'q2' } }]),
       toolResult(2, 1, 'c-2', 'status: ok\n- src_1 [book] 还是同一条'),
     ];
-    expect(deriveNoRevisionStreaks(transcript, 3)).toEqual({
+    // 命中的是登记簿里已有的 src_1，没有新增可引用别名 → 该轮不产生 revision
+    expect(deriveNoRevisionStreaks(transcript, 3, BASE_CITABLE_COUNTS)).toEqual({
       evidence: 1, duplicate: 0, protocol: 0, source: 0,
     });
   });
@@ -196,7 +211,7 @@ describe('deriveNoRevisionStreaks', () => {
       assistant(3, [{ toolUseId: 'c-3', tool: 'search_books', input: { query: 'q3' } }]),
       toolResult(3, 1, 'c-3', 'status: rejected', 'invalid_arguments'),
     ];
-    expect(deriveNoRevisionStreaks(transcript, 4)).toEqual({
+    expect(deriveNoRevisionStreaks(transcript, 4, new Map())).toEqual({
       evidence: 0, duplicate: 2, protocol: 1, source: 0,
     });
   });
@@ -206,18 +221,18 @@ describe('deriveNoRevisionStreaks', () => {
       ...BASE_TRANSCRIPT,
       assistant(4, [{ toolUseId: 'c-4', tool: 'search_books', input: { query: 'q4' } }]),
     ];
-    expect(deriveNoRevisionStreaks(transcript, 5).evidence).toBe(3);
+    expect(deriveNoRevisionStreaks(transcript, 5, BASE_CITABLE_COUNTS).evidence).toBe(3);
   });
 
   it('跨进程重建结论不变：同一份持久化事实、乱序读出、分段重放都得到同一个 streak', () => {
-    const expected = deriveNoRevisionStreaks(BASE_TRANSCRIPT, 4);
+    const expected = deriveNoRevisionStreaks(BASE_TRANSCRIPT, 4, BASE_CITABLE_COUNTS);
     // 进程 B 从数据库读出的顺序不同（存储层不保证 ORDER BY 之外的稳定性）
     const shuffled = [...BASE_TRANSCRIPT].reverse();
-    expect(deriveNoRevisionStreaks(shuffled, 4)).toEqual(expected);
+    expect(deriveNoRevisionStreaks(shuffled, 4, BASE_CITABLE_COUNTS)).toEqual(expected);
     // 进程 C 先跑到 turn 2 就崩溃、重启后读同一份 transcript 继续——不归零、不重复累计
     const upToTurnTwo = BASE_TRANSCRIPT.filter(entry => entry.turnIndex <= 2);
-    expect(deriveNoRevisionStreaks(upToTurnTwo, 3).evidence).toBe(1);
-    expect(deriveNoRevisionStreaks(BASE_TRANSCRIPT, 4).evidence).toBe(2);
+    expect(deriveNoRevisionStreaks(upToTurnTwo, 3, BASE_CITABLE_COUNTS).evidence).toBe(1);
+    expect(deriveNoRevisionStreaks(BASE_TRANSCRIPT, 4, BASE_CITABLE_COUNTS).evidence).toBe(2);
   });
 });
 
@@ -271,6 +286,7 @@ describe('buildLoopSnapshot', () => {
       latestRevisionId: 'rev_a',
       transcript: BASE_TRANSCRIPT,
       turnCount: 4,
+      newCitableCountsByTurn: BASE_CITABLE_COUNTS,
     });
     expect(snapshot.streaks).toEqual({ evidence: 2, duplicate: 0, protocol: 0, source: 0 });
     expect(snapshot.resolverRedirectsUsed).toBe(0);

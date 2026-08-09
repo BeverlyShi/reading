@@ -14,9 +14,9 @@
  * 2. assessment 绑定 revision——绑定的不是最新 revision 即 stale，禁止用于路由与 packaging；
  * 3. 首次 no-revision 至多一次 Resolver 换向，之后按 empty/duplicate/protocol 各自预算收口。
  *
- * 不做的事（留给后续阶段，涉及处只留类型占位）：Evidence Revision 派生（阶段 2，
- * evidenceRevision.ts）、canonical progress 合并与逐 gap blocked 事实（阶段 3）、
- * Action Resolver 与 Gate intent → 工具动作的实际映射（阶段 4）。
+ * 不做的事（留给后续阶段，涉及处只留类型占位）：Action Resolver 与 Gate intent → 工具动作在
+ * 意图无法直接映射时的补全（阶段 4）。canonical progress 合并与逐 gap blocked 事实已由阶段 3
+ * 接通（research/researchProgress.ts），本文件只消费它给出的 remainingGapsBlocked 结论。
  */
 
 import { DEFAULT_LOOP_LIMITS } from './loopGuard';
@@ -193,6 +193,12 @@ export interface ResearchLoopSnapshot {
   forcedClosure?: GuardClosureDimension;
   /** 来自 tools/toolGate.allSourcesExhausted(contract, completedSourceRefs)（动作空间坍缩检测） */
   allSourcesExhausted: boolean;
+  /**
+   * 阶段 3（§3.5）：剩余 required 缺口**全部**被结构化执行事实判死时的终止原因，来自 canonical
+   * 快照（researchProgress.allRemainingGapsBlocked）。只承载执行事实（来源耗尽 / 单 gap 尝试
+   * 上限），Gate 判 missing 不会产出它——那只说明证据还不够，不是缺口取不到。
+   */
+  remainingGapsBlocked?: ResearchStopReason;
   /** 来自 registry.citableCandidatesForSession(...).length > 0 */
   hasCitableEvidence: boolean;
   /**
@@ -354,6 +360,9 @@ function closureRequest(state: ResearchLoopSnapshot): ResearchStopReason | null 
   if (state.guard.kind === 'blocked') return state.guard.stopReason;
   if (state.guard.kind === 'force_closure') return state.guard.stopReason;
   if (state.allSourcesExhausted) return { kind: 'source_exhausted' };
+  // 排在会话级标记之前：快照给出的原因带 gapId，比从 termination_reason 反解的维度信息更全
+  // （反解不出是哪个 gap，见 researchStopReason.ts）。
+  if (state.remainingGapsBlocked) return state.remainingGapsBlocked;
   if (state.forcedClosure) return stopReasonForGuardDimension(state.forcedClosure);
   return null;
 }

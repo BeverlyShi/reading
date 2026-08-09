@@ -32,8 +32,10 @@ import {
   assertResearcherAssistantTurn,
   assertSubmitAnswerArgs,
   type CitationQuote,
+  type GateAssessmentRecord,
   type ResearchAgentTracePhase,
   type ResearchBudgetState,
+  type ResearchProgress,
   type ResearchSessionV2,
   type ResearcherAssistantTurn,
   type ResearcherLoopOutcome,
@@ -54,10 +56,17 @@ import { MIN_VERIFIABLE_QUOTE_CHARS, normalizedLengthOf } from './quoteVerificat
 import { COVERAGE_SEARCH_CALLS_BUDGET, DEFAULT_RESEARCH_BUDGET, SINGLE_POINT_SEARCH_CALLS_BUDGET } from './limits';
 import { forcedClosureTools, researchPhaseTools, submitAnswerOnlyTools } from './toolDefinitions';
 import { FORCED_CLOSURE_MAX_TOKENS } from './researcherCall';
-import { assembleMessages } from './loopMessages';
+import { assembleMessages, buildCanonicalProgressMessage } from './loopMessages';
 import { callResearcherTurn } from './loopTurn';
 import { landTurn, scopeLabelsOf } from './loopLand';
-import { deriveResearchProgress } from './researchProgress';
+import {
+  allRemainingGapsBlocked,
+  applyGateAssessment,
+  canonicalProgressSnapshotOf,
+  deriveResearchProgress,
+  gapAcquisitionTurnsOf,
+  type CanonicalProgressSnapshot,
+} from './researchProgress';
 import { locateResumePoint } from './registryRecovery';
 import { groupCoverageRefs, resolveCoverageScope } from './tools/coverageBooks';
 import { allSourcesExhausted } from './tools/toolGate';
@@ -65,6 +74,7 @@ import {
   buildSufficientGateMessage,
   acquisitionCallsFromGate,
   deriveSufficiencyCheckpoint,
+  gateAssessmentRecordOf,
   type SufficiencyCheckpoint,
 } from './sufficiencyCheckpoint';
 import {
@@ -104,6 +114,7 @@ import {
 import {
   acquisitionTurnCountOf,
   buildLoopSnapshot,
+  citableCountsByTurn,
   consumedActionKeysOf,
   forcedClosureDimensionOf,
   guardDecisionOf,
@@ -405,16 +416,29 @@ function researchPromptBudgetOf(messages: LlmMessage[]): ResearchPromptBudgetTra
   };
 }
 
-/** 从已落库 transcript 的最近 assessment 取仍开放缺口；没有合法外形时保持缺省。 */
-function openGapIdsFromProgress(
-  transcript: TranscriptEntry[],
-  knownAliases: Set<number>,
-): string[] | undefined {
-  const progress = deriveResearchProgress(transcript, knownAliases);
-  if (!progress) return undefined;
-  return progress.answerDimensions
-    .filter(dimension => dimension.necessity === 'required' && dimension.status !== 'supported')
-    .map(dimension => dimension.id);
+/**
+ * 阶段 3（§3.5）：canonical progress 的重算。写入者只有受校验的 Gate 判定（transcript 上的
+ * GateAssessmentRecord），blocked 只来自结构化执行事实——会话级的目标来源耗尽由 facts 传入，
+ * 逐 gap 的尝试上限按已结算的取证轮数判。没有入口清单（begin_research 尚未落地/旧数据不完整）
+ * 时返回 undefined，调用方按「还没有 canonical 状态」处理。
+ *
+ * `pendingGateAssessment` 是本轮刚判出、尚未落 transcript 的那一份：喂给模型的进度消息必须带
+ * 上它，否则模型看到的是上一轮的旧状态，又要靠工具结果自己往前推。它同样只是并入同一个
+ * 归约器，不走第二套合并规则。
+ */
+function canonicalSnapshotOf(
+  facts: Pick<TurnFacts, 'canonicalProgress' | 'allSourcesExhausted' | 'acquisitionTurnsByGap'
+    | 'knownAliasOrdinals' | 'turnIndex'>,
+  pendingGateAssessment?: GateAssessmentRecord,
+): CanonicalProgressSnapshot | undefined {
+  if (!facts.canonicalProgress) return undefined;
+  const progress = pendingGateAssessment
+    ? applyGateAssessment(facts.canonicalProgress, pendingGateAssessment, facts.knownAliasOrdinals, facts.turnIndex)
+    : facts.canonicalProgress;
+  return canonicalProgressSnapshotOf(progress, {
+    ...(facts.allSourcesExhausted ? { allSourcesExhausted: true } : {}),
+    acquisitionTurnsByGap: facts.acquisitionTurnsByGap,
+  });
 }
 
 type SufficiencyGateOperationOutput =
@@ -477,6 +501,20 @@ interface TurnFacts {
   revision?: EvidenceRevision;
   /** 冻结契约的确定性哈希，与 revision 一起构成 Gate operation 的幂等键（§3.9） */
   taskContractHash: string;
+  /**
+   * 阶段 3（§3.5）：本轮开始时的 canonical progress（唯一写入者是受校验的 Gate 判定）。
+   * Gate 输入、Researcher 的进度消息、blocked 路由都从它派生，不各自现算（入口清单尚未落地
+   * 时缺省）。
+   */
+  canonicalProgress?: ResearchProgress;
+  /** 本轮开始时的 canonical 快照（= canonicalSnapshotOf(facts)，本轮判定尚未并入） */
+  canonicalSnapshot?: CanonicalProgressSnapshot;
+  /** 已登记别名全集，合并本轮 Gate 判定时复核 supportingAliases 用 */
+  knownAliasOrdinals: Set<number>;
+  /** 逐 gap 已结算的取证轮数（blocked 事实之一，见 researchProgress.gapAcquisitionTurnsOf） */
+  acquisitionTurnsByGap: ReadonlyMap<string, number>;
+  /** 逐轮新增可引用别名数（登记簿事实），Policy 的 no-revision streak 判据（§五-阶段3 第 5 项） */
+  newCitableCountsByTurn: ReadonlyMap<number, number>;
   /** 本轮是否发 Trace v2 相位事件（恢复后的第一轮不发，见下方「Trace v2」分节的判重策略） */
   emitPhaseTrace: boolean;
 }
@@ -538,11 +576,15 @@ type ResearcherTurnPlan =
   | { state: 'PACKAGE_COMPLETE'; handoff: string; closure?: GuardClosureDimension }
   | { state: 'PACKAGE_PARTIAL'; closure: GuardClosureDimension };
 
+/**
+ * 阶段 3（§3.5）：本轮若真的问过一次 Gate，它的受校验判定随本轮 assistant 记录一起落库
+ * （canonical progress 的唯一写入者）。exit 分支不带——那条路径本轮不再写 transcript。
+ */
 type TurnPlan =
   | { kind: 'exit'; outcome: ResearcherLoopOutcome }
   /** Gate 的下一批取证意图已被确定性映射成工具调用：本轮由代码直接落地，不问模型 */
-  | { kind: 'acquire'; calls: TranscriptToolCall[] }
-  | { kind: 'ask_researcher'; researcher: ResearcherTurnPlan };
+  | { kind: 'acquire'; calls: TranscriptToolCall[]; gateAssessment?: GateAssessmentRecord }
+  | { kind: 'ask_researcher'; researcher: ResearcherTurnPlan; gateAssessment?: GateAssessmentRecord };
 
 function closureOf(plan: ResearcherTurnPlan): GuardClosureDimension | undefined {
   return plan.state === 'ACQUIRE_EVIDENCE' ? undefined : plan.closure;
@@ -594,13 +636,25 @@ async function readTurnFacts(
   // 阶段 2（§3.3）：证据身份改由登记簿的结构化候选派生——search_books/search_web/read_page
   // 任何一个新增可引用别名都会形成新 revision，空结果/被拒/重复命中则沿用上一个。
   const taskContractHash = taskContractHashOf(session.contract);
+  const turnByAlias = await deps.registry.candidateAcquisitionTurns?.(researchSessionId);
   const revision = latestEvidenceRevision({
     researchSessionId,
     taskContractHash,
     candidates: citable,
-    turnByAlias: await deps.registry.candidateAcquisitionTurns?.(researchSessionId),
+    turnByAlias,
     now: deps.now(),
   });
+
+  const knownAliasOrdinals = await deps.registry.knownAliasOrdinals?.(researchSessionId) ?? new Set<number>();
+  const canonicalProgress = deriveResearchProgress(transcript, knownAliasOrdinals);
+  const canonicalFacts = {
+    turnIndex: budget.turnCount,
+    allSourcesExhausted: collapsed,
+    knownAliasOrdinals,
+    acquisitionTurnsByGap: gapAcquisitionTurnsOf(transcript),
+    ...(canonicalProgress ? { canonicalProgress } : {}),
+  };
+  const canonicalSnapshot = canonicalSnapshotOf(canonicalFacts);
 
   return {
     turnIndex: budget.turnCount,
@@ -612,6 +666,11 @@ async function readTurnFacts(
     transcript,
     ...(revision ? { revision } : {}),
     taskContractHash,
+    ...(canonicalProgress ? { canonicalProgress } : {}),
+    ...(canonicalSnapshot ? { canonicalSnapshot } : {}),
+    knownAliasOrdinals: canonicalFacts.knownAliasOrdinals,
+    acquisitionTurnsByGap: canonicalFacts.acquisitionTurnsByGap,
+    newCitableCountsByTurn: citableCountsByTurn(citable.map(c => c.aliasOrdinal), turnByAlias),
     emitPhaseTrace,
   };
 }
@@ -626,6 +685,7 @@ function snapshotOf(
   facts: TurnFacts,
   options: { assessment?: PolicyAssessment; assessmentUnavailable?: boolean } = {},
 ): ResearchLoopSnapshot {
+  const remainingBlocked = facts.canonicalSnapshot && allRemainingGapsBlocked(facts.canonicalSnapshot);
   return buildLoopSnapshot({
     guard: facts.guard.policy,
     ...(facts.forcedClosure ? { forcedClosure: facts.forcedClosure } : {}),
@@ -634,8 +694,12 @@ function snapshotOf(
     ...(facts.revision ? { latestRevisionId: facts.revision.id } : {}),
     ...(options.assessment ? { latestAssessment: options.assessment } : {}),
     ...(options.assessmentUnavailable ? { evidenceAssessmentUnavailable: true } : {}),
+    // 阶段 3（§3.5 / §五-阶段3 第 5 项）：剩余 required 缺口全部被结构化执行事实判死时，
+    // Policy 按 all_remaining_gaps_blocked 收口（有证据 partial / 无证据 blocked）。
+    ...(remainingBlocked ? { remainingGapsBlocked: remainingBlocked } : {}),
     transcript: facts.transcript,
     turnCount: facts.budget.turnCount,
+    newCitableCountsByTurn: facts.newCitableCountsByTurn,
   });
 }
 
@@ -708,6 +772,7 @@ async function assessEvidence(
           revision,
           taskContractHash: facts.taskContractHash,
           registry: deps.registry,
+          ...(facts.allSourcesExhausted ? { allSourcesExhausted: true } : {}),
         });
         if (!checkpoint) return { kind: 'skipped' };
         const judged = await deps.sufficiencyGate!.judge(checkpoint.input, signal);
@@ -798,6 +863,7 @@ async function exitPlan(
   facts: TurnFacts,
   exit: ResearchExit,
   assessed?: Extract<AssessOutcome, { kind: 'assessed' }>,
+  gateAssessment?: GateAssessmentRecord,
 ): Promise<TurnPlan> {
   const { deps, task } = ctx;
   const researchSessionId = session.researchSessionId;
@@ -822,6 +888,7 @@ async function exitPlan(
         // 第一行）；但预算确实已耗尽时仍保留收口约束，模型不服从时才有终点。
         ...(dimension ? { closure: dimension } : {}),
       },
+      ...(gateAssessment ? { gateAssessment } : {}),
     };
   }
 
@@ -831,18 +898,27 @@ async function exitPlan(
   }
   // 只有 guard 当轮判定 / 当轮新检出的坍缩才重新落标记与事件。会话上已有的标记说明上一轮
   // 已经标过：markForcedClosure 是无条件 SET，重标会用新维度覆盖掉原始收口归因。
-  if (facts.guard.policy.kind === 'force_closure' || facts.allSourcesExhausted) {
+  //
+  // 阶段 3：剩余 required 缺口全部被执行事实判死也是一次真正的强制收口——同样落标记，
+  // 否则崩溃恢复时 resume 认不出这一轮是 forced（landTurn 的收口设防会失效），
+  // closure_reason 也观测不到是哪种收口。已标记过的会话不重标（同上一段）。
+  const remainingBlocked = facts.canonicalSnapshot && allRemainingGapsBlocked(facts.canonicalSnapshot);
+  if (facts.guard.policy.kind === 'force_closure' || facts.allSourcesExhausted
+    || (remainingBlocked && !facts.forcedClosure)) {
     await deps.registry.markForcedClosure(researchSessionId, dimension);
-    const knownAliases = await deps.registry.knownAliasOrdinals?.(researchSessionId) ?? new Set<number>();
     emitRuntimeEvent(deps.eventSink, task, {
       type: 'research_forced_closure',
       reason: dimension,
       turnIndex: facts.turnIndex,
-      openGapIds: openGapIdsFromProgress(facts.transcript, knownAliases),
+      openGapIds: facts.canonicalSnapshot?.openRequiredGapIds,
       budgetSnapshot: { ...facts.budget, limits: { ...facts.budget.limits } },
     }, deps.now);
   }
-  return { kind: 'ask_researcher', researcher: { state: 'PACKAGE_PARTIAL', closure: dimension } };
+  return {
+    kind: 'ask_researcher',
+    researcher: { state: 'PACKAGE_PARTIAL', closure: dimension },
+    ...(gateAssessment ? { gateAssessment } : {}),
+  };
 }
 
 /** ASSESS 之后的路由（§3.1 优先级 3-5）：Policy 给结论，这里只负责把意图变成可执行的动作。 */
@@ -856,8 +932,10 @@ async function planAfterAssessment(
     assessed.assessment,
     snapshotOf(facts, { assessment: assessed.assessment }),
   );
+  // 本轮判定的结构化落库形态：无论随后走哪条路径，都是同一份受校验事实（§3.5）。
+  const gateAssessment = gateAssessmentRecordOf(assessed.checkpoint, assessed.result);
   if (route.type === 'package') {
-    return exitPlan(ctx, session, facts, route.exit, assessed);
+    return exitPlan(ctx, session, facts, route.exit, assessed, gateAssessment);
   }
   if (route.type === 'next_acquisition') {
     // Policy 只给取证意图，能否安全变成工具调用由 Runtime 判定（gap 是否仍开放、同 gap 有无
@@ -868,11 +946,16 @@ async function planAfterAssessment(
     // 若不剔除已落结果的动作，Gate 的同一条建议会被一轮一轮重发；反过来，动作尚未落结果时
     // （Gate 后、执行前崩溃）它必须原样保留下来，恢复后执行的就是同一个 actionKey。
     const calls = acquisitionCallsFromGate(assessed.checkpoint, assessed.result, acquisitionConstraintsOf(facts));
-    if (calls) return { kind: 'acquire', calls };
+    if (calls) return { kind: 'acquire', calls, gateAssessment };
   }
   // resolve_action（不足但无可映射意图）与 stale（阶段 2 接通真 revision 后才可能出现）在
   // 阶段 1 都没有 Action Resolver 可调，一律回到 Researcher 自主取证。
-  return { kind: 'ask_researcher', researcher: { state: 'ACQUIRE_EVIDENCE' } };
+  //
+  // §五-阶段3 第 6 项（非 canonical gap 的 intent fail-safe）也收在这条边上：Gate 的意图指向
+  // 已 supported / 已 blocked / 根本不存在的 gap 时，acquisitionCallsFromGate 判不出安全动作而
+  // 返回 undefined，本轮降级为 Researcher 自主取证——但 canonical 状态照样按本轮判定更新，
+  // 降级的是「谁来决定下一次取证」，不是「进度算不算数」。
+  return { kind: 'ask_researcher', researcher: { state: 'ACQUIRE_EVIDENCE' }, gateAssessment };
 }
 
 /** PRECHECK：本轮做什么，全部由 Policy 的纯函数决定；这里只按决定去取数据、执行副作用。 */
@@ -884,7 +967,7 @@ async function planTurn(
   // 失败边先于本轮 PRECHECK 呈现：上一轮取证若没有产出新 revision，这里补一条 no_revision
   // 相位事件。纯观测——归类函数与 Policy 的 streak 派生同源，不参与本轮决策。
   const acquisitions = acquisitionTurnCountOf(facts.transcript);
-  const noRevision = noRevisionOutcomeOf(facts.transcript, facts.turnIndex - 1);
+  const noRevision = noRevisionOutcomeOf(facts.transcript, facts.turnIndex - 1, facts.newCitableCountsByTurn);
   if (noRevision && acquisitions > 0) {
     emitPhaseStarted(ctx, facts, 'no_revision', { acquisitionIndex: acquisitions - 1 });
   }
@@ -934,6 +1017,8 @@ async function askResearcher(
   session: ResearchSessionV2,
   facts: TurnFacts,
   plan: ResearcherTurnPlan,
+  /** 本轮刚判出、尚未落 transcript 的 Gate 判定：进度消息必须带上它（见 canonicalSnapshotOf） */
+  gateAssessment?: GateAssessmentRecord,
 ): Promise<ResearcherTurnResult> {
   const { deps, signal, task } = ctx;
   const researchSessionId = session.researchSessionId;
@@ -960,6 +1045,13 @@ async function askResearcher(
         }
         const transcript = await deps.transcript.loadTranscript(researchSessionId);
         const messages = assembleMessages(session, transcript);
+        // 阶段 3（§3.5 末段）：canonical 状态由代码维护，模型看不到 Gate 判定，必须显式喂给它
+        // 同一份快照，否则「代码按 canonical 拒绝动作、模型按 transcript 自己重建状态」就会分裂。
+        // 判足收口轮不发：那一轮的 handoff 已经带着终态 assessment，两份进度并列只会打架。
+        const snapshot = canonicalSnapshotOf(facts, gateAssessment);
+        if (snapshot && plan.state !== 'PACKAGE_COMPLETE') {
+          messages.push({ role: 'user', content: buildCanonicalProgressMessage(snapshot) });
+        }
         if (plan.state === 'PACKAGE_COMPLETE') {
           messages.push({ role: 'user', content: plan.handoff });
         }
@@ -1058,6 +1150,7 @@ async function mainLoop(
         turnIndex,
         fullToolCalls: plan.calls,
         workToolUseIds: new Set(plan.calls.map(call => call.toolUseId)),
+        ...(plan.gateAssessment ? { gateAssessment: plan.gateAssessment } : {}),
       });
       await deps.registry.addElapsedMs(researchSessionId, Date.now() - turnStartedAt);
       if (land.kind !== 'continue') return land;
@@ -1067,7 +1160,7 @@ async function mainLoop(
     const closure = closureOf(plan.researcher);
     emitRuntimeEvent(deps.eventSink, task, { type: 'research_turn_started', turnIndex }, deps.now);
 
-    const researcherTurn = await askResearcher(ctx, session, facts, plan.researcher);
+    const researcherTurn = await askResearcher(ctx, session, facts, plan.researcher, plan.gateAssessment);
     if (researcherTurn.kind === 'outcome') return researcherTurn.outcome;
     const assistantTurn = researcherTurn.turn;
 
@@ -1081,6 +1174,7 @@ async function mainLoop(
         fullToolCalls: assistantTurn.toolCalls,
         workToolUseIds: new Set(assistantTurn.toolCalls.map(c => c.toolUseId)),
         forced: Boolean(closure),
+        ...(plan.gateAssessment ? { gateAssessment: plan.gateAssessment } : {}),
       });
     } catch (error) {
       // RECOVER：收口轮的落地协议失败（coverage 与 canonical progress 冲突等）→ 系统代提交
@@ -1318,6 +1412,9 @@ async function resume(input: ResumeLoopInput, deps: ResearcherLoopDeps): Promise
         text: assistantEntry.text,
         fullToolCalls: assistantEntry.toolCalls,
         workToolUseIds: new Set(point.pending.map(p => p.toolUseId)),
+        // 阶段 3：assistant 行是整行 upsert 覆盖，不原样带回本轮已落库的 Gate 判定就会把它
+        // 抹掉，canonical progress 随之回退——恢复必须与崩溃前得到同一份进度。
+        ...(assistantEntry.gateAssessment ? { gateAssessment: assistantEntry.gateAssessment } : {}),
         // 崩溃恰好发生在强制收口轮时，这些 pending 调用本应被拒为 research_closure_only；
         // 不传 forced 会让它们被真正执行——guard 判死后预算继续被消耗，且这一轮在 transcript
         // 里落成「正常执行轮」，把 consecutiveClosureFailures 的派生计数重置、打断 P0-1 的

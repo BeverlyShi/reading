@@ -321,9 +321,11 @@ describe('§3.12 第 1 条 · 工具面精确性（显式白名单快照）', ()
     ]);
   });
 
-  it("Researcher 研究轮工具面（sourceConstraint='none'）= 五个工具", () => {
+  // 阶段 3（§五-阶段3 第 3 项、§3.12 第 5 条）：新运行不再暴露 update_research_progress——
+  // canonical 状态的唯一写入者是受校验的 Gate 判定。这是预期中的契约变化；旧 transcript 里的
+  // 该工具仍必须可恢复重放，见本文件最后一节。
+  it("Researcher 研究轮工具面（sourceConstraint='none'）= 四个工具，不含 update_research_progress", () => {
     expect(toolNames(researchPhaseTools('none'))).toEqual([
-      'update_research_progress',
       'search_books',
       'search_web',
       'read_page',
@@ -333,9 +335,10 @@ describe('§3.12 第 1 条 · 工具面精确性（显式白名单快照）', ()
 
   it("sourceConstraint='book_only' → 分化的工具面：无 search_web / read_page", () => {
     const names = toolNames(researchPhaseTools('book_only'));
-    expect(names).toEqual(['update_research_progress', 'search_books', 'submit_answer']);
+    expect(names).toEqual(['search_books', 'submit_answer']);
     expect(names).not.toContain('search_web');
     expect(names).not.toContain('read_page');
+    expect(names).not.toContain('update_research_progress');
   });
 
   it.each(['web_required', 'no_retrieval'] as const)(
@@ -388,7 +391,7 @@ describe('§3.12 第 1 条 · 工具面精确性（显式白名单快照）', ()
     });
 
     expect(toolNames(capturedCalls[0].tools as object[]))
-      .toEqual(['update_research_progress', 'search_books', 'submit_answer']);
+      .toEqual(['search_books', 'submit_answer']);
   });
 });
 
@@ -404,6 +407,9 @@ const RESEARCH_TOOL_SURFACE = [...new Set([
   ...toolNames(submitAnswerOnlyTools()),
   ...toolNames(forcedClosureTools()),
   'begin_research',
+  // 阶段 3 起已从模型工具面下架，但落地层必须继续认得：旧 transcript 里必然有它，
+  // 恢复重放不能报 unknown_tool（§3.12 第 5 条）。
+  'update_research_progress',
 ])].sort();
 
 const WELL_FORMED_INPUT: Record<string, Record<string, unknown>> = {

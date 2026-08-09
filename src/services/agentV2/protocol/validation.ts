@@ -332,7 +332,7 @@ export function assertResearchSessionV2(value: unknown): asserts value is Resear
   // P0-4a：两个正交收口字段（BEV-368 §8.5），nullable——老会话恒 undefined。
   if (session.closureReason !== undefined && ![
     'search_budget', 'read_budget', 'turn_limit', 'no_progress', 'elapsed_time', 'semantic_sufficient',
-    'sources_exhausted',
+    'sources_exhausted', 'gap_attempt_limit',
   ].includes(String(session.closureReason))) {
     throw new ProtocolValidationError(protocol, 'invalid closureReason');
   }
@@ -356,6 +356,26 @@ function acquisitionActionMeta(value: unknown, protocol: string): void {
   }
   string(meta.actionKey, protocol, 'toolCall.acquisition.actionKey');
   optionalString(meta.gapId, protocol, 'toolCall.acquisition.gapId');
+}
+
+/**
+ * 阶段 3（§3.5）：随 assistant 记录落库的 Gate 判定。旧 transcript 恒缺省，读出 undefined 放行；
+ * 存在时严格校验——canonical progress 是按它重算的，形状坏掉等于进度事实坏掉，不能静默吞。
+ */
+function gateAssessmentRecord(value: unknown, protocol: string): void {
+  const gate = record(value, protocol);
+  string(gate.evidenceRevisionId, protocol, 'gateAssessment.evidenceRevisionId');
+  if (!['sufficient', 'insufficient'].includes(String(gate.verdict))) {
+    throw new ProtocolValidationError(protocol, 'invalid gateAssessment.verdict');
+  }
+  objectArray(gate.dimensions, protocol, 'gateAssessment.dimensions', raw => {
+    const dimension = record(raw, protocol);
+    string(dimension.id, protocol, 'gateAssessment.dimensions[].id');
+    if (!['supported', 'missing'].includes(String(dimension.status))) {
+      throw new ProtocolValidationError(protocol, 'invalid gateAssessment.dimensions[].status');
+    }
+    stringArray(dimension.supportingAliases, protocol, 'gateAssessment.dimensions[].supportingAliases');
+  });
 }
 
 function transcriptToolCall(value: unknown, protocol: string): void {
@@ -387,6 +407,7 @@ export function assertTranscriptEntry(value: unknown): asserts value is Transcri
     }
     optionalString(entry.text, protocol, 'text');
     objectArray(entry.toolCalls, protocol, 'toolCalls', v => transcriptToolCall(v, protocol));
+    if (entry.gateAssessment !== undefined) gateAssessmentRecord(entry.gateAssessment, protocol);
     return;
   }
   string(entry.toolUseId, protocol, 'toolUseId');

@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import type { EvidenceAssessment, TranscriptEntry } from '../protocol';
+import type { EvidenceAssessment, GateAssessmentRecord, TranscriptEntry } from '../protocol';
 import {
+  allRemainingGapsBlocked,
+  applyGateAssessment,
   applyResearchProgressUpdate,
   applyProgressProposal,
+  canonicalProgressSnapshotOf,
   deriveResearchProgress,
+  gapAcquisitionTurnsOf,
   progressFromEntrance,
+  MAX_GAP_ACQUISITION_TURNS,
 } from '../research/researchProgress';
 
 const entrance: EvidenceAssessment = {
@@ -104,14 +109,19 @@ describe('canonical ResearchProgress', () => {
     expect(progress?.answerDimensions[1]).toMatchObject({ attempts: 2, status: 'missing' });
   });
 
-  it('单个 source_exhausted 不把整个 gap 判 blocked；blocked 只接受会话级权威输入', () => {
+  // 阶段 3：blocked 从 deriveResearchProgress 的入参挪到快照层（canonicalProgressSnapshotOf），
+  // 事实来源换成结构化执行事实；「单次 source_exhausted 拒绝不判 blocked」的语义原样保留。
+  it('单个 source_exhausted 拒绝不把 gap 判 blocked；blocked 只来自会话级执行事实', () => {
     const transcript: TranscriptEntry[] = [
       assistant(0, 'begin', 'begin_research', { assessment: entrance }),
       assistant(1, 's1', 'search_books', { gapId: 'd1', assessment: entrance }),
       result(1, 's1', 'source_exhausted'),
     ];
-    expect(deriveResearchProgress(transcript, new Set())?.answerDimensions[0].status).toBe('missing');
-    expect(deriveResearchProgress(transcript, new Set(), new Set(['d1']))?.answerDimensions[0].status).toBe('blocked');
+    const progress = deriveResearchProgress(transcript, new Set())!;
+    expect(progress.answerDimensions[0].status).toBe('missing');
+    expect(canonicalProgressSnapshotOf(progress).dimensions[0].status).toBe('missing');
+    expect(canonicalProgressSnapshotOf(progress, { allSourcesExhausted: true }).dimensions[0])
+      .toMatchObject({ status: 'blocked', blockedReason: { kind: 'source_exhausted', gapId: 'd1' } });
   });
 
   it('resume 与 uninterrupted 从同一持久化前缀归约到完全相同结果', () => {
@@ -185,5 +195,175 @@ describe('canonical ResearchProgress', () => {
       result(1, 'search'),
     ];
     expect(deriveResearchProgress(legacyTranscript, new Set([1]))?.answerDimensions[0].status).toBe('supported');
+  });
+});
+
+// ── 阶段 3：Gate assessment 是 canonical progress 的唯一写入者（方案 §3.5）──────
+
+describe('canonical ProgressSnapshot · Gate 单调合并（阶段 3）', () => {
+  function gate(
+    dimensions: GateAssessmentRecord['dimensions'],
+    options: { revisionId?: string; verdict?: GateAssessmentRecord['verdict'] } = {},
+  ): GateAssessmentRecord {
+    return {
+      evidenceRevisionId: options.revisionId ?? 'rev_1',
+      verdict: options.verdict ?? 'insufficient',
+      dimensions,
+    };
+  }
+
+  function gateTurn(turnIndex: number, assessment: GateAssessmentRecord): TranscriptEntry {
+    return { kind: 'assistant', turnIndex, ordinal: 0, toolCalls: [], gateAssessment: assessment };
+  }
+
+  it('missing → supported 单向提升，已 supported 不因后续判定回退', () => {
+    const prior = progressFromEntrance(entrance);
+    const promoted = applyGateAssessment(prior, gate([
+      { id: 'd1', status: 'supported', supportingAliases: ['src_1'] },
+      { id: 'd2', status: 'missing', supportingAliases: [] },
+    ]), new Set([1]), 1);
+    expect(promoted.answerDimensions[0]).toMatchObject({
+      status: 'supported', supportingAliases: ['src_1'], lastUpdatedTurn: 1,
+    });
+
+    // 第二次判定把 d1 改回 missing（模型波动）：canonical 不动摇
+    const wobbled = applyGateAssessment(promoted, gate([
+      { id: 'd1', status: 'missing', supportingAliases: [] },
+      { id: 'd2', status: 'missing', supportingAliases: [] },
+    ], { revisionId: 'rev_2' }), new Set([1]), 2);
+    expect(wobbled.answerDimensions[0]).toMatchObject({ status: 'supported', supportingAliases: ['src_1'] });
+  });
+
+  it('supportingAliases 只做去重并集，后一次判定漏列旧 alias 也不会丢', () => {
+    const prior = applyGateAssessment(progressFromEntrance(entrance), gate([
+      { id: 'd1', status: 'supported', supportingAliases: ['src_1'] },
+    ]), new Set([1, 2]), 1);
+    const merged = applyGateAssessment(prior, gate([
+      { id: 'd1', status: 'supported', supportingAliases: ['src_2', 'src_2'] },
+    ], { revisionId: 'rev_2' }), new Set([1, 2]), 2);
+    expect(merged.answerDimensions[0].supportingAliases).toEqual(['src_1', 'src_2']);
+  });
+
+  it('判定里缺席的维度保持原状；canonical 不认识的 id 一律忽略，结构只属于 Probe', () => {
+    const prior = applyGateAssessment(progressFromEntrance(entrance), gate([
+      { id: 'd2', status: 'supported', supportingAliases: ['src_1'] },
+    ]), new Set([1]), 1);
+    const next = applyGateAssessment(prior, gate([
+      { id: 'unknown', status: 'supported', supportingAliases: ['src_1'] },
+    ], { revisionId: 'rev_2' }), new Set([1]), 2);
+    expect(next.answerDimensions.map(d => d.id)).toEqual(['d1', 'd2']);
+    expect(next.answerDimensions[0]).toMatchObject({ status: 'missing', supportingAliases: [] });
+    expect(next.answerDimensions[1]).toMatchObject({ status: 'supported', supportingAliases: ['src_1'] });
+  });
+
+  it('未登记 alias 支撑的 supported 不予采信（伪造 alias 已在 §3.4 被拒，这里是第二道）', () => {
+    const merged = applyGateAssessment(progressFromEntrance(entrance), gate([
+      { id: 'd1', status: 'supported', supportingAliases: ['src_9'] },
+    ]), new Set([1]), 1);
+    expect(merged.answerDimensions[0]).toMatchObject({ status: 'missing', supportingAliases: [] });
+  });
+
+  it('transcript 归约：Gate 判定按轮次合并，同一 revision 只归约一次', () => {
+    const transcript: TranscriptEntry[] = [
+      assistant(0, 'begin', 'begin_research', { assessment: entrance }),
+      gateTurn(1, gate([
+        { id: 'd1', status: 'supported', supportingAliases: ['src_1'] },
+        { id: 'd2', status: 'missing', supportingAliases: [] },
+      ])),
+      // 无新 revision 时同一份判定会被幂等复用并写进下一轮：重复归约不改变结果
+      gateTurn(2, gate([
+        { id: 'd1', status: 'supported', supportingAliases: ['src_1'] },
+        { id: 'd2', status: 'missing', supportingAliases: [] },
+      ])),
+      gateTurn(3, gate([
+        { id: 'd1', status: 'missing', supportingAliases: [] },
+        { id: 'd2', status: 'supported', supportingAliases: ['src_2'] },
+      ], { revisionId: 'rev_2', verdict: 'sufficient' })),
+    ];
+    const progress = deriveResearchProgress(transcript, new Set([1, 2]))!;
+    expect(progress.answerDimensions[0]).toMatchObject({
+      status: 'supported', supportingAliases: ['src_1'], lastUpdatedTurn: 1,
+    });
+    expect(progress.answerDimensions[1]).toMatchObject({ status: 'supported', supportingAliases: ['src_2'] });
+  });
+
+  it('伪造/被拒的判定不会进 transcript，canonical 因此原地不动（无 gateAssessment 的轮次）', () => {
+    const transcript: TranscriptEntry[] = [
+      assistant(0, 'begin', 'begin_research', { assessment: entrance }),
+      assistant(1, 's1', 'search_books', { gapId: 'd1' }),
+      result(1, 's1'),
+    ];
+    const progress = deriveResearchProgress(transcript, new Set([1]))!;
+    expect(progress.answerDimensions.map(d => d.status)).toEqual(['missing', 'missing']);
+    expect(canonicalProgressSnapshotOf(progress).openRequiredGapIds).toEqual(['d1', 'd2']);
+  });
+
+  it('逐 gap 尝试按研究轮计数：同轮多条 query 只算一轮，达上限后 gap 判 blocked', () => {
+    const entries: TranscriptEntry[] = [assistant(0, 'begin', 'begin_research', { assessment: entrance })];
+    for (let turnIndex = 1; turnIndex <= MAX_GAP_ACQUISITION_TURNS; turnIndex += 1) {
+      entries.push({
+        kind: 'assistant',
+        turnIndex,
+        ordinal: 0,
+        toolCalls: [
+          { toolUseId: `a${turnIndex}`, tool: 'search_books', input: { gapId: 'd1', query: `q${turnIndex}a` } },
+          { toolUseId: `b${turnIndex}`, tool: 'search_books', input: { gapId: 'd1', query: `q${turnIndex}b` } },
+        ],
+      });
+      entries.push(
+        result(turnIndex, `a${turnIndex}`),
+        { ...(result(turnIndex, `b${turnIndex}`) as Extract<TranscriptEntry, { kind: 'tool_result' }>), ordinal: 2 },
+      );
+    }
+    const turnsByGap = gapAcquisitionTurnsOf(entries);
+    expect(turnsByGap.get('d1')).toBe(MAX_GAP_ACQUISITION_TURNS);
+
+    const progress = deriveResearchProgress(entries, new Set())!;
+    // attempts 仍按真实调用累计（每轮两条 query）
+    expect(progress.answerDimensions[0].attempts).toBe(MAX_GAP_ACQUISITION_TURNS * 2);
+    const snapshot = canonicalProgressSnapshotOf(progress, { acquisitionTurnsByGap: turnsByGap });
+    expect(snapshot.dimensions[0]).toMatchObject({
+      status: 'blocked', blockedReason: { kind: 'gap_attempt_limit', gapId: 'd1' },
+    });
+    expect(snapshot.openRequiredGapIds).toEqual(['d2']);
+    // d2 仍开放 → 还没到 all_remaining_gaps_blocked
+    expect(allRemainingGapsBlocked(snapshot)).toBeUndefined();
+  });
+
+  it('read_page 的 gap 归属只在 acquisition 元信息上，参数里没有 gapId 也能对上账', () => {
+    const entries: TranscriptEntry[] = [
+      assistant(0, 'begin', 'begin_research', { assessment: entrance }),
+      {
+        kind: 'assistant',
+        turnIndex: 1,
+        ordinal: 0,
+        toolCalls: [{
+          toolUseId: 'r1',
+          tool: 'read_page',
+          input: { alias: 'src_1' },
+          acquisition: { origin: 'gate_policy', gapId: 'd2', actionKey: 'k1' },
+        }],
+      },
+      result(1, 'r1'),
+    ];
+    expect(gapAcquisitionTurnsOf(entries).get('d2')).toBe(1);
+  });
+
+  it('全部 required 缺口被执行事实判死 → all_remaining_gaps_blocked 给出终止原因', () => {
+    const progress = progressFromEntrance(entrance);
+    const snapshot = canonicalProgressSnapshotOf(progress, { allSourcesExhausted: true });
+    expect(snapshot.openRequiredGapIds).toEqual([]);
+    expect(allRemainingGapsBlocked(snapshot)).toEqual({ kind: 'source_exhausted', gapId: 'd1' });
+
+    // 已 supported 的缺口不是 blocked：全部 supported 时不产出终止原因
+    const supported = applyGateAssessment(progress, {
+      evidenceRevisionId: 'rev_1',
+      verdict: 'sufficient',
+      dimensions: [
+        { id: 'd1', status: 'supported', supportingAliases: ['src_1'] },
+        { id: 'd2', status: 'supported', supportingAliases: ['src_1'] },
+      ],
+    }, new Set([1]), 1);
+    expect(allRemainingGapsBlocked(canonicalProgressSnapshotOf(supported))).toBeUndefined();
   });
 });

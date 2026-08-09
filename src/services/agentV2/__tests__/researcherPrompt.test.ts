@@ -11,11 +11,13 @@ describe('RESEARCHER_SYSTEM_PROMPT · 候选版 V2', () => {
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('<output_description>');
   });
 
-  it('明确清单由 Probe 建立，Researcher 只更新状态和证据别名', () => {
+  // 阶段 3（§五-阶段3 第 3 项）：清单状态的写入权从 Researcher 收回——它只读系统给出的进度。
+  it('明确清单由 Probe 建立、状态由系统维护，Researcher 没有写入权', () => {
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('研究清单已经由 Probe 确定');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('不要建立或重建清单');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('不要新增、删除、重命名其中的项目，或改变必要性');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('标记为 supported，并记录对应 supportingAliases');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('状态由系统依据受校验的证据判定维护');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('你不能修改它，只能据此决定下一步');
     expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('建立 answerDimensions');
   });
 
@@ -28,12 +30,12 @@ describe('RESEARCHER_SYSTEM_PROMPT · 候选版 V2', () => {
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('一次空结果不足以结束研究');
   });
 
-  it('终态直接提交；继续研究时 update 与查询同轮且不得独立出现', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不要先单独调用 update_research_progress');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('只用于继续研究时记录新增支持，不是独立动作');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('必须与针对剩余缺口的查询出现在同一响应中');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('最终提交由 submit_answer 的 assessment 原子记录完整进度');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('gapId 必须指向更新后仍开放');
+  // 阶段 3：progress 更新职责整段删除（工具面已无 update_research_progress），
+  // 提交时只照抄系统给出的进度；提交判断本身留到阶段 4 再动。
+  it('不再有任何 progress 更新职责，gapId 只能取自系统给出的开放缺口', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('update_research_progress');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('照抄系统给出的 supported 状态和 supportingAliases');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('搜索的 gapId 必须取自研究进度消息里仍开放的 required 缺口');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('每轮最多调用 3 个实际工具');
     expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('必须携带当前完整 assessment');
   });

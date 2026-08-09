@@ -282,9 +282,12 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
     expect(verdict).toBe('continue');
   });
 
-  // 行为变化（阶段 0 第 6 项）：判据从「成功落地的 update」收紧为「实质推进了 ResearchProgress
-  // 的 update」——原来任何成功 update 都算进展，模型每轮补一发空 patch 就能绕开空转闸。
-  it('实质推进的 update_research_progress 视为进展，不触发 no-progress', async () => {
+  // 行为变化（阶段 0 第 6 项 → 阶段 3 原子切换）：判据先从「成功落地的 update」收紧为「实质
+  // 推进了 ResearchProgress 的 update」，阶段 3 起**任何 update 都不算 evidence progress**——
+  // canonical 状态的唯一写入者是受校验的 Gate 判定，进度声明本身从来不是证据进展。新运行的
+  // 工具面已无此工具；旧 transcript 恢复时统一按新语义判（不保留旧语义，避免同一份持久化事实
+  // 在两套判据下给出两种空转结论）。
+  it('实质推进的 update_research_progress 也不再算进展（阶段 3：任何 update 都不算证据进展）', async () => {
     const guard = createLoopGuard({ ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 1 }, {
       newCandidateCountsByTurn: async () => new Map(),
       loadTranscript: async () => progressTranscript([{ kind: 'update', patches: D1_PATCHES }]),
@@ -292,7 +295,7 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
     });
     expect(await guard.check({
       researchSessionId: SESSION_ID, turnCount: 2, budget: budget({ turnCount: 2 }),
-    })).toBe('continue');
+    })).toMatchObject({ forceClosure: { dimension: 'no_progress' } });
   });
 
   it('no-op 的 update_research_progress 连续 N 轮 → 仍判 no_progress（不能靠空 patch 续命）', async () => {
@@ -590,7 +593,7 @@ describe('createLoopGuard · 连续无进展跨"进程"不归零（真实 SQLite
     expect(verdictA).toMatchObject({ forceClosure: { dimension: 'protocol_repair_exhausted' } });
   });
 
-  it('no-op update 的实质性判定从持久化 transcript 重建，两个 guard 实例得到同一裁决', async () => {
+  it('update 轮的判定从持久化 transcript 重建，两个 guard 实例得到同一裁决（fresh/resume 不分叉）', async () => {
     const now = Date.now();
     const db = holder.db as { execute: (sql: string, params?: unknown[]) => Promise<unknown> };
     await db.execute(

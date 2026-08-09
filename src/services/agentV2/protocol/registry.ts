@@ -7,6 +7,7 @@
  * （persistence/registryStore.ts、persistence/transcriptStore.ts）不暴露给任何 prompt/模型模块。
  */
 
+import type { AnswerDimensionStatus } from './researchAssessment';
 import type { AgentSchemaVersion, CitationQuote, TaskContract } from './shared';
 
 // ── 研究会话（v2）──────────────────────────────────────────────────────────
@@ -63,7 +64,13 @@ export type ClosureReason =
    * 也可能是 turn 0 seed 轮全部命中直读（NormalizedSearchResult.directRead）后 mainLoop
    * 第一次迭代就撞上——两者共用同一判定函数，不是两条独立路径。
    */
-  | 'sources_exhausted';
+  | 'sources_exhausted'
+  /**
+   * 阶段 3（方案 §3.5）：剩余 required 缺口全部被逐 gap 尝试上限判死（canonical 快照的
+   * blocked 事实，见 research/researchProgress.ts canonicalProgressSnapshotOf）。与
+   * sources_exhausted 的区别：来源没读完，是这些缺口反复取证都没能被支持。
+   */
+  | 'gap_attempt_limit';
 
 /** researcher=模型正常 submit_answer；system_fallback=系统代提交（loopDriver.ts systemForcedSubmit） */
 export type SubmissionOrigin = 'researcher' | 'system_fallback';
@@ -83,6 +90,7 @@ export function closureReasonForGuardDimension(dimension: string): ClosureReason
     case 'protocol_repair_exhausted': return 'protocol_repair_exhausted';
     case 'duplicate_query_loop': return 'duplicate_query_loop';
     case 'sources_exhausted': return 'sources_exhausted';
+    case 'gap_attempt_limit': return 'gap_attempt_limit';
     default: return undefined;
   }
 }
@@ -166,6 +174,28 @@ export interface TranscriptToolCall {
 }
 
 /**
+ * 阶段 3（方案 §3.5）：Gate 对某个 Evidence Revision 的**受校验**判定，随本轮 assistant 记录
+ * 一起落 transcript。它是 canonical ResearchProgress 的唯一写入事实来源——Runtime 写入，
+ * 不是模型输出的一部分（模型可见消息只由 text/toolCalls 渲染，见 research/loopMessages.ts），
+ * 也不参与恢复点定位。
+ *
+ * 为什么落在 transcript 而不是只留在 Gate operation 输出里：canonical progress 必须能从持久化
+ * 事实**按轮次顺序重算**（同 loopGuard.ts / loopPhases.ts 的幂等哲学），而 operation 只能按
+ * 幂等键点查当前 revision 的那一份，历史 revision 的判定无法枚举——没有历史就做不到「已确认
+ * 的 supported 不因后续模型波动回退」。`evidenceRevisionId` 让重放天然幂等（同一 revision 的
+ * 判定被复用写进多轮时只归约一次）。
+ */
+export interface GateAssessmentRecord {
+  evidenceRevisionId: string;
+  verdict: 'sufficient' | 'insufficient';
+  dimensions: Array<{
+    id: string;
+    status: AnswerDimensionStatus;
+    supportingAliases: string[];
+  }>;
+}
+
+/**
  * 一轮的两类记录：ordinal=0 是该轮唯一的 assistant 消息；ordinal 1..n 是它发出的各工具调用
  * 依次对应的执行结果。与 agent_research_transcript 的复合主键 (session, turn, ordinal) 同构。
  */
@@ -176,6 +206,8 @@ export type TranscriptEntry =
       ordinal: 0;
       text?: string;
       toolCalls: TranscriptToolCall[];
+      /** 阶段 3：本轮 Gate 的受校验判定（Runtime 写入，旧 transcript 恒缺省），见 GateAssessmentRecord */
+      gateAssessment?: GateAssessmentRecord;
     }
   | {
       kind: 'tool_result';

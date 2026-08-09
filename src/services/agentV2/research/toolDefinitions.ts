@@ -84,8 +84,8 @@ const READ_PAGE_DESCRIPTION = [
 
 const SUBMIT_ANSWER_DESCRIPTION = [
   '研究到此结束的唯一出口：不再检索，直接提交要点大纲并终止研究环。',
-  '必须同时提交最终 assessment，原子地记录本次充分性判断依据的完整研究进度；',
-  '提交前不要单独调用 update_research_progress。',
+  '必须同时提交最终 assessment，原子地记录本次充分性判断依据的完整研究进度：',
+  '直接照抄系统给出的研究进度，不得把仍缺的维度写成 supported。',
   '**answerDraft 不是面向用户的成文回答，最终成文由后续净室撰写环节完成**——你只需要把',
   '回答所需的核心事实/结论分条列出，每条一句话，紧跟支持它的 [[cite:src_N]] 引用；',
   '不要写导语、过渡句、总结段或任何修辞性铺陈，不要把要点连缀成完整段落。',
@@ -271,44 +271,6 @@ const READ_PAGE_TOOL: object = {
         },
       },
       required: ['alias'],
-    },
-  },
-};
-
-const UPDATE_RESEARCH_PROGRESS_TOOL: object = {
-  type: 'function',
-  function: {
-    name: 'update_research_progress',
-    description: [
-      '仅在决定继续研究（CONTINUE）时，把本轮新确认的证据增量写入研究进展。',
-      '必须与至少一个针对剩余开放缺口的检索调用出现在同一响应中，不得单独调用。',
-      '如果新证据已使所有 required 维度获得支持，不要调用本工具；',
-      '直接调用 submit_answer，由其必填 assessment 原子记录最终进度。',
-      '每轮最多调用一次；只提交获得新增支持的维度。',
-    ].join(''),
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        patches: {
-          type: 'array',
-          minItems: 1,
-          items: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              dimensionId: { type: 'string', description: 'begin_research 定义的维度 id。' },
-              supportingAliases: {
-                type: 'array', minItems: 1, uniqueItems: true,
-                items: { type: 'string', pattern: '^src_\\d+$' },
-                description: '本轮用于支持该维度的已登记证据别名。',
-              },
-            },
-            required: ['dimensionId', 'supportingAliases'],
-          },
-        },
-      },
-      required: ['patches'],
     },
   },
 };
@@ -537,16 +499,22 @@ export const FIRST_TURN_TOOLS: object[] = [
 ];
 
 /**
- * 研究中工具集：update_research_progress/search_books/search_web/read_page/submit_answer（BEV-372 起 + BEV-373 加
+ * 研究中工具集：search_books/search_web/read_page/submit_answer（BEV-372 起 + BEV-373 加
  * read_page）。每次调用返回新数组，调用方不会意外修改到共享的工具对象引用。
  *
  * BEV-368 P1-2：mode='book_only' 时不注册 search_web/read_page——事故 A 里模型在纯书内研究
  * 中反复误调 read_page（网页专属工具），根源之一是工具集本就不该按来源约束收窄却没收窄；
  * 其余 mode 全集不变。
+ *
+ * 阶段 3（方案 §五-阶段3 第 3 项）：`update_research_progress` 已从工具面**删除**——checklist
+ * 状态的唯一写入者是受校验的 Gate 判定（§3.5），Researcher 不再有写权限，进度改由每轮的
+ * canonical 快照消息告知（loopMessages.buildCanonicalProgressMessage）。这是预期中的契约变化。
+ * 落地层（loopLand.landProgressUpdates）与归约器（researchProgress.deriveResearchProgress）仍
+ * 认得这个工具：旧 transcript 里必然有它，恢复路径必须继续能重放（§3.12 第 5 条）。
  */
 export function researchPhaseTools(mode: SourceConstraint['mode']): object[] {
-  if (mode === 'book_only') return [UPDATE_RESEARCH_PROGRESS_TOOL, SEARCH_BOOKS_TOOL, SUBMIT_ANSWER_TOOL];
-  return [UPDATE_RESEARCH_PROGRESS_TOOL, SEARCH_BOOKS_TOOL, SEARCH_WEB_TOOL, READ_PAGE_TOOL, SUBMIT_ANSWER_TOOL];
+  if (mode === 'book_only') return [SEARCH_BOOKS_TOOL, SUBMIT_ANSWER_TOOL];
+  return [SEARCH_BOOKS_TOOL, SEARCH_WEB_TOOL, READ_PAGE_TOOL, SUBMIT_ANSWER_TOOL];
 }
 
 /** Gate 判 sufficient 后的普通提交工具集；不携带预算耗尽/partial 的强制收口措辞。 */

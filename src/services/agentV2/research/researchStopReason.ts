@@ -13,9 +13,10 @@
 
 /**
  * 方案 §3.5 的 tagged union。三点与现状的对齐说明：
- * - `gap_attempt_limit` / `tool_forbidden` 现状**没有事实来源**：逐 gap 尝试计数要等阶段 3
- *   接通 canonical progress（§五-阶段3 第 5 项），工具政策拒绝在现状只拒单次调用、不终止
- *   研究环。这里先定义出来，接通前任何映射函数都不会产出它们，不伪造。
+ * - `gap_attempt_limit` 阶段 3 已接通（事实来源见 research/researchProgress.ts
+ *   canonicalProgressSnapshotOf / MAX_GAP_ACQUISITION_ATTEMPTS）；`tool_forbidden` 仍**没有
+ *   事实来源**：工具政策拒绝在现状只拒单次调用、不封死该 gap 的其余取证途径，也就不终止
+ *   研究环。它先定义出来，接通前任何映射函数都不会产出它，不伪造。
  * - `no_new_evidence` 是阶段 1 在 §3.5 六元基础上补的第七元：loopGuard 的 `no_progress` /
  *   `duplicate_query_loop` 两个维度在 §3.5 里没有对应项，而 §3.10 明令映射不得丢信息、
  *   不得压成统一失败——若强行并进 `source_exhausted`，两个现存维度会退化成同一个值，
@@ -24,10 +25,14 @@
  */
 export type ResearchStopReason =
   | { kind: 'source_exhausted'; gapId?: string }
-  /** 阶段 2/4 接通（工具政策禁止导致整体终止）；现状 toolGate 只拒单次调用，不产出本值 */
+  /** 阶段 4 接通（工具政策禁止导致整体终止）；现状 toolGate 只拒单次调用，不产出本值 */
   | { kind: 'tool_forbidden'; gapId?: string; tool: string }
-  /** 阶段 3 接通（逐 gap 尝试上限来自 canonical progress.attempts）；现状无事实来源 */
-  | { kind: 'gap_attempt_limit'; gapId: string }
+  /**
+   * 阶段 3 接通：逐 gap 尝试上限来自 canonical progress.attempts。
+   * gapId 与 §3.5 草案的必填不同，改为可选——从 canonical 快照产出时恒带 gapId；而从持久化的
+   * `forced_closure:<dimension>` 反解时，那一列只存维度、还原不出是哪个 gap，宁可缺省也不伪造。
+   */
+  | { kind: 'gap_attempt_limit'; gapId?: string }
   | { kind: 'budget_exhausted'; dimension: 'turns' | 'search_calls' | 'page_reads' | 'elapsed_time' }
   | { kind: 'protocol_repair_exhausted' }
   | { kind: 'no_usable_evidence' }
@@ -36,8 +41,9 @@ export type ResearchStopReason =
 /**
  * 现状 forceClosure.dimension 的全部取值。前七个由 loopGuard.createLoopGuard 产出
  * （budgetExceeded 四维 + protocol_repair_exhausted / duplicate_query_loop / no_progress），
- * `sources_exhausted` 由 loopDriver.mainLoop 的动作空间坍缩检测产出（allSourcesExhausted）。
- * 与 protocol/registry.ts closureReasonForGuardDimension 收录的八个字面量是同一份清单。
+ * `sources_exhausted` 由 loopDriver.mainLoop 的动作空间坍缩检测产出（allSourcesExhausted），
+ * `gap_attempt_limit` 由阶段 3 的 canonical 快照产出（剩余 required 缺口全部 blocked）。
+ * 与 protocol/registry.ts closureReasonForGuardDimension 收录的字面量是同一份清单。
  */
 export type GuardClosureDimension =
   | 'max_turns'
@@ -47,7 +53,8 @@ export type GuardClosureDimension =
   | 'no_progress'
   | 'duplicate_query_loop'
   | 'protocol_repair_exhausted'
-  | 'sources_exhausted';
+  | 'sources_exhausted'
+  | 'gap_attempt_limit';
 
 /** 现状 blocked 出口的 reasonCode（loopGuard 一个、loopDriver 两个） */
 export type BlockedReasonCode =
@@ -65,6 +72,7 @@ const GUARD_CLOSURE_DIMENSIONS: ReadonlySet<string> = new Set<GuardClosureDimens
   'duplicate_query_loop',
   'protocol_repair_exhausted',
   'sources_exhausted',
+  'gap_attempt_limit',
 ]);
 
 const BLOCKED_REASON_CODES: ReadonlySet<string> = new Set<BlockedReasonCode>([
@@ -97,6 +105,8 @@ export function stopReasonForGuardDimension(dimension: GuardClosureDimension): R
     case 'duplicate_query_loop': return { kind: 'no_new_evidence', streak: 'duplicate_query_loop' };
     case 'protocol_repair_exhausted': return { kind: 'protocol_repair_exhausted' };
     case 'sources_exhausted': return { kind: 'source_exhausted' };
+    // 反解不出是哪个 gap（termination_reason 只存维度），gapId 缺省，见该 union 成员注释。
+    case 'gap_attempt_limit': return { kind: 'gap_attempt_limit' };
     default: return unmapped('GuardClosureDimension', dimension);
   }
 }
@@ -105,8 +115,8 @@ export function stopReasonForGuardDimension(dimension: GuardClosureDimension): R
  * 反向映射：Policy 出口的 stop reason → 现状 dimension 字符串，供 WP-6 调用
  * registry.markForcedClosure（它内部再走 closureReasonForGuardDimension 落 ClosureReason 列）。
  *
- * 返回 null 的三个 kind 都不是 forced closure 语义：no_usable_evidence 走 blocked 出口，
- * gap_attempt_limit / tool_forbidden 要等阶段 3/4 才有事实来源与落库口径。调用方必须显式
+ * 返回 null 的两个 kind 都不是 forced closure 语义：no_usable_evidence 走 blocked 出口，
+ * tool_forbidden 要等阶段 4 才有事实来源与落库口径。调用方必须显式
  * 处理 null（不得当成某个具体维度），这与「未知值静默变 undefined」不是一回事——这里的
  * null 是穷尽分支后的确定结论。
  */
@@ -128,8 +138,8 @@ export function guardDimensionForStopReason(reason: ResearchStopReason): GuardCl
       }
     case 'protocol_repair_exhausted': return 'protocol_repair_exhausted';
     case 'source_exhausted': return 'sources_exhausted';
+    case 'gap_attempt_limit': return 'gap_attempt_limit';
     case 'no_usable_evidence': return null;
-    case 'gap_attempt_limit': return null;
     case 'tool_forbidden': return null;
     default: return unmapped('ResearchStopReason', reason);
   }
