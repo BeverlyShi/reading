@@ -630,6 +630,11 @@ const server = createServer(async (req, res) => {
         sendJson(res, 409, { error: 'App 正在执行另一条评测指令' });
         return;
       }
+      if (body.params?.targetBranch !== undefined
+        && (typeof body.params.targetBranch !== 'string' || !body.params.targetBranch.trim())) {
+        sendJson(res, 400, { error: 'targetBranch 必须是非空分支名' });
+        return;
+      }
       if (body.action === 'prompt-test') {
         if (!body.params?.context || typeof body.params.context !== 'object') {
           sendJson(res, 400, { error: 'ProbeContext 必须是对象' });

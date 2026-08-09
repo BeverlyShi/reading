@@ -6,7 +6,7 @@
  * 执行状态写回 eval-command-ack.json 供平台展示；同时持续写 app-heartbeat.json
  * （当前分支/sha/dirty/本地分支列表），平台以此显示"执行环境"并判断 app 是否在线。
  *
- * 切分支的两段式续接：start 指令带 targetBranch 且 ≠ 当前分支时，先写 ack=switching
+ * 切分支的两段式续接：start / prompt-config / prompt-test 指令带 targetBranch 且 ≠ 当前分支时，先写 ack=switching
  * 再调 preview_switch——切换会触发前端重载（Rust 变更时整个进程重启），本模块随页面
  * 重新加载后再次轮询，看到「ack=switching 且分支已就位」就续接进入跑批。指令文件在
  * ack 落 done/error 前一直保留，重载不丢指令。
@@ -96,9 +96,61 @@ async function writeAck(id: string, state: EvalCommandAck['state'], error?: stri
   } satisfies EvalCommandAck).catch(() => {});
 }
 
+export type BranchGate =
+  | { kind: 'ready' }
+  | { kind: 'wait' }
+  | { kind: 'switch' }
+  | { kind: 'error'; message: string };
+
+/**
+ * 「指令要求的分支 vs app 当前分支」的纯判定，抽出来是为了能脱离 Tauri 单测。
+ * wait = 本指令已经发起过切换但分支还没就位（重编译/重载途中），本轮什么都不做。
+ */
+export function branchGateDecision(
+  git: PreviewGitState | null,
+  ack: EvalCommandAck | null,
+  commandId: string,
+  target: string,
+): BranchGate {
+  if (!git) return { kind: 'error', message: '取不到 git 状态（非 Tauri 环境？），无法校验分支' };
+  if (git.currentBranch === target) return { kind: 'ready' };
+  if (!git.isPreview) {
+    return {
+      kind: 'error',
+      message: `当前 app 非预览 worktree（在 ${git.currentBranch ?? git.headSha.slice(0, 7)}），无法自动切到 ${target}，请手动切换后重试`,
+    };
+  }
+  if (ack?.id === commandId && ack.state === 'switching') return { kind: 'wait' };
+  return { kind: 'switch' };
+}
+
+/** 执行分支闸门：true=分支已就位可继续执行指令；false=本轮到此为止（ack 已写好）。 */
+async function ensureBranch(cmd: EvalCommand, ack: EvalCommandAck | null, target: string): Promise<boolean> {
+  const gate = branchGateDecision(await gitState(), ack, cmd.id, target);
+  if (gate.kind === 'ready') return true;
+  if (gate.kind === 'wait') return false;
+  if (gate.kind === 'error') {
+    await writeAck(cmd.id, 'error', gate.message);
+    return false;
+  }
+  await writeAck(cmd.id, 'switching');
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('preview_switch', { branch: target });
+    // 切换成功即将触发重载/重启；本轮不再继续，重载后由「ack=switching+分支就位」续接。
+  } catch (error) {
+    await writeAck(cmd.id, 'error', `切分支失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+  return false;
+}
+
 /** 单个指令的执行体。busy 由外层 tick 管理。 */
 async function handleCommand(cmd: EvalCommand, ack: EvalCommandAck | null): Promise<void> {
   if (cmd.action === 'prompt-config' || cmd.action === 'prompt-test') {
+    // Prompt 实验台同样能指定代码版本：先把 app 切到目标分支再执行——promptLab 直接引用
+    // 运行时的 PROBE_SYSTEM_PROMPT / FIRST_TURN_TOOLS，切完读到的自然就是那条分支的定义。
+    const promptTarget = cmd.params?.targetBranch || null;
+    if (promptTarget && !(await ensureBranch(cmd, ack, promptTarget))) return;
     await writeAck(cmd.id, 'running');
     try {
       const { persistPromptLabResult, promptLabConfig, runPromptLabTest } = await import('./promptLab');
@@ -141,32 +193,7 @@ async function handleCommand(cmd: EvalCommand, ack: EvalCommandAck | null): Prom
   }
 
   const target = params.targetBranch || null;
-  if (target) {
-    const git = await gitState();
-    if (!git) {
-      await writeAck(cmd.id, 'error', '取不到 git 状态（非 Tauri 环境？），无法校验分支');
-      return;
-    }
-    if (git.currentBranch !== target) {
-      if (!git.isPreview) {
-        await writeAck(cmd.id, 'error', `当前 app 非预览 worktree（在 ${git.currentBranch ?? git.headSha.slice(0, 7)}），无法自动切到 ${target}，请手动切换后重试`);
-        return;
-      }
-      if (ack?.id === cmd.id && ack.state === 'switching') {
-        // 已发起过切换但分支还没就位：可能在重编译/重载途中，等下一轮 tick。
-        return;
-      }
-      await writeAck(cmd.id, 'switching');
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('preview_switch', { branch: target });
-        // 切换成功即将触发重载/重启；本轮不再继续，重载后由「ack=switching+分支就位」续接。
-      } catch (error) {
-        await writeAck(cmd.id, 'error', `切分支失败：${error instanceof Error ? error.message : String(error)}`);
-      }
-      return;
-    }
-  }
+  if (target && !(await ensureBranch(cmd, ack, target))) return;
 
   await writeAck(cmd.id, 'running');
   try {

@@ -209,9 +209,12 @@ const state = {
   // P0-2：Agent 质量哨兵仪表盘（BEV-378）——离线扫 chat-trace 聚合出的六板块数据，配合阈值卡片
   sentinel: { loaded: false, data: null, since: '2026-07-31', preset: 'downgrade', error: null, loading: false },
   promptLab: {
-    loaded: false, loading: false, running: false, error: null,
+    loaded: false, loading: false, running: false, error: null, notice: null,
     productionPrompt: '', candidatePrompt: localStorage.getItem('reading.promptLab.probeDraft') || '',
     productionTools: [], toolDrafts: readPromptToolDrafts(), selectedToolName: 'answer_direct',
+    // 草稿是「相对某个生产版本的改动」，所以要记住它们是照着哪一版铺的（见 applyPromptLabConfig）
+    seededFrom: localStorage.getItem('reading.promptLab.seedFingerprint') || '',
+    targetBranch: '', branchTouched: false,
     contextText: JSON.stringify({ schemaVersion: 1, task: { userMessage: '你好' }, focus: {}, memory: { recentTurns: [] } }, null, 2),
     includeBaseline: true, userMessage: '', result: null,
   },
@@ -741,6 +744,12 @@ async function onExportQuestions() {
 
 // ── 轮询：心跳/指令回执 + 运行状态；完成后自动跳转结果视图 ────────────
 let prevStatusState = null;
+let prevPromptBranchSig = null;
+
+function promptBranchSignature() {
+  const heartbeat = state.agent?.heartbeat;
+  return `${heartbeat?.currentBranch || ''}|${(heartbeat?.branches || []).map(b => `${b.name}@${b.sha}`).join(',')}`;
+}
 
 async function pollAgent() {
   try { state.agent = await api('/api/agent'); } catch { state.agent = { online: false, heartbeat: null, ack: null, command: null }; }
@@ -748,6 +757,13 @@ async function pollAgent() {
   if (state.view === 'eval') { renderConfigRow(); renderProgress(); }
   if (state.view === 'promptLab') {
     const online = !!state.agent?.online;
+    // 分支列表/当前分支变了才整屏重画（会丢输入框光标）；其余情况只打补丁。
+    const sig = promptBranchSignature();
+    if (sig !== prevPromptBranchSig) {
+      prevPromptBranchSig = sig;
+      renderPromptLabView();
+      return;
+    }
     const status = $('#promptAppStatus');
     if (status) { status.className = online ? 'ok' : 'err'; status.textContent = online ? 'Reading App 在线' : 'Reading App 离线'; }
     const run = $('#promptRunBtn');
@@ -2024,6 +2040,17 @@ function renderSentinelTables() {
 
 // ── Prompt 优化：生产 Probe 输入与工具协议的交互实验台 ────────────────
 const PROMPT_TOOL_DRAFT_KEY = 'reading.promptLab.probeToolsDraft';
+const PROMPT_SEED_KEY = 'reading.promptLab.seedFingerprint';
+
+/** 与 promptLab.ts 的 hashText 同款 FNV-1a，只用来判断「生产版本是不是换了」。 */
+function promptHashText(text) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
 
 function readPromptToolDrafts() {
   try {
@@ -2096,6 +2123,40 @@ async function waitForPromptLabResult(id, timeoutMs = 180000) {
   throw new Error('App 已完成指令，但结果文件尚未可读');
 }
 
+function promptCurrentBranch() { return state.agent?.heartbeat?.currentBranch || null; }
+
+/** 用户显式选过分支才下发 targetBranch——自动加载不许偷偷把 app 切走。 */
+function promptPendingBranch() {
+  const p = state.promptLab;
+  return p.branchTouched ? (p.targetBranch || null) : null;
+}
+
+/**
+ * 落地一次生产配置。生产版本换了（切分支，或同一分支上改了 prompt/工具）就把候选侧
+ * 整体重铺成新版本——否则 baseline 是新分支的、candidate 还是旧分支的，这一组对比
+ * 就变成了跨版本 diff，实验结论没法看。同版本重复读取时草稿原样保留。
+ */
+function applyPromptLabConfig(result) {
+  const p = state.promptLab;
+  p.productionPrompt = result.productionPrompt;
+  p.productionTools = result.productionTools || [];
+  p.userMessage = result.userMessage || '';
+  const fingerprint = promptHashText(`${p.productionPrompt} ${JSON.stringify(p.productionTools)}`);
+  const reseed = fingerprint !== p.seededFrom || !p.candidatePrompt;
+  const hadDrafts = !!p.candidatePrompt || Object.keys(p.toolDrafts).length > 0;
+  if (reseed) {
+    p.candidatePrompt = p.productionPrompt;
+    localStorage.setItem('reading.promptLab.probeDraft', p.candidatePrompt);
+  }
+  syncPromptToolDrafts(p.productionTools, !reseed);
+  if (reseed && hadDrafts && p.seededFrom !== fingerprint) {
+    const branch = promptCurrentBranch();
+    p.notice = `生产版本已变化（${branch || '当前代码'}），候选 Prompt 与工具已重铺为该版本，原草稿被覆盖。`;
+  }
+  p.seededFrom = fingerprint;
+  localStorage.setItem(PROMPT_SEED_KEY, fingerprint);
+}
+
 async function loadPromptLabConfig() {
   const p = state.promptLab;
   if (p.loading) return;
@@ -2104,18 +2165,17 @@ async function loadPromptLabConfig() {
     renderPromptLabView();
     return;
   }
-  p.loading = true; p.error = null;
+  const target = promptPendingBranch();
+  const switching = !!target && target !== promptCurrentBranch();
+  p.loading = true; p.error = null; p.notice = null;
   renderPromptLabView();
   try {
     const command = await postJson('/api/prompt-lab/command', {
-      action: 'prompt-config', params: { context: promptLabContext() },
+      action: 'prompt-config',
+      params: { context: promptLabContext(), ...(target ? { targetBranch: target } : {}) },
     });
-    const result = await waitForPromptLabResult(command.id, 20000);
-    p.productionPrompt = result.productionPrompt;
-    if (!p.candidatePrompt) p.candidatePrompt = result.productionPrompt;
-    p.productionTools = result.productionTools || [];
-    syncPromptToolDrafts(p.productionTools, true);
-    p.userMessage = result.userMessage || '';
+    // 切分支要重载、Rust 变更还要重编译，给到 10 分钟；不切分支就是一次本地读取。
+    applyPromptLabConfig(await waitForPromptLabResult(command.id, switching ? 600000 : 20000));
     p.loaded = true;
   } catch (error) {
     p.error = error.message;
@@ -2181,18 +2241,27 @@ function renderPromptLabView() {
   const selectedToolText = p.toolDrafts[p.selectedToolName] || '';
   const result = p.result;
   const arms = result?.arms || [];
+  const currentBranch = promptCurrentBranch();
+  const pendingBranch = promptPendingBranch();
+  const willSwitch = !!pendingBranch && pendingBranch !== currentBranch;
+  const branchOptions = [`<option value="">保持当前（不切分支）${currentBranch ? ' · 当前 ' + esc(currentBranch) : ''}</option>`]
+    .concat(sortBranchesMainFirst(state.agent?.heartbeat?.branches || []).map(b =>
+      `<option value="${esc(b.name)}" ${p.targetBranch === b.name ? 'selected' : ''}>${esc(b.name)}${b.name === currentBranch ? '（当前）' : ''} — ${esc((b.subject || '').slice(0, 36))}</option>`));
   $('#viewRoot').innerHTML = `<div class="prompt-lab-view">
     <div class="panel">
       <div class="cfg">
         <label>环节 <select disabled><option>探测环</option></select></label>
+        <label>代码版本 <select id="promptBranchSel" ${p.loading || p.running || !online ? 'disabled' : ''}>${branchOptions.join('')}</select></label>
         <span id="promptAppStatus" class="${online ? 'ok' : 'err'}">${online ? 'Reading App 在线' : 'Reading App 离线'}</span>
         ${dirty ? '<span class="warn">候选 Prompt 有修改</span>' : '<span class="mut">候选 Prompt 与生产版本一致</span>'}
         ${changedTools.length ? `<span class="warn">已修改工具：${esc(changedTools.join('、'))}</span>` : '<span class="mut">候选工具与生产版本一致</span>'}
         <span style="flex:1"></span>
-        <button class="btn sm" id="promptReloadBtn" ${p.loading || p.running || !online ? 'disabled' : ''}>${p.loading ? '读取中…' : '读取生产配置 / 刷新实际输入'}</button>
+        <button class="btn ${willSwitch ? 'primary' : ''} sm" id="promptReloadBtn" ${p.loading || p.running || !online ? 'disabled' : ''}>${p.loading ? (willSwitch ? '切换代码中…' : '读取中…') : (willSwitch ? `切到 ${esc(pendingBranch)} 并读取` : '读取生产配置 / 刷新实际输入')}</button>
       </div>
+      <div class="mut" style="margin-top:6px">生产 Prompt 与 Tool Definitions 直接取自 app 正在跑的那份代码——换分支即换版本，候选侧会随之重铺。</div>
     </div>
     ${p.error ? bannerHtml('err', p.error) : ''}
+    ${p.notice ? bannerHtml('info', p.notice) : ''}
     <div class="prompt-lab-grid">
       <div class="panel">
         <div class="prompt-lab-head"><b>候选 System Prompt</b><span style="flex:1"></span><button class="btn sm" id="promptRestoreBtn" ${!p.productionPrompt || p.running ? 'disabled' : ''}>恢复当前版本</button></div>
@@ -2250,7 +2319,15 @@ function renderPromptLabView() {
     syncPromptToolDrafts(p.productionTools, false);
     renderPromptLabView();
   });
-  $('#promptReloadBtn')?.addEventListener('click', () => { void loadPromptLabConfig(); });
+  $('#promptBranchSel')?.addEventListener('change', event => {
+    p.branchTouched = true;
+    p.targetBranch = event.target.value;
+    renderPromptLabView();
+  });
+  $('#promptReloadBtn')?.addEventListener('click', () => {
+    if (willSwitch && !confirm(`将把 app 切到 ${pendingBranch} 分支再读取它的生产 Prompt / Tools（会触发重载，Rust 变更需重编译）。\n候选 Prompt 与工具草稿会被该分支的版本覆盖。继续？`)) return;
+    void loadPromptLabConfig();
+  });
   $('#promptRunBtn')?.addEventListener('click', () => { void runPromptLabTest(); });
 
   if (!p.loaded && !p.loading && online) setTimeout(() => { void loadPromptLabConfig(); }, 0);
