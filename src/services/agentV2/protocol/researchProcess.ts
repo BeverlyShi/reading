@@ -149,6 +149,16 @@ export interface NormalizedBookResult {
   bookRef: string;
   bookTitle: string;
   chapterTitle?: string;
+  /**
+   * 阶段 5（§3.7）：这条命中所属的 coverage 遍历单元——恒是 `chapter:<bookId>:<spine href>`
+   * （protocol/refs.ts chapterRef），与 resolvedScope 的章节 ref、目录解析出的成员章节
+   * **同一把钥匙**。事实来源是章节结构本身（语义检索命中的 chapter_chunks.chapter_href、
+   * coverage bootstrap 的目录章节 href），不是人类可读的 chapterTitle。
+   *
+   * 缺省的两种情形：web 命中（没有章节概念）、以及章节 href 未随命中带出的旧链路/桩数据。
+   * 缺省即「该候选不归属任何遍历单元」，Coverage Policy 按未覆盖处理，不猜。
+   */
+  coverageUnitRef?: string;
   chunkId: string;
   /** 整段 chunk 原文，将原样成为 BookEvidence.quote（BEV-363 决策二） */
   text: string;

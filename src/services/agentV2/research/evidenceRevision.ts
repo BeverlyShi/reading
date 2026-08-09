@@ -42,9 +42,16 @@ export interface EvidenceCandidate {
   excerpt: string;
   sourceRef: string;
   /**
-   * coverage 遍历单元（章/段）的稳定 ref。现状登记簿里书内候选只有 chapterTitle（人类可读
-   * 标题），没有可当主键的章节 ref，臆造一个只会给阶段 5 的 coverage 分批留下假事实——
-   * 因此本阶段一律缺省，等 §3.7 复合 Gate 落地时连同遍历政策一起定义。
+   * coverage 遍历单元的稳定 ref，恒是 `chapter:<bookId>:<spine href>`（chapterRef）。
+   *
+   * 阶段 5（§3.7）接通了事实来源：章节 href 本来就在链路上游存在（语义检索命中的
+   * chapter_chunks.chapter_href、coverage bootstrap 的目录章节 href），只是此前在
+   * NormalizedSearchResult → 登记簿这一段被丢掉了，于是 WP-8 只能留空。现在它随
+   * `sourceFacts.coverageUnitRef` 落库（sourceFacts 是 JSON blob，无 schema 变更），
+   * 这里原样读回——不从 chapterTitle 反推、不按顺序编号臆造。
+   *
+   * 缺省的三种情形：web 候选、章节 href 未带出的旧候选、无章节结构的书。缺省即
+   * 「不归属任何遍历单元」，Coverage Policy 不把它算作任何单元的覆盖证据。
    */
   coverageUnitRef?: string;
   /**
@@ -116,12 +123,20 @@ function sourceRefOf(candidate: SearchCandidateRecord): string {
   return typeof ref === 'string' ? ref : '';
 }
 
+/** 登记簿事实里的遍历单元 ref；非字符串（旧候选/web）一律缺省，不猜。 */
+function coverageUnitRefOf(candidate: SearchCandidateRecord): string | undefined {
+  const ref = (candidate.sourceFacts as { coverageUnitRef?: unknown }).coverageUnitRef;
+  return typeof ref === 'string' && ref.trim() ? ref : undefined;
+}
+
 function evidenceCandidateOf(candidate: SearchCandidateRecord): EvidenceCandidate {
+  const coverageUnitRef = coverageUnitRefOf(candidate);
   return {
     alias: aliasFor(candidate.aliasOrdinal),
     sourceType: candidate.sourceType,
     excerpt: candidate.snippet,
     sourceRef: sourceRefOf(candidate),
+    ...(coverageUnitRef ? { coverageUnitRef } : {}),
     producer: producerOf(candidate),
     contentKind: candidate.sourceFacts.structuralSample === true ? 'skeleton' : 'body',
   };

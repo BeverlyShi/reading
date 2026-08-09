@@ -92,6 +92,8 @@ describe('createProbeService', () => {
         resolvedQuestion: 'q',
         refs: [bookRef('nope')],
         sourceMode: 'none',
+        // 阶段 5（§3.7 末段第 1 条）：evidenceGoal 是 begin_research 的入口必填项，缺失即协议错误。
+        evidenceGoal: 'relevance',
         assessment: INITIAL_ASSESSMENT,
       }, 'r1'),
     ]));
@@ -101,7 +103,8 @@ describe('createProbeService', () => {
 
   it('begin_research 同轮附带搜索会触发修复，重试为单路由后成功', async () => {
     const begin = toolCall('begin_research', {
-      resolvedQuestion: 'q', refs: [], sourceMode: 'none', assessment: INITIAL_ASSESSMENT,
+      resolvedQuestion: 'q', refs: [], sourceMode: 'none',
+      evidenceGoal: 'relevance', assessment: INITIAL_ASSESSMENT,
     }, 'r1');
     const complete = vi.fn()
       .mockResolvedValueOnce(reply([begin, toolCall('search_books', { query: 'a' }, 's1')]))

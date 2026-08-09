@@ -459,6 +459,7 @@ function buildInvestigate(
       : fallbackScope(context, constraint, index);
 
   const answerRequirements = requirementsOf(raw.answerRequirements);
+  assertEntryConsistency(evidenceGoal, scope, answerRequirements);
 
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -473,8 +474,66 @@ function buildInvestigate(
   };
 }
 
+/**
+ * 阶段 5（方案 §3.7 末段第 1 条）：evidenceGoal 缺失或非法一律**协议错误**，不再静默降级成
+ * relevance。它不是可选增强字段——研究环的整条判定链（Coverage Policy Gate、预算硬闸、
+ * bootstrap 形态）都按它分叉，猜错的代价是「该遍历全书的问题只搜了一次」，而这种错误在
+ * 下游完全不可观测。begin_research 的 Tool Definition 早已把它列进 required
+ * （research/toolDefinitions.ts），这里只是把契约真正执行起来：打回一次修复重试
+ * （probe/probeService.ts 的既有链路），模型补齐即可。
+ */
 function evidenceGoalOf(value: unknown): EvidenceGoal {
-  return EVIDENCE_GOALS.find(goal => goal === value) ?? 'relevance';
+  const goal = EVIDENCE_GOALS.find(item => item === value);
+  if (!goal) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      `begin_research 的 evidenceGoal 不合法：${String(value)}——`
+        + '必须显式给出 coverage（要检查完整来源范围才能回答，如整本书/整个部分的概述、逐章遍历）'
+        + '或 relevance（只需找到与问题直接相关的证据）',
+    );
+  }
+  return goal;
+}
+
+/**
+ * 「完整遍历」类作答要求的词面判据（§3.7 末段第 2 条）。刻意保持机械与保守：只认明确表达
+ * 「逐一/全部/完整覆盖」的措辞，不做语义猜测——宁可漏拦一个该 coverage 的任务（后果是现状），
+ * 也不误拦一个正常的 relevance 任务（后果是白白多打回一次探测）。
+ */
+const EXHAUSTIVE_REQUIREMENT_PATTERN =
+  /(逐章|逐一|逐个|每一?章|每个章节|全部章节|所有章节|整本书|全书|通篇|完整(?:遍历|覆盖|梳理)|无遗漏)|\b(exhaustive|every chapter|all chapters|entire book|whole book|chapter by chapter)\b/i;
+
+/**
+ * 入口一致性校验（§3.7 末段第 2-3 条）：evidenceGoal 与 answerRequirements / resolvedScope
+ * 必须自洽，不自洽即打回重试（probeService 的既有一次修复链路），不静默继续。
+ *
+ * 两条方向相反的规则：
+ *  - 作答要求明确要「完整遍历」且范围已解析到具体书/章节，却报 relevance —— 拒绝；
+ *  - 报 coverage 却没有任何可解析范围 —— 拒绝（coverage 的遍历单元由范围展开而来，
+ *    没有范围就没有可判定的遍历政策，见 research/coveragePolicy.ts）。
+ */
+function assertEntryConsistency(
+  evidenceGoal: EvidenceGoal,
+  scope: UnambiguousScope,
+  answerRequirements: AnswerRequirement[],
+): void {
+  const resolvedTargets = scope.status === 'resolved' ? scope.targets : [];
+  if (evidenceGoal === 'relevance'
+    && resolvedTargets.length > 0
+    && answerRequirements.some(requirement => EXHAUSTIVE_REQUIREMENT_PATTERN.test(requirement.value))) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      'answerRequirements 要求完整遍历给定范围，evidenceGoal 不能是 relevance——'
+        + '需要检查完整来源范围才能回答时必须使用 coverage',
+    );
+  }
+  if (evidenceGoal === 'coverage' && resolvedTargets.length === 0) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      'evidenceGoal=coverage 必须给出可解析的 refs（要遍历哪本书/哪些章节）——'
+        + '确实没有明确范围时改用 evidenceGoal=relevance，不要用 coverage 表达"尽量全面"',
+    );
+  }
 }
 
 /** 宽容解析：非法/缺省值一律 undefined，消费方按 multi_part 解释（同 evidenceGoalOf 的容错哲学，但不强行落一个默认字符串——undefined 更如实反映"模型未表态"）。 */

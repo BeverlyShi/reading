@@ -48,6 +48,9 @@ export interface SemanticSearchHit {
   rerankScore?: number; // BEV-328：精排分数（0~1，无精排时留空）
   bookLang?: string; // BEV-328：书籍语言（如 'en'/'zh'）
   chapterTitle?: string; // BEV-321：来自 chapter_chunks.chapter_title
+  // 阶段 5（Agent V2 §3.7）：来自 chapter_chunks.chapter_href——章节的稳定身份，
+  // coverage 遍历单元归属（chapterRef）的唯一事实来源，与 chapterTitle 同一次 JOIN 带出。
+  chapterHref?: string;
   directRead?: boolean; // BEV-377：短文档直读命中（全书返回，非检索排序）
   // P1-3b：ftsRank 已删除（此前字段名不实——BM25-only 命中时实际是 RRF 融合分，不是名次）；
   // 名次语义由 vectorRank/bm25Rank 承接，分数语义由 rrfScore 承接。
@@ -116,7 +119,7 @@ export async function getBookLanguage(bookId: string): Promise<string | null> {
   }
 }
 
-/** paragraph_chunks 行（含 JOIN 出的 chapter_title / language）→ ChunkRow 的共享映射。 */
+/** paragraph_chunks 行（含 JOIN 出的 chapter_title / chapter_href / language）→ ChunkRow 的共享映射。 */
 function rowToChunkRow(r: Record<string, unknown>): ChunkRow {
   return {
     id: r.id as string,
@@ -130,25 +133,32 @@ function rowToChunkRow(r: Record<string, unknown>): ChunkRow {
     contextText: (r.context_text as string | null) ?? null,
     structGroupId: (r.struct_group_id as string | null) ?? null,
     chapterTitle: (r.chapter_title as string | null) ?? undefined,
+    chapterHref: (r.chapter_href as string | null) ?? undefined,
     bookLang: (r.language as string | null) ?? undefined,
   };
 }
 
-/** ChunkRow → ParagraphChunk（剥离 chapterTitle/bookLang，二者在 SemanticSearchHit 上是 hit 级字段）。 */
+/** ChunkRow → ParagraphChunk（剥离 chapterTitle/chapterHref/bookLang，三者在 SemanticSearchHit 上是 hit 级字段）。 */
 function chunkRowToParagraphChunk(row: ChunkRow): ParagraphChunk {
-  const { chapterTitle: _chapterTitle, bookLang: _bookLang, ...paragraphChunk } = row;
+  const {
+    chapterTitle: _chapterTitle,
+    chapterHref: _chapterHref,
+    bookLang: _bookLang,
+    ...paragraphChunk
+  } = row;
   return paragraphChunk;
 }
 
 /** RetrievalHit（核心产出，chunk 是 ChunkRow）→ SemanticSearchHit（对外契约，chunk 是 ParagraphChunk）。 */
 function hitFromCore(hit: RetrievalHit): SemanticSearchHit {
-  const { chapterTitle, bookLang } = hit.chunk;
+  const { chapterTitle, chapterHref, bookLang } = hit.chunk;
   return {
     chunk: chunkRowToParagraphChunk(hit.chunk),
     score: hit.score,
     rerankScore: hit.rerankScore,
     bookLang,
     chapterTitle,
+    chapterHref,
     directRead: hit.directRead,
     vectorRank: hit.vectorRank,
     bm25Rank: hit.bm25Rank,
@@ -173,7 +183,7 @@ async function loadAllChunksOfBookRows(bookId: string, chapterChunkIds?: string[
     ? ` AND p.chapter_chunk_id IN (${chapterChunkIds.map((_, index) => `$${index + 2}`).join(', ')})`
     : '';
   const rows = await db.select<Record<string, unknown>[]>(
-    `SELECT p.id, p.book_id, p.chapter_chunk_id, p.text, p.char_count, p.cfi_start, p.cfi_end, p.seq, p.context_text, c.chapter_title, b.language
+    `SELECT p.id, p.book_id, p.chapter_chunk_id, p.text, p.char_count, p.cfi_start, p.cfi_end, p.seq, p.context_text, c.chapter_title, c.chapter_href, b.language
        FROM paragraph_chunks p
        LEFT JOIN chapter_chunks c ON p.chapter_chunk_id = c.id
        LEFT JOIN books b ON p.book_id = b.id
@@ -197,6 +207,7 @@ export async function fetchAllChunksOfBook(
     matchedBy: ['direct_read'],
     bookLang: row.bookLang,
     chapterTitle: row.chapterTitle,
+    chapterHref: row.chapterHref,
   }));
 }
 
@@ -235,12 +246,13 @@ function buildPorts(): RetrievalPorts {
       return raw.results;
     },
     async loadChunksByIds(ids): Promise<Map<string, ChunkRow>> {
-      const { chunks, chapterTitles, bookLangs } = await fetchChunksById(ids);
+      const { chunks, chapterTitles, chapterHrefs, bookLangs } = await fetchChunksById(ids);
       const rows = new Map<string, ChunkRow>();
       for (const [id, chunk] of chunks) {
         rows.set(id, {
           ...chunk,
           chapterTitle: chapterTitles.get(id),
+          chapterHref: chapterHrefs.get(id),
           bookLang: bookLangs.get(id),
         });
       }
@@ -312,11 +324,16 @@ export async function searchAcrossBooks(
 /** 按 id 批量取回 paragraph_chunks（BEV-321：JOIN chapter_chunks 补充章节标题；BEV-328：JOIN books 补充语言）。 */
 export async function fetchChunksById(
   ids: string[],
-): Promise<{ chunks: Map<string, ParagraphChunk>; chapterTitles: Map<string, string>; bookLangs: Map<string, string> }> {
+): Promise<{
+  chunks: Map<string, ParagraphChunk>;
+  chapterTitles: Map<string, string>;
+  chapterHrefs: Map<string, string>;
+  bookLangs: Map<string, string>;
+}> {
   const db = await getDb();
   const placeholders = ids.map((_, i) => `$${i + 1}`).join(', ');
   const rows = await db.select<Record<string, unknown>[]>(
-    `SELECT p.id, p.book_id, p.chapter_chunk_id, p.text, p.char_count, p.cfi_start, p.cfi_end, p.seq, p.context_text, c.chapter_title, b.language
+    `SELECT p.id, p.book_id, p.chapter_chunk_id, p.text, p.char_count, p.cfi_start, p.cfi_end, p.seq, p.context_text, c.chapter_title, c.chapter_href, b.language
        FROM paragraph_chunks p
        LEFT JOIN chapter_chunks c ON p.chapter_chunk_id = c.id
        LEFT JOIN books b ON p.book_id = b.id
@@ -325,6 +342,7 @@ export async function fetchChunksById(
   );
   const chunks = new Map<string, ParagraphChunk>();
   const chapterTitles = new Map<string, string>();
+  const chapterHrefs = new Map<string, string>();
   const bookLangs = new Map<string, string>();
   for (const r of rows) {
     const row = rowToChunkRow(r);
@@ -332,9 +350,12 @@ export async function fetchChunksById(
     if (row.chapterTitle) {
       chapterTitles.set(row.id, row.chapterTitle);
     }
+    if (row.chapterHref) {
+      chapterHrefs.set(row.id, row.chapterHref);
+    }
     if (row.bookLang) {
       bookLangs.set(row.id, row.bookLang);
     }
   }
-  return { chunks, chapterTitles, bookLangs };
+  return { chunks, chapterTitles, chapterHrefs, bookLangs };
 }

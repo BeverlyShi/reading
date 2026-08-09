@@ -349,7 +349,7 @@ export function assertResearchSessionV2(value: unknown): asserts value is Resear
   optionalString(session.pendingDecisionRef, protocol, 'pendingDecisionRef');
 }
 
-const ACQUISITION_ORIGINS = ['initial_bootstrap', 'gate_policy', 'action_resolver'];
+const ACQUISITION_ORIGINS = ['initial_bootstrap', 'gate_policy', 'action_resolver', 'coverage_policy'];
 
 /**
  * WP-10：合成取证动作的结构化出身。旧 transcript 行没有这个字段，读出 undefined 直接放行——
@@ -372,6 +372,8 @@ function acquisitionActionMeta(value: unknown, protocol: string): void {
 function gateAssessmentRecord(value: unknown, protocol: string): void {
   const gate = record(value, protocol);
   string(gate.evidenceRevisionId, protocol, 'gateAssessment.evidenceRevisionId');
+  // 阶段 5：coverage 分批判定的批次号（relevance 恒缺省，旧记录读出 undefined 放行）。
+  optionalString(gate.batchId, protocol, 'gateAssessment.batchId');
   if (!['sufficient', 'insufficient'].includes(String(gate.verdict))) {
     throw new ProtocolValidationError(protocol, 'invalid gateAssessment.verdict');
   }

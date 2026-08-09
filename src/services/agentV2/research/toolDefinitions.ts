@@ -507,10 +507,10 @@ export const FIRST_TURN_TOOLS: object[] = [
  * 其余 mode 全集不变。
  *
  * WP-13（§五-阶段4 第 7 项）：本函数与 forcedClosureTools、SUBMIT_ANSWER_TOOL 只剩**旧
- * Researcher 通道**（Gate 不可用的 coverage / 无唯一资源语言会话，见 loopDriver
- * legacyResearcherChannel）一个消费方；Policy 驱动通道既不问模型取证、也不问模型提交，判足与
- * 收口都由 Runtime 直接组装 submit_answer 参数落地。判足专用的 submitAnswerOnlyTools 因此已被
- * 删除。**阶段 5 复合 Gate 落地、旧通道下线后，这里的研究/收口工具面一并删除。**
+ * Researcher 通道**一个消费方；Policy 驱动通道既不问模型取证、也不问模型提交，判足与收口都由
+ * Runtime 直接组装 submit_answer 参数落地。判足专用的 submitAnswerOnlyTools 因此已被删除。
+ * 阶段 5 起旧通道只剩「Gate 未装配 / 契约无已消解问题」两个可达面（coverage 与语言判不出的
+ * 会话都已切到 Policy 通道），**阶段 6 旧通道下线后，这里的研究/收口工具面一并删除。**
  *
  * 阶段 3（方案 §五-阶段3 第 3 项）：`update_research_progress` 已从工具面**删除**——checklist
  * 状态的唯一写入者是受校验的 Gate 判定（§3.5），Researcher 不再有写权限，进度改由每轮的

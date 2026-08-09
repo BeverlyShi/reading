@@ -28,6 +28,7 @@ import type {
   ResearchTranscriptPort,
   ResearcherCallService,
 } from '../services';
+import type { BookStructure } from './tools/coverageBooks';
 import type { ToolExecutorDeps, ToolExecutorRegistryDeps } from './toolExecutor';
 import type { SufficiencyGateService } from './sufficiencyGate';
 import type { ActionResolverService } from './actionResolver';
@@ -154,9 +155,9 @@ export interface ResearcherLoopDeps {
   transcript: ResearchTranscriptPort;
   toolExecutor: ToolExecutorDeps;
   /**
-   * 旧 Researcher 模型调用面。WP-13 起只有「Gate 不可用会话」（coverage、目标资源语言判不出）
-   * 才会走到它，relevance + 可判语言的会话全程零调用——**阶段 5 复合 Gate 落地后连同旧通道
-   * 一起删除**（见 loopDriver.legacyResearcherChannel）。
+   * 旧 Researcher 模型调用面。阶段 5 之后只有两个可达面（Gate 未装配的测试装配、契约没有
+   * 已消解问题的历史会话恢复）——coverage 与「语言判不出」的会话都已改走 Policy 通道，
+   * **阶段 6 连同旧通道一起删除**（见 loopDriver.legacyResearcherChannel）。
    */
   call: ResearcherCallService;
   /** 条件式 Gate；缺省时完整保留既有 Researcher Loop 行为。 */
@@ -166,6 +167,11 @@ export interface ResearcherLoopDeps {
    * 换向时被问一次；未装配时研究环按既有降级收口，不回退到旧 Researcher 决策面。
    */
   actionResolver?: ActionResolverService;
+  /**
+   * 阶段 5（§3.7）：Coverage Policy 展开 required unit 时的书结构取数口。缺省走
+   * tools/coverageBooks.ts 的真实 loadStructure（与 bootstrap 同源），测试注入内存桩。
+   */
+  coverageStructure?: (bookId: string) => Promise<BookStructure | null>;
   eventSink: AgentEventSink;
   guard: LoopGuard;
   now: () => string;

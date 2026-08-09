@@ -54,7 +54,12 @@ const SKELETON_MIN_AVG_TITLE_LEN = 3;
 const SKELETON_MAX_NUMBERED_RATIO = 0.5;
 const SKELETON_MIN_UNIQUE_RATIO = 0.8;
 
-interface BookStructure {
+/**
+ * 一本书的结构快照。阶段 5 起对外导出（BookStructure + loadStructure）：Coverage Policy 的
+ * required unit 定义必须与 bootstrap 的 scope 展开**同源**（§3.7），另写一份目录解析等于
+ * 让「遍历了哪些单元」和「取了哪些单元」按两把尺子对账。
+ */
+export interface BookStructure {
   bookId: string;
   title: string;
   toc: TocItem[];
@@ -92,7 +97,7 @@ export interface CoverageBooksResult {
   contextText: string;
 }
 
-function flattenToc(items: TocItem[]): TocItem[] {
+export function flattenToc(items: TocItem[]): TocItem[] {
   const out: TocItem[] = [];
   for (const item of items) {
     out.push(item);
@@ -186,7 +191,7 @@ export function matchTocSection(question: string, toc: TocItem[]): TocItem | nul
 }
 
 /** section 的成员章节：拍平 subitems（防御嵌套），按出现序去重映射到真实 chapter_chunks 行。 */
-function sectionMemberChapters(section: TocItem, structure: BookStructure): BookStructure['chapters'] {
+export function sectionMemberChapters(section: TocItem, structure: BookStructure): BookStructure['chapters'] {
   const memberHrefs = flattenToc(section.subitems ?? []).map(item => item.href);
   const seen = new Set<string>();
   const members: BookStructure['chapters'] = [];
@@ -256,7 +261,7 @@ export async function resolveCoverageScope(
   return contract;
 }
 
-function hrefMatches(left: string, right: string): boolean {
+export function hrefMatches(left: string, right: string): boolean {
   return normalizeHref(left) === normalizeHref(right);
 }
 
@@ -296,7 +301,7 @@ function bootstrapGuidance(structure: BookStructure, chapters: BookStructure['ch
 }
 
 /** 正文章节：沿用 NON_CONTENT_PATTERN 过滤掉封面/目录/版权/致谢/索引/参考文献等非正文条目。 */
-function contentChapters(structure: BookStructure): BookStructure['chapters'] {
+export function contentChapters(structure: BookStructure): BookStructure['chapters'] {
   return structure.chapters.filter(chapter => !NON_CONTENT_PATTERN.test(chapter.title?.trim() ?? ''));
 }
 
@@ -391,6 +396,9 @@ function chapterSkeletonEntry(
       bookRef: `book:${structure.bookId}`,
       bookTitle: structure.title,
       chapterTitle: title,
+      // 阶段 5（§3.7）：骨架条目也归属遍历单元——它证明该章「已被触达」，
+      // 但 contentKind='skeleton' 让它不作为语义证据（见 evidenceRevision.ts）。
+      coverageUnitRef: chapterRef(structure.bookId, chapter.href),
       chunkId: firstParagraph?.id ?? chapter.id,
       text: evidenceText,
       ...(firstParagraph?.cfiStart ? { cfiStart: firstParagraph.cfiStart } : {}),
@@ -420,6 +428,10 @@ function buildSkeletonResults(
     ));
 }
 
+/**
+ * 阶段 5：`unitRef` 是这批段落所属章节的遍历单元 ref（chapterRef）。调用方按各分支自己
+ * 掌握的章节 href 传入——读取结果（ReadSectionResult）只带章节标题，没有 href。
+ */
 function resultsFromRead(
   actionId: string,
   structure: BookStructure,
@@ -427,6 +439,7 @@ function resultsFromRead(
   sourceRef: string,
   coverage: 'partial' | 'complete',
   reason: 'chapter_fully_read' | 'structural_sample',
+  unitRef?: string,
 ): NormalizedSearchResult[] {
   return read.segments.map(segment => ({
     resultRef: bookResultRef(structure.bookId, segment.paragraphId),
@@ -440,6 +453,7 @@ function resultsFromRead(
       bookRef: `book:${structure.bookId}`,
       bookTitle: structure.title,
       ...(read.chapterTitle ? { chapterTitle: read.chapterTitle } : {}),
+      ...(unitRef ? { coverageUnitRef: unitRef } : {}),
       chunkId: segment.paragraphId,
       text: segment.text,
       ...(segment.cfiStart ? { cfiStart: segment.cfiStart } : {}),
@@ -526,6 +540,8 @@ async function searchCoverageSection(
     actionId, structure, read, ref,
     complete ? 'complete' : 'partial',
     complete ? 'chapter_fully_read' : 'structural_sample',
+    // 成员章节的 ref 本身就是遍历单元 ref（resolveCoverageScope 展开出的 chapter ref）。
+    ref,
   ));
 
   const memberLines = members.map(({ chapter }) => `- ${chapter.title?.trim() || chapter.href}`).join('\n');
@@ -556,17 +572,21 @@ export async function searchCoverageBooks(
   if (parsed.kind === 'chapter' && parsed.extra) {
     const chapters = structure.chapters.filter(chapter => hrefMatches(chapter.href, parsed.extra!));
     const reads = await Promise.all(
-      chapters.map(chapter => readChapter(parsed.id, chapter.id, COVERAGE_MAX_CHARS)),
+      chapters.map(async chapter => ({
+        chapter,
+        read: await readChapter(parsed.id, chapter.id, COVERAGE_MAX_CHARS),
+      })),
     );
-    const complete = reads.length > 0 && reads.every(read => !read.truncated);
+    const complete = reads.length > 0 && reads.every(entry => !entry.read.truncated);
     return {
-      results: reads.flatMap(read => resultsFromRead(
+      results: reads.flatMap(({ chapter, read }) => resultsFromRead(
         input.actionId,
         structure,
         read,
         input.targetRef,
         complete ? 'complete' : 'partial',
         complete ? 'chapter_fully_read' : 'structural_sample',
+        chapterRef(structure.bookId, chapter.href),
       )),
       contextText: `${tocText(structure)}\n\n精确章节：${input.targetRef}`,
     };
@@ -580,14 +600,14 @@ export async function searchCoverageBooks(
   const complete = totalChars > 0 && totalChars <= COVERAGE_MAX_CHARS;
 
   if (complete) {
-    const reads = await Promise.all(structure.chapters.map(chapter => readChapter(
-      parsed.id,
-      chapter.id,
-      COVERAGE_MAX_CHARS,
-    )));
+    const reads = await Promise.all(structure.chapters.map(async chapter => ({
+      chapter,
+      read: await readChapter(parsed.id, chapter.id, COVERAGE_MAX_CHARS),
+    })));
     return {
-      results: reads.flatMap(read => resultsFromRead(
+      results: reads.flatMap(({ chapter, read }) => resultsFromRead(
         input.actionId, structure, read, input.targetRef, 'complete', 'chapter_fully_read',
+        chapterRef(structure.bookId, chapter.href),
       )),
       contextText: tocText(structure),
     };
@@ -610,20 +630,20 @@ export async function searchCoverageBooks(
   }
 
   const chapters = selectedChapters(structure);
-  const reads = await Promise.all(chapters.map(chapter => readChapter(
-    parsed.id,
-    chapter.id,
-    COVERAGE_MAX_CHARS,
-  )));
+  const reads = await Promise.all(chapters.map(async chapter => ({
+    chapter,
+    read: await readChapter(parsed.id, chapter.id, COVERAGE_MAX_CHARS),
+  })));
   return {
-    results: reads.flatMap(read => resultsFromRead(
+    results: reads.flatMap(({ chapter, read }) => resultsFromRead(
       input.actionId, structure, read, input.targetRef, 'partial', 'structural_sample',
+      chapterRef(structure.bookId, chapter.href),
     )),
     contextText: `${tocText(structure)}\n\n${degradedGuidance(structure, chapters)}`,
   };
 }
 
-async function loadStructure(bookId: string): Promise<BookStructure | null> {
+export async function loadStructure(bookId: string): Promise<BookStructure | null> {
   const db = await getDb();
   const [books, chapters] = await Promise.all([
     db.select<Array<{ title: string; toc: string | null }>>(

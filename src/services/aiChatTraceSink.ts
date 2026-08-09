@@ -48,6 +48,8 @@ export interface TraceBaseCorrelation {
 
 export interface SufficiencyGateTraceInfo {
   operationId: string;
+  /** 阶段 5：coverage 分批判定的批次号（relevance 恒缺省），与幂等键的第三段同值。 */
+  batchId?: string;
   /**
    * 阶段 2（方案 §3.10「目标态补充 evidenceRevisionId」）：判定绑定的 Evidence Revision。
    * 取代原先的 sourceTurn——触发单位已经不是 source turn，留着那个字段只会让评测按轮次
@@ -188,7 +190,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'retrieval_pipeline' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'sufficiency_gate_io' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance' | 'researcher_delivery';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'retrieval_pipeline' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'sufficiency_gate_io' | 'sufficiency_gate_skipped' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance' | 'researcher_delivery';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -313,6 +315,10 @@ export interface TraceRecord {
   // kind=research_tool_gate 的字段（toolExecutor.ts/readPage.ts 的闸门裁决）
   toolGateTurnIndex?: number;
   toolGateInfo?: unknown;
+  // kind=sufficiency_gate_skipped 的字段（Gate 因模式/前置条件跳过，阶段 5 §3.7 末段第 4 条）。
+  // 刻意与 sufficiency_gate_io 分成两个 kind：评测按 sufficiency_gate_io 的条数统计"问了几次
+  // 判官"（见 __evals__/agentV2TraceEvaluator.ts），跳过记录混进去会把这个口径污染成假调用。
+  sufficiencyGateSkip?: { evidenceRevisionId?: string; reason: string };
   // kind=sufficiency_gate_io 的字段（严格协议校验后的 Evidence Sufficiency Gate 判定）
   sufficiencyGateRevisionId?: string;
   sufficiencyGateInfo?: SufficiencyGateTraceInfo;
@@ -563,6 +569,23 @@ export async function sinkSufficiencyGateIO(
     researchSessionId,
     sufficiencyGateRevisionId: info.evidenceRevisionId,
     sufficiencyGateInfo: info,
+  });
+}
+
+/** Gate 被跳过（模式/前置条件不满足）的结构化原因；不是一次模型调用，故独立 kind。 */
+export async function sinkSufficiencyGateSkipped(
+  researchSessionId: string,
+  info: { evidenceRevisionId?: string; reason: string },
+): Promise<void> {
+  if (!traceRecordingEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'sufficiency_gate_skipped',
+    researchSessionId,
+    ...(info.evidenceRevisionId ? { sufficiencyGateRevisionId: info.evidenceRevisionId } : {}),
+    sufficiencyGateSkip: info,
   });
 }
 

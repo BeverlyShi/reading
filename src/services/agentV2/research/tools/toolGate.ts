@@ -66,6 +66,14 @@ export interface GateContext {
   /** 仅 coverage bootstrap 的 turn 0 允许 search_books 用空 query 触发结构/全文读取。 */
   allowEmptyCoverageQuery?: boolean;
   /**
+   * 阶段 5（§3.7）：本次调用是 Coverage Policy 按未覆盖遍历单元合成的检索
+   * （TranscriptToolCall.acquisition.origin === 'coverage_policy'）。它服务整个 scope、不带
+   * canonical gap，因此与 turn 0 的 bootstrap 一样豁免第 11 道闸的 gap 校验——否则「语义已足
+   * 但覆盖未完」这一格会被 all_required_supported 直接拒死，复合判定的第二象限根本走不通。
+   * 其余各闸（scope / 来源约束 / 能力 / 语言 / 去重 / 预算）一条不少。
+   */
+  coverageTraversal?: boolean;
+  /**
    * P0-3：本会话已登记候选覆盖的全部别名序号（persistence/registryAttemptStore.ts
    * knownAliasOrdinals），供 Evidence Assessment 的 supportingAliases 合法性校验。缺省按
    * 空集处理——本次调用若携带了 assessment 且引用了任何别名，会被判非法（保守：宁可拒绝
@@ -473,7 +481,7 @@ export function gateSearchCall(
   // 见 research/evidenceAssessment.ts 头注释；coverage bootstrap 豁免路径与老会话/降级场景
   // 都会走到这里且 assessment 可能为 undefined）。携带了才判定 gapId 合法性与 supportingAliases
   // 真实性——三种拒因互斥，判定顺序见 checkAssessmentForSearchCall。
-  const progressGap = proposedProgress && !ctx.allowEmptyCoverageQuery
+  const progressGap = proposedProgress && !ctx.allowEmptyCoverageQuery && !ctx.coverageTraversal
     ? checkProgressGap(proposedProgress, input.gapId)
     : null;
   const gapCheck = progressGap

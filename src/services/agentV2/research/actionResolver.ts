@@ -37,8 +37,12 @@ export type ActionResolverCause = 'no_mappable_intent' | 'no_revision_redirect';
 
 export interface ActionResolverInput {
   question: string;
-  /** 目标资源正文语言：query 必须用它书写（与检索第 5 道闸同一口径） */
-  resourceLanguage: 'zh' | 'en';
+  /**
+   * 目标资源正文语言：query 必须用它书写（与检索第 5 道闸同一口径）。阶段 5 起可选——
+   * 判不出唯一语言的会话（纯网页/多语言/语言未回填）同样走 Policy 通道，此时按宽松模式
+   * 只要求 queryLanguage 自身合法，见 sufficiencyGate.SufficiencyGateInput.resourceLanguage。
+   */
+  resourceLanguage?: 'zh' | 'en';
   /** canonical 仍开放的 required 缺口（= CanonicalProgressSnapshot.openRequiredGapIds 对应项） */
   openGaps: Array<{ id: string; label: string }>;
   /** 已消费过的 query（含被拒/空结果的），新 query 不得与其中任何一条同指纹 */
@@ -104,9 +108,13 @@ export function parseActionResolverAction(
   if (input.consumedQueries.some(prior => fingerprintQuery(prior) === fingerprint)) {
     fail('新 query 与已消费 query 相同');
   }
-  if (root.queryLanguage !== input.resourceLanguage) fail('queryLanguage 与 resourceLanguage 不一致');
-  if (isQueryLanguageMismatch(query, input.resourceLanguage)) fail('query 文本语言与目标资源语言不符');
-  return { kind: 'search', gapId, query, queryLanguage: input.resourceLanguage, rationale };
+  if (root.queryLanguage !== 'zh' && root.queryLanguage !== 'en') fail('queryLanguage 不合法');
+  const queryLanguage = root.queryLanguage;
+  if (input.resourceLanguage) {
+    if (queryLanguage !== input.resourceLanguage) fail('queryLanguage 与 resourceLanguage 不一致');
+    if (isQueryLanguageMismatch(query, input.resourceLanguage)) fail('query 文本语言与目标资源语言不符');
+  }
+  return { kind: 'search', gapId, query, queryLanguage, rationale };
 }
 
 function defaultCompletion(messages: LlmMessage[], signal: AbortSignal): Promise<ChatResult> {

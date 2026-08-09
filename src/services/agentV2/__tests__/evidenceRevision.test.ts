@@ -190,3 +190,22 @@ describe('deriveEvidenceRevisions · 候选事实来源', () => {
     expect(revision.candidates.map(c => c.contentKind)).toEqual(['skeleton', 'body']);
   });
 });
+
+describe('coverageUnitRef（阶段 5 §3.7）', () => {
+  it('登记簿事实里的 coverageUnitRef 原样读回，缺席时不猜（不从 chapterTitle 反推）', () => {
+    const withUnit = candidate(1, {
+      sourceFacts: {
+        bookRef: 'book:b1',
+        bookTitle: '《活着》',
+        chapterTitle: '第一章 起',
+        coverageUnitRef: 'chapter:b1:c1.xhtml',
+      },
+    });
+    const withoutUnit = candidate(2, {
+      sourceFacts: { bookRef: 'book:b1', bookTitle: '《活着》', chapterTitle: '第二章 承' },
+    });
+    const revision = last(derive([withUnit, withoutUnit]));
+    expect(revision.candidates.map(item => item.coverageUnitRef))
+      .toEqual(['chapter:b1:c1.xhtml', undefined]);
+  });
+});

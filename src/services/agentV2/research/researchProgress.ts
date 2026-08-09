@@ -394,7 +394,11 @@ export function deriveResearchProgress(
     && entry.toolCalls.some(call => call.tool === 'begin_research'));
   let progress = progressFromEntrance(entrance, begin?.turnIndex ?? 0);
   const results = toolResults(transcript);
-  const mergedRevisions = new Set<string>();
+  // 阶段 5：去重键是 `{revision, batch}` 而不是单个 revision——coverage 分批判定时同一
+  // revision 会产生多份判定，各批必须**各自并入一次**（单调合并，§3.7 第 5 条）；只按
+  // revision 去重会把第二批之后的 supported 结论整个丢掉。relevance 恒无 batchId，
+  // 键退化成 `revision#`，与阶段 3 的行为逐字相同。
+  const mergedAssessments = new Set<string>();
 
   for (const entry of transcript) {
     if (entry.kind !== 'assistant') continue;
@@ -428,9 +432,12 @@ export function deriveResearchProgress(
       }
 
     }
-    if (entry.gateAssessment && !mergedRevisions.has(entry.gateAssessment.evidenceRevisionId)) {
-      mergedRevisions.add(entry.gateAssessment.evidenceRevisionId);
-      progress = applyGateAssessment(progress, entry.gateAssessment, knownAliasOrdinals, entry.turnIndex);
+    if (entry.gateAssessment) {
+      const key = `${entry.gateAssessment.evidenceRevisionId}#${entry.gateAssessment.batchId ?? ''}`;
+      if (!mergedAssessments.has(key)) {
+        mergedAssessments.add(key);
+        progress = applyGateAssessment(progress, entry.gateAssessment, knownAliasOrdinals, entry.turnIndex);
+      }
     }
   }
   return progress;

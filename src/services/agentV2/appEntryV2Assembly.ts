@@ -91,11 +91,10 @@ export function createProductionResearcherLoop(
       loadTranscript: transcriptStore.loadTranscript,
     },
     toolExecutor,
-    // WP-13（§五-阶段4 第 6 项的**批准偏离**）：方案要求本阶段就不再构造旧 Researcher 模型
-    // 服务，但 Evidence Decision Policy 目前只覆盖 relevance + 目标资源语言唯一可判的会话；
-    // coverage 任务与纯网页/多语言 scope 没有任何语义判官，切断即等于让这些会话在首轮空转
-    // 收口。故仍装配它，但**只有 Gate 不可用的会话可达**（loopDriver.legacyResearcherChannel），
-    // relevance + 可判语言的会话全程零 Researcher 调用。**阶段 5 复合 Gate 落地后，这一行与
+    // WP-13（§五-阶段4 第 6 项的**批准偏离**）起旧 Researcher 模型服务仍被装配，但可达面在
+    // 阶段 5（§3.7 复合 Gate + 宽松语言模式）之后只剩「契约没有已消解问题」的历史会话恢复
+    // ——生产装配恒装配 Gate（下面的 sufficiencyGate），coverage 与「语言判不出」的会话都已
+    // 改走 Policy 通道，全程零 Researcher 调用。**阶段 6 确认该可达面有确定性收口后，这一行与
     // research/researcherCall.ts、researcherPrompt.ts、研究/收口工具面一并删除。**
     call: createResearcherCallService(),
     sufficiencyGate: createSufficiencyGateService(),

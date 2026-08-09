@@ -35,6 +35,7 @@ import {
   type TranscriptToolCall,
 } from '../protocol';
 import { fnv1a } from './actionId';
+import { coverageCandidateBatches } from './coveragePolicy';
 import type { EvidenceCandidate, EvidenceRevision } from './evidenceRevision';
 import {
   canonicalProgressSnapshotOf,
@@ -57,9 +58,32 @@ interface SearchTemplate {
   input: Record<string, unknown>;
 }
 
+/**
+ * 阶段 5（§3.7 末段第 4 条）：Gate 因模式或前置条件被跳过时的结构化原因。Trace 记录它
+ * （traceAdapter.traceV2SufficiencyGateSkipped），不把「这一轮为什么没问判官」压成沉默。
+ */
+export type SufficiencyGateSkipReason =
+  /** Gate 服务未装配（只发生在没有接 Gate 的测试装配上） */
+  | 'gate_not_configured'
+  /** 登记簿里一条可引用证据都没有，没有可判的 revision */
+  | 'no_evidence_revision'
+  /** 本会话没有可判的证据目标/问题（契约层前置条件不成立） */
+  | 'contract_not_supported'
+  /** canonical progress 重建不出来（begin_research 记录缺失） */
+  | 'no_canonical_progress'
+  /** 有 revision，但按分层规则选不出任何语义候选（coverage 只有骨架时的常态） */
+  | 'no_semantic_candidates'
+  /** 本 revision 的全部确定性批次都已判过（幂等命中，不重复问） */
+  | 'all_batches_assessed';
+
 export interface SufficiencyCheckpoint {
   /** 本次判定绑定的 Evidence Revision（= Gate operation 幂等键的一半，另一半是契约哈希） */
   evidenceRevisionId: string;
+  /**
+   * 阶段 5：coverage 分批判定的批次号（幂等键的第三段）。relevance 恒缺省——单批判定的
+   * operation id 因此与阶段 4 逐字相同，在途会话恢复不会因为多了一段键而重问判官。
+   */
+  batchId?: string;
   input: SufficiencyGateInput;
   /** Gate 自动搜索只能指向这些 canonical 仍开放的 required gap（= snapshot.openRequiredGapIds）。 */
   openRequiredGapIds: string[];
@@ -103,20 +127,25 @@ export function resourceLanguageOf(session: ResearchSessionV2): 'zh' | 'en' | un
 }
 
 /**
- * WP-13（§五-阶段4 第 6 项的批准偏离）：本会话的 Evidence Decision Policy 是否可用——即
- * deriveSufficiencyCheckpoint 那三条**会话级**前置条件（证据目标是 relevance、有已消解问题、
- * 目标资源语言唯一可判）。抽成独立判据只为让 loopDriver 能在轮次开始前判断走哪条通道，
- * checkpoint 自己仍调用它，不存在第二份口径。
+ * 本会话的 Evidence Decision Policy 是否可用——即 deriveSufficiencyCheckpoint 的**会话级**
+ * 前置条件。抽成独立判据只为让 loopDriver 能在轮次开始前判断走哪条通道，checkpoint 自己仍
+ * 调用它，不存在第二份口径。
  *
- * 判 false 的会话（coverage 任务、纯网页/多语言/语言未回填的 scope）在阶段 4 没有任何语义
- * 判官，取证意图无从产生，只能继续走旧 Researcher 通道（见 loopDriver.legacyResearcherChannel）。
- * **阶段 5 复合 Gate（含 Coverage Policy Gate 与 coverage 模式的 Semantic Gate 分层选择）
- * 落地后，本函数与它守护的旧通道一并删除。**
+ * 阶段 5（§3.7 / §五-阶段5）把原先的三条收窄成一条「有已消解问题」：
+ *  - **证据目标**：coverage 不再被排除——语义判定按 `gap × coverageUnitRef` 分层送批
+ *    （coveragePolicy.coverageCandidateBatches），来源遍历由不含模型的 Coverage Policy Gate
+ *    独立判定，两者复合才允许 complete；
+ *  - **资源语言**：从硬前置条件降级为「宽松模式」。语言判不出时 Gate 输入不带
+ *    resourceLanguage，query 语言一致性校验相应放宽（见 sufficiencyGate.parseSufficiencyGateResult），
+ *    执行侧本就已经是这个口径——检索第 5 道闸（tools/toolGate.checkQueryLanguage）在目标书
+ *    语言无法唯一确定时一律放行。把「判不出语言」当成「没有语义判官」是过度保守：纯网页
+ *    研究、多语言 scope、语言未回填的书因此整会话退回旧 Researcher，而它们本来就没有语言约束
+ *    可违反。
+ *
+ * 于是判 false 只剩「契约里没有已消解问题」（探测环没给出可判的问题）。
  */
 export function sufficiencyGateApplicable(session: ResearchSessionV2): boolean {
-  return (session.contract.evidenceGoal ?? 'relevance') === 'relevance'
-    && Boolean(session.contract.resolvedQuestion?.trim())
-    && resourceLanguageOf(session) !== undefined;
+  return Boolean(session.contract.resolvedQuestion?.trim());
 }
 
 /**
@@ -206,6 +235,25 @@ function orderedCandidates(progress: ResearchProgress, revision: EvidenceRevisio
     .filter((candidate): candidate is EvidenceCandidate => Boolean(candidate));
 }
 
+/**
+ * 阶段 5：checkpoint 派生的结果。跳过时带结构化原因（§3.7 末段第 4 条）——调用方据此打
+ * Trace，不再把「这一轮没问判官」压成一个 undefined。
+ */
+export type SufficiencyCheckpointOutcome =
+  | { kind: 'ready'; checkpoint: SufficiencyCheckpoint }
+  | { kind: 'skipped'; reason: SufficiencyGateSkipReason };
+
+/**
+ * 已 supported required 维度的代表别名（coverage 分层规则 1）：每个维度取第一个 canonical
+ * alias，保证分批之后模型仍能看到「这个维度凭什么已经成立」。
+ */
+function pinnedAliasesOf(progress: ResearchProgress): string[] {
+  return progress.answerDimensions
+    .filter(dimension => dimension.necessity === 'required' && dimension.status === 'supported')
+    .map(dimension => dimension.supportingAliases[0])
+    .filter((alias): alias is string => Boolean(alias));
+}
+
 export async function deriveSufficiencyCheckpoint(input: {
   session: ResearchSessionV2;
   transcript: TranscriptEntry[];
@@ -214,52 +262,86 @@ export async function deriveSufficiencyCheckpoint(input: {
   registry: ResearcherLoopRegistryDeps;
   /** 阶段 3：会话级 blocked 事实（目标来源已耗尽），逐 gap 的尝试上限由快照自己从 attempts 判。 */
   allSourcesExhausted?: boolean;
-}): Promise<SufficiencyCheckpoint | undefined> {
+  /**
+   * 阶段 5（§3.7 第 4-5 条）：本 revision 已经判过的批次号（从 transcript 上的 gateAssessment
+   * 记录重建）。coverage 分批时据此取「下一个未判批次」；全部判完即跳过，绝不重问。
+   */
+  assessedBatchIds?: readonly string[];
+}): Promise<SufficiencyCheckpointOutcome> {
   const { session, transcript, revision, taskContractHash, registry } = input;
-  if (!sufficiencyGateApplicable(session)) return undefined;
-  // sufficiencyGateApplicable 已保证这两项非空，这里只是把它们取出来（不重复判定）。
+  if (!sufficiencyGateApplicable(session)) return { kind: 'skipped', reason: 'contract_not_supported' };
+  // sufficiencyGateApplicable 已保证问题非空，这里只是把它取出来（不重复判定）。
   const question = session.contract.resolvedQuestion!.trim();
-  const resourceLanguage = resourceLanguageOf(session)!;
+  // 宽松模式：语言判不出时不给 Gate 这个字段（见 sufficiencyGateApplicable 头注释）。
+  const resourceLanguage = resourceLanguageOf(session);
   const knownAliases = await registry.knownAliasOrdinals?.(session.researchSessionId) ?? new Set<number>();
   const progress = deriveResearchProgress(transcript, knownAliases);
-  if (!progress) return undefined;
+  if (!progress) return { kind: 'skipped', reason: 'no_canonical_progress' };
   const snapshot = canonicalProgressSnapshotOf(progress, {
     ...(input.allSourcesExhausted ? { allSourcesExhausted: true } : {}),
     acquisitionTurnsByGap: gapAcquisitionTurnsOf(transcript),
   });
 
+  const coverage = (session.contract.evidenceGoal ?? 'relevance') === 'coverage';
+  // coverage：按 `gap × coverageUnitRef` 分层切确定性批次；relevance：维持阶段 2 的单批口径
+  // （canonical supported → 本 revision 新增 → 其余按别名序，截断到 MAX_CANDIDATES）。
+  const batch = coverage
+    ? coverageCandidateBatches({
+        candidates: revision.candidates,
+        newAliases: revision.newAliases,
+        pinnedAliases: pinnedAliasesOf(progress),
+        maxPerBatch: MAX_CANDIDATES,
+      }).find(item => !(input.assessedBatchIds ?? []).includes(item.batchId))
+    : undefined;
+  if (coverage && !batch) {
+    // 批次为空有两种可能：一条语义候选都没有（只有骨架），或本 revision 的批次已判完。
+    const total = coverageCandidateBatches({
+      candidates: revision.candidates,
+      newAliases: revision.newAliases,
+      pinnedAliases: pinnedAliasesOf(progress),
+      maxPerBatch: MAX_CANDIDATES,
+    }).length;
+    return { kind: 'skipped', reason: total === 0 ? 'no_semantic_candidates' : 'all_batches_assessed' };
+  }
   // revision 的候选恒非空（没有可引用别名就不会有 revision），这里只兜住截断/映射的意外空集。
-  const selected = orderedCandidates(progress, revision);
-  if (selected.length === 0) return undefined;
+  const selected = batch ? batch.candidates : orderedCandidates(progress, revision);
+  if (selected.length === 0) return { kind: 'skipped', reason: 'no_semantic_candidates' };
 
   const history = searchHistory(transcript);
   const openRequired = snapshot.openRequiredGapIds[0];
   const priorQueries = Object.values(history.currentQueriesByGap);
+  // 「上一条 query」缺席时退到冻结问题本身：coverage bootstrap 的检索是空 query、不带 gapId，
+  // 历史里因此一条都取不出来，而 Gate 的 currentQuery 只是「新 query 不得与之相同」的比较基线，
+  // 用冻结问题作基线既确定又不误伤（relevance 首搜恒带 query，走不到这条分支）。
   const currentQuery = (openRequired && history.currentQueriesByGap[openRequired])
-    ?? priorQueries[priorQueries.length - 1];
-  if (!currentQuery) return undefined;
+    ?? priorQueries[priorQueries.length - 1]
+    ?? question;
 
   return {
-    evidenceRevisionId: revision.id,
-    input: {
-      question,
-      currentQuery,
-      resourceLanguage,
-      checklist: snapshot.dimensions.map(item => ({
-        id: item.id,
-        label: item.label,
-        necessity: item.necessity,
-      })),
-      candidates: selected,
-      expandablePageAliases: expandablePageAliasesOf(session, revision, selected),
+    kind: 'ready',
+    checkpoint: {
       evidenceRevisionId: revision.id,
-      taskContractHash,
+      ...(batch ? { batchId: batch.batchId } : {}),
+      input: {
+        question,
+        currentQuery,
+        ...(resourceLanguage ? { resourceLanguage } : {}),
+        checklist: snapshot.dimensions.map(item => ({
+          id: item.id,
+          label: item.label,
+          necessity: item.necessity,
+        })),
+        candidates: selected,
+        expandablePageAliases: expandablePageAliasesOf(session, revision, selected),
+        evidenceRevisionId: revision.id,
+        taskContractHash,
+      },
+      openRequiredGapIds: snapshot.openRequiredGapIds,
+      canonicalProgress: progress,
+      canonicalSnapshot: snapshot,
+      ...history,
+      ...(contractSearchTemplate(session) ? { defaultSearchTemplate: contractSearchTemplate(session)! } : {}),
     },
-    openRequiredGapIds: snapshot.openRequiredGapIds,
-    canonicalProgress: progress,
-    canonicalSnapshot: snapshot,
-    ...history,
-    ...(contractSearchTemplate(session) ? { defaultSearchTemplate: contractSearchTemplate(session)! } : {}),
   };
 }
 
@@ -334,11 +416,30 @@ function usableSearchTemplate(
   return context.defaultSearchTemplate;
 }
 
+/**
+ * 阶段 5（§3.7 / §五-阶段5 第 6 项）：覆盖遍历意图。它**不是** Gate 的输出——判官的输出协议
+ * 里没有这个 kind（sufficiencyGate.parseSufficiencyGateResult 永远解析不出它），它由
+ * Coverage Policy 按「未覆盖 unit」确定性合成，走同一条映射与门禁通道只是为了不写第二份
+ * 「意图 → 工具调用」的实现。
+ *
+ * 与 search 意图的两点不同：不带 gapId（覆盖动作服务整个 scope，与 turn 0 的 coverage
+ * bootstrap 同构），targetRefs 由单元自己给出而不是复用历史检索模板。
+ */
+export interface CoverageUnitIntent {
+  kind: 'coverage_unit';
+  unitRef: string;
+  targetRefs: string[];
+  query: string;
+  queryLanguage?: 'zh' | 'en';
+}
+
+export type AcquisitionIntent = SufficiencyGateResult['nextAcquisitions'][number] | CoverageUnitIntent;
+
 export function acquisitionCallsFor(
   context: AcquisitionMappingContext,
-  intents: readonly SufficiencyGateResult['nextAcquisitions'][number][],
+  intents: readonly AcquisitionIntent[],
   runtime: { pageReadsRemaining: number; consumedActionKeys?: readonly string[] },
-  origin: 'gate_policy' | 'action_resolver',
+  origin: 'gate_policy' | 'action_resolver' | 'coverage_policy',
 ): TranscriptToolCall[] | undefined {
   const expandable = new Set(context.expandablePageAliases);
   const consumed = new Set(runtime.consumedActionKeys ?? []);
@@ -346,6 +447,27 @@ export function acquisitionCallsFor(
   let pageReads = 0;
   for (let index = 0; index < intents.length; index += 1) {
     const next = intents[index];
+    if (next.kind === 'coverage_unit') {
+      // 覆盖动作的校验链：目标 ref 必须真实（可解析为书/章节）、query 非空。范围本身来自
+      // 确定性展开的遍历单元（冻结契约 + 目录结构），不经模型，故不需要 gap 校验。
+      if (next.targetRefs.length === 0 || !next.query.trim()) return undefined;
+      if (next.targetRefs.some(ref => {
+        const parsed = parseRef(ref);
+        return parsed?.kind !== 'book' && parsed?.kind !== 'chapter';
+      })) return undefined;
+      const input: Record<string, unknown> = {
+        query: next.query,
+        targetRefs: [...next.targetRefs],
+        ...(next.queryLanguage ? { queryLanguage: next.queryLanguage } : {}),
+      };
+      const action = acquisitionActionOf({ origin, tool: 'search_books', input });
+      if (consumed.has(action.actionKey)) continue;
+      calls.push(acquisitionToolCall(
+        action,
+        `${context.toolUseIdPrefix}-${index + 1}-${fnv1a(JSON.stringify(input))}`,
+      ));
+      continue;
+    }
     if (!context.openRequiredGapIds.includes(next.gapId)) return undefined;
     let tool: 'search_books' | 'search_web' | 'read_page';
     const input: Record<string, unknown> = {};
@@ -401,6 +523,9 @@ export function gateAssessmentRecordOf(
 ): GateAssessmentRecord {
   return {
     evidenceRevisionId: checkpoint.evidenceRevisionId,
+    // 阶段 5：批次号随判定一起落库——canonical 合并按 `{revision, batch}` 去重，
+    // 同一 revision 的多批判定才能各自并入一次（单调合并，见 researchProgress.ts）。
+    ...(checkpoint.batchId ? { batchId: checkpoint.batchId } : {}),
     verdict: result.verdict,
     dimensions: result.dimensions.map(dimension => ({
       id: dimension.id,

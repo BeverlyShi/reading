@@ -23,6 +23,7 @@ import {
 } from '../../../semanticSearchService';
 import {
   bookRef,
+  chapterRef,
   parseRef,
   type EvidenceGoal,
   type NormalizedSearchResult,
@@ -238,6 +239,10 @@ function toResult(
       bookRef: bookRef(chunk.bookId),
       bookTitle,
       ...(hit.chapterTitle ? { chapterTitle: hit.chapterTitle } : {}),
+      // 阶段 5（§3.7）：命中所属章节的稳定 ref，Coverage Policy 据此判定遍历单元状态。
+      // href 未随命中带出（旧桩/无章节结构）时不设置——宁可判为「不归属任何单元」，
+      // 也不用章节标题这种人类可读串充当主键。
+      ...(hit.chapterHref ? { coverageUnitRef: chapterRef(chunk.bookId, hit.chapterHref) } : {}),
       chunkId: chunk.id,
       text: chunk.text,
       ...(chunk.cfiStart ? { cfiStart: chunk.cfiStart } : {}),

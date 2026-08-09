@@ -142,3 +142,21 @@ describe('searchBooks · coverage-aware scope', () => {
     ]);
   });
 });
+
+describe('searchBooks · coverageUnitRef（阶段 5 §3.7）', () => {
+  it('命中带 chapterHref → book.coverageUnitRef 是该章的 chapterRef', async () => {
+    const results = await searchBooks(
+      { action: action(), searchableBookIds: ['b1'], bookTitles: new Map([['b1', '《活着》']]) },
+      { searchSimilarChunks: async () => [hit('c1', { chapterHref: 'text/ch01.xhtml', chapterTitle: '第一章' })] },
+    );
+    expect(results[0].book?.coverageUnitRef).toBe('chapter:b1:text/ch01.xhtml');
+  });
+
+  it('命中没有 chapterHref → 不设置 coverageUnitRef（不拿 chapterTitle 当主键）', async () => {
+    const results = await searchBooks(
+      { action: action(), searchableBookIds: ['b1'], bookTitles: new Map([['b1', '《活着》']]) },
+      { searchSimilarChunks: async () => [hit('c1', { chapterTitle: '第一章' })] },
+    );
+    expect(results[0].book?.coverageUnitRef).toBeUndefined();
+  });
+});

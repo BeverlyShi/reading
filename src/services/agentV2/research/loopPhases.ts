@@ -36,6 +36,7 @@ import {
   type AcquisitionOutcomeKind,
   type NoRevisionStreaks,
   type PolicyAcquisitionIntent,
+  type CoveragePolicyState,
   type PolicyAssessment,
   type PolicyGuardVerdict,
   type ResearchLoopSnapshot,
@@ -372,6 +373,8 @@ export interface LoopSnapshotFacts {
   turnCount: number;
   /** 阶段 3：逐轮新增可引用别名数（citableCountsByTurn），streak 的 new_revision 判据 */
   newCitableCountsByTurn?: ReadonlyMap<number, number>;
+  /** 阶段 5（§3.7）：coverage 会话的遍历事实（research/coveragePolicy.ts 派生），relevance 恒缺省 */
+  coverage?: CoveragePolicyState;
 }
 
 export function buildLoopSnapshot(facts: LoopSnapshotFacts): ResearchLoopSnapshot {
@@ -389,5 +392,6 @@ export function buildLoopSnapshot(facts: LoopSnapshotFacts): ResearchLoopSnapsho
     // 已接通真实事实来源）。
     resolverRedirectsUsed: resolverRedirectsOf(facts.transcript),
     consumedActionKeys: consumedActionKeysOf(facts.transcript),
+    ...(facts.coverage ? { coverage: facts.coverage } : {}),
   };
 }

@@ -19,7 +19,7 @@ export const EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT = `你是一个问题判官
 4. 如果判定摘录没有充分回答问题，nextAcquisitions 针对仍 missing 的 required 项给出下一步取证动作，每条二选一：
    - "search"：根据已有的文本和 query 生成下一次检索的 query，新的 query 必须和该缺口的旧 query 不同；
    - "expand_page"：候选里某条网页来源只有摘要、缺的事实很可能在正文里时，精读整页。targetAlias 只能取 expandablePageAliases 列出的别名（这些是尚未读过正文的网页摘要），不得指向书内候选或未列出的别名。
-5. query 使用 resourceLanguage 指定的语言；保留书名、术语和专名。
+5. resourceLanguage 给出时 query 必须使用该语言；没有给出时使用与 question 相同的语言。保留书名、术语和专名。
 6. analysis 要短，只说明候选具体支持了什么或还缺什么。不要输出面向最终用户的答案。
 
 只输出一个合法 JSON 对象，不要 Markdown 代码块，不要额外文字。结构必须是：
@@ -60,7 +60,13 @@ export interface SufficiencyGateChecklistItem {
 export interface SufficiencyGateInput {
   question: string;
   currentQuery: string;
-  resourceLanguage: 'zh' | 'en';
+  /**
+   * 目标资源正文语言。阶段 5 起**可选**（§五-阶段5 的宽松模式）：纯网页研究、多语言 scope、
+   * 语言未回填的书本就判不出唯一语言，此时 query 语言一致性校验相应放宽——与执行侧同口径
+   * （检索第 5 道闸 tools/toolGate.checkQueryLanguage 在语言无法唯一确定时一律放行）。
+   * 给出时校验一如既往严格：queryLanguage 必须与它一致，且 query 文本不得明显不符。
+   */
+  resourceLanguage?: 'zh' | 'en';
   checklist: SufficiencyGateChecklistItem[];
   /**
    * 阶段 2（方案 §3.3 末条）：结构化候选，来源是登记簿里的 EvidenceCandidate。Gate 与
@@ -219,8 +225,12 @@ export function parseSufficiencyGateResult(
     if (fingerprintQuery(query) === fingerprintQuery(priorQuery)) fail(`${gapId} 的新 query 与旧 query 相同`);
     if (item.queryLanguage !== 'zh' && item.queryLanguage !== 'en') fail(`${gapId} 的 queryLanguage 不合法`);
     const queryLanguage = item.queryLanguage;
-    if (queryLanguage !== input.resourceLanguage) fail(`${gapId} 的 queryLanguage 与 resourceLanguage 不一致`);
-    if (isQueryLanguageMismatch(query, input.resourceLanguage)) fail(`${gapId} 的 query 文本语言不符`);
+    // 宽松模式（resourceLanguage 缺省）：只校验 queryLanguage 自身合法，不比对目标语言——
+    // 没有唯一目标语言可比，硬判只会把合法 query 判死（见 SufficiencyGateInput 注释）。
+    if (input.resourceLanguage) {
+      if (queryLanguage !== input.resourceLanguage) fail(`${gapId} 的 queryLanguage 与 resourceLanguage 不一致`);
+      if (isQueryLanguageMismatch(query, input.resourceLanguage)) fail(`${gapId} 的 query 文本语言不符`);
+    }
     return { kind: 'search', gapId, query, queryLanguage, rationale };
   });
 

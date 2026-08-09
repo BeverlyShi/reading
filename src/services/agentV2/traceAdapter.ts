@@ -12,12 +12,13 @@ import type {
   RejectionCode, SemanticReviewResult, TranscriptEntry,
 } from './protocol';
 import type { AnswerGateOutcome } from './answer/answerGate';
+import type { SufficiencyGateSkipReason } from './research/sufficiencyCheckpoint';
 import type { AgentEventSink } from './services';
 import {
   setTraceBaseCorrelation,
   sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO, sinkAnswerReviewIO,
   sinkProbeIO, sinkResearcherDelivery, sinkResearchPromptBudget, sinkResearchToolGate, sinkResearchTranscript,
-  sinkSufficiencyGateIO,
+  sinkSufficiencyGateIO, sinkSufficiencyGateSkipped,
   sinkSummaryMaintenance, sinkTurnStart,
   traceRecordingEnabled,
   type SufficiencyGateTraceInfo,
@@ -295,6 +296,23 @@ export function traceV2SufficiencyGate(
     );
   }
   void sinkSufficiencyGateIO(researchSessionId, info);
+}
+
+/**
+ * 阶段 5（§3.7 末段第 4 条）：Gate 因模式或前置条件被跳过时的结构化原因。与判定打点分开
+ * 落盘（kind='sufficiency_gate_skipped'），不污染"问了几次判官"的评测口径。
+ */
+export function traceV2SufficiencyGateSkipped(
+  researchSessionId: string,
+  info: { evidenceRevisionId?: string; reason: SufficiencyGateSkipReason },
+): void {
+  if (consoleEnabled()) {
+    console.log(
+      `[证据充分性判定] 跳过（${info.reason}）`
+      + (info.evidenceRevisionId ? ` · revision=${info.evidenceRevisionId}` : ''),
+    );
+  }
+  void sinkSufficiencyGateSkipped(researchSessionId, info);
 }
 
 /** answerActorsV2.ts validateAnswer 的 Answer Gate 裁决打点（BEV-368）。 */

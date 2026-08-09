@@ -31,6 +31,7 @@ import {
   aliasFor,
   bookRef,
   parseRef,
+  type AcquisitionOrigin,
   type EvidenceAssessmentSummary,
   type EvidenceAssessment,
   type NormalizedSearchResult,
@@ -186,6 +187,13 @@ export interface ExecuteTurnCall {
   tool: 'search_books' | 'search_web' | 'read_page';
   input: Record<string, unknown>;
   argumentError?: 'invalid_json';
+  /**
+   * 阶段 5（§3.7）：Runtime 合成动作的出身（TranscriptToolCall.acquisition.origin 原样透传）。
+   * 只有 'coverage_policy' 会改变门禁行为：覆盖遍历动作服务整个 scope、不带 canonical gap，
+   * 因此豁免「全部 required 已 supported 即禁止再检索」那道闸（与 turn 0 的 coverage
+   * bootstrap 同一条豁免语义）。缺省=模型自主调用或与门禁无关的出身。
+   */
+  acquisitionOrigin?: AcquisitionOrigin;
   /** 该轮 assistant 消息内 1-based 位置，与 registryRecovery/actionId 的约定一致 */
   ordinal: number;
 }
@@ -1088,6 +1096,10 @@ export async function executeSearchTurn(
     // coverage 的结构 bootstrap 由代码构造（空 query、无 gapId）；其余新调用由 canonical
     // ResearchProgress 校验 gapId。requireAssessment 恒 false，仅保留 GateContext 的旧调用兼容位。
     const coverageBootstrapTurn = turnIndex === 0 && (session.contract.evidenceGoal ?? 'relevance') === 'coverage';
+    // 阶段 5：Coverage Policy 合成的遍历检索（origin='coverage_policy'）与 bootstrap 同类——
+    // 服务整个 scope、无 gapId，故同样豁免 canonical gap 闸；其余闸（scope/来源/语言/去重/
+    // 预算）一条不少。
+    const coverageTraversal = call.acquisitionOrigin === 'coverage_policy';
     const ctx: GateContext = {
       contract: session.contract,
       resources,
@@ -1100,6 +1112,7 @@ export async function executeSearchTurn(
       knownAliasOrdinals: knownAliasOrdinalsLocal,
       ...(call.argumentError ? { argumentError: call.argumentError } : {}),
       allowEmptyCoverageQuery: coverageBootstrapTurn,
+      coverageTraversal,
       requireAssessment: false,
       // #10：Turn 0 的 assessment 必须是全 missing 的初始清单（coverage bootstrap 不带
       // assessment，这个标记对它无效）。

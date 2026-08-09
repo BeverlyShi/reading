@@ -29,10 +29,17 @@ vi.mock('../research/tools/coverageBooks', async (orig) => {
     resolveCoverageScope: async <T,>(contract: T): Promise<T> => contract,
   };
 });
-const traceSpies = vi.hoisted(() => ({ traceV2SufficiencyGate: vi.fn() }));
+const traceSpies = vi.hoisted(() => ({
+  traceV2SufficiencyGate: vi.fn(),
+  traceV2SufficiencyGateSkipped: vi.fn(),
+}));
 vi.mock('../traceAdapter', async (orig) => {
   const actual = await orig<typeof import('../traceAdapter')>();
-  return { ...actual, traceV2SufficiencyGate: traceSpies.traceV2SufficiencyGate };
+  return {
+    ...actual,
+    traceV2SufficiencyGate: traceSpies.traceV2SufficiencyGate,
+    traceV2SufficiencyGateSkipped: traceSpies.traceV2SufficiencyGateSkipped,
+  };
 });
 
 import { registryStore, transcriptStore, conversationStore } from '../persistence';
@@ -56,7 +63,7 @@ import { closureReasonForGuardDimension } from '../protocol';
 import { landTurn } from '../research/loopLand';
 import { acquisitionActionKey } from '../research/actionId';
 import type { LoopCtx } from '../research/loopTypes';
-import type { SufficiencyGateService } from '../research/sufficiencyGate';
+import type { SufficiencyGateInput, SufficiencyGateService } from '../research/sufficiencyGate';
 import type { ActionResolverService } from '../research/actionResolver';
 import { FORCED_CLOSURE_MAX_TOKENS } from '../research/researcherCall';
 import { assembleMessages } from '../research/loopMessages';
@@ -65,6 +72,7 @@ import { deriveResearchProgress } from '../research/researchProgress';
 import type { LlmMessage } from '../../llm/types';
 import type { ResearcherCallInput, ResearcherCallService } from '../services';
 import { searchBooks } from '../research/tools/searchBooks';
+import type { BookStructure } from '../research/tools/coverageBooks';
 import { chapterRef } from '../protocol';
 import type { SemanticSearchHit } from '../../semanticSearchService';
 
@@ -88,6 +96,7 @@ function makeDb() {
 
 beforeEach(async () => {
   traceSpies.traceV2SufficiencyGate.mockClear();
+  traceSpies.traceV2SufficiencyGateSkipped.mockClear();
   const db = makeDb();
   await migrate(db as unknown as Parameters<typeof migrate>[0]);
   holder.db = db;
@@ -254,6 +263,8 @@ interface SetupOptions {
   resourceLanguage?: 'zh' | 'en';
   /** read_page 的抓取桩：canonical URL → 正文（阶段 2 的 read_page → revision 用例） */
   pageByUrl?: Record<string, { content: string; title?: string }>;
+  /** 阶段 5（§3.7）：Coverage Policy 展开 required unit 用的书结构桩 */
+  coverageStructure?: (bookId: string) => Promise<BookStructure | null>;
 }
 
 async function setup(opts: SetupOptions = {}) {
@@ -330,6 +341,7 @@ async function setup(opts: SetupOptions = {}) {
     call,
     ...(opts.sufficiencyGate ? { sufficiencyGate: opts.sufficiencyGate } : {}),
     ...(opts.actionResolver ? { actionResolver: opts.actionResolver } : {}),
+    ...(opts.coverageStructure ? { coverageStructure: opts.coverageStructure } : {}),
     eventSink,
     guard: opts.guard ?? neverStopGuard,
     now: () => new Date().toISOString(),
@@ -488,10 +500,11 @@ describe('run · 单跳快速路径', () => {
     expect(callCount()).toBe(0);
   });
 
-  it('旧通道（无唯一资源语言）不合成首搜：coverage/无语言会话的既有语义不回归', async () => {
+  it('旧通道（Gate 未装配）不合成首搜：既有语义不回归', async () => {
     const { deps, searchBooksCalls } = await setup({
-      // 不给 resourceLanguage → sufficiencyGateApplicable=false → 旧 Researcher 通道
-      sufficiencyGate: { judge: vi.fn() },
+      // 阶段 5（§3.7）：判据收窄后，「无唯一资源语言」已不再退回旧通道（宽松模式，见下方
+      // 「语言判不出仍走 Policy 通道」用例）。旧通道只剩「Gate 未装配」这一个可达面——
+      // 本用例改为不装配 Gate，被测行为（旧通道不合成首搜、由模型自主检索）逐字不变。
       scripts: [
         { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q1', gapId: SEED_GAP_ID } }] },
         { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }] },
@@ -1355,27 +1368,37 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledTimes(1);
   });
 
-  it('目标资源语言无法唯一确定时跳过 Gate', async () => {
-    const judge = vi.fn();
-    const { deps, capturedCalls } = await setup({
+  /**
+   * 阶段 5（§五-阶段5 第 5 项）：原用例断言「语言判不出 → 跳过 Gate、退回旧 Researcher」。
+   * 复合 Gate 落地后，语言从硬前置条件降级为宽松模式（见 sufficiencyGateApplicable 头注释），
+   * 断言相应反转：Gate 照常被问，只是输入不带 resourceLanguage，且整条链零 Researcher 调用。
+   */
+  it('目标资源语言无法唯一确定时按宽松模式判定：Gate 照常调用，输入不带 resourceLanguage', async () => {
+    const judge = vi.fn(async (_input: SufficiencyGateInput) => ({
+      verdict: 'sufficient' as const,
+      decisionReason: '证据充分。',
+      dimensions: [{ id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: 'ok' }],
+      nextAcquisitions: [],
+    }));
+    const { deps, callCount } = await setup({
       sufficiencyGate: { judge },
-      scripts: [{
-        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
-      }],
+      scripts: [],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
-    await createResearcherLoopService(deps).run({
+    const outcome = await createResearcherLoopService(deps).run({
       taskId: TASK_ID,
       conversationId: CONVERSATION_ID,
       decision: investigateDecision({
         initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+        initialAssessment: SEED_ASSESSMENT,
       }),
       signal: new AbortController().signal,
     });
 
-    expect(judge).not.toHaveBeenCalled();
-    expect((capturedCalls[0].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name))
-      .toContain('search_books');
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(judge.mock.calls[0][0]).not.toHaveProperty('resourceLanguage');
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    expect(callCount()).toBe(0);
   });
 });
 
@@ -2924,5 +2947,195 @@ describe('ResearchOutcome 组装', () => {
       // 模型自判 sufficient_* → 会话 closureReason=semantic_sufficient → gate_sufficient
       packageTrigger: 'gate_sufficient',
     });
+  });
+});
+
+// ── 阶段 5：Coverage 复合 Gate（方案 §3.7 / §五-阶段5）─────────────────────
+//
+// coverage 会话在阶段 4 只能走旧 Researcher 通道；本节守它切到 Policy 通道之后的三件事：
+// 零 Researcher 调用、遍历未完不许 complete、每 {revision, batch} 至多问一次判官。
+
+describe('run · coverage 复合 Gate', () => {
+  const CH1 = chapterRef('b1', 'c1.xhtml');
+  const CH2 = chapterRef('b1', 'c2.xhtml');
+  const COVERAGE_QUESTION = '作者为什么反对经验主义？';
+
+  /** 两章、扁平目录 → 每章一个遍历单元 */
+  const twoChapterStructure: BookStructure = {
+    bookId: 'b1',
+    title: '《活着》',
+    toc: [
+      { id: 'c1', label: '1 起', href: 'c1.xhtml', subitems: [] },
+      { id: 'c2', label: '2 承', href: 'c2.xhtml', subitems: [] },
+    ],
+    chapters: [
+      { id: 'cc-1', href: 'c1.xhtml', title: '1 起', charCount: 9_000, order: 0 },
+      { id: 'cc-2', href: 'c2.xhtml', title: '2 承', charCount: 9_000, order: 1 },
+    ],
+  };
+
+  /** coverage bootstrap 的骨架条目：归属遍历单元，但 contentKind='skeleton'，不是语义证据 */
+  function skeletonHit(href: string): NormalizedSearchResult {
+    const hit = bookHit(`skeleton-${href}`, { coverageUnitRef: chapterRef('b1', href) });
+    return {
+      ...hit,
+      snippet: '',
+      sourceCoverage: { sourceRef: 'book:b1', coverage: 'partial', reason: 'skeleton_first_paragraph' },
+    };
+  }
+
+  function bodyHit(href: string): NormalizedSearchResult {
+    return bookHit(`body-${href}`, { coverageUnitRef: chapterRef('b1', href) });
+  }
+
+  /** 判足桩：supportingAlias 取本批真实候选（Gate 输出校验要求 alias 必须在候选里） */
+  const sufficientFor = (input: { candidates: Array<{ alias: string }> }) => ({
+    verdict: 'sufficient' as const,
+    decisionReason: '证据充分。',
+    dimensions: [{
+      id: SEED_GAP_ID,
+      status: 'supported' as const,
+      supportingAliases: [input.candidates[0].alias],
+      analysis: 'ok',
+    }],
+    nextAcquisitions: [],
+  });
+
+  /** bootstrap（空 query）交出骨架；覆盖遍历（问题原文 + 单元 targetRefs）交出该章正文 */
+  function coverageSearchStub(deps: ResearcherLoopDeps, calls: Array<{ query: string; targetRefs?: string[] }>) {
+    deps.toolExecutor.searchBooks = async input => {
+      calls.push({ query: input.action.query, targetRefs: input.action.targetRefs });
+      if (input.action.query === '') return [skeletonHit('c1.xhtml'), skeletonHit('c2.xhtml')];
+      const refs = input.action.targetRefs ?? [];
+      return refs
+        .map(ref => ref.split(':').slice(2).join(':'))
+        .filter(href => href)
+        .map(href => bodyHit(href));
+    };
+  }
+
+  it('coverage 会话零 Researcher 调用：骨架 → 按未覆盖单元补正文 → Gate 判足 → complete', async () => {
+    const judge = vi.fn(async (input: { candidates: Array<{ alias: string; contentKind: string }> }) =>
+      sufficientFor(input));
+    const searchCalls: Array<{ query: string; targetRefs?: string[] }> = [];
+    const { deps, callCount } = await setup({
+      sufficiencyGate: { judge },
+      coverageStructure: async () => twoChapterStructure,
+      scripts: [],
+    });
+    coverageSearchStub(deps, searchCalls);
+
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ evidenceGoal: 'coverage', initialAssessment: SEED_ASSESSMENT }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    // 零 Researcher 调用：整条链只有 Gate 一个模型调用面。
+    expect(callCount()).toBe(0);
+    // turn 0 是 bootstrap（空 query），turn 1 是两个未覆盖单元的确定性遍历检索。
+    expect(searchCalls).toEqual([
+      { query: '', targetRefs: ['book:b1'] },
+      { query: COVERAGE_QUESTION, targetRefs: [CH1] },
+      { query: COVERAGE_QUESTION, targetRefs: [CH2] },
+    ]);
+    // 遍历动作的出身是 coverage_policy（不是 gate_policy）：门禁据此豁免 canonical gap 闸。
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const traversal = transcript
+      .filter((entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> => entry.kind === 'assistant')
+      .flatMap(entry => entry.toolCalls)
+      .filter(call => call.acquisition?.origin === 'coverage_policy');
+    expect(traversal).toHaveLength(2);
+    expect(traversal.every(call => call.acquisition?.gapId === undefined)).toBe(true);
+  });
+
+  it('骨架不算语义证据：只有骨架时不问判官（Gate 跳过），改由覆盖遍历推进', async () => {
+    const judge = vi.fn(async (input: { candidates: Array<{ alias: string; contentKind: string }> }) =>
+      sufficientFor(input));
+    const searchCalls: Array<{ query: string; targetRefs?: string[] }> = [];
+    const { deps } = await setup({
+      sufficiencyGate: { judge },
+      coverageStructure: async () => twoChapterStructure,
+      scripts: [],
+    });
+    coverageSearchStub(deps, searchCalls);
+    await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ evidenceGoal: 'coverage', initialAssessment: SEED_ASSESSMENT }),
+      signal: new AbortController().signal,
+    });
+
+    // 判官只在正文候选出现之后被问；骨架轮（turn 1 开始时）不问。
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(judge.mock.calls[0][0].candidates.every(candidate => candidate.contentKind === 'body')).toBe(true);
+    // §3.7 末段第 4 条：跳过必须留下结构化原因，而不是沉默。
+    expect(traceSpies.traceV2SufficiencyGateSkipped).toHaveBeenCalledWith(SESSION_ID, expect.objectContaining({
+      reason: 'no_semantic_candidates',
+    }));
+  });
+
+  it('覆盖未完（有未触达单元）时，即便语义充分也继续覆盖而不是 complete', async () => {
+    const judge = vi.fn(async (input: { candidates: Array<{ alias: string; contentKind: string }> }) =>
+      sufficientFor(input));
+    const searchCalls: Array<{ query: string; targetRefs?: string[] }> = [];
+    const { deps } = await setup({
+      sufficiencyGate: { judge },
+      coverageStructure: async () => twoChapterStructure,
+      scripts: [],
+    });
+    // bootstrap 只覆盖 c1（模拟骨架截断 / 降级取样），c2 恒无候选 → 政策不通过
+    deps.toolExecutor.searchBooks = async input => {
+      searchCalls.push({ query: input.action.query, targetRefs: input.action.targetRefs });
+      if (input.action.query === '') return [skeletonHit('c1.xhtml')];
+      const refs = input.action.targetRefs ?? [];
+      return refs.includes(CH1) ? [bodyHit('c1.xhtml')] : [];
+    };
+
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ evidenceGoal: 'coverage', initialAssessment: SEED_ASSESSMENT }),
+      signal: new AbortController().signal,
+    });
+
+    // 语义早已判足，但 c2 始终未触达 → 不允许 complete，最终按 guard 口径 partial 收口。
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
+    // 未覆盖单元 c2 被反复列为遍历目标（直到动作已消费/预算耗尽），而不是被忽略。
+    expect(searchCalls.some(call => call.targetRefs?.includes(CH2))).toBe(true);
+  });
+
+  it('批次幂等：每个 {revision, batch} 至多一次模型调用，恢复重跑不重复问判官', async () => {
+    const judge = vi.fn(async (input: { candidates: Array<{ alias: string; contentKind: string }> }) =>
+      sufficientFor(input));
+    const searchCalls: Array<{ query: string; targetRefs?: string[] }> = [];
+    const { deps } = await setup({
+      sufficiencyGate: { judge },
+      coverageStructure: async () => twoChapterStructure,
+      scripts: [],
+    });
+    coverageSearchStub(deps, searchCalls);
+    const svc = createResearcherLoopService(deps);
+    await svc.run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ evidenceGoal: 'coverage', initialAssessment: SEED_ASSESSMENT }),
+      signal: new AbortController().signal,
+    });
+    const callsAfterRun = judge.mock.calls.length;
+
+    await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+    expect(judge).toHaveBeenCalledTimes(callsAfterRun);
+
+    // 判定随 assistant 记录落库时带上批次号，canonical 合并据此按 {revision, batch} 去重。
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const assessments = transcript
+      .filter((entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> =>
+        entry.kind === 'assistant' && Boolean(entry.gateAssessment))
+      .map(entry => entry.gateAssessment!);
+    expect(assessments.length).toBeGreaterThan(0);
+    expect(assessments.every(assessment => Boolean(assessment.batchId))).toBe(true);
   });
 });

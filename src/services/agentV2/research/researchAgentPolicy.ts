@@ -176,6 +176,16 @@ export interface PolicyAssessment {
   openRequiredGapIds: readonly string[];
 }
 
+/**
+ * Coverage Policy Gate 的裁决投影（§3.7）。`policyPassed` 是「不留未触达单元」的结论；
+ * `pendingUnitRefs` 是下一步该补的单元（unread 优先、其次只有结构性证据的 partial），
+ * 供 Runtime 确定性合成取证动作。两者都由代码判定，模型无从影响。
+ */
+export interface CoveragePolicyState {
+  policyPassed: boolean;
+  pendingUnitRefs: readonly string[];
+}
+
 /** guard 裁决的归一形状：字符串维度已在边界换成领域值，Policy 内部不再解析字符串。 */
 export type PolicyGuardVerdict =
   | { kind: 'continue' }
@@ -221,6 +231,13 @@ export interface ResearchLoopSnapshot {
   resolverRedirectsUsed: number;
   /** 已消费或已失败的动作键，恢复/换向时禁止重放（§3.1 优先级 6） */
   consumedActionKeys: readonly string[];
+  /**
+   * 阶段 5（§3.7）：coverage 会话的来源遍历事实。**只有 coverage 任务才有**，relevance 恒缺省，
+   * 因此下面所有判定在 relevance 路径上逐字保持阶段 4 行为。
+   * 事实来源：research/coveragePolicy.ts（冻结契约 + 目录结构展开出 required unit，
+   * 登记簿候选投影出逐单元状态），全程不经模型。
+   */
+  coverage?: CoveragePolicyState;
   /** 缺省用 DEFAULT_NO_REVISION_STREAK_LIMITS；只有测试与特殊任务级配置才会传 */
   streakLimits?: NoRevisionStreakLimits;
 }
@@ -303,10 +320,32 @@ export type AssessmentRoute =
   | { type: 'stale'; next: 'ASSESS_EVIDENCE'; evidenceRevisionId: string }
   | { type: 'package'; exit: ResearchExit }
   | { type: 'next_acquisition'; next: 'ACQUIRE_EVIDENCE'; intents: readonly PolicyAcquisitionIntent[] }
+  /**
+   * 阶段 5（§3.7）：语义已足但来源遍历未完成——继续覆盖，按未覆盖单元取证。
+   * 它排在 package 之前，是「复合判定」里 Coverage Policy 唯一能改变路由的地方。
+   */
+  | { type: 'coverage_traversal'; next: 'ACQUIRE_EVIDENCE'; unitRefs: readonly string[] }
   /** 不足但没有可直接映射的意图：交给可选 Action Resolver（§3.6 第 3 条路径） */
   | { type: 'resolve_action'; next: 'ACQUIRE_EVIDENCE'; cause: 'no_mappable_intent' };
 
 // ── 共用判定 ────────────────────────────────────────────────────────────────
+
+/**
+ * 阶段 5（§3.7）：Coverage Policy 是否满足。relevance 会话没有 coverage 事实，恒 true——
+ * 复合判定退化成「只看语义」，与阶段 4 逐字相同。
+ */
+export function coveragePolicySatisfied(state: ResearchLoopSnapshot): boolean {
+  return state.coverage?.policyPassed !== false;
+}
+
+/**
+ * 还有待覆盖的遍历单元吗（unread 优先，其次结构性证据单元）。语义侧给不出可执行意图时，
+ * Runtime 用它确定性地推进覆盖，而不是先去问 Action Resolver——覆盖目标是代码算出来的，
+ * 没有任何需要模型消歧的地方。
+ */
+export function pendingCoverageUnits(state: ResearchLoopSnapshot): readonly string[] {
+  return state.coverage?.pendingUnitRefs ?? [];
+}
 
 /** assessment 是否已经过期：registry 已产生新 revision，而它仍绑定旧 revision。 */
 export function isAssessmentStale(
@@ -347,7 +386,9 @@ export function closeFromLatestAssessment(
 ): ResearchExit {
   if (!state.hasCitableEvidence) return { state: 'BLOCKED', stopReason: { kind: 'no_usable_evidence' } };
   const assessment = usableAssessment(state);
-  if (assessment?.verdict === 'sufficient') {
+  // 阶段 5（§3.7）：complete 需要语义与覆盖**同时**成立。coverage 会话在遍历未完成时即便
+  // 语义充分也只能 partial——否则「预算刚好在这一轮耗尽」会绕过整条覆盖政策。
+  if (assessment?.verdict === 'sufficient' && coveragePolicySatisfied(state)) {
     return { state: 'PACKAGE_COMPLETE', trigger: 'gate_sufficient', assessment };
   }
   return {
@@ -465,7 +506,15 @@ export function routeAfterAssessment(
     return { type: 'stale', next: 'ASSESS_EVIDENCE', evidenceRevisionId: state.latestRevisionId! };
   }
   if (assessment.verdict === 'sufficient') {
-    return { type: 'package', exit: { state: 'PACKAGE_COMPLETE', trigger: 'gate_sufficient', assessment } };
+    // 复合判定（§3.7）：语义足 × 覆盖足 → complete；语义足 × 覆盖未完 → 继续覆盖。
+    // 后者只有在还剩可补单元时才继续；一个都补不动时落到下面的收口/换向边，不空转。
+    if (coveragePolicySatisfied(state)) {
+      return { type: 'package', exit: { state: 'PACKAGE_COMPLETE', trigger: 'gate_sufficient', assessment } };
+    }
+    const pending = pendingCoverageUnits(state);
+    if (pending.length > 0 && !closureRequest(state)) {
+      return { type: 'coverage_traversal', next: 'ACQUIRE_EVIDENCE', unitRefs: pending };
+    }
   }
   const stopReason = closureRequest(state);
   if (stopReason) {

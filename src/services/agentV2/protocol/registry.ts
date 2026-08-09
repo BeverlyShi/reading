@@ -194,8 +194,12 @@ export interface ResearchSessionV2Init {
  * - `initial_bootstrap`：Probe 种子轮 / coverage bootstrap 由 run() 直接排出的首批检索；
  * - `gate_policy`：Evidence Decision Policy 的 nextAcquisitions 被 Runtime 映射成的动作；
  * - `action_resolver`：可选 Action Resolver 补全的动作（阶段 4 才有产出方，本阶段无写入点）。
+ * - `coverage_policy`（阶段 5 / §3.7）：Coverage Policy Gate 按「未覆盖遍历单元」确定性合成的
+ *   动作。它与 gate_policy 的区别不是记账口径而是**门禁语义**：覆盖动作服务整个 scope、不带
+ *   canonical gap，因此不受「全部 required 已 supported 即禁止再检索」那道闸约束（见
+ *   research/tools/toolGate.ts 的 coverageTraversal），gate_policy 动作照旧受约束。
  */
-export type AcquisitionOrigin = 'initial_bootstrap' | 'gate_policy' | 'action_resolver';
+export type AcquisitionOrigin = 'initial_bootstrap' | 'gate_policy' | 'action_resolver' | 'coverage_policy';
 
 /**
  * 随工具调用一起落 transcript 的取证动作元信息（方案 §3.6 AcquisitionAction 去掉 tool/input
@@ -243,6 +247,14 @@ export interface TranscriptToolCall {
  */
 export interface GateAssessmentRecord {
   evidenceRevisionId: string;
+  /**
+   * 阶段 5（§3.7 第 4-5 条）：coverage 模式下同一 revision 的候选按 `gap × coverageUnitRef`
+   * 分层后可能超过 Gate 输入上限，此时按确定性批次逐批判定——batchId 是幂等键的第三段
+   * （`{revisionId, taskContractHash, batchId}`），也是 canonical 合并的去重键的一半：
+   * 同一 revision 的多批判定必须各自并入一次（单调合并），只按 revision 去重会把后面几批
+   * 的 supported 结论整个丢掉。relevance 模式恒缺省，幂等键与合并口径逐字保持阶段 4 原样。
+   */
+  batchId?: string;
   verdict: 'sufficient' | 'insufficient';
   dimensions: Array<{
     id: string;

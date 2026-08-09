@@ -420,6 +420,9 @@ async function landResearchCalls(
           tool: c.tool as 'search_books' | 'search_web' | 'read_page',
           input: c.input,
           ...(c.argumentError ? { argumentError: c.argumentError } : {}),
+          // 阶段 5：动作出身随调用一起进执行层——门禁要按它区分「模型/Gate 发起的 gap 检索」
+          // 与「Coverage Policy 合成的遍历检索」（后者不带 gap，不受 gap 闸约束）。
+          ...(c.acquisition ? { acquisitionOrigin: c.acquisition.origin } : {}),
           ordinal: c.ordinal,
         })),
         ...(entranceAssessment ? { entranceAssessment } : {}),

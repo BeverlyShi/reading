@@ -30,13 +30,21 @@ function ctxWithTwoBooks(): ProbeContext {
   });
 }
 
+/**
+ * begin_research 的两个入口必填项在这里补默认值：`assessment` 是既有约定；`evidenceGoal`
+ * 是阶段 5（§3.7 末段第 1 条）新增的硬要求——缺失即协议错误，不再静默降级 relevance。
+ * 用例除非专门测这两项，否则不必逐个重复它们（专测的用例自己显式传值/传非法值）。
+ */
 function call(name: string, input: Record<string, unknown> = {}, toolUseId = `t-${name}`): ParsedToolCall {
+  if (name !== 'begin_research') return { toolUseId, name, input };
   return {
     toolUseId,
     name,
-    input: name === 'begin_research' && !('assessment' in input)
-      ? { ...input, assessment: initialAssessment }
-      : input,
+    input: {
+      ...('assessment' in input ? {} : { assessment: initialAssessment }),
+      ...('evidenceGoal' in input ? {} : { evidenceGoal: 'relevance' }),
+      ...input,
+    },
   };
 }
 
@@ -90,14 +98,16 @@ describe('四个路由工具各自归一为正确 kind', () => {
 
 describe('§2.2 违规裁决', () => {
   it('coverage 不生成 initialSearchCalls，首批结构读取留给代码 bootstrap', () => {
+    // 阶段 5（§3.7 末段第 3 条）：coverage 必须带可解析范围，故本例的 refs 从空数组改为
+    // 一本真实的书；被测行为（coverage 不产出 initialSearchCalls）不变。
     const decision = normalize([
       call('begin_research', {
         resolvedQuestion: '这本书主要讲什么？',
-        refs: [],
+        refs: [book],
         sourceMode: 'none',
         evidenceGoal: 'coverage',
       }),
-    ]);
+    ], ctxWithTwoBooks());
     expect(decision).toMatchObject({ kind: 'investigate', evidenceGoal: 'coverage' });
     if (decision.kind === 'investigate') expect(decision.initialSearchCalls).toBeUndefined();
   });
@@ -254,15 +264,16 @@ describe('complexity 分级（延迟优化专项）', () => {
   });
 
   it('coverage 任务忽略 complexity：即使模型传了 single_point 也不落入决策（既有覆盖优先）', () => {
+    // 同上：coverage 现在必须带可解析范围（§3.7 末段第 3 条），refs 由空数组改为一本真实的书。
     const decision = normalize([
       call('begin_research', {
         resolvedQuestion: '这本书主要讲什么？',
-        refs: [],
+        refs: [book],
         sourceMode: 'none',
         evidenceGoal: 'coverage',
         complexity: 'single_point',
       }),
-    ]);
+    ], ctxWithTwoBooks());
     expect(decision).toMatchObject({ kind: 'investigate', evidenceGoal: 'coverage' });
     if (decision.kind === 'investigate') expect(decision.complexity).toBeUndefined();
   });
@@ -561,5 +572,67 @@ describe('assertProbeDecision：新字段可选，恢复重放兼容旧落库数
       sourceConstraint: { mode: 'none' },
       initialSearchCalls: [{ toolUseId: 't1', tool: 'not_a_tool', input: {} }],
     })).toThrow(ProtocolValidationError);
+  });
+});
+
+/**
+ * 阶段 5（方案 §3.7 末段）：Probe 入口一致性校验。四条里的前三条落在 normalize（本文件），
+ * 第四条（Gate 跳过时记结构化 skipReason）落在研究环 Trace，见 research/loopDriver.ts 与
+ * traceAdapter.traceV2SufficiencyGateSkipped。
+ */
+describe('入口一致性校验（§3.7 末段）', () => {
+  it('evidenceGoal 缺失 → 协议错误，不静默降级 relevance', () => {
+    expect(() => normalize([{
+      toolUseId: 't',
+      name: 'begin_research',
+      input: { resolvedQuestion: 'q', refs: [], sourceMode: 'none', assessment: initialAssessment },
+    }])).toThrow(/evidenceGoal 不合法/);
+  });
+
+  it('evidenceGoal 非法值 → 协议错误（同样不降级）', () => {
+    expect(() => normalize([{
+      toolUseId: 't',
+      name: 'begin_research',
+      input: {
+        resolvedQuestion: 'q', refs: [], sourceMode: 'none',
+        evidenceGoal: 'thorough', assessment: initialAssessment,
+      },
+    }])).toThrow(/evidenceGoal 不合法/);
+  });
+
+  it('完整遍历类 answerRequirement + 已解析范围 → 不接受 relevance', () => {
+    expect(() => normalize([
+      call('begin_research', {
+        resolvedQuestion: '这本书每一章讲了什么？',
+        refs: [book],
+        sourceMode: 'book_only',
+        evidenceGoal: 'relevance',
+        answerRequirements: [{ type: 'structure', value: '逐章列出要点，不要遗漏' }],
+      }),
+    ], ctxWithTwoBooks())).toThrow(/evidenceGoal 不能是 relevance/);
+  });
+
+  it('普通 answerRequirement 不误伤 relevance', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: '作者怎么看经验主义？',
+        refs: [book],
+        sourceMode: 'book_only',
+        evidenceGoal: 'relevance',
+        answerRequirements: [{ type: 'length', value: '三百字以内' }],
+      }),
+    ], ctxWithTwoBooks());
+    expect(decision).toMatchObject({ kind: 'investigate', evidenceGoal: 'relevance' });
+  });
+
+  it('coverage 但没有可解析范围 → 打回重试（不静默继续，也不自造范围）', () => {
+    expect(() => normalize([
+      call('begin_research', {
+        resolvedQuestion: '概述一下',
+        refs: [],
+        sourceMode: 'none',
+        evidenceGoal: 'coverage',
+      }),
+    ])).toThrow(/evidenceGoal=coverage 必须给出可解析的 refs/);
   });
 });
